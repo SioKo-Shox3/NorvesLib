@@ -15953,12 +15953,216 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
 
-- U1 置き場の中を指す絶対パスを置き場からの相対の名前に直して LoadShader と ReloadShader で使う: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読む（2026-12-13、run 20261213-134023 の反復 3）
+- Done: (1) `MeshCreateInfo::ExtraVertexData`（`MeshVertexExtra` の配列。空か頂点数と同じ。違えば `MeshResource::CreateFromInfo`・`MeshResources::Register(handle, info)` が拒否）を足し、`ProceduralMeshGPUData::ExtraVertexBuffer` を頂点と同じ寿命で持たせた。(2) スキンは `SkinnedMeshAssetLease` が拡張を持ち、`SkinnedMeshGpuStore::FindOrUpload` が `ExtraVertexBuffer` を作って `SkinnedMeshPreparedDraw` に渡す。`SceneRenderer` はバッファがある描画でだけ slot 1 を束縛する。(3) `GBufferPipelineKey::bVertexExtra`（標準のプログラムで拡張を持つ描画だけ真）で ext のシェーダー（`gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`gbuffer_ext.frag`・`gbuffer_alphaclip_ext.frag`・`gbuffer_crossfade_ext.frag`。共有部は `Common/VertexExtra.glsl`）を選び、頂点入力は `VertexLayout::CreateMeshVertexExtraStream()`（binding 1・16B・location 3〜5）で書く。パイプラインを作れないときは拡張を外す段で後退する。断片シェーダーは接線があれば T = normalize(t.xyz)・B = cross(N, T)·t.w、w = 0 なら `CalculateCotangentFrame` で TBN を作り、POM と 1 回だけ作って共用する。(4) 計算スキニングは拡張を持つスキンの dispatch だけ `skinning_compute_ext.comp`（binding 6 が入力、7 が出力）で回した接線・色・UV1 を `Skinning.ExtraVertices` に書き、`SkinningComputeInstance::bHasVertexExtra`・`ExtraVertexAddress` に位置を持たせる（読むのは G17-GR33-VISBUFFER-MEGA）。拡張のないフレームは資源を宣言しない。(5) `GBufferProgramDesc::bDisplacesVertices` を宣言したプログラムの材質かつ拡張を持つ不透明の描画だけ、方向光の影で `shadow_ext.vert`・`skinned_shadow_ext.vert` を使う。影の ext の VS は接線をワールド空間へ回す（スキンはパレットで。w はそのまま）。登録済みのプログラムは宣言しないので今の影は変わらない。`Docs/Architecture/RenderingFlow.md` に第 2 頂点ストリームの節と、ファイルごとの varying の location の表（既存 0〜12、ext 13〜15）を足した。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Core.lib・Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。GLSL のコンパイラが機械に無いので、シェーダーは include を展開した結果を読んで確かめた（ext でない入口の展開結果は変更前と同じ）。試験（`VertexExtraStreamTest`・`MeshVertexAttributeVulkanTest`）は作らない決まりで作っていない。
+- 人が見るときの見どころ: 今のシーンの資産は拡張を持たないので見た目は変わらない。接線・頂点色・UV1 を持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で、法線マップの凹凸の向きが拡張の無い資産（余接フレーム）と同じ向きであること、ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張を読む）、G17-GR33-GPU-CHECK。危険地帯（GBuffer・RHI・RenderThread・Public API）なのでランナーの評価者の反証を通す。
+- Notes: 読み込んだ静的モデルは `ModelStaging.cpp` から MegaGeometry（`CreateMegaMesh`）へ載り、`MeshCreateInfo` を通らない。`ModelStagingData::VertexExtras` を GPU へ写すのは G17-GR33-VISBUFFER-MEGA の範囲として残した（この項目の `MeshCreateInfo` の口はゲーム側が手で作るメッシュ用）。影の ext の VS は拡張の値を変位の処理の範囲に置くだけで、位置の計算にはまだ使わない（GR46 の風が使う口）。
+- U1 通常のメッシュの拡張の頂点のデータと GPU のバッファ: 着地(直し 0 回)
+- U2 スキンの拡張の頂点を描画の資産と GPU のバッファへ渡す: 着地(直し 0 回)
+- U3 拡張の頂点を読む GBuffer の頂点・断片シェーダー: 着地(直し 0 回)
+- U8 GBuffer の鍵・頂点入力・slot 1 の束縛をつなぐ（U4 の差分を当て直す）: 着地(直し 0 回)
+- U9 計算スキニングが拡張を持つスキンの接線・色・UV1 を別の出力へ書く（U5 の差分を当て直す）: 着地(直し 0 回)
+- U6 頂点を動かすと宣言したプログラムの影だけが拡張の頂点を読む口: 着地(直し 0 回)
+- U7 頂点の拡張のストリームと varying の表を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+- U10 影の ext の VS が接線をワールド空間へ回す（スキンはパレットで）: 着地(直し 0 回)
+- U11 断片シェーダーの TBN を 1 回だけ作り、接線の向き・符号・長さを余接フレームにそろえる: 着地(直し 0 回)
+- U12 独自プログラムでも拡張の頂点を鍵に保ち、拡張用の VS を選べるようにする: 着地(直し 0 回)
+- Notes（評価の差し戻しへの直し）: 頂点の接線の従法線は B = −cross(N, T)·sign(w) とした。保存の w は glTF・NVMESH の約束（cross(N, T)·w が v の減る向き）、エンジンの接空間は余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v なので、取り込みの約束と既存の見た目を変えずにシェーダーで符号を合わせた。完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆だが、(4) の「接線あり・なしで法線が一致」を優先した。裏面は余接フレームと同じく N だけを反転する。可視バッファの解決（G17-GR33-VISBUFFER-MEGA）も同じ約束に従う。
+- U13 文書の拡張の節を直しに合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-184004 の反復 2: 差し戻しの修正）
+- Done: 評価者の差し戻し 5 件を直した。(1) 独自プログラムでも `GBufferPipelineKey::bVertexExtra` を保ち、`GBufferProgramDesc::ExtraVertexShader`・`SkinnedExtraVertexShader` を宣言したプログラムだけ、その VS と binding 1 の入力で作る（宣言が無ければ今の VS で binding 1 を読まない）。独自から標準へ戻るときも拡張を保つ。(2) GBuffer と影の ext の VS は、ワールド空間へ回した接線を正規化してから渡す（正規化できなければ 4 成分とも 0）。小さな縮尺でも接線が消えない。(3) 断片シェーダーは `QueryCotangentDerivatives` で画面微分を分岐の前に 1 回だけ取り、接線があれば `BuildVertexTangentFrame`、無ければ `BuildCotangentFrame` のどちらか一方だけを組む。(4) 裏面は余接フレームと同じく N だけを反転する。(5) 頂点の接線の従法線は B = −cross(N, T)·sign(w) とし、余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v にそろえた。`Docs/Architecture/RenderingFlow.md` の GBuffer と影の節を実装に合わせた。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の反復と同じ。接線を持つ glTF を cook して `--visibility-buffer=off` で、両面の材質の裏面と表面の両方で法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じであること。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK。危険地帯なのでランナーの評価者の反証を通す。
+- Notes: 完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆（前の反復の Notes のとおり、取り込みの w の約束と既存の余接フレームの向きを両方保つため）。
 
-### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
-- Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
-- Next: なし。
-- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。撮影・計測の確かめは回さない決まり。
-- U2 置き場の比較の前にパスを字面で整理し、相対の置き場を絶対化する: 着地(直し 0 回)
-- 差し戻し 1 回目の対応: 比べる前に絶対パスと置き場の両方を字面で整理し(重なった区切り・`.`・`..` を除く)、相対で設定された置き場は作業ディレクトリから絶対化してから比べる。`C:/Shaders//fullscreen.vert` も、置き場 `Assets/Shaders` に対する `<作業ディレクトリ>/Assets/Shaders/fullscreen.vert` も `fullscreen.vert` になる。
-- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0(Game.exe・AssetCook.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE-P2.verify/verify-1.txt`)。試験は作らず回していない。
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-192458 の反復 1: 判断役の判断で再開）
+- Done: 判断役の判断に従い、従法線は B = −cross(N, T)·sign(t.w)（= +∂P/∂v。余接フレーム・POM・可視バッファの解決と同じ向き）のまま変えず、完了条件 (3) をこの式に直した版で閉じた。`MeshVertexExtra.h`・`NVMESHv0.md` の cross(N, T)·w は保存の約束なので触っていない。統合ブランチ `feature/scene-launcher` を取り込み（衝突は `PROGRESS.md` の追記だけで、両側を残した）、全単位（U1〜U3・U6〜U13）は前の反復までに取り込み済み。
+- 確かめ: 取り込み後の HEAD（0f8c0a7c5）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: (a) 今のシーン（Rendering3DTest の天球・地面・球・岩、荒野の模型、起動画面のスキャンの岩）の見た目は変わらないこと。読み込んだ静的モデルは MegaGeometry へ載り、拡張の頂点を GPU へ写すのは G17-GR33-VISBUFFER-MEGA なので、この項目ではまだ頂点の接線を使わない。(b) 接線と法線マップを持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で見ると、法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じ向きに出ること。両面の材質の裏面も同じ。ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張の頂点を読む。従法線は同じ B = −cross(N, T)·sign(t.w) に従う）、G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
+
+- G17-GR33-RASTER-STREAM 要起票: `Library/Core/Private/Resource/MeshResource.cpp:1279` で、`MeshResource::CreateFromInfo` に `IndexType = UInt16`、`IndexCount = 3`、`IndexDataSize = 6` のインデックス配列を渡すと、12 バイトをコピーするため配列の末尾を 6 バイト越えて読み取ります。基準版にもある不具合です。
+
+
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-235015 の反復 1: 再確認）
+- Done: 前の反復（run 20261213-192458）で完了し評価者 2 者とも合格だったが、統合の前に状態が doing に戻っていたため、統合ブランチ `feature/scene-launcher` の新しい 13 件（Windows のキー入力 2 ファイルと帳簿）を取り込み直した。衝突は `PROGRESS.md` の追記だけで、両側を残した。実装の差分は前の反復から変えていない（従法線は B = −cross(N, T)·sign(t.w) のまま）。
+- 確かめ: 取り込み後の HEAD（5cbbeb85f）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: 前の節の (a)(b) と同じ（既存のシーンの見た目が変わらないこと。接線と法線マップを持つスキンの glTF を `--visibility-buffer=off` で見て、凹凸と POM のずれが拡張の無い資産と同じ向きに出ること）。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
+
+- G17-GR33-RASTER-STREAM 要起票: `MeshResource.cpp:1279` の `CreateFromInfo` に `UInt16` のインデックスを3個（6バイト）渡すと、12バイトをコピーして末尾を6バイト越えて読みます。基準版にもあり、`G17-GR33-RASTER-STREAM-P1` で起票済みです。
+
+- G17-GR33-RASTER-STREAM-P1: 統合ブランチ feature/scene-launcher を取り込み、MeshResource::CreateFromInfo の衝突を解いた(拡張頂点数の検査とインデックスの大きさの検査を両方残した)。Debug の Game のビルドは exit=0。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+
+- U1 草の専用 ShaderManager にバンドル必須の指定だけを渡す: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE-P1（2026-12-14）
+- Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。
+
+- U10 実行の見張りの部品を共有ヘッダへ移し、後続の新規ファイルを空の形で登録する（U1 の差分を当て直す）: 着地(直し 0 回)
+- U11 ScriptSourceTracker の読み出し・ハッシュ・ポーリングを FileChangeWatcher へ寄せる（U5 の差分を当て直す）: 着地(直し 0 回)
+- G18-GR98-COROUTINES Notes: 前の実行枠（NorvesLib-4）で作った U1・U5 の差分は、実行枠の移動で道具から特定できなくなったため、読み済みの差分を U10・U11 として当て直して着地した（中身は同じ）。ソースの監視が有効なビルド（Debug・RelWithDebInfo の Windows）では、FileChangeWatcher が同じ内容を 2 回続けて観測してから通知するので、保存から検出まで 0.25〜0.5 秒かかる。done-when (5) の「0.5 秒以内にログの値が変わる」は、G18-GR98-CHECK で台本を回すときにこの遅れを見込んで判定する。
+- U4 リロードで名前と型が一致する数値のメンバを写す ScriptReloadState: 着地(直し 0 回)
+- U3 同じスクリプトの内容のモジュールを共有する ScriptModuleCache: 着地(直し 0 回)
+- U2 コルーチンの予定表 ScriptCoroutineScheduler とスクリプトの API: 着地(直し 0 回)
+- U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
+- U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
+- U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
+- U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: `ScriptCoroutine.{h,cpp}` に自作の `ScriptCoroutineScheduler` を足し、`funcdef void CoroutineFn()`・`StartCoroutine`・`wait`・`waitReal`・`waitFrames`・`waitFixed`・`yield`・`waitUntil`・`join`・`Stop` をスクリプトへ公開した（コルーチンの外から待つと例外、コンテキストの上限 256、例外はコルーチンごとに止めて行番号と関数名をログに出す）。再開は ScriptComponent の Tick の直後、`waitFixed` は固定ステップの中。EndPlay・Unbind・リロードでは object の解放の前にそのコルーチンを Abort する（解放の順 EndPlay → Abort → object → context → module は保った）。リロードでは名前と型が一致する float・int・bool・string・Vector3・Quaternion のメンバを BeginPlay の前に新しい object へ写す（`ScriptReloadState`）。`ScriptModuleCache` で（論理パス, 内容のハッシュ）ごとにモジュールを共有し、リロードはソースごとに 1 回のビルドにした。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングを `FileChangeWatcher` へ寄せた（0.25 秒の周期は同じ）。実行時間の見張りは `ScriptExecutionWatch.{h,cpp}` へ移した。`Docs/Architecture/Scripting.md` に仕組みを書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい Scripting の 6 ファイルを含めてコンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: Stats の区間 `ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`・`ScriptRuntime::BuildModule` を足した。1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の前後の値は、起動・計測をしない決まりにより取っていない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
+- Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
+- U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
+- U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)
+- U14 ソースの監視でパスを毎周期解決し直し、リンク先の変更に追従する（差し戻し 3）: 着地(直し 0 回)
+- U15 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 2）
+- Done: 差し戻しの 3 点を直した。(1) コルーチンを 1 つずつ再開する前と `waitUntil` の条件を調べた後に、ScriptComponent と持ち主の Entity の状態（破棄予約なし・階層で有効・Tick 可、束縛が fault でない）を確かめ、進められなければその回の再開をやめて待ちの残りも減らさない。条件が成立した後に止めたコルーチンは、次に進められるフレームで条件を調べ直さずに再開する（固定ステップの `waitFixed` も同じ確かめをする）。(2) 大域変数の初期化中に同じスクリプトを束縛して内側が先にモジュールを公開した場合、外側はビルドの後に公開済みのモジュールへ参照を移して自分のモジュールを捨てる（同じ論理パスと内容のモジュールは常に 1 つ）。(3) ソースの監視が有効なビルドでも、スクリプトのパスを 0.25 秒の周期ごとに解決し直し、リンク先が変わったら新しい実体を監視に足して読み比べる（解決に失敗した周期は直接読む）。`Docs/Architecture/Scripting.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 1c53b5d で終了コード 0（ScriptModuleCache・ScriptCoroutine・ScriptRuntime・ScriptSourceTracker を組み直し Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測（差し戻し 4）: 1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の共有の前後の値は、撮影・計測の確かめは回さない決まり（アプリを起動しない）により取っていない。人が測るときは Debug か RelWithDebInfo の Game で、Stats の `Scripting` カテゴリの `ScriptCoroutine::ResumeFrame`（毎フレームの再開）・`ScriptCoroutine::ResumeFixed`（固定ステップの再開）・`ScriptRuntime::BuildModule`（モジュールのビルド）を見る。共有の効き目は `ScriptRuntime` の `GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` でも分かる。値のまとめは `G18-GR98-CHECK` の done-when に入っている。
+- 人が見るときの見どころ: AngelScript を使うシーンで、`yield()` で待つコルーチンを持つスクリプトの `Tick` から自分の Entity を破棄または無効にすると、その後にコルーチンの続き（ログなど）が出ないこと。資産フォルダ内のリンクを経由して束縛したスクリプトで、リンク先を内容の違うファイルに替えると 0.5 秒前後で再読込が走ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと計測の値のまとめをする（起動しない決まりで今は止まっている）。
+- Notes: 入れ子の束縛での乗り換えでは、外側のモジュールの大域変数の初期化も 1 回走ってから捨てられる（同じ鍵のモジュールを 1 つにすることを優先し、入れ子の束縛は失敗にしなかった）。FileChangeWatcher には監視を外す口が無いので、リンク先を替えた後の古い監視先は残る（読み比べには影響しない）。
+- U16 同じ鍵のモジュールをビルド中なら入れ子の束縛を失敗にし、公開時の乗り換えを消す（判断役の指示 a）: 着地(直し 0 回)
+- U17 監視側の確定の内容と照らし合わせて、読み比べを省くかを決める（判断役の指示 b・c）: 着地(直し 0 回)
+- U18 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる（判断役の指示 d）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-234009 の反復 2）
+- Done: 判断役の指示どおり 2 点を直し、文書を合わせた。(1) 大域変数の初期化中に、ビルド中のモジュールと論理パス・内容のハッシュが同じスクリプトを束縛しようとすると、2 回目のビルドも大域変数の初期化もせずにその束縛を `BindFailed` にし、理由を警告のログに出す（外側のビルドと束縛は続く。別のスクリプトや内容が違う場合の入れ子の束縛は今までどおり）。`ScriptModuleCache::Publish` で公開済みのモジュールへ参照を移す処理は消し、同じ組がもう公開されていればエラーのログを出して失敗にする。(2) `FileChangeWatcher::QuerySettledContent` を足し、`ScriptSourceTracker` は束縛と論理パスが変わっておらず、監視側が内容を確定済みでファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと等しいときだけ読み比べを省く。落ち着き待ちの間は読まずに待ち、それ以外は通知の有無に関わらず直接読み比べる。再束縛の直後にファイルを元の内容へ戻した場合も、確定した内容と使用中の内容が違うので検出する。(3) `Docs/Architecture/Scripting.md` の「ソースの監視」と「モジュールの共有」を今の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 3a96d77 で終了コード 0（Core を組み直して Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: コルーチンの再開（`ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`）とモジュールのビルド（`ScriptRuntime::BuildModule`）の Stats の区間と、`GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` の口は置いた。値の測定と記録は起動を伴うので、判断役の判断で `G18-GR98-CHECK` に回した。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトを保存して変更が 0.25〜0.5 秒で反映されること、保存した直後に元の内容へ戻しても元の版に戻ること。大域変数の初期化から同じスクリプトを持つ Entity を作ると、その束縛だけが失敗し警告のログが出ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
+- U19 落ち着き待ちの確認を束縛の変更より先に行い、基準を取る前の読み取り失敗も落ち着き待ちにする（反復 2 の差し戻し 1・2）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-14、run 20261214-000720 の反復 1）
+- Done: 差し戻しの 2 点を直した。(1) `ScriptSourceTracker` は監視先を解決できた束縛について、最初に `FileChangeWatcher` へ書き込みが落ち着いたかを問い、落ち着き待ちなら束縛・パス・クラス名が変わっていても読まずに待つ。束縛と論理パスの一致は、読み比べを省く条件（確定済み・存在する・確定した内容のハッシュが使用中のソースと等しい）にだけ使う。(2) `FileChangeWatcher::QuerySettledContent` は基準の有無より先に落ち着き待ちを見て、登録後の最初の観測でファイルを読めなかった場合も落ち着き待ちを返す（まだ一度も観測していないときだけ不明）。`Docs/Architecture/Scripting.md` の「ソースの監視」を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 44bf2c3 で終了コード 0（新しく構成して FileChangeWatcher・ScriptSourceTracker・ScriptCoroutine・ScriptModuleCache・ScriptRuntime・ScriptReloadState を含めてコンパイルし、Core.lib と Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
+
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラで +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` をそのまま再提出し、`Commit` すると +2 EV が残ります。`RenderingCoordinator.cpp:7425` で付いた登録 ID を `CameraDirector.cpp:40` が入力元とみなし、元の 0 と一致しないためです。
+## G14-GR61-LAYERS 統合ブランチの取り込み後の読み直しと仕上げ(2026-12-14、run 20261214-001218 の反復 1、完了)
+- Done: この反復ではコードを変えていない。前の実行(run 20261213-184025)は、反復 1 で `PushShot`・`UpdateShot` を直してタスクのブランチに入れた。反復 2 では統合ブランチ `feature/scene-launcher` を取り込み、`Game/GameApplicationHandler.cpp`・`CameraDirector.cpp`・`CameraDirector.h` の衝突を解いてビルドを通したが、記録を書く前に利用枠が切れて止まった。この反復では取り込んだ後のコードを読み、完了条件を満たしていることを確かめて、仕上げのビルドを通した。
+- 取り込んだ後のコードの状態: 統合ブランチから入ったのは、パストレーサーの連番の書き出し(`CameraDirector::SetSequenceFrame`)と、書き出し中にカットシーンの再生を外から進める設定(`CutsceneGameModeConfig::DrivePlayer`)。このタスクの変更は残っている。主カメラが Director の最後に書いた値のまま出し直されたかの判定(据え置きの判定)と、控えた入力へ戻す処理は、private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとまっている。`SubmitGameCamera`・`PushShot`・`UpdateShot` は、受け取ったカメラを保存する前にこの関数を呼ぶ。即時の提出 `SubmitGameCameraImmediate` は `SubmitGameCamera` を呼ぶ。カットシーンのモードは `MakeCutsceneGameModeCreator` で作り、場所の基盤のレイヤーを置く `WrapGameModeCreatorWithPostProcessLocation` を通して登録する。
+- 完了条件 (1) の手順を、取り込んだ後の `CameraDirector.cpp` でたどった結果(値は露出補正。主カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空。連番を使わない再生では `m_SequenceFrame` が 0 なので、取り込みで入った連番の分岐は通らない):
+  - 時間 0 の `PushShot` と `Commit`: Director はまだ何も書いていないので据え置きとは判定されず、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2 になる。`WriteCamera` は `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が同じ 11 で値が `m_AppliedPost` と等しいので、据え置きと判定して保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、主カメラは +2。
+  - 1 秒の線形の `ReleaseShot`: カメラの補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点も目標も −2 なので補間の結果は −2 で、`m_InputPost` も −2 のまま。レイヤーの結果は線形の半分の +1 で、これを主カメラに書く(`m_AppliedPost` も +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間もショットのレイヤーの解除も経過 1.0 秒で終わり、レイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にして、−2 のカメラをそのまま主カメラに書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`CameraDirector.cpp`・`PostProcessLayers.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` までリンクした。エラーの行は 0 件。試験は作らず回していない。Game も起動していない(どちらも決まり)。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャーから各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: ランナーが回す評価(危険地帯: カメラの確定の順)。カットシーンのショットの post は GR66。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 取り込みの衝突で `PROGRESS.md` は統合ブランチ側を採ったので、このタスクの前の記録(2026-11-29 から 2026-12-13 までの仕上げと差し戻しの直し)はこのファイルから外れている。内容は `git show 071f169ae:PROGRESS.md` で読める。既知の限界は 4 つ。`SourceCameraId` と `CameraId` がともに 0 のカメラは、描画側が `CameraId` に付けた登録 ID が入力元とみなされて控えと一致せず、据え置きと判定されない(上の `要起票` の行)。同じ `SourceCameraId` のカメラを、Director が最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。場所の表・天候の表の値は仮。
+- U5 U1 で書いてレビュー済みのレイヤーの束を、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U6 U2 で書いてレビュー済みの天候の表の部品と仮のデータを、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U3 天候の表をレイヤーの束へつなぎ、Cinematic のモジュールに持たせ、Director の確定で最終のカメラへ書く: 着地(直し 0 回)
+- U4 Game で環境の状態を毎フレームの確定の前に渡し、開発ビルドの起動引数 --postprocess-profile を足す: 着地(直し 0 回)
+## G14-GR61-LAYERS の仕上げ(2026-11-29、run 20261129-145221)
+- Done: ポストプロセスの重ね合わせを毎フレームのカメラの確定に入れた。Cinematic のモジュールが `PostProcessLayers`(中に `PostProcessProfileMixer` を 1 つ)を持ち、`ICinematicModule::GetPostProcessLayers()` で返す。`CameraDirector::Commit` は先頭で Unscaled の dt(有限で正のときだけ。ほかは 0)で束を進め(目標も遷移も無い早期 return のフレームでも進む)、`Commit` と `SubmitGameCameraImmediate` が描画へ渡す proxy にだけ、束の出力が bValid のときに `PostProcess` を書く。どのレイヤーも空なら入力の `PostProcess` のまま(既定は bValid=false で今の見た目)。次のブレンドの起点(`m_LastOutput`)には重ね合わせを掛けない。ショット: `CameraShotState` に `bOverridePost`・`Post` を足し、最上段が替わる `PushShot`(blendIn の時間と曲線)・最上段の `ReleaseShot`(blendOut)・最上段の `UpdateShot`(時間 0)でショットのレイヤー(最上段)を合わせる。場所: `SetBaseProfile(name, seconds)`(`Assets/PostProcess/<name>.ppprofile.json`)。天候: `Assets/PostProcess/weather.ppmap.json`(postprocess-weather.v1。雨量・雲量・霧の区間ごとのプロファイル名と重み。値は仮。仮のプロファイル `weather_rain`・`weather_overcast`)を、Game の `OnLateUpdate` が `EnvironmentSystem` の解決の後・`Commit` の前に渡す `SetWeatherInputs(MakePostProcessWeatherInputs(GetState()))`(環境が無効なら nullptr)で評価し、`Advance` の中で `SetWeatherProfile`/`ClearWeather` する。霧・空との色合わせは `SetWeatherTint` の口まで(空の評価はしない)。プロファイルと表は `TextAssetReloadTracker` でホットリロードし、壊れた表は前の値を保つ。開発ビルドの起動引数 `--postprocess-profile=<name>`(指定時だけ基盤のレイヤーを時間 0 で置く。名前が空・読めないときは起動引数の誤りとして起動を止める)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、変えたファイルの警告・エラー 0 件(出力は `.harness/runs/20261129-145221/verify-G14-GR61-LAYERS-U4-game-build.txt`)。`NorvesModule_Cinematic` の単独のビルドも終了コード 0。ctest の行は回していない(試験は作らない・回さない決まり)。
+- 人が見るときの見どころ: 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目が前と変わらないこと(どのレイヤーも空なので書かない)。`--postprocess-profile=weather_rain` のように `Assets/PostProcess` のプロファイル名を付けて起動すると、そのグレーディングが基盤のレイヤーとして全体に掛かる。`--rain=1` など環境を有効にする起動引数で入ると、表の `weather_rain` が表の `BlendSeconds` かけて効いてくる。起動中に `weather.ppmap.json` かプロファイルを書き換えると、次の確定から替わる。
+- Next: GameMode ごとの場所のプロファイル(各 GameMode の Enter で `SetBaseProfile`)と、カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない(既存の試験・ctest も回していない)。採った判断: `SetWeatherInputs` が一度も呼ばれていない間は天候のレイヤーを触らない(手で置いた `SetWeatherProfile` を保つ)。Game は毎フレーム呼ぶので、環境が無効なら天候のレイヤーは外れる。読めなかった天候のプロファイルの名前は、表を読み替えるか表の選ぶ名前が変わるまで読み直さない(毎フレームのファイルの読み込みと警告を避ける)。そのため、表が名指ししたプロファイルのファイルを起動中に後から置いても、表を書き換えるまで効かない。`UpdateShot` は上書きの有無か中身が変わったときだけ時間 0 で合わせ(同じ中身なら遷移を切らない)、`ClearShotOverride` の時間 0 はフェードアウトの途中でも即時に外す(カット・`Reset`)。Release では `--postprocess-profile` を読まない。
+- U7 天候の表が読めない名前を指しても今の天候を保って追い続け、明示のカットでショットのレイヤーを即時に確定する: 着地(直し 0 回)
+- U9 GameMode の場所の指定で基盤のレイヤーを置き、その場所を離れたら外す: 着地(直し 0 回)
+- U8 直接書き・据え置きの主カメラにもレイヤーを重ね、最後の解除を描画側へ届ける: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-11-29、run 20261129-145221)
+- Done: 評価の差し戻し 4 件を直した。(1) 直接書き・据え置きの主カメラ: `CameraDirector::Commit` の素通し(ショットもカメラの提出も遷移も無いフレーム)でも、その時点の主カメラ(ランチャー・`FreeCameraRig`・Grassland などが `RenderWorld::SetMainCamera` に直接書いた値、誰も書かなければ据え置きの値 = 合成前の proxy)を `GetRenderingCoordinator().GetMainCamera()` で読み、束の出力が有効なら `PostProcess` に載せて書き戻す(同じ値なら書かない)。書き戻すときは `CameraId` を 0 にして `SourceCameraId`・`CutSerial` を読んだ値のまま保ち、TAA の履歴を切らない。出力が空になったら、Director が最後に載せた値(`m_AppliedPost`。`WriteCamera` と素通しの書き戻しが覚え、`Reset` でも引き継ぐ)がまだ載っているときだけ既定(bValid=false)に戻す。直接書きが別の値で上書きしていれば触らない。どのレイヤーも空で前に載せていなければ一切書かない(`SetMainCamera` の回数も今のまま)。(2) 場所: モード名 → 場所のプロファイル名・秒数(既定 2 秒)の表 `Assets/PostProcess/locations.pplocations.json`(postprocess-locations.v1。同梱の表は空)と、`IGameMode` の包み `PostProcessLocationGameMode`(内側の Enter が成功してから `SetBaseProfile`、Suspend では保ち Resume で置き直し、内側の Leave の後に、置けていた基盤を同じ秒数で `ClearBaseProfile`)を足し、Game の `registerMode` で表に載ったモードだけを包む。開発ビルドで `--postprocess-profile` を指定したときは包まない(引数が勝ち、モードを離れても引数の基盤は残る)。(3) 天候の表が読めないプロファイルを指したとき: 読めなかった候補も `TextAssetReloadTracker` で追い続け、読めない間は今の天候のレイヤーと重みを保ち、同じ名前のファイルが置かれて読めた周期から表の `BlendSeconds` で切り替える(前の記録の「表を書き換えるまで読み直さない」はやめた)。(4) ショットの明示のカット: `PushShot`・`ReleaseShot` では目標が同じプロファイルでもショットのレイヤーの残りの補間を即時に確定する(同値の省略は毎フレームの `UpdateShot` だけ)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`。`CameraDirector.cpp`・`PostProcessLocationGameMode.cpp`・`CinematicModule.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、変えたファイルの警告・エラー 0 件(ビルドした単位の作業ツリーのソースは項目の先頭と同じ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は回していない(試験は作らない・回さない決まり)。Game の起動・撮影はしていない(決まり)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 採った判断: 素通しの書き戻しで外すときは、元の値でなく既定(bValid=false)に戻す(Game・モジュールに主カメラの `PostProcess` を自分で書くシーンが無いため)。場所の表は起動時に一度だけ読む(ホットリロードしない。表が名指しするプロファイルは束がホットリロードする)。既知の限界: Director を通さずに主カメラを書くシーンでは、レイヤーの重ね合わせが直接書きの後の同じフレームの `Commit` で 1 回余分に `SetMainCamera` する(レイヤーが有効な間だけ)。前の記録の既知の限界のうち「読めなかった天候のプロファイルは表を書き換えるまで効かない」は無くなった。done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない。
+- U10 プロファイルの読み込み元に、即時に読み直す口と最新の読み込み・解析が成功しているかを返す口を足す: 着地(直し 0 回)
+- U12 据え置きの主カメラから最後のレイヤーが外れたら、上書きする前の入力の PostProcess へ戻す: 着地(直し 0 回)
+- U11 一度読めなかった・壊れた名前のプロファイルを、明示の再指定と天候の表の再選択で読み直し、読めたときだけ切り替える: 着地(直し 0 回)
+## G14-GR61-LAYERS の再開の直し(2026-11-29、run 20261129-203842)
+- Done: 評価の差し戻し(反復 4)の 3 件を直した。(1) 据え置きの主カメラ: `CameraDirector` が上書きする前の入力の `PostProcess` を `m_InputPost` に控え(`WriteCamera` と、呼び手が書き直した主カメラを読む `ApplyLayersToMainCamera`)、最後のレイヤーが外れたときに主カメラが Director の書いた値のままなら控えた入力を書き戻す。`PostProcessSettings{}` は書かない(既定のカメラは bValid=false、固有の設定を持つカメラはその設定へ戻る)。`Reset` でも引き継ぐ。(2) 一度読めなかった名前: `PostProcessProfileSource` に `Reload()`(追跡器を Reset して即時に読み直す)と `IsCurrentValid()`(最新の読み込みと解析が成功しているときだけ true。解析の失敗は同じ内容の間保つ)を足した。`SetBaseProfile`・`SetWeatherProfile` の明示の再指定は、既存の読み込み元が不正か、どのレイヤーにも割り当てられていない(Poll されず古い)なら読み直してから判定し、読めたときだけ適用する。(3) 天候の表の再選択: 今と違う候補へ移り始めた最初のフレームだけ読み直し、以後は毎フレームの Poll で追い、最新が正常なフレームで切り替える。未配置・壊れている間は、以前に読めたことがあっても今の天候のプロファイルと重みを保つ。`Advance` は割り当て中の目標の `Original` と読み込み元の最後の正常値を比べて取り込むので、別の経路の読み直しで変更を取りこぼさない。同じ読み込み元を 1 フレームに 2 回 Poll しない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、`build\Game\Debug\Game.exe` を生成。`CameraDirector.cpp`・`PostProcessLayers.cpp` に警告・エラー 0 件(範囲外の `MSB8065` 1 件と `LNK4099` は前から)。`Core` と `NorvesModule_Cinematic` の単体のビルドも終了コード 0(1 回目は同時に走ったビルドのヒープ不足 C1060 で落ち、`_CL_=/MP1` で再実行して通った)。試験は作らず・回さず、Game は起動していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 基盤・初回の失敗のあと再指定: 場所の表に載った名前のファイルが無い状態で入場し、ファイルを置いて入り直すと適用される(`SetNamedProfile` の読み直しの分岐)。`--postprocess-profile` も同じ道。
+  - 基盤・以前は読めたファイルが壊れたあと再指定: 壊れている間は今の基盤を保ち、直した後の次の入場で適用される。
+  - 基盤・壊れたファイルを直す(ホットリロード): 壊れている間は前の値、直した後は 0.25 秒以内の次の `Advance` から新しい値へ(遷移中なら残り時間で)。
+  - 天候・初回の失敗のあと再選択: 表が選んだ候補を覚えて毎フレーム追い、ファイルを置いたフレームで候補とその行の重みへ切り替わる。いったん離れて再選択すれば即時に読み直す。
+  - 天候・以前は読めたファイルが壊れたあと再選択(B→A→B): B が壊れている間は A とその重みのまま。B を直すと B とその行の重みへ移る。
+  - 天候・壊れたファイルを直す: 基盤と同じく前の値を保ち、直した後の `Advance` から反映。表が今と同じ名前を選ぶ間は重みだけを更新する。
+  - ショット・上の 3 つのファイルの分岐: ショットの post は `CameraShotState` の値で渡り、ファイルを読まないので当てはまらない。
+  - 固有の設定を持つカメラに重ね、外す(基盤・天候・ショット共通。Director の書き込みの口は同じ): `bValid=true` の固有の設定の主カメラを 1 回だけ直接書いて据え置き、レイヤーを重ねてから外すと元の設定に戻る。既定の主カメラは bValid=false に戻る。毎フレーム直接書く呼び手(ランチャー)では、外した後は呼び手の値のままで Director は書き足さない。ゲームカメラの提出が途切れて素通しに移ったフレームで外れても、最後に提出された入力の値へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「外すときは既定(bValid=false)に戻す」は、上書き前の入力へ戻す形に替えた。採った判断: 天候の候補のファイルが壊れている間は、候補が前に読めた値を使わず今の天候を保つ。明示の再指定で、ほかのレイヤーに割り当て中で正常な読み込み元は読み直さない(毎フレームの Poll で新しい)。既知の限界: 呼び手が Director の直前の書き込みとまったく同じ `PostProcess` を直接書くと Director の書いた値と見分けられず、外したときに前に控えた入力へ戻る。done-when (4) の試験は外した欄に従って作っていない。場所の表と天候の表の値は仮のまま。
+- U13 控えた入力と書いた値を主カメラの SourceCameraId と組で持ち、別のカメラへ前の値を書き戻さない。据え置きの判定を毎フレーム続ける: 着地(直し 1 回)
+## G14-GR61-LAYERS の仕上げ(2026-12-12、run 20261212-162556)
+- Done: 評価の差し戻し(2026-11-29 の反復 1)と、判断役が書き足した done-when (1) の「据え置き」の決まりを入れた。`CameraDirector` は控えた入力(`m_InputPost`)と書いた値(`m_AppliedPost`)を、描画側が解決した主カメラの `SourceCameraId` と組で持つ(`WriteCamera` の書き込みの後と、`ApplyLayersToMainCamera` が入力を取り直すときに記録し、`Reset` でも引き継ぐ)。据え置きは「記録と同じ `SourceCameraId` で、`PostProcess` が Director の最後に書いた値と等しいこと」と判定し、別の `SourceCameraId` へ替わったら控えを捨てて新しいカメラの値を入力として取り直す。前のカメラの値を別のカメラへ書き戻さない。あわせて、Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった先頭の早期終了を、主カメラが一度も設定されていない(両方の ID が 0 で記録とも一致しない)ときだけに直した。書き込みの世代は持たず、`RenderingCoordinator` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `EXIT=0`、`CameraDirector.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、エラー 0 件(警告は範囲外の `LNK4099` など前からのもの)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 別のカメラへの切り替え: 既定のカメラ A にレイヤーを重ねたあと、同じ値を固有の設定に持つカメラ B を直接書いてからレイヤーを外すと、B は自分の設定のまま(A の控えを書き戻さない)。
+  - 据え置きのカメラ: 一度だけ書いて据え置いたカメラにレイヤーを重ねると、遷移の続きが毎フレーム届き、外すと元の値(既定なら bValid=false、固有の設定ならその設定)へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 既知の限界: 同じ `SourceCameraId` のカメラを、呼び手がたまたま Director の最後に書いた値とまったく同じ `PostProcess` で出し直すと据え置きとみなし、外したときに控えた入力へ戻る(done-when (1) の決まりどおり)。done-when (4) の試験は絶対規則 11 に従って作っていない。場所の表と天候の表の値は仮のまま。撮影・計測の確かめは回さない決まり。
+- U14 場所の表をレイヤーの束に持たせてホットリロードし、入場中のモードの対応を取り直す。同名の再指定で失敗中の読み込み元を読み直す: 着地(直し 0 回)
+- U15 場所の包みを入退場の通知だけにして全モード(カットシーンを含む)を包み、起動時の一度きりの表の読み込みをやめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-12、run 20261212-162556 の反復 3)
+- Done: 評価の差し戻し(反復 1)の 3 件を直した。(1) 場所の表のホットリロード: 場所の表 `Assets/PostProcess/locations.pplocations.json` は `PostProcessLayers` が `TextAssetReloadTracker` で追い、`Advance` と入退場の通知のたびに読み直す。正常な新しい表を採ったら、入場中のモードの並びを上から調べて最上段の「表に載ったモード」の行で基盤を置き直し(行が無くなれば、場所が置いた基盤だけを記録した秒数で外す)、壊れた・消えた表は前の表を保つ。包み `PostProcessLocationGameMode` は行の写しを持たず、モードの ID で `EnterLocation`(内側の Enter が成功したとき)・`LeaveLocation`(内側の Leave の後)・`ResumeLocation`(内側の Resume の後)を伝えるだけにし、表に載っているかに関係なく全モードを包む(起動後に行を足したモードにも効く)。起動時の一度きりの読み込み `LoadPostProcessLocationTable` は消した。表に無いモードを上に積んだときは、その下の場所の基盤を引き継ぐ。(2) 同名の明示の再指定: `SetBaseProfile`・`SetWeatherProfile` の同名の早期終了を、その読み込み元の最新の読み込みと解析が正常なときだけにし、失敗中なら即時に読み直して、読めれば適用する。(3) カットシーン: `MakeCutsceneGameModeCreator` を足し、Game は `CutsceneMode` を環境・音の包みを通さず、場所の包みだけを通して登録する(`RegisterCutsceneGameMode` は同じ生成関数を使い、振る舞いは同じ)。開発ビルドで `--postprocess-profile` を指定したときは、カットシーンを含む全モードを場所の包みで包まない(引数が勝つ)。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`。`CutsceneGameMode.cpp`・`PostProcessLocationGameMode.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`build\Game\Debug\Game.exe` まで、エラー 0 件(警告は前からの `LNK4099` だけ)。`rg -n "LoadPostProcessLocationTable|PostProcessLocationTable locations" Game Library` は該当なし。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - カットシーン: 表に `CutsceneMode` の行を足してカットシーンを Push すると、その基盤が掛かり、終わって下のモードへ戻ると下のモードの行(無ければ基盤なし)へ戻る。下のモードの環境設定は前と同じく触らない。
+  - 同名の再指定: 場所の基盤のファイルを壊してから直し、同じ場所へ入り直すと、0.25 秒の周期を待たずに直した値が掛かる。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(同梱の場所の表は空で、どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「場所の表は起動時に一度だけ読む」と「表に載ったモードだけを包む」は、この直しで束のホットリロードと全モードの包みに替えた。前の記録(2026-12-12 の仕上げ)の「Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった」は理由の説明が誤り(描画側が主カメラの `CameraId` を自分の登録した ID で上書きする)で、直した後のコードの振る舞いは done-when (1) の決まりどおり。既知の限界: 開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の主カメラを値ごと写して自分の `SourceCameraId` で書くので、一度だけ書いて据え置いたシーンのカメラでこれらを入れて切ると、Director の書いた値が新しい入力として控えられ、後でレイヤーを外しても元の値へ戻らない。場所の表と天候の表の値は仮のまま。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U16 据え置きの判定をゲームカメラの提出(通常・即時)・ショット・直接書きへの重ねの全経路で共通にし、据え置きの提出では控えた入力を上書きしない: 着地(直し 0 回)
+- U17 場所の基盤を置いたモードを控え、そのモードが積みから外れたら下のモードの基盤が読めなくても外す: 着地(直し 0 回)
+  - 場所の表のホットリロード: Rendering3DTest などに入った状態で `locations.pplocations.json` にそのモードの行(`mode`・`profile`・`blendSeconds`)を足すと、0.25 秒以内の次の確定から行の秒数で基盤が掛かる。行を消すと同じ秒数で外れ、別のプロファイル名へ書き換えると切り替わる。表を壊すと前の表のまま。
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261212-225651 の反復 1)
+- Done: 評価の差し戻し(反復 3)の 2 件を直した。(1) 据え置きの判定: 主カメラが Director の書いた値のまま据え置かれているか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた値と等しい)の判定を 1 つの関数にまとめ、ゲームカメラの通常・即時の提出、ショット、直接書きの主カメラへの重ねのどの経路も同じ判定を通す。据え置きの提出では控えた入力の PostProcess を上書きせず、再提出と最後のレイヤーの解除が同じフレームに重なっても控えた入力へ戻す。即時提出が据え置きだったときは、同じフレームの Commit が Director の書いた値を入力と取り違えないよう、提出の控えの PostProcess を控えた入力に置き換える。(2) 場所の基盤: 基盤を置いたモードを控え、そのモードが積みから外れた(または表から行が消えた)ときは、下のモードのプロファイルが読めなくても、控えた秒数で基盤を外して警告(`POSTPROCESS_LOCATION cleared_on_failure=1`)を出す。基盤を置いたモードが積みと表に残っていて、切り替え先が読めないだけなら前の値を保つ。同じ名前を下のモードが引き継ぐときは、基盤を置き直さず控えのモードだけを移す。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が U16・U17 のそれぞれの作業ツリーで `exit_code=0`、`build\Game\Debug\Game.exe` まで生成し、変えたファイルのエラー・警告は 0 件(`.harness/relay/G14-GR61-LAYERS-U16-verify.txt`・`G14-GR61-LAYERS-U17-verify.txt`)。U17 の初回は、使い回しのビルドフォルダに残った古いプロジェクトが今は無い `Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp` を参照して `exit_code=1` になり、CMake が作り直した後の同じコマンドで通った。2 つの変更は触るファイルが重ならず、互いの関数も使わない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 据え置きの再提出: レイヤーが掛かった状態で、主カメラを読んで同じまま提出し直すシーンでも、最後のレイヤーを外すと元の見た目(既定のカメラなら bValid=false、固有の設定を持つカメラはその設定)へ戻る。
+  - 場所の基盤の外し: 場所の表で下のモードに置いていないプロファイル、上のモードに読めるプロファイルを指定し、上のモードを Push してから Pop すると、Pop の時点で上のモードの基盤が外れ、警告が出る。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の場所の表の欄名を、実際の解析処理の `mode`・`profile`・`blendSeconds` に直した。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U18 ゲームカメラの据え置きの再提出は、カメラの補間の前に控えた入力の PostProcess へ戻す: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-090546 の反復 1)
+- Done: 人の判断に従い、評価の指摘 1 件だけを直した。ショットの終わりのブレンド中に、ゲームが主カメラを読んでそのまま出し直すと、カメラの補間が PostProcess を Director の書いた値との間で混ぜ、その途中の値を新しい入力と見て、戻す先の露出などが上書きされていた。`SubmitGameCamera` で提出を受けた時点で据え置きか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた有効な値と等しいか)を確かめ、据え置きなら控えた入力の PostProcess に置き換えてから補間に使う。判定は `CaptureInputPost` と同じ式を状態を変えない関数 `IsHeldPost` に切り出して共有した。補間の目標・遷移の起点・次の起点(`m_LastOutput`)に Director の書いた値が入らない。即時の提出も同じ入口を通るので、ブレンド中・ショット中の即時の提出も同じく直る。前の評価で確かめた `WriteCamera`・`ApplyLayersToMainCamera`・即時の提出の後処理は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は単位の作業ツリーと仕上げの両方で終了コード 0。`CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `build\Game\Debug\Game.exe` まで生成し、エラー 0 件、変えたファイルの警告なし(`.harness/relay/G14-GR61-LAYERS-U18-verify.txt`・`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、ショットを時間をかけて外す間もゲームが主カメラを読んで出し直すシーンで、ブレンドが終わると元のカメラの設定に戻ること。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。
+- U19 ショットの PushShot・UpdateShot でも、受け取ったカメラを保存する前に据え置きの判定を通し、判定と戻しを 1 つの関数にまとめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-184025 の反復 1)
+- Done: 評価の指摘 1 件を直した。カットシーンなどが主カメラを読んで、そのままショットのカメラとして渡すと、渡された `PostProcess` は Director 自身が書いた重ね合わせの結果になっている。`PushShot` と `UpdateShot` はこれをそのまま保存していたので、その値が次のカメラの補間の起点(`m_LastOutput`)に残り、ショットを時間をかけて外す途中の値が「戻す先の入力」(`m_InputPost`)を上書きして、最後に元の設定へ戻らなかった。直した後は、`PushShot` と `UpdateShot` が受け取ったカメラを保存する前に、`SubmitGameCamera` と同じ判定(`IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess)`)を行い、Director の書いた値のままなら `PostProcess` を `m_InputPost` に戻す。判定と戻しは private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとめ、`SubmitGameCamera`(即時の提出 `SubmitGameCameraImmediate` はこれを呼ぶ)・`PushShot`・`UpdateShot` の 3 つが、受け取った値の写しをこの関数に通してから保存する。即時の提出の後にあった同じ結果になる重複した戻しは消した。変えたのは `CameraDirector.h` と `CameraDirector.cpp` だけ。
+- 止まった記録の手順をコードでたどった結果(露出補正の値。カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空):
+  - 時間 0 の `PushShot` と `Commit`: まだ Director は何も書いていないので据え置きではなく、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2、`WriteCamera` が `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が 11 で値が `m_AppliedPost` と同じなので据え置きと判定し、保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、`m_InputPost` は −2、主カメラは +2。直す前はここで `m_LastOutput` に +2 が入っていた。
+  - 1 秒の線形の `ReleaseShot`: 補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点 −2 と目標 −2 の補間は −2(同じ値どうしの補間は `BlendLinear` などが元の値をそのまま返す)。`m_InputPost` は −2 のまま。レイヤーの結果は +2 と中立の 0 の中間の +1 で、主カメラに +1 を書く(`m_AppliedPost` は +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間は経過 1.0 秒で終わり、ミキサーの遷移も終わってレイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にし、主カメラに −2 を書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は、単位の作業ツリー(`.harness/relay/G14-GR61-LAYERS-U19-verify.txt`)と仕上げ(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)の両方で終了コード 0。どちらも `CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` まで生成した。エラーは 0 件で、警告は FreeType の CMake の互換の 1 件だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは BOM 付きの CRLF のまま。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定と戻しの関数は、受け取った値の写しに掛けてから保存する形にそろえた(保存の前に判定する、という条件に文字どおり合わせるため)。即時の提出は今までどおり受け取ったままのカメラを `WriteCamera` に渡す(書き込みの側の判定 `CaptureInputPost` が同じ述語を見るので、結果は変わらない)。既知の限界は前の記録のまま: ショットのカメラが主カメラと別の `PostProcess` を持つ場合は、ショットの間はそのカメラの値が入力として控えられる(レイヤーが無いときに主カメラへ出る値と同じ)。同じ `SourceCameraId` のカメラを、たまたま Director の最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。
+
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。

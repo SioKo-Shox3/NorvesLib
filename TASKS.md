@@ -8508,7 +8508,7 @@
 - notes: ロードマップ 2880 行（共通の完了条件: 起動画面の 3 視点と metrics.json が変更前と一致し PNG を開いて見る）と 2876 行（シャッター角の筋）、絶対規則 7。トーンマップ（GR61）・前のカメラ・DOF・後処理の並び（GR62）は全シーンの描画の経路を通るので、ランチャーの全シーンを撮る。シーンの id は G5-GR30-TAA-SCENES-CHECK と同じ並び。`-GameArgs` は先頭の `--` を除いたカンマ区切り（G7-GR49-ENV-INTERFACES の notes。CaptureStartupScene.ps1:108-109）。`-OrbitRenderedFrames` は描画フレーム数の並び（CaptureStartupScene.ps1:129）。golden（RenderingGolden*）の数値の確かめは実装の項目の verify が受け持ち、ここは目で見る確かめ。性能は測らない。
 
 ## G14-GR61-LAYERS: プロファイルの重ね合わせを毎フレームのカメラの確定に入れ、場所・天候・ショットのレイヤーを結線する
-- status: todo
+- status: done
 - after: G14-GR61-GRADE-PASS, G14-GR62-DIRECTOR, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES
 - gr: GR61
 - needs-gr: GR49
@@ -9318,7 +9318,7 @@
 - notes: G17-S1・G17-S2 は G17-GR33-STATIC-IMPORT の notes。ロードマップ 3053 行は「NVSKEL は GR32 の 0.2 ヘッダが予約した ExtraVertex 領域を使う」とだけ書くが、今の骨格つきの主な経路は G2 の `--rig-split`（NVSKEL v1 の 3 資産）なので、両方に入れる。`MeshVertexExtra.h` と接線の生成の関数を共有するため G17-GR33-STATIC-IMPORT の後にした。G2 の `G2-GR82-SKELETON-HINT-LEGACY` などが同じ `SkeletalGltfDecode.cpp` を触るので needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。試験を足す理由: 複数 primitive の連結や影響の縮約で拡張が 1 頂点ずれても、接線がわずかにずれるだけで撮影では見分けにくく黙って起きる。ロードマップ 3051・3053 行、要件 `#### GR33`。
 
 ## G17-GR33-RASTER-STREAM: 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読み、頂点の接線で法線マップの TBN を作る
-- status: todo
+- status: done
 - after: G17-GR33-STATIC-IMPORT, G17-GR33-SKINNED-IMPORT, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR33
 - needs-gr: GR26
@@ -10007,7 +10007,7 @@
 - notes: ロードマップ 3287 行の B4 の後半（Camera・Env・Anim・Audio）と B5（イベント）。GR49（`G7-GR49-ENV-SYSTEM`・`G7-GR49-ENV-INTERFACES`）と GR72（`G8-GR72-SOUND-SYSTEM` ほか）を needs-gr で待つ。GR10・GR11・GR13 の実装は入っていて（G3 の notes: GR98 の名前渡しは当面は添字渡し）、残りは起動の確かめだけなので needs-gr に書かない。UNCERTAIN: `Library/Core/Public/Environment` は今は無く、G7 が作る（paths はその前提）。音の口の置き場（Core の `IAudioService` か Modules/Audio か）は G8 の実装を読んで合わせる。カメラの getter が無い値（ロードマップ 3287 行「getter は未確認」）は作らずに Docs に書く。物理の通知の遅延の時点は、G8 の判定（`GameplayModule::LateTick`。G8-S2）と食い違わないよう、G8 の notes を読んで合わせる。ScriptPhysicsEventTest は Physics を使うので Core の束でなく `PhysicsDynamicsTest` の束に入れる。危険地帯（Public API・Object の寿命・モジュールの境界）なので評価者を通す。試験を足す理由: コールバックの中での増減の破損と購読の解除漏れは、後で落ちるまで黙って起きる。
 
 ## G18-GR98-COROUTINES: AngelScript で wait・yield を使う逐次の処理（コルーチン）を書けるようにし、リロードで数値の状態を引き継ぎ、同じスクリプトのモジュールを共有する
-- status: todo
+- status: done
 - after: G18-GR98-API-CORE, G18-GR101-CHANGE-DETECT
 - gr: GR98
 - done-when: (1) `Library/Core/Private/Scripting/ScriptCoroutine.{h,cpp}` の `ScriptCoroutineScheduler`（自作。contextmgr の add-on は使わない）: レコード {コンテキスト, 関数（delegate も可）, 束縛の slot, 世代, 待ちの種類（秒・実時間・フレーム・固定ステップ・述語・join）, 残り}。`funcdef void CoroutineFn()`、`StartCoroutine(CoroutineFn@)` → ハンドル、`wait(float)`・`waitReal(float)`・`waitFrames(int)`・`waitFixed(int)`・`yield()`・`waitUntil(Predicate@)`・`join(h)`・`Stop(h)`。待ちは `asGetActiveContext()` の UserData で自分のレコードを引いて条件を書き、Suspend する（コルーチンの外から呼んだら例外）。再開は `ScriptComponent` の Tick の直後に行う。所有の Entity の有効・破棄に従い、Entity の深さ優先の順で決定的に再開する。`waitFixed` は FixedTick の中で再開する。EndPlay・Unbind・リロードの解放では、object の解放の前にそのコルーチンを Abort して解放する（object → module の解放の順を崩さない）。例外はコルーチンごとに fault にし、行番号と関数名をログに出す（束縛は止めない）。コンテキストの数に上限を置く（256。仮）。(2) リロードの状態の引き継ぎ（v2-lite）: 旧の object の float・int・bool・string・Vector3・Quaternion のメンバのうち、名前と型が一致するものだけを、BeginPlay の前に新しい object へ写す。コルーチンは引き継がずに破棄し、BeginPlay からやり直す。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングは `FileChangeWatcher` へ寄せる（0.25 秒の周期は変えない）。監視が有効なとき、束縛の直接の読み比べを省いてよいのは、監視側がそのファイルを確定済み（基準がある・落ち着き待ちでない・存在する）で、確定のハッシュがその束縛の承認したハッシュと等しいときだけにする。確定のハッシュが承認と違えば、通知の有無に関わらず直接読み比べる。再束縛の直後に、監視側の確定と同じ内容へファイルを戻した場合も、それ以降の周期で検出して戻す。落ち着き待ちの間は読まずに待つ。(3) `ScriptModuleCache`: モジュールを（論理パス, 内容のハッシュ）で共有し、リロードはパスごとに 1 回のビルドと、該当する束縛の object の作り直しにする。ビルド中（大域変数の初期化中）のモジュールと同じ（論理パス, ハッシュ）の束縛を求められたら、2 回目のビルドも大域変数の初期化もせず、その束縛を失敗にして理由をログに出す。外側のビルドと束縛は続ける。別の鍵の入れ子の束縛は今のまま。共有の前後の比較に使う Stats の区間（コルーチンの再開・モジュールのビルド）と、ビルド数・共有の数を取る口を置く。値の測定と PROGRESS.md への記録は起動を伴うので、このタスクには含めない（G18-GR98-CHECK で行う）。(4) `Docs/Architecture/Scripting.md` に、コルーチン・引き継ぎ・モジュールの共有・入れ子の束縛の制限・監視との照らし合わせを書く。Debug の Game のビルドが通る。
@@ -10040,9 +10040,9 @@
 - status: todo
 - after: G18-GR126-FIXED-STEP-POLICY, G18-GR126-RANDOM-STREAMS
 - gr: GR99
-- done-when: (1) `InputSystem`（`Library/Core/Public/Input/InputSystem.h`）に `IInputInjectionObserver`（各 `Inject*`（Key・MouseButton・MouseMove・MouseScroll・MouseScrollAxes・RawMouseDelta・GamepadState・Char）と `ReleaseAll` の先頭で呼ぶ）と、ライブの入力を止める口を足す。再生の間は、ウィンドウと XInput の機器から来る注入を捨てる（Esc だけは再生を止めるために通す）。今の正本 → Delegate → Router の順は変えない。(2) `Library/Core/Private/Input/InputRecorder`・`InputReplayPlayer`: 記録は observer、再生は `ApplicationProcessor::Run` の `BeginFrame` の直後にそのフレームの注入を行う。形式 `.nvinput`（版・固定のフレームの刻み・MasterSeed・起動の引数・ビルドの識別（実行ファイルの大きさと更新時刻。仮）のヘッダと、{frame, kind, 引数} の列と、固定の刻みでないときのフレームごとの raw delta）。再生では、固定の刻みの記録も可変の記録も `G18-GR126-FIXED-STEP-POLICY` の Replay の時間の源（`FrameClock` の再生の列）を使い、ヘッダの MasterSeed（`RandomStreamRegistry`）も使う。起動引数 `--input-record=<file>`・`--input-replay=<file>`、再生の間はスクリプトのホットリロードを止める。(3) `--state-trace=<csv>` と `--state-trace-entities=<名前,...>`: 指定の Entity の位置・回転を毎フレーム（固定ステップの後）CSV に出す（Release でもファイルへ書く）。(4) 台本と見本を書く（起動しての実行は `G18-GR99-CHECK`）: `.nvinput` は人が読める行の形式（1 行 1 件）にし、見本の記録 `Scripts/InputReplays/sandbox-walk.nvinput`（sandbox で前進と旋回をする 600 フレーム。手で書いてよい）を置く。`Scripts/Test-InputReplay.ps1`（`Test-M8MinimalPhysics.ps1` の型。`--fixed-frame-dt=1/60 --input-replay=<file> --state-trace=<csv>` で Game を 2 回走らせ、600 フレームの CSV が完全に一致すれば result=pass）と、`Scripts/CaptureScene.ps1` の `-InputReplay <file>`・`-CaptureFrames <n,...>`（`--capture-sequence` の描画フレームへ渡し、metrics.json に replay のファイルのハッシュとフレームを入れる）。(5) 再生を足しても、前からの入力の振る舞いを壊さない: (a) 再生中にウィンドウがフォーカスを失ったら、ゲームパッドの振動の停止と復帰時の機器の baseline の取り直しは、実際のウィンドウのフォーカスで行う。再生の入力の評価（InputSystem・InputMapper・Router のフォーカスと入力の状態）は、再生の上書きのまま保つ。再生が終わった後に、押し続けていたボタンが新しい押下として届かない。再生中にカーソルのモードやクリップが変わっても（フォーカスを失ったときを含む）、ウィンドウから来る絶対位置の基準の取り直し（`InputSystem::ResetAbsoluteMouseTracking`）は遮断中には捨て、再生したマウスの移動量を消さない。再生側が自分で行う取り直し（再生の開始・`ScopedReplayInjection` の中）だけを通し、遮断を解くときに 1 回取り直す。(b) 再生中に XInput から来て捨てた注入を配送の失敗として扱わない。未接続のスロットの 1 秒の問い合わせ間隔を保ち、`入力deviceが未回復のerror` の警告を出さない。振動の停止の再試行は続ける。(c) `--capture-deterministic`（`CaptureScene.ps1 -InputReplay`）と併用しても、固定の刻みの記録はヘッダの刻みで固定ステップが進み、フレームごとの固定ステップの数が通常の再生と同じになる。そのために、記録と再生を始めるフレーム（固定ステップの前）で `FixedStepScheduler` の累積の余りを 0 にし、読み込み待ちの間の刻みの違い（撮影の 1/60 秒と記録の刻み、壁時計）を再生 0 番へ持ち越さない。撮影の描画の時刻は今のまま。(d) 例外でメインループを抜けたときも、入力機器を止める前に再生と記録を閉じ（観測者と遮断を外し、再生の時計とフォーカスの上書きを戻す）、後始末の `DeferReleaseAll` が効く。試験は作らず、Game のビルドで確かめる。
+- done-when: (1) `Scripts/CaptureScene.ps1`: `-InputReplay` を指定したときは、複数視点の撮影(`--capture-views`)を選ばず、視点ごとに Game を起動する。`-Views` を省いた場合もこの形で撮る。`--atmosphere-dump`・`--cloud-dump`・段取りを含む `--camera-script` のように複数視点の撮影が必須になる指定と `-InputReplay` を併せたときは、Game を起動する前に `CAPTURE_SCENE result=fail reason=replay_requires_per_view` で失敗にする。各起動の Game のログに `INPUT_SESSION_START replay=1` が無ければ、その撮影を失敗にする(再生していない撮影を合格にしない)。(2) 固定刻みで記録を始めるフレーム(`InputReplaySession::OnInputFrameBegun` の記録の分岐で、固定ステップの前)では、`FixedStepScheduler` の累積の余りと一緒に `FixedFrameClock` の端数も 0 にする。刻み・有効かどうか・描画に使う累積の時刻(`FixedFrameClock` の累計と `FrameClock` の再生時間の累計)は変えない。こうすると、固定の更新が 60 Hz・`--fixed-frame-dt=1/30` のとき、読み込み待ちが何フレーム続いても、記録の各フレームの固定ステップ数が再生と同じ 2・2・2 になる。(3) Game の Debug のビルドが通る。試験は作らない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Core/Public/Input/InputSystem.h, Library/Core/Private/Input, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/Engine.cpp, Library/Core/Public/Engine/Engine.h, Library/Core/Private/Engine/FixedStepScheduler.h, Library/Core/Private/Engine/FixedStepScheduler.cpp, Library/Core/Private/Scripting/ScriptRuntime.cpp, Library/Core/CMakeLists.txt, Scripts/Test-InputReplay.ps1, Scripts/InputReplays, Scripts/CaptureScene.ps1, Docs/Architecture/InputFoundation.md, Docs/Architecture/Determinism.md, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Input/InputSystem.h, Library/Core/Private/Input, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Public/Engine/ApplicationProcessor.h, Library/Core/Private/Engine/Engine.cpp, Library/Core/Public/Engine/Engine.h, Library/Core/Private/Engine/FixedStepScheduler.h, Library/Core/Private/Engine/FixedStepScheduler.cpp, Library/Core/Public/Engine/DeterministicCapture.h, Library/Core/Private/Engine/FrameClock.h, Library/Core/Private/Scripting/ScriptRuntime.cpp, Library/Core/CMakeLists.txt, Scripts/Test-InputReplay.ps1, Scripts/InputReplays, Scripts/CaptureScene.ps1, Docs/Architecture/InputFoundation.md, Docs/Architecture/Determinism.md, TASKS.md, PROGRESS.md
 - notes: ロードマップ 3302 行（2 入力の記録・再生・決定論）と完了条件 3415〜3417 行・3421 行。選定課題 G18-S5（固定のフレーム時間の引数）は、ロードマップの `--fixed-frame-time` を作らず、G4 が入れた `--fixed-frame-dt=`（ApplicationProcessor.cpp:709-713）を使う（同じ口を二重にしない）。完了条件の FixedFrameTimeTest（毎フレーム 1 ステップ）は `G4-GR02-FIXED-FRAME-CLOCK` の試験（刻み 1/30 で毎フレーム 2 ステップなど）が既に押さえているので足さない。注入の層で記録するので、アクションの写像（GR03）・ゲームパッド（GR04）の後から入った処理も再生で壊れない。保証するのはゲームの状態だけで、画像は RenderThread の非同期・描画フレームの飛ばしで一致を保証しない（ロードマップ 3464 行のリスク）。今の自由飛行カメラの台本（`--camera-script=`、`Game/Input/CameraScript.h`）はカメラ専用の入力の台本で、これとは別に残す。開始は既存の `--wait-for-asset-settle` で揃える。ApplicationProcessor.cpp は大きく共有のファイルなので、新しい処理は別のクラスに置き、引数の解釈と 3 か所のフックだけを足す。`CaptureScene.ps1` も共有なので差分を小さくする。危険地帯（入力の根幹・ApplicationProcessor）なので評価者を通す。試験を足す理由: 再生の取りこぼし・ライブの入力の混入は、再走行の CSV がたまたま近いと気づけず黙って起きる。
 
 ## G18-GR99-DEBUG-VIS: デバッグ描画にカプセル・箱・矢印・折れ線・円・文字と、深度を無視する重ね描き・数秒残す描画を足し、物理の形の可視化・ポーズとコマ送り・どの場面でも使えるフリーカメラを入れる
@@ -11117,7 +11117,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR67-EDITOR-CHECK-P1-P1
 
 ## G19-GR106-SHADER-BUNDLE-P1: 草の GPU 補助を単独で初期化したときも、`--shader-bundle-required` を守ってバンドルに無いシェーダーを変換しない
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: medium
 - done-when: `Library/Core/Private/Rendering/GrassPass.cpp` の `InitializeGrassShaderManager` を直す。
@@ -11167,7 +11167,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR61-LAYERS
 
 ## G17-GR33-RASTER-STREAM-P1: `MeshResource::CreateFromInfo` が 16 ビットのインデックスを 32 ビットとして読み、入力の配列の末尾を越えて読むのを直す
-- status: todo
+- status: done
 - effort: medium
 - done-when: 次を満たす。
   - 今の状態: `MeshResource::CreateFromInfo`(`Library/Core/Private/Resource/MeshResource.cpp:1264–1269`)は、`IndexType` と `IndexDataSize` を見ずに `IndexCount * sizeof(uint32_t)` バイトを写す。`IndexType = UInt16`・`IndexCount = 3`・`IndexDataSize = 6` を渡すと 12 バイトを読み、配列の末尾を 6 バイト越える。インデックスの値も、16 ビットの 2 つをつないだ誤った値になる。
