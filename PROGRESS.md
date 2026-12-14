@@ -15953,3 +15953,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
 - U1 置き場の中を指す絶対パスを置き場からの相対の名前に直して LoadShader と ReloadShader で使う: 着地(直し 0 回)
+
+### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
+- Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
+- Next: なし。
+- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。置き場が相対パスで設定されている場合は絶対パスと一致しないので、今までどおりバンドルに無いものとして扱う。撮影・計測の確かめは回さない決まり。
