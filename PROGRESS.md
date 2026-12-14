@@ -15900,3 +15900,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 視線の保持とそらし、姿勢の縮退、Animator への受け渡しを作る: 着地(直し 0 回)
 - U17 行動の登録表と組み込みの 6 行動を置く(捨てた U4 の切り直し): 着地(直し 0 回)
 - U8 TStateMachine を土台にした 2 段の状態機械を動かす: 着地(直し 0 回)
+- U18 好感の状態と写しの表を置く(捨てた U5 の切り直し): 着地(直し 0 回)
