@@ -7,6 +7,7 @@
 #include "Math/GeometryTypes.h"
 #include "Math/Matrix4x4.h"
 #include "Rendering/MaterialTypes.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Rendering/RenderTypes.h"
 #include "RHI/RHITypes.h"
 #include "Thread/Atomic.h"
@@ -85,7 +86,8 @@ namespace NorvesLib::Core::Rendering
                               Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes,
                               Container::VariableArray<Container::String>&& slotNames,
                               Container::VariableArray<Skeletal::SurfaceSampleRecord>&& surfaceSamples,
-                              Skeletal::SkinLodTablesV1&& lodTables);
+                              Skeletal::SkinLodTablesV1&& lodTables,
+                              Container::VariableArray<MeshVertexExtra>&& vertexExtras = {});
 
         [[nodiscard]] bool HasValidRenderData() const
         {
@@ -110,6 +112,16 @@ namespace NorvesLib::Core::Rendering
         [[nodiscard]] const Container::VariableArray<SkinnedMeshVertex>& GetVertices() const
         {
             return m_Vertices;
+        }
+
+        [[nodiscard]] const Container::VariableArray<MeshVertexExtra>& GetVertexExtras() const
+        {
+            return m_VertexExtras;
+        }
+
+        [[nodiscard]] bool HasVertexExtras() const
+        {
+            return !m_VertexExtras.empty() && m_VertexExtras.size() == m_Vertices.size();
         }
 
         // 索引は LOD0 の後ろに LOD1 以降が続き、部位ごとの各 LOD の FirstIndex はこの全体での位置を示す。
@@ -147,6 +159,7 @@ namespace NorvesLib::Core::Rendering
     private:
         SkinnedMeshHandle m_Handle;
         Container::VariableArray<SkinnedMeshVertex> m_Vertices;
+        Container::VariableArray<MeshVertexExtra> m_VertexExtras;
         Container::VariableArray<uint32_t> m_Indices;
         Container::VariableArray<Skeletal::SkeletalSubMesh> m_SubMeshes;
         Container::VariableArray<Container::String> m_MaterialSlotNames;
@@ -205,6 +218,8 @@ namespace NorvesLib::Core::Rendering
         uint64_t ComponentId = 0;
         uint64_t PreparationEpoch = 0;
         bool bUsesPreviousPalette = false;
+        // 頂点ごとの拡張データ。資産に拡張がない場合は空。
+        RHI::BufferPtr ExtraVertexBuffer;
 
         [[nodiscard]] bool IsValid() const
         {
