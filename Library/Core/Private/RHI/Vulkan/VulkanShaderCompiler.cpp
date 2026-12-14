@@ -2,13 +2,64 @@
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
 
-#include <shaderc/shaderc.hpp>
-
+#include <cstdio>
 #include <cstring>
 #include <string>
 
+#include <shaderc/shaderc.hpp>
+#include <vulkan/vulkan_core.h>
+
 namespace NorvesLib::RHI::Vulkan
 {
+    namespace
+    {
+        constexpr auto TargetEnvironment = shaderc_target_env_vulkan;
+        constexpr auto TargetVersion = shaderc_env_version_vulkan_1_2;
+        constexpr auto OptimizationLevel = shaderc_optimization_level_performance;
+
+        constexpr const char* GetEnvironmentName(shaderc_target_env environment, shaderc_env_version version)
+        {
+            if (environment != shaderc_target_env_vulkan)
+            {
+                return nullptr;
+            }
+
+            switch (version)
+            {
+            case shaderc_env_version_vulkan_1_0:
+                return "vulkan1.0";
+            case shaderc_env_version_vulkan_1_1:
+                return "vulkan1.1";
+            case shaderc_env_version_vulkan_1_2:
+                return "vulkan1.2";
+#if defined(VK_VERSION_1_3)
+            case shaderc_env_version_vulkan_1_3:
+                return "vulkan1.3";
+#endif
+#if defined(VK_VERSION_1_4)
+            case shaderc_env_version_vulkan_1_4:
+                return "vulkan1.4";
+#endif
+            default:
+                return nullptr;
+            }
+        }
+
+        constexpr const char* GetOptimizationName(shaderc_optimization_level level)
+        {
+            switch (level)
+            {
+            case shaderc_optimization_level_zero:
+                return "zero";
+            case shaderc_optimization_level_size:
+                return "size";
+            case shaderc_optimization_level_performance:
+                return "performance";
+            default:
+                return nullptr;
+            }
+        }
+    }
 
     // ========================================
     // ヘルパー: ShaderStage → shaderc_shader_kind 変換
@@ -64,6 +115,62 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    VariableArray<VulkanShaderCompiler::MacroDefinition> VulkanShaderCompiler::GetMacroDefinitions() const
+    {
+        VariableArray<MacroDefinition> definitions;
+        definitions.reserve(3);
+        if (m_bSparseResidencyShading)
+        {
+            definitions.push_back({"NORVES_SPARSE_RESIDENCY_SHADING", "1"});
+        }
+        if (m_bVirtualTextureFeedback)
+        {
+            definitions.push_back({"NORVES_VT_FEEDBACK", "1"});
+        }
+        if (m_bVsmLightingStats)
+        {
+            definitions.push_back({"NORVES_VSM_STATS", "1"});
+        }
+        return definitions;
+    }
+
+    ShaderCompilerFingerprint VulkanShaderCompiler::GetFingerprint() const
+    {
+        unsigned int version = 0;
+        unsigned int revision = 0;
+        shaderc_get_spv_version(&version, &revision);
+
+        char toolchain[128];
+        std::snprintf(toolchain, sizeof(toolchain), "shaderc;spv=%u.%u;vk_header=%u;options_rev=%u",
+                      version, revision, static_cast<unsigned int>(VK_HEADER_VERSION), ShaderCompileOptionsRevision);
+
+        // 新しい設定に名前がなければ、同じ指紋を使い回さずビルド時に検出する。
+        constexpr auto environment = GetEnvironmentName(TargetEnvironment, TargetVersion);
+        constexpr auto optimization = GetOptimizationName(OptimizationLevel);
+        static_assert(environment != nullptr && optimization != nullptr);
+
+        ShaderCompilerFingerprint fingerprint;
+        fingerprint.Toolchain = toolchain;
+        fingerprint.Variant = "glsl;env=";
+        fingerprint.Variant += environment;
+        fingerprint.Variant += ";opt=";
+        fingerprint.Variant += optimization;
+        fingerprint.Variant += ";defines=";
+
+        const auto definitions = GetMacroDefinitions();
+        for (size_t i = 0; i < definitions.size(); ++i)
+        {
+            if (i != 0)
+            {
+                fingerprint.Variant += ',';
+            }
+            fingerprint.Variant += definitions[i].Name;
+            fingerprint.Variant += '=';
+            fingerprint.Variant += definitions[i].Value;
+        }
+        return fingerprint;
+    }
+
     ShaderCompileResult VulkanShaderCompiler::CompileFromSource(
         const String &source,
         ShaderStage stage,
@@ -83,19 +190,11 @@ namespace NorvesLib::RHI::Vulkan
         auto *compiler = static_cast<shaderc::Compiler *>(m_Compiler);
 
         shaderc::CompileOptions options;
-        options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
-        options.SetOptimizationLevel(shaderc_optimization_level_performance);
-        if (m_bSparseResidencyShading)
+        options.SetTargetEnvironment(TargetEnvironment, TargetVersion);
+        options.SetOptimizationLevel(OptimizationLevel);
+        for (const auto& definition : GetMacroDefinitions())
         {
-            options.AddMacroDefinition("NORVES_SPARSE_RESIDENCY_SHADING", "1");
-        }
-        if (m_bVirtualTextureFeedback)
-        {
-            options.AddMacroDefinition("NORVES_VT_FEEDBACK", "1");
-        }
-        if (m_bVsmLightingStats)
-        {
-            options.AddMacroDefinition("NORVES_VSM_STATS", "1");
+            options.AddMacroDefinition(definition.Name, definition.Value);
         }
 
         shaderc_shader_kind kind = ToShadercKind(stage);

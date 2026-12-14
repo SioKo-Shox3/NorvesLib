@@ -15885,32 +15885,70 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
 - Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
 
-- U16 U2 の差分を当て直す: 着地(直し 0 回)
-- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
-- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
-- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
-- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
-- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
-- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
-- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
-- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
-- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
-- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
-- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+- U1 フォーカス前から押していた修飾キーの側を記録し、リピート判定に使う: 着地(直し 0 回)
 
-## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
-- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
-- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
-- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
-- Next: なし（この項目は完了）。
-- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
-- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
-- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
-- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G14-GR67-EDITOR-CHECK-P1-P1-P1（2026-12-13、run 20261213-144039 の反復 1）
+- Done: フォーカスを得たときに押されていた左右の Ctrl・Shift・Alt を「フォーカス前から押していた側」として `WindowsKeyRepeatGate` に記録し、その側の解放とフォーカス喪失で消すようにした。修飾キーで 30 ビット目が立つ押下は、その側に押下記録かフォーカス前の記録があるときだけリピートとし、どちらも無ければ初回の押下として `Pressed` を届ける。`ShouldTranslateKeyMessage` も同じ `IsWindowsKeyRepeat` を使う。フォーカス前から押していた側の自動リピートは今までどおり捨てる。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保持。試験は作らず回していない。
+- 人が見るときの見どころ: 任意のシーンで、右 Ctrl（または右 Shift・右 Alt）を押したまま別のウィンドウからフォーカスを戻し、左側を押すと左の押下が入力として届くこと。押したままの右側の自動リピートは入力にならないこと。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
+- 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
 
-## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
-- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
-- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
-- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
-- Next: なし（この項目は完了）。
-- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+- U15 ShaderSourceExpander の読み込み・include の解析・展開を ShaderReloadSet の実装と共有し、写しを消す: 着地(直し 0 回)
+
+- G19-GR106-SHADER-BUNDLE 要起票: ソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースから変換します。通常の描画経路では設定済みの ShaderManager を使います（`GrassPass.cpp:33–41,119–132,331–344,562–563`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`--check-recorded` がその絶対パスを不正として拒否します（`ShaderManager.h:88–89`、`ShaderManager.cpp:347–351`、`ShaderBakeCli.cpp:145–153,197–206`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースのみを配置し `--shader-bundle-required` を指定した状態で `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)`（`Library/Core/Private/Rendering/GrassPass.cpp:33-42,119-133,331-345`）を直接呼び出すと、ローカルに生成した `ShaderManager` に `SetLoadOptions` が渡されず必須指定やマニフェスト記録が効かずにソースからのコンパイルへ進む（通常の `GrassPass::Initialize` 経路では設定済みの `context.ShaderMgr` を使用）。
+
+- U1 シェーダーの読み込み・include の展開・深度の定義を ShaderSourceExpander へ出す: 着地(直し 0 回)
+- U2 シェーダーコンパイラの指紋(IShaderCompiler::GetFingerprint と VulkanShaderCompiler の実装): 着地(直し 0 回)
+- U3 シェーダーの一覧 Assets/Shaders/shaders.manifest.json: 着地(直し 0 回)
+- U4 NVSPV v0 の形式の定数 ShaderBundleFormat.h: 着地(直し 0 回)
+- U5 鍵・FNV・ステージの名前・ディスクのキャッシュ・バンドルの書き手と読み手(ShaderBinaryCache): 着地(直し 1 回)
+- U7 AssetCook --bake-shaders(焼く・網羅の確かめ・記録の確かめ): 着地(直し 0 回)
+- U6 ShaderManager がバンドル → ディスク → 変換の順に引き、SHADER_LOAD のログと記録を出す: 着地(直し 0 回)
+- Done: G19-GR106-SHADER-BUNDLE。include の展開を `ShaderSourceExpander` へ出してランタイムと AssetCook で共有し、`ShaderCacheKey`(128 bit)・コンパイラの指紋(`IShaderCompiler::GetFingerprint`)・`<exeDir>/ShaderCache/<キー>.spv` のディスクのキャッシュ・NVSPV v0(`ShaderBundleFormat.h`)・一覧 `Assets/Shaders/shaders.manifest.json`(177 件・除外 17 本)を足した。`LoadShader` はメモリ → バンドル(`GetShaderRoot()/shaders.nvspv`)→ ディスク → 変換の順に引き、`--shader-bundle-required` では未収録を失敗にする。開発ビルドは `SHADER_LOAD` を 1 行出し、`--record-shader-manifest=<path>` で読んだシェーダーを JSON に書く。AssetCook に `--bake-shaders`・`--check-coverage`・`--check-recorded` を足した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0(`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`)。1f80f8668 でビルドした AssetCook で、`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u8a/shaders.nvspv` と `--out build/ShaderBundle/u8b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE entries=176 skipped=1 bytes=4070384` exit 0、`fc /b` で `shaders.nvspv`・`shaders.nvspv.json` とも差なし。CPU だけで、Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: `neural_material_decode.slang` は Slang SDK の無い環境なので警告して飛ばした(焼いた 176 件 + 飛ばした 1 件 = 一覧の 177 件)。バンドルはソースを読まないので、開発中に `shaders.nvspv` をシェーダーのディレクトリへ置くと、シェーダーを書き換えても古い SPIR-V のまま描かれる(配布の組み立てでだけ置く)。焼いたときの深度の向き・定義がランタイムと違うバンドルは使わず、変換へ落ちる。`ShaderManager` に排他は無く、`LightingPass` の並列の経路から同時に呼ばれうるかは前からの未確認のまま(このタスクで排他は足していない)。
+- 人が見るとき: 見た目は変わらない見込み。Game の Debug 起動のログで、ランチャーと Rendering3DTest に入ったときの `SHADER_LOAD stage=...` が、1 回目は `shader_compile`、2 回目以降は `shader_cache_hit` になること。焼いたバンドルを `GetShaderRoot()` の下に置いた起動では `shader_bundle_hit` になること。
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-101507 の反復 1: 統合ブランチの取り込み後の確かめ）
+- Done: 単位はすべて着地済み（U1〜U7。U8 は確かめだけで変更なし）。統合ブランチ feature/scene-launcher を取り込んだ後の先頭 5d2706ab2 で、タスクの verify を回し直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（clang-cl で構成からやり直し、AssetCook.exe・Game.exe までリンク。エラー 0・警告 0。`ShaderSourceExpander.cpp`・`ShaderBinaryCache.cpp`・`ShaderManager.cpp`・`ShaderBakeCli.cpp` のコンパイルを含む。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。一覧の焼き・網羅・2 回焼いての一致は、上の 1f80f8668 での結果のまま（この環境では回し直していない）。Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- U10 AssetCook の ShaderBakeCli.cpp の std::set・std::map・std::string_view を独自型にする: 着地(直し 0 回)
+- U11 1 つのバンドルに定義の 8 通りの変体を入れ、実行時の変体で引く。版の下位の番号も照合する: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-134025 の反復 1: 差し戻しの修正の後の仕上げ）
+- Done: 評価者の差し戻し 4 件と英語の情報ログを直した（U10・U11）。(1) バンドルの索引の各項目が変体（`NORVES_SPARSE_RESIDENCY_SHADING`・`NORVES_VT_FEEDBACK`・`NORVES_VSM_STATS` の 8 通り）の指紋を持ち、(変体, 名前) の順に並ぶ。同じ SPIR-V の本体は共有する。`ShaderManager` は実行時の変体の指紋で項目を引くので、デバイスの機能で定義が足されても同じバンドルを使える。AssetCook は既定で 8 通りを全部焼く（深度の規約はバンドルに 1 つのまま）。(2) `--record-shader-manifest=<path>` は書く前に親のディレクトリを作る。(3) 形式の版を v0.1 にし、読み手は上位・下位の両方を照合する。(4) `ShaderBakeCli.cpp` の `std::set`・`std::map`・`std::string_view` を独自型（`Container::Set`・`Map`・`AnsiStringView`）にした。失敗のログ以外の `ShaderManager` の情報ログを日本語にした（失敗のログの文は変えていない）。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 31f3c6ad8（作業ツリーはきれい）で exit 0（`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`。AssetCook.exe・Game.exe は最新）。U11 の作業ツリーで、ビルドした AssetCook（RelWithDebInfo、wine）で `--check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u11a/shaders.nvspv` と `--out build/ShaderBundle/u11b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。焼いたバンドルを `GetShaderRoot()` の下に置き、`fragmentStoresAndAtomics` のある GPU で起動しても、ランチャーと Rendering3DTest のログが `SHADER_LOAD stage=shader_bundle_hit` になること。`--shader-bundle-required` でも初期化に失敗しないこと。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルは 8 通りを持つので約 9.4 MB になった（定義の無い 1 通りだけのときは約 4.1 MB）。`neural_material_decode.slang` は Slang SDK の無い環境なので今も飛ばしている（Slang での変換は未確認）。`GrassPass.cpp` の自前の ShaderManager 2 つは `SetLoadOptions` を呼ばないので、記録と `--shader-bundle-required` が効かない（バンドルとディスクのキャッシュは既定で使う）。変体の選び方と記録先のディレクトリの作成は、Game を起動して確かめてはいない。
+- U13 SetShaderDirectory でバンドルとメモリのキャッシュを替え、記録先は拡張子 .json だけを受ける: 着地(直し 0 回)
+- U14 --check-recorded は直下の .json を大小を問わず読み、vulkan_sdk に版の番号を書く。AssetCook で焼きと照合を確かめる: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-141640 の反復 1: 2 回目の差し戻しの修正と仕上げ）
+- Done: 評価者の差し戻し 3 件を直した（U13・U14）。(1) `ShaderManager::SetShaderDirectory` は末尾の区切りを `Initialize` と同じ規則でそろえ、初期化済みならメモリのキャッシュを消し、`BundlePath` を明示していなければ前のバンドルを手放して新しいディレクトリの `shaders.nvspv` を探し直す（必須の指定で見つからなければ初期化と同じエラーログ）。前のディレクトリのバンドルの SPIR-V を返さない。(2) `--record-shader-manifest=<path>` は拡張子が `.json`（大文字と小文字は区別しない）のときだけ受け、それ以外は警告して無視する（`SetLoadOptions` でも同じ検査）。`AssetCook --check-recorded <dir>` は直下の拡張子 `.json`（大小を問わない）のファイルを全部読む。(3) `shaders.nvspv.json` の `vulkan_sdk` は、`VULKAN_SDK` の末尾のディレクトリ名が数字とドットだけならその値、そうでなければビルド時の Vulkan ヘッダの版（`VK_HEADER_VERSION_COMPLETE` の major.minor.patch）。英語の失敗のログは完了条件どおり変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 9ef38c928 で exit 0（AssetCook.exe・Game.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。U14 の作業ツリーで RelWithDebInfo の AssetCook をビルドし（exit 0）、wine で次を回した。`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u14a/shaders.nvspv` と `--out build/ShaderBundle/u14b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。`shaders.nvspv.json` の `"vulkan_sdk": "1.4.309"`（この環境の `VULKAN_SDK` の末尾は `vulkan` なのでヘッダの版）。`build/ShaderBundle/u14rec` に一覧と一致する `default.json` と一覧に無い項目を持つ `rt.JSON` を置いて `--check-recorded build/ShaderBundle/u14rec` → `RECORDED_MISSING file=u14_not_listed.rgen stage=raygen entry=main source=rt.JSON`・`SHADER_RECORDED files=2 entries=2 missing=1` exit 1。`rt.JSON` を消すと `SHADER_RECORDED files=1 entries=1 missing=0` exit 0。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。`SetShaderDirectory` を呼ぶ箇所は今のエンジンに無いので、起動の流れは変わらない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: `vulkan_sdk` の値は、SDK の導入先のディレクトリ名が版の番号でない環境ではヘッダの版（patch まで）になり、SDK の 4 つ目の番号は入らない。
+
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-185741 の反復 1: 利用枠で止まった後の仕上げ）
+- Done: 前回の反復（run 20261213-141640）は評価者 2 者とも合格の後、利用枠の上限で統合ブランチの取り込みの前に止まり、`status` が `doing` に戻っていた。作業単位はすべて着地か取り下げ済みで、コードは変えていない。仕上げの確かめを回し直して `status` を `done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 9d24ce1fd で exit 0（Game.exe・AssetCook.exe までリンク、エラー 0。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。AssetCook の焼き・網羅・2 回焼いての一致・`vulkan_sdk`・`--check-recorded` は上の run 20261213-141640 の結果のまま（コードに変更が無いので回し直していない）。Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-234008 の反復 1: 抜けた記録の戻しと仕上げ）
+- Done: 作業単位はすべて着地か取り下げ済み（U15 で、`ShaderSourceExpander` の読み込み・include の解析・展開を G18-GR101-CHANGE-DETECT の `ShaderReloadSet` の実装と共有し、写しを消した）。この反復ではコードを変えていない。統合ブランチの取り込み（89d98d428）で、このタスクの進捗の記録（上の各反復の Done・確かめ・Notes と U1〜U14 の着地の行）が抜けていたので、元の文のまま上に戻した（同じ内容の要起票の行は既に下にあるので戻していない）。仕上げの確かめを回して `status` を `done` にした。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が f1c849e65 で exit 0（AssetCook.exe・Game.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。U15 の作業ツリーで、RelWithDebInfo の AssetCook（exit 0）を wine で回した結果は次のとおり（`.harness/relay/G19-GR106-SHADER-BUNDLE-U15-verify.txt`）。`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u15a/shaders.nvspv` と `--out build/ShaderBundle/u15b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。共有の前に焼いた `build/ShaderBundle/u15before/shaders.nvspv` とも `cmp` で一致（展開の結果は変わっていない）。`shaders.nvspv.json` の `"vulkan_sdk": "1.4.309"`。`build/ShaderBundle/u15rec` に一覧と一致する `default.json` と一覧に無い項目を持つ `rt.JSON` を置いて `--check-recorded build/ShaderBundle/u15rec` → `RECORDED_MISSING file=u15_not_listed.rgen stage=raygen entry=main source=rt.JSON`・`SHADER_RECORDED files=2 entries=2 missing=1` exit 1。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動のログで、ランチャーと Rendering3DTest に入ったときの `SHADER_LOAD stage=...` が、1 回目は `shader_compile`、2 回目以降は `shader_cache_hit` になること。焼いたバンドルを `GetShaderRoot()` の下に置いた起動では `shader_bundle_hit` になること。
+- Next: G19-GR106-PIPELINE-CACHE。草の GPU 補助を単独で初期化したときの必須指定の件は G19-GR106-SHADER-BUNDLE-P1 で直す。
+- Notes: 下の要起票のうち、シェーダーのルートの中のファイルを絶対パスで `LoadShader` に渡したときの記録の件は、まだ一覧のどのタスクにも無い。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースからの変換に進みます（`GrassPass.cpp:33–41,119–132,331–344`）。通常の描画経路では設定済みの ShaderManager を渡しています（同562–563行）。
+
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
