@@ -15953,3 +15953,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
 - U1 草の専用 ShaderManager にバンドル必須の指定だけを渡す: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE-P1（2026-12-14）
+- Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。

@@ -11116,7 +11116,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR67-EDITOR-CHECK-P1-P1
 
 ## G19-GR106-SHADER-BUNDLE-P1: 草の GPU 補助を単独で初期化したときも、`--shader-bundle-required` を守ってバンドルに無いシェーダーを変換しない
-- status: todo
+- status: done
 - after: G19-GR106-SHADER-BUNDLE
 - effort: medium
 - done-when: `Library/Core/Private/Rendering/GrassPass.cpp` の `InitializeGrassShaderManager` を直す。
