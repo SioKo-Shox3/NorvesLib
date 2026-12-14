@@ -79,7 +79,8 @@ namespace NorvesLib::Modules::Cinematic
 
     bool CameraDirector::IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const
     {
-        return m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost;
+        return m_bHasPostSource && (resolvedSourceId == m_PostSourceCameraId || resolvedSourceId == m_PostMainCameraId)
+            && m_AppliedPost.bValid && post == m_AppliedPost;
     }
 
     void CameraDirector::RestoreHeldInputPost(CameraProxy& camera) const
@@ -98,6 +99,7 @@ namespace NorvesLib::Modules::Cinematic
         }
         m_InputPost = post;
         m_PostSourceCameraId = resolvedSourceId;
+        m_PostMainCameraId = resolvedSourceId;
         m_bHasPostSource = true;
         return false;
     }
@@ -121,6 +123,7 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
         renderWorld.SetMainCamera(camera);
+        m_PostMainCameraId = ResolveSourceCameraId(renderWorld.GetRenderingCoordinator().GetMainCamera());
         return bHeld;
     }
 
@@ -161,6 +164,7 @@ namespace NorvesLib::Modules::Cinematic
         camera.CameraId = 0;
         camera.PostProcess = post.bValid ? post : m_InputPost;
         renderWorld.SetMainCamera(camera);
+        m_PostMainCameraId = ResolveSourceCameraId(renderWorld.GetRenderingCoordinator().GetMainCamera());
     }
 
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
@@ -461,6 +465,7 @@ namespace NorvesLib::Modules::Cinematic
         const auto inputPost = m_InputPost;
         const auto appliedPost = m_AppliedPost;
         const auto postSourceCameraId = m_PostSourceCameraId;
+        const auto postMainCameraId = m_PostMainCameraId;
         const bool bHasPostSource = m_bHasPostSource;
         *this = CameraDirector{};
         m_NextShotId = nextId;
@@ -468,6 +473,7 @@ namespace NorvesLib::Modules::Cinematic
         m_InputPost = inputPost;
         m_AppliedPost = appliedPost;
         m_PostSourceCameraId = postSourceCameraId;
+        m_PostMainCameraId = postMainCameraId;
         m_bHasPostSource = bHasPostSource;
         if (layers)
         {

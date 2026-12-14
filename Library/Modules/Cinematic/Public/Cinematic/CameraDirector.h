@@ -111,7 +111,8 @@ namespace NorvesLib::Modules::Cinematic
         };
 
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
-        /// 同じ入力元で Director が最後に書いた有効な PostProcess が据え置かれているかを返す。
+        /// Director が最後に書いた有効な PostProcess が同じ入力元で据え置かれているかを返す。
+        /// 解決した ID が入力時の ID と書き込み後の主カメラの ID のどちらかに一致すれば、同じ入力元とみなす。
         bool IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const;
         /// 受け取ったカメラの PostProcess が据え置きなら、控えた入力に戻す。
         /// SubmitGameCamera・PushShot・UpdateShot はカメラを保存する前に必ずこの関数を呼ぶ。
@@ -131,6 +132,9 @@ namespace NorvesLib::Modules::Cinematic
         Core::Rendering::PostProcessSettings m_AppliedPost;
         /// m_InputPost と m_AppliedPost が属する主カメラの、描画側が解決した SourceCameraId。
         uint64_t m_PostSourceCameraId = 0;
+        /// Director が書き込んだ後の主カメラを ResolveSourceCameraId で解いた ID。
+        /// SetMainCamera が CameraId に登録 ID を付けるため、入力元の ID が 0 のときはこの値で再提出を判定する。
+        uint64_t m_PostMainCameraId = 0;
         bool m_bHasPostSource = false;
         Core::Rendering::CameraProxy m_GameCamera;
         bool m_bGameCameraSubmitted = false;
