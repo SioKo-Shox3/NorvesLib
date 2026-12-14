@@ -15952,3 +15952,68 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
 - G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
+
+- U1 新しい UI の入力・画面・部品のヘッダの宣言と CMake の列挙: 着地(直し 0 回)
+- U2 フォーカスの移動(方向のコーン・明示のリンク・並びの順・当たり判定): 着地(直し 0 回)
+- U3 画面と画面の積み・ポーズの集約・ホストへの通知: 着地(直し 0 回)
+- U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
+- U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)
+- U6 UiSystem への組み込みと Engine での結線: 着地(直し 0 回)
+- U7 入力の規約と UI の更新の順の文書・仕上げの確かめ: 着地(直し 1 回)
+## G15-GR68-UI-INTERACT UI の操作の部品・フォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求（2026-11-29、run 20261129-195222・反復 2、完了）
+- Done: `Library/Core/Public/UI/` に操作の部品（`UiControls`: Button・Slider・Toggle・CPU のクリップの ScrollList）と操作の状態（`UiInteraction`）、フォーカスの移動（`UiFocusNavigator`: 方向のコーンの中で中心の距離 + 直交のずれ × 重みが最小、明示のリンクを優先、Tab/Shift+Tab は登録順、無効の部品は飛ばす）、UI の入力の取り込み（`UiInputController`: `InputRouter::PriorityUI` に登録し、consume は前のフレームのモーダルと操作できる矩形で決め、UI が受けた Pressed の Released だけを止める。パッドの方向は自前のリピート。Menu の文脈から写す口は `UiInputBindings::LoadFromContext`）、画面の積み（`UiScreen`・`UiScreenStack`・`IUiHost`。ポーズする画面が 1 つ以上ある間だけ `SimulationPauseState` の Menu を 1 回積む）を置いた。`UiSystem::Tick` が入力の反映 → 積みの反映 → 各画面の `OnTick` を回し、`AppendBoardProxies` が部品の登録を確定して consume の状態を更新する。Engine の構築と破棄で Router とポーズの状態を結び、外す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」と `Docs/Architecture/TickStages.md`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク）。試験は作らない・回さない決まりなので、done-when (4) の `UiFocusNavigationTest`・`UiInputRoutingTest`・`UiPauseGateTest` は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。モーダルの画面が無い間は UI の入力の受け手がキーもマウスも止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW（Game が `IUiHost` を実装し、`OnInputContextChanged(true)` で `InputMapper::PushContext(MenuContext)` と `InputSystem::ReleaseAll` を呼び、`UiInputBindings::LoadFromContext` で Menu の文脈の Confirm・Cancel を写す）。
+- Notes: パッドのリピート（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値。`UiSystem::Tick` はシミュレーションの後に回るので、ポーズの画面を開いたフレームは進み、次のフレームから止まる。モーダルの間にフォーカスが操作できる部品に無ければ最初の有効な部品へ置く（キーとパッドで開いた直後から操作できる）。Engine の結線は `Library/Core/Private/Engine/Engine.cpp`（paths の外）に 4 行だけ足した。
+- U13 方向のコーンの外の候補へ移らず、ごく近い前方の候補を落とさない: 着地(直し 1 回)
+- U14 UI の入力の受け手の配送先を押下から解放まで保ち、押しっぱなしを新しい操作にしない: 着地(直し 1 回)
+- U15 Slider の押下と位置を部品の更新まで保ち、ホイールを最前面のリストへ渡し、OnTick の中の画面の取り外しで更新を飛ばさない: 着地(直し 1 回)
+- U11 マウスとパッドの束縛を引き当て、ポインタの有効を UiSystem から入れる: 着地(直し 2 回)
+- U12 入力の規約の文書を直しの内容にそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 2、完了）
+- Done: フォーカスの移動は、明示のリンクが無いとき方向の距離が正でコーンの中（境界を含む）の候補だけを「中心の距離 + 直交のずれ × 重み」で比べ、無ければその場に留まる（前方の半平面への代わりと近い候補の足切りを消した）。UI の入力の取り込みは「モーダル、またはポインタが有効（`UiScreenStack::IsCursorRequested` を `UiSystem` が毎フレーム `SetPointerActive` へ入れる）で前フレームの操作できる矩形の上」で決め、ポインタの条件はマウスのボタン・ホイールと UI の操作に束縛されたキー・パッドのボタンの押下だけに効く（非モーダルで hover した部品を Enter で決定でき、束縛の無いキーはゲームへ通る）。Repeat・Released・ドラッグは押下の配送先に従い、修飾が途中で変わっても押下時の操作を使う。パッドは切断で印を消さず、`ReleaseAll`・Background の後に押したままのボタンの Pressed を UI の操作にしない。倒れたままのスティックは中立に戻るまで方向にせず、十字とスティックのリピートはスロットごとに持つ。束縛は `FindMouseAction`・`FindGamepadAction(slot, button, modifiers)` でマウスとパッドも引き当て、パッドはスロットの一致、修飾は全種類で照合する（既定のパッドの束縛は全スロット。左ボタンの Confirm はクリックの決定と二重にしない）。Slider は押した部品の ID と最後の操作の位置を次の入力のフレームまで保って値を決め、ホイールは入力のスコープの下限以上で最前面の ScrollList（ID で登録）だけが受ける。`UiSystem::Tick` は画面の写しを取ってから `OnTick` を回す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」に合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U12.txt`）。試験は作らない・回さない決まりなので、done-when (4) の試験は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。カーソルを出す画面もモーダルの画面も無い間は UI の入力の受け手が何も止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: パッドのリピートの値（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値のまま。
+- U17 ホイールでスクロールした後はフォーカスへの追従を止める: 着地(直し 0 回)
+- U16 パッドの押し直しの配送先・左ボタンの束縛の押下時の判定・非モーダルのポインタの条件: 着地(直し 0 回)
+- U18 入力の規約の文書を直しにそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 3、完了）
+- Done: パッドは `ReleaseAll`・`Background` の後も押したままのボタンの配送先を残し、押し直しの `Pressed` で配送先を変えず UI の操作も始めない（モーダルの間は `Pressed` だけ取り込む）。モーダルを開く前からゲームで押していたボタンの `Released` はゲームへ届き、`Released` が届かずに離れたボタンの印はサンプルで消す。左ボタンの束縛の操作はポインタの押下に載せ、有効な部品の上なら部品の操作だけ、部品の外なら束縛の操作だけを送る（部品の外の `Confirm` は画面の `OnAction` へだけ渡す）。hover とフォーカスの移動はモーダルかポインタが有効な間だけにし、非モーダルのマウスの移動は UI が押下を取ったボタンを押している間だけ取り込む。ホイールが ScrollList に届いたらフォーカスへの追従を止め、ポインタ以外でフォーカスを置くと再開する。`InputFoundation.md` の製品の UI の入力の節を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U18.txt`）。試験は作らない・回さない決まりなので作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と製品の UI の画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。既存のポーズのメニュー（Esc）の開閉と、パッド・マウスでのカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: 部品の外の左クリックに束縛した `Confirm` は、フォーカスの部品を決定せず画面へだけ渡す形を採った。ホイールで止めた追従は、方向キーで移る先が無くてもフォーカスを置き直すので再開する。
+## G15-GR68-UI-INTERACT 人の判断による再開（2026-12-13、run 20261212-234305・反復 1、完了）
+- Done: 判断役の判断に従い、統合ブランチ feature/scene-launcher を取り込んだうえで 2 点を直した。(1) 部品 A の上で左ボタンを押し、部品 B の上で離した後の `Enter` で A が決定されていた。`UiSystem::ApplyInputEvent` の `PointerUp` で、同じ部品の上で押して離したときだけ決定する判定の後、押下を解いて、離した位置の有効な部品へ hover とフォーカス（ポインタ由来）をそろえる。部品の無い位置で離したときはフォーカスを動かさない。(2) 非モーダルでポインタが有効なとき、部品の無いスクロールの表示領域の上でも決定などのキーとパッドのボタンを UI が取り込んでいた。`UiSystem::AppendBoardProxies` が部品の当たり矩形とスクロールの表示領域を別々に `UiInputController::SetInteractiveRects` へ渡し、束縛したキー・パッドのボタンの `Pressed` と十字キーのリピートは部品の当たり矩形の上だけで取り込む。マウスのボタンとホイールは両方の上で取り込む（従来どおり）。
+- 確定した規則: マウスのポインタで UI の部品を操作できるのは、カーソルを出す画面（`UiScreen::bShowsCursor`）が積まれている間か、モーダル（`bBlocksInput`）の画面が開いている間だけ。ポインタで操作する画面は `bShowsCursor` を立てる。立てない画面（HUD など）の部品は方向キー・パッド・`Tab` で操作し、OS のカーソルが見えていても hover・フォーカスの移動・取り込みをしない（`Game/Input/CursorPolicy.cpp` がパッドの操作中やゲームの操作中にカーソルを隠す・固定するため）。`UiScreen.h` のコメントと `Docs/Architecture/InputFoundation.md` の GR68 の節に書いた。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。試験は決まりにより作らない・回さない。
+- 合否に含めない端の場合（done-when の (5)）: より優先度の高い入力の受け手（リバインドの取り込み・デバッグ表示）がパッドのサンプルやボタンを先に消したときに `m_PhysicalPadButtons` が古いまま残ること。ScrollList の表示の外の部品の登録を呼び出し側が省いたときに、モーダル中のフォーカスの置き直しでスクロールの追従が再開しうること。パッドの状態が Live から Background へ移ったときに UI が取り込んだ印が残ること（次の Pressed で上書きされる）。
+- 人がゲームで確かめるときの見どころ: カーソルを出す画面で部品 A の上で押して部品 B の上で離し、そのまま `Enter` を押すと B が決定される。カーソルを出さない画面の部品にカーソルを重ねてから `Enter` を押すと、UI は取り込まずゲームへ届く。いまは製品の UI の画面がゲームに無いので、タイトルとポーズの流れを作る G15-GR119-GAME-FLOW が入ってから確かめる。
+- Next: G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- U19 離した位置の部品へ hover とフォーカスをそろえ、取り込みの矩形を部品と表示領域に分ける: 着地(直し 0 回)
+- U20 ポインタの有効の規則を UiScreen.h と入力の文書に書き、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 判断役の判断による仕上げ（2026-12-13、run 20261213-031800・反復 1、完了）
+- Done: 判断役の判断に従い、コードの動きは変えずに注釈と文書を直した。カーソルを出さない非モーダルの画面（HUD など）は表示だけで、キー・パッドのボタン・左スティック・OS のカーソルの位置のどれでも UI の入力を取り込まず、ゲームへ通す。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。この規則を `UiScreen.h` の `bShowsCursor`、`UiInputController.h` のクラスの注釈、`Docs/Architecture/InputFoundation.md` の GR68 の節に書き、「印を立てない画面の部品は方向キー・パッド・`Tab` で操作する」という前の記述を取り下げた。
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ（5544f4d2f）。`UiSystem.h`・`UiSystem.cpp`・`PROGRESS.md` の競合は両方の変更を残して解いた。`UiSystem::Tick` では、文字の焼き直し（`UiFontService::Tick`）を入力と画面の更新より先に呼ぶ。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`error C`/`error LNK`/`error MSB` 0 件、`build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面と `GameUiHost` は G15-GR119-GAME-FLOW が作るので、今は新しい UI の入力の取り込みが起きる場面は無い。画面ができたら、HUD だけを出している間に方向キー・十字キー・`Enter` がゲームへ届くこと、メニュー（モーダル）を開くと方向キー・パッド・`Tab` でフォーカスが移り、ゲームの操作が止まることを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- Notes: 遊びながら HUD の上の項目をキーで選ぶ画面が後で要るようになったら、そのときに専用の印を足す（判断役の判断）。
+- U21 カーソルを出さない非モーダルの画面は入力を取り込まない規則に注釈と文書をそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+
+
+- U22 表示だけの画面の部品をフォーカスの候補・当たり判定・ホイールの受け先・OnAction から外す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-14、run 20261214-044011・反復 1、完了）
+- Done: 表示だけの画面（`bBlocksInput` も `bShowsCursor` も立てない非モーダルの画面。HUD など）の部品を、ほかの画面がカーソルを出していても入力の対象から外した。入力を受けるかは画面ごとに積んだ時点の `bBlocksInput || bShowsCursor` で決める（`UiScreenStack::AcceptsInputAt`）。表示だけの画面の `OnTick` の中では `UiInteraction::SetScopeAcceptsInput(false)` の間に登録するので、部品はフォーカスの候補・当たり矩形・ホイールの受け先に載らない（描画は続く）。`UiScreenStack::DispatchAction` も表示だけの画面の `OnAction` を飛ばす。画面の外（スコープ 0）で登録する部品の扱いは変えていない。`UiScreen.h` の `bShowsCursor` の注釈と `Docs/Architecture/InputFoundation.md` の GR68 の節に同じ規則を 1 文ずつ足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`UiInteraction.cpp`・`UiScreenStack.cpp`・`UiSystem.cpp` を再コンパイルし、`Game/Debug/Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`、HEAD fb6d2fc5c）。触った 7 本のソースは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面は G15-GR119-GAME-FLOW が作るので、今は起きる場面が無い。画面ができたら、HUD を出したままカーソルを出す別の画面を開き、HUD の部品の上にカーソルを置いても HUD の部品が hover せず、`Enter` がゲームへ届くことを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost` と画面を作る。
+- Notes: 表示だけの画面の判定は積んだ時点の印で固定する（積んでいる間に `bBlocksInput`・`bShowsCursor` を替えても数え直さない既存の決まりに合わせた）。
+
+- G15-GR68-UI-INTERACT 要起票: 背面の表示専用 HUD と前面の画面に同じ非ゼロ ID の `ScrollList` を置き、前面でホイールを下に回すと、先に更新する HUD がスクロール量を使い切り、前面が動きません（`UiControls.cpp:197`、`UiInteraction.cpp:128–136`）。
+- G15-GR68-UI-INTERACT 要起票: 非モーダル画面の `ScrollList` で全項目を毎フレーム登録し、A にカーソルを合わせます。マウスを動かさずホイールで B が同じ位置に来るまで送り、表示更新後に `Enter` を押すと、A にフォーカスが残って A が決定されます（`UiSystem.cpp:206–210,236–258,368–398`）。
