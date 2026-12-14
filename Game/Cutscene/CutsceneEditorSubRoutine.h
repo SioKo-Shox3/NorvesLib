@@ -62,6 +62,7 @@ namespace Game::Cutscene
         // 文書の基になったファイルを BOM も含めて保持する。
         NorvesLib::Core::Container::String m_DiskBytes;
         double m_LargeFileElapsed = 0.0;
+        bool m_bEditHeld = false; // 前の Tick で編集中のため外部更新の取り込みを保留したか
         uint64_t m_AppliedRevision = 0;
         uint32_t m_AppliedTrackFlagsSerial = 0;
         NorvesLib::Modules::Cinematic::TimelineTick m_AppliedPlayhead = -1;

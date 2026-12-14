@@ -127,7 +127,6 @@ namespace Game::Cutscene
         m_State.bDocumentLoaded = true;
         m_State.LoadDiagnostics.Clear();
         m_State.bExternalChangePending = false;
-        m_State.TrackFlags.clear();
         m_State.LoopStart = 0;
         m_State.LoopEnd = m_State.Model.GetTimeline().Duration;
         m_State.Playhead = std::clamp<TimelineTick>(m_State.Playhead, 0, m_State.LoopEnd);
@@ -270,17 +269,10 @@ namespace Game::Cutscene
     {
         auto preview = m_State.Model.GetTimeline();
         auto& flags = m_State.TrackFlags;
-        if (flags.size() != preview.Tracks.size())
-        {
-            flags.clear();
-            flags.resize(preview.Tracks.size());
-        }
-
-        const bool bSolo = std::any_of(flags.begin(), flags.end(), [](const auto& flag) { return flag.bSolo; });
+        flags.resize(preview.Tracks.size());
         for (size_t i = flags.size(); i > 0; --i)
         {
-            const auto& flag = flags[i - 1];
-            if (!flag.bEnabled || (bSolo && !flag.bSolo))
+            if (!IsCutsceneEditorTrackPreviewed(m_State, i - 1))
                 preview.Tracks.erase(preview.Tracks.begin() + (i - 1));
         }
         return preview;
@@ -384,8 +376,14 @@ namespace Game::Cutscene
             return;
 
         const bool bWasPending = m_State.bExternalChangePending;
-        if (m_State.bDocumentLoaded)
+        if (m_State.bDocumentLoaded && !m_State.bEditInProgress)
+        {
+            // 編集を終えた直後は監視の間隔を待たずにファイルを照合する。
+            if (m_bEditHeld)
+                m_ReloadTracker.Reset();
             PollDocument(deltaTime);
+        }
+        m_bEditHeld = m_State.bEditInProgress;
 
         bool bSaveFailed = false;
         if (m_State.bRequestSave)

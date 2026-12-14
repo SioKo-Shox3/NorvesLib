@@ -7,6 +7,8 @@
 #include "Cinematic/TimelineJson.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace Game::Cutscene
@@ -67,7 +69,20 @@ namespace Game::Cutscene
         // OnImGui の先頭で毎フレーム更新する。
         bool bImGuiWantsMouse = false;
         bool bImGuiWantsKeyboard = false;
+        // 確定も取り消しもしていない編集があるか。OnImGui の先頭で false に戻し、
+        // インスペクタで値・ハンドル・クリップの範囲をドラッグまたは直接入力している間と、
+        // タイムラインでキーを押してから離すまでの間は、各パネルが true にする。
+        bool bEditInProgress = false;
     };
+
+    /// 文書内のトラック番号でプレビューに含めるかを判定する。設定がまだないトラックには既定値を使う。
+    [[nodiscard]] inline bool IsCutsceneEditorTrackPreviewed(const CutsceneEditorState& state, size_t index)
+    {
+        const auto& flags = state.TrackFlags;
+        const auto flag = index < flags.size() ? flags[index] : CutsceneEditorTrackFlags{};
+        return flag.bEnabled && (flag.bSolo || std::none_of(flags.begin(), flags.end(),
+                                                            [](const auto& other) { return other.bSolo; }));
+    }
 } // namespace Game::Cutscene
 
 #endif

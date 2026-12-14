@@ -286,6 +286,7 @@ namespace Game::Cutscene
     void CutsceneEditorView::OnImGui()
     {
         const auto& io = ImGui::GetIO();
+        m_State.bEditInProgress = false;
         m_State.bImGuiWantsMouse = io.WantCaptureMouse;
         m_State.bImGuiWantsKeyboard = io.WantCaptureKeyboard;
 
