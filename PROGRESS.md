@@ -16008,3 +16008,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
 - 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
 - Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+
+- U1 草の専用 ShaderManager にバンドル必須の指定だけを渡す: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE-P1（2026-12-14）
+- Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。
