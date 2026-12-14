@@ -363,15 +363,18 @@ GR119・GR121はこの入口と設定を拡張する。別名の解除/焦点/po
 `InjectRawMouseDelta`、`InjectGamepadState`、`InjectCharEvent` と公開の `ReleaseAll` は、
 処理の先頭で値を検証する前に、受け取った引数をそのまま観測者に渡す。
 `InjectMouseScroll` は `InjectMouseScrollAxes` に処理を任せるので、通知は 1 回だけになる。
+`ResetAbsoluteMouseTracking` は、遮断されなかった外側の呼び出しだけを `OnAbsoluteMouseTrackingResetInjected` で観測者に通知する。
 入力を受理した後は、正本の `InputState` を更新し、`Delegate`、`Router` の順に配送する。
 
 再生中は `SetLiveInputBlocked(true)` で機器からの入力を遮断し、記録した入力を `ScopedReplayInjection` の区間内で注入する。
-区間外ではウィンドウや XInput 機器からの注入に加え、公開の `ReleaseAll` と `DeferReleaseAll` も捨てる。
+区間外ではウィンドウや XInput 機器からの注入に加え、公開の `ReleaseAll`、`DeferReleaseAll`、`ResetAbsoluteMouseTracking` も捨てる。
+再生側は入力を遮断する前か `ScopedReplayInjection` の区間内で `ResetAbsoluteMouseTracking` を呼ぶ。
 `InjectGamepadState`、`InjectMouseScrollAxes`、`InjectRawMouseDelta` は、遮断中に入力を捨てたときも配送の失敗を示さず、`true` を返す。
 機器からの入力のうち、Esc のキーイベント（`InjectKeyEvent`）だけは通す。
 Esc の `Pressed` を受けると `ConsumeLiveEscapePressed` が 1 回だけ `true` を返す。
 これを合図に再生を止める。
 
+`SetLiveInputBlocked(false)` で遮断を解くときに、マウスの絶対位置の基準を 1 回取り直す。
 遮断を解いた後はゲームパッドの各スロットに最初に届く `Live` または `Baseline` の値を基準にし、押し続けていたボタンを新しい押下として扱わない。
 再生中に `ApplicationProcessor` がフォーカスを上書きするのは入力を評価するときだけで、入力機器にはウィンドウの実際のフォーカスを伝える。
 再生の開始時と終了時の扱いは「決定論の方針」の[フレームの開始と入力の順序](Determinism.md#フレームの開始と入力の順序)を参照する。
