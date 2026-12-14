@@ -16169,3 +16169,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 タイムラインと評価器に環境の時刻・雨・雲量のチャンネルと状態の set の名前を足し、評価したクリップに名前を持たせる: 着地(直し 0 回)
 - U7 PostProcessLayers に名前でプロファイルを引く口を足し、Game の post の適用器でショットのレイヤーへ露出補正とプロファイルを載せる: 着地(直し 0 回)
 - U8 Game の音の適用器（cue を論理のサウンドの層で鳴らし、スキップ・中断でフェードで止め、長い音声を警告する）: 着地(直し 0 回)
+- U12 スクリプトから再生を追う世代つきの再生の表 CutscenePlaybackRegistry: 着地(直し 0 回)
