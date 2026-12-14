@@ -84,19 +84,6 @@ namespace Game::Cutscene
             state.StatusMessage = message;
         }
 
-        int32_t FindCameraTrack(const Timeline& timeline, int32_t selected)
-        {
-            const auto& tracks = timeline.Tracks;
-            if (selected >= 0 && static_cast<size_t>(selected) < tracks.size() && tracks[selected].Kind == TimelineTrackKind::Camera)
-                return selected;
-            for (size_t i = 0; i < tracks.size(); ++i)
-            {
-                if (tracks[i].Kind == TimelineTrackKind::Camera)
-                    return static_cast<int32_t>(i);
-            }
-            return -1;
-        }
-
         int32_t FindShot(const TimelineCameraTrack& camera, TimelineTick tick)
         {
             int32_t best = -1;
@@ -159,10 +146,23 @@ namespace Game::Cutscene
 
     CutsceneEditorViewport::CameraKeyTarget CutsceneEditorViewport::FindCameraKeyTarget(const CutsceneEditorState& state, TimelineTick tick)
     {
-        const auto& timeline = state.Model.GetTimeline();
-        const auto track = FindCameraTrack(timeline, state.SelectedTrack);
-        const auto shot = track < 0 ? -1 : FindShot(timeline.Tracks[track].Camera, tick);
-        return {track, shot, state.Model.GetRevision()};
+        const auto& tracks = state.Model.GetTimeline().Tracks;
+        const auto revision = state.Model.GetRevision();
+        const auto selected = state.SelectedTrack;
+        if (selected >= 0 && static_cast<size_t>(selected) < tracks.size() && tracks[selected].Kind == TimelineTrackKind::Camera)
+            return {selected, FindShot(tracks[selected].Camera, tick), revision};
+
+        // プレビューの再生順で探し、書き込みには文書のトラック番号を使う。
+        for (size_t i = 0; i < tracks.size(); ++i)
+        {
+            const auto& track = tracks[i];
+            if (track.Kind != TimelineTrackKind::Camera || !IsCutsceneEditorTrackPreviewed(state, i))
+                continue;
+            const auto shot = FindShot(track.Camera, tick);
+            if (shot >= 0)
+                return {static_cast<int32_t>(i), shot, revision};
+        }
+        return {-1, -1, revision};
     }
 
     void CutsceneEditorViewport::WriteCameraKey(CutsceneEditorState& state)
