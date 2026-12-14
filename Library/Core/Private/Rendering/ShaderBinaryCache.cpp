@@ -174,6 +174,39 @@ namespace NorvesLib::Core::Rendering
         return normalized;
     }
 
+    String MakeShaderFileNameRelativeToDirectory(const String& filename, const String& shaderDirectory)
+    {
+        String normalized = NormalizeShaderFileName(filename);
+        if (shaderDirectory.empty() || !Platform::IsAbsolutePath(normalized))
+        {
+            return normalized;
+        }
+
+        String directory = NormalizeShaderFileName(shaderDirectory);
+        if (directory.back() != '/')
+        {
+            directory += '/';
+        }
+        if (normalized.size() < directory.size())
+        {
+            return normalized;
+        }
+
+        // 置き場の比較では ASCII の大文字と小文字を区別しない。相対名は元の表記を保つ。
+        const auto lowerAscii = [](char c)
+        {
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+        };
+        for (size_t i = 0; i < directory.size(); ++i)
+        {
+            if (lowerAscii(normalized[i]) != lowerAscii(directory[i]))
+            {
+                return normalized;
+            }
+        }
+        return normalized.substr(directory.size());
+    }
+
     String MakeShaderBundleEntryName(const String& filename, RHI::ShaderStage stage, const String& entryPoint)
     {
         const char* stageName = GetShaderStageManifestName(stage);
