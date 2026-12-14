@@ -16241,3 +16241,89 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G15-GR68-UI-INTERACT 要起票: 背面の表示専用 HUD と前面の画面に同じ非ゼロ ID の `ScrollList` を置き、前面でホイールを下に回すと、先に更新する HUD がスクロール量を使い切り、前面が動きません（`UiControls.cpp:197`、`UiInteraction.cpp:128–136`）。
 - G15-GR68-UI-INTERACT 要起票: 非モーダル画面の `ScrollList` で全項目を毎フレーム登録し、A にカーソルを合わせます。マウスを動かさずホイールで B が同じ位置に来るまで送り、表示更新後に `Enter` を押すと、A にフォーカスが残って A が決定されます（`UiSystem.cpp:206–210,236–258,368–398`）。
+
+- U2 環境音の入力の供給元 AmbienceEnvironmentSource と、地形の地表の照会 TerrainSurfaceQuery: 着地(直し 0 回)
+- U3 四足の足音を駆動する QuadrupedFootstepComponent: 着地(直し 0 回)
+- U1 仮の合成音を足し、既定のバンク・環境音・足音・音のイベントの定義を置く: 着地(直し 0 回)
+- U4 入力の持ち主 GameAudioInputs と、Game の起動・終了への結線: 着地(直し 0 回)
+- U5 実の入力の構成と聴くときの見どころを文書に書く: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-134021 の反復 1）
+- Done: 環境音と足音の入力を実物につないだ。`Game/Gameplay/Audio/` に 4 つを足した。`AmbienceEnvironmentSource` は気象の雨量・濡れ・霧・時刻、メインカメラの位置で `EvaluateWind` を引いた風速と突風、草の標本の Entity の足元で草の場から引いた密度を環境音に渡す（樹冠は 0。雲量は標本に欄が無いので渡さない）。`TerrainSurfaceQuery` は `ISurfaceQuery` の実装で、草の密度が 0.35 以上なら grass、それ以外は `SampleGround` の SurfaceId → 層名 → 仮の表面名を小文字にして返す（濡れは `ComputeGroundWetness01`、水深は 0）。`QuadrupedFootstepComponent`（done-when の `DogFootstepDriver` に当たる）は `AnimatorComponent::OnEvent` の `Foot.<LF|RF|LH|RH>.Down` を `FootfallEvent` にし、印が 1 秒来ない間は移動距離と `QuadrupedLocomotionParams` の `StrideLength` で `FootfallPhaseAccumulator` を回す（GaitId は Animator の `GaitId`）。`GameAudioInputs` は定義の読み込みと入力の登録・解除、四足を出す側が呼ぶ `AttachQuadruped` を持つ。`GameApplicationHandler` は既定のバンクの読み込みの成功後に Install、`OnLateUpdate` の末尾で Tick、`OnPreShutdown` の冒頭で Uninstall する（`--audio-smoke` と M9 では入らない）。既定のデータ `Assets/Audio/Footsteps.json`（9 項目）・`Assets/Audio/Ambience/Default.ambience.json`（4 層）・`Assets/Audio/Events.json`（5 件）と、`Scripts/GenerateProvisionalAudio.py` で作った仮の合成音（環境音 4・足音と水しぶき 9・打音 2。source_ref は「仮・合成」）を既定のバンクに足した。`Docs/Architecture/AudioFlow.md` に「GR75 の実の入力」、`Docs/AudioValidation/GR75Acceptance.md` に「実の入力」の節を足した。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい 4 ファイルと `GameApplicationHandler.cpp` を再コンパイルし Game.exe のリンクまで。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: Debug の通常起動のログで `AUDIO_BANK load=ok` の後に `AUDIO_DATA load=ok` が 3 行（footsteps 9・ambience 4・events 5）。`--scene=grassland --wind=0,3,0.6 --rain=0.25` で風と弱い雨、風の速さを 12 にしたときの風の音量と突風による音の高さ。`--scene=rendering3dtest --rain=0.5`（弱い雨と強い雨の両方）・`--rain=0.9`（強い雨だけ）・`--rain=0`（雨音が消える）。詳しくは `Docs/AudioValidation/GR75Acceptance.md` の「実の入力」の末尾。四足の足音と草擦れは、四足を出す GameMode が `AttachQuadruped` を呼ぶまで鳴らない。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 試験は作らない・回さない決まりにより、done-when (3) の `AudioGameDriverTest` は作らず、`Docs/Testing.md` も変えていない。done-when の名前 `DogFootstepDriver` は、特定の動物の名を持ち込まないため `QuadrupedFootstepComponent` にした。歩幅と接地の強さに使う最高速度は `QuadrupedLocomotionParams` の既定の表から取り、移動側の設定の差し替えには追従しない（`SetStrideLengths` で個別に指定できる）。地表名は層名から仮の表で決め、地形の層の表（`LayerTablePath`）の表面名は使わない。水たまり（GR59）と樹冠（GR56）は無いので 0。風の時刻は Install からの World の経過秒の積算で、描画の累積と始点がずれることがある。新しい WAV と JSON は既定のバンクと同じく cook に未登録（同じ論理パスで読む）。
+- U6 環境音の入力に雲量を足し、解決したリスナーの位置で風を引く: 着地(直し 0 回)
+- U7 地表の名前を地形の材質の表の表面名から引く: 着地(直し 0 回)
+- U8 四足の足音を、再生中のクリップの印の有無と移動の設定・足場に対する速さに追従させる: 着地(直し 0 回)
+- U9 登録済みの入力の持ち主を GameMode の生成側へ渡せる口を公開する: 着地(直し 0 回)
+- U10 差し戻しの直しを文書に反映し、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-134021 の反復 3）
+- Done: 評価者の差し戻し 7 件を直した。(1)(2) `QuadrupedFootstepComponent` は Animator のグラフで最も重いクリップの節に `Foot.*.Down` の印があるかを毎 Tick 調べ、印が無ければ最初の移動から位相を積む（待ち時間なし）。印があっても 0.2 m/s 以上で 1.0 秒印が来なければ位相へ移る。持ち主か祖先に `QuadrupedLocomotionComponent` があれば歩幅と最高速度をその設定（足した `GetParams()`）から、速さを `GetOutput().Speed`（足場に対する速さ。接地していない間は 0）から取る。(3) `AudioEnvironmentSample` の末尾に `CloudCover` を足し、曲線の入力名 `cloud_cover` で使えるようにし、気象の雲量を渡す。(4) `IAudioModule::TryGetResolvedListener`（既定は false）を足し、音声モジュールが Tick で解決したリスナーの位置で風を引く（取れなければメインカメラ）。(5) `TerrainSurfaceQuery` は `SampleGround` で地面を確かめた後、`TerrainSurfaceProvider::SampleSurface` の主の表面を `SurfaceRegistry::GetName` で名前にして小文字で返す（層の表の表面名が効く。返らないときだけ仮の表）。(6) `GameApplicationHandler::GetAudioInputs()` を公開し、四足を出す GameMode が生成関数で受け取って `AttachQuadruped` を呼べるようにした（音声の無いビルドでは nullptr）。(7) 名前空間の終わりのコメントを日本語にした。`Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR75Acceptance.md` を今の実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`AmbienceDefinition.cpp`・`AudioServiceModule.cpp`・Game の音声の 4 ファイル・`GameApplicationHandler.cpp`・`QuadrupedLocomotionComponent.cpp` などを再コンパイルし Game.exe のリンクまで。`error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 人が聴くときの見どころ: 前の反復のとおり（`--scene=grassland --wind=0,3,0.6 --rain=0.25`、`--scene=rendering3dtest --rain=0.5`）。加えて、`AudioListenerComponent` の `Mode` を `Entity`・`Hybrid` にしてリスナーをカメラから離したとき、風の音量と高さがリスナーの位置で変わること。既定の `Default.ambience.json` は `cloud_cover` を使っていない。四足の足音は、四足を出す GameMode が `GetAudioInputs()` から `AttachQuadruped` を呼ぶまで鳴らない（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 差し戻しを直すため paths の外を追加だけで変えた: `Library/Modules/Audio/Public/Audio/AmbienceMixer.h`（`CloudCover` を末尾に）・`Library/Modules/Audio/Private/Audio/AmbienceDefinition.cpp`（入力名）・`Library/Modules/Audio/Public/Audio/IAudioModule.h` と `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（`TryGetResolvedListener`。Public API）・`Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.h`（`GetParams()`）・`Game/GameApplicationHandler.h`（`GetAudioInputs()`）。樹冠（GR56）と水たまり（GR59）は無いので 0 のまま。試験は作らない決まりにより `AudioGameDriverTest` は作っていない。
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-184004 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（反復 3）の 4 件を直した。(1) `TerrainSurfaceProvider::TryGetLayerSurface`（公開の const 関数。高さ場と層の番号から、結んだ表の表面か仮の材質記述の表面を返し、範囲外は false）を足し、`TerrainSurfaceQuery` は `SampleGround` の `SurfaceId`（最も近い頂点の層）と `FindTerrain(x,z)` の高さ場から表面名を引く。範囲外のときだけ仮の対応表を使う。`SampleSurface` の双線形補間の主の表面は使わない。(2) `AmbienceEnvironmentSource` と `BuildAmbienceEnvironmentSample` は、雨量・濡れ・雲量・霧・時刻を気象が有効なときだけ渡す。風は、気象が有効なら解決した風、無効なら `RenderingCoordinator::GetWindParameters()` の場面の風を無害化してリスナーの位置で評価する。草の密度は気象の有無に依らず渡す。(3)(4) `QuadrupedFootstepComponent` は節ごとに `Foot.*.Down` の最低重み（印は 0.3）を覚え、グラフの差し替えかクリップの `GetMetadataRevision()` の変化で作り直す。重みが正で最低重み以上の節が 1 つでもある間は位相を止めてリセットし、1 つも無い間だけ位相を進める。印の途切れの時間切れ（PROPERTY `MarkerTimeoutSeconds`）は消した。位相に入り直すときは最後に送った脚の次の脚から始める。`Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR75Acceptance.md` を今の実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が先頭 b35a409 で終了コード 0（`TerrainSurfaceProvider.cpp`・`TerrainSurfaceQuery.cpp`・`AmbienceEnvironmentSource.cpp`・`QuadrupedFootstepComponent.cpp` を再コンパイルし Game.exe のリンクまで。` error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: `--scene=grassland` だけ（気象は無効）でも、場面の風（基本風速 3.5 m/s）で風の音が新しく鳴る。`--wind`・`--rain` を付けると気象の値に切り替わる。四足の足音は、四足を出す GameMode が `GetAudioInputs()` から `AttachQuadruped` を呼ぶまで鳴らない（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外した版で進めた。地表は最も近い頂点の層で決める（境界では層の補間と結果が違う）。`TerrainSurfaceProvider` の公開 API に関数を 1 つ足した（追加だけ）。印を送れるクリップがある間は、クリップの再生が止まって印が来なくても位相の足音は出ない（完了条件の文どおり。時間切れの切り替えは同じ脚の二重送りの原因になるので消した）。
+- U11 地表の名前を SampleGround の層の番号から直接引く: 着地(直し 0 回)
+- U12 気象が無効でも場面の風と草の密度を環境音に渡す: 着地(直し 0 回)
+- U13 足音の位相は印を送れるクリップが 1 本も無い間だけ進め、印の有無をメタデータの版でも判定し直す: 着地(直し 0 回)
+- U14 直しを文書に反映し、仕上げのビルドを回す: 着地(直し 0 回)
+- U15 同じ更新で同じ脚に重なって届いた接地の印を 1 件にまとめる: 着地(直し 0 回)
+- U16 環境音の入力元と地表の照会先を四足の取り付けで作り、その GameMode の後始末で外す: 着地(直し 0 回)
+- U17 入力を作る時機と接地の印のまとめ方を文書に書き、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-14、run 20261213-234008 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（run 20261213-184004 の反復 1）の 2 件を直した。(1) `QuadrupedFootstepComponent` は脚ごとに最後に送った接地の印の `Batch` と `OffsetSeconds` を覚え、同じ脚・同じ `Batch`・差 1e-4 秒以下の印は送らない（同期グループの無い 2 本のクリップから同じ時刻の `Foot.LH.Down` が届いても 1 件）。記録は `ResetFootfalls`・新しい購読・購読の解除と、届いた `Batch` が前より小さく戻ったとき（Animator の出来事の列の作り直し）に消す。(2) `GameAudioInputs::Install` は 3 つの定義を読み、風の時計（`AmbienceEnvironmentSource` から切り出した `AmbienceWindClock`）を作るだけにした。環境音の入力元と地表の照会先は `AttachQuadruped(world, scope, animatorEntity)` の最初の取り付けで作って登録し、渡された `GameModeScope` に `BeforeEntities` の後始末を 1 回だけ積む。取り付けた scope が全部後始末されたら、登録を null に戻してから破棄する（後始末は共有の印を持ち、持ち主が先に消えた後や入力を作り直した後は何もしない）。`OnPreShutdown` の `Uninstall` は外し忘れの保険として残した。`GameApplicationHandler.h` の `GetAudioInputs()` の説明と、`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR75Acceptance.md` を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 b2c1957（作業ツリーはきれい）で終了コード 0（`QuadrupedFootstepComponent.cpp`・`GameAudioInputs.cpp`・`AmbienceEnvironmentSource.cpp`・`GameApplicationHandler.cpp` を再コンパイルし Game.exe のリンクまで。`error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 b2c1957）:
+  - (1) Game の側の 3 つ: `Game/Gameplay/Audio/AmbienceEnvironmentSource.h/.cpp`・`TerrainSurfaceQuery.h/.cpp`・`QuadrupedFootstepComponent.h/.cpp`。
+  - 四足のいる GameMode が `AttachQuadruped` を呼んだときに初めて作って登録する: `GameAudioInputs.cpp` の `AttachQuadruped`（146 行）→ `CreateInputs`（188 行。`SetSurfaceQuery` 195 行・`SetEnvironmentSource` 200 行）。
+  - その GameMode の `GameModeScope` の後始末（`BeforeEntities`）で外して破棄する: `AddCleanup`（173 行）→ `DetachScope`（206 行）→ `ReleaseInputs`（220 行。231・235 行で null に戻してから破棄）。
+  - ランチャーと `AttachQuadruped` を呼ばない GameMode では作らない: `Install`（106 行）は定義の読み込みと風の時計だけで、入力を作るのは `CreateInputs` だけ。
+  - 定義は既定のバンクの読み込みの後に読む: `GameApplicationHandler::OnPostInitialize` の `m_AudioInputs.Install` → `Install` の `ReloadDefinition`。
+  - 気象が有効なときだけ雨量・濡れ・雲量・霧・時刻を渡す: `AmbienceEnvironmentSource.cpp` 33〜40 行。
+  - 風は `EvaluateWind` をリスナーの位置で評価する: 同 54 行（位置は `TryGetResolvedListener`、取れなければメインカメラ）。
+  - 気象が有効なら解決した風、無効なら `GetWindParameters()` の場面の風: 同 41・171 行と 154〜156 行。
+  - 草の密度は足元で `Sample(x,z)`、気象の有無に依らない: 同 67 行（標本の Entity は最後に取り付けた四足。`GameAudioInputs.cpp` 184・217 行）。
+  - 樹冠の密度は 0・水たまりは無し: `CanopyDensity` は既定の 0 のまま、`TerrainSurfaceQuery.cpp` 47 行の `PuddleDepth = 0`。
+  - 草の密度が閾値以上なら grass: `TerrainSurfaceQuery.cpp` 52 行（閾値 0.35）。
+  - それ以外は `SampleGround` の `SurfaceId` の層を表の表面名へ写す: 同 60・67 行（`TerrainSurfaceProvider::TryGetLayerSurface`）。
+  - 結んでいない高さ場では仮の対応表: `TryGetLayerSurface` が層名から作った仮の材質記述の表面名を返し、範囲外は同 76 行の `GetProvisionalSurfaceName`。
+  - 濡れは `EnvironmentState` から取る: 同 45 行の `ComputeGroundWetness01(GetEnvironment(), …)`。
+  - `Foot.<脚>.Down` を `FootfallEvent` にする: `QuadrupedFootstepComponent.cpp` の `OnAnimationEvent`（270 行）→ `SubmitFootfall`（468 行）。
+  - 同じ `Batch`・差 1e-4 秒以下の同じ脚の印は 1 件だけ送る: 同 39 行・293〜299 行。
+  - 送れるクリップが 1 本も無い間だけ位相を進め、同じ脚を二重に送らない: 同 `CanSendFootDownEvent`（332 行）と `Tick` の 414 行、位相は 429・446 行。
+  - 印の有無をグラフの差し替えとメタデータの版で判定し直す: 同 343・361 行。
+  - GaitId は Animator のパラメータ `GaitId` から取る: 同 75〜78 行。
+  - (2) 既定のデータ: `Assets/Audio/Ambience/Default.ambience.json`（rain_light・rain_heavy・wind・grass_rustle）、`Assets/Audio/Footsteps.json`（9 項目）、`Assets/Audio/Events.json`（5 件）。
+  - 仮の音: `Scripts/GenerateProvisionalAudio.py` で作った `Assets/Audio/Provisional/` のモノラルの WAV。`Banks/default.soundbank.json` の source_ref に「仮・合成」（17 件）。cook は既定のバンクと同じ経路（同じ論理パスで読む）。
+  - Debug の Game のビルドが通る: 上の確かめ。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、ランチャー・`--scene=grassland`・`--scene=rendering3dtest` を含むどのシーンでも、`--wind` や `--rain` を付けても、雨・風・草擦れの環境音と四足の足音は鳴らない。前の反復までの見どころにある「grassland で場面の風の音が鳴る」「rendering3dtest で雨が鳴る」は当てはまらなくなった。今確かめられるのは、Debug の通常起動のログで `AUDIO_BANK load=ok` の後に `AUDIO_DATA load=ok` が 3 行（footsteps 9・ambience 4・events 5）出ることまで。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、その中で風・雨・地表・濡れの変化と、同じ脚の足音が二重に鳴らないことを聴き、その GameMode からランチャーへ戻ると環境音が消えていくことを聴く（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-AUDIO-SMOKE-MODES（ambience モードは四足のいない場面で雨を 0→1→0 に回すので、そこで環境音の入力を作る口か手動の標本を使う）→ G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 入力元の作成を四足の取り付けへ移したので、風の時刻の積算を `AmbienceWindClock` として入力元から切り出し、`Install` から毎フレーム積む（描画と起点をそろえるため）。GameMode が積み重なって複数の scope が取り付けたときは、最後の scope の後始末で外し、それまでは草の標本を残った scope のうち最後に取り付けた Entity に戻す。同じ脚の印の記録は、Animator の出来事の列が作り直された後、最初に届いた印の `Batch` が前の記録とちょうど同じ番号になった場合だけ作り直しを見分けられない（さらに同じ脚・差 1e-4 秒以内が重なったときだけ 1 件落ちうる）。`Game/GameApplicationHandler.cpp` は変えていない。
+- U18 接地の重複判定の記録に Animator の世代を持たせ、世代が変わったら記録を消す: 着地(直し 0 回)
+- U19 アプリの終了では、足音を取り付けた GameMode の後始末まで入力を残し、最後の後始末で外して入力・風の時計の順に片付ける: 着地(直し 0 回)
+- U20 終了時の入力の寿命と接地の記録の世代を文書に書き、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-14、run 20261214-094007 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（run 20261213-234008 の反復 1）の 2 件は、前の実行で 3 つの作業単位（U18〜U20）に分けて直し、タスクのブランチへ取り込んである。この反復では実装を読み直して完了条件と突き合わせ、仕上げのビルドを通して `status: done` にした。直した内容は次の 2 件。(1) `QuadrupedFootstepComponent` は接地の印（アニメーションが脚の接地の時刻に送る出来事 `Foot.<脚>.Down`）を受けるたびに、その時点の Animator の世代（`GetRootMotionFrame().SourceGeneration`）を読み、脚ごとの記録に世代を残す。前に受けた印と世代が違えば、全脚の記録を消してから重複を判定する。重複として送らないのは、同じ脚・同じ世代・同じ `Batch` で `OffsetSeconds` の差が 1e-4 秒以下のときだけ。(2) `GameAudioInputs::Uninstall` は、足音を取り付けた `GameModeScope` が残っていれば、片付け待ちのフラグ（`m_bUninstallPending`）を立てて戻る。入力（`AmbienceEnvironmentSource`・`TerrainSurfaceQuery`）、後始末の `Owner`、風の時計、`Engine` への参照は残す。最後の `GameModeScope` の後始末（`BeforeEntities`）で登録を `nullptr` に戻して入力を破棄し、続けて風の時計を破棄して `Engine` への参照を外す。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 aa926ab（作業ツリーはきれい）で終了コード 0。434 段を回し、`GameApplicationHandler.cpp`・`GameAudioInputs.cpp`・`QuadrupedFootstepComponent.cpp`・`AmbienceEnvironmentSource.cpp`・`TerrainSurfaceQuery.cpp` のコンパイルと `Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED` を含む行は 0 で、`warning` を含む行は CMake の非推奨の知らせ（freetype の `cmake_minimum_required`）1 件だけ（`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。再開後の差分（3cf4480 から aa926ab）は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 aa926ab）:
+  - (1) 重複判定の記録に SourceGeneration を持たせる: `QuadrupedFootstepComponent.h` 49〜55 行の `MarkerRecord::SourceGeneration` と 77 行の `m_LastMarkerGeneration`。
+  - 世代が変わったら記録を消す: `QuadrupedFootstepComponent.cpp` 294〜298 行。印を受けた時点の世代を読み、前に受けた印と違えば `ClearMarkerRecords`（190〜195 行）で全脚の記録を消す。
+  - 世代が変わった後の `Foot.<脚>.Down` は、前の記録と `Batch`・`OffsetSeconds` が同じでも `FootfallEvent` にする: 同 302〜312 行。重複とみなす条件に世代の一致があり、当てはまらない印は `SubmitFootfall` へ進む。
+  - グラフの差し替えと Detach で世代が進む: `AnimatorComponent.cpp` 67 行（`Detach`）と 149 行（`SetGraph`）の `InvalidateRootMotionFrame(true)`（522〜525 行）。出来事の列を作り直して `Batch` を数え直すのも、この 2 つの関数の中だけ（75 行の `m_Instance.Reset()` と 138 行のインスタンスの入れ替え）。
+  - (2) `OnPreShutdown` では入力と後始末の `Owner` を破棄しない: `GameApplicationHandler.cpp` 5734 行の `m_AudioInputs.Uninstall()` → `GameAudioInputs.cpp` 132〜140 行。`GameModeScope` が残っていれば `m_bUninstallPending` を立てて戻る。
+  - 最後の有効な `GameModeScope` の `BeforeEntities` が登録を外して入力を破棄する: 同 185〜192 行で積んだ後始末 → `DetachScope`（218〜237 行）→ `Teardown`（142〜148 行）→ `ReleaseInputs`（239〜260 行）。250 行が `SetSurfaceQuery(nullptr)`、254 行が `SetEnvironmentSource(nullptr)`、258 行が `Owner` の無効化、259 行が入力の破棄。
+  - `AmbienceWindClock` は入力より後に片付ける: `Teardown` の 144 行（入力）→ 145 行（風の時計）→ 146 行（`Engine` への参照）。
+  - 終了の順: `Library/Core/Private/Engine/ApplicationProcessor.cpp` は 2768 行で `OnPreShutdown` を呼び、その後の 2782 行で `GameModeStateMachine::Shutdown` を呼ぶ。`GameModeStateMachine.cpp` 324〜343 行はスタックの上から順に `Leave` と `Scope->Cleanup()` を呼ぶ。音のモジュールが止まるのは `ApplicationProcessor.cpp` 2819 行の `RenderWorld::Shutdown` の中で、GameMode の後始末より後。
+  - (3) Debug の Game のビルドが通る: 上の「確かめ」の項を参照。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも環境音と四足の足音は鳴らず、今回の 2 件も今のシーンでは確かめられない。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、その中で次の 2 点を確かめる。四足が歩いている途中でアニメーションのグラフを差し替え、差し替えた直後の最初の接地でも足音が鳴るかを聴く。四足のいる GameMode のままウィンドウを閉じ、ログにエラーや警告が増えずにアプリが終了するかを確かめる（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」の足音の 6 と環境音の 7）。
+- Next: ランナーが回す評価者の判定を待つ。その後は G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 記録は、世代が変わった時点では消さず、その後で最初の印が届いたときに消す。記録を読むのは印を受けるときだけなので、足音の出方は同じになる。Animator の一時停止の切り替え（`SetFrozen`）でも世代が進む。印の配送の途中で受け手が一時停止を切り替えた場合に限り、同じ更新で同じ脚の接地を 2 回送ることがある（今 `SetFrozen` を呼ぶのは `Game/Debug/AnimatorDebugView.cpp` だけで、配送の途中には呼ばない。`GR75Acceptance.md` の既知の限界に書いてある）。片付けを待っている間に同じ `Engine` で `Install` を呼び直すと、片付けの待ちを取り消す。`GameAudioInputs` のデストラクタと、別の `Engine` を渡した `Install` は、`GameModeScope` の後始末を待たずにその場で全部を片付ける。再開後の `Game/GameApplicationHandler.cpp` の変更は `OnPreShutdown` のコメント 1 行だけ。
+
+- G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップで同時刻に同じ脚の接地を発生させ、足音の購読者が最初の印を受け取った後に別の購読者が `SetFrozen(true)` を呼ぶと、世代が進んで重複判定の記録が消え、同じ接地を2回送ります。現在の呼び出し元では配送中に切り替えません。
