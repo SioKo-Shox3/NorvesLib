@@ -11151,7 +11151,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G14-GR61-LAYERS-P1: 入力元の ID が 0 のカメラでも、Director が書いた主カメラをそのまま出し直したときに、ショットの露出を持ち越さない
-- status: todo
+- status: blocked
 - after: G14-GR61-LAYERS
 - effort: high
 - done-when: 次を満たす。行番号は task/G14-GR61-LAYERS のもの。
