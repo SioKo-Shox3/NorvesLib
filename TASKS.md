@@ -9558,32 +9558,12 @@
 - notes: 受け入れ確認はロードマップ 4091 行（RenderingSwapChainRuntimeChangeVulkanTest）・4093 行（デバイスロストの注入）・4095 行（手での受入れ）と要件 `#### GR118`。窓を動かす試験と Game の起動は利用者の画面に出るので、実装の項目と分けた（BRIEF の起動の規則）。(2) の台本の出力（終了コードとログの行）を PROGRESS.md に貼る。性能の計測ではないので `gpu: exclusive` は付けない（(3) は参照の段の重い GPU の試験で時間がかかる）。この項目ではコードを直さない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す。
 
 ## G19-GR122-STORE-MODULE: 頒布先に依らないストアの抽象（実績・統計・オーバーレイ・言語）と何もしない実装、起動の前の確かめの口を作り、Game へ組み込む
-- status: blocked
+- status: todo
 - after: G19-GR118-FATAL-ERROR, G15-GR119-PAUSE-GATE
 - gr: GR122
-- done-when: (1) `Library/Modules/Store`(新規。`Library/Modules/Audio/CMakeLists.txt` の構成に倣う)に、次を置く。
-  - `Public/Store/IStoreService.h`: Initialize・Shutdown・Tick・`UnlockAchievement(internalId)`・`SetStat(id, value)`・`StoreStats()`・`IsOverlayActive()`・`GetLanguage()`・オーバーレイの開閉の MulticastDelegate。
-  - `Private/Store/StoreDomain`: 同じ実績を二度解除しない。`StoreStats` の要求を Tick で 1 回にまとめる。初期化前の呼び出しは InvalidState を返す。
-  - `NullStoreBackend`: 副作用なしで成功を返す。
-  - 静的ライブラリ 2 つ: `NorvesStoreDomain`(Core にだけリンク)と `NorvesModule_Store`。`Library/CMakeLists.txt` に add_subdirectory する。
-  - `NorvesStoreDomain` がストアの SDK にリンク・include しないことを、`Library/Modules/Store/CMakeLists.txt` の構成時の検査で止める(違反は `message(FATAL_ERROR)`。試験としては作らない)。検査するのは次の 4 つに限る。
-    (a) `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` に `Core` 以外がある。
-    (b) `LINK_OPTIONS`・`LINK_DIRECTORIES`(`INTERFACE_` 付きを含む)に値がある。
-    (c) `INCLUDE_DIRECTORIES`(`INTERFACE_` 付きを含む)に Store の `Public`・`Private` 以外がある。
-    (d) `SOURCES` と、そこから include でたどれる Store の `Public`・`Private` の下のヘッダーに、次のどれかがある: パスのどこかの段の名前が steam・eos・galaxy に当たる include、マクロで書いた include、`#pragma comment(lib)`。
-    include の探し方: 引用符の include は、読み込み元のファイルのディレクトリ → `Public` → `Private` の順に探す。山括弧の include は `Public` → `Private` の順に探す。
-    範囲外とするもの: Store の外のヘッダー(Core が伝える検索先から届くもの)、コンパイルオプション(`/I`・`/FI` など)、全体のフラグ、ジェネレータ式による迂回。この検査は依存をうっかり足すのを止めるためのもので、わざと迂回されるのは防がない。
-  (2) 実績の対応表 `Assets/Data/Store/achievements.json`(内部の ID → ストアの API の名前。最初は空の列)を読み、重複の ID・空の名前を拒否してログに出す。
-  (3) 起動の前の確かめ:
-  - `BootConfig`(`Library/Core/Public/Boot/BootConfig.h`)に `PreflightCheck`(関数のポインタ。戻り値は Continue・ExitSuccess・Fail(理由の文))を足す。
-  - `AppLauncher::RunApplication` の `InitializePlatform` の後・`processor.Initialize` の前で呼ぶ。Fail なら `Platform::ShowFatalErrorDialog` を出して終了コード 1、ExitSuccess なら終了コード 0 で終わる。どちらも初期化へ進まない。
-  - 純関数 `Store::DecidePreflight(bRestartRequested, bInitSucceeded, bSkipRequested, bDevelopmentBuild)` を置く。開発用の引数 `--no-store`(Debug と RelWithDebInfo だけで効く)で確かめを飛ばす。Null の確かめは常に Continue。
-  - `Game/Boot/GameBoot.cpp` で `config.PreflightCheck` に結線する。
-  (4) Game に組み込む:
-  - Audio と同じ明示の登録で Store のモジュールを入れる(`Game/GameApplicationHandler.cpp`。終了は `ShutdownModulesPreDeviceTeardown` の中で、登録の逆順に行う)。
-  - オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
-  - `Game/CMakeLists.txt` の `NorvesGameSources` に `NorvesModule_Store` をリンクし、`NORVES_GAME_STORE` を付ける(`NORVES_GAME_AUDIO` と同じ形)。
-  (5) Game が Debug でビルドできる。試験は作らない・回さない。
+- done-when: 次の 2 つだけを満たす。
+  1. `Library/Modules/Store/CMakeLists.txt` の `NorvesStoreDomain` の依存の検査（元の完了条件 (1)(d)）で、include のパスの取り出し・ヘッダーの探索・検査済みのパスの照合を、元の大文字と小文字のまま行う。小文字にした写しは、SDK の名前（steam・eos・galaxy）の判定と `#pragma comment(lib)` の判定にだけ使う。これで、大文字と小文字を区別するファイルシステムでも、SOURCES に無い大文字を含むヘッダー（例: `Private/Store/StoreOverlayPauseLink.h`）へ include でたどり、中の include を検査できる。マクロで書いた include の検出は、大文字の識別子でも働く。
+  2. `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Store, Library/CMakeLists.txt, Library/Core/Public/Boot/BootConfig.h, Library/Core/Private/Boot/AppLauncher.cpp, Game/CMakeLists.txt, Game/Boot/GameBoot.cpp, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Assets/Data/Store/achievements.json, TASKS.md, PROGRESS.md
 - notes: 設計はロードマップ 3899〜3927 行（頒布先に依らないもの 1〜3 と、Steam を選んだときだけのもの 4〜9）、受け入れ確認 4096〜4098 行。今のコードで確かめた事実: `Library/Modules/` は Audio・Dummy・Gameplay・ImGui・Physics で、Steam の SDK・コード・依存は無い（ロードマップ 3899 行）。境界（人の判断の範囲。作らない）: Steamworks の SDK の入手（外部のダウンロードとパートナーのアカウント）、App ID と `steam_appid.txt`、Steam の実装（`NorvesStoreBackend_Steam`・`NORVES_ENABLE_STEAM`・`NORVES_STEAMWORKS_SDK_DIR`・`SteamAPI_RestartAppIfNecessary`/`Init`/`RunCallbacks`・Steam Input・オーバーレイの実機の共存）、Steam Auto-Cloud の設定（Steamworks の側の設定）、ストアへの提出と申告。頒布先が決まって人が SDK を入れたら、この項目の `IStoreService` の背後に実装を 1 つ足し、`PreflightCheck` に再起動と初期化をつなぐだけで済む形にしておく。クラウドのセーブは G8-S11 の保存先（`%LOCALAPPDATA%/NorvesLib/<appName>/`、G8-GR76-SAVE-STORAGE）を 1 つの根にし、版の番号つき・原子的な置き換えの形（G8 が作る）なので、ファイル単位の後勝ちで壊れない（ロードマップ 3921 行）。選定課題 G15-S13（Steam Input を使わず XInput で受ける。G15-GR121-GLYPHS-PROMPT の notes）に合わせ、入力はこの項目で扱わない。決定: オーバーレイのポーズは G15 の Menu でなく Dialog の理由に積む。理由: Menu は UI の画面の積みが集約して 1 回だけ積む約束（G15-GR68-UI-INTERACT）で、別の持ち主が積むと数え方が崩れる。`--no-steam` の代わりに頒布先に依らない名前 `--no-store` にした。試験を足す理由: 反証する契約は「Null は副作用なしで成功する」「起動の前の確かめの失敗で初期化に進まない」。破れるとストア無しのビルドで実績の呼び出しが落ちる・失敗したまま起動するが、Steam の無い開発では出ず黙って起きる。危険地帯: BootConfig・AppLauncher（起動の流れ）と新しいモジュールの Public API なので評価者を通す。共有のファイル（`GameApplicationHandler.cpp`・`Test/Core/Engine/CMakeLists.txt`）は差分を小さくする。
