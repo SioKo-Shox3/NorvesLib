@@ -95,7 +95,15 @@ namespace Game::Cutscene
             }
         }
 
-        bool DrawValue(TimelineKeyValue& value, float values[3], bool& bChecked)
+        void MarkActiveEdit(CutsceneEditorState& state)
+        {
+            if (ImGui::IsItemActive())
+            {
+                state.bEditInProgress = true;
+            }
+        }
+
+        bool DrawValue(CutsceneEditorState& state, TimelineKeyValue& value, float values[3], bool& bChecked)
         {
             switch (value.Type)
             {
@@ -112,6 +120,7 @@ namespace Game::Cutscene
                 ImGui::Checkbox("表示する##visible", &bChecked);
                 break;
             }
+            MarkActiveEdit(state);
             if (!ImGui::IsItemDeactivatedAfterEdit())
             {
                 return false;
@@ -135,20 +144,20 @@ namespace Game::Cutscene
             return true;
         }
 
-        bool DrawHandle(const char* label, float handle[2])
+        bool DrawHandle(CutsceneEditorState& state, const char* label, float handle[2])
         {
             ImGui::DragFloat2(label, handle, 0.005f);
+            MarkActiveEdit(state);
             handle[0] = std::clamp(handle[0], 0.0f, 1.0f);
             return ImGui::IsItemDeactivatedAfterEdit();
         }
 
-        void DrawClipTime(const TimelineAnimationClip& clip, TimelineTick duration, TimelineTick step)
+        void DrawClipTime(const TimelineAnimationClip& clip, TimelineTick step)
         {
-            const TimelineTick end = clip.End != 0 ? clip.End : DeriveTimelineAnimationClipEnd(clip, duration);
             ImGui::TextWrapped("%s", clip.Clip.c_str());
             DrawTime("開始", clip.Start, step);
-            DrawTime("終端", end, step);
-            const TimelineTick length = end - clip.Start;
+            DrawTime("終端", clip.End, step);
+            const TimelineTick length = clip.End - clip.Start;
             ImGui::TextWrapped("配置の長さ %.6f 秒 (%.3f フレーム)", TimelineTicksToSeconds(length),
                                static_cast<double>(length) / static_cast<double>(step));
             if (clip.ClipEndSeconds == 0.0f)
@@ -282,6 +291,14 @@ namespace Game::Cutscene
             m_TangentIn[1] = info.TangentIn.Y;
             m_TangentOut[0] = info.TangentOut.X;
             m_TangentOut[1] = info.TangentOut.Y;
+
+            // 選んだキーに入る区間の補間は、同じチャンネルの直前のキーが決める。
+            model.CollectKeyTicks(key.Channel, m_KeyTicks);
+            const auto current = std::lower_bound(m_KeyTicks.begin(), m_KeyTicks.end(), key.Tick);
+            TimelineKeyInfo prevInfo;
+            m_bPrevBezier = current != m_KeyTicks.begin() && current != m_KeyTicks.end() && *current == key.Tick &&
+                            model.TryGetKeyInfo({key.Channel, *(current - 1)}, prevInfo) &&
+                            prevInfo.Interp == TimelineInterp::Bezier;
         }
 
         // 数値の直接入力中に選択が変わっても、入力欄の内容を別のキーに引き継がない。
@@ -291,17 +308,18 @@ namespace Game::Cutscene
         ImGui::PushID(keyId);
         DrawTime(ChannelName(key.Channel.Channel), key.Tick, model.GetTicksPerFrame());
         ImGui::BeginDisabled(bLocked);
-        if (DrawValue(info.Value, m_Value, m_bBool) && !bLocked)
+        if (DrawValue(state, info.Value, m_Value, m_bBool) && !bLocked)
         {
             model.SetValue(key, info.Value);
             m_Key = {};
         }
         DrawInterpolation(model, info, bLocked);
-        if (info.Interp == TimelineInterp::Bezier)
+        const bool bShowOut = info.Interp == TimelineInterp::Bezier;
+        if (m_bPrevBezier || bShowOut)
         {
             ImGui::TextUnformatted("ハンドル (時間の割合, 値の割合)");
-            const bool bIn = DrawHandle("入り##in", m_TangentIn);
-            const bool bOut = DrawHandle("出##out", m_TangentOut);
+            const bool bIn = m_bPrevBezier && DrawHandle(state, "入り##in", m_TangentIn);
+            const bool bOut = bShowOut && DrawHandle(state, "出##out", m_TangentOut);
             if ((bIn || bOut) && !bLocked)
             {
                 model.SetBezierHandles(key, {m_TangentIn[0], m_TangentIn[1]}, {m_TangentOut[0], m_TangentOut[1]});
@@ -349,14 +367,17 @@ namespace Game::Cutscene
                 ImGui::Separator();
             }
             ImGui::PushID(static_cast<int>(i));
-            DrawClipTime(clips[i], timeline.Duration, model.GetTicksPerFrame());
+            DrawClipTime(clips[i], model.GetTicksPerFrame());
             auto& range = m_ClipRanges[i];
             ImGui::BeginDisabled(bLocked);
             ImGui::DragFloat("開始(秒)##clipStart", &range.Start, 0.01f);
+            MarkActiveEdit(state);
             const bool bStart = ImGui::IsItemDeactivatedAfterEdit();
             ImGui::DragFloat("終端(秒)##clipEnd", &range.End, 0.01f);
+            MarkActiveEdit(state);
             const bool bEnd = ImGui::IsItemDeactivatedAfterEdit();
             ImGui::DragFloat("再生速度##rate", &range.Rate, 0.01f);
+            MarkActiveEdit(state);
             if (ImGui::IsItemDeactivatedAfterEdit() || bStart || bEnd)
             {
                 edited = static_cast<int32_t>(i);

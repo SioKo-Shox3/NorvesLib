@@ -34,6 +34,8 @@ namespace Game::Cutscene
         NorvesLib::Modules::Cinematic::TimelineKeyRef m_Key;
         float m_Value[3]{};
         bool m_bBool = false;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Modules::Cinematic::TimelineTick> m_KeyTicks;
+        bool m_bPrevBezier = false;
         float m_TangentIn[2]{};
         float m_TangentOut[2]{};
         int32_t m_ClipTrack = -1;

@@ -15746,3 +15746,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
 - U20 編集中の印と外部更新の取り込みの保留、トラックの設定の保持: 着地(直し 0 回)
 - U23 「キー: 現在のカメラ」の書き込み先を再生と同じ順で探す: 着地(直し 0 回)
+- U21 インスペクタの編集中の印・ベジェのハンドルの出し分け・クリップの終端: 着地(直し 0 回)
