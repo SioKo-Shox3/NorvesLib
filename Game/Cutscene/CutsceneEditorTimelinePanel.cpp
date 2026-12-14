@@ -330,8 +330,7 @@ namespace Game::Cutscene
             case TimelineTrackKind::Animation:
                 for (const auto& clip : track.Animation.Clips)
                 {
-                    const TimelineTick end = clip.End != 0 ? clip.End : DeriveTimelineAnimationClipEnd(clip, timeline.Duration);
-                    band(clip.Start, end, IM_COL32(42, 125, 113, 255), clip.Clip.c_str());
+                    band(clip.Start, clip.End, IM_COL32(42, 125, 113, 255), clip.Clip.c_str());
                 }
                 break;
             case TimelineTrackKind::Audio:
@@ -618,6 +617,11 @@ namespace Game::Cutscene
             m_KeyDrag = {};
             DeselectLockedKeys(state);
             state.Model.DeleteKeys();
+        }
+
+        if (m_KeyDrag.Key.Channel.TrackIndex >= 0)
+        {
+            state.bEditInProgress = true;
         }
     }
 } // namespace Game::Cutscene
