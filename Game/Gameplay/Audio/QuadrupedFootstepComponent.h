@@ -48,6 +48,7 @@ namespace Game::Gameplay::Audio
         struct Movement;
         struct MarkerRecord
         {
+            uint64_t SourceGeneration = 0;
             uint64_t Batch = 0;
             double OffsetSeconds = 0.0;
             bool bValid = false;
@@ -73,6 +74,7 @@ namespace Game::Gameplay::Audio
 
         NorvesLib::Core::Container::TSharedPtr<Subscription> m_Subscription;
         NorvesLib::Core::Container::FixedArray<MarkerRecord, 4> m_LastMarkers;
+        uint64_t m_LastMarkerGeneration = 0;
         uint64_t m_LastMarkerBatch = 0;
         NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Animation::AnimGraphData> m_MarkerGraph;
         NorvesLib::Core::Container::VariableArray<MarkerThreshold> m_MarkerThresholds;
