@@ -15960,3 +15960,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（この項目は完了）。
 - U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
 - U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
+- U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)

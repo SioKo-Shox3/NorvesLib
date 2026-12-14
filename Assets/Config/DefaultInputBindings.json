@@ -106,7 +106,7 @@
           "bindings": [
             {
               "source": "key",
-              "code": "F9"
+              "code": "F11"
             }
           ]
         }

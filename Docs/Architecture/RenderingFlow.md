@@ -195,7 +195,7 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 開発ビルドでは、`View` と `PostProcessStack` がパス名を指定した `ShaderLoadOwnerScope` の中で各パスの `Initialize` を呼ぶ。`RenderingCoordinator` も同じ方法でオーバーレイのパスを初期化する。そこで `LoadShader` を呼ぶと、`ShaderManager` がパス名をシェーダーの持ち主として記録する。部品が自分で読むシェーダーを親のパスが `OnShadersReloaded` で扱わない場合は、部品名を指定した `ShaderLoadOwnerScope` でその呼び出しを包む（親の名前で記録すると再起動を促すログが出ない）。
 
-開発ビルド（Debug と RelWithDebInfo）では、入力コンテキスト `Debug` のアクション `ReloadShaders`（既定は F9、`Assets/Config/DefaultInputBindings.json`）か、ImGui の「Engine Statistics」の「シェーダー」欄にある「シェーダーを再読み込み (F9)」ボタンで全件を読み直す。Windows では Game が `RenderingCoordinator::SetShaderFileWatchEnabled(true)` でシェーダーディレクトリの監視も有効にする。GameThread は手動操作やファイルの変更による要求を `FramePacket` に載せて RenderThread に渡す。Release では再読み込みは動作しない。
+開発ビルド（Debug と RelWithDebInfo）では、入力コンテキスト `Debug` のアクション `ReloadShaders`（既定は F11、`Assets/Config/DefaultInputBindings.json`）か、ImGui の「Engine Statistics」の「シェーダー」欄にある「シェーダーを再読み込み (F11)」ボタンで全件を読み直す。Windows では Game が `RenderingCoordinator::SetShaderFileWatchEnabled(true)` でシェーダーディレクトリの監視も有効にする。GameThread は手動操作やファイルの変更による要求を `FramePacket` に載せて RenderThread に渡す。Release では再読み込みは動作しない。
 
 - RenderThread は再読み込みの要求を受けると、フレームの境界で `WaitIdle` を呼ぶ。差し替えがあれば、フレームの記録を始める前に `View` と `PostProcessStack` の初期化済みのパスに通知する。無効なパスも通知を受ける。`ShaderReloadSet` には差し替わったファイルだけが入り、コンパイルに失敗したものや SPIR-V が前と同じものは入らない。
 - `OnShadersReloaded` では `LoadShader` に渡したファイル名を `shaders.Contains(filename)` で照合する。通知時は一致したシェーダーの `ShaderPtr` とそれを使うすべてのパイプラインを手放すだけで、`LoadShader` を呼んだりパイプラインを作ったりしない。パスの `Shutdown()` は呼ばない。

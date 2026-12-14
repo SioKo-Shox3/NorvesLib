@@ -232,7 +232,7 @@ namespace Game::Debug
 
         NorvesLib::Core::Rendering::ShaderReloadReport report;
         const bool bHasReport = m_pRenderingCoordinator->GetLastShaderReloadReport(report);
-        if (ImGui::Button("シェーダーを再読み込み (F9)"))
+        if (ImGui::Button("シェーダーを再読み込み (F11)"))
         {
             // 差し替えがなくても完了を判別できるよう、世代ではなく結果の番号を覚える。
             m_ShaderReloadSerialAtRequest = report.Serial;
