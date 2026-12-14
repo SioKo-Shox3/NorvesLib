@@ -15962,3 +15962,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
 - U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)
 - U25 U24 の差分を当て直し、タスクの確かめを回す: 着地(直し 0 回)
+
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261214-044010 の反復 1: 評価の差し戻し 4 件の修正と仕上げ）
+- Done: 評価者の差し戻し 4 件を直した。(1) `GBufferPass` は独自材質の 3 つのシェーダー名を `NormalizeShaderFileName` に通してからリロードの対象と照合する（`Custom\surface.frag` の形で登録しても作り直す）。(2) 同じファイルを別のステージで読み込んで再コンパイルがそれぞれ失敗したとき、失敗の件数はファイル単位のまま、異なるエラー文を改行で連結して ImGui まで届ける。(3) `ReloadShaders` の既定キーを衝突形状の確認と重なる F9 から F11 に移し、ImGui のボタンの表示と `RenderingFlow.md` を合わせた。(4) シェーダーの持ち主の記録（`t_ShaderLoadOwner`・`RecordShaderOwner`・`CachedShader::Owners`・`GetShaderOwners`）と `ShaderLoadOwnerScope` の働きを `NORVES_BUILD_DEVELOPMENT` の中だけにし、`View.cpp` の 2 か所・`PostProcessStack.cpp`・`GBufferPass::PrepareProgramOverlay` の呼び所を開発ビルドの塊で包んだ。Release の `ShaderLoadOwnerScope` は何もしない。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`）が 9ac238e63 で exit=0（Game.exe までリンク、エラー 0。`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。(4) の作業ツリーで、Release の `ShaderManager.cpp`・`View.cpp`・`PostProcessStack.cpp`・`GBufferPass.cpp` のオブジェクトのコンパイルが exit=0。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: リロードしないかぎり見た目は変わらない見込み。Game の Debug 起動中に F11 か ImGui の「Engine Statistics」の「シェーダー」欄のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。F9 は衝突形状の確認だけが動くこと。
+- Next: なし（この項目は完了）。`ShaderHotReloadVulkanTest` は試験を作らない決まりで作っていない。
+- Notes: U24 は前の作業枠（NorvesLib-4-u1）で返り、道具が取り込めなかったので、読み終えた差分をそのまま U25 で当て直した。
