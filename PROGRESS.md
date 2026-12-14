@@ -16174,3 +16174,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 入力元の ID を持たないカメラに露出の上書きを持つショットを即時に掛けて外し、ゲームが主カメラを読んで出し直す場面で、元のカメラの露出に戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は変わらない。
 - Next: カットシーンのショットの post(GR66)。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: 別のカメラでも、解いた ID が 2 つの控えのどちらかと同じで、`PostProcess` も Director の最後に書いた値とまったく同じなら、出し直しと区別できない(前の限界と同じ種類)。
+- 反復 2(2026-12-14): ランナーの再実行の verify はディスクの空き不足(`No space left on device`)で `Core.lib` の書き出しに失敗していた。コードは変えずに verify を回し直し、終了コード 0 で `Core.lib` と `Game/Debug/Game.exe` までリンクした(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)。ディスクの空きは 400 MB 前後しかなく、次の Debug ビルドも同じ理由で落ちうる。
