@@ -15897,3 +15897,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 行動の共通の型と黒板を作る: 着地(直し 0 回)
 - U2 行動のデータの JSON を検査する補助を作る: 着地(直し 0 回)
 - U7 階層状態機械の定義を JSON から読む: 着地(直し 0 回)
+- U6 視線の保持とそらし、姿勢の縮退、Animator への受け渡しを作る: 着地(直し 0 回)
