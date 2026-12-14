@@ -15851,3 +15851,39 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U23 メッシュの粒子を速度の向きへ合わせる回転を、新しい行列の向きに合わせる: 着地(直し 0 回)
 - U21 散布のメッシュの個体を、変更前と同じ向きで描く: 着地(直し 1 回)
 - U24 インポスターの頂点シェーダーの回転の取り出しを、列に拡縮が掛かる行列の形に合わせ、全体をビルドする: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 範囲を広げた 4 件を直し、差し戻しの 8 件をすべて直した(2026-12-14、run 20261214-094006 の反復 1 と run 20261214-144021 の反復 1)
+- Done: 判断役の決定(範囲を広げてこのタスクで直す案。`blocked/resolved/G8-GR17-ENEMY-COMPONENT-P2.md`)に従って `paths` に 5 ファイルを足し、残っていた評価者の指摘 4 件を直した。前の反復で直した 4 件(指摘 2・4・5・6)と合わせて、指摘 8 件をすべて直した。
+  - 指摘 1(Grassland の散布): `ScatterSystem.cpp` 390 行で、描画の個体へ置く回転だけを `InstanceRotation(...)` の共役(同じ軸で逆に回す四元数)にした。当たり判定へ渡す回転(939 行)は変えていない。散布の持ち主の Entity は親が無く、位置・回転・拡縮を置いていないので、共役にするだけで変更前と同じ向きで描かれる。コミットは 555efb245。
+  - 指摘 3(CinematicShowcase): メッシュ 3 つ(hero・crate・beacon)の回転のキーで、Y 成分の符号を反転した。コミットは 8c4ec8dae。
+  - 指摘 7(メッシュの粒子): `VfxEffectSystem.cpp` 1465 行で、粒を速度の向きへ合わせる回転の軸を逆向きにし、その上の説明を新しい向き(`p*M = R(q)・(s∘p) + t`)に合わせた。コミットは 82240ecbb。
+  - 指摘 8(インポスター。遠くの物を板で代わりに描く仕組み): `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` を、列を正規化してから転置する形にした。拡縮が 0 の軸の補い方と負の拡縮の符号の残し方は、行の規則から列の規則へ移した。説明も、列に拡縮が掛かる行列の形に書き直した。コミットは 0fb9d4d74。
+- 確かめ: 4 件を全部入れた状態(HEAD は 0fb9d4d74)で次の 3 つを回し、どれも出力を開いて終了コードと最後の段を確かめた。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+  - タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`Linking CXX executable Game/Debug/Game.exe` まで進み、エラーの行は無い(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`)。
+  - `cmake --build build --config Debug --target AssetCook -- /m:1` は終了コード 0。`Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで進んだ(`.harness/runs/20261214-144021/aux-assetcook-build.txt`)。
+  - シェーダーの変換 `AssetCook --bake-shaders` は終了コード 0。出力は `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1`(`.harness/runs/20261214-144021/shader-bake.txt`)。飛ばした 1 本は Slang の SDK が要る `neural_material_decode.slang` で、重ねる前の変換でも同じく飛ばしている。このブランチには `--bake-shaders` の機能とシェーダーの一覧(`shaders.manifest.json`)がまだ無い。そこで、統合ブランチ(23f11e586)のシェーダー一式にこのブランチの `impostor_gbuffer.vert` を重ね、統合ブランチの系統でビルド済みの RelWithDebInfo の AssetCook で変換した。統合ブランチは分岐の後にこの頂点シェーダーを変えていないので、重ねた一式は取り込み後の中身と同じになる。重ねた頂点シェーダーの末尾に GLSL でない行を足すと変換は終了コード 1 で失敗したので、このシェーダーは実際に変換されている。
+- 移し替えた箇所と値(15771〜15788 行と 15829〜15831 行の一覧への追加): 左が変更前、右が変更後。位置のキー、t=0 のキー、カメラのキーは変えていない。
+  - Grassland の散布の岩と木(`ScatterSystem.cpp` 390 行)。描画の個体へ置く回転: `InstanceRotation(...)`(地面の傾き × Y(yaw)) → その共役。個体の拡縮は一様なので、変更前と同じ絵になる
+  - CinematicShowcase の hero(`showcase_basic.cutscene.json` 187 行)。`hero_move` の t=192000 の回転: (0, 1, 0, 0) → (0, −1, 0, 0)
+  - CinematicShowcase の crate(同じファイルの 267 行)。`crate_move` の t=192000 の回転: (0, 0.258819, 0, 0.965926) → (0, −0.258819, 0, 0.965926)
+  - CinematicShowcase の beacon(`showcase_outdoor.cutscene.json` 209 行)。`beacon_turn` の t=192000 の回転: (0, 0.382683, 0, 0.92388) → (0, −0.382683, 0, 0.92388)
+  - メッシュの粒子(`VfxEffectSystem.cpp` 1465 行)。速度の向きへ合わせる回転の軸: (y/h, −x/h, 0) → (−y/h, x/h, 0)。x・y は粒の速度の成分、h は `hypot(x, y)` で、角度は変えていない
+  - インポスターの頂点シェーダー(`impostor_gbuffer.vert`)。ワールド行列から回転を取り出す順: 転置してから軸ごとに正規化 → 列ごとに正規化してから転置。一様な拡縮の個体では、返す回転は変わらない
+- 後続タスクとの関係: タスクボードが次の 2 つを閉じるときの材料として書く。
+  - G8-GR17-ENEMY-COMPONENT-P2-P1 の完了条件(カットシーンの回転のキー 3 件と、粒子の回転軸とその説明)は、コミット 8c4ec8dae と 82240ecbb で満たした。
+  - G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件(インポスターの頂点シェーダー)は、コミット 0fb9d4d74 で満たした。ビルドと変換は上のとおり確かめた。
+  - 指摘 1 のための後続タスクは足していない。
+- 前の記録の訂正
+  - 15801 行の「見た目が変わる所」に挙げた Grassland の散布の岩と木は、変更前と同じ向きで描くように戻した。
+  - 15808 行の見どころの「岩が斜面に沿って傾くか」は「散らした岩と木が変更前と同じ向きか」に、15809 行の CinematicShowcase は「メッシュの回る向きと最後の向きが変更前と同じか」に読み替える。
+  - 15812〜15814 行の要起票 3 件(カットシーンのキー、粒子の回転軸、インポスター)は、このタスクの中で直した。
+  - 15815 行の要起票のうち、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` を挙げた部分は取り下げる。指摘 5 を直したときに実装を説明に合わせたので、今は説明と実装が合っている。
+- 変更前の絵を再現できない所: 15837〜15839 行から変わらない。AISmoke の 2 つの箱(ランチャーに載っていない確かめ用のモード)と、使っているシーンの無い `QuadrupedLocomotionComponent` の見た目用の子の傾き。
+- 人が見るときの見どころ(15803〜15809 行と 15845・15846 行への追加)
+  - Grassland: 散らした岩と木の向きが変更前と同じか
+  - CinematicShowcase: hero・crate・beacon の回る向きと最後の向きが変更前と同じか
+  - Grassland と Rendering3DTest: インポスターで描かれる個体が変更前と同じに見えるか。一様な拡縮の個体では、頂点シェーダーが取り出す回転は変わらない
+- Next: なし(この項目は完了)。
+- Notes: 前の反復(run 20261214-094006)は 4 件を取り込んだ所で利用枠の上限に達して止まった。この反復(run 20261214-144021)では、取り込み済みの差分を通読して 8 件の指摘と突き合わせ、最後にビルドと変換を確かめて記録を書いた。コードは変えていない。このタスクが変えた 33 ファイルを、統合ブランチ(23f11e586)は分岐の後に変えていない。両方が変えているのは `TASKS.md` と `PROGRESS.md` だけ。分岐の後に統合ブランチへ入った変更を `SetRotation`・`LookRotation`・`CreateWorldRowVector`・`mat3(world)` などの語で探した。Entity に回転を置く新しいコードは `Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp`(`--ai-perception-smoke` で入る確かめ用のモード。ランチャーには載っていない)の 1 か所だった。回転(Y 軸の 90°)を置く個体に付く箱は X と Z の倍率が同じなので、取り込んだ後も形は変わらない。シェーダーの新しい変更はワールド行列を接線と法線の変換に使うだけで、回転と拡縮には分けていない。wine(Windows の実行ファイルを Linux で動かす道具)にはデバッグ用の実行時ライブラリ(MSVCP140D.dll など)が無く、Debug の AssetCook.exe を起動できなかった。P2-P2 の verify の 2 行目は Debug の AssetCook.exe で始まる。この PC(Linux)では、verify の道具(`verify.mjs`)が exe で始まる行を回さずに「未確認」として扱う。この 2 行目に当たる確かめは上のシェーダーの変換で済ませた。この PC のルートのボリュームは空きが 2.3G(233G の 99% を使用)まで減っている。
+- 要起票: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件から、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明を書き換える部分と、`Docs/Architecture/TickStages.md` 178 行を書き換える部分を外す。統合ブランチ(23f11e586)の `TASKS.md` ではまだ外れていない。今の実装は位置・回転・拡縮から元の行列を作り直せるときだけ値を返し、せん断・反転・退化では false を返す。これはヘッダの今の説明と合っている。今の完了条件のまま実行すると、実装と合っている説明を、もう無い実装の説明に書き換えてしまう。`Docs/Architecture/AnimationRuntime.md` と `Scripts/VerifyBananaPile.py` の部分はそのまま残す。
+- 要起票: Grassland に散らした岩と木は、描かれる向きと当たり判定の向きが互いに逆回りになっている(変更前から)。`ScatterSystem.cpp` の 390 行は `InstanceRotation(...)` の共役を描画へ渡し、939 行は `InstanceRotation(...)` をそのまま当たり判定へ渡す。地面が平らでヨーが 30° の個体では、局所 +Z の X 成分が描画で −0.5、当たり判定で +0.5 になる。そろえると見た目か当たり判定のどちらかが変わるので、どちらに合わせるかは人が決める。
