@@ -30,6 +30,7 @@
 #include "Cutscene/GameCutsceneHost.h"
 #include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
@@ -98,6 +99,9 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
+#include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessLocationGameMode.h"
+#include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -183,6 +187,7 @@ namespace Game
         uint32_t s_Rendering3DTestInstancedMeshCount = 0;
         bool s_bRendering3DTestLayerCompositeSmoke = false;
         bool s_bRendering3DTestPhysicsSmoke = false;
+        bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
@@ -481,6 +486,10 @@ namespace Game
         constexpr const TCHAR* kCloudCoverOption = TEXT("--cloud-cover=");
         constexpr const TCHAR* kWindOption = TEXT("--wind=");
         constexpr const TCHAR* kEnvironmentPresetOption = TEXT("--environment-preset=");
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影用。指定時だけ基盤のレイヤーに Assets/PostProcess/<name>.ppprofile.json を置く。
+        constexpr const TCHAR* kPostProcessProfileOption = TEXT("--postprocess-profile=");
+#endif
         bool s_bHasRain = false;
         bool s_bHasWetness = false;
         bool s_bHasCloudCover = false;
@@ -1185,6 +1194,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
+        m_bAIPerceptionSmoke = false;
         m_bAIScentSmoke = false;
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
@@ -1271,6 +1281,7 @@ namespace Game
         s_Rendering3DTestInstancedMeshCount = 0;
         s_bRendering3DTestLayerCompositeSmoke = false;
         s_bRendering3DTestPhysicsSmoke = false;
+        s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
@@ -1901,6 +1912,16 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-perception-smoke"))
+            {
+                if (m_bAIPerceptionSmoke)
+                {
+                    LOG_ERROR("--ai-perception-smoke が重複しています");
+                    return false;
+                }
+                m_bAIPerceptionSmoke = true;
                 continue;
             }
             if (args[i] == TEXT("--ai-scent-smoke"))
@@ -3835,14 +3856,38 @@ namespace Game
         }
 #endif
 
-        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
-                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+            NorvesLib::Core::Module::GetModuleRegistry());
+        if (cinematic == nullptr)
         {
             LOG_WARNING("CINEMATIC_MODULE register=failed");
         }
         else
         {
             LOG_INFO("CINEMATIC_MODULE register=ok");
+#if NORVES_BUILD_DEVELOPMENT
+            for (const auto& argument : args)
+            {
+                String value;
+                if (!TryStripPrefix(argument, kPostProcessProfileOption, value) && argument != TEXT("--postprocess-profile"))
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    LOG_ERROR("--postprocess-profile には = に続けてプロファイル名を指定してください");
+                    return false;
+                }
+                const AnsiString name(value.c_str());
+                if (!cinematic->GetPostProcessLayers().SetBaseProfile(name, 0.0f))
+                {
+                    LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
+                    return false;
+                }
+                s_bPostProcessProfileArgument = true;
+                LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
+            }
+#endif
         }
 
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
@@ -4316,10 +4361,20 @@ namespace Game
             LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
             return false;
         }
-        if ((m_bAINavSmoke || m_bAIScentSmoke) && m_bAnimationDebugRequested)
+        if (m_bAINavSmoke && m_bAIPerceptionSmoke)
+        {
+            LOG_ERROR("--ai-nav-smoke は --ai-perception-smoke と併用できません");
+            return false;
+        }
+        if (m_bAIPerceptionSmoke && m_bAIScentSmoke)
+        {
+            LOG_ERROR("--ai-perception-smoke と --ai-scent-smoke は併用できません");
+            return false;
+        }
+        if ((m_bAINavSmoke || m_bAIScentSmoke || m_bAIPerceptionSmoke) && m_bAnimationDebugRequested)
         {
             LOG_ERROR("%s は --animation-debug と併用できません",
-                      m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
+                      m_bAIScentSmoke ? "--ai-scent-smoke" : m_bAIPerceptionSmoke ? "--ai-perception-smoke" : "--ai-nav-smoke");
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4688,6 +4743,18 @@ namespace Game
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool GameApplicationHandler::CollisionAuditInput::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        using namespace NorvesLib::Core::Input;
+        if (event.Code == KeyCode::F9 && event.Action == InputAction::Pressed)
+        {
+            bRequested = true;
+        }
+        return false;
+    }
+#endif
+
     void GameApplicationHandler::OnPostInitialize()
     {
         LOG_INFO("GameApplicationHandler::OnPostInitialize()");
@@ -4925,6 +4992,14 @@ namespace Game
             m_PauseMenu.SetEnabled(true);
             m_bPauseMenuRegistered = true;
             LOG_INFO("ポーズメニューを登録しました");
+        }
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            // メニューがキーボード入力を受け取る間も、F9 の押下を先に観測する。
+            engine->GetInputRouter().RegisterController(&m_CollisionAuditInput,
+                NorvesLib::Core::Input::InputRouter::PriorityOverlay + 1);
         }
 #endif
     }
@@ -5378,6 +5453,19 @@ namespace Game
         UpdatePauseMenu();
         ApplyPendingEnvironment();
 #if NORVES_BUILD_DEVELOPMENT
+        if (m_CollisionAuditInput.bRequested)
+        {
+            m_CollisionAuditInput.bRequested = false;
+            if (auto* ai = NorvesLib::Modules::AI::FindAIModule(Module::GetModuleRegistry()))
+            {
+                const auto count = ai->LogVisibleWithoutCollision();
+                LOG_INFO("VISIBLE_WITHOUT_COLLISION count=%u", count);
+            }
+            else
+            {
+                LOG_WARNING("AI モジュールが見つからず、可視メッシュの衝突形状を調べられませんでした");
+            }
+        }
         if (s_bCloudCoverSweepActive)
         {
             auto* engine = NorvesLib::Core::Engine::GEngine;
@@ -5512,6 +5600,18 @@ namespace Game
         {
             auto& director = cinematic->GetCameraDirector();
             director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            // 環境の解決後、確定前に天候の入力を渡す。天候表の評価と遷移は Commit 内で同じ Unscaled の dt で進む。
+            auto& layers = cinematic->GetPostProcessLayers();
+            const auto& environment = engine->GetEnvironment();
+            if (environment.IsEnabled())
+            {
+                const auto inputs = NorvesLib::Modules::Cinematic::MakePostProcessWeatherInputs(environment.GetState());
+                layers.SetWeatherInputs(&inputs);
+            }
+            else
+            {
+                layers.SetWeatherInputs(nullptr);
+            }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
     }
@@ -5760,6 +5860,14 @@ namespace Game
         m_DebugToolInput.Unregister();
 #endif
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->GetInputRouter().UnregisterController(&m_CollisionAuditInput);
+        }
+        m_CollisionAuditInput.bRequested = false;
+#endif
+
 #if defined(NORVES_ENABLE_IMGUI)
         if (m_bEngineStatsImGuiViewRegistered)
         {
@@ -5884,6 +5992,7 @@ namespace Game
     bool GameApplicationHandler::ResolveStartupScene()
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                  m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
@@ -6173,6 +6282,8 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
+        namespace Cinematic = NorvesLib::Modules::Cinematic;
+
         NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
         cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
         {
@@ -6203,10 +6314,19 @@ namespace Game
                 return bridge->ShouldSkip(elapsed);
             });
         }
-        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
-        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+        // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
+        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
+        if (!cutsceneCreator)
         {
             LOG_ERROR("カットシーンのモードを登録できませんでした");
+        }
+        else
+        {
+            if (!s_bPostProcessProfileArgument)
+            {
+                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+            }
+            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
         const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
@@ -6222,6 +6342,12 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
             creator = NorvesLib::Modules::Audio::WrapGameModeCreatorWithAudioOwner(id, std::move(creator));
 #endif
+            // 場所の基盤はモードに入るときに置き、離れるときに外す。
+            // 撮影用の起動引数で基盤を指定したときはモードを包まない。
+            if (!s_bPostProcessProfileArgument)
+            {
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
+            }
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;
@@ -6231,6 +6357,10 @@ namespace Game
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
+        });
+        registerMode(AIPerceptionSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIPerceptionSmokeMode>();
         });
         registerMode(AIScentSmoke,
             [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
@@ -6616,6 +6746,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIPerceptionSmoke)
+        {
+            startMode = AIPerceptionSmoke;
+        }
         else if (m_bAIScentSmoke)
         {
             startMode = AIScentSmoke;
@@ -6646,6 +6780,10 @@ namespace Game
         if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIPerceptionSmoke)
+        {
+            LOG_INFO("AI の知覚の場面を開始します");
         }
         else if (m_bAIScentSmoke)
         {
