@@ -48,13 +48,19 @@ namespace NorvesLib::Core::Rendering
     class ShaderLoadOwnerScope
     {
     public:
+#if NORVES_BUILD_DEVELOPMENT
         explicit ShaderLoadOwnerScope(const char* ownerName);
         ~ShaderLoadOwnerScope();
+#else
+        explicit ShaderLoadOwnerScope(const char*) {}
+#endif
         ShaderLoadOwnerScope(const ShaderLoadOwnerScope&) = delete;
         ShaderLoadOwnerScope& operator=(const ShaderLoadOwnerScope&) = delete;
 
+#if NORVES_BUILD_DEVELOPMENT
     private:
         const char* m_PreviousOwner;
+#endif
     };
 
     /** @brief シェーダーの読み込み先と開発用の記録先。 */
@@ -160,8 +166,10 @@ namespace NorvesLib::Core::Rendering
         /** @brief フレーム境界で再コンパイルし、差し替えたもの、中身が同じもの、失敗したものを返す。 */
         void ReloadShadersDetailed(const ShaderReloadSet& targets, ShaderReloadOutcome& outOutcome);
 
+#if NORVES_BUILD_DEVELOPMENT
         /** @brief このファイルのシェーダーを読み込んだパスの名前を、ステージとエントリーポイントをまたいで重複なく返す。 */
         void GetShaderOwners(const String& shaderFilename, VariableArray<String>& outOwners) const;
+#endif
 
         /** @brief 1 件以上のシェーダーを差し替えたリロードの回数を返す。 */
         uint64_t GetGeneration() const { return m_Generation; }
@@ -194,7 +202,9 @@ namespace NorvesLib::Core::Rendering
             String Filename;
             size_t ByteCodeSize = 0;
             uint64_t ByteCodeHash = 0;
+#if NORVES_BUILD_DEVELOPMENT
             VariableArray<String> Owners;
+#endif
             VariableArray<String> Dependencies; // 前回すべて収集できた本体と include 先のパス
         };
 

@@ -6,14 +6,17 @@
 #include "Engine/NorvesEngine.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
-#include "RHI/FrameResourceWriteTracker.h"
 #include "RHI/IDevice.h"
 #include "RHI/IShader.h"
 #include "RHI/IShaderCompiler.h"
 #include "Logging/LogMacros.h"
 #include "ShaderReloadSet.h"
 #include <algorithm>
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "RHI/FrameResourceWriteTracker.h"
 #include <cstring>
+#endif
 
 #if NORVES_ENABLE_LOGGING
 #include "Rendering/SequentialStatScope.h"
@@ -35,6 +38,7 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+#if NORVES_BUILD_DEVELOPMENT
         thread_local const char* t_ShaderLoadOwner = nullptr;
 
         void RecordShaderOwner(VariableArray<String>& owners)
@@ -54,6 +58,7 @@ namespace NorvesLib::Core::Rendering
                 owners.emplace_back(name);
             }
         }
+#endif
 
         Container::Span<const uint8_t> AsBytes(const String &text)
         {
@@ -197,6 +202,7 @@ namespace NorvesLib::Core::Rendering
         return options;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     ShaderLoadOwnerScope::ShaderLoadOwnerScope(const char* ownerName)
         : m_PreviousOwner(t_ShaderLoadOwner)
     {
@@ -207,6 +213,7 @@ namespace NorvesLib::Core::Rendering
     {
         t_ShaderLoadOwner = m_PreviousOwner;
     }
+#endif
 
     bool ShaderManager::Initialize(RHI::IDevice *device, const String &shaderDirectory)
     {
@@ -415,7 +422,9 @@ namespace NorvesLib::Core::Rendering
             auto it = m_Cache.find(cacheKey);
             if (it != m_Cache.end())
             {
+#if NORVES_BUILD_DEVELOPMENT
                 RecordShaderOwner(it->second.Owners);
+#endif
                 return it->second.Shader;
             }
         }
@@ -490,7 +499,9 @@ namespace NorvesLib::Core::Rendering
             // コンパイル中に別のワーカーが登録していれば、そのシェーダーを共有する。
             Thread::ScopedLock lock(m_CacheMutex);
             auto [it, bInserted] = m_Cache.try_emplace(cacheKey, std::move(cached));
+#if NORVES_BUILD_DEVELOPMENT
             RecordShaderOwner(it->second.Owners);
+#endif
             if (!bInserted)
             {
                 return it->second.Shader;
@@ -663,6 +674,7 @@ namespace NorvesLib::Core::Rendering
         outSet = std::move(result);
     }
 
+#if NORVES_BUILD_DEVELOPMENT
     void ShaderManager::GetShaderOwners(const String& shaderFilename, VariableArray<String>& outOwners) const
     {
         outOwners.clear();
@@ -683,6 +695,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
     }
+#endif
 
     uint32_t ShaderManager::ReloadAll()
     {

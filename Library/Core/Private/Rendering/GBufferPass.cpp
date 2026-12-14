@@ -977,8 +977,10 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::PrepareProgramOverlay(const ViewRenderContext& context)
     {
+#if NORVES_BUILD_DEVELOPMENT
         // 重ね描きのパスから呼ばれても、シェーダーを保持し、差し替えるのはこのパス。
         ShaderLoadOwnerScope owner(GetName());
+#endif
         ReloadPendingShaders(context);
         m_bProgramOverlayPrepared = false;
         if (!m_bInitialized || !context.Resources.Materials)

@@ -221,7 +221,9 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!pass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
                         ShaderLoadOwnerScope ownerScope(pass->GetName());
+#endif
                         if (!pass->Initialize(context))
                         {
                             NORVES_LOG_ERROR("View",
@@ -286,7 +288,9 @@ namespace NorvesLib::Core::Rendering
                             // スタックの初期化後に追加したネイティブのパスも初期化する。
                             if (!postPass->IsInitialized())
                             {
+#if NORVES_BUILD_DEVELOPMENT
                                 ShaderLoadOwnerScope ownerScope(postPass->GetName());
+#endif
                                 if (!postPass->Initialize(context))
                                 {
                                     NORVES_LOG_ERROR("View",

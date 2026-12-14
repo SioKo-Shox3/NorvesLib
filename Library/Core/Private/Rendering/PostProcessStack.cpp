@@ -44,7 +44,9 @@ namespace NorvesLib::Core::Rendering
         {
             if (pass && !pass->IsInitialized())
             {
+#if NORVES_BUILD_DEVELOPMENT
                 ShaderLoadOwnerScope ownerScope(pass->GetName());
+#endif
                 if (!pass->Initialize(context))
                 {
                     NORVES_LOG_ERROR("PostProcessStack", "パス '%s' の初期化に失敗しました", pass->GetName());
