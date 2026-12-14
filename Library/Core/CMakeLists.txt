@@ -1419,7 +1419,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 
 # Windows固有の設定
 if(WIN32)
-    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32)
+    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore)
     target_compile_definitions(${MODULE_NAME} PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN

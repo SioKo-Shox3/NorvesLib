@@ -41,6 +41,7 @@ namespace NorvesLib
                 virtual ~WindowsWindow() override;
 
                 // IWindowインターフェースの実装
+                using IWindow::Create;
                 virtual bool Create(const Container::String &title, int width, int height) override;
                 virtual void Destroy() override;
                 virtual void Show() override;
@@ -48,6 +49,10 @@ namespace NorvesLib
                 virtual void Hide() override;
                 virtual void SetTitle(const Container::String &title) override;
                 virtual void Resize(int width, int height) override;
+                bool SetClientSize(int width, int height) override;
+                Container::VariableArray<Engine::MonitorInfo> EnumerateMonitors() const override;
+                bool MoveToMonitor(const char* deviceName) override;
+                float GetDpiScale() const override;
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
@@ -103,6 +108,12 @@ namespace NorvesLib
                  */
                 static void AdjustWindowSize(DWORD style, DWORD exStyle, UINT dpi, int &width, int &height);
 
+                void GetFrameSize(UINT dpi, int& width, int& height) const;
+                static bool ReadMonitorInfo(HMONITOR monitor, Engine::MonitorInfo& info);
+                static HMONITOR FindMonitor(const char* deviceName, Engine::MonitorInfo& info);
+                bool ReadClientSize(int& width, int& height) const;
+                bool ApplyWindowRect(const Engine::DisplayRect& rect);
+
             private:
                 static bool s_classRegistered; // ウィンドウクラス登録フラグ
                 HWND m_hWnd;                   // ウィンドウハンドル
@@ -110,6 +121,7 @@ namespace NorvesLib
                 bool m_InputFocused = false;
                 bool m_bInputSuppressed = false;
                 bool m_bMinimized = false;
+                bool m_bIgnoreSuggestedDpiRect = false;
                 uint32_t m_CloseRequestCount = 0; // 前回の取り出しから届いた閉じる要求の回数
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;

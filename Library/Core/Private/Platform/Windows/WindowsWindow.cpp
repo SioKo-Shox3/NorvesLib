@@ -1,9 +1,12 @@
 ﻿#include "Platform/Windows/WindowsWindow.h"
 #include "Platform/Windows/WindowsKeyMap.h"
+#include "Engine/DisplaySettingsPolicy.h"
 #include "Engine/Engine.h"
 #include "Input/InputSystem.h"
 #include "Logging/LogMacros.h"
+#include <algorithm>
 #include <stdexcept>
+#include <ShellScalingApi.h>
 #include <windowsx.h>
 #include <cstddef>
 #include <cstdint>
@@ -164,11 +167,16 @@ namespace NorvesLib
                     break;
                 case WM_DPICHANGED:
                 {
-                    // 提案の矩形へ動かすとクライアント領域の物理 px が変わり、スワップチェーンの再作成の経路で描画へ伝わる。
-                    const RECT &rect = *reinterpret_cast<const RECT *>(lParam);
-                    SetWindowPos(hWnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                                 SWP_NOZORDER | SWP_NOACTIVATE);
-                    if (pThis) (void)pThis->ApplyCursorMode(true);
+                    if (!pThis || !pThis->m_bIgnoreSuggestedDpiRect)
+                    {
+                        const RECT& rect = *reinterpret_cast<const RECT*>(lParam);
+                        SetWindowPos(hWnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                                     SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                    if (pThis)
+                    {
+                        (void)pThis->ApplyCursorMode(true);
+                    }
                     return 0;
                 }
                 case WM_SIZE:
@@ -634,6 +642,99 @@ namespace NorvesLib
                 height = rect.bottom - rect.top;
             }
 
+            void WindowsWindow::GetFrameSize(UINT dpi, int& width, int& height) const
+            {
+                const DWORD style = static_cast<DWORD>(GetWindowLong(m_hWnd, GWL_STYLE));
+                const DWORD exStyle = static_cast<DWORD>(GetWindowLong(m_hWnd, GWL_EXSTYLE));
+                width = 0;
+                height = 0;
+                AdjustWindowSize(style, exStyle, dpi, width, height);
+            }
+
+            bool WindowsWindow::ReadMonitorInfo(HMONITOR monitor, Engine::MonitorInfo& info)
+            {
+                MONITORINFOEXW native{};
+                native.cbSize = sizeof(native);
+                if (!monitor || !GetMonitorInfoW(monitor, &native))
+                {
+                    return false;
+                }
+
+                const RECT& screen = native.rcMonitor;
+                const RECT& work = native.rcWork;
+                info.MonitorRect = {screen.left, screen.top, screen.right, screen.bottom};
+                info.WorkRect = {work.left, work.top, work.right, work.bottom};
+                info.bPrimary = (native.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                UINT dpiX = 0;
+                UINT dpiY = 0;
+                info.Dpi = SUCCEEDED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) ? dpiX : 96;
+
+                // UTF-8 に変換してから、末尾の文字が途中で切れない位置に終端を置く。
+                char name[3 * CCHDEVICENAME]{};
+                const int count = WideCharToMultiByte(CP_UTF8, 0, native.szDevice, -1, name, sizeof(name), nullptr, nullptr);
+                size_t length = count > 0 ? static_cast<size_t>(count - 1) : 0;
+                length = std::min(length, sizeof(info.DeviceName) - 1);
+                while (length > 0 && (name[length] & 0xC0) == 0x80)
+                {
+                    --length;
+                }
+                std::copy_n(name, length, info.DeviceName);
+                info.DeviceName[length] = '\0';
+                return true;
+            }
+
+            HMONITOR WindowsWindow::FindMonitor(const char* deviceName, Engine::MonitorInfo& info)
+            {
+                if (!deviceName || !*deviceName)
+                {
+                    const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+                    return ReadMonitorInfo(primary, info) ? primary : nullptr;
+                }
+
+                struct Search
+                {
+                    const char* DeviceName;
+                    Engine::MonitorInfo& Info;
+                    HMONITOR Result = nullptr;
+                } search{deviceName, info};
+
+                EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL
+                {
+                    auto& query = *reinterpret_cast<Search*>(data);
+                    if (ReadMonitorInfo(monitor, query.Info) &&
+                        Engine::Detail::IsSameMonitorDeviceName(query.Info.DeviceName, query.DeviceName))
+                    {
+                        query.Result = monitor;
+                        return FALSE;
+                    }
+                    return TRUE;
+                }, reinterpret_cast<LPARAM>(&search));
+                return search.Result;
+            }
+
+            bool WindowsWindow::ReadClientSize(int& width, int& height) const
+            {
+                RECT client{};
+                if (!GetClientRect(m_hWnd, &client))
+                {
+                    return false;
+                }
+                width = client.right - client.left;
+                height = client.bottom - client.top;
+                return true;
+            }
+
+            bool WindowsWindow::ApplyWindowRect(const Engine::DisplayRect& rect)
+            {
+                // 指定先の DPI で外枠を計算済みなので、移動中の WM_DPICHANGED で物理 px を再調整させない。
+                const bool bPrevious = m_bIgnoreSuggestedDpiRect;
+                m_bIgnoreSuggestedDpiRect = true;
+                const BOOL bApplied = SetWindowPos(m_hWnd, nullptr, rect.Left, rect.Top, rect.GetWidth(), rect.GetHeight(),
+                                                  SWP_NOZORDER | SWP_NOACTIVATE);
+                m_bIgnoreSuggestedDpiRect = bPrevious;
+                return bApplied && ReadClientSize(m_width, m_height);
+            }
+
             bool WindowsWindow::Create(const String &title, int width, int height)
             {
                 // タイトルと寸法を保存
@@ -781,6 +882,115 @@ namespace NorvesLib
                         windowWidth, windowHeight,
                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 }
+            }
+
+            Container::VariableArray<Engine::MonitorInfo> WindowsWindow::EnumerateMonitors() const
+            {
+                Container::VariableArray<Engine::MonitorInfo> monitors;
+                const auto collect = [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL
+                {
+                    Engine::MonitorInfo info;
+                    if (ReadMonitorInfo(monitor, info))
+                    {
+                        // Win32 のコールバックを越えて例外を伝えない。
+                        try
+                        {
+                            reinterpret_cast<decltype(monitors)*>(data)->push_back(info);
+                        }
+                        catch (...)
+                        {
+                            return FALSE;
+                        }
+                    }
+                    return TRUE;
+                };
+                if (!EnumDisplayMonitors(nullptr, nullptr, collect, reinterpret_cast<LPARAM>(&monitors)))
+                {
+                    monitors.clear();
+                }
+                return monitors;
+            }
+
+            float WindowsWindow::GetDpiScale() const
+            {
+                return Engine::Detail::DpiToScale(m_hWnd ? GetDpiForWindow(m_hWnd) : GetDpiForSystem());
+            }
+
+            bool WindowsWindow::SetClientSize(int width, int height)
+            {
+                if (!m_hWnd)
+                {
+                    Resize(width, height);
+                    return true;
+                }
+                if (IsIconic(m_hWnd))
+                {
+                    return false;
+                }
+                if (IsZoomed(m_hWnd))
+                {
+                    ShowWindow(m_hWnd, SW_RESTORE);
+                }
+
+                Engine::MonitorInfo monitor;
+                Engine::ClientSize current;
+                if (!ReadMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), monitor) ||
+                    !ReadClientSize(current.Width, current.Height))
+                {
+                    return false;
+                }
+
+                int frameWidth = 0;
+                int frameHeight = 0;
+                GetFrameSize(GetDpiForWindow(m_hWnd), frameWidth, frameHeight);
+                const auto& work = monitor.WorkRect;
+                const auto size = Engine::Detail::FitClientSizeToWorkArea({width, height}, work, frameWidth, frameHeight);
+                if (size == current)
+                {
+                    return true;
+                }
+
+                RECT window{};
+                if (!GetWindowRect(m_hWnd, &window))
+                {
+                    return false;
+                }
+                const int windowWidth = size.Width + frameWidth;
+                const int windowHeight = size.Height + frameHeight;
+                const int left = std::max(work.Left, std::min<int>(window.left, work.Right - windowWidth));
+                const int top = std::max(work.Top, std::min<int>(window.top, work.Bottom - windowHeight));
+                return ApplyWindowRect({left, top, left + windowWidth, top + windowHeight});
+            }
+
+            bool WindowsWindow::MoveToMonitor(const char* deviceName)
+            {
+                Engine::MonitorInfo destination;
+                const HMONITOR target = FindMonitor(deviceName, destination);
+                if (!target || !m_hWnd)
+                {
+                    return false;
+                }
+                if (target == MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST))
+                {
+                    return true;
+                }
+                if (IsIconic(m_hWnd) || IsZoomed(m_hWnd))
+                {
+                    ShowWindow(m_hWnd, SW_RESTORE);
+                }
+
+                Engine::ClientSize current;
+                if (!ReadClientSize(current.Width, current.Height))
+                {
+                    return false;
+                }
+                int frameWidth = 0;
+                int frameHeight = 0;
+                GetFrameSize(destination.Dpi, frameWidth, frameHeight);
+                const auto& work = destination.WorkRect;
+                const auto size = Engine::Detail::FitClientSizeToWorkArea(current, work, frameWidth, frameHeight);
+                return ApplyWindowRect(Engine::Detail::CenterRectInWorkArea(
+                    work, size.Width + frameWidth, size.Height + frameHeight));
             }
 
             bool WindowsWindow::IsActive() const
