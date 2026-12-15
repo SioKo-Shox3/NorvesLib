@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Cinematic/TimelineEvaluator.h"
+#include "Container/Map.h"
 
 namespace NorvesLib::Modules::Cinematic
 {
@@ -20,17 +21,20 @@ namespace NorvesLib::Modules::Cinematic
         bool bJumpLimitExceeded = false; // 再ジャンプの上限を超え、飛び先の処理前に停止した。
     };
 
-    /// 制御命令の飛び先を解決できたとき、その tick を返す。
-    [[nodiscard]] bool ResolveCutsceneControlOp(const Timeline& timeline, const TimelineControlOp& op, const ICutsceneHost& host,
-                                                ICutsceneBranchResolver* resolver, TimelineTick& outTargetTick);
+    using CutsceneStateOverrides = Container::Map<Container::String, Container::String>;
 
-    /// position から経路をたどり、onSkip=run のイベントと音を項目ごとに一度だけ送る。
-    /// 後続の分岐は配送後の状態を読む。寿命のキーは通るたびに経路順で outLifecycleKeys に追加する。
-    /// resolver がない場合、イベントを送らずに同じジャンプ元に戻ると経路が輪になったと判定する。
-    /// 経路が輪になった場合や再ジャンプの上限を超えた場合は、スキップを打ち切る。
-    /// 打ち切ると outLifecycleKeys を空にして false を返す。送信済みのイベントと音は取り消さない。
-    [[nodiscard]] bool WalkCutsceneSkipPath(const Timeline& timeline, TimelineTick position, ICutsceneHost& host,
-                                            ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outLifecycleKeys);
+    /// 制御命令の飛び先を解決できたとき、その tick を返す。
+    /// 分岐の値は resolver、スキップ経路で控えた値、ホストの状態の順に調べる。
+    [[nodiscard]] bool ResolveCutsceneControlOp(const Timeline& timeline, const TimelineControlOp& op, const ICutsceneHost& host,
+                                                ICutsceneBranchResolver* resolver, const CutsceneStateOverrides* overrides,
+                                                TimelineTick& outTargetTick);
+
+    /// position から経路をたどり、ホストには何も送らずに項目を経路順で outItems に集める。
+    /// 寿命のキーは通るたびに、onSkip=run のイベントと音は項目ごとに一度だけ集める。
+    /// イベントによる状態の変更は後続の分岐のために控え、実際の送信は終端の状態を書いた後に行う。
+    /// 経路が輪になるか再ジャンプの上限を超えたら、outItems を空にして false を返す。
+    [[nodiscard]] bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
+                                               ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems);
 
     /// 通常再生を position から budgetTicks だけ進め、区間内の項目を順に処理する。
     [[nodiscard]] CutsceneAdvanceResult AdvanceCutscene(const Timeline& timeline, TimelineTick position, int64_t budgetTicks,

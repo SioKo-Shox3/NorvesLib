@@ -16200,3 +16200,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 反復 1 の後の verify のやり直しが、空き容量の不足で Game.exe のリンクの途中で止まっていた(`No space left on device`)。コードは変えず、空きが約 600M に戻ったところで verify を回し直して通した。
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Core.lib と Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、HEAD c4fefe277 のきれいな作業ツリーで記録)。試験の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
 - Notes: ルートのボリューム(233G)の空きが 44M〜1G の間で動いている。並列ワーカーのビルドがリンクで落ちることがあるので、消すものを人が決める必要がある。
+- U16 スキップは経路を集めるだけにし、終端の状態を書いてから onSkip=run の event と音を送る（分岐は一時の上書きの表で途中の set を読む）: 着地(直し 0 回)

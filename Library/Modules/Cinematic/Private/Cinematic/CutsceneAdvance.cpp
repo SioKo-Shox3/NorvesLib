@@ -67,7 +67,8 @@ namespace NorvesLib::Modules::Cinematic
     }
 
     bool ResolveCutsceneControlOp(const Timeline& timeline, const TimelineControlOp& op, const ICutsceneHost& host,
-                                  ICutsceneBranchResolver* resolver, TimelineTick& outTargetTick)
+                                  ICutsceneBranchResolver* resolver, const CutsceneStateOverrides* overrides,
+                                  TimelineTick& outTargetTick)
     {
         const auto findLabel = [&](const Container::String& label)
         {
@@ -84,7 +85,17 @@ namespace NorvesLib::Modules::Cinematic
             return findLabel(op.Label);
         }
         Container::String value;
-        if ((resolver && resolver->TryResolveBranch(op, value)) || host.TryReadStateKey(op.Key, value))
+        bool resolved = resolver && resolver->TryResolveBranch(op, value);
+        if (!resolved && overrides)
+        {
+            const auto it = overrides->find(op.Key);
+            if (it != overrides->end())
+            {
+                value = it->second;
+                resolved = true;
+            }
+        }
+        if (resolved || host.TryReadStateKey(op.Key, value))
         {
             for (const auto& target : op.Targets)
             {
@@ -97,17 +108,18 @@ namespace NorvesLib::Modules::Cinematic
         return !op.DefaultLabel.empty() && findLabel(op.DefaultLabel);
     }
 
-    bool WalkCutsceneSkipPath(const Timeline& timeline, TimelineTick position, ICutsceneHost& host,
-                              ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outLifecycleKeys)
+    bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
+                                 ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems)
     {
-        outLifecycleKeys.clear();
+        outItems.clear();
         const TimelineTick end = std::max(timeline.Duration, TimelineTick{0});
         position = std::clamp(position, TimelineTick{0}, end);
         const bool includeMaxTick = end == std::numeric_limits<TimelineTick>::max();
         const TimelineTick upper = includeMaxTick ? end : end + 1;
 
         TrackVisitMarks marks;
-        // イベントで分岐の値が変わっても、配送済みの印と再ジャンプの回数は引き継ぐ。
+        CutsceneStateOverrides overrides;
+        // 新しいイベントを集めたら輪の判定だけをやり直し、収集済みの印と再ジャンプの回数は引き継ぐ。
         TrackVisitMarks controlsSinceEvent;
         Container::VariableArray<TimelineEventRef> refs;
         uint32_t repeatJumps = 0;
@@ -126,7 +138,7 @@ namespace NorvesLib::Modules::Cinematic
                 // 再訪した寿命のキーも、通し再生と同じ順で反映する。
                 if (ref.Kind == TimelineTrackKind::Lifecycle)
                 {
-                    outLifecycleKeys.push_back(ref);
+                    outItems.push_back(ref);
                     continue;
                 }
 
@@ -158,14 +170,16 @@ namespace NorvesLib::Modules::Cinematic
                     if (mark == Unseen)
                     {
                         mark = Processed;
+                        outItems.push_back(ref);
                         if (ref.Kind == TimelineTrackKind::Event)
                         {
-                            host.DispatchEvent(track.Event.Events[ref.ItemIndex], {ref.Tick, true});
                             controlsSinceEvent.clear();
-                        }
-                        else
-                        {
-                            host.PlayAudioCue(track.Audio.Cues[ref.ItemIndex], {ref.Tick, true});
+                            Container::String key;
+                            Container::String value;
+                            if (host.TryPreviewStateEvent(track.Event.Events[ref.ItemIndex], key, value))
+                            {
+                                overrides.insert_or_assign(key, value);
+                            }
                         }
                     }
                     continue;
@@ -177,7 +191,7 @@ namespace NorvesLib::Modules::Cinematic
                     if (controlMark == JumpTaken)
                     {
                         NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP loop=1 track=%u item=%u スキップの経路が輪になり終端に届きません。", ref.TrackIndex, ref.ItemIndex);
-                        outLifecycleKeys.clear();
+                        outItems.clear();
                         return false;
                     }
                     if (controlMark == Processed)
@@ -188,12 +202,12 @@ namespace NorvesLib::Modules::Cinematic
                 }
 
                 TimelineTick destination = 0;
-                if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, destination))
+                if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, &overrides, destination))
                 {
                     if (RecordJumpAndCheckLimit(mark, repeatJumps))
                     {
                         NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SKIP jump_limit=%u 同じ制御命令からの再ジャンプの回数が上限を超えたためスキップを中止しました。", CutsceneMaxJumpsPerAdvance);
-                        outLifecycleKeys.clear();
+                        outItems.clear();
                         return false;
                     }
                     controlMark = JumpTaken;
@@ -259,7 +273,7 @@ namespace NorvesLib::Modules::Cinematic
                 case TimelineTrackKind::Control:
                 {
                     TimelineTick destination = 0;
-                    if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, destination))
+                    if (ResolveCutsceneControlOp(timeline, track.Control.Ops[ref.ItemIndex], host, resolver, nullptr, destination))
                     {
                         remaining -= ref.Tick - position;
                         position = std::clamp(destination, TimelineTick{0}, end);

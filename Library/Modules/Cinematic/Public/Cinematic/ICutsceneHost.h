@@ -90,7 +90,7 @@ namespace NorvesLib::Modules::Cinematic
         /// 分岐の解決に使った資源を解放する。
         virtual ~ICutsceneBranchResolver() = default;
 
-        /// true なら outValue を分岐の値に使う。false ならプレイヤーがホストの状態キーを読む。
+        /// true なら outValue を分岐の値に使う。false ならスキップ中の一時的な値を優先し、なければホストの状態を読む。
         [[nodiscard]] virtual bool TryResolveBranch(const TimelineControlOp& op, Container::String& outValue) = 0;
     };
 
@@ -190,6 +190,17 @@ namespace NorvesLib::Modules::Cinematic
 
         /// ゲームの GameStateStore から分岐に使う状態キーを読み、値が得られれば true を返す。
         [[nodiscard]] virtual bool TryReadStateKey(const Container::String& key, Container::String& outValue) const = 0;
+
+        /// state.set などのイベントを送った後に TryReadStateKey で読める値を、状態を変えずに求める。
+        /// 求められたら outKey と outValue に書いて true を返す。スキップ経路上の後続の分岐がこの値を使う。
+        [[nodiscard]] virtual bool TryPreviewStateEvent(const TimelineEvent& event, Container::String& outKey,
+                                                       Container::String& outValue) const
+        {
+            (void)event;
+            (void)outKey;
+            (void)outValue;
+            return false;
+        }
     };
 
     /// 再生完了またはスキップでアクターを返すときに、保存状態から戻す項目を返す。

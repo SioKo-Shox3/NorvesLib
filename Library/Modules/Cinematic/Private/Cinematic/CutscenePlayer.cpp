@@ -243,8 +243,8 @@ namespace NorvesLib::Modules::Cinematic
 
     void CutscenePlayer::RunSkip()
     {
-        Container::VariableArray<TimelineEventRef> lifecycleKeys;
-        const bool reachedEnd = WalkCutsceneSkipPath(m_Timeline, m_Tick, *m_Host, m_Resolver, lifecycleKeys);
+        Container::VariableArray<TimelineEventRef> items;
+        const bool reachedEnd = CollectCutsceneSkipPath(m_Timeline, m_Tick, *m_Host, m_Resolver, items);
         if (ApplyPendingAbort())
             return;
         if (!reachedEnd)
@@ -254,8 +254,10 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
 
-        for (const auto& ref : lifecycleKeys)
+        for (const auto& ref : items)
         {
+            if (ref.Kind != TimelineTrackKind::Lifecycle)
+                continue;
             const auto& key = m_Timeline.Tracks[ref.TrackIndex].Lifecycle.Keys[ref.ItemIndex];
             const auto handle = m_Actors.GetUsableHandle(m_Timeline.FindActorIndex(key.Actor));
             if (handle.IsValid())
@@ -267,6 +269,17 @@ namespace NorvesLib::Modules::Cinematic
         m_Tick = std::max(m_Timeline.Duration, TimelineTick{0});
         m_TickRemainder = 0.0;
         WriteFrame(true, /*bKeepShotWhenInactive=*/true);
+        if (ApplyPendingAbort())
+            return;
+
+        for (const auto& ref : items)
+        {
+            const auto& track = m_Timeline.Tracks[ref.TrackIndex];
+            if (ref.Kind == TimelineTrackKind::Event)
+                m_Host->DispatchEvent(track.Event.Events[ref.ItemIndex], {ref.Tick, true});
+            else if (ref.Kind == TimelineTrackKind::Audio)
+                m_Host->PlayAudioCue(track.Audio.Cues[ref.ItemIndex], {ref.Tick, true});
+        }
         if (!ApplyPendingAbort())
             EndPlayback(CutsceneEndReason::Skipped);
     }
