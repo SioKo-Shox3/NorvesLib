@@ -116,6 +116,7 @@ namespace NorvesLib
                 bool ReadClientSize(int& width, int& height) const;
                 bool ApplyWindowRect(const Engine::DisplayRect& rect, HWND insertAfter = nullptr,
                                      UINT flags = SWP_NOZORDER | SWP_NOACTIVATE);
+                void RequestBorderlessRefit();
                 bool ApplyBorderlessRect(const Engine::MonitorInfo& monitor);
                 bool RestoreWindowedPlacement();
                 bool CreateInternal(const Container::String& title, const WindowCreateDesc& desc,
@@ -129,6 +130,8 @@ namespace NorvesLib
                 bool m_bInputSuppressed = false;
                 bool m_bMinimized = false;
                 bool m_bIgnoreSuggestedDpiRect = false;
+                // 最小化中に画面構成や DPI が変わったら、復帰時にモニターの矩形を当て直す。
+                bool m_bBorderlessRefitPending = false;
                 Engine::WindowMode m_WindowMode = Engine::WindowMode::Windowed;
                 WINDOWPLACEMENT m_WindowedPlacement{};
                 DWORD m_WindowedStyle = 0;

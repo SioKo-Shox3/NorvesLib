@@ -167,6 +167,7 @@ namespace NorvesLib
                         (void)pThis->SetCursorMode(ECursorMode::Normal);
                         (void)pThis->SetRawMouseEnabled(false);
                         pThis->m_bMinimized = false;
+                        pThis->m_bBorderlessRefitPending = false;
                         pThis->m_bInputSuppressed = false;
                         pThis->m_CloseRequestCount = 0;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
@@ -216,7 +217,7 @@ namespace NorvesLib
                         if (pThis && pThis->m_WindowMode == Engine::WindowMode::Borderless)
                         {
                             // DPI に応じた拡縮ではモニターの端が合わなくなる。
-                            pThis->SetWindowMode(Engine::WindowMode::Borderless);
+                            pThis->RequestBorderlessRefit();
                         }
                         else
                         {
@@ -245,6 +246,16 @@ namespace NorvesLib
                             if (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)
                             {
                                 pThis->SetMinimized(false);
+                                if (pThis->m_bBorderlessRefitPending &&
+                                    pThis->m_WindowMode == Engine::WindowMode::Borderless && !IsIconic(hWnd))
+                                {
+                                    // SetWindowPos から入れ子で届く WM_SIZE で再配置を繰り返さない。
+                                    pThis->m_bBorderlessRefitPending = false;
+                                    if (!pThis->SetWindowMode(Engine::WindowMode::Borderless))
+                                    {
+                                        LOG_WARNING("WINDOW_BORDERLESS_REFIT_FAILED 最小化からの復帰時に窓をモニター全体に合わせられませんでした");
+                                    }
+                                }
                             }
                         }
                     }
@@ -259,10 +270,9 @@ namespace NorvesLib
                 case WM_DISPLAYCHANGE:
                     if (pThis)
                     {
-                        // 再配置で届く WM_MOVE や WM_SIZE からは再配置しない。
                         if (pThis->m_WindowMode == Engine::WindowMode::Borderless)
                         {
-                            pThis->SetWindowMode(Engine::WindowMode::Borderless);
+                            pThis->RequestBorderlessRefit();
                         }
                         (void)pThis->ApplyCursorMode(true);
                     }
@@ -800,6 +810,15 @@ namespace NorvesLib
                 return bApplied != FALSE;
             }
 
+            void WindowsWindow::RequestBorderlessRefit()
+            {
+                m_bBorderlessRefitPending = IsIconic(m_hWnd) != FALSE;
+                if (!m_bBorderlessRefitPending)
+                {
+                    SetWindowMode(Engine::WindowMode::Borderless);
+                }
+            }
+
             bool WindowsWindow::ApplyBorderlessRect(const Engine::MonitorInfo& monitor)
             {
                 if (!ApplyWindowRect(Engine::Detail::ComputeBorderlessRect(monitor), HWND_TOP,
@@ -855,6 +874,7 @@ namespace NorvesLib
                     return false;
                 }
                 m_WindowMode = Engine::WindowMode::Windowed;
+                m_bBorderlessRefitPending = false;
                 if (!ReadClientSize(m_width, m_height))
                 {
                     LogWindowModeFailure("GetClientRect", "窓の実寸を取得できませんでした");
