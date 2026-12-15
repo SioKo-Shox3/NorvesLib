@@ -105,9 +105,19 @@ namespace NorvesLib::Core::Engine
 
     void Engine::SetStartupDisplaySettings(const DisplaySettings& settings)
     {
-        m_DisplaySettings = SanitizeForWindow(settings, m_MainWindow.get());
-        m_AppliedWindowClientSize = {m_DisplaySettings.ClientWidth, m_DisplaySettings.ClientHeight};
+        const auto* window = m_MainWindow.get();
+        m_DisplaySettings = SanitizeForWindow(settings, window);
         std::memcpy(m_AppliedWindowMonitor, m_DisplaySettings.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+
+        // 作業領域に合わせて窓が縮むことがあるため、ウィンドウ表示での実寸を記録する。
+        ClientSize actualSize;
+        m_bWindowedClientSizeApplied = window && window->GetWindowMode() == WindowMode::Windowed &&
+            window->GetClientSize(actualSize.Width, actualSize.Height);
+        if (m_bWindowedClientSizeApplied)
+        {
+            std::memcpy(m_WindowedClientSizeMonitor, m_DisplaySettings.MonitorDeviceName, sizeof(m_WindowedClientSizeMonitor));
+            m_WindowedClientSize = actualSize;
+        }
     }
 
     const DisplaySettings& Engine::GetDisplaySettings() const
@@ -125,8 +135,6 @@ namespace NorvesLib::Core::Engine
             const bool bRetry = m_bRetryWindowPlacement;
             const bool bModeChanged = window->GetWindowMode() != next.Mode;
             const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_AppliedWindowMonitor);
-            const ClientSize nextSize{next.ClientWidth, next.ClientHeight};
-            const bool bSizeChanged = nextSize != m_AppliedWindowClientSize;
             const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
             {
                 if (!bSucceeded)
@@ -147,20 +155,27 @@ namespace NorvesLib::Core::Engine
                 if (bSuccess)
                 {
                     std::memcpy(m_AppliedWindowMonitor, next.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+                    if (bMonitorChanged && next.Mode == WindowMode::Borderless)
+                    {
+                        m_bWindowedClientSizeApplied = false;
+                    }
                 }
             }
-            if (bSuccess && next.Mode == WindowMode::Windowed && (bSizeChanged || bMonitorChanged))
+            if (bSuccess && next.Mode == WindowMode::Windowed)
             {
-                // 移動先の DPI が違っても指定した物理 px に合わせる。表示方式だけを戻すときは最大化を保つ。
-                recordResult("SetClientSize", window->SetClientSize(next.ClientWidth, next.ClientHeight));
-                if (bSuccess)
+                const ClientSize nextSize{next.ClientWidth, next.ClientHeight};
+                const bool bSizeAlreadyApplied = m_bWindowedClientSizeApplied &&
+                    Detail::IsSameMonitorDeviceName(m_WindowedClientSizeMonitor, next.MonitorDeviceName) &&
+                    m_WindowedClientSize == nextSize;
+                if (!bSizeAlreadyApplied)
                 {
-                    m_AppliedWindowClientSize = nextSize;
-                }
-                else
-                {
-                    // Sanitize 後の幅と高さは必ず正なので、どの要求とも一致しない値にして次の適用で大きさを設定し直す。
-                    m_AppliedWindowClientSize = {0, 0};
+                    recordResult("SetClientSize", window->SetClientSize(nextSize.Width, nextSize.Height));
+                    m_bWindowedClientSizeApplied = bSuccess;
+                    if (bSuccess)
+                    {
+                        std::memcpy(m_WindowedClientSizeMonitor, next.MonitorDeviceName, sizeof(m_WindowedClientSizeMonitor));
+                        m_WindowedClientSize = nextSize;
+                    }
                 }
             }
             if (bSuccess && (bModeChanged || bRetry) && next.Mode == WindowMode::Borderless)
