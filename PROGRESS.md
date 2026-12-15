@@ -16177,3 +16177,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 Game のアクターごとのアニメーションの適用器（Animator を止めて外から姿勢を渡し、返すときに戻す）: 着地(直し 0 回)
 - U6 Game の環境の適用器（EnvironmentSystem の上書きの層へ書き、終わりで外す）: 着地(直し 0 回)
 - U9 Game の状態の event の適用器（state.set を GameStateStore へ書く）: 着地(直し 0 回)
+- U10 World のアクターの列挙・配置の安定した名前の検索と、敵の思考と攻撃の停止の適用器: 着地(直し 0 回)
