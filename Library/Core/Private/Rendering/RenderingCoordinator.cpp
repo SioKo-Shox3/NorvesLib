@@ -6129,12 +6129,15 @@ namespace NorvesLib::Core::Rendering
         return m_FrameCaptureReadbackHelper->TryConsumeCapturedFrame(outFrame);
     }
 
-    void RenderingCoordinator::RequestShaderReload()
+    uint64_t RenderingCoordinator::RequestShaderReload()
     {
 #if NORVES_BUILD_DEVELOPMENT
         ClearCompletedShaderReload();
         m_PendingShaderReload.Serial = ++m_ShaderReloadRequestSerial;
         m_PendingShaderReload.bAllShaders = true;
+        return m_PendingShaderReload.Serial;
+#else
+        return 0;
 #endif
     }
 

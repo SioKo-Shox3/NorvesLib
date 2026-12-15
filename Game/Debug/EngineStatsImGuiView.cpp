@@ -234,12 +234,11 @@ namespace Game::Debug
         const bool bHasReport = m_pRenderingCoordinator->GetLastShaderReloadReport(report);
         if (ImGui::Button("シェーダーを再読み込み (F11)"))
         {
-            // 差し替えがなくても完了を判別できるよう、世代ではなく結果の番号を覚える。
-            m_ShaderReloadSerialAtRequest = report.Serial;
+            // この要求の番号を覚え、結果の番号がそれ以上になったときだけ待ち表示を消す。
+            m_RequestedShaderReloadSerial = m_pRenderingCoordinator->RequestShaderReload();
             m_bShaderReloadPending = true;
-            m_pRenderingCoordinator->RequestShaderReload();
         }
-        else if (m_bShaderReloadPending && bHasReport && report.Serial > m_ShaderReloadSerialAtRequest)
+        else if (m_bShaderReloadPending && bHasReport && report.Serial >= m_RequestedShaderReloadSerial)
         {
             m_bShaderReloadPending = false;
         }
@@ -384,7 +383,7 @@ namespace Game::Debug
         m_bFirstStatsSnapshotLogged = false;
         m_bFirstDumpSnapshotLogged = false;
 #if NORVES_BUILD_DEVELOPMENT
-        m_ShaderReloadSerialAtRequest = 0;
+        m_RequestedShaderReloadSerial = 0;
         m_bShaderReloadPending = false;
 #endif
 #if NORVES_ENABLE_STATS

@@ -34,7 +34,7 @@ namespace Game::Debug
 #if NORVES_BUILD_DEVELOPMENT
         void DrawShaderReloadSection();
 
-        uint64_t m_ShaderReloadSerialAtRequest = 0;
+        uint64_t m_RequestedShaderReloadSerial = 0;
         bool m_bShaderReloadPending = false;
 #endif
 #if NORVES_ENABLE_STATS

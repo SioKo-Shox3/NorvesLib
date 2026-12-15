@@ -16437,3 +16437,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(判断役の指示での再開): 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: `GetMainCamera()` から作って PostProcess を変えたカメラは据え置きと判定されないので、今までどおり登録 ID R を入力元として控える(登録 ID とコンポーネントの ID を同じ 1 からの番号で採っている G14-GR61-LAYERS からの設計)。
 
 - G14-GR61-LAYERS-P1 要起票: 手順（D）で `GetMainCamera()` を写した直後に `state.Camera.PostProcess.Grade.ExposureBias` だけを −1 EV に変更し、ショットの上書きを +2 EV に保って `UpdateShot`、`Commit` の順に呼びます。続けて（C）を行うと、登録 ID の R が入力元として記録されているため、別のカメラの露出が +2 EV から −1 EV に変わります（`CameraDirector.cpp:80–108`、変更前からの挙動）。
+- U1 再読み込みの要求の番号を返し、ImGui の待ち表示をその番号で消す: 着地(直し 0 回)
