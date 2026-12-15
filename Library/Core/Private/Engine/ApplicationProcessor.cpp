@@ -1405,7 +1405,19 @@ namespace NorvesLib::Core::Engine
         delete pInstance;
     }
 
-    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, bool bFitToWorkArea);
+    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, const DisplaySettings& display,
+                                           bool bWindowBackground, bool bFitToWorkArea);
+
+    static DisplaySettings GetBootDisplaySettings(const Boot::BootConfig& config)
+    {
+        DisplaySettings display = config.Display;
+        if (config.bFullscreen)
+        {
+            display.Mode = WindowMode::Borderless;
+            LOG_INFO("BOOT_DISPLAY_FULLSCREEN mode=borderless 起動設定の bFullscreen により表示モードをボーダレスに変更した");
+        }
+        return display;
+    }
 
     bool ApplicationProcessor::Initialize(const Boot::BootConfig &config) try
     {
@@ -1600,7 +1612,7 @@ namespace NorvesLib::Core::Engine
             }
         }
 
-        DisplaySettings display = config.Display;
+        DisplaySettings display = GetBootDisplaySettings(config);
         if (!bCaptureLaunch && config.LoadDisplaySettings)
         {
             config.LoadDisplaySettings(display);
@@ -2260,10 +2272,7 @@ namespace NorvesLib::Core::Engine
         }
         GApplicationLifecycleState.bPlatform = true;
 
-        Boot::BootConfig windowConfig = config;
-        windowConfig.Display = display;
-        windowConfig.bWindowBackground = bWindowBackground;
-        if (!CreateConfiguredMainWindow(windowConfig, !bFixedWindowSize))
+        if (!CreateConfiguredMainWindow(config, display, bWindowBackground, !bFixedWindowSize))
         {
             LOG_ERROR("主窓を作成できなかった");
             return false;
@@ -4360,10 +4369,11 @@ namespace NorvesLib::Core::Engine
 
     bool ApplicationProcessor::CreateMainWindow(const Boot::BootConfig &config)
     {
-        return CreateConfiguredMainWindow(config, true);
+        return CreateConfiguredMainWindow(config, GetBootDisplaySettings(config), config.bWindowBackground, true);
     }
 
-    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, bool bFitToWorkArea)
+    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, const DisplaySettings& display,
+                                           bool bWindowBackground, bool bFitToWorkArea)
     {
         auto window = Platform::CreatePlatformWindow();
         if (!window)
@@ -4373,19 +4383,19 @@ namespace NorvesLib::Core::Engine
         }
 
         WindowCreateDesc desc;
-        desc.ClientWidth = config.Display.ClientWidth;
-        desc.ClientHeight = config.Display.ClientHeight;
-        desc.Mode = config.Display.Mode;
+        desc.ClientWidth = display.ClientWidth;
+        desc.ClientHeight = display.ClientHeight;
+        desc.Mode = display.Mode;
         desc.bResizable = config.bResizable;
         desc.bFitToWorkArea = bFitToWorkArea;
-        std::memcpy(desc.MonitorDeviceName, config.Display.MonitorDeviceName, sizeof(desc.MonitorDeviceName) - 1);
+        std::memcpy(desc.MonitorDeviceName, display.MonitorDeviceName, sizeof(desc.MonitorDeviceName) - 1);
         if (!window->Create(config.WindowTitle, desc))
         {
             LOG_ERROR("指定した表示設定でウィンドウを作成できなかった");
             return false;
         }
 
-        if (config.bWindowBackground)
+        if (bWindowBackground)
         {
             window->ShowInBackground();
         }

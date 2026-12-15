@@ -41,6 +41,14 @@ namespace NorvesLib::Core::Boot
          */
         Engine::DisplaySettings Display;
 
+        /**
+         * @brief true の場合、主窓を作る前に起動時の Display.Mode を Borderless に置き換える。
+         * 排他フルスクリーンは使わず、モニター全体を覆う枠なしの窓を作る。
+         * LoadDisplaySettings で保存済みの表示設定を読み込んだ場合は、そのモードを優先する。
+         * 撮影時や --window-size を指定した場合は、ウィンドウ表示に固定する。
+         */
+        bool bFullscreen = false;
+
         using DisplaySettingsLoader = void (*)(Engine::DisplaySettings& display);
 
         /**
