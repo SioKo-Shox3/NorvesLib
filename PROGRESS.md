@@ -16461,3 +16461,27 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT-P1.verify/verify-1.txt`）。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
 - 人が見るときの見どころ: カーソルを出す画面の `ScrollList` で、項目にポインタを置いたままホイールで 1 行送り、すぐ ↑ を押して `Enter` を押すと、↑ で選んだ項目が決まること。
 - Next: なし。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-14、run 20261214-144022・反復 1、完了）
+
+- U1 通知の口と、サービスの作り直し・音なしでの継続: 着地(直し 0 回)
+- U2 XAudio2 の致命エラーと既定の装置の変更を通知する: 着地(直し 0 回)
+- U3 モジュールがミキサーを戻し、SoundSystem がループの再生を作り直す: 着地(直し 0 回)
+- Done: 音の出力の装置を失ったとき（XAudio2 の `OnCriticalError`）と、既定の出力の装置が替わったとき（`IMMNotificationClient::OnDefaultDeviceChanged` の eRender・eConsole）に、バックエンドが `IAudioBackendEventSink::OnBackendDeviceLost(epoch)` で知らせる。`AudioService::Tick` は最初の通知から 0.5 秒の間に来た通知を 1 回にまとめ、私有の `ReinitializeBackend()`（全部の Voice を Drained の扱い → QuiesceCallbacks → Voice の破棄 → Shutdown → ShutdownEpoch を進める → Initialize）で作り直す。失敗したら音なしで続け（`CreateVoice` などは InvalidState を返す）、次の通知で再び試す。モジュールは作り直しの回数の変化を見てバスと音量を戻し、`SoundSystem::OnBackendDeviceLost()` がループの再生を休眠にして、次の `Update` で仮想の再生位置から鳴らし直す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（3 つの変更が全部入った版。`.harness/runs/20261214-144022/verify-G19-GR118-AUDIO-DEVICE-build.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は変更ごとに一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): done-when の (4) `FakeAudioBackend` の拡張、(5) `AudioDeviceLostTest`、`Docs/Testing.md` は作っていない（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。
+- Notes(G19-GR118-AUDIO-DEVICE): 判断: 0.5 秒のまとめは根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceLostCoalesceSeconds`）。既定の装置の変更の通知の登録は XAudio2 の作成に失敗した後も残し、外すのは `Shutdown` だけ（音なしの間も次の通知で再び試すため）。COM は GameThread で `CoInitializeEx(COINIT_MULTITHREADED)` し、同じスレッドの `Shutdown` で解除する（別の形で初期化済みなら、そのまま使って解除しない）。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 作り直しで、再生していた音は失われる。鳴り直すのはループの再生（停止の要求の無いもの）だけ。作り直しの `Shutdown` から `Initialize` までの間に来た装置の通知は拾えない。
+- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: 環境音などのループが鳴るシーンで、ヘッドホンを抜くか Windows の既定の出力を切り替えると、約 0.5 秒後に Game.log に `AUDIO_DEVICE reinit=ok` が出て、ループの音が新しい装置で鳴り直す。出力の装置を全部無効にすると `AUDIO_DEVICE reinit=failed` が出て音なしで続き、有効に戻すと鳴る。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-030215・反復 1、差し戻しへの対応、完了）
+
+- U4 作り直しの後にバスと音量を戻せなければ音なしにする: 着地(直し 0 回)
+- U5 通知の登録が外れていたらゲームスレッドで間を空けて登録し直す: 着地(直し 0 回)
+- Done: 評価者の差し戻し 2 件を直した。(1) 作り直しの後にバスと音量を戻せなかったら、サービスを音なしにして次の装置の通知を待つ（`EnterAudioServiceSilentMode`。全部の声を Drained の扱いにしてバックエンドの声を破棄する。バックエンドの `Shutdown` と `QuiesceCallbacks` は呼ばず、装置の通知の受け口を残す）。欠けたバスの声が Master へ回ってミュートが外れることは無くなった。作り直しそのものに失敗したときはミキサーを呼ばない。(2) 既定の装置の変更の通知の登録が外れていたら、ゲームスレッドで 2 秒ごとに登録し直す（`IAudioBackend::IsDeviceChangeNotificationActive`・`RetryDeviceChangeNotification`。Null のバックエンドは既定の実装で再試行しない）。音なしの間に登録できたら、同じ Tick で今の出力で作り直しを試す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（U1〜U5 が全部入った版。`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): 判断: 登録し直しの間隔 2 秒は根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceNotifyRetrySeconds`）。再試行の失敗は記録せず、登録できたときだけ `AUDIO_DEVICE notify=restored` を出す。音が出ている間に登録が戻っても作り直しはしない（今の出力は動いているため）。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: バスの戻しに失敗したときは、同じ世代で `AUDIO_DEVICE reinit=ok` の後に `AUDIO_DEVICE mixer_reapply=failed` と `AUDIO_DEVICE reinit=failed reason=mixer` が続く。音が出ている間に登録が外れていた間の既定の装置の変更は追えない（装置を失えば XAudio2 の致命エラーで作り直す）。
+- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころは前の反復のまま（G19-GR118-RUNTIME-CHECK）。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
