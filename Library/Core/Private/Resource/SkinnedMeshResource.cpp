@@ -143,6 +143,7 @@ namespace NorvesLib::Core
         }
         if (m_RenderAssetLease)
         {
+            size += m_RenderAssetLease->GetVertexExtras().size() * sizeof(Rendering::MeshVertexExtra);
             size += m_RenderAssetLease->GetSurfaceSamples().size() * sizeof(Skeletal::SurfaceSampleRecord);
         }
         return size;
@@ -372,6 +373,7 @@ namespace NorvesLib::Core
             }
         }
 
+        Container::VariableArray<Rendering::MeshVertexExtra> renderExtras = GetVertexExtras();
         Container::VariableArray<uint32_t> renderIndices = indices;
         Container::VariableArray<Skeletal::SkeletalSubMesh> renderSubmeshes = submeshes;
         Container::VariableArray<Skeletal::SurfaceSampleRecord> surfaceSamples;
@@ -413,7 +415,8 @@ namespace NorvesLib::Core
             std::move(renderSubmeshes),
             std::move(slotNames),
             std::move(surfaceSamples),
-            std::move(lodTables));
+            std::move(lodTables),
+            std::move(renderExtras));
     }
 
     void SkinnedMeshResource::ReleaseRenderAssetLease()

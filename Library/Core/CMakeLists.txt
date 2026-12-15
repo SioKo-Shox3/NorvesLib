@@ -102,6 +102,11 @@ set(PRIVATE_SOURCES
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
     Private/UI/UiSystem.cpp
+    Private/UI/UiFocusNavigator.cpp
+    Private/UI/UiScreenStack.cpp
+    Private/UI/UiInteraction.cpp
+    Private/UI/UiControls.cpp
+    Private/UI/UiInputController.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -275,6 +280,14 @@ set(PRIVATE_SOURCES
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
+    Private/Scripting/ScriptExecutionWatch.h
+    Private/Scripting/ScriptExecutionWatch.cpp
+    Private/Scripting/ScriptCoroutine.h
+    Private/Scripting/ScriptCoroutine.cpp
+    Private/Scripting/ScriptModuleCache.h
+    Private/Scripting/ScriptModuleCache.cpp
+    Private/Scripting/ScriptReloadState.h
+    Private/Scripting/ScriptReloadState.cpp
     Private/Scripting/ScriptRuntime.cpp
     Private/Scripting/Bindings/ScriptMathTypes.h
     Private/Scripting/Bindings/ScriptBindingContext.h
@@ -340,6 +353,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
+    Private/Rendering/ShaderSourceExpander.h
+    Private/Rendering/ShaderBinaryCache.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
@@ -454,6 +469,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderSourceExpander.cpp
+    Private/Rendering/ShaderBinaryCache.cpp
     Private/Rendering/ShaderReloadSet.h
     Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
@@ -686,6 +703,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
     Public/Asset/CookedTextureFormat.h
+    Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
     Public/Asset/CookedScatterFormat.h
@@ -801,6 +819,14 @@ set(PUBLIC_HEADERS
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
     Public/UI/UiSystem.h
+    Public/UI/UiInputTypes.h
+    Public/UI/UiFocusNavigator.h
+    Public/UI/IUiHost.h
+    Public/UI/UiScreen.h
+    Public/UI/UiScreenStack.h
+    Public/UI/UiInteraction.h
+    Public/UI/UiControls.h
+    Public/UI/UiInputController.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation

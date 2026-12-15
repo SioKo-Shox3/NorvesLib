@@ -38,6 +38,10 @@ namespace NorvesLib::Core::Rendering
                 NORVES_LOG_ERROR("GrassPass", "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
                 return false;
             }
+            // Shutdown 時に本体の ShaderManager が記録した JSON を上書きしないよう、RecordManifestPath は空のままにする。
+            ShaderLoadOptions loadOptions;
+            loadOptions.bBundleRequired = ShaderManager::ReadLoadOptionsFromProcessCommandLine().bBundleRequired;
+            shaderManager.SetLoadOptions(loadOptions);
             return shaderManager.Initialize(device, shaderRoot);
         }
 

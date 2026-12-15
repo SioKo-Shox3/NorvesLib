@@ -26,6 +26,7 @@
 #include "Rendering/PaleFlatShading.h"
 #include "Rendering/IblGeneration.h"
 #include "PuddleSurfaceParams.h"
+#include "ShaderReloadSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -1486,7 +1487,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("LightingPass", "Device is null");
+            NORVES_LOG_ERROR("LightingPass", "デバイスがありません");
             return false;
         }
 
@@ -1505,7 +1506,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("LightingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("LightingPass", "ShaderManager がありません");
             return false;
         }
 
@@ -1964,6 +1965,7 @@ namespace NorvesLib::Core::Rendering
         m_RTGIComputeShader.reset();
         m_LightingFragmentShader.reset();
         m_LightingVertexShader.reset();
+        m_bLightingShaderReloadPending = false;
 
         m_Device = nullptr;
         m_SceneView = nullptr;
@@ -1992,6 +1994,46 @@ namespace NorvesLib::Core::Rendering
 
         m_bInitialized = false;
         NORVES_LOG_INFO("LightingPass", "LightingPass shutdown");
+    }
+
+    void LightingPass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        const bool bVertexChanged = shaders.Contains("fullscreen.vert");
+        const bool bFragmentChanged = shaders.Contains("lighting.frag");
+        if (bVertexChanged || bFragmentChanged)
+        {
+            m_LightingPipeline.reset();
+            if (bVertexChanged)
+            {
+                m_LightingVertexShader.reset();
+            }
+            if (bFragmentChanged)
+            {
+                m_LightingFragmentShader.reset();
+            }
+            m_bLightingShaderReloadPending = true;
+        }
+
+        if (shaders.Contains("RTGI/DiffuseIndirect.comp"))
+        {
+            m_RTGIComputePipeline.reset();
+            m_RTGIComputeShader.reset();
+            m_bRTGIComputeUnavailable = false;
+        }
+
+        if (shaders.Contains("RTGI/CrossBilateralDenoise.comp"))
+        {
+            m_RTGIDenoiserPipeline.reset();
+            m_RTGIDenoiserShader.reset();
+            m_bRTGIDenoiserUnavailable = false;
+        }
+
+        if (shaders.Contains("RayTracing/RayTracingShadowRayGen.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowMiss.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowClosestHit.glsl"))
+        {
+            m_RayTracingShadowPass.Shutdown();
+        }
     }
 
     void LightingPass::Setup(ViewRenderContext& context)
@@ -2048,6 +2090,19 @@ namespace NorvesLib::Core::Rendering
         m_bLegacyInputFallbackActive = false;
 
         const ViewRenderContext *context = builder.GetContext();
+        if (m_bLightingShaderReloadPending && context && context->ShaderMgr)
+        {
+            // 取り直しに失敗したときも、次の差し替えまで毎フレーム読み込みを繰り返さない。
+            m_bLightingShaderReloadPending = false;
+            if (!m_LightingVertexShader)
+            {
+                m_LightingVertexShader = context->ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+            }
+            if (!m_LightingFragmentShader)
+            {
+                m_LightingFragmentShader = context->ShaderMgr->LoadShader("lighting.frag", RHI::ShaderStage::Pixel);
+            }
+        }
 
         uint32_t width = 0;
         uint32_t height = 0;
@@ -4118,7 +4173,13 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("LightingPass", "照明の光源の配列を用意できないため、照明を描きません");
             return;
         }
-        const bool bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        bool bDDGIProbeUpdateSucceeded;
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        }
         RHI::TexturePtr ddgiIrradianceAtlas = m_DDGIProbePass.GetIrradianceAtlas(
             context.PhysicalLighting.ViewId,
             context.PhysicalLighting.ViewportId);
@@ -5382,7 +5443,12 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_ERROR("LightingPass", "Failed to create lazy raw252 validation snapshots");
         }
-        m_DDGIProbePass.PrepareRecord(context);
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            m_DDGIProbePass.PrepareRecord(context);
+        }
     }
 
     void LightingPass::FinishParallelRecord(const ViewRenderContext& recordedContext, ViewRenderContext& context)

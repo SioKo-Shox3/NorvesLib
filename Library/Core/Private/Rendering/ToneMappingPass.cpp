@@ -9,6 +9,7 @@
 #include "Rendering/RenderGraph/RenderGraphResources.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -279,7 +280,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "Device is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "デバイスがありません");
             return false;
         }
 
@@ -290,7 +291,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager がありません");
             return false;
         }
 
@@ -391,12 +392,54 @@ namespace NorvesLib::Core::Rendering
         m_FramebufferOutputTexture = nullptr;
         m_RenderPassSignature = {};
 
+        m_bShaderReloadPending = false;
         m_bInitialized = false;
         NORVES_LOG_INFO("ToneMappingPass", "ToneMappingPass shutdown");
     }
 
+    void ToneMappingPass::OnShadersReloaded(const ShaderReloadSet &shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        if (shaders.Contains("fullscreen.vert"))
+        {
+            m_ToneMappingVertexShader.reset();
+            m_ToneMappingPipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+        if (shaders.Contains("tonemapping.frag"))
+        {
+            m_ToneMappingFragmentShader.reset();
+            m_ToneMappingPipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+    }
+
+    void ToneMappingPass::ReloadPendingShaders(const ViewRenderContext &context)
+    {
+        if (!m_bShaderReloadPending || !context.ShaderMgr)
+        {
+            return;
+        }
+
+        // 取得に失敗しても、次の差し替え通知までは毎フレーム読み直さない。
+        m_bShaderReloadPending = false;
+        if (!m_ToneMappingVertexShader)
+        {
+            m_ToneMappingVertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+        }
+        if (!m_ToneMappingFragmentShader)
+        {
+            m_ToneMappingFragmentShader = context.ShaderMgr->LoadShader("tonemapping.frag", RHI::ShaderStage::Pixel);
+        }
+    }
+
     void ToneMappingPass::Setup(ViewRenderContext &context)
     {
+        ReloadPendingShaders(context);
         uint32_t width = context.GetActiveRenderWidth();
         uint32_t height = context.GetActiveRenderHeight();
 
@@ -613,7 +656,8 @@ namespace NorvesLib::Core::Rendering
 
     void ToneMappingPass::Execute(ViewRenderContext& context)
     {
-        if (!context.CommandList)
+        if (!context.CommandList ||
+            (m_bInitialized && (!m_ToneMappingVertexShader || !m_ToneMappingFragmentShader)))
         {
             return;
         }
@@ -642,6 +686,10 @@ namespace NorvesLib::Core::Rendering
         m_LastCaptureRecord = {};
         m_bLegacyInputFallbackActive = false;
         const ViewRenderContext *context = builder.GetContext();
+        if (context)
+        {
+            ReloadPendingShaders(*context);
+        }
         const uint32_t width = context ? context->GetActiveRenderWidth() : 1u;
         const uint32_t height = context ? context->GetActiveRenderHeight() : 1u;
 
