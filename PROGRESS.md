@@ -16315,3 +16315,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 Engine に表示の設定の適用口を足す: 着地(直し 0 回)
 - U3 WindowsWindow にボーダレスの切り替え・起動の設定つきの Create・関連のメッセージを実装する: 着地(直し 1 回)
 - U5 起動の設定を DisplaySettings にまとめ、保存の値を読んで窓の作成へ反映する: 着地(直し 0 回)
+
+## G19-GR118-DISPLAY-WINDOW 表示の設定の型と窓の切り替えの口（2026-12-15、run 20261215-030215・反復 1。上の U1〜U5・U7 はこの項目の単位）
+- Done: `Engine::DisplaySettings`（ウィンドウ・ボーダレスのモード、クライアントの大きさ（物理 px）、モニターの名前、VSync、フレームの上限、RenderScale、フォーカスを失ったときのポーズとミュート、背面の上限）と `Sanitize` を `Library/Core/Public/Engine/DisplaySettings.h` に置き、作業領域への丸め・ボーダレスの矩形・DPI の換算・解像度の候補の純関数を `DisplaySettingsPolicy.h` に置いた。`IWindow` に `SetWindowMode`・`GetClientSize`/`SetClientSize`・`EnumerateMonitors`・`MoveToMonitor`・`GetDpiScale`・設定つきの `Create` を既定の実装つきで足し、`WindowsWindow` で実装した（ボーダレスは `WS_POPUP` とモニターの矩形、戻すときは保存した `WINDOWPLACEMENT` とスタイル。最大化の印は外して戻す。`WM_GETMINMAXINFO`・`WM_DISPLAYCHANGE`・`WM_SYSCOMMAND`・ボーダレスの間の `WM_DPICHANGED` を処理）。`Engine::ApplyDisplaySettings`（GameThread から呼ぶ）を足し、VSync・フレームの上限・RenderScale は値を保持するだけにした。`BootConfig` の窓の欄を `Display` へまとめ（`bPauseOnFocusLoss` もここへ移した）、Game は settings.json の解像度とフルスクリーン（→ ボーダレス）を主窓の作成前に読む。`--window-size` と撮影の起動はウィンドウ・指定どおりの大きさに固定する。呼び手の無い `Screen::SetFullscreen`・`RenderWorld::SetFullscreen` を消した。
+- 証拠: `.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` までリンク）。
+- 試験: `DisplaySettingsPolicyTest` は作らず、既存の試験も回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 保存の値が無いときは今と同じ 1280×720 のウィンドウでランチャーが出る。ユーザーデータの settings.json で `display.fullscreen` を true にして起動すると、主モニター全体を覆う枠なしの窓になる（Rendering3DTest などどのシーンでも）。最大化した窓からボーダレスへ切り替えて戻すと、最大化に戻る。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。描画への VSync・フレームの上限・RenderScale の反映と設定の画面の解像度の行は G19-GR118-PRESENT-PACING、ボーダレスの切り替えとモニターの移動の実機の確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 既知の限界: 既定の起動の窓は主モニターの作業領域の中央に置き、作業領域より大きいときは収まるまで縮める（前は画面全体の中央に指定どおりの大きさ）。1280×720 が収まるモニターでは大きさは変わらない。Engine が持つ起動時のクライアントの大きさは要求の値で、縮めた後の実寸ではない（描画の初期の大きさは窓の実寸を使う）。
