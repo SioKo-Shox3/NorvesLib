@@ -16564,3 +16564,57 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。再生中に別のウィンドウへ移ってもゲームが止まらず、ゲームパッドの振動は止まること。
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: ルートのボリューム（233G）の空きは 850M ほどで、ビルドは通ったが余裕がない。何を消すかは人が決める。
+- U1 InputSystem に注入の観測者とライブの入力を止める口を足す: 着地(直し 0 回)
+- U2 .nvinput の行の形式の読み書きと、追記だけのテキストファイルを足す: 着地(直し 0 回)
+- U11 再生の間はスクリプトの再読込を止める（U5 の差分を当て直す）: 着地(直し 0 回)
+- U4 注入の記録係と再生係を足す: 着地(直し 0 回)
+- U8 見本の記録と、再走行の比較・撮影の台本を書く: 着地(直し 0 回)
+- U10 指定の Entity の位置・回転を CSV に書く StateTraceWriter を足す（U3 の差分を当て直す）: 着地(直し 0 回)
+- U12 入力の基盤と決定論の文書に記録と再生を書く（U9 の差分を当て直し、関数名を直す）: 着地(直し 0 回)
+- U6 記録・再生・状態の記録をまとめる InputReplaySession を足す: 着地(直し 0 回)
+- U7 ApplicationProcessor に起動引数と 3 か所のフックをつなぐ: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY（2026-12-13、run 20261213-134027 の反復 3）
+- Done: 入力を注入の層で記録・再生し、指定した Entity の状態を毎フレーム CSV に出せるようにした。`InputSystem` に注入の観測者 `IInputInjectionObserver`（各 `Inject*` と `ReleaseAll` の先頭で呼ぶ）と、ライブの入力を止める口を足した（再生中はウィンドウと XInput の機器から来る注入を捨て、Esc だけ通して再生を止める。正本 → Delegate → Router の順は変えていない）。`Library/Core/Private/Input/` に、`.nvinput`（1 行 1 件のテキスト。版・固定の刻み・MasterSeed・ビルドの識別・起動引数のヘッダ、{frame, 種類, 引数} の行、可変の刻みの `dt` 行、`end` 行）の読み書き、記録係 `InputRecorder`、再生係 `InputReplayPlayer`、CSV を書く `StateTraceWriter`、それらをまとめる `InputReplaySession` を置いた。`ApplicationProcessor` は `--input-record=`・`--input-replay=`・`--state-trace=`・`--state-trace-entities=` を読み、再生のヘッダの MasterSeed と固定の刻みを使い、`BeginInputFrame` の直後・固定ステップの後・ループの後の 3 か所でセッションを呼ぶ。可変の刻みの記録は `BeginFrameDeltaReplay` で再生する。再生の間はスクリプトの再読込を止める。見本 `Scripts/InputReplays/sandbox-walk.nvinput`（600 フレーム）、`Scripts/Test-InputReplay.ps1`、`Scripts/CaptureScene.ps1` の `-InputReplay`・`-CaptureFrames` を足し、`Docs/Architecture/InputFoundation.md`・`Determinism.md` に契約と形式を書いた。
+- 確かめ: タスクの verify のビルドの行を、試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: `Scripts/Test-InputReplay.ps1`（Debug か RelWithDebInfo）で sandbox を `--fixed-frame-dt=1/60 --input-replay=Scripts/InputReplays/sandbox-walk.nvinput --state-trace=<csv> --state-trace-entities=@active-camera` で 2 回走らせ、600 フレームの CSV が一致して result=pass になるか。再生中は前進と旋回をし、キーボードとマウスは効かず、Esc を押すと再生が止まって操作が戻る。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `InputReplayRoundTripTest` と、試験を足す前に書く `Docs/Testing.md` の 3 点は作っていない。ビルドの識別は実行ファイルの大きさと最終更新時刻の仮のもので、違っても警告（`INPUT_REPLAY_BUILD_MISMATCH`）を出すだけで再生する。手で書いたファイルの固定の刻みが 1 秒を超えるか分母が 10 億を超えると `FixedFrameClock` が受け付けず、刻みを固定しないまま再生する（記録係が書いたファイルでは起きない）。可変の刻みの記録を `--fixed-frame-dt=` 付きで再生したときにどちらを優先するかは決めていない。`Test-InputReplay.ps1` と `CaptureScene.ps1` は pwsh の無い環境で書いたので、構文は目で確かめただけ。Release を選ぶと sandbox と再生の開始のログが無いため比べられない。
+- U19 保全した U13・U14・U15 の差分を当て直す（差し戻し 1・2・3・6）: 着地(直し 0 回)
+- U16 撮影の台本の -CaptureFrames をカンマ区切りの文字列で受ける（差し戻し 4）: 着地(直し 0 回)
+- U17 再走行の比較で再生したフレーム数と対象の見つかりを確かめる（差し戻し 5）: 着地(直し 0 回)
+- U18 文書を直しに合わせ、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 3）の直し（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 評価者の指摘 6 件を直した。(1) 終了時に最後のフレームの Tick を終えていれば、そのフレームの入力と可変の刻みの `dt` も記録し、`end` と `INPUT_SESSION_END frames=` は Tick を終えたフレームの数にした（`--exit-after-frames=600` で `end 600`）。(2) 記録の先頭が `0 release_all` なら、再生の開始で別の `ReleaseAll` を足さない。(3) 再生中は `ApplicationProcessor` が入力のフォーカスがあるものとして `InputMapper`・`InputSystem`・Router のコントローラー・アプリに渡し（`SetInputReplayFocusOverride`。実際のウィンドウのフォーカスは別に持つ）、`--window-background` の再生でもアクションを評価する。再生を終えると実際のフォーカスに戻す。(4) `CaptureScene.ps1` の `-CaptureFrames` を文字列で受けてカンマで分け、1〜2147483647 を検査する（`powershell -File` でも `120,300` で渡せる）。(5) `Test-InputReplay.ps1` は両回の最後の `INPUT_REPLAY_END played=` が比べるフレーム数以上で、比べる行の `found` が全部 1 のときだけ合格にする。(6) `.nvinput` の `fixed_dt` は `FixedFrameClock::SetStep` に通らない値を読み込みで拒否し、`--fixed-frame-dt=` の `SetStep` の失敗はログに出す。`Determinism.md`・`InputFoundation.md` を合わせて直した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドの行を試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、背景のウィンドウで再生しても前進と旋回が効くこと、`--input-record=<file> --exit-after-frames=600` で書いたファイルの末尾が `end 600` になること。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 前の反復の Notes の「固定の刻みが 1 秒を超える手書きのファイルは刻みを固定しないまま再生する」は (6) で読み込みの拒否に変わった。ウィンドウにフォーカスが無いまま再生を始めると、0 番の入力より前に `InputMapper` の取消が 1 回増える（両回とも背景で走る比較では同じ）。終了時に上書きを外したときの `OnFocusLost` は、メッセージ処理を抜けた後なのでアプリに届かない。前の実行枠（NorvesLib-4）で走った U13〜U15 は差分を保全して U19 で当て直した。`.ps1` の 2 本は pwsh の無い環境で直したので、構文は目で確かめただけ。
+- U24 保全した U20・U21・U22 の差分を当て直す（差し戻し 1・2・3・完了条件 5(a)(b)(c)）: 着地(直し 0 回)
+- U23 例外で抜けたときも再生と記録を閉じ、文書を直して Game をビルドで確かめる（差し戻し 4・完了条件 5(c)(d)）: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-13、run 20261213-234010 の反復 2）
+- Done: 判断役の再開の判断に従い、評価者の指摘 4 件（完了条件 (5)(a)〜(d)）を直した。(a) 再生中のフォーカスの上書きは入力の評価（`InputMapper`・`InputSystem`・Router のコントローラー・アプリ）だけに効かせ、入力機器（振動の停止・ゲームパッドの基準の取り直し）には実際のウィンドウのフォーカスを渡す（`Engine::SetInputDevicesFocused` に機器と評価のフォーカスを別に渡す）。遮断を解いた後、各スロットに機器から最初に届く値は基準として扱い、押し続けていたボタンを新しい押下にしない。(b) 遮断で捨てた `InjectGamepadState`・`InjectMouseScrollAxes`・`InjectRawMouseDelta` は true を返し、XInput が配送の失敗とみなさない（未接続のスロットを 1 秒おきに調べる間隔を保ち、未回復の警告を出さない。振動の停止の再試行は続く）。(c) 固定の刻みの記録もヘッダの刻みから経過時間の列を作って `BeginFrameDeltaReplay` に渡し、`--capture-deterministic` を併せてもフレームごとの固定ステップの数が通常の再生と同じになる。このときの「--fixed-frame-dt を無視する」の警告は、刻みが起動引数から来たときだけ出す。(d) `Run` の後始末で入力機器を止める前に再生と記録を閉じ、`InputReplayPlayer::Stop` と `InputReplaySession::Finish` は途中で例外が出ても遮断・観測者・再生の時計・フォーカスの上書きを戻す（後始末の `DeferReleaseAll` が効く）。`Determinism.md`・`InputFoundation.md` を合わせて直した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、ゲームパッドをつないで再生中に別のウィンドウへ移ると振動が止まり、戻って再生を終えても押し続けたボタンが新しい押下にならないこと、`CaptureScene.ps1 -InputReplay` で固定の刻みの記録を撮っても固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 撮影と固定の刻みの記録を併せたとき、記録のフレーム数を過ぎた後は撮影の 1/60 秒の刻みに戻る。終了の後始末で例外が出たときは、エラーをログに出してセッションを捨て、入力機器の停止を続ける。前の実行枠（NorvesLib-5）で走った U20〜U22 は差分を保全して U24 で当て直した。
+- U25 ウィンドウから来るマウスの基準の取り直しを再生中は捨て、記録では行として残す（差し戻し 1・完了条件 5(a)）: 着地(直し 0 回)
+- U26 記録と再生を始めるフレームで固定ステップの累積の余りを 0 にする（差し戻し 2・完了条件 5(c)）: 着地(直し 0 回)
+- U28 保全した U27 の文書の差分を当て直し、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 2）の直し（2026-12-14、run 20261214-044010 の反復 1、完了）
+- Done: 評価者の指摘 2 件（完了条件 (5)(a)(c)）を直した。(a) カーソルのモードやクリップ範囲の変更でウィンドウから来るマウスの絶対位置の基準の取り直し（`InputSystem::ResetAbsoluteMouseTracking`）を、再生中の遮断の間は捨てる。記録中は `mouse_reset` の行に残し、再生ではその行を `ScopedReplayInjection` の中で取り直す。再生の開始では遮断の前に 1 回、遮断を解くときにも 1 回取り直す。(c) 記録と再生を始めるフレームで、固定ステップを進める前に `FixedStepScheduler` の累積の余りだけを 0 にし、読み込み待ちの間の刻みの違いを再生の 0 番へ持ち越さない（状態だけを記録するときは 0 にしない）。`Determinism.md`・`InputFoundation.md` をこの扱いに合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、カーソルを閉じ込めた状態でマウスの移動を含む記録を再生中に別のウィンドウへ移っても、再生した視点の旋回が欠けないこと、`CaptureScene.ps1 -InputReplay` で読み込み待ちの長さが違っても再生の 0 番の固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
+- U31 保全した U29 の撮影台本の差分を当て直す（判断役の指示 1・完了条件 1）: 着地(直し 0 回)
+- U32 保全した U30 の差分を当て直し、Game をビルドで確かめる（判断役の指示 2・3・完了条件 2・3）: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-080804 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の指摘 2 件を直した。(1) `Scripts/CaptureScene.ps1 -InputReplay` は `-Views` を省いても複数視点を 1 回の起動で撮る形を選ばず、視点ごとに Game を起動する。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本と併せると起動前に `reason=replay_requires_per_view` で、Release では再生の開始をログで確かめられないので `reason=replay_without_log` で失敗にする。各起動のログに `INPUT_SESSION_START replay=1` が無い撮影は失敗にする。(2) 入力の記録・再生を始めるフレームで、固定ステップの累積の余りと一緒に固定の時計（`FixedFrameClock::ResetCarry`）の端数も 0 にする。刻み・有効かどうか・描画に使う累積の時刻は変えない。60 Hz の固定更新と `--fixed-frame-dt=1/30` では、読み込み待ちの長さによらず記録の各フレームの固定ステップ数が再生と同じ 2・2・2 になる。`Determinism.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD a860b73 で回し、終了コード 0（Game.exe までリンク。`.harness/runs/20261215-080804/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput` を Debug で回し、視点ごとに Game が起動して `capture_mode` が `per_view` になり、各起動の Game.log に `INPUT_SESSION_START replay=1` が出ること。`--fixed-frame-dt=1/30` で読み込み待ちが長いシーンを記録・再生し、`Scripts/Test-InputReplay.ps1` の比較が pass になること。
+- Notes: 前の実行枠（NorvesLib-8）で返ったまま取り込めなかった U29・U30 の差分を保全し、同じ中身を U31・U32 で当て直した（結果のハッシュも前と同じ）。
+- U34 -GameArgs の --capture-views も入力の再生では起動前に拒む（U33 の渡し直し・完了条件 1）、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-130514 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の残り 1 件を直した。`Scripts/CaptureScene.ps1 -InputReplay` で、`-GameArgs` から `--capture-views`（`capture-views=<値>`、または値なしの `capture-views`）を渡したときも、Game を起動する前に `CAPTURE_SCENE result=fail reason=replay_requires_per_view` で失敗にする（複数視点の撮影を拒む既存の条件に、Game へ足す引数が `^--capture-views(=|$)` と一致する場合を加えた）。`-InputReplay` を指定しない撮影の動きは変えていない。冒頭の説明と失敗の説明文にも `-GameArgs` の capture-views を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD 0d4c32f で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ（numstat 2 通りとも 3/3、BOM あり、足した行はすべて CRLF）。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。撮影・計測の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 最初の受け渡し（U33）はこの PC のディスクが満杯になり、Codex が何も変えずに終わったので、同じ中身を U34 で渡し直した。U34 の作業ツリーでの変更後のビルドもディスクの満杯（空き 75M）で落ちたが、変更は Game のビルドに入らない `.ps1` だけで、仕上げの verify は空きが 896M のときに通った。ルートのボリューム（233G）の空きは 1G を切ったまま動いており、何を消すかは人が決める。
+
+- G18-GR99-INPUT-REPLAY 要起票: `--input-replay` と `--state-trace` に同じ書き込み可能なファイルを指定し、`--state-trace-entities=@active-camera` を併用すると、読み込み済みの入力記録を削除して CSV で上書きします（`InputReplaySession.cpp:180–182`、`StateTraceWriter.cpp:141–145`、`InputReplayFile.cpp:671–680`）。
+- G18-GR99-INPUT-REPLAY 要起票: `--input-replay` に存在しないファイル、`--input-record` に既存の記録ファイルを指定すると、再生の読み込み失敗後に既存の記録が上書きされます。`InputReplaySession.cpp:150–174` の分岐が、両方を指定した場合は記録しないとする `Determinism.md:83` の仕様と一致しません。
