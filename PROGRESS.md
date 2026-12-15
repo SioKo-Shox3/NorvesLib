@@ -16556,3 +16556,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前回の Notes の「色の欄は HDR の入力欄にしていない」は今回の変更で当てはまらなくなった。範囲の外へドラッグし続けている間は、毎フレーム丸めの警告が出る（間引きは足していない）。
 
 - G18-GR99-TUNING 要起票: `PROGRESS.md:15789` の手順で Rendering3DTest の「調整値」を開いても、操作対象の R 欄がありません。`DirectionalLightEditSubRoutine.cpp:135–175` が登録するのは仰角・方位・手動露出・自動露出だけです。
+
+## G18-GR99-INPUT-REPLAY 統合ブランチの取り込み（2026-12-15、run 20261215-130514 の反復 2、完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突した 4 ファイルは次のように解いた。`ApplicationProcessor.h` は両側の宣言（`IsInputWindowConnected` と、実際のウィンドウのフォーカス・最小化を受ける `OnRealWindowInputFocusChanged`・`OnRealWindowMinimizedChanged`）を両方残した。`ScriptRuntime.cpp` は両側の include（`Engine/TimeSystem.h`・`Input/InputSystem.h`）を両方残した。`Docs/Architecture/InputFoundation.md` は「入力の記録と再生時の遮断」と「製品の UI の入力（GR68）」の 2 節を両方残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採った。
+- 自動で合わさった `ApplicationProcessor.cpp` では、実際のウィンドウのフォーカスと模擬のフォーカス喪失を合わせた値が `OnWindowInputFocusChanged` に届き、そこから「入力の評価に使うフォーカス（再生中は上書き）」と「入力機器へ渡す実際のフォーカス」に分かれる。両側の意図どおりの形になっている。フォーカスを失ったときのポーズは評価に使うフォーカスで決まるので、再生中は掛からない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` をマージ後の HEAD baa8a01a4 で回し、終了コード 0（`ScriptRuntime.cpp`・`ApplicationProcessor.cpp` も再コンパイルして Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。試験と Game の起動は決まりにより回していない。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。再生中に別のウィンドウへ移ってもゲームが止まらず、ゲームパッドの振動は止まること。
+- Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
+- Notes: ルートのボリューム（233G）の空きは 850M ほどで、ビルドは通ったが余裕がない。何を消すかは人が決める。
