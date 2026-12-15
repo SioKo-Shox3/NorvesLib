@@ -15744,3 +15744,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、カーソルを閉じ込めた状態でマウスの移動を含む記録を再生中に別のウィンドウへ移っても、再生した視点の旋回が欠けないこと、`CaptureScene.ps1 -InputReplay` で読み込み待ちの長さが違っても再生の 0 番の固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
+- U31 保全した U29 の撮影台本の差分を当て直す（判断役の指示 1・完了条件 1）: 着地(直し 0 回)

@@ -9,7 +9,7 @@
 #
 # -Views を省くと、そのシーンの全視点を撮る。既定の視点を default.png に、残りの視点を <名前>.png に撮る（既定の視点の実際の
 # 名前は metrics.json の scene_view に入る）。-Views を与えると、その視点だけを撮る（視点の名前は Game/Scenes/SceneCatalog.h のシーンの定義）。
-# 決定的な撮影で -Views を省いたとき・2 つ以上の視点を与えたときは、Game を 1 回だけ起動し、--capture-views でシーンの組み立てを
+# -InputReplay を使わない決定的な撮影で -Views を省いたとき・2 つ以上の視点を与えたときは、Game を 1 回だけ起動し、--capture-views でシーンの組み立てを
 # 1 回で済ませて視点を順に撮る（視点ごとにカメラを置き直し、ストリーミングが追いつくのを待ってから、決定的な撮影のエポックを
 # 始め直して撮る。Game/Debug/MultiViewCapture.h）。その起動のログ・検証レイヤーのログは views.Game.log・views.Validation.log で、
 # シーンの報告は視点ごとの <視点>.SceneReport.txt へ写す。実行中に視点を置き直せないシーン（Game が報告に capture_views=unsupported を
@@ -18,8 +18,10 @@
 # -LaunchPerView を付けると、2 つ以上の視点でも視点ごとに起動する（前の視点のジオメトリのページの常駐を持ち越さない。
 # 荒野の --wasteland-finest-lod のように、視点を続けて撮ると常駐が置き場の上限に当たって追い出しと読み直しが続く撮影に使う）。
 # どちらで撮ったかは metrics.json の capture_mode（multi_view・per_view）と、視点ごとの capture_run（起動の名前）に入る。
-# -InputReplay <file> で入力を再生する。-CaptureFrames 120,300 を併せると、視点ごとに Game を起動し、
-# 読み込みが落ち着いてから 120、300 枚目の描画を <視点>-f120.png、<視点>-f300.png に保存する。
+# -InputReplay <file> で入力を再生するときは、-Views を省いても視点ごとに Game を起動する。
+# Release では使えない。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本と併用すると、Game の起動前に失敗する。
+# 起動ごとにログを確認し、INPUT_SESSION_START replay=1 が無ければ撮影を失敗とする。
+# -CaptureFrames 120,300 を併せると、読み込みが落ち着いてから 120、300 枚目の描画を <視点>-f120.png、<視点>-f300.png に保存する。
 # powershell -File で呼ぶときも -CaptureFrames 120,300 と指定できる。
 # -Width と -Height は両方を与えると --window-size=<幅>x<高さ> で窓とバックバッファの大きさを替える。
 # -GameArgs は Game へ足す引数を、先頭の -- を除いてカンマ区切りで与える（例: -GameArgs night,sun-elevation=10）。
@@ -351,6 +353,11 @@ if ($captureFrameList.Count -gt 0 -and -not $InputReplay)
 }
 if ($InputReplay)
 {
+    if ($Configuration -eq 'Release')
+    {
+        Write-Output 'CAPTURE_SCENE result=fail reason=replay_without_log（Release はログが無く、入力の再生が始まったかを確かめられない。Debug か RelWithDebInfo を使う）'
+        exit 1
+    }
     if (-not (Test-Path -LiteralPath $InputReplay -PathType Leaf))
     {
         Write-Output "CAPTURE_SCENE result=fail reason=replay_missing（入力記録がありません。$InputReplay）"
@@ -448,8 +455,8 @@ if (@($viewNames | Select-Object -Unique).Count -ne $viewNames.Count)
 $shots = New-Object System.Collections.ArrayList
 # -Views を省いたときは、撮った後の報告（views=・capture_views=）で残りの視点を足す
 $expandViews = ($viewNames.Count -eq 0)
-# 決定的な撮影で、-Views を省いたとき・2 つ以上の視点を与えたときは、1 回の起動で撮る（--capture-views）
-$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView -and $captureFrameList.Count -eq 0
+# 決定的な撮影で、-Views を省いたとき・2 つ以上の視点を与えたときは、1 回の起動で撮る（--capture-views）。入力を再生するときは視点ごとに起動する
+$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView -and $captureFrameList.Count -eq 0 -and -not $InputReplay
 if ($expandViews)
 {
     [void]$shots.Add([pscustomobject]@{ Name = 'default'; SceneView = ''; DefaultViewName = '' })
@@ -583,6 +590,11 @@ foreach ($argument in $extraArguments)
             $useMultiView = $true
         }
     }
+}
+if ($InputReplay -and $useMultiView)
+{
+    Write-Output 'CAPTURE_SCENE result=fail reason=replay_requires_per_view（入力の再生には視点ごとの起動が必要です。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本とは併用できません）'
+    exit 1
 }
 
 if ($captureFrameList.Count -gt 0)
@@ -1552,6 +1564,10 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         if (-not $sceneReady)
         {
             $failures += "$($run.Label): SCENE_READY（シーンの組み立ての完了）がログに無い"
+        }
+        if ($InputReplay -and -not (Select-String -LiteralPath $viewLogPath -Pattern 'INPUT_SESSION_START replay=1' -SimpleMatch -Quiet))
+        {
+            $failures += "$($run.Label): 入力の再生が始まっていない（INPUT_SESSION_START replay=1 がログに無い）"
         }
         if ($GpuTimingFrames -gt 0 -and $null -eq $sceneReadyFrame)
         {
