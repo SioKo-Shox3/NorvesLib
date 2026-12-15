@@ -257,7 +257,7 @@ step  = base + (base * extra) / 128
 3. Body の準備ができていてモデルが成功したら、`SetDesiredVelocity(Zero)` で速度入力の二重適用を防ぎ、`MoveDelta(output.PlanarDisplacement, output.DeltaYaw)` で同じ要求に水平変位と回転を渡す。両方を Body が受理したときだけ状態と出力を保存する。衝突と移動は CharacterBody が担うため、四足運動では AI 側で Kinematic の位置を更新しない。歩様表と出力も Core のモデルで共有し、AI 用の `GaitTable` や独自の `LocomotionOutput` を重ねない。
 4. `PostLateTick.ModuleLateTick` は持ち主、次に直下の子の Animator を探す。`SetDriveSignals` にモデルの `Speed`・`TurnRate`・`bGrounded` と Body の `Velocity`・`GroundNormal` を渡し、名前付きパラメータ `GaitId`、`GaitWeight0`～`GaitWeight3`、`PitchAngle`、`BankAngle` を設定する。歩様の混合と姿勢をアニメ側で使えるため、再生速度だけを渡すアダプタは設けない。このフレームの Animation 群はすでに終了している。
 
-`LocomotionProfileCache` は論理パスごとに初回だけ資産を読み、Core の `QuadrupedLocomotionParams` を共有する。空パスは既定値、読み込み・解析失敗時は既定値をそのパスに保持する。`MotorProfilePath` のプロパティ適用時はそのパスで引き直し、モジュールの終了時にキャッシュを消す。配布するオオカミのプロファイルは `locomotion.v1` で、4 歩様の速度上限 1.8、4.5、9、15 m/s を含む値は仮の調整値である。[LocomotionProfileCache.cpp](../../Library/Modules/AI/Private/AI/Motor/LocomotionProfileCache.cpp)・[Wolf.json](../../Assets/AI/Locomotion/Wolf.json)
+`LocomotionProfileCache` は論理パスごとに初回だけ資産を読み、Core の `QuadrupedLocomotionParams` を共有する。空パスは既定値、読み込み・解析失敗時は既定値をそのパスに保持する。`MotorProfilePath` のプロパティ適用時はそのパスで引き直し、モジュールの終了時にキャッシュを消す。ただし、脳（`AnimalBrainComponent`）がある個体で `motion.locomotion` を指定すると、アーキタイプを読み直すたびに、同じパスでも新しい値をモーターに直接渡す。配布するオオカミのプロファイルは `locomotion.v1` で、4 歩様の速度上限 1.8、4.5、9、15 m/s を含む値は仮の調整値である。[LocomotionProfileCache.cpp](../../Library/Modules/AI/Private/AI/Motor/LocomotionProfileCache.cpp)・[Wolf.json](../../Assets/AI/Locomotion/Wolf.json)
 
 ## 飛行と群れ
 
@@ -460,7 +460,7 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 ### 個体の登録と固定ステップ
 
-動物の Entity に [AnimalBrainComponent](../../Library/Modules/AI/Public/AI/Behavior/AnimalBrainComponent.h) を付け、`ArchetypeName` に体や行動の設定名を指定する。対象を割り当てる枠をスロットと呼ぶ。`SetTarget` で `Leader` などの名前を付けて最大 4 枠まで使える。部品は個体の状態（`AnimalBrainState`）を所有し、初期化時に AI モジュールへ登録する。終了時に登録を外す。判断の処理はモジュールに任せる。
+動物の Entity に [AnimalBrainComponent](../../Library/Modules/AI/Public/AI/Behavior/AnimalBrainComponent.h)（脳）を付け、`ArchetypeName` に体や行動の設定名を指定する。対象を割り当てる枠をスロットと呼ぶ。`SetTarget` で `Leader` などの名前を付けて最大 4 枠まで使える。部品は個体の状態（`AnimalBrainState`）を所有し、初期化時に AI モジュールへ登録する。終了時に登録を外す。判断の処理はモジュールに任せる。
 
 [AIModule](../../Library/Modules/AI/Private/AI/AIModule.h) が次の 3 つを所有する。公開する部品と型は [Public/AI/Behavior/](../../Library/Modules/AI/Public/AI/Behavior/)、読み込みと更新の実装は [Private/AI/Behavior/](../../Library/Modules/AI/Private/AI/Behavior/) に置く。登録と更新は GameThread で行う。
 
@@ -472,7 +472,11 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 `AIModule::PreFixedTick` の順は判断 → 操舵 → 知覚。`BrainSystem::Step` が前の固定ステップまでに公開された知覚の記憶を読み、今回の固定ステップの操舵に要求を渡す。操舵速度が決まった後に知覚を更新する。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)
 
-判断は個体ごとに 10 Hz で、初回の時刻を個体番号（`ObjectId`）に応じて 0.1 秒未満の範囲でずらす。予定時刻の早い順、同時なら個体番号の小さい順に処理する。1 固定ステップの上限（既定 32 体）を超えた個体は予定時刻を変えずに次の歩に持ち越す。判断に使う経過時間は初回が 0.1 秒、以後は前回からの秒数（上限 1 秒）。表情は判断の番を待つ個体も含め、読み込み済みの全個体で毎固定ステップ更新する。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+`BrainSystem` は固定ステップごとに、脳を持つ Entity から個体番号（`ObjectId`）を読み直す。プレハブなどで部品の初期化後に番号が割り当てられる場合、番号が 0 の間は設定を読み込まず、判断もしない。番号が変わると、新しい番号に合わせて初回の判断時刻をずらし、行動と視線に使う乱数の種を決め直す。
+
+判断は個体ごとに 10 Hz で、初回の時刻を個体番号に応じて 0.1 秒未満の範囲でずらす。予定時刻の早い順、同時なら個体番号の小さい順に処理する。1 固定ステップの上限（既定 32 体）を超えた個体は予定時刻を変えずに次の歩に持ち越す。判断に使う経過時間は初回が 0.1 秒、以後は前回からの秒数（上限 1 秒）。表情は判断の番を待つ個体も含め、読み込み済みの全個体で毎固定ステップ更新する。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+
+判断中や設定の再読み込み中、終了処理中に、行動の `Enter`、`Update`、`Exit` から `ReloadAnimalArchetypes` や `ReloadArchetype` を呼ぶと、再読み込みを予約する。`ArchetypeName` を変更した場合も同じである。予約した再読み込みは、同じ固定ステップで判断を終えた後、表情を更新する前に行う。ただし、固定ステップの外で予約した分は、次の固定ステップの初め（判断の前）に行う。予約した再読み込みの最中に行動からさらに予約した分は、次の固定ステップに回す。予約時の戻り値は `ReloadAnimalArchetypes` が `0`、`ReloadArchetype` が `true` で、読み込みの成否はまだ分からない。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 黒板に書く値
 
@@ -502,7 +506,9 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Self.TimeInState` | `Float` | 今の行動を始めてから前回の判断までの秒数。 |
 | `Self.Speed` | `Float` | 自分の操舵速度の水平成分の大きさ（m/s）。操舵の部品が無ければ 0。 |
 
-対象の速さと接近速度は、同じ対象が今回見えていて前回と今回の位置を比較できるときに求める。計算できないときはどちらも 0 になる。このため、対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。
+`Target.<slot>.Speed` と `Target.<slot>.ApproachSpeed` は、判断時に知覚の記憶が新しくなっているときだけ計算する。前回と今回の両方の観測で同じ対象が見えていれば、対象の水平移動量と対象までの水平距離の減少量を、それぞれ前の観測からの経過秒数で割る。新しい観測が無い判断では前の値を保つ。これにより、知覚より判断の周期が短くても速さを過大に見積もらずに済む。
+
+初回の観測や、前回か今回のどちらかで対象が見えなかった場合は、両方の値を 0 にする。見失っている間の移動は、再び見えたときの速さに含めない。対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
 ### 階層状態機械と遷移条件
 
@@ -539,6 +545,8 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 要求を拒否されたら待機を要求する。速度倍率（`SpeedScale`）は要求を出し直すかどうかにかかわらず、判断のたびに 0.1～2 に収めて基準の最高速度に掛ける。緊急度（`Urgency`）は操舵に渡さない。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
+`ArchetypeName` を空にしたときや脳を外したときは、脳が最後に出した操舵の要求がまだ有効な場合だけ待機に切り替える。指定した設定を読み込めずに行動が止まったときも、同じ条件で待機に切り替える。指定した名前の設定がない場合や、行動を作れない場合がこれに当たる。脳の要求より後に操舵の部品が別の要求を受理していれば、その要求を保つ。[SteeringAgentComponent.h](../../Library/Modules/AI/Public/AI/Steering/SteeringAgentComponent.h)
+
 ### 好感と距離・表情の関係
 
 各個体は好感を表す 4 つの値、信頼（`Trust`）、恐れ（`Fear`）、好奇心（`Curiosity`）、慣れ（`Familiarity`）を持つ。`SetAffinityBaseline` で個体の基準値と現在値をまとめて指定できる。数値のゲージは表示せず、対象との距離や動き、表情に反映する。
@@ -562,7 +570,7 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 [ExpressionDriver](../../Library/Modules/AI/Private/AI/Behavior/ExpressionDriver.cpp) は視線の向け先がある間、見つめる時間とそらす時間を交互に取る。個体番号から決めた固定シードの乱数で、表の範囲内から各時間を選ぶ。そらすときは対象の方向から左右どちらかに 35～70 度ずらした 5 m 先を見て、視線の重みの目標を半分にする。体の傾きの目標は `(Curiosity − Fear) / 2`。視線の重みと頭・耳・尾、体の傾きと向きは、目標との差が 0.2 秒で半分になるように変える。
 
-要求に応じて表の左から順に候補を調べ、クリップ名が設定されている最初の姿勢を使う。どれも無ければ要求された姿勢番号を保ち、クリップの切り替えを求めない。[StanceToClipTable.cpp](../../Library/Modules/AI/Private/AI/Behavior/StanceToClipTable.cpp)
+Animator のグラフから、`expression.stances.machine` で指定した姿勢の状態機械を探す。次の表で要求した姿勢の行を左からたどり、クリップ名が未設定の候補は飛ばす。その状態機械にクリップ名と同じ名前の状態があれば、そこで最初に見つかった姿勢を選ぶ。[StanceToClipTable.cpp](../../Library/Modules/AI/Private/AI/Behavior/StanceToClipTable.cpp)
 
 | 要求した姿勢 | 探す順 |
 |---|---|
@@ -572,9 +580,13 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Lie` | `Lie` → `Sit` → `Stand` |
 | `Cower` | `Cower` → `Lie` → `Sit` → `Alert` → `Stand` |
 
+選んだ姿勢の番号を、表情の出力と Animator の整数パラメータの両方に `StanceId` として書く。前回受理されたクリップと異なるときだけ、`RequestState` で切り替えを求める。姿勢の状態機械が未指定かグラフに無い場合や、候補に合う状態が一つも無い場合は、切り替えを求めない。[ExpressionDriver.cpp](../../Library/Modules/AI/Private/AI/Behavior/ExpressionDriver.cpp)
+
 [AnimatorComponent](../../Library/Core/Public/Component/AnimatorComponent.h) は個体の Entity から探し、見つからなければ直下の子も調べる。視線の向け先があり重みが 0.01 を超えると、`SetLookTarget` に対象の `ObjectId`（0 ならワールド位置）と `expression.lookPriority`（既定 10）を渡す。優先度は大きい方を使い、同じなら置き換える。向け先が無いか重みが 0.01 以下なら、その優先度の登録を消す。
 
-Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLowering`、`EarPose`、`TailPose`、`BodyLean`、`BodyFacing`（体の向き）、`StrideScale`（歩幅の倍率）。`StanceId` は整数で渡す。グラフに無いパラメータは飛ばす。姿勢の状態機械名が設定されていれば、前回受理されたクリップと異なるときに `RequestState` で切り替えを求める。
+`expression.lookPriority` を変えて設定を読み直すと、前の優先度での登録を消してから、新しい優先度で視線を登録する。脳を外したときも視線の登録を消す。
+
+Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLowering`、`EarPose`、`TailPose`、`BodyLean`、`BodyFacing`（体の向き）、`StrideScale`（歩幅の倍率）。グラフに無いパラメータは飛ばす。
 
 ### アーキタイプの JSON
 
@@ -583,12 +595,17 @@ Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLower
 | 項目 | キーと範囲 |
 |---|---|
 | `body` | `radius`、`height` は 0 より大きく 10 m 以下。寸法は設定に保持し、物理形状は変更しない。 |
-| `motion` | `locomotion` は運動プロファイルのパス。`strideScale` は 0 より大きく 4 以下。 |
-| `steering` | `maxSpeed` は 0 より大きく 50 m/s 以下、`maxAcceleration` は 0 より大きく 200 m/s² 以下。`turnRateBySpeed` は 0 より大きく 50 以下の数 4 個の配列。`navProfile` はプロファイル名。 |
+| `motion` | `locomotion` は運動プロファイルのパス。アーキタイプの読み込み時に参照先を `locomotion.v1` として検証する。`strideScale` は 0 より大きく 4 以下（既定 1）。 |
+| `steering` | `maxSpeed` は 0 より大きく 50 m/s 以下、`maxAcceleration` は 0 より大きく 200 m/s² 以下。`turnRateBySpeed` は 0 より大きく 50 以下の数 4 個の配列。`navProfile` はプロファイル名。`flock` で群れの設定を上書きできる。 |
+| `steering.flock` | 分離・整列・結合の重み `separation`、`alignment`、`cohesion` は各 0～10（既定は順に 1、0、0）。近傍の水平半径 `radius` は 0～100 m（既定 0 で自動）。飛行時に近傍に含める高低差の上限 `heightBand` は 0～100 m（既定 2 m）。 |
 | `senses` | `eyeHeight` は 0～10 m、`fieldOfViewDegrees` は 0 より大きく 360 度以下。`vision`、`hearing`、`smell` は各 0～10。`updateHz` は 0 より大きく 60 Hz 以下。 |
 | `behavior` | `machine` は行動の定義のパス（必須）。`affinitySubject` は好感の対象のスロット名。省略時は先頭の対象。 |
-| `expression` | `lookPriority` は 0～1000 の整数。`stances` を指定する場合は `clips` が必須。`machine`（姿勢の状態機械名、空文字列可）と `blendSeconds`（0～5 秒）は任意。 |
+| `expression` | `lookPriority` は 0～1000 の整数（既定 10）。`stances` を指定する場合は `clips` が必須。`machine`（姿勢の状態機械名、空文字列可）と `blendSeconds`（0～5 秒、既定 0.25 秒）は任意。 |
 | `expression.stances.clips` | `stand`、`alert`、`sit`、`lie`、`cower` に空でないクリップ名か `null` を指定する。省略と `null` は未設定。 |
+
+`motion.locomotion` のファイルを読めない場合や形式が違う場合は、ファイルのパスと理由を知らせてアーキタイプの読み込みを拒否し、前の設定を保つ。読み込みや再読み込みに成功するたびに、検証した値をモーターに直接渡す。パスを変えずにファイルの中身だけを直した場合も反映される。[AnimalArchetype.cpp](../../Library/Modules/AI/Private/AI/Behavior/AnimalArchetype.cpp)・[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
+
+`steering.flock` を指定すると、操舵の部品は `ArchetypePath` が指す操舵用アーキタイプの `flock` よりも、この設定を優先する。中の 5 項目はどれも省略でき、省いた項目には表に示した操舵の既定値を使う。`radius` が 0 なら、地上ではナビの半径の 2 倍（最低 1 m）、飛行時は 3 m を使う。`steering.flock` を削除して読み直すか、脳を外すと上書きを解除する。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
 `affinity` のうち `map` と `fear` は必須。`baseline`、`halfLifeSeconds`、`events` とその中の各キーは省略できる。[AffinityModel.h](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.h)・[AffinityModel.cpp](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.cpp)
 
@@ -622,7 +639,11 @@ Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLower
 
 読み込みに失敗すると、`論理パス: 項目のパス 理由` の形で知らせる。配列は 0 から数え、ファイル全体は `$` で示す。例えば `AI/Archetypes/Quadruped.json: affinity.map[1].trust は前の行より大きくしてください`。未登録の行動は個体の状態機械を作るときに検出し、`状態 <親>/<子> の行動 <名前> が登録されていません` と知らせる。
 
-[IAIModule::ReloadAnimalArchetypes](../../Library/Modules/AI/Public/AI/IAIModule.h) はキャッシュ内の行動の定義とアーキタイプを読み直し、失敗したファイル数を返す。新しい行動を生成できた個体は親と子を名前で引き直す。親が消えたら初期の親から、親が残って子だけが消えたらその親の初期の子から始める。好感の現在値は保ち、葉の経過時間は入り直したときに 0 に戻す。ファイルを読み込めない場合や行動を作り直せない場合、その個体は前の設定と行動を使い続ける。部品単体の `ReloadArchetype` はキャッシュを使って初期状態から作り直す。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)・[BehaviorMachine.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp)
+[IAIModule::ReloadAnimalArchetypes](../../Library/Modules/AI/Public/AI/IAIModule.h) はキャッシュ内の行動の定義とアーキタイプを読み直し、その場で読み直した場合は失敗したファイル数を返す。ファイルを読み込めない場合や行動を作り直せない場合、その個体は前の設定と行動を使い続ける。部品単体の `ReloadArchetype` はキャッシュを使って初期状態から作り直す。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
+
+全体を読み直すときは、個体ごとに最後に入っていた親と子の名前を覚えておく。次の判断までに何度読み直しても、新しい定義に同じ名前が残っていれば、次の判断でその親と子に入り直す。親が消えたら初期の親から、子だけが消えたらその親の初期の子から始める。好感の現在値は保ち、葉の経過時間は入り直したときに 0 に戻す。
+
+判断中に行動の `Enter`、`Update`、`Exit` から状態機械の停止（`Shutdown`）や再構築（`Rebuild`）を呼び出しても、古い状態はその判断が終わるまで解放しない。[BehaviorMachine.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp)
 
 ### 追従のスモーク場面
 
