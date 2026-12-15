@@ -60,10 +60,19 @@ namespace Game::Boot
             display.ClientWidth = static_cast<int32_t>(settings.ResolutionWidth);
             display.ClientHeight = static_cast<int32_t>(settings.ResolutionHeight);
         }
-        display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
-        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s resolution_source=%s width=%d height=%d",
+
+        // fullscreen が真なら、解像度にかかわらずボーダレスにする。
+        // fullscreen の欄がない場合も偽が返るので、保存した解像度が有効なときだけ
+        // 偽をウィンドウ表示の指定とみなす。偽で解像度も使えないときは起動時のモードを保つ。
+        const bool bUseSavedMode = settings.bFullscreen || bUseResolution;
+        if (bUseSavedMode)
+        {
+            display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
+        }
+        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d",
                  status == Save::SettingsLoadStatus::LoadedFromBackup ? "backup" : "settings",
-                 settings.bFullscreen ? "borderless" : "windowed", bUseResolution ? "saved" : "boot",
+                 display.Mode == WindowMode::Borderless ? "borderless" : "windowed",
+                 bUseSavedMode ? "saved" : "boot", bUseResolution ? "saved" : "boot",
                  display.ClientWidth, display.ClientHeight);
     }
 
