@@ -16493,3 +16493,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-AUDIO-DEVICE): ルートのボリュームの空きは確かめの後で 2.4G（233G 中 220G 使用）。並列ワーカーのビルドでまた尽きうる。空けるために何を消すかは人が決める。
 - Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
 - U6 ボイスのエラーを受けた声を作り直しの予約まで Drained にしない: 着地(直し 0 回)
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-080020・反復 1、差し戻しへの対応、完了）
+
+- Done: ボイスのエラー（`OnVoiceError`）を受けた声を、すぐに Drained にせず Stopping のまま 0.5 秒保つようにした。その間に装置の喪失の通知（`OnCriticalError`）で作り直しが予約されたら、作り直しが全部の声を Drained にするまで保ち続ける。予約が無いまま期限を過ぎたら Drained にする。ループの音を鳴らしている間に両方のエラーが続けて届いても、`SoundSystem` がループの再生を解放しなくなり、作り直しの後の `OnBackendDeviceLost` が休眠から鳴らし直す。保留中の声は、ストリームのキューの残数でも Drained にしない（`AudioDomain.cpp`）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `AudioDomain.cpp` を再コンパイルし `Game.exe` をリンク（`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 声だけのエラー（致命的なエラーが続かないもの）は、今までより 0.5 秒遅れて Drained になる。ループの音でも鳴らし直さず、今までどおり終わる。0.5 秒は作り直しのまとめの間と同じ仮の値（`kDeviceLostCoalesceSeconds`）で、両方のエラーがその間に届く前提。
+- Notes(G19-GR118-AUDIO-DEVICE): 08:07 UTC にルートのボリュームの空きが 0 になり、この反復の単位の作業が途中で落ちた（コードは書き終えてコンパイルも通っていた。落ちたのは Game.exe のリンク）。仕上げの確かめは空き 428M のときに回し直して通した。確かめの後の空きは 420M（233G 中 222G 使用）。同じ時刻にほかのタスクのランナーが 4 本落ちた。空けるために何を消すかは人が決める。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。人が見るときの見どころは前の反復のまま。撮影・計測の確かめは回さない決まり。
