@@ -1,6 +1,7 @@
 ﻿// カットシーンのアクター操作、カメラ制御、イベントと状態キーの橋渡しを実装する。
 #include "GameCutsceneHost.h"
 
+#include "CutsceneWorldActors.h"
 #include "GameCutsceneBridge.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Component/BoardComponent.h"
@@ -161,19 +162,26 @@ namespace Game::Cutscene
     } // namespace
 
     GameCutsceneHost::GameCutsceneHost(GameCutsceneBridge& bridge, GameMode::GameModeContext& ctx)
-        : m_Bridge(bridge), m_World(ctx.WorldRef), m_Engine(ctx.EngineRef), m_Scope(ctx.ScopeRef)
+        : m_Bridge(bridge), m_World(ctx.WorldRef), m_Engine(ctx.EngineRef), m_Scope(ctx.ScopeRef),
+          m_Environment(m_Engine)
     {
     }
 
-    GameCutsceneHost::~GameCutsceneHost() = default;
+    GameCutsceneHost::~GameCutsceneHost()
+    {
+        ReleaseBorrowed(CutsceneEndReason::Aborted);
+    }
 
     void GameCutsceneHost::RequestAssets(const TimelineRequires& requirements)
     {
-        if (!m_bWarnedAssets && (!requirements.Models.empty() || !requirements.Clips.empty() || !requirements.Audio.empty()))
+        m_bBorrowedReleased = false;
+        if (!m_bWarnedAssets && (!requirements.Models.empty() || !requirements.Clips.empty()))
         {
             m_bWarnedAssets = true;
             NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=assets アセットの事前読み込みは未対応です。");
         }
+        m_Audio.CheckLongAudio(requirements);
+        m_EnemyPause.Begin(m_World);
     }
 
     CutsceneAssetLoadState GameCutsceneHost::GetAssetLoadState() const
@@ -202,10 +210,15 @@ namespace Game::Cutscene
         uint64_t objectId = 0;
         if (!m_Bridge.TryFindActor(actor.Name, objectId))
         {
-            NORVES_LOG_WARNING("Cutscene",
-                               "CUTSCENE_HOST stage=resolve_failed name=%s アクターの論理名が登録されていません。",
-                               actor.Name.c_str());
-            return {};
+            const auto* placed = FindPlacedActorByKey(m_World, actor.Name);
+            if (!placed)
+            {
+                NORVES_LOG_WARNING("Cutscene",
+                                   "CUTSCENE_HOST stage=resolve_failed name=%s 手動登録にも配置キーにも一致するアクターが見つかりません。",
+                                   actor.Name.c_str());
+                return {};
+            }
+            objectId = placed->GetObjectId();
         }
         auto* entity = m_World.FindEntityByObjectId(objectId);
         if (!entity || entity->IsPendingDestroy())
@@ -313,9 +326,6 @@ namespace Game::Cutscene
 
     void GameCutsceneHost::ApplyActorFrame(CutsceneActorHandle actor, const EvaluatedActor& frame)
     {
-        if (!frame.Clips.empty())
-            WarnUnsupported(m_bWarnedAnimation, "animation");
-
         auto* entity = FindLiveActor(actor);
         if (!entity)
             return;
@@ -336,6 +346,8 @@ namespace Game::Cutscene
         }
         if (frame.bHasVisibility)
             SetVisibility(*entity, frame.bVisible);
+
+        m_Animation.Apply(actor.Value, *entity, frame.Clips);
     }
 
     void GameCutsceneHost::RestoreActorState(CutsceneActorHandle actor, const CutsceneActorState& state, CutsceneRestoreMask mask)
@@ -376,6 +388,10 @@ namespace Game::Cutscene
         }
         if (HasAnyRestoreBits(mask, CutsceneRestoreMask::Body))
             ApplyBodyType(*entity, state.BodyType);
+        if (HasAnyRestoreBits(mask, CutsceneRestoreMask::AnimationPlayback | CutsceneRestoreMask::AnimationTime))
+        {
+            m_Animation.Restore(actor.Value, entity, HasAnyRestoreBits(mask, CutsceneRestoreMask::AnimationTime));
+        }
     }
 
     void GameCutsceneHost::HideActor(CutsceneActorHandle actor)
@@ -390,6 +406,7 @@ namespace Game::Cutscene
         if (!entity)
             return;
 
+        m_Animation.Restore(actor.Value, entity, false);
         SetVisibility(*entity, false);
         const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
         if (entry.bSpawned)
@@ -418,14 +435,18 @@ namespace Game::Cutscene
 
     ShotHandle GameCutsceneHost::PushShot(const CameraShotState& state, const BlendSpec& blendIn)
     {
+        CameraShotState copy = state;
+        m_Post.Decorate(copy);
         auto* director = FindCameraDirector();
-        return director ? director->PushShot(state, blendIn) : ShotHandle{};
+        return director ? director->PushShot(copy, blendIn) : ShotHandle{};
     }
 
     bool GameCutsceneHost::UpdateShot(ShotHandle handle, const CameraShotState& state)
     {
+        CameraShotState copy = state;
+        m_Post.Decorate(copy);
         auto* director = FindCameraDirector();
-        return director && director->UpdateShot(handle, state);
+        return director && director->UpdateShot(handle, copy);
     }
 
     bool GameCutsceneHost::ReleaseShot(ShotHandle handle, const BlendSpec& blendOut)
@@ -460,19 +481,18 @@ namespace Game::Cutscene
 
     void GameCutsceneHost::DispatchEvent(const TimelineEvent& event, const CutsceneDispatchContext& context)
     {
+        m_StateEvent.TryApply(event, NorvesLib::Core::GEngine.GetGameStateStore());
         m_Bridge.NotifyEvent(event, context);
     }
 
     void GameCutsceneHost::ApplyEnv(const EvaluatedEnv& env)
     {
-        if (env.bHasSunAltitude || env.bHasSunAzimuth || env.bHasFog)
-            WarnUnsupported(m_bWarnedEnv, "env");
+        m_Environment.Apply(env);
     }
 
-    void GameCutsceneHost::ApplyPost(const Timeline&, const EvaluatedPost& post)
+    void GameCutsceneHost::ApplyPost(const Timeline& timeline, const EvaluatedPost& post)
     {
-        if (post.bHasExposureCompensation || post.ProfileTrackIndex >= 0)
-            WarnUnsupported(m_bWarnedPost, "post");
+        m_Post.Update(timeline, post);
     }
 
     void GameCutsceneHost::ApplySubtitles(const Timeline&, const Container::VariableArray<EvaluatedSubtitle>& subtitles)
@@ -481,9 +501,9 @@ namespace Game::Cutscene
             WarnUnsupported(m_bWarnedSubtitles, "subtitle");
     }
 
-    void GameCutsceneHost::PlayAudioCue(const TimelineAudioCue&, const CutsceneDispatchContext&)
+    void GameCutsceneHost::PlayAudioCue(const TimelineAudioCue& cue, const CutsceneDispatchContext& context)
     {
-        WarnUnsupported(m_bWarnedAudio, "audio");
+        m_Audio.PlayCue(cue, context);
     }
 
     void GameCutsceneHost::ApplyLifecycle(CutsceneActorHandle, TimelineLifecycleAction, const CutsceneDispatchContext&)
@@ -508,7 +528,27 @@ namespace Game::Cutscene
             message = "連番の書き出し中にカットシーンの再生が中断されました（aborted）。";
         m_Bridge.GetSequenceDriver().Abort("playback_ended", message);
 #endif
+        ReleaseBorrowed(reason);
         m_Bridge.NotifyEnded(reason);
+    }
+
+    void GameCutsceneHost::ReleaseBorrowed(CutsceneEndReason reason)
+    {
+        if (m_bBorrowedReleased)
+            return;
+        m_bBorrowedReleased = true;
+
+        // 返却前に消えたアクターも含め、残っているアニメーションの記録をすべて処理する。
+        for (size_t i = 0; i < m_Actors.size(); ++i)
+        {
+            m_Animation.Restore(i + 1, FindLiveActor({i + 1}), false);
+        }
+        m_Animation.Reset();
+        m_Environment.Clear();
+        m_Post.Reset();
+        m_Audio.End(reason);
+        m_EnemyPause.End(m_World);
+        m_StateEvent.Reset();
     }
 
     bool GameCutsceneHost::TryReadStateKey(const Container::String& key, Container::String& outValue) const
