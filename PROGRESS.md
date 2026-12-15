@@ -16195,3 +16195,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 時刻だけを上書きしても太陽の位置と天候の予定表は動かない(`EnvironmentSystem` の仕様)。post のトラックはショットがあるフレームだけ効く。
   - スクリプトの再生の要求は、モードの生成そのものに失敗すると待ちのまま残る(Enter の失敗・Leave では終わりになる)。
   - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は今も警告して無視する。
+
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 2)
+- Done: 反復 1 の後の verify のやり直しが、空き容量の不足で Game.exe のリンクの途中で止まっていた(`No space left on device`)。コードは変えず、空きが約 600M に戻ったところで verify を回し直して通した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Core.lib と Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、HEAD c4fefe277 のきれいな作業ツリーで記録)。試験の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ルートのボリューム(233G)の空きが 44M〜1G の間で動いている。並列ワーカーのビルドがリンクで落ちることがあるので、消すものを人が決める必要がある。
