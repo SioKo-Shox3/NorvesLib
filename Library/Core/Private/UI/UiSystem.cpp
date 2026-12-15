@@ -145,6 +145,7 @@ namespace NorvesLib::Core::UI
         m_DrawList.Reset();
         m_Interaction.Reset();
         m_RehoverFramesAfterScroll = 0;
+        m_bRefocusAfterScroll = false;
         m_Fade = UiFade{};
         m_HudChannels.Clear();
         m_FontService.Shutdown();
@@ -194,10 +195,12 @@ namespace NorvesLib::Core::UI
                     return;
                 }
             }
+            m_bRefocusAfterScroll = false;
             next = UiFocusNavigator::FindInDirection(items, focus, direction, floor, m_NavSettings);
         }
         else if (action == UiAction::FocusNext || action == UiAction::FocusPrev)
         {
+            m_bRefocusAfterScroll = false;
             next = UiFocusNavigator::FindNextInOrder(items, focus, action == UiAction::FocusPrev, floor);
         }
         else if (phase == Input::InputAction::Pressed)
@@ -241,6 +244,7 @@ namespace NorvesLib::Core::UI
                 // ScrollList は部品を登録した後にオフセットを更新する。
                 // 新しい配置が登録される次のフレームまで、ポインタの下の部品を判定し直す。
                 m_RehoverFramesAfterScroll = 2;
+                m_bRefocusAfterScroll = true;
             }
             return;
         }
@@ -406,10 +410,14 @@ namespace NorvesLib::Core::UI
                 const auto hit = UiFocusNavigator::HitTest(items, m_Interaction.GetPointerX(), m_Interaction.GetPointerY(),
                                                            floor, false);
                 m_Interaction.SetHovered(hit);
-                if (hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
+                if (m_bRefocusAfterScroll && hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
                 {
                     m_Interaction.SetFocus(hit, true);
                 }
+            }
+            if (m_RehoverFramesAfterScroll == 0)
+            {
+                m_bRefocusAfterScroll = false;
             }
         }
         if (modalOpen && !GetOperableFocus())
