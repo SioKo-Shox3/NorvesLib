@@ -15746,3 +15746,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
 - U31 保全した U29 の撮影台本の差分を当て直す（判断役の指示 1・完了条件 1）: 着地(直し 0 回)
 - U32 保全した U30 の差分を当て直し、Game をビルドで確かめる（判断役の指示 2・3・完了条件 2・3）: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-080804 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の指摘 2 件を直した。(1) `Scripts/CaptureScene.ps1 -InputReplay` は `-Views` を省いても複数視点を 1 回の起動で撮る形を選ばず、視点ごとに Game を起動する。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本と併せると起動前に `reason=replay_requires_per_view` で、Release では再生の開始をログで確かめられないので `reason=replay_without_log` で失敗にする。各起動のログに `INPUT_SESSION_START replay=1` が無い撮影は失敗にする。(2) 入力の記録・再生を始めるフレームで、固定ステップの累積の余りと一緒に固定の時計（`FixedFrameClock::ResetCarry`）の端数も 0 にする。刻み・有効かどうか・描画に使う累積の時刻は変えない。60 Hz の固定更新と `--fixed-frame-dt=1/30` では、読み込み待ちの長さによらず記録の各フレームの固定ステップ数が再生と同じ 2・2・2 になる。`Determinism.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD a860b73 で回し、終了コード 0（Game.exe までリンク。`.harness/runs/20261215-080804/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput` を Debug で回し、視点ごとに Game が起動して `capture_mode` が `per_view` になり、各起動の Game.log に `INPUT_SESSION_START replay=1` が出ること。`--fixed-frame-dt=1/30` で読み込み待ちが長いシーンを記録・再生し、`Scripts/Test-InputReplay.ps1` の比較が pass になること。
+- Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
+- Notes: 前の実行枠（NorvesLib-8）で返ったまま取り込めなかった U29・U30 の差分を保全し、同じ中身を U31・U32 で当て直した（結果のハッシュも前と同じ）。
