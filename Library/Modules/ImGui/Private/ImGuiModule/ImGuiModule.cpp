@@ -7,6 +7,8 @@
 #include "Module/IModule.h"
 #include "Module/IRenderModule.h"
 #include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 #include "Rendering/RenderWorld.h"
 #include "Rendering/RenderingCoordinator.h"
 #include "RHI/IDevice.h"
@@ -132,20 +134,20 @@ namespace NorvesLib::Modules::Gui
         constexpr float kDisplayFontBaseSizes[kDisplayFontCount] = {76.0f, 32.0f, 23.0f, 19.0f};
 
         /**
-         * @brief NORVES_ASSET_DIR からフォントファイルの絶対パスを組み立てる
+         * @brief 実行時の資産のルートからフォントファイルのパスを組み立てる
          *
-         * NORVES_ASSET_DIR は CMake で Assets ルートへ展開される(forward slash 正規化済み)。
-         * 末尾に "/Fonts/<name>" を連結して返す。マクロ未定義時は相対パスにフォールバック
-         * する(通常は定義される)。
+         * 資産のルート(GEngine.GetRuntimePaths())の下の "Fonts/<name>" を返す。ルートが決まっていなければ
+         * 相対パス "Assets/Fonts/<name>" に倒す。
          */
         Core::Container::AnsiString MakeFontPath(const char *fileName)
         {
-#if defined(NORVES_ASSET_DIR)
-            Core::Container::AnsiString path(NORVES_ASSET_DIR);
-#else
-            Core::Container::AnsiString path("Assets");
-#endif
-            path += "/Fonts/";
+            const Core::Platform::RuntimePaths &paths = Core::GEngine.GetRuntimePaths();
+            if (!paths.GetAssetRoot().empty())
+            {
+                const Core::Container::String resolved = paths.ResolveAssetPath(Core::Container::String("Fonts/") + fileName);
+                return Core::Container::AnsiString(resolved.c_str());
+            }
+            Core::Container::AnsiString path("Assets/Fonts/");
             path += fileName;
             return path;
         }
@@ -153,8 +155,8 @@ namespace NorvesLib::Modules::Gui
         /**
          * @brief Core::Input::KeyCode を ImGuiKey へ写像する
          *
-         * 未対応キーは ImGuiKey_None を返す(呼び出し側でスキップ)。修飾キーは個別キー
-         * (LeftShift 等)を返し、ImGui 側の Mods 集約は io.AddKeyEvent が内部処理する。
+         * 未対応キーは ImGuiKey_None を返す。修飾キーは左右を区別して返す。
+         * ImGui は左右の状態をまとめないため、OnKey が ImGuiMod_* を別に送る。
          */
         ImGuiKey ToImGuiKey(Core::Input::KeyCode code)
         {
@@ -663,11 +665,53 @@ namespace NorvesLib::Modules::Gui
                 ImGuiKey imguiKey = ToImGuiKey(event.Code);
                 if (imguiKey != ImGuiKey_None)
                 {
-                    // 押下は Pressed/Repeat を down、Released を up とする。修飾キー(Ctrl/Shift/Alt)
-                    // の集約は個別の L/R 修飾キーイベントから ImGui が内部で行うため明示投入は不要。
                     const bool bDown = event.Action == Core::Input::InputAction::Pressed ||
                                        event.Action == Core::Input::InputAction::Repeat;
                     io.AddKeyEvent(imguiKey, bDown);
+
+                    // 個別キーに続けて、左右のどちらかが押されているかを ImGuiMod_* で送る。
+                    using KC = Core::Input::KeyCode;
+                    switch (event.Code)
+                    {
+                    case KC::LeftCtrl:
+                    case KC::RightCtrl:
+                        if (event.Code == KC::LeftCtrl)
+                        {
+                            m_Modifiers.bLeftCtrlDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightCtrlDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Ctrl, m_Modifiers.bLeftCtrlDown || m_Modifiers.bRightCtrlDown);
+                        break;
+                    case KC::LeftShift:
+                    case KC::RightShift:
+                        if (event.Code == KC::LeftShift)
+                        {
+                            m_Modifiers.bLeftShiftDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightShiftDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Shift, m_Modifiers.bLeftShiftDown || m_Modifiers.bRightShiftDown);
+                        break;
+                    case KC::LeftAlt:
+                    case KC::RightAlt:
+                        if (event.Code == KC::LeftAlt)
+                        {
+                            m_Modifiers.bLeftAltDown = bDown;
+                        }
+                        else
+                        {
+                            m_Modifiers.bRightAltDown = bDown;
+                        }
+                        io.AddKeyEvent(ImGuiMod_Alt, m_Modifiers.bLeftAltDown || m_Modifiers.bRightAltDown);
+                        break;
+                    default:
+                        break;
+                    }
                 }
                 return io.WantCaptureKeyboard;
             }
@@ -689,6 +733,10 @@ namespace NorvesLib::Modules::Gui
 
             void OnInputFocusChanged(bool focused) override
             {
+                if (!focused)
+                {
+                    m_Modifiers = {};
+                }
                 if (m_Context == nullptr) return;
                 ::ImGui::SetCurrentContext(m_Context);
                 ::ImGui::GetIO().AddFocusEvent(focused);
@@ -696,6 +744,7 @@ namespace NorvesLib::Modules::Gui
 
             void OnInputReset() override
             {
+                m_Modifiers = {};
                 if (m_Context == nullptr) return;
                 ::ImGui::SetCurrentContext(m_Context);
                 ImGuiIO& io = ::ImGui::GetIO();
@@ -730,7 +779,7 @@ namespace NorvesLib::Modules::Gui
 
                 io.Fonts->Clear();
 
-                // フォントパス(NORVES_ASSET_DIR/Fonts/...)。AnsiString は寿命をローカルで
+                // フォントパス(資産のルート/Fonts/...)。AnsiString は寿命をローカルで
                 // 持ち、AddFontFromFileTTF は内部で TTF データを読み込み所有するため安全。
                 const Core::Container::AnsiString interPath = MakeFontPath("Inter-Regular.ttf");
                 const Core::Container::AnsiString faPath = MakeFontPath("FontAwesome6-Solid.otf");
@@ -1015,6 +1064,17 @@ namespace NorvesLib::Modules::Gui
 
             // ImGui コンテキスト(GameThread 所有)。Initialize で生成・Shutdown で破棄。
             ::ImGuiContext *m_Context = nullptr;
+
+            struct ModifierState
+            {
+                bool bLeftCtrlDown = false;
+                bool bRightCtrlDown = false;
+                bool bLeftShiftDown = false;
+                bool bRightShiftDown = false;
+                bool bLeftAltDown = false;
+                bool bRightAltDown = false;
+            };
+            ModifierState m_Modifiers;
 
             // overlay パス(モジュール所有・寿命一致)。GetOverlayPass で借用返し。
             ImGuiOverlayPass m_OverlayPass;

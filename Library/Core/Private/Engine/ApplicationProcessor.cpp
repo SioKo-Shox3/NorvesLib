@@ -1,9 +1,12 @@
 ﻿#include "Engine/ApplicationProcessor.h"
 #include "Engine/FixedStepScheduler.h"
+#include "Engine/SimulationPauseState.h"
+#include "Engine/FrameClock.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
 #include "Engine/ApplicationExitFramePolicy.h"
+#include "Engine/FixedStepPolicy.h"
 #include "Asset/AssetFileReader.h"
 #include "Boot/BootConfig.h"
 #include "Application/IApplicationHandler.h"
@@ -29,6 +32,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
 #include "Debug/DebugVisFlags.h"
+#include "Rendering/CaptureSession.h"
 #include "Rendering/DebugDrawQueue.h"
 #endif
 #include "Logging/LogMacros.h"
@@ -36,7 +40,9 @@
 #include "Scripting/ScriptRuntime.h"
 #include "FileStream/FileStream.h"
 #include "stb_image_write.h"
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -537,6 +543,51 @@ namespace
     }
 
 #if NORVES_BUILD_DEVELOPMENT
+    void ParseSimulatedWindowEventFrame(const String& argument, const char* option, uint64_t& targetFrame)
+    {
+        const size_t length = std::strlen(option);
+        if (argument.size() < length || !std::equal(option, option + length, argument.begin()))
+        {
+            return;
+        }
+        if (argument.size() > length && argument[length] != TEXT('='))
+        {
+            return;
+        }
+        bool valid = false;
+        const uint64_t frame = ParsePositiveFrameCount(
+            argument.size() > length ? argument.c_str() + length + 1 : nullptr, valid);
+        if (valid)
+        {
+            targetFrame = frame;
+        }
+        else
+        {
+            LOG_WARNING("%s を無視しました。フレーム番号には正の整数を指定してください", option);
+        }
+    }
+
+    // 復帰までの 60 フレームは仮値。目標を消費してから通知し、同じ出来事を二重に送らない。
+    bool ConsumeSimulatedWindowEvent(uint64_t frame, uint64_t& target, const char* kind,
+        uint64_t* recovery = nullptr, bool bLogEvent = true)
+    {
+        if (target == 0 || frame < target)
+        {
+            return false;
+        }
+        constexpr uint64_t recoveryDelay = 60;
+        if (recovery && target <= std::numeric_limits<uint64_t>::max() - recoveryDelay)
+        {
+            *recovery = target + recoveryDelay;
+        }
+        target = 0;
+        if (bLogEvent)
+        {
+            LOG_INFO("WINDOW_EVENT kind=%s source=simulated frame=%llu", kind, static_cast<unsigned long long>(frame));
+        }
+        return true;
+    }
+
     // --depth-convention=reversed|standard: カメラの深度の規約（既定は逆 Z）
     bool TryParseDepthConventionOption(
         const String& argument,
@@ -1113,6 +1164,72 @@ namespace
         return true;
     }
 
+#if NORVES_BUILD_DEVELOPMENT
+    bool TryParseVramBudgetMiBOption(const String& argument, uint32_t& outMiB, bool& bMatched)
+    {
+        const String prefix = TEXT("--vram-budget-mib=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+
+        uint32_t parsed = 0;
+        const String value = argument.substr(prefix.size());
+        for (const auto character : value)
+        {
+            if (character < TEXT('0') || character > TEXT('9'))
+            {
+                return false;
+            }
+            const uint32_t digit = static_cast<uint32_t>(character - TEXT('0'));
+            if (parsed > (UINT32_MAX - digit) / 10)
+            {
+                return false;
+            }
+            parsed = parsed * 10 + digit;
+        }
+
+        if (parsed == 0)
+        {
+            return false;
+        }
+
+        outMiB = parsed;
+        return true;
+    }
+
+    void ApplyCapabilityOverrideFlag(const String& argument, NorvesLib::RHI::CapabilityOverrides& overrides)
+    {
+        if (argument == TEXT("--force-no-rt"))
+        {
+            overrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_rt=1（RT の拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-neural"))
+        {
+            overrides.bDisableCooperativeVector = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_neural=1（協調ベクトルの拡張を有効にしない）");
+        }
+        else if (argument == TEXT("--force-no-mega-geometry"))
+        {
+            overrides.bDisableMegaGeometry = true;
+            LOG_INFO("ApplicationProcessor の起動引数 force_no_mega_geometry=1（Mega Geometry の拡張を有効にしない）");
+        }
+    }
+
+    bool IsRayTracingDisabledByEnvironment()
+    {
+        char* value = nullptr;
+        size_t length = 0;
+        const bool bDisabled = _dupenv_s(&value, &length, "NORVES_FORCE_NO_RT") == 0 &&
+                               value != nullptr && value[0] == '1' && value[1] == '\0';
+        std::free(value);
+        return bDisabled;
+    }
+#endif
+
     // --sw-raster-max-px=<正の数>（ソフトウェアラスタへ振り分けるクラスタの画面上の半径（画素）のしきい値）
     bool TryParseSwRasterMaxPixelsOption(const String& argument, float& outMaxPixels, bool& bMatched)
     {
@@ -1265,7 +1382,8 @@ namespace NorvesLib::Core::Engine
     static ApplicationProcessor *s_Instance = nullptr;
 
     ApplicationProcessor::ApplicationProcessor()
-        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>())
+        : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>()),
+          m_FrameClock(Container::MakeUnique<FrameClock>())
     {
     }
 
@@ -1349,6 +1467,11 @@ namespace NorvesLib::Core::Engine
             m_TargetFrameTime = 1.0f / config.TargetFrameRate;
         }
 
+        m_bPauseOnFocusLoss = config.bPauseOnFocusLoss;
+        const double forceExitNanoseconds = std::fmax(0.0, config.CloseRequestForceExitSeconds) * 1.0e9;
+        m_CloseRequestForceExitNanoseconds = forceExitNanoseconds >= static_cast<double>(INT64_MAX)
+            ? INT64_MAX : static_cast<int64_t>(std::ceil(forceExitNanoseconds));
+
         // ApplicationHandlerを作成
         if (config.CreateHandler)
         {
@@ -1388,6 +1511,12 @@ namespace NorvesLib::Core::Engine
         Detail::ExitFrameOptionsAccumulator exitFrameOptions{};
         bool bEnableMultiThreadedRendering = config.bEnableMultiThreadedRendering;
         bool bCaptureDeterministic = false;
+        bool bCaptureSessionEnabled = false;
+#if NORVES_BUILD_DEVELOPMENT
+        const String captureSessionPrefix = TEXT("--capture-session=");
+        String captureSessionPath;
+        bool bWindowSizeSpecified = false;
+#endif
         m_FixedFrameClock.Disable();
         bool bFixedFrameDelta = false;
         int64_t fixedFrameNumeratorNanoseconds = 0;
@@ -1411,6 +1540,11 @@ namespace NorvesLib::Core::Engine
         bool bShadowProbe = false;
         bool bShadowProbePointOnly = false;
 #if NORVES_BUILD_DEVELOPMENT
+        m_SimulateFocusLossFrame = 0;
+        m_SimulateFocusGainFrame = 0;
+        m_SimulateMinimizeFrame = 0;
+        m_SimulateRestoreFrame = 0;
+        m_SimulateCloseRequestFrame = 0;
         Rendering::DepthConventionMode depthConventionMode = Rendering::DepthConventionMode::Reversed;
         bool bInvalidDepthConvention = false;
 #endif
@@ -1474,6 +1608,9 @@ namespace NorvesLib::Core::Engine
         bool bSeedFromArgument = false;
         // 使う GPU の番号。-1 は自動（最後に現れた --gpu= が効く）。
         int32_t preferredGpu = -1;
+#if NORVES_BUILD_DEVELOPMENT
+        RHI::CapabilityOverrides capabilityOverrides;
+#endif
         for (size_t i = 0; i < args.size(); ++i)
         {
             bool bMatchedSeed = false;
@@ -1504,6 +1641,29 @@ namespace NorvesLib::Core::Engine
                 }
             }
 
+#if NORVES_BUILD_DEVELOPMENT
+            ApplyCapabilityOverrideFlag(args[i], capabilityOverrides);
+
+            bool bMatchedVramBudget = false;
+            uint32_t parsedVramBudgetMiB = 0;
+            if (TryParseVramBudgetMiBOption(args[i], parsedVramBudgetMiB, bMatchedVramBudget))
+            {
+                capabilityOverrides.VramBudgetMiB = parsedVramBudgetMiB;
+                LOG_INFO("ApplicationProcessor の起動引数 vram_budget_mib=%u（VRAM の見かけの上限）",
+                         capabilityOverrides.VramBudgetMiB);
+            }
+            else if (bMatchedVramBudget)
+            {
+                capabilityOverrides.VramBudgetMiB = 0;
+                LOG_WARNING("ApplicationProcessor の起動引数 --vram-budget-mib を無視します。1 以上の整数（MiB）を指定してください");
+            }
+#endif
+
+#if NORVES_BUILD_DEVELOPMENT
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-focus-loss-at-frame", m_SimulateFocusLossFrame);
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-minimize-at-frame", m_SimulateMinimizeFrame);
+            ParseSimulatedWindowEventFrame(args[i], "--simulate-close-request-at-frame", m_SimulateCloseRequestFrame);
+#endif
             bool bParsedMultiThreadedRendering = false;
             bool bMatchedRenderThread = false;
             const Detail::ExitFrameArgumentResult exitFrameArgument =
@@ -1841,6 +2001,19 @@ namespace NorvesLib::Core::Engine
             {
                 bAovExportArgumentSeen = true;
             }
+            if (args[i].size() >= captureSessionPrefix.size() &&
+                args[i].substr(0, captureSessionPrefix.size()) == captureSessionPrefix)
+            {
+                const String path = args[i].substr(captureSessionPrefix.size());
+                if (path.empty())
+                {
+                    LOG_WARNING("ApplicationProcessor runtime option --capture-session は空のパスを指定されたため無視する");
+                }
+                else
+                {
+                    captureSessionPath = path;
+                }
+            }
 #endif
 
             if (IsWindowBackgroundOption(args[i]))
@@ -1852,6 +2025,9 @@ namespace NorvesLib::Core::Engine
             bool bMatchedWindowSize = false;
             if (TryParseWindowSizeOption(args[i], windowWidth, windowHeight, bMatchedWindowSize))
             {
+#if NORVES_BUILD_DEVELOPMENT
+                bWindowSizeSpecified = true;
+#endif
                 LOG_INFO("ApplicationProcessor runtime option window_size=%dx%d", windowWidth, windowHeight);
             }
             else if (bMatchedWindowSize)
@@ -1859,6 +2035,49 @@ namespace NorvesLib::Core::Engine
                 LOG_WARNING("ApplicationProcessor runtime option --window-size ignored: <幅>x<高さ>（幅は 64 から 7680、高さは 64 から 4320）で指定する");
             }
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!captureSessionPath.empty() && !m_CapturePngPath.empty())
+        {
+            LOG_WARNING("ApplicationProcessor runtime option --capture-session と --capture-png は併用できない");
+        }
+        else if (!captureSessionPath.empty())
+        {
+            bCaptureSessionEnabled = true;
+            bCaptureAovPass = true;
+            bCaptureDeterministic = true;
+
+            Rendering::CaptureSessionPlan plan;
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, plan, error))
+            {
+                LOG_ERROR("ApplicationProcessor 撮影セッションを読み込めなかった path=%s reason=%s",
+                          captureSessionPath.c_str(), error.c_str());
+            }
+            else
+            {
+                const int sessionWidth = static_cast<int>(plan.Width);
+                const int sessionHeight = static_cast<int>(plan.Height);
+                if (bWindowSizeSpecified && (windowWidth != sessionWidth || windowHeight != sessionHeight))
+                {
+                    LOG_WARNING("CAPTURE_SESSION --window-size=%dx%d を無視し、撮影セッションの解像度 %dx%d を使う",
+                                windowWidth, windowHeight, sessionWidth, sessionHeight);
+                }
+                windowWidth = sessionWidth;
+                windowHeight = sessionHeight;
+            }
+            LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
+                     captureSessionPath.c_str(), windowWidth, windowHeight);
+        }
+#endif
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsRayTracingDisabledByEnvironment())
+        {
+            capabilityOverrides.bDisableRayTracing = true;
+            LOG_INFO("ApplicationProcessor の環境変数 NORVES_FORCE_NO_RT=1（RT の拡張を有効にしない）");
+        }
+#endif
 
         const auto seedSource = bSeedFromArgument
                                     ? NorvesLib::Random::ERandomSeedSource::Argument
@@ -1875,7 +2094,7 @@ namespace NorvesLib::Core::Engine
         // フレームを飛ばしたり遅れたりして、撮る瞬間の履歴が変わらないようにする）。
         if (bCaptureDeterministic)
         {
-            if (m_CapturePngPath.empty())
+            if (m_CapturePngPath.empty() && !bCaptureSessionEnabled)
             {
                 LOG_WARNING("ApplicationProcessor runtime option --capture-deterministic "
                             "は --capture-png が無いので無視する");
@@ -1885,6 +2104,7 @@ namespace NorvesLib::Core::Engine
             {
                 GEngine->GetDeterministicCapture().Enable();
                 m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+                m_FrameClock->ResetFixedTimeline();
                 if (bFixedFrameDelta)
                 {
                     LOG_WARNING("ApplicationProcessor runtime option --fixed-frame-dt は --capture-deterministic の 1/60 秒を優先するため無視する");
@@ -1902,6 +2122,7 @@ namespace NorvesLib::Core::Engine
         if (!bCaptureDeterministic && bFixedFrameDelta)
         {
             m_FixedFrameClock.SetStep(fixedFrameNumeratorNanoseconds, fixedFrameDenominator);
+            m_FrameClock->ResetFixedTimeline();
         }
 
         // 撮影はアセットの読み込みが落ち着いた後の画面を取る。描画フレーム数の指定が無ければ既定値を使う。
@@ -2029,6 +2250,9 @@ namespace NorvesLib::Core::Engine
             deviceDesc.Api = config.Api;
             deviceDesc.bEnableValidation = config.bEnableRHIValidation;
             deviceDesc.PreferredDevice = preferredGpu;
+#if NORVES_BUILD_DEVELOPMENT
+            deviceDesc.Overrides = capabilityOverrides;
+#endif
 
             RHI::RHIDeviceCreateFailure deviceFailure;
             m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
@@ -2107,6 +2331,18 @@ namespace NorvesLib::Core::Engine
 
             auto &coordinator = GEngine->GetRenderWorld().GetRenderingCoordinator();
             coordinator.SetBoardInstanceBatchingEnabled(bBoardInstanceBatchingEnabled);
+#if NORVES_BUILD_DEVELOPMENT
+            if (bCaptureSessionEnabled)
+            {
+                if (auto mainSceneView = coordinator.GetMainSceneView();
+                    mainSceneView && mainSceneView->IsTemporalAAForced())
+                {
+                    // 最初の描画パケットを渡す前に解除する。撮影の成功時も失敗時もプロセスが終了するため、復元は不要。
+                    mainSceneView->SetTemporalAAForced(false);
+                    LOG_WARNING("CAPTURE_SESSION NORVES_TEMPORAL_AA=1 を撮影セッションの間は無視し、FXAA で撮る");
+                }
+            }
+#endif
 #if NORVES_ENABLE_STATS
             if (bDebugOverlayRequested)
             {
@@ -2198,11 +2434,19 @@ namespace NorvesLib::Core::Engine
             LOG_INFO("World initialized successfully");
         }
 
+        const ScriptRuntimeServices scriptServices{
+            .Environment = &GEngine->GetEnvironment(),
+            .RandomStreams = &GEngine->GetRandomStreams(),
+            .InputSystem = &GEngine->GetInputSystem(),
+            .InputMapper = &GEngine->GetInputMapper(),
+            .SceneQuery = &GEngine->GetSceneQuery(),
+            .TimeSystem = &GEngine->GetTimeSystem(),
+        };
+        ScriptRuntime& scriptRuntime = NorvesLib::Core::GEngine.GetScriptRuntime();
         GApplicationLifecycleState.bScriptRuntime = true;
-        if (NorvesLib::Core::GEngine.GetScriptRuntime().Initialize(GEngine->GetWorld(), &GEngine->GetEnvironment()) !=
-            EScriptRuntimeResult::Success)
+        if (scriptRuntime.Initialize(GEngine->GetWorld(), scriptServices) != EScriptRuntimeResult::Success)
         {
-            LOG_ERROR("Failed to initialize ScriptRuntime");
+            LOG_ERROR("ScriptRuntime を初期化できませんでした");
             return false;
         }
 
@@ -2244,6 +2488,27 @@ namespace NorvesLib::Core::Engine
                 return false;
             }
             GApplicationLifecycleState.bModules = true;
+            if (scriptRuntime.IsInitialized())
+            {
+                const auto& modules = Module::GetModuleRegistry().m_Modules;
+                const size_t moduleCount = modules.size();
+                for (size_t index = 0; index < moduleCount; ++index)
+                {
+                    Module::IModule& module = *modules[index];
+                    if (scriptRuntime.RegisterModuleBindings(module) != EScriptRuntimeResult::Success)
+                    {
+                        try
+                        {
+                            const char* name = module.GetName();
+                            LOG_ERROR("モジュール「%s」のスクリプト束縛を登録できませんでした", name != nullptr ? name : "");
+                        }
+                        catch (...)
+                        {
+                            LOG_ERROR("スクリプト束縛を登録できなかったモジュールの名前を取得できませんでした");
+                        }
+                    }
+                }
+            }
 
             if (auto* registry = GEngine->GetRenderWorld().GetRenderExtensionRegistry())
             {
@@ -2297,6 +2562,26 @@ namespace NorvesLib::Core::Engine
     uint32_t ApplicationProcessor::GetFixedUpdateRateHz() const
     {
         return m_FixedStepScheduler->GetRate();
+    }
+
+    bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
+    {
+        return m_FrameClock->BeginReplay(rawDeltaNanoseconds);
+    }
+
+    void ApplicationProcessor::EndFrameDeltaReplay()
+    {
+        m_FrameClock->EndReplay();
+    }
+
+    bool ApplicationProcessor::IsFrameDeltaReplayActive() const
+    {
+        return m_FrameClock->IsReplaying();
+    }
+
+    int64_t ApplicationProcessor::GetLastRawFrameDeltaNanoseconds() const
+    {
+        return m_FrameClock->GetLastDeltaNanoseconds();
     }
 
     void ApplicationProcessor::SetSimulationStepPaused(bool bPaused)
@@ -2381,6 +2666,7 @@ namespace NorvesLib::Core::Engine
         m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         m_FixedFrameClock.Reset();
+        m_FrameClock->ResetFixedTimeline();
         if (GEngine)
         {
             GEngine->GetInputMapper().CancelAll();
@@ -2707,7 +2993,6 @@ namespace NorvesLib::Core::Engine
         }
 #endif
 
-        // 壁時計の時刻を更新しながら、固定刻みが有効ならその時計でフレームを進める。
         DeterministicCapture &deterministicCapture = GEngine->GetDeterministicCapture();
         const bool bDeterministicCapture = deterministicCapture.IsEnabled();
         // 起動引数を通らずに決定的な撮影が有効になった場合も 1/60 秒で進める。
@@ -2717,6 +3002,7 @@ namespace NorvesLib::Core::Engine
              m_FixedFrameClock.GetStepDenominator() != 1))
         {
             m_FixedFrameClock.SetStepNanoseconds(DeterministicCapture::FixedDeltaNanoseconds);
+            m_FrameClock->ResetFixedTimeline();
         }
         const int64_t rawDeltaNanoseconds = AcquireFrameDeltaNanoseconds();
         const float deltaTime = ClampVariableDeltaTime(rawDeltaNanoseconds);
@@ -2877,7 +3163,8 @@ namespace NorvesLib::Core::Engine
                         if (m_FixedFrameClock.IsEnabled() && !bDeterministicCapture)
                         {
                             renderWorld.SetFixedFrameTime(
-                                m_FixedFrameClock.GetDeltaSeconds(), m_FixedFrameClock.GetTotalSeconds());
+                                m_FrameClock->GetFixedTimelineDeltaSeconds(m_FixedFrameClock),
+                                m_FrameClock->GetFixedTimelineTotalSeconds(m_FixedFrameClock));
                         }
                         renderWorld.BeginFrame();
                     }
@@ -3094,14 +3381,38 @@ namespace NorvesLib::Core::Engine
 #endif
     }
 
+    // この接続が所有する 1 件だけを積み外す。理由の変更通知は同期なので、先に所有状態を更新する。
+    static void SetWindowPause(Engine& engine, EPauseReason reason, bool requested, bool& held)
+    {
+        if (requested == held)
+        {
+            return;
+        }
+        held = requested;
+        auto& state = engine.GetSimulationPauseState();
+        if (requested ? state.Push(reason) : state.Pop(reason))
+        {
+            LOG_INFO("WINDOW_PAUSE reason=%s op=%s 窓のポーズ理由を更新しました",
+                     reason == EPauseReason::FocusLost ? "FocusLost" : "Minimized", requested ? "push" : "pop");
+        }
+        else
+        {
+            held = false;
+        }
+    }
+
     void ApplicationProcessor::ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window)
     {
         DisconnectInputWindow();
         if(!GEngine || !window) return;
-        m_InputFocusSubscription.Bind(this,&ApplicationProcessor::OnWindowInputFocusChanged);
-        window->OnInputFocusChanged().Add(m_InputFocusSubscription);
-        m_InputWindow=std::move(window);m_InputEngine=GEngine;
-        OnWindowInputFocusChanged(m_InputWindow->IsInputFocused());
+        m_InputWindow = std::move(window);
+        m_InputEngine = GEngine;
+        m_InputFocusSubscription.Bind(this, &ApplicationProcessor::OnRealWindowInputFocusChanged);
+        m_InputWindow->OnInputFocusChanged().Add(m_InputFocusSubscription);
+        m_MinimizedSubscription.Bind(this, &ApplicationProcessor::OnRealWindowMinimizedChanged);
+        m_InputWindow->OnMinimizedChanged().Add(m_MinimizedSubscription);
+        OnRealWindowMinimizedChanged(m_InputWindow->IsMinimized());
+        OnRealWindowInputFocusChanged(m_InputWindow->IsInputFocused());
         if(!m_InputWindow->SetRawMouseEnabled(true))
             LOG_WARNING("Raw mouseを登録できないためlegacy入力で起動します");
     }
@@ -3118,11 +3429,79 @@ namespace NorvesLib::Core::Engine
         {
             (void)m_InputWindow->SetCursorMode(ECursorMode::Normal);
             (void)m_InputWindow->SetRawMouseEnabled(false);
+            m_InputWindow->SetInputSuppressed(false);
             m_InputWindow->OnInputFocusChanged().Remove(m_InputFocusSubscription);
+            m_InputWindow->OnMinimizedChanged().Remove(m_MinimizedSubscription);
         }
         m_InputFocusSubscription.Clear();
+        m_MinimizedSubscription.Clear();
+        auto* sourceEngine = m_InputEngine;
+        bool heldFocusLost = m_bFocusLostPause;
+        bool heldMinimized = m_bMinimizedPause;
+        m_bFocusLostPause = false;
+        m_bMinimizedPause = false;
+        m_bEverFocused = false;
+        m_bRealInputFocused = false;
+        m_bRealMinimized = false;
+        m_bSimulatedFocusLoss = false;
+        m_bSimulatedMinimize = false;
+        m_PendingMinimized.clear();
+        m_bMinimizedQueueOverflow = false;
+        m_bLastMinimized = false;
+        m_bCloseDeferred = false;
+        m_CloseDeferredAtNanoseconds = 0;
         m_InputWindow.reset();m_InputEngine=nullptr;m_PendingInputFocus.clear();m_HasInputFocus=false;
         ++m_InputFocusConnectionSerial;
+        if (sourceEngine && GEngine == sourceEngine)
+        {
+            SetWindowPause(*sourceEngine, EPauseReason::FocusLost, false, heldFocusLost);
+            if (GEngine == sourceEngine)
+            {
+                SetWindowPause(*sourceEngine, EPauseReason::Minimized, false, heldMinimized);
+            }
+        }
+    }
+
+    void ApplicationProcessor::OnRealWindowInputFocusChanged(bool focused)
+    {
+        if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
+        {
+            return;
+        }
+        m_bRealInputFocused = focused;
+        if (focused) m_bEverFocused = true;
+        OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
+    }
+
+    void ApplicationProcessor::OnRealWindowMinimizedChanged(bool minimized) noexcept
+    {
+        if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
+        {
+            return;
+        }
+        m_bRealMinimized = minimized;
+        OnWindowMinimizedChanged(m_bRealMinimized || m_bSimulatedMinimize);
+    }
+
+    void ApplicationProcessor::OnWindowMinimizedChanged(bool minimized) noexcept
+    {
+        if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
+        {
+            return;
+        }
+        m_bLastMinimized = minimized;
+        if (!m_bMinimizedQueueOverflow)
+        {
+            try
+            {
+                m_PendingMinimized.push_back(minimized);
+            }
+            catch (...)
+            {
+                // OS の通知から例外を出さず、確保済みの通知の後に少なくとも最後の状態を反映する。
+                m_bMinimizedQueueOverflow = true;
+            }
+        }
     }
 
     void ApplicationProcessor::OnWindowInputFocusChanged(bool focused)
@@ -3271,13 +3650,82 @@ namespace NorvesLib::Core::Engine
         Container::VariableArray<bool> pending;
         pending.swap(m_PendingInputFocus);
         const auto handler=GEngine->GetApplicationHandlerShared();
+        const auto sameConnection = [&] {
+            return GEngine == sourceEngine && m_InputFocusConnectionSerial == sourceSerial &&
+                   sourceEngine->GetMainWindow() == sourceWindow.get();
+        };
         for(bool focused : pending)
         {
-            if(!handler || !GEngine || GEngine!=sourceEngine || m_InputFocusConnectionSerial!=sourceSerial ||
-                GEngine->GetMainWindow()!=sourceWindow.get()) break;
+            if (!sameConnection()) break;
+            SetWindowPause(*sourceEngine, EPauseReason::FocusLost,
+                           !focused && m_bPauseOnFocusLoss && (m_bEverFocused || m_bSimulatedFocusLoss), m_bFocusLostPause);
+            if (!sameConnection()) break;
+            if (!handler) continue;
             if(focused) handler->OnFocusGained();
             else handler->OnFocusLost();
         }
+        if (sameConnection())
+        {
+            const bool pause = m_HasInputFocus && !m_InputFocused && m_bPauseOnFocusLoss &&
+                               (m_bEverFocused || m_bSimulatedFocusLoss);
+            SetWindowPause(*sourceEngine, EPauseReason::FocusLost, pause, m_bFocusLostPause);
+        }
+    }
+
+    void ApplicationProcessor::DispatchMinimizedEvents()
+    {
+        if (m_PendingMinimized.empty() && !m_bMinimizedQueueOverflow)
+        {
+            return;
+        }
+        Container::VariableArray<bool> pending;
+        pending.swap(m_PendingMinimized);
+        const bool overflow = m_bMinimizedQueueOverflow;
+        const bool lastMinimized = m_bLastMinimized;
+        m_bMinimizedQueueOverflow = false;
+        auto* sourceEngine = m_InputEngine;
+        const auto serial = m_InputFocusConnectionSerial;
+        const auto sameConnection = [&] {
+            return sourceEngine && GEngine == sourceEngine && serial == m_InputFocusConnectionSerial &&
+                   m_InputWindow && sourceEngine->GetMainWindow() == m_InputWindow.get();
+        };
+        for (bool minimized : pending)
+        {
+            if (!sameConnection()) return;
+            SetWindowPause(*sourceEngine, EPauseReason::Minimized, minimized, m_bMinimizedPause);
+        }
+        if (overflow && sameConnection())
+        {
+            SetWindowPause(*sourceEngine, EPauseReason::Minimized, lastMinimized, m_bMinimizedPause);
+        }
+    }
+
+    ApplicationProcessor::ECloseRequestOutcome ApplicationProcessor::HandleCloseRequest(
+        Engine* sourceEngine, int64_t requestedAtNanoseconds)
+    {
+        if (m_bCloseDeferred && (m_CloseRequestForceExitNanoseconds == 0 ||
+            requestedAtNanoseconds - m_CloseDeferredAtNanoseconds <= m_CloseRequestForceExitNanoseconds))
+        {
+            sourceEngine->RequestExit(0);
+            return ECloseRequestOutcome::Forced;
+        }
+        m_bCloseDeferred = false;
+        const auto serial = m_InputFocusConnectionSerial;
+        const auto handler = sourceEngine->GetApplicationHandlerShared();
+        const auto response = handler ? handler->OnCloseRequested() : Application::ECloseRequestResponse::AllowExit;
+        if (GEngine != sourceEngine) return ECloseRequestOutcome::Ignored;
+        if (response == Application::ECloseRequestResponse::AllowExit)
+        {
+            sourceEngine->RequestExit(0);
+            return ECloseRequestOutcome::Allowed;
+        }
+        else if (serial == m_InputFocusConnectionSerial)
+        {
+            m_CloseDeferredAtNanoseconds = requestedAtNanoseconds;
+            m_bCloseDeferred = true;
+            return ECloseRequestOutcome::Deferred;
+        }
+        return ECloseRequestOutcome::Ignored;
     }
 
     bool ApplicationProcessor::ProcessPlatformMessages()
@@ -3285,9 +3733,12 @@ namespace NorvesLib::Core::Engine
         auto* sourceEngine=GEngine;
         auto* platformApp=sourceEngine ? sourceEngine->GetPlatformApp() : nullptr;
         bool exitRequested=false;int exitCode=0;
+        uint32_t closeRequestCount = 0;
         if(platformApp)
         {
             platformApp->PumpMessages();
+            if (GEngine != sourceEngine) return false;
+            closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             if (auto* mainWindow = sourceEngine->GetMainWindow())
             {
@@ -3301,7 +3752,41 @@ namespace NorvesLib::Core::Engine
             exitRequested=platformApp->IsExitRequested();
             if(exitRequested) exitCode=platformApp->GetExitCode();
         }
-        // focus通知中に生まれた次batchも、Handlerへ渡す前の安全地点で適用する。
+        // WM_CLOSE はメッセージを回す間に届くので、このフレームの全ての閉じる要求に同じ時刻を使う。
+        const int64_t closeRequestedAt = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const auto sourceSerial = m_InputFocusConnectionSerial;
+#if NORVES_BUILD_DEVELOPMENT
+        if (!sourceEngine) return false;
+        const uint64_t frame = sourceEngine->GetFrameCount();
+        if (!exitRequested)
+        {
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusLossFrame, "focus_lost", &m_SimulateFocusGainFrame))
+            {
+                m_bSimulatedFocusLoss = true;
+                if (m_InputWindow) m_InputWindow->SetInputSuppressed(m_bSimulatedFocusLoss);
+                // 実際のフォーカス喪失中は、獲得通知を挟むと音声の一時停止が解除される。
+                OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateFocusGainFrame, "focus_gained"))
+            {
+                m_bSimulatedFocusLoss = false;
+                if (m_InputWindow) m_InputWindow->SetInputSuppressed(m_bSimulatedFocusLoss);
+                OnWindowInputFocusChanged(m_bRealInputFocused && !m_bSimulatedFocusLoss);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateMinimizeFrame, "minimized", &m_SimulateRestoreFrame))
+            {
+                m_bSimulatedMinimize = true;
+                OnWindowMinimizedChanged(m_bRealMinimized || m_bSimulatedMinimize);
+            }
+            if (ConsumeSimulatedWindowEvent(frame, m_SimulateRestoreFrame, "restored"))
+            {
+                m_bSimulatedMinimize = false;
+                OnWindowMinimizedChanged(m_bRealMinimized || m_bSimulatedMinimize);
+            }
+        }
+#endif
+        // フォーカス通知中に生じた次の入力変更も、ハンドラに渡す前に適用する。
         (void)ApplyPendingInputDeviceFocus();
         // Handlerはここでwindow/platformを破棄し得るので、以後借用platformへ触れない。
         DispatchInputFocusEvents();
@@ -3309,6 +3794,45 @@ namespace NorvesLib::Core::Engine
         if(exitRequested)
         {
             GEngine->RequestExit(exitCode);return false;
+        }
+        DispatchMinimizedEvents();
+        if (GEngine != sourceEngine) return false;
+
+        uint32_t forced = 0;
+        uint32_t allowed = 0;
+        uint32_t deferred = 0;
+        uint32_t ignored = 0;
+        [[maybe_unused]] bool simulated = false;
+        const auto countOutcome = [&](ECloseRequestOutcome outcome) {
+            switch (outcome)
+            {
+            case ECloseRequestOutcome::Forced:   ++forced; break;
+            case ECloseRequestOutcome::Allowed:  ++allowed; break;
+            case ECloseRequestOutcome::Deferred: ++deferred; break;
+            case ECloseRequestOutcome::Ignored:  ++ignored; break;
+            }
+        };
+
+        for (uint32_t i = 0; i < closeRequestCount; ++i)
+        {
+            if (GEngine != sourceEngine) return false;
+            if (sourceEngine->IsExitRequested() || sourceSerial != m_InputFocusConnectionSerial) break;
+            countOutcome(HandleCloseRequest(sourceEngine, closeRequestedAt));
+        }
+        if (GEngine != sourceEngine) return false;
+#if NORVES_BUILD_DEVELOPMENT
+        if (!sourceEngine->IsExitRequested() && sourceSerial == m_InputFocusConnectionSerial &&
+            ConsumeSimulatedWindowEvent(frame, m_SimulateCloseRequestFrame, "close_request", nullptr, false))
+        {
+            simulated = true;
+            countOutcome(HandleCloseRequest(sourceEngine, closeRequestedAt));
+            if (GEngine != sourceEngine) return false;
+        }
+#endif
+        if (forced || allowed || deferred || ignored)
+        {
+            LOG_INFO("WINDOW_CLOSE_REQUEST forced=%u allowed=%u deferred=%u ignored=%u simulated=%u このフレームの閉じる要求を配り終えました",
+                forced, allowed, deferred, ignored, static_cast<unsigned>(simulated));
         }
         return !GEngine->IsExitRequested();
     }
@@ -3325,13 +3849,42 @@ namespace NorvesLib::Core::Engine
         const bool bWorldAdvance = ShouldAdvanceWorld(bBridgeAdvance);
         // シミュレーションが振動の再生を要求する前に、ワールドの停止状態を振動出力に反映する。
         (void)GEngine->SetHapticsPaused(!bWorldAdvance);
-        TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        const FixedStepAdvanceResult result = TickSimulation(rawDeltaNanoseconds, deltaTime, bBridgeAdvance, handler);
+        ReportFixedStepDrops(result, rawDeltaNanoseconds);
         const bool hapticsHealthy = UpdateHapticsFrame(rawDeltaNanoseconds);
         if (!hapticsHealthy && !m_HapticsFailureWarned)
         {
             LOG_WARNING("振動出力が未回復のerrorを報告しています");
         }
         m_HapticsFailureWarned = !hapticsHealthy;
+    }
+
+    void ApplicationProcessor::ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds)
+    {
+#if NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS
+        Detail::FixedStepDropReportState state{
+            m_FixedStepDroppedTotal, m_FixedStepDropNanosecondsSinceLog, m_bFixedStepDropLogged};
+        const auto report = Detail::ObserveFixedStepAdvance(state, result, rawDeltaNanoseconds);
+        m_FixedStepDroppedTotal = state.TotalDroppedSteps;
+        m_FixedStepDropNanosecondsSinceLog = state.NanosecondsSinceLog;
+        m_bFixedStepDropLogged = state.bLogged;
+
+#if NORVES_ENABLE_LOGGING
+        if (report.bLog)
+        {
+            LOG_WARNING("FIXED_STEP_DROPPED dropped=%llu total=%llu frame=%llu",
+                        static_cast<unsigned long long>(report.DroppedSteps),
+                        static_cast<unsigned long long>(report.TotalDroppedSteps),
+                        static_cast<unsigned long long>(GEngine->GetFrameCount()));
+        }
+#endif
+#if NORVES_ENABLE_STATS
+        NorvesLib::Debug::StatsManager::Get().SetFixedStepDroppedStepsTotal(report.TotalDroppedSteps);
+#endif
+#else
+        (void)result;
+        (void)rawDeltaNanoseconds;
+#endif
     }
 
     bool ApplicationProcessor::UpdateHapticsFrame(int64_t rawDeltaNanoseconds)
@@ -3371,6 +3924,9 @@ namespace NorvesLib::Core::Engine
             return {EFixedStepAdvanceStatus::InvalidDelta, 0, 0, m_FixedStepScheduler->GetRemainderScaledUnits()};
         }
         const auto times = timeSystem.GetFrameTimes();
+        // 拡張パスのゲームの時間は、気象と同じ World チャンネルの時間を World が進むフレームだけ積む。
+        // ポーズ中はゲームの時間も止まる。
+        GEngine->GetRenderWorld().GetRenderingCoordinator().AdvanceGameTime(times.World, bWorldAdvance);
         auto& timing = GEngine->m_FixedStepFrameTiming;
         if (timing.Serial == std::numeric_limits<uint64_t>::max())
         {
@@ -3476,9 +4032,7 @@ namespace NorvesLib::Core::Engine
     int64_t ApplicationProcessor::AcquireFrameDeltaNanoseconds()
     {
         const int64_t measuredDeltaNanoseconds = CalculateRawDeltaTimeNanoseconds();
-        return m_FixedFrameClock.IsEnabled()
-            ? m_FixedFrameClock.NextDeltaNanoseconds()
-            : measuredDeltaNanoseconds;
+        return m_FrameClock->Next(measuredDeltaNanoseconds, m_FixedFrameClock);
     }
 
     int64_t ApplicationProcessor::CalculateRawDeltaTimeNanoseconds()

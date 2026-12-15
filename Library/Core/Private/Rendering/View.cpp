@@ -9,6 +9,7 @@
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/ToneMappingPass.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VignettePass.h"
@@ -220,6 +221,9 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!pass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
+#endif
                         if (!pass->Initialize(context))
                         {
                             NORVES_LOG_ERROR("View",
@@ -229,6 +233,12 @@ namespace NorvesLib::Core::Rendering
                         }
                     }
 
+#if NORVES_BUILD_DEVELOPMENT
+                    {
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
+                        pass->PrepareReloadedShaders(context);
+                    }
+#endif
                     context.Graph->AddPass(graphPass);
                     continue;
                 }
@@ -278,6 +288,9 @@ namespace NorvesLib::Core::Rendering
                             // スタックの初期化後に追加したネイティブのパスも初期化する。
                             if (!postPass->IsInitialized())
                             {
+#if NORVES_BUILD_DEVELOPMENT
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
+#endif
                                 if (!postPass->Initialize(context))
                                 {
                                     NORVES_LOG_ERROR("View",
@@ -286,6 +299,12 @@ namespace NorvesLib::Core::Rendering
                                     return;
                                 }
                             }
+#if NORVES_BUILD_DEVELOPMENT
+                            {
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
+                                postPass->PrepareReloadedShaders(context);
+                            }
+#endif
                             context.Graph->AddPass(graphPass);
                             continue;
                         }

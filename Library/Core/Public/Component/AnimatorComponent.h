@@ -5,6 +5,11 @@
 #include "Animation/Procedural/PoseModifierConfig.h"
 #include "Animation/SkeletalAssetResource.h"
 
+namespace NorvesLib::Core::Animation
+{
+    class IGroundQuery;
+}
+
 namespace NorvesLib::Core::Component
 {
     class SkinnedMeshComponent;
@@ -108,6 +113,19 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool GetState(Identity machine, Animation::AnimStateStatus&) const;
         [[nodiscard]] bool AddModifier(const Container::TSharedPtr<Animation::IPoseModifier>&);
         void ClearModifiers();
+        /// GameThread 専用。AddModifier で追加した分と設定から作った分を含む件数を返す。
+        size_t GetModifierCount() const { return m_Modifiers.size(); }
+        /// GameThread 専用。適用順（order の昇順）で index 番目の modifier を返す。範囲外なら nullptr。
+        /// 所有権は渡さない。借用は ApplyPoseModifiersJson/File、ClearModifiers、SetGraph での解決し直しまで。
+        Animation::IPoseModifier* GetModifier(size_t index) const;
+        /// GameThread 専用。すべての足 IK に地面の問い合わせを渡す。nullptr ならすべてから外す。
+        /// 登録した値（nullptr を含む）は ApplyPoseModifiersJson/File、AddModifier、SetGraph での解決し直しで入った足 IK にも渡す。
+        /// 未登録の間は、新しく入る足 IK に直接設定された問い合わせを保持する。
+        /// EndPlay と Finalize では登録済みなら現在の足 IK から問い合わせを外し、未登録に戻る。
+        /// 問い合わせは借用で、使用中は呼び手が生存させる。modifier の適用中は拒否して false を返す。
+        [[nodiscard]] bool SetGroundQuery(const Animation::IGroundQuery* query);
+        /// GameThread 専用。Animator に登録されている地面の問い合わせを返す。
+        const Animation::IGroundQuery* GetGroundQuery() const { return m_GroundQuery; }
         // 成功時は AddModifier 分も含めて全件を置き換え、同じ order は設定の記載順を保つ。
         // 失敗時は現在の modifier 群を保持する。適用中・骨格未設定時は拒否する。
         // 成功した設定の JSON と型の表の項目は値で写して持ち、SetGraph の成功のたびに新しい骨格とパラメータで解決し直す。
@@ -185,6 +203,8 @@ namespace NorvesLib::Core::Component
         bool HasValidRootMotionSource() const;
         // 最後に成功した設定を今の骨格とパラメータで解決し直し、設定から作った modifier だけを差し替える。
         void ReresolvePoseModifierConfig();
+        void ShareGroundQuery();
+        void ShareGroundQuery(Animation::IPoseModifier* modifier);
         AnimatorRootMotionFrame m_RootMotionFrame;
         void ForwardEvent(const Animation::AnimEventInfo& info)
         {
@@ -210,6 +230,10 @@ namespace NorvesLib::Core::Component
         Animation::PoseScratch m_ModifierScratch;
         Container::VariableArray<Math::Matrix4x4> m_ModifierModels;
         Container::VariableArray<Container::TSharedPtr<Animation::IPoseModifier>> m_Modifiers;
+        // 地面の問い合わせは借用する。
+        const Animation::IGroundQuery* m_GroundQuery = nullptr;
+        // SetGroundQuery で登録したかどうか。nullptr の登録も含む。
+        bool m_bGroundQuerySet = false;
         // 最後に成功した ApplyPoseModifiersJson/File の設定の元。呼び出し側の Span の寿命に頼らず値で持つ。
         Container::String m_PoseModifierConfigJson;
         Container::VariableArray<Animation::Procedural::PoseModifierTypeEntry> m_PoseModifierConfigTypes;

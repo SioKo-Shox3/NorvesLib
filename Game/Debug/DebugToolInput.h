@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 // ---------------------------------------------------------------------------
-// デバッグの道具（ポーズ・1 歩・フリーカメラ）の押下の立ち上がりを受け取る
+// デバッグの道具（ポーズ・1 歩・フリーカメラ・シェーダーの再読み込み）の押下の立ち上がりを受け取る
 //
 // 最上位の入力の文脈に関わらず、Debug の文脈の割り当てを入力の対応表と同じ評価核で評価する。
 // アクション全体が押された瞬間を次の読み取りまで保持し、入力イベントは下位にも伝える。
@@ -38,12 +38,13 @@ namespace Game::Debug
         /// 入力の受け手の順位。ゲーム・入力の対応表（PriorityGame）とフリーカメラの上書きより上、製品の UI より下
         static constexpr int32_t kInputPriority = NorvesLib::Core::Input::InputRouter::PriorityGame + 200;
 
-        /// 道具（Debug の文脈のアクション DebugPause・DebugStep・DebugFreeCamera と同じ並び）
+        /// 道具（Debug の文脈のアクション DebugPause・DebugStep・DebugFreeCamera・ReloadShaders と同じ並び）
         enum class ETool : uint8_t
         {
             Pause,
             Step,
             FreeCamera,
+            ReloadShaders,
             Count
         };
 

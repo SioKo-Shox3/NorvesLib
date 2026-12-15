@@ -1,12 +1,22 @@
-﻿// 撮影の AOV の GBuffer の値とカメラから、メートルの深度・ビュー空間の法線・空のマスクを作り、EXR と PNG と aov.json の export 節に書く。
+﻿// 撮影の AOV の GBuffer の値とカメラから、メートルの深度・ビュー空間の法線・空のマスク・物の ID を作り、EXR と PNG と aov.json の export 節に書く。
 #include "Rendering/AovExport.h"
 
 #include "Debug/DebugConfig.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "Container/UnorderedMap.h"
+#include "Engine/Engine.h"
+#include "Object/Entity.h"
+#include "Object/World.h"
+#endif
+
 #include "Logging/LogMacros.h"
 #include "Math/VectorUtils.h"
 #include "Rendering/ExrImageWriter.h"
 #include "Rendering/FrameCaptureTypes.h"
 #include "Rendering/PngWriter16.h"
+#include "Rendering/SceneProxy.h"
+#include "Text/JsonWriter.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -63,11 +73,93 @@ namespace NorvesLib::Core::Rendering
         return static_cast<float>(std::clamp(d, 0.0, 1.0));
     }
 
+    void PackObjectIdRgba8(uint32_t id, uint8_t outRgba[4])
+    {
+        outRgba[0] = static_cast<uint8_t>(id & 0xFFu);
+        outRgba[1] = static_cast<uint8_t>((id >> 8u) & 0xFFu);
+        outRgba[2] = static_cast<uint8_t>((id >> 16u) & 0xFFu);
+        outRgba[3] = 255u;
+    }
+
+    uint32_t UnpackObjectIdRgba8(const uint8_t rgba[4])
+    {
+        return static_cast<uint32_t>(rgba[0]) |
+               (static_cast<uint32_t>(rgba[1]) << 8u) |
+               (static_cast<uint32_t>(rgba[2]) << 16u);
+    }
+
+    void WriteAovObjectTableJson(JsonWriter& writer, const char* key,
+                                 const Container::VariableArray<uint64_t>& objectIds,
+                                 const Container::VariableArray<Container::String>& objectNames)
+    {
+        if (key)
+        {
+            writer.BeginArray(key);
+        }
+        else
+        {
+            writer.BeginArray();
+        }
+        for (size_t index = 0; index < objectIds.size(); ++index)
+        {
+            const uint64_t objectId = objectIds[index];
+            writer.BeginObject();
+            writer.WriteUInt64("id", index + 1u);
+            writer.WriteUInt64("object_id", objectId);
+            if (IsMegaScatterProxyKey(objectId))
+            {
+                const uint32_t batch = static_cast<uint32_t>((objectId >> 32u) & 0x3FFFFFFFu);
+                const uint32_t input = static_cast<uint32_t>(objectId);
+                writer.WriteNull("name");
+                writer.BeginObject("scatter");
+                writer.WriteUInt64("batch", batch);
+                writer.WriteUInt64("input", input);
+                writer.EndObject();
+            }
+            else if (index < objectNames.size() && !objectNames[index].empty())
+            {
+                writer.WriteString("name", objectNames[index]);
+            }
+            else
+            {
+                writer.WriteNull("name");
+            }
+            writer.EndObject();
+        }
+        writer.EndArray();
+    }
+
 #if NORVES_BUILD_DEVELOPMENT
+    struct AovObjectNameSnapshot
+    {
+        Container::UnorderedMap<uint64_t, Container::String> NamesById;
+    };
+
     namespace
     {
         using Container::String;
         using Container::VariableArray;
+
+        // World の ObjectId 検索と同じく、破棄待ちの Entity とその子は対象から外す。
+        void CollectAovObjectNames(const Entity* entity, AovObjectNameSnapshot& snapshot)
+        {
+            if (!entity || entity->IsPendingDestroy())
+            {
+                return;
+            }
+
+            const uint64_t objectId = entity->GetObjectId();
+            const String& name = *entity->getName();
+            if (objectId != 0u && !name.empty())
+            {
+                snapshot.NamesById.emplace(objectId, name);
+            }
+
+            for (const Entity* child : entity->GetChildEntities())
+            {
+                CollectAovObjectNames(child, snapshot);
+            }
+        }
 
         struct Double3
         {
@@ -151,6 +243,10 @@ namespace NorvesLib::Core::Rendering
                 {
                     options.bMask = true;
                 }
+                else if (matches("object_id"))
+                {
+                    options.bObjectId = true;
+                }
                 else if (matches("all"))
                 {
                     options.bDepthZ = true;
@@ -161,7 +257,7 @@ namespace NorvesLib::Core::Rendering
                 else
                 {
                     NORVES_LOG_ERROR("AovExport",
-                                     "--aov-export の項目が不正です: \"%.*s\"（depth_z・depth_dist・normal_view・mask・all のどれか）",
+                                     "--aov-export の項目が不正です: \"%.*s\"（depth_z・depth_dist・normal_view・mask・object_id・all のどれか）",
                                      static_cast<int>(length), current);
                     bOk = false;
                 }
@@ -193,7 +289,32 @@ namespace NorvesLib::Core::Rendering
             va_end(arguments);
         }
 
-        // パスの末尾の名前を UTF-8 のまま引用符で囲み、JSON の引用符・逆斜線と制御文字をエスケープする。
+        // UTF-8 のバイトは保ち、JSON の引用符・逆斜線と制御文字をエスケープする。
+        void AppendQuotedJsonString(VariableArray<char>& out, const char* text, size_t length)
+        {
+            out.push_back('"');
+            for (size_t index = 0; index < length; ++index)
+            {
+                const char byte = text[index];
+                const unsigned char ch = static_cast<unsigned char>(byte);
+                if (ch == '"' || ch == '\\')
+                {
+                    out.push_back('\\');
+                    out.push_back(byte);
+                }
+                else if (ch < 0x20u || ch == 0x7Fu)
+                {
+                    AppendFormat(out, "\\u%04X", static_cast<unsigned int>(ch));
+                }
+                else
+                {
+                    out.push_back(byte);
+                }
+            }
+            out.push_back('"');
+        }
+
+        // パスの末尾のファイル名だけを JSON の文字列として足す。
         void AppendQuotedFileName(VariableArray<char>& out, const String& path)
         {
             size_t start = 0;
@@ -204,25 +325,7 @@ namespace NorvesLib::Core::Rendering
                     start = index + 1;
                 }
             }
-            out.push_back('"');
-            for (size_t index = start; index < path.size(); ++index)
-            {
-                const unsigned char ch = static_cast<unsigned char>(path[index]);
-                if (ch == '"' || ch == '\\')
-                {
-                    out.push_back('\\');
-                    out.push_back(path[index]);
-                }
-                else if (ch < 0x20u || ch == 0x7Fu)
-                {
-                    AppendFormat(out, "\\u%04X", static_cast<unsigned int>(ch));
-                }
-                else
-                {
-                    out.push_back(path[index]);
-                }
-            }
-            out.push_back('"');
+            AppendQuotedJsonString(out, path.c_str() + start, path.size() - start);
         }
 
         const char* GetDepthMappingFormula(AovDepthPngMapping mapping)
@@ -354,7 +457,7 @@ namespace NorvesLib::Core::Rendering
             for (uint32_t x = 0u; x < width; ++x)
             {
                 const size_t texelOffset = static_cast<size_t>(x) * 16u;
-                float idsTexel[3];
+                float idsTexel[4];
                 std::memcpy(idsTexel, idsRow + texelOffset, sizeof(idsTexel));
                 if (!(idsTexel[2] >= 0.5f))
                 {
@@ -362,7 +465,7 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
 
-                const double deviceDepth = idsTexel[1];
+                const double deviceDepth = idsTexel[3];
                 const double ndcX = (static_cast<double>(x) + 0.5) / width * 2.0 - 1.0;
                 Double3 point;
                 double depthZ = 0.0;
@@ -411,6 +514,39 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool BuildAovObjectIdImage(const CapturedAov& aov, Container::VariableArray<uint32_t>& outIds)
+    {
+        outIds.clear();
+        const CapturedImage& ids = aov.Ids;
+        constexpr uint32_t texelBytes = 4u * sizeof(float);
+        if (!aov.bValid || ids.Format != RHI::Format::R32G32B32A32_FLOAT ||
+            ids.BytesPerPixel != texelBytes || ids.Width == 0u || ids.Height == 0u ||
+            ids.RowPitchBytes < static_cast<uint64_t>(ids.Width) * texelBytes ||
+            ids.Pixels.size() < static_cast<uint64_t>(ids.RowPitchBytes) * ids.Height)
+        {
+            return false;
+        }
+
+        outIds.assign(static_cast<size_t>(ids.Width) * ids.Height, 0u);
+        // 読み戻しの行順をそのまま使う。BuildAovExportImages と同じく行 0 が上。
+        for (uint32_t y = 0u; y < ids.Height; ++y)
+        {
+            const uint8_t* row = ids.Pixels.data() + static_cast<size_t>(ids.RowPitchBytes) * y;
+            for (uint32_t x = 0u; x < ids.Width; ++x)
+            {
+                float texel[4];
+                std::memcpy(texel, row + static_cast<size_t>(x) * texelBytes, sizeof(texel));
+                const float id = texel[1];
+                if (texel[2] == 1.0f && std::isfinite(id) &&
+                    id >= 1.0f && id <= static_cast<float>(AOV_OBJECT_ID_MAX) && std::trunc(id) == id)
+                {
+                    outIds[static_cast<size_t>(y) * ids.Width + x] = static_cast<uint32_t>(id);
+                }
+            }
+        }
+        return true;
+    }
+
     bool WriteAovExportFiles(const CapturedAov& aov, const Container::String& basePath,
                              const AovExportOptions& options, AovExportFiles& outFiles)
     {
@@ -434,7 +570,8 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
         AovExportImages images;
-        if (!BuildAovExportImages(aov, images))
+        if ((options.bDepthZ || options.bDepthDistance || options.bNormalView || options.bMask) &&
+            !BuildAovExportImages(aov, images))
         {
             NORVES_LOG_ERROR("AovExport", "AOV から深度と法線の画像を作れなかったため、書き出しに失敗しました");
             return false;
@@ -522,10 +659,66 @@ namespace NorvesLib::Core::Rendering
             }
             outFiles.Normal8Png = pngPath;
         }
+        if (options.bObjectId)
+        {
+            VariableArray<uint32_t> ids;
+            if (!BuildAovObjectIdImage(aov, ids))
+            {
+                NORVES_LOG_ERROR("AovExport", "AOV から物の ID の画像を作れません");
+                return false;
+            }
+            VariableArray<uint8_t> rgba(ids.size() * 4u);
+            for (size_t index = 0; index < ids.size(); ++index)
+            {
+                PackObjectIdRgba8(ids[index], rgba.data() + index * 4u);
+            }
+            const String path = basePath + ".export.object_id.png";
+            if (!WritePng8(path, aov.Ids.Width, aov.Ids.Height, PngColorType::Rgba, rgba.data(), rgba.size()))
+            {
+                NORVES_LOG_ERROR("AovExport", "物の ID の PNG を書けません: %s", path.c_str());
+                return false;
+            }
+            outFiles.ObjectIdPng = path;
+        }
         return true;
     }
 
-    void AppendAovExportJson(const AovExportOptions& options, const AovExportFiles& files,
+    Container::TSharedPtr<const AovObjectNameSnapshot> BuildAovObjectNameSnapshot()
+    {
+        auto snapshot = Container::MakeShared<AovObjectNameSnapshot>();
+        if (Engine::GEngine)
+        {
+            for (const Entity* root : Engine::GEngine->GetWorld().GetRootEntities())
+            {
+                CollectAovObjectNames(root, *snapshot);
+            }
+        }
+        return snapshot;
+    }
+
+    void ApplyAovObjectNameSnapshot(const AovObjectNameSnapshot& snapshot, FrameCaptureAovCamera& camera)
+    {
+        camera.ObjectNames.clear();
+        camera.ObjectNames.resize(camera.ObjectIds.size());
+        for (size_t index = 0; index < camera.ObjectIds.size(); ++index)
+        {
+            const auto name = snapshot.NamesById.find(camera.ObjectIds[index]);
+            if (name != snapshot.NamesById.end())
+            {
+                camera.ObjectNames[index] = name->second;
+            }
+        }
+    }
+
+    void AppendAovObjectTableJson(const FrameCaptureAovCamera& camera, Container::VariableArray<char>& outJson)
+    {
+        JsonWriter writer;
+        WriteAovObjectTableJson(writer, nullptr, camera.ObjectIds, camera.ObjectNames);
+        const String json = writer.ToString();
+        outJson.insert(outJson.end(), json.begin(), json.end());
+    }
+
+    void AppendAovExportJson(const CapturedAov& aov, const AovExportOptions& options, const AovExportFiles& files,
                              Container::VariableArray<char>& outJson)
     {
         AppendFormat(outJson, ",\n  \"export\": {\n    \"items\": [");
@@ -537,7 +730,8 @@ namespace NorvesLib::Core::Rendering
         } items[] = {{options.bDepthZ, "depth_z"},
                      {options.bDepthDistance, "depth_dist"},
                      {options.bNormalView, "normal_view"},
-                     {options.bMask, "mask"}};
+                     {options.bMask, "mask"},
+                     {options.bObjectId, "object_id"}};
         for (const auto& item : items)
         {
             if (item.bRequested)
@@ -584,6 +778,16 @@ namespace NorvesLib::Core::Rendering
                          static_cast<double>(options.DepthFarMeters),
                          GetDepthMappingFormula(options.DepthPngMapping));
         }
+        if (options.bObjectId)
+        {
+            AppendFormat(outJson,
+                         "    \"object_id\": {\"meaning\": \"per_pixel_object_id\", "
+                         "\"encoding\": \"%s\", \"empty_value\": 0, \"max_id\": %u, "
+                         "\"source\": \"capture_aov_ids_green\", \"count\": %zu, \"objects\": ",
+                         AOV_OBJECT_ID_ENCODING, AOV_OBJECT_ID_MAX, aov.Camera.ObjectIds.size());
+            AppendAovObjectTableJson(aov.Camera, outJson);
+            AppendFormat(outJson, "},\n");
+        }
         AppendFormat(outJson, "    \"files\": [");
         separator = "\n";
         const auto appendFile = [&outJson, &separator](const String& path, const char* format, const char* details)
@@ -621,6 +825,7 @@ namespace NorvesLib::Core::Rendering
         appendFile(files.Depth8Png, "png_gray8", "\"content\": \"depth_png\"");
         appendFile(files.NormalExr, "exr_f32_zip", "\"channels\": [\"R\", \"G\", \"B\"], \"content\": \"normal_view_xyz\"");
         appendFile(files.Normal8Png, "png_rgb8", "\"content\": \"normal_view_png8\"");
+        appendFile(files.ObjectIdPng, "png_rgba8", "\"content\": \"object_id_rgba8\"");
         AppendFormat(outJson, "\n    ]\n  }");
     }
 #else
@@ -634,12 +839,30 @@ namespace NorvesLib::Core::Rendering
         return false;
     }
 
+    bool BuildAovObjectIdImage(const CapturedAov&, Container::VariableArray<uint32_t>&)
+    {
+        return false;
+    }
+
     bool WriteAovExportFiles(const CapturedAov&, const Container::String&, const AovExportOptions&, AovExportFiles&)
     {
         return false;
     }
 
-    void AppendAovExportJson(const AovExportOptions&, const AovExportFiles&, Container::VariableArray<char>&)
+    Container::TSharedPtr<const AovObjectNameSnapshot> BuildAovObjectNameSnapshot()
+    {
+        return {};
+    }
+
+    void ApplyAovObjectNameSnapshot(const AovObjectNameSnapshot&, FrameCaptureAovCamera&)
+    {
+    }
+
+    void AppendAovObjectTableJson(const FrameCaptureAovCamera&, Container::VariableArray<char>&)
+    {
+    }
+
+    void AppendAovExportJson(const CapturedAov&, const AovExportOptions&, const AovExportFiles&, Container::VariableArray<char>&)
     {
     }
 #endif

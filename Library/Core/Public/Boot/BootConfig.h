@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <cstdint>
+
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Container/PointerTypes.h"
@@ -15,6 +17,25 @@ namespace NorvesLib::Core::Application
 
 namespace NorvesLib::Core::Boot
 {
+
+    /**
+     * @brief 起動前の確認結果に応じて行う処理。
+     */
+    enum class PreflightResult : uint8_t
+    {
+        Continue,    // そのまま初期化へ進む
+        ExitSuccess, // ストア経由で起動し直した場合など、初期化せずに終了コード 0 で終える
+        Fail,        // 初期化せずに理由を窓で知らせ、終了コード 1 で終える
+    };
+
+    /**
+     * @brief 起動前の確認結果と、失敗した場合の理由。
+     */
+    struct PreflightOutcome
+    {
+        PreflightResult Result = PreflightResult::Continue;
+        Container::String Reason; // Fail のときに表示する理由（UTF-8）
+    };
 
     /**
      * @brief アプリケーション起動設定構造体
@@ -91,6 +112,12 @@ namespace NorvesLib::Core::Boot
         // 物理/キャラクターの固定更新。描画FPSとは独立、比較用に60/120を選ぶ。
         uint32_t FixedUpdateRateHz = Engine::DefaultFixedUpdateRateHz;
 
+        // 窓が入力フォーカスを失ったらゲームをポーズする。表示設定（GR118）が入るまでここで指定する。
+        bool bPauseOnFocusLoss = true;
+
+        // ゲームが終了を保留した後、この秒数内の再要求で強制終了する。確認を出せない場合の逃げ道で、10 秒は根拠のない仮値。
+        float CloseRequestForceExitSeconds = 10.0f;
+
         /**
          * @brief デバッグコンソール有効（Windowsのみ）
          */
@@ -165,6 +192,15 @@ namespace NorvesLib::Core::Boot
          * CreateApplicationBootConfig の中では Arguments がまだ空なので、引数で決める設定はここで行う。
          */
         ArgumentsConfigurator ConfigureFromArguments = nullptr;
+
+        using PreflightCheckFunction = PreflightOutcome (*)(const BootConfig& config);
+
+        /**
+         * @brief 起動前の確認を行う関数（任意）。
+         * 起動引数（Arguments）は設定済みで、ConfigureFromArguments の後、
+         * ApplicationProcessor の初期化前に 1 回だけ呼ばれる。nullptr なら確認を行わない。
+         */
+        PreflightCheckFunction PreflightCheck = nullptr;
 
         // ========== ハンドラ作成 ==========
 

@@ -28,6 +28,7 @@
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
+#include "Platform/RuntimePaths.h"
 #include <chrono>
 #include <cstdio>
 #if NORVES_ENABLE_STATS
@@ -753,7 +754,9 @@ namespace NorvesLib::RHI::Vulkan
             const AccelerationStructureDesc& desc)
         {
             vk::BuildAccelerationStructureFlagsKHR flags =
-                vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+                desc.preferFastBuild
+                    ? vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild
+                    : vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
             if (desc.allowUpdate)
             {
                 flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;
@@ -1224,16 +1227,14 @@ namespace NorvesLib::RHI::Vulkan
         {
             RayTracingFeatureAvailability availability;
             availability.bBufferDeviceAddress = bBufferDeviceAddress;
-            if (apiVersion < VK_API_VERSION_1_2)
-            {
-                return availability;
-            }
-
             availability.bAccelerationStructureExtension =
                 extensions.contains(String(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
             availability.bDeferredHostOperationsExtension =
                 extensions.contains(String(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
-            if (!availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
+            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
+            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
+            if (apiVersion < VK_API_VERSION_1_2 ||
+                !availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
             {
                 return availability;
             }
@@ -1244,7 +1245,6 @@ namespace NorvesLib::RHI::Vulkan
             device.getFeatures2(&features2);
             availability.bAccelerationStructureFeature = accelerationStructureFeatures.accelerationStructure == VK_TRUE;
 
-            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
             if (availability.bRayQueryExtension)
             {
                 vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
@@ -1253,7 +1253,6 @@ namespace NorvesLib::RHI::Vulkan
                 availability.bRayQueryFeature = rayQueryFeatures.rayQuery == VK_TRUE;
             }
 
-            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
             if (availability.bRayTracingPipelineExtension)
             {
                 vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures{};
@@ -1297,7 +1296,8 @@ namespace NorvesLib::RHI::Vulkan
     VulkanDevice::VulkanDevice(const VulkanInitParams &params)
         : m_bValidationEnabled(params.bEnableValidation),
           m_preferredPhysicalDeviceIndex(params.PreferredDevice),
-          m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated)
+          m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated),
+          m_capabilityOverrides(params.Overrides)
     {
 #if NORVES_ENABLE_STATS
         // デバイスを作ったスレッドを単発の提出の集計で main と呼ぶ
@@ -1806,6 +1806,11 @@ namespace NorvesLib::RHI::Vulkan
         // 配列sampled imageの非一様添字は、PTの材質texture配列が対応時だけ使う。
         m_vulkan12Features.shaderSampledImageArrayNonUniformIndexing =
             vulkan12Query.shaderSampledImageArrayNonUniformIndexing == VK_TRUE ? VK_TRUE : VK_FALSE;
+        // 光線の経路から材質のテクスチャを引く配列に使う。
+        m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind =
+            vulkan12Query.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE ? VK_TRUE : VK_FALSE;
+        m_vulkan12Features.descriptorBindingPartiallyBound =
+            vulkan12Query.descriptorBindingPartiallyBound == VK_TRUE ? VK_TRUE : VK_FALSE;
         // storage buffer・shared memory の 64bit アトミック（ソフトウェアラスタの深度+IDの詰め込み用）。
         // SPIR-V の Int64Atomics は Int64 が前提なので、shaderInt64 を有効にできるときだけ載せる。
         const bool bInt64Enabled = features2.features.shaderInt64 == VK_TRUE;
@@ -1815,16 +1820,21 @@ namespace NorvesLib::RHI::Vulkan
             bInt64Enabled && vulkan12Query.shaderSharedInt64Atomics == VK_TRUE ? VK_TRUE : VK_FALSE;
         features2.pNext = &m_vulkan12Features;
 
-        // 任意のデバイス拡張は機能照会より先に選定する。
-        auto extensions = GetDeviceExtensions();
-
+        // 選んだ GPU の照会結果に上書きを適用し、論理デバイスの作成と能力の報告で共有する。
         const auto availableDeviceExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
-        const RayTracingFeatureAvailability rayTracingAvailability = QueryRayTracingAvailability(
+        OptionalFeatureAvailability rawAvailability;
+        rawAvailability.RayTracing = QueryRayTracingAvailability(
             m_physicalDevice, m_deviceProperties.apiVersion, availableDeviceExtensions,
             m_vulkan12Features.bufferDeviceAddress == VK_TRUE);
+        rawAvailability.bCooperativeVectorExtension =
+            availableDeviceExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME));
+        rawAvailability.bClusterAccelerationStructureExtension =
+            availableDeviceExtensions.contains(String("VK_NV_cluster_acceleration_structure"));
+        m_optionalFeatureAvailability = ApplyCapabilityOverrides(rawAvailability, m_capabilityOverrides);
 
+        auto extensions = GetDeviceExtensions();
         const RayTracingCapabilities rayTracingCapabilities =
-            ResolveRayTracingCapabilities(rayTracingAvailability);
+            ResolveRayTracingCapabilities(m_optionalFeatureAvailability.RayTracing);
         m_accelerationStructureFeatures = vk::PhysicalDeviceAccelerationStructureFeaturesKHR{};
         m_accelerationStructureFeatures.accelerationStructure =
             rayTracingCapabilities.bAccelerationStructure ? VK_TRUE : VK_FALSE;
@@ -2201,7 +2211,7 @@ namespace NorvesLib::RHI::Vulkan
         };
 
         // VK_NV_cooperative_vector（Neural Shaders）
-        if (hasExtension(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             extensions.push_back(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
             NORVES_LOG_INFO("VulkanDevice", "Optional extension enabled: VK_NV_cooperative_vector");
@@ -2253,7 +2263,7 @@ namespace NorvesLib::RHI::Vulkan
                     result.DeviceLocalHeapBytes += memoryProperties.memoryHeaps[i].size;
                 }
             }
-            return result;
+            return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
         }
 
         vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetProperties{};
@@ -2272,9 +2282,9 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
-        // 拡張が有効なら取得は成功とする。予算が0の場合も値の異常として呼び出し側（テスト）に見せる。
+        // 拡張が有効なら取得は成功とし、予算が 0 の場合も呼び出し側へ伝える。
         result.bValid = true;
-        return result;
+        return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
     }
 
     // キューファミリーのインデックス取得（結果は候補ごとに返し、メンバに書かない）
@@ -2744,8 +2754,14 @@ namespace NorvesLib::RHI::Vulkan
 
     void VulkanDevice::InitializeAddressBindingDiagnostics()
     {
-#if defined(NORVES_ASSET_DIR)
-        String assetDirectory = NORVES_ASSET_DIR;
+        // 開発の構成の中だけで動く診断(配布の構成には開発の資産のルートが無いので動かない)。
+        const String assetDirectory = NorvesLib::Core::Platform::RuntimePaths::GetDevelopmentAssetDirectory();
+        if (assetDirectory.empty())
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートがありません");
+            return;
+        }
+
         constexpr const char *assetsName = "Assets";
         const size_t assetsNameLength = 6;
         if (assetDirectory.size() <= assetsNameLength ||
@@ -2753,7 +2769,7 @@ namespace NorvesLib::RHI::Vulkan
             (assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '/' &&
              assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '\\'))
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR must end in Assets");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートが Assets で終わっていません");
             return;
         }
 
@@ -2763,7 +2779,7 @@ namespace NorvesLib::RHI::Vulkan
         std::filesystem::create_directories(diagnosticsDirectory.c_str(), errorCode);
         if (errorCode)
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot create diagnostics directory");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のディレクトリを作れません");
             return;
         }
 
@@ -2775,15 +2791,12 @@ namespace NorvesLib::RHI::Vulkan
         if (!m_addressBindingDiagnosticsSink || !m_addressBindingDiagnosticsSink->IsOpen())
         {
             m_addressBindingDiagnosticsSink.reset();
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot open diagnostics file");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のファイルを開けません");
             return;
         }
 
         m_addressBindingDiagnosticsSink->WriteString("schema=vulkan_device_address_binding_v1\r\n");
         m_addressBindingDiagnosticsSink->Flush();
-#else
-        NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR is unavailable");
-#endif
     }
 
     void VulkanDevice::ShutdownAddressBindingDiagnostics()
@@ -3123,6 +3136,7 @@ namespace NorvesLib::RHI::Vulkan
                     AppendEnumKey(key, binding.type);
                     AppendEnumKey(key, binding.stages);
                     key.push_back(binding.count);
+                    key.push_back(binding.bUpdateAfterBind ? 1u : 0u);
                 }
             }
         }
@@ -3513,104 +3527,152 @@ namespace NorvesLib::RHI::Vulkan
     bool VulkanDevice::IsWithinDescriptorArrayLimits(const VariableArray<DescriptorSetDesc> &sets,
                                                      uint32_t fragmentColorAttachmentCount) const
     {
-        bool bHasArrayBinding = false;
+        const DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        bool bHasUpdateAfterBindSet = false;
+        bool bHasStandardArrayBinding = false;
         for (const DescriptorSetDesc &set : sets)
         {
+            bool bSetUpdateAfterBind = false;
+            bool bSetHasArrayBinding = false;
             for (const DescriptorBinding &binding : set.bindings)
             {
-                bHasArrayBinding = bHasArrayBinding || binding.count > 1u;
+                if (binding.bUpdateAfterBind)
+                {
+                    if (!updateAfterBind.bSupported || binding.type != ResourceBindType::CombinedImageSampler)
+                    {
+                        return false;
+                    }
+                    bSetUpdateAfterBind = true;
+                }
+                bSetHasArrayBinding = bSetHasArrayBinding || binding.count > 1u;
             }
+            bHasUpdateAfterBindSet = bHasUpdateAfterBindSet || bSetUpdateAfterBind;
+            bHasStandardArrayBinding = bHasStandardArrayBinding || (!bSetUpdateAfterBind && bSetHasArrayBinding);
         }
-        if (!bHasArrayBinding)
+        if (!bHasStandardArrayBinding && !bHasUpdateAfterBindSet)
         {
             return true;
         }
 
-        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
-        const ShaderStage stages[] = {
-            ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
-            ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
-            ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
-            ShaderStage::Callable};
-        uint64_t totalSamplers = 0u;
-        uint64_t totalSampledImages = 0u;
-        for (const DescriptorSetDesc &set : sets)
+        const auto checkLimits = [&](bool bSkipUpdateAfterBindSets,
+                                     uint32_t maxPerStageSamplers,
+                                     uint32_t maxPerStageSampledImages,
+                                     uint32_t maxPerStageResources,
+                                     uint32_t maxSetSamplers,
+                                     uint32_t maxSetSampledImages)
         {
-            for (const DescriptorBinding &binding : set.bindings)
+            const auto shouldSkipSet = [bSkipUpdateAfterBindSets](const DescriptorSetDesc &set)
             {
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Sampler)
-                {
-                    totalSamplers += binding.count;
-                }
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Texture)
-                {
-                    totalSampledImages += binding.count;
-                }
-            }
-        }
-        if (totalSamplers > limits.maxDescriptorSetSamplers ||
-            totalSampledImages > limits.maxDescriptorSetSampledImages)
-        {
-            return false;
-        }
-
-        for (ShaderStage stage : stages)
-        {
-            uint64_t stageSamplers = 0u;
-            uint64_t stageSampledImages = 0u;
-            // maxPerStageResourcesは単独samplerと加速構造を数えず、fragmentのcolor attachmentを数える。
-            uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                return bSkipUpdateAfterBindSets &&
+                       std::any_of(set.bindings.begin(), set.bindings.end(),
+                                   [](const DescriptorBinding &binding) { return binding.bUpdateAfterBind; });
+            };
+            const ShaderStage stages[] = {
+                ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
+                ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
+                ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
+                ShaderStage::Callable};
+            uint64_t totalSamplers = 0u;
+            uint64_t totalSampledImages = 0u;
             for (const DescriptorSetDesc &set : sets)
             {
+                if (shouldSkipSet(set))
+                {
+                    continue;
+                }
                 for (const DescriptorBinding &binding : set.bindings)
                 {
-                    if ((binding.stages & stage) == ShaderStage::None)
-                    {
-                        continue;
-                    }
-                    if (binding.type != ResourceBindType::Sampler &&
-                        binding.type != ResourceBindType::AccelerationStructure)
-                    {
-                        stageResources += binding.count;
-                    }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Sampler)
                     {
-                        stageSamplers += binding.count;
+                        totalSamplers += binding.count;
                     }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Texture)
                     {
-                        stageSampledImages += binding.count;
+                        totalSampledImages += binding.count;
                     }
                 }
             }
-            if (stageSamplers > limits.maxPerStageDescriptorSamplers ||
-                stageSampledImages > limits.maxPerStageDescriptorSampledImages ||
-                stageResources > limits.maxPerStageResources)
+            if (totalSamplers > maxSetSamplers ||
+                totalSampledImages > maxSetSampledImages)
             {
                 return false;
             }
+
+            for (ShaderStage stage : stages)
+            {
+                uint64_t stageSamplers = 0u;
+                uint64_t stageSampledImages = 0u;
+                // 単独サンプラーと加速構造を除き、フラグメント段ではカラーアタッチメント数を加える。
+                uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                for (const DescriptorSetDesc &set : sets)
+                {
+                    if (shouldSkipSet(set))
+                    {
+                        continue;
+                    }
+                    for (const DescriptorBinding &binding : set.bindings)
+                    {
+                        if ((binding.stages & stage) == ShaderStage::None)
+                        {
+                            continue;
+                        }
+                        if (binding.type != ResourceBindType::Sampler &&
+                            binding.type != ResourceBindType::AccelerationStructure)
+                        {
+                            stageResources += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Sampler)
+                        {
+                            stageSamplers += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Texture)
+                        {
+                            stageSampledImages += binding.count;
+                        }
+                    }
+                }
+                if (stageSamplers > maxPerStageSamplers ||
+                    stageSampledImages > maxPerStageSampledImages ||
+                    stageResources > maxPerStageResources)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
+        // 通常の上限には update-after-bind の印が無いセットだけを数える。
+        if ((bHasStandardArrayBinding || bHasUpdateAfterBindSet) &&
+            !checkLimits(bHasUpdateAfterBindSet,
+                         limits.maxPerStageDescriptorSamplers,
+                         limits.maxPerStageDescriptorSampledImages,
+                         limits.maxPerStageResources,
+                         limits.maxDescriptorSetSamplers,
+                         limits.maxDescriptorSetSampledImages))
+        {
+            return false;
         }
-        return true;
+
+        // update-after-bind の上限には印の有無にかかわらず全セットを数える。
+        return !bHasUpdateAfterBindSet ||
+               checkLimits(false,
+                           updateAfterBind.MaxPerStageSamplers,
+                           updateAfterBind.MaxPerStageSampledImages,
+                           updateAfterBind.MaxPerStageResources,
+                           updateAfterBind.MaxSetSamplers,
+                           updateAfterBind.MaxSetSampledImages);
     }
 
     DescriptorSetPtr VulkanDevice::CreateDescriptorSet(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor set arrays exceed the physical device descriptor limits");
-                return nullptr;
-            }
-        }
         // DescriptorBindingをDescriptorBindingDescに変換
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3622,12 +3684,52 @@ namespace NorvesLib::RHI::Vulkan
             if (!IsSupportedDescriptorBindingCount(binding))
             {
                 NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor binding %u has an unsupported array count %u",
+                                 "ディスクリプタの binding %u の要素数 %u は扱えません",
                                  binding.binding,
                                  binding.count);
                 return nullptr;
             }
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "ディスクリプタセットの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
+        }
+
+        if (bUpdateAfterBind)
+        {
+            try
+            {
+                const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+                auto layout = MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings);
+                auto pool = MakeShared<VulkanDescriptorPool>(device, 10, bindingDescs, bUpdateAfterBind);
+                auto descriptorSet = MakeShared<VulkanDescriptorSet>(device, desc, layout, pool);
+                return StaticPointerCast<IDescriptorSet>(descriptorSet);
+            }
+            catch (const std::exception &exception)
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "update-after-bind のディスクリプタセットを作れません（%s）",
+                                 exception.what());
+                return nullptr;
+            }
         }
 
         // ディスクリプタセットレイアウトの作成
@@ -3652,17 +3754,8 @@ namespace NorvesLib::RHI::Vulkan
 
     DescriptorSetLayoutPtr VulkanDevice::GetOrCreateDescriptorSetLayout(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
-                return nullptr;
-            }
-        }
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3680,6 +3773,27 @@ namespace NorvesLib::RHI::Vulkan
             bindingDesc.stages = binding.stages;
             bindingDesc.count = binding.count;
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
         }
 
         // 形の並びは binding の順にそろえる（並べる順だけが違う作成情報は同じレイアウトにする）。
@@ -3687,15 +3801,19 @@ namespace NorvesLib::RHI::Vulkan
         std::sort(bindingDescs.begin(), bindingDescs.end(),
                   [](const DescriptorBindingDesc &lhs, const DescriptorBindingDesc &rhs)
                   { return lhs.binding < rhs.binding; });
+        std::sort(updateAfterBindBindings.begin(), updateAfterBindBindings.end());
         VariableArray<uint32_t> signature;
-        signature.reserve(bindingDescs.size() * 4);
+        signature.reserve(bindingDescs.size() * 5);
         uint64_t hash = 14695981039346656037ull;
         for (const DescriptorBindingDesc &bindingDesc : bindingDescs)
         {
-            const uint32_t values[4] = {bindingDesc.binding,
+            const bool bBindingUpdateAfterBind = std::binary_search(
+                updateAfterBindBindings.begin(), updateAfterBindBindings.end(), bindingDesc.binding);
+            const uint32_t values[5] = {bindingDesc.binding,
                                         static_cast<uint32_t>(bindingDesc.type),
                                         static_cast<uint32_t>(bindingDesc.stages),
-                                        bindingDesc.count};
+                                        bindingDesc.count,
+                                        bBindingUpdateAfterBind ? 1u : 0u};
             for (const uint32_t value : values)
             {
                 signature.push_back(value);
@@ -3716,9 +3834,10 @@ namespace NorvesLib::RHI::Vulkan
         TSharedPtr<VulkanDescriptorSetLayout> layout;
         try
         {
-            layout = MakeShared<VulkanDescriptorSetLayout>(
-                TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}),
-                bindingDescs);
+            const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+            layout = bUpdateAfterBind
+                         ? MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings)
+                         : MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs);
         }
         catch (const std::exception &exception)
         {
@@ -4378,12 +4497,22 @@ namespace NorvesLib::RHI::Vulkan
                         RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
                         static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
 
-        const auto availableExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
+#if NORVES_ENABLE_LOGGING
+        if (m_capabilityOverrides.HasAny())
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                               "CAPABILITY_OVERRIDES no_rt=%d no_neural=%d no_mega_geometry=%d vram_budget_mib=%u 起動引数で GPU の能力を絞っています",
+                               static_cast<int>(m_capabilityOverrides.bDisableRayTracing),
+                               static_cast<int>(m_capabilityOverrides.bDisableCooperativeVector),
+                               static_cast<int>(m_capabilityOverrides.bDisableMegaGeometry),
+                               m_capabilityOverrides.VramBudgetMiB);
+        }
+#endif
 
         // ========================================
         // Neural Shaders (Cooperative Vector)
         // ========================================
-        if (availableExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME)))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             // Features2チェーンで実際のサポート状況を問い合わせ
             vk::PhysicalDeviceCooperativeVectorFeaturesNV coopFeatures{};
@@ -4415,11 +4544,11 @@ namespace NorvesLib::RHI::Vulkan
         // Mega Geometry (Cluster Acceleration Structure) - 検出のみ
         // ========================================
         m_Capabilities.MegaGeometry.bAccelerationStructureSupported =
-            availableExtensions.contains(String("VK_KHR_acceleration_structure"));
+            m_optionalFeatureAvailability.RayTracing.bAccelerationStructureExtension;
         m_Capabilities.MegaGeometry.bRayTracingPipelineSupported =
-            availableExtensions.contains(String("VK_KHR_ray_tracing_pipeline"));
+            m_optionalFeatureAvailability.RayTracing.bRayTracingPipelineExtension;
         m_Capabilities.MegaGeometry.bSupported =
-            availableExtensions.contains(String("VK_NV_cluster_acceleration_structure")) &&
+            m_optionalFeatureAvailability.bClusterAccelerationStructureExtension &&
             m_Capabilities.MegaGeometry.bAccelerationStructureSupported;
 
         m_Capabilities.RayTracing.bAccelerationStructure =
@@ -4427,6 +4556,28 @@ namespace NorvesLib::RHI::Vulkan
         m_Capabilities.RayTracing.bRayQuery = m_rayQueryFeatures.rayQuery == VK_TRUE;
         m_Capabilities.RayTracing.bRayTracingPipeline =
             m_rayTracingPipelineFeatures.rayTracingPipeline == VK_TRUE;
+
+        DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        updateAfterBind.bSupported =
+            m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+            m_vulkan12Features.descriptorBindingPartiallyBound == VK_TRUE;
+        if (updateAfterBind.bSupported)
+        {
+            vk::PhysicalDeviceVulkan12Properties vulkan12Props{};
+            vk::PhysicalDeviceProperties2 props2{};
+            props2.pNext = &vulkan12Props;
+            m_physicalDevice.getProperties2(&props2);
+
+            updateAfterBind.MaxPerStageSamplers = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSamplers;
+            updateAfterBind.MaxPerStageSampledImages = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSampledImages;
+            updateAfterBind.MaxPerStageResources = vulkan12Props.maxPerStageUpdateAfterBindResources;
+            updateAfterBind.MaxSetSamplers = vulkan12Props.maxDescriptorSetUpdateAfterBindSamplers;
+            updateAfterBind.MaxSetSampledImages = vulkan12Props.maxDescriptorSetUpdateAfterBindSampledImages;
+        }
+        NORVES_LOG_INFO("VulkanDevice", "DEVICE_CAPS descriptor_uab supported=%d stage_sampled=%u set_sampled=%u",
+                        updateAfterBind.bSupported ? 1 : 0,
+                        updateAfterBind.MaxPerStageSampledImages,
+                        updateAfterBind.MaxSetSampledImages);
 
         // ========================================
         // Draw Indirect (論理デバイスで有効化済みのコア機能)
@@ -4450,6 +4601,7 @@ namespace NorvesLib::RHI::Vulkan
                 (m_enabledDeviceFeatures.drawIndirectFirstInstance == VK_TRUE);
             m_Capabilities.bMultiDrawIndirect =
                 (m_enabledDeviceFeatures.multiDrawIndirect == VK_TRUE);
+            m_Capabilities.MaxDrawIndirectCount = m_deviceProperties.limits.maxDrawIndirectCount;
             m_Capabilities.bTextureCompressionBC =
                 (m_enabledDeviceFeatures.textureCompressionBC == VK_TRUE);
             m_Capabilities.bGeometryShader =

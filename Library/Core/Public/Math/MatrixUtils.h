@@ -9,6 +9,7 @@
 #include "VectorUtils.h"
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace NorvesLib::Math
@@ -92,6 +93,130 @@ namespace NorvesLib::Math
                 return MatrixType::Identity;
             }
 
+            return InverseWithDeterminant(matrix, det);
+        }
+
+        // ストレージの各行を単位長に正規化し、倍精度で逆行列を求める。
+        // 正規化では detN と perm を同じ行ノルムの積で割る。どのストレージ行・列の拡縮も
+        // |detN| と perm に同じ絶対倍率で効くため、比は変わらない。
+        // この比で、論理行・列を 2 の冪で拡縮しても、同じ論理行列を RowMajor と
+        // ColumnMajor のどちらで格納しても、同じ尺度で判定する。
+        static MatrixType InverseScaleInvariant(const MatrixType &matrix)
+        {
+            double rowLengths[4];
+            double normalized[4][4];
+            for (int i = 0; i < 4; ++i)
+            {
+                double rowLengthSquared = 0.0;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double element = matrix.m[i][j];
+                    rowLengthSquared += element * element;
+                }
+
+                const double rowLength = std::sqrt(rowLengthSquared);
+                if (rowLength <= 0.0 || !std::isfinite(rowLength))
+                {
+                    return MatrixType::Identity;
+                }
+
+                rowLengths[i] = rowLength;
+                for (int j = 0; j < 4; ++j)
+                {
+                    normalized[i][j] = matrix.m[i][j] / rowLength;
+                }
+            }
+
+            double cofactors[4][4];
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    cofactors[i][j] = Cofactor(normalized, i, j);
+                }
+            }
+
+            // 正規化後の行列式は元の行列式を行ノルムの積で割った値で、絶対値は理論上1以下。
+            double detN = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                detN += normalized[0][j] * cofactors[0][j];
+            }
+
+            double perm = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                perm += std::abs(normalized[0][j]) * AbsoluteCofactor(normalized, 0, j);
+            }
+
+            // 16 × DBL_EPSILON は、正規化と入れ子の積和の丸め誤差の上限
+            // （約 12u × perm、u は単位丸め誤差）に余裕を持たせる係数。
+            // 厳密に退化していて丸めで detN が非ゼロになっても、上限内なので単位行列を返す。
+            // 遠いカメラでは perm も detN と同様に小さくなり、距離だけで退化とは判定されない。
+            if (!std::isfinite(detN) || std::abs(detN) <= 16.0 * std::numeric_limits<double>::epsilon() * perm)
+            {
+                return MatrixType::Identity;
+            }
+
+            // 余因子行列を転置して逆行列を求め、各列を対応する元の行ノルムで割る。
+            MatrixType result;
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double inverseElement = cofactors[j][i] / detN;
+                    result.m[i][j] = static_cast<float>(inverseElement / rowLengths[j]);
+                }
+            }
+            return result;
+        }
+
+    private:
+        static double Cofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            const double minor = a[x] * (b[y] * c[z] - b[z] * c[y]) -
+                                 a[y] * (b[x] * c[z] - b[z] * c[x]) +
+                                 a[z] * (b[x] * c[y] - b[y] * c[x]);
+            return (row + column) % 2 == 0 ? minor : -minor;
+        }
+
+        static double AbsoluteCofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            return std::abs(a[x]) * (std::abs(b[y]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[y])) +
+                   std::abs(a[y]) * (std::abs(b[x]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[x])) +
+                   std::abs(a[z]) * (std::abs(b[x]) * std::abs(c[y]) + std::abs(b[y]) * std::abs(c[x]));
+        }
+
+        static MatrixType InverseWithDeterminant(const MatrixType &matrix, float det)
+        {
             float invDet = 1.0f / det;
 
             // 余因子行列の計算
@@ -135,6 +260,7 @@ namespace NorvesLib::Math
             return result;
         }
 
+    public:
         // 平行移動行列の作成
         static MatrixType CreateTranslation(float x, float y, float z)
         {

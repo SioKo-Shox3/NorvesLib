@@ -4,7 +4,8 @@
 #include "Debug/DebugToolActions.h"
 #endif
 #include "Core/Public/Input/InputGlyphResolver.h"
-#include "Core/Public/Platform/PlatformPaths.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Thread/Atomic.h"
 #include <utility>
 #include <type_traits>
@@ -30,7 +31,7 @@ namespace Game::Input
                 for (const auto& action : context.Actions)
                 {
                     if (action.Id == DebugActions::DebugPause || action.Id == DebugActions::DebugStep ||
-                        action.Id == DebugActions::DebugFreeCamera)
+                        action.Id == DebugActions::DebugFreeCamera || action.Id == DebugActions::ReloadShaders)
                     {
                         continue;
                     }
@@ -44,7 +45,7 @@ namespace Game::Input
         }
 #endif
 
-        // 保存用の割り当てを保ち、Release のマッパー用の写しから Debug の3アクションを除く。
+        // 保存用の割り当てはそのままにし、Release のマッパーに渡す写しからデバッグ用のアクションを除く。
         const CoreInput::InputBindingSet* PrepareMapperBindings(
             const CoreInput::InputBindingSet& source, CoreInput::InputBindingSet& storage)
         {
@@ -88,7 +89,8 @@ namespace Game::Input
             return Initialize(mapper, reader, CoreInput::CreateSettingsInputBindingStore(*m_UserSettings));
         }
 
-        const auto directory = NorvesLib::Core::Platform::GetUserDataDirectory("Game");
+        // セーブと同じ実行時のユーザーデータのディレクトリ（--user-data-dir に従う）へ設定を置く。
+        const auto directory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
         if (directory.empty())
         {
             return Initialize(mapper, reader, CoreInput::CreateWorkingDirectoryInputBindingStore());

@@ -21,6 +21,7 @@ layout(std140, set = 0, binding = 0) uniform GpuParticleDrawConstants
     vec4 ambientColorIblIntensity;
     uvec4 flags;
     HeightFogParams heightFog;
+    LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams。offset 368）
 } drawConstants;
 
 // GpuParticleDraw.h の kGpuParticleDrawBindingPool（1）。

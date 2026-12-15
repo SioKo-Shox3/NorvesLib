@@ -34,6 +34,9 @@ namespace NorvesLib::Core::Skeletal
         SkinLodTablesV1 LodTables;
         // 表面の標本の表。空なら SURF を書かない。
         Container::VariableArray<SurfaceSampleRecord> SurfaceSamples;
+        // 頂点ごとの拡張。空なら VEXT を書かない。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
+        uint32_t VertexExtraFlags = 0;
         Container::VariableArray<Container::FixedArray<float, 16>> InverseBindMatrices;
         Container::FixedArray<float, 16> MeshTransform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         Container::VariableArray<SkeletalSubMesh> SubMeshes;

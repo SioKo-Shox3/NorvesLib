@@ -51,6 +51,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedCollisionLoader.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
+    Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
@@ -96,10 +97,16 @@ set(PRIVATE_SOURCES
     Private/UI/UiDrawList.cpp
     Private/UI/UiAtlas.cpp
     Private/UI/UiTextStyles.cpp
+    Private/UI/UiFontService.cpp
     Private/UI/UiFade.cpp
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
     Private/UI/UiSystem.cpp
+    Private/UI/UiFocusNavigator.cpp
+    Private/UI/UiScreenStack.cpp
+    Private/UI/UiInteraction.cpp
+    Private/UI/UiControls.cpp
+    Private/UI/UiInputController.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -232,6 +239,7 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
     Private/Ecs/EcsTypes.cpp
@@ -250,6 +258,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsEntryPoint.cpp
     Private/Platform/Windows/WindowsPlatformProcess.cpp
     Private/Platform/Windows/WindowsPlatformPaths.cpp
+    Private/Platform/RuntimePaths.cpp
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
@@ -271,10 +280,28 @@ set(PRIVATE_SOURCES
     Public/Engine/SimulationPauseState.h
     Public/Engine/FixedStepFrameTiming.h
     Public/Engine/TimeChannels.h
+    Private/Scripting/AngelScriptBindingRegistry.h
+    Private/Scripting/AngelScriptBindingRegistry.cpp
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
+    Private/Scripting/ScriptExecutionWatch.h
+    Private/Scripting/ScriptExecutionWatch.cpp
+    Private/Scripting/ScriptCoroutine.h
+    Private/Scripting/ScriptCoroutine.cpp
+    Private/Scripting/ScriptModuleCache.h
+    Private/Scripting/ScriptModuleCache.cpp
+    Private/Scripting/ScriptReloadState.h
+    Private/Scripting/ScriptReloadState.cpp
     Private/Scripting/ScriptRuntime.cpp
+    Private/Scripting/Bindings/ScriptMathTypes.h
+    Private/Scripting/Bindings/ScriptBindingContext.h
+    Private/Scripting/Bindings/ScriptBindingContext.cpp
+    Private/Scripting/Bindings/ScriptBindingsMath.cpp
+    Private/Scripting/Bindings/ScriptBindingsCore.cpp
+    Private/Scripting/Bindings/ScriptBindingsEntity.cpp
+    Private/Scripting/Bindings/ScriptBindingsInput.cpp
+    Private/Scripting/Bindings/ScriptBindingsQuery.cpp
     Private/Component/ScriptComponent.cpp
     Private/Engine/ApplicationProcessor.cpp
     # Scene
@@ -331,9 +358,12 @@ set(PRIVATE_SOURCES
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
+    Private/Rendering/ShaderSourceExpander.h
+    Private/Rendering/ShaderBinaryCache.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
+    Private/Rendering/CaptureSession.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -350,6 +380,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/SharedResourceRegistry.cpp
     Private/Rendering/RenderResources.cpp
     Private/Rendering/ImpostorBake.cpp
+    Private/Rendering/LayerImpostorAsset.cpp
     Private/Rendering/ImpostorMath.cpp
     Private/Rendering/TextureAssetRuntime.cpp
     Private/Rendering/SkinnedMeshGpuStore.cpp
@@ -443,6 +474,10 @@ set(PRIVATE_SOURCES
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderSourceExpander.cpp
+    Private/Rendering/ShaderBinaryCache.cpp
+    Private/Rendering/ShaderReloadSet.h
+    Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
     Private/Rendering/NeuralMaterialDecoder.cpp
     Private/Rendering/NeuralMaterialDecodePass.cpp
@@ -463,6 +498,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/MegaGeometryPass.cpp
     Private/Rendering/HiZPyramidPass.cpp
     Private/Rendering/SkinningComputePass.cpp
+    Private/Rendering/SkinnedRtStore.h
+    Private/Rendering/SkinnedRtStore.cpp
     Private/Rendering/MaterialTileClassifyPass.cpp
     Private/Rendering/ShadowProbePass.cpp
     Private/Rendering/VirtualShadowMapPass.cpp
@@ -473,6 +510,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/VirtualShadowMapSample.cpp
     Private/Rendering/VisibilityRasterPass.cpp
     Private/Rendering/VisibilitySwRaster.cpp
+    Private/Rendering/ObjectIdExportPass.h
+    Private/Rendering/ObjectIdExportPass.cpp
     Private/Rendering/GBufferDebugPass.h
     Private/Rendering/GBufferDebugPass.cpp
     Private/Rendering/DebugOverlayPass.h
@@ -558,6 +597,7 @@ set(PRIVATE_SOURCES
     Private/Component/BoardComponent.cpp
     Private/Component/SpringArmComponent.cpp
     Private/Component/ViewClearanceComponent.cpp
+    Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
@@ -668,12 +708,14 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
     Public/Asset/CookedTextureFormat.h
+    Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
+    Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h
@@ -718,6 +760,7 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h
@@ -729,6 +772,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformInputDevices.h
     Public/Platform/PlatformProcess.h
     Public/Platform/PlatformPaths.h
+    Public/Platform/RuntimePaths.h
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
@@ -780,14 +824,24 @@ set(PUBLIC_HEADERS
     Public/UI/UiDrawList.h
     Public/UI/UiAtlas.h
     Public/UI/UiTextStyles.h
+    Public/UI/UiFontService.h
     Public/UI/UiFade.h
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
     Public/UI/UiSystem.h
+    Public/UI/UiInputTypes.h
+    Public/UI/UiFocusNavigator.h
+    Public/UI/IUiHost.h
+    Public/UI/UiScreen.h
+    Public/UI/UiScreenStack.h
+    Public/UI/UiInteraction.h
+    Public/UI/UiControls.h
+    Public/UI/UiInputController.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation
     Public/Animation/AnimationClipResource.h
+    Public/Animation/GhostPoseSet.h
     Public/Animation/SkeletalAnimationSampler.h
     Public/Animation/SkeletalAssetResource.h
     Public/Animation/SkeletalAssetRuntime.h
@@ -886,6 +940,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/Wind.h
     Public/Rendering/RainModel.h
     Public/Rendering/EnvironmentParameters.h
+    Public/Environment/EnvironmentDataLocation.h
     Public/Environment/EnvironmentState.h
     Public/Environment/EnvironmentSystem.h
     Public/Environment/RainSplashBudget.h
@@ -901,12 +956,14 @@ set(PUBLIC_HEADERS
     Public/Rendering/FrameCaptureTypes.h
     Public/Rendering/FrameCaptureHdrWriter.h
     Public/Rendering/AovExport.h
+    Public/Rendering/CaptureSession.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
     Public/Rendering/RenderResources.h
     Public/Rendering/ImpostorBake.h
     Public/Rendering/ImpostorMath.h
+    Public/Rendering/LayerImpostorAsset.h
     Public/Rendering/RenderThread.h
     Public/Rendering/RenderWorld.h
     Public/Rendering/Screen.h
@@ -1039,12 +1096,14 @@ set(PUBLIC_HEADERS
     Public/Object/World.h
     Public/Component/SpringArmComponent.h
     Public/Component/ViewClearanceComponent.h
+    Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine
     Public/Engine/NorvesEngine.h
     Public/Engine/SkeletalAssetSession.h
+    Public/Scripting/ScriptBindingRegistry.h
     Public/Scripting/ScriptRuntime.h
     Public/Component/ScriptComponent.h
     Public/Engine/IEngine.h
@@ -1316,8 +1375,8 @@ endif()
 target_link_libraries(${MODULE_NAME}
     PUBLIC
         Vulkan::Vulkan
-    PRIVATE
         NorvesThirdParty_AngelScript
+    PRIVATE
         NorvesThirdParty_TinyEXR
         $<$<CONFIG:Debug>:${SHADERC_LIB_DEBUG}>
         $<$<NOT:$<CONFIG:Debug>>:${SHADERC_LIB_RELEASE}>
@@ -1334,21 +1393,36 @@ if(NORVES_HAS_SLANG)
     target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_HAS_SLANG)
 endif()
 
-# シェーダーアセットディレクトリ（ソースからランタイムコンパイル用）
-set(NORVES_SHADER_DIR "${CMAKE_SOURCE_DIR}/Assets/Shaders")
-string(REPLACE "\\" "/" NORVES_SHADER_DIR "${NORVES_SHADER_DIR}")
-
-# アセットルートディレクトリ（テクスチャ、モデル等のリソース用）
-set(NORVES_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
-string(REPLACE "\\" "/" NORVES_ASSET_DIR "${NORVES_ASSET_DIR}")
-
 # Vulkan設定
-target_compile_definitions(${MODULE_NAME}
-    PRIVATE
-        VULKAN_HPP_NO_EXCEPTIONS
-        NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
-        NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
-)
+target_compile_definitions(${MODULE_NAME} PRIVATE VULKAN_HPP_NO_EXCEPTIONS)
+
+# 配布の構成はソースツリーの絶対パスを焼かない（資産・シェーダー・cook の出力は実行ファイルの隣か起動引数から決める）。
+# 開発の構成だけ、ソースツリーと build のパスを実行時の場所の既定として定義する。読むのは RuntimePaths.cpp だけ。
+option(NORVES_DISTRIBUTION_BUILD "ソースツリーのパスを焼かない配布の構成" OFF)
+if(NOT NORVES_DISTRIBUTION_BUILD)
+    # シェーダーアセットディレクトリ（ソースからランタイムコンパイル用）
+    set(NORVES_SHADER_DIR "${CMAKE_SOURCE_DIR}/Assets/Shaders")
+    string(REPLACE "\\" "/" NORVES_SHADER_DIR "${NORVES_SHADER_DIR}")
+
+    # アセットルートディレクトリ（テクスチャ、モデル等のリソース用）
+    set(NORVES_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
+    string(REPLACE "\\" "/" NORVES_ASSET_DIR "${NORVES_ASSET_DIR}")
+
+    target_compile_definitions(${MODULE_NAME}
+        PRIVATE
+            NORVES_SHADER_DIR="${NORVES_SHADER_DIR}"
+            NORVES_ASSET_DIR="${NORVES_ASSET_DIR}"
+    )
+
+    # cook の出力のディレクトリ（そのファイルにだけ定義する）
+    string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
+    set_source_files_properties(Private/Platform/RuntimePaths.cpp
+        PROPERTIES COMPILE_DEFINITIONS "NORVES_COOKED_ASSET_DIR=\"${NORVES_COOKED_ASSET_DIR}\""
+    )
+else()
+    # 配布の構成の印。Core を使う側(Game など)にも見せる
+    target_compile_definitions(${MODULE_NAME} PUBLIC NORVES_BUILD_DISTRIBUTION=1)
+endif()
 
 # C++23の設定
 target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)

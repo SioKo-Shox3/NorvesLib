@@ -8,6 +8,7 @@
 #include "Gameplay/Combat/HitboxComponent.h"
 #include "Gameplay/Combat/HurtboxSetComponent.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
+#include "Gameplay/Grip/SurfaceAttachComponent.h"
 #include "Gameplay/Level/GameplayComponentClasses.h"
 #include "Gameplay/World/EncounterZoneComponent.h"
 #include "Gameplay/World/InteractableComponent.h"
@@ -116,12 +117,14 @@ namespace NorvesLib::Modules::Gameplay
         m_Engine = &engine;
         m_CombatResponse.SetEngine(m_Engine);
         RegisterWorldSystems(engine.GetWorld());
+        m_SurfaceAnchorRuntime.BindWorld(&engine.GetWorld());
         return true;
     }
 
     void GameplayModule::RegisterWorldSystems(Core::World& world)
     {
         Enemy::EnemyComponent::RegisterTick(world);
+        Grip::SurfaceAttachComponent::RegisterTick(world);
     }
 
     void GameplayModule::RegisterReflectedTypes()
@@ -137,12 +140,16 @@ namespace NorvesLib::Modules::Gameplay
         }
         m_CombatResponse.Reset();
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_bInitialized = m_Engine != nullptr;
         if (!m_bInitialized)
         {
             return false;
         }
         m_CombatResponse.SetEngine(m_Engine);
+        m_CombatRuntime.OnAnyHit.Add(this, &GameplayModule::QueueSurfaceStabHit);
 
         const auto definition = Core::Asset::AssetFileReader().Read("Gameplay/progression.json");
         if (!definition.Succeeded())
@@ -185,9 +192,14 @@ namespace NorvesLib::Modules::Gameplay
 
     GameplayModule* GameplayModule::FindBoundModule(const Core::World& world)
     {
+        return FindBoundModule(&world);
+    }
+
+    GameplayModule* GameplayModule::FindBoundModule(const Core::World* world)
+    {
         auto* module = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
         if (module == nullptr || !module->m_bInitialized || module->m_Engine == nullptr ||
-            &module->m_Engine->GetWorld() != &world)
+            &module->m_Engine->GetWorld() != world)
         {
             return nullptr;
         }
@@ -203,6 +215,14 @@ namespace NorvesLib::Modules::Gameplay
         }
     }
 
+    void GameplayModule::QueueSurfaceStabHit(const Combat::CombatHitEvent& event)
+    {
+        if (IsOwnerThread() && m_bInitialized)
+        {
+            m_SurfaceStab.QueueHit(event);
+        }
+    }
+
     void GameplayModule::LateTick(float)
     {
         if (!IsOwnerThread() || !m_bInitialized || m_Engine == nullptr)
@@ -213,6 +233,8 @@ namespace NorvesLib::Modules::Gameplay
         auto& world = m_Engine->GetWorld();
         const auto& times = m_Engine->GetTimeSystem().GetFrameTimes();
         m_CombatRuntime.Evaluate(world, times.World);
+        m_SurfaceStab.Process(world, m_CombatRuntime);
+        m_SurfaceAnchorRuntime.ServicePendingRestores(world);
         m_CombatResponse.Flush();
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (m_CombatResponse.GetSettings().bDebugDraw)
@@ -234,7 +256,10 @@ namespace NorvesLib::Modules::Gameplay
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
         m_bInitialized = false;
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_InteractionService.Reset();
         m_EncounterService.Reset();
     }
@@ -245,6 +270,7 @@ namespace NorvesLib::Modules::Gameplay
         {
             return;
         }
+        m_SurfaceAnchorRuntime.BindWorld(nullptr);
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();

@@ -6,6 +6,7 @@
 #include "Audio/AudioStreamResource.h"
 #include "Audio/ISoundSystem.h"
 #include "Container/VariableArray.h"
+#include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 #include "Thread/Atomic.h"
 
@@ -48,8 +49,12 @@ namespace NorvesLib::Modules::Audio::Private
     {
         constexpr float kDefaultMaxFrequencyRatio = 2.0f;
         constexpr float kMinFrequencyRatio = kAudioMinVoiceFrequencyRatio;
+        // 続けて来る通知をまとめる間。根拠の無い仮の値。
+        constexpr double kDeviceLostCoalesceSeconds = 0.5;
+        // 装置の変更通知を登録し直す間隔。秒数は仮の値。
+        constexpr double kDeviceNotifyRetrySeconds = 2.0;
 
-        [[nodiscard]] constexpr bool CanSetVoiceParameters(AudioVoiceState state) noexcept
+        [[nodiscard]] constexpr bool CanControlVoice(AudioVoiceState state) noexcept
         {
             return state == AudioVoiceState::Created || state == AudioVoiceState::Submitted ||
                    state == AudioVoiceState::Playing;
@@ -82,12 +87,16 @@ namespace NorvesLib::Modules::Audio::Private
             float MaxFrequencyRatio = 2.0f;
             float UserVolume = 1.0f;   ///< 呼び手が指定した線形音量。
             float AcousticGain = 1.0f; ///< 遮蔽による線形利得。
-            bool bPaused = false;
+            bool bPaused = false;        ///< 呼び手が一時停止を要求している。
+            bool bSuspendPaused = false; ///< 全体停止の解除時にこのボイスを再開する。
+            bool bBackendStarted = false; ///< バックエンドで一度でも開始に成功した。
             bool bStreaming = false;
             bool bStreamUnderrun = false;
             bool bBackendVoiceCreated = false;
             bool bCountedActive = false;
             bool bRetired = false;
+            bool bVoiceErrorHold = false; ///< ボイスのエラー後、作り直しを待つ間は Drained にしない。
+            std::chrono::steady_clock::time_point VoiceErrorHoldDeadline{}; ///< 作り直しの予約を待つ期限。
         };
 
         class AudioService final : public IAudioService, private IAudioBackendEventSink
@@ -107,7 +116,7 @@ namespace NorvesLib::Modules::Audio::Private
 
             AudioResult Initialize() override
             {
-                if (m_bShutdown || m_bInitialized)
+                if (m_bShutdown || m_bInitialized || m_bBackendSilent)
                 {
                     return AudioResult::AlreadyInState;
                 }
@@ -116,20 +125,13 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
 
-                ++m_ShutdownEpoch;
-                if (m_ShutdownEpoch == 0)
+                if (InitializeBackendForNextEpoch() != AudioResult::Success)
                 {
-                    ++m_ShutdownEpoch;
-                }
-                const AudioResult result = m_Backend->Initialize(*this, m_ShutdownEpoch);
-                if (result != AudioResult::Success)
-                {
-                    m_bAcceptingEvents.Store(false, std::memory_order_release);
                     m_Backend->Shutdown();
+                    // 初回の初期化中に届いた通知で、失敗後に自動で起動しないようにする。
+                    m_DeviceLostEpoch.Store(0, std::memory_order_relaxed);
                     return AudioResult::BackendFailure;
                 }
-                m_bAcceptingEvents.Store(true, std::memory_order_release);
-                m_bInitialized = true;
                 return AudioResult::Success;
             }
 
@@ -266,7 +268,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(volume) || volume < 0.0f || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(volume) || volume < 0.0f || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -286,7 +288,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::StaleHandle;
                 }
                 if (!std::isfinite(params.TargetGainDb) || !std::isfinite(params.LowpassCutoffHz) ||
-                    !CanSetVoiceParameters(record->State))
+                    !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -311,7 +313,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(semitones) || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(semitones) || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -331,7 +333,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(pan) || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(pan) || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -350,7 +352,7 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::StaleHandle;
                 }
                 if (!std::isfinite(leftGain) || leftGain < 0.0f || !std::isfinite(rightGain) || rightGain < 0.0f ||
-                    !CanSetVoiceParameters(record->State))
+                    !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -366,7 +368,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (!std::isfinite(ratio) || ratio <= 0.0f || !CanSetVoiceParameters(record->State))
+                if (!std::isfinite(ratio) || ratio <= 0.0f || !CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -376,6 +378,40 @@ namespace NorvesLib::Modules::Audio::Private
                     : AudioResult::BackendFailure;
             }
 
+            AudioResult SetSuspended(bool bSuspended)
+            {
+                if (m_bBackendSilent)
+                {
+                    // 出力が戻った後に作る声にも、最新の停止状態を反映する。
+                    m_bSuspended = bSuspended;
+                    return AudioResult::Success;
+                }
+                if (!m_bInitialized || m_bShutdown)
+                {
+                    return AudioResult::InvalidState;
+                }
+                if (m_bSuspended == bSuspended)
+                {
+                    return AudioResult::AlreadyInState;
+                }
+                m_bSuspended = bSuspended;
+                AudioResult result = AudioResult::Success;
+                for (uint32_t index = 0; index < m_Voices.size(); ++index)
+                {
+                    ActiveVoiceRecord& record = m_Voices[index];
+                    if (record.State != AudioVoiceState::Playing || !record.bBackendVoiceCreated ||
+                        record.bPaused || record.bSuspendPaused == bSuspended)
+                    {
+                        continue;
+                    }
+                    if (ApplySuspendPause({index, record.Generation}, record) != AudioResult::Success)
+                    {
+                        result = AudioResult::BackendFailure;
+                    }
+                }
+                return result;
+            }
+
             AudioResult PauseVoice(VoiceHandle handle) override
             {
                 ActiveVoiceRecord* record = Resolve(handle);
@@ -383,7 +419,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (record->State != AudioVoiceState::Playing)
+                if (!CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -391,11 +427,13 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::AlreadyInState;
                 }
-                if (m_Backend->PauseVoice(handle) != AudioResult::Success)
+                if (record->State == AudioVoiceState::Playing && !record->bSuspendPaused &&
+                    PauseBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     return AudioResult::BackendFailure;
                 }
                 record->bPaused = true;
+                record->bSuspendPaused = false;
                 return AudioResult::Success;
             }
 
@@ -406,19 +444,26 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::StaleHandle;
                 }
-                if (record->State != AudioVoiceState::Playing)
+                if (!CanControlVoice(record->State))
                 {
                     return AudioResult::InvalidState;
                 }
                 if (!record->bPaused)
                 {
+                    // 全体停止の解除に失敗した声には、個別の再開要求でも再試行できる。
+                    if (!m_bSuspended && record->bSuspendPaused)
+                    {
+                        return ApplySuspendPause(handle, *record);
+                    }
                     return AudioResult::AlreadyInState;
                 }
-                if (m_Backend->ResumeVoice(handle) != AudioResult::Success)
+                if (record->State == AudioVoiceState::Playing && !m_bSuspended &&
+                    ResumeOrStartBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     return AudioResult::BackendFailure;
                 }
                 record->bPaused = false;
+                record->bSuspendPaused = record->State == AudioVoiceState::Playing && m_bSuspended;
                 return AudioResult::Success;
             }
 
@@ -437,7 +482,13 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::InvalidState;
                 }
-                if (m_Backend->StartVoice(handle) != AudioResult::Success)
+                if (m_bSuspended || record->bPaused)
+                {
+                    record->State = AudioVoiceState::Playing;
+                    record->bSuspendPaused = m_bSuspended && !record->bPaused;
+                    return AudioResult::Success;
+                }
+                if (ResumeOrStartBackendVoice(handle, *record) != AudioResult::Success)
                 {
                     if (m_Backend->DestroyVoice(handle) == AudioResult::Success)
                     {
@@ -484,6 +535,7 @@ namespace NorvesLib::Modules::Audio::Private
                 }
                 record->State = AudioVoiceState::Stopping;
                 record->bPaused = false;
+                record->bSuspendPaused = false;
                 return AudioResult::Success;
             }
 
@@ -498,7 +550,7 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::InvalidState;
                 }
-                if (m_Backend->DestroyVoice(handle) != AudioResult::Success)
+                if (record->bBackendVoiceCreated && m_Backend->DestroyVoice(handle) != AudioResult::Success)
                 {
                     return AudioResult::BackendFailure;
                 }
@@ -573,8 +625,60 @@ namespace NorvesLib::Modules::Audio::Private
                 m_SpatialVoiceSource = source;
             }
 
+            [[nodiscard]] uint64_t GetBackendResetCount() const noexcept
+            {
+                return m_BackendResetCount;
+            }
+
+            [[nodiscard]] bool IsBackendReady() const noexcept
+            {
+                return m_bInitialized && !m_bShutdown;
+            }
+
+            void EnterSilentMode()
+            {
+                if (!IsBackendReady())
+                {
+                    return;
+                }
+
+                DrainAndDestroyBackendVoices(/*bShutdownFollows=*/false);
+                m_bInitialized = false;
+                m_bBackendSilent = true;
+                LOG_WARNING("AUDIO_DEVICE reinit=failed reason=mixer epoch=%llu 作り直しの後にバスと音量を戻せませんでした。音なしで続け、次の装置の変更で再び試します。",
+                            static_cast<unsigned long long>(m_ShutdownEpoch));
+            }
+
             void Tick() override
             {
+                if (m_bShutdown)
+                {
+                    return;
+                }
+
+                constexpr auto coalesceInterval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(kDeviceLostCoalesceSeconds));
+                const auto now = std::chrono::steady_clock::now();
+                const uint64_t lostEpoch = m_DeviceLostEpoch.Exchange(0, std::memory_order_acq_rel);
+                if (lostEpoch != 0)
+                {
+                    if (lostEpoch != m_ShutdownEpoch)
+                    {
+                        ++m_LateEventCount;
+                    }
+                    else if (!m_bReinitScheduled)
+                    {
+                        m_bReinitScheduled = true;
+                        m_ReinitDeadline = now + coalesceInterval;
+                    }
+                }
+                RetryDeviceNotificationIfNeeded(now);
+                if (m_bReinitScheduled && now >= m_ReinitDeadline)
+                {
+                    m_bReinitScheduled = false;
+                    ReinitializeBackend();
+                }
+
                 for (ActiveVoiceRecord& voice : m_Voices)
                 {
                     if (!voice.Mailbox)
@@ -586,7 +690,7 @@ namespace NorvesLib::Modules::Audio::Private
                     {
                         continue;
                     }
-                    if (event.ShutdownEpoch != m_ShutdownEpoch || m_bShutdown)
+                    if (event.ShutdownEpoch != m_ShutdownEpoch)
                     {
                         ++m_LateEventCount;
                         continue;
@@ -602,25 +706,33 @@ namespace NorvesLib::Modules::Audio::Private
                         ++m_StaleEventCount;
                         continue;
                     }
+                    if (record->bVoiceErrorHold || record->State == AudioVoiceState::Drained)
+                    {
+                        continue;
+                    }
                     if (event.Kind == AudioBackendEventKind::VoiceError)
                     {
+                        // ボイスを作り直すだけでは復旧できない場合、エンジンの致命的なエラーも届く。
+                        // ここで Drained にすると SoundSystem がループ再生の記録を解放してしまう。
+                        // 復旧後に再生を再開できるよう、バックエンドの作り直しの予約を待つ。
                         record->State = AudioVoiceState::Stopping;
                         record->bPaused = false;
-                    }
-                    if (event.Kind == AudioBackendEventKind::Drained &&
-                        record->State == AudioVoiceState::Drained)
-                    {
+                        record->bSuspendPaused = false;
+                        record->bVoiceErrorHold = true;
+                        record->VoiceErrorHoldDeadline = now + coalesceInterval;
                         continue;
                     }
                     if (record->State == AudioVoiceState::Playing)
                     {
                         record->State = AudioVoiceState::Stopping;
                         record->bPaused = false;
+                        record->bSuspendPaused = false;
                     }
                     if (record->State == AudioVoiceState::Stopping)
                     {
                         record->State = AudioVoiceState::Drained;
                         record->bPaused = false;
+                        record->bSuspendPaused = false;
                     }
                     else
                     {
@@ -628,13 +740,25 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                 }
 
-                if (m_bShutdown)
+                for (ActiveVoiceRecord& record : m_Voices)
                 {
-                    return;
+                    if (!record.bVoiceErrorHold)
+                    {
+                        continue;
+                    }
+                    if (record.State != AudioVoiceState::Stopping)
+                    {
+                        record.bVoiceErrorHold = false;
+                    }
+                    else if (!m_bReinitScheduled && now >= record.VoiceErrorHoldDeadline)
+                    {
+                        record.State = AudioVoiceState::Drained;
+                        record.bPaused = false;
+                        record.bVoiceErrorHold = false;
+                    }
                 }
 
                 PumpStreams();
-                const auto now = std::chrono::steady_clock::now();
                 float dt = 0.0f;
                 if (m_bOcclusionClockStarted)
                 {
@@ -686,7 +810,10 @@ namespace NorvesLib::Modules::Audio::Private
 
                     m_Backend->QuiesceCallbacks();
                     DrainEventsForShutdown();
+                }
 
+                if (m_bInitialized || m_bBackendSilent)
+                {
                     for (uint32_t index = 0; index < m_Voices.size(); ++index)
                     {
                         ActiveVoiceRecord& record = m_Voices[index];
@@ -707,6 +834,9 @@ namespace NorvesLib::Modules::Audio::Private
                 }
                 m_Backend->Shutdown();
                 m_bInitialized = false;
+                m_bBackendSilent = false;
+                m_bReinitScheduled = false;
+                m_bNotifyRetryArmed = false;
                 return bBackendFailure ? AudioResult::BackendFailure : AudioResult::Success;
             }
 
@@ -725,6 +855,164 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
         private:
+            AudioResult InitializeBackendForNextEpoch()
+            {
+                ++m_ShutdownEpoch;
+                if (m_ShutdownEpoch == 0)
+                {
+                    ++m_ShutdownEpoch;
+                }
+                const AudioResult result = m_Backend->Initialize(*this, m_ShutdownEpoch);
+                if (result != AudioResult::Success)
+                {
+                    m_bAcceptingEvents.Store(false, std::memory_order_release);
+                    return result;
+                }
+                m_bAcceptingEvents.Store(true, std::memory_order_release);
+                m_bInitialized = true;
+                m_bBackendSilent = false;
+                return AudioResult::Success;
+            }
+
+            void DrainAndDestroyBackendVoices(bool bShutdownFollows)
+            {
+                m_bAcceptingEvents.Store(false, std::memory_order_release);
+                for (ActiveVoiceRecord& record : m_Voices)
+                {
+                    if (CanControlVoice(record.State) || record.State == AudioVoiceState::Stopping)
+                    {
+                        // 呼び手が解放するまでハンドルと有効な声の数を保つ。
+                        record.State = AudioVoiceState::Drained;
+                        record.bPaused = false;
+                        record.bSuspendPaused = false;
+                        record.bVoiceErrorHold = false;
+                    }
+                }
+
+                // QuiesceCallbacks は装置の通知も止めるので、音なしで次の通知を待つ間は呼ばない。
+                if (bShutdownFollows && m_bInitialized)
+                {
+                    m_Backend->QuiesceCallbacks();
+                }
+                // Drained のメールボックスは開いたままにし、残った通知を Tick で旧世代として数える。
+                for (uint32_t index = 0; index < m_Voices.size(); ++index)
+                {
+                    ActiveVoiceRecord& record = m_Voices[index];
+                    if (!record.bBackendVoiceCreated)
+                    {
+                        continue;
+                    }
+                    const AudioResult result = m_Backend->DestroyVoice({index, record.Generation});
+                    // 直後に Shutdown しない場合、破棄できなかった声は PCM を参照している可能性がある。
+                    record.bBackendVoiceCreated = !bShutdownFollows && result != AudioResult::Success;
+                    record.bBackendStarted = false;
+                    if (record.State == AudioVoiceState::Quarantined && result == AudioResult::Success)
+                    {
+                        ReleaseSlot(index);
+                    }
+                }
+            }
+
+            void RetryDeviceNotificationIfNeeded(std::chrono::steady_clock::time_point now)
+            {
+                if ((!m_bInitialized && !m_bBackendSilent) || m_Backend->IsDeviceChangeNotificationActive())
+                {
+                    m_bNotifyRetryArmed = false;
+                    return;
+                }
+
+                constexpr auto retryInterval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(kDeviceNotifyRetrySeconds));
+                if (!m_bNotifyRetryArmed)
+                {
+                    m_bNotifyRetryArmed = true;
+                    m_NotifyRetryDeadline = now + retryInterval;
+                    return;
+                }
+                if (now < m_NotifyRetryDeadline)
+                {
+                    return;
+                }
+                if (!m_Backend->RetryDeviceChangeNotification())
+                {
+                    m_NotifyRetryDeadline = now + retryInterval;
+                    return;
+                }
+
+                m_bNotifyRetryArmed = false;
+                if (m_bBackendSilent)
+                {
+                    // 登録が外れていた間の装置変更を見逃していても、この Tick で今の出力を試す。
+                    m_bReinitScheduled = true;
+                    m_ReinitDeadline = now;
+                }
+            }
+
+            void ReinitializeBackend()
+            {
+                // Initialize で通知を登録し直すので、前の登録に対する再試行の予約を取り消す。
+                m_bNotifyRetryArmed = false;
+                DrainAndDestroyBackendVoices(/*bShutdownFollows=*/true);
+                m_Backend->Shutdown();
+
+                // 破棄に失敗した声の PCM は、バックエンドが参照を手放すまで保持する。
+                for (uint32_t index = 0; m_QuarantinedVoiceCount > 0 && index < m_Voices.size(); ++index)
+                {
+                    if (m_Voices[index].State == AudioVoiceState::Quarantined)
+                    {
+                        ReleaseSlot(index);
+                    }
+                }
+
+                const AudioResult result = InitializeBackendForNextEpoch();
+                ++m_BackendResetCount;
+                if (result == AudioResult::Success)
+                {
+                    LOG_INFO("AUDIO_DEVICE reinit=ok epoch=%llu 音の出力の装置に合わせて作り直しました。",
+                             static_cast<unsigned long long>(m_ShutdownEpoch));
+                }
+                else
+                {
+                    // 装置変更の通知を受け取れるように、次の再試行か終了まで登録を残す。
+                    m_bInitialized = false;
+                    m_bBackendSilent = true;
+                    LOG_WARNING("AUDIO_DEVICE reinit=failed epoch=%llu 音の出力を作り直せませんでした。音なしで続け、次の装置の変更で再び試します。",
+                                static_cast<unsigned long long>(m_ShutdownEpoch));
+                }
+            }
+
+            AudioResult PauseBackendVoice(VoiceHandle handle, const ActiveVoiceRecord& record)
+            {
+                return record.bBackendStarted ? m_Backend->PauseVoice(handle) : AudioResult::Success;
+            }
+
+            AudioResult ResumeOrStartBackendVoice(VoiceHandle handle, ActiveVoiceRecord& record)
+            {
+                if (record.bBackendStarted)
+                {
+                    return m_Backend->ResumeVoice(handle);
+                }
+                const AudioResult result = m_Backend->StartVoice(handle);
+                if (result == AudioResult::Success)
+                {
+                    record.bBackendStarted = true;
+                }
+                return result;
+            }
+
+            AudioResult ApplySuspendPause(VoiceHandle handle, ActiveVoiceRecord& record)
+            {
+                const AudioResult result = m_bSuspended ? PauseBackendVoice(handle, record) : ResumeOrStartBackendVoice(handle, record);
+                if (result != AudioResult::Success)
+                {
+                    LOG_WARNING("AUDIO_PAUSE suspended=%d voice=%u result=%d ボイスの一時停止状態を変更できませんでした。",
+                                m_bSuspended, handle.Index, static_cast<int>(result));
+                    return AudioResult::BackendFailure;
+                }
+                record.bSuspendPaused = m_bSuspended;
+                return AudioResult::Success;
+            }
+
             void EnqueueBackendEvent(AudioBackendEventMailbox& mailbox,
                                      VoiceHandle handle,
                                      uint64_t shutdownEpoch,
@@ -756,6 +1044,26 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                 }
                 --m_InFlightCallbacks;
+            }
+
+            void OnBackendDeviceLost(uint64_t shutdownEpoch) noexcept override
+            {
+                if (shutdownEpoch == 0)
+                {
+                    ++m_LateEventCount;
+                    return;
+                }
+
+                // 音なしの間も装置の通知は受け付ける。遅れて届いた古い世代で上書きしない。
+                uint64_t pending = m_DeviceLostEpoch.Load(std::memory_order_relaxed);
+                while (pending < shutdownEpoch)
+                {
+                    if (m_DeviceLostEpoch.CompareExchangeWeak(pending, shutdownEpoch,
+                                                              std::memory_order_release, std::memory_order_relaxed))
+                    {
+                        break;
+                    }
+                }
             }
 
             VoiceHandle AcquireSlot(const AudioVoiceDesc& desc)
@@ -849,7 +1157,7 @@ namespace NorvesLib::Modules::Audio::Private
                 for (uint32_t index = 0; index < m_Voices.size(); ++index)
                 {
                     ActiveVoiceRecord& record = m_Voices[index];
-                    if (!record.bStreaming || (record.State != AudioVoiceState::Submitted &&
+                    if (!record.bStreaming || record.bVoiceErrorHold || (record.State != AudioVoiceState::Submitted &&
                         record.State != AudioVoiceState::Playing && record.State != AudioVoiceState::Stopping))
                     {
                         continue;
@@ -912,6 +1220,9 @@ namespace NorvesLib::Modules::Audio::Private
                 record.bStreamUnderrun = false;
                 record.MaxFrequencyRatio = kDefaultMaxFrequencyRatio;
                 record.bPaused = false;
+                record.bSuspendPaused = false;
+                record.bVoiceErrorHold = false;
+                record.bBackendStarted = false;
                 record.bBackendVoiceCreated = false;
                 if (record.bCountedActive && m_ActiveVoiceCount > 0)
                 {
@@ -937,6 +1248,10 @@ namespace NorvesLib::Modules::Audio::Private
                 if (record.State != AudioVoiceState::Quarantined)
                 {
                     record.State = AudioVoiceState::Quarantined;
+                    record.bVoiceErrorHold = false;
+                    record.bPaused = false;
+                    record.bSuspendPaused = false;
+                    record.bBackendStarted = false;
                     ++m_QuarantinedVoiceCount;
                 }
                 if (record.bCountedActive && m_ActiveVoiceCount > 0)
@@ -1011,6 +1326,13 @@ namespace NorvesLib::Modules::Audio::Private
             Thread::Atomic<uint64_t> m_DroppedEventCount{0};
             Thread::Atomic<bool> m_bAcceptingEvents{false};
             uint64_t m_ShutdownEpoch = 0;
+            Thread::Atomic<uint64_t> m_DeviceLostEpoch{0}; ///< 未処理の装置変更通知の最大世代。0 は通知なし。
+            bool m_bReinitScheduled = false;
+            std::chrono::steady_clock::time_point m_ReinitDeadline{};
+            bool m_bNotifyRetryArmed = false; ///< 装置の変更通知の再登録を予約したか。
+            std::chrono::steady_clock::time_point m_NotifyRetryDeadline{}; ///< 次に登録を試す時刻。
+            bool m_bBackendSilent = false; ///< 作り直しに失敗し、音なしで次の通知を待っている。
+            uint64_t m_BackendResetCount = 0;
             Thread::Atomic<uint64_t> m_StaleEventCount{0};
             uint32_t m_ActiveVoiceCount = 0;
             uint64_t m_StreamUnderrunCount = 0;
@@ -1018,6 +1340,7 @@ namespace NorvesLib::Modules::Audio::Private
             size_t m_MailboxAllocationCount = 0;
             bool m_bInitialized = false;
             bool m_bShutdown = false;
+            bool m_bSuspended = false;
         };
     } // namespace
 
@@ -1042,6 +1365,32 @@ namespace NorvesLib::Modules::Audio::Private
         if (auto* concrete = dynamic_cast<AudioService*>(&service))
         {
             concrete->SetAcousticsEvaluator(evaluator);
+        }
+    }
+
+    AudioResult SetAudioServiceSuspended(IAudioService& service, bool bSuspended)
+    {
+        auto* concrete = dynamic_cast<AudioService*>(&service);
+        return concrete ? concrete->SetSuspended(bSuspended) : AudioResult::InvalidState;
+    }
+
+    uint64_t GetAudioServiceBackendResetCount(const IAudioService& service)
+    {
+        const auto* concrete = dynamic_cast<const AudioService*>(&service);
+        return concrete ? concrete->GetBackendResetCount() : 0;
+    }
+
+    bool IsAudioServiceBackendReady(const IAudioService& service)
+    {
+        const auto* concrete = dynamic_cast<const AudioService*>(&service);
+        return concrete && concrete->IsBackendReady();
+    }
+
+    void EnterAudioServiceSilentMode(IAudioService& service)
+    {
+        if (auto* concrete = dynamic_cast<AudioService*>(&service))
+        {
+            concrete->EnterSilentMode();
         }
     }
 
