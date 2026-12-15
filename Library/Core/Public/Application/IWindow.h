@@ -18,6 +18,8 @@ struct WindowCreateDesc
     Core::Engine::WindowMode Mode = Core::Engine::WindowMode::Windowed;
     bool bResizable = true;
     char MonitorDeviceName[Core::Engine::MonitorDeviceNameCapacity] = {}; ///< 空なら主モニターを使う。
+    /// true ならクライアントの大きさをモニターの作業領域に収まるよう縮める。起動引数や撮影で大きさを指定したときは false にして、指定どおりの大きさで作る。
+    bool bFitToWorkArea = true;
 };
 
 /**

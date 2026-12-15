@@ -22,6 +22,27 @@ namespace NorvesLib
 
             namespace
             {
+                void LogWindowModeFailure(const char* operation, const char* message)
+                {
+                    // ログの処理で上書きされる前にエラーを記録する。
+                    const DWORD error = GetLastError();
+                    LOG_WARNING("WINDOW_MODE_FAILED operation=%s error=%lu %s", operation, error, message);
+                }
+
+                bool ReadWindowStyle(HWND window, int index, DWORD& value)
+                {
+                    // スタイルが 0 の場合と失敗を区別する。
+                    SetLastError(ERROR_SUCCESS);
+                    value = static_cast<DWORD>(GetWindowLong(window, index));
+                    return value != 0 || GetLastError() == ERROR_SUCCESS;
+                }
+
+                bool WriteWindowStyle(HWND window, int index, DWORD value)
+                {
+                    SetLastError(ERROR_SUCCESS);
+                    return SetWindowLong(window, index, static_cast<LONG>(value)) != 0 || GetLastError() == ERROR_SUCCESS;
+                }
+
                 bool IsWindowsKeyRepeat(WPARAM wParam, uint32_t vk, LPARAM lParam, const WindowsKeyRepeatGate &gate)
                 {
                     if ((lParam & 0x40000000) == 0)
@@ -165,13 +186,44 @@ namespace NorvesLib
                         SetCursor(nullptr);return TRUE;
                     }
                     break;
+                case WM_GETMINMAXINFO:
+                    if (pThis && pThis->m_WindowMode == Engine::WindowMode::Windowed)
+                    {
+                        int frameWidth = 0;
+                        int frameHeight = 0;
+                        pThis->GetFrameSize(GetDpiForWindow(hWnd), frameWidth, frameHeight);
+                        auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+                        limits->ptMinTrackSize = {Engine::MinClientWidth + frameWidth, Engine::MinClientHeight + frameHeight};
+                        return 0;
+                    }
+                    break;
+
+                case WM_SYSCOMMAND:
+                    if (pThis && pThis->m_WindowMode == Engine::WindowMode::Borderless)
+                    {
+                        const WPARAM command = wParam & 0xFFF0;
+                        if (command == SC_SCREENSAVE || command == SC_MONITORPOWER)
+                        {
+                            return 0;
+                        }
+                    }
+                    break;
+
                 case WM_DPICHANGED:
                 {
                     if (!pThis || !pThis->m_bIgnoreSuggestedDpiRect)
                     {
-                        const RECT& rect = *reinterpret_cast<const RECT*>(lParam);
-                        SetWindowPos(hWnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                                     SWP_NOZORDER | SWP_NOACTIVATE);
+                        if (pThis && pThis->m_WindowMode == Engine::WindowMode::Borderless)
+                        {
+                            // DPI に応じた拡縮ではモニターの端が合わなくなる。
+                            pThis->SetWindowMode(Engine::WindowMode::Borderless);
+                        }
+                        else
+                        {
+                            const RECT& rect = *reinterpret_cast<const RECT*>(lParam);
+                            SetWindowPos(hWnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                                         SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
                     }
                     if (pThis)
                     {
@@ -198,8 +250,22 @@ namespace NorvesLib
                     }
                     [[fallthrough]];
                 case WM_MOVE:
+                    if (pThis)
+                    {
+                        (void)pThis->ApplyCursorMode(true);
+                    }
+                    break;
+
                 case WM_DISPLAYCHANGE:
-                    if(pThis) (void)pThis->ApplyCursorMode(true);
+                    if (pThis)
+                    {
+                        // 再配置で届く WM_MOVE や WM_SIZE からは再配置しない。
+                        if (pThis->m_WindowMode == Engine::WindowMode::Borderless)
+                        {
+                            pThis->SetWindowMode(Engine::WindowMode::Borderless);
+                        }
+                        (void)pThis->ApplyCursorMode(true);
+                    }
                     break;
 
                 case WM_INPUT:
@@ -724,45 +790,200 @@ namespace NorvesLib
                 return true;
             }
 
-            bool WindowsWindow::ApplyWindowRect(const Engine::DisplayRect& rect)
+            bool WindowsWindow::ApplyWindowRect(const Engine::DisplayRect& rect, HWND insertAfter, UINT flags)
             {
-                // 指定先の DPI で外枠を計算済みなので、移動中の WM_DPICHANGED で物理 px を再調整させない。
+                // 移動先の物理 px で指定済みなので、途中の WM_DPICHANGED で矩形を変えさせない。
                 const bool bPrevious = m_bIgnoreSuggestedDpiRect;
                 m_bIgnoreSuggestedDpiRect = true;
-                const BOOL bApplied = SetWindowPos(m_hWnd, nullptr, rect.Left, rect.Top, rect.GetWidth(), rect.GetHeight(),
-                                                  SWP_NOZORDER | SWP_NOACTIVATE);
+                const BOOL bApplied = SetWindowPos(m_hWnd, insertAfter, rect.Left, rect.Top, rect.GetWidth(), rect.GetHeight(), flags);
                 m_bIgnoreSuggestedDpiRect = bPrevious;
-                return bApplied && ReadClientSize(m_width, m_height);
+                return bApplied != FALSE;
+            }
+
+            bool WindowsWindow::ApplyBorderlessRect(const Engine::MonitorInfo& monitor)
+            {
+                if (!ApplyWindowRect(Engine::Detail::ComputeBorderlessRect(monitor), HWND_TOP,
+                                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOACTIVATE))
+                {
+                    LogWindowModeFailure("SetWindowPos", "モニター全体に窓を合わせられませんでした");
+                    return false;
+                }
+                m_WindowMode = Engine::WindowMode::Borderless;
+                if (!ReadClientSize(m_width, m_height))
+                {
+                    LogWindowModeFailure("GetClientRect", "窓の実寸を取得できませんでした");
+                    return false;
+                }
+                return true;
+            }
+
+            bool WindowsWindow::RestoreWindowedPlacement()
+            {
+                // 作成直後に保存した窓でも、復元時点の表示・非表示を保つ。
+                const bool bVisible = IsWindowVisible(m_hWnd) != FALSE;
+                // 最大化済みの印があると SetWindowPlacement が最大化時の寸法を適用しない。
+                // 最大化・最小化の状態は showCmd で復元する。
+                const DWORD baseStyle = m_WindowedStyle & ~(WS_MAXIMIZE | WS_MINIMIZE);
+                const DWORD style = bVisible ? baseStyle | WS_VISIBLE : baseStyle & ~WS_VISIBLE;
+                WINDOWPLACEMENT placement = m_WindowedPlacement;
+                if (!bVisible)
+                {
+                    placement.showCmd = SW_HIDE;
+                }
+                else if (placement.showCmd == SW_HIDE)
+                {
+                    placement.showCmd = SW_SHOWNORMAL;
+                }
+
+                if (!WriteWindowStyle(m_hWnd, GWL_STYLE, style) ||
+                    !WriteWindowStyle(m_hWnd, GWL_EXSTYLE, m_WindowedExStyle))
+                {
+                    LogWindowModeFailure("SetWindowLong", "窓のスタイルを復元できませんでした");
+                    return false;
+                }
+
+                // 保存したモニターに戻る途中でボーダレスの矩形を当て直さない。
+                const bool bPrevious = m_bIgnoreSuggestedDpiRect;
+                m_bIgnoreSuggestedDpiRect = true;
+                const BOOL bPlaced = SetWindowPlacement(m_hWnd, &placement);
+                const BOOL bApplied = bPlaced && SetWindowPos(m_hWnd, nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+                m_bIgnoreSuggestedDpiRect = bPrevious;
+                if (!bApplied)
+                {
+                    LogWindowModeFailure(bPlaced ? "SetWindowPos" : "SetWindowPlacement", "窓の位置と外枠を復元できませんでした");
+                    return false;
+                }
+                m_WindowMode = Engine::WindowMode::Windowed;
+                if (!ReadClientSize(m_width, m_height))
+                {
+                    LogWindowModeFailure("GetClientRect", "窓の実寸を取得できませんでした");
+                    return false;
+                }
+                return true;
+            }
+
+            bool WindowsWindow::SetWindowMode(Engine::WindowMode mode)
+            {
+                if (!m_hWnd || IsIconic(m_hWnd))
+                {
+                    return false;
+                }
+                if (mode == Engine::WindowMode::Windowed)
+                {
+                    return m_WindowMode == mode || RestoreWindowedPlacement();
+                }
+
+                Engine::MonitorInfo monitor;
+                if (!ReadMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), monitor))
+                {
+                    LogWindowModeFailure("ReadMonitorInfo", "表示先のモニターを取得できませんでした");
+                    return false;
+                }
+                if (m_WindowMode == Engine::WindowMode::Borderless)
+                {
+                    // モニター移動や解像度変更の後も、復元先を変えずに画面全体を覆う。
+                    return ApplyBorderlessRect(monitor);
+                }
+
+                m_WindowedPlacement.length = sizeof(m_WindowedPlacement);
+                if (!GetWindowPlacement(m_hWnd, &m_WindowedPlacement) ||
+                    !ReadWindowStyle(m_hWnd, GWL_STYLE, m_WindowedStyle) ||
+                    !ReadWindowStyle(m_hWnd, GWL_EXSTYLE, m_WindowedExStyle))
+                {
+                    LogWindowModeFailure("SavePlacement", "窓の位置とスタイルを保存できませんでした");
+                    return false;
+                }
+
+                // 最大化の記録は復元用に残し、ボーダレスの窓自体は最大化しない。
+                if (IsZoomed(m_hWnd))
+                {
+                    ShowWindow(m_hWnd, SW_RESTORE);
+                }
+                const DWORD style = (m_WindowedStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX |
+                                                          WS_MAXIMIZE | WS_MINIMIZE)) | WS_POPUP;
+                const DWORD exStyle = m_WindowedExStyle & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE);
+                if (!WriteWindowStyle(m_hWnd, GWL_STYLE, style) || !WriteWindowStyle(m_hWnd, GWL_EXSTYLE, exStyle))
+                {
+                    LogWindowModeFailure("SetWindowLong", "ボーダレスのスタイルを設定できませんでした");
+                    RestoreWindowedPlacement();
+                    return false;
+                }
+                if (!ApplyBorderlessRect(monitor))
+                {
+                    RestoreWindowedPlacement();
+                    return false;
+                }
+                return true;
             }
 
             bool WindowsWindow::Create(const String &title, int width, int height)
             {
-                // タイトルと寸法を保存
-                m_title = title;
-                m_width = width;
-                m_height = height;
+                // 3 引数の呼び出しでは従来どおり主画面全体の中央に指定寸法で作る。
+                WindowCreateDesc desc;
+                desc.ClientWidth = width;
+                desc.ClientHeight = height;
+                desc.bFitToWorkArea = false;
+                return CreateInternal(title, desc, nullptr);
+            }
 
-                // ウィンドウクラスの登録
+            bool WindowsWindow::Create(const String& title, const WindowCreateDesc& desc)
+            {
+                Engine::MonitorInfo monitor;
+                HMONITOR target = FindMonitor(desc.MonitorDeviceName, monitor);
+                if (!target && desc.MonitorDeviceName[0])
+                {
+                    LOG_INFO("WINDOW_MONITOR_UNKNOWN monitor=%.*s 指定のモニターが見つからないため主モニターを使います",
+                             static_cast<int>(sizeof(desc.MonitorDeviceName)), desc.MonitorDeviceName);
+                    target = FindMonitor(nullptr, monitor);
+                }
+                return CreateInternal(title, desc, target ? &monitor : nullptr);
+            }
+
+            bool WindowsWindow::CreateInternal(const String& title, const WindowCreateDesc& desc,
+                                               const Engine::MonitorInfo* monitor)
+            {
+                m_WindowMode = Engine::WindowMode::Windowed;
+                m_title = title;
                 if (!RegisterWindowClass())
                 {
                     return false;
                 }
 
-                // ウィンドウスタイルの設定
                 DWORD style = WS_OVERLAPPEDWINDOW;
-                DWORD exStyle = WS_EX_APPWINDOW | WS_EX_WINDOWEDGE;
+                if (!desc.bResizable)
+                {
+                    style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+                }
+                const DWORD exStyle = WS_EX_APPWINDOW | WS_EX_WINDOWEDGE;
+                const UINT dpi = monitor ? monitor->Dpi : GetDpiForSystem();
+                Engine::ClientSize size{desc.ClientWidth, desc.ClientHeight};
+                if (monitor && desc.bFitToWorkArea)
+                {
+                    int frameWidth = 0;
+                    int frameHeight = 0;
+                    AdjustWindowSize(style, exStyle, dpi, frameWidth, frameHeight);
+                    size = Engine::Detail::FitClientSizeToWorkArea(size, monitor->WorkRect, frameWidth, frameHeight);
+                }
+                m_width = size.Width;
+                m_height = size.Height;
+                int windowWidth = size.Width;
+                int windowHeight = size.Height;
+                AdjustWindowSize(style, exStyle, dpi, windowWidth, windowHeight);
 
-                // ウィンドウサイズの調整
-                int windowWidth = width;
-                int windowHeight = height;
-                const UINT systemDpi = GetDpiForSystem();
-                AdjustWindowSize(style, exStyle, systemDpi, windowWidth, windowHeight);
-
-                // ウィンドウの中央配置のための座標計算
-                int screenWidth = GetSystemMetrics(SM_CXSCREEN);
-                int screenHeight = GetSystemMetrics(SM_CYSCREEN);
-                int posX = (screenWidth - windowWidth) / 2;
-                int posY = (screenHeight - windowHeight) / 2;
+                int posX;
+                int posY;
+                if (monitor)
+                {
+                    const auto rect = Engine::Detail::CenterRectInWorkArea(monitor->WorkRect, windowWidth, windowHeight);
+                    posX = rect.Left;
+                    posY = rect.Top;
+                }
+                else
+                {
+                    posX = (GetSystemMetrics(SM_CXSCREEN) - windowWidth) / 2;
+                    posY = (GetSystemMetrics(SM_CYSCREEN) - windowHeight) / 2;
+                }
 
                 // ウィンドウの作成
                 m_hWnd = CreateWindowEx(
@@ -787,21 +1008,24 @@ namespace NorvesLib
                 }
 
                 const UINT windowDpi = GetDpiForWindow(m_hWnd);
-                if (windowDpi != systemDpi)
+                if (windowDpi != dpi)
                 {
-                    windowWidth = width;
-                    windowHeight = height;
+                    windowWidth = size.Width;
+                    windowHeight = size.Height;
                     AdjustWindowSize(style, exStyle, windowDpi, windowWidth, windowHeight);
                     SetWindowPos(m_hWnd, nullptr, 0, 0, windowWidth, windowHeight,
                                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 }
 
-                RECT clientRect{};
-                if (GetClientRect(m_hWnd, &clientRect))
+                if (ReadClientSize(m_width, m_height))
                 {
-                    m_width = clientRect.right - clientRect.left;
-                    m_height = clientRect.bottom - clientRect.top;
                     LOG_INFO("WindowsWindow dpi=%u client=%dx%d", windowDpi, m_width, m_height);
+                }
+
+                // 表示前に通常の窓の位置を保存し、切り替えに失敗しても作成済みの窓を使う。
+                if (desc.Mode == Engine::WindowMode::Borderless && !SetWindowMode(desc.Mode))
+                {
+                    LOG_WARNING("WINDOW_BORDERLESS_CREATE_FAILED ボーダレスに切り替えられませんでした");
                 }
                 return true;
             }
@@ -923,7 +1147,7 @@ namespace NorvesLib
                     Resize(width, height);
                     return true;
                 }
-                if (IsIconic(m_hWnd))
+                if (m_WindowMode == Engine::WindowMode::Borderless || IsIconic(m_hWnd))
                 {
                     return false;
                 }
@@ -959,7 +1183,8 @@ namespace NorvesLib
                 const int windowHeight = size.Height + frameHeight;
                 const int left = std::max(work.Left, std::min<int>(window.left, work.Right - windowWidth));
                 const int top = std::max(work.Top, std::min<int>(window.top, work.Bottom - windowHeight));
-                return ApplyWindowRect({left, top, left + windowWidth, top + windowHeight});
+                return ApplyWindowRect({left, top, left + windowWidth, top + windowHeight}) &&
+                       ReadClientSize(m_width, m_height);
             }
 
             bool WindowsWindow::MoveToMonitor(const char* deviceName)
@@ -969,6 +1194,15 @@ namespace NorvesLib
                 if (!target || !m_hWnd)
                 {
                     return false;
+                }
+                if (m_WindowMode == Engine::WindowMode::Borderless)
+                {
+                    // 最小化中は実寸を取得できないので、移動前に窓を戻す。
+                    if (IsIconic(m_hWnd))
+                    {
+                        ShowWindow(m_hWnd, SW_RESTORE);
+                    }
+                    return ApplyBorderlessRect(destination);
                 }
                 if (target == MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST))
                 {
@@ -990,7 +1224,8 @@ namespace NorvesLib
                 const auto& work = destination.WorkRect;
                 const auto size = Engine::Detail::FitClientSizeToWorkArea(current, work, frameWidth, frameHeight);
                 return ApplyWindowRect(Engine::Detail::CenterRectInWorkArea(
-                    work, size.Width + frameWidth, size.Height + frameHeight));
+                    work, size.Width + frameWidth, size.Height + frameHeight)) &&
+                       ReadClientSize(m_width, m_height);
             }
 
             bool WindowsWindow::IsActive() const
