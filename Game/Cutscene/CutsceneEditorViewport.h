@@ -42,7 +42,7 @@ namespace Game::Cutscene
             bool operator==(const CameraKeyTarget&) const = default;
         };
 
-        static CameraKeyTarget FindCameraKeyTarget(const CutsceneEditorState& state, NorvesLib::Modules::Cinematic::TimelineTick tick);
+        static CameraKeyTarget FindCameraKeyTarget(const CutsceneEditorState& state);
         void DrawCameraKeyButton(const CutsceneEditorState& state);
         void WriteCameraKey(CutsceneEditorState& state);
         void InitializeCamera(const NorvesLib::Modules::Cinematic::CameraDirector& director);

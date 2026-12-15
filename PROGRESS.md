@@ -15770,3 +15770,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前の節と同じ（`Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る）。
 - Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
 - Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
+- U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)

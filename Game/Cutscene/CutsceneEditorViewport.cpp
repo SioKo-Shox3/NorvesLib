@@ -144,23 +144,24 @@ namespace Game::Cutscene
         }
     } // namespace
 
-    CutsceneEditorViewport::CameraKeyTarget CutsceneEditorViewport::FindCameraKeyTarget(const CutsceneEditorState& state, TimelineTick tick)
+    CutsceneEditorViewport::CameraKeyTarget CutsceneEditorViewport::FindCameraKeyTarget(const CutsceneEditorState& state)
     {
+        const TimelineTick previewTick = state.Playhead;
+        const TimelineTick keyTick = state.Model.SnapTick(previewTick);
         const auto& tracks = state.Model.GetTimeline().Tracks;
         const auto revision = state.Model.GetRevision();
         const auto selected = state.SelectedTrack;
         if (selected >= 0 && static_cast<size_t>(selected) < tracks.size() && tracks[selected].Kind == TimelineTrackKind::Camera)
-            return {selected, FindShot(tracks[selected].Camera, tick), revision};
+            return {selected, FindShot(tracks[selected].Camera, keyTick), revision};
 
-        // プレビューの再生順で探し、書き込みには文書のトラック番号を使う。
+        // プレビューと同じ再生位置でトラックを決め、その中でスナップ後の時刻を含むショットを探す。
         for (size_t i = 0; i < tracks.size(); ++i)
         {
             const auto& track = tracks[i];
             if (track.Kind != TimelineTrackKind::Camera || !IsCutsceneEditorTrackPreviewed(state, i))
                 continue;
-            const auto shot = FindShot(track.Camera, tick);
-            if (shot >= 0)
-                return {static_cast<int32_t>(i), shot, revision};
+            if (FindShot(track.Camera, previewTick) >= 0)
+                return {static_cast<int32_t>(i), FindShot(track.Camera, keyTick), revision};
         }
         return {-1, -1, revision};
     }
@@ -168,7 +169,7 @@ namespace Game::Cutscene
     void CutsceneEditorViewport::WriteCameraKey(CutsceneEditorState& state)
     {
         const TimelineTick tick = state.Model.SnapTick(state.Playhead);
-        const auto target = FindCameraKeyTarget(state, tick);
+        const auto target = FindCameraKeyTarget(state);
         const auto track = target.Track;
         const auto shot = target.Shot;
         if (track >= 0 && IsTrackLocked(state, track))
@@ -410,7 +411,7 @@ namespace Game::Cutscene
         if (!pressed && !ImGui::IsPopupOpen(popup))
             return;
 
-        const auto target = FindCameraKeyTarget(state, state.Model.SnapTick(state.Playhead));
+        const auto target = FindCameraKeyTarget(state);
         const auto* shot = target.Shot < 0 ? nullptr : &state.Model.GetTimeline().Tracks[target.Track].Camera.Shots[target.Shot];
         if (pressed)
         {
