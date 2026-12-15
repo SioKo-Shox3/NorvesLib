@@ -38,8 +38,9 @@ namespace NorvesLib::Modules::AI
         bool m_bHolding = true;
     };
 
-    /// GameThread 専用。視線と表情を Animator に渡し、遷移要求が成功したクリップ名を記録する。
-    void ApplyExpressionToAnimator(Core::Component::AnimatorComponent& animator, const AnimalExpressionState& state,
-                                   int32_t lookPriority, float strideScale, const StanceToClipTable& stances,
-                                   Core::Identity& inOutRequestedClip);
+    /// ゲームスレッドで表情を Animator に渡し、選んだ姿勢と受理されたクリップ名、視線の優先度を記録する。
+    void ApplyExpressionToAnimator(Core::Component::AnimatorComponent& animator, AnimalExpressionState& state,
+                                   EAnimalStance requestedStance, int32_t lookPriority, float strideScale,
+                                   const StanceToClipTable& stances, Core::Identity& inOutRequestedClip,
+                                   int32_t& inOutAppliedLookPriority);
 } // namespace NorvesLib::Modules::AI

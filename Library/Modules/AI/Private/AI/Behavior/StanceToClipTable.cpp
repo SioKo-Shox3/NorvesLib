@@ -2,7 +2,6 @@
 #include "AI/Behavior/StanceToClipTable.h"
 
 #include "AI/Behavior/BehaviorJson.h"
-#include <initializer_list>
 
 namespace NorvesLib::Modules::AI
 {
@@ -17,30 +16,25 @@ namespace NorvesLib::Modules::AI
 
     EAnimalStance StanceToClipTable::Resolve(EAnimalStance requested, Core::Identity& outClip) const
     {
-        const auto firstAvailable = [&](std::initializer_list<EAnimalStance> candidates)
-        {
-            for (const auto stance : candidates)
-            {
-                const auto& clip = m_Clips[static_cast<uint32_t>(stance)];
-                if (clip.IsValid())
-                {
-                    outClip = clip;
-                    return stance;
-                }
-            }
-            outClip = Core::Identity{};
-            return requested;
-        };
+        return Resolve(requested, outClip, [](Core::Identity) { return true; });
+    }
 
+    Core::Container::Span<const EAnimalStance> StanceToClipTable::Candidates(EAnimalStance requested)
+    {
         using enum EAnimalStance;
+        static constexpr EAnimalStance stand[] = {Stand};
+        static constexpr EAnimalStance alert[] = {Alert, Stand};
+        static constexpr EAnimalStance sit[] = {Sit, Lie, Stand};
+        static constexpr EAnimalStance lie[] = {Lie, Sit, Stand};
+        static constexpr EAnimalStance cower[] = {Cower, Lie, Sit, Alert, Stand};
         switch (requested)
         {
-        case Stand: return firstAvailable({Stand});
-        case Alert: return firstAvailable({Alert, Stand});
-        case Sit:   return firstAvailable({Sit, Lie, Stand});
-        case Lie:   return firstAvailable({Lie, Sit, Stand});
-        case Cower: return firstAvailable({Cower, Lie, Sit, Alert, Stand});
-        default:    return firstAvailable({});
+        case Stand: return stand;
+        case Alert: return alert;
+        case Sit:   return sit;
+        case Lie:   return lie;
+        case Cower: return cower;
+        default:    return {};
         }
     }
 

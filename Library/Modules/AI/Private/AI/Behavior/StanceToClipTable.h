@@ -22,7 +22,26 @@ namespace NorvesLib::Modules::AI
         /// 使用できる最も近い姿勢とクリップを返す。候補がなければ要求した姿勢を返し、outClip を空にする。
         EAnimalStance Resolve(EAnimalStance requested, Core::Identity& outClip) const;
 
+        /// クリップ名が設定され、呼び出し側が使用できると判定した候補に絞る。
+        template <typename Predicate>
+        EAnimalStance Resolve(EAnimalStance requested, Core::Identity& outClip, Predicate isAvailable) const
+        {
+            for (const auto stance : Candidates(requested))
+            {
+                const auto& clip = m_Clips[static_cast<uint32_t>(stance)];
+                if (clip.IsValid() && isAvailable(clip))
+                {
+                    outClip = clip;
+                    return stance;
+                }
+            }
+            outClip = {};
+            return requested;
+        }
+
     private:
+        static Core::Container::Span<const EAnimalStance> Candidates(EAnimalStance requested);
+
         Core::Identity m_Clips[kAnimalStanceCount];
     };
 

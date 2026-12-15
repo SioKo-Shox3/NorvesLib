@@ -23,10 +23,12 @@ namespace NorvesLib::Modules::AI
         Core::Identity KeyVisible, KeyStrength, KeyAwareness, KeyLastKnownPos, KeyHasLastKnownPos, KeySinceSeconds;
         Core::Identity KeyDistance, KeySpeed, KeyApproachSpeed, KeyStillSeconds, KeyEntity;
 
-        // 前回の判断時の位置と距離から、対象の速さと接近速度を求める。
+        // 前回の観測時の位置と距離から、対象の速さと接近速度を求める。
         Math::Vector3 PreviousPosition;
         bool bHasPreviousPosition = false;
         float PreviousDistance = -1.0f;
+        uint32_t PreviousUpdateCount = 0;
+        double PreviousObservationTime = 0.0; ///< 前回の観測時刻（BrainSystem と同じ時計での秒数）。
         BrainTargetView View;
     };
 
@@ -57,6 +59,7 @@ namespace NorvesLib::Modules::AI
         Core::Identity RequestedStanceClip;
         uint64_t AnimatorChildId = 0; ///< Animator を持つ子の ObjectId。
         uint64_t AnimatorId = 0; ///< 姿勢を要求した Animator の部品番号。
+        int32_t AppliedLookPriority = -1; ///< Animator に視線を登録した優先度。未登録は -1。
         NorvesLib::Random::RandomStream Rng;
         double NextDecisionTime = 0.0;
         double LastDecisionTime = -1.0;

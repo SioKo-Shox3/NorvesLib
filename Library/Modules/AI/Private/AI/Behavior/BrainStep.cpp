@@ -83,7 +83,7 @@ namespace NorvesLib::Modules::AI
         }
 
         void UpdateTarget(BrainTargetSlot& slot, const Core::World& world, const PerceptionMemory* memory,
-                          const Vector3& self, float dt, Blackboard& board)
+                          const Vector3& self, float dt, double now, Blackboard& board)
         {
             BrainTargetView view;
             view.Slot = slot.Slot;
@@ -103,28 +103,47 @@ namespace NorvesLib::Modules::AI
             }
 
             const bool sameTarget = view.ObjectId != 0 && view.ObjectId == slot.View.ObjectId;
-            if (sameTarget && view.bVisible && view.bHasLastKnownPos && slot.bHasPreviousPosition && dt > 0.0f)
+            const bool newObservation = memory &&
+                (!slot.bHasPreviousPosition || memory->UpdateCount != slot.PreviousUpdateCount);
+            if (sameTarget && memory && !newObservation)
             {
-                const Vector3 velocity((view.LastKnownPos.x - slot.PreviousPosition.x) / dt, 0.0f,
-                                       (view.LastKnownPos.z - slot.PreviousPosition.z) / dt);
-                const float speed = std::hypot(velocity.x, velocity.z);
-                if (std::isfinite(speed))
+                // 同じ観測を使う判断では、速度も次の観測の基準も変えない。
+                view.Velocity = slot.View.Velocity;
+                view.Speed = slot.View.Speed;
+                view.ApproachSpeed = slot.View.ApproachSpeed;
+            }
+            else
+            {
+                const float age = memory ? std::max(0.0f, FiniteOr(memory->SinceUpdateSeconds, 0.0f)) : 0.0f;
+                const double observationTime = now - age;
+                const double elapsed = slot.bHasPreviousPosition ? observationTime - slot.PreviousObservationTime : 0.0;
+                if (sameTarget && newObservation && view.bVisible && view.bHasLastKnownPos &&
+                    std::isfinite(elapsed) && elapsed > 1.0e-3)
                 {
-                    view.Velocity = velocity;
-                    view.Speed = speed;
+                    const float seconds = static_cast<float>(elapsed);
+                    const Vector3 velocity((view.LastKnownPos.x - slot.PreviousPosition.x) / seconds, 0.0f,
+                                           (view.LastKnownPos.z - slot.PreviousPosition.z) / seconds);
+                    const float speed = std::hypot(velocity.x, velocity.z);
+                    if (std::isfinite(speed))
+                    {
+                        view.Velocity = velocity;
+                        view.Speed = speed;
+                    }
+                    if (view.Distance >= 0.0f && slot.PreviousDistance >= 0.0f)
+                    {
+                        view.ApproachSpeed = FiniteOr((slot.PreviousDistance - view.Distance) / seconds, 0.0f);
+                    }
                 }
-                if (view.Distance >= 0.0f && slot.PreviousDistance >= 0.0f)
-                {
-                    view.ApproachSpeed = FiniteOr((slot.PreviousDistance - view.Distance) / dt, 0.0f);
-                }
+                slot.PreviousPosition = view.LastKnownPos;
+                slot.bHasPreviousPosition = sameTarget && view.bHasLastKnownPos;
+                slot.PreviousDistance = view.Distance;
+                slot.PreviousUpdateCount = memory ? memory->UpdateCount : 0;
+                slot.PreviousObservationTime = observationTime;
             }
             if (view.ObjectId != 0 && view.Speed < kStillSpeed)
             {
                 view.StillSeconds = (sameTarget ? slot.View.StillSeconds : 0.0f) + dt;
             }
-            slot.PreviousPosition = view.LastKnownPos;
-            slot.bHasPreviousPosition = view.bHasLastKnownPos;
-            slot.PreviousDistance = view.Distance;
             slot.View = view;
 
             board.SetBool(slot.KeyVisible, view.bVisible);
@@ -390,9 +409,11 @@ namespace NorvesLib::Modules::AI
                 {
                     state.AnimatorId = animator->GetComponentId();
                     state.RequestedStanceClip = {};
+                    state.AppliedLookPriority = -1;
                 }
-                ApplyExpressionToAnimator(*animator, state.ExpressionOut, archetype.LookPriority,
-                                          archetype.Motion.StrideScale, archetype.Stances, state.RequestedStanceClip);
+                ApplyExpressionToAnimator(*animator, state.ExpressionOut, state.LastOutput.StanceRequest,
+                                          archetype.LookPriority, archetype.Motion.StrideScale, archetype.Stances,
+                                          state.RequestedStanceClip, state.AppliedLookPriority);
             }
         }
     } // namespace
@@ -413,7 +434,7 @@ namespace NorvesLib::Modules::AI
         m_TargetViews.clear();
         for (auto& slot : state.Targets)
         {
-            UpdateTarget(slot, world, memory, position, dt, state.Board);
+            UpdateTarget(slot, world, memory, position, dt, m_Time, state.Board);
             m_TargetViews.push_back(slot.View);
         }
 
