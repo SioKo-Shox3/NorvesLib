@@ -15752,3 +15752,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput` を Debug で回し、視点ごとに Game が起動して `capture_mode` が `per_view` になり、各起動の Game.log に `INPUT_SESSION_START replay=1` が出ること。`--fixed-frame-dt=1/30` で読み込み待ちが長いシーンを記録・再生し、`Scripts/Test-InputReplay.ps1` の比較が pass になること。
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: 前の実行枠（NorvesLib-8）で返ったまま取り込めなかった U29・U30 の差分を保全し、同じ中身を U31・U32 で当て直した（結果のハッシュも前と同じ）。
+- U34 -GameArgs の --capture-views も入力の再生では起動前に拒む（U33 の渡し直し・完了条件 1）、Game をビルドで確かめる: 着地(直し 0 回)

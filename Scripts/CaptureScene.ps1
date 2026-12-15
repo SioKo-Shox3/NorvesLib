@@ -19,7 +19,7 @@
 # 荒野の --wasteland-finest-lod のように、視点を続けて撮ると常駐が置き場の上限に当たって追い出しと読み直しが続く撮影に使う）。
 # どちらで撮ったかは metrics.json の capture_mode（multi_view・per_view）と、視点ごとの capture_run（起動の名前）に入る。
 # -InputReplay <file> で入力を再生するときは、-Views を省いても視点ごとに Game を起動する。
-# Release では使えない。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本と併用すると、Game の起動前に失敗する。
+# Release では使えない。atmosphere-dump、cloud-dump、-GameArgs の capture-views、撮影の段取りを含むカメラの台本と併用すると、Game の起動前に失敗する。
 # 起動ごとにログを確認し、INPUT_SESSION_START replay=1 が無ければ撮影を失敗とする。
 # -CaptureFrames 120,300 を併せると、読み込みが落ち着いてから 120、300 枚目の描画を <視点>-f120.png、<視点>-f300.png に保存する。
 # powershell -File で呼ぶときも -CaptureFrames 120,300 と指定できる。
@@ -591,9 +591,9 @@ foreach ($argument in $extraArguments)
         }
     }
 }
-if ($InputReplay -and $useMultiView)
+if ($InputReplay -and ($useMultiView -or ($extraArguments -match '^--capture-views(=|$)')))
 {
-    Write-Output 'CAPTURE_SCENE result=fail reason=replay_requires_per_view（入力の再生には視点ごとの起動が必要です。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本とは併用できません）'
+    Write-Output 'CAPTURE_SCENE result=fail reason=replay_requires_per_view（入力の再生には視点ごとの起動が必要です。atmosphere-dump、cloud-dump、-GameArgs の capture-views、撮影の段取りを含むカメラの台本とは併用できません）'
     exit 1
 }
 
