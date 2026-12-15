@@ -92,6 +92,11 @@ namespace NorvesLib::Modules::Cinematic
         Math::Quaternion Rotation;
         bool bHasVisibility = false;
         bool bVisible = true;
+        /// このアクターのアニメーショントラックにクリップが一つでもあれば、評価時刻にかかわらず true。
+        bool bHasAnimation = false;
+        /// 全トラックから重みが正のクリップを集める。該当するものがなければ、評価時刻までに
+        /// 最後に終了したクリップの終端を重み 1 で一つだけ返す。終了時刻が同じなら後のトラックを、
+        /// 同じトラックなら後のクリップを優先する。終了したクリップもなければ空のままにする。
         Container::VariableArray<EvaluatedAnimationClip> Clips;
     };
 
@@ -146,7 +151,8 @@ namespace NorvesLib::Modules::Cinematic
     namespace TimelineEvaluator
     {
         /// 前回の出力と再生順によらず、指定 tick の全状態を書き直す。時刻は丸めず、
-        /// チャンネルは端の値を保ち、ショット・クリップ・字幕はそれぞれの区間外で無効になる。
+        /// チャンネルは端の値を保ち、アニメーションは EvaluatedActor::Clips の規則に従う。
+        /// ショットと字幕はそれぞれの区間外で無効になる。
         void Evaluate(const Timeline& timeline, TimelineTick tick, EvaluatedFrame& outFrame);
 
         /// [fromTick, toTick) のイベント・音声・制御・寿命の項目で出力を置き換える。

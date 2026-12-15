@@ -16201,3 +16201,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Core.lib と Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、HEAD c4fefe277 のきれいな作業ツリーで記録)。試験の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
 - Notes: ルートのボリューム(233G)の空きが 44M〜1G の間で動いている。並列ワーカーのビルドがリンクで落ちることがあるので、消すものを人が決める必要がある。
 - U16 スキップは経路を集めるだけにし、終端の状態を書いてから onSkip=run の event と音を送る（分岐は一時の上書きの表で途中の set を読む）: 着地(直し 0 回)
+- U18 評価器がクリップの隙間で直前のクリップの終端の姿勢を保ち、アクターがアニメーションの対象かを出す: 着地(直し 0 回)
