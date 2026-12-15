@@ -9332,7 +9332,7 @@
   危険地帯（GBuffer・RHI/Vulkan・RenderThread・Public API）なので評価者を通す。共有のファイル（`GBufferPass.cpp`・`SceneRenderer.cpp`・`Test/Core/Rendering/CMakeLists.txt`）は差分を小さくする。試験を足す理由: 接線の符号・回転の取り違えは法線マップの凹凸が逆になるだけで、エラーもログも出ず、撮影でも見分けにくい。UNCERTAIN: 通常のメッシュの GPU の資源の置き場（`MeshResources` か `ProceduralMeshGpuStore` か）は、着手時に `MeshTypes.h` の `MeshCreateInfo` の利用者を grep して決める（paths の 2 つは推定）。
 
 ## G17-GR33-VISBUFFER-MEGA: MegaGeometry と可視バッファの解決が拡張の頂点を読み、取り込んだ静的モデルとスキンの法線マップを頂点の接線で解く
-- status: todo
+- status: blocked
 - after: G17-GR33-RASTER-STREAM, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR33
 - needs-gr: GR26
