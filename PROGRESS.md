@@ -16430,3 +16430,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: 環境音などのループが鳴るシーンで、ヘッドホンを抜くか Windows の既定の出力を切り替えると、約 0.5 秒後に Game.log に `AUDIO_DEVICE reinit=ok` が出て、ループの音が新しい装置で鳴り直す。出力の装置を全部無効にすると `AUDIO_DEVICE reinit=failed` が出て音なしで続き、有効に戻すと鳴る。撮影・計測の確かめは回さない決まり。
 - Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
 - U4 作り直しの後にバスと音量を戻せなければ音なしにする: 着地(直し 0 回)
+- U5 通知の登録が外れていたらゲームスレッドで間を空けて登録し直す: 着地(直し 0 回)

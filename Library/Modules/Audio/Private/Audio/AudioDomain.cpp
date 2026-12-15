@@ -51,6 +51,8 @@ namespace NorvesLib::Modules::Audio::Private
         constexpr float kMinFrequencyRatio = kAudioMinVoiceFrequencyRatio;
         // 続けて来る通知をまとめる間。根拠の無い仮の値。
         constexpr double kDeviceLostCoalesceSeconds = 0.5;
+        // 装置の変更通知を登録し直す間隔。秒数は仮の値。
+        constexpr double kDeviceNotifyRetrySeconds = 2.0;
 
         [[nodiscard]] constexpr bool CanControlVoice(AudioVoiceState state) noexcept
         {
@@ -667,6 +669,7 @@ namespace NorvesLib::Modules::Audio::Private
                             std::chrono::duration<double>(kDeviceLostCoalesceSeconds));
                     }
                 }
+                RetryDeviceNotificationIfNeeded(now);
                 if (m_bReinitScheduled && now >= m_ReinitDeadline)
                 {
                     m_bReinitScheduled = false;
@@ -807,6 +810,7 @@ namespace NorvesLib::Modules::Audio::Private
                 m_bInitialized = false;
                 m_bBackendSilent = false;
                 m_bReinitScheduled = false;
+                m_bNotifyRetryArmed = false;
                 return bBackendFailure ? AudioResult::BackendFailure : AudioResult::Success;
             }
 
@@ -882,8 +886,45 @@ namespace NorvesLib::Modules::Audio::Private
                 }
             }
 
+            void RetryDeviceNotificationIfNeeded(std::chrono::steady_clock::time_point now)
+            {
+                if ((!m_bInitialized && !m_bBackendSilent) || m_Backend->IsDeviceChangeNotificationActive())
+                {
+                    m_bNotifyRetryArmed = false;
+                    return;
+                }
+
+                constexpr auto retryInterval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(kDeviceNotifyRetrySeconds));
+                if (!m_bNotifyRetryArmed)
+                {
+                    m_bNotifyRetryArmed = true;
+                    m_NotifyRetryDeadline = now + retryInterval;
+                    return;
+                }
+                if (now < m_NotifyRetryDeadline)
+                {
+                    return;
+                }
+                if (!m_Backend->RetryDeviceChangeNotification())
+                {
+                    m_NotifyRetryDeadline = now + retryInterval;
+                    return;
+                }
+
+                m_bNotifyRetryArmed = false;
+                if (m_bBackendSilent)
+                {
+                    // 登録が外れていた間の装置変更を見逃していても、この Tick で今の出力を試す。
+                    m_bReinitScheduled = true;
+                    m_ReinitDeadline = now;
+                }
+            }
+
             void ReinitializeBackend()
             {
+                // Initialize で通知を登録し直すので、前の登録に対する再試行の予約を取り消す。
+                m_bNotifyRetryArmed = false;
                 DrainAndDestroyBackendVoices(/*bShutdownFollows=*/true);
                 m_Backend->Shutdown();
 
@@ -1259,6 +1300,8 @@ namespace NorvesLib::Modules::Audio::Private
             Thread::Atomic<uint64_t> m_DeviceLostEpoch{0}; ///< 未処理の装置変更通知の最大世代。0 は通知なし。
             bool m_bReinitScheduled = false;
             std::chrono::steady_clock::time_point m_ReinitDeadline{};
+            bool m_bNotifyRetryArmed = false; ///< 装置の変更通知の再登録を予約したか。
+            std::chrono::steady_clock::time_point m_NotifyRetryDeadline{}; ///< 次に登録を試す時刻。
             bool m_bBackendSilent = false; ///< 作り直しに失敗し、音なしで次の通知を待っている。
             uint64_t m_BackendResetCount = 0;
             Thread::Atomic<uint64_t> m_StaleEventCount{0};

@@ -149,7 +149,7 @@ namespace NorvesLib::Modules::Audio::Private
                 m_EventSink.Store(&eventSink);
                 m_ShutdownEpoch.Store(shutdownEpoch);
                 m_bAcceptingDeviceEvents.Store(true);
-                RegisterDeviceNotifications();
+                RegisterDeviceNotifications(/*bLogFailure=*/true);
 
                 IXAudio2* engine = nullptr;
                 if (FAILED(XAudio2Create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR)))
@@ -176,6 +176,31 @@ namespace NorvesLib::Modules::Audio::Private
                 m_Engine = engine;
                 m_MasteringVoice = masteringVoice;
                 return AudioResult::Success;
+            }
+
+            [[nodiscard]] bool IsDeviceChangeNotificationActive() const override
+            {
+                return m_DeviceEnumerator != nullptr;
+            }
+
+            bool RetryDeviceChangeNotification() override
+            {
+                if (m_EventSink.Load() == nullptr)
+                {
+                    return false;
+                }
+                if (IsDeviceChangeNotificationActive())
+                {
+                    return true;
+                }
+
+                RegisterDeviceNotifications(/*bLogFailure=*/false);
+                if (!IsDeviceChangeNotificationActive())
+                {
+                    return false;
+                }
+                LOG_INFO("AUDIO_DEVICE notify=restored 既定の音の出力の装置の変更を再び追えるようになりました。");
+                return true;
             }
 
             AudioResult CreateBus(AudioBusId bus, AudioBusId parent) override
@@ -704,7 +729,7 @@ namespace NorvesLib::Modules::Audio::Private
                 }
             }
 
-            void RegisterDeviceNotifications()
+            void RegisterDeviceNotifications(bool bLogFailure)
             {
                 if (m_DeviceEnumerator != nullptr)
                 {
@@ -730,8 +755,11 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                 }
                 UnregisterDeviceNotifications();
-                LOG_WARNING("AUDIO_DEVICE notify=unavailable hr=0x%08x 既定の音の出力の装置の変更を追えません。",
-                            static_cast<unsigned int>(hr));
+                if (bLogFailure)
+                {
+                    LOG_WARNING("AUDIO_DEVICE notify=unavailable hr=0x%08x 既定の音の出力の装置の変更を追えません。",
+                                static_cast<unsigned int>(hr));
+                }
             }
 
             void UnregisterDeviceNotifications()

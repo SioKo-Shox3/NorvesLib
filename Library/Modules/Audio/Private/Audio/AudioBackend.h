@@ -211,6 +211,18 @@ namespace NorvesLib::Modules::Audio::Private
         /// 初期化に失敗しても、次の装置変更で再試行できるように通知の登録を残してよい。
         /// 残した登録は Shutdown で外す。
         virtual AudioResult Initialize(IAudioBackendEventSink& eventSink, uint64_t shutdownEpoch) = 0;
+        /// 既定の出力装置の変更通知を受け取れるときに true を返す。通知機能を持たない場合も既定で true を返す。
+        /// Initialize から Shutdown までの間にゲームスレッドから呼ぶ。
+        [[nodiscard]] virtual bool IsDeviceChangeNotificationActive() const
+        {
+            return true;
+        }
+        /// 装置の変更通知を登録し直し、成功したら true を返す。呼び手が間を空けて再試行するため、失敗は記録しない。
+        /// Initialize から Shutdown までの間にゲームスレッドから呼ぶ。
+        virtual bool RetryDeviceChangeNotification()
+        {
+            return true;
+        }
         /** @brief 指定のバスへ送る。未作成なら Master へ、Master も未作成なら出力へ直接送る。 */
         virtual AudioResult CreateVoice(VoiceHandle handle,
                                         const AudioBackendVoiceDesc& desc,
