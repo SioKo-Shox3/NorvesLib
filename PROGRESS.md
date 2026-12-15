@@ -16336,3 +16336,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前の実行枠で回した U11 は作業ツリーが別のタスクに使い回されたので捨て、再試行の印をモニター名の配列に隠さず Engine.h の欄に持つ形（U12）で入れ直した。
 - U13 保存の表示モードを使う条件を絞り、それ以外は起動設定の表示モードを保つ: 着地(直し 0 回)
 - U14 ウィンドウ表示で大きさを実際に当てたモニターと大きさを、移動先の記録と別に持つ: 着地(直し 0 回)
+
+## G19-GR118-DISPLAY-WINDOW 差し戻し 2 回目の直し（2026-12-15、run 20261215-130512・反復 1）
+- Done: 評価の指摘 2 件を直した。(1) `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` は、保存の表示モードを fullscreen が真のとき、または解像度（幅と高さが正）と組で保存されているときだけ使い、それ以外は起動設定の表示モード（`BootConfig::bFullscreen` を反映した値）を保つ。(2) `Engine` は「ウィンドウ表示でクライアントの大きさを実際に当てたモニターと大きさ」を、窓が今いるモニターの記録と別に持つ。ウィンドウ表示で起動したときは窓から読んだ実寸を記録し、ボーダレスで起動したとき・ボーダレスで別のモニターへ移したとき・大きさの設定に失敗したときは未適用にする。`SetClientSize` を省くのは要求がこの記録と一致するときだけ。
+- 証拠: `.harness/runs/20261215-130512/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`）。試験は作っていない・回していない。Game は起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: どのシーンでも、ボーダレスで起動して別のモニターへ移し、ウィンドウ表示へ戻すと指定の大きさになる。最大化した窓を同じモニターでボーダレスにして戻すと最大化のまま戻る。settings.json に表示の値が無いとき、`BootConfig::bFullscreen = true` の起動はボーダレスになる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 起動時に主窓から大きさを読めない窓（`GetClientSize` が false を返す偽の窓）は記録が未適用になり、最初のウィンドウ表示の適用で `SetClientSize` を 1 回呼ぶ。この反復の間、ルートのボリュームの空きが 1M〜800M まで減り、単位の作業ツリーの用意が 1 回失敗して約 1 時間待った（`df -h /` で 233G 中 221G 使用）。何も消していない。空ける対象は人が決める。
