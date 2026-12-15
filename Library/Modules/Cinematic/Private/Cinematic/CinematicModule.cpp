@@ -4,8 +4,6 @@ namespace NorvesLib::Modules::Cinematic
 {
     namespace
     {
-        constexpr const char* kCinematicModuleName = "NorvesCinematicModule";
-
         class CinematicModule final : public ICinematicModule
         {
         public:
@@ -33,16 +31,19 @@ namespace NorvesLib::Modules::Cinematic
             bool Initialize() override { return true; }
             void Shutdown() override
             {
+                m_CutscenePlayback.Reset();
                 m_CameraDirector.Reset();
                 m_PostProcessLayers.Reset();
             }
 
             CameraDirector& GetCameraDirector() override { return m_CameraDirector; }
             PostProcessLayers& GetPostProcessLayers() override { return m_PostProcessLayers; }
+            CutscenePlaybackRegistry& GetCutscenePlayback() override { return m_CutscenePlayback; }
 
         private:
             PostProcessLayers m_PostProcessLayers;
             CameraDirector m_CameraDirector;
+            CutscenePlaybackRegistry m_CutscenePlayback;
             Core::Engine::Engine* m_Engine = nullptr;
         };
     }
@@ -59,10 +60,5 @@ namespace NorvesLib::Modules::Cinematic
             return existing;
         }
         return dynamic_cast<ICinematicModule*>(registry.Register(CreateCinematicModule()));
-    }
-
-    ICinematicModule* FindCinematicModule(Core::Module::ModuleRegistry& registry)
-    {
-        return dynamic_cast<ICinematicModule*>(registry.FindModule(Core::Identity(kCinematicModuleName)));
     }
 }
