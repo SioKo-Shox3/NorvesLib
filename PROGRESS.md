@@ -16563,3 +16563,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
 - Notes: 差し戻しの直しは `paths:` の外の `PostProcessStack.cpp`/`.h` を触った(同じ Rendering の中で、done-when (5) の「描画の見送りは false」を満たすため。呼び出し元は `View.cpp` とアダプターの 2 か所だけ)。既知の限界は前の節のとおり(5 分ごとの保存は GameThread の上、統計なしの構成で `PIPELINE_WARMUP ms=0`、Release は未ビルド)。
 - U21 U20 と同じ変更を写して入れ直す(後段スタックの例外のコメントとゲームの時間の退避・復元。最後の確かめ): 着地(直し 0 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-15、run 20261215-080805、判断役の判断で再開した直し・完了)
+- Done: 判断役の決定(パスの Initialize の例外は見送りに数えず致命の経路へ伝える)を PostProcessStack::Initialize のコメントに書いた。統合ブランチで BeginFrame に入ったゲームの時間(m_GameTime・m_PendingGameDeltaTime)を、RunWarmupFrames が m_TotalTime と同じ所で退避・復元する。
+- 検証: cmake --build build --config Debug --target Game -- /m:1 は exit=0(Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。試験は作らない・回さない決まり。
+- Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
+- Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
