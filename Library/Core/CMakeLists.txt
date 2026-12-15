@@ -235,6 +235,7 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
     Private/Ecs/EcsTypes.cpp
@@ -750,6 +751,7 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h

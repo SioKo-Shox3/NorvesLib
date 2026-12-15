@@ -10016,7 +10016,7 @@
 - notes: ロードマップ 3289 行（段階 C）・3291 行（段階 D）・3285 行の A5、完了条件 3410・3412・3414 行。手触りの数値は GR99 の TuningRegistry に置いてスクリプトから毎回読む方が再コンパイルも保存も要らない（ロードマップ 3291 行）ので、v2-lite の引き継ぎは演出・AI の状態のため。A5 はロードマップでは「計測してから採否」だが、作者の決定（必要な機能は全部やる）で作り、前後の計測を記録する。カットシーン（G14 の GR66）はこのコルーチンと `G18-GR98-API-GAMEPLAY` の束縛で待ち・分岐を書く。危険地帯（Object の寿命・コンテキストの解放の順）なので評価者を通す。試験を足す理由: Abort の順の誤りは dangling で後から落ち、待ちの数え違いは演出の時間のずれとして黙って起きる。
 
 ## G18-GR99-TUNING: 実行中に ImGui で調整した値を、グループごとの JSON に保存・再読込できる調整値の登録簿を足し、最初の利用者として太陽と露出をつなぐ
-- status: todo
+- status: done
 - after: G18-GR101-CHANGE-DETECT
 - gr: GR99
 - done-when: (1) `Game/Debug/TuningImGuiView.cpp` の「調整値」画面の色(`TuningType::Color`)の `ImGui::ColorEdit3` のフラグに `ImGuiColorEditFlags_HDR` を足し、ドラッグでも Ctrl+クリックの数値入力でも、0〜1 の外へ出た成分を ImGui に先に丸めさせず、既存の `group.ClampInput` で丸めて警告してから登録した値へ反映する(`Float`・`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker`・`NoDragDrop` は保つ)。HDR を避ける理由を書いた今のコメントは、HDR を付ける理由に書き直す。(2) Debug の Game のビルドが通る。

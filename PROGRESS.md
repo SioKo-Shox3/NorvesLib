@@ -16501,3 +16501,58 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 声だけのエラー（致命的なエラーが続かないもの）は、今までより 0.5 秒遅れて Drained になる。ループの音でも鳴らし直さず、今までどおり終わる。0.5 秒は作り直しのまとめの間と同じ仮の値（`kDeviceLostCoalesceSeconds`）で、両方のエラーがその間に届く前提。
 - Notes(G19-GR118-AUDIO-DEVICE): 08:07 UTC にルートのボリュームの空きが 0 になり、この反復の単位の作業が途中で落ちた（コードは書き終えてコンパイルも通っていた。落ちたのは Game.exe のリンク）。仕上げの確かめは空き 428M のときに回し直して通した。確かめの後の空きは 420M（233G 中 222G 使用）。同じ時刻にほかのタスクのランナーが 4 本落ちた。空けるために何を消すかは人が決める。
 - Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。人が見るときの見どころは前の反復のまま。撮影・計測の確かめは回さない決まり。
+
+- U4 退避した U1 の差分(調整値の登録簿)を当て直してビルドする: 着地(直し 0 回)
+- U2 登録簿からグループごとの操作欄を自動で作る ImGui のビューを足す: 着地(直し 0 回)
+- G18-GR99-TUNING Notes: 調整値の画面の持ち主として `Game/GameApplicationHandler.h` に include とメンバの 3 行を足した(タスクの paths の外。DebugVisImGuiView と同じ開発ビルドの囲い)。
+- U3 Rendering3DTest の太陽と露出を登録簿へ登録する: 着地(直し 0 回)
+
+## G18-GR99-TUNING 調整値の登録簿と、太陽・露出の登録（2026-12-13、run 20261213-134032 の反復 3、完了）
+- Done: `NorvesLib::Debug::TuningRegistry`（`Library/Core/Public/Debug/TuningRegistry.h`・`Private/Debug/TuningRegistry.cpp`）を足し、`Engine` のメンバに置いた。`group.Float`・`Int`・`Bool`・`Vector3`・`Color` で借用のポインタを登録し、範囲の外の値は丸めてログに出す。登録したときに `Assets/Tuning/<group>.tuning.json` があれば読み、保存は一時ファイルから置き換える。知らないキーは残し、version が違えば警告して読める値だけ読む。開発ビルドでは `FileChangeWatcher` で手書きの変更を反映する。シーンの保存には載せない。
+- Done: `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）が登録簿のグループごとに操作欄を自動で作り、既定へ戻す・保存・再読込のボタンを持つ。
+- Done: Rendering3DTest の `DirectionalLightEditSubRoutine` が group `sun`（`altitude`・`azimuth`）と `exposure`（`ev100`・`auto`）を登録する。調整の画面かファイルの再読込で値が変わったときだけ太陽の向きへ写し、矢印キーと既存のスライダーの操作は残す。`Assets/Tuning/` に JSON が無いので起動画面の値は変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験（`TuningRegistryTest`）は作らない・回さない決まりにより足していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で起動 → ランチャーから Rendering3DTest（天球・地面・球・岩）に入り、ImGui の調整値の画面で `sun` の仰角・方位と `exposure` の EV100・自動露出を動かす。保存で `Assets/Tuning/sun.tuning.json`・`exposure.tuning.json` ができ、次の起動で同じ値に戻ること、手で JSON を書き換えると 0.5 秒以内に反映されること、矢印キーで動かした太陽の角度が調整値の画面にも出ることを見る。
+- Next: 歩様・草・天候などほかの調整値の登録と、移動とカメラの JSON を登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める。
+- Notes: 太陽と露出の登録は ImGui 有効のビルドで ImGui を使って起動したときだけ働く（この SubRoutine を積む条件が `Rendering3DTestRoutine.cpp` にあり、範囲の外なので変えていない）。Release では JSON の値も読まれない。
+- Notes: `--exposure-ev100` に 6〜17 の外を指定して起動したときは、JSON が無ければ指定の値を保つが、調整値の画面の「既定へ戻す」は範囲に丸めた値へ戻す。`LightController` は仰角 90 度を 89 度に丸めるので、90 を保存しても次のフレームから 89 として扱われる。
+- U5 登録簿の保存・監視を直し、表示名と保存時の範囲の丸めを足す: 着地(直し 0 回)
+- U6 太陽と露出の登録を ImGui の有無に関係なくシーンの間ずっと有効にする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-134032 の反復 4、完了）
+- Done: 保存の直前にディスク上の JSON を読み、知らないキーはそこから写す（ファイルが在るのに読めない・解析できないときは保存を中止する）。保存に成功したらその場で `FileChangeWatcher` の比較の基準を取り直し、保存の直後にファイルを元へ戻しても反映されるようにした。
+- Done: 保存するときは Float・Int・Vector3・Color を登録の範囲に丸めて書き、丸めたら警告を出す（今の値は変えない）。ImGui の色の直接入力も範囲に収める。グループと項目に日本語の表示名を付けられるようにし（`SetLabel`・各登録関数の末尾の `label`）、画面には表示名を出す。JSON のキーは英語のまま。
+- Done: `DirectionalLightEditSubRoutine` を ImGui の有無と起動指定に関係なく Rendering3DTest に積み、`sun`・`exposure` の登録・同期・解除を常に行う。「空の太陽」ウィンドウの登録だけを `NORVES_ENABLE_IMGUI` とデバッグ用 ImGui の起動指定の内側に残した。仰角の登録の上限を `LightController` と同じ 89 度にし、表示名を「太陽」「露出」「仰角」「方位」「手動露出 EV100」「自動露出」にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。ImGui の無いビルド（Release）はここでは回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」「露出」で値を変えて保存する。次に `--imgui` なしで `--scene=rendering3dtest` で起動し、保存した太陽の角度と露出が効いていることを見る。`Assets/Tuning/` に JSON が無いときの起動画面は今までと同じ。
+- Notes: 上の反復 3 の Notes のうち「ImGui を使って起動したときだけ働く」「Release では JSON の値も読まれない」「90 を保存しても 89 として扱われる」は、この反復で直した。
+- Notes: 差し戻しの 1 番目を直すため、paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` を、SubRoutine を積む箇所とその include の数行だけ書き換えた。
+- U8 退避した U7 の差分を当て直してビルドする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-234009 の反復 1、完了）
+- Done: `TuningGroup::Reload()` で読み込みに成功したら（`values` の形が不正でも文書を読み替えたら）`FileChangeWatcher` の比較の基準を取り直す。再読込の直後に手でファイルを元へ戻しても 0.5 秒以内に反映される。読む・書く経路（登録・監視・再読込・保存・解除・既定へ戻す）を並べ、同じ形の取り逃がしがほかに無いことを確かめた。
+- Done: 登録簿の丸めの関数を `TuningGroup::ClampInput` で公開し、調整値の画面の全部の入力（Float・Int・Vector3・Color。広い範囲の倍精度・64 ビットの欄を含む）を一時変数で受けてから、この関数で丸めてログに出して借用先へ書く。スライダーから `ImGuiSliderFlags_AlwaysClamp` を外し、画面側の黙った丸めを消した。保存時の丸めも同じ関数を通す。
+- Done: 太陽の仰角・方位の単位を「度」で出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで、エラー 0 件）。試験は作らない・回さない決まりにより回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」の仰角を Ctrl+クリックで 100 と入力すると 89 に丸まり、ログに「sun.altitude の値 100 を範囲内の 89 に丸めました」が出る。`sun.tuning.json` を書き換えて「再読込」を押した直後に元へ戻すと、0.5 秒以内に元の値へ戻る。
+- Notes: 色の欄は HDR の入力欄にしていない。`Color` の範囲は常に 0〜1 で ImGui のドラッグの範囲と同じであり、同梱の ImGui 1.92.8 は `ClampOnInput` の印が無ければ Ctrl+クリックの数値入力を丸めないので、範囲の外の数値入力は登録簿の丸めの関数に届く。
+- Notes: 数値を入力している途中でも、打った文字の時点で範囲の外になれば警告が出る（打鍵ごとに値が反映されるため）。
+- U9 「空の太陽」画面のスライダーを登録簿の丸めに通し、色の欄を RGB の数値入力だけにする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-14、run 20261213-235659 の反復 1、完了）
+- Done: 既存の「空の太陽」画面の仰角・方位・手動露出 EV100 のスライダーを一時変数で受け、`sun`・`exposure` のグループの項目の `ClampInput` を通してから反映する（範囲外なら丸めてログに出す）。スライダーの範囲は登録と同じ定数を共有し、仰角の上限は 89 度。`AlwaysClamp`・`ClampOnInput` は付けない。グループが無いときは丸めずに今までどおり反映する。そのため `TuningGroup::FindItem` を公開した。
+- Done: 調整値の画面の色の欄を `Float | DisplayRGB | InputRGB | NoOptions | NoPicker | NoDragDrop` にし、RGB の各成分の数値入力とドラッグだけにした。HSV・Hex の入力、ピッカー、右クリックの形式の切り替え、ドラッグ＆ドロップは出ない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（全 947 段、Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。撮影・計測・アプリの起動による確かめは回さない決まり。
+- 登録した値を書く箇所の洗い出し（`Game/` を grep）: ImGui の入力は「空の太陽」画面の仰角・方位・手動露出 EV100 のスライダーと自動露出のチェック（真偽値で範囲なし）、「調整値」画面の全項目だけで、完了条件の一覧と一致する。ほかの書き込みは ImGui の外の経路で、丸めの対象外: 起動時の露出と方向の設定（`Rendering3DTestRoutine.cpp` の起動指定と M9 の受入れ）、`NORVES_STARTUP_SUN_STEP` の太陽の段差、太陽を -20 度より下げない制限、シャッター速度の反映に失敗したときの露出の巻き戻し、JSON が無いときの起動指定の値の復元、矢印キーの操作（LightController のピッチの制限）。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、自動露出を切って「空の太陽」の「手動露出 EV100」を Ctrl+クリックで 18 と入力すると 17 に丸まり、ログに「exposure.ev100 の値 18 を範囲内の 17 に丸めました」が出る。仰角に 100 を入れると 89 に丸まる。調整値の画面の色の欄は右クリックしても形式のメニューが出ず、色の見本を押してもピッカーが開かない。
+- Notes: 「空の太陽」画面の仰角スライダーの上限は 90 度から 89 度に下がった（LightController が元から 89 度で止めているので、実際の動きは変わらない）。
+- Notes: この実行枠では FreeType のサブモジュールが未取得で構成が止まったため、本体のリポジトリの手元の複製から取得した（共有の設定は変えていない）。
+- U10 調整値の画面の色の欄に HDR の印を足し、範囲外の成分を登録簿の丸めに通す: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-15、run 20261215-080803 の反復 1、完了）
+- Done: 調整値の画面の色の欄（`TuningType::Color` の `ImGui::ColorEdit3`）に `ImGuiColorEditFlags_HDR` を足した。ドラッグでも Ctrl+クリックの数値入力でも、0〜1 の外へ出た成分を ImGui が先に丸めず、登録簿の `group.ClampInput` で丸めて警告してから登録した値へ反映する。`Float`・`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker`・`NoDragDrop` は保った。HDR を避ける理由を書いていたコメントは、HDR を付ける理由に書き直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`TuningImGuiView.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面で色の項目の R をドラッグで 1 を超えて動かす、または Ctrl+クリックで 2 や -1 と入力すると、値は 0〜1 に丸まり、ログに丸めの警告が出る。
+- Notes: 前回の Notes の「色の欄は HDR の入力欄にしていない」は今回の変更で当てはまらなくなった。範囲の外へドラッグし続けている間は、毎フレーム丸めの警告が出る（間引きは足していない）。
+
+- G18-GR99-TUNING 要起票: `PROGRESS.md:15789` の手順で Rendering3DTest の「調整値」を開いても、操作対象の R 欄がありません。`DirectionalLightEditSubRoutine.cpp:135–175` が登録するのは仰角・方位・手動露出・自動露出だけです。
