@@ -38,6 +38,8 @@ namespace NorvesLib::Modules::AI
         TSharedPtr<const BehaviorMachineDefinition> Definition;
         Machine Parent;
         TUniquePtr<Machine> Child;
+        Core::Identity ResumeParentName;
+        Core::Identity ResumeChildName;
         int32_t ResumeChild = -1;
         size_t RetiredChildRejections = 0;
 
@@ -128,12 +130,16 @@ namespace NorvesLib::Modules::AI
             context.Owner.Child->Update(context, dt);
         }
 
-        static void ExitParent(Machine&, MachineContext& context)
+        static void ExitParent(Machine& machine, MachineContext& context)
         {
             auto& owner = context.Owner;
             owner.Child->Shutdown(context);
-            owner.RetiredChildRejections += owner.Child->GetRejectedRequestCount();
-            owner.Child.reset();
+            // 停止時は親の現在状態が解除済み。子の Update が戻るまで子も親と一緒に残す。
+            if (machine.HasCurrentState())
+            {
+                owner.RetiredChildRejections += owner.Child->GetRejectedRequestCount();
+                owner.Child.reset();
+            }
         }
 
         IBehavior& BindLeaf(BrainContext& brain) const
@@ -148,6 +154,8 @@ namespace NorvesLib::Modules::AI
             auto& owner = context.Owner;
             const size_t offset = owner.Child ? static_cast<size_t>(machine.GetCurrentState()) : 0;
             owner.ActiveLeaf = &owner.Leaves[owner.FirstLeaf[owner.ParentIndex()] + offset];
+            owner.ResumeParentName = {};
+            owner.ResumeChildName = {};
             owner.TimeInState = 0.0f;
             owner.BindLeaf(context.Brain).Enter(context.Brain);
         }
@@ -236,15 +244,31 @@ namespace NorvesLib::Modules::AI
         {
             return false;
         }
-        const auto parentName = GetCurrentParentName();
-        const auto childName = GetCurrentChildName();
+        // Start は要求を積むだけなので、次の Step までに再び読み込むときは復元予定の名前を使う。
+        Core::Identity parentName;
+        Core::Identity childName;
+        if (m_Runtime)
+        {
+            parentName = m_Runtime->Parent.HasCurrentState() ? GetCurrentParentName() : m_Runtime->ResumeParentName;
+            childName = m_Runtime->Child && m_Runtime->Child->HasCurrentState()
+                            ? GetCurrentChildName()
+                            : m_Runtime->ResumeChildName;
+        }
         Shutdown(context);
 
         const auto& def = *next->Definition;
         const int32_t parent = parentName.IsValid() ? def.FindState(parentName) : -1;
-        if (parent >= 0 && childName.IsValid())
+        if (parent >= 0)
         {
-            next->ResumeChild = def.FindChild(static_cast<uint16_t>(parent), childName);
+            next->ResumeParentName = parentName;
+            if (childName.IsValid())
+            {
+                next->ResumeChild = def.FindChild(static_cast<uint16_t>(parent), childName);
+                if (next->ResumeChild >= 0)
+                {
+                    next->ResumeChildName = childName;
+                }
+            }
         }
         next->Parent.Start(static_cast<Runtime::BehaviorStateId>(parent >= 0 ? parent : def.InitialState));
         m_Runtime = std::move(next);
@@ -253,10 +277,11 @@ namespace NorvesLib::Modules::AI
 
     BehaviorOutput BehaviorMachine::Step(BrainContext& context, float dt)
     {
-        if (!m_Runtime)
+        if (m_bStepping || !m_Runtime)
         {
             return {};
         }
+        m_bStepping = true;
         auto& runtime = *m_Runtime;
         const auto& def = *runtime.Definition;
         context.DeltaSeconds = std::isfinite(dt) && dt >= 0.0f ? dt : 0.0f;
@@ -272,22 +297,31 @@ namespace NorvesLib::Modules::AI
 
         Runtime::MachineContext machineContext{runtime, context};
         runtime.Parent.Update(machineContext, context.DeltaSeconds);
-        if (context.HasStateRequest())
+        if (m_Runtime.get() == &runtime && context.HasStateRequest())
         {
             runtime.RequestByName(context.GetStateRequest());
-            context.ClearStateRequest();
         }
-        return machineContext.Output;
+        context.ClearStateRequest();
+
+        const auto output = machineContext.Output;
+        m_RetiredRuntimes.clear();
+        m_bStepping = false;
+        return output;
     }
 
     void BehaviorMachine::Shutdown(BrainContext& context)
     {
         if (m_Runtime)
         {
-            Runtime::MachineContext machineContext{*m_Runtime, context};
-            m_Runtime->Parent.Shutdown(machineContext);
+            // Exit から再び呼ばれても、停止中の状態や新しく作った状態を二重に外さない。
+            auto runtime = std::move(m_Runtime);
+            Runtime::MachineContext machineContext{*runtime, context};
+            runtime->Parent.Shutdown(machineContext);
             context.ClearStateRequest();
-            m_Runtime.reset();
+            if (m_bStepping)
+            {
+                m_RetiredRuntimes.push_back(std::move(runtime));
+            }
         }
     }
 

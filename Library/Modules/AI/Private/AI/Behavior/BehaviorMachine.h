@@ -4,6 +4,7 @@
 #include "AI/Behavior/BehaviorTypes.h"
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
+#include "Container/VariableArray.h"
 #include <cstddef>
 
 namespace NorvesLib::Modules::AI
@@ -12,6 +13,8 @@ namespace NorvesLib::Modules::AI
     struct BehaviorMachineDefinition;
 
     /// 破棄時は判断材料がないため Exit を呼ばない。呼び出し側で先に Shutdown すること。
+    /// 行動の Enter / Update / Exit からも Shutdown や Rebuild を呼べる。
+    /// Step 中に外した状態は、その Step の終わりに解放する。
     class BehaviorMachine
     {
     public:
@@ -46,5 +49,7 @@ namespace NorvesLib::Modules::AI
     private:
         struct Runtime;
         Core::Container::TUniquePtr<Runtime> m_Runtime;
+        Core::Container::VariableArray<Core::Container::TUniquePtr<Runtime>> m_RetiredRuntimes;
+        bool m_bStepping = false;
     };
 } // namespace NorvesLib::Modules::AI
