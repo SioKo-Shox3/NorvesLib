@@ -117,7 +117,7 @@ namespace NorvesLib::Modules::AI
                 const float age = memory ? std::max(0.0f, FiniteOr(memory->SinceUpdateSeconds, 0.0f)) : 0.0f;
                 const double observationTime = now - age;
                 const double elapsed = slot.bHasPreviousPosition ? observationTime - slot.PreviousObservationTime : 0.0;
-                if (sameTarget && newObservation && view.bVisible && view.bHasLastKnownPos &&
+                if (sameTarget && newObservation && slot.bPreviouslyVisible && view.bVisible && view.bHasLastKnownPos &&
                     std::isfinite(elapsed) && elapsed > 1.0e-3)
                 {
                     const float seconds = static_cast<float>(elapsed);
@@ -135,7 +135,8 @@ namespace NorvesLib::Modules::AI
                     }
                 }
                 slot.PreviousPosition = view.LastKnownPos;
-                slot.bHasPreviousPosition = sameTarget && view.bHasLastKnownPos;
+                slot.bHasPreviousPosition = view.bHasLastKnownPos;
+                slot.bPreviouslyVisible = view.bVisible;
                 slot.PreviousDistance = view.Distance;
                 slot.PreviousUpdateCount = memory ? memory->UpdateCount : 0;
                 slot.PreviousObservationTime = observationTime;
@@ -324,6 +325,7 @@ namespace NorvesLib::Modules::AI
             }
             state.bHasAppliedRequest = true;
             state.AppliedAgentId = agent.GetComponentId();
+            state.AppliedRevision = agent.GetRequest().Revision;
             state.AppliedKind = request.GoalKind;
             state.AppliedEntity = request.GoalEntity;
             state.AppliedGoal = request.Goal;
@@ -358,65 +360,65 @@ namespace NorvesLib::Modules::AI
                 output.MinDistance = output.MaxDistance = 0.0f;
             }
         }
-
-        AnimatorComponent* FindAnimator(Core::Entity& owner, uint64_t& childId)
-        {
-            auto* animator = owner.GetComponent<AnimatorComponent>();
-            if (animator && !animator->IsPendingDestroy())
-            {
-                return animator;
-            }
-            if (childId != 0 && owner.GetWorld())
-            {
-                auto* child = owner.GetWorld()->FindEntityByObjectId(childId);
-                if (child && !child->IsPendingDestroy() && child->GetParentEntity() == &owner)
-                {
-                    animator = child->GetComponent<AnimatorComponent>();
-                    if (animator && !animator->IsPendingDestroy())
-                    {
-                        return animator;
-                    }
-                }
-            }
-            childId = 0;
-            for (auto* child : owner.GetChildEntities())
-            {
-                if (!child->IsPendingDestroy())
-                {
-                    animator = child->GetComponent<AnimatorComponent>();
-                    if (animator && !animator->IsPendingDestroy())
-                    {
-                        childId = child->GetObjectId();
-                        return animator;
-                    }
-                }
-            }
-            return nullptr;
-        }
-
-        void UpdateExpression(AnimalBrainState& state, float dt)
-        {
-            const auto& archetype = *state.Archetype;
-            Core::Identity clip;
-            const auto stance = archetype.Stances.Resolve(state.LastOutput.StanceRequest, clip);
-            const auto position = state.Owner->GetWorldTransform().position;
-            state.Expression.Step(dt, IsFinite(position) ? position : Vector3::Zero, state.LastOutput,
-                                  state.Mapped, state.Affinity.Get(), stance, state.ExpressionOut);
-
-            if (auto* animator = FindAnimator(*state.Owner, state.AnimatorChildId))
-            {
-                if (state.AnimatorId != animator->GetComponentId())
-                {
-                    state.AnimatorId = animator->GetComponentId();
-                    state.RequestedStanceClip = {};
-                    state.AppliedLookPriority = -1;
-                }
-                ApplyExpressionToAnimator(*animator, state.ExpressionOut, state.LastOutput.StanceRequest,
-                                          archetype.LookPriority, archetype.Motion.StrideScale, archetype.Stances,
-                                          state.RequestedStanceClip, state.AppliedLookPriority);
-            }
-        }
     } // namespace
+
+    Core::Component::AnimatorComponent* BrainSystem::FindAnimator(Core::Entity& owner, uint64_t& childId)
+    {
+        auto* animator = owner.GetComponent<AnimatorComponent>();
+        if (animator && !animator->IsPendingDestroy())
+        {
+            return animator;
+        }
+        if (childId != 0 && owner.GetWorld())
+        {
+            auto* child = owner.GetWorld()->FindEntityByObjectId(childId);
+            if (child && !child->IsPendingDestroy() && child->GetParentEntity() == &owner)
+            {
+                animator = child->GetComponent<AnimatorComponent>();
+                if (animator && !animator->IsPendingDestroy())
+                {
+                    return animator;
+                }
+            }
+        }
+        childId = 0;
+        for (auto* child : owner.GetChildEntities())
+        {
+            if (!child->IsPendingDestroy())
+            {
+                animator = child->GetComponent<AnimatorComponent>();
+                if (animator && !animator->IsPendingDestroy())
+                {
+                    childId = child->GetObjectId();
+                    return animator;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    void BrainSystem::UpdateExpression(AnimalBrainState& state, float dt)
+    {
+        const auto& archetype = *state.Archetype;
+        Core::Identity clip;
+        const auto stance = archetype.Stances.Resolve(state.LastOutput.StanceRequest, clip);
+        const auto position = state.Owner->GetWorldTransform().position;
+        state.Expression.Step(dt, IsFinite(position) ? position : Vector3::Zero, state.LastOutput,
+                              state.Mapped, state.Affinity.Get(), stance, state.ExpressionOut);
+
+        if (auto* animator = FindAnimator(*state.Owner, state.AnimatorChildId))
+        {
+            if (state.AnimatorId != animator->GetComponentId())
+            {
+                state.AnimatorId = animator->GetComponentId();
+                state.RequestedStanceClip = {};
+                state.AppliedLookPriority = -1;
+            }
+            ApplyExpressionToAnimator(*animator, state.ExpressionOut, state.LastOutput.StanceRequest,
+                                      archetype.LookPriority, archetype.Motion.StrideScale, archetype.Stances,
+                                      state.RequestedStanceClip, state.AppliedLookPriority);
+        }
+    }
 
     void BrainSystem::Decide(AnimalBrainState& state, float dt, const Core::World& world,
                              const IPerceptionService& perception)
@@ -454,9 +456,16 @@ namespace NorvesLib::Modules::AI
         const auto velocity = agent ? agent->GetSteeringVelocity() : Math::Vector3::Zero;
         state.Board.SetFloat("Self.Speed"_id, FiniteOr(std::hypot(velocity.x, velocity.z), 0.0f));
         state.Board.SetFloat("Self.TimeInState"_id, FiniteOr(state.Machine.GetTimeInState(), 0.0f));
-        state.LastOutput = state.Machine.Step(context, dt);
+        const auto output = state.Machine.Step(context, dt);
+        if (!state.bRegistered || !state.bLoaded)
+        {
+            return;
+        }
+        state.LastOutput = output;
         SanitizeOutput(state.LastOutput);
-        if (agent)
+        // 行動の中で操舵の部品が外れたり、別の部品に置き換わったりすることがある。
+        agent = state.Owner->GetComponent<SteeringAgentComponent>();
+        if (agent && !agent->IsPendingDestroy())
         {
             ApplySteering(state, *agent);
         }
@@ -468,11 +477,18 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
+        ApplyPendingReloads();
         m_Time += dt;
         m_Due.clear();
-        for (auto* state : m_States)
+        for (m_NextState = 0; m_NextState < m_States.size();)
         {
-            if (!state->bLoaded && !state->bLoadFailed)
+            auto* state = m_States[m_NextState++];
+            RefreshOwnerId(*state);
+            if (state->OwnerObjectId == 0)
+            {
+                continue;
+            }
+            if (!state->bLoaded && !state->bLoadFailed && !state->bReloadPending)
             {
                 Load(*state);
             }
@@ -492,6 +508,7 @@ namespace NorvesLib::Modules::AI
             }
         }
 
+        m_Due.erase(std::remove(m_Due.begin(), m_Due.end(), nullptr), m_Due.end());
         std::sort(m_Due.begin(), m_Due.end(), [](const AnimalBrainState* a, const AnimalBrainState* b)
         {
             return a->NextDecisionTime == b->NextDecisionTime ? a->OwnerObjectId < b->OwnerObjectId
@@ -499,22 +516,33 @@ namespace NorvesLib::Modules::AI
         });
         const size_t count = std::min<size_t>(m_Due.size(), m_MaxDecisionsPerStep);
         m_DeferredDecisionCount += m_Due.size() - count;
-        for (size_t i = 0; i < count; ++i)
         {
-            auto& state = *m_Due[i];
-            const double elapsed = state.LastDecisionTime < 0.0 ? kDecisionPeriod : m_Time - state.LastDecisionTime;
-            state.LastDecisionTime = m_Time;
-            state.NextDecisionTime += kDecisionPeriod;
-            if (state.NextDecisionTime <= m_Time)
+            BehaviorScope scope(m_BehaviorDepth);
+            for (size_t i = 0; i < count; ++i)
             {
-                state.NextDecisionTime = m_Time + kDecisionPeriod;
+                if (!m_Due[i] || !m_Due[i]->bRegistered || !m_Due[i]->bLoaded)
+                {
+                    continue;
+                }
+                auto& state = *m_Due[i];
+                const double elapsed = state.LastDecisionTime < 0.0 ? kDecisionPeriod : m_Time - state.LastDecisionTime;
+                state.LastDecisionTime = m_Time;
+                state.NextDecisionTime += kDecisionPeriod;
+                if (state.NextDecisionTime <= m_Time)
+                {
+                    state.NextDecisionTime = m_Time + kDecisionPeriod;
+                }
+                Decide(state, static_cast<float>(std::clamp(elapsed, 0.0, 1.0)), world, perception);
             }
-            Decide(state, static_cast<float>(std::clamp(elapsed, 0.0, 1.0)), world, perception);
         }
+        m_Due.clear();
+        ApplyPendingReloads();
 
+        m_bReloadAllNextStep = false;
         for (auto* state : m_States)
         {
-            if (state->bLoaded)
+            state->bReloadNextStep = false;
+            if (state->bLoaded && state->Owner && !state->Owner->IsPendingDestroy() && state->OwnerObjectId != 0)
             {
                 UpdateExpression(*state, dt);
             }

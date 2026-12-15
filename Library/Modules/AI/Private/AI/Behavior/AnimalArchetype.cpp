@@ -2,8 +2,6 @@
 #include "AI/Behavior/AnimalArchetype.h"
 
 #include "AI/Behavior/BehaviorJson.h"
-#include "AI/Motor/AnimalMotor.h"
-#include "AI/Steering/SteeringAgentComponent.h"
 #include "Asset/AssetFileReader.h"
 #include "Asset/AssetPath.h"
 #include "Locomotion/QuadrupedLocomotionJson.h"
@@ -19,17 +17,6 @@ namespace NorvesLib::Modules::AI
     using Core::Container::String;
     using Core::Container::TSharedPtr;
     using Core::JsonValue;
-
-    void BrainSteeringAccess::ClearFlockOverride(SteeringAgentComponent& agent)
-    {
-        agent.ClearFlockOverride();
-    }
-
-    void BrainSteeringAccess::SetMotorParams(SteeringAgentComponent& agent,
-                                            const Core::Locomotion::QuadrupedLocomotionParams& params)
-    {
-        agent.GetOrCreateMotor().SetParams(params);
-    }
 
     namespace
     {

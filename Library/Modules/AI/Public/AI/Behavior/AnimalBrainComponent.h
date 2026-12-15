@@ -23,6 +23,7 @@ namespace NorvesLib::Modules::AI
         AnimalBrainComponent& operator=(const AnimalBrainComponent&) = delete;
 
         /// AI/Archetypes/<名前>.json の名前。空にすると行動を終了する。
+        /// 判断の最中に適用した変更は、判断の後に反映する。
         PROPERTY(Core::Container::String, ArchetypeName)
 
     public:
@@ -51,6 +52,7 @@ namespace NorvesLib::Modules::AI
         /// GameThread 専用。AI モジュールに登録されているかを返す。
         bool IsRegisteredToModule() const;
         /// GameThread 専用。登録中の個体を初期状態から作り直す。未登録、名前が空、読み込み失敗の場合は false。
+        /// 行動の判断の最中に呼ぶと、判断の後に読み直すよう予約して true を返す。
         bool ReloadArchetype();
 
     private:

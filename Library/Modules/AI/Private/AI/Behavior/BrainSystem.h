@@ -41,15 +41,32 @@ namespace NorvesLib::Modules::AI
         uint64_t GetDeferredDecisionCount() const { return m_DeferredDecisionCount; }
 
     private:
+        struct BehaviorScope
+        {
+            explicit BehaviorScope(uint32_t& depth) : Depth(depth) { ++Depth; }
+            ~BehaviorScope() { --Depth; }
+            uint32_t& Depth;
+        };
+
+        void ApplyPendingReloads();
+        static void RefreshOwnerId(AnimalBrainState& state);
+        static Core::Component::AnimatorComponent* FindAnimator(Core::Entity& owner, uint64_t& childId);
+        static void UpdateExpression(AnimalBrainState& state, float dt);
+        static void Unload(AnimalBrainState& state, bool ending);
         void Decide(AnimalBrainState& state, float dt, const Core::World& world, const IPerceptionService& perception);
         void ApplyArchetype(AnimalBrainState& state,
-                            const Core::Container::TSharedPtr<const AnimalArchetype>& archetype);
+                            const Core::Container::TSharedPtr<const AnimalArchetype>& archetype, uint32_t generation);
 
         AnimalArchetypeCache& m_Archetypes;
         const BehaviorFactoryRegistry& m_Behaviors;
         Core::Container::VariableArray<AnimalBrainState*> m_States;
         Core::Container::VariableArray<AnimalBrainState*> m_Due;
         Core::Container::VariableArray<BrainTargetView> m_TargetViews;
+        size_t m_NextState = 0; ///< 走査中に手前の登録が外れたら、その分だけ戻す。
+        uint32_t m_BehaviorDepth = 0;
+        bool m_bApplyingReloads = false;
+        bool m_bReloadAllPending = false;
+        bool m_bReloadAllNextStep = false;
         double m_Time = 0.0;
         uint32_t m_MaxDecisionsPerStep = 32;
         uint64_t m_DeferredDecisionCount = 0;

@@ -17,15 +17,6 @@
 
 namespace NorvesLib::Modules::AI
 {
-    class SteeringAgentComponent;
-
-    /// 脳が操舵の部品に渡す設定を、部品の公開プロパティに加えずに更新する。
-    struct BrainSteeringAccess
-    {
-        static void ClearFlockOverride(SteeringAgentComponent& agent);
-        static void SetMotorParams(SteeringAgentComponent& agent, const Core::Locomotion::QuadrupedLocomotionParams& params);
-    };
-
     /// 体を表すカプセルの寸法（m）。
     struct AnimalBodyParams
     {

@@ -26,6 +26,7 @@ namespace NorvesLib::Modules::AI
         // 前回の観測時の位置と距離から、対象の速さと接近速度を求める。
         Math::Vector3 PreviousPosition;
         bool bHasPreviousPosition = false;
+        bool bPreviouslyVisible = false; ///< 前回の観測で対象が見えていたか。
         float PreviousDistance = -1.0f;
         uint32_t PreviousUpdateCount = 0;
         double PreviousObservationTime = 0.0; ///< 前回の観測時刻（BrainSystem と同じ時計での秒数）。
@@ -45,6 +46,8 @@ namespace NorvesLib::Modules::AI
         bool bRegistered = false;
         bool bLoaded = false;
         bool bLoadFailed = false;
+        bool bReloadPending = false;
+        bool bReloadNextStep = false; ///< 予約の適用中に届いた再読込。
 
         Blackboard Board;
         Core::Container::VariableArray<BrainTargetSlot> Targets;
@@ -69,6 +72,7 @@ namespace NorvesLib::Modules::AI
         bool bHasAppliedRequest = false;
         bool bWarnedSteeringRejected = false;
         uint64_t AppliedAgentId = 0; ///< 操舵要求を受理した部品の番号。
+        uint32_t AppliedRevision = 0; ///< 受理された操舵の要求の版（SteeringRequest::Revision）。
         EBehaviorGoalKind AppliedKind = EBehaviorGoalKind::Idle;
         Core::EntityHandle AppliedEntity;
         Math::Vector3 AppliedGoal;
