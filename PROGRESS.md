@@ -15772,3 +15772,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
 - U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)
 - U29 文書を置き換えたとき TrackFlags を種別と名前で新しいトラックへ移す(U26 の入れ直し): 着地(直し 0 回)
+- U30 手動の確かめの表に今回の 2 件を足す(U27 の入れ直し): 着地(直し 0 回)
