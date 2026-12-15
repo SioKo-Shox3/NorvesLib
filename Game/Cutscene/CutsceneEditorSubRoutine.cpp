@@ -21,6 +21,7 @@ namespace Game::Cutscene
     namespace Cinematic = NorvesLib::Modules::Cinematic;
     namespace Gui = NorvesLib::Modules::Gui;
     using NorvesLib::Core::Container::String;
+    using NorvesLib::Core::Container::VariableArray;
     using NorvesLib::Core::GameMode::GameModeContext;
     using Cinematic::TimelineTick;
 
@@ -49,6 +50,48 @@ namespace Game::Cutscene
             String text;
             text.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             return text;
+        }
+
+        struct SavedTrackFlags
+        {
+            Cinematic::TimelineTrackKind Kind;
+            String Name;
+            CutsceneEditorTrackFlags Flags;
+            bool bUsed = false;
+        };
+
+        VariableArray<SavedTrackFlags> CaptureTrackFlags(const CutsceneEditorState& state)
+        {
+            const auto& tracks = state.Model.GetTimeline().Tracks;
+            VariableArray<SavedTrackFlags> saved;
+            saved.reserve(tracks.size());
+            for (size_t i = 0; i < tracks.size(); ++i)
+            {
+                const auto flags = i < state.TrackFlags.size() ? state.TrackFlags[i] : CutsceneEditorTrackFlags{};
+                saved.push_back({tracks[i].Kind, tracks[i].Name, flags});
+            }
+            return saved;
+        }
+
+        void RestoreTrackFlags(CutsceneEditorState& state, VariableArray<SavedTrackFlags>& saved)
+        {
+            const auto& tracks = state.Model.GetTimeline().Tracks;
+            VariableArray<CutsceneEditorTrackFlags> flags(tracks.size());
+            for (size_t i = 0; i < tracks.size(); ++i)
+            {
+                // 種別と名前が同じトラックが複数ある場合は、文書に出てくる順に一対一で対応させる。
+                for (auto& entry : saved)
+                {
+                    if (!entry.bUsed && entry.Kind == tracks[i].Kind && entry.Name == tracks[i].Name)
+                    {
+                        flags[i] = entry.Flags;
+                        entry.bUsed = true;
+                        break;
+                    }
+                }
+            }
+            state.TrackFlags = std::move(flags);
+            ++state.TrackFlagsSerial;
         }
 
         const char* ReadError(Asset::AssetReadStatus status)
@@ -112,6 +155,7 @@ namespace Game::Cutscene
         if (!file.Succeeded())
             m_State.LoadDiagnostics.AddError({}, ReadError(file.Status));
 
+        auto savedFlags = CaptureTrackFlags(m_State);
         if (!file.Succeeded() || !m_State.Model.LoadFromText(DocumentText(file.Blob), m_State.LoadDiagnostics))
         {
             if (m_Player.IsActive())
@@ -121,6 +165,7 @@ namespace Game::Cutscene
             return;
         }
 
+        RestoreTrackFlags(m_State, savedFlags);
         m_DiskBytes = DiskBytes(file.Blob);
         m_LargeFileElapsed = 0.0;
         m_State.ResolvedPath = file.Path.GetResolvedPath();
@@ -189,9 +234,11 @@ namespace Game::Cutscene
         }
 
         Cinematic::TimelineDiagnostics diagnostics;
+        auto savedFlags = CaptureTrackFlags(m_State);
         switch (m_State.Model.ReloadFrom(DocumentText(blob), diagnostics))
         {
         case Cinematic::TimelineReloadResult::Reloaded:
+            RestoreTrackFlags(m_State, savedFlags);
             m_State.StatusMessage = "外部の変更を読み込みました";
             [[fallthrough]];
         case Cinematic::TimelineReloadResult::Unchanged:
