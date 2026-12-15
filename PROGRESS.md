@@ -16485,3 +16485,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: バスの戻しに失敗したときは、同じ世代で `AUDIO_DEVICE reinit=ok` の後に `AUDIO_DEVICE mixer_reapply=failed` と `AUDIO_DEVICE reinit=failed reason=mixer` が続く。音が出ている間に登録が外れていた間の既定の装置の変更は追えない（装置を失えば XAudio2 の致命エラーで作り直す）。
 - Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころは前の反復のまま（G19-GR118-RUNTIME-CHECK）。撮影・計測の確かめは回さない決まり。
 - Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-030215・反復 2、統合ブランチの取り込みの後の確かめ、完了）
+
+- Done: 統合ブランチ `feature/scene-launcher` の取り込みの後に落ちた verify を回し直して通した。落ちた理由はディスクの空きが尽きたこと（`ninja: build stopped: Error writing to deps log: No space left on device.`）だけで、コードの誤りではないのでコードは変えていない。取り込みは `Library/Modules/Audio`・`Test/Modules/Audio`・`Docs/Testing.md` を変えていない。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`。途中で切れたビルドの記録を ninja が読み直す警告 `premature end of file; recovering` が 1 行出る）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): ルートのボリュームの空きは確かめの後で 2.4G（233G 中 220G 使用）。並列ワーカーのビルドでまた尽きうる。空けるために何を消すかは人が決める。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
