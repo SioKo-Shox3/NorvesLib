@@ -10039,7 +10039,7 @@
 - notes: ロードマップ 3300 行の「歩様 GR05/GR15・草 GR43/GR44・気象 GR49・ファー GR34/GR35・雨 GR58・霧 GR52 は登録の数行を各機能側の項目へ入れる」。各機能の項目は既に計画済みで登録を含まないので、ここでまとめて足す。G3 の GR13（ロードマップ 224 行「サイドカーへの書き戻しだけ G18 の GR99」）・G4 の GR05（280 行「JSON の再読込で代える」）・G9（1919 行「ImGui の値を手でサイドカーへ写して代える」）の代わりをここで外す。時刻の固定はロードマップ 3304 行では GR55（G11）待ちだが、GR49 の EnvironmentState が時刻を持つのでそれを止める形にし、寝床の時間の飛ばし（GR55）は扱わない。GR13 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。各機能のファイルを広く触るので、登録の数行と保存先の指定より大きい変更をしない。paths は機能の置き場が未確定のものを含むので広めにしたが、触るのは登録の行だけにする。UNCERTAIN: G6・G11 の機能（GR34・GR35・GR52）は G18 の待つ段階に入っていないので、このタスクだけ遅れて回る。
 
 ## G18-GR99-INPUT-REPLAY: 入力を注入の層で記録して同じフレームに再生し、指定した Entity の状態を毎フレーム CSV に出して、同じ操作の再走行を数値で比べられるようにする
-- status: todo
+- status: done
 - after: G18-GR126-FIXED-STEP-POLICY, G18-GR126-RANDOM-STREAMS
 - gr: GR99
 - done-when: (1) `Scripts/CaptureScene.ps1`: `-InputReplay` を指定したとき、`-GameArgs` から渡した引数に `--capture-views`(`--capture-views=<値>`、または値なしの `--capture-views`)が含まれていれば、Game を起動する前に `CAPTURE_SCENE result=fail reason=replay_requires_per_view` で失敗にする(複数視点の撮影を拒否する既存の条件に、`$extraArguments` に `^--capture-views(=|$)` と一致する引数がある場合を加える)。`-InputReplay` を指定しない撮影の動きは変えない。(2) Game の Debug のビルドが通る。

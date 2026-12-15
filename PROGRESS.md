@@ -15753,3 +15753,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: 前の実行枠（NorvesLib-8）で返ったまま取り込めなかった U29・U30 の差分を保全し、同じ中身を U31・U32 で当て直した（結果のハッシュも前と同じ）。
 - U34 -GameArgs の --capture-views も入力の再生では起動前に拒む（U33 の渡し直し・完了条件 1）、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-130514 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の残り 1 件を直した。`Scripts/CaptureScene.ps1 -InputReplay` で、`-GameArgs` から `--capture-views`（`capture-views=<値>`、または値なしの `capture-views`）を渡したときも、Game を起動する前に `CAPTURE_SCENE result=fail reason=replay_requires_per_view` で失敗にする（複数視点の撮影を拒む既存の条件に、Game へ足す引数が `^--capture-views(=|$)` と一致する場合を加えた）。`-InputReplay` を指定しない撮影の動きは変えていない。冒頭の説明と失敗の説明文にも `-GameArgs` の capture-views を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD 0d4c32f で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ（numstat 2 通りとも 3/3、BOM あり、足した行はすべて CRLF）。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。撮影・計測の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
+- Notes: 最初の受け渡し（U33）はこの PC のディスクが満杯になり、Codex が何も変えずに終わったので、同じ中身を U34 で渡し直した。U34 の作業ツリーでの変更後のビルドもディスクの満杯（空き 75M）で落ちたが、変更は Game のビルドに入らない `.ps1` だけで、仕上げの verify は空きが 896M のときに通った。ルートのボリューム（233G）の空きは 1G を切ったまま動いており、何を消すかは人が決める。
