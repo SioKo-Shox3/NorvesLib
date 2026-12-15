@@ -987,7 +987,10 @@ namespace NorvesLib::Core::Rendering
         ResetDrawPipelines();
         m_ProgramRegistry = nullptr;
         m_ProgramRegistryRevision = 0;
+        m_bSceneHasProgramSections = false;
+        m_bProgramRasterFrame = false;
 #if NORVES_ENABLE_LOGGING
+        m_SceneProgramSectionCount = 0;
         m_WarnedPrograms.clear();
 #endif
         m_DrawVertexShader.reset();
@@ -1674,6 +1677,17 @@ namespace NorvesLib::Core::Rendering
         // 前のフレームで準備したまま積まなかった結果は使わない
         m_bFramePrepared = false;
         m_DeclaredDebugMode = builder.GetContext() ? builder.GetContext()->GetActiveDebugMode() : DebugViewMode::Normal;
+        // 並列記録の可否は今回の区間を準備する前に決まる。前回の結果で記録先を固定する。
+        const bool bProgramRasterFrame = m_DeclaredDebugMode == DebugViewMode::Normal && m_bSceneHasProgramSections;
+#if NORVES_ENABLE_LOGGING
+        if (bProgramRasterFrame != m_bProgramRasterFrame)
+        {
+            NORVES_LOG_INFO("MegaGeometryPass", "MEGA_PROGRAM_RASTER active=%u sections=%u",
+                            static_cast<uint32_t>(bProgramRasterFrame), m_SceneProgramSectionCount);
+        }
+#endif
+        m_bProgramRasterFrame = bProgramRasterFrame;
+
         m_IndirectDrawBufferHandle = {};
         m_DrawCountBufferHandle = {};
         m_GBufferAlbedoHandle = {};
@@ -1953,6 +1967,11 @@ namespace NorvesLib::Core::Rendering
 
     bool MegaGeometryPass::ShouldSkipGBufferDraw(DebugViewMode mode) const
     {
+        return !m_bProgramRasterFrame && IsResolveFrame(mode);
+    }
+
+    bool MegaGeometryPass::IsResolveFrame(DebugViewMode mode) const
+    {
         // 解決のパスが分かるときは、パイプラインの準備まで含めて判定する（使えないのに止めると画面が空になる）
         return m_bSkipGBufferDraw && m_Device &&
                (m_ResolvePass ? m_ResolvePass->CanResolve(m_Device, mode)
@@ -1993,6 +2012,10 @@ namespace NorvesLib::Core::Rendering
         MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
                                          m_VertexAnimTime);
         m_bFrameRecordDeferred = false;
+        m_bSceneHasProgramSections = false;
+#if NORVES_ENABLE_LOGGING
+        m_SceneProgramSectionCount = 0;
+#endif
         m_PreparedSceneTables.EnvironmentConstants = {};
         m_PreparedSceneTables.PuddleSurfaceConstants = {};
         m_PreparedSceneTables.OverheadHeightMap.reset();
@@ -2044,9 +2067,13 @@ namespace NorvesLib::Core::Rendering
             for (const SceneSection &section : m_SceneTables.Sections)
             {
                 const GBufferProgramId id = section.Representative->Material.Program;
-                if (id != kStandardGBufferProgramId && PrepareProgramShaders(context, id))
+                if (id != kStandardGBufferProgramId && PrepareProgramShaders(context, id) &&
+                    ResolveProgramPipeline(section, true))
                 {
-                    ResolveProgramPipeline(section, true);
+                    m_bSceneHasProgramSections = true;
+#if NORVES_ENABLE_LOGGING
+                    ++m_SceneProgramSectionCount;
+#endif
                 }
             }
         }
@@ -2071,7 +2098,7 @@ namespace NorvesLib::Core::Rendering
         m_PreparedSceneTables.FrameSerial = drawCommand.MegaGeometry.RenderFrameSerial;
         m_PreparedSceneTables.InFlightIndex = drawCommand.MegaGeometry.InFlightIndex;
 
-        // 解決が GBuffer を書くフレームは GBuffer の描画を止めるので、2パスの遮蔽の HZB の元になる深度が GBuffer に入らない。
+        // GBuffer の描画を止めると、2パスの遮蔽の HZB の元になる深度が GBuffer に入らない。
         // ID のラスタがその Execute の中で記録を駆動して（ID・深度の1パス目 → HZB → 2パス目）、HZB を ID の深度から作る。
         // GBuffer の添付の状態遷移（render pass の開始と終了）は、ここで済ませる
         if (m_bVisibilityPlanEnabled && m_VisibilityRaster && m_VisibilityRaster->IsExecutionPlanned() &&
@@ -4095,9 +4122,9 @@ namespace NorvesLib::Core::Rendering
             const char *fallbackReason = nullptr;
             if (!sink)
             {
-                // sink が無い理由: 材質の解決を使う On（GBuffer の描画を止める）なのに ID のラスタが使えないフレームは resolve_unavailable、
-                // Debug（GBuffer が先に MegaGeometry を描く）は debug_mode、描画の写しを作らない構成は visibility_buffer_off
-                fallbackReason = m_bSkipGBufferDraw ? "resolve_unavailable" : (m_bVisibilityPlanEnabled ? "debug_mode" : "visibility_buffer_off");
+                fallbackReason = m_bProgramRasterFrame ? "gbuffer_program" :
+                                 m_bSkipGBufferDraw ? "resolve_unavailable" :
+                                 m_bVisibilityPlanEnabled ? "debug_mode" : "visibility_buffer_off";
             }
             else if (!VisibilityMerge::IsSupported(caps))
             {
@@ -5279,9 +5306,12 @@ namespace NorvesLib::Core::Rendering
             }
         };
 
-        // ビジビリティバッファの解決が GBuffer を書くときは、描画の呼び出しだけを省く
-        // 解決のパスが分かるときは、パイプラインの準備まで含めて判定する（使えないのに止めると画面が空になる）
         const bool bSkipGBufferDraw = ShouldSkipGBufferDraw(command.DebugMode);
+        const bool bResolveAfterRaster = m_bProgramRasterFrame && IsResolveFrame(command.DebugMode);
+
+        // 最初の GBuffer 描画で引いた結果を、2 パス目と ID の計画でも使う。
+        // 記録を ID のラスタへ移したフレームは空のままなので、初出の独自プログラムの区間も ID に残る。
+        Container::VariableArray<RHI::PipelinePtr> programPipelines;
 
         // 遷移中の個体だけから描く順の行・メッシュ・区間を引く。
         const bool bHasLodCrossfade = !m_LodCrossfadePositions.empty();
@@ -5370,6 +5400,8 @@ namespace NorvesLib::Core::Rendering
                 planSection.CommandBase = section.CommandBase;
                 planSection.Material = section.Representative->Material;
                 planSection.bLodCrossfade = sectionHasLodCrossfade(sectionIndex);
+                planSection.bRasterOnly = bResolveAfterRaster && !programPipelines.empty() &&
+                                          programPipelines[sectionIndex] != nullptr;
                 plan.Sections.push_back(planSection);
             }
         };
@@ -5407,11 +5439,16 @@ namespace NorvesLib::Core::Rendering
                 }
 
                 const auto *gpuData = section.Representative;
-                RHI::PipelinePtr pipeline;
-                if (command.DebugMode == DebugViewMode::Normal && gpuData->Material.Program != kStandardGBufferProgramId)
+                if (passIndex == 0 && command.DebugMode == DebugViewMode::Normal &&
+                    gpuData->Material.Program != kStandardGBufferProgramId)
                 {
-                    pipeline = ResolveProgramPipeline(section, false);
+                    if (programPipelines.empty())
+                    {
+                        programPipelines.resize(sectionCount);
+                    }
+                    programPipelines[sectionIndex] = ResolveProgramPipeline(section, false);
                 }
+                RHI::PipelinePtr pipeline = programPipelines.empty() ? RHI::PipelinePtr{} : programPipelines[sectionIndex];
                 const bool bUseProgram = pipeline != nullptr;
                 if (!bUseProgram)
                 {

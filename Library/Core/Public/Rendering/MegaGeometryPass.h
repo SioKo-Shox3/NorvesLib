@@ -407,6 +407,7 @@ namespace NorvesLib::Core::Rendering
                 uint32_t CommandBase = 0; // 1パスの範囲での先頭（コマンドの位置）
                 MegaGeometry::MegaMeshMaterial Material; // 区間の材質（値。ビジビリティバッファの材質の表が引く）
                 bool bLodCrossfade = false; // このフレームに段の遷移中の個体を含む
+                bool bRasterOnly = false;   // 独自プログラムで描いた GBuffer を解決で上書きしないよう、ID を描かない
             };
 
             bool bValid = false;
@@ -551,6 +552,8 @@ namespace NorvesLib::Core::Rendering
          * カリング・遮蔽の判定・描画の写しの作成・render pass の開始と終了（GBuffer の添付の状態遷移）は行い、描画の呼び出しだけを省く。
          * 解決が実際に使えないとき（SetVisibilityResolvePass の相手の GetFallbackReason が None 以外。相手を渡していないときは
          * 装置が VisibilityResolveGeometry::IsSupported を満たさないとき）は、true でも描く。
+         * 通常表示では、前回の準備で独自プログラムを使えた区間があれば、全区間を先に GBuffer へ描く。
+         * 解決を使う場合、その区間が 0 件から 1 件以上に増えた最初のフレームだけは標準の材質で解決する。
          *
          * 2 パスの遮蔽の HZB は、止めている間は ID のラスタの深度から作る（SetVisibilityRasterPass で渡した相手が描くとき。
          * IsFrameRecordDeferred）。渡していない・相手が描けないときは GBuffer の深度から作るので、1 パス目のクラスタが
@@ -1271,7 +1274,10 @@ namespace NorvesLib::Core::Rendering
          */
         void LogPreviousHiZStatus(const MegaHiZContract &previous, const MegaHiZContract &current, int64_t epochFrame);
 
-        /** @brief GBuffer の描画を止めるか（止める設定で、解決が実際に使えるとき） */
+        /** @brief 可視バッファの解決を使う設定で、実際に解決できるか */
+        bool IsResolveFrame(DebugViewMode mode) const;
+
+        /** @brief 解決に任せて GBuffer の描画を止めるか */
         bool ShouldSkipGBufferDraw(DebugViewMode mode) const;
 
         /** @brief Execute が積むもの（準備段が決める） */
@@ -1735,6 +1741,12 @@ namespace NorvesLib::Core::Rendering
         PreparedFrameAction m_PreparedAction = PreparedFrameAction::None;
         // Declare の時点の表示（記録を ID のラスタへ移すかの判定に使う）
         DebugViewMode m_DeclaredDebugMode = DebugViewMode::Normal;
+        // PrepareFrame が次の Declare に渡す結果と、Declare が今回の記録に使うと決めた値。
+        bool m_bSceneHasProgramSections = false;
+        bool m_bProgramRasterFrame = false;
+#if NORVES_ENABLE_LOGGING
+        uint32_t m_SceneProgramSectionCount = 0;
+#endif
         VisibilityDrawPlan m_VisibilityPlan;
         // 描画の写しを作ったフレームの IndirectDraw・カウンタ・描画情報・拡張の位置のバッファが、Common へ戻されないまま残っているか
         bool m_bVisibilityBuffersHeld = false;

@@ -732,8 +732,10 @@ namespace NorvesLib::Core::Rendering
             //  - 解決を使わないとき（Debug と、On でも GetFallbackReason が予備を選んだとき）は、GBuffer が先に同じ式の位置の
             //    深度を書き、このパスはその深度を Load して描く。Less だと手続きメッシュと MegaGeometry の同じ深度の画素の ID が
             //    落ちる（スキニングは計算シェーダーで変形するので深度はビット単位では一致しない）。LessOrEqual が必須。
-            //  - 解決を使うときは GBuffer が描かずクリアだけを行い、このパスだけが深度を書く。同じ深度（共有の辺・同一平面の面）では
-            //    後に描いた側が勝つ（GBuffer の Less は先に描いた側が勝つ）。塗りでは top-left 規則で共有の辺が二重に塗られないので
+            //  - 解決を使うときも、MegaGeometry が全区間を先に描いた場合は、標準の区間が同じ深度で ID を書く。
+            //    独自プログラムで描いた区間は ID を書かず、手前にあれば奥の ID を深度で落とす。
+            //    同じ深度（共有の辺・同一平面の面）では後に ID を描いた側が勝つ（GBuffer の Less は先に描いた側が勝つ）。
+            //    塗りでは top-left 規則で共有の辺が二重に塗られないので
             //    起動画面の差は 0〜2 階調だが、ワイヤーフレームの表示では材質の境目の線の色が入れ替わる（約 50 階調）。
             pipelineDesc.depthStencilState.depthTestEnable = true;
             pipelineDesc.depthStencilState.depthWriteEnable = true;
@@ -1741,7 +1743,7 @@ namespace NorvesLib::Core::Rendering
             for (uint32_t sectionIndex = 0; sectionIndex < plan.Sections.size(); ++sectionIndex)
             {
                 const MegaGeometryPass::VisibilityDrawPlan::Section& section = plan.Sections[sectionIndex];
-                if (section.Capacity == 0 || !section.VertexBuffer || !section.IndexBuffer)
+                if (section.bRasterOnly || section.Capacity == 0 || !section.VertexBuffer || !section.IndexBuffer)
                 {
                     continue;
                 }
