@@ -10467,14 +10467,13 @@
 - notes: ロードマップ 3364 行（段階 1 スキン）と完了条件 3441〜3444 行。選定課題 G18-S13（スキンの BLAS）: 毎フレームの作り直しから始めて計測し、脚の大きな動きでの劣化を見てリフィットへ移る（推奨）。変形はロードマップの新しい `skin_vertices_rt.comp`（モデル空間）を作らず、10-02 の後に入った計算のスキニング（`SkinningComputePass`、`Assets/Shaders/skinning_compute.comp`。出力 32 バイトはパストレーサーのヒットが読む位置・法線・UV と同じ並び）を使う。理由: 変形の式を 2 つにしない（`FIX-NORMAL-MATRIX-SCALE-CHECK-P1` で法線の行列の規則を揃えたばかり）。パレットはフレームの中で共有済み（`Docs/Architecture/SkinnedPaletteSharing.md`）なので、ロードマップ 3491 行のパレットの確保の重複は今は起きない。巨大な敵（GR63）を AI の高密度のメッシュのまま入れると毎フレームの作り直しが破綻するので、張り直した低ポリ（GR103）だけを入れる前提を Docs に書く。GR12 の実装は入っていて残りは起動の確かめだけなので needs-gr に書かない。ラスタの通常の影（CSM・VSM）は既にスキンを含むので変えない。UNCERTAIN: `SkinningComputePass` の本体を RenderGraph の外（`BuildAccelerationStructures` の中）から呼ぶときの descriptor と UBO の輪（FrameUseRing）の枠の使い方は、パスの中の呼び方と食い違わないかを読んで確かめる。危険地帯（RenderThread・RHI・RT・スキン）なので評価者を通す。スキンの無い場面の描画の結果と時間を変えない。
 
 ## G18-GR104-MASKED-ANYHIT: 切り抜きの材質（葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜く
-- status: blocked
+- status: todo
 - after: G18-GR104-SKINNED-BLAS, G5-GR27-MASKED-GBUFFER, G5-GR27-MASKED-SHADOW, G18-GR104-RHI-UAB-ARRAY
 - gr: GR104
 - needs-gr: GR27
-- done-when: (1) `RayTracingAlphaClipTable.h` で、印付きの構成が装置の update-after-bind の上限に収まるかを判定する処理を変える。各パスが作る印付きのパイプラインレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則(種類ごと・段ごとと、レイアウト全体)で数える。RT の影・RTGI・DDGI・パストレーサーの 4 か所がこの判定を使う。表の容量(16384)と印なしの容量(切り抜き 1024・パストレーサー 256)は変えない。
-  (2) RT の影のパスが、フレームの持ち主の無い文脈(`ViewRenderContext::FrameResources == nullptr`)でも、統合ブランチと同じく不透明な物の影を `TraceRays` まで撃つ。持ち主が無いときだけ、定数・インスタンスの表・記述子セットをパスが専用に作り、パスを手放すまで持つ。持ち主がいるときは今のとおり借りる。
-  (3) PROGRESS.md に次の 2 つを書く。1 つ目は、パストレーサーの材質の表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになったこと(以前の完了条件 (6) の例外)。2 つ目は、印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かないこと(既知の限界)。
-  (4) Debug の Game のビルドが通る。試験は作らない・回さない。
+- done-when: (1) `LightingPass::OnShadersReloaded` で、再読み込みの集合に `RTGI/DiffuseIndirectAlphaClip.comp` か `RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp` が入っていれば、`m_RTGIAlphaComputePipeline` と `m_RTGIAlphaComputeShader` を手放し、`m_bRTGIAlphaClipUnavailable` を false に戻す。次の切り抜きの描画で新しいシェーダーからパイプラインを作り直す。
+  (2) 同じ関数で RT の影を作り直す判定に `RayTracing/RayTracingShadowAnyHit.glsl` と `RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl` を足し、どちらかが入っていれば `m_RayTracingShadowPass.Shutdown()` を呼ぶ。
+  (3) Debug の Game のビルドが通る。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/RayTracing, Assets/Shaders/PathTracing, Assets/Shaders/RTGI, Assets/Shaders/DDGI, Assets/Shaders/Common/RayTracingInstanceMask.glsl, Assets/Shaders/Common/AlphaClip.glsl, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RayTracingSceneSubsystem.h, Library/Core/Private/Rendering/PathTracingPass.inl, Library/Core/Public/Rendering/PathTracingPass.h, Library/Core/Private/Rendering/RayTracingShadowPass.cpp, Library/Core/Public/Rendering/RayTracingShadowPass.h, Library/Core/Private/Rendering/LightingPass.cpp, Library/Core/Public/Rendering/LightingPass.h, Library/Core/Private/Rendering/DDGIProbePass.cpp, Library/Core/Public/Rendering/DDGIProbePass.h, Library/Core/Private/Rendering/RayTracingAlphaClipTable.h, Library/Core/Public/Rendering/FramePacket.h, Library/Core/Public/Rendering/MaterialTypes.h, Library/Core/Public/RHI/FrameResourceWriteTracker.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.h, Library/Core/Private/RHI/Vulkan/VulkanDescriptorSet.cpp, TASKS.md, PROGRESS.md
 - effort: xhigh
