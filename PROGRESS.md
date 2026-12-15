@@ -16706,6 +16706,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界: 印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かない（穴あきの板も光を遮る物として扱う）。
 - Notes: フレームの持ち主の無い文脈では、RT の影が毎フレーム作る定数・インスタンスの表・記述子セットを、パスを手放すまで持ち続ける（DDGI と同じ。提出の完了を知る手段が無いため）。
 
-- G18-GR104-MASKED-ANYHIT 要起票: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
+- G18-GR104-MASKED-ANYHIT 直したので起票しない（U33）: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
 - U34 シェーダーの一覧に、切り抜きで足したシェーダーの入口 11 本を登録する: 着地(直し 0 回)
 - U33 RT の影で、どの構成の記述子セットも持ち主がいれば借り、いなければ呼び出しごとに作る: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の差し戻し 2 点を直した。(1) RT の影は、不透明・印なしの切り抜き・印付きの切り抜きの 3 つの構成とも、フレームの持ち主がいれば記述子セットを借り、いなければ呼び出しごとに作ってパスを手放すまで持つ。パスが持って使い回すセットは無くなり、同じフレーム・ビュー・ビューポートで 2 回記録しても前のセットを上書きしない。(2) シェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、切り抜きで足した入口 11 本（any-hit 4・closest-hit 1・計算 6）を登録した。バンドルだけで動かす構成（`--shader-bundle-required`）でも、パストレーサーが初期化でき、RT の影・RTGI・DDGI の切り抜きのシェーダーを読める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（Game.exe のリンクまで）。試験は作らない・回さない決まり。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。撮影・計測は回さない決まり。
+- Notes: シェーダーの一覧はこの項目の paths の外だが、この項目で足したシェーダーを登録する 11 行の追加だけなので、この項目で直した。
