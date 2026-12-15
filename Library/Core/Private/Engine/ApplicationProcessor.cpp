@@ -2568,6 +2568,7 @@ namespace NorvesLib::Core::Engine
     void ApplicationProcessor::ResetFixedStepRemainder()
     {
         m_FixedStepScheduler->ResetRemainder();
+        m_FixedFrameClock.ResetCarry();
     }
 
     bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)

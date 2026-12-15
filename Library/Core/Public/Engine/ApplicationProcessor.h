@@ -96,9 +96,10 @@ namespace NorvesLib::Core::Engine
         uint32_t GetPendingSimulationSteps() const;
 
         /**
-         * @brief 固定ステップの累積の余りを 0 にする。
+         * @brief 固定ステップの累積の余りと固定時計（FixedFrameClock）の端数を 0 にする。
+         * 刻みと時計の有効状態、描画に使う累積時刻は変えない。
          * 入力の記録・再生を始めるフレームの Tick より前に GameThread から呼ぶ。
-         * 読み込み待ちの間の刻みの違いを記録・再生の 0 番に持ち越さないため。
+         * 読み込み待ちの間の刻みの違いや端数を記録・再生の 0 番に持ち越さないため。
          */
         void ResetFixedStepRemainder();
 

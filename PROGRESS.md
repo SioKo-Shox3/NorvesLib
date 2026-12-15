@@ -15745,3 +15745,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
 - Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
 - U31 保全した U29 の撮影台本の差分を当て直す（判断役の指示 1・完了条件 1）: 着地(直し 0 回)
+- U32 保全した U30 の差分を当て直し、Game をビルドで確かめる（判断役の指示 2・3・完了条件 2・3）: 着地(直し 0 回)

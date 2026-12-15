@@ -201,7 +201,7 @@ namespace NorvesLib::Core::Input
             m_bFrameSimulated = false;
             input.ResetAbsoluteMouseTracking();
             // 読み込み待ちの間は、撮影の 1/60 秒、記録の刻み、壁時計で進む時間が異なる。
-            // その差で残った固定ステップの余りを入力の記録・再生の 0 番に持ち越さない。
+            // その差で残った固定ステップの余りと固定時計の端数を入力の記録・再生の 0 番に持ち越さない。
             if (m_Player.IsLoaded())
             {
                 // 0 番の押下を受け取れるように、再生を始める前に入力のフォーカスを有効にする。
