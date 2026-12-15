@@ -16705,3 +16705,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: パストレーサーの材質のテクスチャの表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになった（以前の完了条件 (6) の例外）。
 - Notes: 既知の限界: 印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かない（穴あきの板も光を遮る物として扱う）。
 - Notes: フレームの持ち主の無い文脈では、RT の影が毎フレーム作る定数・インスタンスの表・記述子セットを、パスを手放すまで持ち続ける（DDGI と同じ。提出の完了を知る手段が無いため）。
+
+- G18-GR104-MASKED-ANYHIT 要起票: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
