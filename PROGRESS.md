@@ -16181,3 +16181,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U13 CutsceneMode の Enter・Leave と生成関数を再生の表へ結び、Cinematic のモジュールが表を持つ: 着地(直し 0 回)
 - U14 AngelScript に CutsceneHandle と PlayCutscene・IsFinished・IsPlaying・Skip を登録する: 着地(直し 0 回)
 - U15 Game の host に各適用器を結線し、配置の名前の引き当てと全ての終わりの経路での戻しをまとめ、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 1)
+- Done: カットシーンのトラックを Game の適用先へ結線した。animation はクリップ列を時刻の純関数として標本・ブレンドし(`CutscenePoseSampler`。ルートの移動は姿勢から除き、アクターを動かすのは transform のトラックだけ)、借りている間は Animator を止めて `SubmitLocalPose` で渡し、返すときに戻す(`Game/Cutscene/CutsceneAnimation`)。env は時刻・雨量・雲量のチャンネルを足し、`EnvironmentSystem` のカットシーン用の上書きの層(scope 'CUTS')へ書いて終わりで外す。env のキーの既定の補間は段で、lint は太陽・時刻・雲量の段でない変化を警告する。post はショットのレイヤーへ露出補正とプロファイルを載せる。audio は cue を論理のサウンドの層で鳴らし、スキップ・中断ではフェードで止める(開発ビルドで PCM16 の全読みの長さの上限を超える音声を警告)。event は `state.set`(引数 `key`・`value`)を `GameStateStore` へ書き、スキップの経路では Run の event と音を経路の順に 1 回ずつ配送するので、後の branch が set の結果を読める。カットの間は全 `EnemyComponent` の Tick と同じ Entity の攻撃判定を止め、終わりで止めたものだけ戻す。アクターの論理名は手動の登録の次に配置データの `LevelMarkerComponent` の Key から引く。スクリプトには `CutsceneHandle`(枠と世代の値型)・`PlayCutscene(uint64 id)`・`PlayCutscene(const string &in)`・`IsPlaying()`・`IsFinished()`・`Skip()` を登録し、再生の表 `CutscenePlaybackRegistry` を CutsceneMode の Enter・Leave が進める。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験は作らない・回さない決まりなので、done-when の (9) の試験は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 今の見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。トラックを足した台本を CinematicShowcase で再生したときに、アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わり・スキップの後に元へ戻ることを見る。
+- Next: 字幕(GR69)、長い音声のストリーミング(GR74)、スクリプトのコルーチン(GR98 の待ち)、ポーズ(GR119)は後の段階。
+- Notes: 採った判断と既知の限界。
+  - ScriptRuntime には GR98 のモジュールの登録の口(`IModule::RegisterScriptBindings`)が既にあったので、Core の `ScriptRuntime.h/.cpp` は変えず、Cinematic のモジュールが登録する。`RequestPush` は `IGameModeController` に在るので、状態機械をそこへ dynamic_cast して呼ぶ。
+  - CutsceneMode は音の持ち主の包み(`WrapGameModeCreatorWithAudioOwner`)に通さない。音の適用器が自分の持ち主キーで鳴らし、終わりで `StopOwner`・`ReleaseOwner` する。
+  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットの一時停止中も音は進む。
+  - カットの途中で生まれた敵は止めない。開始時に開いていた攻撃の区間と命中の履歴は戻らない(攻撃は開始で打ち切られる)。
+  - 時刻だけを上書きしても太陽の位置と天候の予定表は動かない(`EnvironmentSystem` の仕様)。post のトラックはショットがあるフレームだけ効く。
+  - スクリプトの再生の要求は、モードの生成そのものに失敗すると待ちのまま残る(Enter の失敗・Leave では終わりになる)。
+  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は今も警告して無視する。
