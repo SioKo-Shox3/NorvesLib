@@ -16695,3 +16695,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` と `--state-trace` に同じ書き込み可能なファイルを指定し、`--state-trace-entities=@active-camera` を併用すると、読み込み済みの入力記録を削除して CSV で上書きします（`InputReplaySession.cpp:180–182`、`StateTraceWriter.cpp:141–145`、`InputReplayFile.cpp:671–680`）。
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` に存在しないファイル、`--input-record` に既存の記録ファイルを指定すると、再生の読み込み失敗後に既存の記録が上書きされます。`InputReplaySession.cpp:150–174` の分岐が、両方を指定した場合は記録しないとする `Determinism.md:83` の仕様と一致しません。
+
+## G18-GR104-MASKED-ANYHIT（2026-12-15、run 20261215-130734 の反復 2、統合ブランチの取り込み・完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`LightingPass.cpp` の衝突は include の 2 行（`RayTracingAlphaClipTable.h` と `ShaderReloadSet.h`）を両方残して解いた。`PROGRESS.md` の衝突は統合ブランチ側を採ったため、この項目の直前の 2 節（run 20261213-101511 の反復 1・run 20261215-130734 の反復 1）が消えた。完了条件 (3) の 2 点と前の反復の要点を、この節に書き直す。
+- 前の反復までにしたこと（要点）: 印付きの構成が装置の update-after-bind の上限に収まるかの判定（`RayTracingAlphaClipTable.h` の `CanUseUpdateAfterBindTextureArray`）を、各パスが作る印付きのレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則（種類ごと・段ごとと、レイアウト全体）で数える形にした。RT の影・RTGI・DDGI（光線の探査と照度の更新）・パストレーサーの 4 か所がこの判定を使う。表の容量（16384）と印なしの容量（切り抜き 1024・パストレーサー 256）は変えていない。RT の影は、フレームの持ち主の無い文脈（`ViewRenderContext::FrameResources == nullptr`）でも、定数・インスタンスの表・印付きの記述子セットをパスが専用に作って `TraceRays` まで撃ち、`Shutdown` まで持つ。持ち主がいるときは今までどおり借りる。印付きのセットを用意できないときは、4 経路とも同じフレームで印なしの構成へ切り替える。
+- 確かめ: 取り込んだ木で `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で `Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。取り込みで変わった `LightingPass.cpp` は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らず、回していない。
+- 人が見るときの見どころ: Rendering3DTest など RT の影が効くシーンで、不透明な物の影が今までどおり出ること。切り抜きの材質（穴あきの板・葉）を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの光線が穴を通ること。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あきの板の影・間接光の golden の差の再承認）。
+- Notes: パストレーサーの材質のテクスチャの表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになった（以前の完了条件 (6) の例外）。
+- Notes: 既知の限界: 印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かない（穴あきの板も光を遮る物として扱う）。
+- Notes: フレームの持ち主の無い文脈では、RT の影が毎フレーム作る定数・インスタンスの表・記述子セットを、パスを手放すまで持ち続ける（DDGI と同じ。提出の完了を知る手段が無いため）。
