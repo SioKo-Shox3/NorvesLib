@@ -16708,3 +16708,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR104-MASKED-ANYHIT 要起票: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
 - U34 シェーダーの一覧に、切り抜きで足したシェーダーの入口 11 本を登録する: 着地(直し 0 回)
+- U33 RT の影で、どの構成の記述子セットも持ち主がいれば借り、いなければ呼び出しごとに作る: 着地(直し 0 回)
