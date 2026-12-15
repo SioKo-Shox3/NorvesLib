@@ -244,11 +244,16 @@ namespace NorvesLib::Modules::Audio::Private
                         if (resetCount != m_LastBackendResetCount)
                         {
                             m_LastBackendResetCount = resetCount;
-                            const AudioResult mixerResult = m_Mixer->ReapplyBackendState();
-                            if (mixerResult != AudioResult::Success)
+                            if (IsAudioServiceBackendReady(*m_Service))
                             {
-                                LOG_WARNING("AUDIO_DEVICE mixer_reapply=failed result=%d バスと音量を作り直しの後に戻せませんでした。",
-                                            static_cast<int>(mixerResult));
+                                const AudioResult mixerResult = m_Mixer->ReapplyBackendState();
+                                if (mixerResult != AudioResult::Success)
+                                {
+                                    // 欠けたバスの声は Master へ回り、ミュートした音も鳴るので、音なしで次の装置の通知を待つ。
+                                    LOG_WARNING("AUDIO_DEVICE mixer_reapply=failed result=%d バスと音量を作り直しの後に戻せませんでした。",
+                                                static_cast<int>(mixerResult));
+                                    EnterAudioServiceSilentMode(*m_Service);
+                                }
                             }
                             m_SoundSystem->OnBackendDeviceLost();
                         }

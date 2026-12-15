@@ -626,6 +626,25 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_BackendResetCount;
             }
 
+            [[nodiscard]] bool IsBackendReady() const noexcept
+            {
+                return m_bInitialized && !m_bShutdown;
+            }
+
+            void EnterSilentMode()
+            {
+                if (!IsBackendReady())
+                {
+                    return;
+                }
+
+                DrainAndDestroyBackendVoices(/*bShutdownFollows=*/false);
+                m_bInitialized = false;
+                m_bBackendSilent = true;
+                LOG_WARNING("AUDIO_DEVICE reinit=failed reason=mixer epoch=%llu 作り直しの後にバスと音量を戻せませんでした。音なしで続け、次の装置の変更で再び試します。",
+                            static_cast<unsigned long long>(m_ShutdownEpoch));
+            }
+
             void Tick() override
             {
                 if (m_bShutdown)
@@ -825,7 +844,7 @@ namespace NorvesLib::Modules::Audio::Private
                 return AudioResult::Success;
             }
 
-            void ReinitializeBackend()
+            void DrainAndDestroyBackendVoices(bool bShutdownFollows)
             {
                 m_bAcceptingEvents.Store(false, std::memory_order_release);
                 for (ActiveVoiceRecord& record : m_Voices)
@@ -839,7 +858,8 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                 }
 
-                if (m_bInitialized)
+                // QuiesceCallbacks は装置の通知も止めるので、音なしで次の通知を待つ間は呼ばない。
+                if (bShutdownFollows && m_bInitialized)
                 {
                     m_Backend->QuiesceCallbacks();
                 }
@@ -852,13 +872,19 @@ namespace NorvesLib::Modules::Audio::Private
                         continue;
                     }
                     const AudioResult result = m_Backend->DestroyVoice({index, record.Generation});
-                    record.bBackendVoiceCreated = false;
+                    // 直後に Shutdown しない場合、破棄できなかった声は PCM を参照している可能性がある。
+                    record.bBackendVoiceCreated = !bShutdownFollows && result != AudioResult::Success;
                     record.bBackendStarted = false;
                     if (record.State == AudioVoiceState::Quarantined && result == AudioResult::Success)
                     {
                         ReleaseSlot(index);
                     }
                 }
+            }
+
+            void ReinitializeBackend()
+            {
+                DrainAndDestroyBackendVoices(/*bShutdownFollows=*/true);
                 m_Backend->Shutdown();
 
                 // 破棄に失敗した声の PCM は、バックエンドが参照を手放すまで保持する。
@@ -1280,6 +1306,20 @@ namespace NorvesLib::Modules::Audio::Private
     {
         const auto* concrete = dynamic_cast<const AudioService*>(&service);
         return concrete ? concrete->GetBackendResetCount() : 0;
+    }
+
+    bool IsAudioServiceBackendReady(const IAudioService& service)
+    {
+        const auto* concrete = dynamic_cast<const AudioService*>(&service);
+        return concrete && concrete->IsBackendReady();
+    }
+
+    void EnterAudioServiceSilentMode(IAudioService& service)
+    {
+        if (auto* concrete = dynamic_cast<AudioService*>(&service))
+        {
+            concrete->EnterSilentMode();
+        }
     }
 
     void SetAudioServiceSpatialVoiceSource(IAudioService& service, const ISoundSystem* source)
