@@ -4,6 +4,7 @@
 #include "RHI/IDevice.h"
 #include "Logging/LogMacros.h"
 #include "Math/MatrixUtils.h"
+#include "Rendering/DrawCommand.h"
 
 #include <cstring>
 #include <utility>
@@ -212,6 +213,7 @@ namespace NorvesLib::Core::Rendering
 
         outPrepared.MeshHandle = entry->Handle;
         outPrepared.VertexBuffer = entry->VertexBuffer;
+        outPrepared.ExtraVertexBuffer = entry->ExtraVertexBuffer;
         outPrepared.IndexBuffer = entry->IndexBuffer;
         outPrepared.PaletteBuffer = use->Buffer;
         outPrepared.PreviousPaletteBuffer = wantsPrevious ? use->PreviousBuffer : RHI::BufferPtr{};
@@ -219,6 +221,119 @@ namespace NorvesLib::Core::Rendering
         outPrepared.PreparationEpoch = use->ComponentId != 0 ? use->Epoch : 0;
         outPrepared.bUsesPreviousPalette = wantsPrevious;
         outPrepared.IndexCount = entry->IndexCount;
+        return true;
+    }
+
+    bool SkinnedMeshGpuStore::ResolvePartDraws(
+        const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+        const DrawCommand& command,
+        const SkinnedLodView& mainView,
+        float shadowTexelWorldMeters,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::VariableArray<uint8_t>* outPartLods,
+        const SkinnedPartDrawOptions& options)
+    {
+        outPartDraws.clear();
+        if (outPartLods)
+        {
+            outPartLods->clear();
+        }
+        if (!frameLease || !frameLease->IsValid() || !frameLease->AssetLease->HasLodTables())
+        {
+            return false;
+        }
+
+        const auto& assetLease = *frameLease->AssetLease;
+        const uint32_t subMeshIndex = command.Draw.SubMeshIndex;
+        if (subMeshIndex >= assetLease.GetSubMeshes().size())
+        {
+            return true;
+        }
+
+        // 部位の世界境界を求められない場合に備え、描画全体の境界までの距離を求める。
+        const auto& skinned = command.Skinned;
+        const auto& world = command.Draw.WorldMatrix;
+        float wholeDistance = 0.0f;
+        Math::AABB worldBounds;
+        if (mainView.bValid && skinned.bHasLocalBounds &&
+            ComputeSkinnedWorldBounds(skinned.LocalBounds, world, worldBounds))
+        {
+            wholeDistance = ComputeSkinnedBoundsDistance(worldBounds, mainView.CameraPosition);
+        }
+        const float maxScale = ComputeSkinnedMaxWorldScale(world);
+
+        const auto& tables = assetLease.GetLodTables();
+        const auto& parts = tables.Parts;
+        const Container::Span<const Skeletal::SkinLodV1> lods(tables.Lods);
+        const uint32_t lodCount = static_cast<uint32_t>(lods.size());
+        const uint64_t componentId = frameLease->ComponentId != 0
+            ? frameLease->ComponentId
+            : command.Draw.SourceMeshComponentId;
+        LodState* state = nullptr;
+        if (componentId != 0)
+        {
+            state = &m_LodStates[componentId];
+            const SkinnedMeshHandle handle = assetLease.GetHandle();
+            if (state->MeshHandle != handle || state->PartLods.size() != parts.size())
+            {
+                state->PartLods.assign(parts.size(), 0);
+                state->MeshHandle = handle;
+            }
+            state->LastEpoch = m_PreparationEpoch;
+        }
+
+        auto& partLods = outPartLods ? *outPartLods : m_PartLodScratch;
+        partLods.assign(parts.size(), 0);
+        if (options.bFrontToBack)
+        {
+            m_PartDistanceScratch.resize(parts.size());
+        }
+
+        // 可視の指定に関わらず、対象サブメッシュの全部位で LOD と状態を更新する。
+        for (size_t partIndex = 0; partIndex < parts.size(); ++partIndex)
+        {
+            if (parts[partIndex].SubMeshIndex != subMeshIndex)
+            {
+                continue;
+            }
+
+            float distance = wholeDistance;
+            Math::AABB partWorldBounds;
+            if (mainView.bValid && ComputeSkinnedPartWorldBounds(command, parts.size(), partIndex, partWorldBounds))
+            {
+                distance = ComputeSkinnedBoundsDistance(partWorldBounds, mainView.CameraPosition);
+            }
+            if (options.bFrontToBack)
+            {
+                m_PartDistanceScratch[partIndex] = distance;
+            }
+
+            const uint32_t previousLod = state ? state->PartLods[partIndex] : 0;
+            const uint32_t mainLod = UpdateSkinnedGBufferLod(previousLod, lods, maxScale, distance, mainView);
+            if (state)
+            {
+                state->PartLods[partIndex] = static_cast<uint8_t>(mainLod);
+            }
+
+            const uint32_t gbufferLod = ApplySkinnedLodLimits(mainLod, lodCount, skinned.MinLod, skinned.ForcedLod);
+            uint32_t drawLod = gbufferLod;
+            if (shadowTexelWorldMeters > 0.0f)
+            {
+                const uint32_t shadowLod = SelectSkinnedShadowLod(gbufferLod, lods, maxScale, shadowTexelWorldMeters);
+                drawLod = ApplySkinnedLodLimits(shadowLod, lodCount, skinned.MinLod, skinned.ForcedLod);
+            }
+            partLods[partIndex] = static_cast<uint8_t>(drawLod);
+        }
+
+        if (options.bFrontToBack)
+        {
+            BuildSkinnedPartDrawsFrontToBack(tables, subMeshIndex, partLods, options.PartVisible,
+                m_PartDistanceScratch, m_PartOrderScratch, outPartDraws);
+        }
+        else
+        {
+            BuildSkinnedPartDraws(tables, subMeshIndex, partLods, outPartDraws, options.PartVisible);
+        }
         return true;
     }
 
@@ -239,8 +354,9 @@ namespace NorvesLib::Core::Rendering
         }
 
         Entry& entry = entryIt->second;
-        if (entry.VertexBuffer != prepared.VertexBuffer || entry.IndexBuffer != prepared.IndexBuffer || entry.IndexCount != prepared.IndexCount ||
-            entry.AssetLease.lock().get() != frameLease->AssetLease.get())
+        if (entry.VertexBuffer != prepared.VertexBuffer || entry.ExtraVertexBuffer != prepared.ExtraVertexBuffer ||
+            entry.IndexBuffer != prepared.IndexBuffer || entry.IndexCount != prepared.IndexCount ||
+            !entry.MatchesAsset(*frameLease->AssetLease))
         {
             return false;
         }
@@ -410,6 +526,10 @@ namespace NorvesLib::Core::Rendering
         m_PendingUses.clear();
         m_ActivePalettes.clear();
         m_Entries.clear();
+        m_LodStates.clear();
+        m_PartLodScratch.clear();
+        m_PartDistanceScratch.clear();
+        m_PartOrderScratch.clear();
         m_CompletedSubmissionSerial = 0;
         m_bFrameOpen = false;
     }
@@ -422,7 +542,7 @@ namespace NorvesLib::Core::Rendering
         auto entryIt = m_Entries.find(handle);
         if (entryIt != m_Entries.end())
         {
-            return entryIt->second.AssetLease.lock().get() == assetLease.get() ? &entryIt->second : nullptr;
+            return entryIt->second.MatchesAsset(*assetLease) ? &entryIt->second : nullptr;
         }
 
         const auto& vertices = assetLease->GetVertices();
@@ -459,6 +579,32 @@ namespace NorvesLib::Core::Rendering
         }
         indexBuffer->Update(indices.data(), indexDesc.Size, 0);
 
+        RHI::BufferPtr extraVertexBuffer;
+        uint64_t extraVertexBytes = 0;
+        if (assetLease->HasVertexExtras())
+        {
+            const auto& extras = assetLease->GetVertexExtras();
+            RHI::BufferDesc extraDesc = vertexDesc;
+            extraDesc.Size = static_cast<uint64_t>(extras.size()) * sizeof(MeshVertexExtra);
+            extraDesc.DebugName = "SkinnedMeshExtraVB";
+            // 資産の拡張に合わせて描画パイプラインを選ぶため、拡張だけを省いて登録できない。
+            try
+            {
+                extraVertexBuffer = m_Device->CreateBuffer(extraDesc);
+                if (!extraVertexBuffer)
+                {
+                    return nullptr;
+                }
+                extraVertexBuffer->Update(extras.data(), extraDesc.Size, 0);
+                extraVertexBytes = extraDesc.Size;
+            }
+            catch (...)
+            {
+                NORVES_LOG_ERROR("SkinnedMeshGpuStore", "拡張頂点バッファの作成または転送に失敗しました。");
+                return nullptr;
+            }
+        }
+
         const auto& surfaceSamples = assetLease->GetSurfaceSamples();
         RHI::BufferPtr surfaceSampleBuffer;
         uint64_t surfaceSampleBytes = 0;
@@ -494,15 +640,17 @@ namespace NorvesLib::Core::Rendering
         if (!m_bLoggedMeshMemory)
         {
             m_bLoggedMeshMemory = true;
-            NORVES_LOG_INFO("SkinnedMeshGpuStore", "SKINNED_MESH_MEMORY vb=%s ib=%s surface_bytes=%llu",
+            NORVES_LOG_INFO("SkinnedMeshGpuStore", "SKINNED_MESH_MEMORY vb=%s ib=%s surface_bytes=%llu extra_vb_bytes=%llu",
                             vertexDesc.CPUAccessible ? "HostVisible" : "DeviceLocal",
                             indexDesc.CPUAccessible ? "HostVisible" : "DeviceLocal",
-                            static_cast<unsigned long long>(surfaceSampleBytes));
+                            static_cast<unsigned long long>(surfaceSampleBytes),
+                            static_cast<unsigned long long>(extraVertexBytes));
         }
 
         Entry entry;
         entry.Handle = handle;
         entry.VertexBuffer = vertexBuffer;
+        entry.ExtraVertexBuffer = std::move(extraVertexBuffer);
         entry.IndexBuffer = indexBuffer;
         entry.SurfaceSampleBuffer = surfaceSampleBuffer;
         entry.IndexCount = static_cast<uint32_t>(indices.size());
@@ -589,6 +737,20 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 ++entryIt;
+            }
+        }
+
+        // 描かれなくなったコンポーネントの状態は、パレットと同じく CollectReleased で回収する。
+        // PaletteUse は毎フレーム消えうるため、LOD の状態を最後に使ったフレームを基準にする。
+        for (auto lodIt = m_LodStates.begin(); lodIt != m_LodStates.end();)
+        {
+            if (m_PreparationEpoch - lodIt->second.LastEpoch > 1)
+            {
+                lodIt = m_LodStates.erase(lodIt);
+            }
+            else
+            {
+                ++lodIt;
             }
         }
     }

@@ -7,7 +7,7 @@ namespace Game::GameModes
 {
     namespace
     {
-#define CINEMATIC_SHOWCASE_ENTRY(name, cutscene, build) {name, cutscene, &build},
+#define CINEMATIC_SHOWCASE_ENTRY(name, cutscene, build, env) {name, cutscene, &build, env},
         constexpr CinematicShowcaseSceneEntry kScenes[] = {
             CINEMATIC_SHOWCASE_SCENES(CINEMATIC_SHOWCASE_ENTRY)
         };

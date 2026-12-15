@@ -121,7 +121,7 @@ namespace NorvesLib::Core::Rendering
 
     /**
      * @brief 屋根の下なら 0、雨に当たるなら 1 を返す。
-     * 四足の毛の FurCoatComponent::SetRainExposure には、雨宿りの体積の値とこの値の小さい方を渡す。
+     * 毛皮の FurCoatComponent::SetRainExposure には、雨宿りの体積の値とこの値の小さい方を渡す。
      */
     float ComputeOverheadRainExposure(
         Container::Span<const SkyOccluderProxy> occluders, float x, float y, float z);

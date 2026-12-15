@@ -3,12 +3,25 @@
 #include "Asset/RigSplitWire.h"
 #include "Resource/SkeletalSubmeshLayout.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Logging/LogMacros.h"
+#include "Thread/Atomic.h"
 
 #include <utility>
 
 namespace NorvesLib::Core
 {
+    namespace
+    {
+        // 全インスタンスで採番を共有し、0 は未設定値として予約する。
+        Thread::Atomic<uint64_t> g_NextPoseRevision{1};
+    }
+
     IMPLEMENT_CLASS(SkinnedMeshResource, Resource)
+
+    uint64_t SkinnedMeshResource::AcquirePoseRevision() noexcept
+    {
+        return g_NextPoseRevision.FetchAdd(1);
+    }
 
     SkinnedMeshResource::SkinnedMeshResource() = default;
 
@@ -42,18 +55,16 @@ namespace NorvesLib::Core
     {
         if (m_bSplitV1)
         {
-            // 表がある split だけ、粒の放出が GPU から頂点と標本を読むための lease を作る。
-            // 表が無い split は従来どおり lease を持たない。
-            if (m_SplitMesh && !m_SplitMesh->SurfaceSamples.empty())
+            // split の頂点・索引・submesh と MATS 順の slot 名から描画 lease を作る。
+            // lease を作れなければ読み込みを失敗にする。
+            RefreshRenderAssetLease();
+            if (!m_SplitMesh || !m_RenderAssetLease)
             {
-                RefreshRenderAssetLease();
+                SetResourceState(ResourceState::Failed);
+                return false;
             }
-            else
-            {
-                ReleaseRenderAssetLease();
-            }
-            SetResourceState(m_SplitMesh ? ResourceState::Loaded : ResourceState::Failed);
-            return bool(m_SplitMesh);
+            SetResourceState(ResourceState::Loaded);
+            return true;
         }
         RefreshRenderAssetLease();
         if (!m_RenderAssetLease)
@@ -67,12 +78,14 @@ namespace NorvesLib::Core
 
     void SkinnedMeshResource::Unload()
     {
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         ++m_SplitMeshGeneration;
         m_PoseBounds = {};
         m_SplitMesh.reset();
         ReleaseRenderAssetLease();
         m_Vertices.clear();
+        m_VertexExtras.clear();
+        m_VertexExtraFlags = 0;
         m_Indices.clear();
         m_SubMeshes.clear();
         m_MaterialSlots.clear();
@@ -83,6 +96,7 @@ namespace NorvesLib::Core
     size_t SkinnedMeshResource::GetMemorySize() const
     {
         size_t size = sizeof(SkinnedMeshResource) + m_Vertices.size() * sizeof(Skeletal::SkeletalVertex) +
+            m_VertexExtras.size() * sizeof(Rendering::MeshVertexExtra) +
             m_Indices.size() * sizeof(uint32_t) + m_SubMeshes.size() * sizeof(Skeletal::SkeletalSubMesh) +
             m_MaterialSlots.size() * sizeof(Skeletal::SkeletalMaterialSlot) +
             m_SlotMaterialSources.size() * sizeof(Skeletal::SkeletalSlotMaterialSource);
@@ -102,6 +116,7 @@ namespace NorvesLib::Core
         if (m_SplitMesh)
         {
             size += sizeof(Skeletal::SkinMeshV1Data) + m_SplitMesh->Vertices.size() * sizeof(Skeletal::SkeletalVertex) +
+                    m_SplitMesh->VertexExtras.size() * sizeof(Rendering::MeshVertexExtra) +
                     (m_SplitMesh->Indices.size() + m_SplitMesh->LodIndices.size()) * sizeof(uint32_t);
             size += m_SplitMesh->LodTables.Lods.size() * sizeof(Skeletal::SkinLodV1) +
                     m_SplitMesh->LodTables.Parts.size() * sizeof(Skeletal::SkinPartV1);
@@ -128,6 +143,7 @@ namespace NorvesLib::Core
         }
         if (m_RenderAssetLease)
         {
+            size += m_RenderAssetLease->GetVertexExtras().size() * sizeof(Rendering::MeshVertexExtra);
             size += m_RenderAssetLease->GetSurfaceSamples().size() * sizeof(Skeletal::SurfaceSampleRecord);
         }
         return size;
@@ -172,11 +188,13 @@ namespace NorvesLib::Core
         }
         ReleaseRenderAssetLease();
         m_Vertices.clear();
+        m_VertexExtras.clear();
+        m_VertexExtraFlags = 0;
         m_Indices.clear();
         m_SubMeshes.clear();
         m_MaterialSlots = std::move(slots);
         m_SlotMaterialSources = std::move(sources);
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_SplitMesh = mesh.m_Data;
         m_bSplitV1 = true;
         Animation::BuildMeshPoseBounds(m_SplitMesh->Vertices, 0, m_PoseBounds);
@@ -206,9 +224,25 @@ namespace NorvesLib::Core
         {
             return;
         }
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_Vertices = std::move(vertices);
+        if (m_VertexExtras.size() != m_Vertices.size())
+        {
+            m_VertexExtras.clear();
+            m_VertexExtraFlags = 0;
+        }
         Animation::BuildMeshPoseBounds(m_Vertices, 0, m_PoseBounds);
+    }
+
+    void SkinnedMeshResource::SetVertexExtras(Container::VariableArray<Rendering::MeshVertexExtra>&& extras, uint32_t flags)
+    {
+        if (m_bSplitV1 || extras.empty() != (flags == 0) || (flags & ~Skeletal::SkeletalVertexExtraFlags::Known) != 0 ||
+            (!extras.empty() && extras.size() != m_Vertices.size()))
+        {
+            return;
+        }
+        m_VertexExtras = std::move(extras);
+        m_VertexExtraFlags = flags;
     }
 
     void SkinnedMeshResource::SetIndices(Container::VariableArray<uint32_t>&& indices)
@@ -217,6 +251,7 @@ namespace NorvesLib::Core
         {
             return;
         }
+        m_PoseRevision = AcquirePoseRevision();
         m_Indices = std::move(indices);
     }
 
@@ -247,13 +282,23 @@ namespace NorvesLib::Core
         {
             return;
         }
-        ++m_PoseRevision;
+        m_PoseRevision = AcquirePoseRevision();
         m_MeshNodeGlobalTransform = transform;
     }
 
     const Container::VariableArray<Skeletal::SkeletalVertex>& SkinnedMeshResource::GetVertices() const
     {
         return m_SplitMesh ? m_SplitMesh->Vertices : m_Vertices;
+    }
+
+    const Container::VariableArray<Rendering::MeshVertexExtra>& SkinnedMeshResource::GetVertexExtras() const
+    {
+        return m_SplitMesh ? m_SplitMesh->VertexExtras : m_VertexExtras;
+    }
+
+    uint32_t SkinnedMeshResource::GetVertexExtraFlags() const
+    {
+        return m_SplitMesh ? m_SplitMesh->VertexExtraFlags : m_VertexExtraFlags;
     }
 
     const Container::VariableArray<uint32_t>& SkinnedMeshResource::GetIndices() const
@@ -279,7 +324,7 @@ namespace NorvesLib::Core
     void SkinnedMeshResource::RefreshRenderAssetLease()
     {
         ReleaseRenderAssetLease();
-        if (m_bSplitV1 && (!m_SplitMesh || m_SplitMesh->SurfaceSamples.empty()))
+        if (m_bSplitV1 && !m_SplitMesh)
         {
             return;
         }
@@ -328,8 +373,33 @@ namespace NorvesLib::Core
             }
         }
 
+        Container::VariableArray<Rendering::MeshVertexExtra> renderExtras = GetVertexExtras();
         Container::VariableArray<uint32_t> renderIndices = indices;
         Container::VariableArray<Skeletal::SkeletalSubMesh> renderSubmeshes = submeshes;
+        Container::VariableArray<Skeletal::SurfaceSampleRecord> surfaceSamples;
+        Skeletal::SkinLodTablesV1 lodTables;
+        if (m_SplitMesh)
+        {
+            surfaceSamples = m_SplitMesh->SurfaceSamples;
+            // LOD0 だけを焼いた資産でも、LOD と部位の表を検査する。
+            if (!m_SplitMesh->LodTables.IsEmpty())
+            {
+                renderIndices.insert(renderIndices.end(), m_SplitMesh->LodIndices.begin(), m_SplitMesh->LodIndices.end());
+                const auto status = Skeletal::SplitWire::ValidateSkinLodTables(m_SplitMesh->LodTables,
+                    {renderIndices.data(), renderIndices.size()}, {submeshes.data(), submeshes.size()},
+                    vertices.size(), static_cast<uint32_t>(m_SplitMesh->Topology.Joints.size()));
+                if (status == Skeletal::RigV1Status::Success)
+                {
+                    lodTables = m_SplitMesh->LodTables;
+                }
+                else
+                {
+                    renderIndices.resize(indices.size());
+                    NORVES_LOG_WARNING("SkinnedMeshResource", "LOD 表と索引の整合性を確認できなかったため、LOD0 だけを使います。");
+                }
+            }
+        }
+
         Rendering::SkinnedMeshHandle handle;
         handle.Id = GetResourceId();
         ++m_RenderAssetGeneration;
@@ -338,26 +408,15 @@ namespace NorvesLib::Core
             ++m_RenderAssetGeneration;
         }
         handle.Generation = m_RenderAssetGeneration;
-        if (m_SplitMesh && !m_SplitMesh->SurfaceSamples.empty())
-        {
-            Container::VariableArray<Skeletal::SurfaceSampleRecord> surfaceSamples = m_SplitMesh->SurfaceSamples;
-            m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
-                handle,
-                std::move(renderVertices),
-                std::move(renderIndices),
-                std::move(renderSubmeshes),
-                std::move(slotNames),
-                std::move(surfaceSamples));
-        }
-        else
-        {
-            m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
-                handle,
-                std::move(renderVertices),
-                std::move(renderIndices),
-                std::move(renderSubmeshes),
-                std::move(slotNames));
-        }
+        m_RenderAssetLease = Container::MakeShared<Rendering::SkinnedMeshAssetLease>(
+            handle,
+            std::move(renderVertices),
+            std::move(renderIndices),
+            std::move(renderSubmeshes),
+            std::move(slotNames),
+            std::move(surfaceSamples),
+            std::move(lodTables),
+            std::move(renderExtras));
     }
 
     void SkinnedMeshResource::ReleaseRenderAssetLease()

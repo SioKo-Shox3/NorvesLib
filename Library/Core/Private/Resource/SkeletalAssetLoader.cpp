@@ -7,6 +7,7 @@
 #include "Resource/SkeletalLimits.h"
 #include "Asset/AssetSystem.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedSkeletalWireFormat.h"
 #include "Object/ResourceRegistry.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
@@ -88,7 +89,9 @@ namespace NorvesLib::Core::ResourceIO
             if (data.Vertices.empty() || data.Vertices.size() > UINT32_MAX || data.Indices.empty() ||
                 data.Indices.size() > UINT32_MAX || data.Joints.empty() ||
                 data.Joints.size() > Skeletal::LegacyMaximumJointCount || data.Clips.empty() ||
-                data.Clips.size() > UINT32_MAX)
+                data.Clips.size() > UINT32_MAX ||
+                !Asset::IsValidSkeletalVertexExtras({data.VertexExtras.data(), data.VertexExtras.size()},
+                                                     data.VertexExtraFlags, data.Vertices.size()))
             {
                 return false;
             }
@@ -344,6 +347,7 @@ namespace NorvesLib::Core::ResourceIO
                 return finish(report.Status);
             }
             mesh->SetVertices(std::move(data.Vertices));
+            mesh->SetVertexExtras(std::move(data.VertexExtras), data.VertexExtraFlags);
             mesh->SetIndices(std::move(data.Indices));
             mesh->SetSubmeshTables(std::move(data.SubMeshes), std::move(data.MaterialSlots));
             mesh->SetMeshNodeGlobalTransform(data.MeshNodeGlobalTransform);

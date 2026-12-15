@@ -5,6 +5,7 @@
 #include "Rendering/GpuParticle/GpuParticleFrame.h"
 #include "Rendering/GpuParticle/GpuParticleTypes.h"
 #include "Rendering/HeightFogGpuParams.h"
+#include "Rendering/VolumetricFog.h"
 #include "RHI/IndirectCommands.h"
 #include "Text/IdentityPool.h"
 
@@ -84,7 +85,7 @@ namespace NorvesLib::Core::Rendering
     inline constexpr const char* kGpuParticleDrawPreTAAExtensionName = "Ext.Engine.GpuParticleDrawPreTAA";
     inline constexpr const char* kGpuParticleDrawPostTAAExtensionName = "Ext.Engine.GpuParticleDrawPostTAA";
 
-    /// 粒の描画定数。std140 で 368 バイト。
+    /// 粒の描画定数。std140 で 1056 バイト。
     struct alignas(16) GpuParticleDrawConstants
     {
         float View[16];                     // 0: CameraViewConstants::CopyShaderView の並び。
@@ -99,10 +100,12 @@ namespace NorvesLib::Core::Rendering
         float AmbientColorIblIntensity[4];  // 240: rgb 予備の環境光（色×強さ）・w IBL の強さ。
         uint32_t Flags[4];                  // 256: x 描画段・y 照明の資源あり（1/0）・z 出力方式・w 粒の引き方（kGpuParticleDrawSourceDirect か GpuParticleDrawSourceList）。
         GPUHeightFogParams HeightFog;       // 272: 高さフォグ。
+        GPULocalFogParams LocalFog;         // 368: 局所霧。
     };
 
     static_assert(sizeof(GPUHeightFogParams) == 96u);
-    static_assert(sizeof(GpuParticleDrawConstants) == 368u);
+    static_assert(sizeof(GPULocalFogParams) == 688u);
+    static_assert(sizeof(GpuParticleDrawConstants) == 1056u);
     static_assert(alignof(GpuParticleDrawConstants) == 16u);
     static_assert(offsetof(GpuParticleDrawConstants, View) == 0u);
     static_assert(offsetof(GpuParticleDrawConstants, Projection) == 64u);
@@ -116,4 +119,5 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GpuParticleDrawConstants, AmbientColorIblIntensity) == 240u);
     static_assert(offsetof(GpuParticleDrawConstants, Flags) == 256u);
     static_assert(offsetof(GpuParticleDrawConstants, HeightFog) == 272u);
+    static_assert(offsetof(GpuParticleDrawConstants, LocalFog) == 368u);
 } // 名前空間 NorvesLib::Core::Rendering

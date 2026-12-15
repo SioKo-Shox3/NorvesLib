@@ -30,6 +30,10 @@ namespace NorvesLib::Modules::Audio::Private
     // モジュールがサービスに 3D の声の記録の持ち主を結び付けるための内部の口。nullptr で外す。
     void SetAudioServiceSpatialVoiceSource(IAudioService& service, const ISoundSystem* source);
 
+    // モジュールがポーズ理由に応じて全ボイスを一時停止・再開するための内部の口。
+    // 呼び手の PauseVoice による個別停止は、全体停止を解除しても保持する。
+    AudioResult SetAudioServiceSuspended(IAudioService& service, bool bSuspended);
+
     class AudioServiceTestAccess
     {
     public:

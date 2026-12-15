@@ -118,6 +118,9 @@ namespace NorvesLib::Core
         virtual void Initialize() override;
         virtual void Finalize() override;
 
+        /// @brief Finalize がルートを破棄している間は true。この間、SpawnPrefab は生成を拒む。
+        bool IsFinalizing() const { return m_bFinalizing; }
+
         /**
          * @brief Component を持ち主として非同期の仕事を受け付ける。全操作は GameThread で呼ぶ。
          * 結果の配送は World の段 Tick の先頭だけで行う。Component とその祖先が破棄予約中、
@@ -204,6 +207,7 @@ namespace NorvesLib::Core
             return SpawnEntity<T>(nullptr);
         }
 
+        /// @brief World の終了中（IsFinalizing）は nullptr を返す。
         Entity* SpawnPrefab(
             const PrefabAsset& prefab,
             Entity* parent = nullptr,
@@ -284,6 +288,17 @@ namespace NorvesLib::Core
          * @return 除去できた場合true
          */
         bool RemoveEntity(Entity* entity);
+
+        /// 部分木が World の木から外れるとき（破棄、RemoveInner による切り離し、木にいるままの解放）に、外れる Entity ごとに登録順に呼ばれる。
+        /// World の Finalize による破棄でも呼ばれる。ReparentEntity による付け替えでは呼ばれない。user は登録時の値。
+        using EntityRemovedCallback = void (*)(void* user, Entity& entity);
+
+        /// 除去の通知を登録する。callback が nullptr か、同じ (callback, user) が登録済みなら false を返す。
+        /// GameThread 専用。通知の最中に登録・解除しないこと。
+        bool AddEntityRemovedListener(EntityRemovedCallback callback, void* user);
+
+        /// 登録を外す。登録が無ければ何もしない。GameThread 専用。通知の最中に解除しないこと。
+        void RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user);
 
         /**
          * @brief Entityを同一World内の別親へ移動
@@ -576,6 +591,7 @@ namespace NorvesLib::Core
         Container::TUniquePtr<Thread::FrameAsyncQueue> m_FrameAsyncQueue;
         uint32_t m_FrameAsyncMaxConcurrent = Thread::FrameAsyncQueueSettings{}.MaxConcurrent;
         bool m_bClosingFrameAsyncQueue = false;
+        bool m_bFinalizing = false;
         uint64_t m_TickSerial = 0;
         float m_RenderInterpolationAlpha = 1;
         bool m_bRenderInterpolationAllowed = true;
@@ -715,6 +731,12 @@ namespace NorvesLib::Core
         /// 破棄予約の一覧（積んだ順。OF_InDestroyList が立っているものだけが載る）
         Container::VariableArray<Component::Component*> m_PendingDestroyComponents;
         Container::VariableArray<Entity*> m_PendingDestroyEntities;
+        struct EntityRemovedListener
+        {
+            EntityRemovedCallback Callback = nullptr;
+            void* User = nullptr;
+        };
+        Container::VariableArray<EntityRemovedListener> m_EntityRemovedListeners;
         /// 検査 WORLD_CLEANUP の pass を 1 回以上出したか（破棄が無い間も pass を 1 回は出す）
         bool m_bCleanupCheckReported = false;
         bool m_bDispatchingTicks = false;
@@ -926,6 +948,8 @@ namespace NorvesLib::Core
         void MarkEntitySubtreeTransformDirty(Entity& entity);
         void NotifyEntitySubtreeAdded(Entity& entity);
         void NotifyEntitySubtreeRemoved(Entity& entity);
+        /// 外れる部分木の各 Entity を除去リスナーに通知する。
+        void NotifyEntityRemovedListeners(Entity& entity);
         void RemoveEntitySubtreeProxies(Entity& entity);
         bool IsEntityRoot(const Entity& entity) const;
         bool IsEntityInSubtree(const Entity& root, const Entity& candidate) const;

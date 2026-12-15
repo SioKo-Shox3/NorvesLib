@@ -25,6 +25,8 @@
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include "Rendering/Terrain/TerrainSystem.h"
 #include "Scene/SurfaceRegistry.h"
+#include "Scripting/ScriptBindingRegistry.h"
+#include "Scripting/ScriptEventBridge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -69,6 +71,137 @@ namespace NorvesLib::Modules::Physics
         }
 
     } // namespace
+
+    class PhysicsModule::ScriptEventSource final : public Core::IScriptEventSource
+    {
+    public:
+        using RemoveCallback = EPhysicsResult (ColliderComponent::*)(PhysicsCallbackHandle);
+
+        ScriptEventSource(PhysicsModule& module, Core::IScriptEventSink& sink, Core::Scene::ColliderHandle collider,
+                          Core::EScriptEventKind kind, RemoveCallback remove)
+            : m_Module(module), m_Sink(sink), m_Collider(collider), m_Kind(kind), m_RemoveCallback(remove)
+        {
+        }
+
+        template <Core::EScriptEventKind Kind, auto Add, RemoveCallback Remove>
+        static asQWORD Subscribe(const void* target, asIScriptFunction* callback)
+        {
+            Core::IScriptEventSink* sink = Core::IScriptEventSink::FromActiveScript();
+            if (!sink || !callback)
+            {
+                return 0;
+            }
+
+            Core::Entity* entity = sink->ResolveEntityRef(target);
+            Core::World* world = entity ? entity->GetWorld() : nullptr;
+            PhysicsModule* module = world ? FindBoundModule(*world) : nullptr;
+            if (!module || !module->IsOwnerThread())
+            {
+                return 0;
+            }
+
+            const auto it = module->m_ColliderSlotByOwner.find(entity);
+            if (it == module->m_ColliderSlotByOwner.end())
+            {
+                return 0;
+            }
+
+            const ColliderSlot& slot = module->m_ColliderSlots[it->second];
+            ColliderComponent* component = slot.Component;
+            if (!component || component->IsPendingDestroy())
+            {
+                return 0;
+            }
+
+            const auto source = Core::Container::MakeShared<ScriptEventSource>(
+                *module, *sink, Core::Scene::ColliderHandle{it->second, slot.Generation}, Kind, Remove);
+            // 配送がコピーしたデリゲートからも、解除済みの源を呼ばない。
+            const Core::Container::TWeakPtr<ScriptEventSource> weakSource = source;
+            const Core::Delegate<void, const PhysicsContactEvent&> enqueue = [weakSource](const PhysicsContactEvent& event)
+            {
+                if (const auto active = weakSource.lock())
+                {
+                    active->Enqueue(event);
+                }
+            };
+            module->m_ScriptEventSources.emplace(source.get(), source);
+            try
+            {
+                if ((component->*Add)(enqueue, source->m_CallbackHandle) == EPhysicsResult::Success)
+                {
+                    source->m_SubscriptionId = sink->AddSubscription(callback, source.get());
+                    if (source->m_SubscriptionId != 0)
+                    {
+                        return source->m_SubscriptionId;
+                    }
+                }
+            }
+            catch (...)
+            {
+                source->Disconnect();
+                throw;
+            }
+
+            source->Disconnect();
+            return 0;
+        }
+
+        void Unsubscribe()
+        {
+            if (!m_Sink.RemoveSubscription(m_SubscriptionId))
+            {
+                Disconnect();
+            }
+        }
+
+        void OnScriptSubscriptionReleased(uint64_t /*subscriptionId*/) override
+        {
+            Disconnect();
+        }
+
+    private:
+        void Enqueue(const PhysicsContactEvent& event)
+        {
+            if (m_SubscriptionId == 0)
+            {
+                return;
+            }
+
+            const ColliderSlot* self = m_Module.FindColliderSlot(event.Self);
+            const ColliderSlot* other = m_Module.FindColliderSlot(event.Other);
+            Core::ScriptEventPayload payload;
+            payload.Kind = m_Kind;
+            payload.Self = self ? self->Owner : nullptr;
+            payload.Other = other ? other->Owner : nullptr;
+            payload.Point = event.Contact.Point;
+            payload.Normal = event.Contact.Normal;
+            payload.Value = event.NormalImpulse;
+            m_Sink.EnqueueEvent(m_SubscriptionId, payload);
+        }
+
+        void Disconnect()
+        {
+            m_SubscriptionId = 0;
+            // 通知口を外し終わるまで、この源の所有権を保持する。
+            const auto owner = m_Module.m_ScriptEventSources.extract(this);
+            if (m_CallbackHandle.IsValid())
+            {
+                const ColliderSlot* slot = m_Module.FindColliderSlot(m_Collider);
+                if (slot && slot->Component)
+                {
+                    (slot->Component->*m_RemoveCallback)(m_CallbackHandle);
+                }
+            }
+        }
+
+        PhysicsModule& m_Module;
+        Core::IScriptEventSink& m_Sink;
+        Core::Scene::ColliderHandle m_Collider;
+        Core::EScriptEventKind m_Kind;
+        RemoveCallback m_RemoveCallback;
+        uint64_t m_SubscriptionId = 0;
+        PhysicsCallbackHandle m_CallbackHandle;
+    };
 
     PhysicsModule::PhysicsModule()
         : m_StaticColliderPayloadHandler(*this)
@@ -198,6 +331,25 @@ namespace NorvesLib::Modules::Physics
         classRegistry.RegisterClass(colliderClass);
         classRegistry.RegisterClass(rigidBodyClass);
         classRegistry.RegisterClass(CharacterBodyComponent::StaticClass());
+    }
+
+    void PhysicsModule::RegisterScriptBindings(Core::IScriptBindingRegistry& registry)
+    {
+        using Kind = Core::EScriptEventKind;
+        if (registry.SetDefaultNamespace("Physics"))
+        {
+            // AddSubscription が持つ参照とは別に、引数の参照は AngelScript が離す。
+            registry.RegisterGlobalFunction("uint64 OnHit(const EntityRef &in target, EventCallback@+ callback)",
+                asFUNCTION((ScriptEventSource::Subscribe<Kind::Hit, &ColliderComponent::AddOnHit,
+                    &ColliderComponent::RemoveOnHit>)), asCALL_CDECL);
+            registry.RegisterGlobalFunction("uint64 OnOverlapBegin(const EntityRef &in target, EventCallback@+ callback)",
+                asFUNCTION((ScriptEventSource::Subscribe<Kind::OverlapBegin, &ColliderComponent::AddOnOverlapBegin,
+                    &ColliderComponent::RemoveOnOverlapBegin>)), asCALL_CDECL);
+            registry.RegisterGlobalFunction("uint64 OnOverlapEnd(const EntityRef &in target, EventCallback@+ callback)",
+                asFUNCTION((ScriptEventSource::Subscribe<Kind::OverlapEnd, &ColliderComponent::AddOnOverlapEnd,
+                    &ColliderComponent::RemoveOnOverlapEnd>)), asCALL_CDECL);
+        }
+        registry.SetDefaultNamespace("");
     }
 
     bool PhysicsModule::Initialize()
@@ -436,8 +588,19 @@ namespace NorvesLib::Modules::Physics
             return;
         }
 
-        ResetTransientState();
         m_bInitialized = false;
+        ReleaseScriptEventSources();
+        ResetTransientState();
+    }
+
+    void PhysicsModule::ReleaseScriptEventSources()
+    {
+        while (!m_ScriptEventSources.empty())
+        {
+            // Core の解除通知が同期で所有表から源を取り出す。
+            const auto source = m_ScriptEventSources.begin()->second;
+            source->Unsubscribe();
+        }
     }
 
     void PhysicsModule::Uninstall(Core::Engine::Engine& engine)
@@ -478,6 +641,7 @@ namespace NorvesLib::Modules::Physics
 
         m_Engine = nullptr;
         m_bBound = false;
+        ReleaseScriptEventSources();
         ResetTransientState();
         m_bInitialized = false;
     }

@@ -33,6 +33,7 @@
 #include "Rendering/MegaGeometry/GeometryPageLayout.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/PathTracingPass.h"
+#include "Rendering/PostProcessStack.h"
 #include "Rendering/PresentationComposer.h"
 #include "Rendering/PresentationPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
@@ -47,6 +48,7 @@
 #include "Rendering/Screen.h"
 #include "Rendering/SequentialStatScope.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SkinnedDrawCommands.h"
 #include "SkinnedRtStore.h"
@@ -916,8 +918,12 @@ namespace NorvesLib::Core::Rendering
             return plan;
         }
 
-        uint32_t AppendInstanceDataToPacket(FramePacket *packet,
-                                            const Container::VariableArray<GPUSceneInstanceData> &instanceData)
+        uint32_t AppendInstanceDataToPacket(FramePacket* packet,
+                                            const Container::VariableArray<GPUSceneInstanceData>& instanceData
+#if NORVES_ENABLE_STATS
+                                            , const Container::VariableArray<uint64_t>* instanceObjectIds = nullptr
+#endif
+                                            )
         {
             if (!packet)
             {
@@ -930,6 +936,21 @@ namespace NorvesLib::Core::Rendering
                 packet->InstanceData.insert(packet->InstanceData.end(),
                                             instanceData.begin(),
                                             instanceData.end());
+#if NORVES_ENABLE_STATS
+                // 開発ビルドで撮影用 AOV の ID が届いた時点で、先行する区間を 0 で埋める。
+                if (instanceObjectIds && !instanceObjectIds->empty())
+                {
+                    packet->InstanceObjectIds.resize(baseInstance, 0);
+                    const auto objectIdCount = std::min(instanceData.size(), instanceObjectIds->size());
+                    packet->InstanceObjectIds.insert(packet->InstanceObjectIds.end(),
+                                                     instanceObjectIds->begin(),
+                                                     instanceObjectIds->begin() + objectIdCount);
+                }
+                if (!packet->InstanceObjectIds.empty())
+                {
+                    packet->InstanceObjectIds.resize(packet->InstanceData.size(), 0);
+                }
+#endif
             }
             return baseInstance;
         }
@@ -2985,7 +3006,7 @@ namespace NorvesLib::Core::Rendering
         m_Device = settings.Device;
         if (!m_Device)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "RHI Device is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "RHI デバイスがありません");
             return false;
         }
 
@@ -3032,7 +3053,7 @@ namespace NorvesLib::Core::Rendering
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Screen SwapChain is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "画面のスワップチェーンがありません");
             return false;
         }
 
@@ -3173,6 +3194,7 @@ namespace NorvesLib::Core::Rendering
                              "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
             return false;
         }
+        m_ShaderManager.SetLoadOptions(ShaderManager::ReadLoadOptionsFromProcessCommandLine());
         if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");
@@ -3198,6 +3220,9 @@ namespace NorvesLib::Core::Rendering
         // 7. Blitシェーダーの作成（ToneMappedColor → SwapChain合成用）
         // ========================================
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             // Blit用頂点シェーダー（フルスクリーン三角形）
             m_BlitVertexShader = m_ShaderManager.LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
             if (!m_BlitVertexShader)
@@ -3315,6 +3340,9 @@ namespace NorvesLib::Core::Rendering
 
         // 旧三角形シェーダー・パイプラインも残す（フォールバック用）
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             m_TriangleVertexShader = m_ShaderManager.LoadShader("triangle.vert", RHI::ShaderStage::Vertex);
             m_TriangleFragmentShader = m_ShaderManager.LoadShader("triangle.frag", RHI::ShaderStage::Pixel);
 
@@ -4810,6 +4838,9 @@ namespace NorvesLib::Core::Rendering
 
         LOG_INFO("RenderingCoordinator::Shutdown() - Starting shutdown");
 
+#if NORVES_BUILD_DEVELOPMENT
+        SetShaderFileWatchEnabled(false);
+#endif
         ReleaseInitializedResources();
 
         m_bInitialized = false;
@@ -5026,6 +5057,9 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_CompositeAlphaOverFragmentShader)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             m_CompositeAlphaOverFragmentShader =
                 m_ShaderManager.LoadShader("composite_alpha_over.frag", RHI::ShaderStage::Pixel);
             if (!m_CompositeAlphaOverFragmentShader)
@@ -5377,6 +5411,20 @@ namespace NorvesLib::Core::Rendering
         m_bFixedFrameTimePending = true;
     }
 
+    void RenderingCoordinator::AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation)
+    {
+        m_bGameTimeDriven = true;
+        if (bAdvanceSimulation && std::isfinite(worldDeltaSeconds) && worldDeltaSeconds > 0.0f)
+        {
+            m_GameTime += static_cast<double>(worldDeltaSeconds);
+            m_PendingGameDeltaTime = worldDeltaSeconds;
+        }
+        else
+        {
+            m_PendingGameDeltaTime = 0.0f;
+        }
+    }
+
     void RenderingCoordinator::BeginFrame()
     {
         if (!m_bInitialized)
@@ -5432,6 +5480,15 @@ namespace NorvesLib::Core::Rendering
         }
         m_bFixedFrameTimePending = false;
 
+        float gameDeltaTime = m_PendingGameDeltaTime;
+        // NorvesEngine::Update など、AdvanceGameTime を呼ばない入口では従来どおり TotalTime をゲームの時間にする。
+        if (m_bDeterministicCapture || !m_bGameTimeDriven)
+        {
+            m_GameTime = m_TotalTime;
+            gameDeltaTime = deltaTime;
+        }
+        m_PendingGameDeltaTime = 0.0f;
+
         // ST経路ではReadyパケットがRTに消費されないため、フレーム開始時に再利用する。
         // MT経路ではReady→QueuedのハンドオフをRT側が行うため、ここでは触らない。
         if (!m_bMultiThreadedRendering)
@@ -5451,6 +5508,8 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
+            m_CurrentPacket->GameTime = m_GameTime;
+            m_CurrentPacket->GameDeltaTime = gameDeltaTime;
             m_CurrentPacket->bDeterministicCapture = !m_bWarmupFrameInProgress && m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
             m_CurrentPacket->EpochFrameIndex =
@@ -5912,6 +5971,9 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->SkinnedMeshFrameLeases.clear();
             m_CurrentPacket->TransparentCommandRange = CommandRange{};
             m_CurrentPacket->InstanceData.clear();
+#if NORVES_ENABLE_STATS
+            m_CurrentPacket->InstanceObjectIds.clear();
+#endif
             m_CurrentPacket->ImpostorBatches.clear();
             m_CurrentPacket->ImpostorShadowCasters.clear();
             m_CurrentPacket->ImpostorShadowAtlases.clear();
@@ -5985,7 +6047,11 @@ namespace NorvesLib::Core::Rendering
                 sceneView->PrepareDrawCommands();
 
                 const uint32_t instanceBase =
-                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                    AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                               , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                               );
 
                 CommandRange opaqueCommandRange;
                 CommandRange transparentCommandRange;
@@ -6063,7 +6129,11 @@ namespace NorvesLib::Core::Rendering
                     sceneView->PrepareDrawCommandsForViewport(viewportPlan);
 
                     const uint32_t instanceBase =
-                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData());
+                        AppendInstanceDataToPacket(m_CurrentPacket, sceneView->GetInstanceData()
+#if NORVES_ENABLE_STATS
+                                                   , sceneView->IsCaptureAovEnabled() ? &sceneView->GetInstanceObjectIds() : nullptr
+#endif
+                                                   );
                     if (m_CurrentPacket)
                     {
                         viewportPlan.OpaqueCommandRange =
@@ -6244,6 +6314,13 @@ namespace NorvesLib::Core::Rendering
             finishedCamera = m_CurrentPacket->Scene.MainCamera;
             finishedFrameNumber = m_CurrentPacket->FrameNumber;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        // パケットがないフレームでも変更を拾い、次に送れるまで要求を保留する。
+        if (m_bShaderFileWatchEnabled)
+        {
+            PollShaderFileChanges();
+        }
+#endif
         if (m_CurrentPacket)
         {
             m_CurrentPacket->Stats.GameThreadStats = m_GameThreadStats;
@@ -6261,6 +6338,14 @@ namespace NorvesLib::Core::Rendering
                         m_CurrentPacket->CaptureRequest);
                 }
             }
+#if NORVES_BUILD_DEVELOPMENT
+            // 描画前にパケットが捨てられても、結果が届くまで同じ要求を送り直す。
+            ClearCompletedShaderReload();
+            if (m_PendingShaderReload.Serial != 0)
+            {
+                m_CurrentPacket->ShaderReload = m_PendingShaderReload;
+            }
+#endif
             m_PacketManager.FinishWrite(m_CurrentPacket);
             m_CurrentPacket = nullptr;
             if (!m_bWarmupFrameInProgress && m_bMegaDeltaPending)
@@ -6418,6 +6503,256 @@ namespace NorvesLib::Core::Rendering
         return m_FrameCaptureReadbackHelper->TryConsumeCapturedFrame(outFrame);
     }
 
+    uint64_t RenderingCoordinator::RequestShaderReload()
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        ClearCompletedShaderReload();
+        m_PendingShaderReload.Serial = ++m_ShaderReloadRequestSerial;
+        m_PendingShaderReload.bAllShaders = true;
+        return m_PendingShaderReload.Serial;
+#else
+        return 0;
+#endif
+    }
+
+    void RenderingCoordinator::RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (changedFiles.empty())
+        {
+            return;
+        }
+
+        ClearCompletedShaderReload();
+        m_PendingShaderReload.Serial = ++m_ShaderReloadRequestSerial;
+        auto& files = m_PendingShaderReload.ChangedFiles;
+        for (const auto& file : changedFiles)
+        {
+            if (std::find(files.begin(), files.end(), file) == files.end())
+            {
+                files.push_back(file);
+            }
+        }
+#else
+        (void)changedFiles;
+#endif
+    }
+
+    void RenderingCoordinator::SetShaderFileWatchEnabled(bool bEnabled)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (bEnabled == m_bShaderFileWatchEnabled)
+        {
+            return;
+        }
+        if (!bEnabled)
+        {
+            m_ShaderFileWatcher.Clear();
+            m_bShaderFileWatchEnabled = false;
+            return;
+        }
+        if (!Asset::FileChangeWatcher::IsEnabled())
+        {
+            if (!m_bShaderFileWatchUnavailableLogged)
+            {
+                NORVES_LOG_INFO("RenderingCoordinator", "この環境ではシェーダーファイルを監視できません");
+                m_bShaderFileWatchUnavailableLogged = true;
+            }
+            return;
+        }
+
+        constexpr Container::AnsiStringView extensions[] = {".vert", ".frag", ".comp", ".glsl", ".slang"};
+        const auto& directory = m_ShaderManager.GetShaderDirectory();
+        m_ShaderFileWatcher.Clear();
+        if (!m_ShaderFileWatcher.AddDirectory(directory, extensions, true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "シェーダーの監視先を登録できません directory=%s",
+                               directory.c_str());
+            return;
+        }
+
+        m_LastShaderFilePoll = std::chrono::steady_clock::now();
+        m_bShaderFileWatchEnabled = true;
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH directory=%s", directory.c_str());
+#else
+        (void)bEnabled;
+#endif
+    }
+
+    bool RenderingCoordinator::GetLastShaderReloadReport(ShaderReloadReport& outReport) const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        if (m_LastShaderReloadReport.Serial == 0)
+        {
+            return false;
+        }
+        outReport = m_LastShaderReloadReport;
+        return true;
+#else
+        (void)outReport;
+        return false;
+#endif
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void RenderingCoordinator::PollShaderFileChanges()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsedSeconds = std::chrono::duration<double>(now - m_LastShaderFilePoll).count();
+        m_LastShaderFilePoll = now;
+
+        Container::VariableArray<Asset::FileChangeEvent> events;
+        if (m_ShaderFileWatcher.Poll(elapsedSeconds, events) == 0)
+        {
+            return;
+        }
+
+        Container::VariableArray<Container::String> changedFiles;
+        changedFiles.reserve(events.size());
+        for (const auto& event : events)
+        {
+            changedFiles.push_back(event.Path);
+        }
+        RequestShaderReloadForFiles(changedFiles);
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH changed=%zu first=%s",
+                        changedFiles.size(), changedFiles.front().c_str());
+    }
+
+    void RenderingCoordinator::ClearCompletedShaderReload()
+    {
+        if (m_PendingShaderReload.Serial == 0)
+        {
+            return;
+        }
+
+        // 次の要求をまとめる前にも確認し、処理済みの全件指定やファイルを持ち越さない。
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        if (m_LastShaderReloadReport.Serial >= m_PendingShaderReload.Serial)
+        {
+            m_PendingShaderReload = {};
+        }
+    }
+
+    void RenderingCoordinator::ProcessShaderReload(const ShaderReloadRequest& request)
+    {
+        m_Device->WaitIdle();
+        ShaderReloadSet targets;
+        if (request.bAllShaders)
+        {
+            m_ShaderManager.BuildFullReloadSet(targets);
+        }
+        else
+        {
+            m_ShaderManager.BuildReloadSet(request.ChangedFiles, targets);
+        }
+
+        ShaderReloadOutcome outcome;
+        m_ShaderManager.ReloadShadersDetailed(targets, outcome);
+        ShaderReloadReport report;
+        report.Serial = request.Serial;
+        report.Generation = outcome.Generation;
+        report.ChangedCount = request.bAllShaders ? outcome.TargetCount
+                                                  : static_cast<uint32_t>(request.ChangedFiles.size());
+        report.RebuiltCount = static_cast<uint32_t>(outcome.Rebuilt.size());
+        report.FailedCount = static_cast<uint32_t>(outcome.Failed.size());
+        if (!outcome.Rebuilt.empty())
+        {
+            NotifyShaderReload(outcome.Rebuilt, report);
+        }
+
+        report.Failures.reserve(outcome.Failed.size());
+        for (auto& failure : outcome.Failed)
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "SHADER_RELOAD_FAILED file=%s", failure.Filename.c_str());
+            NORVES_LOG_ERROR("RenderingCoordinator", "%s", failure.ErrorMessage.c_str());
+            report.Failures.push_back({std::move(failure.Filename), std::move(failure.ErrorMessage)});
+        }
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_RELOAD generation=%llu changed=%u rebuilt=%u failed=%u",
+                        static_cast<unsigned long long>(report.Generation), report.ChangedCount,
+                        report.RebuiltCount, report.FailedCount);
+
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        m_LastShaderReloadReport = std::move(report);
+    }
+
+    void RenderingCoordinator::NotifyShaderReload(Container::Span<const Container::String> rebuilt,
+                                                   ShaderReloadReport& report)
+    {
+        ShaderReloadSet shaders;
+        m_ShaderManager.BuildReloadSetForShaders(rebuilt, shaders);
+        Container::Set<String> supportedPasses;
+        const auto notify = [&](IViewPass* pass)
+        {
+            if (!pass)
+            {
+                return;
+            }
+            if (pass->SupportsShaderReload())
+            {
+                supportedPasses.emplace(pass->GetName());
+            }
+            // 無効なパスも次に有効になったときに古いシェーダーを使わないようにする。
+            if (pass->IsInitialized())
+            {
+                ShaderLoadOwnerScope ownerScope(pass->GetName());
+                pass->OnShadersReloaded(shaders);
+            }
+        };
+
+        for (const auto& view : m_Views)
+        {
+            if (!view)
+            {
+                continue;
+            }
+            for (uint32_t i = 0; i < view->GetPassCount(); ++i)
+            {
+                notify(view->GetPassAt(i));
+            }
+            if (const auto* stack = view->GetPostProcessStack())
+            {
+                for (const auto& pass : stack->GetPasses())
+                {
+                    notify(pass.get());
+                }
+            }
+        }
+
+        // 同じシェーダーを複数のパスが使う場合は、対応していない持ち主ごとにまとめる。
+        Container::Map<String, String> restartFiles;
+        VariableArray<String> owners;
+        for (const auto& filename : rebuilt)
+        {
+            m_ShaderManager.GetShaderOwners(filename, owners);
+            const bool bOwnerKnown = !owners.empty();
+            if (!bOwnerKnown)
+            {
+                owners.emplace_back("unknown");
+            }
+            for (const auto& owner : owners)
+            {
+                if (bOwnerKnown && supportedPasses.contains(owner))
+                {
+                    continue;
+                }
+                auto& files = restartFiles[owner];
+                if (!files.empty())
+                {
+                    files += ',';
+                }
+                files += filename;
+            }
+        }
+        for (const auto& [owner, files] : restartFiles)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "SHADER_RELOAD_RESTART_REQUIRED pass=%s files=%s",
+                               owner.c_str(), files.c_str());
+            report.RestartRequiredPasses.push_back(owner);
+        }
+    }
+#endif
+
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
         if (!m_bInitialized || !packet)
@@ -6505,6 +6840,14 @@ namespace NorvesLib::Core::Rendering
                                  packet->Scene.SkinnedMeshProxies, "SkinnedMesh");
             ApplyProxyArrayDelta(m_LightMirror, packet->LightDelta, *packet, packet->Scene.LightProxies, "Light");
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (packet->ShaderReload.Serial > m_ProcessedShaderReloadSerial)
+        {
+            ProcessShaderReload(packet->ShaderReload);
+            m_ProcessedShaderReloadSerial = packet->ShaderReload.Serial;
+        }
+#endif
 
         FrameCaptureReadbackHelper* const captureHelper =
             m_bWarmupFrameInProgress ? nullptr : m_FrameCaptureReadbackHelper.get();
@@ -6984,7 +7327,10 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
-        viewContext.ExtensionFrame = RenderExtensionFrameInfo{packet->FrameNumber, packet->TotalTime, packet->DeltaTime, renderedObjectHistory.PreviousRenderedTotalTime};
+        viewContext.ExtensionFrame = RenderExtensionFrameInfo{
+            packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
+            renderedObjectHistory.PreviousRenderedTotalTime,
+            renderedObjectHistory.PreviousRenderedPacketTotalTime};
         viewContext.bVertexAnimationTestDisplacement = packet->bVertexAnimationTestDisplacement;
         viewContext.Wind = packet->Scene.Wind;
         viewContext.SnapshotRayTracingScene = &packet->RayTracingScene;
@@ -7025,6 +7371,12 @@ namespace NorvesLib::Core::Rendering
         viewContext.SnapshotMeshProxies =
             packet->MeshDelta.bActive ? &m_MeshMirror.GetProxies() : &packet->Scene.MeshProxies;
         viewContext.SnapshotInstanceData = &packet->InstanceData;
+#if NORVES_ENABLE_STATS
+        if (!packet->InstanceObjectIds.empty())
+        {
+            viewContext.SnapshotInstanceObjectIds = &packet->InstanceObjectIds;
+        }
+#endif
         viewContext.SnapshotImpostorBatches = &packet->ImpostorBatches;
         viewContext.SnapshotImpostorShadowCasters = &packet->ImpostorShadowCasters;
         viewContext.SnapshotImpostorShadowAtlases = &packet->ImpostorShadowAtlases;
@@ -7224,6 +7576,9 @@ namespace NorvesLib::Core::Rendering
 
                     if (!overlayPass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(overlayPass->GetName());
+#endif
                         if (!overlayPass->Initialize(viewContext))
                         {
                             overlayPass->SetEnabled(false);

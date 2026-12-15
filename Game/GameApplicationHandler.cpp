@@ -30,6 +30,7 @@
 #include "Cutscene/GameCutsceneHost.h"
 #include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
+#include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
@@ -92,9 +93,15 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#if defined(NORVES_GAME_STORE)
+#include "Store/IStoreModule.h"
+#endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
+#include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessLocationGameMode.h"
+#include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -180,6 +187,7 @@ namespace Game
         uint32_t s_Rendering3DTestInstancedMeshCount = 0;
         bool s_bRendering3DTestLayerCompositeSmoke = false;
         bool s_bRendering3DTestPhysicsSmoke = false;
+        bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
@@ -206,6 +214,10 @@ namespace Game
         // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
         // 2つ以上の視点は、実行中に視点を置き直せるシーン（自由飛行カメラのシーン）だけで撮れる。
         constexpr const TCHAR *kCaptureViewsOption = TEXT("--capture-views=");
+        // --capture-session=<json>: 名前付き視点かカメラ経路を、撮影セッションの JSON に従って撮る（開発ビルドだけ）。
+        constexpr const TCHAR *kCaptureSessionOption = TEXT("--capture-session=");
+        // --capture-session-output=<dir>: 撮影セッションの出力先を差し替える。
+        constexpr const TCHAR *kCaptureSessionOutputOption = TEXT("--capture-session-output=");
         // --capture-views-settle-frames=<n>: --capture-views で視点を置き直してから、撮る手順（落ち着きの判定・エポック）を始めるまでに
         // 待つ描画フレーム数（既定 MultiViewCapture::kDefaultViewSettleRenderedFrames）
         constexpr const TCHAR *kCaptureViewsSettleFramesOption = TEXT("--capture-views-settle-frames=");
@@ -474,6 +486,10 @@ namespace Game
         constexpr const TCHAR* kCloudCoverOption = TEXT("--cloud-cover=");
         constexpr const TCHAR* kWindOption = TEXT("--wind=");
         constexpr const TCHAR* kEnvironmentPresetOption = TEXT("--environment-preset=");
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影用。指定時だけ基盤のレイヤーに Assets/PostProcess/<name>.ppprofile.json を置く。
+        constexpr const TCHAR* kPostProcessProfileOption = TEXT("--postprocess-profile=");
+#endif
         bool s_bHasRain = false;
         bool s_bHasWetness = false;
         bool s_bHasCloudCover = false;
@@ -1178,6 +1194,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
+        m_bAIPerceptionSmoke = false;
         m_bAIScentSmoke = false;
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
@@ -1264,6 +1281,7 @@ namespace Game
         s_Rendering3DTestInstancedMeshCount = 0;
         s_bRendering3DTestLayerCompositeSmoke = false;
         s_bRendering3DTestPhysicsSmoke = false;
+        s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
@@ -1346,6 +1364,51 @@ namespace Game
             LOG_ERROR_F("ASSET_PREVIEW_ARGS_INVALID %s", assetPreviewError.c_str());
             return false;
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        Game::Cutscene::CutsceneSequenceOptions sequenceOptions;
+        String sequenceError;
+        const auto sequenceResult = Game::Cutscene::ParseCutsceneSequenceArguments(args, sequenceOptions, sequenceError);
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Invalid)
+        {
+            LOG_ERROR("%s", sequenceError.c_str());
+            return false;
+        }
+        if (sequenceResult == Game::Cutscene::CutsceneSequenceArgumentResult::Requested)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--cinematic-showcase"), TEXT("--cinematic-showcase-skip-at"), TEXT("--capture-session"),
+                TEXT("--capture-deterministic"), TEXT("--map-capture"), TEXT("--m9-world-compare"),
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--camera-script"),
+                TEXT("--camera-path-capture-time"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--render-cutscene は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+            m_CutsceneBridge.GetSequenceDriver().Configure(sequenceOptions);
+            m_CinematicShowcaseScene = sequenceOptions.SceneName;
+        }
+#else
+        for (const auto& argument : args)
+        {
+            String suffix;
+            if (TryStripPrefix(argument, TEXT("--render-cutscene"), suffix) &&
+                (suffix.empty() || suffix[0] == TEXT('=') || suffix[0] == TEXT('-')))
+            {
+                std::fputs("--render-cutscene は開発ビルドだけで使えます。無視します\n", stderr);
+                break;
+            }
+        }
+#endif
 
         // コマンドライン引数の処理
         for (size_t i = 0; i < args.size(); ++i)
@@ -1849,6 +1912,16 @@ namespace Game
                     return false;
                 }
                 m_bAINavSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-perception-smoke"))
+            {
+                if (m_bAIPerceptionSmoke)
+                {
+                    LOG_ERROR("--ai-perception-smoke が重複しています");
+                    return false;
+                }
+                m_bAIPerceptionSmoke = true;
                 continue;
             }
             if (args[i] == TEXT("--ai-scent-smoke"))
@@ -3765,15 +3838,56 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_STORE)
+        {
+            // 頒布先のストア(実績・統計・オーバーレイ・言語)。今は何もしない実装。
+            // 終了は他のモジュールと同じく RenderThread の停止の後に ModuleRegistry が逆順に行う。
+            NorvesLib::Modules::Store::StoreModuleOptions storeOptions;
+            storeOptions.bPauseWorldWhileOverlayActive = true;
+            if (NorvesLib::Modules::Store::RegisterStoreModule(
+                    NorvesLib::Core::Module::GetModuleRegistry(), storeOptions) == nullptr)
+            {
+                LOG_WARNING("STORE_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("STORE_MODULE register=ok");
+            }
+        }
+#endif
 
-        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
-                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+            NorvesLib::Core::Module::GetModuleRegistry());
+        if (cinematic == nullptr)
         {
             LOG_WARNING("CINEMATIC_MODULE register=failed");
         }
         else
         {
             LOG_INFO("CINEMATIC_MODULE register=ok");
+#if NORVES_BUILD_DEVELOPMENT
+            for (const auto& argument : args)
+            {
+                String value;
+                if (!TryStripPrefix(argument, kPostProcessProfileOption, value) && argument != TEXT("--postprocess-profile"))
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    LOG_ERROR("--postprocess-profile には = に続けてプロファイル名を指定してください");
+                    return false;
+                }
+                const AnsiString name(value.c_str());
+                if (!cinematic->GetPostProcessLayers().SetBaseProfile(name, 0.0f))
+                {
+                    LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
+                    return false;
+                }
+                s_bPostProcessProfileArgument = true;
+                LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
+            }
+#endif
         }
 
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
@@ -3782,6 +3896,15 @@ namespace Game
         // --capture-views と、その保存先・撮るまでのフレーム数を決める --capture-png・--exit-after-rendered-frames
         String capturePngPath;
         String mapCaptureSpecPath;
+        bool bCaptureSession = false;
+        bool bHasCaptureSessionOutput = false;
+#if NORVES_BUILD_DEVELOPMENT
+        String captureSessionPath;
+        String captureSessionOutput;
+        bool bSessionPathTracing = false;
+        auto sessionPathTracingDebugOutput = Rendering::PathTracingDebugOutput::None;
+        m_CaptureSessionPlan = {};
+#endif
         bool bCaptureDeterministic = false;
         uint64_t captureSettledRenderedFrames = kCapturePngDefaultSettledRenderedFrames;
         uint64_t captureViewSettleRenderedFrames = Game::Debug::MultiViewCapture::kDefaultViewSettleRenderedFrames;
@@ -3845,6 +3968,31 @@ namespace Game
                 }
                 m_CaptureViewsRequest = value;
             }
+            else if (TryStripPrefix(args[i], kCaptureSessionOption, value) || args[i] == TEXT("--capture-session"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bCaptureSession || value.empty())
+                {
+                    LOG_ERROR("--capture-session は1回だけ、空でない JSON のパスを指定してください");
+                    return false;
+                }
+                captureSessionPath = value;
+#endif
+                bCaptureSession = true;
+            }
+            else if (TryStripPrefix(args[i], kCaptureSessionOutputOption, value) ||
+                     args[i] == TEXT("--capture-session-output"))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (bHasCaptureSessionOutput || value.empty())
+                {
+                    LOG_ERROR("--capture-session-output は1回だけ、空でない出力先を指定してください");
+                    return false;
+                }
+                captureSessionOutput = value;
+#endif
+                bHasCaptureSessionOutput = true;
+            }
             else if (TryStripPrefix(args[i], kCapturePngOption, value))
             {
                 capturePngPath = value;
@@ -3877,6 +4025,114 @@ namespace Game
                 }
             }
         }
+        if (!bCaptureSession && bHasCaptureSessionOutput)
+        {
+#if NORVES_ENABLE_LOGGING
+            LOG_ERROR("--capture-session-output は --capture-session と併せて指定してください");
+#else
+            std::fputs("--capture-session-output は --capture-session と併せて指定してください\n", stderr);
+#endif
+            return false;
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        if (bCaptureSession)
+        {
+            constexpr const TCHAR* incompatibleOptions[] = {
+                TEXT("--capture-png"), TEXT("--capture-views"), TEXT("--capture-sequence"), TEXT("--map-capture"),
+                TEXT("--camera-script"), TEXT("--camera-path-capture-time"), TEXT("--exit-after-rendered-frames"),
+                TEXT("--capture-views-settle-frames"), TEXT("--capture-hdr"), TEXT("--capture-aov"),
+                TEXT("--atmosphere-dump"), TEXT("--cloud-dump"), TEXT("--scene-view"),
+            };
+            for (const auto& argument : args)
+            {
+                String suffix;
+                if (TryStripPrefix(argument, TEXT("--renderer="), suffix) &&
+                    (suffix == TEXT("path-tracing") || suffix == TEXT("raster")))
+                {
+                    bSessionPathTracing = suffix == TEXT("path-tracing");
+                }
+                else if (TryStripPrefix(argument, TEXT("--path-tracing-debug-output="), suffix))
+                {
+                    using Rendering::PathTracingDebugOutput;
+                    if (suffix == TEXT("hit-distance"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::HitDistance;
+                    }
+                    else if (suffix == TEXT("shading-normal"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::ShadingNormal;
+                    }
+                    else if (suffix == TEXT("none") || suffix == TEXT("albedo") ||
+                             suffix == TEXT("metallic-roughness") || suffix == TEXT("sun-visibility"))
+                    {
+                        sessionPathTracingDebugOutput = PathTracingDebugOutput::None;
+                    }
+                }
+                for (const TCHAR* option : incompatibleOptions)
+                {
+                    if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
+                    {
+                        LOG_ERROR("--capture-session は %s と併用できません", option);
+                        return false;
+                    }
+                }
+            }
+
+            String error;
+            if (!Rendering::LoadCaptureSessionFile(captureSessionPath, m_CaptureSessionPlan, error))
+            {
+                LOG_ERROR("--capture-session を読めません: %s", error.c_str());
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                if (m_CaptureSessionPlan.MinimumPathTracingSamples == 0)
+                {
+                    LOG_ERROR("--capture-session でパストレーサーを使う場合は pathTracing.minSamples を指定してください");
+                    return false;
+                }
+                if (Rendering::MakeCaptureSessionAovExportOptions(m_CaptureSessionPlan).IsAnyRequested())
+                {
+                    LOG_ERROR("--capture-session ではパストレーサーでラスタの AOV の pass を使えません");
+                    return false;
+                }
+                if (sessionPathTracingDebugOutput == Rendering::PathTracingDebugOutput::None)
+                {
+                    LOG_WARNING("--capture-session のパストレーサーでは hit-distance または shading-normal を指定すると EXR も保存できます。今回は色だけを撮ります");
+                }
+            }
+            if (bHasCaptureSessionOutput)
+            {
+                m_CaptureSessionPlan.OutputDirectory = captureSessionOutput;
+            }
+
+            m_CaptureViewsRequest.clear();
+            if (!m_CaptureSessionPlan.bCameraPath)
+            {
+                for (const auto& frame : m_CaptureSessionPlan.Frames)
+                {
+                    if (frame.ViewName.find(TEXT(',')) != String::npos ||
+                        frame.ViewName.find(TEXT('\0')) != String::npos)
+                    {
+                        LOG_ERROR("--capture-session の視点名にカンマやヌル文字は指定できません");
+                        return false;
+                    }
+                    if (!m_CaptureViewsRequest.empty())
+                    {
+                        m_CaptureViewsRequest += TEXT(',');
+                    }
+                    m_CaptureViewsRequest += frame.ViewName;
+                }
+            }
+        }
+#else
+        if (bCaptureSession)
+        {
+            // Release ではログが無効なので、起動引数の警告を標準エラーに出す。
+            std::fputs("--capture-session は開発ビルドだけで使えます。無視します\n", stderr);
+            bCaptureSession = false;
+        }
+#endif
         if (!s_LoadScenePaths.empty())
         {
             if (!m_StartupSceneId.empty() &&
@@ -3944,7 +4200,7 @@ namespace Game
             }
         }
 #endif
-        if (!m_CaptureViewsRequest.empty())
+        if (!bCaptureSession && !m_CaptureViewsRequest.empty())
         {
             if (capturePngPath.empty())
             {
@@ -3978,8 +4234,25 @@ namespace Game
             m_CameraPathCaptureTime = -1.0;
             m_CameraPathCapturePngPath = {};
         }
+        if (bCaptureSession)
+        {
+            const String sceneId = m_bLauncherStartup ? String(Scenes::kLauncherSceneId) : m_StartupSceneId;
+            if (!m_MultiViewCapture.ConfigureSession(m_CaptureSessionPlan, sceneId, captureSessionPath,
+                                                     args, &m_SceneViewSwitch))
+            {
+                return false;
+            }
+            if (bSessionPathTracing)
+            {
+                m_MultiViewCapture.SetSessionPathTracing(sessionPathTracingDebugOutput);
+            }
+            LOG_INFO_F("CAPTURE_SESSION configured scene=%s frames=%zu mode=%s dir=%s",
+                       sceneId.c_str(), m_CaptureSessionPlan.Frames.size(),
+                       m_CaptureSessionPlan.bCameraPath ? "camera_path" : "views",
+                       m_CaptureSessionPlan.OutputDirectory.c_str());
+        }
 #endif
-        if (!m_CaptureViewNames.empty())
+        if (!bCaptureSession && !m_CaptureViewNames.empty())
         {
             // 保存先は --capture-png のパスのフォルダ（区切りが無ければ作業ディレクトリ）
             String captureDirectory = TEXT(".");
@@ -4088,10 +4361,20 @@ namespace Game
             LOG_ERROR("--ai-nav-smoke と --ai-scent-smoke は併用できません");
             return false;
         }
-        if ((m_bAINavSmoke || m_bAIScentSmoke) && m_bAnimationDebugRequested)
+        if (m_bAINavSmoke && m_bAIPerceptionSmoke)
+        {
+            LOG_ERROR("--ai-nav-smoke は --ai-perception-smoke と併用できません");
+            return false;
+        }
+        if (m_bAIPerceptionSmoke && m_bAIScentSmoke)
+        {
+            LOG_ERROR("--ai-perception-smoke と --ai-scent-smoke は併用できません");
+            return false;
+        }
+        if ((m_bAINavSmoke || m_bAIScentSmoke || m_bAIPerceptionSmoke) && m_bAnimationDebugRequested)
         {
             LOG_ERROR("%s は --animation-debug と併用できません",
-                      m_bAIScentSmoke ? "--ai-scent-smoke" : "--ai-nav-smoke");
+                      m_bAIScentSmoke ? "--ai-scent-smoke" : m_bAIPerceptionSmoke ? "--ai-perception-smoke" : "--ai-nav-smoke");
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4115,6 +4398,9 @@ namespace Game
 #endif
         bool bImGui = m_bAnimationDebugRequested;
         bool bAutomatedRun = !captureSequencePrefix.empty();
+#if NORVES_BUILD_DEVELOPMENT
+        bAutomatedRun = bAutomatedRun || m_CutsceneBridge.GetSequenceDriver().IsEnabled();
+#endif
         bool bOpenPauseMenu = false;
         bool bOpenSceneInfo = false;
         for (size_t i = 0; i < args.size(); ++i)
@@ -4296,6 +4582,7 @@ namespace Game
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
             m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+            engine->GetRenderWorld().GetRenderingCoordinator().SetShaderFileWatchEnabled(true);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
@@ -4456,6 +4743,18 @@ namespace Game
         }
         return true;
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    bool GameApplicationHandler::CollisionAuditInput::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        using namespace NorvesLib::Core::Input;
+        if (event.Code == KeyCode::F9 && event.Action == InputAction::Pressed)
+        {
+            bRequested = true;
+        }
+        return false;
+    }
+#endif
 
     void GameApplicationHandler::OnPostInitialize()
     {
@@ -4694,6 +4993,14 @@ namespace Game
             m_PauseMenu.SetEnabled(true);
             m_bPauseMenuRegistered = true;
             LOG_INFO("ポーズメニューを登録しました");
+        }
+#endif
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            // メニューがキーボード入力を受け取る間も、F9 の押下を先に観測する。
+            engine->GetInputRouter().RegisterController(&m_CollisionAuditInput,
+                NorvesLib::Core::Input::InputRouter::PriorityOverlay + 1);
         }
 #endif
     }
@@ -5098,6 +5405,7 @@ namespace Game
         const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
         const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
         const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+        const bool bReloadShadersPressed = m_DebugToolInput.ConsumePressed(ETool::ReloadShaders) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
@@ -5113,6 +5421,11 @@ namespace Game
         if (bFreeCameraPressed)
         {
             m_DebugCameraOverride.Toggle();
+        }
+        if (bReloadShadersPressed)
+        {
+            engine->GetRenderWorld().GetRenderingCoordinator().RequestShaderReload();
+            LOG_INFO("すべてのシェーダーの再読み込みを要求しました");
         }
         m_DebugCameraOverride.Update(deltaTime);
     }
@@ -5147,6 +5460,19 @@ namespace Game
         UpdatePauseMenu();
         ApplyPendingEnvironment();
 #if NORVES_BUILD_DEVELOPMENT
+        if (m_CollisionAuditInput.bRequested)
+        {
+            m_CollisionAuditInput.bRequested = false;
+            if (auto* ai = NorvesLib::Modules::AI::FindAIModule(Module::GetModuleRegistry()))
+            {
+                const auto count = ai->LogVisibleWithoutCollision();
+                LOG_INFO("VISIBLE_WITHOUT_COLLISION count=%u", count);
+            }
+            else
+            {
+                LOG_WARNING("AI モジュールが見つからず、可視メッシュの衝突形状を調べられませんでした");
+            }
+        }
         if (s_bCloudCoverSweepActive)
         {
             auto* engine = NorvesLib::Core::Engine::GEngine;
@@ -5246,9 +5572,25 @@ namespace Game
             m_SceneCycle.Update(*NorvesLib::Core::Engine::GEngine, *m_pGameModeStateMachine);
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine;
+            engine != nullptr && m_MultiViewCapture.IsFreezingSimulation() && m_SceneViewSwitch.IsRequested())
+        {
+            // 凍結中は PreSimulation が回らないため、World の Tick を止めたまま GameMode だけを dt = 0 で更新する。
+            engine->UpdateGameModeStateMachine(0.0f);
+            using ViewSwitchState = Game::Scenes::SceneViewSwitch::State;
+            const auto state = m_SceneViewSwitch.GetState();
+            if (state != ViewSwitchState::Requested)
+            {
+                LOG_INFO("CAPTURE_SESSION view_switch_tick view=%s result=%s", m_SceneViewSwitch.GetViewName().c_str(),
+                         state == ViewSwitchState::Applied ? "applied" : "failed");
+            }
+        }
+#endif
+
         // 保存の書き込みを毎フレーム進める。OnUpdate は PreUpdate の段にあり、ゲーム内ポーズ中も Bridge の停止中も毎フレーム走る。
-        // 状態機械は後の PreSimulation の先頭で保留をドレインするので、ここは遷移の途中ではなく、前のフレームの Tick・UI・
-        // モジュールで出た遷移の要求と、この OnUpdate で出た遷移の要求は保留として見える。保留がある間は書き込みを始めない。
+        // 状態機械は通常、後の PreSimulation で保留を処理する。撮影中の視点切り替えで状態機械を更新した場合も、
+        // ここで遷移の保留を確かめ、残っている間は書き込みを始めない。
         const bool bModeTransitionPending =
             m_pGameModeStateMachine != nullptr && m_pGameModeStateMachine->HasPendingTransitions();
         NorvesLib::Core::GEngine.GetSaveService().Update(bModeTransitionPending);
@@ -5265,6 +5607,18 @@ namespace Game
         {
             auto& director = cinematic->GetCameraDirector();
             director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            // 環境の解決後、確定前に天候の入力を渡す。天候表の評価と遷移は Commit 内で同じ Unscaled の dt で進む。
+            auto& layers = cinematic->GetPostProcessLayers();
+            const auto& environment = engine->GetEnvironment();
+            if (environment.IsEnabled())
+            {
+                const auto inputs = NorvesLib::Modules::Cinematic::MakePostProcessWeatherInputs(environment.GetState());
+                layers.SetWeatherInputs(&inputs);
+            }
+            else
+            {
+                layers.SetWeatherInputs(nullptr);
+            }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
     }
@@ -5274,6 +5628,10 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         // フリーカメラの上書きは、撮影の部品が主カメラを置く処理より前に書く（撮影の置いたカメラを上書きしない）
         m_DebugCameraOverride.OnPreRender();
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
+        }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
@@ -5340,6 +5698,10 @@ namespace Game
                 m_CameraPathCapture.bFinished = true;
                 NorvesLib::Core::Engine::GEngine->RequestExit(1);
             }
+        }
+        if (auto& driver = m_CutsceneBridge.GetSequenceDriver(); driver.IsEnabled() && NorvesLib::Core::Engine::GEngine)
+        {
+            driver.OnPostRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld());
         }
 #endif
         if (m_SequenceFrameCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
@@ -5465,6 +5827,12 @@ namespace Game
 
     bool GameApplicationHandler::ShouldAdvanceSimulation() const
     {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_MultiViewCapture.IsFreezingSimulation())
+        {
+            return false;
+        }
+#endif
         // Bridge 無効なら従来挙動（常に進行）。
         if (!m_bBridgeEnabled)
         {
@@ -5497,6 +5865,14 @@ namespace Game
         // フリーカメラとデバッグの道具のキーの入力の登録を、入力のルーターより先に外す
         m_DebugCameraOverride.Shutdown();
         m_DebugToolInput.Unregister();
+#endif
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->GetInputRouter().UnregisterController(&m_CollisionAuditInput);
+        }
+        m_CollisionAuditInput.bRequested = false;
 #endif
 
 #if defined(NORVES_ENABLE_IMGUI)
@@ -5623,6 +5999,7 @@ namespace Game
     bool GameApplicationHandler::ResolveStartupScene()
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                  m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
@@ -5817,7 +6194,12 @@ namespace Game
 
         // 「all」は既定の視点（default）と残りの全視点。それ以外はカンマ区切りの視点の名前
         VariableArray<String> viewNames;
-        if (m_CaptureViewsRequest == String(TEXT("all")))
+        bool bExpandAll = m_CaptureViewsRequest == String(TEXT("all"));
+#if NORVES_BUILD_DEVELOPMENT
+        // セッションの名前はそのまま照合する。
+        bExpandAll = bExpandAll && m_CaptureSessionPlan.Frames.empty();
+#endif
+        if (bExpandAll)
         {
             viewNames.push_back(String(TEXT("default")));
             for (std::size_t index = 1; pScene != nullptr && index < pScene->ViewCount; ++index)
@@ -5907,6 +6289,8 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
+        namespace Cinematic = NorvesLib::Modules::Cinematic;
+
         NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
         cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
         {
@@ -5914,18 +6298,42 @@ namespace Game
         });
         cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
-        cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
-        cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
         // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
         cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;
-        cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_CutsceneBridge.GetSequenceDriver().IsEnabled())
         {
-            return bridge->ShouldSkip(elapsed);
-        });
-        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
-        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+            // 連番の書き出し中はスキップ・一時停止の入力と外部スキップを結ばない。一時停止すると決めた時間刻みで描画できないため。
+            // --cinematic-showcase-skip-at との併用は起動引数の確認時に拒否する。
+            cutsceneConfig.DrivePlayer.Bind(
+                [bridge = &m_CutsceneBridge](NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime)
+                {
+                    bridge->GetSequenceDriver().DrivePlayer(player, deltaTime);
+                });
+        }
+        else
+#endif
+        {
+            cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
+            cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
+            {
+                return bridge->ShouldSkip(elapsed);
+            });
+        }
+        // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
+        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
+        if (!cutsceneCreator)
         {
             LOG_ERROR("カットシーンのモードを登録できませんでした");
+        }
+        else
+        {
+            if (!s_bPostProcessProfileArgument)
+            {
+                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+            }
+            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
         const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
@@ -5941,6 +6349,12 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
             creator = NorvesLib::Modules::Audio::WrapGameModeCreatorWithAudioOwner(id, std::move(creator));
 #endif
+            // 場所の基盤はモードに入るときに置き、離れるときに外す。
+            // 撮影用の起動引数で基盤を指定したときはモードを包まない。
+            if (!s_bPostProcessProfileArgument)
+            {
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
+            }
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;
@@ -5950,6 +6364,10 @@ namespace Game
         const Container::TWeakPtr<CameraLateUpdateSlot> lateCameraSlot = m_CameraLateUpdateSlot;
         registerMode(AINavSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
             return MakeUnique<AINavSmokeMode>();
+        });
+        registerMode(AIPerceptionSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIPerceptionSmokeMode>();
         });
         registerMode(AIScentSmoke,
             [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
@@ -6335,6 +6753,10 @@ namespace Game
         {
             startMode = AINavSmoke;
         }
+        else if (m_bAIPerceptionSmoke)
+        {
+            startMode = AIPerceptionSmoke;
+        }
         else if (m_bAIScentSmoke)
         {
             startMode = AIScentSmoke;
@@ -6365,6 +6787,10 @@ namespace Game
         if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
+        }
+        else if (m_bAIPerceptionSmoke)
+        {
+            LOG_INFO("AI の知覚の場面を開始します");
         }
         else if (m_bAIScentSmoke)
         {

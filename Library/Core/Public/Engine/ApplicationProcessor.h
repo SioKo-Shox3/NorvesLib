@@ -3,6 +3,7 @@
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
 #include "RHI/RHITypes.h"
 #include "Delegate/Delegate.h"
 #include "Engine/DeterministicCapture.h"
@@ -32,6 +33,7 @@ namespace NorvesLib::Core::Ecs
 namespace NorvesLib::Core::Engine
 {
     class FixedStepScheduler;
+    class FrameClock;
     struct FixedStepAdvanceResult;
     struct FixedStepFrameTiming;
     struct ApplicationFixedStepTestAccess;
@@ -89,6 +91,21 @@ namespace NorvesLib::Core::Engine
         uint32_t GetPendingSimulationSteps() const;
 
         /**
+         * @brief 記録したフレームの経過時間（ナノ秒）の列をコピーし、次のフレームから先頭順に再生する。
+         * 再生中に呼ぶと列を差し替える。空の列や負の値を含む列は状態を変えずに false を返す。
+         */
+        bool BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds);
+
+        /// 再生を止め、次のフレームから固定刻みか実測に戻す。
+        void EndFrameDeltaReplay();
+
+        /// 最後の値を使ったフレームまで true を返し、次のフレームの時間を決めるときに再生を終える。
+        bool IsFrameDeltaReplayActive() const;
+
+        /// このフレームで使った経過時間を上限で丸める前のナノ秒で返す。記録時は毎フレーム読む。
+        int64_t GetLastRawFrameDeltaNanoseconds() const;
+
+        /**
          * @brief アプリケーションを終了
          */
         void Shutdown();
@@ -113,10 +130,23 @@ namespace NorvesLib::Core::Engine
         friend struct ApplicationHapticsTestAccess;
         void ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window);
         void DisconnectInputWindow();
+        void OnRealWindowInputFocusChanged(bool focused);
+        void OnRealWindowMinimizedChanged(bool minimized) noexcept;
         void OnWindowInputFocusChanged(bool focused);
         void QueueInputDeviceFocus(bool focused, bool resetOperations, bool notifyRouter = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
+        void OnWindowMinimizedChanged(bool minimized) noexcept;
+        void DispatchMinimizedEvents();
+
+        enum class ECloseRequestOutcome : uint8_t
+        {
+            Forced,
+            Allowed,
+            Deferred,
+            Ignored
+        };
+        ECloseRequestOutcome HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds);
         bool SynchronizeInputCursorMode();
 
         /**
@@ -135,12 +165,13 @@ namespace NorvesLib::Core::Engine
         // handlerは呼出元が全フレーム中保持する借用参照。描画/OS処理を含まない。
         FixedStepAdvanceResult TickSimulation(int64_t rawDeltaNanoseconds, float deltaTime,
             bool bAdvanceSimulation, Application::IApplicationHandler* handler);
+        void ReportFixedStepDrops(const FixedStepAdvanceResult& result, int64_t rawDeltaNanoseconds);
         bool BeginInputFrame(int64_t timeNanoseconds);
         bool UpdateInputFrame(int64_t timeNanoseconds, int64_t rawDeltaNanoseconds);
         bool UpdateHapticsFrame(int64_t rawDeltaNanoseconds);
         void TickSimulationAndHaptics(int64_t rawDeltaNanoseconds, float deltaTime,
             Application::IApplicationHandler* handler);
-        /** @brief 壁時計の時刻を更新し、固定刻みが有効なら時計の経過ナノ秒、無効なら実測値を返す */
+        /// 壁時計の基準時刻を更新し、再生、固定刻み、実測の優先順で経過ナノ秒を返す。
         int64_t AcquireFrameDeltaNanoseconds();
         int64_t CalculateRawDeltaTimeNanoseconds();
         float ClampVariableDeltaTime(int64_t rawDeltaNanoseconds) const;
@@ -208,6 +239,21 @@ namespace NorvesLib::Core::Engine
         bool m_bDeviceLostAwaitingReport = false;
         Container::TSharedPtr<NorvesLib::IWindow> m_InputWindow;
         Delegate<void,bool> m_InputFocusSubscription;
+        Delegate<void,bool> m_MinimizedSubscription;
+        Container::VariableArray<bool> m_PendingMinimized;
+        bool m_bMinimizedQueueOverflow = false;
+        bool m_bLastMinimized = false;
+        bool m_bPauseOnFocusLoss = true;
+        bool m_bEverFocused = false;
+        bool m_bRealInputFocused = false;
+        bool m_bRealMinimized = false;
+        bool m_bSimulatedFocusLoss = false;
+        bool m_bSimulatedMinimize = false;
+        bool m_bFocusLostPause = false;
+        bool m_bMinimizedPause = false;
+        bool m_bCloseDeferred = false;
+        int64_t m_CloseDeferredAtNanoseconds = 0;
+        int64_t m_CloseRequestForceExitNanoseconds = 0;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
         Container::VariableArray<bool> m_PendingInputFocus;
         bool m_HasInputFocus = false;
@@ -225,6 +271,11 @@ namespace NorvesLib::Core::Engine
         bool m_HapticsFailureWarned = false;
         uint64_t m_InputFocusConnectionSerial = 0;
         Container::TUniquePtr<FixedStepScheduler> m_FixedStepScheduler;
+#if NORVES_ENABLE_LOGGING || NORVES_ENABLE_STATS
+        uint64_t m_FixedStepDroppedTotal = 0;
+        int64_t m_FixedStepDropNanosecondsSinceLog = 0;
+        bool m_bFixedStepDropLogged = false;
+#endif
 #if NORVES_BUILD_DEVELOPMENT
         // デバッグのポーズと、ポーズ中に進める残りの歩数（GameThread）
         bool m_bSimulationStepPaused = false;
@@ -241,11 +292,17 @@ namespace NorvesLib::Core::Engine
         Application::IApplicationHandler* m_FrameStageHandler = nullptr;
         // PreUpdate の handler の更新が失敗して終了を求めたら、このフレームの残りを走らせない
         bool m_bFrameStageAbort = false;
+        Container::TUniquePtr<FrameClock> m_FrameClock;
         FixedFrameClock m_FixedFrameClock;
         int64_t m_LastFrameTimeNanoseconds = 0;
         float m_TargetFrameTime = 1.0f / 60.0f; // デフォルト60FPS
         uint64_t m_ExitAfterFrames = 0;         // 0は無効
         uint64_t m_ExitAfterRenderedFrames = 0;
+        uint64_t m_SimulateFocusLossFrame = 0;
+        uint64_t m_SimulateFocusGainFrame = 0;
+        uint64_t m_SimulateMinimizeFrame = 0;
+        uint64_t m_SimulateRestoreFrame = 0;
+        uint64_t m_SimulateCloseRequestFrame = 0;
         uint64_t m_AssetSettleRenderedBaseline = 0;
         bool m_bWaitForAssetSettle = false;
         bool m_bObservedPendingAssets = false;

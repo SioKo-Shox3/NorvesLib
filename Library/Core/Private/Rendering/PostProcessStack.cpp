@@ -1,5 +1,6 @@
 ﻿#include "Rendering/PostProcessStack.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Logging/LogMacros.h"
 #include <cstring>
@@ -42,6 +43,9 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
 
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope(pass->GetName());
+#endif
             if (pass->Initialize(context))
             {
                 continue;
