@@ -7,26 +7,40 @@
 #include "Platform/PlatformString.h"
 #include "Platform/RuntimePaths.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 namespace NorvesLib::Core::Scripting
 {
     namespace
     {
-        ScriptContentHash HashBytes(Container::AnsiStringView bytes) noexcept
+        template<typename T>
+        void HashLittleEndian(Asset::ContentHasher& hasher, T value) noexcept
         {
-            constexpr ScriptContentHash offsetBasis = 14695981039346656037ull;
-            constexpr ScriptContentHash prime = 1099511628211ull;
-            ScriptContentHash hash = offsetBasis;
-            for (size_t index = 0; index < bytes.size(); ++index)
+            uint8_t bytes[sizeof(T)];
+            for (size_t index = 0; index < sizeof(T); ++index)
             {
-                hash ^= static_cast<unsigned char>(bytes[index]);
-                hash *= prime;
+                bytes[index] = static_cast<uint8_t>(value >> (index * 8));
             }
-            return hash;
+            hasher.Update(bytes, sizeof(bytes));
+        }
+
+        void HashString(Asset::ContentHasher& hasher, Container::StringView value) noexcept
+        {
+            HashLittleEndian(hasher, static_cast<uint64_t>(value.size()));
+            hasher.Update(value.data(), value.size());
+        }
+
+        bool SameRequestedPath(const Container::String& path, Container::StringView requestedPath) noexcept
+        {
+            return path.size() == requestedPath.size() &&
+                (path.empty() || std::memcmp(path.data(), requestedPath.data(), path.size()) == 0);
         }
 
         bool HasRejectedSegment(Container::StringView path) noexcept
@@ -156,8 +170,12 @@ namespace NorvesLib::Core::Scripting
 
     void ScriptSourceTracker::Reset()
     {
+        m_Watcher.Clear();
+        m_WatchedFiles.clear();
+        m_ResolvedPaths.clear();
         m_Bindings.clear();
         m_AccumulatedSeconds = 0.0f;
+        m_PollSerial = 0;
         m_LastRejectedFingerprint = 0;
         m_bHasRejectedFingerprint = false;
     }
@@ -181,9 +199,79 @@ namespace NorvesLib::Core::Scripting
             return outSnapshot.Result;
         }
 
-        outSnapshot.ContentHash = HashBytes(Container::AnsiStringView(outSnapshot.Bytes.data(), outSnapshot.Bytes.size()));
+        outSnapshot.ContentHash = Asset::ComputeContentHash(
+            {reinterpret_cast<const uint8_t*>(outSnapshot.Bytes.data()), outSnapshot.Bytes.size()});
         outSnapshot.Result = EScriptSourceReadResult::Success;
         return outSnapshot.Result;
+    }
+
+    size_t ScriptSourceTracker::FindOrWatchPath(Container::StringView requestedPath)
+    {
+        size_t pathIndex = 0;
+        while (pathIndex < m_ResolvedPaths.size() &&
+            !SameRequestedPath(m_ResolvedPaths[pathIndex].RequestedPath, requestedPath))
+        {
+            ++pathIndex;
+        }
+        if (pathIndex == m_ResolvedPaths.size())
+        {
+            ResolvedPath path;
+            path.RequestedPath.append(requestedPath.data(), requestedPath.size());
+            m_ResolvedPaths.push_back(std::move(path));
+        }
+
+        ResolvedPath& path = m_ResolvedPaths[pathIndex];
+        if (path.LastPollSerial != m_PollSerial)
+        {
+            path.FileIndex = ResolveWatchedFile(path);
+            path.LastPollSerial = m_PollSerial;
+        }
+        // 解決や監視の登録に失敗した周期は、同じ要求パスの全束縛を直接読み比べる。
+        return path.FileIndex == InvalidPathIndex ? InvalidPathIndex : pathIndex;
+    }
+
+    size_t ScriptSourceTracker::ResolveWatchedFile(ResolvedPath& path)
+    {
+        std::filesystem::path physicalPath;
+        if (!ResolveScriptPath(path.RequestedPath, path.LogicalPath, physicalPath))
+        {
+            return InvalidPathIndex;
+        }
+
+        // 監視側と同じく、重複の判定だけで大文字小文字をそろえ、監視の登録と問い合わせには最初の表記を使う。
+        Container::WideString key(physicalPath.native().c_str());
+        std::replace(key.begin(), key.end(), L'\\', L'/');
+#ifdef _WIN32
+        CharUpperBuffW(key.begin(), static_cast<DWORD>(key.size()));
+#endif
+        if (path.FileIndex != InvalidPathIndex && m_WatchedFiles[path.FileIndex].Key == key)
+        {
+            return path.FileIndex;
+        }
+
+        size_t fileIndex = 0;
+        while (fileIndex < m_WatchedFiles.size() && m_WatchedFiles[fileIndex].Key != key)
+        {
+            ++fileIndex;
+        }
+        if (fileIndex == m_WatchedFiles.size())
+        {
+            WatchedFile file;
+            file.Key = std::move(key);
+            if (!Platform::WideToUtf8(physicalPath.native().c_str(), physicalPath.native().size(), file.PhysicalPath))
+            {
+                return InvalidPathIndex;
+            }
+            std::replace(file.PhysicalPath.begin(), file.PhysicalPath.end(), '\\', '/');
+            if (!m_Watcher.AddFile(file.PhysicalPath))
+            {
+                return InvalidPathIndex;
+            }
+            m_WatchedFiles.push_back(std::move(file));
+        }
+        // FileChangeWatcher は個別に解除できないため、古い監視先も残す。
+        // 参照する束縛がなければ、古い監視先は読み比べの判定に使われない。
+        return fileIndex;
     }
 
     EScriptSourcePollResult ScriptSourceTracker::Poll(
@@ -200,61 +288,28 @@ namespace NorvesLib::Core::Scripting
         {
             return EScriptSourcePollResult::NotDue;
         }
+        const float elapsedSeconds = m_AccumulatedSeconds;
         m_AccumulatedSeconds = std::fmod(m_AccumulatedSeconds, PollIntervalSeconds);
 
-        constexpr ScriptContentHash offsetBasis = 14695981039346656037ull;
-        constexpr ScriptContentHash prime = 1099511628211ull;
-        ScriptContentHash fingerprint = offsetBasis;
-        const auto hashByte = [&fingerprint](unsigned char value)
+        const bool bWatching = Asset::FileChangeWatcher::IsEnabled();
+        Container::VariableArray<size_t> pathIndices;
+        if (bWatching)
         {
-            fingerprint ^= value;
-            fingerprint *= prime;
-        };
-        const auto hashUint32 = [&hashByte](uint32_t value)
-        {
-            for (size_t index = 0; index < sizeof(value); ++index)
+            ++m_PollSerial;
+            // 束縛の判定より先に新しい監視先の基準を取る。登録で表が伸びるので番号だけ保持する。
+            pathIndices.reserve(bindings.size());
+            for (const ScriptSourceBindingView& binding : bindings)
             {
-                hashByte(static_cast<unsigned char>(value >> (index * 8)));
+                pathIndices.push_back(FindOrWatchPath(binding.ScriptPath));
             }
-        };
-        const auto hashUint64 = [&hashByte](uint64_t value)
-        {
-            for (size_t index = 0; index < sizeof(value); ++index)
-            {
-                hashByte(static_cast<unsigned char>(value >> (index * 8)));
-            }
-        };
-        const auto hashString = [&hashByte, &hashUint64](Container::StringView value)
-        {
-            hashUint64(static_cast<uint64_t>(value.size()));
-            for (size_t index = 0; index < value.size(); ++index)
-            {
-                hashByte(static_cast<unsigned char>(value[index]));
-            }
-        };
+            Container::VariableArray<Asset::FileChangeEvent> events;
+            m_Watcher.Poll(elapsedSeconds, events);
+        }
 
-        for (const ScriptSourceBindingView& binding : bindings)
+        Asset::ContentHasher fingerprint;
+        for (size_t index = 0; index < bindings.size(); ++index)
         {
-            uint32_t sourceIndex = ~uint32_t{0};
-            for (uint32_t index = 0; index < static_cast<uint32_t>(outBatch.Sources.size()); ++index)
-            {
-                const ScriptSourceSnapshot& source = outBatch.Sources[index];
-                if (source.RequestedPath.size() == binding.ScriptPath.size() &&
-                    std::memcmp(source.RequestedPath.data(), binding.ScriptPath.data(), binding.ScriptPath.size()) == 0)
-                {
-                    sourceIndex = index;
-                    break;
-                }
-            }
-            if (sourceIndex == ~uint32_t{0})
-            {
-                ScriptSourceSnapshot source;
-                ReadSource(binding.ScriptPath, source);
-                outBatch.Sources.push_back(std::move(source));
-                sourceIndex = static_cast<uint32_t>(outBatch.Sources.size() - 1);
-            }
-
-            const ScriptSourceSnapshot& source = outBatch.Sources[sourceIndex];
+            const ScriptSourceBindingView& binding = bindings[index];
             const BindingRecord* record = nullptr;
             for (const BindingRecord& candidate : m_Bindings)
             {
@@ -274,13 +329,52 @@ namespace NorvesLib::Core::Scripting
                 ? Container::StringView(record->Approved.ApprovedClassName.data(),
                     record->Approved.ApprovedClassName.size())
                 : Container::StringView();
-            const bool bDirty = record == nullptr ||
+            const bool bBindingChanged = record == nullptr ||
                 approvedPropertyPath != binding.ScriptPath ||
-                approvedClassName != binding.ScriptClassName ||
-                record->Approved.ApprovedLogicalPath != source.LogicalPath ||
-                record->Approved.ApprovedContentHash != source.ContentHash ||
-                source.Result != EScriptSourceReadResult::Success;
-            if (!bDirty)
+                approvedClassName != binding.ScriptClassName;
+            if (bWatching && pathIndices[index] != InvalidPathIndex)
+            {
+                const ResolvedPath& path = m_ResolvedPaths[pathIndices[index]];
+                const Asset::SettledFileContent settled =
+                    m_Watcher.QuerySettledContent(m_WatchedFiles[path.FileIndex].PhysicalPath);
+                // 束縛や論理パスが変わっていても、書き込みが落ち着くまでは読まずに待つ。
+                if (settled.State == Asset::FileSettleState::Waiting)
+                {
+                    continue;
+                }
+                // 束縛と論理パスが変わらず、確定した内容が承認時と同じときだけ読み比べを省く。
+                if (!bBindingChanged && record->Approved.ApprovedLogicalPath == path.LogicalPath &&
+                    settled.State == Asset::FileSettleState::Settled && settled.bExists &&
+                    settled.Hash == record->Approved.ApprovedContentHash)
+                {
+                    continue;
+                }
+            }
+
+            // 実際に読むときは、リンクの差し替えで資産のルートを外れていないかも確かめる。
+            uint32_t sourceIndex = ~uint32_t{0};
+            for (uint32_t i = 0; i < static_cast<uint32_t>(outBatch.Sources.size()); ++i)
+            {
+                const ScriptSourceSnapshot& source = outBatch.Sources[i];
+                if (SameRequestedPath(source.RequestedPath, binding.ScriptPath))
+                {
+                    sourceIndex = i;
+                    break;
+                }
+            }
+            if (sourceIndex == ~uint32_t{0})
+            {
+                ScriptSourceSnapshot source;
+                ReadSource(binding.ScriptPath, source);
+                outBatch.Sources.push_back(std::move(source));
+                sourceIndex = static_cast<uint32_t>(outBatch.Sources.size() - 1);
+            }
+
+            const ScriptSourceSnapshot& source = outBatch.Sources[sourceIndex];
+            const bool bContentMatches = record != nullptr &&
+                source.Result == EScriptSourceReadResult::Success &&
+                record->Approved.ApprovedContentHash == source.ContentHash;
+            if (!bBindingChanged && bContentMatches && record->Approved.ApprovedLogicalPath == source.LogicalPath)
             {
                 continue;
             }
@@ -292,17 +386,15 @@ namespace NorvesLib::Core::Scripting
             change.ScriptClassName.append(binding.ScriptClassName.data(), binding.ScriptClassName.size());
             outBatch.Changes.push_back(std::move(change));
 
-            hashUint32(binding.SlotIndex);
-            hashUint32(binding.Generation);
-            hashString(binding.ScriptPath);
-            hashString(binding.ScriptClassName);
-            hashByte(static_cast<unsigned char>(source.Result));
-            hashString(Container::StringView(source.LogicalPath.data(), source.LogicalPath.size()));
-            hashUint64(static_cast<uint64_t>(source.Bytes.size()));
-            for (size_t index = 0; index < source.Bytes.size(); ++index)
-            {
-                hashByte(static_cast<unsigned char>(source.Bytes[index]));
-            }
+            HashLittleEndian(fingerprint, binding.SlotIndex);
+            HashLittleEndian(fingerprint, binding.Generation);
+            HashString(fingerprint, binding.ScriptPath);
+            HashString(fingerprint, binding.ScriptClassName);
+            const auto result = static_cast<uint8_t>(source.Result);
+            fingerprint.Update(&result, sizeof(result));
+            HashString(fingerprint, source.LogicalPath);
+            HashLittleEndian(fingerprint, static_cast<uint64_t>(source.Bytes.size()));
+            fingerprint.Update(source.Bytes.data(), source.Bytes.size());
         }
 
         if (outBatch.Changes.empty())
@@ -312,8 +404,8 @@ namespace NorvesLib::Core::Scripting
             return EScriptSourcePollResult::NoChanges;
         }
 
-        outBatch.Fingerprint = fingerprint;
-        if (m_bHasRejectedFingerprint && m_LastRejectedFingerprint == fingerprint)
+        outBatch.Fingerprint = fingerprint.GetValue();
+        if (m_bHasRejectedFingerprint && m_LastRejectedFingerprint == outBatch.Fingerprint)
         {
             outBatch.Changes.clear();
             return EScriptSourcePollResult::NoChanges;
@@ -420,4 +512,4 @@ namespace NorvesLib::Core::Scripting
             continue;
         }
     }
-} // namespace NorvesLib::Core::Scripting
+} // 名前空間 NorvesLib::Core::Scripting

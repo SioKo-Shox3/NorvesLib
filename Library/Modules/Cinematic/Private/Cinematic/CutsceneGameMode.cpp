@@ -240,20 +240,31 @@ namespace NorvesLib::Modules::Cinematic
         m_Routine.Resume(ctx, m_Data);
     }
 
-    bool RegisterCutsceneGameMode(Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId id,
-                                  const CutsceneGameModeConfig& config)
+    Core::GameMode::GameModeRegistry::Creator MakeCutsceneGameModeCreator(
+        [[maybe_unused]] Core::GameMode::GameModeId id, const CutsceneGameModeConfig& config)
     {
         if (!config.CreateHost.IsBound() || !config.LoadTimeline.IsBound())
         {
             NORVES_LOG_ERROR("Cinematic", "CUTSCENE_MODE stage=register_failed id=%s ホストの生成とタイムラインの読み込みを設定してください。",
                              id.ToString().c_str());
-            return false;
+            return {};
         }
 
-        registry.Register(id, [config](const GameModeParams& params)
+        return [config](const GameModeParams& params)
         {
             return Core::Container::MakeUnique<CutsceneGameMode>(config, params);
-        });
+        };
+    }
+
+    bool RegisterCutsceneGameMode(Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId id,
+                                  const CutsceneGameModeConfig& config)
+    {
+        auto creator = MakeCutsceneGameModeCreator(id, config);
+        if (!creator)
+        {
+            return false;
+        }
+        registry.Register(id, std::move(creator));
         return true;
     }
 } // namespace NorvesLib::Modules::Cinematic

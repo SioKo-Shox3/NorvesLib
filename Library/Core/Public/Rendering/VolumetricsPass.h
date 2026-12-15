@@ -20,6 +20,8 @@ namespace NorvesLib::Core::Rendering
         ~VolumetricsPass() override;
 
         const char* GetName() const override { return "VolumetricsPass"; }
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -29,6 +31,7 @@ namespace NorvesLib::Core::Rendering
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
     private:
+        void LoadMissingShaders(const ViewRenderContext& context);
         bool PrepareResources(const RHI::TexturePtr& sceneColorTexture);
         void EnqueueEmptyNativePass(ViewRenderContext& context,
                                     const RHI::TexturePtr& sceneColorTexture) const;
@@ -36,6 +39,7 @@ namespace NorvesLib::Core::Rendering
         RHI::IDevice* m_Device = nullptr;
         RHI::ShaderPtr m_VertexShader;
         RHI::ShaderPtr m_FragmentShader;
+        bool m_bShaderReloadPending = false;
         RHI::SamplerPtr m_SceneDepthSampler;
         RHI::SamplerPtr m_SkyRadianceSampler;
         // 空の透過率 LUT（横が天頂角の余弦）を引く線形・端で止めるサンプラー

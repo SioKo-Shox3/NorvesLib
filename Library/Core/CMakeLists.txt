@@ -51,6 +51,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedCollisionLoader.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
+    Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
@@ -101,6 +102,11 @@ set(PRIVATE_SOURCES
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
     Private/UI/UiSystem.cpp
+    Private/UI/UiFocusNavigator.cpp
+    Private/UI/UiScreenStack.cpp
+    Private/UI/UiInteraction.cpp
+    Private/UI/UiControls.cpp
+    Private/UI/UiInputController.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -229,6 +235,7 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
     Private/Ecs/EcsTypes.cpp
@@ -273,6 +280,14 @@ set(PRIVATE_SOURCES
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
+    Private/Scripting/ScriptExecutionWatch.h
+    Private/Scripting/ScriptExecutionWatch.cpp
+    Private/Scripting/ScriptCoroutine.h
+    Private/Scripting/ScriptCoroutine.cpp
+    Private/Scripting/ScriptModuleCache.h
+    Private/Scripting/ScriptModuleCache.cpp
+    Private/Scripting/ScriptReloadState.h
+    Private/Scripting/ScriptReloadState.cpp
     Private/Scripting/ScriptRuntime.cpp
     Private/Scripting/Bindings/ScriptMathTypes.h
     Private/Scripting/Bindings/ScriptBindingContext.h
@@ -338,6 +353,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
+    Private/Rendering/ShaderSourceExpander.h
+    Private/Rendering/ShaderBinaryCache.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
@@ -452,6 +469,10 @@ set(PRIVATE_SOURCES
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderSourceExpander.cpp
+    Private/Rendering/ShaderBinaryCache.cpp
+    Private/Rendering/ShaderReloadSet.h
+    Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
     Private/Rendering/NeuralMaterialDecoder.cpp
     Private/Rendering/NeuralMaterialDecodePass.cpp
@@ -634,6 +655,11 @@ set(PRIVATE_SOURCES
     Private/Input/InputBindingSet.cpp
     Private/Input/InputBindingJson.cpp
     Private/Input/InputBindingPersistence.cpp
+    Private/Input/InputReplayFile.cpp
+    Private/Input/InputRecorder.cpp
+    Private/Input/InputReplayPlayer.cpp
+    Private/Input/StateTraceWriter.cpp
+    Private/Input/InputReplaySession.cpp
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
@@ -682,12 +708,14 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
     Public/Asset/CookedTextureFormat.h
+    Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
+    Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h
@@ -728,6 +756,7 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h
@@ -795,6 +824,14 @@ set(PUBLIC_HEADERS
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
     Public/UI/UiSystem.h
+    Public/UI/UiInputTypes.h
+    Public/UI/UiFocusNavigator.h
+    Public/UI/IUiHost.h
+    Public/UI/UiScreen.h
+    Public/UI/UiScreenStack.h
+    Public/UI/UiInteraction.h
+    Public/UI/UiControls.h
+    Public/UI/UiInputController.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation
