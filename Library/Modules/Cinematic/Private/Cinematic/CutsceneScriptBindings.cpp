@@ -91,6 +91,8 @@ namespace NorvesLib::Modules::Cinematic
 
             Core::GameMode::GameModeParams params;
             params.CutsceneId = id;
+            params.CutscenePlaybackSlot = handle.Slot;
+            params.CutscenePlaybackGeneration = handle.Generation;
             controller->RequestPush(modeId, params);
             return handle;
         }

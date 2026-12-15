@@ -26,12 +26,15 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         // プレイヤーを作る前に Enter が失敗すると Leave は呼ばれない。
-        void AbortPendingPlayback(const Core::Identity& id)
+        void AbortPendingPlayback(CutscenePlaybackHandle request)
         {
+            if (!request.IsValid())
+            {
+                return;
+            }
             if (auto* registry = FindPlaybackRegistry())
             {
-                const auto handle = registry->BeginPlayback(id, nullptr);
-                registry->EndPlayback(handle, CutsceneEndReason::Aborted);
+                registry->Cancel(request);
             }
         }
 
@@ -132,9 +135,11 @@ namespace NorvesLib::Modules::Cinematic
     GameModeEnterResult CutsceneRoutine::Enter(GameModeContext& ctx, CutsceneData& data)
     {
         const auto& id = data.Params.CutsceneId;
+        const CutscenePlaybackHandle request{data.Params.CutscenePlaybackSlot, data.Params.CutscenePlaybackGeneration};
         const auto& config = data.Config;
         if (!id.IsValid())
         {
+            AbortPendingPlayback(request);
             NORVES_LOG_ERROR("Cinematic", "CUTSCENE_MODE stage=enter_failed reason=invalid_id カットシーンの ID が無効です。");
             return GameModeEnterResult::Failed;
         }
@@ -142,7 +147,7 @@ namespace NorvesLib::Modules::Cinematic
         Timeline timeline;
         if (!config.LoadTimeline.InvokeIfBound(id, timeline))
         {
-            AbortPendingPlayback(id);
+            AbortPendingPlayback(request);
             NORVES_LOG_ERROR("Cinematic", "CUTSCENE_MODE stage=enter_failed reason=load_failed id=%s タイムラインを読み込めませんでした。",
                              id.ToString().c_str());
             return GameModeEnterResult::Failed;
@@ -150,7 +155,7 @@ namespace NorvesLib::Modules::Cinematic
         data.Host = config.CreateHost.InvokeIfBound(ctx);
         if (!data.Host)
         {
-            AbortPendingPlayback(id);
+            AbortPendingPlayback(request);
             NORVES_LOG_ERROR("Cinematic", "CUTSCENE_MODE stage=enter_failed reason=missing_host id=%s ホストを作成できませんでした。",
                              id.ToString().c_str());
             return GameModeEnterResult::Failed;
@@ -170,9 +175,17 @@ namespace NorvesLib::Modules::Cinematic
         data.Input->Attach(ctx.EngineRef.GetInputRouter());
 
         data.Player = Core::Container::MakeUnique<CutscenePlayer>(config.PlayerSettings);
-        if (auto* registry = FindPlaybackRegistry())
+        if (request.IsValid())
         {
-            data.Playback = registry->BeginPlayback(id, data.Player.get());
+            if (auto* registry = FindPlaybackRegistry())
+            {
+                data.Playback = registry->BeginPlayback(request, id, data.Player.get());
+            }
+            if (!data.Playback.IsValid())
+            {
+                NORVES_LOG_WARNING("Cinematic", "CUTSCENE_MODE stage=bind_failed id=%s slot=%u generation=%u 再生要求をプレイヤーに結び付けられませんでした。",
+                                   id.ToString().c_str(), request.Slot, request.Generation);
+            }
         }
         if (!data.Player->Play(std::move(timeline), *data.Host))
         {

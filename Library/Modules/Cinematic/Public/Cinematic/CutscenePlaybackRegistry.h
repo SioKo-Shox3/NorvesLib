@@ -40,11 +40,12 @@ namespace NorvesLib::Modules::Cinematic
 
         /// 再生要求を開始待ちにする。全枠が開始待ちか再生中なら警告し、無効なハンドルを返す。
         [[nodiscard]] CutscenePlaybackHandle Request(const Core::Identity& cutsceneId);
-        /// ゲームモードを積む要求ができなかったとき、開始待ちの要求を Aborted で終える。
+        /// 指定した要求が開始待ちなら Aborted で終える。
         void Cancel(CutscenePlaybackHandle handle);
-        /// Enter で同じ ID の最も古い開始待ちを再生中にする。該当する要求がなければ無効なハンドルを返す。
+        /// 指定した枠の世代と台本 ID が一致し、開始待ちなら再生中にして request を返す。それ以外は無効なハンドルを返す。
         /// player は借用する。破棄する前に EndPlayback または Reset を呼ぶこと。
-        [[nodiscard]] CutscenePlaybackHandle BeginPlayback(const Core::Identity& cutsceneId, CutscenePlayer* player);
+        [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
+                                                           CutscenePlayer* player);
         /// Enter の失敗時や Leave で開始待ちまたは再生中の要求を終え、プレイヤーへの参照を外す。
         void EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason);
 
@@ -65,7 +66,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             Core::Identity CutsceneId;
             CutscenePlayer* Player = nullptr;
-            // 開始待ちの間は要求順を、終了後は終了順を表す。
+            // 終了順を記録し、先に終了した枠から再利用する。
             uint64_t Order = 0;
             uint32_t Generation = 1;
             CutscenePlaybackState State = CutscenePlaybackState::Pending;

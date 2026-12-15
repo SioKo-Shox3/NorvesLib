@@ -1,4 +1,4 @@
-﻿// 再生要求を受け付けた順にプレイヤーと結び、終了した順に枠を再利用する。
+﻿// 枠番号と世代で再生要求をプレイヤーに結び付け、終了した順に枠を再利用する。
 #include "Cinematic/CutscenePlaybackRegistry.h"
 
 #include "Cinematic/CutscenePlayer.h"
@@ -58,7 +58,6 @@ namespace NorvesLib::Modules::Cinematic
         auto& slot = m_Slots[index];
         slot.CutsceneId = cutsceneId;
         slot.State = CutscenePlaybackState::Pending;
-        slot.Order = m_NextOrder++;
         return {index, slot.Generation};
     }
 
@@ -70,27 +69,23 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    CutscenePlaybackHandle CutscenePlaybackRegistry::BeginPlayback(const Core::Identity& cutsceneId, CutscenePlayer* player)
+    CutscenePlaybackHandle CutscenePlaybackRegistry::BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
+                                                                   CutscenePlayer* player)
     {
-        uint32_t index = MaxSlots;
-        for (uint32_t i = 0; i < m_UsedSlots; ++i)
-        {
-            const auto& slot = m_Slots[i];
-            if (slot.State == CutscenePlaybackState::Pending && slot.CutsceneId == cutsceneId &&
-                (index == MaxSlots || slot.Order < m_Slots[index].Order))
-            {
-                index = i;
-            }
-        }
-        if (index == MaxSlots)
+        if (!Matches(request))
         {
             return {};
         }
 
-        auto& slot = m_Slots[index];
+        auto& slot = m_Slots[request.Slot];
+        if (slot.State != CutscenePlaybackState::Pending || slot.CutsceneId != cutsceneId)
+        {
+            return {};
+        }
+
         slot.State = CutscenePlaybackState::Playing;
         slot.Player = player;
-        return {index, slot.Generation};
+        return request;
     }
 
     void CutscenePlaybackRegistry::EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason)
