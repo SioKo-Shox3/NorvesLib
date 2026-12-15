@@ -16327,3 +16327,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 最小化中のボーダレスで起きた画面の変更を、戻したときに反映する: 着地(直し 0 回)
 - U10 BootConfig に bFullscreen を戻し、主窓を作る前にボーダレスへ置き換える: 着地(直し 0 回)
 - U12 窓の操作が失敗したら、次の適用で値の差が無くても移動と表示方式をやり直す: 着地(直し 0 回)
+
+## G19-GR118-DISPLAY-WINDOW 差し戻し 1 回目の直し（2026-12-15、run 20261215-081510・反復 1）
+- Done: 評価の指摘 1〜4 を直した。ボーダレスから表示方式だけを戻すときは保存した配置を使い、大きさを当て直さない（最大化を保つ）。窓へ当て終えた大きさ・モニターを要求の値と分け、窓の操作が 1 つでも失敗したら次の ApplyDisplaySettings で、値の差が無くてもモニターへの移動とボーダレスの当て直しをやり直す（大きさの失敗は当て終えた大きさを無効にして大きさもやり直す）。最小化中のボーダレスで起きた解像度・DPI の変更は、元の大きさに戻したときにモニターの矩形を引き直す。BootConfig::bFullscreen を戻し、真なら主窓を作る前に表示方式をボーダレスにする。
+- 証拠: `.harness/runs/20261215-081510/G19-GR118-DISPLAY-WINDOW-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`。HEAD 68ad59e65）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも、最大化した窓を ApplyDisplaySettings でボーダレスにして戻すと最大化のまま戻る。ボーダレスで最小化して画面の解像度を変え、元に戻すと新しい解像度の全体を覆う。起動の設定で bFullscreen を真にすると主モニター全体を覆う枠なしの窓で始まる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 前の実行枠で回した U11 は作業ツリーが別のタスクに使い回されたので捨て、再試行の印をモニター名の配列に隠さず Engine.h の欄に持つ形（U12）で入れ直した。
