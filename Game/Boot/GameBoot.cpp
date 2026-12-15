@@ -2,6 +2,9 @@
 #include "GameApplicationHandler.h"
 #include "Core/Public/Boot/EntryPoint.h"
 #include "Core/Public/Container/PointerTypes.h"
+#if defined(NORVES_GAME_STORE)
+#include "Store/StorePreflight.h"
+#endif
 
 using namespace NorvesLib::Core::Container;
 using namespace NorvesLib::Core::Boot;
@@ -52,6 +55,10 @@ namespace Game::Boot
         config.DefaultPointShadowMethod = NorvesLib::Core::Rendering::PointShadowMethod::Vsm;
 
         config.ConfigureFromArguments = &ConfigureBootFromArguments;
+#if defined(NORVES_GAME_STORE)
+        // 頒布先のストアの起動の前の確かめ。開発ビルドでは --no-store で飛ばせる。
+        config.PreflightCheck = &NorvesLib::Modules::Store::RunStorePreflight;
+#endif
 
         // ハンドラ作成関数
         config.CreateHandler = &CreateGameHandler;

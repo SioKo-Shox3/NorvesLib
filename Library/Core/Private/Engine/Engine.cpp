@@ -81,6 +81,8 @@ namespace NorvesLib::Core::Engine
         m_InputSystem.SetRouter(&m_InputRouter);
         // 設定/active contextが無ければ入力を消費せず、旧controllerへ透過する。
         m_InputMapper.Attach(m_InputRouter);
+        // 製品の UI はゲームより先に入力を受け、画面の積みが Menu のポーズ理由を管理する。
+        m_UiSystem.AttachServices(m_InputRouter, m_SimulationPauseState);
         // 同一Engineの正本/配線と単一ownerがctorで確定している。
         (void)m_InputDebugOverlay.Attach();
         (void)m_InputRebindCapture.Attach();
@@ -219,6 +221,8 @@ namespace NorvesLib::Core::Engine
         (void)ShutdownInputDevices();
         m_InputRebindCapture.Detach();
         m_InputDebugOverlay.Detach();
+        // UI は入力ルーターとポーズ状態より後に破棄されるため、両方が生きているここで外す。
+        m_UiSystem.DetachServices();
         m_InputMapper.Detach();
         m_InputSystem.SetRouter(nullptr);
         // TUniquePtrにより自動的に解放される

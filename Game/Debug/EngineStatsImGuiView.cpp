@@ -212,12 +212,72 @@ namespace Game::Debug
             }
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        DrawShaderReloadSection();
+#endif
 #if NORVES_ENABLE_STATS
         DrawDebugOverlaySection();
 #endif
 
         ImGui::End();
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void EngineStatsImGuiView::DrawShaderReloadSection()
+    {
+        if (!ImGui::CollapsingHeader("シェーダー"))
+        {
+            return;
+        }
+
+        NorvesLib::Core::Rendering::ShaderReloadReport report;
+        const bool bHasReport = m_pRenderingCoordinator->GetLastShaderReloadReport(report);
+        if (ImGui::Button("シェーダーを再読み込み (F11)"))
+        {
+            // この要求の番号を覚え、結果の番号がそれ以上になったときだけ待ち表示を消す。
+            m_RequestedShaderReloadSerial = m_pRenderingCoordinator->RequestShaderReload();
+            m_bShaderReloadPending = true;
+        }
+        else if (m_bShaderReloadPending && bHasReport && report.Serial >= m_RequestedShaderReloadSerial)
+        {
+            m_bShaderReloadPending = false;
+        }
+
+        if (m_bShaderReloadPending)
+        {
+            ImGui::TextUnformatted("再読み込みを待っています");
+        }
+        else if (!bHasReport)
+        {
+            ImGui::TextUnformatted("まだ再読み込みしていません");
+        }
+
+        if (!bHasReport)
+        {
+            return;
+        }
+
+        ImGui::Text("世代 %llu  変更 %u 件  差し替え %u 件  失敗 %u 件",
+                    static_cast<unsigned long long>(report.Generation),
+                    report.ChangedCount, report.RebuiltCount, report.FailedCount);
+
+        ImGui::PushTextWrapPos(0.0f);
+        for (const auto& failure : report.Failures)
+        {
+            ImGui::TextUnformatted(failure.Filename.c_str());
+            ImGui::TextUnformatted(failure.ErrorMessage.c_str());
+        }
+        if (!report.RestartRequiredPasses.empty())
+        {
+            ImGui::TextUnformatted("次のパスは再起動するまで前のシェーダーで描きます");
+            for (const auto& passName : report.RestartRequiredPasses)
+            {
+                ImGui::TextUnformatted(passName.c_str());
+            }
+        }
+        ImGui::PopTextWrapPos();
+    }
+#endif
 
 #if NORVES_ENABLE_STATS
     void EngineStatsImGuiView::DrawDebugOverlaySection()
@@ -322,6 +382,10 @@ namespace Game::Debug
         m_bFirstOnImGuiLogged = false;
         m_bFirstStatsSnapshotLogged = false;
         m_bFirstDumpSnapshotLogged = false;
+#if NORVES_BUILD_DEVELOPMENT
+        m_RequestedShaderReloadSerial = 0;
+        m_bShaderReloadPending = false;
+#endif
 #if NORVES_ENABLE_STATS
         m_DebugOverlayTextureNames.clear();
         m_DebugOverlayTextureNamesFrame = 0;

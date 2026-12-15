@@ -149,11 +149,24 @@ namespace NorvesLib::Core::Engine
         void ConnectInputWindow(Container::TSharedPtr<NorvesLib::IWindow> window);
         void DisconnectInputWindow();
         bool IsInputWindowConnected() const;
+        void OnRealWindowInputFocusChanged(bool focused);
+        void OnRealWindowMinimizedChanged(bool minimized) noexcept;
         void OnWindowInputFocusChanged(bool focused);
         void ApplyEffectiveInputFocus(bool bWindowFocusChanged);
         void QueueInputDeviceFocus(bool deviceFocused, bool resetOperations, bool notifyRouter = false, bool routerFocused = false);
         bool ApplyPendingInputDeviceFocus();
         void DispatchInputFocusEvents();
+        void OnWindowMinimizedChanged(bool minimized) noexcept;
+        void DispatchMinimizedEvents();
+
+        enum class ECloseRequestOutcome : uint8_t
+        {
+            Forced,
+            Allowed,
+            Deferred,
+            Ignored
+        };
+        ECloseRequestOutcome HandleCloseRequest(Engine* sourceEngine, int64_t requestedAtNanoseconds);
         bool SynchronizeInputCursorMode();
 
         /**
@@ -249,6 +262,21 @@ namespace NorvesLib::Core::Engine
         Container::TUniquePtr<Input::InputReplaySession> m_InputReplaySession;
         Container::TSharedPtr<NorvesLib::IWindow> m_InputWindow;
         Delegate<void,bool> m_InputFocusSubscription;
+        Delegate<void,bool> m_MinimizedSubscription;
+        Container::VariableArray<bool> m_PendingMinimized;
+        bool m_bMinimizedQueueOverflow = false;
+        bool m_bLastMinimized = false;
+        bool m_bPauseOnFocusLoss = true;
+        bool m_bEverFocused = false;
+        bool m_bRealInputFocused = false;
+        bool m_bRealMinimized = false;
+        bool m_bSimulatedFocusLoss = false;
+        bool m_bSimulatedMinimize = false;
+        bool m_bFocusLostPause = false;
+        bool m_bMinimizedPause = false;
+        bool m_bCloseDeferred = false;
+        int64_t m_CloseDeferredAtNanoseconds = 0;
+        int64_t m_CloseRequestForceExitNanoseconds = 0;
         Engine* m_InputEngine = nullptr; // GEngineとの一致確認用。非所有。
         Container::VariableArray<bool> m_PendingInputFocus;
         bool m_bInputReplayFocusOverride = false;
@@ -297,6 +325,11 @@ namespace NorvesLib::Core::Engine
         float m_TargetFrameTime = 1.0f / 60.0f; // デフォルト60FPS
         uint64_t m_ExitAfterFrames = 0;         // 0は無効
         uint64_t m_ExitAfterRenderedFrames = 0;
+        uint64_t m_SimulateFocusLossFrame = 0;
+        uint64_t m_SimulateFocusGainFrame = 0;
+        uint64_t m_SimulateMinimizeFrame = 0;
+        uint64_t m_SimulateRestoreFrame = 0;
+        uint64_t m_SimulateCloseRequestFrame = 0;
         uint64_t m_AssetSettleRenderedBaseline = 0;
         bool m_bWaitForAssetSettle = false;
         bool m_bObservedPendingAssets = false;
