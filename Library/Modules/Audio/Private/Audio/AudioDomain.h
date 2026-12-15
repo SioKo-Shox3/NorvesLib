@@ -34,6 +34,18 @@ namespace NorvesLib::Modules::Audio::Private
     // 呼び手の PauseVoice による個別停止は、全体停止を解除しても保持する。
     AudioResult SetAudioServiceSuspended(IAudioService& service, bool bSuspended);
 
+    // 成否を問わずバックエンドの作り直しを試した回数を返す。
+    // モジュールはこの数の変化を見てミキサーの状態を戻し、SoundSystem に知らせる。
+    [[nodiscard]] uint64_t GetAudioServiceBackendResetCount(const IAudioService& service);
+
+    /// バックエンドの初期化が済み、サービスが音なしでも終了済みでもなければ true を返す。
+    [[nodiscard]] bool IsAudioServiceBackendReady(const IAudioService& service);
+
+    /// 作り直しの後にバスと音量を戻せなかったとき、全ての声を Drained 扱いにし、音なしにする。
+    /// バックエンドの声を破棄し、以後の CreateVoice などは InvalidState を返す。バックエンドを
+    /// 終了せずに装置の通知の登録を残し、次の通知で作り直しを再び試す。既に音を出せない状態なら何もしない。
+    void EnterAudioServiceSilentMode(IAudioService& service);
+
     class AudioServiceTestAccess
     {
     public:

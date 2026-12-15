@@ -40,6 +40,12 @@ namespace NorvesLib::Modules::Audio::Private
 
         void SetPauseScope(SoundPauseScope scope);
         void BindMixer(AudioMixerDomain* mixer);
+        /**
+         * 音の出力を作り直した後にモジュールが呼ぶ。GameThread 専用。
+         * 物理ボイスを持つループ再生のうち、停止要求のないものを休眠させる。
+         * 次の Update で仮想の再生位置からボイスを作り直す。ループしない再生は Update が Drained を見て終了する。
+         */
+        void OnBackendDeviceLost();
         void Update(float deltaSeconds);
         /** モジュールが Update の前に渡すリスナー状態。非有限の成分があれば前の状態を保つ。 */
         void SetListener(const AudioListenerState& listener);
