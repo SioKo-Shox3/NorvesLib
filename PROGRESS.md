@@ -16417,26 +16417,47 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
 - Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
 
-## G19-GR118-AUDIO-DEVICE（2026-12-14、run 20261214-144022・反復 1、完了）
+- U1 主カメラに付いた登録 ID で出し直したカメラも同じ入力元と判定する: 着地(直し 0 回)
+## G14-GR61-LAYERS-P1 入力元の ID が 0 のカメラの出し直し(2026-12-14、run 20261214-094006 の反復 1)
+- Done: `SourceCameraId` と `CameraId` がともに 0 のカメラでも、Director が書いた主カメラ(`GetMainCamera()`)をそのまま出し直したときに、ショットの露出を新しい入力として持ち越さないようにした。`RenderingCoordinator::SetMainCamera` は主カメラの `CameraId` に登録 ID を付けるので、出し直したカメラの入力元はその登録 ID と解かれ、控えの 0 と一致していなかった。`CameraDirector` に、Director が書いた後の主カメラを `ResolveSourceCameraId` で解いた ID の控え `m_PostMainCameraId` を足した。`WriteCamera` と `ApplyLayersToMainCamera` は `SetMainCamera` の直後にこの控えを更新し、`CaptureInputPost` は入力元を控え直すときに同じ ID で初期化する(前の主カメラの ID を残さない)。`Reset` でも引き継ぐ。据え置きの判定は `IsHeldPost` の 1 か所のままで、入力元が `m_PostSourceCameraId` か `m_PostMainCameraId` のどちらかと一致すれば同じ入力元とみなす。`SubmitGameCamera`(即時の提出を含む)・`PushShot`・`UpdateShot`・`ApplyLayersToMainCamera` はすべてこの判定を通る。
+- 手順をコードで追った結果(カメラは `SourceCameraId=0`・`CameraId=0`・−2 EV、ショットの上書きは +2 EV): 即時の `PushShot` と `Commit` で入力 −2・入力元 0 を控え、主カメラに +2 を書き、書いた後の主カメラの登録 ID R を `m_PostMainCameraId` に控える。即時の `ReleaseShot` の後、`GetMainCamera()`(`SourceCameraId=0`・`CameraId=R`・+2)を `SubmitGameCamera` すると、入力元は R と解かれて控えと一致し、値も最後に書いた +2 と同じなので据え置きと判定され、−2 に戻る。続く `Commit` ではレイヤーの結果が無効なので、主カメラに −2 を書く。`SourceCameraId=11` の手順では書いた後の主カメラも 11 と解かれるので、結果は前と同じ。入力元の違うカメラは、どちらの ID にも一致しないので据え置きと判定しない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は、単位の作業ツリー(`.harness/relay/G14-GR61-LAYERS-P1-U1-verify.txt`)と仕上げ(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)の両方で終了コード 0。どちらも `CameraDirector.cpp` を作り直して `Game/Debug/Game.exe` までリンクし、エラーは 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: 入力元の ID を持たないカメラに露出の上書きを持つショットを即時に掛けて外し、ゲームが主カメラを読んで出し直す場面で、元のカメラの露出に戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は変わらない。
+- Next: カットシーンのショットの post(GR66)。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: 別のカメラでも、解いた ID が 2 つの控えのどちらかと同じで、`PostProcess` も Director の最後に書いた値とまったく同じなら、出し直しと区別できない(前の限界と同じ種類)。
+- 反復 2(2026-12-14): ランナーの再実行の verify はディスクの空き不足(`No space left on device`)で `Core.lib` の書き出しに失敗していた。コードは変えずに verify を回し直し、終了コード 0 で `Core.lib` と `Game/Debug/Game.exe` までリンクした(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)。ディスクの空きは 400 MB 前後しかなく、次の Debug ビルドも同じ理由で落ちうる。
+- U2 登録 ID での一致を、入力元の ID が 0 の出し直しに限る(差し戻しの修正): 着地(直し 0 回)
+- 反復 3(2026-12-14): 評価者の差し戻し(登録 ID とコンポーネントの ID は別々に 1 から採番されるので、主カメラの登録 ID R と同じ `SourceCameraId=R`・`CameraId=R` の別のカメラを据え置きと誤判定する)を直した。`IsHeldPost` と `CaptureInputPost` は提出時の `SourceCameraId` と `CameraId` をそのまま受け取り、登録 ID との一致を使うのは「控えた入力元の ID が 0」かつ「提出の `SourceCameraId` が 0」かつ「`CameraId` が主カメラの登録 ID」のときだけにした。`m_PostMainCameraId` は主カメラの登録 ID(`GetMainCamera().CameraId`)を控え、入力を控え直すときは 0 にする。`ApplyLayersToMainCamera` は解決済みの `current.SourceCameraId` だけを渡し、控える入力元を前と同じに保つ。コードで追った結果: 両 ID 0 のカメラで `GetMainCamera()` を出し直すと −2 EV に戻り、評価者の手順(`SourceCameraId=R`・`CameraId=R` の別のカメラ)では +2 EV を保ち、`SourceCameraId=11` の手順は前と同じ。仕上げの verify は終了コード 0 で `Game/Debug/Game.exe` までリンクした(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)。
+- Notes(反復 3): 既知の限界: 入力元の ID が 0 のとき、`SourceCameraId=0` で `CameraId` が偶然主カメラの登録 ID と同じ別のカメラが、Director の最後に書いた `PostProcess` とまったく同じ値で来ると、出し直しと区別できない。また、両 ID 0 のカメラの出し直しを一度新しい入力として控えた後(露出が変わったとき)は、控える入力元が R になるので、次のショットでは `SourceCameraId=R` の別のカメラとも区別できない(G14-GR61-LAYERS の時点からある振る舞い)。
+- U3 据え置きで戻したコピーの CameraId も 0 に戻し、即時の提出は戻した後のコピーを書く(判断役の指示): 着地(直し 0 回)
+- 判断役の指示での再開(2026-12-14、run 20261214-144021 の反復 1): 評価者の差し戻し(据え置きと判定して戻したコピーに主カメラの登録 ID R が `CameraId` として残り、`UpdateShot` などで保存したそのコピーを次の `Commit` が書くと、控える入力元が 0 から R に変わる)を直した。`RestoreHeldInputPost` は据え置きと判定し、控えた入力元の ID が 0 なら、`PostProcess` に加えて `CameraId` も 0 に戻す。`SubmitGameCameraImmediate` は、戻す前の `proxy` ではなく `SubmitGameCamera` が戻した後の `m_GameCamera` に `SequenceFrame` を付けて書く(`ConsumeInputCutSerial(proxy.CutSerial)` は前と同じ)。`IsHeldPost` の判定式と `m_PostMainCameraId` の扱いは変えていない。
+- コードで追った結果(両 ID 0・−2 EV のカメラに +2 EV のショットを即時に当てて `Commit`。主カメラの登録 ID を R とする。主カメラは `SourceCameraId / CameraId / 露出`): (A) 即時に `ReleaseShot` し `GetMainCamera()` を `SubmitGameCamera` して `Commit` → 戻したコピーは 0 / 0 / −2 で、主カメラは 0 / R / −2。`SubmitGameCameraImmediate` でも同じで、主カメラの `SourceCameraId` は R にならず 0 のまま。(B) `SourceCameraId=11` の手順 → 控えた入力元が 11 なので `CameraId` は変えず、0.5 秒後 +1 EV、1 秒後 11 / R / −2 と前と同じ。(C) 即時に `ReleaseShot` し、PostProcess だけを写した別のカメラ(`SourceCameraId=R`・`CameraId=R`)を出す → 据え置きと判定せず R / R / +2。(D) `state.Camera = GetMainCamera()` で `UpdateShot` して `Commit` → 保存したショットのカメラは 0 / 0 / −2 で、控える入力元は 0 のまま。その後に (C) を行うと R / R / +2。`PushShot` で同じカメラを重ねても同じ。ショットも提出も無いフレームの `ApplyLayersToMainCamera` は `RestoreHeldInputPost` を通らないので変わらない。
+- 確かめ: 単位の verify(`.harness/relay/G14-GR61-LAYERS-P1-U3-verify.txt`)と仕上げの verify(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)の `cmake --build build --config Debug --target Game -- /m:1` は、どちらも終了コード 0 で `CameraDirector.cpp` を作り直して `Game/Debug/Game.exe` までリンクし、エラーは 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- Next: カットシーンのショットの post(GR66)。
+- Notes(判断役の指示での再開): 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: `GetMainCamera()` から作って PostProcess を変えたカメラは据え置きと判定されないので、今までどおり登録 ID R を入力元として控える(登録 ID とコンポーネントの ID を同じ 1 からの番号で採っている G14-GR61-LAYERS からの設計)。
 
-- U1 通知の口と、サービスの作り直し・音なしでの継続: 着地(直し 0 回)
-- U2 XAudio2 の致命エラーと既定の装置の変更を通知する: 着地(直し 0 回)
-- U3 モジュールがミキサーを戻し、SoundSystem がループの再生を作り直す: 着地(直し 0 回)
-- Done: 音の出力の装置を失ったとき（XAudio2 の `OnCriticalError`）と、既定の出力の装置が替わったとき（`IMMNotificationClient::OnDefaultDeviceChanged` の eRender・eConsole）に、バックエンドが `IAudioBackendEventSink::OnBackendDeviceLost(epoch)` で知らせる。`AudioService::Tick` は最初の通知から 0.5 秒の間に来た通知を 1 回にまとめ、私有の `ReinitializeBackend()`（全部の Voice を Drained の扱い → QuiesceCallbacks → Voice の破棄 → Shutdown → ShutdownEpoch を進める → Initialize）で作り直す。失敗したら音なしで続け（`CreateVoice` などは InvalidState を返す）、次の通知で再び試す。モジュールは作り直しの回数の変化を見てバスと音量を戻し、`SoundSystem::OnBackendDeviceLost()` がループの再生を休眠にして、次の `Update` で仮想の再生位置から鳴らし直す。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（3 つの変更が全部入った版。`.harness/runs/20261214-144022/verify-G19-GR118-AUDIO-DEVICE-build.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は変更ごとに一致。verify の ctest の行は試験を回さない決まりにより回していない。
-- Notes(G19-GR118-AUDIO-DEVICE): done-when の (4) `FakeAudioBackend` の拡張、(5) `AudioDeviceLostTest`、`Docs/Testing.md` は作っていない（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。
-- Notes(G19-GR118-AUDIO-DEVICE): 判断: 0.5 秒のまとめは根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceLostCoalesceSeconds`）。既定の装置の変更の通知の登録は XAudio2 の作成に失敗した後も残し、外すのは `Shutdown` だけ（音なしの間も次の通知で再び試すため）。COM は GameThread で `CoInitializeEx(COINIT_MULTITHREADED)` し、同じスレッドの `Shutdown` で解除する（別の形で初期化済みなら、そのまま使って解除しない）。
-- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 作り直しで、再生していた音は失われる。鳴り直すのはループの再生（停止の要求の無いもの）だけ。作り直しの `Shutdown` から `Initialize` までの間に来た装置の通知は拾えない。
-- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: 環境音などのループが鳴るシーンで、ヘッドホンを抜くか Windows の既定の出力を切り替えると、約 0.5 秒後に Game.log に `AUDIO_DEVICE reinit=ok` が出て、ループの音が新しい装置で鳴り直す。出力の装置を全部無効にすると `AUDIO_DEVICE reinit=failed` が出て音なしで続き、有効に戻すと鳴る。撮影・計測の確かめは回さない決まり。
-- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+- G14-GR61-LAYERS-P1 要起票: 手順（D）で `GetMainCamera()` を写した直後に `state.Camera.PostProcess.Grade.ExposureBias` だけを −1 EV に変更し、ショットの上書きを +2 EV に保って `UpdateShot`、`Commit` の順に呼びます。続けて（C）を行うと、登録 ID の R が入力元として記録されているため、別のカメラの露出が +2 EV から −1 EV に変わります（`CameraDirector.cpp:80–108`、変更前からの挙動）。
 
-## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-030215・反復 1、差し戻しへの対応、完了）
+- U1 再読み込みの要求の番号を返し、ImGui の待ち表示をその番号で消す: 着地(直し 0 回)
 
-- U4 作り直しの後にバスと音量を戻せなければ音なしにする: 着地(直し 0 回)
-- U5 通知の登録が外れていたらゲームスレッドで間を空けて登録し直す: 着地(直し 0 回)
-- Done: 評価者の差し戻し 2 件を直した。(1) 作り直しの後にバスと音量を戻せなかったら、サービスを音なしにして次の装置の通知を待つ（`EnterAudioServiceSilentMode`。全部の声を Drained の扱いにしてバックエンドの声を破棄する。バックエンドの `Shutdown` と `QuiesceCallbacks` は呼ばず、装置の通知の受け口を残す）。欠けたバスの声が Master へ回ってミュートが外れることは無くなった。作り直しそのものに失敗したときはミキサーを呼ばない。(2) 既定の装置の変更の通知の登録が外れていたら、ゲームスレッドで 2 秒ごとに登録し直す（`IAudioBackend::IsDeviceChangeNotificationActive`・`RetryDeviceChangeNotification`。Null のバックエンドは既定の実装で再試行しない）。音なしの間に登録できたら、同じ Tick で今の出力で作り直しを試す。
-- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（U1〜U5 が全部入った版。`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
-- Notes(G19-GR118-AUDIO-DEVICE): 判断: 登録し直しの間隔 2 秒は根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceNotifyRetrySeconds`）。再試行の失敗は記録せず、登録できたときだけ `AUDIO_DEVICE notify=restored` を出す。音が出ている間に登録が戻っても作り直しはしない（今の出力は動いているため）。
-- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: バスの戻しに失敗したときは、同じ世代で `AUDIO_DEVICE reinit=ok` の後に `AUDIO_DEVICE mixer_reapply=failed` と `AUDIO_DEVICE reinit=failed reason=mixer` が続く。音が出ている間に登録が外れていた間の既定の装置の変更は追えない（装置を失えば XAudio2 の致命エラーで作り直す）。
-- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころは前の反復のまま（G19-GR118-RUNTIME-CHECK）。撮影・計測の確かめは回さない決まり。
-- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+## G18-GR101-SHADER-PASSES-P1（2026-12-15）
+
+- Done: `RenderingCoordinator::RequestShaderReload()` がこの呼び出しで決めた要求の番号（`uint64_t`、Release は 0）を返す。ImGui の統計画面の「シェーダー」節は、ボタンで受け取った番号を覚え、`report.Serial` がその番号以上になったときだけ「再読み込みを待っています」を消す。ファイルの変更で先に送られていた要求の結果では消えない。F11 の入力のアクションは戻り値を使わないまま。Game の Debug ビルドは通った（`cmake --build build --config Debug --target Game -- /m:1` exit=0）。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころ: Debug の Game で統計画面（ImGui）の「シェーダー」節を開き、シェーダーのファイルを保存した直後にボタンを押して、ボタンの要求の結果が出るまで「再読み込みを待っています」が残ること。
+
+- U1 ホイールの量を受け先に選んだ画面のスコープでだけ受け取らせる: 着地(直し 0 回)
+- U2 ホイールを受け付けたフレームの登録後にポインタの下で hover とフォーカスを引き直す: 着地(直し 1 回)
+## G15-GR68-UI-INTERACT-P1 ホイールの受け先とホイール後の hover（2026-12-15、run 20261215-030216 の反復 1）
+- Done: `UiInteraction::AddScroll` が受け先を選んだときにその画面のスコープを控え、`ConsumeScroll` は ID に加えて「呼んだ画面が入力を受ける」「今のスコープが控えたスコープと同じ」を満たすときだけ量を渡す（合わなければ 0 を返して量を残す）。背面のカーソルを出さない HUD に同じ ID の `ScrollList` があっても、前面のリストだけが動く。ホイールの量を受け付けたら、そのフレームと次のフレーム（`ScrollList` は登録の後にオフセットを更新するので、新しい配置が登録されるフレームまで）の部品の登録後に、今のポインタの位置で当たりを引き直す。ポインタが有効（モーダルが開いているか `IsPointerActive`）で押していないときだけ hover とフォーカスをその部品に合わせ、部品が無ければ hover だけ外す。部品 A に合わせたままホイールで B を同じ位置へ送って `Enter` を押すと B が決定される。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT-P1.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: カーソルを出す画面の `ScrollList`（ランチャーの一覧など）で、項目にカーソルを合わせたままホイールで送り、`Enter` でポインタの下の項目が決まること。HUD と前面の画面に同じ ID のリストがあるとき、前面だけが動くこと。
+- Next: なし。
+- Notes: 引き直しはホイールを受け付けたフレームから 2 フレーム続ける（オフセットの反映が 1 フレーム遅れるため）。その間にキー・パッド・Tab でフォーカスを移したときは、hover だけを引き直し、フォーカスは移した先のまま残す（反復 2 で直した）。
+- U3 ホイールの後に方向キー・パッド・Tab で移したフォーカスを引き直しで上書きしない: 着地(直し 0 回)
+
+## G15-GR68-UI-INTERACT-P1 ホイール後のキー操作のフォーカス（2026-12-15、run 20261215-030216 の反復 2）
+- Done: 評価の差し戻し（ホイール直後に方向キー・パッド・Tab で移したフォーカスが、引き直しでポインタの下の部品へ戻され、画面外の項目が決定される）を直した。`UiSystem` にフォーカスの付け替えを許す印 `m_bRefocusAfterScroll` を足し、ホイールを受け付けたときに立て、`ApplyAction` で方向・順送りのフォーカス移動を試みたときに消す。引き直しの間、hover はポインタの下に合わせ続け、フォーカスは印が立っているときだけ付け替える。引き直しのフレームが尽きたら印も消す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT-P1.verify/verify-1.txt`）。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: カーソルを出す画面の `ScrollList` で、項目にポインタを置いたままホイールで 1 行送り、すぐ ↑ を押して `Enter` を押すと、↑ で選んだ項目が決まること。
+- Next: なし。

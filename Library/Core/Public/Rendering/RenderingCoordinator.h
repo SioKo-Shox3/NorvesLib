@@ -331,8 +331,12 @@ namespace NorvesLib::Core::Rendering
         }
 #endif
 
-        /** @brief 開発ビルドでキャッシュ内の全シェーダーの再読み込みを要求する（GameThread）。 */
-        void RequestShaderReload();
+        /**
+         * @brief 開発ビルドでキャッシュ内の全シェーダーの再読み込みを要求する（GameThread）。
+         * @return この呼び出しで割り当てた要求番号。Release では 0 を返す。
+         * @details ShaderReloadReport::Serial がこの番号以上になると、この要求は完了している。
+         */
+        uint64_t RequestShaderReload();
 
         /** @brief 開発ビルドで変更ファイルのフルパスを指定し、依存するシェーダーの再読み込みを要求する（GameThread）。 */
         void RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles);

@@ -11151,7 +11151,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR106-SHADER-BUNDLE
 
 ## G14-GR61-LAYERS-P1: 入力元の ID が 0 のカメラでも、Director が書いた主カメラをそのまま出し直したときに、ショットの露出を持ち越さない
-- status: todo
+- status: done
 - after: G14-GR61-LAYERS
 - effort: xhigh
 - done-when: 次を満たす。行番号は task/G14-GR61-LAYERS-P1 のもの。
@@ -11212,7 +11212,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G15-GR68-UI-INTERACT-P1: ホイールの量を、受け先に選んだ画面の ScrollList だけが受け取るようにし、ホイールで中身が動いた後の hover とフォーカスをポインタの下の部品にそろえる
-- status: todo
+- status: done
 - after: G15-GR68-UI-INTERACT
 - effort: high
 - done-when: 次を満たす。行番号は task/G15-GR68-UI-INTERACT のもの。
@@ -11236,9 +11236,18 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR68-UI-INTERACT
 
 ## G18-GR101-SHADER-PASSES-P1: ImGui のボタンで出したシェーダーの再読み込みが終わるまで、「再読み込みを待っています」を出し続ける
-- status: todo
+- status: done
 - done-when: (1) `RenderingCoordinator::RequestShaderReload()` が、この呼び出しで決めた要求の番号(`m_PendingShaderReload.Serial`)を呼び出し側へ返す。戻り値の型は `uint64_t`。Release では 0 を返す。既存の呼び出し(`Game/GameApplicationHandler.cpp` の入力のアクション)は戻り値を使わないまま変えない。(2) `EngineStatsImGuiView::DrawShaderReloadSection` は、押した時点の直前の報告の `Serial` ではなく、(1) で受け取った番号を覚える。「再読み込みを待っています」を消すのは、`report.Serial` がその番号以上になったときだけにする。そのため、ファイルの変更で先に送られていた要求の結果が届いても表示は消えない。報告がまだ 1 件も無いときに押した場合も同じに動く。(3) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
 - effort: medium
 - from: G18-GR101-SHADER-PASSES
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1: 散布した岩と木の当たり判定とナビの足跡の向きを、描画で見える向きにそろえる
+- status: todo
+- done-when: `Library/Core/Private/Scatter/ScatterSystem.cpp` で散布の個体の当たり判定に渡す回転(G8-GR17-ENEMY-COMPONENT-P2 の後の 939 行付近。今は `InstanceRotation(...)` をそのまま渡している)を、描画の個体に渡す回転(P2 の後の 390 行付近。`InstanceRotation(...)` の共役)と同じにする。`Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp` でナビの足跡に渡す回転(118 行付近)も同じにする。描画に渡す回転は変えないので、見た目は変わらない。コードを追って次の 2 点を確かめる。(1) 地面が平らでヨーが 30° の個体では、局所の +Z を回した X 成分が、描画・当たり判定・ナビの足跡の 3 か所とも描画と同じ −0.5 になる。(2) 斜面に合わせて傾ける個体(`slope_follow` が 0 でない岩)でも、3 か所が同じ回転になる。Debug で Game と AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Scatter/ScatterSystem.cpp, Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp
+- effort: high
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2-P3

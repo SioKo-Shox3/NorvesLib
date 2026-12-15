@@ -35,9 +35,9 @@ namespace NorvesLib::Modules::Cinematic
     namespace
     {
         // RenderingCoordinator::SetMainCamera と同じ規則で、書き込む前に入力元を特定する。
-        uint64_t ResolveSourceCameraId(const CameraProxy& camera)
+        uint64_t ResolveSourceCameraId(uint64_t sourceCameraId, uint64_t cameraId)
         {
-            return camera.SourceCameraId != 0 ? camera.SourceCameraId : camera.CameraId;
+            return sourceCameraId != 0 ? sourceCameraId : cameraId;
         }
 
         Core::Rendering::PostProcessBlendCurve ToPostProcessCurve(BlendCurve curve)
@@ -77,34 +77,42 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
-    bool CameraDirector::IsHeldPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post) const
+    bool CameraDirector::IsHeldPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post) const
     {
-        return m_bHasPostSource && resolvedSourceId == m_PostSourceCameraId && m_AppliedPost.bValid && post == m_AppliedPost;
+        const uint64_t resolvedSourceId = ResolveSourceCameraId(sourceCameraId, cameraId);
+        const bool bSameSource = resolvedSourceId == m_PostSourceCameraId
+            || (m_PostSourceCameraId == 0 && sourceCameraId == 0 && m_PostMainCameraId != 0 && cameraId == m_PostMainCameraId);
+        return m_bHasPostSource && bSameSource && m_AppliedPost.bValid && post == m_AppliedPost;
     }
 
     void CameraDirector::RestoreHeldInputPost(CameraProxy& camera) const
     {
-        if (IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess))
+        if (IsHeldPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess))
         {
             camera.PostProcess = m_InputPost;
+            if (m_PostSourceCameraId == 0)
+            {
+                camera.CameraId = 0;
+            }
         }
     }
 
-    bool CameraDirector::CaptureInputPost(uint64_t resolvedSourceId, const Core::Rendering::PostProcessSettings& post)
+    bool CameraDirector::CaptureInputPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post)
     {
-        if (IsHeldPost(resolvedSourceId, post))
+        if (IsHeldPost(sourceCameraId, cameraId, post))
         {
             return true;
         }
         m_InputPost = post;
-        m_PostSourceCameraId = resolvedSourceId;
+        m_PostSourceCameraId = ResolveSourceCameraId(sourceCameraId, cameraId);
+        m_PostMainCameraId = 0;
         m_bHasPostSource = true;
         return false;
     }
 
     bool CameraDirector::WriteCamera(CameraProxy camera, Core::Rendering::RenderWorld& renderWorld)
     {
-        const bool bHeld = CaptureInputPost(ResolveSourceCameraId(camera), camera.PostProcess);
+        const bool bHeld = CaptureInputPost(camera.SourceCameraId, camera.CameraId, camera.PostProcess);
         camera.CutSerial = m_CutSerial;
         const auto* post = m_PostProcessLayers ? &m_PostProcessLayers->GetOutput() : nullptr;
         if (post && post->bValid)
@@ -121,6 +129,7 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
         renderWorld.SetMainCamera(camera);
+        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
         return bHeld;
     }
 
@@ -137,7 +146,8 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
 
-        const bool bHeld = CaptureInputPost(current.SourceCameraId, current.PostProcess);
+        // 主カメラの SourceCameraId は解決済みなので、0 でも登録 ID で補わない。
+        const bool bHeld = CaptureInputPost(current.SourceCameraId, 0, current.PostProcess);
         const auto& post = m_PostProcessLayers->GetOutput();
         if (post.bValid)
         {
@@ -161,6 +171,7 @@ namespace NorvesLib::Modules::Cinematic
         camera.CameraId = 0;
         camera.PostProcess = post.bValid ? post : m_InputPost;
         renderWorld.SetMainCamera(camera);
+        m_PostMainCameraId = renderWorld.GetRenderingCoordinator().GetMainCamera().CameraId;
     }
 
     void CameraDirector::BeginFrame([[maybe_unused]] Core::Rendering::RenderWorld& renderWorld)
@@ -195,7 +206,7 @@ namespace NorvesLib::Modules::Cinematic
             return;
         }
         ConsumeInputCutSerial(proxy.CutSerial);
-        CameraProxy camera = proxy;
+        CameraProxy camera = m_GameCamera;
         camera.SequenceFrame = m_SequenceFrame;
 #if NORVES_BUILD_DEVELOPMENT
         CheckExternalWrite(renderWorld, "before_immediate");
@@ -461,6 +472,7 @@ namespace NorvesLib::Modules::Cinematic
         const auto inputPost = m_InputPost;
         const auto appliedPost = m_AppliedPost;
         const auto postSourceCameraId = m_PostSourceCameraId;
+        const auto postMainCameraId = m_PostMainCameraId;
         const bool bHasPostSource = m_bHasPostSource;
         *this = CameraDirector{};
         m_NextShotId = nextId;
@@ -468,6 +480,7 @@ namespace NorvesLib::Modules::Cinematic
         m_InputPost = inputPost;
         m_AppliedPost = appliedPost;
         m_PostSourceCameraId = postSourceCameraId;
+        m_PostMainCameraId = postMainCameraId;
         m_bHasPostSource = bHasPostSource;
         if (layers)
         {
