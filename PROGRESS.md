@@ -16492,3 +16492,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`。途中で切れたビルドの記録を ninja が読み直す警告 `premature end of file; recovering` が 1 行出る）。verify の ctest の行は試験を回さない決まりにより回していない。
 - Notes(G19-GR118-AUDIO-DEVICE): ルートのボリュームの空きは確かめの後で 2.4G（233G 中 220G 使用）。並列ワーカーのビルドでまた尽きうる。空けるために何を消すかは人が決める。
 - Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+- U6 ボイスのエラーを受けた声を作り直しの予約まで Drained にしない: 着地(直し 0 回)

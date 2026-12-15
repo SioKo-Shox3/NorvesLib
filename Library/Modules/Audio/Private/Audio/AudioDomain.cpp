@@ -95,6 +95,8 @@ namespace NorvesLib::Modules::Audio::Private
             bool bBackendVoiceCreated = false;
             bool bCountedActive = false;
             bool bRetired = false;
+            bool bVoiceErrorHold = false; ///< ボイスのエラー後、作り直しを待つ間は Drained にしない。
+            std::chrono::steady_clock::time_point VoiceErrorHoldDeadline{}; ///< 作り直しの予約を待つ期限。
         };
 
         class AudioService final : public IAudioService, private IAudioBackendEventSink
@@ -654,6 +656,8 @@ namespace NorvesLib::Modules::Audio::Private
                     return;
                 }
 
+                constexpr auto coalesceInterval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(kDeviceLostCoalesceSeconds));
                 const auto now = std::chrono::steady_clock::now();
                 const uint64_t lostEpoch = m_DeviceLostEpoch.Exchange(0, std::memory_order_acq_rel);
                 if (lostEpoch != 0)
@@ -665,8 +669,7 @@ namespace NorvesLib::Modules::Audio::Private
                     else if (!m_bReinitScheduled)
                     {
                         m_bReinitScheduled = true;
-                        m_ReinitDeadline = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                            std::chrono::duration<double>(kDeviceLostCoalesceSeconds));
+                        m_ReinitDeadline = now + coalesceInterval;
                     }
                 }
                 RetryDeviceNotificationIfNeeded(now);
@@ -703,15 +706,20 @@ namespace NorvesLib::Modules::Audio::Private
                         ++m_StaleEventCount;
                         continue;
                     }
+                    if (record->bVoiceErrorHold || record->State == AudioVoiceState::Drained)
+                    {
+                        continue;
+                    }
                     if (event.Kind == AudioBackendEventKind::VoiceError)
                     {
+                        // ボイスを作り直すだけでは復旧できない場合、エンジンの致命的なエラーも届く。
+                        // ここで Drained にすると SoundSystem がループ再生の記録を解放してしまう。
+                        // 復旧後に再生を再開できるよう、バックエンドの作り直しの予約を待つ。
                         record->State = AudioVoiceState::Stopping;
                         record->bPaused = false;
                         record->bSuspendPaused = false;
-                    }
-                    if (event.Kind == AudioBackendEventKind::Drained &&
-                        record->State == AudioVoiceState::Drained)
-                    {
+                        record->bVoiceErrorHold = true;
+                        record->VoiceErrorHoldDeadline = now + coalesceInterval;
                         continue;
                     }
                     if (record->State == AudioVoiceState::Playing)
@@ -729,6 +737,24 @@ namespace NorvesLib::Modules::Audio::Private
                     else
                     {
                         ++m_StaleEventCount;
+                    }
+                }
+
+                for (ActiveVoiceRecord& record : m_Voices)
+                {
+                    if (!record.bVoiceErrorHold)
+                    {
+                        continue;
+                    }
+                    if (record.State != AudioVoiceState::Stopping)
+                    {
+                        record.bVoiceErrorHold = false;
+                    }
+                    else if (!m_bReinitScheduled && now >= record.VoiceErrorHoldDeadline)
+                    {
+                        record.State = AudioVoiceState::Drained;
+                        record.bPaused = false;
+                        record.bVoiceErrorHold = false;
                     }
                 }
 
@@ -859,6 +885,7 @@ namespace NorvesLib::Modules::Audio::Private
                         record.State = AudioVoiceState::Drained;
                         record.bPaused = false;
                         record.bSuspendPaused = false;
+                        record.bVoiceErrorHold = false;
                     }
                 }
 
@@ -1130,7 +1157,7 @@ namespace NorvesLib::Modules::Audio::Private
                 for (uint32_t index = 0; index < m_Voices.size(); ++index)
                 {
                     ActiveVoiceRecord& record = m_Voices[index];
-                    if (!record.bStreaming || (record.State != AudioVoiceState::Submitted &&
+                    if (!record.bStreaming || record.bVoiceErrorHold || (record.State != AudioVoiceState::Submitted &&
                         record.State != AudioVoiceState::Playing && record.State != AudioVoiceState::Stopping))
                     {
                         continue;
@@ -1194,6 +1221,7 @@ namespace NorvesLib::Modules::Audio::Private
                 record.MaxFrequencyRatio = kDefaultMaxFrequencyRatio;
                 record.bPaused = false;
                 record.bSuspendPaused = false;
+                record.bVoiceErrorHold = false;
                 record.bBackendStarted = false;
                 record.bBackendVoiceCreated = false;
                 if (record.bCountedActive && m_ActiveVoiceCount > 0)
@@ -1220,6 +1248,7 @@ namespace NorvesLib::Modules::Audio::Private
                 if (record.State != AudioVoiceState::Quarantined)
                 {
                     record.State = AudioVoiceState::Quarantined;
+                    record.bVoiceErrorHold = false;
                     record.bPaused = false;
                     record.bSuspendPaused = false;
                     record.bBackendStarted = false;
