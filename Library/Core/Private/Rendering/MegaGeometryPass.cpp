@@ -985,6 +985,11 @@ namespace NorvesLib::Core::Rendering
         m_PrevHiZNotReadyCount = 0;
 
         ResetDrawPipelines();
+        m_ProgramRegistry = nullptr;
+        m_ProgramRegistryRevision = 0;
+#if NORVES_ENABLE_LOGGING
+        m_WarnedPrograms.clear();
+#endif
         m_DrawVertexShader.reset();
         m_DrawFragmentShader.reset();
         m_DrawClearanceFragmentShader.reset();
@@ -2031,6 +2036,21 @@ namespace NorvesLib::Core::Rendering
         // 読み手のパスの記録より前に並ぶ）
         const FrameCommand drawCommand = context.BuildMegaGeometryPassCommand(this);
         PrepareSceneTables(drawCommand.MegaGeometry, context.CommandList);
+
+        // ID のラスタが並列で記録する前に、今回の表にある独自プログラムをすべて準備する。
+        RefreshGBufferPrograms();
+        if (context.ShaderMgr && m_PreparedSceneTables.bSectionsReady)
+        {
+            for (const SceneSection &section : m_SceneTables.Sections)
+            {
+                const GBufferProgramId id = section.Representative->Material.Program;
+                if (id != kStandardGBufferProgramId && PrepareProgramShaders(context, id))
+                {
+                    ResolveProgramPipeline(section, true);
+                }
+            }
+        }
+
         // 記録の間だけ、フレームの持ち主から借りた環境の定数を渡す。
         m_PreparedSceneTables.EnvironmentConstants = AcquireEnvironmentConstants(context);
         m_PreparedSceneTables.PuddleSurfaceConstants = AcquirePuddleSurfaceConstants(context);
@@ -2100,7 +2120,8 @@ namespace NorvesLib::Core::Rendering
                    a.bNormalTwoChannel == b.bNormalTwoChannel && a.HeightScale == b.HeightScale &&
                    a.bHasHeightMap == b.bHasHeightMap && a.DisplacementUVSpacing == b.DisplacementUVSpacing &&
                    a.TerrainBlend == b.TerrainBlend && a.Shading == b.Shading && a.Blend == b.Blend &&
-                   a.bTwoSided == b.bTwoSided && a.bViewClearanceOccluder == b.bViewClearanceOccluder;
+                   a.Program == b.Program && a.bTwoSided == b.bTwoSided &&
+                   a.bViewClearanceOccluder == b.bViewClearanceOccluder;
         }
 
         // 材質の区間ごとの定数（megageometry.vert/frag の MVPData と一致。ワールド変換はインスタンスの表にある）
@@ -3791,6 +3812,7 @@ namespace NorvesLib::Core::Rendering
             AssignSceneTableSlots();
         }
         BuildSceneTables(command, m_SceneTables);
+        m_PreparedSceneTables.bSectionsReady = true;
         if (m_SceneTables.Entries.empty() || m_SceneTables.TotalGroups > 0xFFFFFFFFull)
         {
             return;
@@ -5385,47 +5407,56 @@ namespace NorvesLib::Core::Rendering
                 }
 
                 const auto *gpuData = section.Representative;
-                const bool bUseTwoSided = gpuData->Material.bTwoSided &&
-                                          defaultPipeline.get() == m_DrawPipeline.get() && m_DrawTwoSidedPipeline;
-                RHI::PipelinePtr pipeline = bUseTwoSided ? m_DrawTwoSidedPipeline : defaultPipeline;
-                if (gpuData->Material.bViewClearanceOccluder && command.DebugMode == DebugViewMode::Normal &&
-                    defaultPipeline.get() == m_DrawPipeline.get())
+                RHI::PipelinePtr pipeline;
+                if (command.DebugMode == DebugViewMode::Normal && gpuData->Material.Program != kStandardGBufferProgramId)
                 {
-                    const RHI::PipelinePtr &clearancePipeline = gpuData->Material.bTwoSided
-                        ? m_DrawClearanceTwoSidedPipeline : m_DrawClearancePipeline;
-                    if (clearancePipeline)
-                    {
-                        pipeline = clearancePipeline;
-                    }
+                    pipeline = ResolveProgramPipeline(section, false);
                 }
-                else if (sectionHasLodCrossfade(sectionIndex) && command.DebugMode == DebugViewMode::Normal &&
-                         defaultPipeline.get() == m_DrawPipeline.get())
+                const bool bUseProgram = pipeline != nullptr;
+                if (!bUseProgram)
                 {
-                    const RHI::PipelinePtr &crossfadePipeline = gpuData->Material.bTwoSided
-                        ? m_DrawCrossfadeTwoSidedPipeline : m_DrawCrossfadePipeline;
-                    if (crossfadePipeline)
+                    const bool bUseTwoSided = gpuData->Material.bTwoSided &&
+                                              defaultPipeline.get() == m_DrawPipeline.get() && m_DrawTwoSidedPipeline;
+                    pipeline = bUseTwoSided ? m_DrawTwoSidedPipeline : defaultPipeline;
+                    if (gpuData->Material.bViewClearanceOccluder && command.DebugMode == DebugViewMode::Normal &&
+                        defaultPipeline.get() == m_DrawPipeline.get())
                     {
-                        pipeline = crossfadePipeline;
+                        const RHI::PipelinePtr &clearancePipeline = gpuData->Material.bTwoSided
+                            ? m_DrawClearanceTwoSidedPipeline : m_DrawClearancePipeline;
+                        if (clearancePipeline)
+                        {
+                            pipeline = clearancePipeline;
+                        }
                     }
-                }
-                if (section.bVertexExtra && command.DebugMode == DebugViewMode::Normal)
-                {
-                    // 視界確保と、対応する拡張版を作れなかった場合は選択済みのものを使う。
-                    if (pipeline.get() == m_DrawPipeline.get() && m_DrawExtPipeline)
+                    else if (sectionHasLodCrossfade(sectionIndex) && command.DebugMode == DebugViewMode::Normal &&
+                             defaultPipeline.get() == m_DrawPipeline.get())
                     {
-                        pipeline = m_DrawExtPipeline;
+                        const RHI::PipelinePtr &crossfadePipeline = gpuData->Material.bTwoSided
+                            ? m_DrawCrossfadeTwoSidedPipeline : m_DrawCrossfadePipeline;
+                        if (crossfadePipeline)
+                        {
+                            pipeline = crossfadePipeline;
+                        }
                     }
-                    else if (pipeline.get() == m_DrawTwoSidedPipeline.get() && m_DrawExtTwoSidedPipeline)
+                    if (section.bVertexExtra && command.DebugMode == DebugViewMode::Normal)
                     {
-                        pipeline = m_DrawExtTwoSidedPipeline;
-                    }
-                    else if (pipeline.get() == m_DrawCrossfadePipeline.get() && m_DrawCrossfadeExtPipeline)
-                    {
-                        pipeline = m_DrawCrossfadeExtPipeline;
-                    }
-                    else if (pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get() && m_DrawCrossfadeExtTwoSidedPipeline)
-                    {
-                        pipeline = m_DrawCrossfadeExtTwoSidedPipeline;
+                        // 視界確保と、対応する拡張版を作れなかった場合は選択済みのものを使う。
+                        if (pipeline.get() == m_DrawPipeline.get() && m_DrawExtPipeline)
+                        {
+                            pipeline = m_DrawExtPipeline;
+                        }
+                        else if (pipeline.get() == m_DrawTwoSidedPipeline.get() && m_DrawExtTwoSidedPipeline)
+                        {
+                            pipeline = m_DrawExtTwoSidedPipeline;
+                        }
+                        else if (pipeline.get() == m_DrawCrossfadePipeline.get() && m_DrawCrossfadeExtPipeline)
+                        {
+                            pipeline = m_DrawCrossfadeExtPipeline;
+                        }
+                        else if (pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get() && m_DrawCrossfadeExtTwoSidedPipeline)
+                        {
+                            pipeline = m_DrawCrossfadeExtTwoSidedPipeline;
+                        }
                     }
                 }
                 if (currentPipeline.get() != pipeline.get())
@@ -5471,7 +5502,8 @@ namespace NorvesLib::Core::Rendering
                 // 開発ビルドで撮影用 AOV を出すビューだけ、発行済みの間接描画を記録する。
                 if (m_bObjectIdRedrawRecordEnabled)
                 {
-                    const bool bCullNone = pipeline.get() == m_DrawTwoSidedPipeline.get() ||
+                    const bool bCullNone = bUseProgram ? gpuData->Material.bTwoSided :
+                                           pipeline.get() == m_DrawTwoSidedPipeline.get() ||
                                            pipeline.get() == m_DrawClearanceTwoSidedPipeline.get() ||
                                            pipeline.get() == m_DrawCrossfadeTwoSidedPipeline.get() ||
                                            pipeline.get() == m_DrawExtTwoSidedPipeline.get() ||
@@ -7816,8 +7848,145 @@ namespace NorvesLib::Core::Rendering
     // GBuffer互換グラフィックスパイプライン作成
     // ========================================
 
+    void MegaGeometryPass::RefreshGBufferPrograms()
+    {
+        const GBufferProgramRegistry *registry = m_SceneView ? &m_SceneView->GetGBufferProgramRegistry() : nullptr;
+        const uint64_t revision = registry ? registry->GetRevision() : 0;
+        if (registry != m_ProgramRegistry || revision != m_ProgramRegistryRevision)
+        {
+            m_ProgramPipelines.Clear();
+            m_ProgramShaders.clear();
+            m_ProgramRegistry = registry;
+            m_ProgramRegistryRevision = revision;
+        }
+    }
+
+    bool MegaGeometryPass::PrepareProgramShaders(const ViewRenderContext &context, GBufferProgramId id)
+    {
+        auto [entry, inserted] = m_ProgramShaders.try_emplace(id);
+        MegaProgramShaders &shaders = entry->second;
+        if (!inserted)
+        {
+            return shaders.bValid;
+        }
+
+        const GBufferProgramDesc *desc = m_ProgramRegistry ? m_ProgramRegistry->Find(id) : nullptr;
+        if (desc)
+        {
+            shaders.Name = desc->Name;
+            try
+            {
+                if (!desc->MegaFragmentShader.empty())
+                {
+                    shaders.Fragment = context.ShaderMgr->LoadShader(desc->MegaFragmentShader, RHI::ShaderStage::Pixel);
+                }
+                if (!desc->MegaExtraFragmentShader.empty())
+                {
+                    shaders.ExtraFragment = context.ShaderMgr->LoadShader(desc->MegaExtraFragmentShader, RHI::ShaderStage::Pixel);
+                }
+                // 宣言した断片シェーダーはすべて読み込めたときだけ使う。
+                shaders.bValid = (shaders.Fragment || shaders.ExtraFragment) &&
+                                 (desc->MegaFragmentShader.empty() || shaders.Fragment) &&
+                                 (desc->MegaExtraFragmentShader.empty() || shaders.ExtraFragment);
+            }
+            catch (...)
+            {
+                shaders.bValid = false;
+            }
+        }
+#if NORVES_ENABLE_LOGGING
+        if (!shaders.bValid && m_WarnedPrograms.emplace(id, true).second)
+        {
+            char idText[16];
+            std::snprintf(idText, sizeof(idText), "%u", id);
+            NORVES_LOG_WARNING("MegaGeometryPass",
+                               "MegaGeometry では独自プログラム '%s' の断片シェーダーを使えないため標準で描画します (id=%u)",
+                               desc ? shaders.Name.c_str() : idText, id);
+        }
+#endif
+        return shaders.bValid;
+    }
+
+    RHI::PipelinePtr MegaGeometryPass::CreateProgramDrawPipeline(const GBufferPipelineKey &key)
+    {
+        const auto found = m_ProgramShaders.find(key.Program);
+        if (found == m_ProgramShaders.end() || !found->second.bValid)
+        {
+            return nullptr;
+        }
+
+        const MegaProgramShaders &shaders = found->second;
+        // 拡張版だけを宣言した場合、拡張のない区間には頂点シェーダーが既定値を渡す。
+        const bool bUseExtra = key.bVertexExtra || !shaders.Fragment;
+        const auto &vertex = bUseExtra ? m_DrawExtVertexShader : m_DrawVertexShader;
+        const auto &fragment = bUseExtra ? shaders.ExtraFragment : shaders.Fragment;
+        if (!vertex || !fragment)
+        {
+            return nullptr;
+        }
+
+        RHI::PipelinePtr pipeline;
+        try
+        {
+            if (!CreateDrawPipelineVariant(RHI::PolygonMode::Fill, key.Cull, pipeline, fragment, vertex))
+            {
+                return nullptr;
+            }
+        }
+        catch (...)
+        {
+            return nullptr;
+        }
+        return pipeline;
+    }
+
+    RHI::PipelinePtr MegaGeometryPass::ResolveProgramPipeline(const SceneSection &section, bool bCreate)
+    {
+        const auto &material = section.Representative->Material;
+        if (material.Program == kStandardGBufferProgramId)
+        {
+            return nullptr;
+        }
+
+        GBufferPipelineKey key;
+        key.Program = material.Program;
+        key.Cull = material.bTwoSided ? RHI::CullMode::None : RHI::CullMode::Back;
+        key.bVertexExtra = section.bVertexExtra;
+        const auto resolve = [this, bCreate](const GBufferPipelineKey &pipelineKey)
+        {
+            if (!bCreate)
+            {
+                return m_ProgramPipelines.Find(pipelineKey);
+            }
+#if NORVES_ENABLE_LOGGING
+            const uint32_t previousCount = m_ProgramPipelines.GetCreatedCount();
+#endif
+            RHI::PipelinePtr pipeline = m_ProgramPipelines.GetOrCreate(
+                pipelineKey, [this](const GBufferPipelineKey &newKey) { return CreateProgramDrawPipeline(newKey); });
+#if NORVES_ENABLE_LOGGING
+            if (pipeline && m_ProgramPipelines.GetCreatedCount() != previousCount)
+            {
+                NORVES_LOG_INFO("MegaGeometryPass", "MegaGeometryProgramPipelineCreated program=%s ext=%u cull=%s total=%u",
+                                m_ProgramShaders.find(pipelineKey.Program)->second.Name.c_str(),
+                                static_cast<uint32_t>(pipelineKey.bVertexExtra),
+                                pipelineKey.Cull == RHI::CullMode::Back ? "back" : "none", m_ProgramPipelines.GetCreatedCount());
+            }
+#endif
+            return pipeline;
+        };
+        RHI::PipelinePtr pipeline = resolve(key);
+        if (!pipeline && key.bVertexExtra)
+        {
+            key.bVertexExtra = false;
+            pipeline = resolve(key);
+        }
+        return pipeline;
+    }
+
     void MegaGeometryPass::ResetDrawPipelines()
     {
+        m_ProgramPipelines.Clear();
+        m_ProgramShaders.clear();
         m_DrawPipeline.reset();
         m_DrawTwoSidedPipeline.reset();
         m_DrawClearancePipeline.reset();

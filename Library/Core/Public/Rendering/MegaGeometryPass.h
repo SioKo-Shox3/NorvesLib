@@ -5,6 +5,7 @@
 #include "Rendering/FrameReadback.h"
 #include "Rendering/FrameUploadArena.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/GBufferProgramRegistry.h"
 #include "Rendering/HiZPyramidPass.h"
 #include "Rendering/IViewPass.h"
 #include "Math/Matrix4x4.h"
@@ -1002,6 +1003,7 @@ namespace NorvesLib::Core::Rendering
         /** @brief 前段で表を書いたフレームの印（記録が同じフレーム・同じ枠なら、その表とスロットを使う） */
         struct PreparedSceneTables
         {
+            bool bSectionsReady = false; // GPU への書き込みを記録時にやり直す場合も、今回の区間でパイプラインを準備できる
             bool bPrepared = false;
             uint64_t FrameSerial = 0;
             uint32_t InFlightIndex = 0;
@@ -1203,6 +1205,11 @@ namespace NorvesLib::Core::Rendering
          */
         void PrepareSceneTables(const MegaGeometryPassCommand &command, RHI::ICommandList *commandList);
 
+        void RefreshGBufferPrograms();
+        bool PrepareProgramShaders(const ViewRenderContext &context, GBufferProgramId id);
+        RHI::PipelinePtr CreateProgramDrawPipeline(const GBufferPipelineKey &key);
+        RHI::PipelinePtr ResolveProgramPipeline(const SceneSection &section, bool bCreate);
+
         /**
          * @brief フレームスロットのページの表を、今の常駐の状態に合わせる
          *
@@ -1387,6 +1394,21 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_DrawExtVertexShader;
         RHI::ShaderPtr m_DrawExtFragmentShader;
         RHI::ShaderPtr m_DrawCrossfadeExtFragmentShader;
+
+        struct MegaProgramShaders
+        {
+            Container::String Name;
+            RHI::ShaderPtr Fragment;
+            RHI::ShaderPtr ExtraFragment;
+            bool bValid = false;
+        };
+        const GBufferProgramRegistry *m_ProgramRegistry = nullptr;
+        uint64_t m_ProgramRegistryRevision = 0;
+        Container::UnorderedMap<GBufferProgramId, MegaProgramShaders> m_ProgramShaders;
+        GBufferPipelineTable m_ProgramPipelines;
+#if NORVES_ENABLE_LOGGING
+        Container::UnorderedMap<GBufferProgramId, bool> m_WarnedPrograms;
+#endif
 
         // GBuffer描画用レンダーパス・フレームバッファ（GBufferPassから共有）
         RHI::RenderPassPtr m_GBufferRenderPass;

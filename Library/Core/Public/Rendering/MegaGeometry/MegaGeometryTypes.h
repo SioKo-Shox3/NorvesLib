@@ -546,6 +546,13 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         /** @brief GBuffer に書くシェーディングモデル。 */
         ShadingModel Shading = ShadingModel::DefaultLit;
         /**
+         * @brief GBuffer に書き込む独自プログラムの ID。MakeGBufferProgramId(名前) で指定し、既定は標準。
+         * MegaGeometry では GBufferProgramDesc の MegaFragmentShader か MegaExtraFragmentShader を使う。
+         * どちらも未指定のとき、読み込めないとき、パイプラインを作れないときは標準で描く。
+         * 影・RT・可視バッファの解決には標準の材質を使う。
+         */
+        GBufferProgramId Program = kStandardGBufferProgramId;
+        /**
          * @brief 取り込んだglTFのalphaMode・alphaCutoff・doubleSidedの写し。
          * MegaGeometry はアルファでは切り抜かず、Masked も不透明として描く。
          * 両面の材質は背面カリングを外し、裏の面の法線を反転する。

@@ -16182,3 +16182,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
 - Notes: 試験は作らない決まりなので、done-when (4) の `MegaGeometryResourcesTest`・`VisibilityResolveVulkanTest` のケースは足していない。撮影・計測の確かめは回さない決まりで、拡張の無い画素の解決がビット一致することは GPU では確かめておらず、基底の差し替えが接線の有効なときの分岐の中だけにあり、拡張の無い画素は前と同じ計算を通ることを差分で確かめた。採った判断: 可視バッファの ID のラスタ(`visbuffer_mega.vert`)は位置だけを読んで記録の番号を書くので拡張版を足さず、拡張は解決の段で並列の表から読む。可視バッファの解決が拡張から使うのは接線だけで、頂点色・UV1 を使う材質は MegaGeometry の拡張版のラスタで描く。RT の BLAS とパストレーサーは第 1 ストリームのまま。視界確保の区間とデバッグ表示は拡張なしのパイプラインのまま。
 - U12 MegaGeometry の断片シェーダーの共通部を、独自プログラムが宣言だけ取り込めるようにする: 着地(直し 0 回)
+- U13 MegaMesh の材質にプログラムを持たせ、GBuffer のラスタが鍵で独自プログラムのパイプラインを選ぶ: 着地(直し 0 回)
