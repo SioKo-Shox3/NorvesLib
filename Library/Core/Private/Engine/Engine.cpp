@@ -122,6 +122,7 @@ namespace NorvesLib::Core::Engine
         bool bSuccess = true;
         if (window)
         {
+            const bool bRetry = m_bRetryWindowPlacement;
             const bool bModeChanged = window->GetWindowMode() != next.Mode;
             const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_AppliedWindowMonitor);
             const ClientSize nextSize{next.ClientWidth, next.ClientHeight};
@@ -140,7 +141,7 @@ namespace NorvesLib::Core::Engine
             {
                 recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Windowed));
             }
-            if (bSuccess && (bModeChanged || bMonitorChanged))
+            if (bSuccess && (bModeChanged || bMonitorChanged || bRetry))
             {
                 recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
                 if (bSuccess)
@@ -156,11 +157,17 @@ namespace NorvesLib::Core::Engine
                 {
                     m_AppliedWindowClientSize = nextSize;
                 }
+                else
+                {
+                    // Sanitize 後の幅と高さは必ず正なので、どの要求とも一致しない値にして次の適用で大きさを設定し直す。
+                    m_AppliedWindowClientSize = {0, 0};
+                }
             }
-            if (bSuccess && bModeChanged && next.Mode == WindowMode::Borderless)
+            if (bSuccess && (bModeChanged || bRetry) && next.Mode == WindowMode::Borderless)
             {
                 recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Borderless));
             }
+            m_bRetryWindowPlacement = !bSuccess;
         }
 
         LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s",

@@ -16326,3 +16326,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 Engine の適用口で要求の値と窓へ当て終えた値を分ける: 着地(直し 0 回)
 - U9 最小化中のボーダレスで起きた画面の変更を、戻したときに反映する: 着地(直し 0 回)
 - U10 BootConfig に bFullscreen を戻し、主窓を作る前にボーダレスへ置き換える: 着地(直し 0 回)
+- U12 窓の操作が失敗したら、次の適用で値の差が無くても移動と表示方式をやり直す: 着地(直し 0 回)

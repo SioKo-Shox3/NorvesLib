@@ -700,9 +700,11 @@ namespace NorvesLib::Core::Engine
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
         DisplaySettings m_DisplaySettings;
-        // 窓の操作に成功した項目だけを更新し、要求と異なる項目は次の ApplyDisplaySettings で再試行する。
+        // 窓に反映した大きさとモニターを記録する。大きさの設定に失敗したら記録を無効にする。
         ClientSize m_AppliedWindowClientSize{DefaultClientWidth, DefaultClientHeight};
         char m_AppliedWindowMonitor[MonitorDeviceNameCapacity]{};
+        // 操作に失敗したら、値に差がなくても次の適用でモニターへの移動とボーダレス表示の再適用を行う。
+        bool m_bRetryWindowPlacement = false;
 
         // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
         mutable Thread::Mutex m_FatalErrorMutex;
