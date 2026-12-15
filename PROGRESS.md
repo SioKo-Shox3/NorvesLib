@@ -15926,3 +15926,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。信頼の低い個体が 10〜16 m、高い個体が 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。静止した個体に近づいても、知覚の周期のずれで怖がりすぎないこと。
 - Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 行動の中から再読込を呼ぶと、適用は判断の後(その判断の後の適用中に呼んだものは次の固定ステップ)になる。採番の前の個体は番号が付くまで読み込みを待つ。
+- Notes(run 20261215-130018 の反復 3、16:06 UTC): 仕上げの確かめ(Game のビルド)がディスクの空き不足だけで 3 回続けて落ちた(13:04・13:07・16:05。どれも `Core.lib` の書き出しで `No space left on device`)。コードは直しを終えた `0dc16044e` から変わっていない。この反復の開始時の空きは 634M、ビルドの後は 228M。ccache は上限 5.0G に対して 7.4G を使っている。空きを作るには削除が要り、何を消すかは人が決めるので、判断役に回した(`blocked/G13-GR22-BEHAVIOR-AFFINITY.md`)。この実行枠の `build/Library/Core/Debug/Core.lib`(664M)は書きかけで、次のビルドで作り直される。
