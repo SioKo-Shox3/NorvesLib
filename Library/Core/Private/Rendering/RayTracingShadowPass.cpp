@@ -23,6 +23,7 @@
 
 #include <cmath>
 #include <exception>
+#include <type_traits>
 #include <utility>
 
 namespace NorvesLib::Core::Rendering
@@ -329,11 +330,74 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    template <typename T>
+    RayTracingShadowPass::BufferRange RayTracingShadowPass::UploadFrameData(
+        ViewRenderContext& context, const T* data, uint64_t count)
+    {
+        constexpr bool bStorage = std::is_same_v<T, RayTracingShadowInstanceData>;
+        static_assert(bStorage || std::is_same_v<T, RayTracingShadowParameters>);
+        if (!data || (!bStorage && count != 1u))
+        {
+            return {};
+        }
+        const uint64_t size = count * sizeof(T);
+        if (context.FrameResources)
+        {
+            const FrameUploadAllocation allocation = bStorage
+                ? context.FrameResources->AllocateUploadData(data, size, FrameUploadUsage::Storage)
+                : context.FrameResources->AllocateConstants(*data);
+            if (!allocation.IsValid())
+            {
+                return {};
+            }
+            return {allocation.Buffer, allocation.GetOffset32(), allocation.GetSize32()};
+        }
+
+        if (!context.Device || size == 0u || size > UINT32_MAX)
+        {
+            return {};
+        }
+        try
+        {
+            RHI::BufferPtr buffer = context.Device->CreateBuffer(RHI::BufferDesc(
+                size,
+                bStorage ? (RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::TransferDst)
+                         : RHI::ResourceUsage::ConstantBuffer,
+                true,
+                bStorage ? "RayTracingShadow.AlphaClipInstances" : "RayTracingShadow.Parameters"));
+            if (!buffer)
+            {
+                return {};
+            }
+            buffer->Update(data, size);
+            m_UnownedBuffers.push_back(buffer);
+            return {buffer, 0u, static_cast<uint32_t>(size)};
+        }
+        catch (...)
+        {
+            return {};
+        }
+    }
+
     RHI::DescriptorSetPtr RayTracingShadowPass::BorrowAlphaClipDescriptorSet(ViewRenderContext& context)
     {
         try
         {
-            return context.FrameResources->AllocateDescriptorSet(m_AlphaClipDescriptorSetLayout).Set;
+            if (context.FrameResources)
+            {
+                return context.FrameResources->AllocateDescriptorSet(m_AlphaClipDescriptorSetLayout).Set;
+            }
+            if (!context.Device)
+            {
+                return {};
+            }
+            RHI::DescriptorSetPtr descriptorSet = context.Device->CreateDescriptorSet(
+                CreateRayTracingShadowDescriptorSetDesc(true, true));
+            if (descriptorSet)
+            {
+                m_UnownedDescriptorSets.push_back(descriptorSet);
+            }
+            return descriptorSet;
         }
         catch (...)
         {
@@ -364,7 +428,8 @@ namespace NorvesLib::Core::Rendering
                     return DisableAlphaClip("デバイスが必要な機能に対応していません");
                 }
 
-                if (CanUseUpdateAfterBindTextureArray(capabilities, RayTracingAlphaTextureUpdateAfterBindCapacity, 6u) &&
+                if (CanUseUpdateAfterBindTextureArray(
+                        capabilities, {CreateRayTracingShadowDescriptorSetDesc(true, true)}) &&
                     !TryCreateUpdateAfterBindPipeline(context))
                 {
                     NORVES_LOG_WARNING("RayTracingShadowPass",
@@ -510,7 +575,7 @@ namespace NorvesLib::Core::Rendering
                                       RHI::TexturePtr& outVisibilityTexture)
     {
         outVisibilityTexture.reset();
-        if (!bEnabled || context.FrameResources == nullptr || !EnsurePipeline(context) ||
+        if (!bEnabled || !EnsurePipeline(context) ||
             !context.SnapshotRayTracingScene ||
             !context.SnapshotRayTracingScene->TopLevel ||
             !context.SnapshotRayTracingScene->HasRayTracingShadowCasters() || !depthTexture || !normalTexture ||
@@ -600,9 +665,8 @@ namespace NorvesLib::Core::Rendering
                 m_bAlphaTextureOverflowReported = true;
             }
 
-            const FrameUploadAllocation instanceAllocation = context.FrameResources->AllocateUploadData(
-                instances.data(), instances.size() * sizeof(RayTracingShadowInstanceData), FrameUploadUsage::Storage);
-            if (!instanceAllocation.IsValid())
+            const BufferRange instanceAllocation = UploadFrameData(context, instances.data(), instances.size());
+            if (!instanceAllocation.Buffer)
             {
                 return false;
             }
@@ -612,8 +676,7 @@ namespace NorvesLib::Core::Rendering
             if (bindings.Bind(alphaClipSet, 6u, alphaTextures, m_MaterialSampler, capacity, bUpdateAfterBind))
             {
                 alphaClipSet->BindStorageBuffer(5u, instanceAllocation.Buffer,
-                                                instanceAllocation.GetOffset32(),
-                                                instanceAllocation.GetSize32());
+                                                instanceAllocation.Offset, instanceAllocation.Size);
             }
             else
             {
@@ -631,8 +694,8 @@ namespace NorvesLib::Core::Rendering
         parameters.LightDirectionAndBias[3] = 0.005f;
         const uint32_t activeMaskedBits = bUseAlphaClip ? sceneMaskedBits : 0u;
         parameters.Flags[0] = activeMaskedBits;
-        const FrameUploadAllocation parameterAllocation = context.FrameResources->AllocateConstants(parameters);
-        if (!parameterAllocation.IsValid())
+        const BufferRange parameterAllocation = UploadFrameData(context, &parameters, 1u);
+        if (!parameterAllocation.Buffer)
         {
             return false;
         }
@@ -647,7 +710,7 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindTexture(2u, normalTexture);
         descriptorSet->BindSampler(2u, m_Sampler);
         descriptorSet->BindConstantBuffer(3u, parameterAllocation.Buffer,
-                                          parameterAllocation.GetOffset32(), parameterAllocation.GetSize32());
+                                          parameterAllocation.Offset, parameterAllocation.Size);
         descriptorSet->BindStorageTexture(4u, frameResources->VisibilityTexture);
         descriptorSet->Update();
 
@@ -679,6 +742,8 @@ namespace NorvesLib::Core::Rendering
     void RayTracingShadowPass::Shutdown()
     {
         m_FrameResources.clear();
+        m_UnownedDescriptorSets.clear();
+        m_UnownedBuffers.clear();
         m_Sampler.reset();
         m_MaterialSampler.reset();
         m_DefaultWhiteTexture.reset();

@@ -465,11 +465,10 @@ namespace NorvesLib::Core::Rendering
         try
         {
             PipelineVariant variant;
-            // どちらも 0 番から配列の直前まで、各番号に記述子が 1 個ずつある。
-            constexpr uint32_t otherDescriptorCount = std::max(
-                DDGIProbeRadianceAlphaTextureBinding, DDGIProbeIrradianceAlphaTextureBinding);
-            if (CanUseUpdateAfterBindTextureArray(capabilities, RayTracingAlphaTextureUpdateAfterBindCapacity,
-                                                  otherDescriptorCount))
+            if (CanUseUpdateAfterBindTextureArray(
+                    capabilities, {CreateDDGIProbeRayQueryDescriptorSetDesc(true, true)}) &&
+                CanUseUpdateAfterBindTextureArray(
+                    capabilities, {CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(true, true)}))
             {
                 const char* failure = nullptr;
                 try

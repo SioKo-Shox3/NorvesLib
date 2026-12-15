@@ -3071,12 +3071,10 @@ namespace NorvesLib::Core::Rendering
             return {};
         }
 
-        // 初回だけ配列以外の記述子も含めて上限を調べ、以降は選んだ構成を使う。
+        // 初回だけ印付きのレイアウトが上限に収まるかを調べ、以降は選んだ構成を使う。
         const bool bTryUpdateAfterBind = m_RTGIAlphaComputePipeline
             ? m_bRTGIAlphaUpdateAfterBind
-            : CanUseUpdateAfterBindTextureArray(
-                  capabilities, RayTracingAlphaTextureUpdateAfterBindCapacity,
-                  static_cast<uint32_t>(CreateRTGIComputeDescriptorSetDesc(false).bindings.size()));
+            : CanUseUpdateAfterBindTextureArray(capabilities, {CreateRTGIComputeDescriptorSetDesc(true, true)});
         if (bTryUpdateAfterBind)
         {
             if (auto set = TryBorrowRTGIAlphaClipDescriptorSet(context, true))

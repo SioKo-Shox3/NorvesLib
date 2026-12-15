@@ -20,18 +20,75 @@ namespace NorvesLib::Core::Rendering
     inline constexpr uint32_t RayTracingAlphaClipFlagEnabled = 1u;
     inline constexpr uint32_t RayTracingAlphaVertexMinimumStride = 32u; // 位置3・法線3・UV2。
 
-    /// 同じレイアウトのほかの記述子も含めて、配列全体が update-after-bind の各上限に収まるかを返す。
+    /// 1 つのパイプラインレイアウトに載る全セットを渡す。
+    /// RHI と同じ規則で記述子を種類別に数え、レイアウト全体と各段の update-after-bind の上限を調べる。
     inline bool CanUseUpdateAfterBindTextureArray(const RHI::DeviceCapabilities& capabilities,
-                                                 uint32_t arrayCount, uint32_t otherDescriptorCount)
+                                                 const Container::VariableArray<RHI::DescriptorSetDesc>& layoutSets)
     {
         const auto& limits = capabilities.DescriptorUpdateAfterBind;
-        const uint64_t required = static_cast<uint64_t>(arrayCount) + otherDescriptorCount;
-        return limits.bSupported &&
-               limits.MaxPerStageSamplers >= required &&
-               limits.MaxPerStageSampledImages >= required &&
-               limits.MaxPerStageResources >= required &&
-               limits.MaxSetSamplers >= required &&
-               limits.MaxSetSampledImages >= required;
+        if (!limits.bSupported)
+        {
+            return false;
+        }
+
+        using RHI::ResourceBindType;
+        using RHI::ShaderStage;
+        struct StageCounts
+        {
+            ShaderStage Stage;
+            uint64_t Samplers = 0u;
+            uint64_t SampledImages = 0u;
+            uint64_t Resources = 0u;
+        };
+        StageCounts stages[] = {
+            {ShaderStage::Vertex}, {ShaderStage::Hull}, {ShaderStage::Domain}, {ShaderStage::Geometry},
+            {ShaderStage::Pixel}, {ShaderStage::Compute}, {ShaderStage::RayGen}, {ShaderStage::Miss},
+            {ShaderStage::ClosestHit}, {ShaderStage::AnyHit}, {ShaderStage::Intersection}, {ShaderStage::Callable}};
+
+        uint64_t totalSamplers = 0u;
+        uint64_t totalSampledImages = 0u;
+        for (const auto& set : layoutSets)
+        {
+            for (const auto& binding : set.bindings)
+            {
+                const auto type = binding.type;
+                const bool bCombined = type == ResourceBindType::CombinedImageSampler;
+                if (binding.bUpdateAfterBind && !bCombined)
+                {
+                    return false;
+                }
+
+                const uint64_t samplers = (bCombined || type == ResourceBindType::Sampler) ? binding.count : 0u;
+                const uint64_t sampledImages = (bCombined || type == ResourceBindType::Texture) ? binding.count : 0u;
+                const uint64_t resources =
+                    (type == ResourceBindType::Sampler || type == ResourceBindType::AccelerationStructure)
+                        ? 0u : binding.count;
+                totalSamplers += samplers;
+                totalSampledImages += sampledImages;
+
+                for (auto& counts : stages)
+                {
+                    if ((binding.stages & counts.Stage) == ShaderStage::None)
+                    {
+                        continue;
+                    }
+                    counts.Samplers += samplers;
+                    counts.SampledImages += sampledImages;
+                    counts.Resources += resources;
+                }
+            }
+        }
+
+        for (const auto& counts : stages)
+        {
+            if (counts.Samplers > limits.MaxPerStageSamplers ||
+                counts.SampledImages > limits.MaxPerStageSampledImages ||
+                counts.Resources > limits.MaxPerStageResources)
+            {
+                return false;
+            }
+        }
+        return totalSamplers <= limits.MaxSetSamplers && totalSampledImages <= limits.MaxSetSampledImages;
     }
 
     /// 切り抜き用の配列をシェーダーの入口と同じ容量で定義する。

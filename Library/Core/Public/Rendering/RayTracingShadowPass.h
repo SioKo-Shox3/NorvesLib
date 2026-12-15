@@ -40,11 +40,20 @@ namespace NorvesLib::Core::Rendering
             RHI::ResourceState VisibilityState = RHI::ResourceState::Undefined;
         };
 
+        struct BufferRange
+        {
+            RHI::BufferPtr Buffer;
+            uint32_t Offset = 0u;
+            uint32_t Size = 0u;
+        };
+
         bool EnsurePipeline(ViewRenderContext& context);
         RHI::PipelinePtr CreatePipeline(RHI::IDevice& device, const RHI::ShaderPtr& anyHitShader,
                                         bool bUpdateAfterBind = false) const;
         bool TryCreateUpdateAfterBindPipeline(ViewRenderContext& context);
         bool SwitchAlphaClipToFallback(ViewRenderContext& context);
+        template <typename T>
+        BufferRange UploadFrameData(ViewRenderContext& context, const T* data, uint64_t count);
         RHI::DescriptorSetPtr BorrowAlphaClipDescriptorSet(ViewRenderContext& context);
         bool EnsureAlphaClipResources(ViewRenderContext& context, FrameResources& frameResources);
         bool DisableAlphaClip(const char* reason);
@@ -63,6 +72,10 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_MaterialSampler;
         RHI::TexturePtr m_DefaultWhiteTexture;
         Container::VariableArray<FrameResources> m_FrameResources;
+        // フレームの持ち主がいない文脈で作った定数バッファ・インスタンス表・記述子セット。
+        // 提出の完了を知る手段がないため、パスを手放す（Shutdown）まで保持する。
+        Container::VariableArray<RHI::BufferPtr> m_UnownedBuffers;
+        Container::VariableArray<RHI::DescriptorSetPtr> m_UnownedDescriptorSets;
         bool m_bPipelineAttempted = false;
         bool m_bPipelineUnavailable = false;
         bool m_bAlphaClipUnavailable = false;

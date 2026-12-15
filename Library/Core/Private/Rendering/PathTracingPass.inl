@@ -623,9 +623,9 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        // binding 0〜12 のうち、材質テクスチャ配列以外はそれぞれ記述子を 1 個使う。
+        // 材質テクスチャの配列を含む印付きのレイアウトが上限に収まるかを調べる。
         if (CanUseUpdateAfterBindTextureArray(context.Device->GetCapabilities(),
-                                              PathTracingMaterialTextureUpdateAfterBindCapacity, 12u))
+                                              {CreatePathTracingDescriptorSetDesc(true)}))
         {
             try
             {
