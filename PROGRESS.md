@@ -16438,3 +16438,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G14-GR61-LAYERS-P1 要起票: 手順（D）で `GetMainCamera()` を写した直後に `state.Camera.PostProcess.Grade.ExposureBias` だけを −1 EV に変更し、ショットの上書きを +2 EV に保って `UpdateShot`、`Commit` の順に呼びます。続けて（C）を行うと、登録 ID の R が入力元として記録されているため、別のカメラの露出が +2 EV から −1 EV に変わります（`CameraDirector.cpp:80–108`、変更前からの挙動）。
 - U1 再読み込みの要求の番号を返し、ImGui の待ち表示をその番号で消す: 着地(直し 0 回)
+
+## G18-GR101-SHADER-PASSES-P1（2026-12-15）
+
+- Done: `RenderingCoordinator::RequestShaderReload()` がこの呼び出しで決めた要求の番号（`uint64_t`、Release は 0）を返す。ImGui の統計画面の「シェーダー」節は、ボタンで受け取った番号を覚え、`report.Serial` がその番号以上になったときだけ「再読み込みを待っています」を消す。ファイルの変更で先に送られていた要求の結果では消えない。F11 の入力のアクションは戻り値を使わないまま。Game の Debug ビルドは通った（`cmake --build build --config Debug --target Game -- /m:1` exit=0）。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころ: Debug の Game で統計画面（ImGui）の「シェーダー」節を開き、シェーダーのファイルを保存した直後にボタンを押して、ボタンの要求の結果が出るまで「再読み込みを待っています」が残ること。
