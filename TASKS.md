@@ -11212,7 +11212,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G15-GR68-UI-INTERACT-P1: ホイールの量を、受け先に選んだ画面の ScrollList だけが受け取るようにし、ホイールで中身が動いた後の hover とフォーカスをポインタの下の部品にそろえる
-- status: doing
+- status: done
 - after: G15-GR68-UI-INTERACT
 - effort: high
 - done-when: 次を満たす。行番号は task/G15-GR68-UI-INTERACT のもの。
