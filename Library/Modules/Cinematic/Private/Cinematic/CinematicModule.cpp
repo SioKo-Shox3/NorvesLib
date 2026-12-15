@@ -1,5 +1,7 @@
 ﻿#include "Cinematic/ICinematicModule.h"
 
+#include "Cinematic/CutsceneScriptBindings.h"
+
 namespace NorvesLib::Modules::Cinematic
 {
     namespace
@@ -28,9 +30,17 @@ namespace NorvesLib::Modules::Cinematic
                 return true;
             }
 
+            void RegisterScriptBindings(Core::IScriptBindingRegistry& registry) override
+            {
+                m_ScriptBindingState.Registry = &m_CutscenePlayback;
+                m_ScriptBindingState.Engine = m_Engine;
+                RegisterCutsceneScriptBindings(registry, m_ScriptBindingState);
+            }
+
             bool Initialize() override { return true; }
             void Shutdown() override
             {
+                m_ScriptBindingState = {};
                 m_CutscenePlayback.Reset();
                 m_CameraDirector.Reset();
                 m_PostProcessLayers.Reset();
@@ -44,6 +54,7 @@ namespace NorvesLib::Modules::Cinematic
             PostProcessLayers m_PostProcessLayers;
             CameraDirector m_CameraDirector;
             CutscenePlaybackRegistry m_CutscenePlayback;
+            CutsceneScriptBindingState m_ScriptBindingState;
             Core::Engine::Engine* m_Engine = nullptr;
         };
     }

@@ -16179,3 +16179,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 Game の状態の event の適用器（state.set を GameStateStore へ書く）: 着地(直し 0 回)
 - U10 World のアクターの列挙・配置の安定した名前の検索と、敵の思考と攻撃の停止の適用器: 着地(直し 0 回)
 - U13 CutsceneMode の Enter・Leave と生成関数を再生の表へ結び、Cinematic のモジュールが表を持つ: 着地(直し 0 回)
+- U14 AngelScript に CutsceneHandle と PlayCutscene・IsFinished・IsPlaying・Skip を登録する: 着地(直し 0 回)
