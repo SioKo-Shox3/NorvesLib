@@ -2,6 +2,11 @@
 #include "GameApplicationHandler.h"
 #include "Core/Public/Boot/EntryPoint.h"
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/RuntimePaths.h"
+#include "Core/Public/Save/SettingsStore.h"
+#include <cstdint>
 
 using namespace NorvesLib::Core::Container;
 using namespace NorvesLib::Core::Boot;
@@ -29,20 +34,56 @@ namespace Game::Boot
         }
     }
 
+    static void LoadDisplaySettings(NorvesLib::Core::Engine::DisplaySettings& display)
+    {
+        namespace Save = NorvesLib::Core::Save;
+        using NorvesLib::Core::Engine::WindowMode;
+
+        const auto directory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
+        if (directory.empty())
+        {
+            return;
+        }
+
+        Save::SettingsStore store(directory + "settings.json");
+        const auto status = store.Load().Status;
+        if (status != Save::SettingsLoadStatus::Loaded && status != Save::SettingsLoadStatus::LoadedFromBackup)
+        {
+            return;
+        }
+
+        const auto& settings = store.Get();
+        const bool bUseResolution = settings.ResolutionWidth > 0 && settings.ResolutionWidth <= INT32_MAX &&
+                                    settings.ResolutionHeight > 0 && settings.ResolutionHeight <= INT32_MAX;
+        if (bUseResolution)
+        {
+            display.ClientWidth = static_cast<int32_t>(settings.ResolutionWidth);
+            display.ClientHeight = static_cast<int32_t>(settings.ResolutionHeight);
+        }
+        display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
+        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s resolution_source=%s width=%d height=%d",
+                 status == Save::SettingsLoadStatus::LoadedFromBackup ? "backup" : "settings",
+                 settings.bFullscreen ? "borderless" : "windowed", bUseResolution ? "saved" : "boot",
+                 display.ClientWidth, display.ClientHeight);
+    }
+
     BootConfig GetBootConfig()
     {
         BootConfig config;
 
         // ウィンドウ設定
         config.WindowTitle = TEXT("NorvesLib Game");
-        config.WindowWidth = 1280;
-        config.WindowHeight = 720;
-        config.bFullscreen = false;
+        config.Display.Mode = NorvesLib::Core::Engine::WindowMode::Windowed;
+        config.Display.ClientWidth = 1280;
+        config.Display.ClientHeight = 720;
+        config.Display.bVSync = true;
         config.bResizable = true;
+
+        // ここではユーザーデータの場所がまだ決まっていないため、主窓の作成前に保存値を読む関数を登録する。
+        config.LoadDisplaySettings = &LoadDisplaySettings;
 
         // エンジン設定
         config.TargetFrameRate = 60.0f;
-        config.bVSync = true;
         config.bEnableDebugConsole = true;
 
         // 起動画面の太陽の影は VSM（--shadow-method=csm で CSM へ戻せる）
