@@ -16184,3 +16184,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 MegaGeometry の断片シェーダーの共通部を、独自プログラムが宣言だけ取り込めるようにする: 着地(直し 0 回)
 - U13 MegaMesh の材質にプログラムを持たせ、GBuffer のラスタが鍵で独自プログラムのパイプラインを選ぶ: 着地(直し 0 回)
 - U14 可視バッファ on で独自プログラムの区間を MegaGeometry のラスタで描き、ID のラスタから外す: 着地(直し 0 回)
+- U15 独自プログラムの MegaGeometry の経路を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)

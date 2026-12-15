@@ -187,7 +187,22 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 `GBufferPass` は `{Program, Cull, bAlphaClip, Polygon, bSkinned, bLodCrossfade, bVertexExtra}` を鍵とする表を持ち、初めて必要になった鍵のパイプラインを同期して作り、同じ鍵の材質で再利用する。作成成功時には `GBufferPipelineCreated program=<名前|standard> skinned=<0|1> polygon=<fill|line> cull=<back|none|front> alphaClip=<0|1> ext=<0|1> total=<N>` を INFO で出す。並列のコマンド記録中は表の検索だけを行い、シェーダーやパイプラインは記録の準備段で作る。パイプライン作成時に永続キャッシュは使わないため、新しい鍵の初回描画ではヒッチが生じうる。
 
-可視バッファ on ではプログラム指定の物は ID のラスタに含めず、`VisibilityResolvePass` の後・`DecalPass` の前の `GBufferProgramOverlayPass` が GBuffer と深度へ重ねる。標準プログラムでも切り抜きや LOD 遷移などは重ね描きの対象になる。第 2 頂点ストリームの有無だけでは対象は変わらず、重ねる描画がなければこのパスは資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
+可視バッファが on のとき、通常のメッシュとスキンのうち独自プログラムを指定したものは ID の描画から外す。`VisibilityResolvePass` の後、`DecalPass` の前に `GBufferProgramOverlayPass` がこれらを GBuffer と深度へ重ねて描く。標準プログラムでも切り抜きや LOD 遷移などは重ね描きの対象になる。第 2 頂点ストリームの有無だけでは対象は変わらず、重ねる描画がなければこのパスは資源を宣言しない。fallback（`--visibility-buffer=off`）では `GBufferPass` が標準材質の後にプログラム材質を描く。重ねる物は ID のラスタの深度に載らないため、2 パスの遮蔽に使う HZB の遮蔽物にならない。
+
+MegaGeometry では登録名から `MakeGBufferProgramId` で求めた ID を `MegaMeshMaterial::Program` に指定する。既定は標準のプログラムで、材質のほかの値が同じでも ID が違えば描画区間が分かれる。拡張の頂点はエンジンの頂点シェーダーが共有プールの記憶域から読むため、`GBufferProgramDesc` で MegaGeometry 用に指定するのは断片シェーダーだけである。プログラムの登録には通常のメッシュ用の `FragmentShader` も必要になる。
+
+| 断片シェーダーの指定欄 | 組み合わせる頂点シェーダー | 拡張の入力 |
+| --- | --- | --- |
+| `MegaFragmentShader`（通常版） | `megageometry.vert` | なし |
+| `MegaExtraFragmentShader`（拡張版） | `megageometry_ext.vert` | location 13 にワールド空間の接線と符号、14 に頂点色、15 に UV1 |
+
+`MegaGeometryPass` は拡張を持つメッシュを 1 つでも含む区間では拡張版を優先し、拡張版が未指定かパイプラインを作れなければ通常版を試す。拡張のない区間では通常版を使う。拡張版だけを指定した場合は拡張のない区間にも拡張版を使い、頂点シェーダーが接線に 0、頂点色に白、UV1 に 0 を渡す。
+
+両方の欄が空か、指定した断片シェーダーを 1 つでも読み込めない場合は、プログラム ID ごとに 1 回だけ警告を出し、標準の材質で描く。使えるパイプラインを作れなかった場合も標準の材質で描く。
+
+独自の断片シェーダーでは `MEGAGEOMETRY_FRAGMENT_NO_MAIN` を定義し、拡張版ではさらに `MEGAGEOMETRY_VERTEX_EXTRA` を定義してから `Common/MegaGeometryFragment.glsl` を取り込む。自分の `main` で `Common/GBufferEncoding.glsl` に従い、GBuffer の 5 枚（Albedo・Normal・Material・Emissive・Velocity）に書き込む。LOD 遷移と視界確保のディザは自動ではかからない。デバッグ表示、影、RT、パストレーサーには標準の処理を使う。
+
+`MegaGeometryPass` は `GBufferPipelineKey` のうち `{Program, Cull, bVertexExtra}` を鍵にパイプラインを再利用する。作成に成功すると `MegaGeometryProgramPipelineCreated program=%s ext=%u cull=%s total=%u` を出す。`ext` は鍵の `bVertexExtra`（0 または 1）、`cull` は片面なら `back`、両面なら `none`、`total` は表を空にしてからの作成成功数を表す。
 
 ## 第 2 頂点ストリームと GBuffer の varying
 
@@ -275,11 +290,21 @@ MegaGeometry は共有プールの同じバッファ（塊）に、メッシュ�
 
 カリングで描画コマンドを直接書き出す `EmitDrawCommand` と、可視クラスタを詰めて書き出す `mega_bin_scatter.comp` は、どちらも `ComputeDrawExtraWord` でコマンドごとの補正値を求める。書き込み先は `MegaGeometryPass` の `m_DrawExtraBuffer`（カリングの set 0 binding 27）で、`drawInfos` と同じ添字 `c` で 32 ビットの値を 1 つずつ書く。`drawExtras[c]` は拡張があれば `meshVB + ExtraVertexBias`、なければ `MEGA_DRAW_EXTRA_NONE`（`0xFFFFFFFF`）となる。
 
-GBuffer のラスタで `MegaGeometryPass` が拡張版のパイプラインを選ぶのは、拡張を持つメッシュを含む描画区間だけである。VS は `megageometry_ext.vert`、FS は通常時に `megageometry_ext.frag`、LOD 遷移時に `megageometry_crossfade_ext.frag` を使う。視界確保の区間とデバッグ表示、対応する拡張版を作れなかった場合には、拡張を読まないパイプラインを使う。
+標準の材質を GBuffer に描くとき、`MegaGeometryPass` は拡張を持つメッシュを含む区間だけで拡張版のパイプラインを選ぶ。VS は `megageometry_ext.vert`、FS は通常時に `megageometry_ext.frag`、LOD 遷移時に `megageometry_crossfade_ext.frag` を使う。視界確保の区間とデバッグ表示、対応する拡張版を作れなかった場合には、拡張を読まないパイプラインを使う。
 
 頂点配列から拡張までの距離は区画ごとに違うため、区間全体に共通の第 2 頂点入力を設定できない。そこで拡張版の VS は set 0 binding 29 で `drawExtras[c]` を読み、拡張があれば塊の記憶域の先頭から `16 × (n + drawExtras[c])` バイトの位置を読む。FS に渡す location は 13 がワールド接線と符号、14 が頂点色、15 が UV1 である。同じ区間でも拡張のないコマンドでは接線を 0、頂点色を白、UV1 を 0 とする。
 
-可視バッファの ID を描く `visbuffer_mega.vert` は頂点属性のうち位置だけを読む。拡張を読むのは、画素の ID から三角形を特定して材質を解決する段階である。描画の記録 `DrawRecord` は 64 バイトのまま、別の表 `VisBuffer_ExtraVertexAddresses` に記録番号ごとに 8 バイトのアドレス `A` を置く。`A` が 0 なら拡張はない。0 でなければ、位置と同じ頂点番号 `n`（インデックスの値 + 記録の `VertexBase`）を使って `A + 16 × n` から拡張を読む。
+可視バッファの ID を描く `visbuffer_mega.vert` は頂点属性のうち位置だけを読み、拡張版を持たない。標準の材質が拡張から使うのは接線だけである。材質の解決時に描画の記録と同じ番号で別の表を引き、そこにあるアドレスを使って接線を読む。頂点色や UV1 を使う独自プログラムの区間は `megageometry_ext.vert` で GBuffer に直接描く。
+
+可視バッファが on で材質を解決できる通常表示では、`MegaGeometryPass::Declare` がフレームの最初に描画方法を決める。前のフレームで独自プログラムのパイプラインを準備できた区間が 1 つでもあれば、MegaGeometry の全区間を先に GBuffer へラスタ描画する。この判定は 1 フレーム遅れるため、独自プログラムの区間が 0 件から 1 件以上に増えた最初のフレームだけは標準の材質で解決する。判定が切り替わると `MEGA_PROGRAM_RASTER active=%u sections=%u` を出す。`active` は先に描くときに 1、それ以外は 0 で、`sections` は前のフレームで準備できた独自プログラムの区間数である。
+
+全区間を先に描くとき、`MegaGeometryPass` は独自プログラムで描いた区間だけに `VisibilityDrawPlan::Section::bRasterOnly` を設定する。`VisibilityRasterPass` はその区間を ID の描画から外す。独自プログラムの区間が手前にあれば、深度判定で奥の ID も描かれない。`VisibilityResolvePass` は ID のない画素に書き込まないため、独自プログラムの出力が残る。標準の区間で ID がある画素は解決結果で上書きする。
+
+このフレームでは描画コマンドの記録を ID のラスタに移さず、ソフトウェアラスタを使わない（理由は `gbuffer_program`）。2 パスの遮蔽判定に使う階層深度バッファ（HZB）は、MegaGeometry が 1 パス目を描き終えた時点の GBuffer の深度から作る。
+
+可視バッファの ID 画像（`VisBuffer.Id`）だけを読んでも、独自プログラムで描いた区間の ID は得られない。撮影用の `ObjectId` を書き出すときは `ObjectIdMegaRedrawPass` が GBuffer の描画記録を使ってこの区間も再描画し、最終的な深度と一致する画素に物体 ID を書く。
+
+描画の記録 `DrawRecord` は 64 バイトのまま、別の表 `VisBuffer_ExtraVertexAddresses` に記録番号ごとに 8 バイトのアドレス `A` を置く。`A` が 0 なら拡張はない。0 でなければ、位置と同じ頂点番号 `n`（インデックスの値 + 記録の `VertexBase`）を使って `A + 16 × n` から拡張を読む。
 
 | 描画の種類 | アドレスの書き手 | 拡張があるときの `A` |
 | --- | --- | --- |
