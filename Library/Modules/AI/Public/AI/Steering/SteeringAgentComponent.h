@@ -1,4 +1,5 @@
-﻿#pragma once
+﻿// 個体の操舵設定と移動要求を保持する部品を定義する。
+#pragma once
 
 #include "Component/Component.h"
 #include "Container/PointerTypes.h"
@@ -17,6 +18,11 @@ namespace NorvesLib::Core::Locomotion
 namespace NorvesLib::Modules::AI
 {
     class AnimalMotor;
+
+    namespace Steering
+    {
+        struct FlockSettings;
+    }
 
     enum class ESteeringDimension : uint8_t
     {
@@ -114,6 +120,7 @@ namespace NorvesLib::Modules::AI
         friend class AIModule;
         friend class SteeringSystem;
         friend class BrainSystem;
+        friend struct BrainSteeringAccess;
         friend class AnimalMotor;
         bool AcceptRequest(SteeringRequest request);
         void DetachMotorAndUnregister();
@@ -124,9 +131,13 @@ namespace NorvesLib::Modules::AI
         void StepMotor(float dt);
         void PublishMotorVisual();
         void ReloadMotorProfile();
+        void SetFlockOverride(const Steering::FlockSettings& settings);
+        void ClearFlockOverride();
+        const Steering::FlockSettings* GetFlockOverride() const;
 
         SteeringRequest m_Request;
         Core::Container::TUniquePtr<AnimalMotor> m_Motor;
+        Core::Container::TUniquePtr<Steering::FlockSettings> m_FlockOverride;
         Math::Vector3 m_SteeringVelocity;
         ESteeringFlightMode m_FlightMode = ESteeringFlightMode::Cruising;
         float m_FlightBankAngle = 0.0f;

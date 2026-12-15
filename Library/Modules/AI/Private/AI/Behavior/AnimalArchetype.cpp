@@ -2,8 +2,11 @@
 #include "AI/Behavior/AnimalArchetype.h"
 
 #include "AI/Behavior/BehaviorJson.h"
+#include "AI/Motor/AnimalMotor.h"
+#include "AI/Steering/SteeringAgentComponent.h"
 #include "Asset/AssetFileReader.h"
 #include "Asset/AssetPath.h"
+#include "Locomotion/QuadrupedLocomotionJson.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <limits>
@@ -16,6 +19,17 @@ namespace NorvesLib::Modules::AI
     using Core::Container::String;
     using Core::Container::TSharedPtr;
     using Core::JsonValue;
+
+    void BrainSteeringAccess::ClearFlockOverride(SteeringAgentComponent& agent)
+    {
+        agent.ClearFlockOverride();
+    }
+
+    void BrainSteeringAccess::SetMotorParams(SteeringAgentComponent& agent,
+                                            const Core::Locomotion::QuadrupedLocomotionParams& params)
+    {
+        agent.GetOrCreateMotor().SetParams(params);
+    }
 
     namespace
     {
@@ -59,9 +73,20 @@ namespace NorvesLib::Modules::AI
                    ReadFloat(motion, "strideScale", "motion", out.StrideScale, false, MinPositive, 4.0f, error);
         }
 
+        bool ReadFlock(JsonValue flock, Steering::FlockSettings& out, String& error)
+        {
+            const String path = "steering.flock";
+            return CheckKeys(flock, path, {"separation", "alignment", "cohesion", "radius", "heightBand"}, error) &&
+                   ReadFloat(flock, "separation", path, out.SeparationWeight, false, 0.0f, 10.0f, error) &&
+                   ReadFloat(flock, "alignment", path, out.AlignmentWeight, false, 0.0f, 10.0f, error) &&
+                   ReadFloat(flock, "cohesion", path, out.CohesionWeight, false, 0.0f, 10.0f, error) &&
+                   ReadFloat(flock, "radius", path, out.Radius, false, 0.0f, 100.0f, error) &&
+                   ReadFloat(flock, "heightBand", path, out.HeightBand, false, 0.0f, 100.0f, error);
+        }
+
         bool ReadSteering(JsonValue steering, AnimalSteeringParams& out, String& error)
         {
-            if (!CheckKeys(steering, "steering", {"maxSpeed", "maxAcceleration", "turnRateBySpeed", "navProfile"}, error) ||
+            if (!CheckKeys(steering, "steering", {"maxSpeed", "maxAcceleration", "turnRateBySpeed", "navProfile", "flock"}, error) ||
                 !ReadFloat(steering, "maxSpeed", "steering", out.MaxSpeed, false, MinPositive, 50.0f, error) ||
                 !ReadFloat(steering, "maxAcceleration", "steering", out.MaxAcceleration, false, MinPositive, 200.0f, error) ||
                 !ReadName(steering, "navProfile", "steering", out.NavProfile, false, error))
@@ -80,7 +105,8 @@ namespace NorvesLib::Modules::AI
                 }
                 out.TurnRateBySpeed = Math::Vector4(rates[0], rates[1], rates[2], rates[3]);
             }
-            return true;
+            out.bHasFlock = steering.HasMember("flock");
+            return !out.bHasFlock || ReadFlock(steering.FindMember("flock"), out.Flock, error);
         }
 
         bool ReadSenses(JsonValue senses, AnimalSenseParams& out, String& error)
@@ -271,6 +297,13 @@ namespace NorvesLib::Modules::AI
             {
                 return fail(profile, String("motion.locomotion の") + ReadFailure(asset.Status));
             }
+            String locomotionError;
+            if (!Core::Locomotion::ParseQuadrupedLocomotionJson(asset.Blob.GetSpan(), parsed->Motion.LocomotionParams,
+                                                               locomotionError))
+            {
+                return fail(profile, String("motion.locomotion の運動プロファイルが不正です。") + locomotionError);
+            }
+            parsed->Motion.bHasLocomotionParams = true;
         }
 
         // 読み直しに失敗した行動の古い定義と、新しい設定を組み合わせない。

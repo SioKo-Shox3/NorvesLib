@@ -66,12 +66,16 @@ namespace NorvesLib::Modules::AI
             state.NextDecisionTime = 0.0;
             state.LastDecisionTime = -1.0;
             state.bDecisionScheduled = false;
-            // 行動の速さの倍率を外し、基準の最高速度へ戻す。
-            if (state.BaseMaxSpeed > 0.0f && state.Owner)
+            // 行動の速さの倍率と群れの設定の上書きを外す。
+            if (state.Owner)
             {
                 if (auto* agent = state.Owner->GetComponent<SteeringAgentComponent>())
                 {
-                    agent->getMaxSpeed() = state.BaseMaxSpeed;
+                    if (state.BaseMaxSpeed > 0.0f)
+                    {
+                        agent->getMaxSpeed() = state.BaseMaxSpeed;
+                    }
+                    BrainSteeringAccess::ClearFlockOverride(*agent);
                 }
             }
             state.BaseMaxSpeed = 0.0f;
@@ -212,11 +216,28 @@ namespace NorvesLib::Modules::AI
             {
                 agent->getNavProfileName() = steering.NavProfile;
             }
-            const auto& profile = state.Archetype->Motion.LocomotionProfile;
-            if (!profile.empty() && *agent->getMotorProfilePath() != profile)
+            if (steering.bHasFlock)
             {
-                agent->getMotorProfilePath() = profile;
-                agent->ReloadMotorProfile();
+                agent->SetFlockOverride(steering.Flock);
+            }
+            else
+            {
+                agent->ClearFlockOverride();
+            }
+
+            const auto& motion = state.Archetype->Motion;
+            const auto& profile = motion.LocomotionProfile;
+            if (!profile.empty())
+            {
+                if (*agent->getMotorProfilePath() != profile)
+                {
+                    agent->getMotorProfilePath() = profile;
+                }
+                // 同じパスの内容だけが変わった場合も、読み直した値を渡す。
+                if (motion.bHasLocomotionParams)
+                {
+                    BrainSteeringAccess::SetMotorParams(*agent, motion.LocomotionParams);
+                }
             }
         }
         if (auto* perceiver = state.Owner->GetComponent<PerceiverComponent>())

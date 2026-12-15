@@ -4,17 +4,28 @@
 #include "AI/Behavior/AffinityModel.h"
 #include "AI/Behavior/BehaviorMachineDefinition.h"
 #include "AI/Behavior/StanceToClipTable.h"
+#include "AI/Steering/FlockSettings.h"
 #include "Container/PointerTypes.h"
 #include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
+#include "Locomotion/QuadrupedLocomotionParams.h"
 #include "Math/Vector4.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
 namespace NorvesLib::Modules::AI
 {
+    class SteeringAgentComponent;
+
+    /// 脳が操舵の部品に渡す設定を、部品の公開プロパティに加えずに更新する。
+    struct BrainSteeringAccess
+    {
+        static void ClearFlockOverride(SteeringAgentComponent& agent);
+        static void SetMotorParams(SteeringAgentComponent& agent, const Core::Locomotion::QuadrupedLocomotionParams& params);
+    };
+
     /// 体を表すカプセルの寸法（m）。
     struct AnimalBodyParams
     {
@@ -25,6 +36,8 @@ namespace NorvesLib::Modules::AI
     struct AnimalMotionParams
     {
         Core::Container::String LocomotionProfile; ///< 運動のプロファイルの論理パス。
+        bool bHasLocomotionParams = false;
+        Core::Locomotion::QuadrupedLocomotionParams LocomotionParams;
         float StrideScale = 1.0f; ///< 歩幅の倍率。
     };
 
@@ -38,6 +51,8 @@ namespace NorvesLib::Modules::AI
         bool bHasTurnRate = false;
         Math::Vector4 TurnRateBySpeed;
         Core::Container::String NavProfile;
+        bool bHasFlock = false;
+        Steering::FlockSettings Flock;
     };
 
     /// 感度や目の高さは 0 の指定と省略を区別する。
@@ -73,7 +88,7 @@ namespace NorvesLib::Modules::AI
         Core::Container::TSharedPtr<const BehaviorMachineDefinition> Behavior;
     };
 
-    /// 行動の定義はパスだけを読み、Behavior は空にする。失敗時は out を変えない。
+    /// 行動の定義と運動プロファイルはパスだけを読む。失敗時は out を変えない。
     bool ParseAnimalArchetypeJson(Core::Container::Span<const uint8_t> json, AnimalArchetype& out,
                                   Core::Container::String& error);
 
