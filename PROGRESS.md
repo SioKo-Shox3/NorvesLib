@@ -15782,3 +15782,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 「空の太陽」画面の仰角スライダーの上限は 90 度から 89 度に下がった（LightController が元から 89 度で止めているので、実際の動きは変わらない）。
 - Notes: この実行枠では FreeType のサブモジュールが未取得で構成が止まったため、本体のリポジトリの手元の複製から取得した（共有の設定は変えていない）。
 - U10 調整値の画面の色の欄に HDR の印を足し、範囲外の成分を登録簿の丸めに通す: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-15、run 20261215-080803 の反復 1、完了）
+- Done: 調整値の画面の色の欄（`TuningType::Color` の `ImGui::ColorEdit3`）に `ImGuiColorEditFlags_HDR` を足した。ドラッグでも Ctrl+クリックの数値入力でも、0〜1 の外へ出た成分を ImGui が先に丸めず、登録簿の `group.ClampInput` で丸めて警告してから登録した値へ反映する。`Float`・`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker`・`NoDragDrop` は保った。HDR を避ける理由を書いていたコメントは、HDR を付ける理由に書き直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`TuningImGuiView.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面で色の項目の R をドラッグで 1 を超えて動かす、または Ctrl+クリックで 2 や -1 と入力すると、値は 0〜1 に丸まり、ログに丸めの警告が出る。
+- Notes: 前回の Notes の「色の欄は HDR の入力欄にしていない」は今回の変更で当てはまらなくなった。範囲の外へドラッグし続けている間は、毎フレーム丸めの警告が出る（間引きは足していない）。
