@@ -137,11 +137,12 @@ namespace Game::Debug
                 bool bChanged;
                 if (item.Type == TuningType::Color)
                 {
-                    // HDR を有効にするとドラッグの上限がなくなり、1 を超えている間は毎フレーム警告が出る。
-                    // 範囲外の値を変換前に登録簿で検出できるよう、RGB 各成分の数値入力とドラッグだけを許す。
+                    // HDR を有効にして ImGui では成分を 0〜1 に丸めず、登録簿の ClampInput で範囲外の値を丸めて警告する。
+                    // HSV や色選択画面では範囲外の値が別の色に変わってしまうため、RGB の数値入力とドラッグだけを許す。
                     constexpr auto flags = ImGuiColorEditFlags_Float | ImGuiColorEditFlags_DisplayRGB |
                                            ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_NoOptions |
-                                           ImGuiColorEditFlags_NoPicker | ImGuiColorEditFlags_NoDragDrop;
+                                           ImGuiColorEditFlags_NoPicker | ImGuiColorEditFlags_NoDragDrop |
+                                           ImGuiColorEditFlags_HDR;
                     bChanged = ImGui::ColorEdit3("##value", components, flags);
                     if (bChanged)
                     {
