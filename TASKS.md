@@ -11236,7 +11236,7 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR68-UI-INTERACT
 
 ## G18-GR101-SHADER-PASSES-P1: ImGui のボタンで出したシェーダーの再読み込みが終わるまで、「再読み込みを待っています」を出し続ける
-- status: todo
+- status: done
 - done-when: (1) `RenderingCoordinator::RequestShaderReload()` が、この呼び出しで決めた要求の番号(`m_PendingShaderReload.Serial`)を呼び出し側へ返す。戻り値の型は `uint64_t`。Release では 0 を返す。既存の呼び出し(`Game/GameApplicationHandler.cpp` の入力のアクション)は戻り値を使わないまま変えない。(2) `EngineStatsImGuiView::DrawShaderReloadSection` は、押した時点の直前の報告の `Serial` ではなく、(1) で受け取った番号を覚える。「再読み込みを待っています」を消すのは、`report.Serial` がその番号以上になったときだけにする。そのため、ファイルの変更で先に送られていた要求の結果が届いても表示は消えない。報告がまだ 1 件も無いときに押した場合も同じに動く。(3) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
