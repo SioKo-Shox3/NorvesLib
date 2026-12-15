@@ -16323,3 +16323,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 保存の値が無いときは今と同じ 1280×720 のウィンドウでランチャーが出る。ユーザーデータの settings.json で `display.fullscreen` を true にして起動すると、主モニター全体を覆う枠なしの窓になる（Rendering3DTest などどのシーンでも）。最大化した窓からボーダレスへ切り替えて戻すと、最大化に戻る。
 - Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。描画への VSync・フレームの上限・RenderScale の反映と設定の画面の解像度の行は G19-GR118-PRESENT-PACING、ボーダレスの切り替えとモニターの移動の実機の確かめは G19-GR118-RUNTIME-CHECK。
 - Notes: 既知の限界: 既定の起動の窓は主モニターの作業領域の中央に置き、作業領域より大きいときは収まるまで縮める（前は画面全体の中央に指定どおりの大きさ）。1280×720 が収まるモニターでは大きさは変わらない。Engine が持つ起動時のクライアントの大きさは要求の値で、縮めた後の実寸ではない（描画の初期の大きさは窓の実寸を使う）。
+- U8 Engine の適用口で要求の値と窓へ当て終えた値を分ける: 着地(直し 0 回)

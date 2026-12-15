@@ -189,7 +189,9 @@ namespace NorvesLib::Core::Engine
         /**
          * @brief 表示設定を主窓に適用する。GameThread だけから呼ぶ。
          *
-         * Sanitize で値を有効範囲に収め、表示方式、モニター、クライアント領域の大きさを主窓に即時反映する。
+         * Sanitize で値を有効範囲に収め、表示方式とモニターを主窓に反映する。
+         * ウィンドウ表示では、要求した大きさかモニターが前回反映した値と異なるときだけクライアント領域の大きさを設定する。
+         * ボーダレスからウィンドウ表示に戻すだけなら、保存した配置と最大化の状態を保つ。
          * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
          * VSync、通常時と背面時のフレームレート上限、RenderScale、フォーカス喪失時の消音は
          * 値だけを保持する。描画や音声などへの反映は後の作業で行う。
@@ -198,7 +200,8 @@ namespace NorvesLib::Core::Engine
          */
         bool ApplyDisplaySettings(const DisplaySettings& settings);
 
-        /// 最後に適用した表示設定を返す。起動時は起動設定の値を返す。
+        /// 最後に受け付けた表示設定の要求を Sanitize で補正した値を返す。起動時は補正した起動設定を返す。
+        /// 窓の操作に失敗した項目は次の ApplyDisplaySettings で再試行する。
         /// 利用者がドラッグで窓を移動したり、大きさを変えたりしても、この値には反映しない。
         const DisplaySettings& GetDisplaySettings() const;
 
@@ -697,6 +700,9 @@ namespace NorvesLib::Core::Engine
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
         DisplaySettings m_DisplaySettings;
+        // 窓の操作に成功した項目だけを更新し、要求と異なる項目は次の ApplyDisplaySettings で再試行する。
+        ClientSize m_AppliedWindowClientSize{DefaultClientWidth, DefaultClientHeight};
+        char m_AppliedWindowMonitor[MonitorDeviceNameCapacity]{};
 
         // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
         mutable Thread::Mutex m_FatalErrorMutex;

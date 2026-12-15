@@ -106,6 +106,8 @@ namespace NorvesLib::Core::Engine
     void Engine::SetStartupDisplaySettings(const DisplaySettings& settings)
     {
         m_DisplaySettings = SanitizeForWindow(settings, m_MainWindow.get());
+        m_AppliedWindowClientSize = {m_DisplaySettings.ClientWidth, m_DisplaySettings.ClientHeight};
+        std::memcpy(m_AppliedWindowMonitor, m_DisplaySettings.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
     }
 
     const DisplaySettings& Engine::GetDisplaySettings() const
@@ -118,12 +120,12 @@ namespace NorvesLib::Core::Engine
         auto* window = m_MainWindow.get();
         const DisplaySettings next = SanitizeForWindow(settings, window);
         bool bSuccess = true;
-        if (window && (next.Mode != m_DisplaySettings.Mode ||
-                       next.ClientWidth != m_DisplaySettings.ClientWidth ||
-                       next.ClientHeight != m_DisplaySettings.ClientHeight ||
-                       !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_DisplaySettings.MonitorDeviceName) ||
-                       window->GetWindowMode() != next.Mode))
+        if (window)
         {
+            const bool bModeChanged = window->GetWindowMode() != next.Mode;
+            const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_AppliedWindowMonitor);
+            const ClientSize nextSize{next.ClientWidth, next.ClientHeight};
+            const bool bSizeChanged = nextSize != m_AppliedWindowClientSize;
             const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
             {
                 if (!bSucceeded)
@@ -133,16 +135,30 @@ namespace NorvesLib::Core::Engine
                 }
             };
 
-            if (next.Mode == WindowMode::Windowed)
+            // ウィンドウ表示に戻すときは移動前に保存した配置を復元し、ボーダレスには移動後に切り替える。
+            if (bModeChanged && next.Mode == WindowMode::Windowed)
             {
                 recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Windowed));
-                recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
-                // 移動先で DPI が変わっても、指定した物理 px の大きさになるように最後に設定する。
-                recordResult("SetClientSize", window->SetClientSize(next.ClientWidth, next.ClientHeight));
             }
-            else
+            if (bSuccess && (bModeChanged || bMonitorChanged))
             {
                 recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
+                if (bSuccess)
+                {
+                    std::memcpy(m_AppliedWindowMonitor, next.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+                }
+            }
+            if (bSuccess && next.Mode == WindowMode::Windowed && (bSizeChanged || bMonitorChanged))
+            {
+                // 移動先の DPI が違っても指定した物理 px に合わせる。表示方式だけを戻すときは最大化を保つ。
+                recordResult("SetClientSize", window->SetClientSize(next.ClientWidth, next.ClientHeight));
+                if (bSuccess)
+                {
+                    m_AppliedWindowClientSize = nextSize;
+                }
+            }
+            if (bSuccess && bModeChanged && next.Mode == WindowMode::Borderless)
+            {
                 recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Borderless));
             }
         }
