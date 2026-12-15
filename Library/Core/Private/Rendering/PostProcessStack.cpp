@@ -36,6 +36,8 @@ namespace NorvesLib::Core::Rendering
     {
         // スタックの初期化時は無効なパスも初期化し、以降は有効なパスだけを初期化する。
         // 有効なパスの初期化失敗は呼び出し元へ返し、無効なパスの失敗は警告して処理を続ける。
+        // パスの Initialize が投げた例外は、無効なパスでもここでは捕まえず、呼び出し元へ伝える。
+        // ウォームアップでは後始末を終えてから、通常のフレームでは RenderThread で致命的なエラーとして扱う。
         for (auto &pass : m_Passes)
         {
             if (!pass || pass->IsInitialized() || (m_bInitialized && !pass->IsEnabled()))

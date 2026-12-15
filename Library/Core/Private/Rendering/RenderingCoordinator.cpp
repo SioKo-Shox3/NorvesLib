@@ -5162,6 +5162,9 @@ namespace NorvesLib::Core::Rendering
         const bool bSavedTAA = m_MainSceneView->IsTemporalAAForced();
         const double savedLastFrameTime = m_LastFrameTime;
         const double savedTotalTime = m_TotalTime;
+        // ウォームアップ中の BeginFrame がゲームの時間を上書きし、保留中の差分を消すため、両方を退避する。
+        const double savedGameTime = m_GameTime;
+        const float savedPendingGameDeltaTime = m_PendingGameDeltaTime;
         const bool bSavedFixedTimePending = m_bFixedFrameTimePending;
         const auto savedStats = m_GameThreadStats;
 
@@ -5359,6 +5362,8 @@ namespace NorvesLib::Core::Rendering
         m_MainSceneView->SetTemporalAAForced(bSavedTAA);
         m_LastFrameTime = savedLastFrameTime;
         m_TotalTime = savedTotalTime;
+        m_GameTime = savedGameTime;
+        m_PendingGameDeltaTime = savedPendingGameDeltaTime;
         m_bFixedFrameTimePending = bSavedFixedTimePending;
         m_GameThreadStats = savedStats;
         m_bWarmupFrameInProgress = false;
