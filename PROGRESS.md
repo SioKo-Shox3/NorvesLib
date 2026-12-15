@@ -15762,3 +15762,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る。
 - Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
 - Notes: この PC はディスクの空きが約 1 GB まで減っていたため、全単位の着地の後、このタスクの単位の作業ツリー（`.slots/NorvesLib-9-u1`〜`-u3`）のビルドの生成物（`build/`）を消して、ImGui を切った構成の全体のビルドの場所を空けた。`build-noimgui/` はリポジトリのローカルの除外設定（`.git/info/exclude`）に足した（コミットされない）。
+
+## G14-GR67-EDITOR-UI 評価が成立しなかった完了の取り直し（2026-12-15、run 20261215-080021 の反復 1、完了）
+- Done: 実装は足していない。前の実行（run 20261214-094007）は全単位の着地と verify の後に Claude の利用枠の上限（429）で終わり、評価が行われなかったため、ランナーが `status` を `doing` に戻していた。前の verify の時点（8ab2c7ecd）から HEAD（d57294684）までの差分は `TASKS.md` と `PROGRESS.md` だけで、コードは同じ。
+- 確かめ: この実行枠で `units.mjs verify` を回し直し、verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head d5729468・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（350 段）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（初回の全体ビルド 936 段）までリンクし、どちらも `error:` の行 0 件。OFF の構成の `CMakeCache.txt` は `NORVES_ENABLE_IMGUI:BOOL=OFF`。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: 前の節と同じ（`Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る）。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
