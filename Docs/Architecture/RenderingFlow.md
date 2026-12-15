@@ -214,7 +214,7 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 標準の拡張版 VS は `TransformVertexTangent` で接線の xyz をワールド空間に変換してから正規化し、w はそのまま FS に渡す。入力に有効な接線がない場合や、変換後の接線を正規化できない場合（長さが 0 の場合など）は 4 成分すべてを 0 にする。スキンではワールド変換の前に、各ボーンの位置行列から平行移動を除いて接線を変換し、重み付き平均を求める。頂点色はリニアのまま、UV1 もそのまま FS に渡す。
 
-`Common/GBufferFragment.glsl` は接線の有無で分岐する前に、`QueryCotangentDerivatives` で基底に使うワールド位置と元の UV0 の画面微分を 1 回だけ取る。拡張があり、補間した接線 `t` が `HasVertexTangent(t)` を満たせば `BuildVertexTangentFrame` で頂点の接線から基底を組む。それ以外は `BuildCotangentFrame` で微分から余接フレームを組む。視差遮蔽マッピング（POM）と法線マップはこのどちらか一方の基底（TBN）を共用する。頂点の接線を使う場合は、表側の法線を正規化した `N` と `T = normalize(t.xyz)` から `B = -cross(N, T) * sign(t.w)` を求める。glTF・NVMESH の規約で保存した w を使うと、`cross(N, T) * w` は v が減る向きを指す（[NVMESHv0.md](NVMESHv0.md)）。エンジンの接線空間では、余接フレーム、POM、可視バッファの解決と同じく `T = +∂P/∂u`、`B = +∂P/∂v` の向きにそろえるため、B の符号を反転する。裏面では余接フレームと同じく N だけを反転する。可視バッファの解決では現在、微分から余接フレームを組む。この処理を含め、ほかの経路で頂点の接線を読む場合も同じ規約に従う。
+`Common/GBufferFragment.glsl` は接線の有無で分岐する前に、`QueryCotangentDerivatives` で基底に使うワールド位置と元の UV0 の画面微分を 1 回だけ取る。拡張があり、補間した接線 `t` が `HasVertexTangent(t)` を満たせば `BuildVertexTangentFrame` で頂点の接線から基底を組む。それ以外は `BuildCotangentFrame` で微分から余接フレームを組む。視差遮蔽マッピング（POM）と法線マップはこのどちらか一方の基底（TBN）を共用する。頂点の接線を使う場合は、表側の法線を正規化した `N` と `T = normalize(t.xyz)` から `B = -cross(N, T) * sign(t.w)` を求める。glTF・NVMESH の規約で保存した w を使うと、`cross(N, T) * w` は v が減る向きを指す（[NVMESHv0.md](NVMESHv0.md)）。エンジンの接線空間では、余接フレーム、POM、可視バッファの解決と同じく `T = +∂P/∂u`、`B = +∂P/∂v` の向きにそろえるため、B の符号を反転する。裏面では余接フレームと同じく N だけを反転する。可視バッファの解決でも、頂点の接線を使うときは同じ規約に従う。
 
 ### ファイルごとの varying の location
 
@@ -265,7 +265,31 @@ GameThread は `RenderWorld::RegisterGBufferProgram(GBufferProgramDesc)` に名�
 
 拡張の入出力がそろったスキンの dispatch だけが `skinning_compute_ext.comp` を使う。binding 6 の `SourceExtras` から読み、接線の xyz をスキニングしてワールド空間に変換し、w・色・UV1 を保って binding 7 の `ExtraVertices` に書く。w が 0 なら接線の 4 成分をすべて 0 にする。出力は現在のフレーム分だけで、入力の頂点 i を通常の出力と同じ `VertexBase + i` に置く。拡張のないスキンは同じフレームでも `skinning_compute.comp` を使い、拡張の出力には書き込まない。
 
-`SkinningComputeInstance::bHasVertexExtra` は出力の有無を示す。`ExtraVertexAddress` は出力バッファのデバイスアドレスに `VertexBase × 16` バイトを足した値で、出力またはデバイスアドレスがなければ 0 になる。可視バッファと RT は現在この拡張出力を読まない。ラスタの GBuffer は VS でスキニングする。
+`SkinningComputeInstance::bHasVertexExtra` は出力の有無を示す。`ExtraVertexAddress` は出力バッファのデバイスアドレスに `VertexBase × 16` バイトを足した値で、出力またはデバイスアドレスがなければ 0 になる。可視バッファの解決はこの拡張出力を読む。RT は読まない。ラスタの GBuffer は VS でスキニングする。
+
+### MegaGeometry と可視バッファの拡張の頂点
+
+MegaGeometry は共有プールの同じバッファ（塊）に、メッシュが常駐する区画と、必要に応じて読み込むページごとの区画を確保する。各区画の末尾に 16 バイト境界から始まる小区画を設け、その区画の頂点と同じ順に `MeshVertexExtra`（接線・頂点色・UV1、1 頂点 16 バイト）を並べる。拡張のないメッシュでは小区画も整列用の余白も設けず、区画の大きさは変わらない。
+
+クラスタの記録にある `GPUClusterData::ExtraVertexBias` は、頂点番号から拡張の位置を求めるための補正値である。`MEGA_EXTRA_VERTEX_BIAS_NONE`（`0x80000000`）は拡張がないことを示す。メッシュの先頭の頂点番号を `meshVB`（`VertexBufferOffsetBytes / 32`）とすると、塊の先頭から数えた頂点番号 `n` は `meshVB` にクラスタの `VertexOffset` とインデックスの値を足したものになる。拡張があれば、その位置は塊の先頭から `16 × (n + meshVB + ExtraVertexBias)` バイトである。
+
+カリングで描画コマンドを直接書き出す `EmitDrawCommand` と、可視クラスタを詰めて書き出す `mega_bin_scatter.comp` は、どちらも `ComputeDrawExtraWord` でコマンドごとの補正値を求める。書き込み先は `MegaGeometryPass` の `m_DrawExtraBuffer`（カリングの set 0 binding 27）で、`drawInfos` と同じ添字 `c` で 32 ビットの値を 1 つずつ書く。`drawExtras[c]` は拡張があれば `meshVB + ExtraVertexBias`、なければ `MEGA_DRAW_EXTRA_NONE`（`0xFFFFFFFF`）となる。
+
+GBuffer のラスタで `MegaGeometryPass` が拡張版のパイプラインを選ぶのは、拡張を持つメッシュを含む描画区間だけである。VS は `megageometry_ext.vert`、FS は通常時に `megageometry_ext.frag`、LOD 遷移時に `megageometry_crossfade_ext.frag` を使う。視界確保の区間とデバッグ表示、対応する拡張版を作れなかった場合には、拡張を読まないパイプラインを使う。
+
+頂点配列から拡張までの距離は区画ごとに違うため、区間全体に共通の第 2 頂点入力を設定できない。そこで拡張版の VS は set 0 binding 29 で `drawExtras[c]` を読み、拡張があれば塊の記憶域の先頭から `16 × (n + drawExtras[c])` バイトの位置を読む。FS に渡す location は 13 がワールド接線と符号、14 が頂点色、15 が UV1 である。同じ区間でも拡張のないコマンドでは接線を 0、頂点色を白、UV1 を 0 とする。
+
+可視バッファの ID を描く `visbuffer_mega.vert` は頂点属性のうち位置だけを読む。拡張を読むのは、画素の ID から三角形を特定して材質を解決する段階である。描画の記録 `DrawRecord` は 64 バイトのまま、別の表 `VisBuffer_ExtraVertexAddresses` に記録番号ごとに 8 バイトのアドレス `A` を置く。`A` が 0 なら拡張はない。0 でなければ、位置と同じ頂点番号 `n`（インデックスの値 + 記録の `VertexBase`）を使って `A + 16 × n` から拡張を読む。
+
+| 描画の種類 | アドレスの書き手 | 拡張があるときの `A` |
+| --- | --- | --- |
+| 通常のメッシュ | CPU が描画の記録と同じ順に転送 | `ProceduralMeshGPUData::ExtraVertexBuffer` の先頭アドレス |
+| スキン | CPU が描画の記録と同じ順に転送 | 計算スキニングの拡張出力のうち、そのインスタンスの先頭を指す `SkinningComputeInstance::ExtraVertexAddress` |
+| MegaGeometry | `visbuffer_records.comp` が set 0 binding 9 で `drawExtras` を読み、binding 10 で表に書く | 塊の先頭アドレス + `16 × drawExtras[c]`。塊の先頭アドレスが 0 なら 0 |
+
+`VisibilityResolvePass` は計算スキニングの拡張出力があるフレームに限り、RenderGraph に `SkinningExtraVertices` の読み取りを宣言する。`Common/VisibilityResolve.glsl` は set 0 binding 42 でアドレスの表を引く。`A` が 0 でなければ三角形の 3 頂点の接線を読み、ワールド空間で補間する。スキンの接線はすでにワールド空間にある。補間した接線が `HasVertexTangent` を満たすときだけ、ラスタと同じ `BuildVertexTangentFrame` で基底を組む。拡張のない画素や接線が無効な画素では、従来どおり `VisCotangentFrame` でワールド位置と UV0 の微分から求めた余接フレームを使う。
+
+RT の BLAS とパストレーサーは第 1 ストリームの頂点（1 頂点 32 バイト）だけを読み、拡張を参照しない。
 
 ### 方向光の影と RT
 
