@@ -8936,16 +8936,17 @@
 - notes: ロードマップ 2864 行、要件 `#### GR67` の設計案の 1・4・5。編集モデルを ImGui から離すのは、操作列と保存・読込の往復を CPU だけの試験で固定するため（要件の設計案）。Bezier のハンドルを曲線として編集する画面・複数選択のコピー貼付の拡張・ノンリニアの編集は v2 で非ゴール（ロードマップ 2873 行）。ここのコピー貼付は単一の選択の範囲まで。編集の状態（選択・ズーム・折りたたみ）は保存しない。試験を足す理由: Undo の世代の取り違えと canonical の崩れは、保存の差分（git diff）が読めなくなる形で黙って起きる。
 
 ## G14-GR67-EDITOR-UI: ImGui のカットシーンの編集の道具（スクラブ・レーンとキー・インスペクタ・カメラの取り込み・原子的な保存・ホットリロード）を足す
-- status: blocked
+- status: todo
 - after: G14-GR67-EDIT-MODEL, G14-GR66-GAMEMODE, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME
 - gr: GR67
 - needs-gr: GR76
-- done-when: 次の 3 件を満たす。(1) 「キー: 現在のカメラ」で、カメラのトラックを明示して選んでいないとき、書き込み先のトラックをスナップ前の再生ヘッドの tick(プレビューが `CutscenePlayer::Seek` に渡すのと同じ値)で決める。順と規則は `TimelineEvaluator::EvaluateCamera` と同じにする(プレビューに出ているカメラのトラックだけを見て、ショットの始めと終わりの tick を含める)。そのトラックの中で、スナップ後の tick を含むショットに書く。そのトラックにスナップ後の tick を含むショットが無ければ、ほかのトラックへは書かず「再生ヘッドの位置にショットがありません」を出す。ボタンを押したときと書き込むときは同じ探し方を使う。例: 第 2 ショットを別のトラックへ移し、カメラのトラックを選ばず、スナップをオンにして 96001 tick に置いたとき、96000 tick を終端に含む 1 本目ではなく、プレビューで有効な 2 本目に書く。(2) 文書を置き換えたとき(外部更新の取り込みで `ReloadFrom` が Reloaded を返したとき、および再読込の `LoadDocument` で読み込めたとき)、`TrackFlags`(有効・ロック・ソロ)を添字のまま使わない。新旧のトラックを種別と名前で対応付けて設定を移す(同じ種別と名前が複数あれば出てくる順で対応させる)。対応の無いトラックは既定の値にする。例: 未保存の編集が無い `showcase_basic` で `crate_move` をロックし、別のエディタで直前の `story_events` だけを消して保存しても、取り込んだ後も `crate_move` はロックされたまま。末尾へのトラックの追加とその取り消しでは、今のとおり配列の長さだけを変える。(3) verify の 3 本が通る。
+- done-when: 次の 3 件を満たす。(1) 文書を置き換えたとき（外部の変更の取り込みで `ReloadFrom` が Reloaded を返したとき、および再読込の `LoadDocument` で読み込めたとき）、`SelectedTrack` を `TrackFlags` と同じ対応（種別と名前。同じものが複数あれば出てくる順）で新しい添字へ移し、対応先が無ければ -1 にする。例: `showcase_basic` で `hero_move` を選び、別のエディタで `main_camera` の直後に `second_camera` を足して第 2 ショットを移し、保存したものを取り込む。このとき選択は `hero_move` の新しい添字へ移り、カメラのトラックを選んでいない扱いのまま、「キー: 現在のカメラ」はプレビューで有効な 1 本目に書く。(2) `CutsceneEditorViewport::WriteCameraKey` で、ショットが無いこと（`shot < 0`）をロックより先に判定する。書き込み先のトラックが決まっても、スナップ後の tick を含むショットがそのトラックに無ければ、ロック中かどうかに関わらず「再生ヘッドの位置にショットがありません」を出して何も書かない。(3) verify の 3 本が通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake -S . -B build-noimgui -DNORVES_ENABLE_IMGUI=OFF`
 - verify: `cmake --build build-noimgui --config Debug --target Game -- /m:1`
 - paths: Game/Cutscene, Game/GameModes/CinematicShowcase, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Game/CMakeLists.txt, Library/Modules/Cinematic, Docs/Cinematic/CutsceneEditorChecklist.md, TASKS.md, PROGRESS.md
 - weight: heavy
+- effort: xhigh
 - notes: 選定課題 G14-S10（道具のビルドの構成。ロードマップ 4574 行）は推奨の (a) を採る: `NORVES_ENABLE_IMGUI` のビルドだけにし、出荷のビルドは OFF のまま道具のコードを空の TU にする。理由: 前例（DirectionalLightEditSubRoutine）と同じで、別の構成を足すとビルドの組み合わせが増える。絶対規則 8（Release にデバッグの機能を入れない）とも合う。ロードマップ 2864-2865 行、要件 `#### GR67` の設計案の 2〜6。`needs-gr: GR76` は原子的な書き込み（G8-GR76-SAVE-STORAGE の WriteFileAtomic。`SceneSerializer::SaveToFile` は一時ファイルを経ない、要件の根拠）を使うため。G8 の関数の名前・置き場が違えば実物に合わせる。`build-noimgui` は OFF の構成の確かめのための別のビルドの置き場（初回は全体のビルドで時間が掛かる）。起動しての確かめ（台本と手動の表の実施）は G14-GR67-EDITOR-CHECK。共有のファイル（GameApplicationHandler.cpp）は差分を引数の解析の数行に絞る。危険地帯（アクターの借用と返却・入力の二重の反応）。評価者を通す。
 
 ## G14-GR67-EDITOR-CHECK: カットシーンの編集の道具を起動して、台本の確かめと手動の確かめの表を 1 回行う
