@@ -676,7 +676,8 @@ namespace Game::GameModes
         }
         const auto sample = SampleQuadrupedPath(m_QuadrupedTime);
         const float groundHeight = QuadrupedGroundHeight(sample.Position);
-        const float bank = std::atan(kQuadrupedSpeed * sample.TurnRate / 9.81f);
+        // 旋回の中心は局所 +X 側にあるので、胴の上をそちらへ倒すために局所 +Z まわりの角度を負にする。
+        const float bank = -std::atan(kQuadrupedSpeed * sample.TurnRate / 9.81f);
         if (std::isfinite(deltaTime) && deltaTime > 0)
         {
             // 胴体だけを滑らかに追従させる。各足の段差と法線への補正は FootIK が担う。
@@ -689,8 +690,8 @@ namespace Game::GameModes
             m_QuadrupedBank = bank;
         }
         quadruped->SetPosition(sample.Position.x, m_QuadrupedHeight, sample.Position.z);
-        // 従来の描画の向きを保つため、局所 +Z を進行方向の鏡写し（X 成分だけ反転）にする。
-        quadruped->SetRotation(M::Quaternion(M::Vector3::UnitY, -sample.Yaw));
+        // 頭が向く局所 +Z を経路の進行方向にそろえる。
+        quadruped->SetRotation(M::Quaternion(M::Vector3::UnitY, sample.Yaw));
         if (auto* animator = quadruped->GetComponent<Component::AnimatorComponent>())
         {
             // 向心加速度と重力の比から旋回の傾きを求め、直線との境目を平滑化する。

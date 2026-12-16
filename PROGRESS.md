@@ -16922,21 +16922,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Grassland でインポスターで描かれる個体(遠くの木や岩)の向きと陰影が、近くのメッシュ描画に切り替わる前後で揃っていること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
-- U1 散布の当たり判定とナビの足跡の回転を描画と同じ共役にそろえる: 着地(直し 0 回)
 
-## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 1)
-- Done: 散布した岩・木の当たり判定(`ScatterSystem.cpp` の当たり判定の個体)とナビの足跡(`NavStaticFootprints.cpp`)に渡す回転を、描画と同じ `QuaternionUtils::Conjugate(InstanceRotation(...))` にした。描画の回転は変えていないので見た目は変わらない。
-- コードを追った確かめ: (1) 平らな地面でヨー 30° の個体は、傾きが単位回転になり、3 か所とも Y 軸まわり −30° の回転になる。局所の +Z を回した X 成分は sin(−30°) = −0.5 で描画と一致する。(2) `slope_follow` が 0 でない岩でも、3 か所とも同じ式 `Conjugate(tilt * yaw)` を使う(ナビ側の `InstanceRotation` は ScatterSystem と同じ中身)ので同じ回転になる。
-- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1090/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[1091/1092] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
-- 人が見るときの見どころ: 岩・木を散布したシーンで、ヨーの付いた細長い岩や木の幹に当たったときの当たり判定と、敵の経路が岩を避ける向きが、見えている形と合っていること。撮影・計測の確かめは回さない決まり。
-- Next: なし。
-- Notes: 単位の作業ツリーでは FreeType のサブモジュールが未展開で、最初の構成が失敗した(コードとは無関係)。
-- U2 共役を Mega の経路の種だけに限り、foliage の種は従来の回転に戻す: 着地(直し 0 回)
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 のうち、`Docs/Architecture/AnimationRuntime.md` のソケットの合成の説明(位置は行列の積、回転は四元数の積。保持物の姿勢は ComposeSocketAttachment の式)と、`Scripts/VerifyBananaPile.py` の回転の説明(`MakeBananaRotation(yaw)` との関係)を今の実装に合わせた。計算の値は変えていない。検算: スクリプトの共役の回転は `MakeBananaRotation` と一致する(yaw=0.7 で確認)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0。
+- Notes: 完了条件のうち `SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` の同じ契約の記述は書き換えていない。今の実装(`SkinnedMeshComponent.cpp` 1069 行)は、所有者のワールドを含む行列を行ごとに分解し、`CreateWorldRowVector` で作り直した行列が元と合わないとき(せん断・反転・退化)に false を返す。現状の説明はこれと合っている。完了条件の「四元数の積で合成する」実装は無いので、そのまま書き換えると説明が実装と食い違う。`AnimationRuntime.md` の MeshToWorld(95 行付近)と共役の境界(5 行付近)は新しい向きと合っているので変えていない。撮影・起動の確かめは回さない決まり。
+- U1 AnimationRuntime.md 冒頭の共役の境界の説明を、二度の共役で元の q が CreateWorldRowVector に渡る今の実装に合わせる: 着地(直し 0 回)
+- Notes: G8-GR17-ENEMY-COMPONENT-P2-P3 は、`TryGetJointWorldTransform` の説明を消せという完了条件が今の実装(合成後の行列を分解し、組み直せなければ false)と食い違うため、判断役に回した(blocked/G8-GR17-ENEMY-COMPONENT-P2-P3.md)。
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 は、AnimationRuntime.md の共役の境界・ソケットの合成順と VerifyBananaPile.py の説明を今の実装に合わせて完了(`TryGetJointWorldTransform` の説明は実装と合っているので変更なし)。Debug の Game のビルドが exit=0。撮影・計測の確かめは回さない決まり。
 
-## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 2)
-- Done: 差し戻しを直した。当たり判定とナビの足跡で共役を使うのを、種の描画の経路(`RenderPath`)が Mega のときだけに限った。Foliage の種の描画(`FoliagePlacement.glsl` の `FoliageRotateYaw`、x' = c·x + s·z)は `InstanceRotation` と同じ向きに回すので、Foliage の種では当たり判定と足跡に `InstanceRotation` をそのまま渡す(反復 1 より前と同じ)。
-- コードを追った確かめ: 平らな地面でヨー 30° のとき、局所の +Z を回した X 成分は、Mega の種で描画・当たり判定・足跡とも −0.5、Foliage の種で 3 か所とも +0.5。`slope_follow` が 0 でない Mega の種(岩)は 3 か所とも `Conjugate(InstanceRotation(value, SlopeFollow))` で同じ回転。
-- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[7/9] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[8/9] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
-- 人が見るときの見どころ: 岩を散布したシーンで、ヨーの付いた細長い岩の当たり判定と敵の経路の避け方が見えている形と合うこと。Foliage の種に衝突形状を付けた場合は、向きが反復 1 より前と同じであること。撮影・計測の確かめは回さない決まり。
+- U1 四足の頭を進む向きにそろえ、旋回の傾きの符号を合わせる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P4(2026-12-16、run 20261216-155231 の反復 1)
+- Done: `AnimationDebugScene::TickQuadruped` の四足の回転を `M::Quaternion(M::Vector3::UnitY, sample.Yaw)` にし、頭(局所 +Z)を進む向きにそろえた。Y 軸まわり θ の回転は局所 +Z を (sin θ, 0, cos θ) へ写すので、開始時の下側半円の中央(Yaw 3π/2、−X へ進む)、上側半円の中央(π/2、+X)、2 本の直線(0 で +Z、π で −Z)の 4 点で向きが進む向きと一致する。向きを直すと曲がる中心が局所 +X 側になるため、`bank` を `-std::atan(...)` にして、胴の上が今と同じく中心の側へ倒れるようにした(上側半円の中央で局所 +X は世界の −Z = `kQuadrupedCenter` の側)。鏡写しのコメントは新しい扱いの日本語の説明に直した。経路・速さ・位置・地面・ピッチ・視線の目標は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`AnimationDebugScene.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P4.verify/verify-1.txt`)。
+- 人が見るときの見どころ: AnimationDebug の四足が、頭を進む向きに向けて周回し、半円では胴の上が周回の内側(中心の側)へ倒れること。
 - Next: なし。
-- Notes: Foliage の描画はヨーだけで傾けないので、`slope_follow` が 0 でない Foliage の種では、当たり判定と足跡にだけ傾きが付く(反復 1 より前からの挙動で、このタスクでは変えていない)。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
