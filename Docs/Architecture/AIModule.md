@@ -414,7 +414,7 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 知覚の記憶
 
-`PerceptionMemory` はサービスが知覚者ごとに保持し、Entity への書き戻しは行わない。`FindMemory(perceiverObjectId)` で借りた記憶は次の固定ステップまで有効で、未登録または初回更新の完了前は `nullptr`。対象の順は `ObjectId`、コライダーの `Index`、`Generation` の昇順とする。刺激源の Entity に結び付かない騒音は `ObjectId = 0` と発生源コライダーで識別する。[PerceptionTypes.h](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h)
+`PerceptionMemory` はサービスが知覚者ごとに保持し、Entity への書き戻しは行わない。知覚の更新を終えた時点の知覚者自身の位置もこの記憶に残す。`FindMemory(perceiverObjectId)` で借りた記憶は次の固定ステップまで有効で、未登録または初回更新の完了前は `nullptr`。対象の順は `ObjectId`、コライダーの `Index`、`Generation` の昇順とする。刺激源の Entity に結び付かない騒音は `ObjectId = 0` と発生源コライダーで識別する。[PerceptionTypes.h](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h)
 
 | 配列 | 並びと内容 |
 |---|---|
@@ -476,7 +476,9 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 判断は個体ごとに 10 Hz で、初回の時刻を個体番号に応じて 0.1 秒未満の範囲でずらす。予定時刻の早い順、同時なら個体番号の小さい順に処理する。1 固定ステップの上限（既定 32 体）を超えた個体は予定時刻を変えずに次の歩に持ち越す。判断に使う経過時間は初回が 0.1 秒、以後は前回からの秒数（上限 1 秒）。表情は判断の番を待つ個体も含め、読み込み済みの全個体で毎固定ステップ更新する。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
-判断中や設定の再読み込み中、終了処理中に、行動の `Enter`、`Update`、`Exit` から `ReloadAnimalArchetypes` や `ReloadArchetype` を呼ぶと、再読み込みを予約する。`ArchetypeName` を変更した場合も同じである。予約した再読み込みは、同じ固定ステップで判断を終えた後、表情を更新する前に行う。ただし、固定ステップの外で予約した分は、次の固定ステップの初め（判断の前）に行う。予約した再読み込みの最中に行動からさらに予約した分は、次の固定ステップに回す。予約時の戻り値は `ReloadAnimalArchetypes` が `0`、`ReloadArchetype` が `true` で、読み込みの成否はまだ分からない。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
+判断中や設定の再読み込み中、終了処理中に、行動の `Enter`、`Update`、`Exit` から `ReloadAnimalArchetypes` や `ReloadArchetype` を呼ぶと、再読み込みを予約する。`OnPropertyApplied` で `ArchetypeName` の変更を受け取った場合も同じである。予約した再読み込みは同じ固定ステップで判断を終えた後、表情を更新する前に行う。ただし、固定ステップの外で予約した分は次の固定ステップの初め（判断の前）に行う。予約した再読み込みの最中に行動からさらに予約した分は、次の固定ステップに回す。予約時の戻り値は `ReloadAnimalArchetypes` が `0`、`ReloadArchetype` が `true` で、読み込みの成否はまだ分からない。
+
+`ArchetypeName` プロパティに名前を直接代入すると、`BrainSystem` は次の固定ステップの初めにその名前で再読み込みを予約する。判断を始める前に個体ごとに登録を確かめ、登録が残っている個体にだけ設定を適用する。このとき呼ばれる `Exit` から他の個体の脳を外してもよい。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 黒板に書く値
 
@@ -492,9 +494,9 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Perception.<slot>.LastKnownPos` | `Vector3` | 最後に分かったワールド位置（m）。位置が不明ならキーを消す。 |
 | `Perception.<slot>.HasLastKnownPos` | `Bool` | 最終既知位置を使えるか。 |
 | `Perception.<slot>.SinceSeconds` | `Float` | 最後に対象を感じてからの秒数。記憶に無ければ `1e6`。 |
-| `Target.<slot>.Distance` | `Float` | 最終既知位置までの水平距離（m）。不明なら −1。 |
+| `Target.<slot>.Distance` | `Float` | 判断時の自分の位置から対象の最終既知位置までの水平距離（m）。不明なら −1。 |
 | `Target.<slot>.Speed` | `Float` | 最終既知位置の変化から求めた対象の水平の速さ（m/s）。 |
-| `Target.<slot>.ApproachSpeed` | `Float` | 水平距離が縮まる速さ（m/s）。近づく向きが正。 |
+| `Target.<slot>.ApproachSpeed` | `Float` | 観測ごとに測った自分と対象の水平距離が縮まる速さ（m/s）。近づく向きが正。 |
 | `Target.<slot>.StillSeconds` | `Float` | 同じ対象の速さが 0.2 m/s 未満で続いた秒数。 |
 | `Target.<slot>.Entity` | `Entity` | 割り当てた対象のハンドル。 |
 | `Noise.Heard` | `Bool` | 判断に使う経過時間内に強さが正の音を聞いたか。 |
@@ -506,7 +508,9 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Self.TimeInState` | `Float` | 今の行動を始めてから前回の判断までの秒数。 |
 | `Self.Speed` | `Float` | 自分の操舵速度の水平成分の大きさ（m/s）。操舵の部品が無ければ 0。 |
 
-`Target.<slot>.Speed` と `Target.<slot>.ApproachSpeed` は、判断時に知覚の記憶が新しくなっているときだけ計算する。前回と今回の両方の観測で同じ対象が見えていれば、対象の水平移動量と対象までの水平距離の減少量を、それぞれ前の観測からの経過秒数で割る。新しい観測が無い判断では前の値を保つ。これにより、知覚より判断の周期が短くても速さを過大に見積もらずに済む。
+`Target.<slot>.Speed` と `Target.<slot>.ApproachSpeed` は判断時に知覚の記憶が新しくなっているときだけ計算する。新しい観測が無い判断では前の値を保つ。前回と今回の観測で同じ対象が見えていれば、対象の水平移動量を観測の間隔（秒）で割って `Speed` を求める。
+
+接近速度（`ApproachSpeed`）の計算には、観測ごとに [PerceptionMemory](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h) に記録した自分の位置を使う。その位置から同じ時点で観測した対象の位置までの水平距離を求め、前回の水平距離から今回の水平距離を引いて、観測の時刻差（秒）で割る。自分が動いていても、知覚と判断の周期のずれで接近速度を過大に見積もることはない。
 
 初回の観測や、前回か今回のどちらかで対象が見えなかった場合は、両方の値を 0 にする。見失っている間の移動は、再び見えたときの速さに含めない。対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
@@ -546,6 +550,8 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 要求を拒否されたら待機を要求する。速度倍率（`SpeedScale`）は要求を出し直すかどうかにかかわらず、判断のたびに 0.1～2 に収めて基準の最高速度に掛ける。緊急度（`Urgency`）は操舵に渡さない。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
 `ArchetypeName` を空にしたときや脳を外したときは、脳が最後に出した操舵の要求がまだ有効な場合だけ待機に切り替える。指定した設定を読み込めずに行動が止まったときも、同じ条件で待機に切り替える。指定した名前の設定がない場合や、行動を作れない場合がこれに当たる。脳の要求より後に操舵の部品が別の要求を受理していれば、その要求を保つ。[SteeringAgentComponent.h](../../Library/Modules/AI/Public/AI/Steering/SteeringAgentComponent.h)
+
+`BrainSystem` は設定を再読み込みしても、脳が最後に出した操舵の要求の記録を次の要求まで保つ。再読み込み直後、次の判断の前に `ArchetypeName` を空にして行動を終えた場合も、その要求がまだ有効なら待機に切り替える。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 好感と距離・表情の関係
 
@@ -644,6 +650,8 @@ Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLower
 全体を読み直すときは、個体ごとに最後に入っていた親と子の名前を覚えておく。次の判断までに何度読み直しても、新しい定義に同じ名前が残っていれば、次の判断でその親と子に入り直す。親が消えたら初期の親から、子だけが消えたらその親の初期の子から始める。好感の現在値は保ち、葉の経過時間は入り直したときに 0 に戻す。
 
 判断中に行動の `Enter`、`Update`、`Exit` から状態機械の停止（`Shutdown`）や再構築（`Rebuild`）を呼び出しても、古い状態はその判断が終わるまで解放しない。[BehaviorMachine.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp)
+
+行動の `Enter`、`Update`、`Exit` から自分や他の個体の `AnimalBrainComponent` を外してよい。`BrainSystem` はその行動の呼び出しが戻るまで、脳を外された個体の判断に使う状態を保つ。脳を外した後にその個体の行動が出した操舵の要求と表情は捨てる。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 追従のスモーク場面
 
