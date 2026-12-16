@@ -6726,6 +6726,7 @@ namespace Game
             [mapCapture = &m_MapCapture, viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath,
              pathTime = m_CameraPathTime, bPathPlay = m_bCameraPathPlay, pauseMenu = &m_PauseMenu,
              viewSwitch = &m_SceneViewSwitch, arguments = m_AssetPreviewArguments, reportPath = m_SceneReportPath,
+             lateCameraSlot,
              getSkeletalRuntime = [this]() -> SkeletalAssetRuntime*
              {
                  if (!m_AssetSystemSnapshot || !NorvesLib::Core::Engine::GEngine)
@@ -6752,6 +6753,7 @@ namespace Game
                 mode->GetData().m_pViewSwitch = viewSwitch;
                 mode->GetData().m_Arguments = arguments;
                 mode->GetData().m_SceneReportPath = reportPath;
+                mode->GetData().m_LateCameraSlot = lateCameraSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
             });

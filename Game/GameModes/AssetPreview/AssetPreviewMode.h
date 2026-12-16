@@ -15,6 +15,7 @@
 // --scene-report=<path> に読み込めなかった資産とクリップを追記する。
 // ---------------------------------------------------------------------------
 
+#include "CameraLateUpdate.h"
 #include "Core/Public/Container/PointerTypes.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
@@ -24,6 +25,7 @@
 #include "Core/Public/Rendering/MaterialTypes.h"
 #include "Core/Public/Rendering/RenderTypes.h"
 #include "Core/Public/Thread/Atomic.h"
+#include "GameModes/AssetPreview/AssetPreviewInstance.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
 #include "GameModes/AssetPreview/AssetPreviewSkeletal.h"
 #include "Pause/PauseMenu.h"
@@ -65,6 +67,11 @@ namespace Game::GameModes
         uint32_t m_TickCount = 0;
         NorvesLib::Core::Container::VariableArray<AssetPreviewModelLoad> m_ModelLoads;
         AssetPreviewSkeletalLoads m_SkeletalLoads;
+        NorvesLib::Core::Container::VariableArray<AssetPreviewInstance> m_Instances;
+        NorvesLib::Core::Container::TWeakPtr<Game::CameraLateUpdateSlot> m_LateCameraSlot;
+        NorvesLib::Core::Container::TSharedPtr<Game::CameraLateUpdateBinding> m_SkeletonLinesBinding;
+        bool m_bSkeletonLines = false;
+        bool m_bRestoreDebugDrawSuppression = false;
         // ヘッダ利用側へ Private の定義を公開せず、完全型がある実装側で生成・解放する。
         NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::ResourceIO::SkinnedMaterialBuilder> m_MaterialBuilder;
         NorvesLib::Core::Rendering::MaterialHandle m_FallbackMaterial;

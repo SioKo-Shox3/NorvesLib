@@ -1,0 +1,54 @@
+﻿#pragma once
+
+#include "Core/Public/Debug/DebugConfig.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+
+#include "Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h"
+#include "GameModes/AssetPreview/AssetViewerModel.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace NorvesLib::Core
+{
+    class World;
+    namespace Component
+    {
+        class SkinnedMeshComponent;
+    }
+}
+
+namespace Game::GameModes
+{
+    /// 配置に成功した資産の記録。親と子の寿命はモードのスコープが管理する。
+    struct AssetPreviewInstance
+    {
+        bool bSkeletal = false;
+        NorvesLib::Core::Container::String Path;
+        uint64_t ParentId = 0;
+        uint64_t ChildId = 0;
+
+        // 静的モデルの描画データと読み込み時間を引くためのキー。
+        NorvesLib::Core::Rendering::MegaGeometry::MegaMeshHandle MegaMesh;
+        uint32_t RequestId = 0;
+
+        // 骨格つき資産だけが使う。添字は AssetPreviewSkeletalLoads::GetResults() に対応する。
+        size_t SkeletalResultIndex = 0;
+        NorvesLib::Core::Container::VariableArray<AssetViewerBonePair> BonePairs;
+
+        float TurntableDegreesPerSecond = 0.0f;
+        bool bTurntablePaused = false;
+        float TurntableAngleDegrees = 0.0f;
+
+        NorvesLib::Core::Component::SkinnedMeshComponent* ResolveSkinnedMesh(NorvesLib::Core::World& world) const;
+    };
+
+    void TickAssetPreviewTurntables(NorvesLib::Core::World& world,
+                                    NorvesLib::Core::Container::Span<AssetPreviewInstance> instances, float deltaTime);
+
+    /// 姿勢の評価が終わった後にゲームスレッドで呼ぶ。
+    void DrawAssetPreviewSkeletonLines(NorvesLib::Core::Container::Span<const AssetPreviewInstance> instances);
+} // namespace Game::GameModes
+
+#endif

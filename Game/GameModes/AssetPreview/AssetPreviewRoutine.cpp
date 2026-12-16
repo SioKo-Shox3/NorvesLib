@@ -7,6 +7,7 @@
 #include "Core/Public/Component/CameraComponent.h"
 #include "Core/Public/Component/MegaGeometryComponent.h"
 #include "Core/Public/Component/MeshComponent.h"
+#include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
@@ -27,6 +28,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::Container;
@@ -376,26 +378,56 @@ namespace Game::GameModes
                 return;
             }
 
+            data.m_Instances.reserve(placements.size());
             for (size_t i = 0; i < placements.size(); ++i)
             {
                 const Placement& placement = placements[i];
                 const Math::Vector3& position = positions[i];
                 const String& path = placement.bSkeletal ? skeletal[placement.Index].Path :
                                                            data.m_ModelLoads[placement.Index].m_Path;
-                bool bAttached = false;
+                Entity* parent = ctx.ScopeRef.SpawnObject<Entity>();
+                if (!parent)
+                {
+                    ReportMissing(data, path, "placement_failed");
+                    continue;
+                }
+                // 境界の中心を床に投影し、回転前の子のワールド位置が position になるようにする。
+                const Math::Vector3 center = placement.Bounds.Min * 0.5f + placement.Bounds.Max * 0.5f;
+                const Math::Vector3 pivot(position.x + center.x, 0.0f, position.z + center.z);
+                parent->SetPosition(pivot);
+                const Math::Vector3 localPosition = position - pivot;
+
+                AssetPreviewInstance instance;
+                instance.bSkeletal = placement.bSkeletal;
+                instance.Path = path;
+                instance.ParentId = parent->GetObjectId();
+                if (data.m_Arguments.bTurntableSpecified)
+                {
+                    instance.TurntableDegreesPerSecond = data.m_Arguments.TurntableDegreesPerSecond;
+                }
                 if (placement.bSkeletal)
                 {
-                    bAttached = AttachAssetPreviewSkeletal(ctx, *data.m_MaterialBuilder, skeletal[placement.Index],
-                                                          data.m_FallbackMaterial, position,
-                                                          data.m_Arguments.TimeSeconds) != nullptr;
+                    const auto& result = skeletal[placement.Index];
+                    auto* component = AttachAssetPreviewSkeletal(ctx, *data.m_MaterialBuilder, result,
+                                                                data.m_FallbackMaterial, localPosition,
+                                                                data.m_Arguments.TimeSeconds, parent);
+                    if (component)
+                    {
+                        instance.ChildId = component->GetOwnerId();
+                        instance.SkeletalResultIndex = placement.Index;
+                        if (const auto& skeleton = result.Asset->GetSkeleton())
+                        {
+                            BuildAssetViewerBonePairs(skeleton->GetPoseRuntime().Parents, instance.BonePairs);
+                        }
+                    }
                 }
                 else
                 {
                     AssetPreviewModelLoad& load = data.m_ModelLoads[placement.Index];
-                    Entity* entity = ctx.ScopeRef.SpawnObject<Entity>();
+                    Entity* entity = ctx.ScopeRef.SpawnObject<Entity>(parent);
                     if (entity != nullptr)
                     {
-                        entity->SetPosition(position);
+                        entity->SetLocalPosition(localPosition);
                         auto* component = ctx.WorldRef.CreateComponent<Component::MegaGeometryComponent>(entity);
                         if (component != nullptr)
                         {
@@ -403,15 +435,18 @@ namespace Game::GameModes
                             component->SetCastShadow(true);
                             ctx.ScopeRef.TrackModel(load.m_State->m_Handle);
                             load.m_State->m_Handle = ModelHandle::Invalid();
-                            bAttached = true;
+                            instance.ChildId = entity->GetObjectId();
+                            instance.MegaMesh = placement.MegaMesh;
+                            instance.RequestId = load.m_RequestId;
                         }
                     }
                 }
-                if (!bAttached)
+                if (instance.ChildId == 0)
                 {
                     ReportMissing(data, path, "placement_failed");
                     continue;
                 }
+                data.m_Instances.push_back(std::move(instance));
                 if (!SpawnOrigin(ctx, data, position))
                 {
                     ReportMissing(data, path, "origin_marker_failed");
@@ -526,6 +561,22 @@ namespace Game::GameModes
         {
             LOG_WARNING_F("ASSET_PREVIEW_EMPTY --asset-preview-model・--asset-preview-skeletal で資産を指定してください");
         }
+
+        data.m_Instances.clear();
+        data.m_bSkeletonLines = data.m_Arguments.bSkeletonLines;
+        // 予約先は弱参照だけを持ち、Leave で束縛を破棄してから記録を解放する。
+        data.m_SkeletonLinesBinding = MakeShared<Game::CameraLateUpdateBinding>();
+        data.m_SkeletonLinesBinding->Callback = Delegate<void, float>([&data](float)
+        {
+            DrawAssetPreviewSkeletonLines(data.m_Instances);
+        });
+
+        auto& draw = GEngine.GetDebugDraw();
+        data.m_bRestoreDebugDrawSuppression = data.m_bSkeletonLines && draw.IsSuppressed();
+        if (data.m_bRestoreDebugDrawSuppression)
+        {
+            draw.SetSuppressed(false);
+        }
         return GameModeEnterResult::Succeeded;
     }
 
@@ -542,6 +593,18 @@ namespace Game::GameModes
         {
             PlaceAssets(ctx, data);
         }
+        if (data.m_bPlaced)
+        {
+            TickAssetPreviewTurntables(ctx.WorldRef, data.m_Instances, deltaTime);
+            // World がこのフレームの姿勢を評価した後で関節の位置を読む。
+            if (data.m_bSkeletonLines)
+            {
+                if (auto slot = data.m_LateCameraSlot.lock())
+                {
+                    slot->Arm(data.m_SkeletonLinesBinding);
+                }
+            }
+        }
         data.m_bReady = data.m_TickCount >= kReadyTickCount && data.m_bPlaced && !data.m_Rig.IsScriptRunning();
         if (data.m_bReady)
         {
@@ -552,6 +615,13 @@ namespace Game::GameModes
 
     void AssetPreviewRoutine::Leave(GameModeContext& ctx, AssetPreviewData& data, GameModeExitReason)
     {
+        data.m_SkeletonLinesBinding.reset();
+        if (data.m_bRestoreDebugDrawSuppression)
+        {
+            GEngine.GetDebugDraw().SetSuppressed(true);
+            data.m_bRestoreDebugDrawSuppression = false;
+        }
+        data.m_Instances.clear();
         Game::Scenes::EndSceneAssembly(ctx.EngineRef);
         data.m_Rig.Leave(ctx);
         auto& mega = ctx.RenderResourcesRef.MegaGeometry();
