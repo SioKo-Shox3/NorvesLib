@@ -1,7 +1,9 @@
-﻿#include "AI/Steering/SteeringAgentComponent.h"
+﻿// 個体の移動要求を受け付け、操舵の設定と運動の部品を管理する。
+#include "AI/Steering/SteeringAgentComponent.h"
 
 #include "AI/AIModule.h"
 #include "AI/Motor/AnimalMotor.h"
+#include "AI/Steering/FlockSettings.h"
 #include "Module/ModuleRegistry.h"
 
 #include <cmath>
@@ -141,6 +143,21 @@ namespace NorvesLib::Modules::AI
         {
             GetOrCreateMotor().SetParams(module->GetLocomotionProfile(MotorProfilePath.Get()));
         }
+    }
+
+    void SteeringAgentComponent::SetFlockOverride(const Steering::FlockSettings& settings)
+    {
+        m_FlockOverride = Core::Container::MakeUnique<Steering::FlockSettings>(settings);
+    }
+
+    void SteeringAgentComponent::ClearFlockOverride()
+    {
+        m_FlockOverride.reset();
+    }
+
+    const Steering::FlockSettings* SteeringAgentComponent::GetFlockOverride() const
+    {
+        return m_FlockOverride.get();
     }
 
     bool SteeringAgentComponent::IsMotorBound() const

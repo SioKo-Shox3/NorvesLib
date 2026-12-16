@@ -17121,13 +17121,55 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が後で見ること。12-14 10:44 に評価者の Opus の判定が利用枠の上限で成立しなかった後、このタスクが起動し直されたのは今回で 7 回目になる（`~/.agent-workflow/board/events.log` の「起動:」の行）。前の 6 回は、ランナーの異常終了が 3 回、利用枠の上限が 2 回、完了に対応する合格を確認できなかったための終了が 1 回で、どれも評価が終わる前に止まった。異常終了のうち 12-15 03:34 と 08:07 の 2 回は、同じ時刻の行にディスクの空き不足のエラーがある。前の記録で知らせたディスクの空き不足は解消していて、ルートのボリューム（容量 233 GB）の空きはこの反復の初めが 119 GB、verify の後が 118 GB だった。統合ブランチ `feature/scene-launcher` は分岐点（4cd17b1）から 368 コミット進んでいる。取り込みの指示が無いので、この反復では取り込んでいない。作業ツリーを変えない `git merge-tree` で調べると、このブランチと統合ブランチの両方が変えたファイルは `Game/GameApplicationHandler.cpp`・`Game/GameApplicationHandler.h`・`AudioServiceModule.cpp`・`PROGRESS.md`・`TASKS.md` の 5 つで、衝突するのは `PROGRESS.md` の 1 か所だけだった。統合ブランチの側でも終了の順は同じで、`ApplicationProcessor.cpp` の行番号だけが後ろへずれる（`OnPreShutdown` が 2942 行、`GameModeStateMachine::Shutdown` が 2956 行、`RenderWorld::Shutdown` が 2993 行）。`GameModeStateMachine::Shutdown` の中身は統合ブランチの側でも同じだった。
 
 - G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップから同時刻に同じ脚の接地を送り、足音の処理後に別の購読者が最初の通知で `SetFrozen(true)` を呼ぶと、世代が進み同じ接地が2回送信される。
-- U1 重複の判定の規則を文書に書き直す: 着地(直し 0 回)
-- U2 足音の部品の重複の判定を更新の通し番号で行う: 着地(直し 0 回)
 
-## G16-GR75-REAL-INPUTS-P1（2026-12-16、run 20261216-211025 の反復 1）
-- Done: 足音の部品（`QuadrupedFootstepComponent`）の重複の判定を、Animator の世代（`SourceGeneration`）ではなく Animator の更新の通し番号（`GetRootMotionFrame().UpdateSerial`）で行うようにした。脚ごとに通し番号・`Batch`・`OffsetSeconds` を記録し、通し番号と `Batch` が同じで時刻の差が 1e-4 秒以内の印は送らない。世代の変化や `Batch` の減少で全脚の記録を消す処理と、そのための `m_LastMarkerGeneration`・`m_LastMarkerBatch` は除いた。`Docs/Architecture/AudioFlow.md` の重複の判定の節を新しい規則に書き直し、`Docs/AudioValidation/GR75Acceptance.md` の既知の限界から配送中の `SetFrozen` で 2 回送る項目を消した。
-- 完了条件との対: (1) 通し番号は `UpdateAnimation` の先頭でだけ進み、接地の印は `AnimationEventQueue::Update`（グラフを進める処理）の中でだけ積まれるので、1 回の配送の途中で `SetFrozen` を切り替えても通し番号は変わらず、同じ配送で後から届く同じ脚の印は捨てる。(2) `SetGraph` は配送の途中では断られ、差し替えや取り外しの後の印は次の `UpdateAnimation` で積まれるので、前の記録より大きい通し番号で届き、`Batch`・`OffsetSeconds` が同じでも送る。(3) 上の文書の変更。(4) 下の確かめ。
-- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 9355617 で終了コード 0。`QuadrupedFootstepComponent.cpp` のコンパイル、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。`error`・`FAILED` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS-P1.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
-- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも四足の足音は鳴らず、この変更の動きも今のシーンでは確かめられない。四足を出す GameMode ができたら、歩いている途中でデバッグ表示から一時停止を切り替えたときと、グラフを差し替えた直後の最初の接地で、足音が 1 回ずつ鳴るかを聴く。
-- Next: ランナーが回す評価者の判定を待つ。
-- Notes: 重複の判定に使う通し番号は Animator の根の移動の記録（`AnimatorRootMotionFrame`）の欄を借りている。Animator 側で通し番号の進め方を変えるときは、この判定も見直す。
+## G13-GR22-BEHAVIOR-AFFINITY 動物の行動と好感・追従のスモークの場面(2026-12-14、run 20261214-144019 の反復 1、完了)
+- U1 行動の共通の型と黒板を作る: 着地(直し 0 回)
+- U2 行動のデータの JSON を検査する補助を作る: 着地(直し 0 回)
+- U7 階層状態機械の定義を JSON から読む: 着地(直し 0 回)
+- U6 視線の保持とそらし、姿勢の縮退、Animator への受け渡しを作る: 着地(直し 0 回)
+- U17 行動の登録表と組み込みの 6 行動を置く(捨てた U4 の切り直し): 着地(直し 0 回)
+- U8 TStateMachine を土台にした 2 段の状態機械を動かす: 着地(直し 0 回)
+- U18 好感の状態と写しの表を置く(捨てた U5 の切り直し): 着地(直し 0 回)
+- U9 動物のアーキタイプの JSON を読み、キャッシュする: 着地(直し 0 回)
+- U19 脳の状態と系を置き、再読込で最高速度の倍率が重ならないようにする(捨てた U10 の切り直し): 着地(直し 0 回)
+- U20 四足とオオカミのアーキタイプ・追従の行動の JSON を置く(捨てた U13 の切り直し): 着地(直し 0 回)
+- U11 AnimalBrainComponent を作り、AIModule に結線する: 着地(直し 0 回)
+- U12 判断の 1 歩(知覚 → 黒板・好感・状態機械・操舵・表情)と間引きを作る: 着地(直し 0 回)
+- U14 追従のスモークの場面を作る: 着地(直し 1 回)
+- U15 起動引数 --ai-follow-smoke と Test-AIFollow.ps1 を足す: 着地(直し 0 回)
+- U16 AI モジュールの文書に行動と好感を書き、仕上げのビルドをする: 着地(直し 0 回)
+- Done: AI モジュールに動物の行動の層を足した。黒板(`Blackboard`・`BBValue`)、`TStateMachine` を土台にした親と子の 2 段の状態機械(状態は C++、遷移は JSON の述語。未知のキーは偽、型の不一致は 1 回だけ警告して偽)、`BehaviorFactoryRegistry` と組み込みの 6 行動(Follow・KeepDistance・Flee・Wait・Wander・Investigate)、好感の状態(Trust・Fear・Curiosity・Familiarity。出来事で更新し半減期で基準値へ戻る)と写しの表(Trust の区分線形・Fear が閾値から上書き)、視線の保持とそらし(個体番号から決めた固定シードの乱数)・姿勢のクリップの縮退・Animator への受け渡し、`AnimalBrainComponent`(PROPERTY `ArchetypeName`)、アーキタイプと行動の JSON の読み込み・拒否・再読込(`IAIModule::ReloadAnimalArchetypes`。状態を名前で保ち、消えたら初期状態)。判断は個体ごとに 10 Hz で個体番号でずらし、1 固定ステップの上限は 32 体。データは `Assets/AI/Archetypes/Quadruped.json`・`Wolf.json`(歩幅の倍率などだけが違う仮の値)・`Assets/AI/Behaviors/Follower.json`・`Assets/AI/Locomotion/Quadruped.json`。追従のスモークの場面 `Game.exe --ai-follow-smoke`(`Game/GameModes/AISmoke/AIFollowSmoke*`)と `Scripts/Test-AIFollow.ps1`、文書 `Docs/Architecture/AIModule.md` の「動物の行動と好感」の節。
+- 確かめ: タスクの verify(試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`)が終了コード 0 で、`AIFollowSmokeRoutine.cpp`・`GameApplicationHandler.cpp` を含めて作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通った(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験(`AIBehaviorMachineTest`・`AIAffinityMapTest` と ctest の行)は作らず回していない(人の決まり)。そのため `Docs/Testing.md` は変えていない。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)で、四足の代役 2 体が直線・半円・障害物の間の折れ線を進む対象を追い、信頼の低い個体は 10〜16 m、高い個体は 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。見つめ続けず、ときどき視線を左右へそらすこと。判定の数値は要件の案の仮の値。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。行動からの遷移の要求は最後の 1 件だけを残し、次の判断の安全点で適用する。操舵への要求は種類・対象・目的地(0.5 m)・距離帯(0.1 m)が変わったときだけ出し直す。再読込では操舵の最高速度を基準へ戻してから倍率を掛け直す。オオカミのアーキタイプと好感の表の値はすべて仮で、実機で調整する。`body` の寸法は設定に持つだけで物理の形は変えない。
+- U21 状態機械の連続した再読込で名前を保ち、判断中の作り直しで解放済みの領域に触らない(差し戻し 5・1): 着地(直し 0 回)
+- U22 アーキタイプの群れの重みと運動プロファイルを検証し、操舵と運動の部品へ渡す(差し戻し 3・8): 着地(直し 0 回)
+- U23 接近速度を知覚の更新の間隔で求め、姿勢を Animator にある候補から選び、前の優先度の視線を消す(差し戻し 4・7・6 の視線): 着地(直し 0 回)
+- U24 判断中の再読込を判断の後へ回し、採番後の個体番号を使い、終了時に視線と操舵の要求を片付ける(差し戻し 1・2・6): 着地(直し 1 回)
+- U25 AI モジュールの文書に差し戻しの直しを書く: 着地(直し 1 回)
+- Done(差し戻しの直し、run 20261215-130018 の反復 1): 評価者の指摘 8 件を直した。(1) 行動の Update の中から呼ばれた再読込(全体・個体)は判断の後に回して適用し、判断中に状態機械が止められても動いている状態は判断の終わりまで残す。(2) 採番の前に登録された個体は、固定ステップで持ち主の今の番号を読み直し、判断の時刻と乱数を決め直す。(3) アーキタイプの `steering.flock` で群れの重み(分離・整列・結合・半径・高さの幅)を読み、操舵の部品へ上書きとして渡す(再読込でも反映)。(4) 接近の速さは、知覚の `UpdateCount` が変わった新しい観測だけを使い、観測の時刻差で割って求める。(5) 続けて再読込しても、戻す予定の親と子の状態の名前を葉の状態に入るまで保つ。(6) 視線の優先度が変わったら前の優先度の視線を消し、名前を空にしたとき・部品を外したとき・読み込みに失敗したときは、脳が最後に出した操舵の要求がまだ有効なら待機に切り替える。(7) 姿勢は Animator のグラフにある候補から順に選び、選んだ姿勢を `StanceId` に入れる。(8) 運動プロファイルは差し替えの前に `ParseQuadrupedLocomotionJson` で検証し、失敗したらパスとキーを示して前の設定を保ち、成功したら解析した値を運動の部品へ渡す。文書 `Docs/Architecture/AIModule.md` にも書き足した。
+- 確かめ: タスクの verify(試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`)が終了コード 0 で、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通り、エラーは 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験(`AIBehaviorMachineTest`・`AIAffinityMapTest` と ctest の行)は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。信頼の低い個体が 10〜16 m、高い個体が 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。静止した個体に近づいても、知覚の周期のずれで怖がりすぎないこと。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 行動の中から再読込を呼ぶと、適用は判断の後(その判断の後の適用中に呼んだものは次の固定ステップ)になる。採番の前の個体は番号が付くまで読み込みを待つ。
+- Notes(run 20261215-130018 の反復 3、16:06 UTC): 仕上げの確かめ(Game のビルド)がディスクの空き不足だけで 3 回続けて落ちた(13:04・13:07・16:05。どれも `Core.lib` の書き出しで `No space left on device`)。コードは直しを終えた `0dc16044e` から変わっていない。この反復の開始時の空きは 634M、ビルドの後は 228M。ccache は上限 5.0G に対して 7.4G を使っている。空きを作るには削除が要り、何を消すかは人が決めるので、判断役に回した(`blocked/G13-GR22-BEHAVIOR-AFFINITY.md`)。この実行枠の `build/Library/Core/Debug/Core.lib`(664M)は書きかけで、次のビルドで作り直される。
+- Done(run 20261216-120220 の反復 1、12:09 UTC): 判断役の判断に従い、コードは変えず仕上げの確かめだけを回し直した。開始時の空きは 117G(`df -h /`)。統合ブランチの取り込みは無く、コードは直しを終えた時点から変わっていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り(12:09:04 UTC に書き出し)、エラーと警告は 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `e3ca679cd`)。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- U26 接近速度を観測時点の自分の位置から求める(2 回目の差し戻し 3): 着地(直し 0 回)
+- U27 行動の呼び出し中に外された脳の状態を呼び出しが戻るまで保ち、名前の同期は予約にし、再読込の後も操舵の要求の記録を保つ(2 回目の差し戻し 1・2・4): 着地(直し 0 回)
+- U28 AI モジュールの文書に 2 回目の差し戻しの直しを書く: 着地(直し 0 回)
+- Done(2 回目の差し戻しの直し、run 20261216-122206 の反復 1): 評価者の指摘 4 件を直した。(1) 行動の `Enter`・`Update`・`Exit` から自分や他の個体の `AnimalBrainComponent` を外しても、その個体の判断の状態は、一番外の行動の呼び出しが戻るまで `BrainSystem` が持ち続ける(状態を部品と `BrainSystem` の共有にした)。外れた後の出力は捨てる。(2) `ArchetypeName` へ直接代入した名前は、固定ステップの初めに再読込の予約として拾うだけにし、適用は登録の増減に耐える走査で、登録が残っている個体にだけ行う。(3) 知覚の記憶 `PerceptionMemory` に更新を終えた時点の観測者の位置を足し、接近速度は観測時点の自分の位置と対象の位置の水平距離の差を観測の時刻差で割って求める(動きながら近づいても、知覚と判断の周期のずれで大きくならない)。(4) 再読込では脳が最後に出した操舵の要求の記録を消さず、再読込の直後に名前を空にして行動を終えても、要求がまだ有効なら待機に切り替える。文書 `Docs/Architecture/AIModule.md` にも書き足した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`BrainStep.cpp`・`BrainSystem.cpp`・`PerceptionService.cpp` を作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通り、エラーは 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `0c95c29d0`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。追う個体が動きながら対象に近づく場面で、怖がって離れすぎないこと(接近速度の見積もりが実際の速さと合うこと)。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。`BrainSystem` の公開の口は `Register`・`Unregister` が部品を受け取る形になり、固定ステップの入口は `FixedTick`(名前の同期の予約 → 判断)になった。知覚の処理が複数の固定ステップにまたがるとき、観測者の位置は処理の開始時、観測の時刻は完了時の値なので、接近速度にその分の誤差が残る。
+- U32 接近速度を観測を始めた時点どうしの時間差で求め、操舵の要求の版が変わっていたら送り直す(捨てた U29 の入れ直し): 着地(直し 0 回)
+- U33 脳が所有者から外れたらその場で登録を外し、所有者の後片付けを Exit の前に済ませる(捨てた U30 の入れ直し): 着地(直し 0 回)
+- U31 AI モジュールの文書に 3 回目の差し戻しの直しを書き、仕上げのビルドをする: 着地(直し 0 回)
+- Done(G13-GR22-BEHAVIOR-AFFINITY・3 回目の差し戻しの 4 件): 脳が所有者から外れた時点(`RemoveComponent`・所有者の削除。`ObjectHeap` が持つ脳も回収を待たない)で登録を外し、操舵の要求の終了・群れの上書きの解除・最高速の復元・視線の解除を行動の `Exit` の前に済ませる。再読込の `Exit` の後は保存したハンドルで所有者を引き直す。接近速度は観測を始めた時点どうしの時間差(`PerceptionMemory::SinceObservationSeconds`)で割る。操舵の部品が持つ要求の `Revision` が変わっていれば同じ中身でも送り直す。`Docs/Architecture/AIModule.md` を合わせた。verify(Debug の Game のビルド)は exit 0・Game.exe のリンクまで通った。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは回さない決まり。人が見るときは追従のスモークの場面(`--ai-follow-smoke`)で、動物が距離を保ってついてくること、設定の再読込の後も追従が続くことを見る。
+- Notes: 試験は足していない。前のメモにある「観測の時刻は完了時の値」という限界は、観測の開始からの秒数を記憶に足したことで無くなった。
+
+- G13-GR22-BEHAVIOR-AFFINITY 要起票: 視界内の対象から唯一のコライダーを外し、刺激源の部品を残したまま対象を移動すると、次の観測で `Visible` が真でも `LastKnownPos` に取り外し前の位置が残ります。`BrainStep.cpp:55–82` が同じ `ObjectId` の古い記憶を先に選ぶためです。
