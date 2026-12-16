@@ -17125,3 +17125,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 背後の高域の損失を遮蔽の高域損失に合成し、声ごとに 1 回だけ当てる: 着地(直し 0 回)
 - U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
 - U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
+- U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)

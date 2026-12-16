@@ -1,8 +1,10 @@
-﻿// 起動時に音声定義を読み、四足に足音を取り付けた GameMode がある間だけ地表と環境の入力を登録する。
+﻿// 音の出来事を AI に渡し、四足に足音を取り付けた GameMode がある間だけ地表と環境の入力を登録する。
 #include "GameAudioInputs.h"
 
 #include "AmbienceEnvironmentSource.h"
+#include "NoiseSinkBridge.h"
 #include "TerrainSurfaceQuery.h"
+#include "AI/IAIModule.h"
 #include "Asset/AssetSystem.h"
 #include "Audio/IAudioModule.h"
 #include "Component/AnimatorComponent.h"
@@ -126,11 +128,20 @@ namespace Game::Gameplay::Audio
         {
             m_Clock = Core::Container::MakeUnique<AmbienceWindClock>(engine);
         }
+
+        m_NoiseBridge.reset();
+        const auto* queue = audio.GetNoiseQueue();
+        auto* ai = NorvesLib::Modules::AI::FindAIModule(Core::Module::GetModuleRegistry());
+        if (queue && ai)
+        {
+            m_NoiseBridge = Core::Container::MakeUnique<NoiseSinkBridge>(*queue, ai->GetPerception(), engine);
+        }
         return footstepsLoaded && ambienceLoaded && eventsLoaded;
     }
 
     void GameAudioInputs::Uninstall()
     {
+        m_NoiseBridge.reset();
         if (m_Inputs && !m_Inputs->Scopes.empty())
         {
             m_bUninstallPending = true;
@@ -141,6 +152,7 @@ namespace Game::Gameplay::Audio
 
     void GameAudioInputs::Teardown()
     {
+        m_NoiseBridge.reset();
         ReleaseInputs();
         m_Clock.reset();
         m_Engine = nullptr;
@@ -152,6 +164,12 @@ namespace Game::Gameplay::Audio
         if (m_Clock)
         {
             m_Clock->Update();
+        }
+        if (m_NoiseBridge)
+        {
+            // OnLateUpdate の後、音声モジュールの Tick が列の時刻を Advance で進める。
+            // ここで渡した音を AI の知覚が読むのは次の固定ステップ。
+            m_NoiseBridge->Tick();
         }
     }
 

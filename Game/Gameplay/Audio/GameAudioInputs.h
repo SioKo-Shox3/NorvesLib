@@ -1,4 +1,4 @@
-﻿// 起動時に音声定義を読み、四足への足音の取り付けから GameMode の後始末まで地表と環境の入力を管理する。
+﻿// 音声定義の読み込み、AI への音の通知、足音と環境音の入力を管理する。
 #pragma once
 
 #include "QuadrupedFootstepComponent.h"
@@ -29,6 +29,7 @@ namespace Game::Gameplay::Audio
     namespace AudioModule = NorvesLib::Modules::Audio;
 
     class AmbienceWindClock;
+    class NoiseSinkBridge;
 
     /// GameThread 専用。起動時に定義を読み、四足に足音を取り付けるときに入力を作る。
     /// 入力を共有する最後の GameMode の後始末で、入力の登録を外して破棄する。
@@ -40,18 +41,18 @@ namespace Game::Gameplay::Audio
         GameAudioInputs(const GameAudioInputs&) = delete;
         GameAudioInputs& operator=(const GameAudioInputs&) = delete;
 
-        /// 音声定義を読み、風の時計を用意する。地表と環境の入力は作らない。
+        /// 音声定義を読み、風の時計と AI への音の通知を用意する。地表と環境の入力は作らない。
         /// 読み込みを試みた定義がすべて受理されれば true。
         bool Install(AudioModule::IAudioModule& audio, NorvesLib::Core::Engine::Engine& engine,
                      const NorvesLib::Core::Asset::AssetSystem& assets);
 
-        /// アプリの終了時に OnPreShutdown から呼ぶ。
+        /// アプリの終了時に OnPreShutdown から呼ぶ。AI への音の通知はその場で解除する。
         /// 足音を取り付けた GameModeScope が残っていれば、入力と風の時計を残して戻る。
         /// 最後のスコープの BeforeEntities で登録を外し、入力、風の時計の順に破棄する。
         /// 該当するスコープがなければ、その場で片付ける。
         void Uninstall();
 
-        /// 最初のフレームから毎回、シミュレーション後に風の時刻を進める。
+        /// 毎フレーム、シミュレーション後に風の時刻を進め、音の出来事を AI に渡す。
         void Tick();
 
         /// GameMode の Enter などで ctx.WorldRef、ctx.ScopeRef、四足の Animator を持つ Entity を渡す。
@@ -73,6 +74,7 @@ namespace Game::Gameplay::Audio
 
         NorvesLib::Core::Engine::Engine* m_Engine = nullptr;
         NorvesLib::Core::Container::TUniquePtr<AmbienceWindClock> m_Clock;
+        NorvesLib::Core::Container::TUniquePtr<NoiseSinkBridge> m_NoiseBridge;
         NorvesLib::Core::Container::TUniquePtr<Inputs> m_Inputs;
         bool m_bUninstallPending = false;
     };
