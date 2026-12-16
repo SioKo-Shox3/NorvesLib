@@ -8355,7 +8355,7 @@
 - notes: 設計は要件 `#### GR24` の P2・P3・P4、ロードマップ 2814・2825 行。依存の向きは GR22 → GR24 の一方向（GR24 は行動を知らない）。足音の再生と騒音の列（GR75 の AudioNoiseQueue、G16）は後の段階なので、ここは `NoiseEvent` と `INoiseSink` まで（ロードマップ 2819 行）。G16 は GR75 の騒音をアダプタでこの口へ流す（段階をまたぐ注意 4477 行）。ヒントの表示（GR68、G15）は作らず `HintSample` まで。物理の問い合わせは前ステップのスナップショット（1 ステップの差は許す）。予算 64 本・4096 標本・5〜10 Hz は要件の仮の値で未計測。新しい Component は `Docs/Architecture/TickStages.md` の割当表に載せる。危険地帯（新しい Public API）なので評価者を通す。試験を足す理由: 反証する契約は「予算の内で全組を公平に、順に依らず決定的に評価し、自分や対象で遮らない」こと。外れると一部の動物だけ気づかない形で出て、撮影・ログでは気づけず黙って起きる。
 
 ## G13-GR22-BEHAVIOR-AFFINITY: 動物の行動（ブラックボード・階層状態機械・JSON の遷移）と好感の状態から距離・視線・体の向き・尾耳への写しを作り、追従のスモークの場面を作る
-- status: todo
+- status: blocked
 - after: G13-GR22-STEERING-MOTOR, G13-GR24-PERCEPTION-SERVICE, G8-GR17-ENEMY-COMPONENT, G9-GR15-SPRING-FOLLOW, G9-GR15-LEAN-SPINE-LOOK, G9-GR85-RETARGET-PROPORTION, G9-GR85-FOOT-REPLANT, G9-GR85-HUMANOID-SMOKE
 - gr: GR22
 - needs-gr: GR17, GR15, GR82, GR85, GR10
@@ -8833,7 +8833,7 @@
 - notes: ロードマップ 2861 行と 2894 行の ⑤（GameMode・入力→Game 側のホスト。最初のスライスは camera・transform・visibility・event）、要件 `#### GR66` の設計案の 5・6。選定課題 G14-S7（アクターの解決の名前。4571 行）は推奨の (a) を採る: `ICutsceneHost` が論理名を解決し、Game が名前の表を持つ。理由: `Entity::Name` は表示名で一意でなく検索の API も無く、ObjectId はロードのときに採番し直される（要件の設計案 0）。この項目では表を CinematicShowcase の場面が登録し、配置データ（GR93）の安定した名前を引くのは G14-GR66-TRACKS。入力の文脈 `Cutscene` は G1 の GR03 で既にある（Game/Input/GameInputActions.h:11、DefaultInputBindings.json:251）。Push の方式は開始がトリガーの 1 フレーム後になり、World の Component の Tick を止めない（ロードマップ 2889 行）。借りたアクターの Kinematic 化はここで、敵の思考の停止（GR17）は G14-GR66-TRACKS で契約にする。確かめの GameMode は G10 の `EnemyShowcase`（TASKS.md の 確認用の場面）と同じく、ランチャーに載せないので起動の流れと各シーンの見た目（絶対規則 7）は変わらない。`GameModeParams` は Public API。共有のファイル（GameApplicationHandler.cpp・DefaultInputBindings.json）は差分を引数の解析・GameMode の登録・文脈の actions に絞る。試験を足す理由: ResetStack の途中の Abort の返し漏れと、ポーズの下で時刻が進む誤りは、実機で起きても見た目に出ないことがある。危険地帯（GameMode の寿命・入力・Public API）。評価者を通す。
 
 ## G14-GR66-TRACKS: アニメ・環境・ポスト・音・状態の event・敵の停止・配置の論理名をカットシーンへ結線し、スクリプトから再生できるようにする
-- status: todo
+- status: blocked
 - after: G14-GR66-GAMEMODE, G14-GR61-LAYERS, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME, G8-GR17-ENEMY-COMPONENT, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT
 - gr: GR66
 - needs-gr: GR10, GR49, GR72, GR76, GR17, GR93
@@ -11200,7 +11200,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P3: 回転の向きの変更で実装と合わなくなった、公開 API の説明と設計の文書を今の実装に合わせる
-- status: done
+- status: todo
 - done-when: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 179 行の同じ契約の記述は、今の実装に合っているので変えない。今の実装は、所有者のワールドを含む行列を行ごとに分解する。そのうえで `CreateWorldRowVector` で組み直した行列が元と合わないとき(せん断・反転・退化)に false を返す。`Docs/Architecture/AnimationRuntime.md` では、ソケットの合成の順(556 行付近)と共役の境界の説明(5 行付近)を新しい向き(`p*M = R(q)·(s∘p) + t`)に合わせる。MeshToWorld の説明(95 行付近)は今の向きと合っていれば変えない。`Scripts/VerifyBananaPile.py` 101 行の「描画は回転の共役を点に掛ける」という説明は、今の配置の回転(`MakeBananaRotation`)との関係を書く形に直す。計算の値は変えない。Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Component/SkinnedMeshComponent.h, Scripts/VerifyBananaPile.py, Docs/Architecture/AnimationRuntime.md, Docs/Architecture/TickStages.md
@@ -11273,3 +11273,17 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
 - effort: high
 - from: G18-GR99-INPUT-REPLAY-P1
+
+## G14-GR66-TRACKS-P1: モードの置き換え(Change)で新しいモードの生成か Enter に失敗したら、下で止まっているモードに Resume を送る
+- status: todo
+- done-when: (1) `GameModeStateMachine::ApplyTransition` の `Change` で、今のトップを Leave して取り除いた後にスタックへモードが残っている場合、新しいモードの生成(`m_Registry.Create` が null)か `Enter` の失敗(`GameModeEnterResult::Failed`)のどちらでも、残ったトップへ `Resume` を 1 回だけ送る。`Push` が失敗したときに前のトップへ Resume を送る今の処理と同じ形にする。(2) 成功したときは今までどおり下のモードへ Resume を送らない(置き換えた後も下のモードは止まったまま)。トップが 1 段だけでスタックが空になる場合は何も呼ばない。(3) `GameModeStateMachine.h` のスタックモデルの説明に、Change が失敗したときは下のモードを Resume することを書き足す。(4) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/GameMode/GameModeStateMachine.cpp, Library/Core/Public/GameMode/GameModeStateMachine.h
+- effort: high
+- from: G14-GR66-TRACKS
+
+確かめた内容: `Change` の処理(`GameModeStateMachine.cpp` 113〜143 行)は、今のトップを Leave して取り除いた後で新しいモードの生成または `Enter` に失敗すると、そこで return します。このとき、下に残ったモードには `Resume` が呼ばれません。`Push` の失敗(157〜185 行)と `Pop`(199〜204 行)では Resume を呼んでいるので、`Change` だけが漏れています。
+
+影響の例: `CutsceneGameMode` の上に別のモードが積まれると、`Suspend` が入力を外し、`bSuspendPaused = true` にします(`CutsceneGameMode.cpp` 204〜213 行)。上のモードが Change で置き換えに失敗すると、カットシーンが再びトップに戻って Tick されますが、Resume が来ません。そのため再生は止まったままで、入力も外れたままになります。
+
+提案にある「Skip の保留が残る」件は、元のタスク(blocked)で作る予定の仕組みで、今のコードにはまだありません。ただし、どちらも下のモードに Resume が届かないことが原因なので、この修正で両方が直ります。
