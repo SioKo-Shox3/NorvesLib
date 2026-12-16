@@ -38,6 +38,19 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
+        void SetModeSuspended(CutsceneData& data, bool bSuspended)
+        {
+            data.bSuspendPaused = bSuspended;
+            if (!data.Playback.IsValid())
+            {
+                return;
+            }
+            if (auto* registry = FindPlaybackRegistry())
+            {
+                registry->SetModeSuspended(data.Playback, bSuspended);
+            }
+        }
+
         void EndTrackedPlayback(CutscenePlaybackHandle& handle, CutsceneEndReason reason)
         {
             if (!handle.IsValid())
@@ -275,7 +288,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             data.Input->Detach();
         }
-        data.bSuspendPaused = true;
+        SetModeSuspended(data, true);
         UpdatePlaybackPause(data);
         NORVES_LOG_INFO("Cinematic", "CUTSCENE_MODE stage=suspend");
     }
@@ -286,8 +299,8 @@ namespace NorvesLib::Modules::Cinematic
         {
             data.Input->Attach(ctx.EngineRef.GetInputRouter());
         }
-        data.bSuspendPaused = false;
         data.bContextPaused = data.bContextPushed && ctx.EngineRef.GetInputMapper().GetActiveContext() != data.Config.InputContext;
+        SetModeSuspended(data, false);
         UpdatePlaybackPause(data);
         NORVES_LOG_INFO("Cinematic", "CUTSCENE_MODE stage=resume");
     }

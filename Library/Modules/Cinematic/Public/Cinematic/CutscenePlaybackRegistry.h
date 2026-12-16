@@ -46,6 +46,9 @@ namespace NorvesLib::Modules::Cinematic
         /// player は借用する。破棄する前に EndPlayback または Reset を呼ぶこと。
         [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
                                                            CutscenePlayer* player);
+        /// 上に別のモードが積まれたら true を、元のモードに戻ったら false を渡す。
+        /// 再開時に保留中の Skip を 1 回だけプレイヤーに渡す。
+        void SetModeSuspended(CutscenePlaybackHandle handle, bool bSuspended);
         /// Enter の失敗時や Leave で開始待ちまたは再生中の要求を終え、プレイヤーへの参照を外す。
         void EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason);
 
@@ -53,7 +56,9 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] bool IsPlaying(CutscenePlaybackHandle handle) const;
         /// 世代が一致し、終了していれば true を返す。
         [[nodiscard]] bool IsFinished(CutscenePlaybackHandle handle) const;
-        /// 世代が一致し、再生中のプレイヤーがあれば Skip の結果を返す。それ以外は false を返す。
+        /// 枠番号と世代が一致する再生中のプレイヤーがなければ false を返す。
+        /// モードの停止中は要求を再開まで保留し、受け付けたことを示す true を返す。
+        /// それ以外は一時停止中でもプレイヤーの Skip をすぐに呼び、結果を返す。
         bool Skip(CutscenePlaybackHandle handle);
         /// 世代が一致し、終了していれば outReason に終了理由を書き込む。
         [[nodiscard]] bool TryGetEndReason(CutscenePlaybackHandle handle, CutsceneEndReason& outReason) const;
@@ -71,9 +76,12 @@ namespace NorvesLib::Modules::Cinematic
             uint32_t Generation = 1;
             CutscenePlaybackState State = CutscenePlaybackState::Pending;
             CutsceneEndReason EndReason = CutsceneEndReason::Aborted;
+            bool bModeSuspended = false;
+            bool bSkipPending = false;
         };
 
         [[nodiscard]] bool Matches(CutscenePlaybackHandle handle) const;
+        [[nodiscard]] PlaybackSlot* FindPlayingSlot(CutscenePlaybackHandle handle);
 
         Core::GameMode::GameModeId m_GameModeId;
         Core::Container::FixedArray<PlaybackSlot, MaxSlots> m_Slots;

@@ -56,8 +56,7 @@ namespace NorvesLib::Modules::Cinematic
         }
 
         auto& slot = m_Slots[index];
-        slot.CutsceneId = cutsceneId;
-        slot.State = CutscenePlaybackState::Pending;
+        slot = PlaybackSlot{.CutsceneId = cutsceneId, .Generation = slot.Generation};
         return {index, slot.Generation};
     }
 
@@ -88,6 +87,22 @@ namespace NorvesLib::Modules::Cinematic
         return request;
     }
 
+    void CutscenePlaybackRegistry::SetModeSuspended(CutscenePlaybackHandle handle, bool bSuspended)
+    {
+        auto* slot = FindPlayingSlot(handle);
+        if (!slot)
+        {
+            return;
+        }
+
+        slot->bModeSuspended = bSuspended;
+        if (!bSuspended && slot->bSkipPending)
+        {
+            slot->bSkipPending = false;
+            slot->Player->Skip();
+        }
+    }
+
     void CutscenePlaybackRegistry::EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason)
     {
         if (!IsPlaying(handle))
@@ -100,11 +115,23 @@ namespace NorvesLib::Modules::Cinematic
         slot.Order = m_NextOrder++;
         slot.EndReason = reason;
         slot.Player = nullptr;
+        slot.bModeSuspended = false;
+        slot.bSkipPending = false;
     }
 
     bool CutscenePlaybackRegistry::Matches(CutscenePlaybackHandle handle) const
     {
         return handle.Slot < m_UsedSlots && m_Slots[handle.Slot].Generation == handle.Generation;
+    }
+
+    CutscenePlaybackRegistry::PlaybackSlot* CutscenePlaybackRegistry::FindPlayingSlot(CutscenePlaybackHandle handle)
+    {
+        if (!Matches(handle))
+        {
+            return nullptr;
+        }
+        auto& slot = m_Slots[handle.Slot];
+        return slot.State == CutscenePlaybackState::Playing && slot.Player ? &slot : nullptr;
     }
 
     bool CutscenePlaybackRegistry::IsPlaying(CutscenePlaybackHandle handle) const
@@ -119,12 +146,18 @@ namespace NorvesLib::Modules::Cinematic
 
     bool CutscenePlaybackRegistry::Skip(CutscenePlaybackHandle handle)
     {
-        if (!Matches(handle))
+        auto* slot = FindPlayingSlot(handle);
+        if (!slot)
         {
             return false;
         }
-        const auto& slot = m_Slots[handle.Slot];
-        return slot.State == CutscenePlaybackState::Playing && slot.Player && slot.Player->Skip();
+        if (slot->bModeSuspended)
+        {
+            // 上のモードがアクターを返すまで、何度要求されても 1 回分だけ保留する。
+            slot->bSkipPending = true;
+            return true;
+        }
+        return slot->Player->Skip();
     }
 
     bool CutscenePlaybackRegistry::TryGetEndReason(CutscenePlaybackHandle handle, CutsceneEndReason& outReason) const
