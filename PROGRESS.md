@@ -15904,3 +15904,77 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 統合ブランチ(5b7d5d771)は、このタスクが変えた 33 ファイルを分岐の後に変えていない。両方が変えているのは `TASKS.md` と `PROGRESS.md` だけ。前の反復が調べた 23f11e586 の後に入った 15 コミットで変わったコードは `Library/Modules/Cinematic` の `CameraDirector.cpp` と `CameraDirector.h` だけで、回転を置く行やワールド行列を使う行は足されていない。
 - Next: なし(この項目は完了)。
 - Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 と G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件は、このタスクのコミット(8c4ec8dae・82240ecbb・0fb9d4d74)で満たしてある(15873・15874 行)。15888 行に書いた G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件の修正は、統合ブランチ(5b7d5d771)の `TASKS.md` にまだ入っていない。この後続タスクの完了条件は今も、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を、もう無い実装(所有者のワールド変換と合成して返す形)に合わせて書き換えるよう求めている。今の実装はヘッダの今の説明と合っているので、この後続タスクを始める前にこの 2 つの部分を完了条件から外す必要がある。15889 行に書いた Grassland の散布の向きの食い違いは、仕分け役(進捗の記録から後続タスクを作る、タスクボードの役)が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3-P1 にした(2026-12-15)。ルートのボリュームは 233G のうち 220G ほどを使っていて、この反復の間の空きは 1.0〜1.9G だった。
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 評価が成立しないまま戻されたので仕上げの確認をやり直した(2026-12-16、run 20261216-112527 の反復 1)
+- Done: コードは変えていない。実装は 2026-12-14 のコミット 0fb9d4d74 から同じで、その後のコミットが変えたのは `TASKS.md` と `PROGRESS.md` だけ。前の完了の記録(2026-12-15、run 20261215-030216)の後、評価の途中でランナー(反復を回す道具)が止まり、次に起動したランナーがこの項目を doing に戻した。同じ日の 08:00・08:36・13:00(UTC)の再開でも、ディスクの空きが無くなってランナーが止まり、その反復の記録は残っていない。2026-12-16 の 11:21(UTC)にタスクボードがディスクを片付けたので、この反復で仕上げの確認をやり直した。作業単位は 24 個とも done か dropped で、残りは無い。
+  - このブランチに取り込み済みの差分(33 ファイル。足した行 248、消した行 309)を通読し、完了条件と評価者の指摘 8 件に突き合わせた。直す所は見つからなかった。
+  - `CreateWorldRowVector`(`MatrixUtils.h` 843 行)が返す行列は、行 i が s_i・(R(q)・e_i) で、並進は行 3 にある。Y 軸 90° の四元数では行 0 が (0, 0, −1) になり、完了条件の例と合う。`Transform::ToMatrix`(`Transform.h` 90 行)はこの関数を呼ぶだけで、`ToMatrix` を呼ぶコードは無い。
+  - `CreateWorldRowVector` を呼ぶ所は `ToMatrix` のほかに 16 か所ある。描画に渡すワールド行列を作るのは、メッシュ(`MeshComponent.cpp` 829 行)、板(`BoardComponent.cpp` 747 行)、スキンメッシュ(`SkinnedMeshComponent.cpp` 845 行)、散布の個体(`MegaGeometryScatterComponent.cpp` 1067 行)、メッシュの粒子(`VfxEffectSystem.cpp` 1478 行)の 5 か所。範囲(`paths`)の外にあるのは `Game/Debug/SocketDebugView.cpp` 48 行だけで、ここは行列の行をソケットの軸として線で描くだけ。
+  - Game で Entity に回転を置く呼び出し(`SetRotation`・`SetLocalRotation`・`SetWorldTransform`)は 32 か所ある。下の一覧で移し替えた 12 か所のほかは、次のどれかに当たる。
+    - カメラとライトの Entity(10 か所)。カメラは Entity の四元数から前・上・右を直接作り(`CameraComponent.cpp` 344〜346 行)、ライトは別に持つ方向の値を使う(`LightComponent.cpp` 136 行)。どちらも描画のワールド行列を通らない
+    - 描かれない Entity(2 か所)。Grassland の走る体(`GrasslandRoutine.cpp` 132 行)は草を押す形だけを持つ。形の位置は `Transform::TransformPoint` で求める(`WorldFieldInteractorComponent.cpp` 346 行)ので、変更の前後で同じ値になる。AnimationDebug の斜面の箱(`AnimationDebugScene.cpp` 557 行)は当たり判定だけを持つ
+    - InteriorLight の家具(`InteriorLightRoutine.cpp` 632 行)。回転は Y 軸の 0° と 180° だけで、180° は逆に回しても同じ向きになる
+    - データや保存した値をそのまま置く所(4 か所)。カットシーンのキーを置く所(`GameCutsceneHost.cpp` 333・335 行)、カットシーンの後で元の回転へ戻す所(同 350 行)、シーン文書を読み込む所(`BridgeSceneDocumentService.cpp` 120 行)。カットシーンのメッシュのキー 3 件は下の一覧のとおり移し替えた。資産にあるシーン文書 `Assets/Levels/Sample/Region_Main.scene.json` の回転は 4 件とも (0, 0, 0, 1) で、移し替える値は無い
+    - 自転する球の回転を、球を置き換える Entity へ写す所(`Rendering3DTestRoutine.cpp` 1280 行)。写す元の角度は下の一覧のとおり移し替えた
+    - 下の「変更前の絵を再現できない所」の 2 か所(`AINavSmokeRoutine.cpp` 106 行、`QuadrupedLocomotionComponent.cpp` 519 行)
+  - 範囲の外でワールド行列から拡縮を取り出す所は 3 か所ある(`SceneView.cpp` 164 行、`LayerImpostor.h` 182 行、`SceneProxy.h` 192 行)。どれも行の長さを境界の大きさの計算に使うだけで、回転は取り出さない。新しい行列では、行の長さが軸ごとの拡縮と同じ値になる。
+  - ここまでの調べに使ったコマンドの出力は `.harness/runs/20261216-112527/aux-rotation-sites.txt` に保存した。
+- 確かめ: 次の 2 つのビルドをこの反復で回し、出力を開いて終了コードとリンクの行を確かめた。試験は作っておらず、回してもいない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+  - タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。ディスクの片付けで `build` が消えていたので、構成からやり直した。出力は `[944/945] Linking CXX executable Game/Debug/Game.exe` の行まで進み、`FAILED` と `error` の行は無い(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`。同じフォルダの `record.json` に HEAD 8a97455b4 と終了コードの記録がある)。
+  - `cmake --build build --config Debug --target AssetCook -- /m:1` は終了コード 0。`[107/108] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで進み、`FAILED` と `error` の行は無い(`.harness/runs/20261216-112527/aux-assetcook-build.txt`)。
+  - シェーダーの変換 `AssetCook --bake-shaders` はこの反復では回し直していない。片付けでビルド結果が消え、この機能を持つ AssetCook の実行ファイルがこの PC に無くなったため。この機能は統合ブランチにだけあり、作り直すには統合ブランチの一式を RelWithDebInfo でビルドする必要がある。2026-12-15 の反復が取った出力(終了コード 0、`SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1`)の写しを `.harness/runs/20261216-112527/shader-bake.prev.txt` に置いた。このブランチの `impostor_gbuffer.vert` はそのとき変換したものと同じ中身のまま(git が中身に付ける番号は 9a540b4a5)。統合ブランチ(f2f1dec1f)はそのとき使った 5b7d5d771 の後に `Assets/Shaders` を変えていない。
+- 移し替えた箇所と値: これまでの記録に分かれていた一覧を、今のコードの行番号で 1 つにまとめた。左が変更前、右が変更後。Y(a) は Y 軸まわりに角度 a だけ回す四元数(Z(a) は Z 軸まわり)、× は四元数の積、共役は同じ軸で逆に回す四元数を指す。シーンと散布の値は、変更前と同じ絵になるように、置く回転を共役にした。最後の 2 つ(粒子とシェーダー)は、新しい行列の向きに式を合わせた。
+  - Rendering3DTest(`Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp`)
+    - 起動時に置くスキャン岩 3 つの Y 軸の角度(597〜599 行の `kStartupScanProps`。941 行で Entity に置く): `coast_land_rocks_03` は 25° → −25°、`coast_rocks_05` は −30° → 30°、`sand_rocks_small_01` は 70° → −70°
+    - 散布した個体(1020 行)と並べた個体(1072 行)のヨー: Y(yaw) → Y(−yaw)。乱数の列は変えていない
+    - 自転する球の角度(4254 行): 秒 × 速度 → −(秒 × 速度)
+  - AnimationDebug(`Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp`)
+    - 装着プロファイル `Side` の回転(477 行): (0, 0, 0.7071067811865475, 0.7071067811865475) → (0, 0, −0.7071067811865475, 0.7071067811865475)。Z 軸の 90° が −90° になる
+    - 四足(693 行): Y(Yaw) → Y(−Yaw)。経路の位置・傾き・アニメーターへ渡す値は変えていない
+  - MegaStress(`Game/GameModes/MegaStress/MegaStressRoutine.cpp`)
+    - 動かない Entity(747 行)、動く個体(781〜782 行)、散布の個体(1011 行)の回転: Y(yaw) → Y(−yaw)。保存している yaw、乱数の列、`FacingYaw` の式は変えていない
+  - MegaBananas(`Game/GameModes/MegaBananas/` の `BananaLayout.cpp`・`BananaLayout.h`・`MegaBananasRoutine.cpp`)
+    - 個体の回転 `MakeBananaRotation`(`BananaLayout.cpp` 1229 行): Z(π/2) × Y(yaw) → Y(−yaw) × Z(−π/2)
+    - 配置の計算 `OrientBasis`(`BananaLayout.cpp` 130 行): 回転の共役を軸に掛ける → 回転をそのまま掛ける(結果の値は同じ)
+    - 向きの検算(`MegaBananasRoutine.cpp` 687 行): Y(0.7) × Z(π/2) → `MakeBananaRotation(0.7)`(配置と同じ式)
+  - Wasteland(`Game/GameModes/Wasteland/`)
+    - 建物などの小物(`WastelandRoutine.cpp` 1917 行)と夜の灯りの発光メッシュ(`WastelandNightLights.cpp` 286 行): Y(Yaw) → Y(−Yaw)。配置表の Yaw は変えていない
+    - 崖錐の岩(`WastelandTalus.cpp` 430 行): 接地の計算に使った回転の共役 → その回転そのもの
+    - 崖の塊(`WastelandCliffScan.cpp` 204 行): 配置表の四元数をそのまま持つ → 読み込むときに共役にして持つ(配置表のファイルは変えていない)。接地の検算(`WastelandRoutine.cpp` 1817 行)は、共役を標本に掛ける → 持っている回転をそのまま掛ける
+    - 書き出し(`WastelandPlacementExport.cpp` 205 行の `AppendRockObject`、`WastelandPropExport.cpp` 239 行): 持っている回転をそのまま書く → 書くときに共役にする。ファイルに出る数値は変更前と同じ。ログ `WASTELAND_CLIFF_SCAN_PLACEMENT`(`WastelandRoutine.cpp` 1833 行)の四元数も配置表の値のまま出す
+  - Grassland
+    - 主人公視点の箱(`Game/GameModes/Grassland/GrasslandRoutine.cpp` 611 行): `LookRotation(前方, 上)` → その共役。前方・位置・カメラの腕のヨーは変えていない
+    - 散布の岩と木(`Library/Core/Private/Scatter/ScatterSystem.cpp` 390 行)。描画の個体へ置く回転: `InstanceRotation(...)`(地面の傾き × Y(yaw)) → その共役。当たり判定へ渡す回転(939 行)は変えていない
+  - CinematicShowcase
+    - hero(`Assets/Cutscenes/showcase_basic.cutscene.json` 187 行)。`hero_move` の t=192000 の回転: (0, 1, 0, 0) → (0, −1, 0, 0)
+    - crate(同じファイルの 267 行)。`crate_move` の t=192000 の回転: (0, 0.258819, 0, 0.965926) → (0, −0.258819, 0, 0.965926)
+    - beacon(`Assets/Cutscenes/showcase_outdoor.cutscene.json` 209 行)。`beacon_turn` の t=192000 の回転: (0, 0.382683, 0, 0.92388) → (0, −0.382683, 0, 0.92388)
+    - 位置のキー、t=0 のキー、カメラのキーは変えていない
+  - AISmoke の追跡の箱(`Game/GameModes/AISmoke/AIScentSmokeRoutine.cpp` 78 行): `LookRotation(経路の接線, 上)` → その共役
+  - メッシュの粒子(`Library/Core/Private/Particle/VfxEffectSystem.cpp` 1465 行)。速度の向きへ合わせる回転の軸: (y/h, −x/h, 0) → (−y/h, x/h, 0)。x・y は粒の速度の成分、h は `hypot(x, y)` で、角度は変えていない
+  - インポスター(遠くの物を板で代わりに描く仕組み)の頂点シェーダー(`Assets/Shaders/impostor_gbuffer.vert` 47 行の `ExtractWorldToObjectRotation`)。ワールド行列から回転を取り出す順: 転置してから軸ごとに正規化 → 列ごとに正規化してから転置。一様な拡縮の個体では、返す回転は変わらない
+- 描画の向きに合わせて共役や転置を取っていた所: 完了条件が挙げた所ごとに、今の形を書く。
+  - `CombatJointBinding` の `MakeCombatTransformFromRowVectorBasis`: 共役を取らない `MakeCombatTransform`(`CombatJointBinding.cpp` 61 行)に変えた。共役を取るのは、関節の行列から回転を取り出す側(同 119 行)だけ。関節に束縛しない当たり判定(`CombatRuntime.cpp` 471・540 行)は Entity のワールド回転をそのまま渡す
+  - ソケットと装着物(`SocketTypes.cpp`): `BuildSocketWorldTransform`(345 行)は回転を「所有者 × 関節 × オフセット」の四元数の積で作る。`ComposeSocketAttachment`(290 行)は回転を「ソケット × プロファイル × グリップの共役」で作り、位置を `socket.TransformPoint(profile.position) − q * (scale∘grip.position)` で求める。`SocketAttachmentComponent` が自分で共役を取るのは前回との差分(角速度)の計算だけで、変えていない
+  - 関節のワールド変換 `SkinnedMeshComponent::TryGetJointWorldTransform`(`SkinnedMeshComponent.cpp` 1069 行): 所有者のワールドを含む行列を行ごとに分解する。作り直した行列が元と合わないとき(せん断・反転・退化)は false を返す
+  - 関節の行列 `ComposeSkeletalLocalRowTransform`(`SkeletalBindRowMath.h` 63 行): 回転の共役を `CreateWorldRowVector` に渡す。長さ 1 の四元数では、行列の全要素が変更前と同じ値になる
+  - 手続きのモディファイア: `BodyLeanModifier.cpp` の `TryRotation`(183 行)を、行の長さで正規化する形にそろえた。FootIK・LookAt・AngleDistribution・SpineWave・FollowThrough・SpringBone は所有者の行列を点の変換と逆行列に使うだけで、変えていない
+  - 表面への取り付け(`SurfaceAttachComponent.cpp` 432 行): 行列から作る回転を `FromRotationMatrix` の共役にした
+  - Cinematic の `CameraBlend`(`CameraBlend.cpp` 69 行): カメラの向きどうしの差分の回転を四元数で求めるだけで、描画の行列を使わない。変えていない
+  - バナナの山の配置の検算: 上の一覧の MegaBananas のとおり
+- 変更前の絵を再現できない所
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 箱の拡縮が軸ごとに違う。変更前は回した後にワールドの軸で拡縮した形で描かれていて、位置・回転・拡縮の組では同じ形を作れない。追跡の箱は回る向きだけを変更前に合わせた。体の箱は移動の計算が同じ回転を読むので、値を変えていない。AISmoke は起動引数 `--ai-nav-smoke`・`--ai-scent-smoke` で入る確かめ用のモードで、ランチャーには載っていない
+  - `QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き: 物理の親が回るので、子だけを共役にしても変更前の絵に戻らない。使っているシーンは無い
+- 人が見るときの見どころ: どれも「変更前と同じに見えるか」を見る。
+  - Rendering3DTest: 岩 3 つの向き、球の模様が回る向き、インポスターで描かれる個体
+  - Wasteland: 建物、小物、夜の灯り、崖錐の岩、崖の塊の向きと接地
+  - MegaStress と MegaBananas: 個体の向き。バナナが床に食い込まずに横たわっているか
+  - AnimationDebug: 四足が曲がる区間での向き、装着物の `Side` の向き、足が斜面に付くか
+  - Grassland: 主人公視点の箱の向き、散らした岩と木の向き、インポスターで描かれる個体
+  - CinematicShowcase: hero・crate・beacon の回る向きと最後の向き
+- 統合ブランチとの関係: 統合ブランチ `feature/scene-launcher` の f2f1dec1f と比べた。取り込みはしていない(出力は `.harness/runs/20261216-112527/aux-integration-check.txt`)。
+  - 分岐の後に両方が変えたファイルは `TASKS.md`・`PROGRESS.md`・`Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の 3 つ。
+  - `Rendering3DTestRoutine.cpp` は、統合ブランチのコミット d4e04c3ec が 56〜61 行と 2971 行からの 16 行(`DirectionalLightEditSubRoutine` の include と登録)を変えた。このブランチが変えたのは 597〜599・1019・1070・4251 行(どれも分岐点の行番号)で、離れている。`git merge-tree` で試すと、衝突するのは両方が末尾に追記した `PROGRESS.md` の 1 か所だけで、このファイルは衝突しない。
+  - 前の反復が調べた 5b7d5d771 の後に統合ブランチへ入った 115 コミットは、`TASKS.md` と `PROGRESS.md` のほかに 55 ファイルを変えた。足された行のうち回転や行列の語を含むのは `Library/Core/Private/Input/StateTraceWriter.cpp` だけで、Entity のワールド回転の値をそのまま CSV に書く。この CSV は同じ入力を 2 回再生した結果どうしを比べる確かめ(`Scripts/Test-InputReplay.ps1`)に使う。保存した期待値とは比べないので、回転の値を移し替えても結果は変わらない。
+- Next: なし(この項目は完了)。
+- Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 と G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件は、このタスクのコミット(8c4ec8dae・82240ecbb・0fb9d4d74)で満たしてある。統合ブランチ(f2f1dec1f)の `TASKS.md` では 2 つとも todo のまま。後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件は今も、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を、もう無い実装(所有者のワールド変換と合成して返す形)に合わせて書き換えるよう求めている。今の実装はヘッダの今の説明と合っているので、この後続タスクを始める前に、この 2 つの部分を完了条件から外す必要がある。`MatrixUtils.h` の `CreateFromQuaternion`(526 行)と `CreateTRS`(560 行)は、行ベクトルの行列として使うと `CreateWorldRowVector` と逆回りになる式のまま残っている。呼び出すコードは無く、完了条件にも入っていないので変えていない。この項目の仕上げの確認は最初の完了(2026-12-14)の後、今回で 5 回目のやり直しになる(2026-12-15 の 03:02・08:00・08:36・13:00 と今回)。ルートのボリュームは片付けの後、233G のうち 105G を使っていて、空きは 118G ある(2026-12-16 11:47 UTC)。
