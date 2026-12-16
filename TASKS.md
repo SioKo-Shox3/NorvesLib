@@ -11242,7 +11242,7 @@ TASK にした理由（判断の根拠）:
 - from: G18-GR101-SHADER-PASSES
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P3-P1: 散布した岩と木の当たり判定とナビの足跡の向きを、描画で見える向きにそろえる
-- status: todo
+- status: done
 - done-when: `Library/Core/Private/Scatter/ScatterSystem.cpp` で散布の個体の当たり判定に渡す回転(G8-GR17-ENEMY-COMPONENT-P2 の後の 939 行付近。今は `InstanceRotation(...)` をそのまま渡している)を、描画の個体に渡す回転(P2 の後の 390 行付近。`InstanceRotation(...)` の共役)と同じにする。`Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp` でナビの足跡に渡す回転(118 行付近)も同じにする。描画に渡す回転は変えないので、見た目は変わらない。コードを追って次の 2 点を確かめる。(1) 地面が平らでヨーが 30° の個体では、局所の +Z を回した X 成分が、描画・当たり判定・ナビの足跡の 3 か所とも描画と同じ −0.5 になる。(2) 斜面に合わせて傾ける個体(`slope_follow` が 0 でない岩)でも、3 か所が同じ回転になる。Debug で Game と AssetCook のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
 - paths: Library/Core/Private/Scatter/ScatterSystem.cpp, Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp
