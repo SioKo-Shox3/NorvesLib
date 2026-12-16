@@ -16976,3 +16976,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: カットシーンなど Suspend で再生と入力を止めるモードの上に別のモードを Push し、そのモードを登録の無い id へ Change したとき、下のモードの再生と入力が戻ること。撮影・計測の確かめは回さない決まり。
 - Next: なし。
 - U1 Foliage の種の当たり判定と足跡の回転から傾きを外す: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1(2026-12-16、run 20261216-161923 の反復 1)
+- Done: 当たり判定の個体の変換(`ScatterSystem.cpp`)とナビの足跡の変換(`NavStaticFootprints.cpp` の `AppendNavScatterFootprints`)で、Foliage の種は `InstanceRotation(value, 0.0f)`(傾きのないヨー回転だけ)を使うようにした。Mega の種は従来どおり `Conjugate(InstanceRotation(value, species.SlopeFollow))`。描画に渡す回転は Foliage・Mega とも変えていない。
+- コードを追った確かめ: (a) Foliage・`slope_follow=1`・法線 30° 傾き・ヨー 0・倍率 s の個体では、`InstanceRotation(value, 0.0f)` は傾きの角度 0 とヨー 0 で単位回転になるので、局所 `[0, 1, 0]` の衝突球の中心は当たり判定でも足跡でも位置 + `(0, s, 0)`。(b) `slope_follow` が 0 でない Mega の種(`forest_rock` など)は、描画・当たり判定・足跡とも `species.SlopeFollow` を使った回転の共役のままで変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1090/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[1091/1092] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 斜面に置いた Foliage の種に衝突形状を付けたとき、当たり判定と敵の経路の避け方が、直立して描かれた形と合うこと。撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+- Next: なし。
