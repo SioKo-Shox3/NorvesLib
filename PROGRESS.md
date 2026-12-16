@@ -17186,3 +17186,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 重複の判定に使う通し番号は Animator の根の移動の記録（`AnimatorRootMotionFrame`）の欄を借りている。Animator 側で通し番号の進め方を変えるときは、この判定も見直す。
 
 - G16-GR75-REAL-INPUTS-P1 要起票: 同じ脚の同時刻の印を2件配送し、最初の印を足音の部品が処理した後に別の購読者が `UpdateAnimation(0)` を呼ぶと、配送中の更新が拒否される前に `AnimatorComponent.cpp:555` で通し番号が進み、2件目も送信される。
+
+- U1 同じ ObjectId の記憶のうち最も新しいものから位置を読む: 着地(直し 0 回)
+
+### G13-GR22-BEHAVIOR-AFFINITY-P1(2026-12-16)
+- Done: `BrainStep.cpp` の `ReadTargetMemory` は、同じ ObjectId の記憶をすべて見て、SinceSeconds が最も小さい記憶から位置・SinceSeconds を取り、Awareness は最大値を使う。SinceSeconds が等しいときは位置を持つ記憶、次に並び順で先の記憶を選ぶので、記憶が 1 件の対象では以前と同じ値になる。コライダーを外した直後は新しい id の記憶だけが SinceSeconds 0 になる(`AwarenessIntegrator.cpp` 104〜111 行)ので、視界内の対象では取り外し後の新しい位置を読む。Debug の Game のビルドが通った(exit=0)。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 人が見るときは、視界内の対象から唯一のコライダーを外して動かし、追跡する個体が古い位置ではなく新しい位置へ向かうかを見る。

@@ -54,19 +54,36 @@ namespace NorvesLib::Modules::AI
 
         void ReadTargetMemory(BrainTargetView& view, const PerceptionMemory& memory)
         {
+            // コライダーが変わると同じ ObjectId に古い記憶も残るため、
+            // 該当する記憶をすべて調べ、SinceSeconds が最も小さいものから位置を読む。
+            const PerceivedTarget* latest = nullptr;
             for (const auto& entry : memory.Targets)
             {
-                if (entry.Target.ObjectId == view.ObjectId)
+                if (entry.Target.ObjectId > view.ObjectId)
                 {
-                    view.Awareness = FiniteOr(entry.Awareness, 0.0f);
-                    view.SinceSeconds = FiniteOr(entry.SinceSeconds, kUnknownSinceSeconds);
-                    if (entry.bHasLastKnownPos && IsFinite(entry.LastKnownPos))
-                    {
-                        view.bHasLastKnownPos = true;
-                        view.LastKnownPos = entry.LastKnownPos;
-                    }
                     break;
                 }
+                if (entry.Target.ObjectId != view.ObjectId)
+                {
+                    continue;
+                }
+
+                const float awareness = FiniteOr(entry.Awareness, 0.0f);
+                view.Awareness = latest ? std::max(view.Awareness, awareness) : awareness;
+
+                const float sinceSeconds = FiniteOr(entry.SinceSeconds, kUnknownSinceSeconds);
+                const bool hasPosition = entry.bHasLastKnownPos && IsFinite(entry.LastKnownPos);
+                if (!latest || sinceSeconds < view.SinceSeconds ||
+                    (sinceSeconds == view.SinceSeconds && hasPosition && !view.bHasLastKnownPos))
+                {
+                    latest = &entry;
+                    view.SinceSeconds = sinceSeconds;
+                    view.bHasLastKnownPos = hasPosition;
+                }
+            }
+            if (latest && view.bHasLastKnownPos)
+            {
+                view.LastKnownPos = latest->LastKnownPos;
             }
             for (const auto& stimulus : memory.Stimuli)
             {
