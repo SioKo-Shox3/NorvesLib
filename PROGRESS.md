@@ -16937,3 +16937,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: AnimationDebug の四足が、頭を進む向きに向けて周回し、半円では胴の上が周回の内側(中心の側)へ倒れること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+- U1 同じファイルの判定にファイルの実体の比較を足し、文書に書き足す: 着地(直し 0 回)
