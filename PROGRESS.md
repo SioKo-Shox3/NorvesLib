@@ -16923,3 +16923,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
 - U1 四足の頭を進む向きにそろえ、旋回の傾きの符号を合わせる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P4(2026-12-16、run 20261216-155231 の反復 1)
+- Done: `AnimationDebugScene::TickQuadruped` の四足の回転を `M::Quaternion(M::Vector3::UnitY, sample.Yaw)` にし、頭(局所 +Z)を進む向きにそろえた。Y 軸まわり θ の回転は局所 +Z を (sin θ, 0, cos θ) へ写すので、開始時の下側半円の中央(Yaw 3π/2、−X へ進む)、上側半円の中央(π/2、+X)、2 本の直線(0 で +Z、π で −Z)の 4 点で向きが進む向きと一致する。向きを直すと曲がる中心が局所 +X 側になるため、`bank` を `-std::atan(...)` にして、胴の上が今と同じく中心の側へ倒れるようにした(上側半円の中央で局所 +X は世界の −Z = `kQuadrupedCenter` の側)。鏡写しのコメントは新しい扱いの日本語の説明に直した。経路・速さ・位置・地面・ピッチ・視線の目標は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`AnimationDebugScene.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P4.verify/verify-1.txt`)。
+- 人が見るときの見どころ: AnimationDebug の四足が、頭を進む向きに向けて周回し、半円では胴の上が周回の内側(中心の側)へ倒れること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
