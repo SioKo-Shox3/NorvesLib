@@ -16193,3 +16193,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: 可視バッファ on で独自プログラムの区間があるフレームは、MegaGeometry の記録を ID のラスタへ移さず、ソフトのラスタを使わない(ログの理由 `gbuffer_program`)。2 パスの遮蔽の HZB はそのフレームだけ MegaGeometry の 1 パス目の深度から作る。独自プログラムの区間では LOD 遷移と視界確保のディザ・デバッグ表示はかからない。この PC はディスクの空きが 1G 前後(233G 中 221G 使用)で、Debug の全体ビルドが空き不足で落ちやすい。
 - U16 独自プログラムを持つ MegaMesh の数を登録と解放で数え、Declare が今のフレームの数で描き方を決める: 着地(直し 0 回)
 - U17 RenderingFlow.md の描き方の判定の段落を実装に合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA の判断役の指示の直し(2026-12-16、run 20261216-112150 の反復 1)
+- Done: 可視バッファの解決が有効な通常表示で、MegaGeometry の全区間を GBuffer へ先にラスタで描くかを、`MegaGeometryPass::Declare` が今のフレームの情報で決めるようにした。ストア(`MegaGeometryResourceStore`)が、材質が独自の GBuffer プログラム(`MegaMeshMaterial::Program` が標準以外)を指定した登録中のメッシュの数を、登録・解放・全消去のときに増減させて持ち、`MegaGeometryResources::GetGBufferProgramMeshCount` で読める。`Declare` はこの数が 1 以上なら全区間を先に描く。独自プログラムの区間が初めて現れたフレームから、そのプログラムで描かれて ID の描画から外れる。前のフレームの結果を持ち越していたメンバは消した。ログは `MEGA_PROGRAM_RASTER active=%u meshes=%u`。可視バッファの ID の描画(`visbuffer_mega.vert`)は位置だけを読むまま、拡張版は作っていない。`Docs/Architecture/RenderingFlow.md` の該当の段落を実装に合わせ、1 フレーム遅れるという記述を消して、ID の描画に拡張版が要らない理由を書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は HEAD 9f88185 のきれいな作業ツリーで終了コード 0、`[964/965] Linking CXX executable Game/Debug/Game.exe` まで通り、エラー 0 件(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で、現れた最初のフレームから同じ見た目になること。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定に使う数は登録中のメッシュを数えるので、描いていないメッシュがあっても全区間を先に描く経路に入る(多めの見積もり。重くなるだけで見た目は変わらない)。材質は登録の後に変わらないので、登録と解放だけで数が保てる。パスからストアへ届く窓口が `MegaGeometryResources` だけなので、タスクの paths の外の `RenderResources.h`・`RenderResources.cpp` に読み取りの関数を 1 つ足した。
