@@ -244,6 +244,10 @@ namespace NorvesLib::Modules::Cinematic
             {
                 data.Player->Tick(deltaTime);
             }
+            if (data.Player->IsActive() && data.Host)
+            {
+                data.Host->OnFrameEnd();
+            }
             if (bPreparing)
             {
                 // 準備中に受けた一時停止は、再生に入った時点で適用する。

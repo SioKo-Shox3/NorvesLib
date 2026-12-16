@@ -43,6 +43,10 @@ namespace NorvesLib::Modules::Cinematic
         if (m_Player.IsActive())
         {
             m_Player.Tick(deltaTime);
+            if (m_Player.IsActive() && m_Host)
+            {
+                m_Host->OnFrameEnd();
+            }
         }
     }
 

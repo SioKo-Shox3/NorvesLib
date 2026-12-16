@@ -20,7 +20,31 @@ namespace Game::Cutscene
             return;
         }
         m_bActive = true;
+        PauseEnemies(world);
 
+        NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=begin count=%zu 敵の思考と攻撃判定を停止しました。",
+                        m_Paused.size());
+    }
+
+    void CutsceneEnemyPause::Refresh(World& world)
+    {
+        if (!m_bActive)
+        {
+            return;
+        }
+
+        const auto previousCount = m_Paused.size();
+        PauseEnemies(world);
+        const auto addedCount = m_Paused.size() - previousCount;
+        if (addedCount > 0)
+        {
+            NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=refresh count=%zu 敵の思考と攻撃判定を停止しました。",
+                            addedCount);
+        }
+    }
+
+    void CutsceneEnemyPause::PauseEnemies(World& world)
+    {
         VisitWorldActors(world, [&](Entity& entity)
         {
             bool bHasEnemy = false;
@@ -60,9 +84,6 @@ namespace Game::Cutscene
             }
             return false;
         });
-
-        NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=begin count=%zu 敵の思考と攻撃判定を停止しました。",
-                        m_Paused.size());
     }
 
     void CutsceneEnemyPause::End(World& world)
