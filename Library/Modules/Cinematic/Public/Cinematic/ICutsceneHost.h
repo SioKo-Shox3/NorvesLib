@@ -186,9 +186,6 @@ namespace NorvesLib::Modules::Cinematic
         /// プレイヤーの状態が変わったときに、一時停止（true）または再開（false）を通知する。
         /// 演出が所有する再生中の音などの停止・再開に使う。終了（Finished・Skipped・Aborted）は OnCutsceneEnded で通知する。
         virtual void OnPlaybackPauseChanged(bool bPaused) { (void)bPaused; }
-        /// 再生中は毎フレーム、プレイヤーを進めた後に GameThread で呼ぶ。
-        /// World の更新前に、カットシーン中に現れたものへ処理を適用するために使う。
-        virtual void OnFrameEnd() {}
         /// カットシーンの終了理由をゲーム側へ通知する。
         virtual void OnCutsceneEnded(CutsceneEndReason reason)
         {

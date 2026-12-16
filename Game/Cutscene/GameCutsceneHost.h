@@ -85,7 +85,6 @@ namespace Game::Cutscene
                             NorvesLib::Modules::Cinematic::TimelineLifecycleAction action,
                             const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context) override;
         void OnPlaybackPauseChanged(bool bPaused) override;
-        void OnFrameEnd() override;
         void OnCutsceneEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) override;
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;

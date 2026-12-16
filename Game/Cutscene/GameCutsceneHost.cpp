@@ -180,7 +180,7 @@ namespace Game::Cutscene
             NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=assets アセットの事前読み込みは未対応です。");
         }
         m_Audio.CheckLongAudio(requirements);
-        m_EnemyPause.Begin(m_World);
+        m_EnemyPause.Begin();
     }
 
     CutsceneAssetLoadState GameCutsceneHost::GetAssetLoadState() const
@@ -517,11 +517,6 @@ namespace Game::Cutscene
         m_Bridge.NotifyPauseChanged(bPaused);
     }
 
-    void GameCutsceneHost::OnFrameEnd()
-    {
-        m_EnemyPause.Refresh(m_World);
-    }
-
     void GameCutsceneHost::OnCutsceneEnded(CutsceneEndReason reason)
     {
 #if NORVES_BUILD_DEVELOPMENT
@@ -551,7 +546,7 @@ namespace Game::Cutscene
         m_Environment.Clear();
         m_Post.Reset();
         m_Audio.End(reason);
-        m_EnemyPause.End(m_World);
+        m_EnemyPause.End();
         m_StateEvent.Reset();
     }
 
