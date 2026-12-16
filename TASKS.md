@@ -9971,7 +9971,7 @@
 - notes: 設計はロードマップ 4006〜4008 行（事実）・4022〜4024 行（6・7）・4026 行（段階 2 = HDR の LUT と調整の画面）、受け入れ確認 4117・4119 行。OCIO の組み込みの config に ACES 2.0 の HDR の view が期待どおり（500・1000・2000・4000 nit 相当）含まれるかは未確認（ロードマップ 4217 行）なので (1) を最初の作業にした。決定: 焼く LUT は 1000 nit の 1 枚にし、低いパネルは EETF で頭打ち、高いパネルは 1000 nit のまま（理由: 1 枚が 65³ の RGBA16F で約 2.2MB で、ピークごとに置くとリポジトリが重くなる。同じ台本で後から足せる）。ペーパーホワイトの扱いで見た目が変わる（ロードマップ 4220 行）ので、決めた方式と比べた数を `R125HdrOutput.md` に残す。`tonemapping.frag` は G14-GR61-GRADE-PASS（Grade・見た目の LUT）と G15-GR120-COLOR-FLASH（色覚の補正の行列）も触るので after にし、出力の直前の順（Grade → 色覚の補正 → HDR/SDR の出力変換）を崩さない。GR61 でグレーディングの置き場所が決まる前に作ると HDR の用に二重になる（ロードマップ 4222 行）ので、HDR の LUT は GR61 の後の出力の変換の所だけに足す。FXAA の段は `Library/Core/Private/Rendering/FXAAPass.cpp`（`fxaa.frag` を読む所）。危険地帯: 描画の経路（トーンマップ・ポスト）なので評価者を通す。SDR の見た目を変えない（AGENTS.md の絶対規則 7）。試験を足す理由: 反証する契約は「HDR の LUT と提示の結果が OCIO の参照と閾値の内」「SDR の経路が 1 画素も変わらない」。破れると HDR のハイライトが頭打ち・色ずれになるが、HDR の無い開発機の撮影では見えず黙って起きる。
 
 ## G18-GR101-ASSET-VIEWER: G2 の確認用のシーン asset-preview を、回転台・ワイヤ・GBuffer の表示・骨格の線・クリップの再生・テクスチャのチャンネル・資産の数と制約の違反を見られる確認ビューアに広げる
-- status: done
+- status: blocked
 - after: G2-GR83-ASSET-PREVIEW-SCENE, G18-GR99-TUNING, G2-GR83-LOOSE-SKELETAL
 - gr: GR101
 - needs-gr: GR82, GR83
