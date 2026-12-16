@@ -27,7 +27,12 @@
 #include "Core/Public/Thread/Atomic.h"
 #include "GameModes/AssetPreview/AssetPreviewInstance.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
+#include "GameModes/AssetPreview/AssetPreviewLoadProfile.h"
 #include "GameModes/AssetPreview/AssetPreviewSkeletal.h"
+#include "GameModes/AssetPreview/AssetPreviewTextureBoard.h"
+#if defined(NORVES_ENABLE_IMGUI)
+#include "GameModes/AssetPreview/AssetPreviewView.h"
+#endif
 #include "Pause/PauseMenu.h"
 #include "Scenes/FreeCameraRig.h"
 #include "Scenes/SceneViewSwitch.h"
@@ -62,6 +67,8 @@ namespace Game::GameModes
         AssetPreviewArguments m_Arguments;
         NorvesLib::Core::Container::String m_SceneReportPath;
         NorvesLib::Core::Delegate<NorvesLib::Core::SkeletalAssetRuntime*> m_GetSkeletalRuntime;
+        bool m_bDebugImGui = false;
+        bool m_bOwnsCanvas = false;
 
         Game::Scenes::FreeCameraRig m_Rig;
         uint32_t m_TickCount = 0;
@@ -78,6 +85,13 @@ namespace Game::GameModes
         NorvesLib::Core::Rendering::MaterialHandle m_AxisMaterials[3];
         bool m_bPlaced = false;
         bool m_bReady = false;
+
+        AssetPreviewTextureBoard m_TextureBoard;
+        AssetPreviewLoadProfileTap m_LoadProfileTap;
+        bool m_bLoadProfileTapRegistered = false;
+#if defined(NORVES_ENABLE_IMGUI)
+        AssetPreviewView m_View;
+#endif
     };
 
     class AssetPreviewRoutine

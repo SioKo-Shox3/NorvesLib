@@ -12,6 +12,9 @@
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
+#if defined(NORVES_ENABLE_IMGUI)
+#include "Core/Public/Logging/Logger.h"
+#endif
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Platform/PlatformFile.h"
@@ -514,6 +517,26 @@ namespace Game::GameModes
         camera->SetExposureCompensation(0.0f);
         camera->SetAntiAliasingMode(CameraAntiAliasingMode::FXAA);
 
+#if defined(NORVES_ENABLE_IMGUI)
+        if (data.m_bDebugImGui)
+        {
+            if (data.m_bOwnsCanvas)
+            {
+                if (auto canvas = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView())
+                {
+                    canvas->SetEnabled(true);
+                }
+            }
+
+            // 最初の要求の最終処理も記録できるよう、読み込みを始める前に登録する。
+            data.m_LoadProfileTap.Clear();
+            NorvesLib::Core::Logging::Logger::GetInstance().AddSink(&data.m_LoadProfileTap);
+            data.m_bLoadProfileTapRegistered = true;
+            data.m_TextureBoard.Create(ctx);
+            data.m_View.Attach(ctx, data, &data.m_TextureBoard, &data.m_LoadProfileTap);
+        }
+#endif
+
         data.m_MaterialBuilder = MakeShared<ResourceIO::SkinnedMaterialBuilder>(
             ctx.RenderResourcesRef, NorvesLib::Thread::Thread::GetCurrentThreadId());
         data.m_ModelLoads.clear();
@@ -615,6 +638,24 @@ namespace Game::GameModes
 
     void AssetPreviewRoutine::Leave(GameModeContext& ctx, AssetPreviewData& data, GameModeExitReason)
     {
+#if defined(NORVES_ENABLE_IMGUI)
+        data.m_View.Detach();
+        data.m_TextureBoard.Destroy();
+        if (data.m_bLoadProfileTapRegistered)
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().RemoveSink(&data.m_LoadProfileTap);
+            data.m_bLoadProfileTapRegistered = false;
+        }
+        data.m_LoadProfileTap.Clear();
+        if (data.m_bOwnsCanvas)
+        {
+            if (auto canvas = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView())
+            {
+                canvas->SetEnabled(false);
+            }
+        }
+#endif
+
         data.m_SkeletonLinesBinding.reset();
         if (data.m_bRestoreDebugDrawSuppression)
         {

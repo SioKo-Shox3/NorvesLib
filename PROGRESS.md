@@ -16627,3 +16627,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 資産ごとの回転台と骨格の線（ImGui 無しで効く部分）: 着地(直し 0 回)
 - U8 テクスチャのチャンネルを見せる画面用の板: 着地(直し 0 回)
 - U9 ImGui の view（AssetPreviewView）: 着地(直し 0 回)
+- U10 view をモードにつなぎ、Canvas の確保と ImGui の指定を Handler から渡し、文書を足す（仕上げ）: 着地(直し 0 回)

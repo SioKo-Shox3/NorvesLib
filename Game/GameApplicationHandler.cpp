@@ -4472,6 +4472,10 @@ namespace Game
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
+#if NORVES_BUILD_DEVELOPMENT
+        m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&
+            Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kAssetPreviewSceneId);
+#endif
 #else
         m_bPauseMenuWanted = false;
         m_bOpenPauseMenuAtStartup = false;
@@ -4524,6 +4528,26 @@ namespace Game
                 renderWorld.SetSkyOcclusionParameters(parameters);
             }
 #if NORVES_BUILD_DEVELOPMENT
+#if defined(NORVES_ENABLE_IMGUI)
+            if (m_bAssetPreviewCanvas)
+            {
+                auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+                m_bAssetPreviewCanvas = false;
+                if (!coordinator.GetCanvasView())
+                {
+                    if (auto canvas = coordinator.CreateCanvasView())
+                    {
+                        // 入場に失敗した場合もほかのシーンに描画が残らないよう、Enter で有効にする。
+                        canvas->SetEnabled(false);
+                        m_bAssetPreviewCanvas = true;
+                    }
+                    else
+                    {
+                        LOG_WARNING("asset-preview の Canvas を作成できませんでした。テクスチャの表示を省きます");
+                    }
+                }
+            }
+#endif
             if (s_SunShadowAutoDisableLux >= 0.0f)
             {
                 auto& renderWorld = engine->GetRenderWorld();
@@ -6726,6 +6750,9 @@ namespace Game
             [mapCapture = &m_MapCapture, viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath,
              pathTime = m_CameraPathTime, bPathPlay = m_bCameraPathPlay, pauseMenu = &m_PauseMenu,
              viewSwitch = &m_SceneViewSwitch, arguments = m_AssetPreviewArguments, reportPath = m_SceneReportPath,
+#if defined(NORVES_ENABLE_IMGUI)
+             bDebugImGui = m_bImGuiRequested, bOwnsCanvas = m_bAssetPreviewCanvas,
+#endif
              lateCameraSlot,
              getSkeletalRuntime = [this]() -> SkeletalAssetRuntime*
              {
@@ -6744,6 +6771,10 @@ namespace Game
              }](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
             {
                 auto mode = MakeUnique<AssetPreviewMode>();
+#if defined(NORVES_ENABLE_IMGUI)
+                mode->GetData().m_bDebugImGui = bDebugImGui;
+                mode->GetData().m_bOwnsCanvas = bOwnsCanvas;
+#endif
                 mode->GetData().m_Rig.SetMapCapture(mapCapture);
                 mode->GetData().m_ViewName = viewName;
                 mode->GetData().m_CameraScriptPath = scriptPath;
