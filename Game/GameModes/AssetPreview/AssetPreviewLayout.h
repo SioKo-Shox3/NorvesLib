@@ -15,7 +15,7 @@ namespace Game::GameModes
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> ModelPaths;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> SkeletalPaths;
-        NorvesLib::Core::Container::String ClipName; // 空なら bind の姿勢。
+        NorvesLib::Core::Container::String ClipName; // 空ならバインド姿勢。
         float TimeSeconds = -1.0f; // 負なら時刻指定なし。
         // --asset-preview-turntable=<度/秒> は全資産に共通の Y 軸まわりの初速。負なら逆回り、0 なら停止。
         float TurntableDegreesPerSecond = 0.0f;

@@ -13,6 +13,8 @@
 #include "Core/Public/Rendering/MaterialTypes.h"
 #include "GameModes/AssetPreview/AssetViewerModel.h"
 
+#include <cstddef>
+
 namespace NorvesLib::Core
 {
     class Entity;
@@ -89,22 +91,31 @@ namespace Game::GameModes
         float timeSeconds,
         NorvesLib::Core::Entity* parent = nullptr);
 
-    /// 名前が一意のクリップに切り替え、指定時刻から再生または一時停止する。失敗時は姿勢を保つ。
+    /// 資産内の添字でクリップを切り替え、指定時刻から再生または一時停止する。
     bool SelectAssetPreviewClip(
         NorvesLib::Core::Component::SkinnedMeshComponent& component,
         const NorvesLib::Core::SkeletalAssetResource& asset,
-        const NorvesLib::Core::Container::String& clipName,
+        size_t clipIndex,
         bool bPlaying, float timeSeconds);
 
-    /// 取り付けた資産の再生を止め、bind の姿勢に戻す。
+    /// 取り付けた資産の再生を止め、バインド姿勢に戻す。
     void ResetAssetPreviewBindPose(
         NorvesLib::Core::Component::SkinnedMeshComponent& component,
         const AssetPreviewSkeletalResult& result);
 
-    /// outNames を空にしてから、空の名前を除いて資産の順にクリップ名を集める。
-    void CollectAssetPreviewClipNames(
-        const NorvesLib::Core::SkeletalAssetResource& asset,
-        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames);
+    /// 0 から数えた添字を名前の前に付け、空の名前は「（名前なし）」と表示する。
+    NorvesLib::Core::Container::String MakeAssetPreviewClipLabel(
+        size_t index, const NorvesLib::Core::Container::String& name);
+
+    struct AssetPreviewClipEntry
+    {
+        size_t Index = 0; // 資産内の元の添字。
+        NorvesLib::Core::Container::String Label;
+    };
+
+    /// 名前の重複や有無にかかわらず、資源がある全クリップの添字と表示名を元の添字順に返す。
+    NorvesLib::Core::Container::VariableArray<AssetPreviewClipEntry> CollectAssetPreviewClips(
+        const NorvesLib::Core::SkeletalAssetResource& asset);
 } // namespace Game::GameModes
 
 #endif

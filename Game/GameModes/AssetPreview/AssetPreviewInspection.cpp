@@ -7,8 +7,10 @@
 #include "Core/Public/RHI/IGPUResourceAllocator.h"
 #include "Core/Public/RHI/ITexture.h"
 #include "Core/Public/Rendering/RenderResources.h"
+#include "GameModes/AssetPreview/AssetPreviewSkeletal.h"
 
 #include <charconv>
+#include <utility>
 
 namespace Game::GameModes
 {
@@ -129,19 +131,11 @@ namespace Game::GameModes
         }
         out.MaxInfluences = MakeAssetViewerCount(maxInfluences);
 
-        const size_t clipCount = asset.GetClipCount();
-        for (size_t i = 0; i < clipCount; ++i)
+        auto clips = CollectAssetPreviewClips(asset);
+        out.ClipNames.reserve(clips.size());
+        for (auto& entry : clips)
         {
-            const auto clip = asset.GetClip(i);
-            if (!clip)
-            {
-                continue;
-            }
-            const auto& name = clip->GetClip().Name;
-            if (!name.empty())
-            {
-                out.ClipNames.push_back(name);
-            }
+            out.ClipNames.push_back(std::move(entry.Label));
         }
 
         const uint32_t slotCount = component ? component->GetMaterialSlotCount() : 0;

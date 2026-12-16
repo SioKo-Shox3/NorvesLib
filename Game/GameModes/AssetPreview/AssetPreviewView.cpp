@@ -5,6 +5,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Animation/AnimationClipResource.h"
+#include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Container/StringBuilder.h"
 #include "Core/Public/Debug/TuningRegistry.h"
@@ -107,24 +108,47 @@ namespace Game::GameModes
         void DrawClips(Core::Component::SkinnedMeshComponent& component, const AssetPreviewSkeletalResult& result,
                        bool& bClipFailed)
         {
-            // bind の姿勢でも、姿勢の計算用にクリップの資源が残る。
+            // バインド姿勢でも、姿勢の計算用にクリップの資源が残る。
             auto clip = component.GetAnimationClip();
             const bool bBind = component.IsExternalAnimationDriven() || !clip;
-            constexpr const char* bindLabel = "bind の姿勢";
-            if (ImGui::BeginCombo("クリップ名", bBind ? bindLabel : clip->GetClip().Name.c_str()))
+            constexpr const char* bindLabel = "バインド姿勢";
+            const auto& asset = *result.Asset;
+            const auto isSelected = [&](size_t index)
+            {
+                return !bBind && asset.GetClip(index).get() == clip.get();
+            };
+            String label;
+            const char* preview = bindLabel;
+            if (!bBind)
+            {
+                // 一覧を閉じている間は、現在のクリップの表示名だけを作る。
+                const auto& name = clip->GetClip().Name;
+                preview = name.empty() ? "（名前なし）" : name.c_str();
+                const size_t count = asset.GetClipCount();
+                for (size_t i = 0; i < count; ++i)
+                {
+                    if (isSelected(i))
+                    {
+                        label = MakeAssetPreviewClipLabel(i, name);
+                        preview = label.c_str();
+                        break;
+                    }
+                }
+            }
+            if (ImGui::BeginCombo("クリップ名", preview))
             {
                 if (ImGui::Selectable(bindLabel, bBind))
                 {
                     ResetAssetPreviewBindPose(component, result);
                     bClipFailed = false;
                 }
-                VariableArray<String> names;
-                CollectAssetPreviewClipNames(*result.Asset, names);
-                for (size_t i = 0; i < names.size(); ++i)
+                const auto entries = CollectAssetPreviewClips(asset);
+                for (size_t i = 0; i < entries.size(); ++i)
                 {
-                    if (SelectItem(i, names[i].c_str(), !bBind && clip->GetClip().Name == names[i]))
+                    const auto& entry = entries[i];
+                    if (SelectItem(i, entry.Label.c_str(), isSelected(entry.Index)))
                     {
-                        bClipFailed = !SelectAssetPreviewClip(component, *result.Asset, names[i],
+                        bClipFailed = !SelectAssetPreviewClip(component, asset, entry.Index,
                                                              component.IsPlaying(), 0.0f);
                     }
                 }

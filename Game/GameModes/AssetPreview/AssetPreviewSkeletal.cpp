@@ -8,6 +8,7 @@
 #include "Core/Public/Animation/SkeletalAssetRuntime.h"
 #include "Core/Public/Animation/PoseTypes.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
+#include "Core/Public/Container/StringBuilder.h"
 #include "Core/Public/GameMode/GameModeContext.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
@@ -217,7 +218,7 @@ namespace Game::GameModes
             }
             // 外部姿勢の準備にも有効なクリップが必要。失敗時は先頭別名の時刻 0 に戻す。
             component.SetExternalAnimationDriven(false);
-            LOG_WARNING_F("ASSET_PREVIEW_BIND_POSE_UNAVAILABLE path=%s bind の姿勢を設定できないため先頭のクリップの時刻 0 で止めます（有効なクリップが無い場合は描画できません）",
+            LOG_WARNING_F("ASSET_PREVIEW_BIND_POSE_UNAVAILABLE path=%s バインド姿勢を設定できないため、先頭のクリップの時刻 0 で止めます（有効なクリップが無い場合は描画できません）",
                           result.Path.c_str());
         }
 
@@ -487,7 +488,7 @@ namespace Game::GameModes
         {
             if (result.Clip)
             {
-                LOG_WARNING_F("ASSET_PREVIEW_SKELETAL path=%s クリップを設定できなかったため bind の姿勢にします",
+                LOG_WARNING_F("ASSET_PREVIEW_SKELETAL path=%s クリップを設定できなかったため、バインド姿勢にします",
                               result.Path.c_str());
             }
             SetBindPose(*component, result);
@@ -496,11 +497,11 @@ namespace Game::GameModes
     }
 
     bool SelectAssetPreviewClip(Core::Component::SkinnedMeshComponent& component,
-                                const Core::SkeletalAssetResource& asset, const C::String& clipName,
+                                const Core::SkeletalAssetResource& asset, size_t clipIndex,
                                 bool bPlaying, float timeSeconds)
     {
         // 外部姿勢を解除すると姿勢が消えるため、先にクリップの所属と読み込み状態を確認する。
-        const auto clip = asset.GetClip(C::StringView(clipName));
+        const auto clip = asset.GetClip(clipIndex);
         if (!clip || component.GetSkeletalAsset().get() != &asset || !asset.IsLoaded() || !asset.IsValid() ||
             !clip->IsLoaded() || !clip->IsValid())
         {
@@ -513,7 +514,7 @@ namespace Game::GameModes
         {
             if (bWasExternal)
             {
-                // ビューアの外部姿勢は bind の姿勢。フラグを戻すだけでは復元できない。
+                // ビューアの外部姿勢はバインド姿勢。フラグを戻すだけでは復元できない。
                 AssetPreviewSkeletalResult result;
                 result.Asset = component.GetSkeletalAsset();
                 result.Path = asset.GetResourcePath();
@@ -537,19 +538,26 @@ namespace Game::GameModes
         }
     }
 
-    void CollectAssetPreviewClipNames(const Core::SkeletalAssetResource& asset, C::VariableArray<C::String>& outNames)
+    C::String MakeAssetPreviewClipLabel(size_t index, const C::String& name)
     {
-        outNames.clear();
+        C::StringBuilder label;
+        label.AppendFormat("#%zu %s", index, name.empty() ? "（名前なし）" : name.c_str());
+        return label.ToString();
+    }
+
+    C::VariableArray<AssetPreviewClipEntry> CollectAssetPreviewClips(const Core::SkeletalAssetResource& asset)
+    {
+        C::VariableArray<AssetPreviewClipEntry> entries;
         const size_t count = asset.GetClipCount();
-        outNames.reserve(count);
+        entries.reserve(count);
         for (size_t i = 0; i < count; ++i)
         {
-            const auto clip = asset.GetClip(i);
-            if (clip && !clip->GetClip().Name.empty())
+            if (const auto clip = asset.GetClip(i))
             {
-                outNames.push_back(clip->GetClip().Name);
+                entries.push_back({i, MakeAssetPreviewClipLabel(i, clip->GetClip().Name)});
             }
         }
+        return entries;
     }
 } // namespace Game::GameModes
 
