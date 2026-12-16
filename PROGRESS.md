@@ -17194,3 +17194,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーが回す評価者の判定を待つ。
 - Notes: 人が見るときは、視界内の対象から唯一のコライダーを外して動かし、追跡する個体が古い位置ではなく新しい位置へ向かうかを見る。
 - U1 配送中の UpdateAnimation を通し番号の加算より前に断る: 着地(直し 0 回)
+- U2 AudioFlow.md の重複の判定の節を配送中の規則に直す: 着地(直し 0 回)

@@ -592,12 +592,17 @@ GameMode の `Enter` などで四足を作った後、`audioInputs->AttachQuadru
 同期グループのない複数のクリップから、同じ脚の接地の印が重なって届くことがある。足音の部品は脚ごとに、最後に受け付けた印の更新番号（`AnimEventInfo::Batch`）、更新内の時刻（`OffsetSeconds`）、印を受けた時点の Animator の更新の通し番号（`AnimatorComponent::GetRootMotionFrame().UpdateSerial`）を記録する。
 印が届くと、同じ脚の前回の記録と比べる。通し番号と `Batch` が一致し、`OffsetSeconds` の差の絶対値が 1e-4 秒以下のときだけ、同じ接地とみなして重複した分は送らない。
 
-`UpdateAnimation` を呼ぶたびに、グラフを進める前に通し番号が 1 増える。接地の印（`Point` と `Begin`）が出来事の列に加わるのは、グラフを進める処理（`AnimationEventQueue::Update`）の中だけである。
+Animator が出来事を配送していないときに `UpdateAnimation` を呼ぶと、グラフを進める前に通し番号が 1 増える。
+資源の不足や不正な時間の幅を理由に更新を断るときも、通し番号は 1 増える。
+配送中に `UpdateAnimation` を呼ぶと、通し番号も根の移動の記録も溜めた時間も変えずに `false` を返す。
+接地の印（`Point` と `Begin`）が出来事の列に加わるのは、グラフを進める処理（`AnimationEventQueue::Update`）の中だけである。
 
 グラフを差し替えたり（`SetGraph`）取り外したり（`Detach`）しても通し番号は変わらない。Animator は出来事の列を作り直し、`Batch` を 1 から数え直す。
 新しい列に最初の印が加わるのはその後の `UpdateAnimation` なので、通し番号は前の記録より大きい。脚、`Batch`、`OffsetSeconds` が前のグラフの記録と一致しても、この印は別の接地として送る。
 
-Animator は配送中（`AnimationEventQueue::Dispatch`）に `SetGraph` を受け付けない。別の購読者が `SetFrozen` で一時停止を切り替えても、1 回の配送中は通し番号が変わらない。このため、同じ脚の同じ接地を示す印が重なって届いても、足音の部品は `FootfallEvent` を 1 回だけ送る。
+Animator は配送中（`AnimationEventQueue::Dispatch`）に `SetGraph` を受け付けない。
+別の購読者が `SetFrozen` で一時停止を切り替えても、`UpdateAnimation` を呼んでも、1 回の配送中は通し番号が変わらない。
+このため、同じ脚の同じ接地を示す印が重なって届いても、足音の部品は `FootfallEvent` を 1 回だけ送る。
 
 全脚の記録を消すのは、`BeginPlay` の開始時、購読の開始時と解除時、`Tick` で `Enabled` が無効だと分かったときである。
 
