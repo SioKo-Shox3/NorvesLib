@@ -11265,3 +11265,11 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - after: G8-GR17-ENEMY-COMPONENT-P2
 - from: G8-GR17-ENEMY-COMPONENT-P2
+
+## G18-GR99-INPUT-REPLAY-P1-P1: シンボリックリンク・ハードリンク・短い名前で同じファイルを指すときも、状態の CSV で入力の記録・再生のファイルを上書きしない
+- status: todo
+- done-when: (1) `InputReplaySession.cpp` の `IsSameFilePath` は、今の正規化したパスの比較で一致すればそのまま同じファイルとみなす。一致しないときは、両方のパスを `CreateFileW` で開き、ファイルの実体を比べる。開くときは、要求する権限を属性の読み取りだけ(`FILE_READ_ATTRIBUTES`)にし、読み・書き・削除の共有をすべて許し、`FILE_FLAG_BACKUP_SEMANTICS` を付ける。リンクの先はたどる。実体の比較には、ボリュームの通し番号とファイルの番号を使う(`GetFileInformationByHandle` または `GetFileInformationByHandleEx(FileIdInfo)`)。この比較が一致しても同じファイルとみなす。どちらかのファイルが無い、または開けないときは、パスの比較の結果だけで決める。今の実装は `ToNativePath`(`GetFullPathNameW`)と `CompareStringOrdinal` で文字列を比べるだけで、リンクをたどらない。そのため、`--input-replay=link.nvinput --state-trace=a.nvinput`(`link.nvinput` は `a.nvinput` へのリンク)と指定すると、`StateTraceWriter::Open` が `a.nvinput` を消して CSV で上書きする。(2) `--input-record` との比較も同じ関数を使う。記録のファイルは `InputRecorder::Begin` の後に在るので、実体の比較が効く。(3) `Docs/Architecture/Determinism.md:85` の説明に、シンボリックリンク・ハードリンク・短い名前で同じファイルを指す場合も見分けることを足す。(4) Game の Debug のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
+- effort: high
+- from: G18-GR99-INPUT-REPLAY-P1
