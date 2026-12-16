@@ -385,8 +385,8 @@ namespace NorvesLib::Core::Scatter
                     Component::MegaScatterInstance instance;
                     instance.Position = Math::Vector3(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                                      static_cast<float>(value.PositionZ));
-                    // 従来の描画の向きを保つため、描画の個体には InstanceRotation の共役（同じ軸で逆に回す回転）を使う。
-                    // 当たり判定は InstanceRotation をそのまま使うので、描画とは逆回りになる。
+                    // Mega の種では、当たり判定とナビの足跡にも描画と同じ共役を使う。
+                    // Foliage の種では描画のヨー回転に合わせて共役を使わない。
                     instance.Rotation = Math::QuaternionUtils::Conjugate(InstanceRotation(value, source.SlopeFollow));
                     instance.Scale = Math::Vector3(value.Scale, value.Scale, value.Scale);
                     instance.MeshIndex = 0;
@@ -909,6 +909,7 @@ namespace NorvesLib::Core::Scatter
             {
                 continue;
             }
+            const auto& species = data.Species[speciesIndex];
             m_ColliderInstanceOffsets.push_back(m_ColliderInstances.size());
             m_ColliderSpecies.push_back({speciesIndex, data.GetCollisionShapes(speciesIndex), {}});
             auto hiddenIt = std::lower_bound(hidden.begin(), hidden.end(), speciesFirst);
@@ -927,7 +928,7 @@ namespace NorvesLib::Core::Scatter
                 Asset::InstanceRecord16 record;
                 Asset::ScatterInstanceValue value;
                 if (!Asset::ReadScatterInstance(bytes.subspan(index * sizeof(record), sizeof(record)), record) ||
-                    !Asset::DecodeScatterInstance(record, data.Chunks[chunk], data.Species[speciesIndex],
+                    !Asset::DecodeScatterInstance(record, data.Chunks[chunk], species,
                                                   data.ChunkSizeMeters, data.OriginX, data.OriginZ, value))
                 {
                     continue;
@@ -935,8 +936,14 @@ namespace NorvesLib::Core::Scatter
                 const Math::Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                              static_cast<float>(value.PositionZ));
                 const Math::Vector3 scale(value.Scale, value.Scale, value.Scale);
+                // 描画と向きをそろえるため、Mega の種だけ共役を使う。
+                // FoliageRotateYaw は InstanceRotation と同じ向きにヨーを回す。
+                const Math::Quaternion rotation = InstanceRotation(value, species.SlopeFollow);
                 m_ColliderInstances.push_back({
-                    Math::Transform(position, InstanceRotation(value, data.Species[speciesIndex].SlopeFollow), scale),
+                    Math::Transform(position,
+                                    species.RenderPath == Asset::ScatterRenderPath::Mega
+                                        ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
+                                    scale),
                     static_cast<uint32_t>(instanceIndex)});
             }
         }

@@ -2,6 +2,7 @@
 #include "AI/Navigation/NavStaticFootprints.h"
 
 #include "Asset/CookedScatterFormat.h"
+#include "Math/QuaternionUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,7 +116,11 @@ namespace NorvesLib::Modules::AI
                     }
                     const Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                            static_cast<float>(value.PositionZ));
-                    const Math::Transform instance(position, InstanceRotation(value, species.SlopeFollow),
+                    // 描画と足跡の向きをそろえるため、Mega では共役を使い、Foliage では回転をそのまま使う。
+                    const Math::Quaternion rotation = InstanceRotation(value, species.SlopeFollow);
+                    const Math::Transform instance(position,
+                                                   species.RenderPath == ScatterRenderPath::Mega
+                                                       ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
                                                    {value.Scale, value.Scale, value.Scale});
                     for (const auto& shape : shapes)
                     {
