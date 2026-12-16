@@ -17173,3 +17173,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 試験は足していない。前のメモにある「観測の時刻は完了時の値」という限界は、観測の開始からの秒数を記憶に足したことで無くなった。
 
 - G13-GR22-BEHAVIOR-AFFINITY 要起票: 視界内の対象から唯一のコライダーを外し、刺激源の部品を残したまま対象を移動すると、次の観測で `Visible` が真でも `LastKnownPos` に取り外し前の位置が残ります。`BrainStep.cpp:55–82` が同じ `ObjectId` の古い記憶を先に選ぶためです。
+
+- U1 重複の判定の規則を文書に書き直す: 着地(直し 0 回)
+- U2 足音の部品の重複の判定を更新の通し番号で行う: 着地(直し 0 回)
+
+## G16-GR75-REAL-INPUTS-P1（2026-12-16、run 20261216-211025 の反復 1）
+- Done: 足音の部品（`QuadrupedFootstepComponent`）の重複の判定を、Animator の世代（`SourceGeneration`）ではなく Animator の更新の通し番号（`GetRootMotionFrame().UpdateSerial`）で行うようにした。脚ごとに通し番号・`Batch`・`OffsetSeconds` を記録し、通し番号と `Batch` が同じで時刻の差が 1e-4 秒以内の印は送らない。世代の変化や `Batch` の減少で全脚の記録を消す処理と、そのための `m_LastMarkerGeneration`・`m_LastMarkerBatch` は除いた。`Docs/Architecture/AudioFlow.md` の重複の判定の節を新しい規則に書き直し、`Docs/AudioValidation/GR75Acceptance.md` の既知の限界から配送中の `SetFrozen` で 2 回送る項目を消した。
+- 完了条件との対: (1) 通し番号は `UpdateAnimation` の先頭でだけ進み、接地の印は `AnimationEventQueue::Update`（グラフを進める処理）の中でだけ積まれるので、1 回の配送の途中で `SetFrozen` を切り替えても通し番号は変わらず、同じ配送で後から届く同じ脚の印は捨てる。(2) `SetGraph` は配送の途中では断られ、差し替えや取り外しの後の印は次の `UpdateAnimation` で積まれるので、前の記録より大きい通し番号で届き、`Batch`・`OffsetSeconds` が同じでも送る。(3) 上の文書の変更。(4) 下の確かめ。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 9355617 で終了コード 0。`QuadrupedFootstepComponent.cpp` のコンパイル、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。`error`・`FAILED` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS-P1.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも四足の足音は鳴らず、この変更の動きも今のシーンでは確かめられない。四足を出す GameMode ができたら、歩いている途中でデバッグ表示から一時停止を切り替えたときと、グラフを差し替えた直後の最初の接地で、足音が 1 回ずつ鳴るかを聴く。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 重複の判定に使う通し番号は Animator の根の移動の記録（`AnimatorRootMotionFrame`）の欄を借りている。Animator 側で通し番号の進め方を変えるときは、この判定も見直す。
+
+- G16-GR75-REAL-INPUTS-P1 要起票: 同じ脚の同時刻の印を2件配送し、最初の印を足音の部品が処理した後に別の購読者が `UpdateAnimation(0)` を呼ぶと、配送中の更新が拒否される前に `AnimatorComponent.cpp:555` で通し番号が進み、2件目も送信される。
