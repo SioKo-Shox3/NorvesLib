@@ -11323,3 +11323,11 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp
 - from: G13-GR22-BEHAVIOR-AFFINITY
 - effort: high
+
+## G16-GR75-REAL-INPUTS-P2: 印の配送の途中で `UpdateAnimation` が呼ばれても、更新の通し番号を進めず、同じ脚の同じ接地を 2 回送らない
+- status: todo
+- done-when: (1) `AnimatorComponent::UpdateAnimation` の先頭で、Animator が出来事を配送している間（`m_Instance.Events().IsDispatching()`）かどうかを調べる。配送中なら、ルートモーションのフレームを捨てる処理（`InvalidateRootMotionFrame`）と更新の通し番号（`m_RootMotionFrame.UpdateSerial`）の加算より前に `false` を返し、`m_RootMotionFrame` と `m_Step` を書き換えない。今はこの 2 つが拒否より先に走るため（`AnimatorComponent.cpp:554-555`、拒否は `AnimGraphInstance::Update` の 577 行）、同じ配送の中で別の購読者が `UpdateAnimation(0)` を呼ぶと通し番号が進み、`QuadrupedFootstepComponent` は同じ脚・同じ `Batch`・同じ `OffsetSeconds` の 2 件目の印も送ってしまう。直した後は 2 件目を重複として捨て、`FootfallEvent` を 1 回だけ送る。(2) 配送していないときの `UpdateAnimation` の振る舞いは変えない。資源の欠け・不正な dt で断るときも、今までどおり通し番号を進める。`SetFrozen`・`SetGraph`・Detach の後の印の扱い（G16-GR75-REAL-INPUTS-P1 の done-when (1)(2)）も保つ。(3) `Docs/Architecture/AudioFlow.md` の重複の判定の節（595〜600 行あたり）を直す。「`UpdateAnimation` を呼ぶたびに通し番号が 1 増える」を、配送中の `UpdateAnimation` は断られて通し番号が変わらない、という規則に書き換え、配送中に `UpdateAnimation` が呼ばれても 1 回だけ送ることを書き足す。(4) Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/AnimatorComponent.cpp, Docs/Architecture/AudioFlow.md
+- effort: high
+- from: G16-GR75-REAL-INPUTS-P1
