@@ -16922,3 +16922,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Grassland でインポスターで描かれる個体(遠くの木や岩)の向きと陰影が、近くのメッシュ描画に切り替わる前後で揃っていること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 のうち、`Docs/Architecture/AnimationRuntime.md` のソケットの合成の説明(位置は行列の積、回転は四元数の積。保持物の姿勢は ComposeSocketAttachment の式)と、`Scripts/VerifyBananaPile.py` の回転の説明(`MakeBananaRotation(yaw)` との関係)を今の実装に合わせた。計算の値は変えていない。検算: スクリプトの共役の回転は `MakeBananaRotation` と一致する(yaw=0.7 で確認)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0。
+- Notes: 完了条件のうち `SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` の同じ契約の記述は書き換えていない。今の実装(`SkinnedMeshComponent.cpp` 1069 行)は、所有者のワールドを含む行列を行ごとに分解し、`CreateWorldRowVector` で作り直した行列が元と合わないとき(せん断・反転・退化)に false を返す。現状の説明はこれと合っている。完了条件の「四元数の積で合成する」実装は無いので、そのまま書き換えると説明が実装と食い違う。`AnimationRuntime.md` の MeshToWorld(95 行付近)と共役の境界(5 行付近)は新しい向きと合っているので変えていない。撮影・起動の確かめは回さない決まり。
+- U1 AnimationRuntime.md 冒頭の共役の境界の説明を、二度の共役で元の q が CreateWorldRowVector に渡る今の実装に合わせる: 着地(直し 0 回)
+- Notes: G8-GR17-ENEMY-COMPONENT-P2-P3 は、`TryGetJointWorldTransform` の説明を消せという完了条件が今の実装(合成後の行列を分解し、組み直せなければ false)と食い違うため、判断役に回した(blocked/G8-GR17-ENEMY-COMPONENT-P2-P3.md)。
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 は、AnimationRuntime.md の共役の境界・ソケットの合成順と VerifyBananaPile.py の説明を今の実装に合わせて完了(`TryGetJointWorldTransform` の説明は実装と合っているので変更なし)。Debug の Game のビルドが exit=0。撮影・計測の確かめは回さない決まり。
