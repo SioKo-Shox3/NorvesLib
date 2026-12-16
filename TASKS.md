@@ -11200,7 +11200,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P3: 回転の向きの変更で実装と合わなくなった、公開 API の説明と設計の文書を今の実装に合わせる
-- status: done
+- status: doing
 - done-when: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明を今の実装に合わせる。今の実装は、関節のモデル行列を行ごとに分解し、所有者のワールド変換と Entity の親子と同じ規則(回転は四元数の積、拡縮は成分ごとの積、位置は行列の積)で合成する。説明に書く成功と失敗の条件を、実装の判定と一致させる。今の説明にある「CreateWorldRowVector で再構成できる TRS だけ」「shear は false」の記述は消す。`Docs/Architecture/TickStages.md` 178 行の同じ契約の記述も同じ内容に直す。`Docs/Architecture/AnimationRuntime.md` では、ソケットの合成の順(556 行付近)、MeshToWorld の説明(95 行付近)、共役の境界の説明(5 行付近)のうち、新しい向き(`p*M = R(q)·(s∘p) + t`)と合わない記述を直す。`Scripts/VerifyBananaPile.py` 101 行の「描画は回転の共役を点に掛ける」という説明を、今の配置の回転(`MakeBananaRotation`)との関係を書く形に直す。計算の値は変えない。Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Component/SkinnedMeshComponent.h, Scripts/VerifyBananaPile.py, Docs/Architecture/AnimationRuntime.md, Docs/Architecture/TickStages.md
