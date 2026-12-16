@@ -1,15 +1,18 @@
-﻿// 敵の Tick と攻撃判定を個別に止め、終了時に同じコンポーネントだけを再開する。
+﻿// 敵の思考と攻撃をまとめて止め、個別に無効にした攻撃判定を終了時に戻す。
 #include "CutsceneEnemyPause.h"
 
 #include "CutsceneWorldActors.h"
 #include "Gameplay/Combat/HitboxComponent.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
+#include "Gameplay/IGameplayModule.h"
 #include "Logging/LogMacros.h"
+#include "Module/ModuleRegistry.h"
 #include "Object/ObjectCast.h"
 
 namespace Game::Cutscene
 {
     using namespace NorvesLib::Core;
+    using NorvesLib::Modules::Gameplay::FindGameplayModule;
     using NorvesLib::Modules::Gameplay::Combat::HitboxComponent;
     using NorvesLib::Modules::Gameplay::Enemy::EnemyComponent;
 
@@ -20,10 +23,15 @@ namespace Game::Cutscene
             return;
         }
         m_bActive = true;
-        PauseEnemies(world);
+        auto* module = FindGameplayModule(Module::GetModuleRegistry());
+        if (module && module->PushEnemyPause())
+        {
+            m_PausedModule = module;
+        }
+        DisableEnemyHitboxes(world);
 
-        NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=begin count=%zu 敵の思考と攻撃判定を停止しました。",
-                        m_Paused.size());
+        NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=begin count=%zu paused=%d 敵の攻撃判定を無効にしました。",
+                        m_PausedHitboxes.size(), static_cast<int>(m_PausedModule != nullptr));
     }
 
     void CutsceneEnemyPause::Refresh(World& world)
@@ -33,17 +41,21 @@ namespace Game::Cutscene
             return;
         }
 
-        const auto previousCount = m_Paused.size();
-        PauseEnemies(world);
-        const auto addedCount = m_Paused.size() - previousCount;
+#if NORVES_ENABLE_LOGGING
+        const auto previousCount = m_PausedHitboxes.size();
+#endif
+        DisableEnemyHitboxes(world);
+#if NORVES_ENABLE_LOGGING
+        const auto addedCount = m_PausedHitboxes.size() - previousCount;
         if (addedCount > 0)
         {
-            NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=refresh count=%zu 敵の思考と攻撃判定を停止しました。",
+            NORVES_LOG_INFO("Cutscene", "CUTSCENE_ENEMY_PAUSE stage=refresh count=%zu 敵の攻撃判定を無効にしました。",
                             addedCount);
         }
+#endif
     }
 
-    void CutsceneEnemyPause::PauseEnemies(World& world)
+    void CutsceneEnemyPause::DisableEnemyHitboxes(World& world)
     {
         VisitWorldActors(world, [&](Entity& entity)
         {
@@ -56,15 +68,9 @@ namespace Game::Cutscene
                     continue;
                 }
                 bHasEnemy = true;
-                if (enemy->IsTickEnabled())
-                {
-                    enemy->SetTickEnabled(false);
-                    m_Paused.push_back({entity.GetObjectId(), world.GetEntityHandle(entity),
-                                        enemy->GetComponentId(), EKind::EnemyTick});
-                }
+                break;
             }
 
-            // Tick が既に停止していても、開いている攻撃判定は閉じる。
             if (!bHasEnemy)
             {
                 return false;
@@ -77,8 +83,8 @@ namespace Game::Cutscene
                     hitbox->Disable();
                     if (!hitbox->IsEnabled())
                     {
-                        m_Paused.push_back({entity.GetObjectId(), world.GetEntityHandle(entity),
-                                            hitbox->GetComponentId(), EKind::Hitbox});
+                        m_PausedHitboxes.push_back(
+                            {entity.GetObjectId(), world.GetEntityHandle(entity), hitbox->GetComponentId()});
                     }
                 }
             }
@@ -93,7 +99,7 @@ namespace Game::Cutscene
             return;
         }
 
-        for (const auto& paused : m_Paused)
+        for (const auto& paused : m_PausedHitboxes)
         {
             auto* entity = world.ResolveEntityHandle(paused.Handle);
             if (!entity)
@@ -107,26 +113,22 @@ namespace Game::Cutscene
 
             for (auto* inner : entity->GetInners())
             {
-                auto* component = CastTo<Component::Component>(inner);
-                if (!component || component->GetComponentId() != paused.ComponentId || component->IsPendingDestroy())
-                {
-                    continue;
-                }
-                if (paused.Kind == EKind::EnemyTick)
-                {
-                    if (auto* enemy = CastTo<EnemyComponent>(component))
-                    {
-                        enemy->SetTickEnabled(true);
-                    }
-                }
-                else if (auto* hitbox = CastTo<HitboxComponent>(component))
+                auto* hitbox = CastTo<HitboxComponent>(inner);
+                if (hitbox && hitbox->GetComponentId() == paused.ComponentId && !hitbox->IsPendingDestroy())
                 {
                     hitbox->Enable();
+                    break;
                 }
-                break;
             }
         }
-        m_Paused.clear();
+        m_PausedHitboxes.clear();
+
+        auto* current = FindGameplayModule(Module::GetModuleRegistry());
+        if (current && current == m_PausedModule)
+        {
+            current->PopEnemyPause();
+        }
+        m_PausedModule = nullptr;
         m_bActive = false;
     }
 } // namespace Game::Cutscene

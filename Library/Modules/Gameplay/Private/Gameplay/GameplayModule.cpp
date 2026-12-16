@@ -83,6 +83,29 @@ namespace NorvesLib::Modules::Gameplay
         m_RunSeed = seed;
     }
 
+    bool GameplayModule::PushEnemyPause()
+    {
+        if (!IsOwnerThread() || m_EnemyPauseCount == UINT32_MAX)
+        {
+            return false;
+        }
+        ++m_EnemyPauseCount;
+        return true;
+    }
+
+    void GameplayModule::PopEnemyPause()
+    {
+        if (IsOwnerThread() && m_EnemyPauseCount > 0)
+        {
+            --m_EnemyPauseCount;
+        }
+    }
+
+    bool GameplayModule::IsEnemyPaused() const
+    {
+        return IsOwnerThread() && m_EnemyPauseCount > 0;
+    }
+
     void GameplayModule::SetCombatResponseSettings(const Combat::CombatResponseSettings& settings)
     {
         if (!IsOwnerThread())
@@ -262,6 +285,7 @@ namespace NorvesLib::Modules::Gameplay
         m_SurfaceStab.Reset();
         m_InteractionService.Reset();
         m_EncounterService.Reset();
+        m_EnemyPauseCount = 0;
     }
 
     void GameplayModule::Uninstall(Core::Engine::Engine&)
