@@ -213,6 +213,7 @@ namespace NorvesLib::Core::Rendering
 
         outPrepared.MeshHandle = entry->Handle;
         outPrepared.VertexBuffer = entry->VertexBuffer;
+        outPrepared.ExtraVertexBuffer = entry->ExtraVertexBuffer;
         outPrepared.IndexBuffer = entry->IndexBuffer;
         outPrepared.PaletteBuffer = use->Buffer;
         outPrepared.PreviousPaletteBuffer = wantsPrevious ? use->PreviousBuffer : RHI::BufferPtr{};
@@ -353,8 +354,9 @@ namespace NorvesLib::Core::Rendering
         }
 
         Entry& entry = entryIt->second;
-        if (entry.VertexBuffer != prepared.VertexBuffer || entry.IndexBuffer != prepared.IndexBuffer || entry.IndexCount != prepared.IndexCount ||
-            entry.AssetLease.lock().get() != frameLease->AssetLease.get())
+        if (entry.VertexBuffer != prepared.VertexBuffer || entry.ExtraVertexBuffer != prepared.ExtraVertexBuffer ||
+            entry.IndexBuffer != prepared.IndexBuffer || entry.IndexCount != prepared.IndexCount ||
+            !entry.MatchesAsset(*frameLease->AssetLease))
         {
             return false;
         }
@@ -540,7 +542,7 @@ namespace NorvesLib::Core::Rendering
         auto entryIt = m_Entries.find(handle);
         if (entryIt != m_Entries.end())
         {
-            return entryIt->second.AssetLease.lock().get() == assetLease.get() ? &entryIt->second : nullptr;
+            return entryIt->second.MatchesAsset(*assetLease) ? &entryIt->second : nullptr;
         }
 
         const auto& vertices = assetLease->GetVertices();
@@ -577,6 +579,32 @@ namespace NorvesLib::Core::Rendering
         }
         indexBuffer->Update(indices.data(), indexDesc.Size, 0);
 
+        RHI::BufferPtr extraVertexBuffer;
+        uint64_t extraVertexBytes = 0;
+        if (assetLease->HasVertexExtras())
+        {
+            const auto& extras = assetLease->GetVertexExtras();
+            RHI::BufferDesc extraDesc = vertexDesc;
+            extraDesc.Size = static_cast<uint64_t>(extras.size()) * sizeof(MeshVertexExtra);
+            extraDesc.DebugName = "SkinnedMeshExtraVB";
+            // 資産の拡張に合わせて描画パイプラインを選ぶため、拡張だけを省いて登録できない。
+            try
+            {
+                extraVertexBuffer = m_Device->CreateBuffer(extraDesc);
+                if (!extraVertexBuffer)
+                {
+                    return nullptr;
+                }
+                extraVertexBuffer->Update(extras.data(), extraDesc.Size, 0);
+                extraVertexBytes = extraDesc.Size;
+            }
+            catch (...)
+            {
+                NORVES_LOG_ERROR("SkinnedMeshGpuStore", "拡張頂点バッファの作成または転送に失敗しました。");
+                return nullptr;
+            }
+        }
+
         const auto& surfaceSamples = assetLease->GetSurfaceSamples();
         RHI::BufferPtr surfaceSampleBuffer;
         uint64_t surfaceSampleBytes = 0;
@@ -612,15 +640,17 @@ namespace NorvesLib::Core::Rendering
         if (!m_bLoggedMeshMemory)
         {
             m_bLoggedMeshMemory = true;
-            NORVES_LOG_INFO("SkinnedMeshGpuStore", "SKINNED_MESH_MEMORY vb=%s ib=%s surface_bytes=%llu",
+            NORVES_LOG_INFO("SkinnedMeshGpuStore", "SKINNED_MESH_MEMORY vb=%s ib=%s surface_bytes=%llu extra_vb_bytes=%llu",
                             vertexDesc.CPUAccessible ? "HostVisible" : "DeviceLocal",
                             indexDesc.CPUAccessible ? "HostVisible" : "DeviceLocal",
-                            static_cast<unsigned long long>(surfaceSampleBytes));
+                            static_cast<unsigned long long>(surfaceSampleBytes),
+                            static_cast<unsigned long long>(extraVertexBytes));
         }
 
         Entry entry;
         entry.Handle = handle;
         entry.VertexBuffer = vertexBuffer;
+        entry.ExtraVertexBuffer = std::move(extraVertexBuffer);
         entry.IndexBuffer = indexBuffer;
         entry.SurfaceSampleBuffer = surfaceSampleBuffer;
         entry.IndexCount = static_cast<uint32_t>(indices.size());

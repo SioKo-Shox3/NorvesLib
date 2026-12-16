@@ -94,9 +94,15 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#if defined(NORVES_GAME_STORE)
+#include "Store/IStoreModule.h"
+#endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
+#include "Cinematic/PostProcessLayers.h"
+#include "Cinematic/PostProcessLocationGameMode.h"
+#include "Cinematic/PostProcessWeatherMap.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -182,6 +188,7 @@ namespace Game
         uint32_t s_Rendering3DTestInstancedMeshCount = 0;
         bool s_bRendering3DTestLayerCompositeSmoke = false;
         bool s_bRendering3DTestPhysicsSmoke = false;
+        bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
@@ -480,6 +487,10 @@ namespace Game
         constexpr const TCHAR* kCloudCoverOption = TEXT("--cloud-cover=");
         constexpr const TCHAR* kWindOption = TEXT("--wind=");
         constexpr const TCHAR* kEnvironmentPresetOption = TEXT("--environment-preset=");
+#if NORVES_BUILD_DEVELOPMENT
+        // 撮影用。指定時だけ基盤のレイヤーに Assets/PostProcess/<name>.ppprofile.json を置く。
+        constexpr const TCHAR* kPostProcessProfileOption = TEXT("--postprocess-profile=");
+#endif
         bool s_bHasRain = false;
         bool s_bHasWetness = false;
         bool s_bHasCloudCover = false;
@@ -1272,6 +1283,7 @@ namespace Game
         s_Rendering3DTestInstancedMeshCount = 0;
         s_bRendering3DTestLayerCompositeSmoke = false;
         s_bRendering3DTestPhysicsSmoke = false;
+        s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
@@ -3838,15 +3850,56 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_STORE)
+        {
+            // 頒布先のストア(実績・統計・オーバーレイ・言語)。今は何もしない実装。
+            // 終了は他のモジュールと同じく RenderThread の停止の後に ModuleRegistry が逆順に行う。
+            NorvesLib::Modules::Store::StoreModuleOptions storeOptions;
+            storeOptions.bPauseWorldWhileOverlayActive = true;
+            if (NorvesLib::Modules::Store::RegisterStoreModule(
+                    NorvesLib::Core::Module::GetModuleRegistry(), storeOptions) == nullptr)
+            {
+                LOG_WARNING("STORE_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("STORE_MODULE register=ok");
+            }
+        }
+#endif
 
-        if (NorvesLib::Modules::Cinematic::RegisterCinematicModule(
-                NorvesLib::Core::Module::GetModuleRegistry()) == nullptr)
+        auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
+            NorvesLib::Core::Module::GetModuleRegistry());
+        if (cinematic == nullptr)
         {
             LOG_WARNING("CINEMATIC_MODULE register=failed");
         }
         else
         {
             LOG_INFO("CINEMATIC_MODULE register=ok");
+#if NORVES_BUILD_DEVELOPMENT
+            for (const auto& argument : args)
+            {
+                String value;
+                if (!TryStripPrefix(argument, kPostProcessProfileOption, value) && argument != TEXT("--postprocess-profile"))
+                {
+                    continue;
+                }
+                if (value.empty())
+                {
+                    LOG_ERROR("--postprocess-profile には = に続けてプロファイル名を指定してください");
+                    return false;
+                }
+                const AnsiString name(value.c_str());
+                if (!cinematic->GetPostProcessLayers().SetBaseProfile(name, 0.0f))
+                {
+                    LOG_ERROR("--postprocess-profile のプロファイル %s を読み込めません", name.c_str());
+                    return false;
+                }
+                s_bPostProcessProfileArgument = true;
+                LOG_INFO("POSTPROCESS_PROFILE base=%s", name.c_str());
+            }
+#endif
         }
 
         // 第2段 B-i: --imgui 不変条件ゲート。値を取らない bare フラグの厳密一致を走査し、
@@ -4481,6 +4534,7 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
+            engine->GetTuningRegistry().SetDirectory(NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath("Assets/Tuning"));
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {
@@ -4502,6 +4556,9 @@ namespace Game
             // Game の Component の毎フレームの処理を World の順序付きの系へ登録する（シーンが作る前に済ませる）
             Game::Gameplay::FollowCameraComponent::RegisterTick(engine->GetWorld());
             Game::Gameplay::QuadrupedLocomotionComponent::RegisterTick(engine->GetWorld());
+#if defined(NORVES_GAME_AUDIO)
+            Game::Gameplay::Audio::QuadrupedFootstepComponent::RegisterTick(engine->GetWorld());
+#endif
             Game::Gameplay::Scent::RegisterScentTicks(engine->GetWorld());
 
             NorvesLib::Core::Container::String hapticsError;
@@ -4549,6 +4606,7 @@ namespace Game
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
             m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+            engine->GetRenderWorld().GetRenderingCoordinator().SetShaderFileWatchEnabled(true);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
@@ -4856,6 +4914,10 @@ namespace Game
                 if (result == NorvesLib::Modules::Audio::AudioResult::Success && report.Diagnostics.empty())
                 {
                     LOG_INFO_F("AUDIO_BANK load=ok bank=%s sounds=%u", bankPath, report.LoadedDefinitionCount);
+                    if (!m_bAudioSmoke && NorvesLib::Core::Engine::GEngine)
+                    {
+                        m_AudioInputs.Install(*audio, *NorvesLib::Core::Engine::GEngine, *bankAssets);
+                    }
                     if (m_bAudioSmoke)
                     {
                         LOG_INFO("AUDIO_SMOKE stage=bank_loaded sounds=%u", report.LoadedDefinitionCount);
@@ -4934,6 +4996,9 @@ namespace Game
             // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
             LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+            m_TuningImGuiView.SetRegistry(&engine->GetTuningRegistry());
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = true;
 #endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
@@ -5371,6 +5436,7 @@ namespace Game
         const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
         const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
         const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+        const bool bReloadShadersPressed = m_DebugToolInput.ConsumePressed(ETool::ReloadShaders) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
@@ -5387,6 +5453,11 @@ namespace Game
         {
             m_DebugCameraOverride.Toggle();
         }
+        if (bReloadShadersPressed)
+        {
+            engine->GetRenderWorld().GetRenderingCoordinator().RequestShaderReload();
+            LOG_INFO("すべてのシェーダーの再読み込みを要求しました");
+        }
         m_DebugCameraOverride.Update(deltaTime);
     }
 #endif
@@ -5401,6 +5472,7 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            engine->GetTuningRegistry().Poll(deltaTime);
             if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
                 cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
         }
@@ -5567,8 +5639,23 @@ namespace Game
         {
             auto& director = cinematic->GetCameraDirector();
             director.SetFocusContext({&engine->GetWorld(), &engine->GetSceneQuery()});
+            // 環境の解決後、確定前に天候の入力を渡す。天候表の評価と遷移は Commit 内で同じ Unscaled の dt で進む。
+            auto& layers = cinematic->GetPostProcessLayers();
+            const auto& environment = engine->GetEnvironment();
+            if (environment.IsEnabled())
+            {
+                const auto inputs = NorvesLib::Modules::Cinematic::MakePostProcessWeatherInputs(environment.GetState());
+                layers.SetWeatherInputs(&inputs);
+            }
+            else
+            {
+                layers.SetWeatherInputs(nullptr);
+            }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
+#if defined(NORVES_GAME_AUDIO)
+        m_AudioInputs.Tick();
+#endif
     }
 
     void GameApplicationHandler::OnPreRender()
@@ -5795,6 +5882,8 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+        // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
+        m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
         {
             settings->OnValueChanged().Remove(&ApplyUserVolumes);
@@ -5839,6 +5928,12 @@ namespace Game
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
         m_DebugVisImGuiView.SetCameraOverride(nullptr);
+        if (m_bTuningImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = false;
+        }
+        m_TuningImGuiView.SetRegistry(nullptr);
 #endif
         if (m_bLevelEditViewRegistered)
         {
@@ -6238,6 +6333,8 @@ namespace Game
         using namespace Game::GameModes;
 
         auto stateMachine = MakeUnique<GameModeStateMachine>();
+        namespace Cinematic = NorvesLib::Modules::Cinematic;
+
         NorvesLib::Modules::Cinematic::CutsceneGameModeConfig cutsceneConfig;
         cutsceneConfig.CreateHost.Bind([bridge = &m_CutsceneBridge](GameModeContext& ctx)
         {
@@ -6268,10 +6365,19 @@ namespace Game
                 return bridge->ShouldSkip(elapsed);
             });
         }
-        // Push で下のモードの環境設定に触れないよう、レジストリに直接登録する。
-        if (!NorvesLib::Modules::Cinematic::RegisterCutsceneGameMode(stateMachine->Registry(), CutsceneMode, cutsceneConfig))
+        // 下のモードの環境設定を保つため、環境の包みは通さず、場所の基盤だけを共通の包みで置く。
+        auto cutsceneCreator = Cinematic::MakeCutsceneGameModeCreator(CutsceneMode, cutsceneConfig);
+        if (!cutsceneCreator)
         {
             LOG_ERROR("カットシーンのモードを登録できませんでした");
+        }
+        else
+        {
+            if (!s_bPostProcessProfileArgument)
+            {
+                cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
+            }
+            stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
         const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
@@ -6287,6 +6393,12 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
             creator = NorvesLib::Modules::Audio::WrapGameModeCreatorWithAudioOwner(id, std::move(creator));
 #endif
+            // 場所の基盤はモードに入るときに置き、離れるときに外す。
+            // 撮影用の起動引数で基盤を指定したときはモードを包まない。
+            if (!s_bPostProcessProfileArgument)
+            {
+                creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
+            }
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;

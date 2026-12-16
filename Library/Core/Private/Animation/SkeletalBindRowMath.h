@@ -11,6 +11,7 @@ namespace NorvesLib::Core::Animation::Detail
     struct JointTransform
     {
         Math::Vector3 Translation = Math::Vector3::Zero;
+        // 点を回す四元数の共役を保持する。行ベクトル用の回転行列を FromRotationMatrix に渡すと、この向きになる。
         Math::Quaternion Rotation = Math::Quaternion::Identity;
         Math::Vector3 Scale = Math::Vector3::One;
     };
@@ -61,18 +62,8 @@ namespace NorvesLib::Core::Animation::Detail
 
     inline Math::Matrix4x4 ComposeSkeletalLocalRowTransform(const JointTransform& transform)
     {
-        Math::Matrix4x4 result =
-            Math::MatrixUtils::CreateWorldRowVector(transform.Translation, transform.Rotation, Math::Vector3::One);
-        result.m00 *= transform.Scale.x;
-        result.m01 *= transform.Scale.x;
-        result.m02 *= transform.Scale.x;
-        result.m10 *= transform.Scale.y;
-        result.m11 *= transform.Scale.y;
-        result.m12 *= transform.Scale.y;
-        result.m20 *= transform.Scale.z;
-        result.m21 *= transform.Scale.z;
-        result.m22 *= transform.Scale.z;
-        return result;
+        return Math::MatrixUtils::CreateWorldRowVector(
+            transform.Translation, Math::QuaternionUtils::Conjugate(transform.Rotation), transform.Scale);
     }
 
     // inverse(IBM) * meshGlobal。失敗では出力を保持し、入力とのaliasも許可する。

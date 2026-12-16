@@ -31,6 +31,7 @@
 #include "Rendering/PresentationPass.h"
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "ShaderManager.h"
+#include "ShaderReloadReport.h"
 #include "Rendering/RenderResourcesFwd.h"
 #include "Platform/NativeWindowHandle.h"
 #include "RHI/TransientResourcePool.h"
@@ -40,6 +41,10 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include <cstdint>
+#if NORVES_BUILD_DEVELOPMENT
+#include "Asset/FileChangeWatcher.h"
+#include <chrono>
+#endif
 
 // 前方宣言
 namespace NorvesLib::RHI
@@ -325,6 +330,22 @@ namespace NorvesLib::Core::Rendering
             return m_DebugOverlayTextureNames.CopyTo(outNames);
         }
 #endif
+
+        /**
+         * @brief 開発ビルドでキャッシュ内の全シェーダーの再読み込みを要求する（GameThread）。
+         * @return この呼び出しで割り当てた要求番号。Release では 0 を返す。
+         * @details ShaderReloadReport::Serial がこの番号以上になると、この要求は完了している。
+         */
+        uint64_t RequestShaderReload();
+
+        /** @brief 開発ビルドで変更ファイルのフルパスを指定し、依存するシェーダーの再読み込みを要求する（GameThread）。 */
+        void RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles);
+
+        /** @brief 開発ビルドでシェーダーのファイル監視と変更時の自動再読み込みを切り替える（GameThread）。既定は無効。 */
+        void SetShaderFileWatchEnabled(bool bEnabled);
+
+        /** @brief 直近の結果を写す（GameThread）。結果がない場合と Release では false を返す。 */
+        bool GetLastShaderReloadReport(ShaderReloadReport& outReport) const;
 
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
@@ -963,6 +984,29 @@ namespace NorvesLib::Core::Rendering
 
         // シェーダーマネージャー（ランタイムコンパイル管理）
         ShaderManager m_ShaderManager;
+
+#if NORVES_BUILD_DEVELOPMENT
+        // 監視と経過時間の計測は GameThread だけで行う。
+        Asset::FileChangeWatcher m_ShaderFileWatcher;
+        std::chrono::steady_clock::time_point m_LastShaderFilePoll{};
+        bool m_bShaderFileWatchEnabled = false;
+        bool m_bShaderFileWatchUnavailableLogged = false;
+        void PollShaderFileChanges();
+
+        // GameThread は結果が届くまで要求を保持し、番号は保留を消した後も進める。
+        uint64_t m_ShaderReloadRequestSerial = 0;
+        ShaderReloadRequest m_PendingShaderReload;
+        void ClearCompletedShaderReload();
+
+        // RenderThread は同じ要求を含むパケットが続いても一度だけ処理する。
+        uint64_t m_ProcessedShaderReloadSerial = 0;
+        void ProcessShaderReload(const ShaderReloadRequest& request);
+        void NotifyShaderReload(Container::Span<const Container::String> rebuilt, ShaderReloadReport& report);
+
+        // 両スレッドで共有するのは公開済みの結果だけ。
+        mutable Thread::Mutex m_ShaderReloadReportMutex;
+        ShaderReloadReport m_LastShaderReloadReport;
+#endif
 
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;
