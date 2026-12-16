@@ -11190,7 +11190,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P2: インポスターの頂点シェーダーが、ワールド行列からの回転の取り出しを、列に拡縮が掛かる新しい行列の形で行うようにする
-- status: todo
+- status: done
 - done-when: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` の処理を次の形にする。GLSL では世界行列が R·S になり、拡縮は列に掛かる。そこで、その列を正規化して R を求め、その転置をワールドから物体への回転として返す。拡縮が 0 の列が 1 本・2 本・3 本のときの補い方と、負の拡縮の符号の残し方は、今の「行」を対象にした規則を「列」に移して保つ。36 行から始まる説明(「各行に拡縮が掛かる」)を新しい行列の形に書き直す。一様な拡縮の個体では、返す回転を今と同じにする。`AssetCook --bake-shaders` が全シェーダーを変換し、終了コード 0 で終わる。Debug の Game と AssetCook のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
 - verify: `build/Tools/AssetCook/Debug/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --out build/Game/Debug/ShaderBundleCheck/shaders.nvspv`

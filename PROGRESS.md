@@ -16915,3 +16915,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: CinematicShowcase の hero・crate・beacon の最後の向きと、速度の向きに揃えた粒子(メッシュ)の向き。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。
+
+## G8-GR17-ENEMY-COMPONENT-P2-P2(2026-12-16、run 20261216-123615 の反復 1)
+- Done: 完了条件の変更は親タスクのコミット 0fb9d4d74 で `Assets/Shaders/impostor_gbuffer.vert` に入っていた。`ExtractWorldToObjectRotation` は世界行列の左上 3×3 を R·S とみなして各列を正規化し、転置を返す。拡縮 0 の列が 1〜3 本のときの補い方と負の拡縮の符号の扱いは列に移してある。36 行からの説明も R·S の形に書き直してある。読んで確かめ、コードは足していない。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1083/1092] Linking CXX executable Game/Debug/Game.exe` と `[1091/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P2.verify/verify-1.txt`)。`AssetCook --bake-shaders` はこの PC では回せないため未確認で、Windows での確かめが要る。
+- 人が見るときの見どころ: Grassland でインポスターで描かれる個体(遠くの木や岩)の向きと陰影が、近くのメッシュ描画に切り替わる前後で揃っていること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
