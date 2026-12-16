@@ -987,10 +987,8 @@ namespace NorvesLib::Core::Rendering
         ResetDrawPipelines();
         m_ProgramRegistry = nullptr;
         m_ProgramRegistryRevision = 0;
-        m_bSceneHasProgramSections = false;
         m_bProgramRasterFrame = false;
 #if NORVES_ENABLE_LOGGING
-        m_SceneProgramSectionCount = 0;
         m_WarnedPrograms.clear();
 #endif
         m_DrawVertexShader.reset();
@@ -1676,14 +1674,18 @@ namespace NorvesLib::Core::Rendering
     {
         // 前のフレームで準備したまま積まなかった結果は使わない
         m_bFramePrepared = false;
-        m_DeclaredDebugMode = builder.GetContext() ? builder.GetContext()->GetActiveDebugMode() : DebugViewMode::Normal;
-        // 並列記録の可否は今回の区間を準備する前に決まる。前回の結果で記録先を固定する。
-        const bool bProgramRasterFrame = m_DeclaredDebugMode == DebugViewMode::Normal && m_bSceneHasProgramSections;
+        const ViewRenderContext *context = builder.GetContext();
+        m_DeclaredDebugMode = context ? context->GetActiveDebugMode() : DebugViewMode::Normal;
+        // 今回の区間を準備する前に、独自プログラムを指定した登録中のメッシュ数で記録先を決める。
+        // 未使用のメッシュも含むため、実際に描くメッシュ数より多くなることはあっても少なくはならない。
+        const MegaGeometryResources *megaGeometry = context ? context->Resources.MegaGeometry : nullptr;
+        const uint32_t programMeshCount = megaGeometry ? megaGeometry->GetGBufferProgramMeshCount() : 0;
+        const bool bProgramRasterFrame = m_DeclaredDebugMode == DebugViewMode::Normal && programMeshCount > 0;
 #if NORVES_ENABLE_LOGGING
         if (bProgramRasterFrame != m_bProgramRasterFrame)
         {
-            NORVES_LOG_INFO("MegaGeometryPass", "MEGA_PROGRAM_RASTER active=%u sections=%u",
-                            static_cast<uint32_t>(bProgramRasterFrame), m_SceneProgramSectionCount);
+            NORVES_LOG_INFO("MegaGeometryPass", "MEGA_PROGRAM_RASTER active=%u meshes=%u",
+                            static_cast<uint32_t>(bProgramRasterFrame), programMeshCount);
         }
 #endif
         m_bProgramRasterFrame = bProgramRasterFrame;
@@ -2012,10 +2014,6 @@ namespace NorvesLib::Core::Rendering
         MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
                                          m_VertexAnimTime);
         m_bFrameRecordDeferred = false;
-        m_bSceneHasProgramSections = false;
-#if NORVES_ENABLE_LOGGING
-        m_SceneProgramSectionCount = 0;
-#endif
         m_PreparedSceneTables.EnvironmentConstants = {};
         m_PreparedSceneTables.PuddleSurfaceConstants = {};
         m_PreparedSceneTables.OverheadHeightMap.reset();
@@ -2067,13 +2065,9 @@ namespace NorvesLib::Core::Rendering
             for (const SceneSection &section : m_SceneTables.Sections)
             {
                 const GBufferProgramId id = section.Representative->Material.Program;
-                if (id != kStandardGBufferProgramId && PrepareProgramShaders(context, id) &&
-                    ResolveProgramPipeline(section, true))
+                if (id != kStandardGBufferProgramId && PrepareProgramShaders(context, id))
                 {
-                    m_bSceneHasProgramSections = true;
-#if NORVES_ENABLE_LOGGING
-                    ++m_SceneProgramSectionCount;
-#endif
+                    ResolveProgramPipeline(section, true);
                 }
             }
         }
@@ -5310,7 +5304,7 @@ namespace NorvesLib::Core::Rendering
         const bool bResolveAfterRaster = m_bProgramRasterFrame && IsResolveFrame(command.DebugMode);
 
         // 最初の GBuffer 描画で引いた結果を、2 パス目と ID の計画でも使う。
-        // 記録を ID のラスタへ移したフレームは空のままなので、初出の独自プログラムの区間も ID に残る。
+        // 独自のパイプラインを使って描いた区間だけを ID のラスタから外す。
         Container::VariableArray<RHI::PipelinePtr> programPipelines;
 
         // 遷移中の個体だけから描く順の行・メッシュ・区間を引く。

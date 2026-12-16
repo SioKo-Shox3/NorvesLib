@@ -813,6 +813,7 @@ namespace NorvesLib::Core::Rendering
         {
             MegaMeshEntry entry;
             entry.Data = std::move(gpuData);
+            entry.bGBufferProgram = canonicalMaterial.Program != kStandardGBufferProgramId;
             entry.Region = std::move(regionHolder);
             entry.StagedBytes = std::move(stagedBytes);
             if (!pageLinks.PinnedPages.empty())
@@ -879,6 +880,10 @@ namespace NorvesLib::Core::Rendering
                 m_BlockCommittedBytes.resize(static_cast<size_t>(entry.CommitBlock) + 1, 0);
             }
             m_BlockCommittedBytes[entry.CommitBlock] += entry.CommittedBytes;
+            if (entry.bGBufferProgram)
+            {
+                ++m_GBufferProgramMeshCount;
+            }
             m_MegaMeshes[handle.Id] = std::move(entry);
             m_PendingUploadIds.push_back(handle.Id);
         }
@@ -1106,6 +1111,10 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         RetireEntryLocked(it->second);
+        if (it->second.bGBufferProgram)
+        {
+            --m_GBufferProgramMeshCount;
+        }
         m_MegaMeshes.erase(it);
         m_PendingUploadIds.erase(std::remove(m_PendingUploadIds.begin(), m_PendingUploadIds.end(), handle.Id),
                                  m_PendingUploadIds.end());
@@ -1166,6 +1175,12 @@ namespace NorvesLib::Core::Rendering
         return it->second.SourcePath;
     }
 
+    uint32_t MegaGeometryResourceStore::GetGBufferProgramMeshCount() const
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        return m_GBufferProgramMeshCount;
+    }
+
     size_t MegaGeometryResourceStore::GetModelCount() const
     {
         Thread::ScopedLock lock(m_Mutex);
@@ -1195,6 +1210,10 @@ namespace NorvesLib::Core::Rendering
             if (meshIt != m_MegaMeshes.end())
             {
                 RetireEntryLocked(meshIt->second);
+                if (meshIt->second.bGBufferProgram)
+                {
+                    --m_GBufferProgramMeshCount;
+                }
                 m_MegaMeshes.erase(meshIt);
                 m_PendingUploadIds.erase(
                     std::remove(m_PendingUploadIds.begin(), m_PendingUploadIds.end(), megaMeshHandle.Id),
@@ -1682,6 +1701,7 @@ namespace NorvesLib::Core::Rendering
             RetireEntryLocked(pair.second);
         }
         m_MegaMeshes.clear();
+        m_GBufferProgramMeshCount = 0;
         m_PendingUploadIds.clear();
         m_MeshRegionBytes = 0;
         m_BlockCommittedBytes.clear();

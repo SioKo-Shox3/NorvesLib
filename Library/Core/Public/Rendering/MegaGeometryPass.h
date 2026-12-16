@@ -1741,12 +1741,8 @@ namespace NorvesLib::Core::Rendering
         PreparedFrameAction m_PreparedAction = PreparedFrameAction::None;
         // Declare の時点の表示（記録を ID のラスタへ移すかの判定に使う）
         DebugViewMode m_DeclaredDebugMode = DebugViewMode::Normal;
-        // PrepareFrame が次の Declare に渡す結果と、Declare が今回の記録に使うと決めた値。
-        bool m_bSceneHasProgramSections = false;
+        // このフレームで独自プログラムの区間を GBuffer のラスタで描くかを Declare で決める。
         bool m_bProgramRasterFrame = false;
-#if NORVES_ENABLE_LOGGING
-        uint32_t m_SceneProgramSectionCount = 0;
-#endif
         VisibilityDrawPlan m_VisibilityPlan;
         // 描画の写しを作ったフレームの IndirectDraw・カウンタ・描画情報・拡張の位置のバッファが、Common へ戻されないまま残っているか
         bool m_bVisibilityBuffersHeld = false;

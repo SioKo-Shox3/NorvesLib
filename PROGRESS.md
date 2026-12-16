@@ -16191,3 +16191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で同じ見た目になること。独自プログラムの区間が現れた最初の 1 フレームだけは標準の材質で描かれる。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
 - Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
 - Notes: 採った判断: 可視バッファ on で独自プログラムの区間があるフレームは、MegaGeometry の記録を ID のラスタへ移さず、ソフトのラスタを使わない(ログの理由 `gbuffer_program`)。2 パスの遮蔽の HZB はそのフレームだけ MegaGeometry の 1 パス目の深度から作る。独自プログラムの区間では LOD 遷移と視界確保のディザ・デバッグ表示はかからない。この PC はディスクの空きが 1G 前後(233G 中 221G 使用)で、Debug の全体ビルドが空き不足で落ちやすい。
+- U16 独自プログラムを持つ MegaMesh の数を登録と解放で数え、Declare が今のフレームの数で描き方を決める: 着地(直し 0 回)
