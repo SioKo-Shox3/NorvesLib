@@ -16653,3 +16653,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定に使う数は登録中のメッシュを数えるので、描いていないメッシュがあっても全区間を先に描く経路に入る(多めの見積もり。重くなるだけで見た目は変わらない)。材質は登録の後に変わらないので、登録と解放だけで数が保てる。パスからストアへ届く窓口が `MegaGeometryResources` だけなので、タスクの paths の外の `RenderResources.h`・`RenderResources.cpp` に読み取りの関数を 1 つ足した。
 - U1 再生の指定があれば記録しない・状態の CSV が入力のファイルと同じなら開かない: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY-P1(2026-12-16、run 20261216-121048 の反復 1)
+- Done: `InputReplaySession::Configure` が、記録を始めるかを `--input-replay` の指定の有無で決めるようにした。再生を指定して読み込みに失敗したときは `InputRecorder::Begin` を呼ばず、`--input-record` があれば記録しないことを警告する。`--state-trace` の出力先が `--input-replay` か `--input-record` と同じファイルなら `StateTraceWriter::Open` を呼ばずに警告し、状態の CSV を書かない。同じかどうかは `Platform::ToNativePath` で絶対化したパスを `CompareStringOrdinal` で大文字・小文字を区別せずに比べる。`Docs/Architecture/Determinism.md` の起動引数の節に 2 つの扱いを書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G18-GR99-INPUT-REPLAY-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: `--input-replay` に存在しないファイルと `--input-record` に既存の記録を指定して起動しても、既存の記録が残ること。`--state-trace` に再生ファイルと同じパスを指定しても再生ファイルが残り、警告ログが出ること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: パスの絶対化に失敗したときは字面が完全一致するときだけ同じとみなす。シンボリックリンクや短い名前(8.3 形式)で別の表記になる同じファイルは見分けない。
