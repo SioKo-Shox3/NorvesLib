@@ -15927,3 +15927,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 行動の中から再読込を呼ぶと、適用は判断の後(その判断の後の適用中に呼んだものは次の固定ステップ)になる。採番の前の個体は番号が付くまで読み込みを待つ。
 - Notes(run 20261215-130018 の反復 3、16:06 UTC): 仕上げの確かめ(Game のビルド)がディスクの空き不足だけで 3 回続けて落ちた(13:04・13:07・16:05。どれも `Core.lib` の書き出しで `No space left on device`)。コードは直しを終えた `0dc16044e` から変わっていない。この反復の開始時の空きは 634M、ビルドの後は 228M。ccache は上限 5.0G に対して 7.4G を使っている。空きを作るには削除が要り、何を消すかは人が決めるので、判断役に回した(`blocked/G13-GR22-BEHAVIOR-AFFINITY.md`)。この実行枠の `build/Library/Core/Debug/Core.lib`(664M)は書きかけで、次のビルドで作り直される。
+- Done(run 20261216-120220 の反復 1、12:09 UTC): 判断役の判断に従い、コードは変えず仕上げの確かめだけを回し直した。開始時の空きは 117G(`df -h /`)。統合ブランチの取り込みは無く、コードは直しを終えた時点から変わっていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り(12:09:04 UTC に書き出し)、エラーと警告は 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `e3ca679cd`)。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
