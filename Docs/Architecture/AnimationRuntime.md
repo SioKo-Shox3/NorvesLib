@@ -553,7 +553,7 @@ SkeletonResourceはSetSockets／ApplySocketsJson／ApplySocketsFileで実行時�
 - attachProfiles: name、任意position/rotation/scale。最大64件
 - grip: 保持物のlocal剛体変換。静的な保持物でも使える
 
-SkinnedMeshComponent.GetSocketWorldTransformは公開済みjoint modelを読み、自動評価しない。骨basisをX軸から直交化してscale/shearを除去し、平行移動を保持する。反転・軸退化は失敗。最後にOwnerの正のEntity scaleを適用する。行ベクトルの合成順はinverse(grip)×profile×socketOffset×rigidJointModel×ownerWorld。
+SkinnedMeshComponent.GetSocketWorldTransformは公開済みjoint modelを読み、自動評価しない。骨basisをX軸から直交化してscale/shearを除去し、平行移動を保持する。反転・軸退化は失敗。最後にOwnerの正のEntity scaleを適用する。位置は行ベクトルの行列積 socketOffset×rigidJointModel×ownerWorld で求め、回転は四元数の積 owner×joint×socketOffset で合成する（所有者の非一様な拡縮で行列積にせん断が入っても、回転を崩さないため）。向きの規約は点 p に対して `p*M = R(q)·(s∘p) + t`。保持物の姿勢は ComposeSocketAttachment が決める。回転は socket×profile×共役(grip) の四元数の積、位置は拡縮した socket 上の profile の位置から、同じ回転と拡縮を掛けた grip の位置を引いた値。
 
 SocketAttachmentComponentは保持物に付け、targetをObjectIdで毎回解決する。初回のworld姿勢から位置Lerp・回転Slerpで補間し、profile切替もその時点のoffsetから補間する。AttachStateはDetached/Blending/Attached。Detachは現在姿勢を保持し、直近差分のLinear/Angular velocityを返す。最大sample dtと平滑秒数は設定可能で、長い空白では速度の基準を取り直す。物理bodyへ速度は自動適用しない。
 
