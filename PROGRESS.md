@@ -16652,3 +16652,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で、現れた最初のフレームから同じ見た目になること。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
 - Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定に使う数は登録中のメッシュを数えるので、描いていないメッシュがあっても全区間を先に描く経路に入る(多めの見積もり。重くなるだけで見た目は変わらない)。材質は登録の後に変わらないので、登録と解放だけで数が保てる。パスからストアへ届く窓口が `MegaGeometryResources` だけなので、タスクの paths の外の `RenderResources.h`・`RenderResources.cpp` に読み取りの関数を 1 つ足した。
+- U1 再生の指定があれば記録しない・状態の CSV が入力のファイルと同じなら開かない: 着地(直し 0 回)
