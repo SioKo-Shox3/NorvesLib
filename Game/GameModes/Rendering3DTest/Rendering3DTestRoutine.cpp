@@ -53,12 +53,8 @@
 #include "Core/Public/Math/Vector3.h"
 #include "GameModes/Rendering3DTest/Rendering3DTestDebugDraw.h"
 
-// ImGui 有効時のみ、方向ライト編集 view を併走させる SubRoutine を引き込む。
-// OFF 時はヘッダごとガードアウトされ空 TU となり push もガードアウトされる(挙動不変)。
-#if defined(NORVES_ENABLE_IMGUI)
 #include "Core/Public/GameMode/IGameModeController.h"  // RequestPushSubRoutine の完全定義
 #include "GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h"
-#endif
 #include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedMeshFormat.h"
@@ -2968,22 +2964,12 @@ namespace Game::GameModes
                 &data.m_DebugInput,
                 NorvesLib::Core::Input::InputRouter::PriorityGame);
 
-            // ImGui 有効時のみ、空の太陽の編集 view を本段(Rendering3DTest)へ併走 push する。
-            // push は遅延適用され同一ドレイン内で現在の top 段へ積まれ Enter(=RegisterImGuiView)される。
-            // MakeUnique<派生>(=std::make_unique)の prvalue は ISubRoutine の仮想デストラクタにより
-            // TUniquePtr<ISubRoutine>(=std::unique_ptr<ISubRoutine>)の値引数へ暗黙 upcast move される。
-#if defined(NORVES_ENABLE_IMGUI)
-            if (data.m_bDebugImGui)
-            {
-                ctx.ControllerRef.RequestPushSubRoutine(
-                    MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
-                                                              &data.m_bAutoExposure,
-                                                              &data.m_AutoExposureMeasurement,
-                                                              &data.m_bTemporalAA,
-                                                              &data.m_bLensEffects,
-                                                              &data.m_bLookLut));
-            }
-#endif
+            // 太陽と露出の調整値は常に登録し、デバッグ用の ImGui を使うときだけ編集ビューを表示する。
+            ctx.ControllerRef.RequestPushSubRoutine(
+                MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
+                                                          &data.m_bAutoExposure, &data.m_AutoExposureMeasurement,
+                                                          &data.m_bTemporalAA, &data.m_bLensEffects,
+                                                          &data.m_bLookLut, data.m_bDebugImGui));
         }
 
         // ========================================

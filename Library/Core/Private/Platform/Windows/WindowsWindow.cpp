@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <windowsx.h>
 #include <cstddef>
+#include <cstdint>
 
 using namespace NorvesLib::Core::Container;
 
@@ -125,12 +126,25 @@ namespace NorvesLib
                 case WM_KILLFOCUS:
                     if(pThis) pThis->SetInputFocused(false);
                     return 0;
+                case WM_CLOSE:
+                    if (pThis)
+                    {
+                        if (pThis->m_CloseRequestCount < UINT32_MAX)
+                        {
+                            ++pThis->m_CloseRequestCount;
+                        }
+                        return 0;
+                    }
+                    break;
                 case WM_NCDESTROY:
                     if(pThis)
                     {
                         pThis->SetInputFocused(false);
                         (void)pThis->SetCursorMode(ECursorMode::Normal);
                         (void)pThis->SetRawMouseEnabled(false);
+                        pThis->m_bMinimized = false;
+                        pThis->m_bInputSuppressed = false;
+                        pThis->m_CloseRequestCount = 0;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -158,10 +172,21 @@ namespace NorvesLib
                     return 0;
                 }
                 case WM_SIZE:
-                    if (pThis && wParam != SIZE_MINIMIZED)
+                    if (pThis)
                     {
-                        pThis->m_width = LOWORD(lParam);
-                        pThis->m_height = HIWORD(lParam);
+                        if (wParam == SIZE_MINIMIZED)
+                        {
+                            pThis->SetMinimized(true);
+                        }
+                        else
+                        {
+                            pThis->m_width = LOWORD(lParam);
+                            pThis->m_height = HIWORD(lParam);
+                            if (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED)
+                            {
+                                pThis->SetMinimized(false);
+                            }
+                        }
                     }
                     [[fallthrough]];
                 case WM_MOVE:
@@ -170,7 +195,7 @@ namespace NorvesLib
                     break;
 
                 case WM_INPUT:
-                    if(inputSystem && pThis && pThis->m_InputFocused && pThis->m_RawMouseEnabled)
+                    if(inputSystem && pThis && pThis->AcceptsInput() && pThis->m_RawMouseEnabled)
                     {
                         try { pThis->HandleRawMouseInput(reinterpret_cast<HRAWINPUT>(lParam),*inputSystem); }
                         catch(...)
@@ -190,7 +215,7 @@ namespace NorvesLib
                 // ========== キーボード入力 ==========
                 case WM_KEYDOWN:
                 case WM_SYSKEYDOWN:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         if (wParam >= 256) break;
                         const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
@@ -210,7 +235,7 @@ namespace NorvesLib
 
                 case WM_KEYUP:
                 case WM_SYSKEYUP:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         if (wParam >= 256) break;
                         const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(wParam, lParam));
@@ -241,7 +266,7 @@ namespace NorvesLib
 
                 // ========== 文字入力（IME 確定後の Unicode 文字） ==========
                 case WM_CHAR:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         // wParam は UTF-16 コードユニット。BMP 範囲はそのままコードポイント。
                         // サロゲートペア（U+10000 以上）は 2 メッセージに分割されて届くが、
@@ -258,7 +283,7 @@ namespace NorvesLib
 
                 // ========== マウスボタン入力 ==========
                 case WM_LBUTTONDOWN:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -267,7 +292,7 @@ namespace NorvesLib
                     break;
 
                 case WM_LBUTTONUP:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -276,7 +301,7 @@ namespace NorvesLib
                     break;
 
                 case WM_RBUTTONDOWN:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -285,7 +310,7 @@ namespace NorvesLib
                     break;
 
                 case WM_RBUTTONUP:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -294,7 +319,7 @@ namespace NorvesLib
                     break;
 
                 case WM_MBUTTONDOWN:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -303,7 +328,7 @@ namespace NorvesLib
                     break;
 
                 case WM_MBUTTONUP:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -313,7 +338,7 @@ namespace NorvesLib
 
                 case WM_XBUTTONDOWN:
                 case WM_XBUTTONUP:
-                    if(inputSystem && pThis && pThis->m_InputFocused)
+                    if(inputSystem && pThis && pThis->AcceptsInput())
                     {
                         const auto nativeButton=GET_XBUTTON_WPARAM(wParam);
                         if(nativeButton!=XBUTTON1 && nativeButton!=XBUTTON2) break;
@@ -325,7 +350,7 @@ namespace NorvesLib
 
                 // ========== マウス移動 ==========
                 case WM_MOUSEMOVE:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float mx = static_cast<float>(GET_X_LPARAM(lParam));
                         float my = static_cast<float>(GET_Y_LPARAM(lParam));
@@ -335,14 +360,14 @@ namespace NorvesLib
 
                 // ========== マウススクロール ==========
                 case WM_MOUSEHWHEEL:
-                    if(inputSystem && pThis && pThis->m_InputFocused)
+                    if(inputSystem && pThis && pThis->AcceptsInput())
                     {
                         const float delta=static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam))/static_cast<float>(WHEEL_DELTA);
                         (void)inputSystem->InjectMouseScrollAxes(0,delta);
                     }
                     break;
                 case WM_MOUSEWHEEL:
-                    if (inputSystem && pThis && pThis->m_InputFocused)
+                    if (inputSystem && pThis && pThis->AcceptsInput())
                     {
                         float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / static_cast<float>(WHEEL_DELTA);
                         inputSystem->InjectMouseScroll(delta);
@@ -501,12 +526,20 @@ namespace NorvesLib
 
             bool WindowsWindow::ShouldTranslateKeyMessage(WPARAM key,LPARAM flags) const
             {
-                if(!m_InputFocused || key>=256 || !Engine::GEngine || Engine::GEngine->GetMainWindow()!=this) return false;
+                if(!AcceptsInput() || key>=256 || !Engine::GEngine || Engine::GEngine->GetMainWindow()!=this) return false;
                 const auto vk = static_cast<uint32_t>(ResolveWindowsSidedVirtualKey(key, flags));
                 const bool repeat = IsWindowsKeyRepeat(key, vk, flags, m_KeyRepeatGate);
                 if (!m_KeyRepeatGate.CanTranslate(vk, repeat)) return false;
                 const auto code = TranslateWindowsKeyCode(vk);
                 return !repeat || code==Input::KeyCode::None || Engine::GEngine->GetInputSystem().GetState().IsKeyDown(code);
+            }
+
+            void WindowsWindow::SetInputSuppressed(bool suppressed) noexcept
+            {
+                if (m_bInputSuppressed == suppressed) return;
+                m_bInputSuppressed = suppressed;
+                m_KeyRepeatGate.Clear();
+                m_RawMouseTracker.Clear();
             }
 
             void WindowsWindow::SetInputFocused(bool focused) noexcept
@@ -535,6 +568,26 @@ namespace NorvesLib
                     try { NORVES_LOG_ERROR("WindowsWindow","入力focus通知に失敗したため終了を要求しました"); }
                     catch(...) {}
                 }
+            }
+
+            void WindowsWindow::SetMinimized(bool minimized) noexcept
+            {
+                if (m_bMinimized == minimized) return;
+                m_bMinimized = minimized;
+                try { NotifyMinimizedChanged(minimized); }
+                catch (...)
+                {
+                    if (Engine::GEngine) Engine::GEngine->RequestExit(1);
+                    try { NORVES_LOG_ERROR("WindowsWindow", "最小化状態の通知に失敗したため終了を要求しました"); }
+                    catch (...) {}
+                }
+            }
+
+            uint32_t WindowsWindow::ConsumeCloseRequests() noexcept
+            {
+                const uint32_t count = m_CloseRequestCount;
+                m_CloseRequestCount = 0;
+                return count;
             }
 
             bool WindowsWindow::RegisterWindowClass()

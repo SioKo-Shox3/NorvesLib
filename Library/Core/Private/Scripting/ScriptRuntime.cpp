@@ -3,6 +3,7 @@
 #include "Component/ScriptComponent.h"
 #include "Debug/Stats.h"
 #include "Engine/TimeSystem.h"
+#include "Input/InputSystem.h"
 #include "Logging/LogMacros.h"
 #include "Module/IModule.h"
 #include "Object/Entity.h"
@@ -1268,6 +1269,9 @@ namespace NorvesLib::Core
         bool m_bInitialized = false;
         bool m_bCleanupPending = false;
         bool m_bDeliveringEvents = false;
+#if NORVES_ENABLE_LOGGING
+        bool m_bReloadPausedForReplay = false;
+#endif
     };
 
     bool ScriptBindingHandle::IsValid() const
@@ -1358,6 +1362,9 @@ namespace NorvesLib::Core
             }
 
             m_Impl->m_SourceTracker.Reset();
+#if NORVES_ENABLE_LOGGING
+            m_Impl->m_bReloadPausedForReplay = false;
+#endif
             m_Impl->m_PollBatch.Reset();
             m_Impl->m_BindingViews.clear();
             // 束ねた World の順序付きの系に ScriptComponent の本体を載せる（別の World の ScriptComponent は束ねられないので呼ばない）
@@ -1484,7 +1491,19 @@ namespace NorvesLib::Core
             }
 
             m_Impl->m_BindingContext.BeginFrame(deltaSeconds);
-            if (m_Impl->m_BindingStorage == nullptr)
+
+            // 同じ入力を再生したときに結果が変わらないよう、再生中はソースの変更検査と再読込を止める。
+            const Input::InputSystem* inputSystem = m_Impl->m_BindingContext.GetInputSystem();
+            const bool pauseReload = inputSystem != nullptr && inputSystem->IsLiveInputBlocked();
+#if NORVES_ENABLE_LOGGING
+            if (pauseReload != m_Impl->m_bReloadPausedForReplay)
+            {
+                m_Impl->m_bReloadPausedForReplay = pauseReload;
+                LOG_INFO(pauseReload ? "入力の再生中はスクリプトの再読込を停止します"
+                                     : "入力の再生が終了したのでスクリプトの再読込を再開します");
+            }
+#endif
+            if (pauseReload || m_Impl->m_BindingStorage == nullptr)
             {
                 m_Impl->SetResult(EScriptRuntimeResult::Success);
                 return EScriptRuntimeResult::Success;
