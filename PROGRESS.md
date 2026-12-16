@@ -16908,3 +16908,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: パスの絶対化に失敗したときは字面が完全一致するときだけ同じとみなす。シンボリックリンクや短い名前(8.3 形式)で別の表記になる同じファイルは見分けない。
 
 - G18-GR99-INPUT-REPLAY-P1 要起票: 書き込み可能な再生ファイル `a.nvinput` を指すシンボリックリンク `link.nvinput` があるとき、`--input-replay=link.nvinput --state-trace=a.nvinput --state-trace-entities=@active-camera` を指定すると、正規化後もパスが異なるため、元の `a.nvinput` が CSV で上書きされます。
+
+## G8-GR17-ENEMY-COMPONENT-P2-P1(2026-12-16、run 20261216-122812 の反復 1)
+- Done: 完了条件の値は親タスクのコミット(8c4ec8dae・82240ecbb)で入っていた。`showcase_basic` の `hero_move`(0,-1,0,0)と `crate_move`(0,-0.258819,0,0.965926)、`showcase_outdoor` の `beacon_turn`(0,-0.382683,0,0.92388)、`VfxEffectSystem.cpp` の速度の向きへの回転軸(-vy,vx,0)/水平の長さ と説明の行(`p*M = R(q)·(s∘p) + t`)を、読んで確かめた。コードは足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: CinematicShowcase の hero・crate・beacon の最後の向きと、速度の向きに揃えた粒子(メッシュ)の向き。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。

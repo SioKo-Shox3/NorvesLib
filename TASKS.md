@@ -11181,7 +11181,7 @@ TASK にした理由（判断の根拠）:
 - from: G17-GR33-RASTER-STREAM
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P1: 元のタスクの範囲の外に残ったメッシュの回転のキーと粒子の回転軸を、描画の新しい回転の向きに合わせる(CinematicShowcase のキー 3 件と、VFX の速度の向きへの回転)
-- status: todo
+- status: done
 - done-when: `Assets/Cutscenes/showcase_basic.cutscene.json` の `hero_move` の t=192000 の回転が (0, -1, 0, 0)、`crate_move` の t=192000 の回転が (0, -0.258819, 0, 0.965926) になる。`Assets/Cutscenes/showcase_outdoor.cutscene.json` の `beacon_turn` の t=192000 の回転が (0, -0.382683, 0, 0.92388) になる。これ以外のキー(位置、t=0 の単位回転、カメラ)は変えない。`Library/Core/Private/Particle/VfxEffectSystem.cpp` の `bAlignToVelocity` の分岐では、回転軸を (-vy, vx, 0) を水平の長さで割った値にする。回転 R(q) で局所 +Z を回したとき、水平の成分が速度の水平の成分と同じ向きになるようにする。その直前の説明の行も新しい向き(`p*M = R(q)·(s∘p) + t`)に合わせる。Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Cutscenes/showcase_basic.cutscene.json, Assets/Cutscenes/showcase_outdoor.cutscene.json, Library/Core/Private/Particle/VfxEffectSystem.cpp
