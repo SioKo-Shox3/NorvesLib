@@ -11256,3 +11256,12 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
 - effort: high
 - from: G18-GR99-INPUT-REPLAY
+
+## G8-GR17-ENEMY-COMPONENT-P2-P4: AnimationDebug の四足の頭の向きを進む向きにそろえ、旋回の傾きは今と同じく曲がる中心の側へ倒す
+- status: todo
+- done-when: (1) `Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp` の四足の回転を `M::Quaternion(M::Vector3::UnitY, sample.Yaw)` にし、頭の向き(骨格の局所 +Z。`Head` は z=+0.57、尾は −Z)を進む向きにそろえる。今は 693 行付近で `-sample.Yaw` を渡しているため、半円の上では頭が進む向きと逆に回る。たとえば開始時(下側半円の中央)は −X へ進みながら +X を向く。コードを追って次の 4 点を確かめる。開始時(下側半円の中央、−X へ進む)、上側半円の中央(+X へ進む)、2 本の直線の途中(+Z へ進む所と −Z へ進む所)で、回転で写した局所 +Z が `SampleQuadrupedPath` の位置の進む向きと一致する。(2) 胴の傾き(`BankAngle` を `BodyLeanModifier` が前の軸まわりの回転として掛ける)は、今と同じく胴の上が曲がる中心の側へ倒れるようにする。向きを直すと、同じ符号のままでは外へ倒れる。そのため、渡す値か 679 行付近の `bank` の符号を合わせる。上側半円の中央で、傾けた胴の上の向きが `kQuadrupedCenter` の側(−Z)へ寄ることをコードを追って確かめる。(3) 「従来の描画の向きを保つため…鏡写し」のコメントは、新しい扱いを説明する日本語のコメントに直す。(4) 経路・速さ・位置・地面・ピッチ・視線の目標と、ほかの物の配置は変えない(この場面の見た目で変わるのは四足の向きと傾きだけ)。(5) Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp
+- effort: high
+- after: G8-GR17-ENEMY-COMPONENT-P2
+- from: G8-GR17-ENEMY-COMPONENT-P2
