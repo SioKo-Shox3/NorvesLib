@@ -1,25 +1,28 @@
-﻿// 足音では草を優先し、それ以外の地表名は地形の材質表を参照する提供元から取得する。
+﻿// 足元の接地点と表面を照会し、足音の選択と混合に使う地表の状態を求める。
 #include "TerrainSurfaceQuery.h"
 
 #include "Engine/Engine.h"
-#include "Rendering/Terrain/TerrainHeightField.h"
-#include "Rendering/Terrain/TerrainMaterialDesc.h"
-#include "Rendering/Terrain/TerrainSystem.h"
-#include "Scene/TerrainSurfaceProvider.h"
-#include "Vegetation/GrassField.h"
-#include "Vegetation/Vegetation.h"
+#include "Scene/SceneQuery.h"
+#include "Scene/SurfaceRegistry.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Game::Gameplay::Audio
 {
     namespace Core = NorvesLib::Core;
-    namespace Terrain = NorvesLib::Core::Rendering::Terrain;
+    namespace Scene = NorvesLib::Core::Scene;
 
     namespace
     {
-        Core::Container::String FootstepSurfaceName(Core::Container::AnsiStringView surfaceName)
+        Core::Container::String FootstepSurfaceName(const Scene::SurfaceRegistry& registry, Scene::SurfaceId primary)
         {
+            const auto id = registry.ResolveFallback(primary, [](const Scene::SurfaceDesc& desc)
+            {
+                return !desc.Audio.FootstepSet.empty();
+            });
+            const auto& footstepSet = registry.GetDesc(id).Audio.FootstepSet;
+            const auto& surfaceName = footstepSet.empty() ? registry.GetName(primary) : footstepSet;
             Core::Container::String name;
             for (const char c : surfaceName)
             {
@@ -36,44 +39,45 @@ namespace Game::Gameplay::Audio
 
     AudioModule::SurfaceQueryResult TerrainSurfaceQuery::Query(const NorvesLib::Math::Vector3& position) const
     {
-        const float x = position.x;
-        const float z = position.z;
-        const auto& terrain = m_Engine.GetTerrainSystem();
-        const auto* grass = m_Engine.GetVegetation().GetGrassField();
+        const auto& sceneQuery = m_Engine.GetSceneQuery();
+        Scene::PhysicsQueryFilter filter;
+        filter.TriggerPolicy = Scene::EPhysicsQueryTriggerPolicy::Exclude;
+        filter.MobilityPolicy = Scene::EPhysicsQueryMobilityPolicy::StaticOnly;
+
+        Scene::GroundQueryHit hit;
+        const auto ground = sceneQuery.QueryGround(
+            position + NorvesLib::Math::Vector3(0.0f, m_Settings.ProbeUp, 0.0f),
+            m_Settings.ProbeUp + m_Settings.ProbeDown, hit, filter);
+
+        Scene::SurfaceQuery query;
+        if (ground == Scene::EPhysicsSceneQueryResult::Success && hit.bHit)
+        {
+            query.Position = hit.Point;
+            query.Normal = hit.Normal;
+            query.Collider = hit.Collider;
+        }
+        else
+        {
+            query.Position = position;
+        }
+
+        Scene::SurfaceSample sample;
+        const auto status = sceneQuery.QuerySurface(query, sample);
+        if (status != Scene::EPhysicsSceneQueryResult::Success && status != Scene::EPhysicsSceneQueryResult::NoHit)
+        {
+            return {};
+        }
 
         AudioModule::SurfaceQueryResult result;
-        const float wetness = Core::Scene::ComputeGroundWetness01(m_Engine.GetEnvironment(), terrain, grass, x, z);
-        result.Wetness = std::clamp(wetness, 0.0f, 1.0f);
-        result.PuddleDepth = 0.0f; // 水たまりの深さを取得する仕組みは未実装。
-
-        if (grass)
+        result.Wetness = std::isfinite(sample.Wetness01) ? std::clamp(sample.Wetness01, 0.0f, 1.0f) : 0.0f;
+        result.PuddleDepth = std::isfinite(sample.PuddleDepthM) ? std::max(sample.PuddleDepthM, 0.0f) : 0.0f;
+        if (!sample.Collider.IsValid() && sample.VegetationDensity01 >= m_Settings.GrassSurfaceDensity)
         {
-            const auto sample = grass->Sample(x, z);
-            if (sample.bValid && sample.Density >= m_Settings.GrassSurfaceDensity)
-            {
-                result.SurfaceName = _T("grass");
-                return result;
-            }
+            result.SurfaceName = _T("grass");
         }
-
-        Terrain::GroundSample ground;
-        if (!terrain.SampleGround(x, z, ground) || !ground.bValid || ground.SurfaceId == Terrain::kInvalidTerrainSurfaceId)
+        else if (status == Scene::EPhysicsSceneQueryResult::Success)
         {
-            return result;
-        }
-
-        const auto field = terrain.FindTerrain(x, z);
-        Core::Scene::SurfaceId id;
-        if (m_Engine.GetTerrainSurfaceProvider().TryGetLayerSurface(field, ground.SurfaceId, id))
-        {
-            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry().GetName(id));
-            return result;
-        }
-
-        if (field && ground.SurfaceId < field->GetSplatLayerCount())
-        {
-            const auto layerName = field->GetSplatLayerName(ground.SurfaceId);
-            result.SurfaceName = FootstepSurfaceName(Terrain::GetProvisionalSurfaceName(layerName));
+            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry(), sample.Primary);
         }
         return result;
     }

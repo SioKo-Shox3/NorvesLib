@@ -17123,3 +17123,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップから同時刻に同じ脚の接地を送り、足音の処理後に別の購読者が最初の通知で `SetFrozen(true)` を呼ぶと、世代が進み同じ接地が2回送信される。
 - U1 遮蔽の追跡を Evaluator の声に限り、再生と音の出来事に発生元の Entity を足す: 着地(直し 0 回)
 - U2 背後の高域の損失を遮蔽の高域損失に合成し、声ごとに 1 回だけ当てる: 着地(直し 0 回)
+- U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
