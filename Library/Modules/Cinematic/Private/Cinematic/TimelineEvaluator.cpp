@@ -64,24 +64,12 @@ namespace NorvesLib::Modules::Cinematic
             return time < clip.ClipEndSeconds ? time : std::nextafter(clip.ClipEndSeconds, clip.ClipStartSeconds);
         }
 
-        struct LastEndedClip
-        {
-            const TimelineAnimationClip* Clip = nullptr;
-            int32_t TrackIndex = -1;
-            int32_t ClipIndex = -1;
-        };
-
         void EvaluateAnimation(const TimelineAnimationTrack& track, int32_t trackIndex, TimelineTick tick,
-                               EvaluatedActor& actor, LastEndedClip& lastEnded)
+                               EvaluatedActor& actor)
         {
             for (size_t i = 0; i < track.Clips.size(); ++i)
             {
                 const auto& clip = track.Clips[i];
-                // 終了時刻が同じなら走査順で後のものを残す。終端で重みが 0 になる場合も候補に含める。
-                if (clip.Start <= clip.End && clip.End <= tick && (!lastEnded.Clip || clip.End >= lastEnded.Clip->End))
-                {
-                    lastEnded = {&clip, trackIndex, static_cast<int32_t>(i)};
-                }
                 if (tick < clip.Start || tick > clip.End)
                 {
                     continue;
@@ -328,7 +316,6 @@ namespace NorvesLib::Modules::Cinematic
         outFrame.Actors.clear();
         outFrame.Actors.resize(timeline.Actors.size());
         outFrame.Subtitles.clear();
-        Container::VariableArray<LastEndedClip> lastEndedByActor;
 
         for (size_t i = 0; i < timeline.Tracks.size(); ++i)
         {
@@ -369,13 +356,9 @@ namespace NorvesLib::Modules::Cinematic
                 const auto actorIndex = timeline.FindActorIndex(track.Animation.Actor);
                 if (actorIndex >= 0 && !track.Animation.Clips.empty())
                 {
-                    if (lastEndedByActor.empty())
-                    {
-                        lastEndedByActor.resize(outFrame.Actors.size());
-                    }
                     auto& actor = outFrame.Actors[actorIndex];
                     actor.bHasAnimation = true;
-                    EvaluateAnimation(track.Animation, index, tick, actor, lastEndedByActor[actorIndex]);
+                    EvaluateAnimation(track.Animation, index, tick, actor);
                 }
                 break;
             }
@@ -412,18 +395,6 @@ namespace NorvesLib::Modules::Cinematic
                 break;
             default:
                 break;
-            }
-        }
-        // 同じアクターの全トラックで重みが正のクリップがないときだけ、直前の終端の姿勢を保つ。
-        for (size_t i = 0; i < lastEndedByActor.size(); ++i)
-        {
-            const auto& lastEnded = lastEndedByActor[i];
-            auto& actor = outFrame.Actors[i];
-            if (lastEnded.Clip && actor.Clips.empty())
-            {
-                const auto& clip = *lastEnded.Clip;
-                const float seconds = EvaluateClipTime(clip, TickDistance(clip.Start, clip.End));
-                actor.Clips.push_back({lastEnded.TrackIndex, lastEnded.ClipIndex, seconds, 1.0f, clip.Clip});
             }
         }
         // 注視対象はカメラより後のトラックでも動かせる。
