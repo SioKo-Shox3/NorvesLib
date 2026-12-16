@@ -16967,3 +16967,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--input-replay=<リンク>` と `--state-trace=<リンク先>` を併せて指定すると、警告が出て再生ファイルが残ること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。権限が無くて開けないファイルはパスの比較だけになる。
+
+- U1 Change の失敗で下に残ったモードへ Resume を送る: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P1(2026-12-16、run 20261216-161420 の反復 1)
+- Done: `GameModeStateMachine::ApplyTransition` の `Change` で、今のトップを Leave して取り除いた後に新しいモードの生成(`m_Registry.Create` が null)か `Enter` に失敗したとき、スタックにモードが残っていれば、そのトップへ `Resume` を 1 回送るようにした(`Push` の失敗と同じ形)。成功したときと、取り除いてスタックが空になったときは何も呼ばない。`GameModeStateMachine.h` のスタックモデルの説明に、Change の失敗時は下のモードを Resume することを書き足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G14-GR66-TRACKS-P1.verify/verify-1.txt`)。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: カットシーンなど Suspend で再生と入力を止めるモードの上に別のモードを Push し、そのモードを登録の無い id へ Change したとき、下のモードの再生と入力が戻ること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
