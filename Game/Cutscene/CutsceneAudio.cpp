@@ -132,10 +132,13 @@ namespace Game::Cutscene
             auto& sounds = audio->GetSoundSystem();
             if (reason == CutsceneEndReason::Finished)
             {
+                // 通常終了後もループ音が鳴り続けないよう、各定義の既定のフェードで止める。
+                // ループしない音は途中で途切れないよう、持ち主を外して最後まで鳴らす。
                 sounds.ReleaseOwner(m_OwnerKey, {-1.0f});
             }
             else
             {
+                // スキップや中断の後に音が残らないよう、この再生の音をすべてフェードで止める。
                 sounds.StopOwner(m_OwnerKey, CutsceneAudioStopFade);
             }
         }

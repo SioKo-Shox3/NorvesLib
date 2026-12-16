@@ -351,6 +351,7 @@ namespace NorvesLib::Modules::Cinematic
 
             enum class EnvRange { Unrestricted, TimeOfDay, UnitInterval };
 
+            // affectsSky は、値が変わると空の LUT を作り直すかどうかを示す。
             void CheckEnvChannel(const TimelineFloatChannel& channel, const String& path, bool affectsSky,
                                  EnvRange range = EnvRange::Unrestricted) const
             {
@@ -531,8 +532,10 @@ namespace NorvesLib::Modules::Cinematic
                 case TimelineTrackKind::Env:
                     CheckEnvChannel(track.Env.SunAltitudeDegrees, path + ".sunAltitude", true);
                     CheckEnvChannel(track.Env.SunAzimuthDegrees, path + ".sunAzimuth", true);
+                    // 霧を連続的に変えても空の LUT は作り直さないので、警告しない。
                     CheckChannel(track.Env.Fog, path + ".fog");
                     CheckEnvChannel(track.Env.TimeOfDayHours, path + ".timeOfDay", true, EnvRange::TimeOfDay);
+                    // 雨量を連続的に変えても空の LUT は作り直さないので、警告は出さず、値の範囲は確認する。
                     CheckEnvChannel(track.Env.RainIntensity, path + ".rain", false, EnvRange::UnitInterval);
                     CheckEnvChannel(track.Env.CloudCover, path + ".cloudCover", true, EnvRange::UnitInterval);
                     break;

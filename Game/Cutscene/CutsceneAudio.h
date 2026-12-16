@@ -23,7 +23,8 @@ namespace Game::Cutscene
         void PlayCue(const NorvesLib::Modules::Cinematic::TimelineAudioCue& cue,
                      const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context);
 
-        /// 通常終了ならワンショットを最後まで鳴らし、スキップと中断ではこの再生の音をフェードで止める。
+        /// 通常終了時はループ音を各定義の既定のフェードで止め、ループしない音は持ち主を外して最後まで鳴らす。
+        /// スキップや中断のときは、この再生の音をすべてフェードで止める。
         void End(NorvesLib::Modules::Cinematic::CutsceneEndReason reason);
 
         /// 開発ビルドで requires.audio にあるクック済み音声が上限を超えていれば警告する。
