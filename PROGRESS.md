@@ -17193,3 +17193,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `BrainStep.cpp` の `ReadTargetMemory` は、同じ ObjectId の記憶をすべて見て、SinceSeconds が最も小さい記憶から位置・SinceSeconds を取り、Awareness は最大値を使う。SinceSeconds が等しいときは位置を持つ記憶、次に並び順で先の記憶を選ぶので、記憶が 1 件の対象では以前と同じ値になる。コライダーを外した直後は新しい id の記憶だけが SinceSeconds 0 になる(`AwarenessIntegrator.cpp` 104〜111 行)ので、視界内の対象では取り外し後の新しい位置を読む。Debug の Game のビルドが通った(exit=0)。
 - Next: ランナーが回す評価者の判定を待つ。
 - Notes: 人が見るときは、視界内の対象から唯一のコライダーを外して動かし、追跡する個体が古い位置ではなく新しい位置へ向かうかを見る。
+- U1 配送中の UpdateAnimation を通し番号の加算より前に断る: 着地(直し 0 回)
