@@ -16635,3 +16635,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: テクスチャの表示は Canvas の経路の画面用の板にした（`world_board.frag` は露出と霧がかかり値を読めない）。Canvas は既定の asset-preview には無いので、`--scene=asset-preview --imgui` で直接入り、撮影・自動実行でない起動のときだけ Handler が最初の描画の前に作り、シーンの外では無効にしておく。ランチャーから入った場合はテクスチャのチャンネルを出せない（窓にそう出る）。ファーと濡れの group の名前は未定なので名前に fur・wet を含む group を読み取り専用で出す（編集は「調整値」窓）。既知の限界: 骨格つき資産の読み込みの ms は AssetLoadProfile のログが無いので「記録なし」。窓から骨格の線を有効にしても、撮影の起動で線が抑止されている間は出ない（引数で指定したときだけ抑止を外す）。asset-preview に直接入る起動で Canvas を作った後、ランチャーから Rendering3DTest へ移ると、Canvas があるときの画面用の板の見本を作るが、Canvas は無効なので描かれない。
 - U15 読み込みで拒否された骨格資産の制約を違反一覧に出す（U11 の当て直し）: 着地(直し 0 回)
 - U16 ランチャーから入る場合も --imgui と資産の引数があれば Canvas を作る（U12 の当て直し）: 着地(直し 0 回)
+- U17 テクスチャの用途の表示名を日本語にする（U14 の当て直し）: 着地(直し 0 回)

@@ -61,14 +61,14 @@ namespace Game::GameModes
         void AppendMaterialTextures(const Rendering::TextureResources& textures, const TMaterial& material,
                                     AssetViewerAssetInput& out)
         {
-            AppendTexture(textures, material.AlbedoTexture, TEXT("Albedo"), out);
-            AppendTexture(textures, material.NormalTexture, TEXT("Normal"), out);
-            AppendTexture(textures, material.MetallicTexture, TEXT("Metallic"), out);
-            AppendTexture(textures, material.RoughnessTexture, TEXT("Roughness"), out);
-            AppendTexture(textures, material.AOTexture, TEXT("AO"), out);
-            AppendTexture(textures, material.ORMTexture, TEXT("ORM"), out);
-            AppendTexture(textures, material.HeightTexture, TEXT("Height"), out);
-            AppendTexture(textures, material.EmissiveTexture, TEXT("Emissive"), out);
+            AppendTexture(textures, material.AlbedoTexture, TEXT("基本色"), out);
+            AppendTexture(textures, material.NormalTexture, TEXT("法線"), out);
+            AppendTexture(textures, material.MetallicTexture, TEXT("金属度"), out);
+            AppendTexture(textures, material.RoughnessTexture, TEXT("粗さ"), out);
+            AppendTexture(textures, material.AOTexture, TEXT("環境遮蔽"), out);
+            AppendTexture(textures, material.ORMTexture, TEXT("遮蔽・粗さ・金属度"), out);
+            AppendTexture(textures, material.HeightTexture, TEXT("高さ"), out);
+            AppendTexture(textures, material.EmissiveTexture, TEXT("発光"), out);
         }
     } // namespace
 
