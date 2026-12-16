@@ -14,6 +14,7 @@
 
 namespace NorvesLib::Core
 {
+    class Entity;
     class SkeletalAssetRuntime;
     class SkeletalAssetResource;
     class AnimationClipResource;
@@ -72,13 +73,32 @@ namespace Game::GameModes
     };
 
     /// ScopeRef で追跡する Entity に資産・材質・姿勢を設定する。
+    /// 親を指定すると position を親からの相対位置として扱い、省略するとワールド位置として扱う。
     NorvesLib::Core::Component::SkinnedMeshComponent* AttachAssetPreviewSkeletal(
         NorvesLib::Core::GameMode::GameModeContext& ctx,
         NorvesLib::Core::ResourceIO::SkinnedMaterialBuilder& builder,
         const AssetPreviewSkeletalResult& result,
         NorvesLib::Core::Rendering::MaterialHandle fallbackMaterial,
         const NorvesLib::Math::Vector3& position,
-        float timeSeconds);
+        float timeSeconds,
+        NorvesLib::Core::Entity* parent = nullptr);
+
+    /// 名前が一意のクリップに切り替え、指定時刻から再生または一時停止する。失敗時は姿勢を保つ。
+    bool SelectAssetPreviewClip(
+        NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const NorvesLib::Core::SkeletalAssetResource& asset,
+        const NorvesLib::Core::Container::String& clipName,
+        bool bPlaying, float timeSeconds);
+
+    /// 取り付けた資産の再生を止め、bind の姿勢に戻す。
+    void ResetAssetPreviewBindPose(
+        NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const AssetPreviewSkeletalResult& result);
+
+    /// outNames を空にしてから、空の名前を除いて資産の順にクリップ名を集める。
+    void CollectAssetPreviewClipNames(
+        const NorvesLib::Core::SkeletalAssetResource& asset,
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames);
 } // namespace Game::GameModes
 
 #endif

@@ -16622,3 +16622,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 起動引数 --asset-preview-turntable と --asset-preview-skeleton-lines: 着地(直し 0 回)
 - U3 board2d.frag にチャンネルの行列を足す（既定の 0 では今と同じ）: 着地(直し 0 回)
 - U4 静的モデルの読み込みの ms を AssetLoadProfile のログから受け取る受け口: 着地(直し 0 回)
+- U5 骨格つき資産を親の下に付けられるようにし、クリップの切り替えと bind の姿勢へ戻す処理を出す: 着地(直し 0 回)

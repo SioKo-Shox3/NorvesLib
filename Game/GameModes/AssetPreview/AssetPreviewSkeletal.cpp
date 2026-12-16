@@ -417,19 +417,26 @@ namespace Game::GameModes
     Core::Component::SkinnedMeshComponent* AttachAssetPreviewSkeletal(
         Core::GameMode::GameModeContext& ctx, Materials::SkinnedMaterialBuilder& builder,
         const AssetPreviewSkeletalResult& result, Core::Rendering::MaterialHandle fallbackMaterial,
-        const Math::Vector3& position, float timeSeconds)
+        const Math::Vector3& position, float timeSeconds, Core::Entity* parent)
     {
         if (!result.Asset)
         {
             return nullptr;
         }
-        auto* entity = ctx.ScopeRef.SpawnObject<Core::Entity>();
+        auto* entity = ctx.ScopeRef.SpawnObject<Core::Entity>(parent);
         if (!entity)
         {
             LOG_ERROR_F("ASSET_PREVIEW_SKELETAL path=%s Entity を生成できませんでした", result.Path.c_str());
             return nullptr;
         }
-        entity->SetPosition(position);
+        if (parent)
+        {
+            entity->SetLocalPosition(position);
+        }
+        else
+        {
+            entity->SetPosition(position);
+        }
         auto* component = ctx.WorldRef.CreateComponent<Core::Component::SkinnedMeshComponent>(entity);
         if (!component)
         {
@@ -455,6 +462,63 @@ namespace Game::GameModes
             SetBindPose(*component, result);
         }
         return component;
+    }
+
+    bool SelectAssetPreviewClip(Core::Component::SkinnedMeshComponent& component,
+                                const Core::SkeletalAssetResource& asset, const C::String& clipName,
+                                bool bPlaying, float timeSeconds)
+    {
+        // 外部姿勢を解除すると姿勢が消えるため、先にクリップの所属と読み込み状態を確認する。
+        const auto clip = asset.GetClip(C::StringView(clipName));
+        if (!clip || component.GetSkeletalAsset().get() != &asset || !asset.IsLoaded() || !asset.IsValid() ||
+            !clip->IsLoaded() || !clip->IsValid())
+        {
+            return false;
+        }
+
+        const bool bWasExternal = component.IsExternalAnimationDriven();
+        component.SetExternalAnimationDriven(false);
+        if (!component.SetAnimationClip(clip))
+        {
+            if (bWasExternal)
+            {
+                // ビューアの外部姿勢は bind の姿勢。フラグを戻すだけでは復元できない。
+                AssetPreviewSkeletalResult result;
+                result.Asset = component.GetSkeletalAsset();
+                result.Path = asset.GetResourcePath();
+                SetBindPose(component, result);
+            }
+            return false;
+        }
+
+        component.SetLooping(true);
+        component.SetPlaying(bPlaying);
+        component.SetAnimationTimeSeconds(timeSeconds >= 0.0f ? timeSeconds : 0.0f);
+        return true;
+    }
+
+    void ResetAssetPreviewBindPose(Core::Component::SkinnedMeshComponent& component,
+                                   const AssetPreviewSkeletalResult& result)
+    {
+        if (result.Asset && result.Asset == component.GetSkeletalAsset())
+        {
+            SetBindPose(component, result);
+        }
+    }
+
+    void CollectAssetPreviewClipNames(const Core::SkeletalAssetResource& asset, C::VariableArray<C::String>& outNames)
+    {
+        outNames.clear();
+        const size_t count = asset.GetClipCount();
+        outNames.reserve(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto clip = asset.GetClip(i);
+            if (clip && !clip->GetClip().Name.empty())
+            {
+                outNames.push_back(clip->GetClip().Name);
+            }
+        }
     }
 } // namespace Game::GameModes
 
