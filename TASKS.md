@@ -11288,3 +11288,14 @@ TASK にした理由（判断の根拠）:
 影響の例: `CutsceneGameMode` の上に別のモードが積まれると、`Suspend` が入力を外し、`bSuspendPaused = true` にします(`CutsceneGameMode.cpp` 204〜213 行)。上のモードが Change で置き換えに失敗すると、カットシーンが再びトップに戻って Tick されますが、Resume が来ません。そのため再生は止まったままで、入力も外れたままになります。
 
 提案にある「Skip の保留が残る」件は、元のタスク(blocked)で作る予定の仕組みで、今のコードにはまだありません。ただし、どちらも下のモードに Resume が届かないことが原因なので、この修正で両方が直ります。
+
+## G14-GR66-TRACKS-P2: 複数のカットが同じアクターを重ねて借りたとき、位置・表示・剛体の種別を最初に借りる前の値で共有し、最後の返却でだけ戻す
+- status: todo
+- after: G14-GR66-TRACKS
+- done-when: (1) 借りる前の位置・回転・拡縮(ローカル)、表示の Component ごとの `bVisible`、剛体の種別を、Entity の ObjectId ごとの共有の記録として `GameCutsceneBridge` に置き、借りているカットの数を数える。アニメーションの借用表 `CutsceneAnimationBorrows` と同じ考え方にする。`GameCutsceneHost::CaptureActorState` は、記録が無ければ今の値で作り、有れば数を 1 増やして、最初に借りる前の値を `outState` に返す(後から借りたカットが、前のカットが動かした位置や Kinematic に変えた種別を保存しない)。(2) `RestoreActorState`・`HideActor`・`DestroyActor` による返却のたびに数を 1 減らす。ほかのカットがまだ借りている間は、位置・表示・剛体の種別を変えない(onEnd=hide の非表示もこの間は保留する)。最後の返却で、借り手のうち 1 つでもその項目を戻す返し方(restore と中断)なら、最初に借りる前の値へ戻す。どれも戻さず hide が 1 つでもあれば非表示にし、それ以外は今の値を保つ。この規則は項目(位置・表示・剛体の種別)ごとに当てる。(3) カット A が位置を 0 から 1 に動かした後にカット B が同じアクターを借りた場合、A と B のどちらを先に終えても(スキップと中断を含む)、両方が restore なら最後に位置 0・借りる前の表示・借りる前の剛体の種別に戻る。(4) アクターが破棄された・見つからなくなったときは共有の記録を捨て、後で同じ名前を借りたときに古い値を使わない。記録は GameMode を抜けるときに残らない。(5) 1 つのカットだけが借りる場合の結果は今と同じ。(6) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/Cutscene/GameCutsceneHost.h, Game/Cutscene/GameCutsceneHost.cpp, Game/Cutscene/GameCutsceneBridge.h, Game/Cutscene/GameCutsceneBridge.cpp
+- effort: high
+- from: G14-GR66-TRACKS
+
+確かめた内容: タスクのブランチの `GameCutsceneHost.cpp`(287 行からの `CaptureActorState` と 358 行からの `RestoreActorState`)は、借りる前の値をカットごとのホストの `m_Actors` に保存し、終わりにその値へ戻しています。そのため、後から借りたカットは前のカットが動かした値(剛体の種別なら Kinematic)を保存します。先のカットが先に終わると、最後に後のカットがその途中の値へ戻してしまいます。`ActorBinding::ReturnAll` は、onEnd が restore・keep・hide のときと中断のときに `RestoreActorState` を、destroy のときに `DestroyActor` を呼びます。どの返し方でもホストが返却を数えられるので、修正は Game/Cutscene の中で済みます。元のタスクの done-when はこの修正を「この項目に含めない」と外しています。共有の作りは元のタスクのブランチにある `CutsceneAnimationBorrows` に合わせるので、元のタスクを前提にしました。
