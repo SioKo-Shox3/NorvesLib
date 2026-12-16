@@ -55,6 +55,8 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] virtual IAudioEventBinding* GetEventBinding() { return nullptr; }
         /** @brief 音の出来事の列を読み取り専用で返す。持たないモジュールは nullptr。読み手は CreateCursor でカーソルを作り、Read で各出来事を 1 回だけ読む。GameThread 専用。 */
         [[nodiscard]] virtual const AudioNoiseQueue* GetNoiseQueue() const { return nullptr; }
+        /** @brief 直近の Tick で解決したリスナーの姿勢を返す。Tick の前・リスナーを解決できず原点へ退避している間・持たないモジュールは false。GameThread 専用。 */
+        [[nodiscard]] virtual bool TryGetResolvedListener(AudioListenerState& outState) const { (void)outState; return false; }
     };
 
     [[nodiscard]] Core::Container::TUniquePtr<IAudioModule> CreateAudioModule(const AudioModuleOptions& options = {});

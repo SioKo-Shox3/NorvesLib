@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "gait_names": ["walk", "trot", "canter", "gallop"],
+  "no_repeat": true,
+  "wetness": { "begin": 0.2, "end": 0.8 },
+  "puddle": { "begin_depth": 0.005, "full_depth": 0.05, "splash": ["Footstep.Splash"] },
+  "intensity": {
+    "volume": [[0, 0.35], [0.5, 0.75], [1, 1]],
+    "pitch_semitones": [[0, 0.75], [0.5, 0], [1, -1]]
+  },
+  "entries": {
+    "footstep.default.grass": { "dry": ["Footstep.Grass.Dry"], "wet": ["Footstep.Grass.Wet"] },
+    "footstep.default.dirt": { "dry": ["Footstep.Dirt.Dry"], "wet": ["Footstep.Dirt.Wet"] },
+    "footstep.default.soil": { "dry": ["Footstep.Dirt.Dry"], "wet": ["Footstep.Dirt.Wet"] },
+    "footstep.default.gravel": { "dry": ["Footstep.Dirt.Dry"], "wet": ["Footstep.Dirt.Wet"] },
+    "footstep.default.mud": { "dry": ["Footstep.Dirt.Dry"], "wet": ["Footstep.Dirt.Wet"] },
+    "footstep.default.sand": { "dry": ["Footstep.Dirt.Dry"], "wet": ["Footstep.Dirt.Wet"] },
+    "footstep.default.moss": { "dry": ["Footstep.Grass.Dry"], "wet": ["Footstep.Grass.Wet"] },
+    "footstep.default.rock": { "dry": ["Footstep.Rock.Dry"], "wet": ["Footstep.Rock.Wet"] },
+    "footstep.default.default": { "dry": ["Footstep.Default.Dry"], "wet": ["Footstep.Default.Wet"] }
+  }
+}
