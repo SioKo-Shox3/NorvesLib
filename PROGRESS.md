@@ -16621,3 +16621,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 GPU の要らない純関数（骨格の線の組・数の集計・制約の違反・チャンネルの行列・調整値の group の選別）: 着地(直し 0 回)
 - U2 起動引数 --asset-preview-turntable と --asset-preview-skeleton-lines: 着地(直し 0 回)
 - U3 board2d.frag にチャンネルの行列を足す（既定の 0 では今と同じ）: 着地(直し 0 回)
+- U4 静的モデルの読み込みの ms を AssetLoadProfile のログから受け取る受け口: 着地(直し 0 回)
