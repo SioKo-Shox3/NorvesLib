@@ -4473,8 +4473,10 @@ namespace Game
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
 #if NORVES_BUILD_DEVELOPMENT
+        // 初回描画後は Canvas を作れないため、資産の引数を指定してランチャーから入る場合も先に用意する。
         m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&
-            Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kAssetPreviewSceneId);
+            (Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kAssetPreviewSceneId) ||
+             (m_bLauncherStartup && !m_SceneCycle.IsEnabled() && m_AssetPreviewArguments.HasAny()));
 #endif
 #else
         m_bPauseMenuWanted = false;
