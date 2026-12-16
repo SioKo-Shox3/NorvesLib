@@ -2,14 +2,15 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
-#include "Core/Public/Component/BoardComponent.h"
 #include "Core/Public/Engine/Engine.h"
-#include "Core/Public/GameMode/GameModeScope.h"
-#include "Core/Public/Object/Entity.h"
-#include "Core/Public/Object/World.h"
 #include "Core/Public/Rendering/CanvasView.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
+#include "Core/Public/Rendering/SceneProxy.h"
+#include "Core/Public/UI/UiTypes.h"
+
+#include <algorithm>
+#include <cstdint>
 
 namespace Game::GameModes
 {
@@ -19,81 +20,89 @@ namespace Game::GameModes
 
     bool AssetPreviewTextureBoard::Create(Core::GameMode::GameModeContext& ctx)
     {
-        const auto canvas = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView();
-        if (!canvas)
-        {
-            return false;
-        }
-        if (IsAvailable())
-        {
-            return true;
-        }
-
-        auto* entity = ctx.WorldRef.SpawnObject<Core::Entity>();
-        if (!entity)
-        {
-            return false;
-        }
-        ctx.ScopeRef.TrackObject(entity);
-
-        // 作成時の画面右下に置く。余白が取れないときは左端または上端に寄せる。
-        constexpr float kSizePx = 256.0f;
-        constexpr float kMarginPx = 16.0f;
-        const float x = static_cast<float>(canvas->GetWidth()) - kSizePx - kMarginPx;
-        const float y = static_cast<float>(canvas->GetHeight()) - kSizePx - kMarginPx;
-        entity->SetPosition(x > 0.0f ? x : 0.0f, y > 0.0f ? y : 0.0f, 0.0f);
-
-        m_pBoard = ctx.WorldRef.CreateComponent<Core::Component::BoardComponent>(entity);
-        if (!m_pBoard)
-        {
-            return false;
-        }
-
-        m_pBoard->SetVisible(false);
-        m_pBoard->SetBoardSpace(Rendering::BoardSpace::ScreenSpace);
-        m_pBoard->SetRenderLayer(Rendering::RenderLayer::UI);
-        m_pBoard->SetSizePx(Math::Vector2(kSizePx, kSizePx));
-        m_pBoard->SetPivot(Math::Vector2(0.0f, 0.0f));
-        m_pBoard->SetShaderKind(Rendering::BoardShaderKind::Standard);
-        return true;
+        m_bAvailable = static_cast<bool>(ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView());
+        return m_bAvailable;
     }
 
     void AssetPreviewTextureBoard::Show(Rendering::TextureHandle texture, AssetViewerChannel channel)
     {
-        if (!texture.IsValid())
+        if (!IsAvailable() || !texture.IsValid())
         {
             Hide();
             return;
         }
-        if (!m_pBoard)
-        {
-            return;
-        }
-
-        const auto params = MakeAssetViewerChannelParams(channel);
-        m_pBoard->SetTextureHandle(texture);
-        m_pBoard->SetTint(params.Tint);
-        m_pBoard->SetShaderParams(params.ChannelRow);
-        // 元の色では透明度を保ち、単一チャンネルの濃淡は背景と混ぜずに表示する。
-        m_pBoard->SetBlendMode(channel == AssetViewerChannel::Color
-                                   ? Rendering::BlendMode::Translucent
-                                   : Rendering::BlendMode::Opaque);
-        m_pBoard->SetVisible(true);
+        m_Texture = texture;
+        m_Channel = channel;
+        m_bVisible = true;
     }
 
     void AssetPreviewTextureBoard::Hide()
     {
-        if (m_pBoard)
-        {
-            m_pBoard->SetVisible(false);
-            m_pBoard->SetTextureHandle(Rendering::TextureHandle::Invalid());
-        }
+        m_bVisible = false;
+        m_Texture = Rendering::TextureHandle::Invalid();
     }
 
     void AssetPreviewTextureBoard::Destroy()
     {
         Hide();
-        m_pBoard = nullptr;
+        m_bAvailable = false;
+    }
+
+    void AssetPreviewTextureBoard::Submit(Rendering::RenderingCoordinator& coordinator) const
+    {
+        if (!IsVisible() || !m_Texture.IsValid())
+        {
+            return;
+        }
+        const auto canvas = coordinator.GetCanvasView();
+        if (!canvas)
+        {
+            return;
+        }
+
+        constexpr float kMarginPx = 16.0f;
+        constexpr float kMaxSizePx = 256.0f;
+        constexpr float kMinSizePx = 16.0f;
+        const float width = static_cast<float>(canvas->GetWidth());
+        const float height = static_cast<float>(canvas->GetHeight());
+        const float size = std::min(kMaxSizePx, std::min(width, height) - 2.0f * kMarginPx);
+        if (size < kMinSizePx)
+        {
+            return;
+        }
+
+        constexpr uint64_t kAssetPreviewBoardId = 0x4150000000000001ull;
+        Rendering::BoardProxy proxy;
+        proxy.ObjectId = kAssetPreviewBoardId;
+        proxy.ComponentId = kAssetPreviewBoardId;
+        proxy.Space = Rendering::BoardSpace::ScreenSpace;
+        proxy.LayerMask = Rendering::RenderLayer::UI;
+        proxy.RenderSubtype = Rendering::BoardRenderSubtype::Standard;
+        proxy.ShaderKind = Rendering::BoardShaderKind::Standard;
+        proxy.Texture = m_Texture;
+        const auto params = MakeAssetViewerChannelParams(m_Channel);
+        proxy.Tint = params.Tint;
+        proxy.ShaderParams = params.ChannelRow;
+        // 元の色では透明度を保ち、単一チャンネルの濃淡は背景と混ぜずに表示する。
+        proxy.BlendModeProp = m_Channel == AssetViewerChannel::Color
+                                  ? Rendering::BlendMode::Translucent
+                                  : Rendering::BlendMode::Opaque;
+        proxy.Pivot = {0.0f, 0.0f};
+        proxy.SizePx = {size, size};
+        // Canvas の原点は左下。右端と下端から同じ余白を取る。
+        proxy.WorldTransform.SetTranslationRow({width - size - kMarginPx, kMarginPx, 0.0f});
+        proxy.PreviousWorldTransform = proxy.WorldTransform;
+        // BoardComponent の既定と同じ向きで画像全体を使う。
+        proxy.UVRect = {0.0f, 0.0f, 1.0f, 1.0f};
+        proxy.LayerPriority = Core::UI::GetUiLayerPriority(Core::UI::UiLayer::Fade) + 1u;
+        proxy.OrderInLayer = UINT32_MAX;
+        proxy.SortKey = Rendering::BoardProxy::ComputeSortKey(proxy.LayerPriority, proxy.OrderInLayer);
+        proxy.bVisible = true;
+
+        // エンジンがこのフレームに集めた板を残し、プレビューを 1 枚だけ加える。
+        auto proxies = canvas->GetTransientBoardProxies();
+        proxies.push_back(proxy);
+        canvas->SetTransientBoardProxies(proxies);
     }
 } // namespace Game::GameModes
 

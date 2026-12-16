@@ -5468,6 +5468,9 @@ namespace Game
         UpdateDebugTools(deltaTime);
 #endif
         m_CameraLateUpdateSlot->Reset();
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Reset();
+#endif
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
@@ -5681,6 +5684,9 @@ namespace Game
             m_MapCapture.OnPreRender(&NorvesLib::Core::Engine::GEngine->GetWorld(),
                                      NorvesLib::Core::Engine::GEngine->GetRenderWorld(), HasPendingM9WorldWork());
         }
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Dispatch(0.0f);
+#endif
     }
 
     void GameApplicationHandler::OnPostRender()
@@ -6747,6 +6753,7 @@ namespace Game
                 return mode;
             });
         // 資産の確認用シーン asset-preview も開発ビルドだけ。資産・クリップ・時刻・視点・台本は起動引数から渡す。
+        const Container::TWeakPtr<CameraLateUpdateSlot> preRenderSlot = m_PreRenderSlot;
         registerMode(
             AssetPreview,
             [mapCapture = &m_MapCapture, viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath,
@@ -6755,7 +6762,7 @@ namespace Game
 #if defined(NORVES_ENABLE_IMGUI)
              bDebugImGui = m_bImGuiRequested, bOwnsCanvas = m_bAssetPreviewCanvas,
 #endif
-             lateCameraSlot,
+             lateCameraSlot, preRenderSlot,
              getSkeletalRuntime = [this]() -> SkeletalAssetRuntime*
              {
                  if (!m_AssetSystemSnapshot || !NorvesLib::Core::Engine::GEngine)
@@ -6787,6 +6794,7 @@ namespace Game
                 mode->GetData().m_Arguments = arguments;
                 mode->GetData().m_SceneReportPath = reportPath;
                 mode->GetData().m_LateCameraSlot = lateCameraSlot;
+                mode->GetData().m_PreRenderSlot = preRenderSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
             });

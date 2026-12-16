@@ -566,6 +566,14 @@ namespace Game::GameModes
             NorvesLib::Core::Logging::Logger::GetInstance().AddSink(&data.m_LoadProfileTap);
             data.m_bLoadProfileTapRegistered = true;
             data.m_TextureBoard.Create(ctx);
+            data.m_TextureBoardBinding = MakeShared<Game::CameraLateUpdateBinding>();
+            data.m_TextureBoardBinding->Callback = Delegate<void, float>([&data](float)
+            {
+                if (auto* engine = NorvesLib::Core::Engine::GEngine)
+                {
+                    data.m_TextureBoard.Submit(engine->GetRenderWorld().GetRenderingCoordinator());
+                }
+            });
             data.m_View.Attach(ctx, data, &data.m_TextureBoard, &data.m_LoadProfileTap);
         }
 #endif
@@ -661,6 +669,15 @@ namespace Game::GameModes
                 }
             }
         }
+#if defined(NORVES_ENABLE_IMGUI)
+        if (data.m_TextureBoardBinding && data.m_TextureBoard.IsVisible())
+        {
+            if (auto slot = data.m_PreRenderSlot.lock())
+            {
+                slot->Arm(data.m_TextureBoardBinding);
+            }
+        }
+#endif
         data.m_bReady = data.m_TickCount >= kReadyTickCount && data.m_bPlaced && !data.m_Rig.IsScriptRunning();
         if (data.m_bReady)
         {
@@ -674,6 +691,7 @@ namespace Game::GameModes
 #if defined(NORVES_ENABLE_IMGUI)
         data.m_View.Detach();
         data.m_TextureBoard.Destroy();
+        data.m_TextureBoardBinding.reset();
         if (data.m_bLoadProfileTapRegistered)
         {
             NorvesLib::Core::Logging::Logger::GetInstance().RemoveSink(&data.m_LoadProfileTap);

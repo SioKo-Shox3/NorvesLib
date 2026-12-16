@@ -8,15 +8,14 @@
 #include "Core/Public/Rendering/RenderTypes.h"
 #include "GameModes/AssetPreview/AssetViewerModel.h"
 
-namespace NorvesLib::Core::Component
+namespace NorvesLib::Core::Rendering
 {
-    class BoardComponent;
-} // namespace NorvesLib::Core::Component
+    class RenderingCoordinator;
+} // namespace NorvesLib::Core::Rendering
 
 namespace Game::GameModes
 {
-    /// 材質から借りたテクスチャを画面上に表示する。
-    /// 板はシーンの Scope が追跡する Entity に属する。Leave の先頭で Destroy を呼び、退場後は板に触れないこと。
+    /// 表示中は描画の直前に、材質から借りたテクスチャを画面右下の板に貼る。
     class AssetPreviewTextureBoard
     {
     public:
@@ -28,10 +27,15 @@ namespace Game::GameModes
         void Show(NorvesLib::Core::Rendering::TextureHandle texture, AssetViewerChannel channel);
         void Hide();
         void Destroy();
-        bool IsAvailable() const { return m_pBoard != nullptr; }
+        bool IsAvailable() const { return m_bAvailable; }
+        bool IsVisible() const { return m_bVisible; }
+        void Submit(NorvesLib::Core::Rendering::RenderingCoordinator& coordinator) const;
 
     private:
-        NorvesLib::Core::Component::BoardComponent* m_pBoard = nullptr;
+        bool m_bAvailable = false;
+        bool m_bVisible = false;
+        NorvesLib::Core::Rendering::TextureHandle m_Texture = NorvesLib::Core::Rendering::TextureHandle::Invalid();
+        AssetViewerChannel m_Channel = AssetViewerChannel::Color;
     };
 } // namespace Game::GameModes
 

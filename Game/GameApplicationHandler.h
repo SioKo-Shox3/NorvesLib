@@ -216,6 +216,10 @@ namespace Game
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =
             NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_PreRenderSlot =
+            NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#endif
         /**
          * @brief --bridge-port を解析する（OnPreInitialize から呼ぶ）。無効値は
          *        m_bBridgeEnabled=false のまま（Bridge 無効）にして警告ログを出すのみで、

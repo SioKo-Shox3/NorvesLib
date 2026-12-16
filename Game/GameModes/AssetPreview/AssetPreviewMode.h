@@ -101,6 +101,8 @@ namespace Game::GameModes
         bool m_bPlaced = false;
         bool m_bReady = false;
 
+        NorvesLib::Core::Container::TWeakPtr<Game::CameraLateUpdateSlot> m_PreRenderSlot;
+        NorvesLib::Core::Container::TSharedPtr<Game::CameraLateUpdateBinding> m_TextureBoardBinding;
         AssetPreviewTextureBoard m_TextureBoard;
         AssetPreviewLoadProfileTap m_LoadProfileTap;
         bool m_bLoadProfileTapRegistered = false;
