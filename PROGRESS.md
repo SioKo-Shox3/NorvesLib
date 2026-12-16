@@ -17122,3 +17122,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップから同時刻に同じ脚の接地を送り、足音の処理後に別の購読者が最初の通知で `SetFrozen(true)` を呼ぶと、世代が進み同じ接地が2回送信される。
 - U1 重複の判定の規則を文書に書き直す: 着地(直し 0 回)
+- U2 足音の部品の重複の判定を更新の通し番号で行う: 着地(直し 0 回)
