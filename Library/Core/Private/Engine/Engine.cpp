@@ -93,31 +93,44 @@ namespace NorvesLib::Core::Engine
         });
     }
 
-    namespace
+    bool Engine::WindowedSizeRequest::operator==(const WindowedSizeRequest& other) const
     {
-        DisplaySettings SanitizeForWindow(DisplaySettings settings, const NorvesLib::IWindow* window)
+        return Detail::IsSameMonitorDeviceName(MonitorDeviceName, other.MonitorDeviceName) &&
+            RequestedSize == other.RequestedSize && Dpi == other.Dpi &&
+            WorkRect.Left == other.WorkRect.Left && WorkRect.Top == other.WorkRect.Top &&
+            WorkRect.Right == other.WorkRect.Right && WorkRect.Bottom == other.WorkRect.Bottom;
+    }
+
+    Engine::WindowedSizeRequest Engine::SanitizeForWindow(DisplaySettings& settings, const NorvesLib::IWindow* window)
+    {
+        const auto monitors = window ? window->EnumerateMonitors() : Container::VariableArray<MonitorInfo>{};
+        Detail::SanitizeDisplaySettings(settings, monitors.data(), monitors.size());
+
+        WindowedSizeRequest request;
+        const char* deviceName = Detail::ResolveMonitorDeviceName(
+            monitors.data(), monitors.size(), settings.MonitorDeviceName);
+        std::memcpy(request.MonitorDeviceName, deviceName, sizeof(request.MonitorDeviceName));
+        request.RequestedSize = {settings.ClientWidth, settings.ClientHeight};
+
+        // モニターが見つからないときは、記録と比較の両方で空の矩形と DPI 0 を使う。
+        const int32_t index = Detail::FindMonitorIndexByName(monitors.data(), monitors.size(), deviceName);
+        if (index >= 0)
         {
-            const auto monitors = window ? window->EnumerateMonitors() : Container::VariableArray<MonitorInfo>{};
-            Detail::SanitizeDisplaySettings(settings, monitors.data(), monitors.size());
-            return settings;
+            request.WorkRect = monitors[index].WorkRect;
+            request.Dpi = monitors[index].Dpi;
         }
+        return request;
     }
 
     void Engine::SetStartupDisplaySettings(const DisplaySettings& settings)
     {
         const auto* window = m_MainWindow.get();
-        m_DisplaySettings = SanitizeForWindow(settings, window);
-        std::memcpy(m_AppliedWindowMonitor, m_DisplaySettings.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+        m_DisplaySettings = settings;
+        const auto request = SanitizeForWindow(m_DisplaySettings, window);
+        std::memcpy(m_AppliedWindowMonitor, request.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
 
-        // 作業領域に合わせて窓が縮むことがあるため、ウィンドウ表示での実寸を記録する。
-        ClientSize actualSize;
-        m_bWindowedClientSizeApplied = window && window->GetWindowMode() == WindowMode::Windowed &&
-            window->GetClientSize(actualSize.Width, actualSize.Height);
-        if (m_bWindowedClientSizeApplied)
-        {
-            std::memcpy(m_WindowedClientSizeMonitor, m_DisplaySettings.MonitorDeviceName, sizeof(m_WindowedClientSizeMonitor));
-            m_WindowedClientSize = actualSize;
-        }
+        const bool bWindowed = window && window->GetWindowMode() == WindowMode::Windowed;
+        m_AppliedWindowedSize = bWindowed ? WindowedSizeRecord{true, request} : WindowedSizeRecord{};
     }
 
     const DisplaySettings& Engine::GetDisplaySettings() const
@@ -128,13 +141,15 @@ namespace NorvesLib::Core::Engine
     bool Engine::ApplyDisplaySettings(const DisplaySettings& settings)
     {
         auto* window = m_MainWindow.get();
-        const DisplaySettings next = SanitizeForWindow(settings, window);
+        DisplaySettings next = settings;
+        const auto request = SanitizeForWindow(next, window);
         bool bSuccess = true;
         if (window)
         {
             const bool bRetry = m_bRetryWindowPlacement;
             const bool bModeChanged = window->GetWindowMode() != next.Mode;
-            const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(next.MonitorDeviceName, m_AppliedWindowMonitor);
+            const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(
+                request.MonitorDeviceName, m_AppliedWindowMonitor);
             const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
             {
                 if (!bSucceeded)
@@ -151,32 +166,22 @@ namespace NorvesLib::Core::Engine
             }
             if (bSuccess && (bModeChanged || bMonitorChanged || bRetry))
             {
-                recordResult("MoveToMonitor", window->MoveToMonitor(next.MonitorDeviceName));
+                recordResult("MoveToMonitor", window->MoveToMonitor(request.MonitorDeviceName));
                 if (bSuccess)
                 {
-                    std::memcpy(m_AppliedWindowMonitor, next.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+                    std::memcpy(m_AppliedWindowMonitor, request.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
                     if (bMonitorChanged && next.Mode == WindowMode::Borderless)
                     {
-                        m_bWindowedClientSizeApplied = false;
+                        m_AppliedWindowedSize.bValid = false;
                     }
                 }
             }
-            if (bSuccess && next.Mode == WindowMode::Windowed)
+            if (bSuccess && next.Mode == WindowMode::Windowed &&
+                (!m_AppliedWindowedSize.bValid || m_AppliedWindowedSize.Request != request))
             {
-                const ClientSize nextSize{next.ClientWidth, next.ClientHeight};
-                const bool bSizeAlreadyApplied = m_bWindowedClientSizeApplied &&
-                    Detail::IsSameMonitorDeviceName(m_WindowedClientSizeMonitor, next.MonitorDeviceName) &&
-                    m_WindowedClientSize == nextSize;
-                if (!bSizeAlreadyApplied)
-                {
-                    recordResult("SetClientSize", window->SetClientSize(nextSize.Width, nextSize.Height));
-                    m_bWindowedClientSizeApplied = bSuccess;
-                    if (bSuccess)
-                    {
-                        std::memcpy(m_WindowedClientSizeMonitor, next.MonitorDeviceName, sizeof(m_WindowedClientSizeMonitor));
-                        m_WindowedClientSize = nextSize;
-                    }
-                }
+                const ClientSize size = request.RequestedSize;
+                recordResult("SetClientSize", window->SetClientSize(size.Width, size.Height));
+                m_AppliedWindowedSize = bSuccess ? WindowedSizeRecord{true, request} : WindowedSizeRecord{};
             }
             if (bSuccess && (bModeChanged || bRetry) && next.Mode == WindowMode::Borderless)
             {

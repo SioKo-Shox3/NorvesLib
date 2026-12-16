@@ -46,6 +46,17 @@ namespace NorvesLib::Core::Engine::Detail
         return originIndex >= 0 ? originIndex : 0;
     }
 
+    /// 空の指定は一覧から主モニターのデバイス名に直す。一覧がなければ指定をそのまま返す。
+    inline const char* ResolveMonitorDeviceName(const MonitorInfo* monitors, size_t count, const char* deviceName)
+    {
+        if (deviceName && *deviceName)
+        {
+            return deviceName;
+        }
+        const int32_t index = FindPrimaryMonitorIndex(monitors, count);
+        return index >= 0 ? monitors[index].DeviceName : deviceName;
+    }
+
     inline int32_t FindMonitorIndexByName(const MonitorInfo* monitors, size_t count, const char* deviceName)
     {
         if (!monitors || !deviceName || !*deviceName)

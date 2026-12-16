@@ -190,13 +190,15 @@ namespace NorvesLib::Core::Engine
          * @brief 表示設定を主窓に適用する。GameThread だけから呼ぶ。
          *
          * Sanitize で値を有効範囲に収め、表示方式とモニターを主窓に反映する。
-         * ウィンドウ表示で最後に設定したクライアント領域の大きさと、そのときのモニターを記録する。
-         * 記録が有効で両方が要求と一致するときだけ、大きさの再設定を省いて最大化の状態を保つ。
-         * ボーダレスでの起動時、ボーダレスで別のモニターへ移動したとき、大きさの設定に失敗したときは
+         * 設定のモニター名が空なら、比較と移動には一覧から得た主モニターの名前を使う。設定は空のまま保つ。
+         * ウィンドウ表示では、モニター名、補正後の要求寸法、作業領域、DPI が前回の有効な記録と
+         * すべて一致するときだけ、SetClientSize を省いて最大化を保つ。
+         * モニターを一覧から特定できないときは、設定の名前、空の作業領域、DPI 0 を使う。
+         * ボーダレスでの起動時、ボーダレスで別のモニターへ移動したとき、寸法の設定に失敗したときは
          * 記録を無効にする。ボーダレスへの切り替えと同時に別のモニターへ移動した場合も同様に扱う。
          * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
          * VSync、通常時と背面時のフレームレート上限、RenderScale、フォーカス喪失時の消音は
-         * 値だけを保持する。描画や音声などへの反映は後の作業で行う。
+         * 値だけを保持する。
          * @return 窓の操作が一つでも失敗したら値を保持したまま false を返す。それ以外は true を返す。
          *         主窓がないときも値だけを保持して true を返す。
          */
@@ -662,8 +664,29 @@ namespace NorvesLib::Core::Engine
     private:
         friend class ApplicationProcessor;
 
-        /// 起動設定を補正して保持する。主窓がウィンドウ表示ならクライアント領域の実寸を記録する。窓は動かさない。
+        /// 起動設定を補正して保持する。窓は動かさない。
+        /// 主窓がウィンドウ表示なら、補正後の要求寸法と起動時のモニター名、作業領域、DPI を記録する。
+        /// ボーダレスで起動したときは寸法の記録を無効にする。
         void SetStartupDisplaySettings(const DisplaySettings& settings);
+
+        struct WindowedSizeRequest
+        {
+            char MonitorDeviceName[MonitorDeviceNameCapacity]{};
+            ClientSize RequestedSize{}; // 作業領域に合わせて縮める前の寸法
+            DisplayRect WorkRect{};
+            uint32_t Dpi = 0;
+
+            bool operator==(const WindowedSizeRequest& other) const;
+        };
+
+        struct WindowedSizeRecord
+        {
+            bool bValid = false;
+            WindowedSizeRequest Request;
+        };
+
+        // 一度取得したモニター一覧を使って設定を補正し、窓の配置と寸法の判定に使う値を返す。
+        static WindowedSizeRequest SanitizeForWindow(DisplaySettings& settings, const NorvesLib::IWindow* window);
 
         FixedStepFrameTiming m_FixedStepFrameTiming;
         class HapticsDeviceOutput;
@@ -701,16 +724,15 @@ namespace NorvesLib::Core::Engine
         Container::TSharedPtr<Application::IApplicationHandler> m_Handler;
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
+        // 補正後の設定。主モニターを表す空の名前はそのまま保持する。
         DisplaySettings m_DisplaySettings;
-        // 主窓の移動が必要かどうかを判定するため、現在のモニターを記録する。
+        // 起動時または移動に成功したときの表示先。空の指定は一覧があれば主モニターの名前に直す。
         char m_AppliedWindowMonitor[MonitorDeviceNameCapacity]{};
         // 操作に失敗したら、値に差がなくても次の適用でモニターへの移動とボーダレス表示の再適用を行う。
         bool m_bRetryWindowPlacement = false;
-        // ウィンドウ表示で最後に適用した大きさとそのときのモニター。起動時は主窓から読めた実寸を使う。
-        // ボーダレスで起動したとき、ボーダレスで別のモニターに移ったとき、大きさの設定に失敗したときは無効。
-        bool m_bWindowedClientSizeApplied = false;
-        char m_WindowedClientSizeMonitor[MonitorDeviceNameCapacity]{};
-        ClientSize m_WindowedClientSize{};
+        // ウィンドウ表示で最後に適用した要求を、起動時も含めて記録する。
+        // ボーダレスで起動したとき、ボーダレスで別のモニターへ移ったとき、寸法の設定に失敗したときは無効。
+        WindowedSizeRecord m_AppliedWindowedSize;
 
         // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
         mutable Thread::Mutex m_FatalErrorMutex;
