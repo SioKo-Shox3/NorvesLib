@@ -398,6 +398,8 @@ namespace NorvesLib::Modules::AI::Perception
         {
             record.bResolved = false;
             record.Memory.SinceUpdateSeconds += dt;
+            record.Memory.SinceObservationSeconds += dt;
+            record.PendingObservationSeconds += dt;
         }
         for (size_t i = 0; i < m_Perceivers.size(); ++i)
         {
@@ -600,6 +602,8 @@ namespace NorvesLib::Modules::AI::Perception
         {
             return 0;
         }
+        // 最初の組の処理が次のステップに延びても、位置を取得した時点から数える。
+        record.PendingObservationSeconds = 0.0f;
         record.Listener = record.Current;
         const auto& listener = record.Listener;
         record.Vision = MakePerceiverVisionTuning(m_Tuning.Vision, listener.FieldOfViewDegrees);
@@ -807,6 +811,7 @@ namespace NorvesLib::Modules::AI::Perception
         const auto& eye = record.Listener.Eye;
         memory.bHasObserverPosition = std::isfinite(eye.x) && std::isfinite(eye.y) && std::isfinite(eye.z);
         memory.ObserverPosition = memory.bHasObserverPosition ? eye : Math::Vector3{};
+        memory.SinceObservationSeconds = record.PendingObservationSeconds;
         memory.SinceUpdateSeconds = 0.0f;
         ++memory.UpdateCount;
     }

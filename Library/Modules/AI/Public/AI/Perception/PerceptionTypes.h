@@ -82,6 +82,7 @@ namespace NorvesLib::Modules::AI
         uint32_t UpdateCount = 0; ///< 更新を終えた回数。
         Math::Vector3 ObserverPosition; ///< 最後に完了した知覚更新で使った観測者の目の位置（m）。
         bool bHasObserverPosition = false; ///< 観測者の位置が有効か。
+        float SinceObservationSeconds = 0.0f; ///< 最後に完了した更新の開始時（ObserverPosition を取得した時点）からの秒数。
 
         /// 指定した対象と感覚の刺激を返す。無ければ nullptr。
         const PerceivedStimulus* Find(const PerceptionTargetId& target, EPerceptionSense sense) const

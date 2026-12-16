@@ -120,10 +120,10 @@ namespace NorvesLib::Modules::AI
             }
             else
             {
-                // 判断と知覚の周期が異なるため、接近速度には観測時点の距離を使う。
+                // 知覚の処理時間は更新ごとに異なるため、位置を取得した時刻の差で速度を求める。
                 const float observedDistance = memory && memory->bHasObserverPosition
                     ? HorizontalTargetDistance(view, memory->ObserverPosition) : -1.0f;
-                const float age = memory ? std::max(0.0f, FiniteOr(memory->SinceUpdateSeconds, 0.0f)) : 0.0f;
+                const float age = memory ? std::max(0.0f, FiniteOr(memory->SinceObservationSeconds, 0.0f)) : 0.0f;
                 const double observationTime = now - age;
                 const double elapsed = slot.bHasPreviousPosition ? observationTime - slot.PreviousObservationTime : 0.0;
                 if (sameTarget && newObservation && slot.bPreviouslyVisible && view.bVisible && view.bHasLastKnownPos &&
@@ -312,8 +312,9 @@ namespace NorvesLib::Modules::AI
                 agent.getMaxSpeed() = FiniteOr(state.BaseMaxSpeed * scale, state.BaseMaxSpeed);
             }
 
-            // 直前に受理された値と比べ、小さな移動の積み重ねも反映する。
-            if (state.AppliedAgentId == agent.GetComponentId() && !RequestChanged(state, request))
+            // 操舵が別の要求を受理していたら、前回と同じ内容でも送り直す。
+            if (state.AppliedAgentId == agent.GetComponentId() && agent.GetRequest().Revision == state.AppliedRevision &&
+                !RequestChanged(state, request))
             {
                 return;
             }

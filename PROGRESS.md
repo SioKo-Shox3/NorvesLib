@@ -15938,3 +15938,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。追う個体が動きながら対象に近づく場面で、怖がって離れすぎないこと(接近速度の見積もりが実際の速さと合うこと)。
 - Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
 - Notes: 採った判断と限界。`BrainSystem` の公開の口は `Register`・`Unregister` が部品を受け取る形になり、固定ステップの入口は `FixedTick`(名前の同期の予約 → 判断)になった。知覚の処理が複数の固定ステップにまたがるとき、観測者の位置は処理の開始時、観測の時刻は完了時の値なので、接近速度にその分の誤差が残る。
+- U32 接近速度を観測を始めた時点どうしの時間差で求め、操舵の要求の版が変わっていたら送り直す(捨てた U29 の入れ直し): 着地(直し 0 回)
