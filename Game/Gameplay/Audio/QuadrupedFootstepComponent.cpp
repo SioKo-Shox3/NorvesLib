@@ -190,8 +190,6 @@ namespace Game::Gameplay::Audio
     void QuadrupedFootstepComponent::ClearMarkerRecords()
     {
         m_LastMarkers.fill(MarkerRecord{});
-        m_LastMarkerGeneration = 0;
-        m_LastMarkerBatch = 0;
     }
 
     void QuadrupedFootstepComponent::ResetFootfalls()
@@ -288,24 +286,16 @@ namespace Game::Gameplay::Audio
                     return;
                 }
 
-                // グラフを差し替えたり取り外したりすると Animator の世代が進み、
-                // 作り直したイベント列では更新番号を 1 から数え直す。
-                // 世代が変われば、更新番号と時刻が前の記録と同じでも別の接地として扱う。
-                const uint64_t sourceGeneration = animator->GetRootMotionFrame().SourceGeneration;
-                if (sourceGeneration != m_LastMarkerGeneration || event.Batch < m_LastMarkerBatch)
-                {
-                    ClearMarkerRecords();
-                }
-                m_LastMarkerGeneration = sourceGeneration;
-                m_LastMarkerBatch = event.Batch;
-
+                // Animator の更新の通し番号は、配送中に一時停止を切り替えても変わらない。
+                // グラフの差し替えや取り外し後の印は次の更新で届くため、Batch と時刻が同じでも別の接地になる。
+                const uint64_t updateSerial = animator->GetRootMotionFrame().UpdateSerial;
                 auto& record = m_LastMarkers[i];
-                if (record.bValid && record.SourceGeneration == sourceGeneration && record.Batch == event.Batch &&
+                if (record.bValid && record.UpdateSerial == updateSerial && record.Batch == event.Batch &&
                     std::fabs(record.OffsetSeconds - event.OffsetSeconds) <= SameFootDownSeconds)
                 {
                     return;
                 }
-                record = {sourceGeneration, event.Batch, event.OffsetSeconds, true};
+                record = {updateSerial, event.Batch, event.OffsetSeconds, true};
                 m_LastFoot = i;
                 m_bReceivedMarker = true;
                 m_Phase.Reset();
