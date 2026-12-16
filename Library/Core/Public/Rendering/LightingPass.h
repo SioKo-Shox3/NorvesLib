@@ -223,6 +223,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -476,6 +478,7 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_LightingPipeline;
         RHI::ShaderPtr m_LightingVertexShader;
         RHI::ShaderPtr m_LightingFragmentShader;
+        bool m_bLightingShaderReloadPending = false;
         RHI::ShaderPtr m_RTGIComputeShader;
         RHI::PipelinePtr m_RTGIComputePipeline;
         /** @brief RTGI の記述子セットの共有のレイアウト（セットは Execute ごとに借りる） */

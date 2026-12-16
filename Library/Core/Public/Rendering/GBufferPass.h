@@ -116,6 +116,8 @@ namespace NorvesLib::Core::Rendering
         void Shutdown() override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         // ========================================
         // IRenderGraphPass実装
@@ -236,6 +238,10 @@ namespace NorvesLib::Core::Rendering
                                       const RHI::TexturePtr& velocity,
                                       const RHI::TexturePtr& depth);
         bool AreGBufferResourcesReady() const;
+        struct StandardShader;
+        static const StandardShader s_StandardShaders[];
+        bool LoadStandardShaders(const ViewRenderContext& context);
+        void ReloadPendingShaders(const ViewRenderContext& context);
         void RefreshGBufferPrograms();
         bool PrepareProgramShaders(const ViewRenderContext& context, GBufferProgramId id,
                                    const MaterialResourceData* material);
@@ -375,6 +381,8 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_GBufferExtraFragmentShader;
         RHI::ShaderPtr m_GBufferAlphaClipExtraFragmentShader;
         RHI::ShaderPtr m_GBufferCrossfadeExtraFragmentShader;
+        // 初期化時に読み込めなかった任意のシェーダーと、差し替え待ちのものを区別する。
+        uint32_t m_PendingShaderMask = 0;
         bool m_bPipelinesPrepared = false;
         bool m_bParallelAttachmentsReady = false;
         // 重ね描きの表はグラフの宣言段で準備し、記録中は読むだけにする。

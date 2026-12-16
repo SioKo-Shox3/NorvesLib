@@ -93,6 +93,9 @@
 #include "Audio/AudioGameModeOwner.h"
 #include "Audio/IAudioModule.h"
 #endif
+#if defined(NORVES_GAME_STORE)
+#include "Store/IStoreModule.h"
+#endif
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/CutsceneGameMode.h"
 #include "Cinematic/ICinematicModule.h"
@@ -3835,6 +3838,23 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_STORE)
+        {
+            // 頒布先のストア(実績・統計・オーバーレイ・言語)。今は何もしない実装。
+            // 終了は他のモジュールと同じく RenderThread の停止の後に ModuleRegistry が逆順に行う。
+            NorvesLib::Modules::Store::StoreModuleOptions storeOptions;
+            storeOptions.bPauseWorldWhileOverlayActive = true;
+            if (NorvesLib::Modules::Store::RegisterStoreModule(
+                    NorvesLib::Core::Module::GetModuleRegistry(), storeOptions) == nullptr)
+            {
+                LOG_WARNING("STORE_MODULE register=failed");
+            }
+            else
+            {
+                LOG_INFO("STORE_MODULE register=ok");
+            }
+        }
+#endif
 
         auto* cinematic = NorvesLib::Modules::Cinematic::RegisterCinematicModule(
             NorvesLib::Core::Module::GetModuleRegistry());
@@ -4494,6 +4514,7 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
+            engine->GetTuningRegistry().SetDirectory(NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath("Assets/Tuning"));
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {
@@ -4562,6 +4583,7 @@ namespace Game
             // デバッグの道具のキー（Debug の文脈の割り当て）を、どの文脈が上でも受け取る
             m_DebugToolInput.Register(*engine, &m_InputSettings.GetConfiguration().Current);
             m_DebugCameraOverride.SetPreservedToolInput(&m_DebugToolInput);
+            engine->GetRenderWorld().GetRenderingCoordinator().SetShaderFileWatchEnabled(true);
 #endif
             if (m_InputSettings.GetUserSettings())
             {
@@ -4947,6 +4969,9 @@ namespace Game
             // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
             LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+            m_TuningImGuiView.SetRegistry(&engine->GetTuningRegistry());
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = true;
 #endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
@@ -5384,6 +5409,7 @@ namespace Game
         const bool bPausePressed = m_DebugToolInput.ConsumePressed(ETool::Pause) && mapper.IsFocused();
         const bool bStepPressed = m_DebugToolInput.ConsumePressed(ETool::Step) && mapper.IsFocused();
         const bool bFreeCameraPressed = m_DebugToolInput.ConsumePressed(ETool::FreeCamera) && mapper.IsFocused();
+        const bool bReloadShadersPressed = m_DebugToolInput.ConsumePressed(ETool::ReloadShaders) && mapper.IsFocused();
 
         NorvesLib::Core::Engine::ApplicationProcessor& processor =
             NorvesLib::Core::Engine::ApplicationProcessor::GetInstance();
@@ -5400,6 +5426,11 @@ namespace Game
         {
             m_DebugCameraOverride.Toggle();
         }
+        if (bReloadShadersPressed)
+        {
+            engine->GetRenderWorld().GetRenderingCoordinator().RequestShaderReload();
+            LOG_INFO("すべてのシェーダーの再読み込みを要求しました");
+        }
         m_DebugCameraOverride.Update(deltaTime);
     }
 #endif
@@ -5414,6 +5445,7 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            engine->GetTuningRegistry().Poll(deltaTime);
             if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
                 cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
         }
@@ -5864,6 +5896,12 @@ namespace Game
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
         m_DebugVisImGuiView.SetCameraOverride(nullptr);
+        if (m_bTuningImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = false;
+        }
+        m_TuningImGuiView.SetRegistry(nullptr);
 #endif
         if (m_bLevelEditViewRegistered)
         {

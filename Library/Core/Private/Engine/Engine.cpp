@@ -81,6 +81,8 @@ namespace NorvesLib::Core::Engine
         m_InputSystem.SetRouter(&m_InputRouter);
         // 設定/active contextが無ければ入力を消費せず、旧controllerへ透過する。
         m_InputMapper.Attach(m_InputRouter);
+        // 製品の UI はゲームより先に入力を受け、画面の積みが Menu のポーズ理由を管理する。
+        m_UiSystem.AttachServices(m_InputRouter, m_SimulationPauseState);
         // 同一Engineの正本/配線と単一ownerがctorで確定している。
         (void)m_InputDebugOverlay.Attach();
         (void)m_InputRebindCapture.Attach();
@@ -219,6 +221,8 @@ namespace NorvesLib::Core::Engine
         (void)ShutdownInputDevices();
         m_InputRebindCapture.Detach();
         m_InputDebugOverlay.Detach();
+        // UI は入力ルーターとポーズ状態より後に破棄されるため、両方が生きているここで外す。
+        m_UiSystem.DetachServices();
         m_InputMapper.Detach();
         m_InputSystem.SetRouter(nullptr);
         // TUniquePtrにより自動的に解放される
@@ -342,19 +346,23 @@ namespace NorvesLib::Core::Engine
     }
     bool Engine::SetInputDevicesFocused(bool focused) noexcept
     {
+        return SetInputDevicesFocused(focused, focused);
+    }
+    bool Engine::SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept
+    {
         if (m_bInputDevicesBusy || m_HapticsService.IsBusy())
         {
             return false;
         }
         InputDeviceCallGuard guard(m_bInputDevicesBusy);
-        m_bInputDevicesFocused = focused;
-        m_InputSystem.SetInputFocused(focused);
-        (void)m_HapticsService.SetFocused(focused);
-        const bool stopped = focused || FlushHapticsInternal();
+        m_bInputDevicesFocused = devicesFocused;
+        m_InputSystem.SetInputFocused(inputFocused);
+        (void)m_HapticsService.SetFocused(devicesFocused);
+        const bool stopped = devicesFocused || FlushHapticsInternal();
         for (auto& entry : m_InputDevices)
         {
-            // service送信に失敗してもbackend自身の独立zeroを必ず試みる。
-            entry.Device->SetFocused(focused);
+            // 振動の停止信号を送れなくても、各機器で個別に停止を試みる。
+            entry.Device->SetFocused(devicesFocused);
         }
         return stopped;
     }

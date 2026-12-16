@@ -352,3 +352,77 @@ sinkが拒否した接続/初回baselineは受理済みへ進めず、次frame�
 | 表示切替の閾値 | InputDeviceActivitySettingsをConfigureDeviceActivity/GetDeviceActivitySettingsで扱う。既定は最短切替0.3秒、mouse移動2、左/右stick deadzone 0.24/0.27、trigger 0.12、analog変位0.02。操作軸のdeadzoneとは別の表示判定 |
 
 GR119・GR121はこの入口と設定を拡張する。別名の解除/焦点/poll/入力方式stateや異なる既定値を新設しない。前節の段階別「未接続」は実装時点の記録であり、現在の接続状況は各後続節と本表を参照する。純数理の成立だけではWindows/実機入力の動作を保証しない。
+
+## 入力の記録と再生時の遮断
+
+`InputSystem`（`Library/Core/Public/Input/InputSystem.h`）の `SetInjectionObserver` で、
+入力の注入を監視する `IInputInjectionObserver` を 1 つだけ登録する。
+`InputSystem` は観測者を借用し、所有権は登録した側に残る。この仕組みは GameThread だけで使う。
+
+`InjectKeyEvent`、`InjectMouseButton`、`InjectMouseMove`、`InjectMouseScrollAxes`、
+`InjectRawMouseDelta`、`InjectGamepadState`、`InjectCharEvent` と公開の `ReleaseAll` は、
+処理の先頭で値を検証する前に、受け取った引数をそのまま観測者に渡す。
+`InjectMouseScroll` は `InjectMouseScrollAxes` に処理を任せるので、通知は 1 回だけになる。
+`ResetAbsoluteMouseTracking` は、遮断されなかった外側の呼び出しだけを `OnAbsoluteMouseTrackingResetInjected` で観測者に通知する。
+入力を受理した後は、正本の `InputState` を更新し、`Delegate`、`Router` の順に配送する。
+
+再生中は `SetLiveInputBlocked(true)` で機器からの入力を遮断し、記録した入力を `ScopedReplayInjection` の区間内で注入する。
+区間外ではウィンドウや XInput 機器からの注入に加え、公開の `ReleaseAll`、`DeferReleaseAll`、`ResetAbsoluteMouseTracking` も捨てる。
+再生側は入力を遮断する前か `ScopedReplayInjection` の区間内で `ResetAbsoluteMouseTracking` を呼ぶ。
+`InjectGamepadState`、`InjectMouseScrollAxes`、`InjectRawMouseDelta` は、遮断中に入力を捨てたときも配送の失敗を示さず、`true` を返す。
+機器からの入力のうち、Esc のキーイベント（`InjectKeyEvent`）だけは通す。
+Esc の `Pressed` を受けると `ConsumeLiveEscapePressed` が 1 回だけ `true` を返す。
+これを合図に再生を止める。
+
+`SetLiveInputBlocked(false)` で遮断を解くときに、マウスの絶対位置の基準を 1 回取り直す。
+遮断を解いた後はゲームパッドの各スロットに最初に届く `Live` または `Baseline` の値を基準にし、押し続けていたボタンを新しい押下として扱わない。
+再生中に `ApplicationProcessor` がフォーカスを上書きするのは入力を評価するときだけで、入力機器にはウィンドウの実際のフォーカスを伝える。
+再生の開始時と終了時の扱いは「決定論の方針」の[フレームの開始と入力の順序](Determinism.md#フレームの開始と入力の順序)を参照する。
+
+次の 2 種類の操作は観測者に通知せず、記録も遮断もしない。
+
+- 別の入力を配送している間に起きる入れ子の注入。たとえば `Router` のコントローラーが呼ぶ `ReleaseAll` は、外側の入力を再生すると再び起きる。
+- リバインドのために入力を捕捉するときや、ImGui の操作中にゲームへの入力を遮るときに、コントローラーが内部で行う取消。これには `ReleaseAllFromController` を使う。
+
+ファイル形式と使い方は「決定論の方針」の[入力の記録と再生および状態の記録](Determinism.md#入力の記録と再生および状態の記録)を参照する。
+
+## 製品の UI の入力（GR68）
+
+- ゲームの入力は `InputRouter` 経由で `InputMapper` から受け取る。UI が配送を止めても `InputState` には押下が残るため、ゲームが直接ポーリングするとモーダル中も操作が通る。
+- `UiInputController` は `IInputController` として `InputRouter::PriorityUI`（500）に登録する。優先度は `PriorityGame` より高く、デバッグ用の `PriorityDebugOverlayMask` より低い。
+- `Engine` のコンストラクタは `UiSystem::AttachServices(m_InputRouter, m_SimulationPauseState)` で入力とポーズを結ぶ。`m_UiSystem` は両者より後に破棄されるため、デストラクタ本体で `UiSystem::DetachServices()` を呼ぶ。
+- `UiSystem` は毎フレーム、モーダルの有無（`bBlocksInput` の画面が 1 つ以上）を `SetModalOpen` に、`UiScreenStack::IsCursorRequested` の結果を `UiInputController::SetPointerActive` に渡す。ポインタが有効になるのは、`UiScreen::bShowsCursor` が `true` の画面が 1 つ以上積まれている間だけ。
+  - ポインタで操作する画面は `bShowsCursor` を立てる。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。カーソルを出さないモーダルの画面は、これらの入力で操作する。
+  - カーソルを出さない非モーダルの画面（HUD など）は表示だけに使う。キー・パッドのボタン・左スティックの操作や OS のカーソルの位置に応じて部品を hover 状態にしたり、フォーカスを移したりしない。UI は入力を取り込まず、ゲームへ通す。プレイ中に HUD が移動操作や十字キー・`Enter` の入力を奪わないようにするためだ。入力を受けるかどうかは画面ごとに積んだ時点の `bBlocksInput || bShowsCursor` で決まり、ほかの画面がカーソルを出していても、表示だけの画面の部品はフォーカスの候補・当たり判定・ホイールの受け先に載らず、`OnAction` も呼ばれない。
+  - `Game/Input/CursorPolicy.cpp` では、パッドの使用中やゲームの操作中にカーソルを隠したり固定したりする。その位置にある部品が hover 状態になり、ゲームに届くはずの決定入力（`Enter` など）を UI が取り込むのを防ぐため、ポインタを有効にする条件を設けている。
+- `UiSystem::AppendBoardProxies` は入力スコープの下限以上にある有効な部品の当たり矩形と、同じ範囲にあるスクロール対象の表示領域を `UiInputController::SetInteractiveRects(widgetRectsPx, scrollViewRectsPx)` に別々に登録する。`UiInputController` は直前に描き終えたフレームの登録と現在のポインタ位置から、入力を消費するか（ゲームへの配送を止めるか）を決める。
+  - モーダル中はカーソルの有無にかかわらず、キー・マウスボタン・パッドボタンの新しい押下（`Pressed`）とホイールを消費する。文字入力とパッドの左スティックを含むサンプルを消費するのはモーダル中だけ。
+  - 非モーダル時はポインタが有効で、部品の当たり矩形かスクロール対象の表示領域の上にあるときに、マウスボタンの `Pressed` とホイールを消費する。
+  - 非モーダル時は、有効なポインタが部品の当たり矩形の上にあるときだけ、UI 操作に束縛したキーとパッドボタンの `Pressed`、および十字キーのリピートを取り込む。スクロール対象の表示領域でも、部品のない位置ではこれらを取り込まず、ゲームへ通す。
+- キー・マウスボタン・パッドボタンの `Released` は押下時の配送先に従う。モーダルを開く前からゲームで押していたキーの解放はゲームへ届く。
+  - UI が押下を消費したキーの `Repeat` は解放まで UI が消費する。途中で修飾キーが変わっても、リピートと解放には押下時の操作を使う。ゲームに押下を渡したキーの `Repeat` はモーダル中だけ消費し、UI 操作には使わない。
+  - モーダル中はマウス移動と Raw 入力の移動を常に消費する。非モーダル時は UI が押下を消費したマウスボタンを押している間だけ移動を消費し、部品にポインタを合わせただけでは消費しない。ポインタの位置はモーダルの有無にかかわらず記録する。
+- `InputSystem::ReleaseAll` は `Released` イベントを合成しない。`OnInputReset` はキーとマウスボタンの配送先と押下時の操作を物理的な解放まで保持する。
+  - リセット時にはパッドのボタンのうち、物理的に押したままのボタンの配送先を残し、離れているボタンの配送先を消す。押下時の操作と方向のリピートはすべて消す。
+  - `ReleaseAll` や `Background` の後に押したままのボタンが再び `Pressed` として届いても、配送先を変えず、UI 操作も始めない。モーダルを開く前からゲームで押していたボタンについては、モーダル中に再び届く `Pressed` だけを UI が消費し、`Released` はゲームに届く。`Released` が届かずに離れたボタンの印は、パッドのサンプルで解放を確認したときに消す。
+  - パッドの切断通知は `Released` より先に届くため、切断時には UI が押下を消費した印を解放まで残す。
+- 配送中（`WindowProc` 内を含む）は UI イベントをキューに積み、部品の操作と画面の出入りは `UiSystem::Tick` で処理する。キューの上限は 256 件で、満杯なら新着を捨て、次の `Drain` で破棄件数をまとめて 1 回警告する。
+- `UiSystem::Tick` は画面倍率を更新してから `Drain` し、直前に登録を終えた部品に入力を反映する。モーダル中か、画面がカーソルを求めてポインタが有効な間だけ、ポインタの移動に応じてその下の有効な部品を hover 状態にする。このとき左ボタンを押していなければ、その部品にフォーカスも移す。
+- ホイールは入力スコープの下限以上でポインタの下にあるスクロール対象のうち、最前面のものだけが受け取る。`UiInteraction::ConsumeScroll` はその `ScrollList` の ID に対してだけスクロール量を返す。
+  - スクロール対象がホイール入力を受け取ると、`ScrollList` はフォーカスへの追従を止め、方向キー・パッド・`Tab` による操作や自動選択でフォーカスを置くと追従を再開するが、ポインタで置いたフォーカスには追従しない。
+- 方向入力でフォーカスを移すときは明示したリンクを優先する。リンクをたどっても移動先がなければ、入力範囲内の有効な部品の中心を比べる。現在の部品の中心から指定方向への距離が正で、その方向のコーン内（境界を含む）にある部品だけを候補とする。候補がなければフォーカスはその場に留まる。
+- 決定キーは操作可能なフォーカス先を決定する。該当する部品がない場合の決定、戻る、タブ切り替えは、画面の `OnAction` へ上から渡し、受理された時点か最初の `bBlocksInput` 画面で止める。
+- 続いて `UiScreenStack::ApplyPending` が画面の出入り、ホストへの通知、ポーズ理由を反映する。各画面の `OnTick` を下から呼び、フェードと HUD を更新する。`AppendBoardProxies` は UI の板を追加して部品登録を確定し、配送判定を更新する。モーダル中に操作可能なフォーカス先がなければ、入力範囲内の最初の有効な部品に移す。
+- `ApplyPending` で `bBlocksInput` の画面が 0→1 個になると `IUiHost::OnInputContextChanged(true)`、1→0 個になると `false` を各 1 回通知する。ホスト側の契約では `true` で `InputMapper::PushContext(MenuContext)`、`InputSystem::ReleaseAll` の順に呼び、`false` で文脈を外す（`Game/GameApplicationHandler.cpp` の `UpdatePauseMenu` と同じ手順）。
+- ポーズの正本は `SimulationPauseState`。画面スタックは `bPausesSimulation` の画面が 0→1 個で `Menu` を 1 回だけ `Push` し、1→0 個で `Pop` する。複数のうち 1 画面を閉じてもポーズは続く。`IUiHost::OnSimulationPauseChanged` は通知だけで、ゲーム側で同じ理由を重ねて積まない。
+- UI のトークンは `ShouldAdvanceSimulation` に AND しない。Bridge の `Paused` はシミュレーション全体を止める。`UiSystem::Tick` はシミュレーション後なので、UI による停止は画面を開いた次のフレームから効く。
+- パッドのスロットごとに、十字キーと左スティックの方向を別々のタイマで繰り返す。取り込みの開始時やリセット時に倒れていた左スティックは、中立に戻るまで方向入力に使わない。`UiNavRepeatSettings` の既定は初回 0.4 秒、以後 0.1 秒、スティックの倒し量の閾値 0.5。いずれも変更可能な暫定値で、倒し量が設定した閾値の 0.8 倍を下回ると解放とする。
+- キーボードは OS の `InputAction::Repeat` を使う。繰り返す操作は方向と `Tab` によるフォーカス巡回だけで、決定・戻る・タブ切り替えは押下時だけ実行する。
+- `UiInputBindings::LoadFromContext(set, context, sources)` は、GR03 のメニュー文脈（`Game/Input/GameInputActions.h` の `MenuContext` と `Confirm`・`Cancel` など）から、`Key`・`MouseButton`・`GamepadButton` の束縛を対応する UI 操作へ写す。
+- `UiInputBindings` は 3 種類の入力すべてで、束縛が求める修飾キーがすべて押されているかを調べる。パッドではスロットの一致も求める。複数の束縛が一致すれば、`RequiredModifiers` で 1 になっているビットの数が多いものを優先する。既定のパッドの束縛は全スロットに適用する。
+- マウスの左ボタンだけを UI のポインタ押下・解放に変換する。左ボタンに束縛した操作はポインタの押下イベントに載せ、押した位置で送るかどうかを決める。左以外のボタンに束縛した操作は押下時に送る。
+  - 有効な部品の上で左ボタンを押すと、その部品にフォーカスを移し、束縛した操作は送らない。
+  - `UiSystem::ApplyInputEvent` は左ボタンの解放（`PointerUp`）時に、同じ有効な部品の上で押して離したときだけ、その部品を決定する。押下を解除した後、離した位置に有効な部品があれば、その部品を hover 状態にし、フォーカスもそこに合わせる。このときのフォーカス移動はポインタによるものとして扱う。有効な部品がなければ、フォーカスは動かさずに hover を外す。
+  - 例えば、部品 A の上で押し、部品 B の上で離してから `Enter` を押すと、B が決定される。A は決定されない。
+  - 有効な部品の外で左ボタンを押すと、束縛した操作を送る。`Confirm` は画面の `OnAction` にだけ渡し、フォーカス中の部品を決定しない。
+- `SetDefaults` では、決定は `Enter`・テンキーの `Enter`・`Space`・パッドの `A`、戻るは `Escape`・`Backspace`・パッドの `B`。方向は矢印キー・十字キー、フォーカスの順送り／逆送りは `Tab`／`Shift+Tab`、前／次のタブは `PageUp`／`PageDown` または `LB`／`RB` で選ぶ。

@@ -28,6 +28,7 @@
 #include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityResolvePass.h"
+#include "ShaderReloadSet.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -513,36 +514,9 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        m_MegaVertexShader = context.ShaderMgr->LoadShader("visbuffer_mega.vert", RHI::ShaderStage::Vertex);
-        m_MeshVertexShader = context.ShaderMgr->LoadShader("visbuffer_mesh.vert", RHI::ShaderStage::Vertex);
-        m_SkinnedVertexShader = context.ShaderMgr->LoadShader("visbuffer_skinned.vert", RHI::ShaderStage::Vertex);
-        m_FragmentShader = context.ShaderMgr->LoadShader("visbuffer.frag", RHI::ShaderStage::Pixel);
-        m_CrossfadeFragmentShader = context.ShaderMgr->LoadShader("visbuffer_crossfade.frag", RHI::ShaderStage::Pixel);
-        m_RecordsShader = context.ShaderMgr->LoadShader("visbuffer_records.comp", RHI::ShaderStage::Compute);
-        m_RecordArgsShader = context.ShaderMgr->LoadShader("visbuffer_records_args.comp", RHI::ShaderStage::Compute);
-        if (!m_MegaVertexShader || !m_MeshVertexShader || !m_SkinnedVertexShader || !m_FragmentShader ||
-            !m_RecordsShader || !m_RecordArgsShader)
+        m_ShaderManager = context.ShaderMgr;
+        if (!InitializePipelines())
         {
-            NORVES_LOG_WARNING("VisibilityRasterPass", "ビジビリティバッファのシェーダーの読み込みに失敗。この"
-                                                       "パスは何もしません");
-            return true;
-        }
-
-        if (!CreateRenderPass() || !CreatePipelines(context))
-        {
-            m_MegaPipeline.reset();
-            m_MegaTwoSidedPipeline.reset();
-            m_MegaCrossfadePipeline.reset();
-            m_MegaTwoSidedCrossfadePipeline.reset();
-            m_MeshPipeline.reset();
-            m_SkinnedPipeline.reset();
-            m_RecordsPipeline.reset();
-            m_RecordArgsPipeline.reset();
-            m_MegaWireframePipeline.reset();
-            m_MeshWireframePipeline.reset();
-            m_SkinnedWireframePipeline.reset();
-            NORVES_LOG_WARNING("VisibilityRasterPass", "ビジビリティバッファのパイプラインの作成に失敗。このパ"
-                                                       "スは何もしません");
             return true;
         }
 
@@ -556,12 +530,149 @@ namespace NorvesLib::Core::Rendering
         if (m_bSwRasterEnabled && VisibilitySwRaster::IsSupported(caps))
         {
             // ソフトウェアラスタの計算は、合流が作れたときだけ作る（書いた値を受ける合流が無ければ、ソフトに回さない）
-            if (m_Merge.Initialize(m_Device, context.ShaderMgr, m_SecondRenderPass))
+            if (m_Merge.Initialize(m_Device, m_ShaderManager, m_SecondRenderPass))
             {
-                m_SwRaster.Initialize(m_Device, context.ShaderMgr);
+                m_SwRaster.Initialize(m_Device, m_ShaderManager);
             }
         }
         return true;
+    }
+
+    bool VisibilityRasterPass::InitializePipelines()
+    {
+        m_MegaVertexShader = m_ShaderManager->LoadShader("visbuffer_mega.vert", RHI::ShaderStage::Vertex);
+        m_MeshVertexShader = m_ShaderManager->LoadShader("visbuffer_mesh.vert", RHI::ShaderStage::Vertex);
+        m_SkinnedVertexShader = m_ShaderManager->LoadShader("visbuffer_skinned.vert", RHI::ShaderStage::Vertex);
+        m_FragmentShader = m_ShaderManager->LoadShader("visbuffer.frag", RHI::ShaderStage::Pixel);
+        m_CrossfadeFragmentShader = m_ShaderManager->LoadShader("visbuffer_crossfade.frag", RHI::ShaderStage::Pixel);
+        m_RecordsShader = m_ShaderManager->LoadShader("visbuffer_records.comp", RHI::ShaderStage::Compute);
+        m_RecordArgsShader = m_ShaderManager->LoadShader("visbuffer_records_args.comp", RHI::ShaderStage::Compute);
+        if (!m_MegaVertexShader || !m_MeshVertexShader || !m_SkinnedVertexShader || !m_FragmentShader ||
+            !m_RecordsShader || !m_RecordArgsShader)
+        {
+            NORVES_LOG_WARNING("VisibilityRasterPass", "ビジビリティバッファのシェーダーの読み込みに失敗。この"
+                                                       "パスは何もしません");
+            return false;
+        }
+
+        // 再読み込みでは初期化時のレンダーパスをそのまま使う。
+        const bool bRenderPassesReady = (m_RenderPass && m_SecondRenderPass) || CreateRenderPass();
+        if (!bRenderPassesReady || !CreatePipelines())
+        {
+            ReleaseShadersAndPipelines();
+            NORVES_LOG_WARNING("VisibilityRasterPass", "ビジビリティバッファのパイプラインの作成に失敗。このパスは何もしません");
+            return false;
+        }
+        return true;
+    }
+
+    void VisibilityRasterPass::ReleaseShadersAndPipelines()
+    {
+        // 描画を見送ると次の Execute が呼ばれず、前の描画のパイプラインが残る。
+        m_Work = FrameWork{};
+        m_MegaPipeline.reset();
+        m_MegaTwoSidedPipeline.reset();
+        m_MegaCrossfadePipeline.reset();
+        m_MegaTwoSidedCrossfadePipeline.reset();
+        m_MeshPipeline.reset();
+        m_SkinnedPipeline.reset();
+        m_RecordsPipeline.reset();
+        m_RecordArgsPipeline.reset();
+        m_MegaWireframePipeline.reset();
+        m_MeshWireframePipeline.reset();
+        m_SkinnedWireframePipeline.reset();
+        m_MegaVertexShader.reset();
+        m_MeshVertexShader.reset();
+        m_SkinnedVertexShader.reset();
+        m_FragmentShader.reset();
+        m_CrossfadeFragmentShader.reset();
+        m_RecordsShader.reset();
+        m_RecordArgsShader.reset();
+    }
+
+    void VisibilityRasterPass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        if (!m_Device || !m_ShaderManager)
+        {
+            return;
+        }
+
+        if (shaders.Contains("visbuffer_mega.vert") || shaders.Contains("visbuffer_mesh.vert") ||
+            shaders.Contains("visbuffer_skinned.vert") || shaders.Contains("visbuffer.frag") ||
+            shaders.Contains("visbuffer_crossfade.frag") || shaders.Contains("visbuffer_records.comp") ||
+            shaders.Contains("visbuffer_records_args.comp"))
+        {
+            ReleaseShadersAndPipelines();
+            m_bRasterReloadPending = true;
+        }
+
+        const bool bReloadMerge = shaders.Contains("fullscreen.vert") || shaders.Contains("visbuffer_merge.frag");
+        const bool bReloadSwRaster = shaders.Contains("visbuffer_sw_raster.comp");
+        if ((!bReloadMerge && !bReloadSwRaster) || !m_bSwRasterEnabled || !m_SecondRenderPass ||
+            !VisibilitySwRaster::IsSupported(m_Device->GetCapabilities()))
+        {
+            return;
+        }
+
+        // 合流を手放すときは、合流に結果を渡すソフトウェアラスタも止める。
+        m_SwRaster.Shutdown();
+        m_bSwRasterReloadPending = true;
+        if (bReloadMerge)
+        {
+            m_Merge.Shutdown();
+            m_bMergeReloadPending = true;
+        }
+    }
+
+    void VisibilityRasterPass::PrepareReloadedShaders(ViewRenderContext& /*context*/)
+    {
+        // GBufferPass が IsDrawReady を調べる前に作り直す。失敗したら次の通知まで待つ。
+        if (m_bRasterReloadPending)
+        {
+            m_bRasterReloadPending = false;
+            try
+            {
+                InitializePipelines();
+            }
+            catch (const std::exception& error)
+            {
+                ReleaseShadersAndPipelines();
+                NORVES_LOG_WARNING("VisibilityRasterPass", "描画パイプラインを再作成できませんでした。%s", error.what());
+            }
+        }
+
+        if (!m_bSwRasterReloadPending)
+        {
+            return;
+        }
+
+        m_bSwRasterReloadPending = false;
+        const bool bReloadMerge = m_bMergeReloadPending;
+        m_bMergeReloadPending = false;
+        try
+        {
+            if (bReloadMerge)
+            {
+                m_Merge.Initialize(m_Device, m_ShaderManager, m_SecondRenderPass);
+            }
+            if (!m_Merge.IsReady())
+            {
+                m_SwRaster.Shutdown();
+            }
+            else
+            {
+                m_SwRaster.Initialize(m_Device, m_ShaderManager);
+            }
+        }
+        catch (const std::exception& error)
+        {
+            m_SwRaster.Shutdown();
+            if (!m_Merge.IsReady())
+            {
+                m_Merge.Shutdown();
+            }
+            NORVES_LOG_WARNING("VisibilityRasterPass", "ソフトウェアラスタを再初期化できませんでした。%s", error.what());
+        }
     }
 
     bool VisibilityRasterPass::IsDrawReady(DebugViewMode mode) const
@@ -582,6 +693,9 @@ namespace NorvesLib::Core::Rendering
 
     void VisibilityRasterPass::Shutdown()
     {
+        m_bRasterReloadPending = false;
+        m_bMergeReloadPending = false;
+        m_bSwRasterReloadPending = false;
         m_LastMaterialOwners.clear();
         m_LastMaterialEntries.clear();
         m_LastMaterialTerrain.clear();
@@ -598,28 +712,11 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedVertexAnimParamsScratch = Container::VariableArray<SkinnedVertexAnimParams>{};
         m_MaterialEntryScratch = Container::VariableArray<VisibilityBuffer::MaterialEntry>{};
         m_SectionMaterialScratch = Container::VariableArray<uint32_t>{};
-        m_MegaPipeline.reset();
-        m_MegaTwoSidedPipeline.reset();
-        m_MegaCrossfadePipeline.reset();
-        m_MegaTwoSidedCrossfadePipeline.reset();
-        m_MeshPipeline.reset();
-        m_SkinnedPipeline.reset();
-        m_RecordsPipeline.reset();
-        m_RecordArgsPipeline.reset();
-        m_MegaWireframePipeline.reset();
-        m_MeshWireframePipeline.reset();
-        m_SkinnedWireframePipeline.reset();
-        m_MegaVertexShader.reset();
-        m_MeshVertexShader.reset();
-        m_SkinnedVertexShader.reset();
-        m_FragmentShader.reset();
-        m_CrossfadeFragmentShader.reset();
-        m_RecordsShader.reset();
-        m_RecordArgsShader.reset();
+        ReleaseShadersAndPipelines();
         m_Framebuffer.reset();
         m_SecondFramebuffer.reset();
         m_SecondRenderPass.reset();
-        m_Work = FrameWork{};
+        m_ShaderManager = nullptr;
         m_FramebufferId = nullptr;
         m_FramebufferDepth = nullptr;
         m_RenderPass.reset();
@@ -684,7 +781,7 @@ namespace NorvesLib::Core::Rendering
         return m_SecondRenderPass != nullptr;
     }
 
-    bool VisibilityRasterPass::CreatePipelines(ViewRenderContext& /*context*/)
+    bool VisibilityRasterPass::CreatePipelines()
     {
         if (!m_Device || !m_RenderPass)
         {
