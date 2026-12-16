@@ -14,11 +14,13 @@ namespace Game::Cutscene
 
     namespace
     {
-        constexpr EnvironmentOverrideScope CutsceneScope = 0x43555453u; // 'CUTS'
+        // GameThread で再生ごとに通し番号を割り当て、識別子の上位 16 ビットを 'CU' に固定する。
+        static uint32_t s_Serial = 0;
     }
 
     CutsceneEnvironment::CutsceneEnvironment(NorvesLib::Core::Engine::Engine& engine)
-        : m_Engine(engine)
+        : m_Engine(engine),
+          m_Scope(0x43550000u | (s_Serial++ & 0xFFFFu))
     {
     }
 
@@ -100,7 +102,7 @@ namespace Game::Cutscene
             return;
         }
 
-        if (environment.PushOverride(CutsceneScope, target))
+        if (environment.PushOverride(m_Scope, target))
         {
             m_bPushed = true;
         }
@@ -124,7 +126,7 @@ namespace Game::Cutscene
         auto& environment = m_Engine.GetEnvironment();
         if (environment.IsEnabled())
         {
-            environment.PopOverride(CutsceneScope);
+            environment.PopOverride(m_Scope);
         }
     }
 } // namespace Game::Cutscene

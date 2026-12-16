@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Debug/DebugConfig.h"
+#include "Environment/EnvironmentSystem.h"
 
 namespace NorvesLib::Core::Engine
 {
@@ -15,7 +16,7 @@ namespace NorvesLib::Modules::Cinematic
 
 namespace Game::Cutscene
 {
-    /// GameThread 専用。同じエンジンで同時に使えるのは 1 つだけ。
+    /// GameThread 専用。再生ごとに異なる識別子で環境の上書きの層を管理する。
     class CutsceneEnvironment final
     {
     public:
@@ -33,6 +34,7 @@ namespace Game::Cutscene
 
     private:
         NorvesLib::Core::Engine::Engine& m_Engine;
+        const NorvesLib::Core::Environment::EnvironmentOverrideScope m_Scope;
         bool m_bPushed = false;
 #if NORVES_ENABLE_LOGGING
         bool m_bWarnedDisabled = false;
