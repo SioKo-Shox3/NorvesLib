@@ -116,11 +116,12 @@ namespace NorvesLib::Modules::AI
                     }
                     const Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                            static_cast<float>(value.PositionZ));
-                    // 描画と足跡の向きをそろえるため、Mega では共役を使い、Foliage では回転をそのまま使う。
-                    const Math::Quaternion rotation = InstanceRotation(value, species.SlopeFollow);
+                    // Mega の種では描画と同じく、地表の傾きを反映した回転の共役を使う。
+                    // Foliage の種では描画と同じく、地表に合わせて傾けずにヨーだけ回す。
+                    const bool bMega = species.RenderPath == ScatterRenderPath::Mega;
+                    const Math::Quaternion rotation = InstanceRotation(value, bMega ? species.SlopeFollow : 0.0f);
                     const Math::Transform instance(position,
-                                                   species.RenderPath == ScatterRenderPath::Mega
-                                                       ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
+                                                   bMega ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
                                                    {value.Scale, value.Scale, value.Scale});
                     for (const auto& shape : shapes)
                     {

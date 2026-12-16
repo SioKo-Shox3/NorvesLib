@@ -386,7 +386,7 @@ namespace NorvesLib::Core::Scatter
                     instance.Position = Math::Vector3(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                                      static_cast<float>(value.PositionZ));
                     // Mega の種では、当たり判定とナビの足跡にも描画と同じ共役を使う。
-                    // Foliage の種では描画のヨー回転に合わせて共役を使わない。
+                    // Foliage の種では、当たり判定とナビの足跡も傾けずにヨーだけ回す。
                     instance.Rotation = Math::QuaternionUtils::Conjugate(InstanceRotation(value, source.SlopeFollow));
                     instance.Scale = Math::Vector3(value.Scale, value.Scale, value.Scale);
                     instance.MeshIndex = 0;
@@ -936,13 +936,13 @@ namespace NorvesLib::Core::Scatter
                 const Math::Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                              static_cast<float>(value.PositionZ));
                 const Math::Vector3 scale(value.Scale, value.Scale, value.Scale);
-                // 描画と向きをそろえるため、Mega の種だけ共役を使う。
-                // FoliageRotateYaw は InstanceRotation と同じ向きにヨーを回す。
-                const Math::Quaternion rotation = InstanceRotation(value, species.SlopeFollow);
+                // Mega の種では描画と同じく、地表の傾きを反映した回転の共役を使う。
+                // Foliage の種では描画と同じく、地表に合わせて傾けずにヨーだけ回す。
+                const bool bMega = species.RenderPath == Asset::ScatterRenderPath::Mega;
+                const Math::Quaternion rotation = InstanceRotation(value, bMega ? species.SlopeFollow : 0.0f);
                 m_ColliderInstances.push_back({
                     Math::Transform(position,
-                                    species.RenderPath == Asset::ScatterRenderPath::Mega
-                                        ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
+                                    bMega ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
                                     scale),
                     static_cast<uint32_t>(instanceIndex)});
             }
