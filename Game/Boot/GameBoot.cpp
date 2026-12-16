@@ -53,17 +53,20 @@ namespace Game::Boot
         }
 
         const auto& settings = store.Get();
-        const bool bUseResolution = settings.ResolutionWidth > 0 && settings.ResolutionWidth <= INT32_MAX &&
-                                    settings.ResolutionHeight > 0 && settings.ResolutionHeight <= INT32_MAX;
+        const bool bUseResolution = settings.ResolutionWidth > 0 && settings.ResolutionHeight > 0;
         if (bUseResolution)
         {
-            display.ClientWidth = static_cast<int32_t>(settings.ResolutionWidth);
-            display.ClientHeight = static_cast<int32_t>(settings.ResolutionHeight);
+            const auto clampDimension = [](uint32_t value, uint32_t maximum)
+            {
+                return static_cast<int32_t>(value > maximum ? maximum : value);
+            };
+            display.ClientWidth = clampDimension(settings.ResolutionWidth, NorvesLib::Core::Engine::MaxClientWidth);
+            display.ClientHeight = clampDimension(settings.ResolutionHeight, NorvesLib::Core::Engine::MaxClientHeight);
         }
 
         // fullscreen が真なら、解像度にかかわらずボーダレスにする。
-        // fullscreen の欄がない場合も偽が返るので、保存した解像度が有効なときだけ
-        // 偽をウィンドウ表示の指定とみなす。偽で解像度も使えないときは起動時のモードを保つ。
+        // fullscreen は未指定でも偽になる。偽のときは保存した幅と高さがともに正なら
+        // ウィンドウ表示にし、どちらかが 0 なら起動時のモードを保つ。
         const bool bUseSavedMode = settings.bFullscreen || bUseResolution;
         if (bUseSavedMode)
         {

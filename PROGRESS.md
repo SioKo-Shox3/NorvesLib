@@ -16343,3 +16343,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも、ボーダレスで起動して別のモニターへ移し、ウィンドウ表示へ戻すと指定の大きさになる。最大化した窓を同じモニターでボーダレスにして戻すと最大化のまま戻る。settings.json に表示の値が無いとき、`BootConfig::bFullscreen = true` の起動はボーダレスになる。
 - Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
 - Notes: 起動時に主窓から大きさを読めない窓（`GetClientSize` が false を返す偽の窓）は記録が未適用になり、最初のウィンドウ表示の適用で `SetClientSize` を 1 回呼ぶ。この反復の間、ルートのボリュームの空きが 1M〜800M まで減り、単位の作業ツリーの用意が 1 回失敗して約 1 時間待った（`df -h /` で 233G 中 221G 使用）。何も消していない。空ける対象は人が決める。
+- U15 保存の寸法を上限で丸めてから符号付きの整数へ直す: 着地(直し 0 回)
