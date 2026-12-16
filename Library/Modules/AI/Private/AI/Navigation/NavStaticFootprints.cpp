@@ -116,10 +116,11 @@ namespace NorvesLib::Modules::AI
                     }
                     const Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                            static_cast<float>(value.PositionZ));
-                    // ScatterSystem の描画と同じ共役を使い、足跡の向きをそろえる。
+                    // 描画と足跡の向きをそろえるため、Mega では共役を使い、Foliage では回転をそのまま使う。
+                    const Math::Quaternion rotation = InstanceRotation(value, species.SlopeFollow);
                     const Math::Transform instance(position,
-                                                   Math::QuaternionUtils::Conjugate(
-                                                       InstanceRotation(value, species.SlopeFollow)),
+                                                   species.RenderPath == ScatterRenderPath::Mega
+                                                       ? Math::QuaternionUtils::Conjugate(rotation) : rotation,
                                                    {value.Scale, value.Scale, value.Scale});
                     for (const auto& shape : shapes)
                     {
