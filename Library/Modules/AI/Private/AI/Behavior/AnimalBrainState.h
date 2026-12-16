@@ -27,7 +27,7 @@ namespace NorvesLib::Modules::AI
         Math::Vector3 PreviousPosition;
         bool bHasPreviousPosition = false;
         bool bPreviouslyVisible = false; ///< 前回の観測で対象が見えていたか。
-        float PreviousDistance = -1.0f;
+        float PreviousDistance = -1.0f; ///< 前回の観測時点での自分と対象の水平距離（m）。不明なら −1。
         uint32_t PreviousUpdateCount = 0;
         double PreviousObservationTime = 0.0; ///< 前回の観測時刻（BrainSystem と同じ時計での秒数）。
         BrainTargetView View;

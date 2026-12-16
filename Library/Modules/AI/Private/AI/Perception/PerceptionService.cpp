@@ -804,6 +804,9 @@ namespace NorvesLib::Modules::AI::Perception
                 state.LastKnownPosition, state.bHasLastKnownPosition, state.SecondsSinceStimulus});
             ++it;
         }
+        const auto& eye = record.Listener.Eye;
+        memory.bHasObserverPosition = std::isfinite(eye.x) && std::isfinite(eye.y) && std::isfinite(eye.z);
+        memory.ObserverPosition = memory.bHasObserverPosition ? eye : Math::Vector3{};
         memory.SinceUpdateSeconds = 0.0f;
         ++memory.UpdateCount;
     }

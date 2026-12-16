@@ -82,6 +82,15 @@ namespace NorvesLib::Modules::AI
             }
         }
 
+        float HorizontalTargetDistance(const BrainTargetView& view, const Vector3& observer)
+        {
+            if (!view.bHasLastKnownPos || !IsFinite(observer))
+            {
+                return -1.0f;
+            }
+            return FiniteOr(std::hypot(view.LastKnownPos.x - observer.x, view.LastKnownPos.z - observer.z), -1.0f);
+        }
+
         void UpdateTarget(BrainTargetSlot& slot, const Core::World& world, const PerceptionMemory* memory,
                           const Vector3& self, float dt, double now, Blackboard& board)
         {
@@ -97,10 +106,7 @@ namespace NorvesLib::Modules::AI
             {
                 ReadTargetMemory(view, *memory);
             }
-            if (view.bHasLastKnownPos && IsFinite(self))
-            {
-                view.Distance = FiniteOr(std::hypot(view.LastKnownPos.x - self.x, view.LastKnownPos.z - self.z), -1.0f);
-            }
+            view.Distance = HorizontalTargetDistance(view, self);
 
             const bool sameTarget = view.ObjectId != 0 && view.ObjectId == slot.View.ObjectId;
             const bool newObservation = memory &&
@@ -114,6 +120,9 @@ namespace NorvesLib::Modules::AI
             }
             else
             {
+                // 判断と知覚の周期が異なるため、接近速度には観測時点の距離を使う。
+                const float observedDistance = memory && memory->bHasObserverPosition
+                    ? HorizontalTargetDistance(view, memory->ObserverPosition) : -1.0f;
                 const float age = memory ? std::max(0.0f, FiniteOr(memory->SinceUpdateSeconds, 0.0f)) : 0.0f;
                 const double observationTime = now - age;
                 const double elapsed = slot.bHasPreviousPosition ? observationTime - slot.PreviousObservationTime : 0.0;
@@ -129,15 +138,15 @@ namespace NorvesLib::Modules::AI
                         view.Velocity = velocity;
                         view.Speed = speed;
                     }
-                    if (view.Distance >= 0.0f && slot.PreviousDistance >= 0.0f)
+                    if (observedDistance >= 0.0f && slot.PreviousDistance >= 0.0f)
                     {
-                        view.ApproachSpeed = FiniteOr((slot.PreviousDistance - view.Distance) / seconds, 0.0f);
+                        view.ApproachSpeed = FiniteOr((slot.PreviousDistance - observedDistance) / seconds, 0.0f);
                     }
                 }
                 slot.PreviousPosition = view.LastKnownPos;
                 slot.bHasPreviousPosition = view.bHasLastKnownPos;
                 slot.bPreviouslyVisible = view.bVisible;
-                slot.PreviousDistance = view.Distance;
+                slot.PreviousDistance = observedDistance;
                 slot.PreviousUpdateCount = memory ? memory->UpdateCount : 0;
                 slot.PreviousObservationTime = observationTime;
             }
