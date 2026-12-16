@@ -16626,3 +16626,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 資産の数と材質のテクスチャをエンジンから集める: 着地(直し 0 回)
 - U6 資産ごとの回転台と骨格の線（ImGui 無しで効く部分）: 着地(直し 0 回)
 - U8 テクスチャのチャンネルを見せる画面用の板: 着地(直し 0 回)
+- U9 ImGui の view（AssetPreviewView）: 着地(直し 0 回)
