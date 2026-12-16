@@ -42,7 +42,7 @@ namespace NorvesLib::Modules::Audio::Private
         AudioResult Shutdown();
         AudioResult RegisterDefinition(SoundDefinition definition);
         /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
-        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const;
+        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const override;
         /** 登録済みの定義の集合が変わるたびに増える版。足音が候補を作り直す時期を知るのに使う。GameThread 専用。 */
         [[nodiscard]] uint64_t GetDefinitionVersion() const;
         AudioResult UnregisterDefinition(SoundId id);

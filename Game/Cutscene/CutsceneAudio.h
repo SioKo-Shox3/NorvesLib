@@ -1,4 +1,5 @@
-﻿// カットシーンの音の再生と終了時の処理を受け持つ。
+﻿// カットシーンの再生ごとに音の所有キーを分け、終了時にその回の音だけを処理する。
+// 開発ビルドでは requires.audio の資産と、音声キューが指定する定義のクリップの長さを確認する。
 #pragma once
 
 #include "Cinematic/ICutsceneHost.h"
@@ -13,7 +14,7 @@ namespace Game::Cutscene
     class CutsceneAudio final
     {
     public:
-        CutsceneAudio() = default;
+        CutsceneAudio();
         ~CutsceneAudio();
         CutsceneAudio(const CutsceneAudio&) = delete;
         CutsceneAudio& operator=(const CutsceneAudio&) = delete;
@@ -22,22 +23,28 @@ namespace Game::Cutscene
         void PlayCue(const NorvesLib::Modules::Cinematic::TimelineAudioCue& cue,
                      const NorvesLib::Modules::Cinematic::CutsceneDispatchContext& context);
 
-        /// 通常終了ならワンショットを最後まで鳴らし、スキップと中断ではすべての音をフェードで止める。
+        /// 通常終了ならワンショットを最後まで鳴らし、スキップと中断ではこの再生の音をフェードで止める。
         void End(NorvesLib::Modules::Cinematic::CutsceneEndReason reason);
 
-        /// 開発ビルドで、指定された音声の長さが上限を超えていれば警告する。
+        /// 開発ビルドで requires.audio にあるクック済み音声が上限を超えていれば警告する。
         void CheckLongAudio(const NorvesLib::Modules::Cinematic::TimelineRequires& requirements);
 
     private:
         using IdSet = NorvesLib::Core::Container::UnorderedSet<NorvesLib::Core::Identity,
                                                               NorvesLib::Core::Identity::Hasher>;
 
-        uint64_t m_OwnerKey = 0; ///< 最初の再生に成功してから終了するまで、音の所有キーを保持する。
+#if defined(NORVES_GAME_AUDIO)
+        uint64_t m_OwnerKey = 0;
+        bool m_bHasPlayed = false;
+#endif
 #if NORVES_ENABLE_LOGGING
         IdSet m_WarnedClips;
 #endif
 #if NORVES_BUILD_DEVELOPMENT
         IdSet m_CheckedAudio;
+#if defined(NORVES_GAME_AUDIO)
+        IdSet m_CheckedSounds;
+#endif
 #endif
     };
 } // namespace Game::Cutscene

@@ -1,4 +1,5 @@
-﻿// タイムラインの音を論理サウンド層で再生し、カットシーンの終了理由に応じて止める。
+﻿// カットシーンの再生ごとに音の所有キーを割り当て、終了理由に応じて音を放すか止める。
+// 開発ビルドでは requires.audio の資産と、再生を試みる音声キューの定義から長い音声を検出する。
 #include "CutsceneAudio.h"
 
 #include "Core/Public/Logging/LogMacros.h"
@@ -11,6 +12,10 @@
 #endif
 
 #if NORVES_BUILD_DEVELOPMENT
+#if defined(NORVES_GAME_AUDIO)
+#include "Audio/AudioClipResource.h"
+#include <algorithm>
+#endif
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedAudioFormat.h"
 #include "Core/Public/Engine/Engine.h"
@@ -23,12 +28,57 @@ namespace Game::Cutscene
 
 #if defined(NORVES_GAME_AUDIO)
     namespace Audio = NorvesLib::Modules::Audio;
+#endif
 
     namespace
     {
-        constexpr Audio::SoundFade CutsceneAudioStopFade{0.25f, Audio::SoundFadeCurve::Linear};
-    }
+#if NORVES_BUILD_DEVELOPMENT
+        constexpr double CutsceneAudioFullReadLimitSeconds = 60.0;
 #endif
+#if defined(NORVES_GAME_AUDIO)
+        constexpr Audio::SoundFade CutsceneAudioStopFade{0.25f, Audio::SoundFadeCurve::Linear};
+
+#if NORVES_BUILD_DEVELOPMENT
+        void CheckLongSound(const Audio::ISoundSystem& sounds, Audio::SoundId id)
+        {
+            const auto* definition = sounds.FindDefinition(id);
+            if (!definition)
+            {
+                return;
+            }
+
+            // クック済み音声と WAV のどちらも、バンクが読み込んだクリップから長さを求める。
+            double longestSeconds = 0.0;
+            for (const auto& clip : definition->Clips)
+            {
+                if (!clip || clip->GetFormat().SampleRate == 0)
+                {
+                    continue;
+                }
+                const double seconds = static_cast<double>(clip->GetFrameCount()) / clip->GetFormat().SampleRate;
+                longestSeconds = (std::max)(longestSeconds, seconds);
+            }
+
+            if (longestSeconds > CutsceneAudioFullReadLimitSeconds)
+            {
+                NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=audio_long sound=%s seconds=%.1f limit=%.1f "
+                                   "ストリーミングに対応するまでは PCM16 の音声をすべて読み込むため、長い音声は避けてください。",
+                                   id.ToString().c_str(), longestSeconds, CutsceneAudioFullReadLimitSeconds);
+            }
+        }
+#endif
+#endif
+    } // namespace
+
+    CutsceneAudio::CutsceneAudio()
+    {
+#if defined(NORVES_GAME_AUDIO)
+        // GameThread だけで通し番号を進め、モードの所有キーを示す最上位ビットを保つ。
+        static uint64_t serial = 0;
+        const uint64_t base = Audio::GetGameModeOwnerKey(Identity("Cinematic.CutsceneAudio"));
+        m_OwnerKey = (base + ++serial) | (1ull << 63);
+#endif
+    }
 
     CutsceneAudio::~CutsceneAudio()
     {
@@ -40,14 +90,22 @@ namespace Game::Cutscene
 #if defined(NORVES_GAME_AUDIO)
         if (auto* audio = Audio::FindAudioModule(Module::GetModuleRegistry()))
         {
+            auto& sounds = audio->GetSoundSystem();
+            const Audio::SoundId soundId(cue.Clip);
+#if NORVES_BUILD_DEVELOPMENT
+            if (m_CheckedSounds.emplace(soundId).second)
+            {
+                CheckLongSound(sounds, soundId);
+            }
+#endif
             Audio::SoundPlayParams params;
             params.Volume = std::isfinite(cue.Volume) && cue.Volume >= 0.0f ? cue.Volume : 0.0f;
-            params.OwnerKey = Audio::GetGameModeOwnerKey(Identity("Cinematic.CutsceneAudio"));
+            params.OwnerKey = m_OwnerKey;
 
             Audio::SoundInstanceHandle handle;
-            if (audio->GetSoundSystem().PlayGlobal(Audio::SoundId(cue.Clip), params, handle) == Audio::AudioResult::Success)
+            if (sounds.PlayGlobal(soundId, params, handle) == Audio::AudioResult::Success)
             {
-                m_OwnerKey = params.OwnerKey;
+                m_bHasPlayed = true;
                 return;
             }
         }
@@ -67,7 +125,7 @@ namespace Game::Cutscene
     void CutsceneAudio::End(CutsceneEndReason reason)
     {
 #if defined(NORVES_GAME_AUDIO)
-        if (m_OwnerKey == 0)
+        if (!m_bHasPlayed)
         {
             return;
         }
@@ -84,7 +142,7 @@ namespace Game::Cutscene
                 sounds.StopOwner(m_OwnerKey, CutsceneAudioStopFade);
             }
         }
-        m_OwnerKey = 0;
+        m_bHasPlayed = false;
 #else
         (void)reason;
 #endif
@@ -93,7 +151,6 @@ namespace Game::Cutscene
     void CutsceneAudio::CheckLongAudio(const TimelineRequires& requirements)
     {
 #if NORVES_BUILD_DEVELOPMENT
-        constexpr double CutsceneAudioFullReadLimitSeconds = 60.0;
         if (!Engine::GEngine || requirements.Audio.empty())
         {
             return;
