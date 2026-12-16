@@ -11317,7 +11317,7 @@ TASK にした理由（判断の根拠）:
 - from: G16-GR75-REAL-INPUTS
 
 ## G13-GR22-BEHAVIOR-AFFINITY-P1: 同じ ObjectId に複数の知覚の記憶があるとき、判断は最も新しく感じた記憶の位置を使う
-- status: todo
+- status: done
 - done-when: (1) `BrainStep.cpp` の `ReadTargetMemory` は、`memory.Targets` に同じ `ObjectId` でコライダーだけが違う記憶が複数あるとき、並び順で最初の記憶では止まらない。`LastKnownPos`・`bHasLastKnownPos`・`SinceSeconds` は、`SinceSeconds` が最も小さい記憶(最も新しく感じた記憶)から取る。`Awareness` は、それらの記憶の最大値を使う。(2) コライダーが 1 つだけの対象では、今と同じ値を返す。(3) 次の場面でも、`bVisible` が真のときは `LastKnownPos` に取り外し後の新しい位置が入る(コードを読んで確かめる)。場面: 視界の中にいる対象から唯一のコライダーを外す。外した後も刺激源の部品は残す。そのまま対象を動かす。この操作で対象の id は `(ObjectId, colA)` から `(ObjectId, 無効)` に変わるが、無効のコライダーの Index は `UINT32_MAX` なので、古い記憶の方が並び順で先に来る。(4) Debug の Game のビルドが通る。試験は作らず、回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp
