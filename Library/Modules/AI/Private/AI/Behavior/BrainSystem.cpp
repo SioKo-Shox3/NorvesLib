@@ -1,6 +1,7 @@
 ﻿// 個体の脳の登録とアーキタイプの読み直しを行い、同じ個体の操舵と知覚に設定を反映する。
 #include "AI/Behavior/BrainSystem.h"
 
+#include "AI/Behavior/AnimalBrainComponent.h"
 #include "AI/Motor/AnimalMotor.h"
 #include "AI/Perception/PerceiverComponent.h"
 #include "AI/Steering/SteeringAgentComponent.h"
@@ -15,18 +16,26 @@ namespace NorvesLib::Modules::AI
     struct BrainSteeringAccess
     {
         // Exit や別の処理が後から出した要求は残す。
-        static void EndRequest(Core::Entity* owner, bool hadRequest, uint64_t agentId, uint32_t revision)
+        static void EndRequest(AnimalBrainState& state)
         {
-            if (!owner || !hadRequest)
+            if (state.Owner && state.bHasAppliedRequest)
             {
-                return;
+                auto* agent = state.Owner->GetComponent<SteeringAgentComponent>();
+                if (agent && !agent->IsPendingDestroy() && agent->GetComponentId() == state.AppliedAgentId &&
+                    agent->GetRequest().Revision == state.AppliedRevision)
+                {
+                    agent->RequestIdle();
+                }
             }
-            auto* agent = owner->GetComponent<SteeringAgentComponent>();
-            if (agent && !agent->IsPendingDestroy() && agent->GetComponentId() == agentId &&
-                agent->GetRequest().Revision == revision)
-            {
-                agent->RequestIdle();
-            }
+            state.bHasAppliedRequest = false;
+            state.AppliedAgentId = 0;
+            state.AppliedRevision = 0;
+            state.AppliedKind = EBehaviorGoalKind::Idle;
+            state.AppliedEntity = {};
+            state.AppliedGoal = {};
+            state.AppliedMin = 0.0f;
+            state.AppliedMax = 0.0f;
+            state.AppliedStopRadius = 0.0f;
         }
 
         static void SetFlockOverride(SteeringAgentComponent& agent, const Steering::FlockSettings& settings)
@@ -92,6 +101,11 @@ namespace NorvesLib::Modules::AI
                 target.View.Slot = target.Slot;
                 target.View.Entity = target.Entity;
             }
+            // Exit から登録を外した場合は、内側の Unregister が所有者の後片付けを済ませている。
+            if (!state.bRegistered)
+            {
+                return;
+            }
         }
         state.Archetype.reset();
         state.ArchetypeGeneration = 0;
@@ -103,9 +117,10 @@ namespace NorvesLib::Modules::AI
         state.NextDecisionTime = 0.0;
         state.LastDecisionTime = -1.0;
         state.bDecisionScheduled = false;
+        // 再読込中も操舵は前の要求で動くので、次の要求が受理されるまで記録を残す。
         if (ending)
         {
-            BrainSteeringAccess::EndRequest(state.Owner, state.bHasAppliedRequest, state.AppliedAgentId, state.AppliedRevision);
+            BrainSteeringAccess::EndRequest(state);
         }
         if (state.Owner)
         {
@@ -118,7 +133,6 @@ namespace NorvesLib::Modules::AI
                 BrainSteeringAccess::ClearFlockOverride(*agent);
             }
         }
-        state.bHasAppliedRequest = false;
         state.BaseMaxSpeed = 0.0f;
         if (state.Owner && state.AppliedLookPriority >= 0)
         {
@@ -158,36 +172,44 @@ namespace NorvesLib::Modules::AI
     {
     }
 
-    void BrainSystem::Register(AnimalBrainState& state, Core::Entity& owner)
+    void BrainSystem::Register(AnimalBrainComponent& brain, Core::Entity& owner)
     {
+        auto& state = brain.GetState();
         if (state.bRegistered)
         {
             return;
         }
+        m_BrainComponents.push_back(&brain);
         m_States.push_back(&state);
         state.Owner = &owner;
         state.OwnerObjectId = owner.GetObjectId();
         state.bRegistered = true;
     }
 
-    void BrainSystem::Unregister(AnimalBrainState& state)
+    void BrainSystem::Unregister(AnimalBrainComponent& brain)
     {
-        if (!state.bRegistered)
+        const auto it = std::find(m_BrainComponents.rbegin(), m_BrainComponents.rend(), &brain);
+        if (it == m_BrainComponents.rend())
         {
             return;
         }
-        const auto it = std::find(m_States.rbegin(), m_States.rend(), &state);
-        if (it == m_States.rend())
+
+        // 自身の Exit で部品が破棄されても、この呼び出しが戻るまでは参照を保つ。
+        const auto keepAlive = brain.m_State;
+        auto& state = *keepAlive;
+        if (m_BehaviorDepth.Count > 0)
         {
-            return;
+            m_BehaviorDepth.Retired.push_back(keepAlive);
         }
         BehaviorScope scope(m_BehaviorDepth);
         const auto position = it.base() - 1;
-        if (static_cast<size_t>(position - m_States.begin()) < m_NextState)
+        const auto index = position - m_BrainComponents.begin();
+        if (static_cast<size_t>(index) < m_NextState)
         {
             --m_NextState;
         }
-        m_States.erase(position);
+        m_BrainComponents.erase(position);
+        m_States.erase(m_States.begin() + index);
         // 部品の破棄後に、判断待ちの一覧から状態を参照しない。
         std::replace(m_Due.begin(), m_Due.end(), &state, static_cast<AnimalBrainState*>(nullptr));
         Unload(state, true);
@@ -200,9 +222,10 @@ namespace NorvesLib::Modules::AI
 
     void BrainSystem::Reset()
     {
-        while (!m_States.empty())
+        BehaviorScope scope(m_BehaviorDepth);
+        while (!m_BrainComponents.empty())
         {
-            Unregister(*m_States.back());
+            Unregister(*m_BrainComponents.back());
         }
         m_bReloadAllPending = false;
         m_bReloadAllNextStep = false;
@@ -232,7 +255,6 @@ namespace NorvesLib::Modules::AI
             return false;
         }
 
-        BehaviorScope scope(m_BehaviorDepth);
         RefreshOwnerId(state);
         if (state.OwnerObjectId == 0)
         {
@@ -247,10 +269,6 @@ namespace NorvesLib::Modules::AI
 
         // Exit が名前を変更しても、その変更は予約を適用するときに使う。
         const auto name = state.ArchetypeName;
-        // 読み直しに失敗したときに、前の行動が出した要求だけを終了できるようにする。
-        const bool hadRequest = state.bHasAppliedRequest;
-        const uint64_t agentId = state.AppliedAgentId;
-        const uint32_t revision = state.AppliedRevision;
         Unload(state, false);
         if (!state.bRegistered)
         {
@@ -258,9 +276,17 @@ namespace NorvesLib::Modules::AI
         }
         const auto archetype = m_Archetypes.Find(name);
         Core::Container::String error;
-        if (!archetype || !state.Machine.Build(archetype->Behavior, m_Behaviors, error))
+        const bool bBuilt = archetype && state.Machine.Build(archetype->Behavior, m_Behaviors, error);
+        if (!state.bRegistered)
         {
-            BrainSteeringAccess::EndRequest(state.Owner, hadRequest, agentId, revision);
+            // 行動の生成中に外れた。まだ Enter していないので、所有者の情報は不要。
+            BrainContext context;
+            state.Machine.Shutdown(context);
+            return false;
+        }
+        if (!bBuilt)
+        {
+            BrainSteeringAccess::EndRequest(state);
             state.bLoadFailed = true;
             NORVES_LOG_WARNING("AI", "個体の行動設定「%s」を読み込めません。%s", name.c_str(),
                                archetype ? error.c_str() : m_Archetypes.GetLastError().c_str());
@@ -371,9 +397,33 @@ namespace NorvesLib::Modules::AI
         }
     }
 
+    void BrainSystem::FixedTick(float dt, const Core::World& world, const IPerceptionService& perception)
+    {
+        if (m_BehaviorDepth.Count > 0)
+        {
+            return;
+        }
+        BehaviorScope scope(m_BehaviorDepth);
+        // 名前の同期中には Exit を呼ばない。登録が残った個体だけを Step の先頭で読み直す。
+        for (auto* brain : m_BrainComponents)
+        {
+            if (brain->SyncArchetypeName())
+            {
+                RequestReload(brain->GetState());
+            }
+        }
+        Step(dt, world, perception);
+    }
+
+    void BrainSystem::RequestReload(AnimalBrainState& state)
+    {
+        state.bReloadPending = true;
+        state.bReloadNextStep = false;
+    }
+
     bool BrainSystem::Reload(AnimalBrainState& state)
     {
-        if (m_BehaviorDepth > 0)
+        if (m_BehaviorDepth.Count > 0)
         {
             state.bReloadPending = true;
             if (m_bApplyingReloads)
@@ -383,6 +433,13 @@ namespace NorvesLib::Modules::AI
             return true;
         }
         BehaviorScope scope(m_BehaviorDepth);
+        return ReloadNow(state);
+    }
+
+    bool BrainSystem::ReloadNow(AnimalBrainState& state)
+    {
+        state.bReloadPending = false;
+        state.bReloadNextStep = false;
         if (state.bRegistered && state.ArchetypeName.empty())
         {
             Unload(state, true);
@@ -394,7 +451,7 @@ namespace NorvesLib::Modules::AI
 
     uint32_t BrainSystem::ReloadAll()
     {
-        if (m_BehaviorDepth > 0)
+        if (m_BehaviorDepth.Count > 0)
         {
             m_bReloadAllPending = true;
             if (m_bApplyingReloads)
@@ -404,6 +461,11 @@ namespace NorvesLib::Modules::AI
             return 0;
         }
         BehaviorScope scope(m_BehaviorDepth);
+        return ReloadAllNow();
+    }
+
+    uint32_t BrainSystem::ReloadAllNow()
+    {
         const uint32_t fileFailures = m_Archetypes.ReloadAll();
         Core::Container::VariableArray<Core::Container::String> failedBehaviors;
         for (m_NextState = 0; m_NextState < m_States.size();)
@@ -419,7 +481,7 @@ namespace NorvesLib::Modules::AI
             if (state->bLoadFailed)
             {
                 // 読み込めないファイルはキャッシュがすでに数えている。
-                if (Load(*state) || generation == 0)
+                if (Load(*state) || !state->bRegistered || generation == 0)
                 {
                     continue;
                 }
@@ -451,6 +513,10 @@ namespace NorvesLib::Modules::AI
                     }
                     continue;
                 }
+                if (!state->bRegistered)
+                {
+                    continue;
+                }
                 NORVES_LOG_WARNING("AI", "「%s」の行動を作り直せないため、前の設定を使います。%s",
                                    state->ArchetypeName.c_str(), error.c_str());
             }
@@ -472,7 +538,7 @@ namespace NorvesLib::Modules::AI
         if (m_bReloadAllPending && !m_bReloadAllNextStep)
         {
             m_bReloadAllPending = false;
-            ReloadAll();
+            ReloadAllNow();
         }
         for (m_NextState = 0; m_NextState < m_States.size();)
         {
@@ -480,8 +546,7 @@ namespace NorvesLib::Modules::AI
             // 適用中に同じ個体の名前が再び変わった場合も、最新の名前を次の Step で読む。
             if (state->bReloadPending && !state->bReloadNextStep)
             {
-                state->bReloadPending = false;
-                Reload(*state);
+                ReloadNow(*state);
             }
         }
         m_bApplyingReloads = false;

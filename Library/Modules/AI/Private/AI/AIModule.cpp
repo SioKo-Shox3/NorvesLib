@@ -211,8 +211,7 @@ namespace NorvesLib::Modules::AI
         }
         if (auto* owner = brain.GetOwner())
         {
-            m_Brains.Register(brain.GetState(), *owner);
-            m_BrainComponents.push_back(&brain);
+            m_Brains.Register(brain, *owner);
         }
     }
 
@@ -222,12 +221,7 @@ namespace NorvesLib::Modules::AI
         {
             return;
         }
-        const auto it = std::find(m_BrainComponents.rbegin(), m_BrainComponents.rend(), &brain);
-        if (it != m_BrainComponents.rend())
-        {
-            m_BrainComponents.erase(it.base() - 1);
-            m_Brains.Unregister(brain.GetState());
-        }
+        m_Brains.Unregister(brain);
     }
 
     bool AIModule::ReloadBrain(AnimalBrainComponent& brain)
@@ -352,17 +346,9 @@ namespace NorvesLib::Modules::AI
     {
         if (IsOwnerThread() && m_bInitialized)
         {
-            // プロパティへの直接代入も、判断の前に反映する。
-            for (auto* brain : m_BrainComponents)
-            {
-                if (brain->SyncArchetypeName() && brain->IsRegisteredToModule())
-                {
-                    m_Brains.Reload(brain->GetState());
-                }
-            }
             // 前の固定ステップの知覚の記憶は次の知覚更新まで有効なので、判断で先に読む。
             // ここで出した要求を同じ固定ステップの操舵で使う。
-            m_Brains.Step(dt, m_Engine->GetWorld(), m_Perception);
+            m_Brains.FixedTick(dt, m_Engine->GetWorld(), m_Perception);
 
             m_NavTilePayloads.SetAssetSystem(m_Engine->GetTerrainSystem().GetAssetSystem());
             m_Obstacles.Step(dt, m_Navigation, m_Engine->GetWorld(), m_ObstacleSettings);
@@ -531,7 +517,6 @@ namespace NorvesLib::Modules::AI
             m_PerceptionSightLineHistory.Clear();
 #endif
             m_Brains.Reset();
-            m_BrainComponents.clear();
             m_AnimalArchetypes.Clear();
             m_Perception.Reset();
             m_Steering.Reset(m_Navigation, GetEngineWorld());

@@ -15931,3 +15931,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り(12:09:04 UTC に書き出し)、エラーと警告は 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `e3ca679cd`)。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
 - Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
 - U26 接近速度を観測時点の自分の位置から求める(2 回目の差し戻し 3): 着地(直し 0 回)
+- U27 行動の呼び出し中に外された脳の状態を呼び出しが戻るまで保ち、名前の同期は予約にし、再読込の後も操舵の要求の記録を保つ(2 回目の差し戻し 1・2・4): 着地(直し 0 回)

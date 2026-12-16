@@ -15,7 +15,6 @@
 #include "AI/Scent/ScentTrailDisplay.h"
 #include "AI/Steering/SteeringSystem.h"
 #include "Container/Span.h"
-#include "Container/VariableArray.h"
 #include "Debug/DebugConfig.h"
 #include "Module/IRenderModule.h"
 #include "Rendering/ScentTrailPass.h"
@@ -120,7 +119,6 @@ namespace NorvesLib::Modules::AI
         BehaviorFactoryRegistry m_BehaviorFactories;
         AnimalArchetypeCache m_AnimalArchetypes;
         BrainSystem m_Brains{m_AnimalArchetypes, m_BehaviorFactories};
-        Core::Container::VariableArray<AnimalBrainComponent*> m_BrainComponents;
         bool m_bInitialized = false;
 #if NORVES_ENABLE_DEBUG_OUTPUT
         // 経路探索の可視化の印は Debug::VisFlag::Nav が正本（DebugDrawQueue が持つ）

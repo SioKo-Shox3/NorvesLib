@@ -35,7 +35,7 @@ namespace NorvesLib::Modules::AI
     IMPLEMENT_CLASS(AnimalBrainComponent, Core::Component::Component)
 
     AnimalBrainComponent::AnimalBrainComponent()
-        : m_State(Core::Container::MakeUnique<AnimalBrainState>())
+        : m_State(Core::Container::MakeShared<AnimalBrainState>())
     {
     }
 

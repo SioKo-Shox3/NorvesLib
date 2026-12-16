@@ -11,7 +11,7 @@ namespace NorvesLib::Modules::AI
 {
     struct AnimalBrainState;
 
-    /// GameThread 専用。個体の状態を所有し、固定ステップでの判断は AI モジュールに任せる。
+    /// GameThread 専用。行動の途中で部品が外れた場合は、AI モジュールが呼び出しの終了まで個体の状態を保持する。
     class AnimalBrainComponent : public Core::Component::Component
     {
         REFLECTION_CLASS(AnimalBrainComponent, Core::Component::Component)
@@ -23,7 +23,7 @@ namespace NorvesLib::Modules::AI
         AnimalBrainComponent& operator=(const AnimalBrainComponent&) = delete;
 
         /// AI/Archetypes/<名前>.json の名前。空にすると行動を終了する。
-        /// 判断の最中に適用した変更は、判断の後に反映する。
+        /// 直接代入した名前は次の固定ステップで判断の前に読み直す。
         PROPERTY(Core::Container::String, ArchetypeName)
 
     public:
@@ -51,16 +51,18 @@ namespace NorvesLib::Modules::AI
         bool IsArchetypeLoaded() const;
         /// GameThread 専用。AI モジュールに登録されているかを返す。
         bool IsRegisteredToModule() const;
-        /// GameThread 専用。登録中の個体を初期状態から作り直す。未登録、名前が空、読み込み失敗の場合は false。
-        /// 行動の判断の最中に呼ぶと、判断の後に読み直すよう予約して true を返す。
+        /// GameThread 専用。未登録なら false。登録中の個体を初期状態から作り直す。
+        /// 行動の呼び出し中は名前が空でも再読込を予約して true を返す。予約の適用中に届いた分は次の固定ステップで処理する。
+        /// その場で読み直す場合は成功すると true、名前が空で行動を終了した場合や読み込みに失敗した場合は false。
         bool ReloadArchetype();
 
     private:
         friend class AIModule;
+        friend class BrainSystem;
         AnimalBrainState& GetState() { return *m_State; }
         bool SyncArchetypeName();
         void Unregister();
 
-        Core::Container::TUniquePtr<AnimalBrainState> m_State;
+        Core::Container::TSharedPtr<AnimalBrainState> m_State;
     };
 } // namespace NorvesLib::Modules::AI
