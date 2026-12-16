@@ -56,6 +56,11 @@ namespace Game::Cutscene
         return true;
     }
 
+    CutsceneAnimationBorrows& GameCutsceneBridge::GetAnimationBorrows()
+    {
+        return m_AnimationBorrows;
+    }
+
     void GameCutsceneBridge::SetEventHandler(EventHandler handler)
     {
         m_EventHandler = std::move(handler);
