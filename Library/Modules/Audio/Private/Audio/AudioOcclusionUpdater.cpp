@@ -117,7 +117,7 @@ namespace NorvesLib::Modules::Audio::Private
     {
         if (IsFinitePosition(position))
         {
-            m_ExplicitListener = position;
+            m_ExplicitListener.Position = position;
             m_bExplicitListenerPending = true;
         }
     }
@@ -127,17 +127,21 @@ namespace NorvesLib::Modules::Audio::Private
         m_bExplicitListenerPending = false;
     }
 
-    void AudioOcclusionUpdater::SetResolvedListenerPosition(const Math::Vector3& position)
+    void AudioOcclusionUpdater::SetResolvedListenerPosition(const Math::Vector3& position,
+                                                             const Core::Scene::PhysicsQueryFilter& filter)
     {
-        if (IsFinitePosition(position))
+        if (!IsFinitePosition(position))
         {
-            m_ResolvedListener = position;
-            m_bResolvedListenerSet = true;
+            ClearResolvedListenerPosition();
+            return;
         }
+        m_ResolvedListener = {position, filter};
+        m_bResolvedListenerSet = true;
     }
 
     void AudioOcclusionUpdater::ClearResolvedListenerPosition()
     {
+        m_ResolvedListener = {};
         m_bResolvedListenerSet = false;
     }
 
@@ -245,7 +249,7 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     size_t AudioOcclusionUpdater::EvaluateDueVoices(const Core::Scene::AcousticTransmissionEvaluator& evaluator,
-                                                    const Math::Vector3& listener)
+                                                    const ListenerInput& listener)
     {
         const auto& settings = evaluator.GetSettings();
         const size_t budget = settings.VoiceBudgetPerFrame > 0 ? settings.VoiceBudgetPerFrame : m_Settings.VoiceBudgetPerFrame;
@@ -281,11 +285,12 @@ namespace NorvesLib::Modules::Audio::Private
     }
 
     void AudioOcclusionUpdater::EvaluateVoice(TrackedVoice& voice, const Core::Scene::AcousticTransmissionEvaluator& evaluator,
-                                              const Math::Vector3& listener)
+                                              const ListenerInput& listener)
     {
         Core::Scene::AcousticPathQuery query;
         query.Source = voice.Source;
-        query.Listener = listener;
+        query.Listener = listener.Position;
+        query.Filter = listener.Filter;
         query.SoundClass = voice.SoundClass;
         Core::Scene::AcousticPathResult result;
         if (evaluator.Evaluate(query, result) == Core::Scene::EPhysicsSceneQueryResult::Success)

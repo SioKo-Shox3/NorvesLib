@@ -7,8 +7,24 @@
 
 #include <cstdint>
 
+namespace NorvesLib::Core
+{
+    class Entity;
+}
+
 namespace NorvesLib::Modules::Audio
 {
+    /// Game がリスナー自身を遮蔽の照会から除くために実装する。GameThread 専用。
+    class IAudioListenerQueryFilterSource
+    {
+    public:
+        virtual ~IAudioListenerQueryFilterSource() = default;
+
+        /// listener とその子が持つ物体とコライダーを IgnoreBodies と IgnoreColliders の空き枠に書く。
+        /// 各 4 件を超えた分は書かない。Audio が設定した IgnoreEntity とほかの条件は変えない。
+        virtual void FillListenerQueryFilter(const Core::Entity& listener, Core::Scene::PhysicsQueryFilter& inOutFilter) const = 0;
+    };
+
     // 遮蔽の更新器の計数。
     struct AudioOcclusionDiagnostics
     {

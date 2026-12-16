@@ -34,9 +34,9 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] bool TryGetVoiceAcoustics(VoiceHandle handle, VoiceAcousticParams& outCurrent) const override;
         [[nodiscard]] AudioOcclusionDiagnostics GetDiagnostics() const override;
 
-        // 明示位置がない更新に使う、モジュールが解決したリスナーの位置を保持する。
-        void SetResolvedListenerPosition(const Math::Vector3& position);
-        // モジュールがリスナーを解決できなくなったときに、その位置を取り消す。
+        // 明示位置がない更新で使うリスナーの位置と、その位置に対応する照会条件を保持する。
+        void SetResolvedListenerPosition(const Math::Vector3& position, const Core::Scene::PhysicsQueryFilter& filter = {});
+        // 解決した位置と照会条件をまとめて取り消す。
         void ClearResolvedListenerPosition();
         void SetSettings(const AudioOcclusionSettings& settings);
         [[nodiscard]] const AudioOcclusionSettings& GetSettings() const { return m_Settings; }
@@ -44,6 +44,12 @@ namespace NorvesLib::Modules::Audio::Private
         void Reset();
 
     private:
+        struct ListenerInput
+        {
+            Math::Vector3 Position;
+            Core::Scene::PhysicsQueryFilter Filter{};
+        };
+
         struct ApplyState
         {
             VoiceAcousticParams Current; // 直近の送信値。再送待ちのときは失敗した送信の値。
@@ -89,10 +95,10 @@ namespace NorvesLib::Modules::Audio::Private
         size_t FindRearVoice(VoiceHandle handle) const;
         void UpdateRearLosses();
         // 評価の期限が来た声を予算内で選び、この更新のリスナー位置で評価し、評価した声の数を返す。
-        size_t EvaluateDueVoices(const Core::Scene::AcousticTransmissionEvaluator& evaluator, const Math::Vector3& listener);
+        size_t EvaluateDueVoices(const Core::Scene::AcousticTransmissionEvaluator& evaluator, const ListenerInput& listener);
         // 音源からリスナーまでの経路を評価し、声の目標値を更新する。
         void EvaluateVoice(TrackedVoice& voice, const Core::Scene::AcousticTransmissionEvaluator& evaluator,
-                           const Math::Vector3& listener);
+                           const ListenerInput& listener);
         void SmoothAndApply(IAudioService& service, const Core::Scene::AcousticTransmissionEvaluator* evaluator, double alpha);
 
         AudioOcclusionSettings m_Settings;
@@ -101,9 +107,9 @@ namespace NorvesLib::Modules::Audio::Private
         Core::Container::VariableArray<Candidate> m_Candidates;
         Core::Container::VariableArray<AudioSpatialVoiceRecord> m_SpatialVoices;
         Core::Container::VariableArray<RearVoice> m_RearVoices; // 遮蔽を追跡せず、背後の損失だけを反映する声。
-        Math::Vector3 m_ExplicitListener;         // 呼び手が明示した位置。
+        ListenerInput m_ExplicitListener;        // 呼び手が明示した位置。照会条件は常に既定値。
         bool m_bExplicitListenerPending = false; // 明示位置が次の評価を待っているか。
-        Math::Vector3 m_ResolvedListener;         // モジュールが解決した位置。
+        ListenerInput m_ResolvedListener;        // モジュールが解決した位置と照会条件。
         bool m_bResolvedListenerSet = false;      // 解決した位置が有効か。
         double m_ElapsedSeconds = 0.0;
         uint64_t m_NextRegistrationOrder = 0;
