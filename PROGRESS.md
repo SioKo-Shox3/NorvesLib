@@ -15933,3 +15933,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U26 接近速度を観測時点の自分の位置から求める(2 回目の差し戻し 3): 着地(直し 0 回)
 - U27 行動の呼び出し中に外された脳の状態を呼び出しが戻るまで保ち、名前の同期は予約にし、再読込の後も操舵の要求の記録を保つ(2 回目の差し戻し 1・2・4): 着地(直し 0 回)
 - U28 AI モジュールの文書に 2 回目の差し戻しの直しを書く: 着地(直し 0 回)
+- Done(2 回目の差し戻しの直し、run 20261216-122206 の反復 1): 評価者の指摘 4 件を直した。(1) 行動の `Enter`・`Update`・`Exit` から自分や他の個体の `AnimalBrainComponent` を外しても、その個体の判断の状態は、一番外の行動の呼び出しが戻るまで `BrainSystem` が持ち続ける(状態を部品と `BrainSystem` の共有にした)。外れた後の出力は捨てる。(2) `ArchetypeName` へ直接代入した名前は、固定ステップの初めに再読込の予約として拾うだけにし、適用は登録の増減に耐える走査で、登録が残っている個体にだけ行う。(3) 知覚の記憶 `PerceptionMemory` に更新を終えた時点の観測者の位置を足し、接近速度は観測時点の自分の位置と対象の位置の水平距離の差を観測の時刻差で割って求める(動きながら近づいても、知覚と判断の周期のずれで大きくならない)。(4) 再読込では脳が最後に出した操舵の要求の記録を消さず、再読込の直後に名前を空にして行動を終えても、要求がまだ有効なら待機に切り替える。文書 `Docs/Architecture/AIModule.md` にも書き足した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`BrainStep.cpp`・`BrainSystem.cpp`・`PerceptionService.cpp` を作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通り、エラーは 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `0c95c29d0`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。追う個体が動きながら対象に近づく場面で、怖がって離れすぎないこと(接近速度の見積もりが実際の速さと合うこと)。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。`BrainSystem` の公開の口は `Register`・`Unregister` が部品を受け取る形になり、固定ステップの入口は `FixedTick`(名前の同期の予約 → 判断)になった。知覚の処理が複数の固定ステップにまたがるとき、観測者の位置は処理の開始時、観測の時刻は完了時の値なので、接近速度にその分の誤差が残る。
