@@ -68,6 +68,89 @@ namespace Game::Cutscene
             return arg.Type == TimelineEventArgType::String && TryParseNumber(arg.StringValue, out);
         }
 
+        template <typename Visitor>
+        bool VisitStateValue(const Save::GameStateStore& store, Identity key, Visitor visit)
+        {
+            bool boolValue = false;
+            int64_t intValue = 0;
+            double doubleValue = 0.0;
+            if (store.TryGetBool(key, boolValue))
+                visit(boolValue, &Save::GameStateStore::SetBool, "value を bool に変換できません。");
+            else if (store.TryGetInt64(key, intValue))
+                visit(intValue, &Save::GameStateStore::SetInt64, "value を int64 に変換できません。");
+            else if (store.TryGetDouble(key, doubleValue))
+                visit(doubleValue, &Save::GameStateStore::SetDouble, "value を double に変換できません。");
+            else
+                return false;
+            return true;
+        }
+
+        // 戻り値は state.set を受け取ったかどうかを表す。変換できた値だけを渡す。
+        template <typename OnValue, typename OnError>
+        bool HandleStateSet(const TimelineEvent& event, const Save::GameStateStore& store,
+                            OnValue onValue, OnError onError)
+        {
+            if (event.Name != TimelineStateSetEventName)
+            {
+                return false;
+            }
+
+            const TimelineEventArg* keyArg = nullptr;
+            const TimelineEventArg* valueArg = nullptr;
+            for (const auto& arg : event.Args)
+            {
+                if (arg.Key == TimelineStateSetKeyArg)
+                    keyArg = &arg;
+                else if (arg.Key == TimelineStateSetValueArg)
+                    valueArg = &arg;
+            }
+
+            const Identity key = keyArg && keyArg->Type == TimelineEventArgType::String
+                ? Identity(keyArg->StringValue) : Identity{};
+            if (!key.IsValid() || !valueArg)
+            {
+                onError(key, "空でない文字列の key と、書き込む value が必要です。");
+                return true;
+            }
+
+            const auto convert = [&](auto current, auto setter, const char* conversionError)
+            {
+                auto value = current;
+                if (!TryConvert(*valueArg, value))
+                {
+                    onError(key, conversionError);
+                    return;
+                }
+                onValue(key, current, value, setter);
+            };
+            if (!VisitStateValue(store, key, convert))
+                onError(key, "キーが登録されていません。");
+            return true;
+        }
+
+        bool TryFormatValue(bool value, Container::String& outValue)
+        {
+            outValue = value ? "true" : "false";
+            return true;
+        }
+
+        template <typename T>
+        bool TryFormatValue(T value, Container::String& outValue)
+        {
+            char buffer[64];
+            std::to_chars_result result;
+            if constexpr (std::is_same_v<T, double>)
+                result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
+            else
+                result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+
+            if (result.ec != std::errc{})
+                return false;
+            outValue.clear();
+            outValue.append(buffer, static_cast<size_t>(result.ptr - buffer));
+            return true;
+        }
+
 #if NORVES_ENABLE_LOGGING
         template <typename T>
         void LogSet(Identity key, T value)
@@ -91,24 +174,7 @@ namespace Game::Cutscene
 
     bool CutsceneStateEvent::TryApply(const TimelineEvent& event, Save::GameStateStore& store)
     {
-        if (event.Name != TimelineStateSetEventName)
-        {
-            return false;
-        }
-
-        const TimelineEventArg* keyArg = nullptr;
-        const TimelineEventArg* valueArg = nullptr;
-        for (const auto& arg : event.Args)
-        {
-            if (arg.Key == TimelineStateSetKeyArg)
-                keyArg = &arg;
-            else if (arg.Key == TimelineStateSetValueArg)
-                valueArg = &arg;
-        }
-
-        const Identity key = keyArg && keyArg->Type == TimelineEventArgType::String
-            ? Identity(keyArg->StringValue) : Identity{};
-        const auto warn = [&](const char* message)
+        const auto warn = [&]([[maybe_unused]] Identity key, const char* message)
         {
 #if NORVES_ENABLE_LOGGING
             if (m_WarnedKeys.emplace(key).second)
@@ -121,41 +187,46 @@ namespace Game::Cutscene
 #endif
         };
 
-        if (!key.IsValid() || !valueArg)
+        const auto apply = [&](Identity key, auto, auto value, auto setter)
         {
-            warn("空でない文字列の key と、書き込む value が必要です。");
-            return true;
-        }
-
-        const auto apply = [&](auto value, auto setter, const char* conversionError)
-        {
-            if (!TryConvert(*valueArg, value))
-            {
-                warn(conversionError);
-                return;
-            }
             if (!(store.*setter)(key, value))
             {
-                warn("ゲームの状態を書き込めませんでした。");
+                warn(key, "ゲームの状態を書き込めませんでした。");
                 return;
             }
 #if NORVES_ENABLE_LOGGING
             LogSet(key, value);
 #endif
         };
+        return HandleStateSet(event, store, apply, warn);
+    }
 
-        bool boolValue = false;
-        int64_t intValue = 0;
-        double doubleValue = 0.0;
-        if (store.TryGetBool(key, boolValue))
-            apply(boolValue, &Save::GameStateStore::SetBool, "value を bool に変換できません。");
-        else if (store.TryGetInt64(key, intValue))
-            apply(intValue, &Save::GameStateStore::SetInt64, "value を int64 に変換できません。");
-        else if (store.TryGetDouble(key, doubleValue))
-            apply(doubleValue, &Save::GameStateStore::SetDouble, "value を double に変換できません。");
-        else
-            warn("キーが登録されていません。");
-        return true;
+    bool CutsceneStateEvent::TryPreview(const TimelineEvent& event, const Save::GameStateStore& store,
+                                        Container::String& outKey, Container::String& outValue) const
+    {
+        bool bPreviewed = false;
+        const auto preview = [&](Identity key, auto current, auto value, auto)
+        {
+            // ストアは等しい値を書き換えないので、+0 と -0 でも現在の符号が残る。
+            if (TryFormatValue(current == value ? current : value, outValue))
+            {
+                outKey = key.ToString();
+                bPreviewed = true;
+            }
+        };
+        HandleStateSet(event, store, preview, [](Identity, const char*) {});
+        return bPreviewed;
+    }
+
+    bool CutsceneStateEvent::TryReadFormatted(const Save::GameStateStore& store, Identity key,
+                                              Container::String& outValue)
+    {
+        bool bFormatted = false;
+        VisitStateValue(store, key, [&](auto value, auto, const char*)
+        {
+            bFormatted = TryFormatValue(value, outValue);
+        });
+        return bFormatted;
     }
 
     void CutsceneStateEvent::Reset()

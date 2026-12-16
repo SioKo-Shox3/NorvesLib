@@ -17,7 +17,6 @@
 #include "Core/Public/Save/GameStateStore.h"
 #include "Physics/RigidBodyComponent.h"
 
-#include <charconv>
 #include <cmath>
 
 namespace Game::Cutscene
@@ -553,30 +552,12 @@ namespace Game::Cutscene
 
     bool GameCutsceneHost::TryReadStateKey(const Container::String& key, Container::String& outValue) const
     {
-        const auto& store = NorvesLib::Core::GEngine.GetGameStateStore();
-        const Identity id(key);
-        bool boolValue = false;
-        if (store.TryGetBool(id, boolValue))
-        {
-            outValue = boolValue ? "true" : "false";
-            return true;
-        }
+        return CutsceneStateEvent::TryReadFormatted(NorvesLib::Core::GEngine.GetGameStateStore(), Identity(key), outValue);
+    }
 
-        char buffer[64];
-        std::to_chars_result result;
-        int64_t intValue = 0;
-        double doubleValue = 0.0;
-        if (store.TryGetInt64(id, intValue))
-            result = std::to_chars(buffer, buffer + sizeof(buffer), intValue);
-        else if (store.TryGetDouble(id, doubleValue))
-            result = std::to_chars(buffer, buffer + sizeof(buffer), doubleValue, std::chars_format::general);
-        else
-            return false;
-
-        if (result.ec != std::errc{})
-            return false;
-        outValue.clear();
-        outValue.append(buffer, static_cast<size_t>(result.ptr - buffer));
-        return true;
+    bool GameCutsceneHost::TryPreviewStateEvent(const TimelineEvent& event, Container::String& outKey,
+                                                Container::String& outValue) const
+    {
+        return m_StateEvent.TryPreview(event, NorvesLib::Core::GEngine.GetGameStateStore(), outKey, outValue);
     }
 } // namespace Game::Cutscene

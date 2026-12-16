@@ -88,6 +88,9 @@ namespace Game::Cutscene
         void OnCutsceneEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) override;
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;
+        [[nodiscard]] bool TryPreviewStateEvent(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
+                                               NorvesLib::Core::Container::String& outKey,
+                                               NorvesLib::Core::Container::String& outValue) const override;
 
     private:
         struct SavedVisibility
