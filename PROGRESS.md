@@ -16937,3 +16937,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: AnimationDebug の四足が、頭を進む向きに向けて周回し、半円では胴の上が周回の内側(中心の側)へ倒れること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+
+- U1 散布の当たり判定とナビの足跡の回転を描画と同じ共役にそろえる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 1)
+- Done: 散布した岩・木の当たり判定(`ScatterSystem.cpp` の当たり判定の個体)とナビの足跡(`NavStaticFootprints.cpp`)に渡す回転を、描画と同じ `QuaternionUtils::Conjugate(InstanceRotation(...))` にした。描画の回転は変えていないので見た目は変わらない。
+- コードを追った確かめ: (1) 平らな地面でヨー 30° の個体は、傾きが単位回転になり、3 か所とも Y 軸まわり −30° の回転になる。局所の +Z を回した X 成分は sin(−30°) = −0.5 で描画と一致する。(2) `slope_follow` が 0 でない岩でも、3 か所とも同じ式 `Conjugate(tilt * yaw)` を使う(ナビ側の `InstanceRotation` は ScatterSystem と同じ中身)ので同じ回転になる。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1090/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[1091/1092] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 岩・木を散布したシーンで、ヨーの付いた細長い岩や木の幹に当たったときの当たり判定と、敵の経路が岩を避ける向きが、見えている形と合っていること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- Notes: 単位の作業ツリーでは FreeType のサブモジュールが未展開で、最初の構成が失敗した(コードとは無関係)。
+- U2 共役を Mega の経路の種だけに限り、foliage の種は従来の回転に戻す: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 2)
+- Done: 差し戻しを直した。当たり判定とナビの足跡で共役を使うのを、種の描画の経路(`RenderPath`)が Mega のときだけに限った。Foliage の種の描画(`FoliagePlacement.glsl` の `FoliageRotateYaw`、x' = c·x + s·z)は `InstanceRotation` と同じ向きに回すので、Foliage の種では当たり判定と足跡に `InstanceRotation` をそのまま渡す(反復 1 より前と同じ)。
+- コードを追った確かめ: 平らな地面でヨー 30° のとき、局所の +Z を回した X 成分は、Mega の種で描画・当たり判定・足跡とも −0.5、Foliage の種で 3 か所とも +0.5。`slope_follow` が 0 でない Mega の種(岩)は 3 か所とも `Conjugate(InstanceRotation(value, SlopeFollow))` で同じ回転。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[7/9] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[8/9] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 岩を散布したシーンで、ヨーの付いた細長い岩の当たり判定と敵の経路の避け方が見えている形と合うこと。Foliage の種に衝突形状を付けた場合は、向きが反復 1 より前と同じであること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- Notes: Foliage の描画はヨーだけで傾けないので、`slope_follow` が 0 でない Foliage の種では、当たり判定と足跡にだけ傾きが付く(反復 1 より前からの挙動で、このタスクでは変えていない)。
+
+- G8-GR17-ENEMY-COMPONENT-P2-P3-P1 要起票: `height_mode=terrain`、`render_path=foliage`、`slope_follow=1` で、衝突球の中心を局所座標 `[0, 1, 0]` に置いた個体を斜面に配置すると、描画は直立したまま、当たり判定とナビの足跡の中心が地表の法線に沿って横にずれます。変更前からの挙動です。
