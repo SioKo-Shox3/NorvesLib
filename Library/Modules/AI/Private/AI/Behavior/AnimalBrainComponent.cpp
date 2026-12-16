@@ -5,6 +5,7 @@
 #include "AI/Behavior/AnimalBrainState.h"
 #include "AI/Behavior/BehaviorJson.h"
 #include "Module/ModuleRegistry.h"
+#include "Object/Entity.h"
 
 namespace NorvesLib::Modules::AI
 {
@@ -47,10 +48,24 @@ namespace NorvesLib::Modules::AI
     void AnimalBrainComponent::Initialize()
     {
         Component::Initialize();
-        if (m_State->bRegistered)
+        Register();
+    }
+
+    void AnimalBrainComponent::Register()
+    {
+        auto* owner = GetOwner();
+        if (m_State->bRegistered || !owner || IsPendingDestroy())
         {
             return;
         }
+        // World 内で作成予約中の行を取り消しても、行の切り離し通知は来ない。
+        // World 外の未初期化の所有者も Finalize で部品に通知しないため、木に入るまで待つ。
+        if (owner->GetWorld() ? GetEcsEntity().IsNull() : !owner->HasFlag(Core::OF_Initialized))
+        {
+            m_bRegisterOnAttach = true;
+            return;
+        }
+        m_bRegisterOnAttach = false;
         SyncArchetypeName();
         if (auto* module = Module())
         {
@@ -58,9 +73,54 @@ namespace NorvesLib::Modules::AI
         }
     }
 
-    void AnimalBrainComponent::Unregister()
+    void AnimalBrainComponent::BeginPlay()
+    {
+        Component::BeginPlay();
+        // World の外ですでに登録された部分木も、行の作成が保留された間は登録を外す。
+        const auto* owner = GetOwner();
+        if (m_State->bRegistered && GetEcsEntity().IsNull() && owner && owner->GetWorld())
+        {
+            Detach();
+        }
+    }
+
+    void AnimalBrainComponent::OnEcsRowAttached()
+    {
+        Component::OnEcsRowAttached();
+        if (m_bRegisterOnAttach && HasFlag(Core::OF_Initialized))
+        {
+            Register();
+        }
+    }
+
+    void AnimalBrainComponent::OnEcsRowDetaching()
+    {
+        Detach();
+        Component::OnEcsRowDetaching();
+    }
+
+    void AnimalBrainComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        Detach();
+        Component::OnRemovingFromOwnerOutsideWorld();
+    }
+
+    void AnimalBrainComponent::Detach()
     {
         if (m_State->bRegistered)
+        {
+            if (auto* module = Module())
+            {
+                module->DetachBrain(*this);
+                m_bRegisterOnAttach = true;
+            }
+        }
+    }
+
+    void AnimalBrainComponent::Unregister()
+    {
+        m_bRegisterOnAttach = false;
+        if (m_State->bRegistered || m_State->bExitPending)
         {
             if (auto* module = Module())
             {
@@ -71,14 +131,20 @@ namespace NorvesLib::Modules::AI
 
     void AnimalBrainComponent::EndPlay()
     {
-        Unregister();
         Component::EndPlay();
+        if (!m_bFinalizing)
+        {
+            Unregister();
+        }
     }
 
     void AnimalBrainComponent::Finalize()
     {
-        Unregister();
+        // 基底の Finalize も EndPlay を呼ぶ。Exit が部品ごと所有者を削除し得るので、最後に一度だけ解除する。
+        m_bFinalizing = true;
         Component::Finalize();
+        m_bFinalizing = false;
+        Unregister();
     }
 
     bool AnimalBrainComponent::SyncArchetypeName()

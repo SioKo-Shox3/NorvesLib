@@ -8,6 +8,7 @@
 #include "Component/AnimatorComponent.h"
 #include "Logging/LogMacros.h"
 #include "Object/Entity.h"
+#include "Object/World.h"
 #include <algorithm>
 
 namespace NorvesLib::Modules::AI
@@ -59,6 +60,14 @@ namespace NorvesLib::Modules::AI
         constexpr uint64_t BrainStreamId = 0x425241494eULL;
         constexpr uint64_t ExpressionSeedMask = 0x9e3779b97f4a7c15ULL;
 
+        void SaveExitSelf(AnimalBrainState& state)
+        {
+            const auto transform = state.Owner->GetWorldTransform();
+            state.ExitSelf = state.Owner->GetEntityHandle();
+            state.ExitPosition = transform.position;
+            state.ExitForward = transform.rotation * Math::Vector3::UnitZ;
+        }
+
         // Exit が終わるまで、各スロットの見え方を連続した領域に保持する。
         struct ExitContext
         {
@@ -77,15 +86,14 @@ namespace NorvesLib::Modules::AI
                 Context.Affinity = state.Affinity.Get();
                 Context.Mapped = state.Mapped;
                 Context.Rng = &state.Rng;
-                const auto transform = state.Owner->GetWorldTransform();
-                Context.Self = state.Owner->GetEntityHandle();
-                Context.SelfPosition = transform.position;
-                Context.SelfForward = transform.rotation * Math::Vector3::UnitZ;
+                Context.Self = state.ExitSelf;
+                Context.SelfPosition = state.ExitPosition;
+                Context.SelfForward = state.ExitForward;
             }
         };
     } // namespace
 
-    void BrainSystem::Unload(AnimalBrainState& state, bool ending)
+    void BrainSystem::ShutdownBehavior(AnimalBrainState& state)
     {
         if (state.Machine.IsBuilt())
         {
@@ -101,11 +109,6 @@ namespace NorvesLib::Modules::AI
                 target.View.Slot = target.Slot;
                 target.View.Entity = target.Entity;
             }
-            // Exit から登録を外した場合は、内側の Unregister が所有者の後片付けを済ませている。
-            if (!state.bRegistered)
-            {
-                return;
-            }
         }
         state.Archetype.reset();
         state.ArchetypeGeneration = 0;
@@ -117,6 +120,10 @@ namespace NorvesLib::Modules::AI
         state.NextDecisionTime = 0.0;
         state.LastDecisionTime = -1.0;
         state.bDecisionScheduled = false;
+    }
+
+    void BrainSystem::ClearOwnerEffects(AnimalBrainState& state, bool ending)
+    {
         // 再読込中も操舵は前の要求で動くので、次の要求が受理されるまで記録を残す。
         if (ending)
         {
@@ -142,6 +149,49 @@ namespace NorvesLib::Modules::AI
             }
         }
         state.AppliedLookPriority = -1;
+    }
+
+    bool BrainSystem::ValidateOwnerAfterExit(AnimalBrainState& state, const Core::World* world, Core::EntityHandle handle)
+    {
+        if (!state.bRegistered)
+        {
+            return false;
+        }
+
+        // World 外では所有者を外す通知で登録が消える。World 内では行の世代も照合する。
+        if (state.Owner && (!world || world->ResolveEntityHandle(handle) == state.Owner))
+        {
+            return true;
+        }
+
+        // 古い所有者には後片付けも行わない。Rebuild が用意した次の状態もここで止める。
+        state.Owner = nullptr;
+        Detach(state);
+        FinishExit(state);
+        return false;
+    }
+
+    void BrainSystem::Unload(AnimalBrainState& state, bool ending)
+    {
+        if (ending)
+        {
+            ClearOwnerEffects(state, true);
+        }
+        const bool bBuilt = state.Machine.IsBuilt();
+        const auto* world = bBuilt ? state.Owner->GetWorld() : nullptr;
+        if (bBuilt)
+        {
+            SaveExitSelf(state);
+        }
+        ShutdownBehavior(state);
+        if (bBuilt && !ValidateOwnerAfterExit(state, world, state.ExitSelf))
+        {
+            return;
+        }
+        if (!ending)
+        {
+            ClearOwnerEffects(state, false);
+        }
     }
 
     BrainTargetSlot MakeBrainTargetSlot(Core::Identity slot, Core::EntityHandle entity)
@@ -174,11 +224,28 @@ namespace NorvesLib::Modules::AI
 
     void BrainSystem::Register(AnimalBrainComponent& brain, Core::Entity& owner)
     {
-        auto& state = brain.GetState();
-        if (state.bRegistered)
+        if (brain.GetState().bRegistered)
         {
             return;
         }
+
+        // 木へ戻ったとき、以前の Step や Exit がまだ使っている状態には新しい所有者を結び付けない。
+        const auto& retired = m_BehaviorDepth.Retired;
+        if (brain.GetState().bExitPending || std::find(retired.begin(), retired.end(), brain.m_State) != retired.end())
+        {
+            const auto& previous = brain.GetState();
+            auto next = Core::Container::MakeShared<AnimalBrainState>();
+            next->ArchetypeName = previous.ArchetypeName;
+            next->Affinity = previous.Affinity;
+            next->BaselineOverride = previous.BaselineOverride;
+            next->bHasBaselineOverride = previous.bHasBaselineOverride;
+            for (const auto& target : previous.Targets)
+            {
+                next->Targets.push_back(MakeBrainTargetSlot(target.Slot, target.Entity));
+            }
+            brain.m_State = next;
+        }
+        auto& state = brain.GetState();
         m_BrainComponents.push_back(&brain);
         m_States.push_back(&state);
         state.Owner = &owner;
@@ -186,46 +253,87 @@ namespace NorvesLib::Modules::AI
         state.bRegistered = true;
     }
 
-    void BrainSystem::Unregister(AnimalBrainComponent& brain)
+    void BrainSystem::Detach(AnimalBrainState& state)
     {
-        const auto it = std::find(m_BrainComponents.rbegin(), m_BrainComponents.rend(), &brain);
-        if (it == m_BrainComponents.rend())
+        const auto it = std::find(m_States.rbegin(), m_States.rend(), &state);
+        if (it == m_States.rend())
         {
             return;
         }
 
-        // 自身の Exit で部品が破棄されても、この呼び出しが戻るまでは参照を保つ。
-        const auto keepAlive = brain.m_State;
-        auto& state = *keepAlive;
+        const auto position = it.base() - 1;
+        const auto index = position - m_States.begin();
+        const auto keepAlive = m_BrainComponents[index]->m_State;
         if (m_BehaviorDepth.Count > 0)
         {
             m_BehaviorDepth.Retired.push_back(keepAlive);
         }
-        BehaviorScope scope(m_BehaviorDepth);
-        const auto position = it.base() - 1;
-        const auto index = position - m_BrainComponents.begin();
         if (static_cast<size_t>(index) < m_NextState)
         {
             --m_NextState;
         }
-        m_BrainComponents.erase(position);
-        m_States.erase(m_States.begin() + index);
-        // 部品の破棄後に、判断待ちの一覧から状態を参照しない。
+        m_BrainComponents.erase(m_BrainComponents.begin() + index);
+        m_States.erase(position);
         std::replace(m_Due.begin(), m_Due.end(), &state, static_cast<AnimalBrainState*>(nullptr));
-        Unload(state, true);
+
+        // Core は通知から戻っても所有者を使う。所有者を削除し得る Exit はここでは呼ばない。
+        if (state.Owner && state.Machine.IsBuilt())
+        {
+            SaveExitSelf(state);
+        }
+        ClearOwnerEffects(state, true);
         state.bReloadPending = false;
         state.bReloadNextStep = false;
         state.Owner = nullptr;
         state.OwnerObjectId = 0;
         state.bRegistered = false;
+        state.bLoaded = false;
+        state.bExitPending = true;
+        m_PendingExits.push_back(keepAlive);
+    }
+
+    void BrainSystem::FinishExit(AnimalBrainState& state)
+    {
+        const auto it = std::find_if(m_PendingExits.rbegin(), m_PendingExits.rend(),
+                                     [&state](const auto& pending) { return pending.get() == &state; });
+        if (it == m_PendingExits.rend())
+        {
+            return;
+        }
+        // Exit が別の部品を外したり、この部品の Finalize を呼んだりする前に一覧から取り出す。
+        const auto keepAlive = *it;
+        m_PendingExits.erase(it.base() - 1);
+        ShutdownBehavior(*keepAlive);
+        keepAlive->bExitPending = false;
+    }
+
+    void BrainSystem::FinishPendingExits()
+    {
+        while (!m_PendingExits.empty())
+        {
+            FinishExit(*m_PendingExits.back());
+        }
+    }
+
+    void BrainSystem::Unregister(AnimalBrainComponent& brain)
+    {
+        auto& state = brain.GetState();
+        if (state.bRegistered)
+        {
+            Detach(state);
+        }
+        BehaviorScope scope(m_BehaviorDepth);
+        FinishExit(state);
     }
 
     void BrainSystem::Reset()
     {
         BehaviorScope scope(m_BehaviorDepth);
+        FinishPendingExits();
         while (!m_BrainComponents.empty())
         {
             Unregister(*m_BrainComponents.back());
+            FinishPendingExits();
         }
         m_bReloadAllPending = false;
         m_bReloadAllNextStep = false;
@@ -233,6 +341,10 @@ namespace NorvesLib::Modules::AI
 
     void BrainSystem::RefreshOwnerId(AnimalBrainState& state)
     {
+        if (!state.Owner)
+        {
+            return;
+        }
         const auto id = state.Owner->GetObjectId();
         if (id == state.OwnerObjectId)
         {
@@ -498,23 +610,23 @@ namespace NorvesLib::Modules::AI
             }
             if (state->bLoaded)
             {
+                const auto* world = state->Owner->GetWorld();
+                SaveExitSelf(*state);
                 ExitContext exit(*state);
                 Core::Container::String error;
-                if (state->Machine.Rebuild(archetype->Behavior, m_Behaviors, exit.Context, error))
+                const bool bRebuilt = state->Machine.Rebuild(archetype->Behavior, m_Behaviors, exit.Context, error);
+                if (!ValidateOwnerAfterExit(*state, world, state->ExitSelf))
                 {
-                    if (state->bRegistered && state->bLoaded)
+                    // Exit 中の解除が済んだ後に Rebuild が組んだ状態は、まだ Enter していない。
+                    if (bRebuilt && state->Machine.IsBuilt())
                     {
-                        ApplyArchetype(*state, archetype, generation);
-                    }
-                    else
-                    {
-                        // Exit が登録を外した場合は、Rebuild が用意した次の状態も止める。
-                        state->Machine.Shutdown(exit.Context);
+                        ShutdownBehavior(*state);
                     }
                     continue;
                 }
-                if (!state->bRegistered)
+                if (bRebuilt)
                 {
+                    ApplyArchetype(*state, archetype, generation);
                     continue;
                 }
                 NORVES_LOG_WARNING("AI", "「%s」の行動を作り直せないため、前の設定を使います。%s",
@@ -535,6 +647,7 @@ namespace NorvesLib::Modules::AI
     {
         // ここで呼ぶ行動からの予約は、次の固定ステップまで適用を見送る。
         m_bApplyingReloads = true;
+        FinishPendingExits();
         if (m_bReloadAllPending && !m_bReloadAllNextStep)
         {
             m_bReloadAllPending = false;
@@ -549,6 +662,8 @@ namespace NorvesLib::Modules::AI
                 ReloadNow(*state);
             }
         }
+        // 再読込の Exit が外した部品も、次の判断や表情の更新に入る前に終了する。
+        FinishPendingExits();
         m_bApplyingReloads = false;
     }
 } // namespace NorvesLib::Modules::AI

@@ -35,11 +35,19 @@ namespace NorvesLib::Modules::AI
 
     BrainTargetSlot MakeBrainTargetSlot(Core::Identity slot, Core::EntityHandle entity);
 
-    /// 部品が所有し、登録中だけ BrainSystem に貸し出す。登録中は所有者とこの状態を破棄しない。
+    /// 部品が状態を持つ。切り離すときに所有者への参照を消し、BrainSystem が
+    /// Exit と、その時点で実行中の行動の呼び出しがすべて終わるまで状態を保持する。
     struct AnimalBrainState
     {
         Core::Entity* Owner = nullptr;
         uint64_t OwnerObjectId = 0;
+
+        // 切り離した後の Exit では所有者を参照できないため、取り外す直前の値を渡す。
+        Core::EntityHandle ExitSelf;
+        Math::Vector3 ExitPosition;
+        Math::Vector3 ExitForward;
+        bool bExitPending = false;
+
         Core::Container::String ArchetypeName;
         Core::Container::TSharedPtr<const AnimalArchetype> Archetype;
         uint32_t ArchetypeGeneration = 0;

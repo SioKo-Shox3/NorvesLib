@@ -11,7 +11,8 @@ namespace NorvesLib::Modules::AI
 {
     struct AnimalBrainState;
 
-    /// GameThread 専用。行動の途中で部品が外れた場合は、AI モジュールが呼び出しの終了まで個体の状態を保持する。
+    /// GameThread 専用。所有者から外れるときに登録を解除し、以後の判断結果を破棄する。
+    /// AI モジュールが状態を保持し、部品の終了時、固定ステップ中、またはリセット時に行動を終了する。
     class AnimalBrainComponent : public Core::Component::Component
     {
         REFLECTION_CLASS(AnimalBrainComponent, Core::Component::Component)
@@ -28,6 +29,7 @@ namespace NorvesLib::Modules::AI
 
     public:
         void Initialize() override;
+        void BeginPlay() override;
         void EndPlay() override;
         void Finalize() override;
         void OnPropertyApplied(const Core::ClassProperty& property) override;
@@ -56,13 +58,22 @@ namespace NorvesLib::Modules::AI
         /// その場で読み直す場合は成功すると true、名前が空で行動を終了した場合や読み込みに失敗した場合は false。
         bool ReloadArchetype();
 
+    protected:
+        void OnEcsRowAttached() override;
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
+
     private:
         friend class AIModule;
         friend class BrainSystem;
         AnimalBrainState& GetState() { return *m_State; }
         bool SyncArchetypeName();
+        void Register();
+        void Detach();
         void Unregister();
 
         Core::Container::TSharedPtr<AnimalBrainState> m_State;
+        bool m_bRegisterOnAttach = false;
+        bool m_bFinalizing = false;
     };
 } // namespace NorvesLib::Modules::AI

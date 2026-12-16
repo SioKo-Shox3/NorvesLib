@@ -215,13 +215,20 @@ namespace NorvesLib::Modules::AI
         }
     }
 
+    void AIModule::DetachBrain(AnimalBrainComponent& brain)
+    {
+        if (IsOwnerThread())
+        {
+            m_Brains.Detach(brain.GetState());
+        }
+    }
+
     void AIModule::UnregisterBrain(AnimalBrainComponent& brain)
     {
-        if (!IsOwnerThread() || !brain.IsRegisteredToModule())
+        if (IsOwnerThread())
         {
-            return;
+            m_Brains.Unregister(brain);
         }
-        m_Brains.Unregister(brain);
     }
 
     bool AIModule::ReloadBrain(AnimalBrainComponent& brain)

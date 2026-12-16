@@ -79,6 +79,7 @@ namespace NorvesLib::Modules::AI
         void RegisterAgent(SteeringAgentComponent& agent);
         void UnregisterAgent(SteeringAgentComponent& agent);
         void RegisterBrain(AnimalBrainComponent& brain);
+        void DetachBrain(AnimalBrainComponent& brain);
         void UnregisterBrain(AnimalBrainComponent& brain);
         bool ReloadBrain(AnimalBrainComponent& brain);
         void RegisterPerceiver(PerceiverComponent& perceiver);

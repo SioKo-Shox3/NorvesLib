@@ -21,8 +21,11 @@ namespace NorvesLib::Modules::AI
         BrainSystem(const BrainSystem&) = delete;
         BrainSystem& operator=(const BrainSystem&) = delete;
 
-        /// 登録時には読み込まない。部品を外すときは Unregister で所有者との対応を解く。
+        /// 登録時には行動の読み込みや終了を行わない。
         void Register(AnimalBrainComponent& brain, Core::Entity& owner);
+        /// 所有者が有効なうちに登録と出力を取り消し、行動の終了を予約する。
+        void Detach(AnimalBrainState& state);
+        /// 部品の終了時は、切り離し済みの行動もその場で終了する。
         void Unregister(AnimalBrainComponent& brain);
         void Reset();
         uint32_t GetCount() const { return static_cast<uint32_t>(m_States.size()); }
@@ -70,7 +73,12 @@ namespace NorvesLib::Modules::AI
         static void RefreshOwnerId(AnimalBrainState& state);
         static Core::Component::AnimatorComponent* FindAnimator(Core::Entity& owner, uint64_t& childId);
         static void UpdateExpression(AnimalBrainState& state, float dt);
-        static void Unload(AnimalBrainState& state, bool ending);
+        static void ClearOwnerEffects(AnimalBrainState& state, bool ending);
+        static void ShutdownBehavior(AnimalBrainState& state);
+        void FinishExit(AnimalBrainState& state);
+        void FinishPendingExits();
+        bool ValidateOwnerAfterExit(AnimalBrainState& state, const Core::World* world, Core::EntityHandle handle);
+        void Unload(AnimalBrainState& state, bool ending);
         void Decide(AnimalBrainState& state, float dt, const Core::World& world, const IPerceptionService& perception);
         void ApplyArchetype(AnimalBrainState& state,
                             const Core::Container::TSharedPtr<const AnimalArchetype>& archetype, uint32_t generation);
@@ -84,6 +92,7 @@ namespace NorvesLib::Modules::AI
         Core::Container::VariableArray<BrainTargetView> m_TargetViews;
         size_t m_NextState = 0; ///< 走査中に手前の登録が外れたら、その分だけ戻す。
         BehaviorCalls m_BehaviorDepth;
+        Core::Container::VariableArray<Core::Container::TSharedPtr<AnimalBrainState>> m_PendingExits;
         bool m_bApplyingReloads = false;
         bool m_bReloadAllPending = false;
         bool m_bReloadAllNextStep = false;
