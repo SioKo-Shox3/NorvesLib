@@ -201,6 +201,14 @@ namespace NorvesLib::Core::Rendering
                           offsetof(DrawRecord, PreviousVertexAddress) == 48,
                       "VisibilityBuffer.glsl の uvec4 の並びと一致しなければならない");
 
+        /**
+         * @brief 記録番号で引く拡張頂点のアドレスのバイト数（uvec2 の x が下位 32 ビット、y が上位 32 ビット）
+         *
+         * アドレス A が 0 なら、その記録に拡張はない。頂点番号 n は位置を読むときと同じく
+         * インデックスの値に VertexBase を足した値で、対応する拡張頂点は A + 16 × n にある。
+         */
+        inline constexpr uint32_t EXTRA_VERTEX_ADDRESS_BYTES = 8;
+
         /** @brief 記録が表の行として使える形か（種類が決まっていて、三角形が 1 以上 128 以下） */
         constexpr bool IsValidRecord(const DrawRecord& record)
         {
@@ -324,6 +332,17 @@ namespace NorvesLib::Core::Rendering
             desc.Usage = RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::ShaderRead;
             desc.bCPUAccessible = false;
             desc.DebugName = "VisBuffer_DrawRecords";
+            return desc;
+        }
+
+        /** @brief 記録の表と同じ枠数で、拡張頂点のアドレスを格納する表（0 番を含む） */
+        inline RGBufferDesc MakeExtraVertexAddressTableBufferDesc(uint32_t slotCount)
+        {
+            RGBufferDesc desc;
+            desc.Size = static_cast<uint64_t>(slotCount < 1 ? 1 : slotCount) * EXTRA_VERTEX_ADDRESS_BYTES;
+            desc.Usage = RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::ShaderRead;
+            desc.bCPUAccessible = false;
+            desc.DebugName = "VisBuffer_ExtraVertexAddresses";
             return desc;
         }
     } // namespace VisibilityBuffer
