@@ -1,7 +1,8 @@
-﻿// 声ごとの遮蔽を予算内で評価し、音量とローパスを更新する。
+﻿// 声ごとの遮蔽を予算内で評価し、背後と遮蔽による高域の損失を一つのローパスに反映する。
 #pragma once
 
 #include "Audio/IAudioOcclusion.h"
+#include "Audio/ISoundSystem.h"
 #include "Container/VariableArray.h"
 
 namespace NorvesLib::Modules::Audio
@@ -43,6 +44,23 @@ namespace NorvesLib::Modules::Audio::Private
         void Reset();
 
     private:
+        struct ApplyState
+        {
+            VoiceAcousticParams Current; // 直近の送信値。再送待ちのときは失敗した送信の値。
+            bool bApplied = false;
+            bool bRetryApply = false;
+
+            [[nodiscard]] bool HasCurrent() const { return bApplied || bRetryApply; }
+        };
+
+        struct RearVoice
+        {
+            VoiceHandle Handle;
+            ApplyState Filter;
+            float RearLossDb = 0.0f;
+            bool bPresent = false;
+        };
+
         struct TrackedVoice
         {
             VoiceHandle Handle;
@@ -53,11 +71,12 @@ namespace NorvesLib::Modules::Audio::Private
             double RegisteredSeconds = 0.0; // 初回評価の待ち時間を数え始める登録時刻。
             double LastEvaluatedSeconds = 0.0;
             bool bEvaluated = false;
-            VoiceAcousticParams Target;
-            VoiceAcousticParams Current;
-            VoiceAcousticParams LastApplied;
-            bool bApplied = false;
-            bool bRetryApply = false;
+            float TargetGainDb = 0.0f;
+            float TargetHighFrequencyLossDb = 0.0f;
+            float SmoothedGainDb = 0.0f;
+            float SmoothedHighFrequencyLossDb = 0.0f;
+            float RearLossDb = 0.0f;
+            ApplyState Filter;
         };
 
         struct Candidate
@@ -67,17 +86,21 @@ namespace NorvesLib::Modules::Audio::Private
         };
 
         size_t FindVoice(VoiceHandle handle) const;
+        size_t FindRearVoice(VoiceHandle handle) const;
+        void UpdateRearLosses();
         // 評価の期限が来た声を予算内で選び、この更新のリスナー位置で評価し、評価した声の数を返す。
         size_t EvaluateDueVoices(const Core::Scene::AcousticTransmissionEvaluator& evaluator, const Math::Vector3& listener);
         // 音源からリスナーまでの経路を評価し、声の目標値を更新する。
         void EvaluateVoice(TrackedVoice& voice, const Core::Scene::AcousticTransmissionEvaluator& evaluator,
                            const Math::Vector3& listener);
-        void SmoothAndApply(IAudioService& service, double alpha);
+        void SmoothAndApply(IAudioService& service, const Core::Scene::AcousticTransmissionEvaluator* evaluator, double alpha);
 
         AudioOcclusionSettings m_Settings;
         AudioOcclusionDiagnostics m_Diagnostics;
         Core::Container::VariableArray<TrackedVoice> m_Voices;
         Core::Container::VariableArray<Candidate> m_Candidates;
+        Core::Container::VariableArray<AudioSpatialVoiceRecord> m_SpatialVoices;
+        Core::Container::VariableArray<RearVoice> m_RearVoices; // 遮蔽を追跡せず、背後の損失だけを反映する声。
         Math::Vector3 m_ExplicitListener;         // 呼び手が明示した位置。
         bool m_bExplicitListenerPending = false; // 明示位置が次の評価を待っているか。
         Math::Vector3 m_ResolvedListener;         // モジュールが解決した位置。
