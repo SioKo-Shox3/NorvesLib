@@ -11268,7 +11268,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G18-GR99-INPUT-REPLAY-P1-P1: シンボリックリンク・ハードリンク・短い名前で同じファイルを指すときも、状態の CSV で入力の記録・再生のファイルを上書きしない
-- status: todo
+- status: done
 - done-when: (1) `InputReplaySession.cpp` の `IsSameFilePath` は、今の正規化したパスの比較で一致すればそのまま同じファイルとみなす。一致しないときは、両方のパスを `CreateFileW` で開き、ファイルの実体を比べる。開くときは、要求する権限を属性の読み取りだけ(`FILE_READ_ATTRIBUTES`)にし、読み・書き・削除の共有をすべて許し、`FILE_FLAG_BACKUP_SEMANTICS` を付ける。リンクの先はたどる。実体の比較には、ボリュームの通し番号とファイルの番号を使う(`GetFileInformationByHandle` または `GetFileInformationByHandleEx(FileIdInfo)`)。この比較が一致しても同じファイルとみなす。どちらかのファイルが無い、または開けないときは、パスの比較の結果だけで決める。今の実装は `ToNativePath`(`GetFullPathNameW`)と `CompareStringOrdinal` で文字列を比べるだけで、リンクをたどらない。そのため、`--input-replay=link.nvinput --state-trace=a.nvinput`(`link.nvinput` は `a.nvinput` へのリンク)と指定すると、`StateTraceWriter::Open` が `a.nvinput` を消して CSV で上書きする。(2) `--input-record` との比較も同じ関数を使う。記録のファイルは `InputRecorder::Begin` の後に在るので、実体の比較が効く。(3) `Docs/Architecture/Determinism.md:85` の説明に、シンボリックリンク・ハードリンク・短い名前で同じファイルを指す場合も見分けることを足す。(4) Game の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
@@ -11299,3 +11299,12 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR66-TRACKS
 
 確かめた内容: タスクのブランチの `GameCutsceneHost.cpp`(287 行からの `CaptureActorState` と 358 行からの `RestoreActorState`)は、借りる前の値をカットごとのホストの `m_Actors` に保存し、終わりにその値へ戻しています。そのため、後から借りたカットは前のカットが動かした値(剛体の種別なら Kinematic)を保存します。先のカットが先に終わると、最後に後のカットがその途中の値へ戻してしまいます。`ActorBinding::ReturnAll` は、onEnd が restore・keep・hide のときと中断のときに `RestoreActorState` を、destroy のときに `DestroyActor` を呼びます。どの返し方でもホストが返却を数えられるので、修正は Game/Cutscene の中で済みます。元のタスクの done-when はこの修正を「この項目に含めない」と外しています。共有の作りは元のタスクのブランチにある `CutsceneAnimationBorrows` に合わせるので、元のタスクを前提にしました。
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1: 地表の傾きに沿わせる設定の Foliage の種で、当たり判定とナビの足跡を描画と同じ直立の向きにする
+- status: todo
+- done-when: Foliage の種は、描画でヨー回転だけを使い、地表の傾きを使いません(`Library/Core/Private/Scatter/ScatterSystem.cpp` の `BuildFoliageUnit` は `instance.Yaw = value.YawRadians` だけを渡す)。一方、当たり判定とナビの足跡は、地表の傾きを含む `InstanceRotation(value, species.SlopeFollow)` をそのまま使っています。ずれているのは次の 2 か所です。(1) `ScatterSystem.cpp` で当たり判定の個体の変換を作る所(941〜946 行付近)。(2) `Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp` の `AppendNavScatterFootprints` で足跡の変換を作る所(120〜124 行付近)。この 2 か所で、`RenderPath == Foliage` の種は `slope_follow` を無視して、傾きのないヨー回転だけを使う(`InstanceRotation(value, 0.0f)` と同じ回転)。Mega の種は今のまま、傾きを含む回転の共役を使う。描画に渡す回転は Foliage も Mega も変えないので、見た目は変わらない。コードを追って次の 2 点を確かめる。(a) `height_mode=terrain`・`render_path=foliage`・`slope_follow=1` の種で、法線が 30° 傾いた地点・ヨー 0・倍率 s の個体の場合、局所座標 `[0, 1, 0]` を中心にした衝突球の中心が、当たり判定でもナビの足跡でも個体の位置の真上 `(0, s, 0)` になる。(b) `slope_follow` が 0 でない Mega の種(例: `grassland.forest.placement.json` の `forest_rock`)では、描画・当たり判定・ナビの足跡の 3 か所が今と同じ回転のまま。加えて、Debug で Game と AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Scatter/ScatterSystem.cpp, Library/Modules/AI/Private/AI/Navigation/NavStaticFootprints.cpp
+- effort: high
+- after: G8-GR17-ENEMY-COMPONENT-P2-P3-P1
+- from: G8-GR17-ENEMY-COMPONENT-P2-P3-P1

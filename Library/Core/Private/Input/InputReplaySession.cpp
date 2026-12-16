@@ -6,6 +6,7 @@
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformProcess.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 #include <Windows.h>
@@ -14,6 +15,8 @@ namespace NorvesLib::Core::Input
 {
     namespace
     {
+        // リンクや短い名前でも同じファイルを見分けるため、パスが異なるときは実体の識別子を比べる。
+        // ファイルを開けない場合や識別子を取得できない場合は、パスの比較だけで判断する。
         bool IsSameFilePath(const Container::String& a, const Container::String& b)
         {
             Container::WideString nativeA;
@@ -22,7 +25,56 @@ namespace NorvesLib::Core::Input
             {
                 return a == b;
             }
-            return CompareStringOrdinal(nativeA.c_str(), -1, nativeB.c_str(), -1, TRUE) == CSTR_EQUAL;
+            if (CompareStringOrdinal(nativeA.c_str(), -1, nativeB.c_str(), -1, TRUE) == CSTR_EQUAL)
+            {
+                return true;
+            }
+
+            struct FileHandle
+            {
+                HANDLE Value;
+
+                explicit FileHandle(const Container::WideString& path)
+                    : Value(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr))
+                {
+                }
+
+                FileHandle(const FileHandle&) = delete;
+                FileHandle& operator=(const FileHandle&) = delete;
+
+                ~FileHandle()
+                {
+                    if (Value != INVALID_HANDLE_VALUE)
+                    {
+                        CloseHandle(Value);
+                    }
+                }
+            };
+
+            const FileHandle fileA(nativeA);
+            const FileHandle fileB(nativeB);
+            if (fileA.Value == INVALID_HANDLE_VALUE || fileB.Value == INVALID_HANDLE_VALUE)
+            {
+                return false;
+            }
+
+            FILE_ID_INFO idA{};
+            FILE_ID_INFO idB{};
+            if (GetFileInformationByHandleEx(fileA.Value, FileIdInfo, &idA, sizeof(idA)) &&
+                GetFileInformationByHandleEx(fileB.Value, FileIdInfo, &idB, sizeof(idB)))
+            {
+                return idA.VolumeSerialNumber == idB.VolumeSerialNumber &&
+                       std::memcmp(&idA.FileId, &idB.FileId, sizeof(idA.FileId)) == 0;
+            }
+
+            BY_HANDLE_FILE_INFORMATION infoA{};
+            BY_HANDLE_FILE_INFORMATION infoB{};
+            return GetFileInformationByHandle(fileA.Value, &infoA) &&
+                   GetFileInformationByHandle(fileB.Value, &infoB) &&
+                   infoA.dwVolumeSerialNumber == infoB.dwVolumeSerialNumber &&
+                   infoA.nFileIndexHigh == infoB.nFileIndexHigh &&
+                   infoA.nFileIndexLow == infoB.nFileIndexLow;
         }
 
         // 実行ファイルの大きさと更新時刻が両方取れたときだけ、ビルドの識別に使う。
