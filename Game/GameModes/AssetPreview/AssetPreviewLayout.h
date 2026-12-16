@@ -17,12 +17,18 @@ namespace Game::GameModes
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> SkeletalPaths;
         NorvesLib::Core::Container::String ClipName; // 空なら bind の姿勢。
         float TimeSeconds = -1.0f; // 負なら時刻指定なし。
+        // --asset-preview-turntable=<度/秒> は全資産に共通の Y 軸まわりの初速。負なら逆回り、0 なら停止。
+        float TurntableDegreesPerSecond = 0.0f;
+        bool bTurntableSpecified = false; // 0 の指定と未指定を区別する。
+        // --asset-preview-skeleton-lines は骨格つき資産の骨格の線を起動時から表示する。
+        bool bSkeletonLines = false;
 
         /// いずれかの引数が指定されているかを返す。
         bool HasAny() const noexcept;
     };
 
     inline constexpr float kAssetPreviewMaxTimeSeconds = 100000.0f;
+    inline constexpr float kAssetPreviewMaxTurntableDegreesPerSecond = 3600.0f;
 
     /// 資産プレビュー用の接頭辞を持つ引数かを返す。
     bool IsAssetPreviewOption(const NorvesLib::Core::Container::String& argument);

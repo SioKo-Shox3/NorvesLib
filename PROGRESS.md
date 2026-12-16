@@ -16619,3 +16619,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` と `--state-trace` に同じ書き込み可能なファイルを指定し、`--state-trace-entities=@active-camera` を併用すると、読み込み済みの入力記録を削除して CSV で上書きします（`InputReplaySession.cpp:180–182`、`StateTraceWriter.cpp:141–145`、`InputReplayFile.cpp:671–680`）。
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` に存在しないファイル、`--input-record` に既存の記録ファイルを指定すると、再生の読み込み失敗後に既存の記録が上書きされます。`InputReplaySession.cpp:150–174` の分岐が、両方を指定した場合は記録しないとする `Determinism.md:83` の仕様と一致しません。
 - U1 GPU の要らない純関数（骨格の線の組・数の集計・制約の違反・チャンネルの行列・調整値の group の選別）: 着地(直し 0 回)
+- U2 起動引数 --asset-preview-turntable と --asset-preview-skeleton-lines: 着地(直し 0 回)

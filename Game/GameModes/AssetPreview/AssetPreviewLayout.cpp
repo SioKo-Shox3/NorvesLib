@@ -20,6 +20,8 @@ namespace Game::GameModes
         constexpr const TCHAR* kSkeletalOption = TEXT("--asset-preview-skeletal=");
         constexpr const TCHAR* kClipOption = TEXT("--asset-preview-clip=");
         constexpr const TCHAR* kTimeOption = TEXT("--asset-preview-time=");
+        constexpr const TCHAR* kTurntableOption = TEXT("--asset-preview-turntable=");
+        constexpr const TCHAR* kSkeletonLinesOption = TEXT("--asset-preview-skeleton-lines");
 
         bool HasPrefix(const String& text, const TCHAR* prefix, size_t& outLength)
         {
@@ -108,7 +110,7 @@ namespace Game::GameModes
             return false;
         }
 
-        bool TryParseTime(const String& text, float& outTime)
+        bool TryParseFiniteFloat(const String& text, float& outValue)
         {
             VariableArray<char> buffer;
             buffer.reserve(text.size() + 1);
@@ -123,16 +125,26 @@ namespace Game::GameModes
             buffer.push_back('\0');
 
             char* end = nullptr;
-            const float time = std::strtof(buffer.data(), &end);
-            if (end == buffer.data() || end != buffer.data() + text.size() || !std::isfinite(time) ||
-                time < 0.0f || time > kAssetPreviewMaxTimeSeconds)
+            const float value = std::strtof(buffer.data(), &end);
+            if (end == buffer.data() || end != buffer.data() + text.size() || !std::isfinite(value))
+            {
+                return false;
+            }
+            outValue = value;
+            return true;
+        }
+
+        bool TryParseTime(const String& text, float& outTime)
+        {
+            float time = 0.0f;
+            if (!TryParseFiniteFloat(text, time) || time < 0.0f || time > kAssetPreviewMaxTimeSeconds)
             {
                 return false;
             }
             // 負の極小値が float の負のゼロへ丸められても、負の時刻として拒否する。
             if (time == 0.0f && std::signbit(time))
             {
-                const char* digit = buffer.data();
+                const TCHAR* digit = text.c_str();
                 while (*digit != '\0' && *digit != '-')
                 {
                     ++digit;
@@ -172,7 +184,8 @@ namespace Game::GameModes
 
     bool AssetPreviewArguments::HasAny() const noexcept
     {
-        return !ModelPaths.empty() || !SkeletalPaths.empty() || !ClipName.empty() || TimeSeconds >= 0.0f;
+        return !ModelPaths.empty() || !SkeletalPaths.empty() || !ClipName.empty() || TimeSeconds >= 0.0f ||
+               bTurntableSpecified || bSkeletonLines;
     }
 
     bool IsAssetPreviewOption(const String& argument)
@@ -251,6 +264,31 @@ namespace Game::GameModes
                 }
                 timeArgument = argument;
                 bHasTime = true;
+            }
+            else if (TryStripPrefix(argument, kTurntableOption, value))
+            {
+                if (parsed.bTurntableSpecified)
+                {
+                    return FailArgument(argument, TEXT("回転速度の指定が重複しています"), outError);
+                }
+                if (IsBlank(value) || !TryParseFiniteFloat(value, parsed.TurntableDegreesPerSecond) ||
+                    std::abs(parsed.TurntableDegreesPerSecond) > kAssetPreviewMaxTurntableDegreesPerSecond)
+                {
+                    return FailArgument(argument, TEXT("回転速度は -3600 以上 3600 以下の有限な数で指定してください"), outError);
+                }
+                parsed.bTurntableSpecified = true;
+            }
+            else if (argument == kSkeletonLinesOption)
+            {
+                if (parsed.bSkeletonLines)
+                {
+                    return FailArgument(argument, TEXT("骨格の線の指定が重複しています"), outError);
+                }
+                parsed.bSkeletonLines = true;
+            }
+            else if (TryStripPrefix(argument, kSkeletonLinesOption, value) && !value.empty() && value[0] == '=')
+            {
+                return FailArgument(argument, TEXT("骨格の線は値を付けずに指定してください"), outError);
             }
             else
             {
