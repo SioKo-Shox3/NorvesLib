@@ -17193,3 +17193,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `BrainStep.cpp` の `ReadTargetMemory` は、同じ ObjectId の記憶をすべて見て、SinceSeconds が最も小さい記憶から位置・SinceSeconds を取り、Awareness は最大値を使う。SinceSeconds が等しいときは位置を持つ記憶、次に並び順で先の記憶を選ぶので、記憶が 1 件の対象では以前と同じ値になる。コライダーを外した直後は新しい id の記憶だけが SinceSeconds 0 になる(`AwarenessIntegrator.cpp` 104〜111 行)ので、視界内の対象では取り外し後の新しい位置を読む。Debug の Game のビルドが通った(exit=0)。
 - Next: ランナーが回す評価者の判定を待つ。
 - Notes: 人が見るときは、視界内の対象から唯一のコライダーを外して動かし、追跡する個体が古い位置ではなく新しい位置へ向かうかを見る。
+
+- U1 配送中の UpdateAnimation を通し番号の加算より前に断る: 着地(直し 0 回)
+- U2 AudioFlow.md の重複の判定の節を配送中の規則に直す: 着地(直し 0 回)
+
+### G16-GR75-REAL-INPUTS-P2（2026-12-16、run 20261216-213057 の反復 1）
+- Done: `AnimatorComponent::UpdateAnimation` の先頭で、Animator が出来事を配送している間（`m_Instance.Events().IsDispatching()`）なら、`InvalidateRootMotionFrame` と通し番号（`m_RootMotionFrame.UpdateSerial`）の加算より前に `false` を返すようにした。`m_RootMotionFrame` と `m_Step` は書き換えない。配送中に別の購読者が `UpdateAnimation(0)` を呼んでも通し番号が変わらないので、足音の部品は同じ脚・同じ `Batch`・同じ `OffsetSeconds` の 2 件目の印を重複として捨て、`FootfallEvent` を 1 回だけ送る。`Docs/Architecture/AudioFlow.md` の重複の判定の節を、配送中の `UpdateAnimation` は断られて通し番号が変わらない規則に書き直した。
+- 完了条件との対: (1) 上の早期の `return false`（`AnimatorComponent.cpp` の `UpdateAnimation` の先頭）。(2) 配送していないときの分岐（資源の欠け・不正な dt で断るときの通し番号の加算を含む）と `SetFrozen`・`SetGraph`・`Detach` は変えていない。(3) 上の文書の変更。(4) 下の確かめ。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 6c6510d で終了コード 0。`AnimatorComponent.cpp` のコンパイルと `Game.exe` のリンクの行を出力で確かめた。`error`・`FAILED` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS-P2.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでもこの変更の動きは確かめられない。四足を出す GameMode ができたら、接地の印の配送中に Animator を更新する処理があっても、足音が接地ごとに 1 回だけ鳴るかを聴く。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 配送中に呼ばれた `UpdateAnimation` は溜めた時間を進めず断られるので、その呼び出しで渡した dt は捨てられる（`AdvanceTime` のように後へ持ち越さない）。
