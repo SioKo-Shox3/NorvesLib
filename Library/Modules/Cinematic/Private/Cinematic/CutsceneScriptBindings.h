@@ -22,7 +22,9 @@ namespace NorvesLib::Modules::Cinematic
     };
 
     /// AngelScript に CutsceneHandle と PlayCutscene を登録する。
-    /// 再生要求はモードの Enter で再生中になり、Leave または Enter の失敗で終了する。
+    /// 再生要求はモードの Enter で再生中になる。
+    /// プレイヤーが再生を終えた時点で、モードの Pop を待たずに終了と答える。
+    /// Enter に失敗したときや、モードの Leave 時と破棄時にも終了を記録する。
     /// モード自体の生成に失敗すると Enter が呼ばれず、要求は開始待ちのまま残る。
     void RegisterCutsceneScriptBindings(Core::IScriptBindingRegistry& registry, CutsceneScriptBindingState& state);
 } // namespace NorvesLib::Modules::Cinematic

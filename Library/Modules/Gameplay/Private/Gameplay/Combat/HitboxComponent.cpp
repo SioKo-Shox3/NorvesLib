@@ -253,6 +253,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
         m_HitRecords.clear();
         m_WindowToken = 0;
         m_bAnimationWindow = false;
+        m_DeferredEnd = EDeferredEnd::None;
+        m_WindowPausedSeconds = 0.0;
+        m_DeferredEndRemainingSeconds = 0.0;
     }
 
     bool HitboxComponent::BindAnimator(Core::Component::AnimatorComponent* animator)
@@ -344,7 +347,19 @@ namespace NorvesLib::Modules::Gameplay::Combat
         else if (event.Kind == Core::Animation::AnimEventKind::End &&
                  m_bAnimationWindow && event.WindowToken == m_WindowToken)
         {
-            EndAttack();
+            auto* owner = GetOwner();
+            auto* world = owner != nullptr ? owner->GetWorld() : nullptr;
+            auto* module = world != nullptr ? GameplayModule::FindBoundModule(*world) : nullptr;
+            if (module == nullptr || !module->IsEnemyAttackPaused(owner))
+            {
+                EndAttack();
+            }
+            else if (m_DeferredEnd == EDeferredEnd::None)
+            {
+                m_DeferredEndRemainingSeconds = m_WindowPausedSeconds;
+                m_DeferredEnd = m_WindowPausedSeconds > 0.0
+                    ? EDeferredEnd::EvaluateRemaining : EDeferredEnd::CloseOnResume;
+            }
         }
     }
 } // namespace NorvesLib::Modules::Gameplay::Combat

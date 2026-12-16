@@ -67,6 +67,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
 
         /// Initialize / BeginPlay で同じ Entity の Animator を探す。
         /// 後から Animator を足した場合は明示的に呼ぶ。nullptr は購読解除。
+        /// 敵の攻撃判定を止めている間に End が届いても、区間は開いたままにする。
+        /// 再開後は停止してから End が届くまでの時間だけ評価し、区間を閉じる。
         bool BindAnimator(Core::Component::AnimatorComponent* animator);
 
         Core::MulticastDelegate<const CombatHitEvent&> OnHit;
@@ -78,6 +80,12 @@ namespace NorvesLib::Modules::Gameplay::Combat
             uint64_t VictimActorId = 0;
             uint32_t PartId = 0;
             double LastHitTime = 0.0;
+        };
+        enum class EDeferredEnd : uint8_t
+        {
+            None,
+            CloseOnResume,
+            EvaluateRemaining
         };
         struct AnimatorSubscription
         {
@@ -120,5 +128,11 @@ namespace NorvesLib::Modules::Gameplay::Combat
         Core::Delegate<void, const Core::Animation::AnimEventInfo&> m_AnimatorCallback;
         uint64_t m_WindowToken = 0;
         bool m_bAnimationWindow = false;
+        // 停止中に受け取った Animator の End を再開時にどう扱うか。
+        EDeferredEnd m_DeferredEnd = EDeferredEnd::None;
+        // 今回の停止でこの区間の評価を止めていた時間。
+        double m_WindowPausedSeconds = 0.0;
+        // 停止してから最初の End が届くまでの時間のうち、再開後にまだ評価していない分。
+        double m_DeferredEndRemainingSeconds = 0.0;
     };
 } // namespace NorvesLib::Modules::Gameplay::Combat

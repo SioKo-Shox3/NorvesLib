@@ -441,7 +441,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
                                  IsUsableEntity(owner) && IsUsableEntity(binding);
             if (bPaused)
             {
-                // 姿勢は更新し、区間の残り時間と再ヒットまでの時間だけを保つ。
+                // 姿勢は更新し、区間の寿命と再ヒットまでの時間は進めない。
+                // 停止中に End が届いたときに備えて、今回の停止時間を積算する。
+                hitbox->m_WindowPausedSeconds += elapsed;
                 hitbox->m_WindowOpenedAt += elapsed;
                 for (auto& record : hitbox->m_HitRecords)
                 {
@@ -450,10 +452,19 @@ namespace NorvesLib::Modules::Gameplay::Combat
             }
             else if (hitbox->m_bWindowOpen)
             {
+                hitbox->m_WindowPausedSeconds = 0.0;
+                // End が届いた時点で残りがなければ、再開したフレームで時間が進まなくても閉じる。
+                bool bAnimationEnded = hitbox->m_DeferredEnd == HitboxComponent::EDeferredEnd::CloseOnResume;
+                if (hitbox->m_DeferredEnd == HitboxComponent::EDeferredEnd::EvaluateRemaining)
+                {
+                    // 残りをちょうど使い切るフレームも評価する。
+                    hitbox->m_DeferredEndRemainingSeconds -= elapsed;
+                    bAnimationEnded = hitbox->m_DeferredEndRemainingSeconds < -kRehitTimeToleranceSeconds;
+                }
                 const bool bHasProfile = Core::Container::IsValid(hitbox->m_Profile);
                 const bool bExpired = bHasProfile && hitbox->m_Profile->MaxDurationSeconds > 0.0f &&
                     m_WorldTime - hitbox->m_WindowOpenedAt > hitbox->m_Profile->MaxDurationSeconds;
-                if (!bUsable || !bHasProfile || bExpired)
+                if (!bUsable || !bHasProfile || bExpired || bAnimationEnded)
                 {
                     hitbox->ResetWindow();
                 }
