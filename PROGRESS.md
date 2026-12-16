@@ -16922,3 +16922,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Grassland でインポスターで描かれる個体(遠くの木や岩)の向きと陰影が、近くのメッシュ描画に切り替わる前後で揃っていること。
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+- U1 散布の当たり判定とナビの足跡の回転を描画と同じ共役にそろえる: 着地(直し 0 回)

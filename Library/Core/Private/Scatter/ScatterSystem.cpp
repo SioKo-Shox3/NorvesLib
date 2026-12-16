@@ -386,7 +386,7 @@ namespace NorvesLib::Core::Scatter
                     instance.Position = Math::Vector3(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                                      static_cast<float>(value.PositionZ));
                     // 従来の描画の向きを保つため、描画の個体には InstanceRotation の共役（同じ軸で逆に回す回転）を使う。
-                    // 当たり判定は InstanceRotation をそのまま使うので、描画とは逆回りになる。
+                    // 当たり判定とナビの足跡にも同じ共役を使い、描画と向きをそろえる。
                     instance.Rotation = Math::QuaternionUtils::Conjugate(InstanceRotation(value, source.SlopeFollow));
                     instance.Scale = Math::Vector3(value.Scale, value.Scale, value.Scale);
                     instance.MeshIndex = 0;
@@ -936,7 +936,10 @@ namespace NorvesLib::Core::Scatter
                                              static_cast<float>(value.PositionZ));
                 const Math::Vector3 scale(value.Scale, value.Scale, value.Scale);
                 m_ColliderInstances.push_back({
-                    Math::Transform(position, InstanceRotation(value, data.Species[speciesIndex].SlopeFollow), scale),
+                    Math::Transform(position,
+                                    Math::QuaternionUtils::Conjugate(
+                                        InstanceRotation(value, data.Species[speciesIndex].SlopeFollow)),
+                                    scale),
                     static_cast<uint32_t>(instanceIndex)});
             }
         }

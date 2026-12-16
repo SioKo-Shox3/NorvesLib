@@ -2,6 +2,7 @@
 #include "AI/Navigation/NavStaticFootprints.h"
 
 #include "Asset/CookedScatterFormat.h"
+#include "Math/QuaternionUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,7 +116,10 @@ namespace NorvesLib::Modules::AI
                     }
                     const Vector3 position(static_cast<float>(value.PositionX), static_cast<float>(value.PositionY),
                                            static_cast<float>(value.PositionZ));
-                    const Math::Transform instance(position, InstanceRotation(value, species.SlopeFollow),
+                    // ScatterSystem の描画と同じ共役を使い、足跡の向きをそろえる。
+                    const Math::Transform instance(position,
+                                                   Math::QuaternionUtils::Conjugate(
+                                                       InstanceRotation(value, species.SlopeFollow)),
                                                    {value.Scale, value.Scale, value.Scale});
                     for (const auto& shape : shapes)
                     {
