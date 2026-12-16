@@ -1,4 +1,5 @@
 ﻿#include "Rendering/RenderExtension/RenderExtension.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/View.h"
 #include "Rendering/PostProcessStack.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
@@ -38,6 +39,9 @@ namespace NorvesLib::Core::Rendering
                     m_bInitializationAttempted = true;
                     try
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(m_Pass->GetName());
+#endif
                         if (!m_Pass->Initialize(context))
                         {
                             Fail("Initialize");
@@ -692,6 +696,9 @@ namespace NorvesLib::Core::Rendering
                 slot.bInitializationAttempted = true;
                 try
                 {
+#if NORVES_BUILD_DEVELOPMENT
+                    ShaderLoadOwnerScope ownerScope(slot.Pass->GetName());
+#endif
                     if (!slot.Pass->Initialize(context))
                     {
                         slot.Fail("Initialize");

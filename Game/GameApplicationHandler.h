@@ -43,6 +43,7 @@
 #if defined(NORVES_ENABLE_IMGUI)
 #include "Debug/DebugVisImGuiView.h"
 #include "Debug/EngineStatsImGuiView.h"
+#include "Debug/TuningImGuiView.h"
 #include "Gameplay/Level/LevelEditView.h"
 #include "Pause/PauseMenuView.h"
 #endif
@@ -466,6 +467,8 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         bool m_bDebugVisImGuiViewRegistered = false;
         Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
+        bool m_bTuningImGuiViewRegistered = false;
+        Game::Debug::TuningImGuiView m_TuningImGuiView;
 #endif
         bool m_bLevelEditViewRegistered = false;
         Game::LevelEdit::LevelEditView m_LevelEditView;

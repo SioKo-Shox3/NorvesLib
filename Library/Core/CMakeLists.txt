@@ -235,6 +235,7 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
     Private/Ecs/EcsTypes.cpp
@@ -654,6 +655,11 @@ set(PRIVATE_SOURCES
     Private/Input/InputBindingSet.cpp
     Private/Input/InputBindingJson.cpp
     Private/Input/InputBindingPersistence.cpp
+    Private/Input/InputReplayFile.cpp
+    Private/Input/InputRecorder.cpp
+    Private/Input/InputReplayPlayer.cpp
+    Private/Input/StateTraceWriter.cpp
+    Private/Input/InputReplaySession.cpp
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
@@ -750,6 +756,7 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h

@@ -1603,10 +1603,7 @@ namespace Game::GameModes
                         record.Position[0] = instance.Position.x;
                         record.Position[1] = instance.Position.y;
                         record.Position[2] = instance.Position.z;
-                        record.Rotation[0] = instance.Rotation.x;
-                        record.Rotation[1] = instance.Rotation.y;
-                        record.Rotation[2] = instance.Rotation.z;
-                        record.Rotation[3] = instance.Rotation.w;
+                        record.Rotation = instance.Rotation;
                         record.Scale[0] = instance.Scale.x;
                         record.Scale[1] = instance.Scale.y;
                         record.Scale[2] = instance.Scale.z;
@@ -1801,18 +1798,14 @@ namespace Game::GameModes
                     record.Position[0] = placement.Position.x;
                     record.Position[1] = placement.Position.y;
                     record.Position[2] = placement.Position.z;
-                    record.Rotation[0] = placement.Rotation.x;
-                    record.Rotation[1] = placement.Rotation.y;
-                    record.Rotation[2] = placement.Rotation.z;
-                    record.Rotation[3] = placement.Rotation.w;
+                    record.Rotation = placement.Rotation;
                     record.Scale[0] = record.Scale[1] = record.Scale[2] = placement.Scale;
                     record.bCastShadow = true;
                     assembly.PropExport.Placements.push_back(std::move(record));
                 }
 
-                // Entity の行ベクトルのワールド行列は、ローカルの向きを四元数の標準の回転の逆（共役の回転）で写す
+                // Entity と同じ回転で標本をワールドに移し、位置の範囲と地面に埋まる割合を求める。
                 const NorvesLib::Math::Quaternion &q = placement.Rotation;
-                const NorvesLib::Math::Quaternion toWorld(-q.x, -q.y, -q.z, q.w);
                 NorvesLib::Math::Vector3 lo(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
                                             std::numeric_limits<float>::max());
                 NorvesLib::Math::Vector3 hi(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
@@ -1821,7 +1814,7 @@ namespace Game::GameModes
                 const VariableArray<NorvesLib::Math::Vector3> &points = assembly.CliffScanPoints[placement.AssetIndex];
                 for (const NorvesLib::Math::Vector3 &local : points)
                 {
-                    const NorvesLib::Math::Vector3 rotated = toWorld * local;
+                    const NorvesLib::Math::Vector3 rotated = q * local;
                     const NorvesLib::Math::Vector3 world(placement.Position.x + rotated.x * placement.Scale,
                                                          placement.Position.y + rotated.y * placement.Scale,
                                                          placement.Position.z + rotated.z * placement.Scale);
@@ -1832,11 +1825,12 @@ namespace Game::GameModes
                         ++inside;
                     }
                 }
+                // 配置表と照合できるよう、四元数は配置表の値（Entity に置く回転の共役）を出す。
                 LOG_INFO_F("WASTELAND_CLIFF_SCAN_PLACEMENT name=%s asset=%s x=%.3f y=%.3f z=%.3f qx=%.6f qy=%.6f qz=%.6f "
                            "qw=%.6f scale=%.4f min=%.2f,%.2f,%.2f max=%.2f,%.2f,%.2f inside=%.3f samples=%zu",
                            placement.Name.c_str(), spec.Id.c_str(), static_cast<double>(placement.Position.x),
                            static_cast<double>(placement.Position.y), static_cast<double>(placement.Position.z),
-                           static_cast<double>(q.x), static_cast<double>(q.y), static_cast<double>(q.z),
+                           static_cast<double>(-q.x), static_cast<double>(-q.y), static_cast<double>(-q.z),
                            static_cast<double>(q.w), static_cast<double>(placement.Scale), static_cast<double>(lo.x),
                            static_cast<double>(lo.y), static_cast<double>(lo.z), static_cast<double>(hi.x),
                            static_cast<double>(hi.y), static_cast<double>(hi.z),
@@ -1920,7 +1914,7 @@ namespace Game::GameModes
                 {
                     continue;
                 }
-                const NorvesLib::Math::Quaternion rotation(NorvesLib::Math::Vector3(0.0f, 1.0f, 0.0f), placement.Yaw);
+                const NorvesLib::Math::Quaternion rotation(NorvesLib::Math::Vector3(0.0f, 1.0f, 0.0f), -placement.Yaw);
                 object->SetPosition(placement.X, placement.Y, placement.Z);
                 object->SetScale(placement.Scale, placement.Scale, placement.Scale);
                 object->SetRotation(rotation);
@@ -1934,10 +1928,7 @@ namespace Game::GameModes
                     record.Position[0] = placement.X;
                     record.Position[1] = placement.Y;
                     record.Position[2] = placement.Z;
-                    record.Rotation[0] = rotation.x;
-                    record.Rotation[1] = rotation.y;
-                    record.Rotation[2] = rotation.z;
-                    record.Rotation[3] = rotation.w;
+                    record.Rotation = rotation;
                     record.Scale[0] = record.Scale[1] = record.Scale[2] = placement.Scale;
                     record.bCastShadow = WastelandNightLights::CastsShadow(placement.Kind);
                     assembly.PropExport.Placements.push_back(std::move(record));
@@ -1993,8 +1984,9 @@ namespace Game::GameModes
             }
             // 建物の最下点の高さと、その位置の地形の高さ（最下点が地面より下 = 埋まっている）を確かめられるよう出す（置いた建物だけ）。
             // 続く WASTELAND_BUILDING_PLACEMENT は正解の絵（Scripts/Terrain/BlenderReference.py --building）が同じ glTF を同じ配置で
-            // 置くための値: Entity の位置[m]・Y 軸まわりの回転[rad]（ローカルの (x, z) をワールドの
-            // (x cos − z sin, z cos + x sin) へ写す。WastelandLayout.cpp の RotateXZ）・一様な拡大率
+            // 置くための値。Entity の位置[m]・配置表の Yaw[rad]（ローカルの (x, z) をワールドの
+            // (x cos − z sin, z cos + x sin) へ写す。WastelandLayout.cpp の RotateXZ）・一様な拡大率を出す。
+            // Entity の Y 軸まわりの回転には、配置表の Yaw の符号を反転した値を置く。
             bool bReferenceBuildingPlaced = false;
             for (const Layout::PropPlacement &placement : placements)
             {

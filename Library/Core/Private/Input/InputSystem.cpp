@@ -7,6 +7,71 @@
 namespace NorvesLib::Core::Input
 {
 
+    namespace
+    {
+        // 早期リターンや配送先の例外でも、注入の深さを元に戻す。
+        class ScopedInjectionDepth
+        {
+        public:
+            explicit ScopedInjectionDepth(uint32_t& depth) noexcept : m_Depth(depth)
+            {
+                ++m_Depth;
+            }
+            ~ScopedInjectionDepth() noexcept
+            {
+                --m_Depth;
+            }
+            ScopedInjectionDepth(const ScopedInjectionDepth&) = delete;
+            ScopedInjectionDepth& operator=(const ScopedInjectionDepth&) = delete;
+
+        private:
+            uint32_t& m_Depth;
+        };
+    }
+
+    InputSystem::ScopedReplayInjection::ScopedReplayInjection(InputSystem& system) noexcept : m_System(system)
+    {
+        ++m_System.m_ReplayInjectionDepth;
+    }
+
+    InputSystem::ScopedReplayInjection::~ScopedReplayInjection() noexcept
+    {
+        --m_System.m_ReplayInjectionDepth;
+    }
+
+    void InputSystem::SetInjectionObserver(IInputInjectionObserver* observer) noexcept
+    {
+        m_InjectionObserver = observer;
+    }
+
+    IInputInjectionObserver* InputSystem::GetInjectionObserver() const noexcept
+    {
+        return m_InjectionObserver;
+    }
+
+    void InputSystem::SetLiveInputBlocked(bool blocked) noexcept
+    {
+        if (m_bLiveInputBlocked && !blocked)
+        {
+            m_GamepadRebaselineMask = static_cast<uint8_t>((1u << GamepadSlotCount) - 1u);
+            m_State.ResetAbsoluteMouseTracking();
+        }
+        m_bLiveInputBlocked = blocked;
+        m_bLiveEscapePressed = false;
+    }
+
+    bool InputSystem::IsLiveInputBlocked() const noexcept
+    {
+        return m_bLiveInputBlocked;
+    }
+
+    bool InputSystem::ConsumeLiveEscapePressed() noexcept
+    {
+        const bool bPressed = m_bLiveEscapePressed;
+        m_bLiveEscapePressed = false;
+        return bPressed;
+    }
+
     void InputSystem::BeginFrame()
     {
         const double time = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -77,6 +142,24 @@ namespace NorvesLib::Core::Input
 
     void InputSystem::InjectKeyEvent(KeyCode code, InputAction action)
     {
+        if (ShouldBlockLiveInput())
+        {
+            if (code != KeyCode::Escape)
+            {
+                return;
+            }
+            // 再生した Esc や入れ子の Esc では、再生を停止しない。
+            if (action == InputAction::Pressed)
+            {
+                m_bLiveEscapePressed = true;
+            }
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnKeyInjected(code, action);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         // 状態を更新
         const bool bWasDown = m_State.IsKeyDown(code);
         bool bDown = (action == InputAction::Pressed || action == InputAction::Repeat);
@@ -98,6 +181,16 @@ namespace NorvesLib::Core::Input
 
     void InputSystem::InjectMouseButton(MouseButton button, InputAction action, float x, float y)
     {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnMouseButtonInjected(button, action, x, y);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         // 状態を更新
         const bool bWasDown = m_State.IsMouseButtonDown(button);
         bool bDown = (action == InputAction::Pressed);
@@ -121,6 +214,16 @@ namespace NorvesLib::Core::Input
 
     void InputSystem::InjectMouseMove(float x, float y, bool accumulateDelta)
     {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnMouseMoveInjected(x, y, accumulateDelta);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         if (!std::isfinite(x) || !std::isfinite(y)) return;
         // 正本の初回再基準化と同じdeltaを通知する。
         const auto previous = m_State.GetMouseState();
@@ -144,12 +247,36 @@ namespace NorvesLib::Core::Input
         }
     }
 
+    void InputSystem::ResetAbsoluteMouseTracking()
+    {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnAbsoluteMouseTrackingResetInjected();
+        }
+        m_State.ResetAbsoluteMouseTracking();
+    }
+
     void InputSystem::InjectMouseScroll(float delta)
     {
         (void)InjectMouseScrollAxes(delta, 0.0f);
     }
     bool InputSystem::InjectMouseScrollAxes(float vertical, float horizontal)
     {
+        if (ShouldBlockLiveInput())
+        {
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnMouseScrollInjected(vertical, horizontal);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         if (!m_State.AddMouseScrollAxes(vertical, horizontal)) return false;
         (void)m_ActiveDevice.ObserveMouseScroll(vertical, horizontal);
         MouseScrollEvent event{vertical, horizontal};
@@ -159,6 +286,17 @@ namespace NorvesLib::Core::Input
     }
     bool InputSystem::InjectRawMouseDelta(float x, float y)
     {
+        if (ShouldBlockLiveInput())
+        {
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnRawMouseDeltaInjected(x, y);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         if (!m_State.AddRawMouseDelta(x, y)) return false;
         (void)m_ActiveDevice.ObserveMouseMove(x, y, true);
         MouseRawMoveEvent event{x, y};
@@ -168,6 +306,29 @@ namespace NorvesLib::Core::Input
     }
     bool InputSystem::InjectGamepadState(uint8_t slot, const GamepadState& state, EGamepadSampleMode mode)
     {
+        if (ShouldBlockLiveInput())
+        {
+            // 遮断で捨てた注入は配送の失敗ではない。
+            return true;
+        }
+        // 再生中は XInput が送る基準値も捨てるため、遮断を解いた後の最初の値で基準を取り直す。
+        // これにより、押し続けていたボタンを新しい押下として扱わない。
+        if (m_InjectionDepth == 0 && m_ReplayInjectionDepth == 0 && slot < GamepadSlotCount)
+        {
+            const auto slotBit = static_cast<uint8_t>(1u << slot);
+            if ((m_GamepadRebaselineMask & slotBit) != 0 &&
+                (mode == EGamepadSampleMode::Live || mode == EGamepadSampleMode::Baseline))
+            {
+                mode = EGamepadSampleMode::Baseline;
+                m_GamepadRebaselineMask &= static_cast<uint8_t>(~slotBit);
+            }
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnGamepadStateInjected(slot, state, mode);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         const GamepadState accepted=state; // callbackが呼出元のstateを変更してもsnapshotを保つ。
         const auto previous = m_State.GetGamepadState(slot);
         const auto previousPhysical = m_State.GetLastGamepadSample(slot);
@@ -210,6 +371,21 @@ namespace NorvesLib::Core::Input
     }
     void InputSystem::ReleaseAll()
     {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnReleaseAllInjected();
+        }
+        ReleaseAllFromController();
+    }
+
+    void InputSystem::ReleaseAllFromController()
+    {
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         m_State.ReleaseAll();
         m_OnInputResetEvent.Broadcast();
         if (m_Router) m_Router->NotifyInputReset();
@@ -218,6 +394,16 @@ namespace NorvesLib::Core::Input
 
     void InputSystem::InjectCharEvent(uint32_t codepoint)
     {
+        if (ShouldBlockLiveInput())
+        {
+            return;
+        }
+        if (auto* observer = ObserverForInjection())
+        {
+            observer->OnCharInjected(codepoint);
+        }
+        ScopedInjectionDepth guard(m_InjectionDepth);
+
         // 文字自体は瞬間イベント。表示用の活動判定は有効Unicodeだけ採用する。
         (void)m_ActiveDevice.ObserveCharacter(codepoint);
         CharEvent event;

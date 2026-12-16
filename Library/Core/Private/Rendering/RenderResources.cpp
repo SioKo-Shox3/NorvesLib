@@ -1503,6 +1503,12 @@ namespace NorvesLib::Core::Rendering
         return impl && impl->MegaGeometryResources ? impl->MegaGeometryResources->GetModelCount() : 0;
     }
 
+    uint32_t MegaGeometryResources::GetGBufferProgramMeshCount() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->MegaGeometryResources ? impl->MegaGeometryResources->GetGBufferProgramMeshCount() : 0;
+    }
+
     void MegaGeometryResources::ReleaseModel(ModelHandle handle)
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;

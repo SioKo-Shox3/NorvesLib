@@ -16,6 +16,7 @@
 #include "Audio/SoundSystem.h"
 #include "CoreTypes.h"
 #include "Engine/Engine.h"
+#include "Engine/SimulationPauseState.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
@@ -75,6 +76,17 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 components.erase(it);
             }
+        }
+
+        SoundPauseScope GetPauseScope(uint32_t reasons)
+        {
+            using Core::Engine::EPauseReason;
+            constexpr uint32_t allReasons = PauseReasonBit(EPauseReason::FocusLost) | PauseReasonBit(EPauseReason::Minimized);
+            if ((reasons & allReasons) != 0)
+            {
+                return SoundPauseScope::All;
+            }
+            return reasons != 0 ? SoundPauseScope::World : SoundPauseScope::None;
         }
 
         class AudioServiceModule final : public IAudioModule, public IAudioSpatialHost, public IAudioZoneHost
@@ -163,6 +175,7 @@ namespace NorvesLib::Modules::Audio::Private
                     m_Mixer->BindService(nullptr);
                     m_Service->Shutdown();
                     m_Service = CreateAudioServiceForBackend(Core::Container::MakeUnique<NullAudioBackend>());
+                    m_LastBackendResetCount = 0;
                     if (m_Engine)
                     {
                         SetAudioServiceAcousticsEvaluator(*m_Service, &m_Engine->GetAcoustics());
@@ -191,11 +204,32 @@ namespace NorvesLib::Modules::Audio::Private
                     return false;
                 }
                 m_bInitialized = true;
+                if (m_Engine)
+                {
+                    OnPauseStateChanged(m_Engine->GetSimulationPauseState().GetActiveReasons());
+                }
                 if (m_BackendStatus.bFellBackToNull)
                 {
                     LOG_WARNING("AUDIO_BACKEND fallback=null reason=%s", m_FallbackReason);
                 }
                 return true;
+            }
+
+            void OnPauseStateChanged(uint32_t reasons) override
+            {
+                if (!m_Service || !m_SoundSystem || !m_bInitialized || m_bShutdown)
+                {
+                    return;
+                }
+                const SoundPauseScope scope = GetPauseScope(reasons);
+                SetAudioServiceSuspended(*m_Service, scope == SoundPauseScope::All);
+                m_SoundSystem->SetPauseScope(scope);
+                if (scope != GetPauseScope(m_LastPauseReasons))
+                {
+                    LOG_INFO("AUDIO_PAUSE scope=%s reasons=0x%x 音の一時停止範囲を更新しました。",
+                             scope == SoundPauseScope::All ? "all" : scope == SoundPauseScope::World ? "world" : "none", reasons);
+                }
+                m_LastPauseReasons = reasons;
             }
 
             void Tick(float deltaSeconds) override
@@ -204,6 +238,26 @@ namespace NorvesLib::Modules::Audio::Private
                 if (m_Service)
                 {
                     m_Service->Tick();
+                    if (m_bInitialized && !m_bShutdown && m_SoundSystem)
+                    {
+                        const uint64_t resetCount = GetAudioServiceBackendResetCount(*m_Service);
+                        if (resetCount != m_LastBackendResetCount)
+                        {
+                            m_LastBackendResetCount = resetCount;
+                            if (IsAudioServiceBackendReady(*m_Service))
+                            {
+                                const AudioResult mixerResult = m_Mixer->ReapplyBackendState();
+                                if (mixerResult != AudioResult::Success)
+                                {
+                                    // 欠けたバスの声は Master へ回り、ミュートした音も鳴るので、音なしで次の装置の通知を待つ。
+                                    LOG_WARNING("AUDIO_DEVICE mixer_reapply=failed result=%d バスと音量を作り直しの後に戻せませんでした。",
+                                                static_cast<int>(mixerResult));
+                                    EnterAudioServiceSilentMode(*m_Service);
+                                }
+                            }
+                            m_SoundSystem->OnBackendDeviceLost();
+                        }
+                    }
                     const AudioListenerState listener = m_ListenerResolver.Resolve(m_CameraListenerSource,
                         Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
                     m_ResolvedListener = listener;
@@ -429,6 +483,8 @@ namespace NorvesLib::Modules::Audio::Private
             AudioModuleOptions m_Options;
             AudioBackendStatus m_BackendStatus;
             const char* m_FallbackReason = "";
+            uint64_t m_LastBackendResetCount = 0;
+            uint32_t m_LastPauseReasons = 0;
             bool m_bInitialized = false;
             bool m_bShutdown = false;
             AudioListenerState m_ResolvedListener{};

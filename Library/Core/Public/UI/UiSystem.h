@@ -111,6 +111,9 @@ namespace NorvesLib::Core::UI
         Container::VariableArray<UiInputEvent> m_InputEvents;
         Container::VariableArray<UiRect> m_WidgetHitRects;
         Container::VariableArray<UiRect> m_ScrollViewRects;
+        uint8_t m_RehoverFramesAfterScroll = 0;
+        // キーやパッドでフォーカス移動を試みた後は、ホイール後の再判定で hover だけを更新する。
+        bool m_bRefocusAfterScroll = false;
         bool m_bInitialized = false;
     };
 }
