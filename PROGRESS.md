@@ -16209,3 +16209,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U20 アニメーションの対象を借りた時点で Animator を止め、最初のクリップの前は借りたときの姿勢を出し、返すときに姿勢を出し直す: 着地(直し 0 回)
 - U27 起動時に台本のフォルダの名前を Identity に登録し、ハッシュだけで初回の再生を始められるようにする（U23 の差分を当て直す）: 着地(直し 0 回)
 - U24 カット中に現れた敵も毎フレーム止め、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS(2026-12-16、run 20261216-112139 の反復 1)
+- Done: 評価で差し戻された 8 点を直した。(1) スキップは経路を集めるだけにし、届かなければ何も送らず中断、届いたら終端の状態を書いてから onSkip=run の event と音を 1 回ずつ送る。途中の `state.set` の値は host の `TryPreviewStateEvent` で状態を変えずに求め、後の branch が読む(`CutsceneAdvance.cpp`・`CutsceneStateEvent`)。(2) クリップの隙間は直前のクリップの終端の姿勢を保ち、最初のクリップより前は借りたときの姿勢を出す。借りた時点で Animator を止める(`TimelineEvaluator` の `bHasAnimation`・`CutsceneAnimation`)。(3) 外部駆動のメッシュを返すときは、時刻を戻した後に借りたときの姿勢を出し直す。(4) 起動時に `Assets/Cutscenes/*.cutscene.json` の名前を Identity に登録し、ハッシュだけの `PlayCutscene` が初回から通る(`RegisterGameCutsceneNames`)。(5) スクリプトの再生の要求ごとに枠と世代を `GameModeParams` でモードへ渡し、Enter はその要求とだけ結ぶ。(6) 音の所有キーと環境の上書きの識別子を再生ごとに分け、終わりでは自分の分だけを外す。(7) `ICutsceneHost::OnFrameEnd` を足し、再生中は毎フレーム World の更新より前に、カット中に現れた敵の思考と攻撃判定も止める。(8) cue を鳴らすとき、音の定義のクリップのフレーム数とサンプルレートから長さを求め、60 秒を超えたら警告する(`ISoundSystem::FindDefinition` を公開)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、FreeType を含む通常の構成で Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 見本の台本(`showcase_basic`・`showcase_outdoor`)には animation・env・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。
+- Notes: 既知の限界。
+  - カットシーンのモードの後に動く別の処理が同じフレームに敵を生成すると、その敵は 1 回だけ更新されることがある。止める前に開いた攻撃判定は、そのフレームの LateTick で評価されることがある。
+  - 元が外部駆動のメッシュで、姿勢を渡していたのがそのメッシュの Animator でない場合は、借りたときの姿勢を写せないので出し直さない。
+  - 単位の作業ツリーには FreeType のサブモジュールが無いので、単位のコンパイルは ImGui と Core の文字描画を切った構成で回した。仕上げの verify はタスクの作業ツリーの通常の構成で回した。
