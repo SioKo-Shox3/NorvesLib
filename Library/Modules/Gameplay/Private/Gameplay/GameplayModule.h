@@ -13,6 +13,7 @@
 
 namespace NorvesLib::Core
 {
+    class Entity;
     class World;
 }
 
@@ -40,6 +41,7 @@ namespace NorvesLib::Modules::Gameplay
         bool PushEnemyPause() override;
         void PopEnemyPause() override;
         bool IsEnemyPaused() const override;
+        bool IsEnemyAttackPaused(const Core::Entity* owner) const;
         void SetCombatResponseSettings(const Combat::CombatResponseSettings& settings) override;
         const Combat::CombatResponseSettings& GetCombatResponseSettings() const override;
 

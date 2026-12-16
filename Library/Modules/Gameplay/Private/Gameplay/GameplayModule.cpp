@@ -106,6 +106,23 @@ namespace NorvesLib::Modules::Gameplay
         return IsOwnerThread() && m_EnemyPauseCount > 0;
     }
 
+    bool GameplayModule::IsEnemyAttackPaused(const Core::Entity* owner) const
+    {
+        if (!IsEnemyPaused() || owner == nullptr)
+        {
+            return false;
+        }
+        for (auto* inner : owner->GetInners())
+        {
+            const auto* enemy = Core::CastTo<Enemy::EnemyComponent>(inner);
+            if (enemy != nullptr && !enemy->IsPendingDestroy())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void GameplayModule::SetCombatResponseSettings(const Combat::CombatResponseSettings& settings)
     {
         if (!IsOwnerThread())

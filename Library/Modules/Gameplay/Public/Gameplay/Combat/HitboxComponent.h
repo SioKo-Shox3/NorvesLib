@@ -55,10 +55,12 @@ namespace NorvesLib::Modules::Gameplay::Combat
         void SetActorId(uint64_t actorId) { m_ActorId = actorId; m_bExplicitActorId = true; }
         uint64_t GetActorId() const;
 
+        /// 敵の攻撃判定が停止中なら、開いている区間と命中履歴を変えずに false を返す。
         bool BeginAttack();
         void EndAttack();
         bool IsWindowOpen() const { return m_bWindowOpen; }
         uint64_t GetAttackInstanceId() const { return m_AttackInstanceId; }
+        /// 区間を開いた時刻を返す。敵の攻撃判定が停止していた時間だけ後ろにずれる。
         double GetWindowOpenedAt() const { return m_WindowOpenedAt; }
         bool IsFirstWindowFrame() const { return m_bFirstWindowFrame; }
         uint64_t GetRegistrationIndex() const { return m_RegistrationIndex; }

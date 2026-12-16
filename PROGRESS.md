@@ -16719,3 +16719,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: 上のモードを Change で置き換えるときに生成か Enter が失敗すると、下のモードに Resume が届かない（`Library/Core/Private/GameMode/GameModeStateMachine.cpp` の 113 行の周り。コードを読んで見つけた）。止まっているカットへの Skip の保留が残り、入力も戻らない。
 - U33 評価器がクリップの無い区間でクリップ列を空で返す（直前のクリップの終端を保たない）: 着地(直し 0 回)
 - U34 アニメーションの最後の返却で外部駆動のメッシュの姿勢を onEnd に関わらず出し直し、時刻は restore の借り手が 1 つでもいたら戻す: 着地(直し 0 回)
+- U35 敵の停止の印を攻撃判定にも効かせる（新しく開かず当たりも評価せず、開いていた区間と命中の履歴は保つ）: 着地(直し 0 回)
