@@ -2,6 +2,7 @@
 
 #include "Audio/AudioDomain.h"
 #include "Container/VariableArray.h"
+#include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 #include "Thread/Atomic.h"
 
@@ -10,6 +11,7 @@
 #include <cstring>
 
 #include <Windows.h>
+#include <mmdeviceapi.h>
 #include <xaudio2.h>
 #include <xaudio2fx.h>
 
@@ -46,6 +48,59 @@ namespace NorvesLib::Modules::Audio::Private
             VoiceHandle m_Handle;
             AudioBackendEventMailbox& m_Mailbox;
             bool m_bStreaming;
+        };
+
+        class XAudio2EngineCallback final : public IXAudio2EngineCallback
+        {
+        public:
+            explicit XAudio2EngineCallback(XAudio2Backend& owner) : m_Owner(owner) {}
+
+            void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+            void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
+            void STDMETHODCALLTYPE OnCriticalError(HRESULT) override;
+
+        private:
+            XAudio2Backend& m_Owner;
+        };
+
+        /**
+         * @brief MMDevice の通知スレッドから既定の出力装置の変更を知らせる。
+         * コールバック内ではロック、メモリ確保、ログ出力、通知の登録解除を行わない。
+         */
+        class XAudio2DeviceNotificationClient final : public IMMNotificationClient
+        {
+        public:
+            explicit XAudio2DeviceNotificationClient(XAudio2Backend& owner) : m_Owner(owner) {}
+
+            HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override
+            {
+                if (object == nullptr)
+                {
+                    return E_POINTER;
+                }
+                if (iid == __uuidof(IUnknown) || iid == __uuidof(IMMNotificationClient))
+                {
+                    *object = static_cast<IMMNotificationClient*>(this);
+                    AddRef();
+                    return S_OK;
+                }
+                *object = nullptr;
+                return E_NOINTERFACE;
+            }
+
+            // バックエンドがメンバとして所有するため、参照数が 0 になっても破棄しない。
+            ULONG STDMETHODCALLTYPE AddRef() override { return ++m_RefCount; }
+            ULONG STDMETHODCALLTYPE Release() override { return --m_RefCount; }
+
+            HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override;
+            HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+            HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+
+        private:
+            XAudio2Backend& m_Owner;
+            Thread::Atomic<ULONG> m_RefCount{1};
         };
 
         constexpr uint32_t kBusChannelCount = 2;
@@ -90,14 +145,26 @@ namespace NorvesLib::Modules::Audio::Private
                 {
                     return AudioResult::AlreadyInState;
                 }
+                // XAudio2 の初期化に失敗しても、次の装置変更で再試行できるように登録を残す。
+                m_EventSink.Store(&eventSink);
+                m_ShutdownEpoch.Store(shutdownEpoch);
+                m_bAcceptingDeviceEvents.Store(true);
+                RegisterDeviceNotifications(/*bLogFailure=*/true);
+
                 IXAudio2* engine = nullptr;
                 if (FAILED(XAudio2Create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR)))
                 {
                     return AudioResult::BackendFailure;
                 }
+                if (FAILED(engine->RegisterForCallbacks(&m_EngineCallback)))
+                {
+                    engine->Release();
+                    return AudioResult::BackendFailure;
+                }
                 IXAudio2MasteringVoice* masteringVoice = nullptr;
                 if (FAILED(engine->CreateMasteringVoice(&masteringVoice)))
                 {
+                    engine->UnregisterForCallbacks(&m_EngineCallback);
                     engine->Release();
                     return AudioResult::BackendFailure;
                 }
@@ -105,12 +172,35 @@ namespace NorvesLib::Modules::Audio::Private
                 masteringVoice->GetVoiceDetails(&voiceDetails);
                 m_OutputChannelCount = voiceDetails.InputChannels;
                 m_OutputSampleRate = voiceDetails.InputSampleRate;
-                m_EventSink.Store(&eventSink);
-                m_ShutdownEpoch.Store(shutdownEpoch);
                 m_bAcceptingCallbacks.Store(true);
                 m_Engine = engine;
                 m_MasteringVoice = masteringVoice;
                 return AudioResult::Success;
+            }
+
+            [[nodiscard]] bool IsDeviceChangeNotificationActive() const override
+            {
+                return m_DeviceEnumerator != nullptr;
+            }
+
+            bool RetryDeviceChangeNotification() override
+            {
+                if (m_EventSink.Load() == nullptr)
+                {
+                    return false;
+                }
+                if (IsDeviceChangeNotificationActive())
+                {
+                    return true;
+                }
+
+                RegisterDeviceNotifications(/*bLogFailure=*/false);
+                if (!IsDeviceChangeNotificationActive())
+                {
+                    return false;
+                }
+                LOG_INFO("AUDIO_DEVICE notify=restored 既定の音の出力の装置の変更を再び追えるようになりました。");
+                return true;
             }
 
             AudioResult CreateBus(AudioBusId bus, AudioBusId parent) override
@@ -514,6 +604,7 @@ namespace NorvesLib::Modules::Audio::Private
             void QuiesceCallbacks() override
             {
                 m_bAcceptingCallbacks.Store(false);
+                m_bAcceptingDeviceEvents.Store(false);
                 m_EventSink.Exchange(nullptr);
                 if (m_Engine != nullptr)
                 {
@@ -527,10 +618,7 @@ namespace NorvesLib::Modules::Audio::Private
                         record.Voice->FlushSourceBuffers();
                     }
                 }
-                while (m_InFlightCallbacks.Load() != 0)
-                {
-                    ::Sleep(0);
-                }
+                WaitForCallbacks();
             }
 
             AudioResult DestroyVoice(VoiceHandle handle) override
@@ -548,7 +636,10 @@ namespace NorvesLib::Modules::Audio::Private
             void Shutdown() override
             {
                 m_bAcceptingCallbacks.Store(false);
+                m_bAcceptingDeviceEvents.Store(false);
                 m_EventSink.Exchange(nullptr);
+                UnregisterDeviceNotifications();
+                WaitForCallbacks();
                 for (XAudio2VoiceRecord& record : m_Voices)
                 {
                     if (record.Voice != nullptr)
@@ -581,6 +672,7 @@ namespace NorvesLib::Modules::Audio::Private
                 }
                 if (m_Engine != nullptr)
                 {
+                    m_Engine->UnregisterForCallbacks(&m_EngineCallback);
                     m_Engine->Release();
                     m_Engine = nullptr;
                 }
@@ -612,7 +704,79 @@ namespace NorvesLib::Modules::Audio::Private
                 --m_InFlightCallbacks;
             }
 
+            void EmitDeviceLost() noexcept
+            {
+                ++m_InFlightCallbacks;
+                if (!m_bAcceptingDeviceEvents.Load())
+                {
+                    --m_InFlightCallbacks;
+                    return;
+                }
+                IAudioBackendEventSink* sink = m_EventSink.Load();
+                if (sink != nullptr)
+                {
+                    sink->OnBackendDeviceLost(m_ShutdownEpoch.Load());
+                }
+                --m_InFlightCallbacks;
+            }
+
         private:
+            void WaitForCallbacks()
+            {
+                while (m_InFlightCallbacks.Load() != 0)
+                {
+                    ::Sleep(0);
+                }
+            }
+
+            void RegisterDeviceNotifications(bool bLogFailure)
+            {
+                if (m_DeviceEnumerator != nullptr)
+                {
+                    return;
+                }
+
+                // GameThread で初期化した分だけ、同じスレッドで COM を解除する。
+                HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                m_bComInitialized = (hr == S_OK || hr == S_FALSE);
+                if (m_bComInitialized || hr == RPC_E_CHANGED_MODE)
+                {
+                    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                          IID_PPV_ARGS(&m_DeviceEnumerator));
+                    if (SUCCEEDED(hr))
+                    {
+                        hr = m_DeviceEnumerator->RegisterEndpointNotificationCallback(&m_DeviceClient);
+                        if (SUCCEEDED(hr))
+                        {
+                            return;
+                        }
+                        m_DeviceEnumerator->Release();
+                        m_DeviceEnumerator = nullptr;
+                    }
+                }
+                UnregisterDeviceNotifications();
+                if (bLogFailure)
+                {
+                    LOG_WARNING("AUDIO_DEVICE notify=unavailable hr=0x%08x 既定の音の出力の装置の変更を追えません。",
+                                static_cast<unsigned int>(hr));
+                }
+            }
+
+            void UnregisterDeviceNotifications()
+            {
+                if (m_DeviceEnumerator != nullptr)
+                {
+                    m_DeviceEnumerator->UnregisterEndpointNotificationCallback(&m_DeviceClient);
+                    m_DeviceEnumerator->Release();
+                    m_DeviceEnumerator = nullptr;
+                }
+                if (m_bComInitialized)
+                {
+                    CoUninitialize();
+                    m_bComInitialized = false;
+                }
+            }
+
             void CreateReverbSubmix(IXAudio2SubmixVoice* masterBus)
             {
                 // エンジンと同じ DLL から、その版のパラメータ構造体を受け取る効果を作る。
@@ -696,6 +860,10 @@ namespace NorvesLib::Modules::Audio::Private
             }
 
             XAudio2BusRecord m_Buses[kAudioBusCount]{};
+            XAudio2EngineCallback m_EngineCallback{*this};
+            XAudio2DeviceNotificationClient m_DeviceClient{*this};
+            IMMDeviceEnumerator* m_DeviceEnumerator = nullptr;
+            bool m_bComInitialized = false;
             IXAudio2* m_Engine = nullptr;
             IXAudio2MasteringVoice* m_MasteringVoice = nullptr;
             IXAudio2SubmixVoice* m_ReverbVoice = nullptr;
@@ -705,9 +873,25 @@ namespace NorvesLib::Modules::Audio::Private
             Thread::Atomic<IAudioBackendEventSink*> m_EventSink{nullptr};
             Thread::Atomic<uint64_t> m_ShutdownEpoch{0};
             Thread::Atomic<bool> m_bAcceptingCallbacks{false};
+            Thread::Atomic<bool> m_bAcceptingDeviceEvents{false};
             Thread::Atomic<uint32_t> m_InFlightCallbacks{0};
             Core::Container::VariableArray<XAudio2VoiceRecord> m_Voices;
         };
+
+        void STDMETHODCALLTYPE XAudio2EngineCallback::OnCriticalError(HRESULT)
+        {
+            m_Owner.EmitDeviceLost();
+        }
+
+        HRESULT STDMETHODCALLTYPE XAudio2DeviceNotificationClient::OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR)
+        {
+            // 既定の装置がなくなり、装置 ID が渡されない場合も知らせる。
+            if (flow == eRender && role == eConsole)
+            {
+                m_Owner.EmitDeviceLost();
+            }
+            return S_OK;
+        }
 
         void XAudio2VoiceCallback::OnStreamEnd()
         {

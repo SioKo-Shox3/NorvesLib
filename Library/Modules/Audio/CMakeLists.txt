@@ -105,7 +105,7 @@ add_library(NorvesAudioBackend_XAudio2 STATIC
     Private/Audio/XAudio2Backend.cpp
     Private/Audio/XAudio2BackendFactory.h
 )
-target_link_libraries(NorvesAudioBackend_XAudio2 PRIVATE Core NorvesAudioDomain xaudio2_8)
+target_link_libraries(NorvesAudioBackend_XAudio2 PRIVATE Core NorvesAudioDomain xaudio2_8 ole32)
 target_include_directories(NorvesAudioBackend_XAudio2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Private)
 target_compile_features(NorvesAudioBackend_XAudio2 PRIVATE cxx_std_23)
 

@@ -11,6 +11,7 @@
 #include "TextureAssetSetCook.h"
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
+#include "ShaderBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -791,6 +792,11 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunVfxEffectCookCommand(argc, argv, vfxExitCode))
     {
         return vfxExitCode;
+    }
+    int shaderExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
+    {
+        return shaderExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))

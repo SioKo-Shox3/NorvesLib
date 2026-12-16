@@ -209,6 +209,10 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_ShadowPipeline;
         RHI::ShaderPtr m_ShadowVertexShader;
         RHI::ShaderPtr m_ShadowFragmentShader;
+        RHI::PipelinePtr m_ShadowExtraPipeline;
+        RHI::PipelinePtr m_SkinnedShadowExtraPipeline;
+        RHI::ShaderPtr m_ShadowExtraVertexShader;
+        RHI::ShaderPtr m_SkinnedShadowExtraVertexShader;
         RHI::PipelinePtr m_AlphaClipPipeline;
         RHI::PipelinePtr m_SkinnedAlphaClipPipeline;
         RHI::ShaderPtr m_AlphaClipVertexShader;

@@ -50,6 +50,9 @@ namespace NorvesLib
                 virtual void Resize(int width, int height) override;
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
+                bool IsMinimized() const override { return m_bMinimized; }
+                uint32_t ConsumeCloseRequests() noexcept override;
+                void SetInputSuppressed(bool suppressed) noexcept override;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
                 bool SetCursorMode(ECursorMode mode) noexcept override;
@@ -77,6 +80,8 @@ namespace NorvesLib
                  */
                 bool RegisterWindowClass();
                 void SetInputFocused(bool focused) noexcept;
+                bool AcceptsInput() const noexcept { return m_InputFocused && !m_bInputSuppressed; }
+                void SetMinimized(bool minimized) noexcept;
                 void HandleRawMouseInput(HRAWINPUT handle,Input::InputSystem& input);
                 bool HasNativeInputFocus() const noexcept;
                 bool ApplyCursorMode(bool forceClip = false) noexcept;
@@ -103,6 +108,9 @@ namespace NorvesLib
                 HWND m_hWnd;                   // ウィンドウハンドル
                 HINSTANCE m_hInstance;         // アプリケーションインスタンスハンドル
                 bool m_InputFocused = false;
+                bool m_bInputSuppressed = false;
+                bool m_bMinimized = false;
+                uint32_t m_CloseRequestCount = 0; // 前回の取り出しから届いた閉じる要求の回数
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;
                 bool m_OwnsRawMouseRegistration = false;
