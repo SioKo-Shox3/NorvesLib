@@ -16618,3 +16618,37 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` と `--state-trace` に同じ書き込み可能なファイルを指定し、`--state-trace-entities=@active-camera` を併用すると、読み込み済みの入力記録を削除して CSV で上書きします（`InputReplaySession.cpp:180–182`、`StateTraceWriter.cpp:141–145`、`InputReplayFile.cpp:671–680`）。
 - G18-GR99-INPUT-REPLAY 要起票: `--input-replay` に存在しないファイル、`--input-record` に既存の記録ファイルを指定すると、再生の読み込み失敗後に既存の記録が上書きされます。`InputReplaySession.cpp:150–174` の分岐が、両方を指定した場合は記録しないとする `Determinism.md:83` の仕様と一致しません。
+
+- U1 MegaMesh の拡張の頂点を常駐の区画へ置き、クラスタに拡張の位置の偏りを書く: 着地(直し 0 回)
+- U3 カリングと散らしがコマンドごとの拡張の偏りを並列のバッファへ書く: 着地(直し 0 回)
+- U4 記録の番号で引く拡張のアドレスの並列の表（CPU の記録と GPU の表）: 着地(直し 0 回)
+- U2 ストリーミングのページの拡張を同じページの区画へ載せ外しする: 着地(直し 0 回)
+- U10 U5 の差分を当て直す（MegaGeometry の記録を書く計算が並列の表へ拡張のアドレスを書く）: 着地(直し 0 回)
+- U11 U6 の差分を当て直す（拡張の取り出しと接線の基底のシェーダーの共通関数）: 着地(直し 0 回)
+- U7 可視バッファの解決が拡張の接線で法線マップの基底を作る: 着地(直し 0 回)
+- U8 MegaGeometry の GBuffer のラスタに拡張を読む版を足し、区間の変種の鍵で選ぶ: 着地(直し 0 回)
+- U9 拡張の頂点の MegaGeometry と可視バッファの経路を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA(2026-12-15、run 20261215-030214 の反復 1)
+- Done: 拡張の頂点(接線・頂点色・UV1 の 16 バイト)を MegaGeometry と可視バッファの解決が読むようにした。(1) `MegaMeshCreateInfo` に `ExtraVertexData` を足し、cooked のアダプターと読み込んだ静的モデルから渡す。`CreateMegaMesh` は拡張があるときだけ常駐の区画の末尾に 16 バイト整列の拡張の小区画を置き、ストリーミングのページも同じページの区画の末尾に拡張を載せ、頂点と同じ寿命で外す。クラスタの記録 `GPUClusterData::ExtraVertexBias`(予約の 1 語を使い、112 バイトは不変。`MEGA_EXTRA_VERTEX_BIAS_NONE` は拡張なし)をページを置くたびに `PatchClusterRecords` で書き換える。拡張の無いメッシュの区画の大きさ・読み込みは前と同じ。実行時に LOD の階層を作る経路では拡張を捨てて警告する。(2) カリングと散らしが `drawInfos` と同じ添字でコマンドごとの語 `drawExtras`(set 0 binding 27)を書く。可視バッファの記録 64 バイトは変えず、記録の番号で引く 8 バイトの表 `VisBuffer_ExtraVertexAddresses` を足し、通常のメッシュとスキン(計算スキニングの拡張の出力)は CPU が、MegaGeometry は `visbuffer_records.comp`(binding 9・10)が書く。解決(`Common/VisibilityResolve.glsl`、binding 42)はアドレスがあり補間した接線が有効なときだけ `BuildVertexTangentFrame` で基底を作り、それ以外は前と同じ `VisCotangentFrame`。(3) MegaGeometry の GBuffer のラスタに拡張版(`megageometry_ext.vert`・`megageometry_ext.frag`・`megageometry_crossfade_ext.frag`)を足し、拡張を持つメッシュを含む描画区間だけで選ぶ。仕組みは `Docs/Architecture/RenderingFlow.md` の「MegaGeometry と可視バッファの拡張の頂点」と `NVMESHv1LodGraph.md` に書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で、CMake の作り直しから `Game/Debug/Game.exe` のリンクまで通り、エラー 0 件(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。各単位でも同じビルドと、変えたシェーダーの glslang のコンパイルが終了コード 0、拡張を使わない既存のシェーダーの SPIR-V が前と一致することを確かめた。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各単位で一致。ctest の 2 行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 法線マップを持ち接線を焼いた取り込みの静的モデル(MegaGeometry で描かれるもの)とスキンのキャラクターで、法線マップの陰影の向きがラスタの GBuffer と可視バッファの解決とで揃うこと。接線を持たないモデルと Rendering3DTest(天球・地面・球・岩)の見た目は前と変わらないこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない決まりなので、done-when (4) の `MegaGeometryResourcesTest`・`VisibilityResolveVulkanTest` のケースは足していない。撮影・計測の確かめは回さない決まりで、拡張の無い画素の解決がビット一致することは GPU では確かめておらず、基底の差し替えが接線の有効なときの分岐の中だけにあり、拡張の無い画素は前と同じ計算を通ることを差分で確かめた。採った判断: 可視バッファの ID のラスタ(`visbuffer_mega.vert`)は位置だけを読んで記録の番号を書くので拡張版を足さず、拡張は解決の段で並列の表から読む。可視バッファの解決が拡張から使うのは接線だけで、頂点色・UV1 を使う材質は MegaGeometry の拡張版のラスタで描く。RT の BLAS とパストレーサーは第 1 ストリームのまま。視界確保の区間とデバッグ表示は拡張なしのパイプラインのまま。
+- U12 MegaGeometry の断片シェーダーの共通部を、独自プログラムが宣言だけ取り込めるようにする: 着地(直し 0 回)
+- U13 MegaMesh の材質にプログラムを持たせ、GBuffer のラスタが鍵で独自プログラムのパイプラインを選ぶ: 着地(直し 0 回)
+- U14 可視バッファ on で独自プログラムの区間を MegaGeometry のラスタで描き、ID のラスタから外す: 着地(直し 0 回)
+- U15 独自プログラムの MegaGeometry の経路を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA の差し戻しの直し(2026-12-15、run 20261215-130019 の反復 1)
+- Done: MegaGeometry で独自の GBuffer プログラムを使えるようにした。`MegaMeshMaterial::Program` に `MakeGBufferProgramId` の ID を指定すると描画区間がプログラムで分かれ、`GBufferProgramDesc` の `MegaFragmentShader`(`megageometry.vert` と結ぶ)か `MegaExtraFragmentShader`(`megageometry_ext.vert` と結び、location 13〜15 で接線・頂点色・UV1 を受ける)のパイプラインを `GBufferPipelineKey{Program, Cull, bVertexExtra}` の表で準備段に作って描く。作れなければ標準で描く。断片シェーダーは `Common/MegaGeometryFragment.glsl` を `MEGAGEOMETRY_FRAGMENT_NO_MAIN` で取り込み、自分の `main` を書く。可視バッファ on では、前のフレームに独自プログラムの区間があれば MegaGeometry が全区間を GBuffer のラスタで描き、その区間を `VisibilityDrawPlan::Section::bRasterOnly` で ID のラスタから外す(解決は ID の無い画素を書かないので、プログラムの出力が残る)。ID のラスタ(`visbuffer_mega.vert`)は位置しか読まず、標準の材質が拡張から使う接線は解決が並列の表から読むので、拡張版は足していない。仕組みは `Docs/Architecture/RenderingFlow.md` に書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で `Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。ディスクの空きが 1G 前後しかなく、途中 3 回は `No space left on device` だけで落ちた(コードは変えず、続きから回し直した)。各単位で、既存の MegaGeometry のシェーダーの SPIR-V が前と一致すること、仮の断片シェーダーが拡張版の頂点シェーダーと glslang でリンクできることを確かめた。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で同じ見た目になること。独自プログラムの区間が現れた最初の 1 フレームだけは標準の材質で描かれる。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 採った判断: 可視バッファ on で独自プログラムの区間があるフレームは、MegaGeometry の記録を ID のラスタへ移さず、ソフトのラスタを使わない(ログの理由 `gbuffer_program`)。2 パスの遮蔽の HZB はそのフレームだけ MegaGeometry の 1 パス目の深度から作る。独自プログラムの区間では LOD 遷移と視界確保のディザ・デバッグ表示はかからない。この PC はディスクの空きが 1G 前後(233G 中 221G 使用)で、Debug の全体ビルドが空き不足で落ちやすい。
+- U16 独自プログラムを持つ MegaMesh の数を登録と解放で数え、Declare が今のフレームの数で描き方を決める: 着地(直し 0 回)
+- U17 RenderingFlow.md の描き方の判定の段落を実装に合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA の判断役の指示の直し(2026-12-16、run 20261216-112150 の反復 1)
+- Done: 可視バッファの解決が有効な通常表示で、MegaGeometry の全区間を GBuffer へ先にラスタで描くかを、`MegaGeometryPass::Declare` が今のフレームの情報で決めるようにした。ストア(`MegaGeometryResourceStore`)が、材質が独自の GBuffer プログラム(`MegaMeshMaterial::Program` が標準以外)を指定した登録中のメッシュの数を、登録・解放・全消去のときに増減させて持ち、`MegaGeometryResources::GetGBufferProgramMeshCount` で読める。`Declare` はこの数が 1 以上なら全区間を先に描く。独自プログラムの区間が初めて現れたフレームから、そのプログラムで描かれて ID の描画から外れる。前のフレームの結果を持ち越していたメンバは消した。ログは `MEGA_PROGRAM_RASTER active=%u meshes=%u`。可視バッファの ID の描画(`visbuffer_mega.vert`)は位置だけを読むまま、拡張版は作っていない。`Docs/Architecture/RenderingFlow.md` の該当の段落を実装に合わせ、1 フレーム遅れるという記述を消して、ID の描画に拡張版が要らない理由を書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は HEAD 9f88185 のきれいな作業ツリーで終了コード 0、`[964/965] Linking CXX executable Game/Debug/Game.exe` まで通り、エラー 0 件(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で、現れた最初のフレームから同じ見た目になること。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定に使う数は登録中のメッシュを数えるので、描いていないメッシュがあっても全区間を先に描く経路に入る(多めの見積もり。重くなるだけで見た目は変わらない)。材質は登録の後に変わらないので、登録と解放だけで数が保てる。パスからストアへ届く窓口が `MegaGeometryResources` だけなので、タスクの paths の外の `RenderResources.h`・`RenderResources.cpp` に読み取りの関数を 1 つ足した。
