@@ -35,7 +35,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
     /**
      * @brief クック済みメッシュから MegaMeshCreateInfo を作る
      *
-     * VertexData・IndexData は cooked の配列を指すので、cooked は CreateMegaMesh
+     * VertexData・ExtraVertexData・IndexData は cooked の配列を指すので、cooked は CreateMegaMesh
      * が終わるまで生かしておく。 v0
      * は従来の1段のメッシュ（bBakedLODHierarchy=false、フォールバック無し）。 v1
      * は全段のクラスタとグループの表、フォールバックの範囲を渡す（bBuildLODHierarchy
@@ -49,6 +49,8 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
     {
         using CookedMeshAdapterDetail::ToSphere;
 
+        outCreateInfo.ExtraVertexData = nullptr;
+        outCreateInfo.ExtraVertexCount = 0;
         if (cooked.Vertices.empty() || cooked.Indices.empty() || cooked.Clusters.empty())
         {
             return false;
@@ -58,6 +60,11 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         outCreateInfo.VertexDataSize = cooked.Vertices.size() * sizeof(Asset::CookedMeshVertex);
         outCreateInfo.VertexCount = static_cast<uint32_t>(cooked.Vertices.size());
         outCreateInfo.VertexStride = static_cast<uint32_t>(sizeof(Asset::CookedMeshVertex));
+        if (cooked.VertexExtras.size() == cooked.Vertices.size())
+        {
+            outCreateInfo.ExtraVertexData = cooked.VertexExtras.data();
+            outCreateInfo.ExtraVertexCount = outCreateInfo.VertexCount;
+        }
         outCreateInfo.IndexData = cooked.Indices.data();
         outCreateInfo.IndexCount = static_cast<uint32_t>(cooked.Indices.size());
         outCreateInfo.TotalBounds = ToSphere(cooked.TotalBoundsCenter, cooked.TotalBoundsRadius);

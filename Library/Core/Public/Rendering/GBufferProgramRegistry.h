@@ -19,6 +19,7 @@ namespace NorvesLib::Core::Rendering
      * VertexShader と SkinnedVertexShader には binding 1 を読まない頂点シェーダーを指定する。
      * 第 2 頂点ストリームがない描画には拡張用の頂点シェーダーを使わない。
      * FragmentShader は必須。
+     * MegaGeometry の GBuffer 描画には MegaFragmentShader と MegaExtraFragmentShader を使う。
      *
      * フラグメントシェーダーは Assets/Shaders/Common/GBufferEncoding.glsl の
      * GBufferEncodeNormal などの書き込み関数に従い、Albedo・Normal・Material・
@@ -56,6 +57,24 @@ namespace NorvesLib::Core::Rendering
          * 空なら拡張を読まず、拡張がない描画と同じく SkinnedVertexShader を使う。
          */
         Container::String SkinnedExtraVertexShader;
+
+        /**
+         * @brief MegaGeometry の GBuffer 描画で megageometry.vert と組み合わせる断片シェーダー。
+         * MEGAGEOMETRY_FRAGMENT_NO_MAIN を定義して Common/MegaGeometryFragment.glsl を取り込み、
+         * 標準と同じ記述子の配置と location 0〜9 の入力を使って GBuffer の 5 枚に書く。
+         * こちらと MegaExtraFragmentShader が両方とも空なら標準で描く。
+         * 独自プログラムでは LOD 遷移と視界確保のディザを断片シェーダーに任せる。デバッグ表示には標準を使う。
+         */
+        Container::String MegaFragmentShader;
+
+        /**
+         * @brief 拡張の頂点を持つメッシュを含む区間で megageometry_ext.vert と組み合わせる断片シェーダー。
+         * 上記に加えて MEGAGEOMETRY_VERTEX_EXTRA を定義し、location 13〜15 から
+         * ワールド空間の接線と符号、頂点色、UV1 を読む。
+         * MegaFragmentShader が空なら拡張のない区間でも使う。ExtraParams のアドレスが 0 か
+         * drawExtras が拡張なしを示すとき、頂点シェーダーは接線に 0、頂点色に白、UV1 に 0 を渡す。
+         */
+        Container::String MegaExtraFragmentShader;
     };
 
     struct GBufferPipelineKey

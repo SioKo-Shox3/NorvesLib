@@ -1,7 +1,11 @@
-﻿// 第 2 頂点ストリームの属性と、頂点シェーダーから断片シェーダーへ渡す値を定義する。
+﻿// 既定では第 2 頂点ストリームの属性を受け取り、断片シェーダーへ渡す。
+// NORVES_VERTEX_EXTRA_INPUT_ONLY は頂点属性だけを宣言し、ReadVertexExtra で読み取る。
+// NORVES_VERTEX_EXTRA_FRAGMENT は頂点シェーダーから値を受け取り、接線の基底を組み立てる。
+// NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY は入出力を宣言せず、接線の判定・変換・基底の組み立てに使う関数だけを定義する。
 #ifndef NORVES_VERTEX_EXTRA_GLSL
 #define NORVES_VERTEX_EXTRA_GLSL
 
+#ifndef NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY
 #ifndef NORVES_VERTEX_EXTRA_FRAGMENT
 // MeshVertexExtra（binding 1、16 バイト）。色はリニアのまま受け取る。
 layout(location = 3) in vec4 inTangent;  // half4、オフセット 0
@@ -33,6 +37,7 @@ layout(location = 14) NORVES_EXTRA_VARYING vec4 fragColor0;
 layout(location = 15) NORVES_EXTRA_VARYING vec2 fragTexCoord1;
 #undef NORVES_EXTRA_VARYING
 #endif
+#endif // NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY
 
 // w が 0 の頂点や、変形・補間で方向が失われた断片には接線がない。
 bool HasVertexTangent(vec4 tangent)
@@ -40,7 +45,7 @@ bool HasVertexTangent(vec4 tangent)
     return abs(tangent.w) > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-8;
 }
 
-#ifdef NORVES_VERTEX_EXTRA_FRAGMENT
+#if defined(NORVES_VERTEX_EXTRA_FRAGMENT) || defined(NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY)
 mat3 BuildVertexTangentFrame(vec3 frontNormal, vec4 worldTangent, bool bFrontFacing)
 {
     vec3 Nf = normalize(frontNormal);
@@ -50,7 +55,9 @@ mat3 BuildVertexTangentFrame(vec3 frontNormal, vec4 worldTangent, bool bFrontFac
     // 裏面では余接フレームと同じく N だけを反転する。
     return mat3(Tv, Bv, bFrontFacing ? Nf : -Nf);
 }
-#else
+#endif
+
+#if !defined(NORVES_VERTEX_EXTRA_FRAGMENT) || defined(NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY)
 vec4 TransformVertexTangent(mat3 world, vec3 localTangent, vec4 inputTangent)
 {
     if (!HasVertexTangent(inputTangent))
@@ -68,7 +75,7 @@ vec4 TransformVertexTangent(mat3 world, vec3 localTangent, vec4 inputTangent)
     return vec4(normalize(worldTangent), inputTangent.w);
 }
 
-#ifndef NORVES_VERTEX_EXTRA_INPUT_ONLY
+#if !defined(NORVES_VERTEX_EXTRA_INPUT_ONLY) && !defined(NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY)
 void WriteVertexExtra(mat3 world, vec3 localTangent)
 {
     fragWorldTangent = TransformVertexTangent(world, localTangent, inTangent);
