@@ -16938,3 +16938,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
 - U1 同じファイルの判定にファイルの実体の比較を足し、文書に書き足す: 着地(直し 0 回)
+
+### G18-GR99-INPUT-REPLAY-P1-P1(完了)
+- Done: `InputReplaySession.cpp` の `IsSameFilePath` は、正規化したパスの比較で一致しないとき、両方を `CreateFileW`(`FILE_READ_ATTRIBUTES`・全共有・`FILE_FLAG_BACKUP_SEMANTICS`・リンクをたどる)で開き、`FILE_ID_INFO` のボリュームの通し番号とファイルの番号(取れなければ `BY_HANDLE_FILE_INFORMATION`)で実体を比べる。開けない・取れないときはパスの比較だけで決める。`--input-record` との比較も同じ関数を使う。`Determinism.md` の説明に、リンク・短い名前で同じファイルを指す場合も見分けることを足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G18-GR99-INPUT-REPLAY-P1-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: `--input-replay=<リンク>` と `--state-trace=<リンク先>` を併せて指定すると、警告が出て再生ファイルが残ること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。権限が無くて開けないファイルはパスの比較だけになる。
