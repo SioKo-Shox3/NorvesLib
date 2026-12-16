@@ -74,7 +74,9 @@ namespace Game::GameModes
         void PlaceTracker(Entity& tracker, const M::PolylinePath& path, float distance)
         {
             tracker.SetPosition(path.Evaluate(distance) + M::Vector3(0, TrackerHeight * .5f, 0));
-            tracker.SetRotation(M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY));
+            // 従来の描画のヨーを保つため、箱の局所 +Z を経路の接線の鏡写し（X 成分だけ反転）にする。
+            tracker.SetRotation(M::QuaternionUtils::Conjugate(
+                M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY)));
         }
 
         bool CreateCourse(GameModeContext& ctx, const M::PolylinePath& path, AIScentSmokeData& data)
