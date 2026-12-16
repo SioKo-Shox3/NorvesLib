@@ -415,7 +415,7 @@ namespace Game::GameModes
 
     void AssetPreviewView::DrawViolations() const
     {
-        if (m_Violations.empty())
+        if (m_Violations.empty() && m_pData->m_LimitRejections.empty())
         {
             ImGui::TextUnformatted("違反なし");
             return;
@@ -428,10 +428,27 @@ namespace Game::GameModes
             ImGui::TextWrapped("%s: %s %llu / %llu", path.c_str(), GetAssetViewerLimitLabel(detail.Kind),
                                detail.Value, detail.Limit);
         }
+        for (const auto& rejection : m_pData->m_LimitRejections)
+        {
+            ImGui::TextWrapped("%s: %s が上限 %llu を超えるため読み込みで拒否", rejection.Path.c_str(),
+                               GetAssetViewerLimitLabel(rejection.Kind), rejection.Limit);
+        }
         ImGui::PopStyleColor();
     }
 
-    void AssetPreviewView::DrawAssets()
+    void AssetPreviewView::DrawMissingItems() const
+    {
+        if (m_pData->m_MissingItems.empty())
+        {
+            ImGui::TextUnformatted("なし");
+        }
+        for (const auto& item : m_pData->m_MissingItems)
+        {
+            ImGui::TextWrapped("%s: %s", item.Path.c_str(), item.Reason.c_str());
+        }
+    }
+
+    void AssetPreviewView::DrawPlacedAssets()
     {
         auto& instances = m_pData->m_Instances;
         if (m_Summaries.size() != instances.size())
@@ -496,10 +513,6 @@ namespace Game::GameModes
         {
             DrawSummary(summary, m_Totals);
         }
-        if (ImGui::CollapsingHeader("制約の違反", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            DrawViolations();
-        }
         if (ImGui::CollapsingHeader("ファーと濡れの調整値"))
         {
             DrawTuning(*m_pRegistry);
@@ -521,7 +534,15 @@ namespace Game::GameModes
             }
             else
             {
-                DrawAssets();
+                DrawPlacedAssets();
+                if (ImGui::CollapsingHeader("制約の違反", ImGuiTreeNodeFlags_DefaultOpen))
+                {
+                    DrawViolations();
+                }
+                if (ImGui::CollapsingHeader("読み込めなかったもの"))
+                {
+                    DrawMissingItems();
+                }
             }
         }
         ImGui::End();

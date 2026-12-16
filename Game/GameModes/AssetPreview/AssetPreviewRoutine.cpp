@@ -258,8 +258,9 @@ namespace Game::GameModes
             return true;
         }
 
-        void ReportMissing(const AssetPreviewData& data, const String& path, const String& reason)
+        void ReportMissing(AssetPreviewData& data, const String& path, const String& reason)
         {
+            data.m_MissingItems.push_back({path, reason});
             LOG_WARNING_F("ASSET_PREVIEW_MISSING path=%s reason=%s", path.c_str(), reason.c_str());
             if (data.m_SceneReportPath.empty())
             {
@@ -286,6 +287,31 @@ namespace Game::GameModes
             if (!Platform::WriteFileAtomic(data.m_SceneReportPath, bytes, false).bSuccess)
             {
                 LOG_ERROR_F("ASSET_PREVIEW_REPORT_WRITE_FAILED path=%s", data.m_SceneReportPath.c_str());
+            }
+        }
+
+        void ReportLimitRejection(AssetPreviewData& data, const String& path, AssetViewerLimitKind kind)
+        {
+            const auto limits = GetAssetViewerDefaultLimits();
+            const auto report = [&](const char* name, uint64_t limit)
+            {
+                data.m_LimitRejections.push_back({path, kind, limit});
+                LOG_WARNING_F("ASSET_PREVIEW_LIMIT_REJECTED path=%s limit=%s max=%llu", path.c_str(), name, limit);
+            };
+            switch (kind)
+            {
+            case AssetViewerLimitKind::Joints:
+                report("joints", limits.MaxJoints);
+                break;
+            case AssetViewerLimitKind::Influences:
+                report("influences", limits.MaxInfluences);
+                break;
+            case AssetViewerLimitKind::Submeshes:
+                report("submeshes", limits.MaxSubmeshes);
+                break;
+            case AssetViewerLimitKind::MaterialSlots:
+                report("material_slots", limits.MaxMaterialSlots);
+                break;
             }
         }
 
@@ -355,6 +381,11 @@ namespace Game::GameModes
                 if (!result.MissingReason.empty())
                 {
                     ReportMissing(data, result.Path, result.MissingReason);
+                }
+                AssetViewerLimitKind kind;
+                if (result.bParseRejected && DiagnoseAssetPreviewSkeletalLimit(result.Path, kind))
+                {
+                    ReportLimitRejection(data, result.Path, kind);
                 }
                 if (!result.Asset)
                 {
@@ -465,6 +496,8 @@ namespace Game::GameModes
 
     GameModeEnterResult AssetPreviewRoutine::Enter(GameModeContext& ctx, AssetPreviewData& data)
     {
+        data.m_MissingItems.clear();
+        data.m_LimitRejections.clear();
         LOG_INFO("asset-preview を開始します");
         data.m_TickCount = 0;
         data.m_bPlaced = false;
@@ -663,6 +696,8 @@ namespace Game::GameModes
             data.m_bRestoreDebugDrawSuppression = false;
         }
         data.m_Instances.clear();
+        data.m_MissingItems.clear();
+        data.m_LimitRejections.clear();
         Game::Scenes::EndSceneAssembly(ctx.EngineRef);
         data.m_Rig.Leave(ctx);
         auto& mega = ctx.RenderResourcesRef.MegaGeometry();

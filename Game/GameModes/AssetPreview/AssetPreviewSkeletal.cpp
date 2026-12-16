@@ -14,6 +14,7 @@
 #include "Core/Public/Math/MatrixUtils.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Resource/GLTFAnalyzer.h"
 
 #include <charconv>
 #include <cmath>
@@ -276,6 +277,35 @@ namespace Game::GameModes
         }
     } // namespace
 
+    bool DiagnoseAssetPreviewSkeletalLimit(const C::String& path, AssetViewerLimitKind& outKind)
+    {
+        using Core::Skeletal::SkeletalGltfDecodeStatus;
+        try
+        {
+            switch (Core::ResourceIO::GLTFAnalyzer::AnalyzeSkeletal(path).Status)
+            {
+            case SkeletalGltfDecodeStatus::JointLimitExceeded:
+                outKind = AssetViewerLimitKind::Joints;
+                return true;
+            case SkeletalGltfDecodeStatus::InfluenceLimitExceeded:
+                outKind = AssetViewerLimitKind::Influences;
+                return true;
+            case SkeletalGltfDecodeStatus::SubmeshLimitExceeded:
+                outKind = AssetViewerLimitKind::Submeshes;
+                return true;
+            case SkeletalGltfDecodeStatus::MaterialSlotLimitExceeded:
+                outKind = AssetViewerLimitKind::MaterialSlots;
+                return true;
+            default:
+                return false;
+            }
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     struct AssetPreviewSkeletalLoads::State
     {
         struct Request
@@ -327,6 +357,7 @@ namespace Game::GameModes
                         auto& result = current->Results[i];
                         if (completion.Failure != Core::SkeletalRuntimeFailure::None)
                         {
+                            result.bParseRejected = completion.Failure == Core::SkeletalRuntimeFailure::ParseRejected;
                             result.MissingReason = C::String("skeletal_") + FailureName(completion.Failure);
                         }
                         else if (!completion.Asset)

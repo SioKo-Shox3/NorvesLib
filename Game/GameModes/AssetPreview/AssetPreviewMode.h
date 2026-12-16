@@ -56,6 +56,19 @@ namespace Game::GameModes
         NorvesLib::Core::Container::TSharedPtr<AssetPreviewModelState> m_State;
     };
 
+    struct AssetPreviewMissingItem
+    {
+        NorvesLib::Core::Container::String Path;
+        NorvesLib::Core::Container::String Reason;
+    };
+
+    struct AssetPreviewLimitRejection
+    {
+        NorvesLib::Core::Container::String Path;
+        AssetViewerLimitKind Kind;
+        uint64_t Limit;
+    };
+
     struct AssetPreviewData
     {
         NorvesLib::Core::Container::String m_ViewName;
@@ -74,6 +87,8 @@ namespace Game::GameModes
         uint32_t m_TickCount = 0;
         NorvesLib::Core::Container::VariableArray<AssetPreviewModelLoad> m_ModelLoads;
         AssetPreviewSkeletalLoads m_SkeletalLoads;
+        NorvesLib::Core::Container::VariableArray<AssetPreviewMissingItem> m_MissingItems;
+        NorvesLib::Core::Container::VariableArray<AssetPreviewLimitRejection> m_LimitRejections;
         NorvesLib::Core::Container::VariableArray<AssetPreviewInstance> m_Instances;
         NorvesLib::Core::Container::TWeakPtr<Game::CameraLateUpdateSlot> m_LateCameraSlot;
         NorvesLib::Core::Container::TSharedPtr<Game::CameraLateUpdateBinding> m_SkeletonLinesBinding;

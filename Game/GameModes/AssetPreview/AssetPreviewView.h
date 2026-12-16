@@ -52,9 +52,10 @@ namespace Game::GameModes
 
         void SelectAsset(size_t index);
         void RebuildSummaries();
-        void DrawAssets();
+        void DrawPlacedAssets();
         void DrawTextureControls(const AssetViewerAssetSummary& summary);
         void DrawViolations() const;
+        void DrawMissingItems() const;
 
         NorvesLib::Core::World* m_pWorld = nullptr;
         NorvesLib::Core::Rendering::RenderWorld* m_pRenderWorld = nullptr;

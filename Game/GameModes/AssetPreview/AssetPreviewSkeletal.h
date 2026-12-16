@@ -11,6 +11,7 @@
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Math/GeometryTypes.h"
 #include "Core/Public/Rendering/MaterialTypes.h"
+#include "GameModes/AssetPreview/AssetViewerModel.h"
 
 namespace NorvesLib::Core
 {
@@ -42,7 +43,12 @@ namespace Game::GameModes
         NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::AnimationClipResource> Clip;
         NorvesLib::Core::Container::String MissingReason; // 空なら欠けなし。資産はクリップが欠けても残す。
         NorvesLib::Math::AABB BindBounds = NorvesLib::Math::AABB::CreateInvalid();
+        bool bParseRejected = false;
     };
+
+    /// 解読で拒否された骨格資産の元の glTF を調べ直し、超えた制約があれば outKind に入れて真を返す。
+    /// 制約以外の理由や、元のファイルを読めないときは偽。GameThread で同期に読むので、失敗した資産にだけ使う。
+    bool DiagnoseAssetPreviewSkeletalLimit(const NorvesLib::Core::Container::String& path, AssetViewerLimitKind& outKind);
 
     /// GameThread で要求を出し、指定順の結果を保持する。runtime は Cancel まで借用する。
     class AssetPreviewSkeletalLoads final
