@@ -16932,3 +16932,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 単位の作業ツリーでは FreeType のサブモジュールが未展開で、最初の構成が失敗した(コードとは無関係)。
 - U2 共役を Mega の経路の種だけに限り、foliage の種は従来の回転に戻す: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 2)
+- Done: 差し戻しを直した。当たり判定とナビの足跡で共役を使うのを、種の描画の経路(`RenderPath`)が Mega のときだけに限った。Foliage の種の描画(`FoliagePlacement.glsl` の `FoliageRotateYaw`、x' = c·x + s·z)は `InstanceRotation` と同じ向きに回すので、Foliage の種では当たり判定と足跡に `InstanceRotation` をそのまま渡す(反復 1 より前と同じ)。
+- コードを追った確かめ: 平らな地面でヨー 30° のとき、局所の +Z を回した X 成分は、Mega の種で描画・当たり判定・足跡とも −0.5、Foliage の種で 3 か所とも +0.5。`slope_follow` が 0 でない Mega の種(岩)は 3 か所とも `Conjugate(InstanceRotation(value, SlopeFollow))` で同じ回転。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[7/9] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[8/9] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 岩を散布したシーンで、ヨーの付いた細長い岩の当たり判定と敵の経路の避け方が見えている形と合うこと。Foliage の種に衝突形状を付けた場合は、向きが反復 1 より前と同じであること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- Notes: Foliage の描画はヨーだけで傾けないので、`slope_follow` が 0 でない Foliage の種では、当たり判定と足跡にだけ傾きが付く(反復 1 より前からの挙動で、このタスクでは変えていない)。
