@@ -414,7 +414,11 @@ a = clamp(a + (Gain * I * Sensitivity - Decay * (1 - I)) * dt, 0, 1)
 
 ### 知覚の記憶
 
-`PerceptionMemory` はサービスが知覚者ごとに保持し、Entity への書き戻しは行わない。知覚の更新を終えた時点の知覚者自身の位置もこの記憶に残す。`FindMemory(perceiverObjectId)` で借りた記憶は次の固定ステップまで有効で、未登録または初回更新の完了前は `nullptr`。対象の順は `ObjectId`、コライダーの `Index`、`Generation` の昇順とする。刺激源の Entity に結び付かない騒音は `ObjectId = 0` と発生源コライダーで識別する。[PerceptionTypes.h](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h)
+`PerceptionMemory` はサービスが知覚者ごとに保持し、Entity への書き戻しは行わない。`FindMemory(perceiverObjectId)` で借りた記憶は次の固定ステップまで有効で、未登録または初回更新の完了前は `nullptr`。[PerceptionTypes.h](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h)
+
+知覚の更新を始めるときに、知覚者の目の位置と対象の位置を一緒に記録する。最後に完了した更新で使った目の位置が `ObserverPosition`、両者の位置を記録してからの秒数が `SinceObservationSeconds` である。`SinceUpdateSeconds` はその更新が完了してからの秒数を表す。[PerceptionService.cpp](../../Library/Modules/AI/Private/AI/Perception/PerceptionService.cpp)
+
+対象の順は `ObjectId`、コライダーの `Index`、`Generation` の昇順とする。刺激源の Entity に結び付かない騒音は `ObjectId = 0` と発生源コライダーで識別する。
 
 | 配列 | 並びと内容 |
 |---|---|
@@ -460,7 +464,11 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 ### 個体の登録と固定ステップ
 
-動物の Entity に [AnimalBrainComponent](../../Library/Modules/AI/Public/AI/Behavior/AnimalBrainComponent.h)（脳）を付け、`ArchetypeName` に体や行動の設定名を指定する。対象を割り当てる枠をスロットと呼ぶ。`SetTarget` で `Leader` などの名前を付けて最大 4 枠まで使える。部品は個体の状態（`AnimalBrainState`）を所有し、初期化時に AI モジュールへ登録する。終了時に登録を外す。判断の処理はモジュールに任せる。
+動物の Entity に [AnimalBrainComponent](../../Library/Modules/AI/Public/AI/Behavior/AnimalBrainComponent.h)（脳）を付け、`ArchetypeName` に体や行動の設定名を指定する。対象を割り当てる枠をスロットと呼ぶ。`SetTarget` で `Leader` などの名前を付けて最大 4 枠まで使える。脳は個体の状態（`AnimalBrainState`）を持ち、判断を AI モジュールに任せる。
+
+脳は初期化時に AI モジュールへの登録を試みる。World 内で脳のデータを置く行（ECS の行）がまだ無い場合や、World の外で所有者が未初期化の場合は、行が付くまで登録を待つ。所有者とその子孫（部分木）を World から外すと、脳の行が外れた時点で登録も外れる。部分木を World に戻して脳に行が付くと、再び登録する。
+
+`RemoveComponent` で脳を取り外した場合も、所有者の Entity を削除した場合も、脳が所有者から外れた時点で登録が外れる。World の外でも同じで、`ObjectHeap` が管理する脳も回収を待たない。[AnimalBrainComponent.cpp](../../Library/Modules/AI/Private/AI/Behavior/AnimalBrainComponent.cpp)
 
 [AIModule](../../Library/Modules/AI/Private/AI/AIModule.h) が次の 3 つを所有する。公開する部品と型は [Public/AI/Behavior/](../../Library/Modules/AI/Public/AI/Behavior/)、読み込みと更新の実装は [Private/AI/Behavior/](../../Library/Modules/AI/Private/AI/Behavior/) に置く。登録と更新は GameThread で行う。
 
@@ -470,6 +478,14 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | [AnimalArchetypeCache](../../Library/Modules/AI/Private/AI/Behavior/AnimalArchetype.cpp) | 設定（アーキタイプ）を名前で、行動の定義をファイルの論理パスで共有する。 |
 | [BrainSystem](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp) | 登録された個体の状態を借り、同じ Entity の操舵と知覚の部品に設定を反映する。個体ごとに行動を決め、操舵の要求と表情を更新する。 |
 
+行動の `Enter`、`Update`、`Exit` から自分や他の個体の脳を外してよい。`BrainSystem` はその呼び出しが戻るまで、判断に使う状態を保つ。脳が外れた後にその個体の行動が返した出力は、操舵にも、視線を含む表情の更新にも使わない。
+
+登録を外すとき、`BrainSystem` は所有者が有効なうちに後片付けを済ませる。脳が出した操舵の要求が残っていれば、その要求を終了して待機に切り替える。最高速度を基準値に戻し、群れの設定の上書きと視線の指定を解除する。
+
+行動の終了処理（`Exit`）は後片付けを済ませてから呼ぶ。`Exit` では所有者の Entity を削除してよい。取り外しの通知から戻った後もエンジンが所有者を使うため、通知中は `Exit` の呼び出しを保留する。`Exit` には取り外す直前に保存した自分のハンドル、位置、前方の向きを渡す。
+
+部品の終了時に `Exit` が保留中なら、その場で呼ぶ。部品が残っていても、`BrainSystem` は次の固定ステップの初めに保留中の `Exit` を呼ぶ。判断中に脳を外した場合は、同じ固定ステップで判断を終えた後、表情を更新する前に保留分を処理する。`BrainSystem` をリセットするときも、残っている `Exit` を呼ぶ。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)・[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+
 `AIModule::PreFixedTick` の順は判断 → 操舵 → 知覚。`BrainSystem::Step` が前の固定ステップまでに公開された知覚の記憶を読み、今回の固定ステップの操舵に要求を渡す。操舵速度が決まった後に知覚を更新する。[AIModule.cpp](../../Library/Modules/AI/Private/AI/AIModule.cpp)
 
 `BrainSystem` は固定ステップごとに、脳を持つ Entity から個体番号（`ObjectId`）を読み直す。プレハブなどで部品の初期化後に番号が割り当てられる場合、番号が 0 の間は設定を読み込まず、判断もしない。番号が変わると、新しい番号に合わせて初回の判断時刻をずらし、行動と視線に使う乱数の種を決め直す。
@@ -478,7 +494,7 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 判断中や設定の再読み込み中、終了処理中に、行動の `Enter`、`Update`、`Exit` から `ReloadAnimalArchetypes` や `ReloadArchetype` を呼ぶと、再読み込みを予約する。`OnPropertyApplied` で `ArchetypeName` の変更を受け取った場合も同じである。予約した再読み込みは同じ固定ステップで判断を終えた後、表情を更新する前に行う。ただし、固定ステップの外で予約した分は次の固定ステップの初め（判断の前）に行う。予約した再読み込みの最中に行動からさらに予約した分は、次の固定ステップに回す。予約時の戻り値は `ReloadAnimalArchetypes` が `0`、`ReloadArchetype` が `true` で、読み込みの成否はまだ分からない。
 
-`ArchetypeName` プロパティに名前を直接代入すると、`BrainSystem` は次の固定ステップの初めにその名前で再読み込みを予約する。判断を始める前に個体ごとに登録を確かめ、登録が残っている個体にだけ設定を適用する。このとき呼ばれる `Exit` から他の個体の脳を外してもよい。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
+`ArchetypeName` プロパティに名前を直接代入すると、`BrainSystem` は次の固定ステップの初めにその名前で再読み込みを予約する。判断を始める前に個体ごとに登録を確かめ、登録が残っている個体にだけ設定を適用する。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 黒板に書く値
 
@@ -508,11 +524,11 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Self.TimeInState` | `Float` | 今の行動を始めてから前回の判断までの秒数。 |
 | `Self.Speed` | `Float` | 自分の操舵速度の水平成分の大きさ（m/s）。操舵の部品が無ければ 0。 |
 
-`Target.<slot>.Speed` と `Target.<slot>.ApproachSpeed` は判断時に知覚の記憶が新しくなっているときだけ計算する。新しい観測が無い判断では前の値を保つ。前回と今回の観測で同じ対象が見えていれば、対象の水平移動量を観測の間隔（秒）で割って `Speed` を求める。
+`Target.<slot>.Speed` と `Target.<slot>.ApproachSpeed` は判断時に知覚の記憶が新しくなっているときだけ計算する。同じ観測を使う間は前の値を保つ。判断時刻から [PerceptionMemory](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h) の `SinceObservationSeconds` を引くと、自分と対象の位置を記録した時刻が分かる。知覚の処理が数ステップにまたがっても、どちらの計算にも前回と今回の記録時刻の差（秒）を使う。
 
-接近速度（`ApproachSpeed`）の計算には、観測ごとに [PerceptionMemory](../../Library/Modules/AI/Public/AI/Perception/PerceptionTypes.h) に記録した自分の位置を使う。その位置から同じ時点で観測した対象の位置までの水平距離を求め、前回の水平距離から今回の水平距離を引いて、観測の時刻差（秒）で割る。自分が動いていても、知覚と判断の周期のずれで接近速度を過大に見積もることはない。
+前回と今回の観測で同じ対象が見えていれば、対象の水平移動量をこの時間差で割って `Speed` を求める。接近速度（`ApproachSpeed`）には、各観測で記録した自分の目の位置から対象までの水平距離を使う。前回の距離から今回の距離を引き、同じ時間差で割る。
 
-初回の観測や、前回か今回のどちらかで対象が見えなかった場合は、両方の値を 0 にする。見失っている間の移動は、再び見えたときの速さに含めない。対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
+初回の観測や、前回か今回のどちらかで対象が見えなかった場合は、両方の値を 0 にする。見失っている間の移動は再び見えたときの速さに含めない。対象の Entity が存在すれば、見失っている間も `StillSeconds` は増える。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
 ### 階層状態機械と遷移条件
 
@@ -541,7 +557,11 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 | `Wander` | 速度倍率 0.5 で歩き回る（`Wander`）。 |
 | `Investigate` | 状態に入った時点の最終既知位置、無ければ聞こえた音の位置を目的地にする。`Alert` で目的地を見ながら倍率 0.7 の `MoveTo` で向かう。距離帯の下限と 0.5 m の大きい方を停止半径とし、半径内か目的地が無いときは待機する。 |
 
-`BrainSystem` は出力の `GoalKind` に応じて [SteeringAgentComponent](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp) の `RequestIdle`、`RequestMoveTo`、`RequestKeepDistance`、`RequestFlee`、`RequestWander` を呼ぶ。初回は必ず要求を出し、操舵の部品や要求の種類が変われば出し直す。どちらも同じなら、最後に受理された要求と比べて次の場合だけ出し直す。
+`BrainSystem` は出力の `GoalKind` に応じて [SteeringAgentComponent](../../Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp) の `RequestIdle`、`RequestMoveTo`、`RequestKeepDistance`、`RequestFlee`、`RequestWander` を呼ぶ。初回は必ず要求を送り、操舵の部品が替わったときも送り直す。
+
+操舵の部品は要求を受理するたびに要求の版（`Revision`）を更新する。脳は自分の要求が最後に受理されたときの `Revision` を記録し、操舵の部品が今持つ値と違えば、同じ内容でも要求を送り直す。例えば、設定の再読み込み中に `Exit` が操舵を待機に切り替えると `Revision` が変わるため、次の判断で同じ行動に戻るとその要求を送り直す。
+
+部品と `Revision` が同じなら、脳は同じ内容の要求を繰り返し送らない。要求の種類が変わったときか、最後に受理された要求と比べて次の違いがあるときだけ送り直す。
 
 - `MoveTo` は目的地が 0.5 m 以上動いたとき、または停止半径が変わったとき。
 - `KeepDistance` は対象が替わったとき、または距離帯の下限か上限が 0.1 m 以上変わったとき。
@@ -549,7 +569,7 @@ Debug と RelWithDebInfo では、どのシーンでも F9 を押すと `IAIModu
 
 要求を拒否されたら待機を要求する。速度倍率（`SpeedScale`）は要求を出し直すかどうかにかかわらず、判断のたびに 0.1～2 に収めて基準の最高速度に掛ける。緊急度（`Urgency`）は操舵に渡さない。[BrainStep.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainStep.cpp)
 
-`ArchetypeName` を空にしたときや脳を外したときは、脳が最後に出した操舵の要求がまだ有効な場合だけ待機に切り替える。指定した設定を読み込めずに行動が止まったときも、同じ条件で待機に切り替える。指定した名前の設定がない場合や、行動を作れない場合がこれに当たる。脳の要求より後に操舵の部品が別の要求を受理していれば、その要求を保つ。[SteeringAgentComponent.h](../../Library/Modules/AI/Public/AI/Steering/SteeringAgentComponent.h)
+`ArchetypeName` を空にしたときや、指定した設定を読み込めずに行動が止まったときは、脳が最後に出した操舵の要求がまだ有効な場合だけ待機に切り替える。指定した名前の設定がない場合や、行動を作れない場合がこれに当たる。脳の要求より後に操舵の部品が別の要求を受理していれば、その要求を保つ。[SteeringAgentComponent.h](../../Library/Modules/AI/Public/AI/Steering/SteeringAgentComponent.h)
 
 `BrainSystem` は設定を再読み込みしても、脳が最後に出した操舵の要求の記録を次の要求まで保つ。再読み込み直後、次の判断の前に `ArchetypeName` を空にして行動を終えた場合も、その要求がまだ有効なら待機に切り替える。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
@@ -590,7 +610,7 @@ Animator のグラフから、`expression.stances.machine` で指定した姿勢
 
 [AnimatorComponent](../../Library/Core/Public/Component/AnimatorComponent.h) は個体の Entity から探し、見つからなければ直下の子も調べる。視線の向け先があり重みが 0.01 を超えると、`SetLookTarget` に対象の `ObjectId`（0 ならワールド位置）と `expression.lookPriority`（既定 10）を渡す。優先度は大きい方を使い、同じなら置き換える。向け先が無いか重みが 0.01 以下なら、その優先度の登録を消す。
 
-`expression.lookPriority` を変えて設定を読み直すと、前の優先度での登録を消してから、新しい優先度で視線を登録する。脳を外したときも視線の登録を消す。
+`expression.lookPriority` を変えて設定を読み直すと、前の優先度での登録を消してから、新しい優先度で視線を登録する。
 
 Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLowering`、`EarPose`、`TailPose`、`BodyLean`、`BodyFacing`（体の向き）、`StrideScale`（歩幅の倍率）。グラフに無いパラメータは飛ばす。
 
@@ -611,7 +631,7 @@ Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLower
 
 `motion.locomotion` のファイルを読めない場合や形式が違う場合は、ファイルのパスと理由を知らせてアーキタイプの読み込みを拒否し、前の設定を保つ。読み込みや再読み込みに成功するたびに、検証した値をモーターに直接渡す。パスを変えずにファイルの中身だけを直した場合も反映される。[AnimalArchetype.cpp](../../Library/Modules/AI/Private/AI/Behavior/AnimalArchetype.cpp)・[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
-`steering.flock` を指定すると、操舵の部品は `ArchetypePath` が指す操舵用アーキタイプの `flock` よりも、この設定を優先する。中の 5 項目はどれも省略でき、省いた項目には表に示した操舵の既定値を使う。`radius` が 0 なら、地上ではナビの半径の 2 倍（最低 1 m）、飛行時は 3 m を使う。`steering.flock` を削除して読み直すか、脳を外すと上書きを解除する。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
+`steering.flock` を指定すると、操舵の部品は `ArchetypePath` が指す操舵用アーキタイプの `flock` よりも、この設定を優先する。中の 5 項目はどれも省略でき、省いた項目には表に示した操舵の既定値を使う。`radius` が 0 なら、地上ではナビの半径の 2 倍（最低 1 m）、飛行時は 3 m を使う。`steering.flock` を削除して読み直すと上書きを解除する。[FlockSettings.h](../../Library/Modules/AI/Private/AI/Steering/FlockSettings.h)・[SteeringSystem.cpp](../../Library/Modules/AI/Private/AI/Steering/SteeringSystem.cpp)
 
 `affinity` のうち `map` と `fear` は必須。`baseline`、`halfLifeSeconds`、`events` とその中の各キーは省略できる。[AffinityModel.h](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.h)・[AffinityModel.cpp](../../Library/Modules/AI/Private/AI/Behavior/AffinityModel.cpp)
 
@@ -651,7 +671,7 @@ Animator に渡す浮動小数点のパラメータは `GazeWeight`、`HeadLower
 
 判断中に行動の `Enter`、`Update`、`Exit` から状態機械の停止（`Shutdown`）や再構築（`Rebuild`）を呼び出しても、古い状態はその判断が終わるまで解放しない。[BehaviorMachine.cpp](../../Library/Modules/AI/Private/AI/Behavior/BehaviorMachine.cpp)
 
-行動の `Enter`、`Update`、`Exit` から自分や他の個体の `AnimalBrainComponent` を外してよい。`BrainSystem` はその行動の呼び出しが戻るまで、脳を外された個体の判断に使う状態を保つ。脳を外した後にその個体の行動が出した操舵の要求と表情は捨てる。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
+設定を読み直すとき、`BrainSystem` は古い行動の `Exit` を呼ぶ前に所有者のハンドルを保存する。`Exit` から戻ると脳の登録を確かめ、World 内の個体なら保存したハンドルで所有者を探し直す。元の Entity が見つからなければ登録を外し、新しい設定を適用しない。[BrainSystem.cpp](../../Library/Modules/AI/Private/AI/Behavior/BrainSystem.cpp)
 
 ### 追従のスモーク場面
 
