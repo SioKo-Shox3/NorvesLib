@@ -16975,6 +16975,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G14-GR66-TRACKS-P1.verify/verify-1.txt`)。試験は作らない・回さない決まり。
 - 人が見るときの見どころ: カットシーンなど Suspend で再生と入力を止めるモードの上に別のモードを Push し、そのモードを登録の無い id へ Change したとき、下のモードの再生と入力が戻ること。撮影・計測の確かめは回さない決まり。
 - Next: なし。
+
 - U1 Foliage の種の当たり判定と足跡の回転から傾きを外す: 着地(直し 0 回)
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1(2026-12-16、run 20261216-161923 の反復 1)
