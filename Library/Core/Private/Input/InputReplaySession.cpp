@@ -8,11 +8,23 @@
 #include <algorithm>
 #include <filesystem>
 #include <system_error>
+#include <Windows.h>
 
 namespace NorvesLib::Core::Input
 {
     namespace
     {
+        bool IsSameFilePath(const Container::String& a, const Container::String& b)
+        {
+            Container::WideString nativeA;
+            Container::WideString nativeB;
+            if (Platform::ToNativePath(a, nativeA) != 0 || Platform::ToNativePath(b, nativeB) != 0)
+            {
+                return a == b;
+            }
+            return CompareStringOrdinal(nativeA.c_str(), -1, nativeB.c_str(), -1, TRUE) == CSTR_EQUAL;
+        }
+
         // 実行ファイルの大きさと更新時刻が両方取れたときだけ、ビルドの識別に使う。
         bool ReadBuildId(uint64_t& fileSize, uint64_t& writeTime)
         {
@@ -146,7 +158,7 @@ namespace NorvesLib::Core::Input
     {
         m_bFixedStep = bFixedStep;
         Container::String error;
-        // 読み込みに成功した再生を優先する。ビルドが異なっても再生は続ける。
+        // 再生を指定したら、読み込みに失敗しても記録を始めない。ビルドが異なっても再生は続ける。
         if (const auto* replay = GetReplayHeader())
         {
             if (!options.RecordPath.empty())
@@ -159,6 +171,13 @@ namespace NorvesLib::Core::Input
                 (size != replay->BuildFileSize || writeTime != replay->BuildWriteTime))
             {
                 LOG_WARNING("INPUT_REPLAY_BUILD_MISMATCH 記録時と実行ファイルのサイズまたは更新時刻が異なります");
+            }
+        }
+        else if (!options.ReplayPath.empty())
+        {
+            if (!options.RecordPath.empty())
+            {
+                LOG_WARNING("入力の再生を指定したため、読み込みに失敗しても --input-record での記録は開始しません");
             }
         }
         else if (!options.RecordPath.empty())
@@ -177,9 +196,21 @@ namespace NorvesLib::Core::Input
             }
         }
 
-        // 状態の記録は入力の記録・再生とは独立に開く。対象が空の場合も Open が理由を返す。
-        if (!options.StateTracePath.empty() &&
-            !m_Trace.Open(options.StateTracePath, SplitStateTraceSelectors(options.StateTraceEntities), error))
+        if (options.StateTracePath.empty())
+        {
+            return;
+        }
+
+        // CSV を開くと既存のファイルが消えるため、実際に再生や記録を始めたかにかかわらず両方の指定を確認する。
+        if (!options.ReplayPath.empty() && IsSameFilePath(options.StateTracePath, options.ReplayPath))
+        {
+            LOG_WARNING("--state-trace と --input-replay が同じファイルを指すため、状態の CSV は書きません");
+        }
+        else if (!options.RecordPath.empty() && IsSameFilePath(options.StateTracePath, options.RecordPath))
+        {
+            LOG_WARNING("--state-trace と --input-record が同じファイルを指すため、状態の CSV は書きません");
+        }
+        else if (!m_Trace.Open(options.StateTracePath, SplitStateTraceSelectors(options.StateTraceEntities), error))
         {
             LOG_WARNING("状態の記録を開始できません。%s", error.c_str());
         }

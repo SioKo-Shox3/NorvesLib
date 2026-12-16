@@ -11250,7 +11250,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2-P3
 
 ## G18-GR99-INPUT-REPLAY-P1: 入力の記録・再生のファイルを、記録の開始や状態の CSV の出力で消したり上書きしたりしない
-- status: todo
+- status: done
 - done-when: (1) `InputReplaySession::Configure` が、入力の記録を始めるかどうかを `--input-replay` の指定の有無で決める。読み込みに成功したかどうかでは決めない。`--input-replay` を指定して読み込みに失敗したときは、`--input-record` があっても `InputRecorder::Begin` を呼ばず、記録しないことを警告ログに出す(`Docs/Architecture/Determinism.md:83` の「両方を指定すると再生を優先し、記録はしない」に合わせる)。今は `InputReplaySession.cpp:150–174` で、読み込みに失敗すると記録の分岐に入る。その先の `TextFileWriter::Create`(`InputReplayFile.cpp:671–680`)が、既存の記録ファイルを消してから作り直す。(2) `--state-trace` の出力先が `--input-replay` または `--input-record` と同じファイルを指すときは、`StateTraceWriter::Open` を呼ばずに警告ログを出し、状態の CSV を書かない。同じファイルかどうかは、正規化したパスで比べる(大文字・小文字の違い、相対パスと絶対パスの違いがあっても見分ける)。今は再生ファイルをメモリへ読んだ後、`InputReplaySession.cpp:180–182` で `Open` が同じパスのファイルを消して CSV で上書きする。(3) 上の 2 つの扱いを `Docs/Architecture/Determinism.md` の起動引数の節に 1〜2 行で書く。(4) Game の Debug のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
