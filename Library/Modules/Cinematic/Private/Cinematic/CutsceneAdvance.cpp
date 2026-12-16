@@ -37,6 +37,17 @@ namespace NorvesLib::Modules::Cinematic
             return false;
         }
 
+        bool TryReadOverride(const CutsceneStateOverrides& overrides, const Container::String& key, Container::String& outValue)
+        {
+            const auto it = overrides.find(key);
+            if (it == overrides.end())
+            {
+                return false;
+            }
+            outValue = it->second;
+            return true;
+        }
+
         // 最大 tick の次は半開区間の上端で表せない。終端の項目だけをトラック順、項目順に補う。
         void AppendMaxTickEvents(const Timeline& timeline, Container::VariableArray<TimelineEventRef>& refs)
         {
@@ -88,12 +99,7 @@ namespace NorvesLib::Modules::Cinematic
         bool resolved = resolver && resolver->TryResolveBranch(op, value);
         if (!resolved && overrides)
         {
-            const auto it = overrides->find(op.Key);
-            if (it != overrides->end())
-            {
-                value = it->second;
-                resolved = true;
-            }
+            resolved = TryReadOverride(*overrides, op.Key, value);
         }
         if (resolved || host.TryReadStateKey(op.Key, value))
         {
@@ -119,6 +125,10 @@ namespace NorvesLib::Modules::Cinematic
 
         TrackVisitMarks marks;
         CutsceneStateOverrides overrides;
+        const CutsceneStateLookup readOverride = [&overrides](const Container::String& key, Container::String& outValue)
+        {
+            return TryReadOverride(overrides, key, outValue);
+        };
         // 新しいイベントを集めたら輪の判定だけをやり直し、収集済みの印と再ジャンプの回数は引き継ぐ。
         TrackVisitMarks controlsSinceEvent;
         Container::VariableArray<TimelineEventRef> refs;
@@ -176,7 +186,7 @@ namespace NorvesLib::Modules::Cinematic
                             controlsSinceEvent.clear();
                             Container::String key;
                             Container::String value;
-                            if (host.TryPreviewStateEvent(track.Event.Events[ref.ItemIndex], key, value))
+                            if (host.TryPreviewStateEvent(track.Event.Events[ref.ItemIndex], readOverride, key, value))
                             {
                                 overrides.insert_or_assign(key, value);
                             }

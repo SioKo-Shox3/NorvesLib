@@ -202,17 +202,22 @@ namespace Game::Cutscene
     }
 
     bool CutsceneStateEvent::TryPreview(const TimelineEvent& event, const Save::GameStateStore& store,
+                                        const CutsceneStateLookup& readOverride,
                                         Container::String& outKey, Container::String& outValue) const
     {
         bool bPreviewed = false;
         const auto preview = [&](Identity key, auto current, auto value, auto)
         {
-            // ストアは等しい値を書き換えないので、+0 と -0 でも現在の符号が残る。
-            if (TryFormatValue(current == value ? current : value, outValue))
+            outKey = key.ToString();
+            TimelineEventArg previous;
+            previous.Type = TimelineEventArgType::String;
+            if (readOverride.InvokeIfBound(outKey, previous.StringValue) && !TryConvert(previous, current))
             {
-                outKey = key.ToString();
-                bPreviewed = true;
+                return;
             }
+
+            // ストアは等しい値を書き換えないので、+0 と -0 でも現在の符号が残る。
+            bPreviewed = TryFormatValue(current == value ? current : value, outValue);
         };
         HandleStateSet(event, store, preview, [](Identity, const char*) {});
         return bPreviewed;

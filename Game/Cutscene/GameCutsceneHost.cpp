@@ -560,9 +560,9 @@ namespace Game::Cutscene
         return CutsceneStateEvent::TryReadFormatted(NorvesLib::Core::GEngine.GetGameStateStore(), Identity(key), outValue);
     }
 
-    bool GameCutsceneHost::TryPreviewStateEvent(const TimelineEvent& event, Container::String& outKey,
-                                                Container::String& outValue) const
+    bool GameCutsceneHost::TryPreviewStateEvent(const TimelineEvent& event, const CutsceneStateLookup& readOverride,
+                                                Container::String& outKey, Container::String& outValue) const
     {
-        return m_StateEvent.TryPreview(event, NorvesLib::Core::GEngine.GetGameStateStore(), outKey, outValue);
+        return m_StateEvent.TryPreview(event, NorvesLib::Core::GEngine.GetGameStateStore(), readOverride, outKey, outValue);
     }
 } // namespace Game::Cutscene

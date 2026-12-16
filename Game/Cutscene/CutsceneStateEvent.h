@@ -1,6 +1,7 @@
 ﻿// タイムラインの state.set イベントをゲームの状態に反映する。
 #pragma once
 
+#include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Debug/DebugConfig.h"
 #if NORVES_ENABLE_LOGGING
 #include "Core/Public/Container/UnorderedSet.h"
@@ -11,11 +12,6 @@
 namespace NorvesLib::Core::Save
 {
     class GameStateStore;
-}
-
-namespace NorvesLib::Modules::Cinematic
-{
-    struct TimelineEvent;
 }
 
 namespace Game::Cutscene
@@ -29,9 +25,11 @@ namespace Game::Cutscene
                       NorvesLib::Core::Save::GameStateStore& store);
 
         /// 状態を変えず、警告も出さずに state.set のキーと書き込み後の値を分岐用の文字列で返す。
+        /// 同じキーに仮の値があれば、その値を現在値として扱う。
         /// 登録済みの型に変換できない場合や、ほかのイベントでは false を返す。
         [[nodiscard]] bool TryPreview(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
                                       const NorvesLib::Core::Save::GameStateStore& store,
+                                      const NorvesLib::Modules::Cinematic::CutsceneStateLookup& readOverride,
                                       NorvesLib::Core::Container::String& outKey,
                                       NorvesLib::Core::Container::String& outValue) const;
 

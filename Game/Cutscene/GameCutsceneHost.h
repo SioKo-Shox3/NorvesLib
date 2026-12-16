@@ -90,6 +90,7 @@ namespace Game::Cutscene
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;
         [[nodiscard]] bool TryPreviewStateEvent(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
+                                               const NorvesLib::Modules::Cinematic::CutsceneStateLookup& readOverride,
                                                NorvesLib::Core::Container::String& outKey,
                                                NorvesLib::Core::Container::String& outValue) const override;
 

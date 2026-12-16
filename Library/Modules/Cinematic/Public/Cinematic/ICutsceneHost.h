@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Cinematic/TimelineEvaluator.h"
+#include "Delegate/Delegate.h"
 #include "Math/Quaternion.h"
 #include "Math/Vector3.h"
 
@@ -82,6 +83,9 @@ namespace NorvesLib::Modules::Cinematic
         TimelineTick Tick = 0;
         bool bSkipping = false;
     };
+
+    /// スキップ中に同じキーへ書いた直近の仮の値を返す。まだ書いていなければ false を返す。
+    using CutsceneStateLookup = Core::Delegate<bool, const Container::String&, Container::String&>;
 
     /// 再生中の選択などから分岐の値を決める、任意のインターフェース。
     class ICutsceneBranchResolver
@@ -195,11 +199,13 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] virtual bool TryReadStateKey(const Container::String& key, Container::String& outValue) const = 0;
 
         /// state.set などのイベントを送った後に TryReadStateKey で読める値を、状態を変えずに求める。
-        /// 求められたら outKey と outValue に書いて true を返す。スキップ経路上の後続の分岐がこの値を使う。
-        [[nodiscard]] virtual bool TryPreviewStateEvent(const TimelineEvent& event, Container::String& outKey,
-                                                       Container::String& outValue) const
+        /// 現在値は readOverride で取得し、仮の値がないときだけゲームの状態を使う。readOverride は呼び出し中だけ有効。
+        /// 求められたら outKey と outValue に書いて true を返す。後続のイベントと分岐がこの値を使う。
+        [[nodiscard]] virtual bool TryPreviewStateEvent(const TimelineEvent& event, const CutsceneStateLookup& readOverride,
+                                                       Container::String& outKey, Container::String& outValue) const
         {
             (void)event;
+            (void)readOverride;
             (void)outKey;
             (void)outValue;
             return false;
