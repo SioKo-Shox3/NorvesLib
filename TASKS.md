@@ -11273,3 +11273,17 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Input/InputReplaySession.cpp, Docs/Architecture/Determinism.md
 - effort: high
 - from: G18-GR99-INPUT-REPLAY-P1
+
+## G14-GR66-TRACKS-P1: モードの置き換え(Change)で新しいモードの生成か Enter に失敗したら、下で止まっているモードに Resume を送る
+- status: todo
+- done-when: (1) `GameModeStateMachine::ApplyTransition` の `Change` で、今のトップを Leave して取り除いた後にスタックへモードが残っている場合、新しいモードの生成(`m_Registry.Create` が null)か `Enter` の失敗(`GameModeEnterResult::Failed`)のどちらでも、残ったトップへ `Resume` を 1 回だけ送る。`Push` が失敗したときに前のトップへ Resume を送る今の処理と同じ形にする。(2) 成功したときは今までどおり下のモードへ Resume を送らない(置き換えた後も下のモードは止まったまま)。トップが 1 段だけでスタックが空になる場合は何も呼ばない。(3) `GameModeStateMachine.h` のスタックモデルの説明に、Change が失敗したときは下のモードを Resume することを書き足す。(4) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/GameMode/GameModeStateMachine.cpp, Library/Core/Public/GameMode/GameModeStateMachine.h
+- effort: high
+- from: G14-GR66-TRACKS
+
+確かめた内容: `Change` の処理(`GameModeStateMachine.cpp` 113〜143 行)は、今のトップを Leave して取り除いた後で新しいモードの生成または `Enter` に失敗すると、そこで return します。このとき、下に残ったモードには `Resume` が呼ばれません。`Push` の失敗(157〜185 行)と `Pop`(199〜204 行)では Resume を呼んでいるので、`Change` だけが漏れています。
+
+影響の例: `CutsceneGameMode` の上に別のモードが積まれると、`Suspend` が入力を外し、`bSuspendPaused = true` にします(`CutsceneGameMode.cpp` 204〜213 行)。上のモードが Change で置き換えに失敗すると、カットシーンが再びトップに戻って Tick されますが、Resume が来ません。そのため再生は止まったままで、入力も外れたままになります。
+
+提案にある「Skip の保留が残る」件は、元のタスク(blocked)で作る予定の仕組みで、今のコードにはまだありません。ただし、どちらも下のモードに Resume が届かないことが原因なので、この修正で両方が直ります。
