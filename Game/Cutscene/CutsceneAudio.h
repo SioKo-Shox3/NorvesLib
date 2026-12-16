@@ -43,7 +43,7 @@ namespace Game::Cutscene
 #if NORVES_BUILD_DEVELOPMENT
         IdSet m_CheckedAudio;
 #if defined(NORVES_GAME_AUDIO)
-        IdSet m_CheckedSounds;
+        IdSet m_WarnedSounds;
 #endif
 #endif
     };

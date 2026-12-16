@@ -39,12 +39,11 @@ namespace Game::Cutscene
         constexpr Audio::SoundFade CutsceneAudioStopFade{0.25f, Audio::SoundFadeCurve::Linear};
 
 #if NORVES_BUILD_DEVELOPMENT
-        void CheckLongSound(const Audio::ISoundSystem& sounds, Audio::SoundId id)
+        double GetLongestClipSeconds(const Audio::SoundDefinition* definition)
         {
-            const auto* definition = sounds.FindDefinition(id);
             if (!definition)
             {
-                return;
+                return 0.0;
             }
 
             // クック済み音声と WAV のどちらも、バンクが読み込んだクリップから長さを求める。
@@ -58,13 +57,7 @@ namespace Game::Cutscene
                 const double seconds = static_cast<double>(clip->GetFrameCount()) / clip->GetFormat().SampleRate;
                 longestSeconds = (std::max)(longestSeconds, seconds);
             }
-
-            if (longestSeconds > CutsceneAudioFullReadLimitSeconds)
-            {
-                NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=audio_long sound=%s seconds=%.1f limit=%.1f "
-                                   "ストリーミングに対応するまでは PCM16 の音声をすべて読み込むため、長い音声は避けてください。",
-                                   id.ToString().c_str(), longestSeconds, CutsceneAudioFullReadLimitSeconds);
-            }
+            return longestSeconds;
         }
 #endif
 #endif
@@ -93,9 +86,13 @@ namespace Game::Cutscene
             auto& sounds = audio->GetSoundSystem();
             const Audio::SoundId soundId(cue.Clip);
 #if NORVES_BUILD_DEVELOPMENT
-            if (m_CheckedSounds.emplace(soundId).second)
+            // 再生中にバンクの定義が変わることがあるため、キューごとに長さを調べる。
+            const double longestSeconds = GetLongestClipSeconds(sounds.FindDefinition(soundId));
+            if (longestSeconds > CutsceneAudioFullReadLimitSeconds && m_WarnedSounds.emplace(soundId).second)
             {
-                CheckLongSound(sounds, soundId);
+                NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=audio_long sound=%s seconds=%.1f limit=%.1f "
+                                   "ストリーミングに対応するまでは PCM16 の音声をすべて読み込むため、長い音声は避けてください。",
+                                   soundId.ToString().c_str(), longestSeconds, CutsceneAudioFullReadLimitSeconds);
             }
 #endif
             Audio::SoundPlayParams params;
