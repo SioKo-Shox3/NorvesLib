@@ -17186,6 +17186,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 重複の判定に使う通し番号は Animator の根の移動の記録（`AnimatorRootMotionFrame`）の欄を借りている。Animator 側で通し番号の進め方を変えるときは、この判定も見直す。
 
 - G16-GR75-REAL-INPUTS-P1 要起票: 同じ脚の同時刻の印を2件配送し、最初の印を足音の部品が処理した後に別の購読者が `UpdateAnimation(0)` を呼ぶと、配送中の更新が拒否される前に `AnimatorComponent.cpp:555` で通し番号が進み、2件目も送信される。
+
 - U1 同じ ObjectId の記憶のうち最も新しいものから位置を読む: 着地(直し 0 回)
 
 ### G13-GR22-BEHAVIOR-AFFINITY-P1(2026-12-16)
