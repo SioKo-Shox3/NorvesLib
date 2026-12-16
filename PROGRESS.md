@@ -16958,3 +16958,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: Foliage の描画はヨーだけで傾けないので、`slope_follow` が 0 でない Foliage の種では、当たり判定と足跡にだけ傾きが付く(反復 1 より前からの挙動で、このタスクでは変えていない)。
 
 - G8-GR17-ENEMY-COMPONENT-P2-P3-P1 要起票: `height_mode=terrain`、`render_path=foliage`、`slope_follow=1` で、衝突球の中心を局所座標 `[0, 1, 0]` に置いた個体を斜面に配置すると、描画は直立したまま、当たり判定とナビの足跡の中心が地表の法線に沿って横にずれます。変更前からの挙動です。
+- U1 Change の失敗で下に残ったモードへ Resume を送る: 着地(直し 0 回)
