@@ -39,7 +39,8 @@ namespace NorvesLib::Modules::Cinematic
 
         void IsValid(asIScriptGeneric* call)
         {
-            call->SetReturnByte(GetState(*call).Registry && ReadHandle(*call).IsValid());
+            const auto* registry = GetState(*call).Registry;
+            call->SetReturnByte(registry && registry->IsValid(ReadHandle(*call)));
         }
 
         void IsPlaying(asIScriptGeneric* call)

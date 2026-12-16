@@ -51,7 +51,7 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
-        void EndTrackedPlayback(CutscenePlaybackHandle& handle, CutsceneEndReason reason)
+        void EndTrackedPlayback(CutscenePlaybackHandle& handle)
         {
             if (!handle.IsValid())
             {
@@ -59,19 +59,15 @@ namespace NorvesLib::Modules::Cinematic
             }
             if (auto* registry = FindPlaybackRegistry())
             {
+                // Tick を通らずにモードを離れた場合も、プレイヤーがすでに終わっていればその理由を残す。
+                CutsceneEndReason reason;
+                if (!registry->TryGetEndReason(handle, reason))
+                {
+                    reason = CutsceneEndReason::Aborted;
+                }
                 registry->EndPlayback(handle, reason);
             }
             handle = {};
-        }
-
-        CutsceneEndReason GetEndReason(CutscenePlayerState state)
-        {
-            switch (state)
-            {
-            case CutscenePlayerState::Finished: return CutsceneEndReason::Finished;
-            case CutscenePlayerState::Skipped: return CutsceneEndReason::Skipped;
-            default: return CutsceneEndReason::Aborted;
-            }
         }
 
         void ReleasePlayback(Core::Input::InputMapper& mapper, CutsceneData& data)
@@ -84,8 +80,8 @@ namespace NorvesLib::Modules::Cinematic
             {
                 data.Player->Abort();
             }
-            // 再生表が借りているプレイヤーへの参照を破棄前に外す。
-            EndTrackedPlayback(data.Playback, data.Player ? GetEndReason(data.Player->GetState()) : CutsceneEndReason::Aborted);
+            // Tick で終了を記録していない場合も、プレイヤーの破棄前に参照を外す。
+            EndTrackedPlayback(data.Playback);
             if (data.bContextPushed)
             {
                 mapper.RemoveContext(data.Config.InputContext);
@@ -142,7 +138,7 @@ namespace NorvesLib::Modules::Cinematic
     CutsceneData::CutsceneData() = default;
     CutsceneData::~CutsceneData()
     {
-        EndTrackedPlayback(Playback, CutsceneEndReason::Aborted);
+        EndTrackedPlayback(Playback);
     }
 
     GameModeEnterResult CutsceneRoutine::Enter(GameModeContext& ctx, CutsceneData& data)
@@ -269,6 +265,7 @@ namespace NorvesLib::Modules::Cinematic
         }
         if (data.Player->IsEnded() && !data.bPopRequested)
         {
+            EndTrackedPlayback(data.Playback);
             data.bPopRequested = true;
             ctx.ControllerRef.RequestPop();
             NORVES_LOG_INFO("Cinematic", "CUTSCENE_MODE stage=end reason=%s tick=%lld", GetEndReasonName(data.Player->GetState()),

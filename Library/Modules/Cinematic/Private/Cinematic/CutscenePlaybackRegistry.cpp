@@ -12,6 +12,16 @@ namespace NorvesLib::Modules::Cinematic
         {
             return generation == UINT32_MAX ? 1 : generation + 1;
         }
+
+        CutsceneEndReason GetEndReason(CutscenePlayerState state)
+        {
+            switch (state)
+            {
+            case CutscenePlayerState::Finished: return CutsceneEndReason::Finished;
+            case CutscenePlayerState::Skipped: return CutsceneEndReason::Skipped;
+            default: return CutsceneEndReason::Aborted;
+            }
+        }
     } // namespace
 
     void CutscenePlaybackRegistry::SetGameModeId(Core::GameMode::GameModeId id)
@@ -49,7 +59,7 @@ namespace NorvesLib::Modules::Cinematic
             }
             if (index == MaxSlots)
             {
-                NORVES_LOG_WARNING("Cinematic", "CUTSCENE_PLAYBACK stage=request_full limit=%u 全枠が開始待ちか再生中のため、再生を要求できません。", MaxSlots);
+                NORVES_LOG_WARNING("Cinematic", "CUTSCENE_PLAYBACK stage=request_full limit=%u 全枠が使用中のため、再生を要求できません。", MaxSlots);
                 return {};
             }
             m_Slots[index].Generation = NextGeneration(m_Slots[index].Generation);
@@ -62,7 +72,7 @@ namespace NorvesLib::Modules::Cinematic
 
     void CutscenePlaybackRegistry::Cancel(CutscenePlaybackHandle handle)
     {
-        if (Matches(handle) && m_Slots[handle.Slot].State == CutscenePlaybackState::Pending)
+        if (IsValid(handle) && m_Slots[handle.Slot].State == CutscenePlaybackState::Pending)
         {
             EndPlayback(handle, CutsceneEndReason::Aborted);
         }
@@ -71,7 +81,7 @@ namespace NorvesLib::Modules::Cinematic
     CutscenePlaybackHandle CutscenePlaybackRegistry::BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
                                                                    CutscenePlayer* player)
     {
-        if (!Matches(request))
+        if (!IsValid(request))
         {
             return {};
         }
@@ -105,7 +115,7 @@ namespace NorvesLib::Modules::Cinematic
 
     void CutscenePlaybackRegistry::EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason)
     {
-        if (!IsPlaying(handle))
+        if (!IsValid(handle) || m_Slots[handle.Slot].State == CutscenePlaybackState::Ended)
         {
             return;
         }
@@ -119,29 +129,38 @@ namespace NorvesLib::Modules::Cinematic
         slot.bSkipPending = false;
     }
 
-    bool CutscenePlaybackRegistry::Matches(CutscenePlaybackHandle handle) const
+    CutscenePlaybackState CutscenePlaybackRegistry::PlaybackSlot::GetCurrentState() const
+    {
+        if (State == CutscenePlaybackState::Playing && Player && Player->IsEnded())
+        {
+            return CutscenePlaybackState::Ended;
+        }
+        return State;
+    }
+
+    bool CutscenePlaybackRegistry::IsValid(CutscenePlaybackHandle handle) const
     {
         return handle.Slot < m_UsedSlots && m_Slots[handle.Slot].Generation == handle.Generation;
     }
 
     CutscenePlaybackRegistry::PlaybackSlot* CutscenePlaybackRegistry::FindPlayingSlot(CutscenePlaybackHandle handle)
     {
-        if (!Matches(handle))
+        if (!IsValid(handle))
         {
             return nullptr;
         }
         auto& slot = m_Slots[handle.Slot];
-        return slot.State == CutscenePlaybackState::Playing && slot.Player ? &slot : nullptr;
+        return slot.GetCurrentState() == CutscenePlaybackState::Playing && slot.Player ? &slot : nullptr;
     }
 
     bool CutscenePlaybackRegistry::IsPlaying(CutscenePlaybackHandle handle) const
     {
-        return Matches(handle) && m_Slots[handle.Slot].State != CutscenePlaybackState::Ended;
+        return IsValid(handle) && m_Slots[handle.Slot].GetCurrentState() != CutscenePlaybackState::Ended;
     }
 
     bool CutscenePlaybackRegistry::IsFinished(CutscenePlaybackHandle handle) const
     {
-        return Matches(handle) && m_Slots[handle.Slot].State == CutscenePlaybackState::Ended;
+        return IsValid(handle) && m_Slots[handle.Slot].GetCurrentState() == CutscenePlaybackState::Ended;
     }
 
     bool CutscenePlaybackRegistry::Skip(CutscenePlaybackHandle handle)
@@ -166,7 +185,8 @@ namespace NorvesLib::Modules::Cinematic
         {
             return false;
         }
-        outReason = m_Slots[handle.Slot].EndReason;
+        const auto& slot = m_Slots[handle.Slot];
+        outReason = slot.State == CutscenePlaybackState::Ended ? slot.EndReason : GetEndReason(slot.Player->GetState());
         return true;
     }
 

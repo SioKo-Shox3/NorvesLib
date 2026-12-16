@@ -24,10 +24,10 @@ namespace NorvesLib::Modules::Cinematic
 
     enum class CutscenePlaybackState : uint8_t { Pending, Playing, Ended };
 
-    /// GameThread 専用。再生要求ごとに開始待ち、再生中、終了のいずれかを記録する。
-    /// 終了後も枠を再利用するまでは IsFinished が true を返し、終了理由を取得できる。
-    /// 枠の再利用または Reset で世代が変わると、古いハンドルに対して
-    /// IsPlaying、IsFinished、Skip はすべて false を返す。
+    /// GameThread 専用。プレイヤーが終わった時点で、EndPlayback による記録を待たずに終了として扱う。
+    /// スクリプトが次の Tick で終了を確認できるよう、モードを Pop しても世代を進めない。
+    /// 枠の再利用か Reset までは IsFinished が true を返し、終了理由も取得できる。
+    /// 世代が変わると、古いハンドルの IsValid、IsPlaying、IsFinished、Skip はすべて false を返す。
     class CutscenePlaybackRegistry
     {
     public:
@@ -38,32 +38,37 @@ namespace NorvesLib::Modules::Cinematic
         /// 有効なゲームモードの ID があれば outId に書き込む。
         [[nodiscard]] bool TryGetGameModeId(Core::GameMode::GameModeId& outId) const;
 
-        /// 再生要求を開始待ちにする。全枠が開始待ちか再生中なら警告し、無効なハンドルを返す。
+        /// 再生要求を開始待ちにする。空きがなければ、最も早く終了を記録した枠の世代を進めて再利用する。
+        /// 再利用できる枠もなければ警告し、無効なハンドルを返す。
         [[nodiscard]] CutscenePlaybackHandle Request(const Core::Identity& cutsceneId);
         /// 指定した要求が開始待ちなら Aborted で終える。
         void Cancel(CutscenePlaybackHandle handle);
         /// 指定した枠の世代と台本 ID が一致し、開始待ちなら再生中にして request を返す。それ以外は無効なハンドルを返す。
-        /// player は借用する。破棄する前に EndPlayback または Reset を呼ぶこと。
+        /// 再生表は player を借りる。再生が終わっても、モードが EndPlayback を呼ぶまで player を破棄しないこと。
         [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
                                                            CutscenePlayer* player);
         /// 上に別のモードが積まれたら true を、元のモードに戻ったら false を渡す。
-        /// 再開時に保留中の Skip を 1 回だけプレイヤーに渡す。
+        /// 再開時に保留中の Skip を 1 回だけプレイヤーに渡す。すでに終了していれば何もしない。
         void SetModeSuspended(CutscenePlaybackHandle handle, bool bSuspended);
-        /// Enter の失敗時や Leave で開始待ちまたは再生中の要求を終え、プレイヤーへの参照を外す。
+        /// 世代が一致する開始待ちまたは再生中の枠に終了を記録し、プレイヤーへの参照を外す。
+        /// プレイヤーが終わった後でも記録できる。記録済みなら終了理由と終了順を変えない。
         void EndPlayback(CutscenePlaybackHandle handle, CutsceneEndReason reason);
 
-        /// 世代が一致し、開始待ちか再生中なら true を返す。
+        /// 枠が割り当て済みで、現在の世代と一致すれば、終了後も true を返す。
+        [[nodiscard]] bool IsValid(CutscenePlaybackHandle handle) const;
+        /// 世代が一致し、開始待ちか、再生中でプレイヤーがまだ終わっていなければ true を返す。
         [[nodiscard]] bool IsPlaying(CutscenePlaybackHandle handle) const;
-        /// 世代が一致し、終了していれば true を返す。
+        /// 世代が一致し、終了を記録済みか、プレイヤーがすでに終わっていれば true を返す。
         [[nodiscard]] bool IsFinished(CutscenePlaybackHandle handle) const;
-        /// 枠番号と世代が一致する再生中のプレイヤーがなければ false を返す。
+        /// 世代が一致しない場合や、開始待ちまたは終了後の枠に対しては false を返す。
         /// モードの停止中は要求を再開まで保留し、受け付けたことを示す true を返す。
         /// それ以外は一時停止中でもプレイヤーの Skip をすぐに呼び、結果を返す。
         bool Skip(CutscenePlaybackHandle handle);
         /// 世代が一致し、終了していれば outReason に終了理由を書き込む。
+        /// 記録前はプレイヤーの状態から理由を求め、記録後は保存した理由を返す。
         [[nodiscard]] bool TryGetEndReason(CutscenePlaybackHandle handle, CutsceneEndReason& outReason) const;
 
-        /// 全枠の世代を進めて再生の記録とゲームモードの ID を消す。
+        /// 全枠の世代を進めてハンドルを無効にし、再生の記録とゲームモードの ID を消す。
         void Reset();
 
     private:
@@ -78,9 +83,11 @@ namespace NorvesLib::Modules::Cinematic
             CutsceneEndReason EndReason = CutsceneEndReason::Aborted;
             bool bModeSuspended = false;
             bool bSkipPending = false;
+
+            /// プレイヤーが終わっていれば、State に記録する前でも Ended を返す。
+            [[nodiscard]] CutscenePlaybackState GetCurrentState() const;
         };
 
-        [[nodiscard]] bool Matches(CutscenePlaybackHandle handle) const;
         [[nodiscard]] PlaybackSlot* FindPlayingSlot(CutscenePlaybackHandle handle);
 
         Core::GameMode::GameModeId m_GameModeId;
