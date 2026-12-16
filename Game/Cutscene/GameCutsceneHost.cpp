@@ -162,7 +162,7 @@ namespace Game::Cutscene
 
     GameCutsceneHost::GameCutsceneHost(GameCutsceneBridge& bridge, GameMode::GameModeContext& ctx)
         : m_Bridge(bridge), m_World(ctx.WorldRef), m_Engine(ctx.EngineRef), m_Scope(ctx.ScopeRef),
-          m_Animation(bridge.GetAnimationBorrows()), m_Environment(m_Engine)
+          m_Animation(bridge.GetAnimationBorrows()), m_Environment(m_Engine, bridge.GetEnvironmentScopes())
     {
     }
 

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CutsceneAnimation.h"
+#include "CutsceneEnvironment.h"
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
@@ -35,6 +36,9 @@ namespace Game::Cutscene
 
         /// ホストが終了するまで GameApplicationHandler が保持するアニメーションの借用表を返す。
         [[nodiscard]] CutsceneAnimationBorrows& GetAnimationBorrows();
+
+        /// 環境の上書きに使う識別子をホスト間で管理する表を返す。
+        [[nodiscard]] CutsceneEnvironmentScopes& GetEnvironmentScopes();
 
         /// event の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEventHandler(EventHandler handler);
@@ -72,6 +76,7 @@ namespace Game::Cutscene
 
         NorvesLib::Core::Container::VariableArray<ActorRegistration> m_Actors;
         CutsceneAnimationBorrows m_AnimationBorrows;
+        CutsceneEnvironmentScopes m_EnvironmentScopes;
         EventHandler m_EventHandler;
         EndHandler m_EndHandler;
         PauseHandler m_PauseHandler;

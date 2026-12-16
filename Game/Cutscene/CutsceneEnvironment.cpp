@@ -14,23 +14,59 @@ namespace Game::Cutscene
 
     namespace
     {
-        // GameThread で再生ごとに通し番号を割り当て、識別子の上位 16 ビットを 'CU' に固定する。
-        static uint32_t s_Serial = 0;
+        constexpr EnvironmentOverrideScope NoScope = 0;
+    } // namespace
+
+    EnvironmentOverrideScope CutsceneEnvironmentScopes::Acquire()
+    {
+        // 上位 16 ビットは 'CU' に固定し、下位 16 ビットを一巡するまで空きを探す。
+        constexpr uint32_t ScopeCount = 1u << 16;
+        for (uint32_t i = 0; i < ScopeCount; ++i)
+        {
+            const EnvironmentOverrideScope scope = 0x43550000u | m_NextNumber;
+            m_NextNumber = (m_NextNumber + 1) % ScopeCount;
+            if (m_InUse.insert(scope).second)
+            {
+                return scope;
+            }
+        }
+        return NoScope;
     }
 
-    CutsceneEnvironment::CutsceneEnvironment(NorvesLib::Core::Engine::Engine& engine)
-        : m_Engine(engine),
-          m_Scope(0x43550000u | (s_Serial++ & 0xFFFFu))
+    void CutsceneEnvironmentScopes::Release(EnvironmentOverrideScope scope)
     {
+        m_InUse.erase(scope);
+    }
+
+    CutsceneEnvironment::CutsceneEnvironment(NorvesLib::Core::Engine::Engine& engine, CutsceneEnvironmentScopes& scopes)
+        : m_Engine(engine),
+          m_Scopes(scopes),
+          m_Scope(scopes.Acquire())
+    {
+#if NORVES_ENABLE_LOGGING
+        if (m_Scope == NoScope)
+        {
+            NORVES_LOG_WARNING("Cutscene", "CUTSCENE_ENV stage=scope_exhausted 上書きの識別子に空きがないため、環境トラックを適用できません。");
+        }
+#endif
     }
 
     CutsceneEnvironment::~CutsceneEnvironment()
     {
         Clear();
+        if (m_Scope != NoScope)
+        {
+            m_Scopes.Release(m_Scope);
+        }
     }
 
     void CutsceneEnvironment::Apply(const NorvesLib::Modules::Cinematic::EvaluatedEnv& env)
     {
+        if (m_Scope == NoScope)
+        {
+            return;
+        }
+
         if (!env.bHasSunAltitude && !env.bHasSunAzimuth && !env.bHasFog &&
             !env.bHasTimeOfDay && !env.bHasRainIntensity && !env.bHasCloudCover)
         {
