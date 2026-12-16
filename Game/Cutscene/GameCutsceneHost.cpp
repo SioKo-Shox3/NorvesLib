@@ -346,7 +346,7 @@ namespace Game::Cutscene
         if (frame.bHasVisibility)
             SetVisibility(*entity, frame.bVisible);
 
-        m_Animation.Apply(actor.Value, *entity, frame.Clips);
+        m_Animation.Apply(actor.Value, *entity, frame);
     }
 
     void GameCutsceneHost::RestoreActorState(CutsceneActorHandle actor, const CutsceneActorState& state, CutsceneRestoreMask mask)

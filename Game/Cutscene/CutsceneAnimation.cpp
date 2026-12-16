@@ -1,4 +1,4 @@
-﻿// アクターの通常のアニメーションを止め、タイムラインの指定時刻の姿勢を渡す。
+﻿// アクターを借りたときの姿勢を保存し、シークや返却に合わせて復元する。
 #include "CutsceneAnimation.h"
 
 #include "Core/Public/Component/AnimatorComponent.h"
@@ -30,9 +30,9 @@ namespace Game::Cutscene
         }
     } // namespace
 
-    void CutsceneAnimation::Apply(uint64_t actorKey, Entity& entity, Container::Span<const EvaluatedAnimationClip> clips)
+    void CutsceneAnimation::Apply(uint64_t actorKey, Entity& entity, const EvaluatedActor& frame)
     {
-        if (clips.empty())
+        if (!frame.bHasAnimation)
         {
             return;
         }
@@ -53,15 +53,10 @@ namespace Game::Cutscene
             return;
         }
 
-        // 外部駆動への切り替えで元の姿勢が消えるため、姿勢を作れてから切り替える。
-        if (!state.Sampler.Sample(*asset, mesh->GetMeshNodeGlobalTransform(), clips, m_Pose))
-        {
-            return;
-        }
-
         if (state.MeshId == 0)
         {
-            if (auto* animator = FindLiveComponent<Component::AnimatorComponent>(entity))
+            auto* animator = FindLiveComponent<Component::AnimatorComponent>(entity);
+            if (animator)
             {
                 Component::AnimatorDebugSnapshot snapshot;
                 animator->BuildDebugSnapshot(snapshot);
@@ -79,10 +74,43 @@ namespace Game::Cutscene
             state.PlaybackRate = mesh->GetPlaybackRate();
             state.bLooping = mesh->IsLooping();
             mesh->SetPlaying(false);
-            mesh->SetExternalAnimationDriven(true);
+            if (state.bExternalAnimationDriven && animator && animator->GetPoseTargetMesh() == mesh)
+            {
+                state.SavedPose = animator->GetFinalPose();
+            }
         }
 
-        if (!mesh->SubmitLocalPose(m_Pose))
+        if (frame.Clips.empty())
+        {
+            if (state.bCutscenePoseActive)
+            {
+                mesh->SetExternalAnimationDriven(state.bExternalAnimationDriven);
+                mesh->SetAnimationTimeSeconds(state.TimeSeconds);
+                if (state.bExternalAnimationDriven && !state.SavedPose.empty())
+                {
+                    SubmitPose(actorKey, *mesh, state.SavedPose);
+                }
+                state.bCutscenePoseActive = false;
+            }
+            return;
+        }
+
+        // 外部駆動に切り替えると元の姿勢が消えるため、姿勢を作ってから切り替える。
+        if (!state.Sampler.Sample(*asset, mesh->GetMeshNodeGlobalTransform(), frame.Clips, m_Pose))
+        {
+            return;
+        }
+        if (!state.bCutscenePoseActive)
+        {
+            mesh->SetExternalAnimationDriven(true);
+            state.bCutscenePoseActive = true;
+        }
+        SubmitPose(actorKey, *mesh, m_Pose);
+    }
+
+    void CutsceneAnimation::SubmitPose(uint64_t actorKey, Component::SkinnedMeshComponent& mesh, const Animation::LocalPose& pose)
+    {
+        if (!mesh.SubmitLocalPose(pose))
         {
 #if NORVES_ENABLE_LOGGING
             if (m_WarnedSubmit.emplace(actorKey).second)
@@ -123,6 +151,11 @@ namespace Game::Cutscene
                     mesh->SetAnimationTimeSeconds(state.TimeSeconds);
                 }
                 mesh->SetPlaying(state.bPlaying);
+                // 時刻の設定で無効になった姿勢を、外部駆動のメッシュは自分で作り直せない。
+                if (bRestoreTime && state.bExternalAnimationDriven && !state.SavedPose.empty())
+                {
+                    SubmitPose(actorKey, *mesh, state.SavedPose);
+                }
             }
         }
         m_Actors.erase(it);
