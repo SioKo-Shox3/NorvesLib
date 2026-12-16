@@ -402,6 +402,7 @@ namespace NorvesLib::Modules::Audio::Private
         params.Spatialization = AudioSpatialization::World3D;
         params.Spatial = {};
         params.OwnerKey = 0;
+        params.SourceEntity = event.Entity;
 
         bool played = false;
         AudioResult result = AudioResult::Success;

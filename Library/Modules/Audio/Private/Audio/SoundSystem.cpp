@@ -549,6 +549,7 @@ namespace NorvesLib::Modules::Audio::Private
                 .Loudness = amplitude >= maxLoudness ? maxLoudness : static_cast<float>(amplitude),
                 .Category = definition.SoundClass,
                 .SourceObjectId = params.OwnerKey,
+                .SourceEntity = params.SourceEntity,
             });
         }
     }
@@ -752,7 +753,7 @@ namespace NorvesLib::Modules::Audio::Private
 
     void SoundSystem::TrackVoiceIfSpatial(const Instance& instance)
     {
-        if (m_Occlusion && instance.bSpatial && instance.Voice.IsValid() && !instance.bStopVoiceIssued)
+        if (m_Occlusion && instance.UsesOcclusionEvaluator() && instance.Voice.IsValid() && !instance.bStopVoiceIssued)
         {
             m_Occlusion->TrackVoiceAcoustics(instance.Voice, instance.Position, instance.SoundClass, instance.Priority);
         }
@@ -1031,7 +1032,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             instance.Position = instance.PendingPosition;
             instance.bHasPendingPosition = false;
-            if (m_Occlusion && !instance.bVirtual && instance.Voice.IsValid())
+            if (m_Occlusion && instance.UsesOcclusionEvaluator() && !instance.bVirtual && instance.Voice.IsValid())
             {
                 m_Occlusion->SetVoiceSourcePosition(instance.Voice, instance.Position);
             }
@@ -1078,7 +1079,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             for (const Instance& instance : m_Instances)
             {
-                if (instance.bSpatial)
+                if (instance.UsesOcclusionEvaluator())
                 {
                     UntrackVoice(instance);
                 }

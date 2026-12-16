@@ -49,7 +49,7 @@ namespace NorvesLib::Modules::Audio::Private
         void Update(float deltaSeconds);
         /** モジュールが Update の前に渡すリスナー状態。非有限の成分があれば前の状態を保つ。 */
         void SetListener(const AudioListenerState& listener);
-        /** 3D の声の遮蔽の追跡先を借用する。nullptr で外す。寿命はモジュールが持つ。 */
+        /** 遮蔽モードが Evaluator の 3D の声を追跡する更新器を借用する。nullptr で外す。寿命はモジュールが持つ。 */
         void SetAudioOcclusion(IAudioOcclusion* occlusion);
         /** モジュールが所有する音の出来事の列を借用する。nullptr で外す。 */
         void SetNoiseQueue(AudioNoiseQueue* queue);
@@ -179,6 +179,10 @@ namespace NorvesLib::Modules::Audio::Private
 
             /** 再生区間の終端（含まない）を返す。クリップが空なら 0 を返す。 */
             [[nodiscard]] uint64_t GetPlaybackEndFrame() const;
+            [[nodiscard]] bool UsesOcclusionEvaluator() const
+            {
+                return bSpatial && SpatialSettings.OcclusionMode == AudioOcclusionMode::Evaluator;
+            }
             /** 現在位置での係数を求め、音量とピッチの変更にも使う値を保持する。 */
             AudioSpatialResult ComputeSpatial(const AudioListenerState& listener);
         };
