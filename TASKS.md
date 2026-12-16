@@ -11310,7 +11310,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2-P3-P1
 
 ## G16-GR75-REAL-INPUTS-P1: 印の配送の途中で一時停止（SetFrozen）を切り替えられても、同じ脚の同じ接地を 2 回送らない
-- status: todo
+- status: done
 - done-when: (1) 1 回の配送（`AnimationEventQueue::Dispatch`）の途中で、別の購読者が `SetFrozen` で `AnimatorComponent::GetRootMotionFrame().SourceGeneration` を進める場合を扱う。このとき `QuadrupedFootstepComponent` は、同じ配送で後から届く `Foot.<脚>.Down` を重複として捨て、`FootfallEvent` を 1 回だけ送る。捨てる対象は、脚と `Batch` が前の記録と同じで、`OffsetSeconds` の差が 1e-4 秒以内の印。(2) 元のタスクの done-when (1) の動きは保つ。`SetGraph` でグラフを差し替えた後や、Detach で出来事の列が作り直された後に届く印は、`Batch`・`OffsetSeconds` が前の記録と同じでも送る。(3) `Docs/Architecture/AudioFlow.md` の重複の判定の節（592〜600 行あたり）を新しい判定の規則に直す。`Docs/AudioValidation/GR75Acceptance.md` の既知の限界からは、配送中の `SetFrozen` で 2 回送る項目（234 行）を消す。(4) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp, Game/Gameplay/Audio/QuadrupedFootstepComponent.h, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR75Acceptance.md
