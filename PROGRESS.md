@@ -15773,3 +15773,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)
 - U29 文書を置き換えたとき TrackFlags を種別と名前で新しいトラックへ移す(U26 の入れ直し): 着地(直し 0 回)
 - U30 手動の確かめの表に今回の 2 件を足す(U27 の入れ直し): 着地(直し 0 回)
+- Done: G14-GR67-EDITOR-UI を閉じた。差し戻しの 2 件(「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める・文書を置き換えたときにトラックの有効/ロック/ソロを種別と名前で移す)を U28・U29 で直し、手動の確かめの表に 33・34 を足した(U30)。verify の 3 本(ImGui ありの Debug の Game のビルド・ImGui なしの構成・ImGui なしの Game のビルド)は exit 0 で、両方とも `Game.exe` のリンクまで通った。
+- Next: G14-GR67-EDITOR-CHECK(人が道具を起動して手動の確かめの表を実施する)。
+- Notes: 起動しての確かめは回さない決まりなので、していない。人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 30・33(第 2 ショットを別のカメラのトラックへ移し、スナップをオンにして 96001 tick で取り込むと 2 本目に書かれる)と 34(`crate_move` をロックし、外部で `story_events` を消して保存しても、取り込んだ後にロックが残る)。
