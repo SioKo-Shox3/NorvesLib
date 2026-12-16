@@ -16718,3 +16718,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ — ランチャーの CinematicShowcase で、カットの再生中にスキップしたとき、終わった後にキャラクターのアニメーションが元どおり動き出すこと。敵のいるシーンでカットを再生したとき、途中で現れた敵がカットの間は動かず、終わった後に動き出すこと。
 - Notes: 要起票: 上のモードを Change で置き換えるときに生成か Enter が失敗すると、下のモードに Resume が届かない（`Library/Core/Private/GameMode/GameModeStateMachine.cpp` の 113 行の周り。コードを読んで見つけた）。止まっているカットへの Skip の保留が残り、入力も戻らない。
 - U33 評価器がクリップの無い区間でクリップ列を空で返す（直前のクリップの終端を保たない）: 着地(直し 0 回)
+- U34 アニメーションの最後の返却で外部駆動のメッシュの姿勢を onEnd に関わらず出し直し、時刻は restore の借り手が 1 つでもいたら戻す: 着地(直し 0 回)

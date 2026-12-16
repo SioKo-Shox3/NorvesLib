@@ -173,7 +173,7 @@ namespace Game::Cutscene
             if (!state.bInGap)
             {
                 mesh->SetExternalAnimationDriven(state.bExternalAnimationDriven);
-                RestoreTimeAndPose(actorKey, *mesh, state);
+                RestoreTimeAndPose(actorKey, *mesh, state, true);
                 state.bInGap = true;
             }
             return;
@@ -190,13 +190,23 @@ namespace Game::Cutscene
     }
 
     void CutsceneAnimation::RestoreTimeAndPose(uint64_t actorKey, Component::SkinnedMeshComponent& mesh,
-                                               const CutsceneAnimationBorrows::State& state)
+                                               const CutsceneAnimationBorrows::State& state, bool bRestoreTime)
     {
-        // 時刻の設定で無効になった姿勢を、外部駆動のメッシュは自分で作り直せない。
-        mesh.SetAnimationTimeSeconds(state.TimeSeconds);
+        if (bRestoreTime)
+        {
+            mesh.SetAnimationTimeSeconds(state.TimeSeconds);
+        }
+
+        // 時刻の設定で姿勢が無効になるため、外部駆動のメッシュにはその後で保存した姿勢を渡す。
         if (!state.SavedPose.empty())
         {
             SubmitPose(actorKey, mesh, state.SavedPose);
+        }
+        else if (state.bExternalAnimationDriven && !bRestoreTime)
+        {
+            // 時刻を書き換えないときは、外部駆動を切り替えてカットシーンの姿勢だけを消す。
+            mesh.SetExternalAnimationDriven(false);
+            mesh.SetExternalAnimationDriven(true);
         }
     }
 
@@ -224,13 +234,14 @@ namespace Game::Cutscene
 
         const auto entry = it->second.Borrow;
         m_Actors.erase(it);
-        if (--entry->second.BorrowerCount != 0)
+        auto& state = entry->second;
+        state.bRestoreTimeRequested = state.bRestoreTimeRequested || bRestoreTime;
+        if (--state.BorrowerCount != 0)
         {
             return;
         }
 
         const auto& key = entry->first;
-        const auto& state = entry->second;
         if (entity && entity->GetObjectId() == key.ObjectId)
         {
             if (auto* mesh = FindLiveComponent<Component::SkinnedMeshComponent>(*entity, key.MeshId))
@@ -238,10 +249,7 @@ namespace Game::Cutscene
                 mesh->SetExternalAnimationDriven(state.bExternalAnimationDriven);
                 mesh->SetPlaybackRate(state.PlaybackRate);
                 mesh->SetLooping(state.bLooping);
-                if (bRestoreTime)
-                {
-                    RestoreTimeAndPose(actorKey, *mesh, state);
-                }
+                RestoreTimeAndPose(actorKey, *mesh, state, state.bRestoreTimeRequested);
                 mesh->SetPlaying(state.bPlaying);
             }
             if (state.AnimatorId != 0)

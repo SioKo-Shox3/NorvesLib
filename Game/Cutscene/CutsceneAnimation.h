@@ -54,6 +54,7 @@ namespace Game::Cutscene
             bool bExternalAnimationDriven = false;
             bool bPlaying = false;
             bool bLooping = false;
+            bool bRestoreTimeRequested = false;
             bool bInGap = false; ///< 直前にどのホストが姿勢を渡したかにかかわらず、空の区間に入ったときだけ戻す。
 
             [[nodiscard]] bool Capture(NorvesLib::Core::Entity& entity, NorvesLib::Core::Component::SkinnedMeshComponent& mesh);
@@ -72,10 +73,11 @@ namespace Game::Cutscene
         CutsceneAnimation& operator=(const CutsceneAnimation&) = delete;
 
         /// アニメーションのあるアクターを借りた時点で通常再生を止める。
-        /// 最初のクリップより前は借りたときの姿勢を保ち、それ以降は評価した姿勢を渡す。
+        /// クリップのない区間（最初のクリップの前、クリップの間、最後のクリップの後）では借りる前の姿勢に戻す。
         void Apply(uint64_t actorKey, NorvesLib::Core::Entity& entity, const NorvesLib::Modules::Cinematic::EvaluatedActor& frame);
 
-        /// 最後の借り手が返すときだけ設定を戻し、時刻と姿勢を戻すかはその借り手の bRestoreTime に従う。
+        /// 最後の借り手が返すときに設定を戻す。外部駆動のメッシュの姿勢は返し方にかかわらず元に戻す。
+        /// 借り手のうち一つでも bRestoreTime が true なら、最初に借りる前の時刻に戻す。
         /// entity が nullptr なら記録だけを消す。返却済みなら何もしない。
         void Restore(uint64_t actorKey, NorvesLib::Core::Entity* entity, bool bRestoreTime);
 
@@ -91,7 +93,7 @@ namespace Game::Cutscene
         };
 
         void RestoreTimeAndPose(uint64_t actorKey, NorvesLib::Core::Component::SkinnedMeshComponent& mesh,
-                                const CutsceneAnimationBorrows::State& state);
+                                const CutsceneAnimationBorrows::State& state, bool bRestoreTime);
         void SubmitPose(uint64_t actorKey, NorvesLib::Core::Component::SkinnedMeshComponent& mesh,
                         const NorvesLib::Core::Animation::LocalPose& pose);
 
