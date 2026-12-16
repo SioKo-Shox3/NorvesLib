@@ -11200,7 +11200,7 @@ TASK にした理由（判断の根拠）:
 - from: G8-GR17-ENEMY-COMPONENT-P2
 
 ## G8-GR17-ENEMY-COMPONENT-P2-P3: 回転の向きの変更で実装と合わなくなった、公開 API の説明と設計の文書を今の実装に合わせる
-- status: todo
+- status: done
 - done-when: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 179 行の同じ契約の記述は、今の実装に合っているので変えない。今の実装は、所有者のワールドを含む行列を行ごとに分解する。そのうえで `CreateWorldRowVector` で組み直した行列が元と合わないとき(せん断・反転・退化)に false を返す。`Docs/Architecture/AnimationRuntime.md` では、ソケットの合成の順(556 行付近)と共役の境界の説明(5 行付近)を新しい向き(`p*M = R(q)·(s∘p) + t`)に合わせる。MeshToWorld の説明(95 行付近)は今の向きと合っていれば変えない。`Scripts/VerifyBananaPile.py` 101 行の「描画は回転の共役を点に掛ける」という説明は、今の配置の回転(`MakeBananaRotation`)との関係を書く形に直す。計算の値は変えない。Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Component/SkinnedMeshComponent.h, Scripts/VerifyBananaPile.py, Docs/Architecture/AnimationRuntime.md, Docs/Architecture/TickStages.md
