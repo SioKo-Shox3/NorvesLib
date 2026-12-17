@@ -18010,3 +18010,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
 - U13 再開の前に保存値のキーと型を台帳と照らし、エンディングのキーの変化を OnValueChanged の購読で受ける: 着地(直し 0 回)
 - U14 再開できないときはタイトルのボタンの一覧から「つづきから」を除く: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-231402: 3 周目の差し戻しの対応)
+- Done: 評価者の差し戻し 3 件を直した。
+  - タイトルの「つづきから」: 再開できないとき(セーブが無い・読めない・撃破状態や保存値を適用できない)は、ボタンの一覧から除く。無効のボタンとしても残さない。一覧と選んだ結果の対応は同じ並びから作る。画面を出したまま再開に失敗して一覧が縮んだときは、フォーカスを先頭に戻す。
+  - 再開の前の検査: `Game::Session::CanApplyProgressSaveData` が、撃破状態に加えて、セーブの保存値(flags・ints・reals)のすべてのキーが状態のストアの台帳に保存対象として同じ型で載っているかを調べる(ストアは変えない)。タイトルの「つづきから」の可否と、`ConsumeSavePayload` の最初(状態のストア・枯れ度・進行・保持している進行データのどれかを変える前)で使う。通らなければどれも変えずにタイトルに留まる。
+  - エンディングのキー: 更新のたびに値を見比べる形をやめ、InGame の Enter から Leave までの間 `GameStateStore::OnValueChanged()` を購読する。false から true への変化を要求として保持するので、更新の合間に true にしてから false に戻しても、次の InGame の更新でエンディングへ進む。ポーズの間も購読を保ち、Leave とキーの差し替えで外す。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を、着地した全体で FreeType を含む通常の構成で回し、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`TitleMode.cpp`・`TitleScreen.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブが無いとき、ボタンが「はじめから」「おわる」の 2 個だけで、方向キーとパッドで行き来できること。セーブがあるときは 3 個並ぶこと。
+- Notes: 採った判断と既知の限界。
+  - 保存値のキーが台帳に 1 つでも無い(または型が違う)セーブは、再開できないものとして扱う。台帳からキーを消す・型を変えると、それより前のセーブは「つづきから」に出なくなる。古いセーブを読み続けたいときは、セーブの形式の移行(`SaveMigration`)で保存値を直す。
+  - エンディングのキーの購読は InGame の間だけなので、タイトルでの新規開始の初期化と再開の読み込みによる値の変化では進まない(プレイ中の変化だけを見る)。
+  - アプリの終了では、状態機械が積まれたモードを上から順に Leave するので、ポーズ中に終わっても InGame の Leave で購読が外れる。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
