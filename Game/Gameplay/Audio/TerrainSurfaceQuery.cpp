@@ -15,19 +15,14 @@ namespace Game::Gameplay::Audio
 
     namespace
     {
-        Core::Container::String FootstepSurfaceName(const Scene::SurfaceRegistry& registry, Scene::SurfaceId primary)
+        char LowerAscii(char c)
         {
-            const auto id = registry.ResolveFallback(primary, [](const Scene::SurfaceDesc& desc)
-            {
-                return !desc.Audio.FootstepSet.empty();
-            });
-            const auto& footstepSet = registry.GetDesc(id).Audio.FootstepSet;
-            const auto& surfaceName = footstepSet.empty() ? registry.GetName(primary) : footstepSet;
-            Core::Container::String name;
-            for (const char c : surfaceName)
-            {
-                name.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
-            }
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+        }
+
+        Core::Container::String LowercaseName(Core::Container::String name)
+        {
+            std::transform(name.begin(), name.end(), name.begin(), LowerAscii);
             return name;
         }
     } // 無名名前空間
@@ -71,14 +66,48 @@ namespace Game::Gameplay::Audio
         AudioModule::SurfaceQueryResult result;
         result.Wetness = std::isfinite(sample.Wetness01) ? std::clamp(sample.Wetness01, 0.0f, 1.0f) : 0.0f;
         result.PuddleDepth = std::isfinite(sample.PuddleDepthM) ? std::max(sample.PuddleDepthM, 0.0f) : 0.0f;
-        if (!sample.Collider.IsValid() && sample.VegetationDensity01 >= m_Settings.GrassSurfaceDensity)
+        if (status == Scene::EPhysicsSceneQueryResult::Success)
         {
-            result.SurfaceName = _T("grass");
-        }
-        else if (status == Scene::EPhysicsSceneQueryResult::Success)
-        {
-            result.SurfaceName = FootstepSurfaceName(m_Engine.GetSurfaceRegistry(), sample.Primary);
+            result.SurfaceName = LowercaseName(m_Engine.GetSurfaceRegistry().GetName(sample.Primary));
         }
         return result;
+    }
+
+    void TerrainSurfaceQuery::AppendFallbackNames(Core::Container::StringView surface,
+                                                  Core::Container::VariableArray<Core::Container::String>& outNames) const
+    {
+        const auto& registry = m_Engine.GetSurfaceRegistry();
+        const size_t count = registry.GetSurfaceCount();
+        for (size_t i = 0; i < count; ++i)
+        {
+            const Scene::SurfaceId candidate(static_cast<uint16_t>(i));
+            const auto& name = registry.GetName(candidate);
+            if (!std::equal(name.begin(), name.end(), surface.begin(), surface.end(),
+                            [](char c, char lower) { return LowerAscii(c) == lower; }))
+            {
+                continue;
+            }
+
+            // 廃止した表面も登録名は残るので、現在有効な添字と照合する。
+            Scene::SurfaceId id;
+            if (!registry.TryFindByName(name, id) || id != candidate)
+            {
+                continue;
+            }
+            for (size_t visited = 0; visited < count; ++visited)
+            {
+                const auto& desc = registry.GetDesc(id);
+                if (!desc.Audio.FootstepSet.empty())
+                {
+                    outNames.push_back(LowercaseName(desc.Audio.FootstepSet));
+                }
+                if (id.IsDefault())
+                {
+                    break;
+                }
+                id = desc.Parent;
+            }
+            return;
+        }
     }
 } // 名前空間 Game::Gameplay::Audio

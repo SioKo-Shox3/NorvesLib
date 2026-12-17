@@ -14,22 +14,22 @@ namespace Game::Gameplay::Audio
 
     struct TerrainSurfaceQuerySettings
     {
-        float GrassSurfaceDensity = 0.35f; ///< 草とみなす密度の下限（仮）。
-        float ProbeUp = 0.25f;             ///< 足元から照会の始点までの高さ（m）。
-        float ProbeDown = 1.0f;            ///< 足元から下に地面を探す距離（m）。
+        float ProbeUp = 0.25f;  ///< 足元から照会の始点までの高さ（m）。
+        float ProbeDown = 1.0f; ///< 足元から下に地面を探す距離（m）。
     };
 
     /// GameThread 専用。持ち主は照会元を破棄するまで Engine の寿命を保証する。
     /// QueryGround で地形と静的なコライダー（トリガーを除く）から接地点を探す。
     /// QuerySurface で接地点の表面を調べる。接地点がなければ元の位置を使う。
-    /// コライダーの明示タグを優先し、タグがなく草の密度が GrassSurfaceDensity 以上なら grass を返す。
-    /// 表面から親へ順に探して最初に見つかった FootstepSet を使い、なければ元の表面の登録名を使う。
-    /// 名前は小文字で返す。草の条件を満たさず表面も決まらなければ、名前は空にする。
-    class TerrainSurfaceQuery final : public AudioModule::ISurfaceQuery
+    /// Query は主な表面（Primary）の登録名を小文字で返す。表面が見つからなければ名前は空にする。
+    /// AppendFallbackNames は、その表面から親へ順に足音の候補名を追加する。
+    class TerrainSurfaceQuery final : public AudioModule::ISurfaceQuery, public AudioModule::IFootstepSurfaceFallback
     {
     public:
         explicit TerrainSurfaceQuery(const NorvesLib::Core::Engine::Engine& engine, TerrainSurfaceQuerySettings settings = {});
         [[nodiscard]] AudioModule::SurfaceQueryResult Query(const NorvesLib::Math::Vector3& position) const override;
+        void AppendFallbackNames(NorvesLib::Core::Container::StringView surface,
+                                 NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames) const override;
 
     private:
         const NorvesLib::Core::Engine::Engine& m_Engine;

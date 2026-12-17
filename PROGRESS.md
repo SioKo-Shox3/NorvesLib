@@ -17140,3 +17140,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: AI の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は、候補を探す半径のために `InverseClamped` の式とその逆算を直に持ち、`AcousticDistance.h` の関数を通らない(done-when (4) の「別の式が残っていれば同じ関数を呼ぶ形へ直す」に当たるが、AI のファイルはこのタスクの paths の外)。
 - U9 AI の聴覚の候補探索の半径と音の出来事の換算を、共通の距離の関数と逆算で求める: 着地(直し 0 回)
 - U10 追跡を外した声のバックエンドに触れず、遮蔽を評価して当てた値だけを返す: 着地(直し 0 回)
+- U11 足音の地表名を Primary の登録名にし、FootstepSet と親への切り替えを足音の選択でする: 着地(直し 0 回)

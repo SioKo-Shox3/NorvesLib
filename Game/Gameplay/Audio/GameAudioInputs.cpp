@@ -235,6 +235,7 @@ namespace Game::Gameplay::Audio
             if (auto* footsteps = audio->GetFootstepSystem())
             {
                 footsteps->SetSurfaceQuery(&m_Inputs->Query);
+                footsteps->SetSurfaceFallback(&m_Inputs->Query);
                 m_Inputs->Footsteps = footsteps;
             }
             if (auto* ambience = audio->GetAmbienceMixer())
@@ -278,6 +279,7 @@ namespace Game::Gameplay::Audio
             if (auto* footsteps = audio->GetFootstepSystem(); footsteps && footsteps == m_Inputs->Footsteps)
             {
                 footsteps->SetSurfaceQuery(nullptr);
+                footsteps->SetSurfaceFallback(nullptr);
             }
             if (auto* ambience = audio->GetAmbienceMixer(); ambience && ambience == m_Inputs->Ambience)
             {
