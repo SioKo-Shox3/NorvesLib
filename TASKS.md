@@ -9500,7 +9500,7 @@
 - notes: 設計はロードマップ 3842 行（7 の事実）・3872〜3880 行（C1〜C4）、受け入れ確認 4092〜4093 行。今のコードで確かめた事実: `PlatformDialog.h` は無く（`Library/Core/Public/Platform/` は NativeWindowHandle・PlatformApplicationFactory・PlatformConsole・PlatformGraphics・PlatformInputDevices・PlatformProcess だけ）、Library と Game に `MessageBox` の呼び出しも無い。決定: C4（デバイスと全 GPU 資源の作り直しによる復旧）は作らない。ロードマップ 3880 行のとおり範囲の外（XL）で、まず「安全に終わって診断を残す」。報告が多ければ人が決める。決定: 注入の環境変数は Release では読まない（AGENTS.md の絶対規則 8）。GR112（前半の計画役。クラッシュの報告とログ。ロードマップ 3661 行〜の 2-6 で `MessageBoxW` と `--no-dialog`）とは窓の関数と抑止の印（`--no-dialog`・`NORVES_NO_DIALOG`）を共有する。GR112 が先に入っていればその関数に寄せ、無ければこの項目が作る。GR124（適合する GPU が無い）と GR122（ストアの初期化の失敗）も同じ関数を使う。自動の実行で窓を出さないのは、試験と台本が利用者の画面に対話の窓を出さないため。実機の Game での注入と窓の確かめは G19-GR118-RUNTIME-CHECK。試験を足す理由: 反証する契約は「どの経路で落ちても記録が 1 件残り、終了コード 1 で終わる」。破れると利用者の環境で黙って落ち（ST の経路は `std::terminate` の見込み。ロードマップ 3842 行）、報告に何も残らない。危険地帯: RHI/Vulkan・RenderThread・Public API なので評価者を通す。
 
 ## G19-GR118-DISPLAY-WINDOW: 表示の設定の値の型と、ウィンドウ・ボーダレス・モニターの選択・クライアントの大きさを実行中に替える口を作り、起動の設定を窓へ反映する
-- status: done
+- status: doing
 - after: G15-GR119-WINDOW-EVENTS, G15-GR68-CANVAS-BOOT, G8-GR76-SETTINGS
 - gr: GR118
 - done-when: (1) 前回の記録で表示先を A・1280×720 とした窓について、A の作業領域が変わった後に窓を B へ移して最大化し、同じ設定(表示先 A・1280×720)を当て直す。このとき `SW_RESTORE` を呼ばずに窓が A へ移り、A で最大化したままになる。最大化を解くと、A の作業領域の中に 1280×720 のクライアントで戻る(`rcNormalPosition` は、A の作業領域・A の DPI・A の WorkRect と MonitorRect の左上の差で作る)。記録は A の名前・作業領域・DPI に更新される。(2) `rcNormalPosition` を作るときは、大きさを収めるモニターと、作業領域の座標と画面の座標の変換に使うモニターを同じにする。変換の補正には、そのモニターの `WorkRect` と `MonitorRect` の左上の差を使い、主モニターの差は使わない(主モニター A と副モニター B の上端がともに Y=0 のとき、高さ 1080 px の B でクライアントの高さを 1080 px に指定して最大化する。B の上端だけに 40 px のツールバーを置いて同じ設定を当て直すと、`rcNormalPosition.top` は 0 になり、戻る矩形の下端は B の作業領域の下端を超えない)。(3) Game が Debug でビルドできる。
