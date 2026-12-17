@@ -1141,6 +1141,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bLatestCompletedGPUTimeValid = false;
 #if NORVES_ENABLE_STATS
         uint64_t m_MinimumGPUTimeFrameNumber = 0u;
+        Detail::PendingGPUTimestampFrames m_PendingGPUTimestampFrames;
 #endif
         // RenderThread専用。SceneView の自動露出のパスから最後に取れた測定。
         AutoExposureMeasurement m_LatestAutoExposure;
@@ -1177,9 +1178,9 @@ namespace NorvesLib::Core::Rendering
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
 #if NORVES_ENABLE_STATS
-        void WarnIfGPUTimestampScopesDropped(uint64_t frameNumber, uint64_t submissionSerial) const;
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial);
+        void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
 #endif
-        void PublishCompletedGPUTimestampResults();
     };
 
 } // namespace NorvesLib::Core::Rendering

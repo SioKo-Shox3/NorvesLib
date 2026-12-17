@@ -296,6 +296,15 @@ namespace NorvesLib::RHI
         }
 
         /**
+         * @brief 最後に記録を終えたフレームで、実際に記録した GPU 計測の区間数を返す。
+         * 次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
+         */
+        virtual uint32_t GetLastRecordedGPUTimestampScopeCount() const
+        {
+            return 0u;
+        }
+
+        /**
          * @brief 最後に記録を終えたフレームで、上限を超えて記録できなかった GPU 計測の区間数を返す。
          * GPU の完了を待たずに取得できる。次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
          */

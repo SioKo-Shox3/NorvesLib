@@ -513,6 +513,7 @@ namespace NorvesLib::RHI::Vulkan
         void ConsumeCompletedGPUTimestampResults(
             VariableArray<GPUTimestampResult>& outResults) override;
 #if NORVES_ENABLE_STATS
+        uint32_t GetLastRecordedGPUTimestampScopeCount() const override { return m_LastRecordedGPUTimestampScopeCount; }
         uint32_t GetLastDroppedGPUTimestampScopeCount() const override { return m_LastDroppedGPUTimestampScopeCount; }
 #endif
         void BeginGPUTimestamp(const char* markerName = nullptr) override;
@@ -861,6 +862,7 @@ namespace NorvesLib::RHI::Vulkan
         bool m_bTimestampSupported = false;
         FixedArray<Detail::GPUTimestampFrameBatch, MAX_COMMAND_BUFFERS> m_TimestampFrameBatches;
         VariableArray<GPUTimestampResult> m_CompletedGPUTimestampResults;
+        uint32_t m_LastRecordedGPUTimestampScopeCount = 0u;
         uint32_t m_LastDroppedGPUTimestampScopeCount = 0u;
         GPUTimestampScopeHandle m_LegacyGPUTimestampScope;
         FixedArray<uint64_t, MAX_COMMAND_BUFFERS> m_DirectFrameSlotSubmissionSerials = {};
