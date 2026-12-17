@@ -18140,3 +18140,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
 - U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)
 - U23 伏せ字の語の UTF-16 を検査し、報告に書けなかった省略の件数を出し、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の 3 点の直し(2026-12-17、run 20261217-232448 の反復 1、完了)
+- Done: 判断役が絞った done-when の 3 点を直した。(1) `WriteSuppressedSummary` は `WriteLogRecord` が失敗すると、同じ件数・見出しの種類・発生元・時刻のまま新しい番号で別の枠に書き直す(最初の 1 回と書き直し 2048 回まで)。それでも書けなかった分と文を作れなかった分は静的な原子の数 `g_suppressedUnwritten` に足し、`GetDiagnosticLogSuppressedUnwritten()` で読み、`report.txt` の `log_suppressed_total` の次の行に `log_suppressed_unwritten=<件数>` として書く。表の 64 枠・あふれ枠・取り合いの枠の省略の行はどれもこの関数を通る。(2) 表の排他を取れなかった書き込みは、キー 0 も含めて `CountContendedWrite` で数え、取り合いの枠で 1 秒 30 件まで通す。表の排他を取れたときのキー 0 の扱いは変えていない。`DiagnosticLogRing.h` の説明を合わせた。(3) `ReadRedactionTerms` は環境変数を読んだ直後、UTF-8 へ変える前に UTF-16 を検査し、対になっていないサロゲートが 1 つでもあれば false を返す(`redaction=unavailable` と値の欄の `<redacted>` になる)。`WideToUtf8ForCrash` の置き換えの動きは変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を回し、どちらも終了コード 0。`CrashReporter.cpp` と `DiagnosticLogRing.cpp` を再コンパイルし、`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで通った。試験は作らず回していない。
+- 既知の限界: `log_suppressed_unwritten` は、頻度制限で省略した件数のうち、省略の行を作れなかったか、別の枠への書き直しを 2048 回試しても書けなかった件数の累計(普段は 0。0 でなければ log_tail.txt に省略の行が欠けている)。
+- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
+- Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
