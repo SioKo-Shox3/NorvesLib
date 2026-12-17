@@ -7,7 +7,9 @@
 #include "Core/Public/Save/SaveService.h"
 #include "Core/Public/Save/SaveSlotStore.h"
 #include "Core/Public/Text/JsonDocument.h"
+#include "Gameplay/Progression/ProgressionState.h"
 #include "Save/ProgressSaveData.h"
+#include "Save/ProgressionSaveBridge.h"
 #include "Scenes/SceneCatalog.h"
 #include <utility>
 
@@ -18,6 +20,12 @@ namespace Game::Session
     using NorvesLib::Core::Save::GameStateStore;
     using NorvesLib::Core::Save::SaveLoadStatus;
     using NorvesLib::Core::Save::SaveService;
+
+    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data)
+    {
+        NorvesLib::Modules::Gameplay::ProgressionState probe;
+        return Game::Save::ApplyProgression(data, probe);
+    }
 
     const char* GetGameFlowStageName(EGameFlowStage stage)
     {
@@ -175,6 +183,11 @@ namespace Game::Session
             LOG_WARNING("GAME_FLOW slot=%u 進行データとして読めないため「つづきから」を表示しません。%s",
                         m_CurrentSlot, error.c_str());
         }
+        else if (!CanApplyProgressSaveData(progress))
+        {
+            m_bContinueAvailable = false;
+            LOG_WARNING("GAME_FLOW slot=%u 撃破状態を適用できないため「つづきから」を表示しません", m_CurrentSlot);
+        }
         return m_bContinueAvailable;
     }
 
@@ -215,6 +228,8 @@ namespace Game::Session
         }
 
         m_bStartedPlay = true;
+        m_bReachedEnding = false;
+        m_bEndingRequested = false;
         return true;
     }
 

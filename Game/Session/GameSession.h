@@ -12,8 +12,16 @@ namespace NorvesLib::Core::Save
     class SaveService;
 } // namespace NorvesLib::Core::Save
 
+namespace Game::Save
+{
+    struct ProgressSaveData;
+} // namespace Game::Save
+
 namespace Game::Session
 {
+    /// 進行データの撃破状態を一時的な ProgressionState に適用できるか調べる。実際の進行は変えない。
+    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data);
+
     enum class EGameFlowStage : uint8_t
     {
         None,
@@ -39,8 +47,10 @@ namespace Game::Session
         NorvesLib::Core::Container::String InGameScene = "rendering3dtest"; ///< Game/Scenes/SceneCatalog.h のシーン ID
         uint32_t SaveSlot = 0;
         /// プレイの完了を表す状態のストア（GameStateStore）の bool のキー。
-        /// プレイ中に false から true に変わるとエンディングへ進む。空なら使わない。
-        /// キーは Assets/Data/state_keys.json の台帳に載っている必要がある。
+        /// プレイ中に false から true に変わるとエンディングへ進む。
+        /// 既定値は空で、その場合はプレイ中の状態の変化でエンディングへは進まない。
+        /// 何をもってプレイ完了とするかは、使う側がこのキーで決める。
+        /// キーは Assets/Data/state_keys.json の台帳から選ぶ。台帳に既定のキーは追加しない。
         NorvesLib::Core::Container::String EndingStateKey;
     };
 

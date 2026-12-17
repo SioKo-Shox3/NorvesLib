@@ -17993,3 +17993,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - エンディングのキーは状態のストアの台帳(`Assets/Data/state_keys.json`。今は空)に載っている必要がある。台帳はこの項目の範囲の外なので足していない。キーが台帳に無いときは InGame に入るたびに 1 回だけ警告を出す。
   - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
 - Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U12 再開の事前検査（一時的な ProgressionState）・再開でエンディングの保留を消す・閉じる要求で確認の種類を先に QuitGame にする: 着地(直し 0 回)

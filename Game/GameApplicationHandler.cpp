@@ -4837,6 +4837,12 @@ namespace Game
             m_GameSession.NotifySavePayloadApplied(false);
             return false;
         }
+        if (!Session::CanApplyProgressSaveData(loaded))
+        {
+            LOG_ERROR("セーブの撃破状態を適用できないため、進行データを読み込みません");
+            m_GameSession.NotifySavePayloadApplied(false);
+            return false;
+        }
         m_ProgressSaveData = std::move(loaded);
         const bool bApplied = ApplyProgressSaveData();
         m_GameSession.NotifySavePayloadApplied(bApplied);
@@ -6164,10 +6170,10 @@ namespace Game
             return ECloseRequestResponse::AllowExit;
         }
 
+        m_GameSession.SetPendingConfirm(Session::EGameFlowConfirm::QuitGame);
+        LOG_INFO("GAME_FLOW action=close_requested");
         if (!m_GameSession.IsConfirmPushPending())
         {
-            LOG_INFO("GAME_FLOW action=close_requested");
-            m_GameSession.SetPendingConfirm(Session::EGameFlowConfirm::QuitGame);
             m_GameSession.SetConfirmPushPending(true);
             m_pGameModeStateMachine->RequestPush(GameModes::ConfirmQuit);
         }
