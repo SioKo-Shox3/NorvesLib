@@ -16571,3 +16571,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
 - U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)
 - U22 拡張の頂点を受ける MeshResources::Register も、登録と通知の例外で自分の行を外してから投げ直す: 着地(直し 1 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-022833、判断役の判断で再開した直し・完了)
+- Done: 評価者の 4 点を直した。(1) ウォームアップの TAA の強制を最後のフレームより前だけにし、最後のフレームは元の設定(既定のカメラなら FXAA)で描く。1 フレームなら強制しない。(2) `RenderFrame` で提示の転送を遅らせる設定を、スコープを抜けるときに必ず戻す(例外のときも)。(3) 拡張の頂点を受ける `MeshResources::Register` も登録と通知を try で囲み、例外のときは自分が入れた行を外してから投げ直す。拡張の頂点があるときは登録先が置き換え前の行を残す作りなので、表へ入れた後(true が返った後)だけ外す。(4) `IDevice::SavePipelineCache` に引数 `PipelineCacheSavePolicy`(Always / OnlyIfGrown)を足した。大きさの判定は 5 分ごとの保存(OnlyIfGrown)だけで、ウォームアップの終わりと `~VulkanDevice` は Always で毎回書く。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD a6200b9。変えた 4 つのソースを再コンパイルし、Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 開発の構成で起動し、ログの `PIPELINE_WARMUP ... taa=1` の後、ランチャー(FXAA)から各シーンへ入って終了したときの `PIPELINE_CREATE_AFTER_WARMUP` の値が前より減っているか。ウォームアップの後と終了時に `PIPELINE_CACHE_SAVE result=written` が出るか。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
+- Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
