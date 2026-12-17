@@ -17561,3 +17561,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
 - U2 VK_EXT_swapchain_colorspace と VK_EXT_hdr_metadata を在るときだけ有効にし、使えるかをスワップチェーンへ渡す: 着地(直し 0 回)
 - U6 U3 と同じ差分（PQ・scRGB の式と blit の HDR の経路）を当て直す: 着地(直し 0 回)
+- U7 U4 と同じ差分（HdrMode と提示面を選ぶ純関数）を当て直す: 着地(直し 0 回)
