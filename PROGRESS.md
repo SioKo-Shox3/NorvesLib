@@ -17957,3 +17957,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
 - U4 Title と Ending の GameMode: 着地(直し 0 回)
 - U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
+- U6 InGame の GameMode（設定の場面の GameMode を中に持って進め、Esc とパッドの Start で PauseMenu を積む）: 着地(直し 0 回)
