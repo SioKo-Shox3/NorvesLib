@@ -11409,7 +11409,7 @@ TASK にした理由（判断の根拠）:
 確かめた内容: タスクのブランチの `CollectCutsceneSkipPath`(`CutsceneAdvance.cpp`)は、`onSkip=run` のイベントを最後に通った位置に 1 回ずつ並べ、終端の状態を書いた後にまとめて送ります。提案の台本では、送る順が `x=0.0` → `y=true` → `x=-0.0` になります。`GameStateStore::SetDouble`(`GameStateStore.cpp` 300〜310 行)は等しい値を書き換えず、-0.0 と +0.0 は等しいと判定されます。そのため、スキップの後は最初に書いた +0.0 が残ります。通常の再生では、時刻 0 の -0.0 が先に入り、後の +0.0 は等しいので書き換えられず、-0.0 が残ります。スキップ中の分岐の仮の値は "-0" と見積もられるので、実際に送った結果とも食い違います。ゼロの符号をそろえれば、「等しい値は書き換えない」と「最後に書いた値が残る」が一致し、並べ替えた順で送っても通常の再生と同じ結果になります。
 
 ## G14-GR66-TRACKS-P5: カットシーンのモードが作られずに終わった再生要求の枠を Aborted で閉じ、枠が埋まり続けないようにする
-- status: done
+- status: blocked
 - after: G14-GR66-TRACKS
 - done-when: (1) `PlayCutscene` が再生表の枠を確保して `RequestPush` した後、カットシーンのモードが作られないまま遷移が終わった場合、その枠を Aborted で終える。モードが作られない場合とは、生成関数が nullptr を返した場合や Push が捨てられた場合を指す。終えた後の GameThread のフレームから、スクリプトのハンドルは `IsPlaying` が false、`IsFinished` が true、終了理由が Aborted になる。判定には、遷移の待ち行列がもう空かどうかなど、`GameModeStateMachine` に今ある照会(`HasPendingTransitions`)を使い、`GameModeStateMachine` の中は変えない。(2) 生成関数が nullptr を返す状態で `PlayCutscene` を 64 回より多く呼んでも枠が埋まらない。生成関数を戻した後の `PlayCutscene` は有効なハンドルを返し、再生できる。(3) 次の要求の扱いは今と同じにする: `Enter` で `BeginPlayback` まで進んだ要求、`Enter` の失敗で `Cancel` される要求、まだ遷移の待ち行列に残っている要求。まだ遷移していない要求を早く終えない。(4) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
