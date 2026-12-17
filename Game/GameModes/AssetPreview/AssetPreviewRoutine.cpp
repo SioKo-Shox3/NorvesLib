@@ -449,7 +449,7 @@ namespace Game::GameModes
                     if (component)
                     {
                         instance.ChildId = component->GetOwnerId();
-                        instance.SkeletalResultIndex = placement.Index;
+                        instance.Skeletal = MakeShared<AssetPreviewSkeletalResult>(result);
                         instance.LoadMilliseconds = result.LoadMilliseconds;
                         if (const auto& skeleton = result.Asset->GetSkeleton())
                         {

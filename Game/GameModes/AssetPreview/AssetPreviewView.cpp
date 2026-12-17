@@ -32,16 +32,10 @@ namespace Game::GameModes
 
     namespace
     {
-        const AssetPreviewSkeletalResult* FindSkeletalResult(const AssetPreviewData& data,
-                                                             const AssetPreviewInstance& instance)
+        const AssetPreviewSkeletalResult* FindSkeletalResult(const AssetPreviewInstance& instance)
         {
-            const auto& results = data.m_SkeletalLoads.GetResults();
-            if (!instance.bSkeletal || instance.SkeletalResultIndex >= results.size())
-            {
-                return nullptr;
-            }
-            const auto& result = results[instance.SkeletalResultIndex];
-            return result.Asset ? &result : nullptr;
+            const auto* result = instance.Skeletal.get();
+            return instance.bSkeletal && result && result->Asset ? result : nullptr;
         }
 
         String AssetLabel(const AssetPreviewInstance& instance)
@@ -372,7 +366,7 @@ namespace Game::GameModes
                 InspectAssetPreviewStaticModel(m_pRenderResources->MegaGeometry(), instance.MegaMesh,
                                                *m_pRenderResources, input);
             }
-            else if (const auto* result = FindSkeletalResult(*m_pData, instance))
+            else if (const auto* result = FindSkeletalResult(instance))
             {
                 InspectAssetPreviewSkeletal(*result->Asset, instance.ResolveSkinnedMesh(*m_pWorld),
                                             *m_pRenderResources, input);
@@ -539,7 +533,7 @@ namespace Game::GameModes
         if (instance.bSkeletal)
         {
             ImGui::Text("選んだ資産の骨格の線  %zu 本", instance.BonePairs.size());
-            const auto* result = FindSkeletalResult(*m_pData, instance);
+            const auto* result = FindSkeletalResult(instance);
             auto* component = instance.ResolveSkinnedMesh(*m_pWorld);
             if (result && component && ImGui::CollapsingHeader("クリップ", ImGuiTreeNodeFlags_DefaultOpen))
             {
