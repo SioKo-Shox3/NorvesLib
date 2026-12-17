@@ -17956,3 +17956,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 GameUiHost（IUiHost の実装。モーダルで Menu の文脈を積み、カーソルの要求を覚える）: 着地(直し 1 回)
 - U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
 - U4 Title と Ending の GameMode: 着地(直し 0 回)
+- U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
