@@ -17749,37 +17749,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
 
-- G14-GR66-TRACKS 要起票: 実数の `x=1` と真偽値の `y=false` から始め、時刻0で `x=-0.0`、1で `y` が真なら5へ分岐、2で `x=0.0`、3で `y=true`、4で0へ戻る台本を用意します。全書き込みを `onSkip=run` にすると、通常再生後の `x` は `-0.0`、冒頭からスキップした後は `+0.0` になります。
-- G14-GR66-TRACKS 要起票: カットシーンの上に別のモードを積み、下の再生に `Skip()` を要求してから、上のモードを `RequestChange` で未登録のIDに切り替えると、下のモードに `Resume` が届かず、スキップが保留されたままになります。
-- G14-GR66-TRACKS 要起票: カットシーンのモード生成関数が `nullptr` を返す状態で `PlayCutscene` を呼ぶと、再生要求が開始待ちのまま残ります。64回繰り返すと全枠が埋まり、生成関数を戻しても次の要求が失敗します。
+- U1 上限つきの ReadFileBytes を足し、パイプラインキャッシュの読み込みで使う: 着地(直し 0 回)
 
-## G14-GR66-TRACKS(2026-12-17、run 20261217-165226 の反復 1、統合ブランチの取り込みの記録・完了)
-- Done: この反復では実装を足していない。前の実行(run 20261217-122209)は反復 1 で評価に合格した後、反復 2 で統合ブランチ `feature/scene-launcher` を取り込んで衝突を解いた。ビルドも通したが、記録を書く前に利用枠の上限で止まった。今回は取り込み後の先頭でビルドを回し直し、取り込みの中身を読み直して、この記録を書いた。
-  - 取り込みのコミットは 4db122c39 と 602b1d61f の 2 つ。後のほうは 1 つ目の後に統合ブランチが進んだ分(`TASKS.md` だけ)を取り込んだ。衝突したのはソース 4 つと `PROGRESS.md`。
-  - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: 統合ブランチが足した `CollectActorNames` と、このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` が同じ場所に並んでいた。両方を残した。
-  - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: 統合ブランチが足した `ReplaceTimeline`(再生中のタイムラインを差し替える関数)を残し、`Skip()` の説明はこのタスクの文にした。
-  - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: 統合ブランチはキーを足す処理を、複数のキーをまとめて書く形(`AddKeysImpl`)に書き直していた。その形を残し、中の `WriteKeyValue` の呼び出しを、このタスクが変えた引数(`TimelineKeyRef`)に合わせた。編集画面から足す環境のキーも、既定の補間が段(キーの時刻で値が切り替わる補間)になる。
-  - `PROGRESS.md`: 統合ブランチの側を採った。このタスクの前の反復の記録はこのファイルから外れたので、読むときは `git show bab0bd53d:PROGRESS.md` を使う(16185 行目より後にある G14-GR66-TRACKS の節)。今も当てはまる決めごと・見どころ・既知の限界は、下の Notes に写した。
-  - 衝突の印は出なかったが、取り込んだ後にだけ起きる食い違いが 1 つあった。統合ブランチで入ったカットシーンの編集画面(`--cutscene-edit`)には、このタスクが足した環境の 3 チャンネル(時刻・雨量・雲量)の行と名前が無かった。取り込みのコミットで、タイムラインの行の表(`Game/Cutscene/CutsceneEditorTimelinePanel.cpp`)と、選んだキーの名前を返す関数(`Game/Cutscene/CutsceneEditorInspectorPanel.cpp`)に 3 行ずつ足した。
-- 確かめ: 取り込み後の HEAD 77b37a40e(未コミットの変更なし)で、`cmake --build build --config Debug --target Game -- /m:1` が exit=0。ビルドのフォルダが無い状態から構成し直し、1029 段を回して `Game/Debug/Game.exe` のリンク(出力の 1049 行目)まで通った。`FAILED` と `error:` は 0 件。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-165226/verify-1.txt`。ほかに確かめたことは次のとおりで、一覧は `.harness/runs/20261217-165226/iter-1-check.txt` にある。
-  - 完了条件の (1): 停止中(カットシーンが敵の停止を求めている間)でも、攻撃の区間(攻撃判定が当たりを評価する期間)の終わりの合図が届くと、停止していないときと同じく `EndAttack()` を呼ぶ(`HitboxComponent.cpp:344-348`)。消すと決めた名前(`EDeferredEnd`・`m_WindowPausedSeconds`・`m_LastAnimatorUpdateSerial`・`m_LastPausedTickSeconds`・`m_DeferredEndRemainingSeconds`・`GetAnimatorUpdateSerial`)は、取り込み後の `Library`・`Game`・`Tools`・`Test`・`Scripts` を検索して一致が 0 件。
-  - 完了条件の (2) と (3): 停止中の `BeginAttack` は開いている区間に触る前に false を返す(`HitboxComponent.cpp:212`)。`CombatRuntime::Evaluate` は停止中の区間を閉じず、当たりの評価から外し、区間を開いた時刻と命中の時刻を経過した分だけ後ろへずらす(`CombatRuntime.cpp:438-450`)。残り時間を引いて区間を閉じる処理は無い。
-  - 前の実行で評価に合格した先頭(3f2a28143)から今の先頭までに、完了条件に関わるファイル(`HitboxComponent`・`CombatRuntime`・`GameplayModule`・`IGameplayModule`・`EnemyComponent`・`CutsceneEnemyPause`)へ入った差分は、`CombatRuntime.cpp` の 2 行だけ。統合ブランチによる関数名の変更(`MakeCombatTransform`)で、停止を扱う枝は変わっていない。
-  - 両方のブランチが変えて自動で混ざったソースは 7 つ(`GameApplicationHandler.cpp`・`SkinnedMeshComponent.cpp`・`SoundSystem.h`・`ISoundSystem.h`・`TimelineEditModel.h`・`TimelineEditModel.cpp`・`CombatRuntime.cpp`)。両側の差分を読み比べ、互いに関わらない変更だと確かめた。
-  - 取り込みで手を入れた 6 つのソースは、どれも全行が CRLF で BOM があり、衝突の印は残っていない。
-  - 完了条件の動きはコードを読んでたどった。動かしては確かめていない。試験は作っていない・回していない。アプリの起動と撮影はしていない(回さない決まり)。
-- Next: なし。後続のタスクは 3 つある。`TASKS.md` の G14-GR66-TRACKS-P2 は、複数のカットシーンが同じアクターを重ねて借りたときの位置・表示・剛体の種別の戻し方を受け持つ。G14-GR66-TRACKS-P4(スキップの後に残るゼロの符号)と G14-GR66-TRACKS-P5(カットシーンのモードが作られずに終わった再生の要求の枠)は、すぐ上の「要起票」の 3 行のうち 2 行から、統合ブランチの `TASKS.md` に足された(このブランチにはまだ無い)。残りの 1 行は見送りになった(2026-12-17 16:55 のタスクボードの記録)。
-- Notes: 採った判断。編集画面に足した 6 行は、前の実行の指揮役(作業を分けて渡し、結果を取り込む役)が取り込みのコミットの中で書いた。足さないと、環境のトラックの時刻・雨量・雲量のキーが編集画面に行として出ず、選ぶことも直すこともできない。行の名前は「時刻」「雨量」「雲量」、選んだキーの名前は「時刻 (時)」「雨量」「雲量」にした。
-- Notes: 決めごと(判断役が 2026-12-17 に決めた。判断役は止まったタスクの進め方を決めるタスクボードの役)。カットシーンは再生の間、敵の停止の要求を出す(`PushEnemyPause` で出して `PopEnemyPause` で取り下げる)。この要求が出ている間に、攻撃の区間の終わりの合図が Animator から届いたら、停止していないときと同じく、その場で区間を閉じる。閉じた区間の続きは、停止が解けた後も評価しない。停止の前に開き、停止中に終わりの合図が届かなかった区間は、停止が解けた後も、同じ攻撃の識別子と命中の履歴のまま評価を続ける。
-- Notes: 要起票: カットシーンの編集画面で、アニメーションのトラックの「有効」のチェックを外すか、ほかのトラックだけを「ソロ」にすると、そのアクターがカットシーンの姿勢のまま残る(コードを読んで見つけた。動かして確かめてはいない)。手順は `--cutscene-edit=<台本> --imgui` でアニメーションのトラックを持つ台本を開き、再生位置をクリップのある時刻へ動かしてから、そのトラックの「有効」を外す。位置・回転・表示は `CutscenePlayer::ReplaceTimeline` が借りる前の値へ戻すが、姿勢は戻らず、Animator も止まったままになる。姿勢が戻らないのは、トラックを外したプレビューでは `EvaluatedActor::bHasAnimation` が false になり、`Game/Cutscene/CutsceneAnimation.cpp` の `Apply`(64 行目)が何もせずに返るから。編集画面を閉じるか、アクターを借り直すと戻る。編集画面とアニメーションの適用は別々のタスクで入り、この取り込みで初めて重なった。
-- Notes: 人が見るときの見どころ。
-  - 見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無く、敵もいない。ランチャーに載ったシーンの見た目と動きは変わらない。
-  - トラックを足した台本を CinematicShowcase で再生する。アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わりとスキップの後に元へ戻る。
-  - 編集画面(`--cutscene-edit=<台本> --imgui`)で環境のトラックを開く。「太陽の高度」「太陽の方位」「霧」の下に「時刻」「雨量」「雲量」の行が出る。
-  - 敵の停止は敵のいるシーンで 2 つの場面を見る。1 つは、攻撃の区間をアニメーションの合図で開閉する敵(攻撃のプロファイルに `WindowEventName` を指定した敵)が攻撃している最中にカットシーンを始め、カットシーンの間に振りが終わる場面。その振りはカットシーンの後も当たらず、次の振りはいつもどおり当たる。もう 1 つは、敵の基底(`EnemyComponent`)が攻撃のパターンの段で区間を開いている最中にカットシーンを始める場面。カットシーンの間は当たらず、後に同じ区間の続きが当たり、前に当たった相手の命中の履歴も残る。
-- Notes: 残っている既知の限界。
-  - 敵の停止中に Animator が攻撃の区間の終わりの合図を配ると、区間はその場で閉じ、カットシーンの後に続きは当たらない。カットシーンの後も同じ振りの続きを当てたいときは、カットシーンの間その敵のアニメーションを止める(カットシーンのアニメーションのトラックで借りる)。停止中に届いた開始の合図は断るので、停止中に始まった振りの区間は後でも開かない。
-  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットシーンの一時停止中も音は進む。
-  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は警告して無視する。
-  - スキップの後に残るゼロの符号が通常の再生と違うことがある点と、モードの生成に失敗した再生の要求が待ちのまま残る点は、上の G14-GR66-TRACKS-P4 と G14-GR66-TRACKS-P5 が受け持つ。
-- Notes: 統合ブランチは 2026-12-17 16:58 の時点で 673607cd4 まで進んでいる(まだ取り込んでいないコミットが 6 つ)。その分がこのタスクの変更と重なるのは `TASKS.md` と `PROGRESS.md` だけで、ソースの重なりは無い。
+### G19-GR106-PIPELINE-CACHE-P1: 上限を超えるパイプラインキャッシュのファイルを、確保と読み込みの前に退ける
+- Done: `Platform::ReadFileBytes` に読み込む大きさの上限を受け取る形を足した。Windows の実装はファイルの大きさが上限を超えると配列を確保せず ReadFile も呼ばずに失敗を返し、出力を変えない。上限の無い既存の形と `IFileOperations::ReadAll` の振る舞いは同じ。`VulkanDevice::TryLoadPipelineCache` は `MaxPipelineCacheFileSize`(512 MiB)で呼び、超えたファイルは `PIPELINE_CACHE_LOAD result=rejected reason=file_size` を出して空のキャッシュを作る経路へ進む。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR106-PIPELINE-CACHE-P1.verify/verify-1.txt`。`WindowsPlatformFile.cpp.obj`・`VulkanDevice.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 試験は作らず回していない。アプリの起動の確かめは回さない決まり。人が見るときは、パイプラインキャッシュのファイルを 512 MiB より大きくして起動し、ログに reason=file_size が出て落ちずに起動すること。
