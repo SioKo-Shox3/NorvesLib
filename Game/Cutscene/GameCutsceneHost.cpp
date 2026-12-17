@@ -266,6 +266,12 @@ namespace Game::Cutscene
         }
         if (!entity || entity != entry.CachedEntity || entity->IsPendingDestroy())
         {
+            // 借り手が残っていても、見失ったアクターの借用記録だけを破棄する。
+            auto& borrows = m_Bridge.GetActorBorrows();
+            if (entry.bBorrowed && borrows.Find(entry.ObjectId, entry.BorrowSerial))
+            {
+                borrows.m_Entries.erase(entry.ObjectId);
+            }
             return nullptr;
         }
 
@@ -634,7 +640,8 @@ namespace Game::Cutscene
                 continue;
             }
 
-            auto* borrow = borrows.Find(entry.ObjectId, entry.BorrowSerial);
+            auto* entity = FindLiveActor({i + 1});
+            auto* borrow = entity ? borrows.Find(entry.ObjectId, entry.BorrowSerial) : nullptr;
             if (borrow)
             {
                 // 返却の前にホストが破棄された場合は、中断と同じく全項目を戻す。
@@ -645,12 +652,7 @@ namespace Game::Cutscene
                     borrow->bRestoreBodyRequested = true;
                 }
 
-                auto* entity = FindLiveActor({i + 1});
-                if (!entity)
-                {
-                    borrows.m_Entries.erase(entry.ObjectId);
-                }
-                else if (--borrow->BorrowerCount == 0)
+                if (--borrow->BorrowerCount == 0)
                 {
                     borrow->ApplyReturn(*entity);
                     borrows.m_Entries.erase(entry.ObjectId);
