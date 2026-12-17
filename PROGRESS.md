@@ -17264,3 +17264,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 BVH を足すビューア専用の設定の読み取り: 着地(直し 0 回)
 - U15 骨格の材質スロットと glTF の画像の対応: 着地(直し 0 回)
 - U16 試行のマニフェストを 1 つにまとめる: 着地(直し 0 回)
+- U17 焼いた画像の画素の取り出しを共有の関数へ移す: 着地(直し 0 回)

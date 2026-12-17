@@ -6,10 +6,9 @@
 #include "Core/Private/Resource/ModelAssetLoader.h"
 #include "Core/Private/Resource/ModelAssetResolver.h"
 #include "Core/Public/Asset/AssetSystem.h"
-#include "Core/Public/Asset/CookedTextureFormat.h"
-#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
+#include "GameModes/AssetPreview/AssetPreviewReloadTexture.h"
 
 #include <chrono>
 #include <cmath>
@@ -21,24 +20,9 @@ namespace Game::GameModes
         using namespace NorvesLib::Core;
         using namespace NorvesLib::Core::Container;
         namespace Math = NorvesLib::Math;
+        namespace ReloadTexture = AssetPreviewReloadTexture;
         namespace Staging = ResourceIO::ModelStaging;
         using TextureFormat = Rendering::TextureCreateInfo::Format;
-
-        const char* ReadManifest(Asset::AssetSystem& assets, const String& manifestPath)
-        {
-            VariableArray<uint8_t> bytes;
-            if (!Platform::ReadFileBytes(manifestPath, bytes).bSuccess)
-            {
-                return "manifest_read_failed";
-            }
-
-            const String text(StringView(bytes.empty() ? "" : reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-            if (!assets.LoadManifestFromJsonText(text, AnsiStringView(manifestPath.data(), manifestPath.size())))
-            {
-                return "manifest_parse_failed";
-            }
-            return nullptr;
-        }
 
         const char* StageMesh(const Asset::AssetSystem& assets, const String& logicalPath,
                               Staging::ModelStagingData& staging)
@@ -76,39 +60,18 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiStringView path(requestPath.data(), requestPath.size());
-            const auto variant = assets.FindCookedVariant(path, Asset::AssetKind::Texture);
-            if (variant.ShouldUseLooseFallback())
+            const auto result = ReloadTexture::ReadRgba8(assets, requestPath);
+            if (result.State == ReloadTexture::Status::Missing)
             {
                 // 試行に含まれない画像は参照を残し、モデルの作成時に解決する。
                 return true;
             }
-            if (!variant.ShouldUseCooked())
+            if (result.State != ReloadTexture::Status::Loaded)
             {
                 return false;
             }
 
-            const auto resolved = assets.ResolveAsset(path, Asset::AssetKind::Texture);
-            if (!resolved.UsedCooked())
-            {
-                return false;
-            }
-            const auto parsed = Asset::ParseCookedTexture(resolved.Blob);
-            const auto& texture = parsed.Texture;
-            if (!parsed.Succeeded() || texture.PixelFormat != Asset::CookedTexturePixelFormat::RGBA8UNorm ||
-                texture.LayerCount != 1)
-            {
-                return false;
-            }
-
-            const auto pixels = texture.GetMipBytes(0);
-            if (pixels.empty() || pixels.size() % 4 != 0 ||
-                pixels.size() / 4 != static_cast<uint64_t>(texture.Width) * texture.Height)
-            {
-                return false;
-            }
-
-            storePixels(texture, pixels);
+            storePixels(result.Texture, result.Pixels());
             requestPath.clear();
             return true;
         }
@@ -139,24 +102,18 @@ namespace Game::GameModes
 
             const auto storeArm = [&](const Asset::CookedTextureData& texture, Span<const uint8_t> pixels)
             {
-                const size_t count = pixels.size() / 4;
                 const auto prepare = [&](Staging::StagedTextureData& target, const char* suffix)
                 {
                     target.Width = texture.Width;
                     target.Height = texture.Height;
                     target.Format = TextureFormat::R8_UNORM;
                     target.DebugName = staging.DebugName + suffix;
-                    target.PixelData.resize(count);
                 };
                 prepare(staging.AOTexture, "_AO");
                 prepare(staging.RoughnessTexture, "_Roughness");
                 prepare(staging.MetallicTexture, "_Metallic");
-                for (size_t i = 0; i < count; ++i)
-                {
-                    staging.AOTexture.PixelData[i] = pixels[4 * i];
-                    staging.RoughnessTexture.PixelData[i] = pixels[4 * i + 1];
-                    staging.MetallicTexture.PixelData[i] = pixels[4 * i + 2];
-                }
+                ReloadTexture::SplitArm(pixels, staging.AOTexture.PixelData, staging.RoughnessTexture.PixelData,
+                                        staging.MetallicTexture.PixelData);
             };
             if (!StageTexture(assets, refs.Arm.RequestPath, storeArm))
             {
@@ -170,7 +127,7 @@ namespace Game::GameModes
                                          AssetPreviewReloadModelResult& out)
         {
             const auto assets = MakeShared<Asset::AssetSystem>(AnsiString(attemptDirectory.c_str()));
-            if (const char* reason = ReadManifest(*assets, manifestPath))
+            if (const char* reason = ReloadTexture::ReadManifest(*assets, manifestPath))
             {
                 return reason;
             }
