@@ -18213,3 +18213,79 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: コードを読んで追った結果(試験は作らない決まり)。別の生成関数が先に `CutsceneMode.ScriptCutscenePush` を登録していても、`PlayCutscene` は `CutsceneMode.ScriptCutscenePush.1` に自分の転送の生成関数を登録して使うので、元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr のときはその要求の枠が Aborted になる。既知の限界: 登録した後に別の処理が同じ転送用 ID を `Register` で上書きした場合は、`Contains` だけでは見分けられない(`GameModeRegistry` を変えない条件のため)。記録はモジュールの `Shutdown` で消えるので、同じ登録簿でモジュールを作り直すと、前の転送用 ID は残り、番号を 1 つ進めた名前が新しく登録される。起動・撮影の確かめは回さない決まり。人が見るときは、`CutsceneMode.ScriptCutscenePush` に nullptr を返す生成関数を先に登録し、カットシーンのモードの生成関数も nullptr を返す状態で、スクリプトから毎フレーム `PlayCutscene` を呼ぶ。65 件目以降も `request_full` の警告が出ないことを見る。
 
 - G14-GR66-TRACKS-P5 要起票: Cinematic が登録した転送用 ID を後から `Register` で `nullptr` を返す別の生成関数に上書きし、毎フレーム1件ずつ再生を要求すると、元の生成関数も `Cancel` も呼ばれず、上書き後の65件目で `request_full` になります（`CutsceneScriptBindings.cpp:112–118`）。
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 1)
+- Done: `--game-flow` で起動するとタイトルから始まるゲームの流れを作った。既定の起動(引数なし)はランチャーのまま。
+  - モード(`Game/GameModes/Flow/`、ID は `GameModeIds.h`): Title(「はじめから」で `RequestChange(InGame)`、「つづきから」は `SaveService::Load` が成功したときだけ、「終了」で `RequestExit(0)`)、InGame(`Assets/Config/game_flow.json` の `inGameScene` の場面の GameMode を中に持って進める。Esc とパッドの Start で `RequestPush(PauseMenu)`)、PauseMenu(再開は `RequestPop`。タイトルへ・終了は ConfirmQuit を積む。開発ビルドだけ「ランチャーへ戻る」)、ConfirmQuit(「はい」で `RequestExit(0)` か `RequestReset(Title)`、「いいえ」で `RequestPop`)、Ending(「タイトルへ」で `RequestReset(Title)`)。各モードは段階を `GAME_FLOW stage=<名前>` でログに出す。
+  - `Game/Session/GameSession`(ハンドラが持つ): 今の段階・スロット・Continue の可否(SaveService の書き込みを待ってから調べる)・確認の種類・NewGame の初期化の口。NewGame は進行の保存データを既定に戻し、状態のストアの Session の範囲も空にする。
+  - 画面(`Game/UI/Screens/`): Title・Pause・ConfirmQuit・Ending の UiScreen。文字はすべて `Assets/Text/ja.strings.json` のキー。`Game/UI/GameUiHost` が `IUiHost` を実装し、モーダルの画面の間は入力の文脈 Menu を積んで押下中の入力を離し、カーソルの要求に答える。
+  - `GameApplicationHandler`: 5 つのモードの登録、`OnCloseRequested`(プレイ中と PauseMenu の間は ConfirmQuit を積んで Defer、Title・確認の画面・Ending では AllowExit)、UI のホストの付け外し、カーソルの判定に UI の要求を足した。フローのモードの間は開発用の ImGui のポーズを `SetEnabled(false)` にする(ランチャーと各シーンでは今のまま)。
+  - カットシーン: フローの間はカットシーンのモードに一時停止の切り替えを持たせず、`CutscenePause`(P とパッドの Start)で PauseMenu を積む。カットシーンのモードは上に積まれると Suspend で入力の受け手を外し、再生を止める(`CutsceneGameMode.cpp` の `CutsceneRoutine::Suspend`)ので、ポーズの画面の入力を奪わない。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`FAILED`・`error:` は 0 件。FreeType を含む通常の構成で、フローの 7 ファイル・`GameSession.cpp`・`GameUiHost.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 完了条件のうち作っていないもの: (6) `Scripts/Test-GameFlow.ps1` と `--flow-smoke`、(7) `GameFlowTest` は、試験を作らない決まりで作っていない。(3) の `OnPreShutdown` でのセーブの書き込みの完了待ちは、既にある `saveService.FlushAndWait()` のまま。
+- 人が見るときの見どころ: `Game --game-flow` でタイトルが出る。「はじめから」で Rendering3DTest の場面に入り、Esc かパッドの Start でポーズの画面が開いて世界が止まる。プレイ中にウィンドウを閉じると終了の確認が出て、「はい」で終わる。タイトルの画面で閉じるとそのまま終わる。開発ビルドのポーズの画面には「ランチャーへ戻る」が出る。引数なしの起動はランチャーのままで、Esc で開発用の ImGui のポーズが開く。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest`(既定の起動の場面)。タスクが挙げる G8 の戦闘の確認用の場面は作られておらず、場面の一覧に無い。
+  - フローのモードはレジストリへ直接登録した(環境・音・ポスト処理の包みは、InGame が中で作る場面のモードに既に付いている)。
+  - `--game-flow` を `--scene`・`--scene-view`・`--scene-cycle-smoke`・`--cinematic-showcase`・AI の確認用の引数と一緒に渡すと、エラーを出して起動しない。`--load-scene` は内部で sandbox の場面を指定するので、`--scene` との併用として報告される。
+  - カットシーンの間の Esc はポーズを開かない(`CutscenePause` の割り当ては P とパッドの Start)。ポーズの間に止まる音はカットシーンの再生とポーズの画面が止める分だけで、ほかの音をまとめて止める処理は入れていない。
+  - 前の実行枠から取り込めなかった結線の単位(U7)は捨て、同じ差分を U8 で当て直した(写しとの `cmp` が一致、結果のハッシュも同じ)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U2 Title・Pause・ConfirmQuit・Ending の UiScreen と共通の縦並びのボタンの描き方、文字のキー: 着地(直し 0 回)
+- U3 GameUiHost（IUiHost の実装。モーダルで Menu の文脈を積み、カーソルの要求を覚える）: 着地(直し 1 回)
+- U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
+- U4 Title と Ending の GameMode: 着地(直し 0 回)
+- U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
+- U6 InGame の GameMode（設定の場面の GameMode を中に持って進め、Esc とパッドの Start で PauseMenu を積む）: 着地(直し 0 回)
+- U8 U7 の結線の差分を当て直してビルドで確かめる（前の作業ツリーから取り込めなかったため）: 着地(直し 0 回)
+- U9 GameSession にセーブの適用の成否とエンディングの入口（状態のキー）を足す: 着地(直し 0 回)
+- U10 InGame で Gameplay の入力の文脈を積み、エンディングの入口を見張り、確認を積む途中はポーズを積まない: 着地(直し 0 回)
+- U11 ハンドラでセーブの適用の成否と終了の状態のキーを Session へ渡し、確認を積む途中はカットシーンのポーズを積まない: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 2: 差し戻しの対応)
+- Done: 前回の差し戻し 5 件のうち 4 件をコードで直した。
+  - プレイ中の入力の文脈: InGame が Enter で中の場面より先に `Gameplay` を積み、Leave で中の場面の Leave の後に `RemoveContext` で外す(場面の生成・開始の失敗でも外す)。ポーズの画面の `Menu` とカットシーンの `Cutscene` はその上に積まれ、閉じると `Gameplay` に戻る。
+  - エンディングへの入口: `Assets/Config/game_flow.json` の `endingStateKey` に状態のストア(GameStateStore)の bool のキーを書くと、プレイ中にその値が false から true に変わったときにエンディングへ進む(InGame の Enter で今の値を覚え、毎フレームの更新で変化を見る)。ゲームの処理・タイムラインの `state.set` のイベントのどちらからでも使える。コードからは `GameSession::RequestEnding()` を呼ぶ。既定は空(使わない)。
+  - 「つづきから」: ハンドラの `ConsumeSavePayload` が適用の成否を `GameSession::NotifySavePayloadApplied` で知らせ、読み込めても適用できなかったときは再開せず、タイトルの「つづきから」を無効にする。タイトルで「つづきから」を出すかは、スロットの中身を進行データとして読めるか(`Game::Save::FromJson`。適用はしない)まで見て決める。
+  - 閉じる要求で終了の確認を積む途中は、カットシーンのポーズ(`CutscenePause`)と InGame のポーズの入力でポーズの画面を積まない(終了の確認が一番上に残る)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game-iter2.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` で「はじめから」から Rendering3DTest の場面に入った後、ポーズの画面を開いて閉じても操作が戻ること。カットシーン中にウィンドウを閉じる操作と P(パッドの Start)を同時にしたとき、終了の確認が一番上に出て「はい」「いいえ」を選べること。セーブの中身が壊れているときにタイトルの「つづきから」が出ないこと。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest` のまま。タスクが挙げる G8 の戦闘の確認用の場面は場面の一覧(`Game/Scenes/SceneCatalog.h`)に無く、特定のゲームの題材の場面は作らない決まりなので、既にある場面を使う。
+  - エンディングのキーは状態のストアの台帳(`Assets/Data/state_keys.json`。今は空)に載っている必要がある。台帳はこの項目の範囲の外なので足していない。キーが台帳に無いときは InGame に入るたびに 1 回だけ警告を出す。
+  - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U12 再開の事前検査（一時的な ProgressionState）・再開でエンディングの保留を消す・閉じる要求で確認の種類を先に QuitGame にする: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-223018: 判断による再開と差し戻しの対応)
+- Done: 前回の差し戻し 3 件を直し、判断役が書き換えた完了条件(既定のプレイ場面は `rendering3dtest`、エンディングのキーの既定は空)の形で仕上げた。
+  - 「つづきから」の事前検査: `Game::Session::CanApplyProgressSaveData` が、セーブの撃破状態を一時的な `ProgressionState` に適用できるかを調べる。タイトルはこれが通るときだけ「つづきから」を出す。`ConsumeSavePayload` は `m_ProgressSaveData` を書き換える前に同じ検査をし、通らなければ状態のストア・枯れ度・進行・保持している進行データのどれも変えずに失敗を返す(タイトルに留まる)。
+  - 再開(つづきから)に成功したときも、新規開始と同じく、前のプレイで保留したエンディングの要求と到達済みの印を消す。
+  - プレイ中に窓を閉じる要求が来たら、終了の確認を積む途中でも先に確認の種類を QuitGame に替える。重ねて積まない条件は `RequestPush` にだけ掛ける。「タイトルに戻る」の確認を積む途中に閉じても、「はい」でゲームが終わる。
+  - `GameFlowConfig::EndingStateKey` の説明に、既定が空のときはプレイからエンディングへ進まないこと、何をもってプレイの完了とするかは使う側がこのキーで決めることを書いた。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を FreeType を含む通常の構成(ImGui・文字描画あり)で回し、exit=0。`GameSession.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・アプリの起動の確かめも回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブのスロットの撃破状態が壊れている(同じ ID が 2 回ある)ときは「つづきから」が出ないこと。ポーズで「タイトルに戻る」を選んだ直後に窓を閉じると終了の確認が出て、「はい」でゲームが終わること。
+- Notes: 採った判断と既知の限界。
+  - 既定の設定(`endingStateKey` が空)では、プレイからエンディングへは進まない。エンディングまでの流れを見るには、`Assets/Data/state_keys.json` に bool のキーを足して `game_flow.json` の `endingStateKey` に書き、プレイ中にそのキーを true にする(または `GameSession::RequestEnding()` を呼ぶ)。後回しにした G15-GR119-FLOW-CHECK を始めるときに、その手段を決める。
+  - 完了条件から試験の (6)・(7)(`Scripts/Test-GameFlow.ps1`・`GameFlowTest`)は外れた。
+  - 撃破状態を適用できないセーブでは、`ProgressionState` も自分のエラーをログに出すので、タイトルを開くたびにエラーが 1 行出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U13 再開の前に保存値のキーと型を台帳と照らし、エンディングのキーの変化を OnValueChanged の購読で受ける: 着地(直し 0 回)
+- U14 再開できないときはタイトルのボタンの一覧から「つづきから」を除く: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-231402: 3 周目の差し戻しの対応)
+- Done: 評価者の差し戻し 3 件を直した。
+  - タイトルの「つづきから」: 再開できないとき(セーブが無い・読めない・撃破状態や保存値を適用できない)は、ボタンの一覧から除く。無効のボタンとしても残さない。一覧と選んだ結果の対応は同じ並びから作る。画面を出したまま再開に失敗して一覧が縮んだときは、フォーカスを先頭に戻す。
+  - 再開の前の検査: `Game::Session::CanApplyProgressSaveData` が、撃破状態に加えて、セーブの保存値(flags・ints・reals)のすべてのキーが状態のストアの台帳に保存対象として同じ型で載っているかを調べる(ストアは変えない)。タイトルの「つづきから」の可否と、`ConsumeSavePayload` の最初(状態のストア・枯れ度・進行・保持している進行データのどれかを変える前)で使う。通らなければどれも変えずにタイトルに留まる。
+  - エンディングのキー: 更新のたびに値を見比べる形をやめ、InGame の Enter から Leave までの間 `GameStateStore::OnValueChanged()` を購読する。false から true への変化を要求として保持するので、更新の合間に true にしてから false に戻しても、次の InGame の更新でエンディングへ進む。ポーズの間も購読を保ち、Leave とキーの差し替えで外す。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を、着地した全体で FreeType を含む通常の構成で回し、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`TitleMode.cpp`・`TitleScreen.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブが無いとき、ボタンが「はじめから」「おわる」の 2 個だけで、方向キーとパッドで行き来できること。セーブがあるときは 3 個並ぶこと。
+- Notes: 採った判断と既知の限界。
+  - 保存値のキーが台帳に 1 つでも無い(または型が違う)セーブは、再開できないものとして扱う。台帳からキーを消す・型を変えると、それより前のセーブは「つづきから」に出なくなる。古いセーブを読み続けたいときは、セーブの形式の移行(`SaveMigration`)で保存値を直す。
+  - エンディングのキーの購読は InGame の間だけなので、タイトルでの新規開始の初期化と再開の読み込みによる値の変化では進まない(プレイ中の変化だけを見る)。
+  - アプリの終了では、状態機械が積まれたモードを上から順に Leave するので、ポーズ中に終わっても InGame の Leave で購読が外れる。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U15 流れの画面のボタンの ID を選択肢ごとの固定の値にする: 着地(直し 0 回)
+- Done: G15-GR119-GAME-FLOW の差し戻し（ボタンの ID）を直した。流れの 4 画面（Title・Pause・ConfirmQuit・Ending）のボタンの ID を、表示順ではなく選択肢ごとの固定の値（画面の先頭 + 選択肢の番号）にした。上下移動の行き先と初めのフォーカスも同じ ID で決める。「つづきから」の再開に失敗してボタンが一覧から外れた直後に、その ID に入った決定が残っていても、どのボタンにも当たらず捨てられ、タイトルに留まる。確かめは `cmake --build build --config Debug --target Game -- /m:1` が exit 0（5 つの画面のソースのコンパイルと Game のリンクを出力で確認）。試験・アプリの起動・撮影は回さない決まりなので回していない。
+- Notes: 人が見るときの見どころ（`--game-flow` で起動したタイトル画面）: 再開できるセーブがあるときは「はじめから・つづきから・ゲームを終了」の 3 つ、無いときは 2 つが並び、上下でフォーカスが隣へ移る。終了の確認の画面は「いいえ」に初めのフォーカスが載る。ポーズの画面は開発ビルドだけ 4 つ目に「ランチャーへ戻る」が出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。

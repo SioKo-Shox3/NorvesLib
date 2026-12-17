@@ -65,4 +65,19 @@ namespace Game::GameModes
     /// カットシーンの再生とゲームカメラへの復帰を確かめるモード。開発ビルド専用で、ランチャーには載せない。
     inline constexpr NorvesLib::Core::GameMode::GameModeId CinematicShowcase = "CinematicShowcase"_id;
 
+    /// ゲームのタイトル画面。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId Title = "Title"_id;
+
+    /// プレイ中。game_flow.json の inGameScene で指定したシーンの GameMode を持つ。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId InGame = "InGame"_id;
+
+    /// ポーズメニュー。Push で積む。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId PauseMenu = "PauseMenu"_id;
+
+    /// ゲームの終了またはタイトルに戻ることを確認する画面。Push で積む。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId ConfirmQuit = "ConfirmQuit"_id;
+
+    /// エンディング。RequestReset でタイトルに戻る。
+    inline constexpr NorvesLib::Core::GameMode::GameModeId Ending = "Ending"_id;
+
 } // namespace Game::GameModes
