@@ -1,6 +1,8 @@
 ﻿#include "Cinematic/ICinematicModule.h"
 
 #include "Cinematic/CutsceneScriptBindings.h"
+#include "Engine/Engine.h"
+#include "GameMode/GameModeStateMachine.h"
 
 namespace NorvesLib::Modules::Cinematic
 {
@@ -38,6 +40,18 @@ namespace NorvesLib::Modules::Cinematic
             }
 
             bool Initialize() override { return true; }
+
+            void Tick(float deltaTime) override
+            {
+                (void)deltaTime;
+                const auto* stateMachine = GetGameModeStateMachine();
+                if (stateMachine && !stateMachine->HasPendingTransitions())
+                {
+                    // Push が捨てられて Enter に届かなかった要求を閉じる。
+                    m_CutscenePlayback.AbortPendingRequests();
+                }
+            }
+
             void Shutdown() override
             {
                 m_ScriptBindingState = {};
@@ -51,6 +65,11 @@ namespace NorvesLib::Modules::Cinematic
             CutscenePlaybackRegistry& GetCutscenePlayback() override { return m_CutscenePlayback; }
 
         private:
+            const Core::GameMode::GameModeStateMachine* GetGameModeStateMachine() const
+            {
+                return m_Engine ? dynamic_cast<const Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine()) : nullptr;
+            }
+
             PostProcessLayers m_PostProcessLayers;
             CameraDirector m_CameraDirector;
             CutscenePlaybackRegistry m_CutscenePlayback;

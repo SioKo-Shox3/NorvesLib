@@ -4,10 +4,10 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
+#include "Core/Public/Container/PointerTypes.h"
 #include "Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "GameModes/AssetPreview/AssetViewerModel.h"
 
-#include <cstddef>
 #include <cstdint>
 
 namespace NorvesLib::Core
@@ -21,11 +21,14 @@ namespace NorvesLib::Core
 
 namespace Game::GameModes
 {
+    struct AssetPreviewSkeletalResult;
+
     /// 配置に成功した資産の記録。親と子の寿命はモードのスコープが管理する。
     struct AssetPreviewInstance
     {
         bool bSkeletal = false;
         NorvesLib::Core::Container::String Path;
+        uint32_t Version = 0; // 表示中の版。初回は 0 で、差し替えるたびに呼び出し側が進める。
         uint64_t ParentId = 0;
         uint64_t ChildId = 0;
         double LoadMilliseconds = -1.0; // 負なら記録なし。
@@ -34,8 +37,8 @@ namespace Game::GameModes
         NorvesLib::Core::Rendering::MegaGeometry::MegaMeshHandle MegaMesh;
         uint32_t RequestId = 0;
 
-        // 骨格つき資産だけが使う。添字は AssetPreviewSkeletalLoads::GetResults() に対応する。
-        size_t SkeletalResultIndex = 0;
+        // 骨格つき資産だけが、読み込み結果を通じて資産とクリップの共有参照を保つ。
+        NorvesLib::Core::Container::TSharedPtr<const AssetPreviewSkeletalResult> Skeletal;
         NorvesLib::Core::Container::VariableArray<AssetViewerBonePair> BonePairs;
 
         float TurntableDegreesPerSecond = 0.0f;

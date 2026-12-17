@@ -25,6 +25,8 @@
  *   同じフレームで記録済みのコマンドが参照する範囲への書き込み、束縛した後の記述子セットの Update を
  *   `FRAME_RESOURCE_UNPROTECTED resource=<名前> pass=<パス> kind=<種類>` で名前・パス・種類の組ごとに初めて見つけたときに出し、
  *   終わりに `FRAME_RESOURCE_UNPROTECTED_SUMMARY count=<組の数>` を出す。
+ *   update-after-bind の印が付いた binding だけに書いた場合、同じフレームの束縛後でも危険な上書きに数えない。
+ *   印付きのセットで書き込みが 0 件の Update は見張りに通知しない。
  *
  * 作成の直後の 1 回（大きさの変更は作り直しなので、その直後の 1 回も同じ）と、初期化で 1 回だけ書く物は数えない。
  * 「守られている」資源（フレームの持ち主から借りた物・飛行中のスロットで引くリングの資源）は、作る所を仕組みの側が
@@ -361,8 +363,12 @@ namespace NorvesLib::RHI
             }
         }
 
-        /** @brief 記述子セットへの書き込み（実際に書いた Update） */
-        void OnDescriptorWrite(FrameResourceTrackState& state)
+        /**
+         * @brief 記述子セットへの書き込みを数える。印付きのセットで書き込みが 0 件なら呼び出さない。
+         * @param bUpdateAfterBindOnly update-after-bind の印付きの binding だけに書いた場合は真。
+         *        この場合、同じフレームの束縛後の書き込みは報告せず、前のフレームとの重なりは調べる。
+         */
+        void OnDescriptorWrite(FrameResourceTrackState& state, bool bUpdateAfterBindOnly = false)
         {
             const uint64_t frame = GetFrame();
             const char* scope = GetFrameResourceWriteScopeName();
@@ -372,7 +378,7 @@ namespace NorvesLib::RHI
                 return;
             }
             const uint64_t lastBound = state.LastBoundFrame.Load(std::memory_order_relaxed);
-            if (lastBound == frame)
+            if (!bUpdateAfterBindOnly && lastBound == frame)
             {
                 ReportLocked(state, FrameResourceHazard::DescriptorBoundSameFrame, scope, frame, FrameResourceRange{});
             }

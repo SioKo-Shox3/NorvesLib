@@ -43,6 +43,9 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] CutscenePlaybackHandle Request(const Core::Identity& cutsceneId);
         /// 指定した要求が開始待ちなら Aborted で終える。
         void Cancel(CutscenePlaybackHandle handle);
+        /// 状態機械の Shutdown で遷移の待ち行列が消され、Push が捨てられた場合に使う。
+        /// 待ち行列が空になった後に呼び、まだ開始待ちの要求を世代を変えずにすべて Aborted で終える。
+        void AbortPendingRequests();
         /// 指定した枠の世代と台本 ID が一致し、開始待ちなら再生中にして request を返す。それ以外は無効なハンドルを返す。
         /// 再生表は player を借りる。再生が終わっても、モードが EndPlayback を呼ぶまで player を破棄しないこと。
         [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,

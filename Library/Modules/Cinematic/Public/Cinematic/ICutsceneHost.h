@@ -124,6 +124,9 @@ namespace NorvesLib::Modules::Cinematic
         virtual void SetActorBodyType(CutsceneActorHandle actor, CutsceneBodyType bodyType) = 0;
         /// 位置と回転を各々の座標系で適用し、可視状態とアニメーションのクリップ列を反映する。
         virtual void ApplyActorFrame(CutsceneActorHandle actor, const EvaluatedActor& frame) = 0;
+        /// 書き込みごとに、全アクターの ApplyActorFrame を呼び終えた後、ApplyEnv の前に 1 回呼ぶ。
+        /// 書き込むアクターがいないときも呼ぶ。
+        virtual void OnActorFramesWritten() {}
         /// 保存状態のうち mask に含まれる項目だけを戻す。
         virtual void RestoreActorState(CutsceneActorHandle actor, const CutsceneActorState& state, CutsceneRestoreMask mask) = 0;
         /// アクターを非表示にする。

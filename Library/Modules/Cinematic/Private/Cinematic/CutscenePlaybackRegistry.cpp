@@ -78,6 +78,14 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
+    void CutscenePlaybackRegistry::AbortPendingRequests()
+    {
+        for (uint32_t i = 0; i < m_UsedSlots; ++i)
+        {
+            Cancel({i, m_Slots[i].Generation});
+        }
+    }
+
     CutscenePlaybackHandle CutscenePlaybackRegistry::BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
                                                                    CutscenePlayer* player)
     {

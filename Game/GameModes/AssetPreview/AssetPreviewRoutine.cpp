@@ -25,6 +25,7 @@
 #include "Core/Public/Rendering/SkyAtmosphere.h"
 #include "Core/Public/Rendering/VolumetricFog.h"
 #include "Core/Public/Thread/Thread.h"
+#include "GameModes/AssetPreview/AssetPreviewReport.h"
 #include "GameModes/Rendering3DTest/SkySunControl.h"
 #include "Scenes/SceneCatalog.h"
 #include "Scenes/SceneReadiness.h"
@@ -449,7 +450,7 @@ namespace Game::GameModes
                     if (component)
                     {
                         instance.ChildId = component->GetOwnerId();
-                        instance.SkeletalResultIndex = placement.Index;
+                        instance.Skeletal = MakeShared<AssetPreviewSkeletalResult>(result);
                         instance.LoadMilliseconds = result.LoadMilliseconds;
                         if (const auto& skeleton = result.Asset->GetSkeleton())
                         {
@@ -504,6 +505,7 @@ namespace Game::GameModes
         LOG_INFO("asset-preview を開始します");
         data.m_TickCount = 0;
         data.m_bPlaced = false;
+        data.m_bReloadStarted = false;
         data.m_bReady = false;
         Game::Scenes::BeginSceneAssembly(ctx.EngineRef);
 
@@ -665,6 +667,23 @@ namespace Game::GameModes
         }
         if (data.m_bPlaced)
         {
+            if (!data.m_bReloadStarted)
+            {
+                for (const auto& instance : data.m_Instances)
+                {
+                    LogAssetPreviewAssetReport(ctx.RenderResourcesRef,
+                        {instance.Path, instance.Version, instance.bSkeletal, instance.MegaMesh,
+                         instance.Skeletal.get(), instance.ResolveSkinnedMesh(ctx.WorldRef), instance.LoadMilliseconds});
+                }
+                data.m_Reloader.Start(ctx, data);
+                LogAssetViewerResources(ctx.RenderResourcesRef, "initial", "", 0);
+                data.m_bReloadStarted = true;
+            }
+            // 一時停止中も実時間で元のファイルの変更を監視する。
+            data.m_Reloader.Tick(ctx, data);
+#if defined(NORVES_ENABLE_IMGUI)
+            data.m_View.RefreshAfterSwap();
+#endif
             TickAssetPreviewTurntables(ctx.WorldRef, data.m_Instances, deltaTime);
             // World がこのフレームの姿勢を評価した後で関節の位置を読む。
             if (data.m_bSkeletonLines)
@@ -696,6 +715,10 @@ namespace Game::GameModes
     {
 #if defined(NORVES_ENABLE_IMGUI)
         data.m_View.Detach();
+#endif
+        data.m_Reloader.Shutdown();
+        data.m_bReloadStarted = false;
+#if defined(NORVES_ENABLE_IMGUI)
         data.m_TextureBoard.Destroy();
         data.m_TextureBoardBinding.reset();
         if (data.m_bLoadProfileTapRegistered)

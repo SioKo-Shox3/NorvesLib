@@ -9,6 +9,7 @@
 // asset-preview（論理パスで指定した資産を床の上に並べる確認用シーン）
 //
 // --asset-preview-model=<path> と --asset-preview-skeletal=<path> で資産を指定する。
+// 元のファイルが変わると AssetCook で焼き直し、読み込みに成功した資産を新しい版に差し替える。
 // --asset-preview-clip=<name> で骨格つき資産のクリップを再生し、
 // --asset-preview-time=<seconds> を加えると指定時刻で停止する。
 // --scene-view・--camera-script・--camera-path-time・--camera-path-play で視点を選び、
@@ -28,6 +29,7 @@
 #include "GameModes/AssetPreview/AssetPreviewInstance.h"
 #include "GameModes/AssetPreview/AssetPreviewLayout.h"
 #include "GameModes/AssetPreview/AssetPreviewLoadProfile.h"
+#include "GameModes/AssetPreview/AssetPreviewReload.h"
 #include "GameModes/AssetPreview/AssetPreviewSkeletal.h"
 #include "GameModes/AssetPreview/AssetPreviewTextureBoard.h"
 #if defined(NORVES_ENABLE_IMGUI)
@@ -102,6 +104,8 @@ namespace Game::GameModes
         NorvesLib::Core::Rendering::MaterialHandle m_FallbackMaterial;
         NorvesLib::Core::Rendering::MaterialHandle m_AxisMaterials[3];
         bool m_bPlaced = false;
+        AssetPreviewReloader m_Reloader;
+        bool m_bReloadStarted = false;
         bool m_bReady = false;
 
         NorvesLib::Core::Container::TWeakPtr<Game::CameraLateUpdateSlot> m_PreRenderSlot;
