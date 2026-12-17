@@ -56,7 +56,16 @@ namespace Game::GameModes
                 {
                     line.Append('|');
                 }
-                AppendAssetPreviewReportValue(line, clip->GetClip().Name);
+                const StringView name = clip->GetClip().Name;
+                // クリップがない場合の clips=none と区別するため、名前が none なら先頭の n を符号化する。
+                if (name == StringView("none"))
+                {
+                    line.Append("%6Eone");
+                }
+                else
+                {
+                    AppendAssetPreviewReportValue(line, name);
+                }
                 bHasClip = true;
             }
             if (!bHasClip)

@@ -17278,3 +17278,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR101-CHECK
 - Notes: 採った判断: BVH の設定は資産 1 つにつき 1 組（AssetCook が 1 回に 1 組しか受けないため）で、版 0 には適用しない。骨格つき資産の埋め込み画像は対象外。単位 U23（文書）は前の実行枠で止まって取り込めなかったので、同じ差分を U24 で当て直した（差分は同一）。
 - U26 画像の無い材質の枠に既定の材質を明示する: 着地(直し 0 回)
+- U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
