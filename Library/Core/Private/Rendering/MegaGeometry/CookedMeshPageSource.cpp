@@ -14,7 +14,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
 {
     namespace
     {
-        // ページの中身は、頂点（32 バイト）・クラスタのインデックス（uint32）を並べて返す
+        // ページの中身は、頂点（32 バイト）・クラスタのインデックス（uint32）・拡張頂点（ある場合）の順に返す
         static_assert(sizeof(Asset::CookedMeshVertex) == 32, "ページの頂点の大きさが Mesh3DVertex と一致しません");
 
         // ページの表から写した、読み込みに要る情報
@@ -43,7 +43,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
             Container::VariableArray<GeometryPageReadResult> Completed;
         };
 
-        // ページを 1 つ読んで、頂点とインデックスの並びへ直す（失敗は result の bSucceeded が false）
+        // ページを 1 つ読んで、各配列を隙間なく並べる（失敗は result の bSucceeded が false）
         GeometryPageReadResult ReadPage(const Shared &shared, uint32_t pageId)
         {
             GeometryPageReadResult result;
@@ -73,16 +73,22 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
                 if (Asset::ParseCookedMeshPage(pageBytes, pageId, page.bRoot, shared.LodLevelCount, shared.GroupCount,
                                                content) != Asset::CookedMeshParseStatus::Success ||
                     content.Vertices.size() != page.VertexCount || content.Indices.size() != page.IndexCount ||
-                    content.Clusters.size() != page.ClusterCount)
+                    content.Clusters.size() != page.ClusterCount ||
+                    (!content.VertexExtras.empty() && content.VertexExtras.size() != page.VertexCount))
                 {
                     return result;
                 }
 
                 const size_t vertexBytes = static_cast<size_t>(page.VertexCount) * sizeof(Asset::CookedMeshVertex);
                 const size_t indexBytes = static_cast<size_t>(page.IndexCount) * sizeof(uint32_t);
-                result.Data.resize(vertexBytes + indexBytes);
+                const size_t extraBytes = content.VertexExtras.size() * sizeof(MeshVertexExtra);
+                result.Data.resize(vertexBytes + indexBytes + extraBytes);
                 std::memcpy(result.Data.data(), content.Vertices.data(), vertexBytes);
                 std::memcpy(result.Data.data() + vertexBytes, content.Indices.data(), indexBytes);
+                if (extraBytes > 0)
+                {
+                    std::memcpy(result.Data.data() + vertexBytes + indexBytes, content.VertexExtras.data(), extraBytes);
+                }
                 result.bSucceeded = true;
             }
             catch (const std::exception &)

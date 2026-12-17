@@ -2,7 +2,7 @@
 
 ## 姿勢と所有権
 
-LocalPoseの回転はglTF規約。行ベクトル行列への共役はPoseTypesの変換に閉じる。グラフはAnimGraphResourceの不変データを共有し、時刻・状態・パラメータ・PosePoolはAnimGraphInstanceごとに持つ。骨格の親添字と各添字の名前が一致する場合だけ束縛する。重複名は骨格の既存契約に従い、名前検索では先頭を使う。
+LocalPoseの回転はglTF規約。`ToRowMatrix`は`JointTransform::Rotation`にある四元数`q`の共役を`Detail::JointTransform`に格納する。`Detail::ComposeSkeletalLocalRowTransform`がもう一度共役を取るため、`Math::MatrixUtils::CreateWorldRowVector`には元の`q`が渡る。点`p`には拡縮後に`R(q)`が作用し、`p*M = R(q)·(s∘p) + t`となる。逆変換では`Detail::DecomposeRowTransform`が行の基底から`q`の共役を求め、`FromRowMatrix`がその共役を取ってglTF規約の`q`に戻す。グラフはAnimGraphResourceの不変データを共有し、時刻・状態・パラメータ・PosePoolはAnimGraphInstanceごとに持つ。骨格の親添字と各添字の名前が一致する場合だけ束縛する。重複名は骨格の既存契約に従い、名前検索では先頭を使う。
 
 Instanceへ渡す骨格とmeshは使用中に呼出側が生存させる。AnimatorComponentはその強参照を持ち、aggregate内の差替えを検出する。資産setterでrevisionが変わったら再Initializeする。Mだけの変更はSetMeshTransformで再準備し、時刻とパラメータを保つ。割込snapshotが有効な間のM変更は拒否するため、その場合は明示再Initializeする。
 
@@ -553,7 +553,7 @@ SkeletonResourceはSetSockets／ApplySocketsJson／ApplySocketsFileで実行時�
 - attachProfiles: name、任意position/rotation/scale。最大64件
 - grip: 保持物のlocal剛体変換。静的な保持物でも使える
 
-SkinnedMeshComponent.GetSocketWorldTransformは公開済みjoint modelを読み、自動評価しない。骨basisをX軸から直交化してscale/shearを除去し、平行移動を保持する。反転・軸退化は失敗。最後にOwnerの正のEntity scaleを適用する。行ベクトルの合成順はinverse(grip)×profile×socketOffset×rigidJointModel×ownerWorld。
+SkinnedMeshComponent.GetSocketWorldTransformは公開済みjoint modelを読み、自動評価しない。骨basisをX軸から直交化してscale/shearを除去し、平行移動を保持する。反転・軸退化は失敗。最後にOwnerの正のEntity scaleを適用する。位置は行ベクトルの行列積 socketOffset×rigidJointModel×ownerWorld で求め、回転は四元数の積 owner×joint×socketOffset で合成する（所有者の非一様な拡縮で行列積にせん断が入っても、回転を崩さないため）。向きの規約は点 p に対して `p*M = R(q)·(s∘p) + t`。保持物の姿勢は ComposeSocketAttachment が決める。回転は socket×profile×共役(grip) の四元数の積、位置は拡縮した socket 上の profile の位置から、同じ回転と拡縮を掛けた grip の位置を引いた値。
 
 SocketAttachmentComponentは保持物に付け、targetをObjectIdで毎回解決する。初回のworld姿勢から位置Lerp・回転Slerpで補間し、profile切替もその時点のoffsetから補間する。AttachStateはDetached/Blending/Attached。Detachは現在姿勢を保持し、直近差分のLinear/Angular velocityを返す。最大sample dtと平滑秒数は設定可能で、長い空白では速度の基準を取り直す。物理bodyへ速度は自動適用しない。
 

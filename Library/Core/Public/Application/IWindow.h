@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <cstdint>
 #include "Container/String.h"
 #include "Platform/NativeWindowHandle.h"
 #include "Application/CursorMode.h"
@@ -89,6 +90,20 @@ public:
     /// 購読変更、再入配送、例外送出を行わない。一般処理はApplicationHandlerへ遅延する。
     Core::MulticastDelegate<bool>& OnInputFocusChanged() { return m_InputFocusChanged; }
 
+    /// ウィンドウが最小化されていれば true を返す。
+    virtual bool IsMinimized() const { return false; }
+    /// OS のメッセージ処理中に、変化後の最小化状態を通知する。
+    /// 購読側ではウィンドウの表示・アクティブ化・破棄、エンジンの破棄、購読の変更、再入配送、例外送出を行わない。
+    /// 一般の処理は ApplicationHandler に遅延する。
+    Core::MulticastDelegate<bool>& OnMinimizedChanged() { return m_MinimizedChanged; }
+
+    /// 前回の取り出しから届いた閉じる要求の回数を返し、回数を 0 に戻す。
+    virtual uint32_t ConsumeCloseRequests() noexcept { return 0; }
+
+    /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
+    /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。
+    virtual void SetInputSuppressed(bool suppressed) noexcept { (void)suppressed; }
+
     /**
      * @brief ウィンドウハンドルの取得
      * @return プラットフォーム固有のウィンドウハンドル
@@ -108,9 +123,11 @@ public:
 
 protected:
     void NotifyInputFocusChanged(bool focused) { m_InputFocusChanged.Broadcast(focused); }
+    void NotifyMinimizedChanged(bool minimized) { m_MinimizedChanged.Broadcast(minimized); }
 
 private:
     Core::MulticastDelegate<bool> m_InputFocusChanged;
+    Core::MulticastDelegate<bool> m_MinimizedChanged;
 };
 
 } // namespace NorvesLib

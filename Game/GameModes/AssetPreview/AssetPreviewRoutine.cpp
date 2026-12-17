@@ -7,10 +7,14 @@
 #include "Core/Public/Component/CameraComponent.h"
 #include "Core/Public/Component/MegaGeometryComponent.h"
 #include "Core/Public/Component/MeshComponent.h"
+#include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
+#if defined(NORVES_ENABLE_IMGUI)
+#include "Core/Public/Logging/Logger.h"
+#endif
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Platform/PlatformFile.h"
@@ -25,8 +29,10 @@
 #include "Scenes/SceneCatalog.h"
 #include "Scenes/SceneReadiness.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::Container;
@@ -253,8 +259,9 @@ namespace Game::GameModes
             return true;
         }
 
-        void ReportMissing(const AssetPreviewData& data, const String& path, const String& reason)
+        void ReportMissing(AssetPreviewData& data, const String& path, const String& reason)
         {
+            data.m_MissingItems.push_back({path, reason});
             LOG_WARNING_F("ASSET_PREVIEW_MISSING path=%s reason=%s", path.c_str(), reason.c_str());
             if (data.m_SceneReportPath.empty())
             {
@@ -281,6 +288,31 @@ namespace Game::GameModes
             if (!Platform::WriteFileAtomic(data.m_SceneReportPath, bytes, false).bSuccess)
             {
                 LOG_ERROR_F("ASSET_PREVIEW_REPORT_WRITE_FAILED path=%s", data.m_SceneReportPath.c_str());
+            }
+        }
+
+        void ReportLimitRejection(AssetPreviewData& data, const String& path, AssetViewerLimitKind kind)
+        {
+            const auto limits = GetAssetViewerDefaultLimits();
+            const auto report = [&](const char* name, uint64_t limit)
+            {
+                data.m_LimitRejections.push_back({path, kind, limit});
+                LOG_WARNING_F("ASSET_PREVIEW_LIMIT_REJECTED path=%s limit=%s max=%llu", path.c_str(), name, limit);
+            };
+            switch (kind)
+            {
+            case AssetViewerLimitKind::Joints:
+                report("joints", limits.MaxJoints);
+                break;
+            case AssetViewerLimitKind::Influences:
+                report("influences", limits.MaxInfluences);
+                break;
+            case AssetViewerLimitKind::Submeshes:
+                report("submeshes", limits.MaxSubmeshes);
+                break;
+            case AssetViewerLimitKind::MaterialSlots:
+                report("material_slots", limits.MaxMaterialSlots);
+                break;
             }
         }
 
@@ -351,6 +383,11 @@ namespace Game::GameModes
                 {
                     ReportMissing(data, result.Path, result.MissingReason);
                 }
+                AssetViewerLimitKind kind;
+                if (result.bParseRejected && DiagnoseAssetPreviewSkeletalLimit(result.Path, kind))
+                {
+                    ReportLimitRejection(data, result.Path, kind);
+                }
                 if (!result.Asset)
                 {
                     if (result.MissingReason.empty())
@@ -376,26 +413,57 @@ namespace Game::GameModes
                 return;
             }
 
+            data.m_Instances.reserve(placements.size());
             for (size_t i = 0; i < placements.size(); ++i)
             {
                 const Placement& placement = placements[i];
                 const Math::Vector3& position = positions[i];
                 const String& path = placement.bSkeletal ? skeletal[placement.Index].Path :
                                                            data.m_ModelLoads[placement.Index].m_Path;
-                bool bAttached = false;
+                Entity* parent = ctx.ScopeRef.SpawnObject<Entity>();
+                if (!parent)
+                {
+                    ReportMissing(data, path, "placement_failed");
+                    continue;
+                }
+                // 境界の中心を床に投影し、回転前の子のワールド位置が position になるようにする。
+                const Math::Vector3 center = placement.Bounds.Min * 0.5f + placement.Bounds.Max * 0.5f;
+                const Math::Vector3 pivot(position.x + center.x, 0.0f, position.z + center.z);
+                parent->SetPosition(pivot);
+                const Math::Vector3 localPosition = position - pivot;
+
+                AssetPreviewInstance instance;
+                instance.bSkeletal = placement.bSkeletal;
+                instance.Path = path;
+                instance.ParentId = parent->GetObjectId();
+                if (data.m_Arguments.bTurntableSpecified)
+                {
+                    instance.TurntableDegreesPerSecond = data.m_Arguments.TurntableDegreesPerSecond;
+                }
                 if (placement.bSkeletal)
                 {
-                    bAttached = AttachAssetPreviewSkeletal(ctx, *data.m_MaterialBuilder, skeletal[placement.Index],
-                                                          data.m_FallbackMaterial, position,
-                                                          data.m_Arguments.TimeSeconds) != nullptr;
+                    const auto& result = skeletal[placement.Index];
+                    auto* component = AttachAssetPreviewSkeletal(ctx, *data.m_MaterialBuilder, result,
+                                                                data.m_FallbackMaterial, localPosition,
+                                                                data.m_Arguments.TimeSeconds, parent);
+                    if (component)
+                    {
+                        instance.ChildId = component->GetOwnerId();
+                        instance.SkeletalResultIndex = placement.Index;
+                        instance.LoadMilliseconds = result.LoadMilliseconds;
+                        if (const auto& skeleton = result.Asset->GetSkeleton())
+                        {
+                            BuildAssetViewerBonePairs(skeleton->GetPoseRuntime().Parents, instance.BonePairs);
+                        }
+                    }
                 }
                 else
                 {
                     AssetPreviewModelLoad& load = data.m_ModelLoads[placement.Index];
-                    Entity* entity = ctx.ScopeRef.SpawnObject<Entity>();
+                    Entity* entity = ctx.ScopeRef.SpawnObject<Entity>(parent);
                     if (entity != nullptr)
                     {
-                        entity->SetPosition(position);
+                        entity->SetLocalPosition(localPosition);
                         auto* component = ctx.WorldRef.CreateComponent<Component::MegaGeometryComponent>(entity);
                         if (component != nullptr)
                         {
@@ -403,15 +471,19 @@ namespace Game::GameModes
                             component->SetCastShadow(true);
                             ctx.ScopeRef.TrackModel(load.m_State->m_Handle);
                             load.m_State->m_Handle = ModelHandle::Invalid();
-                            bAttached = true;
+                            instance.ChildId = entity->GetObjectId();
+                            instance.MegaMesh = placement.MegaMesh;
+                            instance.RequestId = load.m_RequestId;
+                            instance.LoadMilliseconds = load.m_State->m_LoadMilliseconds;
                         }
                     }
                 }
-                if (!bAttached)
+                if (instance.ChildId == 0)
                 {
                     ReportMissing(data, path, "placement_failed");
                     continue;
                 }
+                data.m_Instances.push_back(std::move(instance));
                 if (!SpawnOrigin(ctx, data, position))
                 {
                     ReportMissing(data, path, "origin_marker_failed");
@@ -427,6 +499,8 @@ namespace Game::GameModes
 
     GameModeEnterResult AssetPreviewRoutine::Enter(GameModeContext& ctx, AssetPreviewData& data)
     {
+        data.m_MissingItems.clear();
+        data.m_LimitRejections.clear();
         LOG_INFO("asset-preview を開始します");
         data.m_TickCount = 0;
         data.m_bPlaced = false;
@@ -479,6 +553,34 @@ namespace Game::GameModes
         camera->SetExposureCompensation(0.0f);
         camera->SetAntiAliasingMode(CameraAntiAliasingMode::FXAA);
 
+#if defined(NORVES_ENABLE_IMGUI)
+        if (data.m_bDebugImGui)
+        {
+            if (data.m_bOwnsCanvas)
+            {
+                if (auto canvas = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView())
+                {
+                    canvas->SetEnabled(true);
+                }
+            }
+
+            // 最初の要求の最終処理も記録できるよう、読み込みを始める前に登録する。
+            data.m_LoadProfileTap.Clear();
+            NorvesLib::Core::Logging::Logger::GetInstance().AddSink(&data.m_LoadProfileTap);
+            data.m_bLoadProfileTapRegistered = true;
+            data.m_TextureBoard.Create(ctx);
+            data.m_TextureBoardBinding = MakeShared<Game::CameraLateUpdateBinding>();
+            data.m_TextureBoardBinding->Callback = Delegate<void, float>([&data](float)
+            {
+                if (auto* engine = NorvesLib::Core::Engine::GEngine)
+                {
+                    data.m_TextureBoard.Submit(engine->GetRenderWorld().GetRenderingCoordinator());
+                }
+            });
+            data.m_View.Attach(ctx, data, &data.m_TextureBoard, &data.m_LoadProfileTap);
+        }
+#endif
+
         data.m_MaterialBuilder = MakeShared<ResourceIO::SkinnedMaterialBuilder>(
             ctx.RenderResourcesRef, NorvesLib::Thread::Thread::GetCurrentThreadId());
         data.m_ModelLoads.clear();
@@ -489,9 +591,12 @@ namespace Game::GameModes
             load.m_Path = path;
             load.m_State = MakeShared<AssetPreviewModelState>();
             const auto state = load.m_State;
+            state->m_RequestedAt = std::chrono::steady_clock::now();
             load.m_RequestId = ctx.RenderResourcesRef.MegaGeometry().LoadModelAsync(path,
                 [state](ModelHandle handle)
                 {
+                    state->m_LoadMilliseconds = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - state->m_RequestedAt).count();
                     state->m_Handle = handle;
                     state->m_bCompleted.Store(true);
                 });
@@ -526,6 +631,22 @@ namespace Game::GameModes
         {
             LOG_WARNING_F("ASSET_PREVIEW_EMPTY --asset-preview-model・--asset-preview-skeletal で資産を指定してください");
         }
+
+        data.m_Instances.clear();
+        data.m_bSkeletonLines = data.m_Arguments.bSkeletonLines;
+        // 予約先は弱参照だけを持ち、Leave で束縛を破棄してから記録を解放する。
+        data.m_SkeletonLinesBinding = MakeShared<Game::CameraLateUpdateBinding>();
+        data.m_SkeletonLinesBinding->Callback = Delegate<void, float>([&data](float)
+        {
+            DrawAssetPreviewSkeletonLines(data.m_Instances);
+        });
+
+        auto& draw = GEngine.GetDebugDraw();
+        data.m_bRestoreDebugDrawSuppression = data.m_bSkeletonLines && draw.IsSuppressed();
+        if (data.m_bRestoreDebugDrawSuppression)
+        {
+            draw.SetSuppressed(false);
+        }
         return GameModeEnterResult::Succeeded;
     }
 
@@ -542,6 +663,27 @@ namespace Game::GameModes
         {
             PlaceAssets(ctx, data);
         }
+        if (data.m_bPlaced)
+        {
+            TickAssetPreviewTurntables(ctx.WorldRef, data.m_Instances, deltaTime);
+            // World がこのフレームの姿勢を評価した後で関節の位置を読む。
+            if (data.m_bSkeletonLines)
+            {
+                if (auto slot = data.m_LateCameraSlot.lock())
+                {
+                    slot->Arm(data.m_SkeletonLinesBinding);
+                }
+            }
+        }
+#if defined(NORVES_ENABLE_IMGUI)
+        if (data.m_TextureBoardBinding && data.m_TextureBoard.IsVisible())
+        {
+            if (auto slot = data.m_PreRenderSlot.lock())
+            {
+                slot->Arm(data.m_TextureBoardBinding);
+            }
+        }
+#endif
         data.m_bReady = data.m_TickCount >= kReadyTickCount && data.m_bPlaced && !data.m_Rig.IsScriptRunning();
         if (data.m_bReady)
         {
@@ -552,6 +694,34 @@ namespace Game::GameModes
 
     void AssetPreviewRoutine::Leave(GameModeContext& ctx, AssetPreviewData& data, GameModeExitReason)
     {
+#if defined(NORVES_ENABLE_IMGUI)
+        data.m_View.Detach();
+        data.m_TextureBoard.Destroy();
+        data.m_TextureBoardBinding.reset();
+        if (data.m_bLoadProfileTapRegistered)
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().RemoveSink(&data.m_LoadProfileTap);
+            data.m_bLoadProfileTapRegistered = false;
+        }
+        data.m_LoadProfileTap.Clear();
+        if (data.m_bOwnsCanvas)
+        {
+            if (auto canvas = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator().GetCanvasView())
+            {
+                canvas->SetEnabled(false);
+            }
+        }
+#endif
+
+        data.m_SkeletonLinesBinding.reset();
+        if (data.m_bRestoreDebugDrawSuppression)
+        {
+            GEngine.GetDebugDraw().SetSuppressed(true);
+            data.m_bRestoreDebugDrawSuppression = false;
+        }
+        data.m_Instances.clear();
+        data.m_MissingItems.clear();
+        data.m_LimitRejections.clear();
         Game::Scenes::EndSceneAssembly(ctx.EngineRef);
         data.m_Rig.Leave(ctx);
         auto& mega = ctx.RenderResourcesRef.MegaGeometry();

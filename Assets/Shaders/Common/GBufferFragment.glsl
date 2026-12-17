@@ -23,6 +23,11 @@ layout(location = 5) in vec3 fragViewDir;
 layout(location = 6) in vec4 fragCurrentClip;
 layout(location = 7) in vec4 fragPreviousClip;
 layout(location = 8) flat in vec4 fragInstanceShadingParams;
+#ifdef GBUFFER_VERTEX_EXTRA
+#define NORVES_VERTEX_EXTRA_FRAGMENT
+#include "Common/VertexExtra.glsl"
+#undef NORVES_VERTEX_EXTRA_FRAGMENT
+#endif
 #if defined(GBUFFER_ALPHA_CLIP) || defined(GBUFFER_LOD_CROSSFADE)
 layout(location = 11) flat in float fragLodCrossfade;
 #include "Common/LodCrossfade.glsl"
@@ -123,8 +128,19 @@ void main()
         heightLod = textureQueryLOD(heightTexture, fragTexCoord).y;
     }
 
-    // 余接フレームは元のUVから一度だけ作り、POMと法線マップの両方に使う。
-    mat3 TBN = CalculateCotangentFrame(geometricNormal, fragWorldPos, fragTexCoord);
+    // 画素ごとに分岐する前に元の UV と位置の微分を取り、POM と法線マップで共用する基底を一度だけ作る。
+    CotangentDerivatives derivatives = QueryCotangentDerivatives(fragWorldPos, fragTexCoord);
+    mat3 TBN;
+#ifdef GBUFFER_VERTEX_EXTRA
+    if (HasVertexTangent(fragWorldTangent))
+    {
+        TBN = BuildVertexTangentFrame(fragNormal, fragWorldTangent, gl_FrontFacing);
+    }
+    else
+#endif
+    {
+        TBN = BuildCotangentFrame(geometricNormal, derivatives);
+    }
 
     // POM適用: ハイトマップがある場合のみUVオフセット
     vec2 texCoord = fragTexCoord;
@@ -164,7 +180,7 @@ void main()
     // インスタンスの指定を材質より優先し、未指定の成分には既定値を使う。
     vec4 params = ResolveShadingParams(fragInstanceShadingParams, mvp.shadingParams);
 
-    // ノーマルマップ適用（POM補正済みUVで標本し、元のUVの余接フレームで変換する）
+    // POM 補正後の UV で標本した法線を、POM と同じ基底で変換する。
     vec3 tangentNormal = textureSamples.TangentNormal;
     if ((materialTextureFlags & 2u) != 0u)
     {

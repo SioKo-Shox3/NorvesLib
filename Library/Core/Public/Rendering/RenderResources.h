@@ -40,6 +40,7 @@ namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Rendering
 {
+    struct MeshCreateInfo;
     struct SubMesh;
     struct DrawCommand;
     struct SkinnedLodView;
@@ -258,6 +259,8 @@ namespace NorvesLib::Core::Rendering
                       uint32_t indexCount,
                       const SubMesh* subMeshes,
                       uint32_t subMeshCount);
+        /** @brief 32 ビットのインデックスと任意の第 2 頂点ストリームを含むメッシュを登録する。 */
+        bool Register(MeshDataHandle handle, const MeshCreateInfo& info);
         const MeshGPUData *GetGPUData(MeshDataHandle handle) const;
         bool TryGetSubMeshRanges(MeshDataHandle handle,
                                  Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS>& out,
@@ -421,6 +424,8 @@ namespace NorvesLib::Core::Rendering
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;
+        // 材質が独自の GBuffer プログラムを指定している登録中のメッシュの数
+        uint32_t GetGBufferProgramMeshCount() const;
 
         // MegaGeometry の遮蔽カリング（2パス）を使うか。既定は有効。起動引数 --mega-occlusion=off で無効にすると、
         // 遮蔽の判定なしの従来の1回の判定で描く。起動時（最初のフレームの前）に設定する。

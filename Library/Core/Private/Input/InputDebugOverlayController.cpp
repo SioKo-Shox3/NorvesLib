@@ -95,7 +95,7 @@ namespace NorvesLib::Core::Input
                 Active = false;
             }
         } guard(m_bInternalReset);
-        m_System.ReleaseAll();
+        m_System.ReleaseAllFromController();
     }
     bool InputDebugOverlayController::OnKey(const KeyEvent& event)
     {

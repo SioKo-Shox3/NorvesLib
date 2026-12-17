@@ -1,5 +1,6 @@
 ﻿#include "Rendering/ShadowMapPass.h"
 #include "Rendering/ShadowCasterCollection.h"
+#include "Rendering/GBufferPass.h"
 #include "Rendering/LayerImpostor.h"
 #include "Rendering/SkinnedShadowComponentBindings.h"
 #include "Rendering/SkinnedShadowStorage.h"
@@ -197,17 +198,21 @@ namespace NorvesLib::Core::Rendering
             }
         };
 
+        const MaterialResourceData* GetShadowMaterialData(const ViewRenderContext& context, MaterialHandle handle)
+        {
+            return handle.IsValid() && context.Resources.Materials ? context.Resources.Materials->GetData(handle) : nullptr;
+        }
+
         ShadowAlphaClipMaterial ResolveShadowAlphaClipMaterial(const ViewRenderContext& context,
-                                                              MaterialHandle handle,
+                                                              const MaterialResourceData* data,
                                                               const RHI::TexturePtr& defaultWhiteTexture,
-                                                              float instanceP0 = -1.0f)
+                                                              const DrawCommand* command = nullptr)
         {
             ShadowAlphaClipMaterial material;
-            if (handle.IsValid() && context.Resources.Materials)
+            if (data)
             {
-                const MaterialResourceData* data = context.Resources.Materials->GetData(handle);
                 material.bDissolve = IsDissolveMaterial(data);
-                if (data && data->Blend == BlendMode::Masked)
+                if (data->Blend == BlendMode::Masked)
                 {
                     material.bMasked = true;
                     material.Cutoff = data->AlphaCutoff;
@@ -229,6 +234,8 @@ namespace NorvesLib::Core::Rendering
                         std::memcpy(material.DissolveSweep, data->Dissolve.Direction, sizeof(data->Dissolve.Direction));
                         material.DissolveSweep[3] = data->Dissolve.DirectionBias;
                         material.DissolveNoiseScale = data->Dissolve.NoiseScale;
+                        const float instanceP0 = command && command->Draw.PayloadKind == DrawPayloadKind::Skinned
+                            ? command->Draw.ShadingParams[0] : -1.0f;
                         material.DissolveThreshold = ResolveDissolveThreshold(instanceP0, data);
                         std::memcpy(material.DissolveProtectBones, data->Dissolve.ProtectBoneGroup,
                                     sizeof(material.DissolveProtectBones));
@@ -239,12 +246,18 @@ namespace NorvesLib::Core::Rendering
         }
 
         ShadowAlphaClipMaterial ResolveShadowAlphaClipMaterial(const ViewRenderContext& context,
+                                                              MaterialHandle handle,
+                                                              const RHI::TexturePtr& defaultWhiteTexture)
+        {
+            return ResolveShadowAlphaClipMaterial(context, GetShadowMaterialData(context, handle), defaultWhiteTexture);
+        }
+
+        ShadowAlphaClipMaterial ResolveShadowAlphaClipMaterial(const ViewRenderContext& context,
                                                               const DrawCommand& command,
                                                               const RHI::TexturePtr& defaultWhiteTexture)
         {
-            const float instanceP0 = command.Draw.PayloadKind == DrawPayloadKind::Skinned
-                                        ? command.Draw.ShadingParams[0] : -1.0f;
-            return ResolveShadowAlphaClipMaterial(context, command.Draw.MaterialHandle, defaultWhiteTexture, instanceP0);
+            return ResolveShadowAlphaClipMaterial(context, GetShadowMaterialData(context, command.Draw.MaterialHandle),
+                                                  defaultWhiteTexture, &command);
         }
 
         // 同じ View の描画中は束が変わらない。空なら既存の描画経路だけを使う。
@@ -1327,6 +1340,28 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("ShadowMapPass", "Failed to create skinned shadow pipeline");
             return failInitialize();
         }
+
+        // 静的メッシュとスキンのうち、拡張入力を準備できた方だけで使う。
+        const auto createExtraPipeline = [&](const char* filename, const RHI::GraphicsPipelineDesc& base,
+                                             RHI::ShaderPtr& shader) -> RHI::PipelinePtr
+        {
+            shader = context.ShaderMgr->LoadShader(filename, RHI::ShaderStage::Vertex);
+            if (!shader)
+            {
+                return nullptr;
+            }
+            RHI::GraphicsPipelineDesc desc = base;
+            desc.vertexShader = shader;
+            return AppendMeshVertexExtraInput(desc) ? m_Device->CreateGraphicsPipeline(desc) : nullptr;
+        };
+        m_ShadowExtraPipeline = createExtraPipeline("shadow_ext.vert", pipelineDesc, m_ShadowExtraVertexShader);
+        m_SkinnedShadowExtraPipeline = createExtraPipeline("skinned_shadow_ext.vert", skinnedPipelineDesc,
+                                                           m_SkinnedShadowExtraVertexShader);
+        if (!m_ShadowExtraPipeline || !m_SkinnedShadowExtraPipeline)
+        {
+            NORVES_LOG_WARNING("ShadowMapPass", "方向光の影で拡張頂点の入力を準備できなかったメッシュには通常の頂点シェーダーを使います");
+        }
+
         // マスク用の資源を作れない場合も、不透明の経路で影を残す。
         m_AlphaClipVertexShader = context.ShaderMgr->LoadShader("shadow_alphaclip.vert", RHI::ShaderStage::Vertex);
         m_SkinnedAlphaClipVertexShader =
@@ -1456,6 +1491,10 @@ namespace NorvesLib::Core::Rendering
         m_ShadowSampler.reset();
         m_ShadowMapHandle = {};
         m_ShadowRenderPass.reset();
+        m_ShadowExtraPipeline.reset();
+        m_SkinnedShadowExtraPipeline.reset();
+        m_ShadowExtraVertexShader.reset();
+        m_SkinnedShadowExtraVertexShader.reset();
         m_SkinnedShadowPipeline.reset();
         m_ShadowFramebuffers.clear();
         m_SkinnedShadowVertexShader.reset();
@@ -1758,7 +1797,13 @@ namespace NorvesLib::Core::Rendering
         // 境界の解決は影を落とす描画ごとに1回だけ行い、元の描画順のまま候補を保つ。
         Container::VariableArray<const DrawCommand*> casterCommands;
         Container::VariableArray<CascadedShadowDrawBounds> casterDrawBounds;
-        Container::VariableArray<ShadowAlphaClipMaterial> casterMaterials;
+        struct CascadedCasterMaterial
+        {
+            ShadowAlphaClipMaterial AlphaClip;
+            VertexAnimationParams VertexAnimation;
+            bool bDisplacesVertices = false;
+        };
+        Container::VariableArray<CascadedCasterMaterial> casterMaterials;
         if (bCanBuildShadowCommands)
         {
             Container::VariableArray<ShadowCasterMeshBounds> meshBoundsByObject;
@@ -1779,7 +1824,19 @@ namespace NorvesLib::Core::Rendering
                                                                   bounds.Bounds);
                 // 有限な境界を求められない描画は、保守的にすべてのカスケードへ残す。
                 bounds.bHasBounds = bounds.bHasBounds && IsDrawableMegaBounds(bounds.Bounds);
-                const ShadowAlphaClipMaterial material = ResolveShadowAlphaClipMaterial(context, command, m_DefaultWhiteTexture);
+                // 材質とプログラムは全カスケードで共有する。
+                const auto* data = GetShadowMaterialData(context, command.Draw.MaterialHandle);
+                CascadedCasterMaterial material;
+                material.AlphaClip = ResolveShadowAlphaClipMaterial(context, data, m_DefaultWhiteTexture, &command);
+                if (data)
+                {
+                    material.VertexAnimation = data->VertexAnimation;
+                    if (m_SceneView && data->ProgramId != kStandardGBufferProgramId)
+                    {
+                        const auto* program = m_SceneView->GetGBufferProgramRegistry().Find(data->ProgramId);
+                        material.bDisplacesVertices = program && program->bDisplacesVertices;
+                    }
+                }
                 casterCommands.push_back(&command);
                 casterDrawBounds.push_back(bounds);
                 casterMaterials.push_back(material);
@@ -1863,7 +1920,8 @@ namespace NorvesLib::Core::Rendering
                     {
                         continue;
                     }
-                    const ShadowAlphaClipMaterial& material = casterMaterials[drawIndex];
+                    const auto& casterMaterial = casterMaterials[drawIndex];
+                    const ShadowAlphaClipMaterial& material = casterMaterial.AlphaClip;
                     const RHI::PipelinePtr& alphaPipeline = bSkinned ? m_SkinnedAlphaClipPipeline : m_AlphaClipPipeline;
                     DynamicUniformAllocator::Allocation allocation;
                     bool bAlphaClip = false;
@@ -1900,13 +1958,8 @@ namespace NorvesLib::Core::Rendering
                     std::memcpy(uboData.Base.vertexAnimTime, vertexAnimTime, sizeof(uboData.Base.vertexAnimTime));
                     if (!bSkinned && !material.UsesAlphaClip())
                     {
-                        const MaterialResourceData* materialData = context.Resources.Materials && cmd.Draw.MaterialHandle.IsValid()
-                            ? context.Resources.Materials->GetData(cmd.Draw.MaterialHandle) : nullptr;
-                        if (materialData)
-                        {
-                            PackVertexAnimationMaterialConstants(materialData->VertexAnimation,
-                                uboData.vertexAnimMaterial0, uboData.vertexAnimMaterial1);
-                        }
+                        PackVertexAnimationMaterialConstants(casterMaterial.VertexAnimation,
+                            uboData.vertexAnimMaterial0, uboData.vertexAnimMaterial1);
                         std::memcpy(uboData.windA, plan.WindA, sizeof(uboData.windA));
                         std::memcpy(uboData.windB, plan.WindB, sizeof(uboData.windB));
                     }
@@ -1964,9 +2017,27 @@ namespace NorvesLib::Core::Rendering
                     {
                         drawCommand.Pipeline = alphaPipeline;
                     }
-                    else if (!bSkinned)
+                    else if (bSkinned)
+                    {
+                        // 通常のパイプラインは TryPrepareSkinnedCommand で設定済み。
+                        if (casterMaterial.bDisplacesVertices && m_SkinnedShadowExtraPipeline &&
+                            drawCommand.Skinned.Prepared.ExtraVertexBuffer)
+                        {
+                            drawCommand.Pipeline = m_SkinnedShadowExtraPipeline;
+                        }
+                    }
+                    else
                     {
                         drawCommand.Pipeline = m_ShadowPipeline;
+                        if (casterMaterial.bDisplacesVertices && m_ShadowExtraPipeline && meshes &&
+                            cmd.Draw.PayloadKind == DrawPayloadKind::Mesh)
+                        {
+                            const auto* gpuData = meshes->GetGPUData(cmd.Draw.MeshHandle);
+                            if (gpuData && gpuData->ExtraVertexBuffer)
+                            {
+                                drawCommand.Pipeline = m_ShadowExtraPipeline;
+                            }
+                        }
                     }
                     drawCommand.DescriptorSet = allocation.DescriptorSet;
                     drawCommand.DescriptorSetSlot = 0;

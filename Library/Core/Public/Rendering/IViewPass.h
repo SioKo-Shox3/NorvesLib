@@ -7,6 +7,7 @@ namespace NorvesLib::Core::Rendering
 {
     // 前方宣言
     struct ViewRenderContext;
+    class ShaderReloadSet;
 
     /**
      * @brief Viewパスインターフェース
@@ -105,6 +106,49 @@ namespace NorvesLib::Core::Rendering
         virtual void OnAssignedToPacket(uint32_t /*slotIndex*/)
         {
         }
+
+        // ========================================
+        // シェーダーのリロード（任意）
+        // ========================================
+
+        /**
+         * @brief このパスがシェーダーのリロードに対応しているかを返します。
+         *
+         * 対応するパスは true を返し、OnShadersReloaded を実装します。
+         * 未対応のパスが読み込んだシェーダーが差し替わると、
+         * SHADER_RELOAD_RESTART_REQUIRED pass=<名前> のログで再起動を促します。
+         */
+        virtual bool SupportsShaderReload() const { return false; }
+
+        /**
+         * @brief シェーダーの差し替えを RenderThread のフレーム境界で通知します。
+         *
+         * デバイスがアイドルになった後、そのフレームの記録を始める前に呼ばれます。
+         * この時点では並列記録のワーカーは動いていません。
+         *
+         * @param shaders 再コンパイルに成功し、新しいシェーダーに差し替わったファイル名だけを含みます。
+         * LoadShader に渡したのと同じファイル名を shaders.Contains で照合します。
+         * コンパイルに失敗したシェーダーは含まれず、従来のパイプラインで描画を続けます。
+         *
+         * 通知時には、このパスが読み込んだシェーダーのうち、ファイル名が一致したものの
+         * ShaderPtr と、それを使うパイプラインだけを手放します。
+         * パスの Shutdown は呼びません。RHI 資源を破棄する時期はエンジンが決めます。
+         * 通知の中ではシェーダーを取り直したり、パイプラインを作ったりしません。
+         * 次の Declare、既存の遅延作成処理、または PrepareReloadedShaders で
+         * LoadShader を呼んでシェーダーを取り直し、パイプラインを作り直します。
+         */
+        virtual void OnShadersReloaded(const ShaderReloadSet & /*shaders*/) {}
+
+        /**
+         * @brief ほかのパスが準備状況を調べる前に、シェーダーとパイプラインを作り直します。
+         *
+         * 開発ビルドでのみ、View が毎フレーム、RenderGraph の Compile（全パスの Declare）より前に
+         * 有効な IRenderGraphPass だけに対して呼び出します。
+         * 自分の Declare より先にほかのパスが準備状況を調べる場合は、
+         * OnShadersReloaded で手放したシェーダーを取り直し、パイプラインを作り直します。
+         * 毎フレームの負荷を抑えるため、作り直し待ちがなければすぐに戻ります。
+         */
+        virtual void PrepareReloadedShaders(ViewRenderContext & /*context*/) {}
 
         // ========================================
         // 状態管理
