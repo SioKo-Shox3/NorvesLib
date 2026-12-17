@@ -1,6 +1,7 @@
 ﻿// 知覚モデルの結果を共通の強さに換算し、評価の予算と刺激の識別値を求める。
 #include "AI/Perception/StimulusEvaluation.h"
 #include "Scene/AcousticDistance.h"
+#include "Scene/AcousticTransmission.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -228,41 +229,27 @@ namespace NorvesLib::Modules::AI::Perception
             return kMaxStimulusSearchRadiusMeters;
         }
 
-        // InverseClamped の利得 g(x) は最大距離 Max 以上で 0、それより近く基準距離 m 以下なら 1。
-        // m < x < Max では f = m/Max として g(x) = (m/x − f)/(1 − f)。
-        constexpr double maxDistance = Core::Scene::kAcousticDistanceMaxM;
-        constexpr double gainFloor = 1.0e-6; // 音響側の −120 dB に相当する線形利得。
+        // 可聴半径での利得が無音の下限に達すると、距離だけでは候補を絞れない。
         const double m = std::max(IsPositiveFinite(referenceDistanceMeters) ? referenceDistanceMeters : 1.0,
                                   static_cast<double>(Core::Scene::kAcousticMinDistanceFloor));
         const double rc = std::max(loudnessMeters, m);
-        if (rc >= maxDistance)
-        {
-            return kMaxStimulusSearchRadiusMeters;
-        }
-        const double f = m / maxDistance;
-        const double thresholdGain = rc <= m ? 1.0 : (m / rc - f) / (1.0 - f);
-        // 閾値の利得 g(Rc) が床に達すると、距離による減衰だけでは候補を絞れない。
-        if (thresholdGain <= gainFloor)
+        const double thresholdDb = Core::Scene::ComputeAcousticDistanceGainDb(static_cast<float>(m), static_cast<float>(rc));
+        if (thresholdDb <= Core::Scene::kAcousticSilenceDb)
         {
             return kMaxStimulusSearchRadiusMeters;
         }
 
-        // 三次元距離は水平距離 d 以上で、利得は距離とともに増えない。AddLoss が加える遮蔽損失も非負。
-        // 風の係数は WindFactorMax 以下、マスキングは 1 以下なので A ≤ (max(g(d), 床) / g(Rc))² × WindFactorMax。
-        // よって採用には max(g(d), 床) ≥ g(Rc) × sqrt(Amin / WindFactorMax) が必要。
-        // 単精度の利得、log10 で求める dB 値、風の係数の丸めに 2^-12 の余裕を取る。
-        const double requiredGain = thresholdGain * std::sqrt(minAmount / hearing.WindFactorMax);
-        const double minGain = requiredGain * (1.0 - 0x1p-12);
-        if (minGain <= gainFloor)
+        // 風の係数が最大のときに採用下限に届く利得を求める。
+        // 丸めで聞こえうる音を候補から落とさないよう、利得と距離の両方で探索範囲が広がる側に余裕を取る。
+        const double requiredDb = thresholdDb + 10.0 * std::log10(minAmount / hearing.WindFactorMax);
+        const double minDb = requiredDb + 20.0 * std::log10(1.0 - 0x1p-12);
+        if (minDb <= Core::Scene::kAcousticSilenceDb)
         {
-            // 利得が床に達した先でも採用下限に届きうる。
             return kMaxStimulusSearchRadiusMeters;
         }
 
-        // 必要な利得が 1 以上なら d ≤ m に限られる。それ以外は (m, Max) で g が狭義に減少するため、
-        // g(d) ≥ minGain を解くと、d と Rc の大小によらず d ≤ m / (minGain × (1 − f) + f)。
-        const double distance = minGain >= 1.0 ? m : m / (minGain * (1.0 - f) + f);
-        // d ≤ m の範囲も含め、距離の丸めに 2^-12 の余裕を取る。
+        const double distance = minDb >= 0.0 ? m
+            : Core::Scene::ComputeAcousticDistanceForGainDb(static_cast<float>(m), static_cast<float>(minDb));
         const double radius = std::max(distance, m) * (1.0 + 0x1p-12);
         if (!std::isfinite(radius) || radius >= kMaxStimulusSearchRadiusMeters)
         {
