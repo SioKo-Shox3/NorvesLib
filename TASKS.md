@@ -9093,7 +9093,7 @@
 - notes: 受け入れ確認はロードマップ 2912 行（全体）・2914 行（GR68 の GPU と記録）、要件 `#### GR68` の受入れ記録・計測の記録。CPU の記録の時間を測るので `gpu: exclusive` を付けた。撮影の組（画面 × 解像度 × 倍率）は 3 行目の verify の引数（`-Width`/`-Height` と `ui-screen`・`ui-scale`）を替えて回す。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR119-GAME-FLOW: タイトル → プレイ → ポーズのメニュー → 終了の確認 → エンディング → タイトルのゲームの流れを GameMode と UI の画面で作る
-- status: todo
+- status: done
 - after: G15-GR68-UI-INTERACT, G15-GR119-WINDOW-EVENTS, G8-GR76-STATE-AUTOSAVE, G14-GR66-TIMELINE-CORE, G14-GR66-PLAYER, G14-GR66-GAMEMODE, G14-GR66-TRACKS, G14-GR66-SEQUENCE
 - gr: GR119
 - done-when: 1. ゲームの流れの画面(`Game/UI/Screens/` の Title・Pause・ConfirmQuit・Ending)のボタンの ID を、表示順ではなく選択肢ごとに決めた固定の値にする。上下移動の行き先(`NavUp`・`NavDown`)と初めのフォーカスも、同じ固定の ID で決める。「つづきから」の再開に失敗してボタンが一覧から外れた直後に、前のフレームで「つづきから」の ID に入った決定が残っていても、「ゲームを終了」など別の選択肢として扱わず、タイトルに留まる。 2. Game が Debug でビルドできる(verify のコマンドが exit 0 で終わる)。
