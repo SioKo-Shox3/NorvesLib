@@ -2051,6 +2051,15 @@ namespace NorvesLib::Core::Rendering
             m_bRTGIComputeUnavailable = false;
         }
 
+        // 切り抜き用のパイプラインは、次の描画で作り直す。
+        if (shaders.Contains("RTGI/DiffuseIndirectAlphaClip.comp") ||
+            shaders.Contains("RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp"))
+        {
+            m_RTGIAlphaComputePipeline.reset();
+            m_RTGIAlphaComputeShader.reset();
+            m_bRTGIAlphaClipUnavailable = false;
+        }
+
         if (shaders.Contains("RTGI/CrossBilateralDenoise.comp"))
         {
             m_RTGIDenoiserPipeline.reset();
@@ -2060,6 +2069,8 @@ namespace NorvesLib::Core::Rendering
 
         if (shaders.Contains("RayTracing/RayTracingShadowRayGen.glsl") ||
             shaders.Contains("RayTracing/RayTracingShadowMiss.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowAnyHit.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl") ||
             shaders.Contains("RayTracing/RayTracingShadowClosestHit.glsl"))
         {
             m_RayTracingShadowPass.Shutdown();

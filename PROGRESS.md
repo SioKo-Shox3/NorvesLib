@@ -16713,3 +16713,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（Game.exe のリンクまで）。試験は作らない・回さない決まり。
 - Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。撮影・計測は回さない決まり。
 - Notes: シェーダーの一覧はこの項目の paths の外だが、この項目で足したシェーダーを登録する 11 行の追加だけなので、この項目で直した。
+- U35 シェーダーの再読み込みで、RTGI の切り抜き用パイプラインと RT の影の any-hit を作り直す: 着地(直し 0 回)
