@@ -153,8 +153,12 @@ namespace NorvesLib::Debug
         void Stop();
         /** @brief 書き出しを受け付けているか */
         bool IsRunning() const;
-        /** @brief 写しを引き取り、受け付けた場合は予定のパスを返す。停止中または 4 件待ちなら破棄する */
-        bool Enqueue(uint64_t frameNumber, FrameTimelineSnapshot&& snapshot, Core::Container::String* outPath = nullptr);
+        /**
+         * @brief 写しを受け付けた場合は予定のパスを返す。停止中は待たずに false を返す。
+         * @param bWaitForSpace 4 件待ちの場合、終了時だけ空きを待つ。通常は依頼を破棄する。
+         */
+        bool Enqueue(uint64_t frameNumber, FrameTimelineSnapshot&& snapshot, Core::Container::String* outPath = nullptr,
+                     bool bWaitForSpace = false);
 
     private:
         struct DumpRequest
@@ -171,6 +175,7 @@ namespace NorvesLib::Debug
         Thread::Thread m_Thread;
         mutable Thread::Mutex m_Mutex;
         Thread::ConditionVariable m_Wake;
+        Thread::ConditionVariable m_SpaceAvailable;
         Core::Container::String m_Directory;
         Core::Container::Queue<DumpRequest> m_Queue;
         bool m_bRunning = false;

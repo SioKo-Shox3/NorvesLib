@@ -10,7 +10,7 @@
 
 namespace NorvesLib::Debug
 {
-    /** @brief 履歴に残すフレーム数の上限 */
+    /** @brief 履歴に残す、時間が確定したフレーム数の上限 */
     inline constexpr uint32_t FrameStatsHistoryCapacity = 300u;
 
     /** @brief フレームをヒッチ検出と分位計算から除く印と、原因を示すラベル */
@@ -119,7 +119,7 @@ namespace NorvesLib::Debug
     /** @brief 取得時点のフレーム履歴と集計結果の写し */
     struct FrameStatsHistorySnapshot
     {
-        /** @brief 集計から除いたフレームも含めた、古い順の記録 */
+        /** @brief 時間が確定した記録を古い順に並べたもの。集計から除いたフレームも含む */
         Core::Container::VariableArray<FrameStatsRecord> Frames;
         /** @brief FrameStatsPassSample の NameIndex に対応するパス名の表 */
         Core::Container::VariableArray<Core::Container::String> PassNames;
@@ -149,7 +149,7 @@ namespace NorvesLib::Debug
     public:
         /** @brief 履歴とパス名の表、破棄数の累計を空にする */
         void Reset();
-        /** @brief 新しい記録を返す。満杯なら最古の記録を上書きし、パスの配列の容量を引き継ぐ */
+        /** @brief 新しい記録を開く。前の記録の時間が確定しなかった場合は、その場所を再利用する */
         FrameStatsRecord& PushFrame(uint64_t frameNumber);
         /** @brief GameThread のフレーム番号で探す。履歴になければ nullptr を返す */
         FrameStatsRecord* FindFrame(uint64_t frameNumber);
@@ -157,7 +157,7 @@ namespace NorvesLib::Debug
         FrameStatsRecord* FindByRenderFrame(uint64_t renderFrameNumber);
         /** @brief 最新の記録を返す。履歴が空なら nullptr を返す */
         FrameStatsRecord* GetNewest();
-        /** @brief 履歴に残っているフレーム数を返す */
+        /** @brief 検索と GPU 時間の読み出しに使える件数を、進行中の 1 件も含めて返す */
         uint32_t GetCount() const;
         /** @brief 最古の記録を 0 として、GetCount() 未満の添字で記録を参照する */
         const FrameStatsRecord& GetFromOldest(uint32_t index) const;
@@ -169,7 +169,7 @@ namespace NorvesLib::Debug
         void AddPassSample(FrameStatsRecord& record, uint32_t nameIndex, float gpuMs);
         /** @brief 両方の Mailbox から受け取った破棄数をそれぞれ累計に加える */
         void AddDroppedCounts(uint64_t droppedGPUTimingFrames, uint64_t droppedRenderFrameTimings);
-        /** @brief 全記録を写し、除外の印がないフレームから項目ごとに有効な値を集計する */
+        /** @brief 時間が確定した記録を写し、除外の印がないフレームから項目ごとに有効な値を集計する */
         void BuildSnapshot(FrameStatsHistorySnapshot& outSnapshot) const;
         /** @brief 非有限値を取り除き、values を昇順に並べる。各分位点には百分率を掛けた件数を切り上げた順位の値を使う */
         static FrameStatsPercentiles ComputePercentiles(Core::Container::VariableArray<float>& values);
@@ -178,11 +178,15 @@ namespace NorvesLib::Debug
         /** @brief 最新の記録を 0 として、指定した件数だけ前の記録の添字を返す */
         uint32_t IndexFromNewest(uint32_t offset) const;
 
-        /** @brief フレームの記録を循環して上書きする配列 */
-        FrameStatsRecord m_Frames[FrameStatsHistoryCapacity] = {};
+        /** @brief 最新の記録が次の Tick での時間確定を待っているか */
+        bool HasOpenFrame() const;
+
+        /** @brief 確定した履歴に加えて、進行中の 1 件を保持する */
+        static constexpr uint32_t StorageCapacity = FrameStatsHistoryCapacity + 1u;
+        FrameStatsRecord m_Frames[StorageCapacity] = {};
         /** @brief 次に書き込む位置 */
         uint32_t m_NextIndex = 0u;
-        /** @brief 現在の記録数 */
+        /** @brief 進行中の記録も含めて配列に書き込んだ件数（最大 StorageCapacity 件） */
         uint32_t m_Count = 0u;
         /** @brief 登録順のパス名 */
         Core::Container::VariableArray<Core::Container::String> m_PassNames;

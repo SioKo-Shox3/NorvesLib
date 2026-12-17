@@ -2932,6 +2932,28 @@ namespace NorvesLib::Core::Rendering
 #endif
     }
 
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::WarnIfGPUTimestampScopesDropped(uint64_t frameNumber, uint64_t submissionSerial) const
+    {
+        uint64_t droppedScopeCount = m_JobCommandLists.empty() ? m_CommandList->GetLastDroppedGPUTimestampScopeCount() : 0u;
+        for (const auto& commandList : m_JobCommandLists)
+        {
+            // 前のフレームで使ったリストも残るので、今回提出したリストの分だけを足す。
+            if (commandList->GetLastSubmissionSerial() == submissionSerial)
+            {
+                droppedScopeCount += commandList->GetLastDroppedGPUTimestampScopeCount();
+            }
+        }
+        if (droppedScopeCount > 0u)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
+                               static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
+                               static_cast<unsigned long long>(droppedScopeCount));
+        }
+    }
+#endif
+
     void RenderingCoordinator::PublishCompletedGPUTimestampResults()
     {
         if (!m_CommandList)
@@ -2946,9 +2968,6 @@ namespace NorvesLib::Core::Rendering
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
         Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
         perListResults.resize(listCount);
-#if NORVES_ENABLE_STATS
-        Container::VariableArray<RHI::GPUTimestampDroppedScopeCount> droppedScopeCounts;
-#endif
         bool bAnyResult = false;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
         {
@@ -2957,43 +2976,10 @@ namespace NorvesLib::Core::Rendering
                                                  : m_JobCommandLists[listIndex].get();
             if (commandList)
             {
-#if NORVES_ENABLE_STATS
-                Container::VariableArray<RHI::GPUTimestampDroppedScopeCount> listDroppedScopeCounts;
-                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex], listDroppedScopeCounts);
-                droppedScopeCounts.insert(droppedScopeCounts.end(), listDroppedScopeCounts.begin(), listDroppedScopeCounts.end());
-#else
                 commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
-#endif
                 bAnyResult = bAnyResult || !perListResults[listIndex].empty();
             }
         }
-#if NORVES_ENABLE_STATS
-        // リストをまたいで同じフレームの件数を合計し、古い順に一度ずつ警告する。
-        std::sort(droppedScopeCounts.begin(), droppedScopeCounts.end(),
-                  [](const auto& a, const auto& b) { return a.FrameNumber < b.FrameNumber; });
-        for (auto it = droppedScopeCounts.begin(); it != droppedScopeCounts.end();)
-        {
-            const uint64_t frameNumber = it->FrameNumber;
-            uint64_t droppedScopeCount = 0u;
-            do
-            {
-                droppedScopeCount += it->DroppedScopeCount;
-                ++it;
-            } while (it != droppedScopeCounts.end() && it->FrameNumber == frameNumber);
-
-            if (droppedScopeCount > 0u &&
-                (!m_bGPUTimestampLimitWarned || frameNumber > m_LastGPUTimestampLimitWarnedFrame))
-            {
-                m_bGPUTimestampLimitWarned = true;
-                m_LastGPUTimestampLimitWarnedFrame = frameNumber;
-                ++m_GPUTimestampScopeDroppedFrameCount;
-                NORVES_LOG_WARNING("RenderingCoordinator",
-                                   "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
-                                   static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
-                                   static_cast<unsigned long long>(droppedScopeCount));
-            }
-        }
-#endif
         if (!bAnyResult)
         {
             return;
@@ -3061,9 +3047,6 @@ namespace NorvesLib::Core::Rendering
         m_bLatestCompletedGPUTimeValid = false;
 #if NORVES_ENABLE_STATS
         m_MinimumGPUTimeFrameNumber = 0u;
-        m_GPUTimestampScopeDroppedFrameCount = 0u;
-        m_LastGPUTimestampLimitWarnedFrame = 0u;
-        m_bGPUTimestampLimitWarned = false;
 #endif
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_SceneRevision = 1u;
@@ -7465,6 +7448,12 @@ namespace NorvesLib::Core::Rendering
         NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
 #endif
         const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
+#if NORVES_ENABLE_STATS
+        if (endFrameResult.SubmissionSerial != 0u)
+        {
+            WarnIfGPUTimestampScopesDropped(packet->FrameNumber, endFrameResult.SubmissionSerial);
+        }
+#endif
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&

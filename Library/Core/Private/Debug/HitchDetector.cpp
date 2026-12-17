@@ -508,6 +508,7 @@ namespace NorvesLib::Debug
             m_bRunning = false;
         }
         m_Wake.NotifyOne();
+        m_SpaceAvailable.NotifyAll();
         m_Thread.Join();
     }
 
@@ -517,7 +518,8 @@ namespace NorvesLib::Debug
         return m_bRunning;
     }
 
-    bool HitchDumpWriter::Enqueue(uint64_t frameNumber, FrameTimelineSnapshot&& snapshot, Core::Container::String* outPath)
+    bool HitchDumpWriter::Enqueue(uint64_t frameNumber, FrameTimelineSnapshot&& snapshot, Core::Container::String* outPath,
+                                  bool bWaitForSpace)
     {
         if (outPath)
         {
@@ -528,12 +530,19 @@ namespace NorvesLib::Debug
         bool bFull = false;
         {
             Thread::ScopedLock lock(m_Mutex);
+            constexpr size_t maxPending = 4u;
+            if (bWaitForSpace)
+            {
+                m_SpaceAvailable.Wait(m_Mutex, [this]()
+                {
+                    return !m_bRunning || m_Queue.size() < maxPending;
+                });
+            }
             if (!m_bRunning)
             {
                 return false;
             }
 
-            constexpr size_t maxPending = 4u;
             if (m_Queue.size() >= maxPending)
             {
                 if (m_bWarnedFull)
@@ -584,6 +593,7 @@ namespace NorvesLib::Debug
                 request = std::move(m_Queue.front());
                 m_Queue.pop();
             }
+            m_SpaceAvailable.NotifyOne();
 
             // 判定後に届いた計測値を待ってから依頼されても、ヒッチより後のフレームは含めない。
             Core::Container::String reason;

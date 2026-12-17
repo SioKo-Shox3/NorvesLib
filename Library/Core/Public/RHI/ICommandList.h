@@ -296,15 +296,12 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief 完了したフレームの結果と、そのフレームで上限のために開けなかった区間の数を返す。
-         * 件数は 1 件以上のフレームだけを返す。既定の実装は件数を返さない。
+         * @brief 最後に記録を終えたフレームで、上限を超えて記録できなかった GPU 計測の区間数を返す。
+         * GPU の完了を待たずに取得できる。次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
          */
-        virtual void ConsumeCompletedGPUTimestampResults(
-            Core::Container::VariableArray<GPUTimestampResult>& outResults,
-            Core::Container::VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
+        virtual uint32_t GetLastDroppedGPUTimestampScopeCount() const
         {
-            ConsumeCompletedGPUTimestampResults(outResults);
-            outDroppedScopeCounts.clear();
+            return 0u;
         }
 
         /**

@@ -466,7 +466,7 @@ namespace NorvesLib::Core::Rendering
          */
         void EndFrameStats(float gameThreadMs, uint32_t flags);
 
-        /** @brief 直近 300 フレームの履歴の写しと計測値の分位点を返す（GameThread 専用）。 */
+        /** @brief 時間が確定した直近 300 フレームの記録と計測値の分位点を返す（GameThread 専用）。 */
         NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
 #endif
 
@@ -713,7 +713,7 @@ namespace NorvesLib::Core::Rendering
         static uint32_t ComputeHitchSnapshotFrames(uint64_t latestFrameNumber, uint64_t hitchFrameNumber);
         /** @brief ヒッチを報告する。タイムラインが有効なら直近 snapshotFrames フレームから上位区間を集計する。 */
         void ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
-                         uint32_t snapshotFrames);
+                         uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
 #endif

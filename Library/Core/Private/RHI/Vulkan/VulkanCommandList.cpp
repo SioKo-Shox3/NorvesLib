@@ -624,11 +624,13 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        if (!Detail::TryEndGPUTimestampFrame(m_TimestampFrameBatches[m_currentFrameIndex]))
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
+        if (!Detail::TryEndGPUTimestampFrame(batch))
         {
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
+        m_LastDroppedGPUTimestampScopeCount = batch.DroppedScopeCount;
         m_bTimestampFrameActive = false;
         m_bLegacyPrivateTimestampFrame = false;
 #endif
@@ -673,13 +675,19 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        Detail::AbortGPUTimestampFrameBatch(m_TimestampFrameBatches[frameSlotIndex]);
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[frameSlotIndex];
         if (frameSlotIndex == m_currentFrameIndex)
         {
+            // 提出後にも中止の処理が呼ばれるので、記録済みで未提出のときだけ件数を消す。
+            if (batch.State == Detail::GPUTimestampFrameState::Recorded)
+            {
+                m_LastDroppedGPUTimestampScopeCount = 0u;
+            }
             m_bTimestampFrameActive = false;
             m_bLegacyPrivateTimestampFrame = false;
             m_LegacyGPUTimestampScope = {};
         }
+        Detail::AbortGPUTimestampFrameBatch(batch);
 #else
         (void)frameSlotIndex;
 #endif
@@ -713,8 +721,6 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_ENABLE_STATS
         outResults = m_CompletedGPUTimestampResults;
         m_CompletedGPUTimestampResults.clear();
-        // 捨てた区間の数は返さずに消す。件数が必要な場合は 2 引数の版を使う。
-        m_CompletedGPUTimestampDroppedScopeCounts.clear();
 #else
         outResults.clear();
 #endif
@@ -2887,7 +2893,6 @@ namespace NorvesLib::RHI::Vulkan
         m_bLegacyPrivateTimestampFrame = false;
         m_LegacyGPUTimestampScope = {};
         m_CompletedGPUTimestampResults.clear();
-        m_CompletedGPUTimestampDroppedScopeCounts.clear();
         for (Detail::GPUTimestampFrameBatch& batch : m_TimestampFrameBatches)
         {
             Detail::ClearGPUTimestampFrameBatch(batch);
@@ -2992,16 +2997,13 @@ namespace NorvesLib::RHI::Vulkan
             }
             m_CompletedGPUTimestampResults.push_back(completed);
         }
-        if (batch.DroppedScopeCount > 0u)
-        {
-            m_CompletedGPUTimestampDroppedScopeCounts.push_back({batch.FrameNumber, batch.DroppedScopeCount});
-        }
 
         Detail::ClearGPUTimestampFrameBatch(batch);
     }
 
     void VulkanCommandList::PrepareGPUTimestampSlotForRecording()
     {
+        m_LastDroppedGPUTimestampScopeCount = 0u;
         if (!m_bTimestampSupported)
         {
             return;
@@ -3023,24 +3025,6 @@ namespace NorvesLib::RHI::Vulkan
     {
         return frameSlotIndex * MaximumGPUTimestampScopesPerFrame * 2u +
                scopeIndex * 2u;
-    }
-
-    void VulkanCommandList::ConsumeCompletedGPUTimestampResults(
-        VariableArray<GPUTimestampResult>& outResults,
-        VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
-    {
-        outResults.clear();
-        outResults.swap(m_CompletedGPUTimestampResults);
-        outDroppedScopeCounts.clear();
-        outDroppedScopeCounts.swap(m_CompletedGPUTimestampDroppedScopeCounts);
-    }
-#else
-    void VulkanCommandList::ConsumeCompletedGPUTimestampResults(
-        VariableArray<GPUTimestampResult>& outResults,
-        VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
-    {
-        outResults.clear();
-        outDroppedScopeCounts.clear();
     }
 #endif
 

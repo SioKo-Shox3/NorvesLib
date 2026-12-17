@@ -29,26 +29,35 @@ namespace NorvesLib::Debug
 
     uint32_t FrameStatsHistory::IndexFromNewest(uint32_t offset) const
     {
-        return (m_NextIndex + FrameStatsHistoryCapacity - 1u - offset) % FrameStatsHistoryCapacity;
+        return (m_NextIndex + StorageCapacity - 1u - offset) % StorageCapacity;
+    }
+
+    bool FrameStatsHistory::HasOpenFrame() const
+    {
+        return m_Count != 0u && !m_Frames[IndexFromNewest(0u)].bFrameMsValid;
     }
 
     FrameStatsRecord& FrameStatsHistory::PushFrame(uint64_t frameNumber)
     {
-        FrameStatsRecord& record = m_Frames[m_NextIndex];
+        // Tick の時刻が進まなかった場合も、確定済みの記録を押し出さない。
+        if (!HasOpenFrame())
+        {
+            m_NextIndex = (m_NextIndex + 1u) % StorageCapacity;
+            if (m_Count < StorageCapacity)
+            {
+                ++m_Count;
+            }
+        }
+
+        FrameStatsRecord& record = m_Frames[IndexFromNewest(0u)];
         record.Passes.clear();
         record = FrameStatsRecord{.FrameNumber = frameNumber, .Passes = std::move(record.Passes)};
-
-        m_NextIndex = (m_NextIndex + 1u) % FrameStatsHistoryCapacity;
-        if (m_Count < FrameStatsHistoryCapacity)
-        {
-            ++m_Count;
-        }
         return record;
     }
 
     FrameStatsRecord* FrameStatsHistory::FindFrame(uint64_t frameNumber)
     {
-        for (uint32_t offset = 0u; offset < m_Count; ++offset)
+        for (uint32_t offset = 0u; offset < GetCount(); ++offset)
         {
             FrameStatsRecord& record = m_Frames[IndexFromNewest(offset)];
             if (record.FrameNumber == frameNumber)
@@ -61,7 +70,7 @@ namespace NorvesLib::Debug
 
     FrameStatsRecord* FrameStatsHistory::FindByRenderFrame(uint64_t renderFrameNumber)
     {
-        for (uint32_t offset = 0u; offset < m_Count; ++offset)
+        for (uint32_t offset = 0u; offset < GetCount(); ++offset)
         {
             FrameStatsRecord& record = m_Frames[IndexFromNewest(offset)];
             if (record.bHasRenderFrame && record.RenderFrameNumber == renderFrameNumber)
@@ -79,12 +88,13 @@ namespace NorvesLib::Debug
 
     uint32_t FrameStatsHistory::GetCount() const
     {
-        return m_Count;
+        // 最新の時間が確定した時点で、次の記録を開く前でも最古の 1 件を外す。
+        return m_Count > FrameStatsHistoryCapacity && !HasOpenFrame() ? FrameStatsHistoryCapacity : m_Count;
     }
 
     const FrameStatsRecord& FrameStatsHistory::GetFromOldest(uint32_t index) const
     {
-        return m_Frames[IndexFromNewest(m_Count - 1u - index)];
+        return m_Frames[IndexFromNewest(GetCount() - 1u - index)];
     }
 
     uint32_t FrameStatsHistory::InternPassName(const char* name)
@@ -175,7 +185,8 @@ namespace NorvesLib::Debug
 
     void FrameStatsHistory::BuildSnapshot(FrameStatsHistorySnapshot& outSnapshot) const
     {
-        outSnapshot.Frames.resize(m_Count);
+        const uint32_t completedCount = GetCount() - (HasOpenFrame() ? 1u : 0u);
+        outSnapshot.Frames.resize(completedCount);
         outSnapshot.PassNames = m_PassNames;
         outSnapshot.DroppedGPUTimingFrameCount = m_DroppedGPUTimingFrameCount;
         outSnapshot.DroppedRenderFrameTimingCount = m_DroppedRenderFrameTimingCount;
@@ -187,14 +198,14 @@ namespace NorvesLib::Debug
         VariableArray<uint64_t> drawCallCounts;
         VariableArray<uint64_t> videoMemoryUsedBytes;
         VariableArray<VariableArray<float>> passTimes(m_PassNames.size());
-        frameMs.reserve(m_Count);
-        gameThreadMs.reserve(m_Count);
-        renderThreadMs.reserve(m_Count);
-        gpuMs.reserve(m_Count);
-        drawCallCounts.reserve(m_Count);
-        videoMemoryUsedBytes.reserve(m_Count);
+        frameMs.reserve(completedCount);
+        gameThreadMs.reserve(completedCount);
+        renderThreadMs.reserve(completedCount);
+        gpuMs.reserve(completedCount);
+        drawCallCounts.reserve(completedCount);
+        videoMemoryUsedBytes.reserve(completedCount);
 
-        for (uint32_t index = 0u; index < m_Count; ++index)
+        for (uint32_t index = 0u; index < completedCount; ++index)
         {
             const FrameStatsRecord& record = GetFromOldest(index);
             outSnapshot.Frames[index] = record;
@@ -203,7 +214,7 @@ namespace NorvesLib::Debug
                 continue;
             }
 
-            if (record.bFrameMsValid && std::isfinite(record.FrameMs))
+            if (std::isfinite(record.FrameMs))
             {
                 const float adjustedMs = FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
                 frameMs.push_back(std::max(adjustedMs, 0.0f));

@@ -164,7 +164,7 @@ namespace NorvesLib::Core::Rendering
             {
                 const uint64_t latestFrameNumber = newest ? newest->FrameNumber : hitch.FrameNumber;
                 ReportHitch(hitch, m_FrameStatsHistory.FindFrame(hitch.FrameNumber),
-                            ComputeHitchSnapshotFrames(latestFrameNumber, hitch.FrameNumber));
+                            ComputeHitchSnapshotFrames(latestFrameNumber, hitch.FrameNumber), true);
             }
             m_PendingHitches.clear();
         }
@@ -861,7 +861,7 @@ namespace NorvesLib::Core::Rendering
     }
 
     void RenderWorld::ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
-                                  uint32_t snapshotFrames)
+                                  uint32_t snapshotFrames, bool bWaitForDumpSpace)
     {
         NorvesLib::Debug::HitchReport report;
         report.FrameNumber = hitch.FrameNumber;
@@ -897,7 +897,7 @@ namespace NorvesLib::Core::Rendering
             NorvesLib::Debug::CollectTopHitchScopes(snapshot, hitch.FrameNumber, 5u, report.TopScopes);
             if (m_HitchDumpWriter.IsRunning())
             {
-                m_HitchDumpWriter.Enqueue(hitch.FrameNumber, std::move(snapshot), &report.DumpPath);
+                m_HitchDumpWriter.Enqueue(hitch.FrameNumber, std::move(snapshot), &report.DumpPath, bWaitForDumpSpace);
             }
         }
         NorvesLib::Debug::LogHitchReport(report);

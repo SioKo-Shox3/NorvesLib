@@ -36,15 +36,6 @@ namespace NorvesLib::RHI
         uint32_t TimestampValidBits = 0u;
     };
 
-    /**
-     * @brief 1 フレームの記録で、区間の数の上限のために開けなかった区間の数
-     */
-    struct GPUTimestampDroppedScopeCount
-    {
-        uint64_t FrameNumber = 0u;
-        uint32_t DroppedScopeCount = 0u;
-    };
-
     // begin から end までの tick 数（有効なビットで一周する時刻の差）
     inline uint64_t CalculateGPUTimestampTickDelta(uint64_t begin, uint64_t end, uint32_t validBits)
     {
