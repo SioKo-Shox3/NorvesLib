@@ -1498,7 +1498,7 @@ namespace NorvesLib::RHI::Vulkan
             {
                 try
                 {
-                    SavePipelineCache();
+                    SavePipelineCache(PipelineCacheSavePolicy::Always);
                 }
                 catch (...)
                 {
@@ -1696,7 +1696,7 @@ namespace NorvesLib::RHI::Vulkan
         return true;
     }
 
-    void VulkanDevice::SavePipelineCache()
+    void VulkanDevice::SavePipelineCache(PipelineCacheSavePolicy policy)
     try
     {
         Thread::ScopedLock lock(m_pipelineCacheSaveMutex);
@@ -1713,7 +1713,7 @@ namespace NorvesLib::RHI::Vulkan
                 static_cast<int32_t>(sizeResult));
             return;
         }
-        if (dataSize <= m_lastSavedPipelineCacheSize)
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
         {
             NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
             return;
@@ -1740,7 +1740,7 @@ namespace NorvesLib::RHI::Vulkan
                 static_cast<int32_t>(dataResult));
             return;
         }
-        if (dataSize <= m_lastSavedPipelineCacheSize)
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
         {
             NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
             return;

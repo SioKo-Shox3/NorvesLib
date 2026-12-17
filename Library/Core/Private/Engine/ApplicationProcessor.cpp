@@ -3500,7 +3500,7 @@ namespace NorvesLib::Core::Engine
             const auto now = std::chrono::steady_clock::now();
             if (now - GPipelineCacheRuntimeState.LastSaveTime >= kPipelineCacheSaveInterval)
             {
-                m_Device->SavePipelineCache();
+                m_Device->SavePipelineCache(NorvesLib::RHI::PipelineCacheSavePolicy::OnlyIfGrown);
                 GPipelineCacheRuntimeState.LastSaveTime = now;
             }
         }

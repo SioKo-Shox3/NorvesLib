@@ -16569,3 +16569,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: cmake --build build --config Debug --target Game -- /m:1 は exit=0(Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。試験は作らない・回さない決まり。
 - Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
 - Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
+- U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)

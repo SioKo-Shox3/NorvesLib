@@ -592,6 +592,27 @@ namespace NorvesLib::Core::Rendering
             const JobCommandLists& m_CommandLists;
         };
 
+        // 描画の途中で例外が出ても、画面への転送を遅らせる設定を残さない。
+        class ScopedPresentationDeferBlitReset
+        {
+        public:
+            explicit ScopedPresentationDeferBlitReset(PresentationPass& presentationPass)
+                : m_PresentationPass(presentationPass)
+            {
+            }
+
+            ~ScopedPresentationDeferBlitReset()
+            {
+                m_PresentationPass.SetDeferBlit(false);
+            }
+
+            ScopedPresentationDeferBlitReset(const ScopedPresentationDeferBlitReset&) = delete;
+            ScopedPresentationDeferBlitReset& operator=(const ScopedPresentationDeferBlitReset&) = delete;
+
+        private:
+            PresentationPass& m_PresentationPass;
+        };
+
         // 提出まで届かなかったフレーム（例外など）の、加速構造の記録（記録して作った BLAS・スロットの TLAS）を取り消す。
         // 提出できたフレームは先に CommitRecordedFrame で確定するので、抜けるときの取り消しは何も変えない。
         class ScopedRayTracingRecordAbort
@@ -5237,15 +5258,23 @@ namespace NorvesLib::Core::Rendering
                 bWarmupRTGI = !m_bRayTracingForcedOff &&
                               MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable();
                 SetRTGIEnabled(bWarmupRTGI);
-                m_MainSceneView->SetTemporalAAForced(true);
-#if NORVES_ENABLE_LOGGING
-                bWarmupTAA = true;
-#endif
                 m_TotalTime = 0.0;
                 m_bFixedFrameTimePending = false;
 
                 for (uint32_t frame = 0; frame < frameCount; ++frame)
                 {
+                    // 最後のフレームは既定の設定で描き、FXAA など既定のアンチエイリアスのパイプラインも作る。
+                    if (frame + 1 < frameCount)
+                    {
+                        m_MainSceneView->SetTemporalAAForced(true);
+#if NORVES_ENABLE_LOGGING
+                        bWarmupTAA = true;
+#endif
+                    }
+                    else
+                    {
+                        m_MainSceneView->SetTemporalAAForced(bSavedTAA);
+                    }
                     BeginFrame();
                     packet = m_CurrentPacket;
                     if (!packet)
@@ -5390,7 +5419,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (m_Device)
         {
-            cleanup([&]() { m_Device->SavePipelineCache(); });
+            cleanup([&]() { m_Device->SavePipelineCache(RHI::PipelineCacheSavePolicy::Always); });
         }
         return bSucceeded && framesDrawn == frameCount;
     }
@@ -7478,6 +7507,7 @@ namespace NorvesLib::Core::Rendering
             m_bWarmupHistoryResetPending = true;
         }
         m_PresentationPass.SetDeferBlit(true);
+        ScopedPresentationDeferBlitReset deferBlitReset(m_PresentationPass);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
         // ウォームアップでは、グラフのコンパイル・実行、パスの初期化、グラフの欠落による

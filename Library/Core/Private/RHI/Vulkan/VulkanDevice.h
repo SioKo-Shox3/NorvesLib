@@ -224,7 +224,7 @@ namespace NorvesLib::RHI::Vulkan
         void SetCapabilitiesForTesting(const DeviceCapabilities& capabilities) { m_Capabilities = capabilities; }
         // VK_EXT_memory_budget が有効なときだけ DeviceLocal ヒープの予算と使用量を返す。
         VideoMemoryBudget GetVideoMemoryBudget() const override;
-        void SavePipelineCache() override;
+        void SavePipelineCache(PipelineCacheSavePolicy policy) override;
         PipelineCreationCounts GetPipelineCreationCounts() const override;
         Math::Matrix4x4 AdjustProjectionForClipSpace(
             const Math::Matrix4x4 &projection, bool bApplyYFlip = true) const override;

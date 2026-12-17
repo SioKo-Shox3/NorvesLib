@@ -211,6 +211,15 @@ namespace NorvesLib::RHI
     };
 
     /**
+     * @brief パイプラインキャッシュを保存する条件
+     */
+    enum class PipelineCacheSavePolicy : uint8_t
+    {
+        Always,     ///< 大きさにかかわらず現在のデータを保存する。
+        OnlyIfGrown ///< 前回の保存時または読み込み時より大きくなったときだけ保存する。
+    };
+
+    /**
      * @brief デバイスインターフェース
      */
     class IDevice
@@ -455,8 +464,11 @@ namespace NorvesLib::RHI
          */
         virtual VideoMemoryBudget GetVideoMemoryBudget() const { return {}; }
 
-        /** @brief 保存先が指定されていれば、パイプラインキャッシュをディスクへ保存する */
-        virtual void SavePipelineCache() {}
+        /**
+         * @brief 保存先が指定されていれば、パイプラインキャッシュをディスクへ保存する
+         * @param policy キャッシュの大きさが増えたときだけ保存するか、常に保存するかを指定する
+         */
+        virtual void SavePipelineCache(PipelineCacheSavePolicy policy) { (void)policy; }
 
         /** @brief このデバイスでパイプライン作成を呼び出した累計を取得する */
         virtual PipelineCreationCounts GetPipelineCreationCounts() const { return {}; }
