@@ -1407,6 +1407,20 @@ namespace NorvesLib::Core::Engine
         delete pInstance;
     }
 
+    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, const DisplaySettings& display,
+                                           bool bWindowBackground, bool bFitToWorkArea);
+
+    static DisplaySettings GetBootDisplaySettings(const Boot::BootConfig& config)
+    {
+        DisplaySettings display = config.Display;
+        if (config.bFullscreen)
+        {
+            display.Mode = WindowMode::Borderless;
+            LOG_INFO("BOOT_DISPLAY_FULLSCREEN mode=borderless 起動設定の bFullscreen により表示モードをボーダレスに変更した");
+        }
+        return display;
+    }
+
     bool ApplicationProcessor::Initialize(const Boot::BootConfig &config) try
     {
         LOG_INFO("ApplicationProcessor::Initialize() - Starting initialization");
@@ -1471,7 +1485,7 @@ namespace NorvesLib::Core::Engine
             m_TargetFrameTime = 1.0f / config.TargetFrameRate;
         }
 
-        m_bPauseOnFocusLoss = config.bPauseOnFocusLoss;
+        m_bPauseOnFocusLoss = config.Display.bPauseOnFocusLoss;
         const double forceExitNanoseconds = std::fmax(0.0, config.CloseRequestForceExitSeconds) * 1.0e9;
         m_CloseRequestForceExitNanoseconds = forceExitNanoseconds >= static_cast<double>(INT64_MAX)
             ? INT64_MAX : static_cast<int64_t>(std::ceil(forceExitNanoseconds));
@@ -1573,9 +1587,9 @@ namespace NorvesLib::Core::Engine
         Rendering::PathTracingSequenceFrameSettings pathTracingSequenceFrame;
         const VariableArray<String> &args = config.Arguments;
         // 撮影の起動（--capture-*）では、デバッグの線と文字を抑止する
+        bool bCaptureLaunch = false;
         {
             const String capturePrefix = TEXT("--capture-");
-            bool bCaptureLaunch = false;
             bool bDebugDrawTestLines = false;
             for (const String& argument : args)
             {
@@ -1602,8 +1616,18 @@ namespace NorvesLib::Core::Engine
                 LOG_INFO("--debug-draw-test-lines が指定されたので撮影でもデバッグの線と文字の抑止を解除する");
             }
         }
-        int windowWidth = config.WindowWidth;
-        int windowHeight = config.WindowHeight;
+
+        DisplaySettings display = GetBootDisplaySettings(config);
+        if (!bCaptureLaunch && config.LoadDisplaySettings)
+        {
+            config.LoadDisplaySettings(display);
+            LOG_INFO("表示設定の読み込み関数を呼び出した mode=%s width=%d height=%d",
+                     display.Mode == WindowMode::Borderless ? "borderless" : "windowed",
+                     display.ClientWidth, display.ClientHeight);
+        }
+        int windowWidth = display.ClientWidth;
+        int windowHeight = display.ClientHeight;
+        bool bFixedWindowSize = bCaptureLaunch;
         bool bWindowBackground = config.bWindowBackground;
         if (bEnableCanvasView)
         {
@@ -2036,6 +2060,7 @@ namespace NorvesLib::Core::Engine
             bool bMatchedWindowSize = false;
             if (TryParseWindowSizeOption(args[i], windowWidth, windowHeight, bMatchedWindowSize))
             {
+                bFixedWindowSize = true;
 #if NORVES_BUILD_DEVELOPMENT
                 bWindowSizeSpecified = true;
 #endif
@@ -2076,11 +2101,26 @@ namespace NorvesLib::Core::Engine
                 }
                 windowWidth = sessionWidth;
                 windowHeight = sessionHeight;
+                bFixedWindowSize = true;
             }
             LOG_INFO("ApplicationProcessor runtime option capture_session=1 path=%s window=%dx%d",
                      captureSessionPath.c_str(), windowWidth, windowHeight);
         }
 #endif
+
+        // 撮影や --window-size で指定した寸法を、モニターの大きさや作業領域に合わせて変えない。
+        if (bFixedWindowSize)
+        {
+            if (display.Mode != WindowMode::Windowed)
+            {
+                LOG_INFO("指定した大きさで起動するためウィンドウ表示に切り替える reason=%s",
+                         bCaptureLaunch ? "capture" : "window_size");
+            }
+            display.Mode = WindowMode::Windowed;
+            display.ClientWidth = windowWidth;
+            display.ClientHeight = windowHeight;
+        }
+        display.Sanitize();
 
 #if NORVES_BUILD_DEVELOPMENT
         if (IsRayTracingDisabledByEnvironment())
@@ -2296,17 +2336,13 @@ namespace NorvesLib::Core::Engine
         }
         GApplicationLifecycleState.bPlatform = true;
 
-        // メインウィンドウを作成（--window-size があれば、その大きさで）
-        Boot::BootConfig windowConfig = config;
-        windowConfig.WindowWidth = windowWidth;
-        windowConfig.WindowHeight = windowHeight;
-        windowConfig.bWindowBackground = bWindowBackground;
-        if (!CreateMainWindow(windowConfig))
+        if (!CreateConfiguredMainWindow(config, display, bWindowBackground, !bFixedWindowSize))
         {
-            LOG_ERROR("Failed to create main window");
+            LOG_ERROR("主窓を作成できなかった");
             return false;
         }
         GApplicationLifecycleState.bWindow = true;
+        GEngine->SetStartupDisplaySettings(display);
 
         // RHI初期化（エンジン層の責務）
         {
@@ -2357,9 +2393,18 @@ namespace NorvesLib::Core::Engine
         {
             Rendering::RenderWorldSettings renderSettings;
             renderSettings.Device = m_Device;
-            renderSettings.WindowHandle = GEngine->GetMainWindow()->GetNativeHandle();
-            renderSettings.Width = windowConfig.WindowWidth;
-            renderSettings.Height = windowConfig.WindowHeight;
+            const auto* mainWindow = GEngine->GetMainWindow();
+            renderSettings.WindowHandle = mainWindow->GetNativeHandle();
+            // ボーダレス表示や作業領域に合わせた縮小で、実寸が指定値と異なることがある。
+            int clientWidth = 0;
+            int clientHeight = 0;
+            if (!mainWindow->GetClientSize(clientWidth, clientHeight))
+            {
+                clientWidth = display.ClientWidth;
+                clientHeight = display.ClientHeight;
+            }
+            renderSettings.Width = static_cast<uint32_t>(clientWidth);
+            renderSettings.Height = static_cast<uint32_t>(clientHeight);
             renderSettings.BackBufferCount = 2;
             renderSettings.bVSync = true;
             renderSettings.bEnableMultiThreadedRendering = bEnableMultiThreadedRendering;
@@ -3807,6 +3852,7 @@ namespace NorvesLib::Core::Engine
         } guard(m_DispatchingInputFocus);
         const auto sourceWindow=m_InputWindow;
         auto* sourceEngine=m_InputEngine;
+        m_bPauseOnFocusLoss = sourceEngine->GetDisplaySettings().bPauseOnFocusLoss;
         const auto sourceSerial=m_InputFocusConnectionSerial;
         Container::VariableArray<bool> pending;
         pending.swap(m_PendingInputFocus);
@@ -4484,21 +4530,33 @@ namespace NorvesLib::Core::Engine
 
     bool ApplicationProcessor::CreateMainWindow(const Boot::BootConfig &config)
     {
+        return CreateConfiguredMainWindow(config, GetBootDisplaySettings(config), config.bWindowBackground, true);
+    }
+
+    static bool CreateConfiguredMainWindow(const Boot::BootConfig& config, const DisplaySettings& display,
+                                           bool bWindowBackground, bool bFitToWorkArea)
+    {
         auto window = Platform::CreatePlatformWindow();
         if (!window)
         {
-            LOG_ERROR("Failed to create window");
+            LOG_ERROR("ウィンドウを作成できなかった");
             return false;
         }
 
-        // ウィンドウタイトルをStringからstd::stringに変換（必要に応じて）
-        if (!window->Create(config.WindowTitle, config.WindowWidth, config.WindowHeight))
+        WindowCreateDesc desc;
+        desc.ClientWidth = display.ClientWidth;
+        desc.ClientHeight = display.ClientHeight;
+        desc.Mode = display.Mode;
+        desc.bResizable = config.bResizable;
+        desc.bFitToWorkArea = bFitToWorkArea;
+        std::memcpy(desc.MonitorDeviceName, display.MonitorDeviceName, sizeof(desc.MonitorDeviceName) - 1);
+        if (!window->Create(config.WindowTitle, desc))
         {
-            LOG_ERROR("Failed to create window with specified parameters");
+            LOG_ERROR("指定した表示設定でウィンドウを作成できなかった");
             return false;
         }
 
-        if (config.bWindowBackground)
+        if (bWindowBackground)
         {
             window->ShowInBackground();
         }
@@ -4515,7 +4573,7 @@ namespace NorvesLib::Core::Engine
         }
 
         GEngine->SetMainWindow(window);
-        LOG_INFO("Main window created successfully");
+        LOG_INFO("主窓を作成した");
         return true;
     }
 

@@ -44,7 +44,6 @@ namespace NorvesLib::Core::Rendering
         m_Height = settings.Height;
         m_RenderScale = settings.RenderScale;
         m_bVSyncEnabled = settings.bVSync;
-        m_bFullscreen = settings.bFullscreen;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         m_Stats = RenderingStats{};
         m_bResizePending.Store(false, std::memory_order_release);
@@ -786,12 +785,6 @@ namespace NorvesLib::Core::Rendering
     {
         m_bVSyncEnabled = bEnabled;
         // TODO: RenderingCoordinator経由でSwapChainに反映
-    }
-
-    void RenderWorld::SetFullscreen(bool bEnabled)
-    {
-        m_bFullscreen = bEnabled;
-        // TODO: フルスクリーンモードの切り替え
     }
 
     void RenderWorld::SetDebugViewModeAll(DebugViewMode mode)
