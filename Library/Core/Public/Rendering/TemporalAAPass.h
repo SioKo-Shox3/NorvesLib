@@ -90,13 +90,13 @@ namespace NorvesLib::Core::Rendering
         /** @brief 次のフレームに使える履歴があるか。 */
         bool HasValidHistory() const { return m_History.IsValid(); }
 
-        /**
-         * @brief 履歴の画像とパイプラインを作り終えているか。
-         * 最初に TAA を掛けたフレームで作り、寸法が変わるまで保持する。
-         */
-        bool HasHistoryResources() const
+        /** @brief 指定した SceneColor の寸法と形式で履歴画像とパイプラインを再利用できるか。 */
+        bool HasResourcesFor(uint32_t width, uint32_t height, RHI::Format format) const
         {
-            return m_HistoryTextures[0] && m_HistoryTextures[1] && m_ResolvePipeline && m_CopyPipeline;
+            return m_CurrentWidth == width && m_CurrentHeight == height && m_CurrentFormat == format &&
+                   m_HistoryTextures[0] && m_HistoryTextures[1] &&
+                   m_ReactiveHistoryTextures[0] && m_ReactiveHistoryTextures[1] &&
+                   m_ResolvePipeline && m_CopyPipeline;
         }
 
         /**

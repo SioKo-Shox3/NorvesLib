@@ -49,6 +49,7 @@
 #include "Rendering/NeuralMaterialDecodePass.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/CameraViewConstants.h"
+#include "RHI/ITexture.h"
 #include "Math/MatrixUtils.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
@@ -265,6 +266,18 @@ namespace NorvesLib::Core::Rendering
             outCamera.PreExposure = exposure;
             outCamera.InvPreExposure = 1.0f / exposure;
             return true;
+        }
+
+        RHI::Format ResolveSceneColorFormat(const SceneView& sceneView)
+        {
+            // TAA と動きぼけは SSR の出力を優先する。反射を切っても SSR パスは色を出力する。
+            const auto* ssr = dynamic_cast<const SSRPass*>(sceneView.FindPass("SSRPass"));
+            if (ssr && ssr->IsEnabled())
+            {
+                return ssr->GetSettings().OutputFormat;
+            }
+            const auto* lighting = dynamic_cast<const LightingPass*>(sceneView.FindPass("LightingPass"));
+            return lighting && lighting->IsEnabled() ? lighting->GetSettings().OutputFormat : RHI::Format::UNKNOWN;
         }
 
         TemporalAAPass *FindTemporalAAPass(const PostProcessStack *postProcessStack)
@@ -1811,7 +1824,9 @@ namespace NorvesLib::Core::Rendering
                         "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
-    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous, const QualityTierSettings& next)
+    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
+                                           const QualityTierSettings& next,
+                                           uint32_t renderWidth, uint32_t renderHeight)
     {
         if (!previous.AO.bEnabled && next.AO.bEnabled)
         {
@@ -1829,20 +1844,57 @@ namespace NorvesLib::Core::Rendering
                 return true;
             }
         }
-        if (!previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled)
+
+        const auto* motionBlur = !previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled
+                                     ? dynamic_cast<const MotionBlurPass*>(sceneView.FindPass("MotionBlurPass"))
+                                     : nullptr;
+        const auto* temporalAA = !previous.TAA.bEnabled && next.TAA.bEnabled
+                                     ? FindTemporalAAPass(sceneView.GetPostProcessStack())
+                                     : nullptr;
+        if (!motionBlur && !temporalAA)
         {
-            const auto *pass = dynamic_cast<const MotionBlurPass *>(sceneView.FindPass("MotionBlurPass"));
-            if (pass && !pass->IsInitialized())
+            return false;
+        }
+        if (motionBlur && !motionBlur->IsInitialized())
+        {
+            return true;
+        }
+
+        const auto needsResources = [motionBlur, temporalAA](uint32_t width, uint32_t height, RHI::Format format)
+        {
+            return (motionBlur && !motionBlur->HasResourcesFor(width, height, format)) ||
+                   (temporalAA && !temporalAA->HasResourcesFor(width, height, format));
+        };
+        const RHI::Format format = ResolveSceneColorFormat(sceneView);
+        if (renderWidth == 0u || renderHeight == 0u || format == RHI::Format::UNKNOWN)
+        {
+            const auto& sceneColor = sceneView.GetFrameSceneColorTexture();
+            return !sceneColor || needsResources(sceneColor->GetWidth(), sceneColor->GetHeight(), sceneColor->GetFormat());
+        }
+
+        // 同じフレームで描画倍率が変わっても、パケットと同じ内部解像度から各描画先の寸法を求める。
+        bool bHasDrawableViewport = false;
+        for (uint32_t index = 0u; index < sceneView.GetViewportCount(); ++index)
+        {
+            const auto viewport = sceneView.GetViewport(index);
+            if (!viewport || !viewport->IsEnabled())
+            {
+                continue;
+            }
+            uint32_t x = 0u, y = 0u, width = 0u, height = 0u;
+            viewport->GetPixelRect(renderWidth, renderHeight, x, y, width, height);
+            if (width == 0u || height == 0u)
+            {
+                continue;
+            }
+            bHasDrawableViewport = true;
+            if (needsResources(width, height, format))
             {
                 return true;
             }
         }
-        if (!previous.TAA.bEnabled && next.TAA.bEnabled)
-        {
-            const auto *pass = FindTemporalAAPass(sceneView.GetPostProcessStack());
-            return pass && !pass->HasHistoryResources();
-        }
-        return false;
+        // ViewRenderContext は描画対象のビューポートが無いときに内部解像度をそのまま使う。
+        return !bHasDrawableViewport && needsResources(renderWidth, renderHeight, format);
     }
 
     // 描画品質のティアの設定を SceneView にある各パスへ写す。

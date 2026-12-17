@@ -17789,3 +17789,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
 - Notes: 問い合わせのために、タスクの書き換え範囲の外の `TemporalAAPass.h` に読むだけの関数 `HasHistoryResources()` を 1 つ足した。TAA を使わないカメラだけのシーンでも、履歴の資源が未作成のうちに TAA を許すティアへ戻すと重い切り替えになる(安全側。TAA を使うかはカメラが決めるので、切り替えの時点では分からない)。
 - Notes: 既定の表の High と Low の往復は、影の解像度・GI・Bloom の段数が変わるので今もウォームアップが回る。撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の節と同じ。
+- U17 重い切り替えの判定を、GI は実効の状態の前後の差で、TAA・MotionBlur は今の描画先に合う資源の有無で決め、タスクの verify を回す: 着地(直し 0 回)

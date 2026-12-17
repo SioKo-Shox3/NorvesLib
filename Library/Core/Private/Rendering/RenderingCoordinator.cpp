@@ -5185,14 +5185,27 @@ namespace NorvesLib::Core::Rendering
     {
         const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
         const bool bRebuild = (m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings)) ||
-                              (bApplyToSceneView && QualityTierEnablesUncreatedPasses(*m_MainSceneView, m_QualitySettings, settings));
+                              (bApplyToSceneView && QualityTierEnablesUncreatedPasses(
+                                  *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight));
+
+        // パケットに渡す RTGI の有効状態と、倍率を反映した DDGI の格子を比べる。
+        const bool bPreviousRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        const DDGIVolumeParameters previousDDGI = m_DDGIVolume;
         m_QualitySettings = settings;
         RefreshEffectiveGISettings();
+
+        const bool bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        const bool bProbeCountChanged = previousDDGI.bEnabled && m_DDGIVolume.bEnabled &&
+                                        (previousDDGI.ProbeCountX != m_DDGIVolume.ProbeCountX ||
+                                         previousDDGI.ProbeCountY != m_DDGIVolume.ProbeCountY ||
+                                         previousDDGI.ProbeCountZ != m_DDGIVolume.ProbeCountZ);
+        const bool bGIChanged = bPreviousRTGIEnabled != bRTGIEnabled ||
+                                previousDDGI.bEnabled != m_DDGIVolume.bEnabled || bProbeCountChanged;
         if (bApplyToSceneView)
         {
             ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
         }
-        return bRebuild;
+        return bRebuild || (m_bInitialized && bGIChanged);
     }
 
     bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)

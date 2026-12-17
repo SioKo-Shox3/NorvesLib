@@ -175,22 +175,22 @@ namespace NorvesLib::Core::Rendering
         QualityTierEntry Tiers[QualityTierCount];
     };
 
-    // 設定値だけで資源の確保やパイプラインの作成が決まる切り替えを判定する。
-    // SSR・AO・DOF・MotionBlur・TAA の有効・無効や標本数・歩数などは、シェーダーのフラグや値の変更なので含めない。
-    // パスの有効化で初めて資源を作るかどうかは QualityTierEnablesUncreatedPasses で判定する。
+    // 影の解像度と Bloom の段数は、ティアの値だけで資源の作り直しを判定できる。
+    // GI は RenderingCoordinator::ApplyQualityTier でシーンの要求を反映した実効値を比べる。
+    // 有効に戻すパスの資源は QualityTierEnablesUncreatedPasses で調べる。
     inline bool RequiresQualityResourceRebuild(const QualityTierSettings& previous, const QualityTierSettings& next)
     {
         return previous.Shadow.Resolution != next.Shadow.Resolution ||
                previous.Shadow.PointResolution != next.Shadow.PointResolution ||
-               previous.GI.bRTGI != next.GI.bRTGI ||
-               previous.GI.bDDGI != next.GI.bDDGI ||
-               previous.GI.DDGIProbeScale != next.GI.DDGIProbeScale ||
                previous.Bloom.MipCount != next.Bloom.MipCount;
     }
 
-    // 前のティアで無効だったパスを次のティアで有効にし、パイプラインか資源が未作成なら true を返す。
+    // 有効に戻すパスで画像やパイプラインの作成が必要なら true を返す。
+    // 内部解像度を省略した場合は、直前のフレームの SceneColor で判断する。
     // フレームの境目で描画スレッドと GPU の完了を待ち、ApplyQualityTierToSceneView の前に呼ぶ。
-    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous, const QualityTierSettings& next);
+    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
+                                           const QualityTierSettings& next,
+                                           uint32_t renderWidth = 0u, uint32_t renderHeight = 0u);
 
     // SceneView のパスへティアの値を写す。無いパスは飛ばす。
     // GameThread と描画スレッドが止まっている間（起動時の SetupDeferredPipeline の直後、
