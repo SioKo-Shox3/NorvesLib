@@ -18,8 +18,19 @@ namespace NorvesLib::Debug
             ? frameMs - diagnosticOverheadMs : frameMs;
     }
 
+    static void ResetFrameRecord(FrameStatsRecord& record, uint64_t frameNumber)
+    {
+        // パスの格納領域だけを再利用し、GPU 時間の受信済み・未読の印も初期値に戻す。
+        record.Passes.clear();
+        record = FrameStatsRecord{.FrameNumber = frameNumber, .Passes = std::move(record.Passes)};
+    }
+
     void FrameStatsHistory::Reset()
     {
+        for (FrameStatsRecord& record : m_Frames)
+        {
+            ResetFrameRecord(record, 0u);
+        }
         m_NextIndex = 0u;
         m_Count = 0u;
         m_PassNames.clear();
@@ -50,8 +61,7 @@ namespace NorvesLib::Debug
         }
 
         FrameStatsRecord& record = m_Frames[IndexFromNewest(0u)];
-        record.Passes.clear();
-        record = FrameStatsRecord{.FrameNumber = frameNumber, .Passes = std::move(record.Passes)};
+        ResetFrameRecord(record, frameNumber);
         return record;
     }
 
@@ -90,6 +100,11 @@ namespace NorvesLib::Debug
     {
         // 最新の時間が確定した時点で、次の記録を開く前でも最古の 1 件を外す。
         return m_Count > FrameStatsHistoryCapacity && !HasOpenFrame() ? FrameStatsHistoryCapacity : m_Count;
+    }
+
+    FrameStatsRecord& FrameStatsHistory::GetFromOldest(uint32_t index)
+    {
+        return m_Frames[IndexFromNewest(GetCount() - 1u - index)];
     }
 
     const FrameStatsRecord& FrameStatsHistory::GetFromOldest(uint32_t index) const

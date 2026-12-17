@@ -759,7 +759,6 @@ namespace NorvesLib::Core::Rendering
     {
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
-        m_NextUnreadGPURenderFrameNumber = 0u;
         m_UnreadDroppedGPUFrameCount = 0u;
         m_PreviousFrameStartTicks = 0;
         m_bFrameStatsOpen = false;
@@ -940,9 +939,14 @@ namespace NorvesLib::Core::Rendering
         uint64_t droppedGPUFrames = 0u;
         m_RenderingCoordinator.TryConsumeCompletedGPUTimings(gpuTimings, droppedGPUFrames);
 
+        using NorvesLib::Debug::FrameStatsRecord;
+        // 今回初めて未読になった記録だけを控える。進行中の 1 件も含む。
+        FrameStatsRecord* updatedRecords[NorvesLib::Debug::FrameStatsHistoryCapacity + 1u];
+        uint32_t updatedCount = 0u;
+
         // 同じ描画番号の区間が続く間は、履歴にない場合も含めて検索結果を使い回す。
         const RenderPassGPUTiming* previousTiming = nullptr;
-        NorvesLib::Debug::FrameStatsRecord* record = nullptr;
+        FrameStatsRecord* record = nullptr;
         for (const RenderPassGPUTiming& timing : gpuTimings)
         {
             if (!timing.bValid || !std::isfinite(timing.DurationMs) || timing.DurationMs < 0.0f)
@@ -954,7 +958,7 @@ namespace NorvesLib::Core::Rendering
                 record = m_FrameStatsHistory.FindByRenderFrame(timing.FrameNumber);
                 previousTiming = &timing;
             }
-            if (!record)
+            if (!record || record->bGPUTimingsReceived)
             {
                 continue;
             }
@@ -972,6 +976,18 @@ namespace NorvesLib::Core::Rendering
                 const uint32_t nameIndex = m_FrameStatsHistory.InternPassName(timing.PassName.c_str());
                 m_FrameStatsHistory.AddPassSample(*record, nameIndex, timing.DurationMs);
             }
+
+            if (!record->bGPUTimingsUnread && (record->bGPUMsValid || !record->Passes.empty()))
+            {
+                record->bGPUTimingsUnread = true;
+                updatedRecords[updatedCount++] = record;
+            }
+        }
+
+        // 別のフレームの区間を挟んでも同じ回の分はすべて集計し、次の回から重複を除く。
+        for (uint32_t index = 0u; index < updatedCount; ++index)
+        {
+            updatedRecords[index]->bGPUTimingsReceived = true;
         }
 
         m_UnreadDroppedGPUFrameCount += droppedGPUFrames;
@@ -1008,9 +1024,8 @@ namespace NorvesLib::Core::Rendering
         outTimings.clear();
         for (uint32_t index = 0u; index < m_FrameStatsHistory.GetCount(); ++index)
         {
-            const auto& record = m_FrameStatsHistory.GetFromOldest(index);
-            if (!record.bHasRenderFrame || record.RenderFrameNumber < m_NextUnreadGPURenderFrameNumber ||
-                (!record.bGPUMsValid && record.Passes.empty()))
+            auto& record = m_FrameStatsHistory.GetFromOldest(index);
+            if (!record.bGPUTimingsUnread)
             {
                 continue;
             }
@@ -1026,8 +1041,7 @@ namespace NorvesLib::Core::Rendering
                     outTimings.push_back({record.RenderFrameNumber, *name, sample.GPUMs, true});
                 }
             }
-            // 結果は描画順に届くため、返したフレームより前の未着分は待たない。
-            m_NextUnreadGPURenderFrameNumber = record.RenderFrameNumber + 1u;
+            record.bGPUTimingsUnread = false;
         }
         outDroppedFrameCount = m_UnreadDroppedGPUFrameCount;
         m_UnreadDroppedGPUFrameCount = 0u;

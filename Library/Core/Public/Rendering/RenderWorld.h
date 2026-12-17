@@ -501,8 +501,9 @@ namespace NorvesLib::Core::Rendering
         /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
         /**
-         * @brief 前回の呼び出し後に GPU 時間が届いたフレームの区間を履歴から返す。GameThread から呼ぶ。
-         * 履歴（300 フレーム）から押し出された未読のフレームは返らない。同じフレームの同名の区間は合計して 1 件にまとめる。
+         * @brief GPU 時間が届いた順にかかわらず、未読の区間を履歴から 1 回ずつ返す。GameThread から呼ぶ。
+         * フレームごとに最初に有効な値を受け取った回の同名パスを合算し、以後の回で届いた値は無視する。
+         * 履歴（300 フレーム）から押し出された未読のフレームは返らない。
          */
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
@@ -740,8 +741,6 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
-        /** @brief GPU 時間をまだ返していない最初の描画パケットの番号 */
-        uint64_t m_NextUnreadGPURenderFrameNumber = 0u;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
         bool m_bFrameStatsOpen = false;

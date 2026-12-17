@@ -71,6 +71,10 @@ namespace NorvesLib::Debug
         float GPUMs = 0.0f;
         /** @brief フレーム全体の GPU 時間を取得したか */
         bool bGPUMsValid = false;
+        /** @brief FrameGPU またはパスの GPU 時間を受け取り、その回の集計を終えたか */
+        bool bGPUTimingsReceived = false;
+        /** @brief 記録した GPU 時間をまだ呼び出し側に返していないか */
+        bool bGPUTimingsUnread = false;
         /** @brief ビデオメモリの使用量（バイト） */
         uint64_t VideoMemoryUsedBytes = 0u;
         /** @brief ビデオメモリの使用量を取得したか */
@@ -160,6 +164,7 @@ namespace NorvesLib::Debug
         /** @brief 検索と GPU 時間の読み出しに使える件数を、進行中の 1 件も含めて返す */
         uint32_t GetCount() const;
         /** @brief 最古の記録を 0 として、GetCount() 未満の添字で記録を参照する */
+        FrameStatsRecord& GetFromOldest(uint32_t index);
         const FrameStatsRecord& GetFromOldest(uint32_t index) const;
         /** @brief パス名を登録して同名なら同じ番号を返す。1024 件を超える新規名には UINT32_MAX を返し、一度だけ警告する */
         uint32_t InternPassName(const char* name);
