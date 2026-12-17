@@ -17241,3 +17241,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
 - Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
+- U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
