@@ -10,6 +10,8 @@
 
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
+#include <system_error>
 #endif
 
 #include "imgui.h"
@@ -322,7 +324,7 @@ namespace Game::Debug
 
     void EngineStatsImGuiView::ExportRecentTimeline()
     {
-        // 書き出し先は実行のフォルダからの相対の PerfTrace/NorvesLib-<ローカル時刻>.perf.json
+        // PerfTrace にローカル時刻を使った名前で書き出す。同名のファイルがあれば末尾に -2、-3 と番号を付ける。
         const std::time_t nowTime = std::time(nullptr);
         std::tm localTime = {};
         localtime_s(&localTime, &nowTime);
@@ -330,6 +332,15 @@ namespace Game::Debug
         std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &localTime);
         char pathBuffer[128] = {};
         std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s.perf.json", stamp);
+        std::error_code errorCode;
+        for (unsigned suffix = 2; suffix <= 1000; ++suffix)
+        {
+            if (!std::filesystem::exists(std::filesystem::path(pathBuffer), errorCode))
+            {
+                break;
+            }
+            std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s-%u.perf.json", stamp, suffix);
+        }
         const NorvesLib::Core::Container::String path(pathBuffer);
 
         const NorvesLib::Debug::FrameTimeline& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
