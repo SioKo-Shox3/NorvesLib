@@ -234,8 +234,14 @@ namespace Game::GameModes
             for (size_t i = 0; i < m_Assets.size(); ++i)
             {
                 auto& asset = m_Assets[i];
-                if (std::binary_search(asset.WatchKeys.begin(), asset.WatchKeys.end(), key) &&
-                    NotifyAssetViewerSourceChanged(asset.State) == AssetViewerReloadAction::StartCook &&
+                if (!std::binary_search(asset.WatchKeys.begin(), asset.WatchKeys.end(), key))
+                {
+                    continue;
+                }
+
+                // 確定を待つ間に参照先が変わった可能性があるため、保存した一覧を捨てて次の試行開始時に調べ直す。
+                asset.SettleWaitPaths.clear();
+                if (NotifyAssetViewerSourceChanged(asset.State) == AssetViewerReloadAction::StartCook &&
                     std::find(m_Queue.begin(), m_Queue.end(), i) == m_Queue.end())
                 {
                     m_Queue.push_back(i);
