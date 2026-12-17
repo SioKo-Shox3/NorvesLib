@@ -16579,3 +16579,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
 - Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
 - U24 RegisterMesh の成功ログを表への挿入より前に出し、挿入の後から return true までに例外を出しうる処理を置かない: 着地(直し 0 回)
+
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339、判断役の判断で再開した直し・完了)
+- Done: `ProceduralMeshGpuStore::RegisterMesh` の成功ログを、表(`m_Meshes`)への挿入より前に出すようにした(文言は日本語にした)。挿入は `insert_or_assign` にし、新しい行は値の構築が済んでから表に入る。挿入の後は `return true` だけで、例外を出しうる処理は無い。これで拡張の頂点つきの登録でログが例外を出しても新しい行は表に入らず、既にある行はそのまま残る。呼び出し元の `MeshResources::Register` から見て、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD c2fc059。ProceduralMeshGpuStore.cpp を再コンパイルし、Core.lib と Game.exe のリンクまで。エラー 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
+- Notes: 前回の Notes の「拡張の頂点がある登録で、表へ入れてから true を返すまでの間に例外が出ると新しい行が残りうる」は今回で解消した。
