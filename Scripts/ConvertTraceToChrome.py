@@ -36,7 +36,7 @@ FRAME_COUNTER_COLUMNS = (
 )
 NAMED_THREAD_CATEGORIES = ("GameThread", "RenderThread")
 PROCESS_ID = 1
-PROCESS_NAME = "NorvesLib (--trace CSV)"
+PROCESS_NAME = "NorvesLib（--trace の CSV から変換）"
 GPU_NOTE = "GPU の行は読み戻しの時刻に置いたカウンタ（実行の時刻ではない）"
 
 
@@ -183,7 +183,7 @@ def convert(csv_path: Path) -> tuple[dict, dict]:
         "traceEvents": metadata_events + x_events + counter_events,
         "displayTimeUnit": "ms",
         "metadata": {
-            "source": "--trace CSV",
+            "source": "--trace の CSV",
             "input": csv_path.name,
             "note": GPU_NOTE,
         },

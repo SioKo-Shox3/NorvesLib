@@ -456,7 +456,7 @@ namespace NorvesLib::Debug
             writer.WriteString("displayTimeUnit", "ms");
 
             writer.BeginObject("metadata");
-            writer.WriteString("source", "NorvesLib FrameTimeline");
+            writer.WriteString("source", "NorvesLib のフレームのタイムライン");
             writer.WriteInt64("qpc_frequency", snapshot.TicksPerSecond);
             writer.WriteInt64("qpc_base", qpcBase);
             writer.WriteUInt64("first_frame", snapshot.FirstFrame);

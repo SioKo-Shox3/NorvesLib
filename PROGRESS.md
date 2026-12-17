@@ -14341,3 +14341,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ・既知の限界: 2026-12-15 の節（run 20261215-080801）のとおり。
 - Notes: 統合ブランチ `feature/scene-launcher` は、分岐点（733fb014b）の後に、このタスクが変えたファイルのうち 8 つを変えている。`git merge-tree` で数えると、`Game/Debug/EngineStatsImGuiView.cpp`（3 か所）・`Game/Debug/EngineStatsImGuiView.h`（1）・`Library/Core/CMakeLists.txt`（2）・`Library/Core/Private/Boot/AppLauncher.cpp`（1）・`PROGRESS.md`（1）が両方で書き換わっていて、取り込むときに衝突する（相手は統計の窓のシェーダーの再読み込みの欄・起動前チェックの追加など）。
 - U16 上書きを始める Seq を release・読み直しを acquire にし、上書きを見つけた読み手も最後に捨てた区間の終了時刻で数える: 着地(直し 0 回)
+- U17 Perfetto に出るプロセスの名前と metadata の source を日本語にする: 着地(直し 0 回)
