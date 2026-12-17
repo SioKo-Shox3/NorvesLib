@@ -3170,6 +3170,11 @@ namespace NorvesLib::Core::Engine
 #if NORVES_ENABLE_STATS
         const int64_t frameStatsStartTicks = Debug::FrameTimeline::NowTicks();
         GEngine->GetRenderWorld().BeginFrameStats(GEngine->GetFrameCount(), frameStatsStartTicks);
+        // Tick の開始時に読み込み中なら、途中で完了しても読み込み処理を含むため、ヒッチ判定から除く。
+        if (!GEngine->GetDeterministicCapture().IsSceneReady())
+        {
+            GEngine->GetRenderWorld().AddFrameStatsFlags(NorvesLib::Debug::FrameStatsFlags::SuppressLoading);
+        }
         uint32_t frameStatsFlags = 0u;
 
         auto &statsManager = Debug::StatsManager::Get();
