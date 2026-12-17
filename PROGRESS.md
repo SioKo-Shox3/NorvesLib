@@ -17247,3 +17247,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 資産の記録が骨格の読み込みの結果を自分で持つ: 着地(直し 0 回)
 - U5 ビューア専用の骨格の runtime で試行のマニフェストから読む: 着地(直し 0 回)
 - U4 試行のマニフェストから静的モデルを同期に読む: 着地(直し 0 回)
+- U8 資産 1 本を新しい版に差し替え、状態を引き継ぐ: 着地(直し 0 回)
