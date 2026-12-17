@@ -43,31 +43,7 @@ namespace Game::Gameplay::Audio
                 return std::clamp(radiusM * amplitude, FLT_TRUE_MIN, referenceM);
             }
 
-            float low = referenceM;
-            float high = Core::Scene::kAcousticDistanceMaxM;
-            if (Core::Scene::ComputeAcousticDistanceGainDb(referenceM, high) >= targetDb)
-            {
-                return high;
-            }
-
-            // 幾何平均で対数距離を二分し、利得が目標以上になる最も遠い点を下端に残す。
-            for (int i = 0; i < 40; ++i)
-            {
-                const float mid = static_cast<float>(std::sqrt(static_cast<double>(low) * high));
-                if (mid == low || mid == high)
-                {
-                    break;
-                }
-                if (Core::Scene::ComputeAcousticDistanceGainDb(referenceM, mid) >= targetDb)
-                {
-                    low = mid;
-                }
-                else
-                {
-                    high = mid;
-                }
-            }
-            return low;
+            return Core::Scene::ComputeAcousticDistanceForGainDb(referenceM, targetDb);
         }
 
         Core::Scene::ColliderHandle FindSourceCollider(const Core::Entity& entity, bool bIsSource)

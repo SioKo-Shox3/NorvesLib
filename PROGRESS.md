@@ -17138,3 +17138,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 判断: 音の出来事の寿命は既定 1 秒(列の TTL と同じ)。同梱のバンクに `noise_radius` を持つ音はまだ無いので、今は AI へ何も届かない。足音の地表の名前は `FootstepSet` を使うので、`Surfaces.json` の concrete・metal・water・wood は `Footsteps.json` に音が無く default の音になる。
 - Notes: リスナーの除外の Game の側(`ListenerOcclusionFilter`・`GameAudioInputs` の登録)は前の実行枠で仕上がったまま取り込めなかったため、同じ差分を当て直して取り込んだ(差分は同一、ビルドを取り直した)。
 - Notes: 要起票: AI の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は、候補を探す半径のために `InverseClamped` の式とその逆算を直に持ち、`AcousticDistance.h` の関数を通らない(done-when (4) の「別の式が残っていれば同じ関数を呼ぶ形へ直す」に当たるが、AI のファイルはこのタスクの paths の外)。
+- U9 AI の聴覚の候補探索の半径と音の出来事の換算を、共通の距離の関数と逆算で求める: 着地(直し 0 回)
