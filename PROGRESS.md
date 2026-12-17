@@ -17442,3 +17442,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: `Engine::ApplyDisplaySettings` は呼ばれるたびに設定の倍率を RenderWorld へ渡すので、シーンが自分で倍率を替えた後に表示の設定を当て直すと設定の倍率に戻る(今の Game は ApplyDisplaySettings を呼んでいない)。`DisplaySettings.h` の `bVSync`・`RenderScale` の「現在は値の保持のみ」のコメントは paths の外なので直していない。VSync だけを替えたとき、スワップチェーンは窓の今の大きさで作り直され、Coordinator の大きさとの違いは次のフレームの present の確かめで拾う。
 - U5 表示設定の適用で窓を動かした後のクライアントの実寸を、同じフレームの RenderWorld へ渡す: 着地(直し 0 回)
 - U6 倍率の保留を最後の値で上書きし、同じ値かどうかは BeginFrame で反映済みの値とだけ比べる: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 2(run-id: 20261217-070721)
+- Done: 評価の指摘 2 件を直した。(1) `Engine::ApplyDisplaySettings` は、窓の操作の後に `GetClientSize` でクライアントの実寸を取り、同じフレームの `RenderWorld::Resize` に渡す。窓の大きさ・VSync・倍率を一緒に替えても、同じフレームの `BeginFrame` で 1 つの要求にまとまり、作り直しは 1 回で、最初のフレームから新しい大きさに倍率を掛けた内部解像度になる(1280×720 から 640×360・倍率 0.5 なら 320×180)。(2) 初期化後の `RenderWorld::SetRenderScale` は、最後に頼んだ値との比較をやめ、保留を毎回最後の値で上書きする。同じ値かどうかは `BeginFrame` で反映済みの値との差(0.0001 未満)だけで決めるので、反映済みの値に戻す最後の要求が捨てられず、同じ値なら描画の完了を待たない。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE-iter2.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、ウィンドウ表示で `Engine::ApplyDisplaySettings` に窓の大きさ・VSync・RenderScale を一度に替えた設定を渡すと、次のフレームから新しい大きさで描かれ、ぼやけ方(内部解像度)が最初のフレームから最後まで変わらない。RenderScale を元の値のごく近くへ二度続けて替えても、画面は一瞬も止まらない。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 窓の操作に失敗したときも、その時点の実寸を描画へ渡す(次のフレームのメッセージ処理でも同じ値を拾うので、二重には反映しない)。
