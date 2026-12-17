@@ -11304,3 +11304,26 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Component/AnimatorComponent.cpp, Docs/Architecture/AudioFlow.md
 - effort: high
 - from: G16-GR75-REAL-INPUTS-P1
+
+## G19-GR109-TIMELINE-TRACE-P1: `--perf-trace` の成功ログに実際に書き出した秒数を出し、`--perf-timeline` の値が分からないときの警告に実際の状態を出す
+- status: todo
+- done-when:
+  1. `--perf-trace=<path>:<秒数>` の秒数が `FrameTimelineMaxRetentionSeconds`（60 秒）を超えるとき、成功ログ「直近 %.3f 秒」に出す値を `std::min(指定の秒数, FrameTimelineMaxRetentionSeconds)` にする。今は `AppLauncher.cpp` の `WritePerfTraceOnExit` が `options.PerfTraceSeconds` をそのまま出している。一方で書き出す範囲は `FrameTimeline::SetRetentionSeconds` と `ExportRecent` で 60 秒に切り詰められている。
+  2. 指定の秒数が 60 秒を超えるときは、起動時に「60 秒までに切り詰める」という警告を 1 回出す。
+  3. `--perf-timeline=` の値が on でも off でもないとき、警告の文に実際の状態を出す。たとえば `--perf-timeline=off --perf-timeline=invalid` の順なら、警告に「無効のまま」と出す。状態は、その時点の `options.bTimelineEnabled` から有効か無効かを選ぶ。今は警告に常に「有効のまま」と出る。
+  4. 下の verify が終了コード 0 で終わる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Boot/AppLauncher.cpp
+- effort: medium
+- from: G19-GR109-TIMELINE-TRACE
+
+## G19-GR109-TIMELINE-TRACE-P2: 統計の画面で同じ秒に 2 回書き出しても、前の Chrome trace を上書きしない
+- status: todo
+- done-when:
+  1. `EngineStatsImGuiView::ExportRecentTimeline` が書き出し先を決めるとき、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば、別の名前にする。たとえば `-2`、`-3` のような番号を付け足すか、ミリ秒を足す。同じ秒に 2 回押しても、1 回目の JSON は残る。今は名前が秒までの時刻だけなので、`ChromeTraceWriter` の `WriteTextFile` が `std::ios::trunc` で上書きする。
+  2. 画面とログに出すパスは、実際に書いたファイルの名前にする。
+  3. 下の verify が終了コード 0 で終わる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
+- effort: medium
+- from: G19-GR109-TIMELINE-TRACE
