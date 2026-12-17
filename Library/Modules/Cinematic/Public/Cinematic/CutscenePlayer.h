@@ -54,7 +54,7 @@ namespace NorvesLib::Modules::Cinematic
         bool Resume();
         /// 再生中または一時停止中に、イベントを送らず指定時刻の状態を反映する。
         bool Seek(TimelineTick tick);
-        /// 終端の状態を書いてから、onSkip=run のイベントと音を経路の順に一度ずつ送る。
+        /// 終端の状態を書いてから、onSkip=run のイベントは最後に通った順に、音は最初に通った順に 1 回ずつ送る。
         /// 終端に届かなければ何も送らずに中断する。準備中なら実行を予約する。
         bool Skip();
         /// 活動中の再生を中断する。ホストの処理中は安全に返却できるまで保留する。
@@ -90,7 +90,8 @@ namespace NorvesLib::Modules::Cinematic
         TimelineTick ConsumeTicks(float unscaledDeltaSeconds);
         /// 区間内のイベントを送り、到達した時刻の状態を反映する。
         void Advance(TimelineTick budget);
-        /// 寿命のキーを反映して終端の状態を書き、onSkip=run のイベントと音を経路の順に一度ずつ送って Skipped で終える。
+        /// 寿命のキーを反映して終端の状態を書く。
+        /// onSkip=run のイベントは最後に通った順に、音は最初に通った順に 1 回ずつ送り、Skipped で終える。
         /// 終端に届かなければ何も送らずに Aborted で終える。
         void RunSkip();
         /// 現在の時刻を評価してホストに書き込む。

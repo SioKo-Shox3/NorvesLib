@@ -30,8 +30,9 @@ namespace NorvesLib::Modules::Cinematic
                                                 TimelineTick& outTargetTick);
 
     /// position から経路をたどり、ホストには何も送らずに項目を経路順で outItems に集める。
-    /// 寿命のキーは通るたびに、onSkip=run のイベントと音は項目ごとに一度だけ集める。
-    /// イベントによる状態の変更は後続の分岐のために控え、実際の送信は終端の状態を書いた後に行う。
+    /// 寿命のキーは通るたびに加える。onSkip=run のイベントは最後に通った位置に、音は最初に通った位置に 1 回ずつ残す。
+    /// onSkip=run のイベントを通るたびにホストに問い合わせ、仮の値が得られたら後続の分岐で使う控えを更新する。
+    /// イベントと音は終端の状態を書いた後に送る。
     /// 経路が輪になるか再ジャンプの上限を超えたら、outItems を空にして false を返す。
     [[nodiscard]] bool CollectCutsceneSkipPath(const Timeline& timeline, TimelineTick position, const ICutsceneHost& host,
                                                ICutsceneBranchResolver* resolver, Container::VariableArray<TimelineEventRef>& outItems);

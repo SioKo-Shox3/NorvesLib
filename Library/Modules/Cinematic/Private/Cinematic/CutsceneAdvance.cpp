@@ -2,6 +2,8 @@
 #include "Cinematic/CutsceneAdvance.h"
 #include "Cinematic/ActorBinding.h"
 #include "Cinematic/TimelineEvaluator.h"
+#include "Container/List.h"
+#include "Container/UnorderedMap.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
 #include <limits>
@@ -129,7 +131,9 @@ namespace NorvesLib::Modules::Cinematic
         {
             return TryReadOverride(overrides, key, outValue);
         };
-        // 新しいイベントを集めたら輪の判定だけをやり直し、収集済みの印と再ジャンプの回数は引き継ぐ。
+        // 同じイベントに戻ったとき、その項目だけを末尾に移せるように位置を覚えておく。
+        Container::List<TimelineEventRef> items;
+        Container::UnorderedMap<const TimelineEvent*, Container::List<TimelineEventRef>::iterator> eventPositions;
         TrackVisitMarks controlsSinceEvent;
         Container::VariableArray<TimelineEventRef> refs;
         uint32_t repeatJumps = 0;
@@ -148,7 +152,7 @@ namespace NorvesLib::Modules::Cinematic
                 // 再訪した寿命のキーも、通し再生と同じ順で反映する。
                 if (ref.Kind == TimelineTrackKind::Lifecycle)
                 {
-                    outItems.push_back(ref);
+                    items.push_back(ref);
                     continue;
                 }
 
@@ -157,12 +161,39 @@ namespace NorvesLib::Modules::Cinematic
                 switch (ref.Kind)
                 {
                 case TimelineTrackKind::Event:
-                    if (track.Event.Events[ref.ItemIndex].OnSkip != TimelineOnSkip::Run)
+                {
+                    const auto& event = track.Event.Events[ref.ItemIndex];
+                    if (event.OnSkip != TimelineOnSkip::Run)
                     {
                         continue;
                     }
-                    itemCount = track.Event.Events.size();
-                    break;
+                    auto [entry, bFirstVisit] = eventPositions.try_emplace(&event);
+                    if (bFirstVisit)
+                    {
+                        entry->second = items.insert(items.end(), ref);
+                    }
+                    else
+                    {
+                        items.splice(items.end(), items, entry->second);
+                    }
+
+                    // 同じイベントでも、前回から別の書き込みを挟むと後続の分岐が読む値が変わる。
+                    bool bStateChanged = false;
+                    Container::String key;
+                    Container::String value;
+                    if (host.TryPreviewStateEvent(event, readOverride, key, value))
+                    {
+                        auto [current, bInserted] = overrides.try_emplace(key);
+                        bStateChanged = bInserted || current->second != value;
+                        current->second = value;
+                    }
+                    // 初回か仮の値が変わったときだけ輪の判定をやり直し、再ジャンプの回数は引き継ぐ。
+                    if (bFirstVisit || bStateChanged)
+                    {
+                        controlsSinceEvent.clear();
+                    }
+                    continue;
+                }
                 case TimelineTrackKind::Audio:
                     if (track.Audio.Cues[ref.ItemIndex].OnSkip != TimelineOnSkip::Run)
                     {
@@ -175,22 +206,12 @@ namespace NorvesLib::Modules::Cinematic
                 }
 
                 auto& mark = GetVisitMark(marks, timeline.Tracks.size(), ref, itemCount);
-                if (ref.Kind != TimelineTrackKind::Control)
+                if (ref.Kind == TimelineTrackKind::Audio)
                 {
                     if (mark == Unseen)
                     {
                         mark = Processed;
-                        outItems.push_back(ref);
-                        if (ref.Kind == TimelineTrackKind::Event)
-                        {
-                            controlsSinceEvent.clear();
-                            Container::String key;
-                            Container::String value;
-                            if (host.TryPreviewStateEvent(track.Event.Events[ref.ItemIndex], readOverride, key, value))
-                            {
-                                overrides.insert_or_assign(key, value);
-                            }
-                        }
+                        items.push_back(ref);
                     }
                     continue;
                 }
@@ -227,6 +248,7 @@ namespace NorvesLib::Modules::Cinematic
                 }
             }
         } while (jumped);
+        outItems.assign(items.begin(), items.end());
         return true;
     }
 
