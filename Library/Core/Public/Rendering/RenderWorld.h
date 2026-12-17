@@ -500,6 +500,10 @@ namespace NorvesLib::Core::Rendering
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
+        /**
+         * @brief 前回の呼び出し後に GPU 時間が届いたフレームの区間を履歴から返す。GameThread から呼ぶ。
+         * 履歴（300 フレーム）から押し出された未読のフレームは返らない。同じフレームの同名の区間は合計して 1 件にまとめる。
+         */
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
@@ -705,9 +709,11 @@ namespace NorvesLib::Core::Rendering
             uint32_t WaitedFrames = 0u;
         };
 
-        /** @brief ヒッチを報告し、タイムラインを切り出したか返す。snapshotFrames が 0 ならログだけに残す。 */
-        bool ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
-                         uint32_t snapshotFrames = 0u);
+        /** @brief ヒッチの 2 フレーム前から最新のフレームまでを切り出す件数を、タイムラインの上限内で求める。 */
+        static uint32_t ComputeHitchSnapshotFrames(uint64_t latestFrameNumber, uint64_t hitchFrameNumber);
+        /** @brief ヒッチを報告する。タイムラインが有効なら直近 snapshotFrames フレームから上位区間を集計する。 */
+        void ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+                         uint32_t snapshotFrames);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
 #endif
@@ -734,7 +740,8 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
-        Detail::GPUTimingMailbox m_UnreadGPUTimings;
+        /** @brief GPU 時間をまだ返していない最初の描画パケットの番号 */
+        uint64_t m_NextUnreadGPURenderFrameNumber = 0u;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
         bool m_bFrameStatsOpen = false;

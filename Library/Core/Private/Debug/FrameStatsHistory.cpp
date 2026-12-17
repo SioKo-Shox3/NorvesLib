@@ -12,6 +12,12 @@ namespace NorvesLib::Debug
 {
     using Core::Container::VariableArray;
 
+    float FrameMsWithoutDiagnostics(float frameMs, float diagnosticOverheadMs)
+    {
+        return std::isfinite(diagnosticOverheadMs) && diagnosticOverheadMs > 0.0f
+            ? frameMs - diagnosticOverheadMs : frameMs;
+    }
+
     void FrameStatsHistory::Reset()
     {
         m_NextIndex = 0u;
@@ -76,6 +82,11 @@ namespace NorvesLib::Debug
         return m_Count;
     }
 
+    const FrameStatsRecord& FrameStatsHistory::GetFromOldest(uint32_t index) const
+    {
+        return m_Frames[IndexFromNewest(m_Count - 1u - index)];
+    }
+
     uint32_t FrameStatsHistory::InternPassName(const char* name)
     {
         constexpr uint32_t MaxPassNames = 1024u;
@@ -135,13 +146,9 @@ namespace NorvesLib::Debug
         m_DroppedRenderFrameTimingCount += droppedRenderFrameTimings;
     }
 
-    FrameStatsPercentiles FrameStatsHistory::ComputePercentiles(VariableArray<float>& values)
+    template<typename TResult, typename TValue>
+    static TResult ComputeNearestRankPercentiles(VariableArray<TValue>& values)
     {
-        values.erase(std::remove_if(values.begin(), values.end(), [](float value)
-        {
-            return !std::isfinite(value);
-        }), values.end());
-
         if (values.empty())
         {
             return {};
@@ -157,6 +164,15 @@ namespace NorvesLib::Debug
         return {percentile(50u), percentile(95u), percentile(99u), static_cast<uint32_t>(values.size())};
     }
 
+    FrameStatsPercentiles FrameStatsHistory::ComputePercentiles(VariableArray<float>& values)
+    {
+        values.erase(std::remove_if(values.begin(), values.end(), [](float value)
+        {
+            return !std::isfinite(value);
+        }), values.end());
+        return ComputeNearestRankPercentiles<FrameStatsPercentiles>(values);
+    }
+
     void FrameStatsHistory::BuildSnapshot(FrameStatsHistorySnapshot& outSnapshot) const
     {
         outSnapshot.Frames.resize(m_Count);
@@ -168,24 +184,29 @@ namespace NorvesLib::Debug
         VariableArray<float> gameThreadMs;
         VariableArray<float> renderThreadMs;
         VariableArray<float> gpuMs;
+        VariableArray<uint64_t> drawCallCounts;
+        VariableArray<uint64_t> videoMemoryUsedBytes;
         VariableArray<VariableArray<float>> passTimes(m_PassNames.size());
         frameMs.reserve(m_Count);
         gameThreadMs.reserve(m_Count);
         renderThreadMs.reserve(m_Count);
         gpuMs.reserve(m_Count);
+        drawCallCounts.reserve(m_Count);
+        videoMemoryUsedBytes.reserve(m_Count);
 
         for (uint32_t index = 0u; index < m_Count; ++index)
         {
-            const FrameStatsRecord& record = m_Frames[IndexFromNewest(m_Count - 1u - index)];
+            const FrameStatsRecord& record = GetFromOldest(index);
             outSnapshot.Frames[index] = record;
             if ((record.Flags & FrameStatsFlags::SuppressMask) != 0u)
             {
                 continue;
             }
 
-            if (record.bFrameMsValid)
+            if (record.bFrameMsValid && std::isfinite(record.FrameMs))
             {
-                frameMs.push_back(record.FrameMs);
+                const float adjustedMs = FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
+                frameMs.push_back(std::max(adjustedMs, 0.0f));
             }
             if (record.bGameThreadMsValid)
             {
@@ -194,6 +215,11 @@ namespace NorvesLib::Debug
             if (record.bRenderThreadMsValid)
             {
                 renderThreadMs.push_back(record.RenderThreadMs);
+                drawCallCounts.push_back(record.DrawCallCount);
+            }
+            if (record.bVideoMemoryValid)
+            {
+                videoMemoryUsedBytes.push_back(record.VideoMemoryUsedBytes);
             }
             if (record.bGPUMsValid)
             {
@@ -213,6 +239,8 @@ namespace NorvesLib::Debug
         outSnapshot.GameThreadMs = ComputePercentiles(gameThreadMs);
         outSnapshot.RenderThreadMs = ComputePercentiles(renderThreadMs);
         outSnapshot.GPUMs = ComputePercentiles(gpuMs);
+        outSnapshot.DrawCallCount = ComputeNearestRankPercentiles<FrameStatsCountPercentiles>(drawCallCounts);
+        outSnapshot.VideoMemoryUsedBytes = ComputeNearestRankPercentiles<FrameStatsCountPercentiles>(videoMemoryUsedBytes);
         outSnapshot.Passes.clear();
         for (size_t index = 0u; index < passTimes.size(); ++index)
         {

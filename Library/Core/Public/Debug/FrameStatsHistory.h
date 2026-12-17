@@ -20,8 +20,6 @@ namespace NorvesLib::Debug
         inline constexpr uint32_t SuppressStartup = 1u << 0;
         /** @brief ロード中やシーンの組み立て中のフレームを除く */
         inline constexpr uint32_t SuppressLoading = 1u << 1;
-        /** @brief ヒッチの書き出し用にタイムラインを切り出したフレームを除く */
-        inline constexpr uint32_t SuppressHitchDump = 1u << 2;
         /** @brief 呼び出し側が指定したフレームを除く */
         inline constexpr uint32_t SuppressExplicit = 1u << 3;
         /** @brief 除外の判定に使うビットの範囲 */
@@ -41,6 +39,9 @@ namespace NorvesLib::Debug
         float GPUMs = 0.0f;
     };
 
+    /** @brief フレーム時間からヒッチの報告時間を引く。負または非有限の報告時間は 0 とみなす */
+    float FrameMsWithoutDiagnostics(float frameMs, float diagnosticOverheadMs);
+
     /** @brief GameThread の 1 フレームに対応する計測値 */
     struct FrameStatsRecord
     {
@@ -52,6 +53,8 @@ namespace NorvesLib::Debug
         bool bHasRenderFrame = false;
         /** @brief Tick の入口から次の入口までの時間（ミリ秒） */
         float FrameMs = 0.0f;
+        /** @brief このフレームの GameThread でヒッチの報告（タイムラインの切り出し・上位区間の集計・ログ・書き出しの依頼）にかかった時間（ミリ秒）。FrameMs に含まれる */
+        float DiagnosticOverheadMs = 0.0f;
         /** @brief 次の Tick が始まり、FrameMs が確定したか */
         bool bFrameMsValid = false;
         /** @brief GameThread の処理時間（ミリ秒） */
@@ -91,6 +94,19 @@ namespace NorvesLib::Debug
         uint32_t SampleCount = 0u;
     };
 
+    /** @brief 件数やバイト数を整数のまま集計した分位点。標本がなければ全項目が 0 */
+    struct FrameStatsCountPercentiles
+    {
+        /** @brief 50 パーセンタイル */
+        uint64_t P50 = 0u;
+        /** @brief 95 パーセンタイル */
+        uint64_t P95 = 0u;
+        /** @brief 99 パーセンタイル */
+        uint64_t P99 = 0u;
+        /** @brief 計算に使った標本の数 */
+        uint32_t SampleCount = 0u;
+    };
+
     /** @brief 1 つのパスの集計結果 */
     struct FrameStatsPassSummary
     {
@@ -107,7 +123,7 @@ namespace NorvesLib::Debug
         Core::Container::VariableArray<FrameStatsRecord> Frames;
         /** @brief FrameStatsPassSample の NameIndex に対応するパス名の表 */
         Core::Container::VariableArray<Core::Container::String> PassNames;
-        /** @brief Tick の間隔の分位点（ミリ秒） */
+        /** @brief ヒッチの報告時間を引いた Tick の間隔の分位点（ミリ秒） */
         FrameStatsPercentiles FrameMs;
         /** @brief GameThread の処理時間の分位点（ミリ秒） */
         FrameStatsPercentiles GameThreadMs;
@@ -115,6 +131,10 @@ namespace NorvesLib::Debug
         FrameStatsPercentiles RenderThreadMs;
         /** @brief フレーム全体の GPU 時間の分位点（ミリ秒） */
         FrameStatsPercentiles GPUMs;
+        /** @brief 描画呼び出し回数の分位点 */
+        FrameStatsCountPercentiles DrawCallCount;
+        /** @brief ビデオメモリ使用量の分位点（バイト） */
+        FrameStatsCountPercentiles VideoMemoryUsedBytes;
         /** @brief 標本のあるパスを GPU 時間の P95 が大きい順に並べた一覧 */
         Core::Container::VariableArray<FrameStatsPassSummary> Passes;
         /** @brief GPU 計測の Mailbox が溢れて捨てたフレーム数の累計 */
@@ -139,6 +159,8 @@ namespace NorvesLib::Debug
         FrameStatsRecord* GetNewest();
         /** @brief 履歴に残っているフレーム数を返す */
         uint32_t GetCount() const;
+        /** @brief 最古の記録を 0 として、GetCount() 未満の添字で記録を参照する */
+        const FrameStatsRecord& GetFromOldest(uint32_t index) const;
         /** @brief パス名を登録して同名なら同じ番号を返す。1024 件を超える新規名には UINT32_MAX を返し、一度だけ警告する */
         uint32_t InternPassName(const char* name);
         /** @brief InternPassName で登録したパス名を返す。番号が範囲外なら nullptr を返す */

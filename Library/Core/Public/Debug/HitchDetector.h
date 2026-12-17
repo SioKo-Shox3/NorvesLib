@@ -49,6 +49,8 @@ namespace NorvesLib::Debug
         float FrameMs = 0.0f;
         /** @brief FrameStatsFlags の除外の印と原因のラベルの組み合わせ */
         uint32_t Flags = 0u;
+        /** @brief このフレームの GameThread でヒッチの報告（タイムラインの切り出し・上位区間の集計・ログ・書き出しの依頼）にかかった時間（ミリ秒）。FrameMs に含まれる */
+        float DiagnosticOverheadMs = 0.0f;
     };
 
     /** @brief 1 フレームのヒッチ判定結果 */
@@ -58,7 +60,7 @@ namespace NorvesLib::Debug
         bool bHitch = false;
         /** @brief 起動直後または除外の印によりヒッチとして数えなかったか */
         bool bSuppressed = false;
-        /** @brief フレーム時間が正の有限値だったか */
+        /** @brief 報告時間を引いたフレーム時間が正の有限値だったか */
         bool bEvaluated = false;
         /** @brief 判定に使った閾値（ミリ秒）。比較しなかった場合は 0 */
         float ThresholdMs = 0.0f;

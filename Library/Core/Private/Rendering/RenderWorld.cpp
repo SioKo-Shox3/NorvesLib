@@ -159,9 +159,12 @@ namespace NorvesLib::Core::Rendering
         if (!m_PendingHitches.empty())
         {
             CollectCompletedFrameTimings();
+            const auto* newest = m_FrameStatsHistory.GetNewest();
             for (const auto& hitch : m_PendingHitches)
             {
-                ReportHitch(hitch, m_FrameStatsHistory.FindFrame(hitch.FrameNumber));
+                const uint64_t latestFrameNumber = newest ? newest->FrameNumber : hitch.FrameNumber;
+                ReportHitch(hitch, m_FrameStatsHistory.FindFrame(hitch.FrameNumber),
+                            ComputeHitchSnapshotFrames(latestFrameNumber, hitch.FrameNumber));
             }
             m_PendingHitches.clear();
         }
@@ -756,7 +759,7 @@ namespace NorvesLib::Core::Rendering
     {
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
-        m_UnreadGPUTimings.Clear();
+        m_NextUnreadGPURenderFrameNumber = 0u;
         m_UnreadDroppedGPUFrameCount = 0u;
         m_PreviousFrameStartTicks = 0;
         m_bFrameStatsOpen = false;
@@ -770,26 +773,40 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        using NorvesLib::Debug::FrameTimeline;
+        const auto ticksToMs = [](int64_t ticks)
+        {
+            return static_cast<float>(static_cast<double>(ticks) * 1000.0 / static_cast<double>(FrameTimeline::TicksPerSecond()));
+        };
         if (m_bFrameStatsOpen && nowTicks > m_PreviousFrameStartTicks)
         {
             auto* previous = m_FrameStatsHistory.GetNewest();
-            previous->FrameMs = static_cast<float>(
-                static_cast<double>(nowTicks - m_PreviousFrameStartTicks) * 1000.0 /
-                static_cast<double>(NorvesLib::Debug::FrameTimeline::TicksPerSecond()));
+            previous->FrameMs = ticksToMs(nowTicks - m_PreviousFrameStartTicks);
             previous->bFrameMsValid = true;
         }
 
         CollectCompletedFrameTimings();
 
+        // タイムラインはまだ前フレームだが、報告にかかる時間は今回の Tick に含まれる。
+        const uint64_t latestFrameNumber = frameNumber > 0u ? frameNumber - 1u : 0u;
+        int64_t diagnosticTicks = 0;
+        const auto reportAndMeasure = [&](const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* frame)
+        {
+            const int64_t startTicks = FrameTimeline::NowTicks();
+            ReportHitch(hitch, frame, ComputeHitchSnapshotFrames(latestFrameNumber, hitch.FrameNumber));
+            diagnosticTicks += FrameTimeline::NowTicks() - startTicks;
+        };
+
         if (const auto* previous = m_FrameStatsHistory.GetNewest(); previous && previous->bFrameMsValid)
         {
-            const auto result = m_HitchDetector.Evaluate({previous->FrameNumber, previous->FrameMs, previous->Flags});
+            const auto result = m_HitchDetector.Evaluate({previous->FrameNumber, previous->FrameMs, previous->Flags,
+                                                          previous->DiagnosticOverheadMs});
             if (result.bHitch)
             {
                 if (m_PendingHitches.size() >= 8u)
                 {
                     const auto& oldest = m_PendingHitches.front();
-                    ReportHitch(oldest, m_FrameStatsHistory.FindFrame(oldest.FrameNumber));
+                    reportAndMeasure(oldest, m_FrameStatsHistory.FindFrame(oldest.FrameNumber));
                     m_PendingHitches.erase(m_PendingHitches.begin());
                 }
                 m_PendingHitches.push_back({previous->FrameNumber, previous->FrameMs,
@@ -797,7 +814,6 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        bool bCapturedTimeline = false;
         for (auto it = m_PendingHitches.begin(); it != m_PendingHitches.end();)
         {
             ++it->WaitedFrames;
@@ -813,19 +829,12 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
-            // タイムラインはまだ前フレーム。ヒッチの 2 フレーム前から、結果を待った期間も含めて切り出す。
-            const uint64_t delay = frameNumber > it->FrameNumber ? frameNumber - 1u - it->FrameNumber : 0u;
-            const uint32_t snapshotFrames = 3u + static_cast<uint32_t>(
-                std::min<uint64_t>(delay, NorvesLib::Debug::FrameTimelineDefaultFrameWindow - 3u));
-            bCapturedTimeline |= ReportHitch(*it, frame, snapshotFrames);
+            reportAndMeasure(*it, frame);
             it = m_PendingHitches.erase(it);
         }
 
         auto& record = m_FrameStatsHistory.PushFrame(frameNumber);
-        if (bCapturedTimeline)
-        {
-            record.Flags |= NorvesLib::Debug::FrameStatsFlags::SuppressHitchDump;
-        }
+        record.DiagnosticOverheadMs = ticksToMs(diagnosticTicks);
         if (m_RecordedFrameCount < m_StartupSuppressionFrameCount)
         {
             record.Flags |= NorvesLib::Debug::FrameStatsFlags::SuppressStartup;
@@ -845,7 +854,13 @@ namespace NorvesLib::Core::Rendering
         m_bFrameStatsOpen = true;
     }
 
-    bool RenderWorld::ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+    uint32_t RenderWorld::ComputeHitchSnapshotFrames(uint64_t latestFrameNumber, uint64_t hitchFrameNumber)
+    {
+        const uint64_t delay = latestFrameNumber > hitchFrameNumber ? latestFrameNumber - hitchFrameNumber : 0u;
+        return 3u + static_cast<uint32_t>(std::min<uint64_t>(delay, NorvesLib::Debug::FrameTimelineDefaultFrameWindow - 3u));
+    }
+
+    void RenderWorld::ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
                                   uint32_t snapshotFrames)
     {
         NorvesLib::Debug::HitchReport report;
@@ -874,24 +889,18 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        bool bCapturedTimeline = false;
-        if (snapshotFrames > 0u)
+        auto& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
+        if (timeline.IsEnabled())
         {
-            auto& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
-            if (timeline.IsEnabled())
+            NorvesLib::Debug::FrameTimelineSnapshot snapshot;
+            timeline.Snapshot(NorvesLib::Debug::FrameTimelineRange::LastFrames(snapshotFrames), snapshot);
+            NorvesLib::Debug::CollectTopHitchScopes(snapshot, hitch.FrameNumber, 5u, report.TopScopes);
+            if (m_HitchDumpWriter.IsRunning())
             {
-                NorvesLib::Debug::FrameTimelineSnapshot snapshot;
-                timeline.Snapshot(NorvesLib::Debug::FrameTimelineRange::LastFrames(snapshotFrames), snapshot);
-                bCapturedTimeline = true;
-                NorvesLib::Debug::CollectTopHitchScopes(snapshot, hitch.FrameNumber, 5u, report.TopScopes);
-                if (m_HitchDumpWriter.IsRunning())
-                {
-                    m_HitchDumpWriter.Enqueue(hitch.FrameNumber, std::move(snapshot), &report.DumpPath);
-                }
+                m_HitchDumpWriter.Enqueue(hitch.FrameNumber, std::move(snapshot), &report.DumpPath);
             }
         }
         NorvesLib::Debug::LogHitchReport(report);
-        return bCapturedTimeline;
     }
 
     void RenderWorld::AddFrameStatsFlags(uint32_t flags)
@@ -965,8 +974,6 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // 既存の API には履歴に入らなかった結果も渡す。未読分の容量超過は履歴の破棄数に含めない。
-        m_UnreadGPUTimings.Append(gpuTimings);
         m_UnreadDroppedGPUFrameCount += droppedGPUFrames;
 
         Container::VariableArray<RenderFrameCPUTiming> renderTimings;
@@ -998,8 +1005,31 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         CollectCompletedFrameTimings();
-        m_UnreadGPUTimings.Consume(outTimings, outDroppedFrameCount);
-        outDroppedFrameCount += m_UnreadDroppedGPUFrameCount;
+        outTimings.clear();
+        for (uint32_t index = 0u; index < m_FrameStatsHistory.GetCount(); ++index)
+        {
+            const auto& record = m_FrameStatsHistory.GetFromOldest(index);
+            if (!record.bHasRenderFrame || record.RenderFrameNumber < m_NextUnreadGPURenderFrameNumber ||
+                (!record.bGPUMsValid && record.Passes.empty()))
+            {
+                continue;
+            }
+
+            if (record.bGPUMsValid)
+            {
+                outTimings.push_back({record.RenderFrameNumber, FrameGPUScopeName, record.GPUMs, true});
+            }
+            for (const auto& sample : record.Passes)
+            {
+                if (const auto* name = m_FrameStatsHistory.FindPassName(sample.NameIndex))
+                {
+                    outTimings.push_back({record.RenderFrameNumber, *name, sample.GPUMs, true});
+                }
+            }
+            // 結果は描画順に届くため、返したフレームより前の未着分は待たない。
+            m_NextUnreadGPURenderFrameNumber = record.RenderFrameNumber + 1u;
+        }
+        outDroppedFrameCount = m_UnreadDroppedGPUFrameCount;
         m_UnreadDroppedGPUFrameCount = 0u;
         return !outTimings.empty() || outDroppedFrameCount > 0u;
 #else

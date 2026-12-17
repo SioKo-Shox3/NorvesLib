@@ -193,7 +193,8 @@ namespace NorvesLib::Debug
     HitchEvaluation HitchDetector::Evaluate(const HitchFrameInput& frame)
     {
         HitchEvaluation result;
-        if (!std::isfinite(frame.FrameMs) || frame.FrameMs <= 0.0f)
+        const float frameMs = FrameMsWithoutDiagnostics(frame.FrameMs, frame.DiagnosticOverheadMs);
+        if (!std::isfinite(frameMs) || frameMs <= 0.0f)
         {
             return result;
         }
@@ -202,8 +203,7 @@ namespace NorvesLib::Debug
         ++m_EvaluatedFrameCount;
 
         // 起動直後でも、ロード中などの値は中央値に含めない。
-        constexpr uint32_t excludeFromWindow = FrameStatsFlags::SuppressLoading | FrameStatsFlags::SuppressHitchDump |
-                                               FrameStatsFlags::SuppressExplicit;
+        constexpr uint32_t excludeFromWindow = FrameStatsFlags::SuppressLoading | FrameStatsFlags::SuppressExplicit;
         if ((frame.Flags & excludeFromWindow) != 0u)
         {
             result.bSuppressed = true;
@@ -217,7 +217,7 @@ namespace NorvesLib::Debug
             result.BaselineMedianMs = ComputeMedian(m_Window);
             const float budgetMs = m_Settings.FrameBudgetMs > 0.0f ? m_Settings.BudgetScale * m_Settings.FrameBudgetMs : 0.0f;
             result.ThresholdMs = std::max({m_Settings.MedianScale * result.BaselineMedianMs, budgetMs, m_Settings.MinimumMs});
-            result.bHitch = frame.FrameMs > result.ThresholdMs;
+            result.bHitch = frameMs > result.ThresholdMs;
             if (result.bHitch)
             {
                 ++m_HitchCount;
@@ -227,11 +227,11 @@ namespace NorvesLib::Debug
         if (m_Window.size() < m_Settings.WindowFrames)
         {
             m_Window.reserve(m_Settings.WindowFrames);
-            m_Window.push_back(frame.FrameMs);
+            m_Window.push_back(frameMs);
         }
         else
         {
-            m_Window[m_NextIndex] = frame.FrameMs;
+            m_Window[m_NextIndex] = frameMs;
             m_NextIndex = (m_NextIndex + 1u) % m_Settings.WindowFrames;
         }
         return result;
