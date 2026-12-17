@@ -16368,3 +16368,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: モニターが 2 枚あるとき、どのシーンでも、A で開いた窓を B へドラッグして最大化し、A の作業領域を変えて(タスクバーの位置や大きさを変える)から表示先 A の同じ設定を当て直すと、窓が A で最大化したまま現れる。最大化を解くと A の作業領域の中に指定の大きさで戻る。副モニターの上端にだけツールバーを置いたときも、最大化を解いた窓の下端が作業領域からはみ出さない。
 - Next: ランナーの評価者の反証(IWindow の Public API)。
 - Notes: 最大化した窓の移動は `SetWindowPlacement`(`SW_SHOWMAXIMIZED`)で行い、それで窓が移動先へ移らなかったときは、移動先の作業領域を枠の分だけ広げた矩形へ直接動かす。どちらでも移らなければ失敗を返し、次の適用でやり直す。最小化している窓の移動は今までどおり先に元へ戻す。実機での移動の確かめは G19-GR118-RUNTIME-CHECK。
+
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-065232)
+- Done: 実装は足していない。前の回(run-id: 20261217-024429)で入れた直し(最大化した窓を `SW_RESTORE` を呼ばずに指定のモニターへ移す。最大化を解いたときに戻る矩形は、大きさを収めるモニターと同じモニターの作業領域・DPI・`WorkRect` と `MonitorRect` の左上の差で作る)がそのまま残っていることを確かめ、ビルドを取り直した。
+- 証拠: `.harness/runs/20261217-065232/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: 前の回の記録と同じ(モニターが 2 枚あるとき、A で開いた窓を B で最大化し、A の作業領域を変えてから表示先 A の同じ設定を当て直す。B の上端だけにツールバーを置いた場合の戻り先も見る)。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回は完了にした後で評価が成立せず `doing` に戻っていた。作業単位は U19 まですべて取り込み済みで、残りは無い。
