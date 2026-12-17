@@ -17569,3 +17569,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
 - Notes: 前の記録の「要起票: done-when (5) …」は、判断役の判断で RHI の 4 ファイルを範囲に足し、このタスクの中で済ませた。
 - U15 U13 と U14 の差分（確定したフレームだけの 300 件・終了時の書き出し・断った区間の数の返し方）を当て直す: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-215213 の反復 1）
+
+- Done: 評価の指摘 4 件を直した。(a) `FrameStatsHistory` は進行中のフレームの記録を 300 件の外に 1 件だけ持ち、`GetFrameStatsSnapshot()` の記録と分位は、次の `Tick` の入口で時間が確定したフレームだけで作る。進行中の記録が確定した最古のフレームを押し出さない。(b) `HitchDumpWriter::Enqueue` に、書き出しの待ち行列に空きができるまで待つ指定を足し、`RenderWorld::Shutdown` の吐き出しだけで使う。保留のヒッチ（最大 8 件）を全部渡してから書き出しのスレッドを止め、スレッドは止まる前に待ち行列を空にする。実行中に待ち行列が上限（4 件）に達したときは、今までどおり捨てて警告する。(c) 上限（128）のために断った GPU の計測区間の数は、`ICommandList::GetLastDroppedGPUTimestampScopeCount()`（既定は 0。Vulkan は `NORVES_ENABLE_STATS` の中だけ）が、記録を終えた時点の値を返す。`RenderingCoordinator` は RenderThread で、提出に成功した後（提出番号が 0 でないとき）に、そのフレームで提出した全リストの数を足し、1 件以上ならフレーム番号と数を入れた警告を 1 回出す。(d) 完了した結果と一緒に数を返す 2 引数の `ConsumeCompletedGPUTimestampResults`・数の配列・`GPUTimestampDroppedScopeCount`・遅れて届いた数を扱う分岐は消した。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。評価者の再現手順 4 件は、直した後のコードを読んでたどった（16 ms が 297 回と 24 ms が 3 回なら確定した 300 件の p99 は 16 ms。保留 8 件のまま終了しても 8 件とも待ち行列に入る。最後のフレームと、リストごとに回収の時期がずれる場合も、数は提出の直後に足すので合う）。試験は作らず、アプリも起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: `--hitch-dump-dir=<dir>` を付けて長いフレームを続けて起こし、すぐ終了すると、保留していたヒッチの `hitch_frame<N>.json` が全件残る。1 フレームの GPU の計測区間が 128 を超えるシーンでは、そのフレームごとに警告が 1 回出る（終了の直前のフレームでも出る）。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の回に作った差分（U13・U14）は、実行枠が入れ替わって取り込めなかったので、全文を読んで確かめたうえで同じ中身を U15 として当て直した。G19-GR109-GPU-HISTORY-P1 は (c)(d) と同じ範囲で、その (2)「完了の時点で返す」と (3)「遅れて届いた数」は今の作りと合わない（済んだものとして閉じるか、仕分け役が見直す）。終了時に書き出しのスレッドがファイルの書き込みで止まっていると、`Shutdown` も空きを待って止まる（待ちに時間切れは無い）。
