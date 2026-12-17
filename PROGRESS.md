@@ -17289,3 +17289,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: 読み取りが失敗し続ける監視先がある資産は確定するまで焼き直さない（ほかの資産は先に回す）。待ちの上限は設けていない。
 - U29 確定を待つ間に今の監視先が変わったら待つ一覧を捨てて解決し直す: 着地(直し 0 回)
 - U30 台本でカンマを含む値を部分ごとに引用し、仕上げのビルドを確かめる: 着地(直し 0 回)
+
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-124056 の反復 1、判断役の再開後に差し戻し 3 周目の 2 点を直して完了）
+- Done: (a) 監視先の確定を待っている間に、その資産の今の監視先（元のモデル・`.preview.json`・`.import.json`・外部参照）の変更が確定して通知が届いたら、待つパスの一覧を捨てる。次の試行の開始で元を解決し直し、解決し直した監視先だけが `Settled` になるのを待つ。参照から外れたパス（別のプロセスが開いたままの BVH、glTF から外した画像やバッファ）が読めないままでも、参照先を直せば AssetCook が起動する。版と試行の数は、今の監視先がすべて `Settled` になってから進める順序のまま（`AssetPreviewReload.cpp` の `PollChanges`）。(b) `Scripts/CaptureAssetViewer.ps1` の `Format-ViewerArgument` で、値にカンマがあるときはカンマで分けた部分ごとに引用し、空白なしでカンマでつなぐ（`walk,run,idle` → `"walk","run","idle"`）。`CaptureScene.ps1` の「カンマ + 英字」での分割に掛からない。カンマの無い値は今のまま。`SkeletalAssetRuntime.md` の監視の節と台本の節に 1 文ずつ足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（HEAD 18208a3、AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。`pwsh` が無いため台本の構文の検査はしていない（差分を読んで確認）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: (1) `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、隣の `.preview.json` が指す BVH を別のプロセスが書き込み用に開いたまま設定を保存する。その後 `.preview.json` を読める別の BVH に書き換えると、焼き直しが始まり新しいクリップが入る。(2) `Scripts/CaptureAssetViewer.ps1 -Clip 'walk,run,idle'` のようにカンマを含む値で、クリップの選択が 1 つの値として Game に届くか（隣り合う引用の部分を 1 つの引数につなぐ Windows の引数の読み方に頼る）。起動しての確かめは G18-GR101-CHECK で行う。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 待つ一覧を捨てるのは、その資産の監視先の変更が確定して通知が届いたとき（列にいるか・段階を問わない）。参照先が変わらないまま読めないファイルがある間は、今までどおり確定するまで焼き直さない（待ちの上限は設けていない）。
