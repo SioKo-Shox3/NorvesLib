@@ -3,10 +3,12 @@
 
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Delegate/Delegate.h"
+#include "Core/Public/Text/IdentityPool.h"
 #include <cstdint>
 
 namespace NorvesLib::Core::Save
 {
+    class GameStateStore;
     class SaveService;
 } // namespace NorvesLib::Core::Save
 
@@ -36,6 +38,10 @@ namespace Game::Session
     {
         NorvesLib::Core::Container::String InGameScene = "rendering3dtest"; ///< Game/Scenes/SceneCatalog.h のシーン ID
         uint32_t SaveSlot = 0;
+        /// プレイの完了を表す状態のストア（GameStateStore）の bool のキー。
+        /// プレイ中に false から true に変わるとエンディングへ進む。空なら使わない。
+        /// キーは Assets/Data/state_keys.json の台帳に載っている必要がある。
+        NorvesLib::Core::Container::String EndingStateKey;
     };
 
     /// JSON から設定を読み、不正な項目には既定値を使う。ファイル全体を読めなければ false を返す。
@@ -62,11 +68,20 @@ namespace Game::Session
         void BeginNewGame();
         /// 今のスロットの保存内容を適用できたら true を返す。
         bool BeginContinue(NorvesLib::Core::Save::SaveService& service);
+        /// SaveService の受け取り先である GameApplicationHandler::ConsumeSavePayload が適用結果を知らせる。
+        void NotifySavePayloadApplied(bool bApplied);
 
         bool HasStartedPlay() const;
         bool HasReachedEnding() const;
         void MarkEndingReached();
 
+        /// プレイの完了を表すキーを設定する。空なら状態の監視を無効にする。
+        void SetEndingStateKey(const NorvesLib::Core::Container::String& key);
+        /// InGame の Enter で、セーブの適用後の値を変化の判定に使う初期値として覚える。
+        void ArmEndingTrigger(const NorvesLib::Core::Save::GameStateStore& store);
+        /// InGame の Tick で、前回の値が false で今回が true ならエンディングを要求する。
+        void PollEndingTrigger(const NorvesLib::Core::Save::GameStateStore& store);
+        /// プレイ側が進行の完了を伝える入口。InGame の次の更新でエンディングへ進む。
         void RequestEnding();
         /// エンディングの要求があれば、受け取ってフラグを下ろし true を返す。
         bool ConsumeEndingRequest();
@@ -82,10 +97,15 @@ namespace Game::Session
         NorvesLib::Core::Container::String m_SaveDirectory;
         uint32_t m_CurrentSlot = 0;
         bool m_bContinueAvailable = false;
+        bool m_bSavePayloadApplied = false;
         NorvesLib::Core::Delegate<void> m_NewGameReset;
         bool m_bStartedPlay = false;
         bool m_bReachedEnding = false;
         bool m_bEndingRequested = false;
+        NorvesLib::Core::Identity m_EndingStateKey;
+        bool m_bEndingTriggerArmed = false;
+        bool m_bPreviousEndingState = false;
+        bool m_bEndingStateKeyWarned = false;
         EGameFlowConfirm m_PendingConfirm = EGameFlowConfirm::QuitGame;
         bool m_bConfirmPushPending = false;
     };

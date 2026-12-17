@@ -17976,3 +17976,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
 - U6 InGame の GameMode（設定の場面の GameMode を中に持って進め、Esc とパッドの Start で PauseMenu を積む）: 着地(直し 0 回)
 - U8 U7 の結線の差分を当て直してビルドで確かめる（前の作業ツリーから取り込めなかったため）: 着地(直し 0 回)
+- U9 GameSession にセーブの適用の成否とエンディングの入口（状態のキー）を足す: 着地(直し 0 回)

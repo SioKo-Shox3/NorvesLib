@@ -3,15 +3,19 @@
 
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
 #include "Core/Public/Save/SaveSlotStore.h"
 #include "Core/Public/Text/JsonDocument.h"
+#include "Save/ProgressSaveData.h"
 #include "Scenes/SceneCatalog.h"
 #include <utility>
 
 namespace Game::Session
 {
+    using NorvesLib::Core::Container::Span;
     using NorvesLib::Core::Container::String;
+    using NorvesLib::Core::Save::GameStateStore;
     using NorvesLib::Core::Save::SaveLoadStatus;
     using NorvesLib::Core::Save::SaveService;
 
@@ -82,6 +86,20 @@ namespace Game::Session
             LOG_WARNING("GAME_FLOW path=%s saveSlot に有効なスロット番号がないため %u を使います",
                         path.c_str(), out.SaveSlot);
         }
+
+        const auto endingKey = root.FindMember("endingStateKey");
+        if (endingKey.IsValid())
+        {
+            if (endingKey.IsString() && endingKey.AsString().find('\0') == String::npos)
+            {
+                out.EndingStateKey = endingKey.AsString();
+            }
+            else
+            {
+                LOG_WARNING("GAME_FLOW path=%s endingStateKey が文字列でないか NUL を含むため、状態によるエンディングへの移行を無効にします",
+                            path.c_str());
+            }
+        }
         return true;
     }
 
@@ -142,7 +160,21 @@ namespace Game::Session
 
         service.FlushAndWait();
         NorvesLib::Core::Save::SaveSlotStore store(m_SaveDirectory);
-        m_bContinueAvailable = store.LoadSlot(m_CurrentSlot).Status == SaveLoadStatus::Loaded;
+        const auto result = store.LoadSlot(m_CurrentSlot);
+        if (result.Status != SaveLoadStatus::Loaded)
+        {
+            m_bContinueAvailable = false;
+            return false;
+        }
+
+        Game::Save::ProgressSaveData progress;
+        String error;
+        m_bContinueAvailable = Game::Save::FromJson(Span<const uint8_t>(result.PayloadUtf8), progress, &error);
+        if (!m_bContinueAvailable)
+        {
+            LOG_WARNING("GAME_FLOW slot=%u 進行データとして読めないため「つづきから」を表示しません。%s",
+                        m_CurrentSlot, error.c_str());
+        }
         return m_bContinueAvailable;
     }
 
@@ -166,6 +198,7 @@ namespace Game::Session
 
     bool GameSession::BeginContinue(SaveService& service)
     {
+        m_bSavePayloadApplied = false;
         const auto result = service.Load(m_CurrentSlot);
         if (result.Status != SaveLoadStatus::Loaded)
         {
@@ -174,8 +207,20 @@ namespace Game::Session
             return false;
         }
 
+        if (!m_bSavePayloadApplied)
+        {
+            m_bContinueAvailable = false;
+            LOG_WARNING("GAME_FLOW slot=%u セーブの内容を適用できなかったため再開しません", m_CurrentSlot);
+            return false;
+        }
+
         m_bStartedPlay = true;
         return true;
+    }
+
+    void GameSession::NotifySavePayloadApplied(bool bApplied)
+    {
+        m_bSavePayloadApplied = bApplied;
     }
 
     bool GameSession::HasStartedPlay() const
@@ -191,6 +236,51 @@ namespace Game::Session
     void GameSession::MarkEndingReached()
     {
         m_bReachedEnding = true;
+    }
+
+    void GameSession::SetEndingStateKey(const String& key)
+    {
+        const NorvesLib::Core::Identity id(key.c_str());
+        if (m_EndingStateKey != id)
+        {
+            m_EndingStateKey = id;
+            m_bEndingTriggerArmed = false;
+            m_bEndingStateKeyWarned = false;
+        }
+    }
+
+    void GameSession::ArmEndingTrigger(const GameStateStore& store)
+    {
+        m_bPreviousEndingState = false;
+        m_bEndingTriggerArmed = m_EndingStateKey.IsValid() && store.TryGetBool(m_EndingStateKey, m_bPreviousEndingState);
+        if (m_EndingStateKey.IsValid() && !m_bEndingTriggerArmed && !m_bEndingStateKeyWarned)
+        {
+            LOG_WARNING("GAME_FLOW key=%s エンディングのキーが台帳にないか、bool ではありません",
+                        m_EndingStateKey.ToString().c_str());
+            m_bEndingStateKeyWarned = true;
+        }
+    }
+
+    void GameSession::PollEndingTrigger(const GameStateStore& store)
+    {
+        if (!m_bEndingTriggerArmed)
+        {
+            return;
+        }
+
+        bool bCurrent = false;
+        if (!store.TryGetBool(m_EndingStateKey, bCurrent))
+        {
+            // ストアも読み取り失敗を警告するので、次の Enter まで再照会しない。
+            m_bEndingTriggerArmed = false;
+            return;
+        }
+        if (bCurrent && !m_bPreviousEndingState)
+        {
+            RequestEnding();
+            LOG_INFO("GAME_FLOW action=ending_state key=%s", m_EndingStateKey.ToString().c_str());
+        }
+        m_bPreviousEndingState = bCurrent;
     }
 
     void GameSession::RequestEnding()
