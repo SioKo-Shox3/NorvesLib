@@ -1,6 +1,8 @@
 ﻿#include "Cinematic/ICinematicModule.h"
 
 #include "Cinematic/CutsceneScriptBindings.h"
+#include "Engine/Engine.h"
+#include "GameMode/GameModeStateMachine.h"
 
 namespace NorvesLib::Modules::Cinematic
 {
@@ -38,6 +40,25 @@ namespace NorvesLib::Modules::Cinematic
             }
 
             bool Initialize() override { return true; }
+
+            void Tick(float deltaTime) override
+            {
+                (void)deltaTime;
+                if (!m_Engine)
+                {
+                    return;
+                }
+
+                auto* stateMachine = dynamic_cast<Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine());
+                if (!stateMachine || stateMachine->HasPendingTransitions())
+                {
+                    return;
+                }
+
+                // 待ち行列が空なら、開始待ちの要求は Push の処理で Enter まで届かなかったと判断する。
+                m_CutscenePlayback.AbortPendingRequests();
+            }
+
             void Shutdown() override
             {
                 m_ScriptBindingState = {};
