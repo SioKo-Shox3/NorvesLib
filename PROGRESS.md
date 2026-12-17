@@ -17440,3 +17440,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: どのシーンでも、`Engine::ApplyDisplaySettings` で VSync を off にすると次のフレームから present mode が Mailbox か Immediate になり(フレーム時間が表示の周期に縛られなくなる)、on に戻すと FIFO に戻る。RenderScale を 0.5〜1.0 で替えると次のフレームから内部解像度が変わる。同じ値を当て直しても画面は止まらない。Rendering3DTest の `--render-scale` と荒野の `--wasteland-render-scale` は、シーンに入った次のフレームから効く。
 - Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
 - Notes: `Engine::ApplyDisplaySettings` は呼ばれるたびに設定の倍率を RenderWorld へ渡すので、シーンが自分で倍率を替えた後に表示の設定を当て直すと設定の倍率に戻る(今の Game は ApplyDisplaySettings を呼んでいない)。`DisplaySettings.h` の `bVSync`・`RenderScale` の「現在は値の保持のみ」のコメントは paths の外なので直していない。VSync だけを替えたとき、スワップチェーンは窓の今の大きさで作り直され、Coordinator の大きさとの違いは次のフレームの present の確かめで拾う。
+- U5 表示設定の適用で窓を動かした後のクライアントの実寸を、同じフレームの RenderWorld へ渡す: 着地(直し 0 回)

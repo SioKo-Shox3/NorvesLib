@@ -206,7 +206,13 @@ namespace NorvesLib::Core::Engine
             m_bRetryWindowPlacement = !bSuccess;
         }
 
-        // 描画側は次のフレームの始めの静止点でまとめて反映する。同じ値なら何もしない。
+        // 同じフレームの BeginFrame で寸法・VSync・倍率を一度の作り直しで反映できるよう、窓の操作直後の実寸を渡す。
+        int clientWidth = 0;
+        int clientHeight = 0;
+        if (window && window->GetClientSize(clientWidth, clientHeight))
+        {
+            m_RenderWorld.Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+        }
         m_RenderWorld.SetVSync(next.bVSync);
         m_RenderWorld.SetRenderScale(next.RenderScale);
 
