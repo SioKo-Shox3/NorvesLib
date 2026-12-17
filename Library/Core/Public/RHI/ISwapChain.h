@@ -63,10 +63,10 @@ namespace NorvesLib::RHI
         virtual Format GetFormat() const = 0;
 
         /**
-         * @brief presentation surface の color space / transfer を取得
+         * @brief スワップチェーンの提示面の記述を取得
          *
-         * 既存の swapchain 実装とテスト用実装を壊さないため、format から導出可能な
-         * Rec.709 D65 / sRGB の最小記述子を既定値として返します。
+         * 既定の実装は、形式に対応する SDR、scRGB、HDR10 のいずれかの提示面を返します。
+         * 未対応の形式では空の記述を返します。
          */
         virtual PresentationSurfaceDesc GetPresentationSurfaceDesc() const
         {

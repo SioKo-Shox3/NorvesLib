@@ -17558,3 +17558,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 窓の操作に失敗したときも、その時点の実寸を描画へ渡す(次のフレームのメッセージ処理でも同じ値を拾うので、二重には反映しない)。
 
 - G19-GR118-VSYNC-SCALE 要起票: 主窓を最小化し、`OnUpdate` で VSync を切り替えると、復帰前の `BeginFrame` でスワップチェーンの再作成が始まります。`WindowsWindow.cpp:243–253` が最小化前の寸法を保持するため、`VulkanSwapChain.cpp:241–246` の寸法判定では最小化を検出できません。
+- U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
