@@ -17749,3 +17749,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
 - U9 U2・U3 の差分(レビュー済み)を当て直す: 着地(直し 0 回)
+- U4 ティアの型(U1 の差分)を当て直し、quality_tiers.json と表の読み手を足す: 着地(直し 0 回)
