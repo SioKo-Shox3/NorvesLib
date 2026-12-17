@@ -68,15 +68,35 @@ namespace Game::GameModes
         using Context = NorvesLib::Core::GameMode::GameModeContext;
         using String = NorvesLib::Core::Container::String;
 
+        // 設定のパスは元のパスにそれぞれの接尾辞を付けて決まる。
+        struct RootContents
+        {
+            String SourcePath;
+            AssetPreviewFileContent Model;
+            AssetPreviewFileContent ImportSettings;
+            AssetPreviewFileContent BvhSettings;
+
+            bool operator==(const RootContents&) const = default;
+        };
+
         struct WatchedAsset
         {
             AssetPreviewReloadSource Source;
             String Name;
+            // 監視先は試行の開始を待たずに切り替わるので、現在監視している元のパスを別に持つ。
+            String WatchSourcePath;
             NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::WideString> WatchKeys;
             // 元ファイルを読み直す前に、比較の基準が確定するのを待つ監視先。
             NorvesLib::Core::Container::VariableArray<String> SettleWaitPaths;
+            RootContents SettleWaitRoots;
             AssetViewerReloadState State;
             bool bWatchReadyLogged = false;
+
+            void ClearSettleWait()
+            {
+                SettleWaitPaths.clear();
+                SettleWaitRoots = {};
+            }
         };
 
         struct Attempt
@@ -95,6 +115,7 @@ namespace Game::GameModes
         void AddWatchPaths(const AssetPreviewReloadSource& source);
         void LogWatchReady();
         void PollChanges();
+        RootContents QueryRootContents(const String& sourcePath, bool bSkeletal) const;
         bool AreWatchPathsSettled(NorvesLib::Core::Container::Span<const String> paths) const;
         void DeferAttempt();
         void BeginAttempt();

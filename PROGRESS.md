@@ -17296,3 +17296,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: (1) `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、隣の `.preview.json` が指す BVH を別のプロセスが書き込み用に開いたまま設定を保存する。その後 `.preview.json` を読める別の BVH に書き換えると、焼き直しが始まり新しいクリップが入る。(2) `Scripts/CaptureAssetViewer.ps1 -Clip 'walk,run,idle'` のようにカンマを含む値で、クリップの選択が 1 つの値として Game に届くか（隣り合う引用の部分を 1 つの引数につなぐ Windows の引数の読み方に頼る）。起動しての確かめは G18-GR101-CHECK で行う。
 - Next: G18-GR101-CHECK
 - Notes: 採った判断: 待つ一覧を捨てるのは、その資産の監視先の変更が確定して通知が届いたとき（列にいるか・段階を問わない）。参照先が変わらないまま読めないファイルがある間は、今までどおり確定するまで焼き直さない（待ちの上限は設けていない）。
+- U31 根のファイルが確定するまで元を解決せず、確定内容が変わったら待つ一覧を捨てる: 着地(直し 0 回)

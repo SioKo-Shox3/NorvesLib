@@ -5,6 +5,7 @@
 
 #include "GameModes/AssetPreview/AssetPreviewBvhSettings.h"
 #include "Core/Private/Resource/GltfContainer.h"
+#include "Core/Public/Asset/FileChangeWatcher.h"
 #include "Core/Public/Container/StringBuilder.h"
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Platform/PlatformFile.h"
@@ -134,6 +135,17 @@ namespace Game::GameModes
             }
         }
 
+        // 保存中の差し替えを見分けるため、解析に渡すバイト列から監視と同じハッシュを取る。
+        AssetPreviewFileContent ReadSourceFile(const String& path, VariableArray<uint8_t>& bytes)
+        {
+            const auto read = Platform::ReadFileBytes(path, bytes);
+            if (!read.bSuccess)
+            {
+                return {read.Kind == Platform::FileErrorKind::NotFound, false, 0};
+            }
+            return {true, true, Core::Asset::ComputeContentHash(bytes)};
+        }
+
         /// 設定と参照先は、後から作られたときにも通知を受け取れるように存在確認より先に登録する。
         void CollectBvhSettings(AssetPreviewReloadSource& source)
         {
@@ -141,10 +153,10 @@ namespace Game::GameModes
             AddWatchPath(source, source.BvhSettingsPath);
 
             VariableArray<uint8_t> bytes;
-            const auto read = Platform::ReadFileBytes(source.BvhSettingsPath, bytes);
-            if (!read.bSuccess)
+            source.BvhSettingsContent = ReadSourceFile(source.BvhSettingsPath, bytes);
+            if (!source.BvhSettingsContent.bExists)
             {
-                if (read.Kind != Platform::FileErrorKind::NotFound)
+                if (!source.BvhSettingsContent.bKnown)
                 {
                     source.BvhSettingsError = "bvh_settings_read_failed";
                 }
@@ -204,7 +216,8 @@ namespace Game::GameModes
         void CollectDependencies(AssetPreviewReloadSource& source)
         {
             VariableArray<uint8_t> bytes;
-            if (!Platform::ReadFileBytes(source.SourcePath, bytes).bSuccess)
+            source.ModelContent = ReadSourceFile(source.SourcePath, bytes);
+            if (!source.ModelContent.bExists)
             {
                 return;
             }
@@ -320,7 +333,7 @@ namespace Game::GameModes
         }
 
         source.WatchPaths.push_back(source.SourcePath);
-        source.WatchPaths.push_back(source.SourcePath + ".import.json");
+        source.WatchPaths.push_back(source.SourcePath + AssetPreviewImportSettingsSuffix);
         if (bSkeletal)
         {
             CollectBvhSettings(source);

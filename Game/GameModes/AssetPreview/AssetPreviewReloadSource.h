@@ -9,8 +9,22 @@
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 
+#include <cstdint>
+
 namespace Game::GameModes
 {
+    inline constexpr char AssetPreviewImportSettingsSuffix[] = ".import.json";
+
+    // 読み取りに失敗したときと監視で未確定のときは、有無を判断できない。NotFound は不在と分かっている。
+    struct AssetPreviewFileContent
+    {
+        bool bKnown = false;
+        bool bExists = false;
+        uint64_t Hash = 0;
+
+        bool operator==(const AssetPreviewFileContent&) const = default;
+    };
+
     /// 材質が参照する外部画像。色とほかの用途を兼ねる画像は色として焼く。
     struct AssetPreviewReloadImage
     {
@@ -25,12 +39,14 @@ namespace Game::GameModes
         NorvesLib::Core::Container::String LogicalPath;
         NorvesLib::Core::Container::String SourcePath;
         bool bSkeletal = false;
+        AssetPreviewFileContent ModelContent;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> WatchPaths;
         NorvesLib::Core::Container::VariableArray<AssetPreviewReloadImage> Images;
 
         // 骨格つき資産だけで使う。設定の誤りは監視を続けられるように呼び出し側へ別に返す。
         NorvesLib::Core::Container::VariableArray<AssetPreviewSkinSlot> SkinSlots;
         NorvesLib::Core::Container::String BvhSettingsPath;
+        AssetPreviewFileContent BvhSettingsContent;
         bool bHasBvhSettings = false;
         NorvesLib::Core::Container::String BvhSettingsError;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> BvhCookArguments;

@@ -10,6 +10,7 @@
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformString.h"
 #include "GameModes/AssetPreview/AssetPreviewAttemptManifest.h"
+#include "GameModes/AssetPreview/AssetPreviewBvhSettings.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 #include "GameModes/AssetPreview/AssetPreviewReloadModel.h"
 #include "GameModes/AssetPreview/AssetPreviewReport.h"
@@ -175,6 +176,7 @@ namespace Game::GameModes
             }
             status.bEnabled = true;
             asset.Name = MakeAssetViewerAssetName(i, instance.Path);
+            asset.WatchSourcePath = asset.Source.SourcePath;
             asset.WatchKeys = MakeWatchKeys(asset.Source);
             AddWatchPaths(asset.Source);
         }
@@ -206,7 +208,7 @@ namespace Game::GameModes
             {
                 continue;
             }
-            const auto content = m_Watcher.QuerySettledContent(asset.Source.SourcePath);
+            const auto content = m_Watcher.QuerySettledContent(asset.WatchSourcePath);
             if (content.State != Core::Asset::FileSettleState::Settled || !content.bExists)
             {
                 m_bWatchReadyPending = true;
@@ -215,7 +217,7 @@ namespace Game::GameModes
 
             C::StringBuilder line(Keys::WatchReady);
             AppendField(line, Keys::Path, asset.Source.LogicalPath);
-            AppendField(line, Keys::Source, asset.Source.SourcePath);
+            AppendField(line, Keys::Source, asset.WatchSourcePath);
             LOG_INFO("%s", line.ToString().c_str());
             asset.bWatchReadyLogged = true;
         }
@@ -240,7 +242,7 @@ namespace Game::GameModes
                 }
 
                 // 確定を待つ間に参照先が変わった可能性があるため、保存した一覧を捨てて次の試行開始時に調べ直す。
-                asset.SettleWaitPaths.clear();
+                asset.ClearSettleWait();
                 if (NotifyAssetViewerSourceChanged(asset.State) == AssetViewerReloadAction::StartCook &&
                     std::find(m_Queue.begin(), m_Queue.end(), i) == m_Queue.end())
                 {
@@ -280,6 +282,25 @@ namespace Game::GameModes
         }
     }
 
+    AssetPreviewReloader::RootContents AssetPreviewReloader::QueryRootContents(const String& sourcePath, bool bSkeletal) const
+    {
+        const auto query = [this](const String& path) -> AssetPreviewFileContent
+        {
+            const auto content = m_Watcher.QuerySettledContent(path);
+            return {content.State == Core::Asset::FileSettleState::Settled, content.bExists, content.Hash};
+        };
+
+        RootContents roots;
+        roots.SourcePath = sourcePath;
+        roots.Model = query(sourcePath);
+        roots.ImportSettings = query(sourcePath + AssetPreviewImportSettingsSuffix);
+        if (bSkeletal)
+        {
+            roots.BvhSettings = query(sourcePath + AssetPreviewBvhSettingsSuffix);
+        }
+        return roots;
+    }
+
     bool AssetPreviewReloader::AreWatchPathsSettled(C::Span<const String> paths) const
     {
         return std::all_of(paths.begin(), paths.end(), [this](const String& path)
@@ -302,24 +323,61 @@ namespace Game::GameModes
     {
         const size_t index = m_Queue.front();
         auto& asset = m_Assets[index];
+        // 保存途中のモデルや設定から参照先を拾わないよう、まず監視で確定した内容だけを調べる。
+        const bool bSkeletal = asset.Source.bSkeletal;
+        auto roots = QueryRootContents(asset.WatchSourcePath, bSkeletal);
+        if (!roots.Model.bKnown || !roots.ImportSettings.bKnown || (bSkeletal && !roots.BvhSettings.bKnown))
+        {
+            DeferAttempt();
+            return;
+        }
+
         if (!asset.SettleWaitPaths.empty())
         {
-            if (!AreWatchPathsSettled(asset.SettleWaitPaths))
+            // 初回の確定や同じ内容への復元では通知が来ない。古い一覧で参照から外れたファイルを待たない。
+            if (roots == asset.SettleWaitRoots && !AreWatchPathsSettled(asset.SettleWaitPaths))
             {
                 DeferAttempt();
                 return;
             }
-            asset.SettleWaitPaths.clear();
+            asset.ClearSettleWait();
         }
 
-        auto& status = m_Statuses[index];
-        // 元が消えたときも試行を数え、再作成の通知を受け取れるよう監視先を残す。
         AssetPreviewReloadSource source;
         String reason;
-        const bool bResolved = ResolveAssetPreviewReloadSource(asset.Source.LogicalPath, asset.Source.bSkeletal,
-                                                              source, reason);
+        bool bResolved = false;
+        if (!roots.Model.bExists)
+        {
+            // 削除が確定したときだけ試行を数えて失敗を記録し、再作成の通知を待つ。
+            reason = "source_missing";
+        }
+        else
+        {
+            bResolved = ResolveAssetPreviewReloadSource(asset.Source.LogicalPath, bSkeletal, source, reason);
+            if (!bResolved && reason == "source_missing")
+            {
+                DeferAttempt();
+                return;
+            }
+        }
+
         if (bResolved)
         {
+            if (source.SourcePath != roots.SourcePath)
+            {
+                roots = QueryRootContents(source.SourcePath, bSkeletal);
+            }
+
+            // 監視の直後に保存が始まることもある。新しいパスにまだ比較の基準がなければ、登録後に確定を待つ。
+            if (!source.ModelContent.bExists || (roots.Model.bKnown && source.ModelContent != roots.Model) ||
+                (bSkeletal && !source.BvhSettingsContent.bKnown) ||
+                (roots.BvhSettings.bKnown && source.BvhSettingsContent != roots.BvhSettings))
+            {
+                DeferAttempt();
+                return;
+            }
+
+            asset.WatchSourcePath = source.SourcePath;
             auto keys = MakeWatchKeys(source);
             if (keys != asset.WatchKeys)
             {
@@ -332,11 +390,13 @@ namespace Game::GameModes
             if (!AreWatchPathsSettled(source.WatchPaths))
             {
                 asset.SettleWaitPaths = std::move(source.WatchPaths);
+                asset.SettleWaitRoots = std::move(roots);
                 DeferAttempt();
                 return;
             }
         }
 
+        auto& status = m_Statuses[index];
         const uint32_t version = BeginAssetViewerCook(asset.State);
         status.Phase = asset.State.Phase;
         status.AttemptCount = asset.State.AttemptCount;
