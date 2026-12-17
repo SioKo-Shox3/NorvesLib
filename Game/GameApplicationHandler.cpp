@@ -4834,10 +4834,13 @@ namespace Game
         if (!Game::Save::FromJson(payloadUtf8, loaded, &error))
         {
             LOG_ERROR("進行データの読み込みに失敗しました: %s", error.c_str());
+            m_GameSession.NotifySavePayloadApplied(false);
             return false;
         }
         m_ProgressSaveData = std::move(loaded);
-        return ApplyProgressSaveData();
+        const bool bApplied = ApplyProgressSaveData();
+        m_GameSession.NotifySavePayloadApplied(bApplied);
+        return bApplied;
     }
 
     void GameApplicationHandler::ResetProgressForNewGame()
@@ -5579,7 +5582,9 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
             if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
+                !m_GameSession.IsConfirmPushPending() &&
                 engine->GetInputMapper().GetActiveContext() == InputActions::CutsceneContext)
             {
                 const auto pause = engine->GetInputMapper().GetAction(InputActions::CutsceneContext, InputActions::CutscenePause);
@@ -6689,6 +6694,7 @@ namespace Game
             Session::LoadGameFlowConfig(
                 NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath("Assets/Config/game_flow.json"), m_GameFlowConfig);
             m_GameSession.SetCurrentSlot(m_GameFlowConfig.SaveSlot);
+            m_GameSession.SetEndingStateKey(m_GameFlowConfig.EndingStateKey);
             const auto* scene = Scenes::FindScene(m_GameFlowConfig.InGameScene.c_str());
             const auto sceneMode = scene ? scene->Mode : Rendering3DTest;
 
