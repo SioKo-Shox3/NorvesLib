@@ -4492,6 +4492,12 @@ namespace Game
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
+#if NORVES_BUILD_DEVELOPMENT
+        // 初回描画後は Canvas を作れないため、資産の引数を指定してランチャーから入る場合も先に用意する。
+        m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&
+            (Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kAssetPreviewSceneId) ||
+             (m_bLauncherStartup && !m_SceneCycle.IsEnabled() && m_AssetPreviewArguments.HasAny()));
+#endif
 #else
         m_bPauseMenuWanted = false;
         m_bOpenPauseMenuAtStartup = false;
@@ -4544,6 +4550,26 @@ namespace Game
                 renderWorld.SetSkyOcclusionParameters(parameters);
             }
 #if NORVES_BUILD_DEVELOPMENT
+#if defined(NORVES_ENABLE_IMGUI)
+            if (m_bAssetPreviewCanvas)
+            {
+                auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+                m_bAssetPreviewCanvas = false;
+                if (!coordinator.GetCanvasView())
+                {
+                    if (auto canvas = coordinator.CreateCanvasView())
+                    {
+                        // 入場に失敗した場合もほかのシーンに描画が残らないよう、Enter で有効にする。
+                        canvas->SetEnabled(false);
+                        m_bAssetPreviewCanvas = true;
+                    }
+                    else
+                    {
+                        LOG_WARNING("asset-preview の Canvas を作成できませんでした。テクスチャの表示を省きます");
+                    }
+                }
+            }
+#endif
             if (s_SunShadowAutoDisableLux >= 0.0f)
             {
                 auto& renderWorld = engine->GetRenderWorld();
@@ -5469,6 +5495,9 @@ namespace Game
         UpdateDebugTools(deltaTime);
 #endif
         m_CameraLateUpdateSlot->Reset();
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Reset();
+#endif
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
@@ -5685,6 +5714,9 @@ namespace Game
             m_MapCapture.OnPreRender(&NorvesLib::Core::Engine::GEngine->GetWorld(),
                                      NorvesLib::Core::Engine::GEngine->GetRenderWorld(), HasPendingM9WorldWork());
         }
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Dispatch(0.0f);
+#endif
     }
 
     void GameApplicationHandler::OnPostRender()
@@ -6758,11 +6790,16 @@ namespace Game
                 return mode;
             });
         // 資産の確認用シーン asset-preview も開発ビルドだけ。資産・クリップ・時刻・視点・台本は起動引数から渡す。
+        const Container::TWeakPtr<CameraLateUpdateSlot> preRenderSlot = m_PreRenderSlot;
         registerMode(
             AssetPreview,
             [mapCapture = &m_MapCapture, viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath,
              pathTime = m_CameraPathTime, bPathPlay = m_bCameraPathPlay, pauseMenu = &m_PauseMenu,
              viewSwitch = &m_SceneViewSwitch, arguments = m_AssetPreviewArguments, reportPath = m_SceneReportPath,
+#if defined(NORVES_ENABLE_IMGUI)
+             bDebugImGui = m_bImGuiRequested, bOwnsCanvas = m_bAssetPreviewCanvas,
+#endif
+             lateCameraSlot, preRenderSlot,
              getSkeletalRuntime = [this]() -> SkeletalAssetRuntime*
              {
                  if (!m_AssetSystemSnapshot || !NorvesLib::Core::Engine::GEngine)
@@ -6780,6 +6817,10 @@ namespace Game
              }](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
             {
                 auto mode = MakeUnique<AssetPreviewMode>();
+#if defined(NORVES_ENABLE_IMGUI)
+                mode->GetData().m_bDebugImGui = bDebugImGui;
+                mode->GetData().m_bOwnsCanvas = bOwnsCanvas;
+#endif
                 mode->GetData().m_Rig.SetMapCapture(mapCapture);
                 mode->GetData().m_ViewName = viewName;
                 mode->GetData().m_CameraScriptPath = scriptPath;
@@ -6789,6 +6830,8 @@ namespace Game
                 mode->GetData().m_pViewSwitch = viewSwitch;
                 mode->GetData().m_Arguments = arguments;
                 mode->GetData().m_SceneReportPath = reportPath;
+                mode->GetData().m_LateCameraSlot = lateCameraSlot;
+                mode->GetData().m_PreRenderSlot = preRenderSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
             });

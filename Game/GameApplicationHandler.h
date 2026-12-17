@@ -244,6 +244,10 @@ namespace Game
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =
             NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_PreRenderSlot =
+            NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#endif
         /**
          * @brief --bridge-port を解析する（OnPreInitialize から呼ぶ）。無効値は
          *        m_bBridgeEnabled=false のまま（Bridge 無効）にして警告ログを出すのみで、
@@ -466,6 +470,8 @@ namespace Game
         bool m_bEngineStatsImGuiViewRegistered = false;
         Game::Debug::EngineStatsImGuiView m_EngineStatsImGuiView;
 #if NORVES_BUILD_DEVELOPMENT
+        // 起動引数の解析時は作成の要求。初期化後は asset-preview 用に作成できた場合だけ真。
+        bool m_bAssetPreviewCanvas = false;
         bool m_bDebugVisImGuiViewRegistered = false;
         Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
         bool m_bTuningImGuiViewRegistered = false;
