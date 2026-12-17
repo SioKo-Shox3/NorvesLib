@@ -1,10 +1,11 @@
 ﻿#pragma once
 
+#include "ICommandList.h"
 #include "RHITypes.h"
 
 namespace NorvesLib::RHI
 {
-    /** @brief swapchain image acquire の結果。Success 以外では image は未取得。 */
+    /** @brief スワップチェーンのフレーム開始結果。通常のフレームでは Success のときだけ画像を取得済み。 */
     enum class SwapChainBeginFrameStatus : uint8_t
     {
         Success,
@@ -28,6 +29,13 @@ namespace NorvesLib::RHI
     {
         uint64_t SubmissionSerial = 0;
         SwapChainEndFrameStatus Status = SwapChainEndFrameStatus::InvalidCommandList;
+
+        /**
+         * @brief 提示の要求がスワップチェーンに受け付けられたか。
+         * Vulkan では presentKHR が VK_SUCCESS または VK_SUBOPTIMAL_KHR を返したときだけ true。
+         * 画面に出さないフレーム（EndOffscreenFrame）、提出・提示の失敗、OutOfDate で提示できなかった場合は false。
+         */
+        bool bPresented = false;
 
         [[nodiscard]] bool HasError() const
         {
@@ -125,7 +133,7 @@ namespace NorvesLib::RHI
          * @brief フレーム終了（複数のコマンドリストを 1 回でサブミット＆プレゼント）
          *
          * 並びの順に GPU が実行する（リストをまたぐ依存は記録したバリアで成り立たせる）。全リストへ同じ提出番号を配り、
-         * このフレームの slot の完了は、次にその slot を待つ BeginFrame で全リストへ通知する
+         * このフレームのスロットの完了は、次にそのスロットを待つ BeginFrame または BeginOffscreenFrame で全リストへ通知する
          * （ICommandList::NotifySubmissionCompleted。それまでリストはその slot を記録し直さない）。
          * 拒否（Recorded でないリスト・重複）と提出の失敗では、並びの全リストを中止する（ICommandList::AbortSubmission）。
          * 結果の意味は単一リストの版と同じ。既定の実装は 1 本だけを受け付け、単一リストの版へ渡す。
@@ -144,7 +152,45 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief BeginFrameで実際のGPU fence完了を確認済みのsubmission serialを取得
+         * @brief 画面に出さないフレームを開始する
+         *
+         * 画像の取得と提示は行わず、提出の通し番号・フェンス・スロットは通常のフレームと同じように進む。
+         * GetCurrentBackBufferIndex と GetCurrentBackBuffer の値は直前の通常フレームのままなので、
+         * このフレームの間はどちらも使わないこと。開始に成功したら EndOffscreenFrame で閉じる。
+         * @return 開始結果。このフレームに対応しない実装では NotReady。
+         */
+        virtual SwapChainBeginFrameStatus BeginOffscreenFrame()
+        {
+            return SwapChainBeginFrameStatus::NotReady;
+        }
+
+        /**
+         * @brief 画面に出さないフレームのコマンドリストをまとめて提出する
+         *
+         * BeginOffscreenFrame で開始したフレームを閉じる。BeginFrame と組み合わせてはならない。
+         * 既定の実装は全リストを中止し、InvalidCommandList を返す。
+         * @param commandLists 提出するリストの並び
+         * @param commandListCount 並びの数
+         */
+        virtual SwapChainEndFrameResult EndOffscreenFrame(const CommandListPtr *commandLists, uint32_t commandListCount)
+        {
+            if (commandLists != nullptr)
+            {
+                for (uint32_t index = 0; index < commandListCount; ++index)
+                {
+                    if (commandLists[index])
+                    {
+                        commandLists[index]->AbortSubmission();
+                    }
+                }
+            }
+            SwapChainEndFrameResult result;
+            result.Status = SwapChainEndFrameStatus::InvalidCommandList;
+            return result;
+        }
+
+        /**
+         * @brief フレーム開始時に GPU フェンスで完了を確認済みの提出の通し番号を取得
          */
         virtual uint64_t GetCompletedSubmissionSerial() const = 0;
 

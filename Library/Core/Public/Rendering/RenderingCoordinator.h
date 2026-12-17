@@ -305,6 +305,32 @@ namespace NorvesLib::Core::Rendering
         FramePacket* EndFrame();
 
         /**
+         * @brief パイプラインを先に作らせるため、小さな場面を画面に出さずに描く。
+         * @details GameThread と描画スレッドが止まっていて、手続きメッシュの同時登録がない間に呼ぶ。
+         *          起動時は SetRunning(true) より前に主スレッドから呼ぶ。描画はその場で行う。
+         *          通常のパケット（Ready を含む）が残っているときは始めない。
+         *          箱のメッシュには既存の登録と重ならない空きのハンドルを使う。
+         *          描画の記録・提出や GPU の待機で発生した例外は、パケットの解放、
+         *          自分で登録したメッシュの解除、設定の復元を行ってから投げ直す。
+         *          どのビューポートでも記録に失敗した場合（パスの初期化失敗やグラフの欠落を含む）や、
+         *          最後の GPU の待機でデバイスの致命的なエラーを検出した場合も、
+         *          同じ後始末を行ってから例外を投げ直す。
+         *          呼び出し側は通常のフレームと同じく致命エラーとして扱うこと。
+         * @param frameCount 描画を試みるフレーム数
+         * @return 要求したフレームをすべて描き、後始末に成功したら true。
+         *         有効なパスが無く主ビューの出力が空になるなど、描画を見送った場合は残りを回さず false。
+         *         箱を用意できない場合なども false。
+         */
+        bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
+         * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
+         * @param outCounts 記録した作成呼び出し数の出力先
+         * @return 記録を取得できた場合は true。未記録または開発ビルド以外では false。
+         */
+        bool TryGetPipelineCreationCountsAtFirstVisibleFrame(RHI::PipelineCreationCounts& outCounts) const;
+
+        /**
          * @brief 次フレームの overlay パス集合を書き込み中パケットへ載せる（GameThread）
          *
          * BeginFrame で確保した書き込み中パケット(m_CurrentPacket)の OverlayPasses へ
@@ -465,7 +491,10 @@ namespace NorvesLib::Core::Rendering
         bool TryGetRenderedRayTracingState(RenderedRayTracingState& outState) const;
 
         /** @brief 次に確保するフレームパケットの番号を取得する（GameThread）。 */
-        uint64_t GetNextFramePacketNumber() const { return m_PacketManager.GetCurrentFrameNumber(); }
+        uint64_t GetNextFramePacketNumber() const
+        {
+            return m_PacketManager.GetCurrentFrameNumber() - m_WarmupPacketCount;
+        }
 #endif
 
         /**
@@ -920,6 +949,9 @@ namespace NorvesLib::Core::Rendering
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;
 #if NORVES_BUILD_DEVELOPMENT
+        RHI::PipelineCreationCounts m_PipelineCreationCountsAtFirstVisibleFrame;
+        Thread::Atomic<bool> m_bFirstVisibleFrameCountsCaptured{false};
+
         // 奇数は更新中、0 は未提出。連番で前後を挟んで同じパケットの値を読む。
         Thread::Atomic<uint64_t> m_RenderedRayTracingSequence{0};
         Thread::Atomic<uint64_t> m_RenderedRayTracingFrameNumber{0};
@@ -1052,6 +1084,12 @@ namespace NorvesLib::Core::Rendering
         // FramePacket管理
         FramePacketManager m_PacketManager;
         FramePacket *m_CurrentPacket = nullptr;
+        uint64_t m_WarmupPacketCount = 0;
+        uint32_t m_WarmupFramesDrawn = 0;
+        bool m_bWarmupFrameInProgress = false;
+        // 静止中に設定し、GT は最初のパケットに印を付け、RT は描画の見送りをまたいで合図を保持する。
+        bool m_bWarmupEpochPending = false;
+        bool m_bWarmupHistoryResetPending = false;
 
         // MegaGeometry の差分の同期。送り手と作業用の配列は GameThread、写しは RenderThread が触る。
         // 写しのない（--mega-scene-full-sync・手で組んだ）パケットは、Scene.MegaGeometryProxies を全量として読む
