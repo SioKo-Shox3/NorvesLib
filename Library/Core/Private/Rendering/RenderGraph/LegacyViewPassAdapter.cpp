@@ -48,8 +48,9 @@ namespace NorvesLib::Core::Rendering
             {
                 if (!m_ViewPass->Initialize(context))
                 {
+                    m_bInitializeFailed = true;
                     NORVES_LOG_ERROR("LegacyViewPassAdapter",
-                                     "Failed to initialize pass: %s",
+                                     "旧形式のパスの初期化に失敗しました: %s",
                                      m_ViewPass->GetName());
                     return;
                 }
@@ -65,13 +66,11 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        if (!m_PostProcessStack->IsInitialized())
+        if (!m_PostProcessStack->Initialize(context))
         {
-            if (!m_PostProcessStack->Initialize(context))
-            {
-                NORVES_LOG_ERROR("LegacyViewPassAdapter", "Failed to initialize PostProcessStack");
-                return;
-            }
+            m_bInitializeFailed = true;
+            NORVES_LOG_ERROR("LegacyViewPassAdapter", "後段スタックの初期化に失敗しました");
+            return;
         }
 
         m_PostProcessStack->Setup(context);

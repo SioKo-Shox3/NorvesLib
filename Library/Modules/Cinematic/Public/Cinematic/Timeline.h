@@ -206,11 +206,18 @@ namespace NorvesLib::Modules::Cinematic
         Container::VariableArray<TimelineAnimationClip> Clips;
     };
 
+    /// 空の LUT の作り直しは負荷が高いため、太陽の位置・時刻・雲量は
+    /// カットや暗転の陰で段階的に（Step）変えるのを既定とする。
     struct TimelineEnvTrack
     {
         TimelineFloatChannel SunAltitudeDegrees;
         TimelineFloatChannel SunAzimuthDegrees;
         TimelineFloatChannel Fog; // 霧の濃さの倍率。
+        /// 時刻（時、[0, 24)）。EnvironmentSystem の上書き層で TimeOfDayHours だけを書き換える。
+        /// 太陽の位置や天候の予定表は動かさない。太陽の位置は SunAltitudeDegrees と SunAzimuthDegrees で別に指定する。
+        TimelineFloatChannel TimeOfDayHours;
+        TimelineFloatChannel RainIntensity; // 雨量（0〜1）。
+        TimelineFloatChannel CloudCover; // 雲量（0〜1）。
     };
 
     struct TimelinePostTrack
@@ -258,6 +265,11 @@ namespace NorvesLib::Modules::Cinematic
         double NumberValue = 0.0;
         bool bBoolValue = false;
     };
+
+    /// 状態を変える event の標準の形。GameStateStore の key へ value（bool か数）を書く。Skip でも 1 回だけ適用するため onSkip は run にする。
+    inline constexpr const char* TimelineStateSetEventName = "state.set";
+    inline constexpr const char* TimelineStateSetKeyArg = "key";
+    inline constexpr const char* TimelineStateSetValueArg = "value";
 
     struct TimelineEvent
     {

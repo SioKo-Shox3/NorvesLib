@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RHITypes.h"
+#include "PresentationSurfaceSelection.h"
 #include "RHIErrors.h"
 #include "DeviceCapabilities.h"
 #include "IGPUResourceAllocator.h"
@@ -15,6 +16,14 @@
 namespace NorvesLib::RHI
 {
     class FrameResourceWriteTracker;
+
+    /** @brief パイプラインの作成の呼び出しの数（開発ビルドの診断。Release では 0） */
+    struct PipelineCreationCounts
+    {
+        uint64_t Graphics = 0;
+        uint64_t Compute = 0;
+        uint64_t RayTracing = 0;
+    };
 
     /**
      * @brief サンプラー作成情報
@@ -57,6 +66,7 @@ namespace NorvesLib::RHI
         Format format = Format::R8G8B8A8_UNORM;
         uint32_t bufferCount = 2;
         bool vsync = true;
+        HdrMode hdrMode = HdrMode::Off; // 希望する HDR 表示方式。既定では SDR のみを使う。
     };
 
     /**
@@ -200,6 +210,15 @@ namespace NorvesLib::RHI
         RenderTarget,
         Storage,
         LinearMipGeneration
+    };
+
+    /**
+     * @brief パイプラインキャッシュを保存する条件
+     */
+    enum class PipelineCacheSavePolicy : uint8_t
+    {
+        Always,     ///< 大きさにかかわらず現在のデータを保存する。
+        OnlyIfGrown ///< 前回の保存時または読み込み時より大きくなったときだけ保存する。
     };
 
     /**
@@ -446,6 +465,15 @@ namespace NorvesLib::RHI
          * @return 取得できないバックエンドでは bValid が false の値を返す
          */
         virtual VideoMemoryBudget GetVideoMemoryBudget() const { return {}; }
+
+        /**
+         * @brief 保存先が指定されていれば、パイプラインキャッシュをディスクへ保存する
+         * @param policy キャッシュの大きさが増えたときだけ保存するか、常に保存するかを指定する
+         */
+        virtual void SavePipelineCache(PipelineCacheSavePolicy policy) { (void)policy; }
+
+        /** @brief このデバイスでパイプライン作成を呼び出した累計を取得する */
+        virtual PipelineCreationCounts GetPipelineCreationCounts() const { return {}; }
 
         /**
          * @brief 描画API固有のクリップ空間に合わせてプロジェクション行列を補正

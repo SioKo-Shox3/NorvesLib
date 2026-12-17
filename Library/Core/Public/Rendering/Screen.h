@@ -33,7 +33,6 @@ namespace NorvesLib::Core::Rendering
         uint32_t Width = 1280;        // 幅
         uint32_t Height = 720;        // 高さ
         bool bVSync = true;           // 垂直同期
-        bool bFullscreen = false;     // フルスクリーン
         uint32_t BackBufferCount = 2; // バックバッファ数
     };
 
@@ -180,16 +179,11 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief VSync設定
+         * @brief 垂直同期を設定する。値が変わるとスワップチェーンを作り直す。
+         * @note 描画の静止点でだけ呼ぶ。
          */
         void SetVSync(bool bEnabled);
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
-
-        /**
-         * @brief フルスクリーン設定
-         */
-        void SetFullscreen(bool bEnabled);
-        bool IsFullscreen() const { return m_bFullscreen; }
 
         // ========================================
         // 共有リソースレジストリ
@@ -222,7 +216,6 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_Width = 1280;
         uint32_t m_Height = 720;
         bool m_bVSyncEnabled = true;
-        bool m_bFullscreen = false;
 
         // 状態
         bool m_bInitialized = false;

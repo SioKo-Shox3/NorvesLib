@@ -6,6 +6,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
+#include "Object/EntityHandle.h"
 #include "Scene/AcousticTransmission.h"
 #include "Text/IdentityPool.h"
 
@@ -97,6 +98,8 @@ namespace NorvesLib::Modules::Audio
         AudioSpatialization Spatialization = AudioSpatialization::None; ///< World3D なら PlayAt を 3D で鳴らす。
         AudioEmitterSpatialSettings Spatial; ///< World3D を指定したときの音源設定。
         Core::Identity DuckTag; ///< 空でなければ、定義の duck_tag の代わりにこのタグでダッキングの規則を照合する。
+        /// 発生元の Entity。無効なら発生元なし。AI に音の出来事を渡すときに、発生元のコライダーを引くために使う。
+        Core::EntityHandle SourceEntity;
     };
 
     struct SoundSystemDiagnostics
@@ -122,6 +125,11 @@ namespace NorvesLib::Modules::Audio
                                      Core::Container::AnsiStringView bankLogicalPath, SoundBankLoadReport& outReport) = 0;
         /** @brief GameThread でバンクの定義を外し、そのインスタンスを最短フェードで止める。 */
         virtual AudioResult UnloadBank(Core::Container::AnsiStringView bankLogicalPath) = 0;
+        /**
+         * @brief GameThread 専用。登録済みの定義を返す。見つからなければ nullptr を返す。
+         * @details 指し先は、次に定義を登録・解除するか、バンクを読み込むか外すまで有効。
+         */
+        [[nodiscard]] virtual const SoundDefinition* FindDefinition(SoundId id) const = 0;
         virtual AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) = 0;
         virtual AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) = 0;
         virtual AudioResult Stop(SoundInstanceHandle handle, const SoundFade& fade) = 0;

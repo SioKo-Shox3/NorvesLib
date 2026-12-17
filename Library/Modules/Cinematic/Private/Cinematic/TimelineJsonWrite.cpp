@@ -164,23 +164,23 @@ namespace NorvesLib::Modules::Cinematic
             }
         }
 
-        template <typename T>
+        template <typename T, TimelineInterp DefaultInterp>
         void WriteKey(TimelineJsonWriter& writer, const TimelineKey<T>& key)
         {
             const TimelineKey<T> defaults{};
             writer.WriteTick("t", key.Tick);
             WriteValue(writer, "v", key.Value);
-            WriteOptionalEnum(writer, "interp", key.Interp, defaults.Interp);
+            WriteOptionalEnum(writer, "interp", key.Interp, DefaultInterp);
             WriteOptionalEnum(writer, "ease", key.Ease, defaults.Ease);
             WriteTangent(writer, "tin", key.TangentIn, TimelineDefaultTangentIn);
             WriteTangent(writer, "tout", key.TangentOut, TimelineDefaultTangentOut);
         }
 
-        template <typename T>
+        template <TimelineInterp DefaultInterp = TimelineInterp::Linear, typename T>
         void WriteChannel(TimelineJsonWriter& writer, const char* field, const TimelineChannel<T>& channel)
         {
             if (!channel.IsEmpty())
-                WriteObjects(writer, field, channel.Keys, WriteKey<T>);
+                WriteObjects(writer, field, channel.Keys, WriteKey<T, DefaultInterp>);
         }
 
         void WriteActor(JsonWriter& writer, const TimelineActor& actor)
@@ -376,9 +376,12 @@ namespace NorvesLib::Modules::Cinematic
                 WriteObjects(writer, "clips", track.Animation.Clips, WriteAnimationClip);
                 break;
             case TimelineTrackKind::Env:
-                WriteChannel(writer, "sunAltitude", track.Env.SunAltitudeDegrees);
-                WriteChannel(writer, "sunAzimuth", track.Env.SunAzimuthDegrees);
-                WriteChannel(writer, "fog", track.Env.Fog);
+                WriteChannel<TimelineInterp::Step>(writer, "sunAltitude", track.Env.SunAltitudeDegrees);
+                WriteChannel<TimelineInterp::Step>(writer, "sunAzimuth", track.Env.SunAzimuthDegrees);
+                WriteChannel<TimelineInterp::Step>(writer, "fog", track.Env.Fog);
+                WriteChannel<TimelineInterp::Step>(writer, "timeOfDay", track.Env.TimeOfDayHours);
+                WriteChannel<TimelineInterp::Step>(writer, "rain", track.Env.RainIntensity);
+                WriteChannel<TimelineInterp::Step>(writer, "cloudCover", track.Env.CloudCover);
                 break;
             case TimelineTrackKind::Post:
                 WriteChannel(writer, "exposureCompensation", track.Post.ExposureCompensation);

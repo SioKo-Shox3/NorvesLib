@@ -204,12 +204,14 @@ namespace NorvesLib::Core::Rendering
             gpuData.SubMeshes[i].MaterialIndex = subMeshes[i].MaterialIndex;
         }
 
+        NORVES_LOG_INFO("MeshResources", "メッシュを登録します。handle=%llu", static_cast<unsigned long long>(handle.Id));
+
+        // 表に行を挿入した後は、ログ出力やメモリ確保など例外を出しうる処理を置かない。
+        // 拡張頂点があるときは呼び出し元が true を受け取った後だけ行を外すため、挿入後に例外が抜けると行が残る。
         {
             Thread::ScopedLock lock(m_Mutex);
-            m_Meshes[handle.Id] = std::move(gpuData);
+            m_Meshes.insert_or_assign(handle.Id, std::move(gpuData));
         }
-
-        NORVES_LOG_INFO("MeshResources", "Mesh registered successfully");
         return true;
     }
 

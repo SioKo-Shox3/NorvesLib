@@ -18,6 +18,8 @@
 #include "Engine/Engine.h"
 #include "Engine/SimulationPauseState.h"
 #include "Logging/LogMacros.h"
+#include "Object/Entity.h"
+#include "Thread/Thread.h"
 
 #include <algorithm>
 #include <utility>
@@ -235,9 +237,17 @@ namespace NorvesLib::Modules::Audio::Private
             void Tick(float deltaSeconds) override
             {
                 m_NoiseQueue.Advance(deltaSeconds);
-                if (m_Service)
+                if (m_Service && !m_bShutdown)
                 {
+                    // サービスが Tick 内で遮蔽を評価する前に、今回の位置と除外条件をそろえる。
+                    auto* occlusion = GetAudioServiceOcclusion(*m_Service);
+                    ResolveListener(deltaSeconds, occlusion);
                     m_Service->Tick();
+                    if (occlusion)
+                    {
+                        // 次の Tick までに登録が外れても、今回の除外条件を使い回さない。
+                        occlusion->ClearResolvedListenerPosition();
+                    }
                     if (m_bInitialized && !m_bShutdown && m_SoundSystem)
                     {
                         const uint64_t resetCount = GetAudioServiceBackendResetCount(*m_Service);
@@ -258,20 +268,7 @@ namespace NorvesLib::Modules::Audio::Private
                             m_SoundSystem->OnBackendDeviceLost();
                         }
                     }
-                    const AudioListenerState listener = m_ListenerResolver.Resolve(m_CameraListenerSource,
-                        Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
-                    // GR73 の解決位置を次の更新に渡し、退避中は外す。呼び手が明示した位置があれば、そちらを優先する。
-                    if (auto* occlusion = GetAudioServiceOcclusion(*m_Service))
-                    {
-                        if (m_ListenerResolver.IsUsingFallback())
-                        {
-                            occlusion->ClearResolvedListenerPosition();
-                        }
-                        else
-                        {
-                            occlusion->SetResolvedListenerPosition(listener.Position);
-                        }
-                    }
+                    const auto& listener = m_ResolvedListener;
                     m_SoundSystem->SetListener(listener);
                     for (AudioComponent* emitter : m_SpatialEmitters)
                     {
@@ -279,7 +276,7 @@ namespace NorvesLib::Modules::Audio::Private
                     }
 
                     AmbienceZoneOverride zone;
-                    if (!m_ListenerResolver.IsUsingFallback())
+                    if (m_bHasResolvedListener)
                     {
                         const auto* selected = SelectAudioZone(
                             Core::Container::Span<AudioZoneComponent* const>(m_Zones), listener.Position);
@@ -325,6 +322,8 @@ namespace NorvesLib::Modules::Audio::Private
                 m_Zones.clear();
                 m_SpatialEmitters.clear();
                 m_ListenerResolver.Reset();
+                m_ListenerQueryFilterSource = nullptr;
+                m_bHasResolvedListener = false;
                 m_FootstepSystem->Shutdown();
                 m_AmbienceMixer->Shutdown();
                 m_EventBinding->Shutdown();
@@ -348,6 +347,9 @@ namespace NorvesLib::Modules::Audio::Private
                     }
                     m_Engine = nullptr;
                     m_CameraListenerSource.SetEngine(nullptr);
+                    m_ListenerResolver.Reset();
+                    m_ListenerQueryFilterSource = nullptr;
+                    m_bHasResolvedListener = false;
                 }
             }
 
@@ -401,6 +403,14 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_Service ? GetAudioServiceOcclusion(*m_Service) : nullptr;
             }
 
+            void SetListenerQueryFilterSource(const IAudioListenerQueryFilterSource* source) override
+            {
+                if (Thread::Thread::GetCurrentThreadId() == m_OwnerThreadId && !m_bShutdown)
+                {
+                    m_ListenerQueryFilterSource = source;
+                }
+            }
+
             IFootstepSystem* GetFootstepSystem() override
             {
                 return m_FootstepSystem.get();
@@ -426,7 +436,46 @@ namespace NorvesLib::Modules::Audio::Private
                 return m_BackendStatus;
             }
 
+            [[nodiscard]] bool TryGetResolvedListener(AudioListenerState& outState) const override
+            {
+                if (!m_bHasResolvedListener)
+                {
+                    return false;
+                }
+                outState = m_ResolvedListener;
+                return true;
+            }
+
         private:
+            void ResolveListener(float deltaSeconds, AudioOcclusionUpdater* occlusion)
+            {
+                m_ResolvedListener = m_ListenerResolver.Resolve(m_CameraListenerSource,
+                    Core::Container::Span<AudioListenerComponent* const>(m_Listeners), deltaSeconds);
+                m_bHasResolvedListener = !m_ListenerResolver.IsUsingFallback();
+                const auto* entity = m_ListenerResolver.GetResolvedEntity();
+                m_ListenerResolver.ClearResolvedEntity();
+                if (!occlusion)
+                {
+                    return;
+                }
+                if (!m_bHasResolvedListener)
+                {
+                    occlusion->ClearResolvedListenerPosition();
+                    return;
+                }
+
+                Core::Scene::PhysicsQueryFilter filter{};
+                if (entity)
+                {
+                    filter.IgnoreEntity = entity->GetEntityHandle();
+                    if (m_ListenerQueryFilterSource)
+                    {
+                        m_ListenerQueryFilterSource->FillListenerQueryFilter(*entity, filter);
+                    }
+                }
+                occlusion->SetResolvedListenerPosition(m_ResolvedListener.Position, filter);
+            }
+
             AudioResult InitializeServiceAndBuses(bool& bServiceInitialized)
             {
                 AudioResult result = m_Service->Initialize();
@@ -463,6 +512,8 @@ namespace NorvesLib::Modules::Audio::Private
             Core::Engine::Engine* m_Engine = nullptr;
             MainCameraAudioListenerSource m_CameraListenerSource;
             AudioListenerResolver m_ListenerResolver;
+            const Thread::Thread::ThreadId m_OwnerThreadId = Thread::Thread::GetCurrentThreadId();
+            const IAudioListenerQueryFilterSource* m_ListenerQueryFilterSource = nullptr;
             Core::Container::VariableArray<AudioListenerComponent*> m_Listeners;
             Core::Container::VariableArray<AudioZoneComponent*> m_Zones;
             Core::Container::VariableArray<AudioComponent*> m_SpatialEmitters;
@@ -473,6 +524,8 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t m_LastPauseReasons = 0;
             bool m_bInitialized = false;
             bool m_bShutdown = false;
+            AudioListenerState m_ResolvedListener{};
+            bool m_bHasResolvedListener = false;
         };
     } // namespace
 

@@ -37,6 +37,10 @@ namespace NorvesLib::Modules::Gameplay
 
         uint64_t GetRunSeed() const override;
         void SetRunSeed(uint64_t seed) override;
+        bool PushEnemyPause() override;
+        void PopEnemyPause() override;
+        bool IsEnemyPaused() const override;
+        bool IsEnemyAttackPaused(const Combat::HitboxComponent& hitbox) const;
         void SetCombatResponseSettings(const Combat::CombatResponseSettings& settings) override;
         const Combat::CombatResponseSettings& GetCombatResponseSettings() const override;
 
@@ -73,6 +77,7 @@ namespace NorvesLib::Modules::Gameplay
         Thread::Thread::ThreadId m_OwnerThreadId;
         bool m_bInitialized = false;
         uint64_t m_RunSeed = 0;
+        uint32_t m_EnemyPauseCount = 0;
         Combat::CombatRuntime m_CombatRuntime;
         Grip::SurfaceAnchorRuntime m_SurfaceAnchorRuntime;
         Grip::SurfaceStab m_SurfaceStab;

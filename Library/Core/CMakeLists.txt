@@ -235,6 +235,8 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/FrameTimeline.cpp
+    Private/Debug/ChromeTraceWriter.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -267,6 +269,7 @@ set(PRIVATE_SOURCES
     Private/Engine/FixedStepScheduler.cpp
     Private/Engine/TimeScaleMath.cpp
     Private/Engine/TimeScaleMath.h
+    Private/Engine/DisplaySettingsPolicy.h
     Private/Engine/TimeScaleFadeMath.cpp
     Private/Engine/TimeScaleFadeMath.h
     Private/Engine/TimeSystem.cpp
@@ -756,6 +759,8 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/FrameTimeline.h
+    Public/Debug/ChromeTraceWriter.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -780,6 +785,7 @@ set(PUBLIC_HEADERS
     Public/Application/CursorMode.h
     Public/Application/ApplicationHandlerBase.h
     Public/Engine/Engine.h
+    Public/Engine/DisplaySettings.h
     Public/Engine/FatalErrorInfo.h
     Public/Particle/ParticleSystem.h
     Public/Streaming/StreamingTypes.h
@@ -1010,6 +1016,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RenderGraph/LegacyViewPassAdapter.h
     Public/Rendering/RenderFrameExecutor.h
     Public/Rendering/CompositePass.h
+    Public/Rendering/ColorSpaceMath.h
     Public/Rendering/PresentationPass.h
     Public/Rendering/PresentationComposer.h
     Public/Rendering/PersistentResourceCache.h
@@ -1190,6 +1197,8 @@ set(PUBLIC_HEADERS
     Public/RHI/ICommandList.h
     Public/RHI/IndirectCommands.h
     Public/RHI/ISwapChain.h
+    Public/RHI/PresentModeSelection.h
+    Public/RHI/PresentationSurfaceSelection.h
     Public/RHI/IRenderPass.h
     Public/RHI/IFramebuffer.h
     Public/RHI/IPipeline.h
@@ -1424,7 +1433,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 
 # Windows固有の設定
 if(WIN32)
-    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32)
+    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore)
     target_compile_definitions(${MODULE_NAME} PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN

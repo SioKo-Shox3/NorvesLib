@@ -33,6 +33,284 @@
       "category": "effect",
       "sound_class": "footstep",
       "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Ambience.Wind",
+      "clips": ["Audio/Provisional/wind_loop.wav"],
+      "loop": true,
+      "priority": 200,
+      "max_instances": 1,
+      "limit_policy": "reject_new",
+      "fade_in_ms": 3000,
+      "fade_out_ms": 1000,
+      "spatial": "2d",
+      "category": "ambience",
+      "bus": "ambient",
+      "sound_class": "ambient",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Ambience.RainLight",
+      "clips": ["Audio/Provisional/rain_light_loop.wav"],
+      "loop": true,
+      "priority": 200,
+      "max_instances": 1,
+      "limit_policy": "reject_new",
+      "fade_in_ms": 3000,
+      "fade_out_ms": 1000,
+      "spatial": "2d",
+      "category": "ambience",
+      "bus": "ambient",
+      "sound_class": "rain",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Ambience.RainHeavy",
+      "clips": ["Audio/Provisional/rain_heavy_loop.wav"],
+      "loop": true,
+      "priority": 200,
+      "max_instances": 1,
+      "limit_policy": "reject_new",
+      "fade_in_ms": 3000,
+      "fade_out_ms": 1000,
+      "spatial": "2d",
+      "category": "ambience",
+      "bus": "ambient",
+      "sound_class": "rain",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Ambience.GrassRustle",
+      "clips": ["Audio/Provisional/grass_rustle_loop.wav"],
+      "loop": true,
+      "priority": 200,
+      "max_instances": 1,
+      "limit_policy": "reject_new",
+      "fade_in_ms": 3000,
+      "fade_out_ms": 1000,
+      "spatial": "2d",
+      "category": "ambience",
+      "bus": "ambient",
+      "sound_class": "ambient",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Grass.Dry",
+      "clips": [
+        "Audio/Provisional/footstep_grass_dry_01.wav",
+        "Audio/Provisional/footstep_grass_dry_02.wav",
+        "Audio/Provisional/footstep_grass_dry_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Grass.Wet",
+      "clips": [
+        "Audio/Provisional/footstep_grass_wet_01.wav",
+        "Audio/Provisional/footstep_grass_wet_02.wav",
+        "Audio/Provisional/footstep_grass_wet_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Dirt.Dry",
+      "clips": [
+        "Audio/Provisional/footstep_dirt_dry_01.wav",
+        "Audio/Provisional/footstep_dirt_dry_02.wav",
+        "Audio/Provisional/footstep_dirt_dry_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Dirt.Wet",
+      "clips": [
+        "Audio/Provisional/footstep_dirt_wet_01.wav",
+        "Audio/Provisional/footstep_dirt_wet_02.wav",
+        "Audio/Provisional/footstep_dirt_wet_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Rock.Dry",
+      "clips": [
+        "Audio/Provisional/footstep_rock_dry_01.wav",
+        "Audio/Provisional/footstep_rock_dry_02.wav",
+        "Audio/Provisional/footstep_rock_dry_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Rock.Wet",
+      "clips": [
+        "Audio/Provisional/footstep_rock_wet_01.wav",
+        "Audio/Provisional/footstep_rock_wet_02.wav",
+        "Audio/Provisional/footstep_rock_wet_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Default.Dry",
+      "clips": [
+        "Audio/Provisional/footstep_01.wav",
+        "Audio/Provisional/footstep_02.wav",
+        "Audio/Provisional/footstep_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Default.Wet",
+      "clips": [
+        "Audio/Provisional/footstep_default_wet_01.wav",
+        "Audio/Provisional/footstep_default_wet_02.wav",
+        "Audio/Provisional/footstep_default_wet_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Footstep.Splash",
+      "clips": [
+        "Audio/Provisional/splash_01.wav",
+        "Audio/Provisional/splash_02.wav",
+        "Audio/Provisional/splash_03.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "footstep",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Impact.Light",
+      "clips": [
+        "Audio/Provisional/impact_light_01.wav",
+        "Audio/Provisional/impact_light_02.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "cue",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
+    },
+    {
+      "id": "Impact.Heavy",
+      "clips": [
+        "Audio/Provisional/impact_heavy_01.wav",
+        "Audio/Provisional/impact_heavy_02.wav"
+      ],
+      "priority": 128,
+      "bus": "se",
+      "volume_jitter_db": 1.0,
+      "pitch_jitter_semitones": 0.5,
+      "loop": false,
+      "max_instances": 8,
+      "limit_policy": "stop_oldest",
+      "cooldown_ms": 0,
+      "spatial": "3d",
+      "category": "effect",
+      "sound_class": "cue",
+      "source_ref": "仮・合成(Scripts/GenerateProvisionalAudio.py)"
     }
   ]
 }

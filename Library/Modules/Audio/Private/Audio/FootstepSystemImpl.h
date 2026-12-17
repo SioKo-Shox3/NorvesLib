@@ -22,13 +22,14 @@ namespace NorvesLib::Modules::Audio::Private
         /** 保留の足音定義を適用し、音の定義に変更があれば候補を作り直す。 */
         void Update(float deltaSeconds);
         /**
-         * 音声モジュールの終了時に、借りている SoundSystem と地表の照会を外し、各層の候補と直前のクリップの写し（PCM の共有参照）を手放す。
+         * 音声モジュールの終了時に、借りている SoundSystem、地表の照会元、代替名の供給元を外し、各層の候補と直前のクリップの写し（PCM の共有参照）を手放す。
          * 足音の定義と診断は保持する。
          */
         void Shutdown();
 
         AudioResult Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport) override;
         void SetSurfaceQuery(ISurfaceQuery* query) override;
+        void SetSurfaceFallback(IFootstepSurfaceFallback* fallback) override;
         AudioResult SubmitFootfall(const FootfallEvent& event) override;
         [[nodiscard]] bool HasActiveDefinition() const override;
         [[nodiscard]] FootstepRuntimeDiagnostics GetDiagnostics() const override;
@@ -81,11 +82,14 @@ namespace NorvesLib::Modules::Audio::Private
         void ApplyPending();
         void RefreshCandidates();
         [[nodiscard]] FootstepSoundInfo FindSound(SoundId id) const override;
-        [[nodiscard]] uint32_t ResolveEntry(Core::Container::StringView gait, Core::Container::StringView surface) const;
+        [[nodiscard]] uint32_t ResolveEntry(Core::Container::StringView gait,
+                                            Core::Container::Span<const Core::Container::StringView> surfaces) const;
         void RecordUnresolved(Core::Container::StringView gait, Core::Container::StringView surface);
 
         SoundSystem* m_SoundSystem = nullptr;
         ISurfaceQuery* m_SurfaceQuery = nullptr;
+        IFootstepSurfaceFallback* m_SurfaceFallback = nullptr;
+        Core::Container::VariableArray<Core::Container::String> m_FallbackNames;
         Random::Generator m_Generator;
         FootstepDefinition m_Active;
         FootstepDefinition m_Pending;

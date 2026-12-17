@@ -682,11 +682,9 @@ namespace Game::GameModes
                            camera != nullptr ? static_cast<double>(camera->GetFarPlane()) : 0.0);
             }
 
-            // 向きの検算: ローカル Y（長手）は水平、ローカル X（太さ）は縦になっているはず
+            // 配置と同じ回転で、長手（ローカル +Y）が水平、太さ（ローカル +X）が真下を向くことを確かめる
             {
-                const Math::Vector3 zAxis(0.0f, 0.0f, 1.0f);
-                const Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
-                const Math::Quaternion rotation = Math::Quaternion(yAxis, 0.7f) * Math::Quaternion(zAxis, 0.5f * kPi);
+                const Math::Quaternion rotation = MakeBananaRotation(0.7f);
                 const Math::Vector3 longAxis = rotation * Math::Vector3(0.0f, 1.0f, 0.0f);
                 const Math::Vector3 thicknessAxis = rotation * Math::Vector3(1.0f, 0.0f, 0.0f);
                 LOG_INFO_F("MEGA_BANANAS_ORIENTATION long_axis_y=%.3f thickness_axis_y=%.3f",

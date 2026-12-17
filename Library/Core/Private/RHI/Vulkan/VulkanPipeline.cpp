@@ -382,7 +382,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // パイプライン作成
         vk::Result result;
-        std::tie(result, m_pipeline) = m_device->GetVkDevice().createGraphicsPipeline(nullptr, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::Graphics);
+        std::tie(result, m_pipeline) = m_device->GetVkDevice().createGraphicsPipeline(
+            m_device->GetVkPipelineCache(), pipelineInfo);
         if (result != vk::Result::eSuccess)
         {
             throw std::runtime_error("グラフィックスパイプラインの作成に失敗しました");
@@ -468,7 +470,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // パイプライン作成
         vk::Result result;
-        std::tie(result, m_pipeline) = m_device->GetVkDevice().createComputePipeline(nullptr, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::Compute);
+        std::tie(result, m_pipeline) = m_device->GetVkDevice().createComputePipeline(
+            m_device->GetVkPipelineCache(), pipelineInfo);
         if (result != vk::Result::eSuccess)
         {
             throw std::runtime_error("コンピュートパイプラインの作成に失敗しました");
@@ -654,7 +658,9 @@ namespace NorvesLib::RHI::Vulkan
         pipelineInfo.maxPipelineRayRecursionDepth = m_desc.maxPipelineRayRecursionDepth;
         pipelineInfo.layout = m_pipelineLayout->GetVkPipelineLayout();
 
-        const auto pipelineResult = m_device->GetVkDevice().createRayTracingPipelineKHR({}, {}, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::RayTracing);
+        const auto pipelineResult = m_device->GetVkDevice().createRayTracingPipelineKHR(
+            {}, m_device->GetVkPipelineCache(), pipelineInfo);
         if (pipelineResult.result != vk::Result::eSuccess)
         {
             throw std::runtime_error("Vulkanレイトレーシングpipelineの作成に失敗しました");

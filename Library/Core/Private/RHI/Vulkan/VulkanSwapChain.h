@@ -2,6 +2,7 @@
 
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
+#include "RHI/PresentationSurfaceSelection.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -69,8 +70,11 @@ namespace NorvesLib::RHI::Vulkan
          * @brief コンストラクタ
          * @param device Vulkanデバイス
          * @param desc スワップチェーン作成情報
+         * @param bSwapchainColorSpaceExtension HDR の色空間を選択できる拡張が有効か
+         * @param pfnSetHdrMetadata HDR メタデータを設定する関数。利用できない場合は nullptr
          */
-        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc);
+        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                        bool bSwapchainColorSpaceExtension = false, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr);
 
         /**
          * @brief デストラクタ
@@ -110,6 +114,13 @@ namespace NorvesLib::RHI::Vulkan
         void Resize(uint32_t width, uint32_t height) override;
 
         /**
+         * @brief VSync の設定が変わったときにスワップチェーンを作り直す。
+         * 最小化中は保留し、復帰後の最初の BeginFrame の作り直しで反映する。
+         * @param bEnabled 垂直同期を有効にする場合は true
+         */
+        void SetVSync(bool bEnabled) override;
+
+        /**
          * @brief フレーム開始（フェンス待機＋イメージ取得）
          * @return image acquire の構造化結果
          */
@@ -126,6 +137,8 @@ namespace NorvesLib::RHI::Vulkan
          * @param commandListCount 並びの数
          */
         SwapChainEndFrameResult EndFrame(const CommandListPtr *commandLists, uint32_t commandListCount) override;
+        SwapChainBeginFrameStatus BeginOffscreenFrame() override;
+        SwapChainEndFrameResult EndOffscreenFrame(const CommandListPtr *commandLists, uint32_t commandListCount) override;
         uint64_t GetCompletedSubmissionSerial() const override { return m_completedSubmissionSerial; }
 
         /**
@@ -145,6 +158,7 @@ namespace NorvesLib::RHI::Vulkan
          * @return フォーマット
          */
         Format GetFormat() const override { return m_format; }
+        PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -158,7 +172,17 @@ namespace NorvesLib::RHI::Vulkan
     private:
         TSharedPtr<VulkanDevice> m_device;
         SwapChainDesc m_desc;
+        // インスタンスで VK_EXT_swapchain_colorspace が有効なら HDR の色空間を候補にできる。
+        bool m_bSwapchainColorSpaceExtension;
+        // この論理デバイスで HDR メタデータを設定する関数。利用できない場合は nullptr。
+        PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
+        // 最後に要求された幅と高さ。スワップチェーンを作り直すときに使う。
+        // 構築時に寸法を省いた場合は、最初に作成した画像の寸法を使う。
+        uint32_t m_requestedWidth = 0;
+        uint32_t m_requestedHeight = 0;
+
+        // 作成済みの画像の寸法（作成前は構築時の要求の寸法）。構築のほかは CreateSwapChain だけが書き換える。
         uint32_t m_width = 0;
         uint32_t m_height = 0;
         Format m_format = Format::UNKNOWN;
@@ -195,18 +219,32 @@ namespace NorvesLib::RHI::Vulkan
         // 作成時に 1 回決め、スワップチェーンの寿命の間は変えない。
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
+        // 最小化で保留した作り直しは、復帰後の最初の BeginFrame で行う。
+        // 保留中に受け取った寸法と VSync の設定もそのときに反映する。
+        bool m_bRecreatePending = false;
 
         // 初期化メソッド
         void CreateSurface();
-        void CreateSwapChain();
+        /// @brief スワップチェーンを作成する。幅か高さが 0 で作成を保留した場合は false を返す。
+        bool CreateSwapChain();
         void CreateImageViews();
         void CreateSyncObjects();
         /// @brief スワップチェーンの画像の数だけ描画の完了のセマフォを作る（作成と Resize で呼ぶ）
         void CreateRenderFinishedSemaphores();
 
         // スワップチェーン関連ヘルパー
+        /// @brief サーフェスが報告する幅か高さが 0 かどうかを調べる。
+        bool IsSurfaceExtentZero();
+        /// @brief 作り直しを要求する。すでに保留中なら BeginFrame に任せる。
+        void RequestRecreate();
+        /// @brief スワップチェーンと画像ごとの資源を作り直す。保留した場合は false を返す。
+        bool RecreateSwapChain();
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）
         void CleanupSwapChain();
+        SwapChainBeginFrameStatus WaitForFrameSlot();
+        SwapChainEndFrameResult SubmitFrame(const CommandListPtr *commandLists,
+                                           uint32_t commandListCount,
+                                           bool bUseImageSemaphores);
         /// @brief slot の提出に含めたコマンドリストへ、その slot の提出番号までの完了を通知して忘れる
         void NotifyFrameSlotCommandListsCompleted(uint32_t frameSlot);
         vk::SurfaceFormatKHR ChooseSurfaceFormat();
@@ -214,8 +252,7 @@ namespace NorvesLib::RHI::Vulkan
         vk::Extent2D ChooseSwapExtent();
         uint32_t GetMinImageCount();
 
-        // フォーマット変換ヘルパー
-        Format FromVkFormat(vk::Format format) const;
+        PresentationSurfaceCandidate MakeSurfaceCandidate(Format format, vk::ColorSpaceKHR colorSpace) const;
     };
 
 } // namespace NorvesLib::RHI::Vulkan

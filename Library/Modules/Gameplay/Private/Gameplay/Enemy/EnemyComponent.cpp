@@ -374,31 +374,30 @@ namespace NorvesLib::Modules::Gameplay::Enemy
         {
             return;
         }
+        auto* current = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
+        const bool bModuleMatches = current && current == m_BoundModule;
         // 領域の Cleared は次の評価で確定する。ゲートの配送も終えてから完了を配る。
-        if (m_bDefeatCompletionPending)
+        if (m_bDefeatCompletionPending && bModuleMatches &&
+            (m_EncounterZoneId.empty() || current->GetEncounterService().GetZoneState(m_EncounterZoneId) ==
+                World::EEncounterZoneState::Cleared))
         {
-            auto* current = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
-            if (current && current == m_BoundModule &&
-                (m_EncounterZoneId.empty() || current->GetEncounterService().GetZoneState(m_EncounterZoneId) ==
-                    World::EEncounterZoneState::Cleared))
-            {
-                CompleteDefeat();
-                return;
-            }
+            CompleteDefeat();
+            return;
         }
         if (auto* owner = GetOwner(); owner && owner->GetWorld() == m_BoundWorld && !m_BoundOwner.IsValid())
         {
             // 更新中に作られた Entity の行は、作成時にはまだ予約状態のことがある。
             m_BoundOwner = owner->GetEntityHandle();
         }
-        if (m_bDefeatGatePending && m_BoundOwner.IsValid())
+        if (m_bDefeatGatePending && m_BoundOwner.IsValid() && bModuleMatches)
         {
-            auto* current = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
-            if (current && current == m_BoundModule)
-            {
-                BeginDefeatGate(*current, m_BoundOwner);
-                m_bDefeatGatePending = false;
-            }
+            BeginDefeatGate(*current, m_BoundOwner);
+            m_bDefeatGatePending = false;
+        }
+        // 撃破の保留処理と完了通知は通し、ここから下の思考と攻撃を止める。
+        if (bModuleMatches && current->IsEnemyPaused())
+        {
+            return;
         }
         if (!m_Animator && m_BoundOwner.IsValid()) TryBindAnimator();
         const float dt = std::isfinite(worldDeltaSeconds) && worldDeltaSeconds >= 0.0f ? worldDeltaSeconds : 0.0f;

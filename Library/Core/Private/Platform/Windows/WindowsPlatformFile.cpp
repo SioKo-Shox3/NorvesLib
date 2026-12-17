@@ -72,6 +72,76 @@ namespace NorvesLib::Core::Platform
             return result;
         }
 
+        struct NativeReadResult
+        {
+            uint32_t Error;
+            bool bLimitExceeded = false;
+        };
+
+        NativeReadResult ReadAllBytes(const Container::WideString& path, Container::VariableArray<uint8_t>& outBytes, size_t maxBytes)
+        {
+            const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return {GetLastError()};
+            }
+            struct ReadHandle
+            {
+                HANDLE Value;
+                ~ReadHandle()
+                {
+                    CloseHandle(Value);
+                }
+            } owned{handle};
+            if (GetFileType(handle) != FILE_TYPE_DISK)
+            {
+                return {ERROR_INVALID_DATA};
+            }
+            LARGE_INTEGER size{};
+            if (!GetFileSizeEx(handle, &size))
+            {
+                return {GetLastError()};
+            }
+            if (size.QuadPart < 0)
+            {
+                return {ERROR_FILE_TOO_LARGE};
+            }
+            if (static_cast<uint64_t>(size.QuadPart) > maxBytes)
+            {
+                return {.Error = ERROR_FILE_TOO_LARGE, .bLimitExceeded = true};
+            }
+            Container::VariableArray<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
+            size_t offset = 0;
+            while (offset < bytes.size())
+            {
+                const size_t remaining = bytes.size() - offset;
+                const DWORD requested = static_cast<DWORD>(remaining > MAXDWORD ? MAXDWORD : remaining);
+                DWORD read = 0;
+                if (!ReadFile(handle, bytes.data() + offset, requested, &read, nullptr))
+                {
+                    return {GetLastError()};
+                }
+                if (read == 0)
+                {
+                    return {ERROR_HANDLE_EOF};
+                }
+                offset += read;
+            }
+            uint8_t extra = 0;
+            DWORD read = 0;
+            if (!ReadFile(handle, &extra, 1, &read, nullptr))
+            {
+                return {GetLastError()};
+            }
+            if (read != 0)
+            {
+                return {ERROR_INVALID_DATA};
+            }
+            outBytes.swap(bytes);
+            return {ERROR_SUCCESS};
+        }
+
         class WindowsFileOperations final : public IFileOperations
         {
         public:
@@ -136,62 +206,7 @@ namespace NorvesLib::Core::Platform
 
             uint32_t ReadAll(const Container::WideString& path, Container::VariableArray<uint8_t>& outBytes) override
             {
-                const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (handle == INVALID_HANDLE_VALUE)
-                {
-                    return GetLastError();
-                }
-                struct ReadHandle
-                {
-                    HANDLE Value;
-                    ~ReadHandle()
-                    {
-                        CloseHandle(Value);
-                    }
-                } owned{handle};
-                if (GetFileType(handle) != FILE_TYPE_DISK)
-                {
-                    return ERROR_INVALID_DATA;
-                }
-                LARGE_INTEGER size{};
-                if (!GetFileSizeEx(handle, &size))
-                {
-                    return GetLastError();
-                }
-                if (size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > (std::numeric_limits<size_t>::max)())
-                {
-                    return ERROR_FILE_TOO_LARGE;
-                }
-                Container::VariableArray<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
-                size_t offset = 0;
-                while (offset < bytes.size())
-                {
-                    const size_t remaining = bytes.size() - offset;
-                    const DWORD requested = static_cast<DWORD>(remaining > MAXDWORD ? MAXDWORD : remaining);
-                    DWORD read = 0;
-                    if (!ReadFile(handle, bytes.data() + offset, requested, &read, nullptr))
-                    {
-                        return GetLastError();
-                    }
-                    if (read == 0)
-                    {
-                        return ERROR_HANDLE_EOF;
-                    }
-                    offset += read;
-                }
-                uint8_t extra = 0;
-                DWORD read = 0;
-                if (!ReadFile(handle, &extra, 1, &read, nullptr))
-                {
-                    return GetLastError();
-                }
-                if (read != 0)
-                {
-                    return ERROR_INVALID_DATA;
-                }
-                outBytes.swap(bytes);
-                return ERROR_SUCCESS;
+                return ReadAllBytes(path, outBytes, (std::numeric_limits<size_t>::max)()).Error;
             }
 
             void Sleep(uint32_t milliseconds) override
@@ -661,6 +676,24 @@ namespace NorvesLib::Core::Platform
         }
         outBytes.swap(bytes);
         return Success();
+    }
+
+    FileOperationResult ReadFileBytes(const Container::String& path, Container::VariableArray<uint8_t>& outBytes, size_t maxBytes)
+    {
+        Container::WideString wide;
+        const uint32_t error = ToNativePath(path, wide);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "読み込み先のパスが無効です");
+        }
+        const NativeReadResult read = ReadAllBytes(wide, outBytes, maxBytes);
+        if (read.bLimitExceeded)
+        {
+            FileOperationResult result = Failure(read.Error, "ファイルの大きさが読み込みの上限を超えています");
+            result.Kind = FileErrorKind::TooLarge;
+            return result;
+        }
+        return read.Error == ERROR_SUCCESS ? Success() : Failure(read.Error, "ファイルを読み込めません");
     }
 
     uint32_t CleanupAtomicWriteTemporaries(const Container::String& directory)
