@@ -479,6 +479,7 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_WARNING("QualityManager", "%s", warning.c_str());
         }
+        WarnExtraKnobOrder();
         return bLoaded;
 #else
         return LoadQualityTierTable(reader, m_Table, nullptr);
@@ -558,6 +559,9 @@ namespace NorvesLib::Core::Rendering
     void QualityManager::RegisterExtraKnob(Identity key, float defaultValue)
     {
         m_ExtraKnobDefaults.insert_or_assign(key, defaultValue);
+#if NORVES_ENABLE_LOGGING
+        WarnExtraKnobOrder(key, defaultValue);
+#endif
     }
 
     void QualityManager::UnregisterExtraKnob(Identity key)
@@ -602,6 +606,44 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_ENABLE_LOGGING
+    void QualityManager::WarnExtraKnobOrder(Identity key, float defaultValue) const
+    {
+        float values[QualityTierCount];
+        for (uint32_t i = 0; i < QualityTierCount; ++i)
+        {
+            values[i] = defaultValue;
+            for (const auto& knob : m_Table.Tiers[i].Settings.ExtraKnobs)
+            {
+                if (knob.Key == key)
+                {
+                    values[i] = knob.Value;
+                    break;
+                }
+            }
+        }
+
+        for (uint32_t i = 1; i < QualityTierCount; ++i)
+        {
+            if (values[i - 1] < values[i])
+            {
+                NORVES_LOG_WARNING("QualityManager",
+                    "品質のティアの並びが崩れています: extra_knobs.%s %s=%s < %s=%s(値のないティアには登録時の既定値 %s を適用)",
+                    key.ToString().c_str(),
+                    GetQualityTierName(static_cast<QualityTier>(i - 1)), ValueText(values[i - 1]).c_str(),
+                    GetQualityTierName(static_cast<QualityTier>(i)), ValueText(values[i]).c_str(),
+                    ValueText(defaultValue).c_str());
+            }
+        }
+    }
+
+    void QualityManager::WarnExtraKnobOrder() const
+    {
+        for (const auto& [key, defaultValue] : m_ExtraKnobDefaults)
+        {
+            WarnExtraKnobOrder(key, defaultValue);
+        }
+    }
+
     void QualityManager::WarnUnregisteredExtraKnobs(const QualityTierSettings& settings) const
     {
         for (const auto& knob : settings.ExtraKnobs)

@@ -17776,3 +17776,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
 - Notes: 値を渡すのに要る最小の変更として、タスクの書き換え範囲の外の `Assets/Shaders/gtao.frag`・`Assets/Shaders/Common/VolumetricsCommon.glsl`・`MegaGeometryPass.h/.cpp`・`Game/GameModes/Launcher/LauncherRoutine.cpp`・`Game/GameModes/Wasteland/WastelandCommonLight.cpp`(後の 2 つは各 1 行)を変えた。反復 4 の「要起票: AO.Samples・Volumetrics.Steps・LodBias」はこの反復で入れたので不要になった。
 - Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で、荒野のように影の距離を指定するシーンの太陽の影が 60 m で切れ、RTGI・DDGI が切れて IBL + SSAO(2 段)へ落ちた見た目が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- U15 追加設定の単調性を、値の無い段を登録時の既定値で補った 3 段で確かめる: 着地(直し 0 回)

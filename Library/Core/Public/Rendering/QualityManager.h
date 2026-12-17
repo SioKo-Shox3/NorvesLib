@@ -41,6 +41,7 @@ namespace NorvesLib::Core::Rendering
         QualityManager();
 
         // 読み込みに失敗したら既定の表に戻す。現在のティアと切り替えの保留状態は変えない。
+        // 登録済みの全キーについて、値のないティアを登録時の既定値で補い、High ≥ Medium ≥ Low の順が崩れていれば警告する。
         bool LoadTable(const Asset::AssetFileReader& reader);
         const QualityTierTable& GetTable() const;
 
@@ -64,6 +65,7 @@ namespace NorvesLib::Core::Rendering
         const QualityTierSettings& GetCurrentSettings() const;
 
         // 各機能が追加の設定を登録し、終了時に解除する。再登録すると既定値を上書きする。
+        // 登録したキーについて、値のないティアを登録時の既定値で補い、High ≥ Medium ≥ Low の順が崩れていれば警告する。
         void RegisterExtraKnob(Identity key, float defaultValue);
         void UnregisterExtraKnob(Identity key);
         bool IsExtraKnobRegistered(Identity key) const;
@@ -82,6 +84,8 @@ namespace NorvesLib::Core::Rendering
         Container::UnorderedMap<Identity, float, Identity::Hasher> m_ExtraKnobDefaults;
 
 #if NORVES_ENABLE_LOGGING
+        void WarnExtraKnobOrder(Identity key, float defaultValue) const;
+        void WarnExtraKnobOrder() const;
         void WarnUnregisteredExtraKnobs(const QualityTierSettings& settings) const;
         void WarnUnregisteredExtraKnob(Identity key) const;
         mutable Container::UnorderedSet<Identity, Identity::Hasher> m_WarnedExtraKnobs;
