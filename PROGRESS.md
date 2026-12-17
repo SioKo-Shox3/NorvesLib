@@ -17748,6 +17748,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
 - Next: なし。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
+
 - U1 上限つきの ReadFileBytes を足し、パイプラインキャッシュの読み込みで使う: 着地(直し 0 回)
 
 ### G19-GR106-PIPELINE-CACHE-P1: 上限を超えるパイプラインキャッシュのファイルを、確保と読み込みの前に退ける
