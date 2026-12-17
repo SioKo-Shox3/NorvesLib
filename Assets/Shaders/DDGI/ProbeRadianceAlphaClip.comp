@@ -1,0 +1,4 @@
+﻿// 切り抜き材質を扱う DDGI プローブの放射輝度を計算する。
+#version 460
+#define NORVES_RAY_ALPHA_CLIP 1
+#include "DDGI/ProbeRadianceMain.glsl"

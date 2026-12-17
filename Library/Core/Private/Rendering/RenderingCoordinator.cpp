@@ -1459,6 +1459,16 @@ namespace NorvesLib::Core::Rendering
                 instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
                 instance.Instance.mask = draw.bCastShadow
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
+                if (instance.Material.bAlphaMasked)
+                {
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        draw.ShadingParams[ShadingParamCoverageScale],
+                        materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
+                    instance.bGeometryOpaque = false;
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 // 変形済みの頂点はワールド空間にあるため、現在・前回のインスタンス変換は既定の単位のままにする。
                 instance.bHasPreviousTransform = true;
 
@@ -1694,11 +1704,25 @@ namespace NorvesLib::Core::Rendering
                                 packet.InstanceData[dataIndex].ObjectColor,
                                 sizeof(instance.Material.ObjectColor));
                 }
+                if (instance.Material.bAlphaMasked)
+                {
+                    const float instanceCoverage = bHasInstanceData
+                        ? packet.InstanceData[dataIndex].ShadingParams[ShadingParamCoverageScale]
+                        : draw.ShadingParams[ShadingParamCoverageScale];
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        instanceCoverage, materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
+                }
                 instance.Instance.customIndex =
                     static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
                 instance.Instance.mask = !draw.bCastShadow ? RayTracingInstanceMaskNonShadowCaster
                     : (bSkyOcclusionEnabled && draw.bSkyMapProxy
                            ? RayTracingInstanceMaskSkyMapProxy : RayTracingInstanceMaskShadowCaster);
+                if (instance.Material.bAlphaMasked && !instance.bGeometryOpaque)
+                {
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 CopyRayTracingInstanceTransform(worldTransform, instance.Instance.transform);
                 if (IsFiniteRayTracingTransform(previousWorldTransform))
                 {

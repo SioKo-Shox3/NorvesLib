@@ -419,6 +419,11 @@ namespace Game::Cutscene
         m_Animation.Apply(actor.Value, *entity, frame);
     }
 
+    void GameCutsceneHost::OnActorFramesWritten()
+    {
+        m_Animation.ReleaseActorsWithoutAnimation([this](uint64_t key) { return FindLiveActor({key}); });
+    }
+
     void GameCutsceneHost::RestoreActorState(CutsceneActorHandle actor, const CutsceneActorState& state, CutsceneRestoreMask mask)
     {
         auto* entity = FindLiveActor(actor);

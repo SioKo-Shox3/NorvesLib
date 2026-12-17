@@ -364,8 +364,17 @@ namespace NorvesLib::RHI::Vulkan
         void CreatePipelineLayout();
         vk::DescriptorType GetVkDescriptorType(uint32_t binding) const;
         uint32_t GetDescriptorCount(uint32_t binding) const;
-        /** @brief 束縛を記述子へ書き込み、書いた記述子の数を返す */
-        uint32_t WriteBindings();
+
+        struct WriteResult
+        {
+            uint32_t Count = 0;
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+            bool bUpdateAfterBindOnly = false;
+#endif
+        };
+
+        /** @brief 実際に書いた記述子の数と、見張りが有効なら印付きの binding だけに書いたかを返す */
+        WriteResult WriteBindings();
     };
 
     /**
