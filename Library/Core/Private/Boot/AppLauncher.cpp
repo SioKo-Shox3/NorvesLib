@@ -15,6 +15,9 @@
 #include "Platform/PlatformDialog.h"
 #include "Container/Containers.h"
 
+#if NORVES_ENABLE_STATS
+#include <algorithm>
+#endif
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -137,8 +140,8 @@ namespace
                 }
                 else
                 {
-                    NORVES_LOG_WARNING("Trace", "--perf-timeline の値 '%s' は分かりません(on か off)。タイムラインは有効のままにします",
-                                       value.c_str());
+                    NORVES_LOG_WARNING("Trace", "--perf-timeline の値 '%s' は分かりません(on か off)。タイムラインは%sのままにします",
+                                       value.c_str(), options.bTimelineEnabled ? "有効" : "無効");
                 }
             }
         }
@@ -172,7 +175,8 @@ namespace
                                                               options.PerfTracePath, &error, &eventCount))
         {
             NORVES_LOG_INFO("Trace", "Chrome trace を書き出しました: %s(直近 %.3f 秒、区間 %llu 件)", options.PerfTracePath.c_str(),
-                            options.PerfTraceSeconds, static_cast<unsigned long long>(eventCount));
+                            std::min(options.PerfTraceSeconds, NorvesLib::Debug::FrameTimelineMaxRetentionSeconds),
+                            static_cast<unsigned long long>(eventCount));
         }
         else
         {
@@ -543,6 +547,11 @@ namespace NorvesLib::Core::Boot
         Debug::FrameTimeline& timeline = Debug::StatsManager::Get().GetFrameTimeline();
         if (traceOptions.bWritePerfTrace)
         {
+            if (traceOptions.PerfTraceSeconds > Debug::FrameTimelineMaxRetentionSeconds)
+            {
+                NORVES_LOG_WARNING("Trace", "--perf-trace の秒数 %.3f は上限を超えています。直近 %.3f 秒までに切り詰めます",
+                                   traceOptions.PerfTraceSeconds, Debug::FrameTimelineMaxRetentionSeconds);
+            }
             timeline.SetRetentionSeconds(traceOptions.PerfTraceSeconds);
         }
         timeline.SetEnabled(traceOptions.bTimelineEnabled);

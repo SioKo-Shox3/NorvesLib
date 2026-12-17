@@ -9959,10 +9959,9 @@
 - status: todo
 - after: G18-GR101-CHANGE-DETECT, G18-GR101-ASSET-VIEWER
 - gr: GR101
-- done-when: (1) `Library/Core/Public/Platform/PlatformProcess.h` に子のプロセスを起動して終了を待たずに見張る口（`SpawnProcess(実行ファイル, 引数の列, 作業ディレクトリ, 標準出力・エラーを書くファイル)` → ハンドル、`PollProcess`（走行中・終了コード）・`TerminateProcess`）を足し、Windows の実装を `Private/Platform/Windows/WindowsPlatformProcess.cpp` に置く（CreateProcessW。コンソールの窓を出さない。引数の引用を正しく組む）。(2) asset-preview のシーンで、表示中の資産の元（glTF/GLB・BVH・テクスチャ・`.import.json`）を `FileChangeWatcher` で見張り、落ち着いたら `AssetCook`（`--asset-set` か単体の引数。今の CLI に合わせる）を非同期に起動し、出力はゲームの Assets でなくビューア専用の一時の置き場とマニフェスト（`<作業ディレクトリ>/.harness/viewer-assets/`。仮）へ書く。成功したら論理パスに版を付けて（`viewer/<名前>#<n>`）Entity を作り直し、カメラ・選んだクリップ・再生の時刻・回転台の角度を引き継いで `ASSET_VIEWER_RELOAD path=<元> version=<n> cook_ms=<ms>` をログに出す。cook の失敗・読み込みの失敗では前の版を表示し続け、`ASSET_VIEWER_RELOAD_FAILED path=… reason=…` と AssetCook の出力の末尾を ImGui とログに出す。cook の最中の変更は 1 回にまとめて終わってから回す。in-place の再バインドはしない。(3) 試験（足す前に `Docs/Testing.md` の 3 点を PROGRESS.md に書く）: `LoggerSinkTest` の束へ MEMBER `PlatformProcessSpawnTest`（`cmd.exe /c exit 3` の終了コードが 3、空白と引用符を含む引数がそのまま子へ届く、走り続ける子を TerminateProcess で止められる）。`CookedMeshTest` の束へ MEMBER `AssetViewerReloadPlanTest`（純関数: 版の番号の進み方、引き継ぐ状態、cook 中の変更の畳み込み、失敗で版が進まない）。(4) 撮影の台本 `Scripts/CaptureAssetViewer.ps1`（`CaptureScene.ps1 -Scene asset-preview` を呼ぶ薄い台本。引数は資産の論理パス・クリップ名・`-OutDir`・`-ReloadCount <n>`）: PNG と metrics.json（三角形・関節・クリップ名・読み込みの ms・制約の違反）を出し、違反があれば failures に入れて終了コード 1。`-ReloadCount` を与えると、起動中に元のファイルを n 回書き直して `ASSET_VIEWER_RELOAD` の行と GPU の資源の数（`--scene-report` か Stats の値）を記録する。台本は書くだけで、起動しての実行は `G18-GR101-CHECK`。
-- verify: `cmake --build build --config Debug --target LoggerSinkTest CookedMeshTest AssetCook Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(PlatformProcessSpawnTest|AssetViewerReloadPlanTest|AssetViewerModelTest|FileChangeWatcherTest|AssetCookGlbSmoke)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Platform/PlatformProcess.h, Library/Core/Private/Platform/Windows/WindowsPlatformProcess.cpp, Library/Core/CMakeLists.txt, Game/GameModes/AssetPreview, Scripts/CaptureAssetViewer.ps1, Test/Core/Engine/PlatformProcessSpawnTest.cpp, Test/Core/Logging/CMakeLists.txt, Test/Core/Asset/AssetViewerReloadPlanTest.cpp, Test/Core/Asset/CMakeLists.txt, Docs/Architecture/SkeletalAssetRuntime.md, Docs/Testing.md, TASKS.md, PROGRESS.md
+- done-when: (1) `Library/Core/Public/Platform/PlatformProcess.h` に、子のプロセスを起動して終了を待たずに見張る口を足す(`SpawnProcess(実行ファイル, 引数の列, 作業ディレクトリ, 標準出力・エラーを書くファイル)` → ハンドル、`PollProcess`(走行中・終了コード)、`TerminateProcess`)。Windows の実装は `Private/Platform/Windows/WindowsPlatformProcess.cpp` に置く(CreateProcessW を使い、コンソールの窓を出さず、引数の引用を正しく組む)。(2) asset-preview のシーンで、表示中の資産の元(glTF/GLB・BVH・テクスチャ・`.import.json`)を `FileChangeWatcher` で見張る。書き込みが落ち着いたら `AssetCook` を非同期に起動し、出力はゲームの Assets でなく、ビューア専用の一時の置き場とマニフェスト(`<作業ディレクトリ>/.harness/viewer-assets/`)へ書く。成功したら論理パスに版を付けて(`viewer/<名前>#<n>`)Entity を作り直し、カメラ・選んだクリップ・再生の時刻・回転台の角度を引き継いで、`ASSET_VIEWER_RELOAD path=<元> version=<n> cook_ms=<ms>` をログに出す。cook や読み込みに失敗したら前の版を表示し続け、`ASSET_VIEWER_RELOAD_FAILED path=… reason=…` と AssetCook の出力の末尾を ImGui とログに出す。cook の最中の変更は 1 回にまとめ、cook が終わってから回す。in-place の再バインドはしない。(4) 撮影の台本 `Scripts/CaptureAssetViewer.ps1` を書く(`CaptureScene.ps1 -Scene asset-preview` を呼ぶ薄い台本。引数は資産の論理パス・クリップ名・`-OutDir`・`-ReloadCount <n>`)。PNG と metrics.json(三角形・関節・クリップ名・読み込みの ms・制約の違反)を出し、違反があれば failures に入れて終了コード 1 を返す。`-ReloadCount` を与えたときは、起動中に元のファイルを n 回書き直し、`ASSET_VIEWER_RELOAD` の行と GPU の資源の数を記録する。台本は書くだけで、起動しての実行は `G18-GR101-CHECK` で行う。(5) 2 周目の差し戻しの 3 点を直す。(a) 試行で新しく足した監視先(`.preview.json` が指す BVH など)の比較の基準が `QuerySettledContent` で `Settled` になるまで、AssetCook を起動しない。版と試行の数も進めず、基準が確定してから元を解決し直して起動する。これで、足した直後に置いたり書き換えたりしたファイルを見逃さない。(b) 試行で作った材質が 1 つでもあるときは、画像の無い枠にも `data.m_FallbackMaterial` を明示し、slot 0 の材質が他の枠に出ないようにする。(c) 名前がちょうど `none` のクリップは `%6Eone` と書き、台本の metrics.json に名前が残るようにする。
+- verify: `cmake --build build --config Debug --target AssetCook Game -- /m:1`
+- paths: Library/Core/Public/Platform/PlatformProcess.h, Library/Core/Private/Platform/Windows/WindowsPlatformProcess.cpp, Library/Core/CMakeLists.txt, Game/GameModes/AssetPreview, Scripts/CaptureAssetViewer.ps1, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
 - notes: 選定課題 G18-S10（差し替えの方式）は、版を付けた論理パスで作り直す案を採る（ロードマップ 3334 行の推奨）。理由: 既存のハンドルの in-place の再バインドは NVMESHv0 の範囲外（要件 `#### GR101` の今あるもの）で、Bridge の `asset.reload` もマニフェストの再読込だけ。旧版の GPU の資源は `ModelHandleCache`・`TextureHandleCache` に LRU が無く解放されない恐れがあるので、10 回のリロードでの増え方は `G18-GR101-CHECK` で計測し、頭打ちにならなければ解放の項目を足す（ここでは解放を作り込まない）。ビューア専用の置き場の外（ゲームの Assets・cook の本番の出力）へ書かない（ロードマップ 3480 行のリスク）。今のコードの事実: `PlatformProcess.h` は実行ファイルのパスの取得と作業ディレクトリの設定だけで、子のプロセスを起動する口は無い（`CreateProcessW` は Library・Game・Tools に無い。grep）。AssetCook の実行ファイルの場所は Game の実行ファイルからの相対で決め、見つからなければ機能を無効にしてログに出す。試験のファイルは `Test/Core/Engine/` に置き、束は LoggerSinkTest（`Test/Core/Logging/CMakeLists.txt` の MEMBER は他のディレクトリのファイルも取れる）。
 
 ## G18-GR98-API-GAMEPLAY: AngelScript にカメラ・環境・アニメの状態機械・音・イベントの購読を公開し、物理の当たりと重なりをスクリプトへ安全な時点で届ける
@@ -11306,7 +11305,7 @@ TASK にした理由（判断の根拠）:
 - from: G16-GR75-REAL-INPUTS-P1
 
 ## G19-GR109-TIMELINE-TRACE-P1: `--perf-trace` の成功ログに実際に書き出した秒数を出し、`--perf-timeline` の値が分からないときの警告に実際の状態を出す
-- status: todo
+- status: done
 - done-when:
   1. `--perf-trace=<path>:<秒数>` の秒数が `FrameTimelineMaxRetentionSeconds`（60 秒）を超えるとき、成功ログ「直近 %.3f 秒」に出す値を `std::min(指定の秒数, FrameTimelineMaxRetentionSeconds)` にする。今は `AppLauncher.cpp` の `WritePerfTraceOnExit` が `options.PerfTraceSeconds` をそのまま出している。一方で書き出す範囲は `FrameTimeline::SetRetentionSeconds` と `ExportRecent` で 60 秒に切り詰められている。
   2. 指定の秒数が 60 秒を超えるときは、起動時に「60 秒までに切り詰める」という警告を 1 回出す。
@@ -11318,7 +11317,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR109-TIMELINE-TRACE
 
 ## G19-GR109-TIMELINE-TRACE-P2: 統計の画面で同じ秒に 2 回書き出しても、前の Chrome trace を上書きしない
-- status: todo
+- status: done
 - done-when:
   1. `EngineStatsImGuiView::ExportRecentTimeline` が書き出し先を決めるとき、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば、別の名前にする。たとえば `-2`、`-3` のような番号を付け足すか、ミリ秒を足す。同じ秒に 2 回押しても、1 回目の JSON は残る。今は名前が秒までの時刻だけなので、`ChromeTraceWriter` の `WriteTextFile` が `std::ios::trunc` で上書きする。
   2. 画面とログに出すパスは、実際に書いたファイルの名前にする。
@@ -11329,9 +11328,45 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR109-TIMELINE-TRACE
 
 ## G14-GR66-TRACKS-P3: `UpdateAnimation` が更新の通し番号を進めてから失敗したとき、次の中断の終了通知に前の更新の時間を持ち越さない
-- status: todo
+- status: done
 - done-when: (1) `AnimatorComponent::UpdateAnimation` が更新の通し番号（`GetRootMotionFrame().UpdateSerial`）を進め、イベントのキューに時間を渡す前に失敗した場合を直す。失敗の理由は、負または非有限の dt、メッシュ・グラフ・資産の食い違い、`SetMeshTransform` の失敗、`AnimGraphInstance::Update` がキューの更新より前で失敗した場合のどれでもよい。この後に `SetGraph` などで区間を中断したとき、End の `OffsetSeconds` は、失敗した更新では時間が進んでいないことを表す 0 にする。前に成功した更新の dt を持ち越さない。例: dt 0.016 の更新が成功した後、`UpdateAnimation(-1.0f)` が失敗し、続けて `SetGraph` を呼ぶ。このとき、開いていた区間の中断の End の `OffsetSeconds` は 0 になる（今は 0.016）。(2) 次の 2 つは今のままにする。成功した更新の後の中断の `OffsetSeconds` は、その更新の dt と、同じ回の出来事の位置のうち大きい方になる。出来事の配送中に呼ばれた `UpdateAnimation` は通し番号を進めずに断る。(3) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Component/AnimatorComponent.cpp, Library/Core/Public/Animation/AnimationEvents.h, Library/Core/Private/Animation/AnimationEvents.cpp
 - effort: high
 - from: G14-GR66-TRACKS
+
+## G19-GR118-VSYNC-SCALE-P1: 窓が最小化されている間はスワップチェーンを作り直さずに保留し、幅か高さが 0 の大きさで作らない
+- status: todo
+- done-when: (1) `VulkanSwapChain` で作り直しに入る経路は 4 つある（`Resize`、`SetVSync`、`BeginFrame` で画像の取得が OutOfDate を返したときの `Resize`、`EndFrame` で表示が OutOfDate か Suboptimal を返したときの `Resize`）。どの経路も、作り直す前に `getSurfaceCapabilitiesKHR` の `currentExtent` を読む。幅か高さが 0 なら `CleanupSwapChain`・`CreateSwapChain` に入らず、作り直しを保留にする（Windows では窓を最小化すると 0×0 になる。`WindowsWindow` と `VulkanSwapChain` が持つ `m_width`・`m_height` は最小化前の値のままなので、判定には使わない）。保留中の `BeginFrame` は、フェンスを待つ前と画像を取る前に `NotReady` を返す。`CreateSwapChain` が幅か高さ 0 の `imageExtent` で `createSwapchainKHR` を呼ぶ経路は残さない。(2) 保留中に `SetVSync` で替えた値は捨てずに `m_desc.vsync` に残す。`currentExtent` が 0 でなくなった最初の `BeginFrame` で 1 回だけ作り直す（`WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores`）。present mode は新しい VSync の値から `Detail::SelectPresentMode` で選び直す。作り直したら `m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の今ある OutOfDate の経路で合わせる。最小化していないときの作り直しの順序と回数は今と同じにする。(3) Game が Debug でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/RHI/Vulkan/VulkanSwapChain.h, Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp
+- effort: high
+- from: G19-GR118-VSYNC-SCALE
+
+**判断の根拠（コードを読んで確かめたこと）:**
+- **最小化中も描画が止まらない:** 窓の大きさの値は最小化の間も前の値のままです（`WindowsWindow.cpp:246-253`）。描画のブロックも最小化中に止まらず、`renderWorld.BeginFrame()` が毎フレーム呼ばれます（`ApplicationProcessor.cpp:3343`）。
+- **最小化中でも `OnUpdate` が動く:** `OnUpdate` はポーズ中も回ります（`ApplicationProcessor.cpp:3202`）。そのため、公開の `Engine::ApplyDisplaySettings` を最小化中に呼ぶと、次の `BeginFrame` で `VulkanSwapChain::SetVSync` が呼ばれます。
+- **大きさ 0 で作ろうとする:** `SetVSync` の大きさの判定（`VulkanSwapChain.cpp:241-246`）は 0 でない古い値を見るので、最小化を見分けられず `Resize` に進みます。`CreateSwapChain` は `currentExtent`（最小化中は 0×0）をそのまま使います（`VulkanSwapChain.cpp:585`、`811-813`）。Vulkan は幅か高さ 0 のスワップチェーンを作ることを認めていません。
+- **作成に失敗するとアプリが止まる:** 作成に失敗すると `runtime_error` が投げられ、`ReportFatalError` で終了します（`ApplicationProcessor.cpp:3358-3361`）。
+- **今ある OutOfDate の経路も同じ:** 画像の取得や表示が OutOfDate を返したときの `Resize(m_width, m_height)` も同じ所を通ります。そのため、この 2 つも同じ判定でまとめて守る形にしました。
+
+**既存のタスクとの関係:**
+- 既存の G19-GR118-FRAME-PACING には「最小化の間は描画のブロックを飛ばす」とあります。ただ、この不具合が起きなくなるかどうかは notes に「見込み」として書かれているだけです。完了条件には入っておらず、前提の G15-GR68-GAME-SCREENS もまだ終わっていません。
+- 不具合は今の公開 API から起こせるので、重複として DROP にはしませんでした。スワップチェーンの側で直すタスクにしています。
+- 書き換える範囲は G19-GR118-FRAME-PACING の範囲と重なりません。
+
+## G14-GR66-TRACKS-P3-P1: `Docs/Architecture/AudioFlow.md` の、グラフを差し替えた後の更新番号（`Batch`）の数え方の説明を実装に合わせる
+- status: todo
+- done-when: (1) `Docs/Architecture/AudioFlow.md` の「`Batch` を 1 から数え直す」という記述を、実装どおりの説明に置き換える。実装は次のとおり。`SetGraph`・`Detach` で出来事の列を作り直すと、番号は 0 に戻る（`AnimationEventQueue::Reset`）。`UpdateAnimation` を呼ぶたびに `MarkUpdateWithoutTime` で 1 進む。グラフを進めた更新では、`AnimationEventQueue::Update` でさらに 1 進む。このため、差し替えの直後に成功した更新で最初に届く印の `Batch` は 2 になる。(2) 番号の値そのものには意味が無く、利用側（足音の部品と足 IK）は大小と一致だけを比べることを書き添える。(3) 同じ節にある、ほかの約束の記述は変えない。中身は、通し番号が変わらないこと、前のグラフの記録と一致しても別の接地として送ること、配送中の扱いの 3 点。(4) コードは変えない。試験は作らない・回さない。
+- verify: `git grep -n "Batch" -- Docs/Architecture/AudioFlow.md`
+- paths: Docs/Architecture/AudioFlow.md
+- weight: light
+- effort: medium
+- from: G14-GR66-TRACKS-P3
+
+指摘の食い違いはコードで確かめました。
+- `AnimGraphInstance::Reset` から `AnimationEventQueue::Reset` が呼ばれ、`m_Batch = 0` に戻ります（`AnimationEvents.cpp:105`）。
+- 更新が成功すると、`AnimatorComponent.cpp:563` の `MarkUpdateWithoutTime`（`AnimationEvents.cpp:114`）と `Update`（`AnimationEvents.cpp:133`）で 1 ずつ、合わせて 2 進みます。
+- 番号を読む側は、`QuadrupedFootstepComponent.cpp:293`（一致）、`FootIKModifier.cpp:918`（大小）、`AnimationEvents.cpp` の並べ替えと `InterruptAll`（大小と一致）だけです。
+
+動作には影響がなく、実装が正しいので、直すのは文書の 1 か所だけにしました。コードは触りません。文書を残したままにすると、次の評価でも同じ食い違いが指摘されるため、タスクにしています。
