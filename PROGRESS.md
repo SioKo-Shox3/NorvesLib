@@ -17241,6 +17241,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
 - Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-065223 の反復 2、完了）
 - U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
 - U2 再読み込みの判断の純関数（版・畳み込み・引き継ぐ状態・出力の末尾）: 着地(直し 0 回)
 - U3 元のファイルの特定と AssetCook の段の組み立て: 着地(直し 0 回)
@@ -17253,3 +17254,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 モードへの組み込みと ImGui の表示: 着地(直し 0 回)
 - U11 撮影の台本 Scripts/CaptureAssetViewer.ps1（書くだけ）: 着地(直し 0 回)
 - U12 文書と仕上げの確かめ: 着地(直し 0 回)
+- Done: 確認ビューア（asset-preview）で、表示中の資産の元のファイル（glTF/GLB・`<元>.import.json`・外部のバッファと画像）を `FileChangeWatcher` で見張り、落ち着いたら AssetCook を子のプロセス（`PlatformProcess.h` に足した `SpawnProcess`・`PollProcess`・`TerminateProcess`。Windows は CreateProcessW で窓を出さない）で焼き、`.harness/viewer-assets/<セッション>/<名前>/a<試行>/` の専用のマニフェストから `viewer/<名前>#<版>` を読んで親と子の Entity を作り直すようにした。回転台の角度・クリップ・再生の時刻を引き継ぎ（カメラはリグを作り直さないので動かない）、`ASSET_VIEWER_RELOAD path=… version=… cook_ms=…` を出す。失敗では前の版を残し、`ASSET_VIEWER_RELOAD_FAILED` と AssetCook の出力の末尾をログと ImGui の窓に出す。焼き・読み込みの最中の変更は 1 回にまとめる。初回の配置と差し替えのたびに `ASSET_VIEWER_ASSET`・`ASSET_VIEWER_RESOURCES` を出す。撮影の台本 `Scripts/CaptureAssetViewer.ps1`（書いただけで実行していない）と、`Docs/Architecture/SkeletalAssetRuntime.md` の「元のファイルの変更で焼き直す」を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。ctest の行は試験を作らない・回さない決まりで回していない。`PlatformProcessSpawnTest`・`AssetViewerReloadPlanTest` も同じ決まりで作っていない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<メッシュ 1 つ・プリミティブ 1 つの .gltf の論理パス>` で入り、`Assets/` の元の .gltf を保存し直すと「資産プレビュー」窓の「版」が 1 増え、Game.log に `ASSET_VIEWER_RELOAD` が出る。元の .gltf を壊して保存すると「最後の失敗」と AssetCook の出力の末尾が出て、前の版が表示されたままになる。台本の実行（`-ReloadCount 10` での GPU の資源の増え方を含む）は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み込みは試行ごとの専用の AssetSystem で行い、共有のマニフェスト・キャッシュ・骨格の session は変えない。静的モデルは NVMESH v0 で焼いて GameThread で同期に読む（大きな資産では一時的に止まる）。骨格つきはビューア専用の SkeletalAssetRuntime で読む。試行の出力は自動では消さない。旧版の GPU の資源はシーンを出るまで解放しない。台本の構文は pwsh の無い環境なので機械では検査しておらず、読んで確かめた。
+- 要起票: BVH から足したクリップを持つ資産を焼き直す口（論理パスから BVH・役割の対応・クリップの操作を決められないので対象外にした）。
+- 要起票: 静的モデルの焼き直しを NVMESH v1 にし、材質の画像を専用のマニフェストから読む口（v0 はメッシュ 1 つ・プリミティブ 1 つで、材質は先頭の 1 つだけ）。
