@@ -17602,3 +17602,117 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(取り込みのコミット 48ca6e5。`RenderingCoordinator.cpp`・`VulkanSwapChain.cpp`・`ProceduralMeshGpuStore.cpp` を再コンパイルし、`Core.lib` と `Game/Debug/Game.exe` のリンクまで。FAILED は 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。取り込みの差分の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験と Game の起動による確かめは回さない決まりで回していない。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
 - Notes: 取り込みで `PROGRESS.md` は統合ブランチ側を採ったため、このタスクの前回までの単位ごとの記録はこのブランチの履歴(057efc0 まで)にだけ残る。ウォームアップのフレームでも統合ブランチ側の `WriteGPUSubmit` は呼ばれる(ウォームアップのパケットのフレーム番号で記録される。統計を有効にした版だけ)。
+- U1 VulkanDevice のパイプラインキャッシュ(作成・検査つき読み込み・保存・破棄)と作成の数え、3 か所の作成へ渡す: 着地(直し 0 回)
+- U2 VulkanCommandList の使われていない PipelineStateCache 一式を消す: 着地(直し 0 回)
+- U3 RenderingCoordinator::RunWarmupFrames(n) — 小さな場面を画面に出さずに n フレーム描く: 着地(直し 0 回)
+- U4 起動の配線(パスの決定・--pipeline-cache=off・--no-warmup・ウォームアップの呼び出しと保存・5 分ごとの保存・終了時の数えのログ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-02、run 20261202-142552)
+- Done: `RHIDeviceDesc::PipelineCachePath`(文字列だけ)を `VulkanInitParams` へ渡し、`VulkanDevice` が論理デバイスの後に `VkPipelineCache` を作る。ディスクの初期データは自前の 56 バイトのヘッダ(マジック `NVPC`・版・vendorID・deviceID・pipelineCacheUUID・driverVersion・大きさ・FNV-1a 64)と、データの頭の `VkPipelineCacheHeaderVersionOne` の両方が今の GPU とドライバに一致したときだけ使い、不一致・破損は捨てて空で始める。
+- Done: graphics・compute・RT のパイプラインの作成の 3 か所へキャッシュを渡し、`vkCreate*Pipelines` の呼び出しを開発ビルドだけ種類別に数える(`IDevice::GetPipelineCreationCounts()`。Release は 0)。
+- Done: `IDevice::SavePipelineCache()`(既定は何もしない)。Vulkan は前回の保存より大きくなったときだけ `Platform::WriteFileAtomic` で書く。呼ぶのはウォームアップの終わり・`ApplicationProcessor::Tick` の 5 分ごと・`~VulkanDevice` の待機の直後(`m_device.destroy()` の前)。
+- Done: `VulkanCommandList` の使われていない `PipelineStateCache`・`GetOrCreate*Pipeline`・`Save/LoadPipelineCache` を消した。
+- Done: `RenderingCoordinator::RunWarmupFrames(n)`: 1 m の箱 1 個・影つきの方向光・影つきの点光源を一時的に入れ、主ビューを最終の解像度で TAA・RTGI(対応デバイス)・自動露出・DOF つきで n フレーム描く(合成を省いて裏のバッファは黒)。終わりに GPU を待って一時資源を外し、カメラ・時間・フレーム番号を戻し、次の本物のフレームで時間的な履歴を捨てる。ティアの切り替え(G19-GR107-QUALITY-TIERS)からも呼べる。
+- Done: 起動の配線: 置き場は `<ユーザーデータ>/PipelineCache/pipeline_cache.bin`(`PIPELINE_CACHE path="..."` をログへ)。`--pipeline-cache=off` で使わない(`PIPELINE_CACHE disabled reason=argument`)。`--no-warmup` でウォームアップを切る。ウォームアップは初期化の終わり(`SetRunning(true)` の前)で 4 フレーム(仮の値)。終了時に開発ビルドで `PIPELINE_CREATE_AFTER_WARMUP count=<N> graphics=<n> compute=<n> rt=<n>` を出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp` を再コンパイル、変えたファイルの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE path=` と `PIPELINE_CACHE_LOAD`(2 回目は `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。起動直後に数フレーム黒い画面が出てからランチャーが出ること。`--no-warmup`・`--pipeline-cache=off` で起動が前と同じに動くこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: done-when (7) の `PipelineCacheVulkanTest` と verify の ctest は、試験を作らない・回さない決まりにより作っていない・回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
+- Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
+- U5 保存先が空(--pipeline-cache=off・ユーザーデータの場所なし)なら VkPipelineCache を作らない: 着地(直し 0 回)
+- U6 ウォームアップは n フレーム描き切ったときだけ成功にし、作成の数えの基準を最初の可視フレームの提示の後にする: 着地(直し 0 回)
+- U8 スワップチェーンに画面に出さないフレーム(BeginOffscreenFrame / EndOffscreenFrame)を足す: 着地(直し 0 回)
+- U7 ウォームアップのパケットを主ビューの差分・写しから切り離し、箱 1 個と 2 灯だけを描く: 着地(直し 0 回)
+- U9 ウォームアップの RenderFrame を画面に出さないフレームで回し、バックバッファ・提示用のフレームバッファ・黒クリアに触らない: 着地(直し 0 回)
+- Done(差し戻しへの対応): ウォームアップは提示しない。スワップチェーンに画面に出さないフレーム(`ISwapChain::BeginOffscreenFrame`/`EndOffscreenFrame`。画像を取らず提示せず、通し番号・フェンス・slot は通常のフレームと同じに進む)を足し、ウォームアップの `RenderFrame` はこれで回す。バックバッファ・提示用のフレームバッファ・黒クリアには触らない(上の「裏のバッファは黒」「起動直後に数フレーム黒い画面」はもう当たらない)。
+- Done(差し戻しへの対応): ウォームアップのパケットは主ビューの差分・写しから切り離し、箱 1 個と影つきの 2 灯だけを全量で運ぶ(表示中のシーンの物体・光源は入れない)。要求した n フレームを全部描けたときだけ成功を返す。`--pipeline-cache=off`(保存先が空)では `VkPipelineCache` を作らずキャッシュなしでパイプラインを作る。作成の数えの基準は最初の可視フレームの提示の後に取る。
+- 確かめ(差し戻しへの対応): `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(`RenderingCoordinator.cpp` を再コンパイルし `Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は選ぶ試験がすべて外れるので回していない。
+- 人が見るときの見どころ(改め): 起動のロード中に黒い画面が挟まらず、そのままランチャーが出ること。ログの `PIPELINE_CACHE_LOAD`(2 回目の起動で `result=accepted`)と、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: 画面に出さないフレームの口のため `ISwapChain.h`・`VulkanSwapChain.*` を paths に足した(判断役の決定)。
+- 確かめ(再検証の失敗への対応): 反復 5 の再検証の失敗はコードの誤りではなく、同じ機械で並列ワーカーの Game のビルドが 5 本同時に走り、物理メモリが尽きて出た C1060(ヒープの領域を使い果たしました)と、それに続く C2471(Core.pdb を更新できません)だった。U9 の着地の後に変わったのは `PROGRESS.md`・`TASKS.md` だけ。`cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=2` で実行枠のビルドを最新にし、EXIT=0(`Core.lib`・`Game.exe` まで生成、コンパイル・リンクのエラー 0)。
+- U10 フレームの終わりの結果に「提示できたか」を足し、最初の可視フレームの数えの基準を提示できたフレームでだけ取る: 着地(直し 0 回)
+- U12 起動のときにパイプラインキャッシュの保存先の書きかけの一時ファイルを片付ける: 着地(直し 0 回)
+- U11 ウォームアップの記録・提出の失敗を後始末の後に投げ直して起動を致命エラーで止め、箱には空きのハンドルを使い、英語のエラー文を日本語にする: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 1、反復 6 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの記録・提出の失敗(フェンスをリセットした後の `vkQueueSubmit` の失敗など)は、パケットの解放・GPU の待機・自分が登録した箱の解除・設定の復元の後に `RunWarmupFrames` が投げ直し、`ApplicationProcessor::Initialize` が通常のフレームと同じく `GEngine->ReportFatalError` へ渡して初期化を失敗で返す(次のフレームが未通知のフェンスを待ち続けない。致命の後はキャッシュを保存しない)。描画を見送っただけのときは今までどおり false で、起動は警告を出して続ける。
+- Done(差し戻しへの対応): `SwapChainEndFrameResult::bPresented` を足した。Vulkan は `presentKHR` が `VK_SUCCESS`・`VK_SUBOPTIMAL_KHR` のときだけ真(OutOfDate・画面に出さないフレームは偽)。最初の可視フレームの作成数の基準は、提示が受け付けられた最初の通常フレームでだけ取る。
+- Done(差し戻しへの対応): 箱のメッシュは基準値 `0xFFFF'FFFF'FFFF'FF00` から下へ最大 256 個、未登録のハンドルを探して使い、登録に成功したときだけ解除する(既存の登録を消さない)。空きが無ければ何も登録せず false。
+- Done: 起動時に保存先のディレクトリの書きかけの一時ファイル(`*.tmp-*`)を `Platform::CleanupAtomicWriteTemporaries` で片付ける(消したら `PIPELINE_CACHE_CLEANUP removed=<n>`。例外は警告にして続ける)。`RenderFrame` の英語のエラー文を日本語にした。
+- 確かめ: U10・U12 を着地させた先頭(b84dc89)に U11 を足した木で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Game.exe` まで生成)。3 単位とも `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE_LOAD`(2 回目で `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数、ロード中に黒い画面が挟まらずランチャーが出ること。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は上の見どころに書いた。5 分ごとの保存は GameThread の上で書く(読み戻しの検証つき)。
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 2、再検証の失敗への対応・完了)
+- Done(差し戻しへの対応): 反復 1 の再検証の失敗は Debug の Core の再コンパイル中の C1060(ヒープ不足)15 件だけで、コードのエラーは無かった。盤面のほかの枠の cl.exe が 13 本並走し、物理メモリの空きは 2 GB だった。この枠のビルドのディレクトリを、コンパイラの並列数を絞って(環境変数 `MultiProcMaxCount=2`、残りを `=1`)通して最新にした。コードは変えていない。
+- 確かめ: その後、verify の原文 `cmake --build build --config Debug --target Game -- /m:1` をこの枠で回して EXIT=0。エラーは 0 件で、`Core.lib` と `Game.exe` まで出来た。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: C++ モジュールの走査があるため、MSBuild はコンパイラを複数の cl.exe で並列に回す(vcxproj に `/MP` は無い)。並列数は環境変数 `MultiProcMaxCount` で絞れる。
+- U13 ウォームアップの失敗の扱いの残り 4 点(主ビューの記録の失敗・待機でのデバイス喪失・登録の途中の例外・Ready のパケット): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップで主ビューを描こうとして出力が無い(描画グラフのコンパイル・記録の失敗。`View::Render` は失敗をログにして普通に戻る)ときは、`RenderFrame` が提出の前に投げる。記録したリストの中止と加速構造の記録の取り消しはスコープの後始末が行い、`RunWarmupFrames` が後始末の後に投げ直して、起動は致命エラーで止まる。主ビューを描こうとしなかったときは今までどおり見送り(false)。
+- Done(差し戻しへの対応): 後始末の `WaitIdle` の後に `TryGetFatalResultKind`・`IsDeviceLost` を見て、デバイスの致命的なエラーがあれば例外を作って投げ直す(最後の提出の後にデバイスを失ったときに true を返さない)。
+- Done(差し戻しへの対応): 箱の登録を試みたら、後始末で登録の成否か表に残っているか(`GetGPUData`)を見て解除する(表へ入れた後の変更の通知で例外になっても箱を残さない)。
+- Done(差し戻しへの対応): 入口で Ready のパケットがあれば始めない(通常のパケットを消さない)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U14 MeshResources::Register は変更の通知で例外が出たら自分の入れた行を外してから投げ直す: 着地(直し 0 回)
+- U15 View に直近の Render の記録の失敗を返す口を足し、RenderFrameExecutor が失敗したビューポートの数を数える: 着地(直し 0 回)
+- U16 ウォームアップで記録に失敗したビューポートがあれば提出の前に投げ、箱は Register が true のときだけ解除する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341、再開後の直し・完了)
+- Done: `MeshResources::Register` は、表へ入れた後の変更の通知で例外が出たら、入れた行を外してから投げ直す。false を返すときも例外で抜けるときも、表に何も残さない。
+- Done: `View::HasLastRenderRecordFailed()` を足した(`Render` の入口で下ろし、描画グラフのコンパイル・実行の失敗の分岐で立てる)。`RenderFrameExecutor` は、記録に失敗したビューポートの数を `RenderFrameExecutionResult::RecordFailedViewportCount` に数える(ビューポートのループ・主ビューのフォールバック・合成の経路のすべて)。
+- Done: ウォームアップのフレームでは、記録に失敗したビューポートが 1 つ以上あるか主ビューの出力が無ければ、提出の前に投げる。`RunWarmupFrames` が後始末の後に投げ直し、起動は致命エラーで止まる。通常のフレームは今までどおりログを出して続ける。
+- Done: 箱のメッシュは `Register` が true を返したときだけ解除する(`GetGPUData` で表を覗いて解除を決めない)。空きの確認と登録はストアの中で一体にしない。ウォームアップは GameThread が走り出す前に主スレッドで同期に回り、手続きメッシュを同時に登録する者がいないため。この前提を空きのハンドルの探索のそばと `RunWarmupFrames` の doc コメントに書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は、この節の差分の全体で一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは GameThread と描画スレッドを止め、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 5 分ごとの保存は GameThread の上で書く。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=` が 0 になる。Release は未ビルド(verify は Debug だけ)。どれも今回は変えていない。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U17 ウォームアップの提出前の致命の判定を記録の失敗だけにし、パスの初期化の失敗とグラフ無しも記録の失敗に数える: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの提出前の致命の判定を `RecordFailedViewportCount != 0` だけにした。有効なパスが 0 件で描くものが無く、主ビューの出力が空なだけのフレームは致命にしない。描いたフレームに数えないので、`RunWarmupFrames` は後始末の後に false を返し、起動は続く。
+- Done(差し戻しへの対応): `View::Render` の、記録の失敗の旗を立てずに抜けていた 4 つの分岐(ネイティブのパス・後段スタック・ネイティブの後段パスの `Initialize` の失敗、パスがあるのに描画グラフが渡されない)でも旗を立てる。ウォームアップではこれらも致命として扱う。英語のログ文 3 つを日本語にした。通常のフレームの振る舞いはログ文のほかは変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Build exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: 前の節と同じ(G19-GR106-CHECK、G19-GR107-QUALITY-TIERS)。
+- Notes: パスの初期化の失敗は、通常のフレームでは今までどおりログを出して続けるが、起動のウォームアップで起きると致命エラーで起動が止まる。`CanvasView` の独自の描画グラフの失敗は記録の失敗に数えない(ウォームアップのパケットは主ビューだけを描く)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U18 旧形式のパスを包むアダプターの初期化の失敗を保持し、View::Render が記録の失敗へ反映する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306、判断役の判断で再開した直し・完了)
+- Done(差し戻しへの対応): `LegacyViewPassAdapter` が包む旧形式のパスと後段スタックの `Initialize` の失敗を保持する(`HasInitializeFailed()`)。`View::Render` は描画グラフの実行の後に、成否に関係なくアダプターを見て、1 つでも失敗していれば記録の失敗の旗を立てる。通常のフレームの出力と続行は変えていない(致命になるのはウォームアップの判定だけ)。
+- Done: アダプターの 2 つのログと、`RenderingCoordinator.cpp` のスワップチェーンのフレームバッファの添え字が範囲外のログを日本語にした。
+- 記録の失敗として数えるのは次の 4 つで閉じた: 描画グラフが渡されない、描画グラフのコンパイル・実行の失敗、`View::Render` が自分で初期化するパスの `Initialize` の失敗、アダプターが包むパスの `Initialize` の失敗。`CanvasView` 独自の描画グラフの失敗と、パスの `Execute` の中でログだけ出して続ける失敗は数えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes(既知の限界): 5 分ごとの保存は GameThread の上で書く(間隔の 5 分は根拠の無い仮の値)。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=0` になる。Release のビルドは確かめていない(verify は Debug だけ)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U19 無効な後段パスの初期化の失敗を後段スタックの失敗に数えず、ビューの記録の失敗の旗を描画の前に下ろす: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306 の反復 2、差し戻しへの対応・完了)
+- Done(差し戻しへの対応): `PostProcessStack::Initialize` を何度呼んでもよい形にした。最初の初期化では今までどおり無効なパスも初期化するが、無効なパスの初期化の失敗は警告にして続け、有効なパスの失敗だけを false で返す。初期化の後は、無効な未初期化のパスは有効にされたフレームで初期化する。これで、描くものが無効なパスだけのとき(例: 無効な FXAA だけの後段スタックで `fxaa.frag` を読めない)に、ウォームアップが致命にならず描画の見送り(false)になる。
+- Done: `LegacyViewPassAdapter` の後段スタックの分岐は毎フレーム `Initialize` を呼び、後から有効にした旧形式のパスの初期化とその失敗を拾う。`View` に `ResetLastRenderRecordFailed()` を足し、`RenderFrameExecutor::RenderViewForCurrentViewport` が `Render` の前に呼ぶ(`SceneView::Render` が未初期化で `View::Render` を通らずに戻っても、前のフレームの記録の失敗が残らない)。
+- 成功のときの振る舞いは変えていない: 最初のフレームで全パスを初期化する時期と描画の結果は同じ。変わるのは、無効なパスの初期化に失敗したときに後段スタック全体を飛ばさなくなることだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。TAA を選んだカメラと FXAA のカメラを切り替えても後段の効果が消えないこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes: 差し戻しの直しは `paths:` の外の `PostProcessStack.cpp`/`.h` を触った(同じ Rendering の中で、done-when (5) の「描画の見送りは false」を満たすため。呼び出し元は `View.cpp` とアダプターの 2 か所だけ)。既知の限界は前の節のとおり(5 分ごとの保存は GameThread の上、統計なしの構成で `PIPELINE_WARMUP ms=0`、Release は未ビルド)。
+- U21 U20 と同じ変更を写して入れ直す(後段スタックの例外のコメントとゲームの時間の退避・復元。最後の確かめ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-15、run 20261215-080805、判断役の判断で再開した直し・完了)
+- Done: 判断役の決定(パスの Initialize の例外は見送りに数えず致命の経路へ伝える)を PostProcessStack::Initialize のコメントに書いた。統合ブランチで BeginFrame に入ったゲームの時間(m_GameTime・m_PendingGameDeltaTime)を、RunWarmupFrames が m_TotalTime と同じ所で退避・復元する。
+- 検証: cmake --build build --config Debug --target Game -- /m:1 は exit=0(Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。試験は作らない・回さない決まり。
+- Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
+- Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
+- U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)
+- U22 拡張の頂点を受ける MeshResources::Register も、登録と通知の例外で自分の行を外してから投げ直す: 着地(直し 1 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-022833、判断役の判断で再開した直し・完了)
+- Done: 評価者の 4 点を直した。(1) ウォームアップの TAA の強制を最後のフレームより前だけにし、最後のフレームは元の設定(既定のカメラなら FXAA)で描く。1 フレームなら強制しない。(2) `RenderFrame` で提示の転送を遅らせる設定を、スコープを抜けるときに必ず戻す(例外のときも)。(3) 拡張の頂点を受ける `MeshResources::Register` も登録と通知を try で囲み、例外のときは自分が入れた行を外してから投げ直す。拡張の頂点があるときは登録先が置き換え前の行を残す作りなので、表へ入れた後(true が返った後)だけ外す。(4) `IDevice::SavePipelineCache` に引数 `PipelineCacheSavePolicy`(Always / OnlyIfGrown)を足した。大きさの判定は 5 分ごとの保存(OnlyIfGrown)だけで、ウォームアップの終わりと `~VulkanDevice` は Always で毎回書く。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD a6200b9。変えた 4 つのソースを再コンパイルし、Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 開発の構成で起動し、ログの `PIPELINE_WARMUP ... taa=1` の後、ランチャー(FXAA)から各シーンへ入って終了したときの `PIPELINE_CREATE_AFTER_WARMUP` の値が前より減っているか。ウォームアップの後と終了時に `PIPELINE_CACHE_SAVE result=written` が出るか。
+- Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
+- U24 RegisterMesh の成功ログを表への挿入より前に出し、挿入の後から return true までに例外を出しうる処理を置かない: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339、判断役の判断で再開した直し・完了)
+- Done: `ProceduralMeshGpuStore::RegisterMesh` の成功ログを、表(`m_Meshes`)への挿入より前に出すようにした(文言は日本語にした)。挿入は `insert_or_assign` にし、新しい行は値の構築が済んでから表に入る。挿入の後は `return true` だけで、例外を出しうる処理は無い。これで拡張の頂点つきの登録でログが例外を出しても新しい行は表に入らず、既にある行はそのまま残る。呼び出し元の `MeshResources::Register` から見て、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD c2fc059。ProceduralMeshGpuStore.cpp を再コンパイルし、Core.lib と Game.exe のリンクまで。エラー 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- Notes: 前回の Notes の「拡張の頂点がある登録で、表へ入れてから true を返すまでの間に例外が出ると新しい行が残りうる」は今回で解消した。
+
+- G19-GR106-PIPELINE-CACHE 要起票: 512 MiB を超える `pipeline_cache.bin` を配置すると、`VulkanDevice.cpp:1690–1713` はサイズ上限を判定する前にファイル全体を読み込みます。`WindowsPlatformFile.cpp:166` でファイルサイズ分のメモリを確保するため、上限を超えるキャッシュでも起動時に大量のメモリを消費します。
