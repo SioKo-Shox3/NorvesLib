@@ -1,20 +1,15 @@
-﻿// アクターを借りたときの姿勢を保存し、シークや返却に合わせて復元する。
+﻿// 外部駆動のメッシュから借用前のローカル姿勢を写し、クリップのない区間と返却時に復元する。
 #include "CutsceneAnimation.h"
 
-#include "Core/Public/Animation/SkeletalPoseBuilder.h"
 #include "Core/Public/Component/AnimatorComponent.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Logging/LogMacros.h"
-#include "Core/Public/Math/MatrixUtils.h"
 #include "Core/Public/Object/Entity.h"
-
-#include <cmath>
 
 namespace Game::Cutscene
 {
     using namespace NorvesLib::Core;
     using namespace NorvesLib::Modules::Cinematic;
-    namespace Math = NorvesLib::Math;
 
     namespace
     {
@@ -33,71 +28,15 @@ namespace Game::Cutscene
             }
             return nullptr;
         }
-
-        Animation::LocalPose ReadLocalPose(const Component::SkinnedMeshComponent& mesh)
-        {
-            const auto& asset = *mesh.GetSkeletalAsset();
-            const auto& skeleton = *asset.GetSkeleton();
-            const auto& parents = skeleton.GetPoseRuntime().Parents;
-            const auto& models = mesh.GetPoseSnapshot().JointModelMatrices;
-            Animation::SkeletalPoseContext context;
-            if (models.size() != parents.size() ||
-                !Animation::SkeletalPoseBuilder::Prepare(skeleton, *mesh.GetAnimationClip(), *asset.GetMesh(),
-                                                          mesh.GetMeshNodeGlobalTransform(), context))
-            {
-                return {};
-            }
-
-            Animation::LocalPose pose(models.size());
-            for (size_t i = 0; i < models.size(); ++i)
-            {
-                const auto parent = parents[i];
-                if (parent < 0)
-                {
-                    // ルートだけはメッシュの変換と骨格の基準座標系も取り除く。
-                    if (!Animation::SkeletalPoseBuilder::RootModelToLocal(context, models[i], pose[i]))
-                    {
-                        return {};
-                    }
-                    continue;
-                }
-
-                // 行ベクトルでは子のモデル行列の右から親の逆行列を掛けると、共通の変換も打ち消せる。
-                if (static_cast<size_t>(parent) >= models.size())
-                {
-                    return {};
-                }
-                const auto local = models[i] * Math::MatrixUtils::InverseScaleInvariant(models[parent]);
-                pose[i] = Animation::FromRowMatrix(local);
-
-                // 逆行列が求まらないと単位行列が返る。ルートと同じ許容誤差で元の姿勢に戻せるか確かめる。
-                const auto restored = Animation::ToRowMatrix(pose[i]) * models[parent];
-                for (size_t j = 0; j < 16; ++j)
-                {
-                    const float value = models[i].values[j];
-                    if (!std::isfinite(restored.values[j]) ||
-                        std::abs(restored.values[j] - value) > 1e-4f * std::fmax(1.0f, std::abs(value)))
-                    {
-                        return {};
-                    }
-                }
-            }
-            return pose;
-        }
     } // namespace
 
-    bool CutsceneAnimationBorrows::State::Capture(Entity& entity, Component::SkinnedMeshComponent& mesh)
+    void CutsceneAnimationBorrows::State::Capture(Entity& entity, Component::SkinnedMeshComponent& mesh)
     {
         bExternalAnimationDriven = mesh.IsExternalAnimationDriven();
-        // 無効な姿勢の配列には古い行列が残ることがある。
+        // 反転を表すスケールの符号を保つため、メッシュに適用したローカル姿勢をそのまま写す。
         if (bExternalAnimationDriven && mesh.IsPoseCurrent())
         {
-            SavedPose = ReadLocalPose(mesh);
-            if (SavedPose.empty())
-            {
-                // 表示中の姿勢を復元できない場合は、上書きせずに借用を見送る。
-                return false;
-            }
+            SavedPose = mesh.GetLastAppliedLocalPose();
         }
         TimeSeconds = mesh.GetAnimationTimeSeconds();
         bPlaying = mesh.IsPlaying();
@@ -118,7 +57,6 @@ namespace Game::Cutscene
             animator->SetEvaluationEnabled(false);
         }
         mesh.SetPlaying(false);
-        return true;
     }
 
     void CutsceneAnimation::Apply(uint64_t actorKey, Entity& entity, const EvaluatedActor& frame)
@@ -149,18 +87,9 @@ namespace Game::Cutscene
         {
             const CutsceneAnimationBorrows::Key key{entity.GetObjectId(), mesh->GetComponentId()};
             auto [entry, bFirst] = m_Borrows.m_Entries.try_emplace(key);
-            if (bFirst && !entry->second.Capture(entity, *mesh))
+            if (bFirst)
             {
-                m_Borrows.m_Entries.erase(entry);
-#if NORVES_ENABLE_LOGGING
-                if (m_WarnedUnavailable.emplace(actorKey).second)
-                {
-                    NORVES_LOG_WARNING("Cutscene", "CUTSCENE_ANIM stage=pose_unavailable actor=%llu "
-                                       "元の姿勢を保存できないため、メッシュの借用を見送りました。",
-                                       static_cast<unsigned long long>(actorKey));
-                }
-#endif
-                return;
+                entry->second.Capture(entity, *mesh);
             }
             ++entry->second.BorrowerCount;
             actor = m_Actors.try_emplace(actorKey).first;

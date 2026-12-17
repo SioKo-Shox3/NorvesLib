@@ -48,6 +48,7 @@ namespace Game::Cutscene
             bool bEvaluationEnabled = false;
             bool bTickEnabled = false;
 
+            // 最初の借用時に外部駆動のメッシュから写したローカル姿勢。保存した姿勢がなければ空。
             NorvesLib::Core::Animation::LocalPose SavedPose;
             float TimeSeconds = 0.0f;
             float PlaybackRate = 1.0f;
@@ -57,7 +58,7 @@ namespace Game::Cutscene
             bool bRestoreTimeRequested = false;
             bool bInGap = false; ///< 直前にどのホストが姿勢を渡したかにかかわらず、空の区間に入ったときだけ戻す。
 
-            [[nodiscard]] bool Capture(NorvesLib::Core::Entity& entity, NorvesLib::Core::Component::SkinnedMeshComponent& mesh);
+            void Capture(NorvesLib::Core::Entity& entity, NorvesLib::Core::Component::SkinnedMeshComponent& mesh);
         };
 
         using Entries = NorvesLib::Core::Container::Map<Key, State>;
@@ -72,7 +73,7 @@ namespace Game::Cutscene
         CutsceneAnimation(const CutsceneAnimation&) = delete;
         CutsceneAnimation& operator=(const CutsceneAnimation&) = delete;
 
-        /// アニメーションのあるアクターを借りた時点で通常再生を止める。
+        /// アニメーションのあるアクターを最初に借りるときに再生設定を保存し、通常再生を止める。
         /// クリップのない区間（最初のクリップの前、クリップの間、最後のクリップの後）では借りる前の姿勢に戻す。
         void Apply(uint64_t actorKey, NorvesLib::Core::Entity& entity, const NorvesLib::Modules::Cinematic::EvaluatedActor& frame);
 
