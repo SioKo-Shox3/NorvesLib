@@ -17562,3 +17562,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 perf-trace の秒数の切り詰めをログと警告に出し、perf-timeline の不明値の警告に実際の状態を出す: 着地(直し 0 回)
 - G19-GR109-TIMELINE-TRACE-P1 Done: `--perf-trace` の成功ログの秒数を 60 秒の上限で切り詰めた値にし、60 秒を超える指定には起動時に切り詰めの警告を 1 回出す。`--perf-timeline` の値が分からないときの警告に、その時点の有効・無効を出す。Game の Debug ビルドは終了コード 0。
 - G19-GR109-TIMELINE-TRACE-P1 Notes: ログの文面はアプリを起動して見ていない(起動の確かめは回さない決まり)。人が見るなら `--perf-trace=run.json:90` と `--perf-timeline=off --perf-timeline=invalid` で起動し、ログの Trace の行を見る。
+
+- U1 書き出し先の名前が既にあれば -2・-3 の番号を付けて別の名前にする: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done: 統計の画面の Chrome trace の書き出しで、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば `-2`・`-3` … と番号を付けた名前にする。画面とログには実際に書いた名前を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: アプリを起動しての確かめは回さない決まり。人が見るなら統計の画面の「Chrome trace に書き出す」を同じ秒に 2 回押し、PerfTrace に 2 つ目が `-2` 付きで残ることと表示の名前を見る。
+- U2 空きの名前が見つからないときや存在の確認に失敗したときは書き出さない: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done(差し戻しの直し): 候補の番号なしと `-2`〜`-1000` を最後まで存在を確かめ、空きの名前が無いときやファイルの有無を確かめられないときは書き出さず、理由を画面と警告ログに出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Next: なし。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
