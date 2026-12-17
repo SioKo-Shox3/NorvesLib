@@ -16767,3 +16767,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統合ブランチとの重なり。分岐の後に統合ブランチも変えたソースは `Game/GameApplicationHandler.cpp` と `Library/Modules/Gameplay/Private/Gameplay/Combat/CombatRuntime.cpp` の 2 つで、どちらも `git merge-tree` の結果に衝突は無い。衝突するのは `PROGRESS.md` の末尾の追記だけ。
 - U41 敵の攻撃判定の停止を ActorId が指す敵にも効かせ、停止中に届いた区間の終わりの残りを終了の位置まで含めて覚える: 着地(直し 0 回)
 - U42 スキップの経路で状態の書き込みを通るたびに仮の値を更新し、イベントを最後に通った順で 1 回ずつ並べる: 着地(直し 0 回)
+- U43 SkinnedMeshComponent が、最後に適用できた外部のローカル姿勢の写しを持ち、const で返す: 着地(直し 1 回)
