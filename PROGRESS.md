@@ -17127,3 +17127,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
 - U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)
 - U8 U4 の差分を当て直す(リスナーの Entity と子の体・コライダーを集めて登録する): 着地(直し 0 回)
+- U7 文書を実装に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
