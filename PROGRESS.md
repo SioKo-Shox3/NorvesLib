@@ -17538,3 +17538,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
 - U3 直近 300 フレームの履歴と分位を持つ FrameStatsHistory を新しく作る: 着地(直し 0 回)
+- U1 GPU の計測の購読の数と --no-gpu-timing を足し、GPU の計測の条件を「--trace か購読」に変え、上限に達したフレームを警告する: 着地(直し 1 回)

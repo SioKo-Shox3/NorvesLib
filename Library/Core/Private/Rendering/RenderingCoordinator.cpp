@@ -2877,6 +2877,54 @@ namespace NorvesLib::Core::Rendering
         return m_CommandList && m_CommandList->SupportsGPUTimestamps();
     }
 
+    void RenderingCoordinator::AddGPUTimingSubscriber()
+    {
+        m_GPUTimingSubscriberCount.FetchAdd(1u);
+    }
+
+    void RenderingCoordinator::RemoveGPUTimingSubscriber()
+    {
+        uint32_t count = m_GPUTimingSubscriberCount.Load();
+        while (count > 0u)
+        {
+            if (m_GPUTimingSubscriberCount.CompareExchangeWeak(count, count - 1u))
+            {
+                return;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        if (!m_bGPUTimingUnderflowWarned.Exchange(true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "GPU 時間の購読者が 0 のため、購読を解除できません");
+        }
+#endif
+    }
+
+    uint32_t RenderingCoordinator::GetGPUTimingSubscriberCount() const
+    {
+        return m_GPUTimingSubscriberCount.Load();
+    }
+
+    void RenderingCoordinator::SetGPUTimingSubscriptionsDisabled(bool bDisabled)
+    {
+        m_bGPUTimingSubscriptionsDisabled.Store(bDisabled);
+    }
+
+    bool RenderingCoordinator::AreGPUTimingSubscriptionsDisabled() const
+    {
+        return m_bGPUTimingSubscriptionsDisabled.Load();
+    }
+
+    bool RenderingCoordinator::IsGPUTimingRequested() const
+    {
+#if NORVES_ENABLE_STATS
+        return NorvesLib::Debug::StatsManager::Get().IsTraceActive() ||
+               (!AreGPUTimingSubscriptionsDisabled() && GetGPUTimingSubscriberCount() > 0u);
+#else
+        return false;
+#endif
+    }
+
     void RenderingCoordinator::PublishCompletedGPUTimestampResults()
     {
         if (!m_CommandList)
@@ -2891,6 +2939,9 @@ namespace NorvesLib::Core::Rendering
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
         Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
         perListResults.resize(listCount);
+#if NORVES_ENABLE_STATS
+        Container::VariableArray<uint64_t> framesAtLimit;
+#endif
         bool bAnyResult = false;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
         {
@@ -2901,12 +2952,54 @@ namespace NorvesLib::Core::Rendering
             {
                 commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
                 bAnyResult = bAnyResult || !perListResults[listIndex].empty();
+#if NORVES_ENABLE_STATS
+                const auto& listResults = perListResults[listIndex];
+                const uint32_t limit = commandList->GetMaximumGPUTimestampScopesPerFrame();
+                if (limit == 0u || listResults.size() < limit)
+                {
+                    continue;
+                }
+
+                // 同じフレームの結果は連続して届く。無効な区間も含め、上限に届いたときだけ番号を 1 回足す。
+                uint32_t scopeCount = 0u;
+                for (size_t i = 0; i < listResults.size(); ++i)
+                {
+                    if (i == 0 || listResults[i].FrameNumber != listResults[i - 1].FrameNumber)
+                    {
+                        scopeCount = 0u;
+                    }
+                    if (++scopeCount == limit)
+                    {
+                        framesAtLimit.push_back(listResults[i].FrameNumber);
+                    }
+                }
+#endif
             }
         }
         if (!bAnyResult)
         {
             return;
         }
+#if NORVES_ENABLE_STATS
+        // リストをまたいで同じフレームをまとめ、古い順に警告する。後から同じ番号が届いても再度警告しない。
+        std::sort(framesAtLimit.begin(), framesAtLimit.end());
+        for (auto first = framesAtLimit.begin(); first != framesAtLimit.end();)
+        {
+            const uint64_t frameNumber = *first;
+            const auto next = std::upper_bound(first, framesAtLimit.end(), frameNumber);
+            if (!m_bGPUTimestampLimitWarned || frameNumber > m_LastGPUTimestampLimitWarnedFrame)
+            {
+                m_bGPUTimestampLimitWarned = true;
+                m_LastGPUTimestampLimitWarnedFrame = frameNumber;
+                ++m_GPUTimestampLimitReachedFrameCount;
+                NORVES_LOG_WARNING("RenderingCoordinator",
+                                   "フレーム %llu で %u 件のコマンドリストが GPU 計測の区間数の上限に達しました。"
+                                   "上限を超えて開いた区間は記録されません",
+                                   static_cast<unsigned long long>(frameNumber), static_cast<uint32_t>(next - first));
+            }
+            first = next;
+        }
+#endif
         Container::VariableArray<RHI::GPUTimestampResult> results;
         RHI::MergeGPUTimestampResultsAcrossCommandLists(perListResults.data(), listCount, results);
 
@@ -2914,7 +3007,6 @@ namespace NorvesLib::Core::Rendering
         timings.reserve(results.size());
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::StatsManager& statsManager = NorvesLib::Debug::StatsManager::Get();
-        const bool bTraceActive = statsManager.IsTraceActive();
         uint64_t latestFrameGPUFrameNumber = 0u;
         bool bLatestFrameGPUFound = false;
 #endif
@@ -2922,17 +3014,17 @@ namespace NorvesLib::Core::Rendering
         {
 #if NORVES_ENABLE_STATS
             // 完了した最も新しいフレームの FrameGPU（全リストに合わせた値）を、フレームの GPU 時間の統計に使う
-            if (bTraceActive && result.bValid && result.DurationMs > 0.0f &&
+            if (result.bValid && result.DurationMs > 0.0f &&
                 result.ScopeName == FrameGPUScopeName &&
                 (!bLatestFrameGPUFound || result.FrameNumber >= latestFrameGPUFrameNumber))
             {
                 latestFrameGPUFrameNumber = result.FrameNumber;
                 bLatestFrameGPUFound = true;
                 m_LatestCompletedGPUTimeMs = result.DurationMs;
-                m_bLatestCompletedGPUTimeValid = true;
+                m_bLatestCompletedGPUTimeValid = result.FrameNumber >= m_MinimumGPUTimeFrameNumber;
             }
-            // 完了したフレームの区間（FrameGPU・加速構造の更新・RenderGraph のパス）をトレースの行へ書く。
-            if (bTraceActive && result.bValid)
+            // 有効な区間はすべてタイムラインに渡す。CSV への出力は StatsManager が判断する。
+            if (result.bValid)
             {
                 statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
             }
@@ -2945,7 +3037,7 @@ namespace NorvesLib::Core::Rendering
             timings.push_back(timing);
         }
 #if NORVES_ENABLE_STATS
-        if (bLatestFrameGPUFound)
+        if (bLatestFrameGPUFound && m_bLatestCompletedGPUTimeValid)
         {
             statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
         }
@@ -2969,6 +3061,12 @@ namespace NorvesLib::Core::Rendering
         m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        m_MinimumGPUTimeFrameNumber = 0u;
+        m_GPUTimestampLimitReachedFrameCount = 0u;
+        m_LastGPUTimestampLimitWarnedFrame = 0u;
+        m_bGPUTimestampLimitWarned = false;
+#endif
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_SceneRevision = 1u;
         m_LightRevision = 1u;
@@ -6391,6 +6489,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
         auto &statsManager = NorvesLib::Debug::StatsManager::Get();
         const bool bTraceActive = statsManager.IsTraceActive();
+        const bool bGPUTimingActive = IsGPUTimingRequested();
         std::chrono::high_resolution_clock::time_point renderFrameStartTime;
         if (bTraceActive)
         {
@@ -6428,6 +6527,14 @@ namespace NorvesLib::Core::Rendering
                                static_cast<unsigned long long>(packetConfirmation.GetConfirmedSerial()));
             return;
         }
+#if NORVES_ENABLE_STATS
+        if (!bGPUTimingActive)
+        {
+            // 計測を再開した後に届く、停止前の結果も現在の GPU 時間には使わない。
+            m_bLatestCompletedGPUTimeValid = false;
+            m_MinimumGPUTimeFrameNumber = packet->FrameNumber + 1u;
+        }
+#endif
         struct AppliedPacketScope
         {
             PacketConfirmation& Confirmation;
@@ -6776,7 +6883,7 @@ namespace NorvesLib::Core::Rendering
         // フレームのGPUの区間（FrameGPU）は加速構造の更新の記録より前に開き、更新の費用も含める。
         // タイムスタンプの書き込みは同じコマンドバッファへ足すだけで、記録の順序や同期は変えない。
 #if NORVES_ENABLE_STATS
-        if (bTraceActive)
+        if (bGPUTimingActive)
         {
             // 最新の FrameGPU は PublishCompletedGPUTimestampResults が全リストの結果を合わせて求める
             if (m_bLatestCompletedGPUTimeValid)
@@ -6795,9 +6902,9 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BuildAccelerationStructures");
         {
 #if NORVES_ENABLE_STATS
-            // 加速構造の更新は別の区間としても取り、トレースのGPUの行に出す。
+            // 加速構造の更新は独立した区間としても計測する。
             RHI::GPUTimestampScopeHandle accelerationStructureTimestamp;
-            if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+            if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
             {
                 accelerationStructureTimestamp =
                     m_CommandList->BeginGPUTimestampScope("AccelerationStructureBuild");
@@ -6863,7 +6970,7 @@ namespace NorvesLib::Core::Rendering
         }
         bool bRecordListTimestamps = false;
 #if NORVES_ENABLE_STATS
-        bRecordListTimestamps = bTraceActive;
+        bRecordListTimestamps = bGPUTimingActive;
 #endif
         JobRecordListSource recordListSource(*m_Device,
                                              m_JobCommandLists,
@@ -7305,7 +7412,7 @@ namespace NorvesLib::Core::Rendering
 
         // コマンド録画終了（0 番と、区間ごとの記録に渡したリスト。FrameGPU は合わせる側が先頭の開始から末尾の終了にする）
 #if NORVES_ENABLE_STATS
-        if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+        if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
         {
             m_CommandList->EndGPUTimestamp();
             m_CommandList->EndGPUTimestampFrame();
@@ -7507,7 +7614,7 @@ namespace NorvesLib::Core::Rendering
             statsSnapshot.bGameThreadTimingsAvailable = bGameThreadTimingsAvailable;
 #if NORVES_ENABLE_STATS
             statsSnapshot.bRenderFrameTimingAvailable = bTraceActive;
-            statsSnapshot.bGPUTimeAvailable = bTraceActive && m_bLatestCompletedGPUTimeValid;
+            statsSnapshot.bGPUTimeAvailable = bGPUTimingActive && m_bLatestCompletedGPUTimeValid;
             statsSnapshot.bTotalFrameTimeAvailable = bTraceActive;
 #endif
             m_Diagnostics->PublishStatsSnapshot(statsSnapshot);
