@@ -37,6 +37,7 @@
 #include "Scenes/FreeCameraRig.h"
 #include "Scenes/SceneViewSwitch.h"
 
+#include <chrono>
 #include <cstdint>
 
 namespace Game::GameModes
@@ -46,6 +47,8 @@ namespace Game::GameModes
     {
         NorvesLib::Thread::Atomic<bool> m_bCompleted{false};
         NorvesLib::Core::Rendering::ModelHandle m_Handle;
+        std::chrono::steady_clock::time_point m_RequestedAt{};
+        double m_LoadMilliseconds = -1.0; // 負なら記録なし。
     };
 
     /// 指定順の静的モデルの要求と、その完了結果。

@@ -46,6 +46,7 @@ namespace Game::GameModes
         NorvesLib::Core::Container::String MissingReason; // 空なら欠けなし。資産はクリップが欠けても残す。
         NorvesLib::Math::AABB BindBounds = NorvesLib::Math::AABB::CreateInvalid();
         bool bParseRejected = false;
+        double LoadMilliseconds = -1.0; // 負なら記録なし。
     };
 
     /// 解読で拒否された骨格資産の元の glTF を調べ直し、超えた制約があれば outKind に入れて真を返す。

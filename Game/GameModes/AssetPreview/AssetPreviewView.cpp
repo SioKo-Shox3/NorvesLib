@@ -200,6 +200,18 @@ namespace Game::GameModes
             }
         }
 
+        void DrawLoadMilliseconds(double milliseconds)
+        {
+            if (milliseconds < 0.0)
+            {
+                ImGui::TextUnformatted("読み込み  記録なし");
+            }
+            else
+            {
+                ImGui::Text("読み込み  %.3f ms", milliseconds);
+            }
+        }
+
         double Megabytes(uint64_t bytes)
         {
             return static_cast<double>(bytes) / (1024.0 * 1024.0);
@@ -208,6 +220,7 @@ namespace Game::GameModes
         void DrawSummary(const AssetViewerAssetSummary& summary, const AssetViewerTotals& totals)
         {
             ImGui::SeparatorText("選んだ資産");
+            DrawLoadMilliseconds(summary.LoadMilliseconds);
             DrawCount("三角形", summary.Triangles);
             DrawCount("頂点", summary.Vertices);
             DrawCount("サブメッシュ", summary.Submeshes);
@@ -365,6 +378,7 @@ namespace Game::GameModes
                                             *m_pRenderResources, input);
             }
 
+            input.LoadMilliseconds = instance.LoadMilliseconds;
             // 取得できない項目も「不明」として残し、配置の一覧と添字をそろえる。
             auto& summary = m_Summaries.emplace_back(SummarizeAssetViewerAsset(input));
             for (size_t j = 0; j < summary.Textures.size(); ++j)
@@ -498,16 +512,19 @@ namespace Game::GameModes
         auto& instance = instances[m_AssetIndex];
         const auto& summary = m_Summaries[m_AssetIndex];
         ImGui::TextWrapped("%s  %s", instance.bSkeletal ? "骨格" : "静的", instance.Path.c_str());
-
-        // ログの配送が配置より遅れる場合があるので、時間だけは毎回問い合わせる。
-        double ms = 0.0;
-        if (!instance.bSkeletal && m_pLoadProfile && m_pLoadProfile->TryGetFinalizeMilliseconds(instance.RequestId, ms))
+        DrawLoadMilliseconds(instance.LoadMilliseconds);
+        if (!instance.bSkeletal)
         {
-            ImGui::Text("読み込みの最終処理  %.3f ms", ms);
-        }
-        else
-        {
-            ImGui::TextUnformatted("読み込みの最終処理  記録なし");
+            // 配置後にログが届く場合があるので、最終処理の時間は毎回問い合わせる。
+            double ms = 0.0;
+            if (m_pLoadProfile && m_pLoadProfile->TryGetFinalizeMilliseconds(instance.RequestId, ms))
+            {
+                ImGui::Text("読み込みの最終処理  %.3f ms", ms);
+            }
+            else
+            {
+                ImGui::TextUnformatted("読み込みの最終処理  記録なし");
+            }
         }
 
         if (ImGui::CollapsingHeader("回転台", ImGuiTreeNodeFlags_DefaultOpen))

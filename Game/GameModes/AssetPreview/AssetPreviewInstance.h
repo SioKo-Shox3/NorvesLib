@@ -28,8 +28,9 @@ namespace Game::GameModes
         NorvesLib::Core::Container::String Path;
         uint64_t ParentId = 0;
         uint64_t ChildId = 0;
+        double LoadMilliseconds = -1.0; // 負なら記録なし。
 
-        // 静的モデルの描画データと読み込み時間を引くためのキー。
+        // 静的モデルの描画データと読み込みの最終処理時間を引くためのキー。
         NorvesLib::Core::Rendering::MegaGeometry::MegaMeshHandle MegaMesh;
         uint32_t RequestId = 0;
 

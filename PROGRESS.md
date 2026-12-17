@@ -16648,3 +16648,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: 同じ名前のクリップを 2 本と名前の無いクリップを 1 本持つ骨格つき資産を `--scene=asset-preview --imgui --asset-preview-skeletal=<論理パス>` で開き、窓の「クリップ」の「クリップ名」に 3 本とも `#0 walk`・`#1 walk`・`#2 （名前なし）` のように出て、どれを選んでも再生が切り替わること。「資産の数」にも同じ 3 行が出ること。
 - Notes: 採った判断: 表示の添字は `GetClip(index)` に渡す値そのまま（0 から）にした。
+- U19 資産ごとの読み込みの ms を、要求の直前から完了の通知までの経過時間で測って出す（差し戻し 3 周目の直し）: 着地(直し 0 回)

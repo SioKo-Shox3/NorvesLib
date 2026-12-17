@@ -18,6 +18,7 @@
 #include "Core/Public/Resource/GLTFAnalyzer.h"
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -312,6 +313,7 @@ namespace Game::GameModes
         struct Request
         {
             uint64_t Id = 0;
+            std::chrono::steady_clock::time_point RequestedAt{};
             bool bPending = false;
         };
         Core::SkeletalAssetRuntime* Runtime = nullptr;
@@ -346,9 +348,11 @@ namespace Game::GameModes
             Core::SkeletalAdmissionResult admission;
             try
             {
+                state->Requests[i].RequestedAt = std::chrono::steady_clock::now();
                 admission = runtime.LoadAsync(C::AnsiStringView(paths[i].c_str(), paths[i].size()),
                     [weak, i](const Core::SkeletalAssetCompletion& completion)
                     {
+                        const auto completedAt = std::chrono::steady_clock::now();
                         auto current = weak.lock();
                         if (!current || !current->bAlive || !current->Requests[i].bPending ||
                             current->Requests[i].Id != completion.RequestId)
@@ -368,6 +372,8 @@ namespace Game::GameModes
                         else
                         {
                             result.Asset = completion.Asset;
+                            result.LoadMilliseconds = std::chrono::duration<double, std::milli>(
+                                completedAt - current->Requests[i].RequestedAt).count();
                             result.BindBounds = ComputeBindBounds(*result.Asset);
                             if (!current->ClipName.empty())
                             {

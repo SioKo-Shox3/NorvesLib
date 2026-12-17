@@ -29,6 +29,7 @@
 #include "Scenes/SceneCatalog.h"
 #include "Scenes/SceneReadiness.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -449,6 +450,7 @@ namespace Game::GameModes
                     {
                         instance.ChildId = component->GetOwnerId();
                         instance.SkeletalResultIndex = placement.Index;
+                        instance.LoadMilliseconds = result.LoadMilliseconds;
                         if (const auto& skeleton = result.Asset->GetSkeleton())
                         {
                             BuildAssetViewerBonePairs(skeleton->GetPoseRuntime().Parents, instance.BonePairs);
@@ -472,6 +474,7 @@ namespace Game::GameModes
                             instance.ChildId = entity->GetObjectId();
                             instance.MegaMesh = placement.MegaMesh;
                             instance.RequestId = load.m_RequestId;
+                            instance.LoadMilliseconds = load.m_State->m_LoadMilliseconds;
                         }
                     }
                 }
@@ -588,9 +591,12 @@ namespace Game::GameModes
             load.m_Path = path;
             load.m_State = MakeShared<AssetPreviewModelState>();
             const auto state = load.m_State;
+            state->m_RequestedAt = std::chrono::steady_clock::now();
             load.m_RequestId = ctx.RenderResourcesRef.MegaGeometry().LoadModelAsync(path,
                 [state](ModelHandle handle)
                 {
+                    state->m_LoadMilliseconds = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - state->m_RequestedAt).count();
                     state->m_Handle = handle;
                     state->m_bCompleted.Store(true);
                 });
