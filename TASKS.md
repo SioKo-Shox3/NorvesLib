@@ -11335,3 +11335,23 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Component/AnimatorComponent.cpp, Library/Core/Public/Animation/AnimationEvents.h, Library/Core/Private/Animation/AnimationEvents.cpp
 - effort: high
 - from: G14-GR66-TRACKS
+
+## G19-GR118-VSYNC-SCALE-P1: 窓が最小化されている間はスワップチェーンを作り直さずに保留し、幅か高さが 0 の大きさで作らない
+- status: todo
+- done-when: (1) `VulkanSwapChain` で作り直しに入る経路は 4 つある（`Resize`、`SetVSync`、`BeginFrame` で画像の取得が OutOfDate を返したときの `Resize`、`EndFrame` で表示が OutOfDate か Suboptimal を返したときの `Resize`）。どの経路も、作り直す前に `getSurfaceCapabilitiesKHR` の `currentExtent` を読む。幅か高さが 0 なら `CleanupSwapChain`・`CreateSwapChain` に入らず、作り直しを保留にする（Windows では窓を最小化すると 0×0 になる。`WindowsWindow` と `VulkanSwapChain` が持つ `m_width`・`m_height` は最小化前の値のままなので、判定には使わない）。保留中の `BeginFrame` は、フェンスを待つ前と画像を取る前に `NotReady` を返す。`CreateSwapChain` が幅か高さ 0 の `imageExtent` で `createSwapchainKHR` を呼ぶ経路は残さない。(2) 保留中に `SetVSync` で替えた値は捨てずに `m_desc.vsync` に残す。`currentExtent` が 0 でなくなった最初の `BeginFrame` で 1 回だけ作り直す（`WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores`）。present mode は新しい VSync の値から `Detail::SelectPresentMode` で選び直す。作り直したら `m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の今ある OutOfDate の経路で合わせる。最小化していないときの作り直しの順序と回数は今と同じにする。(3) Game が Debug でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/RHI/Vulkan/VulkanSwapChain.h, Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp
+- effort: high
+- from: G19-GR118-VSYNC-SCALE
+
+**判断の根拠（コードを読んで確かめたこと）:**
+- **最小化中も描画が止まらない:** 窓の大きさの値は最小化の間も前の値のままです（`WindowsWindow.cpp:246-253`）。描画のブロックも最小化中に止まらず、`renderWorld.BeginFrame()` が毎フレーム呼ばれます（`ApplicationProcessor.cpp:3343`）。
+- **最小化中でも `OnUpdate` が動く:** `OnUpdate` はポーズ中も回ります（`ApplicationProcessor.cpp:3202`）。そのため、公開の `Engine::ApplyDisplaySettings` を最小化中に呼ぶと、次の `BeginFrame` で `VulkanSwapChain::SetVSync` が呼ばれます。
+- **大きさ 0 で作ろうとする:** `SetVSync` の大きさの判定（`VulkanSwapChain.cpp:241-246`）は 0 でない古い値を見るので、最小化を見分けられず `Resize` に進みます。`CreateSwapChain` は `currentExtent`（最小化中は 0×0）をそのまま使います（`VulkanSwapChain.cpp:585`、`811-813`）。Vulkan は幅か高さ 0 のスワップチェーンを作ることを認めていません。
+- **作成に失敗するとアプリが止まる:** 作成に失敗すると `runtime_error` が投げられ、`ReportFatalError` で終了します（`ApplicationProcessor.cpp:3358-3361`）。
+- **今ある OutOfDate の経路も同じ:** 画像の取得や表示が OutOfDate を返したときの `Resize(m_width, m_height)` も同じ所を通ります。そのため、この 2 つも同じ判定でまとめて守る形にしました。
+
+**既存のタスクとの関係:**
+- 既存の G19-GR118-FRAME-PACING には「最小化の間は描画のブロックを飛ばす」とあります。ただ、この不具合が起きなくなるかどうかは notes に「見込み」として書かれているだけです。完了条件には入っておらず、前提の G15-GR68-GAME-SCREENS もまだ終わっていません。
+- 不具合は今の公開 API から起こせるので、重複として DROP にはしませんでした。スワップチェーンの側で直すタスクにしています。
+- 書き換える範囲は G19-GR118-FRAME-PACING の範囲と重なりません。
