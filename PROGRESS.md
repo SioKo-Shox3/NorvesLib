@@ -17204,3 +17204,40 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでもこの変更の動きは確かめられない。四足を出す GameMode ができたら、接地の印の配送中に Animator を更新する処理があっても、足音が接地ごとに 1 回だけ鳴るかを聴く。
 - Next: ランナーが回す評価者の判定を待つ。
 - Notes: 配送中に呼ばれた `UpdateAnimation` は溜めた時間を進めず断られるので、その呼び出しで渡した dt は捨てられる（`AdvanceTime` のように後へ持ち越さない）。
+
+- U1 GPU の要らない純関数（骨格の線の組・数の集計・制約の違反・チャンネルの行列・調整値の group の選別）: 着地(直し 0 回)
+- U2 起動引数 --asset-preview-turntable と --asset-preview-skeleton-lines: 着地(直し 0 回)
+- U3 board2d.frag にチャンネルの行列を足す（既定の 0 では今と同じ）: 着地(直し 0 回)
+- U4 静的モデルの読み込みの ms を AssetLoadProfile のログから受け取る受け口: 着地(直し 0 回)
+- U5 骨格つき資産を親の下に付けられるようにし、クリップの切り替えと bind の姿勢へ戻す処理を出す: 着地(直し 0 回)
+- U7 資産の数と材質のテクスチャをエンジンから集める: 着地(直し 0 回)
+- U6 資産ごとの回転台と骨格の線（ImGui 無しで効く部分）: 着地(直し 0 回)
+- U8 テクスチャのチャンネルを見せる画面用の板: 着地(直し 0 回)
+- U9 ImGui の view（AssetPreviewView）: 着地(直し 0 回)
+- U10 view をモードにつなぎ、Canvas の確保と ImGui の指定を Handler から渡し、文書を足す（仕上げ）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-155219 の反復 1、完了）
+- Done: 確認用のシーン asset-preview を確認ビューアに広げた。資産ごとに回転の中心の親 Entity を挟んで置き、回転台（`--asset-preview-turntable=<度/秒>`）と骨格の線（`--asset-preview-skeleton-lines`。姿勢の評価の後に `DebugDrawQueue::AddLine` で親子を結び、撮影の起動でも出す）は ImGui 無しでも効く。`--imgui` では窓「資産プレビュー」（`AssetPreviewView`。`NORVES_ENABLE_IMGUI` と開発ビルドで囲み、明示の Attach / Detach）で、資産の選択・回転台・表示モード（通常・ワイヤ・G バッファの基本色・法線・材質・深度。退場で元に戻す）・骨格の線・クリップ（名前の一覧・bind の姿勢・再生と停止・速さ・ループ・時刻）・テクスチャの R・G・B・A（画面用の板に貼り、`board2d.frag` は板の ShaderParams が 0 でなければチャンネルの行列で取り出す。0 のときは従来の式）・資産の数（三角形・頂点・サブメッシュ・材質のスロット・関節・影響の本数・クリップ名・テクスチャの大きさと推定 VRAM・静的モデルの読み込みの ms）・制約の違反（関節 128・影響 4・材質のスロット 8・サブメッシュ 8。上限ちょうどは違反にしない）・名前に fur・wet を含む調整値の group を出す。GPU の要らない計算は `AssetViewerModel.h/.cpp` の純関数に分けた。`Docs/Architecture/SkeletalAssetRuntime.md` に引数と窓の操作を書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target Game -- /m:1`）で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。ctest の行と試験の追加（done-when (3) の `AssetViewerModelTest`・`Docs/Testing.md` の 3 点）は、試験を作らない・回さない決まりなので行っていない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-skeletal=Models/M9Skinned/ValidU8Float.gltf --allow-loose-skeletal --asset-preview-model=Models/Rendering3DTestSilverGltf/Rendering3DTestSilverGltf.gltf --asset-preview-turntable=30 --asset-preview-skeleton-lines` で、資産が床の上で回り、骨格の資産に水色の線が出ること。窓でワイヤと G バッファの表示が切り替わり、ランチャーへ戻ると通常の表示に戻ること。テクスチャのチャンネルで画面右下の板に R・G・B・A がグレーで出ること。クリップの切り替え・時刻のスライダー・bind の姿勢が効くこと。引数なしの asset-preview・既定の起動画面・ほかのシーンの見た目が変わっていないこと。撮影・計測の確かめは回さない決まりなので回していない（起動しての確かめは G18-GR101-CHECK）。
+- Notes: 採った判断: テクスチャの表示は Canvas の経路の画面用の板にした（`world_board.frag` は露出と霧がかかり値を読めない）。Canvas は既定の asset-preview には無いので、`--scene=asset-preview --imgui` で直接入り、撮影・自動実行でない起動のときだけ Handler が最初の描画の前に作り、シーンの外では無効にしておく。ランチャーから入った場合はテクスチャのチャンネルを出せない（窓にそう出る）。ファーと濡れの group の名前は未定なので名前に fur・wet を含む group を読み取り専用で出す（編集は「調整値」窓）。既知の限界: 骨格つき資産の読み込みの ms は AssetLoadProfile のログが無いので「記録なし」。窓から骨格の線を有効にしても、撮影の起動で線が抑止されている間は出ない（引数で指定したときだけ抑止を外す）。asset-preview に直接入る起動で Canvas を作った後、ランチャーから Rendering3DTest へ移ると、Canvas があるときの画面用の板の見本を作るが、Canvas は無効なので描かれない。
+- U15 読み込みで拒否された骨格資産の制約を違反一覧に出す（U11 の当て直し）: 着地(直し 0 回)
+- U16 ランチャーから入る場合も --imgui と資産の引数があれば Canvas を作る（U12 の当て直し）: 着地(直し 0 回)
+- U17 テクスチャの用途の表示名を日本語にする（U14 の当て直し）: 着地(直し 0 回)
+- U13 テクスチャの板を毎フレームの一時的な板にし、画面の大きさに合わせる（仕上げ）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-205221 の反復 1、差し戻しの直し、完了）
+- Done: 評価の差し戻し 4 件を直した。(1) 骨格の読み込みが上限の超過で拒否した資産は、元の glTF を `GLTFAnalyzer::AnalyzeSkeletal` で調べ直し、超えた制約（関節の数・1 頂点に影響する関節数・サブメッシュの数・材質スロットの数）を資産のパスと上限と一緒に「制約の違反」に出す。配置できた資産が 0 件でも「制約の違反」と新しい見出し「読み込めなかったもの」（資産のパスと理由）を出す。(2) `--imgui` と `--asset-preview-*` を付けたランチャーの起動でも、最初の描画の前に Canvas を作る（撮影・自動実行・シーンを巡る確かめでは作らない）。(3) テクスチャのチャンネルの板は BoardComponent をやめ、描画の直前（Handler の `OnPreRender`）にその時の Canvas の幅と高さから右下の位置と大きさを求めた一時的な `BoardProxy` を 1 枚足す。ウィンドウの大きさを変えても右下に付いてくる。(4) テクスチャの用途の表示名を日本語にした（基本色・法線・金属度・粗さ・環境遮蔽・遮蔽・粗さ・金属度・高さ・発光）。`Docs/Architecture/SkeletalAssetRuntime.md` の asset-preview の節も今の振る舞いに合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target Game -- /m:1`）で回し、HEAD df34c07 の変更のない作業ツリーで終了コード 0（構成からやり直して Game.exe までリンク、エラー 0 件。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: (a) `--imgui --asset-preview-model=<テクスチャ付きモデルの論理パス>` で起動してランチャーの「資産の確認」に入り、窓の「テクスチャのチャンネル」で選んだテクスチャが画面右下の板に出ること、ウィンドウを縮めても板が右下に付いてくること。(b) 正常な資産と関節 129 本の骨格つきの資産を一緒に指定し、「制約の違反」に後者のパスと「関節の数 が上限 128 を超えるため読み込みで拒否」が赤で出ること、「読み込めなかったもの」に同じ資産が理由と一緒に出ること。
+- Notes: 前の実行枠で作って確かめ済みだった U11・U12・U14 は、実行枠の入れ替わりで取り込めなかったので、同じ差分を U15〜U17 として当て直した（前の差分とバイト単位で同じ）。当て直しの単位の作業ツリーには FreeType のサブモジュールが無く、その場のビルドは構成で止まったが、同じ差分は前の実行枠で Game のビルドが通っており、上の仕上げの確かめでも通った。採った判断: 制約の超過の種類はエンジンの読み込みが捨てるので、拒否された骨格つきの資産だけ GameThread で同期に元の glTF を解読し直す。材質スロットが 9 個の資産は、エンジンがサブメッシュの数を先に調べるため、サブメッシュの超過として出ることがある。
+- U18 クリップの一覧と選択を添字で行い、同じ名前と名前の無いクリップも選べるようにする（差し戻し 2 周目の直し）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-211655 の反復 1、差し戻し 2 周目の直し、完了）
+- Done: 確認ビューアのクリップの一覧と選択を、名前ではなく資産の中の添字で行うようにした。全クリップを元の添字の順に `#<添字> <名前>`（添字は 0 から、名前が空なら `#<添字> （名前なし）`）で一覧に出し、選んだ行の `SkeletalAssetResource::GetClip(index)` を `SetAnimationClip` に渡す。選ばれている行とコンボの見出しは、今のクリップの資源との一致で決める。資産の数のクリップの一覧も同じ表示名で全件出すので、全クリップが名前なしでも「クリップなし」と出ない。起動の引数 `--asset-preview-clip` の名前引きは変えていない（同じ名前が複数あるクリップと名前の無いクリップは引数では選べず、バインド姿勢になる）。画面・ログ・文書の「bind の姿勢」を「バインド姿勢」にそろえた。`Docs/Architecture/SkeletalAssetRuntime.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 同じ名前のクリップを 2 本と名前の無いクリップを 1 本持つ骨格つき資産を `--scene=asset-preview --imgui --asset-preview-skeletal=<論理パス>` で開き、窓の「クリップ」の「クリップ名」に 3 本とも `#0 walk`・`#1 walk`・`#2 （名前なし）` のように出て、どれを選んでも再生が切り替わること。「資産の数」にも同じ 3 行が出ること。
+- Notes: 採った判断: 表示の添字は `GetClip(index)` に渡す値そのまま（0 から）にした。
+- U19 資産ごとの読み込みの ms を、要求の直前から完了の通知までの経過時間で測って出す（差し戻し 3 周目の直し）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-17、run 20261217-015214 の反復 1、差し戻し 3 周目の直し、完了）
+- Done: 確認ビューアの「読み込み」の時間を、資産ごとに読み込みの要求を出す直前から完了の通知までの経過時間（ms）で測るようにした。静的モデルは `LoadModelAsync` の直前から完了のコールバックまで、骨格つき資産は `LoadAsync` の直前から完了の通知まで（成功したときだけ）を測り、選んだ資産の見出しと「資産の数」の両方に出す。記録が無いとき（負の値）だけ「記録なし」と出す。静的モデルの「読み込みの最終処理」（ログの `model_finalize_total`）は別の行として残した。`Docs/Architecture/SkeletalAssetRuntime.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
+- Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
