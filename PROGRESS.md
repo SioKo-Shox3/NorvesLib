@@ -17979,3 +17979,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 GameSession にセーブの適用の成否とエンディングの入口（状態のキー）を足す: 着地(直し 0 回)
 - U10 InGame で Gameplay の入力の文脈を積み、エンディングの入口を見張り、確認を積む途中はポーズを積まない: 着地(直し 0 回)
 - U11 ハンドラでセーブの適用の成否と終了の状態のキーを Session へ渡し、確認を積む途中はカットシーンのポーズを積まない: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 2: 差し戻しの対応)
+- Done: 前回の差し戻し 5 件のうち 4 件をコードで直した。
+  - プレイ中の入力の文脈: InGame が Enter で中の場面より先に `Gameplay` を積み、Leave で中の場面の Leave の後に `RemoveContext` で外す(場面の生成・開始の失敗でも外す)。ポーズの画面の `Menu` とカットシーンの `Cutscene` はその上に積まれ、閉じると `Gameplay` に戻る。
+  - エンディングへの入口: `Assets/Config/game_flow.json` の `endingStateKey` に状態のストア(GameStateStore)の bool のキーを書くと、プレイ中にその値が false から true に変わったときにエンディングへ進む(InGame の Enter で今の値を覚え、毎フレームの更新で変化を見る)。ゲームの処理・タイムラインの `state.set` のイベントのどちらからでも使える。コードからは `GameSession::RequestEnding()` を呼ぶ。既定は空(使わない)。
+  - 「つづきから」: ハンドラの `ConsumeSavePayload` が適用の成否を `GameSession::NotifySavePayloadApplied` で知らせ、読み込めても適用できなかったときは再開せず、タイトルの「つづきから」を無効にする。タイトルで「つづきから」を出すかは、スロットの中身を進行データとして読めるか(`Game::Save::FromJson`。適用はしない)まで見て決める。
+  - 閉じる要求で終了の確認を積む途中は、カットシーンのポーズ(`CutscenePause`)と InGame のポーズの入力でポーズの画面を積まない(終了の確認が一番上に残る)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game-iter2.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` で「はじめから」から Rendering3DTest の場面に入った後、ポーズの画面を開いて閉じても操作が戻ること。カットシーン中にウィンドウを閉じる操作と P(パッドの Start)を同時にしたとき、終了の確認が一番上に出て「はい」「いいえ」を選べること。セーブの中身が壊れているときにタイトルの「つづきから」が出ないこと。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest` のまま。タスクが挙げる G8 の戦闘の確認用の場面は場面の一覧(`Game/Scenes/SceneCatalog.h`)に無く、特定のゲームの題材の場面は作らない決まりなので、既にある場面を使う。
+  - エンディングのキーは状態のストアの台帳(`Assets/Data/state_keys.json`。今は空)に載っている必要がある。台帳はこの項目の範囲の外なので足していない。キーが台帳に無いときは InGame に入るたびに 1 回だけ警告を出す。
+  - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
