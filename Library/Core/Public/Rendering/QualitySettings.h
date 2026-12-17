@@ -175,8 +175,9 @@ namespace NorvesLib::Core::Rendering
         QualityTierEntry Tiers[QualityTierCount];
     };
 
-    // 資源やパイプラインの作成を伴う重い切り替えかを判定する。
-    // 重い切り替えの後は呼び出し側がウォームアップを回す。
+    // 設定値だけで資源の確保やパイプラインの作成が決まる切り替えを判定する。
+    // SSR・AO・DOF・MotionBlur・TAA の有効・無効や標本数・歩数などは、シェーダーのフラグや値の変更なので含めない。
+    // パスの有効化で初めて資源を作るかどうかは QualityTierEnablesUncreatedPasses で判定する。
     inline bool RequiresQualityResourceRebuild(const QualityTierSettings& previous, const QualityTierSettings& next)
     {
         return previous.Shadow.Resolution != next.Shadow.Resolution ||
@@ -184,13 +185,12 @@ namespace NorvesLib::Core::Rendering
                previous.GI.bRTGI != next.GI.bRTGI ||
                previous.GI.bDDGI != next.GI.bDDGI ||
                previous.GI.DDGIProbeScale != next.GI.DDGIProbeScale ||
-               previous.Bloom.MipCount != next.Bloom.MipCount ||
-               (!previous.AO.bEnabled && next.AO.bEnabled) ||
-               (!previous.SSR.bEnabled && next.SSR.bEnabled) ||
-               (!previous.DOF.bEnabled && next.DOF.bEnabled) ||
-               (!previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled) ||
-               (!previous.TAA.bEnabled && next.TAA.bEnabled);
+               previous.Bloom.MipCount != next.Bloom.MipCount;
     }
+
+    // 前のティアで無効だったパスを次のティアで有効にし、パイプラインか資源が未作成なら true を返す。
+    // フレームの境目で描画スレッドと GPU の完了を待ち、ApplyQualityTierToSceneView の前に呼ぶ。
+    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous, const QualityTierSettings& next);
 
     // SceneView のパスへティアの値を写す。無いパスは飛ばす。
     // GameThread と描画スレッドが止まっている間（起動時の SetupDeferredPipeline の直後、

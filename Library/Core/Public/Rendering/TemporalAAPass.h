@@ -91,6 +91,15 @@ namespace NorvesLib::Core::Rendering
         bool HasValidHistory() const { return m_History.IsValid(); }
 
         /**
+         * @brief 履歴の画像とパイプラインを作り終えているか。
+         * 最初に TAA を掛けたフレームで作り、寸法が変わるまで保持する。
+         */
+        bool HasHistoryResources() const
+        {
+            return m_HistoryTextures[0] && m_HistoryTextures[1] && m_ResolvePipeline && m_CopyPipeline;
+        }
+
+        /**
          * @brief 決定的な撮影のエポックで、ジッタの列を先頭へ戻して履歴を捨てる。
          *
          * 次の BeginFrame が 1 番目のジッタを返し、そのフレームは現在の色だけを使う。

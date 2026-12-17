@@ -5183,10 +5183,12 @@ namespace NorvesLib::Core::Rendering
 
     bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
     {
-        const bool bRebuild = m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings);
+        const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
+        const bool bRebuild = (m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings)) ||
+                              (bApplyToSceneView && QualityTierEnablesUncreatedPasses(*m_MainSceneView, m_QualitySettings, settings));
         m_QualitySettings = settings;
         RefreshEffectiveGISettings();
-        if (m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing)
+        if (bApplyToSceneView)
         {
             ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
         }

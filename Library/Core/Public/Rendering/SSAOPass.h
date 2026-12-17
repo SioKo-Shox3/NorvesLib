@@ -106,6 +106,12 @@ namespace NorvesLib::Core::Rendering
         bool IsAOEnabled() const { return m_bAOEnabled; }
 
         /**
+         * @brief AO の計算と雑音除去のパイプラインを作り終えているか。
+         * AO が無効で起動した場合は、初めて有効にしたフレームで作る。
+         */
+        bool HasAOPipelines() const { return m_SSAOPipeline && m_BlurPipeline; }
+
+        /**
          * @brief GTAO のスライスの片側あたりの深度の標本の段数を設定する。1 画素あたりの標本数はこの 4 倍。
          * 0 で gtao.frag と同じ既定の 4 段に戻し、それ以外は 1〜16 段に収める。
          * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。

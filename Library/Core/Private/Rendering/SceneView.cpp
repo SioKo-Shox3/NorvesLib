@@ -1811,6 +1811,40 @@ namespace NorvesLib::Core::Rendering
                         "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
+    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous, const QualityTierSettings& next)
+    {
+        if (!previous.AO.bEnabled && next.AO.bEnabled)
+        {
+            const auto *pass = dynamic_cast<const SSAOPass *>(sceneView.FindPass("SSAOPass"));
+            if (pass && !pass->HasAOPipelines())
+            {
+                return true;
+            }
+        }
+        if (!previous.DOF.bEnabled && next.DOF.bEnabled)
+        {
+            const auto *pass = dynamic_cast<const DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass"));
+            if (pass && !pass->IsInitialized())
+            {
+                return true;
+            }
+        }
+        if (!previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled)
+        {
+            const auto *pass = dynamic_cast<const MotionBlurPass *>(sceneView.FindPass("MotionBlurPass"));
+            if (pass && !pass->IsInitialized())
+            {
+                return true;
+            }
+        }
+        if (!previous.TAA.bEnabled && next.TAA.bEnabled)
+        {
+            const auto *pass = FindTemporalAAPass(sceneView.GetPostProcessStack());
+            return pass && !pass->HasHistoryResources();
+        }
+        return false;
+    }
+
     // 描画品質のティアの設定を SceneView にある各パスへ写す。
     // 太陽の影の到達距離にはティアの値を上限として掛ける（0 は上限なし）。
     // 影を落とす点光源の数と GI・TAA の設定は、RenderingCoordinator がパケットを作るときに反映する。
