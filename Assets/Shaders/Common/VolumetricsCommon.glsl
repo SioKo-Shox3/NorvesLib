@@ -65,7 +65,7 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     vec4 aerialScattering; // x=高度 0 の Mie の散乱係数(1/m), y=高度ごとの表のいちばん上の段の高度(m), z=惑星の半径(m)
     // 高度ごとの表: [i] = 太陽の照度 × 透過率(lux), [kAerialProfileSize + i] = 太陽の照度 × 多重散乱の表 Ψ_ms(cd/m²)
     vec4 aerialProfile[2u * kAerialProfileSize];
-    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, zw=未使用
+    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, z=空気遠近の歩数（0 なら kAtmosphereSteps。霧だけはその 3/4、局所霧は 1/2）, w=未使用
     vec4 fogTintAndSkyBlend;    // rgb=霧の色味, w=空への寄せ（0..1）
     vec4 fogReferenceElevation; // x=基準の仰角の正弦, y=余弦, zw=未使用
     vec4 fogSteps;  // x=歩の配置（0=等間隔、1=指数）, y=指数の比, z=影つきの散乱を歩で積む距離の上限(m、0で上限なし), w=参照の256歩なら1
@@ -75,6 +75,21 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     vec4 cloudShadowOutside; // x=マスクの外の透過率, yzw=未使用
     LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams）
 } params;
+
+int AtmosphereStepCount()
+{
+    return params.fogRange.z > 0.5 ? clamp(int(params.fogRange.z + 0.5), 8, 64) : kAtmosphereSteps;
+}
+
+int FogOnlyStepCount()
+{
+    return params.fogRange.z > 0.5 ? max(AtmosphereStepCount() * 3 / 4, 1) : kFogOnlySteps;
+}
+
+int LocalFogStepCount()
+{
+    return params.fogRange.z > 0.5 ? max(AtmosphereStepCount() / 2, 1) : kLocalFogSteps;
+}
 
 bool IsFiniteFloat(float value)
 {
@@ -321,7 +336,7 @@ vec3 IntegrateDirectionalSingleScattering(vec3 rayDirection, float rayDistance, 
     const float phase = (1.0 - anisotropy * anisotropy) /
                         (12.5663706 * pow(phaseDenominator, 1.5));
     bool bReference = params.fogSteps.w > 0.5;
-    int stepCount = bReference ? kReferenceSteps : kFogOnlySteps;
+    int stepCount = bReference ? kReferenceSteps : FogOnlyStepCount();
     float span = !bReference && params.fogSteps.z > 0.0 ? min(rayDistance, params.fogSteps.z) : rayDistance;
     bool bExponential = !bReference && params.fogSteps.x > 0.5;
     float ratio = bReference ? 1.0 : params.fogSteps.y;
@@ -458,13 +473,14 @@ void IntegrateLocalFog(vec3 rayDirection, float rayDistance, float sampleOffset,
 
     float fogDistance = params.fogRange.x > 0.0 ? min(rayDistance, params.fogRange.x) : rayDistance;
     float opticalDepth = LocalFogOpticalDepth(params.localFog, camera, rayDirection, 0.0, rangeStart);
-    float stepLength = (rangeEnd - rangeStart) / float(kLocalFogSteps);
+    int stepCount = LocalFogStepCount();
+    float stepLength = (rangeEnd - rangeStart) / float(stepCount);
     float planetRadius = params.aerialScattering.z;
     float originHeight = camera.y + params.mieExtinctionAndScaleHeight.z;
-    for (int stepIndex = 0; stepIndex < kLocalFogSteps; ++stepIndex)
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex)
     {
         float ta = rangeStart + float(stepIndex) * stepLength;
-        float tb = stepIndex == kLocalFogSteps - 1
+        float tb = stepIndex == stepCount - 1
             ? rangeEnd : rangeStart + float(stepIndex + 1) * stepLength;
         float sampleDistance = ta + sampleOffset * (tb - ta);
         vec3 samplePosition = camera + rayDirection * sampleDistance;
@@ -575,7 +591,7 @@ void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance, 
         clamp(dot(params.directionalLightDirectionAndAnisotropy.xyz, -rayDirection), -1.0, 1.0), fogAnisotropy);
 
     bool bReference = params.fogSteps.w > 0.5;
-    int stepCount = bReference ? kReferenceSteps : kAtmosphereSteps;
+    int stepCount = bReference ? kReferenceSteps : AtmosphereStepCount();
     bool bExponential = !bReference && params.fogSteps.x > 0.5;
     float ratio = bReference ? 1.0 : params.fogSteps.y;
     float cutoff = bReference ? 0.0 : params.fogSteps.z;

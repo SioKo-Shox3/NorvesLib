@@ -29,7 +29,7 @@ namespace NorvesLib::Core::Rendering
         float view[16];
         float screenSize[4];   // xy=寸法, zw=1/寸法
         float radiusParams[4]; // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
-        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数
+        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数, w=片側の段数（0 ならシェーダーの既定）
     };
 
     struct GPUBlurParams
@@ -119,6 +119,11 @@ namespace NorvesLib::Core::Rendering
         // loadOp はレンダーパスの作成時に決まる。次の準備で両方のパスを選び直す。
         m_SSAORenderPass.reset();
         m_BlurRenderPass.reset();
+    }
+
+    void SSAOPass::SetSampleCount(uint32_t stepsPerSide)
+    {
+        m_SampleCount = stepsPerSide == 0u ? 4u : std::clamp(stepsPerSide, 1u, 16u);
     }
 
     // ========================================
@@ -860,6 +865,7 @@ namespace NorvesLib::Core::Rendering
         ssaoParams.noiseParams[2] = std::isfinite(m_Settings.Intensity) && m_Settings.Intensity > 0.0f
                                         ? m_Settings.Intensity
                                         : 1.0f;
+        ssaoParams.noiseParams[3] = static_cast<float>(m_SampleCount);
 
         blurParams.texelSize[0] = 1.0f / static_cast<float>(m_CurrentWidth);
         blurParams.texelSize[1] = 1.0f / static_cast<float>(m_CurrentHeight);
