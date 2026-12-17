@@ -18020,3 +18020,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `state.set` が double のキーへ書く値がゼロのときは +0.0 にそろえ、ゲームの状態への書き込み(`TryApply`)とスキップ中に分岐が読む仮の値(`TryPreview`)の両方に同じ値を使うようにした(`CutsceneStateEvent.cpp` の `HandleStateSet`)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P4.verify/verify-1.txt`)。
 - Next: なし
 - Notes: 採った判断: `TryPreview` の分岐 `current == value ? current : value` は残し、コメントだけ直した。state.set が書くゼロは常に +0.0 なので仮の値は "0" になるが、ほかの経路で元から -0.0 が入っていればストアは等しい値を書き換えずにその符号を残すため、仮の値もそれに合わせる。試験と撮影・計測の確かめは回さない決まり。人が見るときの見どころ: double の状態キーへ -0.0 と 0.0 を書くカットシーンを、通常の再生とスキップの両方で終えたとき、分岐の結果と状態の値が同じになること。
+- U2 保管庫の double のゼロを +0.0 にそろえ、TryPreview の符号を残す分岐をやめる: 着地(直し 0 回)

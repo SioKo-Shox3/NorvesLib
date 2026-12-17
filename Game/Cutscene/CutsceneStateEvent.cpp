@@ -221,10 +221,9 @@ namespace Game::Cutscene
                 return;
             }
 
-            // state.set が書く double のゼロは常に +0.0 で、仮の値も "0" になる。
-            // ストアは等しい値を書き換えないため、別の経路で既に -0.0 が入っているときだけ
-            // その符号が残り、仮の値も "-0" になる。
-            bPreviewed = TryFormatValue(current == value ? current : value, outValue);
+            // state.set と保管庫はどちらも double のゼロを +0.0 にそろえるので、
+            // 仮の値は書き込み後の値と同じになる。
+            bPreviewed = TryFormatValue(value, outValue);
         };
         HandleStateSet(event, store, preview, [](Identity, const char*) {});
         return bPreviewed;
