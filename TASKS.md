@@ -9885,7 +9885,7 @@
 - notes: ロードマップ 3287 行（段階 B の B1〜B4）と完了条件 3411 行。選定課題 G18-S1（add-on の入れ方）は、同じ 2.38.0 の公式の zip から要る分だけを写す案を採る（自作の文字列・配列は保守が重く、契約の SHA-256 も既に UPSTREAM.json にある）。zip を落とせない環境なら、このタスクを blocked にして理由を書く（別の取得元・別の版にしない）。グローバルの operator new は全置換（MemoryOverrides.cpp）なので add-on の確保もエンジンの Memory を通る。選定課題 G18-S3（Entity の参照）は、名前と既存のメソッドを保ったままハンドルの表へ一般化する案を採る（既存の .as を壊さない）。名前・ObjectId の検索の索引は G12 の GR41 に任せ、ここでは木の線形の探索でよい。環境（GR49）・アニメ（GR10）・音（GR72）・カメラ・イベントは `G18-GR98-API-GAMEPLAY`。G7 の `G7-GR49-ENV-INTERFACES` が環境の数値の関数を ScriptRuntime に先に足していたら、この登録の口へ移す（名前は変えない）。物理の結果の Normal は面の外向き（G1 の GR08 の約束）で、スクリプトにもそのまま出す。危険地帯（Public API・Object の寿命・vendor の契約）なので評価者を通す。試験を足す理由: 宣言の登録の失敗は起動時のログに埋もれ、公開面の変化は .as が増えてから壊れて見つかる。
 
 ## G19-GR109-TIMELINE-TRACE: 開発ビルドの CPU の区間をスレッドごとのロックの無いリングへ積み、直近のフレームを Chrome trace（Perfetto で開ける JSON）で書き出す
-- status: todo
+- status: done
 - gr: GR109
 - done-when: 1. 書き出しの時刻を取った後にリングが一周していない競合で、捨てた区間を少なく数えない。`WriteRingEvent` で上書きを始める `Seq` の書き込みを release にし、`CopyRingEvents` の `Seq` の読み直しを acquire にする。`Seq` の食い違いで上書きを見つけた読み手も、読んだ `DroppedEndTicks` で終わりの境を決める（`bDroppedEndKnown` を真にする）。目印の表は増やさない。
   評価者の例（同じ 4 ms の刻みで 16,386 件、2 件が上書きされた後に時刻を取り、書き手が 3 件目を上書きして `Seq` を変えた直後、`Head` を進める前に止まる）を式に当て、捨てた数が 3 になることを `PROGRESS.md` に書く。`FrameTimeline.h` と `PROGRESS.md` の誤差の説明のうち、この直しで当たらなくなった文を直す。

@@ -235,6 +235,8 @@ set(PRIVATE_SOURCES
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/FrameTimeline.cpp
+    Private/Debug/ChromeTraceWriter.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -757,6 +759,8 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/FrameTimeline.h
+    Public/Debug/ChromeTraceWriter.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
