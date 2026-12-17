@@ -1203,6 +1203,7 @@ namespace Game
         m_SaveDirectoryOverride = {};
 #if NORVES_BUILD_DEVELOPMENT
         m_CinematicShowcaseScene = {};
+        m_CutsceneEditPath = {};
         m_CinematicShowcaseSkipAtSeconds = -1.0;
         m_bCinematicShowcaseSkipAtSet = false;
 #endif
@@ -1986,6 +1987,27 @@ namespace Game
                 continue;
             }
             String cinematicValue;
+            if (args[i] == TEXT("--cutscene-edit") ||
+                TryStripPrefix(args[i], TEXT("--cutscene-edit="), cinematicValue))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (!m_CutsceneEditPath.empty())
+                {
+                    LOG_ERROR("--cutscene-edit が重複しています");
+                    return false;
+                }
+                if (cinematicValue.empty())
+                {
+                    LOG_ERROR("--cutscene-edit には編集するカットシーンのパスを指定してください");
+                    return false;
+                }
+                m_CutsceneEditPath = cinematicValue;
+#else
+                LOG_ERROR("--cutscene-edit は開発ビルドだけで使えます");
+                return false;
+#endif
+                continue;
+            }
             if (args[i] == TEXT("--cinematic-showcase") ||
                 TryStripPrefix(args[i], TEXT("--cinematic-showcase="), cinematicValue))
             {
@@ -3576,6 +3598,12 @@ namespace Game
                 bHasRendering3DTestInstancedMeshCount = true;
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CutsceneEditPath.empty() && m_CinematicShowcaseScene.empty())
+        {
+            m_CinematicShowcaseScene = TEXT("basic");
+        }
+#endif
 
         const bool bHasRoot = !m_TextureAssetRoot.empty();
         const bool bHasManifest = !m_TextureAssetManifestPath.empty();
@@ -4403,6 +4431,18 @@ namespace Game
             LOG_ERROR("--cinematic-showcase-skip-at には --cinematic-showcase が必要です");
             return false;
         }
+        if (!m_CutsceneEditPath.empty() && m_bCinematicShowcaseSkipAtSet)
+        {
+            LOG_ERROR("--cutscene-edit は --cinematic-showcase-skip-at と併用できません");
+            return false;
+        }
+#if !defined(NORVES_ENABLE_IMGUI)
+        if (!m_CutsceneEditPath.empty())
+        {
+            LOG_ERROR("--cutscene-edit は NORVES_ENABLE_IMGUI=ON のビルドが必要です");
+            return false;
+        }
+#endif
 #endif
         if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
         {
@@ -4444,7 +4484,13 @@ namespace Game
                 bAutomatedRun = true;
             }
         }
-#if !NORVES_BUILD_DEVELOPMENT
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CutsceneEditPath.empty() && !bImGui)
+        {
+            LOG_ERROR("--cutscene-edit には --imgui が必要です");
+            return false;
+        }
+#else
         if (bOpenPauseMenu)
         {
             LOG_WARNING("起動オプション --open-pause-menu は開発ビルドでのみ有効なので無視しました");
@@ -6463,9 +6509,10 @@ namespace Game
         }
         registerMode(
             CinematicShowcase,
-            [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene](const GameModeParams&)
+            [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene,
+             editPath = m_CutsceneEditPath](const GameModeParams&)
             {
-                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName);
+                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName, editPath);
             });
 #endif
         registerMode(
@@ -6898,7 +6945,12 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         else if (!m_CinematicShowcaseScene.empty())
         {
-            if (m_bCinematicShowcaseSkipAtSet)
+            if (!m_CutsceneEditPath.empty())
+            {
+                LOG_INFO_F("カットシーンの編集の道具を場面 %s で開きます(%s)",
+                           m_CinematicShowcaseScene.c_str(), m_CutsceneEditPath.c_str());
+            }
+            else if (m_bCinematicShowcaseSkipAtSet)
             {
                 LOG_INFO_F("カットシーンの確かめのモードを場面 %s で開始します（スキップ: %g 秒）",
                            m_CinematicShowcaseScene.c_str(), m_CinematicShowcaseSkipAtSeconds);
