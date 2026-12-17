@@ -17331,3 +17331,38 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: U32 の単位の作業ツリー（`.slots/NorvesLib-4-u2`）には FreeType のサブモジュールが無く、構成が `Library/CMakeLists.txt:12` で落ちたため、単位ではビルドを確かめられなかった。判定の順を入れ替えるだけの差分なので着地させ、着地の後の verify 1（タスクの作業ツリー・ImGui あり）でコンパイルとリンクを確かめた。U31 は単位の作業ツリーでも ImGui ありの Game のビルドが exit 0。U33 は文書だけでコードに依らないので、U31・U32 と同時に回した。
 
 - G14-GR67-EDITOR-UI 要起票: 手動チェック表の手順28で、インスペクタの「位置」を Ctrl＋クリックしても数値の直接入力に切り替わりません。同じ原因は `G14-GR67-EDITOR-CHECK-P1` に登録済みです。
+
+- U1 遮蔽の追跡を Evaluator の声に限り、再生と音の出来事に発生元の Entity を足す: 着地(直し 0 回)
+- U2 背後の高域の損失を遮蔽の高域損失に合成し、声ごとに 1 回だけ当てる: 着地(直し 0 回)
+- U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
+- U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
+- U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)
+- U8 U4 の差分を当て直す(リスナーの Entity と子の体・コライダーを集めて登録する): 着地(直し 0 回)
+- U7 文書を実装に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 1）
+- Done: 3D の声とリスナーを遮蔽の評価へつなぎ、音の出来事を AI へ流し、足音の地表を表面の照会へ差し替えた。(1) `SoundSystem` は `OcclusionMode::Evaluator` の 3D の声だけを `TrackVoiceAcoustics` で追跡する(休眠・破棄・停止で外す道は前のまま)。`AudioOcclusionUpdater` は `GetSpatialVoices` の背後の係数 F を −20·log10(F) dB の高域損失にし、平滑化した遮蔽の高域損失に足してから遮断周波数へ 1 回だけ写す。追跡しない 3D の声には背後の分だけのローパスを当てる。どの声も 1 回の Tick で `SetVoiceAcoustics` は最大 1 回。リスナーの解決を `IAudioService::Tick()` の前へ移し、同じ Tick の位置と照会条件(`IgnoreEntity` にリスナーの Entity)で評価する。Game の `ListenerOcclusionFilter` が `IAudioModule::SetListenerQueryFilterSource` から、リスナーの Entity と子孫の剛体・コライダーを `IgnoreBodies`・`IgnoreColliders`(各 4 件)へ書く。(2) `SoundPlayParams`・`AudioNoiseEvent` に発生元の `SourceEntity` を足し、`AudioComponent`・足音・衝突音で埋める。Game の `NoiseSinkBridge` がカーソルで毎フレーム列を読み、`INoiseSink::Submit(NoiseEvent{Position, Loudness, Kind, SourceCollider, Lifetime})` へ写す。Loudness[m] は `ComputeAcousticDistanceGainDb` で `T(R') = T(R) − 20·log10(A)` を満たす R' を二分探索で求める。(3) `TerrainSurfaceQuery` を `SceneQuery::QueryGround`(静的・トリガー除外)+`QuerySurface` を包む実装へ差し替えた。名前は Primary の表面の `Audio.FootstepSet`(空なら親へ、なお空なら登録名の小文字)、濡れは `Wetness01`、水たまりは `PuddleDepthM`。`ISurfaceQuery` の型は変えていない。(4) 評価器・聴覚・定位・`NoiseSinkBridge` が `AcousticDistance.h` の関数を通ることを確かめた。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認(スクリプトは c9226a9b で消えている)。試験は作らない決まりにより、done-when (5) の `AudioOcclusionPhysicsTest`・`AudioNoiseBridgeTest`、`AudioGameDriverTest`・`AudioSpatialTest` への追加は作らず、`Docs/Testing.md` も変えていない。
+- 人が聴くときの見どころ: `AudioComponent` の `Spatialization` を `World3D`、`OcclusionMode` を `Evaluator` にした音源とリスナーの間に静的な壁のコライダーを置くと、音量が下がり高域も弱まる。`Entity`・`Hybrid` のリスナーでは、リスナー自身の体だけでは下がらない。足音は地形の外の岩・床のコライダーの上でもその表面の音になる(表面の指定を持つ静的なコライダーを置いたシーンで聴く)。
+- Next: G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするかと 1 フレームのコスト)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断: 遮蔽は `OcclusionMode::Evaluator` の声だけ。既定の `None` は変えていないので、今は `AudioComponent` で `Evaluator` を選んだ声だけが遮蔽される。既定で有効にするかは G13-GR116-AUDIO-CHECK の範囲。
+- Notes: 判断: 背後の係数 F は高域の振幅の係数とみなし、損失は −20·log10(F) dB(真後ろで約 6 dB)。既定の `hfLossToCutoff`(0〜30 dB → 20,000〜800 Hz)では遮断周波数は約 10.5 kHz。XAudio2 は 48 kHz 出力で約 8 kHz 以上を素通しにするので、背後だけでは高域の変化はほぼ聞こえない(値の調整は `Assets/Data/Acoustics.json` の `hfLossToCutoff`)。
+- Notes: 判断: 音の出来事の寿命は既定 1 秒(列の TTL と同じ)。同梱のバンクに `noise_radius` を持つ音はまだ無いので、今は AI へ何も届かない。足音の地表の名前は `FootstepSet` を使うので、`Surfaces.json` の concrete・metal・water・wood は `Footsteps.json` に音が無く default の音になる。
+- Notes: リスナーの除外の Game の側(`ListenerOcclusionFilter`・`GameAudioInputs` の登録)は前の実行枠で仕上がったまま取り込めなかったため、同じ差分を当て直して取り込んだ(差分は同一、ビルドを取り直した)。
+- Notes: 要起票: AI の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は、候補を探す半径のために `InverseClamped` の式とその逆算を直に持ち、`AcousticDistance.h` の関数を通らない(done-when (4) の「別の式が残っていれば同じ関数を呼ぶ形へ直す」に当たるが、AI のファイルはこのタスクの paths の外)。
+- U9 AI の聴覚の候補探索の半径と音の出来事の換算を、共通の距離の関数と逆算で求める: 着地(直し 0 回)
+- U10 追跡を外した声のバックエンドに触れず、遮蔽を評価して当てた値だけを返す: 着地(直し 0 回)
+- U11 足音の地表名を Primary の登録名にし、FootstepSet と親への切り替えを足音の選択でする: 着地(直し 0 回)
+- U12 文書を直しに合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 3）
+- Done: 評価の差し戻し 4 点を直した。(1) AI の `ComputeHearingSearchRadius` は閾値の利得を `ComputeAcousticDistanceGainDb`、距離を新しい `ComputeAcousticDistanceForGainDb`(`Library/Core/Public/Scene/AcousticTransmission.h`。利得が目標以上になる最も遠い距離を対数の二分探索で求める)で求める。`NoiseSinkBridge` の Loudness の換算も同じ関数を使う。(2) 足音の地表名は `QuerySurface` の Primary の登録名の小文字。草の密度による `grass` の上書きは外した。足音の定義に名前が無ければ、`IFootstepSystem::SetSurfaceFallback` で登録した `TerrainSurfaceQuery` が表面から親へたどった `Audio.FootstepSet` を最大 8 件試し、最後に `default` を使う(歩様を先に固定して地表名を順に試し、無ければ歩様を `default` にして同じ順)。(3) `UntrackVoice` の後は、再登録か再生の終わり(`Drained`・`Destroyed`・`Quarantined`・無効なハンドル)まで背後のローパスも送らない。(4) `TryGetVoiceAcoustics` は評価した遮蔽を含む値の送信に成功するまで false、以後は最後に成功した値を返す。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を今のコードに合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: 反復 1 の記録に加えて、`Dirt_Mud` の表面を指定した静的なコライダーの上では泥(`mud`)の足音、`Concrete` の上では岩(`rock`)の足音、`Metal`・`Wood`・`Water_Shallow` の上では既定の足音になる。草の層の地形でも、Primary が `Grass_Tall` でなければ草の音にならない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
+- Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
+- U13 遮蔽を初めて評価した後は値が同じでも 1 回送り、成功してから適用値を返す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-065219 の反復 1・判断役の判断で再開）
+- Done: 評価の差し戻し(背後の分だけを先に送った声が、遮蔽の初回評価で値が変わらないと `TryGetVoiceAcoustics` が false のままになる)を直した。`AudioOcclusionUpdater.cpp` の送信を省く条件に `(!bEvaluated || state.bAppliedWithOcclusion)` を足し、遮蔽を評価した後は同じ値でも 1 回送り、成功したときだけ遮蔽を含む値として扱う。1 声につき 1 フレーム最大 1 回の送信は変わらない。`Docs/Architecture/AudioFlow.md` の説明を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[990/991] Linking CXX executable Game/Debug/Game.exe`。エラー 0 件。出力は `.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。試験・M9 の台本・アプリの起動は決まりにより回していない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするか・1 フレームの費用)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外し、`paths` に AI の `StimulusEvaluation.cpp` を足した形で完了とした。人が聴くときの見どころは前の反復の記録のとおり。
