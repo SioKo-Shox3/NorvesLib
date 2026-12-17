@@ -16714,3 +16714,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。撮影・計測は回さない決まり。
 - Notes: シェーダーの一覧はこの項目の paths の外だが、この項目で足したシェーダーを登録する 11 行の追加だけなので、この項目で直した。
 - U35 シェーダーの再読み込みで、RTGI の切り抜き用パイプラインと RT の影の any-hit を作り直す: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の反復 3 の差し戻しを直した。`LightingPass::OnShadersReloaded` で、再読み込みの集合に `RTGI/DiffuseIndirectAlphaClip.comp` か `RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp` が入っていれば、切り抜き用のパイプラインとシェーダーを手放し、切り抜きの利用不可の印を戻す。次の切り抜きの描画で新しいシェーダーからパイプラインを作り直す。RT の影を作り直す判定に any-hit の 2 本（`RayTracing/RayTracingShadowAnyHit.glsl`・`RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl`）を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`LightingPass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。アプリの起動・撮影は回さない決まり。
+- 人が見るときの見どころ: 切り抜きの材質（葉・穴あき板）のある場面を RTGI・RT の影を有効にして描き、`Common/PbrMaterialEvaluation.glsl` か `RayTracing/RayTracingShadowAnyHit*.glsl` を書き換えて F11 で再読み込みし、間接光・影に変更が反映されるか。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。
+- Notes: DDGI とパストレーサーはもともとシェーダーの再読み込みを受け付けていない（`OnShadersReloaded` が無い）ので、今回は変えていない。
