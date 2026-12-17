@@ -44,6 +44,7 @@ namespace Game::GameModes
             Ending
         };
 
+        void ReleaseGameplayContext(NorvesLib::Core::GameMode::GameModeContext& ctx);
         void RegisterPauseInput(NorvesLib::Core::GameMode::GameModeContext& ctx);
         void UnregisterPauseInput(NorvesLib::Core::GameMode::GameModeContext& ctx);
 
@@ -54,6 +55,7 @@ namespace Game::GameModes
         Game::Pause::PauseMenu* m_pDevPauseMenu;
         NorvesLib::Core::Container::TUniquePtr<NorvesLib::Core::GameMode::IGameMode> m_Scene;
         FlowPauseInput m_PauseInput;
+        bool m_bPushedGameplayContext = false;
         bool m_bPauseInputRegistered = false;
         ETransition m_Transition = ETransition::None;
     };

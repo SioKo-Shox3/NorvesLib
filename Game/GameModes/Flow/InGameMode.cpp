@@ -1,10 +1,13 @@
 ﻿// シーンに InGame の実行環境をそのまま渡し、プレイ中の入力と遷移を扱う。
 #include "GameModes/Flow/InGameMode.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/GameMode/IGameModeController.h"
+#include "Core/Public/Input/InputMapper.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "GameModes/GameModeIds.h"
+#include "Input/GameInputActions.h"
 #include "Pause/PauseMenu.h"
 #include "Session/GameSession.h"
 
@@ -30,16 +33,20 @@ namespace Game::GameModes
 
     GameModeEnterResult InGameMode::Enter(GameModeContext& ctx)
     {
+        // シーンが Enter で積む入力の文脈を Gameplay より優先する。
+        m_bPushedGameplayContext = ctx.EngineRef.GetInputMapper().PushContext(Game::InputActions::GameplayContext);
         m_Scene = m_Registry.Create(m_SceneMode, m_SceneParams);
         if (NorvesLib::Core::Container::IsNull(m_Scene))
         {
             LOG_ERROR("InGame のシーンを生成できませんでした。");
+            ReleaseGameplayContext(ctx);
             return GameModeEnterResult::Failed;
         }
 
         if (m_Scene->Enter(ctx) == GameModeEnterResult::Failed)
         {
             m_Scene.reset();
+            ReleaseGameplayContext(ctx);
             return GameModeEnterResult::Failed;
         }
 
@@ -51,6 +58,7 @@ namespace Game::GameModes
         m_Transition = ETransition::None;
         RegisterPauseInput(ctx);
         m_Session.SetStage(Game::Session::EGameFlowStage::InGame);
+        m_Session.ArmEndingTrigger(NorvesLib::Core::GEngine.GetGameStateStore());
         return GameModeEnterResult::Succeeded;
     }
 
@@ -62,14 +70,19 @@ namespace Game::GameModes
             return;
         }
 
-        // 同時に届いたエンディングの要求は再開後の Tick で受け取る。
-        if (m_PauseInput.ConsumeRequest())
+        m_Session.PollEndingTrigger(NorvesLib::Core::GEngine.GetGameStateStore());
+
+        // 終了確認を開く途中のポーズ要求は消費して捨てる。
+        if (m_PauseInput.ConsumeRequest() && !m_Session.IsConfirmPushPending())
         {
             m_Transition = ETransition::Pause;
             LOG_INFO("GAME_FLOW action=pause");
             ctx.ControllerRef.RequestPush(PauseMenu);
+            // 同時に届いたエンディングの要求は再開後の Tick で受け取る。
+            return;
         }
-        else if (m_Session.ConsumeEndingRequest())
+
+        if (m_Session.ConsumeEndingRequest())
         {
             m_Transition = ETransition::Ending;
             LOG_INFO("GAME_FLOW action=ending");
@@ -99,6 +112,16 @@ namespace Game::GameModes
         UnregisterPauseInput(ctx);
         m_Scene->Leave(ctx, reason);
         m_Scene.reset();
+        ReleaseGameplayContext(ctx);
+    }
+
+    void InGameMode::ReleaseGameplayContext(GameModeContext& ctx)
+    {
+        if (m_bPushedGameplayContext)
+        {
+            (void)ctx.EngineRef.GetInputMapper().RemoveContext(Game::InputActions::GameplayContext);
+            m_bPushedGameplayContext = false;
+        }
     }
 
     void InGameMode::RegisterPauseInput(GameModeContext& ctx)
