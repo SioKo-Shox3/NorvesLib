@@ -1,0 +1,57 @@
+﻿// 確認ビューアでモデルを焼き直すための入力と AssetCook の実行順を定義する。
+#pragma once
+
+#include "Core/Public/Debug/DebugConfig.h"
+
+#if NORVES_BUILD_DEVELOPMENT
+
+#include "Core/Public/Container/String.h"
+#include "Core/Public/Container/VariableArray.h"
+
+namespace Game::GameModes
+{
+    /// 静的モデルの材質が参照する外部画像。色とほかの用途を兼ねる画像は色として焼く。
+    struct AssetPreviewReloadImage
+    {
+        NorvesLib::Core::Container::String SourcePath;
+        NorvesLib::Core::Container::String LogicalPath;
+        bool bColor = false;
+    };
+
+    /// 元のモデルと監視対象の絶対パス、モデルとは別に焼く画像をまとめる。
+    struct AssetPreviewReloadSource
+    {
+        NorvesLib::Core::Container::String LogicalPath;
+        NorvesLib::Core::Container::String SourcePath;
+        bool bSkeletal = false;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> WatchPaths;
+        NorvesLib::Core::Container::VariableArray<AssetPreviewReloadImage> Images;
+    };
+
+    /// AssetCook の呼び出し 1 回分。引数に実行ファイル名は含めない。
+    struct AssetPreviewCookStep
+    {
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> Arguments;
+        NorvesLib::Core::Container::String OutputLogPath;
+        NorvesLib::Core::Container::String Label;
+    };
+
+    /// 変更通知の後か試行の開始時にだけ GameThread で元の glTF/GLB を読み、依存ファイルを集める。
+    /// 保存途中で解析できないときも、元のファイルと取り込み設定は監視対象に残す。
+    bool ResolveAssetPreviewReloadSource(const NorvesLib::Core::Container::String& logicalPath, bool bSkeletal,
+                                         AssetPreviewReloadSource& out, NorvesLib::Core::Container::String& outReason);
+
+    /// GameThread で同じビルド構成の AssetCook を探す。見つからなければ探した場所を outTried に返す。
+    bool FindAssetCookExecutable(NorvesLib::Core::Container::String& outPath, NorvesLib::Core::Container::String& outTried);
+
+    /// 試行を始めるときに GameThread でセッション専用のディレクトリを作り、絶対パスを返す。
+    bool MakeAssetPreviewReloadSessionRoot(NorvesLib::Core::Container::String& outRoot);
+
+    /// GameThread でモデル、外部画像の順に引数を組む。入力と試行先の絶対パスを受け取り、ファイルには触れない。
+    void BuildAssetPreviewCookSteps(const AssetPreviewReloadSource& source,
+                                    const NorvesLib::Core::Container::String& attemptDirectory,
+                                    const NorvesLib::Core::Container::String& versionedLogicalPath,
+                                    NorvesLib::Core::Container::VariableArray<AssetPreviewCookStep>& outSteps);
+} // namespace Game::GameModes
+
+#endif
