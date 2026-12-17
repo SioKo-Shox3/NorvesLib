@@ -17543,3 +17543,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 U5 の差分（ヒッチのログと Chrome trace の書き手）を当て直す: 着地(直し 0 回)
 - U6 U2 の差分を当て直し、RenderWorld に履歴を持たせ、Mailbox の消費を GameThread の 1 か所にし、GetFrameStatsSnapshot を公開する: 着地(直し 0 回)
 - U7 ヒッチの検出と購読と起動の引数をつなぎ、Tick の入口と終わりから履歴を更新する: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-115223 の反復 1）
+
+- Done: GPU のパスごとの時間を、`--trace` が無くても購読者がいれば取るようにした。購読は `RenderingCoordinator` の数（atomic）で数え、`--no-gpu-timing` で購読による計測を切れる（`--trace` の計測と CSV の GPU の行は今のまま。`VulkanCommandList.cpp` の `NORVES_ENABLE_STATS` の囲みは変えていない）。開発ビルドではヒッチの検出器が常に購読し、`--perf-trace` も購読する。
+- Done: RenderThread の 1 フレームの時間（`RenderFrame` の入口から出口まで。パケットの返却は含まない）と draw calls を、GPU の時間と同じ形の Mailbox で GameThread へ渡す。2 つの Mailbox を回収するのは `RenderWorld::CollectCompletedFrameTimings` だけで、既存の `RenderWorld::TryConsumeCompletedGPUTimings`（MegaBananas の表示が使う）は回収済みの結果の未読分を返す。
+- Done: `FrameStatsHistory`（`Library/Core/Public/Debug/FrameStatsHistory.h`）に直近 300 フレームの dt・GT・RT・GPU・パスごとの GPU・draw calls・VRAM の使用量と p50・p95・p99 を持ち、`RenderWorld::GetFrameStatsSnapshot()` で GameThread から読める。区間は `ApplicationProcessor::Tick` の入口から次の入口まで。分位は抑止の印（起動の直後・ロード中・書き出し・使い手の印）の付いたフレームを除く。
+- Done: `HitchDetector`（`Library/Core/Public/Debug/HitchDetector.h`）が、直近 60 フレームの中央値を基準に frame > max(2 × 中央値, 予算 × 1.5, 20 ms) を検出する。値は `Config/perf_budget.json` で変えられ、無ければ既定。RT と GPU が届いてから（最大 30 フレーム待つ）、フレーム番号・GT・RT・GPU・上位 5 区間と支配的な区間・最も長い GPU のパス・原因のラベルを警告のログに 1 回出し、`--hitch-dump-dir=<dir>` があれば直近 3 フレームの Chrome trace を専用のスレッドで `<dir>/hitch_frame<番号>.json` に書く。起動の直後の 120 フレームと、シーンの組み立て中（`IsSceneReady()` が偽）・書き出しを切り出したフレーム・`RenderWorld::AddFrameStatsFlags` で印を付けたフレームは数えない。
+- Done: 1 フレームの GPU の区間が上限（128）に達したコマンドリストがあるフレームで、警告を 1 回出す。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`（HEAD ad57e65e9、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（1020 段目で `Game/Debug/Game.exe` をリンク。出力に error と警告は 0 件）。ctest の行は試験を作らない・回さない決まりで回していない。done-when (6) の試験（`HitchDetectorTest` とケースの追加）は作っていない。Release のビルドは回していない（足した処理はすべて `NORVES_ENABLE_STATS` の中）。アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: Game を起動すると、ログに「ヒッチの閾値は最大値（…）」の 1 行が出る。`--trace` 無しでも MegaBananas の情報表示に MegaGeometry の GPU 時間が出る。`--hitch-dump-dir=<dir>` を付けてシーンを切り替えると、組み立て中のフレームはヒッチとして出ず、その後の単発の長いフレームだけが「ヒッチを検出しました」の警告と `hitch_frame<番号>.json` になる。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: ヒッチの閾値の値（2 倍・1.5 倍・20 ms・60 フレーム・120 フレーム）はロードマップの案で、実測の根拠は無い。ロードマップの P3（Release でも GPU を測る）は絶対規則 8 と食い違うので作っていない。Tick の途中で戻ったフレームは GT の時間を持たない。
+- Notes: 要起票: done-when (5) の「GPU の区間の上限（128）を超えて捨てた数」は RHI（`ICommandList.h`・`VulkanCommandList.*`）が数を返さないので数えていない。今は上限に達したフレームを警告するだけで、正確な数には RHI に数を返す口が要る。
