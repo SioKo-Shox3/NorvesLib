@@ -18040,3 +18040,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(評価待ち)。
 - Notes: 見た目の確かめは回さない決まり。人が見るときは、同じアクターを借りる 2 つのカットシーンを重ねて再生し、先に始めたカットを先に終えた場合・後に終えた場合・スキップした場合のどれでも、アクターが借りる前の位置・表示に戻ることを見る。
 - U1 遷移の待ち行列が空になっても開始待ちのままの再生要求を Aborted で終える: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 1）
+- Done: カットシーンのモードが作られないまま遷移が終わった再生要求を Aborted で終えるようにした。CinematicModule の毎フレームの Tick(遷移の適用より後の PostUpdate 段)で、GameModeStateMachine の `HasPendingTransitions` が false のときだけ、再生表の開始待ちの枠を世代を変えずに Aborted で終える(`CutscenePlaybackRegistry::AbortPendingRequests`)。Enter で再生中になった要求・Enter の失敗で Cancel される要求・まだ待ち行列にある要求の扱いは変えていない。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 見た目・起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で `PlayCutscene` を 65 回以上(フレームをまたいで)呼び、次のフレームからハンドルの `IsFinished` が true・`IsPlaying` が false になり、`request_full` の警告が出ないことを見る。既知の限界: 毎フレーム PostUpdate の時点で遷移の待ち行列に要求が残り続ける場合は終える時期が遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
