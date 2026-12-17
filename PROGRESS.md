@@ -17952,3 +17952,65 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統合ブランチとの重なり（統合ブランチの先頭は 9771a8495）。`git merge-tree` の結果に衝突が出るのは、前の記録と同じソース 4 つと `PROGRESS.md` の末尾の追記。今回変えた 5 つのファイルに衝突は無い。
 
 - G14-GR66-TRACKS 要起票: Animator が付いたアクターにクリップの姿勢を適用し、アクターと必要な資産を変えずに `ReplaceTimeline()` でそのアクターのアニメーショントラックをすべて外すと、直前の姿勢が残り、Animator も停止したままになります（`ActorBinding.cpp:97`、`CutsceneAnimation.cpp:64–67`）。
+
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-065223 の反復 2、完了）
+- U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
+- U2 再読み込みの判断の純関数（版・畳み込み・引き継ぐ状態・出力の末尾）: 着地(直し 0 回)
+- U3 元のファイルの特定と AssetCook の段の組み立て: 着地(直し 0 回)
+- U6 資産の記録が骨格の読み込みの結果を自分で持つ: 着地(直し 0 回)
+- U5 ビューア専用の骨格の runtime で試行のマニフェストから読む: 着地(直し 0 回)
+- U4 試行のマニフェストから静的モデルを同期に読む: 着地(直し 0 回)
+- U8 資産 1 本を新しい版に差し替え、状態を引き継ぐ: 着地(直し 0 回)
+- U7 確認ビューアの資産の数と GPU の資源の数をログに出す: 着地(直し 0 回)
+- U13 再読み込みの進行（U9 と同じ差分を今の実行枠で当て直す）: 着地(直し 0 回)
+- U10 モードへの組み込みと ImGui の表示: 着地(直し 0 回)
+- U11 撮影の台本 Scripts/CaptureAssetViewer.ps1（書くだけ）: 着地(直し 0 回)
+- U12 文書と仕上げの確かめ: 着地(直し 0 回)
+- Done: 確認ビューア（asset-preview）で、表示中の資産の元のファイル（glTF/GLB・`<元>.import.json`・外部のバッファと画像）を `FileChangeWatcher` で見張り、落ち着いたら AssetCook を子のプロセス（`PlatformProcess.h` に足した `SpawnProcess`・`PollProcess`・`TerminateProcess`。Windows は CreateProcessW で窓を出さない）で焼き、`.harness/viewer-assets/<セッション>/<名前>/a<試行>/` の専用のマニフェストから `viewer/<名前>#<版>` を読んで親と子の Entity を作り直すようにした。回転台の角度・クリップ・再生の時刻を引き継ぎ（カメラはリグを作り直さないので動かない）、`ASSET_VIEWER_RELOAD path=… version=… cook_ms=…` を出す。失敗では前の版を残し、`ASSET_VIEWER_RELOAD_FAILED` と AssetCook の出力の末尾をログと ImGui の窓に出す。焼き・読み込みの最中の変更は 1 回にまとめる。初回の配置と差し替えのたびに `ASSET_VIEWER_ASSET`・`ASSET_VIEWER_RESOURCES` を出す。撮影の台本 `Scripts/CaptureAssetViewer.ps1`（書いただけで実行していない）と、`Docs/Architecture/SkeletalAssetRuntime.md` の「元のファイルの変更で焼き直す」を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。ctest の行は試験を作らない・回さない決まりで回していない。`PlatformProcessSpawnTest`・`AssetViewerReloadPlanTest` も同じ決まりで作っていない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<メッシュ 1 つ・プリミティブ 1 つの .gltf の論理パス>` で入り、`Assets/` の元の .gltf を保存し直すと「資産プレビュー」窓の「版」が 1 増え、Game.log に `ASSET_VIEWER_RELOAD` が出る。元の .gltf を壊して保存すると「最後の失敗」と AssetCook の出力の末尾が出て、前の版が表示されたままになる。台本の実行（`-ReloadCount 10` での GPU の資源の増え方を含む）は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み込みは試行ごとの専用の AssetSystem で行い、共有のマニフェスト・キャッシュ・骨格の session は変えない。静的モデルは NVMESH v0 で焼いて GameThread で同期に読む（大きな資産では一時的に止まる）。骨格つきはビューア専用の SkeletalAssetRuntime で読む。試行の出力は自動では消さない。旧版の GPU の資源はシーンを出るまで解放しない。台本の構文は pwsh の無い環境なので機械では検査しておらず、読んで確かめた。
+- 済み（差し戻しへの対応）: BVH から足したクリップを持つ資産の焼き直しは、元のファイルの隣のビューア専用の設定 `<元>.preview.json`（BVH 1 本とクリップ 1 件の組）で扱うようにした。
+- 要起票: 静的モデルの焼き直しを NVMESH v1 にし、材質の画像を専用のマニフェストから読む口（v0 はメッシュ 1 つ・プリミティブ 1 つで、材質は先頭の 1 つだけ）。
+- U14 BVH を足すビューア専用の設定の読み取り: 着地(直し 0 回)
+- U15 骨格の材質スロットと glTF の画像の対応: 着地(直し 0 回)
+- U16 試行のマニフェストを 1 つにまとめる: 着地(直し 0 回)
+- U17 焼いた画像の画素の取り出しを共有の関数へ移す: 着地(直し 0 回)
+- U18 見張りの基準を取り終えた合図をログに出す: 着地(直し 0 回)
+- U20 元の特定と焼きの段に BVH・骨格の画像・段ごとのマニフェストを足す: 着地(直し 0 回)
+- U19 試行で焼いた画像から骨格の材質を作る: 着地(直し 0 回)
+- U21 撮影の台本の直し（読み込みの許可・拒否の記録・合図の待ち・安全な書き換え・GLB）: 着地(直し 1 回)
+- U22 再読み込みの進行に併合・BVH の失敗・クリップの欠落の警告・骨格の材質を組み込む: 着地(直し 0 回)
+- U24 文書の差し戻し対応分を当て直す（U23 の差分を今の実行枠へ）: 着地(直し 0 回)
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-115223 の反復 1、差し戻し 1 回目への対応を完了）
+- Done: 評価の差し戻し 7 件に対応した。(1) BVH: 骨格つき資産の隣のビューア専用の設定 `<元>.preview.json`（`version: 1` と `bvh` の `file`・`role_profile`・`operation`（add/replace）・`clip_name`）を見張り、BVH と役割の対応表も見張って、モデルの焼きに `--bvh --role-profile --clip-operation --clip-name` を足す。設定が壊れていれば焼かずに失敗にし、見張りの開始時にも `ASSET_VIEWER_RELOAD_WARNING reason=bvh_settings_invalid:…` を出す。前の版にあったクリップ名が新しい版に無ければ `reason=clips_missing` の警告をログと ImGui に出す。(6) 骨格つき資産の外部画像: 材質スロットが使う基本色・法線・金属度粗さの画像を見張って試行で焼き、スロットごとに材質を作って新しい Entity に付ける（版 0 は今までどおり既定の材質）。画像の段は別のマニフェストに書き、全段の成功後に Game で `manifest.json` へまとめてから読む（静的モデルで画像の段がモデルの項目を消していた不具合も直った）。(4) 見張りの基準を取り終えたら資産ごとに `ASSET_VIEWER_WATCH_READY path=… source=…` を出す。(2)(3)(5)(7) 台本 `Scripts/CaptureAssetViewer.ps1`: `--allow-loose-skeletal` を付け、既定のマニフェストが無いときは `-OutDir` の下に空のマニフェストを作る。`ASSET_PREVIEW_LIMIT_REJECTED` を版 0 の資産と `failures` に記録する。`ASSET_VIEWER_WATCH_READY` を待ってから書き換える。書き換えと戻しは直前に自分が書いた中身と一致するときだけ行う。`.glb` は先頭の JSON チャンクの末尾に空白を足してチャンクとファイルの長さを直す。`Docs/Architecture/SkeletalAssetRuntime.md` にこれらを書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成を構成し直して 1129 段）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク、`FAILED`・`error:` は 0 件。`.harness/runs/20261217-115223/verify-build.txt`、記録は `verify-record.json`）。ctest の行は試験を作らない・回さない決まりで回していない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<外部画像を使う骨格つきの .gltf の論理パス>` で入り、材質が参照する画像を保存し直すと「資産プレビュー」窓の「版」が 1 増え、版 1 から画像の付いた材質で表示される（版 0 は既定の材質）。同じ資産の隣に `<元>.preview.json` を置くと最初の再読み込みから BVH のクリップがクリップの一覧に加わる。台本の実行は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: BVH の設定は資産 1 つにつき 1 組（AssetCook が 1 回に 1 組しか受けないため）で、版 0 には適用しない。骨格つき資産の埋め込み画像は対象外。単位 U23（文書）は前の実行枠で止まって取り込めなかったので、同じ差分を U24 で当て直した（差分は同一）。
+- U26 画像の無い材質の枠に既定の材質を明示する: 着地(直し 0 回)
+- U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
+- U25 試行で足した監視先の基準が確定するまで焼きを待つ: 着地(直し 1 回)
+- U28 文書に待ちと材質と none の扱いを書き、仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-120712 の反復 1、判断役の再開後に差し戻し 2 周目の 3 点を直して完了）
+- Done: (a) 試行の開始時に元を解決し直して監視先を足したときや、監視先の内容がまだ確定していないときは、全部の監視先が `QuerySettledContent` で `Settled` になるまで AssetCook を起動せず、版・試行の数・開始のログも進めない。待つ間は確定を待つパスの一覧だけを調べ、元の glTF は読み直さない。確定したら元を解決し直し（BVH の有無も確かめ直し）てから起動する。列にほかの資産がいれば待つ資産を末尾へ回す。(b) 骨格つきの差し替えで試行の材質が 1 つでもあれば、画像の無い枠にも `data.m_FallbackMaterial` を明示して slot 0 の材質が出ないようにした。(c) `ASSET_VIEWER_ASSET` の `clips=` で名前がちょうど `none` のクリップを `%6Eone` と書く。文書 `SkeletalAssetRuntime.md` にも 3 点を書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まりで、起動しての確かめは G18-GR101-CHECK で行う。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、(1) 隣の `.preview.json` に未作成の BVH を指定して `bvh_file_missing` を出した直後に BVH を置くと、次の試行で BVH のクリップが入る。(2) slot 0 だけ外部画像を使い slot 1 の画像参照を外して保存すると、slot 1 は既定の材質で表示される。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み取りが失敗し続ける監視先がある資産は確定するまで焼き直さない（ほかの資産は先に回す）。待ちの上限は設けていない。
+- U29 確定を待つ間に今の監視先が変わったら待つ一覧を捨てて解決し直す: 着地(直し 0 回)
+- U30 台本でカンマを含む値を部分ごとに引用し、仕上げのビルドを確かめる: 着地(直し 0 回)
+
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-124056 の反復 1、判断役の再開後に差し戻し 3 周目の 2 点を直して完了）
+- Done: (a) 監視先の確定を待っている間に、その資産の今の監視先（元のモデル・`.preview.json`・`.import.json`・外部参照）の変更が確定して通知が届いたら、待つパスの一覧を捨てる。次の試行の開始で元を解決し直し、解決し直した監視先だけが `Settled` になるのを待つ。参照から外れたパス（別のプロセスが開いたままの BVH、glTF から外した画像やバッファ）が読めないままでも、参照先を直せば AssetCook が起動する。版と試行の数は、今の監視先がすべて `Settled` になってから進める順序のまま（`AssetPreviewReload.cpp` の `PollChanges`）。(b) `Scripts/CaptureAssetViewer.ps1` の `Format-ViewerArgument` で、値にカンマがあるときはカンマで分けた部分ごとに引用し、空白なしでカンマでつなぐ（`walk,run,idle` → `"walk","run","idle"`）。`CaptureScene.ps1` の「カンマ + 英字」での分割に掛からない。カンマの無い値は今のまま。`SkeletalAssetRuntime.md` の監視の節と台本の節に 1 文ずつ足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（HEAD 18208a3、AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。`pwsh` が無いため台本の構文の検査はしていない（差分を読んで確認）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: (1) `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、隣の `.preview.json` が指す BVH を別のプロセスが書き込み用に開いたまま設定を保存する。その後 `.preview.json` を読める別の BVH に書き換えると、焼き直しが始まり新しいクリップが入る。(2) `Scripts/CaptureAssetViewer.ps1 -Clip 'walk,run,idle'` のようにカンマを含む値で、クリップの選択が 1 つの値として Game に届くか（隣り合う引用の部分を 1 つの引数につなぐ Windows の引数の読み方に頼る）。起動しての確かめは G18-GR101-CHECK で行う。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 待つ一覧を捨てるのは、その資産の監視先の変更が確定して通知が届いたとき（列にいるか・段階を問わない）。参照先が変わらないまま読めないファイルがある間は、今までどおり確定するまで焼き直さない（待ちの上限は設けていない）。
+- U31 根のファイルが確定するまで元を解決せず、確定内容が変わったら待つ一覧を捨てる: 着地(直し 0 回)
+
+## G18-GR101-ASSET-RELOAD（反復 6・4 周目の差し戻しの直し）
+- Done: 確認ビューアの再読み込みで、元のモデル・`.import.json`・骨格つきの `.preview.json` が見張りですべて確定するまで、元を調べ直さずに待つようにした（`AssetPreviewReload.cpp` の `BeginAttempt`）。元のモデルが無いという失敗（`source_missing`）は、削除が確定したときだけ記録する。待つ一覧を作るときにこの 3 つの確定した内容（有無とハッシュ）を残し、今の内容と違えば通知が無くても一覧を捨てて調べ直す。`cmake --build build --config Debug --target AssetCook Game -- /m:1` は exit=0（`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 調べ直しが実際に読んだモデルと `.preview.json` の内容（ハッシュ）が、見張りの確定した内容と違うときは、その結果を使わずに待つ処理も足した（保存の途中の内容から待つ一覧を作らないため）。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: asset-preview のシーンで骨格つきの資産を表示し、元の glTF や `.preview.json` を保存し直す・一時的に別名にして戻す操作をして、焼き直しが止まらず `ASSET_VIEWER_RELOAD` が出ること、元を本当に消したときだけ `source_missing` が出ること。

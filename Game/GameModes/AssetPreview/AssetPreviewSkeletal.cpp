@@ -535,6 +535,70 @@ namespace Game::GameModes
         return true;
     }
 
+    AssetViewerPlaybackState CaptureAssetPreviewPlayback(const Core::Component::SkinnedMeshComponent& component,
+                                                         const Core::SkeletalAssetResource& asset)
+    {
+        AssetViewerPlaybackState state;
+        state.TimeSeconds = component.GetAnimationTimeSeconds();
+        state.bPlaying = component.IsPlaying();
+        state.bLooping = component.IsLooping();
+        state.PlaybackRate = component.GetPlaybackRate();
+
+        // バインド姿勢でも計算用のクリップが残るので、選択中のものとして扱わない。
+        const auto clip = component.GetAnimationClip();
+        if (!clip || component.IsExternalAnimationDriven())
+        {
+            return state;
+        }
+        for (size_t i = 0; i < asset.GetClipCount(); ++i)
+        {
+            if (asset.GetClip(i).get() == clip.get())
+            {
+                state.bHasClip = true;
+                state.ClipIndex = i;
+                state.ClipName = clip->GetClip().Name;
+                break;
+            }
+        }
+        return state;
+    }
+
+    bool RestoreAssetPreviewPlayback(Core::Component::SkinnedMeshComponent& component,
+                                     const Core::SkeletalAssetResource& asset, const AssetViewerPlaybackState& state)
+    {
+        C::VariableArray<C::String> names(asset.GetClipCount());
+        for (size_t i = 0; i < names.size(); ++i)
+        {
+            if (const auto clip = asset.GetClip(i))
+            {
+                names[i] = clip->GetClip().Name;
+            }
+        }
+
+        size_t index = 0;
+        if (ResolveAssetViewerCarriedClip(state, names, index))
+        {
+            if (const auto clip = asset.GetClip(index))
+            {
+                const float time = ClampAssetViewerCarriedTime(state.TimeSeconds, clip->GetClip().DurationSeconds,
+                                                                state.bLooping);
+                if (SelectAssetPreviewClip(component, asset, index, state.bPlaying, time))
+                {
+                    // クリップを選ぶとループが有効になるので、選択後に元の設定を戻す。
+                    component.SetLooping(state.bLooping);
+                    component.SetPlaybackRate(state.PlaybackRate);
+                    return true;
+                }
+            }
+        }
+
+        AssetPreviewSkeletalResult result;
+        result.Asset = component.GetSkeletalAsset();
+        result.Path = asset.GetResourcePath();
+        ResetAssetPreviewBindPose(component, result);
+        return false;
+    }
+
     void ResetAssetPreviewBindPose(Core::Component::SkinnedMeshComponent& component,
                                    const AssetPreviewSkeletalResult& result)
     {
