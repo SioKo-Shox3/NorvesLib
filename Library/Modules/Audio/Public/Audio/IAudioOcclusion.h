@@ -32,7 +32,7 @@ namespace NorvesLib::Modules::Audio
         uint32_t EvaluatedLastFrame = 0;     // 直近の Tick で評価した声の数。
         uint64_t EvaluationCount = 0;        // 評価器を呼んだ回数の累計。
         uint64_t EvaluationFailureCount = 0; // 評価器が失敗を返した回数の累計。
-        uint64_t AppliedCount = 0;           // SetVoiceAcoustics を呼んだ回数の累計。
+        uint64_t AppliedCount = 0;           // SetVoiceAcoustics が成功した回数の累計。
         uint64_t PrunedVoiceCount = 0;       // 破棄・停止で自動的に外した声の累計。
     };
 
@@ -46,14 +46,16 @@ namespace NorvesLib::Modules::Audio
                                                 Core::Scene::ESoundClass soundClass, uint8_t priority) = 0;
         // 追跡中の声の音源の位置を更新する。
         virtual AudioResult SetVoiceSourcePosition(VoiceHandle handle, const Math::Vector3& sourcePosition) = 0;
-        // 声を追跡から外す。以後この声のバックエンドには触れない。
+        // 追跡中の声を外すと Success、追跡していない声には StaleHandle を返す。
+        // どちらの場合も、再登録か再生終了まで、この声のバックエンドに遮蔽や背後の損失を送らない。
         virtual AudioResult UntrackVoice(VoiceHandle handle) = 0;
         // 明示したリスナー位置は、次に 1 声以上を評価する更新で使い、消費する。評価する声が無い更新では保留する。
         // 明示がない更新ではモジュールが解決したリスナー（GR73）の位置を使う。どちらもない間は評価しない。
         virtual void SetListenerPosition(const Math::Vector3& position) = 0;
         // まだ使っていない明示の位置を取り消す。
         virtual void ClearListenerPosition() = 0;
-        // 追跡中の声に今当てている値を返す。まだ評価していない・追跡していないなら false。
+        // 追跡していない声や、評価した遮蔽を含む値の送信にまだ成功していない声には false を返す。
+        // 送信に成功した後は、再送を待つ間も最後に成功した値を outCurrent に書き、true を返す。
         [[nodiscard]] virtual bool TryGetVoiceAcoustics(VoiceHandle handle, VoiceAcousticParams& outCurrent) const = 0;
         [[nodiscard]] virtual AudioOcclusionDiagnostics GetDiagnostics() const = 0;
     };

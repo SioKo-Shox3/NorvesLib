@@ -51,6 +51,11 @@ namespace NorvesLib::Modules::Audio::Private
         return static_cast<size_t>(it - m_RearVoices.begin());
     }
 
+    bool AudioOcclusionUpdater::IsExplicitlyUntracked(VoiceHandle handle) const
+    {
+        return std::find(m_ExplicitlyUntracked.begin(), m_ExplicitlyUntracked.end(), handle) != m_ExplicitlyUntracked.end();
+    }
+
     AudioResult AudioOcclusionUpdater::TrackVoiceAcoustics(VoiceHandle handle, const Math::Vector3& sourcePosition,
                                                            Core::Scene::ESoundClass soundClass, uint8_t priority)
     {
@@ -61,6 +66,7 @@ namespace NorvesLib::Modules::Audio::Private
         const size_t index = FindVoice(handle);
         if (index == m_Voices.size())
         {
+            std::erase(m_ExplicitlyUntracked, handle);
             auto& voice = m_Voices.emplace_back();
             voice.Handle = handle;
             voice.RegistrationOrder = m_NextRegistrationOrder++;
@@ -98,16 +104,25 @@ namespace NorvesLib::Modules::Audio::Private
 
     AudioResult AudioOcclusionUpdater::UntrackVoice(VoiceHandle handle)
     {
+        if (!handle.IsValid())
+        {
+            return AudioResult::StaleHandle;
+        }
+        // 背後の処理だけを受けていた声も、次の更新で再び送信対象にしない。
+        if (!IsExplicitlyUntracked(handle))
+        {
+            m_ExplicitlyUntracked.push_back(handle);
+        }
+        const size_t rearIndex = FindRearVoice(handle);
+        if (rearIndex != m_RearVoices.size())
+        {
+            m_RearVoices.erase(m_RearVoices.begin() + rearIndex);
+        }
+
         const size_t index = FindVoice(handle);
         if (index == m_Voices.size())
         {
             return AudioResult::StaleHandle;
-        }
-        // 同じ世代の声が引き続き鳴る場合は、次の更新で遮蔽の分を取り除く。
-        const auto& filter = m_Voices[index].Filter;
-        if (filter.HasCurrent())
-        {
-            m_RearVoices.push_back({handle, filter});
         }
         m_Voices.erase(m_Voices.begin() + index);
         return AudioResult::Success;
@@ -148,7 +163,7 @@ namespace NorvesLib::Modules::Audio::Private
     bool AudioOcclusionUpdater::TryGetVoiceAcoustics(VoiceHandle handle, VoiceAcousticParams& outCurrent) const
     {
         const size_t index = FindVoice(handle);
-        if (index == m_Voices.size() || !m_Voices[index].Filter.HasCurrent())
+        if (index == m_Voices.size() || !m_Voices[index].bEvaluated || !m_Voices[index].Filter.bAppliedWithOcclusion)
         {
             return false;
         }
@@ -177,6 +192,7 @@ namespace NorvesLib::Modules::Audio::Private
         m_Candidates.clear();
         m_SpatialVoices.clear();
         m_RearVoices.clear();
+        m_ExplicitlyUntracked.clear();
         ClearListenerPosition();
         ClearResolvedListenerPosition();
         m_ElapsedSeconds = 0.0;
@@ -189,6 +205,13 @@ namespace NorvesLib::Modules::Audio::Private
     {
         service.GetSpatialVoices(m_SpatialVoices);
         UpdateRearLosses();
+        // 停止のフェード中は除外を続ける。
+        std::erase_if(m_ExplicitlyUntracked, [&service](VoiceHandle handle)
+        {
+            AudioVoiceState state;
+            return service.GetVoiceState(handle, state) != AudioResult::Success ||
+                   state == AudioVoiceState::Drained || state == AudioVoiceState::Destroyed || state == AudioVoiceState::Quarantined;
+        });
         const double dt = PositiveOrDefault(deltaSeconds, 0.0f);
         m_ElapsedSeconds += dt;
         m_Diagnostics.EvaluatedLastFrame = 0;
@@ -225,6 +248,10 @@ namespace NorvesLib::Modules::Audio::Private
         // 送信で追跡が外れる前に、世代を含むハンドルごとに適用先を一つに決める。
         for (const auto& record : m_SpatialVoices)
         {
+            if (IsExplicitlyUntracked(record.Voice))
+            {
+                continue;
+            }
             const float lossDb = ComputeRearLossDb(record.RearHighFrequencyFactor);
             const size_t index = FindVoice(record.Voice);
             if (index != m_Voices.size())
@@ -317,7 +344,7 @@ namespace NorvesLib::Modules::Audio::Private
         // 送信が不要な場合も声は残す。音量とフィルタの片方だけが成功した場合も、次回は閾値によらず再送する。
         const auto apply = [&](VoiceHandle handle, ApplyState& state, float gainDb, float lossDb, bool bEvaluated)
         {
-            if (!bEvaluated && lossDb == 0.0f && !state.HasCurrent())
+            if (!bEvaluated && lossDb == 0.0f && !state.bApplied && !state.bRetryApply)
             {
                 return true;
             }
@@ -342,12 +369,12 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 state.Current = params;
                 state.bApplied = true;
+                state.bAppliedWithOcclusion = bEvaluated;
                 state.bRetryApply = false;
                 ++m_Diagnostics.AppliedCount;
             }
             else if (result == AudioResult::BackendFailure)
             {
-                state.Current = params;
                 state.bRetryApply = true;
             }
             return true;

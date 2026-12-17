@@ -52,11 +52,10 @@ namespace NorvesLib::Modules::Audio::Private
 
         struct ApplyState
         {
-            VoiceAcousticParams Current; // 直近の送信値。再送待ちのときは失敗した送信の値。
-            bool bApplied = false;
-            bool bRetryApply = false;
-
-            [[nodiscard]] bool HasCurrent() const { return bApplied || bRetryApply; }
+            VoiceAcousticParams Current;        // 最後に送信に成功した値。再送待ちでも保持する。
+            bool bApplied = false;              // 背後の処理だけの場合も含め、送信に成功したか。
+            bool bAppliedWithOcclusion = false; // 評価した遮蔽を含む値の送信に成功したか。
+            bool bRetryApply = false;           // 次の更新で閾値によらず再送するか。
         };
 
         struct RearVoice
@@ -93,6 +92,7 @@ namespace NorvesLib::Modules::Audio::Private
 
         size_t FindVoice(VoiceHandle handle) const;
         size_t FindRearVoice(VoiceHandle handle) const;
+        bool IsExplicitlyUntracked(VoiceHandle handle) const;
         void UpdateRearLosses();
         // 評価の期限が来た声を予算内で選び、この更新のリスナー位置で評価し、評価した声の数を返す。
         size_t EvaluateDueVoices(const Core::Scene::AcousticTransmissionEvaluator& evaluator, const ListenerInput& listener);
@@ -107,6 +107,8 @@ namespace NorvesLib::Modules::Audio::Private
         Core::Container::VariableArray<Candidate> m_Candidates;
         Core::Container::VariableArray<AudioSpatialVoiceRecord> m_SpatialVoices;
         Core::Container::VariableArray<RearVoice> m_RearVoices; // 遮蔽を追跡せず、背後の損失だけを反映する声。
+        // 明示的に追跡を外した世代は、再登録か再生終了まで背後の処理からも除く。
+        Core::Container::VariableArray<VoiceHandle> m_ExplicitlyUntracked;
         ListenerInput m_ExplicitListener;        // 呼び手が明示した位置。照会条件は常に既定値。
         bool m_bExplicitListenerPending = false; // 明示位置が次の評価を待っているか。
         ListenerInput m_ResolvedListener;        // モジュールが解決した位置と照会条件。
