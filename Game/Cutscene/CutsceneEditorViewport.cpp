@@ -172,14 +172,15 @@ namespace Game::Cutscene
         const auto target = FindCameraKeyTarget(state);
         const auto track = target.Track;
         const auto shot = target.Shot;
-        if (track >= 0 && IsTrackLocked(state, track))
-        {
-            state.StatusMessage = "ロック中のトラックには書けません";
-            return;
-        }
+        // スナップ後の位置にショットがなければ、ロックを解除しても書き込めない。
         if (shot < 0)
         {
             state.StatusMessage = "再生ヘッドの位置にショットがありません";
+            return;
+        }
+        if (track >= 0 && IsTrackLocked(state, track))
+        {
+            state.StatusMessage = "ロック中のトラックには書けません";
             return;
         }
         // 依頼後に再生が進んだり文書が変わったりしても、別のショットに確認結果を適用しない。
