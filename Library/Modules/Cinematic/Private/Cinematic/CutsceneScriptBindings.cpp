@@ -3,6 +3,7 @@
 
 #include "Cinematic/CutscenePlaybackRegistry.h"
 #include "Engine/Engine.h"
+#include "GameMode/GameModeStateMachine.h"
 #include "GameMode/IGameModeController.h"
 #include "Logging/LogMacros.h"
 #include "Scripting/ScriptBindingRegistry.h"
@@ -82,6 +83,14 @@ namespace NorvesLib::Modules::Cinematic
             {
                 NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SCRIPT stage=missing_controller ゲームモードの遷移を要求できません。");
                 return {};
+            }
+
+            // 待ち行列が空なら、開始待ちの要求は Push の処理で Enter に届かなかったとみなす。
+            // 最後に確保した 1 件はまだ処理中の可能性があるため残す。
+            const auto* stateMachine = dynamic_cast<const Core::GameMode::GameModeStateMachine*>(state.Engine->GetGameModeStateMachine());
+            if (stateMachine && !stateMachine->HasPendingTransitions())
+            {
+                state.Registry->AbortPendingRequestsExceptLatest();
             }
 
             const auto handle = state.Registry->Request(id);

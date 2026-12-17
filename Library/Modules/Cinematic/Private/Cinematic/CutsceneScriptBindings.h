@@ -25,6 +25,8 @@ namespace NorvesLib::Modules::Cinematic
     /// 再生要求はモードの Enter で再生中になる。
     /// プレイヤーが再生を終えた時点で、モードの Pop を待たずに終了と答える。
     /// Enter に失敗したときや、モードの Leave 時と破棄時にも終了を記録する。
-    /// Push の処理後も開始待ちなら、LateTick で印のある要求を、待ち行列が空のときは Tick で全要求を Aborted で終える。
+    /// 再生を要求するときに遷移の待ち行列が空なら、最後に確保した 1 件を除く開始待ちの要求を Aborted で終える。
+    /// Tick（PostUpdate）で待ち行列が空なら、開始待ちの要求をすべて Aborted で終える。
+    /// LateTick では、前の Tick で印を付けた要求のうち、まだ開始待ちのものを Aborted で終える。
     void RegisterCutsceneScriptBindings(Core::IScriptBindingRegistry& registry, CutsceneScriptBindingState& state);
 } // namespace NorvesLib::Modules::Cinematic

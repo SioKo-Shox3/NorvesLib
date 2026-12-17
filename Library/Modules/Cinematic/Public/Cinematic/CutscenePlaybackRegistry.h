@@ -46,6 +46,9 @@ namespace NorvesLib::Modules::Cinematic
         /// 遷移の待ち行列が空になった後に呼ぶ。まだ開始待ちの要求はモードが作られなかったものとして、
         /// 世代を変えずにすべて Aborted で終える。
         void AbortPendingRequests();
+        /// 遷移の待ち行列が空のとき、再生を要求する直前に呼ぶ。世代を変えずに開始待ちの要求を Aborted で終える。
+        /// 遷移の途中で呼ばれると処理中の要求もまだ開始待ちに見えるため、最後に確保した 1 件は残す。
+        void AbortPendingRequestsExceptLatest();
         /// 遷移の待ち行列を処理する前に呼び、その時点で開始待ちの要求だけに印を付ける。
         void MarkPendingRequests();
         /// 遷移の待ち行列を処理した後に呼ぶ。印を付けた要求のうち、まだ開始待ちのものだけを
@@ -101,6 +104,9 @@ namespace NorvesLib::Modules::Cinematic
 
         Core::GameMode::GameModeId m_GameModeId;
         Core::Container::FixedArray<PlaybackSlot, MaxSlots> m_Slots;
+        /// 最後に確保した要求の枠番号と世代。遷移の途中ではこの要求がまだ開始待ちに見えるため、
+        /// 待ち行列が空でも、次の再生を要求する直前の回収から除く。
+        CutscenePlaybackHandle m_LatestRequest{};
         uint32_t m_UsedSlots = 0;
         uint64_t m_NextOrder = 0;
     };

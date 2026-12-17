@@ -67,7 +67,8 @@ namespace NorvesLib::Modules::Cinematic
 
         auto& slot = m_Slots[index];
         slot = PlaybackSlot{.CutsceneId = cutsceneId, .Generation = slot.Generation};
-        return {index, slot.Generation};
+        m_LatestRequest = {index, slot.Generation};
+        return m_LatestRequest;
     }
 
     void CutscenePlaybackRegistry::Cancel(CutscenePlaybackHandle handle)
@@ -83,6 +84,18 @@ namespace NorvesLib::Modules::Cinematic
         for (uint32_t i = 0; i < m_UsedSlots; ++i)
         {
             Cancel({i, m_Slots[i].Generation});
+        }
+    }
+
+    void CutscenePlaybackRegistry::AbortPendingRequestsExceptLatest()
+    {
+        for (uint32_t i = 0; i < m_UsedSlots; ++i)
+        {
+            const CutscenePlaybackHandle handle{i, m_Slots[i].Generation};
+            if (handle != m_LatestRequest)
+            {
+                Cancel(handle);
+            }
         }
     }
 
@@ -228,6 +241,7 @@ namespace NorvesLib::Modules::Cinematic
             slot = {};
             slot.Generation = generation;
         }
+        m_LatestRequest = {};
         m_UsedSlots = 0;
         m_NextOrder = 0;
         m_GameModeId = {};
