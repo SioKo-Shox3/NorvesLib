@@ -17593,3 +17593,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: HdrMode の既定は Off なので、ランチャーと各シーン(Rendering3DTest の天球・地面・球・岩を含む)の見た目は変わらないはず。HDR の表示は、HdrMode を実行時に選ぶ口ができる G19-GR125-HDR-DISPLAY から見られる。
 - Next: ランナーの評価者の反証(RHI/Vulkan・提示の経路・Public API)。HdrMode を選ぶ口(設定・OS の HDR の検出・`--hdr`)と撮影の HDR 対応は G19-GR125-HDR-DISPLAY。
 - Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
+
+- Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。

@@ -11356,7 +11356,7 @@ TASK にした理由（判断の根拠）:
 - 書き換える範囲は G19-GR118-FRAME-PACING の範囲と重なりません。
 
 ## G14-GR66-TRACKS-P3-P1: `Docs/Architecture/AudioFlow.md` の、グラフを差し替えた後の更新番号（`Batch`）の数え方の説明を実装に合わせる
-- status: todo
+- status: done
 - done-when: (1) `Docs/Architecture/AudioFlow.md` の「`Batch` を 1 から数え直す」という記述を、実装どおりの説明に置き換える。実装は次のとおり。`SetGraph`・`Detach` で出来事の列を作り直すと、番号は 0 に戻る（`AnimationEventQueue::Reset`）。`UpdateAnimation` を呼ぶたびに `MarkUpdateWithoutTime` で 1 進む。グラフを進めた更新では、`AnimationEventQueue::Update` でさらに 1 進む。このため、差し替えの直後に成功した更新で最初に届く印の `Batch` は 2 になる。(2) 番号の値そのものには意味が無く、利用側（足音の部品と足 IK）は大小と一致だけを比べることを書き添える。(3) 同じ節にある、ほかの約束の記述は変えない。中身は、通し番号が変わらないこと、前のグラフの記録と一致しても別の接地として送ること、配送中の扱いの 3 点。(4) コードは変えない。試験は作らない・回さない。
 - verify: `git grep -n "Batch" -- Docs/Architecture/AudioFlow.md`
 - paths: Docs/Architecture/AudioFlow.md
