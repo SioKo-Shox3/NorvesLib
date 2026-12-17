@@ -8833,7 +8833,7 @@
 - notes: ロードマップ 2861 行と 2894 行の ⑤（GameMode・入力→Game 側のホスト。最初のスライスは camera・transform・visibility・event）、要件 `#### GR66` の設計案の 5・6。選定課題 G14-S7（アクターの解決の名前。4571 行）は推奨の (a) を採る: `ICutsceneHost` が論理名を解決し、Game が名前の表を持つ。理由: `Entity::Name` は表示名で一意でなく検索の API も無く、ObjectId はロードのときに採番し直される（要件の設計案 0）。この項目では表を CinematicShowcase の場面が登録し、配置データ（GR93）の安定した名前を引くのは G14-GR66-TRACKS。入力の文脈 `Cutscene` は G1 の GR03 で既にある（Game/Input/GameInputActions.h:11、DefaultInputBindings.json:251）。Push の方式は開始がトリガーの 1 フレーム後になり、World の Component の Tick を止めない（ロードマップ 2889 行）。借りたアクターの Kinematic 化はここで、敵の思考の停止（GR17）は G14-GR66-TRACKS で契約にする。確かめの GameMode は G10 の `EnemyShowcase`（TASKS.md の 確認用の場面）と同じく、ランチャーに載せないので起動の流れと各シーンの見た目（絶対規則 7）は変わらない。`GameModeParams` は Public API。共有のファイル（GameApplicationHandler.cpp・DefaultInputBindings.json）は差分を引数の解析・GameMode の登録・文脈の actions に絞る。試験を足す理由: ResetStack の途中の Abort の返し漏れと、ポーズの下で時刻が進む誤りは、実機で起きても見た目に出ないことがある。危険地帯（GameMode の寿命・入力・Public API）。評価者を通す。
 
 ## G14-GR66-TRACKS: アニメ・環境・ポスト・音・状態の event・敵の停止・配置の論理名をカットシーンへ結線し、スクリプトから再生できるようにする
-- status: todo
+- status: blocked
 - after: G14-GR66-GAMEMODE, G14-GR61-LAYERS, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME, G8-GR17-ENEMY-COMPONENT, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT
 - gr: GR66
 - needs-gr: GR10, GR49, GR72, GR76, GR17, GR93
@@ -9885,7 +9885,7 @@
 - notes: ロードマップ 3287 行（段階 B の B1〜B4）と完了条件 3411 行。選定課題 G18-S1（add-on の入れ方）は、同じ 2.38.0 の公式の zip から要る分だけを写す案を採る（自作の文字列・配列は保守が重く、契約の SHA-256 も既に UPSTREAM.json にある）。zip を落とせない環境なら、このタスクを blocked にして理由を書く（別の取得元・別の版にしない）。グローバルの operator new は全置換（MemoryOverrides.cpp）なので add-on の確保もエンジンの Memory を通る。選定課題 G18-S3（Entity の参照）は、名前と既存のメソッドを保ったままハンドルの表へ一般化する案を採る（既存の .as を壊さない）。名前・ObjectId の検索の索引は G12 の GR41 に任せ、ここでは木の線形の探索でよい。環境（GR49）・アニメ（GR10）・音（GR72）・カメラ・イベントは `G18-GR98-API-GAMEPLAY`。G7 の `G7-GR49-ENV-INTERFACES` が環境の数値の関数を ScriptRuntime に先に足していたら、この登録の口へ移す（名前は変えない）。物理の結果の Normal は面の外向き（G1 の GR08 の約束）で、スクリプトにもそのまま出す。危険地帯（Public API・Object の寿命・vendor の契約）なので評価者を通す。試験を足す理由: 宣言の登録の失敗は起動時のログに埋もれ、公開面の変化は .as が増えてから壊れて見つかる。
 
 ## G19-GR109-TIMELINE-TRACE: 開発ビルドの CPU の区間をスレッドごとのロックの無いリングへ積み、直近のフレームを Chrome trace（Perfetto で開ける JSON）で書き出す
-- status: todo
+- status: done
 - gr: GR109
 - done-when: 1. 書き出しの時刻を取った後にリングが一周していない競合で、捨てた区間を少なく数えない。`WriteRingEvent` で上書きを始める `Seq` の書き込みを release にし、`CopyRingEvents` の `Seq` の読み直しを acquire にする。`Seq` の食い違いで上書きを見つけた読み手も、読んだ `DroppedEndTicks` で終わりの境を決める（`bDroppedEndKnown` を真にする）。目印の表は増やさない。
   評価者の例（同じ 4 ms の刻みで 16,386 件、2 件が上書きされた後に時刻を取り、書き手が 3 件目を上書きして `Seq` を変えた直後、`Head` を進める前に止まる）を式に当て、捨てた数が 3 になることを `PROGRESS.md` に書く。`FrameTimeline.h` と `PROGRESS.md` の誤差の説明のうち、この直しで当たらなくなった文を直す。
@@ -11304,3 +11304,34 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Component/AnimatorComponent.cpp, Docs/Architecture/AudioFlow.md
 - effort: high
 - from: G16-GR75-REAL-INPUTS-P1
+
+## G19-GR109-TIMELINE-TRACE-P1: `--perf-trace` の成功ログに実際に書き出した秒数を出し、`--perf-timeline` の値が分からないときの警告に実際の状態を出す
+- status: todo
+- done-when:
+  1. `--perf-trace=<path>:<秒数>` の秒数が `FrameTimelineMaxRetentionSeconds`（60 秒）を超えるとき、成功ログ「直近 %.3f 秒」に出す値を `std::min(指定の秒数, FrameTimelineMaxRetentionSeconds)` にする。今は `AppLauncher.cpp` の `WritePerfTraceOnExit` が `options.PerfTraceSeconds` をそのまま出している。一方で書き出す範囲は `FrameTimeline::SetRetentionSeconds` と `ExportRecent` で 60 秒に切り詰められている。
+  2. 指定の秒数が 60 秒を超えるときは、起動時に「60 秒までに切り詰める」という警告を 1 回出す。
+  3. `--perf-timeline=` の値が on でも off でもないとき、警告の文に実際の状態を出す。たとえば `--perf-timeline=off --perf-timeline=invalid` の順なら、警告に「無効のまま」と出す。状態は、その時点の `options.bTimelineEnabled` から有効か無効かを選ぶ。今は警告に常に「有効のまま」と出る。
+  4. 下の verify が終了コード 0 で終わる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Boot/AppLauncher.cpp
+- effort: medium
+- from: G19-GR109-TIMELINE-TRACE
+
+## G19-GR109-TIMELINE-TRACE-P2: 統計の画面で同じ秒に 2 回書き出しても、前の Chrome trace を上書きしない
+- status: todo
+- done-when:
+  1. `EngineStatsImGuiView::ExportRecentTimeline` が書き出し先を決めるとき、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば、別の名前にする。たとえば `-2`、`-3` のような番号を付け足すか、ミリ秒を足す。同じ秒に 2 回押しても、1 回目の JSON は残る。今は名前が秒までの時刻だけなので、`ChromeTraceWriter` の `WriteTextFile` が `std::ios::trunc` で上書きする。
+  2. 画面とログに出すパスは、実際に書いたファイルの名前にする。
+  3. 下の verify が終了コード 0 で終わる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
+- effort: medium
+- from: G19-GR109-TIMELINE-TRACE
+
+## G14-GR66-TRACKS-P3: `UpdateAnimation` が更新の通し番号を進めてから失敗したとき、次の中断の終了通知に前の更新の時間を持ち越さない
+- status: todo
+- done-when: (1) `AnimatorComponent::UpdateAnimation` が更新の通し番号（`GetRootMotionFrame().UpdateSerial`）を進め、イベントのキューに時間を渡す前に失敗した場合を直す。失敗の理由は、負または非有限の dt、メッシュ・グラフ・資産の食い違い、`SetMeshTransform` の失敗、`AnimGraphInstance::Update` がキューの更新より前で失敗した場合のどれでもよい。この後に `SetGraph` などで区間を中断したとき、End の `OffsetSeconds` は、失敗した更新では時間が進んでいないことを表す 0 にする。前に成功した更新の dt を持ち越さない。例: dt 0.016 の更新が成功した後、`UpdateAnimation(-1.0f)` が失敗し、続けて `SetGraph` を呼ぶ。このとき、開いていた区間の中断の End の `OffsetSeconds` は 0 になる（今は 0.016）。(2) 次の 2 つは今のままにする。成功した更新の後の中断の `OffsetSeconds` は、その更新の dt と、同じ回の出来事の位置のうち大きい方になる。出来事の配送中に呼ばれた `UpdateAnimation` は通し番号を進めずに断る。(3) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/AnimatorComponent.cpp, Library/Core/Public/Animation/AnimationEvents.h, Library/Core/Private/Animation/AnimationEvents.cpp
+- effort: high
+- from: G14-GR66-TRACKS

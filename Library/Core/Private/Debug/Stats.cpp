@@ -1,6 +1,7 @@
 ﻿#include "Debug/Stats.h"
 #include "Platform/PlatformFile.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 
 #ifdef _WIN32
@@ -59,11 +60,7 @@ namespace NorvesLib::Debug
 
     ScopedStat::~ScopedStat()
     {
-        auto endTime = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(endTime - m_StartTime);
-        const float durationMs = static_cast<float>(duration.count()) * 0.001f;
-
-        StatsManager::Get().RecordScope(m_Name, m_Category, durationMs);
+        StatsManager::Get().RecordScopeTicks(m_Name, m_Category, m_StartTicks, FrameTimeline::NowTicks());
     }
 
 #endif // NORVES_ENABLE_STATS
@@ -294,11 +291,44 @@ namespace NorvesLib::Debug
     void StatsManager::RecordScope(const char* name, const char* category, float durationMs)
     {
 #if NORVES_ENABLE_STATS
+        // タイムラインへは、終わりを今・始まりを長さだけ前として書く(ロックの外。CSV の有無に関係なく)
+        if (m_FrameTimeline.IsEnabled())
+        {
+            const int64_t endTicks = FrameTimeline::NowTicks();
+            const double safeDurationMs = (std::isfinite(durationMs) && durationMs > 0.0f) ? static_cast<double>(durationMs) : 0.0;
+            const int64_t durationTicks = static_cast<int64_t>(
+                safeDurationMs * static_cast<double>(FrameTimeline::TicksPerSecond()) / 1000.0);
+            m_FrameTimeline.WriteScope(name, category, endTicks - durationTicks, endTicks);
+        }
+
+        RecordTraceScope(name, category, durationMs);
+#else
+        (void)name;
+        (void)category;
+        (void)durationMs;
+#endif
+    }
+
+#if NORVES_ENABLE_STATS
+    void StatsManager::RecordScopeTicks(const char* name, const char* category, int64_t startTicks, int64_t endTicks)
+    {
+        m_FrameTimeline.WriteScope(name, category, startTicks, endTicks);
+
         if (!IsTraceActive())
         {
-            (void)name;
-            (void)category;
-            (void)durationMs;
+            return;
+        }
+
+        // CSV の長さは今までと同じく µs に切り捨ててから ms にする
+        const int64_t elapsedTicks = endTicks > startTicks ? endTicks - startTicks : 0;
+        const int64_t elapsedUs = elapsedTicks * 1000000 / FrameTimeline::TicksPerSecond();
+        RecordTraceScope(name, category, static_cast<float>(elapsedUs) * 0.001f);
+    }
+
+    void StatsManager::RecordTraceScope(const char* name, const char* category, float durationMs)
+    {
+        if (!IsTraceActive())
+        {
             return;
         }
 
@@ -320,16 +350,18 @@ namespace NorvesLib::Debug
             m_FrameProfile.Events.push_back(event);
         }
         WriteScopeTraceLine(event);
-#else
-        (void)name;
-        (void)category;
-        (void)durationMs;
-#endif
     }
+#endif // NORVES_ENABLE_STATS
 
     void StatsManager::RecordGPUScope(uint64_t frameNumber, const char* name, float durationMs)
     {
 #if NORVES_ENABLE_STATS
+        // タイムラインの GPU のトラックへも長さを渡す(ロックの外)
+        if (name != nullptr)
+        {
+            m_FrameTimeline.WriteGPUSample(frameNumber, name, durationMs);
+        }
+
         if (!IsTraceActive())
         {
             (void)frameNumber;
