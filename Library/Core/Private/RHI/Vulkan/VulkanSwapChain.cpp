@@ -133,8 +133,11 @@ namespace NorvesLib::RHI::Vulkan
     } // namespace
 
     // コンストラクタ
-    VulkanSwapChain::VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc)
-        : m_device(device), m_desc(desc), m_width(desc.width), m_height(desc.height),
+    VulkanSwapChain::VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                                     bool bSwapchainColorSpaceExtension, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata)
+        : m_device(device), m_desc(desc),
+          m_bSwapchainColorSpaceExtension(bSwapchainColorSpaceExtension), m_pfnSetHdrMetadata(pfnSetHdrMetadata),
+          m_width(desc.width), m_height(desc.height),
           m_framesInFlight(ResolveFramesInFlight(MAX_FRAMES_IN_FLIGHT))
     {
         NORVES_LOG_INFO("VulkanSwapChain", "FRAMES_IN_FLIGHT count=%u max=%u", m_framesInFlight, MAX_FRAMES_IN_FLIGHT);

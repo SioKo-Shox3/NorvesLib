@@ -69,8 +69,11 @@ namespace NorvesLib::RHI::Vulkan
          * @brief コンストラクタ
          * @param device Vulkanデバイス
          * @param desc スワップチェーン作成情報
+         * @param bSwapchainColorSpaceExtension HDR の色空間を選択できる拡張が有効か
+         * @param pfnSetHdrMetadata HDR メタデータを設定する関数。利用できない場合は nullptr
          */
-        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc);
+        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                        bool bSwapchainColorSpaceExtension = false, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr);
 
         /**
          * @brief デストラクタ
@@ -165,6 +168,10 @@ namespace NorvesLib::RHI::Vulkan
     private:
         TSharedPtr<VulkanDevice> m_device;
         SwapChainDesc m_desc;
+        // インスタンスで VK_EXT_swapchain_colorspace が有効なら HDR の色空間を候補にできる。
+        bool m_bSwapchainColorSpaceExtension;
+        // この論理デバイスで HDR メタデータを設定する関数。利用できない場合は nullptr。
+        PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
         uint32_t m_width = 0;
         uint32_t m_height = 0;
