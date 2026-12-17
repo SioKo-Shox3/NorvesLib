@@ -17540,3 +17540,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 直近 300 フレームの履歴と分位を持つ FrameStatsHistory を新しく作る: 着地(直し 0 回)
 - U1 GPU の計測の購読の数と --no-gpu-timing を足し、GPU の計測の条件を「--trace か購読」に変え、上限に達したフレームを警告する: 着地(直し 1 回)
 - U4 ヒッチの判定と perf_budget.json の読み込みを持つ HitchDetector を新しく作る: 着地(直し 0 回)
+- U8 U5 の差分（ヒッチのログと Chrome trace の書き手）を当て直す: 着地(直し 0 回)

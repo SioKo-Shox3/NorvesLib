@@ -5,6 +5,9 @@
 #if NORVES_ENABLE_STATS
 
 #include "Debug/FrameStatsHistory.h"
+#include "Debug/FrameTimeline.h"
+#include "Thread/ConditionVariable.h"
+#include "Thread/Thread.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -91,6 +94,85 @@ namespace NorvesLib::Debug
         uint64_t m_HitchCount = 0u;
         /** @brief 有効なフレーム時間を受け取った件数 */
         uint64_t m_EvaluatedFrameCount = 0u;
+    };
+
+    /** @brief 同じ名前の CPU 区間について、直下の子を除いた時間を全スレッドで合計した値 */
+    struct HitchScopeTime
+    {
+        Core::Container::String Name;
+        float SelfMs = 0.0f;
+    };
+
+    /** @brief 指定フレームの CPU 区間を、自分の時間の合計が長い順に最大 maxCount 件返す */
+    void CollectTopHitchScopes(const FrameTimelineSnapshot& snapshot, uint64_t frameNumber, uint32_t maxCount,
+                               Core::Container::VariableArray<HitchScopeTime>& out);
+
+    /** @brief 両端を含むフレーム範囲の記録と、残した送信に対応する GPU の標本だけを残す */
+    void FilterFrameTimelineSnapshot(FrameTimelineSnapshot& inOutSnapshot, uint64_t firstFrame, uint64_t lastFrame);
+
+    /** @brief ヒッチを検出したフレームの判定値と処理時間（ミリ秒） */
+    struct HitchReport
+    {
+        uint64_t FrameNumber = 0u;
+        float FrameMs = 0.0f;
+        float ThresholdMs = 0.0f;
+        float BaselineMedianMs = 0.0f;
+        float GameThreadMs = 0.0f;
+        bool bGameThreadMsValid = false;
+        float RenderThreadMs = 0.0f;
+        bool bRenderThreadMsValid = false;
+        float GPUMs = 0.0f;
+        bool bGPUMsValid = false;
+        /** @brief 最も長い GPU パスの名前。未着なら空 */
+        Core::Container::String TopGPUPassName;
+        float TopGPUPassMs = 0.0f;
+        /** @brief 原因を示す FrameStatsFlags のラベル */
+        uint32_t Flags = 0u;
+        /** @brief 自分の時間が長い順に並べた区間。先頭が支配的な区間 */
+        Core::Container::VariableArray<HitchScopeTime> TopScopes;
+        /** @brief 書き出しを依頼したファイルのパス。依頼していなければ空 */
+        Core::Container::String DumpPath;
+    };
+
+    /** @brief 計測値、上位 5 区間、原因のラベル、書き出し先を 1 件の警告にまとめる */
+    void LogHitchReport(const HitchReport& report);
+
+    /** @brief ヒッチのフレームまでの直近 3 フレームを専用スレッドで Chrome trace に書き出す */
+    class HitchDumpWriter
+    {
+    public:
+        HitchDumpWriter() = default;
+        /** @brief 受け付けた書き出しをすべて終えて停止する */
+        ~HitchDumpWriter();
+
+        /** @brief 書き出しを開始する。すでに動作中なら出力先を変えずに true を返す */
+        bool Start(const Core::Container::String& directory);
+        /** @brief 新しい依頼の受付を止め、残った書き出しとスレッドの終了を待つ */
+        void Stop();
+        /** @brief 書き出しを受け付けているか */
+        bool IsRunning() const;
+        /** @brief 写しを引き取り、受け付けた場合は予定のパスを返す。停止中または 4 件待ちなら破棄する */
+        bool Enqueue(uint64_t frameNumber, FrameTimelineSnapshot&& snapshot, Core::Container::String* outPath = nullptr);
+
+    private:
+        struct DumpRequest
+        {
+            uint64_t FrameNumber = 0u;
+            FrameTimelineSnapshot Snapshot;
+            Core::Container::String Path;
+        };
+
+        void Run();
+
+        // 開始と停止を直列化する。終了を待つ間も列のロックは取らない。
+        Thread::Mutex m_LifecycleMutex;
+        Thread::Thread m_Thread;
+        mutable Thread::Mutex m_Mutex;
+        Thread::ConditionVariable m_Wake;
+        Core::Container::String m_Directory;
+        Core::Container::Queue<DumpRequest> m_Queue;
+        bool m_bRunning = false;
+        bool m_bWarnedFull = false;
     };
 } // namespace NorvesLib::Debug
 
