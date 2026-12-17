@@ -11395,3 +11395,25 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Public/Platform/PlatformFile.h, Library/Core/Private/Platform/Windows/WindowsPlatformFile.cpp, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, TASKS.md, PROGRESS.md
 - from: G19-GR106-PIPELINE-CACHE
 - effort: high
+
+## G14-GR66-TRACKS-P4: スキップの後と通常の再生の後で、double の状態キーに書いたゼロの符号を一致させる
+- status: todo
+- after: G14-GR66-TRACKS
+- done-when: (1) `state.set` が double のキーへ書く値がゼロのときは、符号を +0.0 にそろえる。そろえた値を、ゲームの状態への書き込み(`CutsceneStateEvent::TryApply`)と、スキップ中に分岐が読む仮の値(`CutsceneStateEvent::TryPreview`)の両方に使う。`TryPreview` にある「+0 と -0 でも現在の符号が残る」前提のコメントと分岐は、そろえた後の形に直す。(2) 次の台本で、通常の再生の後とスキップの後の `x` が同じビット列(+0.0)になり、分岐が読む文字列も同じ "0" になる: 実数 `x=1`・真偽値 `y=false` から始め、時刻 0 で `x=-0.0`、1 で `y` が真なら 5 へ分岐、2 で `x=0.0`、3 で `y=true`、4 で 0 へ戻る。書き込みはすべて `onSkip=run` にする。(3) ゼロ以外の double、int64、bool の書き込みと変換の失敗、仮の値の扱いは今と同じ。(4) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/Cutscene/CutsceneStateEvent.cpp, Game/Cutscene/CutsceneStateEvent.h
+- effort: medium
+- from: G14-GR66-TRACKS
+
+確かめた内容: タスクのブランチの `CollectCutsceneSkipPath`(`CutsceneAdvance.cpp`)は、`onSkip=run` のイベントを最後に通った位置に 1 回ずつ並べ、終端の状態を書いた後にまとめて送ります。提案の台本では、送る順が `x=0.0` → `y=true` → `x=-0.0` になります。`GameStateStore::SetDouble`(`GameStateStore.cpp` 300〜310 行)は等しい値を書き換えず、-0.0 と +0.0 は等しいと判定されます。そのため、スキップの後は最初に書いた +0.0 が残ります。通常の再生では、時刻 0 の -0.0 が先に入り、後の +0.0 は等しいので書き換えられず、-0.0 が残ります。スキップ中の分岐の仮の値は "-0" と見積もられるので、実際に送った結果とも食い違います。ゼロの符号をそろえれば、「等しい値は書き換えない」と「最後に書いた値が残る」が一致し、並べ替えた順で送っても通常の再生と同じ結果になります。
+
+## G14-GR66-TRACKS-P5: カットシーンのモードが作られずに終わった再生要求の枠を Aborted で閉じ、枠が埋まり続けないようにする
+- status: todo
+- after: G14-GR66-TRACKS
+- done-when: (1) `PlayCutscene` が再生表の枠を確保して `RequestPush` した後、カットシーンのモードが作られないまま遷移が終わった場合、その枠を Aborted で終える。モードが作られない場合とは、生成関数が nullptr を返した場合や Push が捨てられた場合を指す。終えた後の GameThread のフレームから、スクリプトのハンドルは `IsPlaying` が false、`IsFinished` が true、終了理由が Aborted になる。判定には、遷移の待ち行列がもう空かどうかなど、`GameModeStateMachine` に今ある照会(`HasPendingTransitions`)を使い、`GameModeStateMachine` の中は変えない。(2) 生成関数が nullptr を返す状態で `PlayCutscene` を 64 回より多く呼んでも枠が埋まらない。生成関数を戻した後の `PlayCutscene` は有効なハンドルを返し、再生できる。(3) 次の要求の扱いは今と同じにする: `Enter` で `BeginPlayback` まで進んだ要求、`Enter` の失敗で `Cancel` される要求、まだ遷移の待ち行列に残っている要求。まだ遷移していない要求を早く終えない。(4) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Cinematic/Public/Cinematic/CutscenePlaybackRegistry.h, Library/Modules/Cinematic/Private/Cinematic/CutscenePlaybackRegistry.cpp, Library/Modules/Cinematic/Private/Cinematic/CutsceneScriptBindings.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneScriptBindings.cpp, Library/Modules/Cinematic/Private/Cinematic/CinematicModule.cpp, Library/Modules/Cinematic/Public/Cinematic/ICinematicModule.h
+- effort: high
+- from: G14-GR66-TRACKS
+
+確かめた内容: タスクのブランチの `RequestPlayback`(`CutsceneScriptBindings.cpp`)は、`CutscenePlaybackRegistry::Request` で枠を開始待ち(Pending)にしてから `RequestPush` します。枠が開始待ちを抜ける経路は 2 つだけです。`CutsceneRoutine::Enter` の `BeginPlayback` と、`Enter` が失敗したときの `AbortPendingPlayback` です。生成関数が nullptr を返すと、`GameModeStateMachine` の Push は警告を出して戻ります(`GameModeStateMachine.cpp` 170〜181 行)。このときモードは作られず `Enter` も呼ばれないので、枠は開始待ちのまま残ります。`Request` が使い回すのは終わった(Ended)枠だけなので、64 回で `request_full` になり、次の要求が失敗します。残った枠のハンドルは `IsPlaying` が true を返し続けるため、終わりを待つスクリプトはいつまでも待ちます。
