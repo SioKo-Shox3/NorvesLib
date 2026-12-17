@@ -10096,7 +10096,7 @@
 - notes: ロードマップ 3343〜3349 行（(1) 深度・法線、(2) 書き出し器）と完了条件 3435〜3437 行。ロードマップが新しく作るとした `ExportAovPass` と `FrameCaptureSourceKind` の LinearDepth・ViewNormal は作らない: 10-02 の後に `GBufferAovPass`（GBufferDebugPass.h:105、`Assets/Shaders/gbuffer_aov.frag`）が入り、深度（前方向への距離 m）とワールドの法線を浮動小数で同じフレームから読み出している（`--capture-aov`）ので、足りないのは書き出しの形式と変換だけ。選定課題 G18-S11（深度の既定）は z の深度を既定にし `depth_dist` も出す、PNG の写像の既定は DogGame の既存の深度（`art/renderer/lib.py` の save_depth と同じ対数・近い = 白・z_near 0.8・z_far 400）に合わせる。ComfyUI が 16bit のグレーを期待どおり読むかは未確認なので 8bit も出す。薄い葉を潰す `_soft` の後処理はエンジンへ入れない。`MultiViewCapture`・`GameApplicationHandler.cpp`・`ApplicationProcessor.cpp` は共有のファイルなので差分を小さくする。危険地帯（capture）なので評価者を通す。試験を足す理由: 写像の式・法線の座標系の取り違えは画像が「それらしく」見えるので撮影では気づけず、ControlNet の入力として黙って効く。
 
 ## G19-GR106-PIPELINE-CACHE: VkPipelineCache を検査つきでディスクへ保存・読み込みし、起動のロード中にパイプラインを先に作る（ウォームアップ）
-- status: todo
+- status: done
 - after: G19-GR110-RUNTIME-PATHS
 - gr: GR106
 - done-when: (1) `ProceduralMeshGpuStore::RegisterMesh` で、新しい行を `m_Meshes` に入れた後から `return true` までに、例外を出しうる処理(成功ログ・文字列の生成・確保)を行わない。成功ログは挿入より前に出す。これで拡張頂点つきの登録でも、成功ログで例外が出たときは新しい行が表に入らず、既にある行がそのまま残る。`MeshResources::Register(MeshDataHandle, const MeshCreateInfo&)` の呼び出し元から見ると、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。(2) `cmake --build build --config Debug --target Game -- /m:1` が通る。試験は作らない・回さない。
@@ -11370,3 +11370,19 @@ TASK にした理由（判断の根拠）:
 - 番号を読む側は、`QuadrupedFootstepComponent.cpp:293`（一致）、`FootIKModifier.cpp:918`（大小）、`AnimationEvents.cpp` の並べ替えと `InterruptAll`（大小と一致）だけです。
 
 動作には影響がなく、実装が正しいので、直すのは文書の 1 か所だけにしました。コードは触りません。文書を残したままにすると、次の評価でも同じ食い違いが指摘されるため、タスクにしています。
+
+## G19-GR109-GPU-HISTORY-P1: GPU の計測で上限（1 フレーム 128 区間）を超えて捨てた区間の数を RHI から返し、捨てたフレームでだけ、その数を入れた警告を出す
+- status: todo
+- after: G19-GR109-GPU-HISTORY
+- done-when: (1) `VulkanCommandList` で数を取る。対象は、`Detail::TryBeginGPUTimestampScope`（`VulkanCommandList.h:93-104`）が上限（`ScopeCount >= MaximumGPUTimestampScopesPerFrame`）のために断った区間。これをフレームの記録（`GPUTimestampFrameBatch`）ごとに数える。状態の誤りで断ったもの（記録していない・フレームが始まっていない・クエリが未リセット）は数えない。今の `m_InvalidGPUTimestampOperationCount` はそのまま残す。数える処理は、今ある `NORVES_ENABLE_STATS` の囲みの中に置く。(2) `ICommandList` に、完了したフレームの {フレーム番号・捨てた数} を取り出す口を足す。組の型は `RHI/GPUTimestamp.h` に置き、既定の実装は空を返す。Vulkan の実装は `ConsumeCompletedGPUTimestampResults` が結果を返すのと同じ、フレームの完了の時点で返す。返すのは捨てた数が 1 以上のフレームだけ。中止したフレーム（`AbortGPUTimestampFrame`）の数は返さずに捨てる。(3) `RenderingCoordinator` の上限の警告を差し替える。今の警告は G19-GR109-GPU-HISTORY が足したもので、結果が上限の件数に達したコマンドリストを数えている。これを (2) の数をリストをまたいでフレームごとに足し合わせる形に替える。警告は捨てた数が 1 以上のフレームでだけ 1 回出し、フレーム番号と捨てた数を入れる。ちょうど 128 件で何も捨てていないフレームでは警告しない。同じフレームの数が遅れて届いても、2 回目の警告は出さない。(4) Game が Debug でビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/RHI/GPUTimestamp.h, Library/Core/Public/RHI/ICommandList.h, Library/Core/Private/RHI/Vulkan/VulkanCommandList.h, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp
+- effort: high
+- from: G19-GR109-GPU-HISTORY
+
+**判断の根拠（コードを読んで確かめたこと）:**
+- 提案が挙げた「GPU の区間の上限（128）を超えて捨てた数」は、G19-GR109-GPU-HISTORY の done-when (5) の文です。G19-GR109-BUDGET-VIEW の (5) は VRAM の内訳です。そのため from は GPU-HISTORY にしました。GPU-HISTORY は今 blocked で、`blocked/G19-GR109-GPU-HISTORY.md` がちょうどこの点（変えてよいファイルに RHI を足すか）で判断を待っています。
+- 上限のために区間を断っているのは `VulkanCommandList.h:93-104` です。呼び出し元の `VulkanCommandList.cpp:571-578` は、状態の誤りと区別せずに `m_InvalidGPUTimestampOperationCount` に足して空の handle を返すだけで、数は RHI の外へ出ていません。外から見える口は `ICommandList.h:292` の `ConsumeCompletedGPUTimestampResults` だけです。
+- タスクのブランチ `task/G19-GR109-GPU-HISTORY` の `RenderingCoordinator.cpp:2964-3005` は、結果が上限の件数に達したリストがあるフレームで警告しています。そのため、ちょうど 128 件で何も捨てていなくても警告が出て、捨てた数も分かりません。元のタスクの done-when の取りこぼしで、直す場所がはっきりしているのでタスクにしました。
+- 警告のコードは GPU-HISTORY のブランチにしかないので、after を GPU-HISTORY にしました。ICommandList の口は既定で空を返すので、ほかの実装は壊れません。Release では今と同じく GPU を測りません。触る範囲には RHI/Vulkan と RenderThread という危険地帯が含まれるので、評価者を通します。
+- 試験は足させません（試験を作らない決まり）。確かめは Debug のビルドだけにしました。

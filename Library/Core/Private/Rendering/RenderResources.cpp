@@ -1007,19 +1007,29 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
-                                                                       vertices,
-                                                                       vertexSize,
-                                                                       indices,
-                                                                       indexCount,
-                                                                       subMeshes,
-                                                                       subMeshCount);
-        if (bRegistered)
+        try
         {
-            // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
-            m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
+                                                                         vertices,
+                                                                         vertexSize,
+                                                                         indices,
+                                                                         indexCount,
+                                                                         subMeshes,
+                                                                         subMeshCount);
+            if (bRegistered)
+            {
+                // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
+                m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            }
+            return bRegistered;
         }
-        return bRegistered;
+        catch (...)
+        {
+            // RegisterMesh は登録を始めるときに同じ ID の行を消す。
+            // この呼び出しが入れた行があれば、ここで取り除く。
+            impl->ProceduralMeshes->UnregisterMesh(handle);
+            throw;
+        }
     }
 
     bool MeshResources::Register(MeshDataHandle handle, const MeshCreateInfo& info)
@@ -1044,16 +1054,32 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(
-            handle, info.VertexData, info.VertexDataSize,
-            static_cast<const uint32_t*>(info.IndexData), info.IndexCount,
-            info.SubMeshes.data(), static_cast<uint32_t>(info.SubMeshes.size()),
-            info.ExtraVertexData.data(), static_cast<uint32_t>(info.ExtraVertexData.size()));
-        if (bRegistered)
+        // 拡張頂点がなければ、RegisterMesh は最初に同じ ID の行を消すため、
+        // 表に残るのはこの呼び出しが入れた行だけになる。
+        // 拡張頂点があれば、バッファが揃うまで既存の行を残すため、登録成功後だけ行を外す。
+        bool bMayHoldOwnRow = info.ExtraVertexData.empty();
+        try
         {
-            m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(
+                handle, info.VertexData, info.VertexDataSize,
+                static_cast<const uint32_t*>(info.IndexData), info.IndexCount,
+                info.SubMeshes.data(), static_cast<uint32_t>(info.SubMeshes.size()),
+                info.ExtraVertexData.data(), static_cast<uint32_t>(info.ExtraVertexData.size()));
+            if (bRegistered)
+            {
+                bMayHoldOwnRow = true;
+                m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            }
+            return bRegistered;
         }
-        return bRegistered;
+        catch (...)
+        {
+            if (bMayHoldOwnRow)
+            {
+                impl->ProceduralMeshes->UnregisterMesh(handle);
+            }
+            throw;
+        }
     }
 
     const MeshResources::MeshGPUData *MeshResources::GetGPUData(MeshDataHandle handle) const
