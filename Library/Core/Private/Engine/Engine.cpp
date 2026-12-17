@@ -206,9 +206,20 @@ namespace NorvesLib::Core::Engine
             m_bRetryWindowPlacement = !bSuccess;
         }
 
-        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s",
+        // 同じフレームの BeginFrame で寸法・VSync・倍率を一度の作り直しで反映できるよう、窓の操作直後の実寸を渡す。
+        int clientWidth = 0;
+        int clientHeight = 0;
+        if (window && window->GetClientSize(clientWidth, clientHeight))
+        {
+            m_RenderWorld.Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+        }
+        m_RenderWorld.SetVSync(next.bVSync);
+        m_RenderWorld.SetRenderScale(next.RenderScale);
+
+        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s vsync=%d render_scale=%.2f",
                  next.Mode == WindowMode::Borderless ? "borderless" : "windowed", next.ClientWidth, next.ClientHeight,
-                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed");
+                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed",
+                 next.bVSync ? 1 : 0, static_cast<double>(next.RenderScale));
         m_DisplaySettings = next;
         return bSuccess;
     }

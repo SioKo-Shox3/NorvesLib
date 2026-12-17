@@ -8,7 +8,9 @@
 #include "RHI/IDevice.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <utility>
 
 using namespace NorvesLib::Core::Container;
@@ -17,6 +19,13 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+        constexpr float RenderScaleEpsilon = 0.0001f;
+
+        float ClampRenderScale(float renderScale)
+        {
+            return std::isfinite(renderScale) ? std::clamp(renderScale, 0.5f, 1.0f) : 1.0f;
+        }
+
         using LoadProfileClock = std::chrono::steady_clock;
 
         LoadProfileClock::time_point LoadProfileNow()
@@ -42,11 +51,13 @@ namespace NorvesLib::Core::Rendering
 
         m_Width = settings.Width;
         m_Height = settings.Height;
-        m_RenderScale = settings.RenderScale;
+        m_RenderScale = ClampRenderScale(settings.RenderScale);
         m_bVSyncEnabled = settings.bVSync;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         m_Stats = RenderingStats{};
         m_bResizePending.Store(false, std::memory_order_release);
+        m_bVSyncPending.Store(false, std::memory_order_release);
+        m_bRenderScalePending.Store(false, std::memory_order_release);
         m_PendingWidth.Store(settings.Width, std::memory_order_release);
         m_PendingHeight.Store(settings.Height, std::memory_order_release);
         m_bAsyncAssetProducersQuiesced = false;
@@ -71,7 +82,7 @@ namespace NorvesLib::Core::Rendering
         coordSettings.WindowHandle = settings.WindowHandle;
         coordSettings.Width = settings.Width;
         coordSettings.Height = settings.Height;
-        coordSettings.RenderScale = settings.RenderScale;
+        coordSettings.RenderScale = m_RenderScale;
         coordSettings.BackBufferCount = settings.BackBufferCount;
         coordSettings.bVSync = settings.bVSync;
         coordSettings.bEnableMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
@@ -152,6 +163,8 @@ namespace NorvesLib::Core::Rendering
             m_Device->WaitIdle();
         }
         m_bResizePending.Store(false, std::memory_order_release);
+        m_bVSyncPending.Store(false, std::memory_order_release);
+        m_bRenderScalePending.Store(false, std::memory_order_release);
 
         // pre-device-teardown フック: RenderThread 停止済み(in-flight 参照なし)かつ
         // device 生存中(下記 m_Device.reset() より前)の地点でモジュールの RHI リソースを
@@ -206,21 +219,39 @@ namespace NorvesLib::Core::Rendering
 
         bool bRenderThreadQuiesced = false;
 
-        // 保留中のリサイズをフレーム開始時に安全に適用する
+        // 垂直同期と倍率が反映済みの値に戻っていれば、描画の完了を待つ必要はない。
+        DisplayChangeRequest request;
         bool bExpectedResizePending = true;
         if (m_bResizePending.CompareExchangeStrong(bExpectedResizePending,
                                                    false,
                                                    std::memory_order_acq_rel,
                                                    std::memory_order_acquire))
         {
-            uint32_t w = m_PendingWidth.Load(std::memory_order_acquire);
-            uint32_t h = m_PendingHeight.Load(std::memory_order_acquire);
+            request.bHasSize = true;
+            request.Width = m_PendingWidth.Load(std::memory_order_acquire);
+            request.Height = m_PendingHeight.Load(std::memory_order_acquire);
+        }
+        if (m_bVSyncPending.Exchange(false, std::memory_order_acq_rel))
+        {
+            request.bVSync = m_bPendingVSync.Load(std::memory_order_acquire);
+            request.bHasVSync = request.bVSync != m_RenderingCoordinator.IsVSyncEnabled();
+        }
+        if (m_bRenderScalePending.Exchange(false, std::memory_order_acq_rel))
+        {
+            request.RenderScale = m_PendingRenderScale.Load(std::memory_order_acquire);
+            request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetRenderScale()) >= RenderScaleEpsilon;
+        }
 
+        if (request.bHasSize || request.bHasVSync || request.bHasRenderScale)
+        {
             WaitForRender();
             bRenderThreadQuiesced = true;
-            m_Width = w;
-            m_Height = h;
-            m_RenderingCoordinator.Resize(w, h);
+            if (request.bHasSize)
+            {
+                m_Width = request.Width;
+                m_Height = request.Height;
+            }
+            m_RenderingCoordinator.ApplyDisplayChanges(request);
         }
 
         const bool bHasPendingAsyncAssets = HasPendingAssetLoads();
@@ -777,14 +808,34 @@ namespace NorvesLib::Core::Rendering
 
     void RenderWorld::SetRenderScale(float renderScale)
     {
+        renderScale = ClampRenderScale(renderScale);
+        if (!m_bInitialized)
+        {
+            m_RenderScale = renderScale;
+            m_RenderingCoordinator.SetRenderScale(renderScale);
+            return;
+        }
+
+        // 同じ値かどうかは BeginFrame で反映済みの値とだけ比べる。
+        // ここで直前の要求と比べると、反映済みの値に戻す最後の要求を捨ててしまう。
         m_RenderScale = renderScale;
-        m_RenderingCoordinator.SetRenderScale(renderScale);
+        m_PendingRenderScale.Store(renderScale, std::memory_order_release);
+        m_bRenderScalePending.Store(true, std::memory_order_release);
     }
 
     void RenderWorld::SetVSync(bool bEnabled)
     {
+        if (m_bVSyncEnabled == bEnabled)
+        {
+            return;
+        }
+
         m_bVSyncEnabled = bEnabled;
-        // TODO: RenderingCoordinator経由でSwapChainに反映
+        if (m_bInitialized)
+        {
+            m_bPendingVSync.Store(bEnabled, std::memory_order_release);
+            m_bVSyncPending.Store(true, std::memory_order_release);
+        }
     }
 
     void RenderWorld::SetDebugViewModeAll(DebugViewMode mode)
