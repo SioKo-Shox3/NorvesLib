@@ -1016,6 +1016,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RenderGraph/LegacyViewPassAdapter.h
     Public/Rendering/RenderFrameExecutor.h
     Public/Rendering/CompositePass.h
+    Public/Rendering/ColorSpaceMath.h
     Public/Rendering/PresentationPass.h
     Public/Rendering/PresentationComposer.h
     Public/Rendering/PersistentResourceCache.h
@@ -1197,6 +1198,7 @@ set(PUBLIC_HEADERS
     Public/RHI/IndirectCommands.h
     Public/RHI/ISwapChain.h
     Public/RHI/PresentModeSelection.h
+    Public/RHI/PresentationSurfaceSelection.h
     Public/RHI/IRenderPass.h
     Public/RHI/IFramebuffer.h
     Public/RHI/IPipeline.h

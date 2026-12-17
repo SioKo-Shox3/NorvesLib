@@ -2,6 +2,7 @@
 
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
+#include "RHI/PresentationSurfaceSelection.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -69,8 +70,11 @@ namespace NorvesLib::RHI::Vulkan
          * @brief コンストラクタ
          * @param device Vulkanデバイス
          * @param desc スワップチェーン作成情報
+         * @param bSwapchainColorSpaceExtension HDR の色空間を選択できる拡張が有効か
+         * @param pfnSetHdrMetadata HDR メタデータを設定する関数。利用できない場合は nullptr
          */
-        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc);
+        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                        bool bSwapchainColorSpaceExtension = false, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr);
 
         /**
          * @brief デストラクタ
@@ -152,6 +156,7 @@ namespace NorvesLib::RHI::Vulkan
          * @return フォーマット
          */
         Format GetFormat() const override { return m_format; }
+        PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -165,6 +170,10 @@ namespace NorvesLib::RHI::Vulkan
     private:
         TSharedPtr<VulkanDevice> m_device;
         SwapChainDesc m_desc;
+        // インスタンスで VK_EXT_swapchain_colorspace が有効なら HDR の色空間を候補にできる。
+        bool m_bSwapchainColorSpaceExtension;
+        // この論理デバイスで HDR メタデータを設定する関数。利用できない場合は nullptr。
+        PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
         // 最後に要求された幅と高さ。スワップチェーンを作り直すときに使う。
         uint32_t m_requestedWidth = 0;
@@ -236,8 +245,7 @@ namespace NorvesLib::RHI::Vulkan
         vk::Extent2D ChooseSwapExtent();
         uint32_t GetMinImageCount();
 
-        // フォーマット変換ヘルパー
-        Format FromVkFormat(vk::Format format) const;
+        PresentationSurfaceCandidate MakeSurfaceCandidate(Format format, vk::ColorSpaceKHR colorSpace) const;
     };
 
 } // namespace NorvesLib::RHI::Vulkan

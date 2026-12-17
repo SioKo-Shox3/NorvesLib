@@ -17570,6 +17570,31 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE-P2 Done(差し戻しの直し): 候補の番号なしと `-2`〜`-1000` を最後まで存在を確かめ、空きの名前が無いときやファイルの有無を確かめられないときは書き出さず、理由を画面と警告ログに出す。Game の Debug ビルドは終了コード 0。
 - G19-GR109-TIMELINE-TRACE-P2 Next: なし。
 - G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
+
+- U2 前の実行枠で確かめた U1 の差分を当て直す: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
+- U3 時間を進めずに終わった更新で、出来事の回(Batch)も進める: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done(反復 2): 評価の差し戻しを直した。`MarkUpdateWithoutTime` が配送中でなければ出来事の回(`m_Batch`)も進めるので、前の成功した更新の出来事が未配送で残っていても、失敗した更新の後の中断の End の位置は 0 になる。配る順は回の順なので、前の回の Begin が先に届き、End は後に届く。Debug の Game のビルドは exit=0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 成功した更新では回の番号が 1 つ飛ぶ。`Batch` の利用側(`FootIKModifier.cpp`)は大小と一致だけを見るので影響しない。試験と Game の起動による確かめは回さない決まりで回していない。
+
+- G14-GR66-TRACKS-P3 要起票: `SetGraph` 直後の最初の `UpdateAnimation` が成功してイベントが発生すると、`AnimationEvents.cpp:114,133` で `m_Batch` が2回進み、最初のイベントの `Batch` は2になります。`Docs/Architecture/AudioFlow.md:627` の「1 から数え直す」と食い違います。既存の利用側は番号の大小と一致だけを比較するため、今回の合否には影響しません。
+
+- U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
+- U2 VK_EXT_swapchain_colorspace と VK_EXT_hdr_metadata を在るときだけ有効にし、使えるかをスワップチェーンへ渡す: 着地(直し 0 回)
+- U6 U3 と同じ差分（PQ・scRGB の式と blit の HDR の経路）を当て直す: 着地(直し 0 回)
+- U7 U4 と同じ差分（HdrMode と提示面を選ぶ純関数）を当て直す: 着地(直し 0 回)
+- U5 VulkanSwapChain の形式の選択を純関数へ移し、提示面の記述と HDR10 のメタデータを返す・設定する: 着地(直し 0 回)
+### G19-GR125-HDR-PRESENT 反復 1(run-id: 20261217-115219)
+- Done: スワップチェーンで scRGB と HDR10 を選べるようにし、最後の blit でそれぞれの形に符号化する(既定は今の SDR のまま)。(1) `RHITypes.h` に `PresentationColorSpace::Rec2020D65`、`PresentationTransfer::Linear`・`PQ`、`PresentationSurfaceDesc` の `bHdr`・`ReferenceWhiteNits`、`PresentationEncodePath::ScRgbLinear`・`Hdr10Pq` を足した。`GetPresentationEncodePath` を(面, 形式)の引数にし、対応する組かの判定 `IsSupportedPresentationSurface` と定数を作る `MakePresentationEncodeParams` を置いて、`RenderingCoordinator.cpp` の Rec709 ＋ sRGB 以外を拒む検査と `PresentationPass.cpp` をこれに置き換えた。`PresentationEncodeParams` は 32 バイト(経路・ペーパーホワイト 203 nit・ピーク 1000 nit・予約)で static_assert で固定した。(2) `SwapChainDesc::hdrMode`(既定 Off)と、`RHI/PresentationSurfaceSelection.h` の `HdrMode`・`Detail::ChoosePresentationSurface` を足した。Off は SDR、Auto は scRGB → HDR10 → SDR の順、ScRGB・HDR10 は無ければ SDR へ落ち、SDR の候補も無いときだけ「選べない」を返して呼び手が今どおり失敗する。`VulkanSwapChain::ChooseSurfaceFormat` はこの関数で選び、`GetPresentationSurfaceDesc` は色空間と形式から返す。`FromVkFormat` は形式の表の逆引きに替え、R16G16B16A16_FLOAT と R10G10B10A2_UNORM も引ける。`VK_EXT_swapchain_colorspace` と `VK_EXT_hdr_metadata` は在るときだけ有効にし、HDR の色空間は拡張が有効なときだけ候補にする。HDR10 のときは作り直しのたびに `vkSetHdrMetadataEXT`(Rec.2020 の原色・D65・最大輝度と MaxCLL は 1000 nit)を呼ぶ。(3) `Assets/Shaders/Common/ColorSpace.glsl` と `Library/Core/Public/Rendering/ColorSpaceMath.h`(どちらも新規)に同じ Rec.709 → Rec.2020 の行列・PQ の係数・式を置き、`blit.frag` に経路 2(scRGB: rgb × ペーパーホワイト / 80)と 3(HDR10: Rec.2020 へ変換、× ペーパーホワイト / 10000、負は 0、ピークで頭打ち、PQ)を足した。経路 0・1 の計算とディザは変えていない。
+- 証拠: `.harness/runs/20261217-115219/verify-G19-GR125-HDR-PRESENT.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`、`error:` は 0 件。記録は同じ場所の `verify-G19-GR125-HDR-PRESENT.record.json`、head f7664070、clean)。ctest の 2 行は試験を回さない決まりで回していない。done-when の (4) の試験は作らない決まりで作っていない。
+- 人が見るときの見どころ: HdrMode の既定は Off なので、ランチャーと各シーン(Rendering3DTest の天球・地面・球・岩を含む)の見た目は変わらないはず。HDR の表示は、HdrMode を実行時に選ぶ口ができる G19-GR125-HDR-DISPLAY から見られる。
+- Next: ランナーの評価者の反証(RHI/Vulkan・提示の経路・Public API)。HdrMode を選ぶ口(設定・OS の HDR の検出・`--hdr`)と撮影の HDR 対応は G19-GR125-HDR-DISPLAY。
+- Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
+
+- Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。
 - U1 最小化中のスワップチェーンの作り直しを保留にし、0 の大きさで作らない: 着地(直し 0 回)
 - G19-GR118-VSYNC-SCALE-P1 Done: `VulkanSwapChain` の作り直しの 4 経路(`Resize`・`SetVSync`・取得の OutOfDate・表示の OutOfDate/Suboptimal)は、作り直す前にサーフェスの `currentExtent` を読み、幅か高さが 0 なら破棄も作成もせずに保留する。保留中の `BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` を返し、大きさが戻った最初の `BeginFrame` で 1 回だけ作り直して `OutOfDate` を返す。VSync の値は `m_desc.vsync` に残り、作り直しで present mode を選び直す。`CreateSwapChain` は大きさ 0 では `createSwapchainKHR` を呼ばない(構築時に最小化されていても保留にする)。Game の Debug ビルドは終了コード 0。
 - G19-GR118-VSYNC-SCALE-P1 Next: なし。
