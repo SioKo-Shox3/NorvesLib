@@ -2947,7 +2947,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
         perListResults.resize(listCount);
 #if NORVES_ENABLE_STATS
-        Container::VariableArray<uint64_t> framesAtLimit;
+        Container::VariableArray<RHI::GPUTimestampDroppedScopeCount> droppedScopeCounts;
 #endif
         bool bAnyResult = false;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
@@ -2957,56 +2957,47 @@ namespace NorvesLib::Core::Rendering
                                                  : m_JobCommandLists[listIndex].get();
             if (commandList)
             {
-                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
-                bAnyResult = bAnyResult || !perListResults[listIndex].empty();
 #if NORVES_ENABLE_STATS
-                const auto& listResults = perListResults[listIndex];
-                const uint32_t limit = commandList->GetMaximumGPUTimestampScopesPerFrame();
-                if (limit == 0u || listResults.size() < limit)
-                {
-                    continue;
-                }
-
-                // 同じフレームの結果は連続して届く。無効な区間も含め、上限に届いたときだけ番号を 1 回足す。
-                uint32_t scopeCount = 0u;
-                for (size_t i = 0; i < listResults.size(); ++i)
-                {
-                    if (i == 0 || listResults[i].FrameNumber != listResults[i - 1].FrameNumber)
-                    {
-                        scopeCount = 0u;
-                    }
-                    if (++scopeCount == limit)
-                    {
-                        framesAtLimit.push_back(listResults[i].FrameNumber);
-                    }
-                }
+                Container::VariableArray<RHI::GPUTimestampDroppedScopeCount> listDroppedScopeCounts;
+                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex], listDroppedScopeCounts);
+                droppedScopeCounts.insert(droppedScopeCounts.end(), listDroppedScopeCounts.begin(), listDroppedScopeCounts.end());
+#else
+                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
 #endif
+                bAnyResult = bAnyResult || !perListResults[listIndex].empty();
             }
         }
+#if NORVES_ENABLE_STATS
+        // リストをまたいで同じフレームの件数を合計し、古い順に一度ずつ警告する。
+        std::sort(droppedScopeCounts.begin(), droppedScopeCounts.end(),
+                  [](const auto& a, const auto& b) { return a.FrameNumber < b.FrameNumber; });
+        for (auto it = droppedScopeCounts.begin(); it != droppedScopeCounts.end();)
+        {
+            const uint64_t frameNumber = it->FrameNumber;
+            uint64_t droppedScopeCount = 0u;
+            do
+            {
+                droppedScopeCount += it->DroppedScopeCount;
+                ++it;
+            } while (it != droppedScopeCounts.end() && it->FrameNumber == frameNumber);
+
+            if (droppedScopeCount > 0u &&
+                (!m_bGPUTimestampLimitWarned || frameNumber > m_LastGPUTimestampLimitWarnedFrame))
+            {
+                m_bGPUTimestampLimitWarned = true;
+                m_LastGPUTimestampLimitWarnedFrame = frameNumber;
+                ++m_GPUTimestampScopeDroppedFrameCount;
+                NORVES_LOG_WARNING("RenderingCoordinator",
+                                   "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
+                                   static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
+                                   static_cast<unsigned long long>(droppedScopeCount));
+            }
+        }
+#endif
         if (!bAnyResult)
         {
             return;
         }
-#if NORVES_ENABLE_STATS
-        // リストをまたいで同じフレームをまとめ、古い順に警告する。後から同じ番号が届いても再度警告しない。
-        std::sort(framesAtLimit.begin(), framesAtLimit.end());
-        for (auto first = framesAtLimit.begin(); first != framesAtLimit.end();)
-        {
-            const uint64_t frameNumber = *first;
-            const auto next = std::upper_bound(first, framesAtLimit.end(), frameNumber);
-            if (!m_bGPUTimestampLimitWarned || frameNumber > m_LastGPUTimestampLimitWarnedFrame)
-            {
-                m_bGPUTimestampLimitWarned = true;
-                m_LastGPUTimestampLimitWarnedFrame = frameNumber;
-                ++m_GPUTimestampLimitReachedFrameCount;
-                NORVES_LOG_WARNING("RenderingCoordinator",
-                                   "フレーム %llu で %u 件のコマンドリストが GPU 計測の区間数の上限に達しました。"
-                                   "上限を超えて開いた区間は記録されません",
-                                   static_cast<unsigned long long>(frameNumber), static_cast<uint32_t>(next - first));
-            }
-            first = next;
-        }
-#endif
         Container::VariableArray<RHI::GPUTimestampResult> results;
         RHI::MergeGPUTimestampResultsAcrossCommandLists(perListResults.data(), listCount, results);
 
@@ -3070,7 +3061,7 @@ namespace NorvesLib::Core::Rendering
         m_bLatestCompletedGPUTimeValid = false;
 #if NORVES_ENABLE_STATS
         m_MinimumGPUTimeFrameNumber = 0u;
-        m_GPUTimestampLimitReachedFrameCount = 0u;
+        m_GPUTimestampScopeDroppedFrameCount = 0u;
         m_LastGPUTimestampLimitWarnedFrame = 0u;
         m_bGPUTimestampLimitWarned = false;
 #endif

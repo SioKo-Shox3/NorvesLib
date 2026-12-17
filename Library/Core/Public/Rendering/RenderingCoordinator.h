@@ -1141,7 +1141,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bLatestCompletedGPUTimeValid = false;
 #if NORVES_ENABLE_STATS
         uint64_t m_MinimumGPUTimeFrameNumber = 0u;
-        uint64_t m_GPUTimestampLimitReachedFrameCount = 0u;
+        uint64_t m_GPUTimestampScopeDroppedFrameCount = 0u;
         uint64_t m_LastGPUTimestampLimitWarnedFrame = 0u;
         bool m_bGPUTimestampLimitWarned = false;
 #endif

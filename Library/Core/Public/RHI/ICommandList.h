@@ -296,6 +296,18 @@ namespace NorvesLib::RHI
         }
 
         /**
+         * @brief 完了したフレームの結果と、そのフレームで上限のために開けなかった区間の数を返す。
+         * 件数は 1 件以上のフレームだけを返す。既定の実装は件数を返さない。
+         */
+        virtual void ConsumeCompletedGPUTimestampResults(
+            Core::Container::VariableArray<GPUTimestampResult>& outResults,
+            Core::Container::VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
+        {
+            ConsumeCompletedGPUTimestampResults(outResults);
+            outDroppedScopeCounts.clear();
+        }
+
+        /**
          * @brief GPUタイムスタンプ計測を開始
          * @param markerName 計測区間名（実装側で必要な場合のみ使用）
          */

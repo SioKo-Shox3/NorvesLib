@@ -568,11 +568,12 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
-        if (!Detail::TryBeginGPUTimestampScope(
-                batch,
-                m_currentFrameIndex,
-                scopeName,
-                handle))
+        const auto status = Detail::TryBeginGPUTimestampScope(batch, m_currentFrameIndex, scopeName, handle);
+        if (status == Detail::GPUTimestampScopeBeginStatus::DroppedAtLimit)
+        {
+            return {};
+        }
+        if (status == Detail::GPUTimestampScopeBeginStatus::Invalid)
         {
             ++m_InvalidGPUTimestampOperationCount;
             return {};
@@ -712,6 +713,8 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_ENABLE_STATS
         outResults = m_CompletedGPUTimestampResults;
         m_CompletedGPUTimestampResults.clear();
+        // 捨てた区間の数は返さずに消す。件数が必要な場合は 2 引数の版を使う。
+        m_CompletedGPUTimestampDroppedScopeCounts.clear();
 #else
         outResults.clear();
 #endif
@@ -2884,6 +2887,7 @@ namespace NorvesLib::RHI::Vulkan
         m_bLegacyPrivateTimestampFrame = false;
         m_LegacyGPUTimestampScope = {};
         m_CompletedGPUTimestampResults.clear();
+        m_CompletedGPUTimestampDroppedScopeCounts.clear();
         for (Detail::GPUTimestampFrameBatch& batch : m_TimestampFrameBatches)
         {
             Detail::ClearGPUTimestampFrameBatch(batch);
@@ -2988,6 +2992,10 @@ namespace NorvesLib::RHI::Vulkan
             }
             m_CompletedGPUTimestampResults.push_back(completed);
         }
+        if (batch.DroppedScopeCount > 0u)
+        {
+            m_CompletedGPUTimestampDroppedScopeCounts.push_back({batch.FrameNumber, batch.DroppedScopeCount});
+        }
 
         Detail::ClearGPUTimestampFrameBatch(batch);
     }
@@ -3015,6 +3023,24 @@ namespace NorvesLib::RHI::Vulkan
     {
         return frameSlotIndex * MaximumGPUTimestampScopesPerFrame * 2u +
                scopeIndex * 2u;
+    }
+
+    void VulkanCommandList::ConsumeCompletedGPUTimestampResults(
+        VariableArray<GPUTimestampResult>& outResults,
+        VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
+    {
+        outResults.clear();
+        outResults.swap(m_CompletedGPUTimestampResults);
+        outDroppedScopeCounts.clear();
+        outDroppedScopeCounts.swap(m_CompletedGPUTimestampDroppedScopeCounts);
+    }
+#else
+    void VulkanCommandList::ConsumeCompletedGPUTimestampResults(
+        VariableArray<GPUTimestampResult>& outResults,
+        VariableArray<GPUTimestampDroppedScopeCount>& outDroppedScopeCounts)
+    {
+        outResults.clear();
+        outDroppedScopeCounts.clear();
     }
 #endif
 
