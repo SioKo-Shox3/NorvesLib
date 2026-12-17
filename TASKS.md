@@ -11327,3 +11327,11 @@ TASK にした理由（判断の根拠）:
 - paths: Game/Debug/EngineStatsImGuiView.cpp, Game/Debug/EngineStatsImGuiView.h
 - effort: medium
 - from: G19-GR109-TIMELINE-TRACE
+
+## G14-GR66-TRACKS-P3: `UpdateAnimation` が更新の通し番号を進めてから失敗したとき、次の中断の終了通知に前の更新の時間を持ち越さない
+- status: todo
+- done-when: (1) `AnimatorComponent::UpdateAnimation` が更新の通し番号（`GetRootMotionFrame().UpdateSerial`）を進め、イベントのキューに時間を渡す前に失敗した場合を直す。失敗の理由は、負または非有限の dt、メッシュ・グラフ・資産の食い違い、`SetMeshTransform` の失敗、`AnimGraphInstance::Update` がキューの更新より前で失敗した場合のどれでもよい。この後に `SetGraph` などで区間を中断したとき、End の `OffsetSeconds` は、失敗した更新では時間が進んでいないことを表す 0 にする。前に成功した更新の dt を持ち越さない。例: dt 0.016 の更新が成功した後、`UpdateAnimation(-1.0f)` が失敗し、続けて `SetGraph` を呼ぶ。このとき、開いていた区間の中断の End の `OffsetSeconds` は 0 になる（今は 0.016）。(2) 次の 2 つは今のままにする。成功した更新の後の中断の `OffsetSeconds` は、その更新の dt と、同じ回の出来事の位置のうち大きい方になる。出来事の配送中に呼ばれた `UpdateAnimation` は通し番号を進めずに断る。(3) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/AnimatorComponent.cpp, Library/Core/Public/Animation/AnimationEvents.h, Library/Core/Private/Animation/AnimationEvents.cpp
+- effort: high
+- from: G14-GR66-TRACKS
