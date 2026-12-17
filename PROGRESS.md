@@ -17565,3 +17565,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 書き出し先の名前が既にあれば -2・-3 の番号を付けて別の名前にする: 着地(直し 0 回)
 - G19-GR109-TIMELINE-TRACE-P2 Done: 統計の画面の Chrome trace の書き出しで、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば `-2`・`-3` … と番号を付けた名前にする。画面とログには実際に書いた名前を出す。Game の Debug ビルドは終了コード 0。
 - G19-GR109-TIMELINE-TRACE-P2 Notes: アプリを起動しての確かめは回さない決まり。人が見るなら統計の画面の「Chrome trace に書き出す」を同じ秒に 2 回押し、PerfTrace に 2 つ目が `-2` 付きで残ることと表示の名前を見る。
+- U2 空きの名前が見つからないときや存在の確認に失敗したときは書き出さない: 着地(直し 0 回)

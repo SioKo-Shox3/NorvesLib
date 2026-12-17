@@ -324,29 +324,59 @@ namespace Game::Debug
 
     void EngineStatsImGuiView::ExportRecentTimeline()
     {
-        // PerfTrace にローカル時刻を使った名前で書き出す。同名のファイルがあれば末尾に -2、-3 と番号を付ける。
+        // PerfTrace にローカル時刻を使った名前で書き出す。同名のファイルがあれば -2 から -1000 まで順に試す。
+        // 空いている名前がない場合や、ファイルの有無を確認できない場合は書き出さない。
         const std::time_t nowTime = std::time(nullptr);
         std::tm localTime = {};
         localtime_s(&localTime, &nowTime);
         char stamp[32] = {};
         std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &localTime);
         char pathBuffer[128] = {};
-        std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s.perf.json", stamp);
+        char message[512] = {};
         std::error_code errorCode;
-        for (unsigned suffix = 2; suffix <= 1000; ++suffix)
+        bool bFound = false;
+        for (unsigned suffix = 1; suffix <= 1000; ++suffix)
         {
-            if (!std::filesystem::exists(std::filesystem::path(pathBuffer), errorCode))
+            if (suffix == 1)
+            {
+                std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s.perf.json", stamp);
+            }
+            else
+            {
+                std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s-%u.perf.json", stamp, suffix);
+            }
+
+            const bool bExists = std::filesystem::exists(std::filesystem::path(pathBuffer), errorCode);
+            if (errorCode)
             {
                 break;
             }
-            std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s-%u.perf.json", stamp, suffix);
+            if (!bExists)
+            {
+                bFound = true;
+                break;
+            }
+        }
+        if (!bFound)
+        {
+            if (errorCode)
+            {
+                std::snprintf(message, sizeof(message), "書き出せませんでした: ファイルの有無を確認できませんでした: %s",
+                              errorCode.message().c_str());
+            }
+            else
+            {
+                std::snprintf(message, sizeof(message), "書き出せませんでした: 空いているファイル名がありません");
+            }
+            m_LastPerfTraceMessage = NorvesLib::Core::Container::String(message);
+            NORVES_LOG_WARNING("Trace", "%s", message);
+            return;
         }
         const NorvesLib::Core::Container::String path(pathBuffer);
 
         const NorvesLib::Debug::FrameTimeline& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
         NorvesLib::Core::Container::String error;
         uint64_t eventCount = 0;
-        char message[512] = {};
         if (NorvesLib::Debug::ChromeTraceWriter::ExportRecent(
                 timeline, NorvesLib::Debug::FrameTimelineRange::LastFrames(NorvesLib::Debug::FrameTimelineDefaultFrameWindow), path,
                 &error, &eventCount))
