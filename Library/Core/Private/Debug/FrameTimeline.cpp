@@ -363,7 +363,7 @@ namespace NorvesLib::Debug
                 ring.DroppedEndTicks.Store(droppedEndTicks, std::memory_order_relaxed);
             }
 
-            slot.Seq.Store(index * 2u + 1u, std::memory_order_relaxed);
+            slot.Seq.Store(index * 2u + 1u, std::memory_order_release);
             std::atomic_thread_fence(std::memory_order_release);
 
             for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
@@ -507,7 +507,7 @@ namespace NorvesLib::Debug
                     continue;
                 }
 
-                // 語は relaxed で読み、acquire のフェンスの後で Seq を読み直して、書き手と重なった写しを捨てる
+                // 語は relaxed で読み、acquire のフェンスの後で Seq を再び acquire で読む。書き込みと重なった写しは捨てる。
                 uint64_t words[EventWordCount];
                 for (size_t wordIndex = 0; wordIndex < EventWordCount; ++wordIndex)
                 {
@@ -515,7 +515,7 @@ namespace NorvesLib::Debug
                 }
                 std::atomic_thread_fence(std::memory_order_acquire);
 
-                const uint64_t after = slot.Seq.Load(std::memory_order_relaxed);
+                const uint64_t after = slot.Seq.Load(std::memory_order_acquire);
                 if (after != before)
                 {
                     outEvents.clear();
@@ -539,8 +539,14 @@ namespace NorvesLib::Debug
                 return !isInRange(event);
             });
             outEvents.erase(removed, outEvents.end());
-            // Head の公開が欠落の境まで進んでいれば、最後に捨てた区間の終了時刻以上の値を読めている。
-            return RingDropBoundary{cutoff, cutoff <= retainedBegin, droppedEndTicks};
+            // 欠落の境 cutoff は、Head を acquire で読んで確認した上書き (retainedBegin まで) と、
+            // Seq の食い違いで読み飛ばした区間 (firstCopied まで) で決まる。
+            // 書き手は DroppedEndTicks を記録した後、奇数・偶数の Seq と Head を release で公開する。
+            // 食い違った Seq も acquire で読むので、その後に DroppedEndTicks を acquire で読むと、
+            // その上書きで記録した値か、さらに新しい値が見える。
+            // 終了時刻は単調にそろえているため、読んだ値は cutoff より前のすべての区間の終了時刻以上になる。
+            // 書き手がさらに上書きを進めていれば、欠落の境での終了時刻より後の値になることもある。
+            return RingDropBoundary{cutoff, true, droppedEndTicks};
         }
 
         uint64_t GetRingDroppedCount(const Detail::FrameTimelineRing& ring)
