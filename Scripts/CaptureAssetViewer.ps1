@@ -60,12 +60,17 @@ if ($ReloadCount -gt 0)
     $sourcePath = [IO.Path]::GetFullPath((Join-Path $assetRoot $relative))
 }
 
-# Start-Process は引数を空白で連結する。値に含まれる引用符とその直前の逆斜線を保つ。
+# CaptureScene が値の中のカンマを引数の区切りとみなさないよう、空の部分も含めて各部分を引用符で囲む。
+# Start-Process が引数を空白で連結しても、引用符の直前と各部分の末尾にある逆斜線を保つ。
 function Format-ViewerArgument([string]$Name, [string]$Value)
 {
     if ($Value -match '[\s",]')
     {
-        $Value = '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+        $quotedParts = foreach ($part in ($Value -split ','))
+        {
+            '"' + ($part -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+        }
+        $Value = $quotedParts -join ','
     }
     return "$Name=$Value"
 }

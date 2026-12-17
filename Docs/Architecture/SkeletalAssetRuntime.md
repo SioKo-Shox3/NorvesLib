@@ -254,7 +254,7 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 | `-ReloadCount` | 再読み込みの回数。既定は 0。正の値を指定すると撮影後に記録用の Game を別に起動する。 |
 | `-Configuration`・`-TimeoutSeconds` | 構成の既定は Debug。Release では資産のログが出ず集計に失敗する。初回の配置と監視の準備が済むまでの待ち時間と、再読み込み 1 回ごとの待ち時間の上限は既定で各 300 秒。 |
 
-撮影と再読み込みの記録では、どちらも Game の起動時に `--allow-loose-skeletal` を付ける。既定のマニフェストは `Game.exe` の隣の `Assets/manifest.json` を先に探し、配布用でないビルドでは次に `build/CookedAssets/manifest.json` を探す。見つからないときだけ `-OutDir` の下の `empty-cooked/manifest.json` に空のマニフェスト（`{"version":1,"assets":[]}`）を作り、`--texture-asset-root=<出力先>/empty-cooked` を渡す。
+撮影と再読み込みの記録では、どちらも Game の起動時に `--allow-loose-skeletal` を付ける。既定のマニフェストは `Game.exe` の隣の `Assets/manifest.json` を先に探し、配布用でないビルドでは次に `build/CookedAssets/manifest.json` を探す。見つからないときだけ `-OutDir` の下の `empty-cooked/manifest.json` に空のマニフェスト（`{"version":1,"assets":[]}`）を作り、`--texture-asset-root=<出力先>/empty-cooked` を渡す。資産のパスやクリップ名にカンマがあるときは、Game がカンマを含む 1 つの値として受け取れるよう、カンマで分けた各部分を引用符で囲んで渡す（例 `--asset-preview-clip="walk","run","idle"`）。
 
 `-ReloadCount` が正のとき、スクリプトは **元の `.gltf` または `.glb` を一時的に書き換える**。対象は最初の `-Model`（なければ最初の `-Skeletal`）に対応する `Assets` 内のファイル。記録用の Game で対象の版 0 の配置と `ASSET_VIEWER_WATCH_READY` を待ち、`source` が書き換え先と一致することを確かめてから書き換える。2 回目以降は直前の差し替えの成功と資源の集計を待つ。
 
