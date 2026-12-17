@@ -255,6 +255,34 @@ namespace NorvesLib::Core::Diagnostics
             return static_cast<uint8_t>(ch) < 0x20 ? ' ' : ch;
         }
 
+        // 対になっていないサロゲートは UTF-8 への変換で U+FFFD に置き換わり、
+        // 語が実際の値と一致しなくなるため、伏せ字を使えない扱いにする。
+        bool IsWellFormedUtf16(const wchar_t* text, uint32_t length) noexcept
+        {
+            for (uint32_t i = 0; i < length; ++i)
+            {
+                const uint32_t unit = static_cast<uint32_t>(text[i]);
+                if (unit >= 0xD800 && unit <= 0xDBFF)
+                {
+                    if (i + 1 >= length)
+                    {
+                        return false;
+                    }
+                    const uint32_t low = static_cast<uint32_t>(text[i + 1]);
+                    if (low < 0xDC00 || low > 0xDFFF)
+                    {
+                        return false;
+                    }
+                    ++i;
+                }
+                else if (unit >= 0xDC00 && unit <= 0xDFFF)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         bool ReadRedactionTerms(RedactionStorage& storage) noexcept
         {
             constexpr const wchar_t* Names[] = {L"USERPROFILE", L"USERNAME", L"COMPUTERNAME"};
@@ -262,7 +290,7 @@ namespace NorvesLib::Core::Diagnostics
             {
                 const uint32_t chars = Platform::GetCrashEnvironmentVariable(
                     Names[rule], storage.Wide, RedactionTermChars);
-                if (!chars)
+                if (!chars || !IsWellFormedUtf16(storage.Wide, chars))
                 {
                     return false;
                 }
@@ -740,6 +768,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteField(out, "report_dir", g_reportDirectory, terms);
             out.Number("log_tail_records", report.LogCount);
             out.Number("log_suppressed_total", GetDiagnosticLogSuppressedTotal());
+            out.Number("log_suppressed_unwritten", GetDiagnosticLogSuppressedUnwritten());
             WritePassHistory(out, report.PassCount, terms);
 
             out.Flush();

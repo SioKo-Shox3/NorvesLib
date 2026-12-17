@@ -18139,3 +18139,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
 - U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)
+- U23 伏せ字の語の UTF-16 を検査し、報告に書けなかった省略の件数を出し、タスクの verify を通す: 着地(直し 0 回)
