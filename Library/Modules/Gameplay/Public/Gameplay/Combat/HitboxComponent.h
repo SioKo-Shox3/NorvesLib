@@ -96,6 +96,10 @@ namespace NorvesLib::Modules::Gameplay::Combat
         bool IsOwnerThread() const;
         bool TryRegister();
         void Unregister();
+        // 持ち主のコンポーネントと照合し、購読中の Animator が生きていれば返す。
+        Core::Component::AnimatorComponent* ResolveBoundAnimator() const;
+        // 購読中の Animator の更新番号を返す。見つからなければ 0 を返す。
+        uint64_t GetAnimatorUpdateSerial() const;
         void DetachAnimator();
         void HandleAnimationEvent(const Core::Animation::AnimEventInfo& event);
         void ResetWindow();
@@ -133,9 +137,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
         EDeferredEnd m_DeferredEnd = EDeferredEnd::None;
         // 今回の停止で Evaluate がこの区間に積算したフレーム時間の合計。
         double m_WindowPausedSeconds = 0.0;
-        // 最後に停止時間を加えたときの World の Tick 番号。
-        uint64_t m_LastPausedTickSerial = 0;
-        // その Tick で加えた秒数。同じ Tick の End では終了位置までの秒数に置き換える。
+        // 最後に Evaluate がこの区間を見たときの Animator の更新番号。0 は記録なし。
+        uint64_t m_LastAnimatorUpdateSerial = 0;
+        // 直近の Evaluate で加えた停止時間。同じ更新番号の通常の End なら終了位置までに短縮する。
         double m_LastPausedTickSeconds = 0.0;
         // 停止開始から最初の End の位置までの時間のうち、再開後にまだ評価していない分。
         double m_DeferredEndRemainingSeconds = 0.0;

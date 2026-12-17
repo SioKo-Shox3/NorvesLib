@@ -258,7 +258,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         m_bAnimationWindow = false;
         m_DeferredEnd = EDeferredEnd::None;
         m_WindowPausedSeconds = 0.0;
-        m_LastPausedTickSerial = 0;
+        m_LastAnimatorUpdateSerial = 0;
         m_LastPausedTickSeconds = 0.0;
         m_DeferredEndRemainingSeconds = 0.0;
     }
@@ -294,18 +294,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
         return true;
     }
 
-    void HitboxComponent::DetachAnimator()
+    Core::Component::AnimatorComponent* HitboxComponent::ResolveBoundAnimator() const
     {
-        if (!IsOwnerThread())
-        {
-            return;
-        }
-        // 配送前に複製された購読も無効化し、配送中の破棄で this を参照させない。
-        if (Core::Container::IsValid(m_AnimatorSubscription))
-        {
-            m_AnimatorSubscription->Target = nullptr;
-        }
-        // Animator が先に破棄された場合は既に購読も破棄済み。生きているものだけを参照する。
+        // Animator が先に破棄されている場合があるため、持ち主の一覧でポインタと ID を確かめる。
         auto* owner = GetOwner();
         if (owner == nullptr && m_AnimatorWorld != nullptr)
         {
@@ -317,10 +308,33 @@ namespace NorvesLib::Modules::Gameplay::Combat
             {
                 if (component == m_Animator && component->GetComponentId() == m_AnimatorComponentId)
                 {
-                    m_Animator->OnEvent.Remove(m_AnimatorCallback);
-                    break;
+                    return m_Animator;
                 }
             }
+        }
+        return nullptr;
+    }
+
+    uint64_t HitboxComponent::GetAnimatorUpdateSerial() const
+    {
+        const auto* animator = ResolveBoundAnimator();
+        return animator != nullptr ? animator->GetRootMotionFrame().UpdateSerial : 0;
+    }
+
+    void HitboxComponent::DetachAnimator()
+    {
+        if (!IsOwnerThread())
+        {
+            return;
+        }
+        // 配送前に複製された購読も無効化し、配送中の破棄で this を参照させない。
+        if (Core::Container::IsValid(m_AnimatorSubscription))
+        {
+            m_AnimatorSubscription->Target = nullptr;
+        }
+        if (auto* animator = ResolveBoundAnimator())
+        {
+            animator->OnEvent.Remove(m_AnimatorCallback);
         }
         m_Animator = nullptr;
         m_AnimatorComponentId = 0;
@@ -361,17 +375,26 @@ namespace NorvesLib::Modules::Gameplay::Combat
             }
             else if (m_DeferredEnd == EDeferredEnd::None)
             {
-                // 通常は Evaluate の前に End が届くので、前フレームまでの停止時間に終了位置までの秒数を足す。
-                // 中断で Evaluate の後に届いた場合は、このフレームの分を先に引いて二重に数えない。
-                double pausedBeforeFrame = m_WindowPausedSeconds;
-                double offsetSeconds = std::isfinite(event.OffsetSeconds) && event.OffsetSeconds > 0.0
+                const double offsetSeconds = std::isfinite(event.OffsetSeconds) && event.OffsetSeconds > 0.0
                     ? event.OffsetSeconds : 0.0;
-                if (m_LastPausedTickSerial != 0 && m_LastPausedTickSerial == world->GetTickSerial())
+                // 持ち主から外れる途中でも、End を配っている Animator から直接更新番号を読める。
+                const uint64_t updateSerial = m_Animator != nullptr
+                    ? m_Animator->GetRootMotionFrame().UpdateSerial : 0;
+                const bool bFrameCounted = m_LastAnimatorUpdateSerial != 0 &&
+                    m_LastAnimatorUpdateSerial == updateSerial;
+                // 数え終えたフレームの中断では時間が進んでいないので、積算した停止時間をそのまま使う。
+                double remainingSeconds = m_WindowPausedSeconds;
+                if (!bFrameCounted)
                 {
-                    pausedBeforeFrame -= m_LastPausedTickSeconds;
-                    offsetSeconds = std::min(offsetSeconds, m_LastPausedTickSeconds);
+                    // まだ数えていないフレームは終了位置までを足す。
+                    remainingSeconds += offsetSeconds;
                 }
-                m_DeferredEndRemainingSeconds = pausedBeforeFrame + offsetSeconds;
+                else if (!event.bInterrupted)
+                {
+                    // 通常の End なら、数えたフレームの長さを終了位置までに短縮する。
+                    remainingSeconds += std::min(offsetSeconds, m_LastPausedTickSeconds) - m_LastPausedTickSeconds;
+                }
+                m_DeferredEndRemainingSeconds = remainingSeconds;
                 m_DeferredEnd = m_DeferredEndRemainingSeconds > 0.0
                     ? EDeferredEnd::EvaluateRemaining : EDeferredEnd::CloseOnResume;
             }
