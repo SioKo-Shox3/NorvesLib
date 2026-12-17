@@ -17280,3 +17280,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U26 画像の無い材質の枠に既定の材質を明示する: 着地(直し 0 回)
 - U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
 - U25 試行で足した監視先の基準が確定するまで焼きを待つ: 着地(直し 1 回)
+- U28 文書に待ちと材質と none の扱いを書き、仕上げのビルドを確かめる: 着地(直し 0 回)
