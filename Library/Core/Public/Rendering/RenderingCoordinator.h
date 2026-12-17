@@ -12,6 +12,7 @@
 #include "RenderExtension/RenderExtensionData.h"
 #include "ViewRenderContext.h"
 #include "Rendering/DDGIVolume.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/AutoExposure.h"
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
@@ -145,6 +146,8 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
     };
 
     /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
@@ -322,6 +325,13 @@ namespace NorvesLib::Core::Rendering
          *         箱を用意できない場合なども false。
          */
         bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
+         * @brief 描画品質のティアの設定を適用する（GameThread。描画スレッドと GPU の完了を待った後のフレームの境目で呼ぶ）
+         * @return 資源の作り直しを伴う重い切り替えなら true。呼び出し側はその後に RunWarmupFrames を回す。
+         */
+        bool ApplyQualityTier(const QualityTierSettings& settings);
+        const QualityTierSettings& GetQualitySettings() const { return m_QualitySettings; }
 
         /**
          * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
@@ -1068,6 +1078,9 @@ namespace NorvesLib::Core::Rendering
         mutable Thread::Mutex m_ShaderReloadReportMutex;
         ShaderReloadReport m_LastShaderReloadReport;
 #endif
+
+        // 描画品質の設定は GameThread だけが読み書きする。
+        QualityTierSettings m_QualitySettings;
 
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;

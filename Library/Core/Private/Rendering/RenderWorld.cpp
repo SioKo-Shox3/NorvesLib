@@ -1,6 +1,7 @@
 ﻿#include "Rendering/RenderWorld.h"
 #include "RenderWorldAssetFlushPolicy.h"
 #include "Rendering/AovExport.h"
+#include "Rendering/QualityManager.h"
 #include "Rendering/RenderResourceContexts.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/Viewport.h"
@@ -20,6 +21,7 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr float RenderScaleEpsilon = 0.0001f;
+        constexpr uint32_t QualityTierWarmupFrameCount = 4u;
 
         float ClampRenderScale(float renderScale)
         {
@@ -105,6 +107,7 @@ namespace NorvesLib::Core::Rendering
         coordSettings.SunShadowMethod = settings.SunShadowMethod;
         coordSettings.PointLightShadowMethod = settings.PointLightShadowMethod;
         coordSettings.VsmPoolPages = settings.VsmPoolPages;
+        coordSettings.InitialQualitySettings = settings.InitialQualitySettings;
 
         if (!m_RenderingCoordinator.Initialize(coordSettings))
         {
@@ -144,8 +147,14 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void RenderWorld::SetQualityManager(QualityManager* manager)
+    {
+        m_QualityManager = manager;
+    }
+
     void RenderWorld::Shutdown()
     {
+        m_QualityManager = nullptr;
         if (!m_bInitialized)
         {
             return;
@@ -252,6 +261,24 @@ namespace NorvesLib::Core::Rendering
                 m_Height = request.Height;
             }
             m_RenderingCoordinator.ApplyDisplayChanges(request);
+        }
+
+        // 描画品質のティアの切り替えは、描画スレッドと GPU の完了を待った後のフレームの境目で適用する。
+        QualityTier pendingQualityTier = QualityTier::High;
+        if (m_QualityManager != nullptr && m_QualityManager->ConsumePendingTier(pendingQualityTier))
+        {
+            if (!bRenderThreadQuiesced)
+            {
+                WaitForRender();
+                bRenderThreadQuiesced = true;
+            }
+            const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
+            NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
+                            GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
+            if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
+            {
+                NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
+            }
         }
 
         const bool bHasPendingAsyncAssets = HasPendingAssetLoads();

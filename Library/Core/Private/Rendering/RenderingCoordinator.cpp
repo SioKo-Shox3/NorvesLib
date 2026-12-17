@@ -121,6 +121,57 @@ namespace NorvesLib::Core::Rendering
             return volume;
         }
 
+        DDGIVolumeParameters ScaleDDGIProbeDensity(const DDGIVolumeParameters& volume, float scale)
+        {
+            if (scale >= 1.0f)
+            {
+                return volume;
+            }
+
+            // 格子の両端を保ち、プローブを減らした軸だけ間隔を広げる。
+            const auto scaleAxis = [scale](uint32_t& count, float& spacing)
+            {
+                if (count < 2u)
+                {
+                    return;
+                }
+                const uint32_t newCount = std::max(2u, static_cast<uint32_t>(count * scale + 0.5f));
+                if (newCount < count)
+                {
+                    spacing = spacing * (count - 1u) / (newCount - 1u);
+                    count = newCount;
+                }
+            };
+
+            DDGIVolumeParameters scaled = volume;
+            scaleAxis(scaled.ProbeCountX, scaled.ProbeSpacing.x);
+            scaleAxis(scaled.ProbeCountY, scaled.ProbeSpacing.y);
+            scaleAxis(scaled.ProbeCountZ, scaled.ProbeSpacing.z);
+            return scaled;
+        }
+
+        void LimitPointShadowLights(PointShadowSnapshot& snapshot, uint32_t maxLights)
+        {
+            maxLights = std::min(maxLights, PointShadowMaxLights);
+            if (snapshot.LightCount > maxLights)
+            {
+                // カメラに近い順に並んでいるので、先頭から上限までを残す。
+                snapshot.LightCount = maxLights;
+                for (uint32_t i = maxLights; i < PointShadowMaxLights; ++i)
+                {
+                    snapshot.Lights[i] = PointShadowLightSnapshot{};
+                }
+            }
+        }
+
+        void ApplyTemporalAAPermission(CameraProxy& camera, bool bAllowed)
+        {
+            if (!bAllowed && camera.AntiAliasing == CameraAntiAliasingMode::TemporalAA)
+            {
+                camera.AntiAliasing = CameraAntiAliasingMode::FXAA;
+            }
+        }
+
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
         constexpr uint64_t RevisionHashPrime = 1099511628211ull;
         constexpr uint64_t MeshProxyRevisionTag = 0x4D45534850524F58ull;
@@ -2981,6 +3032,7 @@ namespace NorvesLib::Core::Rendering
 
     bool RenderingCoordinator::Initialize(const RenderingCoordinatorSettings &settings)
     {
+        m_QualitySettings = settings.InitialQualitySettings;
         if (m_bInitialized)
         {
             return true;
@@ -3502,6 +3554,7 @@ namespace NorvesLib::Core::Rendering
             m_MainSceneView->SetVsmPoolPages(settings.VsmPoolPages);
             m_MainSceneView->SetupDeferredPipeline(&m_SceneRenderer, settings.RasterDirectBrdfMode, settings.VisibilityBuffer,
                                                       settings.SwRaster, settings.SwRasterMaxPixels);
+            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
             NORVES_LOG_INFO("RenderingCoordinator", "Deferred pipeline configured on MainSceneView");
         }
 
@@ -5126,6 +5179,17 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
+    {
+        const bool bRebuild = m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings);
+        m_QualitySettings = settings;
+        if (m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing)
+        {
+            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
+        }
+        return bRebuild;
+    }
+
     bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)
     {
         if (frameCount == 0 || !m_bInitialized || !m_MainSceneView || !m_MainSceneView->IsEnabled() ||
@@ -5600,9 +5664,13 @@ namespace NorvesLib::Core::Rendering
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
         DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff)
+        if (m_bRayTracingForcedOff || !m_QualitySettings.GI.bDDGI)
         {
             ddgiVolume.bEnabled = false;
+        }
+        else if (ddgiVolume.bEnabled)
+        {
+            ddgiVolume = ScaleDDGIProbeDensity(ddgiVolume, m_QualitySettings.GI.DDGIProbeScale);
         }
         packet.Scene.SetDDGIVolumeParameters(
             SanitizeDDGIVolumeParametersForRHI(
@@ -5625,7 +5693,7 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
         packet.Scene.CloudShadow = m_CloudShadow;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        packet.bRTGIEnabled = m_bRTGIEnabled && m_QualitySettings.GI.bRTGI && !m_bRayTracingForcedOff;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
         // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
@@ -5942,6 +6010,7 @@ namespace NorvesLib::Core::Rendering
                                          ? static_cast<float>(m_RenderWidth) / static_cast<float>(m_RenderHeight)
                                          : mainCamera.AspectRatio;
                 ResolveCameraLens(mainCamera, aspect);
+                ApplyTemporalAAPermission(mainCamera, m_QualitySettings.TAA.bEnabled);
                 m_CurrentPacket->Scene.MainCamera = mainCamera;
                 m_CurrentPacket->bHasMainCamera = true;
             }
@@ -5993,6 +6062,7 @@ namespace NorvesLib::Core::Rendering
                                          ? &m_CurrentPacket->Scene.MainCamera
                                          : nullptr,
                                      m_CurrentPacket->PointShadows);
+            LimitPointShadowLights(m_CurrentPacket->PointShadows, m_QualitySettings.Shadow.MaxPointLights);
 
             m_CurrentPacket->DrawCommands.clear();
             m_CurrentPacket->DrawCommands.reserve(m_MaxDrawCallsPerFrame);
@@ -6141,6 +6211,10 @@ namespace NorvesLib::Core::Rendering
                                                                           canvasView ? GetCanvasHeight() : m_RenderHeight,
                                                                           resolveCamera,
                                                                           fallbackCamera);
+                if (!m_bWarmupFrameInProgress)
+                {
+                    ApplyTemporalAAPermission(viewportPlan.Camera, m_QualitySettings.TAA.bEnabled);
+                }
                 if (m_bWarmupFrameInProgress)
                 {
                     viewportPlan.DebugMode = DebugViewMode::Normal;
