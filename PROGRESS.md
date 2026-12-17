@@ -16570,3 +16570,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
 - Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
 - U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)
+- U22 拡張の頂点を受ける MeshResources::Register も、登録と通知の例外で自分の行を外してから投げ直す: 着地(直し 1 回)
