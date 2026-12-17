@@ -479,7 +479,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
             else if (bPoseAvailable)
             {
                 const auto world = binding->GetWorldTransform();
-                frame.bPoseAvailable = MakeCombatTransformFromRowVectorBasis(
+                frame.bPoseAvailable = MakeCombatTransform(
                     world.position, world.rotation, frame.CurrentTransform);
             }
             frame.bUsable = bUsable && frame.bPoseAvailable;
@@ -548,7 +548,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 else if (frame.bPoseAvailable)
                 {
                     const auto world = binding->GetWorldTransform();
-                    frame.bPoseAvailable = MakeCombatTransformFromRowVectorBasis(
+                    frame.bPoseAvailable = MakeCombatTransform(
                         world.position, world.rotation, frame.CurrentTransform);
                 }
                 frame.bUsable = frame.bUsable && frame.bPoseAvailable;

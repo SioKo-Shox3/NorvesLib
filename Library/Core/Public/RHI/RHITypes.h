@@ -65,41 +65,52 @@ namespace NorvesLib::RHI
     };
 
     /**
-     * @brief presentation surface の working color space
+     * @brief 提示面の色空間
      */
     enum class PresentationColorSpace : uint8_t
     {
         Unknown,
-        Rec709D65
+        Rec709D65,
+        Rec2020D65
     };
 
     /**
-     * @brief presentation surface の transfer function
+     * @brief 提示面の伝達関数
      */
     enum class PresentationTransfer : uint8_t
     {
         Unknown,
-        SRGB
+        SRGB,
+        Linear, // scRGB の拡張範囲を扱う線形伝達
+        PQ      // SMPTE ST 2084
     };
 
     /**
-     * @brief presentation surface の最小記述子
+     * @brief 提示面の色空間、伝達関数と基準輝度
      */
     struct PresentationSurfaceDesc
     {
         PresentationColorSpace ColorSpace = PresentationColorSpace::Unknown;
         PresentationTransfer Transfer = PresentationTransfer::Unknown;
+        bool bHdr = false;
+        // 符号化前の線形値 1.0 に対応する輝度（nit）。SDR は表示側で決まるため 0 とする。
+        float ReferenceWhiteNits = 0.0f;
     };
 
     /**
-     * @brief swapchain format による sRGB encode の責務
+     * @brief 提示面に書き込む色の符号化経路
      */
     enum class PresentationEncodePath : uint8_t
     {
         Unsupported,
         HardwareSRGB,
-        ShaderOETF
+        ShaderOETF,
+        ScRgbLinear,
+        Hdr10Pq
     };
+
+    inline constexpr float kDefaultPresentationPaperWhiteNits = 203.0f; // ITU-R BT.2408 の基準白
+    inline constexpr float kDefaultPresentationPeakNits = 1000.0f;
 
     inline bool IsPresentationSrgbFormat(Format format)
     {
@@ -111,40 +122,95 @@ namespace NorvesLib::RHI
         return format == Format::R8G8B8A8_UNORM || format == Format::B8G8R8A8_UNORM;
     }
 
-    inline PresentationEncodePath GetPresentationEncodePath(Format format)
-    {
-        if (IsPresentationSrgbFormat(format))
-        {
-            return PresentationEncodePath::HardwareSRGB;
-        }
-        if (IsPresentationUnormFormat(format))
-        {
-            return PresentationEncodePath::ShaderOETF;
-        }
-        return PresentationEncodePath::Unsupported;
-    }
-
+    // エンジンが各形式と組み合わせる提示面を返す。
     inline PresentationSurfaceDesc DescribePresentationSurface(Format format)
     {
-        if (GetPresentationEncodePath(format) == PresentationEncodePath::Unsupported)
+        if (IsPresentationSrgbFormat(format) || IsPresentationUnormFormat(format))
         {
-            return {};
+            return {PresentationColorSpace::Rec709D65, PresentationTransfer::SRGB, false, 0.0f};
         }
-        return {PresentationColorSpace::Rec709D65, PresentationTransfer::SRGB};
+        if (format == Format::R16G16B16A16_FLOAT)
+        {
+            return {PresentationColorSpace::Rec709D65, PresentationTransfer::Linear, true, 80.0f};
+        }
+        if (format == Format::R10G10B10A2_UNORM)
+        {
+            return {PresentationColorSpace::Rec2020D65, PresentationTransfer::PQ, true, 10000.0f};
+        }
+        return {};
+    }
+
+    inline PresentationEncodePath GetPresentationEncodePath(const PresentationSurfaceDesc& surface, Format format)
+    {
+        const PresentationSurfaceDesc expected = DescribePresentationSurface(format);
+        if (surface.ColorSpace != expected.ColorSpace || surface.Transfer != expected.Transfer)
+        {
+            return PresentationEncodePath::Unsupported;
+        }
+
+        switch (surface.Transfer)
+        {
+        case PresentationTransfer::SRGB:
+            return IsPresentationSrgbFormat(format) ? PresentationEncodePath::HardwareSRGB
+                                                    : PresentationEncodePath::ShaderOETF;
+        case PresentationTransfer::Linear:
+            return PresentationEncodePath::ScRgbLinear;
+        case PresentationTransfer::PQ:
+            return PresentationEncodePath::Hdr10Pq;
+        default:
+            return PresentationEncodePath::Unsupported;
+        }
+    }
+
+    inline bool IsSupportedPresentationSurface(const PresentationSurfaceDesc& surface, Format format)
+    {
+        return GetPresentationEncodePath(surface, format) != PresentationEncodePath::Unsupported;
+    }
+
+    // シェーダーに渡す番号は列挙値とは異なる。
+    inline uint32_t GetPresentationShaderEncodePath(PresentationEncodePath path)
+    {
+        switch (path)
+        {
+        case PresentationEncodePath::ShaderOETF:
+            return 1u;
+        case PresentationEncodePath::ScRgbLinear:
+            return 2u;
+        case PresentationEncodePath::Hdr10Pq:
+            return 3u;
+        case PresentationEncodePath::HardwareSRGB:
+        case PresentationEncodePath::Unsupported:
+        default:
+            return 0u;
+        }
     }
 
     /**
-     * @brief blit shader の presentation encode パラメータ
+     * @brief 表示用の blit シェーダーに渡す符号化定数
      *
-     * std140 の 16 byte slot に合わせる。
+     * std140 の先頭 16 バイトに経路、ペーパーホワイト、ピーク輝度とパディングを置き、
+     * 後半 16 バイトは予約領域とする。
      */
     struct PresentationEncodeParams
     {
         uint32_t EncodePath = 0;
+        float PaperWhiteNits = kDefaultPresentationPaperWhiteNits;
+        float PeakNits = kDefaultPresentationPeakNits;
         uint32_t _pad0 = 0;
         uint32_t _pad1 = 0;
         uint32_t _pad2 = 0;
+        uint32_t _pad3 = 0;
+        uint32_t _pad4 = 0;
     };
+    static_assert(sizeof(PresentationEncodeParams) == 32, "提示用の符号化定数は 32 バイトである必要があります");
+
+    inline PresentationEncodeParams MakePresentationEncodeParams(
+        const PresentationSurfaceDesc& surface, Format format,
+        float paperWhiteNits = kDefaultPresentationPaperWhiteNits,
+        float peakNits = kDefaultPresentationPeakNits)
+    {
+        return {GetPresentationShaderEncodePath(GetPresentationEncodePath(surface, format)), paperWhiteNits, peakNits};
+    }
 
     /**
      * @brief テクスチャ次元の種類

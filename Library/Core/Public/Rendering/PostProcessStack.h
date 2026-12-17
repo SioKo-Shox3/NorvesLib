@@ -51,9 +51,10 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief 初期化します
+         * @brief 未初期化のパスを初期化します。繰り返し呼び出せます。
+         * スタックの初期化時は無効なパスも初期化します。以降は未初期化のパスが有効になったときに初期化します。
          * @param context 描画コンテキスト（デバイス参照用）
-         * @return 初期化成功時true
+         * @return 有効なパスの初期化に失敗した場合は false、それ以外は true
          */
         bool Initialize(ViewRenderContext &context);
 

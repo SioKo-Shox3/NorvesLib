@@ -34,6 +34,9 @@ namespace Game::Cutscene
         /// 論理名に結んだ ObjectId を返す。無ければ false を返す。
         [[nodiscard]] bool TryFindActor(const NorvesLib::Core::Container::String& logicalName, uint64_t& outObjectId) const;
 
+        /// outNames を空にしてから、アクターの論理名を登録順に入れる。
+        void CollectActorNames(NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames) const;
+
         /// ホストが終了するまで GameApplicationHandler が保持するアニメーションの借用表を返す。
         [[nodiscard]] CutsceneAnimationBorrows& GetAnimationBorrows();
 

@@ -172,6 +172,7 @@ namespace NorvesLib::Modules::AI::Perception
             VisionTuning Vision;
             bool bResolved = false, bUpdateResolved = false;
             float UpdateHz = 0.0f;
+            float PendingObservationSeconds = 0.0f; ///< 処理中の更新で観測を始めてからの秒数。
             double LastBeginSeconds = 0.0;
             WindDirectionFilter WindFilter;
             Math::Vector3 Wind;

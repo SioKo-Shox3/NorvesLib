@@ -6,6 +6,7 @@
 #include "Container/VariableArray.h"
 #include "Container/PointerTypes.h"
 #include "Debug/DebugConfig.h"
+#include "Engine/DisplaySettings.h"
 #include "Engine/FixedStepSettings.h"
 #include "RHI/RHIDeviceDesc.h"
 #include "Rendering/ShadowMethod.h"
@@ -53,23 +54,31 @@ namespace NorvesLib::Core::Boot
         Container::String WindowTitle = TEXT("NorvesLib Application");
 
         /**
-         * @brief 起動時のクライアント領域の幅（物理 px）。
-         * Per-Monitor V2 では DPI によらず、表示倍率が 100% を超えても指定した幅で描画する。
-         * DPI の異なるモニターへ移動すると、OS が提案した矩形に合わせて幅も変わる。
+         * @brief 起動時の表示設定。モード、クライアント領域の大きさ（物理 px）、モニター、
+         * VSync、フォーカスを失ったときの動作などを指定する。既定は 1280×720 のウィンドウ。
+         * Per-Monitor V2 では DPI によらず、表示倍率が 100% を超えても指定した大きさで描画する。
+         * DPI の異なるモニターへ移動すると、OS が提案した矩形に合わせて大きさも変わる。
+         * 実行中に設定を変更するには Engine::ApplyDisplaySettings を使う。
          */
-        int WindowWidth = 1280;
+        Engine::DisplaySettings Display;
 
         /**
-         * @brief 起動時のクライアント領域の高さ（物理 px）。
-         * Per-Monitor V2 では DPI によらず、表示倍率が 100% を超えても指定した高さで描画する。
-         * DPI の異なるモニターへ移動すると、OS が提案した矩形に合わせて高さも変わる。
-         */
-        int WindowHeight = 720;
-
-        /**
-         * @brief フルスクリーンモード
+         * @brief true の場合、主窓を作る前に起動時の Display.Mode を Borderless に置き換える。
+         * 排他フルスクリーンは使わず、モニター全体を覆う枠なしの窓を作る。
+         * LoadDisplaySettings で保存済みの表示設定を読み込んだ場合は、そのモードを優先する。
+         * 撮影時や --window-size を指定した場合は、ウィンドウ表示に固定する。
          */
         bool bFullscreen = false;
+
+        using DisplaySettingsLoader = void (*)(Engine::DisplaySettings& display);
+
+        /**
+         * @brief 保存された表示設定で display を上書きする関数（任意）。
+         * ユーザーデータの場所が決まった後、主窓を作る前に ApplicationProcessor が 1 回だけ呼ぶ。
+         * 撮影の起動（--capture- で始まる引数がある場合）では呼ばない。
+         * CreateApplicationBootConfig の時点ではユーザーデータの場所が決まっていないため、保存値はここで読む。
+         */
+        DisplaySettingsLoader LoadDisplaySettings = nullptr;
 
         /**
          * @brief ウィンドウを前面に出さず、フォーカスを奪わずに表示する（--window-background。自動の検証の起動用）
@@ -82,11 +91,6 @@ namespace NorvesLib::Core::Boot
         bool bResizable = true;
 
         // ========== エンジン設定 ==========
-
-        /**
-         * @brief 垂直同期（VSync）有効
-         */
-        bool bVSync = true;
 
         /**
          * @brief 画面空間の Canvas（製品の UI の描き先）を起動時に作るか。
@@ -111,9 +115,6 @@ namespace NorvesLib::Core::Boot
 
         // 物理/キャラクターの固定更新。描画FPSとは独立、比較用に60/120を選ぶ。
         uint32_t FixedUpdateRateHz = Engine::DefaultFixedUpdateRateHz;
-
-        // 窓が入力フォーカスを失ったらゲームをポーズする。表示設定（GR118）が入るまでここで指定する。
-        bool bPauseOnFocusLoss = true;
 
         // ゲームが終了を保留した後、この秒数内の再要求で強制終了する。確認を出せない場合の逃げ道で、10 秒は根拠のない仮値。
         float CloseRequestForceExitSeconds = 10.0f;

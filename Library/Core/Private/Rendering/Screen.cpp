@@ -19,7 +19,6 @@ namespace NorvesLib::Core::Rendering
         m_Width = settings.Width;
         m_Height = settings.Height;
         m_bVSyncEnabled = settings.bVSync;
-        m_bFullscreen = settings.bFullscreen;
 
         // SwapChain作成
         if (m_Device && settings.WindowHandle.IsValid())
@@ -79,8 +78,8 @@ namespace NorvesLib::Core::Rendering
         m_Width = width;
         m_Height = height;
 
-        // SwapChainのリサイズ
-        if (m_SwapChain)
+        // 直前の SetVSync で既に窓の大きさになっていれば、スワップチェーンを二度作り直さずに済む。
+        if (m_SwapChain && (m_SwapChain->GetWidth() != width || m_SwapChain->GetHeight() != height))
         {
             m_SwapChain->Resize(width, height);
         }
@@ -176,14 +175,16 @@ namespace NorvesLib::Core::Rendering
 
     void Screen::SetVSync(bool bEnabled)
     {
-        m_bVSyncEnabled = bEnabled;
-        // TODO: SwapChainに反映
-    }
+        if (m_bVSyncEnabled == bEnabled)
+        {
+            return;
+        }
 
-    void Screen::SetFullscreen(bool bEnabled)
-    {
-        m_bFullscreen = bEnabled;
-        // TODO: SwapChainに反映
+        m_bVSyncEnabled = bEnabled;
+        if (m_SwapChain)
+        {
+            m_SwapChain->SetVSync(bEnabled);
+        }
     }
 
 } // namespace NorvesLib::Core::Rendering

@@ -122,6 +122,11 @@ namespace NorvesLib::Modules::Cinematic
         return m_Timeline;
     }
 
+    uint64_t TimelineEditModel::GetRevision() const
+    {
+        return m_Revision;
+    }
+
     void TimelineEditModel::ResetDocument(Timeline timeline)
     {
         m_Timeline = std::move(timeline);
@@ -340,6 +345,44 @@ namespace NorvesLib::Modules::Cinematic
             }
         });
         return bFound;
+    }
+
+    bool TimelineEditModel::TryGetKeyInfo(const TimelineKeyRef& key, TimelineKeyInfo& outInfo) const
+    {
+        bool bFound = false;
+        TimelineEditInternal::VisitChannel(m_Timeline, key.Channel, [&](const auto& channel)
+        {
+            const auto index = TimelineEditInternal::FindKeyIndex(channel, key.Tick);
+            if (index < 0)
+            {
+                return;
+            }
+            const auto& source = channel.Keys[index];
+            bFound = TimelineEditInternal::ToKeyValue(source.Value, outInfo.Value);
+            outInfo.Interp = source.Interp;
+            outInfo.Ease = source.Ease;
+            outInfo.TangentIn = source.TangentIn;
+            outInfo.TangentOut = source.TangentOut;
+        });
+        return bFound;
+    }
+
+    void TimelineEditModel::CollectKeyTicks(const TimelineChannelRef& channel, Container::VariableArray<TimelineTick>& outTicks) const
+    {
+        outTicks.clear();
+        TimelineEditInternal::VisitChannel(m_Timeline, channel, [&](const auto& source)
+        {
+            outTicks.reserve(source.Keys.size());
+            for (const auto& key : source.Keys)
+            {
+                outTicks.push_back(key.Tick);
+            }
+        });
+        // ResetDocument で未整列の文書を受け取った場合も、出力だけを昇順にする。
+        if (!std::is_sorted(outTicks.begin(), outTicks.end()))
+        {
+            std::sort(outTicks.begin(), outTicks.end());
+        }
     }
 
     void TimelineEditModel::SelectKey(const TimelineKeyRef& key, bool bAdditive)
