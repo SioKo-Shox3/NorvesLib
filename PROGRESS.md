@@ -17250,3 +17250,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 資産 1 本を新しい版に差し替え、状態を引き継ぐ: 着地(直し 0 回)
 - U7 確認ビューアの資産の数と GPU の資源の数をログに出す: 着地(直し 0 回)
 - U13 再読み込みの進行（U9 と同じ差分を今の実行枠で当て直す）: 着地(直し 0 回)
+- U10 モードへの組み込みと ImGui の表示: 着地(直し 0 回)
