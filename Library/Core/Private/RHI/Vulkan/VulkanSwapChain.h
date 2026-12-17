@@ -111,7 +111,7 @@ namespace NorvesLib::RHI::Vulkan
 
         /**
          * @brief VSync の設定が変わったときにスワップチェーンを作り直す。
-         * 最小化中は復帰時の Resize で設定を反映する。
+         * 最小化中は保留し、復帰後の最初の BeginFrame の作り直しで反映する。
          * @param bEnabled 垂直同期を有効にする場合は true
          */
         void SetVSync(bool bEnabled) override;
@@ -202,16 +202,24 @@ namespace NorvesLib::RHI::Vulkan
         // 作成時に 1 回決め、スワップチェーンの寿命の間は変えない。
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
+        // 最小化でサーフェスの大きさが 0 の間、作り直しを保留している印。
+        // 保留中の VSync は m_desc.vsync に残り、復帰時の作り直しで反映する。
+        bool m_bRecreatePending = false;
 
         // 初期化メソッド
         void CreateSurface();
-        void CreateSwapChain();
+        /// @brief スワップチェーンを作成する。幅か高さが 0 で作成を保留した場合は false を返す。
+        bool CreateSwapChain();
         void CreateImageViews();
         void CreateSyncObjects();
         /// @brief スワップチェーンの画像の数だけ描画の完了のセマフォを作る（作成と Resize で呼ぶ）
         void CreateRenderFinishedSemaphores();
 
         // スワップチェーン関連ヘルパー
+        /// @brief サーフェスが報告する幅か高さが 0 かどうかを調べる。
+        bool IsSurfaceExtentZero();
+        /// @brief スワップチェーンと画像ごとの資源を作り直す。保留した場合は false を返す。
+        bool RecreateSwapChain();
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）
         void CleanupSwapChain();
         /// @brief slot の提出に含めたコマンドリストへ、その slot の提出番号までの完了を通知して忘れる

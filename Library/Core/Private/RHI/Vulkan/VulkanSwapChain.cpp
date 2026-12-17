@@ -139,9 +139,16 @@ namespace NorvesLib::RHI::Vulkan
     {
         NORVES_LOG_INFO("VulkanSwapChain", "FRAMES_IN_FLIGHT count=%u max=%u", m_framesInFlight, MAX_FRAMES_IN_FLIGHT);
         CreateSurface();
-        CreateSwapChain();
-        CreateImageViews();
-        CreateRenderFinishedSemaphores();
+        if (CreateSwapChain())
+        {
+            CreateImageViews();
+            CreateRenderFinishedSemaphores();
+        }
+        else
+        {
+            m_bRecreatePending = true;
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作成を保留します");
+        }
         CreateSyncObjects();
 
         // RHI の資源の破棄を、このスワップチェーンの提出の完了まで遅らせる（通し番号を device へ渡す）
@@ -213,19 +220,40 @@ namespace NorvesLib::RHI::Vulkan
             return; // ウィンドウが最小化されている場合は何もしない
         }
 
-        // デバイスがアイドル状態になるまで待機
-        m_device->WaitIdle();
-
-        // 新しいサイズを保存
         m_width = width;
         m_height = height;
 
-        // スワップチェーンを再作成（画像の数が変わりうるので、描画の完了のセマフォも作り直す）
+        // 最小化中も要求されたサイズは残るため、破棄の前にサーフェスの実際の大きさを確認する。
+        const bool bWasPending = m_bRecreatePending;
+        if (IsSurfaceExtentZero())
+        {
+            m_bRecreatePending = true;
+        }
+        else
+        {
+            RecreateSwapChain();
+        }
+        if (!bWasPending && m_bRecreatePending)
+        {
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+        }
+    }
+
+    bool VulkanSwapChain::RecreateSwapChain()
+    {
+        m_device->WaitIdle();
         CleanupSwapChain();
-        CreateSwapChain();
+        if (!CreateSwapChain())
+        {
+            m_bRecreatePending = true;
+            return false;
+        }
+
         CreateImageViews();
         CreateRenderFinishedSemaphores();
         m_bPresentationDirty = true;
+        m_bRecreatePending = false;
+        return true;
     }
 
     void VulkanSwapChain::SetVSync(bool bEnabled)
@@ -256,6 +284,21 @@ namespace NorvesLib::RHI::Vulkan
     // フレーム開始（フェンス待機＋イメージ取得）
     SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
     {
+        if (m_bRecreatePending)
+        {
+            if (IsSurfaceExtentZero())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+            if (!RecreateSwapChain())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの大きさが戻ったため、スワップチェーンを作り直しました");
+            return SwapChainBeginFrameStatus::OutOfDate;
+        }
+
         const bool bHasFrameSync =
             m_currentFrame < m_inFlightFences.size() &&
             m_currentFrame < m_imageAvailableSemaphores.size() &&
@@ -554,7 +597,7 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     // スワップチェーンの作成
-    void VulkanSwapChain::CreateSwapChain()
+    bool VulkanSwapChain::CreateSwapChain()
     {
         // サーフェスのケイパビリティを取得
         auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
@@ -577,12 +620,17 @@ namespace NorvesLib::RHI::Vulkan
         vk::SurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat();
         m_vkFormat = surfaceFormat.format;
         m_colorSpace = surfaceFormat.colorSpace;
+        m_format = FromVkFormat(m_vkFormat);
 
         // プレゼントモードを選択
         m_presentMode = ChoosePresentMode();
 
-        // スワップチェーンの範囲を決定
+        // 作り直しの判断後に最小化されることもあるため、作成に使う幅と高さも確認する。
         vk::Extent2D extent = ChooseSwapExtent();
+        if (extent.width == 0 || extent.height == 0)
+        {
+            return false;
+        }
 
         // 画像の最小数（ダブルバッファリング + 1）
         uint32_t imageCount = GetMinImageCount();
@@ -635,17 +683,16 @@ namespace NorvesLib::RHI::Vulkan
         }
         // std::vectorからVariableArrayへコピー
         const auto &images = imagesResult.value;
-        m_swapChainImages.clear();
         m_swapChainImages.reserve(images.size());
         for (const auto &image : images)
         {
             m_swapChainImages.push_back(image);
         }
 
-        // サイズとフォーマットを保存
+        // 作成したスワップチェーンのサイズを保存
         m_width = extent.width;
         m_height = extent.height;
-        m_format = FromVkFormat(m_vkFormat);
+        return true;
     }
 
     // イメージビューの作成
@@ -709,8 +756,9 @@ namespace NorvesLib::RHI::Vulkan
     // スワップチェーンのクリーンアップ
     void VulkanSwapChain::CleanupSwapChain()
     {
-        // バックバッファテクスチャをクリア
+        // 作り直しが保留になった場合も、破棄した画像をバックバッファの数に含めない。
         m_backBufferTextures.clear();
+        m_swapChainImages.clear();
         m_bPresentationDirty = false;
 
         // 画像ごとの描画の完了のセマフォを破棄（呼び出し側の WaitIdle で present の待ちも終わっている）
@@ -795,6 +843,18 @@ namespace NorvesLib::RHI::Vulkan
 
         return ToVkPresentMode(RHI::Detail::SelectPresentMode(
             availableModes.data(), static_cast<uint32_t>(availableModes.size()), m_desc.vsync));
+    }
+
+    bool VulkanSwapChain::IsSurfaceExtentZero()
+    {
+        auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
+        if (capabilitiesResult.result != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("サーフェスケーパビリティの取得に失敗しました");
+        }
+
+        const vk::Extent2D extent = capabilitiesResult.value.currentExtent;
+        return extent.width != UINT32_MAX && (extent.width == 0 || extent.height == 0);
     }
 
     // スワップチェーンの範囲の選択
