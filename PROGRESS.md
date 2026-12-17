@@ -17575,3 +17575,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR118-VSYNC-SCALE-P1 Next: なし。
 - G19-GR118-VSYNC-SCALE-P1 Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは、どのシーンでも窓を最小化してから戻すこと、最小化中に表示の設定で VSync を切り替えてから戻すこと(落ちずに戻り、VSync の新しい値が効いていればよい)。
 - U2 保留中は要求の保存だけにし、作られた画像の寸法と要求された寸法を分けて持つ（差し戻しの直し）: 着地(直し 1 回)
+- G19-GR118-VSYNC-SCALE-P1 Done(差し戻しの直し): 作成済みの画像の寸法(`m_width`/`m_height`)と、最後に要求された寸法を分けて持つ。保留中の `Resize`・`SetVSync` と、取得・表示の OutOfDate は要求を残すだけで、作り直しと保留の解除は復帰後の最初の `BeginFrame` でだけ行う(そのフレームは `OutOfDate` を返す)。保留中の `GetWidth`/`GetHeight` は今ある画像の寸法のまま。幅か高さが 0 の `Resize` は寸法を上書きせず、サーフェスの実寸が 0 なら保留にする。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: アプリの起動の確かめは回さない決まり。人が見るなら、窓を最小化したまま表示の設定で VSync と窓の大きさを替え、戻したときに落ちず、新しい大きさと VSync で描かれることを見る。
