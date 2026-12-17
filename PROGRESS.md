@@ -18046,3 +18046,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(評価待ち)。
 - Notes: 見た目・起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で `PlayCutscene` を 65 回以上(フレームをまたいで)呼び、次のフレームからハンドルの `IsFinished` が true・`IsPlaying` が false になり、`request_full` の警告が出ないことを見る。既知の限界: 毎フレーム PostUpdate の時点で遷移の待ち行列に要求が残り続ける場合は終える時期が遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
 - U2 遷移の処理を経ても開始待ちのままの要求を、待ち行列が空にならなくても LateTick で Aborted にする: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 2）
+- Done: 評価の差し戻しを直した。毎フレーム `PlayCutscene` を呼ぶと PostUpdate の時点で遷移の待ち行列が空にならず、生成に失敗した枠が残っていた。PostUpdate の Tick で待ち行列が残っていれば、その時点の開始待ちの枠に印を付け(`MarkPendingRequests`)、モジュールの LateTick で印が付いたまま開始待ちの枠だけを世代を変えずに Aborted で終える(`AbortMarkedPendingRequests`)。LateTick はワールドが進むフレームだけ走り、そのフレームでは先に PreSimulation 段で遷移の待ち行列がすべて処理されているので、まだ待ち行列にある要求を早く終えることはない。待ち行列が空のときの一括処理は残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、スクリプトの Tick から毎フレーム `PlayCutscene` を呼び、65 件目以降も `request_full` の警告が出ず、各ハンドルが次のワールドが進むフレームから `IsFinished` が true・`IsPlaying` が false になることを見る。既知の限界: ワールドが止まっている間(ポーズ中)に毎フレーム要求し続けると、待ち行列が空にならない限り終える時期は再開まで遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
