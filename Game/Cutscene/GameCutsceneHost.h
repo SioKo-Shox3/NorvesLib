@@ -52,6 +52,7 @@ namespace Game::Cutscene
                               NorvesLib::Modules::Cinematic::CutsceneBodyType bodyType) override;
         void ApplyActorFrame(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
                              const NorvesLib::Modules::Cinematic::EvaluatedActor& frame) override;
+        void OnActorFramesWritten() override;
         void RestoreActorState(NorvesLib::Modules::Cinematic::CutsceneActorHandle actor,
                                const NorvesLib::Modules::Cinematic::CutsceneActorState& state,
                                NorvesLib::Modules::Cinematic::CutsceneRestoreMask mask) override;
