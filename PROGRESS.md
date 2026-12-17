@@ -17538,3 +17538,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
 - U1 perf-trace の秒数の切り詰めをログと警告に出し、perf-timeline の不明値の警告に実際の状態を出す: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P1 Done: `--perf-trace` の成功ログの秒数を 60 秒の上限で切り詰めた値にし、60 秒を超える指定には起動時に切り詰めの警告を 1 回出す。`--perf-timeline` の値が分からないときの警告に、その時点の有効・無効を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P1 Notes: ログの文面はアプリを起動して見ていない(起動の確かめは回さない決まり)。人が見るなら `--perf-trace=run.json:90` と `--perf-timeline=off --perf-timeline=invalid` で起動し、ログの Trace の行を見る。
