@@ -11318,7 +11318,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR109-TIMELINE-TRACE
 
 ## G19-GR109-TIMELINE-TRACE-P2: 統計の画面で同じ秒に 2 回書き出しても、前の Chrome trace を上書きしない
-- status: done
+- status: doing
 - done-when:
   1. `EngineStatsImGuiView::ExportRecentTimeline` が書き出し先を決めるとき、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば、別の名前にする。たとえば `-2`、`-3` のような番号を付け足すか、ミリ秒を足す。同じ秒に 2 回押しても、1 回目の JSON は残る。今は名前が秒までの時刻だけなので、`ChromeTraceWriter` の `WriteTextFile` が `std::ios::trunc` で上書きする。
   2. 画面とログに出すパスは、実際に書いたファイルの名前にする。
