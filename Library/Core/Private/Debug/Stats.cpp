@@ -409,6 +409,27 @@ namespace NorvesLib::Debug
 #endif
     }
 
+    void StatsManager::SetFixedStepDroppedStepsTotal(uint64_t total)
+    {
+#if NORVES_ENABLE_STATS
+        if (!IsTraceActive())
+        {
+            (void)total;
+            return;
+        }
+
+        NorvesLib::Thread::ScopedLock lock(m_Mutex);
+        if (!IsTraceActive())
+        {
+            return;
+        }
+
+        m_RenderingStats.FixedStepDroppedStepsTotal = total;
+#else
+        (void)total;
+#endif
+    }
+
     void StatsManager::SetRenderPrepareTimeMs(float timeMs)
     {
 #if NORVES_ENABLE_STATS
@@ -514,7 +535,10 @@ namespace NorvesLib::Debug
             return;
         }
 
+        // 累計はゲームスレッドが SetFixedStepDroppedStepsTotal で書くので、描画側の統計で上書きしない。
+        const uint64_t fixedStepDroppedStepsTotal = m_RenderingStats.FixedStepDroppedStepsTotal;
         m_RenderingStats = stats;
+        m_RenderingStats.FixedStepDroppedStepsTotal = fixedStepDroppedStepsTotal;
         m_FrameProfile.DrawCalls = stats.DrawCalls;
         m_FrameProfile.TrianglesRendered = stats.TrianglesRendered;
         m_FrameProfile.VisibleObjects = stats.VisibleObjects;

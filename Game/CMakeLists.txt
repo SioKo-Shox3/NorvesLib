@@ -32,6 +32,7 @@ target_link_libraries(NorvesGameSources
     INTERFACE
         Core
         NorvesModule_Audio
+        NorvesModule_Store
         NorvesModule_Cinematic
         # モジュールシステム第1段1C-ii: 描画ダミーモジュール lib。--dummy-overlay 時に
         # GameApplicationHandler が RegisterDummyRenderModule を明示参照するため、
@@ -49,15 +50,9 @@ target_link_libraries(NorvesGameSources
         # RHI # TODO: RHIモジュールはリファクタリング中のため一時的に無効化
 )
 target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_AUDIO)
+target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_STORE)
 
-# 既定のテクスチャの asset root。CookAssets 対象が build/CookedAssets/ へクック済みを焼く。
-# 無い間は従来どおり Assets/ のばらの元画像を読む。--texture-asset-root で上書きできる。
-string(REPLACE "\\" "/" NORVES_COOKED_ASSET_DIR "${CMAKE_BINARY_DIR}/CookedAssets")
-string(REPLACE "\\" "/" NORVES_SOURCE_ASSET_DIR "${CMAKE_SOURCE_DIR}/Assets")
-target_compile_definitions(NorvesGameSources INTERFACE
-    NORVES_COOKED_ASSET_DIR="${NORVES_COOKED_ASSET_DIR}"
-    NORVES_SOURCE_ASSET_DIR="${NORVES_SOURCE_ASSET_DIR}"
-)
+# 資産・cook の出力の場所は GEngine の RuntimePaths から実行時に決め、Game にはソースツリーのパスを焼かない。
 
 # Bridge SDK は NORVES_BRIDGE_SDK_DIR が指定された構成だけで組み込む。
 #

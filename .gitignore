@@ -44,6 +44,8 @@
 /bin/
 /lib/
 /*.dir/
+# Scripts/ArchiveReleaseSymbols.ps1 が保管する Release の exe と PDB(git に入れない)
+/symbols/
 
 # CMakeの一時ファイル
 CMakeFiles/
@@ -52,6 +54,7 @@ cmake_install.cmake
 CTestTestfile.cmake
 *.cmake
 !CMakeLists.txt
+!/cmake/*.cmake
 Makefile
 
 # VisualStudioの一時ファイル

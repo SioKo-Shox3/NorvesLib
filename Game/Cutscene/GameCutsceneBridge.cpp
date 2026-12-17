@@ -56,6 +56,16 @@ namespace Game::Cutscene
         return true;
     }
 
+    void GameCutsceneBridge::CollectActorNames(NorvesLib::Core::Container::VariableArray<String>& outNames) const
+    {
+        outNames.clear();
+        outNames.reserve(m_Actors.size());
+        for (const auto& actor : m_Actors)
+        {
+            outNames.push_back(actor.LogicalName);
+        }
+    }
+
     void GameCutsceneBridge::SetEventHandler(EventHandler handler)
     {
         m_EventHandler = std::move(handler);
@@ -101,4 +111,16 @@ namespace Game::Cutscene
         return std::isfinite(m_SkipAtSeconds) && m_SkipAtSeconds >= 0.0 &&
                std::isfinite(elapsedSeconds) && elapsedSeconds >= m_SkipAtSeconds;
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    CutsceneSequenceDriver& GameCutsceneBridge::GetSequenceDriver()
+    {
+        return m_SequenceDriver;
+    }
+
+    const CutsceneSequenceDriver& GameCutsceneBridge::GetSequenceDriver() const
+    {
+        return m_SequenceDriver;
+    }
+#endif
 } // namespace Game::Cutscene

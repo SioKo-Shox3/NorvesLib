@@ -4,8 +4,13 @@
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Delegate/Delegate.h"
 #include <cstdint>
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "CutsceneSequenceDriver.h"
+#endif
 
 namespace Game::Cutscene
 {
@@ -26,6 +31,9 @@ namespace Game::Cutscene
         void ClearActors();
         /// 論理名に結んだ ObjectId を返す。無ければ false を返す。
         [[nodiscard]] bool TryFindActor(const NorvesLib::Core::Container::String& logicalName, uint64_t& outObjectId) const;
+
+        /// outNames を空にしてから、アクターの論理名を登録順に入れる。
+        void CollectActorNames(NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames) const;
 
         /// event の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEventHandler(EventHandler handler);
@@ -48,6 +56,12 @@ namespace Game::Cutscene
         /// 経過時間が設定した秒以上なら true を返す。設定や経過時間が非有限なら false を返す。
         [[nodiscard]] bool ShouldSkip(double elapsedSeconds) const;
 
+#if NORVES_BUILD_DEVELOPMENT
+        /// 開発ビルドで連番を書き出すドライバーを返す。GameApplicationHandler が起動引数で設定する。
+        [[nodiscard]] CutsceneSequenceDriver& GetSequenceDriver();
+        [[nodiscard]] const CutsceneSequenceDriver& GetSequenceDriver() const;
+#endif
+
     private:
         struct ActorRegistration
         {
@@ -60,5 +74,8 @@ namespace Game::Cutscene
         EndHandler m_EndHandler;
         PauseHandler m_PauseHandler;
         double m_SkipAtSeconds = -1.0;
+#if NORVES_BUILD_DEVELOPMENT
+        CutsceneSequenceDriver m_SequenceDriver;
+#endif
     };
 } // namespace Game::Cutscene

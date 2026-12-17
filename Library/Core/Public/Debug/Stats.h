@@ -166,6 +166,10 @@ namespace NorvesLib::Debug
         uint64_t FrameNumber = 0;
         float DeltaTime = 0.0f;
         float FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+        // 固定ステップの取りこぼしの累計。SetFixedStepDroppedStepsTotal で書き、UpdateRenderingStats では値を保つ。
+        uint64_t FixedStepDroppedStepsTotal = 0;
+#endif
 
         // 描画統計
         uint32_t DrawCalls = 0;
@@ -195,6 +199,9 @@ namespace NorvesLib::Debug
             FrameNumber = 0;
             DeltaTime = 0.0f;
             FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+            FixedStepDroppedStepsTotal = 0;
+#endif
             DrawCalls = 0;
             TrianglesRendered = 0;
             VisibleObjects = 0;
@@ -330,6 +337,8 @@ namespace NorvesLib::Debug
          */
         void RecordGPUScope(uint64_t frameNumber, const char* name, float durationMs);
         void SetGameThreadTimeMs(float timeMs);
+        /// 固定ステップの取りこぼしの累計を書き込む。ゲームスレッドから呼ぶ。
+        void SetFixedStepDroppedStepsTotal(uint64_t total);
         void SetRenderPrepareTimeMs(float timeMs);
         void SetRenderThreadTimeMs(float timeMs);
         void SetRenderFrameTimeMs(float timeMs);

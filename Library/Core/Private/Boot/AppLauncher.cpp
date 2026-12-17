@@ -4,9 +4,13 @@
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
 #include "Debug/ChromeTraceWriter.h"
+#include "Diagnostics/BuildInfo.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/PlatformProcess.h"
+#include "Platform/RuntimePaths.h"
 #include "Platform/PlatformConsole.h"
 #include "Platform/PlatformDialog.h"
 #include "Container/Containers.h"
@@ -257,6 +261,76 @@ namespace
     }
 
     /**
+     * @brief 実行ファイルの名前から拡張子を除いた部分を返す（Game.exe なら Game）。取れなければ NorvesLib。
+     */
+    NorvesLib::Core::Container::String GetApplicationName()
+    {
+        const NorvesLib::Core::Container::String executablePath = NorvesLib::Core::Platform::GetExecutablePath();
+        size_t start = 0;
+        for (size_t index = 0; index < executablePath.size(); ++index)
+        {
+            if (executablePath[index] == '\\' || executablePath[index] == '/')
+            {
+                start = index + 1;
+            }
+        }
+        size_t end = executablePath.size();
+        for (size_t index = start; index < executablePath.size(); ++index)
+        {
+            if (executablePath[index] == '.')
+            {
+                end = index;
+            }
+        }
+        if (end <= start)
+        {
+            return NorvesLib::Core::Container::String("NorvesLib");
+        }
+        return executablePath.Substring(start, end - start);
+    }
+
+    /**
+     * @brief 起動引数・環境変数・実行ファイルのディレクトリから実行時の場所を決め、GEngine に入れてログに残す。
+     */
+    void ResolveRuntimePaths(const NorvesLib::Core::Boot::BootConfig& config)
+    {
+        namespace Platform = NorvesLib::Core::Platform;
+        const NorvesLib::Core::Container::String appName = GetApplicationName();
+        const Platform::RuntimePathInputs inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
+        const Platform::RuntimePaths paths = Platform::RuntimePaths::Resolve(inputs);
+
+        // 引数・環境変数で渡された場所は無いことがあるので作っておく。
+        if (!paths.GetUserDataDirectory().empty())
+        {
+            const Platform::FileOperationResult created = Platform::CreateDirectories(paths.GetUserDataDirectory());
+            if (!created.bSuccess)
+            {
+                NORVES_LOG_WARNING("AppLauncher", "ユーザーデータのディレクトリを作れません: path=%s error=%lu",
+                                   paths.GetUserDataDirectory().c_str(), static_cast<unsigned long>(created.NativeError));
+            }
+        }
+
+        NorvesLib::Core::GEngine.SetRuntimePaths(paths);
+
+        NORVES_LOG_INFO("AppLauncher",
+                        "RUNTIME_PATHS asset_root=\"%s\" asset_source=%s shader_root=\"%s\" shader_source=%s "
+                        "cooked_root=\"%s\" cooked_manifest=\"%s\" cooked_source=%s user_data=\"%s\" user_data_source=%s",
+                        paths.GetAssetRoot().c_str(), Platform::ToString(paths.GetAssetRootSource()),
+                        paths.GetShaderRoot().c_str(), Platform::ToString(paths.GetShaderRootSource()),
+                        paths.GetCookedAssetRoot().c_str(), paths.GetCookedManifestPath().c_str(),
+                        Platform::ToString(paths.GetCookedAssetRootSource()),
+                        paths.GetUserDataDirectory().c_str(), Platform::ToString(paths.GetUserDataDirectorySource()));
+        if (paths.GetAssetRoot().empty())
+        {
+            NORVES_LOG_WARNING("AppLauncher", "資産のルートが決まりません。--asset-root か実行ファイルの隣の Assets が要ります。");
+        }
+        if (paths.GetShaderRoot().empty())
+        {
+            NORVES_LOG_WARNING("AppLauncher", "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります。");
+        }
+    }
+
+    /**
      * @brief プラットフォーム終了処理（内部ヘルパ）
      *
      * @param config 起動設定
@@ -306,6 +380,50 @@ namespace NorvesLib::Core::Boot
         if (effectiveConfig.ConfigureFromArguments)
         {
             effectiveConfig.ConfigureFromArguments(effectiveConfig);
+        }
+
+        // 資産・シェーダー・ユーザーデータの場所を、描画・資産の初期化より前に決める。
+        ResolveRuntimePaths(effectiveConfig);
+
+        if (effectiveConfig.PreflightCheck)
+        {
+            const PreflightOutcome outcome = effectiveConfig.PreflightCheck(effectiveConfig);
+            switch (outcome.Result)
+            {
+            case PreflightResult::Continue:
+                NORVES_LOG_INFO("AppLauncher", "PREFLIGHT result=continue");
+                break;
+
+            case PreflightResult::ExitSuccess:
+                NORVES_LOG_INFO("AppLauncher", "PREFLIGHT result=exit_success");
+                ShutdownPlatform(config);
+                return 0;
+
+            case PreflightResult::Fail:
+            {
+                const bool suppressDialog = ShouldSuppressFatalErrorDialog(config);
+                NORVES_LOG_ERROR("AppLauncher", "PREFLIGHT result=fail reason=\"%s\" dialog=%s log=\"%s\"",
+                                 outcome.Reason.c_str(), suppressDialog ? "suppressed" : "shown", logFullPath.c_str());
+
+                if (!suppressDialog)
+                {
+                    Container::String message = outcome.Reason;
+                    if (message.empty())
+                    {
+                        message = reinterpret_cast<const char*>(u8"起動の前の確かめに失敗しました。");
+                    }
+                    if (!logFullPath.empty())
+                    {
+                        message += reinterpret_cast<const char*>(u8"\nログ: ");
+                        message += logFullPath;
+                    }
+                    Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
+                }
+
+                ShutdownPlatform(config);
+                return 1;
+            }
+            }
         }
 
         // ApplicationProcessor を使用
@@ -406,6 +524,19 @@ namespace NorvesLib::Core::Boot
         {
             return -1;
         }
+
+#if NORVES_BUILD_DEVELOPMENT
+        // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
+        {
+            const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
+            NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
+                            Diagnostics::GetBuildIdString(),
+                            buildInfo.GitHash,
+                            buildInfo.bDirty ? 1 : 0,
+                            buildInfo.GitTime,
+                            buildInfo.Config);
+        }
+#endif
 
 #if NORVES_ENABLE_STATS
         TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);

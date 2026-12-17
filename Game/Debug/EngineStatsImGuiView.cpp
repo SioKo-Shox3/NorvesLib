@@ -14,6 +14,13 @@
 
 #include "imgui.h"
 
+#if NORVES_ENABLE_STATS
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <utility>
+#endif
+
 namespace Game::Debug
 {
 
@@ -90,6 +97,10 @@ namespace Game::Debug
 
         if (!bWindowVisible)
         {
+#if NORVES_ENABLE_STATS
+            // 窓が見えない間は名前の一覧を集めない
+            m_pRenderingCoordinator->SetDebugOverlayTextureNamesRequested(false);
+#endif
             ImGui::End();
             return;
         }
@@ -209,12 +220,73 @@ namespace Game::Debug
             }
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        DrawShaderReloadSection();
+#endif
 #if NORVES_ENABLE_STATS
         DrawTimelineSection();
+        DrawDebugOverlaySection();
 #endif
 
         ImGui::End();
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void EngineStatsImGuiView::DrawShaderReloadSection()
+    {
+        if (!ImGui::CollapsingHeader("シェーダー"))
+        {
+            return;
+        }
+
+        NorvesLib::Core::Rendering::ShaderReloadReport report;
+        const bool bHasReport = m_pRenderingCoordinator->GetLastShaderReloadReport(report);
+        if (ImGui::Button("シェーダーを再読み込み (F11)"))
+        {
+            // この要求の番号を覚え、結果の番号がそれ以上になったときだけ待ち表示を消す。
+            m_RequestedShaderReloadSerial = m_pRenderingCoordinator->RequestShaderReload();
+            m_bShaderReloadPending = true;
+        }
+        else if (m_bShaderReloadPending && bHasReport && report.Serial >= m_RequestedShaderReloadSerial)
+        {
+            m_bShaderReloadPending = false;
+        }
+
+        if (m_bShaderReloadPending)
+        {
+            ImGui::TextUnformatted("再読み込みを待っています");
+        }
+        else if (!bHasReport)
+        {
+            ImGui::TextUnformatted("まだ再読み込みしていません");
+        }
+
+        if (!bHasReport)
+        {
+            return;
+        }
+
+        ImGui::Text("世代 %llu  変更 %u 件  差し替え %u 件  失敗 %u 件",
+                    static_cast<unsigned long long>(report.Generation),
+                    report.ChangedCount, report.RebuiltCount, report.FailedCount);
+
+        ImGui::PushTextWrapPos(0.0f);
+        for (const auto& failure : report.Failures)
+        {
+            ImGui::TextUnformatted(failure.Filename.c_str());
+            ImGui::TextUnformatted(failure.ErrorMessage.c_str());
+        }
+        if (!report.RestartRequiredPasses.empty())
+        {
+            ImGui::TextUnformatted("次のパスは再起動するまで前のシェーダーで描きます");
+            for (const auto& passName : report.RestartRequiredPasses)
+            {
+                ImGui::TextUnformatted(passName.c_str());
+            }
+        }
+        ImGui::PopTextWrapPos();
+    }
+#endif
 
 #if NORVES_ENABLE_STATS
     void EngineStatsImGuiView::DrawTimelineSection()
@@ -280,6 +352,97 @@ namespace Game::Debug
         }
         m_LastPerfTraceMessage = NorvesLib::Core::Container::String(message);
     }
+
+    void EngineStatsImGuiView::DrawDebugOverlaySection()
+    {
+        using NorvesLib::Core::Rendering::DebugOverlayMode;
+        using NorvesLib::Core::Rendering::DebugOverlaySelection;
+
+        const bool bOpen = ImGui::CollapsingHeader("デバッグ表示");
+        // 名前の一覧は、この欄を開いている間だけ RenderThread に集めさせる
+        m_pRenderingCoordinator->SetDebugOverlayTextureNamesRequested(bOpen);
+        if (!bOpen)
+        {
+            return;
+        }
+
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> latestNames;
+        const uint64_t namesFrame = m_pRenderingCoordinator->CopyDebugOverlayTextureNames(latestNames);
+        if (namesFrame != m_DebugOverlayTextureNamesFrame)
+        {
+            std::sort(latestNames.begin(), latestNames.end(),
+                      [](const NorvesLib::Core::Container::String& lhs, const NorvesLib::Core::Container::String& rhs) {
+                          return std::strcmp(lhs.c_str(), rhs.c_str()) < 0;
+                      });
+            m_DebugOverlayTextureNames = std::move(latestNames);
+            m_DebugOverlayTextureNamesFrame = namesFrame;
+        }
+
+        DebugOverlaySelection selection = m_pRenderingCoordinator->GetDebugOverlaySelection();
+        bool bChanged = false;
+
+        const char* const noneLabel = "（なし）";
+        if (ImGui::BeginCombo("テクスチャ", selection.IsActive() ? selection.Name.c_str() : noneLabel))
+        {
+            if (ImGui::Selectable(noneLabel, !selection.IsActive()))
+            {
+                selection.Name.clear();
+                bChanged = true;
+            }
+            for (const NorvesLib::Core::Container::String& name : m_DebugOverlayTextureNames)
+            {
+                const bool bSelected = selection.Name == name;
+                if (ImGui::Selectable(name.c_str(), bSelected))
+                {
+                    selection.Name = name;
+                    bChanged = true;
+                }
+                if (bSelected)
+                {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+
+        // 表示名の順序は DebugOverlayMode の値と起動引数の rgb、heat、vector に対応する。
+        const char* const modeLabels[] = {"色", "ヒートマップ", "ベクトルの色相"};
+        int mode = static_cast<int>(selection.Mode);
+        if (ImGui::Combo("形", &mode, modeLabels, 3))
+        {
+            selection.Mode = static_cast<DebugOverlayMode>(mode);
+            bChanged = true;
+        }
+
+        float range[2] = {selection.RangeMin, selection.RangeMax};
+        if (ImGui::InputFloat2("範囲（最小・最大）", range, "%.4g"))
+        {
+            // 最小 < 最大の有限の値だけを採る（入力の途中の不正な値は採らない）
+            if (std::isfinite(range[0]) && std::isfinite(range[1]) && range[0] < range[1])
+            {
+                selection.RangeMin = range[0];
+                selection.RangeMax = range[1];
+                bChanged = true;
+            }
+        }
+
+        if (bChanged)
+        {
+            m_pRenderingCoordinator->SetDebugOverlaySelection(selection);
+        }
+
+        if (namesFrame == 0)
+        {
+            ImGui::TextUnformatted("名前の一覧を待っている（描画のグラフが次のフレームに集める）");
+        }
+        else
+        {
+            ImGui::Text("フレーム %llu の名前つきテクスチャ: %u 個",
+                        static_cast<unsigned long long>(namesFrame),
+                        static_cast<unsigned int>(m_DebugOverlayTextureNames.size()));
+        }
+        ImGui::TextUnformatted("デバッグ表示より前に宣言されたパス（遅延描画では Upscale まで、パストレースでは ToneMapping まで）が公開したテクスチャを、最後の出力の前に全画面で描く");
+    }
 #endif
 
     void EngineStatsImGuiView::ResetCachedState()
@@ -292,6 +455,14 @@ namespace Game::Debug
         m_bFirstOnImGuiLogged = false;
         m_bFirstStatsSnapshotLogged = false;
         m_bFirstDumpSnapshotLogged = false;
+#if NORVES_BUILD_DEVELOPMENT
+        m_RequestedShaderReloadSerial = 0;
+        m_bShaderReloadPending = false;
+#endif
+#if NORVES_ENABLE_STATS
+        m_DebugOverlayTextureNames.clear();
+        m_DebugOverlayTextureNamesFrame = 0;
+#endif
     }
 
     void EngineStatsImGuiView::RequestRenderGraphDump(double now)

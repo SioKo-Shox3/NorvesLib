@@ -14,6 +14,7 @@
 #include "Rendering/RenderResourcesFwd.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ResourceChangeLog.h"
+#include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/SkinnedMeshTypes.h"
 #include "Rendering/TextureAssetTypes.h"
 #include "Rendering/TextureAsyncTypes.h"
@@ -39,7 +40,11 @@ namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Rendering
 {
+    struct MeshCreateInfo;
     struct SubMesh;
+    struct DrawCommand;
+    struct SkinnedLodView;
+    struct SkinnedPartDraw;
     struct AssetRuntimeSnapshotReloadTestAccess;
     struct TextureAssetRuntimeShutdownTestAccess;
     class ModelAssetRuntime;
@@ -108,6 +113,25 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        /// CPU の画素からテクスチャを作る要求を積む。GameThread がアセットの GPU の窓の外で作成するのを防ぐ。
+        /// 非圧縮の色形式の 2D（TextureType::Texture2D）で、レンダーターゲットや深度ステンシルには使わない。
+        /// 部分常駐を使わず、ミップ 0 の画素だけを渡す。幅・高さは 1 以上、深さと配列の要素数は 1 とする。
+        /// ミップ数は 1 以上、幅と高さの大きい方から作れる段数（floor(log2(max(Width, Height))) + 1）以下とする。
+        /// 行と画像 1 枚のバイト数は uint32_t に収まり、画素列の長さは幅 × 高さ × 1 画素のバイト数に等しいこと。
+        /// FlushCompletedTextureLoads が窓の中で作成し、onReady を 1 回呼ぶ。作成に失敗したときは無効なハンドルを渡す。
+        /// 作成した匿名テクスチャは所有者が ReleaseTexture で手放す。保留中の要求は GetPendingAsyncLoadCount に数える。
+        /// 受け付けなければ 0 を返す。受付拒否、シャットダウン、資源の消去で取り消した要求の onReady は呼ばない。
+        uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
+                                              Container::VariableArray<uint8_t> pixels,
+                                              NorvesLib::Core::Delegate<void, TextureHandle> onReady);
+        /// 受付が閉じている間に呼び出し側が重い前処理を始めずに済むよう、現在の受付状態を返す。
+        [[nodiscard]] bool IsAcceptingAsyncTextureRequests() const;
+        /// 保留の要求を onReady なしで破棄しうる閉鎖（シャットダウン・資源の消去）のたびに増える。
+        /// 要求を出した後に値が変わったら、まだ届いていない onReady は来ないものとして扱ってよい。
+        [[nodiscard]] uint64_t GetAsyncTextureCancelSerial() const;
+        /// ClearAllResources のたびに増える。登録時と今の値が違えば、そのテクスチャの登録は消えている。
+        /// ハンドルの番号は使い回さないので、登録の消えたハンドルの ReleaseTexture は何もしない。
+        [[nodiscard]] uint64_t GetTextureClearSerial() const;
         uint32_t FlushCompletedTextureLoads();
         uint32_t GetPendingAsyncLoadCount() const;
 
@@ -235,6 +259,8 @@ namespace NorvesLib::Core::Rendering
                       uint32_t indexCount,
                       const SubMesh* subMeshes,
                       uint32_t subMeshCount);
+        /** @brief 32 ビットのインデックスと任意の第 2 頂点ストリームを含むメッシュを登録する。 */
+        bool Register(MeshDataHandle handle, const MeshCreateInfo& info);
         const MeshGPUData *GetGPUData(MeshDataHandle handle) const;
         bool TryGetSubMeshRanges(MeshDataHandle handle,
                                  Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS>& out,
@@ -271,6 +297,19 @@ namespace NorvesLib::Core::Rendering
                          SkinnedMeshPreparedDraw& outPrepared,
                          const Container::VariableArray<Math::Matrix4x4>* previousBonePalette = nullptr,
                          const Math::Matrix4x4* previousWorldTransform = nullptr);
+        // LOD 表の無い資産では false を返す。呼び出し側はサブメッシュ全体を描く。
+        // LOD 表のある資産では true を返す。列が空なら描かない。
+        // mainView は MakeSkinnedLodView(CameraViewConstants, context.GetActiveRenderHeight()) で作った主カメラの値。
+        // shadowTexelWorldMeters は影の 1 テクセルのワールド空間での大きさ（m）。0 以下なら主カメラの LOD を使う。
+        // outPartLods を渡すと、LOD 表の部位と同じ添字で描画に使う LOD を返す。指定のサブメッシュ以外の部位は 0。
+        // options は描画範囲の絞り込みと並び順を指定する。outPartLods は省いた部位も返す。
+        bool ResolvePartDraws(const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+                              const DrawCommand& command,
+                              const SkinnedLodView& mainView,
+                              float shadowTexelWorldMeters,
+                              Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+                              Container::VariableArray<uint8_t>* outPartLods = nullptr,
+                              const SkinnedPartDrawOptions& options = {});
         bool MarkLastUse(const SkinnedMeshPreparedDraw& prepared,
                          const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease);
         bool CommitSubmittedFrame(uint64_t submissionSerial);
@@ -385,6 +424,8 @@ namespace NorvesLib::Core::Rendering
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;
+        // 材質が独自の GBuffer プログラムを指定している登録中のメッシュの数
+        uint32_t GetGBufferProgramMeshCount() const;
 
         // MegaGeometry の遮蔽カリング（2パス）を使うか。既定は有効。起動引数 --mega-occlusion=off で無効にすると、
         // 遮蔽の判定なしの従来の1回の判定で描く。起動時（最初のフレームの前）に設定する。
@@ -481,7 +522,6 @@ namespace NorvesLib::Core::Rendering
             const Container::String& assetRoot,
             Container::TSharedPtr<const Asset::AssetSystem> candidate);
 
-        void ClearAllResources();
         void CleanupUnusedResources();
         ResourceStats GetResourceStats() const;
 
@@ -518,6 +558,9 @@ namespace NorvesLib::Core::Rendering
         friend struct TextureAssetRuntimeShutdownTestAccess;
 
         struct Impl;
+
+        // 描画中に資源を消さないよう、RenderThread を停止した後の Shutdown だけが呼ぶ。
+        void ClearAllResources();
 
         TextureAssetRuntime* GetTextureAssetRuntimeForTesting();
         ModelAssetRuntime* GetModelAssetRuntimeForTesting();

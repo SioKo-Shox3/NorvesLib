@@ -1,6 +1,8 @@
 ﻿#include "Asset/AssetFileReader.h"
+#include "Engine/NorvesEngine.h"
 #include "FileStream/FileStream.h"
 #include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 #include "Platform/PlatformString.h"
 #include <algorithm>
 #include <limits>
@@ -90,12 +92,25 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
+        bool IsDriveRoot(const std::string &path)
+        {
+            return path.size() == 3 && IsDriveAbsolute(path);
+        }
+
         bool NormalizeAssetRoot(const Container::AnsiString &assetRoot, std::string &outRoot)
         {
             std::string root = ReplaceSeparators(ToStdString(assetRoot));
-            while (!root.empty() && root.back() == '/')
+            // ドライブの根("D:/")は区切りを残す(除くと "D:" のドライブ相対になる)。
+            while (!root.empty() && root.back() == '/' && !IsDriveRoot(root))
             {
                 root.pop_back();
+            }
+
+            if (IsDriveRoot(root))
+            {
+                // AssetPath::Normalize は根の後ろが空の絶対パスを受けないので、ドライブの根はそのままルートにする。
+                outRoot = root;
+                return true;
             }
 
             if (root.empty() || IsDriveRelative(root) || IsUncPath(root) || !IsAbsolutePath(root) || HasParentSegment(root))
@@ -257,7 +272,7 @@ namespace NorvesLib::Core::Asset
     }
 
     AssetFileReader::AssetFileReader()
-        : m_DefaultAssetRoot(GetCompiledDefaultAssetRoot())
+        : m_DefaultAssetRoot(GEngine.GetRuntimePaths().GetAssetRoot().c_str())
     {
     }
 
@@ -341,10 +356,6 @@ namespace NorvesLib::Core::Asset
 
     Container::AnsiString AssetFileReader::GetCompiledDefaultAssetRoot()
     {
-#if defined(NORVES_ASSET_DIR)
-        return Container::AnsiString(NORVES_ASSET_DIR);
-#else
-        return {};
-#endif
+        return Container::AnsiString(Platform::RuntimePaths::GetDevelopmentAssetDirectory().c_str());
     }
 }

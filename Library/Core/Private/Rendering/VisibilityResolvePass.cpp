@@ -30,6 +30,7 @@
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/VisibilityResolveMaterialBuild.h"
 #include "PuddleSurfaceParams.h"
+#include "ShaderReloadSet.h"
 
 #include <cstring>
 #include <limits>
@@ -39,7 +40,7 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t ParamsBytes = static_cast<uint32_t>(sizeof(VisibilityResolveGeometry::ResolveParams));
-        // 空の表（読まれない）の大きさ。MegaInstance（192 バイト）・InstanceData（224 バイト）より大きい
+        // ゼロで埋める代替の表の大きさ。MegaInstance（192 バイト）・InstanceData（224 バイト）より大きい
         constexpr uint64_t PlaceholderBytes = 256;
 
         // 材質ごとの形の 1 回の dispatch の定数（シェーダーの ResolveTileParams と同じ 384 バイト。
@@ -77,6 +78,8 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PuddleSurfaceBindingIndex = 39u;
         constexpr uint32_t OverheadHeightMapBindingIndex = 40u;
         constexpr uint32_t PuddleFieldBindingIndex = 41u;
+        // 描画の記録と同じ番号で引く拡張頂点のアドレス表（全版で共通）。
+        constexpr uint32_t ExtraVertexAddressTableBindingIndex = 42u;
 
         // bFeedback: 材質ごとの形の最後に VT の要求のバッファ（シェーダーの VT_FEEDBACK_BINDING）を足す（bTiles のときだけ）
         RHI::DescriptorSetDesc MakeDescriptorSetDesc(bool bDump, bool bTiles, bool bFeedback)
@@ -209,7 +212,62 @@ namespace NorvesLib::Core::Rendering
                 binding.stages = RHI::ShaderStage::Compute;
                 desc.bindings.push_back(binding);
             }
+            {
+                RHI::DescriptorBinding binding;
+                binding.binding = ExtraVertexAddressTableBindingIndex;
+                binding.type = RHI::ResourceBindType::StructuredBuffer;
+                binding.stages = RHI::ShaderStage::Compute;
+                desc.bindings.push_back(binding);
+            }
             return desc;
+        }
+
+        const char* ResolveShaderName(bool bDump)
+        {
+            return bDump ? "visbuffer_resolve_dump.comp" : "visbuffer_resolve.comp";
+        }
+
+        const char* TileShaderName(bool bDump)
+        {
+            return bDump ? "visbuffer_resolve_tiles_dump.comp" : "visbuffer_resolve_tiles.comp";
+        }
+
+        RHI::PipelinePtr CreateResolvePipeline(RHI::IDevice* device, const RHI::ShaderPtr& shader,
+                                               bool bDump, bool bTiles, bool bFeedback)
+        {
+            if (!shader)
+            {
+                return nullptr;
+            }
+            RHI::ComputePipelineDesc desc;
+            desc.computeShader = shader;
+            desc.descriptorSetLayouts.push_back(MakeDescriptorSetDesc(bDump, bTiles, bFeedback));
+            return device->CreateComputePipeline(desc);
+        }
+
+        void InitializeResolve(VisibilityResolve& resolve, RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles)
+        {
+            // 計算パイプラインを作れなくても描画全体は止めない（Execute が何もしない）。
+            // 分類のパスがあれば材質ごとの形のパイプラインも作る。それが作れないときは、画面全体の直接 dispatch の形だけで動かす
+            bool bReady = false;
+            if (bTiles)
+            {
+                bReady = resolve.Initialize(device, shaderManager, false, true);
+                if (!bReady)
+                {
+                    NORVES_LOG_WARNING("VisibilityResolvePass",
+                                       "VISBUFFER_RESOLVE_TILES used=0 reason=tile_pipeline_unavailable "
+                                       "材質ごとの解決を使えないので、画面全体の解決へ戻します");
+                }
+            }
+            if (!bReady)
+            {
+                bReady = resolve.Initialize(device, shaderManager);
+            }
+            if (!bReady)
+            {
+                NORVES_LOG_WARNING("VisibilityResolvePass", "ビジビリティバッファの幾何の解決を使えないので、このパスは何もしない");
+            }
         }
 
         uint32_t ClampBindSize(uint64_t size)
@@ -425,8 +483,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_Shader = shaderManager->LoadShader(bDump ? "visbuffer_resolve_dump.comp" : "visbuffer_resolve.comp",
-                                             RHI::ShaderStage::Compute);
+        m_Shader = shaderManager->LoadShader(ResolveShaderName(bDump), RHI::ShaderStage::Compute);
         if (!m_Shader)
         {
             NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決の計算シェーダーの読み込みに失敗");
@@ -449,10 +506,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        RHI::ComputePipelineDesc pipelineDesc;
-        pipelineDesc.computeShader = m_Shader;
-        pipelineDesc.descriptorSetLayouts.push_back(MakeDescriptorSetDesc(bDump, false, false));
-        m_Pipeline = device->CreateComputePipeline(pipelineDesc);
+        m_Pipeline = CreateResolvePipeline(device, m_Shader, bDump, false, false);
         if (!m_Pipeline)
         {
             NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決の計算パイプラインの作成に失敗");
@@ -462,16 +516,9 @@ namespace NorvesLib::Core::Rendering
 
         if (bTiles)
         {
-            m_TileShader = shaderManager->LoadShader(
-                bDump ? "visbuffer_resolve_tiles_dump.comp" : "visbuffer_resolve_tiles.comp", RHI::ShaderStage::Compute);
-            if (m_TileShader)
-            {
-                RHI::ComputePipelineDesc tilePipelineDesc;
-                tilePipelineDesc.computeShader = m_TileShader;
-                tilePipelineDesc.descriptorSetLayouts.push_back(
-                    MakeDescriptorSetDesc(bDump, true, UsesVirtualTextureFeedbackBinding(device)));
-                m_TilePipeline = device->CreateComputePipeline(tilePipelineDesc);
-            }
+            m_TileShader = shaderManager->LoadShader(TileShaderName(bDump), RHI::ShaderStage::Compute);
+            m_TilePipeline = CreateResolvePipeline(device, m_TileShader, bDump, true,
+                                                   UsesVirtualTextureFeedbackBinding(device));
             if (!m_TilePipeline)
             {
                 NORVES_LOG_WARNING("VisibilityResolve", "ビジビリティバッファの幾何の解決（材質ごとのタイル）"
@@ -511,8 +558,57 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void VisibilityResolve::ReleaseReloadedShaders(const ShaderReloadSet& shaders, bool bTiles)
+    {
+        if (shaders.Contains(ResolveShaderName(m_bDump)))
+        {
+            m_Pipeline.reset();
+            m_Shader.reset();
+            m_bReloadPending = true;
+        }
+        if (bTiles && shaders.Contains(TileShaderName(m_bDump)))
+        {
+            m_TilePipeline.reset();
+            m_TileShader.reset();
+            m_bReloadPending = true;
+        }
+    }
+
+    void VisibilityResolve::PrepareReloadedShaders(RHI::IDevice* device, ShaderManager* shaderManager, bool bTiles)
+    {
+        if (!m_bReloadPending)
+        {
+            return;
+        }
+        m_bReloadPending = false;
+        if (!device || !shaderManager)
+        {
+            return;
+        }
+
+        // 初回の初期化に失敗していた場合だけ、サンプラーや既定の定数も用意し直す。
+        if (!m_Device)
+        {
+            InitializeResolve(*this, device, shaderManager, bTiles);
+            return;
+        }
+
+        // 前に作れなかった形も、関連するシェーダーが更新されたときに限って作り直す。
+        if (!m_Pipeline)
+        {
+            m_Shader = shaderManager->LoadShader(ResolveShaderName(m_bDump), RHI::ShaderStage::Compute);
+            m_Pipeline = CreateResolvePipeline(m_Device, m_Shader, m_bDump, false, false);
+        }
+        if (bTiles && !m_TilePipeline)
+        {
+            m_TileShader = shaderManager->LoadShader(TileShaderName(m_bDump), RHI::ShaderStage::Compute);
+            m_TilePipeline = CreateResolvePipeline(m_Device, m_TileShader, m_bDump, true, m_bFeedback);
+        }
+    }
+
     void VisibilityResolve::Shutdown()
     {
+        m_bReloadPending = false;
         m_TileUseScratch.clear();
         m_Uses.Clear();
         m_TilePipeline.reset();
@@ -552,7 +648,7 @@ namespace NorvesLib::Core::Rendering
                 "VisibilityResolvePlaceholder"));
             if (m_Placeholder)
             {
-                // 読まれないが、未初期化の値を残さない
+                // 拡張頂点のアドレス表として読む場合は、0 が拡張なしを表す。
                 uint8_t zero[PlaceholderBytes] = {};
                 m_Placeholder->Update(zero, PlaceholderBytes);
             }
@@ -860,6 +956,10 @@ namespace NorvesLib::Core::Rendering
         set.BindTexture(PuddleFieldBindingIndex, dispatch.PuddleField ? dispatch.PuddleField : m_DefaultBlack);
         set.BindSampler(PuddleFieldBindingIndex, m_TerrainSplatSampler);
         set.BindStorageBuffer(1, dispatch.RecordTable, 0, BindBytes(dispatch.RecordTable, dispatch.RecordTableBytes));
+        const RHI::BufferPtr& extraAddresses = dispatch.ExtraVertexAddressTable ? dispatch.ExtraVertexAddressTable : m_Placeholder;
+        set.BindStorageBuffer(ExtraVertexAddressTableBindingIndex, extraAddresses, 0,
+                              dispatch.ExtraVertexAddressTable ? BindBytes(extraAddresses, dispatch.ExtraVertexAddressTableBytes)
+                                                               : ClampBindSize(PlaceholderBytes));
         // スキンの記録が無いフレームも、有効なバッファを結ぶ（記録の種類が違えば読まない）。
         const RHI::BufferPtr& vertexAnimParamsTable = dispatch.SkinnedVertexAnimParamsTable
                                                         ? dispatch.SkinnedVertexAnimParamsTable
@@ -1177,34 +1277,32 @@ namespace NorvesLib::Core::Rendering
 
     bool VisibilityResolvePass::Initialize(ViewRenderContext& context)
     {
-        // 計算パイプラインを作れなくても描画全体は止めない（Execute が何もしない）。
-        // 分類のパスがあれば材質ごとの形のパイプラインも作る。それが作れないときは、画面全体の直接 dispatch の形だけで動かす
-        bool bReady = false;
-        if (m_ClassifyPass)
-        {
-            bReady = m_Resolve.Initialize(context.Device, context.ShaderMgr, false, true);
-            if (!bReady)
-            {
-                NORVES_LOG_WARNING("VisibilityResolvePass",
-                                   "VISBUFFER_RESOLVE_TILES used=0 reason=tile_pipeline_unavailable "
-                                   "材質ごとの解決を使えないので、画面全体の解決へ戻します");
-            }
-        }
-        if (!bReady)
-        {
-            bReady = m_Resolve.Initialize(context.Device, context.ShaderMgr);
-        }
-        if (!bReady)
-        {
-            NORVES_LOG_WARNING("VisibilityResolvePass", "ビジビリティバッファの幾何の解決を使えないので、このパスは何もしない");
-        }
+        m_Device = context.Device;
+        m_ShaderManager = context.ShaderMgr;
+        InitializeResolve(m_Resolve, m_Device, m_ShaderManager, m_ClassifyPass != nullptr);
         m_bInitialized = true;
         return true;
+    }
+
+    void VisibilityResolvePass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        if (m_Device && m_ShaderManager)
+        {
+            m_Resolve.ReleaseReloadedShaders(shaders, m_ClassifyPass != nullptr);
+        }
+    }
+
+    void VisibilityResolvePass::PrepareReloadedShaders(ViewRenderContext& /*context*/)
+    {
+        // 先に宣言する GBufferPass が CanResolve を読むまでに、解決の可否を確定する。
+        m_Resolve.PrepareReloadedShaders(m_Device, m_ShaderManager, m_ClassifyPass != nullptr);
     }
 
     void VisibilityResolvePass::Shutdown()
     {
         m_Resolve.Shutdown();
+        m_Device = nullptr;
+        m_ShaderManager = nullptr;
         m_IdHandle = {};
         m_OverheadHeightMapHandle = {};
         m_PuddleFieldHandle = {};
@@ -1371,6 +1469,15 @@ namespace NorvesLib::Core::Rendering
                 builder.Read(previousVertices, RHI::ResourceState::GenericRead);
             }
         }
+        // スキニングが拡張頂点を書いたフレームだけ、接線の読み取りも宣言する。
+        if (builder.HasBuffer(RenderGraphResourceNames::SkinningExtraVertices))
+        {
+            RGBufferHandle extraVertices;
+            if (builder.TryGetBuffer(RenderGraphResourceNames::SkinningExtraVertices, extraVertices))
+            {
+                builder.Read(extraVertices.ToResourceHandle(), RHI::ResourceState::GenericRead);
+            }
+        }
 
         // 材質ごとの形: 分類の引数・一覧・統計を GenericRead で読む（分類のパスの最終のバリアの後に読まれる）。
         // 分類のパスが無効・何も宣言しなかったフレーム（パイプラインが無い）は、ハンドルが無効なので直接 dispatch の形になる
@@ -1466,6 +1573,8 @@ namespace NorvesLib::Core::Rendering
         }
         dispatch.RecordTable = recordTable;
         dispatch.RecordTableBytes = m_RasterPass->GetRecordTableBytes();
+        dispatch.ExtraVertexAddressTable = m_RasterPass->GetExtraVertexAddressTable();
+        dispatch.ExtraVertexAddressTableBytes = m_RasterPass->GetExtraVertexAddressTableBytes();
         dispatch.SkinnedVertexAnimParamsTable = m_RasterPass->GetSkinnedVertexAnimParamsTable();
         dispatch.SkinnedVertexAnimParamsTableBytes = m_RasterPass->GetSkinnedVertexAnimParamsTableBytes();
         dispatch.MaterialTable = materialTable;

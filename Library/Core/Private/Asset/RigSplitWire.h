@@ -3,6 +3,7 @@
 #include "Animation/RigV1Types.h"
 #include "Asset/SkinnedMeshLodTables.h"
 #include "Asset/SurfaceSampleTable.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Resource/SkeletalSubMesh.h"
 namespace NorvesLib::Core::Skeletal::SplitWire
 {
@@ -68,5 +69,11 @@ namespace NorvesLib::Core::Skeletal::SplitWire
                                        Container::VariableArray<SurfaceSampleRecord>& out);
     // 呼出側で頂点数に対する検査を済ませた後、SURF の bytes を作る。
     RigV1Status WriteSurfaceSampleTable(Container::Span<const SurfaceSampleRecord> samples, Bytes& out);
+    // VEXT が無ければ属性の旗を 0、配列を空にする。検査に失敗した場合はどちらも変更しない。
+    RigV1Status ReadVertexExtraTable(View bytes, const Section& section, uint32_t vertexCount, uint32_t& outFlags,
+                                     Container::VariableArray<Rendering::MeshVertexExtra>& out);
+    // 頂点数との一致は呼び出し側で検査する。空の配列からは節を作らない。
+    RigV1Status WriteVertexExtraTable(Container::Span<const Rendering::MeshVertexExtra> extras, uint32_t flags,
+                                      Bytes& out);
     uint64_t RootIdentityHash();
 } // namespace NorvesLib::Core::Skeletal::SplitWire

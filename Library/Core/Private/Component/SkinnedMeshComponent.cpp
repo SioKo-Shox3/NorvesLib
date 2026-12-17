@@ -216,6 +216,7 @@ namespace NorvesLib::Core::Component
                 return;
             }
             StoreMaterial(Rendering::MaterialHandle::Invalid());
+            ClearSlotZeroOverride();
             ReleaseOwnedMaterial();
             MarkRenderStateDirty();
             m_MaterialTextureBinding.Reset();
@@ -281,6 +282,7 @@ namespace NorvesLib::Core::Component
                 if (m_OwnedMaterial.IsValid())
                 {
                     StoreMaterial(m_OwnedMaterial);
+                    ClearSlotZeroOverride();
                     MarkRenderStateDirty();
                 }
                 else
@@ -288,6 +290,17 @@ namespace NorvesLib::Core::Component
                     LOG_WARNING("SKINNED_MATERIAL_CREATE_FAILED 基本色テクスチャの材質を作れません");
                 }
             }
+        }
+    }
+
+    void SkinnedMeshComponent::ClearSlotZeroOverride()
+    {
+        const auto lease = GetMaterialBindingLease();
+        if (lease)
+        {
+            const auto handle = lease->GetHandle();
+            const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+            (void)m_SlotMaterials.Set(handle.Id, handle.Generation, count, 0, 0);
         }
     }
 
@@ -541,6 +554,7 @@ namespace NorvesLib::Core::Component
     void SkinnedMeshComponent::SetMaterial(Rendering::MaterialHandle material)
     {
         StoreMaterial(material);
+        ClearSlotZeroOverride();
         if (material != m_OwnedMaterial)
         {
             ReleaseOwnedMaterial();
@@ -552,6 +566,12 @@ namespace NorvesLib::Core::Component
 
     Rendering::MaterialHandle SkinnedMeshComponent::GetMaterial() const
     {
+        // slot 0 の別名。描画 lease が無く slot を引けないときは共通材質を返す。
+        Rendering::MaterialHandle material;
+        if (TryGetSlotMaterial(0u, material))
+        {
+            return material;
+        }
         return LoadMaterial();
     }
 
@@ -692,13 +712,9 @@ namespace NorvesLib::Core::Component
         }
         const auto handle = lease->GetHandle();
         const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
-        if (!m_SlotMaterials.Set(handle.Id, handle.Generation, count, slot, slot == 0 ? 0 : material.Id))
+        if (!m_SlotMaterials.Set(handle.Id, handle.Generation, count, slot, material.Id))
         {
             return false;
-        }
-        if (slot == 0)
-        {
-            StoreMaterial(material);
         }
         MarkRenderStateDirty();
         return true;
@@ -710,6 +726,7 @@ namespace NorvesLib::Core::Component
         return slot >= 0 && SetSlotMaterial(static_cast<uint32_t>(slot), material);
     }
 
+    // 同じ世代の指定 slot、同じ世代の slot 0、共通材質の順に材質を引く。
     bool SkinnedMeshComponent::TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const
     {
         const auto lease = GetMaterialBindingLease();
@@ -719,8 +736,10 @@ namespace NorvesLib::Core::Component
         }
         const auto handle = lease->GetHandle();
         const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+        uint64_t slot0Id = 0;
         uint64_t id = 0;
-        if (!m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, slot, LoadMaterial().Id, id))
+        if (!m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, 0, LoadMaterial().Id, slot0Id) ||
+            !m_SlotMaterials.TryGet(handle.Id, handle.Generation, count, slot, slot0Id, id))
         {
             return false;
         }
@@ -737,6 +756,28 @@ namespace NorvesLib::Core::Component
     bool SkinnedMeshComponent::CastsShadow() const
     {
         return getbCastShadow().Get();
+    }
+
+    void SkinnedMeshComponent::SetMinLod(uint32_t lod)
+    {
+        m_MinLod = lod;
+        MarkRenderStateDirty();
+    }
+
+    uint32_t SkinnedMeshComponent::GetMinLod() const
+    {
+        return m_MinLod;
+    }
+
+    void SkinnedMeshComponent::SetForcedLod(int32_t lod)
+    {
+        m_ForcedLod = lod < 0 ? -1 : lod;
+        MarkRenderStateDirty();
+    }
+
+    int32_t SkinnedMeshComponent::GetForcedLod() const
+    {
+        return m_ForcedLod;
     }
 
     bool SkinnedMeshComponent::BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy, const Rendering::MaterialResources* materials)
@@ -805,7 +846,10 @@ namespace NorvesLib::Core::Component
         }
         outProxy.BonePalette = m_Pose.BonePalette;
         outProxy.AnimatedBounds = m_Pose.AnimatedBounds;
+        outProxy.PartBounds = m_Pose.PartBounds;
         outProxy.bCastShadow = getbCastShadow().Get();
+        outProxy.MinLod = m_MinLod;
+        outProxy.ForcedLod = m_ForcedLod;
         outProxy.bHasAnimatedBounds = m_Pose.bHasAnimatedBounds;
         outProxy.bVisible = true;
         return outProxy.IsValid();
@@ -1024,35 +1068,63 @@ namespace NorvesLib::Core::Component
 
     bool SkinnedMeshComponent::TryGetJointWorldTransform(uint32_t index, Math::Transform& outTransform) const
     {
-        Math::Matrix4x4 matrix;
-        if (!TryGetJointWorldMatrix(index, matrix)) return false;
-        // EngineのCreateWorldRowVectorは列ごとのscale。Sampler局所行列の行scaleと区別する。
-        Math::Matrix4x4 rotation = Math::Matrix4x4::Identity;
-        float scales[3]{};
-        for (size_t column = 0; column < 3; ++column)
+        Math::Matrix4x4 world;
+        if (!TryGetJointWorldMatrix(index, world))
         {
-            const double x = matrix.m[0][column], y = matrix.m[1][column], z = matrix.m[2][column];
-            scales[column] = static_cast<float>(std::sqrt(x*x + y*y + z*z));
-            if (!std::isfinite(scales[column]) || scales[column] <= Math::Constants::EPSILON) return false;
-            for (size_t row = 0; row < 3; ++row) rotation.m[row][column] = matrix.m[row][column] / scales[column];
+            return false;
         }
-        const float determinant = rotation.m00 * (rotation.m11*rotation.m22 - rotation.m12*rotation.m21) -
-            rotation.m01 * (rotation.m10*rotation.m22 - rotation.m12*rotation.m20) +
-            rotation.m02 * (rotation.m10*rotation.m21 - rotation.m11*rotation.m20);
-        if (std::fabs(determinant - 1.0f) > 1e-4f) return false;
-        Math::Quaternion quaternion = Math::QuaternionUtils::FromRotationMatrix(rotation);
-        const float length = std::sqrt(quaternion.x*quaternion.x + quaternion.y*quaternion.y +
-            quaternion.z*quaternion.z + quaternion.w*quaternion.w);
-        if (!std::isfinite(length) || length <= Math::Constants::EPSILON) return false;
-        quaternion = Math::Quaternion(quaternion.x/length, quaternion.y/length, quaternion.z/length, quaternion.w/length);
-        const Math::Transform result(matrix.GetTranslationRow(), quaternion,
-            Math::Vector3(scales[0], scales[1], scales[2]));
-        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(result.position, result.rotation, result.scale);
-        for (size_t row = 0; row < 4; ++row)
-            for (size_t column = 0; column < 4; ++column)
-                if (std::fabs(reconstructed.m[row][column] - matrix.m[row][column]) >
-                    1e-5f * std::fmax(1.0f, std::fabs(matrix.m[row][column]))) return false;
-        outTransform = result;
+
+        // 所有者の非一様な拡縮は関節の向きによって各軸に異なる割合でかかる。
+        // 合成後の各行の長さを拡縮とし、長さで割った行を回転の基底とする。
+        Container::FixedArray<float, 3> rowLengths;
+        auto basis = Math::Matrix4x4::Identity;
+        for (size_t row = 0; row < 3; ++row)
+        {
+            const double x = world.m[row][0], y = world.m[row][1], z = world.m[row][2];
+            const double length = std::sqrt(x * x + y * y + z * z);
+            rowLengths[row] = static_cast<float>(length);
+            if (!std::isfinite(rowLengths[row]) || rowLengths[row] <= Math::Constants::EPSILON)
+            {
+                return false;
+            }
+            for (size_t column = 0; column < 3; ++column)
+            {
+                basis.m[row][column] = static_cast<float>(world.m[row][column] / length);
+            }
+        }
+        const float determinant = Math::MatrixUtils::Determinant(basis);
+        if (!std::isfinite(determinant) || std::fabs(determinant - 1.0f) > 1e-4f)
+        {
+            return false;
+        }
+
+        // 行ベクトル用の基底は回転行列の転置なので、四元数の共役を取って関節の向きに戻す。
+        const auto q = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(basis));
+        const double rotationLength =
+            std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
+        if (!std::isfinite(rotationLength) || rotationLength <= Math::Constants::EPSILON)
+        {
+            return false;
+        }
+        const Math::Quaternion rotation(
+            float(q.x / rotationLength), float(q.y / rotationLength),
+            float(q.z / rotationLength), float(q.w / rotationLength));
+        const Math::Vector3 scale(rowLengths[0], rowLengths[1], rowLengths[2]);
+        const Math::Vector3 position = world.GetTranslationRow();
+
+        // 行列式だけでは判別できないせん断も、ワールド行列の全要素を再構成して検出する。
+        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(position, rotation, scale);
+        for (size_t i = 0; i < 16; ++i)
+        {
+            const float value = world.values[i];
+            const float error = std::fabs(reconstructed.values[i] - value);
+            if (!std::isfinite(error) || error > 1e-5f * std::fmax(1.0f, std::fabs(value)))
+            {
+                return false;
+            }
+        }
+
+        outTransform = Math::Transform(position, rotation, scale);
         return true;
     }
 

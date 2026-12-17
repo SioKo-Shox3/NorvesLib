@@ -69,6 +69,46 @@
               "component": "y"
             }
           ]
+        },
+        {
+          "id": "DebugPause",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F6"
+            }
+          ]
+        },
+        {
+          "id": "DebugStep",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F7"
+            }
+          ]
+        },
+        {
+          "id": "DebugFreeCamera",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F8"
+            }
+          ]
+        },
+        {
+          "id": "ReloadShaders",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "F11"
+            }
+          ]
         }
       ]
     },
@@ -301,6 +341,11 @@
           ]
         }
       ]
+    },
+    {
+      "id": "DebugCamera",
+      "cursor": "normal",
+      "actions": []
     }
   ]
 }

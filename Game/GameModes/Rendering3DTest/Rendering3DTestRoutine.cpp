@@ -14,6 +14,9 @@
 #include "Cinematic/CameraDirector.h"
 #include "Cinematic/ICinematicModule.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Input/InputRouter.h"
 #include "Core/Public/Input/InputState.h"
@@ -50,12 +53,8 @@
 #include "Core/Public/Math/Vector3.h"
 #include "GameModes/Rendering3DTest/Rendering3DTestDebugDraw.h"
 
-// ImGui 有効時のみ、方向ライト編集 view を併走させる SubRoutine を引き込む。
-// OFF 時はヘッダごとガードアウトされ空 TU となり push もガードアウトされる(挙動不変)。
-#if defined(NORVES_ENABLE_IMGUI)
 #include "Core/Public/GameMode/IGameModeController.h"  // RequestPushSubRoutine の完全定義
 #include "GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h"
-#endif
 #include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedMeshFormat.h"
@@ -73,11 +72,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
-#include <system_error>
 #include <utility>
 
 using namespace NorvesLib::Core::Container;
@@ -351,17 +349,15 @@ namespace Game::GameModes
                 return true;
             }
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const auto &runtimePaths = NorvesLib::Core::GEngine.GetRuntimePaths();
             const char *suffixes[] = {"diff", "nor_dx", "rough", "ao", "disp"};
             const uint32_t suffixCount = spec.HeightDepthMeters > 0.0f ? 5u : 4u;
             for (uint32_t suffixIndex = 0; suffixIndex < suffixCount; ++suffixIndex)
             {
                 const String relativePath = String("Textures/PolyHaven/") + spec.AssetId + "/" + spec.AssetId + "_" +
                                             suffixes[suffixIndex] + "_4k.jpg";
-                const String fullPath = assetRoot.empty() ? String("Assets/") + relativePath
-                                                          : String(assetRoot.c_str()) + "/" + relativePath;
-                std::error_code errorCode;
-                if (!std::filesystem::exists(std::filesystem::path(fullPath.c_str()), errorCode) || errorCode)
+                const String fullPath = runtimePaths.ResolveAssetPath(String("Assets/") + relativePath);
+                if (!NorvesLib::Core::Platform::PathExists(fullPath))
                 {
                     return false;
                 }
@@ -454,14 +450,18 @@ namespace Game::GameModes
         {
             const auto buildStartTime = std::chrono::steady_clock::now();
 
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
-            const String heightMapPath = assetRoot.empty()
-                                             ? String("Assets/") + kBigSphereHeightMapRelativePath
-                                             : String(assetRoot.c_str()) + "/" + kBigSphereHeightMapRelativePath;
+            const String heightMapPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(
+                String("Assets/") + kBigSphereHeightMapRelativePath);
             int width = 0;
             int height = 0;
             int channels = 0;
-            stbi_us *pixels = stbi_load_16(heightMapPath.c_str(), &width, &height, &channels, 1);
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスで開いたファイルから読む。
+            stbi_us *pixels = nullptr;
+            if (std::FILE *file = NorvesLib::Core::Platform::OpenFileUtf8(heightMapPath, "rb"))
+            {
+                pixels = stbi_load_from_file_16(file, &width, &height, &channels, 1);
+                std::fclose(file);
+            }
             const double decodeMs = ElapsedMilliseconds(buildStartTime);
 
             const auto heightFieldStartTime = std::chrono::steady_clock::now();
@@ -590,9 +590,9 @@ namespace Game::GameModes
             float Scale;
         };
         constexpr StartupScanPropSpec kStartupScanProps[] = {
-            {"coast_land_rocks_03", -20.0f, -16.0f, 25.0f, 1.0f},
-            {"coast_rocks_05", 17.5f, -13.0f, -30.0f, 1.0f},
-            {"sand_rocks_small_01", 22.0f, -21.0f, 70.0f, 1.0f},
+            {"coast_land_rocks_03", -20.0f, -16.0f, -25.0f, 1.0f},
+            {"coast_rocks_05", 17.5f, -13.0f, 30.0f, 1.0f},
+            {"sand_rocks_small_01", 22.0f, -21.0f, -70.0f, 1.0f},
         };
         constexpr uint32_t kStartupScanPropCount = static_cast<uint32_t>(sizeof(kStartupScanProps) / sizeof(kStartupScanProps[0]));
         // 地面（Y=-1）へわずかに埋める深さ（m）
@@ -1012,7 +1012,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, y, z);
                 object->SetScale(scale, scale, scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // 乱数列を変えずに散布した個体の向きを保つため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -1063,7 +1064,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, source.PositionY, z);
                 object->SetScale(source.Scale, source.Scale, source.Scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // ワールド行列の変更前と同じ向きに各個体を並べるため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -2964,22 +2966,12 @@ namespace Game::GameModes
                 &data.m_DebugInput,
                 NorvesLib::Core::Input::InputRouter::PriorityGame);
 
-            // ImGui 有効時のみ、空の太陽の編集 view を本段(Rendering3DTest)へ併走 push する。
-            // push は遅延適用され同一ドレイン内で現在の top 段へ積まれ Enter(=RegisterImGuiView)される。
-            // MakeUnique<派生>(=std::make_unique)の prvalue は ISubRoutine の仮想デストラクタにより
-            // TUniquePtr<ISubRoutine>(=std::unique_ptr<ISubRoutine>)の値引数へ暗黙 upcast move される。
-#if defined(NORVES_ENABLE_IMGUI)
-            if (data.m_bDebugImGui)
-            {
-                ctx.ControllerRef.RequestPushSubRoutine(
-                    MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
-                                                              &data.m_bAutoExposure,
-                                                              &data.m_AutoExposureMeasurement,
-                                                              &data.m_bTemporalAA,
-                                                              &data.m_bLensEffects,
-                                                              &data.m_bLookLut));
-            }
-#endif
+            // 太陽と露出の調整値は常に登録し、デバッグ用の ImGui を使うときだけ編集ビューを表示する。
+            ctx.ControllerRef.RequestPushSubRoutine(
+                MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
+                                                          &data.m_bAutoExposure, &data.m_AutoExposureMeasurement,
+                                                          &data.m_bTemporalAA, &data.m_bLensEffects,
+                                                          &data.m_bLookLut, data.m_bDebugImGui));
         }
 
         // ========================================
@@ -3297,6 +3289,12 @@ namespace Game::GameModes
             metadata.VertexCount = 3u;
             metadata.IndexCount = 3u;
             metadata.PixelFormat = TextureCreateInfo::Format::RGBA8_UNORM;
+            // 元のメッシュ(半径 1.0 の UV 球)を囲む境界。板の表示寸法 SizeWorld とは独立。
+            constexpr float impostorBoundsRadius = 1.0f;
+            metadata.BoundsCenter = Math::Vector3(0.0f, 0.0f, 0.0f);
+            metadata.BoundsRadius = impostorBoundsRadius;
+            metadata.BoundsMin = Math::Vector3(-impostorBoundsRadius, -impostorBoundsRadius, -impostorBoundsRadius);
+            metadata.BoundsMax = Math::Vector3(impostorBoundsRadius, impostorBoundsRadius, impostorBoundsRadius);
 
             uint32_t createdCount = 0u;
             for (uint32_t smokeIndex = 0; smokeIndex < data.m_ImpostorSmokeCount; ++smokeIndex)
@@ -4238,7 +4236,8 @@ namespace Game::GameModes
             const float spinSeconds = deterministicCapture.IsEnabled()
                                           ? static_cast<float>(deterministicCapture.GetEpochSeconds())
                                           : data.m_ElapsedTime;
-            float angle = bSphereSpin ? spinSeconds * data.m_RotationSpeed : 0.0f;
+            // 球の表面の模様が同じ方向に動くように、自転角の符号を反転する。
+            float angle = bSphereSpin ? -(spinSeconds * data.m_RotationSpeed) : 0.0f;
             NorvesLib::Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
             NorvesLib::Math::Quaternion rotation(yAxis, angle);
             data.m_pSphereObject->SetRotation(rotation);

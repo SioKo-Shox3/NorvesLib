@@ -34,6 +34,9 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+#if NORVES_ENABLE_STATS
+    struct AovObjectNameSnapshot;
+#endif
 
     // ========================================
     // レンダリングシステム設定
@@ -58,7 +61,6 @@ namespace NorvesLib::Core::Rendering
         // フレームバッファ設定
         uint32_t BackBufferCount = 2;
         bool bVSync = true;
-        bool bFullscreen = false;
 
         // レンダリング設定
         bool bEnableMultiThreadedRendering = true;
@@ -455,6 +457,7 @@ namespace NorvesLib::Core::Rendering
 
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
+        /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
@@ -598,12 +601,6 @@ namespace NorvesLib::Core::Rendering
         void SetVSync(bool bEnabled);
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
 
-        /**
-         * @brief フルスクリーン設定
-         */
-        void SetFullscreen(bool bEnabled);
-        bool IsFullscreen() const { return m_bFullscreen; }
-
         // ========================================
         // 統計
         // ========================================
@@ -676,6 +673,18 @@ namespace NorvesLib::Core::Rendering
         uint64_t m_MainCameraWriteCount = 0;
 #endif
 
+#if NORVES_ENABLE_STATS
+        struct AovObjectNamesForFrame
+        {
+            uint64_t RequestId;
+            uint64_t FrameNumber;
+            Container::TSharedPtr<const AovObjectNameSnapshot> Snapshot;
+        };
+
+        // 撮影要求を載せたパケットを確定した時点の名前を、確定順に保持する（GameThread 専用）。
+        Container::VariableArray<AovObjectNamesForFrame> m_AovObjectNamesByFrame;
+#endif
+
         // 出どころごとの草・低木の束（GameThread 専用）
         FoliageScene m_FoliageSources[static_cast<uint32_t>(FoliageSourceSlot::Count)];
 
@@ -689,7 +698,6 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         bool m_bVSyncEnabled = true;
-        bool m_bFullscreen = false;
         float m_RenderScale = 1.0f;
         bool m_bMultiThreadedRendering = true;
 

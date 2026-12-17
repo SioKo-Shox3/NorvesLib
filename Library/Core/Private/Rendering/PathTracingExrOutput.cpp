@@ -1,60 +1,17 @@
-﻿// 有限なRGBA32F読戻しをTinyEXR v3のZIP scanlineへ書き込み、完成後に公開する。
+﻿// 有限なRGBA32F読戻しを、PT の連番の名前の規約で EXR の書き出し器へ渡して保存する。
 #include "Rendering/PathTracingExrOutput.h"
 
-#include "Container/PointerTypes.h"
 #include "Logging/LogMacros.h"
-#include "Platform/PlatformFile.h"
+#include "Rendering/ExrImageWriter.h"
 
-#include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <limits>
-#include <Windows.h>
-
-#include "exr.h"
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        constexpr uint32_t ScanlinesPerBlock = 16u;
-
-        struct ExrFileSink
-        {
-            std::FILE* File = nullptr;
-            exr_result CloseResult = EXR_SUCCESS;
-        };
-
-        exr_result WriteExrFile(void* user, const void* data, size_t length)
-        {
-            auto& sink = *static_cast<ExrFileSink*>(user);
-            if (length != 0 && std::fwrite(data, 1, length, sink.File) != length)
-            {
-                return EXR_ERROR_IO;
-            }
-            return EXR_SUCCESS;
-        }
-
-        exr_result SeekExrFile(void* user, uint64_t offset)
-        {
-            auto& sink = *static_cast<ExrFileSink*>(user);
-            if (offset > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
-            {
-                return EXR_ERROR_IO;
-            }
-            return _fseeki64(sink.File, static_cast<int64_t>(offset), SEEK_SET) == 0
-                       ? EXR_SUCCESS : EXR_ERROR_IO;
-        }
-
-        exr_result CloseExrFile(void* user)
-        {
-            auto& sink = *static_cast<ExrFileSink*>(user);
-            sink.CloseResult = std::fclose(sink.File) == 0 ? EXR_SUCCESS : EXR_ERROR_IO;
-            sink.File = nullptr;
-            return sink.CloseResult;
-        }
-
         bool IsSafeSceneName(const char* name)
         {
             if (!name || !name[0])
@@ -118,109 +75,13 @@ namespace NorvesLib::Core::Rendering
                       seed, samplesPerPixel, frameIndex);
         const Container::String finalPath = Container::String(outputDirectory) + "/" + sceneName + finalSuffix;
 
-        static std::atomic<uint32_t> temporarySequence{0};
-        const uint32_t sequence = temporarySequence.fetch_add(1, std::memory_order_relaxed);
-        char temporarySuffix[32];
-        std::snprintf(temporarySuffix, sizeof(temporarySuffix), ".%lu.%u.tmp",
-                      static_cast<unsigned long>(GetCurrentProcessId()), sequence);
-        const Container::String temporaryPath = finalPath + temporarySuffix;
-
-        exr_channel channels[3] = {};
-        std::memcpy(channels[0].name, "B", 2u);
-        std::memcpy(channels[1].name, "G", 2u);
-        std::memcpy(channels[2].name, "R", 2u);
-        for (exr_channel& channel : channels)
+        // B・G・R の float32 を RGBA の並びから取り出して書く（チャンネル名は既に名前の順）。
+        const ExrImageChannel channels[3] = {
+            {"B", ExrPixelType::Float32, linearRgbaPixels + 2, 4u},
+            {"G", ExrPixelType::Float32, linearRgbaPixels + 1, 4u},
+            {"R", ExrPixelType::Float32, linearRgbaPixels, 4u}};
+        if (!WriteExrImage(finalPath, width, height, channels, 3u))
         {
-            channel.pixel_type = EXR_PIXEL_FLOAT;
-            channel.x_sampling = 1;
-            channel.y_sampling = 1;
-        }
-        exr_header header = {};
-        header.part_type = EXR_PART_SCANLINE;
-        header.compression = EXR_COMPRESSION_ZIP;
-        header.line_order = EXR_LINEORDER_INCREASING_Y;
-        header.data_window = {0, 0, static_cast<int32_t>(width - 1u),
-                              static_cast<int32_t>(height - 1u)};
-        header.display_window = header.data_window;
-        header.pixel_aspect_ratio = 1.0f;
-        header.screen_window_width = 1.0f;
-        header.num_channels = 3;
-        header.channels = channels;
-
-        const size_t blockPixels = static_cast<size_t>(width) * ScanlinesPerBlock;
-        Container::VariableArray<float> blue(blockPixels);
-        Container::VariableArray<float> green(blockPixels);
-        Container::VariableArray<float> red(blockPixels);
-
-        ExrFileSink fileSink;
-        exr_writer* rawWriter = nullptr;
-        if (exr_writer_create(nullptr, &rawWriter) != EXR_SUCCESS)
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "TinyEXR の書き手を作成できません");
-            return false;
-        }
-        Container::TUniquePtr<exr_writer, decltype(&exr_writer_destroy)> writer(rawWriter, &exr_writer_destroy);
-
-        if (exr_writer_add_part(writer.get(), &header, nullptr) == EXR_SUCCESS)
-        {
-            fileSink.File = Platform::OpenFileUtf8(temporaryPath, "wb+");
-        }
-        const bool bTemporaryCreated = fileSink.File != nullptr;
-        bool bSuccess = false;
-        if (bTemporaryCreated)
-        {
-            const exr_data_sink sink{&fileSink, WriteExrFile, SeekExrFile, CloseExrFile};
-            bSuccess = exr_writer_begin_stream(writer.get(), &sink, EXR_COMPRESSION_ZIP) == EXR_SUCCESS;
-            if (!bSuccess)
-            {
-                // 開始に失敗した場合は、呼び出し側がファイルを閉じる。
-                CloseExrFile(&fileSink);
-            }
-        }
-
-        if (bSuccess)
-        {
-            for (uint32_t y = 0u; y < height && bSuccess; y += ScanlinesPerBlock)
-            {
-                const uint32_t rows = height - y < ScanlinesPerBlock
-                                          ? height - y : ScanlinesPerBlock;
-                for (uint32_t row = 0u; row < rows; ++row)
-                {
-                    for (uint32_t x = 0u; x < width; ++x)
-                    {
-                        const size_t source =
-                            (static_cast<size_t>(y + row) * width + x) * 4u;
-                        const size_t destination =
-                            static_cast<size_t>(row) * width + x;
-                        blue[destination] = linearRgbaPixels[source + 2u];
-                        green[destination] = linearRgbaPixels[source + 1u];
-                        red[destination] = linearRgbaPixels[source];
-                    }
-                }
-                const void* channelRows[3] = {
-                    blue.data(), green.data(), red.data()};
-                bSuccess = exr_writer_write_scanline_block(
-                    writer.get(), 0, static_cast<int32_t>(y), channelRows) == EXR_SUCCESS;
-            }
-            if (bSuccess)
-            {
-                // TinyEXR は close の結果を返さないため、ここで合わせて確認する。
-                bSuccess = exr_writer_end_stream(writer.get()) == EXR_SUCCESS &&
-                           fileSink.CloseResult == EXR_SUCCESS;
-            }
-        }
-        // 走査線の書き込みに失敗した場合も、書き手を破棄してから一時ファイルを削除する。
-        writer.reset();
-        if (bSuccess)
-        {
-            bSuccess = Platform::MoveFileReplace(temporaryPath, finalPath).bSuccess;
-        }
-        if (!bSuccess)
-        {
-            if (bTemporaryCreated)
-            {
-                Platform::DeleteFileIfExists(temporaryPath);
-            }
             NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの保存に失敗しました");
             return false;
         }

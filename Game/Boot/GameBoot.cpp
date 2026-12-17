@@ -2,6 +2,14 @@
 #include "GameApplicationHandler.h"
 #include "Core/Public/Boot/EntryPoint.h"
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/RuntimePaths.h"
+#include "Core/Public/Save/SettingsStore.h"
+#include <cstdint>
+#if defined(NORVES_GAME_STORE)
+#include "Store/StorePreflight.h"
+#endif
 
 using namespace NorvesLib::Core::Container;
 using namespace NorvesLib::Core::Boot;
@@ -29,20 +37,68 @@ namespace Game::Boot
         }
     }
 
+    static void LoadDisplaySettings(NorvesLib::Core::Engine::DisplaySettings& display)
+    {
+        namespace Save = NorvesLib::Core::Save;
+        using NorvesLib::Core::Engine::WindowMode;
+
+        const auto directory = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
+        if (directory.empty())
+        {
+            return;
+        }
+
+        Save::SettingsStore store(directory + "settings.json");
+        const auto status = store.Load().Status;
+        if (status != Save::SettingsLoadStatus::Loaded && status != Save::SettingsLoadStatus::LoadedFromBackup)
+        {
+            return;
+        }
+
+        const auto& settings = store.Get();
+        const bool bUseResolution = settings.ResolutionWidth > 0 && settings.ResolutionHeight > 0;
+        if (bUseResolution)
+        {
+            const auto clampDimension = [](uint32_t value, uint32_t maximum)
+            {
+                return static_cast<int32_t>(value > maximum ? maximum : value);
+            };
+            display.ClientWidth = clampDimension(settings.ResolutionWidth, NorvesLib::Core::Engine::MaxClientWidth);
+            display.ClientHeight = clampDimension(settings.ResolutionHeight, NorvesLib::Core::Engine::MaxClientHeight);
+        }
+
+        // fullscreen が真なら、解像度にかかわらずボーダレスにする。
+        // fullscreen は未指定でも偽になる。偽のときは保存した幅と高さがともに正なら
+        // ウィンドウ表示にし、どちらかが 0 なら起動時のモードを保つ。
+        const bool bUseSavedMode = settings.bFullscreen || bUseResolution;
+        if (bUseSavedMode)
+        {
+            display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
+        }
+        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d",
+                 status == Save::SettingsLoadStatus::LoadedFromBackup ? "backup" : "settings",
+                 display.Mode == WindowMode::Borderless ? "borderless" : "windowed",
+                 bUseSavedMode ? "saved" : "boot", bUseResolution ? "saved" : "boot",
+                 display.ClientWidth, display.ClientHeight);
+    }
+
     BootConfig GetBootConfig()
     {
         BootConfig config;
 
         // ウィンドウ設定
         config.WindowTitle = TEXT("NorvesLib Game");
-        config.WindowWidth = 1280;
-        config.WindowHeight = 720;
-        config.bFullscreen = false;
+        config.Display.Mode = NorvesLib::Core::Engine::WindowMode::Windowed;
+        config.Display.ClientWidth = 1280;
+        config.Display.ClientHeight = 720;
+        config.Display.bVSync = true;
         config.bResizable = true;
+
+        // ここではユーザーデータの場所がまだ決まっていないため、主窓の作成前に保存値を読む関数を登録する。
+        config.LoadDisplaySettings = &LoadDisplaySettings;
 
         // エンジン設定
         config.TargetFrameRate = 60.0f;
-        config.bVSync = true;
         config.bEnableDebugConsole = true;
 
         // 起動画面の太陽の影は VSM（--shadow-method=csm で CSM へ戻せる）
@@ -52,6 +108,10 @@ namespace Game::Boot
         config.DefaultPointShadowMethod = NorvesLib::Core::Rendering::PointShadowMethod::Vsm;
 
         config.ConfigureFromArguments = &ConfigureBootFromArguments;
+#if defined(NORVES_GAME_STORE)
+        // 頒布先のストアの起動の前の確かめ。開発ビルドでは --no-store で飛ばせる。
+        config.PreflightCheck = &NorvesLib::Modules::Store::RunStorePreflight;
+#endif
 
         // ハンドラ作成関数
         config.CreateHandler = &CreateGameHandler;

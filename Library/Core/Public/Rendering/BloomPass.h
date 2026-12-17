@@ -115,6 +115,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext &context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet &shaders) override;
         void Setup(ViewRenderContext &context) override;
         void Execute(ViewRenderContext &context) override;
 
@@ -184,6 +186,7 @@ namespace NorvesLib::Core::Rendering
             RHI::FramebufferPtr UpFramebuffer;
         };
 
+        bool EnsureMipPipelines();
         bool EnsureMipChain(uint32_t width, uint32_t height);
         void ReleaseMipChain();
         bool EnqueueMipChain(ViewRenderContext &context, const RHI::TexturePtr& sceneColorPtr);
@@ -198,6 +201,7 @@ namespace NorvesLib::Core::Rendering
                                 const void *data,
                                 uint32_t size,
                                 const char *unownedDebugName);
+        void ReloadPendingShaders(const ViewRenderContext &context);
         bool PrepareResources(uint32_t width,
                               uint32_t height,
                               const RHI::TexturePtr& outputTexture,
@@ -216,6 +220,7 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_InputSceneColorHandle;
 
         // パイプラインリソース
+        bool m_bShaderReloadPending = false;
         RHI::RenderPassPtr m_BloomRenderPass;
         RHI::FramebufferPtr m_BloomFramebuffer;
         RHI::PipelinePtr m_BloomPipeline;

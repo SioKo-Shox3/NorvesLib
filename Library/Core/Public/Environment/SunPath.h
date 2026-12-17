@@ -3,6 +3,7 @@
 
 #include "Container/Span.h"
 #include "Container/String.h"
+#include "Environment/EnvironmentDataLocation.h"
 
 #include <cstdint>
 
@@ -48,6 +49,9 @@ namespace NorvesLib::Core::Environment
     /** @brief 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。 */
     bool LoadSunPath(const Container::String& rootDirectory, SunPathSettings& inOutSettings,
                      Container::String* pOutError = nullptr);
+    /** @brief 置き場から読み込む。失敗時は設定を変更しない。 */
+    bool LoadSunPathFrom(const EnvironmentDataLocation& location, SunPathSettings& inOutSettings,
+                         Container::String* pOutError = nullptr);
 
     /** @brief 太陽が地平線の下にあるときの月明かりと露出の下限。 */
     struct NightLightSettings
@@ -73,6 +77,9 @@ namespace NorvesLib::Core::Environment
     /** @brief 根が空なら作業ディレクトリから読み込む。失敗時は設定を変更しない。 */
     bool LoadNightLight(const Container::String& rootDirectory, NightLightSettings& inOutSettings,
                         Container::String* pOutError = nullptr);
+    /** @brief 置き場から読み込む。失敗時は設定を変更しない。 */
+    bool LoadNightLightFrom(const EnvironmentDataLocation& location, NightLightSettings& inOutSettings,
+                            Container::String* pOutError = nullptr);
 
     /** @brief 太陽高度・方位から求めた月明かりと露出の下限。 */
     struct NightLightState

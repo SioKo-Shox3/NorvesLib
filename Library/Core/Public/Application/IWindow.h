@@ -1,11 +1,26 @@
 ﻿#pragma once
 
+#include <cstdint>
 #include "Container/String.h"
+#include "Container/VariableArray.h"
+#include "Engine/DisplaySettings.h"
 #include "Platform/NativeWindowHandle.h"
 #include "Application/CursorMode.h"
 #include "Delegate/MulticastDelegate.h"
 
 namespace NorvesLib {
+
+/// ウィンドウ作成時の設定。クライアント領域の幅と高さは物理 px で指定する。
+struct WindowCreateDesc
+{
+    int32_t ClientWidth = Core::Engine::DefaultClientWidth;
+    int32_t ClientHeight = Core::Engine::DefaultClientHeight;
+    Core::Engine::WindowMode Mode = Core::Engine::WindowMode::Windowed;
+    bool bResizable = true;
+    char MonitorDeviceName[Core::Engine::MonitorDeviceNameCapacity] = {}; ///< 空なら主モニターを使う。
+    /// true ならクライアントの大きさをモニターの作業領域に収まるよう縮める。起動引数や撮影で大きさを指定したときは false にして、指定どおりの大きさで作る。
+    bool bFitToWorkArea = true;
+};
 
 /**
  * @brief ウィンドウ抽象インターフェース
@@ -29,6 +44,13 @@ public:
      * @return 作成の成否
      */
     virtual bool Create(const Core::Container::String& title, int width, int height) = 0;
+
+    /// GameThread からウィンドウを作成する。既定ではタイトルとクライアント領域の幅と高さ（物理 px）
+    /// だけを 3 引数の Create に渡し、表示方式、サイズ変更の可否、表示先は反映しない。
+    virtual bool Create(const Core::Container::String& title, const WindowCreateDesc& desc)
+    {
+        return Create(title, desc.ClientWidth, desc.ClientHeight);
+    }
 
     /**
      * @brief ウィンドウの破棄
@@ -65,6 +87,54 @@ public:
      */
     virtual void Resize(int width, int height) = 0;
 
+    /// GameThread から表示方式を変更する。既定ではウィンドウ表示の指定だけが成功する。
+    virtual bool SetWindowMode(Core::Engine::WindowMode mode)
+    {
+        return mode == Core::Engine::WindowMode::Windowed;
+    }
+
+    /// GameThread から現在の表示方式を取得する。既定はウィンドウ表示。
+    virtual Core::Engine::WindowMode GetWindowMode() const
+    {
+        return Core::Engine::WindowMode::Windowed;
+    }
+
+    /// GameThread からクライアント領域の幅と高さを物理 px で指定する。既定では Resize を呼んで true を返す。
+    virtual bool SetClientSize(int width, int height)
+    {
+        Resize(width, height);
+        return true;
+    }
+
+    /// GameThread からクライアント領域の幅と高さを物理 px で指定する。
+    /// 最大化中はその状態を保ち、元に戻したときの位置と大きさだけを調整する。
+    /// 戻り先の窓は外枠を含めて現在のモニターの作業領域に収める。
+    /// 最大化していないときと既定の実装では SetClientSize を呼ぶ。
+    virtual bool SetClientSizeKeepMaximized(int width, int height)
+    {
+        return SetClientSize(width, height);
+    }
+
+    /// GameThread からモニターの一覧を取得する。矩形の座標は物理 px で、既定では空の一覧を返す。
+    virtual Core::Container::VariableArray<Core::Engine::MonitorInfo> EnumerateMonitors() const
+    {
+        return {};
+    }
+
+    /// GameThread から指定のモニターへ窓を移す。最大化した窓は最大化のまま移し、
+    /// 元に戻したときの窓が移動先のモニターの作業領域に収まるようにする。
+    /// 既定では主モニターの指定（nullptr または空文字列）だけが成功する。
+    virtual bool MoveToMonitor(const char* deviceName)
+    {
+        return !deviceName || deviceName[0] == '\0';
+    }
+
+    /// GameThread から 96 DPI を基準とした物理 px への換算倍率を取得する。既定は 1 倍。
+    virtual float GetDpiScale() const
+    {
+        return 1.0f;
+    }
+
     /**
      * @brief ウィンドウがアクティブかどうかを確認
      * @return アクティブかどうか
@@ -89,6 +159,20 @@ public:
     /// 購読変更、再入配送、例外送出を行わない。一般処理はApplicationHandlerへ遅延する。
     Core::MulticastDelegate<bool>& OnInputFocusChanged() { return m_InputFocusChanged; }
 
+    /// ウィンドウが最小化されていれば true を返す。
+    virtual bool IsMinimized() const { return false; }
+    /// OS のメッセージ処理中に、変化後の最小化状態を通知する。
+    /// 購読側ではウィンドウの表示・アクティブ化・破棄、エンジンの破棄、購読の変更、再入配送、例外送出を行わない。
+    /// 一般の処理は ApplicationHandler に遅延する。
+    Core::MulticastDelegate<bool>& OnMinimizedChanged() { return m_MinimizedChanged; }
+
+    /// 前回の取り出しから届いた閉じる要求の回数を返し、回数を 0 に戻す。
+    virtual uint32_t ConsumeCloseRequests() noexcept { return 0; }
+
+    /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
+    /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。
+    virtual void SetInputSuppressed(bool suppressed) noexcept { (void)suppressed; }
+
     /**
      * @brief ウィンドウハンドルの取得
      * @return プラットフォーム固有のウィンドウハンドル
@@ -108,9 +192,11 @@ public:
 
 protected:
     void NotifyInputFocusChanged(bool focused) { m_InputFocusChanged.Broadcast(focused); }
+    void NotifyMinimizedChanged(bool minimized) { m_MinimizedChanged.Broadcast(minimized); }
 
 private:
     Core::MulticastDelegate<bool> m_InputFocusChanged;
+    Core::MulticastDelegate<bool> m_MinimizedChanged;
 };
 
 } // namespace NorvesLib

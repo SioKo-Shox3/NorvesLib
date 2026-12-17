@@ -1,7 +1,9 @@
 ﻿#include "Engine/Engine.h"
+#include "Engine/DisplaySettingsPolicy.h"
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Application/IApplicationHandler.h"
+#include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
@@ -56,7 +58,11 @@ namespace NorvesLib::Core::Engine
         (void)Component::WorldFieldInteractorComponent::StaticClass();
         // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
         (void)Component::GroundContactComponent::StaticClass();
+        (void)Component::GhostPoseComponent::StaticClass();
         m_ScatterSystem.SetRenderWorld(&m_RenderWorld);
+        // 物理モジュールの有無にかかわらず地形の高さを照会できるよう、生成時に結ぶ。
+        // m_TerrainSystem は m_SceneQuery より先に宣言され、後で破棄される。
+        m_SceneQuery.SetTerrainSystem(&m_TerrainSystem);
         // 地形は照会ごとに TerrainSystem::FindTerrain で探し、地形の外では種別を返さない。
         // TerrainComponent の登録・解除をまたいで provider を結んでおける。
         const auto terrainResult = m_SceneQuery.BindSurfaceProvider(m_TerrainSurfaceProvider, Scene::kTerrainSurfaceProviderPriority);
@@ -76,6 +82,8 @@ namespace NorvesLib::Core::Engine
         m_InputSystem.SetRouter(&m_InputRouter);
         // 設定/active contextが無ければ入力を消費せず、旧controllerへ透過する。
         m_InputMapper.Attach(m_InputRouter);
+        // 製品の UI はゲームより先に入力を受け、画面の積みが Menu のポーズ理由を管理する。
+        m_UiSystem.AttachServices(m_InputRouter, m_SimulationPauseState);
         // 同一Engineの正本/配線と単一ownerがctorで確定している。
         (void)m_InputDebugOverlay.Attach();
         (void)m_InputRebindCapture.Attach();
@@ -83,6 +91,126 @@ namespace NorvesLib::Core::Engine
         {
             Module::GetModuleRegistry().DispatchPauseStateChanged(reasons);
         });
+    }
+
+    bool Engine::WindowedSizeRequest::operator==(const WindowedSizeRequest& other) const
+    {
+        return Detail::IsSameMonitorDeviceName(MonitorDeviceName, other.MonitorDeviceName) &&
+            RequestedSize == other.RequestedSize && Dpi == other.Dpi &&
+            WorkRect.Left == other.WorkRect.Left && WorkRect.Top == other.WorkRect.Top &&
+            WorkRect.Right == other.WorkRect.Right && WorkRect.Bottom == other.WorkRect.Bottom;
+    }
+
+    Engine::WindowedSizeRequest Engine::SanitizeForWindow(DisplaySettings& settings, const NorvesLib::IWindow* window)
+    {
+        const auto monitors = window ? window->EnumerateMonitors() : Container::VariableArray<MonitorInfo>{};
+        Detail::SanitizeDisplaySettings(settings, monitors.data(), monitors.size());
+
+        WindowedSizeRequest request;
+        const char* deviceName = Detail::ResolveMonitorDeviceName(
+            monitors.data(), monitors.size(), settings.MonitorDeviceName);
+        std::memcpy(request.MonitorDeviceName, deviceName, sizeof(request.MonitorDeviceName));
+        request.RequestedSize = {settings.ClientWidth, settings.ClientHeight};
+
+        // モニターが見つからないときは、記録と比較の両方で空の矩形と DPI 0 を使う。
+        const int32_t index = Detail::FindMonitorIndexByName(monitors.data(), monitors.size(), deviceName);
+        if (index >= 0)
+        {
+            request.WorkRect = monitors[index].WorkRect;
+            request.Dpi = monitors[index].Dpi;
+        }
+        return request;
+    }
+
+    void Engine::SetStartupDisplaySettings(const DisplaySettings& settings)
+    {
+        const auto* window = m_MainWindow.get();
+        m_DisplaySettings = settings;
+        const auto request = SanitizeForWindow(m_DisplaySettings, window);
+        std::memcpy(m_AppliedWindowMonitor, request.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+
+        const bool bWindowed = window && window->GetWindowMode() == WindowMode::Windowed;
+        m_AppliedWindowedSize = bWindowed ? WindowedSizeRecord{true, request} : WindowedSizeRecord{};
+    }
+
+    const DisplaySettings& Engine::GetDisplaySettings() const
+    {
+        return m_DisplaySettings;
+    }
+
+    bool Engine::ApplyDisplaySettings(const DisplaySettings& settings)
+    {
+        auto* window = m_MainWindow.get();
+        DisplaySettings next = settings;
+        const auto request = SanitizeForWindow(next, window);
+        bool bSuccess = true;
+        if (window)
+        {
+            const bool bRetry = m_bRetryWindowPlacement;
+            const bool bModeChanged = window->GetWindowMode() != next.Mode;
+            const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(
+                request.MonitorDeviceName, m_AppliedWindowMonitor);
+            const bool bApplyWindowedSize = next.Mode == WindowMode::Windowed &&
+                (!m_AppliedWindowedSize.bValid || m_AppliedWindowedSize.Request != request);
+            const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
+            {
+                if (!bSucceeded)
+                {
+                    bSuccess = false;
+                    LOG_WARNING("DISPLAY_SETTINGS_WINDOW_FAILED operation=%s 主窓の操作に失敗しました", operation);
+                }
+            };
+
+            // ウィンドウ表示に戻すときは移動前に保存した配置を復元し、ボーダレスには移動後に切り替える。
+            if (bModeChanged && next.Mode == WindowMode::Windowed)
+            {
+                recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Windowed));
+            }
+            // 手で別のモニターへ移した窓も、寸法を適用する前に指定のモニターへ戻す。
+            if (bSuccess && (bModeChanged || bMonitorChanged || bRetry || bApplyWindowedSize))
+            {
+                recordResult("MoveToMonitor", window->MoveToMonitor(request.MonitorDeviceName));
+                if (bSuccess)
+                {
+                    std::memcpy(m_AppliedWindowMonitor, request.MonitorDeviceName, sizeof(m_AppliedWindowMonitor));
+                    if (bMonitorChanged && next.Mode == WindowMode::Borderless)
+                    {
+                        m_AppliedWindowedSize.bValid = false;
+                    }
+                }
+                else if (bApplyWindowedSize)
+                {
+                    m_AppliedWindowedSize.bValid = false;
+                }
+            }
+            if (bSuccess && bApplyWindowedSize)
+            {
+                const auto& previous = m_AppliedWindowedSize.Request;
+                const ClientSize size = request.RequestedSize;
+                if (m_AppliedWindowedSize.bValid && previous.RequestedSize == size &&
+                    Detail::IsSameMonitorDeviceName(previous.MonitorDeviceName, request.MonitorDeviceName))
+                {
+                    // 作業領域か DPI だけが変わったときは、最大化を解かずに復元先を更新する。
+                    recordResult("SetClientSizeKeepMaximized", window->SetClientSizeKeepMaximized(size.Width, size.Height));
+                }
+                else
+                {
+                    recordResult("SetClientSize", window->SetClientSize(size.Width, size.Height));
+                }
+                m_AppliedWindowedSize = bSuccess ? WindowedSizeRecord{true, request} : WindowedSizeRecord{};
+            }
+            if (bSuccess && (bModeChanged || bRetry) && next.Mode == WindowMode::Borderless)
+            {
+                recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Borderless));
+            }
+            m_bRetryWindowPlacement = !bSuccess;
+        }
+
+        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s",
+                 next.Mode == WindowMode::Borderless ? "borderless" : "windowed", next.ClientWidth, next.ClientHeight,
+                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed");
+        m_DisplaySettings = next;
+        return bSuccess;
     }
 
     bool Engine::ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept
@@ -214,6 +342,8 @@ namespace NorvesLib::Core::Engine
         (void)ShutdownInputDevices();
         m_InputRebindCapture.Detach();
         m_InputDebugOverlay.Detach();
+        // UI は入力ルーターとポーズ状態より後に破棄されるため、両方が生きているここで外す。
+        m_UiSystem.DetachServices();
         m_InputMapper.Detach();
         m_InputSystem.SetRouter(nullptr);
         // TUniquePtrにより自動的に解放される
@@ -337,19 +467,23 @@ namespace NorvesLib::Core::Engine
     }
     bool Engine::SetInputDevicesFocused(bool focused) noexcept
     {
+        return SetInputDevicesFocused(focused, focused);
+    }
+    bool Engine::SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept
+    {
         if (m_bInputDevicesBusy || m_HapticsService.IsBusy())
         {
             return false;
         }
         InputDeviceCallGuard guard(m_bInputDevicesBusy);
-        m_bInputDevicesFocused = focused;
-        m_InputSystem.SetInputFocused(focused);
-        (void)m_HapticsService.SetFocused(focused);
-        const bool stopped = focused || FlushHapticsInternal();
+        m_bInputDevicesFocused = devicesFocused;
+        m_InputSystem.SetInputFocused(inputFocused);
+        (void)m_HapticsService.SetFocused(devicesFocused);
+        const bool stopped = devicesFocused || FlushHapticsInternal();
         for (auto& entry : m_InputDevices)
         {
-            // service送信に失敗してもbackend自身の独立zeroを必ず試みる。
-            entry.Device->SetFocused(focused);
+            // 振動の停止信号を送れなくても、各機器で個別に停止を試みる。
+            entry.Device->SetFocused(devicesFocused);
         }
         return stopped;
     }

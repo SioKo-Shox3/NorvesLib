@@ -61,6 +61,23 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] static TimelineKeyValue FromBool(bool value);
     };
 
+    /// キーの値と、そのキーから次のキーへの補間の設定。
+    struct TimelineKeyInfo
+    {
+        TimelineKeyValue Value;
+        TimelineInterp Interp = TimelineInterp::Linear;
+        TimelineEase Ease = TimelineEase::InOutCubic;
+        TimelineBezierHandle TangentIn = TimelineDefaultTangentIn;
+        TimelineBezierHandle TangentOut = TimelineDefaultTangentOut;
+    };
+
+    /// AddKeys に渡す 1 チャンネル分のキー。
+    struct TimelineKeyEdit
+    {
+        TimelineChannelRef Channel;
+        TimelineKeyValue Value;
+    };
+
     /// モデルが保持する履歴の上限と、編集時の時刻の丸め方。
     struct TimelineEditModelSettings
     {
@@ -93,6 +110,9 @@ namespace NorvesLib::Modules::Cinematic
 
         /// 現在の文書を読み取り専用で参照する。
         [[nodiscard]] const Timeline& GetTimeline() const;
+        /// 文書の版。編集の確定・Undo・Redo・文書の置き換え（ResetDocument・LoadFromText・ReloadFrom）
+        /// のたびに変わり、版が同じなら文書も同じ。
+        [[nodiscard]] uint64_t GetRevision() const;
         /// 文書を保存済みとして置き換え、履歴と選択を消去する。クリップボードは保つ。
         void ResetDocument(Timeline timeline);
         /// JSON を読み、成功時は ResetDocument と同様に置き換える。失敗時は診断を返し文書を保つ。
@@ -137,6 +157,10 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] bool HasKey(const TimelineKeyRef& key) const;
         /// キーがあれば値を取り出す。見つからなければ出力を保ち false を返す。
         [[nodiscard]] bool TryGetKeyValue(const TimelineKeyRef& key, TimelineKeyValue& outValue) const;
+        /// キーの値と補間の設定を取り出す。見つからなければ出力を保ち false を返す。
+        [[nodiscard]] bool TryGetKeyInfo(const TimelineKeyRef& key, TimelineKeyInfo& outInfo) const;
+        /// 出力を空にしてからキーの tick を昇順に格納する。チャンネルがなければ空のままにする。
+        void CollectKeyTicks(const TimelineChannelRef& channel, Container::VariableArray<TimelineTick>& outTicks) const;
 
         /// 実在するキーを単独選択する。追加モードではそのキーの選択状態を反転する。
         void SelectKey(const TimelineKeyRef& key, bool bAdditive);
@@ -152,6 +176,14 @@ namespace NorvesLib::Modules::Cinematic
         /// 型が一致する有限値を tick 順に既定の補間で挿入する。同じ tick なら値だけを置き換える。
         /// ピント距離にキーが入ると、ショットのピントモードを None から Keys へ同じ編集で切り替える。
         bool AddKey(const TimelineChannelRef& channel, TimelineTick tick, const TimelineKeyValue& value);
+        /// 各チャンネルに AddKey と同じ規則で同じ時刻のキーを追加し、まとめて 1 回の編集として確定する。
+        /// 空の一覧、チャンネルの重複、不正な入力、全ての値が変更なしの場合は何も変えず false を返す。
+        bool AddKeys(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys);
+        /// AddKeys と同じ規則でキーを書き、同じ編集で指定ショットの LookAt を既定値に戻す。
+        /// ピントが Actor か Point なら Actor・Offset・Point を初期化し、距離キーがあれば Keys、なければ None にする。
+        /// ショットが存在しない場合や入力が不正な場合は何も変えず false を返す。追跡だけを外した場合も true を返す。
+        bool AddShotKeysReleasingTracking(int32_t trackIndex, int32_t shotIndex, TimelineTick tick,
+                                          const Container::VariableArray<TimelineKeyEdit>& keys);
         /// 選択キーを移動し、各移動先をスナップする。未選択キーや移動先同士の衝突は全体を拒み、成功時は選択も移す。
         bool MoveKeys(TimelineTick deltaTicks);
         /// 選択キーを削除し、選択を空にする。
@@ -161,6 +193,8 @@ namespace NorvesLib::Modules::Cinematic
         bool SetInterp(TimelineInterp interp, TimelineEase ease);
         /// 指定キーの値を、型が一致する有限値に置き換える。
         bool SetValue(const TimelineKeyRef& key, const TimelineKeyValue& value);
+        /// 指定キーの Bezier ハンドルを置き換える。両方の座標は有限で、X は 0 以上 1 以下とする。
+        bool SetBezierHandles(const TimelineKeyRef& key, TimelineBezierHandle tangentIn, TimelineBezierHandle tangentOut);
 
         /// トラックを末尾に足す。Transform・Visibility・Animation には定義済みの空でない actor が必要。
         /// ほかの種別では actor を空にする。VideoClip は拒む。
@@ -201,6 +235,9 @@ namespace NorvesLib::Modules::Cinematic
             TimelineBezierHandle TangentOut = TimelineDefaultTangentOut;
         };
 
+        /// releaseTrack が負なら追跡を保ち、それ以外は検査済みのショットの追跡を外す。
+        bool AddKeysImpl(TimelineTick tick, const Container::VariableArray<TimelineKeyEdit>& keys,
+                         int32_t releaseTrack, int32_t releaseShot);
         /// 保存した JSON を読み戻せるよう、編集後だけに lint エラーがある場合は確定せず false を返す。
         /// 確定時は編集前の版を上限まで履歴に残し、Redo を空にして新しい版を発行し true を返す。
         [[nodiscard]] bool CommitEdit(Timeline edited);

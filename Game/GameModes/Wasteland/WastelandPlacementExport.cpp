@@ -1,8 +1,12 @@
 ﻿#include "GameModes/Wasteland/WastelandPlacementExport.h"
 
 #include "Core/Public/Container/Span.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Math/QuaternionUtils.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
 
 #include <algorithm>
@@ -10,7 +14,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::Container;
@@ -55,18 +58,10 @@ namespace Game::GameModes::WastelandPlacementExport
             }
         }
 
-        /// リポジトリの根を基準にしたパス。作業ディレクトリは実行ファイルのディレクトリになるので、相対パスはリポジトリの根から
+        /// 内容のルート（資産のルートの親。開発ではリポジトリの根）を基準にしたパス。作業ディレクトリは実行ファイルのディレクトリになるので、相対パスは内容のルートから
         String ResolvePath(const String &path)
         {
-            const bool bAbsolute = (path.size() >= 2 && path[1] == ':') || (!path.empty() && (path[0] == '/' || path[0] == '\\'));
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            if (!bAbsolute)
-            {
-                return String(NORVES_SOURCE_ASSET_DIR) + "/../" + path;
-            }
-#endif
-            (void)bAbsolute;
-            return path;
+            return NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath(path);
         }
 
         /// path の最後の区切りの後ろ（ファイルの名前）
@@ -142,16 +137,13 @@ namespace Game::GameModes::WastelandPlacementExport
         bool LoadRegions(VariableArray<RegionBox> &outRegions, String &outError)
         {
             const String path = ResolvePath(String(kRegionsRelativePath));
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            const std::streamoff size = stream ? static_cast<std::streamoff>(stream.tellg()) : 0;
-            if (size <= 0)
+            // 非 ASCII の資産のルートでも開けるよう、UTF-8 のパスのまま読む。
+            VariableArray<uint8_t> bytes;
+            if (!Platform::ReadFileBytes(path, bytes).bSuccess || bytes.empty())
             {
                 outError = String("読めません: ") + path;
                 return false;
             }
-            VariableArray<uint8_t> bytes(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(bytes.data()), size);
             size_t start = 0;
             if (bytes.size() >= 3 && bytes[0] == 0xEFu && bytes[1] == 0xBBu && bytes[2] == 0xBFu)
             {
@@ -207,6 +199,16 @@ namespace Game::GameModes::WastelandPlacementExport
         void AppendRow(VariableArray<float> &rows, const float (&values)[kObjectColumns])
         {
             rows.insert(rows.end(), values, values + kObjectColumns);
+        }
+
+        /// 崖錐の岩と崖の塊は、散布に使った回転の共役をファイルに書く。
+        void AppendRockObject(VariableArray<float> &rows, uint32_t meshIndex, const Component::MegaScatterInstance &instance)
+        {
+            const auto rotation = NorvesLib::Math::QuaternionUtils::Conjugate(instance.Rotation);
+            const float values[kObjectColumns] = {static_cast<float>(meshIndex), instance.Position.x, instance.Position.y,
+                                                  instance.Position.z, rotation.x, rotation.y, rotation.z, rotation.w,
+                                                  instance.Scale.x, instance.Scale.y, instance.Scale.z, instance.Position.y};
+            AppendRow(rows, values);
         }
 
         /// 草と石の物 1 つの行
@@ -337,11 +339,7 @@ namespace Game::GameModes::WastelandPlacementExport
         for (const Component::MegaScatterInstance &instance : talus.Instances)
         {
             const uint32_t meshIndex = instance.MeshIndex < WastelandTalus::kTalusMeshCount ? instance.MeshIndex : 0u;
-            const float values[kObjectColumns] = {static_cast<float>(meshIndex), instance.Position.x, instance.Position.y,
-                                                  instance.Position.z, instance.Rotation.x, instance.Rotation.y,
-                                                  instance.Rotation.z, instance.Rotation.w, instance.Scale.x,
-                                                  instance.Scale.y, instance.Scale.z, instance.Position.y};
-            AppendRow(rows, values);
+            AppendRockObject(rows, meshIndex, instance);
         }
 
         // 草と低木: DEM の格子に掛かる全部の区画
@@ -478,12 +476,7 @@ namespace Game::GameModes::WastelandPlacementExport
         // 崖の塊: 既存の物の行の後ろに、置いた全部を足す
         for (const Component::MegaScatterInstance &instance : blocks.Instances)
         {
-            const float values[kObjectColumns] = {static_cast<float>(cliffBlockBase + instance.MeshIndex),
-                                                  instance.Position.x, instance.Position.y, instance.Position.z,
-                                                  instance.Rotation.x, instance.Rotation.y, instance.Rotation.z,
-                                                  instance.Rotation.w, instance.Scale.x, instance.Scale.y, instance.Scale.z,
-                                                  instance.Position.y};
-            AppendRow(rows, values);
+            AppendRockObject(rows, cliffBlockBase + instance.MeshIndex, instance);
         }
 
         if (bGravelGroundError)

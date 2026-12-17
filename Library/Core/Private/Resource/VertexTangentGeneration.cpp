@@ -234,9 +234,9 @@ namespace NorvesLib::Core::AssetImport
             outTangent[3] = Dot(cross, sums.Bitangent) > 0.0 ? -1.0f : 1.0f;
         }
 
-        /** @brief 読み込んだ接線を検証し、単位長の xyz と ±1 の w にそろえる。 */
+        /** @brief 接線を検証して正規化し、xyz の長さが 1e-6 以下なら UV からの置き換えを指示する。 */
         bool ReadImportTangent(const float* source, size_t vertexIndex, float (&tangent)[4],
-                               Container::AnsiString& outError)
+                               bool& bZeroLength, Container::AnsiString& outError)
         {
             for (size_t component = 0; component < 4; ++component)
             {
@@ -246,15 +246,17 @@ namespace NorvesLib::Core::AssetImport
                 }
             }
 
-            double direction[3] = {source[0], source[1], source[2]};
-            if (!Normalize(direction, 1e-6))
-            {
-                return FailVertexExtra("TANGENT", vertexIndex, "の xyz の長さが 1e-6 以下", outError);
-            }
             if (std::abs(std::abs(static_cast<double>(source[3])) - 1.0) > 1e-3)
             {
                 return FailVertexExtra("TANGENT", vertexIndex, "の w の絶対値が 1 から 1e-3 を超えて離れている",
                                        outError);
+            }
+
+            double direction[3] = {source[0], source[1], source[2]};
+            bZeroLength = !Normalize(direction, 1e-6);
+            if (bZeroLength)
+            {
+                return true;
             }
 
             for (size_t axis = 0; axis < 3; ++axis)
@@ -357,7 +359,7 @@ namespace NorvesLib::Core::AssetImport
         outTangents.swap(tangents);
     }
 
-    /** @brief 検証済みの属性と既定値を組み合わせ、成功時にだけ拡張頂点を置き換える。 */
+    /** @brief 長さが 1e-6 以下の入力接線を UV から生成した接線に置き換え、成功時に拡張頂点を更新する。 */
     bool BuildMeshVertexExtras(const VertexExtraInput& input,
                                Container::VariableArray<Rendering::MeshVertexExtra>& outExtras,
                                Container::AnsiString& outError)
@@ -410,22 +412,21 @@ namespace NorvesLib::Core::AssetImport
             BuildImportTangentTransform(*input.Import, importTransform);
 
         Container::VariableArray<float> generatedTangents;
-        if (!bUseImportTangents && input.bMaterialHasNormalTexture)
-        {
-            GenerateVertexTangents(input.VertexBytes, input.VertexCount, input.Layout, input.Indices, generatedTangents);
-        }
+        bool bGeneratedTangents = false;
 
         Container::VariableArray<Rendering::MeshVertexExtra> extras;
         extras.reserve(input.VertexCount);
         for (size_t vertexIndex = 0; vertexIndex < input.VertexCount; ++vertexIndex)
         {
             float tangent[4] = {};
-            if (bUseImportTangents)
+            bool bZeroLength = false;
+            if (bUseImportTangents &&
+                !ReadImportTangent(input.Tangents.data() + vertexIndex * 4, vertexIndex, tangent, bZeroLength, outError))
             {
-                if (!ReadImportTangent(input.Tangents.data() + vertexIndex * 4, vertexIndex, tangent, outError))
-                {
-                    return false;
-                }
+                return false;
+            }
+            if (bUseImportTangents && !bZeroLength)
+            {
                 if (bHasNodeTransform)
                 {
                     double direction[3];
@@ -466,9 +467,18 @@ namespace NorvesLib::Core::AssetImport
                     }
                 }
             }
-            else if (!generatedTangents.empty())
+            else
             {
-                std::memcpy(tangent, generatedTangents.data() + vertexIndex * 4, sizeof(tangent));
+                if (!bGeneratedTangents && (bZeroLength || input.bMaterialHasNormalTexture))
+                {
+                    GenerateVertexTangents(input.VertexBytes, input.VertexCount, input.Layout, input.Indices,
+                                           generatedTangents);
+                    bGeneratedTangents = true;
+                }
+                if (!generatedTangents.empty())
+                {
+                    std::memcpy(tangent, generatedTangents.data() + vertexIndex * 4, sizeof(tangent));
+                }
             }
 
             float color[4];

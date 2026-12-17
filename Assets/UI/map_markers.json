@@ -2,7 +2,7 @@
   "version": 1,
   "categories": {
     "Player":      { "enabled": true, "initialVisibility": "Exact",  "icon": "map.icon.player" },
-    "Enemy":      { "enabled": true, "initialVisibility": "Hidden", "onRumor": "Approximate", "onDiscovered": "Exact",
+    "Enemy":       { "enabled": true, "initialVisibility": "Hidden", "onRumor": "Approximate", "onDiscovered": "Exact",
                      "approximateRadiusMeters": 60, "discoverRadiusMeters": 30, "icon": "map.icon.enemy" },
     "Bed":         { "enabled": true, "initialVisibility": "Hidden", "onDiscovered": "Exact",
                      "discoverRadiusMeters": 20, "icon": "map.icon.bed" },

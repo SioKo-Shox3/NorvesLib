@@ -19,6 +19,22 @@ namespace NorvesLib::Modules::Cinematic
             ~PlaybackOperation() { Busy = false; }
             bool& Busy;
         };
+
+        bool HasSameActorsAndAssets(const Timeline& current, const Timeline& replacement)
+        {
+            if (current.Actors.size() != replacement.Actors.size())
+                return false;
+            for (size_t i = 0; i < current.Actors.size(); ++i)
+            {
+                const auto& a = current.Actors[i];
+                const auto& b = replacement.Actors[i];
+                if (a.Name != b.Name || a.Source != b.Source || a.Asset != b.Asset || a.OnEnd != b.OnEnd)
+                    return false;
+            }
+            return current.Requires.Models == replacement.Requires.Models &&
+                   current.Requires.Clips == replacement.Requires.Clips &&
+                   current.Requires.Audio == replacement.Requires.Audio;
+        }
     }
 
     CutscenePlayer::CutscenePlayer(const CutscenePlayerSettings& settings) : m_Settings(settings) {}
@@ -88,6 +104,23 @@ namespace NorvesLib::Modules::Cinematic
         const TimelineTick ticks = ConsumeTicks(unscaledDeltaSeconds);
         if (ticks > 0)
             Advance(ticks);
+    }
+
+    bool CutscenePlayer::AdvanceTo(TimelineTick tick)
+    {
+        if (RejectReentry("AdvanceTo") || m_State != CutscenePlayerState::Playing || tick < m_Tick || tick > m_Timeline.Duration)
+            return false;
+        if (tick == m_Tick)
+            return true;
+
+        PlaybackOperation operation(m_bBusy);
+        m_Actors.ValidateLiveness(*m_Host);
+        if (!ApplyPendingAbort())
+        {
+            m_TickRemainder = 0.0;
+            Advance(tick - m_Tick);
+        }
+        return true;
     }
 
     void CutscenePlayer::TickPreparing()
@@ -185,6 +218,27 @@ namespace NorvesLib::Modules::Cinematic
         m_Actors.ValidateLiveness(*m_Host);
         if (!ApplyPendingAbort())
         {
+            WriteFrame(true);
+            ApplyPendingAbort();
+        }
+        return true;
+    }
+
+    bool CutscenePlayer::ReplaceTimeline(Timeline timeline)
+    {
+        if (RejectReentry("ReplaceTimeline") || (m_State != CutscenePlayerState::Playing && m_State != CutscenePlayerState::Paused))
+            return false;
+        if (!HasSameActorsAndAssets(m_Timeline, timeline))
+            return false;
+
+        PlaybackOperation operation(m_bBusy);
+        m_Timeline = std::move(timeline);
+        m_Tick = std::clamp(m_Tick, TimelineTick{0}, std::max(m_Timeline.Duration, TimelineTick{0}));
+        m_TickRemainder = 0.0;
+        m_Actors.ValidateLiveness(*m_Host);
+        if (!ApplyPendingAbort())
+        {
+            m_Actors.RestoreBorrowed(*m_Host);
             WriteFrame(true);
             ApplyPendingAbort();
         }

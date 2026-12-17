@@ -23,7 +23,8 @@ namespace NorvesLib::Core::GameMode
      *
      * スタックモデル:
      * - スタック最上段（back()）がアクティブモードで、毎フレーム Tick される。
-     * - Change はトップを Leave→pop して新モードを push する（深さ不変）。
+     * - Change はトップを Leave→pop して新モードを push する。
+     *   新モードの生成か Enter に失敗したときは、下にモードが残っていれば Resume する。
      * - Push は現トップを Suspend してスタックへ残し、新モードを積む（深さ+1）。
      * - Pop はトップを Leave→pop し、下のモードがあれば Resume する（深さ-1）。
      * - ResetStack は全モードを上から Leave→pop し、新モードを 1 段積む。
@@ -66,6 +67,14 @@ namespace NorvesLib::Core::GameMode
          * @param params      生成パラメータ
          */
         void Start(GameModeId initialMode, GameModeParams params = {});
+
+        /**
+         * @brief 保留の遷移要求がキューに残っているかを返す
+         *
+         * Request* や Start で積まれ、次の Update 先頭でまとめて適用される要求が
+         * 1 件でも残っていれば true。Update 先頭のドレインでキューが空になった後は false。
+         */
+        bool HasPendingTransitions() const { return !m_PendingQueue.empty(); }
 
         // ========== IStateMachine ==========
         void Update(float deltaTime) override;

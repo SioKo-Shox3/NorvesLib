@@ -38,12 +38,12 @@ namespace NorvesLib::Core::Rendering
         constants.ViewMatrix = BuildViewMatrix(camera);
         constants.ProjectionMatrix = BuildProjectionMatrix(camera, constants.AspectRatio);
         constants.ViewProjectionMatrix = constants.ProjectionMatrix * constants.ViewMatrix;
-        constants.InverseViewMatrix = Math::MatrixUtils::Inverse(constants.ViewMatrix);
-        constants.InverseProjectionMatrix = Math::MatrixUtils::Inverse(constants.ProjectionMatrix);
-        constants.InverseViewProjectionMatrix = Math::MatrixUtils::Inverse(constants.ViewProjectionMatrix);
+        constants.InverseViewMatrix = Math::MatrixUtils::InverseScaleInvariant(constants.ViewMatrix);
+        constants.InverseProjectionMatrix = Math::MatrixUtils::InverseScaleInvariant(constants.ProjectionMatrix);
+        constants.InverseViewProjectionMatrix = Math::MatrixUtils::InverseScaleInvariant(constants.ViewProjectionMatrix);
         constants.CullingViewProjectionMatrix = BuildCullingViewProjectionMatrix(camera, constants.AspectRatio);
         constants.CameraRelativeInverseViewProjectionMatrix =
-            Math::MatrixUtils::Inverse(constants.ProjectionMatrix * BuildViewRotationMatrix(camera));
+            Math::MatrixUtils::InverseScaleInvariant(constants.ProjectionMatrix * BuildViewRotationMatrix(camera));
         if (camera.Projection == ProjectionType::Perspective && camera.NearPlane > 0.0f &&
             camera.FarPlane > camera.NearPlane)
         {
@@ -70,10 +70,10 @@ namespace NorvesLib::Core::Rendering
                 constants.ProjectionMatrix = reverseDepth * constants.ProjectionMatrix;
             }
             constants.ViewProjectionMatrix = constants.ProjectionMatrix * constants.ViewMatrix;
-            constants.InverseProjectionMatrix = Math::MatrixUtils::Inverse(constants.ProjectionMatrix);
-            constants.InverseViewProjectionMatrix = Math::MatrixUtils::Inverse(constants.ViewProjectionMatrix);
+            constants.InverseProjectionMatrix = Math::MatrixUtils::InverseScaleInvariant(constants.ProjectionMatrix);
+            constants.InverseViewProjectionMatrix = Math::MatrixUtils::InverseScaleInvariant(constants.ViewProjectionMatrix);
             constants.CameraRelativeInverseViewProjectionMatrix =
-                Math::MatrixUtils::Inverse(constants.ProjectionMatrix * BuildViewRotationMatrix(camera));
+                Math::MatrixUtils::InverseScaleInvariant(constants.ProjectionMatrix * BuildViewRotationMatrix(camera));
         }
         return constants;
     }

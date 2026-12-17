@@ -54,11 +54,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 # 明示しておく(VulkanImGuiRenderer/impl_vulkan と同じゲート名で揃える)。
 target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_ENABLE_IMGUI)
 
-# フォント(TTF/OTF)を実行時ロードするためのアセットルート。Core と同値で揃える
-# (Core 側 CMakeLists で PRIVATE 定義のため本 lib には届かず、ここで明示注入する)。
-set(NORVES_ASSET_DIR_IMGUI "${CMAKE_SOURCE_DIR}/Assets")
-string(REPLACE "\\" "/" NORVES_ASSET_DIR_IMGUI "${NORVES_ASSET_DIR_IMGUI}")
-target_compile_definitions(${MODULE_NAME} PRIVATE NORVES_ASSET_DIR="${NORVES_ASSET_DIR_IMGUI}")
+# フォント(TTF/OTF)の場所は GEngine の RuntimePaths から実行時に決める(ソースツリーのパスは焼かない)。
 
 if(WIN32)
     target_compile_definitions(${MODULE_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

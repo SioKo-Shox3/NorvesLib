@@ -2,6 +2,9 @@
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
+#ifdef GBUFFER_VERTEX_EXTRA
+#include "Common/VertexExtra.glsl"
+#endif
 
 layout(set = 0, binding = 0) uniform MVPData
 {
@@ -54,6 +57,9 @@ layout(location = 6) out vec4 fragCurrentClip;
 layout(location = 7) out vec4 fragPreviousClip;
 layout(location = 8) flat out vec4 fragInstanceShadingParams;
 layout(location = 11) flat out float fragLodCrossfade;
+#ifdef OBJECT_ID_PASS
+layout(location = 12) flat out uint fragObjectInstanceIndex;
+#endif
 #ifdef GBUFFER_DISSOLVE
 #include "Common/Dissolve.glsl"
 layout(location = 9) out vec3 fragRestPosition;
@@ -62,6 +68,9 @@ layout(location = 10) out float fragDissolveProtect;
 
 void main()
 {
+#ifdef OBJECT_ID_PASS
+    fragObjectInstanceIndex = uint(gl_InstanceIndex);
+#endif
     fragLodCrossfade = instances[gl_InstanceIndex].normalRows[0].w;
 #ifdef GBUFFER_DISSOLVE
     fragRestPosition = inPosition;
@@ -79,6 +88,9 @@ void main()
                   instances[gl_InstanceIndex].normalRows[1].xyz * inNormal.y +
                   instances[gl_InstanceIndex].normalRows[2].xyz * inNormal.z;
     fragNormal = normalize(normal);
+#ifdef GBUFFER_VERTEX_EXTRA
+    WriteVertexExtra(mat3(instances[gl_InstanceIndex].world), inTangent.xyz);
+#endif
 
     fragObjectColor = instances[gl_InstanceIndex].objectColor.rgb;
     fragInstanceShadingParams = instances[gl_InstanceIndex].shadingParams;

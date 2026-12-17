@@ -9,6 +9,10 @@
 // 記録の表を読むシェーダーは、取り込む前に VIS_RECORD_TABLE_SET と VIS_RECORD_TABLE_BINDING を定義すると、
 // 表（visRecords）の宣言と VisLoadRecord が使える。表を別の方法（buffer_reference など）で引くシェーダーは定義しない。
 //
+// VIS_EXTRA_ADDRESS_TABLE_SET と VIS_EXTRA_ADDRESS_TABLE_BINDING を定義すると、記録と同じ番号で拡張頂点の表を引ける。
+// 表のアドレス A が 0 なら拡張はない。位置と同じ頂点番号 n（生のインデックス + 記録の VertexBase）に対し、
+// 拡張頂点のアドレスは A + 16 × n となる。
+//
 // ソフトウェアラスタの 64bit のバッファ（画面の画素ごとに uint64 を 1 つ）は、上位 32bit = 深度の「より手前が小さい」鍵（DepthCloserKey）、
 // 下位 32bit = ID と詰め、atomicMin で書く。鍵は標準 Z では深度のビットそのもの、逆 Z では反転したビットで、-0.0 は +0.0 にそろえる。
 // 1 回のアトミックで「手前の深度、同じ深度なら小さい ID」が残る。空はすべてのビットが 1 で、逆 Z では深度 0（クリア値）に戻る。
@@ -77,6 +81,14 @@ uvec2 VisRecordIndexAddress(VisibilityDrawRecord r) { return r.address.zw; }
 uvec2 VisRecordPreviousVertexAddress(VisibilityDrawRecord r) { return r.previous.xy; }
 // MegaGeometry のクラスタの描画番号の payload（LOD の段。カリングが書く drawInfo.y）。他の種類は 0
 uint VisRecordLodPayload(VisibilityDrawRecord r) { return r.previous.z; }
+
+// 64bit のアドレスの下位 32bit にバイト数を足し、桁上がりを上位に加える。
+uvec2 VisAddressAddBytes(uvec2 address, uint bytes)
+{
+    uint carry;
+    const uint low = uaddCarry(address.x, bytes, carry);
+    return uvec2(low, address.y + carry);
+}
 
 // ========================================
 // ID の符号化・復号
@@ -176,6 +188,22 @@ bool VisLoadRecord(uint id, out VisibilityDrawRecord record, out uint triangleIn
     record = visRecords[recordNumber];
     triangleIndex = VisTriangleIndex(id);
     return triangleIndex < VisRecordTriangleCount(record);
+}
+#endif
+
+#if defined(VIS_EXTRA_ADDRESS_TABLE_SET) && defined(VIS_EXTRA_ADDRESS_TABLE_BINDING)
+layout(std430, set = VIS_EXTRA_ADDRESS_TABLE_SET, binding = VIS_EXTRA_ADDRESS_TABLE_BINDING) readonly buffer VisibilityExtraVertexAddressTable
+{
+    uvec2 visExtraVertexAddresses[];
+};
+
+uvec2 VisLoadRecordExtraAddress(uint recordNumber)
+{
+    if (recordNumber >= uint(visExtraVertexAddresses.length()))
+    {
+        return uvec2(0u);
+    }
+    return visExtraVertexAddresses[recordNumber];
 }
 #endif
 

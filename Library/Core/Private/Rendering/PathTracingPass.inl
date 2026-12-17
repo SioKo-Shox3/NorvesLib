@@ -120,6 +120,9 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
+        // スキンは変形済み頂点バッファのアドレスの代わりに、識別子と現在・前回の姿勢を混ぜる。
+        // 動くスキンは通常の描画では毎フレーム累積をリセットし、累積できるのは連番撮影の同一フレーム内に限る。
+        // 連番撮影では GameThread が同一フレーム内の前回のパレットハッシュを固定する。
         uint64_t HashPathGeometry(const RayTracingSceneSnapshot& scene)
         {
             uint64_t hash = 14695981039346656037ull;
@@ -154,15 +157,30 @@ namespace NorvesLib::Core::Rendering
                                      sizeof(instance.VertexCount));
                 hash = HashPathBytes(hash, &instance.VertexStride,
                                      sizeof(instance.VertexStride));
-                const uint64_t vertexAddress =
-                    instance.AccelerationStructureVertexBuffer
-                        ? instance.AccelerationStructureVertexBuffer->GetDeviceAddress()
-                        : 0u;
+                if (instance.bSkinned)
+                {
+                    const RayTracingSkinnedInstanceSource& skinned = instance.Skinned;
+                    hash = HashPathBytes(hash, &skinned.ComponentId, sizeof(skinned.ComponentId));
+                    hash = HashPathBytes(hash, &skinned.SubMeshIndex, sizeof(skinned.SubMeshIndex));
+                    hash = HashPathBytes(hash, &skinned.MeshHandle.Id, sizeof(skinned.MeshHandle.Id));
+                    hash = HashPathBytes(hash, &skinned.PaletteHash, sizeof(skinned.PaletteHash));
+                    hash = HashPathBytes(hash, &skinned.PreviousPaletteHash,
+                                         sizeof(skinned.PreviousPaletteHash));
+                    hash = HashPathBytes(hash, &skinned.bHasPreviousPaletteHash,
+                                         sizeof(skinned.bHasPreviousPaletteHash));
+                }
+                else
+                {
+                    const uint64_t vertexAddress =
+                        instance.AccelerationStructureVertexBuffer
+                            ? instance.AccelerationStructureVertexBuffer->GetDeviceAddress()
+                            : 0u;
+                    hash = HashPathBytes(hash, &vertexAddress, sizeof(vertexAddress));
+                }
                 const uint64_t indexAddress =
                     instance.AccelerationStructureIndexBuffer
                         ? instance.AccelerationStructureIndexBuffer->GetDeviceAddress()
                         : 0u;
-                hash = HashPathBytes(hash, &vertexAddress, sizeof(vertexAddress));
                 hash = HashPathBytes(hash, &indexAddress, sizeof(indexAddress));
             }
             return hash;

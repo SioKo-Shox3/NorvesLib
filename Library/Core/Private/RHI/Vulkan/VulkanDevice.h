@@ -89,6 +89,9 @@ namespace NorvesLib::RHI::Vulkan
 
         /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
         bool bAllowIntegrated = true;
+
+        /** @brief 選んだ GPU に適用する能力の上書き */
+        RHI::CapabilityOverrides Overrides;
     };
 
     /**
@@ -136,12 +139,14 @@ namespace NorvesLib::RHI::Vulkan
         static DescriptorType ConvertResourceBindType(ResourceBindType type);
 
         /**
-         * @brief 配列bindingを含むset群がデバイスのdescriptor上限に収まるか検査する
+         * @brief 配列または update-after-bind の印を含むセット群がデバイスの記述子上限に収まるか検査する
          *
-         * 全bindingがcount=1のset群は従来どおり検査せずtrueを返す。配列を含む場合は、
-         * stageごとの合計（sampler・sampled image・maxPerStageResources対象資源）とset群全体の合計を
-         * 物理デバイスのlimitと比べる。maxPerStageResourcesは単独samplerと加速構造を数えず、
-         * fragment段ではcolor attachment数を加える。
+         * 通常の上限は印を含まないセットだけに適用し、その中に配列がある場合に検査する。
+         * 印を含む場合はデバイスが対応し、印の付いた binding がすべて CombinedImageSampler であることを確認して、
+         * 全セットを update-after-bind の上限で検査する。
+         * どちらの上限でもステージごとにサンプラー・サンプリング対象画像・資源を数え、
+         * セット群全体でもサンプラーとサンプリング対象画像を数える。
+         * 資源数からは単独サンプラーと加速構造を除き、フラグメント段ではカラーアタッチメント数を加える。
          * @param sets pipeline layoutまたは単一descriptor setを構成するset群
          * @param fragmentColorAttachmentCount graphics pipelineのcolor attachment数（他は0）
          */
@@ -559,6 +564,12 @@ namespace NorvesLib::RHI::Vulkan
         int32_t m_preferredPhysicalDeviceIndex = -1;
         bool m_bAllowIntegratedPhysicalDevice = true;
         int32_t m_selectedPhysicalDeviceIndex = -1;
+
+        /** @brief 初期化の引数で指定された能力の上書き */
+        CapabilityOverrides m_capabilityOverrides;
+
+        /** @brief 論理デバイスの作成と能力の報告が共有する、上書き後の照会結果 */
+        OptionalFeatureAvailability m_optionalFeatureAvailability;
 
         // フォーマット変換テーブル
         UnorderedMap<Format, vk::Format> m_formatMap;

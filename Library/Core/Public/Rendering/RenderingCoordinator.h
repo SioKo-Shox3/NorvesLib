@@ -31,6 +31,7 @@
 #include "Rendering/PresentationPass.h"
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "ShaderManager.h"
+#include "ShaderReloadReport.h"
 #include "Rendering/RenderResourcesFwd.h"
 #include "Platform/NativeWindowHandle.h"
 #include "RHI/TransientResourcePool.h"
@@ -40,6 +41,10 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include <cstdint>
+#if NORVES_BUILD_DEVELOPMENT
+#include "Asset/FileChangeWatcher.h"
+#include <chrono>
+#endif
 
 // 前方宣言
 namespace NorvesLib::RHI
@@ -256,6 +261,14 @@ namespace NorvesLib::Core::Rendering
         void SetFixedFrameTime(float deltaSeconds, double totalSeconds);
 
         /**
+         * @brief GameThread 専用。シミュレーションを進めるフレームの World チャンネルの時間をゲームの時間へ積む。
+         * 次の BeginFrame で、積算値とこのフレームの増分をパケットの GameTime と GameDeltaTime に写す。シミュレーションが進まないフレームの増分は 0。
+         * この関数を呼ばない入口では、BeginFrame が TotalTime と DeltaTime を使う。
+         * 決定的な撮影では、BeginFrame が固定刻みの TotalTime とその増分で上書きする。
+         */
+        void AdvanceGameTime(float worldDeltaSeconds, bool bAdvanceSimulation);
+
+        /**
          * @brief シーン収集
          *
          * 全SceneViewからProxyを収集し、カリング・バッチングを行います。
@@ -288,6 +301,51 @@ namespace NorvesLib::Core::Rendering
          * 描画シームは完全 no-op になる。非所有(寿命はモジュール側が所有)。
          */
         void SetOverlayPassesForNextFrame(Container::Span<IViewPass *> passes);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 名前つきテクスチャのデバッグ表示の選択を設定する（GameThread。統計が有効な構成だけ）
+         *
+         * 次の BeginFrame からパケットへ写し、SceneView の DebugOverlayPass が読む。名前が空なら選ばない
+         * （パスをグラフに登録せず、描画の結果も時間も選ばないときと同じ）。前と違うときだけログを 1 行出す。
+         */
+        void SetDebugOverlaySelection(const DebugOverlaySelection& selection);
+
+        /** @brief 今のデバッグ表示の選択（GameThread） */
+        const DebugOverlaySelection& GetDebugOverlaySelection() const { return m_DebugOverlaySelection; }
+
+        /**
+         * @brief 描画のグラフの名前つきテクスチャの一覧を集めるかを設定する（GameThread）
+         *
+         * true の間だけ、RenderThread がフレームごとに一覧を板へ書く（ImGui の選択の欄が開いている間だけ使う）。
+         */
+        void SetDebugOverlayTextureNamesRequested(bool bRequested) { m_bDebugOverlayTextureNamesRequested = bRequested; }
+
+        /**
+         * @brief RenderThread が最後に書いた名前つきテクスチャの一覧を写す（GameThread）
+         * @return 一覧を書いたフレームの番号。まだ一度も書かれていなければ 0
+         */
+        uint64_t CopyDebugOverlayTextureNames(Container::VariableArray<Container::String>& outNames) const
+        {
+            return m_DebugOverlayTextureNames.CopyTo(outNames);
+        }
+#endif
+
+        /**
+         * @brief 開発ビルドでキャッシュ内の全シェーダーの再読み込みを要求する（GameThread）。
+         * @return この呼び出しで割り当てた要求番号。Release では 0 を返す。
+         * @details ShaderReloadReport::Serial がこの番号以上になると、この要求は完了している。
+         */
+        uint64_t RequestShaderReload();
+
+        /** @brief 開発ビルドで変更ファイルのフルパスを指定し、依存するシェーダーの再読み込みを要求する（GameThread）。 */
+        void RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles);
+
+        /** @brief 開発ビルドでシェーダーのファイル監視と変更時の自動再読み込みを切り替える（GameThread）。既定は無効。 */
+        void SetShaderFileWatchEnabled(bool bEnabled);
+
+        /** @brief 直近の結果を写す（GameThread）。結果がない場合と Release では false を返す。 */
+        bool GetLastShaderReloadReport(ShaderReloadReport& outReport) const;
 
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
@@ -555,6 +613,18 @@ namespace NorvesLib::Core::Rendering
          * @brief メインカメラを取得
          */
         const CameraProxy &GetMainCamera() const { return m_MainCamera; }
+
+        /**
+         * @brief 描画の主シーンビューポートのカメラ、描画画素の矩形、描画解像度を取得する（GameThread）。
+         *
+         * mainCameraOverride があれば、主カメラの登録 ID と主シーンビューの代替カメラに使う。
+         * 描画可能なシーンビューポートが無ければ false を返す。
+         */
+        bool ResolvePrimarySceneViewport(const CameraProxy *mainCameraOverride,
+                                         CameraProxy &outCamera,
+                                         ViewportRect &outPixelRect,
+                                         uint32_t &outRenderWidth,
+                                         uint32_t &outRenderHeight) const;
 
         /**
          * @brief GameThread owned camera tableへカメラを登録する
@@ -895,6 +965,16 @@ namespace NorvesLib::Core::Rendering
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
 
+#if NORVES_ENABLE_STATS
+        // 名前つきテクスチャのデバッグ表示の選択と、名前の一覧を求めるか（どちらも GameThread だけが触り、BeginFrame でパケットへ写す）
+        DebugOverlaySelection m_DebugOverlaySelection;
+        bool m_bDebugOverlayTextureNamesRequested = false;
+        // RenderThread が書き GameThread が読む名前の一覧（排他つき）
+        DebugOverlayTextureNameBoard m_DebugOverlayTextureNames;
+        // RenderThread がフレームの全ビューのデバッグ表示の報告をまとめ、描けなかった理由を選択ごとに 1 回だけ出す。
+        DebugOverlayProblemLog m_DebugOverlayProblemLog;
+#endif
+
         // RenderGraph最終swapchain合成パス
         CompositePass m_CompositePass;
         PresentationPass m_PresentationPass;
@@ -904,6 +984,29 @@ namespace NorvesLib::Core::Rendering
 
         // シェーダーマネージャー（ランタイムコンパイル管理）
         ShaderManager m_ShaderManager;
+
+#if NORVES_BUILD_DEVELOPMENT
+        // 監視と経過時間の計測は GameThread だけで行う。
+        Asset::FileChangeWatcher m_ShaderFileWatcher;
+        std::chrono::steady_clock::time_point m_LastShaderFilePoll{};
+        bool m_bShaderFileWatchEnabled = false;
+        bool m_bShaderFileWatchUnavailableLogged = false;
+        void PollShaderFileChanges();
+
+        // GameThread は結果が届くまで要求を保持し、番号は保留を消した後も進める。
+        uint64_t m_ShaderReloadRequestSerial = 0;
+        ShaderReloadRequest m_PendingShaderReload;
+        void ClearCompletedShaderReload();
+
+        // RenderThread は同じ要求を含むパケットが続いても一度だけ処理する。
+        uint64_t m_ProcessedShaderReloadSerial = 0;
+        void ProcessShaderReload(const ShaderReloadRequest& request);
+        void NotifyShaderReload(Container::Span<const Container::String> rebuilt, ShaderReloadReport& report);
+
+        // 両スレッドで共有するのは公開済みの結果だけ。
+        mutable Thread::Mutex m_ShaderReloadReportMutex;
+        ShaderReloadReport m_LastShaderReloadReport;
+#endif
 
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;
@@ -1007,6 +1110,12 @@ namespace NorvesLib::Core::Rendering
         // フレームタイミング
         double m_LastFrameTime = 0.0;
         double m_TotalTime = 0.0;
+        // GameThread 専用。ゲームの時間の積算値。
+        double m_GameTime = 0.0;
+        // GameThread 専用。このフレームのシミュレーションでゲームの時間が進んだ秒。
+        float m_PendingGameDeltaTime = 0.0f;
+        // GameThread 専用。AdvanceGameTime が一度でも呼ばれたか。
+        bool m_bGameTimeDriven = false;
         // GameThread 専用。次の BeginFrame で消費する固定刻みの時間。
         float m_FixedFrameDeltaSeconds = 0.0f;
         double m_FixedFrameTotalSeconds = 0.0;

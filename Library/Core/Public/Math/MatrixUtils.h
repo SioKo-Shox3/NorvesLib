@@ -9,6 +9,7 @@
 #include "VectorUtils.h"
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace NorvesLib::Math
@@ -92,6 +93,130 @@ namespace NorvesLib::Math
                 return MatrixType::Identity;
             }
 
+            return InverseWithDeterminant(matrix, det);
+        }
+
+        // ストレージの各行を単位長に正規化し、倍精度で逆行列を求める。
+        // 正規化では detN と perm を同じ行ノルムの積で割る。どのストレージ行・列の拡縮も
+        // |detN| と perm に同じ絶対倍率で効くため、比は変わらない。
+        // この比で、論理行・列を 2 の冪で拡縮しても、同じ論理行列を RowMajor と
+        // ColumnMajor のどちらで格納しても、同じ尺度で判定する。
+        static MatrixType InverseScaleInvariant(const MatrixType &matrix)
+        {
+            double rowLengths[4];
+            double normalized[4][4];
+            for (int i = 0; i < 4; ++i)
+            {
+                double rowLengthSquared = 0.0;
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double element = matrix.m[i][j];
+                    rowLengthSquared += element * element;
+                }
+
+                const double rowLength = std::sqrt(rowLengthSquared);
+                if (rowLength <= 0.0 || !std::isfinite(rowLength))
+                {
+                    return MatrixType::Identity;
+                }
+
+                rowLengths[i] = rowLength;
+                for (int j = 0; j < 4; ++j)
+                {
+                    normalized[i][j] = matrix.m[i][j] / rowLength;
+                }
+            }
+
+            double cofactors[4][4];
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    cofactors[i][j] = Cofactor(normalized, i, j);
+                }
+            }
+
+            // 正規化後の行列式は元の行列式を行ノルムの積で割った値で、絶対値は理論上1以下。
+            double detN = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                detN += normalized[0][j] * cofactors[0][j];
+            }
+
+            double perm = 0.0;
+            for (int j = 0; j < 4; ++j)
+            {
+                perm += std::abs(normalized[0][j]) * AbsoluteCofactor(normalized, 0, j);
+            }
+
+            // 16 × DBL_EPSILON は、正規化と入れ子の積和の丸め誤差の上限
+            // （約 12u × perm、u は単位丸め誤差）に余裕を持たせる係数。
+            // 厳密に退化していて丸めで detN が非ゼロになっても、上限内なので単位行列を返す。
+            // 遠いカメラでは perm も detN と同様に小さくなり、距離だけで退化とは判定されない。
+            if (!std::isfinite(detN) || std::abs(detN) <= 16.0 * std::numeric_limits<double>::epsilon() * perm)
+            {
+                return MatrixType::Identity;
+            }
+
+            // 余因子行列を転置して逆行列を求め、各列を対応する元の行ノルムで割る。
+            MatrixType result;
+            for (int i = 0; i < 4; ++i)
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    const double inverseElement = cofactors[j][i] / detN;
+                    result.m[i][j] = static_cast<float>(inverseElement / rowLengths[j]);
+                }
+            }
+            return result;
+        }
+
+    private:
+        static double Cofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            const double minor = a[x] * (b[y] * c[z] - b[z] * c[y]) -
+                                 a[y] * (b[x] * c[z] - b[z] * c[x]) +
+                                 a[z] * (b[x] * c[y] - b[y] * c[x]);
+            return (row + column) % 2 == 0 ? minor : -minor;
+        }
+
+        static double AbsoluteCofactor(const double (&matrix)[4][4], int row, int column)
+        {
+            int rows[3];
+            int columns[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                rows[i] = i < row ? i : i + 1;
+                columns[i] = i < column ? i : i + 1;
+            }
+
+            const auto &a = matrix[rows[0]];
+            const auto &b = matrix[rows[1]];
+            const auto &c = matrix[rows[2]];
+            const int x = columns[0];
+            const int y = columns[1];
+            const int z = columns[2];
+            return std::abs(a[x]) * (std::abs(b[y]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[y])) +
+                   std::abs(a[y]) * (std::abs(b[x]) * std::abs(c[z]) + std::abs(b[z]) * std::abs(c[x])) +
+                   std::abs(a[z]) * (std::abs(b[x]) * std::abs(c[y]) + std::abs(b[y]) * std::abs(c[x]));
+        }
+
+        static MatrixType InverseWithDeterminant(const MatrixType &matrix, float det)
+        {
             float invDet = 1.0f / det;
 
             // 余因子行列の計算
@@ -135,6 +260,7 @@ namespace NorvesLib::Math
             return result;
         }
 
+    public:
         // 平行移動行列の作成
         static MatrixType CreateTranslation(float x, float y, float z)
         {
@@ -611,8 +737,8 @@ namespace NorvesLib::Math
             std::memcpy(out, mat.values, sizeof(float) * 16);
         }
 
-        // 行ベクトル規約ワールド行列のスケール成分(各論理行ベクトルの長さ)を抽出する。
-        // 前提: 行ベクトル規約ワールド行列(上3x3=回転×スケール, 並進=行3, 列3=0)。
+        // 行ベクトル用のワールド行列では、左上 3×3 の行 i は s_i・(R(q)・e_i) となる。
+        // q が単位四元数なら、各行の長さから拡縮の絶対値 |s_i| が得られる。
         static Vector3 ExtractScale(const MatrixType& matrix)
         {
             const Vector4 row0 = matrix.GetRow(0);
@@ -675,7 +801,8 @@ namespace NorvesLib::Math
                     std::abs(column2.z) * extents.z);
         }
 
-        // 行ベクトル規約ワールド行列から既知の各行スケールを除き、回転行列を返す。
+        // 左上 3×3 の行 i を対応する拡縮で割る。元の拡縮 s_i がどの軸でも EPSILON を超えるとき、
+        // 各行は R(q)・e_i となり、行ベクトル用の回転行列 R(q)ᵀ が得られる。
         static MatrixType ExtractRotationRowVector(const MatrixType& matrix, const Vector3& scale)
         {
             static_assert(Layout == MatrixLayout::RowMajor,
@@ -710,9 +837,9 @@ namespace NorvesLib::Math
                 0.0f, 0.0f, 0.0f, 1.0f);
         }
 
-        // 行ベクトル規約ワールド行列を構築する(並進=論理行3, 列3=0, m33=1)。
-        // Transform::ToMatrix()と同一の非正規化クォータニオン展開を用いる(正規化しない)。
-        // 既存3サイト(MeshComponent/BoardComponent/ComponentDataRegistryのCalculateWorldMatrix)と数値一致。
+        // 行ベクトル用のワールド行列 M を作る。左上 3×3 の行 i は s_i・(R(q)・e_i) で、並進 t は行 3 に置く。
+        // 点 p は局所軸に沿って拡縮してから回転し、p * M = R(q)・(s∘p) + t となる。
+        // q が単位四元数でない場合も Quaternion::operator*(Vector3) と同じく、q の長さの二乗が拡縮に掛かる。
         static MatrixType CreateWorldRowVector(const Vector3& translation, const Quaternion& rotation, const Vector3& scale)
         {
             static_assert(Layout == MatrixLayout::RowMajor,
@@ -731,45 +858,23 @@ namespace NorvesLib::Math
             const float yw = rotation.y * rotation.w;
             const float zz = rotation.z * rotation.z;
             const float zw = rotation.z * rotation.w;
+            const float ww = rotation.w * rotation.w;
 
-            float r00 = 1.0f - 2.0f * (yy + zz);
-            float r01 = 2.0f * (xy - zw);
-            float r02 = 2.0f * (xz + yw);
-            float r10 = 2.0f * (xy + zw);
-            float r11 = 1.0f - 2.0f * (xx + zz);
-            float r12 = 2.0f * (yz - xw);
-            float r20 = 2.0f * (xz - yw);
-            float r21 = 2.0f * (yz + xw);
-            float r22 = 1.0f - 2.0f * (xx + yy);
+            const float r00 = ww + xx - yy - zz;
+            const float r01 = 2.0f * (xy - zw);
+            const float r02 = 2.0f * (xz + yw);
+            const float r10 = 2.0f * (xy + zw);
+            const float r11 = ww - xx + yy - zz;
+            const float r12 = 2.0f * (yz - xw);
+            const float r20 = 2.0f * (xz - yw);
+            const float r21 = 2.0f * (yz + xw);
+            const float r22 = ww - xx - yy + zz;
 
-            r00 *= sx;
-            r01 *= sy;
-            r02 *= sz;
-            r10 *= sx;
-            r11 *= sy;
-            r12 *= sz;
-            r20 *= sx;
-            r21 *= sy;
-            r22 *= sz;
-
-            MatrixType result;
-            result.m00 = r00;
-            result.m01 = r01;
-            result.m02 = r02;
-            result.m03 = 0.0f;
-            result.m10 = r10;
-            result.m11 = r11;
-            result.m12 = r12;
-            result.m13 = 0.0f;
-            result.m20 = r20;
-            result.m21 = r21;
-            result.m22 = r22;
-            result.m23 = 0.0f;
-            result.m30 = translation.x;
-            result.m31 = translation.y;
-            result.m32 = translation.z;
-            result.m33 = 1.0f;
-            return result;
+            return MatrixType(
+                sx * r00, sx * r10, sx * r20, 0.0f,
+                sy * r01, sy * r11, sy * r21, 0.0f,
+                sz * r02, sz * r12, sz * r22, 0.0f,
+                translation.x, translation.y, translation.z, 1.0f);
         }
 
         // 法線行列(ワールド上3x3の逆転置)を構築する。
@@ -867,7 +972,7 @@ namespace NorvesLib::Math
             return true;
         }
 
-        // 上3x3(回転×スケール)のみを近似比較する(並進の行/列規約差を無視)。
+        // 並進を除き、左上 3×3 の成分だけを近似比較する。
         static bool ApproxEqualUpperLeft3x3(const MatrixType& a, const MatrixType& b, float epsilon = 1.0e-4f)
         {
             return std::abs(a.m00 - b.m00) <= epsilon

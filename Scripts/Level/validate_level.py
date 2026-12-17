@@ -212,12 +212,12 @@ def validate(scene_path, terrain_spec_path, config_path,
     for entity in owners:
         count = territory_owners.count(_key(entity))
         if count == 0:
-            add(issues, "a", "owner_without_territory", entity, "敵に対応する持ち場がありません。", count=count)
+            add(issues, "a", "owner_without_territory", entity, "持ち主に対応する持ち場がありません。", count=count)
         elif count > 1:
-            add(issues, "a", "owner_multiple_territories", entity, "敵に複数の持ち場が対応しています。", count=count)
+            add(issues, "a", "owner_multiple_territories", entity, "持ち主に複数の持ち場が対応しています。", count=count)
     for entity, owner_key, zone in zip(territories, territory_owners, zones):
         if not owner_key.strip() or owner_key not in owner_keys:
-            add(issues, "a", "territory_orphan", entity, "持ち場の OwnerKey に対応する敵がありません。", OwnerKey=owner_key)
+            add(issues, "a", "territory_orphan", entity, "持ち場の OwnerKey に対応する持ち主がありません。", OwnerKey=owner_key)
         if zone is None:
             add(issues, "a", "territory_without_zone", entity, "持ち場に EncounterZoneComponent がありません。")
             continue
