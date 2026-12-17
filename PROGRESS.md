@@ -17763,3 +17763,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で RT を切った見た目(RTGI → DDGI → IBL の順で IBL + SSAO へ落ちる見込み。Low の見た目の成立は GR124 の領域)が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
 - Notes: ロードマップのリスクにある「`RenderingRoadmap.md` の非ゴール(スケーラビリティと低スペック対応)の解除の記録」は `Docs/Plans/` が管理外なのでここに残す: 2026-12-17、GR107 の着手で、描画品質のティアの切り替えの仕組みを非ゴールから外して実装した。
 - 要起票: `AO.Samples`・`Volumetrics.Steps`(シェーダーの定数)と `LodBias`(`MegaGeometryPass` に setter が無い)は、このタスクの書き換え範囲の外なので表に入れていない。入れるにはシェーダーの定数を押し定数か UBO へ移し、`MegaGeometryPass` に setter を足す項目が要る。
+- U10 ティアの項目(AO の標本数・霧の歩数・LOD の倍率)を足し、影の距離を上限に一本化し、要求と適用済みのティアを分ける: 着地(直し 0 回)

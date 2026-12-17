@@ -27,21 +27,27 @@ namespace NorvesLib::Core::Rendering
         // High は QualityTierSettings{} のままにし、ほかのティアは異なる項目だけを設定する。
         auto& medium = table.Tiers[static_cast<uint32_t>(QualityTier::Medium)].Settings;
         medium.RenderScaleRange.Min = 0.75f;
-        medium.Shadow = {1024u, 60.0f, 200.0f, 256u, 2u};
+        medium.Shadow = {1024u, 200.0f, 256u, 2u};
         medium.GI = {false, true, 0.5f};
+        medium.AO.Samples = 3u;
         medium.SSR.MaxSteps = 32u;
         medium.Bloom.MipCount = 5u;
         medium.DOF.WideSampleCount = 24u;
+        medium.Volumetrics.Steps = 24u;
+        medium.LodBias = 1.5f;
 
         auto& low = table.Tiers[static_cast<uint32_t>(QualityTier::Low)].Settings;
         low.RenderScaleRange.Min = 0.5f;
-        low.Shadow = {1024u, 40.0f, 120.0f, 256u, 1u};
+        low.Shadow = {1024u, 60.0f, 256u, 1u};
         low.GI = {false, false, 0.5f};
+        low.AO.Samples = 2u;
         low.SSR = {false, 16u};
         low.Bloom.MipCount = 4u;
         low.DOF = {false, 24u};
         low.MotionBlur.bEnabled = false;
         low.TAA.bEnabled = false;
+        low.Volumetrics.Steps = 16u;
+        low.LodBias = 2.0f;
         return table;
     }
 
@@ -263,8 +269,7 @@ namespace NorvesLib::Core::Rendering
             {
                 auto& shadow = settings.Shadow;
                 fields.Number("resolution", shadow.Resolution, 256, 8192);
-                fields.Number("max_distance", shadow.MaxDistance, 1, 10000);
-                fields.Number("scene_max_distance_limit", shadow.SceneMaxDistanceLimit, 0, 100000);
+                fields.Number("max_distance", shadow.MaxDistance, 0, 100000);
                 fields.Number("point_resolution", shadow.PointResolution, 64, 4096);
                 fields.Number("max_point_lights", shadow.MaxPointLights, 0, PointShadowMaxLights);
             });
@@ -274,7 +279,11 @@ namespace NorvesLib::Core::Rendering
                 fields.Boolean("ddgi", settings.GI.bDDGI);
                 fields.Number("ddgi_probe_scale", settings.GI.DDGIProbeScale, 0.125, 1);
             });
-            tier.Section("ao", [&](SectionReader& fields) { fields.Boolean("enabled", settings.AO.bEnabled); });
+            tier.Section("ao", [&](SectionReader& fields)
+            {
+                fields.Boolean("enabled", settings.AO.bEnabled);
+                fields.Number("samples", settings.AO.Samples, 1, 16);
+            });
             tier.Section("ssr", [&](SectionReader& fields)
             {
                 fields.Boolean("enabled", settings.SSR.bEnabled);
@@ -298,6 +307,11 @@ namespace NorvesLib::Core::Rendering
             });
             tier.Section("motion_blur", [&](SectionReader& fields) { fields.Boolean("enabled", settings.MotionBlur.bEnabled); });
             tier.Section("taa", [&](SectionReader& fields) { fields.Boolean("enabled", settings.TAA.bEnabled); });
+            tier.Section("volumetrics", [&](SectionReader& fields)
+            {
+                fields.Number("steps", settings.Volumetrics.Steps, 8, 64);
+            });
+            tier.Number("lod_bias", settings.LodBias, 0.25, 8);
             tier.ExtraKnobs(settings);
         }
     }
@@ -361,16 +375,17 @@ namespace NorvesLib::Core::Rendering
         {
             const auto& upper = table.Tiers[i - 1].Settings;
             const auto& lower = table.Tiers[i].Settings;
-            const auto check = [&](const String& path, auto high, auto low)
+            const auto check = [&](const String& path, auto high, auto low, bool bSmallerIsBetter = false)
             {
-                if (high < low)
+                if (bSmallerIsBetter ? high > low : high < low)
                 {
                     ordered = false;
                     if (report)
                     {
                         report->Warnings.push_back("品質のティアの並びが崩れています: " + path + " " +
-                            GetQualityTierName(static_cast<QualityTier>(i - 1)) + "=" + ValueText(high) + " < " +
-                            GetQualityTierName(static_cast<QualityTier>(i)) + "=" + ValueText(low));
+                            GetQualityTierName(static_cast<QualityTier>(i - 1)) + "=" + ValueText(high) +
+                            (bSmallerIsBetter ? " > " : " < ") + GetQualityTierName(static_cast<QualityTier>(i)) + "=" +
+                            ValueText(low) + (bSmallerIsBetter ? "(小さいほど高品質)" : ""));
                     }
                 }
             };
@@ -378,16 +393,16 @@ namespace NorvesLib::Core::Rendering
             check("render_scale_range.min", upper.RenderScaleRange.Min, lower.RenderScaleRange.Min);
             check("render_scale_range.max", upper.RenderScaleRange.Max, lower.RenderScaleRange.Max);
             check("shadow.resolution", upper.Shadow.Resolution, lower.Shadow.Resolution);
-            check("shadow.max_distance", upper.Shadow.MaxDistance, lower.Shadow.MaxDistance);
             // 上限なし（0）はどの距離よりも大きい。
             const auto limit = [](float distance) { return distance == 0.0f ? INFINITY : distance; };
-            check("shadow.scene_max_distance_limit", limit(upper.Shadow.SceneMaxDistanceLimit), limit(lower.Shadow.SceneMaxDistanceLimit));
+            check("shadow.max_distance", limit(upper.Shadow.MaxDistance), limit(lower.Shadow.MaxDistance));
             check("shadow.point_resolution", upper.Shadow.PointResolution, lower.Shadow.PointResolution);
             check("shadow.max_point_lights", upper.Shadow.MaxPointLights, lower.Shadow.MaxPointLights);
             check("gi.rtgi", upper.GI.bRTGI, lower.GI.bRTGI);
             check("gi.ddgi", upper.GI.bDDGI, lower.GI.bDDGI);
             check("gi.ddgi_probe_scale", upper.GI.DDGIProbeScale, lower.GI.DDGIProbeScale);
             check("ao.enabled", upper.AO.bEnabled, lower.AO.bEnabled);
+            check("ao.samples", upper.AO.Samples, lower.AO.Samples);
             check("ssr.enabled", upper.SSR.bEnabled, lower.SSR.bEnabled);
             check("ssr.max_steps", upper.SSR.MaxSteps, lower.SSR.MaxSteps);
             check("bloom.mip_count", upper.Bloom.MipCount, lower.Bloom.MipCount);
@@ -395,6 +410,8 @@ namespace NorvesLib::Core::Rendering
             check("dof.wide_sample_count", upper.DOF.WideSampleCount, lower.DOF.WideSampleCount);
             check("motion_blur.enabled", upper.MotionBlur.bEnabled, lower.MotionBlur.bEnabled);
             check("taa.enabled", upper.TAA.bEnabled, lower.TAA.bEnabled);
+            check("volumetrics.steps", upper.Volumetrics.Steps, lower.Volumetrics.Steps);
+            check("lod_bias", upper.LodBias, lower.LodBias, true);
 
             if (upper.ExtraKnobs.empty() || lower.ExtraKnobs.empty())
             {
@@ -480,7 +497,8 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_WARNING("QualityManager", "起動時のティア %u は範囲外です。High を使います", static_cast<uint32_t>(tier));
             tier = QualityTier::High;
         }
-        m_Tier = tier;
+        m_RequestedTier = tier;
+        m_AppliedTier = tier;
         m_bPendingTier.Store(false);
     }
 
@@ -491,22 +509,9 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_WARNING("QualityManager", "ティア %u は範囲外です。現在のティアを維持します", static_cast<uint32_t>(tier));
             return false;
         }
-        if (tier == m_Tier && !HasPendingTier())
-        {
-            return true;
-        }
 
-        m_Tier = tier;
-        m_bPendingTier.Store(true);
-#if NORVES_ENABLE_LOGGING
-        for (const auto& knob : GetCurrentSettings().ExtraKnobs)
-        {
-            if (!IsExtraKnobRegistered(knob.Key))
-            {
-                WarnUnregisteredExtraKnob(knob.Key);
-            }
-        }
-#endif
+        m_RequestedTier = tier;
+        m_bPendingTier.Store(tier != m_AppliedTier);
         return true;
     }
 
@@ -516,7 +521,11 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        outTier = m_Tier;
+        outTier = m_RequestedTier;
+        m_AppliedTier = m_RequestedTier;
+#if NORVES_ENABLE_LOGGING
+        WarnUnregisteredExtraKnobs(GetCurrentSettings());
+#endif
         return true;
     }
 
@@ -527,7 +536,12 @@ namespace NorvesLib::Core::Rendering
 
     QualityTier QualityManager::GetTier() const
     {
-        return m_Tier;
+        return m_AppliedTier;
+    }
+
+    QualityTier QualityManager::GetRequestedTier() const
+    {
+        return m_RequestedTier;
     }
 
     const QualityTierSettings& QualityManager::GetSettings(QualityTier tier) const
@@ -538,7 +552,7 @@ namespace NorvesLib::Core::Rendering
 
     const QualityTierSettings& QualityManager::GetCurrentSettings() const
     {
-        return GetSettings(m_Tier);
+        return GetSettings(m_AppliedTier);
     }
 
     void QualityManager::RegisterExtraKnob(Identity key, float defaultValue)
@@ -554,6 +568,16 @@ namespace NorvesLib::Core::Rendering
     bool QualityManager::IsExtraKnobRegistered(Identity key) const
     {
         return m_ExtraKnobDefaults.contains(key);
+    }
+
+    void QualityManager::ReportUnregisteredExtraKnobs() const
+    {
+#if NORVES_ENABLE_LOGGING
+        for (const auto& entry : m_Table.Tiers)
+        {
+            WarnUnregisteredExtraKnobs(entry.Settings);
+        }
+#endif
     }
 
     float QualityManager::GetExtraKnob(Identity key, float fallback) const
@@ -578,6 +602,17 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_ENABLE_LOGGING
+    void QualityManager::WarnUnregisteredExtraKnobs(const QualityTierSettings& settings) const
+    {
+        for (const auto& knob : settings.ExtraKnobs)
+        {
+            if (!IsExtraKnobRegistered(knob.Key))
+            {
+                WarnUnregisteredExtraKnob(knob.Key);
+            }
+        }
+    }
+
     void QualityManager::WarnUnregisteredExtraKnob(Identity key) const
     {
         if (m_WarnedExtraKnobs.insert(key).second)

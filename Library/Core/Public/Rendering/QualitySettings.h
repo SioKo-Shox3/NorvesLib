@@ -2,8 +2,6 @@
 
 // 描画品質のティアごとに設定できる項目をまとめる。既定値は現在の描画設定と同じ High。
 // 次の項目は実行中に変更できないため、表に含めない。
-// ・AO のサンプル数と霧（Volumetrics）の歩数はシェーダー内の定数。
-// ・LOD バイアスは MegaGeometryPass に実行中の変更を受け付ける関数がない。
 // ・CSM のカスケード数は CSM_CASCADE_COUNT = 4 で固定。
 
 #include "Container/String.h"
@@ -69,13 +67,11 @@ namespace NorvesLib::Core::Rendering
 
     struct QualityShadowSettings
     {
-        // 解像度と既定の到達距離は ShadowMapPassSettings の既定値に合わせる。
+        // 解像度は ShadowMapPassSettings の既定値に合わせる。
         uint32_t Resolution = 2048u;
-        // シーンが距離を指定しない場合の太陽の影の到達距離（m）。CSM と VSM で共通。
-        float MaxDistance = 80.0f;
-        // RenderWorld::SetSunShadowMaxDistance などでシーンが指定した距離の上限（m）。
-        // VSM の到達距離にも適用する。0 は上限なし。
-        float SceneMaxDistanceLimit = 0.0f;
+        // 太陽の影の到達距離の上限（m）。シーンが距離を指定しないときの既定の距離にも、
+        // シーンが指定した距離にも掛ける。CSM と VSM で共通。0 は上限なし。
+        float MaxDistance = 0.0f;
         uint32_t PointResolution = 512u;
         // 影を落とす点光源の数の上限（0～4）。4 は PointShadowMaxLights と同じ。
         uint32_t MaxPointLights = 4u;
@@ -93,6 +89,9 @@ namespace NorvesLib::Core::Rendering
     struct QualityAOSettings
     {
         bool bEnabled = true;
+        // スライスの片側あたりの深度の標本の段数。gtao.frag の既定と同じ 4。
+        // 1 画素あたりの標本数はこの 4 倍。
+        uint32_t Samples = 4u;
     };
 
     struct QualitySSRSettings
@@ -123,6 +122,13 @@ namespace NorvesLib::Core::Rendering
         bool bEnabled = true;
     };
 
+    struct QualityVolumetricsSettings
+    {
+        // 空気遠近の視線の歩数。霧だけの歩数はこの 3/4、局所霧は 1/2。
+        // 既定の 32 で今と同じ 32・24・16 になる。
+        uint32_t Steps = 32u;
+    };
+
     struct QualityExtraKnobValue
     {
         Identity Key;
@@ -141,6 +147,9 @@ namespace NorvesLib::Core::Rendering
         QualityDepthOfFieldSettings DOF;
         QualityMotionBlurSettings MotionBlur;
         QualityTemporalAASettings TAA;
+        QualityVolumetricsSettings Volumetrics;
+        // MegaGeometryPass が LOD の段を選ぶ誤差の閾値に掛ける倍率。大きいほど粗い段を選ぶ。1 で今と同じ。
+        float LodBias = 1.0f;
         // 草の密度や毛のシェル数、雨粒の数など、各機能が QualityManager に登録する値。
         Container::VariableArray<QualityExtraKnobValue> ExtraKnobs;
     };

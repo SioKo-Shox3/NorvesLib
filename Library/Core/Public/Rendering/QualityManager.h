@@ -26,7 +26,7 @@ namespace NorvesLib::Core::Rendering
     // JSON や表の構造が不正なら既定の表を返し、戻り値を false にする。警告だけなら true。
     bool ParseQualityTierTable(const Container::String& json, QualityTierTable& outTable, QualityTierTableReport* report);
 
-    // 下位のティアの値が上位を超える項目ごとに警告を追加する。すべて順序どおりなら true。
+    // 下位のティアの品質が上位を超える項目ごとに警告を追加する。すべて順序どおりなら true。
     bool CheckQualityTierMonotonic(const QualityTierTable& table, QualityTierTableReport* report);
 
     inline constexpr const char* QualityTierTableAssetPath = "Config/quality_tiers.json";
@@ -34,7 +34,7 @@ namespace NorvesLib::Core::Rendering
     // 資産から読み込む。読み込めなければ既定の表を返し、戻り値を false にする。
     bool LoadQualityTierTable(const Asset::AssetFileReader& reader, QualityTierTable& outTable, QualityTierTableReport* report);
 
-    // GEngine が所有し、描画品質の表と現在のティアを保持する。各関数は GameThread から呼ぶ。
+    // GEngine が所有し、描画品質の表と、要求されたティアと適用済みのティアを保持する。各関数は GameThread から呼ぶ。
     class QualityManager
     {
     public:
@@ -47,14 +47,18 @@ namespace NorvesLib::Core::Rendering
         // 起動時は呼び出し側が設定を直接渡すため、切り替えを保留しない。範囲外なら High にする。
         void SetInitialTier(QualityTier tier);
 
-        // 現在のティアを更新し、描画への適用を次のフレームまで保留する。範囲外なら false を返す。
+        // 切り替えを要求する。適用済みのティアを指定すると保留中の要求を取り消す。範囲外なら false を返す。
         bool SetTier(QualityTier tier);
 
-        // RenderWorld::BeginFrame で最後に指定されたティアを一度だけ取り出す。
+        // RenderWorld::BeginFrame が描画スレッドと GPU の完了を待った後に呼ぶ。
+        // 最後に要求されたティアを一度だけ取り出す。取り出したティアはこの時点で適用済みになる。
         bool ConsumePendingTier(QualityTier& outTier);
         bool HasPendingTier() const;
 
+        // 描画に適用済みのティアを返す。
         QualityTier GetTier() const;
+        // 最後に要求されたティアを返す。
+        QualityTier GetRequestedTier() const;
         // 範囲外のティアには High の設定を返す。
         const QualityTierSettings& GetSettings(QualityTier tier) const;
         const QualityTierSettings& GetCurrentSettings() const;
@@ -64,16 +68,21 @@ namespace NorvesLib::Core::Rendering
         void UnregisterExtraKnob(Identity key);
         bool IsExtraKnobRegistered(Identity key) const;
 
-        // 登録済みなら表の値を優先し、表になければ登録時の既定値を返す。未登録なら fallback を返す。
+        // 起動の終わり（各機能の登録が済んだ後）に呼ぶ。未登録のキーの値は GetExtraKnob が使わない。
+        void ReportUnregisteredExtraKnobs() const;
+
+        // 登録済みなら適用済みのティアの値を優先し、表になければ登録時の既定値を返す。未登録なら fallback を返す。
         float GetExtraKnob(Identity key, float fallback) const;
 
     private:
         QualityTierTable m_Table;
-        QualityTier m_Tier = QualityTier::High;
+        QualityTier m_RequestedTier = QualityTier::High;
+        QualityTier m_AppliedTier = QualityTier::High;
         Thread::Atomic<bool> m_bPendingTier{false};
         Container::UnorderedMap<Identity, float, Identity::Hasher> m_ExtraKnobDefaults;
 
 #if NORVES_ENABLE_LOGGING
+        void WarnUnregisteredExtraKnobs(const QualityTierSettings& settings) const;
         void WarnUnregisteredExtraKnob(Identity key) const;
         mutable Container::UnorderedSet<Identity, Identity::Hasher> m_WarnedExtraKnobs;
 #endif
