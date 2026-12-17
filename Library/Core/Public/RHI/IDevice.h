@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RHITypes.h"
+#include "PresentationSurfaceSelection.h"
 #include "RHIErrors.h"
 #include "DeviceCapabilities.h"
 #include "IGPUResourceAllocator.h"
@@ -57,6 +58,7 @@ namespace NorvesLib::RHI
         Format format = Format::R8G8B8A8_UNORM;
         uint32_t bufferCount = 2;
         bool vsync = true;
+        HdrMode hdrMode = HdrMode::Off; // 希望する HDR 表示方式。既定では SDR のみを使う。
     };
 
     /**

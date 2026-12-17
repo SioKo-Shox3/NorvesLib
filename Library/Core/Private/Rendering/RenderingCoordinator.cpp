@@ -3053,25 +3053,22 @@ namespace NorvesLib::Core::Rendering
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        const RHI::Format presentationFormat = swapChain->GetFormat();
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, presentationFormat))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface: format=%u colorSpace=%u transfer=%u",
-                             static_cast<unsigned int>(swapChain->GetFormat()),
+                             "提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                             static_cast<unsigned int>(presentationFormat),
                              static_cast<unsigned int>(presentationSurface.ColorSpace),
                              static_cast<unsigned int>(presentationSurface.Transfer));
             return false;
         }
 
         RHI::AttachmentDesc colorAttachment;
-        colorAttachment.format = swapChain->GetFormat();
+        colorAttachment.format = presentationFormat;
         colorAttachment.isDepthStencil = false;
         colorAttachment.clear = true;
-        // Cornflower blue clear color
+        // クリア色はコーンフラワーブルー
         colorAttachment.clearColor[0] = 0.392f;
         colorAttachment.clearColor[1] = 0.584f;
         colorAttachment.clearColor[2] = 0.929f;
@@ -3167,7 +3164,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_SwapChainFormat = swapChain->GetFormat();
+        m_SwapChainFormat = presentationFormat;
 
         // ========================================
         // 5. Framebuffers（スワップチェーンイメージごと）
@@ -3281,9 +3278,8 @@ namespace NorvesLib::Core::Rendering
                 m_BlitDescriptorSets.push_back(std::move(blitDescriptorSet));
             }
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
+            const RHI::PresentationEncodeParams presentationParams =
+                RHI::MakePresentationEncodeParams(presentationSurface, presentationFormat);
             RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
                                                     RHI::ResourceUsage::ConstantBuffer,
                                                     true,
@@ -3291,7 +3287,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
             if (!presentationParamsBuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation encode buffer");
+                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを作成できません");
                 return false;
             }
             presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
@@ -7215,11 +7211,11 @@ namespace NorvesLib::Core::Rendering
             pendingFrameCommands.clear();
         }
 
-        // Presentation surfaceのtransfer責務をcapture metadataへ記録する。
+        // 提示面の色空間、伝達関数と sRGB の符号化経路を撮影情報に記録する。
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
         const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
+            RHI::GetPresentationEncodePath(presentationSurface, swapChain->GetFormat());
         if (bPresentationBlitRecorded &&
             claimedCaptureRequest.SourceKind == FrameCaptureSourceKind::PresentationColor)
         {
@@ -8495,14 +8491,10 @@ namespace NorvesLib::Core::Rendering
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(m_SwapChainFormat);
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, m_SwapChainFormat))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface after recreation: format=%u colorSpace=%u transfer=%u",
+                             "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
                              static_cast<unsigned int>(m_SwapChainFormat),
                              static_cast<unsigned int>(presentationSurface.ColorSpace),
                              static_cast<unsigned int>(presentationSurface.Transfer));
@@ -8524,9 +8516,8 @@ namespace NorvesLib::Core::Rendering
             encodeBinding.stages = RHI::ShaderStage::Pixel;
             blitDsDesc.bindings.push_back(encodeBinding);
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
+            const RHI::PresentationEncodeParams presentationParams =
+                RHI::MakePresentationEncodeParams(presentationSurface, m_SwapChainFormat);
             RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
                                                     RHI::ResourceUsage::ConstantBuffer,
                                                     true,
@@ -8534,7 +8525,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
             if (!presentationParamsBuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation encode buffer");
+                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを再作成できません");
                 return false;
             }
             presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
