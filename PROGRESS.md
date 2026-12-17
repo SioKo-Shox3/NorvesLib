@@ -17595,3 +17595,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
 
 - Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339 反復 2、統合ブランチの取り込み・完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`RenderingCoordinator.cpp` の衝突 2 か所を解いた。撮影情報の記録の前のコメントは統合ブランチ側の文を採った。提出の直前は、統合ブランチ側のタイムラインへの送信の記録(`WriteGPUSubmit`)を残し、その後の提出はこのタスクの `SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress)`(ウォームアップのフレームは画面に出さない提出)にした。統合ブランチ側のスワップチェーンの変更(HDR の提示面の選択・VSync の切り替え・提示モードの選択)は作成と形式の選択の部分で、画面に出さないフレーム(`BeginOffscreenFrame`/`EndOffscreenFrame`)とは重ならない。
+- Done(前回までの要点): `ProceduralMeshGpuStore::RegisterMesh` は成功ログを表への挿入より前に出し、挿入(`insert_or_assign`)の後は `return true` だけにした。成功ログで例外が出ても新しい行は表に入らず、既にある行が残る。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(取り込みのコミット 48ca6e5。`RenderingCoordinator.cpp`・`VulkanSwapChain.cpp`・`ProceduralMeshGpuStore.cpp` を再コンパイルし、`Core.lib` と `Game/Debug/Game.exe` のリンクまで。FAILED は 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。取り込みの差分の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験と Game の起動による確かめは回さない決まりで回していない。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
+- Notes: 取り込みで `PROGRESS.md` は統合ブランチ側を採ったため、このタスクの前回までの単位ごとの記録はこのブランチの履歴(057efc0 まで)にだけ残る。ウォームアップのフレームでも統合ブランチ側の `WriteGPUSubmit` は呼ばれる(ウォームアップのパケットのフレーム番号で記録される。統計を有効にした版だけ)。
