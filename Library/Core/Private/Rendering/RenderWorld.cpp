@@ -815,11 +815,9 @@ namespace NorvesLib::Core::Rendering
             m_RenderingCoordinator.SetRenderScale(renderScale);
             return;
         }
-        if (std::abs(renderScale - m_RenderScale) < RenderScaleEpsilon)
-        {
-            return;
-        }
 
+        // 同じ値かどうかは BeginFrame で反映済みの値とだけ比べる。
+        // ここで直前の要求と比べると、反映済みの値に戻す最後の要求を捨ててしまう。
         m_RenderScale = renderScale;
         m_PendingRenderScale.Store(renderScale, std::memory_order_release);
         m_bRenderScalePending.Store(true, std::memory_order_release);

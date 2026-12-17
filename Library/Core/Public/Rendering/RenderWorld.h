@@ -583,8 +583,9 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief 内部解像度の倍率を設定する。GameThread だけから呼ぶ。
          * @param renderScale 0.5〜1.0 に丸める。有限でない値は 1.0 とする。
-         * @note 初期化後は値を保留し、次の BeginFrame で RenderThread と GPU が止まった後に反映する。
-         *       丸めた値と最後に頼んだ値との差が 0.0001 未満なら、同じ値とみなして何もしない。
+         * @note 初期化後は同じフレームに何度呼んでも最後の値だけを保留する。
+         *       次の BeginFrame で反映済みの値との差が 0.0001 未満なら、同じ値とみなし、描画の完了を待たずに何もしない。
+         *       倍率を変更するときは RenderThread と GPU が止まった後に反映する。
          */
         void SetRenderScale(float renderScale);
 
