@@ -12,6 +12,7 @@
 #include "Core/Public/Rendering/RenderResources.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Game::GameModes
@@ -143,6 +144,22 @@ namespace Game::GameModes
             if (!component)
             {
                 return fail("skeletal_attach_failed");
+            }
+            const auto& materials = replacement.SkinSlotMaterials;
+            if (std::any_of(materials.begin(), materials.end(), [](const auto& handle) { return handle.IsValid(); }))
+            {
+                const uint32_t slotCount = component->GetMaterialSlotCount();
+                if (slotCount != materials.size())
+                {
+                    return fail("material_slot_mismatch");
+                }
+                for (uint32_t i = 0; i < slotCount; ++i)
+                {
+                    if (materials[i].IsValid() && !component->SetSlotMaterial(i, materials[i]))
+                    {
+                        return fail("material_bind_failed");
+                    }
+                }
             }
             childId = component->GetOwnerId();
             // クリップがなくなった場合も、バインド姿勢で新版を表示する。

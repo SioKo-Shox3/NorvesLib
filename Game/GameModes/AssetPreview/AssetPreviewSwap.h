@@ -6,6 +6,7 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Math/GeometryTypes.h"
 #include "Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Core/Public/Rendering/RenderTypes.h"
@@ -28,6 +29,8 @@ namespace Game::GameModes
         NorvesLib::Core::Rendering::ModelHandle Model;
         NorvesLib::Core::Rendering::MegaGeometry::MegaMeshHandle MegaMesh;
         NorvesLib::Core::Container::TSharedPtr<const AssetPreviewSkeletalResult> Skeletal;
+        // 骨格のスロット順に並べ、無効なハンドルのスロットは取り付け時の材質を保つ。
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Rendering::MaterialHandle> SkinSlotMaterials;
         NorvesLib::Math::AABB Bounds;
         uint32_t Version = 0;
         double LoadMilliseconds = -1.0;

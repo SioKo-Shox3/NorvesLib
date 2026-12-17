@@ -30,6 +30,7 @@ namespace Game::GameModes
 
         inline constexpr char WatchReady[] = "ASSET_VIEWER_WATCH_READY";
         inline constexpr char Reload[] = "ASSET_VIEWER_RELOAD";
+        inline constexpr char ReloadWarning[] = "ASSET_VIEWER_RELOAD_WARNING";
         inline constexpr char ReloadFailed[] = "ASSET_VIEWER_RELOAD_FAILED";
         inline constexpr char ReloadOutput[] = "ASSET_VIEWER_RELOAD_OUTPUT";
         inline constexpr char ReloadStart[] = "ASSET_VIEWER_RELOAD_START";

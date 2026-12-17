@@ -215,6 +215,9 @@ namespace Game::GameModes
                 {"cook_poll_failed", "AssetCook の実行状態を確認できませんでした"},
                 {"cook_timeout", "AssetCook の実行が制限時間を超えました"},
                 {"cook_exit", "AssetCook がエラーで終了しました"},
+                {"manifest_merge_failed", "焼き直した結果のマニフェストをまとめられませんでした"},
+                {"bvh_settings_invalid", "BVH の設定（.preview.json）が正しくありません"},
+                {"clips_missing", "前の版にあったクリップが新しい版にありません"},
                 {"load_failed", "焼き直した資産を読み込めませんでした"},
                 {"swap_failed", "新しい版に差し替えられませんでした"},
             };
@@ -254,6 +257,14 @@ namespace Game::GameModes
             if (status.LastCookMilliseconds >= 0.0)
             {
                 ImGui::Text("最後の焼き直し  %.3f ms", status.LastCookMilliseconds);
+            }
+            if (!status.LastWarning.empty())
+            {
+                ImGui::TextWrapped("警告  %s（%s）", ReloadReasonLabel(status.LastWarning), status.LastWarning.c_str());
+                for (const auto& name : status.MissingClips)
+                {
+                    ImGui::TextWrapped("・%s", name.c_str());
+                }
             }
             if (!status.LastFailureReason.empty())
             {

@@ -39,6 +39,8 @@ namespace Game::GameModes
         double LastCookMilliseconds = -1.0;
         NorvesLib::Core::Container::String LastFailureReason;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> LastOutputTail;
+        NorvesLib::Core::Container::String LastWarning;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> MissingClips;
     };
 
     /// GameThread 専用。配置後に監視を始め、モードを離れる前に停止する。
@@ -78,6 +80,7 @@ namespace Game::GameModes
         struct Attempt
         {
             String Directory;
+            String ManifestPath;
             String VersionedPath;
             NorvesLib::Core::Container::VariableArray<AssetPreviewCookStep> Steps;
             size_t StepIndex = 0;

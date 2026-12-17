@@ -3,12 +3,17 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
+#include "Core/Public/Animation/AnimationClipResource.h"
+#include "Core/Public/Animation/SkeletalAssetResource.h"
+#include "Core/Public/Container/Set.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/PlatformString.h"
+#include "GameModes/AssetPreview/AssetPreviewAttemptManifest.h"
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 #include "GameModes/AssetPreview/AssetPreviewReloadModel.h"
 #include "GameModes/AssetPreview/AssetPreviewReport.h"
+#include "GameModes/AssetPreview/AssetPreviewSkinMaterials.h"
 #include "GameModes/AssetPreview/AssetPreviewSwap.h"
 
 #include <algorithm>
@@ -59,6 +64,45 @@ namespace Game::GameModes
         {
             AppendField(line, Keys::Path, path);
             line.AppendFormat(" %s=%u", Keys::Version, version);
+        }
+
+        void LogReloadWarning(const C::String& path, const AssetPreviewReloadStatus& status)
+        {
+            C::StringBuilder line(Keys::ReloadWarning);
+            AppendAttempt(line, path, status.DisplayedVersion);
+            AppendField(line, Keys::Reason, status.LastWarning);
+            if (!status.MissingClips.empty())
+            {
+                C::StringBuilder clips;
+                for (const auto& name : status.MissingClips)
+                {
+                    if (clips.Length() != 0)
+                    {
+                        clips.Append(',');
+                    }
+                    clips.Append(name);
+                }
+                AppendField(line, Keys::Clips, clips.ToString());
+            }
+            LOG_WARNING("%s", line.ToString().c_str());
+        }
+
+        C::VariableArray<C::String> CollectClipNames(const AssetPreviewInstance& instance)
+        {
+            C::VariableArray<C::String> names;
+            if (!instance.bSkeletal || !instance.Skeletal || !instance.Skeletal->Asset)
+            {
+                return names;
+            }
+            const auto& asset = *instance.Skeletal->Asset;
+            for (size_t i = 0; i < asset.GetClipCount(); ++i)
+            {
+                if (const auto clip = asset.GetClip(i); clip && !clip->GetClip().Name.empty())
+                {
+                    names.push_back(clip->GetClip().Name);
+                }
+            }
+            return names;
         }
     } // namespace
 
@@ -123,6 +167,11 @@ namespace Game::GameModes
                 AppendField(line, Keys::Reason, status.DisabledReason);
                 LOG_WARNING("%s", line.ToString().c_str());
                 continue;
+            }
+            if (!asset.Source.BvhSettingsError.empty())
+            {
+                status.LastWarning = "bvh_settings_invalid:" + asset.Source.BvhSettingsError;
+                LogReloadWarning(instance.Path, status);
             }
             status.bEnabled = true;
             asset.Name = MakeAssetViewerAssetName(i, instance.Path);
@@ -256,6 +305,11 @@ namespace Game::GameModes
             // ほかの資産で確定を待っている変更を保つ。参照が外れたパスの通知は WatchKeys で除く。
             AddWatchPaths(asset.Source);
         }
+        if (asset.Source.bSkeletal && !asset.Source.BvhSettingsError.empty())
+        {
+            Fail("bvh_settings_invalid:" + asset.Source.BvhSettingsError);
+            return;
+        }
         if (m_SessionRoot.empty() && !MakeAssetPreviewReloadSessionRoot(m_SessionRoot))
         {
             Fail("session_directory_failed");
@@ -326,6 +380,20 @@ namespace Game::GameModes
             return;
         }
 
+        C::VariableArray<String> manifests;
+        manifests.reserve(m_Attempt.Steps.size());
+        for (const auto& cookStep : m_Attempt.Steps)
+        {
+            manifests.push_back(cookStep.ManifestPath);
+        }
+        m_Attempt.ManifestPath = Platform::JoinPath(m_Attempt.Directory, "manifest.json");
+        String reason;
+        if (!MergeAssetPreviewAttemptManifests(manifests, m_Attempt.ManifestPath, reason))
+        {
+            Fail("manifest_merge_failed:" + reason);
+            return;
+        }
+
         const size_t index = m_Queue.front();
         auto& state = m_Assets[index].State;
         m_Statuses[index].LastCookMilliseconds = std::chrono::duration<double, std::milli>(elapsed).count();
@@ -336,7 +404,7 @@ namespace Game::GameModes
 
     void AssetPreviewReloader::BeginLoad(Context& ctx, AssetPreviewData& data)
     {
-        const String manifest = Platform::JoinPath(m_Attempt.Directory, "manifest.json");
+        const auto& manifest = m_Attempt.ManifestPath;
         if (m_Assets[m_Queue.front()].Source.bSkeletal)
         {
             String reason;
@@ -377,6 +445,13 @@ namespace Game::GameModes
             return;
         }
         AssetPreviewReplacement replacement;
+        const auto& asset = m_Assets[m_Queue.front()];
+        if (!BuildAssetPreviewSkinMaterials(ctx, m_Attempt.ManifestPath, asset.Source.SkinSlots,
+                                            replacement.SkinSlotMaterials, reason))
+        {
+            Fail("load_failed:" + reason);
+            return;
+        }
         replacement.Bounds = skeletal.BindBounds;
         replacement.LoadMilliseconds = skeletal.LoadMilliseconds;
         replacement.Skeletal = C::MakeShared<AssetPreviewSkeletalResult>(std::move(skeletal));
@@ -390,6 +465,7 @@ namespace Game::GameModes
         replacement.Version = asset.State.CandidateVersion;
         String reason;
         // 焼き直しと読み込みの間にも回転や再生が進むので、差し替える直前の状態を渡す。
+        const auto previousClips = CollectClipNames(data.m_Instances[index]);
         const auto carry = CaptureAssetPreviewCarryState(ctx, data, data.m_Instances[index]);
         if (!ReplaceAssetPreviewInstance(ctx, data, index, std::move(replacement), carry, reason))
         {
@@ -403,13 +479,38 @@ namespace Game::GameModes
         auto& status = m_Statuses[index];
         status.LastFailureReason.clear();
         status.LastOutputTail.clear();
+        status.LastWarning.clear();
+        status.MissingClips.clear();
         const auto& instance = data.m_Instances[index];
+        if (!previousClips.empty())
+        {
+            const auto currentClips = CollectClipNames(instance);
+            // 新版にある名前と、すでに欠落として記録した名前を除き、旧版の順に残す。
+            C::Set<String> seen(currentClips.begin(), currentClips.end());
+            for (const auto& name : previousClips)
+            {
+                if (seen.insert(name).second)
+                {
+                    status.MissingClips.push_back(name);
+                }
+            }
+            if (!status.MissingClips.empty())
+            {
+                status.LastWarning = "clips_missing";
+            }
+        }
+
         C::StringBuilder line(Keys::Reload);
         AppendAttempt(line, instance.Path, instance.Version);
         line.AppendFormat(" %s=%.3f %s=%.3f", Keys::CookMilliseconds, status.LastCookMilliseconds,
                           Keys::LoadMilliseconds, instance.LoadMilliseconds);
         AppendField(line, Keys::Source, asset.Source.SourcePath);
         LOG_INFO("%s", line.ToString().c_str());
+
+        if (!status.LastWarning.empty())
+        {
+            LogReloadWarning(instance.Path, status);
+        }
 
         AssetPreviewReportInput report;
         report.Path = instance.Path;
