@@ -17748,3 +17748,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
 - Next: なし。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
+
+- G14-GR66-TRACKS 要起票: 実数の `x=1` と真偽値の `y=false` から始め、時刻0で `x=-0.0`、1で `y` が真なら5へ分岐、2で `x=0.0`、3で `y=true`、4で0へ戻る台本を用意します。全書き込みを `onSkip=run` にすると、通常再生後の `x` は `-0.0`、冒頭からスキップした後は `+0.0` になります。
+- G14-GR66-TRACKS 要起票: カットシーンの上に別のモードを積み、下の再生に `Skip()` を要求してから、上のモードを `RequestChange` で未登録のIDに切り替えると、下のモードに `Resume` が届かず、スキップが保留されたままになります。
+- G14-GR66-TRACKS 要起票: カットシーンのモード生成関数が `nullptr` を返す状態で `PlayCutscene` を呼ぶと、再生要求が開始待ちのまま残ります。64回繰り返すと全枠が埋まり、生成関数を戻しても次の要求が失敗します。
