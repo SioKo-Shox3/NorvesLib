@@ -32,6 +32,7 @@ target_link_libraries(NorvesGameSources
     INTERFACE
         Core
         NorvesModule_Audio
+        NorvesModule_Store
         NorvesModule_Cinematic
         # モジュールシステム第1段1C-ii: 描画ダミーモジュール lib。--dummy-overlay 時に
         # GameApplicationHandler が RegisterDummyRenderModule を明示参照するため、
@@ -49,6 +50,7 @@ target_link_libraries(NorvesGameSources
         # RHI # TODO: RHIモジュールはリファクタリング中のため一時的に無効化
 )
 target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_AUDIO)
+target_compile_definitions(NorvesGameSources INTERFACE NORVES_GAME_STORE)
 
 # 資産・cook の出力の場所は GEngine の RuntimePaths から実行時に決め、Game にはソースツリーのパスを焼かない。
 

@@ -4,13 +4,13 @@
 
 ## 判定
 
-**受入れの閾値を固定した。** 確かめはビルドと、作者の聴感（`G16-GR73-SPATIAL-CHECK`）による。このプロジェクトでは試験を作らないため、下の閾値は数値を照合する試験を置かず、式の定義として固定する。
+Debug の `Game` ターゲットのビルドで実装を確かめる。作者は遮蔽を追跡中の音源を実機で聴き、遮蔽で音量が下がるか、遮蔽と背後の効果を合わせたローパスで高域が弱まるかを判定する。
 
 ## 範囲
 
-モノラル音源の距離減衰、等パワーのパン、近距離の広がり、背後の減衰、ドップラーを扱う。リスナーの選択、Entity に追従する音源の位置、各係数を voice に渡す時点、MaxDistance の外の音と呼び出し側の指定による休眠と復帰（`G16-GR73-VIRTUAL-VOICE`）も対象とする。
+モノラル音源の距離減衰、等パワーのパン、近距離の広がり、背後の減衰、ドップラーを扱う。リスナーの選択、Entity に追従する音源の位置、各係数を voice に渡す時点、MaxDistance の外の音と呼び出し側の指定による休眠と復帰も対象とする。
 
-バスの音量とダッキング（`G16-GR73-BUS-MIXER`）、環境に応じたリバーブと遮蔽の入力になる 3D の声の記録（`G16-GR73-REVERB-OCCLUSION`）も対象とする。記録を使った voice ごとのフィルタと遮蔽の適用は `G16-GR73-ACOUSTICS-AI-WIRE` が扱う。
+バスの音量とダッキング、環境に応じたリバーブ、リスナー自身を除外した遮蔽の評価を扱う。追跡中の 3D の声ごとに遮蔽と背後の高域損失を合成し、利得と遮断周波数を一緒に反映するところまでを含む。
 
 ## 定義
 
@@ -25,11 +25,15 @@
 | `MaxDistance` | 距離利得が 0 になる距離（m） | 50 m |
 | `Rolloff` | `InverseClamped`、`Linear`、`LogDb`、`Table` | `InverseClamped` |
 | `DopplerScale` | 視線方向に投影した速度の倍率 | 1 |
-| `OcclusionMode` | `None`、`Evaluator`。遮蔽への適用は `G16-GR73-ACOUSTICS-AI-WIRE` の範囲 | `None` |
+| `OcclusionMode` | `None` は遮蔽を追跡しない。`Evaluator` は 3D の声の遮蔽を評価する | `None` |
 
 ### 距離の減衰
 
-音の定位、G13 の音の評価器（GR116）、AI の聴覚（GR24）は、同じ `Core::Scene::EvaluateAcousticDistanceGain` を呼ぶ契約とする。距離の式を定義する場所は Core のこの関数だけである。
+3D の定位（`AudioSpatial.cpp`）は `Library/Core/Public/Scene/AcousticDistance.h` の `Core::Scene::EvaluateAcousticDistanceGain` で距離利得を求める。`ComputeAcousticDistanceGainDb` はこの関数で `InverseClamped` の利得を求め、dB に換算する。音の伝わり方を評価する `AcousticTransmissionEvaluator` は `ComputeAcousticDistanceGainDb` を呼ぶ。AI の聴覚（`HearingModel.cpp`）と `NoiseSinkBridge` は `ComputeHearingRadiusThresholdDb` を通じて同じ関数を呼ぶ。
+
+`StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は聞こえる可能性のある音を探す半径を決める。閾値となる利得を `ComputeAcousticDistanceGainDb` で求め、感度や風の影響を考慮して候補に必要な最低利得を計算する。最低利得が無音の下限（−120 dB）より大きく 0 dB 未満のときは `ComputeAcousticDistanceForGainDb` で距離を逆算する。両関数の宣言は `Library/Core/Public/Scene/AcousticTransmission.h` にある。
+
+`ComputeAcousticDistanceForGainDb` は距離を対数目盛りで二分探索し、利得が目標以上になる最も遠い距離を返す。`NoiseSinkBridge` も `Loudness` を振幅から可聴半径に換算する際、目標の利得が負のときにこの関数を使う。
 
 距離を d（m）、Min = max(MinDistance, `kAcousticMinDistanceFloor`)、Max = MaxDistance とする。下限 `kAcousticMinDistanceFloor` は 0.01 m。MinDistance が非有限なら Min は 1 m。負の距離は 0 m とし、NaN と正の無限大の利得は 0 とする。Max が有限なら、まず d ≥ Max で利得を 0 とする。残りは d ≤ Min なら 1、d > Min で Max が非有限なら 0 とする。
 
@@ -49,7 +53,10 @@
 - 水平方向の成分を x = n·Right、f = n·Forward、その長さを h = √(x² + f²) とする。h < 1e-6 ならパンは p = 0、それ以外は p = s·clamp(x/h, −1, 1)。x/h は正面から右を正に測った水平の方位角 φ の sin φ に当たる。近くでは s が小さくなり、左右の差が縮まる。
 - `ComputeEqualPowerPan` は入力 p を [−1, 1] に収め（NaN は 0）、L = cos((1 + p)π/4)、R = cos((1 − p)π/4) をそれぞれ [0, 1] に収めて返す。端点では (L, R) は p = +1 で厳密に (0, 1)、p = −1 で厳密に (1, 0) となり、全域で L(−p) = R(p) が厳密に成り立つ。
 - 左右の出力利得は (g·L, g·R)。距離利得 g はここで一度だけ掛ける。
-- 背後の度合いは r = s·max(0, −n·Forward)。voice の音量に掛ける倍率は 10^(−6r/20)、高域の係数は 1 − 0.5r。d ≥ MinDistance の真後ろでは音量が 6 dB 下がり、高域の係数は 0.5 になる。MinDistance の内側では s に応じて両方の効果が弱まる。高域の係数は値を保持し、フィルタへの適用は `G16-GR73-ACOUSTICS-AI-WIRE` の範囲とする。
+- 背後の度合いは r = s·max(0, −n·Forward)。voice の音量に掛ける倍率は 10^(−6r/20)、高域の係数は F = 1 − 0.5r。d ≥ MinDistance の真後ろでは音量が 6 dB 下がり、高域の係数は 0.5 になる。MinDistance の内側では s に応じて両方の効果が弱まる。
+- `AudioOcclusionUpdater` は `GetSpatialVoices` から F を読み、−20·log10(F) dB の高域損失に換算する。追跡中の声では平滑化した遮蔽の高域損失にこの値を足し、合計を一度だけ遮断周波数に換算する。既定の `None` で背後の処理だけを受ける声では利得を 0 dB とし、背後の分だけで遮断周波数を決める。`UntrackVoice` で外した声には背後のローパスも送らない。
+
+`Assets/Data/Acoustics.json` の `hfLossToCutoff` では、損失 0〜30 dB に対して遮断周波数を 20,000〜800 Hz の間で対数補間する。真後ろで F = 0.5 のとき、背後だけの損失は約 6.02 dB、遮断周波数は約 10.48 kHz になる。48 kHz 出力の XAudio2 では約 8 kHz 以上が素通しになるため、背後の効果だけでは音量が下がっても高域の変化はほとんど聞こえない。
 
 ### ドップラー
 
@@ -72,12 +79,15 @@
 
 ### フレーム内の更新順と voice への反映
 
-音声モジュールの `Tick(dt)` は通常の `ModuleRegistry::TickAll` で動き、Handler の `OnLateUpdate` が確定した同じフレームのカメラを読む。
+`ModuleRegistry::TickAll` が `AudioServiceModule::Tick` を呼ぶ。リスナーの解決には `GameApplicationHandler::OnLateUpdate` で確定した同じフレームのカメラを使う。
 
-1. `IAudioService::Tick()` が voice の通知を取り込む。
-2. `AudioListenerResolver::Resolve` でリスナーを解決し、`SoundSystem::SetListener` に渡す。
-3. 登録された `AudioComponent` のうち `Spatialization == World3D` のものについて、持ち主の `Entity::GetWorldTransform()` の位置を `ISoundSystem::SetEmitterPosition` で再生中のインスタンスへ渡す。
-4. `SoundSystem::Update(dt)` は各 3D インスタンスの音源速度を位置の差分/dt で求め、`ComputeAudioSpatial` の結果を次のように適用する。
+1. `AudioNoiseQueue::Advance(deltaSeconds)` で音の出来事の列を進める。サービスがない場合と `Shutdown` 後はここで終わる。
+2. `AudioListenerResolver::Resolve` でリスナーを決める。位置と照会条件を `SetResolvedListenerPosition` で遮蔽の更新器に渡す。解決できなければ両方を消す。
+3. `IAudioService::Tick()` が機器と voice の通知を処理し、ストリームを補充する。`AudioOcclusionUpdater` は同じ Tick のリスナー位置で追跡中の声の遮蔽を評価する。平滑化した遮蔽の高域損失に背後の分を足してから遮断周波数に換算し、利得とともに `IAudioService::SetVoiceAcoustics` にまとめて渡す。背後と遮蔽の両方が効く場合も、呼び出しは 1 声につき 1 Tick で最大 1 回である。
+4. `ClearResolvedListenerPosition` で更新器から今回の位置と照会条件を消す。バックエンドが再初期化された場合はバスの復元と `SoundSystem` への通知を処理する。
+5. `SoundSystem::SetListener` でリスナーの状態を渡す。`World3D` の `AudioComponent` が持ち主の位置を `ISoundSystem::SetEmitterPosition` で音源に渡す。
+6. リスナー位置に応じてゾーンを選び、位置とゾーンの設定を環境音のミキサーに渡す。足音、音のイベント、環境音の順に更新する。
+7. `SoundSystem::Update(dt)` が音源の位置の差分と dt から速度を求め、`ComputeAudioSpatial` の結果を下表のように反映する。ここで更新した音源位置と背後の係数は次の Tick で遮蔽の更新器が使う。
 
 | 渡し先 | 渡す値 |
 |---|---|
@@ -99,7 +109,7 @@
 
 ## 受入れの閾値
 
-下表の値は、試験で照合せず、式が満たすべき性質を定義する参照値とする。
+下表は各式と再生状態の切り替えが満たすべき条件を示す。
 
 基底は CameraProxy の既定とし、L、R は距離利得を掛ける前のパン係数とする。
 
@@ -125,7 +135,7 @@
 
 ## バスとダッキングの受入れ
 
-確かめはビルドと作者の聴感による。次の値は仮とし、作者が `G16-GR73-SPATIAL-CHECK` で実機の音を聴いて確定する。
+バスの音量とダッキングには次の仮の設定を使う。
 
 | 項目 | 仮の設定 |
 |---|---|
@@ -142,11 +152,11 @@
 2. `Mixer.json` の `ducking` に、試聴用として `{"trigger_bus":"ui","target":"music","duck_db":-6,"attack_ms":100,"hold_ms":200,"release_ms":500}` を 1 件入れる。音楽を流して UI 音を鳴らし、音楽が下がる速さと深さ、UI 音の終了後に減衰を保ってから元の音量に戻る速さを聴く。
 3. 同じ設定で `duck_db` を範囲外の正の値にして読み込む。ログに `AUDIO_MIXER config=default` が出て、効果音と音楽が既定の音量で鳴り、UI 音で音楽が下がらないことを確かめる。
 
-mastering voice が 2 ch 以外の環境では、Master バスから出力へのチャンネル行列は未確認である。`G16-GR73-SPATIAL-CHECK` で作者が該当する実機の各チャンネルへの出力を確かめる。
+mastering voice が 2 ch 以外の環境では、Master バスから出力へのチャンネル行列は未確認である。
 
 ## リバーブと遮蔽の入力の受入れ
 
-実装の確かめには Debug の `Game` ターゲットのビルドを使う。聴感は作者が `G16-GR73-SPATIAL-CHECK` で実機の音を聴いて判定する。
+リバーブの設定と送信の条件を下表に示す。
 
 | 項目 | 仮の値と出所 |
 |---|---|
@@ -161,10 +171,18 @@ mastering voice が 2 ch 以外の環境では、Master バスから出力への
 3. 同じ屋内の設定で 3D の音が鳴り終わってから 2D の UI 音を単独で鳴らし、UI 音に残響が付かないことを聴く。
 4. Se のスライダーを 0 にし、それまでの残響が消えてから Se バスで 3D の足音を鳴らす。新しい足音の残響が聞こえないことを確かめる。
 
-遮蔽用の入力は、有効な物理 voice を持つ活動中の 3D 音源の記録とする。休眠中と物理 voice に停止を発行した後の声は対象から外す。[記録の欄と遮蔽の適用口](../Architecture/AudioFlow.md#遮蔽とローパス)
+`GetSpatialVoices` は有効な物理 voice を持つ再生中の 3D 音源を列挙する。`SoundSystem` が `TrackVoiceAcoustics` で遮蔽を追跡するのは、このうち `SpatialSettings.OcclusionMode == AudioOcclusionMode::Evaluator` の声だけである。既定の `None` は追跡せず、背後の高域の減衰だけをフィルタに反映する。
+
+休眠、破棄、停止で `UntrackVoice` を呼ぶと、`AudioOcclusionUpdater` はその声のバックエンドを更新しない。`GetSpatialVoices` に残っている声でも、追跡を外した後は背後のローパスも送らない。同じハンドルを `TrackVoiceAcoustics` で再登録するか、再生が終わるまで除外を続ける。再生終了の条件は、状態が `Drained`、`Destroyed`、`Quarantined` のいずれかになること、またはハンドルが無効になることである。声の奪取や休眠のための停止に失敗して鳴り続ける間は、追跡を保つ。
+
+`TryGetVoiceAcoustics` は追跡していない声には `false` を返す。追跡中も、評価した遮蔽を含む値の送信に成功するまでは `false` を返す。成功後は `true` を返し、最後に送信に成功した利得と遮断周波数を `outCurrent` に書き込む。次の送信に失敗して再送を待つ間も、この値を返す。[遮蔽とローパスの処理](../Architecture/AudioFlow.md#遮蔽とローパス)を参照。
 
 ## 作者が聴くときの見どころ
 
-`G16-GR73-SPATIAL-CHECK` では、World3D の `AudioComponent` を付けた Entity をカメラの周りで動かす。左右を横切ると音像が移り、同じ距離のまま背後に回ると音量が下がることを聴く。遠近による音量差と、接近時に音程が上がり、離脱時に下がる変化も聴き分ける。
+`Spatialization` を `World3D` にした `AudioComponent` の音源をリスナーの周りで動かす。左右を横切ると音像が移り、同じ距離のまま背後に回ると音量が下がることを聴く。遠近による音量差と、接近時に音程が上がり、離脱時に下がる変化も聴き分ける。
+
+`OcclusionMode` を `Evaluator` にして、音源とリスナーの間に音を遮る静的な壁のコライダーを置く。壁を入れると利得が下がり、高域も弱まることを聴く。壁を外し、`Entity` または `Hybrid` のリスナー自身の体だけでは音量も高域も下がらないことを確かめる。
+
+遮蔽を追跡したまま、音源までの距離を保って正面と背後を聴き比べる。遮蔽も加わって遮断周波数が素通しの範囲を下回るときに、背後の音が少しこもることを聴き取る。
 
 ループする 3D 音源から MaxDistance × 1.05 より遠くへ離れ、MaxDistance の内側に戻る。休眠中の経過分だけ進んだ位置から音が再開し、境界付近の小さな往復で途切れと再開を繰り返さないことを聴く。

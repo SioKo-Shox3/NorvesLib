@@ -18,6 +18,8 @@
 #include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/FurShellLod.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderBinaryCache.h"
+#include "ShaderReloadSet.h"
 #include "Rendering/SparseResidencyShading.h"
 #include "Rendering/SpecularAntiAliasing.h"
 #include "Rendering/VirtualTextureFeedbackMaterial.h"
@@ -37,6 +39,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 
 #include <Windows.h>
 
@@ -166,6 +169,132 @@ namespace NorvesLib::Core::Rendering
         Shutdown();
     }
 
+    struct GBufferPass::StandardShader
+    {
+        const char* Filename;
+        RHI::ShaderStage Stage;
+        RHI::ShaderPtr GBufferPass::*Target;
+        bool bRequired;
+        const char* FailureMessage;
+    };
+
+    const GBufferPass::StandardShader GBufferPass::s_StandardShaders[] = {
+        {"gbuffer.vert", RHI::ShaderStage::Vertex, &GBufferPass::m_GBufferVertexShader, true,
+         "GBuffer の頂点シェーダーを読み込めません"},
+        {"skinned_gbuffer.vert", RHI::ShaderStage::Vertex, &GBufferPass::m_SkinnedGBufferVertexShader, true,
+         "GBuffer のスキニング用頂点シェーダーを読み込めません"},
+        {"gbuffer.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferFragmentShader, true,
+         "GBuffer のフラグメントシェーダーを読み込めません"},
+        {"gbuffer_alphaclip.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferAlphaClipFragmentShader, false,
+         "切り抜きのシェーダーを読み込めないため、切り抜きなしで描画します"},
+        {"gbuffer_crossfade.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferCrossfadeFragmentShader, false,
+         "段の遷移のシェーダーを読み込めないため、遷移のディザなしで描画します"},
+        // 拡張用の読み込みに失敗しても、標準のパイプラインは利用できる。
+        {"gbuffer_ext.vert", RHI::ShaderStage::Vertex, &GBufferPass::m_GBufferExtraVertexShader, false,
+         "拡張用の頂点シェーダーを読み込めないため、拡張の描画を省きます"},
+        {"skinned_gbuffer_ext.vert", RHI::ShaderStage::Vertex, &GBufferPass::m_SkinnedGBufferExtraVertexShader, false,
+         "拡張用のスキニングの頂点シェーダーを読み込めないため、拡張の描画を省きます"},
+        {"gbuffer_ext.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferExtraFragmentShader, false,
+         "拡張用のフラグメントシェーダーを読み込めないため、拡張の描画を省きます"},
+        {"gbuffer_alphaclip_ext.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferAlphaClipExtraFragmentShader, false,
+         "拡張用の切り抜きのシェーダーを読み込めないため、拡張の切り抜きの描画を省きます"},
+        {"gbuffer_crossfade_ext.frag", RHI::ShaderStage::Pixel, &GBufferPass::m_GBufferCrossfadeExtraFragmentShader, false,
+         "拡張用の段の遷移のシェーダーを読み込めないため、拡張の遷移の描画を省きます"},
+    };
+
+    bool GBufferPass::LoadStandardShaders(const ViewRenderContext& context)
+    {
+        if (!context.ShaderMgr)
+        {
+            if (!m_bInitialized)
+            {
+                NORVES_LOG_ERROR("GBufferPass", "ShaderManager がありません");
+            }
+            return false;
+        }
+
+        static_assert(std::size(s_StandardShaders) <= 32);
+        for (size_t i = 0; i < std::size(s_StandardShaders); ++i)
+        {
+            const uint32_t bit = 1u << i;
+            if (m_bInitialized && !(m_PendingShaderMask & bit))
+            {
+                continue;
+            }
+            const auto& source = s_StandardShaders[i];
+            auto& shader = this->*source.Target;
+            shader = context.ShaderMgr->LoadShader(source.Filename, source.Stage);
+            m_PendingShaderMask &= ~bit;
+            if (!shader)
+            {
+                if (source.bRequired)
+                {
+                    NORVES_LOG_ERROR("GBufferPass", "%s", source.FailureMessage);
+                    return false;
+                }
+                NORVES_LOG_WARNING("GBufferPass", "%s", source.FailureMessage);
+            }
+        }
+        return true;
+    }
+
+    void GBufferPass::ReloadPendingShaders(const ViewRenderContext& context)
+    {
+        if (m_PendingShaderMask)
+        {
+            LoadStandardShaders(context);
+        }
+    }
+
+    void GBufferPass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        uint32_t changed = 0;
+        for (size_t i = 0; i < std::size(s_StandardShaders); ++i)
+        {
+            const auto& source = s_StandardShaders[i];
+            if (shaders.Contains(source.Filename))
+            {
+                (this->*source.Target).reset();
+                changed |= 1u << i;
+            }
+        }
+
+        bool programChanged = false;
+        if (!changed && m_ProgramRegistry)
+        {
+            for (const auto& entry : m_ProgramShaders)
+            {
+                const auto* desc = m_ProgramRegistry->Find(entry.first);
+                if (desc && (shaders.Contains(NormalizeShaderFileName(desc->VertexShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->FragmentShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->SkinnedVertexShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->ExtraVertexShader)) ||
+                             shaders.Contains(NormalizeShaderFileName(desc->SkinnedExtraVertexShader))))
+                {
+                    programChanged = true;
+                    break;
+                }
+            }
+        }
+        if (!changed && !programChanged)
+        {
+            return;
+        }
+
+        // 材質プログラムはファイル名を省略すると標準シェーダーへの参照を持つ。
+        m_PendingShaderMask |= changed;
+        m_Pipelines.Clear();
+        m_ProgramShaders.clear();
+        m_bPipelinesPrepared = false;
+        m_bParallelAttachmentsReady = false;
+        m_bProgramOverlayPrepared = false;
+    }
+
     bool GBufferPass::Initialize(ViewRenderContext &context)
     {
         if (m_bInitialized)
@@ -175,7 +304,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("GBufferPass", "Device is null");
+            NORVES_LOG_ERROR("GBufferPass", "デバイスがありません");
             return false;
         }
 
@@ -184,53 +313,10 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         // GBuffer用シェーダーの作成
         // ========================================
-        if (!context.ShaderMgr)
+        if (!LoadStandardShaders(context))
         {
-            NORVES_LOG_ERROR("GBufferPass", "ShaderManager is null");
             return false;
         }
-
-        m_GBufferVertexShader = context.ShaderMgr->LoadShader("gbuffer.vert", RHI::ShaderStage::Vertex);
-        if (!m_GBufferVertexShader)
-        {
-            NORVES_LOG_ERROR("GBufferPass", "Failed to create GBuffer vertex shader");
-            return false;
-        }
-
-        m_SkinnedGBufferVertexShader =
-            context.ShaderMgr->LoadShader("skinned_gbuffer.vert", RHI::ShaderStage::Vertex);
-        if (!m_SkinnedGBufferVertexShader)
-        {
-            NORVES_LOG_ERROR("GBufferPass", "Failed to create skinned GBuffer vertex shader");
-            return false;
-        }
-        m_GBufferFragmentShader = context.ShaderMgr->LoadShader("gbuffer.frag", RHI::ShaderStage::Pixel);
-        if (!m_GBufferFragmentShader)
-        {
-            NORVES_LOG_ERROR("GBufferPass", "Failed to create GBuffer fragment shader");
-            return false;
-        }
-
-        m_GBufferAlphaClipFragmentShader =
-            context.ShaderMgr->LoadShader("gbuffer_alphaclip.frag", RHI::ShaderStage::Pixel);
-        if (!m_GBufferAlphaClipFragmentShader)
-        {
-            NORVES_LOG_WARNING("GBufferPass", "切り抜きのシェーダーを読み込めないため、切り抜きなしで描画します");
-        }
-
-        m_GBufferCrossfadeFragmentShader =
-            context.ShaderMgr->LoadShader("gbuffer_crossfade.frag", RHI::ShaderStage::Pixel);
-        if (!m_GBufferCrossfadeFragmentShader)
-        {
-            NORVES_LOG_WARNING("GBufferPass", "段の遷移のシェーダーを読み込めないため、遷移のディザなしで描画します");
-        }
-
-        // 拡張用の読み込みに失敗しても、標準のパイプラインは利用できる。
-        m_GBufferExtraVertexShader = context.ShaderMgr->LoadShader("gbuffer_ext.vert", RHI::ShaderStage::Vertex);
-        m_SkinnedGBufferExtraVertexShader = context.ShaderMgr->LoadShader("skinned_gbuffer_ext.vert", RHI::ShaderStage::Vertex);
-        m_GBufferExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_ext.frag", RHI::ShaderStage::Pixel);
-        m_GBufferAlphaClipExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_alphaclip_ext.frag", RHI::ShaderStage::Pixel);
-        m_GBufferCrossfadeExtraFragmentShader = context.ShaderMgr->LoadShader("gbuffer_crossfade_ext.frag", RHI::ShaderStage::Pixel);
 
         m_bInitialized = true;
 
@@ -485,6 +571,7 @@ namespace NorvesLib::Core::Rendering
         m_GBufferFragmentShader.reset();
         m_GBufferAlphaClipFragmentShader.reset();
         m_GBufferCrossfadeFragmentShader.reset();
+        m_PendingShaderMask = 0;
         m_GBufferExtraVertexShader.reset();
         m_SkinnedGBufferExtraVertexShader.reset();
         m_GBufferExtraFragmentShader.reset();
@@ -523,6 +610,7 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::Setup(ViewRenderContext &context)
     {
+        ReloadPendingShaders(context);
         // GBufferサイズを決定
         uint32_t width = ResolveGBufferWidth(context);
         uint32_t height = ResolveGBufferHeight(context);
@@ -594,6 +682,10 @@ namespace NorvesLib::Core::Rendering
     void GBufferPass::Declare(RenderGraphBuilder &builder)
     {
         const ViewRenderContext *context = builder.GetContext();
+        if (context)
+        {
+            ReloadPendingShaders(*context);
+        }
 
         // 読めないフレームは既定のテクスチャを使う。
         m_PuddleFieldHandle = {};
@@ -720,6 +812,8 @@ namespace NorvesLib::Core::Rendering
     {
         if (!m_bPipelinesPrepared)
         {
+            // コンテキストなしでグラフを宣言した場合も、記録前に取り直す。
+            ReloadPendingShaders(context);
             // 準備段を経ない直列の記録では、ここで水たまりの層を決める。
             m_PuddleFieldTexture = m_PuddleFieldHandle.IsValid() ? resources.GetTexture(m_PuddleFieldHandle) : RHI::TexturePtr{};
         }
@@ -798,6 +892,7 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::PrepareParallelRecord(RenderGraphResources& resources, ViewRenderContext& context)
     {
+        ReloadPendingShaders(context);
         // 記録前に層を決め、GBuffer と重ね描きの並列記録ではどちらも読むだけにする。
         m_PuddleFieldTexture = m_PuddleFieldHandle.IsValid() ? resources.GetTexture(m_PuddleFieldHandle) : RHI::TexturePtr{};
         m_bPipelinesPrepared = false;
@@ -889,6 +984,7 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::Execute(ViewRenderContext &context)
     {
+        ReloadPendingShaders(context);
         ExecuteWithPuddleField(context, RHI::TexturePtr{});
     }
 
@@ -958,6 +1054,11 @@ namespace NorvesLib::Core::Rendering
 
     void GBufferPass::PrepareProgramOverlay(const ViewRenderContext& context)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        // 重ね描きのパスから呼ばれても、シェーダーを保持し、差し替えるのはこのパス。
+        ShaderLoadOwnerScope owner(GetName());
+#endif
+        ReloadPendingShaders(context);
         m_bProgramOverlayPrepared = false;
         if (!m_bInitialized || !context.Resources.Materials)
         {
@@ -2172,7 +2273,7 @@ namespace NorvesLib::Core::Rendering
 
     bool GBufferPass::AreGBufferResourcesReady() const
     {
-        return m_Device && m_GBufferRenderPass && m_GBufferVertexShader &&
+        return !m_PendingShaderMask && m_Device && m_GBufferRenderPass && m_GBufferVertexShader &&
                m_SkinnedGBufferVertexShader && m_GBufferFragmentShader;
     }
 

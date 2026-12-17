@@ -7,6 +7,7 @@
 
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/ISoundSystem.h"
+#include "Gameplay/Audio/GameAudioInputs.h"
 #endif
 
 #include "Core/Public/Application/ApplicationHandlerBase.h"
@@ -42,6 +43,7 @@
 #if defined(NORVES_ENABLE_IMGUI)
 #include "Debug/DebugVisImGuiView.h"
 #include "Debug/EngineStatsImGuiView.h"
+#include "Debug/TuningImGuiView.h"
 #include "Gameplay/Level/LevelEditView.h"
 #include "Pause/PauseMenuView.h"
 #endif
@@ -55,6 +57,11 @@ namespace NorvesLib::Core::GameMode
 {
     class GameModeStateMachine;
 } // namespace NorvesLib::Core::GameMode
+
+namespace Game::Gameplay::Audio
+{
+    class GameAudioInputs;
+} // 名前空間 Game::Gameplay::Audio
 
 namespace Game
 {
@@ -162,6 +169,27 @@ namespace Game
         bool HasPendingAssetConsumers() const override;
         Game::Input::GameInputSettings& GetInputSettings() { return m_InputSettings; }
         const Game::Input::GameInputSettings& GetInputSettings() const { return m_InputSettings; }
+
+        /// 起動時に定義を読み込んだ足音と環境音の入力の持ち主を返す。音声を組み込まないビルドでは nullptr。
+        /// 四足を出す GameMode は registerMode の生成関数でこのポインタを受け取り、四足を作った後に AttachQuadruped(World, GameModeScope, Entity) を呼ぶ。入力元と照会先はそのときに作られ、その GameMode の後始末で外れる。GameThread 専用。
+        Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs()
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
+        const Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs() const
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
         const NorvesLib::Core::Scene::PhysicsLayerTable& GetPhysicsLayers() const { return m_PhysicsLayers; }
 
         /**
@@ -204,6 +232,7 @@ namespace Game
         AudioSmokeStage m_AudioSmokeStage = AudioSmokeStage::Disabled;
 #if defined(NORVES_GAME_AUDIO)
         NorvesLib::Modules::Audio::SoundInstanceHandle m_AudioSmokeRain;
+        Game::Gameplay::Audio::GameAudioInputs m_AudioInputs;
 #endif
         int64_t m_AudioSmokeNextFootstepNs = 0;
         int64_t m_AudioSmokeDrainStartNs = 0;
@@ -215,6 +244,10 @@ namespace Game
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =
             NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_PreRenderSlot =
+            NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#endif
         /**
          * @brief --bridge-port を解析する（OnPreInitialize から呼ぶ）。無効値は
          *        m_bBridgeEnabled=false のまま（Bridge 無効）にして警告ログを出すのみで、
@@ -310,12 +343,15 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
+        bool m_bAIFollowSmoke = false;
         bool m_bAIScentSmoke = false;
         NorvesLib::Core::Container::String m_AIScentCapturePath;
         float m_AIScentFogDensity = 0.0f;
         NorvesLib::Core::Container::String m_SaveDirectoryOverride;
 #if NORVES_BUILD_DEVELOPMENT
         NorvesLib::Core::Container::String m_CinematicShowcaseScene;
+        /// --cutscene-edit=<path> で指定された、編集するカットシーンの JSON のパス。空なら編集の道具を開かない。
+        NorvesLib::Core::Container::String m_CutsceneEditPath;
         double m_CinematicShowcaseSkipAtSeconds = -1.0;
         bool m_bCinematicShowcaseSkipAtSet = false;
 #endif
@@ -436,8 +472,12 @@ namespace Game
         bool m_bEngineStatsImGuiViewRegistered = false;
         Game::Debug::EngineStatsImGuiView m_EngineStatsImGuiView;
 #if NORVES_BUILD_DEVELOPMENT
+        // 起動引数の解析時は作成の要求。初期化後は asset-preview 用に作成できた場合だけ真。
+        bool m_bAssetPreviewCanvas = false;
         bool m_bDebugVisImGuiViewRegistered = false;
         Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
+        bool m_bTuningImGuiViewRegistered = false;
+        Game::Debug::TuningImGuiView m_TuningImGuiView;
 #endif
         bool m_bLevelEditViewRegistered = false;
         Game::LevelEdit::LevelEditView m_LevelEditView;

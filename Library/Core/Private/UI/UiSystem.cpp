@@ -144,6 +144,8 @@ namespace NorvesLib::Core::UI
     {
         m_DrawList.Reset();
         m_Interaction.Reset();
+        m_RehoverFramesAfterScroll = 0;
+        m_bRefocusAfterScroll = false;
         m_Fade = UiFade{};
         m_HudChannels.Clear();
         m_FontService.Shutdown();
@@ -193,10 +195,12 @@ namespace NorvesLib::Core::UI
                     return;
                 }
             }
+            m_bRefocusAfterScroll = false;
             next = UiFocusNavigator::FindInDirection(items, focus, direction, floor, m_NavSettings);
         }
         else if (action == UiAction::FocusNext || action == UiAction::FocusPrev)
         {
+            m_bRefocusAfterScroll = false;
             next = UiFocusNavigator::FindNextInOrder(items, focus, action == UiAction::FocusPrev, floor);
         }
         else if (phase == Input::InputAction::Pressed)
@@ -235,7 +239,13 @@ namespace NorvesLib::Core::UI
         m_Interaction.SetPointerPosition(event.X, event.Y);
         if (event.Type == UiInputEventType::Scroll)
         {
-            m_Interaction.AddScroll(event.ScrollDelta, event.X, event.Y);
+            if (m_Interaction.AddScroll(event.ScrollDelta, event.X, event.Y))
+            {
+                // ScrollList は部品を登録した後にオフセットを更新する。
+                // 新しい配置が登録される次のフレームまで、ポインタの下の部品を判定し直す。
+                m_RehoverFramesAfterScroll = 2;
+                m_bRefocusAfterScroll = true;
+            }
             return;
         }
 
@@ -392,6 +402,24 @@ namespace NorvesLib::Core::UI
         const bool modalOpen = m_Screens.IsModalOpen();
         m_InputController.SetModalOpen(modalOpen);
         m_InputController.SetPointerActive(m_Screens.IsCursorRequested());
+        if (m_RehoverFramesAfterScroll > 0)
+        {
+            --m_RehoverFramesAfterScroll;
+            if ((modalOpen || m_InputController.IsPointerActive()) && !m_Interaction.IsPointerDown())
+            {
+                const auto hit = UiFocusNavigator::HitTest(items, m_Interaction.GetPointerX(), m_Interaction.GetPointerY(),
+                                                           floor, false);
+                m_Interaction.SetHovered(hit);
+                if (m_bRefocusAfterScroll && hit != kInvalidUiWidgetId && hit != m_Interaction.GetFocus())
+                {
+                    m_Interaction.SetFocus(hit, true);
+                }
+            }
+            if (m_RehoverFramesAfterScroll == 0)
+            {
+                m_bRefocusAfterScroll = false;
+            }
+        }
         if (modalOpen && !GetOperableFocus())
         {
             m_Interaction.SetFocus(UiFocusNavigator::FindFirstEnabled(items, floor), false);

@@ -9,6 +9,7 @@
 #include "Rendering/RenderGraph/RenderGraphResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "Rendering/SkySunLight.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VirtualShadowMapPass.h"
@@ -451,13 +452,12 @@ namespace NorvesLib::Core::Rendering
         }
         if (!context.Device || !context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("VolumetricsPass", "Device or ShaderManager is null");
+            NORVES_LOG_ERROR("VolumetricsPass", "デバイスまたは ShaderManager がありません");
             return false;
         }
 
         m_Device = context.Device;
-        m_VertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
-        m_FragmentShader = context.ShaderMgr->LoadShader("volumetrics.frag", RHI::ShaderStage::Pixel);
+        LoadMissingShaders(context);
         if (!m_VertexShader || !m_FragmentShader)
         {
             NORVES_LOG_ERROR("VolumetricsPass", "Failed to load fullscreen volumetrics shaders");
@@ -525,8 +525,47 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    void VolumetricsPass::LoadMissingShaders(const ViewRenderContext& context)
+    {
+        if (!m_VertexShader)
+        {
+            m_VertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+        }
+        if (!m_FragmentShader)
+        {
+            m_FragmentShader = context.ShaderMgr->LoadShader("volumetrics.frag", RHI::ShaderStage::Pixel);
+        }
+    }
+
+    void VolumetricsPass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        const bool bVertexChanged = shaders.Contains("fullscreen.vert");
+        const bool bFragmentChanged = shaders.Contains("volumetrics.frag");
+        if (!bVertexChanged && !bFragmentChanged)
+        {
+            return;
+        }
+
+        m_Pipeline.reset();
+        if (bVertexChanged)
+        {
+            m_VertexShader.reset();
+        }
+        if (bFragmentChanged)
+        {
+            m_FragmentShader.reset();
+        }
+        m_bShaderReloadPending = true;
+    }
+
     void VolumetricsPass::Shutdown()
     {
+        m_bShaderReloadPending = false;
         m_Pipeline.reset();
         m_Framebuffer.reset();
         m_RenderPass.reset();
@@ -573,6 +612,16 @@ namespace NorvesLib::Core::Rendering
         m_VsmPoolHandle = {};
 
         const ViewRenderContext* context = builder.GetContext();
+        if (m_bShaderReloadPending && context && context->ShaderMgr)
+        {
+            LoadMissingShaders(*context);
+            m_bShaderReloadPending = false;
+        }
+        if (m_bInitialized && (!m_VertexShader || !m_FragmentShader))
+        {
+            return;
+        }
+
         const SceneProxy* snapshotScene = context ? context->SnapshotScene : nullptr;
         m_FogParameters = snapshotScene
                               ? SanitizeVolumetricFogParameters(snapshotScene->VolumetricFog)

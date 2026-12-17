@@ -46,7 +46,8 @@ namespace NorvesLib::Core::UI
         UiWidgetId GetPressedId() const;
         /// 現在のスコープと当たり判定の窓でホイールの受け先を登録する。
         void RegisterScrollTarget(UiWidgetId id, const UiRect& viewPx);
-        /// 受け先の ID が一致すれば溜まったホイールの量（段）を返して 0 にする。一致しなければ 0。
+        /// 現在のスコープが入力を受け付け、受け先のスコープと ID がともに一致するときだけ、溜まったホイールの量（段）を返して 0 にする。
+        /// それ以外は量を残したまま 0 を返す。
         float ConsumeScroll(UiWidgetId id);
         size_t GetCurrentCount() const;
         Container::Span<const UiFocusable> GetCurrentFocusables() const;
@@ -65,7 +66,9 @@ namespace NorvesLib::Core::UI
         void Activate(UiWidgetId id);
         void AddValueSteps(UiWidgetId id, int32_t steps);
         /// イベントの位置を含む最前面の受け先にホイールの量を加える。
-        void AddScroll(float delta, float x, float y);
+        /// 受け先の ID かスコープが変わったら、加える前にそれまでの量を 0 に戻す。
+        /// 受け先に量を加えたら true、受け先がなければ false を返す。
+        bool AddScroll(float delta, float x, float y);
         void SetInputScopeFloor(uint32_t floor);
         uint32_t GetInputScopeFloor() const;
         /// 直前に描き終えたフレームの登録。入力の解釈と配送を止める判定に使う。
@@ -96,6 +99,7 @@ namespace NorvesLib::Core::UI
         float m_PointerOpY = 0.0f;
         UiWidgetId m_PointerOpId = kInvalidUiWidgetId;
         UiWidgetId m_ScrollTargetId = kInvalidUiWidgetId;
+        uint32_t m_ScrollTargetScope = 0;
         float m_Scroll = 0.0f;
         UiWidgetId m_PressedId = kInvalidUiWidgetId;
         UiWidgetId m_Hovered = kInvalidUiWidgetId;

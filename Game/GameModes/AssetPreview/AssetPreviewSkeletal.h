@@ -11,9 +11,13 @@
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Math/GeometryTypes.h"
 #include "Core/Public/Rendering/MaterialTypes.h"
+#include "GameModes/AssetPreview/AssetViewerModel.h"
+
+#include <cstddef>
 
 namespace NorvesLib::Core
 {
+    class Entity;
     class SkeletalAssetRuntime;
     class SkeletalAssetResource;
     class AnimationClipResource;
@@ -41,7 +45,13 @@ namespace Game::GameModes
         NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::AnimationClipResource> Clip;
         NorvesLib::Core::Container::String MissingReason; // 空なら欠けなし。資産はクリップが欠けても残す。
         NorvesLib::Math::AABB BindBounds = NorvesLib::Math::AABB::CreateInvalid();
+        bool bParseRejected = false;
+        double LoadMilliseconds = -1.0; // 負なら記録なし。
     };
+
+    /// 解読で拒否された骨格資産の元の glTF を調べ直し、超えた制約があれば outKind に入れて真を返す。
+    /// 制約以外の理由や、元のファイルを読めないときは偽。GameThread で同期に読むので、失敗した資産にだけ使う。
+    bool DiagnoseAssetPreviewSkeletalLimit(const NorvesLib::Core::Container::String& path, AssetViewerLimitKind& outKind);
 
     /// GameThread で要求を出し、指定順の結果を保持する。runtime は Cancel まで借用する。
     class AssetPreviewSkeletalLoads final
@@ -72,13 +82,41 @@ namespace Game::GameModes
     };
 
     /// ScopeRef で追跡する Entity に資産・材質・姿勢を設定する。
+    /// 親を指定すると position を親からの相対位置として扱い、省略するとワールド位置として扱う。
     NorvesLib::Core::Component::SkinnedMeshComponent* AttachAssetPreviewSkeletal(
         NorvesLib::Core::GameMode::GameModeContext& ctx,
         NorvesLib::Core::ResourceIO::SkinnedMaterialBuilder& builder,
         const AssetPreviewSkeletalResult& result,
         NorvesLib::Core::Rendering::MaterialHandle fallbackMaterial,
         const NorvesLib::Math::Vector3& position,
-        float timeSeconds);
+        float timeSeconds,
+        NorvesLib::Core::Entity* parent = nullptr);
+
+    /// 資産内の添字でクリップを切り替え、指定時刻から再生または一時停止する。
+    bool SelectAssetPreviewClip(
+        NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const NorvesLib::Core::SkeletalAssetResource& asset,
+        size_t clipIndex,
+        bool bPlaying, float timeSeconds);
+
+    /// 取り付けた資産の再生を止め、バインド姿勢に戻す。
+    void ResetAssetPreviewBindPose(
+        NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const AssetPreviewSkeletalResult& result);
+
+    /// 0 から数えた添字を名前の前に付け、空の名前は「（名前なし）」と表示する。
+    NorvesLib::Core::Container::String MakeAssetPreviewClipLabel(
+        size_t index, const NorvesLib::Core::Container::String& name);
+
+    struct AssetPreviewClipEntry
+    {
+        size_t Index = 0; // 資産内の元の添字。
+        NorvesLib::Core::Container::String Label;
+    };
+
+    /// 名前の重複や有無にかかわらず、資源がある全クリップの添字と表示名を元の添字順に返す。
+    NorvesLib::Core::Container::VariableArray<AssetPreviewClipEntry> CollectAssetPreviewClips(
+        const NorvesLib::Core::SkeletalAssetResource& asset);
 } // namespace Game::GameModes
 
 #endif

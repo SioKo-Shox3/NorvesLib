@@ -2,6 +2,7 @@
 #include "Rendering/DepthConvention.h"
 #include "Rendering/ShaderBinaryCache.h"
 #include "Rendering/ShaderSourceExpander.h"
+#include "Asset/FileChangeWatcher.h"
 #include "Engine/NorvesEngine.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
@@ -10,6 +11,12 @@
 #include "RHI/IShaderCompiler.h"
 #include "Logging/LogMacros.h"
 #include "ShaderReloadSet.h"
+#include <algorithm>
+
+#if NORVES_BUILD_DEVELOPMENT
+#include "RHI/FrameResourceWriteTracker.h"
+#include <cstring>
+#endif
 
 #if NORVES_ENABLE_LOGGING
 #include "Rendering/SequentialStatScope.h"
@@ -31,6 +38,28 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
+#if NORVES_BUILD_DEVELOPMENT
+        thread_local const char* t_ShaderLoadOwner = nullptr;
+
+        void RecordShaderOwner(VariableArray<String>& owners)
+        {
+            const char* name = t_ShaderLoadOwner;
+            if (!name)
+            {
+                name = RHI::GetFrameResourceWriteScopeName();
+                if (!*name || std::strcmp(name, "Unscoped") == 0)
+                {
+                    return;
+                }
+            }
+
+            if (std::find(owners.begin(), owners.end(), name) == owners.end())
+            {
+                owners.emplace_back(name);
+            }
+        }
+#endif
+
         Container::Span<const uint8_t> AsBytes(const String &text)
         {
             return {reinterpret_cast<const uint8_t *>(text.data()), text.size()};
@@ -65,6 +94,30 @@ namespace NorvesLib::Core::Rendering
             }
             return true;
         }
+
+        // ロックを解放してから依存先のファイルを読めるよう、名前と依存の写しを同じ順で持つ。
+        struct ShaderReloadInputs
+        {
+            VariableArray<String> Filenames;
+            VariableArray<VariableArray<String>> Dependencies;
+
+            void Add(const String& filename, const VariableArray<String>& dependencies)
+            {
+                Filenames.push_back(filename);
+                Dependencies.push_back(dependencies);
+            }
+
+            ShaderReloadSet Build(Span<const String> changedFiles, const String& shaderDirectory) const
+            {
+                VariableArray<Span<const String>> knownDependencies;
+                knownDependencies.reserve(Dependencies.size());
+                for (const auto& dependencies : Dependencies)
+                {
+                    knownDependencies.emplace_back(dependencies);
+                }
+                return ShaderReloadSet::Build(changedFiles, Filenames, knownDependencies, shaderDirectory);
+            }
+        };
 
         void UpdateShaderDependencies(const String &fullPath, const String &shaderDirectory,
                                       VariableArray<String> &cachedDependencies)
@@ -148,6 +201,19 @@ namespace NorvesLib::Core::Rendering
 #endif
         return options;
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    ShaderLoadOwnerScope::ShaderLoadOwnerScope(const char* ownerName)
+        : m_PreviousOwner(t_ShaderLoadOwner)
+    {
+        t_ShaderLoadOwner = ownerName && *ownerName ? ownerName : nullptr;
+    }
+
+    ShaderLoadOwnerScope::~ShaderLoadOwnerScope()
+    {
+        t_ShaderLoadOwner = m_PreviousOwner;
+    }
+#endif
 
     bool ShaderManager::Initialize(RHI::IDevice *device, const String &shaderDirectory)
     {
@@ -352,15 +418,22 @@ namespace NorvesLib::Core::Rendering
         const String normalizedFile = MakeShaderFileNameRelativeToDirectory(filename, m_ShaderDirectory);
         const String name = MakeShaderBundleEntryName(normalizedFile, stage, entryPoint);
         const Identity cacheKey(name);
-        auto it = m_Cache.find(cacheKey);
-        if (it != m_Cache.end())
         {
-            return it->second.Shader;
+            Thread::ScopedLock lock(m_CacheMutex);
+            auto it = m_Cache.find(cacheKey);
+            if (it != m_Cache.end())
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                RecordShaderOwner(it->second.Owners);
+#endif
+                return it->second.Shader;
+            }
         }
 
 #if NORVES_ENABLE_LOGGING
         if (!m_LoadOptions.RecordManifestPath.empty() && !name.empty())
         {
+            Thread::ScopedLock lock(m_CacheMutex);
             m_RecordedShaders.insert({normalizedFile, GetShaderStageManifestName(stage), entryPoint});
         }
         float elapsedMs = 0.0f;
@@ -415,12 +488,24 @@ namespace NorvesLib::Core::Rendering
             cached.Stage = stage;
             cached.EntryPoint = entryPoint;
             cached.Filename = normalizedFile;
+            cached.ByteCodeSize = desc.byteCode.size();
+            cached.ByteCodeHash = Asset::ComputeContentHash(desc.byteCode);
             // バンドルから読んだシェーダーはソースを読まない。依存は再読み込みの対象を求めるときに集める。
             if (result != LoadResult::BundleHit)
             {
                 UpdateShaderDependencies(BuildFullPath(normalizedFile), m_ShaderDirectory, cached.Dependencies);
             }
-            m_Cache.emplace(cacheKey, std::move(cached));
+
+            // コンパイル中に別のワーカーが登録していれば、そのシェーダーを共有する。
+            Thread::ScopedLock lock(m_CacheMutex);
+            auto [it, bInserted] = m_Cache.try_emplace(cacheKey, std::move(cached));
+#if NORVES_BUILD_DEVELOPMENT
+            RecordShaderOwner(it->second.Owners);
+#endif
+            if (!bInserted)
+            {
+                return it->second.Shader;
+            }
         }
 
 #if NORVES_ENABLE_LOGGING
@@ -434,13 +519,17 @@ namespace NorvesLib::Core::Rendering
     }
 
     ShaderManager::LoadResult ShaderManager::LoadFromSource(
-        const String &filename, RHI::ShaderDesc &desc, [[maybe_unused]] bool bReload) const
+        const String &filename, RHI::ShaderDesc &desc, [[maybe_unused]] bool bReload, String *outErrorMessage) const
     {
         auto *compiler = GetCompilerForFile(filename);
         if (!compiler)
         {
             NORVES_LOG_ERROR("ShaderManager", bReload ? "シェーダーに対応するコンパイラがありません: %s" : "No suitable compiler for shader: %s",
                              filename.c_str());
+            if (outErrorMessage)
+            {
+                *outErrorMessage = "シェーダーに対応するコンパイラがありません: " + filename;
+            }
             return LoadResult::Failed;
         }
 
@@ -477,48 +566,136 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_ERROR("ShaderManager", bReload ? "シェーダーの再コンパイルに失敗しました [%s]: %s" : "Failed to compile shader [%s]: %s",
                              filename.c_str(), result.ErrorMessage.c_str());
+            if (outErrorMessage)
+            {
+                *outErrorMessage = std::move(result.ErrorMessage);
+            }
             return LoadResult::Failed;
         }
         desc.byteCode = std::move(result.ByteCode);
         return LoadResult::Compiled;
     }
 
-    bool ShaderManager::ReloadCachedShader(CachedShader &cached)
+    ShaderManager::ReloadResult ShaderManager::ReloadCachedShader(CachedShader &cached, String &errorMessage)
     {
         UpdateShaderDependencies(BuildFullPath(cached.Filename), m_ShaderDirectory, cached.Dependencies);
 
         RHI::ShaderDesc desc;
         desc.stage = cached.Stage;
         desc.entryPoint = cached.EntryPoint;
-        if (LoadFromSource(cached.Filename, desc, true) == LoadResult::Failed)
+        if (LoadFromSource(cached.Filename, desc, true, &errorMessage) == LoadResult::Failed)
         {
-            return false;
+            return ReloadResult::Failed;
+        }
+
+        const size_t byteCodeSize = desc.byteCode.size();
+        const uint64_t byteCodeHash = Asset::ComputeContentHash(desc.byteCode);
+        if (cached.ByteCodeSize == byteCodeSize && cached.ByteCodeHash == byteCodeHash)
+        {
+            NORVES_LOG_INFO("ShaderManager", "中身が同じなので差し替えません: %s", cached.Filename.c_str());
+            return ReloadResult::Unchanged;
         }
 
         auto shader = m_Device->CreateShader(desc);
         if (!shader)
         {
-            NORVES_LOG_ERROR("ShaderManager", "リロード時に RHI シェーダーを作成できません: %s", cached.Filename.c_str());
-            return false;
+            errorMessage = "リロード時に RHI シェーダーを作成できません: " + cached.Filename;
+            NORVES_LOG_ERROR("ShaderManager", "%s", errorMessage.c_str());
+            return ReloadResult::Failed;
         }
         cached.Shader = std::move(shader);
+        cached.ByteCodeSize = byteCodeSize;
+        cached.ByteCodeHash = byteCodeHash;
         NORVES_LOG_INFO("ShaderManager", "シェーダーを差し替えました: %s", cached.Filename.c_str());
-        return true;
+        return ReloadResult::Rebuilt;
     }
 
     void ShaderManager::BuildReloadSet(Span<const String> changedFiles, ShaderReloadSet &outSet) const
     {
-        VariableArray<String> filenames;
-        VariableArray<Span<const String>> knownDependencies;
-        filenames.reserve(m_Cache.size());
-        knownDependencies.reserve(m_Cache.size());
-        for (const auto &[key, cached] : m_Cache)
+        ShaderReloadInputs inputs;
         {
-            filenames.push_back(cached.Filename);
-            knownDependencies.emplace_back(cached.Dependencies);
+            Thread::ScopedLock lock(m_CacheMutex);
+            for (const auto &[key, cached] : m_Cache)
+            {
+                inputs.Add(cached.Filename, cached.Dependencies);
+            }
         }
-        outSet = ShaderReloadSet::Build(changedFiles, filenames, knownDependencies, m_ShaderDirectory);
+        outSet = inputs.Build(changedFiles, m_ShaderDirectory);
     }
+
+    void ShaderManager::BuildFullReloadSet(ShaderReloadSet& outSet) const
+    {
+        VariableArray<String> changedFiles;
+        ShaderReloadInputs inputs;
+        {
+            Thread::ScopedLock lock(m_CacheMutex);
+            changedFiles.reserve(m_Cache.size());
+            for (const auto& [key, cached] : m_Cache)
+            {
+                changedFiles.push_back(BuildFullPath(cached.Filename));
+                inputs.Add(cached.Filename, cached.Dependencies);
+            }
+        }
+        outSet = inputs.Build(changedFiles, m_ShaderDirectory);
+    }
+
+    void ShaderManager::BuildReloadSetForShaders(Span<const String> shaderFilenames, ShaderReloadSet& outSet) const
+    {
+        // 依存先が共通でも、指定していないシェーダーには通知しない。
+        Set<String> requested;
+        for (const String& filename : shaderFilenames)
+        {
+            requested.insert(NormalizeShaderFileName(filename));
+        }
+
+        VariableArray<String> changedFiles;
+        ShaderReloadInputs inputs;
+        {
+            Thread::ScopedLock lock(m_CacheMutex);
+            for (const auto& [key, cached] : m_Cache)
+            {
+                if (!requested.contains(cached.Filename))
+                {
+                    continue;
+                }
+                changedFiles.push_back(BuildFullPath(cached.Filename));
+                inputs.Add(cached.Filename, cached.Dependencies);
+            }
+        }
+
+        auto result = inputs.Build(changedFiles, m_ShaderDirectory);
+        for (const String& filename : shaderFilenames)
+        {
+            if (!result.Contains(NormalizeShaderFileName(filename)))
+            {
+                NORVES_LOG_WARNING("ShaderManager", ("リロードの通知対象に含まれていません: " + filename).c_str());
+            }
+        }
+        outSet = std::move(result);
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void ShaderManager::GetShaderOwners(const String& shaderFilename, VariableArray<String>& outOwners) const
+    {
+        outOwners.clear();
+        const String normalizedFile = NormalizeShaderFileName(shaderFilename);
+        Thread::ScopedLock lock(m_CacheMutex);
+        for (const auto& [key, cached] : m_Cache)
+        {
+            if (cached.Filename != normalizedFile)
+            {
+                continue;
+            }
+            for (const String& owner : cached.Owners)
+            {
+                if (std::find(outOwners.begin(), outOwners.end(), owner) == outOwners.end())
+                {
+                    outOwners.push_back(owner);
+                }
+            }
+        }
+    }
+#endif
 
     uint32_t ShaderManager::ReloadAll()
     {
@@ -530,7 +707,57 @@ namespace NorvesLib::Core::Rendering
         return ReloadCachedShaders(&set);
     }
 
-    uint32_t ShaderManager::ReloadCachedShaders(const ShaderReloadSet *set)
+    void ShaderManager::ReloadShadersDetailed(const ShaderReloadSet& targets, ShaderReloadOutcome& outOutcome)
+    {
+        outOutcome = {};
+        ReloadCachedShaders(&targets, &outOutcome);
+        outOutcome.Generation = GetGeneration();
+
+        // ステージやエントリーポイントの違う同じファイルは 1 件にまとめる。
+        const auto sortUnique = [](VariableArray<String>& filenames)
+        {
+            std::sort(filenames.begin(), filenames.end());
+            filenames.erase(std::unique(filenames.begin(), filenames.end()), filenames.end());
+        };
+        sortUnique(outOutcome.Rebuilt);
+        sortUnique(outOutcome.Unchanged);
+        std::stable_sort(outOutcome.Failed.begin(), outOutcome.Failed.end(),
+                         [](const ShaderReloadFailure& a, const ShaderReloadFailure& b)
+                         {
+                             return a.Filename < b.Filename;
+                         });
+
+        // 複数行のエラー文も、連結前の全文が一致したときだけ重複とする。
+        VariableArray<ShaderReloadFailure> mergedFailures;
+        Set<String> seenMessages;
+        for (auto& failure : outOutcome.Failed)
+        {
+            if (mergedFailures.empty() || mergedFailures.back().Filename != failure.Filename)
+            {
+                seenMessages.clear();
+                seenMessages.insert(failure.ErrorMessage);
+                mergedFailures.push_back(std::move(failure));
+            }
+            else if (seenMessages.insert(failure.ErrorMessage).second)
+            {
+                String& message = mergedFailures.back().ErrorMessage;
+                message += '\n';
+                message += failure.ErrorMessage;
+            }
+        }
+        outOutcome.Failed = std::move(mergedFailures);
+
+        Set<String> targetFiles;
+        targetFiles.insert(outOutcome.Rebuilt.begin(), outOutcome.Rebuilt.end());
+        targetFiles.insert(outOutcome.Unchanged.begin(), outOutcome.Unchanged.end());
+        for (const auto& failure : outOutcome.Failed)
+        {
+            targetFiles.insert(failure.Filename);
+        }
+        outOutcome.TargetCount = static_cast<uint32_t>(targetFiles.size());
+    }
+
+    uint32_t ShaderManager::ReloadCachedShaders(const ShaderReloadSet* set, ShaderReloadOutcome* outcome)
     {
         if (!m_bInitialized || !m_Device)
         {
@@ -538,14 +765,40 @@ namespace NorvesLib::Core::Rendering
         }
 
         uint32_t successCount = 0;
-        for (auto &[key, cached] : m_Cache)
+        bool bRebuilt = false;
+        Thread::ScopedLock lock(m_CacheMutex);
+        for (auto& [key, cached] : m_Cache)
         {
-            if ((!set || set->Contains(cached.Filename)) && ReloadCachedShader(cached))
+            if (set && !set->Contains(cached.Filename))
+            {
+                continue;
+            }
+
+            String errorMessage;
+            const ReloadResult result = ReloadCachedShader(cached, errorMessage);
+            if (result != ReloadResult::Failed)
             {
                 ++successCount;
             }
+            bRebuilt |= result == ReloadResult::Rebuilt;
+            if (outcome)
+            {
+                ++outcome->TargetCount;
+                switch (result)
+                {
+                case ReloadResult::Rebuilt:
+                    outcome->Rebuilt.push_back(cached.Filename);
+                    break;
+                case ReloadResult::Unchanged:
+                    outcome->Unchanged.push_back(cached.Filename);
+                    break;
+                case ReloadResult::Failed:
+                    outcome->Failed.push_back({cached.Filename, std::move(errorMessage)});
+                    break;
+                }
+            }
         }
-        if (successCount > 0)
+        if (bRebuilt)
         {
             ++m_Generation;
         }
@@ -564,20 +817,18 @@ namespace NorvesLib::Core::Rendering
         bool found = false;
         bool success = true;
         bool replaced = false;
+        Thread::ScopedLock lock(m_CacheMutex);
         for (auto &[key, cached] : m_Cache)
         {
-            if (cached.Filename == normalizedFile)
+            if (cached.Filename != normalizedFile)
             {
-                found = true;
-                if (ReloadCachedShader(cached))
-                {
-                    replaced = true;
-                }
-                else
-                {
-                    success = false;
-                }
+                continue;
             }
+            found = true;
+            String errorMessage;
+            const ReloadResult result = ReloadCachedShader(cached, errorMessage);
+            replaced |= result == ReloadResult::Rebuilt;
+            success &= result != ReloadResult::Failed;
         }
         if (!found)
         {
@@ -593,6 +844,7 @@ namespace NorvesLib::Core::Rendering
 
     void ShaderManager::ClearCache()
     {
+        Thread::ScopedLock lock(m_CacheMutex);
         m_Cache.clear();
     }
 

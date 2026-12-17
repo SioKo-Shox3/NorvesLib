@@ -28,6 +28,7 @@
 #include "Container/VariableArray.h"
 #include "Input/InputRouter.h"
 #include "Input/InputMapper.h"
+#include "Debug/TuningRegistry.h"
 #include "Input/InputRebindCaptureManager.h"
 #include "Input/InputDebugOverlayController.h"
 #include "Particle/ParticleSystem.h"
@@ -636,6 +637,8 @@ namespace NorvesLib::Core::Engine
         }
         Input::InputMapper& GetInputMapper() { return m_InputMapper; }
         const Input::InputMapper& GetInputMapper() const { return m_InputMapper; }
+        NorvesLib::Debug::TuningRegistry& GetTuningRegistry() { return m_TuningRegistry; }
+        const NorvesLib::Debug::TuningRegistry& GetTuningRegistry() const { return m_TuningRegistry; }
         Input::InputDebugOverlayController& GetInputDebugOverlay() { return m_InputDebugOverlay; }
         const Input::InputDebugOverlayController& GetInputDebugOverlay() const { return m_InputDebugOverlay; }
         Input::InputRebindCaptureManager& GetInputRebindCapture() { return m_InputRebindCapture; }
@@ -648,6 +651,8 @@ namespace NorvesLib::Core::Engine
         bool InitializeInputDevices();
         bool PollInputDevices(double unscaledTimeSeconds);
         bool SetInputDevicesFocused(bool focused) noexcept;
+        /// 入力機器と振動には devicesFocused、入力の評価には inputFocused を適用する。
+        bool SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept;
         bool CanUpdateInputDeviceFocus() const noexcept
         {
             return !m_bInputDevicesBusy && !m_HapticsService.IsBusy();
@@ -786,6 +791,7 @@ namespace NorvesLib::Core::Engine
         Input::InputRouter m_InputRouter;
         // 借用先の正本/Routerより後に宣言し、先に破棄する。
         Input::InputMapper m_InputMapper;
+        NorvesLib::Debug::TuningRegistry m_TuningRegistry;
         Input::InputDebugOverlayController m_InputDebugOverlay;
         Input::InputRebindCaptureManager m_InputRebindCapture;
         // 入力System/Mapperより先に停止・破棄する。deviceはこれらを長期借用しない。
