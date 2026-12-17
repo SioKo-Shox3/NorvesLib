@@ -17571,3 +17571,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE-P2 Next: なし。
 - G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
 - U2 前の実行枠で確かめた U1 の差分を当て直す: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
