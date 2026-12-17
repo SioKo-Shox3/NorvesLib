@@ -484,14 +484,20 @@ namespace NorvesLib::Core::Rendering
         void SetSkyAtmosphere(const SkyAtmosphereParameters& parameters);
 
         /**
-         * @brief DDGIプローブボリュームを次のFramePacketへ公開する
+         * @brief シーンが要求する DDGI プローブボリュームを設定する。
          */
         void SetDDGIVolumeParameters(const DDGIVolumeParameters& parameters);
+        /** @brief シーンの要求に描画品質のティアの許可とプローブ数の倍率を適用した値を返す。 */
         DDGIVolumeParameters GetDDGIVolumeParameters() const { return m_DDGIVolume; }
+        /** @brief シーンが要求した値を返す。退避して後で SetDDGIVolumeParameters で戻すときはこちらを使う。 */
+        DDGIVolumeParameters GetRequestedDDGIVolumeParameters() const { return m_RequestedDDGIVolume; }
 
-        /** @brief RTGIを次のFramePacketへ明示的に有効化または無効化する。 */
+        /** @brief シーンが RTGI を要求するかどうかを設定する。 */
         void SetRTGIEnabled(bool bEnabled);
+        /** @brief シーンの要求に描画品質のティアの許可を適用した値を返す。 */
         bool IsRTGIEnabled() const { return m_bRTGIEnabled; }
+        /** @brief シーンが要求した値を返す。退避して後で SetRTGIEnabled で戻すときはこちらを使う。 */
+        bool IsRTGIRequested() const { return m_bRTGIRequested; }
 
 #if NORVES_BUILD_DEVELOPMENT
         /**
@@ -823,6 +829,9 @@ namespace NorvesLib::Core::Rendering
         friend struct FramePacketWorldFieldSnapshotContractTestAccess;
         friend struct SkyOcclusionSnapshotContractTestAccess;
 
+        /** @brief 要求とティアから有効な RTGI・DDGI を作り直す（GameThread）。 */
+        void RefreshEffectiveGISettings();
+
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
         void SnapshotSceneParameters(FramePacket& packet,
@@ -909,6 +918,9 @@ namespace NorvesLib::Core::Rendering
         CameraProxy m_MainCamera;
         CameraProxy m_PreviousMainCamera;
         SkyAtmosphereParameters m_SkyAtmosphere;
+        // シーンが要求した DDGI プローブボリュームを整えた値。
+        DDGIVolumeParameters m_RequestedDDGIVolume;
+        // シーンの要求と描画品質のティアを合成した DDGI の有効な値。
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
@@ -955,6 +967,9 @@ namespace NorvesLib::Core::Rendering
         GpuParticleScene m_GpuParticles;
         RenderExtensionDataStore m_ExtensionData;
         DistortionScene m_Distortions;
+        // シーンが RTGI を要求しているかどうか。
+        bool m_bRTGIRequested = true;
+        // シーンの要求と描画品質のティアを合成した RTGI の有効な値。
         bool m_bRTGIEnabled = true;
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;

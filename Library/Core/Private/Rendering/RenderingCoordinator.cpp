@@ -3033,6 +3033,7 @@ namespace NorvesLib::Core::Rendering
     bool RenderingCoordinator::Initialize(const RenderingCoordinatorSettings &settings)
     {
         m_QualitySettings = settings.InitialQualitySettings;
+        RefreshEffectiveGISettings();
         if (m_bInitialized)
         {
             return true;
@@ -3084,7 +3085,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
-        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        m_RequestedDDGIVolume = SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, capabilities.RayTracing);
+        RefreshEffectiveGISettings();
         if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
             !MakeRTGIRayQueryCapability(capabilities).IsUsable())
         {
@@ -5183,6 +5185,7 @@ namespace NorvesLib::Core::Rendering
     {
         const bool bRebuild = m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings);
         m_QualitySettings = settings;
+        RefreshEffectiveGISettings();
         if (m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing)
         {
             ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
@@ -5239,7 +5242,7 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy savedPreviousCamera = m_PreviousMainCamera;
         const uint64_t savedPreviousCameraFrame = m_PreviousMainCameraFrameNumber;
         const bool bSavedPreviousCameraValid = m_bPreviousMainCameraValid;
-        const bool bSavedRTGI = IsRTGIEnabled();
+        const bool bSavedRTGI = IsRTGIRequested();
         const bool bSavedTAA = m_MainSceneView->IsTemporalAAForced();
         const double savedLastFrameTime = m_LastFrameTime;
         const double savedTotalTime = m_TotalTime;
@@ -5318,6 +5321,7 @@ namespace NorvesLib::Core::Rendering
                 bWarmupRTGI = !m_bRayTracingForcedOff &&
                               MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable();
                 SetRTGIEnabled(bWarmupRTGI);
+                bWarmupRTGI = IsRTGIEnabled();
                 m_TotalTime = 0.0;
                 m_bFixedFrameTimePending = false;
 
@@ -5664,13 +5668,9 @@ namespace NorvesLib::Core::Rendering
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
         DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff || !m_QualitySettings.GI.bDDGI)
+        if (m_bRayTracingForcedOff)
         {
             ddgiVolume.bEnabled = false;
-        }
-        else if (ddgiVolume.bEnabled)
-        {
-            ddgiVolume = ScaleDDGIProbeDensity(ddgiVolume, m_QualitySettings.GI.DDGIProbeScale);
         }
         packet.Scene.SetDDGIVolumeParameters(
             SanitizeDDGIVolumeParametersForRHI(
@@ -5693,7 +5693,7 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
         packet.Scene.CloudShadow = m_CloudShadow;
-        packet.bRTGIEnabled = m_bRTGIEnabled && m_QualitySettings.GI.bRTGI && !m_bRayTracingForcedOff;
+        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
         // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
@@ -8290,21 +8290,37 @@ namespace NorvesLib::Core::Rendering
         m_SkyAtmosphere = parameters;
     }
 
+    void RenderingCoordinator::RefreshEffectiveGISettings()
+    {
+        m_bRTGIEnabled = m_bRTGIRequested && m_QualitySettings.GI.bRTGI;
+        m_DDGIVolume = m_RequestedDDGIVolume;
+        if (!m_QualitySettings.GI.bDDGI)
+        {
+            m_DDGIVolume.bEnabled = false;
+        }
+        else if (m_DDGIVolume.bEnabled)
+        {
+            m_DDGIVolume = ScaleDDGIProbeDensity(m_DDGIVolume, m_QualitySettings.GI.DDGIProbeScale);
+        }
+    }
+
     void RenderingCoordinator::SetDDGIVolumeParameters(
         const DDGIVolumeParameters& parameters)
     {
-        m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
+        m_RequestedDDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            m_DDGIVolume =
-                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
+            m_RequestedDDGIVolume =
+                SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
+        RefreshEffectiveGISettings();
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
-        m_bRTGIEnabled = bEnabled;
-        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+        m_bRTGIRequested = bEnabled;
+        RefreshEffectiveGISettings();
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff && m_Device &&
             !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
         {
             WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
