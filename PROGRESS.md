@@ -18014,14 +18014,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確認ビューアの再読み込みで、元のモデル・`.import.json`・骨格つきの `.preview.json` が見張りですべて確定するまで、元を調べ直さずに待つようにした（`AssetPreviewReload.cpp` の `BeginAttempt`）。元のモデルが無いという失敗（`source_missing`）は、削除が確定したときだけ記録する。待つ一覧を作るときにこの 3 つの確定した内容（有無とハッシュ）を残し、今の内容と違えば通知が無くても一覧を捨てて調べ直す。`cmake --build build --config Debug --target AssetCook Game -- /m:1` は exit=0（`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。
 - Next: G18-GR101-CHECK
 - Notes: 採った判断: 調べ直しが実際に読んだモデルと `.preview.json` の内容（ハッシュ）が、見張りの確定した内容と違うときは、その結果を使わずに待つ処理も足した（保存の途中の内容から待つ一覧を作らないため）。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: asset-preview のシーンで骨格つきの資産を表示し、元の glTF や `.preview.json` を保存し直す・一時的に別名にして戻す操作をして、焼き直しが止まらず `ASSET_VIEWER_RELOAD` が出ること、元を本当に消したときだけ `source_missing` が出ること。
-- U1 アクターの位置・表示・剛体の種別の借用をブリッジの共有記録にする: 着地(直し 0 回)
-## G14-GR66-TRACKS-P2（反復 1）
-- Done: 借りる前の位置・回転・拡縮(ローカル)、Component ごとの表示、剛体の種別を、Entity の ObjectId ごとの共有の記録(借り手の数つき)として `GameCutsceneBridge` の `CutsceneActorBorrows` に置いた。後から借りたカットにも最初に借りる前の値を返す。返却(restore・keep・hide・destroy・中断)では項目ごとの申し出だけを記録し、カットの後片付け(`ReleaseBorrowed`)で数を 1 減らす。最後の借り手のときだけ、項目ごとに「戻す申し出があれば借りる前の値、無くて非表示の申し出があれば非表示、どちらも無ければ今の値」を当てる。アクターが消えていれば記録を捨て、ホストが壊れるときも残りを中断として片付ける。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
-- Next: なし
-- Notes: 採った判断: 返却かどうかは、復元のマスクに Body が含まれるかで見分ける(返却のマスクはすべて Body を含み、再生中のタイムライン差し替えの復元は含まない)。数を減らして結果を当てるのは、返却の呼び出しのその場ではなく、同じ終了処理の中で続く `OnCutsceneEnded` の後片付けにした。hide の非表示は返却の後で別に呼ばれるので、それを受けてから結果を決めるため。ほかのホストが記録を捨てた後(アクターを見失ったとき)に届いた返却は、何も当てない。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: 同じアクターを動かす 2 つのカットシーンを重ねて再生し、先に始めたほうと後に始めたほうのどちらを先に終えても(スキップ・中断を含む)、最後にアクターが最初の位置・表示・剛体の種別に戻ること。
-- U2 借用中のアクターを見失ったら共有記録を捨てる: 着地(直し 0 回)
 
-## G14-GR66-TRACKS-P2（反復 2）
-- Done: 評価の差し戻しを直した。借用中のアクターが破棄された・見つからなくなったと分かった時点(`FindLiveActor` が見失う全経路。`IsActorAlive` を含む)で、ObjectId と通し番号が合う共有の記録を借り手の数に関係なく捨てる。後から届く返却は何も当てず、後で同じ名前を借りたときは今の値で記録を作り直す。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
-- Next: なし(評価待ち)。
-- Notes: 見た目の確かめは回さない決まり。人が見るときは、同じアクターを借りる 2 つのカットシーンを重ねて再生し、先に始めたカットを先に終えた場合・後に終えた場合・スキップした場合のどれでも、アクターが借りる前の位置・表示に戻ることを見る。
+- U1 state.set が double に書くゼロを +0.0 にそろえる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P4
+- Done: `state.set` が double のキーへ書く値がゼロのときは +0.0 にそろえ、ゲームの状態への書き込み(`TryApply`)とスキップ中に分岐が読む仮の値(`TryPreview`)の両方に同じ値を使うようにした(`CutsceneStateEvent.cpp` の `HandleStateSet`)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P4.verify/verify-1.txt`)。
+- Next: なし
+- Notes: 採った判断: `TryPreview` の分岐 `current == value ? current : value` は残し、コメントだけ直した。state.set が書くゼロは常に +0.0 なので仮の値は "0" になるが、ほかの経路で元から -0.0 が入っていればストアは等しい値を書き換えずにその符号を残すため、仮の値もそれに合わせる。試験と撮影・計測の確かめは回さない決まり。人が見るときの見どころ: double の状態キーへ -0.0 と 0.0 を書くカットシーンを、通常の再生とスキップの両方で終えたとき、分岐の結果と状態の値が同じになること。
+- U2 保管庫の double のゼロを +0.0 にそろえ、TryPreview の符号を残す分岐をやめる: 着地(直し 0 回)
+
+### G14-GR66-TRACKS-P4 完了(2026-12-17)
+- Done: state.set が double のキーへ書くゼロと、保管庫(GameStateStore)の SetDouble・キー一覧の既定値のゼロを +0.0 にそろえた。TryPreview は元の符号を残す分岐をやめ、そろえた値をそのまま仮の値にする。判断役の案 1 に従い paths に GameStateStore.cpp を足した。
+- 検証: cmake --build build --config Debug --target Game(Ninja のため /m:1 は付けない)が Game.exe のリンクまで成功(exit=0)。
+- Notes: 表から見える違いは、double のゼロを文字列にしたとき "-0" が "0" になることだけ。見どころはカットシーンの state.set で x=-0.0 → x=0.0 と書く台本をスキップした場合と通常に再生した場合で、x の表示がどちらも "0" になること。

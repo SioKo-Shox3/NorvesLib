@@ -179,6 +179,8 @@ namespace NorvesLib::Core::Save
                 if (defaultValue.IsValid() && !defaultValue.IsNumber())
                     return LedgerError(pOutError, "double の既定値が不正です");
                 record.DefaultDouble = defaultValue.AsNumber();
+                if (record.DefaultDouble == 0.0)
+                    record.DefaultDouble = 0.0;
                 record.DoubleValue = record.DefaultDouble;
             }
             else
@@ -301,6 +303,10 @@ namespace NorvesLib::Core::Save
     {
         Record* record = FindTyped(key, GameStateValueType::Double);
         if (!record) return false;
+        // -0.0 と +0.0 は等しく、符号だけが違っても値は書き換わらない。
+        // そのため、保管庫の double のゼロは常に +0.0 にそろえる。
+        if (value == 0.0)
+            value = 0.0;
         if (record->DoubleValue != value)
         {
             record->DoubleValue = value;
