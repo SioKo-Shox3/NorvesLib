@@ -4837,9 +4837,9 @@ namespace Game
             m_GameSession.NotifySavePayloadApplied(false);
             return false;
         }
-        if (!Session::CanApplyProgressSaveData(loaded))
+        if (!Session::CanApplyProgressSaveData(loaded, NorvesLib::Core::GEngine.GetGameStateStore()))
         {
-            LOG_ERROR("セーブの撃破状態を適用できないため、進行データを読み込みません");
+            LOG_ERROR("セーブの撃破状態か保存値を適用できないため、進行データを読み込みません");
             m_GameSession.NotifySavePayloadApplied(false);
             return false;
         }

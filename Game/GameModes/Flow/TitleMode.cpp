@@ -28,7 +28,8 @@ namespace Game::GameModes
         m_bLeaving = false;
         m_Session.SetStage(Session::EGameFlowStage::Title);
         m_Session.SetConfirmPushPending(false);
-        m_Screen.SetContinueEnabled(m_Session.RefreshContinueAvailability(NorvesLib::Core::GEngine.GetSaveService()));
+        m_Screen.SetContinueEnabled(m_Session.RefreshContinueAvailability(
+            NorvesLib::Core::GEngine.GetSaveService(), NorvesLib::Core::GEngine.GetGameStateStore()));
 
         ctx.EngineRef.GetUiSystem().GetScreenStack().RequestPush(m_Screen);
         return GameModeEnterResult::Succeeded;

@@ -1,6 +1,8 @@
 ﻿// ゲームの進行設定を読み込み、モードをまたぐ進行状況と再開の可否を管理する。
 #include "Session/GameSession.h"
 
+#include "Core/Public/Container/Map.h"
+#include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Save/GameStateStore.h"
@@ -21,10 +23,42 @@ namespace Game::Session
     using NorvesLib::Core::Save::SaveLoadStatus;
     using NorvesLib::Core::Save::SaveService;
 
-    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data)
+    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data, const GameStateStore& store)
     {
+        using NorvesLib::Core::Save::GameStateEntry;
+        using NorvesLib::Core::Save::GameStateValueType;
+
         NorvesLib::Modules::Gameplay::ProgressionState probe;
-        return Game::Save::ApplyProgression(data, probe);
+        if (!Game::Save::ApplyProgression(data, probe))
+        {
+            return false;
+        }
+
+        NorvesLib::Core::Container::VariableArray<GameStateEntry> entries;
+        store.CollectPersistent(entries);
+        NorvesLib::Core::Container::Map<String, GameStateValueType> persistentTypes;
+        for (auto& entry : entries)
+        {
+            persistentTypes.emplace(std::move(entry.Name), entry.Type);
+        }
+
+        const auto canApplyValues = [&persistentTypes](const auto& values, GameStateValueType type)
+        {
+            for (const auto& entry : values)
+            {
+                const auto& name = entry.first;
+                const auto found = persistentTypes.find(name);
+                if (found == persistentTypes.end() || found->second != type)
+                {
+                    LOG_WARNING("GAME_FLOW key=%s 台帳の保存対象にないか、保存値の型が台帳と異なります", name.c_str());
+                    return false;
+                }
+            }
+            return true;
+        };
+        return canApplyValues(data.Progress.Flags, GameStateValueType::Bool) &&
+               canApplyValues(data.Progress.Ints, GameStateValueType::Int64) &&
+               canApplyValues(data.Progress.Reals, GameStateValueType::Double);
     }
 
     const char* GetGameFlowStageName(EGameFlowStage stage)
@@ -158,7 +192,7 @@ namespace Game::Session
         return m_CurrentSlot;
     }
 
-    bool GameSession::RefreshContinueAvailability(SaveService& service)
+    bool GameSession::RefreshContinueAvailability(SaveService& service, const GameStateStore& store)
     {
         if (m_SaveDirectory.empty())
         {
@@ -167,8 +201,8 @@ namespace Game::Session
         }
 
         service.FlushAndWait();
-        NorvesLib::Core::Save::SaveSlotStore store(m_SaveDirectory);
-        const auto result = store.LoadSlot(m_CurrentSlot);
+        NorvesLib::Core::Save::SaveSlotStore slotStore(m_SaveDirectory);
+        const auto result = slotStore.LoadSlot(m_CurrentSlot);
         if (result.Status != SaveLoadStatus::Loaded)
         {
             m_bContinueAvailable = false;
@@ -183,10 +217,10 @@ namespace Game::Session
             LOG_WARNING("GAME_FLOW slot=%u 進行データとして読めないため「つづきから」を表示しません。%s",
                         m_CurrentSlot, error.c_str());
         }
-        else if (!CanApplyProgressSaveData(progress))
+        else if (!CanApplyProgressSaveData(progress, store))
         {
             m_bContinueAvailable = false;
-            LOG_WARNING("GAME_FLOW slot=%u 撃破状態を適用できないため「つづきから」を表示しません", m_CurrentSlot);
+            LOG_WARNING("GAME_FLOW slot=%u 撃破状態か保存値を適用できないため「つづきから」を表示しません", m_CurrentSlot);
         }
         return m_bContinueAvailable;
     }
@@ -258,36 +292,53 @@ namespace Game::Session
         const NorvesLib::Core::Identity id(key.c_str());
         if (m_EndingStateKey != id)
         {
+            EndEndingWatch();
             m_EndingStateKey = id;
-            m_bEndingTriggerArmed = false;
             m_bEndingStateKeyWarned = false;
         }
     }
 
-    void GameSession::ArmEndingTrigger(const GameStateStore& store)
+    void GameSession::BeginEndingWatch(GameStateStore& store)
     {
-        m_bPreviousEndingState = false;
-        m_bEndingTriggerArmed = m_EndingStateKey.IsValid() && store.TryGetBool(m_EndingStateKey, m_bPreviousEndingState);
-        if (m_EndingStateKey.IsValid() && !m_bEndingTriggerArmed && !m_bEndingStateKeyWarned)
+        EndEndingWatch();
+        if (!m_EndingStateKey.IsValid())
         {
-            LOG_WARNING("GAME_FLOW key=%s エンディングのキーが台帳にないか、bool ではありません",
-                        m_EndingStateKey.ToString().c_str());
-            m_bEndingStateKeyWarned = true;
+            return;
+        }
+        if (!store.TryGetBool(m_EndingStateKey, m_bPreviousEndingState))
+        {
+            if (!m_bEndingStateKeyWarned)
+            {
+                LOG_WARNING("GAME_FLOW key=%s エンディングのキーが台帳にないか、bool ではありません",
+                            m_EndingStateKey.ToString().c_str());
+                m_bEndingStateKeyWarned = true;
+            }
+            return;
+        }
+
+        store.OnValueChanged().Add(this, &GameSession::OnWatchedStateChanged);
+        m_pWatchedStore = &store;
+    }
+
+    void GameSession::EndEndingWatch()
+    {
+        if (m_pWatchedStore)
+        {
+            m_pWatchedStore->OnValueChanged().Remove(this, &GameSession::OnWatchedStateChanged);
+            m_pWatchedStore = nullptr;
         }
     }
 
-    void GameSession::PollEndingTrigger(const GameStateStore& store)
+    void GameSession::OnWatchedStateChanged(NorvesLib::Core::Identity key)
     {
-        if (!m_bEndingTriggerArmed)
+        if (key != m_EndingStateKey)
         {
             return;
         }
 
         bool bCurrent = false;
-        if (!store.TryGetBool(m_EndingStateKey, bCurrent))
+        if (!m_pWatchedStore->TryGetBool(key, bCurrent))
         {
-            // ストアも読み取り失敗を警告するので、次の Enter まで再照会しない。
-            m_bEndingTriggerArmed = false;
             return;
         }
         if (bCurrent && !m_bPreviousEndingState)

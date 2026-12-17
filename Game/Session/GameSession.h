@@ -19,8 +19,9 @@ namespace Game::Save
 
 namespace Game::Session
 {
-    /// 進行データの撃破状態を一時的な ProgressionState に適用できるか調べる。実際の進行は変えない。
-    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data);
+    /// 実際の進行やストアを変えずに、撃破状態と保存値を適用できるか調べる。
+    bool CanApplyProgressSaveData(const Game::Save::ProgressSaveData& data,
+                                  const NorvesLib::Core::Save::GameStateStore& store);
 
     enum class EGameFlowStage : uint8_t
     {
@@ -70,7 +71,8 @@ namespace Game::Session
         void SetCurrentSlot(uint32_t slot);
         uint32_t GetCurrentSlot() const;
         /// 書き込みの完了を待ち、保存内容を適用せずに今のスロットから再開できるか調べる。
-        bool RefreshContinueAvailability(NorvesLib::Core::Save::SaveService& service);
+        bool RefreshContinueAvailability(NorvesLib::Core::Save::SaveService& service,
+                                         const NorvesLib::Core::Save::GameStateStore& store);
         bool IsContinueAvailable() const;
 
         /// 新しく始めるときに進行を初期化する関数を登録する。
@@ -87,10 +89,11 @@ namespace Game::Session
 
         /// プレイの完了を表すキーを設定する。空なら状態の監視を無効にする。
         void SetEndingStateKey(const NorvesLib::Core::Container::String& key);
-        /// InGame の Enter で、セーブの適用後の値を変化の判定に使う初期値として覚える。
-        void ArmEndingTrigger(const NorvesLib::Core::Save::GameStateStore& store);
-        /// InGame の Tick で、前回の値が false で今回が true ならエンディングを要求する。
-        void PollEndingTrigger(const NorvesLib::Core::Save::GameStateStore& store);
+        /// セーブ適用後の値を初期値とし、InGame の Enter から Leave までの間だけキーの変更を購読する。
+        /// ポーズ中も購読を続け、false から true に変わった時点でエンディングを要求する。
+        void BeginEndingWatch(NorvesLib::Core::Save::GameStateStore& store);
+        /// InGame を離れるときやキーを差し替えるときに購読を解除する。
+        void EndEndingWatch();
         /// プレイ側が進行の完了を伝える入口。InGame の次の更新でエンディングへ進む。
         void RequestEnding();
         /// エンディングの要求があれば、受け取ってフラグを下ろし true を返す。
@@ -103,6 +106,8 @@ namespace Game::Session
         bool IsConfirmPushPending() const;
 
     private:
+        void OnWatchedStateChanged(NorvesLib::Core::Identity key);
+
         EGameFlowStage m_Stage = EGameFlowStage::None;
         NorvesLib::Core::Container::String m_SaveDirectory;
         uint32_t m_CurrentSlot = 0;
@@ -113,7 +118,7 @@ namespace Game::Session
         bool m_bReachedEnding = false;
         bool m_bEndingRequested = false;
         NorvesLib::Core::Identity m_EndingStateKey;
-        bool m_bEndingTriggerArmed = false;
+        NorvesLib::Core::Save::GameStateStore* m_pWatchedStore = nullptr;
         bool m_bPreviousEndingState = false;
         bool m_bEndingStateKeyWarned = false;
         EGameFlowConfirm m_PendingConfirm = EGameFlowConfirm::QuitGame;

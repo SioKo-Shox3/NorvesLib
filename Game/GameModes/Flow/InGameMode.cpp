@@ -58,7 +58,7 @@ namespace Game::GameModes
         m_Transition = ETransition::None;
         RegisterPauseInput(ctx);
         m_Session.SetStage(Game::Session::EGameFlowStage::InGame);
-        m_Session.ArmEndingTrigger(NorvesLib::Core::GEngine.GetGameStateStore());
+        m_Session.BeginEndingWatch(NorvesLib::Core::GEngine.GetGameStateStore());
         return GameModeEnterResult::Succeeded;
     }
 
@@ -69,8 +69,6 @@ namespace Game::GameModes
         {
             return;
         }
-
-        m_Session.PollEndingTrigger(NorvesLib::Core::GEngine.GetGameStateStore());
 
         // 終了確認を開く途中のポーズ要求は消費して捨てる。
         if (m_PauseInput.ConsumeRequest() && !m_Session.IsConfirmPushPending())
@@ -109,6 +107,7 @@ namespace Game::GameModes
 
     void InGameMode::Leave(GameModeContext& ctx, GameModeExitReason reason)
     {
+        m_Session.EndEndingWatch();
         UnregisterPauseInput(ctx);
         m_Scene->Leave(ctx, reason);
         m_Scene.reset();
