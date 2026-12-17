@@ -150,6 +150,8 @@ namespace NorvesLib::Core::Engine
             const bool bModeChanged = window->GetWindowMode() != next.Mode;
             const bool bMonitorChanged = !Detail::IsSameMonitorDeviceName(
                 request.MonitorDeviceName, m_AppliedWindowMonitor);
+            const bool bApplyWindowedSize = next.Mode == WindowMode::Windowed &&
+                (!m_AppliedWindowedSize.bValid || m_AppliedWindowedSize.Request != request);
             const auto recordResult = [&bSuccess]([[maybe_unused]] const char* operation, bool bSucceeded)
             {
                 if (!bSucceeded)
@@ -164,7 +166,8 @@ namespace NorvesLib::Core::Engine
             {
                 recordResult("SetWindowMode", window->SetWindowMode(WindowMode::Windowed));
             }
-            if (bSuccess && (bModeChanged || bMonitorChanged || bRetry))
+            // 手で別のモニターへ移した窓も、寸法を適用する前に指定のモニターへ戻す。
+            if (bSuccess && (bModeChanged || bMonitorChanged || bRetry || bApplyWindowedSize))
             {
                 recordResult("MoveToMonitor", window->MoveToMonitor(request.MonitorDeviceName));
                 if (bSuccess)
@@ -175,12 +178,25 @@ namespace NorvesLib::Core::Engine
                         m_AppliedWindowedSize.bValid = false;
                     }
                 }
+                else if (bApplyWindowedSize)
+                {
+                    m_AppliedWindowedSize.bValid = false;
+                }
             }
-            if (bSuccess && next.Mode == WindowMode::Windowed &&
-                (!m_AppliedWindowedSize.bValid || m_AppliedWindowedSize.Request != request))
+            if (bSuccess && bApplyWindowedSize)
             {
+                const auto& previous = m_AppliedWindowedSize.Request;
                 const ClientSize size = request.RequestedSize;
-                recordResult("SetClientSize", window->SetClientSize(size.Width, size.Height));
+                if (m_AppliedWindowedSize.bValid && previous.RequestedSize == size &&
+                    Detail::IsSameMonitorDeviceName(previous.MonitorDeviceName, request.MonitorDeviceName))
+                {
+                    // 作業領域か DPI だけが変わったときは、最大化を解かずに復元先を更新する。
+                    recordResult("SetClientSizeKeepMaximized", window->SetClientSizeKeepMaximized(size.Width, size.Height));
+                }
+                else
+                {
+                    recordResult("SetClientSize", window->SetClientSize(size.Width, size.Height));
+                }
                 m_AppliedWindowedSize = bSuccess ? WindowedSizeRecord{true, request} : WindowedSizeRecord{};
             }
             if (bSuccess && (bModeChanged || bRetry) && next.Mode == WindowMode::Borderless)

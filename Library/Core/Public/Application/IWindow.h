@@ -106,6 +106,14 @@ public:
         return true;
     }
 
+    /// GameThread からクライアント領域の幅と高さを物理 px で指定する。
+    /// 最大化中は最大化を保ち、元に戻したときの位置と大きさだけを調整する。
+    /// 最大化していないときと既定の実装では SetClientSize を呼ぶ。
+    virtual bool SetClientSizeKeepMaximized(int width, int height)
+    {
+        return SetClientSize(width, height);
+    }
+
     /// GameThread からモニターの一覧を取得する。矩形の座標は物理 px で、既定では空の一覧を返す。
     virtual Core::Container::VariableArray<Core::Engine::MonitorInfo> EnumerateMonitors() const
     {

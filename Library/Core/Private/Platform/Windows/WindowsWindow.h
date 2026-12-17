@@ -52,6 +52,7 @@ namespace NorvesLib
                 bool SetWindowMode(Engine::WindowMode mode) override;
                 Engine::WindowMode GetWindowMode() const override { return m_WindowMode; }
                 bool SetClientSize(int width, int height) override;
+                bool SetClientSizeKeepMaximized(int width, int height) override;
                 Container::VariableArray<Engine::MonitorInfo> EnumerateMonitors() const override;
                 bool MoveToMonitor(const char* deviceName) override;
                 float GetDpiScale() const override;
@@ -114,6 +115,8 @@ namespace NorvesLib
                 static bool ReadMonitorInfo(HMONITOR monitor, Engine::MonitorInfo& info);
                 static HMONITOR FindMonitor(const char* deviceName, Engine::MonitorInfo& info);
                 bool ReadClientSize(int& width, int& height) const;
+                // 要求寸法と画面座標の矩形を、作業領域に収まるクライアント寸法と外枠込みの矩形に直す。
+                bool FitWindowRectToWorkArea(Engine::ClientSize& size, RECT& rect) const;
                 bool ApplyWindowRect(const Engine::DisplayRect& rect, HWND insertAfter = nullptr,
                                      UINT flags = SWP_NOZORDER | SWP_NOACTIVATE);
                 void RequestBorderlessRefit();
