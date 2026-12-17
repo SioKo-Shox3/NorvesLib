@@ -11409,7 +11409,7 @@ TASK にした理由（判断の根拠）:
 確かめた内容: タスクのブランチの `CollectCutsceneSkipPath`(`CutsceneAdvance.cpp`)は、`onSkip=run` のイベントを最後に通った位置に 1 回ずつ並べ、終端の状態を書いた後にまとめて送ります。提案の台本では、送る順が `x=0.0` → `y=true` → `x=-0.0` になります。`GameStateStore::SetDouble`(`GameStateStore.cpp` 300〜310 行)は等しい値を書き換えず、-0.0 と +0.0 は等しいと判定されます。そのため、スキップの後は最初に書いた +0.0 が残ります。通常の再生では、時刻 0 の -0.0 が先に入り、後の +0.0 は等しいので書き換えられず、-0.0 が残ります。スキップ中の分岐の仮の値は "-0" と見積もられるので、実際に送った結果とも食い違います。ゼロの符号をそろえれば、「等しい値は書き換えない」と「最後に書いた値が残る」が一致し、並べ替えた順で送っても通常の再生と同じ結果になります。
 
 ## G14-GR66-TRACKS-P5: カットシーンのモードが作られずに終わった再生要求の枠を Aborted で閉じ、枠が埋まり続けないようにする
-- status: todo
+- status: done
 - after: G14-GR66-TRACKS
 - done-when: (1) `PlayCutscene` が `RequestPush` に渡す転送用のモード ID は、Cinematic が自分で登録した ID に限る。登録簿と元のモード ID ごとに、転送用 ID を記録する。初めての要求で候補 `<元の ID>.ScriptCutscenePush` が登録簿にあれば上書きせず、番号を付けた空いている名前を選んで登録・記録する。以後は記録した ID を使い、それが登録簿から消えていれば選び直す。これにより、他の生成関数が `CutsceneMode.ScriptCutscenePush` を先に登録していても、次の 3 点が成り立つ。・`PlayCutscene` は元の `CutsceneMode` の生成関数(と Game が重ねた包み)を通る。・その生成関数が nullptr を返したときは、転送の生成関数がその要求の枠を Aborted で閉じる。・スクリプトから毎フレーム 1 件ずつ要求しても、65 件目で `request_full` にならない。先に登録された生成関数は上書きしない。`GameModeStateMachine` と `GameModeRegistry` の中は変えない。(2) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
