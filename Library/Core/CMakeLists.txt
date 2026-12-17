@@ -1016,6 +1016,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RenderGraph/LegacyViewPassAdapter.h
     Public/Rendering/RenderFrameExecutor.h
     Public/Rendering/CompositePass.h
+    Public/Rendering/ColorSpaceMath.h
     Public/Rendering/PresentationPass.h
     Public/Rendering/PresentationComposer.h
     Public/Rendering/PersistentResourceCache.h

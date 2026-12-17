@@ -17560,3 +17560,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR118-VSYNC-SCALE 要起票: 主窓を最小化し、`OnUpdate` で VSync を切り替えると、復帰前の `BeginFrame` でスワップチェーンの再作成が始まります。`WindowsWindow.cpp:243–253` が最小化前の寸法を保持するため、`VulkanSwapChain.cpp:241–246` の寸法判定では最小化を検出できません。
 - U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
 - U2 VK_EXT_swapchain_colorspace と VK_EXT_hdr_metadata を在るときだけ有効にし、使えるかをスワップチェーンへ渡す: 着地(直し 0 回)
+- U6 U3 と同じ差分（PQ・scRGB の式と blit の HDR の経路）を当て直す: 着地(直し 0 回)
