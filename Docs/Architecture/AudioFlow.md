@@ -226,7 +226,7 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 | 距離利得 × 等パワーの左右のパン係数 | `IAudioService::SetVoiceOutputGains` に左右の線形利得を渡す。近距離ほどパンは中央に寄る。3D の voice に `SetVoicePan` は使わない |
 | ピッチの周波数比 × ドップラー比 | `SoundSystem` が 1/1024（`kAudioMinVoiceFrequencyRatio`）から voice 作成時の上限までに丸め、`IAudioService::SetVoiceFrequencyRatio` に渡す。有限の低いピッチで比が 0 になっても下限で鳴る。最終ピッチを pitch（半音）とすると、3D の voice 作成時の上限は min(max(12, pitch) + 12, 120) 半音（`kAudioMaxVoicePitchSemitones` = 120）。pitch > 120 の再生は既存の voice を奪う前に `InvalidState` で拒否する |
 | 背後の音量倍率 | 既存の voice 音量（10^((volume_db + 揺らぎ_db)/20) × 再生の音量 × フェード利得）に一度だけ掛ける |
-| 背後の高域の係数 | `AudioOcclusionUpdater` が次の `Tick` で `GetSpatialVoices` から係数 F を読み、−20·log10(F) dB を遮蔽による高域損失に足して、声ごとに一つのローパスに反映する |
+| 背後の高域の係数 | `AudioOcclusionUpdater` は次の `Tick` で `GetSpatialVoices` から係数 F を読み、−20·log10(F) dB を遮蔽による高域損失に足して、声ごとに一つのローパスに反映する。`UntrackVoice` で外した声は除く |
 
 左右の利得は両方とも前回の適用値との差が ε = 1e-4 以下なら更新を省く。3D の周波数比は再生開始時から丸めて送り、送信に成功した比を保存する。毎フレームの更新と `SetPitch` では丸めた比をこの保存値と同じ ε で比較する。3D の voice の音量にも同じ ε を使い、音量が非ゼロから厳密に 0 になるときは送る。
 
@@ -234,7 +234,11 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 
 `MinDistance` 以上離れた真後ろでの音量減衰は 6 dB、高域の係数は 0.5。`MinDistance` の内側では、近距離の広がりと同じ係数 s = d/MinDistance で背後の効果も弱まる。式と受入れ条件は [GR73 3D 定位とリスナーの受入れ記録](../AudioValidation/GR73Acceptance.md)を参照。
 
-距離利得は `Library/Core/Public/Scene/AcousticDistance.h` の `EvaluateAcousticDistanceGain` で求める。3D の定位（`AudioSpatial.cpp`）は直接呼び、`AcousticTransmissionEvaluator` と `NoiseSinkBridge` は `ComputeAcousticDistanceGainDb` を通して使う。AI の聴覚（`HearingModel.cpp`）も `ComputeHearingRadiusThresholdDb` から同じ dB の関数を呼ぶ。候補を探す半径を求める `StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` だけは、`InverseClamped` の式とその逆算を直接使う。
+3D の定位（`AudioSpatial.cpp`）は `Library/Core/Public/Scene/AcousticDistance.h` の `EvaluateAcousticDistanceGain` で距離利得を求める。`ComputeAcousticDistanceGainDb` はこの関数で `InverseClamped` の利得を求め、dB に換算する。音の伝わり方を評価する `AcousticTransmissionEvaluator` は `ComputeAcousticDistanceGainDb` を呼ぶ。AI の聴覚（`HearingModel.cpp`）と `NoiseSinkBridge` は `ComputeHearingRadiusThresholdDb` を通じて同じ関数を呼ぶ。
+
+`StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は聞こえる可能性のある音を探す半径を決める。まず `ComputeAcousticDistanceGainDb` で聴覚の閾値となる利得を求め、感度や風の影響を考慮して候補に必要な最低利得を計算する。最低利得が −120 dB より大きく 0 dB 未満なら、`ComputeAcousticDistanceForGainDb` で距離を逆算する。0 dB 以上なら基準距離を使う。どちらも丸め誤差で候補を落とさないように半径を少し広げる。閾値か最低利得が無音の下限（−120 dB）以下なら、探索半径を上限にする。
+
+利得と距離を求める両関数の宣言は `Library/Core/Public/Scene/AcousticTransmission.h` にある。`ComputeAcousticDistanceForGainDb` は距離を対数目盛りで二分探索し、利得が目標以上になる最も遠い距離を返す。`NoiseSinkBridge` も `Loudness` を可聴半径に換算するときにこの関数を使う。
 
 ### 遮蔽とローパス
 
@@ -251,18 +255,22 @@ XAudio2 の callback は別スレッドから届きうるが、voice の状態�
 
 休眠への移行、破棄、停止時に `UntrackVoice` で追跡を外す。声の奪取や休眠のための停止に失敗し、声が鳴り続ける間は追跡と平滑化中の値を保つ。
 
+`UntrackVoice` を呼ぶと、`AudioOcclusionUpdater` はその声のバックエンドを更新しない。`GetSpatialVoices` に声が残っていても、背後の音に掛けるローパスは送らない。もともと背後の処理だけを受けていた声も同様である。同じハンドルを `TrackVoiceAcoustics` で再登録するか、再生が終わるまで除外を続ける。状態が `Drained`、`Destroyed`、`Quarantined` のいずれかになったとき、またはハンドルが無効になったときに再生終了とみなす。
+
 音声モジュールは `IAudioService::Tick()` の前に `SetResolvedListenerPosition` で位置と照会条件を渡す。遮蔽の評価にはこの Tick で決めた位置を使う。`GetSpatialVoices` の `ListenerPosition` は参照しない。`MainCamera` では主カメラの位置と既定の条件を使う。`Entity` と `Hybrid` では `AudioListenerComponent` の持ち主の位置を使い、持ち主のハンドルを `PhysicsQueryFilter::IgnoreEntity` に入れる。
 
 Game は `IAudioModule::SetListenerQueryFilterSource` で `IAudioListenerQueryFilterSource` の実装 `ListenerOcclusionFilter` を登録する。リスナー自身の体で音が遮られないよう、この実装が持ち主の Entity とその子孫から剛体とコライダーを探し、`IgnoreBodies` と `IgnoreColliders` に重複を除いて各 4 件まで入れる。位置を解決できなかったときとサービスの更新直後に、`ClearResolvedListenerPosition` で位置と条件をまとめて消す。登録を外した後や終了後に以前の除外条件は残らない。
 
 `IAudioOcclusion::SetListenerPosition` で明示した位置があれば、既定の照会条件でその位置を優先する。少なくとも 1 声を評価した時点で明示位置を消費し、評価する声がなければ保留する。明示位置も解決した位置もないときは経路を評価しない。
 
-音声モジュールは `Install` でエンジンの評価器をサービスに渡す。サービスは単調時計で経過時間を測り、初回は 0 秒、以後は最大 0.1 秒として `AudioOcclusionUpdater::Tick` を呼ぶ。更新器は `GetSpatialVoices` の記録から各声の背後の係数を読み、破棄済みの声や停止処理に入った声を追跡から外す。音源位置と背後の係数には、再生開始時か直近の `SoundSystem::Update` で求めた値を使う。今回の `SoundSystem::Update` で始まった声や更新した値は次の Tick から対象になる。
+音声モジュールは `Install` でエンジンの評価器をサービスに渡す。サービスは単調時計で経過時間を測り、初回は 0 秒、以後は最大 0.1 秒として `AudioOcclusionUpdater::Tick` を呼ぶ。更新器は `GetSpatialVoices` の記録から `UntrackVoice` で外した声を除き、残りの声の背後の係数を読む。次に破棄済みの声や停止処理に入った声を追跡から外す。音源位置と背後の係数には、再生開始時か直近の `SoundSystem::Update` で求めた値を使う。今回の `SoundSystem::Update` で始まった声や更新した値は次の Tick から対象になる。
 
 1. `Assets/Data/Acoustics.json` の `voiceBudgetPerFrame` は 1 フレームの評価上限、`updateHz` は各声の再評価頻度を決める。評価器と更新器の既定はどちらも 4 声、10 Hz。評価済みの声は前回評価からの待ち時間が 1 周期に達すると候補になり、スコアは「待ち時間 + 優先度の加点」となる。未評価の声は登録時点で期限に達したものとし、スコアは「登録からの経過時間 + 1 周期 + 優先度の加点」とする。加点はどちらも最大 1 周期で、スコアの大きい順に予算まで評価する。待ち時間は次に評価するまで伸び続けるため、新しい声が入り続けても評価済みの声に順番が回る。
 2. `AcousticTransmissionEvaluator::Evaluate` が音源からリスナーまでの経路を調べ、音の分類ごとの免除を反映する。距離減衰は左右の出力に掛けるため、更新器は `GainDb` から距離利得を引く。差し引いた後の利得と `HighFrequencyLossDb` をそれぞれ 0 dB から時定数 0.15 秒の 1 次遅れで平滑化する。
-3. 背後の係数 `RearHighFrequencyFactor` を F とし、高域損失を −20·log10(F) dB とする。追跡中の声では、平滑化した遮蔽の高域損失に背後の損失を足し、合計を一度だけ遮断周波数に換算する。追跡していない 3D の声では利得を 0 dB とし、背後の損失だけで遮断周波数を決める。
-4. 更新器は `IAudioService::SetVoiceAcoustics` に利得と遮断周波数をまとめて渡す。呼び出しは 1 声につき 1 Tick で最大 1 回で、変化が小さければ省く。サービスは呼び手の音量に遮蔽の線形利得を掛けて `SetVoiceVolume` に渡し、遮断周波数を `SetVoiceFilter` に渡す。
+3. 背後の係数 `RearHighFrequencyFactor` を F とし、高域損失を −20·log10(F) dB とする。追跡中の声では、平滑化した遮蔽の高域損失に背後の損失を足し、合計を一度だけ遮断周波数に換算する。既定の `None` で背後の処理だけを受ける声では利得を 0 dB とし、背後の損失だけで遮断周波数を決める。
+4. 更新器は `IAudioService::SetVoiceAcoustics` に利得と遮断周波数をまとめて渡す。呼び出しは 1 声につき 1 Tick で最大 1 回で、前回の成功値からの変化が小さければ省く。`BackendFailure` の後は変化の大きさにかかわらず次の Tick で再送する。サービスは呼び手の音量に遮蔽の線形利得を掛けて `SetVoiceVolume` に渡し、遮断周波数を `SetVoiceFilter` に渡す。
+
+`TryGetVoiceAcoustics` は追跡していない声には `false` を返す。追跡中も、評価した遮蔽を含む値の送信に成功するまでは `false` を返す。背後の分だけを送れた場合も同じである。初めて遮蔽を含む値を送れた後は `true` を返し、最後に送信に成功した利得と遮断周波数を `outCurrent` に書き込む。次の送信に失敗して再送を待つ間も、この値を返す。
 
 `ComputeHighFrequencyCutoffHz` は `Assets/Data/Acoustics.json` の `hfLossToCutoff` に従い、損失 0〜30 dB を 20,000〜800 Hz に対数補間する。真後ろで F = 0.5 のとき、背後だけの損失は約 6.02 dB で、遮断周波数は `20,000 × (800 / 20,000)^(6.02 / 30)` Hz（約 10.48 kHz） になる。
 
@@ -331,7 +339,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 | 置き場 | 役割 |
 |---|---|
-| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。 |
+| `Public/Audio/FootstepSystem.h` | `IFootstepSystem` は接地と定義を受け取る。`FootfallEvent` は Entity、足の番号、足のワールド位置、速度、歩様の番号、強さを運ぶ。`ISurfaceQuery` は足の位置から地表名・濡れ・水深を返す。`IFootstepSurfaceFallback` は地表名に対応する定義がないときに試す名前を返す。 |
 | `Public/Audio/FootstepSystem.h`、`Private/Audio/FootfallPhaseAccumulator.cpp` | `FootfallPhaseAccumulator` は接地の印がない動きで前の接地からの距離を `double` で持ち越し、速度の大きさ × 経過秒数を加える。累計が歩幅以上になるたびに接地し、足の番号を順に返す。 |
 | `Private/Audio/FootstepDefinition.h` / `.cpp` | `FootstepDefinition` は足音の JSON を解析・検査し、接地の強さを音量とピッチに写す曲線を評価する。 |
 | `Private/Audio/FootstepSystemImpl.h` / `.cpp` | `FootstepSystemImpl` は地表に合う項目を引き、層ごとに音を選んで鳴らす。有効な定義と次の更新で使う定義を持つ。 |
@@ -340,7 +348,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 1. アニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
 2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
-3. `footstep.<歩様>.<地表>` → `footstep.<歩様>.default` → `footstep.default.<地表>` → `footstep.default.default` の順に引き、重複を飛ばして最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
+3. `footstep.<歩様>.<地表>` の地表名を、照会で得た名前、`SetSurfaceFallback` で登録した `IFootstepSurfaceFallback` が返す名前、`default` の順に試す。代わりの名前からは空の名前、重複、`default` を除き、先頭から最大 8 件を使う。指定の歩様で見つからなければ、歩様を `default` にして同じ順で探す。最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
 4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。
 5. `Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、補間係数 t が 1 なら乾いた層、0 なら濡れた層の利得は 0 になる。濡れた層がなければ乾いた層の利得は 1 である。水しぶきは水深に応じて重ね、水深が `begin_depth` 以下なら利得は 0 である。音を指定した層で利得と音量がともに正なら再生の対象となる。候補が空なら、その層を鳴らさずに `PlayFailedCount` を増やす。
 6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
@@ -354,7 +362,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 `SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
 
-各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem` と地表の照会を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
+各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem`、地表の照会先、代わりの名前の登録を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
 
 Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-の実の入力)、定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
 
@@ -503,9 +511,11 @@ Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-�
 
 `NoiseSinkBridge` は各出来事を `NoiseEvent` に変換し、`INoiseSink::Submit` に渡す。`Position` はそのまま使い、`Category` を `Kind` に移す。`Lifetime` は列の有効期間と同じく既定で 1 秒。`SourceCollider` には `SourceEntity` が指す Entity とその子孫から最初に見つけた有効なコライダーを使う。子が別の知覚者や刺激源なら、その子と子孫を除く。発生元を特定できない場合やコライダーが見つからない場合は無効なハンドルを渡す。
 
-`AudioNoiseEvent::Loudness` は振幅 A、`NoiseEvent::Loudness` は無風で遮蔽がないときの可聴半径 R′（m）を表す。A が 0 以下または非有限なら送らない。音の分類ごとの基準距離を使い、距離 d での利得 T(d) を AI の聴覚と同じ `ComputeAcousticDistanceGainDb` で求める。定義の半径を R とすると、換算の条件は `T(R′) = T(R) − 20·log10(A)` である。
+`AudioNoiseEvent::Loudness` は振幅 A、`NoiseEvent::Loudness` は無風で遮蔽がないときの可聴半径 R′（m）を表す。A が 0 以下または非有限なら送らない。
 
-振幅による変化の絶対値が 0.000001 dB 未満なら R をそのまま使う。式の右辺が 0 dB 以上なら、基準距離以内では利得が一定なので R × A を使う。下限は `FLT_TRUE_MIN`、上限は基準距離とする。それ以外は対数距離の二分探索で、目標の利得を下回らない最も遠い点を求める。探索範囲は基準距離から `kAcousticDistanceMaxM`（1,000,000 m）までで、二分探索は最大 40 回繰り返す。
+振幅による変化 `20·log10(A)` の絶対値が 0.000001 dB 未満なら、定義の半径 R をそのまま使う。それ以外では `NoiseSinkBridge` が音の分類ごとの基準距離と R を `ComputeHearingRadiusThresholdDb` に渡し、半径 R での利得 T(R) を求める。目標の利得は `T(R) − 20·log10(A)` となる。
+
+目標が 0 dB 以上なら、基準距離以内では利得が一定なので R × A を `FLT_TRUE_MIN` から基準距離までの範囲に収めて R′ とする。目標が負なら、AI の候補探索と同じ `ComputeAcousticDistanceForGainDb` で R′ を求める。この関数は基準距離から `kAcousticDistanceMaxM`（1,000,000 m）までの範囲を、両端の幾何平均で最大 40 回二分する。
 
 再生要求の時点で記録するため、プレイヤーの音量設定、出力機器、空いている voice の数は AI への入力に影響しない。同梱の `Assets/Audio/Banks/default.soundbank.json` には `noise_radius` を指定した音がないため、このバンクの音は列に入らず、AI にも届かない。
 
@@ -516,7 +526,7 @@ Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-�
 | 置き場 | 役割 |
 |---|---|
 | `Game/Gameplay/Audio/AmbienceEnvironmentSource.h` / `.cpp` | `AmbienceWindClock` が風の時刻を管理する。`AmbienceEnvironmentSource` はその時刻と気象、リスナーの位置（取得できなければメインカメラの位置）、草の密度から環境音の標本を作る。 |
-| `Game/Gameplay/Audio/TerrainSurfaceQuery.h` / `.cpp` | `SceneQuery::QueryGround` で足元の地形や静的なコライダーを探し、`QuerySurface` で足音に使う地表名、濡れ具合、水たまりの深さを調べる。 |
+| `Game/Gameplay/Audio/TerrainSurfaceQuery.h` / `.cpp` | `SceneQuery::QueryGround` で足元の地形や静的なコライダーを探し、`QuerySurface` の `Primary` の登録名を小文字で返す。濡れ具合と水たまりの深さも返す。足音の定義を探すときは、その表面から親へ順に代わりの名前を挙げる。 |
 | `Game/Gameplay/Audio/QuadrupedFootstepComponent.h` / `.cpp` | アニメーションの接地の印か移動距離から、脚ごとの接地を通知する。 |
 | `Game/Gameplay/Audio/GameAudioInputs.h` / `.cpp` | 定義を読み、リスナーの除外条件を登録する。毎フレーム風の時計を進め、音の出来事を AI に渡す。四足に足音を取り付けた GameMode がある間は、環境音の入力元と地表の照会先も管理する。 |
 | `Assets/Audio/Footsteps.json` | 歩様の名前、地表ごとの音、濡れ具合や接地の強さに応じた音の変化を定める。 |
@@ -567,9 +577,11 @@ Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-�
 
 `TerrainSurfaceQuery::Query` は `SceneQuery::QueryGround` で足元の地形と静的なコライダーを調べる。トリガーは除く。既定では足元の 0.25 m 上から 1 m 下までを探す。当たったらコライダー、接触点、法線を `SceneQuery::QuerySurface` に渡す。当たらなければ元の足元の位置で表面を調べる。
 
-1. コライダーに表面の指定があれば、その表面を優先する。地形の外にある岩や床のコライダーからも足音の名前を取得できる。`QuerySurface` の結果に有効な `Collider` がなく、`VegetationDensity01` が `GrassSurfaceDensity`（既定 0.35）以上なら `grass` を使う。
-2. 草を優先しない場合は、主な表面 `Primary` の `Audio.FootstepSet` を使う。空なら `SurfaceRegistry::ResolveFallback` で親を順にたどり、最初の空でない値を使う。どこにもなければ元の `Primary` の登録名を使う。どちらも英字を小文字にする。
-3. 表面が決まらず地表名が空なら、足音の処理が `default` を使う。同梱の `Assets/Data/Surfaces.json` にある `concrete`、`metal`、`water`、`wood` も `Assets/Audio/Footsteps.json` に専用の項目がないため、`footstep.default.default` の音になる。
+1. `QuerySurface` はコライダーに表面の指定があれば、その表面を優先する。`TerrainSurfaceQuery::Query` は主な表面（`Primary`）の登録名を小文字にして返す。表面が決まらず名前が空なら、足音には `default` を使う。
+2. 足音システムはまず登録名で定義を探す。見つからなければ、Game が `IFootstepSystem::SetSurfaceFallback` で登録した `IFootstepSurfaceFallback` の候補を順に試す。`TerrainSurfaceQuery` はこのインターフェースを実装し、`AppendFallbackNames` で足元の表面から親へ順にたどる。各表面の空でない `Audio.FootstepSet` を小文字にして候補に加える。
+3. どの候補にも定義がなければ、最後に `default` を試す。歩様ごとの検索順は[「1 回の接地から再生まで」](#1-回の接地から再生まで)を参照。
+
+同梱の `Assets/Data/Surfaces.json` と `Assets/Audio/Footsteps.json` では、`dirt_mud` は `mud`、`grass_tall` は `grass` の定義で鳴る。どちらもその表面の `Audio.FootstepSet` に指定された名前である。`concrete` には専用の定義がないため、親の `rock` の定義で鳴る。`metal`、`water_shallow`（候補名 `water`）、`wood` には親をたどっても専用の定義がなく、`footstep.default.default` の音が鳴る。
 
 `Footsteps.json` の 9 項目は全歩様に共通で、キーは `footstep.default.<地表名>` である。
 
@@ -591,7 +603,7 @@ GameMode の `Enter` などで四足を作った後、`audioInputs->AttachQuadru
 `AttachQuadruped` はその Entity に `QuadrupedFootstepComponent` を取り付け、すでにあれば再利用する。`Install` 前などで `Engine` または風の時計がない場合は `nullptr` を返す。`Uninstall` を呼んでから次の `Install` までは入力の破棄を待っている間も `nullptr` を返す。
 指定した `world` が `Engine` または Entity の `World` と異なる場合、Entity に `AnimatorComponent` がない場合、足音の部品を作れない場合も `nullptr` を返す。
 
-最初の取り付けに成功すると、環境音の入力元と地表の照会先を作る。音声モジュールで利用できる機能に応じて、環境音のミキサーに `SetEnvironmentSource` で入力元を、足音システムに `SetSurfaceQuery` で照会先を登録する。
+最初の取り付けに成功すると、環境音の入力元と地表の照会先を作る。環境音のミキサーがあれば `SetEnvironmentSource` で入力元を登録する。足音システムがあれば、`SetSurfaceQuery` と `SetSurfaceFallback` に同じ `TerrainSurfaceQuery` を渡す。
 渡した `scope` ごとに、Entity を破棄する前（`BeforeEntities`）に実行する後始末を 1 回だけ登録する。同じ `scope` で再び取り付けると、その `scope` に今回の Entity を記録し、取り付け順の末尾に移す。
 
 複数の GameMode が重なると、足音を取り付けた各 `scope` が入力元と照会先を共有する。草の密度は最後に足音を取り付けた Entity の足元で調べる。GameMode の後始末でその `scope` の記録を外すと、草の密度を調べる対象を、残った `scope` の中で最後に足音を取り付けた Entity に戻す。
