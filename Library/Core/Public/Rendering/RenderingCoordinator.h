@@ -147,6 +147,18 @@ namespace NorvesLib::Core::Rendering
         uint32_t VsmPoolPages = 0;
     };
 
+    /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
+    struct DisplayChangeRequest
+    {
+        bool bHasSize = false;        // 画面の大きさを指定する
+        uint32_t Width = 0;           // 画面の幅（ピクセル）
+        uint32_t Height = 0;          // 画面の高さ（ピクセル）
+        bool bHasVSync = false;       // 垂直同期を指定する
+        bool bVSync = true;           // 垂直同期を有効にする
+        bool bHasRenderScale = false; // 内部解像度の倍率を指定する
+        float RenderScale = 1.0f;     // 画面の大きさに対する倍率
+    };
+
     struct RenderingCoordinatorStatsSnapshot
     {
         uint32_t SkinnedGBufferRecordedDraws = 0;
@@ -709,18 +721,35 @@ namespace NorvesLib::Core::Rendering
         RHI::IRenderPass *GetOverlayLoadRenderPass() const { return m_PresentationLoadRenderPass.get(); }
 
         // ========================================
-        // 解像度変更
+        // 画面設定の変更
         // ========================================
 
         /**
+         * @brief 画面の大きさ、垂直同期、内部解像度の倍率をまとめて反映する。
+         * @note RenderWorld::BeginFrame で WaitForRender を終え、RenderThread と GPU が止まっている間だけ呼ぶ。
+         */
+        void ApplyDisplayChanges(const DisplayChangeRequest &request);
+
+        /**
          * @brief 解像度を変更
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
          * @param width 新しい幅
          * @param height 新しい高さ
          */
         void Resize(uint32_t width, uint32_t height);
 
         /**
+         * @brief 垂直同期を設定する。
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
+         */
+        void SetVSync(bool bEnabled);
+
+        /// 垂直同期が有効かどうかを返す。
+        bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /**
          * @brief 内部描画スケールを設定
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
          * @param renderScale 0.5〜1.0 の描画スケール
          */
         void SetRenderScale(float renderScale);

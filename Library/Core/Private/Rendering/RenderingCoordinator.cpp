@@ -8123,66 +8123,112 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)
     {
+        DisplayChangeRequest request;
+        request.bHasSize = true;
+        request.Width = width;
+        request.Height = height;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::SetVSync(bool bEnabled)
+    {
+        DisplayChangeRequest request;
+        request.bHasVSync = true;
+        request.bVSync = bEnabled;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::SetRenderScale(float renderScale)
+    {
+        DisplayChangeRequest request;
+        request.bHasRenderScale = true;
+        request.RenderScale = renderScale;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::ApplyDisplayChanges(const DisplayChangeRequest &request)
+    {
+        const float renderScale = std::clamp(request.RenderScale, 0.5f, 1.0f);
         if (!m_bInitialized)
+        {
+            if (request.bHasRenderScale)
+            {
+                m_RenderScale = renderScale;
+                UpdateRenderResolution(m_Width, m_Height);
+            }
+            if (request.bHasVSync)
+            {
+                m_bVSyncEnabled = request.bVSync;
+            }
+            return;
+        }
+
+        // Resize は同じ大きさでも表示資源を作り直す。幅か高さが 0 のときは大きさの指定だけを無視する。
+        const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
+        const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
+        const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_RenderScale - renderScale) >= 0.0001f;
+        if (!bResize && !bChangeVSync && !bChangeRenderScale)
         {
             return;
         }
 
-        LOG_INFO("RenderingCoordinator::Resize(%u, %u)", width, height);
+        if (bResize && !bChangeVSync && !bChangeRenderScale)
+        {
+            LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
+        }
+        else
+        {
+            LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
+                     bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
+                     m_bVSyncEnabled, bChangeVSync ? request.bVSync : m_bVSyncEnabled,
+                     m_RenderScale, bChangeRenderScale ? renderScale : m_RenderScale);
+        }
 
-        // GPU処理の完了を待機
         if (m_Device)
         {
             m_Device->WaitIdle();
         }
         m_PresentationPass.InvalidateOverlayResources();
 
-        // リサイズ前にWriting中のパケットをキャンセル
-        // （新しいフレームバッファが確保されるまでGTの書き込みを止める）
+        // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
         m_PacketManager.CancelInflightWrites();
-
-        // Readyな未消費パケットも解放（リサイズ後はフレームデータが無効になるため）
         m_PacketManager.DrainUnconsumedPackets();
 
-        m_Width = width;
-        m_Height = height;
-        UpdateRenderResolution(width, height);
+        if (bResize)
+        {
+            m_Width = request.Width;
+            m_Height = request.Height;
+        }
+        if (bChangeRenderScale)
+        {
+            m_RenderScale = renderScale;
+        }
+        UpdateRenderResolution(m_Width, m_Height);
         m_bCanvasCameraSyncPending.Store(false);
         UpdateCanvasCameraForRenderResolution();
 
-        // Screenのリサイズ（SwapChainリサイズを含む）
-        m_Screen.Resize(width, height);
-
-        // フレームバッファの再作成（デプスバッファも含む）
-        if (!RecreateSwapChainPresentationResources())
+        // 垂直同期を先に反映し、作り直したスワップチェーンの大きさを Screen::Resize で確認する。
+        if (bChangeVSync)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain presentation resources during resize");
+            m_bVSyncEnabled = request.bVSync;
+            m_Screen.SetVSync(m_bVSyncEnabled);
+        }
+        if (bResize)
+        {
+            m_Screen.Resize(m_Width, m_Height);
         }
 
-        // 各Viewのリサイズ
+        if (!RecreateSwapChainPresentationResources())
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "画面設定の変更時に表示資源を作り直せませんでした");
+        }
+
         for (auto &view : m_Views)
         {
             if (view)
             {
-                view->Resize(width, height);
+                view->Resize(m_Width, m_Height);
             }
-        }
-    }
-
-    void RenderingCoordinator::SetRenderScale(float renderScale)
-    {
-        float clampedRenderScale = std::clamp(renderScale, 0.5f, 1.0f);
-        if (std::abs(m_RenderScale - clampedRenderScale) < 0.0001f)
-        {
-            return;
-        }
-
-        m_RenderScale = clampedRenderScale;
-        UpdateRenderResolution(m_Width, m_Height);
-
-        if (m_bInitialized)
-        {
-            Resize(m_Width, m_Height);
         }
     }
 
