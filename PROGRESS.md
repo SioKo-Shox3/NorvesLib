@@ -18027,3 +18027,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: state.set が double のキーへ書くゼロと、保管庫(GameStateStore)の SetDouble・キー一覧の既定値のゼロを +0.0 にそろえた。TryPreview は元の符号を残す分岐をやめ、そろえた値をそのまま仮の値にする。判断役の案 1 に従い paths に GameStateStore.cpp を足した。
 - 検証: cmake --build build --config Debug --target Game(Ninja のため /m:1 は付けない)が Game.exe のリンクまで成功(exit=0)。
 - Notes: 表から見える違いは、double のゼロを文字列にしたとき "-0" が "0" になることだけ。見どころはカットシーンの state.set で x=-0.0 → x=0.0 と書く台本をスキップした場合と通常に再生した場合で、x の表示がどちらも "0" になること。
+
+- U1 アクターの位置・表示・剛体の種別の借用をブリッジの共有記録にする: 着地(直し 0 回)
+## G14-GR66-TRACKS-P2（反復 1）
+- Done: 借りる前の位置・回転・拡縮(ローカル)、Component ごとの表示、剛体の種別を、Entity の ObjectId ごとの共有の記録(借り手の数つき)として `GameCutsceneBridge` の `CutsceneActorBorrows` に置いた。後から借りたカットにも最初に借りる前の値を返す。返却(restore・keep・hide・destroy・中断)では項目ごとの申し出だけを記録し、カットの後片付け(`ReleaseBorrowed`)で数を 1 減らす。最後の借り手のときだけ、項目ごとに「戻す申し出があれば借りる前の値、無くて非表示の申し出があれば非表示、どちらも無ければ今の値」を当てる。アクターが消えていれば記録を捨て、ホストが壊れるときも残りを中断として片付ける。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
+- Next: なし
+- Notes: 採った判断: 返却かどうかは、復元のマスクに Body が含まれるかで見分ける(返却のマスクはすべて Body を含み、再生中のタイムライン差し替えの復元は含まない)。数を減らして結果を当てるのは、返却の呼び出しのその場ではなく、同じ終了処理の中で続く `OnCutsceneEnded` の後片付けにした。hide の非表示は返却の後で別に呼ばれるので、それを受けてから結果を決めるため。ほかのホストが記録を捨てた後(アクターを見失ったとき)に届いた返却は、何も当てない。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: 同じアクターを動かす 2 つのカットシーンを重ねて再生し、先に始めたほうと後に始めたほうのどちらを先に終えても(スキップ・中断を含む)、最後にアクターが最初の位置・表示・剛体の種別に戻ること。
+- U2 借用中のアクターを見失ったら共有記録を捨てる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P2（反復 2）
+- Done: 評価の差し戻しを直した。借用中のアクターが破棄された・見つからなくなったと分かった時点(`FindLiveActor` が見失う全経路。`IsActorAlive` を含む)で、ObjectId と通し番号が合う共有の記録を借り手の数に関係なく捨てる。後から届く返却は何も当てず、後で同じ名前を借りたときは今の値で記録を作り直す。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 見た目の確かめは回さない決まり。人が見るときは、同じアクターを借りる 2 つのカットシーンを重ねて再生し、先に始めたカットを先に終えた場合・後に終えた場合・スキップした場合のどれでも、アクターが借りる前の位置・表示に戻ることを見る。
