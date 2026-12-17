@@ -83,6 +83,66 @@ namespace NorvesLib::Modules::Gameplay
         m_RunSeed = seed;
     }
 
+    bool GameplayModule::PushEnemyPause()
+    {
+        if (!IsOwnerThread() || m_EnemyPauseCount == UINT32_MAX)
+        {
+            return false;
+        }
+        ++m_EnemyPauseCount;
+        return true;
+    }
+
+    void GameplayModule::PopEnemyPause()
+    {
+        if (IsOwnerThread() && m_EnemyPauseCount > 0)
+        {
+            --m_EnemyPauseCount;
+        }
+    }
+
+    bool GameplayModule::IsEnemyPaused() const
+    {
+        return IsOwnerThread() && m_EnemyPauseCount > 0;
+    }
+
+    bool GameplayModule::IsEnemyAttackPaused(const Combat::HitboxComponent& hitbox) const
+    {
+        if (!IsEnemyPaused())
+        {
+            return false;
+        }
+        const auto* owner = hitbox.GetOwner();
+        if (owner == nullptr)
+        {
+            return false;
+        }
+        const auto hasLiveEnemy = [](const Core::Entity& entity)
+        {
+            for (auto* inner : entity.GetInners())
+            {
+                const auto* enemy = Core::CastTo<Enemy::EnemyComponent>(inner);
+                if (enemy != nullptr && !enemy->IsPendingDestroy())
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (hasLiveEnemy(*owner))
+        {
+            return true;
+        }
+        const uint64_t actorId = hitbox.GetActorId();
+        if (actorId == 0 || actorId == owner->GetObjectId())
+        {
+            return false;
+        }
+        const auto* world = owner->GetWorld();
+        const auto* actor = world != nullptr ? world->FindEntityByObjectId(actorId) : nullptr;
+        return actor != nullptr && hasLiveEnemy(*actor);
+    }
+
     void GameplayModule::SetCombatResponseSettings(const Combat::CombatResponseSettings& settings)
     {
         if (!IsOwnerThread())
@@ -262,6 +322,7 @@ namespace NorvesLib::Modules::Gameplay
         m_SurfaceStab.Reset();
         m_InteractionService.Reset();
         m_EncounterService.Reset();
+        m_EnemyPauseCount = 0;
     }
 
     void GameplayModule::Uninstall(Core::Engine::Engine&)

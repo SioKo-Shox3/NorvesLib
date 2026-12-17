@@ -60,8 +60,8 @@ namespace NorvesLib::Modules::Cinematic
         /// アクターの一覧（名前・出どころ・資産・終わりの扱い）か requires が違う、状態が合わない、ホストの処理中からの再入なら、
         /// 差し替えずに false を返す。そのときは呼び出し側が Abort してから Play し直す。
         bool ReplaceTimeline(Timeline timeline);
-        /// 終端までの経路を決めて終了の状態を書き、onSkip=run の項目を順に送ってアクターを返す。
-        /// 経路が終端に届かなければ中断する。準備中なら実行を予約する。
+        /// 終端の状態を書いてから、onSkip=run のイベントは最後に通った順に、音は最初に通った順に 1 回ずつ送る。
+        /// 終端に届かなければ何も送らずに中断する。準備中なら実行を予約する。
         bool Skip();
         /// 活動中の再生を中断する。ホストの処理中は安全に返却できるまで保留する。
         void Abort();
@@ -96,7 +96,9 @@ namespace NorvesLib::Modules::Cinematic
         TimelineTick ConsumeTicks(float unscaledDeltaSeconds);
         /// 区間内のイベントを送り、到達した時刻の状態を反映する。
         void Advance(TimelineTick budget);
-        /// 経路上の寿命操作、終端の状態、イベントと音声の順に反映して再生を終える。
+        /// 寿命のキーを反映して終端の状態を書く。
+        /// onSkip=run のイベントは最後に通った順に、音は最初に通った順に 1 回ずつ送り、Skipped で終える。
+        /// 終端に届かなければ何も送らずに Aborted で終える。
         void RunSkip();
         /// 現在の時刻を評価してホストに書き込む。
         /// スキップ終端だけ bKeepShotWhenInactive を指定し、非アクティブ時のショットの解放を EndPlayback に任せる。

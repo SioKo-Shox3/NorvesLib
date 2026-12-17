@@ -28,6 +28,9 @@ namespace NorvesLib::Modules::Cinematic
         /// 根を替えると読み込み元の追跡を捨てる。現在の値と遷移は保つ。
         void SetAssetRoot(const Core::Container::AnsiString& assetRoot);
         const Core::Container::AnsiString& GetAssetRoot() const;
+        /// GameThread 専用。未登録の名前は読み込みを開始し、最新の読み込みに成功したときだけ値を返す。
+        /// レイヤーの割り当てと遷移は変えない。取得できなければ outProfile は変更しない。
+        bool TryGetProfile(Core::Container::AnsiStringView name, Core::Rendering::PostProcessProfile& outProfile);
         bool SetBaseProfile(Core::Container::AnsiStringView name, float seconds);
         void ClearBaseProfile(float seconds);
         /// 入場したモードを末尾に積み、場所の基盤を指定し直す。

@@ -58,6 +58,9 @@ namespace Game::Cutscene
             {TimelineChannelId::EnvSunAltitudeDegrees, "太陽の高度"},
             {TimelineChannelId::EnvSunAzimuthDegrees, "太陽の方位"},
             {TimelineChannelId::EnvFog, "霧"},
+            {TimelineChannelId::EnvTimeOfDayHours, "時刻"},
+            {TimelineChannelId::EnvRainIntensity, "雨量"},
+            {TimelineChannelId::EnvCloudCover, "雲量"},
             {TimelineChannelId::PostExposureCompensation, "露出補正"},
         };
 

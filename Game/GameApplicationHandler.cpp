@@ -6419,6 +6419,7 @@ namespace Game
             return MakeUnique<Game::Cutscene::GameCutsceneHost>(*bridge, ctx);
         });
         cutsceneConfig.LoadTimeline.Bind(&Game::Cutscene::LoadGameCutsceneTimeline);
+        Game::Cutscene::RegisterGameCutsceneNames();
         cutsceneConfig.InputContext = Game::InputActions::CutsceneContext;
         // スキップでも通常の終わりと同じブレンドでゲームカメラへ戻す。
         cutsceneConfig.PlayerSettings.SkipBlendOut = cutsceneConfig.PlayerSettings.EndBlendOut;

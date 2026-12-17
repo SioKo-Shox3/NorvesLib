@@ -12,7 +12,7 @@ namespace NorvesLib::Modules::Cinematic
         using namespace TimelineEditInternal;
 
         template <typename T>
-        bool WriteKeyValue(TimelineChannel<T>& channel, TimelineTick tick, const TimelineKeyValue& value, bool bAllowInsert)
+        bool WriteKeyValue(TimelineChannel<T>& channel, const TimelineKeyRef& ref, const TimelineKeyValue& value, bool bAllowInsert)
         {
             T typedValue{};
             if (!FromKeyValue(value, typedValue))
@@ -20,7 +20,7 @@ namespace NorvesLib::Modules::Cinematic
                 return false;
             }
 
-            const auto index = FindKeyIndex(channel, tick);
+            const auto index = FindKeyIndex(channel, ref.Tick);
             if (index >= 0)
             {
                 auto& existing = channel.Keys[index];
@@ -31,7 +31,17 @@ namespace NorvesLib::Modules::Cinematic
                 existing.Value = typedValue;
                 return true;
             }
-            return bAllowInsert && UpsertKey(channel, TimelineKey<T>{tick, typedValue});
+
+            if (!bAllowInsert)
+            {
+                return false;
+            }
+            TimelineKey<T> key{ref.Tick, typedValue};
+            if (GetTimelineChannelTrackKind(ref.Channel.Channel) == TimelineTrackKind::Env)
+            {
+                key.Interp = TimelineInterp::Step;
+            }
+            return UpsertKey(channel, key);
         }
 
         /// 整列用の一時領域には添字を置き、整列後に値や接線を含めてキーを移す。
@@ -132,7 +142,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             TimelineEditInternal::VisitChannel(edited, key.Channel, [&](auto& target)
             {
-                if (WriteKeyValue(target, snapped, key.Value, true))
+                if (WriteKeyValue(target, {key.Channel, snapped}, key.Value, true))
                 {
                     TimelineEditInternal::SyncFocusModeWithDistance(edited, key.Channel);
                     bChanged = true;
@@ -313,7 +323,7 @@ namespace NorvesLib::Modules::Cinematic
         bool bChanged = false;
         TimelineEditInternal::VisitChannel(edited, key.Channel, [&](auto& target)
         {
-            bChanged = WriteKeyValue(target, key.Tick, value, false);
+            bChanged = WriteKeyValue(target, key, value, false);
         });
         if (!bChanged)
         {

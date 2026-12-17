@@ -55,16 +55,23 @@ namespace NorvesLib::Modules::Gameplay::Combat
         void SetActorId(uint64_t actorId) { m_ActorId = actorId; m_bExplicitActorId = true; }
         uint64_t GetActorId() const;
 
+        /// 敵の攻撃判定が停止中なら、開いている区間と命中履歴を変えずに false を返す。
+        /// 断った開始は、停止が解除された後に開き直さない。
+        /// 持ち主か ActorId が指す Entity に破棄予約のない EnemyComponent があれば停止の対象になる。
         bool BeginAttack();
         void EndAttack();
         bool IsWindowOpen() const { return m_bWindowOpen; }
         uint64_t GetAttackInstanceId() const { return m_AttackInstanceId; }
+        /// 区間を開いた時刻を返す。敵の攻撃判定が停止していた時間だけ後ろにずれ、
+        /// 停止中は区間の寿命（MaxDurationSeconds）が進まない。
         double GetWindowOpenedAt() const { return m_WindowOpenedAt; }
         bool IsFirstWindowFrame() const { return m_bFirstWindowFrame; }
         uint64_t GetRegistrationIndex() const { return m_RegistrationIndex; }
 
         /// Initialize / BeginPlay で同じ Entity の Animator を探す。
         /// 後から Animator を足した場合は明示的に呼ぶ。nullptr は購読解除。
+        /// 敵の攻撃判定を止めている間に区間の End が届いた場合も、止めていないときと同じく、その場で区間を閉じる。
+        /// 停止中も Animator は進むので、振りが終わった後の姿勢で区間の続きを評価しない。
         bool BindAnimator(Core::Component::AnimatorComponent* animator);
 
         Core::MulticastDelegate<const CombatHitEvent&> OnHit;

@@ -8833,7 +8833,7 @@
 - notes: ロードマップ 2861 行と 2894 行の ⑤（GameMode・入力→Game 側のホスト。最初のスライスは camera・transform・visibility・event）、要件 `#### GR66` の設計案の 5・6。選定課題 G14-S7（アクターの解決の名前。4571 行）は推奨の (a) を採る: `ICutsceneHost` が論理名を解決し、Game が名前の表を持つ。理由: `Entity::Name` は表示名で一意でなく検索の API も無く、ObjectId はロードのときに採番し直される（要件の設計案 0）。この項目では表を CinematicShowcase の場面が登録し、配置データ（GR93）の安定した名前を引くのは G14-GR66-TRACKS。入力の文脈 `Cutscene` は G1 の GR03 で既にある（Game/Input/GameInputActions.h:11、DefaultInputBindings.json:251）。Push の方式は開始がトリガーの 1 フレーム後になり、World の Component の Tick を止めない（ロードマップ 2889 行）。借りたアクターの Kinematic 化はここで、敵の思考の停止（GR17）は G14-GR66-TRACKS で契約にする。確かめの GameMode は G10 の `EnemyShowcase`（TASKS.md の 確認用の場面）と同じく、ランチャーに載せないので起動の流れと各シーンの見た目（絶対規則 7）は変わらない。`GameModeParams` は Public API。共有のファイル（GameApplicationHandler.cpp・DefaultInputBindings.json）は差分を引数の解析・GameMode の登録・文脈の actions に絞る。試験を足す理由: ResetStack の途中の Abort の返し漏れと、ポーズの下で時刻が進む誤りは、実機で起きても見た目に出ないことがある。危険地帯（GameMode の寿命・入力・Public API）。評価者を通す。
 
 ## G14-GR66-TRACKS: アニメ・環境・ポスト・音・状態の event・敵の停止・配置の論理名をカットシーンへ結線し、スクリプトから再生できるようにする
-- status: todo
+- status: done
 - after: G14-GR66-GAMEMODE, G14-GR61-LAYERS, G7-GR49-ENV-PARAMS, G7-GR49-ENV-SYSTEM, G7-GR49-ENV-INTERFACES, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME, G8-GR17-ENEMY-COMPONENT, G12-GR93-MARKERS-SNAP, G12-GR93-VALIDATE, G12-GR93-EDIT-VIEW, G12-GR93-PAINT
 - gr: GR66
 - needs-gr: GR10, GR49, GR72, GR76, GR17, GR93

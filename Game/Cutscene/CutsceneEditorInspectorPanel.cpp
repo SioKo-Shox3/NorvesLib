@@ -36,6 +36,9 @@ namespace Game::Cutscene
             case TimelineChannelId::EnvSunAltitudeDegrees: return "太陽の高度 (度)";
             case TimelineChannelId::EnvSunAzimuthDegrees: return "太陽の方位角 (度)";
             case TimelineChannelId::EnvFog: return "霧の濃さ";
+            case TimelineChannelId::EnvTimeOfDayHours: return "時刻 (時)";
+            case TimelineChannelId::EnvRainIntensity: return "雨量";
+            case TimelineChannelId::EnvCloudCover: return "雲量";
             case TimelineChannelId::PostExposureCompensation: return "露出補正";
             }
             return "";

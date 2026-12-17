@@ -1,6 +1,12 @@
 ﻿// カットシーンの依頼を Game のアクター・カメラ・通知へ結ぶホストを宣言する。
 #pragma once
 
+#include "CutsceneAnimation.h"
+#include "CutsceneAudio.h"
+#include "CutsceneEnemyPause.h"
+#include "CutsceneEnvironment.h"
+#include "CutscenePost.h"
+#include "CutsceneStateEvent.h"
 #include "Cinematic/ICutsceneHost.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Object/EntityHandle.h"
@@ -82,6 +88,10 @@ namespace Game::Cutscene
         void OnCutsceneEnded(NorvesLib::Modules::Cinematic::CutsceneEndReason reason) override;
         [[nodiscard]] bool TryReadStateKey(const NorvesLib::Core::Container::String& key,
                                           NorvesLib::Core::Container::String& outValue) const override;
+        [[nodiscard]] bool TryPreviewStateEvent(const NorvesLib::Modules::Cinematic::TimelineEvent& event,
+                                               const NorvesLib::Modules::Cinematic::CutsceneStateLookup& readOverride,
+                                               NorvesLib::Core::Container::String& outKey,
+                                               NorvesLib::Core::Container::String& outValue) const override;
 
     private:
         struct SavedVisibility
@@ -106,18 +116,23 @@ namespace Game::Cutscene
         [[nodiscard]] NorvesLib::Core::Entity* FindLiveActor(
             NorvesLib::Modules::Cinematic::CutsceneActorHandle actor) const;
 
+        void ReleaseBorrowed(NorvesLib::Modules::Cinematic::CutsceneEndReason reason);
+
         GameCutsceneBridge& m_Bridge;
         NorvesLib::Core::World& m_World;
         NorvesLib::Core::Engine::Engine& m_Engine;
         NorvesLib::Core::GameMode::GameModeScope& m_Scope;
         NorvesLib::Core::Container::VariableArray<ActorEntry> m_Actors;
+        CutsceneAnimation m_Animation;
+        CutsceneEnvironment m_Environment;
+        CutscenePost m_Post;
+        CutsceneAudio m_Audio;
+        CutsceneStateEvent m_StateEvent;
+        CutsceneEnemyPause m_EnemyPause;
+        bool m_bBorrowedReleased = false;
         bool m_bPlaybackPaused = false;
         bool m_bWarnedAssets = false;
-        bool m_bWarnedAnimation = false;
-        bool m_bWarnedEnv = false;
-        bool m_bWarnedPost = false;
         bool m_bWarnedSubtitles = false;
-        bool m_bWarnedAudio = false;
         bool m_bWarnedLifecycle = false;
         bool m_bWarnedDestroyHostActor = false;
     };
