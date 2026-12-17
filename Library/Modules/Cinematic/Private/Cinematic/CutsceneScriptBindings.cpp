@@ -2,7 +2,10 @@
 #include "Cinematic/CutsceneScriptBindings.h"
 
 #include "Cinematic/CutscenePlaybackRegistry.h"
+#include "Cinematic/ICinematicModule.h"
+#include "Container/String.h"
 #include "Engine/Engine.h"
+#include "GameMode/GameModeRegistry.h"
 #include "GameMode/GameModeStateMachine.h"
 #include "GameMode/IGameModeController.h"
 #include "Logging/LogMacros.h"
@@ -62,6 +65,34 @@ namespace NorvesLib::Modules::Cinematic
             call->SetReturnByte(registry && registry->Skip(ReadHandle(*call)));
         }
 
+        Core::GameMode::GameModeId MakeScriptPushModeId(Core::GameMode::GameModeId modeId)
+        {
+            Core::Container::String name(modeId.GetView());
+            name += ".ScriptCutscenePush";
+            return Core::Identity(name);
+        }
+
+        Core::GameMode::GameModeRegistry::Creator MakeScriptPushCreator(
+            Core::GameMode::GameModeRegistry* registry, Core::GameMode::GameModeId modeId)
+        {
+            return [registry, modeId](const Core::GameMode::GameModeParams& params)
+                -> Core::Container::TUniquePtr<Core::GameMode::IGameMode>
+            {
+                auto mode = registry->Create(modeId, params);
+                if (mode)
+                {
+                    return mode;
+                }
+
+                // 登録簿はモジュールより長く残るため、生成に失敗した時点で再生表を取得する。
+                if (auto* module = FindCinematicModule(Core::Module::GetModuleRegistry()))
+                {
+                    module->GetCutscenePlayback().Cancel({params.CutscenePlaybackSlot, params.CutscenePlaybackGeneration});
+                }
+                return nullptr;
+            };
+        }
+
         CutscenePlaybackHandle RequestPlayback(const CutsceneScriptBindingState& state, const Core::Identity& id)
         {
             if (!state.Registry || !state.Engine)
@@ -85,12 +116,15 @@ namespace NorvesLib::Modules::Cinematic
                 return {};
             }
 
-            // 待ち行列が空なら、開始待ちの要求は Push の処理で Enter に届かなかったとみなす。
-            // 最後に確保した 1 件はまだ処理中の可能性があるため残す。
-            const auto* stateMachine = dynamic_cast<const Core::GameMode::GameModeStateMachine*>(state.Engine->GetGameModeStateMachine());
-            if (stateMachine && !stateMachine->HasPendingTransitions())
+            auto pushModeId = modeId;
+            if (auto* stateMachine = dynamic_cast<Core::GameMode::GameModeStateMachine*>(state.Engine->GetGameModeStateMachine()))
             {
-                state.Registry->AbortPendingRequestsExceptLatest();
+                auto& registry = stateMachine->Registry();
+                pushModeId = MakeScriptPushModeId(modeId);
+                if (!registry.Contains(pushModeId))
+                {
+                    registry.Register(pushModeId, MakeScriptPushCreator(&registry, modeId));
+                }
             }
 
             const auto handle = state.Registry->Request(id);
@@ -103,7 +137,7 @@ namespace NorvesLib::Modules::Cinematic
             params.CutsceneId = id;
             params.CutscenePlaybackSlot = handle.Slot;
             params.CutscenePlaybackGeneration = handle.Generation;
-            controller->RequestPush(modeId, params);
+            controller->RequestPush(pushModeId, params);
             return handle;
         }
 

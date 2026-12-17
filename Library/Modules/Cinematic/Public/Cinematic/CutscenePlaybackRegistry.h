@@ -43,17 +43,9 @@ namespace NorvesLib::Modules::Cinematic
         [[nodiscard]] CutscenePlaybackHandle Request(const Core::Identity& cutsceneId);
         /// 指定した要求が開始待ちなら Aborted で終える。
         void Cancel(CutscenePlaybackHandle handle);
-        /// 遷移の待ち行列が空になった後に呼ぶ。まだ開始待ちの要求はモードが作られなかったものとして、
-        /// 世代を変えずにすべて Aborted で終える。
+        /// 状態機械の Shutdown で遷移の待ち行列が消され、Push が捨てられた場合に使う。
+        /// 待ち行列が空になった後に呼び、まだ開始待ちの要求を世代を変えずにすべて Aborted で終える。
         void AbortPendingRequests();
-        /// 遷移の待ち行列が空のとき、再生を要求する直前に呼ぶ。世代を変えずに開始待ちの要求を Aborted で終える。
-        /// 遷移の途中で呼ばれると処理中の要求もまだ開始待ちに見えるため、最後に確保した 1 件は残す。
-        void AbortPendingRequestsExceptLatest();
-        /// 遷移の待ち行列を処理する前に呼び、その時点で開始待ちの要求だけに印を付ける。
-        void MarkPendingRequests();
-        /// 遷移の待ち行列を処理した後に呼ぶ。印を付けた要求のうち、まだ開始待ちのものだけを
-        /// 世代を変えずに Aborted で終え、すべての印を消す。
-        void AbortMarkedPendingRequests();
         /// 指定した枠の世代と台本 ID が一致し、開始待ちなら再生中にして request を返す。それ以外は無効なハンドルを返す。
         /// 再生表は player を借りる。再生が終わっても、モードが EndPlayback を呼ぶまで player を破棄しないこと。
         [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
@@ -94,7 +86,6 @@ namespace NorvesLib::Modules::Cinematic
             CutsceneEndReason EndReason = CutsceneEndReason::Aborted;
             bool bModeSuspended = false;
             bool bSkipPending = false;
-            bool bMarkedBeforeTransition = false;
 
             /// プレイヤーが終わっていれば、State に記録する前でも Ended を返す。
             [[nodiscard]] CutscenePlaybackState GetCurrentState() const;
@@ -104,9 +95,6 @@ namespace NorvesLib::Modules::Cinematic
 
         Core::GameMode::GameModeId m_GameModeId;
         Core::Container::FixedArray<PlaybackSlot, MaxSlots> m_Slots;
-        /// 最後に確保した要求の枠番号と世代。遷移の途中ではこの要求がまだ開始待ちに見えるため、
-        /// 待ち行列が空でも、次の再生を要求する直前の回収から除く。
-        CutscenePlaybackHandle m_LatestRequest{};
         uint32_t m_UsedSlots = 0;
         uint64_t m_NextOrder = 0;
     };

@@ -45,29 +45,10 @@ namespace NorvesLib::Modules::Cinematic
             {
                 (void)deltaTime;
                 const auto* stateMachine = GetGameModeStateMachine();
-                if (!stateMachine)
+                if (stateMachine && !stateMachine->HasPendingTransitions())
                 {
-                    return;
-                }
-
-                if (stateMachine->HasPendingTransitions())
-                {
-                    m_CutscenePlayback.MarkPendingRequests();
-                    return;
-                }
-
-                // 待ち行列が空なら、開始待ちの要求は Push の処理で Enter まで届かなかったと判断する。
-                m_CutscenePlayback.AbortPendingRequests();
-            }
-
-            void LateTick(float deltaTime) override
-            {
-                (void)deltaTime;
-                if (GetGameModeStateMachine())
-                {
-                    // PostLateTick はワールドが進むフレームだけ走り、先に PreSimulation で遷移をすべて処理する。
-                    // 前の PostUpdate で印を付けた要求がまだ開始待ちなら、Push でモードが作られなかった。
-                    m_CutscenePlayback.AbortMarkedPendingRequests();
+                    // Push が捨てられて Enter に届かなかった要求を閉じる。
+                    m_CutscenePlayback.AbortPendingRequests();
                 }
             }
 
