@@ -17242,3 +17242,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
 - Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
 - U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
+- U2 再読み込みの判断の純関数（版・畳み込み・引き継ぐ状態・出力の末尾）: 着地(直し 0 回)
