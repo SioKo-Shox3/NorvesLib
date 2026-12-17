@@ -63,6 +63,10 @@ namespace Game::Cutscene
     {
         if (!frame.bHasAnimation)
         {
+            if (m_Actors.contains(actorKey))
+            {
+                Release(actorKey, &entity, true, false);
+            }
             return;
         }
 
@@ -155,6 +159,11 @@ namespace Game::Cutscene
 
     void CutsceneAnimation::Restore(uint64_t actorKey, Entity* entity, bool bRestoreTime)
     {
+        Release(actorKey, entity, bRestoreTime, true);
+    }
+
+    void CutsceneAnimation::Release(uint64_t actorKey, Entity* entity, bool bRestoreTime, bool bRecordRestoreTime)
+    {
         const auto it = m_Actors.find(actorKey);
         if (it == m_Actors.end())
         {
@@ -164,7 +173,10 @@ namespace Game::Cutscene
         const auto entry = it->second.Borrow;
         m_Actors.erase(it);
         auto& state = entry->second;
-        state.bRestoreTimeRequested = state.bRestoreTimeRequested || bRestoreTime;
+        if (bRecordRestoreTime)
+        {
+            state.bRestoreTimeRequested = state.bRestoreTimeRequested || bRestoreTime;
+        }
         if (--state.BorrowerCount != 0)
         {
             return;
@@ -178,7 +190,7 @@ namespace Game::Cutscene
                 mesh->SetExternalAnimationDriven(state.bExternalAnimationDriven);
                 mesh->SetPlaybackRate(state.PlaybackRate);
                 mesh->SetLooping(state.bLooping);
-                RestoreTimeAndPose(actorKey, *mesh, state, state.bRestoreTimeRequested);
+                RestoreTimeAndPose(actorKey, *mesh, state, state.bRestoreTimeRequested || bRestoreTime);
                 mesh->SetPlaying(state.bPlaying);
             }
             if (state.AnimatorId != 0)

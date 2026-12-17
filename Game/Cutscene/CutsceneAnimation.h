@@ -75,6 +75,7 @@ namespace Game::Cutscene
 
         /// アニメーションのあるアクターを最初に借りるときに再生設定を保存し、通常再生を止める。
         /// クリップのない区間（最初のクリップの前、クリップの間、最後のクリップの後）では借りる前の姿勢に戻す。
+        /// アニメーションのないフレームでは、このホストがアクターを借りていれば返す。
         void Apply(uint64_t actorKey, NorvesLib::Core::Entity& entity, const NorvesLib::Modules::Cinematic::EvaluatedActor& frame);
 
         /// 最後の借り手が返すときに設定を戻す。外部駆動のメッシュの姿勢は返し方にかかわらず元に戻す。
@@ -93,6 +94,8 @@ namespace Game::Cutscene
             CutsceneAnimationBorrows::Entries::iterator Borrow;
         };
 
+        /// 借用を返す。トラックがなくなったときは、他の借り手に時刻の復元要求を残さない。
+        void Release(uint64_t actorKey, NorvesLib::Core::Entity* entity, bool bRestoreTime, bool bRecordRestoreTime);
         void RestoreTimeAndPose(uint64_t actorKey, NorvesLib::Core::Component::SkinnedMeshComponent& mesh,
                                 const CutsceneAnimationBorrows::State& state, bool bRestoreTime);
         void SubmitPose(uint64_t actorKey, NorvesLib::Core::Component::SkinnedMeshComponent& mesh,
