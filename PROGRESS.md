@@ -17765,3 +17765,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: `AO.Samples`・`Volumetrics.Steps`(シェーダーの定数)と `LodBias`(`MegaGeometryPass` に setter が無い)は、このタスクの書き換え範囲の外なので表に入れていない。入れるにはシェーダーの定数を押し定数か UBO へ移し、`MegaGeometryPass` に setter を足す項目が要る。
 - U10 ティアの項目(AO の標本数・霧の歩数・LOD の倍率)を足し、影の距離を上限に一本化し、要求と適用済みのティアを分ける: 着地(直し 0 回)
 - U11 AO の標本数・霧の歩数・LOD の倍率をパスとシェーダーへ渡す口を足す: 着地(直し 0 回)
+- U12 影の距離の上限を既定とシーン指定の両方に掛け、点光源の影の失敗理由を日本語にする: 着地(直し 0 回)

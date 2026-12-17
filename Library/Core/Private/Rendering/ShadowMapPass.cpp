@@ -1101,9 +1101,9 @@ namespace NorvesLib::Core::Rendering
         m_bPointShadowResourcesFailed = false;
     }
 
-    void ShadowMapPass::SetSceneMaxDistanceLimit(float limit)
+    void ShadowMapPass::SetMaxDistanceLimit(float limit)
     {
-        m_SceneMaxDistanceLimit = std::isfinite(limit) && limit > 0.0f ? limit : 0.0f;
+        m_MaxDistanceLimit = std::isfinite(limit) && limit > 0.0f ? limit : 0.0f;
     }
 
     namespace
@@ -2540,15 +2540,15 @@ namespace NorvesLib::Core::Rendering
         }
 #endif
         context.ActiveShadowMapSettings = &m_Settings;
-        // シーンが指定した距離だけを制限し、CSM と VSM で同じ到達距離を使う。
+        // シーンの指定か既定の距離に上限を掛け、CSM と VSM で同じ到達距離を使う。
         float maxShadowDistance = m_Settings.MaxShadowDistance;
         if (context.SnapshotScene && context.SnapshotScene->SunShadow.MaxDistance > 0.0f)
         {
             maxShadowDistance = context.SnapshotScene->SunShadow.MaxDistance;
-            if (m_SceneMaxDistanceLimit > 0.0f)
-            {
-                maxShadowDistance = std::min(maxShadowDistance, m_SceneMaxDistanceLimit);
-            }
+        }
+        if (m_MaxDistanceLimit > 0.0f && maxShadowDistance > 0.0f)
+        {
+            maxShadowDistance = std::min(maxShadowDistance, m_MaxDistanceLimit);
         }
         CascadedShadowMatrixSettings cascadedSettings =
             MakeDefaultCascadedShadowMatrixSettings();
@@ -2836,7 +2836,7 @@ namespace NorvesLib::Core::Rendering
         if (!CreateShadowTargets(*m_Device, m_ShadowRenderPass, cubeDesc,
                                  m_PointShadowCubeTexture, m_PointShadowFramebuffers))
         {
-            return failPointShadow("cube texture or framebuffer");
+            return failPointShadow("キューブのテクスチャかフレームバッファ");
         }
 
         // 解像度だけが変わったときは、シェーダー、パイプライン、定数の割り当てをそのまま使う。
@@ -2854,7 +2854,7 @@ namespace NorvesLib::Core::Rendering
         if (!m_PointShadowVertexShader || !m_SkinnedPointShadowVertexShader ||
             !m_PointShadowFragmentShader)
         {
-            return failPointShadow("shader");
+            return failPointShadow("シェーダー");
         }
 
         // set=0: 0=面のUBO（頂点・フラグメント）、7=インスタンス、8・9=スキニング
@@ -2874,7 +2874,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!m_PointShadowUniformAllocator.Initialize(m_Device, sizeof(PointShadowFaceUBO), setDesc))
         {
-            return failPointShadow("uniform allocator");
+            return failPointShadow("定数の割り当て");
         }
 
         RHI::GraphicsPipelineDesc pipelineDesc;
@@ -2916,7 +2916,7 @@ namespace NorvesLib::Core::Rendering
         m_PointShadowPipeline = m_Device->CreateGraphicsPipeline(pipelineDesc);
         if (!m_PointShadowPipeline)
         {
-            return failPointShadow("pipeline");
+            return failPointShadow("パイプライン");
         }
 
         RHI::GraphicsPipelineDesc skinnedPipelineDesc = pipelineDesc;
@@ -2940,7 +2940,7 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedPointShadowPipeline = m_Device->CreateGraphicsPipeline(skinnedPipelineDesc);
         if (!m_SkinnedPointShadowPipeline)
         {
-            return failPointShadow("skinned pipeline");
+            return failPointShadow("スキニング用のパイプライン");
         }
 
         // 不透明の資源を保ったまま、マスク用の記述子とパイプラインを別に作る。

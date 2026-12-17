@@ -162,14 +162,16 @@ namespace NorvesLib::Core::Rendering
         uint32_t GetPointShadowResolution() const { return m_Settings.PointShadowResolution; }
 
         /**
-         * @brief シーンが指定する太陽の影の到達距離に上限（m）を設定します。CSM と VSM の両方に適用します。
-         * @param limit 0 以下または非有限なら上限を解除します。シーンが距離を指定しない場合は上限を適用しません。
+         * @brief 太陽の影の到達距離の上限（m）を設定します。
+         * シーンが距離を指定したときはその距離に、指定しないときはパスの既定の距離（SetMaxShadowDistance）に掛けます。
+         * CSM と VSM の両方に同じ距離を使います。
+         * @param limit 0 以下または非有限なら上限を解除します。
          * @note GameThread と描画スレッドが止まっているフレームの境目に呼びます。
          */
-        void SetSceneMaxDistanceLimit(float limit);
+        void SetMaxDistanceLimit(float limit);
 
-        /** @brief シーンが指定する影の到達距離の上限（m）を返します。0 は上限なしです。 */
-        float GetSceneMaxDistanceLimit() const { return m_SceneMaxDistanceLimit; }
+        /** @brief 太陽の影の到達距離の上限（m）を返します。0 は上限なしです。 */
+        float GetMaxDistanceLimit() const { return m_MaxDistanceLimit; }
 
         /** @brief 太陽の影の方式。Vsm のとき、CSM の行列と同じ場所で太陽のクリップマップを毎フレーム作って公開する（描画は CSM のまま） */
         void SetShadowMethod(ShadowMethod method) { m_ShadowMethod = method; }
@@ -220,7 +222,7 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         ShadowMapPassSettings m_Settings;
-        float m_SceneMaxDistanceLimit = 0.0f;
+        float m_MaxDistanceLimit = 0.0f;
 
         // SceneView参照（外部所有）
         SceneView *m_SceneView = nullptr;
