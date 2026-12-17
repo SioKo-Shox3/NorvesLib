@@ -15779,3 +15779,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U31 文書を置き換えたとき、選んでいるトラックの番号を TrackFlags と同じ対応で移す: 着地(直し 0 回)
 - U32 「キー: 現在のカメラ」で、ショットが無いことをロックより先に判定する: 着地(直し 0 回)
 - U33 手動の確かめの表に今回の 2 件を足す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-17、run 20261217-015219 の反復 1、完了）
+- Done: 文書を置き換えたとき（外部の変更の取り込みで `ReloadFrom` が Reloaded を返したときと、再読込の `LoadDocument` が読み込めたとき）、選んでいるトラックの番号 `SelectedTrack` を、有効・ロック・ソロの設定と同じ対応（種別と名前。同じものが複数あれば出てくる順）で新しい添字へ移す。対応先が無ければ選択なし（-1）にする。`CutsceneEditorSubRoutine.cpp` の `RestoreTrackFlagsAndSelection` が、設定の割り当てと同じループで選択の移し先を決める（U31）。
+- Done: `CutsceneEditorViewport::WriteCameraKey` は、ショットが無いこと（`shot < 0`）をロックより先に判定する。書き込み先のトラックが決まっても、スナップ後の tick を含むショットがそのトラックに無ければ、ロック中かどうかに関わらず「再生ヘッドの位置にショットがありません」を出して何も書かない。ショットがあるときのロックの判定と文言は変えていない（U32）。
+- Done: 手動の確かめの表に 35（外部の変更を取り込んだ後も選択が同じトラックに残り、選んでいないカメラへキーが書かれない）と 36（スナップ先にショットが無いときは、ロック中でも「ショットがありません」と出る）を足した（U33）。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head 3f7e2f22・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（948 段。`CutsceneEditorSubRoutine.cpp` と `CutsceneEditorViewport.cpp` をコンパイル）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（936 段）までリンクし、どちらも `error:`・`FAILED` の行は 0 件。`CMakeCache.txt` の `NORVES_ENABLE_IMGUI` は `build` が ON、`build-noimgui` が OFF。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 35（`hero_move` を選んだまま、別のエディタで `main_camera` の直後に `second_camera` を足して保存する。行の強調が `hero_move` に残り、95999 tick の取り込みは 1 本目のカメラに書かれる）と 36（2 本目のカメラのショットの開始を 96001 tick にしてロックし、96001 tick で取り込むと「再生ヘッドの位置にショットがありません」と出る）。
+- Next: ランナーの評価者の反証。その後は G14-GR67-EDITOR-CHECK（人が道具を起動して手動の確かめの表を実施する）。
+- Notes: U32 の単位の作業ツリー（`.slots/NorvesLib-4-u2`）には FreeType のサブモジュールが無く、構成が `Library/CMakeLists.txt:12` で落ちたため、単位ではビルドを確かめられなかった。判定の順を入れ替えるだけの差分なので着地させ、着地の後の verify 1（タスクの作業ツリー・ImGui あり）でコンパイルとリンクを確かめた。U31 は単位の作業ツリーでも ImGui ありの Game のビルドが exit 0。U33 は文書だけでコードに依らないので、U31・U32 と同時に回した。
