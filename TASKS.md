@@ -11440,3 +11440,22 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Assets/Shaders/gtao.frag, Assets/Shaders/volumetrics.frag, Assets/Shaders/volumetrics_probe.frag, Assets/Shaders/Common/VolumetricsCommon.glsl, Library/Core/Public/Rendering/SSAOPass.h, Library/Core/Private/Rendering/SSAOPass.cpp, Library/Core/Public/Rendering/VolumetricsPass.h, Library/Core/Private/Rendering/VolumetricsPass.cpp, Library/Core/Public/Rendering/MegaGeometryPass.h, Library/Core/Private/Rendering/MegaGeometryPass.cpp, Library/Core/Public/Rendering/QualitySettings.h, Library/Core/Private/Rendering/QualityManager.cpp, Assets/Config/quality_tiers.json, TASKS.md, PROGRESS.md
 - from: G19-GR107-DYNAMIC-RES
+
+## G14-GR66-TRACKS-P5-P1: Cinematic が登録した転送用のモード ID が後から別の生成関数で上書きされても、再生要求の枠を開始待ちのまま残さない
+- status: todo
+- after: G14-GR66-TRACKS-P5
+- done-when: (1) Cinematic が転送用のモード ID(`<元の ID>.ScriptCutscenePush` または番号付きの名前)を登録して記録した後に、別の生成関数が同じ ID を `GameModeRegistry::Register` で上書きした場合を扱う。上書きの後の `PlayCutscene` では、元の `CutsceneMode` の生成関数(と Game が重ねた包み)を通るか、その要求の枠が Aborted で閉じるかのどちらかになる。上書きの後に出した要求のうち、モードが作られず `Enter` に届かなかったものは、毎フレーム 1 件ずつ要求し続けても有限のフレーム数のうちに Aborted で閉じる。上書きした生成関数が nullptr を返す場合も、別のモードを返す場合も同じに扱う。(2) 上書きを見つけたら、上書きした側の登録には手を触れない。転送用の生成関数は、空いている別の名前(今の番号付けの規則に従う)へ登録し直し、記録を更新する。(3) 上書きされた後に、スクリプトから毎フレーム 1 件ずつ要求しても、65 件目で `request_full` にならない。(4) 上書きを見つけるために登録簿の印が要るなら、`GameModeRegistry` に照会を追加するだけにとどめる(既存の `Register`・`Create`・`Contains` の振る舞いは変えない)。`GameModeStateMachine` の中は変えない。(5) Game が Debug でビルドできる。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Cinematic/Private/Cinematic/CutsceneScriptBindings.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneScriptBindings.cpp, Library/Modules/Cinematic/Private/Cinematic/CinematicModule.cpp, Library/Modules/Cinematic/Public/Cinematic/CutscenePlaybackRegistry.h, Library/Modules/Cinematic/Private/Cinematic/CutscenePlaybackRegistry.cpp, Library/Core/Public/GameMode/GameModeRegistry.h
+- effort: xhigh
+- from: G14-GR66-TRACKS-P5
+
+確かめた内容(統合ブランチ `97822c23c`):
+- `GameModeRegistry::Register` は `m_Creators[id] = std::move(creator)` なので、同じ ID の登録を警告なしで上書きします(`GameModeRegistry.h` 46〜49 行)。
+- `GetOrRegisterScriptPushModeId` は記録した ID について `registry.Contains` しか見ません(`CutsceneScriptBindings.cpp` 112〜118 行)。上書きされても ID は登録簿に残るので選び直しが起きず、上書きした生成関数へ Push し続けます。その生成関数が nullptr を返しても、Cinematic の転送の生成関数を通らないので `Cancel` は呼ばれません。
+- 残る救済は `CinematicModule::Tick` の `AbortPendingRequests` だけです。これは遷移の待ち行列が空のときにしか走りません。1 フレームの中の順番は次のとおりです。
+  1. `PreSimulation.GameModeStateMachine` が待ち行列を全部処理する。
+  2. スクリプトが同じフレームの中で次の要求を積む。
+  3. `PostUpdate.ModuleTick` の時点では待ち行列が空でない。
+
+  このため毎フレーム要求すると救済は一度も走らず、開始待ちの枠が 64 個たまって 65 件目が `request_full` になります。
