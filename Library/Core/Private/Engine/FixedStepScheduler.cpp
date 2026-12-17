@@ -30,6 +30,11 @@ namespace NorvesLib::Core::Engine
         m_OwnerThreadId = {};
     }
 
+    void FixedStepScheduler::ResetRemainder()
+    {
+        m_AccumulatorScaledUnits = 0;
+    }
+
     FixedStepAdvanceResult FixedStepScheduler::Advance(int64_t deltaNanoseconds, bool bAdvanceSimulation)
     {
         if (!m_bRunning)

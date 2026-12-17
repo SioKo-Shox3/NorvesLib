@@ -590,9 +590,9 @@ namespace Game::GameModes
             float Scale;
         };
         constexpr StartupScanPropSpec kStartupScanProps[] = {
-            {"coast_land_rocks_03", -20.0f, -16.0f, 25.0f, 1.0f},
-            {"coast_rocks_05", 17.5f, -13.0f, -30.0f, 1.0f},
-            {"sand_rocks_small_01", 22.0f, -21.0f, 70.0f, 1.0f},
+            {"coast_land_rocks_03", -20.0f, -16.0f, -25.0f, 1.0f},
+            {"coast_rocks_05", 17.5f, -13.0f, 30.0f, 1.0f},
+            {"sand_rocks_small_01", 22.0f, -21.0f, -70.0f, 1.0f},
         };
         constexpr uint32_t kStartupScanPropCount = static_cast<uint32_t>(sizeof(kStartupScanProps) / sizeof(kStartupScanProps[0]));
         // 地面（Y=-1）へわずかに埋める深さ（m）
@@ -1012,7 +1012,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, y, z);
                 object->SetScale(scale, scale, scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // 乱数列を変えずに散布した個体の向きを保つため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -1063,7 +1064,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, source.PositionY, z);
                 object->SetScale(source.Scale, source.Scale, source.Scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // ワールド行列の変更前と同じ向きに各個体を並べるため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -4234,7 +4236,8 @@ namespace Game::GameModes
             const float spinSeconds = deterministicCapture.IsEnabled()
                                           ? static_cast<float>(deterministicCapture.GetEpochSeconds())
                                           : data.m_ElapsedTime;
-            float angle = bSphereSpin ? spinSeconds * data.m_RotationSpeed : 0.0f;
+            // 球の表面の模様が同じ方向に動くように、自転角の符号を反転する。
+            float angle = bSphereSpin ? -(spinSeconds * data.m_RotationSpeed) : 0.0f;
             NorvesLib::Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
             NorvesLib::Math::Quaternion rotation(yAxis, angle);
             data.m_pSphereObject->SetRotation(rotation);

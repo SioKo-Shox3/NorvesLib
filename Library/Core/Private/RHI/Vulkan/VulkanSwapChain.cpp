@@ -1,10 +1,15 @@
 ﻿#include "VulkanSwapChain.h"
 #include "VulkanDevice.h"
+#include "VulkanFormatTable.h"
 #include "VulkanTexture.h"
 #include "VulkanCommandList.h"
+#include "RHI/PresentModeSelection.h"
 #include "RHI/SubmissionSerialAllocator.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
+#if NORVES_ENABLE_LOGGING
+#include <vulkan/vk_enum_string_helper.h>
+#endif
 #include <stdexcept>
 #include <algorithm>
 #include <chrono>
@@ -24,6 +29,61 @@ namespace NorvesLib::RHI::Vulkan
 
     namespace
     {
+#if NORVES_ENABLE_LOGGING
+        const char *HdrModeName(HdrMode mode)
+        {
+            switch (mode)
+            {
+            case HdrMode::Off:
+                return "Off";
+            case HdrMode::Auto:
+                return "Auto";
+            case HdrMode::ScRGB:
+                return "scRGB";
+            case HdrMode::HDR10:
+                return "HDR10";
+            }
+            return "不明";
+        }
+#endif
+
+        bool TryFromVkPresentMode(vk::PresentModeKHR mode, PresentMode& outMode)
+        {
+            switch (mode)
+            {
+            case vk::PresentModeKHR::eImmediate:
+                outMode = PresentMode::Immediate;
+                return true;
+            case vk::PresentModeKHR::eMailbox:
+                outMode = PresentMode::Mailbox;
+                return true;
+            case vk::PresentModeKHR::eFifo:
+                outMode = PresentMode::Fifo;
+                return true;
+            case vk::PresentModeKHR::eFifoRelaxed:
+                outMode = PresentMode::FifoRelaxed;
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        vk::PresentModeKHR ToVkPresentMode(PresentMode mode)
+        {
+            switch (mode)
+            {
+            case PresentMode::Immediate:
+                return vk::PresentModeKHR::eImmediate;
+            case PresentMode::Mailbox:
+                return vk::PresentModeKHR::eMailbox;
+            case PresentMode::Fifo:
+                return vk::PresentModeKHR::eFifo;
+            case PresentMode::FifoRelaxed:
+                return vk::PresentModeKHR::eFifoRelaxed;
+            }
+            return vk::PresentModeKHR::eFifo;
+        }
+
         // RenderThread のフレームの区間（Debug/Stats.h の区間と同じ記録）。End で破棄より前に閉じられる。
         class FrameStageScope
         {
@@ -95,15 +155,26 @@ namespace NorvesLib::RHI::Vulkan
     } // namespace
 
     // コンストラクタ
-    VulkanSwapChain::VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc)
-        : m_device(device), m_desc(desc), m_width(desc.width), m_height(desc.height),
+    VulkanSwapChain::VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                                     bool bSwapchainColorSpaceExtension, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata)
+        : m_device(device), m_desc(desc),
+          m_bSwapchainColorSpaceExtension(bSwapchainColorSpaceExtension), m_pfnSetHdrMetadata(pfnSetHdrMetadata),
+          m_requestedWidth(desc.width), m_requestedHeight(desc.height),
+          m_width(desc.width), m_height(desc.height),
           m_framesInFlight(ResolveFramesInFlight(MAX_FRAMES_IN_FLIGHT))
     {
         NORVES_LOG_INFO("VulkanSwapChain", "FRAMES_IN_FLIGHT count=%u max=%u", m_framesInFlight, MAX_FRAMES_IN_FLIGHT);
         CreateSurface();
-        CreateSwapChain();
-        CreateImageViews();
-        CreateRenderFinishedSemaphores();
+        if (CreateSwapChain())
+        {
+            CreateImageViews();
+            CreateRenderFinishedSemaphores();
+        }
+        else
+        {
+            m_bRecreatePending = true;
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作成を保留します");
+        }
         CreateSyncObjects();
 
         // RHI の資源の破棄を、このスワップチェーンの提出の完了まで遅らせる（通し番号を device へ渡す）
@@ -170,24 +241,77 @@ namespace NorvesLib::RHI::Vulkan
     {
         if (width == 0 || height == 0)
         {
-            m_width = width;
-            m_height = height;
-            return; // ウィンドウが最小化されている場合は何もしない
+            // 最後の有効な要求を残し、サーフェスも最小化されている場合だけ保留する。
+            if (!m_bRecreatePending && IsSurfaceExtentZero())
+            {
+                m_bRecreatePending = true;
+                NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+            }
+            return;
         }
 
-        // デバイスがアイドル状態になるまで待機
+        m_requestedWidth = width;
+        m_requestedHeight = height;
+        RequestRecreate();
+    }
+
+    void VulkanSwapChain::RequestRecreate()
+    {
+        if (m_bRecreatePending)
+        {
+            return;
+        }
+
+        if (IsSurfaceExtentZero())
+        {
+            m_bRecreatePending = true;
+        }
+        else
+        {
+            RecreateSwapChain();
+        }
+        if (m_bRecreatePending)
+        {
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+        }
+    }
+
+    bool VulkanSwapChain::RecreateSwapChain()
+    {
         m_device->WaitIdle();
-
-        // 新しいサイズを保存
-        m_width = width;
-        m_height = height;
-
-        // スワップチェーンを再作成（画像の数が変わりうるので、描画の完了のセマフォも作り直す）
         CleanupSwapChain();
-        CreateSwapChain();
+        if (!CreateSwapChain())
+        {
+            m_bRecreatePending = true;
+            return false;
+        }
+
         CreateImageViews();
         CreateRenderFinishedSemaphores();
         m_bPresentationDirty = true;
+        m_bRecreatePending = false;
+        return true;
+    }
+
+    void VulkanSwapChain::SetVSync(bool bEnabled)
+    {
+        if (m_desc.vsync == bEnabled)
+        {
+            return;
+        }
+
+        m_desc.vsync = bEnabled;
+        NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
+
+        RequestRecreate();
+    }
+
+    PresentationSurfaceDesc VulkanSwapChain::GetPresentationSurfaceDesc() const
+    {
+        // 形式と色空間が一致しない場合も、実際の色空間と伝達関数を呼び出し側に伝える。
+        const auto surface = MakeSurfaceCandidate(m_format, m_colorSpace);
+        const auto defaults = DescribePresentationSurface(m_format);
+        return {surface.ColorSpace, surface.Transfer, defaults.bHdr, defaults.ReferenceWhiteNits};
     }
 
     bool VulkanSwapChain::ConsumePresentationDirty()
@@ -197,8 +321,7 @@ namespace NorvesLib::RHI::Vulkan
         return bWasDirty;
     }
 
-    // フレーム開始（フェンス待機＋イメージ取得）
-    SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
+    SwapChainBeginFrameStatus VulkanSwapChain::WaitForFrameSlot()
     {
         const bool bHasFrameSync =
             m_currentFrame < m_inFlightFences.size() &&
@@ -238,6 +361,32 @@ namespace NorvesLib::RHI::Vulkan
         NotifyFrameSlotCommandListsCompleted(m_currentFrame);
         // 完了した通し番号以下で積んだ RHI の資源を破棄する
         m_device->NotifyDeferredDestroyCompleted(m_completedSubmissionSerial);
+        return SwapChainBeginFrameStatus::Success;
+    }
+
+    // フレーム開始（フェンス待機＋イメージ取得）
+    SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
+    {
+        if (m_bRecreatePending)
+        {
+            if (IsSurfaceExtentZero())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+            if (!RecreateSwapChain())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの大きさが戻ったため、スワップチェーンを作り直しました");
+            return SwapChainBeginFrameStatus::OutOfDate;
+        }
+
+        const SwapChainBeginFrameStatus slotStatus = WaitForFrameSlot();
+        if (slotStatus != SwapChainBeginFrameStatus::Success)
+        {
+            return slotStatus;
+        }
 
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
@@ -262,7 +411,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus acquireStatus = Detail::ClassifyAcquireResult(acquireResult);
         if (acquireStatus == SwapChainBeginFrameStatus::OutOfDate)
         {
-            Resize(m_width, m_height);
+            RequestRecreate();
             return acquireStatus;
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
@@ -278,6 +427,16 @@ namespace NorvesLib::RHI::Vulkan
         return SwapChainBeginFrameStatus::Success;
     }
 
+    SwapChainBeginFrameStatus VulkanSwapChain::BeginOffscreenFrame()
+    {
+        const SwapChainBeginFrameStatus slotStatus = WaitForFrameSlot();
+        if (slotStatus == SwapChainBeginFrameStatus::Success)
+        {
+            m_device->NotifyDeferredDestroyFrameRecordingBegan();
+        }
+        return slotStatus;
+    }
+
     // フレーム終了（セマフォ同期付きサブミット＋プレゼント）
     SwapChainEndFrameResult VulkanSwapChain::EndFrame(CommandListPtr commandList)
     {
@@ -287,13 +446,69 @@ namespace NorvesLib::RHI::Vulkan
     // フレーム終了（複数のコマンドリストを 1 回でサブミット＋プレゼント）
     SwapChainEndFrameResult VulkanSwapChain::EndFrame(const CommandListPtr *commandLists, uint32_t commandListCount)
     {
+        SwapChainEndFrameResult result = SubmitFrame(commandLists, commandListCount, true);
+        if (result.HasError())
+        {
+            return result;
+        }
+
+        // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
+        FrameStageScope presentStage("RT.Present");
+        vk::PresentInfoKHR presentInfo = {};
+        presentInfo.waitSemaphoreCount = 1;
+        presentInfo.pWaitSemaphores = &m_renderFinishedSemaphores[m_currentImageIndex];
+        presentInfo.swapchainCount = 1;
+        presentInfo.pSwapchains = &m_swapChain;
+        presentInfo.pImageIndices = &m_currentImageIndex;
+
+        vk::Result presentResult;
+        {
+            // 提出と同じキューなので、描画の提出・待機と同時に触らない
+            Thread::ScopedLock queueLock(m_device->GetGraphicsQueueMutex());
+            presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
+        }
+
+        result.bPresented = presentResult == vk::Result::eSuccess || presentResult == vk::Result::eSuboptimalKHR;
+
+        if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
+        {
+            RequestRecreate();
+        }
+        else if (presentResult != vk::Result::eSuccess)
+        {
+            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
+            result.Status = SwapChainEndFrameStatus::PresentationFailed;
+            return result;
+        }
+
+        // 次のフレームに進む
+        m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
+        return result;
+    }
+
+    SwapChainEndFrameResult VulkanSwapChain::EndOffscreenFrame(const CommandListPtr *commandLists, uint32_t commandListCount)
+    {
+        const SwapChainEndFrameResult result = SubmitFrame(commandLists, commandListCount, false);
+        if (!result.HasError())
+        {
+            m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
+        }
+        return result;
+    }
+
+    SwapChainEndFrameResult VulkanSwapChain::SubmitFrame(const CommandListPtr *commandLists,
+                                                        uint32_t commandListCount,
+                                                        bool bUseImageSemaphores)
+    {
         SwapChainEndFrameResult result;
         // 束の検査から提出までを RenderThread の区間 RT.Submit として取る（表示の前に閉じる）
         FrameStageScope submitStage("RT.Submit");
         VariableArray<VulkanCommandList *> batchLists;
         VariableArray<vk::CommandBuffer> cmdBuffers;
+        // 画面に出さないフレームは画像を取らず、m_renderFinishedSemaphores も提示も使わないため、
+        // 画像の添え字は通常のフレームでだけ検査する。
         if (m_currentFrame >= m_frameSlotCommandLists.size() ||
-            m_currentImageIndex >= m_renderFinishedSemaphores.size() ||
+            (bUseImageSemaphores && m_currentImageIndex >= m_renderFinishedSemaphores.size()) ||
             !VulkanCommandList::CollectSubmissionBatch(commandLists, commandListCount, batchLists, cmdBuffers))
         {
             // 拒否した束の中身は再利用させない（全リストを中止する）
@@ -310,40 +525,51 @@ namespace NorvesLib::RHI::Vulkan
         // （タイルを外す結び付けが、この描画の完了を待てるようにする。失敗したときは窓口の破棄で値が戻る）。
         // 待つ値・通知する値の配列は、それぞれのセマフォと同じ並びで、バイナリのセマフォの値は使われない。
         VulkanDevice::GraphicsSubmitScope submitScope(*m_device);
-        vk::Semaphore waitSemaphores[2] = {m_imageAvailableSemaphores[m_currentFrame], vk::Semaphore{}};
-        vk::PipelineStageFlags waitStages[2] = {vk::PipelineStageFlagBits::eColorAttachmentOutput,
-                                                vk::PipelineStageFlagBits::eAllCommands};
-        uint64_t waitValues[2] = {0, 0};
-        uint32_t waitCount = 1;
-        if (submitScope.GetSparseBindWait(waitSemaphores[1], waitValues[1]))
+        vk::Semaphore waitSemaphores[2]{};
+        vk::PipelineStageFlags waitStages[2]{vk::PipelineStageFlagBits::eAllCommands,
+                                            vk::PipelineStageFlagBits::eAllCommands};
+        uint64_t waitValues[2]{};
+        vk::Semaphore signalSemaphores[2]{};
+        uint64_t signalValues[2]{};
+        uint32_t waitCount = 0;
+        uint32_t signalCount = 0;
+        if (bUseImageSemaphores)
         {
-            waitCount = 2;
+            waitSemaphores[0] = m_imageAvailableSemaphores[m_currentFrame];
+            waitStages[0] = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+            waitCount = 1;
+            // 描画の完了は取得した画像のセマフォへ通知する（提示がそれを待つ）
+            signalSemaphores[0] = m_renderFinishedSemaphores[m_currentImageIndex];
+            signalCount = 1;
         }
-        // 描画の完了は取得した画像のセマフォへ通知する（present がそれを待つ）
-        vk::Semaphore signalSemaphores[2] = {m_renderFinishedSemaphores[m_currentImageIndex], vk::Semaphore{}};
-        uint64_t signalValues[2] = {0, 0};
-        uint32_t signalCount = 1;
-        if (submitScope.AcquireRenderSignal(signalSemaphores[1], signalValues[1]))
+
+        const bool bHasSparseBindWait = submitScope.GetSparseBindWait(waitSemaphores[waitCount], waitValues[waitCount]);
+        if (bHasSparseBindWait)
         {
-            signalCount = 2;
+            ++waitCount;
+        }
+        const bool bHasRenderSignal = submitScope.AcquireRenderSignal(signalSemaphores[signalCount], signalValues[signalCount]);
+        if (bHasRenderSignal)
+        {
+            ++signalCount;
         }
         vk::TimelineSemaphoreSubmitInfo timelineInfo{};
         timelineInfo.waitSemaphoreValueCount = waitCount;
         timelineInfo.pWaitSemaphoreValues = waitValues;
         timelineInfo.signalSemaphoreValueCount = signalCount;
         timelineInfo.pSignalSemaphoreValues = signalValues;
-        vk::SubmitInfo submitInfo;
-        if (waitCount == 2 || signalCount == 2)
+        vk::SubmitInfo submitInfo{};
+        if (bHasSparseBindWait || bHasRenderSignal)
         {
             submitInfo.pNext = &timelineInfo;
         }
         submitInfo.waitSemaphoreCount = waitCount;
-        submitInfo.pWaitSemaphores = waitSemaphores;
-        submitInfo.pWaitDstStageMask = waitStages;
+        submitInfo.pWaitSemaphores = waitCount > 0 ? waitSemaphores : nullptr;
+        submitInfo.pWaitDstStageMask = waitCount > 0 ? waitStages : nullptr;
         submitInfo.commandBufferCount = static_cast<uint32_t>(cmdBuffers.size());
         submitInfo.pCommandBuffers = cmdBuffers.data();
         submitInfo.signalSemaphoreCount = signalCount;
-        submitInfo.pSignalSemaphores = signalSemaphores;
+        submitInfo.pSignalSemaphores = signalCount > 0 ? signalSemaphores : nullptr;
 
         vk::Result resetResult = vk::Result::eSuccess;
         vk::Result submitResult = vk::Result::eSuccess;
@@ -416,36 +642,7 @@ namespace NorvesLib::RHI::Vulkan
         }
 #endif
 
-        // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
         submitStage.End();
-        FrameStageScope presentStage("RT.Present");
-        vk::PresentInfoKHR presentInfo = {};
-        presentInfo.waitSemaphoreCount = 1;
-        presentInfo.pWaitSemaphores = &m_renderFinishedSemaphores[m_currentImageIndex];
-        presentInfo.swapchainCount = 1;
-        presentInfo.pSwapchains = &m_swapChain;
-        presentInfo.pImageIndices = &m_currentImageIndex;
-
-        vk::Result presentResult;
-        {
-            // 提出と同じキューなので、描画の提出・待機と同時に触らない
-            Thread::ScopedLock queueLock(m_device->GetGraphicsQueueMutex());
-            presentResult = m_device->GetPresentQueue().presentKHR(&presentInfo);
-        }
-
-        if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
-        {
-            Resize(m_width, m_height);
-        }
-        else if (presentResult != vk::Result::eSuccess)
-        {
-            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
-            result.Status = SwapChainEndFrameStatus::PresentationFailed;
-            return result;
-        }
-
-        // 次のフレームに進む
-        m_currentFrame = (m_currentFrame + 1) % m_framesInFlight;
         result.Status = SwapChainEndFrameStatus::Success;
         return result;
     }
@@ -498,7 +695,7 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     // スワップチェーンの作成
-    void VulkanSwapChain::CreateSwapChain()
+    bool VulkanSwapChain::CreateSwapChain()
     {
         // サーフェスのケイパビリティを取得
         auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
@@ -521,12 +718,17 @@ namespace NorvesLib::RHI::Vulkan
         vk::SurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat();
         m_vkFormat = surfaceFormat.format;
         m_colorSpace = surfaceFormat.colorSpace;
+        m_format = FromVkFormatFromTable(m_vkFormat);
 
         // プレゼントモードを選択
         m_presentMode = ChoosePresentMode();
 
-        // スワップチェーンの範囲を決定
+        // 作り直しの判断後に最小化されることもあるため、作成に使う幅と高さも確認する。
         vk::Extent2D extent = ChooseSwapExtent();
+        if (extent.width == 0 || extent.height == 0)
+        {
+            return false;
+        }
 
         // 画像の最小数（ダブルバッファリング + 1）
         uint32_t imageCount = GetMinImageCount();
@@ -571,6 +773,23 @@ namespace NorvesLib::RHI::Vulkan
         }
         m_swapChain = swapChainResult.value;
 
+        if (m_colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT && m_pfnSetHdrMetadata != nullptr)
+        {
+            // 新しいスワップチェーンごとに Rec.2020 の原色、D65 の白色点、輝度を設定する。
+            const VkHdrMetadataEXT metadata{
+                .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
+                .displayPrimaryRed = {0.708f, 0.292f},
+                .displayPrimaryGreen = {0.170f, 0.797f},
+                .displayPrimaryBlue = {0.131f, 0.046f},
+                .whitePoint = {0.3127f, 0.3290f},
+                .maxLuminance = kDefaultPresentationPeakNits,
+                .minLuminance = 0.0f,
+                .maxContentLightLevel = kDefaultPresentationPeakNits,
+                .maxFrameAverageLightLevel = 0.0f}; // 最大フレーム平均輝度は不明。
+            const VkSwapchainKHR swapChain = static_cast<VkSwapchainKHR>(m_swapChain);
+            m_pfnSetHdrMetadata(static_cast<VkDevice>(m_device->GetVkDevice()), 1, &swapChain, &metadata);
+        }
+
         // スワップチェーンイメージの取得
         auto imagesResult = m_device->GetVkDevice().getSwapchainImagesKHR(m_swapChain);
         if (imagesResult.result != vk::Result::eSuccess)
@@ -579,17 +798,23 @@ namespace NorvesLib::RHI::Vulkan
         }
         // std::vectorからVariableArrayへコピー
         const auto &images = imagesResult.value;
-        m_swapChainImages.clear();
         m_swapChainImages.reserve(images.size());
         for (const auto &image : images)
         {
             m_swapChainImages.push_back(image);
         }
 
-        // サイズとフォーマットを保存
+        // 作成したスワップチェーンのサイズを保存
         m_width = extent.width;
         m_height = extent.height;
-        m_format = FromVkFormat(m_vkFormat);
+
+        // 構築時に寸法を省いた場合は、作成した寸法を以後の要求に使う。
+        if (m_requestedWidth == 0 || m_requestedHeight == 0)
+        {
+            m_requestedWidth = extent.width;
+            m_requestedHeight = extent.height;
+        }
+        return true;
     }
 
     // イメージビューの作成
@@ -653,8 +878,9 @@ namespace NorvesLib::RHI::Vulkan
     // スワップチェーンのクリーンアップ
     void VulkanSwapChain::CleanupSwapChain()
     {
-        // バックバッファテクスチャをクリア
+        // 作り直しが保留になった場合も、破棄した画像をバックバッファの数に含めない。
         m_backBufferTextures.clear();
+        m_swapChainImages.clear();
         m_bPresentationDirty = false;
 
         // 画像ごとの描画の完了のセマフォを破棄（呼び出し側の WaitIdle で present の待ちも終わっている）
@@ -681,39 +907,43 @@ namespace NorvesLib::RHI::Vulkan
         {
             throw std::runtime_error("サーフェスフォーマットの取得に失敗しました");
         }
-        auto &availableFormats = formatsResult.value;
+        const auto &availableFormats = formatsResult.value;
 
-        const auto isAccepted = [](const vk::SurfaceFormatKHR &format)
+        // 選んだ添字で元の組を取り出せるよう、未知の形式や色空間も列挙順に残す。
+        VariableArray<PresentationSurfaceCandidate> candidates;
+        candidates.reserve(availableFormats.size());
+        for (const auto &surface : availableFormats)
         {
-            if (format.colorSpace != vk::ColorSpaceKHR::eSrgbNonlinear)
-            {
-                return false;
-            }
-            return format.format == vk::Format::eR8G8B8A8Unorm ||
-                   format.format == vk::Format::eR8G8B8A8Srgb ||
-                   format.format == vk::Format::eB8G8R8A8Unorm ||
-                   format.format == vk::Format::eB8G8R8A8Srgb;
-        };
-
-        // SDRではSRGB surfaceを優先し、UNORMはshader OETF経路へ明示的に落とす。
-        const vk::Format preferredFormats[] = {
-            vk::Format::eB8G8R8A8Srgb,
-            vk::Format::eR8G8B8A8Srgb,
-            vk::Format::eB8G8R8A8Unorm,
-            vk::Format::eR8G8B8A8Unorm};
-        for (const vk::Format preferredFormat : preferredFormats)
-        {
-            for (const auto &availableFormat : availableFormats)
-            {
-                if (isAccepted(availableFormat) && availableFormat.format == preferredFormat)
-                {
-                    return availableFormat;
-                }
-            }
+            candidates.push_back(MakeSurfaceCandidate(FromVkFormatFromTable(surface.format), surface.colorSpace));
         }
 
-        // Surface color-space / transferを無視した暗黙fallbackは禁止。
-        throw std::runtime_error("Unsupported presentation surface format/color-space/transfer");
+        const uint32_t index = RHI::Detail::ChoosePresentationSurface(
+            candidates.data(), static_cast<uint32_t>(candidates.size()), m_desc.hdrMode);
+        if (index == kNoPresentationSurface)
+        {
+            throw std::runtime_error("対応する提示面の形式・色空間・伝達関数の組み合わせがありません");
+        }
+
+        const auto &selected = availableFormats[index];
+#if NORVES_ENABLE_LOGGING
+        if (m_desc.hdrMode != HdrMode::Off)
+        {
+            const char *requested = HdrModeName(m_desc.hdrMode);
+            const char *format = string_VkFormat(static_cast<VkFormat>(selected.format));
+            const char *colorSpace = string_VkColorSpaceKHR(static_cast<VkColorSpaceKHR>(selected.colorSpace));
+            if (DescribePresentationSurface(candidates[index].SurfaceFormat).bHdr)
+            {
+                NORVES_LOG_INFO("VulkanSwapChain", "HDR を選択しました（希望=%s 形式=%s 色空間=%s）",
+                                requested, format, colorSpace);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("VulkanSwapChain", "希望する HDR を利用できないため SDR を選択しました（希望=%s 形式=%s 色空間=%s）",
+                                   requested, format, colorSpace);
+            }
+        }
+#endif
+        return selected;
     }
 
     // プレゼントモードの選択
@@ -725,32 +955,32 @@ namespace NorvesLib::RHI::Vulkan
         {
             throw std::runtime_error("プレゼントモードの取得に失敗しました");
         }
-        auto &availablePresentModes = presentModesResult.value;
 
-        // VSync設定に基づいてプレゼントモードを選択
-        if (!m_desc.vsync)
+        VariableArray<PresentMode> availableModes;
+        availableModes.reserve(presentModesResult.value.size());
+        for (const auto vkMode : presentModesResult.value)
         {
-            // VSync無効 - メールボックスモードを優先（ティアリングなし、低遅延）
-            for (const auto &availablePresentMode : availablePresentModes)
+            PresentMode mode;
+            if (TryFromVkPresentMode(vkMode, mode))
             {
-                if (availablePresentMode == vk::PresentModeKHR::eMailbox)
-                {
-                    return availablePresentMode;
-                }
-            }
-
-            // メールボックスモードがなければ即時モード（ティアリングあり、最低遅延）
-            for (const auto &availablePresentMode : availablePresentModes)
-            {
-                if (availablePresentMode == vk::PresentModeKHR::eImmediate)
-                {
-                    return availablePresentMode;
-                }
+                availableModes.push_back(mode);
             }
         }
 
-        // VSyncが有効か、他のモードが利用できない場合はFIFOモード（Vブランク同期）
-        return vk::PresentModeKHR::eFifo;
+        return ToVkPresentMode(RHI::Detail::SelectPresentMode(
+            availableModes.data(), static_cast<uint32_t>(availableModes.size()), m_desc.vsync));
+    }
+
+    bool VulkanSwapChain::IsSurfaceExtentZero()
+    {
+        auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
+        if (capabilitiesResult.result != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("サーフェスケーパビリティの取得に失敗しました");
+        }
+
+        const vk::Extent2D extent = capabilitiesResult.value.currentExtent;
+        return extent.width != UINT32_MAX && (extent.width == 0 || extent.height == 0);
     }
 
     // スワップチェーンの範囲の選択
@@ -770,10 +1000,8 @@ namespace NorvesLib::RHI::Vulkan
         }
         else
         {
-            // ウィンドウサイズから適切な範囲を設定
-            vk::Extent2D actualExtent = {
-                static_cast<uint32_t>(m_width),
-                static_cast<uint32_t>(m_height)};
+            // サーフェスが寸法を指定しない場合は、最後に要求された寸法を使う。
+            vk::Extent2D actualExtent = {m_requestedWidth, m_requestedHeight};
 
             // 最小・最大の制約内に収める
             actualExtent.width = std::clamp(actualExtent.width,
@@ -808,22 +1036,24 @@ namespace NorvesLib::RHI::Vulkan
         return imageCount;
     }
 
-    // vk::FormatからRHIのFormatに変換
-    Format VulkanSwapChain::FromVkFormat(vk::Format format) const
+    PresentationSurfaceCandidate VulkanSwapChain::MakeSurfaceCandidate(Format format, vk::ColorSpaceKHR colorSpace) const
     {
-        switch (format)
+        if (colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
         {
-        case vk::Format::eR8G8B8A8Unorm:
-            return Format::R8G8B8A8_UNORM;
-        case vk::Format::eR8G8B8A8Srgb:
-            return Format::R8G8B8A8_SRGB;
-        case vk::Format::eB8G8R8A8Unorm:
-            return Format::B8G8R8A8_UNORM;
-        case vk::Format::eB8G8R8A8Srgb:
-            return Format::B8G8R8A8_SRGB;
-        default:
-            return Format::UNKNOWN;
+            return {format, PresentationColorSpace::Rec709D65, PresentationTransfer::SRGB};
         }
+        if (m_bSwapchainColorSpaceExtension)
+        {
+            if (colorSpace == vk::ColorSpaceKHR::eExtendedSrgbLinearEXT)
+            {
+                return {format, PresentationColorSpace::Rec709D65, PresentationTransfer::Linear};
+            }
+            if (colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT)
+            {
+                return {format, PresentationColorSpace::Rec2020D65, PresentationTransfer::PQ};
+            }
+        }
+        return {format, PresentationColorSpace::Unknown, PresentationTransfer::Unknown};
     }
 
 } // namespace NorvesLib::RHI::Vulkan

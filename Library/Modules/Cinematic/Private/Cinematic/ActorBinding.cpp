@@ -85,6 +85,19 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
+    void ActorBinding::RestoreBorrowed(ICutsceneHost& host)
+    {
+        for (Entry& entry : m_Entries)
+        {
+            if (!entry.CheckBorrowedActor(host))
+            {
+                continue;
+            }
+
+            host.RestoreActorState(entry.Handle, entry.Saved, CutsceneRestoreMask::Transform | CutsceneRestoreMask::Visibility);
+        }
+    }
+
     void ActorBinding::ReturnAll(ICutsceneHost& host, CutsceneEndReason reason)
     {
         for (Entry& entry : m_Entries)

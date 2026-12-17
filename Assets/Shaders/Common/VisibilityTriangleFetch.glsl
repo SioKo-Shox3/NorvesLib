@@ -7,6 +7,8 @@
 // 記録の頂点・インデックスのアドレス（デバイスアドレス）から読むので、BufferDeviceAddress が無い装置では
 // 記録のアドレスが 0 になり、どの関数も false を返す。
 //
+// VisLoadTriangleExtras は位置と同じ頂点番号で 3 頂点の拡張を読む。
+// 取り込む側が記録と並列のアドレス表を宣言し、該当する記録の拡張頂点のアドレスを渡す。
 // 位置はローカル空間のまま返す。ワールド空間にする変換（インスタンスの表）は取り込む側が持つ。
 // ========================================
 
@@ -29,6 +31,11 @@ struct VisVertex
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VisVertexArray
 {
     VisVertex vertices[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer VisVertexExtraArray
+{
+    uvec4 extras[];
 };
 
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VisIndexWords
@@ -85,6 +92,43 @@ bool VisLoadTrianglePositions(VisibilityDrawRecord record, uint triangleIndex, o
                                 vertices.vertices[vertexIndex].pz);
     }
     return true;
+}
+
+// 拡張頂点・頂点・インデックスのいずれかのアドレスが無ければ false（rawExtras は 0）。
+bool VisLoadTriangleExtras(VisibilityDrawRecord record, uvec2 extraAddress, uint triangleIndex, out uvec4 rawExtras[3])
+{
+    rawExtras[0] = uvec4(0u);
+    rawExtras[1] = uvec4(0u);
+    rawExtras[2] = uvec4(0u);
+    if ((extraAddress.x | extraAddress.y) == 0u || !VisRecordHasAddresses(record))
+    {
+        return false;
+    }
+
+    VisIndexWords indices = VisIndexWords(VisRecordIndexAddress(record));
+    VisVertexExtraArray vertices = VisVertexExtraArray(extraAddress);
+    for (uint k = 0u; k < 3u; ++k)
+    {
+        const uint vertexIndex = VisLoadTriangleVertexIndex(record, indices, triangleIndex, k);
+        rawExtras[k] = vertices.extras[vertexIndex];
+    }
+    return true;
+}
+
+// MeshVertexExtra の 16 バイトをリトルエンディアンで展開する。
+vec4 VisUnpackExtraTangent(uvec4 raw)
+{
+    return vec4(unpackHalf2x16(raw.x), unpackHalf2x16(raw.y));
+}
+
+vec4 VisUnpackExtraColor0(uvec4 raw)
+{
+    return unpackUnorm4x8(raw.z);
+}
+
+vec2 VisUnpackExtraTexCoord1(uvec4 raw)
+{
+    return unpackHalf2x16(raw.w);
 }
 
 #endif // NORVES_VISIBILITY_TRIANGLE_FETCH_GLSL

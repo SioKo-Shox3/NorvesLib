@@ -3,6 +3,7 @@
 #include "Engine/ApplicationProcessor.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#include "Debug/ChromeTraceWriter.h"
 #include "Diagnostics/BuildInfo.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
@@ -17,6 +18,13 @@
 #include "Platform/PlatformConsole.h"
 #include "Platform/PlatformDialog.h"
 #include "Container/Containers.h"
+
+#if NORVES_ENABLE_STATS
+#include <algorithm>
+#endif
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
 
 namespace
 {
@@ -64,7 +72,53 @@ namespace
     {
         bool bEnableTrace = false;
         NorvesLib::Core::Container::String TraceFilePath = TEXT("NorvesLib.trace.csv");
+        // タイムライン(CPU の区間のリング)へ書くか(--perf-timeline=off で止めて重さを比べる)
+        bool bTimelineEnabled = true;
+        // 終了時に直近の範囲を Chrome trace へ書くか(--perf-trace=<path>[:秒数])
+        bool bWritePerfTrace = false;
+        NorvesLib::Core::Container::String PerfTracePath;
+        double PerfTraceSeconds = 10.0;
     };
+
+    constexpr double DefaultPerfTraceSeconds = 10.0;
+    constexpr const TCHAR* DefaultPerfTracePath = TEXT("NorvesLib.perf.json");
+
+    // --perf-trace の値をパスと秒数に分ける。最後の ':' の後ろが正の数のときだけ秒数とみなし、
+    // ドライブの ':'(C:\ など)しか無いときと、後ろが数でないときは全体をパスにする
+    void ParsePerfTraceValue(const NorvesLib::Core::Container::String& value, TraceLaunchOptions& options)
+    {
+        options.bWritePerfTrace = true;
+        options.PerfTracePath = value;
+        options.PerfTraceSeconds = DefaultPerfTraceSeconds;
+
+        size_t colon = NorvesLib::Core::Container::String::npos;
+        for (size_t index = value.size(); index-- > 0u;)
+        {
+            if (value[index] == TEXT(':'))
+            {
+                colon = index;
+                break;
+            }
+        }
+
+        const bool bDriveColon = colon == 1u && std::isalpha(static_cast<unsigned char>(value[0])) != 0;
+        if (colon != NorvesLib::Core::Container::String::npos && !bDriveColon && colon + 1u < value.size())
+        {
+            const TCHAR* secondsText = value.c_str() + colon + 1u;
+            TCHAR* parseEnd = nullptr;
+            const double seconds = std::strtod(secondsText, &parseEnd);
+            if (parseEnd != secondsText && parseEnd != nullptr && *parseEnd == TEXT('\0') && std::isfinite(seconds) && seconds > 0.0)
+            {
+                options.PerfTraceSeconds = seconds;
+                options.PerfTracePath = value.substr(0, colon);
+            }
+        }
+
+        if (options.PerfTracePath.empty())
+        {
+            options.PerfTracePath = DefaultPerfTracePath;
+        }
+    }
 
     TraceLaunchOptions ParseTraceLaunchOptions(const NorvesLib::Core::Boot::BootConfig& config)
     {
@@ -95,6 +149,33 @@ namespace
                 options.bEnableTrace = true;
                 options.TraceFilePath = args[++i];
             }
+            else if (arg == TEXT("--perf-trace"))
+            {
+                ParsePerfTraceValue(NorvesLib::Core::Container::String{}, options);
+            }
+            else if (StartsWithStr(arg, TEXT("--perf-trace=")))
+            {
+                const size_t prefixLen = NorvesLib::Core::Container::String(TEXT("--perf-trace=")).size();
+                ParsePerfTraceValue(NorvesLib::Core::Container::String(arg.c_str() + prefixLen), options);
+            }
+            else if (StartsWithStr(arg, TEXT("--perf-timeline=")))
+            {
+                const size_t prefixLen = NorvesLib::Core::Container::String(TEXT("--perf-timeline=")).size();
+                const NorvesLib::Core::Container::String value(arg.c_str() + prefixLen);
+                if (value == TEXT("off"))
+                {
+                    options.bTimelineEnabled = false;
+                }
+                else if (value == TEXT("on"))
+                {
+                    options.bTimelineEnabled = true;
+                }
+                else
+                {
+                    NORVES_LOG_WARNING("Trace", "--perf-timeline の値 '%s' は分かりません(on か off)。タイムラインは%sのままにします",
+                                       value.c_str(), options.bTimelineEnabled ? "有効" : "無効");
+                }
+            }
         }
 
         if (options.TraceFilePath.empty())
@@ -103,6 +184,36 @@ namespace
         }
 
         return options;
+    }
+
+    // 終了時に、直近の範囲のタイムラインを Chrome trace へ書く(--perf-trace)
+    void WritePerfTraceOnExit(const TraceLaunchOptions& options)
+    {
+        if (!options.bWritePerfTrace)
+        {
+            return;
+        }
+
+        const NorvesLib::Debug::FrameTimeline& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
+        if (!timeline.IsEnabled())
+        {
+            NORVES_LOG_WARNING("Trace", "--perf-timeline=off なので --perf-trace の書き出しをしません: %s", options.PerfTracePath.c_str());
+            return;
+        }
+
+        NorvesLib::Core::Container::String error;
+        uint64_t eventCount = 0;
+        if (NorvesLib::Debug::ChromeTraceWriter::ExportRecent(timeline, NorvesLib::Debug::FrameTimelineRange::LastSeconds(options.PerfTraceSeconds),
+                                                              options.PerfTracePath, &error, &eventCount))
+        {
+            NORVES_LOG_INFO("Trace", "Chrome trace を書き出しました: %s(直近 %.3f 秒、区間 %llu 件)", options.PerfTracePath.c_str(),
+                            std::min(options.PerfTraceSeconds, NorvesLib::Debug::FrameTimelineMaxRetentionSeconds),
+                            static_cast<unsigned long long>(eventCount));
+        }
+        else
+        {
+            NORVES_LOG_WARNING("Trace", "Chrome trace を書き出せませんでした: %s", error.c_str());
+        }
     }
 #endif
 
@@ -471,6 +582,17 @@ namespace NorvesLib::Core::Boot
 
 #if NORVES_ENABLE_STATS
             TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
+            Debug::FrameTimeline& timeline = Debug::StatsManager::Get().GetFrameTimeline();
+            if (traceOptions.bWritePerfTrace)
+            {
+                if (traceOptions.PerfTraceSeconds > Debug::FrameTimelineMaxRetentionSeconds)
+                {
+                    NORVES_LOG_WARNING("Trace", "--perf-trace の秒数 %.3f は上限を超えています。直近 %.3f 秒までに切り詰めます",
+                                       traceOptions.PerfTraceSeconds, Debug::FrameTimelineMaxRetentionSeconds);
+                }
+                timeline.SetRetentionSeconds(traceOptions.PerfTraceSeconds);
+            }
+            timeline.SetEnabled(traceOptions.bTimelineEnabled);
             if (traceOptions.bEnableTrace &&
                 !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
             {
@@ -484,6 +606,8 @@ namespace NorvesLib::Core::Boot
             result = RunApplication(config);
 
 #if NORVES_ENABLE_STATS
+            // RenderThread・JobSystem は止まっている(終わったスレッドのリングは中身を残している)
+            WritePerfTraceOnExit(traceOptions);
             Debug::StatsManager::Get().StopTrace();
 #endif
 

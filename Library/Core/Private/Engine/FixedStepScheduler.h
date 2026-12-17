@@ -23,6 +23,9 @@ namespace NorvesLib::Core::Engine
       }
         void BeginRun();
         void EndRun();
+        // 走行中の状態と持ち主のスレッドを保ち、累積の余りだけを 0 にする。
+        // 入力の記録・再生を始めるフレームで、固定ステップを進める前に呼ぶ。
+        void ResetRemainder();
         // 倍率0で有効な0nsになるため、0も余り保持のAdvancedとして受理する。
         FixedStepAdvanceResult Advance(int64_t deltaNanoseconds, bool bAdvanceSimulation);
         uint64_t GetRemainderScaledUnits() const

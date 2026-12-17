@@ -59,6 +59,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             host.ApplyActorFrame(entry.Handle, frame.Actors[entry.Index]);
         }
+        host.OnActorFramesWritten();
         host.ApplyEnv(frame.Env);
         host.ApplyPost(timeline, frame.Post);
         host.ApplySubtitles(timeline, frame.Subtitles);

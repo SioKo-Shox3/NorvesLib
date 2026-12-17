@@ -20,6 +20,7 @@
 #include "Core/Public/Component/MegaGeometryScatterComponent.h"
 #include "Core/Public/Container/Containers.h"
 #include "Core/Public/Container/PointerTypes.h"
+#include "Core/Public/Math/Quaternion.h"
 #include "Core/Public/Math/Vector3.h"
 
 #include <cstdint>
@@ -156,6 +157,9 @@ namespace Game::GameModes
 
     /// 縁がいちばん外側へゆれた所（半径に対する比。これより外にバナナは置かない）
     float SeaOuterEdge();
+
+    /// 床に横たえた個体の回転。長手（ローカル +Y）は (cos(yaw), 0, sin(yaw))、太さ（ローカル +X）は真下を向く
+    NorvesLib::Math::Quaternion MakeBananaRotation(float yaw);
 
     /// メッシュの頂点から、配置に使う形を作る
     void BuildBananaShape(const NorvesLib::Core::Asset::CookedMeshData &mesh, BananaShape &outShape);
