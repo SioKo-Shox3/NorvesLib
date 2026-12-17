@@ -10126,7 +10126,7 @@
 - notes: ロードマップ 3343〜3349 行（(1) 深度・法線、(2) 書き出し器）と完了条件 3435〜3437 行。ロードマップが新しく作るとした `ExportAovPass` と `FrameCaptureSourceKind` の LinearDepth・ViewNormal は作らない: 10-02 の後に `GBufferAovPass`（GBufferDebugPass.h:105、`Assets/Shaders/gbuffer_aov.frag`）が入り、深度（前方向への距離 m）とワールドの法線を浮動小数で同じフレームから読み出している（`--capture-aov`）ので、足りないのは書き出しの形式と変換だけ。選定課題 G18-S11（深度の既定）は z の深度を既定にし `depth_dist` も出す、PNG の写像の既定は DogGame の既存の深度（`art/renderer/lib.py` の save_depth と同じ対数・近い = 白・z_near 0.8・z_far 400）に合わせる。ComfyUI が 16bit のグレーを期待どおり読むかは未確認なので 8bit も出す。薄い葉を潰す `_soft` の後処理はエンジンへ入れない。`MultiViewCapture`・`GameApplicationHandler.cpp`・`ApplicationProcessor.cpp` は共有のファイルなので差分を小さくする。危険地帯（capture）なので評価者を通す。試験を足す理由: 写像の式・法線の座標系の取り違えは画像が「それらしく」見えるので撮影では気づけず、ControlNet の入力として黙って効く。
 
 ## G19-GR106-PIPELINE-CACHE: VkPipelineCache を検査つきでディスクへ保存・読み込みし、起動のロード中にパイプラインを先に作る（ウォームアップ）
-- status: done
+- status: doing
 - after: G19-GR110-RUNTIME-PATHS
 - gr: GR106
 - done-when: (1) `ProceduralMeshGpuStore::RegisterMesh` で、新しい行を `m_Meshes` に入れた後から `return true` までに、例外を出しうる処理(成功ログ・文字列の生成・確保)を行わない。成功ログは挿入より前に出す。これで拡張頂点つきの登録でも、成功ログで例外が出たときは新しい行が表に入らず、既にある行がそのまま残る。`MeshResources::Register(MeshDataHandle, const MeshCreateInfo&)` の呼び出し元から見ると、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。(2) `cmake --build build --config Debug --target Game -- /m:1` が通る。試験は作らない・回さない。
