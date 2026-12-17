@@ -17241,3 +17241,93 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
 - Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
+
+- U9 プレイヤーに編集の結果を差し替える口を足す: 着地(直し 0 回)
+- U10 編集モデルに道具が使う読み出しと一括の編集を足す: 着地(直し 0 回)
+- U3 編集の道具の骨組み(共有のモデル・窓とツールバー・各パネルの空の実装・アクターの論理名の一覧): 着地(直し 0 回)
+- U11 編集の道具のサブルーチン(読み込み・原子的な保存・ホットリロード・再生ヘッド・Seek・閉じたらアクターを戻す): 着地(直し 0 回)
+- U5 タイムラインのパネル(トラックの木・ルーラー・レーン・再生ヘッドのスクラブ・ズームとパン): 着地(直し 0 回)
+- U6 インスペクタと event・診断の一覧、アニメのクリップの編集: 着地(直し 0 回)
+- U4 起動引数 --cutscene-edit と CinematicShowcase からの積み込み: 着地(直し 0 回)
+- U12 タイムラインのキー(ひし形・選択・ドラッグの移動・Delete): 着地(直し 0 回)
+- U7 自由なカメラと「カメラ越しに見る」、カメラとアクターのキーの取り込み、入力の止め: 着地(直し 1 回)
+- U8 手動の確かめの表と、タスクの verify(ImGui の ON と OFF の構成の Game のビルド): 着地(直し 1 回)
+## G14-GR67-EDITOR-UI カットシーンの編集の道具（2026-12-13、run 20261213-035448 の反復 2、完了）
+- Done: ImGui のカットシーンの編集の道具を足した（cb80b15b1〜74cb92a73）。`Game/Cutscene/CutsceneEditor*.{h,cpp}`（Config・State・View・SubRoutine・TimelinePanel・InspectorPanel・Viewport）は `NORVES_CUTSCENE_EDITOR`（`NORVES_ENABLE_IMGUI` かつ開発ビルド）で囲み、OFF では空の TU。`--cutscene-edit=<path>`（`--imgui` と併用）で CinematicShowcase の場面に編集のサブルーチンを `RequestPushSubRoutine` する。ツールバー（再生・一時停止・±1 フレーム・ループの範囲・フレーム／秒／tick の入力・スナップ・保存・再読込・カメラ越しに見る）、トラックの木（有効・ロック・ソロ）、`ImDrawList` のルーラー・レーン・ひし形のキー（選択・ドラッグの移動・Delete・スクラブ・Ctrl+ホイールのズーム・中ボタンのパン）、インスペクタ（値・補間・イージング・Bezier のハンドル・クリップの clipStart／clipEnd／rate）、event と診断の一覧。スクラブは OnImGui が共有の State に書き、SubRoutine の Tick が `CutscenePlayer::Seek` で反映する。カメラのキーは Director の一番上に積んだ自由な視点から位置・姿勢・焦点距離・絞り・ピント・EV100 を、アクターのキーは `GetWorldTransform` から書く。保存は `WriteFileAtomic`（`.bak` 1 世代）で canonical の JSON、外部の編集は `TextAssetReloadTracker` で検知し未保存なら取り込まない。閉じたら Abort でアクターを開始前に戻す。ImGui が入力を取っている間はカメラの操作を止める。Library 側は `CutscenePlayer::ReplaceTimeline` と `TimelineEditModel` の読み出し・一括のキーの追加を足した。手動の確かめの表は `Docs/Cinematic/CutsceneEditorChecklist.md`。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。Debug の Game は `build\Game\Debug\Game.exe`、`NORVES_ENABLE_IMGUI=OFF` の構成（`build-noimgui`）の Game は `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも `error` の行 0 件。merge-base（a50e2be47）からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: アクターの選択はピッキングでなく、ホストの論理名の一覧から選ぶ（`PickingController` に選択を読み出す口が無い）。
+- 既知の限界: トラックの有効・ロック・ソロは道具の中だけの状態で、保存しない。スクラブの反映は 1 フレーム遅れる。
+- 既知の限界: 編集でアクターの一覧か requires が変わると、差し替えではなく Abort → Play で借り直す（その瞬間アクターが一度開始前の姿勢へ戻る）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json`（CinematicShowcase の basic）。始める前に元の JSON を控える。表の順に、スクラブでアクターとカメラが追従するか、取り込んだカメラのキーを再生して同じ絵になるか、外部の編集で未保存の内容が上書きされないか、閉じた後にアクターが戻るか、日本語のラベルが化けないか、ImGui の操作中にカメラが動かないかを見る。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却・入力の二重の反応）。評価の差分の起点は a50e2be47。
+- U13 差し替えのときに借りたアクターを借用前の値へ戻してから反映する: 着地(直し 0 回)
+- U14 編集モデルにショットの追跡を外してキーを書く操作を足す: 着地(直し 0 回)
+- U15 保存の前に外部の変更を照合し、保存の後に監視をそろえる: 着地(直し 0 回)
+- U16 カメラとアクターの取り込みの直し(時刻の決め方・ショットの選び方・追跡の確認・ロック・生成するアクター): 着地(直し 0 回)
+- U17 Ctrl の判定を左右のキーで行い、ロックしたらそのトラックの選択を外す: 着地(直し 0 回)
+- U18 インスペクタのロックとクリップの長さと補間の名前を直す: 着地(直し 0 回)
+- U19 手動の確かめの表を直し、ON の Game のビルドを確かめる: 着地(直し 0 回)
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-13、run 20261213-035448 の反復 3、完了）
+- Done: 評価者の指摘 8 件と軽微 2 件を直した（df54b837a〜30cbd1546）。
+- Done: 有効・ソロを外したトラックや、最後のキーを消したチャンネルの効果が残らないよう、`CutscenePlayer::ReplaceTimeline` が反映の前に、借りているアクターの位置・回転・表示を借用前の値へ戻す（`ActorBinding::RestoreBorrowed`）。
+- Done: Ctrl + クリック・Ctrl + ホイール・Ctrl + Z / Y は道具の側で左右の Ctrl を見る（`Game/Cutscene/CutsceneEditorImGuiInput.h`）。Ctrl + ホイールの間はホイールの持ち主を取り、表を縦にスクロールさせない。
+- Done: ロックを入れたらそのトラックのキーの選択を外し、インスペクタの値・補間・削除・クリップの欄と、カメラ・アクターの取り込みも止める。
+- Done: カメラの取り込みは、書く時刻を先にスナップで決め、再生と同じ閉区間でショットを選ぶ（終端の 192000 tick でも書ける）。注視先かピントの追跡があるショットでは確認の小窓を出し、「追跡を外して書く」は追跡の解除とキーを 1 回の編集にする（`TimelineEditModel::AddShotKeysReleasingTracking`）。
+- Done: 保存は、文書が基にしているファイルの中身を覚え、保存の直前に読み直して違えば（読めなくても）止める。保存の後は監視を今の中身にそろえる。64 KiB を超えるファイルは自前の読み直しで同じ照合をする。
+- Done: カットシーンが生成するアクター（`source: spawn`）は「カメラとアクター」で「 (生成)」と出し、置き直しもキーの取り込みもさせない。インスペクタのクリップの長さはレーンと同じ終端（`clip.End`）から出し、素材の再生時間は別の行にした。補間の名前を日本語にした。
+- Done: 手動の確かめの表の 21 を確かめられる内容に替え、22〜26（ロック・ショットの終端・追跡の確認・保存の止まり方・Ctrl）と既知の制限 2 行を足した。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。ImGui を有効にした Debug の `build\Game\Debug\Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも ` error ` の行 0 件。180868bfd からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: 確認の小窓を開いている間に再生ヘッドが別のショットへ動くと、書かずに「書き込み先が変わりました」と出る。
+- 既知の限界: トラックを足すと、道具の中だけの有効・ロック・ソロの状態が全トラックで初期値に戻る（`BuildPreview` がトラックの数の違いで作り直す）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 7（0 tick で `hero_visible` の「有効」を外すと表示が戻る）、8・9・26（Ctrl）、22〜25。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却）。評価の差分の起点は 180868bfd。
+- Notes: 要起票: ImGui のモジュール（`Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` のキーの受け口）が左右の修飾キーしか送らず `ImGuiMod_Ctrl`・`ImGuiMod_Shift`・`ImGuiMod_Alt` を送らないので、同梱の ImGui 1.92.8 では `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` が常に false になる（`imgui.cpp` の 10764〜10795 行）。ImGui を使うほかの画面でも Ctrl のショートカットや Ctrl + ホイールが効かない。
+- U20 編集中の印と外部更新の取り込みの保留、トラックの設定の保持: 着地(直し 0 回)
+- U23 「キー: 現在のカメラ」の書き込み先を再生と同じ順で探す: 着地(直し 0 回)
+- U21 インスペクタの編集中の印・ベジェのハンドルの出し分け・クリップの終端: 着地(直し 0 回)
+- U22 タイムラインのキーを押している間の印とクリップの帯の終端: 着地(直し 0 回)
+- U24 手動の確かめの表に今回の 5 件を足し、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し 2 回目（2026-12-14、run 20261214-094007 の反復 1、完了）
+- Done: インスペクタの値・ベジェのハンドル・クリップの範囲をドラッグか直接入力している間と、タイムラインのキーを押してから離すまでの間は、共有の状態の `bEditInProgress` を立てる。その間はファイルの監視を止め、確定か取り消しの後の最初の Tick で監視を `Reset` して、間隔を待たずにディスクの内容と照合し直す。確定していれば未保存の編集として残って外部の変更の警告が出て、取り消していれば外部の内容を読み込む。
+- Done: ベジェのハンドルの「入り」は同じチャンネルの直前のキーの補間がベジェのとき、「出」は選んだキーの補間がベジェのときだけ出す（区間の評価と同じ組。左のキーの `TangentOut` と右のキーの `TangentIn`）。
+- Done: 「キー: 現在のカメラ」は、カメラのトラックを明示して選んでいないとき、文書のトラックを先頭からたどり、プレビューに含まれる（無効・ソロで外れたものを除く）カメラのトラックのうち再生ヘッドの tick にショットを持つ最初のものへ書く。番号は文書のトラックの番号。プレビューに含めるかの判定は `IsCutsceneEditorTrackPreviewed`（`CutsceneEditorState.h`）にまとめ、`BuildPreview` と共有する。
+- Done: アニメのクリップの帯とインスペクタの「終端」「配置の長さ」は `clip.End` をそのまま使う（明示した `end: 0` は 0 tick の配置）。
+- Done: トラックの数が変わっても `TrackFlags` を全部初期化せず、長さだけを合わせる（再読込でも保つ）。前の節の既知の限界「トラックを足すと有効・ロック・ソロが全トラックで初期値に戻る」は解消した。
+- Done: 手動の確かめの表に 27〜32（ドラッグ中・直接入力中の外部保存、ハンドルの出し分け、カメラのトラックが 2 本、ロックが残る、明示した end の 0）を足した。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe` までリンクし、どちらも `error:` の行 0 件。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認で、同じ中身を `test -f` で確かめて exit=0。a987254fe からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: この PC はディスクの空きが約 1 GB まで減っていたため、全単位の着地の後、このタスクの単位の作業ツリー（`.slots/NorvesLib-9-u1`〜`-u3`）のビルドの生成物（`build/`）を消して、ImGui を切った構成の全体のビルドの場所を空けた。`build-noimgui/` はリポジトリのローカルの除外設定（`.git/info/exclude`）に足した（コミットされない）。
+
+## G14-GR67-EDITOR-UI 評価が成立しなかった完了の取り直し（2026-12-15、run 20261215-080021 の反復 1、完了）
+- Done: 実装は足していない。前の実行（run 20261214-094007）は全単位の着地と verify の後に Claude の利用枠の上限（429）で終わり、評価が行われなかったため、ランナーが `status` を `doing` に戻していた。前の verify の時点（8ab2c7ecd）から HEAD（d57294684）までの差分は `TASKS.md` と `PROGRESS.md` だけで、コードは同じ。
+- 確かめ: この実行枠で `units.mjs verify` を回し直し、verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head d5729468・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（350 段）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（初回の全体ビルド 936 段）までリンクし、どちらも `error:` の行 0 件。OFF の構成の `CMakeCache.txt` は `NORVES_ENABLE_IMGUI:BOOL=OFF`。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: 前の節と同じ（`Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る）。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
+- U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)
+- U29 文書を置き換えたとき TrackFlags を種別と名前で新しいトラックへ移す(U26 の入れ直し): 着地(直し 0 回)
+- U30 手動の確かめの表に今回の 2 件を足す(U27 の入れ直し): 着地(直し 0 回)
+- Done: G14-GR67-EDITOR-UI を閉じた。差し戻しの 2 件(「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める・文書を置き換えたときにトラックの有効/ロック/ソロを種別と名前で移す)を U28・U29 で直し、手動の確かめの表に 33・34 を足した(U30)。verify の 3 本(ImGui ありの Debug の Game のビルド・ImGui なしの構成・ImGui なしの Game のビルド)は exit 0 で、両方とも `Game.exe` のリンクまで通った。
+- Next: G14-GR67-EDITOR-CHECK(人が道具を起動して手動の確かめの表を実施する)。
+- Notes: 起動しての確かめは回さない決まりなので、していない。人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 30・33(第 2 ショットを別のカメラのトラックへ移し、スナップをオンにして 96001 tick で取り込むと 2 本目に書かれる)と 34(`crate_move` をロックし、外部で `story_events` を消して保存しても、取り込んだ後にロックが残る)。
+- U31 文書を置き換えたとき、選んでいるトラックの番号を TrackFlags と同じ対応で移す: 着地(直し 0 回)
+- U32 「キー: 現在のカメラ」で、ショットが無いことをロックより先に判定する: 着地(直し 0 回)
+- U33 手動の確かめの表に今回の 2 件を足す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-17、run 20261217-015219 の反復 1、完了）
+- Done: 文書を置き換えたとき（外部の変更の取り込みで `ReloadFrom` が Reloaded を返したときと、再読込の `LoadDocument` が読み込めたとき）、選んでいるトラックの番号 `SelectedTrack` を、有効・ロック・ソロの設定と同じ対応（種別と名前。同じものが複数あれば出てくる順）で新しい添字へ移す。対応先が無ければ選択なし（-1）にする。`CutsceneEditorSubRoutine.cpp` の `RestoreTrackFlagsAndSelection` が、設定の割り当てと同じループで選択の移し先を決める（U31）。
+- Done: `CutsceneEditorViewport::WriteCameraKey` は、ショットが無いこと（`shot < 0`）をロックより先に判定する。書き込み先のトラックが決まっても、スナップ後の tick を含むショットがそのトラックに無ければ、ロック中かどうかに関わらず「再生ヘッドの位置にショットがありません」を出して何も書かない。ショットがあるときのロックの判定と文言は変えていない（U32）。
+- Done: 手動の確かめの表に 35（外部の変更を取り込んだ後も選択が同じトラックに残り、選んでいないカメラへキーが書かれない）と 36（スナップ先にショットが無いときは、ロック中でも「ショットがありません」と出る）を足した（U33）。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head 3f7e2f22・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（948 段。`CutsceneEditorSubRoutine.cpp` と `CutsceneEditorViewport.cpp` をコンパイル）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（936 段）までリンクし、どちらも `error:`・`FAILED` の行は 0 件。`CMakeCache.txt` の `NORVES_ENABLE_IMGUI` は `build` が ON、`build-noimgui` が OFF。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 35（`hero_move` を選んだまま、別のエディタで `main_camera` の直後に `second_camera` を足して保存する。行の強調が `hero_move` に残り、95999 tick の取り込みは 1 本目のカメラに書かれる）と 36（2 本目のカメラのショットの開始を 96001 tick にしてロックし、96001 tick で取り込むと「再生ヘッドの位置にショットがありません」と出る）。
+- Next: ランナーの評価者の反証。その後は G14-GR67-EDITOR-CHECK（人が道具を起動して手動の確かめの表を実施する）。
+- Notes: U32 の単位の作業ツリー（`.slots/NorvesLib-4-u2`）には FreeType のサブモジュールが無く、構成が `Library/CMakeLists.txt:12` で落ちたため、単位ではビルドを確かめられなかった。判定の順を入れ替えるだけの差分なので着地させ、着地の後の verify 1（タスクの作業ツリー・ImGui あり）でコンパイルとリンクを確かめた。U31 は単位の作業ツリーでも ImGui ありの Game のビルドが exit 0。U33 は文書だけでコードに依らないので、U31・U32 と同時に回した。
+
+- G14-GR67-EDITOR-UI 要起票: 手動チェック表の手順28で、インスペクタの「位置」を Ctrl＋クリックしても数値の直接入力に切り替わりません。同じ原因は `G14-GR67-EDITOR-CHECK-P1` に登録済みです。
