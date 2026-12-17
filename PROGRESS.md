@@ -17754,3 +17754,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 QualityManager の本体を足し、GEngine のメンバにする: 着地(直し 0 回)
 - U6 RenderingCoordinator と RenderWorld にティアの適用を足す: 着地(直し 0 回)
 - U8 --quality-tier の起動引数と起動時のティアをつなぐ: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 4(run-id: 20261217-165222)
+- Done: 描画品質のティア(High・Medium・Low)を表のデータで持ち、フレームの境目でパスへ適用する仕組みを入れた。`QualitySettings.h` に `QualityTierSettings`(描画倍率の範囲・動的解像度の欄・影・GI・AO・SSR・Bloom・DOF・MotionBlur・TAA・`ExtraKnobs`)、`Assets/Config/quality_tiers.json` に 3 段の表(High は今の直書きの値。目標の fps・解像度・最低の仕様は null)、`QualityManager`(GEngine のメンバ。表の読み込み、`SetTier` の保留の印、`ExtraKnobs` の登録と未登録のキーの警告)、パスの setter(SSAO の有効・無効、SSR の歩数、Bloom の段数、影の解像度・点光源の影の解像度・シーンの影の距離の上限)、`ApplyQualityTierToSceneView`、`RenderWorld::BeginFrame` での保留の適用(WaitForRender の後。影の解像度・DDGI の作り直しを伴う重い切り替えのときだけ `RunWarmupFrames`)、起動引数 `--quality-tier=high|medium|low`(既定 high。不正な値は起動のエラー)。
+- 表の読み手: 型の違う値は拒否して既定のまま、範囲外はクランプ、欠けたキーは既定、知らないキーと未対応の `schema` は警告、ティアの間の単調性(High ≥ Medium ≥ Low)が崩れたら警告。表を読めないときは既定の表(全段 High の値)で続ける。
+- 方針: RTGI・DDGI・点光源の影の灯数・TAA はティアの「許可」としてパケットを作るときに掛け、シーンが決めた値は書き換えない(High は全部許可で今と同じ)。影の `max_distance` はシーンが距離を指定しないときの距離(CSM・VSM 共通、High 80 m)、シーンが指定した距離には `scene_max_distance_limit` を上限として掛ける(0 は上限なし。High は 0)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Linking CXX executable Game/Debug/Game.exe` の行あり)。試験(QualityTierTableTest を含む)は作らない・回さない決まりで、verify の ctest の行は回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度。表の `render_scale_range`・`dynamic_resolution` はデータだけ入れてある)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で RT を切った見た目(RTGI → DDGI → IBL の順で IBL + SSAO へ落ちる見込み。Low の見た目の成立は GR124 の領域)が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- Notes: ロードマップのリスクにある「`RenderingRoadmap.md` の非ゴール(スケーラビリティと低スペック対応)の解除の記録」は `Docs/Plans/` が管理外なのでここに残す: 2026-12-17、GR107 の着手で、描画品質のティアの切り替えの仕組みを非ゴールから外して実装した。
+- 要起票: `AO.Samples`・`Volumetrics.Steps`(シェーダーの定数)と `LodBias`(`MegaGeometryPass` に setter が無い)は、このタスクの書き換え範囲の外なので表に入れていない。入れるにはシェーダーの定数を押し定数か UBO へ移し、`MegaGeometryPass` に setter を足す項目が要る。
