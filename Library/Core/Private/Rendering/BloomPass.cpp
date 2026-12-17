@@ -437,6 +437,11 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    void BloomPass::SetMipCount(uint32_t mipCount)
+    {
+        m_Settings.MipCount = std::clamp(mipCount, 1u, MaxBloomMipCount);
+    }
+
     void BloomPass::Setup(ViewRenderContext &context)
     {
         ReloadPendingShaders(context);
@@ -469,6 +474,7 @@ namespace NorvesLib::Core::Rendering
 
         const bool bNeedsPrepare =
             bNeedsOutputTexture ||
+            m_MipChainRequestedCount != std::clamp(m_Settings.MipCount, 1u, MaxBloomMipCount) ||
             !m_BloomRenderPass ||
             !m_BloomFramebuffer ||
             !m_BloomPipeline ||
@@ -847,10 +853,7 @@ namespace NorvesLib::Core::Rendering
 
     bool BloomPass::EnsureMipChain(uint32_t width, uint32_t height)
     {
-        const uint32_t requestedCount =
-            m_Settings.MipCount < 1u ? 1u
-                                     : (m_Settings.MipCount > MaxBloomMipCount ? MaxBloomMipCount
-                                                                               : m_Settings.MipCount);
+        const uint32_t requestedCount = std::clamp(m_Settings.MipCount, 1u, MaxBloomMipCount);
 
         if (!m_MipLevels.empty() &&
             m_MipChainWidth == width &&

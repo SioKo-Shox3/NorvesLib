@@ -93,6 +93,18 @@ namespace NorvesLib::Core::Rendering
         // パラメータ調整
         // ========================================
 
+        /**
+         * @brief AO の計算を切り替える。無効時もパスを実行し、遮蔽なしの可視率を出力する。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetAOEnabled(bool bEnabled);
+
+        /**
+         * @brief AO の計算が有効かどうかを返す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        bool IsAOEnabled() const { return m_bAOEnabled; }
+
         void SetRadius(float radius) { m_Settings.Radius = radius; }
         void SetIntensity(float intensity) { m_Settings.Intensity = intensity; }
         const SSAOSettings &GetSettings() const { return m_Settings; }
@@ -132,7 +144,6 @@ namespace NorvesLib::Core::Rendering
                                         const RHI::TexturePtr &depthTexture,
                                         const RHI::TexturePtr &normalTexture,
                                         bool bRegisterLegacyBridge);
-        bool TryEnqueueNativeTransitionPasses(ViewRenderContext &context) const;
         /** @brief 記述子セットを借りる（持ち主の無い文脈では使い回さないセットを作り、パスを手放すまで持つ） */
         RHI::DescriptorSetPtr BorrowDescriptorSet(ViewRenderContext &context,
                                                   const RHI::DescriptorSetLayoutPtr &layout,
@@ -147,6 +158,7 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         SSAOSettings m_Settings;
+        bool m_bAOEnabled = true;
         const GBufferPass *m_GBufferPass = nullptr;
 
         // SSAOパス用リソース

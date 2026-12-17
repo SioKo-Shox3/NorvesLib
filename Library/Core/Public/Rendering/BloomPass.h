@@ -160,6 +160,12 @@ namespace NorvesLib::Core::Rendering
         void SetSoftKnee(float softKnee) { m_Settings.SoftKnee = softKnee; }
 
         /**
+         * @brief 縮小の段数を 1〜MaxBloomMipCount に収め、変更があれば次の描画の準備で各段を作り直す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetMipCount(uint32_t mipCount);
+
+        /**
          * @brief 現在の設定を取得
          * @return ブルーム設定の参照
          */

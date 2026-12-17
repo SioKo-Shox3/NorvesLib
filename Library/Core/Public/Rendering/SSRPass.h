@@ -6,6 +6,7 @@
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+#include <algorithm>
 #include <cstdint>
 
 using namespace NorvesLib::Core::Container;
@@ -92,6 +93,16 @@ namespace NorvesLib::Core::Rendering
          */
         void SetLightingPass(const LightingPass *lightingPass) { m_LightingPass = lightingPass; }
         void SetEnabled(bool bEnabled) { m_Settings.bEnabled = bEnabled; }
+
+        /**
+         * @brief 反射の探索歩数の上限を 1〜256 に収めて設定する。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetMaxSteps(uint32_t maxSteps)
+        {
+            m_Settings.MaxSteps = static_cast<float>(std::clamp(maxSteps, 1u, 256u));
+        }
+
         const SSRSettings &GetSettings() const { return m_Settings; }
         RGResourceHandle GetSceneColorHandle() const { return m_OutputHandle; }
 

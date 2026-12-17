@@ -1059,6 +1059,122 @@ namespace NorvesLib::Core::Rendering
         Shutdown();
     }
 
+    void ShadowMapPass::SetResolution(uint32_t resolution)
+    {
+        resolution = std::clamp(resolution, 256u, 8192u);
+        if (resolution == m_Settings.Resolution)
+        {
+            return;
+        }
+        m_Settings.Resolution = resolution;
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        m_ShadowMapHandle = {};
+        m_ShadowFramebuffers.clear();
+        m_ShadowMapTexture.reset();
+        m_bShadowMapTargetsFailed = false;
+        if (m_FramePlan)
+        {
+            m_FramePlan->bPlanned = false;
+        }
+    }
+
+    void ShadowMapPass::SetPointShadowResolution(uint32_t resolution)
+    {
+        resolution = std::clamp(resolution, 64u, 4096u);
+        if (resolution == m_Settings.PointShadowResolution)
+        {
+            return;
+        }
+        m_Settings.PointShadowResolution = resolution;
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        m_PointShadowCubeHandle = {};
+        m_PointShadowFramebuffers.clear();
+        m_PointShadowCubeTexture.reset();
+        m_bPointShadowResourcesFailed = false;
+    }
+
+    void ShadowMapPass::SetSceneMaxDistanceLimit(float limit)
+    {
+        m_SceneMaxDistanceLimit = std::isfinite(limit) && limit > 0.0f ? limit : 0.0f;
+    }
+
+    namespace
+    {
+        /** @brief 深度配列と全層のフレームバッファを作り、すべて揃ったときだけ渡します。 */
+        bool CreateShadowTargets(RHI::IDevice& device, const RHI::RenderPassPtr& renderPass,
+                                 const RHI::TextureDesc& desc, RHI::TexturePtr& outTexture,
+                                 Container::VariableArray<RHI::FramebufferPtr>& outFramebuffers)
+        {
+            try
+            {
+                RHI::TexturePtr texture = device.CreateTexture(desc);
+                if (!texture)
+                {
+                    return false;
+                }
+
+                RHI::FramebufferDesc fbDesc;
+                fbDesc.renderPass = renderPass;
+                fbDesc.depthStencilTarget = texture;
+                fbDesc.width = desc.Width;
+                fbDesc.height = desc.Height;
+                const uint32_t layerCount = desc.ArraySize * (desc.IsCubemap ? PointShadowFaceCount : 1u);
+                Container::VariableArray<RHI::FramebufferPtr> framebuffers;
+                framebuffers.reserve(layerCount);
+                for (uint32_t layer = 0; layer < layerCount; ++layer)
+                {
+                    fbDesc.depthStencilArrayLayer = layer;
+                    RHI::FramebufferPtr framebuffer = device.CreateFramebuffer(fbDesc);
+                    if (!framebuffer)
+                    {
+                        return false;
+                    }
+                    framebuffers.push_back(std::move(framebuffer));
+                }
+                outTexture = std::move(texture);
+                outFramebuffers = std::move(framebuffers);
+                return true;
+            }
+            catch (...)
+            {
+                // RHI が確保失敗を例外で伝えた場合も、呼び出し元で失敗を記録して影を省く。
+                return false;
+            }
+        }
+    } // namespace
+
+    bool ShadowMapPass::EnsureShadowMapTargets()
+    {
+        if (m_ShadowMapTexture)
+        {
+            return true;
+        }
+        if (m_bShadowMapTargetsFailed || !m_Device || !m_ShadowRenderPass)
+        {
+            return false;
+        }
+
+        RHI::TextureDesc desc = RHI::TextureDesc::DepthStencil(
+            m_Settings.Resolution, m_Settings.Resolution, m_Settings.DepthFormat, "ShadowMap");
+        desc.ArraySize = CSM_CASCADE_COUNT;
+        if (!CreateShadowTargets(*m_Device, m_ShadowRenderPass, desc, m_ShadowMapTexture, m_ShadowFramebuffers))
+        {
+            NORVES_LOG_ERROR("ShadowMapPass", "CSM の深度配列またはフレームバッファを作成できません resolution=%u",
+                             m_Settings.Resolution);
+            m_bShadowMapTargetsFailed = true;
+            return false;
+        }
+        return true;
+    }
+
     bool ShadowMapPass::Initialize(ViewRenderContext &context)
     {
         if (m_bInitialized)
@@ -1126,22 +1242,6 @@ namespace NorvesLib::Core::Rendering
             return failInitialize();
         }
 
-        // ========================================
-        // シャドウマップ深度テクスチャ作成
-        // ========================================
-        RHI::TextureDesc shadowMapDesc = RHI::TextureDesc::DepthStencil(
-            m_Settings.Resolution, m_Settings.Resolution,
-            m_Settings.DepthFormat, "ShadowMap");
-        shadowMapDesc.ArraySize = CSM_CASCADE_COUNT;
-        shadowMapDesc.Dimension = RHI::TextureDimension::Texture2D;
-        m_ShadowMapTexture = m_Device->CreateTexture(shadowMapDesc);
-
-        if (!m_ShadowMapTexture)
-        {
-            NORVES_LOG_ERROR("ShadowMapPass", "Failed to create shadow map texture");
-            return failInitialize();
-        }
-
         RHI::SamplerDesc shadowSamplerDesc;
         shadowSamplerDesc.filterMin = RHI::FilterMode::Linear;
         shadowSamplerDesc.filterMag = RHI::FilterMode::Linear;
@@ -1178,27 +1278,9 @@ namespace NorvesLib::Core::Rendering
             return failInitialize();
         }
 
-        // ========================================
-        // フレームバッファ作成（深度のみ）
-        // ========================================
-        RHI::FramebufferDesc fbDesc;
-        fbDesc.renderPass = m_ShadowRenderPass;
-        fbDesc.depthStencilTarget = m_ShadowMapTexture;
-        fbDesc.width = m_Settings.Resolution;
-        fbDesc.height = m_Settings.Resolution;
-
-        m_ShadowFramebuffers.clear();
-        m_ShadowFramebuffers.reserve(CSM_CASCADE_COUNT);
-        for (uint32_t cascadeIndex = 0; cascadeIndex < CSM_CASCADE_COUNT; ++cascadeIndex)
+        if (!EnsureShadowMapTargets())
         {
-            fbDesc.depthStencilArrayLayer = cascadeIndex;
-            RHI::FramebufferPtr framebuffer = m_Device->CreateFramebuffer(fbDesc);
-            if (!framebuffer)
-            {
-                NORVES_LOG_ERROR("ShadowMapPass", "Failed to create shadow framebuffer for cascade %u", cascadeIndex);
-                return failInitialize();
-            }
-            m_ShadowFramebuffers.push_back(framebuffer);
+            return failInitialize();
         }
 
         // ========================================
@@ -1497,6 +1579,7 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedShadowExtraVertexShader.reset();
         m_SkinnedShadowPipeline.reset();
         m_ShadowFramebuffers.clear();
+        m_bShadowMapTargetsFailed = false;
         m_SkinnedShadowVertexShader.reset();
         m_ShadowPipeline.reset();
         m_ShadowVertexShader.reset();
@@ -1512,7 +1595,6 @@ namespace NorvesLib::Core::Rendering
         m_SkinnedPointShadowPipeline.reset();
         m_PointShadowUniformAllocator.Shutdown();
         ReleasePointShadowAlphaClipResources();
-        m_bPointShadowResourcesReady = false;
         m_bPointShadowResourcesFailed = false;
         m_bLoggedPointShadowAlphaClipFailure = false;
         m_LoggedPointShadowLightCount = 0;
@@ -1527,7 +1609,10 @@ namespace NorvesLib::Core::Rendering
 
     void ShadowMapPass::Setup(ViewRenderContext &context)
     {
-        // シャドウマップは固定解像度のため、リサイズ処理は不要
+        if (m_bInitialized)
+        {
+            EnsureShadowMapTargets();
+        }
     }
 
     void ShadowMapPass::Declare(RenderGraphBuilder &builder)
@@ -1550,9 +1635,8 @@ namespace NorvesLib::Core::Rendering
                 }
             }
         }
-        if (m_bInitialized &&
-            m_ShadowMapTexture &&
-            m_ShadowFramebuffers.size() == CSM_CASCADE_COUNT)
+        // 描画グラフ経由では Setup を通らないため、取り込む前に解像度の変更を反映する。
+        if (m_bInitialized && EnsureShadowMapTargets())
         {
             m_ShadowMapHandle = builder.ImportTexture(m_ShadowMapTexture,
                                                       RHI::ResourceState::DepthWrite,
@@ -1570,7 +1654,7 @@ namespace NorvesLib::Core::Rendering
         // 影を落とす点光源があるフレームだけキューブ配列を公開する（無いフレームは何も描かない）。
         m_PointShadowCubeHandle = {};
         const ViewRenderContext* declareContext = builder.GetContext();
-        if (m_bInitialized &&
+        if (m_bInitialized && m_ShadowMapTexture &&
             declareContext != nullptr &&
             declareContext->SnapshotPointShadows != nullptr &&
             !declareContext->SnapshotPointShadows->IsEmpty() &&
@@ -2456,11 +2540,16 @@ namespace NorvesLib::Core::Rendering
         }
 #endif
         context.ActiveShadowMapSettings = &m_Settings;
-        // シーンが FramePacket で影の到達距離を指定していればそれを、無ければパスの設定を使う（CSM と VSM で同じ値）
-        const float maxShadowDistance =
-            context.SnapshotScene != nullptr && context.SnapshotScene->SunShadow.MaxDistance > 0.0f
-                ? context.SnapshotScene->SunShadow.MaxDistance
-                : m_Settings.MaxShadowDistance;
+        // シーンが指定した距離だけを制限し、CSM と VSM で同じ到達距離を使う。
+        float maxShadowDistance = m_Settings.MaxShadowDistance;
+        if (context.SnapshotScene && context.SnapshotScene->SunShadow.MaxDistance > 0.0f)
+        {
+            maxShadowDistance = context.SnapshotScene->SunShadow.MaxDistance;
+            if (m_SceneMaxDistanceLimit > 0.0f)
+            {
+                maxShadowDistance = std::min(maxShadowDistance, m_SceneMaxDistanceLimit);
+            }
+        }
         CascadedShadowMatrixSettings cascadedSettings =
             MakeDefaultCascadedShadowMatrixSettings();
         cascadedSettings.ShadowMapResolution = m_Settings.Resolution;
@@ -2710,7 +2799,7 @@ namespace NorvesLib::Core::Rendering
 
     bool ShadowMapPass::EnsurePointShadowResources(const ViewRenderContext& context)
     {
-        if (m_bPointShadowResourcesReady)
+        if (m_PointShadowCubeTexture)
         {
             return true;
         }
@@ -2736,6 +2825,26 @@ namespace NorvesLib::Core::Rendering
             return false;
         };
 
+        // 灯ごとに6面（層 = 灯の番号 * 6 + 面）のキューブ配列。CSMと同じ深度形式で描き、
+        // 深度には光源からの線形距離を範囲で割った値を書く。
+        const uint32_t faceResolution = m_Settings.PointShadowResolution;
+        RHI::TextureDesc cubeDesc = RHI::TextureDesc::DepthStencil(
+            faceResolution, faceResolution, m_Settings.DepthFormat, "PointShadowCubeMap");
+        cubeDesc.ArraySize = PointShadowMaxLights;
+        cubeDesc.Dimension = RHI::TextureDimension::Texture2D;
+        cubeDesc.IsCubemap = true;
+        if (!CreateShadowTargets(*m_Device, m_ShadowRenderPass, cubeDesc,
+                                 m_PointShadowCubeTexture, m_PointShadowFramebuffers))
+        {
+            return failPointShadow("cube texture or framebuffer");
+        }
+
+        // 解像度だけが変わったときは、シェーダー、パイプライン、定数の割り当てをそのまま使う。
+        if (m_PointShadowPipeline)
+        {
+            return true;
+        }
+
         m_PointShadowVertexShader =
             context.ShaderMgr->LoadShader("point_shadow.vert", RHI::ShaderStage::Vertex);
         m_SkinnedPointShadowVertexShader =
@@ -2746,38 +2855,6 @@ namespace NorvesLib::Core::Rendering
             !m_PointShadowFragmentShader)
         {
             return failPointShadow("shader");
-        }
-
-        // 灯ごとに6面（層 = 灯の番号 * 6 + 面）のキューブ配列。CSMと同じ深度形式で描き、
-        // 深度には光源からの線形距離を範囲で割った値を書く。
-        const uint32_t faceResolution = m_Settings.PointShadowResolution;
-        RHI::TextureDesc cubeDesc = RHI::TextureDesc::DepthStencil(
-            faceResolution, faceResolution, m_Settings.DepthFormat, "PointShadowCubeMap");
-        cubeDesc.ArraySize = PointShadowMaxLights;
-        cubeDesc.Dimension = RHI::TextureDimension::Texture2D;
-        cubeDesc.IsCubemap = true;
-        m_PointShadowCubeTexture = m_Device->CreateTexture(cubeDesc);
-        if (!m_PointShadowCubeTexture)
-        {
-            return failPointShadow("cube texture");
-        }
-
-        RHI::FramebufferDesc fbDesc;
-        fbDesc.renderPass = m_ShadowRenderPass;
-        fbDesc.depthStencilTarget = m_PointShadowCubeTexture;
-        fbDesc.width = faceResolution;
-        fbDesc.height = faceResolution;
-        m_PointShadowFramebuffers.clear();
-        m_PointShadowFramebuffers.reserve(PointShadowMaxLights * PointShadowFaceCount);
-        for (uint32_t layer = 0; layer < PointShadowMaxLights * PointShadowFaceCount; ++layer)
-        {
-            fbDesc.depthStencilArrayLayer = layer;
-            RHI::FramebufferPtr framebuffer = m_Device->CreateFramebuffer(fbDesc);
-            if (!framebuffer)
-            {
-                return failPointShadow("framebuffer");
-            }
-            m_PointShadowFramebuffers.push_back(framebuffer);
         }
 
         // set=0: 0=面のUBO（頂点・フラグメント）、7=インスタンス、8・9=スキニング
@@ -2920,7 +2997,6 @@ namespace NorvesLib::Core::Rendering
             ReleasePointShadowAlphaClipResources();
         }
 
-        m_bPointShadowResourcesReady = true;
         NORVES_LOG_INFO("ShadowMapPass",
                         "点光源のキューブシャドウを作成: point_shadow_face_resolution=%u "
                         "point_shadow_max_lights=%u",
