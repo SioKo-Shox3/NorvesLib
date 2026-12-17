@@ -675,8 +675,8 @@ namespace Game::GameModes
                         {instance.Path, instance.Version, instance.bSkeletal, instance.MegaMesh,
                          instance.Skeletal.get(), instance.ResolveSkinnedMesh(ctx.WorldRef), instance.LoadMilliseconds});
                 }
-                LogAssetViewerResources(ctx.RenderResourcesRef, "initial", "", 0);
                 data.m_Reloader.Start(ctx, data);
+                LogAssetViewerResources(ctx.RenderResourcesRef, "initial", "", 0);
                 data.m_bReloadStarted = true;
             }
             // 一時停止中も実時間で元のファイルの変更を監視する。

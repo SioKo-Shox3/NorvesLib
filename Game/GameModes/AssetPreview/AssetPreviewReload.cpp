@@ -135,6 +135,7 @@ namespace Game::GameModes
             m_LastPoll = Clock::now();
             C::VariableArray<Core::Asset::FileChangeEvent> baseline;
             m_Watcher.Poll(0.0, baseline);
+            LogWatchReady();
         }
     }
 
@@ -143,6 +144,31 @@ namespace Game::GameModes
         for (const auto& path : source.WatchPaths)
         {
             m_Watcher.AddFile(path);
+        }
+    }
+
+    void AssetPreviewReloader::LogWatchReady()
+    {
+        m_bWatchReadyPending = false;
+        for (size_t i = 0; i < m_Assets.size(); ++i)
+        {
+            auto& asset = m_Assets[i];
+            if (!m_Statuses[i].bEnabled || asset.bWatchReadyLogged)
+            {
+                continue;
+            }
+            const auto content = m_Watcher.QuerySettledContent(asset.Source.SourcePath);
+            if (content.State != Core::Asset::FileSettleState::Settled || !content.bExists)
+            {
+                m_bWatchReadyPending = true;
+                continue;
+            }
+
+            C::StringBuilder line(Keys::WatchReady);
+            AppendField(line, Keys::Path, asset.Source.LogicalPath);
+            AppendField(line, Keys::Source, asset.Source.SourcePath);
+            LOG_INFO("%s", line.ToString().c_str());
+            asset.bWatchReadyLogged = true;
         }
     }
 
@@ -176,6 +202,11 @@ namespace Game::GameModes
             return;
         }
         PollChanges();
+        // 初回の読み取りに失敗した場合、後から基準が取れても変更通知は届かない。
+        if (m_bWatchReadyPending)
+        {
+            LogWatchReady();
+        }
         if (m_Queue.empty())
         {
             return;
@@ -457,6 +488,7 @@ namespace Game::GameModes
         m_Executable.clear();
         m_DisabledReason.clear();
         m_bEnabled = false;
+        m_bWatchReadyPending = false;
         m_SwapCount = 0;
     }
 } // namespace Game::GameModes

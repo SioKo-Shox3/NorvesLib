@@ -72,6 +72,7 @@ namespace Game::GameModes
             String Name;
             NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::WideString> WatchKeys;
             AssetViewerReloadState State;
+            bool bWatchReadyLogged = false;
         };
 
         struct Attempt
@@ -87,6 +88,7 @@ namespace Game::GameModes
         };
 
         void AddWatchPaths(const AssetPreviewReloadSource& source);
+        void LogWatchReady();
         void PollChanges();
         void BeginAttempt();
         void SpawnStep();
@@ -98,6 +100,7 @@ namespace Game::GameModes
         void FinishAttempt(bool bSucceeded);
 
         bool m_bEnabled = false;
+        bool m_bWatchReadyPending = false;
         String m_DisabledReason;
         String m_Executable;
         String m_SessionRoot;

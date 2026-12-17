@@ -28,6 +28,7 @@ namespace Game::GameModes
         inline constexpr char Asset[] = "ASSET_VIEWER_ASSET";
         inline constexpr char Resources[] = "ASSET_VIEWER_RESOURCES";
 
+        inline constexpr char WatchReady[] = "ASSET_VIEWER_WATCH_READY";
         inline constexpr char Reload[] = "ASSET_VIEWER_RELOAD";
         inline constexpr char ReloadFailed[] = "ASSET_VIEWER_RELOAD_FAILED";
         inline constexpr char ReloadOutput[] = "ASSET_VIEWER_RELOAD_OUTPUT";
