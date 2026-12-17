@@ -9016,7 +9016,7 @@
 - notes: 選定課題 G14-S1（動画のデコーダの採否と選定。ロードマップ 4565 行）は推奨に沿って (a) dav1d を採る。推奨の「先に外部の dav1d CLI で 1080p 10bit の速度を測るスパイク」は、当分アプリを起動しない決まりがあるので実装の前には行わず、速度の計測は G14-GR127-VIDEO-CHECK に回す。理由: AV1 は配布の特許の扱いが BSD と AOM の許諾で明快で、Media Foundation の H.264 は配布の扱いが未確認、AV1・HEVC は OS の拡張のコーデック次第（要件のリスク）。`IVideoDecoder` の口があるので、速度が足りなければ Media Foundation の H.264 を別の実装として足す退路が残る（そのときは新しいタスクにする）。(c) 見送りは作者の決定（全部やる）に合わない。依存の追加はロードマップ 2891 行で作者の承認が要るとされるが、作者の決定（選定課題は推奨を採る）で採った。原本と試験のビットストリームの取得はネットワークからのダウンロードで、G12-GR111-ZSTD-CHUNKS の zstd と同じく公式の配布から取り、版と sha256 を記録する。作業の環境で取得が止められたら BLOCKED にして判断役に回す。UNCERTAIN: dav1d の C のソースを MSVC で meson なしに組めるか（`config.h` の項目・テンプレートの 2 回のコンパイル・`stdatomic` の代わり）は upstream の meson.build を読んで確かめる。組めなければ、ビルドの手順を `Docs/ThirdParty/Dav1d.md` に書いて BLOCKED にする。UNCERTAIN: libaom の test vectors の 10bit の小さいファイルの正確な名前と付属の md5 の形式は、取得のときに一覧で確かめる。危険地帯（外部の依存・資産の読み込み）。評価者を通す。
 
 ## G16-GR73-ACOUSTICS-AI-WIRE: 3D の声とリスナーを G13 の遮蔽の適用口へつなぎ(背後の LPF を同じフィルタへ合成)、音の出来事を AI の INoiseSink へ流し、足音の地表を表面の照会へ差し替える
-- status: done
+- status: blocked
 - after: G16-GR73-REVERB-OCCLUSION, G16-GR75-EVENTS, G16-GR75-REAL-INPUTS, G13-GR24-SENSE-MODELS, G13-GR24-PERCEPTION-SERVICE, G13-GR115-SURFACE-REGISTRY, G13-GR115-PHYSICS-SURFACE, G13-GR115-GROUND-CONTACT, G13-GR116-ACOUSTIC-EVALUATOR, G13-GR116-AUDIO-ACOUSTICS
 - gr: GR73, GR75
 - needs-gr: GR08, GR24, GR115, GR116
