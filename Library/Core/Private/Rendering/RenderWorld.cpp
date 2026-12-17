@@ -9,6 +9,7 @@
 #include "Debug/Stats.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameTimeline.h"
+#include <algorithm>
 #include <cmath>
 #endif
 #include "Logging/LogMacros.h"
@@ -138,6 +139,8 @@ namespace NorvesLib::Core::Rendering
         }
 
 #if NORVES_ENABLE_STATS
+        m_HitchDetector.Configure(NorvesLib::Debug::HitchDetectorSettings{});
+        m_StartupSuppressionFrameCount = m_HitchDetector.GetSettings().StartupFrames;
         ResetFrameStats();
 #endif
         m_bInitialized = true;
@@ -151,6 +154,29 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+
+#if NORVES_ENABLE_STATS
+        if (!m_PendingHitches.empty())
+        {
+            CollectCompletedFrameTimings();
+            for (const auto& hitch : m_PendingHitches)
+            {
+                ReportHitch(hitch, m_FrameStatsHistory.FindFrame(hitch.FrameNumber));
+            }
+            m_PendingHitches.clear();
+        }
+        m_HitchDumpWriter.Stop();
+        if (m_bHitchTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bHitchTimingSubscribed = false;
+        }
+        if (m_bPerfTraceTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfTraceTimingSubscribed = false;
+        }
+#endif
 
         LOG_INFO("RenderWorld::Shutdown() - Starting shutdown");
 
@@ -682,8 +708,53 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_ENABLE_STATS
+    void RenderWorld::ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        m_RenderingCoordinator.SetGPUTimingSubscriptionsDisabled(settings.bDisableGPUTimingSubscriptions);
+        if (!m_bHitchTimingSubscribed)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+            m_bHitchTimingSubscribed = true;
+        }
+        if (settings.bPerfTraceRequested && !m_bPerfTraceTimingSubscribed)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+            m_bPerfTraceTimingSubscribed = true;
+        }
+        else if (!settings.bPerfTraceRequested && m_bPerfTraceTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfTraceTimingSubscribed = false;
+        }
+
+        NorvesLib::Debug::HitchDetectorSettings detectorSettings{};
+        const bool bLoaded = NorvesLib::Debug::LoadHitchDetectorSettings(detectorSettings);
+        m_HitchDetector.Configure(detectorSettings);
+        m_StartupSuppressionFrameCount = detectorSettings.StartupFrames;
+
+        const auto& directory = settings.HitchDumpDirectory;
+        if (!directory.empty() && !m_HitchDumpWriter.Start(directory))
+        {
+            NORVES_LOG_WARNING("Stats", "ヒッチの記録の書き出しを開始できません。出力先は %s です。", directory.c_str());
+        }
+        NORVES_LOG_INFO("Stats", "ヒッチの閾値は最大値（中央値 × %g、予算 %g ms × %g、下限 %g ms）。"
+                        "中央値は直近 %u フレーム、起動後の除外は %u フレーム。設定ファイルは%s。"
+                        "購読による GPU 計測は%s。書き出し先は %s。",
+                        detectorSettings.MedianScale, detectorSettings.FrameBudgetMs, detectorSettings.BudgetScale,
+                        detectorSettings.MinimumMs, detectorSettings.WindowFrames, detectorSettings.StartupFrames,
+                        bLoaded ? "読み込み済み" : "未読込（既定値を使用）",
+                        settings.bDisableGPUTimingSubscriptions ? "--no-gpu-timing で停止" : "有効",
+                        m_HitchDumpWriter.IsRunning() ? directory.c_str() : "なし");
+    }
+
     void RenderWorld::ResetFrameStats()
     {
+        m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
         m_UnreadGPUTimings.Clear();
         m_UnreadDroppedGPUFrameCount = 0u;
@@ -710,7 +781,51 @@ namespace NorvesLib::Core::Rendering
 
         CollectCompletedFrameTimings();
 
+        if (const auto* previous = m_FrameStatsHistory.GetNewest(); previous && previous->bFrameMsValid)
+        {
+            const auto result = m_HitchDetector.Evaluate({previous->FrameNumber, previous->FrameMs, previous->Flags});
+            if (result.bHitch)
+            {
+                if (m_PendingHitches.size() >= 8u)
+                {
+                    const auto& oldest = m_PendingHitches.front();
+                    ReportHitch(oldest, m_FrameStatsHistory.FindFrame(oldest.FrameNumber));
+                    m_PendingHitches.erase(m_PendingHitches.begin());
+                }
+                m_PendingHitches.push_back({previous->FrameNumber, previous->FrameMs,
+                                            result.ThresholdMs, result.BaselineMedianMs});
+            }
+        }
+
+        bool bCapturedTimeline = false;
+        for (auto it = m_PendingHitches.begin(); it != m_PendingHitches.end();)
+        {
+            ++it->WaitedFrames;
+            const auto* frame = m_FrameStatsHistory.FindFrame(it->FrameNumber);
+            if (frame && frame->bHasRenderFrame && it->WaitedFrames < 30u)
+            {
+                const bool bWaitingForGPU = !frame->bGPUMsValid && m_RenderingCoordinator.IsGPUTimingRequested() &&
+                                            SupportsGPUTimings();
+                if (!frame->bRenderThreadMsValid || bWaitingForGPU)
+                {
+                    ++it;
+                    continue;
+                }
+            }
+
+            // タイムラインはまだ前フレーム。ヒッチの 2 フレーム前から、結果を待った期間も含めて切り出す。
+            const uint64_t delay = frameNumber > it->FrameNumber ? frameNumber - 1u - it->FrameNumber : 0u;
+            const uint32_t snapshotFrames = 3u + static_cast<uint32_t>(
+                std::min<uint64_t>(delay, NorvesLib::Debug::FrameTimelineDefaultFrameWindow - 3u));
+            bCapturedTimeline |= ReportHitch(*it, frame, snapshotFrames);
+            it = m_PendingHitches.erase(it);
+        }
+
         auto& record = m_FrameStatsHistory.PushFrame(frameNumber);
+        if (bCapturedTimeline)
+        {
+            record.Flags |= NorvesLib::Debug::FrameStatsFlags::SuppressHitchDump;
+        }
         if (m_RecordedFrameCount < m_StartupSuppressionFrameCount)
         {
             record.Flags |= NorvesLib::Debug::FrameStatsFlags::SuppressStartup;
@@ -728,6 +843,63 @@ namespace NorvesLib::Core::Rendering
         }
         m_PreviousFrameStartTicks = nowTicks;
         m_bFrameStatsOpen = true;
+    }
+
+    bool RenderWorld::ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+                                  uint32_t snapshotFrames)
+    {
+        NorvesLib::Debug::HitchReport report;
+        report.FrameNumber = hitch.FrameNumber;
+        report.FrameMs = hitch.FrameMs;
+        report.ThresholdMs = hitch.ThresholdMs;
+        report.BaselineMedianMs = hitch.BaselineMedianMs;
+        if (record)
+        {
+            report.GameThreadMs = record->GameThreadMs;
+            report.bGameThreadMsValid = record->bGameThreadMsValid;
+            report.RenderThreadMs = record->RenderThreadMs;
+            report.bRenderThreadMsValid = record->bRenderThreadMsValid;
+            report.GPUMs = record->GPUMs;
+            report.bGPUMsValid = record->bGPUMsValid;
+            report.Flags = record->Flags;
+            if (!record->Passes.empty())
+            {
+                const auto longest = std::max_element(record->Passes.begin(), record->Passes.end(),
+                    [](const auto& a, const auto& b) { return a.GPUMs < b.GPUMs; });
+                if (const auto* name = m_FrameStatsHistory.FindPassName(longest->NameIndex))
+                {
+                    report.TopGPUPassName = *name;
+                    report.TopGPUPassMs = longest->GPUMs;
+                }
+            }
+        }
+
+        bool bCapturedTimeline = false;
+        if (snapshotFrames > 0u)
+        {
+            auto& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
+            if (timeline.IsEnabled())
+            {
+                NorvesLib::Debug::FrameTimelineSnapshot snapshot;
+                timeline.Snapshot(NorvesLib::Debug::FrameTimelineRange::LastFrames(snapshotFrames), snapshot);
+                bCapturedTimeline = true;
+                NorvesLib::Debug::CollectTopHitchScopes(snapshot, hitch.FrameNumber, 5u, report.TopScopes);
+                if (m_HitchDumpWriter.IsRunning())
+                {
+                    m_HitchDumpWriter.Enqueue(hitch.FrameNumber, std::move(snapshot), &report.DumpPath);
+                }
+            }
+        }
+        NorvesLib::Debug::LogHitchReport(report);
+        return bCapturedTimeline;
+    }
+
+    void RenderWorld::AddFrameStatsFlags(uint32_t flags)
+    {
+        if (m_bFrameStatsOpen)
+        {
+            m_FrameStatsHistory.GetNewest()->Flags |= flags;
+        }
     }
 
     void RenderWorld::EndFrameStats(float gameThreadMs, uint32_t flags)

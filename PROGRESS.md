@@ -17542,3 +17542,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 ヒッチの判定と perf_budget.json の読み込みを持つ HitchDetector を新しく作る: 着地(直し 0 回)
 - U8 U5 の差分（ヒッチのログと Chrome trace の書き手）を当て直す: 着地(直し 0 回)
 - U6 U2 の差分を当て直し、RenderWorld に履歴を持たせ、Mailbox の消費を GameThread の 1 か所にし、GetFrameStatsSnapshot を公開する: 着地(直し 0 回)
+- U7 ヒッチの検出と購読と起動の引数をつなぎ、Tick の入口と終わりから履歴を更新する: 着地(直し 0 回)

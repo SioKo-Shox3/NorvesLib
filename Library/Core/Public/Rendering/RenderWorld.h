@@ -25,6 +25,7 @@
 #include "Debug/DebugConfig.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameStatsHistory.h"
+#include "Debug/HitchDetector.h"
 #endif
 #include "Thread/Atomic.h"
 #include <cstdint>
@@ -98,6 +99,19 @@ namespace NorvesLib::Core::Rendering
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定の 5120。--shadow-method=vsm のときだけ使う） */
         uint32_t VsmPoolPages = 0;
     };
+
+#if NORVES_ENABLE_STATS
+    /** @brief 起動時に指定する GPU 計測とヒッチ検出の設定。 */
+    struct FrameDiagnosticsSettings
+    {
+        /** @brief --no-gpu-timing で購読による GPU 計測を止める。 */
+        bool bDisableGPUTimingSubscriptions = false;
+        /** @brief --perf-trace の指定により GPU 計測を購読する。 */
+        bool bPerfTraceRequested = false;
+        /** @brief --hitch-dump-dir で指定した出力先。空なら書き出さない。 */
+        Container::String HitchDumpDirectory;
+    };
+#endif
 
     // ========================================
     // RenderWorld
@@ -433,12 +447,18 @@ namespace NorvesLib::Core::Rendering
         void EndFrame();
 
 #if NORVES_ENABLE_STATS
+        /** @brief Initialize の成功後に GameThread から一度呼び、計測とヒッチ検出を設定する。初期化前は何もしない。 */
+        void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
+
         /**
          * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
          * @param frameNumber GameThread のフレーム番号。
          * @param nowTicks Tick の入口で取得した NorvesLib::Debug::FrameTimeline::NowTicks() の値。
          */
         void BeginFrameStats(uint64_t frameNumber, int64_t nowTicks);
+
+        /** @brief GameThread で開いている記録に NorvesLib::Debug::FrameStatsFlags の除外の印やラベルを追加する。 */
+        void AddFrameStatsFlags(uint32_t flags);
 
         /**
          * @brief Tick の終わりに GameThread の処理時間をミリ秒で記録する（GameThread 専用）。
@@ -675,6 +695,19 @@ namespace NorvesLib::Core::Rendering
 
     private:
 #if NORVES_ENABLE_STATS
+        /** @brief 描画スレッドと GPU の計測結果を待っているヒッチ。 */
+        struct PendingHitch
+        {
+            uint64_t FrameNumber;
+            float FrameMs;
+            float ThresholdMs;
+            float BaselineMedianMs;
+            uint32_t WaitedFrames = 0u;
+        };
+
+        /** @brief ヒッチを報告し、タイムラインを切り出したか返す。snapshotFrames が 0 ならログだけに残す。 */
+        bool ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+                         uint32_t snapshotFrames = 0u);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
 #endif
@@ -707,6 +740,12 @@ namespace NorvesLib::Core::Rendering
         bool m_bFrameStatsOpen = false;
         uint64_t m_RecordedFrameCount = 0u;
         uint32_t m_StartupSuppressionFrameCount = 120u;
+
+        NorvesLib::Debug::HitchDetector m_HitchDetector;
+        NorvesLib::Debug::HitchDumpWriter m_HitchDumpWriter;
+        Container::VariableArray<PendingHitch> m_PendingHitches;
+        bool m_bHitchTimingSubscribed = false;
+        bool m_bPerfTraceTimingSubscribed = false;
 
         struct AovObjectNamesForFrame
         {
