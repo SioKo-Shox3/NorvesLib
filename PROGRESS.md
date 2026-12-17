@@ -17537,3 +17537,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE 要起票: 統計画面で同じ秒に2回書き出すと、ファイル名が重なり、2回目の JSON が1回目を上書きします（`EngineStatsImGuiView.cpp:326–332`、`ChromeTraceWriter.cpp:534`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
+- U1 perf-trace の秒数の切り詰めをログと警告に出し、perf-timeline の不明値の警告に実際の状態を出す: 着地(直し 0 回)
