@@ -17433,3 +17433,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 スワップチェーンに VSync の切り替え口を足し、present mode の選び方を Vulkan に依らない純関数へ出す: 着地(直し 0 回)
 - U2 表示設定の VSync と倍率を RenderWorld へ渡し、起動時の VSync の直書きをやめる: 着地(直し 0 回)
 - U3 Screen と RenderingCoordinator に、大きさ・VSync・倍率の変更を 1 回の作り直しで反映する口を作る: 着地(直し 0 回)
+- U4 RenderWorld の VSync と倍率を保留にし、BeginFrame の静止点でまとめて反映する: 着地(直し 0 回)
