@@ -2410,7 +2410,9 @@ namespace NorvesLib::Core::Engine
             renderSettings.Width = static_cast<uint32_t>(clientWidth);
             renderSettings.Height = static_cast<uint32_t>(clientHeight);
             renderSettings.BackBufferCount = 2;
-            renderSettings.bVSync = true;
+            // 起動設定の表示設定（保存した設定を重ねて補正した値）を使う。
+            renderSettings.bVSync = GEngine->GetDisplaySettings().bVSync;
+            renderSettings.RenderScale = GEngine->GetDisplaySettings().RenderScale;
             renderSettings.bEnableMultiThreadedRendering = bEnableMultiThreadedRendering;
             renderSettings.bEnableValidation = config.bEnableRHIValidation;
             renderSettings.MainViewRenderer = mainViewRenderer;

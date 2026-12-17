@@ -156,6 +156,20 @@ namespace NorvesLib::RHI
         virtual void Resize(uint32_t width, uint32_t height) = 0;
 
         /**
+         * @brief 垂直同期（VSync）の有効・無効を切り替える。
+         *
+         * GPU の処理が完了し、RenderThread が停止している間だけ呼び出す。
+         * 値が変わったときだけ現在のサイズでスワップチェーンを作り直し、
+         * 次の ConsumePresentationDirty() が true を返すようにする。
+         * 最小化中は設定だけを保存し、復帰時の Resize で反映する。
+         * VSync に対応しないスワップチェーンのため、既定の実装は何もしない。
+         */
+        virtual void SetVSync(bool bEnabled)
+        {
+            (void)bEnabled;
+        }
+
+        /**
          * @brief 現在のフレームインデックスを取得（フレーム同期用）
          *
          * ダブル/トリプルバッファリングにおけるフレームスロットのインデックスを返します。

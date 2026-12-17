@@ -110,6 +110,13 @@ namespace NorvesLib::RHI::Vulkan
         void Resize(uint32_t width, uint32_t height) override;
 
         /**
+         * @brief VSync の設定が変わったときにスワップチェーンを作り直す。
+         * 最小化中は復帰時の Resize で設定を反映する。
+         * @param bEnabled 垂直同期を有効にする場合は true
+         */
+        void SetVSync(bool bEnabled) override;
+
+        /**
          * @brief フレーム開始（フェンス待機＋イメージ取得）
          * @return image acquire の構造化結果
          */

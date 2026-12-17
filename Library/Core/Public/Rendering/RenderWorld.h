@@ -581,13 +581,16 @@ namespace NorvesLib::Core::Rendering
         }
 
         /**
-         * @brief 内部描画スケールを設定
-         * @param renderScale 0.5〜1.0 の描画スケール
+         * @brief 内部解像度の倍率を設定する。GameThread だけから呼ぶ。
+         * @param renderScale 0.5〜1.0 に丸める。有限でない値は 1.0 とする。
+         * @note 初期化後は同じフレームに何度呼んでも最後の値だけを保留する。
+         *       次の BeginFrame で反映済みの値との差が 0.0001 未満なら、同じ値とみなし、描画の完了を待たずに何もしない。
+         *       倍率を変更するときは RenderThread と GPU が止まった後に反映する。
          */
         void SetRenderScale(float renderScale);
 
         /**
-         * @brief 内部描画スケールを取得
+         * @brief 内部解像度の倍率として最後に頼んだ値（丸めた後）を返す。
          */
         float GetRenderScale() const { return m_RenderScale; }
 
@@ -596,9 +599,15 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief VSync設定
+         * @brief 垂直同期を設定する。GameThread だけから呼ぶ。
+         * @note 初期化後は値を保留し、次の BeginFrame で RenderThread と GPU が止まった後に反映する。
+         *       最後に頼んだ値と同じなら何もしない。
          */
         void SetVSync(bool bEnabled);
+
+        /**
+         * @brief 垂直同期の設定として最後に頼んだ値を返す。
+         */
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
 
         // ========================================
@@ -716,13 +725,17 @@ namespace NorvesLib::Core::Rendering
         bool m_bAsyncAssetProducersQuiesced = false;
 
         // ========================================
-        // リサイズ保留
+        // 画面の大きさ・垂直同期・内部解像度の倍率の保留
         // ========================================
 
-        // Render中にResizeが呼ばれた場合はBeginFrame冒頭で安全に適用する
+        // 各項目の最後の値を次の BeginFrame でまとめて反映する。
         Thread::Atomic<bool> m_bResizePending{false};
         Thread::Atomic<uint32_t> m_PendingWidth{0};
         Thread::Atomic<uint32_t> m_PendingHeight{0};
+        Thread::Atomic<bool> m_bVSyncPending{false};
+        Thread::Atomic<bool> m_bPendingVSync{true};
+        Thread::Atomic<bool> m_bRenderScalePending{false};
+        Thread::Atomic<float> m_PendingRenderScale{1.0f};
 
         // ========================================
         // pre-device-teardown フック（device 解放直前・RenderThread 停止後に1回）
