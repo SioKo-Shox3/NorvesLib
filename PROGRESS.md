@@ -17371,3 +17371,62 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: `feature/scene-launcher` を取り込み、`Game/Boot/GameBoot.cpp` の include の衝突を両方残す形で解いた(表示設定の読み込みと、ストアの起動前の確かめの両方が残る)。取り込み後に Game の Debug ビルドが通った(`exit=0`、`Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`)。
 - Next: ランナーが回す評価者の判定を待つ。実機での確かめは G19-GR118-RUNTIME-CHECK。
 - Notes: 実装は足していない。`PROGRESS.md` の衝突は統合ブランチ側を採った。試験とアプリの起動は決まりにより回していない。
+- U1 表示の設定の型・純関数と IWindow の口を足す: 着地(直し 0 回)
+- U7 動かない SetFullscreen と関連の値を Screen と RenderWorld から消す: 着地(直し 0 回)
+- U2 WindowsWindow にモニターの列挙・移動、DPI 倍率、クライアントの大きさの変更を実装する: 着地(直し 0 回)
+- U4 Engine に表示の設定の適用口を足す: 着地(直し 0 回)
+- U3 WindowsWindow にボーダレスの切り替え・起動の設定つきの Create・関連のメッセージを実装する: 着地(直し 1 回)
+- U5 起動の設定を DisplaySettings にまとめ、保存の値を読んで窓の作成へ反映する: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 表示の設定の型と窓の切り替えの口（2026-12-15、run 20261215-030215・反復 1。上の U1〜U5・U7 はこの項目の単位）
+- Done: `Engine::DisplaySettings`（ウィンドウ・ボーダレスのモード、クライアントの大きさ（物理 px）、モニターの名前、VSync、フレームの上限、RenderScale、フォーカスを失ったときのポーズとミュート、背面の上限）と `Sanitize` を `Library/Core/Public/Engine/DisplaySettings.h` に置き、作業領域への丸め・ボーダレスの矩形・DPI の換算・解像度の候補の純関数を `DisplaySettingsPolicy.h` に置いた。`IWindow` に `SetWindowMode`・`GetClientSize`/`SetClientSize`・`EnumerateMonitors`・`MoveToMonitor`・`GetDpiScale`・設定つきの `Create` を既定の実装つきで足し、`WindowsWindow` で実装した（ボーダレスは `WS_POPUP` とモニターの矩形、戻すときは保存した `WINDOWPLACEMENT` とスタイル。最大化の印は外して戻す。`WM_GETMINMAXINFO`・`WM_DISPLAYCHANGE`・`WM_SYSCOMMAND`・ボーダレスの間の `WM_DPICHANGED` を処理）。`Engine::ApplyDisplaySettings`（GameThread から呼ぶ）を足し、VSync・フレームの上限・RenderScale は値を保持するだけにした。`BootConfig` の窓の欄を `Display` へまとめ（`bPauseOnFocusLoss` もここへ移した）、Game は settings.json の解像度とフルスクリーン（→ ボーダレス）を主窓の作成前に読む。`--window-size` と撮影の起動はウィンドウ・指定どおりの大きさに固定する。呼び手の無い `Screen::SetFullscreen`・`RenderWorld::SetFullscreen` を消した。
+- 証拠: `.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` までリンク）。
+- 試験: `DisplaySettingsPolicyTest` は作らず、既存の試験も回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 保存の値が無いときは今と同じ 1280×720 のウィンドウでランチャーが出る。ユーザーデータの settings.json で `display.fullscreen` を true にして起動すると、主モニター全体を覆う枠なしの窓になる（Rendering3DTest などどのシーンでも）。最大化した窓からボーダレスへ切り替えて戻すと、最大化に戻る。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。描画への VSync・フレームの上限・RenderScale の反映と設定の画面の解像度の行は G19-GR118-PRESENT-PACING、ボーダレスの切り替えとモニターの移動の実機の確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 既知の限界: 既定の起動の窓は主モニターの作業領域の中央に置き、作業領域より大きいときは収まるまで縮める（前は画面全体の中央に指定どおりの大きさ）。1280×720 が収まるモニターでは大きさは変わらない。Engine が持つ起動時のクライアントの大きさは要求の値で、縮めた後の実寸ではない（描画の初期の大きさは窓の実寸を使う）。
+- U8 Engine の適用口で要求の値と窓へ当て終えた値を分ける: 着地(直し 0 回)
+- U9 最小化中のボーダレスで起きた画面の変更を、戻したときに反映する: 着地(直し 0 回)
+- U10 BootConfig に bFullscreen を戻し、主窓を作る前にボーダレスへ置き換える: 着地(直し 0 回)
+- U12 窓の操作が失敗したら、次の適用で値の差が無くても移動と表示方式をやり直す: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 1 回目の直し（2026-12-15、run 20261215-081510・反復 1）
+- Done: 評価の指摘 1〜4 を直した。ボーダレスから表示方式だけを戻すときは保存した配置を使い、大きさを当て直さない（最大化を保つ）。窓へ当て終えた大きさ・モニターを要求の値と分け、窓の操作が 1 つでも失敗したら次の ApplyDisplaySettings で、値の差が無くてもモニターへの移動とボーダレスの当て直しをやり直す（大きさの失敗は当て終えた大きさを無効にして大きさもやり直す）。最小化中のボーダレスで起きた解像度・DPI の変更は、元の大きさに戻したときにモニターの矩形を引き直す。BootConfig::bFullscreen を戻し、真なら主窓を作る前に表示方式をボーダレスにする。
+- 証拠: `.harness/runs/20261215-081510/G19-GR118-DISPLAY-WINDOW-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`。HEAD 68ad59e65）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも、最大化した窓を ApplyDisplaySettings でボーダレスにして戻すと最大化のまま戻る。ボーダレスで最小化して画面の解像度を変え、元に戻すと新しい解像度の全体を覆う。起動の設定で bFullscreen を真にすると主モニター全体を覆う枠なしの窓で始まる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 前の実行枠で回した U11 は作業ツリーが別のタスクに使い回されたので捨て、再試行の印をモニター名の配列に隠さず Engine.h の欄に持つ形（U12）で入れ直した。
+- U13 保存の表示モードを使う条件を絞り、それ以外は起動設定の表示モードを保つ: 着地(直し 0 回)
+- U14 ウィンドウ表示で大きさを実際に当てたモニターと大きさを、移動先の記録と別に持つ: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 2 回目の直し（2026-12-15、run 20261215-130512・反復 1）
+- Done: 評価の指摘 2 件を直した。(1) `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` は、保存の表示モードを fullscreen が真のとき、または解像度（幅と高さが正）と組で保存されているときだけ使い、それ以外は起動設定の表示モード（`BootConfig::bFullscreen` を反映した値）を保つ。(2) `Engine` は「ウィンドウ表示でクライアントの大きさを実際に当てたモニターと大きさ」を、窓が今いるモニターの記録と別に持つ。ウィンドウ表示で起動したときは窓から読んだ実寸を記録し、ボーダレスで起動したとき・ボーダレスで別のモニターへ移したとき・大きさの設定に失敗したときは未適用にする。`SetClientSize` を省くのは要求がこの記録と一致するときだけ。
+- 証拠: `.harness/runs/20261215-130512/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`）。試験は作っていない・回していない。Game は起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: どのシーンでも、ボーダレスで起動して別のモニターへ移し、ウィンドウ表示へ戻すと指定の大きさになる。最大化した窓を同じモニターでボーダレスにして戻すと最大化のまま戻る。settings.json に表示の値が無いとき、`BootConfig::bFullscreen = true` の起動はボーダレスになる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 起動時に主窓から大きさを読めない窓（`GetClientSize` が false を返す偽の窓）は記録が未適用になり、最初のウィンドウ表示の適用で `SetClientSize` を 1 回呼ぶ。この反復の間、ルートのボリュームの空きが 1M〜800M まで減り、単位の作業ツリーの用意が 1 回失敗して約 1 時間待った（`df -h /` で 233G 中 221G 使用）。何も消していない。空ける対象は人が決める。
+- U15 保存の寸法を上限で丸めてから符号付きの整数へ直す: 着地(直し 0 回)
+- U16 大きさを当てた記録を「モニター・要求の大きさ・作業領域・DPI」にし、モニターの名前は主モニターの実名に直して比べる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261216-112158)
+- Done: 評価の指摘 3 件を直した。(1) `Engine` の「大きさを当てた記録」を、モニター・要求の大きさ(Sanitize の後)・そのモニターの作業領域・DPI の組にした。ウィンドウ表示で 4 つがすべて今の値と同じときだけ `SetClientSize` を省く。窓が作業領域に合わせて縮んだ後に解像度が上がると、同じ要求でも当て直す。起動時は窓の実寸ではなく要求の大きさを記録する。(2) モニターの記録・比較・移動には、空の名前をその時点の主モニターのデバイスの名前に直した値を使う(`DisplaySettingsPolicy.h` の `ResolveMonitorDeviceName`)。持っている設定の値は空のまま。(3) `Game/Boot/GameBoot.cpp` は、保存の解像度と表示モードを使うかどうかを幅と高さが 0 より大きいかだけで決め、寸法は上限(7680×4320)で丸めてから符号付きの整数へ直す。
+- 証拠: `.harness/runs/20261216-112158/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、主モニターで最大化した窓を、モニターの名前を明示してボーダレスにして戻すと最大化のまま戻る。モニターより大きい解像度を指定して窓が縮んだ後、モニターの解像度を上げて同じ設定を当て直すと指定の大きさになる。
+- Next: ランナーの評価者の反証(IWindow・BootConfig・Engine の Public API)。
+- Notes: モニターの一覧が取れない窓(`EnumerateMonitors` が空を返す偽の窓)では、作業領域を空の矩形・DPI を 0 として記録と比較の両方に使う。利用者がドラッグで窓を別のモニターへ動かした場合は記録に反映しない(今までと同じ)。最大化した窓のモニターの作業領域や DPI が変わった後に同じ設定を当て直すと、大きさを当て直すので最大化は外れる(完了条件の「解像度が上がったら当て直す」を優先した)。
+- U18 U17 と同じ差分（最大化を保って戻り先の大きさを直す口・大きさを当てる前のモニターへの移動）を当て直して確かめる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-021105)
+- Done: 評価の指摘 2 件を直した。(1) `IWindow` に `SetClientSizeKeepMaximized` を足した。最大化している間は `SW_RESTORE` せず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`。主モニターの作業領域の左上を原点とする座標)だけを、今の作業領域に合わせた要求の大きさに直す。`Engine::ApplyDisplaySettings` は、記録と同じモニター・同じ要求の大きさで作業領域か DPI だけが違うときにこの口を使い、記録の作業領域と DPI を今の値に更新する。(2) ウィンドウ表示で大きさを当てる前に必ず `MoveToMonitor` を呼ぶ。窓が実際にあるモニターが指定と違えば指定のモニターへ移してから大きさを当て、記録にはそのモニターの名前・作業領域・DPI が入る。移動に失敗したら大きさは当てず、記録を無効にして次の適用でやり直す。
+- 証拠: `.harness/runs/20261217-021105/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、窓を最大化したままモニターの解像度か拡大率を変え、同じ表示の設定を当て直すと最大化のまま残り、最大化を解くと新しい作業領域に収まる大きさで戻る。モニターが 2 枚あるとき、A で開いた窓を B へドラッグしてから表示先 A のまま別の解像度を当てると、窓が A へ戻ってその大きさになる。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回の単位 U17 は実行枠が入れ替わって取り込めなかったので、読み終えた同じ差分を U18 として当て直した(差分のハッシュは同じ)。記録と要求が 4 つとも同じときは、窓が手で別のモニターへ動かされていても窓を動かさない(次に大きさを当てるときに指定のモニターへ戻す)。タスクバーを上か左に置いたときと、DPI の違うモニターの間での戻り先の位置は、実機では確かめていない(G19-GR118-RUNTIME-CHECK で見る)。
+- U19 最大化した窓を最大化のまま指定のモニターへ移し、戻り先の矩形は大きさを収めるモニターと同じモニターの差で座標を直す: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-024429)
+- Done: 評価の指摘 2 件を直した。(1) ウィンドウ表示で最大化している窓の `MoveToMonitor` は `SW_RESTORE` を呼ばず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`)を移動先のモニターに作り直して、最大化のまま移す。前回の記録が表示先 A・1280×720 の窓を B で最大化してから同じ設定を当て直すと、窓は A へ移って最大化のまま残り、最大化を解くと A の作業領域の中に 1280×720 のクライアントで戻る。記録は A の名前・作業領域・DPI になる。(2) `rcNormalPosition` を作る所を `WindowsWindow::BuildNormalPosition` の 1 か所にまとめた。枠の大きさ・作業領域・座標の補正(`WorkRect` と `MonitorRect` の左上の差)はすべて同じ 1 つのモニターの値を使い、主モニターの差は使わない。
+- 証拠: `.harness/runs/20261217-024429/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: モニターが 2 枚あるとき、どのシーンでも、A で開いた窓を B へドラッグして最大化し、A の作業領域を変えて(タスクバーの位置や大きさを変える)から表示先 A の同じ設定を当て直すと、窓が A で最大化したまま現れる。最大化を解くと A の作業領域の中に指定の大きさで戻る。副モニターの上端にだけツールバーを置いたときも、最大化を解いた窓の下端が作業領域からはみ出さない。
+- Next: ランナーの評価者の反証(IWindow の Public API)。
+- Notes: 最大化した窓の移動は `SetWindowPlacement`(`SW_SHOWMAXIMIZED`)で行い、それで窓が移動先へ移らなかったときは、移動先の作業領域を枠の分だけ広げた矩形へ直接動かす。どちらでも移らなければ失敗を返し、次の適用でやり直す。最小化している窓の移動は今までどおり先に元へ戻す。実機での移動の確かめは G19-GR118-RUNTIME-CHECK。
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-065232)
+- Done: 実装は足していない。前の回(run-id: 20261217-024429)で入れた直し(最大化した窓を `SW_RESTORE` を呼ばずに指定のモニターへ移す。最大化を解いたときに戻る矩形は、大きさを収めるモニターと同じモニターの作業領域・DPI・`WorkRect` と `MonitorRect` の左上の差で作る)がそのまま残っていることを確かめ、ビルドを取り直した。
+- 証拠: `.harness/runs/20261217-065232/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: 前の回の記録と同じ(モニターが 2 枚あるとき、A で開いた窓を B で最大化し、A の作業領域を変えてから表示先 A の同じ設定を当て直す。B の上端だけにツールバーを置いた場合の戻り先も見る)。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回は完了にした後で評価が成立せず `doing` に戻っていた。作業単位は U19 まですべて取り込み済みで、残りは無い。
