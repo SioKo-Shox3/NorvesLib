@@ -17778,3 +17778,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で、荒野のように影の距離を指定するシーンの太陽の影が 60 m で切れ、RTGI・DDGI が切れて IBL + SSAO(2 段)へ落ちた見た目が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
 - U15 追加設定の単調性を、値の無い段を登録時の既定値で補った 3 段で確かめる: 着地(直し 0 回)
 - U16 重い切り替えの判定からパスの有効化を外し、初めて資源を作るときだけパスの状態で重いとする: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 1(run-id: 20261217-225844、判断役の再開。反復 2 の差し戻しの直し)
+- Done: 評価者の指摘 2 件を直した。(1) 追加設定(ExtraKnobs)の並びを、登録済みのキーごとに値の無い段を登録時の既定値で補った 3 段の実効値で比べ、High ≥ Medium ≥ Low が崩れていれば警告する。`RegisterExtraKnob` の時点(そのキー)と `LoadTable` の後(登録済みの全キー)で確かめる(例: 既定値 0.5・High 0.25・Medium なし・Low 1.0 で high<medium と medium<low の 2 件)。表を読むときの「両方の段に値があるときの比較」は残した。ログの構成だけで動く。(2) `RequiresQualityResourceRebuild` を、値だけで資源の確保かパイプラインの作成が決まる 6 条件(影の解像度・点光源の影の解像度・RTGI・DDGI・プローブ数の倍率・Bloom の段数)に絞り、SSR・AO・DOF・MotionBlur・TAA の「無効から有効へ」を外した。一度も使っていないパスを有効にしたときだけ初めて資源を作る AO・DOF・MotionBlur・TAA は、パスの状態を見る `QualityTierEnablesUncreatedPasses` で判定し、`RenderingCoordinator::ApplyQualityTier` は両方の論理和で重い切り替えを決める。
+- 外した条件ごとの根拠(資源を作るか):
+  - SSR: `SSRPass::SetEnabled`(`SSRPass.h:95`)は `m_Settings.bEnabled` を書くだけで、`SSRPass.cpp:709` でシェーダーのフラグ `params.bEnabled` になるだけ。資源もパイプラインも作らないので常に軽い。
+  - AO: `SSAOPass::SetAOEnabled`(`SSAOPass.cpp:111-122`)はレンダーパスを捨て、次のフレームでレンダーパスとフレームバッファだけを作り直す(GPU のメモリの確保もパイプラインの作成も無いので軽い扱い)。パイプラインは `EnsureSSAOPipeline`・`EnsureBlurPipeline`(`SSAOPass.cpp:517,532,625-628,749-752`)が作り、既にあれば作らない。AO を無効で起動したときだけ未作成なので、`HasAOPipelines()` が偽のときだけ重い。
+  - DOF・MotionBlur: `IViewPass::SetEnabled` で切り替える。`View.cpp:215` は無効なパスを飛ばし、`View.cpp:223-229` で初めて有効になったフレームに `Initialize` を呼ぶ(DOF は `DepthOfFieldPass.inl:153` 以降でパイプラインとレンダーパスを作る。MotionBlur は `MotionBlurPass.inl:211` 以降で初期化し、`PrepareResources`(同 464 行以降)で画像とパイプラインを作る)。一度初期化した後は無効にしても資源は残るので、`IsInitialized()` が偽のときだけ重い。
+  - TAA: `TemporalAAPass` は後処理の積み重ねの初期化で必ず初期化される(`PostProcessStack.cpp:43`)。履歴の画像とパイプラインは最初に TAA を掛けたフレームの `PrepareResources`(`TemporalAAPass.inl:609-640`)で作り、寸法が変わるか `Shutdown` まで持つ。`HasHistoryResources()` が偽のときだけ重い。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`。構成からやり直したビルドで `[1019/1020] Linking CXX executable Game/Debug/Game.exe`。QualityManager.cpp・SceneView.cpp・RenderingCoordinator.cpp をコンパイルした行あり)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まりで回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 問い合わせのために、タスクの書き換え範囲の外の `TemporalAAPass.h` に読むだけの関数 `HasHistoryResources()` を 1 つ足した。TAA を使わないカメラだけのシーンでも、履歴の資源が未作成のうちに TAA を許すティアへ戻すと重い切り替えになる(安全側。TAA を使うかはカメラが決めるので、切り替えの時点では分からない)。
+- Notes: 既定の表の High と Low の往復は、影の解像度・GI・Bloom の段数が変わるので今もウォームアップが回る。撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の節と同じ。
