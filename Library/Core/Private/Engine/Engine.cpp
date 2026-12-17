@@ -206,9 +206,14 @@ namespace NorvesLib::Core::Engine
             m_bRetryWindowPlacement = !bSuccess;
         }
 
-        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s",
+        // 描画側は次のフレームの始めの静止点でまとめて反映する。同じ値なら何もしない。
+        m_RenderWorld.SetVSync(next.bVSync);
+        m_RenderWorld.SetRenderScale(next.RenderScale);
+
+        LOG_INFO("DISPLAY_SETTINGS_APPLIED mode=%s client=%dx%d monitor=%s window=%s vsync=%d render_scale=%.2f",
                  next.Mode == WindowMode::Borderless ? "borderless" : "windowed", next.ClientWidth, next.ClientHeight,
-                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed");
+                 next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed",
+                 next.bVSync ? 1 : 0, static_cast<double>(next.RenderScale));
         m_DisplaySettings = next;
         return bSuccess;
     }

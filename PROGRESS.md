@@ -17431,3 +17431,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
 - Notes: 前の回は完了にした後で評価が成立せず `doing` に戻っていた。作業単位は U19 まですべて取り込み済みで、残りは無い。
 - U1 スワップチェーンに VSync の切り替え口を足し、present mode の選び方を Vulkan に依らない純関数へ出す: 着地(直し 0 回)
+- U2 表示設定の VSync と倍率を RenderWorld へ渡し、起動時の VSync の直書きをやめる: 着地(直し 0 回)

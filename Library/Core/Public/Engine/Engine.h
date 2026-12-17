@@ -199,10 +199,11 @@ namespace NorvesLib::Core::Engine
          * ボーダレスで起動したときや、ボーダレスで別のモニターへ移動したときは記録を無効にする。
          * ボーダレスへの切り替えと同時に移動した場合や、寸法を適用するための移動または寸法の設定に失敗した場合も同様。
          * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
-         * VSync、通常時と背面時のフレームレート上限、RenderScale、フォーカス喪失時の消音は
-         * 値だけを保持する。
+         * VSync と RenderScale は RenderWorld へ渡し、次のフレームの始めにスワップチェーンと
+         * 描画の大きさへ反映する。同じ値なら作り直さない。
+         * 通常時と背面時のフレームレート上限とフォーカス喪失時の消音は、値だけを保持する。
          * @return 窓の操作が一つでも失敗したら値を保持したまま false を返す。それ以外は true を返す。
-         *         主窓がないときも値だけを保持して true を返す。
+         *         主窓がないときも VSync と RenderScale を RenderWorld へ渡し、設定を保持して true を返す。
          */
         bool ApplyDisplaySettings(const DisplaySettings& settings);
 
