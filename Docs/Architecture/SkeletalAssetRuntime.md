@@ -144,25 +144,59 @@ ImGui を有効にした開発ビルドで `--imgui` を付けて起動し、シ
 
 - 資産のルートを基準に論理パスから求めた元の `.gltf` または `.glb`。
 - 元のファイルと同じ場所の取り込み設定 `<元のファイル名>.import.json`。`model.gltf` なら `model.gltf.import.json` が対象で、監視開始時になくても後から追加すると検知する。
-- glTF の `buffers` と `images` が相対パスで参照する外部バッファと画像。元のファイルと同じフォルダーか、その下にあるものが対象になる。
+- glTF の `buffers` と `images` が相対パスで参照する外部バッファと画像。元のファイルと同じフォルダーか、その下にあるものが対象になる。静的モデルでは外部画像をすべて監視する。骨格つきの資産では材質スロットが基本色、法線、金属度・粗さに使う外部画像だけを監視する。
+- 骨格つきの資産では元のファイルの隣に置く任意の設定 `<元のファイル名>.preview.json`。監視開始時になくても追加を検知する。設定が指す BVH ファイルと骨格の役割の対応表も、ファイルの有無にかかわらず監視する。
 
 既定では 0.25 秒ごとに調べ、ファイルの有無と内容が 2 回続けて同じになるまで待つ。更新日時だけが変わっても焼き直さない。焼き直し中や読み込み中に同じ資産の変更を何度検知しても、今の試行が終わってからまとめて 1 回だけ焼き直す。試行のたびに外部参照を調べ直す。
+
+#### BVH の設定
+
+骨格つきの資産 1 つにつき、BVH 1 本とクリップ 1 件の組を指定できる。例えば `model.gltf` の隣に `model.gltf.preview.json` を次のように置く。
+
+```json
+{
+  "version": 1,
+  "bvh": {
+    "file": "motion.bvh",
+    "role_profile": "roles.json",
+    "operation": "add",
+    "clip_name": "Motion"
+  }
+}
+```
+
+設定は UTF-8 の JSON で、先頭に BOM があってもよい。例のキーはすべて必須で、ほかのキーや同じキーの重複は認めない。`version` は整数の `1`、`bvh` は次の 4 項目を文字列で指定するオブジェクトとする。
+
+| キー | 値 |
+| --- | --- |
+| `file` | BVH ファイルのパス。 |
+| `role_profile` | 骨格の役割の対応表のパス。 |
+| `operation` | `add` は元のモデルに同名のクリップがないときに追加する。`replace` は同名のクリップが 1 件だけあるときに置き換える。 |
+| `clip_name` | 追加または置き換えるクリップの名前。UTF-8 で 1～4096 バイト。`--dump-fk` そのものと `--dump-fk=` で始まる名前は使えない。 |
+
+パスは設定ファイルのあるフォルダーからの相対パスか絶対パスで指定する。空のパスは使えない。パスとクリップ名に NUL 文字は使えない。
+
+設定があると、モデルを焼く段だけに `--bvh <BVH の絶対パス> --role-profile <対応表の絶対パス> --clip-operation <operation> --clip-name <clip_name>` を足す。版 0（最初の表示）にはこの設定のクリップは入らず、最初の再読み込みで差し替えに成功したときから反映される。
+
+設定ファイルがなければ BVH の指定なしで焼き直す。設定が不正なときや参照先がないときは、AssetCook を起動する前に試行が失敗し、前の版を表示し続ける。監視開始時に問題があれば、その時点でも `ASSET_VIEWER_RELOAD_WARNING` に `reason=bvh_settings_invalid:<理由>` を記録する。
 
 #### AssetCook の場所と引数
 
 `Game.exe` が `<ビルド先>/Game/<構成>/` にあれば、まず `<ビルド先>/Tools/AssetCook/<構成>/AssetCook.exe` を探し、次に `Game.exe` と同じフォルダーを探す。どちらにもなければ再読み込みを無効にし、ログの `tried` に探した場所を記録する。
 
-ビューア全体で 1 件ずつ処理する。モデルを先に焼き、静的モデルでは材質が使う外部画像も 1 枚ずつ焼く。各段で窓のない子プロセスを 1 本起動し、標準出力と標準エラーを同じログに書く。最初の段を始めてから合計 10 分を超えても実行中なら、子プロセスに停止を要求する。
+ビューア全体で 1 件ずつ処理する。モデルを先に焼き、次に静的モデルの材質や骨格つきの資産の各材質スロットが使う外部画像を 1 枚ずつ焼く。同じ論理パスの画像は 1 回だけ焼く。各段で窓のない子プロセスを 1 本起動し、標準出力と標準エラーを同じログに書く。最初の段を始めてから合計 10 分を超えても実行中なら、子プロセスに停止を要求する。
 
-試行ごとの出力先は `<作業ディレクトリ>/.harness/viewer-assets/<セッション>/<名前>/a<試行>/`。ここに `manifest.json`、各段の `.nvpkg` と `cook-<k>.log` が残る。モデルは `k=0`、画像は 1 から順に番号を振る。ビューアはゲームの `Assets` や本番の cook の出力先には書き込まない。試行の出力は自動で消えないので、不要になったら手動で削除する。
+試行ごとの出力先は `<作業ディレクトリ>/.harness/viewer-assets/<セッション>/<名前>/a<試行>/`。ここにマニフェスト、各段の `.nvpkg` と `cook-<k>.log` が残る。モデルは `k=0`、画像は 1 から順に番号を振る。ビューアはゲームの `Assets` や本番の cook の出力先には書き込まない。試行の出力は自動で消えないので、不要になったら手動で削除する。
 
-AssetCook の単体処理には各段で `--input <入力> --out <出力> --manifest <試行先>/manifest.json --logical <論理パス> --variant default` と下表の引数を渡す。入力と出力には絶対パスを使う。表の出力名は試行先からの相対名で、画像の項目はモデルと同じマニフェストに追加する。
+AssetCook の単体処理には各段で `--input <入力> --out <出力> --manifest <段ごとのマニフェスト> --logical <論理パス> --variant default` と下表の引数を渡す。入力と出力には絶対パスを使う。表の出力名は試行先からの相対名。
+
+モデルの段は試行先の `model.manifest.json`、画像の段はそれぞれ `image<k>.manifest.json` に書き出す。全段が成功したらビューアが各段のマニフェストを `manifest.json` にまとめてから新しい版を読み込む。まとめられなければ `manifest_merge_failed:<理由>` で試行が失敗する。
 
 | 入力 | 出力名 | 論理パス | 種類と形式の引数 |
 | --- | --- | --- | --- |
 | 静的モデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvmesh --entry-type Msh0 --format nvmesh.v0.mesh3d.pnt.u32.clustered` |
 | 骨格つきのモデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvskel --entry-type Skl0 --format nvskel.v0.skinned.pnujiw.u32` |
-| 静的モデルの外部画像 | `image<k>.nvpkg` | `viewer/<画像の相対パス>` | `--kind texture --entry image.nvtex --entry-type Tex0` に、基本色なら `--format nvtex.v0.rgba8.srgb`、法線や金属度・粗さなら `--format nvtex.v0.rgba8.linear` を付ける。兼用なら基本色を優先する。 |
+| 静的モデルと骨格つきのモデルの外部画像 | `image<k>.nvpkg` | `viewer/<画像の相対パス>` | `--kind texture --entry image.nvtex --entry-type Tex0` に、基本色なら `--format nvtex.v0.rgba8.srgb`、法線や金属度・粗さなら `--format nvtex.v0.rgba8.linear` を付ける。兼用なら基本色を優先する。 |
 
 #### 版と差し替え
 
@@ -170,9 +204,12 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 
 候補は試行ごとに専用の `AssetSystem` を作って読み込む。骨格つきの資産にはビューア専用のランタイムを使う。ゲームが共有するマニフェスト、キャッシュ、骨格のセッション（`SkeletalAssetSession`）は変更しない。既存のハンドルには結び直さず、資産の親と子の `Entity` を作り直す。
 
+骨格つきの資産の版 0 は画像の付かない既定の材質で表示する。再読み込みでは、その試行で焼いた外部画像からスロットごとに材質を作って付けるため、版 0 と見た目が変わることがある。外部画像を使わないスロットは既定の材質のままになる。材質を付ける際にスロット数が合わない場合（`material_slot_mismatch`）や材質を付けられない場合（`material_bind_failed`）は差し替えに失敗する。
+
 - 回転台の角度、速さ、一時停止の状態は差し替え直前の値を引き継ぐ。カメラのリグは作り直さないので視点は動かない。
 - 選んでいたクリップと同じ添字に同名のクリップがあればそれを使う。なければ先頭から同名のものを探し、見つからなければバインド姿勢に戻す。
 - クリップを引き継げたときは再生中か停止中か、ループの有無、再生速度を保つ。再生時刻は新しい長さに合わせ、ループ中は終点で先頭に戻し、それ以外は始点から終点の範囲に収める。
+- 前の版にあったクリップ名が新しい版にない場合も差し替える。選んでいなかったクリップも含め、なくなった名前を `ASSET_VIEWER_RELOAD_WARNING` の `clips` と「資産プレビュー」窓の警告に表示する。名前のないクリップは比較から外し、同じ名前は前の版の順に 1 回だけ記録する。
 
 #### 再読み込みと資産のログ
 
@@ -180,24 +217,29 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 
 | 記録する時点 | ログの形 |
 | --- | --- |
+| 監視開始時に BVH の設定が不正、または参照先がないとき | `ASSET_VIEWER_RELOAD_WARNING path=… version=0 reason=bvh_settings_invalid:<理由>` |
+| 元のファイルの内容を比較の基準として記録したときに資産ごとに 1 回 | `ASSET_VIEWER_WATCH_READY path=… source=…` |
 | 試行の開始 | `ASSET_VIEWER_RELOAD_START path=… version=… attempt=…` |
 | 差し替えの成功 | `ASSET_VIEWER_RELOAD path=… version=… cook_ms=… load_ms=… source=…` |
+| 差し替え後に前の版のクリップ名が見つからないとき | `ASSET_VIEWER_RELOAD_WARNING path=… version=… reason=clips_missing clips=…` |
 | 試行の失敗 | `ASSET_VIEWER_RELOAD_FAILED path=… version=… reason=…` |
 | 失敗時の出力 | `ASSET_VIEWER_RELOAD_OUTPUT path=… line=…` |
 | 監視を開始できないとき | `ASSET_VIEWER_RELOAD_DISABLED reason=watcher_unavailable` または `ASSET_VIEWER_RELOAD_DISABLED reason=assetcook_missing tried=…`。個別の資産では `ASSET_VIEWER_RELOAD_DISABLED path=… reason=…`（`source_missing` または `source_not_gltf`）。 |
 | シーンを出るときに子プロセスの停止を要求 | `ASSET_VIEWER_RELOAD_CANCELLED path=… version=…` |
 | 初回の配置と差し替えの成功時に資産ごとに記録 | `ASSET_VIEWER_ASSET path=… kind=… version=… triangles=… vertices=… joints=… clips=… load_ms=… violations=…` |
-| 初回の配置後と差し替えの成功時に GPU 資源を集計 | `ASSET_VIEWER_RESOURCES trigger=… path=… version=… textures=… buffers=… texture_bytes=… buffer_bytes=… materials=… meshes=… models=…` |
+| 初回の監視開始処理の後と差し替えの成功時に GPU 資源を集計 | `ASSET_VIEWER_RESOURCES trigger=… path=… version=… textures=… buffers=… texture_bytes=… buffer_bytes=… materials=… meshes=… models=…` |
 
-`path` は元の論理パス、`source` は元のファイルの絶対パス。開始・失敗・取消の `version` は候補の版を指す。`kind` は `model` または `skeletal`。資源の集計は初回が `trigger=initial path=- version=0`、差し替え時は `trigger=reload` で、対象のパスと新しい版を記録する。
+`path` は元の論理パス、`source` は元のファイルの絶対パス。試行の開始・失敗・取消の `version` は候補の版、警告の `version` は表示中の版を指す。`kind` は `model` または `skeletal`。
 
-項目は空白、クリップ名は `|`、制約違反（`項目:値:上限`）は `;` で区切る。値に含まれる空白・制御文字（0x00～0x20、0x7F）と `"`、`|`、`;`、`=`、`%` は 1 バイトずつ大文字の 16 進数で `%XX` と書く。区切ってから復号する。クリップや違反がない場合と読み込み時間の記録がない場合は `none`、不明な数量は `unknown` になる。
+初回の `ASSET_VIEWER_RESOURCES trigger=initial path=- version=0` は監視の開始処理を終えた後に記録する。元のファイルの内容がまだ確定していない資産では、`ASSET_VIEWER_WATCH_READY` がその後に出ることもある。差し替え時は `trigger=reload` で対象のパスと新しい版を記録する。
+
+項目は空白で区切る。`ASSET_VIEWER_ASSET` ではクリップ名を `|`、制約違反（`項目:値:上限`）を `;` で区切る。`clips_missing` の警告ではクリップ名をカンマで区切る。値に含まれる空白・制御文字（0x00～0x20、0x7F）と `"`、`|`、`;`、`=`、`%` は 1 バイトずつ大文字の 16 進数で `%XX` と書く。区切ってから復号する。クリップや違反がない場合と読み込み時間の記録がない場合は `none`、不明な数量は `unknown` になる。
 
 #### 焼き直しの制限
 
-- BVH から追加したクリップは焼き直せない。論理パスだけでは BVH ファイル、骨格の役割の対応表、クリップを追加するか置き換えるかを決められない。
-- 静的モデルは NVMESH v0 を使う。メッシュが 1 つでプリミティブが 1 つという条件を満たさない glTF は焼き直しの段階で失敗する。材質は先頭の 1 つだけを扱う。
-- 骨格つきの資産は初回と同じく単一パスの NVSKEL を使う。外部画像の変更は検知するが、材質の画像を変えても表示には反映されない。
+- BVH から焼き直せるのは `.preview.json` に指定した 1 組だけ。版 0 にはこの設定を適用しない。
+- 静的モデルは NVMESH v0 を使う。メッシュが 1 つでプリミティブが 1 つという条件を満たさない glTF は焼き直しの段階で失敗する。材質はそのプリミティブが指定した 1 つだけを扱う。
+- 骨格つきの資産は単一パスの NVSKEL を使う。版 0 は既定の材質で、再読み込みで材質に反映できるのは各スロットが参照する外部画像だけ。埋め込み画像は対象外。
 - 旧版の GPU 資源はシーンを出るまで解放しない。静的モデルの再読み込みはゲームスレッド（`GameThread`）で同期的に行うため、大きな資産では表示が一時的に止まることがある。
 
 #### 撮影と再読み込みの記録
@@ -210,17 +252,30 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 | `-Clip` | 再生するクリップ名。 |
 | `-OutDir` | 必須の出力先。相対パスはリポジトリのルートが基準。 |
 | `-ReloadCount` | 再読み込みの回数。既定は 0。正の値を指定すると撮影後に記録用の Game を別に起動する。 |
-| `-Configuration`・`-TimeoutSeconds` | 構成の既定は Debug。Release では資産のログが出ず集計に失敗する。初回の配置と再読み込み 1 回ごとの待ち時間の上限は既定で各 300 秒。 |
+| `-Configuration`・`-TimeoutSeconds` | 構成の既定は Debug。Release では資産のログが出ず集計に失敗する。初回の配置と監視の準備が済むまでの待ち時間と、再読み込み 1 回ごとの待ち時間の上限は既定で各 300 秒。 |
 
-`-ReloadCount` が正のとき、スクリプトは **元の `.gltf` を一時的に書き換える**。対象は最初の `-Model`（なければ最初の `-Skeletal`）に対応する `Assets` 内のファイルで、`.glb` は使えない。1 回につき末尾に空白を 1 つ足し、最後に元のバイト列に戻す。実行中に同じファイルを編集すると、その変更も元に戻ってしまう。
+撮影と再読み込みの記録では、どちらも Game の起動時に `--allow-loose-skeletal` を付ける。既定のマニフェストは `Game.exe` の隣の `Assets/manifest.json` を先に探し、配布用でないビルドでは次に `build/CookedAssets/manifest.json` を探す。見つからないときだけ `-OutDir` の下の `empty-cooked/manifest.json` に空のマニフェスト（`{"version":1,"assets":[]}`）を作り、`--texture-asset-root=<出力先>/empty-cooked` を渡す。
 
-`metrics.json` の `asset_viewer` には次の 3 項目が入る。
+`-ReloadCount` が正のとき、スクリプトは **元の `.gltf` または `.glb` を一時的に書き換える**。対象は最初の `-Model`（なければ最初の `-Skeletal`）に対応する `Assets` 内のファイル。記録用の Game で対象の版 0 の配置と `ASSET_VIEWER_WATCH_READY` を待ち、`source` が書き換え先と一致することを確かめてから書き換える。2 回目以降は直前の差し替えの成功と資源の集計を待つ。
 
-- `assets` は初回に配置した資産ごとの三角形・頂点・関節の数、クリップ名、読み込み時間、制約違反。
-- `resources` は初回の配置後に集計した GPU 資源の数とバイト数。
+- `.gltf` は 1 回につきファイルの末尾に空白を 1 バイト足す。
+- `.glb` は 1 回につき先頭の JSON チャンクの末尾に空白を 4 バイト足し、チャンクとファイル全体の長さを更新する。
+
+書き換えと終了時の復元は、ファイルの内容がスクリプトの直前の書き込み内容（初回は記録開始時の内容）と一致するときだけ行う。書き換え前に外部の変更を検知したら、以後の書き換えと復元を中止し、`failures` に理由を残す。復元時に変更を検知した場合も上書きせず、警告を出して `asset_viewer.warnings` に残す。
+
+`metrics.json` の `asset_viewer` には、警告の有無にかかわらず次の 3 項目が入る。
+
+- `assets` は初回に配置した資産ごとの三角形・頂点・関節の数、クリップ名、読み込み時間、制約違反。上限を超えて読み込みを拒否された骨格つきの資産（`ASSET_PREVIEW_LIMIT_REJECTED`）も版 0 として加え、`violations` に項目（`limit`）と上限（`max`）を記録する。拒否の理由は最上位の `failures` にも残す。
+- `resources` は初回の監視開始処理の後に集計した GPU 資源の数とバイト数。
 - `reloads` は再読み込みの結果と、差し替えに成功したときの GPU 資源の集計。
 
-撮影の失敗、初回の資産ログの欠落や制約違反、要求した再読み込みの失敗は最上位の `failures` に残る。終了コードは成功が 0、撮影・集計・再読み込みの失敗が 1、資産の指定がない場合や書き換え対象の拡張子・論理パスが不正な場合が 2。
+| 終了コード | 条件 |
+| --- | --- |
+| `0` | `failures` が空。復元時の警告だけなら成功とする。 |
+| `1` | 今回の撮影の `metrics.json` がないか、`failures` に撮影の失敗、初回の資産ログの欠落、制約違反、読み込みの拒否、要求した再読み込みの失敗などがある。 |
+| `2` | 資産の指定がないか、`-ReloadCount` が正で書き換え対象が次の条件を満たさない。 |
+
+書き換え対象の拡張子は `.gltf` または `.glb` に限る。先頭の `Assets/` または `Assets\` を除いた部分は相対パスとし、`:` や親フォルダーを示す `..` は使えない。
 
 ### 起動と撮影の例
 
@@ -261,7 +316,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CaptureScene.ps1 `
 
 床は 1 m ごとの格子で、原点を通る線に色が付く。各資産の原点（Entity の位置）には、長さ約 0.3 m の軸の印を置く（+X は赤、+Y は緑、+Z は青）。
 
-骨格つきの材質は `SkinnedMaterialBuilder` の `Build`・`Bind` で slot ごとに付ける。付かない slot は既定の材質で描き、`ASSET_PREVIEW_MATERIAL` を記録する。このシーンが使う単一パスの `LoadAsync` は split でない旧経路なので、`Build` が `NotSplitMesh` を返す資産も既定の材質になり、`status=not_split_mesh` を記録する。静的モデルの材質は cooked モデルのまま使う。
+骨格つきの資産は単一パスの `LoadAsync` で読み込む。`SkinnedMaterialBuilder` の `Build` が `NotSplitMesh` を返すため、版 0 は画像の付かない既定の材質で描き、`ASSET_PREVIEW_MATERIAL` に `status=not_split_mesh` を記録する。再読み込み時の材質は「版と差し替え」を参照する。静的モデルの材質は cooked モデルのまま使う。
 
 3 資産の split を読む `LoadRigSplitAsync` はこのシーンの引数では使わない。split の mesh は `Load` で描画 lease を出すので、split で読めば `Build`・`Bind` で slot ごとに材質を付けられる。
 
@@ -291,5 +346,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/CaptureScene.ps1 `
 ### 既知の限界
 
 - 静的モデルは cooked のメッシュ（NVMESH）に AABB が無いため、MegaMesh の境界球から AABB を作る。床より下には沈まないが、少し浮くことがある。
-- 3 資産の split は未対応で、単一パスの骨格資産は旧経路の既定の材質で表示する。
+- 3 資産の split は未対応。単一パスの骨格資産は版 0 では画像の付かない既定の材質で表示し、再読み込みから材質スロットの外部画像を反映する。
 - クリップで動いた分は配置の空きに含めないため、再生中に隣の資産と重なることがある。
