@@ -17751,3 +17751,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 U2・U3 の差分(レビュー済み)を当て直す: 着地(直し 0 回)
 - U4 ティアの型(U1 の差分)を当て直し、quality_tiers.json と表の読み手を足す: 着地(直し 0 回)
 - U5 SceneView でティアの値をパスへ写す: 着地(直し 0 回)
+- U7 QualityManager の本体を足し、GEngine のメンバにする: 着地(直し 0 回)

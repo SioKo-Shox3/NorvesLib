@@ -3,6 +3,7 @@
 #include "Asset/AssetFileReader.h"
 #include "Asset/AssetReadRequest.h"
 #include "Container/UnorderedMap.h"
+#include "Logging/LogMacros.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/DepthOfFieldPass.h"
 #include "Rendering/PointShadowSnapshot.h"
@@ -442,4 +443,147 @@ namespace NorvesLib::Core::Rendering
         }
         return ParseQualityTierTable(json, outTable, report);
     }
+
+    QualityManager::QualityManager()
+        : m_Table(MakeDefaultQualityTierTable())
+    {
+    }
+
+    bool QualityManager::LoadTable(const Asset::AssetFileReader& reader)
+    {
+#if NORVES_ENABLE_LOGGING
+        QualityTierTableReport report;
+        const bool bLoaded = LoadQualityTierTable(reader, m_Table, &report);
+        if (!bLoaded)
+        {
+            NORVES_LOG_WARNING("QualityManager", "%s。既定の表を使います", report.Error.c_str());
+        }
+        for (const auto& warning : report.Warnings)
+        {
+            NORVES_LOG_WARNING("QualityManager", "%s", warning.c_str());
+        }
+        return bLoaded;
+#else
+        return LoadQualityTierTable(reader, m_Table, nullptr);
+#endif
+    }
+
+    const QualityTierTable& QualityManager::GetTable() const
+    {
+        return m_Table;
+    }
+
+    void QualityManager::SetInitialTier(QualityTier tier)
+    {
+        if (static_cast<uint32_t>(tier) >= QualityTierCount)
+        {
+            NORVES_LOG_WARNING("QualityManager", "起動時のティア %u は範囲外です。High を使います", static_cast<uint32_t>(tier));
+            tier = QualityTier::High;
+        }
+        m_Tier = tier;
+        m_bPendingTier.Store(false);
+    }
+
+    bool QualityManager::SetTier(QualityTier tier)
+    {
+        if (static_cast<uint32_t>(tier) >= QualityTierCount)
+        {
+            NORVES_LOG_WARNING("QualityManager", "ティア %u は範囲外です。現在のティアを維持します", static_cast<uint32_t>(tier));
+            return false;
+        }
+        if (tier == m_Tier && !HasPendingTier())
+        {
+            return true;
+        }
+
+        m_Tier = tier;
+        m_bPendingTier.Store(true);
+#if NORVES_ENABLE_LOGGING
+        for (const auto& knob : GetCurrentSettings().ExtraKnobs)
+        {
+            if (!IsExtraKnobRegistered(knob.Key))
+            {
+                WarnUnregisteredExtraKnob(knob.Key);
+            }
+        }
+#endif
+        return true;
+    }
+
+    bool QualityManager::ConsumePendingTier(QualityTier& outTier)
+    {
+        if (!m_bPendingTier.Exchange(false))
+        {
+            return false;
+        }
+        outTier = m_Tier;
+        return true;
+    }
+
+    bool QualityManager::HasPendingTier() const
+    {
+        return m_bPendingTier.Load();
+    }
+
+    QualityTier QualityManager::GetTier() const
+    {
+        return m_Tier;
+    }
+
+    const QualityTierSettings& QualityManager::GetSettings(QualityTier tier) const
+    {
+        const auto index = static_cast<uint32_t>(tier);
+        return m_Table.Tiers[index < QualityTierCount ? index : static_cast<uint32_t>(QualityTier::High)].Settings;
+    }
+
+    const QualityTierSettings& QualityManager::GetCurrentSettings() const
+    {
+        return GetSettings(m_Tier);
+    }
+
+    void QualityManager::RegisterExtraKnob(Identity key, float defaultValue)
+    {
+        m_ExtraKnobDefaults.insert_or_assign(key, defaultValue);
+    }
+
+    void QualityManager::UnregisterExtraKnob(Identity key)
+    {
+        m_ExtraKnobDefaults.erase(key);
+    }
+
+    bool QualityManager::IsExtraKnobRegistered(Identity key) const
+    {
+        return m_ExtraKnobDefaults.contains(key);
+    }
+
+    float QualityManager::GetExtraKnob(Identity key, float fallback) const
+    {
+        const auto it = m_ExtraKnobDefaults.find(key);
+        if (it == m_ExtraKnobDefaults.end())
+        {
+#if NORVES_ENABLE_LOGGING
+            WarnUnregisteredExtraKnob(key);
+#endif
+            return fallback;
+        }
+
+        for (const auto& knob : GetCurrentSettings().ExtraKnobs)
+        {
+            if (knob.Key == key)
+            {
+                return knob.Value;
+            }
+        }
+        return it->second;
+    }
+
+#if NORVES_ENABLE_LOGGING
+    void QualityManager::WarnUnregisteredExtraKnob(Identity key) const
+    {
+        if (m_WarnedExtraKnobs.insert(key).second)
+        {
+            NORVES_LOG_WARNING("QualityManager", "追加設定「%s」は未登録のため、表の値を使いません", key.ToString().c_str());
+        }
+    }
+#endif
 } // namespace NorvesLib::Core::Rendering
