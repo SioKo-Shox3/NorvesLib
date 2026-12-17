@@ -46,6 +46,11 @@ namespace NorvesLib::Modules::Cinematic
         /// 遷移の待ち行列が空になった後に呼ぶ。まだ開始待ちの要求はモードが作られなかったものとして、
         /// 世代を変えずにすべて Aborted で終える。
         void AbortPendingRequests();
+        /// 遷移の待ち行列を処理する前に呼び、その時点で開始待ちの要求だけに印を付ける。
+        void MarkPendingRequests();
+        /// 遷移の待ち行列を処理した後に呼ぶ。印を付けた要求のうち、まだ開始待ちのものだけを
+        /// 世代を変えずに Aborted で終え、すべての印を消す。
+        void AbortMarkedPendingRequests();
         /// 指定した枠の世代と台本 ID が一致し、開始待ちなら再生中にして request を返す。それ以外は無効なハンドルを返す。
         /// 再生表は player を借りる。再生が終わっても、モードが EndPlayback を呼ぶまで player を破棄しないこと。
         [[nodiscard]] CutscenePlaybackHandle BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
@@ -86,6 +91,7 @@ namespace NorvesLib::Modules::Cinematic
             CutsceneEndReason EndReason = CutsceneEndReason::Aborted;
             bool bModeSuspended = false;
             bool bSkipPending = false;
+            bool bMarkedBeforeTransition = false;
 
             /// プレイヤーが終わっていれば、State に記録する前でも Ended を返す。
             [[nodiscard]] CutscenePlaybackState GetCurrentState() const;

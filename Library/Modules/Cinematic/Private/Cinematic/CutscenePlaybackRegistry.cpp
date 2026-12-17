@@ -86,6 +86,28 @@ namespace NorvesLib::Modules::Cinematic
         }
     }
 
+    void CutscenePlaybackRegistry::MarkPendingRequests()
+    {
+        for (uint32_t i = 0; i < m_UsedSlots; ++i)
+        {
+            auto& slot = m_Slots[i];
+            slot.bMarkedBeforeTransition = slot.State == CutscenePlaybackState::Pending;
+        }
+    }
+
+    void CutscenePlaybackRegistry::AbortMarkedPendingRequests()
+    {
+        for (uint32_t i = 0; i < m_UsedSlots; ++i)
+        {
+            auto& slot = m_Slots[i];
+            if (slot.bMarkedBeforeTransition && slot.State == CutscenePlaybackState::Pending)
+            {
+                Cancel({i, slot.Generation});
+            }
+            slot.bMarkedBeforeTransition = false;
+        }
+    }
+
     CutscenePlaybackHandle CutscenePlaybackRegistry::BeginPlayback(CutscenePlaybackHandle request, const Core::Identity& cutsceneId,
                                                                    CutscenePlayer* player)
     {

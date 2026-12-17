@@ -44,19 +44,31 @@ namespace NorvesLib::Modules::Cinematic
             void Tick(float deltaTime) override
             {
                 (void)deltaTime;
-                if (!m_Engine)
+                const auto* stateMachine = GetGameModeStateMachine();
+                if (!stateMachine)
                 {
                     return;
                 }
 
-                auto* stateMachine = dynamic_cast<Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine());
-                if (!stateMachine || stateMachine->HasPendingTransitions())
+                if (stateMachine->HasPendingTransitions())
                 {
+                    m_CutscenePlayback.MarkPendingRequests();
                     return;
                 }
 
                 // 待ち行列が空なら、開始待ちの要求は Push の処理で Enter まで届かなかったと判断する。
                 m_CutscenePlayback.AbortPendingRequests();
+            }
+
+            void LateTick(float deltaTime) override
+            {
+                (void)deltaTime;
+                if (GetGameModeStateMachine())
+                {
+                    // PostLateTick はワールドが進むフレームだけ走り、先に PreSimulation で遷移をすべて処理する。
+                    // 前の PostUpdate で印を付けた要求がまだ開始待ちなら、Push でモードが作られなかった。
+                    m_CutscenePlayback.AbortMarkedPendingRequests();
+                }
             }
 
             void Shutdown() override
@@ -72,6 +84,11 @@ namespace NorvesLib::Modules::Cinematic
             CutscenePlaybackRegistry& GetCutscenePlayback() override { return m_CutscenePlayback; }
 
         private:
+            const Core::GameMode::GameModeStateMachine* GetGameModeStateMachine() const
+            {
+                return m_Engine ? dynamic_cast<const Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine()) : nullptr;
+            }
+
             PostProcessLayers m_PostProcessLayers;
             CameraDirector m_CameraDirector;
             CutscenePlaybackRegistry m_CutscenePlayback;
