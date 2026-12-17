@@ -17560,3 +17560,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 判定から報告の時間だけを引き、件数の分位を足し、保留のヒッチの切り出しをそろえ、既存の GPU 時間の API を履歴から読む: 着地(直し 0 回)
 - Notes: G19-GR109-GPU-HISTORY の反復 2 で、評価の指摘のうち 5 点（終了時と保留が 8 件のときのヒッチの切り出し・ロードが終わったフレームの除外・報告の時間だけを判定から引く・draw calls と VRAM の分位・既存の GPU 時間の API が履歴から読む）を直した。残る (5) の「上限を超えて捨てた区間の数」は RHI を変えてよい範囲に足すかの判断待ち（`blocked/G19-GR109-GPU-HISTORY.md`）。
 - U12 U11 の差分（上限で断った GPU の計測区間を数えて返し、捨てたフレームでだけ警告する）を当て直す: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-165214 の反復 1）
+
+- Done: 1 フレームの GPU の計測区間の上限（128）のために断った区間を、Vulkan の記録でフレームごとに、ほかの不正な操作と分けて数える（`NORVES_ENABLE_STATS` の中だけ）。数はフレーム番号と組にして、`ICommandList::ConsumeCompletedGPUTimestampResults` の 2 引数の版（既定は数を返さない）から完了した結果と一緒に返す。`RenderingCoordinator` はリストをまたいで同じフレームの数を足し、1 件以上捨てたフレームでだけ、フレーム番号と捨てた数を入れた警告を 1 回出す。ちょうど 128 件で何も捨てていないフレームでは警告しない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。
+- 人が見るときの見どころ: 1 フレームの GPU の計測区間が 128 を超えるシーンでだけ、ログに「フレーム N で GPU 計測の区間数の上限（128）を超えた M 件の区間を記録しませんでした」が出る。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の記録の「要起票: done-when (5) …」は、判断役の判断で RHI の 4 ファイルを範囲に足し、このタスクの中で済ませた。
