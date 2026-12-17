@@ -1,0 +1,37 @@
+﻿// ゲームの進行に使う画面の見出し、説明、選択肢を中央に並べる。
+#pragma once
+
+#include "Container/Span.h"
+#include "Text/IdentityPool.h"
+#include "UI/UiScreen.h"
+
+namespace Game::UI
+{
+    // 画面ごとにボタンの ID の先頭を分ける。
+    enum class EFlowScreen : NorvesLib::Core::UI::UiWidgetId
+    {
+        Title = 0x1000,
+        Pause = 0x2000,
+        ConfirmQuit = 0x3000,
+        Ending = 0x4000
+    };
+
+    struct FlowButton
+    {
+        NorvesLib::Core::Identity Key;
+        bool bEnabled = true;
+    };
+
+    struct FlowScreenLayout
+    {
+        EFlowScreen Screen;
+        NorvesLib::Core::Identity Heading;
+        NorvesLib::Core::Identity Body;
+        NorvesLib::Core::Identity Caption;
+        int InitialFocus = 0;
+    };
+
+    /// 決定したボタンの添字を返す。決定がなければ -1。
+    int DrawFlowScreen(const NorvesLib::Core::UI::UiScreenTickContext& context, const FlowScreenLayout& layout,
+                       NorvesLib::Core::Container::Span<const FlowButton> buttons, bool& bNeedsInitialFocus);
+} // namespace Game::UI

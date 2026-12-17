@@ -1,0 +1,30 @@
+﻿// タイトル画面の選択肢と、選択結果を受け取る操作を定義する。
+#pragma once
+
+#include "UI/UiScreen.h"
+
+namespace Game::UI
+{
+    class TitleScreen final : public NorvesLib::Core::UI::UiScreen
+    {
+    public:
+        enum class EChoice : uint8_t
+        {
+            None, NewGame, Continue, Quit
+        };
+
+        TitleScreen();
+        void SetContinueEnabled(bool bEnabled);
+        EChoice ConsumeChoice();
+
+        void OnEnter() override;
+        void OnTick(const NorvesLib::Core::UI::UiScreenTickContext& context) override;
+        bool OnAction(NorvesLib::Core::UI::UiAction action) override;
+        const char* DebugName() const override { return "TitleScreen"; }
+
+    private:
+        EChoice m_Choice = EChoice::None;
+        bool m_bContinueEnabled = false;
+        bool m_bNeedsInitialFocus = false;
+    };
+} // namespace Game::UI

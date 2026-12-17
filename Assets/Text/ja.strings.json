@@ -20,6 +20,7 @@
     "pause.settings": "設定",
     "pause.to_title": "タイトルに戻る",
     "pause.quit": "ゲームを終了",
+    "pause.to_launcher": "ランチャーに戻る（開発用）",
 
     "confirm.quit.title": "ゲームの終了",
     "confirm.quit.body": "ゲームを終了しますか？",
@@ -27,6 +28,10 @@
     "confirm.yes": "はい",
     "confirm.no": "いいえ",
     "confirm.unsaved": "セーブしていない進行状況は失われます。",
+
+    "ending.title": "おわり",
+    "ending.body": "最後まで遊んでいただき、ありがとうございました。",
+    "ending.to_title": "タイトルに戻る",
 
     "settings.title": "設定",
     "settings.tab.game": "ゲーム",
