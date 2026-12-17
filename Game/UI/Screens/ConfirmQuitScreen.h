@@ -10,7 +10,9 @@ namespace Game::UI
     public:
         enum class EChoice : uint8_t
         {
-            None, Yes, No
+            None = 0,
+            Yes = 1,
+            No = 2
         };
 
         enum class EBody : uint8_t

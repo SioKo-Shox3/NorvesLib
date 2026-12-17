@@ -39,16 +39,16 @@ namespace Game::UI
             .Heading = "confirm.quit.title"_id,
             .Body = m_Body == EBody::QuitGame ? "confirm.quit.body"_id : "confirm.to_title.body"_id,
             .Caption = "confirm.unsaved"_id,
-            .InitialFocus = 1,
+            .InitialFocusSlot = static_cast<uint32_t>(EChoice::No),
         };
         const FlowButton buttons[]{
-            {"confirm.yes"_id},
-            {"confirm.no"_id},
+            {"confirm.yes"_id, static_cast<uint32_t>(EChoice::Yes)},
+            {"confirm.no"_id, static_cast<uint32_t>(EChoice::No)},
         };
         const int selected = DrawFlowScreen(context, layout, buttons, m_bNeedsInitialFocus);
         if (selected >= 0 && m_Choice == EChoice::None)
         {
-            m_Choice = selected == 0 ? EChoice::Yes : EChoice::No;
+            m_Choice = static_cast<EChoice>(selected);
         }
     }
 

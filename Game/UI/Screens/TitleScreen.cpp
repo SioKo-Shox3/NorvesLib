@@ -19,7 +19,7 @@ namespace Game::UI
         if (m_bContinueEnabled != bEnabled)
         {
             m_bContinueEnabled = bEnabled;
-            // ボタンの ID は表示順で決まるため、並びが変わったら先頭に戻す。
+            // 一覧から外れた「つづきから」にフォーカスが残らないよう、先頭に戻す。
             m_bNeedsInitialFocus = true;
         }
     }
@@ -45,27 +45,19 @@ namespace Game::UI
         };
         constexpr size_t maxButtons = 3;
         FlowButton buttons[maxButtons]{};
-        EChoice choices[maxButtons]{};
         size_t count = 0;
-        const auto addButton = [&](NorvesLib::Core::Identity key, EChoice choice)
-        {
-            buttons[count] = {key};
-            choices[count] = choice;
-            ++count;
-        };
-
-        addButton("title.new_game"_id, EChoice::NewGame);
+        buttons[count++] = {"title.new_game"_id, static_cast<uint32_t>(EChoice::NewGame)};
         if (m_bContinueEnabled)
         {
-            addButton("title.continue"_id, EChoice::Continue);
+            buttons[count++] = {"title.continue"_id, static_cast<uint32_t>(EChoice::Continue)};
         }
-        addButton("title.quit"_id, EChoice::Quit);
+        buttons[count++] = {"title.quit"_id, static_cast<uint32_t>(EChoice::Quit)};
 
         const NorvesLib::Core::Container::Span<const FlowButton> visible(buttons, count);
         const int selected = DrawFlowScreen(context, layout, visible, m_bNeedsInitialFocus);
         if (selected >= 0 && m_Choice == EChoice::None)
         {
-            m_Choice = choices[selected];
+            m_Choice = static_cast<EChoice>(selected);
         }
     }
 

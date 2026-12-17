@@ -35,12 +35,12 @@ namespace Game::UI
             .Body = "ending.body"_id,
         };
         const FlowButton buttons[]{
-            {"ending.to_title"_id},
+            {"ending.to_title"_id, static_cast<uint32_t>(EChoice::ToTitle)},
         };
         const int selected = DrawFlowScreen(context, layout, buttons, m_bNeedsInitialFocus);
         if (selected >= 0 && m_Choice == EChoice::None)
         {
-            m_Choice = EChoice::ToTitle;
+            m_Choice = static_cast<EChoice>(selected);
         }
     }
 

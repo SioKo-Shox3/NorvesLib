@@ -10,7 +10,11 @@ namespace Game::UI
     public:
         enum class EChoice : uint8_t
         {
-            None, Resume, ReturnToTitle, Quit, ReturnToLauncher
+            None = 0,
+            Resume = 1,
+            ReturnToTitle = 2,
+            Quit = 3,
+            ReturnToLauncher = 4
         };
 
         PauseScreen();

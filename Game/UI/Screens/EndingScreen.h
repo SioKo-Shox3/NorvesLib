@@ -10,7 +10,8 @@ namespace Game::UI
     public:
         enum class EChoice : uint8_t
         {
-            None, ToTitle
+            None = 0,
+            ToTitle = 1
         };
 
         EndingScreen();

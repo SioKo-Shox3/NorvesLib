@@ -19,6 +19,7 @@ namespace Game::UI
     struct FlowButton
     {
         NorvesLib::Core::Identity Key;
+        uint32_t Slot; ///< 画面内で選択肢ごとに固定する番号（1〜0xFFF）。
         bool bEnabled = true;
     };
 
@@ -28,10 +29,10 @@ namespace Game::UI
         NorvesLib::Core::Identity Heading;
         NorvesLib::Core::Identity Body;
         NorvesLib::Core::Identity Caption;
-        int InitialFocus = 0;
+        uint32_t InitialFocusSlot = 0; ///< 0 または指定のボタンが選べないときは、先頭の有効なボタンに合わせる。
     };
 
-    /// 決定したボタンの添字を返す。決定がなければ -1。
+    /// 決定したボタンの固定番号（Slot）を返す。決定がなければ -1。
     int DrawFlowScreen(const NorvesLib::Core::UI::UiScreenTickContext& context, const FlowScreenLayout& layout,
                        NorvesLib::Core::Container::Span<const FlowButton> buttons, bool& bNeedsInitialFocus);
 } // namespace Game::UI

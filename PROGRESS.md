@@ -18023,3 +18023,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - エンディングのキーの購読は InGame の間だけなので、タイトルでの新規開始の初期化と再開の読み込みによる値の変化では進まない(プレイ中の変化だけを見る)。
   - アプリの終了では、状態機械が積まれたモードを上から順に Leave するので、ポーズ中に終わっても InGame の Leave で購読が外れる。
 - Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U15 流れの画面のボタンの ID を選択肢ごとの固定の値にする: 着地(直し 0 回)

@@ -100,6 +100,10 @@ namespace Game::UI
         }
 
         const auto firstId = static_cast<UiWidgetId>(layout.Screen);
+        const auto buttonId = [firstId](const FlowButton& button)
+        {
+            return firstId + button.Slot;
+        };
         const int count = static_cast<int>(buttons.size());
         const auto findEnabled = [&](int start, int step) -> UiWidgetId
         {
@@ -107,7 +111,7 @@ namespace Game::UI
             {
                 if (buttons[i].bEnabled)
                 {
-                    return firstId + i;
+                    return buttonId(buttons[i]);
                 }
             }
             return kInvalidUiWidgetId;
@@ -115,7 +119,15 @@ namespace Game::UI
         // Core は描画後にフォーカスが無効な場合だけ先頭を選ぶ。初回は描く前に指定する。
         if (context.bIsTop && bNeedsInitialFocus)
         {
-            const auto focus = findEnabled(layout.InitialFocus, 1);
+            auto focus = findEnabled(0, 1);
+            for (const auto& button : buttons)
+            {
+                if (button.bEnabled && button.Slot == layout.InitialFocusSlot)
+                {
+                    focus = buttonId(button);
+                    break;
+                }
+            }
             if (context.Interaction.GetFocus() != focus)
             {
                 context.Interaction.SetFocus(focus);
@@ -127,14 +139,14 @@ namespace Game::UI
         for (int i = 0; i < count; ++i)
         {
             UiControlDesc desc;
-            desc.Id = firstId + i;
+            desc.Id = buttonId(buttons[i]);
             desc.RectPx = rows.Next(buttonHeight, 420.0f);
             desc.bEnabled = buttons[i].bEnabled;
             desc.NavUp = findEnabled(i - 1, -1);
             desc.NavDown = findEnabled(i + 1, 1);
             if (DrawButton(widgets, context.Interaction, desc, strings.Get(buttons[i].Key)) && context.bIsTop)
             {
-                selected = i;
+                selected = static_cast<int>(buttons[i].Slot);
             }
         }
         widgets.DrawList.SetLayer(previousLayer);

@@ -39,17 +39,16 @@ namespace Game::UI
             .Heading = "pause.title"_id,
         };
         const FlowButton buttons[]{
-            {"pause.resume"_id},
-            {"pause.to_title"_id},
-            {"pause.quit"_id},
-            {"pause.to_launcher"_id},
+            {"pause.resume"_id, static_cast<uint32_t>(EChoice::Resume)},
+            {"pause.to_title"_id, static_cast<uint32_t>(EChoice::ReturnToTitle)},
+            {"pause.quit"_id, static_cast<uint32_t>(EChoice::Quit)},
+            {"pause.to_launcher"_id, static_cast<uint32_t>(EChoice::ReturnToLauncher)},
         };
         const NorvesLib::Core::Container::Span<const FlowButton> visible(buttons, m_bShowLauncherItem ? 4 : 3);
         const int selected = DrawFlowScreen(context, layout, visible, m_bNeedsInitialFocus);
         if (selected >= 0 && m_Choice == EChoice::None)
         {
-            constexpr EChoice choices[]{EChoice::Resume, EChoice::ReturnToTitle, EChoice::Quit, EChoice::ReturnToLauncher};
-            m_Choice = choices[selected];
+            m_Choice = static_cast<EChoice>(selected);
         }
     }
 
