@@ -121,6 +121,11 @@ namespace Game::Cutscene
                     onError(key, conversionError);
                     return;
                 }
+                if constexpr (std::is_same_v<decltype(value), double>)
+                {
+                    if (value == 0.0)
+                        value = 0.0;
+                }
                 onValue(key, current, value, setter);
             };
             if (!VisitStateValue(store, key, convert))
@@ -216,7 +221,9 @@ namespace Game::Cutscene
                 return;
             }
 
-            // ストアは等しい値を書き換えないので、+0 と -0 でも現在の符号が残る。
+            // state.set が書く double のゼロは常に +0.0 で、仮の値も "0" になる。
+            // ストアは等しい値を書き換えないため、別の経路で既に -0.0 が入っているときだけ
+            // その符号が残り、仮の値も "-0" になる。
             bPreviewed = TryFormatValue(current == value ? current : value, outValue);
         };
         HandleStateSet(event, store, preview, [](Identity, const char*) {});
