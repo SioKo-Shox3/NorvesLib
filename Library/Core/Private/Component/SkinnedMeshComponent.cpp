@@ -76,6 +76,7 @@ namespace NorvesLib::Core::Component
         m_SkeletalBinding.Reset();
         m_MaterialTextureBinding.Reset();
         m_Pose.Clear();
+        m_LastAppliedLocalPose = Animation::LocalPose{};
         m_PoseContext = {};
         m_PoseScratch = {};
         m_SkeletalAsset.reset();
@@ -167,6 +168,7 @@ namespace NorvesLib::Core::Component
         m_SelectedClip.reset();
         m_bMeshNodeTransformOverridden = false;
         m_Pose.Clear();
+        m_LastAppliedLocalPose.clear();
         m_MeshNodeGlobalTransform = asset && asset->GetMesh()
             ? LoadMeshNodeGlobalTransform(asset->GetMesh()->GetMeshNodeGlobalTransform())
             : Math::Matrix4x4::Identity;
@@ -861,6 +863,7 @@ namespace NorvesLib::Core::Component
         m_bExternalAnimationDriven=enabled;
         m_bPoseDirty=true;
         m_Pose.Clear();
+        m_LastAppliedLocalPose.clear();
         MarkRenderStateDirty();
     }
     bool SkinnedMeshComponent::SubmitLocalPose(const Animation::LocalPose& pose)
@@ -894,9 +897,12 @@ namespace NorvesLib::Core::Component
         if (!Animation::SkeletalPoseBuilder::IsPreparedFor(m_PoseContext, skeleton, clip, mesh, m_MeshNodeGlobalTransform) &&
             !Animation::SkeletalPoseBuilder::Prepare(skeleton, clip, mesh, m_MeshNodeGlobalTransform, m_PoseContext, m_PoseBoundsSettings))
         {
+            m_LastAppliedLocalPose.clear();
             return false;
         }
-        ReservePoseEvaluationBuffers(skeleton.GetPoseRuntime().Parents.size());
+        const size_t jointCount = skeleton.GetPoseRuntime().Parents.size();
+        ReservePoseEvaluationBuffers(jointCount);
+        m_LastAppliedLocalPose.reserve(jointCount);
         m_PendingLocalPose = &pose;
         return true;
     }
@@ -980,6 +986,10 @@ namespace NorvesLib::Core::Component
         {
             m_bPoseEvaluationSucceeded = Animation::SkeletalPoseBuilder::BuildPose(
                 m_PoseContext, *m_PendingLocalPose, m_PoseScratch, m_Pose);
+            if (m_bPoseEvaluationSucceeded && m_PendingLocalPose != &m_LastAppliedLocalPose)
+            {
+                m_LastAppliedLocalPose = *m_PendingLocalPose;
+            }
         }
         else if (m_PendingClip)
         {
@@ -1006,6 +1016,11 @@ namespace NorvesLib::Core::Component
             }
             ++m_PoseSerial;
             StorePoseVersion();
+        }
+        else if (m_PendingLocalPose)
+        {
+            // 計算に失敗した場合も、Run が呼ばれなかった場合も、前の姿勢はすでに消えている。
+            m_LastAppliedLocalPose.clear();
         }
         m_PendingClip = nullptr;
         m_PendingLocalPose = nullptr;

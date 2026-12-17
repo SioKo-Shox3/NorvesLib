@@ -1,8 +1,10 @@
-﻿// 起動時に音声定義を読み、四足に足音を取り付けた GameMode がある間だけ地表と環境の入力を登録する。
+﻿// 音の出来事を AI に渡し、四足に足音を取り付けた GameMode がある間だけ地表と環境の入力を登録する。
 #include "GameAudioInputs.h"
 
 #include "AmbienceEnvironmentSource.h"
+#include "NoiseSinkBridge.h"
 #include "TerrainSurfaceQuery.h"
+#include "AI/IAIModule.h"
 #include "Asset/AssetSystem.h"
 #include "Audio/IAudioModule.h"
 #include "Component/AnimatorComponent.h"
@@ -126,6 +128,16 @@ namespace Game::Gameplay::Audio
         {
             m_Clock = Core::Container::MakeUnique<AmbienceWindClock>(engine);
         }
+
+        ReleaseAudioBindings();
+        m_Audio = &audio;
+        m_Audio->SetListenerQueryFilterSource(&m_ListenerFilter);
+        const auto* queue = audio.GetNoiseQueue();
+        auto* ai = NorvesLib::Modules::AI::FindAIModule(Core::Module::GetModuleRegistry());
+        if (queue && ai)
+        {
+            m_NoiseBridge = Core::Container::MakeUnique<NoiseSinkBridge>(*queue, ai->GetPerception(), engine);
+        }
         return footstepsLoaded && ambienceLoaded && eventsLoaded;
     }
 
@@ -133,14 +145,26 @@ namespace Game::Gameplay::Audio
     {
         if (m_Inputs && !m_Inputs->Scopes.empty())
         {
+            ReleaseAudioBindings();
             m_bUninstallPending = true;
             return;
         }
         Teardown();
     }
 
+    void GameAudioInputs::ReleaseAudioBindings()
+    {
+        m_NoiseBridge.reset();
+        if (m_Audio)
+        {
+            m_Audio->SetListenerQueryFilterSource(nullptr);
+            m_Audio = nullptr;
+        }
+    }
+
     void GameAudioInputs::Teardown()
     {
+        ReleaseAudioBindings();
         ReleaseInputs();
         m_Clock.reset();
         m_Engine = nullptr;
@@ -152,6 +176,12 @@ namespace Game::Gameplay::Audio
         if (m_Clock)
         {
             m_Clock->Update();
+        }
+        if (m_NoiseBridge)
+        {
+            // OnLateUpdate の後、音声モジュールの Tick が列の時刻を Advance で進める。
+            // ここで渡した音を AI の知覚が読むのは次の固定ステップ。
+            m_NoiseBridge->Tick();
         }
     }
 
@@ -205,6 +235,7 @@ namespace Game::Gameplay::Audio
             if (auto* footsteps = audio->GetFootstepSystem())
             {
                 footsteps->SetSurfaceQuery(&m_Inputs->Query);
+                footsteps->SetSurfaceFallback(&m_Inputs->Query);
                 m_Inputs->Footsteps = footsteps;
             }
             if (auto* ambience = audio->GetAmbienceMixer())
@@ -248,6 +279,7 @@ namespace Game::Gameplay::Audio
             if (auto* footsteps = audio->GetFootstepSystem(); footsteps && footsteps == m_Inputs->Footsteps)
             {
                 footsteps->SetSurfaceQuery(nullptr);
+                footsteps->SetSurfaceFallback(nullptr);
             }
             if (auto* ambience = audio->GetAmbienceMixer(); ambience && ambience == m_Inputs->Ambience)
             {

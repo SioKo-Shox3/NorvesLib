@@ -433,6 +433,46 @@ namespace NorvesLib::Core::Scene
         return gain <= 1.0e-6f ? kAcousticSilenceDb : std::clamp(20.0f * std::log10(gain), kAcousticSilenceDb, 0.0f);
     }
 
+    float ComputeAcousticDistanceForGainDb(float referenceDistanceM, float gainDb) noexcept
+    {
+        float low = std::isfinite(referenceDistanceM) && referenceDistanceM > 0.0f
+            ? std::max(referenceDistanceM, kAcousticMinDistanceFloor) : 1.0f;
+        if (gainDb >= 0.0f)
+        {
+            return low;
+        }
+
+        float high = kAcousticDistanceMaxM;
+        if (std::isnan(gainDb) || ComputeAcousticDistanceGainDb(referenceDistanceM, high) >= gainDb)
+        {
+            return high;
+        }
+        if (low >= high)
+        {
+            // 基準距離が打ち切り距離以上なら、打ち切り直前まで利得は 0 dB。
+            low = std::nextafter(high, 0.0f);
+        }
+
+        // 幾何平均で対数距離を二分し、利得が目標以上になる最も遠い点を下端に残す。
+        for (int i = 0; i < 40; ++i)
+        {
+            const float mid = static_cast<float>(std::sqrt(static_cast<double>(low) * high));
+            if (mid == low || mid == high)
+            {
+                break;
+            }
+            if (ComputeAcousticDistanceGainDb(referenceDistanceM, mid) >= gainDb)
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
     float ComputeHearingRadiusThresholdDb(float referenceDistanceM, float radiusM) noexcept
     {
         return ComputeAcousticDistanceGainDb(referenceDistanceM, radiusM);

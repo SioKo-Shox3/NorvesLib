@@ -17241,64 +17241,714 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
 - 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
 - Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
-## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-065223 の反復 2、完了）
-- U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
-- U2 再読み込みの判断の純関数（版・畳み込み・引き継ぐ状態・出力の末尾）: 着地(直し 0 回)
-- U3 元のファイルの特定と AssetCook の段の組み立て: 着地(直し 0 回)
-- U6 資産の記録が骨格の読み込みの結果を自分で持つ: 着地(直し 0 回)
-- U5 ビューア専用の骨格の runtime で試行のマニフェストから読む: 着地(直し 0 回)
-- U4 試行のマニフェストから静的モデルを同期に読む: 着地(直し 0 回)
-- U8 資産 1 本を新しい版に差し替え、状態を引き継ぐ: 着地(直し 0 回)
-- U7 確認ビューアの資産の数と GPU の資源の数をログに出す: 着地(直し 0 回)
-- U13 再読み込みの進行（U9 と同じ差分を今の実行枠で当て直す）: 着地(直し 0 回)
-- U10 モードへの組み込みと ImGui の表示: 着地(直し 0 回)
-- U11 撮影の台本 Scripts/CaptureAssetViewer.ps1（書くだけ）: 着地(直し 0 回)
-- U12 文書と仕上げの確かめ: 着地(直し 0 回)
-- Done: 確認ビューア（asset-preview）で、表示中の資産の元のファイル（glTF/GLB・`<元>.import.json`・外部のバッファと画像）を `FileChangeWatcher` で見張り、落ち着いたら AssetCook を子のプロセス（`PlatformProcess.h` に足した `SpawnProcess`・`PollProcess`・`TerminateProcess`。Windows は CreateProcessW で窓を出さない）で焼き、`.harness/viewer-assets/<セッション>/<名前>/a<試行>/` の専用のマニフェストから `viewer/<名前>#<版>` を読んで親と子の Entity を作り直すようにした。回転台の角度・クリップ・再生の時刻を引き継ぎ（カメラはリグを作り直さないので動かない）、`ASSET_VIEWER_RELOAD path=… version=… cook_ms=…` を出す。失敗では前の版を残し、`ASSET_VIEWER_RELOAD_FAILED` と AssetCook の出力の末尾をログと ImGui の窓に出す。焼き・読み込みの最中の変更は 1 回にまとめる。初回の配置と差し替えのたびに `ASSET_VIEWER_ASSET`・`ASSET_VIEWER_RESOURCES` を出す。撮影の台本 `Scripts/CaptureAssetViewer.ps1`（書いただけで実行していない）と、`Docs/Architecture/SkeletalAssetRuntime.md` の「元のファイルの変更で焼き直す」を足した。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。ctest の行は試験を作らない・回さない決まりで回していない。`PlatformProcessSpawnTest`・`AssetViewerReloadPlanTest` も同じ決まりで作っていない。
-- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<メッシュ 1 つ・プリミティブ 1 つの .gltf の論理パス>` で入り、`Assets/` の元の .gltf を保存し直すと「資産プレビュー」窓の「版」が 1 増え、Game.log に `ASSET_VIEWER_RELOAD` が出る。元の .gltf を壊して保存すると「最後の失敗」と AssetCook の出力の末尾が出て、前の版が表示されたままになる。台本の実行（`-ReloadCount 10` での GPU の資源の増え方を含む）は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
-- Next: G18-GR101-CHECK
-- Notes: 採った判断: 読み込みは試行ごとの専用の AssetSystem で行い、共有のマニフェスト・キャッシュ・骨格の session は変えない。静的モデルは NVMESH v0 で焼いて GameThread で同期に読む（大きな資産では一時的に止まる）。骨格つきはビューア専用の SkeletalAssetRuntime で読む。試行の出力は自動では消さない。旧版の GPU の資源はシーンを出るまで解放しない。台本の構文は pwsh の無い環境なので機械では検査しておらず、読んで確かめた。
-- 済み（差し戻しへの対応）: BVH から足したクリップを持つ資産の焼き直しは、元のファイルの隣のビューア専用の設定 `<元>.preview.json`（BVH 1 本とクリップ 1 件の組）で扱うようにした。
-- 要起票: 静的モデルの焼き直しを NVMESH v1 にし、材質の画像を専用のマニフェストから読む口（v0 はメッシュ 1 つ・プリミティブ 1 つで、材質は先頭の 1 つだけ）。
-- U14 BVH を足すビューア専用の設定の読み取り: 着地(直し 0 回)
-- U15 骨格の材質スロットと glTF の画像の対応: 着地(直し 0 回)
-- U16 試行のマニフェストを 1 つにまとめる: 着地(直し 0 回)
-- U17 焼いた画像の画素の取り出しを共有の関数へ移す: 着地(直し 0 回)
-- U18 見張りの基準を取り終えた合図をログに出す: 着地(直し 0 回)
-- U20 元の特定と焼きの段に BVH・骨格の画像・段ごとのマニフェストを足す: 着地(直し 0 回)
-- U19 試行で焼いた画像から骨格の材質を作る: 着地(直し 0 回)
-- U21 撮影の台本の直し（読み込みの許可・拒否の記録・合図の待ち・安全な書き換え・GLB）: 着地(直し 1 回)
-- U22 再読み込みの進行に併合・BVH の失敗・クリップの欠落の警告・骨格の材質を組み込む: 着地(直し 0 回)
-- U24 文書の差し戻し対応分を当て直す（U23 の差分を今の実行枠へ）: 着地(直し 0 回)
-## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-115223 の反復 1、差し戻し 1 回目への対応を完了）
-- Done: 評価の差し戻し 7 件に対応した。(1) BVH: 骨格つき資産の隣のビューア専用の設定 `<元>.preview.json`（`version: 1` と `bvh` の `file`・`role_profile`・`operation`（add/replace）・`clip_name`）を見張り、BVH と役割の対応表も見張って、モデルの焼きに `--bvh --role-profile --clip-operation --clip-name` を足す。設定が壊れていれば焼かずに失敗にし、見張りの開始時にも `ASSET_VIEWER_RELOAD_WARNING reason=bvh_settings_invalid:…` を出す。前の版にあったクリップ名が新しい版に無ければ `reason=clips_missing` の警告をログと ImGui に出す。(6) 骨格つき資産の外部画像: 材質スロットが使う基本色・法線・金属度粗さの画像を見張って試行で焼き、スロットごとに材質を作って新しい Entity に付ける（版 0 は今までどおり既定の材質）。画像の段は別のマニフェストに書き、全段の成功後に Game で `manifest.json` へまとめてから読む（静的モデルで画像の段がモデルの項目を消していた不具合も直った）。(4) 見張りの基準を取り終えたら資産ごとに `ASSET_VIEWER_WATCH_READY path=… source=…` を出す。(2)(3)(5)(7) 台本 `Scripts/CaptureAssetViewer.ps1`: `--allow-loose-skeletal` を付け、既定のマニフェストが無いときは `-OutDir` の下に空のマニフェストを作る。`ASSET_PREVIEW_LIMIT_REJECTED` を版 0 の資産と `failures` に記録する。`ASSET_VIEWER_WATCH_READY` を待ってから書き換える。書き換えと戻しは直前に自分が書いた中身と一致するときだけ行う。`.glb` は先頭の JSON チャンクの末尾に空白を足してチャンクとファイルの長さを直す。`Docs/Architecture/SkeletalAssetRuntime.md` にこれらを書いた。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成を構成し直して 1129 段）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク、`FAILED`・`error:` は 0 件。`.harness/runs/20261217-115223/verify-build.txt`、記録は `verify-record.json`）。ctest の行は試験を作らない・回さない決まりで回していない。
-- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<外部画像を使う骨格つきの .gltf の論理パス>` で入り、材質が参照する画像を保存し直すと「資産プレビュー」窓の「版」が 1 増え、版 1 から画像の付いた材質で表示される（版 0 は既定の材質）。同じ資産の隣に `<元>.preview.json` を置くと最初の再読み込みから BVH のクリップがクリップの一覧に加わる。台本の実行は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
-- Next: G18-GR101-CHECK
-- Notes: 採った判断: BVH の設定は資産 1 つにつき 1 組（AssetCook が 1 回に 1 組しか受けないため）で、版 0 には適用しない。骨格つき資産の埋め込み画像は対象外。単位 U23（文書）は前の実行枠で止まって取り込めなかったので、同じ差分を U24 で当て直した（差分は同一）。
-- U26 画像の無い材質の枠に既定の材質を明示する: 着地(直し 0 回)
-- U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
-- U25 試行で足した監視先の基準が確定するまで焼きを待つ: 着地(直し 1 回)
-- U28 文書に待ちと材質と none の扱いを書き、仕上げのビルドを確かめる: 着地(直し 0 回)
-## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-120712 の反復 1、判断役の再開後に差し戻し 2 周目の 3 点を直して完了）
-- Done: (a) 試行の開始時に元を解決し直して監視先を足したときや、監視先の内容がまだ確定していないときは、全部の監視先が `QuerySettledContent` で `Settled` になるまで AssetCook を起動せず、版・試行の数・開始のログも進めない。待つ間は確定を待つパスの一覧だけを調べ、元の glTF は読み直さない。確定したら元を解決し直し（BVH の有無も確かめ直し）てから起動する。列にほかの資産がいれば待つ資産を末尾へ回す。(b) 骨格つきの差し替えで試行の材質が 1 つでもあれば、画像の無い枠にも `data.m_FallbackMaterial` を明示して slot 0 の材質が出ないようにした。(c) `ASSET_VIEWER_ASSET` の `clips=` で名前がちょうど `none` のクリップを `%6Eone` と書く。文書 `SkeletalAssetRuntime.md` にも 3 点を書いた。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まりで、起動しての確かめは G18-GR101-CHECK で行う。
-- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、(1) 隣の `.preview.json` に未作成の BVH を指定して `bvh_file_missing` を出した直後に BVH を置くと、次の試行で BVH のクリップが入る。(2) slot 0 だけ外部画像を使い slot 1 の画像参照を外して保存すると、slot 1 は既定の材質で表示される。
-- Next: G18-GR101-CHECK
-- Notes: 採った判断: 読み取りが失敗し続ける監視先がある資産は確定するまで焼き直さない（ほかの資産は先に回す）。待ちの上限は設けていない。
-- U29 確定を待つ間に今の監視先が変わったら待つ一覧を捨てて解決し直す: 着地(直し 0 回)
-- U30 台本でカンマを含む値を部分ごとに引用し、仕上げのビルドを確かめる: 着地(直し 0 回)
 
-## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-124056 の反復 1、判断役の再開後に差し戻し 3 周目の 2 点を直して完了）
-- Done: (a) 監視先の確定を待っている間に、その資産の今の監視先（元のモデル・`.preview.json`・`.import.json`・外部参照）の変更が確定して通知が届いたら、待つパスの一覧を捨てる。次の試行の開始で元を解決し直し、解決し直した監視先だけが `Settled` になるのを待つ。参照から外れたパス（別のプロセスが開いたままの BVH、glTF から外した画像やバッファ）が読めないままでも、参照先を直せば AssetCook が起動する。版と試行の数は、今の監視先がすべて `Settled` になってから進める順序のまま（`AssetPreviewReload.cpp` の `PollChanges`）。(b) `Scripts/CaptureAssetViewer.ps1` の `Format-ViewerArgument` で、値にカンマがあるときはカンマで分けた部分ごとに引用し、空白なしでカンマでつなぐ（`walk,run,idle` → `"walk","run","idle"`）。`CaptureScene.ps1` の「カンマ + 英字」での分割に掛からない。カンマの無い値は今のまま。`SkeletalAssetRuntime.md` の監視の節と台本の節に 1 文ずつ足した。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（HEAD 18208a3、AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。`pwsh` が無いため台本の構文の検査はしていない（差分を読んで確認）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まり。
-- 人が見るときの見どころ: (1) `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、隣の `.preview.json` が指す BVH を別のプロセスが書き込み用に開いたまま設定を保存する。その後 `.preview.json` を読める別の BVH に書き換えると、焼き直しが始まり新しいクリップが入る。(2) `Scripts/CaptureAssetViewer.ps1 -Clip 'walk,run,idle'` のようにカンマを含む値で、クリップの選択が 1 つの値として Game に届くか（隣り合う引用の部分を 1 つの引数につなぐ Windows の引数の読み方に頼る）。起動しての確かめは G18-GR101-CHECK で行う。
-- Next: G18-GR101-CHECK
-- Notes: 採った判断: 待つ一覧を捨てるのは、その資産の監視先の変更が確定して通知が届いたとき（列にいるか・段階を問わない）。参照先が変わらないまま読めないファイルがある間は、今までどおり確定するまで焼き直さない（待ちの上限は設けていない）。
-- U31 根のファイルが確定するまで元を解決せず、確定内容が変わったら待つ一覧を捨てる: 着地(直し 0 回)
+- U9 プレイヤーに編集の結果を差し替える口を足す: 着地(直し 0 回)
+- U10 編集モデルに道具が使う読み出しと一括の編集を足す: 着地(直し 0 回)
+- U3 編集の道具の骨組み(共有のモデル・窓とツールバー・各パネルの空の実装・アクターの論理名の一覧): 着地(直し 0 回)
+- U11 編集の道具のサブルーチン(読み込み・原子的な保存・ホットリロード・再生ヘッド・Seek・閉じたらアクターを戻す): 着地(直し 0 回)
+- U5 タイムラインのパネル(トラックの木・ルーラー・レーン・再生ヘッドのスクラブ・ズームとパン): 着地(直し 0 回)
+- U6 インスペクタと event・診断の一覧、アニメのクリップの編集: 着地(直し 0 回)
+- U4 起動引数 --cutscene-edit と CinematicShowcase からの積み込み: 着地(直し 0 回)
+- U12 タイムラインのキー(ひし形・選択・ドラッグの移動・Delete): 着地(直し 0 回)
+- U7 自由なカメラと「カメラ越しに見る」、カメラとアクターのキーの取り込み、入力の止め: 着地(直し 1 回)
+- U8 手動の確かめの表と、タスクの verify(ImGui の ON と OFF の構成の Game のビルド): 着地(直し 1 回)
+## G14-GR67-EDITOR-UI カットシーンの編集の道具（2026-12-13、run 20261213-035448 の反復 2、完了）
+- Done: ImGui のカットシーンの編集の道具を足した（cb80b15b1〜74cb92a73）。`Game/Cutscene/CutsceneEditor*.{h,cpp}`（Config・State・View・SubRoutine・TimelinePanel・InspectorPanel・Viewport）は `NORVES_CUTSCENE_EDITOR`（`NORVES_ENABLE_IMGUI` かつ開発ビルド）で囲み、OFF では空の TU。`--cutscene-edit=<path>`（`--imgui` と併用）で CinematicShowcase の場面に編集のサブルーチンを `RequestPushSubRoutine` する。ツールバー（再生・一時停止・±1 フレーム・ループの範囲・フレーム／秒／tick の入力・スナップ・保存・再読込・カメラ越しに見る）、トラックの木（有効・ロック・ソロ）、`ImDrawList` のルーラー・レーン・ひし形のキー（選択・ドラッグの移動・Delete・スクラブ・Ctrl+ホイールのズーム・中ボタンのパン）、インスペクタ（値・補間・イージング・Bezier のハンドル・クリップの clipStart／clipEnd／rate）、event と診断の一覧。スクラブは OnImGui が共有の State に書き、SubRoutine の Tick が `CutscenePlayer::Seek` で反映する。カメラのキーは Director の一番上に積んだ自由な視点から位置・姿勢・焦点距離・絞り・ピント・EV100 を、アクターのキーは `GetWorldTransform` から書く。保存は `WriteFileAtomic`（`.bak` 1 世代）で canonical の JSON、外部の編集は `TextAssetReloadTracker` で検知し未保存なら取り込まない。閉じたら Abort でアクターを開始前に戻す。ImGui が入力を取っている間はカメラの操作を止める。Library 側は `CutscenePlayer::ReplaceTimeline` と `TimelineEditModel` の読み出し・一括のキーの追加を足した。手動の確かめの表は `Docs/Cinematic/CutsceneEditorChecklist.md`。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。Debug の Game は `build\Game\Debug\Game.exe`、`NORVES_ENABLE_IMGUI=OFF` の構成（`build-noimgui`）の Game は `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも `error` の行 0 件。merge-base（a50e2be47）からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: アクターの選択はピッキングでなく、ホストの論理名の一覧から選ぶ（`PickingController` に選択を読み出す口が無い）。
+- 既知の限界: トラックの有効・ロック・ソロは道具の中だけの状態で、保存しない。スクラブの反映は 1 フレーム遅れる。
+- 既知の限界: 編集でアクターの一覧か requires が変わると、差し替えではなく Abort → Play で借り直す（その瞬間アクターが一度開始前の姿勢へ戻る）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json`（CinematicShowcase の basic）。始める前に元の JSON を控える。表の順に、スクラブでアクターとカメラが追従するか、取り込んだカメラのキーを再生して同じ絵になるか、外部の編集で未保存の内容が上書きされないか、閉じた後にアクターが戻るか、日本語のラベルが化けないか、ImGui の操作中にカメラが動かないかを見る。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却・入力の二重の反応）。評価の差分の起点は a50e2be47。
+- U13 差し替えのときに借りたアクターを借用前の値へ戻してから反映する: 着地(直し 0 回)
+- U14 編集モデルにショットの追跡を外してキーを書く操作を足す: 着地(直し 0 回)
+- U15 保存の前に外部の変更を照合し、保存の後に監視をそろえる: 着地(直し 0 回)
+- U16 カメラとアクターの取り込みの直し(時刻の決め方・ショットの選び方・追跡の確認・ロック・生成するアクター): 着地(直し 0 回)
+- U17 Ctrl の判定を左右のキーで行い、ロックしたらそのトラックの選択を外す: 着地(直し 0 回)
+- U18 インスペクタのロックとクリップの長さと補間の名前を直す: 着地(直し 0 回)
+- U19 手動の確かめの表を直し、ON の Game のビルドを確かめる: 着地(直し 0 回)
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-13、run 20261213-035448 の反復 3、完了）
+- Done: 評価者の指摘 8 件と軽微 2 件を直した（df54b837a〜30cbd1546）。
+- Done: 有効・ソロを外したトラックや、最後のキーを消したチャンネルの効果が残らないよう、`CutscenePlayer::ReplaceTimeline` が反映の前に、借りているアクターの位置・回転・表示を借用前の値へ戻す（`ActorBinding::RestoreBorrowed`）。
+- Done: Ctrl + クリック・Ctrl + ホイール・Ctrl + Z / Y は道具の側で左右の Ctrl を見る（`Game/Cutscene/CutsceneEditorImGuiInput.h`）。Ctrl + ホイールの間はホイールの持ち主を取り、表を縦にスクロールさせない。
+- Done: ロックを入れたらそのトラックのキーの選択を外し、インスペクタの値・補間・削除・クリップの欄と、カメラ・アクターの取り込みも止める。
+- Done: カメラの取り込みは、書く時刻を先にスナップで決め、再生と同じ閉区間でショットを選ぶ（終端の 192000 tick でも書ける）。注視先かピントの追跡があるショットでは確認の小窓を出し、「追跡を外して書く」は追跡の解除とキーを 1 回の編集にする（`TimelineEditModel::AddShotKeysReleasingTracking`）。
+- Done: 保存は、文書が基にしているファイルの中身を覚え、保存の直前に読み直して違えば（読めなくても）止める。保存の後は監視を今の中身にそろえる。64 KiB を超えるファイルは自前の読み直しで同じ照合をする。
+- Done: カットシーンが生成するアクター（`source: spawn`）は「カメラとアクター」で「 (生成)」と出し、置き直しもキーの取り込みもさせない。インスペクタのクリップの長さはレーンと同じ終端（`clip.End`）から出し、素材の再生時間は別の行にした。補間の名前を日本語にした。
+- Done: 手動の確かめの表の 21 を確かめられる内容に替え、22〜26（ロック・ショットの終端・追跡の確認・保存の止まり方・Ctrl）と既知の制限 2 行を足した。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。ImGui を有効にした Debug の `build\Game\Debug\Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも ` error ` の行 0 件。180868bfd からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: 確認の小窓を開いている間に再生ヘッドが別のショットへ動くと、書かずに「書き込み先が変わりました」と出る。
+- 既知の限界: トラックを足すと、道具の中だけの有効・ロック・ソロの状態が全トラックで初期値に戻る（`BuildPreview` がトラックの数の違いで作り直す）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 7（0 tick で `hero_visible` の「有効」を外すと表示が戻る）、8・9・26（Ctrl）、22〜25。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却）。評価の差分の起点は 180868bfd。
+- Notes: 要起票: ImGui のモジュール（`Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` のキーの受け口）が左右の修飾キーしか送らず `ImGuiMod_Ctrl`・`ImGuiMod_Shift`・`ImGuiMod_Alt` を送らないので、同梱の ImGui 1.92.8 では `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` が常に false になる（`imgui.cpp` の 10764〜10795 行）。ImGui を使うほかの画面でも Ctrl のショートカットや Ctrl + ホイールが効かない。
+- U20 編集中の印と外部更新の取り込みの保留、トラックの設定の保持: 着地(直し 0 回)
+- U23 「キー: 現在のカメラ」の書き込み先を再生と同じ順で探す: 着地(直し 0 回)
+- U21 インスペクタの編集中の印・ベジェのハンドルの出し分け・クリップの終端: 着地(直し 0 回)
+- U22 タイムラインのキーを押している間の印とクリップの帯の終端: 着地(直し 0 回)
+- U24 手動の確かめの表に今回の 5 件を足し、タスクの verify を回す: 着地(直し 0 回)
 
-## G18-GR101-ASSET-RELOAD（反復 6・4 周目の差し戻しの直し）
-- Done: 確認ビューアの再読み込みで、元のモデル・`.import.json`・骨格つきの `.preview.json` が見張りですべて確定するまで、元を調べ直さずに待つようにした（`AssetPreviewReload.cpp` の `BeginAttempt`）。元のモデルが無いという失敗（`source_missing`）は、削除が確定したときだけ記録する。待つ一覧を作るときにこの 3 つの確定した内容（有無とハッシュ）を残し、今の内容と違えば通知が無くても一覧を捨てて調べ直す。`cmake --build build --config Debug --target AssetCook Game -- /m:1` は exit=0（`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。
-- Next: G18-GR101-CHECK
-- Notes: 採った判断: 調べ直しが実際に読んだモデルと `.preview.json` の内容（ハッシュ）が、見張りの確定した内容と違うときは、その結果を使わずに待つ処理も足した（保存の途中の内容から待つ一覧を作らないため）。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: asset-preview のシーンで骨格つきの資産を表示し、元の glTF や `.preview.json` を保存し直す・一時的に別名にして戻す操作をして、焼き直しが止まらず `ASSET_VIEWER_RELOAD` が出ること、元を本当に消したときだけ `source_missing` が出ること。
+## G14-GR67-EDITOR-UI 評価の指摘の直し 2 回目（2026-12-14、run 20261214-094007 の反復 1、完了）
+- Done: インスペクタの値・ベジェのハンドル・クリップの範囲をドラッグか直接入力している間と、タイムラインのキーを押してから離すまでの間は、共有の状態の `bEditInProgress` を立てる。その間はファイルの監視を止め、確定か取り消しの後の最初の Tick で監視を `Reset` して、間隔を待たずにディスクの内容と照合し直す。確定していれば未保存の編集として残って外部の変更の警告が出て、取り消していれば外部の内容を読み込む。
+- Done: ベジェのハンドルの「入り」は同じチャンネルの直前のキーの補間がベジェのとき、「出」は選んだキーの補間がベジェのときだけ出す（区間の評価と同じ組。左のキーの `TangentOut` と右のキーの `TangentIn`）。
+- Done: 「キー: 現在のカメラ」は、カメラのトラックを明示して選んでいないとき、文書のトラックを先頭からたどり、プレビューに含まれる（無効・ソロで外れたものを除く）カメラのトラックのうち再生ヘッドの tick にショットを持つ最初のものへ書く。番号は文書のトラックの番号。プレビューに含めるかの判定は `IsCutsceneEditorTrackPreviewed`（`CutsceneEditorState.h`）にまとめ、`BuildPreview` と共有する。
+- Done: アニメのクリップの帯とインスペクタの「終端」「配置の長さ」は `clip.End` をそのまま使う（明示した `end: 0` は 0 tick の配置）。
+- Done: トラックの数が変わっても `TrackFlags` を全部初期化せず、長さだけを合わせる（再読込でも保つ）。前の節の既知の限界「トラックを足すと有効・ロック・ソロが全トラックで初期値に戻る」は解消した。
+- Done: 手動の確かめの表に 27〜32（ドラッグ中・直接入力中の外部保存、ハンドルの出し分け、カメラのトラックが 2 本、ロックが残る、明示した end の 0）を足した。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe` までリンクし、どちらも `error:` の行 0 件。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認で、同じ中身を `test -f` で確かめて exit=0。a987254fe からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: この PC はディスクの空きが約 1 GB まで減っていたため、全単位の着地の後、このタスクの単位の作業ツリー（`.slots/NorvesLib-9-u1`〜`-u3`）のビルドの生成物（`build/`）を消して、ImGui を切った構成の全体のビルドの場所を空けた。`build-noimgui/` はリポジトリのローカルの除外設定（`.git/info/exclude`）に足した（コミットされない）。
+
+## G14-GR67-EDITOR-UI 評価が成立しなかった完了の取り直し（2026-12-15、run 20261215-080021 の反復 1、完了）
+- Done: 実装は足していない。前の実行（run 20261214-094007）は全単位の着地と verify の後に Claude の利用枠の上限（429）で終わり、評価が行われなかったため、ランナーが `status` を `doing` に戻していた。前の verify の時点（8ab2c7ecd）から HEAD（d57294684）までの差分は `TASKS.md` と `PROGRESS.md` だけで、コードは同じ。
+- 確かめ: この実行枠で `units.mjs verify` を回し直し、verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head d5729468・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（350 段）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（初回の全体ビルド 936 段）までリンクし、どちらも `error:` の行 0 件。OFF の構成の `CMakeCache.txt` は `NORVES_ENABLE_IMGUI:BOOL=OFF`。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: 前の節と同じ（`Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る）。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
+- U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)
+- U29 文書を置き換えたとき TrackFlags を種別と名前で新しいトラックへ移す(U26 の入れ直し): 着地(直し 0 回)
+- U30 手動の確かめの表に今回の 2 件を足す(U27 の入れ直し): 着地(直し 0 回)
+- Done: G14-GR67-EDITOR-UI を閉じた。差し戻しの 2 件(「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める・文書を置き換えたときにトラックの有効/ロック/ソロを種別と名前で移す)を U28・U29 で直し、手動の確かめの表に 33・34 を足した(U30)。verify の 3 本(ImGui ありの Debug の Game のビルド・ImGui なしの構成・ImGui なしの Game のビルド)は exit 0 で、両方とも `Game.exe` のリンクまで通った。
+- Next: G14-GR67-EDITOR-CHECK(人が道具を起動して手動の確かめの表を実施する)。
+- Notes: 起動しての確かめは回さない決まりなので、していない。人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 30・33(第 2 ショットを別のカメラのトラックへ移し、スナップをオンにして 96001 tick で取り込むと 2 本目に書かれる)と 34(`crate_move` をロックし、外部で `story_events` を消して保存しても、取り込んだ後にロックが残る)。
+- U31 文書を置き換えたとき、選んでいるトラックの番号を TrackFlags と同じ対応で移す: 着地(直し 0 回)
+- U32 「キー: 現在のカメラ」で、ショットが無いことをロックより先に判定する: 着地(直し 0 回)
+- U33 手動の確かめの表に今回の 2 件を足す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-17、run 20261217-015219 の反復 1、完了）
+- Done: 文書を置き換えたとき（外部の変更の取り込みで `ReloadFrom` が Reloaded を返したときと、再読込の `LoadDocument` が読み込めたとき）、選んでいるトラックの番号 `SelectedTrack` を、有効・ロック・ソロの設定と同じ対応（種別と名前。同じものが複数あれば出てくる順）で新しい添字へ移す。対応先が無ければ選択なし（-1）にする。`CutsceneEditorSubRoutine.cpp` の `RestoreTrackFlagsAndSelection` が、設定の割り当てと同じループで選択の移し先を決める（U31）。
+- Done: `CutsceneEditorViewport::WriteCameraKey` は、ショットが無いこと（`shot < 0`）をロックより先に判定する。書き込み先のトラックが決まっても、スナップ後の tick を含むショットがそのトラックに無ければ、ロック中かどうかに関わらず「再生ヘッドの位置にショットがありません」を出して何も書かない。ショットがあるときのロックの判定と文言は変えていない（U32）。
+- Done: 手動の確かめの表に 35（外部の変更を取り込んだ後も選択が同じトラックに残り、選んでいないカメラへキーが書かれない）と 36（スナップ先にショットが無いときは、ロック中でも「ショットがありません」と出る）を足した（U33）。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head 3f7e2f22・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（948 段。`CutsceneEditorSubRoutine.cpp` と `CutsceneEditorViewport.cpp` をコンパイル）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（936 段）までリンクし、どちらも `error:`・`FAILED` の行は 0 件。`CMakeCache.txt` の `NORVES_ENABLE_IMGUI` は `build` が ON、`build-noimgui` が OFF。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 35（`hero_move` を選んだまま、別のエディタで `main_camera` の直後に `second_camera` を足して保存する。行の強調が `hero_move` に残り、95999 tick の取り込みは 1 本目のカメラに書かれる）と 36（2 本目のカメラのショットの開始を 96001 tick にしてロックし、96001 tick で取り込むと「再生ヘッドの位置にショットがありません」と出る）。
+- Next: ランナーの評価者の反証。その後は G14-GR67-EDITOR-CHECK（人が道具を起動して手動の確かめの表を実施する）。
+- Notes: U32 の単位の作業ツリー（`.slots/NorvesLib-4-u2`）には FreeType のサブモジュールが無く、構成が `Library/CMakeLists.txt:12` で落ちたため、単位ではビルドを確かめられなかった。判定の順を入れ替えるだけの差分なので着地させ、着地の後の verify 1（タスクの作業ツリー・ImGui あり）でコンパイルとリンクを確かめた。U31 は単位の作業ツリーでも ImGui ありの Game のビルドが exit 0。U33 は文書だけでコードに依らないので、U31・U32 と同時に回した。
+
+- G14-GR67-EDITOR-UI 要起票: 手動チェック表の手順28で、インスペクタの「位置」を Ctrl＋クリックしても数値の直接入力に切り替わりません。同じ原因は `G14-GR67-EDITOR-CHECK-P1` に登録済みです。
+
+- U1 遮蔽の追跡を Evaluator の声に限り、再生と音の出来事に発生元の Entity を足す: 着地(直し 0 回)
+- U2 背後の高域の損失を遮蔽の高域損失に合成し、声ごとに 1 回だけ当てる: 着地(直し 0 回)
+- U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
+- U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
+- U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)
+- U8 U4 の差分を当て直す(リスナーの Entity と子の体・コライダーを集めて登録する): 着地(直し 0 回)
+- U7 文書を実装に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 1）
+- Done: 3D の声とリスナーを遮蔽の評価へつなぎ、音の出来事を AI へ流し、足音の地表を表面の照会へ差し替えた。(1) `SoundSystem` は `OcclusionMode::Evaluator` の 3D の声だけを `TrackVoiceAcoustics` で追跡する(休眠・破棄・停止で外す道は前のまま)。`AudioOcclusionUpdater` は `GetSpatialVoices` の背後の係数 F を −20·log10(F) dB の高域損失にし、平滑化した遮蔽の高域損失に足してから遮断周波数へ 1 回だけ写す。追跡しない 3D の声には背後の分だけのローパスを当てる。どの声も 1 回の Tick で `SetVoiceAcoustics` は最大 1 回。リスナーの解決を `IAudioService::Tick()` の前へ移し、同じ Tick の位置と照会条件(`IgnoreEntity` にリスナーの Entity)で評価する。Game の `ListenerOcclusionFilter` が `IAudioModule::SetListenerQueryFilterSource` から、リスナーの Entity と子孫の剛体・コライダーを `IgnoreBodies`・`IgnoreColliders`(各 4 件)へ書く。(2) `SoundPlayParams`・`AudioNoiseEvent` に発生元の `SourceEntity` を足し、`AudioComponent`・足音・衝突音で埋める。Game の `NoiseSinkBridge` がカーソルで毎フレーム列を読み、`INoiseSink::Submit(NoiseEvent{Position, Loudness, Kind, SourceCollider, Lifetime})` へ写す。Loudness[m] は `ComputeAcousticDistanceGainDb` で `T(R') = T(R) − 20·log10(A)` を満たす R' を二分探索で求める。(3) `TerrainSurfaceQuery` を `SceneQuery::QueryGround`(静的・トリガー除外)+`QuerySurface` を包む実装へ差し替えた。名前は Primary の表面の `Audio.FootstepSet`(空なら親へ、なお空なら登録名の小文字)、濡れは `Wetness01`、水たまりは `PuddleDepthM`。`ISurfaceQuery` の型は変えていない。(4) 評価器・聴覚・定位・`NoiseSinkBridge` が `AcousticDistance.h` の関数を通ることを確かめた。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認(スクリプトは c9226a9b で消えている)。試験は作らない決まりにより、done-when (5) の `AudioOcclusionPhysicsTest`・`AudioNoiseBridgeTest`、`AudioGameDriverTest`・`AudioSpatialTest` への追加は作らず、`Docs/Testing.md` も変えていない。
+- 人が聴くときの見どころ: `AudioComponent` の `Spatialization` を `World3D`、`OcclusionMode` を `Evaluator` にした音源とリスナーの間に静的な壁のコライダーを置くと、音量が下がり高域も弱まる。`Entity`・`Hybrid` のリスナーでは、リスナー自身の体だけでは下がらない。足音は地形の外の岩・床のコライダーの上でもその表面の音になる(表面の指定を持つ静的なコライダーを置いたシーンで聴く)。
+- Next: G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするかと 1 フレームのコスト)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断: 遮蔽は `OcclusionMode::Evaluator` の声だけ。既定の `None` は変えていないので、今は `AudioComponent` で `Evaluator` を選んだ声だけが遮蔽される。既定で有効にするかは G13-GR116-AUDIO-CHECK の範囲。
+- Notes: 判断: 背後の係数 F は高域の振幅の係数とみなし、損失は −20·log10(F) dB(真後ろで約 6 dB)。既定の `hfLossToCutoff`(0〜30 dB → 20,000〜800 Hz)では遮断周波数は約 10.5 kHz。XAudio2 は 48 kHz 出力で約 8 kHz 以上を素通しにするので、背後だけでは高域の変化はほぼ聞こえない(値の調整は `Assets/Data/Acoustics.json` の `hfLossToCutoff`)。
+- Notes: 判断: 音の出来事の寿命は既定 1 秒(列の TTL と同じ)。同梱のバンクに `noise_radius` を持つ音はまだ無いので、今は AI へ何も届かない。足音の地表の名前は `FootstepSet` を使うので、`Surfaces.json` の concrete・metal・water・wood は `Footsteps.json` に音が無く default の音になる。
+- Notes: リスナーの除外の Game の側(`ListenerOcclusionFilter`・`GameAudioInputs` の登録)は前の実行枠で仕上がったまま取り込めなかったため、同じ差分を当て直して取り込んだ(差分は同一、ビルドを取り直した)。
+- Notes: 要起票: AI の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は、候補を探す半径のために `InverseClamped` の式とその逆算を直に持ち、`AcousticDistance.h` の関数を通らない(done-when (4) の「別の式が残っていれば同じ関数を呼ぶ形へ直す」に当たるが、AI のファイルはこのタスクの paths の外)。
+- U9 AI の聴覚の候補探索の半径と音の出来事の換算を、共通の距離の関数と逆算で求める: 着地(直し 0 回)
+- U10 追跡を外した声のバックエンドに触れず、遮蔽を評価して当てた値だけを返す: 着地(直し 0 回)
+- U11 足音の地表名を Primary の登録名にし、FootstepSet と親への切り替えを足音の選択でする: 着地(直し 0 回)
+- U12 文書を直しに合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 3）
+- Done: 評価の差し戻し 4 点を直した。(1) AI の `ComputeHearingSearchRadius` は閾値の利得を `ComputeAcousticDistanceGainDb`、距離を新しい `ComputeAcousticDistanceForGainDb`(`Library/Core/Public/Scene/AcousticTransmission.h`。利得が目標以上になる最も遠い距離を対数の二分探索で求める)で求める。`NoiseSinkBridge` の Loudness の換算も同じ関数を使う。(2) 足音の地表名は `QuerySurface` の Primary の登録名の小文字。草の密度による `grass` の上書きは外した。足音の定義に名前が無ければ、`IFootstepSystem::SetSurfaceFallback` で登録した `TerrainSurfaceQuery` が表面から親へたどった `Audio.FootstepSet` を最大 8 件試し、最後に `default` を使う(歩様を先に固定して地表名を順に試し、無ければ歩様を `default` にして同じ順)。(3) `UntrackVoice` の後は、再登録か再生の終わり(`Drained`・`Destroyed`・`Quarantined`・無効なハンドル)まで背後のローパスも送らない。(4) `TryGetVoiceAcoustics` は評価した遮蔽を含む値の送信に成功するまで false、以後は最後に成功した値を返す。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を今のコードに合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: 反復 1 の記録に加えて、`Dirt_Mud` の表面を指定した静的なコライダーの上では泥(`mud`)の足音、`Concrete` の上では岩(`rock`)の足音、`Metal`・`Wood`・`Water_Shallow` の上では既定の足音になる。草の層の地形でも、Primary が `Grass_Tall` でなければ草の音にならない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
+- Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
+- U13 遮蔽を初めて評価した後は値が同じでも 1 回送り、成功してから適用値を返す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-065219 の反復 1・判断役の判断で再開）
+- Done: 評価の差し戻し(背後の分だけを先に送った声が、遮蔽の初回評価で値が変わらないと `TryGetVoiceAcoustics` が false のままになる)を直した。`AudioOcclusionUpdater.cpp` の送信を省く条件に `(!bEvaluated || state.bAppliedWithOcclusion)` を足し、遮蔽を評価した後は同じ値でも 1 回送り、成功したときだけ遮蔽を含む値として扱う。1 声につき 1 フレーム最大 1 回の送信は変わらない。`Docs/Architecture/AudioFlow.md` の説明を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[990/991] Linking CXX executable Game/Debug/Game.exe`。エラー 0 件。出力は `.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。試験・M9 の台本・アプリの起動は決まりにより回していない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするか・1 フレームの費用)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外し、`paths` に AI の `StimulusEvaluation.cpp` を足した形で完了とした。人が聴くときの見どころは前の反復の記録のとおり。
+
+## G19-GR118-DISPLAY-WINDOW 反復 2(2026-12-17): 統合ブランチの取り込み
+- Done: `feature/scene-launcher` を取り込み、`Game/Boot/GameBoot.cpp` の include の衝突を両方残す形で解いた(表示設定の読み込みと、ストアの起動前の確かめの両方が残る)。取り込み後に Game の Debug ビルドが通った(`exit=0`、`Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`)。
+- Next: ランナーが回す評価者の判定を待つ。実機での確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 実装は足していない。`PROGRESS.md` の衝突は統合ブランチ側を採った。試験とアプリの起動は決まりにより回していない。
+- U1 表示の設定の型・純関数と IWindow の口を足す: 着地(直し 0 回)
+- U7 動かない SetFullscreen と関連の値を Screen と RenderWorld から消す: 着地(直し 0 回)
+- U2 WindowsWindow にモニターの列挙・移動、DPI 倍率、クライアントの大きさの変更を実装する: 着地(直し 0 回)
+- U4 Engine に表示の設定の適用口を足す: 着地(直し 0 回)
+- U3 WindowsWindow にボーダレスの切り替え・起動の設定つきの Create・関連のメッセージを実装する: 着地(直し 1 回)
+- U5 起動の設定を DisplaySettings にまとめ、保存の値を読んで窓の作成へ反映する: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 表示の設定の型と窓の切り替えの口（2026-12-15、run 20261215-030215・反復 1。上の U1〜U5・U7 はこの項目の単位）
+- Done: `Engine::DisplaySettings`（ウィンドウ・ボーダレスのモード、クライアントの大きさ（物理 px）、モニターの名前、VSync、フレームの上限、RenderScale、フォーカスを失ったときのポーズとミュート、背面の上限）と `Sanitize` を `Library/Core/Public/Engine/DisplaySettings.h` に置き、作業領域への丸め・ボーダレスの矩形・DPI の換算・解像度の候補の純関数を `DisplaySettingsPolicy.h` に置いた。`IWindow` に `SetWindowMode`・`GetClientSize`/`SetClientSize`・`EnumerateMonitors`・`MoveToMonitor`・`GetDpiScale`・設定つきの `Create` を既定の実装つきで足し、`WindowsWindow` で実装した（ボーダレスは `WS_POPUP` とモニターの矩形、戻すときは保存した `WINDOWPLACEMENT` とスタイル。最大化の印は外して戻す。`WM_GETMINMAXINFO`・`WM_DISPLAYCHANGE`・`WM_SYSCOMMAND`・ボーダレスの間の `WM_DPICHANGED` を処理）。`Engine::ApplyDisplaySettings`（GameThread から呼ぶ）を足し、VSync・フレームの上限・RenderScale は値を保持するだけにした。`BootConfig` の窓の欄を `Display` へまとめ（`bPauseOnFocusLoss` もここへ移した）、Game は settings.json の解像度とフルスクリーン（→ ボーダレス）を主窓の作成前に読む。`--window-size` と撮影の起動はウィンドウ・指定どおりの大きさに固定する。呼び手の無い `Screen::SetFullscreen`・`RenderWorld::SetFullscreen` を消した。
+- 証拠: `.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` までリンク）。
+- 試験: `DisplaySettingsPolicyTest` は作らず、既存の試験も回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 保存の値が無いときは今と同じ 1280×720 のウィンドウでランチャーが出る。ユーザーデータの settings.json で `display.fullscreen` を true にして起動すると、主モニター全体を覆う枠なしの窓になる（Rendering3DTest などどのシーンでも）。最大化した窓からボーダレスへ切り替えて戻すと、最大化に戻る。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。描画への VSync・フレームの上限・RenderScale の反映と設定の画面の解像度の行は G19-GR118-PRESENT-PACING、ボーダレスの切り替えとモニターの移動の実機の確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 既知の限界: 既定の起動の窓は主モニターの作業領域の中央に置き、作業領域より大きいときは収まるまで縮める（前は画面全体の中央に指定どおりの大きさ）。1280×720 が収まるモニターでは大きさは変わらない。Engine が持つ起動時のクライアントの大きさは要求の値で、縮めた後の実寸ではない（描画の初期の大きさは窓の実寸を使う）。
+- U8 Engine の適用口で要求の値と窓へ当て終えた値を分ける: 着地(直し 0 回)
+- U9 最小化中のボーダレスで起きた画面の変更を、戻したときに反映する: 着地(直し 0 回)
+- U10 BootConfig に bFullscreen を戻し、主窓を作る前にボーダレスへ置き換える: 着地(直し 0 回)
+- U12 窓の操作が失敗したら、次の適用で値の差が無くても移動と表示方式をやり直す: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 1 回目の直し（2026-12-15、run 20261215-081510・反復 1）
+- Done: 評価の指摘 1〜4 を直した。ボーダレスから表示方式だけを戻すときは保存した配置を使い、大きさを当て直さない（最大化を保つ）。窓へ当て終えた大きさ・モニターを要求の値と分け、窓の操作が 1 つでも失敗したら次の ApplyDisplaySettings で、値の差が無くてもモニターへの移動とボーダレスの当て直しをやり直す（大きさの失敗は当て終えた大きさを無効にして大きさもやり直す）。最小化中のボーダレスで起きた解像度・DPI の変更は、元の大きさに戻したときにモニターの矩形を引き直す。BootConfig::bFullscreen を戻し、真なら主窓を作る前に表示方式をボーダレスにする。
+- 証拠: `.harness/runs/20261215-081510/G19-GR118-DISPLAY-WINDOW-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`。HEAD 68ad59e65）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも、最大化した窓を ApplyDisplaySettings でボーダレスにして戻すと最大化のまま戻る。ボーダレスで最小化して画面の解像度を変え、元に戻すと新しい解像度の全体を覆う。起動の設定で bFullscreen を真にすると主モニター全体を覆う枠なしの窓で始まる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 前の実行枠で回した U11 は作業ツリーが別のタスクに使い回されたので捨て、再試行の印をモニター名の配列に隠さず Engine.h の欄に持つ形（U12）で入れ直した。
+- U13 保存の表示モードを使う条件を絞り、それ以外は起動設定の表示モードを保つ: 着地(直し 0 回)
+- U14 ウィンドウ表示で大きさを実際に当てたモニターと大きさを、移動先の記録と別に持つ: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 2 回目の直し（2026-12-15、run 20261215-130512・反復 1）
+- Done: 評価の指摘 2 件を直した。(1) `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` は、保存の表示モードを fullscreen が真のとき、または解像度（幅と高さが正）と組で保存されているときだけ使い、それ以外は起動設定の表示モード（`BootConfig::bFullscreen` を反映した値）を保つ。(2) `Engine` は「ウィンドウ表示でクライアントの大きさを実際に当てたモニターと大きさ」を、窓が今いるモニターの記録と別に持つ。ウィンドウ表示で起動したときは窓から読んだ実寸を記録し、ボーダレスで起動したとき・ボーダレスで別のモニターへ移したとき・大きさの設定に失敗したときは未適用にする。`SetClientSize` を省くのは要求がこの記録と一致するときだけ。
+- 証拠: `.harness/runs/20261215-130512/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`）。試験は作っていない・回していない。Game は起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: どのシーンでも、ボーダレスで起動して別のモニターへ移し、ウィンドウ表示へ戻すと指定の大きさになる。最大化した窓を同じモニターでボーダレスにして戻すと最大化のまま戻る。settings.json に表示の値が無いとき、`BootConfig::bFullscreen = true` の起動はボーダレスになる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 起動時に主窓から大きさを読めない窓（`GetClientSize` が false を返す偽の窓）は記録が未適用になり、最初のウィンドウ表示の適用で `SetClientSize` を 1 回呼ぶ。この反復の間、ルートのボリュームの空きが 1M〜800M まで減り、単位の作業ツリーの用意が 1 回失敗して約 1 時間待った（`df -h /` で 233G 中 221G 使用）。何も消していない。空ける対象は人が決める。
+- U15 保存の寸法を上限で丸めてから符号付きの整数へ直す: 着地(直し 0 回)
+- U16 大きさを当てた記録を「モニター・要求の大きさ・作業領域・DPI」にし、モニターの名前は主モニターの実名に直して比べる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261216-112158)
+- Done: 評価の指摘 3 件を直した。(1) `Engine` の「大きさを当てた記録」を、モニター・要求の大きさ(Sanitize の後)・そのモニターの作業領域・DPI の組にした。ウィンドウ表示で 4 つがすべて今の値と同じときだけ `SetClientSize` を省く。窓が作業領域に合わせて縮んだ後に解像度が上がると、同じ要求でも当て直す。起動時は窓の実寸ではなく要求の大きさを記録する。(2) モニターの記録・比較・移動には、空の名前をその時点の主モニターのデバイスの名前に直した値を使う(`DisplaySettingsPolicy.h` の `ResolveMonitorDeviceName`)。持っている設定の値は空のまま。(3) `Game/Boot/GameBoot.cpp` は、保存の解像度と表示モードを使うかどうかを幅と高さが 0 より大きいかだけで決め、寸法は上限(7680×4320)で丸めてから符号付きの整数へ直す。
+- 証拠: `.harness/runs/20261216-112158/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、主モニターで最大化した窓を、モニターの名前を明示してボーダレスにして戻すと最大化のまま戻る。モニターより大きい解像度を指定して窓が縮んだ後、モニターの解像度を上げて同じ設定を当て直すと指定の大きさになる。
+- Next: ランナーの評価者の反証(IWindow・BootConfig・Engine の Public API)。
+- Notes: モニターの一覧が取れない窓(`EnumerateMonitors` が空を返す偽の窓)では、作業領域を空の矩形・DPI を 0 として記録と比較の両方に使う。利用者がドラッグで窓を別のモニターへ動かした場合は記録に反映しない(今までと同じ)。最大化した窓のモニターの作業領域や DPI が変わった後に同じ設定を当て直すと、大きさを当て直すので最大化は外れる(完了条件の「解像度が上がったら当て直す」を優先した)。
+- U18 U17 と同じ差分（最大化を保って戻り先の大きさを直す口・大きさを当てる前のモニターへの移動）を当て直して確かめる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-021105)
+- Done: 評価の指摘 2 件を直した。(1) `IWindow` に `SetClientSizeKeepMaximized` を足した。最大化している間は `SW_RESTORE` せず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`。主モニターの作業領域の左上を原点とする座標)だけを、今の作業領域に合わせた要求の大きさに直す。`Engine::ApplyDisplaySettings` は、記録と同じモニター・同じ要求の大きさで作業領域か DPI だけが違うときにこの口を使い、記録の作業領域と DPI を今の値に更新する。(2) ウィンドウ表示で大きさを当てる前に必ず `MoveToMonitor` を呼ぶ。窓が実際にあるモニターが指定と違えば指定のモニターへ移してから大きさを当て、記録にはそのモニターの名前・作業領域・DPI が入る。移動に失敗したら大きさは当てず、記録を無効にして次の適用でやり直す。
+- 証拠: `.harness/runs/20261217-021105/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、窓を最大化したままモニターの解像度か拡大率を変え、同じ表示の設定を当て直すと最大化のまま残り、最大化を解くと新しい作業領域に収まる大きさで戻る。モニターが 2 枚あるとき、A で開いた窓を B へドラッグしてから表示先 A のまま別の解像度を当てると、窓が A へ戻ってその大きさになる。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回の単位 U17 は実行枠が入れ替わって取り込めなかったので、読み終えた同じ差分を U18 として当て直した(差分のハッシュは同じ)。記録と要求が 4 つとも同じときは、窓が手で別のモニターへ動かされていても窓を動かさない(次に大きさを当てるときに指定のモニターへ戻す)。タスクバーを上か左に置いたときと、DPI の違うモニターの間での戻り先の位置は、実機では確かめていない(G19-GR118-RUNTIME-CHECK で見る)。
+- U19 最大化した窓を最大化のまま指定のモニターへ移し、戻り先の矩形は大きさを収めるモニターと同じモニターの差で座標を直す: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-024429)
+- Done: 評価の指摘 2 件を直した。(1) ウィンドウ表示で最大化している窓の `MoveToMonitor` は `SW_RESTORE` を呼ばず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`)を移動先のモニターに作り直して、最大化のまま移す。前回の記録が表示先 A・1280×720 の窓を B で最大化してから同じ設定を当て直すと、窓は A へ移って最大化のまま残り、最大化を解くと A の作業領域の中に 1280×720 のクライアントで戻る。記録は A の名前・作業領域・DPI になる。(2) `rcNormalPosition` を作る所を `WindowsWindow::BuildNormalPosition` の 1 か所にまとめた。枠の大きさ・作業領域・座標の補正(`WorkRect` と `MonitorRect` の左上の差)はすべて同じ 1 つのモニターの値を使い、主モニターの差は使わない。
+- 証拠: `.harness/runs/20261217-024429/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: モニターが 2 枚あるとき、どのシーンでも、A で開いた窓を B へドラッグして最大化し、A の作業領域を変えて(タスクバーの位置や大きさを変える)から表示先 A の同じ設定を当て直すと、窓が A で最大化したまま現れる。最大化を解くと A の作業領域の中に指定の大きさで戻る。副モニターの上端にだけツールバーを置いたときも、最大化を解いた窓の下端が作業領域からはみ出さない。
+- Next: ランナーの評価者の反証(IWindow の Public API)。
+- Notes: 最大化した窓の移動は `SetWindowPlacement`(`SW_SHOWMAXIMIZED`)で行い、それで窓が移動先へ移らなかったときは、移動先の作業領域を枠の分だけ広げた矩形へ直接動かす。どちらでも移らなければ失敗を返し、次の適用でやり直す。最小化している窓の移動は今までどおり先に元へ戻す。実機での移動の確かめは G19-GR118-RUNTIME-CHECK。
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-065232)
+- Done: 実装は足していない。前の回(run-id: 20261217-024429)で入れた直し(最大化した窓を `SW_RESTORE` を呼ばずに指定のモニターへ移す。最大化を解いたときに戻る矩形は、大きさを収めるモニターと同じモニターの作業領域・DPI・`WorkRect` と `MonitorRect` の左上の差で作る)がそのまま残っていることを確かめ、ビルドを取り直した。
+- 証拠: `.harness/runs/20261217-065232/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: 前の回の記録と同じ(モニターが 2 枚あるとき、A で開いた窓を B で最大化し、A の作業領域を変えてから表示先 A の同じ設定を当て直す。B の上端だけにツールバーを置いた場合の戻り先も見る)。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回は完了にした後で評価が成立せず `doing` に戻っていた。作業単位は U19 まですべて取り込み済みで、残りは無い。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-120223 の反復 1）
+- Done: 開発ビルド（`NORVES_ENABLE_STATS`）の CPU の区間を、スレッドごとのロックの無いリング（16384 件。項目ごとの seqlock）へ積む `Debug/FrameTimeline` と、その切り出しを Chrome trace の JSON へ書く `Debug/ChromeTraceWriter` を足した。既存の `NORVES_STAT_SCOPE` 系（`ScopedStat`）と `RecordScope`・`RecordGPUScope` がタイムラインへも同じ区間を書く（`--trace` の CSV の書式と DurationMs の µs の切り捨ては今のまま）。GameThread は `ApplicationProcessor::Tick` の入口でフレームの境目を付ける。`Thread::SetName` が OS のスレッドの名前（`SetThreadDescription`）も付けるので、JobSystem のワーカーの名前が trace に出る。起動引数 `--perf-trace=<path>[:秒数]`（既定 `NorvesLib.perf.json`・10 秒）で終了時に直近の範囲を書き、`--perf-timeline=off` で書き込みを止める。統計の窓（Engine Statistics）の見出し「タイムライン」に、直近 240 フレームを `PerfTrace/NorvesLib-<時刻>.perf.json` へ書くボタンと、捨てた区間の総数を出した。`Scripts/ConvertTraceToChrome.py` で今の `--trace` の CSV（過去の撮影の CSV を含む）を Chrome trace へ変えられる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。変更したファイルに警告なし）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。作業ツリーに残さない一時の小さな CSV で、入れ子の区間の ts・dur とカウンタが手計算と一致した。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:5` を付けて起動し、どれかのシーンで数秒動かして終えると、ログに「Chrome trace を書き出しました」が出る。その JSON を Perfetto（ui.perfetto.dev）で開き、GameThread・RenderThread・JobSystem Worker n のトラックに区間が入れ子で並ぶこと、Frame n の印が出ることを見る。統計の窓の「タイムライン」を開いてボタンを押すと、実行のフォルダの `PerfTrace/` に JSON ができ、結果の 1 行が出る。`--perf-timeline=off` ではボタンが押せず、終了時の書き出しは警告 1 行で飛ばす。GPU のトラック（pid 2。長さは正確、位置は再構成）は、今は `--trace` を併用したときだけ出る（GPU の計測が CSV の有効なときだけ回るため）。
+- Next: GPU の計測を購読者がいれば回す形・履歴・ヒッチの書き出しは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。起動しての確かめ（`--perf-trace` の書き出し・ボタン・Perfetto で開けること・`--perf-timeline=off` の効き）は G19-GR109-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、`FrameTimelineTest`・`ChromeTraceWriterTest` と、台本の `--expect` と入力の CSV・基準の JSON は作っていない。「4 スレッドで同時に書いても壊れた区間が出ない」「出力が Chrome trace として読める」「tid ごとに ts が単調」はコードを読んで照合しただけで実行していない。リングは 1 スレッド約 1.6 MiB（16384 × 104 バイト）で、区間を書いたスレッドの数だけ確保する（開発ビルドだけ）。終わったスレッドのリングは中身を残して 64 本まで持つ。統計の窓のボタンは押したフレームの中で JSON を組むので、そのフレームが長くなる。Release の構成はビルドしていない（Stats.h の Release の枝のマクロは変えていない）。
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-120223 の反復 2）
+- Done: 反復 1 の再検証が `--expect` の行で落ちた原因は、判断役が書き換えた done-when・verify・paths が統合ブランチだけに入り、このタスクのブランチの `TASKS.md` が書き換え前（試験と `--expect` を求める版）のままだったこと。自分の項目を統合ブランチの版にそろえた（差は status の行だけ）。実装は反復 1 のまま変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。
+- 人が見るときの見どころ: 反復 1 の記録のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:5` を付けて起動し、終了後の JSON を Perfetto で開く。統計の窓の書き出しのボタン。GPU のトラックは今は `--trace` を併用したときだけ出る。撮影・計測・起動の確かめは回さない決まり。
+- U6 評価の差し戻し 6 件の直しを確かめて仕上げ、Debug の Game のビルドと verify を通す: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-170219 の反復 1。評価の差し戻しの直し）
+- Done: 評価の差し戻し 6 件を直した。(1) リングの項目の中身を 8 バイトずつの atomic の語に持ち、書き手の上書きと読み手の写しが重なってもデータ競合にしない（読み手は Seq の変化で写しを捨てる）。(2) 描画パケットの送信の直前に、そのフレーム番号と時刻を送信の印として残し、GPU の区間を同じ番号の送信の後ろ（その印の後に終わった RT.Submit の終わりと前の GPU フレームの終わりの遅い方）に置く。切り出しは範囲内に送信の印があるフレームの標本だけを持つ。(3) `Scripts/ConvertTraceToChrome.py` の ts を CSV の時刻のまま（Scope は TimestampUs − DurationMs × 1000、カウンタは TimestampUs）にした。(4) `Thread::SetName` の `SetThreadDescription` と、`RecordScopeTicks`・`RecordTraceScope` を `NORVES_ENABLE_STATS` の中へ移した。(5) 終わったスレッドのリングの回収の列が上限を超えたら、直近 240 フレームより古いリングから解放し、窓の中の区間を残したリングを解放するときはその数も捨てた数へ足す（metadata の `dropped_events_released_threads`・`dropped_events_total`、統計の窓の総数）。(6) RenderThread を作った直後に名前を付け、書き出しはカテゴリからの推定をやめた。Perfetto に出る名前（GPU のフレーム・GPU のパス・スレッド <番号>）も日本語にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe まで。変えたファイルからの警告 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が EXIT=0。一回きりの CSV 変換で TimestampUs=10000・DurationMs=2 の Scope が ts=8000・dur=2000、TimestampUs=11000 の Frame のカウンタが ts=11000、カテゴリ GameThread のスレッドの名前が GameThread。
+- 判断: GPU の区間をフレーム番号で照合するため、paths の外の `Library/Core/Private/Rendering/RenderingCoordinator.cpp`（送信の直前に `WriteGPUSubmit` を 1 か所）と `Library/Core/Private/Rendering/RenderThread.cpp`（作った直後の `SetName` を 1 か所）に、`NORVES_ENABLE_STATS` の中だけの数行を足した。描画とスレッドの動きは変えていない。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--trace --perf-trace=PerfTrace/run.json:5` で起動してどれかのシーンを数秒動かし、終えてから JSON を Perfetto で開く。GPU のフレームの区間が、同じフレームの RT.Submit の後ろから始まること（1 フレーム後ろへずれていないこと）、RenderThread のトラックに名前が付いていること。撮影・計測の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: `RenderGraph.cpp` の足し込みの値（RG.SegmentBegin など。`--trace` のときだけ記録）は長さだけの区間として終わりを今に置くので、同じスレッドの本当の区間と入れ子がずれて見えることがある（`--trace` を付けたときだけ）。
+- U7 評価の差し戻し 3 件(破棄数と写しの食い違い・保持範囲内の区間が黙って消える・スレッド番号の再利用で名前が混ざる)を直す: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-170219 の反復 2。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 切り出しは各リングの Head を 1 回だけ読み、写す範囲と捨てた数を同じ Head から決め、写す間に上書きで読み飛ばした数も捨てた数へ足す（書き出した区間と `dropped_events` が食い違わない）。(2) 終わったスレッドのリングの使い回しと、回収の列の上限での解放を、「直近 240 フレーム」と「保持の秒数（既定 10 秒。`--perf-trace` の秒数で上書き）」の両方の窓で判定する。どちらかの窓に入る区間を残すリングは使い回さず、上限で解放するときはその区間の数を捨てた数へ足す。回収のときにリングに残る区間のフレーム番号と終わりの時刻の最大を覚え、登録のたびに全件を読み直さない。(3) 書き出しは OS のスレッドの番号でスレッドをまとめず、登録 1 回を 1 トラックにする。切り出しの中で番号が重なったときだけ、生きている方（無ければ最も新しい方）が OS の番号を持ち、ほかには重ならない tid を当てて名前に OS の番号を添える。範囲に区間の無いスレッドは今までどおり書かない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe まで。変えたファイルからの warning・error 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が EXIT=0。編集したファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:20` で起動し、20 秒より長く動かしてから終えて JSON を Perfetto で開く。metadata の `dropped_events_total` と、各スレッドのトラックの区間の欠けが合うこと。JobSystem Worker n・RenderThread・GameThread の名前がトラックごとに正しく付くこと。撮影・計測の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 保持の秒数は登録・回収のときの今の時刻から数えるので、終了時の書き出しの範囲（最後の区間の終わりから数える）より少し広く残す側に倒れる。
+- U8 秒数の書き出し範囲の終わりを鍵の中の今の時刻 1 回にそろえ、使い回し・上限での解放と同じ式の窓で切る: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-220216 の反復 2。評価の差し戻しの直し）
+- Done: 秒数で書き出す範囲の終わりを、`FrameTimeline::Snapshot` がリングの登録・回収を守る鍵（`m_Mutex`）の中で 1 回だけ取った `NowTicks()` にした（区間が 1 件も無いときも同じ値）。秒数は保持の秒数（`m_RetentionSeconds`）で切り、窓の始まりはリングの使い回し・回収の列の上限での解放と同じ関数（`ComputeRetentionWindowBeginTicks`）で求め、CPU の区間・フレームの境目・GPU の送信の印に同じ上下限を当てる。フレーム数の範囲は 1〜240 に切る。登録のときに期限切れとして使い回したリングの区間が、その後の書き出しの範囲に入ることはなくなった（保持の秒数を後から広げない限り）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。1 回目は変えていない `VulkanSwapChain.cpp` のコンパイラのヒープ不足 C1060 で落ち、コンパイルの並列を 1 に絞った再試行で通った。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。CPU の区間・Frame n の印・GPU のフレームが同じ 10 秒の範囲で切れていること、metadata の `dropped_events_total` と区間の欠けが合うこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（直さずに残す）: `--perf-trace=foo.json:abc` のように最後の `:` の後ろが数でない値は全体をパスとして扱い、Windows では NTFS の代替データストリームへ書かれて目に見えるファイルができない。
+- Notes: 既知の限界: `ResolveSubmitTicks` は RT.Submit を OS のスレッドの番号で引くので、RenderThread を作り直すと前の RenderThread の送信と混ざりうる（今の起動の流れでは起きない）。
+- Notes: 既知の限界: `Scripts/ConvertTraceToChrome.py` は BOM がシバンの行より前にあり、Unix で直に実行するとシバンが効かない。Release の構成はビルドしていない。
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-030222 の反復 1。統合ブランチの取り込みの仕上げ）
+- Done: 統合ブランチ `feature/scene-launcher`（f62c3f621 まで）の取り込みを仕上げ、項目を完了にした。取り込みで `PROGRESS.md` が統合側に寄り、この項目の記録（上の 5 節）が落ちていたので戻した。`Stats.h`・`Stats.cpp` の衝突は、統合側のトレースの CSV を UTF-8 のパスで `std::FILE*` に開く形（18ba0f67e）と、この項目の `StatsManager` の `FrameTimeline` のメンバ・`ScopedStat` からタイムラインへの書き込みの両方を残す形で解いてある。Release（`#else`）の枝のマクロは統合側と同じ。
+- 確かめ: 取り込み後の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0。`Stats.cpp`・`AppLauncher.cpp`・`RenderThread.cpp`・`EngineStatsImGuiView.cpp` を再コンパイル。その後ソースの変更なし）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・新しい 4 ファイルと `Stats`・`perf-trace` の配線の確かめが終了コード 0。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。GameThread・RenderThread・JobSystem Worker n のトラックに区間が並ぶ。`--trace` を足すと GPU のトラックも出る。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- U9 捨てた数を書き出す範囲の中の区間だけにし、次のフレームの区間を範囲から外す: 着地(直し 1 回)
+- U10 複数のインスタンスでもスレッドの終了ですべてのリングを回収する: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-030222 の反復 2〜3。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 書き出しの捨てた数を、書き出す範囲（直近 240 フレーム、または秒数の範囲）の中の区間だけで数える。書き手がリングごとにフレーム番号と終わりの時刻（4 ms の刻み）の目印の表を付け、写した後に決まる「ここより前は捨てた」境と、範囲の最初の区間の番号との差を捨てた数にする。上限で解放するリングは目印の表だけを残し、範囲の中の数を後から引けるようにした。(2) 直近のフレームの切り出しは CPU の区間も `[firstFrame, currentFrame]` で選び、切り出しの間に書かれた次のフレームの区間を外す。(3) スレッドごとの記録と、生きているインスタンスの登録簿を伸びる列にした（固定の 4 枠の追い出しと 64 の上限をやめた）。スレッドの終了で、そのスレッドが登録したすべてのインスタンスのリングを回収する。自分の記録に無いのに同じ OS のスレッドの番号の生きたリングがあれば、前の持ち主のリングとして回収の列へ移してから新しいリングを当てる（番号の再利用で前のスレッドのリングと名前を引き継がない）。鍵の順序は登録簿の鍵 → `m_Mutex` だけにした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0 になる。ImGui の統計の窓のボタンで書いた直近 240 フレームの JSON では、CPU の区間の `args.frame` が `last_frame` を超えない。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 写しの間の上書きなどで「ここより前は捨てた」境を決められないリングは、そのリングの欠落を全部数える（このときだけ範囲の外の欠落も入りうる）。
+- U12 レビュー済みの U11 のパッチを当て、Debug の Game のビルドとタスクの verify を通す: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-080234 の反復 1。判断役の判断による直し）
+- Done: `FrameTimeline` の秒数の範囲・切り出しの順・上限での解放の累計を直した。(1) 秒数の範囲の始まりを、書き出しの時刻から秒数を引いた実際の QPC にした（4 ms の刻みへ切り上げない）。CPU の区間・フレームの境目・GPU の送信の印はこの時刻で選び、目印の表は始まりを含む刻みから引く。リングの使い回し・回収の列の上限での解放・解放したリングの目印の刈り取りは、始まりを含む刻みより前だけを窓の外とみなす。始まりが書き出しの時刻を追い越して全部を飛ばす分岐は消した。(2) `Snapshot` はリングの登録・回収を守る鍵の中で、まず時刻とフレーム番号を取り、その後に各リングの `Head` を読む。(3) 回収の列の上限で、窓の中の区間を持つリングの記憶を手放すとき、溢れていた区間に加えてまだ残っていた区間も、捨てた区間の累計（統計の窓の「捨てた区間の総数」）へ 1 回だけ足す。ヘッダーの説明を今の動きに合わせ、競合で許す誤差 3 種を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0。リンクの LNK4099 は前からの shaderc の PDB の欠け）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは UTF-8 BOM・CRLF のまま。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。区間・Frame n の印・GPU のフレームが、書き出しの 10 秒前から欠けずに始まること（先頭の数 ms が抜けないこと）。短いスレッドを多く作って終えるシーンの後では、統計の窓の「捨てた区間の総数」が JSON の `dropped_events_released_threads` を下回らないこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（読み手と書き手が重なったときだけ許す誤差。done-when (1) の (a)〜(c)）: (a) 読み取りの間に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側）。(b) 書き出しの時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、それより前に終わっていても入れず、捨てた数にも数えない。(c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えることがある（多く数える側）。
+- Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。`Scripts/ConvertTraceToChrome.py --help` に argparse の既定の英語の見出しが残る。
+- Notes: このタスクのブランチの `TASKS.md` の自分の項目が、判断役が書き換えた done-when（統合ブランチの版）になっていなかったので、統合ブランチの版にそろえた（差は status の行だけ）。
+- U13 秒数の範囲の境の刻みで捨てた数を終了時刻で絞り、上限解放の累計と秒数の範囲の始まりを直す: 着地(直し 0 回)
+- U14 変換の台本の --help の見出しと説明を日本語にする: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-080234 の反復 2。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 秒数の範囲の捨てた数を、範囲の両端の 4 ms の刻みで終了時刻により絞る。リングごとに「最後に上書きで捨てた区間の終了時刻」を、時刻の目印ごとに「その刻みの最初の区間の終了時刻」を持たせた（書き手の手間は上書きのときの読み 1 回と書き 1 回）。捨てた区間がすべて範囲の始まりより前なら 0 件、始まりの刻みの最初の区間が始まりより前なら、その区間を数えない。時刻より後に終わった区間まで捨てた競合では、終わりの刻みで終了時刻を確かめられる区間だけを数える。上限で解放したリングも同じ数え方にした（解放の時に最後の区間の終了時刻を残す）。(2) 回収の列の上限での解放は、窓の外のリングでも残っていた区間を統計の窓の捨てた区間の総数へ足す。(3) 秒数の切り出しの `RangeBeginTicks` を常に窓の始まりにした。あわせて `Scripts/ConvertTraceToChrome.py --help` の見出しと説明を日本語にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` を再コンパイルし、警告・エラー 0。リンクの LNK4099 は前からの shaderc の PDB の欠け）。着地後の版で `python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`（日本語の見出し）が終了コード 0、ファイルと配線の確かめも終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりで、アプリは起動していない。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0。統計の窓（ImGui）の「捨てた区間の総数」と書き出しのボタンも見る。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（捨てた数の誤差。ヘッダーの `FrameTimeline` の説明と同じ）: 読み書きが重ならなければ、次の (c) を除き範囲内の欠落と一致する。(a) 読み取り中に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側。捨てた区間がすべて始まりより前と分かるときは 0 件）。(b) 時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、入れず数えない。時刻を取った後にリングが一周するほど書かれたときは、時刻を含む 4 ms の刻みで捨てた区間のうち 2 件目以降を数えない（少なく数える側。競合のときだけ）。(c) 秒数の範囲の始まりを含む 4 ms の刻みで、始まりより前に終わって捨てた区間が 2 件以上あり、始まり以降に終わって捨てた区間もあるときだけ、範囲の外の区間も数える（多く数える側）。(c) は読み書きが重ならなくても起こる。任意の始まりで正確に数えるには捨てた区間すべての終了時刻を持つ必要があり、確保をスレッドの登録の時だけに限る固定の記憶ではできないため。
+- Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。台本の引数の誤りの文（argparse の `error:` の行）は英語のまま。
+- U15 ヘッダーの捨てた数の誤差の説明を done-when の (a)〜(d) にそろえる: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-15、run 20261215-080801 の反復 1。判断役の判断による仕上げ）
+- Done: 判断役の判断（2026-12-12）に従い、捨てた数の式とリングの記憶は変えず、`FrameTimeline.h` の誤差の説明を done-when (1) の (a)〜(d) にそろえた。前の (b) の補足（時刻を取った後にリングが一周したとき）を (d) として分け、(c) は読み書きの重なりに関わらず起こることと、多く数えるのはその刻みで捨てた区間の数までであることを書いた。`RenderThread.cpp`（スレッドの名前付け）と `RenderingCoordinator.cpp`（GPU の送信の印）に前の反復で入った数行が `#if NORVES_ENABLE_STATS` の中にあることを確かめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（814 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`Stats.cpp` を再コンパイルし、最後の段で `Game.exe` をリンク。警告 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help` が終了コード 0。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身（4 つのファイルの有無・`FrameTimeline` と `perf-trace` の配線）を bash で確かめて終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、`FrameTimeline.h` は UTF-8 BOM・全行 CRLF のまま。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。区間・Frame n の印・GPU のフレームが書き出しの 10 秒前から欠けずに並ぶこと、溢れの無い短い起動で metadata の `dropped_events_total` が 0 であること、統計の窓（ImGui）の書き出しのボタン。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（捨てた数の誤差。done-when (1) の (a)〜(d)。ヘッダーの `FrameTimeline` の説明と同じ。これより正確に数えるためにリングごとの目印の表は増やさない）: 読み書きが重ならなければ、(c) を除き範囲内の欠落と一致する。(a)・(b)・(d) は読み書きが重なったときだけ起こる。(a) 読み取り中に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側）。(b) 書き出しの時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、それより前に終わっていても入れず、捨てた数にも数えない。(c) 秒数の範囲の始まりを含む 4 ms の刻みで捨てた区間は、範囲の外でも数えることがある（多く数える側。多いのはその刻みで捨てた区間の数まで）。読み書きが重ならないときは、その刻みで始まりより前に終わって捨てた区間が 2 件以上あり、始まり以降に終わって捨てた区間もあるときだけ起こる。読み書きが重なり、読み終わるまでに書き手がさらに上書きを進め、読んだ終了時刻が実際に最後に捨てた区間の終了時刻より後になったときは、始まり以降に捨てた区間が無くても起こる。任意の始まりで正確に数えるには捨てた区間すべての終了時刻が要り、確保をスレッドの登録の時だけに限る固定の記憶ではできない。(d) 時刻とフレーム番号を取った後の書き込みでリングが一周し、その時刻を含む 4 ms の刻みの区間まで上書きされたときは、その刻みで捨てた区間のうち 2 件目以降を数えないことがある（少なく数える側）。
+- Notes: 既知の限界（直さずに残す。前の節と同じ）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。終了間際の thread_local の破棄の順番によっては、リングが回収されずに残る。
+- Notes: この PC のルートのボリュームは空きが 400 MB 前後しか無かった（233G 中 222G 使用）。ビルドは ccache に書き足さない設定（`CCACHE_READONLY=1`）で回し、終了コード 0 で終わった。何を消すかは人が決める。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-15、run 20261215-130021 の反復 1。評価が始まらず作業中に戻された完了の再開）
+- Done: 前の反復（run 20261215-080801）の完了の後、評価の前にランナーが利用枠の上限（429）で止まり、`status:` が作業中に戻された。実装は足さず、仕上げの確かめを回し直して完了に戻した。コードは前の完了（4f22c379a）から変わっていない（`git diff --stat 4f22c379a HEAD` は `TASKS.md` の 1 行だけ）。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD fe7613158、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（814 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`Stats.cpp` を再コンパイルし、`Game/Debug/Game.exe` をリンク。出力に error は無い）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0（日本語の見出しの使い方を表示）。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身を bash で見て、4 つのファイルがあり、`Stats.h`・`Stats.cpp` に `FrameTimeline`、`AppLauncher.cpp` に `perf-trace` がある。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ・既知の限界: 前の節のとおり。
+- Notes: この PC のルートのボリュームの空きは 390 MB（233G 中 222G 使用）。ビルドは ccache に書き足さない設定（`CCACHE_READONLY=1`）で回した。何を消すかは人が決める。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-021158 の反復 1。評価が終わらず作業中に戻された完了の再開）
+- Done: 前の反復（run 20261215-130021）の完了の後、評価が終わる前にランナーが止まり（終了コード 1）、`status:` が作業中に戻された。実装は足さず、仕上げの確かめを回し直して完了に戻した。コードは前の完了（6a01606a2）から変わっていない（`git diff --stat 6a01606a2 HEAD` は `TASKS.md` の `status:` の 1 行だけ）。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD fc80776fa、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（898 段。`Stats.cpp`・`ChromeTraceWriter.cpp`・`FrameTimeline.cpp` をコンパイルし、897 段目で `Game/Debug/Game.exe` をリンク。出力に error・FAILED は 0 件で、変えたファイルからの警告も 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0（日本語の見出しの使い方を表示）。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身を bash で見て、4 つのファイルがあり、`Stats.h`・`Stats.cpp` に `FrameTimeline`、`AppLauncher.cpp` に `perf-trace` がある。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ・既知の限界: 2026-12-15 の節（run 20261215-080801）のとおり。
+- Notes: 統合ブランチ `feature/scene-launcher` は、分岐点（733fb014b）の後に、このタスクが変えたファイルのうち 8 つを変えている。`git merge-tree` で数えると、`Game/Debug/EngineStatsImGuiView.cpp`（3 か所）・`Game/Debug/EngineStatsImGuiView.h`（1）・`Library/Core/CMakeLists.txt`（2）・`Library/Core/Private/Boot/AppLauncher.cpp`（1）・`PROGRESS.md`（1）が両方で書き換わっていて、取り込むときに衝突する（相手は統計の窓のシェーダーの再読み込みの欄・起動前チェックの追加など）。
+- U16 上書きを始める Seq を release・読み直しを acquire にし、上書きを見つけた読み手も最後に捨てた区間の終了時刻で数える: 着地(直し 0 回)
+- U17 Perfetto に出るプロセスの名前と metadata の source を日本語にする: 着地(直し 0 回)
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-065741 の反復 1。判断役の判断による直し）
+- Done: 書き手が上書きを始めるときの `Seq`（項目の番号）の書き込みを release に、読み手の `Seq` の読み直しを acquire にした。上書きで区間を読み飛ばした読み手も最後に捨てた区間の終了時刻（`DroppedEndTicks`）を読めるので、`CopyRingEvents` は終わりの境をいつもその時刻で決める（`bDroppedEndKnown` を真にする）。`CountDroppedInSecondsRange` の式と目印の表は変えていない。Perfetto に出るプロセスの名前（台本）を「NorvesLib（--trace の CSV から変換）」、metadata の `source` を台本では「--trace の CSV」、`ChromeTraceWriter.cpp` では「NorvesLib のフレームのタイムライン」にした。
+- 評価者の例を式に当てた結果: 同じ 4 ms の刻みに 16,386 件（番号 0〜16385）を書き、2 件（番号 0・1）が上書きされた後に書き出しの時刻を取る。読み手が `Head = 16386` を読んだ後、書き手が 3 件目（番号 2）を上書きして `Seq` を変えた直後、`Head` を進める前に止まる。読み手は番号 2 で `Seq` の食い違いを見つけて飛ばし、番号 3〜16385 の 16,383 件を写す。読み直した `Head` は 16386 のままなので `retainedBegin = 2`、`cutoff = 3`。直す前は `bDroppedEndKnown = (3 <= 2)` が偽で、終わりの刻みでは最初の 1 件だけを数え、捨てた数は 1 だった。直した後は、番号 2 の `Seq` を acquire で読むので、書き手がその前に書いた `DroppedEndTicks`（番号 2 の終了時刻で、書き出しの時刻以前）が見える。`bDroppedEndKnown` は真で `DroppedEndTicks <= snapshotTicks` なので上の端を絞らない。範囲の最初の番号は 0（窓の始まりは 10 秒前で、この刻みとは別）なので、捨てた数は 3 − 0 = 3 になり、欠けた 3 件と一致する。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD 67cc10db5、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（898 段。`ChromeTraceWriter.cpp`・`FrameTimeline.cpp` をコンパイルし、897 段目で `Game/Debug/Game.exe` をリンク。error・FAILED は 0 件、変えたファイルからの警告も 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0。変えた 4 つのファイルは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- Next: 人が見るときは、`--perf-trace=<path>` か統計の窓のボタンで書き出した JSON を Perfetto で開き、プロセスの名前と metadata の `source` が日本語で出ることを見る。
+- Notes: 既知の限界の (c) の文を直した（ヘッダーの `FrameTimeline` の説明と、上の 2026-12-15 の節）。「重なって最後に捨てた区間の終了時刻を確かめられないとき」はもう起こらない。多く数えるのは、重なって読み終わるまでに書き手がさらに上書きを進め、読んだ終了時刻が実際に最後に捨てた区間の終了時刻より後になったときに限られる。(a)・(b)・(d) は変わらない。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-065741 の反復 2。統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（24a65d74d まで）を取り込んだ。衝突は 4 ファイル。`Library/Core/CMakeLists.txt` はこの項目の `FrameTimeline`・`ChromeTraceWriter` と統合側の `TuningRegistry` を両方並べ、`AppLauncher.cpp` は `Debug/ChromeTraceWriter.h` と `Diagnostics/BuildInfo.h` の include を両方残した。`EngineStatsImGuiView.h`・`.cpp` は、統合側のシェーダーの再読み込みの欄（`NORVES_BUILD_DEVELOPMENT`）とデバッグ表示の欄（`NORVES_ENABLE_STATS`）を残し、同じ `NORVES_ENABLE_STATS` の中にこの項目のタイムラインの欄と書き出しを並べた（表示の順はシェーダー・タイムライン・デバッグ表示）。取り込みで `PROGRESS.md` が統合側に寄り、この項目の記録（上の節）が落ちたので末尾へ戻した。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（取り込みのコミット 02fc0eed8、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（935 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`AppLauncher.cpp`・`EngineStatsImGuiView.cpp` をコンパイルし、932 段目で `Game/Debug/Game.exe` をリンク。出力に error は 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`（日本語の見出し）が終了コード 0。解いた 4 ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: 統計の窓（ImGui）で「シェーダー」「タイムライン」「デバッグ表示」の 3 つの欄がそろって出ること。ほかは 2026-12-15 の節のとおり。撮影・計測・起動の確かめは回さない決まり。
+
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:120` を指定すると、書き出し範囲の上限は60秒ですが、成功ログには「直近 120.000 秒」と出ます（`FrameTimeline.cpp:773,1013–1016`、`AppLauncher.cpp:170–171`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、タイムラインは無効のままですが、警告には「有効のままにします」と出ます（`AppLauncher.cpp:126–137,417`）。
+- G19-GR109-TIMELINE-TRACE 要起票: 統計画面で同じ秒に2回書き出すと、ファイル名が重なり、2回目の JSON が1回目を上書きします（`EngineStatsImGuiView.cpp:326–332`、`ChromeTraceWriter.cpp:534`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
+
+- U1 スワップチェーンに VSync の切り替え口を足し、present mode の選び方を Vulkan に依らない純関数へ出す: 着地(直し 0 回)
+- U2 表示設定の VSync と倍率を RenderWorld へ渡し、起動時の VSync の直書きをやめる: 着地(直し 0 回)
+- U3 Screen と RenderingCoordinator に、大きさ・VSync・倍率の変更を 1 回の作り直しで反映する口を作る: 着地(直し 0 回)
+- U4 RenderWorld の VSync と倍率を保留にし、BeginFrame の静止点でまとめて反映する: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 1(run-id: 20261217-070721)
+- Done: VSync と内部解像度の倍率を実行中に替えられるようにした。(1) `ISwapChain::SetVSync(bool)`(既定は何もしない)を足した。`VulkanSwapChain::SetVSync` は値が変わったときだけ、Resize と同じ手順で作り直して presentation の dirty を立てる。最小化中は値だけを持ち、次の Resize で使う。present mode の選び方は `RHI/PresentModeSelection.h` の純関数 `Detail::SelectPresentMode` に出した(on は FIFO、off は Mailbox → Immediate → FIFO)。(2) `RenderWorld::SetVSync`・`SetRenderScale` は GameThread で値を atomic に保留する。最後に頼んだ値と同じなら何もしない。`BeginFrame` は保留中の大きさ・VSync・倍率のうち反映済みの値と違うものだけを 1 つの要求にまとめる。残れば `WaitForRender` を 1 回してから `RenderingCoordinator::ApplyDisplayChanges` を 1 回呼ぶ(GPU の待ち・パケットの破棄・Screen への反映・表示の資源の作り直し・View の Resize を 1 回)。`RenderingCoordinator::Resize`・`SetRenderScale`・`SetVSync` もこの口を通る。`Screen::SetVSync` はスワップチェーンへ渡す。`Screen::Resize` は、スワップチェーンが既に要求の大きさなら作り直さない(大きさと VSync が同じフレームに来ても作り直しは 1 回)。(3) 起動時の `renderSettings.bVSync = true` の直書きをやめ、起動設定の表示設定(保存した設定を重ねて補正した値)の `bVSync` と `RenderScale` を使う(Game の既定は VSync on・倍率 1.0 のまま)。`Engine::ApplyDisplaySettings` は補正後の VSync と倍率を RenderWorld へ渡す。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない(PresentModeSelectionTest・DisplayChangeQueueTest・RenderingSwapChainRuntimeChangeVulkanTest・Docs/Testing.md は作らない決まりで省いた)。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、`Engine::ApplyDisplaySettings` で VSync を off にすると次のフレームから present mode が Mailbox か Immediate になり(フレーム時間が表示の周期に縛られなくなる)、on に戻すと FIFO に戻る。RenderScale を 0.5〜1.0 で替えると次のフレームから内部解像度が変わる。同じ値を当て直しても画面は止まらない。Rendering3DTest の `--render-scale` と荒野の `--wasteland-render-scale` は、シーンに入った次のフレームから効く。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: `Engine::ApplyDisplaySettings` は呼ばれるたびに設定の倍率を RenderWorld へ渡すので、シーンが自分で倍率を替えた後に表示の設定を当て直すと設定の倍率に戻る(今の Game は ApplyDisplaySettings を呼んでいない)。`DisplaySettings.h` の `bVSync`・`RenderScale` の「現在は値の保持のみ」のコメントは paths の外なので直していない。VSync だけを替えたとき、スワップチェーンは窓の今の大きさで作り直され、Coordinator の大きさとの違いは次のフレームの present の確かめで拾う。
+- U5 表示設定の適用で窓を動かした後のクライアントの実寸を、同じフレームの RenderWorld へ渡す: 着地(直し 0 回)
+- U6 倍率の保留を最後の値で上書きし、同じ値かどうかは BeginFrame で反映済みの値とだけ比べる: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 2(run-id: 20261217-070721)
+- Done: 評価の指摘 2 件を直した。(1) `Engine::ApplyDisplaySettings` は、窓の操作の後に `GetClientSize` でクライアントの実寸を取り、同じフレームの `RenderWorld::Resize` に渡す。窓の大きさ・VSync・倍率を一緒に替えても、同じフレームの `BeginFrame` で 1 つの要求にまとまり、作り直しは 1 回で、最初のフレームから新しい大きさに倍率を掛けた内部解像度になる(1280×720 から 640×360・倍率 0.5 なら 320×180)。(2) 初期化後の `RenderWorld::SetRenderScale` は、最後に頼んだ値との比較をやめ、保留を毎回最後の値で上書きする。同じ値かどうかは `BeginFrame` で反映済みの値との差(0.0001 未満)だけで決めるので、反映済みの値に戻す最後の要求が捨てられず、同じ値なら描画の完了を待たない。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE-iter2.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、ウィンドウ表示で `Engine::ApplyDisplaySettings` に窓の大きさ・VSync・RenderScale を一度に替えた設定を渡すと、次のフレームから新しい大きさで描かれ、ぼやけ方(内部解像度)が最初のフレームから最後まで変わらない。RenderScale を元の値のごく近くへ二度続けて替えても、画面は一瞬も止まらない。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 窓の操作に失敗したときも、その時点の実寸を描画へ渡す(次のフレームのメッセージ処理でも同じ値を拾うので、二重には反映しない)。
+
+- G19-GR118-VSYNC-SCALE 要起票: 主窓を最小化し、`OnUpdate` で VSync を切り替えると、復帰前の `BeginFrame` でスワップチェーンの再作成が始まります。`WindowsWindow.cpp:243–253` が最小化前の寸法を保持するため、`VulkanSwapChain.cpp:241–246` の寸法判定では最小化を検出できません。
+
+- U1 perf-trace の秒数の切り詰めをログと警告に出し、perf-timeline の不明値の警告に実際の状態を出す: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P1 Done: `--perf-trace` の成功ログの秒数を 60 秒の上限で切り詰めた値にし、60 秒を超える指定には起動時に切り詰めの警告を 1 回出す。`--perf-timeline` の値が分からないときの警告に、その時点の有効・無効を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P1 Notes: ログの文面はアプリを起動して見ていない(起動の確かめは回さない決まり)。人が見るなら `--perf-trace=run.json:90` と `--perf-timeline=off --perf-timeline=invalid` で起動し、ログの Trace の行を見る。
+
+- U1 書き出し先の名前が既にあれば -2・-3 の番号を付けて別の名前にする: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done: 統計の画面の Chrome trace の書き出しで、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば `-2`・`-3` … と番号を付けた名前にする。画面とログには実際に書いた名前を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: アプリを起動しての確かめは回さない決まり。人が見るなら統計の画面の「Chrome trace に書き出す」を同じ秒に 2 回押し、PerfTrace に 2 つ目が `-2` 付きで残ることと表示の名前を見る。
+- U2 空きの名前が見つからないときや存在の確認に失敗したときは書き出さない: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done(差し戻しの直し): 候補の番号なしと `-2`〜`-1000` を最後まで存在を確かめ、空きの名前が無いときやファイルの有無を確かめられないときは書き出さず、理由を画面と警告ログに出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Next: なし。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
+
+- U2 前の実行枠で確かめた U1 の差分を当て直す: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
+- U3 時間を進めずに終わった更新で、出来事の回(Batch)も進める: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done(反復 2): 評価の差し戻しを直した。`MarkUpdateWithoutTime` が配送中でなければ出来事の回(`m_Batch`)も進めるので、前の成功した更新の出来事が未配送で残っていても、失敗した更新の後の中断の End の位置は 0 になる。配る順は回の順なので、前の回の Begin が先に届き、End は後に届く。Debug の Game のビルドは exit=0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 成功した更新では回の番号が 1 つ飛ぶ。`Batch` の利用側(`FootIKModifier.cpp`)は大小と一致だけを見るので影響しない。試験と Game の起動による確かめは回さない決まりで回していない。
+
+- G14-GR66-TRACKS-P3 要起票: `SetGraph` 直後の最初の `UpdateAnimation` が成功してイベントが発生すると、`AnimationEvents.cpp:114,133` で `m_Batch` が2回進み、最初のイベントの `Batch` は2になります。`Docs/Architecture/AudioFlow.md:627` の「1 から数え直す」と食い違います。既存の利用側は番号の大小と一致だけを比較するため、今回の合否には影響しません。
+
+- U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
+- U2 VK_EXT_swapchain_colorspace と VK_EXT_hdr_metadata を在るときだけ有効にし、使えるかをスワップチェーンへ渡す: 着地(直し 0 回)
+- U6 U3 と同じ差分（PQ・scRGB の式と blit の HDR の経路）を当て直す: 着地(直し 0 回)
+- U7 U4 と同じ差分（HdrMode と提示面を選ぶ純関数）を当て直す: 着地(直し 0 回)
+- U5 VulkanSwapChain の形式の選択を純関数へ移し、提示面の記述と HDR10 のメタデータを返す・設定する: 着地(直し 0 回)
+### G19-GR125-HDR-PRESENT 反復 1(run-id: 20261217-115219)
+- Done: スワップチェーンで scRGB と HDR10 を選べるようにし、最後の blit でそれぞれの形に符号化する(既定は今の SDR のまま)。(1) `RHITypes.h` に `PresentationColorSpace::Rec2020D65`、`PresentationTransfer::Linear`・`PQ`、`PresentationSurfaceDesc` の `bHdr`・`ReferenceWhiteNits`、`PresentationEncodePath::ScRgbLinear`・`Hdr10Pq` を足した。`GetPresentationEncodePath` を(面, 形式)の引数にし、対応する組かの判定 `IsSupportedPresentationSurface` と定数を作る `MakePresentationEncodeParams` を置いて、`RenderingCoordinator.cpp` の Rec709 ＋ sRGB 以外を拒む検査と `PresentationPass.cpp` をこれに置き換えた。`PresentationEncodeParams` は 32 バイト(経路・ペーパーホワイト 203 nit・ピーク 1000 nit・予約)で static_assert で固定した。(2) `SwapChainDesc::hdrMode`(既定 Off)と、`RHI/PresentationSurfaceSelection.h` の `HdrMode`・`Detail::ChoosePresentationSurface` を足した。Off は SDR、Auto は scRGB → HDR10 → SDR の順、ScRGB・HDR10 は無ければ SDR へ落ち、SDR の候補も無いときだけ「選べない」を返して呼び手が今どおり失敗する。`VulkanSwapChain::ChooseSurfaceFormat` はこの関数で選び、`GetPresentationSurfaceDesc` は色空間と形式から返す。`FromVkFormat` は形式の表の逆引きに替え、R16G16B16A16_FLOAT と R10G10B10A2_UNORM も引ける。`VK_EXT_swapchain_colorspace` と `VK_EXT_hdr_metadata` は在るときだけ有効にし、HDR の色空間は拡張が有効なときだけ候補にする。HDR10 のときは作り直しのたびに `vkSetHdrMetadataEXT`(Rec.2020 の原色・D65・最大輝度と MaxCLL は 1000 nit)を呼ぶ。(3) `Assets/Shaders/Common/ColorSpace.glsl` と `Library/Core/Public/Rendering/ColorSpaceMath.h`(どちらも新規)に同じ Rec.709 → Rec.2020 の行列・PQ の係数・式を置き、`blit.frag` に経路 2(scRGB: rgb × ペーパーホワイト / 80)と 3(HDR10: Rec.2020 へ変換、× ペーパーホワイト / 10000、負は 0、ピークで頭打ち、PQ)を足した。経路 0・1 の計算とディザは変えていない。
+- 証拠: `.harness/runs/20261217-115219/verify-G19-GR125-HDR-PRESENT.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`、`error:` は 0 件。記録は同じ場所の `verify-G19-GR125-HDR-PRESENT.record.json`、head f7664070、clean)。ctest の 2 行は試験を回さない決まりで回していない。done-when の (4) の試験は作らない決まりで作っていない。
+- 人が見るときの見どころ: HdrMode の既定は Off なので、ランチャーと各シーン(Rendering3DTest の天球・地面・球・岩を含む)の見た目は変わらないはず。HDR の表示は、HdrMode を実行時に選ぶ口ができる G19-GR125-HDR-DISPLAY から見られる。
+- Next: ランナーの評価者の反証(RHI/Vulkan・提示の経路・Public API)。HdrMode を選ぶ口(設定・OS の HDR の検出・`--hdr`)と撮影の HDR 対応は G19-GR125-HDR-DISPLAY。
+- Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
+
+- Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339 反復 2、統合ブランチの取り込み・完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`RenderingCoordinator.cpp` の衝突 2 か所を解いた。撮影情報の記録の前のコメントは統合ブランチ側の文を採った。提出の直前は、統合ブランチ側のタイムラインへの送信の記録(`WriteGPUSubmit`)を残し、その後の提出はこのタスクの `SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress)`(ウォームアップのフレームは画面に出さない提出)にした。統合ブランチ側のスワップチェーンの変更(HDR の提示面の選択・VSync の切り替え・提示モードの選択)は作成と形式の選択の部分で、画面に出さないフレーム(`BeginOffscreenFrame`/`EndOffscreenFrame`)とは重ならない。
+- Done(前回までの要点): `ProceduralMeshGpuStore::RegisterMesh` は成功ログを表への挿入より前に出し、挿入(`insert_or_assign`)の後は `return true` だけにした。成功ログで例外が出ても新しい行は表に入らず、既にある行が残る。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(取り込みのコミット 48ca6e5。`RenderingCoordinator.cpp`・`VulkanSwapChain.cpp`・`ProceduralMeshGpuStore.cpp` を再コンパイルし、`Core.lib` と `Game/Debug/Game.exe` のリンクまで。FAILED は 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。取り込みの差分の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験と Game の起動による確かめは回さない決まりで回していない。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
+- Notes: 取り込みで `PROGRESS.md` は統合ブランチ側を採ったため、このタスクの前回までの単位ごとの記録はこのブランチの履歴(057efc0 まで)にだけ残る。ウォームアップのフレームでも統合ブランチ側の `WriteGPUSubmit` は呼ばれる(ウォームアップのパケットのフレーム番号で記録される。統計を有効にした版だけ)。
+- U1 VulkanDevice のパイプラインキャッシュ(作成・検査つき読み込み・保存・破棄)と作成の数え、3 か所の作成へ渡す: 着地(直し 0 回)
+- U2 VulkanCommandList の使われていない PipelineStateCache 一式を消す: 着地(直し 0 回)
+- U3 RenderingCoordinator::RunWarmupFrames(n) — 小さな場面を画面に出さずに n フレーム描く: 着地(直し 0 回)
+- U4 起動の配線(パスの決定・--pipeline-cache=off・--no-warmup・ウォームアップの呼び出しと保存・5 分ごとの保存・終了時の数えのログ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-02、run 20261202-142552)
+- Done: `RHIDeviceDesc::PipelineCachePath`(文字列だけ)を `VulkanInitParams` へ渡し、`VulkanDevice` が論理デバイスの後に `VkPipelineCache` を作る。ディスクの初期データは自前の 56 バイトのヘッダ(マジック `NVPC`・版・vendorID・deviceID・pipelineCacheUUID・driverVersion・大きさ・FNV-1a 64)と、データの頭の `VkPipelineCacheHeaderVersionOne` の両方が今の GPU とドライバに一致したときだけ使い、不一致・破損は捨てて空で始める。
+- Done: graphics・compute・RT のパイプラインの作成の 3 か所へキャッシュを渡し、`vkCreate*Pipelines` の呼び出しを開発ビルドだけ種類別に数える(`IDevice::GetPipelineCreationCounts()`。Release は 0)。
+- Done: `IDevice::SavePipelineCache()`(既定は何もしない)。Vulkan は前回の保存より大きくなったときだけ `Platform::WriteFileAtomic` で書く。呼ぶのはウォームアップの終わり・`ApplicationProcessor::Tick` の 5 分ごと・`~VulkanDevice` の待機の直後(`m_device.destroy()` の前)。
+- Done: `VulkanCommandList` の使われていない `PipelineStateCache`・`GetOrCreate*Pipeline`・`Save/LoadPipelineCache` を消した。
+- Done: `RenderingCoordinator::RunWarmupFrames(n)`: 1 m の箱 1 個・影つきの方向光・影つきの点光源を一時的に入れ、主ビューを最終の解像度で TAA・RTGI(対応デバイス)・自動露出・DOF つきで n フレーム描く(合成を省いて裏のバッファは黒)。終わりに GPU を待って一時資源を外し、カメラ・時間・フレーム番号を戻し、次の本物のフレームで時間的な履歴を捨てる。ティアの切り替え(G19-GR107-QUALITY-TIERS)からも呼べる。
+- Done: 起動の配線: 置き場は `<ユーザーデータ>/PipelineCache/pipeline_cache.bin`(`PIPELINE_CACHE path="..."` をログへ)。`--pipeline-cache=off` で使わない(`PIPELINE_CACHE disabled reason=argument`)。`--no-warmup` でウォームアップを切る。ウォームアップは初期化の終わり(`SetRunning(true)` の前)で 4 フレーム(仮の値)。終了時に開発ビルドで `PIPELINE_CREATE_AFTER_WARMUP count=<N> graphics=<n> compute=<n> rt=<n>` を出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp` を再コンパイル、変えたファイルの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE path=` と `PIPELINE_CACHE_LOAD`(2 回目は `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。起動直後に数フレーム黒い画面が出てからランチャーが出ること。`--no-warmup`・`--pipeline-cache=off` で起動が前と同じに動くこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: done-when (7) の `PipelineCacheVulkanTest` と verify の ctest は、試験を作らない・回さない決まりにより作っていない・回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
+- Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
+- U5 保存先が空(--pipeline-cache=off・ユーザーデータの場所なし)なら VkPipelineCache を作らない: 着地(直し 0 回)
+- U6 ウォームアップは n フレーム描き切ったときだけ成功にし、作成の数えの基準を最初の可視フレームの提示の後にする: 着地(直し 0 回)
+- U8 スワップチェーンに画面に出さないフレーム(BeginOffscreenFrame / EndOffscreenFrame)を足す: 着地(直し 0 回)
+- U7 ウォームアップのパケットを主ビューの差分・写しから切り離し、箱 1 個と 2 灯だけを描く: 着地(直し 0 回)
+- U9 ウォームアップの RenderFrame を画面に出さないフレームで回し、バックバッファ・提示用のフレームバッファ・黒クリアに触らない: 着地(直し 0 回)
+- Done(差し戻しへの対応): ウォームアップは提示しない。スワップチェーンに画面に出さないフレーム(`ISwapChain::BeginOffscreenFrame`/`EndOffscreenFrame`。画像を取らず提示せず、通し番号・フェンス・slot は通常のフレームと同じに進む)を足し、ウォームアップの `RenderFrame` はこれで回す。バックバッファ・提示用のフレームバッファ・黒クリアには触らない(上の「裏のバッファは黒」「起動直後に数フレーム黒い画面」はもう当たらない)。
+- Done(差し戻しへの対応): ウォームアップのパケットは主ビューの差分・写しから切り離し、箱 1 個と影つきの 2 灯だけを全量で運ぶ(表示中のシーンの物体・光源は入れない)。要求した n フレームを全部描けたときだけ成功を返す。`--pipeline-cache=off`(保存先が空)では `VkPipelineCache` を作らずキャッシュなしでパイプラインを作る。作成の数えの基準は最初の可視フレームの提示の後に取る。
+- 確かめ(差し戻しへの対応): `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(`RenderingCoordinator.cpp` を再コンパイルし `Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は選ぶ試験がすべて外れるので回していない。
+- 人が見るときの見どころ(改め): 起動のロード中に黒い画面が挟まらず、そのままランチャーが出ること。ログの `PIPELINE_CACHE_LOAD`(2 回目の起動で `result=accepted`)と、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: 画面に出さないフレームの口のため `ISwapChain.h`・`VulkanSwapChain.*` を paths に足した(判断役の決定)。
+- 確かめ(再検証の失敗への対応): 反復 5 の再検証の失敗はコードの誤りではなく、同じ機械で並列ワーカーの Game のビルドが 5 本同時に走り、物理メモリが尽きて出た C1060(ヒープの領域を使い果たしました)と、それに続く C2471(Core.pdb を更新できません)だった。U9 の着地の後に変わったのは `PROGRESS.md`・`TASKS.md` だけ。`cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=2` で実行枠のビルドを最新にし、EXIT=0(`Core.lib`・`Game.exe` まで生成、コンパイル・リンクのエラー 0)。
+- U10 フレームの終わりの結果に「提示できたか」を足し、最初の可視フレームの数えの基準を提示できたフレームでだけ取る: 着地(直し 0 回)
+- U12 起動のときにパイプラインキャッシュの保存先の書きかけの一時ファイルを片付ける: 着地(直し 0 回)
+- U11 ウォームアップの記録・提出の失敗を後始末の後に投げ直して起動を致命エラーで止め、箱には空きのハンドルを使い、英語のエラー文を日本語にする: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 1、反復 6 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの記録・提出の失敗(フェンスをリセットした後の `vkQueueSubmit` の失敗など)は、パケットの解放・GPU の待機・自分が登録した箱の解除・設定の復元の後に `RunWarmupFrames` が投げ直し、`ApplicationProcessor::Initialize` が通常のフレームと同じく `GEngine->ReportFatalError` へ渡して初期化を失敗で返す(次のフレームが未通知のフェンスを待ち続けない。致命の後はキャッシュを保存しない)。描画を見送っただけのときは今までどおり false で、起動は警告を出して続ける。
+- Done(差し戻しへの対応): `SwapChainEndFrameResult::bPresented` を足した。Vulkan は `presentKHR` が `VK_SUCCESS`・`VK_SUBOPTIMAL_KHR` のときだけ真(OutOfDate・画面に出さないフレームは偽)。最初の可視フレームの作成数の基準は、提示が受け付けられた最初の通常フレームでだけ取る。
+- Done(差し戻しへの対応): 箱のメッシュは基準値 `0xFFFF'FFFF'FFFF'FF00` から下へ最大 256 個、未登録のハンドルを探して使い、登録に成功したときだけ解除する(既存の登録を消さない)。空きが無ければ何も登録せず false。
+- Done: 起動時に保存先のディレクトリの書きかけの一時ファイル(`*.tmp-*`)を `Platform::CleanupAtomicWriteTemporaries` で片付ける(消したら `PIPELINE_CACHE_CLEANUP removed=<n>`。例外は警告にして続ける)。`RenderFrame` の英語のエラー文を日本語にした。
+- 確かめ: U10・U12 を着地させた先頭(b84dc89)に U11 を足した木で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Game.exe` まで生成)。3 単位とも `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE_LOAD`(2 回目で `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数、ロード中に黒い画面が挟まらずランチャーが出ること。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は上の見どころに書いた。5 分ごとの保存は GameThread の上で書く(読み戻しの検証つき)。
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 2、再検証の失敗への対応・完了)
+- Done(差し戻しへの対応): 反復 1 の再検証の失敗は Debug の Core の再コンパイル中の C1060(ヒープ不足)15 件だけで、コードのエラーは無かった。盤面のほかの枠の cl.exe が 13 本並走し、物理メモリの空きは 2 GB だった。この枠のビルドのディレクトリを、コンパイラの並列数を絞って(環境変数 `MultiProcMaxCount=2`、残りを `=1`)通して最新にした。コードは変えていない。
+- 確かめ: その後、verify の原文 `cmake --build build --config Debug --target Game -- /m:1` をこの枠で回して EXIT=0。エラーは 0 件で、`Core.lib` と `Game.exe` まで出来た。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: C++ モジュールの走査があるため、MSBuild はコンパイラを複数の cl.exe で並列に回す(vcxproj に `/MP` は無い)。並列数は環境変数 `MultiProcMaxCount` で絞れる。
+- U13 ウォームアップの失敗の扱いの残り 4 点(主ビューの記録の失敗・待機でのデバイス喪失・登録の途中の例外・Ready のパケット): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップで主ビューを描こうとして出力が無い(描画グラフのコンパイル・記録の失敗。`View::Render` は失敗をログにして普通に戻る)ときは、`RenderFrame` が提出の前に投げる。記録したリストの中止と加速構造の記録の取り消しはスコープの後始末が行い、`RunWarmupFrames` が後始末の後に投げ直して、起動は致命エラーで止まる。主ビューを描こうとしなかったときは今までどおり見送り(false)。
+- Done(差し戻しへの対応): 後始末の `WaitIdle` の後に `TryGetFatalResultKind`・`IsDeviceLost` を見て、デバイスの致命的なエラーがあれば例外を作って投げ直す(最後の提出の後にデバイスを失ったときに true を返さない)。
+- Done(差し戻しへの対応): 箱の登録を試みたら、後始末で登録の成否か表に残っているか(`GetGPUData`)を見て解除する(表へ入れた後の変更の通知で例外になっても箱を残さない)。
+- Done(差し戻しへの対応): 入口で Ready のパケットがあれば始めない(通常のパケットを消さない)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U14 MeshResources::Register は変更の通知で例外が出たら自分の入れた行を外してから投げ直す: 着地(直し 0 回)
+- U15 View に直近の Render の記録の失敗を返す口を足し、RenderFrameExecutor が失敗したビューポートの数を数える: 着地(直し 0 回)
+- U16 ウォームアップで記録に失敗したビューポートがあれば提出の前に投げ、箱は Register が true のときだけ解除する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341、再開後の直し・完了)
+- Done: `MeshResources::Register` は、表へ入れた後の変更の通知で例外が出たら、入れた行を外してから投げ直す。false を返すときも例外で抜けるときも、表に何も残さない。
+- Done: `View::HasLastRenderRecordFailed()` を足した(`Render` の入口で下ろし、描画グラフのコンパイル・実行の失敗の分岐で立てる)。`RenderFrameExecutor` は、記録に失敗したビューポートの数を `RenderFrameExecutionResult::RecordFailedViewportCount` に数える(ビューポートのループ・主ビューのフォールバック・合成の経路のすべて)。
+- Done: ウォームアップのフレームでは、記録に失敗したビューポートが 1 つ以上あるか主ビューの出力が無ければ、提出の前に投げる。`RunWarmupFrames` が後始末の後に投げ直し、起動は致命エラーで止まる。通常のフレームは今までどおりログを出して続ける。
+- Done: 箱のメッシュは `Register` が true を返したときだけ解除する(`GetGPUData` で表を覗いて解除を決めない)。空きの確認と登録はストアの中で一体にしない。ウォームアップは GameThread が走り出す前に主スレッドで同期に回り、手続きメッシュを同時に登録する者がいないため。この前提を空きのハンドルの探索のそばと `RunWarmupFrames` の doc コメントに書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は、この節の差分の全体で一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは GameThread と描画スレッドを止め、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 5 分ごとの保存は GameThread の上で書く。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=` が 0 になる。Release は未ビルド(verify は Debug だけ)。どれも今回は変えていない。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U17 ウォームアップの提出前の致命の判定を記録の失敗だけにし、パスの初期化の失敗とグラフ無しも記録の失敗に数える: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの提出前の致命の判定を `RecordFailedViewportCount != 0` だけにした。有効なパスが 0 件で描くものが無く、主ビューの出力が空なだけのフレームは致命にしない。描いたフレームに数えないので、`RunWarmupFrames` は後始末の後に false を返し、起動は続く。
+- Done(差し戻しへの対応): `View::Render` の、記録の失敗の旗を立てずに抜けていた 4 つの分岐(ネイティブのパス・後段スタック・ネイティブの後段パスの `Initialize` の失敗、パスがあるのに描画グラフが渡されない)でも旗を立てる。ウォームアップではこれらも致命として扱う。英語のログ文 3 つを日本語にした。通常のフレームの振る舞いはログ文のほかは変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Build exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: 前の節と同じ(G19-GR106-CHECK、G19-GR107-QUALITY-TIERS)。
+- Notes: パスの初期化の失敗は、通常のフレームでは今までどおりログを出して続けるが、起動のウォームアップで起きると致命エラーで起動が止まる。`CanvasView` の独自の描画グラフの失敗は記録の失敗に数えない(ウォームアップのパケットは主ビューだけを描く)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U18 旧形式のパスを包むアダプターの初期化の失敗を保持し、View::Render が記録の失敗へ反映する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306、判断役の判断で再開した直し・完了)
+- Done(差し戻しへの対応): `LegacyViewPassAdapter` が包む旧形式のパスと後段スタックの `Initialize` の失敗を保持する(`HasInitializeFailed()`)。`View::Render` は描画グラフの実行の後に、成否に関係なくアダプターを見て、1 つでも失敗していれば記録の失敗の旗を立てる。通常のフレームの出力と続行は変えていない(致命になるのはウォームアップの判定だけ)。
+- Done: アダプターの 2 つのログと、`RenderingCoordinator.cpp` のスワップチェーンのフレームバッファの添え字が範囲外のログを日本語にした。
+- 記録の失敗として数えるのは次の 4 つで閉じた: 描画グラフが渡されない、描画グラフのコンパイル・実行の失敗、`View::Render` が自分で初期化するパスの `Initialize` の失敗、アダプターが包むパスの `Initialize` の失敗。`CanvasView` 独自の描画グラフの失敗と、パスの `Execute` の中でログだけ出して続ける失敗は数えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes(既知の限界): 5 分ごとの保存は GameThread の上で書く(間隔の 5 分は根拠の無い仮の値)。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=0` になる。Release のビルドは確かめていない(verify は Debug だけ)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U19 無効な後段パスの初期化の失敗を後段スタックの失敗に数えず、ビューの記録の失敗の旗を描画の前に下ろす: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306 の反復 2、差し戻しへの対応・完了)
+- Done(差し戻しへの対応): `PostProcessStack::Initialize` を何度呼んでもよい形にした。最初の初期化では今までどおり無効なパスも初期化するが、無効なパスの初期化の失敗は警告にして続け、有効なパスの失敗だけを false で返す。初期化の後は、無効な未初期化のパスは有効にされたフレームで初期化する。これで、描くものが無効なパスだけのとき(例: 無効な FXAA だけの後段スタックで `fxaa.frag` を読めない)に、ウォームアップが致命にならず描画の見送り(false)になる。
+- Done: `LegacyViewPassAdapter` の後段スタックの分岐は毎フレーム `Initialize` を呼び、後から有効にした旧形式のパスの初期化とその失敗を拾う。`View` に `ResetLastRenderRecordFailed()` を足し、`RenderFrameExecutor::RenderViewForCurrentViewport` が `Render` の前に呼ぶ(`SceneView::Render` が未初期化で `View::Render` を通らずに戻っても、前のフレームの記録の失敗が残らない)。
+- 成功のときの振る舞いは変えていない: 最初のフレームで全パスを初期化する時期と描画の結果は同じ。変わるのは、無効なパスの初期化に失敗したときに後段スタック全体を飛ばさなくなることだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。TAA を選んだカメラと FXAA のカメラを切り替えても後段の効果が消えないこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes: 差し戻しの直しは `paths:` の外の `PostProcessStack.cpp`/`.h` を触った(同じ Rendering の中で、done-when (5) の「描画の見送りは false」を満たすため。呼び出し元は `View.cpp` とアダプターの 2 か所だけ)。既知の限界は前の節のとおり(5 分ごとの保存は GameThread の上、統計なしの構成で `PIPELINE_WARMUP ms=0`、Release は未ビルド)。
+- U21 U20 と同じ変更を写して入れ直す(後段スタックの例外のコメントとゲームの時間の退避・復元。最後の確かめ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-15、run 20261215-080805、判断役の判断で再開した直し・完了)
+- Done: 判断役の決定(パスの Initialize の例外は見送りに数えず致命の経路へ伝える)を PostProcessStack::Initialize のコメントに書いた。統合ブランチで BeginFrame に入ったゲームの時間(m_GameTime・m_PendingGameDeltaTime)を、RunWarmupFrames が m_TotalTime と同じ所で退避・復元する。
+- 検証: cmake --build build --config Debug --target Game -- /m:1 は exit=0(Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。試験は作らない・回さない決まり。
+- Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
+- Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
+- U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)
+- U22 拡張の頂点を受ける MeshResources::Register も、登録と通知の例外で自分の行を外してから投げ直す: 着地(直し 1 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-022833、判断役の判断で再開した直し・完了)
+- Done: 評価者の 4 点を直した。(1) ウォームアップの TAA の強制を最後のフレームより前だけにし、最後のフレームは元の設定(既定のカメラなら FXAA)で描く。1 フレームなら強制しない。(2) `RenderFrame` で提示の転送を遅らせる設定を、スコープを抜けるときに必ず戻す(例外のときも)。(3) 拡張の頂点を受ける `MeshResources::Register` も登録と通知を try で囲み、例外のときは自分が入れた行を外してから投げ直す。拡張の頂点があるときは登録先が置き換え前の行を残す作りなので、表へ入れた後(true が返った後)だけ外す。(4) `IDevice::SavePipelineCache` に引数 `PipelineCacheSavePolicy`(Always / OnlyIfGrown)を足した。大きさの判定は 5 分ごとの保存(OnlyIfGrown)だけで、ウォームアップの終わりと `~VulkanDevice` は Always で毎回書く。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD a6200b9。変えた 4 つのソースを再コンパイルし、Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 開発の構成で起動し、ログの `PIPELINE_WARMUP ... taa=1` の後、ランチャー(FXAA)から各シーンへ入って終了したときの `PIPELINE_CREATE_AFTER_WARMUP` の値が前より減っているか。ウォームアップの後と終了時に `PIPELINE_CACHE_SAVE result=written` が出るか。
+- Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
+- U24 RegisterMesh の成功ログを表への挿入より前に出し、挿入の後から return true までに例外を出しうる処理を置かない: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339、判断役の判断で再開した直し・完了)
+- Done: `ProceduralMeshGpuStore::RegisterMesh` の成功ログを、表(`m_Meshes`)への挿入より前に出すようにした(文言は日本語にした)。挿入は `insert_or_assign` にし、新しい行は値の構築が済んでから表に入る。挿入の後は `return true` だけで、例外を出しうる処理は無い。これで拡張の頂点つきの登録でログが例外を出しても新しい行は表に入らず、既にある行はそのまま残る。呼び出し元の `MeshResources::Register` から見て、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD c2fc059。ProceduralMeshGpuStore.cpp を再コンパイルし、Core.lib と Game.exe のリンクまで。エラー 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- Notes: 前回の Notes の「拡張の頂点がある登録で、表へ入れてから true を返すまでの間に例外が出ると新しい行が残りうる」は今回で解消した。
+
+- G19-GR106-PIPELINE-CACHE 要起票: 512 MiB を超える `pipeline_cache.bin` を配置すると、`VulkanDevice.cpp:1690–1713` はサイズ上限を判定する前にファイル全体を読み込みます。`WindowsPlatformFile.cpp:166` でファイルサイズ分のメモリを確保するため、上限を超えるキャッシュでも起動時に大量のメモリを消費します。
+
+- U1 最小化中のスワップチェーンの作り直しを保留にし、0 の大きさで作らない: 着地(直し 0 回)
+- G19-GR118-VSYNC-SCALE-P1 Done: `VulkanSwapChain` の作り直しの 4 経路(`Resize`・`SetVSync`・取得の OutOfDate・表示の OutOfDate/Suboptimal)は、作り直す前にサーフェスの `currentExtent` を読み、幅か高さが 0 なら破棄も作成もせずに保留する。保留中の `BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` を返し、大きさが戻った最初の `BeginFrame` で 1 回だけ作り直して `OutOfDate` を返す。VSync の値は `m_desc.vsync` に残り、作り直しで present mode を選び直す。`CreateSwapChain` は大きさ 0 では `createSwapchainKHR` を呼ばない(構築時に最小化されていても保留にする)。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは、どのシーンでも窓を最小化してから戻すこと、最小化中に表示の設定で VSync を切り替えてから戻すこと(落ちずに戻り、VSync の新しい値が効いていればよい)。
+- U2 保留中は要求の保存だけにし、作られた画像の寸法と要求された寸法を分けて持つ（差し戻しの直し）: 着地(直し 1 回)
+- G19-GR118-VSYNC-SCALE-P1 Done(差し戻しの直し): 作成済みの画像の寸法(`m_width`/`m_height`)と、最後に要求された寸法を分けて持つ。保留中の `Resize`・`SetVSync` と、取得・表示の OutOfDate は要求を残すだけで、作り直しと保留の解除は復帰後の最初の `BeginFrame` でだけ行う(そのフレームは `OutOfDate` を返す)。保留中の `GetWidth`/`GetHeight` は今ある画像の寸法のまま。幅か高さが 0 の `Resize` は寸法を上書きせず、サーフェスの実寸が 0 なら保留にする。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: アプリの起動の確かめは回さない決まり。人が見るなら、窓を最小化したまま表示の設定で VSync と窓の大きさを替え、戻したときに落ちず、新しい大きさと VSync で描かれることを見る。
+- U3 VSync の変更で必ず作り直しを要求し、寸法 0 で作ったときは作成した寸法を要求の寸法にする（2 周目の差し戻しの直し）: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-122933)
+- Done(差し戻し 2 周目の直し): 統合ブランチ feature/scene-launcher(HDR の提示の変更を含む)を取り込み、衝突は 2 ファイルの中で解いた。HDR の側(コンストラクタの引数・`ChooseSurfaceFormat`・`MakeSurfaceCandidate`・`GetPresentationSurfaceDesc`・作成直後の HDR のメタデータの設定)は残し、前に動かした `m_format` の代入は `FromVkFormatFromTable(m_vkFormat)` にした。HDR のメタデータの設定は、寸法 0 で `false` を返す分岐より後にある。`SetVSync` から要求寸法が 0 なら戻る判定を消し、VSync の値が変わったら必ず `RequestRecreate()` を呼ぶ。`CreateSwapChain` が成功したとき、要求寸法が 0 なら作成した寸法で埋める。
+- 証拠: `.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- 4 つの経路を 3 つの状態で読み通した結果(作り直し = `WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores` → `m_bPresentationDirty` を立てる、の 1 回。最小化していない列の回数と順序は統合ブランチの変更前のコードと同じ):
+
+| 経路 | 最小化していない | 最小化中(`currentExtent` が 0×0) | `desc` の寸法を 0 のまま作成(`currentExtent` は 1280×720) |
+|---|---|---|---|
+| 作成(コンストラクタ) | 作成 1 回。保留なし | `createSwapchainKHR` を呼ばずに保留。`BeginFrame` は `NotReady` | 1280×720 で作成 1 回。要求寸法も 1280×720 で埋める。保留なし |
+| `Resize(w, h)`(w・h とも 0 でない) | 要求寸法を保存し作り直し 1 回。保留なし。次の `BeginFrame` は通常どおり | 要求寸法を保存するだけで作り直し 0 回。保留に入る。`BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `Resize(0, 0)` | 寸法を上書きせず作り直し 0 回。サーフェスが 0 でないので保留なし | 寸法を上書きせず作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 0 回) |
+| `SetVSync`(値が変わったとき) | `m_desc.vsync` を書き、作り直し 1 回(present mode を選び直す)。保留なし | `m_desc.vsync` を書くだけで作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 作り直し 1 回(差し戻しで指摘された 0 回の退行を直した)。最小化中なら保留に入り `NotReady` |
+| `BeginFrame` の画像の取得が OutOfDate | 作り直し 1 回。そのフレームは `OutOfDate` を返す | 作り直し 0 回で保留に入る。そのフレームは `OutOfDate`、次から `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `EndFrame` の表示が OutOfDate か Suboptimal | 作り直し 1 回 | 作り直し 0 回で保留に入る。次の `BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| 復帰後の最初の `BeginFrame`(保留中) | (保留しないので該当なし) | 作り直し 1 回。present mode は保留中に書いた VSync の値から `Detail::SelectPresentMode` で選ぶ。`m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の OutOfDate の経路で合わせる | 最小化中の列と同じ |
+
+- Next: なし。
+- Notes: アプリの起動の確かめは回さない決まり。人が見るなら、どのシーンでも、窓を最小化したまま表示の設定で VSync を替え、戻したときに落ちずに描画が戻り、VSync の値が反映されていることを見る。最小化しない状態で VSync を替えたときにも、表示が 1 回作り直されて反映されることを見る。
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-124351、統合ブランチの取り込み)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。統合ブランチでは表示の処理が `SubmitFrame` から `EndFrame` へ移り、フェンス待ちが `WaitForFrameSlot` に分かれ、画面に出さないフレーム(`BeginOffscreenFrame`・`EndOffscreenFrame`)が足された。衝突は `VulkanSwapChain.cpp` の 1 か所で、統合ブランチ側を採った上で、`EndFrame` の表示の OutOfDate/Suboptimal を `Resize(m_width, m_height)` から `RequestRecreate()` に替えた。自動で `WaitForFrameSlot` に入った保留の判定は `BeginFrame` の先頭(`WaitForFrameSlot` の呼び出しの前)へ戻した。画面に出さないフレームはスワップチェーンの画像を使わないので、保留の解除は通常の `BeginFrame` でだけ行う。`PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に足し直した。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
+
+- U1 上限つきの ReadFileBytes を足し、パイプラインキャッシュの読み込みで使う: 着地(直し 0 回)
+
+### G19-GR106-PIPELINE-CACHE-P1: 上限を超えるパイプラインキャッシュのファイルを、確保と読み込みの前に退ける
+- Done: `Platform::ReadFileBytes` に読み込む大きさの上限を受け取る形を足した。Windows の実装はファイルの大きさが上限を超えると配列を確保せず ReadFile も呼ばずに失敗を返し、出力を変えない。上限の無い既存の形と `IFileOperations::ReadAll` の振る舞いは同じ。`VulkanDevice::TryLoadPipelineCache` は `MaxPipelineCacheFileSize`(512 MiB)で呼び、超えたファイルは `PIPELINE_CACHE_LOAD result=rejected reason=file_size` を出して空のキャッシュを作る経路へ進む。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR106-PIPELINE-CACHE-P1.verify/verify-1.txt`。`WindowsPlatformFile.cpp.obj`・`VulkanDevice.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 試験は作らず回していない。アプリの起動の確かめは回さない決まり。人が見るときは、パイプラインキャッシュのファイルを 512 MiB より大きくして起動し、ログに reason=file_size が出て落ちずに起動すること。
+
+- G14-GR66-TRACKS 要起票: 実数の `x=1` と真偽値の `y=false` から始め、時刻0で `x=-0.0`、1で `y` が真なら5へ分岐、2で `x=0.0`、3で `y=true`、4で0へ戻る台本を用意します。全書き込みを `onSkip=run` にすると、通常再生後の `x` は `-0.0`、冒頭からスキップした後は `+0.0` になります。
+- G14-GR66-TRACKS 要起票: カットシーンの上に別のモードを積み、下の再生に `Skip()` を要求してから、上のモードを `RequestChange` で未登録のIDに切り替えると、下のモードに `Resume` が届かず、スキップが保留されたままになります。
+- G14-GR66-TRACKS 要起票: カットシーンのモード生成関数が `nullptr` を返す状態で `PlayCutscene` を呼ぶと、再生要求が開始待ちのまま残ります。64回繰り返すと全枠が埋まり、生成関数を戻しても次の要求が失敗します。
+
+## G14-GR66-TRACKS(2026-12-17、run 20261217-165226 の反復 1、統合ブランチの取り込みの記録・完了)
+- Done: この反復では実装を足していない。前の実行(run 20261217-122209)は反復 1 で評価に合格した後、反復 2 で統合ブランチ `feature/scene-launcher` を取り込んで衝突を解いた。ビルドも通したが、記録を書く前に利用枠の上限で止まった。今回は取り込み後の先頭でビルドを回し直し、取り込みの中身を読み直して、この記録を書いた。
+  - 取り込みのコミットは 4db122c39 と 602b1d61f の 2 つ。後のほうは 1 つ目の後に統合ブランチが進んだ分(`TASKS.md` だけ)を取り込んだ。衝突したのはソース 4 つと `PROGRESS.md`。
+  - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: 統合ブランチが足した `CollectActorNames` と、このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` が同じ場所に並んでいた。両方を残した。
+  - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: 統合ブランチが足した `ReplaceTimeline`(再生中のタイムラインを差し替える関数)を残し、`Skip()` の説明はこのタスクの文にした。
+  - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: 統合ブランチはキーを足す処理を、複数のキーをまとめて書く形(`AddKeysImpl`)に書き直していた。その形を残し、中の `WriteKeyValue` の呼び出しを、このタスクが変えた引数(`TimelineKeyRef`)に合わせた。編集画面から足す環境のキーも、既定の補間が段(キーの時刻で値が切り替わる補間)になる。
+  - `PROGRESS.md`: 統合ブランチの側を採った。このタスクの前の反復の記録はこのファイルから外れたので、読むときは `git show bab0bd53d:PROGRESS.md` を使う(16185 行目より後にある G14-GR66-TRACKS の節)。今も当てはまる決めごと・見どころ・既知の限界は、下の Notes に写した。
+  - 衝突の印は出なかったが、取り込んだ後にだけ起きる食い違いが 1 つあった。統合ブランチで入ったカットシーンの編集画面(`--cutscene-edit`)には、このタスクが足した環境の 3 チャンネル(時刻・雨量・雲量)の行と名前が無かった。取り込みのコミットで、タイムラインの行の表(`Game/Cutscene/CutsceneEditorTimelinePanel.cpp`)と、選んだキーの名前を返す関数(`Game/Cutscene/CutsceneEditorInspectorPanel.cpp`)に 3 行ずつ足した。
+- 確かめ: 取り込み後の HEAD 77b37a40e(未コミットの変更なし)で、`cmake --build build --config Debug --target Game -- /m:1` が exit=0。ビルドのフォルダが無い状態から構成し直し、1029 段を回して `Game/Debug/Game.exe` のリンク(出力の 1049 行目)まで通った。`FAILED` と `error:` は 0 件。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-165226/verify-1.txt`。ほかに確かめたことは次のとおりで、一覧は `.harness/runs/20261217-165226/iter-1-check.txt` にある。
+  - 完了条件の (1): 停止中(カットシーンが敵の停止を求めている間)でも、攻撃の区間(攻撃判定が当たりを評価する期間)の終わりの合図が届くと、停止していないときと同じく `EndAttack()` を呼ぶ(`HitboxComponent.cpp:344-348`)。消すと決めた名前(`EDeferredEnd`・`m_WindowPausedSeconds`・`m_LastAnimatorUpdateSerial`・`m_LastPausedTickSeconds`・`m_DeferredEndRemainingSeconds`・`GetAnimatorUpdateSerial`)は、取り込み後の `Library`・`Game`・`Tools`・`Test`・`Scripts` を検索して一致が 0 件。
+  - 完了条件の (2) と (3): 停止中の `BeginAttack` は開いている区間に触る前に false を返す(`HitboxComponent.cpp:212`)。`CombatRuntime::Evaluate` は停止中の区間を閉じず、当たりの評価から外し、区間を開いた時刻と命中の時刻を経過した分だけ後ろへずらす(`CombatRuntime.cpp:438-450`)。残り時間を引いて区間を閉じる処理は無い。
+  - 前の実行で評価に合格した先頭(3f2a28143)から今の先頭までに、完了条件に関わるファイル(`HitboxComponent`・`CombatRuntime`・`GameplayModule`・`IGameplayModule`・`EnemyComponent`・`CutsceneEnemyPause`)へ入った差分は、`CombatRuntime.cpp` の 2 行だけ。統合ブランチによる関数名の変更(`MakeCombatTransform`)で、停止を扱う枝は変わっていない。
+  - 両方のブランチが変えて自動で混ざったソースは 7 つ(`GameApplicationHandler.cpp`・`SkinnedMeshComponent.cpp`・`SoundSystem.h`・`ISoundSystem.h`・`TimelineEditModel.h`・`TimelineEditModel.cpp`・`CombatRuntime.cpp`)。両側の差分を読み比べ、互いに関わらない変更だと確かめた。
+  - 取り込みで手を入れた 6 つのソースは、どれも全行が CRLF で BOM があり、衝突の印は残っていない。
+  - 完了条件の動きはコードを読んでたどった。動かしては確かめていない。試験は作っていない・回していない。アプリの起動と撮影はしていない(回さない決まり)。
+- Next: なし。後続のタスクは 3 つある。`TASKS.md` の G14-GR66-TRACKS-P2 は、複数のカットシーンが同じアクターを重ねて借りたときの位置・表示・剛体の種別の戻し方を受け持つ。G14-GR66-TRACKS-P4(スキップの後に残るゼロの符号)と G14-GR66-TRACKS-P5(カットシーンのモードが作られずに終わった再生の要求の枠)は、すぐ上の「要起票」の 3 行のうち 2 行から、統合ブランチの `TASKS.md` に足された(このブランチにはまだ無い)。残りの 1 行は見送りになった(2026-12-17 16:55 のタスクボードの記録)。
+- Notes: 採った判断。編集画面に足した 6 行は、前の実行の指揮役(作業を分けて渡し、結果を取り込む役)が取り込みのコミットの中で書いた。足さないと、環境のトラックの時刻・雨量・雲量のキーが編集画面に行として出ず、選ぶことも直すこともできない。行の名前は「時刻」「雨量」「雲量」、選んだキーの名前は「時刻 (時)」「雨量」「雲量」にした。
+- Notes: 決めごと(判断役が 2026-12-17 に決めた。判断役は止まったタスクの進め方を決めるタスクボードの役)。カットシーンは再生の間、敵の停止の要求を出す(`PushEnemyPause` で出して `PopEnemyPause` で取り下げる)。この要求が出ている間に、攻撃の区間の終わりの合図が Animator から届いたら、停止していないときと同じく、その場で区間を閉じる。閉じた区間の続きは、停止が解けた後も評価しない。停止の前に開き、停止中に終わりの合図が届かなかった区間は、停止が解けた後も、同じ攻撃の識別子と命中の履歴のまま評価を続ける。
+- Notes: 要起票: カットシーンの編集画面で、アニメーションのトラックの「有効」のチェックを外すか、ほかのトラックだけを「ソロ」にすると、そのアクターがカットシーンの姿勢のまま残る(コードを読んで見つけた。動かして確かめてはいない)。手順は `--cutscene-edit=<台本> --imgui` でアニメーションのトラックを持つ台本を開き、再生位置をクリップのある時刻へ動かしてから、そのトラックの「有効」を外す。位置・回転・表示は `CutscenePlayer::ReplaceTimeline` が借りる前の値へ戻すが、姿勢は戻らず、Animator も止まったままになる。姿勢が戻らないのは、トラックを外したプレビューでは `EvaluatedActor::bHasAnimation` が false になり、`Game/Cutscene/CutsceneAnimation.cpp` の `Apply`(64 行目)が何もせずに返るから。編集画面を閉じるか、アクターを借り直すと戻る。編集画面とアニメーションの適用は別々のタスクで入り、この取り込みで初めて重なった。
+- Notes: 人が見るときの見どころ。
+  - 見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無く、敵もいない。ランチャーに載ったシーンの見た目と動きは変わらない。
+  - トラックを足した台本を CinematicShowcase で再生する。アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わりとスキップの後に元へ戻る。
+  - 編集画面(`--cutscene-edit=<台本> --imgui`)で環境のトラックを開く。「太陽の高度」「太陽の方位」「霧」の下に「時刻」「雨量」「雲量」の行が出る。
+  - 敵の停止は敵のいるシーンで 2 つの場面を見る。1 つは、攻撃の区間をアニメーションの合図で開閉する敵(攻撃のプロファイルに `WindowEventName` を指定した敵)が攻撃している最中にカットシーンを始め、カットシーンの間に振りが終わる場面。その振りはカットシーンの後も当たらず、次の振りはいつもどおり当たる。もう 1 つは、敵の基底(`EnemyComponent`)が攻撃のパターンの段で区間を開いている最中にカットシーンを始める場面。カットシーンの間は当たらず、後に同じ区間の続きが当たり、前に当たった相手の命中の履歴も残る。
+- Notes: 残っている既知の限界。
+  - 敵の停止中に Animator が攻撃の区間の終わりの合図を配ると、区間はその場で閉じ、カットシーンの後に続きは当たらない。カットシーンの後も同じ振りの続きを当てたいときは、カットシーンの間その敵のアニメーションを止める(カットシーンのアニメーションのトラックで借りる)。停止中に届いた開始の合図は断るので、停止中に始まった振りの区間は後でも開かない。
+  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットシーンの一時停止中も音は進む。
+  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は警告して無視する。
+  - スキップの後に残るゼロの符号が通常の再生と違うことがある点と、モードの生成に失敗した再生の要求が待ちのまま残る点は、上の G14-GR66-TRACKS-P4 と G14-GR66-TRACKS-P5 が受け持つ。
+- Notes: 統合ブランチは 2026-12-17 16:58 の時点で 673607cd4 まで進んでいる(まだ取り込んでいないコミットが 6 つ)。その分がこのタスクの変更と重なるのは `TASKS.md` と `PROGRESS.md` だけで、ソースの重なりは無い。
+- U1 タイムラインと評価器に環境の時刻・雨・雲量のチャンネルと状態の set の名前を足し、評価したクリップに名前を持たせる: 着地(直し 0 回)
+- U7 PostProcessLayers に名前でプロファイルを引く口を足し、Game の post の適用器でショットのレイヤーへ露出補正とプロファイルを載せる: 着地(直し 0 回)
+- U8 Game の音の適用器（cue を論理のサウンドの層で鳴らし、スキップ・中断でフェードで止め、長い音声を警告する）: 着地(直し 0 回)
+- U12 スクリプトから再生を追う世代つきの再生の表 CutscenePlaybackRegistry: 着地(直し 0 回)
+- U4 クリップ列を時刻の純関数として標本・ブレンドし、ルートの移動を除いた姿勢を作る CutscenePoseSampler: 着地(直し 0 回)
+- U11 スキップの経路で Run の event と音を経路の順に配送し、後の branch が set の結果を読めるようにする: 着地(直し 0 回)
+- U2 環境の新しいチャンネルの JSON の読み書き・既定の段の補間と、lint の連続の変化の警告・state.set の検査: 着地(直し 0 回)
+- U3 編集モデルに環境の新しいチャンネルを足し、env のキーの既定の補間を段にする: 着地(直し 0 回)
+- U5 Game のアクターごとのアニメーションの適用器（Animator を止めて外から姿勢を渡し、返すときに戻す）: 着地(直し 0 回)
+- U6 Game の環境の適用器（EnvironmentSystem の上書きの層へ書き、終わりで外す）: 着地(直し 0 回)
+- U9 Game の状態の event の適用器（state.set を GameStateStore へ書く）: 着地(直し 0 回)
+- U10 World のアクターの列挙・配置の安定した名前の検索と、敵の思考と攻撃の停止の適用器: 着地(直し 0 回)
+- U13 CutsceneMode の Enter・Leave と生成関数を再生の表へ結び、Cinematic のモジュールが表を持つ: 着地(直し 0 回)
+- U14 AngelScript に CutsceneHandle と PlayCutscene・IsFinished・IsPlaying・Skip を登録する: 着地(直し 0 回)
+- U15 Game の host に各適用器を結線し、配置の名前の引き当てと全ての終わりの経路での戻しをまとめ、タスクの verify を回す: 着地(直し 0 回)
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 1)
+- Done: カットシーンのトラックを Game の適用先へ結線した。animation はクリップ列を時刻の純関数として標本・ブレンドし(`CutscenePoseSampler`。ルートの移動は姿勢から除き、アクターを動かすのは transform のトラックだけ)、借りている間は Animator を止めて `SubmitLocalPose` で渡し、返すときに戻す(`Game/Cutscene/CutsceneAnimation`)。env は時刻・雨量・雲量のチャンネルを足し、`EnvironmentSystem` のカットシーン用の上書きの層(scope 'CUTS')へ書いて終わりで外す。env のキーの既定の補間は段で、lint は太陽・時刻・雲量の段でない変化を警告する。post はショットのレイヤーへ露出補正とプロファイルを載せる。audio は cue を論理のサウンドの層で鳴らし、スキップ・中断ではフェードで止める(開発ビルドで PCM16 の全読みの長さの上限を超える音声を警告)。event は `state.set`(引数 `key`・`value`)を `GameStateStore` へ書き、スキップの経路では Run の event と音を経路の順に 1 回ずつ配送するので、後の branch が set の結果を読める。カットの間は全 `EnemyComponent` の Tick と同じ Entity の攻撃判定を止め、終わりで止めたものだけ戻す。アクターの論理名は手動の登録の次に配置データの `LevelMarkerComponent` の Key から引く。スクリプトには `CutsceneHandle`(枠と世代の値型)・`PlayCutscene(uint64 id)`・`PlayCutscene(const string &in)`・`IsPlaying()`・`IsFinished()`・`Skip()` を登録し、再生の表 `CutscenePlaybackRegistry` を CutsceneMode の Enter・Leave が進める。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験は作らない・回さない決まりなので、done-when の (9) の試験は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 今の見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。トラックを足した台本を CinematicShowcase で再生したときに、アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わり・スキップの後に元へ戻ることを見る。
+- Next: 字幕(GR69)、長い音声のストリーミング(GR74)、スクリプトのコルーチン(GR98 の待ち)、ポーズ(GR119)は後の段階。
+- Notes: 採った判断と既知の限界。
+  - ScriptRuntime には GR98 のモジュールの登録の口(`IModule::RegisterScriptBindings`)が既にあったので、Core の `ScriptRuntime.h/.cpp` は変えず、Cinematic のモジュールが登録する。`RequestPush` は `IGameModeController` に在るので、状態機械をそこへ dynamic_cast して呼ぶ。
+  - CutsceneMode は音の持ち主の包み(`WrapGameModeCreatorWithAudioOwner`)に通さない。音の適用器が自分の持ち主キーで鳴らし、終わりで `StopOwner`・`ReleaseOwner` する。
+  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットの一時停止中も音は進む。
+  - カットの途中で生まれた敵は止めない。開始時に開いていた攻撃の区間と命中の履歴は戻らない(攻撃は開始で打ち切られる)。
+  - 時刻だけを上書きしても太陽の位置と天候の予定表は動かない(`EnvironmentSystem` の仕様)。post のトラックはショットがあるフレームだけ効く。
+  - スクリプトの再生の要求は、モードの生成そのものに失敗すると待ちのまま残る(Enter の失敗・Leave では終わりになる)。
+  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は今も警告して無視する。
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 2)
+- Done: 反復 1 の後の verify のやり直しが、空き容量の不足で Game.exe のリンクの途中で止まっていた(`No space left on device`)。コードは変えず、空きが約 600M に戻ったところで verify を回し直して通した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Core.lib と Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、HEAD c4fefe277 のきれいな作業ツリーで記録)。試験の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ルートのボリューム(233G)の空きが 44M〜1G の間で動いている。並列ワーカーのビルドがリンクで落ちることがあるので、消すものを人が決める必要がある。
+- U16 スキップは経路を集めるだけにし、終端の状態を書いてから onSkip=run の event と音を送る（分岐は一時の上書きの表で途中の set を読む）: 着地(直し 0 回)
+- U18 評価器がクリップの隙間で直前のクリップの終端の姿勢を保ち、アクターがアニメーションの対象かを出す: 着地(直し 0 回)
+- U19 スクリプトの再生要求の枠と世代をモードへ渡し、Enter はその要求とだけ結ぶ: 着地(直し 0 回)
+- U17 Game の host が state.set の結果を状態を変えずに求め、状態キーの文字列の形式を 1 か所にまとめる: 着地(直し 0 回)
+- U25 カットシーンの音の所有キーを再生ごとに分け、鳴らす cue の定義のクリップで長い音声を警告する（U21 の差分を当て直す）: 着地(直し 0 回)
+- U26 カットシーンの環境の上書きの層の識別子を再生ごとに分ける（U22 の差分を当て直す）: 着地(直し 0 回)
+- U20 アニメーションの対象を借りた時点で Animator を止め、最初のクリップの前は借りたときの姿勢を出し、返すときに姿勢を出し直す: 着地(直し 0 回)
+- U27 起動時に台本のフォルダの名前を Identity に登録し、ハッシュだけで初回の再生を始められるようにする（U23 の差分を当て直す）: 着地(直し 0 回)
+- U24 カット中に現れた敵も毎フレーム止め、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+## G14-GR66-TRACKS(2026-12-16、run 20261216-112139 の反復 1)
+- Done: 評価で差し戻された 8 点を直した。(1) スキップは経路を集めるだけにし、届かなければ何も送らず中断、届いたら終端の状態を書いてから onSkip=run の event と音を 1 回ずつ送る。途中の `state.set` の値は host の `TryPreviewStateEvent` で状態を変えずに求め、後の branch が読む(`CutsceneAdvance.cpp`・`CutsceneStateEvent`)。(2) クリップの隙間は直前のクリップの終端の姿勢を保ち、最初のクリップより前は借りたときの姿勢を出す。借りた時点で Animator を止める(`TimelineEvaluator` の `bHasAnimation`・`CutsceneAnimation`)。(3) 外部駆動のメッシュを返すときは、時刻を戻した後に借りたときの姿勢を出し直す。(4) 起動時に `Assets/Cutscenes/*.cutscene.json` の名前を Identity に登録し、ハッシュだけの `PlayCutscene` が初回から通る(`RegisterGameCutsceneNames`)。(5) スクリプトの再生の要求ごとに枠と世代を `GameModeParams` でモードへ渡し、Enter はその要求とだけ結ぶ。(6) 音の所有キーと環境の上書きの識別子を再生ごとに分け、終わりでは自分の分だけを外す。(7) `ICutsceneHost::OnFrameEnd` を足し、再生中は毎フレーム World の更新より前に、カット中に現れた敵の思考と攻撃判定も止める。(8) cue を鳴らすとき、音の定義のクリップのフレーム数とサンプルレートから長さを求め、60 秒を超えたら警告する(`ISoundSystem::FindDefinition` を公開)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、FreeType を含む通常の構成で Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 見本の台本(`showcase_basic`・`showcase_outdoor`)には animation・env・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。
+- Notes: 既知の限界。
+  - カットシーンのモードの後に動く別の処理が同じフレームに敵を生成すると、その敵は 1 回だけ更新されることがある。止める前に開いた攻撃判定は、そのフレームの LateTick で評価されることがある。
+  - 元が外部駆動のメッシュで、姿勢を渡していたのがそのメッシュの Animator でない場合は、借りたときの姿勢を写せないので出し直さない。
+  - 単位の作業ツリーには FreeType のサブモジュールが無いので、単位のコンパイルは ImGui と Core の文字描画を切った構成で回した。仕上げの verify はタスクの作業ツリーの通常の構成で回した。
+- U28 一時停止している再生へのスクリプトからの Skip を保留し、再開のときに渡す: 着地(直し 0 回)
+- U29 アニメーションの借用で Animator の Tick も止め、外部駆動のメッシュの姿勢をメッシュ自身から保存し、重ねた借用を数えて最後の返却で戻す: 着地(直し 0 回)
+- U30 敵の停止の印を Gameplay モジュールに置き、敵の基底が更新の頭で読む: 着地(直し 0 回)
+- U31 長い音声の判定を cue ごとにその時点の定義で行い、警告した ID だけを覚える: 着地(直し 0 回)
+- U32 スキップの仮の値を直前の仮の値と比べ、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+### G14-GR66-TRACKS 評価の 3 周目の差し戻しを直した（2026-12-16）
+- Done: 評価の指摘 6 件を直した。(1) 上に別のモードが積まれて止まっている再生へのスクリプトの Skip は、再生の表が覚えて Resume で 1 回だけ渡す。(2) アニメーションの借用で Animator の Tick も止め、返却で凍結・評価・Tick を戻す。外部駆動のメッシュは Animator の有無に関わらず、メッシュが持つ姿勢を保存し、クリップの無い区間と返却で出し直す。同じメッシュを重ねて借りたときは GameCutsceneBridge が借り手を数え、最後の返却で最初に借りる前の状態へ戻す。(3) 敵の停止は IGameplayModule の停止の要求（PushEnemyPause・PopEnemyPause・IsEnemyPaused）に変え、EnemyComponent::TickEnemy が頭で読む。開いている攻撃判定を閉じて戻す処理は残した。(4) 長い音声の判定は cue ごとにその時点の定義で行い、警告した ID だけを覚える。(5) スキップの仮の値は、同じキーの直前の仮の値と比べる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。出力は `.harness/runs/20261216-121611/verify-1.txt`）。試験は作っていない・回していない。アプリの起動・撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: 採った判断 — 重ねた借用で最後の返却が時刻と姿勢を戻すかは、最後に返した借り手の指定に従う。外部駆動のメッシュの今の姿勢を局所の姿勢に戻せないときは、上書きせず借用を見送って警告を 1 回出す。止まっている再生への Skip は受け付けた意味で true を返す。
+- Notes: 人が見るときの見どころ — ランチャーの CinematicShowcase で、カットの再生中にスキップしたとき、終わった後にキャラクターのアニメーションが元どおり動き出すこと。敵のいるシーンでカットを再生したとき、途中で現れた敵がカットの間は動かず、終わった後に動き出すこと。
+- Notes: 要起票: 上のモードを Change で置き換えるときに生成か Enter が失敗すると、下のモードに Resume が届かない（`Library/Core/Private/GameMode/GameModeStateMachine.cpp` の 113 行の周り。コードを読んで見つけた）。止まっているカットへの Skip の保留が残り、入力も戻らない。
+- U33 評価器がクリップの無い区間でクリップ列を空で返す（直前のクリップの終端を保たない）: 着地(直し 0 回)
+- U34 アニメーションの最後の返却で外部駆動のメッシュの姿勢を onEnd に関わらず出し直し、時刻は restore の借り手が 1 つでもいたら戻す: 着地(直し 0 回)
+- U35 敵の停止の印を攻撃判定にも効かせる（新しく開かず当たりも評価せず、開いていた区間と命中の履歴は保つ）: 着地(直し 0 回)
+### G14-GR66-TRACKS 評価の 4 周目の差し戻しの直し（途中、2026-12-16、run 20261216-160451 の反復 1）
+- Done: 判断役の指示の 6 点のうち 3 点を入れた。(1) 評価器は、クリップの無い区間（最初のクリップの前・クリップの間・最後のクリップの後）でクリップ列を空で返す（直前のクリップの終端を保たない）。(2) アニメーションの最後の返却で、外部駆動のメッシュは返し方に関わらず借りる前の姿勢へ戻す。時刻は、借り手のうち 1 つでも時刻を戻す返し方なら戻す。(3) 敵の停止の印が立っている間、敵の攻撃判定は新しく開かず、当たりも評価しない。開いていた区間と命中の履歴は保ち、印が下りたら続きから評価する。
+- Next: 残りの単位（U36 再生の表の終わりの記録と IsValid、U37 環境の上書きの識別子、U38 理由のコメント、U39 Game 側の敵の停止の整理と仕上げのビルド）。指示書は `.harness/relay/G14-GR66-TRACKS-U36.brief.md` から `U39.brief.md` に書いてある。U39 が終わったら verify を回して完了にする。
+- Notes: 採った判断。
+  - 「敵の攻撃判定」は、生きている EnemyComponent と同じ Entity にある HitboxComponent とした（敵の基底が開け閉めする範囲と同じ。子の Entity はたどらない）。
+  - 印が立っている間も、区間の持ち主による明示の終了（EndAttack・アニメーションの終了イベント・Disable・EndPlay）は区間を閉じる。印そのものは区間を閉じず、最長の時間と再ヒットの間隔は止まっていた分だけ先へ延びる。
+  - 外部駆動のメッシュが借りる前に有効な姿勢を持っていなかったときは、最後の返却でカットの姿勢を消して、元の姿勢なしの状態に戻す。
+  - U33 の単位の作業ツリーには FreeType が無く、変えたオブジェクトのコンパイルだけで確かめた（U34・U35 は Game のリンクまで exit=0）。全体のリンクは U39 と仕上げの verify で確かめる。
+- U36 プレイヤーが終わった時点で再生の表を終わりにし、ハンドルの IsValid を現在の世代と照合する: 着地(直し 0 回)
+- U37 カットシーンの環境の上書きの識別子を、使用中のものと重ならないように割り当てる: 着地(直し 0 回)
+- U38 霧と雨量を lint の連続の変化の警告から外している理由と、通常の終わりでループしない音を鳴らし切る理由をコメントに書く: 着地(直し 0 回)
+- U39 Game の敵の停止を印の上げ下ろしだけにし、使い手のいなくなった毎フレームの口を消して、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- U40 停止中に Animator から届いた攻撃の区間の終わりで区間を消さず、印が下りた後に残りを評価してから閉じる: 着地(直し 0 回)
+### G14-GR66-TRACKS 3 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-015213 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が指示した 6 点をすべて入れた。前半の 3 点は上の「評価の 4 周目の差し戻しの直し（途中）」に書いたとおりで、その後に入れたものは次の 5 つ。
+  - スクリプトの再生の表は、プレイヤーが再生を終えた時点で、モードの Pop を待たずに `IsPlaying` で false、`IsFinished` で true を返す。Pop の後も、その枠（再生の要求 1 件の記録）を次の要求が使い回すまでは `IsFinished` が true を返す。`IsValid` はハンドルの世代（枠を使い回すときと `Reset` のときに進む番号）を枠の今の世代と比べて答える。枠の使い回しか `Reset` の後は、古いハンドルの `IsValid`・`IsPlaying`・`IsFinished`・`Skip` がすべて false を返す。
+  - 環境の上書きの識別子は、使用中のものを `GameCutsceneBridge` が覚え、新しい再生には空いている識別子を割り当てる。再生が終わると、上書きの層を外してから識別子を返す。
+  - 敵の停止では、Game の側は停止の要求（完了条件の「停止の印」。`PushEnemyPause` で出して `PopEnemyPause` で取り下げ、出した回数だけ取り下げると解ける）を 1 回出して 1 回取り下げるだけにした。攻撃判定を `Disable`・`Enable` で止める処理と、毎フレーム呼ばれる関数 `ICutsceneHost::OnFrameEnd` と、そこで敵を列挙していた処理は消した。攻撃判定は Gameplay の側が同じ要求を見て止める。
+  - 停止中に Animator から攻撃の区間の終わりの合図が届いても、区間を閉じない。停止が解けた後に、停止の始まりから合図が届くまでの長さだけ当たりを評価してから閉じる。
+  - 霧と雨量を台本の検査（lint）の連続の変化の警告から外している理由と、通常の終わりでループしない音を最後まで鳴らす理由を、コードのコメントに書いた。動作は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。ビルドのフォルダが無い状態から構成し直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD cf34da914、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-015213/verify-1.txt`。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。位置・表示・剛体の種別を複数のカットの間で共有する直しは、統合ブランチの `TASKS.md` にある G14-GR66-TRACKS-P2 が受け持つ。
+- Notes: 判断役が完了条件を変えた 4 点（人が後で見る点）。
+  - 霧と雨量の連続の変化は lint で警告しない。警告の目的は空の LUT の作り直しを避けることで、霧と雨量は LUT を作り直さない。
+  - 通常の終わりではループする音だけをフェードで止め、ループしない音は最後まで鳴らす。スキップと中断ではその再生の音をすべてフェードで止める。
+  - モードの Pop の後も、枠を使い回すまでは古いハンドルの `IsFinished` が true を返す。スクリプトは Tick のたびに問い合わせて終わりを知るので、Pop の時点で false にすると終わりを取りこぼす。`IsPlaying` と `Skip` は Pop の後は false を返す。
+  - 位置・表示・剛体の種別を複数のカットの間で共有する直しは、このタスクから外した。
+- Notes: 採った判断（上の「途中」の記録の続き）。
+  - 再生の表は問い合わせのたびにプレイヤーの状態を見て、終わったかを答える。モードが終わりを記録する前に問い合わせても、答えは同じになる。終わりの理由（通常・スキップ・中断）もプレイヤーの状態から求める。
+  - 環境の上書きの識別子は 65,536 個ある。全部が使用中のときは、その再生の環境のトラックを適用せず、警告を 1 回出す。
+  - 停止してから時間が進む前に区間の終わりの合図が届いたときは、評価する残りが無いので、停止が解けた後の最初の評価で区間を閉じる。
+- Notes: 前の記録に書いた既知の限界のうち、次の 3 つは無くなった。
+  - カットの途中で加わった敵も最初の更新から思考と攻撃が止まる。敵の基底と攻撃判定が、更新のたびに停止の要求が出ているかを見る。
+  - カットの開始時に開いていた攻撃の区間と命中の履歴は、カットの後も残る。
+  - 外部駆動のメッシュ（外から渡された姿勢を表示するメッシュ）は、姿勢を渡していたのが Animator でなくても、借りる前の姿勢に戻る。
+  - カットシーンのモードの生成そのものに失敗すると、スクリプトの再生の要求は開始待ちのまま残る。
+  - カットの一時停止中も音は進む（`ISoundSystem` に再生位置を保つ一時停止が無い）。
+- Notes: 人が見るときの見どころ。見本の台本（`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`）には animation・env・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。トラックを足した台本をランチャーの CinematicShowcase で再生して、次の 2 つを見る。
+  - クリップの無い区間で、アクターがカットの前の姿勢に戻ること。カットの終わりとスキップの後に、アクターのアニメーションが元どおり動き出すこと。
+  - 敵が攻撃している最中にカットを始めたとき、カットの間は攻撃が当たらず、カットの後に同じ攻撃の続きが当たること。
+- Notes: 統合ブランチとの重なり。分岐の後に統合ブランチも変えたソースは `Game/GameApplicationHandler.cpp` と `Library/Modules/Gameplay/Private/Gameplay/Combat/CombatRuntime.cpp` の 2 つで、どちらも `git merge-tree` の結果に衝突は無い。衝突するのは `PROGRESS.md` の末尾の追記だけ。
+- U41 敵の攻撃判定の停止を ActorId が指す敵にも効かせ、停止中に届いた区間の終わりの残りを終了の位置まで含めて覚える: 着地(直し 0 回)
+- U42 スキップの経路で状態の書き込みを通るたびに仮の値を更新し、イベントを最後に通った順で 1 回ずつ並べる: 着地(直し 0 回)
+- U43 SkinnedMeshComponent が、最後に適用できた外部のローカル姿勢の写しを持ち、const で返す: 着地(直し 1 回)
+- U44 カットの借用で、メッシュが持つ外部姿勢の写しを保存と復元に使い、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- U45 停止中に届いた区間の終わりが、もう数えたフレームのものかを Animator の更新の通し番号で見分ける: 着地(直し 0 回)
+### G14-GR66-TRACKS 4 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-065227 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が絞った完了条件の (1) から (4) を入れた。(5) のビルドは下の「確かめ」に書いた。上の U41〜U45 の行はそれぞれの変更を取り込んだときの記録。
+  - 敵の攻撃判定を止めるかどうかを、関数 `GameplayModule::IsEnemyAttackPaused` の 1 か所で決める。敵の停止の要求（`PushEnemyPause` で出して `PopEnemyPause` で取り下げる）が出ている間、攻撃判定を持つ Entity か、`HitboxComponent::GetActorId()` が指す Entity に、生きた `EnemyComponent` があれば止める。止めている間は `BeginAttack` が false を返し、開いていた攻撃の区間（攻撃判定が当たりを評価する期間）は当たりを評価しない。攻撃の開始（`BeginAttack`）、区間の終わりを Animator が知らせる合図の処理、毎フレームの当たりの評価（`CombatRuntime::Evaluate`）の 3 か所がこの関数を呼ぶ。
+  - 停止中に区間の終わりの合図が届いたら、停止が始まってから区間の終わりの位置までの長さを、残りとして覚える。停止が解けた後は、残りを使い切るまで同じ区間と同じ命中の履歴のまま当たりを評価する。残りが 0 のときだけ、停止が解けた後の最初の評価で区間を閉じる。
+  - 合図が届いたフレームの時間をもう残りに数えたかは、Animator の更新の通し番号（`UpdateAnimation` のたびに 1 進む）を、直前の評価で記録した番号と比べて見分ける。U41 では World の Tick の番号で見分けていた。その見分け方では、グラフの差し替えのような中断で合図が届くときに、同じフレームの時間を二重に数える場合と、停止の前のフレームの時間を数える場合があったので、U45 で替えた。
+  - スキップでは、今の時刻から終端まで分岐と戻りをたどって、通るイベントを先に決める。その間、`onSkip=run`（スキップでも実行する指定）の状態の書き込みを通るたびに、分岐が読む仮の値を求め直す。スキップの終わりに、`onSkip=run` のイベントを最後に通った順で 1 回ずつ送る。
+  - `SkinnedMeshComponent` は最後に適用した外部の姿勢（外から渡された関節ごとのローカル姿勢）の写しを持ち、`GetLastAppliedLocalPose()` で返す。カットがアクターのアニメーションを借りるときは、モデル行列を分解せずにこの写しを保存し、返すときに同じ姿勢を出し直す。ルートのスケールが (-1,1,1) の姿勢でも、Animator を止める処理とクリップの適用を見送らない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。CMake の構成からやり直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD 81bb8afe9、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-065227/verify-1.txt`。変更ごとの出力は同じフォルダの `unit-U41-verify.txt` から `unit-U45-verify.txt` まで。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: U41〜U44 は前の実行（run 20261217-022620）で取り込んだ。その実行は、取り込んだ後に同じビルドが exit=0 で通った後、この記録を書く前に利用枠の上限で止まった。今回の実行で U45 を足し、ビルドを確かめ直した。
+- Notes: 採った判断。
+  - 停止が解けた後は、残りをちょうど使い切るフレームまで当たりを評価する。残りより長いフレームでは当たりを評価せずに区間を閉じる。通常の再生でも、区間の終わりが途中に来たフレームでは当たりを評価しない。
+  - 完了条件の例（残り 12 ms で停止し、停止中の最初のフレームが 16 ms、停止が解けた後の最初のフレームが 4 ms）では、覚える残りは 12 ms になる。4 ms のフレームは同じ区間のまま評価し、残りは 8 ms になる。
+  - 停止中に同じ区間の終わりの合図がもう一度届いても、最初に覚えた残りを変えない。
+- Notes: 残っている既知の限界。前の記録に書いた 3 つは変わらない。今回わかった 2 つは、下の「要起票」の 2 行に書いた。
+- Notes: 要起票: 敵の停止中に、攻撃の区間が開いている敵の Animator で `UpdateAnimation` がイベントのキューを進める前に失敗し、同じフレームの当たりの評価より前に `SetGraph` で区間が中断されると、攻撃判定が前のフレームの時間を残りに余分に足し、停止が解けた後に当たりを評価する時間がその分だけ延びる（`Library/Core/Private/Component/AnimatorComponent.cpp` の `UpdateAnimation`。コードを読んで見つけた。動かして確かめてはいない）。`UpdateAnimation` は失敗しても更新の通し番号を進めるが、キューが覚える経過時間（中断の合図に入る時間）は前のフレームの値のまま残る。再現するには、その Animator の `UpdateAnimation` へ負の dt を渡してから、当たりの評価の前に `SetGraph` を呼ぶ。直すには Animator の側の変更が要り、このタスクの paths の外。
+- Notes: 要起票: 戻りのある台本が、実数で登録したキーに `-0` と `+0` を書くと、スキップの後に残る 0 の符号が通常の再生と違うことがある（コードを読んで見つけた。動かして確かめてはいない）。例は、実数のキー `x` の初めの値が 1 で、時刻 0 に `x=-0`、時刻 1 に「`y` が真なら 5 へ」、時刻 2 に `x=0`、時刻 3 に `y=true`、時刻 4 に「0 へ戻る」を置いた台本。通常の再生では `x` は `-0` で終わり、スキップでは時刻 2、3、0 のイベントの順に送るので `+0` になる。状態のストアが等しい値を書き換えないので、完了条件が決めた「最後に通った順で 1 回ずつ」の送り方ではこうなる。数値としては等しく、分岐が読む仮の値は通常の再生と同じ。直すなら、スキップの終わりに書く値を、最後に通ったときの仮の値に替える方法がある。
+- Notes: 人が見るときの見どころ。見本の台本（`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`）にはアニメーションのトラックも分岐も戻りもなく、ランチャーの CinematicShowcase のシーンには敵がいないので、CinematicShowcase では今回の変更で動きが変わる場面は出ない。今回の変更を見るときは次の 3 つの場面を用意する。
+  - 敵のいるシーンで、敵が攻撃している最中にカットを始める。カットの間は攻撃が当たらず、カットの後に同じ攻撃の続きが当たること。攻撃判定が敵とは別の Entity に付いていて `ActorId` で敵を指す場合も同じ。
+  - 状態の書き込みと分岐と戻りのある台本をスキップする。スキップの後の状態の値と分岐の先が、スキップせずに最後まで再生したときと同じこと。
+  - ルートのスケールが (-1,1,1) のアクターにアニメーションのトラックを当てる。クリップの無い区間とカットの終わりに、アクターがカットの前の姿勢に戻ること。
+- Notes: 統合ブランチとの重なり（統合ブランチの先頭は 24a65d74d）。分岐の後に統合ブランチも変えたファイルは 13 個で、`git merge-tree` の結果に衝突が出るのは、次のソース 4 つと `PROGRESS.md` の末尾の追記。前の記録の時点では、ソースの衝突は無かった。
+  - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` と、統合ブランチが足した `CollectActorNames` が同じ場所に並ぶ。両方を残す。
+  - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: このタスクが `Skip()` の説明を書き換え、統合ブランチがその隣に `ReplaceTimeline` を足した。`ReplaceTimeline` を残し、`Skip()` の説明はこのタスクの文にする。
+  - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: このタスクが `WriteKeyValue` の引数を時刻から `TimelineKeyRef` に変え、統合ブランチが同じ呼び出しを複数のキーを書く形に書き直した。統合ブランチの形を残し、呼び出しの引数を `TimelineKeyRef` に合わせる。
+- U46 停止中に届いた攻撃の区間の終わりでも、その場で区間を閉じる形に戻し、残り時間を数える記録を消して、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+### G14-GR66-TRACKS 5 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-122209 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が書き直した完了条件の (1) から (3) に合わせて実装を直した。(4) のビルドは下の「確かめ」に書いた。上の U46 の行はこの変更を取り込んだときの記録。
+  - カットシーンは再生の間、敵の停止の要求を出す（`PushEnemyPause` で出して `PopEnemyPause` で取り下げる）。この要求が出ている間に、攻撃の区間（攻撃判定が当たりを評価する期間）の終わりを知らせる合図が Animator から届いたら、停止していないときと同じくその場で区間を閉じる。グラフの差し替えのような中断で届く合図も同じように扱う。閉じた区間の続きは停止が解けた後も評価しない。この扱いは判断役が決めた。
+  - これまでの実装は、停止中に合図が届いても区間を閉じず、停止が始まってから区間の終わりまでの時間を残りとして覚え、停止が解けた後にその時間だけ当たりを評価していた。この作りをやめた。残りを覚えるための記録（`EDeferredEnd`・`m_DeferredEnd`・`m_WindowPausedSeconds`・`m_LastAnimatorUpdateSerial`・`m_LastPausedTickSeconds`・`m_DeferredEndRemainingSeconds`・`GetAnimatorUpdateSerial`）を消し、`CombatRuntime::Evaluate` でその記録を書く所と、残りが尽きたら区間を閉じる分岐も消した。
+  - やめた理由は 2 つある。停止中も Animator は進み、攻撃判定の姿勢も更新されるので、攻撃の振りが終わった後に残りを評価すると、振り終えた後の姿勢で当たりを取ることになる。また、停止していないときも、合図が届いたフレームでは先に区間を閉じてから当たりを評価するので、フレームの頭から区間の終わりまでの当たりはもともと取っていない。
+  - 停止中の次の動きは変えていない。`BeginAttack` は開いている区間と命中の履歴を変えずに false を返す。開いている区間の当たりは評価しない。区間の寿命（`MaxDurationSeconds`）と再ヒットまでの時間は進まない。停止の前に開き、停止中に終わりの合図が届かなかった区間では、停止が解けた後も同じ攻撃の識別子と命中の履歴のまま当たりの評価を続ける。
+  - `HitboxComponent.cpp` は基準（このタスクを始める前のコミット d3510f33d）との差が `BeginAttack` の 1 か所だけになった。`CombatRuntime.cpp` の基準との差は当たりの評価の最初のループで停止を扱う所だけになった。
+  - 説明のコメントを新しい動きに合わせた。直したのは `HitboxComponent.h` の `BeginAttack`・`GetWindowOpenedAt`・`BindAnimator`、`IGameplayModule.h` の `PushEnemyPause`、`Game/Cutscene/CutsceneEnemyPause.h` のクラスと `End`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。CMake の構成からやり直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD f3663c1c1、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-122209/verify-1.txt`。U46 を確かめたときの出力は写しと同じフォルダの `unit-U46-verify.txt` で、消した名前を検索して一致が無かったこと、基準との差分、行末を比べた結果を含む。完了条件の (1) から (3) の動きはコードを読んでたどった。動かしては確かめていない。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: 採った判断。判断役は `ResolveBoundAnimator`（購読中の Animator が生きているかを確かめる関数）を残してよいとしていた。`GetAnimatorUpdateSerial` を消すと呼び出し元が `DetachAnimator` だけになるので、`ResolveBoundAnimator` も消して `DetachAnimator` を基準の形に戻した。動きは変わらない。
+- Notes: 前の記録（4 回目の差し戻しへの対応）のうち、今回の変更で当てはまらなくなったものは次の 4 つ。「要起票」の 2 行目（`-0` と `+0` の符号）は変わらず残る。
+  - Done の 1 つ目のうち「3 か所がこの関数を呼ぶ」。区間の終わりの合図の処理は停止中かどうかを見なくなった。`GameplayModule::IsEnemyAttackPaused` を呼ぶのは `BeginAttack` と `CombatRuntime::Evaluate` の 2 か所になった。
+  - Done の 2 つ目と 3 つ目（残りを覚えることと、Animator の更新の通し番号で見分けること）と、「採った判断」の 3 つ。残りを数える作りを消した。
+  - 「要起票」の 1 行目（`UpdateAnimation` が失敗した直後の中断で、前のフレームの時間を残りに余分に足す）。残りを数えなくなったので起きない。起票は要らない。
+  - 「人が見るときの見どころ」の 1 つ目（カットシーンの後に同じ攻撃の続きが当たる）。下の見どころの 2 つの場面に置き換える。
+  - 敵の停止中に Animator が攻撃の区間の終わりの合図を配ると、その区間はその場で閉じ、カットシーンの後に続きは当たらない。カットシーンの後も同じ振りの続きを当てたいときは、カットシーンの間その敵のアニメーションを止める（カットシーンのアニメーションのトラックで借りる）。そうすると、終わりの合図は Animator が動き出した後に届き、区間はそのまま続く。
+  - 停止中に Animator から届いた開始の合図は断る。停止中に始まった振りの区間は、停止が解けた後も開かない。
+  - 前の記録に書いた 3 つ（モードの生成に失敗したときの再生の要求、一時停止中の音、Spawn のアクターのモデルの読み込み・字幕・寿命の操作）は変わらない。
+- Notes: 人が見るときの見どころ。敵の停止の要求を出すのはカットシーンだけなので、カットシーンを再生しないシーンの動きは変わらない。見本の台本とランチャーの CinematicShowcase のシーンには敵がいないので、CinematicShowcase でも動きが変わる場面は出ない。今回の変更を見るときは、敵のいるシーンで次の 2 つの場面を用意する。
+  - 攻撃の区間をアニメーションの合図で開閉する敵（攻撃のプロファイルに `WindowEventName` を指定した敵）が攻撃している最中にカットシーンを始め、カットシーンの間に振りのアニメーションが終わる場面。その振りはカットシーンの間もカットシーンの後も当たらない。カットシーンの後に始まる次の振りはいつもどおり当たる。
+  - 敵の基底（`EnemyComponent`）が、攻撃のパターンの段（`bHitWindow` を指定した段）で区間を開いている最中にカットシーンを始める場面。停止中は段の時間も進まないので、カットシーンの間は当たらず、カットシーンの後に同じ区間の続きが当たる。カットシーンの前に当たった相手の命中の履歴は残り、再ヒットの決まり（同じ相手には 1 回だけ、など）はカットシーンの後もその履歴を使って判定される。
+- Notes: 統合ブランチとの重なり（統合ブランチの先頭は 9771a8495）。`git merge-tree` の結果に衝突が出るのは、前の記録と同じソース 4 つと `PROGRESS.md` の末尾の追記。今回変えた 5 つのファイルに衝突は無い。
+
+- G14-GR66-TRACKS 要起票: Animator が付いたアクターにクリップの姿勢を適用し、アクターと必要な資産を変えずに `ReplaceTimeline()` でそのアクターのアニメーショントラックをすべて外すと、直前の姿勢が残り、Animator も停止したままになります（`ActorBinding.cpp:97`、`CutsceneAnimation.cpp:64–67`）。

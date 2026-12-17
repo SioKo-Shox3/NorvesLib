@@ -1,0 +1,129 @@
+﻿#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace NorvesLib::Core::Engine
+{
+    enum class WindowMode : uint8_t
+    {
+        Windowed,
+        Borderless
+    };
+
+    inline constexpr size_t MonitorDeviceNameCapacity = 32; // 終端を含むバイト数
+    inline constexpr int32_t DefaultClientWidth = 1280;
+    inline constexpr int32_t DefaultClientHeight = 720;
+    inline constexpr int32_t MinClientWidth = 64;
+    inline constexpr int32_t MinClientHeight = 64;
+    inline constexpr int32_t MaxClientWidth = 7680;
+    inline constexpr int32_t MaxClientHeight = 4320;
+    inline constexpr float MinRenderScale = 0.5f;
+    inline constexpr float MaxRenderScale = 1.0f;
+    inline constexpr uint32_t MaxFrameRateLimit = 1000;
+    inline constexpr uint32_t DefaultBackgroundFrameRateLimit = 30;
+
+    /// 仮想画面上の矩形（物理 px）。負の座標も取り、右端と下端は含まない。
+    struct DisplayRect
+    {
+        int32_t Left = 0;
+        int32_t Top = 0;
+        int32_t Right = 0;
+        int32_t Bottom = 0;
+
+        constexpr int32_t GetWidth() const
+        {
+            return Right - Left;
+        }
+
+        constexpr int32_t GetHeight() const
+        {
+            return Bottom - Top;
+        }
+    };
+
+    /// 外枠を含まないクライアント領域の大きさ（物理 px）。
+    struct ClientSize
+    {
+        int32_t Width = 0;
+        int32_t Height = 0;
+
+        constexpr bool operator==(const ClientSize&) const = default;
+    };
+
+    struct MonitorInfo
+    {
+        DisplayRect MonitorRect;                           ///< モニター全体
+        DisplayRect WorkRect;                              ///< タスクバーなどを除いた作業領域
+        char DeviceName[MonitorDeviceNameCapacity] = {};   ///< ASCII のデバイス名（例は \\.\DISPLAY1）
+        uint32_t Dpi = 96;                                 ///< モニターの DPI
+        bool bPrimary = false;                             ///< 主モニターなら true
+    };
+
+    /// 窓の表示とフォーカスを失ったときの動作の設定。Engine::ApplyDisplaySettings で窓に反映する。
+    struct DisplaySettings
+    {
+        /// 窓の表示方式。ボーダレスではモニター全体を使う。
+        WindowMode Mode = WindowMode::Windowed;
+        /// ウィンドウ表示時のクライアント領域の幅（物理 px）。
+        int32_t ClientWidth = DefaultClientWidth;
+        /// ウィンドウ表示時のクライアント領域の高さ（物理 px）。
+        int32_t ClientHeight = DefaultClientHeight;
+        /// 表示先のデバイス名（ASCII）。空なら主モニターを選ぶ。
+        char MonitorDeviceName[MonitorDeviceNameCapacity] = {};
+        /// 垂直同期を使うか。現在は値の保持のみ。
+        bool bVSync = true;
+        /// フレームレートの上限（fps）。0 は無制限。現在は値の保持のみ。
+        uint32_t FrameRateLimit = 0;
+        /// 出力に対する描画解像度の倍率（0.5～1.0）。現在は値の保持のみ。
+        float RenderScale = 1.0f;
+        /// フォーカスを失ったときにゲームを一時停止するか。
+        bool bPauseOnFocusLoss = true;
+        /// フォーカスを失ったときに消音するか。現在は値の保持のみ。
+        bool bMuteOnFocusLoss = false;
+        /// 背面にあるときのフレームレートの上限（fps）。0 は間引かない。現在は値の保持のみ。
+        uint32_t BackgroundFrameRateLimit = DefaultBackgroundFrameRateLimit;
+
+        void SetMonitorDeviceName(const char* name)
+        {
+            size_t i = 0;
+            while (name && i < MonitorDeviceNameCapacity - 1 && name[i] != '\0')
+            {
+                MonitorDeviceName[i] = name[i];
+                ++i;
+            }
+            MonitorDeviceName[i] = '\0';
+        }
+
+        bool HasMonitorDeviceName() const
+        {
+            return MonitorDeviceName[0] != '\0';
+        }
+
+        /// 値を有効範囲に収める。未知のデバイス名の判定は一覧を受け取る Detail::SanitizeDisplaySettings で行う。
+        void Sanitize()
+        {
+            if (Mode != WindowMode::Windowed && Mode != WindowMode::Borderless)
+            {
+                Mode = WindowMode::Windowed;
+            }
+            if (ClientWidth <= 0 || ClientHeight <= 0)
+            {
+                ClientWidth = DefaultClientWidth;
+                ClientHeight = DefaultClientHeight;
+            }
+
+            const auto clamp = [](auto value, auto lower, auto upper)
+            {
+                return value < lower ? lower : (value > upper ? upper : value);
+            };
+            ClientWidth = clamp(ClientWidth, MinClientWidth, MaxClientWidth);
+            ClientHeight = clamp(ClientHeight, MinClientHeight, MaxClientHeight);
+            MonitorDeviceName[MonitorDeviceNameCapacity - 1] = '\0';
+            FrameRateLimit = clamp(FrameRateLimit, 0u, MaxFrameRateLimit);
+            BackgroundFrameRateLimit = clamp(BackgroundFrameRateLimit, 0u, MaxFrameRateLimit);
+            RenderScale = std::isfinite(RenderScale) ? clamp(RenderScale, MinRenderScale, MaxRenderScale) : 1.0f;
+        }
+    };
+} // namespace NorvesLib::Core::Engine

@@ -155,6 +155,12 @@ namespace NorvesLib::Core::Scene
 
     /// 基準距離と距離（m）から [−120, 0] dB の利得を求める。無効な基準距離は 1 m、距離が NaN なら無音。
     float ComputeAcousticDistanceGainDb(float referenceDistanceM, float distanceM) noexcept;
+    /// 基準距離 referenceDistanceM で、ComputeAcousticDistanceGainDb の値が gainDb 以上になる最も遠い距離（m）を返す。
+    /// 無効な基準距離は 1 m とし、下限は kAcousticMinDistanceFloor とする。gainDb が 0 以上なら、この実効基準距離を返す。
+    /// gainDb が NaN の場合や、kAcousticDistanceMaxM でも利得が目標以上の場合は kAcousticDistanceMaxM を返す。
+    /// それ以外は基準距離から上限までを幾何平均で最大 40 回二分し、利得が目標以上の側の端を返す。
+    /// 各点の利得は ComputeAcousticDistanceGainDb で判定し、中点がどちらかの端と一致したら探索を終える。
+    float ComputeAcousticDistanceForGainDb(float referenceDistanceM, float gainDb) noexcept;
     /// 開けた地面で可聴半径（m）にちょうど達したときの利得を返す。これ以上の GainDb なら聞こえる。
     float ComputeHearingRadiusThresholdDb(float referenceDistanceM, float radiusM) noexcept;
     /// 有効な設定の周波数範囲を対数補間して遮断周波数（Hz）を返す。損失が NaN なら上限。

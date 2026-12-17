@@ -1,9 +1,12 @@
 #version 450
 
-// ========================================
-// Blit (Composite) Fragment Shader
-// ========================================
-// ToneMappedColorをpresentation surfaceのtransfer責務へ渡す
+#extension GL_GOOGLE_include_directive : require
+#include "Common/ColorSpace.glsl"
+
+// 表示用の線形 Rec.709 をスワップチェーンに出力する。
+// encodePath が 0 なら機器が、1 ならシェーダーが sRGB に符号化する。
+// 2 は線形の scRGB、3 は Rec.2020 の RGB を PQ で符号化した HDR10 を出力する。
+// 8 ビット用のディザは 0 と 1 の場合だけ加える。
 
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
@@ -13,9 +16,10 @@ layout(set = 0, binding = 0) uniform sampler2D inputTexture;
 layout(std140, set = 0, binding = 1) uniform PresentationParams
 {
     uint encodePath;
+    float paperWhiteNits;
+    float peakNits;
     uint _pad0;
-    uint _pad1;
-    uint _pad2;
+    uvec4 reserved;
 } params;
 
 float EncodeSrgb(float L)
@@ -49,6 +53,17 @@ float DitherNoise(uvec2 pixel)
 void main()
 {
     vec4 color = texture(inputTexture, fragUV);
+
+    if (params.encodePath == 2u)
+    {
+        outColor = vec4(EncodeScRgb(color.rgb, params.paperWhiteNits), color.a);
+        return;
+    }
+    if (params.encodePath == 3u)
+    {
+        outColor = vec4(EncodeHdr10Pq(color.rgb, params.paperWhiteNits, params.peakNits), color.a);
+        return;
+    }
 
     // 8 bit の表示へ丸める前に、sRGB の符号化値の上で ±0.5 段の雑音を足す。値は隣り合う 2 つの段へ
     // 端数の割合で振り分けられ（平均は元の値のまま、元の段からの差は 1 段以下）、雲や空の緩い階調が

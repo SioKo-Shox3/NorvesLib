@@ -17,9 +17,13 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
+        /** @brief 直近の Execute で包んだパスか後段スタックの Initialize に失敗したら true を返す。 */
+        bool HasInitializeFailed() const { return m_bInitializeFailed; }
+
     private:
         IViewPass* m_ViewPass = nullptr;
         PostProcessStack* m_PostProcessStack = nullptr;
+        bool m_bInitializeFailed = false;
     };
 
 } // namespace NorvesLib::Core::Rendering
