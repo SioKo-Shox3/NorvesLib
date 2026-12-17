@@ -11420,7 +11420,7 @@ TASK にした理由（判断の根拠）:
 確かめた内容: タスクのブランチの `RequestPlayback`(`CutsceneScriptBindings.cpp`)は、`CutscenePlaybackRegistry::Request` で枠を開始待ち(Pending)にしてから `RequestPush` します。枠が開始待ちを抜ける経路は 2 つだけです。`CutsceneRoutine::Enter` の `BeginPlayback` と、`Enter` が失敗したときの `AbortPendingPlayback` です。生成関数が nullptr を返すと、`GameModeStateMachine` の Push は警告を出して戻ります(`GameModeStateMachine.cpp` 170〜181 行)。このときモードは作られず `Enter` も呼ばれないので、枠は開始待ちのまま残ります。`Request` が使い回すのは終わった(Ended)枠だけなので、64 回で `request_full` になり、次の要求が失敗します。残った枠のハンドルは `IsPlaying` が true を返し続けるため、終わりを待つスクリプトはいつまでも待ちます。
 
 ## G14-GR66-TRACKS-P6: 再生中の差し替えでアクターのアニメーショントラックが無くなったら、姿勢と Animator を借りる前の状態へ戻す
-- status: todo
+- status: done
 - done-when: 次の 5 つ。(1) 再生中に `ReplaceTimeline()` でタイムラインを差し替えた結果、それまでクリップの姿勢を当てていたアクターのフレームで `bHasAnimation` が false になったとき、`CutsceneAnimation` はそのアクターのアニメーションの借用を返す。この場合として、編集画面でトラックの「有効」を外したとき、ほかのトラックだけを「ソロ」にしたとき、トラックを消したときを含む。返したあとは、外部駆動の印・再生の倍率・ループ・時刻・姿勢・再生中の印と、Animator の停止・評価・Tick を、`CutsceneAnimation::Restore` で時刻を戻したときと同じく借りる前の値へ戻す。今は `Game/Cutscene/CutsceneAnimation.cpp` の `Apply` の 64 行目で何もせずに返っている。(2) 同じメッシュを別のカットもまだ借りているとき(`BorrowerCount` が 2 以上)は、その借り手の数を 1 減らすだけにする。姿勢と Animator は変えず、最後の返却で時刻を戻すかどうかの印(`bRestoreTimeRequested`)も変えない。(3) トラックをまた有効にすると、次の `Apply` でそのときの状態から借り直してクリップの姿勢を当てる。借り手の数を二重に数えない。カットシーンの終わりと中断の返却(`Restore`)は、すでに返したアクターには何もしない。(4) アニメーショントラックを最初から持たないアクター、トラックを持ったまま再生するアクター(クリップの隙間の扱いも含む)の結果は今と同じにする。(5) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Game/Cutscene/CutsceneAnimation.h, Game/Cutscene/CutsceneAnimation.cpp
