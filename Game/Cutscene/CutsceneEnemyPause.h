@@ -10,6 +10,7 @@ namespace Game::Cutscene
 {
     /// GameThread 専用。Gameplay は同じ停止の印で敵の思考と攻撃判定の両方を止める。
     /// 停止中も、開いていた攻撃の区間と命中履歴は保たれる。
+    /// ただし、停止中に Animator から区間の終わりが届いた区間は、その場で閉じる。
     class CutsceneEnemyPause final
     {
     public:
@@ -21,7 +22,7 @@ namespace Game::Cutscene
         void Begin();
 
         /// 要求を受け付けたモジュールが変わっていなければ、今回の停止だけを解除する。
-        /// 最後の停止要求が解除されると、Gameplay は同じ区間の続きから当たりを評価する。
+        /// 最後の停止要求が解除されると、Gameplay は停止中に閉じなかった区間の続きから当たりを評価する。
         void End();
 
     private:

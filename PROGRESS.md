@@ -16796,3 +16796,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` と、統合ブランチが足した `CollectActorNames` が同じ場所に並ぶ。両方を残す。
   - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: このタスクが `Skip()` の説明を書き換え、統合ブランチがその隣に `ReplaceTimeline` を足した。`ReplaceTimeline` を残し、`Skip()` の説明はこのタスクの文にする。
   - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: このタスクが `WriteKeyValue` の引数を時刻から `TimelineKeyRef` に変え、統合ブランチが同じ呼び出しを複数のキーを書く形に書き直した。統合ブランチの形を残し、呼び出しの引数を `TimelineKeyRef` に合わせる。
+- U46 停止中に届いた攻撃の区間の終わりでも、その場で区間を閉じる形に戻し、残り時間を数える記録を消して、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)

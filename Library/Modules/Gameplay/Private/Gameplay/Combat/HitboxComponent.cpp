@@ -5,9 +5,6 @@
 #include "Gameplay/GameplayModule.h"
 #include "Object/World.h"
 
-#include <algorithm>
-#include <cmath>
-
 namespace NorvesLib::Modules::Gameplay::Combat
 {
     IMPLEMENT_CLASS(HitboxComponent, Core::Component::Component)
@@ -256,11 +253,6 @@ namespace NorvesLib::Modules::Gameplay::Combat
         m_HitRecords.clear();
         m_WindowToken = 0;
         m_bAnimationWindow = false;
-        m_DeferredEnd = EDeferredEnd::None;
-        m_WindowPausedSeconds = 0.0;
-        m_LastAnimatorUpdateSerial = 0;
-        m_LastPausedTickSeconds = 0.0;
-        m_DeferredEndRemainingSeconds = 0.0;
     }
 
     bool HitboxComponent::BindAnimator(Core::Component::AnimatorComponent* animator)
@@ -294,33 +286,6 @@ namespace NorvesLib::Modules::Gameplay::Combat
         return true;
     }
 
-    Core::Component::AnimatorComponent* HitboxComponent::ResolveBoundAnimator() const
-    {
-        // Animator が先に破棄されている場合があるため、持ち主の一覧でポインタと ID を確かめる。
-        auto* owner = GetOwner();
-        if (owner == nullptr && m_AnimatorWorld != nullptr)
-        {
-            owner = m_AnimatorWorld->ResolveEntityHandle(m_AnimatorOwner);
-        }
-        if (m_Animator != nullptr && owner != nullptr)
-        {
-            for (auto* component : owner->GetComponents())
-            {
-                if (component == m_Animator && component->GetComponentId() == m_AnimatorComponentId)
-                {
-                    return m_Animator;
-                }
-            }
-        }
-        return nullptr;
-    }
-
-    uint64_t HitboxComponent::GetAnimatorUpdateSerial() const
-    {
-        const auto* animator = ResolveBoundAnimator();
-        return animator != nullptr ? animator->GetRootMotionFrame().UpdateSerial : 0;
-    }
-
     void HitboxComponent::DetachAnimator()
     {
         if (!IsOwnerThread())
@@ -332,9 +297,22 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             m_AnimatorSubscription->Target = nullptr;
         }
-        if (auto* animator = ResolveBoundAnimator())
+        // Animator が先に破棄された場合は既に購読も破棄済み。生きているものだけを参照する。
+        auto* owner = GetOwner();
+        if (owner == nullptr && m_AnimatorWorld != nullptr)
         {
-            animator->OnEvent.Remove(m_AnimatorCallback);
+            owner = m_AnimatorWorld->ResolveEntityHandle(m_AnimatorOwner);
+        }
+        if (m_Animator != nullptr && owner != nullptr)
+        {
+            for (auto* component : owner->GetComponents())
+            {
+                if (component == m_Animator && component->GetComponentId() == m_AnimatorComponentId)
+                {
+                    m_Animator->OnEvent.Remove(m_AnimatorCallback);
+                    break;
+                }
+            }
         }
         m_Animator = nullptr;
         m_AnimatorComponentId = 0;
@@ -366,38 +344,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         else if (event.Kind == Core::Animation::AnimEventKind::End &&
                  m_bAnimationWindow && event.WindowToken == m_WindowToken)
         {
-            auto* owner = GetOwner();
-            auto* world = owner != nullptr ? owner->GetWorld() : nullptr;
-            auto* module = world != nullptr ? GameplayModule::FindBoundModule(*world) : nullptr;
-            if (module == nullptr || !module->IsEnemyAttackPaused(*this))
-            {
-                EndAttack();
-            }
-            else if (m_DeferredEnd == EDeferredEnd::None)
-            {
-                const double offsetSeconds = std::isfinite(event.OffsetSeconds) && event.OffsetSeconds > 0.0
-                    ? event.OffsetSeconds : 0.0;
-                // 持ち主から外れる途中でも、End を配っている Animator から直接更新番号を読める。
-                const uint64_t updateSerial = m_Animator != nullptr
-                    ? m_Animator->GetRootMotionFrame().UpdateSerial : 0;
-                const bool bFrameCounted = m_LastAnimatorUpdateSerial != 0 &&
-                    m_LastAnimatorUpdateSerial == updateSerial;
-                // 数え終えたフレームの中断では時間が進んでいないので、積算した停止時間をそのまま使う。
-                double remainingSeconds = m_WindowPausedSeconds;
-                if (!bFrameCounted)
-                {
-                    // まだ数えていないフレームは終了位置までを足す。
-                    remainingSeconds += offsetSeconds;
-                }
-                else if (!event.bInterrupted)
-                {
-                    // 通常の End なら、数えたフレームの長さを終了位置までに短縮する。
-                    remainingSeconds += std::min(offsetSeconds, m_LastPausedTickSeconds) - m_LastPausedTickSeconds;
-                }
-                m_DeferredEndRemainingSeconds = remainingSeconds;
-                m_DeferredEnd = m_DeferredEndRemainingSeconds > 0.0
-                    ? EDeferredEnd::EvaluateRemaining : EDeferredEnd::CloseOnResume;
-            }
+            EndAttack();
         }
     }
 } // namespace NorvesLib::Modules::Gameplay::Combat

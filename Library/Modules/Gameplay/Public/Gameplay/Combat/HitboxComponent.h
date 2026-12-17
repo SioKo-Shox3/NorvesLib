@@ -56,20 +56,22 @@ namespace NorvesLib::Modules::Gameplay::Combat
         uint64_t GetActorId() const;
 
         /// 敵の攻撃判定が停止中なら、開いている区間と命中履歴を変えずに false を返す。
+        /// 断った開始は、停止が解除された後に開き直さない。
         /// 持ち主か ActorId が指す Entity に破棄予約のない EnemyComponent があれば停止の対象になる。
         bool BeginAttack();
         void EndAttack();
         bool IsWindowOpen() const { return m_bWindowOpen; }
         uint64_t GetAttackInstanceId() const { return m_AttackInstanceId; }
-        /// 区間を開いた時刻を返す。敵の攻撃判定が停止していた時間だけ後ろにずれる。
+        /// 区間を開いた時刻を返す。敵の攻撃判定が停止していた時間だけ後ろにずれ、
+        /// 停止中は区間の寿命（MaxDurationSeconds）が進まない。
         double GetWindowOpenedAt() const { return m_WindowOpenedAt; }
         bool IsFirstWindowFrame() const { return m_bFirstWindowFrame; }
         uint64_t GetRegistrationIndex() const { return m_RegistrationIndex; }
 
         /// Initialize / BeginPlay で同じ Entity の Animator を探す。
         /// 後から Animator を足した場合は明示的に呼ぶ。nullptr は購読解除。
-        /// 敵の攻撃判定を止めている間に End が届いても、区間は開いたままにする。
-        /// 再開後は停止開始からフレーム内の End の位置までの時間だけ評価し、区間を閉じる。
+        /// 敵の攻撃判定を止めている間に区間の End が届いた場合も、止めていないときと同じく、その場で区間を閉じる。
+        /// 停止中も Animator は進むので、振りが終わった後の姿勢で区間の続きを評価しない。
         bool BindAnimator(Core::Component::AnimatorComponent* animator);
 
         Core::MulticastDelegate<const CombatHitEvent&> OnHit;
@@ -82,12 +84,6 @@ namespace NorvesLib::Modules::Gameplay::Combat
             uint32_t PartId = 0;
             double LastHitTime = 0.0;
         };
-        enum class EDeferredEnd : uint8_t
-        {
-            None,
-            CloseOnResume,
-            EvaluateRemaining
-        };
         struct AnimatorSubscription
         {
             HitboxComponent* Target = nullptr;
@@ -96,10 +92,6 @@ namespace NorvesLib::Modules::Gameplay::Combat
         bool IsOwnerThread() const;
         bool TryRegister();
         void Unregister();
-        // 持ち主のコンポーネントと照合し、購読中の Animator が生きていれば返す。
-        Core::Component::AnimatorComponent* ResolveBoundAnimator() const;
-        // 購読中の Animator の更新番号を返す。見つからなければ 0 を返す。
-        uint64_t GetAnimatorUpdateSerial() const;
         void DetachAnimator();
         void HandleAnimationEvent(const Core::Animation::AnimEventInfo& event);
         void ResetWindow();
@@ -133,15 +125,5 @@ namespace NorvesLib::Modules::Gameplay::Combat
         Core::Delegate<void, const Core::Animation::AnimEventInfo&> m_AnimatorCallback;
         uint64_t m_WindowToken = 0;
         bool m_bAnimationWindow = false;
-        // 停止中に受け取った Animator の End を再開時にどう扱うか。
-        EDeferredEnd m_DeferredEnd = EDeferredEnd::None;
-        // 今回の停止で Evaluate がこの区間に積算したフレーム時間の合計。
-        double m_WindowPausedSeconds = 0.0;
-        // 最後に Evaluate がこの区間を見たときの Animator の更新番号。0 は記録なし。
-        uint64_t m_LastAnimatorUpdateSerial = 0;
-        // 直近の Evaluate で加えた停止時間。同じ更新番号の通常の End なら終了位置までに短縮する。
-        double m_LastPausedTickSeconds = 0.0;
-        // 停止開始から最初の End の位置までの時間のうち、再開後にまだ評価していない分。
-        double m_DeferredEndRemainingSeconds = 0.0;
     };
 } // namespace NorvesLib::Modules::Gameplay::Combat
