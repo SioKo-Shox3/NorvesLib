@@ -31,6 +31,7 @@
 #include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
 #include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
+#include "GameModes/AISmoke/AIFollowSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
@@ -1195,6 +1196,7 @@ namespace Game
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
+        m_bAIFollowSmoke = false;
         m_bAIScentSmoke = false;
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
@@ -1922,6 +1924,16 @@ namespace Game
                     return false;
                 }
                 m_bAIPerceptionSmoke = true;
+                continue;
+            }
+            if (args[i] == TEXT("--ai-follow-smoke"))
+            {
+                if (m_bAIFollowSmoke)
+                {
+                    LOG_ERROR("--ai-follow-smoke が重複しています");
+                    return false;
+                }
+                m_bAIFollowSmoke = true;
                 continue;
             }
             if (args[i] == TEXT("--ai-scent-smoke"))
@@ -4371,10 +4383,18 @@ namespace Game
             LOG_ERROR("--ai-perception-smoke と --ai-scent-smoke は併用できません");
             return false;
         }
-        if ((m_bAINavSmoke || m_bAIScentSmoke || m_bAIPerceptionSmoke) && m_bAnimationDebugRequested)
+        const char* otherSmokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                       m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
+                                       m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
+        if (m_bAIFollowSmoke && otherSmokeOption)
+        {
+            LOG_ERROR("--ai-follow-smoke と %s は併用できません", otherSmokeOption);
+            return false;
+        }
+        if ((m_bAIFollowSmoke || otherSmokeOption) && m_bAnimationDebugRequested)
         {
             LOG_ERROR("%s は --animation-debug と併用できません",
-                      m_bAIScentSmoke ? "--ai-scent-smoke" : m_bAIPerceptionSmoke ? "--ai-perception-smoke" : "--ai-nav-smoke");
+                      m_bAIFollowSmoke ? "--ai-follow-smoke" : otherSmokeOption);
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4562,6 +4582,9 @@ namespace Game
             // Game の Component の毎フレームの処理を World の順序付きの系へ登録する（シーンが作る前に済ませる）
             Game::Gameplay::FollowCameraComponent::RegisterTick(engine->GetWorld());
             Game::Gameplay::QuadrupedLocomotionComponent::RegisterTick(engine->GetWorld());
+#if defined(NORVES_GAME_AUDIO)
+            Game::Gameplay::Audio::QuadrupedFootstepComponent::RegisterTick(engine->GetWorld());
+#endif
             Game::Gameplay::Scent::RegisterScentTicks(engine->GetWorld());
 
             NorvesLib::Core::Container::String hapticsError;
@@ -4917,6 +4940,10 @@ namespace Game
                 if (result == NorvesLib::Modules::Audio::AudioResult::Success && report.Diagnostics.empty())
                 {
                     LOG_INFO_F("AUDIO_BANK load=ok bank=%s sounds=%u", bankPath, report.LoadedDefinitionCount);
+                    if (!m_bAudioSmoke && NorvesLib::Core::Engine::GEngine)
+                    {
+                        m_AudioInputs.Install(*audio, *NorvesLib::Core::Engine::GEngine, *bankAssets);
+                    }
                     if (m_bAudioSmoke)
                     {
                         LOG_INFO("AUDIO_SMOKE stage=bank_loaded sounds=%u", report.LoadedDefinitionCount);
@@ -5655,6 +5682,9 @@ namespace Game
             }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
+#if defined(NORVES_GAME_AUDIO)
+        m_AudioInputs.Tick();
+#endif
     }
 
     void GameApplicationHandler::OnPreRender()
@@ -5884,6 +5914,8 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+        // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
+        m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
         {
             settings->OnValueChanged().Remove(&ApplyUserVolumes);
@@ -6043,6 +6075,7 @@ namespace Game
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
                                   m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
+                                  m_bAIFollowSmoke ? "--ai-follow-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
@@ -6411,6 +6444,10 @@ namespace Game
         registerMode(AIPerceptionSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
         {
             return MakeUnique<AIPerceptionSmokeMode>();
+        });
+        registerMode(AIFollowSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIFollowSmokeMode>();
         });
         registerMode(AIScentSmoke,
             [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
@@ -6811,6 +6848,10 @@ namespace Game
         {
             startMode = AIPerceptionSmoke;
         }
+        else if (m_bAIFollowSmoke)
+        {
+            startMode = AIFollowSmoke;
+        }
         else if (m_bAIScentSmoke)
         {
             startMode = AIScentSmoke;
@@ -6845,6 +6886,10 @@ namespace Game
         else if (m_bAIPerceptionSmoke)
         {
             LOG_INFO("AI の知覚の場面を開始します");
+        }
+        else if (m_bAIFollowSmoke)
+        {
+            LOG_INFO("AI の追従の場面を開始します");
         }
         else if (m_bAIScentSmoke)
         {

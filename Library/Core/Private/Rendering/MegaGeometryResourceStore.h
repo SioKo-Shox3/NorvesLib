@@ -98,6 +98,13 @@ namespace NorvesLib::Core::Rendering
         const MegaGeometry::MegaMeshGPUData *GetReadyMegaMeshGPUData(MegaGeometry::MegaMeshHandle handle) const;
         bool IsMegaMeshGpuReady(MegaGeometry::MegaMeshHandle handle) const;
         void ReleaseMegaMesh(MegaGeometry::MegaMeshHandle handle);
+        /**
+         * @brief 材質が独自の GBuffer プログラムを指定している登録中のメッシュの数。
+         *
+         * メッシュの登録と解放に合わせて増減する。描画パスはフレームの最初にこの数を使い、
+         * 独自プログラムの区間をラスタで描くかどうかを決める。
+         */
+        uint32_t GetGBufferProgramMeshCount() const;
 
         ModelHandle RegisterModel(MegaGeometry::MegaMeshHandle megaMeshHandle,
                                   const Container::String &debugName = "",
@@ -193,6 +200,7 @@ namespace NorvesLib::Core::Rendering
             // メッシュの区画の基点（描画がインスタンスの基点として足す値）
             MegaGeometry::GeometryPageLayout::RegionBases MeshBases;
             uint32_t RootPageCount = 0;
+            bool bVertexExtra = false; // 頂点と同じ順の拡張頂点を持つメッシュか
         };
 
         struct MegaMeshEntry
@@ -208,6 +216,7 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<uint8_t> PinnedPages;
             uint64_t EnqueuedBytes = 0;
             bool bFullyEnqueued = false;
+            bool bGBufferProgram = false; // 材質が独自の GBuffer プログラムを指定しているか
             // 塊に数えたメッシュの区画とページの置き場の見込みの合計と、その塊（解放で塊の合計から引く）
             uint32_t CommitBlock = 0;
             uint64_t CommittedBytes = 0;
@@ -236,6 +245,9 @@ namespace NorvesLib::Core::Rendering
         TileUploader *m_Uploader = nullptr;
         // ページをストリーミングするか。メッシュの区画の大きさの合計（ページの区画は含まない）
         bool m_bPageStreamingEnabled = true;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bMissingPageExtraWarned = false;
+#endif
         uint64_t m_MeshRegionBytes = 0;
         // 塊ごとの、置いたメッシュの区画とページの置き場の見込みの合計（m_Mutex で守る）
         Container::VariableArray<uint64_t> m_BlockCommittedBytes;
@@ -243,6 +255,8 @@ namespace NorvesLib::Core::Rendering
         // 区画の持ち主が、ストアより長く生きても返却先の待ち行列を触らないようにする窓口（デストラクタで閉じる）
         Container::TSharedPtr<MegaGeometryRetireSink> m_RetireSink;
         Container::Map<uint64_t, MegaMeshEntry> m_MegaMeshes;
+        // 独自の GBuffer プログラムを指定した登録中のメッシュ数（m_Mutex で守る）
+        uint32_t m_GBufferProgramMeshCount = 0;
         // メッシュごとのページの範囲と常駐の状態（m_Mutex で守る）
         MegaGeometry::GeometryPageTable m_PageTable;
         // 中身をまだリングへ積み終えていないメッシュ（古い順）

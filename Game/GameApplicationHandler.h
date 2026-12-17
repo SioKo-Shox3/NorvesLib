@@ -7,6 +7,7 @@
 
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/ISoundSystem.h"
+#include "Gameplay/Audio/GameAudioInputs.h"
 #endif
 
 #include "Core/Public/Application/ApplicationHandlerBase.h"
@@ -56,6 +57,11 @@ namespace NorvesLib::Core::GameMode
 {
     class GameModeStateMachine;
 } // namespace NorvesLib::Core::GameMode
+
+namespace Game::Gameplay::Audio
+{
+    class GameAudioInputs;
+} // 名前空間 Game::Gameplay::Audio
 
 namespace Game
 {
@@ -163,6 +169,27 @@ namespace Game
         bool HasPendingAssetConsumers() const override;
         Game::Input::GameInputSettings& GetInputSettings() { return m_InputSettings; }
         const Game::Input::GameInputSettings& GetInputSettings() const { return m_InputSettings; }
+
+        /// 起動時に定義を読み込んだ足音と環境音の入力の持ち主を返す。音声を組み込まないビルドでは nullptr。
+        /// 四足を出す GameMode は registerMode の生成関数でこのポインタを受け取り、四足を作った後に AttachQuadruped(World, GameModeScope, Entity) を呼ぶ。入力元と照会先はそのときに作られ、その GameMode の後始末で外れる。GameThread 専用。
+        Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs()
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
+        const Game::Gameplay::Audio::GameAudioInputs* GetAudioInputs() const
+        {
+#if defined(NORVES_GAME_AUDIO)
+            return &m_AudioInputs;
+#else
+            return nullptr;
+#endif
+        }
+
         const NorvesLib::Core::Scene::PhysicsLayerTable& GetPhysicsLayers() const { return m_PhysicsLayers; }
 
         /**
@@ -205,6 +232,7 @@ namespace Game
         AudioSmokeStage m_AudioSmokeStage = AudioSmokeStage::Disabled;
 #if defined(NORVES_GAME_AUDIO)
         NorvesLib::Modules::Audio::SoundInstanceHandle m_AudioSmokeRain;
+        Game::Gameplay::Audio::GameAudioInputs m_AudioInputs;
 #endif
         int64_t m_AudioSmokeNextFootstepNs = 0;
         int64_t m_AudioSmokeDrainStartNs = 0;
@@ -315,6 +343,7 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
+        bool m_bAIFollowSmoke = false;
         bool m_bAIScentSmoke = false;
         NorvesLib::Core::Container::String m_AIScentCapturePath;
         float m_AIScentFogDensity = 0.0f;

@@ -4,7 +4,7 @@
 //   - ページの範囲の検査（根のページの連続・頂点とインデックスの範囲・クラスタがページの範囲に収まること）
 //   - 根のページだけを区画へ書くときの大きさ
 //   - ページの親子の関係（ページは、親のページが全て常駐していないと描けない）
-//   - ページを区画へ置いたときの、クラスタの記録の頂点・インデックスの位置の書き換え
+//   - ページを区画へ置いたときの、クラスタの記録の頂点・インデックス・拡張頂点の位置の書き換え
 //
 // 描画は「インスタンスの基点 + クラスタの位置」で頂点・インデックスを引く（Common/MegaGeometryCull.glsl の
 // drawCommands）。ページの区画はメッシュの区画と同じプールの塊の中にあるので、クラスタの位置を
@@ -196,30 +196,40 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
             }
         }
 
-        /** @brief ストリーミングするページ 1 つの区画の配置（頂点の後ろに、整列してインデックスを置く） */
+        /** @brief ストリーミングするページ 1 つの区画の配置（頂点・インデックス・拡張頂点の順に整列して置く） */
         struct PageRegionLayout
         {
             uint64_t VertexBytes = 0;
             uint64_t IndexBytes = 0;
             uint64_t IndexOffsetBytes = 0;
             uint64_t RegionBytes = 0;
+            uint64_t ExtraOffsetBytes = 0;
+            uint64_t ExtraBytes = 0;
         };
 
-        inline PageRegionLayout ComputePageRegionLayout(uint32_t vertexCount, uint32_t indexCount)
+        inline PageRegionLayout ComputePageRegionLayout(uint32_t vertexCount, uint32_t indexCount,
+                                                        bool bVertexExtra = false)
         {
             PageRegionLayout layout;
             layout.VertexBytes = static_cast<uint64_t>(vertexCount) * VertexStrideBytes;
             layout.IndexBytes = static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
             layout.IndexOffsetBytes = AlignUp(layout.VertexBytes, RegionAlignmentBytes);
             layout.RegionBytes = layout.IndexOffsetBytes + layout.IndexBytes;
+            if (bVertexExtra)
+            {
+                layout.ExtraOffsetBytes = AlignUp(layout.RegionBytes, sizeof(MeshVertexExtra));
+                layout.ExtraBytes = static_cast<uint64_t>(vertexCount) * sizeof(MeshVertexExtra);
+                layout.RegionBytes = layout.ExtraOffsetBytes + layout.ExtraBytes;
+            }
             return layout;
         }
 
-        /** @brief 区画の基点（プールの塊の先頭からのバイト）から、描画が引く頂点・インデックスの基点（要素の単位）を求める */
+        /** @brief 区画の基点（プールの塊の先頭からのバイト）から、描画が引く頂点・インデックス・拡張頂点の基点（要素の単位）を求める */
         struct RegionBases
         {
             int64_t VertexBase = 0;
             int64_t IndexBase = 0;
+            int64_t ExtraBase = 0; // 塊の先頭から 16 バイト単位
         };
 
         inline RegionBases ComputePageRegionBases(uint64_t regionOffsetBytes, const PageRegionLayout &layout)
@@ -227,24 +237,38 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
             RegionBases bases;
             bases.VertexBase = static_cast<int64_t>(regionOffsetBytes / VertexStrideBytes);
             bases.IndexBase = static_cast<int64_t>((regionOffsetBytes + layout.IndexOffsetBytes) / sizeof(uint32_t));
+            if (layout.ExtraBytes > 0)
+            {
+                bases.ExtraBase =
+                    static_cast<int64_t>((regionOffsetBytes + layout.ExtraOffsetBytes) / sizeof(MeshVertexExtra));
+            }
             return bases;
         }
 
         /**
-         * @brief ページのクラスタの記録の頂点・インデックスの位置を、ページの区画を指すように書き換える
+         * @brief ページのクラスタの記録の頂点・インデックス・拡張頂点の位置を、ページの区画を指すように書き換える
+         *
+         * ページの頂点 i の拡張は塊の先頭から 16 × (ExtraBase + i) バイトの位置にある。
+         * 描画の頂点番号 n は pageVB + i なので、16 × (n + meshVB + ExtraVertexBias) がその位置を指すように
+         * ExtraVertexBias を ExtraBase − pageVB − meshVB とする。
          *
          * @param records ページのクラスタの記録（全体の配列の位置のまま持っているもの。FirstCluster から ClusterCount 個）
          * @param page ページの範囲
          * @param pageBases ページの区画の基点
          * @param meshBases メッシュの区画の基点（インスタンスの基点として GPU が足す値）
+         * @param bVertexExtra ページの区画に拡張頂点があるか
          * @param out 書き換えた記録の置き場（ClusterCount 個）
          */
         inline void PatchClusterRecords(const GPUClusterData *records,
                                         const MeshPageInfo &page,
                                         const RegionBases &pageBases,
                                         const RegionBases &meshBases,
+                                        bool bVertexExtra,
                                         GPUClusterData *out)
         {
+            const int32_t extraVertexBias =
+                bVertexExtra ? static_cast<int32_t>(pageBases.ExtraBase - pageBases.VertexBase - meshBases.VertexBase)
+                             : MEGA_EXTRA_VERTEX_BIAS_NONE;
             for (uint32_t offset = 0; offset < page.ClusterCount; ++offset)
             {
                 GPUClusterData record = records[offset];
@@ -254,6 +278,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
                 record.IndexOffset = static_cast<uint32_t>(static_cast<uint64_t>(pageBases.IndexBase - meshBases.IndexBase +
                                                                                  localIndex));
                 record.VertexOffset = static_cast<int32_t>(pageBases.VertexBase - meshBases.VertexBase + localVertex);
+                record.ExtraVertexBias = extraVertexBias;
                 out[offset] = record;
             }
         }
