@@ -2,6 +2,7 @@
 #include "VulkanDevice.h"
 #include "VulkanTexture.h"
 #include "VulkanCommandList.h"
+#include "RHI/PresentModeSelection.h"
 #include "RHI/SubmissionSerialAllocator.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
@@ -24,6 +25,43 @@ namespace NorvesLib::RHI::Vulkan
 
     namespace
     {
+        bool TryFromVkPresentMode(vk::PresentModeKHR mode, PresentMode& outMode)
+        {
+            switch (mode)
+            {
+            case vk::PresentModeKHR::eImmediate:
+                outMode = PresentMode::Immediate;
+                return true;
+            case vk::PresentModeKHR::eMailbox:
+                outMode = PresentMode::Mailbox;
+                return true;
+            case vk::PresentModeKHR::eFifo:
+                outMode = PresentMode::Fifo;
+                return true;
+            case vk::PresentModeKHR::eFifoRelaxed:
+                outMode = PresentMode::FifoRelaxed;
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        vk::PresentModeKHR ToVkPresentMode(PresentMode mode)
+        {
+            switch (mode)
+            {
+            case PresentMode::Immediate:
+                return vk::PresentModeKHR::eImmediate;
+            case PresentMode::Mailbox:
+                return vk::PresentModeKHR::eMailbox;
+            case PresentMode::Fifo:
+                return vk::PresentModeKHR::eFifo;
+            case PresentMode::FifoRelaxed:
+                return vk::PresentModeKHR::eFifoRelaxed;
+            }
+            return vk::PresentModeKHR::eFifo;
+        }
+
         // RenderThread のフレームの区間（Debug/Stats.h の区間と同じ記録）。End で破棄より前に閉じられる。
         class FrameStageScope
         {
@@ -188,6 +226,24 @@ namespace NorvesLib::RHI::Vulkan
         CreateImageViews();
         CreateRenderFinishedSemaphores();
         m_bPresentationDirty = true;
+    }
+
+    void VulkanSwapChain::SetVSync(bool bEnabled)
+    {
+        if (m_desc.vsync == bEnabled)
+        {
+            return;
+        }
+
+        m_desc.vsync = bEnabled;
+        NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
+
+        if (m_width == 0 || m_height == 0)
+        {
+            return;
+        }
+
+        Resize(m_width, m_height);
     }
 
     bool VulkanSwapChain::ConsumePresentationDirty()
@@ -725,32 +781,20 @@ namespace NorvesLib::RHI::Vulkan
         {
             throw std::runtime_error("プレゼントモードの取得に失敗しました");
         }
-        auto &availablePresentModes = presentModesResult.value;
 
-        // VSync設定に基づいてプレゼントモードを選択
-        if (!m_desc.vsync)
+        VariableArray<PresentMode> availableModes;
+        availableModes.reserve(presentModesResult.value.size());
+        for (const auto vkMode : presentModesResult.value)
         {
-            // VSync無効 - メールボックスモードを優先（ティアリングなし、低遅延）
-            for (const auto &availablePresentMode : availablePresentModes)
+            PresentMode mode;
+            if (TryFromVkPresentMode(vkMode, mode))
             {
-                if (availablePresentMode == vk::PresentModeKHR::eMailbox)
-                {
-                    return availablePresentMode;
-                }
-            }
-
-            // メールボックスモードがなければ即時モード（ティアリングあり、最低遅延）
-            for (const auto &availablePresentMode : availablePresentModes)
-            {
-                if (availablePresentMode == vk::PresentModeKHR::eImmediate)
-                {
-                    return availablePresentMode;
-                }
+                availableModes.push_back(mode);
             }
         }
 
-        // VSyncが有効か、他のモードが利用できない場合はFIFOモード（Vブランク同期）
-        return vk::PresentModeKHR::eFifo;
+        return ToVkPresentMode(RHI::Detail::SelectPresentMode(
+            availableModes.data(), static_cast<uint32_t>(availableModes.size()), m_desc.vsync));
     }
 
     // スワップチェーンの範囲の選択
