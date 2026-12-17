@@ -17558,3 +17558,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 要起票: done-when (5) の「GPU の区間の上限（128）を超えて捨てた数」は RHI（`ICommandList.h`・`VulkanCommandList.*`）が数を返さないので数えていない。今は上限に達したフレームを警告するだけで、正確な数には RHI に数を返す口が要る。
 - U9 Tick の入口で読み込み中なら、その記録にロード中の除外の印を付ける: 着地(直し 0 回)
 - U10 判定から報告の時間だけを引き、件数の分位を足し、保留のヒッチの切り出しをそろえ、既存の GPU 時間の API を履歴から読む: 着地(直し 0 回)
+- Notes: G19-GR109-GPU-HISTORY の反復 2 で、評価の指摘のうち 5 点（終了時と保留が 8 件のときのヒッチの切り出し・ロードが終わったフレームの除外・報告の時間だけを判定から引く・draw calls と VRAM の分位・既存の GPU 時間の API が履歴から読む）を直した。残る (5) の「上限を超えて捨てた区間の数」は RHI を変えてよい範囲に足すかの判断待ち（`blocked/G19-GR109-GPU-HISTORY.md`）。
