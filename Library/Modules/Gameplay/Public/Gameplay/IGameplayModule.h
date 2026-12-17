@@ -35,9 +35,11 @@ namespace NorvesLib::Modules::Gameplay
         virtual void SetRunSeed(uint64_t seed) = 0;
 
         /// 敵の思考と攻撃の停止を要求する。所有スレッド以外からの要求と上限を超える要求は拒否する。
-        /// 停止中は敵の攻撃判定を新たに開かず、当たりも評価しない。
+        /// 敵の Entity に付いた攻撃判定と、ActorId で敵の Entity を指す攻撃判定が対象になる。
+        /// 停止中は対象の区間を新たに開かず、当たりも評価しない。
         /// 開いていた区間と命中履歴は保ち、成功した回数だけ PopEnemyPause を呼ぶと続きから評価する。
-        /// 停止中に Animator から区間の終わりが届いても、再開後に残りの時間だけ評価してから閉じる。
+        /// 停止中に Animator から区間の終わりが届いたら、停止開始から区間の終了位置までの時間を
+        /// 再開後に評価してから閉じる。
         virtual bool PushEnemyPause() = 0;
         /// 所有スレッドで停止要求を 1 件解除する。要求がなければ何もしない。
         virtual void PopEnemyPause() = 0;

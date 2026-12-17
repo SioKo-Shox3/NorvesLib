@@ -56,6 +56,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         uint64_t GetActorId() const;
 
         /// 敵の攻撃判定が停止中なら、開いている区間と命中履歴を変えずに false を返す。
+        /// 持ち主か ActorId が指す Entity に破棄予約のない EnemyComponent があれば停止の対象になる。
         bool BeginAttack();
         void EndAttack();
         bool IsWindowOpen() const { return m_bWindowOpen; }
@@ -68,7 +69,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         /// Initialize / BeginPlay で同じ Entity の Animator を探す。
         /// 後から Animator を足した場合は明示的に呼ぶ。nullptr は購読解除。
         /// 敵の攻撃判定を止めている間に End が届いても、区間は開いたままにする。
-        /// 再開後は停止してから End が届くまでの時間だけ評価し、区間を閉じる。
+        /// 再開後は停止開始からフレーム内の End の位置までの時間だけ評価し、区間を閉じる。
         bool BindAnimator(Core::Component::AnimatorComponent* animator);
 
         Core::MulticastDelegate<const CombatHitEvent&> OnHit;
@@ -130,9 +131,13 @@ namespace NorvesLib::Modules::Gameplay::Combat
         bool m_bAnimationWindow = false;
         // 停止中に受け取った Animator の End を再開時にどう扱うか。
         EDeferredEnd m_DeferredEnd = EDeferredEnd::None;
-        // 今回の停止でこの区間の評価を止めていた時間。
+        // 今回の停止で Evaluate がこの区間に積算したフレーム時間の合計。
         double m_WindowPausedSeconds = 0.0;
-        // 停止してから最初の End が届くまでの時間のうち、再開後にまだ評価していない分。
+        // 最後に停止時間を加えたときの World の Tick 番号。
+        uint64_t m_LastPausedTickSerial = 0;
+        // その Tick で加えた秒数。同じ Tick の End では終了位置までの秒数に置き換える。
+        double m_LastPausedTickSeconds = 0.0;
+        // 停止開始から最初の End の位置までの時間のうち、再開後にまだ評価していない分。
         double m_DeferredEndRemainingSeconds = 0.0;
     };
 } // namespace NorvesLib::Modules::Gameplay::Combat

@@ -5,6 +5,9 @@
 #include "Gameplay/GameplayModule.h"
 #include "Object/World.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace NorvesLib::Modules::Gameplay::Combat
 {
     IMPLEMENT_CLASS(HitboxComponent, Core::Component::Component)
@@ -209,7 +212,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         auto* world = owner != nullptr ? owner->GetWorld() : nullptr;
         auto* module = world != nullptr ? GameplayModule::FindBoundModule(*world) : nullptr;
         // 再登録で開いている区間が消える前に、停止中の開始要求を断る。
-        if (module == nullptr || module->IsEnemyAttackPaused(owner) || !module->GetCombatRuntime().Register(*this))
+        if (module == nullptr || module->IsEnemyAttackPaused(*this) || !module->GetCombatRuntime().Register(*this))
         {
             return false;
         }
@@ -255,6 +258,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
         m_bAnimationWindow = false;
         m_DeferredEnd = EDeferredEnd::None;
         m_WindowPausedSeconds = 0.0;
+        m_LastPausedTickSerial = 0;
+        m_LastPausedTickSeconds = 0.0;
         m_DeferredEndRemainingSeconds = 0.0;
     }
 
@@ -350,14 +355,24 @@ namespace NorvesLib::Modules::Gameplay::Combat
             auto* owner = GetOwner();
             auto* world = owner != nullptr ? owner->GetWorld() : nullptr;
             auto* module = world != nullptr ? GameplayModule::FindBoundModule(*world) : nullptr;
-            if (module == nullptr || !module->IsEnemyAttackPaused(owner))
+            if (module == nullptr || !module->IsEnemyAttackPaused(*this))
             {
                 EndAttack();
             }
             else if (m_DeferredEnd == EDeferredEnd::None)
             {
-                m_DeferredEndRemainingSeconds = m_WindowPausedSeconds;
-                m_DeferredEnd = m_WindowPausedSeconds > 0.0
+                // 通常は Evaluate の前に End が届くので、前フレームまでの停止時間に終了位置までの秒数を足す。
+                // 中断で Evaluate の後に届いた場合は、このフレームの分を先に引いて二重に数えない。
+                double pausedBeforeFrame = m_WindowPausedSeconds;
+                double offsetSeconds = std::isfinite(event.OffsetSeconds) && event.OffsetSeconds > 0.0
+                    ? event.OffsetSeconds : 0.0;
+                if (m_LastPausedTickSerial != 0 && m_LastPausedTickSerial == world->GetTickSerial())
+                {
+                    pausedBeforeFrame -= m_LastPausedTickSeconds;
+                    offsetSeconds = std::min(offsetSeconds, m_LastPausedTickSeconds);
+                }
+                m_DeferredEndRemainingSeconds = pausedBeforeFrame + offsetSeconds;
+                m_DeferredEnd = m_DeferredEndRemainingSeconds > 0.0
                     ? EDeferredEnd::EvaluateRemaining : EDeferredEnd::CloseOnResume;
             }
         }

@@ -106,21 +106,41 @@ namespace NorvesLib::Modules::Gameplay
         return IsOwnerThread() && m_EnemyPauseCount > 0;
     }
 
-    bool GameplayModule::IsEnemyAttackPaused(const Core::Entity* owner) const
+    bool GameplayModule::IsEnemyAttackPaused(const Combat::HitboxComponent& hitbox) const
     {
-        if (!IsEnemyPaused() || owner == nullptr)
+        if (!IsEnemyPaused())
         {
             return false;
         }
-        for (auto* inner : owner->GetInners())
+        const auto* owner = hitbox.GetOwner();
+        if (owner == nullptr)
         {
-            const auto* enemy = Core::CastTo<Enemy::EnemyComponent>(inner);
-            if (enemy != nullptr && !enemy->IsPendingDestroy())
-            {
-                return true;
-            }
+            return false;
         }
-        return false;
+        const auto hasLiveEnemy = [](const Core::Entity& entity)
+        {
+            for (auto* inner : entity.GetInners())
+            {
+                const auto* enemy = Core::CastTo<Enemy::EnemyComponent>(inner);
+                if (enemy != nullptr && !enemy->IsPendingDestroy())
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (hasLiveEnemy(*owner))
+        {
+            return true;
+        }
+        const uint64_t actorId = hitbox.GetActorId();
+        if (actorId == 0 || actorId == owner->GetObjectId())
+        {
+            return false;
+        }
+        const auto* world = owner->GetWorld();
+        const auto* actor = world != nullptr ? world->FindEntityByObjectId(actorId) : nullptr;
+        return actor != nullptr && hasLiveEnemy(*actor);
     }
 
     void GameplayModule::SetCombatResponseSettings(const Combat::CombatResponseSettings& settings)

@@ -16765,3 +16765,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - クリップの無い区間で、アクターがカットの前の姿勢に戻ること。カットの終わりとスキップの後に、アクターのアニメーションが元どおり動き出すこと。
   - 敵が攻撃している最中にカットを始めたとき、カットの間は攻撃が当たらず、カットの後に同じ攻撃の続きが当たること。
 - Notes: 統合ブランチとの重なり。分岐の後に統合ブランチも変えたソースは `Game/GameApplicationHandler.cpp` と `Library/Modules/Gameplay/Private/Gameplay/Combat/CombatRuntime.cpp` の 2 つで、どちらも `git merge-tree` の結果に衝突は無い。衝突するのは `PROGRESS.md` の末尾の追記だけ。
+- U41 敵の攻撃判定の停止を ActorId が指す敵にも効かせ、停止中に届いた区間の終わりの残りを終了の位置まで含めて覚える: 着地(直し 0 回)

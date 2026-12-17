@@ -435,15 +435,17 @@ namespace NorvesLib::Modules::Gameplay::Combat
             const Core::EntityHandle bindingHandle = hitbox->GetBinding();
             auto* binding = world.ResolveEntityHandle(bindingHandle);
             const auto* hitboxOwner = hitbox->GetOwner();
-            const bool bPaused = hitbox->m_bWindowOpen && m_Module.IsEnemyAttackPaused(hitboxOwner);
+            const bool bPaused = hitbox->m_bWindowOpen && m_Module.IsEnemyAttackPaused(*hitbox);
             const bool bPoseAvailable = owner != nullptr && hitboxOwner == owner && binding != nullptr;
             const bool bUsable = !bPaused && bPoseAvailable && IsUsableComponent(hitbox) &&
                                  IsUsableEntity(owner) && IsUsableEntity(binding);
             if (bPaused)
             {
                 // 姿勢は更新し、区間の寿命と再ヒットまでの時間は進めない。
-                // 停止中に End が届いたときに備えて、今回の停止時間を積算する。
+                // この後に End が届いても終了位置までを数えられるよう、加えた時間と Tick 番号を記録する。
                 hitbox->m_WindowPausedSeconds += elapsed;
+                hitbox->m_LastPausedTickSerial = world.GetTickSerial();
+                hitbox->m_LastPausedTickSeconds = elapsed;
                 hitbox->m_WindowOpenedAt += elapsed;
                 for (auto& record : hitbox->m_HitRecords)
                 {
@@ -453,6 +455,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
             else if (hitbox->m_bWindowOpen)
             {
                 hitbox->m_WindowPausedSeconds = 0.0;
+                hitbox->m_LastPausedTickSerial = 0;
+                hitbox->m_LastPausedTickSeconds = 0.0;
                 // End が届いた時点で残りがなければ、再開したフレームで時間が進まなくても閉じる。
                 bool bAnimationEnded = hitbox->m_DeferredEnd == HitboxComponent::EDeferredEnd::CloseOnResume;
                 if (hitbox->m_DeferredEnd == HitboxComponent::EDeferredEnd::EvaluateRemaining)
