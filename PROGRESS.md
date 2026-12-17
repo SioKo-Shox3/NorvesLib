@@ -17150,3 +17150,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
 - Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
 - U13 遮蔽を初めて評価した後は値が同じでも 1 回送り、成功してから適用値を返す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-065219 の反復 1・判断役の判断で再開）
+- Done: 評価の差し戻し(背後の分だけを先に送った声が、遮蔽の初回評価で値が変わらないと `TryGetVoiceAcoustics` が false のままになる)を直した。`AudioOcclusionUpdater.cpp` の送信を省く条件に `(!bEvaluated || state.bAppliedWithOcclusion)` を足し、遮蔽を評価した後は同じ値でも 1 回送り、成功したときだけ遮蔽を含む値として扱う。1 声につき 1 フレーム最大 1 回の送信は変わらない。`Docs/Architecture/AudioFlow.md` の説明を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[990/991] Linking CXX executable Game/Debug/Game.exe`。エラー 0 件。出力は `.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。試験・M9 の台本・アプリの起動は決まりにより回していない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするか・1 フレームの費用)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外し、`paths` に AI の `StimulusEvaluation.cpp` を足した形で完了とした。人が聴くときの見どころは前の反復の記録のとおり。
