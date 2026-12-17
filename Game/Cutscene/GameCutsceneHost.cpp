@@ -64,6 +64,16 @@ namespace Game::Cutscene
             });
         }
 
+        void RestoreLocalTransform(Entity& entity, const CutsceneActorState& saved)
+        {
+            if (saved.bHasTransform)
+            {
+                entity.SetLocalPosition(saved.LocalPosition);
+                entity.SetLocalRotation(saved.LocalRotation);
+                entity.SetLocalScale(saved.LocalScale);
+            }
+        }
+
         CutsceneBodyType ReadBodyType(const Entity& entity)
         {
             if (const auto* body = entity.GetComponent<Physics::RigidBodyComponent>();
@@ -284,36 +294,90 @@ namespace Game::Cutscene
         return depth;
     }
 
+    void CutsceneActorBorrows::State::Capture(const Entity& entity)
+    {
+        const auto transform = entity.GetLocalTransform();
+        Saved.bHasTransform = true;
+        Saved.LocalPosition = transform.position;
+        Saved.LocalRotation = transform.rotation;
+        Saved.LocalScale = transform.scale;
+        Saved.BodyType = ReadBodyType(entity);
+        VisitVisibilityComponents(entity, [this](const auto& component)
+        {
+            // コンポーネントの有効状態とは独立した、SetVisible が書き換える値を保存する。
+            const bool bVisible = component.getbVisible().Get();
+            SavedVisibilities.push_back({component.GetComponentId(), bVisible});
+            if (!Saved.bHasVisibility)
+            {
+                Saved.bHasVisibility = true;
+                Saved.bVisible = bVisible;
+            }
+            return false;
+        });
+    }
+
+    void CutsceneActorBorrows::State::RestoreVisibility(const Entity& entity) const
+    {
+        VisitVisibilityComponents(entity, [this](auto& component)
+        {
+            const auto componentId = component.GetComponentId();
+            for (const SavedVisibility& saved : SavedVisibilities)
+            {
+                if (saved.ComponentId == componentId)
+                {
+                    component.SetVisible(saved.bVisible);
+                    break;
+                }
+            }
+            return false;
+        });
+    }
+
+    void CutsceneActorBorrows::State::ApplyReturn(Entity& entity) const
+    {
+        if (bRestoreTransformRequested)
+        {
+            RestoreLocalTransform(entity, Saved);
+        }
+        if (bRestoreVisibilityRequested)
+        {
+            RestoreVisibility(entity);
+        }
+        else if (bHideRequested)
+        {
+            SetVisibility(entity, false);
+        }
+        if (bRestoreBodyRequested && Saved.BodyType != CutsceneBodyType::None)
+        {
+            ApplyBodyType(entity, Saved.BodyType);
+        }
+    }
+
     bool GameCutsceneHost::CaptureActorState(CutsceneActorHandle actor, CutsceneActorState& outState)
     {
         const auto* entity = FindLiveActor(actor);
         if (!entity)
-            return false;
-
-        outState = {};
-        const auto transform = entity->GetLocalTransform();
-        outState.bHasTransform = true;
-        outState.LocalPosition = transform.position;
-        outState.LocalRotation = transform.rotation;
-        outState.LocalScale = transform.scale;
-        auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-        entry.SavedVisibilities.clear();
-        VisitVisibilityComponents(*entity, [&entry, &outState](const auto& component)
         {
-            // コンポーネントの有効状態とは独立した、SetVisible が書き換える値を保存する。
-            const bool bVisible = component.getbVisible().Get();
-            entry.SavedVisibilities.push_back({component.GetComponentId(), bVisible});
-            if (!outState.bHasVisibility)
-            {
-                outState.bHasVisibility = true;
-                outState.bVisible = bVisible;
-            }
             return false;
-        });
-        entry.bHasSavedVisibility = true;
-        outState.BodyType = ReadBodyType(*entity);
-        entry.SavedBodyType = outState.BodyType;
-        entry.bHasSavedBodyType = true;
+        }
+
+        auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+        auto& borrows = m_Bridge.GetActorBorrows();
+        auto [it, bFirst] = borrows.m_Entries.try_emplace(entry.ObjectId);
+        auto& borrow = it->second;
+        if (bFirst)
+        {
+            borrow.Serial = ++borrows.m_LastSerial;
+            borrow.Capture(*entity);
+        }
+        if (!entry.bBorrowed || entry.BorrowSerial != borrow.Serial)
+        {
+            ++borrow.BorrowerCount;
+            entry.bBorrowed = true;
+            entry.BorrowSerial = borrow.Serial;
+            entry.bReturnRequested = false;
+        }
+        outState = borrow.Saved;
         return true;
     }
 
@@ -353,40 +417,44 @@ namespace Game::Cutscene
     {
         auto* entity = FindLiveActor(actor);
         if (!entity)
+        {
             return;
+        }
 
-        if (state.bHasTransform && HasAnyRestoreBits(mask, CutsceneRestoreMask::Transform))
-        {
-            entity->SetLocalPosition(state.LocalPosition);
-            entity->SetLocalRotation(state.LocalRotation);
-            entity->SetLocalScale(state.LocalScale);
-        }
-        if (HasAnyRestoreBits(mask, CutsceneRestoreMask::Visibility))
-        {
-            const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-            if (entry.bHasSavedVisibility)
-            {
-                VisitVisibilityComponents(*entity, [&entry](auto& component)
-                {
-                    const auto componentId = component.GetComponentId();
-                    for (const SavedVisibility& saved : entry.SavedVisibilities)
-                    {
-                        if (saved.ComponentId == componentId)
-                        {
-                            component.SetVisible(saved.bVisible);
-                            break;
-                        }
-                    }
-                    return false;
-                });
-            }
-            else if (state.bHasVisibility)
-            {
-                SetVisibility(*entity, state.bVisible);
-            }
-        }
+        auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+        auto* borrow = m_Bridge.GetActorBorrows().Find(entry.ObjectId, entry.BorrowSerial);
+        const bool bTransform = HasAnyRestoreBits(mask, CutsceneRestoreMask::Transform);
+        const bool bVisibility = HasAnyRestoreBits(mask, CutsceneRestoreMask::Visibility);
+        // 返却時のマスクだけが Body を含む。直後の HideActor も受けてから最後の借り手が反映する。
         if (HasAnyRestoreBits(mask, CutsceneRestoreMask::Body))
-            ApplyBodyType(*entity, state.BodyType);
+        {
+            if (borrow)
+            {
+                borrow->bRestoreTransformRequested |= bTransform;
+                borrow->bRestoreVisibilityRequested |= bVisibility;
+                borrow->bRestoreBodyRequested = true;
+            }
+            entry.bReturnRequested = entry.bBorrowed;
+        }
+        else
+        {
+            // 再生中のタイムライン差し替えでは借用を続けたまま、次のフレームの前に戻す。
+            if (bTransform)
+            {
+                RestoreLocalTransform(*entity, borrow ? borrow->Saved : state);
+            }
+            if (bVisibility)
+            {
+                if (borrow)
+                {
+                    borrow->RestoreVisibility(*entity);
+                }
+                else if (state.bHasVisibility)
+                {
+                    SetVisibility(*entity, state.bVisible);
+                }
+            }
+        }
         if (HasAnyRestoreBits(mask, CutsceneRestoreMask::AnimationPlayback | CutsceneRestoreMask::AnimationTime))
         {
             m_Animation.Restore(actor.Value, entity, HasAnyRestoreBits(mask, CutsceneRestoreMask::AnimationTime));
@@ -395,26 +463,50 @@ namespace Game::Cutscene
 
     void GameCutsceneHost::HideActor(CutsceneActorHandle actor)
     {
-        if (const auto* entity = FindLiveActor(actor))
-            SetVisibility(*entity, false);
+        const auto* entity = FindLiveActor(actor);
+        if (!entity)
+        {
+            return;
+        }
+
+        const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+        if (entry.bReturnRequested)
+        {
+            if (auto* borrow = m_Bridge.GetActorBorrows().Find(entry.ObjectId, entry.BorrowSerial))
+            {
+                borrow->bHideRequested = true;
+            }
+            return;
+        }
+        SetVisibility(*entity, false);
     }
 
     void GameCutsceneHost::DestroyActor(CutsceneActorHandle actor)
     {
         auto* entity = FindLiveActor(actor);
         if (!entity)
-            return;
-
-        m_Animation.Restore(actor.Value, entity, false);
-        SetVisibility(*entity, false);
-        const auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
-        if (entry.bSpawned)
         {
             return;
         }
-        if (entry.bHasSavedBodyType && entry.SavedBodyType != CutsceneBodyType::None)
+
+        m_Animation.Restore(actor.Value, entity, false);
+        auto& entry = m_Actors[static_cast<size_t>(actor.Value - 1)];
+        if (entry.bBorrowed)
         {
-            ApplyBodyType(*entity, entry.SavedBodyType);
+            if (auto* borrow = m_Bridge.GetActorBorrows().Find(entry.ObjectId, entry.BorrowSerial))
+            {
+                borrow->bHideRequested = true;
+                borrow->bRestoreBodyRequested |= !entry.bSpawned;
+                entry.bReturnRequested = true;
+            }
+        }
+        else
+        {
+            SetVisibility(*entity, false);
+        }
+        if (entry.bSpawned)
+        {
+            return;
         }
         if (!m_bWarnedDestroyHostActor)
         {
@@ -531,8 +623,48 @@ namespace Game::Cutscene
         m_Bridge.NotifyEnded(reason);
     }
 
+    void GameCutsceneHost::ReleaseBorrowedActors()
+    {
+        auto& borrows = m_Bridge.GetActorBorrows();
+        for (size_t i = 0; i < m_Actors.size(); ++i)
+        {
+            auto& entry = m_Actors[i];
+            if (!entry.bBorrowed)
+            {
+                continue;
+            }
+
+            auto* borrow = borrows.Find(entry.ObjectId, entry.BorrowSerial);
+            if (borrow)
+            {
+                // 返却の前にホストが破棄された場合は、中断と同じく全項目を戻す。
+                if (!entry.bReturnRequested)
+                {
+                    borrow->bRestoreTransformRequested = true;
+                    borrow->bRestoreVisibilityRequested = true;
+                    borrow->bRestoreBodyRequested = true;
+                }
+
+                auto* entity = FindLiveActor({i + 1});
+                if (!entity)
+                {
+                    borrows.m_Entries.erase(entry.ObjectId);
+                }
+                else if (--borrow->BorrowerCount == 0)
+                {
+                    borrow->ApplyReturn(*entity);
+                    borrows.m_Entries.erase(entry.ObjectId);
+                }
+            }
+            entry.bBorrowed = false;
+            entry.BorrowSerial = 0;
+            entry.bReturnRequested = false;
+        }
+    }
+
     void GameCutsceneHost::ReleaseBorrowed(CutsceneEndReason reason)
     {
+        ReleaseBorrowedActors();
         if (m_bBorrowedReleased)
             return;
         m_bBorrowedReleased = true;
