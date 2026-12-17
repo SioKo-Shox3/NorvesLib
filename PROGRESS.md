@@ -17149,3 +17149,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
 - Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
 - Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
+- U13 遮蔽を初めて評価した後は値が同じでも 1 回送り、成功してから適用値を返す: 着地(直し 0 回)

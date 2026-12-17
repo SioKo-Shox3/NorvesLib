@@ -268,7 +268,7 @@ Game は `IAudioModule::SetListenerQueryFilterSource` で `IAudioListenerQueryFi
 1. `Assets/Data/Acoustics.json` の `voiceBudgetPerFrame` は 1 フレームの評価上限、`updateHz` は各声の再評価頻度を決める。評価器と更新器の既定はどちらも 4 声、10 Hz。評価済みの声は前回評価からの待ち時間が 1 周期に達すると候補になり、スコアは「待ち時間 + 優先度の加点」となる。未評価の声は登録時点で期限に達したものとし、スコアは「登録からの経過時間 + 1 周期 + 優先度の加点」とする。加点はどちらも最大 1 周期で、スコアの大きい順に予算まで評価する。待ち時間は次に評価するまで伸び続けるため、新しい声が入り続けても評価済みの声に順番が回る。
 2. `AcousticTransmissionEvaluator::Evaluate` が音源からリスナーまでの経路を調べ、音の分類ごとの免除を反映する。距離減衰は左右の出力に掛けるため、更新器は `GainDb` から距離利得を引く。差し引いた後の利得と `HighFrequencyLossDb` をそれぞれ 0 dB から時定数 0.15 秒の 1 次遅れで平滑化する。
 3. 背後の係数 `RearHighFrequencyFactor` を F とし、高域損失を −20·log10(F) dB とする。追跡中の声では、平滑化した遮蔽の高域損失に背後の損失を足し、合計を一度だけ遮断周波数に換算する。既定の `None` で背後の処理だけを受ける声では利得を 0 dB とし、背後の損失だけで遮断周波数を決める。
-4. 更新器は `IAudioService::SetVoiceAcoustics` に利得と遮断周波数をまとめて渡す。呼び出しは 1 声につき 1 Tick で最大 1 回で、前回の成功値からの変化が小さければ省く。`BackendFailure` の後は変化の大きさにかかわらず次の Tick で再送する。サービスは呼び手の音量に遮蔽の線形利得を掛けて `SetVoiceVolume` に渡し、遮断周波数を `SetVoiceFilter` に渡す。
+4. 更新器は `IAudioService::SetVoiceAcoustics` に利得と遮断周波数をまとめて渡す。呼び出しは 1 声につき 1 Tick で最大 1 回で、前回の成功値からの変化が小さければ省く。ただし、遮蔽を初めて評価した後は、遮蔽を含む値の送信に成功するまで、前回と同じ値でも送る。`BackendFailure` の後は変化の大きさにかかわらず次の Tick で再送する。サービスは呼び手の音量に遮蔽の線形利得を掛けて `SetVoiceVolume` に渡し、遮断周波数を `SetVoiceFilter` に渡す。
 
 `TryGetVoiceAcoustics` は追跡していない声には `false` を返す。追跡中も、評価した遮蔽を含む値の送信に成功するまでは `false` を返す。背後の分だけを送れた場合も同じである。初めて遮蔽を含む値を送れた後は `true` を返し、最後に送信に成功した利得と遮断周波数を `outCurrent` に書き込む。次の送信に失敗して再送を待つ間も、この値を返す。
 

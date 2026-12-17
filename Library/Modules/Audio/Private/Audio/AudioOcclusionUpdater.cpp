@@ -352,7 +352,7 @@ namespace NorvesLib::Modules::Audio::Private
             constexpr float gainThresholdDb = 0.01f;
             constexpr double cutoffThresholdLog2 = 0.001;
             const VoiceAcousticParams params{gainDb, ToCutoff(evaluator, lossDb)};
-            if (state.bApplied && !state.bRetryApply &&
+            if (state.bApplied && !state.bRetryApply && (!bEvaluated || state.bAppliedWithOcclusion) &&
                 std::abs(params.TargetGainDb - state.Current.TargetGainDb) < gainThresholdDb &&
                 std::abs(std::log2(double(params.LowpassCutoffHz) / state.Current.LowpassCutoffHz)) < cutoffThresholdLog2)
             {
