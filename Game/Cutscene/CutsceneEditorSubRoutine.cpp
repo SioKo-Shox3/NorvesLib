@@ -73,24 +73,29 @@ namespace Game::Cutscene
             return saved;
         }
 
-        void RestoreTrackFlags(CutsceneEditorState& state, VariableArray<SavedTrackFlags>& saved)
+        void RestoreTrackFlagsAndSelection(CutsceneEditorState& state, VariableArray<SavedTrackFlags>& saved)
         {
             const auto& tracks = state.Model.GetTimeline().Tracks;
             VariableArray<CutsceneEditorTrackFlags> flags(tracks.size());
+            int32_t selectedTrack = -1;
             for (size_t i = 0; i < tracks.size(); ++i)
             {
-                // 種別と名前が同じトラックが複数ある場合は、文書に出てくる順に一対一で対応させる。
-                for (auto& entry : saved)
+                // 種別と名前が同じトラックには、文書に出てくる順に設定と選択を引き継ぐ。
+                for (size_t j = 0; j < saved.size(); ++j)
                 {
+                    auto& entry = saved[j];
                     if (!entry.bUsed && entry.Kind == tracks[i].Kind && entry.Name == tracks[i].Name)
                     {
                         flags[i] = entry.Flags;
+                        if (state.SelectedTrack >= 0 && j == static_cast<size_t>(state.SelectedTrack))
+                            selectedTrack = static_cast<int32_t>(i);
                         entry.bUsed = true;
                         break;
                     }
                 }
             }
             state.TrackFlags = std::move(flags);
+            state.SelectedTrack = selectedTrack;
             ++state.TrackFlagsSerial;
         }
 
@@ -165,7 +170,7 @@ namespace Game::Cutscene
             return;
         }
 
-        RestoreTrackFlags(m_State, savedFlags);
+        RestoreTrackFlagsAndSelection(m_State, savedFlags);
         m_DiskBytes = DiskBytes(file.Blob);
         m_LargeFileElapsed = 0.0;
         m_State.ResolvedPath = file.Path.GetResolvedPath();
@@ -238,7 +243,7 @@ namespace Game::Cutscene
         switch (m_State.Model.ReloadFrom(DocumentText(blob), diagnostics))
         {
         case Cinematic::TimelineReloadResult::Reloaded:
-            RestoreTrackFlags(m_State, savedFlags);
+            RestoreTrackFlagsAndSelection(m_State, savedFlags);
             m_State.StatusMessage = "外部の変更を読み込みました";
             [[fallthrough]];
         case Cinematic::TimelineReloadResult::Unchanged:
