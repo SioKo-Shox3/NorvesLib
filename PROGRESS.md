@@ -17281,3 +17281,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
 - U25 試行で足した監視先の基準が確定するまで焼きを待つ: 着地(直し 1 回)
 - U28 文書に待ちと材質と none の扱いを書き、仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-120712 の反復 1、判断役の再開後に差し戻し 2 周目の 3 点を直して完了）
+- Done: (a) 試行の開始時に元を解決し直して監視先を足したときや、監視先の内容がまだ確定していないときは、全部の監視先が `QuerySettledContent` で `Settled` になるまで AssetCook を起動せず、版・試行の数・開始のログも進めない。待つ間は確定を待つパスの一覧だけを調べ、元の glTF は読み直さない。確定したら元を解決し直し（BVH の有無も確かめ直し）てから起動する。列にほかの資産がいれば待つ資産を末尾へ回す。(b) 骨格つきの差し替えで試行の材質が 1 つでもあれば、画像の無い枠にも `data.m_FallbackMaterial` を明示して slot 0 の材質が出ないようにした。(c) `ASSET_VIEWER_ASSET` の `clips=` で名前がちょうど `none` のクリップを `%6Eone` と書く。文書 `SkeletalAssetRuntime.md` にも 3 点を書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まりで、起動しての確かめは G18-GR101-CHECK で行う。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、(1) 隣の `.preview.json` に未作成の BVH を指定して `bvh_file_missing` を出した直後に BVH を置くと、次の試行で BVH のクリップが入る。(2) slot 0 だけ外部画像を使い slot 1 の画像参照を外して保存すると、slot 1 は既定の材質で表示される。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み取りが失敗し続ける監視先がある資産は確定するまで焼き直さない（ほかの資産は先に回す）。待ちの上限は設けていない。
