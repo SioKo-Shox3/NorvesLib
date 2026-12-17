@@ -155,7 +155,8 @@ namespace Game::GameModes
                 }
                 for (uint32_t i = 0; i < slotCount; ++i)
                 {
-                    if (materials[i].IsValid() && !component->SetSlotMaterial(i, materials[i]))
+                    const auto material = materials[i].IsValid() ? materials[i] : data.m_FallbackMaterial;
+                    if (!component->SetSlotMaterial(i, material))
                     {
                         return fail("material_bind_failed");
                     }
