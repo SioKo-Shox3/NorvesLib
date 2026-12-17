@@ -17952,6 +17952,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 統合ブランチとの重なり（統合ブランチの先頭は 9771a8495）。`git merge-tree` の結果に衝突が出るのは、前の記録と同じソース 4 つと `PROGRESS.md` の末尾の追記。今回変えた 5 つのファイルに衝突は無い。
 
 - G14-GR66-TRACKS 要起票: Animator が付いたアクターにクリップの姿勢を適用し、アクターと必要な資産を変えずに `ReplaceTimeline()` でそのアクターのアニメーショントラックをすべて外すと、直前の姿勢が残り、Animator も停止したままになります（`ActorBinding.cpp:97`、`CutsceneAnimation.cpp:64–67`）。
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 1)
+- Done: `--game-flow` で起動するとタイトルから始まるゲームの流れを作った。既定の起動(引数なし)はランチャーのまま。
+  - モード(`Game/GameModes/Flow/`、ID は `GameModeIds.h`): Title(「はじめから」で `RequestChange(InGame)`、「つづきから」は `SaveService::Load` が成功したときだけ、「終了」で `RequestExit(0)`)、InGame(`Assets/Config/game_flow.json` の `inGameScene` の場面の GameMode を中に持って進める。Esc とパッドの Start で `RequestPush(PauseMenu)`)、PauseMenu(再開は `RequestPop`。タイトルへ・終了は ConfirmQuit を積む。開発ビルドだけ「ランチャーへ戻る」)、ConfirmQuit(「はい」で `RequestExit(0)` か `RequestReset(Title)`、「いいえ」で `RequestPop`)、Ending(「タイトルへ」で `RequestReset(Title)`)。各モードは段階を `GAME_FLOW stage=<名前>` でログに出す。
+  - `Game/Session/GameSession`(ハンドラが持つ): 今の段階・スロット・Continue の可否(SaveService の書き込みを待ってから調べる)・確認の種類・NewGame の初期化の口。NewGame は進行の保存データを既定に戻し、状態のストアの Session の範囲も空にする。
+  - 画面(`Game/UI/Screens/`): Title・Pause・ConfirmQuit・Ending の UiScreen。文字はすべて `Assets/Text/ja.strings.json` のキー。`Game/UI/GameUiHost` が `IUiHost` を実装し、モーダルの画面の間は入力の文脈 Menu を積んで押下中の入力を離し、カーソルの要求に答える。
+  - `GameApplicationHandler`: 5 つのモードの登録、`OnCloseRequested`(プレイ中と PauseMenu の間は ConfirmQuit を積んで Defer、Title・確認の画面・Ending では AllowExit)、UI のホストの付け外し、カーソルの判定に UI の要求を足した。フローのモードの間は開発用の ImGui のポーズを `SetEnabled(false)` にする(ランチャーと各シーンでは今のまま)。
+  - カットシーン: フローの間はカットシーンのモードに一時停止の切り替えを持たせず、`CutscenePause`(P とパッドの Start)で PauseMenu を積む。カットシーンのモードは上に積まれると Suspend で入力の受け手を外し、再生を止める(`CutsceneGameMode.cpp` の `CutsceneRoutine::Suspend`)ので、ポーズの画面の入力を奪わない。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`FAILED`・`error:` は 0 件。FreeType を含む通常の構成で、フローの 7 ファイル・`GameSession.cpp`・`GameUiHost.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 完了条件のうち作っていないもの: (6) `Scripts/Test-GameFlow.ps1` と `--flow-smoke`、(7) `GameFlowTest` は、試験を作らない決まりで作っていない。(3) の `OnPreShutdown` でのセーブの書き込みの完了待ちは、既にある `saveService.FlushAndWait()` のまま。
+- 人が見るときの見どころ: `Game --game-flow` でタイトルが出る。「はじめから」で Rendering3DTest の場面に入り、Esc かパッドの Start でポーズの画面が開いて世界が止まる。プレイ中にウィンドウを閉じると終了の確認が出て、「はい」で終わる。タイトルの画面で閉じるとそのまま終わる。開発ビルドのポーズの画面には「ランチャーへ戻る」が出る。引数なしの起動はランチャーのままで、Esc で開発用の ImGui のポーズが開く。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest`(既定の起動の場面)。タスクが挙げる G8 の戦闘の確認用の場面は作られておらず、場面の一覧に無い。
+  - フローのモードはレジストリへ直接登録した(環境・音・ポスト処理の包みは、InGame が中で作る場面のモードに既に付いている)。
+  - `--game-flow` を `--scene`・`--scene-view`・`--scene-cycle-smoke`・`--cinematic-showcase`・AI の確認用の引数と一緒に渡すと、エラーを出して起動しない。`--load-scene` は内部で sandbox の場面を指定するので、`--scene` との併用として報告される。
+  - カットシーンの間の Esc はポーズを開かない(`CutscenePause` の割り当ては P とパッドの Start)。ポーズの間に止まる音はカットシーンの再生とポーズの画面が止める分だけで、ほかの音をまとめて止める処理は入れていない。
+  - 前の実行枠から取り込めなかった結線の単位(U7)は捨て、同じ差分を U8 で当て直した(写しとの `cmp` が一致、結果のハッシュも同じ)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
 - U2 Title・Pause・ConfirmQuit・Ending の UiScreen と共通の縦並びのボタンの描き方、文字のキー: 着地(直し 0 回)
 - U3 GameUiHost（IUiHost の実装。モーダルで Menu の文脈を積み、カーソルの要求を覚える）: 着地(直し 1 回)
 - U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
