@@ -17743,3 +17743,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - Next: なし。
 - Notes: アプリの起動の確かめは回さない決まり。人が見るなら、どのシーンでも、窓を最小化したまま表示の設定で VSync を替え、戻したときに落ちずに描画が戻り、VSync の値が反映されていることを見る。最小化しない状態で VSync を替えたときにも、表示が 1 回作り直されて反映されることを見る。
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-124351、統合ブランチの取り込み)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。統合ブランチでは表示の処理が `SubmitFrame` から `EndFrame` へ移り、フェンス待ちが `WaitForFrameSlot` に分かれ、画面に出さないフレーム(`BeginOffscreenFrame`・`EndOffscreenFrame`)が足された。衝突は `VulkanSwapChain.cpp` の 1 か所で、統合ブランチ側を採った上で、`EndFrame` の表示の OutOfDate/Suboptimal を `Resize(m_width, m_height)` から `RequestRecreate()` に替えた。自動で `WaitForFrameSlot` に入った保留の判定は `BeginFrame` の先頭(`WaitForFrameSlot` の呼び出しの前)へ戻した。画面に出さないフレームはスワップチェーンの画像を使わないので、保留の解除は通常の `BeginFrame` でだけ行う。`PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に足し直した。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
