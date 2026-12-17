@@ -11337,7 +11337,7 @@ TASK にした理由（判断の根拠）:
 - from: G14-GR66-TRACKS
 
 ## G19-GR118-VSYNC-SCALE-P1: 窓が最小化されている間はスワップチェーンを作り直さずに保留し、幅か高さが 0 の大きさで作らない
-- status: done
+- status: doing
 - done-when: (1) `VulkanSwapChain` で作り直しに入る経路は 4 つある（`Resize`、`SetVSync`、`BeginFrame` で画像の取得が OutOfDate を返したときの `Resize`、`EndFrame` で表示が OutOfDate か Suboptimal を返したときの `Resize`）。どの経路も、作り直す前に `getSurfaceCapabilitiesKHR` の `currentExtent` を読む。幅か高さが 0 なら `CleanupSwapChain`・`CreateSwapChain` に入らず、作り直しを保留にする（Windows では窓を最小化すると 0×0 になる。`WindowsWindow` と `VulkanSwapChain` が持つ `m_width`・`m_height` は最小化前の値のままなので、判定には使わない）。保留中の `BeginFrame` は、フェンスを待つ前と画像を取る前に `NotReady` を返す。`CreateSwapChain` が幅か高さ 0 の `imageExtent` で `createSwapchainKHR` を呼ぶ経路は残さない。(2) 保留中に `SetVSync` で替えた値は捨てずに `m_desc.vsync` に残す。`currentExtent` が 0 でなくなった最初の `BeginFrame` で 1 回だけ作り直す（`WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores`）。present mode は新しい VSync の値から `Detail::SelectPresentMode` で選び直す。作り直したら `m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の今ある OutOfDate の経路で合わせる。最小化していないときの作り直しの順序と回数は今と同じにする。(3) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/RHI/Vulkan/VulkanSwapChain.h, Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp
