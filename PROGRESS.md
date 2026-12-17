@@ -17753,3 +17753,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 SceneView でティアの値をパスへ写す: 着地(直し 0 回)
 - U7 QualityManager の本体を足し、GEngine のメンバにする: 着地(直し 0 回)
 - U6 RenderingCoordinator と RenderWorld にティアの適用を足す: 着地(直し 0 回)
+- U8 --quality-tier の起動引数と起動時のティアをつなぐ: 着地(直し 0 回)
