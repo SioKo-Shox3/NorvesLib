@@ -3,6 +3,7 @@
 #include "Rendering/Viewport.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/ShadowMapPass.h"
 #include "Rendering/GBufferPass.h"
 #include "Rendering/GBufferProgramOverlayPass.h"
@@ -1808,6 +1809,49 @@ namespace NorvesLib::Core::Rendering
 
         NORVES_LOG_INFO("SceneView",
                         "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
+    }
+
+    // 描画品質のティアの設定を SceneView にある各パスへ写す。
+    // 影を落とす点光源の数と GI・TAA の設定は、RenderingCoordinator がパケットを作るときに反映する。
+    void ApplyQualityTierToSceneView(SceneView& sceneView, const QualityTierSettings& settings)
+    {
+        if (auto *shadowMapPass = dynamic_cast<ShadowMapPass *>(sceneView.FindPass("ShadowMapPass")))
+        {
+            shadowMapPass->SetResolution(settings.Shadow.Resolution);
+            shadowMapPass->SetPointShadowResolution(settings.Shadow.PointResolution);
+            shadowMapPass->SetMaxShadowDistance(settings.Shadow.MaxDistance);
+            shadowMapPass->SetSceneMaxDistanceLimit(settings.Shadow.SceneMaxDistanceLimit);
+        }
+
+        if (auto *ssaoPass = dynamic_cast<SSAOPass *>(sceneView.FindPass("SSAOPass")))
+        {
+            ssaoPass->SetAOEnabled(settings.AO.bEnabled);
+        }
+
+        if (auto *ssrPass = dynamic_cast<SSRPass *>(sceneView.FindPass("SSRPass")))
+        {
+            ssrPass->SetEnabled(settings.SSR.bEnabled);
+            ssrPass->SetMaxSteps(settings.SSR.MaxSteps);
+        }
+
+        if (auto *depthOfFieldPass = dynamic_cast<DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass")))
+        {
+            depthOfFieldPass->SetEnabled(settings.DOF.bEnabled);
+            depthOfFieldPass->SetWideSampleCount(settings.DOF.WideSampleCount);
+        }
+
+        if (auto *motionBlurPass = dynamic_cast<MotionBlurPass *>(sceneView.FindPass("MotionBlurPass")))
+        {
+            motionBlurPass->SetEnabled(settings.MotionBlur.bEnabled);
+        }
+
+        if (auto *postProcessStack = sceneView.GetPostProcessStack())
+        {
+            if (auto *bloomPass = dynamic_cast<BloomPass *>(postProcessStack->GetPass("BloomPass")))
+            {
+                bloomPass->SetMipCount(settings.Bloom.MipCount);
+            }
+        }
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,
