@@ -159,14 +159,22 @@ namespace NorvesLib::RHI::Vulkan
                                      bool bSwapchainColorSpaceExtension, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata)
         : m_device(device), m_desc(desc),
           m_bSwapchainColorSpaceExtension(bSwapchainColorSpaceExtension), m_pfnSetHdrMetadata(pfnSetHdrMetadata),
+          m_requestedWidth(desc.width), m_requestedHeight(desc.height),
           m_width(desc.width), m_height(desc.height),
           m_framesInFlight(ResolveFramesInFlight(MAX_FRAMES_IN_FLIGHT))
     {
         NORVES_LOG_INFO("VulkanSwapChain", "FRAMES_IN_FLIGHT count=%u max=%u", m_framesInFlight, MAX_FRAMES_IN_FLIGHT);
         CreateSurface();
-        CreateSwapChain();
-        CreateImageViews();
-        CreateRenderFinishedSemaphores();
+        if (CreateSwapChain())
+        {
+            CreateImageViews();
+            CreateRenderFinishedSemaphores();
+        }
+        else
+        {
+            m_bRecreatePending = true;
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作成を保留します");
+        }
         CreateSyncObjects();
 
         // RHI の資源の破棄を、このスワップチェーンの提出の完了まで遅らせる（通し番号を device へ渡す）
@@ -233,24 +241,56 @@ namespace NorvesLib::RHI::Vulkan
     {
         if (width == 0 || height == 0)
         {
-            m_width = width;
-            m_height = height;
-            return; // ウィンドウが最小化されている場合は何もしない
+            // 最後の有効な要求を残し、サーフェスも最小化されている場合だけ保留する。
+            if (!m_bRecreatePending && IsSurfaceExtentZero())
+            {
+                m_bRecreatePending = true;
+                NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+            }
+            return;
         }
 
-        // デバイスがアイドル状態になるまで待機
+        m_requestedWidth = width;
+        m_requestedHeight = height;
+        RequestRecreate();
+    }
+
+    void VulkanSwapChain::RequestRecreate()
+    {
+        if (m_bRecreatePending)
+        {
+            return;
+        }
+
+        if (IsSurfaceExtentZero())
+        {
+            m_bRecreatePending = true;
+        }
+        else
+        {
+            RecreateSwapChain();
+        }
+        if (m_bRecreatePending)
+        {
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+        }
+    }
+
+    bool VulkanSwapChain::RecreateSwapChain()
+    {
         m_device->WaitIdle();
-
-        // 新しいサイズを保存
-        m_width = width;
-        m_height = height;
-
-        // スワップチェーンを再作成（画像の数が変わりうるので、描画の完了のセマフォも作り直す）
         CleanupSwapChain();
-        CreateSwapChain();
+        if (!CreateSwapChain())
+        {
+            m_bRecreatePending = true;
+            return false;
+        }
+
         CreateImageViews();
         CreateRenderFinishedSemaphores();
         m_bPresentationDirty = true;
+        m_bRecreatePending = false;
+        return true;
     }
 
     void VulkanSwapChain::SetVSync(bool bEnabled)
@@ -263,12 +303,7 @@ namespace NorvesLib::RHI::Vulkan
         m_desc.vsync = bEnabled;
         NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
 
-        if (m_width == 0 || m_height == 0)
-        {
-            return;
-        }
-
-        Resize(m_width, m_height);
+        RequestRecreate();
     }
 
     PresentationSurfaceDesc VulkanSwapChain::GetPresentationSurfaceDesc() const
@@ -332,6 +367,21 @@ namespace NorvesLib::RHI::Vulkan
     // フレーム開始（フェンス待機＋イメージ取得）
     SwapChainBeginFrameStatus VulkanSwapChain::BeginFrame()
     {
+        if (m_bRecreatePending)
+        {
+            if (IsSurfaceExtentZero())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+            if (!RecreateSwapChain())
+            {
+                return SwapChainBeginFrameStatus::NotReady;
+            }
+
+            NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの大きさが戻ったため、スワップチェーンを作り直しました");
+            return SwapChainBeginFrameStatus::OutOfDate;
+        }
+
         const SwapChainBeginFrameStatus slotStatus = WaitForFrameSlot();
         if (slotStatus != SwapChainBeginFrameStatus::Success)
         {
@@ -361,7 +411,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus acquireStatus = Detail::ClassifyAcquireResult(acquireResult);
         if (acquireStatus == SwapChainBeginFrameStatus::OutOfDate)
         {
-            Resize(m_width, m_height);
+            RequestRecreate();
             return acquireStatus;
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
@@ -422,7 +472,7 @@ namespace NorvesLib::RHI::Vulkan
 
         if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
         {
-            Resize(m_width, m_height);
+            RequestRecreate();
         }
         else if (presentResult != vk::Result::eSuccess)
         {
@@ -645,7 +695,7 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     // スワップチェーンの作成
-    void VulkanSwapChain::CreateSwapChain()
+    bool VulkanSwapChain::CreateSwapChain()
     {
         // サーフェスのケイパビリティを取得
         auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
@@ -668,12 +718,17 @@ namespace NorvesLib::RHI::Vulkan
         vk::SurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat();
         m_vkFormat = surfaceFormat.format;
         m_colorSpace = surfaceFormat.colorSpace;
+        m_format = FromVkFormatFromTable(m_vkFormat);
 
         // プレゼントモードを選択
         m_presentMode = ChoosePresentMode();
 
-        // スワップチェーンの範囲を決定
+        // 作り直しの判断後に最小化されることもあるため、作成に使う幅と高さも確認する。
         vk::Extent2D extent = ChooseSwapExtent();
+        if (extent.width == 0 || extent.height == 0)
+        {
+            return false;
+        }
 
         // 画像の最小数（ダブルバッファリング + 1）
         uint32_t imageCount = GetMinImageCount();
@@ -743,17 +798,23 @@ namespace NorvesLib::RHI::Vulkan
         }
         // std::vectorからVariableArrayへコピー
         const auto &images = imagesResult.value;
-        m_swapChainImages.clear();
         m_swapChainImages.reserve(images.size());
         for (const auto &image : images)
         {
             m_swapChainImages.push_back(image);
         }
 
-        // サイズとフォーマットを保存
+        // 作成したスワップチェーンのサイズを保存
         m_width = extent.width;
         m_height = extent.height;
-        m_format = FromVkFormatFromTable(m_vkFormat);
+
+        // 構築時に寸法を省いた場合は、作成した寸法を以後の要求に使う。
+        if (m_requestedWidth == 0 || m_requestedHeight == 0)
+        {
+            m_requestedWidth = extent.width;
+            m_requestedHeight = extent.height;
+        }
+        return true;
     }
 
     // イメージビューの作成
@@ -817,8 +878,9 @@ namespace NorvesLib::RHI::Vulkan
     // スワップチェーンのクリーンアップ
     void VulkanSwapChain::CleanupSwapChain()
     {
-        // バックバッファテクスチャをクリア
+        // 作り直しが保留になった場合も、破棄した画像をバックバッファの数に含めない。
         m_backBufferTextures.clear();
+        m_swapChainImages.clear();
         m_bPresentationDirty = false;
 
         // 画像ごとの描画の完了のセマフォを破棄（呼び出し側の WaitIdle で present の待ちも終わっている）
@@ -909,6 +971,18 @@ namespace NorvesLib::RHI::Vulkan
             availableModes.data(), static_cast<uint32_t>(availableModes.size()), m_desc.vsync));
     }
 
+    bool VulkanSwapChain::IsSurfaceExtentZero()
+    {
+        auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
+        if (capabilitiesResult.result != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("サーフェスケーパビリティの取得に失敗しました");
+        }
+
+        const vk::Extent2D extent = capabilitiesResult.value.currentExtent;
+        return extent.width != UINT32_MAX && (extent.width == 0 || extent.height == 0);
+    }
+
     // スワップチェーンの範囲の選択
     vk::Extent2D VulkanSwapChain::ChooseSwapExtent()
     {
@@ -926,10 +1000,8 @@ namespace NorvesLib::RHI::Vulkan
         }
         else
         {
-            // ウィンドウサイズから適切な範囲を設定
-            vk::Extent2D actualExtent = {
-                static_cast<uint32_t>(m_width),
-                static_cast<uint32_t>(m_height)};
+            // サーフェスが寸法を指定しない場合は、最後に要求された寸法を使う。
+            vk::Extent2D actualExtent = {m_requestedWidth, m_requestedHeight};
 
             // 最小・最大の制約内に収める
             actualExtent.width = std::clamp(actualExtent.width,

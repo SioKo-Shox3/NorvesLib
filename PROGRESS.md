@@ -17716,3 +17716,35 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前回の Notes の「拡張の頂点がある登録で、表へ入れてから true を返すまでの間に例外が出ると新しい行が残りうる」は今回で解消した。
 
 - G19-GR106-PIPELINE-CACHE 要起票: 512 MiB を超える `pipeline_cache.bin` を配置すると、`VulkanDevice.cpp:1690–1713` はサイズ上限を判定する前にファイル全体を読み込みます。`WindowsPlatformFile.cpp:166` でファイルサイズ分のメモリを確保するため、上限を超えるキャッシュでも起動時に大量のメモリを消費します。
+
+- U1 最小化中のスワップチェーンの作り直しを保留にし、0 の大きさで作らない: 着地(直し 0 回)
+- G19-GR118-VSYNC-SCALE-P1 Done: `VulkanSwapChain` の作り直しの 4 経路(`Resize`・`SetVSync`・取得の OutOfDate・表示の OutOfDate/Suboptimal)は、作り直す前にサーフェスの `currentExtent` を読み、幅か高さが 0 なら破棄も作成もせずに保留する。保留中の `BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` を返し、大きさが戻った最初の `BeginFrame` で 1 回だけ作り直して `OutOfDate` を返す。VSync の値は `m_desc.vsync` に残り、作り直しで present mode を選び直す。`CreateSwapChain` は大きさ 0 では `createSwapchainKHR` を呼ばない(構築時に最小化されていても保留にする)。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは、どのシーンでも窓を最小化してから戻すこと、最小化中に表示の設定で VSync を切り替えてから戻すこと(落ちずに戻り、VSync の新しい値が効いていればよい)。
+- U2 保留中は要求の保存だけにし、作られた画像の寸法と要求された寸法を分けて持つ（差し戻しの直し）: 着地(直し 1 回)
+- G19-GR118-VSYNC-SCALE-P1 Done(差し戻しの直し): 作成済みの画像の寸法(`m_width`/`m_height`)と、最後に要求された寸法を分けて持つ。保留中の `Resize`・`SetVSync` と、取得・表示の OutOfDate は要求を残すだけで、作り直しと保留の解除は復帰後の最初の `BeginFrame` でだけ行う(そのフレームは `OutOfDate` を返す)。保留中の `GetWidth`/`GetHeight` は今ある画像の寸法のまま。幅か高さが 0 の `Resize` は寸法を上書きせず、サーフェスの実寸が 0 なら保留にする。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: アプリの起動の確かめは回さない決まり。人が見るなら、窓を最小化したまま表示の設定で VSync と窓の大きさを替え、戻したときに落ちず、新しい大きさと VSync で描かれることを見る。
+- U3 VSync の変更で必ず作り直しを要求し、寸法 0 で作ったときは作成した寸法を要求の寸法にする（2 周目の差し戻しの直し）: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-122933)
+- Done(差し戻し 2 周目の直し): 統合ブランチ feature/scene-launcher(HDR の提示の変更を含む)を取り込み、衝突は 2 ファイルの中で解いた。HDR の側(コンストラクタの引数・`ChooseSurfaceFormat`・`MakeSurfaceCandidate`・`GetPresentationSurfaceDesc`・作成直後の HDR のメタデータの設定)は残し、前に動かした `m_format` の代入は `FromVkFormatFromTable(m_vkFormat)` にした。HDR のメタデータの設定は、寸法 0 で `false` を返す分岐より後にある。`SetVSync` から要求寸法が 0 なら戻る判定を消し、VSync の値が変わったら必ず `RequestRecreate()` を呼ぶ。`CreateSwapChain` が成功したとき、要求寸法が 0 なら作成した寸法で埋める。
+- 証拠: `.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- 4 つの経路を 3 つの状態で読み通した結果(作り直し = `WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores` → `m_bPresentationDirty` を立てる、の 1 回。最小化していない列の回数と順序は統合ブランチの変更前のコードと同じ):
+
+| 経路 | 最小化していない | 最小化中(`currentExtent` が 0×0) | `desc` の寸法を 0 のまま作成(`currentExtent` は 1280×720) |
+|---|---|---|---|
+| 作成(コンストラクタ) | 作成 1 回。保留なし | `createSwapchainKHR` を呼ばずに保留。`BeginFrame` は `NotReady` | 1280×720 で作成 1 回。要求寸法も 1280×720 で埋める。保留なし |
+| `Resize(w, h)`(w・h とも 0 でない) | 要求寸法を保存し作り直し 1 回。保留なし。次の `BeginFrame` は通常どおり | 要求寸法を保存するだけで作り直し 0 回。保留に入る。`BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `Resize(0, 0)` | 寸法を上書きせず作り直し 0 回。サーフェスが 0 でないので保留なし | 寸法を上書きせず作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 0 回) |
+| `SetVSync`(値が変わったとき) | `m_desc.vsync` を書き、作り直し 1 回(present mode を選び直す)。保留なし | `m_desc.vsync` を書くだけで作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 作り直し 1 回(差し戻しで指摘された 0 回の退行を直した)。最小化中なら保留に入り `NotReady` |
+| `BeginFrame` の画像の取得が OutOfDate | 作り直し 1 回。そのフレームは `OutOfDate` を返す | 作り直し 0 回で保留に入る。そのフレームは `OutOfDate`、次から `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `EndFrame` の表示が OutOfDate か Suboptimal | 作り直し 1 回 | 作り直し 0 回で保留に入る。次の `BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| 復帰後の最初の `BeginFrame`(保留中) | (保留しないので該当なし) | 作り直し 1 回。present mode は保留中に書いた VSync の値から `Detail::SelectPresentMode` で選ぶ。`m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の OutOfDate の経路で合わせる | 最小化中の列と同じ |
+
+- Next: なし。
+- Notes: アプリの起動の確かめは回さない決まり。人が見るなら、どのシーンでも、窓を最小化したまま表示の設定で VSync を替え、戻したときに落ちずに描画が戻り、VSync の値が反映されていることを見る。最小化しない状態で VSync を替えたときにも、表示が 1 回作り直されて反映されることを見る。
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-124351、統合ブランチの取り込み)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。統合ブランチでは表示の処理が `SubmitFrame` から `EndFrame` へ移り、フェンス待ちが `WaitForFrameSlot` に分かれ、画面に出さないフレーム(`BeginOffscreenFrame`・`EndOffscreenFrame`)が足された。衝突は `VulkanSwapChain.cpp` の 1 か所で、統合ブランチ側を採った上で、`EndFrame` の表示の OutOfDate/Suboptimal を `Resize(m_width, m_height)` から `RequestRecreate()` に替えた。自動で `WaitForFrameSlot` に入った保留の判定は `BeginFrame` の先頭(`WaitForFrameSlot` の呼び出しの前)へ戻した。画面に出さないフレームはスワップチェーンの画像を使わないので、保留の解除は通常の `BeginFrame` でだけ行う。`PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に足し直した。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。

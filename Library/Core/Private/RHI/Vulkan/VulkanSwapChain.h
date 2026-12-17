@@ -115,7 +115,7 @@ namespace NorvesLib::RHI::Vulkan
 
         /**
          * @brief VSync の設定が変わったときにスワップチェーンを作り直す。
-         * 最小化中は復帰時の Resize で設定を反映する。
+         * 最小化中は保留し、復帰後の最初の BeginFrame の作り直しで反映する。
          * @param bEnabled 垂直同期を有効にする場合は true
          */
         void SetVSync(bool bEnabled) override;
@@ -177,6 +177,12 @@ namespace NorvesLib::RHI::Vulkan
         // この論理デバイスで HDR メタデータを設定する関数。利用できない場合は nullptr。
         PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
+        // 最後に要求された幅と高さ。スワップチェーンを作り直すときに使う。
+        // 構築時に寸法を省いた場合は、最初に作成した画像の寸法を使う。
+        uint32_t m_requestedWidth = 0;
+        uint32_t m_requestedHeight = 0;
+
+        // 作成済みの画像の寸法（作成前は構築時の要求の寸法）。構築のほかは CreateSwapChain だけが書き換える。
         uint32_t m_width = 0;
         uint32_t m_height = 0;
         Format m_format = Format::UNKNOWN;
@@ -213,16 +219,26 @@ namespace NorvesLib::RHI::Vulkan
         // 作成時に 1 回決め、スワップチェーンの寿命の間は変えない。
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
+        // 最小化で保留した作り直しは、復帰後の最初の BeginFrame で行う。
+        // 保留中に受け取った寸法と VSync の設定もそのときに反映する。
+        bool m_bRecreatePending = false;
 
         // 初期化メソッド
         void CreateSurface();
-        void CreateSwapChain();
+        /// @brief スワップチェーンを作成する。幅か高さが 0 で作成を保留した場合は false を返す。
+        bool CreateSwapChain();
         void CreateImageViews();
         void CreateSyncObjects();
         /// @brief スワップチェーンの画像の数だけ描画の完了のセマフォを作る（作成と Resize で呼ぶ）
         void CreateRenderFinishedSemaphores();
 
         // スワップチェーン関連ヘルパー
+        /// @brief サーフェスが報告する幅か高さが 0 かどうかを調べる。
+        bool IsSurfaceExtentZero();
+        /// @brief 作り直しを要求する。すでに保留中なら BeginFrame に任せる。
+        void RequestRecreate();
+        /// @brief スワップチェーンと画像ごとの資源を作り直す。保留した場合は false を返す。
+        bool RecreateSwapChain();
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）
         void CleanupSwapChain();
         SwapChainBeginFrameStatus WaitForFrameSlot();
