@@ -1,0 +1,92 @@
+﻿// ゲームの進行設定と、各ゲームモードで共有する状態を定義する。
+#pragma once
+
+#include "Core/Public/Container/String.h"
+#include "Core/Public/Delegate/Delegate.h"
+#include <cstdint>
+
+namespace NorvesLib::Core::Save
+{
+    class SaveService;
+} // namespace NorvesLib::Core::Save
+
+namespace Game::Session
+{
+    enum class EGameFlowStage : uint8_t
+    {
+        None,
+        Title,
+        InGame,
+        PauseMenu,
+        ConfirmQuit,
+        Ending
+    };
+
+    /// 現在の段階をログに記録するときの名前を返す。
+    const char* GetGameFlowStageName(EGameFlowStage stage);
+
+    /// 確認画面でプレイヤーに尋ねる内容。
+    enum class EGameFlowConfirm : uint8_t
+    {
+        QuitGame,
+        ReturnToTitle
+    };
+
+    struct GameFlowConfig
+    {
+        NorvesLib::Core::Container::String InGameScene = "rendering3dtest"; ///< Game/Scenes/SceneCatalog.h のシーン ID
+        uint32_t SaveSlot = 0;
+    };
+
+    /// JSON から設定を読み、不正な項目には既定値を使う。ファイル全体を読めなければ false を返す。
+    bool LoadGameFlowConfig(const NorvesLib::Core::Container::String& path, GameFlowConfig& out);
+
+    /// GameApplicationHandler が値で持ち、各ゲームモードが参照で借りる。GameThread 専用。
+    class GameSession
+    {
+    public:
+        void SetStage(EGameFlowStage stage);
+        EGameFlowStage GetStage() const;
+        bool IsInFlow() const;
+        bool IsPlaying() const;
+
+        void SetSaveDirectory(const NorvesLib::Core::Container::String& directory);
+        void SetCurrentSlot(uint32_t slot);
+        uint32_t GetCurrentSlot() const;
+        /// 書き込みの完了を待ち、保存内容を適用せずに今のスロットから再開できるか調べる。
+        bool RefreshContinueAvailability(NorvesLib::Core::Save::SaveService& service);
+        bool IsContinueAvailable() const;
+
+        /// 新しく始めるときに進行を初期化する関数を登録する。
+        void SetNewGameReset(NorvesLib::Core::Delegate<void> reset);
+        void BeginNewGame();
+        /// 今のスロットの保存内容を適用できたら true を返す。
+        bool BeginContinue(NorvesLib::Core::Save::SaveService& service);
+
+        bool HasStartedPlay() const;
+        bool HasReachedEnding() const;
+        void MarkEndingReached();
+
+        void RequestEnding();
+        /// エンディングの要求があれば、受け取ってフラグを下ろし true を返す。
+        bool ConsumeEndingRequest();
+
+        void SetPendingConfirm(EGameFlowConfirm kind);
+        EGameFlowConfirm GetPendingConfirm() const;
+        /// 確認画面が重ならないよう、ConfirmQuit の RequestPush から Enter までの間だけ true にする。
+        void SetConfirmPushPending(bool bPending);
+        bool IsConfirmPushPending() const;
+
+    private:
+        EGameFlowStage m_Stage = EGameFlowStage::None;
+        NorvesLib::Core::Container::String m_SaveDirectory;
+        uint32_t m_CurrentSlot = 0;
+        bool m_bContinueAvailable = false;
+        NorvesLib::Core::Delegate<void> m_NewGameReset;
+        bool m_bStartedPlay = false;
+        bool m_bReachedEnding = false;
+        bool m_bEndingRequested = false;
+        EGameFlowConfirm m_PendingConfirm = EGameFlowConfirm::QuitGame;
+        bool m_bConfirmPushPending = false;
+    };
+} // namespace Game::Session
