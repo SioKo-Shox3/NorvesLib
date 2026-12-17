@@ -2,6 +2,7 @@
 
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
+#include "RHI/PresentationSurfaceSelection.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -155,6 +156,7 @@ namespace NorvesLib::RHI::Vulkan
          * @return フォーマット
          */
         Format GetFormat() const override { return m_format; }
+        PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -228,8 +230,7 @@ namespace NorvesLib::RHI::Vulkan
         vk::Extent2D ChooseSwapExtent();
         uint32_t GetMinImageCount();
 
-        // フォーマット変換ヘルパー
-        Format FromVkFormat(vk::Format format) const;
+        PresentationSurfaceCandidate MakeSurfaceCandidate(Format format, vk::ColorSpaceKHR colorSpace) const;
     };
 
 } // namespace NorvesLib::RHI::Vulkan

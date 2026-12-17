@@ -1198,6 +1198,7 @@ set(PUBLIC_HEADERS
     Public/RHI/IndirectCommands.h
     Public/RHI/ISwapChain.h
     Public/RHI/PresentModeSelection.h
+    Public/RHI/PresentationSurfaceSelection.h
     Public/RHI/IRenderPass.h
     Public/RHI/IFramebuffer.h
     Public/RHI/IPipeline.h
