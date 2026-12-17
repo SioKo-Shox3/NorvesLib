@@ -11397,7 +11397,7 @@ TASK にした理由（判断の根拠）:
 - effort: high
 
 ## G14-GR66-TRACKS-P4: スキップの後と通常の再生の後で、double の状態キーに書いたゼロの符号を一致させる
-- status: doing
+- status: done
 - after: G14-GR66-TRACKS
 - done-when: (1) `state.set` が double のキーへ書く値がゼロのときは、符号を +0.0 にそろえる。そろえた値を、ゲームの状態への書き込み(`CutsceneStateEvent::TryApply`)と、スキップ中に分岐が読む仮の値(`CutsceneStateEvent::TryPreview`)の両方に使う。`TryPreview` にある「+0 と -0 でも現在の符号が残る」前提のコメントと分岐は、そろえた後の形に直す。(2) 次の台本で、通常の再生の後とスキップの後の `x` が同じビット列(+0.0)になり、分岐が読む文字列も同じ "0" になる: 実数 `x=1`・真偽値 `y=false` から始め、時刻 0 で `x=-0.0`、1 で `y` が真なら 5 へ分岐、2 で `x=0.0`、3 で `y=true`、4 で 0 へ戻る。書き込みはすべて `onSkip=run` にする。(3) ゼロ以外の double、int64、bool の書き込みと変換の失敗、仮の値の扱いは今と同じ。(4) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
