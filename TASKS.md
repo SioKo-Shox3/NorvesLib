@@ -11423,7 +11423,7 @@ TASK にした理由（判断の根拠）:
 - status: doing
 - done-when: 次の 5 つ。(1) 再生中に `ReplaceTimeline()` でタイムラインを差し替えた結果、それまでクリップの姿勢を当てていたアクターのフレームで `bHasAnimation` が false になったとき、`CutsceneAnimation` はそのアクターのアニメーションの借用を返す。この場合として、編集画面でトラックの「有効」を外したとき、ほかのトラックだけを「ソロ」にしたとき、トラックを消したときを含む。返したあとは、外部駆動の印・再生の倍率・ループ・時刻・姿勢・再生中の印と、Animator の停止・評価・Tick を、`CutsceneAnimation::Restore` で時刻を戻したときと同じく借りる前の値へ戻す。今は `Game/Cutscene/CutsceneAnimation.cpp` の `Apply` の 64 行目で何もせずに返っている。(2) 同じメッシュを別のカットもまだ借りているとき(`BorrowerCount` が 2 以上)は、その借り手の数を 1 減らすだけにする。姿勢と Animator は変えず、最後の返却で時刻を戻すかどうかの印(`bRestoreTimeRequested`)も変えない。(3) トラックをまた有効にすると、次の `Apply` でそのときの状態から借り直してクリップの姿勢を当てる。借り手の数を二重に数えない。カットシーンの終わりと中断の返却(`Restore`)は、すでに返したアクターには何もしない。(4) アニメーショントラックを最初から持たないアクター、トラックを持ったまま再生するアクター(クリップの隙間の扱いも含む)の結果は今と同じにする。(5) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Game/Cutscene/CutsceneAnimation.h, Game/Cutscene/CutsceneAnimation.cpp
+- paths: Game/Cutscene/CutsceneAnimation.h, Game/Cutscene/CutsceneAnimation.cpp, Library/Modules/Cinematic/Public/Cinematic/ICutsceneHost.h, Library/Modules/Cinematic/Private/Cinematic/CutsceneFrameWriter.cpp, Game/Cutscene/GameCutsceneHost.h, Game/Cutscene/GameCutsceneHost.cpp
 - effort: high
 - from: G14-GR66-TRACKS
 
