@@ -244,6 +244,10 @@ namespace Game
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =
             NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_PreRenderSlot =
+            NorvesLib::Core::Container::MakeShared<CameraLateUpdateSlot>();
+#endif
         /**
          * @brief --bridge-port を解析する（OnPreInitialize から呼ぶ）。無効値は
          *        m_bBridgeEnabled=false のまま（Bridge 無効）にして警告ログを出すのみで、
@@ -339,12 +343,15 @@ namespace Game
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
+        bool m_bAIFollowSmoke = false;
         bool m_bAIScentSmoke = false;
         NorvesLib::Core::Container::String m_AIScentCapturePath;
         float m_AIScentFogDensity = 0.0f;
         NorvesLib::Core::Container::String m_SaveDirectoryOverride;
 #if NORVES_BUILD_DEVELOPMENT
         NorvesLib::Core::Container::String m_CinematicShowcaseScene;
+        /// --cutscene-edit=<path> で指定された、編集するカットシーンの JSON のパス。空なら編集の道具を開かない。
+        NorvesLib::Core::Container::String m_CutsceneEditPath;
         double m_CinematicShowcaseSkipAtSeconds = -1.0;
         bool m_bCinematicShowcaseSkipAtSet = false;
 #endif
@@ -465,6 +472,8 @@ namespace Game
         bool m_bEngineStatsImGuiViewRegistered = false;
         Game::Debug::EngineStatsImGuiView m_EngineStatsImGuiView;
 #if NORVES_BUILD_DEVELOPMENT
+        // 起動引数の解析時は作成の要求。初期化後は asset-preview 用に作成できた場合だけ真。
+        bool m_bAssetPreviewCanvas = false;
         bool m_bDebugVisImGuiViewRegistered = false;
         Game::Debug::DebugVisImGuiView m_DebugVisImGuiView;
         bool m_bTuningImGuiViewRegistered = false;

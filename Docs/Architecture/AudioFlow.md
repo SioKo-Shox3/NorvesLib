@@ -616,15 +616,22 @@ GameMode の `Enter` などで四足を作った後、`audioInputs->AttachQuadru
 
 足音の部品は同じ Entity の `AnimatorComponent::OnEvent` を購読する。中断されていない `Point`（時点）と `Begin`（区間の開始）だけを接地の印として受け取る。
 
-同期グループのない複数のクリップから、同じ脚の接地の印が重なって届くことがある。足音の部品は脚ごとに、最後に受け付けた印の更新番号（`AnimEventInfo::Batch`）、更新内の時刻（`OffsetSeconds`）、印を受けた時点の Animator の世代（`AnimatorComponent::GetRootMotionFrame().SourceGeneration`）を記録する。
-印が届くと、同じ脚の前回の記録と比べる。世代と `Batch` が一致し、`OffsetSeconds` の差の絶対値が 1e-4 秒以下のときだけ、同じ接地とみなして重複した分は送らない。
+同期グループのない複数のクリップから、同じ脚の接地の印が重なって届くことがある。足音の部品は脚ごとに、最後に受け付けた印の更新番号（`AnimEventInfo::Batch`）、更新内の時刻（`OffsetSeconds`）、印を受けた時点の Animator の更新の通し番号（`AnimatorComponent::GetRootMotionFrame().UpdateSerial`）を記録する。
+印が届くと、同じ脚の前回の記録と比べる。通し番号と `Batch` が一致し、`OffsetSeconds` の差の絶対値が 1e-4 秒以下のときだけ、同じ接地とみなして重複した分は送らない。
 
-アニメーションのグラフを差し替えたり（`SetGraph`）取り外したりすると、Animator の世代が進む。Animator は出来事の列を作り直し、`Batch` を 1 から数え直す。
-前の印を受けたときと世代が違えば、足音の部品は全脚の記録を消してから新しい印を受け付ける。グラフを差し替えた直後の最初の印は、脚、`Batch`、`OffsetSeconds` が前のグラフの記録と一致しても、別の接地として送る。
+Animator が出来事を配送していないときに `UpdateAnimation` を呼ぶと、グラフを進める前に通し番号が 1 増える。
+資源の不足や不正な時間の幅を理由に更新を断るときも、通し番号は 1 増える。
+配送中に `UpdateAnimation` を呼ぶと、通し番号も根の移動の記録も溜めた時間も変えずに `false` を返す。
+接地の印（`Point` と `Begin`）が出来事の列に加わるのは、グラフを進める処理（`AnimationEventQueue::Update`）の中だけである。
 
-届いた印の `Batch` が前回より小さくなったときも、全脚の記録を消してからその印を受け付ける。`BeginPlay` の開始時、購読の開始時と解除時、`Tick` で `Enabled` が無効だと分かったときにも全脚の記録を消す。
+グラフを差し替えたり（`SetGraph`）取り外したり（`Detach`）しても通し番号は変わらない。Animator は出来事の列を作り直し、`Batch` を 1 から数え直す。
+新しい列に最初の印が加わるのはその後の `UpdateAnimation` なので、通し番号は前の記録より大きい。脚、`Batch`、`OffsetSeconds` が前のグラフの記録と一致しても、この印は別の接地として送る。
 
-Animator の一時停止を切り替えたとき（`SetFrozen`）も世代が進む。同じ更新の印は 1 回の配送でまとめて届くので、配送の合間に一時停止を切り替えても重複の判定は変わらない。配送の途中で印の受け手が一時停止を切り替えた場合に限り、同じ脚の同じ接地を 2 回送ることがある。現在 `SetFrozen` を呼ぶのはデバッグ表示（`Game/Debug/AnimatorDebugView.cpp`）だけで、配送の途中には呼ばない。
+Animator は配送中（`AnimationEventQueue::Dispatch`）に `SetGraph` を受け付けない。
+別の購読者が `SetFrozen` で一時停止を切り替えても、`UpdateAnimation` を呼んでも、1 回の配送中は通し番号が変わらない。
+このため、同じ脚の同じ接地を示す印が重なって届いても、足音の部品は `FootfallEvent` を 1 回だけ送る。
+
+全脚の記録を消すのは、`BeginPlay` の開始時、購読の開始時と解除時、`Tick` で `Enabled` が無効だと分かったときである。
 
 接地位置には `SkinnedMeshComponent` から取得した足先のソケットのワールド位置を使う。取得できなければ Entity のワールド位置を使う。
 

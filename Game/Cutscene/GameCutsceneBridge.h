@@ -32,6 +32,9 @@ namespace Game::Cutscene
         /// 論理名に結んだ ObjectId を返す。無ければ false を返す。
         [[nodiscard]] bool TryFindActor(const NorvesLib::Core::Container::String& logicalName, uint64_t& outObjectId) const;
 
+        /// outNames を空にしてから、アクターの論理名を登録順に入れる。
+        void CollectActorNames(NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames) const;
+
         /// event の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEventHandler(EventHandler handler);
         /// 終わりの理由の受け手を差し替える。未束縛の Delegate で解除する。
