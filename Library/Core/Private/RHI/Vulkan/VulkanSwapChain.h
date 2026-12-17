@@ -176,6 +176,7 @@ namespace NorvesLib::RHI::Vulkan
         PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
         // 最後に要求された幅と高さ。スワップチェーンを作り直すときに使う。
+        // 構築時に寸法を省いた場合は、最初に作成した画像の寸法を使う。
         uint32_t m_requestedWidth = 0;
         uint32_t m_requestedHeight = 0;
 

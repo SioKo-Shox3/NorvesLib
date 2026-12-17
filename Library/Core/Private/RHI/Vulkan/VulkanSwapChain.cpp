@@ -303,11 +303,6 @@ namespace NorvesLib::RHI::Vulkan
         m_desc.vsync = bEnabled;
         NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
 
-        if (m_requestedWidth == 0 || m_requestedHeight == 0)
-        {
-            return;
-        }
-
         RequestRecreate();
     }
 
@@ -754,6 +749,13 @@ namespace NorvesLib::RHI::Vulkan
         // 作成したスワップチェーンのサイズを保存
         m_width = extent.width;
         m_height = extent.height;
+
+        // 構築時に寸法を省いた場合は、作成した寸法を以後の要求に使う。
+        if (m_requestedWidth == 0 || m_requestedHeight == 0)
+        {
+            m_requestedWidth = extent.width;
+            m_requestedHeight = extent.height;
+        }
         return true;
     }
 
