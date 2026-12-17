@@ -2,7 +2,12 @@
 #include "Cinematic/CutsceneScriptBindings.h"
 
 #include "Cinematic/CutscenePlaybackRegistry.h"
+#include "Cinematic/ICinematicModule.h"
+#include "Container/String.h"
+#include "Container/StringBuilder.h"
 #include "Engine/Engine.h"
+#include "GameMode/GameModeRegistry.h"
+#include "GameMode/GameModeStateMachine.h"
 #include "GameMode/IGameModeController.h"
 #include "Logging/LogMacros.h"
 #include "Scripting/ScriptBindingRegistry.h"
@@ -21,9 +26,9 @@ namespace NorvesLib::Modules::Cinematic
             uint32_t Generation;
         };
 
-        const CutsceneScriptBindingState& GetState(asIScriptGeneric& call)
+        CutsceneScriptBindingState& GetState(asIScriptGeneric& call)
         {
-            return *static_cast<const CutsceneScriptBindingState*>(call.GetAuxiliary());
+            return *static_cast<CutsceneScriptBindingState*>(call.GetAuxiliary());
         }
 
         CutscenePlaybackHandle ReadHandle(asIScriptGeneric& call)
@@ -61,7 +66,65 @@ namespace NorvesLib::Modules::Cinematic
             call->SetReturnByte(registry && registry->Skip(ReadHandle(*call)));
         }
 
-        CutscenePlaybackHandle RequestPlayback(const CutsceneScriptBindingState& state, const Core::Identity& id)
+        Core::GameMode::GameModeRegistry::Creator MakeScriptPushCreator(
+            Core::GameMode::GameModeRegistry* registry, Core::GameMode::GameModeId modeId)
+        {
+            return [registry, modeId](const Core::GameMode::GameModeParams& params)
+                -> Core::Container::TUniquePtr<Core::GameMode::IGameMode>
+            {
+                auto mode = registry->Create(modeId, params);
+                if (mode)
+                {
+                    return mode;
+                }
+
+                // 登録簿はモジュールより長く残るため、生成に失敗した時点で再生表を取得する。
+                if (auto* module = FindCinematicModule(Core::Module::GetModuleRegistry()))
+                {
+                    module->GetCutscenePlayback().Cancel({params.CutscenePlaybackSlot, params.CutscenePlaybackGeneration});
+                }
+                return nullptr;
+            };
+        }
+
+        Core::GameMode::GameModeId RegisterScriptPushMode(
+            Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId modeId)
+        {
+            Core::Container::String baseName(modeId.GetView());
+            baseName += ".ScriptCutscenePush";
+            Core::GameMode::GameModeId pushModeId(baseName);
+            for (unsigned int suffix = 1; registry.Contains(pushModeId); ++suffix)
+            {
+                Core::Container::StringBuilder name(baseName);
+                name.AppendFormat(".%u", suffix);
+                pushModeId = Core::Identity(name.ToString());
+            }
+
+            registry.Register(pushModeId, MakeScriptPushCreator(&registry, modeId));
+            return pushModeId;
+        }
+
+        Core::GameMode::GameModeId GetOrRegisterScriptPushModeId(
+            CutsceneScriptBindingState& state, Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId modeId)
+        {
+            for (auto& entry : state.PushModeRegistrations)
+            {
+                if (entry.Registry == &registry && entry.ModeId == modeId)
+                {
+                    if (!registry.Contains(entry.PushModeId))
+                    {
+                        entry.PushModeId = RegisterScriptPushMode(registry, modeId);
+                    }
+                    return entry.PushModeId;
+                }
+            }
+
+            const auto pushModeId = RegisterScriptPushMode(registry, modeId);
+            state.PushModeRegistrations.push_back({&registry, modeId, pushModeId});
+            return pushModeId;
+        }
+
+        CutscenePlaybackHandle RequestPlayback(CutsceneScriptBindingState& state, const Core::Identity& id)
         {
             if (!state.Registry || !state.Engine)
             {
@@ -84,6 +147,12 @@ namespace NorvesLib::Modules::Cinematic
                 return {};
             }
 
+            auto pushModeId = modeId;
+            if (auto* stateMachine = dynamic_cast<Core::GameMode::GameModeStateMachine*>(state.Engine->GetGameModeStateMachine()))
+            {
+                pushModeId = GetOrRegisterScriptPushModeId(state, stateMachine->Registry(), modeId);
+            }
+
             const auto handle = state.Registry->Request(id);
             if (!handle.IsValid())
             {
@@ -94,7 +163,7 @@ namespace NorvesLib::Modules::Cinematic
             params.CutsceneId = id;
             params.CutscenePlaybackSlot = handle.Slot;
             params.CutscenePlaybackGeneration = handle.Generation;
-            controller->RequestPush(modeId, params);
+            controller->RequestPush(pushModeId, params);
             return handle;
         }
 
