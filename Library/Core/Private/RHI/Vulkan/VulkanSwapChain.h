@@ -166,6 +166,11 @@ namespace NorvesLib::RHI::Vulkan
         TSharedPtr<VulkanDevice> m_device;
         SwapChainDesc m_desc;
 
+        // 最後に要求された幅と高さ。スワップチェーンを作り直すときに使う。
+        uint32_t m_requestedWidth = 0;
+        uint32_t m_requestedHeight = 0;
+
+        // 作成済みの画像の寸法（作成前は構築時の要求の寸法）。構築のほかは CreateSwapChain だけが書き換える。
         uint32_t m_width = 0;
         uint32_t m_height = 0;
         Format m_format = Format::UNKNOWN;
@@ -202,8 +207,8 @@ namespace NorvesLib::RHI::Vulkan
         // 作成時に 1 回決め、スワップチェーンの寿命の間は変えない。
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
-        // 最小化でサーフェスの大きさが 0 の間、作り直しを保留している印。
-        // 保留中の VSync は m_desc.vsync に残り、復帰時の作り直しで反映する。
+        // 最小化で保留した作り直しは、復帰後の最初の BeginFrame で行う。
+        // 保留中に受け取った寸法と VSync の設定もそのときに反映する。
         bool m_bRecreatePending = false;
 
         // 初期化メソッド
@@ -218,6 +223,8 @@ namespace NorvesLib::RHI::Vulkan
         // スワップチェーン関連ヘルパー
         /// @brief サーフェスが報告する幅か高さが 0 かどうかを調べる。
         bool IsSurfaceExtentZero();
+        /// @brief 作り直しを要求する。すでに保留中なら BeginFrame に任せる。
+        void RequestRecreate();
         /// @brief スワップチェーンと画像ごとの資源を作り直す。保留した場合は false を返す。
         bool RecreateSwapChain();
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）

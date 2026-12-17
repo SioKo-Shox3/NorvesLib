@@ -134,7 +134,8 @@ namespace NorvesLib::RHI::Vulkan
 
     // コンストラクタ
     VulkanSwapChain::VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc)
-        : m_device(device), m_desc(desc), m_width(desc.width), m_height(desc.height),
+        : m_device(device), m_desc(desc), m_requestedWidth(desc.width), m_requestedHeight(desc.height),
+          m_width(desc.width), m_height(desc.height),
           m_framesInFlight(ResolveFramesInFlight(MAX_FRAMES_IN_FLIGHT))
     {
         NORVES_LOG_INFO("VulkanSwapChain", "FRAMES_IN_FLIGHT count=%u max=%u", m_framesInFlight, MAX_FRAMES_IN_FLIGHT);
@@ -215,16 +216,27 @@ namespace NorvesLib::RHI::Vulkan
     {
         if (width == 0 || height == 0)
         {
-            m_width = width;
-            m_height = height;
-            return; // ウィンドウが最小化されている場合は何もしない
+            // 最後の有効な要求を残し、サーフェスも最小化されている場合だけ保留する。
+            if (!m_bRecreatePending && IsSurfaceExtentZero())
+            {
+                m_bRecreatePending = true;
+                NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
+            }
+            return;
         }
 
-        m_width = width;
-        m_height = height;
+        m_requestedWidth = width;
+        m_requestedHeight = height;
+        RequestRecreate();
+    }
 
-        // 最小化中も要求されたサイズは残るため、破棄の前にサーフェスの実際の大きさを確認する。
-        const bool bWasPending = m_bRecreatePending;
+    void VulkanSwapChain::RequestRecreate()
+    {
+        if (m_bRecreatePending)
+        {
+            return;
+        }
+
         if (IsSurfaceExtentZero())
         {
             m_bRecreatePending = true;
@@ -233,7 +245,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             RecreateSwapChain();
         }
-        if (!bWasPending && m_bRecreatePending)
+        if (m_bRecreatePending)
         {
             NORVES_LOG_INFO("VulkanSwapChain", "サーフェスの幅か高さが 0 のため、スワップチェーンの作り直しを保留します");
         }
@@ -266,12 +278,12 @@ namespace NorvesLib::RHI::Vulkan
         m_desc.vsync = bEnabled;
         NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
 
-        if (m_width == 0 || m_height == 0)
+        if (m_requestedWidth == 0 || m_requestedHeight == 0)
         {
             return;
         }
 
-        Resize(m_width, m_height);
+        RequestRecreate();
     }
 
     bool VulkanSwapChain::ConsumePresentationDirty()
@@ -361,7 +373,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus acquireStatus = Detail::ClassifyAcquireResult(acquireResult);
         if (acquireStatus == SwapChainBeginFrameStatus::OutOfDate)
         {
-            Resize(m_width, m_height);
+            RequestRecreate();
             return acquireStatus;
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
@@ -534,7 +546,7 @@ namespace NorvesLib::RHI::Vulkan
 
         if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
         {
-            Resize(m_width, m_height);
+            RequestRecreate();
         }
         else if (presentResult != vk::Result::eSuccess)
         {
@@ -874,10 +886,8 @@ namespace NorvesLib::RHI::Vulkan
         }
         else
         {
-            // ウィンドウサイズから適切な範囲を設定
-            vk::Extent2D actualExtent = {
-                static_cast<uint32_t>(m_width),
-                static_cast<uint32_t>(m_height)};
+            // サーフェスが寸法を指定しない場合は、最後に要求された寸法を使う。
+            vk::Extent2D actualExtent = {m_requestedWidth, m_requestedHeight};
 
             // 最小・最大の制約内に収める
             actualExtent.width = std::clamp(actualExtent.width,
