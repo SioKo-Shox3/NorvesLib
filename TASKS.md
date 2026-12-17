@@ -11386,3 +11386,11 @@ TASK にした理由（判断の根拠）:
 - タスクのブランチ `task/G19-GR109-GPU-HISTORY` の `RenderingCoordinator.cpp:2964-3005` は、結果が上限の件数に達したリストがあるフレームで警告しています。そのため、ちょうど 128 件で何も捨てていなくても警告が出て、捨てた数も分かりません。元のタスクの done-when の取りこぼしで、直す場所がはっきりしているのでタスクにしました。
 - 警告のコードは GPU-HISTORY のブランチにしかないので、after を GPU-HISTORY にしました。ICommandList の口は既定で空を返すので、ほかの実装は壊れません。Release では今と同じく GPU を測りません。触る範囲には RHI/Vulkan と RenderThread という危険地帯が含まれるので、評価者を通します。
 - 試験は足させません（試験を作らない決まり）。確かめは Debug のビルドだけにしました。
+
+## G19-GR106-PIPELINE-CACHE-P1: 上限を超えるパイプラインキャッシュのファイルを、確保と読み込みの前に退ける
+- status: todo
+- done-when: (1) `Library/Core/Public/Platform/PlatformFile.h` に、読み込む大きさの上限を受け取る `ReadFileBytes` の形を足す。Windows の実装では `GetFileSizeEx` で得た大きさを上限と比べ、超えていれば配列を確保せず `ReadFile` も呼ばずに失敗を返す。失敗のときは出力を変えない。上限の無い今の `ReadFileBytes` と `IFileOperations::ReadAll` を使う既存の呼び出し元の振る舞いは変えない。(2) `VulkanDevice::TryLoadPipelineCache` はこの上限つきの形を `MaxPipelineCacheFileSize`(512 MiB)で呼ぶ。上限を超えたファイルは `PIPELINE_CACHE_LOAD result=rejected reason=file_size` のログを出して退け、新しい空の `VkPipelineCache` を作る今の経路へ進む。上限以下のファイルの検査(`FindPipelineCacheRejectionReason`)と読み込みは今のまま。(3) `cmake --build build --config Debug --target Game -- /m:1` が通る。試験は作らない・回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Platform/PlatformFile.h, Library/Core/Private/Platform/Windows/WindowsPlatformFile.cpp, Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp, TASKS.md, PROGRESS.md
+- from: G19-GR106-PIPELINE-CACHE
+- effort: high
