@@ -17366,3 +17366,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[990/991] Linking CXX executable Game/Debug/Game.exe`。エラー 0 件。出力は `.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。試験・M9 の台本・アプリの起動は決まりにより回していない。
 - Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするか・1 フレームの費用)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
 - Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外し、`paths` に AI の `StimulusEvaluation.cpp` を足した形で完了とした。人が聴くときの見どころは前の反復の記録のとおり。
+
+## G19-GR118-DISPLAY-WINDOW 反復 2(2026-12-17): 統合ブランチの取り込み
+- Done: `feature/scene-launcher` を取り込み、`Game/Boot/GameBoot.cpp` の include の衝突を両方残す形で解いた(表示設定の読み込みと、ストアの起動前の確かめの両方が残る)。取り込み後に Game の Debug ビルドが通った(`exit=0`、`Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`)。
+- Next: ランナーが回す評価者の判定を待つ。実機での確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 実装は足していない。`PROGRESS.md` の衝突は統合ブランチ側を採った。試験とアプリの起動は決まりにより回していない。
