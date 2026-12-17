@@ -17994,3 +17994,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
 - Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
 - U12 再開の事前検査（一時的な ProgressionState）・再開でエンディングの保留を消す・閉じる要求で確認の種類を先に QuitGame にする: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-223018: 判断による再開と差し戻しの対応)
+- Done: 前回の差し戻し 3 件を直し、判断役が書き換えた完了条件(既定のプレイ場面は `rendering3dtest`、エンディングのキーの既定は空)の形で仕上げた。
+  - 「つづきから」の事前検査: `Game::Session::CanApplyProgressSaveData` が、セーブの撃破状態を一時的な `ProgressionState` に適用できるかを調べる。タイトルはこれが通るときだけ「つづきから」を出す。`ConsumeSavePayload` は `m_ProgressSaveData` を書き換える前に同じ検査をし、通らなければ状態のストア・枯れ度・進行・保持している進行データのどれも変えずに失敗を返す(タイトルに留まる)。
+  - 再開(つづきから)に成功したときも、新規開始と同じく、前のプレイで保留したエンディングの要求と到達済みの印を消す。
+  - プレイ中に窓を閉じる要求が来たら、終了の確認を積む途中でも先に確認の種類を QuitGame に替える。重ねて積まない条件は `RequestPush` にだけ掛ける。「タイトルに戻る」の確認を積む途中に閉じても、「はい」でゲームが終わる。
+  - `GameFlowConfig::EndingStateKey` の説明に、既定が空のときはプレイからエンディングへ進まないこと、何をもってプレイの完了とするかは使う側がこのキーで決めることを書いた。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を FreeType を含む通常の構成(ImGui・文字描画あり)で回し、exit=0。`GameSession.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・アプリの起動の確かめも回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブのスロットの撃破状態が壊れている(同じ ID が 2 回ある)ときは「つづきから」が出ないこと。ポーズで「タイトルに戻る」を選んだ直後に窓を閉じると終了の確認が出て、「はい」でゲームが終わること。
+- Notes: 採った判断と既知の限界。
+  - 既定の設定(`endingStateKey` が空)では、プレイからエンディングへは進まない。エンディングまでの流れを見るには、`Assets/Data/state_keys.json` に bool のキーを足して `game_flow.json` の `endingStateKey` に書き、プレイ中にそのキーを true にする(または `GameSession::RequestEnding()` を呼ぶ)。後回しにした G15-GR119-FLOW-CHECK を始めるときに、その手段を決める。
+  - 完了条件から試験の (6)・(7)(`Scripts/Test-GameFlow.ps1`・`GameFlowTest`)は外れた。
+  - 撃破状態を適用できないセーブでは、`ProgressionState` も自分のエラーをログに出すので、タイトルを開くたびにエラーが 1 行出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
