@@ -17142,3 +17142,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 追跡を外した声のバックエンドに触れず、遮蔽を評価して当てた値だけを返す: 着地(直し 0 回)
 - U11 足音の地表名を Primary の登録名にし、FootstepSet と親への切り替えを足音の選択でする: 着地(直し 0 回)
 - U12 文書を直しに合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 3）
+- Done: 評価の差し戻し 4 点を直した。(1) AI の `ComputeHearingSearchRadius` は閾値の利得を `ComputeAcousticDistanceGainDb`、距離を新しい `ComputeAcousticDistanceForGainDb`(`Library/Core/Public/Scene/AcousticTransmission.h`。利得が目標以上になる最も遠い距離を対数の二分探索で求める)で求める。`NoiseSinkBridge` の Loudness の換算も同じ関数を使う。(2) 足音の地表名は `QuerySurface` の Primary の登録名の小文字。草の密度による `grass` の上書きは外した。足音の定義に名前が無ければ、`IFootstepSystem::SetSurfaceFallback` で登録した `TerrainSurfaceQuery` が表面から親へたどった `Audio.FootstepSet` を最大 8 件試し、最後に `default` を使う(歩様を先に固定して地表名を順に試し、無ければ歩様を `default` にして同じ順)。(3) `UntrackVoice` の後は、再登録か再生の終わり(`Drained`・`Destroyed`・`Quarantined`・無効なハンドル)まで背後のローパスも送らない。(4) `TryGetVoiceAcoustics` は評価した遮蔽を含む値の送信に成功するまで false、以後は最後に成功した値を返す。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を今のコードに合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: 反復 1 の記録に加えて、`Dirt_Mud` の表面を指定した静的なコライダーの上では泥(`mud`)の足音、`Concrete` の上では岩(`rock`)の足音、`Metal`・`Wood`・`Water_Shallow` の上では既定の足音になる。草の層の地形でも、Primary が `Grass_Tall` でなければ草の音にならない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
+- Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
