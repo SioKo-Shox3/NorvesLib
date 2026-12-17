@@ -73,6 +73,8 @@ namespace Game::GameModes
             AssetPreviewReloadSource Source;
             String Name;
             NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::WideString> WatchKeys;
+            // 元ファイルを読み直す前に、比較の基準が確定するのを待つ監視先。
+            NorvesLib::Core::Container::VariableArray<String> SettleWaitPaths;
             AssetViewerReloadState State;
             bool bWatchReadyLogged = false;
         };
@@ -93,6 +95,8 @@ namespace Game::GameModes
         void AddWatchPaths(const AssetPreviewReloadSource& source);
         void LogWatchReady();
         void PollChanges();
+        bool AreWatchPathsSettled(NorvesLib::Core::Container::Span<const String> paths) const;
+        void DeferAttempt();
         void BeginAttempt();
         void SpawnStep();
         void PollCook(Context& ctx, AssetPreviewData& data);

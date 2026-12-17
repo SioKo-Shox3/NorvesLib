@@ -274,16 +274,63 @@ namespace Game::GameModes
         }
     }
 
+    bool AssetPreviewReloader::AreWatchPathsSettled(C::Span<const String> paths) const
+    {
+        return std::all_of(paths.begin(), paths.end(), [this](const String& path)
+        {
+            return m_Watcher.QuerySettledContent(path).State == Core::Asset::FileSettleState::Settled;
+        });
+    }
+
+    void AssetPreviewReloader::DeferAttempt()
+    {
+        if (m_Queue.size() > 1)
+        {
+            const size_t index = m_Queue.front();
+            m_Queue.pop_front();
+            m_Queue.push_back(index);
+        }
+    }
+
     void AssetPreviewReloader::BeginAttempt()
     {
         const size_t index = m_Queue.front();
         auto& asset = m_Assets[index];
+        if (!asset.SettleWaitPaths.empty())
+        {
+            if (!AreWatchPathsSettled(asset.SettleWaitPaths))
+            {
+                DeferAttempt();
+                return;
+            }
+            asset.SettleWaitPaths.clear();
+        }
+
         auto& status = m_Statuses[index];
         // 元が消えたときも試行を数え、再作成の通知を受け取れるよう監視先を残す。
         AssetPreviewReloadSource source;
         String reason;
         const bool bResolved = ResolveAssetPreviewReloadSource(asset.Source.LogicalPath, asset.Source.bSkeletal,
                                                               source, reason);
+        if (bResolved)
+        {
+            auto keys = MakeWatchKeys(source);
+            if (keys != asset.WatchKeys)
+            {
+                asset.WatchKeys = std::move(keys);
+                // ほかの資産で確定を待っている変更を保つ。参照が外れたパスの通知は WatchKeys で除く。
+                AddWatchPaths(source);
+            }
+
+            // 追加した監視先の初回観測では変更が通知されないため、比較の基準が確定してから焼く。
+            if (!AreWatchPathsSettled(source.WatchPaths))
+            {
+                asset.SettleWaitPaths = std::move(source.WatchPaths);
+                DeferAttempt();
+                return;
+            }
+        }
+
         const uint32_t version = BeginAssetViewerCook(asset.State);
         status.Phase = asset.State.Phase;
         status.AttemptCount = asset.State.AttemptCount;
@@ -298,13 +345,6 @@ namespace Game::GameModes
         }
 
         asset.Source = std::move(source);
-        auto keys = MakeWatchKeys(asset.Source);
-        if (keys != asset.WatchKeys)
-        {
-            asset.WatchKeys = std::move(keys);
-            // ほかの資産で確定を待っている変更を保つ。参照が外れたパスの通知は WatchKeys で除く。
-            AddWatchPaths(asset.Source);
-        }
         if (asset.Source.bSkeletal && !asset.Source.BvhSettingsError.empty())
         {
             Fail("bvh_settings_invalid:" + asset.Source.BvhSettingsError);
