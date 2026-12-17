@@ -107,7 +107,8 @@ public:
     }
 
     /// GameThread からクライアント領域の幅と高さを物理 px で指定する。
-    /// 最大化中は最大化を保ち、元に戻したときの位置と大きさだけを調整する。
+    /// 最大化中はその状態を保ち、元に戻したときの位置と大きさだけを調整する。
+    /// 戻り先の窓は外枠を含めて現在のモニターの作業領域に収める。
     /// 最大化していないときと既定の実装では SetClientSize を呼ぶ。
     virtual bool SetClientSizeKeepMaximized(int width, int height)
     {
@@ -120,7 +121,9 @@ public:
         return {};
     }
 
-    /// GameThread から指定のモニターへ窓を移す。既定では主モニターの指定（nullptr または空文字列）だけが成功する。
+    /// GameThread から指定のモニターへ窓を移す。最大化した窓は最大化のまま移し、
+    /// 元に戻したときの窓が移動先のモニターの作業領域に収まるようにする。
+    /// 既定では主モニターの指定（nullptr または空文字列）だけが成功する。
     virtual bool MoveToMonitor(const char* deviceName)
     {
         return !deviceName || deviceName[0] == '\0';

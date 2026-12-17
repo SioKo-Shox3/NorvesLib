@@ -43,6 +43,14 @@ namespace NorvesLib
                     return SetWindowLong(window, index, static_cast<LONG>(value)) != 0 || GetLastError() == ERROR_SUCCESS;
                 }
 
+                // 外枠を含む窓が作業領域に収まるように、画面座標で左上の位置を調整する。
+                RECT FitWindowRectToWorkArea(const Engine::DisplayRect& work, int width, int height, POINT position)
+                {
+                    const int left = std::max(work.Left, std::min<int>(position.x, work.Right - width));
+                    const int top = std::max(work.Top, std::min<int>(position.y, work.Bottom - height));
+                    return {left, top, left + width, top + height};
+                }
+
                 bool IsWindowsKeyRepeat(WPARAM wParam, uint32_t vk, LPARAM lParam, const WindowsKeyRepeatGate &gate)
                 {
                     if ((lParam & 0x40000000) == 0)
@@ -709,23 +717,28 @@ namespace NorvesLib
                 return true;
             }
 
-            void WindowsWindow::AdjustWindowSize(DWORD style, DWORD exStyle, UINT dpi, int &width, int &height)
+            bool WindowsWindow::AdjustWindowSize(DWORD style, DWORD exStyle, UINT dpi, int& width, int& height)
             {
                 // クライアント領域が指定されたサイズになるようにウィンドウサイズを調整
                 RECT rect = {0, 0, width, height};
-                AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi);
+                if (!AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi))
+                {
+                    return false;
+                }
                 width = rect.right - rect.left;
                 height = rect.bottom - rect.top;
+                return true;
             }
 
-            void WindowsWindow::GetFrameSize(UINT dpi, int& width, int& height) const
+            bool WindowsWindow::GetFrameSize(UINT dpi, int& width, int& height) const
             {
-                const DWORD style = static_cast<DWORD>(GetWindowLong(m_hWnd, GWL_STYLE));
-                const DWORD exStyle = static_cast<DWORD>(GetWindowLong(m_hWnd, GWL_EXSTYLE));
+                DWORD style = 0;
+                DWORD exStyle = 0;
                 width = 0;
                 height = 0;
                 // 最大化中も、通常の大きさに戻したときの外枠を求める。
-                AdjustWindowSize(style & ~WS_MAXIMIZE, exStyle, dpi, width, height);
+                return ReadWindowStyle(m_hWnd, GWL_STYLE, style) && ReadWindowStyle(m_hWnd, GWL_EXSTYLE, exStyle) &&
+                       AdjustWindowSize(style & ~WS_MAXIMIZE, exStyle, dpi, width, height);
             }
 
             bool WindowsWindow::ReadMonitorInfo(HMONITOR monitor, Engine::MonitorInfo& info)
@@ -1161,25 +1174,54 @@ namespace NorvesLib
                 return Engine::Detail::DpiToScale(m_hWnd ? GetDpiForWindow(m_hWnd) : GetDpiForSystem());
             }
 
-            bool WindowsWindow::FitWindowRectToWorkArea(Engine::ClientSize& size, RECT& rect) const
+            RECT WindowsWindow::BuildNormalPosition(const Engine::MonitorInfo& monitor, Engine::ClientSize size,
+                                                    const RECT* normalHint, DWORD exStyle) const
             {
-                Engine::MonitorInfo monitor;
-                if (!ReadMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), monitor))
+                int frameWidth = 0;
+                int frameHeight = 0;
+                if (!GetFrameSize(monitor.Dpi, frameWidth, frameHeight))
+                {
+                    return {};
+                }
+                const auto& work = monitor.WorkRect;
+                size = Engine::Detail::FitClientSizeToWorkArea(size, work, frameWidth, frameHeight);
+                const int width = size.Width + frameWidth;
+                const int height = size.Height + frameHeight;
+
+                // 通常の窓の rcNormalPosition は作業領域の座標、ツールウィンドウは画面座標を使う。
+                POINT offset{};
+                if (!(exStyle & WS_EX_TOOLWINDOW))
+                {
+                    offset.x = work.Left - monitor.MonitorRect.Left;
+                    offset.y = work.Top - monitor.MonitorRect.Top;
+                }
+
+                RECT rect{};
+                if (normalHint && !IsRectEmpty(normalHint))
+                {
+                    const POINT position{normalHint->left + offset.x, normalHint->top + offset.y};
+                    rect = FitWindowRectToWorkArea(work, width, height, position);
+                }
+                else
+                {
+                    const auto center = Engine::Detail::CenterRectInWorkArea(work, width, height);
+                    rect = {center.Left, center.Top, center.Right, center.Bottom};
+                }
+                return {rect.left - offset.x, rect.top - offset.y, rect.right - offset.x, rect.bottom - offset.y};
+            }
+
+            bool WindowsWindow::ApplyMaximizedPlacement(WINDOWPLACEMENT& placement)
+            {
+                if (IsRectEmpty(&placement.rcNormalPosition))
                 {
                     return false;
                 }
-
-                int frameWidth = 0;
-                int frameHeight = 0;
-                GetFrameSize(GetDpiForWindow(m_hWnd), frameWidth, frameHeight);
-                const auto& work = monitor.WorkRect;
-                size = Engine::Detail::FitClientSizeToWorkArea(size, work, frameWidth, frameHeight);
-                const int windowWidth = size.Width + frameWidth;
-                const int windowHeight = size.Height + frameHeight;
-                const int left = std::max(work.Left, std::min<int>(rect.left, work.Right - windowWidth));
-                const int top = std::max(work.Top, std::min<int>(rect.top, work.Bottom - windowHeight));
-                rect = {left, top, left + windowWidth, top + windowHeight};
-                return true;
+                placement.showCmd = SW_SHOWMAXIMIZED;
+                const bool bPrevious = m_bIgnoreSuggestedDpiRect;
+                m_bIgnoreSuggestedDpiRect = true;
+                const BOOL bPlaced = SetWindowPlacement(m_hWnd, &placement);
+                m_bIgnoreSuggestedDpiRect = bPrevious;
+                return bPlaced && IsZoomed(m_hWnd);
             }
 
             bool WindowsWindow::SetClientSize(int width, int height)
@@ -1198,18 +1240,25 @@ namespace NorvesLib
                     ShowWindow(m_hWnd, SW_RESTORE);
                 }
 
+                Engine::MonitorInfo monitor;
                 Engine::ClientSize current;
-                Engine::ClientSize size{width, height};
                 RECT window{};
                 if (!ReadClientSize(current.Width, current.Height) || !GetWindowRect(m_hWnd, &window) ||
-                    !FitWindowRectToWorkArea(size, window))
+                    !ReadMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), monitor))
                 {
                     return false;
                 }
+                int frameWidth = 0;
+                int frameHeight = 0;
+                GetFrameSize(GetDpiForWindow(m_hWnd), frameWidth, frameHeight);
+                const auto size = Engine::Detail::FitClientSizeToWorkArea(
+                    {width, height}, monitor.WorkRect, frameWidth, frameHeight);
                 if (size == current)
                 {
                     return true;
                 }
+                window = FitWindowRectToWorkArea(monitor.WorkRect, size.Width + frameWidth, size.Height + frameHeight,
+                                                 {window.left, window.top});
                 return ApplyWindowRect({window.left, window.top, window.right, window.bottom}) &&
                        ReadClientSize(m_width, m_height);
             }
@@ -1225,36 +1274,19 @@ namespace NorvesLib
                     return false;
                 }
 
+                Engine::MonitorInfo monitor;
                 WINDOWPLACEMENT placement{};
                 placement.length = sizeof(placement);
                 DWORD exStyle = 0;
-                if (!GetWindowPlacement(m_hWnd, &placement) || !ReadWindowStyle(m_hWnd, GWL_EXSTYLE, exStyle))
+                if (!ReadMonitorInfo(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), monitor) ||
+                    !GetWindowPlacement(m_hWnd, &placement) || !ReadWindowStyle(m_hWnd, GWL_EXSTYLE, exStyle))
                 {
                     return false;
                 }
 
-                POINT offset{};
-                if (!(exStyle & WS_EX_TOOLWINDOW))
-                {
-                    Engine::MonitorInfo primary;
-                    if (!FindMonitor(nullptr, primary))
-                    {
-                        return false;
-                    }
-                    // WINDOWPLACEMENT の rcNormalPosition は作業領域の座標なので、主モニターの作業領域と画面の原点の差を補う。
-                    offset.x = primary.WorkRect.Left - primary.MonitorRect.Left;
-                    offset.y = primary.WorkRect.Top - primary.MonitorRect.Top;
-                }
-
-                RECT& normal = placement.rcNormalPosition;
-                Engine::ClientSize size{width, height};
-                if (!OffsetRect(&normal, offset.x, offset.y) || !FitWindowRectToWorkArea(size, normal) ||
-                    !OffsetRect(&normal, -offset.x, -offset.y))
-                {
-                    return false;
-                }
-                placement.showCmd = SW_SHOWMAXIMIZED;
-                return SetWindowPlacement(m_hWnd, &placement) != FALSE;
+                placement.rcNormalPosition = BuildNormalPosition(
+                    monitor, {width, height}, &placement.rcNormalPosition, exStyle);
+                return ApplyMaximizedPlacement(placement);
             }
 
             bool WindowsWindow::MoveToMonitor(const char* deviceName)
@@ -1278,9 +1310,52 @@ namespace NorvesLib
                 {
                     return true;
                 }
-                if (IsIconic(m_hWnd) || IsZoomed(m_hWnd))
+                if (IsIconic(m_hWnd))
                 {
                     ShowWindow(m_hWnd, SW_RESTORE);
+                }
+                else if (IsZoomed(m_hWnd))
+                {
+                    // 戻り先の外寸から移動前の枠を引き、クライアントの大きさを物理 px で引き継ぐ。
+                    WINDOWPLACEMENT placement{};
+                    placement.length = sizeof(placement);
+                    DWORD exStyle = 0;
+                    int frameWidth = 0;
+                    int frameHeight = 0;
+                    const UINT sourceDpi = GetDpiForWindow(m_hWnd);
+                    if (!GetWindowPlacement(m_hWnd, &placement) || !ReadWindowStyle(m_hWnd, GWL_EXSTYLE, exStyle) ||
+                        !sourceDpi || !GetFrameSize(sourceDpi, frameWidth, frameHeight))
+                    {
+                        return false;
+                    }
+                    const RECT& normal = placement.rcNormalPosition;
+                    const Engine::ClientSize size{static_cast<int>(normal.right - normal.left) - frameWidth,
+                                                  static_cast<int>(normal.bottom - normal.top) - frameHeight};
+                    if (size.Width <= 0 || size.Height <= 0)
+                    {
+                        return false;
+                    }
+
+                    placement.rcNormalPosition = BuildNormalPosition(destination, size, nullptr, exStyle);
+                    if (!ApplyMaximizedPlacement(placement))
+                    {
+                        return false;
+                    }
+                    if (MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) != target)
+                    {
+                        // 戻り先だけが更新された場合は、最大化中の窓も移動先の外枠に合わせる。
+                        const int padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, destination.Dpi);
+                        const int borderX = GetSystemMetricsForDpi(SM_CXSIZEFRAME, destination.Dpi) + padding;
+                        const int borderY = GetSystemMetricsForDpi(SM_CYSIZEFRAME, destination.Dpi) + padding;
+                        const auto& work = destination.WorkRect;
+                        if (!ApplyWindowRect({work.Left - borderX, work.Top - borderY,
+                                              work.Right + borderX, work.Bottom + borderY}) ||
+                            MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) != target || !IsZoomed(m_hWnd))
+                        {
+                            return false;
+                        }
+                    }
+                    return ReadClientSize(m_width, m_height);
                 }
 
                 Engine::ClientSize current;

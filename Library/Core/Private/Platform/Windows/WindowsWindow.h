@@ -108,15 +108,18 @@ namespace NorvesLib
                  * @param dpi 外枠の計算に使う DPI
                  * @param width ウィンドウ幅（調整される）
                  * @param height ウィンドウ高さ（調整される）
+                 * @return 外枠を含む大きさを取得できたら true
                  */
-                static void AdjustWindowSize(DWORD style, DWORD exStyle, UINT dpi, int &width, int &height);
+                static bool AdjustWindowSize(DWORD style, DWORD exStyle, UINT dpi, int& width, int& height);
 
-                void GetFrameSize(UINT dpi, int& width, int& height) const;
+                bool GetFrameSize(UINT dpi, int& width, int& height) const;
                 static bool ReadMonitorInfo(HMONITOR monitor, Engine::MonitorInfo& info);
                 static HMONITOR FindMonitor(const char* deviceName, Engine::MonitorInfo& info);
                 bool ReadClientSize(int& width, int& height) const;
-                // 要求寸法と画面座標の矩形を、作業領域に収まるクライアント寸法と外枠込みの矩形に直す。
-                bool FitWindowRectToWorkArea(Engine::ClientSize& size, RECT& rect) const;
+                // 戻り先の指定がなければ作業領域の中央に配置する。枠の大きさを取得できなければ空の矩形を返す。
+                RECT BuildNormalPosition(const Engine::MonitorInfo& monitor, Engine::ClientSize size,
+                                         const RECT* normalHint, DWORD exStyle) const;
+                bool ApplyMaximizedPlacement(WINDOWPLACEMENT& placement);
                 bool ApplyWindowRect(const Engine::DisplayRect& rect, HWND insertAfter = nullptr,
                                      UINT flags = SWP_NOZORDER | SWP_NOACTIVATE);
                 void RequestBorderlessRefit();
