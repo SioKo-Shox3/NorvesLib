@@ -17126,3 +17126,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
 - U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
 - U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)
+- U8 U4 の差分を当て直す(リスナーの Entity と子の体・コライダーを集めて登録する): 着地(直し 0 回)

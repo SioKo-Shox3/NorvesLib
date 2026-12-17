@@ -129,7 +129,9 @@ namespace Game::Gameplay::Audio
             m_Clock = Core::Container::MakeUnique<AmbienceWindClock>(engine);
         }
 
-        m_NoiseBridge.reset();
+        ReleaseAudioBindings();
+        m_Audio = &audio;
+        m_Audio->SetListenerQueryFilterSource(&m_ListenerFilter);
         const auto* queue = audio.GetNoiseQueue();
         auto* ai = NorvesLib::Modules::AI::FindAIModule(Core::Module::GetModuleRegistry());
         if (queue && ai)
@@ -141,18 +143,28 @@ namespace Game::Gameplay::Audio
 
     void GameAudioInputs::Uninstall()
     {
-        m_NoiseBridge.reset();
         if (m_Inputs && !m_Inputs->Scopes.empty())
         {
+            ReleaseAudioBindings();
             m_bUninstallPending = true;
             return;
         }
         Teardown();
     }
 
-    void GameAudioInputs::Teardown()
+    void GameAudioInputs::ReleaseAudioBindings()
     {
         m_NoiseBridge.reset();
+        if (m_Audio)
+        {
+            m_Audio->SetListenerQueryFilterSource(nullptr);
+            m_Audio = nullptr;
+        }
+    }
+
+    void GameAudioInputs::Teardown()
+    {
+        ReleaseAudioBindings();
         ReleaseInputs();
         m_Clock.reset();
         m_Engine = nullptr;

@@ -1,6 +1,7 @@
 ﻿// 音声定義の読み込み、AI への音の通知、足音と環境音の入力を管理する。
 #pragma once
 
+#include "ListenerOcclusionFilter.h"
 #include "QuadrupedFootstepComponent.h"
 #include "Container/PointerTypes.h"
 
@@ -41,12 +42,13 @@ namespace Game::Gameplay::Audio
         GameAudioInputs(const GameAudioInputs&) = delete;
         GameAudioInputs& operator=(const GameAudioInputs&) = delete;
 
-        /// 音声定義を読み、風の時計と AI への音の通知を用意する。地表と環境の入力は作らない。
+        /// 音声定義を読み、風の時計と AI への音の通知を用意し、遮蔽判定のフィルターを登録する。
+        /// 地表と環境の入力は作らない。
         /// 読み込みを試みた定義がすべて受理されれば true。
         bool Install(AudioModule::IAudioModule& audio, NorvesLib::Core::Engine::Engine& engine,
                      const NorvesLib::Core::Asset::AssetSystem& assets);
 
-        /// アプリの終了時に OnPreShutdown から呼ぶ。AI への音の通知はその場で解除する。
+        /// アプリの終了時に OnPreShutdown から呼ぶ。AI への音の通知と遮蔽判定のフィルターはその場で解除する。
         /// 足音を取り付けた GameModeScope が残っていれば、入力と風の時計を残して戻る。
         /// 最後のスコープの BeforeEntities で登録を外し、入力、風の時計の順に破棄する。
         /// 該当するスコープがなければ、その場で片付ける。
@@ -70,10 +72,13 @@ namespace Game::Gameplay::Audio
         void CreateInputs();
         void DetachScope(const NorvesLib::Core::GameMode::GameModeScope* scope);
         void ReleaseInputs();
+        void ReleaseAudioBindings();
         void Teardown();
 
         NorvesLib::Core::Engine::Engine* m_Engine = nullptr;
         NorvesLib::Core::Container::TUniquePtr<AmbienceWindClock> m_Clock;
+        AudioModule::IAudioModule* m_Audio = nullptr;
+        ListenerOcclusionFilter m_ListenerFilter;
         NorvesLib::Core::Container::TUniquePtr<NoiseSinkBridge> m_NoiseBridge;
         NorvesLib::Core::Container::TUniquePtr<Inputs> m_Inputs;
         bool m_bUninstallPending = false;
