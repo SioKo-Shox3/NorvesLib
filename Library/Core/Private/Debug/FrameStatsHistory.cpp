@@ -106,6 +106,11 @@ namespace NorvesLib::Debug
         return static_cast<uint32_t>(m_PassNames.size() - 1u);
     }
 
+    const Core::Container::String* FrameStatsHistory::FindPassName(uint32_t nameIndex) const
+    {
+        return nameIndex < m_PassNames.size() ? &m_PassNames[nameIndex] : nullptr;
+    }
+
     void FrameStatsHistory::AddPassSample(FrameStatsRecord& record, uint32_t nameIndex, float gpuMs)
     {
         if (nameIndex >= m_PassNames.size() || m_PassNames[nameIndex] == "FrameGPU" || !std::isfinite(gpuMs))

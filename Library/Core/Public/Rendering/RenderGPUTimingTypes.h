@@ -19,6 +19,14 @@ namespace NorvesLib::Core::Rendering
         bool bValid = false;
     };
 
+    // RenderThread が描き終えた 1 フレームの CPU 側の値を GameThread の履歴へ渡す。
+    struct RenderFrameCPUTiming
+    {
+        uint64_t FrameNumber = 0u;   // RenderPassGPUTiming と同じ描画パケットのフレーム番号
+        float RenderThreadMs = 0.0f; // RenderFrame の入口から末尾までの時間（パケットの返却を除く）
+        uint32_t DrawCallCount = 0u; // 統計のスナップショットと同じ描画呼び出し回数
+    };
+
     namespace Detail
     {
         class GPUTimingMailbox
@@ -82,6 +90,45 @@ namespace NorvesLib::Core::Rendering
             Thread::Mutex m_Mutex;
             Container::VariableArray<RenderPassGPUTiming> m_Timings;
             uint64_t m_DroppedFrameCount = 0u;
+        };
+
+        class RenderFrameCPUTimingMailbox
+        {
+        public:
+            void Append(const RenderFrameCPUTiming& timing)
+            {
+                Thread::ScopedLock lock(m_Mutex);
+                if (m_Timings.size() == MaximumFrameCount)
+                {
+                    m_Timings.erase(m_Timings.begin());
+                    ++m_DroppedCount;
+                }
+                m_Timings.push_back(timing);
+            }
+
+            bool Consume(Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+                         uint64_t& outDroppedCount)
+            {
+                Thread::ScopedLock lock(m_Mutex);
+                outTimings = m_Timings;
+                outDroppedCount = m_DroppedCount;
+                m_Timings.clear();
+                m_DroppedCount = 0u;
+                return !outTimings.empty() || outDroppedCount > 0u;
+            }
+
+            void Clear()
+            {
+                Thread::ScopedLock lock(m_Mutex);
+                m_Timings.clear();
+                m_DroppedCount = 0u;
+            }
+
+        private:
+            static constexpr uint32_t MaximumFrameCount = 1024u;
+            Thread::Mutex m_Mutex;
+            Container::VariableArray<RenderFrameCPUTiming> m_Timings;
+            uint64_t m_DroppedCount = 0u;
         };
     } // namespace Detail
 } // namespace NorvesLib::Core::Rendering

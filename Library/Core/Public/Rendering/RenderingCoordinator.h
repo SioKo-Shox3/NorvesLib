@@ -353,6 +353,17 @@ namespace NorvesLib::Core::Rendering
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
+
+        /**
+         * @brief GameThread から呼び、描画が完了したフレームの記録をまとめて回収する。
+         * @param outTimings 未回収のフレーム番号、CPU 時間、描画呼び出し回数を描画順に格納する。
+         * @param outDroppedCount 前回の回収以降に容量を超えて破棄したフレーム数。
+         * @return 回収する値がない場合は false を返す。
+         */
+        bool TryConsumeCompletedRenderFrameCPUTimings(
+            Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+            uint64_t& outDroppedCount);
+
         bool SupportsGPUTimings() const;
 
         /** @brief どのスレッドからでも GPU 時間の購読者を 1 つ追加する。 */
@@ -1100,6 +1111,7 @@ namespace NorvesLib::Core::Rendering
         // 同期
         Thread::Mutex m_Mutex;
         Detail::GPUTimingMailbox m_GPUTimingMailbox;
+        Detail::RenderFrameCPUTimingMailbox m_RenderFrameCPUTimingMailbox;
         Thread::Atomic<uint32_t> m_GPUTimingSubscriberCount{0u};
         Thread::Atomic<bool> m_bGPUTimingSubscriptionsDisabled{false};
 #if NORVES_ENABLE_STATS

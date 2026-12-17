@@ -141,6 +141,8 @@ namespace NorvesLib::Debug
         uint32_t GetCount() const;
         /** @brief パス名を登録して同名なら同じ番号を返す。1024 件を超える新規名には UINT32_MAX を返し、一度だけ警告する */
         uint32_t InternPassName(const char* name);
+        /** @brief InternPassName で登録したパス名を返す。番号が範囲外なら nullptr を返す */
+        const Core::Container::String* FindPassName(uint32_t nameIndex) const;
         /** @brief 同じフレームの同名パスに GPU 時間を加算する。未登録の番号や FrameGPU は無視する */
         void AddPassSample(FrameStatsRecord& record, uint32_t nameIndex, float gpuMs);
         /** @brief 両方の Mailbox から受け取った破棄数をそれぞれ累計に加える */

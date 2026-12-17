@@ -2872,6 +2872,13 @@ namespace NorvesLib::Core::Rendering
         return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount);
     }
 
+    bool RenderingCoordinator::TryConsumeCompletedRenderFrameCPUTimings(
+        Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+        uint64_t& outDroppedCount)
+    {
+        return m_RenderFrameCPUTimingMailbox.Consume(outTimings, outDroppedCount);
+    }
+
     bool RenderingCoordinator::SupportsGPUTimings() const
     {
         return m_CommandList && m_CommandList->SupportsGPUTimestamps();
@@ -3076,6 +3083,7 @@ namespace NorvesLib::Core::Rendering
         m_bLightRevisionHashValid = false;
         m_LightRevisionIntensities.clear();
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -4914,6 +4922,7 @@ namespace NorvesLib::Core::Rendering
         m_bLatestCompletedGPUTimeValid = false;
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -6479,6 +6488,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
+#if NORVES_ENABLE_STATS
+        const auto renderThreadStartTime = std::chrono::high_resolution_clock::now();
+#endif
         if (!m_bInitialized || !packet)
         {
             return;
@@ -7624,6 +7636,13 @@ namespace NorvesLib::Core::Rendering
         if (bTraceActive)
         {
             m_PreviousCompletedTotalFrameTimeMs = renderStats.TotalFrameTimeMs;
+        }
+
+        if (endFrameResult.SubmissionSerial != 0)
+        {
+            const float renderThreadMs = std::chrono::duration<float, std::milli>(
+                std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls});
         }
 #endif
     }

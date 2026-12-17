@@ -23,6 +23,9 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Debug/DebugConfig.h"
+#if NORVES_ENABLE_STATS
+#include "Debug/FrameStatsHistory.h"
+#endif
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -429,6 +432,24 @@ namespace NorvesLib::Core::Rendering
          */
         void EndFrame();
 
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
+         * @param frameNumber GameThread のフレーム番号。
+         * @param nowTicks Tick の入口で取得した NorvesLib::Debug::FrameTimeline::NowTicks() の値。
+         */
+        void BeginFrameStats(uint64_t frameNumber, int64_t nowTicks);
+
+        /**
+         * @brief Tick の終わりに GameThread の処理時間をミリ秒で記録する（GameThread 専用）。
+         * @param flags NorvesLib::Debug::FrameStatsFlags の除外の印と原因のラベル。
+         */
+        void EndFrameStats(float gameThreadMs, uint32_t flags);
+
+        /** @brief 直近 300 フレームの履歴の写しと計測値の分位点を返す（GameThread 専用）。 */
+        NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
+#endif
+
         /**
          * @brief フレームの描画完了を待機
          */
@@ -653,6 +674,11 @@ namespace NorvesLib::Core::Rendering
         bool IsShowBoundingBoxes() const { return m_bShowBoundingBoxes; }
 
     private:
+#if NORVES_ENABLE_STATS
+        void ResetFrameStats();
+        void CollectCompletedFrameTimings();
+#endif
+
         // 非同期の読み込み（テクスチャ・モデル・glTF）が残っているか。ジオメトリの GPU への書き込みは含めない
         [[nodiscard]] bool HasPendingAssetLoads() const;
 
@@ -674,6 +700,14 @@ namespace NorvesLib::Core::Rendering
 #endif
 
 #if NORVES_ENABLE_STATS
+        NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        Detail::GPUTimingMailbox m_UnreadGPUTimings;
+        uint64_t m_UnreadDroppedGPUFrameCount = 0u;
+        int64_t m_PreviousFrameStartTicks = 0;
+        bool m_bFrameStatsOpen = false;
+        uint64_t m_RecordedFrameCount = 0u;
+        uint32_t m_StartupSuppressionFrameCount = 120u;
+
         struct AovObjectNamesForFrame
         {
             uint64_t RequestId;
