@@ -17246,3 +17246,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 元のファイルの特定と AssetCook の段の組み立て: 着地(直し 0 回)
 - U6 資産の記録が骨格の読み込みの結果を自分で持つ: 着地(直し 0 回)
 - U5 ビューア専用の骨格の runtime で試行のマニフェストから読む: 着地(直し 0 回)
+- U4 試行のマニフェストから静的モデルを同期に読む: 着地(直し 0 回)
