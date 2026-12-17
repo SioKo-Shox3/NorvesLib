@@ -11306,7 +11306,7 @@ TASK にした理由（判断の根拠）:
 - from: G16-GR75-REAL-INPUTS-P1
 
 ## G19-GR109-TIMELINE-TRACE-P1: `--perf-trace` の成功ログに実際に書き出した秒数を出し、`--perf-timeline` の値が分からないときの警告に実際の状態を出す
-- status: todo
+- status: done
 - done-when:
   1. `--perf-trace=<path>:<秒数>` の秒数が `FrameTimelineMaxRetentionSeconds`（60 秒）を超えるとき、成功ログ「直近 %.3f 秒」に出す値を `std::min(指定の秒数, FrameTimelineMaxRetentionSeconds)` にする。今は `AppLauncher.cpp` の `WritePerfTraceOnExit` が `options.PerfTraceSeconds` をそのまま出している。一方で書き出す範囲は `FrameTimeline::SetRetentionSeconds` と `ExportRecent` で 60 秒に切り詰められている。
   2. 指定の秒数が 60 秒を超えるときは、起動時に「60 秒までに切り詰める」という警告を 1 回出す。
