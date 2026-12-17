@@ -16578,3 +16578,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 開発の構成で起動し、ログの `PIPELINE_WARMUP ... taa=1` の後、ランチャー(FXAA)から各シーンへ入って終了したときの `PIPELINE_CREATE_AFTER_WARMUP` の値が前より減っているか。ウォームアップの後と終了時に `PIPELINE_CACHE_SAVE result=written` が出るか。
 - Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
 - Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
+- U24 RegisterMesh の成功ログを表への挿入より前に出し、挿入の後から return true までに例外を出しうる処理を置かない: 着地(直し 0 回)
