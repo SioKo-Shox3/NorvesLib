@@ -307,7 +307,7 @@ namespace Game::GameModes
         outSteps.clear();
         const String manifest = Platform::JoinPath(attemptDirectory, "manifest.json");
         const bool bSkeletal = source.bSkeletal;
-        // 隣の .import.json は AssetCook が既定で探す。画像の段はマニフェストを上書きする。
+        // 隣の .import.json は AssetCook が既定で探す。画像の段は同じマニフェストに項目を追加する。
         auto& model = outSteps.emplace_back();
         model.Label = "model";
         model.OutputLogPath = Platform::JoinPath(attemptDirectory, "cook-0.log");
