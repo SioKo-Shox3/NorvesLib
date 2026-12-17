@@ -15778,3 +15778,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 起動しての確かめは回さない決まりなので、していない。人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 30・33(第 2 ショットを別のカメラのトラックへ移し、スナップをオンにして 96001 tick で取り込むと 2 本目に書かれる)と 34(`crate_move` をロックし、外部で `story_events` を消して保存しても、取り込んだ後にロックが残る)。
 - U31 文書を置き換えたとき、選んでいるトラックの番号を TrackFlags と同じ対応で移す: 着地(直し 0 回)
 - U32 「キー: 現在のカメラ」で、ショットが無いことをロックより先に判定する: 着地(直し 0 回)
+- U33 手動の確かめの表に今回の 2 件を足す: 着地(直し 0 回)
