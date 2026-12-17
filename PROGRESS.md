@@ -17575,3 +17575,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR66-TRACKS-P3 Next: なし。
 - G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
 - U3 時間を進めずに終わった更新で、出来事の回(Batch)も進める: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done(反復 2): 評価の差し戻しを直した。`MarkUpdateWithoutTime` が配送中でなければ出来事の回(`m_Batch`)も進めるので、前の成功した更新の出来事が未配送で残っていても、失敗した更新の後の中断の End の位置は 0 になる。配る順は回の順なので、前の回の Begin が先に届き、End は後に届く。Debug の Game のビルドは exit=0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 成功した更新では回の番号が 1 つ飛ぶ。`Batch` の利用側(`FootIKModifier.cpp`)は大小と一致だけを見るので影響しない。試験と Game の起動による確かめは回さない決まりで回していない。
