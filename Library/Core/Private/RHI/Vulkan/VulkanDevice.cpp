@@ -1290,6 +1290,45 @@ namespace NorvesLib::RHI::Vulkan
             return total;
         }
 
+        // 物理デバイスを指定しないときはインスタンス拡張を調べる。列挙に失敗した場合も任意拡張なしで続ける。
+        bool HasOptionalExtension(const char* name, vk::PhysicalDevice device = {})
+        {
+            const auto enumerate = [device](uint32_t* count, VkExtensionProperties* properties)
+            {
+                if (device)
+                {
+                    return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(device, nullptr, count, properties);
+                }
+                return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceExtensionProperties(nullptr, count, properties);
+            };
+
+            VariableArray<VkExtensionProperties> properties;
+            uint32_t count = 0;
+            VkResult result;
+            do
+            {
+                result = enumerate(&count, nullptr);
+                if (result == VK_SUCCESS && count != 0)
+                {
+                    properties.resize(count);
+                    result = enumerate(&count, properties.data());
+                }
+            } while (result == VK_INCOMPLETE);
+
+            if (result != VK_SUCCESS)
+            {
+                return false;
+            }
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                if (std::strcmp(properties[index].extensionName, name) == 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // 拡張の列挙に失敗したら、結果を例外に含めて初期化を中止する。
         Set<String> EnumerateDeviceExtensionNames(vk::PhysicalDevice device)
         {
@@ -2551,6 +2590,12 @@ namespace NorvesLib::RHI::Vulkan
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
+        if (HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_swapchain_colorspace");
+        }
+
         return extensions;
     }
 
@@ -2598,6 +2643,12 @@ namespace NorvesLib::RHI::Vulkan
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
             m_bMemoryBudgetExtensionEnabled = true;
             NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_memory_budget");
+        }
+
+        if (hasExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_hdr_metadata");
         }
 
         return extensions;
@@ -3394,8 +3445,16 @@ namespace NorvesLib::RHI::Vulkan
 
     SwapChainPtr VulkanDevice::CreateSwapChain(const SwapChainDesc &desc)
     {
+        const bool bSwapchainColorSpaceExtension = HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr;
+        if (HasOptionalExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME, m_physicalDevice))
+        {
+            pfnSetHdrMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
+                VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(static_cast<VkDevice>(m_device), "vkSetHdrMetadataEXT"));
+        }
+
         auto swapChain = MakeShared<VulkanSwapChain>(
-            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc);
+            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc, bSwapchainColorSpaceExtension, pfnSetHdrMetadata);
         return StaticPointerCast<ISwapChain>(swapChain);
     }
 

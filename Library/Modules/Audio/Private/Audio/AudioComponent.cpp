@@ -145,12 +145,13 @@ namespace NorvesLib::Modules::Audio
         PruneHandles(soundSystem);
         SoundPlayParams ownedParams = params;
         ownedParams.OwnerKey = m_OwnerKey;
+        const auto* owner = GetOwner();
+        ownedParams.SourceEntity = owner ? owner->GetEntityHandle() : Core::EntityHandle::Invalid();
         AudioResult result;
         if (Spatialization.Get() == AudioSpatialization::World3D)
         {
             ownedParams.Spatialization = AudioSpatialization::World3D;
             ownedParams.Spatial = MakeSpatialSettings();
-            const auto* owner = GetOwner();
             const Math::Vector3 position = owner ? owner->GetWorldTransform().position : Math::Vector3::Zero;
             result = soundSystem.PlayAt(id, position, ownedParams, outHandle);
         }

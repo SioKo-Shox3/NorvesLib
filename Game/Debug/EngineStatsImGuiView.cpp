@@ -4,6 +4,16 @@
 
 #include "Core/Public/Logging/LogMacros.h"
 
+#if NORVES_ENABLE_STATS
+#include "Core/Public/Debug/ChromeTraceWriter.h"
+#include "Core/Public/Debug/Stats.h"
+
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <system_error>
+#endif
+
 #include "imgui.h"
 
 #if NORVES_ENABLE_STATS
@@ -216,6 +226,7 @@ namespace Game::Debug
         DrawShaderReloadSection();
 #endif
 #if NORVES_ENABLE_STATS
+        DrawTimelineSection();
         DrawDebugOverlaySection();
 #endif
 
@@ -280,6 +291,109 @@ namespace Game::Debug
 #endif
 
 #if NORVES_ENABLE_STATS
+    void EngineStatsImGuiView::DrawTimelineSection()
+    {
+        if (!ImGui::CollapsingHeader("タイムライン"))
+        {
+            return;
+        }
+
+        const NorvesLib::Debug::FrameTimeline& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
+        const bool bTimelineEnabled = timeline.IsEnabled();
+        if (!bTimelineEnabled)
+        {
+            ImGui::TextUnformatted("タイムラインは無効です（--perf-timeline=off）");
+        }
+
+        char buttonLabel[96] = {};
+        std::snprintf(buttonLabel, sizeof(buttonLabel), "直近 %u フレームを Chrome trace に書き出す",
+                      static_cast<unsigned>(NorvesLib::Debug::FrameTimelineDefaultFrameWindow));
+        ImGui::BeginDisabled(!bTimelineEnabled);
+        if (ImGui::Button(buttonLabel))
+        {
+            ExportRecentTimeline();
+        }
+        ImGui::EndDisabled();
+
+        if (!m_LastPerfTraceMessage.empty())
+        {
+            ImGui::TextUnformatted(m_LastPerfTraceMessage.c_str());
+        }
+        ImGui::Text("捨てた区間の総数: %llu", static_cast<unsigned long long>(timeline.GetTotalDroppedCount()));
+    }
+
+    void EngineStatsImGuiView::ExportRecentTimeline()
+    {
+        // PerfTrace にローカル時刻を使った名前で書き出す。同名のファイルがあれば -2 から -1000 まで順に試す。
+        // 空いている名前がない場合や、ファイルの有無を確認できない場合は書き出さない。
+        const std::time_t nowTime = std::time(nullptr);
+        std::tm localTime = {};
+        localtime_s(&localTime, &nowTime);
+        char stamp[32] = {};
+        std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &localTime);
+        char pathBuffer[128] = {};
+        char message[512] = {};
+        std::error_code errorCode;
+        bool bFound = false;
+        for (unsigned suffix = 1; suffix <= 1000; ++suffix)
+        {
+            if (suffix == 1)
+            {
+                std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s.perf.json", stamp);
+            }
+            else
+            {
+                std::snprintf(pathBuffer, sizeof(pathBuffer), "PerfTrace/NorvesLib-%s-%u.perf.json", stamp, suffix);
+            }
+
+            const bool bExists = std::filesystem::exists(std::filesystem::path(pathBuffer), errorCode);
+            if (errorCode)
+            {
+                break;
+            }
+            if (!bExists)
+            {
+                bFound = true;
+                break;
+            }
+        }
+        if (!bFound)
+        {
+            if (errorCode)
+            {
+                std::snprintf(message, sizeof(message), "書き出せませんでした: ファイルの有無を確認できませんでした: %s",
+                              errorCode.message().c_str());
+            }
+            else
+            {
+                std::snprintf(message, sizeof(message), "書き出せませんでした: 空いているファイル名がありません");
+            }
+            m_LastPerfTraceMessage = NorvesLib::Core::Container::String(message);
+            NORVES_LOG_WARNING("Trace", "%s", message);
+            return;
+        }
+        const NorvesLib::Core::Container::String path(pathBuffer);
+
+        const NorvesLib::Debug::FrameTimeline& timeline = NorvesLib::Debug::StatsManager::Get().GetFrameTimeline();
+        NorvesLib::Core::Container::String error;
+        uint64_t eventCount = 0;
+        if (NorvesLib::Debug::ChromeTraceWriter::ExportRecent(
+                timeline, NorvesLib::Debug::FrameTimelineRange::LastFrames(NorvesLib::Debug::FrameTimelineDefaultFrameWindow), path,
+                &error, &eventCount))
+        {
+            std::snprintf(message, sizeof(message), "書き出しました: %s（区間 %llu 件）", path.c_str(),
+                          static_cast<unsigned long long>(eventCount));
+            NORVES_LOG_INFO("Trace", "Chrome trace を書き出しました: %s(区間 %llu 件)", path.c_str(),
+                            static_cast<unsigned long long>(eventCount));
+        }
+        else
+        {
+            std::snprintf(message, sizeof(message), "書き出せませんでした: %s", error.c_str());
+            NORVES_LOG_WARNING("Trace", "Chrome trace を書き出せませんでした: %s", error.c_str());
+        }
+        m_LastPerfTraceMessage = NorvesLib::Core::Container::String(message);
+    }
+
     void EngineStatsImGuiView::DrawDebugOverlaySection()
     {
         using NorvesLib::Core::Rendering::DebugOverlayMode;

@@ -71,10 +71,10 @@ namespace NorvesLib::RHI
         virtual Format GetFormat() const = 0;
 
         /**
-         * @brief presentation surface の color space / transfer を取得
+         * @brief スワップチェーンの提示面の記述を取得
          *
-         * 既存の swapchain 実装とテスト用実装を壊さないため、format から導出可能な
-         * Rec.709 D65 / sRGB の最小記述子を既定値として返します。
+         * 既定の実装は、形式に対応する SDR、scRGB、HDR10 のいずれかの提示面を返します。
+         * 未対応の形式では空の記述を返します。
          */
         virtual PresentationSurfaceDesc GetPresentationSurfaceDesc() const
         {
@@ -200,6 +200,20 @@ namespace NorvesLib::RHI
          * @param height 新しい高さ
          */
         virtual void Resize(uint32_t width, uint32_t height) = 0;
+
+        /**
+         * @brief 垂直同期（VSync）の有効・無効を切り替える。
+         *
+         * GPU の処理が完了し、RenderThread が停止している間だけ呼び出す。
+         * 値が変わったときだけ現在のサイズでスワップチェーンを作り直し、
+         * 次の ConsumePresentationDirty() が true を返すようにする。
+         * 最小化中は設定だけを保存し、復帰時の Resize で反映する。
+         * VSync に対応しないスワップチェーンのため、既定の実装は何もしない。
+         */
+        virtual void SetVSync(bool bEnabled)
+        {
+            (void)bEnabled;
+        }
 
         /**
          * @brief 現在のフレームインデックスを取得（フレーム同期用）

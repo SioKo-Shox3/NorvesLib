@@ -107,6 +107,13 @@ namespace NorvesLib::Core::Animation
         for (auto& w : m_Windows)
             w = {};
     }
+    void AnimationEventQueue::MarkUpdateWithoutTime()
+    {
+        if (m_bDispatching)
+            return;
+        ++m_Batch;
+        m_LastDelta = 0;
+    }
     void AnimationEventQueue::InterruptAll()
     {
         double offset = m_LastDelta;

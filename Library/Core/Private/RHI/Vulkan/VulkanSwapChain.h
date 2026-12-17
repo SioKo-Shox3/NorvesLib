@@ -2,6 +2,7 @@
 
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
+#include "RHI/PresentationSurfaceSelection.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -69,8 +70,11 @@ namespace NorvesLib::RHI::Vulkan
          * @brief コンストラクタ
          * @param device Vulkanデバイス
          * @param desc スワップチェーン作成情報
+         * @param bSwapchainColorSpaceExtension HDR の色空間を選択できる拡張が有効か
+         * @param pfnSetHdrMetadata HDR メタデータを設定する関数。利用できない場合は nullptr
          */
-        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc);
+        VulkanSwapChain(TSharedPtr<VulkanDevice> device, const SwapChainDesc &desc,
+                        bool bSwapchainColorSpaceExtension = false, PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr);
 
         /**
          * @brief デストラクタ
@@ -110,6 +114,13 @@ namespace NorvesLib::RHI::Vulkan
         void Resize(uint32_t width, uint32_t height) override;
 
         /**
+         * @brief VSync の設定が変わったときにスワップチェーンを作り直す。
+         * 最小化中は復帰時の Resize で設定を反映する。
+         * @param bEnabled 垂直同期を有効にする場合は true
+         */
+        void SetVSync(bool bEnabled) override;
+
+        /**
          * @brief フレーム開始（フェンス待機＋イメージ取得）
          * @return image acquire の構造化結果
          */
@@ -147,6 +158,7 @@ namespace NorvesLib::RHI::Vulkan
          * @return フォーマット
          */
         Format GetFormat() const override { return m_format; }
+        PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -160,6 +172,10 @@ namespace NorvesLib::RHI::Vulkan
     private:
         TSharedPtr<VulkanDevice> m_device;
         SwapChainDesc m_desc;
+        // インスタンスで VK_EXT_swapchain_colorspace が有効なら HDR の色空間を候補にできる。
+        bool m_bSwapchainColorSpaceExtension;
+        // この論理デバイスで HDR メタデータを設定する関数。利用できない場合は nullptr。
+        PFN_vkSetHdrMetadataEXT m_pfnSetHdrMetadata;
 
         uint32_t m_width = 0;
         uint32_t m_height = 0;
@@ -220,8 +236,7 @@ namespace NorvesLib::RHI::Vulkan
         vk::Extent2D ChooseSwapExtent();
         uint32_t GetMinImageCount();
 
-        // フォーマット変換ヘルパー
-        Format FromVkFormat(vk::Format format) const;
+        PresentationSurfaceCandidate MakeSurfaceCandidate(Format format, vk::ColorSpaceKHR colorSpace) const;
     };
 
 } // namespace NorvesLib::RHI::Vulkan

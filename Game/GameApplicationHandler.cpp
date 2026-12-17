@@ -31,6 +31,7 @@
 #include "Cutscene/GameCutsceneLibrary.h"
 #include "GameModes/AISmoke/AINavSmokeMode.h"
 #include "GameModes/AISmoke/AIPerceptionSmokeMode.h"
+#include "GameModes/AISmoke/AIFollowSmokeMode.h"
 #include "GameModes/AISmoke/AIScentSmokeMode.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Rendering/GpuParticle/GpuParticleFrame.h"
@@ -1195,12 +1196,14 @@ namespace Game
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
+        m_bAIFollowSmoke = false;
         m_bAIScentSmoke = false;
         m_AIScentCapturePath.clear();
         m_AIScentFogDensity = 0.0f;
         m_SaveDirectoryOverride = {};
 #if NORVES_BUILD_DEVELOPMENT
         m_CinematicShowcaseScene = {};
+        m_CutsceneEditPath = {};
         m_CinematicShowcaseSkipAtSeconds = -1.0;
         m_bCinematicShowcaseSkipAtSet = false;
 #endif
@@ -1924,6 +1927,16 @@ namespace Game
                 m_bAIPerceptionSmoke = true;
                 continue;
             }
+            if (args[i] == TEXT("--ai-follow-smoke"))
+            {
+                if (m_bAIFollowSmoke)
+                {
+                    LOG_ERROR("--ai-follow-smoke が重複しています");
+                    return false;
+                }
+                m_bAIFollowSmoke = true;
+                continue;
+            }
             if (args[i] == TEXT("--ai-scent-smoke"))
             {
                 if (m_bAIScentSmoke)
@@ -1974,6 +1987,27 @@ namespace Game
                 continue;
             }
             String cinematicValue;
+            if (args[i] == TEXT("--cutscene-edit") ||
+                TryStripPrefix(args[i], TEXT("--cutscene-edit="), cinematicValue))
+            {
+#if NORVES_BUILD_DEVELOPMENT
+                if (!m_CutsceneEditPath.empty())
+                {
+                    LOG_ERROR("--cutscene-edit が重複しています");
+                    return false;
+                }
+                if (cinematicValue.empty())
+                {
+                    LOG_ERROR("--cutscene-edit には編集するカットシーンのパスを指定してください");
+                    return false;
+                }
+                m_CutsceneEditPath = cinematicValue;
+#else
+                LOG_ERROR("--cutscene-edit は開発ビルドだけで使えます");
+                return false;
+#endif
+                continue;
+            }
             if (args[i] == TEXT("--cinematic-showcase") ||
                 TryStripPrefix(args[i], TEXT("--cinematic-showcase="), cinematicValue))
             {
@@ -3564,6 +3598,12 @@ namespace Game
                 bHasRendering3DTestInstancedMeshCount = true;
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CutsceneEditPath.empty() && m_CinematicShowcaseScene.empty())
+        {
+            m_CinematicShowcaseScene = TEXT("basic");
+        }
+#endif
 
         const bool bHasRoot = !m_TextureAssetRoot.empty();
         const bool bHasManifest = !m_TextureAssetManifestPath.empty();
@@ -4371,10 +4411,18 @@ namespace Game
             LOG_ERROR("--ai-perception-smoke と --ai-scent-smoke は併用できません");
             return false;
         }
-        if ((m_bAINavSmoke || m_bAIScentSmoke || m_bAIPerceptionSmoke) && m_bAnimationDebugRequested)
+        const char* otherSmokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
+                                       m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
+                                       m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
+        if (m_bAIFollowSmoke && otherSmokeOption)
+        {
+            LOG_ERROR("--ai-follow-smoke と %s は併用できません", otherSmokeOption);
+            return false;
+        }
+        if ((m_bAIFollowSmoke || otherSmokeOption) && m_bAnimationDebugRequested)
         {
             LOG_ERROR("%s は --animation-debug と併用できません",
-                      m_bAIScentSmoke ? "--ai-scent-smoke" : m_bAIPerceptionSmoke ? "--ai-perception-smoke" : "--ai-nav-smoke");
+                      m_bAIFollowSmoke ? "--ai-follow-smoke" : otherSmokeOption);
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4383,6 +4431,18 @@ namespace Game
             LOG_ERROR("--cinematic-showcase-skip-at には --cinematic-showcase が必要です");
             return false;
         }
+        if (!m_CutsceneEditPath.empty() && m_bCinematicShowcaseSkipAtSet)
+        {
+            LOG_ERROR("--cutscene-edit は --cinematic-showcase-skip-at と併用できません");
+            return false;
+        }
+#if !defined(NORVES_ENABLE_IMGUI)
+        if (!m_CutsceneEditPath.empty())
+        {
+            LOG_ERROR("--cutscene-edit は NORVES_ENABLE_IMGUI=ON のビルドが必要です");
+            return false;
+        }
+#endif
 #endif
         if (m_bPoseModifiersOffRequested && !m_bAnimationDebugRequested)
         {
@@ -4424,7 +4484,13 @@ namespace Game
                 bAutomatedRun = true;
             }
         }
-#if !NORVES_BUILD_DEVELOPMENT
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_CutsceneEditPath.empty() && !bImGui)
+        {
+            LOG_ERROR("--cutscene-edit には --imgui が必要です");
+            return false;
+        }
+#else
         if (bOpenPauseMenu)
         {
             LOG_WARNING("起動オプション --open-pause-menu は開発ビルドでのみ有効なので無視しました");
@@ -4472,6 +4538,12 @@ namespace Game
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
+#if NORVES_BUILD_DEVELOPMENT
+        // 初回描画後は Canvas を作れないため、資産の引数を指定してランチャーから入る場合も先に用意する。
+        m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&
+            (Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kAssetPreviewSceneId) ||
+             (m_bLauncherStartup && !m_SceneCycle.IsEnabled() && m_AssetPreviewArguments.HasAny()));
+#endif
 #else
         m_bPauseMenuWanted = false;
         m_bOpenPauseMenuAtStartup = false;
@@ -4514,6 +4586,7 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetEnvironment().SetPresetLocation(ResolveEnvironmentPresetRoot());
+            engine->GetTuningRegistry().SetDirectory(NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath("Assets/Tuning"));
             // RenderWorld の設定はシーン切り替えを通して保持される。
             if (s_bSkyOcclusion)
             {
@@ -4523,6 +4596,26 @@ namespace Game
                 renderWorld.SetSkyOcclusionParameters(parameters);
             }
 #if NORVES_BUILD_DEVELOPMENT
+#if defined(NORVES_ENABLE_IMGUI)
+            if (m_bAssetPreviewCanvas)
+            {
+                auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+                m_bAssetPreviewCanvas = false;
+                if (!coordinator.GetCanvasView())
+                {
+                    if (auto canvas = coordinator.CreateCanvasView())
+                    {
+                        // 入場に失敗した場合もほかのシーンに描画が残らないよう、Enter で有効にする。
+                        canvas->SetEnabled(false);
+                        m_bAssetPreviewCanvas = true;
+                    }
+                    else
+                    {
+                        LOG_WARNING("asset-preview の Canvas を作成できませんでした。テクスチャの表示を省きます");
+                    }
+                }
+            }
+#endif
             if (s_SunShadowAutoDisableLux >= 0.0f)
             {
                 auto& renderWorld = engine->GetRenderWorld();
@@ -4535,6 +4628,9 @@ namespace Game
             // Game の Component の毎フレームの処理を World の順序付きの系へ登録する（シーンが作る前に済ませる）
             Game::Gameplay::FollowCameraComponent::RegisterTick(engine->GetWorld());
             Game::Gameplay::QuadrupedLocomotionComponent::RegisterTick(engine->GetWorld());
+#if defined(NORVES_GAME_AUDIO)
+            Game::Gameplay::Audio::QuadrupedFootstepComponent::RegisterTick(engine->GetWorld());
+#endif
             Game::Gameplay::Scent::RegisterScentTicks(engine->GetWorld());
 
             NorvesLib::Core::Container::String hapticsError;
@@ -4890,6 +4986,10 @@ namespace Game
                 if (result == NorvesLib::Modules::Audio::AudioResult::Success && report.Diagnostics.empty())
                 {
                     LOG_INFO_F("AUDIO_BANK load=ok bank=%s sounds=%u", bankPath, report.LoadedDefinitionCount);
+                    if (!m_bAudioSmoke && NorvesLib::Core::Engine::GEngine)
+                    {
+                        m_AudioInputs.Install(*audio, *NorvesLib::Core::Engine::GEngine, *bankAssets);
+                    }
                     if (m_bAudioSmoke)
                     {
                         LOG_INFO("AUDIO_SMOKE stage=bank_loaded sounds=%u", report.LoadedDefinitionCount);
@@ -4968,6 +5068,9 @@ namespace Game
             // 世界の位置のデバッグの文字は --imgui の起動の間だけ受け付ける（撮影の起動では文字のキューの抑止が止める）
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(true);
             LOG_INFO("デバッグ表示の ImGui 画面を登録しました");
+            m_TuningImGuiView.SetRegistry(&engine->GetTuningRegistry());
+            NorvesLib::Modules::Gui::RegisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = true;
 #endif
             m_LevelEditView.SetGameModeController(m_pGameModeStateMachine);
             NorvesLib::Modules::Gui::RegisterImGuiView(&m_LevelEditView);
@@ -5438,9 +5541,13 @@ namespace Game
         UpdateDebugTools(deltaTime);
 #endif
         m_CameraLateUpdateSlot->Reset();
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Reset();
+#endif
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            engine->GetTuningRegistry().Poll(deltaTime);
             if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
                 cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
         }
@@ -5621,6 +5728,9 @@ namespace Game
             }
             director.Commit(engine->GetTimeSystem().GetFrameTimes().Unscaled, engine->GetRenderWorld());
         }
+#if defined(NORVES_GAME_AUDIO)
+        m_AudioInputs.Tick();
+#endif
     }
 
     void GameApplicationHandler::OnPreRender()
@@ -5650,6 +5760,9 @@ namespace Game
             m_MapCapture.OnPreRender(&NorvesLib::Core::Engine::GEngine->GetWorld(),
                                      NorvesLib::Core::Engine::GEngine->GetRenderWorld(), HasPendingM9WorldWork());
         }
+#if NORVES_BUILD_DEVELOPMENT
+        m_PreRenderSlot->Dispatch(0.0f);
+#endif
     }
 
     void GameApplicationHandler::OnPostRender()
@@ -5847,6 +5960,8 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+        // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
+        m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
         {
             settings->OnValueChanged().Remove(&ApplyUserVolumes);
@@ -5891,6 +6006,12 @@ namespace Game
             NorvesLib::Core::GEngine.GetDebugDraw().GetLabels().SetAccepting(false);
         }
         m_DebugVisImGuiView.SetCameraOverride(nullptr);
+        if (m_bTuningImGuiViewRegistered)
+        {
+            NorvesLib::Modules::Gui::UnregisterImGuiView(&m_TuningImGuiView);
+            m_bTuningImGuiViewRegistered = false;
+        }
+        m_TuningImGuiView.SetRegistry(nullptr);
 #endif
         if (m_bLevelEditViewRegistered)
         {
@@ -6000,6 +6121,7 @@ namespace Game
     {
         const char* smokeOption = m_bAIScentSmoke ? "--ai-scent-smoke" :
                                   m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
+                                  m_bAIFollowSmoke ? "--ai-follow-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
@@ -6369,6 +6491,10 @@ namespace Game
         {
             return MakeUnique<AIPerceptionSmokeMode>();
         });
+        registerMode(AIFollowSmoke, [](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+        {
+            return MakeUnique<AIFollowSmokeMode>();
+        });
         registerMode(AIScentSmoke,
             [capturePath = m_AIScentCapturePath, fogDensity = m_AIScentFogDensity](const GameModeParams&) -> Container::TUniquePtr<IGameMode> {
                 auto mode = MakeUnique<AIScentSmokeMode>();
@@ -6383,9 +6509,10 @@ namespace Game
         }
         registerMode(
             CinematicShowcase,
-            [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene](const GameModeParams&)
+            [bridge = &m_CutsceneBridge, sceneName = m_CinematicShowcaseScene,
+             editPath = m_CutsceneEditPath](const GameModeParams&)
             {
-                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName);
+                return MakeUnique<CinematicShowcaseMode>(*bridge, sceneName, editPath);
             });
 #endif
         registerMode(
@@ -6710,11 +6837,16 @@ namespace Game
                 return mode;
             });
         // 資産の確認用シーン asset-preview も開発ビルドだけ。資産・クリップ・時刻・視点・台本は起動引数から渡す。
+        const Container::TWeakPtr<CameraLateUpdateSlot> preRenderSlot = m_PreRenderSlot;
         registerMode(
             AssetPreview,
             [mapCapture = &m_MapCapture, viewName = m_StartupSceneView, scriptPath = m_CameraScriptPath,
              pathTime = m_CameraPathTime, bPathPlay = m_bCameraPathPlay, pauseMenu = &m_PauseMenu,
              viewSwitch = &m_SceneViewSwitch, arguments = m_AssetPreviewArguments, reportPath = m_SceneReportPath,
+#if defined(NORVES_ENABLE_IMGUI)
+             bDebugImGui = m_bImGuiRequested, bOwnsCanvas = m_bAssetPreviewCanvas,
+#endif
+             lateCameraSlot, preRenderSlot,
              getSkeletalRuntime = [this]() -> SkeletalAssetRuntime*
              {
                  if (!m_AssetSystemSnapshot || !NorvesLib::Core::Engine::GEngine)
@@ -6732,6 +6864,10 @@ namespace Game
              }](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
             {
                 auto mode = MakeUnique<AssetPreviewMode>();
+#if defined(NORVES_ENABLE_IMGUI)
+                mode->GetData().m_bDebugImGui = bDebugImGui;
+                mode->GetData().m_bOwnsCanvas = bOwnsCanvas;
+#endif
                 mode->GetData().m_Rig.SetMapCapture(mapCapture);
                 mode->GetData().m_ViewName = viewName;
                 mode->GetData().m_CameraScriptPath = scriptPath;
@@ -6741,6 +6877,8 @@ namespace Game
                 mode->GetData().m_pViewSwitch = viewSwitch;
                 mode->GetData().m_Arguments = arguments;
                 mode->GetData().m_SceneReportPath = reportPath;
+                mode->GetData().m_LateCameraSlot = lateCameraSlot;
+                mode->GetData().m_PreRenderSlot = preRenderSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
             });
@@ -6756,6 +6894,10 @@ namespace Game
         else if (m_bAIPerceptionSmoke)
         {
             startMode = AIPerceptionSmoke;
+        }
+        else if (m_bAIFollowSmoke)
+        {
+            startMode = AIFollowSmoke;
         }
         else if (m_bAIScentSmoke)
         {
@@ -6792,6 +6934,10 @@ namespace Game
         {
             LOG_INFO("AI の知覚の場面を開始します");
         }
+        else if (m_bAIFollowSmoke)
+        {
+            LOG_INFO("AI の追従の場面を開始します");
+        }
         else if (m_bAIScentSmoke)
         {
             LOG_INFO("AI の嗅覚を確かめる場面を開始します");
@@ -6799,7 +6945,12 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         else if (!m_CinematicShowcaseScene.empty())
         {
-            if (m_bCinematicShowcaseSkipAtSet)
+            if (!m_CutsceneEditPath.empty())
+            {
+                LOG_INFO_F("カットシーンの編集の道具を場面 %s で開きます(%s)",
+                           m_CinematicShowcaseScene.c_str(), m_CutsceneEditPath.c_str());
+            }
+            else if (m_bCinematicShowcaseSkipAtSet)
             {
                 LOG_INFO_F("カットシーンの確かめのモードを場面 %s で開始します（スキップ: %g 秒）",
                            m_CinematicShowcaseScene.c_str(), m_CinematicShowcaseSkipAtSeconds);

@@ -6,6 +6,7 @@
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
+#include "Object/EntityHandle.h"
 #include "Scene/AcousticTransmission.h"
 #include "Text/IdentityPool.h"
 
@@ -97,6 +98,8 @@ namespace NorvesLib::Modules::Audio
         AudioSpatialization Spatialization = AudioSpatialization::None; ///< World3D なら PlayAt を 3D で鳴らす。
         AudioEmitterSpatialSettings Spatial; ///< World3D を指定したときの音源設定。
         Core::Identity DuckTag; ///< 空でなければ、定義の duck_tag の代わりにこのタグでダッキングの規則を照合する。
+        /// 発生元の Entity。無効なら発生元なし。AI に音の出来事を渡すときに、発生元のコライダーを引くために使う。
+        Core::EntityHandle SourceEntity;
     };
 
     struct SoundSystemDiagnostics

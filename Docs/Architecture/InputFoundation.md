@@ -353,6 +353,39 @@ sinkが拒否した接続/初回baselineは受理済みへ進めず、次frame�
 
 GR119・GR121はこの入口と設定を拡張する。別名の解除/焦点/poll/入力方式stateや異なる既定値を新設しない。前節の段階別「未接続」は実装時点の記録であり、現在の接続状況は各後続節と本表を参照する。純数理の成立だけではWindows/実機入力の動作を保証しない。
 
+## 入力の記録と再生時の遮断
+
+`InputSystem`（`Library/Core/Public/Input/InputSystem.h`）の `SetInjectionObserver` で、
+入力の注入を監視する `IInputInjectionObserver` を 1 つだけ登録する。
+`InputSystem` は観測者を借用し、所有権は登録した側に残る。この仕組みは GameThread だけで使う。
+
+`InjectKeyEvent`、`InjectMouseButton`、`InjectMouseMove`、`InjectMouseScrollAxes`、
+`InjectRawMouseDelta`、`InjectGamepadState`、`InjectCharEvent` と公開の `ReleaseAll` は、
+処理の先頭で値を検証する前に、受け取った引数をそのまま観測者に渡す。
+`InjectMouseScroll` は `InjectMouseScrollAxes` に処理を任せるので、通知は 1 回だけになる。
+`ResetAbsoluteMouseTracking` は、遮断されなかった外側の呼び出しだけを `OnAbsoluteMouseTrackingResetInjected` で観測者に通知する。
+入力を受理した後は、正本の `InputState` を更新し、`Delegate`、`Router` の順に配送する。
+
+再生中は `SetLiveInputBlocked(true)` で機器からの入力を遮断し、記録した入力を `ScopedReplayInjection` の区間内で注入する。
+区間外ではウィンドウや XInput 機器からの注入に加え、公開の `ReleaseAll`、`DeferReleaseAll`、`ResetAbsoluteMouseTracking` も捨てる。
+再生側は入力を遮断する前か `ScopedReplayInjection` の区間内で `ResetAbsoluteMouseTracking` を呼ぶ。
+`InjectGamepadState`、`InjectMouseScrollAxes`、`InjectRawMouseDelta` は、遮断中に入力を捨てたときも配送の失敗を示さず、`true` を返す。
+機器からの入力のうち、Esc のキーイベント（`InjectKeyEvent`）だけは通す。
+Esc の `Pressed` を受けると `ConsumeLiveEscapePressed` が 1 回だけ `true` を返す。
+これを合図に再生を止める。
+
+`SetLiveInputBlocked(false)` で遮断を解くときに、マウスの絶対位置の基準を 1 回取り直す。
+遮断を解いた後はゲームパッドの各スロットに最初に届く `Live` または `Baseline` の値を基準にし、押し続けていたボタンを新しい押下として扱わない。
+再生中に `ApplicationProcessor` がフォーカスを上書きするのは入力を評価するときだけで、入力機器にはウィンドウの実際のフォーカスを伝える。
+再生の開始時と終了時の扱いは「決定論の方針」の[フレームの開始と入力の順序](Determinism.md#フレームの開始と入力の順序)を参照する。
+
+次の 2 種類の操作は観測者に通知せず、記録も遮断もしない。
+
+- 別の入力を配送している間に起きる入れ子の注入。たとえば `Router` のコントローラーが呼ぶ `ReleaseAll` は、外側の入力を再生すると再び起きる。
+- リバインドのために入力を捕捉するときや、ImGui の操作中にゲームへの入力を遮るときに、コントローラーが内部で行う取消。これには `ReleaseAllFromController` を使う。
+
+ファイル形式と使い方は「決定論の方針」の[入力の記録と再生および状態の記録](Determinism.md#入力の記録と再生および状態の記録)を参照する。
+
 ## 製品の UI の入力（GR68）
 
 - ゲームの入力は `InputRouter` 経由で `InputMapper` から受け取る。UI が配送を止めても `InputState` には押下が残るため、ゲームが直接ポーリングするとモーダル中も操作が通る。

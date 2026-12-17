@@ -53,12 +53,8 @@
 #include "Core/Public/Math/Vector3.h"
 #include "GameModes/Rendering3DTest/Rendering3DTestDebugDraw.h"
 
-// ImGui 有効時のみ、方向ライト編集 view を併走させる SubRoutine を引き込む。
-// OFF 時はヘッダごとガードアウトされ空 TU となり push もガードアウトされる(挙動不変)。
-#if defined(NORVES_ENABLE_IMGUI)
 #include "Core/Public/GameMode/IGameModeController.h"  // RequestPushSubRoutine の完全定義
 #include "GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h"
-#endif
 #include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedMeshFormat.h"
@@ -594,9 +590,9 @@ namespace Game::GameModes
             float Scale;
         };
         constexpr StartupScanPropSpec kStartupScanProps[] = {
-            {"coast_land_rocks_03", -20.0f, -16.0f, 25.0f, 1.0f},
-            {"coast_rocks_05", 17.5f, -13.0f, -30.0f, 1.0f},
-            {"sand_rocks_small_01", 22.0f, -21.0f, 70.0f, 1.0f},
+            {"coast_land_rocks_03", -20.0f, -16.0f, -25.0f, 1.0f},
+            {"coast_rocks_05", 17.5f, -13.0f, 30.0f, 1.0f},
+            {"sand_rocks_small_01", 22.0f, -21.0f, -70.0f, 1.0f},
         };
         constexpr uint32_t kStartupScanPropCount = static_cast<uint32_t>(sizeof(kStartupScanProps) / sizeof(kStartupScanProps[0]));
         // 地面（Y=-1）へわずかに埋める深さ（m）
@@ -1016,7 +1012,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, y, z);
                 object->SetScale(scale, scale, scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // 乱数列を変えずに散布した個体の向きを保つため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -1067,7 +1064,8 @@ namespace Game::GameModes
                 ctx.ScopeRef.TrackObject(object);
                 object->SetPosition(x, source.PositionY, z);
                 object->SetScale(source.Scale, source.Scale, source.Scale);
-                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, yawDegrees * (3.14159265f / 180.0f)));
+                // ワールド行列の変更前と同じ向きに各個体を並べるため、角度の符号を反転する。
+                object->SetRotation(NorvesLib::Math::Quaternion(yAxis, -yawDegrees * (3.14159265f / 180.0f)));
                 auto *component = world.CreateComponent<Component::MegaGeometryComponent>(object);
                 component->SetMegaMeshHandle(source.Handle);
                 component->SetCastShadow(true);
@@ -2968,22 +2966,12 @@ namespace Game::GameModes
                 &data.m_DebugInput,
                 NorvesLib::Core::Input::InputRouter::PriorityGame);
 
-            // ImGui 有効時のみ、空の太陽の編集 view を本段(Rendering3DTest)へ併走 push する。
-            // push は遅延適用され同一ドレイン内で現在の top 段へ積まれ Enter(=RegisterImGuiView)される。
-            // MakeUnique<派生>(=std::make_unique)の prvalue は ISubRoutine の仮想デストラクタにより
-            // TUniquePtr<ISubRoutine>(=std::unique_ptr<ISubRoutine>)の値引数へ暗黙 upcast move される。
-#if defined(NORVES_ENABLE_IMGUI)
-            if (data.m_bDebugImGui)
-            {
-                ctx.ControllerRef.RequestPushSubRoutine(
-                    MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
-                                                              &data.m_bAutoExposure,
-                                                              &data.m_AutoExposureMeasurement,
-                                                              &data.m_bTemporalAA,
-                                                              &data.m_bLensEffects,
-                                                              &data.m_bLookLut));
-            }
-#endif
+            // 太陽と露出の調整値は常に登録し、デバッグ用の ImGui を使うときだけ編集ビューを表示する。
+            ctx.ControllerRef.RequestPushSubRoutine(
+                MakeUnique<DirectionalLightEditSubRoutine>(&data.m_LightController, &data.m_ExposureEV100,
+                                                          &data.m_bAutoExposure, &data.m_AutoExposureMeasurement,
+                                                          &data.m_bTemporalAA, &data.m_bLensEffects,
+                                                          &data.m_bLookLut, data.m_bDebugImGui));
         }
 
         // ========================================
@@ -4248,7 +4236,8 @@ namespace Game::GameModes
             const float spinSeconds = deterministicCapture.IsEnabled()
                                           ? static_cast<float>(deterministicCapture.GetEpochSeconds())
                                           : data.m_ElapsedTime;
-            float angle = bSphereSpin ? spinSeconds * data.m_RotationSpeed : 0.0f;
+            // 球の表面の模様が同じ方向に動くように、自転角の符号を反転する。
+            float angle = bSphereSpin ? -(spinSeconds * data.m_RotationSpeed) : 0.0f;
             NorvesLib::Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
             NorvesLib::Math::Quaternion rotation(yAxis, angle);
             data.m_pSphereObject->SetRotation(rotation);

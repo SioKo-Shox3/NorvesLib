@@ -19,6 +19,7 @@ namespace NorvesLib::Modules::Audio::Private
     namespace
     {
         constexpr StringView DefaultName("default");
+        constexpr size_t kMaxFallbackNames = 8;
         constexpr uint32_t kRefusalLimit = 3;
 
         bool HasStereoClip(const SoundDefinition& definition)
@@ -94,10 +95,17 @@ namespace NorvesLib::Modules::Audio::Private
         m_SurfaceQuery = query;
     }
 
+    void FootstepSystemImpl::SetSurfaceFallback(IFootstepSurfaceFallback* fallback)
+    {
+        m_SurfaceFallback = fallback;
+    }
+
     void FootstepSystemImpl::Shutdown()
     {
         m_SoundSystem = nullptr;
         m_SurfaceQuery = nullptr;
+        m_SurfaceFallback = nullptr;
+        m_FallbackNames.clear();
         for (auto& layers : m_EntryLayers)
         {
             layers.Dry = Layer{};
@@ -313,18 +321,16 @@ namespace NorvesLib::Modules::Audio::Private
         m_bCandidatesDirty = false;
     }
 
-    uint32_t FootstepSystemImpl::ResolveEntry(StringView gait, StringView surface) const
+    uint32_t FootstepSystemImpl::ResolveEntry(StringView gait, Core::Container::Span<const StringView> surfaces) const
     {
         const StringView gaits[] = {gait, DefaultName};
-        const StringView surfaces[] = {surface, DefaultName};
         const int gaitCount = gait == DefaultName ? 1 : 2;
-        const int surfaceCount = surface == DefaultName ? 1 : 2;
         for (int g = 0; g < gaitCount; ++g)
         {
-            for (int s = 0; s < surfaceCount; ++s)
+            for (const StringView surface : surfaces)
             {
                 uint64_t hash;
-                if (ComputeFootstepKeyHash(gaits[g], surfaces[s], hash))
+                if (ComputeFootstepKeyHash(gaits[g], surface, hash))
                 {
                     const auto found = m_Active.EntryIndexByHash.find(hash);
                     if (found != m_Active.EntryIndexByHash.end())
@@ -376,7 +382,31 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const StringView surface = ground.SurfaceName.empty() ? DefaultName : StringView(ground.SurfaceName);
         const StringView gait = event.GaitId < m_Active.GaitNames.size() ? StringView(m_Active.GaitNames[event.GaitId]) : DefaultName;
-        const uint32_t index = ResolveEntry(gait, surface);
+        StringView surfaces[kMaxFallbackNames + 2] = {surface};
+        size_t surfaceCount = 1;
+        if (m_SurfaceFallback && !ground.SurfaceName.empty())
+        {
+            m_FallbackNames.clear();
+            m_SurfaceFallback->AppendFallbackNames(surface, m_FallbackNames);
+            for (const StringView name : m_FallbackNames)
+            {
+                if (name.empty() || name == DefaultName ||
+                    std::find(surfaces, surfaces + surfaceCount, name) != surfaces + surfaceCount)
+                {
+                    continue;
+                }
+                surfaces[surfaceCount++] = name;
+                if (surfaceCount == 1 + kMaxFallbackNames)
+                {
+                    break;
+                }
+            }
+        }
+        if (surface != DefaultName)
+        {
+            surfaces[surfaceCount++] = DefaultName;
+        }
+        const uint32_t index = ResolveEntry(gait, {surfaces, surfaceCount});
         if (index == UINT32_MAX)
         {
             RecordUnresolved(gait, surface);
@@ -402,6 +432,7 @@ namespace NorvesLib::Modules::Audio::Private
         params.Spatialization = AudioSpatialization::World3D;
         params.Spatial = {};
         params.OwnerKey = 0;
+        params.SourceEntity = event.Entity;
 
         bool played = false;
         AudioResult result = AudioResult::Success;

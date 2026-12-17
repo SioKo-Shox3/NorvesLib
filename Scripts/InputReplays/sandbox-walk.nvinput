@@ -1,0 +1,138 @@
+# sandbox で前進と旋回をする 600 フレームの見本。手で書いた。--fixed-frame-dt=1/60 で再生する。
+NVINPUT 1
+fixed_dt 1000000000 60
+seed 1
+arg --scene=sandbox
+arg --fixed-frame-dt=1/60
+0 release_all
+30 key W pressed
+210 key W released
+# 末尾の 0 でカーソルの基準位置を合わせ、直前の実際のカーソル位置との差を旋回に含めない。
+219 mouse_move 640 360 0
+220 mouse_button right pressed 640 360
+221 mouse_move 644 360 1
+222 mouse_move 648 360 1
+223 mouse_move 652 360 1
+224 mouse_move 656 360 1
+225 mouse_move 660 360 1
+226 mouse_move 664 360 1
+227 mouse_move 668 360 1
+228 mouse_move 672 360 1
+229 mouse_move 676 360 1
+230 mouse_move 680 360 1
+231 mouse_move 684 360 1
+232 mouse_move 688 360 1
+233 mouse_move 692 360 1
+234 mouse_move 696 360 1
+235 mouse_move 700 360 1
+236 mouse_move 704 360 1
+237 mouse_move 708 360 1
+238 mouse_move 712 360 1
+239 mouse_move 716 360 1
+240 mouse_move 720 360 1
+241 mouse_move 724 360 1
+242 mouse_move 728 360 1
+243 mouse_move 732 360 1
+244 mouse_move 736 360 1
+245 mouse_move 740 360 1
+246 mouse_move 744 360 1
+247 mouse_move 748 360 1
+248 mouse_move 752 360 1
+249 mouse_move 756 360 1
+250 mouse_move 760 360 1
+251 mouse_move 764 360 1
+252 mouse_move 768 360 1
+253 mouse_move 772 360 1
+254 mouse_move 776 360 1
+255 mouse_move 780 360 1
+256 mouse_move 784 360 1
+257 mouse_move 788 360 1
+258 mouse_move 792 360 1
+259 mouse_move 796 360 1
+260 mouse_move 800 360 1
+261 mouse_move 804 360 1
+262 mouse_move 808 360 1
+263 mouse_move 812 360 1
+264 mouse_move 816 360 1
+265 mouse_move 820 360 1
+266 mouse_move 824 360 1
+267 mouse_move 828 360 1
+268 mouse_move 832 360 1
+269 mouse_move 836 360 1
+270 mouse_move 840 360 1
+271 mouse_move 844 360 1
+272 mouse_move 848 360 1
+273 mouse_move 852 360 1
+274 mouse_move 856 360 1
+275 mouse_move 860 360 1
+276 mouse_move 864 360 1
+277 mouse_move 868 360 1
+278 mouse_move 872 360 1
+279 mouse_move 876 360 1
+280 mouse_move 880 360 1
+281 mouse_move 884 360 1
+282 mouse_move 888 360 1
+283 mouse_move 892 360 1
+284 mouse_move 896 360 1
+285 mouse_move 900 360 1
+286 mouse_move 904 360 1
+287 mouse_move 908 360 1
+288 mouse_move 912 360 1
+289 mouse_move 916 360 1
+290 mouse_move 920 360 1
+291 mouse_move 924 360 1
+292 mouse_move 928 360 1
+293 mouse_move 932 360 1
+294 mouse_move 936 360 1
+295 mouse_move 940 360 1
+296 mouse_move 944 360 1
+297 mouse_move 948 360 1
+298 mouse_move 952 360 1
+299 mouse_move 956 360 1
+300 mouse_move 960 360 1
+301 mouse_move 964 360 1
+302 mouse_move 968 360 1
+303 mouse_move 972 360 1
+304 mouse_move 976 360 1
+305 mouse_move 980 360 1
+306 mouse_move 984 360 1
+307 mouse_move 988 360 1
+308 mouse_move 992 360 1
+309 mouse_move 996 360 1
+310 mouse_move 1000 360 1
+311 mouse_move 1004 360 1
+312 mouse_move 1008 360 1
+313 mouse_move 1012 360 1
+314 mouse_move 1016 360 1
+315 mouse_move 1020 360 1
+316 mouse_move 1024 360 1
+317 mouse_move 1028 360 1
+318 mouse_move 1032 360 1
+319 mouse_move 1036 360 1
+320 mouse_move 1040 360 1
+321 mouse_move 1044 360 1
+322 mouse_move 1048 360 1
+323 mouse_move 1052 360 1
+324 mouse_move 1056 360 1
+325 mouse_move 1060 360 1
+326 mouse_move 1064 360 1
+327 mouse_move 1068 360 1
+328 mouse_move 1072 360 1
+329 mouse_move 1076 360 1
+330 mouse_move 1080 360 1
+331 mouse_move 1084 360 1
+332 mouse_move 1088 360 1
+333 mouse_move 1092 360 1
+334 mouse_move 1096 360 1
+335 mouse_move 1100 360 1
+336 mouse_move 1104 360 1
+337 mouse_move 1108 360 1
+338 mouse_move 1112 360 1
+339 mouse_move 1116 360 1
+340 mouse_move 1120 360 1
+341 mouse_button right released 1120 360
+350 key W pressed
+360 key D pressed
+480 key D released
+560 key W released
+end 600

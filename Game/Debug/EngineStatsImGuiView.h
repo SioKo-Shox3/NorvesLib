@@ -2,8 +2,13 @@
 
 #pragma once
 
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "ImGuiModule/IImGuiView.h"
+
+#if NORVES_ENABLE_STATS
+#include "Core/Public/Container/Containers.h"
+#endif
 
 namespace Game::Debug
 {
@@ -38,6 +43,13 @@ namespace Game::Debug
         bool m_bShaderReloadPending = false;
 #endif
 #if NORVES_ENABLE_STATS
+        // タイムライン(CPU の区間のリング)の見出しと、直近のフレームを Chrome trace へ書き出すボタン
+        void DrawTimelineSection();
+        void ExportRecentTimeline();
+
+        // 最後に書き出したときの結果の 1 行
+        NorvesLib::Core::Container::String m_LastPerfTraceMessage;
+
         // 「デバッグ表示」の欄: 名前つきテクスチャを選んで全画面に重ねる（名前・形・範囲）
         void DrawDebugOverlaySection();
 

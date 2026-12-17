@@ -3080,25 +3080,22 @@ namespace NorvesLib::Core::Rendering
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        const RHI::Format presentationFormat = swapChain->GetFormat();
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, presentationFormat))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface: format=%u colorSpace=%u transfer=%u",
-                             static_cast<unsigned int>(swapChain->GetFormat()),
+                             "提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                             static_cast<unsigned int>(presentationFormat),
                              static_cast<unsigned int>(presentationSurface.ColorSpace),
                              static_cast<unsigned int>(presentationSurface.Transfer));
             return false;
         }
 
         RHI::AttachmentDesc colorAttachment;
-        colorAttachment.format = swapChain->GetFormat();
+        colorAttachment.format = presentationFormat;
         colorAttachment.isDepthStencil = false;
         colorAttachment.clear = true;
-        // Cornflower blue clear color
+        // クリア色はコーンフラワーブルー
         colorAttachment.clearColor[0] = 0.392f;
         colorAttachment.clearColor[1] = 0.584f;
         colorAttachment.clearColor[2] = 0.929f;
@@ -3194,7 +3191,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_SwapChainFormat = swapChain->GetFormat();
+        m_SwapChainFormat = presentationFormat;
 
         // ========================================
         // 5. Framebuffers（スワップチェーンイメージごと）
@@ -3308,9 +3305,8 @@ namespace NorvesLib::Core::Rendering
                 m_BlitDescriptorSets.push_back(std::move(blitDescriptorSet));
             }
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
+            const RHI::PresentationEncodeParams presentationParams =
+                RHI::MakePresentationEncodeParams(presentationSurface, presentationFormat);
             RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
                                                     RHI::ResourceUsage::ConstantBuffer,
                                                     true,
@@ -3318,7 +3314,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
             if (!presentationParamsBuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation encode buffer");
+                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを作成できません");
                 return false;
             }
             presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
@@ -7671,11 +7667,11 @@ namespace NorvesLib::Core::Rendering
             pendingFrameCommands.clear();
         }
 
-        // 提示先の色変換を撮影のメタデータに記録する。
+        // 提示面の色空間、伝達関数と sRGB の符号化経路を撮影情報に記録する。
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
         const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
+            RHI::GetPresentationEncodePath(presentationSurface, swapChain->GetFormat());
         if (bPresentationBlitRecorded &&
             claimedCaptureRequest.SourceKind == FrameCaptureSourceKind::PresentationColor)
         {
@@ -7806,6 +7802,10 @@ namespace NorvesLib::Core::Rendering
 
         // 仕事の番号ごとのリストを 1 回で提出し、通常のフレームだけ提示する。
         frameScopes.End();
+#if NORVES_ENABLE_STATS
+        // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
+        NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
+#endif
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
         frameScopes.Begin("RT.FinishFrame");
@@ -8607,66 +8607,112 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)
     {
+        DisplayChangeRequest request;
+        request.bHasSize = true;
+        request.Width = width;
+        request.Height = height;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::SetVSync(bool bEnabled)
+    {
+        DisplayChangeRequest request;
+        request.bHasVSync = true;
+        request.bVSync = bEnabled;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::SetRenderScale(float renderScale)
+    {
+        DisplayChangeRequest request;
+        request.bHasRenderScale = true;
+        request.RenderScale = renderScale;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::ApplyDisplayChanges(const DisplayChangeRequest &request)
+    {
+        const float renderScale = std::clamp(request.RenderScale, 0.5f, 1.0f);
         if (!m_bInitialized)
+        {
+            if (request.bHasRenderScale)
+            {
+                m_RenderScale = renderScale;
+                UpdateRenderResolution(m_Width, m_Height);
+            }
+            if (request.bHasVSync)
+            {
+                m_bVSyncEnabled = request.bVSync;
+            }
+            return;
+        }
+
+        // Resize は同じ大きさでも表示資源を作り直す。幅か高さが 0 のときは大きさの指定だけを無視する。
+        const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
+        const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
+        const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_RenderScale - renderScale) >= 0.0001f;
+        if (!bResize && !bChangeVSync && !bChangeRenderScale)
         {
             return;
         }
 
-        LOG_INFO("RenderingCoordinator::Resize(%u, %u)", width, height);
+        if (bResize && !bChangeVSync && !bChangeRenderScale)
+        {
+            LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
+        }
+        else
+        {
+            LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
+                     bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
+                     m_bVSyncEnabled, bChangeVSync ? request.bVSync : m_bVSyncEnabled,
+                     m_RenderScale, bChangeRenderScale ? renderScale : m_RenderScale);
+        }
 
-        // GPU処理の完了を待機
         if (m_Device)
         {
             m_Device->WaitIdle();
         }
         m_PresentationPass.InvalidateOverlayResources();
 
-        // リサイズ前にWriting中のパケットをキャンセル
-        // （新しいフレームバッファが確保されるまでGTの書き込みを止める）
+        // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
         m_PacketManager.CancelInflightWrites();
-
-        // Readyな未消費パケットも解放（リサイズ後はフレームデータが無効になるため）
         m_PacketManager.DrainUnconsumedPackets();
 
-        m_Width = width;
-        m_Height = height;
-        UpdateRenderResolution(width, height);
+        if (bResize)
+        {
+            m_Width = request.Width;
+            m_Height = request.Height;
+        }
+        if (bChangeRenderScale)
+        {
+            m_RenderScale = renderScale;
+        }
+        UpdateRenderResolution(m_Width, m_Height);
         m_bCanvasCameraSyncPending.Store(false);
         UpdateCanvasCameraForRenderResolution();
 
-        // Screenのリサイズ（SwapChainリサイズを含む）
-        m_Screen.Resize(width, height);
-
-        // フレームバッファの再作成（デプスバッファも含む）
-        if (!RecreateSwapChainPresentationResources())
+        // 垂直同期を先に反映し、作り直したスワップチェーンの大きさを Screen::Resize で確認する。
+        if (bChangeVSync)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain presentation resources during resize");
+            m_bVSyncEnabled = request.bVSync;
+            m_Screen.SetVSync(m_bVSyncEnabled);
+        }
+        if (bResize)
+        {
+            m_Screen.Resize(m_Width, m_Height);
         }
 
-        // 各Viewのリサイズ
+        if (!RecreateSwapChainPresentationResources())
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "画面設定の変更時に表示資源を作り直せませんでした");
+        }
+
         for (auto &view : m_Views)
         {
             if (view)
             {
-                view->Resize(width, height);
+                view->Resize(m_Width, m_Height);
             }
-        }
-    }
-
-    void RenderingCoordinator::SetRenderScale(float renderScale)
-    {
-        float clampedRenderScale = std::clamp(renderScale, 0.5f, 1.0f);
-        if (std::abs(m_RenderScale - clampedRenderScale) < 0.0001f)
-        {
-            return;
-        }
-
-        m_RenderScale = clampedRenderScale;
-        UpdateRenderResolution(m_Width, m_Height);
-
-        if (m_bInitialized)
-        {
-            Resize(m_Width, m_Height);
         }
     }
 
@@ -8929,14 +8975,10 @@ namespace NorvesLib::Core::Rendering
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(m_SwapChainFormat);
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, m_SwapChainFormat))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface after recreation: format=%u colorSpace=%u transfer=%u",
+                             "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
                              static_cast<unsigned int>(m_SwapChainFormat),
                              static_cast<unsigned int>(presentationSurface.ColorSpace),
                              static_cast<unsigned int>(presentationSurface.Transfer));
@@ -8958,9 +9000,8 @@ namespace NorvesLib::Core::Rendering
             encodeBinding.stages = RHI::ShaderStage::Pixel;
             blitDsDesc.bindings.push_back(encodeBinding);
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
+            const RHI::PresentationEncodeParams presentationParams =
+                RHI::MakePresentationEncodeParams(presentationSurface, m_SwapChainFormat);
             RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
                                                     RHI::ResourceUsage::ConstantBuffer,
                                                     true,
@@ -8968,7 +9009,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
             if (!presentationParamsBuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation encode buffer");
+                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを再作成できません");
                 return false;
             }
             presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));

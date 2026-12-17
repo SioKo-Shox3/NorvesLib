@@ -551,9 +551,16 @@ namespace NorvesLib::Core::Component
     }
     bool AnimatorComponent::UpdateAnimation(float dt)
     {
+        // 出来事の配送中は、根の移動の記録・通し番号・溜めた時間（m_Step）を書き換えずに断る。
+        // 配送中に通し番号が進むと、購読者が同じ更新の印を重複と判定できなくなる。
+        if (m_Instance.Events().IsDispatching())
+        {
+            return false;
+        }
         InvalidateRootMotionFrame(false);
         if (++m_RootMotionFrame.UpdateSerial == 0)
             ++m_RootMotionFrame.UpdateSerial;
+        m_Instance.Events().MarkUpdateWithoutTime();
         auto* mesh = Mesh();
         if (!mesh || !m_Graph || !m_Graph->IsLoaded() || mesh->GetSkeletalAsset() != m_BoundAsset || !m_BoundAsset ||
             m_BoundAsset->GetSkeleton() != m_BoundSkeleton || m_BoundAsset->GetMesh() != m_BoundMesh ||
