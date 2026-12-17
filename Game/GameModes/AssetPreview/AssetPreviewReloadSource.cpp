@@ -3,6 +3,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
+#include "GameModes/AssetPreview/AssetPreviewBvhSettings.h"
 #include "Core/Private/Resource/GltfContainer.h"
 #include "Core/Public/Container/StringBuilder.h"
 #include "Core/Public/Engine/NorvesEngine.h"
@@ -124,8 +125,67 @@ namespace Game::GameModes
             return ReadIndex(texture.FindMember("source"));
         }
 
+        void AddWatchPath(AssetPreviewReloadSource& source, const String& path)
+        {
+            auto& watched = source.WatchPaths;
+            if (std::find(watched.begin(), watched.end(), path) == watched.end())
+            {
+                watched.push_back(path);
+            }
+        }
+
+        /// 設定と参照先は、後から作られたときにも通知を受け取れるように存在確認より先に登録する。
+        void CollectBvhSettings(AssetPreviewReloadSource& source)
+        {
+            source.BvhSettingsPath = source.SourcePath + AssetPreviewBvhSettingsSuffix;
+            AddWatchPath(source, source.BvhSettingsPath);
+
+            VariableArray<uint8_t> bytes;
+            const auto read = Platform::ReadFileBytes(source.BvhSettingsPath, bytes);
+            if (!read.bSuccess)
+            {
+                if (read.Kind != Platform::FileErrorKind::NotFound)
+                {
+                    source.BvhSettingsError = "bvh_settings_read_failed";
+                }
+                return;
+            }
+            AssetPreviewBvhSettings settings;
+            if (!ParseAssetPreviewBvhSettings({bytes.data(), bytes.size()}, settings, source.BvhSettingsError))
+            {
+                return;
+            }
+
+            // glTF の外部 URI と違い、設定では絶対パスや親ディレクトリへの参照も許す。
+            const auto directory = Platform::GetParentPath(source.BvhSettingsPath);
+            const auto resolve = [&](const String& file)
+            {
+                const auto path = Platform::NormalizePathLexically(Platform::JoinPath(directory, file));
+                if (!Platform::IsAbsolutePath(path))
+                {
+                    return String{};
+                }
+                AddWatchPath(source, path);
+                return path;
+            };
+            const auto bvhPath = resolve(settings.BvhFile);
+            const auto roleProfilePath = resolve(settings.RoleProfileFile);
+            if (!Platform::FileExists(bvhPath))
+            {
+                source.BvhSettingsError = "bvh_file_missing";
+                return;
+            }
+            if (!Platform::FileExists(roleProfilePath))
+            {
+                source.BvhSettingsError = "role_profile_missing";
+                return;
+            }
+            source.bHasBvhSettings = true;
+            AppendAssetPreviewBvhCookArguments(bvhPath, roleProfilePath, settings, source.BvhCookArguments);
+        }
+
         /// GameThread で同じ論理パスの画像をまとめる。色の指定はほかの用途より優先する。
-        void AddImage(AssetPreviewReloadSource& source, const String& path, const String& uri, bool bColor)
+        String AddImage(AssetPreviewReloadSource& source, const String& path, const String& uri, bool bColor)
         {
             const String logicalPath = "viewer/" + uri;
             for (auto& image : source.Images)
@@ -133,10 +193,11 @@ namespace Game::GameModes
                 if (image.LogicalPath == logicalPath)
                 {
                     image.bColor = image.bColor || bColor;
-                    return;
+                    return logicalPath;
                 }
             }
             source.Images.push_back({path, logicalPath, bColor});
+            return logicalPath;
         }
 
         /// GameThread で変更通知の後か試行の開始時にだけ元のファイルを読み、外部参照を列挙する。
@@ -169,36 +230,65 @@ namespace Game::GameModes
             }
 
             const auto root = document.GetRoot();
-            const auto material = source.bSkeletal ? JsonValue{} : FindStaticMaterial(root);
+            const auto collectExternal = [&](JsonValue entry, String& path) -> String
+            {
+                auto uri = DecodeExternalUri(entry.FindMember("uri").AsString());
+                if (uri.empty() || !ResolveExternalPath(directory, uri, path))
+                {
+                    return {};
+                }
+                AddWatchPath(source, path);
+                return uri;
+            };
+            const auto buffers = root.FindMember("buffers");
+            for (size_t i = 0; i < buffers.GetArraySize(); ++i)
+            {
+                String path;
+                collectExternal(buffers.GetArrayElement(i), path);
+            }
+
+            const auto images = root.FindMember("images");
+            if (source.bSkeletal)
+            {
+                String reason;
+                if (!BuildAssetPreviewSkinMaterialPlan(root, source.SkinSlots, reason))
+                {
+                    // 材質を解析できない場合の診断はモデルを焼く段に任せる。
+                    return;
+                }
+                const auto collectImage = [&](AssetPreviewSkinSlotImage& image, bool bColor)
+                {
+                    const auto uri = collectExternal(images.GetArrayElement(image.ImageIndex), image.SourcePath);
+                    if (!uri.empty())
+                    {
+                        image.LogicalPath = AddImage(source, image.SourcePath, uri, bColor);
+                    }
+                };
+                for (auto& slot : source.SkinSlots)
+                {
+                    collectImage(slot.Albedo, true);
+                    collectImage(slot.Normal, false);
+                    collectImage(slot.Arm, false);
+                }
+                return;
+            }
+
+            // 静的モデルは外部画像をすべて監視し、唯一のプリミティブの材質が使うものだけを焼く。
+            const auto material = FindStaticMaterial(root);
             const auto pbr = material.FindMember("pbrMetallicRoughness");
             const auto textures = root.FindMember("textures");
             const auto albedo = FindImageIndex(textures, pbr.FindMember("baseColorTexture"));
             const auto normal = FindImageIndex(textures, material.FindMember("normalTexture"));
             const auto arm = FindImageIndex(textures, pbr.FindMember("metallicRoughnessTexture"));
-
-            const auto collect = [&](JsonValue entries, bool bImages)
+            for (size_t i = 0; i < images.GetArraySize(); ++i)
             {
-                for (size_t i = 0; i < entries.GetArraySize(); ++i)
+                String path;
+                const auto uri = collectExternal(images.GetArrayElement(i), path);
+                if (!uri.empty() && (i == albedo || i == normal || i == arm))
                 {
-                    const auto uri = DecodeExternalUri(entries.GetArrayElement(i).FindMember("uri").AsString());
-                    String path;
-                    if (uri.empty() || !ResolveExternalPath(directory, uri, path))
-                    {
-                        continue;
-                    }
-                    auto& watched = source.WatchPaths;
-                    if (std::find(watched.begin(), watched.end(), path) == watched.end())
-                    {
-                        watched.push_back(path);
-                    }
-                    if (bImages && (i == albedo || i == normal || i == arm))
-                    {
-                        AddImage(source, path, uri, i == albedo);
-                    }
+                    AddImage(source, path, uri, i == albedo);
                 }
-            };
-            collect(root.FindMember("buffers"), false);
-            collect(root.FindMember("images"), true);
+            }
         }
     } // namespace
 
@@ -231,6 +321,10 @@ namespace Game::GameModes
 
         source.WatchPaths.push_back(source.SourcePath);
         source.WatchPaths.push_back(source.SourcePath + ".import.json");
+        if (bSkeletal)
+        {
+            CollectBvhSettings(source);
+        }
         CollectDependencies(source);
         out = std::move(source);
         return true;
@@ -305,21 +399,21 @@ namespace Game::GameModes
                                     const String& versionedLogicalPath, VariableArray<AssetPreviewCookStep>& outSteps)
     {
         outSteps.clear();
-        const String manifest = Platform::JoinPath(attemptDirectory, "manifest.json");
         const bool bSkeletal = source.bSkeletal;
-        // 隣の .import.json は AssetCook が既定で探す。画像の段は同じマニフェストに項目を追加する。
+        // 隣の .import.json は AssetCook が既定で探す。マニフェストは段ごとに別のファイルへ書き、後でまとめる。
         auto& model = outSteps.emplace_back();
         model.Label = "model";
+        model.ManifestPath = Platform::JoinPath(attemptDirectory, model.Label + ".manifest.json");
         model.OutputLogPath = Platform::JoinPath(attemptDirectory, "cook-0.log");
         model.Arguments = {
             "--input", source.SourcePath, "--out", Platform::JoinPath(attemptDirectory, "model.nvpkg"),
-            "--manifest", manifest, "--logical", versionedLogicalPath, "--kind", "model", "--variant", "default",
+            "--manifest", model.ManifestPath, "--logical", versionedLogicalPath, "--kind", "model", "--variant", "default",
             "--entry", bSkeletal ? "model.nvskel" : "model.nvmesh", "--entry-type", bSkeletal ? "Skl0" : "Msh0",
             "--format", bSkeletal ? "nvskel.v0.skinned.pnujiw.u32" : "nvmesh.v0.mesh3d.pnt.u32.clustered"
         };
-        if (bSkeletal)
+        if (bSkeletal && source.bHasBvhSettings && source.BvhSettingsError.empty())
         {
-            return;
+            model.Arguments.insert(model.Arguments.end(), source.BvhCookArguments.begin(), source.BvhCookArguments.end());
         }
 
         for (const auto& image : source.Images)
@@ -327,10 +421,11 @@ namespace Game::GameModes
             const String number = Core::Container::StringBuilder().AppendFormat("%zu", outSteps.size()).ToString();
             auto& step = outSteps.emplace_back();
             step.Label = "image" + number;
+            step.ManifestPath = Platform::JoinPath(attemptDirectory, step.Label + ".manifest.json");
             step.OutputLogPath = Platform::JoinPath(attemptDirectory, "cook-" + number + ".log");
             step.Arguments = {
                 "--input", image.SourcePath, "--out", Platform::JoinPath(attemptDirectory, step.Label + ".nvpkg"),
-                "--manifest", manifest, "--logical", image.LogicalPath, "--kind", "texture",
+                "--manifest", step.ManifestPath, "--logical", image.LogicalPath, "--kind", "texture",
                 "--entry", "image.nvtex", "--entry-type", "Tex0",
                 "--format", image.bColor ? "nvtex.v0.rgba8.srgb" : "nvtex.v0.rgba8.linear", "--variant", "default"
             };

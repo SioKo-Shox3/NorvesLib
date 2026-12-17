@@ -5,12 +5,13 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 
+#include "GameModes/AssetPreview/AssetPreviewSkinMaterialPlan.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 
 namespace Game::GameModes
 {
-    /// 静的モデルの材質が参照する外部画像。色とほかの用途を兼ねる画像は色として焼く。
+    /// 材質が参照する外部画像。色とほかの用途を兼ねる画像は色として焼く。
     struct AssetPreviewReloadImage
     {
         NorvesLib::Core::Container::String SourcePath;
@@ -26,6 +27,13 @@ namespace Game::GameModes
         bool bSkeletal = false;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> WatchPaths;
         NorvesLib::Core::Container::VariableArray<AssetPreviewReloadImage> Images;
+
+        // 骨格つき資産だけで使う。設定の誤りは監視を続けられるように呼び出し側へ別に返す。
+        NorvesLib::Core::Container::VariableArray<AssetPreviewSkinSlot> SkinSlots;
+        NorvesLib::Core::Container::String BvhSettingsPath;
+        bool bHasBvhSettings = false;
+        NorvesLib::Core::Container::String BvhSettingsError;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> BvhCookArguments;
     };
 
     /// AssetCook の呼び出し 1 回分。引数に実行ファイル名は含めない。
@@ -34,10 +42,12 @@ namespace Game::GameModes
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String> Arguments;
         NorvesLib::Core::Container::String OutputLogPath;
         NorvesLib::Core::Container::String Label;
+        NorvesLib::Core::Container::String ManifestPath;
     };
 
     /// 変更通知の後か試行の開始時にだけ GameThread で元の glTF/GLB を読み、依存ファイルを集める。
     /// 保存途中で解析できないときも、元のファイルと取り込み設定は監視対象に残す。
+    /// 骨格つき資産では BVH 設定がなくても監視し、設定に誤りがあれば BvhSettingsError に理由を残す。
     bool ResolveAssetPreviewReloadSource(const NorvesLib::Core::Container::String& logicalPath, bool bSkeletal,
                                          AssetPreviewReloadSource& out, NorvesLib::Core::Container::String& outReason);
 
@@ -48,6 +58,7 @@ namespace Game::GameModes
     bool MakeAssetPreviewReloadSessionRoot(NorvesLib::Core::Container::String& outRoot);
 
     /// GameThread でモデル、外部画像の順に引数を組む。入力と試行先の絶対パスを受け取り、ファイルには触れない。
+    /// 各段のマニフェストは後でまとめられるように別のパスを指定し、ManifestPath に残す。
     void BuildAssetPreviewCookSteps(const AssetPreviewReloadSource& source,
                                     const NorvesLib::Core::Container::String& attemptDirectory,
                                     const NorvesLib::Core::Container::String& versionedLogicalPath,
