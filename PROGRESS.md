@@ -18138,3 +18138,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を取り込み後の HEAD df8e54b20 で回し、どちらも終了コード 0(Game.exe のリンクまで通り、エラー 0 件。Diagnostics の 4 本・`WindowsPlatformCrash.cpp`・`AppLauncher.cpp` を両方の構成でコンパイルし、それらからの警告は 0 件)。行末は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
 - Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
 - Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
+- U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)

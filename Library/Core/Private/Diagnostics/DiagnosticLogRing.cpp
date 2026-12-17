@@ -69,6 +69,7 @@ namespace NorvesLib::Core::Diagnostics
         // 上位 32 ビットに窓の秒、下位 32 ビットにその窓で受けた件数（通した分と省略した分の合計）を保持する。
         static constinit Thread::Atomic<uint64_t> g_floodContended{0};
         static constinit Thread::Atomic<uint64_t> g_suppressedTotal{0};
+        static constinit Thread::Atomic<uint64_t> g_suppressedUnwritten{0};
 
         template <size_t Size>
         void StoreLogWords(Thread::Atomic<uint64_t> (&destination)[Size / sizeof(uint64_t)],
@@ -382,6 +383,7 @@ namespace NorvesLib::Core::Diagnostics
             return true;
         }
 
+        // 件数を 0 に戻した後の省略は、この関数で必ず行にするか、件数を g_suppressedUnwritten に加える。
         void WriteSuppressedSummary(uint64_t timestampNs, uint32_t threadId, const FloodSummary& entry) noexcept
         {
             char summary[DiagnosticLogTextBytes];
@@ -406,9 +408,16 @@ namespace NorvesLib::Core::Diagnostics
             }
             if (length > 0)
             {
-                WriteLogRecord(timestampNs, entry.Origin.Level, entry.Origin.Category, entry.Origin.Line, threadId,
-                               DiagnosticLogFlagSuppressedSummary, summary, static_cast<size_t>(length));
+                for (uint32_t attempt = 0; attempt <= DiagnosticLogRingCapacity; ++attempt)
+                {
+                    if (WriteLogRecord(timestampNs, entry.Origin.Level, entry.Origin.Category, entry.Origin.Line, threadId,
+                                       DiagnosticLogFlagSuppressedSummary, summary, static_cast<size_t>(length)))
+                    {
+                        return;
+                    }
+                }
             }
+            g_suppressedUnwritten.FetchAdd(entry.Dropped, std::memory_order_relaxed);
         }
     }
 
@@ -423,20 +432,12 @@ namespace NorvesLib::Core::Diagnostics
         if (!acquiredFloodGuard)
         {
             // Logger は sink を直列に呼ぶため、取り合いはこの関数を Logger を通さずに複数のスレッドから
-            // 直接呼ぶ場合に起きる。排他を持つスレッドが止まっても配送を続け、取り合いの枠を 1 秒 30 件に
-            // 制限して洪水を防ぐ。ここで控えるのは取り合いの枠の省略だけで、表の 64 枠とあふれ枠の省略は
-            // 枠に残す。それらは次に表の排他を取った書き込みが CountFloodWrite で控えるので、省略の行は
-            // この本文より後に出ることがある。
+            // 直接呼ぶ場合に起きる。排他を持つスレッドが止まっても、キー 0 も含めて取り合いの枠で
+            // 1 秒に 30 件まで通す。ここで控えるのは取り合いの枠の省略だけで、表の 64 枠とあふれ枠の
+            // 省略は枠に残す。それらは次に表の排他を取った書き込みが CountFloodWrite で控えるので、
+            // 省略の行はこの本文より後に出ることがある。
             uint32_t droppedToReport = 0;
-            bool write = true;
-            if (floodKey == 0)
-            {
-                droppedToReport = CollectContendedDrops(window);
-            }
-            else
-            {
-                write = CountContendedWrite(window, droppedToReport);
-            }
+            const bool write = CountContendedWrite(window, droppedToReport);
             if (droppedToReport != 0)
             {
                 WriteSuppressedSummary(timestampNs, threadId,
@@ -509,6 +510,11 @@ namespace NorvesLib::Core::Diagnostics
     uint64_t GetDiagnosticLogSuppressedTotal() noexcept
     {
         return g_suppressedTotal.Load(std::memory_order_relaxed);
+    }
+
+    uint64_t GetDiagnosticLogSuppressedUnwritten() noexcept
+    {
+        return g_suppressedUnwritten.Load(std::memory_order_relaxed);
     }
 
     uint64_t GetDiagnosticLogTimestampNs() noexcept
