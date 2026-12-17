@@ -17595,6 +17595,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
 
 - Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。
+
 - U1 最小化中のスワップチェーンの作り直しを保留にし、0 の大きさで作らない: 着地(直し 0 回)
 - G19-GR118-VSYNC-SCALE-P1 Done: `VulkanSwapChain` の作り直しの 4 経路(`Resize`・`SetVSync`・取得の OutOfDate・表示の OutOfDate/Suboptimal)は、作り直す前にサーフェスの `currentExtent` を読み、幅か高さが 0 なら破棄も作成もせずに保留する。保留中の `BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` を返し、大きさが戻った最初の `BeginFrame` で 1 回だけ作り直して `OutOfDate` を返す。VSync の値は `m_desc.vsync` に残り、作り直しで present mode を選び直す。`CreateSwapChain` は大きさ 0 では `createSwapchainKHR` を呼ばない(構築時に最小化されていても保留にする)。Game の Debug ビルドは終了コード 0。
 - G19-GR118-VSYNC-SCALE-P1 Next: なし。
