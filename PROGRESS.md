@@ -18014,6 +18014,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確認ビューアの再読み込みで、元のモデル・`.import.json`・骨格つきの `.preview.json` が見張りですべて確定するまで、元を調べ直さずに待つようにした（`AssetPreviewReload.cpp` の `BeginAttempt`）。元のモデルが無いという失敗（`source_missing`）は、削除が確定したときだけ記録する。待つ一覧を作るときにこの 3 つの確定した内容（有無とハッシュ）を残し、今の内容と違えば通知が無くても一覧を捨てて調べ直す。`cmake --build build --config Debug --target AssetCook Game -- /m:1` は exit=0（`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。
 - Next: G18-GR101-CHECK
 - Notes: 採った判断: 調べ直しが実際に読んだモデルと `.preview.json` の内容（ハッシュ）が、見張りの確定した内容と違うときは、その結果を使わずに待つ処理も足した（保存の途中の内容から待つ一覧を作らないため）。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: asset-preview のシーンで骨格つきの資産を表示し、元の glTF や `.preview.json` を保存し直す・一時的に別名にして戻す操作をして、焼き直しが止まらず `ASSET_VIEWER_RELOAD` が出ること、元を本当に消したときだけ `source_missing` が出ること。
+
 - U1 state.set が double に書くゼロを +0.0 にそろえる: 着地(直し 0 回)
 
 ## G14-GR66-TRACKS-P4
