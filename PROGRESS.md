@@ -17570,6 +17570,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE-P2 Done(差し戻しの直し): 候補の番号なしと `-2`〜`-1000` を最後まで存在を確かめ、空きの名前が無いときやファイルの有無を確かめられないときは書き出さず、理由を画面と警告ログに出す。Game の Debug ビルドは終了コード 0。
 - G19-GR109-TIMELINE-TRACE-P2 Next: なし。
 - G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
+
 - U2 前の実行枠で確かめた U1 の差分を当て直す: 着地(直し 0 回)
 - G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
 - G14-GR66-TRACKS-P3 Next: なし。
@@ -17578,3 +17579,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR66-TRACKS-P3 Done(反復 2): 評価の差し戻しを直した。`MarkUpdateWithoutTime` が配送中でなければ出来事の回(`m_Batch`)も進めるので、前の成功した更新の出来事が未配送で残っていても、失敗した更新の後の中断の End の位置は 0 になる。配る順は回の順なので、前の回の Begin が先に届き、End は後に届く。Debug の Game のビルドは exit=0。
 - G14-GR66-TRACKS-P3 Next: なし。
 - G14-GR66-TRACKS-P3 Notes: 成功した更新では回の番号が 1 つ飛ぶ。`Batch` の利用側(`FootIKModifier.cpp`)は大小と一致だけを見るので影響しない。試験と Game の起動による確かめは回さない決まりで回していない。
+
+- G14-GR66-TRACKS-P3 要起票: `SetGraph` 直後の最初の `UpdateAnimation` が成功してイベントが発生すると、`AnimationEvents.cpp:114,133` で `m_Batch` が2回進み、最初のイベントの `Batch` は2になります。`Docs/Architecture/AudioFlow.md:627` の「1 から数え直す」と食い違います。既存の利用側は番号の大小と一致だけを比較するため、今回の合否には影響しません。
