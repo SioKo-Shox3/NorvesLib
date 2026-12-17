@@ -15,29 +15,30 @@
 
 namespace Game::GameModes
 {
+    using NorvesLib::Core::Container::StringBuilder;
+    using NorvesLib::Core::Container::StringView;
+
+    // UTF-8 のまま、値に含まれる区切り文字と制御文字だけをバイト単位で符号化する。
+    void AppendAssetPreviewReportValue(StringBuilder& line, StringView value)
+    {
+        constexpr char hex[] = "0123456789ABCDEF";
+        for (char ch : value)
+        {
+            const auto byte = static_cast<unsigned char>(ch);
+            if (byte <= 0x20 || byte == 0x7F || ch == '"' || ch == '|' || ch == ';' || ch == '=' || ch == '%')
+            {
+                line.Append('%').Append(hex[byte >> 4]).Append(hex[byte & 0x0F]);
+            }
+            else
+            {
+                line.Append(ch);
+            }
+        }
+    }
+
     namespace
     {
         namespace Keys = AssetPreviewReportKeys;
-        using NorvesLib::Core::Container::StringBuilder;
-        using NorvesLib::Core::Container::StringView;
-
-        // UTF-8 のまま、値に含まれる区切り文字と制御文字だけをバイト単位で符号化する。
-        void AppendEscaped(StringBuilder& line, StringView value)
-        {
-            constexpr char hex[] = "0123456789ABCDEF";
-            for (char ch : value)
-            {
-                const auto byte = static_cast<unsigned char>(ch);
-                if (byte <= 0x20 || byte == 0x7F || ch == '"' || ch == '|' || ch == ';' || ch == '=' || ch == '%')
-                {
-                    line.Append('%').Append(hex[byte >> 4]).Append(hex[byte & 0x0F]);
-                }
-                else
-                {
-                    line.Append(ch);
-                }
-            }
-        }
 
         // 検査結果の表示名には番号が付き、空の名前も置き換わるので、資産に記録された名前を使う。
         void AppendClipNames(StringBuilder& line, const NorvesLib::Core::SkeletalAssetResource* asset)
@@ -55,7 +56,7 @@ namespace Game::GameModes
                 {
                     line.Append('|');
                 }
-                AppendEscaped(line, clip->GetClip().Name);
+                AppendAssetPreviewReportValue(line, clip->GetClip().Name);
                 bHasClip = true;
             }
             if (!bHasClip)
@@ -114,7 +115,7 @@ namespace Game::GameModes
 
         StringBuilder line(Keys::Asset);
         line.Append(' ').Append(Keys::Path).Append('=');
-        AppendEscaped(line, input.Path);
+        AppendAssetPreviewReportValue(line, input.Path);
         line.AppendFormat(" %s=%s %s=%u", Keys::Kind, input.bSkeletal ? "skeletal" : "model", Keys::Version,
                           input.Version);
         AppendCount(line, Keys::Triangles, summary.Triangles);
@@ -157,9 +158,9 @@ namespace Game::GameModes
         const auto stats = resources.GetResourceStats();
         StringBuilder line(Keys::Resources);
         line.Append(' ').Append(Keys::Trigger).Append('=');
-        AppendEscaped(line, trigger);
+        AppendAssetPreviewReportValue(line, trigger);
         line.Append(' ').Append(Keys::Path).Append('=');
-        AppendEscaped(line, path.empty() ? StringView("-") : StringView(path));
+        AppendAssetPreviewReportValue(line, path.empty() ? StringView("-") : StringView(path));
         line.AppendFormat(" %s=%u %s=%u %s=%u", Keys::Version, version, Keys::Textures, stats.TextureCount,
                           Keys::Buffers, stats.BufferCount);
         line.AppendFormat(" %s=%zu %s=%zu", Keys::TextureBytes, stats.TextureBytes, Keys::BufferBytes,

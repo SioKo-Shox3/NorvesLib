@@ -6,6 +6,8 @@
 #if NORVES_BUILD_DEVELOPMENT
 
 #include "Core/Public/Container/String.h"
+#include "Core/Public/Container/StringBuilder.h"
+#include "Core/Public/Container/StringView.h"
 #include "Core/Public/Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Core/Public/Rendering/RenderResourcesFwd.h"
 
@@ -25,6 +27,20 @@ namespace Game::GameModes
     {
         inline constexpr char Asset[] = "ASSET_VIEWER_ASSET";
         inline constexpr char Resources[] = "ASSET_VIEWER_RESOURCES";
+
+        inline constexpr char Reload[] = "ASSET_VIEWER_RELOAD";
+        inline constexpr char ReloadFailed[] = "ASSET_VIEWER_RELOAD_FAILED";
+        inline constexpr char ReloadOutput[] = "ASSET_VIEWER_RELOAD_OUTPUT";
+        inline constexpr char ReloadStart[] = "ASSET_VIEWER_RELOAD_START";
+        inline constexpr char ReloadDisabled[] = "ASSET_VIEWER_RELOAD_DISABLED";
+        inline constexpr char ReloadCancelled[] = "ASSET_VIEWER_RELOAD_CANCELLED";
+
+        inline constexpr char CookMilliseconds[] = "cook_ms";
+        inline constexpr char Reason[] = "reason";
+        inline constexpr char Source[] = "source";
+        inline constexpr char Attempt[] = "attempt";
+        inline constexpr char Line[] = "line";
+        inline constexpr char Tried[] = "tried";
 
         inline constexpr char Path[] = "path";
         inline constexpr char Kind[] = "kind";
@@ -48,6 +64,10 @@ namespace Game::GameModes
         inline constexpr char Meshes[] = "meshes";
         inline constexpr char Models[] = "models";
     } // namespace AssetPreviewReportKeys
+
+    /// 空白区切りのログで値を 1 項目として読めるよう、区切り文字と制御文字を符号化して追記する。
+    void AppendAssetPreviewReportValue(NorvesLib::Core::Container::StringBuilder& line,
+                                       NorvesLib::Core::Container::StringView value);
 
     /// 表示中の資産 1 件の情報。骨格とメッシュへのポインタは出力中だけ借りる。
     struct AssetPreviewReportInput
