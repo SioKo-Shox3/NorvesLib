@@ -17537,3 +17537,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-TIMELINE-TRACE 要起票: 統計画面で同じ秒に2回書き出すと、ファイル名が重なり、2回目の JSON が1回目を上書きします（`EngineStatsImGuiView.cpp:326–332`、`ChromeTraceWriter.cpp:534`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
 - G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
+
+- U1 スワップチェーンに VSync の切り替え口を足し、present mode の選び方を Vulkan に依らない純関数へ出す: 着地(直し 0 回)
+- U2 表示設定の VSync と倍率を RenderWorld へ渡し、起動時の VSync の直書きをやめる: 着地(直し 0 回)
+- U3 Screen と RenderingCoordinator に、大きさ・VSync・倍率の変更を 1 回の作り直しで反映する口を作る: 着地(直し 0 回)
+- U4 RenderWorld の VSync と倍率を保留にし、BeginFrame の静止点でまとめて反映する: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 1(run-id: 20261217-070721)
+- Done: VSync と内部解像度の倍率を実行中に替えられるようにした。(1) `ISwapChain::SetVSync(bool)`(既定は何もしない)を足した。`VulkanSwapChain::SetVSync` は値が変わったときだけ、Resize と同じ手順で作り直して presentation の dirty を立てる。最小化中は値だけを持ち、次の Resize で使う。present mode の選び方は `RHI/PresentModeSelection.h` の純関数 `Detail::SelectPresentMode` に出した(on は FIFO、off は Mailbox → Immediate → FIFO)。(2) `RenderWorld::SetVSync`・`SetRenderScale` は GameThread で値を atomic に保留する。最後に頼んだ値と同じなら何もしない。`BeginFrame` は保留中の大きさ・VSync・倍率のうち反映済みの値と違うものだけを 1 つの要求にまとめる。残れば `WaitForRender` を 1 回してから `RenderingCoordinator::ApplyDisplayChanges` を 1 回呼ぶ(GPU の待ち・パケットの破棄・Screen への反映・表示の資源の作り直し・View の Resize を 1 回)。`RenderingCoordinator::Resize`・`SetRenderScale`・`SetVSync` もこの口を通る。`Screen::SetVSync` はスワップチェーンへ渡す。`Screen::Resize` は、スワップチェーンが既に要求の大きさなら作り直さない(大きさと VSync が同じフレームに来ても作り直しは 1 回)。(3) 起動時の `renderSettings.bVSync = true` の直書きをやめ、起動設定の表示設定(保存した設定を重ねて補正した値)の `bVSync` と `RenderScale` を使う(Game の既定は VSync on・倍率 1.0 のまま)。`Engine::ApplyDisplaySettings` は補正後の VSync と倍率を RenderWorld へ渡す。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない(PresentModeSelectionTest・DisplayChangeQueueTest・RenderingSwapChainRuntimeChangeVulkanTest・Docs/Testing.md は作らない決まりで省いた)。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、`Engine::ApplyDisplaySettings` で VSync を off にすると次のフレームから present mode が Mailbox か Immediate になり(フレーム時間が表示の周期に縛られなくなる)、on に戻すと FIFO に戻る。RenderScale を 0.5〜1.0 で替えると次のフレームから内部解像度が変わる。同じ値を当て直しても画面は止まらない。Rendering3DTest の `--render-scale` と荒野の `--wasteland-render-scale` は、シーンに入った次のフレームから効く。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: `Engine::ApplyDisplaySettings` は呼ばれるたびに設定の倍率を RenderWorld へ渡すので、シーンが自分で倍率を替えた後に表示の設定を当て直すと設定の倍率に戻る(今の Game は ApplyDisplaySettings を呼んでいない)。`DisplaySettings.h` の `bVSync`・`RenderScale` の「現在は値の保持のみ」のコメントは paths の外なので直していない。VSync だけを替えたとき、スワップチェーンは窓の今の大きさで作り直され、Coordinator の大きさとの違いは次のフレームの present の確かめで拾う。
+- U5 表示設定の適用で窓を動かした後のクライアントの実寸を、同じフレームの RenderWorld へ渡す: 着地(直し 0 回)
+- U6 倍率の保留を最後の値で上書きし、同じ値かどうかは BeginFrame で反映済みの値とだけ比べる: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 2(run-id: 20261217-070721)
+- Done: 評価の指摘 2 件を直した。(1) `Engine::ApplyDisplaySettings` は、窓の操作の後に `GetClientSize` でクライアントの実寸を取り、同じフレームの `RenderWorld::Resize` に渡す。窓の大きさ・VSync・倍率を一緒に替えても、同じフレームの `BeginFrame` で 1 つの要求にまとまり、作り直しは 1 回で、最初のフレームから新しい大きさに倍率を掛けた内部解像度になる(1280×720 から 640×360・倍率 0.5 なら 320×180)。(2) 初期化後の `RenderWorld::SetRenderScale` は、最後に頼んだ値との比較をやめ、保留を毎回最後の値で上書きする。同じ値かどうかは `BeginFrame` で反映済みの値との差(0.0001 未満)だけで決めるので、反映済みの値に戻す最後の要求が捨てられず、同じ値なら描画の完了を待たない。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE-iter2.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、ウィンドウ表示で `Engine::ApplyDisplaySettings` に窓の大きさ・VSync・RenderScale を一度に替えた設定を渡すと、次のフレームから新しい大きさで描かれ、ぼやけ方(内部解像度)が最初のフレームから最後まで変わらない。RenderScale を元の値のごく近くへ二度続けて替えても、画面は一瞬も止まらない。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 窓の操作に失敗したときも、その時点の実寸を描画へ渡す(次のフレームのメッセージ処理でも同じ値を拾うので、二重には反映しない)。
+
+- G19-GR118-VSYNC-SCALE 要起票: 主窓を最小化し、`OnUpdate` で VSync を切り替えると、復帰前の `BeginFrame` でスワップチェーンの再作成が始まります。`WindowsWindow.cpp:243–253` が最小化前の寸法を保持するため、`VulkanSwapChain.cpp:241–246` の寸法判定では最小化を検出できません。
