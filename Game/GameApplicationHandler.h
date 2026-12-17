@@ -33,6 +33,8 @@
 #include "Scenes/SceneCycleSmoke.h"
 #include "Scenes/SceneViewSwitch.h"
 #include "Scripting/M6ScriptSmokeController.h"
+#include "Session/GameSession.h"
+#include "UI/GameUiHost.h"
 #include "Debug/DebugCameraOverride.h"
 #include "Debug/DebugToolInput.h"
 
@@ -88,6 +90,7 @@ namespace Game
         virtual void OnPostRender() override;
         virtual void OnPreShutdown() override;
         virtual void OnShutdown() override;
+        NorvesLib::Core::Application::ECloseRequestResponse OnCloseRequested() override;
 
         // フォーカスイベント
         virtual void OnFocusGained() override;
@@ -211,6 +214,8 @@ namespace Game
     private:
         bool ProvideSaveSnapshot(NorvesLib::Core::Container::String& payloadUtf8);
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
+        void ResetProgressForNewGame();
+        bool ApplyProgressSaveData();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
@@ -239,6 +244,10 @@ namespace Game
         uint32_t m_AudioSmokeFootstepsPlayed = 0;
         uint32_t m_AudioSmokeFootstepsFailed = 0;
 
+        bool m_bGameFlow = false;
+        Game::Session::GameSession m_GameSession;
+        Game::Session::GameFlowConfig m_GameFlowConfig;
+        Game::UI::GameUiHost m_UiHost;
         Game::Save::ProgressSaveData m_ProgressSaveData;
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
