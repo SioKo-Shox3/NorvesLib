@@ -63,12 +63,10 @@ namespace Game::Cutscene
     {
         if (!frame.bHasAnimation)
         {
-            if (m_Actors.contains(actorKey))
-            {
-                Release(actorKey, &entity, true, false);
-            }
+            m_FramesWithoutAnimation.emplace(actorKey);
             return;
         }
+        m_FramesWithAnimation.emplace(actorKey);
 
         auto actor = m_Actors.find(actorKey);
         const uint64_t meshId = actor == m_Actors.end() ? 0 : actor->second.Borrow->first.MeshId;
@@ -212,6 +210,8 @@ namespace Game::Cutscene
         {
             Restore(m_Actors.begin()->first, nullptr, false);
         }
+        m_FramesWithAnimation.clear();
+        m_FramesWithoutAnimation.clear();
         m_Pose.clear();
 #if NORVES_ENABLE_LOGGING
         m_WarnedUnavailable.clear();

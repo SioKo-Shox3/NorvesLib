@@ -75,8 +75,24 @@ namespace Game::Cutscene
 
         /// アニメーションのあるアクターを最初に借りるときに再生設定を保存し、通常再生を止める。
         /// クリップのない区間（最初のクリップの前、クリップの間、最後のクリップの後）では借りる前の姿勢に戻す。
-        /// アニメーションのないフレームでは、このホストがアクターを借りていれば返す。
+        /// アニメーションのないフレームは記録だけ残し、借用は ReleaseActorsWithoutAnimation で返す。
         void Apply(uint64_t actorKey, NorvesLib::Core::Entity& entity, const NorvesLib::Modules::Cinematic::EvaluatedActor& frame);
+
+        /// 1 回の書き込みの最後に、アニメーションのないフレームだけが届いたアクターの借用を返し、今回の記録を消す。
+        /// findEntity はキーから生存中のアクターを探し、見つからなければ nullptr を返す。
+        template <typename FindEntity>
+        void ReleaseActorsWithoutAnimation(FindEntity&& findEntity)
+        {
+            for (uint64_t key : m_FramesWithoutAnimation)
+            {
+                if (!m_FramesWithAnimation.contains(key) && m_Actors.contains(key))
+                {
+                    Release(key, findEntity(key), true, false);
+                }
+            }
+            m_FramesWithAnimation.clear();
+            m_FramesWithoutAnimation.clear();
+        }
 
         /// 最後の借り手が返すときに設定を戻す。外部駆動のメッシュの姿勢は返し方にかかわらず元に戻す。
         /// 借り手のうち一つでも bRestoreTime が true なら、最初に借りる前の時刻に戻す。
@@ -103,6 +119,8 @@ namespace Game::Cutscene
 
         CutsceneAnimationBorrows& m_Borrows;
         NorvesLib::Core::Container::UnorderedMap<uint64_t, ActorState> m_Actors;
+        NorvesLib::Core::Container::UnorderedSet<uint64_t> m_FramesWithAnimation;
+        NorvesLib::Core::Container::UnorderedSet<uint64_t> m_FramesWithoutAnimation;
         NorvesLib::Core::Animation::LocalPose m_Pose;
 #if NORVES_ENABLE_LOGGING
         NorvesLib::Core::Container::UnorderedSet<uint64_t> m_WarnedUnavailable;
