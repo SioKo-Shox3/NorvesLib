@@ -12,6 +12,13 @@ namespace Game::Cutscene
     using NorvesLib::Modules::Cinematic::CutsceneEndReason;
     using NorvesLib::Modules::Cinematic::TimelineEvent;
 
+    CutsceneActorBorrows::State* CutsceneActorBorrows::Find(uint64_t objectId, uint64_t serial)
+    {
+        // 別のホストが消した記録と、同じ ObjectId で新たに作られた記録を区別する。
+        const auto it = m_Entries.find(objectId);
+        return it != m_Entries.end() && it->second.Serial == serial ? &it->second : nullptr;
+    }
+
     bool GameCutsceneBridge::RegisterActor(const String& logicalName, uint64_t objectId)
     {
         if (logicalName.empty() || objectId == 0)
@@ -64,6 +71,11 @@ namespace Game::Cutscene
         {
             outNames.push_back(actor.LogicalName);
         }
+    }
+
+    CutsceneActorBorrows& GameCutsceneBridge::GetActorBorrows()
+    {
+        return m_ActorBorrows;
     }
 
     CutsceneAnimationBorrows& GameCutsceneBridge::GetAnimationBorrows()
