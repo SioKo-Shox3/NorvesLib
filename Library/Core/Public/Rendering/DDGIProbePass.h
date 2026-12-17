@@ -117,7 +117,28 @@ namespace NorvesLib::Core::Rendering
             RHI::ResourceState HistoryDistanceAtlasState = RHI::ResourceState::Undefined;
         };
 
+        struct ComputeConfiguration
+        {
+            RHI::PipelinePtr Pipeline;
+            RHI::DescriptorSetDesc DescriptorSetDesc;
+            RHI::DescriptorSetLayoutPtr DescriptorSetLayout;
+        };
+
+        struct PipelineVariant
+        {
+            ComputeConfiguration RayQuery;
+            ComputeConfiguration IrradianceUpdate;
+            uint32_t AlphaTextureCapacity = 0u;
+            bool bUpdateAfterBind = false;
+        };
+
         bool EnsurePipeline(ViewRenderContext& context);
+        bool EnsureAlphaClipPipeline(ViewRenderContext& context);
+        bool SwitchAlphaClipToFallback(ViewRenderContext& context);
+        static const char* CreatePipelineVariant(ViewRenderContext& context,
+                                                 bool bAlphaClip,
+                                                 PipelineVariant& outVariant,
+                                                 bool bUpdateAfterBind = false);
         ViewResources* FindViewResources(uint32_t viewId, uint32_t viewportId);
         const ViewResources* FindViewResources(uint32_t viewId, uint32_t viewportId) const;
         ViewResources* FindOrCreateViewResources(ViewRenderContext& context, uint32_t resultCount);
@@ -129,18 +150,17 @@ namespace NorvesLib::Core::Rendering
                              const char* unownedDebugName,
                              RHI::BufferPtr& outBuffer,
                              uint32_t& outOffset);
-        RHI::DescriptorSetPtr AllocateFrameDescriptorSet(ViewRenderContext& context, bool bRayQuery);
+        RHI::DescriptorSetPtr AllocateFrameDescriptorSet(ViewRenderContext& context,
+                                                         const ComputeConfiguration& configuration);
+        void DisableAlphaClip(const char* reason);
         void DisableAfterResourceFailure(const char* reason);
 
         RHI::IDevice* m_Device = nullptr;
-        RHI::ShaderPtr m_ComputeShader;
-        RHI::PipelinePtr m_Pipeline;
-        RHI::ShaderPtr m_IrradianceUpdateShader;
-        RHI::PipelinePtr m_IrradianceUpdatePipeline;
-        /** 借りる記述子セットの共有のレイアウト（EnsurePipeline で 1 回引く） */
-        RHI::DescriptorSetLayoutPtr m_RayQueryDescriptorSetLayout;
-        RHI::DescriptorSetLayoutPtr m_IrradianceUpdateDescriptorSetLayout;
+        PipelineVariant m_LegacyVariant;
+        PipelineVariant m_AlphaClipVariant;
         RHI::SamplerPtr m_AtlasSampler;
+        RHI::SamplerPtr m_AlphaTextureSampler;
+        RHI::TexturePtr m_DefaultWhiteTexture;
         RHI::TexturePtr m_DefaultIrradianceAtlas;
         RHI::TexturePtr m_DefaultDistanceAtlas;
         RHI::ResourceState m_DefaultIrradianceAtlasState = RHI::ResourceState::Undefined;
@@ -152,6 +172,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::DescriptorSetPtr> m_UnownedDescriptorSets;
         bool m_bPipelineAttempted = false;
         bool m_bUnavailable = false;
+        bool m_bAlphaClipUnavailable = false;
+        bool m_bAlphaTextureOverflowReported = false;
         bool m_bFailureReported = false;
     };
 } // namespace NorvesLib::Core::Rendering

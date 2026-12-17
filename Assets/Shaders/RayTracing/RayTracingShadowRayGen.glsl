@@ -1,4 +1,4 @@
-﻿// 不透明な方向光遮蔽をピクセルごとに生成する。
+﻿// 方向光による遮蔽をピクセルごとに生成する。
 #version 460
 #extension GL_EXT_ray_tracing : require
 
@@ -12,6 +12,7 @@ layout(set = 0, binding = 3, std140) uniform RayTracingShadowParameters
 {
     mat4 inverseViewProjection;
     vec4 lightDirectionAndBias;
+    uvec4 flags; // x は切り抜きの判定を有効にするインスタンスのビット。
 } params;
 layout(set = 0, binding = 4, rgba8) uniform writeonly image2D visibilityImage;
 
@@ -58,10 +59,14 @@ void main()
 
     vec3 origin = worldPosition.xyz / worldPosition.w +
                   normal * params.lightDirectionAndBias.w;
+    uint cullMask = RayTracingCullMaskWithMaskedEquivalents(
+        RayTracingInstanceMaskShadowCaster | RayTracingInstanceMaskSkyMapProxy);
+    uint rayFlags = RayTracingRayFlagsForMasked(
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, cullMask, params.flags.x);
     visibility = 1u;
     traceRayEXT(scene,
-                gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                RayTracingInstanceMaskShadowCaster | RayTracingInstanceMaskSkyMapProxy,
+                rayFlags,
+                cullMask,
                 0u,
                 0u,
                 0u,
