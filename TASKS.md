@@ -11434,3 +11434,11 @@ TASK にした理由（判断の根拠）:
 - `PROGRESS.md` の編集画面の記録には、「有効・ソロを外したトラックの効果が残らないよう、借りる前の値へ戻す」とあります。アニメーションの分はこの意図から漏れています。
 - 一覧のタスクのうち、P2 はカットをまたいだ位置・表示・剛体の種別の共有、P3 は `UpdateAnimation` の失敗を扱っていて、この件は含みません。
 - 修正は `CutsceneAnimation` の中で済みます。P2 の paths(GameCutsceneHost・GameCutsceneBridge)と重ならないので、after は付けていません。
+
+## G19-GR107-DYNAMIC-RES-P1: AO のサンプル数・霧の歩数・MegaGeometry の LOD のバイアスを実行中に変えられるようにし、品質のティアの表に入れる
+- status: todo
+- after: G19-GR107-QUALITY-TIERS
+- done-when: (1) GTAO: `Assets/Shaders/gtao.frag` の `SLICE_COUNT`（2）と `STEPS_PER_SIDE`（4）を定数でなく `GTAOParams` の UBO から読む。`SSAOPass` に値を設定する口を足し、既定は今の 2 と 4 にする。(2) 霧: `Assets/Shaders/Common/VolumetricsCommon.glsl` の `kAtmosphereSteps`（32）と `kFogOnlySteps`（24）を、`VolumetricsPass` が UBO で渡す値に替える。`VolumetricsPass` に値を設定する口を足し、既定は今の 32 と 24 にする。参照用の 256 歩（`kReferenceSteps`）、遠方の 8 歩（`kAtmosphereFarSteps`）、局所霧の 16 歩（`kLocalFogSteps`）は変えない。`CloudLayerCommon.glsl` など同じ GLSL を取り込むシェーダーの動作も変えない。(3) `MegaGeometryPass` に `SetLODBias(float)` を足し、次のフレームの `baseUniform.LODBias` に反映する。0 以下と有限でない値は拒否する。環境変数 `NORVES_MEGA_LOD_ERROR_PX` で値を指定したときは、そちらを優先する。(4) `QualitySettings.h` の `QualityTierSettings` に AO{Samples}・Volumetrics{Steps}・LodBias を足し、ファイル冒頭の「表に含めない」の説明からこの 3 項目を外す。`Assets/Config/quality_tiers.json` の High は今の値（GTAO 2・4、霧 32・24、LOD のバイアス 1.0）にして、High の描画を変えない。`QualityManager` はほかのつまみと同じく、フレームの境目の軽い切り替えでこの 3 項目を各パスへ適用する。読み込みで、範囲外の値はクランプし、欠けたキーには既定を使い、ティア間で値が単調でなければ警告する。(5) Debug で Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Assets/Shaders/gtao.frag, Assets/Shaders/volumetrics.frag, Assets/Shaders/volumetrics_probe.frag, Assets/Shaders/Common/VolumetricsCommon.glsl, Library/Core/Public/Rendering/SSAOPass.h, Library/Core/Private/Rendering/SSAOPass.cpp, Library/Core/Public/Rendering/VolumetricsPass.h, Library/Core/Private/Rendering/VolumetricsPass.cpp, Library/Core/Public/Rendering/MegaGeometryPass.h, Library/Core/Private/Rendering/MegaGeometryPass.cpp, Library/Core/Public/Rendering/QualitySettings.h, Library/Core/Private/Rendering/QualityManager.cpp, Assets/Config/quality_tiers.json, TASKS.md, PROGRESS.md
+- from: G19-GR107-DYNAMIC-RES
