@@ -17574,3 +17574,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
 - G14-GR66-TRACKS-P3 Next: なし。
 - G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
+- U3 時間を進めずに終わった更新で、出来事の回(Batch)も進める: 着地(直し 0 回)

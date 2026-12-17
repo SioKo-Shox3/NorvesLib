@@ -111,6 +111,7 @@ namespace NorvesLib::Core::Animation
     {
         if (m_bDispatching)
             return;
+        ++m_Batch;
         m_LastDelta = 0;
     }
     void AnimationEventQueue::InterruptAll()
