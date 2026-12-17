@@ -1970,7 +1970,7 @@ namespace NorvesLib::Core::Engine
             bool bMatchedQualityTier = false;
             if (TryParseQualityTierOption(args[i], qualityTier, bMatchedQualityTier))
             {
-                LOG_INFO("ApplicationProcessor runtime option quality_tier=%s",
+                LOG_INFO("ApplicationProcessor の起動引数: quality_tier=%s",
                          Rendering::GetQualityTierName(qualityTier));
             }
             else if (bMatchedQualityTier)
@@ -2769,6 +2769,9 @@ namespace NorvesLib::Core::Engine
         {
             registry->CloseInitializationWindow();
         }
+
+        // アプリ側と各機能の登録が済んだので、表の追加設定の未登録のキーをここで 1 回だけ警告する。
+        NorvesLib::Core::GEngine.GetQualityManager().ReportUnregisteredExtraKnobs();
 
         if (!bSkipWarmup)
         {

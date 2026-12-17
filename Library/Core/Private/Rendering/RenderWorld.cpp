@@ -263,21 +263,25 @@ namespace NorvesLib::Core::Rendering
             m_RenderingCoordinator.ApplyDisplayChanges(request);
         }
 
-        // 描画品質のティアの切り替えは、描画スレッドと GPU の完了を待った後のフレームの境目で適用する。
-        QualityTier pendingQualityTier = QualityTier::High;
-        if (m_QualityManager != nullptr && m_QualityManager->ConsumePendingTier(pendingQualityTier))
+        // 取り出したティアはその時点で適用済みになるので、描画スレッドと GPU の完了を待ってから取り出す。
+        if (m_QualityManager != nullptr && m_QualityManager->HasPendingTier())
         {
             if (!bRenderThreadQuiesced)
             {
                 WaitForRender();
                 bRenderThreadQuiesced = true;
             }
-            const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
-            NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
-                            GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
-            if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
+
+            QualityTier pendingQualityTier = QualityTier::High;
+            if (m_QualityManager->ConsumePendingTier(pendingQualityTier))
             {
-                NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
+                const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
+                NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
+                                GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
+                if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
+                {
+                    NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
+                }
             }
         }
 

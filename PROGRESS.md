@@ -17767,3 +17767,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 AO の標本数・霧の歩数・LOD の倍率をパスとシェーダーへ渡す口を足す: 着地(直し 0 回)
 - U12 影の距離の上限を既定とシーン指定の両方に掛け、点光源の影の失敗理由を日本語にする: 着地(直し 0 回)
 - U13 GI をシーンの要求とティアの合成にし、取得関数は合成した値を返す: 着地(直し 0 回)
+- U14 SceneView・RenderWorld・起動の処理を新しい口へつなぎ、タスクの verify を回す: 着地(直し 0 回)

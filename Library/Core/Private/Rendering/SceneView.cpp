@@ -1812,6 +1812,7 @@ namespace NorvesLib::Core::Rendering
     }
 
     // 描画品質のティアの設定を SceneView にある各パスへ写す。
+    // 太陽の影の到達距離にはティアの値を上限として掛ける（0 は上限なし）。
     // 影を落とす点光源の数と GI・TAA の設定は、RenderingCoordinator がパケットを作るときに反映する。
     void ApplyQualityTierToSceneView(SceneView& sceneView, const QualityTierSettings& settings)
     {
@@ -1819,19 +1820,29 @@ namespace NorvesLib::Core::Rendering
         {
             shadowMapPass->SetResolution(settings.Shadow.Resolution);
             shadowMapPass->SetPointShadowResolution(settings.Shadow.PointResolution);
-            shadowMapPass->SetMaxShadowDistance(settings.Shadow.MaxDistance);
-            shadowMapPass->SetSceneMaxDistanceLimit(settings.Shadow.SceneMaxDistanceLimit);
+            shadowMapPass->SetMaxDistanceLimit(settings.Shadow.MaxDistance);
         }
 
         if (auto *ssaoPass = dynamic_cast<SSAOPass *>(sceneView.FindPass("SSAOPass")))
         {
             ssaoPass->SetAOEnabled(settings.AO.bEnabled);
+            ssaoPass->SetSampleCount(settings.AO.Samples);
         }
 
         if (auto *ssrPass = dynamic_cast<SSRPass *>(sceneView.FindPass("SSRPass")))
         {
             ssrPass->SetEnabled(settings.SSR.bEnabled);
             ssrPass->SetMaxSteps(settings.SSR.MaxSteps);
+        }
+
+        if (auto *volumetricsPass = dynamic_cast<VolumetricsPass *>(sceneView.FindPass("VolumetricsPass")))
+        {
+            volumetricsPass->SetStepCount(settings.Volumetrics.Steps);
+        }
+
+        if (auto *megaGeometryPass = dynamic_cast<MegaGeometryPass *>(sceneView.FindPass("MegaGeometryPass")))
+        {
+            megaGeometryPass->SetLODBiasScale(settings.LodBias);
         }
 
         if (auto *depthOfFieldPass = dynamic_cast<DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass")))
