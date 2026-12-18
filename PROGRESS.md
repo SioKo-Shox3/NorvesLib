@@ -18421,3 +18421,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
 - U17 地図の座標変換を設定済みの AssetSystem から読み、発見の判定の直前に敵の位置を更新する: 着地(直し 0 回)
 - U18 地図の用意(MapRuntime::Attach)をアセットの設定の後へ移す: 着地(直し 0 回)
+- U20 U19 の差分を当て直し、準備の後に地図の確認が止まり続けないよう上限をかけて、タスクの verify を通す: 着地(直し 0 回)

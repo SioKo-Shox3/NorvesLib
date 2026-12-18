@@ -37,7 +37,9 @@ namespace Game::UI::Map
         bool bEnabled = false;
         bool bExitWhenDone = true; // 撮影側で終了するときは false。
         uint32_t SettleFrames = 30;    // 地図が最前面に来てから経路を発見するまでのフレーム数。
-        uint32_t TimeoutFrames = 1800; // シーンの準備ができてからの制限フレーム数。
+        uint32_t TimeoutFrames = 1800; // シーンの準備ができてから、確認を終えるまでの上限のフレーム数。
+        // 最初にランチャー以外のモードに入ってから、シーンの準備ができるまで待つ上限のフレーム数。
+        uint32_t SceneReadyTimeoutFrames = 36000;
     };
 
     // GameThread 専用。GameApplicationHandler が値で持ち、エンジンの終了前に Detach する。
@@ -55,8 +57,10 @@ namespace Game::UI::Map
         void Detach();
         bool IsAttached() const { return m_Engine != nullptr; }
 
-        // Attach の前後どちらでも設定できる。シーンの準備状態は動作確認の開始にだけ使う。
+        // Attach の前後どちらでも設定できる。
         void ConfigureSmoke(const MapSmokeOptions& options);
+        // ランチャー以外の GameMode を作るときに呼ぶ。地図の動作確認はこの後から数える。
+        void NotifySceneModeEntered();
         void Tick(float realDeltaSeconds, bool bSceneReady);
 
         bool OpenMap();
@@ -81,7 +85,8 @@ namespace Game::UI::Map
 
         struct SmokeState
         {
-            uint64_t Frames = 0;
+            uint64_t Frames = 0;     // 最初のシーンのモードに入ってからのフレーム数。
+            uint64_t ReadyFrame = 0; // シーンの準備完了を最初に確認した時点の Frames。
             uint64_t TopFrame = 0;
             bool bDone = false;
         };
@@ -112,6 +117,7 @@ namespace Game::UI::Map
         double m_RevealElapsed = 0.0;
         double m_EnemyElapsed = 0.0;
         double m_SceneElapsed = 0.0;
+        bool m_bSceneModeEntered = false;
         MapSmokeOptions m_SmokeOptions;
         SmokeState m_Smoke;
     };

@@ -345,25 +345,51 @@ namespace Game::UI::Map
         m_Smoke = {};
     }
 
+    void MapRuntime::NotifySceneModeEntered()
+    {
+        m_bSceneModeEntered = true;
+    }
+
     void MapRuntime::TickSmoke(bool bSceneReady)
     {
-        if (m_Smoke.Frames == 0)
+        // 最初の更新はシーンへの入場より先に来るので、モードに入るまで数えない。
+        if (!m_bSceneModeEntered) return;
+        ++m_Smoke.Frames;
+
+        const auto& stack = m_Engine->GetUiSystem().GetScreenStack();
+        if (m_Smoke.TopFrame == 0)
         {
-            if (!bSceneReady) return;
-            if (!m_Engine->GetUiSystem().IsInitialized())
+            // 地図が最前面に来るまで毎フレーム準備を確かめ、準備中は地図を開かない。
+            if (!bSceneReady)
             {
-                FinishSmoke("ui_uninitialized");
+                // 一度も準備ができていなければ準備を待つ上限で、準備の後に戻ったなら準備からの上限で打ち切る。
+                if (m_Smoke.ReadyFrame == 0)
+                {
+                    if (m_Smoke.Frames > m_SmokeOptions.SceneReadyTimeoutFrames) FinishSmoke("scene_not_ready");
+                }
+                else if (m_Smoke.Frames - m_Smoke.ReadyFrame > m_SmokeOptions.TimeoutFrames)
+                {
+                    FinishSmoke("timeout");
+                }
                 return;
             }
+            if (m_Smoke.ReadyFrame == 0)
+            {
+                m_Smoke.ReadyFrame = m_Smoke.Frames;
+                if (!m_Engine->GetUiSystem().IsInitialized())
+                {
+                    FinishSmoke("ui_uninitialized");
+                    return;
+                }
+            }
         }
-        if (++m_Smoke.Frames > m_SmokeOptions.TimeoutFrames)
+        if (m_Smoke.ReadyFrame != 0 && m_Smoke.Frames - m_Smoke.ReadyFrame > m_SmokeOptions.TimeoutFrames)
         {
             FinishSmoke("timeout");
             return;
         }
 
-        const auto& stack = m_Engine->GetUiSystem().GetScreenStack();
-        if (!m_Smoke.TopFrame)
+        if (m_Smoke.TopFrame == 0)
         {
             if (!IsTextureReady()) return;
             if (!IsMapOpen()) OpenMap();

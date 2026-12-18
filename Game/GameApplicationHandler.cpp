@@ -6589,8 +6589,23 @@ namespace Game
             stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
-        const auto registerMode = [&stateMachine](GameModeId id, GameModeRegistry::Creator creator)
+        const auto registerMode = [
+#if NORVES_BUILD_DEVELOPMENT
+            this,
+#endif
+            &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            // 地図の動作確認は、ランチャー以外のモードに入った後から数える。
+            if (id != Launcher)
+            {
+                creator = [this, inner = std::move(creator)](const GameModeParams& params)
+                {
+                    m_MapRuntime.NotifySceneModeEntered();
+                    return inner(params);
+                };
+            }
+#endif
             if (HasEnvironmentArguments())
             {
                 creator = [id, inner = std::move(creator)](const GameModeParams& params)
