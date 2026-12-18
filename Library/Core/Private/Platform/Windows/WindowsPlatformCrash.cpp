@@ -1,5 +1,5 @@
 ﻿// クラッシュ報告に使う Windows 固有の処理を実装する。
-#pragma comment(lib, "Dbghelp.lib")
+#pragma comment(lib, "dbghelp.lib")
 
 #include "Platform/PlatformCrash.h"
 
