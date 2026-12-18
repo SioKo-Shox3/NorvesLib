@@ -17,6 +17,11 @@ namespace NorvesLib::Core::Save
         uint32_t ResolutionWidth = 0;
         uint32_t ResolutionHeight = 0;
         bool bFullscreen = false;
+        // 表示するモニターのデバイス名。空は未指定で、起動時の既定(主モニター)に従う。
+        Container::String MonitorDeviceName;
+        bool bVSync = true;
+        // フレームレートの上限(fps)。0 は無制限。
+        uint32_t FrameRateLimit = 0;
         Container::String Language;
         // 入力の上書きを表す JSON オブジェクト。空は未保存。
         Container::String KeyBindingsJson;

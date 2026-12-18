@@ -75,11 +75,19 @@ namespace Game::Boot
         {
             display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
         }
-        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d",
+        display.bVSync = settings.bVSync;
+        display.FrameRateLimit = settings.FrameRateLimit > NorvesLib::Core::Engine::MaxFrameRateLimit
+            ? NorvesLib::Core::Engine::MaxFrameRateLimit : settings.FrameRateLimit;
+        if (!settings.MonitorDeviceName.empty())
+        {
+            display.SetMonitorDeviceName(settings.MonitorDeviceName.c_str());
+        }
+        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d vsync=%d frame_limit=%u monitor=%s",
                  status == Save::SettingsLoadStatus::LoadedFromBackup ? "backup" : "settings",
                  display.Mode == WindowMode::Borderless ? "borderless" : "windowed",
                  bUseSavedMode ? "saved" : "boot", bUseResolution ? "saved" : "boot",
-                 display.ClientWidth, display.ClientHeight);
+                 display.ClientWidth, display.ClientHeight, display.bVSync ? 1 : 0, display.FrameRateLimit,
+                 display.HasMonitorDeviceName() ? display.MonitorDeviceName : "primary");
     }
 
     BootConfig GetBootConfig()
