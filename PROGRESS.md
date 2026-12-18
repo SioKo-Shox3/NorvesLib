@@ -18537,3 +18537,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
 - U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
 - U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
+- U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
