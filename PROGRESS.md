@@ -18535,3 +18535,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 今当てている値は `AccessibilityController.cpp` の無名名前空間に持ち、関数（`GetAppliedAccessibilitySettings`・`CommitAccessibilitySettings`）でだけ触る（`GameApplicationHandler.cpp` の `s_AccessibilityOverridePath` と同じ形）。設定の画面と追従カメラはこの関数を使う。
   - 反復 1 の Notes の既知の限界 2 件（後から作る追従カメラに倍率が当たらない・`--accessibility` のとき設定の変更が効かない）と要起票（追従カメラが作った時点で倍率を受け取る口）は、この反復で直した。
 - U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
+- U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
