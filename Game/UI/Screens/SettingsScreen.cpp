@@ -38,7 +38,23 @@ namespace Game::UI
             {ESettingsAccessibility::Fov, "settings.accessibility.fov"_id, {0.75f, 1.5f, 0.05f}},
             {ESettingsAccessibility::CameraShake, "settings.accessibility.camera_shake"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::SpeedEffects, "settings.accessibility.speed_effects"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::OutlineStrength, "settings.accessibility.outline_strength"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::OutlineWidth, "settings.accessibility.outline_width"_id, {1.0f, 8.0f, 1.0f}},
         };
+
+        Identity OutlineModeLabelKey(Rendering::AccessibilityOutlineMode mode)
+        {
+            using Mode = Rendering::AccessibilityOutlineMode;
+            switch (mode)
+            {
+            case Mode::Subtle:
+                return "settings.accessibility.outline.subtle"_id;
+            case Mode::Strong:
+                return "settings.accessibility.outline.strong"_id;
+            default:
+                return "settings.accessibility.outline.off"_id;
+            }
+        }
 
         UiRect RightColumn(const UiRect& box, bool bWaiting = false)
         {
@@ -184,8 +200,14 @@ namespace Game::UI
         {
             for (size_t i = 0; i < std::size(kAccessibilityRows); ++i)
             {
-                add(ERow::Accessibility, kAccessibilityRows[i].LabelKey, bStore, i);
+                const auto& entry = kAccessibilityRows[i];
+                if (entry.Field == ESettingsAccessibility::OutlineStrength)
+                {
+                    add(ERow::OutlineMode, "settings.accessibility.outline"_id, bStore);
+                }
+                add(ERow::Accessibility, entry.LabelKey, bStore, i);
             }
+            add(ERow::OutlineOccluded, "settings.accessibility.outline_occluded"_id, bStore);
         }
         else
         {
@@ -305,6 +327,21 @@ namespace Game::UI
             if (DrawSlider(widgets, interaction, control, entry.Range, value))
             {
                 m_Model.SetAccessibility(entry.Field, value);
+            }
+            break;
+        }
+        case ERow::OutlineMode:
+            if (DrawButton(widgets, interaction, control, strings.Get(OutlineModeLabelKey(m_Model.GetOutlineMode()))))
+            {
+                m_Model.CycleOutlineMode(1);
+            }
+            break;
+        case ERow::OutlineOccluded:
+        {
+            bool bVisible = m_Model.GetOutlineOccludedVisible();
+            if (DrawToggle(widgets, interaction, control, {}, bVisible))
+            {
+                m_Model.SetOutlineOccludedVisible(bVisible);
             }
             break;
         }

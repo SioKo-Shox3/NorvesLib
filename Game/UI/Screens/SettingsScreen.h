@@ -37,7 +37,11 @@ namespace Game::UI
         const char* DebugName() const override { return "SettingsScreen"; }
 
     private:
-        enum class ERow : uint8_t { Heading, Volume, Scale, Unavailable, Fullscreen, Language, Binding, Accessibility, Extra };
+        enum class ERow : uint8_t
+        {
+            Heading, Volume, Scale, Unavailable, Fullscreen, Language, Binding,
+            Accessibility, OutlineMode, OutlineOccluded, Extra
+        };
         struct Row
         {
             ERow Kind;

@@ -1,6 +1,7 @@
 ﻿// 設定画面で音量、言語、UI の倍率とアクセシビリティの設定を読み書きする。
 #pragma once
 
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
@@ -38,7 +39,9 @@ namespace Game::UI
         Contrast,
         Fov,
         CameraShake,
-        SpeedEffects
+        SpeedEffects,
+        OutlineStrength,
+        OutlineWidth
     };
 
     /// GameThread 専用。Attach で借りた参照は Detach まで有効に保つ。
@@ -57,6 +60,15 @@ namespace Game::UI
         /// 今当てている値（`--accessibility` のファイルの値を含む）を返す。
         float GetAccessibility(ESettingsAccessibility field) const;
         void SetAccessibility(ESettingsAccessibility field, float value);
+
+        /// 現在の輪郭の表示方法を返す。
+        NorvesLib::Core::Rendering::AccessibilityOutlineMode GetOutlineMode() const;
+        /// 正なら次の表示方法、負なら前の表示方法に切り替える。
+        void CycleOutlineMode(int direction);
+        /// 隠れた部分にも輪郭を表示する設定かどうかを返す。
+        bool GetOutlineOccludedVisible() const;
+        /// 隠れた部分にも輪郭を表示するかどうかを設定する。
+        void SetOutlineOccludedVisible(bool bVisible);
 
         float GetUiScale() const;
         /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。
