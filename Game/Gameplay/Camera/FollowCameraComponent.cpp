@@ -272,7 +272,8 @@ namespace Game::Gameplay
         }
         request.Pivot = followPosition;
         const float speed = std::clamp(SubjectSpeed() / m_Profile.SpeedReference, 0.f, 1.f);
-        request.DesiredLength = GetArmLength() + m_Profile.ArmGain * speed * m_Profile.SpeedEffectsStrength;
+        const auto adjusted = ApplyFollowCameraAccessibility(m_Profile, m_Accessibility);
+        request.DesiredLength = GetArmLength() + m_Profile.ArmGain * speed * adjusted.SpeedEffectsStrength;
         auto* camera = owner->GetComponent<Core::Component::CameraComponent>();
         auto lockTarget = m_LockOn.lock();
         auto* world = owner->GetWorld();
@@ -285,7 +286,7 @@ namespace Game::Gameplay
             focusPoint = point.Position;
             const auto offset = focusPoint - subject;
             const float distance = offset.Length();
-            const float fov = camera ? camera->GetFieldOfView() : m_Profile.BaseFov;
+            const float fov = camera ? camera->GetFieldOfView() : adjusted.BaseFov;
             const float screenLimit = GetArmLength() * std::tan(fov * .4f * .01745329252f);
             request.Pivot += offset * std::min(m_Profile.LockBias, screenLimit / std::max(distance, .01f));
             request.DesiredLength += distance * m_Profile.LockArmGain + point.Radius;
@@ -366,7 +367,7 @@ namespace Game::Gameplay
         if (camera)
         {
             float fov = camera->GetFieldOfView();
-            const float wanted = m_Profile.BaseFov + m_Profile.FovGain * speed * speed * m_Profile.SpeedEffectsStrength;
+            const float wanted = adjusted.BaseFov + m_Profile.FovGain * speed * speed * adjusted.SpeedEffectsStrength;
             if (Math::TryCriticalDamp(fov, m_FovVelocity, wanted, m_Profile.FovHalfLife, dt) &&
                 fov != camera->GetFieldOfView())
                 camera->SetFieldOfView(fov);
@@ -398,7 +399,7 @@ namespace Game::Gameplay
         }
         m_Trauma = std::max(0.f, m_Trauma - m_Profile.TraumaDecay * dt);
         m_ShakeTime = std::fmod(m_ShakeTime + dt, 1000.f);
-        const float shake = m_Trauma * m_Trauma * m_Profile.ShakeStrength * .01745329252f;
+        const float shake = m_Trauma * m_Trauma * adjusted.ShakeStrength * .01745329252f;
         if (shake > 0)
             pose.rotation = pose.rotation *
                             Math::Quaternion(Math::Vector3::UnitY,

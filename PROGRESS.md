@@ -18473,3 +18473,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR68-GAME-SCREENS 要起票: `progress.flags` に保存対象として未登録のキーを含む正常なセーブを一覧で選ぶと、`SaveSlotSummary.cpp:107–112` はロードを有効にしますが、`GameApplicationHandler.cpp:4850–4855` は適用を拒否します。同じデータでは `GameSession.cpp:220–224` の「つづきから」も無効になります。
 - U1 描画のアクセシビリティの設定の型と、RenderThread への値の受け渡しを足す: 着地(直し 0 回)
 - U2 設定のストアにアクセシビリティの欄を足す: 着地(直し 0 回)
+- U3 遊びのカメラに利用者の視野角・揺れ・速度の演出の倍率を掛ける: 着地(直し 0 回)

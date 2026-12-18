@@ -1,8 +1,32 @@
 ﻿#include "Gameplay/Camera/FollowCameraProfile.h"
 #include "Text/JsonDocument.h"
+#include <algorithm>
 #include <cmath>
 namespace Game::Gameplay
 {
+    FollowCameraAccessibility SanitizeFollowCameraAccessibility(const FollowCameraAccessibility& value)
+    {
+        const auto sanitize = [](float scale, float lower, float upper) {
+            return std::isfinite(scale) ? std::clamp(scale, lower, upper) : 1.0f;
+        };
+        return {
+            sanitize(value.FovScale, 0.75f, 1.5f),
+            sanitize(value.ShakeScale, 0.0f, 1.0f),
+            sanitize(value.SpeedEffectsScale, 0.0f, 1.0f),
+        };
+    }
+
+    FollowCameraProfile ApplyFollowCameraAccessibility(const FollowCameraProfile& profile,
+                                                       const FollowCameraAccessibility& value)
+    {
+        const auto scales = SanitizeFollowCameraAccessibility(value);
+        auto adjusted = profile;
+        adjusted.BaseFov *= scales.FovScale;
+        adjusted.ShakeStrength *= scales.ShakeScale;
+        adjusted.SpeedEffectsStrength *= scales.SpeedEffectsScale;
+        return adjusted;
+    }
+
     bool ParseFollowCameraProfile(NorvesLib::Core::Container::Span<const uint8_t> bytes, FollowCameraProfile& out)
     {
         using namespace NorvesLib::Core;

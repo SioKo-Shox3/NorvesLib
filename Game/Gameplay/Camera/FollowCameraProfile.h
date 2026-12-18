@@ -22,6 +22,22 @@ namespace Game::Gameplay
         bool bAutoFocus = false;
         NorvesLib::Core::Camera::CameraCollisionSettings Collision;
     };
+
+    // 利用者のアクセシビリティ設定から遊びのカメラに掛ける倍率。既定の 1 では作品の値のまま。
+    struct FollowCameraAccessibility
+    {
+        float FovScale = 1.0f;          // 0.75〜1.5。BaseFov に掛ける
+        float ShakeScale = 1.0f;        // 0〜1。ShakeStrength に掛ける
+        float SpeedEffectsScale = 1.0f; // 0〜1。SpeedEffectsStrength に掛ける
+        bool operator==(const FollowCameraAccessibility&) const = default;
+    };
+
+    // 非有限の倍率は 1 に戻し、有限の倍率はそれぞれの範囲に収める。
+    FollowCameraAccessibility SanitizeFollowCameraAccessibility(const FollowCameraAccessibility& value);
+    // 倍率を範囲に収め、基準の視野角・揺れ・速度の演出だけに掛けた写しを返す。
+    FollowCameraProfile ApplyFollowCameraAccessibility(const FollowCameraProfile& profile,
+                                                       const FollowCameraAccessibility& value);
+
     // 不正な設定は以前の値を保持する。省略された項目は既定値を使う。
     bool ParseFollowCameraProfile(NorvesLib::Core::Container::Span<const uint8_t> bytes, FollowCameraProfile& out);
 } // namespace Game::Gameplay
