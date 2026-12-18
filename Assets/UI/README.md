@@ -61,6 +61,8 @@ python Scripts/UI/make_ui_atlas.py
 
 `anchor.min` と `anchor.max` は親の矩形内の位置、`pivot` は自分の矩形内の基準点です。いずれも横・縦の順に 0〜1 の割合で指定します。`offsetDp` は位置のずれ、`sizeDp` は幅と高さです。単位の dp は画面の基準高 1080 px における 1 px に相当し、画面の倍率を掛けると描画時の px になります。
 
+同梱の設定には地図の小窓を表示する `minimap` チャンネルがあります。小窓は既定では非表示です。ゲーム側で `SetVisible("minimap", true)` を呼ぶと表示されます。
+
 ## 文字スタイル
 
 `ui_text_styles.json` は文字のスタイル表です。起動時に、スタイルごとに `basePx` × UI の倍率で求めたピクセルサイズで文字アトラスを焼きます。

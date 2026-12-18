@@ -35,6 +35,7 @@
 #include "Scripting/M6ScriptSmokeController.h"
 #include "Session/GameSession.h"
 #include "UI/GameUiHost.h"
+#include "UI/Map/MapRuntime.h"
 #include "Debug/DebugCameraOverride.h"
 #include "Debug/DebugToolInput.h"
 
@@ -248,6 +249,8 @@ namespace Game
         Game::Session::GameSession m_GameSession;
         Game::Session::GameFlowConfig m_GameFlowConfig;
         Game::UI::GameUiHost m_UiHost;
+        /// 全画面の地図とミニマップ、発見済みの格子を管理する
+        Game::UI::Map::MapRuntime m_MapRuntime;
         Game::Save::ProgressSaveData m_ProgressSaveData;
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;

@@ -3,6 +3,18 @@
   "channels": {
     "interaction_prompt": {"visible": false},
     "fade": {"visible": false},
-    "grip_gauge": {"visible": false}
+    "grip_gauge": {"visible": false},
+    "minimap": {
+      "visible": false,
+      "anchor": {
+        "min": [1, 0],
+        "max": [1, 0],
+        "pivot": [1, 0],
+        "offsetDp": [-24, 24],
+        "sizeDp": [200, 200]
+      },
+      "fadeInSeconds": 0.2,
+      "fadeOutSeconds": 0.2
+    }
   }
 }

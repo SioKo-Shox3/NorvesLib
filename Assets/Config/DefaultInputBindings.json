@@ -264,6 +264,20 @@
               "code": "x"
             }
           ]
+        },
+        {
+          "id": "Map",
+          "type": "button",
+          "bindings": [
+            {
+              "source": "key",
+              "code": "M"
+            },
+            {
+              "source": "gamepad_button",
+              "code": "back"
+            }
+          ]
         }
       ]
     },
