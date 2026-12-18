@@ -11,6 +11,7 @@
 #include "Platform/RuntimePaths.h"
 #include "Text/Utf8.h"
 
+#include <algorithm>
 #include <type_traits>
 
 namespace NorvesLib::Core::Diagnostics
@@ -40,6 +41,13 @@ namespace NorvesLib::Core::Diagnostics
             char Utf8[RedactionTermBytes];
         };
 
+        struct GpuCandidateList
+        {
+            uint32_t Count;
+            uint32_t Total;
+            CrashGpuCandidate Items[CrashGpuCandidateCapacity];
+        };
+
         constinit wchar_t g_storageRoot[CrashPathChars]{};
         constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
         constinit wchar_t g_fallbackFolderName[MaxFallbackFolderChars + 1]{};
@@ -49,6 +57,8 @@ namespace NorvesLib::Core::Diagnostics
         constinit CrashGpuInfo g_gpuInfo{};
         constinit Thread::Atomic<uint32_t> g_gpuInfoPublished{0};
         constinit Thread::Atomic<uint32_t> g_gpuInfoAccess{0};
+        constinit GpuCandidateList g_gpuCandidates{};
+        constinit Thread::Atomic<uint32_t> g_gpuCandidatesAccess{0};
         constinit Thread::Atomic<CrashGpuFaultWriter> g_gpuFaultWriter{nullptr};
         constinit Thread::Atomic<uint32_t> g_reporting{0};
 
@@ -67,6 +77,7 @@ namespace NorvesLib::Core::Diagnostics
         constinit char g_dumpComment[DumpCommentBytes]{};
         constinit char g_threadName[CrashThreadNameBytes]{};
         constinit CrashGpuInfo g_reportGpuInfo{};
+        constinit GpuCandidateList g_reportGpuCandidates{};
         constinit DiagnosticLogRecord g_logRecords[DiagnosticLogRingCapacity]{};
         constinit CrashPassBreadcrumb g_passes[CrashReportPassHistoryCount]{};
 
@@ -674,6 +685,11 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(out, patch);
         }
 
+        void WriteVulkanVersion(TextWriter& out, uint32_t api) noexcept
+        {
+            WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
+        }
+
         void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
         {
             const bool published = CopyGpuInfo(g_reportGpuInfo);
@@ -710,9 +726,54 @@ namespace NorvesLib::Core::Diagnostics
             out.EndLine();
 
             out.Key("gpu_vulkan_version");
-            const uint32_t api = gpu.ApiVersion;
-            WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
+            WriteVulkanVersion(out, gpu.ApiVersion);
             out.EndLine();
+        }
+
+        void WriteGpuCandidates(TextWriter& out, const RedactionTerms& terms) noexcept
+        {
+            // 公開中なら待たずに未取得として扱い、前回の報告の候補を使わない。
+            auto& list = g_reportGpuCandidates;
+            if (TryAccess(g_gpuCandidatesAccess))
+            {
+                list = g_gpuCandidates;
+                g_gpuCandidatesAccess.Store(0, std::memory_order_release);
+            }
+            else
+            {
+                list.Count = 0;
+                list.Total = 0;
+            }
+
+            out.Number("gpu_candidates", list.Count);
+            out.Number("gpu_candidates_total", list.Total);
+            for (uint32_t i = 0; i < list.Count; ++i)
+            {
+                const auto& candidate = list.Items[i];
+                const auto writePrefix = [&out, i]() noexcept
+                {
+                    out.Append("gpu_candidate_");
+                    WriteDecimal(out, i);
+                };
+
+                writePrefix();
+                WriteField(out, "_name", candidate.DeviceName, terms);
+                writePrefix();
+                out.Key("_api");
+                WriteVulkanVersion(out, candidate.ApiVersion);
+                out.EndLine();
+                writePrefix();
+                out.Number("_selected", candidate.bSelected ? 1 : 0);
+                writePrefix();
+                if (candidate.MissingReasons[0])
+                {
+                    WriteField(out, "_missing", candidate.MissingReasons, terms);
+                }
+                else
+                {
+                    out.Append("_missing=-\n");
+                }
+            }
         }
 
         void WritePassHistory(TextWriter& out, uint32_t count, const RedactionTerms& terms) noexcept
@@ -788,6 +849,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteField(out, "reason", report.Reason, terms);
             WriteField(out, "what", report.Exception ? report.Exception->What : nullptr, terms);
             WriteGpuInfo(out, terms);
+            WriteGpuCandidates(out, terms);
 
             out.Key("os_version");
             WriteVersion(out, system.OsMajor, system.OsMinor, system.OsBuild);
@@ -1030,6 +1092,21 @@ namespace NorvesLib::Core::Diagnostics
         g_gpuInfo.DeviceName[CrashGpuNameBytes - 1] = '\0';
         g_gpuInfoPublished.Store(1, std::memory_order_release);
         g_gpuInfoAccess.Store(0, std::memory_order_release);
+    }
+
+    void PublishCrashGpuCandidates(const CrashGpuCandidate* candidates, uint32_t count) noexcept
+    {
+        AccessForUpdate(g_gpuCandidatesAccess);
+        g_gpuCandidates.Total = count;
+        g_gpuCandidates.Count = candidates ? std::min(count, CrashGpuCandidateCapacity) : 0;
+        for (uint32_t i = 0; i < g_gpuCandidates.Count; ++i)
+        {
+            auto& item = g_gpuCandidates.Items[i];
+            item = candidates[i];
+            item.DeviceName[CrashGpuNameBytes - 1] = '\0';
+            item.MissingReasons[CrashGpuCandidateReasonBytes - 1] = '\0';
+        }
+        g_gpuCandidatesAccess.Store(0, std::memory_order_release);
     }
 
     void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept

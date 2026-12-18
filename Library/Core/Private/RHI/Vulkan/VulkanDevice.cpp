@@ -28,6 +28,8 @@
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashReporter.h"
+#include "Platform/PlatformCrash.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
 #include <exception>
@@ -1406,6 +1408,18 @@ namespace NorvesLib::RHI::Vulkan
             return availability;
         }
 
+        template <size_t Capacity>
+        void CopyCrashGpuText(char (&out)[Capacity], const char *text) noexcept
+        {
+            size_t length = 0;
+            while (length + 1 < Capacity && text[length])
+            {
+                out[length] = text[length];
+                ++length;
+            }
+            out[length] = '\0';
+        }
+
         void FormatDriverVersion(uint32_t vendorId, uint32_t driverVersion, char *out, size_t size)
         {
             if (vendorId == 0x10DE)
@@ -1463,6 +1477,16 @@ namespace NorvesLib::RHI::Vulkan
         }
         PickPhysicalDevice();
         CreateLogicalDevice();
+        const auto filterState = Core::Platform::ReinstallCrashUnhandledExceptionFilter();
+        if (filterState == Core::Platform::CrashFilterState::Restored)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "CRASH_FILTER_RESTORED 未処理例外フィルタが置き換えられていたので設定し直しました");
+        }
+        else if (filterState == Core::Platform::CrashFilterState::Kept)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "CRASH_FILTER_KEPT 未処理例外フィルタは変更されていませんでした");
+        }
+
         try
         {
             CreatePipelineCache();
@@ -2031,6 +2055,22 @@ namespace NorvesLib::RHI::Vulkan
         criteria.bAllowIntegrated = m_bAllowIntegratedPhysicalDevice;
         const RHI::DeviceSelectionResult selection = RHI::Detail::SelectPhysicalDevice(candidates, criteria);
 
+        // 適合する GPU がない場合も、例外を投げる前に候補ごとの不足を記録する。
+        Core::Diagnostics::CrashGpuCandidate crashCandidates[Core::Diagnostics::CrashGpuCandidateCapacity]{};
+        for (uint32_t i = 0; i < deviceCount && i < Core::Diagnostics::CrashGpuCandidateCapacity; ++i)
+        {
+            auto &item = crashCandidates[i];
+            CopyCrashGpuText(item.DeviceName, candidates[i].Name.c_str());
+            item.ApiVersion = candidates[i].ApiVersion;
+            item.bSelected = static_cast<int32_t>(i) == selection.SelectedIndex;
+            const String &reasons = selection.RejectReasons[i];
+            if (reasons != "lower_rank" && reasons != "not_preferred")
+            {
+                CopyCrashGpuText(item.MissingReasons, reasons.c_str());
+            }
+        }
+        Core::Diagnostics::PublishCrashGpuCandidates(crashCandidates, deviceCount);
+
         // 候補ごとに、選定結果と理由を 1 行で出す。
         for (size_t index = 0; index < candidates.size(); ++index)
         {
@@ -2092,6 +2132,14 @@ namespace NorvesLib::RHI::Vulkan
 
         // デバイス情報を取得
         m_deviceProperties = m_physicalDevice.getProperties();
+        Core::Diagnostics::CrashGpuInfo gpuInfo{};
+        CopyCrashGpuText(gpuInfo.DeviceName, m_deviceProperties.deviceName.data());
+        gpuInfo.VendorId = m_deviceProperties.vendorID;
+        gpuInfo.DeviceId = m_deviceProperties.deviceID;
+        gpuInfo.DriverVersion = m_deviceProperties.driverVersion;
+        gpuInfo.ApiVersion = m_deviceProperties.apiVersion;
+        Core::Diagnostics::PublishCrashGpuInfo(gpuInfo);
+
         m_deviceFeatures = m_physicalDevice.getFeatures();
         m_memoryProperties = m_physicalDevice.getMemoryProperties();
 

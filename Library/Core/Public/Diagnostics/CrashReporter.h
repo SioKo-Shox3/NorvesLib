@@ -46,6 +46,20 @@ namespace NorvesLib::Core::Diagnostics
         uint32_t ApiVersion;
     };
 
+    inline constexpr uint32_t CrashGpuCandidateCapacity = 8;
+    inline constexpr uint32_t CrashGpuCandidateReasonBytes = 256;
+
+    /** @brief 列挙した物理デバイス 1 台の選定結果 */
+    struct CrashGpuCandidate
+    {
+        char DeviceName[CrashGpuNameBytes];
+        uint32_t ApiVersion;
+        /** 選ばれた候補なら true */
+        bool bSelected;
+        /** 不足する拡張や機能などを示す選定理由をカンマで区切る。条件を満たしていれば空 */
+        char MissingReasons[CrashGpuCandidateReasonBytes];
+    };
+
     inline constexpr uint32_t CrashPathChars = 1024;
     inline constexpr uint32_t CrashDumpTimeoutMilliseconds = 30000;
     inline constexpr uint32_t CrashReportPassHistoryCount = 64;
@@ -110,6 +124,12 @@ namespace NorvesLib::Core::Diagnostics
 
     /** @brief VulkanDevice の作成時に GPU 情報を静的な領域へ写す */
     void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept;
+
+    /**
+     * @brief 平常時に物理デバイスの選定結果を静的な領域へ写す。
+     * count は全候補の件数。先頭から最大 CrashGpuCandidateCapacity 件を読み取り、元の件数も記録する。
+     */
+    void PublishCrashGpuCandidates(const CrashGpuCandidate* candidates, uint32_t count) noexcept;
 
     void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept;
 
