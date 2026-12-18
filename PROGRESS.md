@@ -18390,3 +18390,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 地図を開く入力のアクション Map を足す: 着地(直し 0 回)
 - U2 地図の板と霧の板を作る関数を足す: 着地(直し 0 回)
 - U3 マーカーの板とラベルの置き場所を作る関数を足す: 着地(直し 0 回)
+- U4 地図の画面の入力を 1 フレーム分の命令にまとめる部品を足す: 着地(直し 0 回)
