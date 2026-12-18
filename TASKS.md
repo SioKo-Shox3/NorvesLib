@@ -10244,7 +10244,7 @@
 - notes: 設計はロードマップ 3684〜3690 行（設計の柱 A・B）・3712〜3718 行（1-3〜1-6）・3728〜3732 行（2-3〜2-5）・3750 行（3-4）と受け入れ確認 A2（4069 行）。決めたこと（要件の「本人に決めてもらうこと」をロードマップ 3694〜3702 行の推奨で決めた）: (3) 規約 3（シングルトン禁止）について、診断の状態は GEngine より前から要り、OS のコールバックから参照されるので、名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + TU の中の静的な POD にする（`Get()` を持つ Manager のクラスは作らない。既存の `Logger::GetInstance`・`JobSystem::Get` と同じ種類の例外。UNCERTAIN: AGENTS.md の絶対規則 3 の例外なので作者の確認が要る（ロードマップ A10、4077 行）。確認の記録を PROGRESS に残す）。(5) 自動の送信はしない（利用者が自分でフォルダを送る）。AGENTS.md の絶対規則 8（ログは Debug と RelWithDebInfo だけ）に従い、ロードマップの Release のログの層（`ReleaseLog`・`LogMacros.h` の Release の分岐・`LogWriter` のスレッド・`Logs/Game-<時刻>.log` のローテーション・`--log-level`・`PrintfArgWrapper` の移動。3714〜3720 行）は作らない（人の判断待ち）。そのため Release の報告の log_tail は空で、そう 1 行書く。リングは開発ビルドで Logger の sink から受けるだけ。G19-GR118-FATAL-ERROR（G19 の後半）の `FatalErrorInfo` とは重ねない: あちらは終了の経路と窓、こちらはファイルへの報告。危険地帯（Public API の新しい Diagnostics の口）なので評価者を通す。試験を足す理由: 反証する契約は「多スレッドの同時の書き込みで壊れた行を残さない」「落ちたときに 3 つのファイルが揃い、ダンプにビルドの ID が入る」。破れても落ちるまで何も起きず、落ちたときに手がかりが黙って欠ける。試験は自分のプロセスのダンプを書くだけで、窓を出さず、プロセスを落とさない。
 
 ## G19-GR112-CRASH-HANDLERS: 未処理の例外・terminate・abort・純粋仮想の呼び出し・不正な引数・スタックの溢れ・起動の失敗・描画の致命の失敗を捉えて報告を書き、前回の異常終了を次の起動で見つける
-- status: todo
+- status: blocked
 - after: G19-GR112-CRASH-WRITER, G19-GR118-FATAL-ERROR, G8-GR76-SAVE-STORAGE, G8-GR76-STATE-AUTOSAVE, G8-GR76-SETTINGS, G8-GR76-RESET-LIFETIME
 - gr: GR112
 - needs-gr: GR76
