@@ -67,6 +67,11 @@
 #include "Core/Public/GameMode/GameModeId.h"
 #include "Core/Public/GameMode/GameModeParams.h"
 #include "GameModes/GameModeIds.h"
+#include "GameModes/Flow/TitleMode.h"
+#include "GameModes/Flow/InGameMode.h"
+#include "GameModes/Flow/PauseMenuMode.h"
+#include "GameModes/Flow/ConfirmQuitMode.h"
+#include "GameModes/Flow/EndingMode.h"
 #include "GameModes/Rendering3DTest/Rendering3DTestMode.h"
 #include "GameModes/MemoryAgingTest/MemoryAgingTestMode.h"
 #include "GameModes/Launcher/LauncherMode.h"
@@ -1269,6 +1274,7 @@ namespace Game
         m_bRendering3DTestUseCookedModel = false;
         m_bNoCookedTextures = false;
         m_TextureLooseAssetRoot = {};
+        m_bGameFlow = false;
         m_bLauncherStartup = false;
         m_bPauseMenuWanted = false;
         m_bOpenPauseMenuAtStartup = false;
@@ -2092,6 +2098,11 @@ namespace Game
 #else
                 LOG_ERROR("--load-scene は Sandbox のある開発ビルドだけで使えます。指定を無視します");
 #endif
+                continue;
+            }
+            if (args[i] == TEXT("--game-flow"))
+            {
+                m_bGameFlow = true;
                 continue;
             }
             if (TryStripPrefix(args[i], kSceneOption, sceneValue))
@@ -4787,6 +4798,8 @@ namespace Game
         {
             LOG_WARNING("ユーザーデータの保存先を作成できないため、セーブの保存先を設定しません。");
         }
+        m_GameSession.SetSaveDirectory(saveDirectory);
+        m_GameSession.SetNewGameReset(Delegate<void>(this, &GameApplicationHandler::ResetProgressForNewGame));
         saveService.SetSnapshotProvider(Delegate<bool, String&>(this, &GameApplicationHandler::ProvideSaveSnapshot));
         saveService.SetLoadConsumer(
             Delegate<bool, Span<const uint8_t>>(this, &GameApplicationHandler::ConsumeSavePayload));
@@ -4821,9 +4834,31 @@ namespace Game
         if (!Game::Save::FromJson(payloadUtf8, loaded, &error))
         {
             LOG_ERROR("進行データの読み込みに失敗しました: %s", error.c_str());
+            m_GameSession.NotifySavePayloadApplied(false);
+            return false;
+        }
+        if (!Session::CanApplyProgressSaveData(loaded, NorvesLib::Core::GEngine.GetGameStateStore()))
+        {
+            LOG_ERROR("セーブの撃破状態か保存値を適用できないため、進行データを読み込みません");
+            m_GameSession.NotifySavePayloadApplied(false);
             return false;
         }
         m_ProgressSaveData = std::move(loaded);
+        const bool bApplied = ApplyProgressSaveData();
+        m_GameSession.NotifySavePayloadApplied(bApplied);
+        return bApplied;
+    }
+
+    void GameApplicationHandler::ResetProgressForNewGame()
+    {
+        m_ProgressSaveData = Game::Save::ProgressSaveData{};
+        // 保存対象の値は ApplyToStateStore が戻す。新規開始時はプレイ中だけの値も戻す。
+        NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
+        ApplyProgressSaveData();
+    }
+
+    bool GameApplicationHandler::ApplyProgressSaveData()
+    {
         Game::Save::ApplyToStateStore(m_ProgressSaveData, NorvesLib::Core::GEngine.GetGameStateStore());
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
@@ -4855,6 +4890,12 @@ namespace Game
     void GameApplicationHandler::OnPostInitialize()
     {
         LOG_INFO("GameApplicationHandler::OnPostInitialize()");
+
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            m_UiHost.Attach(*engine);
+            engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
+        }
 
         // --vram-budget-mb の上限を RenderResources へ渡す（0 は上限なし。開発ビルドだけ）。
         if (NorvesLib::Core::Engine::GEngine)
@@ -5547,6 +5588,18 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
+            if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
+                !m_GameSession.IsConfirmPushPending() &&
+                engine->GetInputMapper().GetActiveContext() == InputActions::CutsceneContext)
+            {
+                const auto pause = engine->GetInputMapper().GetAction(InputActions::CutsceneContext, InputActions::CutscenePause);
+                if (pause.Valid && pause.Button.Pressed)
+                {
+                    LOG_INFO("GAME_FLOW action=cutscene_pause");
+                    m_pGameModeStateMachine->RequestPush(GameModes::PauseMenu);
+                }
+            }
             engine->GetTuningRegistry().Poll(deltaTime);
             if (auto* cinematic = NorvesLib::Modules::Cinematic::FindCinematicModule(NorvesLib::Core::Module::GetModuleRegistry()))
                 cinematic->GetCameraDirector().BeginFrame(engine->GetRenderWorld());
@@ -5973,6 +6026,11 @@ namespace Game
             gameplay->GetInteractionService().SetInteractPressedSource(NorvesLib::Core::Delegate<bool>{});
         }
 
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->GetUiSystem().GetScreenStack().SetHost(nullptr);
+        }
+        m_UiHost.Detach();
         m_pGameModeStateMachine = nullptr;
         m_M6ScriptSmokeController.Shutdown();
         LOG_INFO("GameApplicationHandler::OnPreShutdown()");
@@ -6100,8 +6158,26 @@ namespace Game
             .LastDevice = engine->GetInputSystem().GetActiveDeviceKind(),
             .bWindowActive = window->IsInputFocused(),
             .bInputSuppressed = engine->GetInputMapper().IsInputSuppressed(),
-            .bMenuContext = engine->GetInputMapper().GetActiveContext() == InputActions::MenuContext,
+            .bMenuContext = engine->GetInputMapper().GetActiveContext() == InputActions::MenuContext || m_UiHost.IsCursorRequested(),
             .ContextMode = requested});
+    }
+
+    NorvesLib::Core::Application::ECloseRequestResponse GameApplicationHandler::OnCloseRequested()
+    {
+        using NorvesLib::Core::Application::ECloseRequestResponse;
+        if (!m_bGameFlow || !m_pGameModeStateMachine || !m_GameSession.IsPlaying())
+        {
+            return ECloseRequestResponse::AllowExit;
+        }
+
+        m_GameSession.SetPendingConfirm(Session::EGameFlowConfirm::QuitGame);
+        LOG_INFO("GAME_FLOW action=close_requested");
+        if (!m_GameSession.IsConfirmPushPending())
+        {
+            m_GameSession.SetConfirmPushPending(true);
+            m_pGameModeStateMachine->RequestPush(GameModes::ConfirmQuit);
+        }
+        return ECloseRequestResponse::Defer;
     }
 
     void GameApplicationHandler::OnFocusGained()
@@ -6123,6 +6199,22 @@ namespace Game
                                   m_bAIPerceptionSmoke ? "--ai-perception-smoke" :
                                   m_bAIFollowSmoke ? "--ai-follow-smoke" :
                                   m_bAINavSmoke ? "--ai-nav-smoke" : nullptr;
+        if (m_bGameFlow)
+        {
+            const char* conflict = !m_StartupSceneId.empty() ? "--scene" :
+                                   !m_StartupSceneView.empty() ? "--scene-view" :
+                                   m_SceneCycle.IsEnabled() ? "--scene-cycle-smoke" :
+#if NORVES_BUILD_DEVELOPMENT
+                                   !m_CinematicShowcaseScene.empty() ? "--cinematic-showcase" :
+#endif
+                                   smokeOption;
+            if (conflict)
+            {
+                LOG_ERROR("--game-flow は %s と併用できません", conflict);
+                return false;
+            }
+            m_StartupSceneId = "title";
+        }
 #if NORVES_BUILD_DEVELOPMENT
         if (!m_CinematicShowcaseScene.empty())
         {
@@ -6171,9 +6263,11 @@ namespace Game
         // --animation-debug は Rendering3DTest の機能なので、--scene を省いても既定のシーンへ入る。
         const bool bExplicitLauncher = Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kLauncherSceneId);
         const bool bImplicitLauncher = m_StartupSceneId.empty() && !m_bAnimationDebugRequested;
-        if (bExplicitLauncher || bImplicitLauncher || m_SceneCycle.IsEnabled())
+        m_bLauncherStartup = !m_bGameFlow && (bExplicitLauncher || bImplicitLauncher || m_SceneCycle.IsEnabled());
+        // タイトルとランチャーでは既定の視点だけを扱い、起動画面をレポートに残す。
+        if (m_bGameFlow || m_bLauncherStartup)
         {
-            m_bLauncherStartup = true;
+            const char* screenId = m_bGameFlow ? m_StartupSceneId.c_str() : Scenes::kLauncherSceneId;
             if (!m_StartupSceneView.empty())
             {
                 LOG_ERROR_F("SCENE_VIEW_UNKNOWN scene=%s view=\"%s\" ランチャーに名前付き視点はありません",
@@ -6181,11 +6275,11 @@ namespace Game
                 sceneReport += "unknown_view=" + m_StartupSceneView + "\n";
                 m_StartupSceneView = {};
             }
-            const bool bLauncherCaptureViewsValid =
+            const bool bCaptureViewsValid =
                 m_CaptureViewsRequest.empty() || ResolveCaptureViews(nullptr, sceneReport);
             if (!m_SceneReportPath.empty())
             {
-                const String reportBody = String("scene=") + Scenes::kLauncherSceneId + "\n" + sceneReport;
+                const String reportBody = String("scene=") + screenId + "\n" + sceneReport;
                 const Span<const uint8_t> reportBytes(
                     reinterpret_cast<const uint8_t*>(reportBody.c_str()), reportBody.size());
                 if (!Platform::WriteFileAtomic(m_SceneReportPath, reportBytes, false).bSuccess)
@@ -6194,11 +6288,11 @@ namespace Game
                     return false;
                 }
             }
-            if (!bLauncherCaptureViewsValid)
+            if (!bCaptureViewsValid)
             {
                 return false;
             }
-            LOG_INFO_F("SCENE_SELECTED id=%s view=default", Scenes::kLauncherSceneId);
+            LOG_INFO("SCENE_SELECTED id=%s view=default", screenId);
             return true;
         }
 
@@ -6314,6 +6408,7 @@ namespace Game
             return false;
         }
 
+        const char* sceneId = pScene ? pScene->Id : (m_bGameFlow ? m_StartupSceneId.c_str() : Scenes::kLauncherSceneId);
         // 「all」は既定の視点（default）と残りの全視点。それ以外はカンマ区切りの視点の名前
         VariableArray<String> viewNames;
         bool bExpandAll = m_CaptureViewsRequest == String(TEXT("all"));
@@ -6353,7 +6448,7 @@ namespace Game
             if (viewName.empty() || !bKnown)
             {
                 LOG_ERROR_F("SCENE_VIEW_UNKNOWN scene=%s view=\"%s\" --capture-views の視点がシーンにありません",
-                            pScene != nullptr ? pScene->Id : Scenes::kLauncherSceneId, viewName.c_str());
+                            sceneId, viewName.c_str());
                 sceneReport += "unknown_view=" + viewName + "\n";
                 bValid = false;
             }
@@ -6381,7 +6476,7 @@ namespace Game
         if (viewNames.size() > 1 && !bSwitchable)
         {
             LOG_ERROR_F("CAPTURE_VIEWS_UNSUPPORTED scene=%s 実行中に視点を置き直せないシーンです（視点ごとに起動して撮る）",
-                        pScene != nullptr ? pScene->Id : Scenes::kLauncherSceneId);
+                        sceneId);
             sceneReport += "capture_views=unsupported\n";
             return false;
         }
@@ -6438,7 +6533,10 @@ namespace Game
 #endif
         {
             cutsceneConfig.SkipAction = Game::InputActions::CutsceneSkip;
-            cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            if (!m_bGameFlow)
+            {
+                cutsceneConfig.PauseAction = Game::InputActions::CutscenePause;
+            }
             cutsceneConfig.ExternalSkip.Bind([bridge = &m_CutsceneBridge](double elapsed)
             {
                 return bridge->ShouldSkip(elapsed);
@@ -6596,6 +6694,41 @@ namespace Game
         params.ModelPath = m_Rendering3DTestModelPath.empty()
                                ? String(kDefaultRendering3DTestModelPath)
                                : m_Rendering3DTestModelPath;
+
+        if (m_bGameFlow)
+        {
+            Session::LoadGameFlowConfig(
+                NorvesLib::Core::GEngine.GetRuntimePaths().ResolveContentPath("Assets/Config/game_flow.json"), m_GameFlowConfig);
+            m_GameSession.SetCurrentSlot(m_GameFlowConfig.SaveSlot);
+            m_GameSession.SetEndingStateKey(m_GameFlowConfig.EndingStateKey);
+            const auto* scene = Scenes::FindScene(m_GameFlowConfig.InGameScene.c_str());
+            const auto sceneMode = scene ? scene->Mode : Rendering3DTest;
+
+            // InGame が生成するシーンには既に環境・音・ポスト処理が付くため、フローのモードは直接登録する。
+            auto* registry = &stateMachine->Registry();
+            registry->Register(Title, [this](const GameModeParams&)
+            {
+                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu);
+            });
+            registry->Register(InGame, [this, registry, sceneMode, params](const GameModeParams&)
+            {
+                return MakeUnique<InGameMode>(m_GameSession, *registry, sceneMode, params, &m_PauseMenu);
+            });
+            registry->Register(GameModes::PauseMenu, [this](const GameModeParams&)
+            {
+                constexpr bool bShowLauncherItem = NORVES_BUILD_DEVELOPMENT != 0;
+                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem);
+            });
+            registry->Register(ConfirmQuit, [this](const GameModeParams&)
+            {
+                return MakeUnique<ConfirmQuitMode>(m_GameSession);
+            });
+            registry->Register(Ending, [this](const GameModeParams&)
+            {
+                return MakeUnique<EndingMode>(m_GameSession, &m_PauseMenu);
+            });
+        }
+
         registerMode(
             Launcher,
             [params, pauseMenu = &m_PauseMenu](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
@@ -6885,10 +7018,14 @@ namespace Game
             });
 #endif
 
-        // 起動するモード: AI の確認用の場面は専用の引数、ランチャーから始めるときはランチャー、それ以外は --scene のシーンの GameMode。
+        // --game-flow はタイトルから始める。ほかの起動では専用の引数かシーンの指定に従う。
         const Scenes::SceneDescriptor *startupScene = Scenes::FindScene(m_StartupSceneId.c_str());
         NorvesLib::Core::GameMode::GameModeId startMode = Rendering3DTest;
-        if (m_bAINavSmoke)
+        if (m_bGameFlow)
+        {
+            startMode = Title;
+        }
+        else if (m_bAINavSmoke)
         {
             startMode = AINavSmoke;
         }
@@ -6927,7 +7064,11 @@ namespace Game
         stateMachine->Start(startMode, params);
         m_pGameModeStateMachine = stateMachine.get();
 
-        if (m_bAINavSmoke)
+        if (m_bGameFlow)
+        {
+            LOG_INFO("GAME_FLOW start=title scene=%s", m_GameFlowConfig.InGameScene.c_str());
+        }
+        else if (m_bAINavSmoke)
         {
             LOG_INFO("AI のナビゲーション場面を開始します");
         }

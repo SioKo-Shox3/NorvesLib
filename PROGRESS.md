@@ -16557,86 +16557,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G18-GR99-TUNING 要起票: `PROGRESS.md:15789` の手順で Rendering3DTest の「調整値」を開いても、操作対象の R 欄がありません。`DirectionalLightEditSubRoutine.cpp:135–175` が登録するのは仰角・方位・手動露出・自動露出だけです。
 
-- U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
-- U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)
-- U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
-- U4 Windows のクラッシュ用のプラットフォームの関数とダンプの専用スレッド: 着地(直し 1 回)
-- U5 CrashReporter(報告のフォルダ・report.txt・log_tail.txt・GPU の書き手の呼び出し・crash.dmp): 着地(直し 1 回)
-
-## G19-GR112-CRASH-WRITER 落ちたときの報告の書き手とログの末尾のリング(2026-12-02、run 20261202-115352 の反復 2、完了)
-- Done: `Diagnostics/DiagnosticLogRing`(256 B × 2048 の静的なスロット、発番 + stamp の前後の確かめ、書式の呼ぶ所ごとの 1 秒 30 件の制限と「省略 N 件」の 1 行)、`LogRingSink`(Info 以上。`NORVES_ENABLE_LOGGING` のビルドで `InitializeLogging` の直後に AddSink、`ShutdownLogging` の前に RemoveSink)、`CrashBreadcrumbs`(ゲーム・描画のフレーム番号と段の名前、パスの履歴 256 件 × 64 B、スレッドの名前)、`Platform/PlatformCrash.h` と `WindowsPlatformCrash.cpp`(固定のバッファでの CreateFileW・WriteFile、OS・メモリ・コマンドライン、例外の module+RVA、起動時に作る専用のスレッドでの MiniDumpWriteDump と CommentStreamA)、`CrashReporter`(`ConfigureStorage`・`PublishCrashGpuInfo`・`SetCrashGpuFaultWriter`・`ReportFatal`。①フォルダ `Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` ②report.txt(`schema=norves_crash_report_v1`、利用者名・PC 名・`%USERPROFILE%` を `<user>`・`<pc>` へ置き換え) ③log_tail.txt ④GPU の書き手 ⑤crash.dmp の順)。
-- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(コンパイラのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した)。Diagnostics・PlatformCrash・AppLauncher に由来する warning・error は 0 件。
-- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST(`SetCrashGpuFaultWriter` で gpu_fault.txt・.bin を書く)。VulkanDevice の作成のときに `PublishCrashGpuInfo` を呼ぶ所の配置も、呼ぶ側の項目で行う。
-- 人が見るときの見どころ: 今は呼ぶ所が無いので、ゲームの動きと見た目は変わらない(開発ビルドではログの写しがリングへ入るだけ)。報告のフォルダが実際に出るのは G19-GR112-CRASH-HANDLERS の後。
-- Notes: 試験(done-when (7) の `DiagnosticLogRingTest`・`CrashReportWriterTest`)は試験を作らない決まりにより作っていない。ctest の verify の行は回していない。
-- Notes: 規約 3(シングルトン禁止)の例外として、診断の状態は名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + 翻訳単位の中の静的な POD にした(`Get()` を持つクラスは作っていない)。GEngine より前から要り OS のコールバックから参照されるため。作者の確認が要る(UNCERTAIN、ロードマップ A10)。
-- Notes: 絶対規則 8 に従い Release のログの層は作っていないので、Release の報告の log_tail.txt は「Release ではログを持たない」旨の 1 行だけになる。
-- U7 書式のポインタを LogEntry まで渡し、sink の洪水のキーにする: 着地(直し 0 回)
-- U9 Windows の下回りからローダーロックと呼び手の同期のダンプを除く: 着地(直し 0 回)
-- U11 ログのリングの本文の原子化と洪水の表の作り直し(U6 のレビュー済みの差分を当てる): 着地(直し 0 回)
-- U10 報告の書き手の個人情報の置き換え・GPU の ID・パスの長さを直す: 着地(直し 0 回)
-- U8 sink の登録をスコープガードにし、タスクの verify を通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-03、run 20261202-230231 の反復 1、完了)
-- Done: 反復 3 の差し戻しの 8 点を直した。①ログのリングのスロットの本文(時刻・スレッド・レベル・フラグ・行・カテゴリ・本文)を `Thread::Atomic` の語にし、周回した書き手と読み手が重なっても競合しない(256 B のまま) ②洪水の制限のキーを書式の文字列のポインタにした(`LogEntry` に既定 nullptr の欄を足し、`Logger::Log` から渡す。無いときだけファイル名 + 行のハッシュ)。表は 64 枠を全部探し、空きが無ければ窓の最も古い枠を追い出し(省略があれば先にその 1 行を積む)、窓の秒と件数を 1 つの原子の値で更新して巻き戻さない ③`LaunchApplication` の sink の登録を RAII のガードにし、例外で抜けても外れ、通常の終了でも `ShutdownLogging` の前に外れる ④報告のときにローダーロックを取る API を呼ばない(OS の版・%TEMP%・`NtQueryVirtualMemory` は起動時に写し、例外のモジュールは `VirtualQuery` と `NtQueryVirtualMemory` で引く) ⑤ダンプは専用のスレッドが受けられないとき即座に失敗を返し、受けるときは例外のレコードと CONTEXT を静的な領域へ写してから渡す ⑥`kind`・`build_id`・`config`・`git_hash`・`gpu_name` は置き換えずに書き、1〜2 バイトの利用者名・PC 名も前後が語の文字でないときに伏せる ⑦GPU の vendorId・deviceId を 32 ビットのまま書く ⑧報告のフォルダの長さの確かめに最長の `gpu_fault.txt` を使い、`schema` の行を最初に積む。
-- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(Release は Core から作り直し、AppLauncher・DiagnosticLogRing・LogRingSink・CrashBreadcrumbs・CrashReporter・WindowsPlatformCrash・Logger をコンパイル。これらに由来する warning・error は Debug・Release とも 0 件)。並走するビルドのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した。出力は `.harness/runs/20261202-230231/verify-G19-GR112-CRASH-WRITER-U8-debug-release.txt`。
-- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST。
-- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
-- Notes: 既知の限界: 8.3 の短い名前(`C:\Users\LONGUS~1\…`)の `%USERPROFILE%` は伏せない。ダンプの専用のスレッドの中の `MiniDumpWriteDump` 自体はローダーロックを取りうる(呼び手の待ちは 30 秒で切れる)。`CreateDirectoryW`・`CreateFileW` は OS の中でヒープを使いうる。crash.dmp のコメントの `last_pass` はエンジンのパスの名前なので置き換えをかけていない。
-- Notes: Logging の 3 ファイル(`LogTypes.h`・`Logger.h`・`Logger.cpp`)は、書式のポインタを sink まで渡すために触った(再開のときに paths へ足されたもの)。既存の `Logger::Log` の呼び出しは既定の引数で変えていない。
-- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
-- U12 洪水の制限の表を短い排他の中で作り直す: 着地(直し 0 回)
-- U13 Windows の下回りで報告のときに環境を読まず、大文字・小文字を区別しない比べの口を足す: 着地(直し 0 回)
-- U14 報告の書き手の伏せ字・保存先の初期化・GPU 名を直し、タスクの verify を通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 1〜2、完了)
-- Done: 反復 1 の差し戻しの 4 点を直した。①洪水の制限の表(64 枠 + 共有のあふれ枠 1 つ)を `Thread::Atomic` の短い排他で守り、排他の中で時刻を取り、自分のキー・空き・窓の過ぎた枠を全枠から探す。今の秒の枠は追い出さず、満杯の間はあふれ枠で数える。窓の過ぎた枠の省略は排他の中で控えて 0 にし、排他を出てから「省略 N 件」の行を書く(同じ秒に同じ書式が 30 件を超えて通らず、省略の件数も失わない) ②報告のときに環境変数と %TEMP% を読まない。伏せ字の情報と %TEMP% は起動時(`InitializeCrashReporter`)の写しだけを使い、写しが無ければ伏せ字の欄を `<redacted>` にし、`report.txt` の schema の次に `redaction=applied` か `redaction=unavailable` の行、`log_tail.txt` の先頭に伏せた旨の 1 行を書く ③`ConfigureStorage` は保存先の指定(nullptr・空を含む)に依らず `InitializeCrashReporter` を呼んでその成否を返す(保存先が長すぎれば保存先を変えずに false) ④`gpu_name` も伏せ字に通し、利用者名・PC 名・`%USERPROFILE%` の照合を UTF-8 のコード点ごとの比べにした(ASCII は表で、BMP の非 ASCII は `CompareStringOrdinal` の大文字の表で同一視する)。あわせて `AppLauncher.cpp` の英語のログ文 3 つを日本語にした。
-- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。`CL_MPCount=1`、回し直し 0 回)。CrashReporter・AppLauncher・DiagnosticLogRing・WindowsPlatformCrash・LogRingSink・CrashBreadcrumbs に由来する warning・error は Debug・Release とも 0 件。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U14-debug-release.txt`。ctest の verify の行は試験を作らない・回さない決まりにより回していない。
-- Next: G19-GR112-CRASH-HANDLERS(起動時に `ConfigureStorage` を呼んで伏せ字の情報・%TEMP%・ダンプの専用のスレッドを用意し、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ)、G19-GR112-GPU-LOST。
-- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。開発ビルドのログのうち、トレースを開けなかったときの警告とアプリケーションの開始・終了の 2 行が日本語になる。
-- Notes: 洪水の表の排他は、組み込みでは Logger が sink を直列に呼ぶので取り合わない。既知の限界: 1 秒に 94 を超える別々の書式が出る瞬間だけ、その先が省略になる。`InitializeCrashReporter`(`ConfigureStorage`)を呼ぶ前に報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。8.3 の短い名前の `%USERPROFILE%` と、BMP の外の文字の大文字・小文字の違いは伏せない。
-- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
-- U15 洪水の表で窓が変わったときに全枠の省略を出し、表の排他で休まず待ちきれなければ数えずに書く: 着地(直し 0 回)
-- U16 補助平面の文字の大文字・小文字を対応の表で同一視する: 着地(直し 0 回)
-- U17 伏せ字の語を 3 つとも完全に取れたときだけ伏せ字を使えるとし、タスクの verify を通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 3、完了)
-- Done: 反復 2 の差し戻しの 3 点を直した。①ログのリングの頻度制限は、窓が変わった後の最初の書き込みで、窓の過ぎた全枠(64 枠 + あふれ枠)の省略を一度に控えて 1 枠 1 行で書く(控えの 8 件の上限を除いた)。②頻度表の排他は CPU の pause だけを挟む最大 1024 回の空回りで取り、休まない。取れなければ数えずに本文を書く(捨てない)。待ちきれの省略の仕組みは除いた。③伏せ字の語(USERPROFILE・USERNAME・COMPUTERNAME)は 3 つとも完全に取れたときだけ使い、1 つでも取れなければ report.txt は `redaction=unavailable`、値の欄は `<redacted>` になる。語の写しは 1024 文字と、その UTF-8 が必ず収まる大きさにした。補助平面の文字の大文字・小文字は Unicode 16.0 の単純な対応の表(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)で同一視する。
-- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U17-debug-release.txt`。ctest は試験を回さない決まりで回していない。
-- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
-- Notes: 決めたこと: 同じ秒に 64 を超える別々の書式が出たとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す。表に入らない書式を制限せずに通すと、1 つの書式の洪水でリングの 2048 枠が流れ、落ちる前の手がかりが消えるため、リングを守る方を採った。その秒だけ、30 件に達していない書式の行も省略の 1 行に畳まれることがある(既知の限界)。
-- Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
-- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
-## G19-GR112-CRASH-WRITER 判断役が決めた端の扱いに合わせた直し(2026-12-04、run 20261204-161637 の反復 1、完了)
-- U18 頻度表の排他を取れなかった書き込みを取り合いの枠で 1 秒 30 件までにする: 着地(直し 0 回)
-- U19 大小文字の照合の頭で 6 点を畳み、タスクの verify を通す: 着地(直し 0 回)
-- Done: ①ログのリングで頻度表の排他を取れなかった書き込みは、表とは別の取り合いの枠(窓の秒と件数を 1 つの原子の値に詰めて CAS で更新し、古い秒で巻き戻さない)で 1 秒 30 件まで通し、超えた分は省略として数える。取り合いの枠の省略は、窓が過ぎた後に「省略 N 件(頻度制限の表の排他を取れなかった書き込みが 1 秒に 30 件を超えた分)」の 1 行で書く。これでどの書き込みも通過か省略のどちらかに数える。②伏せ字の語の照合は、U+017F・U+212A・U+212B・U+2126・U+1E9E・U+03F4 の 6 点を両側で畳んでから比べ、ASCII の表は両方が ASCII のときだけ使う(ſ と S、ケルビン記号と k などが一致する)。片方でも ASCII でない BMP の対は CompareStringOrdinal(大小同一視)、補助平面は 8 範囲の表のまま。
-- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。Release は今回変えた DiagnosticLogRing.cpp・WindowsPlatformCrash.cpp を再コンパイル。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-161637/verify-G19-GR112-CRASH-WRITER-U19-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保った。ctest は試験を回さない決まりで回していない。
-- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
-- Notes: 決めたこと(盤面の判断役が done-when に書き足した端の扱い): (a) 64 枠に空きも前の秒の枠も無いとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す(その秒は、30 件に達していない書式も省略されうる)。(b) 頻度表の排他を取れなかった書き込みは取り合いの枠で 1 秒 30 件まで通す。取り合いのあった秒は、1 つの書式が表と取り合いの枠を合わせて最大 60 件通りうる。取り合いは Logger を通さずに WriteDiagnosticLog を直接呼ぶときだけ起きる(Logger は sink を直列に呼ぶ)。前の節の「表の排他を取れずに数えずに書いた行は頻度制限を通らない」は、この直しで当たらなくなった。
-- Notes: 伏せ字の照合の範囲: 6 点の固定の畳み → 両方が ASCII なら ASCII の表 → 片方でも ASCII でない BMP の対は OS の CompareStringOrdinal → 補助平面は Unicode 16.0 の CaseFolding の 8 範囲(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)。既知の限界(対象外): これ以外の OS の比べと Unicode の単純ケースフォールドの違い、OS の表に無い文字、T(İ・ı)、F(ß と ss など)、正規化(NFC と NFD)の違い、8.3 の短い名前、crash.dmp の CommentStreamA(last_pass は伏せ字を通さない)。
-- Notes: 既知の限界: 取り合いの枠の窓の更新と省略の数の回収は別々の原子の操作なので、窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまることがある(件数は失われない)。
-- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
-- U20 取り合いの枠を窓と受けた件数の 1 語にし、キー 0 の書き込みでも省略を控える: 着地(直し 0 回)
-
-## G19-GR112-CRASH-WRITER 取り合いの枠の窓の回収とキー 0 の省略の直し(2026-12-04、run 20261204-161637 の反復 2、完了)
-- Done: ログのリングの取り合いの枠を「上位 32 ビット = 窓の秒、下位 32 ビット = その窓で受けた件数(通した分 + 省略した分)」の 1 つの原子の値にし、別の省略の数を消した。窓を進める CAS に成功した 1 回の呼び出し(書き込み側の CountContendedWrite か、排他の中の CollectContendedDrops)だけが、更新前の値から前の窓の省略(受けた件数 − 30)を取り出す。CAS の後の省略は新しい窓に入るので、今の秒の省略を前の秒として取らず、二重にも取らない。キー 0 の書き込み(書式もファイル名も行も無い Logger::Log)も排他を取って窓の過ぎた枠(表の 64 枠・あふれ枠・取り合いの枠)の省略を控えて 1 行ずつ書き、本文は数えずに書く(排他を取れなければ取り合いの枠の省略だけ回収する)。
-- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。変えたファイルに由来する警告・エラーは 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりのため ctest は回していない。
-- Next: 評価(ランナー)。
-- Notes: 前の節の既知の限界「取り合いの枠の窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまる」は、この直しで当たらなくなった。
-- U21 洪水の制限のコメントを省略の行の 3 つの保証に揃え、タスクの verify を通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-WRITER 省略の行の約束を判断役の (1)(c) に揃えて閉じる(2026-12-04、run 20261204-204821 の反復 1、完了)
-- Done: 盤面の判断役が done-when (1) に足した (c) に合わせて閉じた(判断の記録は `blocked/resolved/G19-GR112-CRASH-WRITER-20261204-204821.md`)。実装は書き直していない。今の実装が (c) を満たすことを読んで確かめた: 頻度表の排他を取れなかった書き込みは `CollectContendedDrops`・`CountContendedWrite` で取り合いの枠の省略だけを控え、表の 64 枠とあふれ枠の `Dropped` は枠に残る。次に表の排他を取った書き込みの `CountFloodWrite` が、枠の窓を進める前に全枠を走って窓の過ぎた枠の省略を控えて 0 に戻すので、省略の数は失われず、2 回書かれず、別の窓の分として書かれない。`DiagnosticLogRing.h` の `WriteDiagnosticLog` の doc と `.cpp` の取り合いの経路・`CountFloodWrite` の上のコメントを、「窓が変わった後に表の排他を最初に取った書き込みが控える」「排他を取れなかった書き込みは取り合いの枠の省略だけを控える」「省略の行の 3 つの保証」の言い方に揃えた(コードの行は変えていない)。
-- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。Diagnostics・CrashReporter・WindowsPlatformCrash・AppLauncher に由来する warning・error は 0 件)。出力は `.harness/runs/20261204-204821/verify-G19-GR112-CRASH-WRITER-U21-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8/2 と 15/8)、2 ファイルとも BOM 付きで全行 CRLF。ctest は試験を回さない決まりで回していない。
-- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
-- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
-- Notes: 既知の限界(done-when (1)(c)): 秒の境で頻度表の排他を取り合うと、表の 64 枠とあふれ枠の「省略 N 件」の行は、取り合った書き込みの本文より後に出る(次に表の排他を取った書き込みが書く)。その間に落ちると、省略の数は枠に残ったまま log_tail.txt に行として出ない。
-- Notes: 排他の取り合いは、`WriteDiagnosticLog` を Logger を通さずに複数のスレッドから同時に直接呼ぶときだけ起きる。今のビルドで呼ぶのは `LogRingSink` の 1 か所だけで、Logger は sink を `m_sinkMutex` の下で直列に呼ぶので、取り合いは起きない。
-- Notes: G19-GR112-CRASH-HANDLERS が落ちた経路から `WriteDiagnosticLog` を Logger を通さずに直接呼ぶなら、上の行の遅れが実際の報告に現れうる。
-- Notes: 追跡している `TASKS.md` の done-when の文は書き換える前のまま。端の扱い (a)(b)(c) と照合の範囲の正は判断役の記録(`blocked/resolved/`)とこの節の Notes。
-- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
-
 ## G18-GR99-INPUT-REPLAY 統合ブランチの取り込み（2026-12-15、run 20261215-130514 の反復 2、完了）
 - Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突した 4 ファイルは次のように解いた。`ApplicationProcessor.h` は両側の宣言（`IsInputWindowConnected` と、実際のウィンドウのフォーカス・最小化を受ける `OnRealWindowInputFocusChanged`・`OnRealWindowMinimizedChanged`）を両方残した。`ScriptRuntime.cpp` は両側の include（`Engine/TimeSystem.h`・`Input/InputSystem.h`）を両方残した。`Docs/Architecture/InputFoundation.md` は「入力の記録と再生時の遮断」と「製品の UI の入力（GR68）」の 2 節を両方残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採った。
 - 自動で合わさった `ApplicationProcessor.cpp` では、実際のウィンドウのフォーカスと模擬のフォーカス喪失を合わせた値が `OnWindowInputFocusChanged` に届き、そこから「入力の評価に使うフォーカス（再生中は上書き）」と「入力機器へ渡す実際のフォーカス」に分かれる。両側の意図どおりの形になっている。フォーカスを失ったときのポーズは評価に使うフォーカスで決まるので、再生中は掛からない。
@@ -18133,17 +18053,239 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし(評価待ち)。
 - Notes: 判断役の判断(選択肢 1)に従い、paths を 6 ファイルに広げた。公開の受け口 `ICutsceneHost` に仮想関数を 1 つ足したので危険地帯の扱い。フレームが 1 度も届かなかったアクターと、メッシュが見つからないアニメーションのフレームの扱いは今までと同じ。見た目の確かめは回さない決まり。人が見るときは、カットシーン編集画面で再生中にアニメーショントラックの「有効」を外す・別のトラックだけ「ソロ」にする・トラックを消すと、そのアクターが借りる前の姿勢と通常の再生に戻ること、また同じアクターを 2 つの名前で登録して片方にだけアニメーションを付けたカットで、クリップの姿勢が保たれることを見る。
 
-## G19-GR112-CRASH-WRITER 統合ブランチの取り込みと閉じ(2026-12-17、run 20261217-222841 の反復 1、完了)
-- Done: 判断役の指示どおり実装は変えずに閉じた。統合ブランチ `feature/scene-launcher` を取り込み、衝突した 2 ファイルを解いた。`AppLauncher.cpp` は、統合側が足したフレームの時系列の設定(`--perf-trace` の保持の秒数・`SetEnabled`)と終了時の `WritePerfTraceOnExit` を、ログのリングの sink の登録を管理するスコープガードの内側に置いた(`InitializeLogging` の直後に登録し、`ShutdownLogging` の前と例外で抜けたときに外れる位置のまま)。トレースのファイルを開けなかったときの警告は日本語の文のまま残した。`PROGRESS.md` は両側の記録を残した。`TASKS.md` と `CMakeLists.txt` は自動で合わさり、自分の項目の done-when は (a)(b)(c) を書き足した版、verify は Game の Debug・Release のビルドの 2 行になっている。取り込みで変わった自分の範囲のファイルは `AppLauncher.cpp` と `CMakeLists.txt` だけ。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を取り込み後の HEAD df8e54b20 で回し、どちらも終了コード 0(Game.exe のリンクまで通り、エラー 0 件。Diagnostics の 4 本・`WindowsPlatformCrash.cpp`・`AppLauncher.cpp` を両方の構成でコンパイルし、それらからの警告は 0 件)。行末は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
-- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
-- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
-- U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)
-- U23 伏せ字の語の UTF-16 を検査し、報告に書けなかった省略の件数を出し、タスクの verify を通す: 着地(直し 0 回)
+- Notes: 済み（G18-GR104-MASKED-ANYHIT で対応）: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
+## G18-GR104-MASKED-ANYHIT（2026-12-03、run 20261202-230235 の反復 3、完了）
+- Done: 切り抜きの材質（Masked。葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜くようにした。(1) 切り抜きの物は光線用の instance mask を不透明の 0x01・0x02・0x04 から 0x08・0x10・0x20 へ移し（`FramePacket.h`・`Common/RayTracingInstanceMask.glsl`）、材質のカットオフと被覆率の乗数を写しに持たせ、切り抜きのテクスチャの表と判定（`RayTracingAlphaClipTable.h`・`Common/AlphaClip.glsl` の `RayAlphaClipShouldIgnore`。GR27 のラスタと同じ判定）を足した。(2) RTGI の拡散・影・発光面と、DDGI の探査・影・前の照度の再利用・発光面の rayQuery は、場面に切り抜きがあるときだけ mask に対応する切り抜きの bit を足して `gl_RayFlagsOpaqueEXT` を外し、候補のループで UV を引いて LOD 0 のアルファを判定して通れば確定する。(3) RT の影とパストレーサーのパイプラインは hit group に any-hit（`RayTracingShadowAnyHit.glsl`・`PathTracingAnyHit.glsl`）を足し、切り抜いた所で `ignoreIntersectionEXT` する。パストレーサーのインスタンスの表は 144 → 160 byte（切り抜きの記録: アルベドの番号・カットオフ・乗数・印）、定数は 304 → 320 byte（場面に切り抜きがあるか）。場面に切り抜きが無いときは、全部の光線が今までの mask・不透明の flag の速い経路のまま。
+- 確かめ: 全部の単位が入った木で `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・エラー 0 件、光線のシェーダー 11 本（RT の影・パストレーサーの rgen/rchit/rmiss/rahit、RTGI・DDGI の comp）を通常と sparse の 2 構成で glslc にかけて `SHADER_CHECK checked=22 failures=0`、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261202-230235/G18-GR104-MASKED-ANYHIT-final-verify.txt`）。`gl_RayFlagsOpaqueEXT` の残り 12 か所は全部「切り抜きが無い場面か mask に切り抜きの bit が無いときだけ付く」形で、それ以外はパスが読まない試し用の `ProbeRayQuery.comp`・`RayTracingVisibilityRayGen.glsl` だけ。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest の天球・地面・球・岩、荒野、ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI・パストレーサーの見た目と時間は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI と DDGI の照り返し・パストレーサーの画で、穴の所から光が抜け、板の部分だけが影を落とすこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たり、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 判断: パストレーサーは mask を 0xff のまま（切り抜きの bit を既に含む）で、場面に切り抜きがあるときだけ不透明の flag を外す。切り抜きのテクスチャはパストレーサーでは今の材質のテクスチャの表のアルベドの番号をそのまま使い、アルベドが既定の白に落ちた物は印を立てない（当たりとして数える）。
+- Notes: 判断: 切り抜きの写しと mask の定数のため、`paths:` の外の `MaterialTypes.h`・`FramePacket.h`・新しい `RayTracingAlphaClipTable.h` と、パスのヘッダ（`LightingPass.h`・`DDGIProbePass.h`・`RayTracingShadowPass.h`）を変えた。どれも切り抜きの記録・バッファの持ち物の追加だけ。
+- Notes: 既知の限界: パストレーサーの発光面の標本化は切り抜きを見ないので、発光する切り抜きの材質では穴の位置を光源の点に選ぶことがある。GPU の上で正しく動くかは未確認（G18-GR104-CHECK）。
+- Notes: 完了条件 (3) の試験（`RHIRayTracingShaderStageCompileTest` のケース・`MaskedRayQueryVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+- U7 U1 の差分（パッチ）を当てる: 着地(直し 0 回)
+- U2 RTGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U3 DDGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U4 RT の影のパイプラインに any-hit を足す: 着地(直し 0 回)
+- U5 パストレーサーの hit group に any-hit を足す: 着地(直し 0 回)
+- U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)
+- U8 インスタンスの被覆率の乗数を光線の材質の写しへ渡す: 着地(直し 0 回)
+- U9 場面の切り抜きの bit・光線の mask と flag の関数・4096 枠の表と差分の束縛を足す: 着地(直し 0 回)
+- U10 RT の影を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U11 RTGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U12 DDGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U16 パストレーサーで白のアルファにも乗数とカットオフを掛けるパッチを当てる: 着地(直し 0 回)
+- U17 切り抜きのテクスチャの表の容量を 1024 にするパッチを当てる: 着地(直し 0 回)
+- U14 古い関数を消して注釈をそろえ、全体を確かめる: 着地(直し 1 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 2、差し戻しの直し・完了）
+- Done: 評価の差し戻しの 4 点を直した。
+  - (1) RT の影・RTGI・DDGI は、場面に実在する切り抜きの bit（`GetMaskedInstanceBits`）がパスの光線の mask に掛かるフレームだけ、any-hit・切り抜きの配列を持つ構成で撃つ（`RayTracingPassNeedsAlphaClip`）。
+    ほかのフレームは、追加の能力・記述子を求めない従来の構成で撃つ。不透明の flag も、光線ごとの mask が場面の切り抜きの bit に掛かるときだけ外す（`RayTracingRayFlagsForMasked`）。
+  - (2) 光線の材質の写しの被覆率の乗数を、GBuffer と同じ優先で解決する。静的メッシュはインスタンスの `ShadingParams[3]`、スキンは描画コマンドの同じ値を使う。
+  - (3) パストレーサーは、アルベド未指定の切り抜きの材質にも、既定の白のアルファへ乗数とカットオフを掛ける。
+  - (4) 切り抜きのテクスチャの表の容量を 64 から 1024 にした（RHI が 1 binding の配列に受ける上限）。
+  - あわせて、呼び手の無くなった古い mask の関数（`RayTracingCullMaskWithMasked`・`RayTracingCullMaskHasMasked`・`HasMaskedInstances`）を消し、mask の定数の注釈を今の決まりにそろえた。
+- 確かめ: 全部の単位が入った木で次の 2 つを確かめた（記録は実行枠 u1 の `.harness/unit-verify.txt`）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 行。触ったファイルからの警告は 0 件。
+  - 光線のシェーダー 14 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=28 failures=0`。14 本は RT の影・パストレーサーの rgen/rchit/rmiss/rahit と、RTGI・DDGI の従来・切り抜きの入口の comp。
+  - 従来構成の RTGI・DDGI の SPIR-V に、NonUniform の能力が無いこと。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わない。RT の影・RTGI・DDGI は従来の構成で撃つので、見た目も、足りない能力で止まる条件も前と同じ想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面では、次を見る。
+  - RT の影・RTGI・DDGI・パストレーサーの画で、穴から光が抜け、板の部分だけが影を落とすこと。
+  - インスタンスの被覆率の指定を 0 にした板が、光線でも抜けること。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たりと、穴あき板の golden の差の再承認）。
+- Notes: 既知の限界: 1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を超えると、超えた分の材質は当たりとして数え、各パスが 1 回だけログを出す。超えた分を抜くには、配列の束縛の上限（RHI の `MaxDescriptorBindingArrayCount`）か、テクスチャの持ち方を変える必要があり、`paths:` の外になる。
+- Notes: DiffuseIndirect.comp は本体を `RTGI/DiffuseIndirectMain.glsl` へ移し、従来と切り抜きの 2 つの入口（`DiffuseIndirect.comp`・`DiffuseIndirectAlphaClip.comp`）から読む形にした。元から行末が混在していたので、3 行の入口の行末は LF にそろえた。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、完了条件 (3) の試験は作っていない。ctest も回していない。撮影・計測の確かめも回さない決まり。
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 3、判断待ち）
+- Notes: 評価者の反復 2 の差し戻しの残り 2 点（切り抜きのテクスチャの表が 1024 枠・パストレーサーが 256 枠であふれると穴が塞がる件と、デバイスの段ごとのサンプラーの上限が 1024 だと切り抜きの構成ごと作れない件）は、RHI の記述子の配列（1 binding 1024 要素まで・update-after-bind と partially bound が無い）を変えないと直らず、`paths:` の外（RHI/Vulkan）になるので止めた。選択肢と推奨（RHI に update-after-bind・partially bound の配列を足して 2 つの表を載せる）は `blocked/G18-GR104-MASKED-ANYHIT.md`。
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 4、前提の項目の起票待ち）
+- Notes: 判断役は (A) を採った。RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足し、切り抜きの表（1024 枠）とパストレーサーの材質の表（256 枠）をそれに載せる。RHI の変更は前提の項目 `G18-GR104-RHI-UAB-ARRAY` に分け、この項目の `after:` に置く。その項目は TASKS.md（このブランチ・統合ブランチとも）にまだ無い。一覧に無い id を `after:` に書くとランナーが一覧の不整合として回さなくなるので、前提の項目ができるまで止める。前提の項目ができたら `after:` に足して `todo` に戻す。
+- Notes: 済み（起票され、2026-12-05 に完了）: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
+- U18 切り抜きの表に印付きの容量・部分の束縛・能力の判定を足す: 着地(直し 0 回)
+- U19 見張りが印付きのセットの束縛後の書き込みと書き込み 0 件の Update を報告しないようにする: 着地(直し 0 回)
+- U21 RTGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
+- U22 DDGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
+- U20 RT の影の切り抜きの表を印付きの binding に載せる: 着地(直し 1 回)
+- U23 パストレーサーの材質のテクスチャの表を印付きの binding に載せる: 着地(直し 0 回)
+- U24 移行用の古い名前を消し、全体を確かめる: 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-13、run 20261213-112441、判断で再開・完了）
+- Done: 判断役の判断 (A) の続きとして、2 つのテクスチャの表を `DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せた。
+  - RT の影・RTGI・DDGI が共有する切り抜きの表（`RayTracingAlphaClipTable.h`）は、容量を印付き 16384・印なし 1024 の 2 つにした。どちらを使うかは、同じレイアウトのほかの記述子も含めて装置の update-after-bind の上限（`DeviceCapabilities::DescriptorUpdateAfterBind`）に収まるか（`CanUseUpdateAfterBindTextureArray`）で決める。
+  - シェーダーは本体を共通にし、従来（1024）と印付き（16384）の 2 つの入口を持たせた。RT の影は `RayTracingShadowAnyHitUpdateAfterBind.glsl`、RTGI は `DiffuseIndirectAlphaClipUpdateAfterBind.comp`、DDGI は `ProbeRadianceAlphaClipUpdateAfterBind.comp`・`ProbeIrradianceUpdateAlphaClipUpdateAfterBind.comp`。
+  - パストレーサーの材質のテクスチャの表は、印付き 16384・印なし 256 にした。closest-hit・any-hit の本体を `*Main.glsl` へ移し、従来と印付きの入口から読む。表の重複の検索は連想配列にした。
+  - 印付きの構成では、記述子セットを毎フレーム、フレームの持ち主から借り、表にある要素だけを書く（部分束縛。毎フレーム全部の要素は書き直さない）。印なしの構成は、従来どおり表の外を 0 番の白で埋める。
+  - 開発ビルドの見張り `FrameResourceWriteTracker` は、印付きのセットの `Update()` を書いた後に知らせ、書いた数が 0 件なら知らせない。書いた記述子が全部印付きの binding なら、同じフレームの束縛後の書き込みとして報告しない。印なしのセットの見張りの呼び方と順番は変えていない。
+  - 移行のために残した古い名前（`RayTracingAlphaTextureCapacity`・4 引数の `RayTracingAlphaTextureBindings::Bind`）を消した。呼び手は 0 件。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で、`Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。
+  - 光線のシェーダー 20 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=40 failures=0`。20 本は RT の影の rgen・rchit・rmiss・rahit（従来・印付き）、パストレーサーの rgen・rmiss・rchit（従来・印付き）・rahit（従来・印付き）、RTGI の comp 3 本（従来・切り抜き・印付きの切り抜き）、DDGI の comp 6 本（探査と照度の更新の、それぞれ従来・切り抜き・印付きの切り抜き）。
+  - spirv-dis で配列の長さを見た（30 通り合格）。印付きの入口 6 本は 16384、印なしの切り抜きは 1024、パストレーサーは 256。従来の構成の `DiffuseIndirect.comp`・`ProbeRadiance.comp`・`ProbeIrradianceUpdate.comp` には NonUniform の能力が無い。
+  - 各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI は従来の構成で撃ち、見た目は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの画で穴から光が抜けること。update-after-bind に対応する装置では、異なる切り抜きのテクスチャが 1024 枚を超える場面でも穴が塞がらないこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 既知の限界: `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きの構成の作成に失敗したときは、印の無い従来の構成（切り抜き 1024 枠・パストレーサー 256 枠）へ戻る。そのときは、1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を、パストレーサーの材質のテクスチャが 256 枠を超えると、超えた分の材質は当たりとして数える（穴が塞がる）。印付きの構成でも、16384 枠を超えた分は同じ扱い。
+- Notes: パストレーサーは、初期化の後に印付きのセットを借りられなかったフレームでは、1 回だけ警告してそのフレームの描画を省き、次のフレームでまた借りる。
+- Notes: DDGI のインスタンスの行は、基準では C++ が 112 byte、シェーダーが 128 byte で食い違っていた（2 本目以降のインスタンスを読み違える、前からの不具合）。この項目で 144 byte にそろえたので、切り抜きの無い場面でも DDGI の結果は変わる。G18-GR104-CHECK で見るときの前提。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、試験は作らず ctest も回していない。撮影・GPU の計測の確かめも回さない決まりなので、G18-GR104-CHECK に回す。
 
-## G19-GR112-CRASH-WRITER 評価の 3 点の直し(2026-12-17、run 20261217-232448 の反復 1、完了)
-- Done: 判断役が絞った done-when の 3 点を直した。(1) `WriteSuppressedSummary` は `WriteLogRecord` が失敗すると、同じ件数・見出しの種類・発生元・時刻のまま新しい番号で別の枠に書き直す(最初の 1 回と書き直し 2048 回まで)。それでも書けなかった分と文を作れなかった分は静的な原子の数 `g_suppressedUnwritten` に足し、`GetDiagnosticLogSuppressedUnwritten()` で読み、`report.txt` の `log_suppressed_total` の次の行に `log_suppressed_unwritten=<件数>` として書く。表の 64 枠・あふれ枠・取り合いの枠の省略の行はどれもこの関数を通る。(2) 表の排他を取れなかった書き込みは、キー 0 も含めて `CountContendedWrite` で数え、取り合いの枠で 1 秒 30 件まで通す。表の排他を取れたときのキー 0 の扱いは変えていない。`DiagnosticLogRing.h` の説明を合わせた。(3) `ReadRedactionTerms` は環境変数を読んだ直後、UTF-8 へ変える前に UTF-16 を検査し、対になっていないサロゲートが 1 つでもあれば false を返す(`redaction=unavailable` と値の欄の `<redacted>` になる)。`WideToUtf8ForCrash` の置き換えの動きは変えていない。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を回し、どちらも終了コード 0。`CrashReporter.cpp` と `DiagnosticLogRing.cpp` を再コンパイルし、`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで通った。試験は作らず回していない。
-- 既知の限界: `log_suppressed_unwritten` は、頻度制限で省略した件数のうち、省略の行を作れなかったか、別の枠への書き直しを 2048 回試しても書けなかった件数の累計(普段は 0。0 でなければ log_tail.txt に省略の行が欠けている)。
-- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
-- Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
+
+
+
+
+## G18-GR104-MASKED-ANYHIT（2026-12-15、run 20261215-130734 の反復 2、統合ブランチの取り込み・完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`LightingPass.cpp` の衝突は include の 2 行（`RayTracingAlphaClipTable.h` と `ShaderReloadSet.h`）を両方残して解いた。`PROGRESS.md` の衝突は統合ブランチ側を採ったため、この項目の直前の 2 節（run 20261213-101511 の反復 1・run 20261215-130734 の反復 1）が消えた。完了条件 (3) の 2 点と前の反復の要点を、この節に書き直す。
+- 前の反復までにしたこと（要点）: 印付きの構成が装置の update-after-bind の上限に収まるかの判定（`RayTracingAlphaClipTable.h` の `CanUseUpdateAfterBindTextureArray`）を、各パスが作る印付きのレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則（種類ごと・段ごとと、レイアウト全体）で数える形にした。RT の影・RTGI・DDGI（光線の探査と照度の更新）・パストレーサーの 4 か所がこの判定を使う。表の容量（16384）と印なしの容量（切り抜き 1024・パストレーサー 256）は変えていない。RT の影は、フレームの持ち主の無い文脈（`ViewRenderContext::FrameResources == nullptr`）でも、定数・インスタンスの表・印付きの記述子セットをパスが専用に作って `TraceRays` まで撃ち、`Shutdown` まで持つ。持ち主がいるときは今までどおり借りる。印付きのセットを用意できないときは、4 経路とも同じフレームで印なしの構成へ切り替える。
+- 確かめ: 取り込んだ木で `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で `Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。取り込みで変わった `LightingPass.cpp` は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らず、回していない。
+- 人が見るときの見どころ: Rendering3DTest など RT の影が効くシーンで、不透明な物の影が今までどおり出ること。切り抜きの材質（穴あきの板・葉）を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの光線が穴を通ること。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あきの板の影・間接光の golden の差の再承認）。
+- Notes: パストレーサーの材質のテクスチャの表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになった（以前の完了条件 (6) の例外）。
+- Notes: 既知の限界: 印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かない（穴あきの板も光を遮る物として扱う）。
+- Notes: フレームの持ち主の無い文脈では、RT の影が毎フレーム作る定数・インスタンスの表・記述子セットを、パスを手放すまで持ち続ける（DDGI と同じ。提出の完了を知る手段が無いため）。
+
+- G18-GR104-MASKED-ANYHIT 直したので起票しない（U33）: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
+- U34 シェーダーの一覧に、切り抜きで足したシェーダーの入口 11 本を登録する: 着地(直し 0 回)
+- U33 RT の影で、どの構成の記述子セットも持ち主がいれば借り、いなければ呼び出しごとに作る: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の差し戻し 2 点を直した。(1) RT の影は、不透明・印なしの切り抜き・印付きの切り抜きの 3 つの構成とも、フレームの持ち主がいれば記述子セットを借り、いなければ呼び出しごとに作ってパスを手放すまで持つ。パスが持って使い回すセットは無くなり、同じフレーム・ビュー・ビューポートで 2 回記録しても前のセットを上書きしない。(2) シェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、切り抜きで足した入口 11 本（any-hit 4・closest-hit 1・計算 6）を登録した。バンドルだけで動かす構成（`--shader-bundle-required`）でも、パストレーサーが初期化でき、RT の影・RTGI・DDGI の切り抜きのシェーダーを読める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（Game.exe のリンクまで）。試験は作らない・回さない決まり。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。撮影・計測は回さない決まり。
+- Notes: シェーダーの一覧はこの項目の paths の外だが、この項目で足したシェーダーを登録する 11 行の追加だけなので、この項目で直した。
+- U35 シェーダーの再読み込みで、RTGI の切り抜き用パイプラインと RT の影の any-hit を作り直す: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の反復 3 の差し戻しを直した。`LightingPass::OnShadersReloaded` で、再読み込みの集合に `RTGI/DiffuseIndirectAlphaClip.comp` か `RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp` が入っていれば、切り抜き用のパイプラインとシェーダーを手放し、切り抜きの利用不可の印を戻す。次の切り抜きの描画で新しいシェーダーからパイプラインを作り直す。RT の影を作り直す判定に any-hit の 2 本（`RayTracing/RayTracingShadowAnyHit.glsl`・`RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl`）を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`LightingPass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。アプリの起動・撮影は回さない決まり。
+- 人が見るときの見どころ: 切り抜きの材質（葉・穴あき板）のある場面を RTGI・RT の影を有効にして描き、`Common/PbrMaterialEvaluation.glsl` か `RayTracing/RayTracingShadowAnyHit*.glsl` を書き換えて F11 で再読み込みし、間接光・影に変更が反映されるか。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。
+- Notes: DDGI とパストレーサーはもともとシェーダーの再読み込みを受け付けていない（`OnShadersReloaded` が無い）ので、今回は変えていない。
+- Notes: 要起票: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
+- U25 RT の影で印付きのセットを借りられないとき、同じフレームで印なしの構成へ切り替える: 着地(直し 0 回)
+- U26 DDGI で印付きのセットを借りられないとき、同じフレームで印なしの変種へ切り替える: 着地(直し 0 回)
+- U27 パストレーサーで印付きのセットを用意できないとき、同じフレームで印なしの構成へ切り替える: 着地(直し 0 回)
+- U28 RTGI の英語の注釈を直し、4 経路の扱いをそろえて確かめ、全体を確かめる: 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-13、run 20261213-101511 の反復 1、差し戻しの直し・完了）
+- Done: 印付きの記述子セットを用意できないときに、同じフレームで印なしの構成へ切り替えるようにした（完了条件 (4)）。
+  - RT の影: セットを借りられないと、印なしの any-hit とパイプラインを作り直して印付きのレイアウトを手放し、今の枠の印なしのセット（1024 枠）を作って、そのフレームを切り抜きありで描く。
+  - DDGI: 3 つのセットを先に借りる。どれかを借りられないと、印なし（1024 枠）の変種を作り直して借り直す。切り抜きの表はその後に、変種の容量で作って番号を振る。
+  - パストレーサー: 準備（持ち主の無い文脈でセットを作れない）と記録（セットを借りられない）のどちらでも、印なし（256 枠）のパイプラインへ作り直す。全部の履歴の古いセットを手放し、材質のテクスチャの番号を 256 枠で振り直して、同じフレームを描く。振り直しで番号が変わり、累積があれば累積を捨てる。
+  - RTGI は前から同じ形（`TryBorrowRTGIAlphaClipDescriptorSet` で印なしのセットを借り直す）。
+  - 4 つとも、一度切り替えたら以後も印なしのまま。切り替えたときに警告を 1 回出す。印なしの構成も作れないときだけ、RT の影・RTGI・DDGI は切り抜きを無効にして（切り抜きの材質を不透明として）描き、パストレーサーはそのフレームを描かない。
+  - `Assets/Shaders/RTGI/DiffuseIndirectMain.glsl` のインスタンスの表の英語の注釈を日本語にした。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で、`Game.exe` までリンクした（Ubuntu の clang-cl のビルド。`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。
+  - この反復で変えたシェーダーは注釈の 1 行だけ。前の節で glslc の 2 構成に通した版（`fe47deb8e`、`SHADER_CHECK checked=40 failures=0`）からのシェーダーの差分は `DiffuseIndirectMain.glsl` の注釈 1 行で、`//` より前は同じ。BOM・UTF-8・CRLF も保っている。この機械には glslc が無いので、glslc は回し直していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、印付きの記述子セットを用意できない装置では「…1024 枠の構成に切り替えます」（パストレーサーは 256 枠）の警告が 1 回出て、そのあとも切り抜きの穴から光が抜けること。
+- Notes: 前の節の「パストレーサーは、初期化の後に印付きのセットを借りられなかったフレームでは、1 回だけ警告してそのフレームの描画を省き」は当てはまらなくなった。今は同じフレームで 256 枠の構成へ切り替えて描く。
+- Notes: 既知の限界: 印なしの構成の記述子の数え方は変えていない（完了条件 (6)）。段ごとのサンプラーの上限が印なしの構成の数（RT の影なら表の 1024 に深度・法線を足した 1026 など）より小さく、印付きも使えない装置では、印なしの構成も作れない。そのとき RT の影・RTGI・DDGI は切り抜きを無効にし、パストレーサーは描けない（前からの動き）。印付きのセットを確保した後に、テクスチャの束縛そのものが失敗したときも、印なしへは切り替えず切り抜きを無効にする。
+- U32 U29 の差分を当て直し、RT の影をフレームの持ち主の無い文脈でも撃つ(U30 の切り直し): 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-15、run 20261215-130734 の反復 1、差し戻しの直し・完了）
+- Done: 評価者（Astra）の前回の差し戻し 2 点を直した。
+  - 印付きの構成が装置の update-after-bind の上限に収まるかの判定（`RayTracingAlphaClipTable.h` の `CanUseUpdateAfterBindTextureArray`）を、各パスが作る印付きのレイアウトの記述子の記述から数える形に変えた。数え方は `VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じで、記述子の種類ごと・段ごとと、レイアウト全体の両方を見る。RT の影・RTGI・DDGI（光線の探査と照度の更新の 2 つのレイアウト）・パストレーサーの 4 か所がこの判定を使う。表の容量（16384）と印なしの容量（切り抜き 1024・パストレーサー 256）は変えていない。
+  - RT の影のパスが、フレームの持ち主の無い文脈（`ViewRenderContext::FrameResources == nullptr`）でも、統合ブランチと同じく `TraceRays` まで撃つようにした。持ち主が無いときだけ、定数・インスタンスの表・印付きの記述子セットをパスが専用に作り、`Shutdown` まで持つ（DDGI と同じ形）。持ち主がいるときは今までどおり借りる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit 0 で `Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らず、回していない。
+- 人が見るときの見どころ: Rendering3DTest など RT の影が効くシーンで、不透明な物の影が今までどおり出ること。切り抜きの材質（穴あきの板・葉）を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの光線が穴を通ること。
+
+- U1 遷移の待ち行列が空になっても開始待ちのままの再生要求を Aborted で終える: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 1）
+- Done: カットシーンのモードが作られないまま遷移が終わった再生要求を Aborted で終えるようにした。CinematicModule の毎フレームの Tick(遷移の適用より後の PostUpdate 段)で、GameModeStateMachine の `HasPendingTransitions` が false のときだけ、再生表の開始待ちの枠を世代を変えずに Aborted で終える(`CutscenePlaybackRegistry::AbortPendingRequests`)。Enter で再生中になった要求・Enter の失敗で Cancel される要求・まだ待ち行列にある要求の扱いは変えていない。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 見た目・起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で `PlayCutscene` を 65 回以上(フレームをまたいで)呼び、次のフレームからハンドルの `IsFinished` が true・`IsPlaying` が false になり、`request_full` の警告が出ないことを見る。既知の限界: 毎フレーム PostUpdate の時点で遷移の待ち行列に要求が残り続ける場合は終える時期が遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
+- U2 遷移の処理を経ても開始待ちのままの要求を、待ち行列が空にならなくても LateTick で Aborted にする: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 2）
+- Done: 評価の差し戻しを直した。毎フレーム `PlayCutscene` を呼ぶと PostUpdate の時点で遷移の待ち行列が空にならず、生成に失敗した枠が残っていた。PostUpdate の Tick で待ち行列が残っていれば、その時点の開始待ちの枠に印を付け(`MarkPendingRequests`)、モジュールの LateTick で印が付いたまま開始待ちの枠だけを世代を変えずに Aborted で終える(`AbortMarkedPendingRequests`)。LateTick はワールドが進むフレームだけ走り、そのフレームでは先に PreSimulation 段で遷移の待ち行列がすべて処理されているので、まだ待ち行列にある要求を早く終えることはない。待ち行列が空のときの一括処理は残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、スクリプトの Tick から毎フレーム `PlayCutscene` を呼び、65 件目以降も `request_full` の警告が出ず、各ハンドルが次のワールドが進むフレームから `IsFinished` が true・`IsPlaying` が false になることを見る。既知の限界: ワールドが止まっている間(ポーズ中)に毎フレーム要求し続けると、待ち行列が空にならない限り終える時期は再開まで遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
+- U3 再生を要求した時点で待ち行列が空なら、最後に確保した 1 件を除く開始待ちの枠を Aborted で閉じる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 3）
+- Done: 評価の 2 回目の差し戻しを、判断役の採った案で直した。`PlayCutscene` が枠を確保する前に、遷移の待ち行列が空(`HasPendingTransitions` が false)なら、最後に確保した 1 件を除く開始待ちの枠を世代を変えずに Aborted で終える(`CutscenePlaybackRegistry::AbortPendingRequestsExceptLatest`。最後に確保した要求のハンドルは `Request` の成功時に記録し、`Reset` で消す)。CinematicModule の Tick と LateTick での回収はそのまま残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`、HEAD 2bfba2c)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。(a) ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム 1 件: PreSimulation 段で前のフレームの Push の生成が失敗し、続くスクリプトの要求の時点で待ち行列は空なので、前のフレームの 1 件を残して、それより古い開始待ちを閉じる。開始待ちは常に 2 件以下。残した 1 件は次の要求の時点か、要求が止まれば Tick(待ち行列が空)で閉じる。(b) ワールドが進む連続 2 フレームで 33 件と 32 件: 2 フレーム目の最初の要求の時点で待ち行列は空なので、1 フレーム目の 32 件を閉じる。開始待ちは最大 1 + 32 = 33 件で、残した 1 件はそのフレームの LateTick で閉じる。(c) 一般に、遷移を処理してから次に処理するまでの要求が 63 件以下なら、最初の要求の時点で残るのは最後の 1 件だけなので、63 件目を確保する前の開始待ちは 63 件以下で、64 枠に空きがある。(d) 遷移の処理の途中(下のモードの `Suspend`、`CutsceneRoutine::Enter` の `BeginPlayback` より前)からの呼び出し: `Request` の直後には必ず `RequestPush` が続き(`Request` を呼ぶのは `RequestPlayback` だけ)、待ち行列は先入れ先出しなので、待ち行列が空のときに処理中の要求は最後に確保した要求に限られる。これは閉じないので `BeginPlayback` に届く。同じ処理の中の 2 件目からは、1 件目の Push が積まれていて待ち行列が空でないので何も閉じない。(e) 待ち行列に残っている要求(デバッグのポーズ中・Bridge の停止中を含む): 待ち行列が空のときしか閉じないので触らない。既知の限界: ワールドが進むフレームで、遷移を処理した後、最初の再生要求より前に別の遷移が毎フレーム積まれると、要求の時点では回収されず、スクリプトより後の LateTick まで閉じない。この状態で連続する 2 フレームの要求が合わせて 64 件を超えると `request_full` になりうる。`GameModeStateMachine` を変えない条件の下では、遷移を処理したかを問う口が無いため。起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム `PlayCutscene` を呼び、65 件目以降も `request_full` の警告が出ず、古いハンドルの `IsFinished` が true・`IsPlaying` が false になることを見る。
+- U4 スクリプトの再生要求を転送の生成関数に通し、生成の失敗をその場で Aborted にする: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 4）
+- Done: 評価の 3 回目の差し戻しを、判断役の採った案で直した。待ち行列とフレームの順序から生成の失敗を推し量る仕組みをやめた。`PlayCutscene` は、元のモード ID の名前に `.ScriptCutscenePush` を付けた転送のモード ID を `GameModeStateMachine::Registry()` に未登録のときだけ 1 回登録し、その ID で `RequestPush` する。転送の生成関数は `Registry().Create(元の ID, params)` を返し、nullptr のときは、モジュールの登録簿からその都度引いた再生表で、引数の枠番号と世代の要求だけを `Cancel` する(Aborted)。状態機械が `GameModeStateMachine` でないときは元の ID で Push する。要求の時点の回収(`AbortPendingRequestsExceptLatest`)、Tick の印付け、LateTick の回収は消した。Tick の「待ち行列が空なら開始待ちをすべて Aborted」は、Shutdown で Push が捨てられたときの受け口として残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Game/Debug/Game.exe` までリンク)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。遷移の待ち行列は PreSimulation 段で空になるまで先入れ先出しで処理され、この段はゲーム内ポーズ中も走り、スクリプトより先に走る(`ApplicationProcessor.cpp` 4297〜4304 行)。(a) ワールドが進むフレームに毎フレーム 1 件: 次のフレームの処理でその Push の生成が失敗した時点で、その枠が Aborted になる。(b) ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム 1 件: (a) と同じ。前に別の遷移が積まれていても、同じ処理の中で Push まで取り出されるので閉じる。(c) 連続する 2 フレームで 33 件と 32 件: 2 フレーム目の処理で 33 件がすべて Aborted になってからスクリプトが走るので、新しい 31 枠と閉じた枠の使い回しで足りる。2 フレーム目に `RequestPopSubRoutine` が先に積まれても、それは処理の後に積まれるので回収に関係しない。(d) 遷移の処理の途中(下のモードの `Suspend`・`CutsceneRoutine::Enter`)からの要求: Push は同じ処理の後ろに積まれる。閉じるのは生成に失敗したその要求だけで、処理中の要求には触らない。(e) 待ち行列に残る要求(デバッグのポーズ中・Bridge の停止中): 生成関数が呼ばれず、Tick も待ち行列が空のときしか閉じないので触らない。(f) 生成関数が有効なモードを返すとき: 元のモード ID の `Create` を通るので、Game が重ねた包み(`WrapGameModeCreatorWithPostProcessLocation` など)も今と同じく通る。GameMode の登録簿には、Cinematic の内部用の転送のモード ID が元の ID ごとに 1 つ増える。起動・撮影の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、ゲーム内ポーズ中も含めてスクリプトから毎フレーム `PlayCutscene` を呼ぶ。65 件目以降も `request_full` の警告が出ないことと、閉じた要求のハンドルの `IsFinished` が true、`IsPlaying` が false になることを見る。
+- U5 転送用のモード ID を Cinematic が登録したものに限り、登録簿と元の ID ごとに記録する: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 5）
+- Done: 評価の 4 回目の差し戻しを直した。`PlayCutscene` が `RequestPush` に渡す転送用のモード ID を、Cinematic が自分で登録した ID に限った。`CutsceneScriptBindingState` に「登録簿・元のモード ID・転送用 ID」の記録を持たせ、記録が無いか、記録した ID が登録簿に無いときだけ選び直す。候補 `<元の ID>.ScriptCutscenePush` が登録簿に無ければその名前、あれば `.1`・`.2` と番号を付けて最初に空いている名前に転送の生成関数を登録して記録する。既にある登録は上書きしない。転送の生成関数の中身(元の ID の `Create` が nullptr ならその要求だけを `Cancel`)と、Tick の受け口は変えていない。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Game/Debug/Game.exe` までリンク。`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。別の生成関数が先に `CutsceneMode.ScriptCutscenePush` を登録していても、`PlayCutscene` は `CutsceneMode.ScriptCutscenePush.1` に自分の転送の生成関数を登録して使うので、元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr のときはその要求の枠が Aborted になる。既知の限界: 登録した後に別の処理が同じ転送用 ID を `Register` で上書きした場合は、`Contains` だけでは見分けられない(`GameModeRegistry` を変えない条件のため)。記録はモジュールの `Shutdown` で消えるので、同じ登録簿でモジュールを作り直すと、前の転送用 ID は残り、番号を 1 つ進めた名前が新しく登録される。起動・撮影の確かめは回さない決まり。人が見るときは、`CutsceneMode.ScriptCutscenePush` に nullptr を返す生成関数を先に登録し、カットシーンのモードの生成関数も nullptr を返す状態で、スクリプトから毎フレーム `PlayCutscene` を呼ぶ。65 件目以降も `request_full` の警告が出ないことを見る。
+
+- G14-GR66-TRACKS-P5 要起票: Cinematic が登録した転送用 ID を後から `Register` で `nullptr` を返す別の生成関数に上書きし、毎フレーム1件ずつ再生を要求すると、元の生成関数も `Cancel` も呼ばれず、上書き後の65件目で `request_full` になります（`CutsceneScriptBindings.cpp:112–118`）。
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 1)
+- Done: `--game-flow` で起動するとタイトルから始まるゲームの流れを作った。既定の起動(引数なし)はランチャーのまま。
+  - モード(`Game/GameModes/Flow/`、ID は `GameModeIds.h`): Title(「はじめから」で `RequestChange(InGame)`、「つづきから」は `SaveService::Load` が成功したときだけ、「終了」で `RequestExit(0)`)、InGame(`Assets/Config/game_flow.json` の `inGameScene` の場面の GameMode を中に持って進める。Esc とパッドの Start で `RequestPush(PauseMenu)`)、PauseMenu(再開は `RequestPop`。タイトルへ・終了は ConfirmQuit を積む。開発ビルドだけ「ランチャーへ戻る」)、ConfirmQuit(「はい」で `RequestExit(0)` か `RequestReset(Title)`、「いいえ」で `RequestPop`)、Ending(「タイトルへ」で `RequestReset(Title)`)。各モードは段階を `GAME_FLOW stage=<名前>` でログに出す。
+  - `Game/Session/GameSession`(ハンドラが持つ): 今の段階・スロット・Continue の可否(SaveService の書き込みを待ってから調べる)・確認の種類・NewGame の初期化の口。NewGame は進行の保存データを既定に戻し、状態のストアの Session の範囲も空にする。
+  - 画面(`Game/UI/Screens/`): Title・Pause・ConfirmQuit・Ending の UiScreen。文字はすべて `Assets/Text/ja.strings.json` のキー。`Game/UI/GameUiHost` が `IUiHost` を実装し、モーダルの画面の間は入力の文脈 Menu を積んで押下中の入力を離し、カーソルの要求に答える。
+  - `GameApplicationHandler`: 5 つのモードの登録、`OnCloseRequested`(プレイ中と PauseMenu の間は ConfirmQuit を積んで Defer、Title・確認の画面・Ending では AllowExit)、UI のホストの付け外し、カーソルの判定に UI の要求を足した。フローのモードの間は開発用の ImGui のポーズを `SetEnabled(false)` にする(ランチャーと各シーンでは今のまま)。
+  - カットシーン: フローの間はカットシーンのモードに一時停止の切り替えを持たせず、`CutscenePause`(P とパッドの Start)で PauseMenu を積む。カットシーンのモードは上に積まれると Suspend で入力の受け手を外し、再生を止める(`CutsceneGameMode.cpp` の `CutsceneRoutine::Suspend`)ので、ポーズの画面の入力を奪わない。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`FAILED`・`error:` は 0 件。FreeType を含む通常の構成で、フローの 7 ファイル・`GameSession.cpp`・`GameUiHost.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 完了条件のうち作っていないもの: (6) `Scripts/Test-GameFlow.ps1` と `--flow-smoke`、(7) `GameFlowTest` は、試験を作らない決まりで作っていない。(3) の `OnPreShutdown` でのセーブの書き込みの完了待ちは、既にある `saveService.FlushAndWait()` のまま。
+- 人が見るときの見どころ: `Game --game-flow` でタイトルが出る。「はじめから」で Rendering3DTest の場面に入り、Esc かパッドの Start でポーズの画面が開いて世界が止まる。プレイ中にウィンドウを閉じると終了の確認が出て、「はい」で終わる。タイトルの画面で閉じるとそのまま終わる。開発ビルドのポーズの画面には「ランチャーへ戻る」が出る。引数なしの起動はランチャーのままで、Esc で開発用の ImGui のポーズが開く。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest`(既定の起動の場面)。タスクが挙げる G8 の戦闘の確認用の場面は作られておらず、場面の一覧に無い。
+  - フローのモードはレジストリへ直接登録した(環境・音・ポスト処理の包みは、InGame が中で作る場面のモードに既に付いている)。
+  - `--game-flow` を `--scene`・`--scene-view`・`--scene-cycle-smoke`・`--cinematic-showcase`・AI の確認用の引数と一緒に渡すと、エラーを出して起動しない。`--load-scene` は内部で sandbox の場面を指定するので、`--scene` との併用として報告される。
+  - カットシーンの間の Esc はポーズを開かない(`CutscenePause` の割り当ては P とパッドの Start)。ポーズの間に止まる音はカットシーンの再生とポーズの画面が止める分だけで、ほかの音をまとめて止める処理は入れていない。
+  - 前の実行枠から取り込めなかった結線の単位(U7)は捨て、同じ差分を U8 で当て直した(写しとの `cmp` が一致、結果のハッシュも同じ)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U2 Title・Pause・ConfirmQuit・Ending の UiScreen と共通の縦並びのボタンの描き方、文字のキー: 着地(直し 0 回)
+- U3 GameUiHost（IUiHost の実装。モーダルで Menu の文脈を積み、カーソルの要求を覚える）: 着地(直し 1 回)
+- U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
+- U4 Title と Ending の GameMode: 着地(直し 0 回)
+- U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
+- U6 InGame の GameMode（設定の場面の GameMode を中に持って進め、Esc とパッドの Start で PauseMenu を積む）: 着地(直し 0 回)
+- U8 U7 の結線の差分を当て直してビルドで確かめる（前の作業ツリーから取り込めなかったため）: 着地(直し 0 回)
+- U9 GameSession にセーブの適用の成否とエンディングの入口（状態のキー）を足す: 着地(直し 0 回)
+- U10 InGame で Gameplay の入力の文脈を積み、エンディングの入口を見張り、確認を積む途中はポーズを積まない: 着地(直し 0 回)
+- U11 ハンドラでセーブの適用の成否と終了の状態のキーを Session へ渡し、確認を積む途中はカットシーンのポーズを積まない: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 2: 差し戻しの対応)
+- Done: 前回の差し戻し 5 件のうち 4 件をコードで直した。
+  - プレイ中の入力の文脈: InGame が Enter で中の場面より先に `Gameplay` を積み、Leave で中の場面の Leave の後に `RemoveContext` で外す(場面の生成・開始の失敗でも外す)。ポーズの画面の `Menu` とカットシーンの `Cutscene` はその上に積まれ、閉じると `Gameplay` に戻る。
+  - エンディングへの入口: `Assets/Config/game_flow.json` の `endingStateKey` に状態のストア(GameStateStore)の bool のキーを書くと、プレイ中にその値が false から true に変わったときにエンディングへ進む(InGame の Enter で今の値を覚え、毎フレームの更新で変化を見る)。ゲームの処理・タイムラインの `state.set` のイベントのどちらからでも使える。コードからは `GameSession::RequestEnding()` を呼ぶ。既定は空(使わない)。
+  - 「つづきから」: ハンドラの `ConsumeSavePayload` が適用の成否を `GameSession::NotifySavePayloadApplied` で知らせ、読み込めても適用できなかったときは再開せず、タイトルの「つづきから」を無効にする。タイトルで「つづきから」を出すかは、スロットの中身を進行データとして読めるか(`Game::Save::FromJson`。適用はしない)まで見て決める。
+  - 閉じる要求で終了の確認を積む途中は、カットシーンのポーズ(`CutscenePause`)と InGame のポーズの入力でポーズの画面を積まない(終了の確認が一番上に残る)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game-iter2.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` で「はじめから」から Rendering3DTest の場面に入った後、ポーズの画面を開いて閉じても操作が戻ること。カットシーン中にウィンドウを閉じる操作と P(パッドの Start)を同時にしたとき、終了の確認が一番上に出て「はい」「いいえ」を選べること。セーブの中身が壊れているときにタイトルの「つづきから」が出ないこと。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest` のまま。タスクが挙げる G8 の戦闘の確認用の場面は場面の一覧(`Game/Scenes/SceneCatalog.h`)に無く、特定のゲームの題材の場面は作らない決まりなので、既にある場面を使う。
+  - エンディングのキーは状態のストアの台帳(`Assets/Data/state_keys.json`。今は空)に載っている必要がある。台帳はこの項目の範囲の外なので足していない。キーが台帳に無いときは InGame に入るたびに 1 回だけ警告を出す。
+  - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U12 再開の事前検査（一時的な ProgressionState）・再開でエンディングの保留を消す・閉じる要求で確認の種類を先に QuitGame にする: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-223018: 判断による再開と差し戻しの対応)
+- Done: 前回の差し戻し 3 件を直し、判断役が書き換えた完了条件(既定のプレイ場面は `rendering3dtest`、エンディングのキーの既定は空)の形で仕上げた。
+  - 「つづきから」の事前検査: `Game::Session::CanApplyProgressSaveData` が、セーブの撃破状態を一時的な `ProgressionState` に適用できるかを調べる。タイトルはこれが通るときだけ「つづきから」を出す。`ConsumeSavePayload` は `m_ProgressSaveData` を書き換える前に同じ検査をし、通らなければ状態のストア・枯れ度・進行・保持している進行データのどれも変えずに失敗を返す(タイトルに留まる)。
+  - 再開(つづきから)に成功したときも、新規開始と同じく、前のプレイで保留したエンディングの要求と到達済みの印を消す。
+  - プレイ中に窓を閉じる要求が来たら、終了の確認を積む途中でも先に確認の種類を QuitGame に替える。重ねて積まない条件は `RequestPush` にだけ掛ける。「タイトルに戻る」の確認を積む途中に閉じても、「はい」でゲームが終わる。
+  - `GameFlowConfig::EndingStateKey` の説明に、既定が空のときはプレイからエンディングへ進まないこと、何をもってプレイの完了とするかは使う側がこのキーで決めることを書いた。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を FreeType を含む通常の構成(ImGui・文字描画あり)で回し、exit=0。`GameSession.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・アプリの起動の確かめも回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブのスロットの撃破状態が壊れている(同じ ID が 2 回ある)ときは「つづきから」が出ないこと。ポーズで「タイトルに戻る」を選んだ直後に窓を閉じると終了の確認が出て、「はい」でゲームが終わること。
+- Notes: 採った判断と既知の限界。
+  - 既定の設定(`endingStateKey` が空)では、プレイからエンディングへは進まない。エンディングまでの流れを見るには、`Assets/Data/state_keys.json` に bool のキーを足して `game_flow.json` の `endingStateKey` に書き、プレイ中にそのキーを true にする(または `GameSession::RequestEnding()` を呼ぶ)。後回しにした G15-GR119-FLOW-CHECK を始めるときに、その手段を決める。
+  - 完了条件から試験の (6)・(7)(`Scripts/Test-GameFlow.ps1`・`GameFlowTest`)は外れた。
+  - 撃破状態を適用できないセーブでは、`ProgressionState` も自分のエラーをログに出すので、タイトルを開くたびにエラーが 1 行出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U13 再開の前に保存値のキーと型を台帳と照らし、エンディングのキーの変化を OnValueChanged の購読で受ける: 着地(直し 0 回)
+- U14 再開できないときはタイトルのボタンの一覧から「つづきから」を除く: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-231402: 3 周目の差し戻しの対応)
+- Done: 評価者の差し戻し 3 件を直した。
+  - タイトルの「つづきから」: 再開できないとき(セーブが無い・読めない・撃破状態や保存値を適用できない)は、ボタンの一覧から除く。無効のボタンとしても残さない。一覧と選んだ結果の対応は同じ並びから作る。画面を出したまま再開に失敗して一覧が縮んだときは、フォーカスを先頭に戻す。
+  - 再開の前の検査: `Game::Session::CanApplyProgressSaveData` が、撃破状態に加えて、セーブの保存値(flags・ints・reals)のすべてのキーが状態のストアの台帳に保存対象として同じ型で載っているかを調べる(ストアは変えない)。タイトルの「つづきから」の可否と、`ConsumeSavePayload` の最初(状態のストア・枯れ度・進行・保持している進行データのどれかを変える前)で使う。通らなければどれも変えずにタイトルに留まる。
+  - エンディングのキー: 更新のたびに値を見比べる形をやめ、InGame の Enter から Leave までの間 `GameStateStore::OnValueChanged()` を購読する。false から true への変化を要求として保持するので、更新の合間に true にしてから false に戻しても、次の InGame の更新でエンディングへ進む。ポーズの間も購読を保ち、Leave とキーの差し替えで外す。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を、着地した全体で FreeType を含む通常の構成で回し、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`TitleMode.cpp`・`TitleScreen.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブが無いとき、ボタンが「はじめから」「おわる」の 2 個だけで、方向キーとパッドで行き来できること。セーブがあるときは 3 個並ぶこと。
+- Notes: 採った判断と既知の限界。
+  - 保存値のキーが台帳に 1 つでも無い(または型が違う)セーブは、再開できないものとして扱う。台帳からキーを消す・型を変えると、それより前のセーブは「つづきから」に出なくなる。古いセーブを読み続けたいときは、セーブの形式の移行(`SaveMigration`)で保存値を直す。
+  - エンディングのキーの購読は InGame の間だけなので、タイトルでの新規開始の初期化と再開の読み込みによる値の変化では進まない(プレイ中の変化だけを見る)。
+  - アプリの終了では、状態機械が積まれたモードを上から順に Leave するので、ポーズ中に終わっても InGame の Leave で購読が外れる。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U15 流れの画面のボタンの ID を選択肢ごとの固定の値にする: 着地(直し 0 回)
+- Done: G15-GR119-GAME-FLOW の差し戻し（ボタンの ID）を直した。流れの 4 画面（Title・Pause・ConfirmQuit・Ending）のボタンの ID を、表示順ではなく選択肢ごとの固定の値（画面の先頭 + 選択肢の番号）にした。上下移動の行き先と初めのフォーカスも同じ ID で決める。「つづきから」の再開に失敗してボタンが一覧から外れた直後に、その ID に入った決定が残っていても、どのボタンにも当たらず捨てられ、タイトルに留まる。確かめは `cmake --build build --config Debug --target Game -- /m:1` が exit 0（5 つの画面のソースのコンパイルと Game のリンクを出力で確認）。試験・アプリの起動・撮影は回さない決まりなので回していない。
+- Notes: 人が見るときの見どころ（`--game-flow` で起動したタイトル画面）: 再開できるセーブがあるときは「はじめから・つづきから・ゲームを終了」の 3 つ、無いときは 2 つが並び、上下でフォーカスが隣へ移る。終了の確認の画面は「いいえ」に初めのフォーカスが載る。ポーズの画面は開発ビルドだけ 4 つ目に「ランチャーへ戻る」が出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。
