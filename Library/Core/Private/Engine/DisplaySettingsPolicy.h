@@ -139,12 +139,8 @@ namespace NorvesLib::Core::Engine::Detail
             return {{monitor.MonitorRect.GetWidth(), monitor.MonitorRect.GetHeight()}};
         }
 
-        constexpr ClientSize presets[] = {
-            {960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
-            {3200, 1800}, {3840, 2160}, {5120, 2880}, {7680, 4320}
-        };
         Container::VariableArray<ClientSize> candidates;
-        for (const ClientSize size : presets)
+        for (const ClientSize size : ResolutionPresets)
         {
             if (FitClientSizeToWorkArea(size, monitor.WorkRect, frameWidth, frameHeight) == size)
             {

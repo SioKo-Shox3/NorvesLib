@@ -56,6 +56,8 @@ namespace NorvesLib
                 Container::VariableArray<Engine::MonitorInfo> EnumerateMonitors() const override;
                 bool MoveToMonitor(const char* deviceName) override;
                 float GetDpiScale() const override;
+                Container::VariableArray<Engine::ClientSize> GetResolutionCandidates(
+                    Engine::WindowMode mode, const char* monitorDeviceName, Engine::ClientSize& current) const override;
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }

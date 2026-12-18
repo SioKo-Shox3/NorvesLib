@@ -54,6 +54,12 @@ namespace NorvesLib::Core::Engine
         constexpr bool operator==(const ClientSize&) const = default;
     };
 
+    /// ウィンドウ表示の解像度の候補に使う定型の寸法。幅・高さの昇順。
+    inline constexpr ClientSize ResolutionPresets[] = {
+        {960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
+        {3200, 1800}, {3840, 2160}, {5120, 2880}, {7680, 4320}
+    };
+
     struct MonitorInfo
     {
         DisplayRect MonitorRect;                           ///< モニター全体

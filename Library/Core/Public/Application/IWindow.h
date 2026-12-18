@@ -1,6 +1,8 @@
 ﻿#pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Engine/DisplaySettings.h"
@@ -133,6 +135,33 @@ public:
     virtual float GetDpiScale() const
     {
         return 1.0f;
+    }
+
+    /// GameThread から、表示方式とモニター（nullptr か空文字列なら主モニター）を指定したときの解像度の候補を、幅・高さの昇順で返す。
+    /// current には指定の寸法を渡す。戻ると、ウィンドウ表示では外枠を含めて作業領域に収めた補正後の寸法、ボーダレスではモニターの大きさになる。
+    /// 既定ではモニターの情報が無いので current を変えず、ウィンドウ表示では ResolutionPresets に current を加えた一覧、ボーダレスでは current だけを返す。
+    virtual Core::Container::VariableArray<Core::Engine::ClientSize> GetResolutionCandidates(
+        Core::Engine::WindowMode mode, const char* monitorDeviceName, Core::Engine::ClientSize& current) const
+    {
+        (void)monitorDeviceName;
+        if (mode == Core::Engine::WindowMode::Borderless)
+        {
+            return {current};
+        }
+
+        using Core::Engine::ClientSize;
+        using Core::Engine::ResolutionPresets;
+        Core::Container::VariableArray<ClientSize> candidates(std::begin(ResolutionPresets), std::end(ResolutionPresets));
+        const auto position = std::lower_bound(candidates.begin(), candidates.end(), current,
+            [](ClientSize a, ClientSize b)
+            {
+                return a.Width == b.Width ? a.Height < b.Height : a.Width < b.Width;
+            });
+        if (position == candidates.end() || *position != current)
+        {
+            candidates.insert(position, current);
+        }
+        return candidates;
     }
 
     /**

@@ -18,11 +18,6 @@ namespace Game::UI
 
     namespace
     {
-        constexpr ClientSize kResolutionChoices[] = {
-            {1280, 720},  {1280, 800},   {1366, 768},   {1600, 900},  {1920, 1080},
-            {1920, 1200}, {2560, 1440},  {2560, 1600},  {3440, 1440}, {3840, 2160},
-        };
-
         bool IsMainWindowMinimized()
         {
             const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
@@ -66,12 +61,6 @@ namespace Game::UI
                 }
             }
             return choices[0];
-        }
-
-        bool IsValidSize(ClientSize size)
-        {
-            return size.Width >= Engine::MinClientWidth && size.Width <= Engine::MaxClientWidth &&
-                   size.Height >= Engine::MinClientHeight && size.Height <= Engine::MaxClientHeight;
         }
     } // namespace
 
@@ -118,6 +107,7 @@ namespace Game::UI
         if (m_Pending.Mode != mode)
         {
             m_Pending.Mode = mode;
+            RebuildResolutions();
             MarkPending();
         }
     }
@@ -167,39 +157,32 @@ namespace Game::UI
         }
     }
 
-    void DisplaySettingsModel::RebuildResolutions()
+    void DisplaySettingsModel::RebuildResolutions(bool bKeepIfCurrentListed)
     {
-        m_Resolutions.clear();
-        const auto work = GetMonitor(GetMonitorIndex()).WorkRect;
-        for (const ClientSize size : kResolutionChoices)
+        ClientSize current{m_Pending.ClientWidth, m_Pending.ClientHeight};
+        Container::VariableArray<ClientSize> candidates;
+        const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
+        if (window)
         {
-            const bool bFits = m_Monitors.empty() || (size.Width <= work.GetWidth() && size.Height <= work.GetHeight());
-            if (IsValidSize(size) && bFits)
-            {
-                m_Resolutions.push_back(size);
-            }
+            candidates = window->GetResolutionCandidates(
+                m_Pending.Mode, m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : nullptr, current);
+        }
+        else
+        {
+            candidates.push_back(current);
         }
 
-        // モニターを替えた直後は作業領域を超えていても現在の寸法を残す。窓枠を含めた補正はエンジンが行う。
-        const ClientSize current{m_Pending.ClientWidth, m_Pending.ClientHeight};
-        if (IsValidSize(current) && std::find(m_Resolutions.begin(), m_Resolutions.end(), current) == m_Resolutions.end())
+        // 反映後も元の寸法に戻せるよう、補正後の寸法が候補にあれば一覧を残す。
+        if (!bKeepIfCurrentListed || std::find(m_Resolutions.begin(), m_Resolutions.end(), current) == m_Resolutions.end())
         {
-            m_Resolutions.push_back(current);
+            m_Resolutions.swap(candidates);
         }
-        std::sort(m_Resolutions.begin(), m_Resolutions.end(), [](ClientSize a, ClientSize b)
-        {
-            return a.Width == b.Width ? a.Height < b.Height : a.Width < b.Width;
-        });
+        m_CurrentResolution = current;
     }
 
     ClientSize DisplaySettingsModel::GetResolution() const
     {
-        if (IsBorderless() && !m_Monitors.empty())
-        {
-            const auto& rect = m_Monitors[GetMonitorIndex()].MonitorRect;
-            return {rect.GetWidth(), rect.GetHeight()};
-        }
-        return {m_Pending.ClientWidth, m_Pending.ClientHeight};
+        return m_CurrentResolution;
     }
 
     bool DisplaySettingsModel::CanChangeResolution() const
@@ -213,9 +196,9 @@ namespace Game::UI
         {
             return;
         }
-        const ClientSize next = CycleChoice(m_Resolutions, GetResolution(), direction);
-        m_Pending.ClientWidth = next.Width;
-        m_Pending.ClientHeight = next.Height;
+        m_CurrentResolution = CycleChoice(m_Resolutions, m_CurrentResolution, direction);
+        m_Pending.ClientWidth = m_CurrentResolution.Width;
+        m_Pending.ClientHeight = m_CurrentResolution.Height;
         MarkPending();
     }
 
@@ -289,7 +272,7 @@ namespace Game::UI
             NORVES_LOG_WARNING("DisplaySettingsModel", "表示の設定を窓に反映できませんでした。");
         }
         m_Pending = Engine::GEngine->GetDisplaySettings();
-        RebuildResolutions();
+        RebuildResolutions(true);
         // 窓への反映に失敗してもエンジンは要求した値を保持するため、その値は保存しない。
         if (bApplied)
         {

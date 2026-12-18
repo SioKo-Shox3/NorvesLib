@@ -1189,6 +1189,46 @@ namespace NorvesLib
                 return Engine::Detail::DpiToScale(m_hWnd ? GetDpiForWindow(m_hWnd) : GetDpiForSystem());
             }
 
+            Container::VariableArray<Engine::ClientSize> WindowsWindow::GetResolutionCandidates(
+                Engine::WindowMode mode, const char* monitorDeviceName, Engine::ClientSize& current) const
+            {
+                const auto monitors = EnumerateMonitors();
+                const int32_t index = Engine::Detail::ResolveMonitorIndex(monitors.data(), monitors.size(), monitorDeviceName);
+                if (index < 0)
+                {
+                    return IWindow::GetResolutionCandidates(mode, monitorDeviceName, current);
+                }
+
+                const auto& monitor = monitors[index];
+                if (mode == Engine::WindowMode::Borderless)
+                {
+                    current = {monitor.MonitorRect.GetWidth(), monitor.MonitorRect.GetHeight()};
+                    return Engine::Detail::BuildResolutionCandidates(mode, monitor, 0, 0, current);
+                }
+
+                // 選択先の DPI で通常表示の外枠を求める。取得できなければ幅・高さは 0 のまま使う。
+                int frameWidth = 0;
+                int frameHeight = 0;
+                if (m_hWnd && m_WindowMode == Engine::WindowMode::Windowed)
+                {
+                    GetFrameSize(monitor.Dpi, frameWidth, frameHeight);
+                }
+                else if (m_hWnd && m_WindowedStyle != 0)
+                {
+                    const DWORD style = m_WindowedStyle & ~(WS_MAXIMIZE | WS_MINIMIZE);
+                    AdjustWindowSize(style, m_WindowedExStyle, monitor.Dpi, frameWidth, frameHeight);
+                }
+                else
+                {
+                    AdjustWindowSize(WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW | WS_EX_WINDOWEDGE,
+                                     monitor.Dpi, frameWidth, frameHeight);
+                }
+
+                auto candidates = Engine::Detail::BuildResolutionCandidates(mode, monitor, frameWidth, frameHeight, current);
+                current = Engine::Detail::FitClientSizeToWorkArea(current, monitor.WorkRect, frameWidth, frameHeight);
+                return candidates;
+            }
+
             RECT WindowsWindow::BuildNormalPosition(const Engine::MonitorInfo& monitor, Engine::ClientSize size,
                                                     const RECT* normalHint, DWORD exStyle) const
             {

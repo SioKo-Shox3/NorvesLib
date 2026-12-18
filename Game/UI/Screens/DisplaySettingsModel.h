@@ -42,7 +42,7 @@ namespace Game::UI
         /// 正なら次、負なら前のモニターを選ぶ。両端は循環し、候補が 1 つ以下なら何もしない。
         void CycleMonitor(int direction);
 
-        /// ウィンドウ表示ではクライアント領域、ボーダレスでは選択中のモニターの大きさを返す。
+        /// ウィンドウ表示では窓枠を含めて作業領域に収めた補正後の寸法、ボーダレスでは選択中のモニターの大きさを返す。
         NorvesLib::Core::Engine::ClientSize GetResolution() const;
         /// ウィンドウ表示で解像度の候補が 2 つ以上あるか。
         bool CanChangeResolution() const;
@@ -66,13 +66,14 @@ namespace Game::UI
         void MarkSaved() { m_bDirty = false; }
 
     private:
-        void RebuildResolutions();
+        void RebuildResolutions(bool bKeepIfCurrentListed = false);
         void MarkPending();
         void UpdateStore();
 
         NorvesLib::Core::Engine::DisplaySettings m_Pending;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Engine::MonitorInfo> m_Monitors;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Engine::ClientSize> m_Resolutions;
+        NorvesLib::Core::Engine::ClientSize m_CurrentResolution;
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;
         float m_SecondsSinceChange = 0.0f;
         bool m_bPending = false;
