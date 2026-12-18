@@ -18390,3 +18390,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 起動の設定から報告の保存先・退避先の名前・窓の抑止を決める: 着地(直し 0 回)
 - U1 Thread に開始と命名のフックを足す: 着地(直し 1 回)
 - U2 Windows のクラッシュのハンドラを設置する関数を Platform に足す: 着地(直し 2 回)
+- U4 致命の窓に報告の保存先とフォルダを開く口を足す: 着地(直し 0 回)
