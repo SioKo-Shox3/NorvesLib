@@ -18395,3 +18395,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 クレジットの画面を作る: 着地(直し 1 回)
 - U5 設定の画面を作る: 着地(直し 0 回)
 - U7 手動のセーブの要求と完了の受け取り、選んだスロットのロードをまとめる: 着地(直し 0 回)
+- U10 ui-gallery のシーンの定義と起動引数の読み取りを足す: 着地(直し 0 回)
