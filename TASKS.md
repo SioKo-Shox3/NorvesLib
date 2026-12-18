@@ -11478,3 +11478,29 @@ TASK にした理由（判断の根拠）:
 - paths: Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Game/UI/Map/MapRuntime.h, Game/UI/Map/MapRuntime.cpp, Game/UI/Map/MapProgressSave.h, Game/UI/Map/MapProgressSave.cpp, TASKS.md, PROGRESS.md
 - from: G15-GR71-TRAVEL-WIRE
 - notes: 保存は計画の文書で求められている。`Docs/Plans/GameFeatureRequirements.md` の 7516 行（GR70 の要件「発見済み領域マスク（訪問で解放、保存対象）」）と 7574 行（設計 8「保存: DiscoveredGrid と、マーカーの発見済みフラグを GR76 の保存へ」）がそれに当たる。一方、作業の一覧ではどのタスクもこれを受け持っていない。G15-GR70-MAP-CORE は JSON との相互変換（`Game/UI/Map/MapProgressSave.cpp`）だけを作った。G15-GR70-MAP-SCREEN は発見（Reveal）を作るが、保存へのつなぎは done-when に無い。G15-GR71-TRAVEL-WIRE の done-when にも無い。統合ブランチでは `WriteMapProgress` と `ReadMapProgress` をどこからも呼んでいない。止まっている `task/G15-GR70-MAP-SCREEN` のブランチでも呼んでいない（そのブランチでは `MapRuntime` が `m_Grid` と `m_Markers` を持ち、`GameApplicationHandler` の `m_MapRuntime` として置かれる）。格子と印を持つ `MapRuntime` は G15-GR70-MAP-SCREEN が作るので、after にした。真似る形は `Game/Save/VegetationSaveBridge`（`CaptureDryness` と `ApplyDryness`）と、`GameApplicationHandler.cpp` の `ProvideSaveSnapshot` / `ApplyProgressSaveData` にある書き方。`ReadMapProgress` は、MapMask が空なら全部を未発見に戻す。格子の大きさや版が合わないときは失敗を返し、今の格子を変えない。
+
+## G15-GR69-TEXT-CHECK-P1: タイトルとポーズのメニューから、設定・セーブとロード・クレジットの画面を開けるようにする
+- status: todo
+- done-when: (1) `TitleScreen` に「ロード」「設定」「クレジット」の行を足す。文字は既にある `title.load`・`title.settings`・`title.credits` のキーを使う。選ぶと `SaveLoadScreen`（ロード）・`SettingsScreen`・`CreditsScreen` を画面の積みに載せる。戻るでタイトルに戻り、フォーカスは開いた行に戻る。(2) `PauseScreen` に「セーブ」「ロード」「設定」の行を足す。文字は既にある `pause.save`・`pause.load`・`pause.settings` を使い、同じ画面を積む。セーブの行は `SaveLoadScreen` の `bManualSaveAllowed` に合わせて出し分ける。(3) ポーズからロードに成功したら、プレイ中のモードを作り直し、読み込んだ進行データで再開する。作り直しには既存のリセットの道（`GameModeStateMachine` の `RequestReset`・`RequestChange` と、G8-GR76-RESET-LIFETIME の後始末）を使う。失敗したらポーズに留まり、`save.load_failed` を出す。(4) 足した行のボタンの ID は、G15-GR119-GAME-FLOW の約束どおり選択肢ごとの固定の値にし、`NavUp`・`NavDown` の巡回で全部の行に届くようにする。(5) Game が Debug でビルドできる（verify のコマンドが exit 0）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/UI/Screens/TitleScreen.h, Game/UI/Screens/TitleScreen.cpp, Game/UI/Screens/PauseScreen.h, Game/UI/Screens/PauseScreen.cpp, Game/GameModes/Flow, Game/GameModes/GameModeIds.h, Game/Session, Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Assets/Text/ja.strings.json, TASKS.md, PROGRESS.md
+- from: G15-GR69-TEXT-CHECK
+- notes: 計画の文書との対応は次のとおり。要件 `#### GR68` の (b) は「メニュー・設定・ポーズ・地図・セーブ・クレジットの画面」を求め、ロードマップ 2904 行は Game の側に Title・Pause・Settings・Save/Load・Credits を置く。今のコードで確かめた事実は 3 つある。`TitleScreen::EChoice` には NewGame・Continue・Quit しか無い。`PauseScreen::EChoice` には Resume・ReturnToTitle・Quit・ReturnToLauncher しか無い。3 つの画面を積むのは `Game/Scenes/UiGalleryMode` だけで、上の文字列のキーは `ja.strings.json` にあるのに Game のどこからも使われていない。地図の行（`pause.map`）は G15-GR70-MAP-SCREEN が結ぶので、この項目では扱わない。
+
+## G15-GR69-TEXT-CHECK-P2: 保存した言語（`UserSettings::Language`）を、Game の起動時に選び直す
+- status: todo
+- effort: high
+- done-when: (1) Game の起動で設定ファイルを読んだ後の処理を足す。`UserSettings::Language` が空でなく、今の言語と違えば、`StringTable::LoadLanguage` と `SetActiveLanguage` で選び直す。文字の atlas の焼き直しは、言語を変えたときの既存の通知（G15-GR69-ASYNC-ATLAS）で走らせる。(2) 読めないコードや対応していないコードなら、既定の言語のままにして警告を 1 行出す。(3) 決まった言語と出どころ（`saved` か `default`）を、ログに 1 行出す。(4) 設定ファイルが無いときと、ユーザーデータの保存先が無いときは、今と同じ動きにする。(5) Game が Debug でビルドできる（verify のコマンドが exit 0）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameApplicationHandler.cpp, Game/UI/Screens/SettingsModel.h, Game/UI/Screens/SettingsModel.cpp, TASKS.md, PROGRESS.md
+- from: G15-GR69-TEXT-CHECK
+- notes: ロードマップ 1786 行は「各項目の適用は GR72（音量）・GR03（キー割当）・GR69（言語）が購読して行う」と書く。G8-GR76-SETTINGS も、言語の適用を GR69 の側へ回している。音量は起動時に `ApplyUserVolumes`（`GameApplicationHandler.cpp` の設定の読み込みの後）で当てているが、言語を当てる処理はどこにも無い。`UiSystem::Initialize`（`UiSystem.cpp:71-78`）は、言語がまだ決まっていないときだけ `UiSystemInitDesc::DefaultLanguage`（既定 `"ja"`）を読む。言語を選び直す処理と UI の初期化のどちらが先に走るかは、実装で確かめる。対応している言語の一覧は `SettingsModel.cpp` の `kLanguages` を共用する。今は `ja` だけなので見た目は変わらないが、2 つ目の言語を足すと、選んだ言語が次の起動で戻ってしまう。
+
+## G15-GR68-GAME-SCREENS-P1: セーブの一覧で、今のゲームに適用できないセーブを「使用中（ロードできる）」と出さない
+- status: todo
+- effort: high
+- done-when: (1) `ReadSaveSlotSummaries`（`Game/UI/Screens/SaveSlotSummary.cpp`。`FromJson` の後の 107〜112 行あたり）に、ロードと同じ判定 `Session::CanApplyProgressSaveData`（`Game/Session/GameSession.cpp:26`）を入れる。ゲームの状態を保存する対象の一覧に無いキーを含むスロット、型の違う値を含むスロット、撃破状態を適用できないスロットは、`ESaveSlotState::Used` にしない（`Unreadable` か、既存の文字列表のキーを使う別の状態にする）。(2) 一覧でロードできると出るスロットと、選んで確定したときに `GameApplicationHandler::ConsumeSavePayload` が受け付けるスロットを一致させる。「つづきから」の判定（`GameSession::RefreshContinueAvailability`）とも一致させる。(3) Game が Debug でビルドできる（verify のコマンドが exit 0）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/UI/Screens/SaveSlotSummary.h, Game/UI/Screens/SaveSlotSummary.cpp, Game/UI/Screens/SaveLoadController.h, Game/UI/Screens/SaveLoadController.cpp, Game/UI/Screens/SaveLoadScreen.cpp, Assets/Text/ja.strings.json, TASKS.md, PROGRESS.md
+- from: G15-GR68-GAME-SCREENS
+- notes: 今のコードで確かめた不具合の流れは次のとおり。一覧は `FromJson` が通れば `Used` を返し、`SaveLoadScreen.cpp:275` がロードの行を有効にする。確定すると `SaveLoadController::Load` から `GameSession::BeginContinue` を経て `ConsumeSavePayload` へ進み、`CanApplyProgressSaveData`（`GameApplicationHandler.cpp:4850`）が適用を拒否する。その結果、画面には `save.load_failed` が出る。一覧の判定には `GEngine.GetGameStateStore()` が要るので、`SaveLoadController` から渡す。
