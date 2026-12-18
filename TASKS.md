@@ -9116,7 +9116,7 @@
 - notes: 受け入れ確認はロードマップ 2915 行（Alt+Tab・× ボタンの実機の確認を Docs に記録）と要件 `#### GR119` の手動の項目。実機の操作は自動にできないので、擬似の引数で同じ経路を通す確かめと、作者の確認の手順の記録に分けた。性能の計測ではないので `gpu: exclusive` は付けない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR70-MAP-SCREEN: 地図の全画面（霧・マーカー・ラベル・パンとズーム・目的地の選択）と HUD の小地図を作り、プレイヤーと敵を地図に載せる
-- status: doing
+- status: done
 - after: G15-GR70-MAP-CORE, G15-GR68-UI-INTERACT, G15-GR119-GAME-FLOW, G8-GR17-ENEMY-COMPONENT
 - gr: GR70
 - needs-gr: GR17
