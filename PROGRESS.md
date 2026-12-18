@@ -18613,3 +18613,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 段は z0 = 原寸から粗い順。長辺 2048 以下の段は作らず、常駐の縮小版 `Map.png` が最も粗い段の代わりをする。小地図(`MiniMapWidget`)は縮小版 1 枚のまま。
   - 実行時に地図のタイルを読むには、地図の cook の出力(`build/CookedMaps/<地域>`)がゲームの資産一覧に入っている必要がある(地図の画像・座標変換と同じ)。入っていなければ目録が見つからず縮小版だけで描く。
   - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
+## G15-GR70-MAP-PYRAMID 差し戻しの扱い（2026-12-18、run 20261218-092648・反復 2）
+- Notes(G15-GR70-MAP-PYRAMID): 反復 1 の差し戻しは verify の `python -m unittest discover -s Scripts/Map/tests -v` だけ（exit=1、`Start directory is not importable`）。`Scripts/Map/tests` は試験を消したコミット 3ea128daa で消えていて、試験を作らずには通らない。ビルドの行は exit=0、ctest の行は回していない。この行の扱いの判断を `blocked/G15-GR70-MAP-PYRAMID.md` に書いた（推奨: G13-GR21-NVNAV-COOK と同じくこの verify の行を項目から外して done にする）。実装は U1〜U5 で着地済み。
