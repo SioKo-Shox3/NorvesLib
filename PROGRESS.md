@@ -18596,3 +18596,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
 - U3 タイルの目録を読み、段と見えるタイルを選ぶ: 着地(直し 0 回)
 - U2 地図の cook にタイルと目録を足す: 着地(直し 0 回)
+- U4 地図のタイルの要求と保持の上限を管理する: 着地(直し 0 回)
