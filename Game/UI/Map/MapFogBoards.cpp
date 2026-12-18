@@ -23,6 +23,15 @@ namespace Game::UI::Map
                                      RoundPixel(bottomRight.X), RoundPixel(bottomRight.Y));
         }
 
+        // 下地と発見済みの板で同じ画素の UV がそろうよう、どちらも丸めた後の境界を WindowToUV で戻す。
+        MapUVRect WindowRectToUV(const MapProjection& projection, const MapWindow& window, const UiRect& rect)
+        {
+            const auto start = projection.WindowToUV({rect.X, rect.Y}, window);
+            const auto end = projection.WindowToUV({rect.Right(), rect.Bottom()}, window);
+            return {std::clamp(start.U, 0.0, 1.0), std::clamp(start.V, 0.0, 1.0),
+                    std::clamp(end.U, 0.0, 1.0), std::clamp(end.V, 0.0, 1.0)};
+        }
+
         NorvesLib::Math::Vector4 TextureRect(const MapUVRect& uv)
         {
             return {static_cast<float>(uv.MinU), static_cast<float>(uv.MinV),
@@ -36,11 +45,13 @@ namespace Game::UI::Map
                               Container::VariableArray<UiQuad>& out)
     {
         const auto viewport = projection.ViewportRect(window);
-        const UiRect mapRect = RoundedRect({viewport.X, viewport.Y},
-                                           {viewport.X + viewport.Width, viewport.Y + viewport.Height});
-        const auto uv = projection.VisibleUVRect(window);
-        const MapUVRect visible{std::clamp(uv.MinU, 0.0, 1.0), std::clamp(uv.MinV, 0.0, 1.0),
-                                std::clamp(uv.MaxU, 0.0, 1.0), std::clamp(uv.MaxV, 0.0, 1.0)};
+        constexpr double pixelTolerance = 1e-6;
+        const UiRect mapRect = UiRect::FromEdges(
+            static_cast<float>(std::ceil(viewport.X - pixelTolerance)),
+            static_cast<float>(std::ceil(viewport.Y - pixelTolerance)),
+            static_cast<float>(std::floor(viewport.X + viewport.Width + pixelTolerance)),
+            static_cast<float>(std::floor(viewport.Y + viewport.Height + pixelTolerance)));
+        const MapUVRect visible = WindowRectToUV(projection, window, mapRect);
         if (mapRect.IsEmpty() || visible.MinU >= visible.MaxU || visible.MinV >= visible.MaxV)
         {
             scratchRuns.clear();
@@ -92,11 +103,8 @@ namespace Game::UI::Map
                 continue;
             }
 
-            // 丸めて切り詰めた後の画素の境界から、地図上の対応する範囲を求め直す。
-            const auto start = projection.WindowToUV({rect.X, rect.Y}, window);
-            const auto end = projection.WindowToUV({rect.Right(), rect.Bottom()}, window);
             quad.RectPx = rect;
-            quad.UVRect = TextureRect({start.U, start.V, end.U, end.V});
+            quad.UVRect = TextureRect(WindowRectToUV(projection, window, rect));
             out.push_back(quad);
             ++count;
         }
