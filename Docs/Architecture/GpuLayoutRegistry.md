@@ -942,3 +942,31 @@ C++ は `Library/Core/Private/Rendering/PuddleSurfaceParams.h::PuddleSurfaceGpuP
 `WorldFieldPuddleParams` は `WorldFieldPass.h` と GLSL に対応し、合計 **4144 バイト**。0: `OriginXZ`（vec2）、8: `TexelSize`（float）、12: `SourceCount`（uint）、16: `TerrainMap`（vec4。最小 XZ と広さの逆数）、32: `TerrainEnabled`（uint）、36・40: 地形の最大 X・Z（float）、44: 予約（uint）、48: `Sources[64]`。源は 1 個 **64 バイト**で、0: `CenterRadii`（中心 XZ・半径 A/B）、16: `RotationFalloffLevel`（cos/sin・Falloff・Level）、32・48: 予約の vec4。C++ の源は `WorldFieldPuddleSource`、GLSL は `WorldFieldPuddleSourceGpu`。ワークグループは 8 × 8 × 1、dispatch は 32 × 32 × 1。
 
 `SamplePuddleFieldLayer` は `uv = (worldXZ - 原点XZ) * 範囲の逆数` で R を読み、無効時と [0, 1) の外では 0。縁から 2 m の幅で 0 へ減衰させる。水たまりの層は非地形のメッシュにも地形 PDL0 の写しを供給する。R8 の storage・sampled の対応と `bShaderStorageImageExtendedFormats` がすべてそろわなければ、この層は無効になる。
+
+## 17. トーンマップの UBO（ToneMappingParams）
+
+C++ は `Library/Core/Private/Rendering/ToneMappingPassGpuTypes.h::GPUToneMappingParams`、GLSL は `Assets/Shaders/tonemapping.frag` の `ToneMappingParams`。`set 0`・`binding 1`、`std140`、合計 **256 バイト**。`ToneMappingPass.cpp` が定数を書き込み、C++ の `static_assert` がサイズと各欄のオフセットを検査する。
+
+| オフセット | フィールド（C++・GLSL 共通） | C++ の型 | GLSL の型 | 意味 |
+|---|---|---|---|---|
+| 0・4・8 | `operatorType`・`bBypass`・`filmGrainSeed` | `uint32_t` | `uint` | 演算子、入力をそのまま出力する指定、グレインのシード |
+| 12・16・20・24 | `vignetteIntensity`・`vignetteRadius`・`vignetteSoftness`・`filmGrainStrength` | `float` | `float` | ビネットの強さ・半径・柔らかさ、グレインの強さ |
+| 28 | `gradingMode` | `uint32_t` | `uint` | グレーディングの方式 |
+| 32 | `colorFilter` | `float[4]` | `vec4` | フィルターの RGB と強さ |
+| 48・52・56・60 | `contrast`・`saturation`・`brightness`・`temperature` | `float` | `float` | コントラスト、彩度、明度、色温度 |
+| 64・68・72・76 | `contrastPivot`・`lookLutIntensity`・`_pad4`・`_pad5` | `float` | `float` | コントラストの支点、見た目の LUT の強さ、予約 2 欄 |
+| 80・84・88・92 | `gradeExposureScale`・`gradeContrast`・`gradeContrastPivot`・`gradeSaturation` | `float` | `float` | プロファイルの露出倍率、コントラストと支点、彩度 |
+| 96・112・128 | `gradeWhiteBalanceGain`・`gradeShadowTint`・`gradeHighlightTint` | `float[4]` | `vec4` | ホワイトバランス、暗部・明部の色倍率 |
+| 144・148・152 | `gradeShadowLiftFloor`・`gradeHighlightRolloffStart`・`gradeHighlightRolloffStrength` | `float` | `float` | 暗部の持ち上げ先、明部の圧縮開始点と強さ |
+| 156・160・164 | `gradeProtectedHueKeep`・`gradeProtectedHueCenterDeg`・`gradeProtectedHueHalfWidthDeg` | `float` | `float` | 色相の保護率、中心角と半幅（度） |
+| 168・172・176 | `lookLutWeightA`・`lookLutWeightB`・`ditherStrength` | `float` | `float` | 見た目の LUT 2 枚の重み、ディザの強さ |
+| 180 | `ditherSeed` | `uint32_t` | `uint` | ディザのシード |
+| 184・188 | `_pad6`・`_pad7` | `float` | `float` | 予約 |
+| 192・196 | `filmGrainScale`・`contrastGain` | `float` | `float` | グレインとコントラストに掛ける利用者の倍率（既定はともに 1） |
+| 200 | `colorVisionEnabled` | `float` | `float` | 色覚の補正が有効なら 1、無効なら 0（既定） |
+| 204 | `_pad9` | `float` | `float` | 予約（0） |
+| 208 | `colorVisionRow0` | `float[4]` | `vec4` | 出力 R の係数（既定は 1, 0, 0, 0） |
+| 224 | `colorVisionRow1` | `float[4]` | `vec4` | 出力 G の係数（既定は 0, 1, 0, 0） |
+| 240 | `colorVisionRow2` | `float[4]` | `vec4` | 出力 B の係数（既定は 0, 0, 1, 0） |
+
+各行の xyz は入力 RGB に掛ける係数で、w は 0。見た目の 3D LUT とグレーディングの処理を終えた表示用の線形 Rec.709 に補正行列を掛け、負の成分だけを 0 にする。その後にビネット、フィルムグレイン、ディザを適用する。モードが `None`、強さが 0、または `bBypass` が有効なら補正しない。トーンマップの後に描く UI とオーバーレイは補正の対象外となる。

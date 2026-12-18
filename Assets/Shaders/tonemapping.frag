@@ -48,8 +48,12 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float _pad7;                          // 末尾の詰め物（未使用）
     float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
     float contrastGain;                   // コントラストに掛ける利用者の倍率
-    float _pad8;                          // 末尾の詰め物（未使用）
+    float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
     float _pad9;                          // 末尾の詰め物（未使用）
+    // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
+    vec4 colorVisionRow0;
+    vec4 colorVisionRow1;
+    vec4 colorVisionRow2;
 } params;
 
 // ACES 2.0 SDR 100 nit Rec.709 のベイク3D LUT（display-linear。x=R, y=G, z=B）
@@ -508,6 +512,16 @@ void main()
         {
             result = ApplyLookLut(result, params.lookLutIntensity);
         }
+    }
+
+    // ========================================
+    // 色覚の補正（表示用の線形 Rec.709 に適用）
+    // ========================================
+    if (params.colorVisionEnabled != 0.0)
+    {
+        result = max(vec3(dot(params.colorVisionRow0.xyz, result),
+                          dot(params.colorVisionRow1.xyz, result),
+                          dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
     }
 
     // ========================================
