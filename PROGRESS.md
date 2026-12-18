@@ -18537,3 +18537,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 輪郭のタグの型を足し、描画の写しと DrawCommand へ運ぶ: 着地(直し 0 回)
 - U2 輪郭のパス(マスクの境を明度で足す)を作り、後処理の束へ入れる: 着地(直し 0 回)
 - U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
+- U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)

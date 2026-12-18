@@ -1,0 +1,491 @@
+﻿// 通常のメッシュとスキンメッシュのタグを、シーンの深度に合わせて R8 のマスクに書く。
+#include "Rendering/HighlightMaskPass.h"
+
+#include "Logging/LogMacros.h"
+#include "Rendering/AccessibilityRenderSettings.h"
+#include "Rendering/CameraViewConstants.h"
+#include "Rendering/DepthConvention.h"
+#include "Rendering/ProceduralMeshGenerator.h"
+#include "Rendering/RenderGraph/RenderGraphResourceNames.h"
+#include "Rendering/RenderResources.h"
+#include "Rendering/ShaderManager.h"
+#include "Rendering/SkinnedLodSelection.h"
+#include "Rendering/VertexAnimation.h"
+#include "Rendering/ViewRenderContext.h"
+#include "Resource/SkeletalDrawRange.h"
+#include "RHI/IBuffer.h"
+#include "RHI/ICommandList.h"
+#include "RHI/IDevice.h"
+#include "RHI/IFramebuffer.h"
+#include "RHI/IRenderPass.h"
+#include "RHI/ITexture.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace NorvesLib::Core::Rendering
+{
+    namespace
+    {
+        // 3 本のシェーダーの HighlightMaskData（std140）と同じ並び。
+        struct alignas(16) MaskUniform
+        {
+            float View[16] = {};
+            float Projection[16] = {};
+            float VertexAnimInstanceParams[4] = {};
+            float VertexAnimTime[4] = {};
+            float TagValue = 0.0f;
+            float Padding[3] = {};
+        };
+        static_assert(sizeof(MaskUniform) == 176);
+
+        RHI::DescriptorSetDesc MakeMaskLayout(bool bSkinned)
+        {
+            RHI::DescriptorSetDesc desc;
+            desc.bindings.push_back({0, RHI::ResourceBindType::ConstantBuffer,
+                                     RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel});
+            if (bSkinned)
+            {
+                desc.bindings.push_back({8, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
+                desc.bindings.push_back({9, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
+            }
+            else
+            {
+                desc.bindings.push_back({7, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
+            }
+            return desc;
+        }
+
+        bool IsMaskTarget(const DrawCommand& command)
+        {
+            const auto& draw = command.Draw;
+            return SanitizeHighlightTag(draw.Highlight) != HighlightTag::None &&
+                   (draw.PayloadKind == DrawPayloadKind::Mesh || draw.PayloadKind == DrawPayloadKind::Skinned);
+        }
+
+        struct MaskDraw
+        {
+            RHI::PipelinePtr Pipeline;
+            RHI::DescriptorSetPtr DescriptorSet;
+            RHI::BufferPtr VertexBuffer;
+            RHI::BufferPtr IndexBuffer;
+            uint32_t IndexCount = 0;
+            uint32_t IndexOffset = 0;
+            int32_t VertexOffset = 0;
+            uint32_t InstanceCount = 0; // 通常のメッシュは 1 以上。スキンメッシュは部位ごとに描く。
+            uint32_t FirstInstance = 0;
+            Container::VariableArray<SkinnedPartDraw> PartDraws;
+        };
+
+        void RecordMaskDraws(ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
+                             const RHI::FramebufferPtr& framebuffer, const Container::VariableArray<MaskDraw>& draws)
+        {
+            auto* commandList = context.CommandList;
+            commandList->BeginRenderPass(renderPass, framebuffer);
+            commandList->SetViewport(context.GetActiveLocalViewport());
+            commandList->SetScissor(context.GetActiveLocalScissor());
+            const RHI::IPipeline* currentPipeline = nullptr;
+            for (const auto& draw : draws)
+            {
+                if (draw.Pipeline.get() != currentPipeline)
+                {
+                    commandList->SetPipeline(draw.Pipeline);
+                    currentPipeline = draw.Pipeline.get();
+                }
+                commandList->SetDescriptorSet(draw.DescriptorSet, 0);
+                commandList->SetVertexBuffer(draw.VertexBuffer, 0, 0);
+                commandList->SetIndexBuffer(draw.IndexBuffer, 0, RHI::IndexType::Uint32);
+                if (draw.InstanceCount != 0)
+                {
+                    commandList->DrawIndexedInstanced(draw.IndexCount, draw.InstanceCount, draw.IndexOffset,
+                                                       draw.VertexOffset, draw.FirstInstance);
+                }
+                else if (draw.PartDraws.empty())
+                {
+                    commandList->DrawIndexed(draw.IndexCount, draw.IndexOffset, 0);
+                }
+                else
+                {
+                    for (const auto& part : draw.PartDraws)
+                    {
+                        if (part.IndexCount != 0)
+                        {
+                            commandList->DrawIndexed(part.IndexCount, part.FirstIndex, 0);
+                        }
+                    }
+                }
+            }
+            commandList->EndRenderPass();
+        }
+
+        bool PrepareMesh(const ViewRenderContext& context, const DrawParams& source,
+                         uint64_t instanceBytes, MaskDraw& draw)
+        {
+            const uint32_t count = std::max(1u, source.InstanceCount);
+            if (!context.Resources.Meshes || instanceBytes > UINT32_MAX ||
+                static_cast<uint64_t>(source.FirstInstance) + count > instanceBytes / sizeof(GPUSceneInstanceData))
+            {
+                return false;
+            }
+
+            const auto* mesh = context.Resources.Meshes->GetGPUData(source.MeshHandle);
+            if (!mesh || !mesh->VertexBuffer || !mesh->IndexBuffer)
+            {
+                return false;
+            }
+            draw.VertexBuffer = mesh->VertexBuffer;
+            draw.IndexBuffer = mesh->IndexBuffer;
+            draw.InstanceCount = count;
+            draw.FirstInstance = source.FirstInstance;
+            // 範囲の指定が無いときは SceneRenderer と同じく先頭から全体を描く。
+            draw.IndexCount = source.IndexCount ? source.IndexCount : mesh->IndexCount;
+            draw.IndexOffset = source.IndexCount ? source.IndexOffset : 0;
+            draw.VertexOffset = source.IndexCount ? static_cast<int32_t>(source.VertexOffset) : 0;
+            return draw.IndexCount != 0;
+        }
+
+        bool PrepareSkinned(ViewRenderContext& context, const DrawCommand& source,
+                            const SkinnedLodView& lodView, const SkinnedViewFrustum& frustum,
+                            DrawCommand& command, MaskDraw& draw)
+        {
+            if (!context.SkinnedMeshes || !context.SnapshotSkinnedMeshFrameLeases ||
+                source.Draw.bInstanced || source.Draw.InstanceCount != 1 ||
+                !IsSkinnedDrawInView(source, frustum, context.bVertexAnimationTestDisplacement) ||
+                source.Skinned.FrameLeaseIndex >= context.SnapshotSkinnedMeshFrameLeases->size())
+            {
+                return false;
+            }
+            const auto& lease = (*context.SnapshotSkinnedMeshFrameLeases)[source.Skinned.FrameLeaseIndex];
+            if (!lease || !lease->IsValid() ||
+                (lease->ComponentId != 0 && lease->ComponentId != source.Draw.SourceMeshComponentId))
+            {
+                return false;
+            }
+
+            command = source;
+            auto& skinned = command.Skinned;
+            skinned.PassKind = SkinnedMeshPassKind::Overlay;
+            skinned.FrameLease = lease;
+            if (!context.SkinnedMeshes->PrepareDraw(lease, source.Skinned.BonePalette, source.Draw.WorldMatrix,
+                                                     skinned.Prepared))
+            {
+                return false;
+            }
+            const auto& prepared = skinned.Prepared;
+            const auto& asset = lease->AssetLease;
+            Skeletal::SkeletalDrawRange range;
+            if (!prepared.IsValid() || prepared.PaletteBuffer->GetSize() > UINT32_MAX ||
+                prepared.VertexBuffer->GetSize() > UINT32_MAX ||
+                prepared.MeshHandle != asset->GetHandle() || prepared.IndexCount != asset->GetIndices().size() ||
+                !Skeletal::ResolveSkeletalDrawRange({asset->GetSubMeshes().data(), asset->GetSubMeshes().size()},
+                                                    asset->GetIndices().size(), source.Draw.SubMeshIndex,
+                                                    source.Draw.MaterialIndex, source.Draw.IndexOffset,
+                                                    source.Draw.IndexCount, source.Draw.VertexOffset,
+                                                    false, source.Draw.bCastShadow, range))
+            {
+                return false;
+            }
+            // LOD 表がある場合は、選択した部位の範囲だけを描く。
+            if (context.SkinnedMeshes->ResolvePartDraws(lease, command, lodView, 0.0f, skinned.PartDraws) &&
+                skinned.PartDraws.empty())
+            {
+                return false;
+            }
+            draw.VertexBuffer = prepared.VertexBuffer;
+            draw.IndexBuffer = prepared.IndexBuffer;
+            draw.IndexCount = range.IndexCount;
+            draw.IndexOffset = range.IndexOffset;
+            draw.PartDraws = std::move(skinned.PartDraws);
+            return true;
+        }
+    }
+
+    bool HighlightMaskPass::Initialize(ViewRenderContext& context)
+    {
+        // シェーダーと記述子は実際にタグを描くときに用意する。
+        m_bInitialized = context.Device && context.ShaderMgr;
+        return m_bInitialized;
+    }
+
+    void HighlightMaskPass::Shutdown()
+    {
+        m_Mask = {};
+        m_Depth = {};
+        m_Mesh.Uniforms.Shutdown();
+        m_Skinned.Uniforms.Shutdown();
+        m_Mesh = {};
+        m_Skinned = {};
+        m_FragmentShader.reset();
+        m_Framebuffer.reset();
+        m_RenderPass.reset();
+        m_bInitialized = false;
+    }
+
+    void HighlightMaskPass::Declare(RenderGraphBuilder& builder)
+    {
+        // 有効なマスクのハンドルが、このフレームで宣言した印になる。
+        m_Mask = {};
+        m_Depth = {};
+        const ViewRenderContext* context = builder.GetContext();
+        if (!m_bEnabled || !context || !context->SnapshotScene)
+        {
+            return;
+        }
+        const auto outline = SanitizeAccessibilityRenderSettings(context->SnapshotScene->Accessibility).Outline;
+        if (outline.Mode == AccessibilityOutlineMode::Off || outline.Strength <= 0.0f)
+        {
+            return;
+        }
+
+        const uint32_t width = context->GetActiveRenderWidth();
+        const uint32_t height = context->GetActiveRenderHeight();
+        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, m_Depth))
+        {
+            return;
+        }
+        const auto commands = context->GetActiveOpaqueCommands();
+        if (std::none_of(commands.begin(), commands.end(), IsMaskTarget))
+        {
+            return;
+        }
+
+        if (!builder.TryUseAttachment(RenderGraphResourceNames::SceneDepth, m_Depth,
+                                      RGAttachmentKind::DepthStencil, RGAttachmentMutability::ReadOnly,
+                                      RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
+                                      RHI::ResourceState::DepthRead, RHI::ResourceState::DepthRead))
+        {
+            return;
+        }
+        m_bOccludedVisible = outline.bOccludedVisible;
+        m_Mask = builder.WriteTextureAttachment(
+            RenderGraphResourceNames::HighlightMask,
+            RGTextureDesc::RenderTarget(width, height, RHI::Format::R8_UNORM, "Highlight.Mask"),
+            RGAttachmentKind::Color, RHI::AttachmentLoadOp::Clear, RHI::AttachmentStoreOp::Store,
+            RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
+        builder.PreserveInsertionOrder();
+    }
+
+    bool HighlightMaskPass::PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device)
+    {
+        const auto mask = resources.GetTexture(m_Mask);
+        const auto depth = resources.GetTexture(m_Depth);
+        if (!mask || !depth || !mask->GetWidth() || !mask->GetHeight() ||
+            mask->GetWidth() != depth->GetWidth() || mask->GetHeight() != depth->GetHeight())
+        {
+            return false;
+        }
+
+        if (!m_RenderPass || m_RenderPass->GetColorAttachmentFormat(0) != mask->GetFormat() ||
+            m_RenderPass->GetDepthStencilFormat() != depth->GetFormat())
+        {
+            m_Mesh.VisibleOnly.reset();
+            m_Mesh.IncludeOccluded.reset();
+            m_Skinned.VisibleOnly.reset();
+            m_Skinned.IncludeOccluded.reset();
+            m_Framebuffer.reset();
+
+            RHI::RenderPassDesc desc;
+            RHI::AttachmentDesc color;
+            color.format = mask->GetFormat();
+            color.clearColor[0] = 0.0f;
+            color.loadOp = RHI::AttachmentLoadOp::Clear;
+            color.storeOp = RHI::AttachmentStoreOp::Store;
+            color.initialState = RHI::ResourceState::RenderTarget;
+            color.finalState = RHI::ResourceState::ShaderResource;
+            desc.colorAttachments.push_back(color);
+            desc.hasDepthStencil = true;
+            auto& depthAttachment = desc.depthStencilAttachment;
+            depthAttachment.format = depth->GetFormat();
+            depthAttachment.isDepthStencil = true;
+            depthAttachment.clear = false;
+            depthAttachment.loadOp = RHI::AttachmentLoadOp::Load;
+            depthAttachment.storeOp = RHI::AttachmentStoreOp::Store;
+            depthAttachment.initialState = RHI::ResourceState::DepthRead;
+            depthAttachment.finalState = RHI::ResourceState::DepthRead;
+            m_RenderPass = device.CreateRenderPass(desc);
+            if (!m_RenderPass)
+            {
+                return false;
+            }
+        }
+
+        if (!m_Framebuffer || m_Framebuffer->GetColorAttachment(0).get() != mask.get() ||
+            m_Framebuffer->GetDepthStencilAttachment().get() != depth.get() ||
+            m_Framebuffer->GetWidth() != mask->GetWidth() || m_Framebuffer->GetHeight() != mask->GetHeight())
+        {
+            RHI::FramebufferDesc desc;
+            desc.renderPass = m_RenderPass;
+            desc.colorTargets.push_back(mask);
+            desc.depthStencilTarget = depth;
+            desc.width = mask->GetWidth();
+            desc.height = mask->GetHeight();
+            m_Framebuffer = device.CreateFramebuffer(desc);
+        }
+        return m_Framebuffer != nullptr;
+    }
+
+    RHI::PipelinePtr HighlightMaskPass::GetPipeline(ViewRenderContext& context, bool bSkinned)
+    {
+        auto& program = bSkinned ? m_Skinned : m_Mesh;
+        auto& pipeline = m_bOccludedVisible ? program.IncludeOccluded : program.VisibleOnly;
+        if (pipeline)
+        {
+            return pipeline;
+        }
+
+        if (!program.VertexShader)
+        {
+            const char* name = bSkinned ? "highlight_mask_skinned.vert" : "highlight_mask.vert";
+            program.VertexShader = context.ShaderMgr->LoadShader(name, RHI::ShaderStage::Vertex);
+        }
+        if (!m_FragmentShader)
+        {
+            m_FragmentShader = context.ShaderMgr->LoadShader("highlight_mask.frag", RHI::ShaderStage::Pixel);
+        }
+        const auto layout = MakeMaskLayout(bSkinned);
+        if (!program.VertexShader || !m_FragmentShader ||
+            (!program.Uniforms.IsInitialized() && !program.Uniforms.Initialize(context.Device, sizeof(MaskUniform), layout)))
+        {
+            return {};
+        }
+
+        RHI::GraphicsPipelineDesc desc;
+        desc.vertexShader = program.VertexShader;
+        desc.pixelShader = m_FragmentShader;
+        desc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
+        const uint32_t stride = bSkinned ? sizeof(SkinnedMeshVertex) : sizeof(Mesh3DVertex);
+        desc.vertexBindings.push_back({0, stride, RHI::VertexInputRate::Vertex});
+        desc.vertexAttributes.push_back({0, 0, RHI::Format::R32G32B32_FLOAT, 0});
+        if (bSkinned)
+        {
+            desc.vertexAttributes.push_back({1, 0, RHI::Format::R32G32B32_FLOAT, 3 * sizeof(float)});
+        }
+
+        // ジッタや頂点計算の差で自分の面に隠れないよう、深度を手前へ寄せる。
+        const auto mode = DepthConvention::GetMode();
+        const float towardCamera = DepthConvention::IsReversed(mode) ? 1.0f : -1.0f;
+        desc.rasterState.cullMode = RHI::CullMode::None;
+        desc.rasterState.depthBiasEnable = !m_bOccludedVisible;
+        desc.rasterState.depthBiasConstantFactor = towardCamera * 4.0f;
+        desc.rasterState.depthBiasSlopeFactor = towardCamera * 0.125f;
+        desc.depthStencilState.depthTestEnable = !m_bOccludedVisible;
+        desc.depthStencilState.depthWriteEnable = false;
+        desc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual(mode);
+        desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+        desc.renderPass = m_RenderPass;
+        desc.descriptorSetLayouts.push_back(layout);
+        pipeline = context.Device->CreateGraphicsPipeline(desc);
+        return pipeline;
+    }
+
+    void HighlightMaskPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
+    {
+        if (!m_Mask.IsValid())
+        {
+            return;
+        }
+        if (!context.CommandList || !context.Device || !PrepareTargets(resources, *context.Device))
+        {
+            NORVES_LOG_ERROR("HighlightMaskPass", "輪郭のマスクの描画先を用意できませんでした");
+            return;
+        }
+
+        Container::VariableArray<MaskDraw> draws;
+        const CameraProxy* activeCamera = context.GetActiveCamera();
+        if (activeCamera && context.ShaderMgr)
+        {
+            CameraProxy camera = *activeCamera;
+            camera.ProjectionJitterNdcX = 0.0f;
+            camera.ProjectionJitterNdcY = 0.0f;
+            const auto constants = CameraViewConstants::BuildForDevice(camera, context.GetActiveAspectRatio(), context.Device);
+            const auto lodView = MakeSkinnedLodView(constants, context.GetActiveRenderHeight());
+            SkinnedViewFrustum frustum;
+            if (context.SnapshotScene && context.SnapshotScene->bSkinnedViewCulling)
+            {
+                frustum = MakeSkinnedViewFrustum(constants.ViewProjectionMatrix);
+            }
+            MaskUniform frame;
+            constants.CopyShaderView(frame.View);
+            constants.CopyShaderProjection(frame.Projection);
+            MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
+                                             frame.VertexAnimTime);
+
+            // 通常のメッシュは同じタグの全描画で定数とインスタンスの表を共有する。
+            Container::FixedArray<RHI::DescriptorSetPtr, HighlightTagCount> meshSets{};
+            const uint64_t instanceBytes = context.InstanceDataBuffer ? context.InstanceDataBuffer->GetSize() : 0;
+            DrawCommand skinnedCommand;
+            for (const auto& source : context.GetActiveOpaqueCommands())
+            {
+                if (!IsMaskTarget(source))
+                {
+                    continue;
+                }
+                const bool bSkinned = source.Draw.PayloadKind == DrawPayloadKind::Skinned;
+                MaskDraw draw;
+                if (bSkinned)
+                {
+                    if (!PrepareSkinned(context, source, lodView, frustum, skinnedCommand, draw))
+                    {
+                        continue;
+                    }
+                }
+                else if (!PrepareMesh(context, source.Draw, instanceBytes, draw))
+                {
+                    continue;
+                }
+
+                draw.Pipeline = GetPipeline(context, bSkinned);
+                if (!draw.Pipeline)
+                {
+                    NORVES_LOG_WARNING("HighlightMaskPass", "輪郭のパイプラインを作れないため残りの描画を飛ばします");
+                    break;
+                }
+                const auto tag = static_cast<uint32_t>(source.Draw.Highlight);
+                if (!bSkinned && meshSets[tag])
+                {
+                    draw.DescriptorSet = meshSets[tag];
+                }
+                else
+                {
+                    auto& program = bSkinned ? m_Skinned : m_Mesh;
+                    const auto allocation = program.Uniforms.Allocate(context.FrameResources);
+                    if (!allocation.IsValid())
+                    {
+                        NORVES_LOG_WARNING("HighlightMaskPass", "定数を確保できないため残りの描画を飛ばします");
+                        break;
+                    }
+                    MaskUniform uniform = frame;
+                    uniform.TagValue = static_cast<float>(tag) / 255.0f;
+                    draw.DescriptorSet = allocation.DescriptorSet;
+                    if (bSkinned)
+                    {
+                        const auto& prepared = skinnedCommand.Skinned.Prepared;
+                        std::memcpy(uniform.VertexAnimInstanceParams, source.Draw.ShadingParams,
+                                    sizeof(uniform.VertexAnimInstanceParams));
+                        draw.DescriptorSet->BindStorageBuffer(8, prepared.PaletteBuffer, 0,
+                                                              static_cast<uint32_t>(prepared.PaletteBuffer->GetSize()));
+                        draw.DescriptorSet->BindStorageBuffer(9, prepared.VertexBuffer, 0,
+                                                              static_cast<uint32_t>(prepared.VertexBuffer->GetSize()));
+                    }
+                    else
+                    {
+                        draw.DescriptorSet->BindStorageBuffer(7, context.InstanceDataBuffer, 0,
+                                                              static_cast<uint32_t>(instanceBytes));
+                        meshSets[tag] = draw.DescriptorSet;
+                    }
+                    allocation.Write(&uniform, sizeof(uniform));
+                    draw.DescriptorSet->Update();
+                }
+                if (bSkinned && !context.SkinnedMeshes->MarkLastUse(skinnedCommand.Skinned.Prepared,
+                                                                    skinnedCommand.Skinned.FrameLease))
+                {
+                    continue;
+                }
+                draws.push_back(std::move(draw));
+            }
+        }
+
+        // 準備の結果が 0 件でも必ず 0 で消し、輪郭のパスに読み取り可能な画像を渡す。
+        RecordMaskDraws(context, m_RenderPass, m_Framebuffer, draws);
+    }
+}

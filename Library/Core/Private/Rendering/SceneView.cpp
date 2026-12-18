@@ -35,6 +35,7 @@
 #include "Rendering/ForwardPass.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/ToneMappingPass.h"
+#include "Rendering/HighlightMaskPass.h"
 #include "Rendering/HighlightOutlinePass.h"
 #include "Rendering/VignettePass.h"
 #include "Rendering/DebugDrawPass.h"
@@ -1738,6 +1739,8 @@ namespace NorvesLib::Core::Rendering
         AddPass(Container::MakeUnique<DepthOfFieldPass>());
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
+        // 重要な物の輪郭のマスク(深度が出そろった後。設定が Off かタグの付いた物が無ければ何もしない)
+        AddPass(Container::MakeUnique<HighlightMaskPass>());
 
         // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
         //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox
