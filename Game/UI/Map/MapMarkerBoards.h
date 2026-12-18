@@ -33,7 +33,8 @@ namespace Game::UI::Map
                                                              Container::AnsiStringView iconName);
     // カテゴリの既定の線形色を返す。未知のカテゴリは白。
     NorvesLib::Math::Vector4 GetMapMarkerColor(const Container::String& category);
-    // 世界の向き（度）を、画面の右を 0、反時計回りを正とする角度（ラジアン）に直す。
+    // 世界の向きは 0 度が +Z、90 度が +X。
+    // 画面の右を 0、反時計回りを正とする角度（ラジアン）に直す。
     float WorldYawToScreenRadians(const MapProjection& projection, const MapWindow& window,
                                   double worldX, double worldZ, double yawDegrees);
     // 中心と角度からプレイヤーの矢印の板を作る。矢印の領域がなければ false を返す。
@@ -41,6 +42,7 @@ namespace Game::UI::Map
                              float sizePx, float screenRadians, const NorvesLib::Math::Vector4& colorLinear,
                              NorvesLib::Core::UI::UiQuad& out);
     // 表示域内の可視マーカーの板を入力順に out の末尾へ足し、追加枚数を返す。
+    // 回転した矢印は外接円が表示域に収まるときだけ出す。
     // focusedIndex は markers の添字。フォーカスがなければ -1。
     uint32_t BuildMapMarkerQuads(const MapProjection& projection, const MapWindow& window,
                                  const NorvesLib::Core::UI::UiAtlas& atlas,

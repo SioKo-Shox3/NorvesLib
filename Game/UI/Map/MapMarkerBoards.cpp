@@ -39,6 +39,17 @@ namespace Game::UI::Map
             return projection.IsInsideViewport(center, window);
         }
 
+        bool PlayerArrowFitsViewport(const UiQuad& arrow, const MapPixelRect& viewport)
+        {
+            // 左上をピクセル単位に丸めた後の板から、実際の回転中心を求める。
+            const auto& rect = arrow.RectPx;
+            const double centerX = rect.X + rect.Width * 0.5;
+            const double centerY = rect.Y + rect.Height * 0.5;
+            const double radius = rect.Width * std::sqrt(2.0) * 0.5;
+            return centerX - radius >= viewport.X && centerX + radius <= viewport.X + viewport.Width &&
+                   centerY - radius >= viewport.Y && centerY + radius <= viewport.Y + viewport.Height;
+        }
+
         float ApproximateDiameterPx(const MapProjection& projection, const MapWindow& window,
                                     const MapMarkerView& marker, const MapWindowPoint& center)
         {
@@ -104,7 +115,7 @@ namespace Game::UI::Map
         constexpr double RadiansPerDegree = 3.14159265358979323846 / 180.0;
         const double yaw = yawDegrees * RadiansPerDegree;
         const auto p0 = projection.WorldToWindow(worldX, worldZ, window);
-        const auto p1 = projection.WorldToWindow(worldX - std::sin(yaw), worldZ - std::cos(yaw), window);
+        const auto p1 = projection.WorldToWindow(worldX + std::sin(yaw), worldZ + std::cos(yaw), window);
         if (p0.X == p1.X && p0.Y == p1.Y) return 0.0f;
         return static_cast<float>(std::atan2(-(p1.Y - p0.Y), p1.X - p0.X));
     }
@@ -148,6 +159,7 @@ namespace Game::UI::Map
                                                             marker.YawDegrees);
                 if (!MakePlayerArrowQuad(atlas, static_cast<float>(center.X), static_cast<float>(center.Y),
                                          style.PlayerIconSizePx * scale, angle, color, quad)) continue;
+                if (!PlayerArrowFitsViewport(quad, projection.ViewportRect(window))) continue;
             }
             else
             {
