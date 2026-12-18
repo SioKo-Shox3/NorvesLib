@@ -18496,3 +18496,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: `--accessibility` を付けたときは保存の変更に追従しない。その間に設定の画面で変えた値は保存されるが、画面の UI の倍率のほかはその起動では効かない。
   - 要起票: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を案内の表示に効かせ、設定の画面に行を出す。どのタスクにも無い。
   - 要起票: 追従カメラを作る側（今後の GameMode）が、作った時点で利用者の倍率を受け取る口（`Game::Settings` から今の値を引けるようにする等）。
+- U10 動きぼけの倍率をシャッター角の上限の前に掛ける: 着地(直し 0 回)

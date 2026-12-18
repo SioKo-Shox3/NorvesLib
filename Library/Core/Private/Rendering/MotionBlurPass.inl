@@ -136,12 +136,31 @@ namespace NorvesLib::Core::Rendering
             return (pixels + MotionBlurTileSize - 1u) / MotionBlurTileSize;
         }
 
+        // シャッター角を使う場合は角度に倍率を掛けてから上限を適用する。
+        // シャッター時間を明示した場合は従来の割合に倍率を掛ける。
         float ComputeScaledShutterFraction(const ViewRenderContext& context, const MotionBlurSettings& settings)
         {
             const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
                 context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
-            return ComputeMotionBlurShutterFraction(settings, context.GetActiveCamera(), context.SnapshotDeltaTime) *
-                   accessibility.MotionBlurScale;
+            const float scale = accessibility.MotionBlurScale;
+            if (std::isfinite(settings.ShutterDuration) && settings.ShutterDuration > 0.0f)
+            {
+                return ComputeMotionBlurShutterFraction(settings) * scale;
+            }
+
+            const CameraProxy* camera = context.GetActiveCamera();
+            if (!camera)
+            {
+                return ComputeMotionBlurShutterFraction(settings, nullptr, context.SnapshotDeltaTime);
+            }
+
+            CameraProxy copy = *camera;
+            float& angle = copy.Cinematic.Shutter.ShutterAngleDegrees;
+            if (std::isfinite(angle) && angle > 0.0f)
+            {
+                angle *= scale;
+            }
+            return ComputeMotionBlurShutterFraction(settings, &copy, context.SnapshotDeltaTime);
         }
 
         // 動きぼけを掛けられるカメラと表示か（前のカメラが無い、検証表示中、シャッター0では働かない）。
