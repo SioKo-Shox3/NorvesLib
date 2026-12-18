@@ -18387,3 +18387,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
 
 - G19-GR112-CRASH-WRITER 要起票: `CrashBreadcrumbs.cpp:247–252, 277–299` で同じスレッドIDに対して、Aが `AAAA` の先頭2文字を書いたところで停止し、Bが `BBBB` を登録してからAが残りを書き終えると、`FindCrashThreadName` がどちらも登録していない `BBAA` を返します。
+
+- U1 転送用のモード ID の上書きを生成関数の中身で見分け、登録し直して、届かなくなった要求を Aborted で閉じる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 1、完了)
+- Done: Cinematic が登録した転送用のモード ID が、後から別の生成関数で `Register` に上書きされたことを見分けるようにした。`GameModeRegistry` には、登録中の生成関数を返す照会 `FindCreator` だけを足した(`Register`・`Create`・`Contains` は変えていない)。転送の生成関数を名前付きの関数オブジェクト `ScriptPushCreator` にして持ち主と登録ごとの番号を持たせ、`std::function::target` で型・持ち主・番号・登録簿・元の ID が記録と一致するかを照合する。`PlayCutscene`(枠を確保する前)と `CinematicModule::Tick` で一致しない記録を見つけたら、次の 3 つをする。(1) その転送用 ID へ Push して開始待ちのままの要求を Aborted で閉じる。(2) 上書きした側の登録には触らず、今の番号付けの規則で空いている別の名前へ転送の生成関数を登録し直し、記録を更新する。(3) 警告 `CUTSCENE_SCRIPT stage=push_mode_overwritten` を 1 行出す。転送の生成関数は、既に閉じた要求(世代が変わった要求を含む)にはモードを作らない。上書きした生成関数が nullptr を返すか別のモードを返すかに関係なく、同じに扱う。`GameModeStateMachine` は変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` と `CinematicModule.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験は作らず、回していない。
+- コードを読んで追った結果: (a) 上書きの後に毎フレーム 1 件ずつ要求したとき: 次の `PlayCutscene` で上書きを見つけ、新しい名前の転送の生成関数へ Push する。元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr ならその要求を Aborted で閉じる。(b) 上書きした時点で、古い ID への Push が待ち行列に残っていたとき: 見つけた時点でその要求を Aborted で閉じる。後で上書きした側の包みから転送の生成関数が呼ばれても、閉じた要求にはモードを作らない。(c) 新しい名前もまた上書きされたとき: そのたびに同じ処理をするので、開始待ちで残るのは上書きの間に積んだ分だけになり、毎フレーム要求しても 65 件目で `request_full` にならない。(d) スクリプトの要求が止まった後: `Tick` が毎フレーム照合するので、上書きされた ID へ積んだ要求は次の Tick で閉じる。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界: 上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える(上書きした側の登録を消さない決まりのため)。古い ID への Push 自体は待ち行列に残るので、上書きした側の生成関数がそのとき別のモードを作ることはある(Cinematic の再生の枠は閉じている)。起動・撮影の確かめは回さない決まり。人が見るときは、スクリプトで `PlayCutscene` を 1 回呼んだ後に、`CutsceneMode.ScriptCutscenePush` を nullptr を返す生成関数で `Register` し直し、続けて毎フレーム `PlayCutscene` を呼ぶ。警告 `push_mode_overwritten` が 1 回出て、65 件目以降も `request_full` が出ないことを見る。
+- U2 転送の生成関数を複製したら登録番号を無効にし、複製を登録し直しても上書きとして見つける: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 2、完了)
+- Done: 評価者の差し戻しを直した。転送の生成関数の登録番号を、複製すると 0 になり移動では引き継ぐ型(`ScriptPushToken`)に包んだ。登録簿から `FindCreator` で複製した生成関数を、一時的な上書きの後に `Register` で戻しても、番号が 0 なので照合で上書きと見なされる。その ID に積んだ開始待ちの要求は Aborted で閉じ、転送の生成関数は空いている別の名前へ登録し直す。通常の登録(`std::function` への格納と `m_Creators[id] = std::move(creator)`)は移動だけなので、番号は保たれる。登録簿は `std::unordered_map` を継いだノード型なので、再ハッシュで生成関数が複製されることはない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界は反復 1 と同じ(上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える)。複製して戻すたびに上書きとして扱うので、その都度 ID が 1 つ増える。
