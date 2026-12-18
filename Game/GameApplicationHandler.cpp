@@ -164,6 +164,7 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         // --sun-shadow-auto-disable-lux=<lux>: 太陽の地表照度が指定値を下回ると太陽の影を省く（0 は省かない）。
         constexpr const TCHAR *kSunShadowAutoDisableLuxOption = TEXT("--sun-shadow-auto-disable-lux=");
+        constexpr const TCHAR *kForceInputDeviceOption = TEXT("--force-input-device=");
 #endif
         // --sky-occluder-demo: Rendering3DTest に空の遮蔽物を配置する。
         constexpr const TCHAR *kSkyOccluderDemoOption = TEXT("--sky-occluder-demo");
@@ -1690,6 +1691,26 @@ namespace Game
             }
 
 #if NORVES_BUILD_DEVELOPMENT
+            String inputDeviceValue;
+            if (TryStripPrefix(args[i], kForceInputDeviceOption, inputDeviceValue))
+            {
+                using NorvesLib::Core::Input::EInputDeviceKind;
+                if (inputDeviceValue == String(TEXT("keyboard")))
+                {
+                    m_UiHost.SetForcedInputDevice(EInputDeviceKind::KeyboardMouse);
+                }
+                else if (inputDeviceValue == String(TEXT("gamepad")))
+                {
+                    m_UiHost.SetForcedInputDevice(EInputDeviceKind::Gamepad);
+                }
+                else
+                {
+                    LOG_ERROR("--force-input-device には keyboard または gamepad を指定してください");
+                    return false;
+                }
+                continue;
+            }
+
             String shutterAngleValue;
             if (TryStripPrefix(args[i], kCameraShutterAngleOption, shutterAngleValue))
             {
@@ -4903,7 +4924,7 @@ namespace Game
 
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
-            m_UiHost.Attach(*engine);
+            m_UiHost.Attach(*engine, m_InputSettings);
             engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
         }
 

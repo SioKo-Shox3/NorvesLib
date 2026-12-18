@@ -3,6 +3,8 @@
 
 namespace NorvesLib::Core::UI
 {
+    class UiSystem;
+
     class IUiHost
     {
     public:
@@ -16,5 +18,8 @@ namespace NorvesLib::Core::UI
         virtual void OnSimulationPauseChanged(bool bPaused) { (void)bPaused; }
         /// カーソルを出す画面（bShowsCursor）が 0→1 個で true、1→0 個で false。
         virtual void OnCursorRequestChanged(bool bVisible) { (void)bVisible; }
+        /// UiSystem::Tick が各画面の OnTick と HUD チャンネルの更新後に HUD の層を選び、毎フレーム 1 回呼ぶ。
+        /// 表示だけを描き、操作できる部品は登録しない。
+        virtual void OnDrawHud(UiSystem& ui) { (void)ui; }
     };
 } // namespace NorvesLib::Core::UI
