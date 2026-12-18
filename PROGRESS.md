@@ -18492,3 +18492,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Done: 文中の `{icon:...}` を、`.` で文脈を分けずに今の InputMapper の文脈と操作名の全体で解決する(`UiSystem::ResolveInlineIcon`)。操作名に `.` を含む割当(例: `Gameplay` の `Menu.Confirm`)も今の文脈の割当で描く。
   - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
   - Next: 人が見るときの見どころは前の反復の記載と同じ(HUD の方針で `interaction_prompt` を有効にし、操作の対象に近づく。キーボードとパッドを替えて文中のグリフが替わるかを見る)。
+
+### G15-GR70-MAP-SCREEN 統合ブランチの取り込み
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、衝突を解いた。`Assets/UI/ui_hud_policy.json` は両側の項目（操作のプロンプト・暗転・顎のゲージ・小地図。どれも既定で非表示）を全部残した。
+  - `Game/UI/Map/MapScreen` は、統合ブランチ側の地図の枠（G15-GR68-GAME-SCREENS が ui-gallery 用に先に作ったもの）とこのタスクの地図の画面を 1 つにまとめた。地図が渡されたときは地図を描き、渡されていないとき（ui-gallery の `--ui-screen=map`）は枠と同じ見出し「地図」・「未発見」・戻るボタンを出す。ui-gallery が使う `ConsumeChoice()`（閉じる要求を `Back` で返す）を足した。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=map` が取り込みの前と同じ枠（見出し・未発見・戻る）のまま出ること。地図そのものの見え方は G15-GR70-MAP-CHECK で見る。
