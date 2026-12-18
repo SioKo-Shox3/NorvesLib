@@ -18598,3 +18598,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 地図の cook にタイルと目録を足す: 着地(直し 0 回)
 - U4 地図のタイルの要求と保持の上限を管理する: 着地(直し 0 回)
 - U5 地図の画面に読み込み済みのタイルを霧つきで重ねる: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 広い地図のズームの段ごとのタイル(2026-12-18、run 20261218-092648 の反復 1、完了)
+
+- Done:
+  - 合成(`Scripts/Map/compose_map.py`・新しい `Scripts/Map/map_pyramid.py`): 必須の引数 `--region` と合成設定の `tile_size`(既定 512、仮)を足した。原寸を z0 とし、縦横を半分(端数は切り上げ、端の画素を複製して 2×2 の整数平均)にした段のうち長辺が 2048 を超える段を、512px のタイル(端は複製で埋める)にして `tiles/z<n>/<x>_<y>.png` に書く。目録 `map_tiles.json`(段・タイルの数・各タイルの地図全体の UV・有効な画素の幅と高さ・論理パス `Assets/Maps/<地域>/z<n>/<x>_<y>.png`・縮小版の寸法)は段が 0 個でも書く。合成の報告に目録のハッシュ・タイルの枚数・タイル全体のハッシュを載せた。
+  - cook(`Scripts/Map/BuildMap.ps1`・`Assets/AssetSets/GrasslandMap.json`・`Scripts/Map/README.md`): 資産集合に、タイルを BC7 sRGB(`albedo`)で 1 枚 1 パッケージ(`z{z}/{x}_{y}.nvpkg`)に cook する雛形 `tile_textures` と、目録を Raw で cook する項目を足した。`BuildMap.ps1` は `--region` を渡し、合成の照合に目録とタイルを含め、合成後の目録からタイルの cook の項目を展開する(論理パスが目録と違えば止まる)。
+  - 地図の画面(`Game/UI/Map/MapTilePyramid`・`MapTileCache`・`MapScreen`・`MapFogBoards`・`MapRuntime`): `MapRuntime` が地図の座標変換と同じやり方で `map_tiles.json` を読み、段があるときだけ画面へ渡す。画面は 1 px あたりのテクスチャの px が 1 以上になる最も粗い段(縮小版で足りれば使わない)を選び、見えるタイルを窓の中心に近い順に `LoadTextureAsync`(sRGB)で要求し(1 回の更新で 8 件まで)、縮小版の霧の板の上に、読み込み済みのタイルを同じ霧の板の形で重ねる。読み込み中の場所は縮小版が見える。持つ記録(要求中 + 読み込み済み)は `MapScreenSettings::Tiles.MaxResidentTiles`(既定 64、仮)まで、超えたら見えていないものを遠い順・古い順に手放す。地図の付け替え・ダミー・`Detach` で記録を捨て、寿命の札と取り消し・消去の番号で古い完了を捨てる。2048² 以下の地図(今の草原)は目録の段が 0 個なので従来の 1 枚の描画のまま。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `Game/Debug/Game.exe` のリンクまで、エラー 0 件)。出力は `.harness/relay/G15-GR70-MAP-PYRAMID.verify/verify-1.txt`。`python3 -m py_compile` で両方の Python が通り、`map_pyramid.py` の純粋な関数を 5000×3000・1500×900・4097×2049 の合成の画像で確かめた(各段のタイルが隙間なく覆う・貼り直すと段の画像と一致・2 回で同じバイト)。この機械には OpenCV と PowerShell が無いので、合成全体と `BuildMap.ps1` は動かしていない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない決まりで `MapTilePyramidTest`・`test_map_pyramid.py` は作らず、ctest と `python -m unittest discover -s Scripts/Map/tests` の行は回していない(後者は `Scripts/Map/tests` が無いので ImportError で終わる)。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を `BuildMap.ps1` で作って cook し、そのシーンで地図を開いて(M キー)寄ると、ぼやけた縮小版の上に細かいタイルが順に重なる。霧の暗い範囲と発見済みの範囲の境目がタイルの継ぎ目でずれないことと、寄り引きを繰り返しても穴が出ないことを見る。今の草原の地図は 2048 以下なのでこの経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+- Notes:
+  - 判断: エンジンのテクスチャのキャッシュから 1 枚だけ外す API が無いので、上限での「解放」は画面が記録とハンドルを手放して描画に使わなくなることにした。`ReleaseTexture` は呼ばない(呼ぶとキャッシュが消えたハンドルを返し続ける)。GPU のメモリは資源の消去までエンジンのキャッシュに残る。
+  - 判断: 段は z0 = 原寸から粗い順。長辺 2048 以下の段は作らず、常駐の縮小版 `Map.png` が最も粗い段の代わりをする。小地図(`MiniMapWidget`)は縮小版 1 枚のまま。
+  - 実行時に地図のタイルを読むには、地図の cook の出力(`build/CookedMaps/<地域>`)がゲームの資産一覧に入っている必要がある(地図の画像・座標変換と同じ)。入っていなければ目録が見つからず縮小版だけで描く。
+  - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
