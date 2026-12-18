@@ -2,6 +2,11 @@
 
 #include <cstdint>
 
+namespace NorvesLib::Core::Boot
+{
+    struct BootConfig;
+}
+
 namespace NorvesLib::Core::Diagnostics
 {
     /** @brief クラッシュ報告を作るきっかけ */
@@ -69,12 +74,39 @@ namespace NorvesLib::Core::Diagnostics
      * @brief 報告の保存先のルートを設定し、指定の有無にかかわらず InitializeCrashReporter を呼ぶ
      *
      * 報告は `<root>/Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` に書く。
-     * nullptr または空文字なら未設定に戻し、%TEMP%/NorvesLib/ を使う。
+     * nullptr または空文字なら未設定に戻し、SetCrashFallbackFolderName で決めた退避先を使う。
      *
      * @return 保存先を設定でき、InitializeCrashReporter が true を返した場合は true。
      * 保存先が長すぎる場合は、保存先を変えずに false を返す。
      */
     bool ConfigureStorage(const wchar_t* rootDirectory) noexcept;
+
+    /**
+     * @brief 保存先が決まる前や書き込めないときの退避先 %TEMP%/NorvesLib/<名前>/ の名前を設定する。
+     * nullptr または空文字なら %TEMP%/NorvesLib/ を使う。ASCII の英数字と '-'、'_'、'.' 以外は
+     * '_' に置き換え、先頭の 64 文字までを使う。'.' と '..' だけの名前は同じ長さの '_' に置き換える。
+     */
+    void SetCrashFallbackFolderName(const wchar_t* name) noexcept;
+
+    /**
+     * @brief 起動設定から報告の保存先と窓の抑止を決める。ヒープを使うため、平常時に呼ぶ。
+     * Boot::ResolveUserDataFolderName の結果を退避先の名前にし、RuntimePaths::CollectProcessInputs と
+     * RuntimePaths::Resolve で得たユーザーデータの場所を Platform::Utf8ToWide で変換する。
+     * Boot::ShouldSuppressFatalErrorDialog の判定を保存する。
+     * @return 変換したパス（空なら nullptr）を渡した ConfigureStorage(const wchar_t*) の戻り値。
+     */
+    bool ConfigureStorage(const Boot::BootConfig& config);
+
+    /** @brief ConfigureStorage(config) が保存した窓の抑止設定を返す。呼び出し前は false。 */
+    bool IsCrashDialogSuppressed() noexcept;
+
+    /**
+     * @brief <root>/Reports を作り、末尾の区切りを除いたパスを呼び出し側の out に書く。
+     * 保存先が未設定か作れない場合は %TEMP%/NorvesLib/<名前>/Reports を使う。
+     * 報告中の静的な作業領域は使わない。outChars は終端を含むバッファの文字数。
+     * @return 終端を除いた文字数。失敗した場合は 0。
+     */
+    uint32_t GetCrashReportsDirectory(wchar_t* out, uint32_t outChars) noexcept;
 
     /** @brief VulkanDevice の作成時に GPU 情報を静的な領域へ写す */
     void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept;

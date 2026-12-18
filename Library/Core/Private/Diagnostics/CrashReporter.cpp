@@ -1,11 +1,14 @@
 ﻿// クラッシュ報告のファイル出力を実装する。
 #include "Diagnostics/CrashReporter.h"
 
+#include "Boot/BootConfig.h"
 #include "Debug/DebugConfig.h"
 #include "Diagnostics/BuildInfo.h"
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/DiagnosticLogRing.h"
 #include "Platform/PlatformCrash.h"
+#include "Platform/PlatformString.h"
+#include "Platform/RuntimePaths.h"
 #include "Text/Utf8.h"
 
 #include <type_traits>
@@ -14,6 +17,7 @@ namespace NorvesLib::Core::Diagnostics
 {
     namespace
     {
+        constexpr uint32_t MaxFallbackFolderChars = 64;
         constexpr uint32_t FileBufferBytes = 64 * 1024;
         constexpr uint32_t CommandLineChars = 32768;
         constexpr uint32_t RedactionTermChars = CrashPathChars;
@@ -38,6 +42,9 @@ namespace NorvesLib::Core::Diagnostics
 
         constinit wchar_t g_storageRoot[CrashPathChars]{};
         constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
+        constinit wchar_t g_fallbackFolderName[MaxFallbackFolderChars + 1]{};
+        constinit Thread::Atomic<uint32_t> g_fallbackFolderAccess{0};
+        constinit Thread::Atomic<bool> g_dialogSuppressed{false};
         constinit wchar_t g_lastReportDirectory[CrashPathChars]{};
         constinit CrashGpuInfo g_gpuInfo{};
         constinit Thread::Atomic<uint32_t> g_gpuInfoPublished{0};
@@ -83,11 +90,12 @@ namespace NorvesLib::Core::Diagnostics
         {
             wchar_t* Data;
             uint32_t Length = 0;
+            uint32_t Capacity = CrashPathChars;
             bool Valid = true;
 
             void Put(wchar_t ch) noexcept
             {
-                if (Length == CrashPathChars - 1)
+                if (Length + 1 >= Capacity)
                 {
                     Valid = false;
                     return;
@@ -166,49 +174,75 @@ namespace NorvesLib::Core::Diagnostics
             }
         }
 
-        bool CreateReportsRoot() noexcept
+        bool CreateReportsRoot(PathWriter& path) noexcept
         {
-            return MakeChildPath(g_reportDirectory, g_reportRoot, L"Reports") &&
-                   Platform::CreateCrashDirectoryTree(g_reportDirectory);
+            path.Separator();
+            path.Append(L"Reports");
+            return path.Valid && Platform::CreateCrashDirectoryTree(path.Data);
         }
 
-        bool PrepareReportsRoot() noexcept
+        // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
+        uint32_t PrepareReportsRoot(PathWriter& path) noexcept
         {
-            g_reportRoot[0] = L'\0';
             if (TryAccess(g_storageRootAccess))
             {
-                PathWriter root{g_reportRoot};
-                root.Append(g_storageRoot);
+                path.Append(g_storageRoot);
                 g_storageRootAccess.Store(0, std::memory_order_release);
             }
-            if (*g_reportRoot && CreateReportsRoot())
+            if (path.Length || !path.Valid)
             {
-                return true;
+                const uint32_t rootLength = path.Length;
+                if (CreateReportsRoot(path))
+                {
+                    return rootLength;
+                }
+                // 呼び出し側のバッファが小さいだけなら、保存先を切り替えない。
+                if (!path.Valid && path.Capacity < CrashPathChars)
+                {
+                    return 0;
+                }
             }
 
-            const uint32_t length = Platform::GetCrashTempDirectory(g_reportRoot, CrashPathChars);
+            const uint32_t length = Platform::GetCrashTempDirectory(path.Data, path.Capacity);
             if (!length)
             {
-                return false;
+                return 0;
             }
-            PathWriter root{g_reportRoot, length};
-            root.Separator();
-            root.Append(L"NorvesLib");
-            return root.Valid && CreateReportsRoot();
+            path.Length = length;
+            path.Valid = true;
+            path.Separator();
+            path.Append(L"NorvesLib");
+            if (TryAccess(g_fallbackFolderAccess))
+            {
+                if (*g_fallbackFolderName)
+                {
+                    path.Separator();
+                    path.Append(g_fallbackFolderName);
+                }
+                g_fallbackFolderAccess.Store(0, std::memory_order_release);
+            }
+            const uint32_t rootLength = path.Length;
+            return CreateReportsRoot(path) ? rootLength : 0;
         }
 
         bool CreateReportDirectory(const char* buildId) noexcept
         {
             // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
             constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
-            if (!PrepareReportsRoot())
+            PathWriter path{g_reportDirectory};
+            const uint32_t rootLength = PrepareReportsRoot(path);
+            if (!rootLength)
             {
                 return false;
             }
+            for (uint32_t i = 0; i < rootLength; ++i)
+            {
+                g_reportRoot[i] = path.Data[i];
+            }
+            g_reportRoot[rootLength] = L'\0';
 
             Platform::CrashLocalTime time{};
             Platform::GetCrashLocalTime(time);
-            PathWriter path{g_reportDirectory, BoundedLength(g_reportDirectory, CrashPathChars)};
             path.Separator();
             WriteDecimal(path, time.Year, 4);
             WriteDecimal(path, time.Month, 2);
@@ -932,6 +966,60 @@ namespace NorvesLib::Core::Diagnostics
         g_storageRoot[length] = L'\0';
         g_storageRootAccess.Store(0, std::memory_order_release);
         return InitializeCrashReporter();
+    }
+
+    void SetCrashFallbackFolderName(const wchar_t* name) noexcept
+    {
+        const uint32_t length = BoundedLength(name, MaxFallbackFolderChars);
+        // 現在のフォルダや親フォルダを指す名前は使わない。
+        const bool relative = (length == 1 && name[0] == L'.') ||
+                              (length == 2 && name[0] == L'.' && name[1] == L'.');
+        AccessForUpdate(g_fallbackFolderAccess);
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            const wchar_t ch = name[i];
+            const bool alphanumeric = (ch >= L'0' && ch <= L'9') || (ch >= L'A' && ch <= L'Z') ||
+                                      (ch >= L'a' && ch <= L'z');
+            const bool allowed = alphanumeric || ch == L'-' || ch == L'_' || (ch == L'.' && !relative);
+            g_fallbackFolderName[i] = allowed ? ch : L'_';
+        }
+        g_fallbackFolderName[length] = L'\0';
+        g_fallbackFolderAccess.Store(0, std::memory_order_release);
+    }
+
+    bool ConfigureStorage(const Boot::BootConfig& config)
+    {
+        g_dialogSuppressed.Store(Boot::ShouldSuppressFatalErrorDialog(config), std::memory_order_release);
+        const Container::String appName = Boot::ResolveUserDataFolderName(config);
+        Container::WideString wideName;
+        Platform::Utf8ToWide(appName, wideName);
+        SetCrashFallbackFolderName(wideName.c_str());
+
+        const auto inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
+        const auto paths = Platform::RuntimePaths::Resolve(inputs);
+        Container::WideString root;
+        Platform::Utf8ToWide(paths.GetUserDataDirectory(), root);
+        return ConfigureStorage(root.empty() ? nullptr : root.c_str());
+    }
+
+    bool IsCrashDialogSuppressed() noexcept
+    {
+        return g_dialogSuppressed.Load(std::memory_order_acquire);
+    }
+
+    uint32_t GetCrashReportsDirectory(wchar_t* out, uint32_t outChars) noexcept
+    {
+        if (!out || !outChars)
+        {
+            return 0;
+        }
+        PathWriter path{out, 0, outChars < CrashPathChars ? outChars : CrashPathChars};
+        if (!PrepareReportsRoot(path))
+        {
+            out[0] = L'\0';
+            return 0;
+        }
+        return path.Length;
     }
 
     void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept

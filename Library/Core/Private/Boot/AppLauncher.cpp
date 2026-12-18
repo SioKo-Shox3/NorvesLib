@@ -217,22 +217,6 @@ namespace
     }
 #endif
 
-    bool ShouldSuppressFatalErrorDialog(const NorvesLib::Core::Boot::BootConfig& config)
-    {
-        for (const auto& arg : config.Arguments)
-        {
-            if (arg == TEXT("--no-dialog") ||
-                StartsWithStr(arg, TEXT("--exit-after-frames=")) ||
-                StartsWithStr(arg, TEXT("--exit-after-rendered-frames=")) ||
-                StartsWithStr(arg, TEXT("--capture-png=")))
-            {
-                return true;
-            }
-        }
-
-        return NorvesLib::Core::Platform::IsDialogSuppressedByEnvironment();
-    }
-
     // --window-background（自動の検証の起動）が付いているか。付いていれば、新しいコンソールの窓が前面に出て
     // 使っている人のフォーカスを奪わないように、デバッグ用のコンソールを開かない（ログはファイルへ出る）。
     bool HasWindowBackgroundArgument(const NorvesLib::Core::Boot::BootConfig& config)
@@ -331,7 +315,7 @@ namespace
     void ResolveRuntimePaths(const NorvesLib::Core::Boot::BootConfig& config)
     {
         namespace Platform = NorvesLib::Core::Platform;
-        const NorvesLib::Core::Container::String appName = GetApplicationName();
+        const NorvesLib::Core::Container::String appName = NorvesLib::Core::Boot::ResolveUserDataFolderName(config);
         const Platform::RuntimePathInputs inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
         const Platform::RuntimePaths paths = Platform::RuntimePaths::Resolve(inputs);
 
@@ -383,6 +367,27 @@ namespace
 
 namespace NorvesLib::Core::Boot
 {
+
+    Container::String ResolveUserDataFolderName(const BootConfig& config)
+    {
+        return config.UserDataFolderName.empty() ? GetApplicationName() : config.UserDataFolderName;
+    }
+
+    bool ShouldSuppressFatalErrorDialog(const BootConfig& config)
+    {
+        for (const auto& arg : config.Arguments)
+        {
+            if (arg == TEXT("--no-dialog") ||
+                StartsWithStr(arg, TEXT("--exit-after-frames=")) ||
+                StartsWithStr(arg, TEXT("--exit-after-rendered-frames=")) ||
+                StartsWithStr(arg, TEXT("--capture-png=")))
+            {
+                return true;
+            }
+        }
+
+        return NorvesLib::Core::Platform::IsDialogSuppressedByEnvironment();
+    }
 
     int RunApplication(const BootConfig& config)
     {

@@ -215,7 +215,19 @@ namespace NorvesLib::Core::Boot
          * ゲーム側で必ず設定すること
          */
         HandlerCreator CreateHandler = nullptr;
+
+        /**
+         * @brief セーブ・設定・クラッシュ報告を置く %LOCALAPPDATA%/NorvesLib/<名前>/ のフォルダ名。
+         * ASCII の内部 ID を指定する。空なら実行ファイル名から拡張子を除いたものを使う。
+         */
+        Container::String UserDataFolderName;
     };
+
+    /** @brief 設定したフォルダ名、空なら拡張子を除いた実行ファイル名を返す。取得できなければ NorvesLib を返す。 */
+    Container::String ResolveUserDataFolderName(const BootConfig& config);
+
+    /** @brief 起動引数と環境変数から、致命的なエラーを知らせる窓を非表示にするか決める。 */
+    bool ShouldSuppressFatalErrorDialog(const BootConfig& config);
 
     /**
      * @brief デフォルトのBootConfigを作成
