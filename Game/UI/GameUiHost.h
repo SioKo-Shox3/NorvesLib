@@ -3,6 +3,7 @@
 
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/UI/IUiHost.h"
+#include "InteractionPromptHud.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Core/Public/Input/ActiveDeviceKind.h"
 #endif
@@ -54,11 +55,13 @@ namespace Game::UI
         void OnInputContextChanged(bool bModal) override;
         void OnSimulationPauseChanged(bool bPaused) override;
         void OnCursorRequestChanged(bool bVisible) override;
+        void OnDrawHud(NorvesLib::Core::UI::UiSystem& ui) override;
 
     private:
         void ApplyModalInput(bool bModal);
         void LogState() const;
 
+        InteractionPromptHud m_InteractionPromptHud;
         NorvesLib::Core::Input::InputMapper* m_InputMapper = nullptr;
         NorvesLib::Core::Input::InputSystem* m_InputSystem = nullptr;
         NorvesLib::Core::UI::UiSystem* m_UiSystem = nullptr;

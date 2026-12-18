@@ -4,7 +4,10 @@
 #include "Core/Public/Input/InputMapper.h"
 #include "Core/Public/Input/InputSystem.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Module/ModuleRegistry.h"
 #include "Core/Public/UI/UiSystem.h"
+#include "Gameplay/IGameplayModule.h"
+#include "Gameplay/World/InteractionService.h"
 #include "Input/GameInputActions.h"
 #include "Input/GameInputSettings.h"
 
@@ -33,10 +36,17 @@ namespace Game::UI
 #endif
         m_UiSystem = &ui;
         m_InputSettings = &inputSettings;
+
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(
+                NorvesLib::Core::Module::GetModuleRegistry()))
+        {
+            m_InteractionPromptHud.Attach(gameplay->GetInteractionService(), engine.GetStringTable());
+        }
     }
 
     void GameUiHost::Detach()
     {
+        m_InteractionPromptHud.Detach();
         if (m_InputSettings)
         {
             m_InputSettings->SetGlyphResolver(nullptr);
@@ -115,6 +125,11 @@ namespace Game::UI
             m_bCursorVisible = bVisible;
             LogState();
         }
+    }
+
+    void GameUiHost::OnDrawHud(NorvesLib::Core::UI::UiSystem& ui)
+    {
+        m_InteractionPromptHud.Draw(ui);
     }
 
     void GameUiHost::LogState() const

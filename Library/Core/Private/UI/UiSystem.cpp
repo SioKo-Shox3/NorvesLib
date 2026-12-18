@@ -10,6 +10,7 @@
 #include "Rendering/RenderWorld.h"
 #include "Text/StringTable.h"
 #include "Thread/JobSystem.h"
+#include "UI/IUiHost.h"
 #if NORVES_ENABLE_LOGGING
 #include "Asset/AssetFileReader.h"
 #include "Container/UnorderedSet.h"
@@ -502,6 +503,16 @@ namespace NorvesLib::Core::UI
 
         m_Fade.Tick(realDeltaSeconds);
         m_HudChannels.Tick(realDeltaSeconds);
+        if (m_bInitialized)
+        {
+            if (auto* host = m_Screens.GetHost())
+            {
+                const auto previousLayer = m_DrawList.GetLayer();
+                m_DrawList.SetLayer(UiLayer::Hud);
+                host->OnDrawHud(*this);
+                m_DrawList.SetLayer(previousLayer);
+            }
+        }
     }
 
     void UiSystem::AppendBoardProxies(Container::VariableArray<Rendering::BoardProxy>& outProxies)
