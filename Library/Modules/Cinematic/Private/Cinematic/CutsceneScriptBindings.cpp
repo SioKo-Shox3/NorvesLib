@@ -66,13 +66,48 @@ namespace NorvesLib::Modules::Cinematic
             call->SetReturnByte(registry && registry->Skip(ReadHandle(*call)));
         }
 
+        // 登録番号は移動先に引き継ぎ、複製先では 0 にする。
+        // 登録簿から取り出した複製を登録し直しても、元の登録と区別できるようにする。
+        struct ScriptPushToken
+        {
+            uint64_t Value = 0;
+
+            ScriptPushToken() = default;
+            explicit ScriptPushToken(uint64_t value) noexcept : Value(value) {}
+            ScriptPushToken(const ScriptPushToken&) noexcept {}
+
+            ScriptPushToken& operator=(const ScriptPushToken& other) noexcept
+            {
+                if (this != &other)
+                {
+                    Value = 0;
+                }
+                return *this;
+            }
+
+            ScriptPushToken(ScriptPushToken&& other) noexcept : Value(other.Value)
+            {
+                other.Value = 0;
+            }
+
+            ScriptPushToken& operator=(ScriptPushToken&& other) noexcept
+            {
+                if (this != &other)
+                {
+                    Value = other.Value;
+                    other.Value = 0;
+                }
+                return *this;
+            }
+        };
+
         struct ScriptPushCreator
         {
             Core::GameMode::GameModeRegistry* Registry;
             Core::GameMode::GameModeId ModeId;
             // モジュールの破棄後も登録が残るため、持ち主のアドレスは照合にだけ使う。
             const CutsceneScriptBindingState* Owner;
-            uint64_t Token;
+            ScriptPushToken Token;
 
             Core::Container::TUniquePtr<Core::GameMode::IGameMode> operator()(const Core::GameMode::GameModeParams& params) const
             {
@@ -105,7 +140,7 @@ namespace NorvesLib::Modules::Cinematic
         {
             const auto* creator = registry.FindCreator(entry.PushModeId);
             const auto* push = creator ? creator->target<ScriptPushCreator>() : nullptr;
-            return push && push->Owner == &state && push->Token == entry.Token &&
+            return push && push->Owner == &state && push->Token.Value == entry.Token &&
                    push->Registry == &registry && push->ModeId == entry.ModeId;
         }
 
@@ -124,7 +159,7 @@ namespace NorvesLib::Modules::Cinematic
 
             const uint64_t token = state.NextPushToken;
             state.NextPushToken = token == UINT64_MAX ? 1 : token + 1;
-            registry.Register(pushModeId, ScriptPushCreator{&registry, modeId, &state, token});
+            registry.Register(pushModeId, ScriptPushCreator{&registry, modeId, &state, ScriptPushToken{token}});
             return {&registry, modeId, pushModeId, token};
         }
 
