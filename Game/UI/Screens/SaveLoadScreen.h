@@ -14,7 +14,7 @@ namespace Game::UI
     {
         uint32_t FirstSlot = 0;
         uint32_t SlotCount = 3; ///< 一度に表示する件数はメニューの部品 ID に収まる範囲に制限する。
-        // 寝床でのセーブを採用してもメニューからの手動セーブを残すため、既定では有効にする。
+        // 手動セーブの行を表示するかどうか。既定では表示する。
         bool bManualSaveAllowed = true;
     };
 

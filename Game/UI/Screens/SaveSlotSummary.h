@@ -24,6 +24,7 @@ namespace Game::UI
     };
 
     /// firstSlot から番号順に count 件を読み、out を置き換える。個別の読み取り結果は State に入る。
+    /// 主ファイルとバックアップからロードと同じ規則で選び、選んだ進行データを読めなければ Unreadable とする。
     /// 保存先が空か、末尾の番号が uint32_t の範囲を超える場合は out を空にして false を返す。
     bool ReadSaveSlotSummaries(const NorvesLib::Core::Container::String& directory, uint32_t firstSlot,
                                uint32_t count, NorvesLib::Core::Container::VariableArray<SaveSlotSummary>& out);

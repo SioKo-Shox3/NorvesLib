@@ -27,10 +27,10 @@ namespace Game::UI
         {
             ECandidateState State;
             uint64_t WriteCounter = 0;
-            double PlaySeconds = 0.0;
-            int64_t SavedAtUnix = 0;
+            Container::VariableArray<uint8_t> Payload;
         };
 
+        // ロードと同じく、コンテナと版の移行結果で候補を判定する。進行データの各項目は選択後に読む。
         Candidate ReadCandidate(const Container::String& path)
         {
             Container::VariableArray<uint8_t> bytes;
@@ -62,18 +62,19 @@ namespace Game::UI
                 return {ECandidateState::Corrupt};
             }
 
-            Game::Save::ProgressSaveData data;
-            if (!Game::Save::FromJson(payload, data))
+            Candidate candidate{};
+            const auto migration = CoreSave::MigrateSavePayload(payload, candidate.Payload);
+            if (migration == CoreSave::SaveMigrationResult::RejectedNewerVersion)
             {
-                // FromJson は移行も行う。失敗したときだけ移行結果を調べ、新しい版と破損を区別する。
-                Container::VariableArray<uint8_t> migrated;
-                if (CoreSave::MigrateSavePayload(payload, migrated) == CoreSave::SaveMigrationResult::RejectedNewerVersion)
-                {
-                    return {ECandidateState::NewerVersion};
-                }
+                return {ECandidateState::NewerVersion};
+            }
+            if (migration == CoreSave::SaveMigrationResult::Invalid)
+            {
                 return {ECandidateState::Corrupt};
             }
-            return {ECandidateState::Valid, info.WriteCounter, data.PlaySeconds, data.SavedAtUnix};
+            candidate.State = ECandidateState::Valid;
+            candidate.WriteCounter = info.WriteCounter;
+            return candidate;
         }
 
         SaveSlotSummary ReadSlot(const Container::String& directory, uint32_t slot)
@@ -99,9 +100,16 @@ namespace Game::UI
             const bool bBackupValid = backup.State == ECandidateState::Valid;
             if (bPrimaryValid || bBackupValid)
             {
-                const auto& selected = bPrimaryValid && (!bBackupValid || primary.WriteCounter >= backup.WriteCounter)
-                    ? primary : backup;
-                return {slot, ESaveSlotState::Used, selected.PlaySeconds, selected.SavedAtUnix};
+                // 両方が有効なら、バックアップの書き込み番号が主ファイルより大きいときだけそちらを選ぶ。
+                const auto& selected = bBackupValid && (!bPrimaryValid || backup.WriteCounter > primary.WriteCounter)
+                    ? backup : primary;
+                Game::Save::ProgressSaveData data;
+                if (!Game::Save::FromJson(selected.Payload, data))
+                {
+                    // ロード時と同じく、選んだ進行データを読めなくても別の候補には切り替えない。
+                    return {slot, ESaveSlotState::Unreadable};
+                }
+                return {slot, ESaveSlotState::Used, data.PlaySeconds, data.SavedAtUnix};
             }
             if (primary.State == ECandidateState::Missing && backup.State == ECandidateState::Missing)
             {
