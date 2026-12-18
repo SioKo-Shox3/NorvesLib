@@ -18396,3 +18396,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 MapScreen(地図の全画面のモーダル)を足す: 着地(直し 0 回)
 - U8 HUD の小地図 MiniMapWidget を足す: 着地(直し 0 回)
 - U9 地図の実行時の持ち主 MapRuntime を足す: 着地(直し 0 回)
+- U10 GameApplicationHandler に地図をつなぎ、--map-smoke を足して verify を通す: 着地(直し 0 回)

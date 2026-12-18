@@ -215,6 +215,10 @@ namespace Game
         // --window-size と --render-scale=1 でバックバッファを spec に合わせる。
         // 自由飛行カメラの無いシーンでは終了コード 1 で終了する。
         constexpr const TCHAR *kMapCaptureOption = TEXT("--map-capture=");
+#if NORVES_BUILD_DEVELOPMENT
+        // --map-smoke は --scene で指定したシーンで地図を開き、経路の発見を確認する。
+        constexpr const TCHAR *kMapSmokeOption = TEXT("--map-smoke");
+#endif
         // --capture-views=<視点,...|all>: 1回の起動で、シーンの名前付き視点を順に撮る（決定的な撮影と併せて使う）。
         // all は既定の視点（default）と残りの全視点。先頭が起動時の視点で、--scene-view とは併用しない。
         // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
@@ -3950,6 +3954,7 @@ namespace Game
         bool bCaptureSession = false;
         bool bHasCaptureSessionOutput = false;
 #if NORVES_BUILD_DEVELOPMENT
+        bool bMapSmoke = false;
         String captureSessionPath;
         String captureSessionOutput;
         bool bSessionPathTracing = false;
@@ -3991,6 +3996,15 @@ namespace Game
                 bCaptureAov = true;
             }
 #if NORVES_BUILD_DEVELOPMENT
+            else if (args[i] == kMapSmokeOption)
+            {
+                if (bMapSmoke)
+                {
+                    LOG_ERROR("--map-smoke が重複しています");
+                    return false;
+                }
+                bMapSmoke = true;
+            }
             else if (NorvesLib::Core::Rendering::TryParseAovExportArgument(args[i], aovExportOptions))
             {
                 // --aov-export= などは --capture-aov と併せた複数視点の撮影で使う（値の誤りは設定の bValid に残る）
@@ -4086,6 +4100,15 @@ namespace Game
             return false;
         }
 #if NORVES_BUILD_DEVELOPMENT
+        if (bMapSmoke)
+        {
+            if (m_StartupSceneId.empty())
+            {
+                LOG_ERROR("--map-smoke には --scene=<id> が必要です");
+                return false;
+            }
+            m_MapRuntime.ConfigureSmoke({true, capturePngPath.empty()});
+        }
         if (bCaptureSession)
         {
             constexpr const TCHAR* incompatibleOptions[] = {
@@ -4895,6 +4918,7 @@ namespace Game
         {
             m_UiHost.Attach(*engine);
             engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
+            m_MapRuntime.Attach(*engine, Container::String());
         }
 
         // --vram-budget-mb の上限を RenderResources へ渡す（0 は上限なし。開発ビルドだけ）。
@@ -5588,6 +5612,7 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            m_MapRuntime.Tick(deltaTime, engine->GetDeterministicCapture().IsSceneReady());
             // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
             if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
                 !m_GameSession.IsConfirmPushPending() &&
@@ -6026,6 +6051,7 @@ namespace Game
             gameplay->GetInteractionService().SetInteractPressedSource(NorvesLib::Core::Delegate<bool>{});
         }
 
+        m_MapRuntime.Detach();
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetUiSystem().GetScreenStack().SetHost(nullptr);
