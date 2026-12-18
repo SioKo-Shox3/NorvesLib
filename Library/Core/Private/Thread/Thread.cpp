@@ -1,5 +1,4 @@
 ﻿#include "Thread/Thread.h"
-#include "Debug/DebugConfig.h"
 #include <cassert>
 
 #ifdef _WIN32
@@ -11,6 +10,22 @@
 
 namespace NorvesLib::Thread
 {
+
+    namespace
+    {
+        Atomic<Thread::StartHook> g_startHook{nullptr};
+        Atomic<Thread::NameHook> g_nameHook{nullptr};
+    }
+
+    void Thread::SetStartHook(StartHook hook) noexcept
+    {
+        g_startHook.Store(hook, std::memory_order_release);
+    }
+
+    void Thread::SetNameHook(NameHook hook) noexcept
+    {
+        g_nameHook.Store(hook, std::memory_order_release);
+    }
 
     Thread::Thread()
         : m_isRunning(false)
@@ -66,9 +81,14 @@ namespace NorvesLib::Thread
 
         m_isRunning = true;
         m_thread = std::thread([this, func = std::move(function)]()
-                               {
-        func();
-        m_isRunning = false; });
+        {
+            if (StartHook hook = g_startHook.Load(std::memory_order_acquire))
+            {
+                hook();
+            }
+            func();
+            m_isRunning = false;
+        });
     }
 
     void Thread::Join()
@@ -146,9 +166,13 @@ namespace NorvesLib::Thread
     void Thread::SetName(const Core::Container::String &name)
     {
         m_name = name;
+        if (!m_thread.joinable())
+        {
+            return;
+        }
 
 #ifdef _WIN32
-// Windowsの場合（Visual Studio デバッガ向け）
+        // Visual Studio のデバッガにスレッド名を通知するための情報
 #pragma pack(push, 8)
         struct THREADNAME_INFO
         {
@@ -159,8 +183,7 @@ namespace NorvesLib::Thread
         };
 #pragma pack(pop)
 
-#if NORVES_ENABLE_STATS
-        // 開発ビルドでは OS にも名前を付ける(GetThreadDescription で引けるようにし、統計のタイムラインがスレッドの名前に使う)。
+        // クラッシュダンプにスレッド名が残るよう、すべてのビルド構成で OS に名前を設定する。
         // 名前は UTF-8 から UTF-16 へ変え、入りきらなければ切り詰める。失敗は無視する
         wchar_t wideName[128] = {};
         if (MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wideName, static_cast<int>(sizeof(wideName) / sizeof(wideName[0]))) == 0)
@@ -170,7 +193,6 @@ namespace NorvesLib::Thread
             wideName[copied > 0 ? copied : 0] = L'\0';
         }
         SetThreadDescription(reinterpret_cast<HANDLE>(m_thread.native_handle()), wideName);
-#endif
 
         THREADNAME_INFO info;
         info.dwType = 0x1000;
@@ -185,6 +207,11 @@ namespace NorvesLib::Thread
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
+        }
+
+        if (NameHook hook = g_nameHook.Load(std::memory_order_acquire))
+        {
+            hook(info.dwThreadID, m_name.c_str());
         }
 #elif defined(__linux__)
         // Linuxの場合
