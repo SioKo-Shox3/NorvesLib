@@ -18420,3 +18420,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(反復 2): `paths:` の外の `Game/Boot/GameBoot.cpp` に、開発ビルドの `--map-smoke` で Canvas を作る条件を 1 つ足した。地図の地域はゲームの流れと `--scene=<id>` の起動で決まり、ランチャーから後で入ったシーンは今までどおり格子の地図を使う。敵のマーカー ID は World の中で個体に固定するが、ランチャーを経て同じシーンに入り直すと個体の ObjectId が変わるので、前に入った時の敵の発見の印は引き継がない(起動し直した場合は走査の順が同じなら同じ ID)。この作業ツリーには `Assets/Maps/Grassland/` が無く、画像を使う経路は通していない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
 - U17 地図の座標変換を設定済みの AssetSystem から読み、発見の判定の直前に敵の位置を更新する: 着地(直し 0 回)
+- U18 地図の用意(MapRuntime::Attach)をアセットの設定の後へ移す: 着地(直し 0 回)

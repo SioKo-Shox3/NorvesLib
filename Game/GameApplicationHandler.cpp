@@ -4918,8 +4918,6 @@ namespace Game
         {
             m_UiHost.Attach(*engine);
             engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
-            const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
-            m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
         }
 
         // --vram-budget-mb の上限を RenderResources へ渡す（0 は上限なし。開発ビルドだけ）。
@@ -5022,6 +5020,13 @@ namespace Game
         if (m_bCookedManifestUnavailable)
         {
             InstallCookedManifestUnavailableAssetSystem();
+        }
+
+        // 地図の画像を非同期で読み込んでいる間はアセット設定の差し替えが拒まれるため、設定後に地図を用意する。
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
+            m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
         }
 
 #if defined(NORVES_GAME_AUDIO)
