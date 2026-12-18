@@ -1,4 +1,8 @@
 {
   "version": 1,
-  "channels": {}
+  "channels": {
+    "interaction_prompt": {"visible": false},
+    "fade": {"visible": false},
+    "grip_gauge": {"visible": false}
+  }
 }
