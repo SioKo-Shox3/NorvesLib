@@ -37,6 +37,35 @@ namespace Game::UI::Map
         {
             return halfExtent < 0.5 ? std::clamp(center, halfExtent, 1.0 - halfExtent) : 0.5;
         }
+
+        // 地図の端では矢印が小窓の端に寄る。回転しても四隅が外に出ないよう、外接円が収まる位置まで内側へ寄せる。
+        bool ClampPlayerArrowCenter(const Ui::UiRect& rect, bool bCircle, float sizePx, float& x, float& y)
+        {
+            const float radius = sizePx * std::sqrt(2.0f) * 0.5f;
+            if (!bCircle)
+            {
+                if (rect.Width < 2.0f * radius || rect.Height < 2.0f * radius) return false;
+                x = std::clamp(x, rect.X + radius, rect.Right() - radius);
+                y = std::clamp(y, rect.Y + radius, rect.Bottom() - radius);
+                return true;
+            }
+
+            const float maxDistance = (std::min)(rect.Width, rect.Height) * 0.5f - radius;
+            if (maxDistance <= 0.0f) return false;
+
+            const float centerX = rect.X + rect.Width * 0.5f;
+            const float centerY = rect.Y + rect.Height * 0.5f;
+            const float dx = x - centerX;
+            const float dy = y - centerY;
+            const float distance = std::hypot(dx, dy);
+            if (distance > maxDistance)
+            {
+                const float scale = maxDistance / distance;
+                x = centerX + dx * scale;
+                y = centerY + dy * scale;
+            }
+            return true;
+        }
     }
 
     bool MiniMapWidget::Draw(const Ui::UiWidgetContext& widgets, const Ui::UiHudChannels& channels,
@@ -76,17 +105,21 @@ namespace Game::UI::Map
         if (drawn && player)
         {
             // 地図の端では小窓の中心がずれるので、切り出した範囲を基準に矢印の位置を求める。
-            const float x = static_cast<float>(rect.X + (uv.U - left) / (2.0 * hu) * rect.Width);
-            const float y = static_cast<float>(rect.Y + (uv.V - top) / (2.0 * hv) * rect.Height);
+            float x = static_cast<float>(rect.X + (uv.U - left) / (2.0 * hu) * rect.Width);
+            float y = static_cast<float>(rect.Y + (uv.V - top) / (2.0 * hv) * rect.Height);
             const MapWindow window{0.5, 0.5, 1.0, 0.0, 0.0, rect.Width, rect.Height};
             const float angle = WorldYawToScreenRadians(projection, window, player->WorldX, player->WorldZ,
                                                         player->YawDegrees);
             auto color = GetMapMarkerColor(MapMarkerCategory::Player);
             color.w *= alpha;
             Ui::UiQuad arrow;
-            if (MakePlayerArrowQuad(widgets.Atlas, x, y, widgets.Scale.DpToPx(settings.PlayerIconSizeDp),
-                                    angle, color, arrow))
+            const float sizePx = widgets.Scale.DpToPx(settings.PlayerIconSizeDp);
+            if (ClampPlayerArrowCenter(rect, settings.bCircle, sizePx, x, y) &&
+                MakePlayerArrowQuad(widgets.Atlas, x, y, sizePx, angle, color, arrow))
             {
+                // 板の左上を整数に丸めると外接円がはみ出すことがあるので、補正後の中心をそのまま使う。
+                arrow.RectPx.X = x - sizePx * 0.5f;
+                arrow.RectPx.Y = y - sizePx * 0.5f;
                 drawList.AddQuad(arrow);
             }
         }

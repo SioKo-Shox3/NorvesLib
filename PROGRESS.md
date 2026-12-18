@@ -18410,3 +18410,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 要起票: 発見済みの格子とマーカーの印を、実際の保存と読み込み(`Game/UI/Map/MapProgressSave.h` の `WriteMapProgress`・`ReadMapProgress` を進行データの保存の流れから呼ぶ)へつなぐ作業が、一覧のどのタスクにも無い。今は再起動すると地図の発見が消える。
 - U11 プレイヤーの向きを +Z 前方にそろえ、敵のマーカー ID を個体ごとに固定する: 着地(直し 0 回)
 - U12 地図の画面の矢印の角度を +Z 前方にそろえ、収まらない矢印を出さない: 着地(直し 0 回)
+- U13 小地図のプレイヤーの矢印を小窓の内側に収める: 着地(直し 0 回)
