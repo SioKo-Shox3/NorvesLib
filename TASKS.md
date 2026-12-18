@@ -11459,3 +11459,12 @@ TASK にした理由（判断の根拠）:
   3. `PostUpdate.ModuleTick` の時点では待ち行列が空でない。
 
   このため毎フレーム要求すると救済は一度も走らず、開始待ちの枠が 64 個たまって 65 件目が `request_full` になります。
+
+## G19-GR112-CRASH-WRITER-P1: 同じスレッド ID の名前を 2 つのスレッドが同時に登録しても、両方の名前が混ざった名前を残さない
+- status: todo
+- effort: high
+- done-when: (1) `CrashBreadcrumbs.cpp` の `RegisterCrashThreadName` で、同じ項目に同時に書けるのを 1 つの書き手だけにする。今は版番号を読んでから奇数にして書き戻しており(247〜248 行)、ここが比較交換になっていないため 2 つの書き手が同時に書けてしまう。これを、版番号を書き込み中へ進める比較交換が成功した書き手だけが名前を書く形にする。ID を取った直後の名前の無い状態(`Version` の初期値 1)からも同じ手順で書き始められるようにする。(2) 書き手 A が先頭の数文字を書いた所で止まり、書き手 B が別の名前を登録し終え、その後で A が残りを書く順で動いても、表に残る名前と `FindCrashThreadName` が返す名前が、どちらかの書き手が渡した名前の丸ごとになる(`BBAA` のような混ざった名前にならない)。(3) 書き込み中の項目は、`FindCrashThreadName` の版番号の再確認で今までどおり捨てられる。2 人目の書き手が書き終えた後の版番号が、1 人目が書き終えた後の版番号と同じ値になってしまい、途中の読みを見逃す経路を残さない。読み手側にはヒープもロックも使わない。(4) `CrashBreadcrumbs.h` の `RegisterCrashThreadName` の説明に、同じ ID へ同時に登録したときの扱いを書く。(5) Debug と Release の Game のビルドが通る。試験は作らない(人の決まり)。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Diagnostics/CrashBreadcrumbs.cpp, Library/Core/Public/Diagnostics/CrashBreadcrumbs.h
+- from: G19-GR112-CRASH-WRITER
