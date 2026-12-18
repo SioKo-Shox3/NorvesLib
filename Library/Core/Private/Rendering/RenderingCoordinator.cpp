@@ -5635,6 +5635,7 @@ namespace NorvesLib::Core::Rendering
                 capabilities.RayTracing.bRayQuery));
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
+        packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
         packet.Scene.SetWindParameters(m_Wind);
         packet.Scene.RainTuningSnapshot = m_RainTuning;
         packet.Scene.SetEnvironmentParameters(m_Environment);
@@ -8300,6 +8301,12 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetPaleFlatParameters(const PaleFlatParameters& parameters)
     {
         m_PaleFlat = SanitizePaleFlatParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetAccessibilityRenderSettings(
+        const AccessibilityRenderSettings& settings)
+    {
+        m_Accessibility = SanitizeAccessibilityRenderSettings(settings);
     }
 
     void RenderingCoordinator::SetWindParameters(const WindParameters& parameters)

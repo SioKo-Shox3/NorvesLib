@@ -14,6 +14,7 @@
 #include "ViewClearance.h"
 #include "VolumetricFog.h"
 #include "PaleFlatShading.h"
+#include "AccessibilityRenderSettings.h"
 #include "Wind.h"
 #include "RainModel.h"
 #include "EnvironmentParameters.h"
@@ -743,6 +744,8 @@ namespace NorvesLib::Core::Rendering
         VolumetricFogParameters VolumetricFog;
         // PaleFlat の画素の見え方をフレームごとに値で保持する。
         PaleFlatParameters PaleFlat = MakeDefaultPaleFlatParameters();
+        // 利用者の乗数。SceneRevision には含めない。
+        AccessibilityRenderSettings Accessibility = MakeDefaultAccessibilityRenderSettings();
         // 世界で共通の風。SceneRevision には含めない。
         WindParameters Wind = MakeDefaultWindParameters();
         /**
@@ -817,6 +820,7 @@ namespace NorvesLib::Core::Rendering
             SkyAtmosphere = SkyAtmosphereParameters{};
             VolumetricFog = MakeDefaultVolumetricFogParameters();
             PaleFlat = MakeDefaultPaleFlatParameters();
+            Accessibility = MakeDefaultAccessibilityRenderSettings();
             Wind = MakeDefaultWindParameters();
             RainTuningSnapshot = nullptr;
             Environment = MakeDefaultEnvironmentParameters();
@@ -854,6 +858,11 @@ namespace NorvesLib::Core::Rendering
         void SetPaleFlatParameters(const PaleFlatParameters& parameters)
         {
             PaleFlat = SanitizePaleFlatParameters(parameters);
+        }
+
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings)
+        {
+            Accessibility = SanitizeAccessibilityRenderSettings(settings);
         }
 
         void SetWindParameters(const WindParameters& parameters)
