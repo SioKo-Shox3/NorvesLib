@@ -13,6 +13,37 @@ namespace NorvesLib::Core::UI
 {
     namespace
     {
+        // 代替文字が必要になったところで初めて原文をコピーする。画像と未解決の記法は組版に残す。
+        Container::AnsiStringView ExpandIconFallbacks(Container::AnsiStringView text, const IUiInlineIconSource& source,
+                                                     Container::AnsiString& expanded)
+        {
+            size_t copiedUntil = 0;
+            size_t start = text.find(TextLayout::IconPrefix);
+            while (start != Container::AnsiStringView::npos)
+            {
+                const auto action = TextLayout::ReadInlineIconAction(text.substr(start));
+                size_t next = start + TextLayout::IconPrefix.size();
+                if (!action.empty())
+                {
+                    next += action.size() + 1;
+                    UiInlineIcon icon;
+                    if (source.ResolveInlineIcon(action, icon) && !icon.Texture.IsValid())
+                    {
+                        expanded.append(text.data() + copiedUntil, start - copiedUntil);
+                        expanded += icon.FallbackText;
+                        copiedUntil = next;
+                    }
+                }
+                start = text.find(TextLayout::IconPrefix, next);
+            }
+            if (copiedUntil == 0)
+            {
+                return text;
+            }
+            expanded.append(text.data() + copiedUntil, text.size() - copiedUntil);
+            return expanded;
+        }
+
         struct SliceAxis
         {
             float EdgesPx[4];
@@ -149,6 +180,12 @@ namespace NorvesLib::Core::UI
         // 色タグが取らない負のアルファをタグ外の印にし、ラベル色が異なっても同じ組版を再利用する。
         const Math::Vector4 untaggedColor{0.0f, 0.0f, 0.0f, -1.0f};
         settings.DefaultColor = untaggedColor;
+        Container::AnsiString expanded;
+        if (ctx.InlineIcons)
+        {
+            settings.InlineIconGeneration = ctx.InlineIcons->GetInlineIconGeneration();
+            utf8 = ExpandIconFallbacks(utf8, *ctx.InlineIcons, expanded);
+        }
         const TextLayoutResult* layout = ctx.TextStyles->Layout(params.Style, utf8, settings);
         if (!layout)
         {
@@ -182,6 +219,16 @@ namespace NorvesLib::Core::UI
         const bool clipped = ctx.DrawList.HasClipRect();
         const UiRect clip = ctx.DrawList.GetClipRect();
         UiRect bounds;
+        const auto addLabelQuad = [&](const UiQuad& item)
+        {
+            if (ctx.DrawList.AddQuad(item))
+            {
+                const UiRect visible = clipped ? UiRect::Intersect(clip, item.RectPx) : item.RectPx;
+                bounds = bounds.IsEmpty() ? visible :
+                    UiRect::FromEdges(std::min(bounds.X, visible.X), std::min(bounds.Y, visible.Y),
+                                      std::max(bounds.Right(), visible.Right()), std::max(bounds.Bottom(), visible.Bottom()));
+            }
+        };
         for (const TextLayoutGlyph& placed : layout->Glyphs)
         {
             if (placed.Codepoint == 0)
@@ -201,12 +248,26 @@ namespace NorvesLib::Core::UI
             quad.ColorLinear = color.w < 0.0f ? params.ColorLinear
                 : Math::Vector4{SrgbToLinear(color.x), SrgbToLinear(color.y), SrgbToLinear(color.z),
                                 color.w * params.ColorLinear.w};
-            if (ctx.DrawList.AddQuad(quad))
+            addLabelQuad(quad);
+        }
+        if (ctx.InlineIcons && !layout->Icons.empty())
+        {
+            const auto* metrics = ctx.TextStyles->GetMetrics(params.Style);
+            const float ascender = metrics->GetAscenderPx();
+            const float size = (ascender + metrics->GetDescenderPx()) * ratio;
+            for (const auto& placed : layout->Icons)
             {
-                const UiRect visible = clipped ? UiRect::Intersect(clip, quad.RectPx) : quad.RectPx;
-                bounds = bounds.IsEmpty() ? visible :
-                    UiRect::FromEdges(std::min(bounds.X, visible.X), std::min(bounds.Y, visible.Y),
-                                      std::max(bounds.Right(), visible.Right()), std::max(bounds.Bottom(), visible.Bottom()));
+                UiInlineIcon icon;
+                if (!ctx.InlineIcons->ResolveInlineIcon(placed.Action, icon) || !icon.Texture.IsValid())
+                {
+                    continue;
+                }
+                const auto& pen = layout->Glyphs[placed.GlyphIndex].PenPx;
+                const float x = UiScaleModel::SnapPx(originX + pen.x * ratio);
+                const float y = UiScaleModel::SnapPx(originY + (pen.y - ascender) * ratio);
+                addLabelQuad({.RectPx = {x, y, size, size}, .Texture = icon.Texture, .UVRect = icon.UVRect,
+                              .ColorLinear = {1.0f, 1.0f, 1.0f, params.ColorLinear.w},
+                              .Category = UiDrawCategory::Image, .Sampler = Rendering::BoardSampler::LinearClamp});
             }
         }
         return bounds;

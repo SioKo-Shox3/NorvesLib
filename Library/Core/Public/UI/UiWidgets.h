@@ -12,6 +12,25 @@ namespace NorvesLib::Core::UI
     class UiAtlas;
     class UiTextStyles;
 
+    /// 文中の {icon:Action} の中身。GameThread 専用。
+    struct UiInlineIcon
+    {
+        Rendering::TextureHandle Texture; ///< 無効なら FallbackText を文字として組む。
+        Math::Vector4 UVRect{0.0f, 0.0f, 0.0f, 0.0f};
+        Container::AnsiString FallbackText; ///< 画像がないときに代わりに組む UTF-8 の文字列。
+    };
+
+    /// GameThread でラベル内のアイコンを解決する。
+    class IUiInlineIconSource
+    {
+    public:
+        virtual ~IUiInlineIconSource() = default;
+        /// action は {icon:...} の中身。false なら記法を残し、幅だけ確保して何も描かない。
+        virtual bool ResolveInlineIcon(Container::AnsiStringView action, UiInlineIcon& out) const = 0;
+        /// 解決の結果が変わり得るたびに増える。
+        virtual uint64_t GetInlineIconGeneration() const = 0;
+    };
+
     /// 部品は GameThread 専用。呼ぶ前に DrawList.SetLayer で描画先の層を選ぶ。
     /// 矩形には UiScaleModel::ResolveAnchor などで四辺を整数 px に丸めたものを渡す。
     /// 同じ層の中では面、絵、文字の順に描画する。
@@ -21,6 +40,7 @@ namespace NorvesLib::Core::UI
         const UiScaleModel& Scale;
         const UiAtlas& Atlas;
         UiTextStyles* TextStyles = nullptr; ///< 省略すると文字を描かない。
+        const IUiInlineIconSource* InlineIcons = nullptr;
     };
 
     void DrawPanel(const UiWidgetContext& ctx, const UiRect& rectPx, const Math::Vector4& colorLinear,
@@ -50,7 +70,7 @@ namespace NorvesLib::Core::UI
         float LineSpacing = 1.0f;
     };
 
-    /// 描いた字形の外接矩形を px で返す。描けた字形がなければ空の矩形を返す。
+    /// 描いた字形とアイコンの外接矩形を px で返す。何も描けなければ空の矩形を返す。
     UiRect DrawLabel(const UiWidgetContext& ctx, const UiRect& boxPx, Container::AnsiStringView utf8,
                      const UiLabelParams& params);
 

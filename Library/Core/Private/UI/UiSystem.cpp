@@ -2,6 +2,9 @@
 #include "UI/UiSystem.h"
 
 #include "Engine/Engine.h"
+#include "Input/InputBindingNames.h"
+#include "Input/InputMapper.h"
+#include "Input/InputSystem.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/RenderWorld.h"
@@ -42,6 +45,11 @@ namespace NorvesLib::Core::UI
         }
     }
 #endif
+
+    UiSystem::~UiSystem()
+    {
+        DetachInputGlyphs();
+    }
 
     bool UiSystem::Initialize(const UiSystemInitDesc& desc)
     {
@@ -94,6 +102,12 @@ namespace NorvesLib::Core::UI
         else
         {
             LOG_WARNING("UI の画像 atlas を読み込めませんでした");
+        }
+
+        m_Strings = desc.Strings;
+        if (!m_GlyphSet.Load(*desc.Reader, *desc.Textures))
+        {
+            LOG_WARNING("入力グリフを読み込めなかったため、操作の案内を文字で表示します");
         }
 
         const StringTable basicCharacters;
@@ -150,6 +164,9 @@ namespace NorvesLib::Core::UI
         m_HudChannels.Clear();
         m_FontService.Shutdown();
         m_TextStyles.Shutdown(textures);
+        DetachInputGlyphs();
+        m_GlyphSet.Shutdown(textures);
+        m_Strings = nullptr;
         m_Atlas.Shutdown(textures);
         m_bInitialized = false;
     }
@@ -162,8 +179,135 @@ namespace NorvesLib::Core::UI
 
     void UiSystem::DetachServices()
     {
+        DetachInputGlyphs();
         m_InputController.Detach();
         m_Screens.BindPauseState(nullptr);
+    }
+
+    void UiSystem::AttachInputGlyphs(Input::InputSystem& input, const Input::InputMapper& mapper,
+                                     const Input::InputBindingSet* bindings)
+    {
+        DetachInputGlyphs();
+        m_GlyphInput = &input;
+        m_GlyphMapper = &mapper;
+        m_GlyphContext = mapper.GetActiveContext();
+        m_ActiveDevice = input.GetActiveDeviceKind();
+        m_GlyphResolver.Bind(bindings, &m_GlyphSet);
+        input.OnActiveDeviceKindChanged().Add(this, &UiSystem::OnActiveDeviceKindChanged);
+        m_GlyphResolver.OnBindingsChanged().Add(this, &UiSystem::OnBindingsChanged);
+        ++m_InlineIconGeneration;
+    }
+
+    void UiSystem::DetachInputGlyphs()
+    {
+        if (!m_GlyphInput)
+        {
+            return;
+        }
+        m_GlyphInput->OnActiveDeviceKindChanged().Remove(this, &UiSystem::OnActiveDeviceKindChanged);
+        m_GlyphResolver.OnBindingsChanged().Remove(this, &UiSystem::OnBindingsChanged);
+        m_GlyphInput = nullptr;
+        m_GlyphMapper = nullptr;
+        m_GlyphContext = {};
+        m_GlyphResolver.Bind(nullptr, nullptr);
+        ++m_InlineIconGeneration;
+    }
+
+    void UiSystem::OnActiveDeviceKindChanged(Input::EInputDeviceKind kind)
+    {
+        m_ActiveDevice = kind;
+        ++m_InlineIconGeneration;
+    }
+
+    void UiSystem::OnBindingsChanged()
+    {
+        ++m_InlineIconGeneration;
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void UiSystem::SetForcedInputDevice(Input::EInputDeviceKind kind)
+    {
+        if (!m_bForceInputDevice || m_ForcedDevice != kind)
+        {
+            m_ForcedDevice = kind;
+            m_bForceInputDevice = true;
+            ++m_InlineIconGeneration;
+        }
+    }
+
+    void UiSystem::ClearForcedInputDevice()
+    {
+        if (m_bForceInputDevice)
+        {
+            m_bForceInputDevice = false;
+            ++m_InlineIconGeneration;
+        }
+    }
+#endif
+
+    Input::EInputDeviceKind UiSystem::GetInlineIconDevice() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bForceInputDevice)
+        {
+            return m_ForcedDevice;
+        }
+#endif
+        return m_ActiveDevice;
+    }
+
+    bool UiSystem::ResolveInlineIcon(Container::AnsiStringView action, UiInlineIcon& out) const
+    {
+        if (!m_GlyphMapper)
+        {
+            return false;
+        }
+        const size_t dot = action.rfind('.');
+        const Identity context = dot == Container::AnsiStringView::npos
+            ? m_GlyphMapper->GetActiveContext() : Identity(action.substr(0, dot));
+        if (dot != Container::AnsiStringView::npos)
+        {
+            action.remove_prefix(dot + 1);
+        }
+        if (!context.IsValid() || action.empty())
+        {
+            return false;
+        }
+
+        out = {};
+        const auto resolved = m_GlyphResolver.Resolve(context, Identity(action), GetInlineIconDevice());
+        if (resolved.Glyph && m_GlyphSet.IsValid())
+        {
+            out.Texture = m_GlyphSet.GetTexture();
+            out.UVRect = resolved.Glyph->UVRect;
+            return true;
+        }
+
+        // エンジン内の String は UTF-8。文字列表とグリフ表のどちらも同じビューで扱える。
+        Container::AnsiStringView label;
+        if (!resolved.bAssigned)
+        {
+            label = m_Strings ? m_Strings->Get(resolved.LabelKey) : Container::StringView(m_GlyphSet.GetUnassignedLabel());
+        }
+        else if (resolved.Glyph)
+        {
+            label = resolved.Glyph->Label;
+        }
+        else if (const char* name = Input::GetInputCodeName(resolved.Source.Kind, resolved.Source.Code))
+        {
+            label = name;
+        }
+        else if (!resolved.GlyphId.empty())
+        {
+            label = resolved.GlyphId;
+        }
+        else
+        {
+            label = m_Strings ? m_Strings->Get("input.unknown"_id) : "?";
+        }
+        // 代替文字に含まれる記法を新しいアイコンとして組まない。
+        out.FallbackText = label.find(TextLayout::IconPrefix) == Container::AnsiStringView::npos ? label : "?";
+        return true;
     }
 
     const UiFocusable* UiSystem::GetOperableFocus() const
@@ -332,6 +476,15 @@ namespace NorvesLib::Core::UI
             m_TickScreens.push_back({&m_Screens.GetAt(i), m_Screens.GetScopeAt(i), m_Screens.AcceptsInputAt(i)});
         }
 
+        if (m_GlyphMapper)
+        {
+            const Identity context = m_GlyphMapper->GetActiveContext();
+            if (m_GlyphContext != context)
+            {
+                m_GlyphContext = context;
+                ++m_InlineIconGeneration;
+            }
+        }
         const UiWidgetContext widgets = MakeWidgetContext();
         for (const auto& entry : m_TickScreens)
         {
