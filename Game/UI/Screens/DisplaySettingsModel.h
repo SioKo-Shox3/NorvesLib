@@ -24,7 +24,9 @@ namespace Game::UI
     public:
         /// 現在の表示設定とモニター・解像度の候補を読み直す。store が null なら保存しない。
         void Attach(NorvesLib::Core::Save::SettingsStore* store);
-        /// 保留中の変更を反映してから保存先を外す。保存する場合は先に Flush、SaveIfDirty の順に呼ぶ。
+        /// 保留中の変更を反映してから保存先を外す。
+        /// 保存する場合は先に Flush を呼び、保存先を保存してから MarkSaved を呼ぶ。
+        /// 主窓が最小化の間は反映していない変更を捨てる。
         void Detach();
         /// 主窓があり、表示設定を変更できるか。
         bool IsAvailable() const;
@@ -55,11 +57,13 @@ namespace Game::UI
 
         /// 最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。
         void Tick(float realDeltaSeconds);
-        /// 保留中の変更をすぐに反映する。
+        /// 保留中の変更をすぐに反映する。主窓が最小化の間は反映せず、保留を残す。
+        /// 反映に成功したときだけ保存先の値を変える。
         void Flush();
 
         bool IsDirty() const { return m_bDirty; }
-        bool SaveIfDirty();
+        /// 保存先へ書き出した後に呼び、変更の印を消す。
+        void MarkSaved() { m_bDirty = false; }
 
     private:
         void RebuildResolutions();

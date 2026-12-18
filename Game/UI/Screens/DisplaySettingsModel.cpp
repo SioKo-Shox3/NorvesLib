@@ -1,4 +1,4 @@
-﻿// 表示設定の候補を作り、窓への反映後にウィンドウの大きさと表示方式を保存先に渡す。
+﻿// 表示設定の候補を作り、窓への反映に成功した表示設定を保存先に渡す。
 #include "DisplaySettingsModel.h"
 #include "Application/IWindow.h"
 #include "Engine/Engine.h"
@@ -22,6 +22,12 @@ namespace Game::UI
             {1280, 720},  {1280, 800},   {1366, 768},   {1600, 900},  {1920, 1080},
             {1920, 1200}, {2560, 1440},  {2560, 1600},  {3440, 1440}, {3840, 2160},
         };
+
+        bool IsMainWindowMinimized()
+        {
+            const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
+            return window && window->IsMinimized();
+        }
 
         bool SameDeviceName(const char* left, const char* right)
         {
@@ -91,6 +97,7 @@ namespace Game::UI
     void DisplaySettingsModel::Detach()
     {
         Flush();
+        m_bPending = false;
         m_Store = nullptr;
         m_bDirty = false;
     }
@@ -270,14 +277,24 @@ namespace Game::UI
         {
             return;
         }
+        // 最小化の間は窓が表示方式の切り替えを断るので、復元の後に反映する。
+        if (IsMainWindowMinimized())
+        {
+            return;
+        }
         m_bPending = false;
-        if (!Engine::GEngine->ApplyDisplaySettings(m_Pending))
+        const bool bApplied = Engine::GEngine->ApplyDisplaySettings(m_Pending);
+        if (!bApplied)
         {
             NORVES_LOG_WARNING("DisplaySettingsModel", "表示の設定を窓に反映できませんでした。");
         }
         m_Pending = Engine::GEngine->GetDisplaySettings();
         RebuildResolutions();
-        UpdateStore();
+        // 窓への反映に失敗してもエンジンは要求した値を保持するため、その値は保存しない。
+        if (bApplied)
+        {
+            UpdateStore();
+        }
     }
 
     void DisplaySettingsModel::UpdateStore()
@@ -287,38 +304,23 @@ namespace Game::UI
             return;
         }
 
-        // モニター・VSync・フレームレートの上限は UserSettings に欄がないため保存しない。
-        // ボーダレスでもウィンドウ表示に戻したときの寸法を保存する。
-        const auto width = static_cast<uint32_t>(m_Pending.ClientWidth);
-        const auto height = static_cast<uint32_t>(m_Pending.ClientHeight);
         const auto& current = m_Store->Get();
-        if (current.ResolutionWidth == width && current.ResolutionHeight == height &&
-            current.bFullscreen == IsBorderless())
+        auto settings = current;
+        // ボーダレスでもウィンドウ表示に戻したときの寸法を保存する。
+        settings.ResolutionWidth = static_cast<uint32_t>(m_Pending.ClientWidth);
+        settings.ResolutionHeight = static_cast<uint32_t>(m_Pending.ClientHeight);
+        settings.bFullscreen = IsBorderless();
+        settings.MonitorDeviceName = m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : "";
+        settings.bVSync = m_Pending.bVSync;
+        settings.FrameRateLimit = m_Pending.FrameRateLimit;
+        if (settings == current)
         {
             return;
         }
 
-        auto settings = current;
-        settings.ResolutionWidth = width;
-        settings.ResolutionHeight = height;
-        settings.bFullscreen = IsBorderless();
         if (m_Store->Set(settings))
         {
             m_bDirty = true;
         }
-    }
-
-    bool DisplaySettingsModel::SaveIfDirty()
-    {
-        if (!m_bDirty)
-        {
-            return true;
-        }
-        if (!m_Store || !m_Store->Save().bSuccess)
-        {
-            return false;
-        }
-        m_bDirty = false;
-        return true;
     }
 } // namespace Game::UI

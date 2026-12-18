@@ -4,6 +4,7 @@
 #include "MenuScreenLayout.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Save/SettingsStore.h"
 #include "Text/StringTable.h"
 #include "UI/UiDrawList.h"
 #include <algorithm>
@@ -84,9 +85,19 @@ namespace Game::UI
     bool SettingsScreen::SaveSettings()
     {
         m_Display.Flush();
-        const bool bSettingsSaved = m_Model.SaveIfDirty();
-        const bool bDisplaySaved = m_Display.SaveIfDirty();
-        return bSettingsSaved && bDisplaySaved;
+        if (!m_Model.IsDirty() && !m_Display.IsDirty())
+        {
+            return true;
+        }
+        // 音量と表示の変更は同じ保存先に入っているので、1 回だけ書き出す(2 回書くと変更前の控えが残らない)。
+        auto* store = m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr;
+        if (!store || !store->Save().bSuccess)
+        {
+            return false;
+        }
+        m_Model.MarkSaved();
+        m_Display.MarkSaved();
+        return true;
     }
 
     void SettingsScreen::Back()
