@@ -9116,7 +9116,7 @@
 - notes: 受け入れ確認はロードマップ 2915 行（Alt+Tab・× ボタンの実機の確認を Docs に記録）と要件 `#### GR119` の手動の項目。実機の操作は自動にできないので、擬似の引数で同じ経路を通す確かめと、作者の確認の手順の記録に分けた。性能の計測ではないので `gpu: exclusive` は付けない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR70-MAP-SCREEN: 地図の全画面（霧・マーカー・ラベル・パンとズーム・目的地の選択）と HUD の小地図を作り、プレイヤーと敵を地図に載せる
-- status: todo
+- status: blocked
 - after: G15-GR70-MAP-CORE, G15-GR68-UI-INTERACT, G15-GR119-GAME-FLOW, G8-GR17-ENEMY-COMPONENT
 - gr: GR70
 - needs-gr: GR17
@@ -9901,7 +9901,7 @@
 - status: todo
 - after: G19-GR109-TIMELINE-TRACE
 - gr: GR109
-- done-when: (1) 計測を始めたフレームでは、そのフレームに提出した全リストを保留に登録する。区間を 1 件も記録しなかったリストが 1 本でもあれば、そのフレームの区間を公開せず、捨てたフレームとして 1 回数える。計測を始めていないフレームは、登録も数えもしない。(2) 新しい結果を取り込む前に、決めたフレーム数(8)を過ぎてもそろっていないフレームを、捨てたフレームとして数えて保留から外す。外したフレームの結果が後から届いても公開しない。(3) `RenderWorld::TryConsumeCompletedGPUTimings()` が返す未読の区間を、300 フレームの履歴とは別に持つ(上限 4096 区間。超えたら最も古いフレームの区間を外し、捨てたフレームの数に足す)。履歴から押し出されたフレームの区間も、取得されるまで残して返す。同じ区間を 2 回返さない。(4) `BeginFrameStats` を呼ばずに `BeginFrame → Render → EndFrame` を繰り返す使い方でも、`TryConsumeCompletedGPUTimings()` は回収した区間を返す。(5) Debug と Release で Game のビルドが通る。
+- done-when: (1) 0 番のリスト(`m_CommandList`)が計測を始めなかったフレームでは、並列の記録に渡す追加のリストも計測を始めない。0 番だけが計測用のクエリプールを作れず、追加のリストでは作れた状態で、GPU 時間を購読して並列に記録したとする。その場合も、追加のリストだけが計測を始めて保留に登録されないフレームを作らない。0 番が計測を始めたフレームでは、今と同じく提出した全リストを保留に登録する。(2) `GPUTimingMailbox` が上限(4096 区間)を超えて区間を外したことを、期限切れなどの破棄と分けて `RenderWorld` へ伝える。`RenderWorld` は新しい区間を未読に足す前に、外されたフレーム以前の未読の区間をフレーム単位で外し、外したフレームを捨てたフレームの数に足す。例: フレーム 0 の 8 区間が未読のまま、フレーム 1〜205 の結果が各 20 区間届いてから初めて `TryConsumeCompletedGPUTimings()` を呼ぶと、4080 区間と、捨てたフレーム 2 件(フレーム 0 と 1)を返す。`RenderWorld::TryConsumeCompletedGPUTimings()` の引数と型は変えない。(3) Debug と Release で Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Release --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/RenderingCoordinator.h, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/Public/Rendering/RenderGPUTimingTypes.h, Library/Core/Public/Rendering/RenderWorld.h, Library/Core/Private/Rendering/RenderWorld.cpp, Library/Core/Public/Debug/FrameStatsHistory.h, Library/Core/Private/Debug/FrameStatsHistory.cpp, Library/Core/Public/Debug/HitchDetector.h, Library/Core/Private/Debug/HitchDetector.cpp, Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/CMakeLists.txt, Library/Core/Public/RHI/ICommandList.h, Library/Core/Public/RHI/GPUTimestamp.h, Library/Core/Private/RHI/Vulkan/VulkanCommandList.h, Library/Core/Private/RHI/Vulkan/VulkanCommandList.cpp, TASKS.md, PROGRESS.md
@@ -11442,7 +11442,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR107-DYNAMIC-RES
 
 ## G14-GR66-TRACKS-P5-P1: Cinematic が登録した転送用のモード ID が後から別の生成関数で上書きされても、再生要求の枠を開始待ちのまま残さない
-- status: todo
+- status: done
 - after: G14-GR66-TRACKS-P5
 - done-when: (1) Cinematic が転送用のモード ID(`<元の ID>.ScriptCutscenePush` または番号付きの名前)を登録して記録した後に、別の生成関数が同じ ID を `GameModeRegistry::Register` で上書きした場合を扱う。上書きの後の `PlayCutscene` では、元の `CutsceneMode` の生成関数(と Game が重ねた包み)を通るか、その要求の枠が Aborted で閉じるかのどちらかになる。上書きの後に出した要求のうち、モードが作られず `Enter` に届かなかったものは、毎フレーム 1 件ずつ要求し続けても有限のフレーム数のうちに Aborted で閉じる。上書きした生成関数が nullptr を返す場合も、別のモードを返す場合も同じに扱う。(2) 上書きを見つけたら、上書きした側の登録には手を触れない。転送用の生成関数は、空いている別の名前(今の番号付けの規則に従う)へ登録し直し、記録を更新する。(3) 上書きされた後に、スクリプトから毎フレーム 1 件ずつ要求しても、65 件目で `request_full` にならない。(4) 上書きを見つけるために登録簿の印が要るなら、`GameModeRegistry` に照会を追加するだけにとどめる(既存の `Register`・`Create`・`Contains` の振る舞いは変えない)。`GameModeStateMachine` の中は変えない。(5) Game が Debug でビルドできる。試験は作らない・回さない。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -11459,3 +11459,12 @@ TASK にした理由（判断の根拠）:
   3. `PostUpdate.ModuleTick` の時点では待ち行列が空でない。
 
   このため毎フレーム要求すると救済は一度も走らず、開始待ちの枠が 64 個たまって 65 件目が `request_full` になります。
+
+## G19-GR112-CRASH-WRITER-P1: 同じスレッド ID の名前を 2 つのスレッドが同時に登録しても、両方の名前が混ざった名前を残さない
+- status: done
+- effort: high
+- done-when: (1) `CrashBreadcrumbs.cpp` の `RegisterCrashThreadName` で、同じ項目に同時に書けるのを 1 つの書き手だけにする。今は版番号を読んでから奇数にして書き戻しており(247〜248 行)、ここが比較交換になっていないため 2 つの書き手が同時に書けてしまう。これを、版番号を書き込み中へ進める比較交換が成功した書き手だけが名前を書く形にする。ID を取った直後の名前の無い状態(`Version` の初期値 1)からも同じ手順で書き始められるようにする。(2) 書き手 A が先頭の数文字を書いた所で止まり、書き手 B が別の名前を登録し終え、その後で A が残りを書く順で動いても、表に残る名前と `FindCrashThreadName` が返す名前が、どちらかの書き手が渡した名前の丸ごとになる(`BBAA` のような混ざった名前にならない)。(3) 書き込み中の項目は、`FindCrashThreadName` の版番号の再確認で今までどおり捨てられる。2 人目の書き手が書き終えた後の版番号が、1 人目が書き終えた後の版番号と同じ値になってしまい、途中の読みを見逃す経路を残さない。読み手側にはヒープもロックも使わない。(4) `CrashBreadcrumbs.h` の `RegisterCrashThreadName` の説明に、同じ ID へ同時に登録したときの扱いを書く。(5) Debug と Release の Game のビルドが通る。試験は作らない(人の決まり)。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Diagnostics/CrashBreadcrumbs.cpp, Library/Core/Public/Diagnostics/CrashBreadcrumbs.h
+- from: G19-GR112-CRASH-WRITER
