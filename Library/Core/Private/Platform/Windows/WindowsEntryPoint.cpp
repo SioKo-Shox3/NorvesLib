@@ -5,6 +5,9 @@
 #include "Diagnostics/CrashHandlers.h"
 #include "Diagnostics/CrashReporter.h"
 #include "Diagnostics/CrashSession.h"
+#include "Platform/PlatformDialog.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformString.h"
 #include <Windows.h>
 #include <shellapi.h>
 #include <string>
@@ -164,13 +167,21 @@ int WINAPI WinMain(
     LPSTR /* lpCmdLine */,
     int /* nCmdShow */)
 {
+    namespace Boot = NorvesLib::Core::Boot;
     namespace Diagnostics = NorvesLib::Core::Diagnostics;
+    namespace Platform = NorvesLib::Core::Platform;
 
     EnableProcessDpiAwareness();
     auto arguments = ParseWindowsCommandLine();
+    {
+        // 起動設定を作る途中の異常にも、引数と環境変数による窓の抑止を適用する。
+        Boot::BootConfig dialogConfig;
+        dialogConfig.Arguments = arguments;
+        Diagnostics::SetCrashDialogSuppressed(Boot::ShouldSuppressFatalErrorDialog(dialogConfig));
+    }
     Diagnostics::InstallHandlers();
 
-    NorvesLib::Core::Boot::BootConfig config = NorvesLib::Core::Boot::CreateApplicationBootConfig();
+    Boot::BootConfig config = Boot::CreateApplicationBootConfig();
     config.Arguments = std::move(arguments);
 
     // エディタ連携（--bridge-port）時は READY 行を継承パイプへクリーンに届けるため、
@@ -184,33 +195,33 @@ int WINAPI WinMain(
         config.bLogToStdout = false;
     }
 
-    Diagnostics::ConfigureStorage(config);
     if (Diagnostics::AreCrashHandlersInstalled())
     {
+        Diagnostics::ConfigureStorage(config);
         wchar_t reports[Diagnostics::CrashPathChars];
         if (Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) != 0)
         {
-            const char *previousLog = nullptr;
+            const char *currentLogPath = nullptr;
 #if NORVES_BUILD_DEVELOPMENT
-            // LaunchApplication がログを開き直す前に、前回のログを退避する。
+            // LaunchApplication がログを開くときの作業ディレクトリを基準にする。
             const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
 #ifdef _UNICODE
-            const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, logFileName, -1, nullptr, 0, nullptr, nullptr);
-            NorvesLib::Core::Container::VariableArray<char> utf8(static_cast<size_t>(bytes));
-            if (bytes > 0 && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, logFileName, -1,
-                                                 utf8.data(), bytes, nullptr, nullptr) == bytes)
-            {
-                previousLog = utf8.data();
-            }
+            NorvesLib::Core::Container::String logFileNameUtf8;
+            Platform::WideToUtf8(logFileName, logFileNameUtf8);
 #else
-            previousLog = logFileName;
+            const auto *logFileNameUtf8 = logFileName;
 #endif
+            const auto fullPath = Platform::ResolveFullPathForDisplay(logFileNameUtf8);
+            if (Platform::IsAbsolutePath(fullPath))
+            {
+                currentLogPath = fullPath.c_str();
+            }
 #endif
-            Diagnostics::BeginCrashSession(reports, previousLog);
+            Diagnostics::BeginCrashSession(reports, currentLogPath);
         }
     }
 
-    const int result = NorvesLib::Core::Boot::LaunchApplication(config);
+    const int result = Boot::LaunchApplication(config);
     Diagnostics::EndCrashSession();
     Diagnostics::ShutdownCrashReporter();
     return result;

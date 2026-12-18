@@ -39,7 +39,7 @@ namespace NorvesLib::Core::Diagnostics
 
         bool WriteReport(CrashKind kind, const char* reason, const CrashExceptionInfo* info = nullptr) noexcept
         {
-            if (!ReportFatal(kind, reason, info))
+            if (!g_bInstalled.Load() || !ReportFatal(kind, reason, info))
             {
                 return false;
             }

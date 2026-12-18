@@ -27,6 +27,8 @@ namespace NorvesLib::Core::Diagnostics
         char ReportDirectory[3 * 1024] = {};
         /** Running のときに作った <reports>/<yyyyMMdd-HHmmss>-unknown-exit/（UTF-8）。作れなければ空 */
         char UnknownExitDirectory[3 * 1024] = {};
+        /** Running のときに記録した前回のログの絶対パス（UTF-8）。無ければ空 */
+        char LogPath[sizeof(ReportDirectory)] = {};
         /** 前回のログを写せたか */
         bool bCopiedLog = false;
     };
@@ -34,10 +36,11 @@ namespace NorvesLib::Core::Diagnostics
     /**
      * @brief 平常時に一度だけ呼び、前回の .session を読んでから今回の状態を running として記録する。ヒープを使う。
      * 前回が running なら時刻付きの unknown-exit フォルダを作り、前回の .session を session.txt に写す。
-     * previousLogPathUtf8 が指すログがあれば同じ名前で写す。nullptr ならログは写さない。
+     * 前回の log に記録されたログを同じ名前で写す。log の項目が無い場合だけ今回のパスを使う。
+     * @param currentLogPathUtf8 今回のログの絶対パス（UTF-8）。nullptr ならログの退避もパスの記録もしない。
      * @return 今回の .session を書けたら true。2 回目以降は何もせず false
      */
-    bool BeginCrashSession(const wchar_t* reportsDirectory, const char* previousLogPathUtf8);
+    bool BeginCrashSession(const wchar_t* reportsDirectory, const char* currentLogPathUtf8);
 
     /** @brief BeginCrashSession が読んだ前回の状態を返す。呼ぶ前は State が None */
     const PreviousSessionInfo& GetPreviousCrashSession() noexcept;

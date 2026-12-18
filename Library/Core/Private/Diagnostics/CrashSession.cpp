@@ -71,8 +71,10 @@ namespace NorvesLib::Core::Diagnostics
             return PreviousSessionState::None;
         }
 
-        void ParseSession(StringView text)
+        // log の値が空や不正でも、項目自体があれば true を返す。
+        bool ParseSession(StringView text)
         {
+            bool bHasLogField = false;
             while (!text.empty())
             {
                 const size_t end = text.find('\n');
@@ -103,6 +105,15 @@ namespace NorvesLib::Core::Diagnostics
                     const auto parsed = std::from_chars(value.begin(), value.end(), pid);
                     g_previous.ProcessId = parsed.ec == std::errc{} && parsed.ptr == value.end() ? pid : 0;
                 }
+                else if (key == StringView("log"))
+                {
+                    bHasLogField = true;
+                    CopyField(g_previous.LogPath, value);
+                    if (!Platform::IsAbsolutePath(g_previous.LogPath))
+                    {
+                        g_previous.LogPath[0] = '\0';
+                    }
+                }
                 else if (key == StringView("report"))
                 {
                     CopyField(g_previous.ReportDirectory, value);
@@ -112,6 +123,11 @@ namespace NorvesLib::Core::Diagnostics
             {
                 g_previous.ReportDirectory[0] = '\0';
             }
+            if (g_previous.State != PreviousSessionState::Running)
+            {
+                g_previous.LogPath[0] = '\0';
+            }
+            return bHasLogField;
         }
 
         bool CreateUnknownExitDirectory(const String& reports, String& directory)
@@ -216,7 +232,7 @@ namespace NorvesLib::Core::Diagnostics
         }
     }
 
-    bool BeginCrashSession(const wchar_t* reportsDirectory, const char* previousLogPathUtf8)
+    bool BeginCrashSession(const wchar_t* reportsDirectory, const char* currentLogPathUtf8)
     {
         SessionPhase expected = SessionPhase::NotStarted;
         if (!g_phase.CompareExchangeStrong(expected, SessionPhase::Starting))
@@ -263,14 +279,23 @@ namespace NorvesLib::Core::Diagnostics
             VariableArray<uint8_t> session;
             if (Platform::ReadFileBytes(path, session, MaxSessionBytes).bSuccess && !session.empty())
             {
-                ParseSession({reinterpret_cast<const char*>(session.data()), session.size()});
+                const bool bHasLogField = ParseSession({reinterpret_cast<const char*>(session.data()), session.size()});
                 if (g_previous.State == PreviousSessionState::Running)
                 {
-                    SaveUnknownExit(reports, session, previousLogPathUtf8);
+                    const char* logPath = currentLogPathUtf8 && bHasLogField ? g_previous.LogPath : currentLogPathUtf8;
+                    SaveUnknownExit(reports, session, logPath);
                 }
             }
 
-            const String running = String(Schema) + "state=running\n" + buildAndPid;
+            String running = String(Schema) + "state=running\n" + buildAndPid;
+            const StringView logPath(currentLogPathUtf8 ? currentLogPathUtf8 : "");
+            if (!logPath.empty() && logPath.size() < sizeof(g_previous.LogPath) &&
+                logPath.find_first_of("\r\n") == StringView::npos)
+            {
+                running += "log=";
+                running += currentLogPathUtf8;
+                running += '\n';
+            }
             const Container::Span<const uint8_t> bytes{reinterpret_cast<const uint8_t*>(running.data()), running.size()};
             if (!Platform::WriteFileAtomic(path, bytes, false).bSuccess)
             {

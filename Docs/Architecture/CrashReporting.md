@@ -4,10 +4,13 @@
 
 Windows で未処理の例外や異常終了を捉えたとき、起動に失敗したとき、描画を続けられなくなったときに、
 報告を手元の `Reports` フォルダに保存する。報告を自動で送信することはない。
-起動時にデバッガが付いている場合は異常終了のハンドラを設置せず、前回の終了状態も読み書きしない。
+起動時にデバッガが付いている場合は異常終了のハンドラを設置せず、保存先も初期化しない。
+前回の終了状態は読み書きせず、起動失敗や致命的な描画エラーの報告も書かない。
 
 報告を受け取ったら、まず `report.txt` の `kind` と `reason` で何が起きたかを確かめる。
-開発ビルドでは `thread_name` でスレッド名を調べ、`thread_id` と同じ番号の `tid` を `log_tail.txt` で探すと、直前の処理を追える。
+すべてのビルド構成で `thread_name` に `GameThread`、`RenderThread`、`JobSystem Worker <番号>` などの名前が入る。
+各スレッドは起動すると、本処理に入る前に名前を登録する。
+開発ビルドでは `thread_id` と同じ番号の `tid` を `log_tail.txt` で探すと、直前の処理を追える。
 例外が起きた場所を詳しく調べるには、`build_id` と `config` に合うシンボルを用意して `crash.dmp` を開く。
 
 ## 保存先の決め方
@@ -24,11 +27,11 @@ Game の既定の保存先は `%LOCALAPPDATA%/NorvesLib/Game/Reports/`。
 `<名前>` は `BootConfig::UserDataFolderName` で、Game では `Game` を指定している。
 空なら拡張子を除いた実行ファイル名を使い、それも取得できなければ `NorvesLib` を使う。
 
-保存先が未設定のときや、指定先に `Reports` を作れないときは、起動時に `GetTempPathW` で取得した
-一時フォルダの下の `NorvesLib/<名前>/Reports/` に退避する。起動設定を作る途中で落ちた場合は拡張子を除いた実行ファイル名を使う。
+起動時には `Reports` に試しのファイルを作れるか確かめる。作れない場合や保存先が未設定の場合は、
+`GetTempPathW` で取得した一時フォルダの下の `NorvesLib/<名前>/Reports/` に退避する。起動設定を作る途中で落ちた場合は拡張子を除いた実行ファイル名を使う。
 退避用の名前は先頭の 64 文字までを使い、ASCII の英数字と `-`、`_`、`.` 以外を `_` に置き換える。`.` と `..` だけの名前もそれぞれ `_` と `__` に置き換える。
 退避用の名前を設定できなかった場合は `%TEMP%/NorvesLib/Reports/` を探す。
-個別の報告フォルダやファイルの書き込みに失敗した時点では、別の場所に書き直さない。
+報告時に設定先で報告フォルダを作れない場合や `report.txt` を書けない場合は、一時フォルダで 1 回だけやり直す。
 
 開発ビルド（`Debug` と `RelWithDebInfo`）の `Game.log` は、ログを開いた時点の作業ディレクトリに残る。
 `--user-data-dir` で報告の保存先を変えても、このログの場所は変わらない。
@@ -162,7 +165,8 @@ GPU を選べずに起動に失敗した場合でも、候補を列挙できて�
 
 ハンドラを設置できた場合、起動時に `Reports/.session` を読み、今回の実行状態で書き換える。
 ファイルの先頭は `schema=norves_crash_session_v1` で、続いて `state`、`build`（ビルド ID）、`pid`（プロセス ID）を
-1 行ずつ `名前=値` で書く。`reported` のときだけ末尾に `report=<報告フォルダのパス>` が付く。
+1 行ずつ `名前=値` で書く。開発ビルドでは `running` のときに `log=<今回のログの絶対パス>` を記録する。
+`reported` のときだけ末尾に `report=<報告フォルダのパス>` が付く。
 
 | `state` | 書き込む時点 |
 |---|---|
@@ -171,8 +175,9 @@ GPU を選べずに起動に失敗した場合でも、候補を列挙できて�
 | `clean` | 報告がないまま通常の終了処理を通ったとき。終了コードが `0` だったことまでは示さない |
 
 次の起動で `running` が残っていると、今回の起動時刻で `Reports/<yyyyMMdd-HHmmss>-unknown-exit/` を作り、
-前回の `.session` を `session.txt` に写す。開発ビルドでは今回のログを開く前に、前回のログを読めれば
-同じファイル名（既定は `Game.log`）で写す。64 MiB を超えるログは写さず、`session.txt` に `log_copy=skipped_too_large` を追記する。
+前回の `.session` を `session.txt` に写す。開発ビルドでは今回のログを開く前に、前回の `log=` に記録した場所のログを読めれば、同じファイル名で写す。
+古い `.session` に `log=` がない場合だけ、今回の作業ディレクトリで起動設定のログ名（既定は `Game.log`）を使って探す。
+64 MiB を超えるログは写さず、`session.txt` に `log_copy=skipped_too_large` を追記する。
 `Release` はログを写さない。この処理では前回の `report.txt` や `crash.dmp` を作り直せない。
 
 開発ビルドではログの先頭付近の `BUILD_INFO` に続いて次の警告が出る。
@@ -184,8 +189,8 @@ PREVIOUS_SESSION_UNKNOWN_EXIT pid=<前回のプロセスID> build=<前回のビ�
 
 ## 捉えられる異常と限界
 
-`WinMain` は引数を解析し、`InstallHandlers` でハンドラを設置してから `CreateApplicationBootConfig` で起動設定を作る。
-その後 `ConfigureStorage` で保存先と窓の表示条件を決め、前回の状態を確認してからアプリを起動する。
+`WinMain` は引数を解析して窓の表示条件を決め、`InstallHandlers` を呼んでから `CreateApplicationBootConfig` で起動設定を作る。
+ハンドラを設置できた場合は `ConfigureStorage` で保存先を設定し、前回の状態を確認してからアプリを起動する。
 
 - Windows の構造化例外処理（SEH）で処理されなかった例外は、未処理例外フィルタ（UEF）で捉える。
   フィルタは例外情報とスレッド ID を報告に渡し、`EXCEPTION_EXECUTE_HANDLER` を返す。
@@ -213,7 +218,7 @@ Vulkan の論理デバイスを作った直後に UEF を設定し直す。開�
 
 `--no-dialog` を指定するか、環境変数を `NORVES_NO_DIALOG=1` にすると窓を出さない。
 `--exit-after-frames=`、`--exit-after-rendered-frames=`、`--capture-png=` で始まる引数があるときも同じ。
-クラッシュ時に使う設定は `ConfigureStorage` で保存するため、それより前の異常にはこの抑止が効かない。
+これらの指定は起動設定を作る前から有効で、作成中に異常が起きても窓を出さない。
 
 ## PDB の保管とダンプの開き方
 
