@@ -18500,3 +18500,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。
 - Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=map` が取り込みの前と同じ枠（見出し・未発見・戻る）のまま出ること。地図そのものの見え方は G15-GR70-MAP-CHECK で見る。
 - U22 小地図を HUD の方針に登録が無いときは描かず、そのための位置も取らない: 着地(直し 0 回)
+- G15-GR70-MAP-SCREEN(反復 3、評価の差し戻しの直し):
+  - Done: HUD の表示方針(`Assets/UI/ui_hud_policy.json`)に小地図のチャンネル `minimap` の登録が無いときは、小地図を描かず、小地図のためのプレイヤーの位置も取らない(`MiniMapWidget::GetVisibleAlpha`)。方針ファイルが無いときや、`minimap` の項目が無い古い方針でも、小地図は既定で出ない。登録があるときのフェードと表示の切り替えは今までどおり。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで。ImGui と文字描画を入れた構成)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころ: 今の方針(`minimap` は `"visible": false`)では、どのシーンでも小地図が出ないこと。方針の `minimap` を `"visible": true` にすると、草原(`--scene=grassland`)の画面の右上に円形の小地図が出る。地図の画面そのものの見え方は G15-GR70-MAP-CHECK で見る。
