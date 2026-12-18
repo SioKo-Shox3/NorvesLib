@@ -2,9 +2,13 @@
 #include "Boot/EntryPoint.h"
 #include "Boot/BootConfig.h"
 #include "Container/Containers.h"
+#include "Diagnostics/CrashHandlers.h"
+#include "Diagnostics/CrashReporter.h"
+#include "Diagnostics/CrashSession.h"
 #include <Windows.h>
 #include <shellapi.h>
 #include <string>
+#include <utility>
 #pragma comment(lib, "Shell32.lib")
 
 namespace
@@ -160,10 +164,14 @@ int WINAPI WinMain(
     LPSTR /* lpCmdLine */,
     int /* nCmdShow */)
 {
+    namespace Diagnostics = NorvesLib::Core::Diagnostics;
+
     EnableProcessDpiAwareness();
+    auto arguments = ParseWindowsCommandLine();
+    Diagnostics::InstallHandlers();
 
     NorvesLib::Core::Boot::BootConfig config = NorvesLib::Core::Boot::CreateApplicationBootConfig();
-    config.Arguments = ParseWindowsCommandLine();
+    config.Arguments = std::move(arguments);
 
     // エディタ連携（--bridge-port）時は READY 行を継承パイプへクリーンに届けるため、
     // デバッグコンソールに加えて stdout ログも無効化する。LaunchApplication が
@@ -176,5 +184,34 @@ int WINAPI WinMain(
         config.bLogToStdout = false;
     }
 
-    return NorvesLib::Core::Boot::LaunchApplication(config);
+    Diagnostics::ConfigureStorage(config);
+    if (Diagnostics::AreCrashHandlersInstalled())
+    {
+        wchar_t reports[Diagnostics::CrashPathChars];
+        if (Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) != 0)
+        {
+            const char *previousLog = nullptr;
+#if NORVES_BUILD_DEVELOPMENT
+            // LaunchApplication がログを開き直す前に、前回のログを退避する。
+            const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
+#ifdef _UNICODE
+            const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, logFileName, -1, nullptr, 0, nullptr, nullptr);
+            NorvesLib::Core::Container::VariableArray<char> utf8(static_cast<size_t>(bytes));
+            if (bytes > 0 && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, logFileName, -1,
+                                                 utf8.data(), bytes, nullptr, nullptr) == bytes)
+            {
+                previousLog = utf8.data();
+            }
+#else
+            previousLog = logFileName;
+#endif
+#endif
+            Diagnostics::BeginCrashSession(reports, previousLog);
+        }
+    }
+
+    const int result = NorvesLib::Core::Boot::LaunchApplication(config);
+    Diagnostics::EndCrashSession();
+    Diagnostics::ShutdownCrashReporter();
+    return result;
 }
