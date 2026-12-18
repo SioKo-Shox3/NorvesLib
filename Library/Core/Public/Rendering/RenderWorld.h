@@ -501,9 +501,10 @@ namespace NorvesLib::Core::Rendering
         /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
         /**
-         * @brief GPU 時間が届いた順にかかわらず、未読の区間を履歴から 1 回ずつ返す。GameThread から呼ぶ。
-         * フレームごとに最初に有効な値を受け取った回の同名パスを合算し、以後の回で届いた値は無視する。
-         * 履歴（300 フレーム）から押し出された未読のフレームは返らない。
+         * @brief 未読の GPU 計測区間を届いた順に 1 回ずつ返す。GameThread から呼ぶ。
+         * 統計が有効なときは履歴とは別に最大 4096 区間を保持し、無効な区間も同名の区間もそのまま返す。
+         * 上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレーム数に 1 を加える。
+         * outDroppedFrameCount には前回の取得後に捨てたフレーム数を Mailbox での破棄分も含めて返す。
          */
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
@@ -741,6 +742,7 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
         bool m_bFrameStatsOpen = false;
