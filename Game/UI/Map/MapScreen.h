@@ -55,9 +55,16 @@ namespace Game::UI::Map
     };
 
     // GameThread 専用。所有者が値で持ち、破棄する前に UiScreenStack から外す。
+    // 地図が渡されていないときは、見出しと未発見の表示と戻るボタンだけを出す。
     class MapScreen final : public NorvesLib::Core::UI::UiScreen
     {
     public:
+        enum class EChoice : uint8_t
+        {
+            None = 0,
+            Back = 1
+        };
+
         MapScreen();
         // シミュレーションを止めるかどうかは画面を積む前に設定する。
         void Configure(const MapScreenSettings& settings);
@@ -70,6 +77,8 @@ namespace Game::UI::Map
         // 選択結果と閉じる要求は、画面を外した後もそれぞれ一度だけ受け取れる。
         bool ConsumeSelectedDestination(Container::String& outMarkerId);
         bool ConsumeCloseRequest();
+        // ConsumeCloseRequest と同じ閉じる要求を、Back として一度だけ受け取る。
+        EChoice ConsumeChoice();
 
         const MapViewState& GetViewState() const { return m_View; }
         MapViewState& GetViewState() { return m_View; }
@@ -86,12 +95,15 @@ namespace Game::UI::Map
         const char* DebugName() const override { return "MapScreen"; }
 
     private:
+        bool HasMap() const;
         bool SyncProjection();
         void RefreshMarkers();
         void CenterOnMarker(const MapMarkerView& marker);
         void UpdateInput(const NorvesLib::Core::UI::UiScreenTickContext& context);
         void Confirm();
+        void RequestClose();
         void DrawMap(const NorvesLib::Core::UI::UiWidgetContext& widgets, const NorvesLib::Core::UI::UiRect& rect);
+        void DrawPlaceholder(const NorvesLib::Core::UI::UiScreenTickContext& context);
 
         MapScreenSettings m_Settings;
         MapScreenSources m_Sources;
@@ -107,6 +119,7 @@ namespace Game::UI::Map
         Container::String m_SelectedId;
         Container::String m_BlockedReasonKey;
         bool m_bCloseRequested = false;
+        bool m_bNeedsInitialFocus = false;
 
         uint32_t m_LastMapBoardCount = 0;
         Container::VariableArray<MapMarkerView> m_Visible;

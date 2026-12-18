@@ -1,0 +1,172 @@
+﻿// 音量と言語の変更を保存対象にし、UI の倍率はその場で反映する。
+#include "SettingsModel.h"
+#include "Asset/AssetFileReader.h"
+#include "Logging/LogMacros.h"
+#include "Save/SettingsStore.h"
+#include "Text/StringTable.h"
+#include "UI/UiSystem.h"
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+namespace Game::UI
+{
+    using namespace NorvesLib::Core;
+    using namespace NorvesLib::Core::literals;
+    using namespace NorvesLib::Core::UI;
+    using NorvesLib::Core::Save::SettingsStore;
+    using NorvesLib::Core::Save::UserSettings;
+
+    namespace
+    {
+        // ESettingsVolume の順に、読み書きする欄を並べる。
+        constexpr float UserSettings::* kVolumeFields[] = {
+            &UserSettings::MasterVolume,
+            &UserSettings::EffectVolume,
+            &UserSettings::AmbienceVolume,
+        };
+
+        struct LanguageEntry
+        {
+            const char* Code;
+            Identity LabelKey;
+        };
+
+        constexpr LanguageEntry kLanguages[] = {
+            {"ja", "settings.language.ja"_id},
+        };
+        constexpr size_t kLanguageCount = std::size(kLanguages);
+
+        size_t FindLanguage(Container::AnsiStringView code)
+        {
+            for (size_t i = 0; i < kLanguageCount; ++i)
+            {
+                if (code == Container::AnsiStringView(kLanguages[i].Code))
+                {
+                    return i;
+                }
+            }
+            return kLanguageCount;
+        }
+    } // namespace
+
+    void SettingsModel::Attach(SettingsStore* store, UiSystem& ui, StringTable& strings)
+    {
+        if (m_Store != store)
+        {
+            m_bDirty = false;
+        }
+        m_Store = store;
+        m_Ui = &ui;
+        m_Strings = &strings;
+    }
+
+    void SettingsModel::Detach()
+    {
+        m_Store = nullptr;
+        m_Ui = nullptr;
+        m_Strings = nullptr;
+        m_bDirty = false;
+    }
+
+    float SettingsModel::GetVolume(ESettingsVolume volume) const
+    {
+        const auto index = static_cast<size_t>(volume);
+        return m_Store && index < std::size(kVolumeFields) ? m_Store->Get().*kVolumeFields[index] : 1.0f;
+    }
+
+    void SettingsModel::SetVolume(ESettingsVolume volume, float value)
+    {
+        const auto index = static_cast<size_t>(volume);
+        if (!m_Store || index >= std::size(kVolumeFields))
+        {
+            return;
+        }
+
+        const auto field = kVolumeFields[index];
+        const float level = std::isnan(value) ? 1.0f : std::clamp(value, 0.0f, 1.0f);
+        if (m_Store->Get().*field == level)
+        {
+            return;
+        }
+        auto settings = m_Store->Get();
+        settings.*field = level;
+        if (m_Store->Set(settings))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    float SettingsModel::GetUiScale() const
+    {
+        return m_Ui ? m_Ui->GetScaleModel().GetUserScale() : 1.0f;
+    }
+
+    void SettingsModel::SetUiScale(float scale)
+    {
+        if (m_Ui)
+        {
+            m_Ui->SetUserScale(std::isnan(scale) ? 1.0f : std::clamp(scale, kUiScaleMin, kUiScaleMax));
+        }
+    }
+
+    Identity SettingsModel::GetLanguageLabelKey() const
+    {
+        const size_t index = m_Strings ? FindLanguage(m_Strings->GetActiveLanguage()) : kLanguageCount;
+        return index < kLanguageCount ? kLanguages[index].LabelKey : Identity{};
+    }
+
+    bool SettingsModel::CycleLanguage(int direction)
+    {
+        if (!m_Store || !m_Strings)
+        {
+            NORVES_LOG_WARNING("SettingsModel", "設定の保存先がないため、言語を切り替えられません。");
+            return false;
+        }
+        if (direction == 0)
+        {
+            return false;
+        }
+
+        const size_t current = FindLanguage(m_Strings->GetActiveLanguage());
+        const size_t step = direction > 0 ? 1 : kLanguageCount - 1;
+        const size_t next = current == kLanguageCount ? 0 : (current + step) % kLanguageCount;
+        const char* code = kLanguages[next].Code;
+
+        // 読み込み済みならそのまま切り替えられる。未読み込みのときだけ資産を読む。
+        if (!m_Strings->SetActiveLanguage(code))
+        {
+            const Asset::AssetFileReader reader;
+            if (!m_Strings->LoadLanguage(code, reader) || !m_Strings->SetActiveLanguage(code))
+            {
+                NORVES_LOG_WARNING("SettingsModel", "言語を「%s」に切り替えられませんでした。", code);
+                return false;
+            }
+        }
+
+        if (m_Store->Get().Language != code)
+        {
+            auto settings = m_Store->Get();
+            settings.Language = code;
+            if (m_Store->Set(settings))
+            {
+                m_bDirty = true;
+            }
+        }
+        return true;
+    }
+
+    bool SettingsModel::SaveIfDirty()
+    {
+        if (!m_bDirty)
+        {
+            return true;
+        }
+        if (!m_Store || !m_Store->Save().bSuccess)
+        {
+            return false;
+        }
+        m_bDirty = false;
+        return true;
+    }
+} // namespace Game::UI

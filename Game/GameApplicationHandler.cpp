@@ -38,6 +38,8 @@
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseScenes.h"
+#include "Scenes/UiGalleryMode.h"
+#include "Scenes/UiGalleryOptions.h"
 #endif
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
@@ -163,6 +165,7 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         // --sun-shadow-auto-disable-lux=<lux>: 太陽の地表照度が指定値を下回ると太陽の影を省く（0 は省かない）。
         constexpr const TCHAR *kSunShadowAutoDisableLuxOption = TEXT("--sun-shadow-auto-disable-lux=");
+        constexpr const TCHAR *kForceInputDeviceOption = TEXT("--force-input-device=");
 #endif
         // --sky-occluder-demo: Rendering3DTest に空の遮蔽物を配置する。
         constexpr const TCHAR *kSkyOccluderDemoOption = TEXT("--sky-occluder-demo");
@@ -198,6 +201,7 @@ namespace Game
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
+        Game::Scenes::UiGalleryOptions s_UiGalleryOptions;
 #endif
         bool s_bSkyOccluderDemo = false;
         // --scene=<id>: ランチャーを飛ばして直接入るシーン（Scenes/SceneCatalog.h の id。launcher でランチャー）。引数なしの起動はランチャー。
@@ -1380,6 +1384,13 @@ namespace Game
         }
 
 #if NORVES_BUILD_DEVELOPMENT
+        String uiGalleryError;
+        if (!Scenes::ParseUiGalleryArguments(args, s_UiGalleryOptions, uiGalleryError))
+        {
+            LOG_ERROR_F("UI_GALLERY_ARGS_INVALID %s", uiGalleryError.c_str());
+            return false;
+        }
+
         Game::Cutscene::CutsceneSequenceOptions sequenceOptions;
         String sequenceError;
         const auto sequenceResult = Game::Cutscene::ParseCutsceneSequenceArguments(args, sequenceOptions, sequenceError);
@@ -1685,6 +1696,26 @@ namespace Game
             }
 
 #if NORVES_BUILD_DEVELOPMENT
+            String inputDeviceValue;
+            if (TryStripPrefix(args[i], kForceInputDeviceOption, inputDeviceValue))
+            {
+                using NorvesLib::Core::Input::EInputDeviceKind;
+                if (inputDeviceValue == String(TEXT("keyboard")))
+                {
+                    m_UiHost.SetForcedInputDevice(EInputDeviceKind::KeyboardMouse);
+                }
+                else if (inputDeviceValue == String(TEXT("gamepad")))
+                {
+                    m_UiHost.SetForcedInputDevice(EInputDeviceKind::Gamepad);
+                }
+                else
+                {
+                    LOG_ERROR("--force-input-device には keyboard または gamepad を指定してください");
+                    return false;
+                }
+                continue;
+            }
+
             String shutterAngleValue;
             if (TryStripPrefix(args[i], kCameraShutterAngleOption, shutterAngleValue))
             {
@@ -4922,7 +4953,7 @@ namespace Game
 
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
-            m_UiHost.Attach(*engine);
+            m_UiHost.Attach(*engine, m_InputSettings);
             engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
         }
 
@@ -6367,6 +6398,13 @@ namespace Game
         {
             LOG_WARNING_F("ASSET_PREVIEW_ARGS_IGNORED scene=%s --asset-preview-* は asset-preview のシーンだけで使います", scene->Id);
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if ((s_UiGalleryOptions.bScreenSpecified || s_UiGalleryOptions.bScaleSpecified) &&
+            !Scenes::SceneTextEquals(scene->Id, Scenes::kUiGallerySceneId))
+        {
+            LOG_WARNING_F("UI_GALLERY_ARGS_IGNORED scene=%s --ui-screen と --ui-scale は ui-gallery のシーンだけで使います", scene->Id);
+        }
+#endif
 
         // 視点の一覧。先頭が既定の視点。撮影スクリプトが -Views を省いたときに、全視点を撮るのに読む。
         {
@@ -7071,6 +7109,17 @@ namespace Game
                 mode->GetData().m_PreRenderSlot = preRenderSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
+            });
+        registerMode(
+            Scenes::kUiGalleryModeId,
+            [this](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+            {
+                const Scenes::UiGalleryServices services{
+                    &m_InputSettings, &m_GameSession,
+                    m_SaveDirectoryOverride.empty()
+                        ? NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory()
+                        : Platform::GetUserDataDirectoryUnder(m_SaveDirectoryOverride, "Game")};
+                return MakeUnique<Scenes::UiGalleryMode>(s_UiGalleryOptions, services);
             });
 #endif
 

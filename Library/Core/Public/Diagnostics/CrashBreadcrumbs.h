@@ -69,7 +69,12 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief 新しい方から完全な項目を最大 maxCount 件集め、seq の昇順に out へ並べて件数を返す */
     uint32_t CopyRecentCrashPasses(CrashPassBreadcrumb* out, uint32_t maxCount) noexcept;
 
-    /** @brief 64 件の表に名前を登録する。同じ ID は上書きし、新規 ID で満杯なら何もしない */
+    /**
+     * @brief 64 件の表に名前を登録する。同じ ID は上書きし、新規 ID で満杯なら何もしない
+     *
+     * 同じ ID への登録が重なると、書き手は 1 人ずつ順に名前を書き込む。
+     * 複数の名前が混ざることはなく、最後に書き終えた名前が丸ごと残る。
+     */
     void RegisterCrashThreadName(uint32_t threadId, const char* name) noexcept;
 
     bool FindCrashThreadName(uint32_t threadId, char* out, uint32_t outBytes) noexcept;

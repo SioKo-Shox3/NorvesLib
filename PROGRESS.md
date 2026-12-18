@@ -18387,50 +18387,108 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
 
 - G19-GR112-CRASH-WRITER 要起票: `CrashBreadcrumbs.cpp:247–252, 277–299` で同じスレッドIDに対して、Aが `AAAA` の先頭2文字を書いたところで停止し、Bが `BBBB` を登録してからAが残りを書き終えると、`FindCrashThreadName` がどちらも登録していない `BBAA` を返します。
-## G15-GR70-MAP-SCREEN 地図の全画面・小地図・プレイヤーと敵の表示(2026-12-18、run 20261218-025217 の反復 1、完了)
-- U1 地図を開く入力のアクション Map を足す: 着地(直し 0 回)
-- U2 地図の板と霧の板を作る関数を足す: 着地(直し 0 回)
-- U3 マーカーの板とラベルの置き場所を作る関数を足す: 着地(直し 0 回)
-- U4 地図の画面の入力を 1 フレーム分の命令にまとめる部品を足す: 着地(直し 0 回)
-- U5 地図の世界からの供給元(プレイヤーと敵)を足す: 着地(直し 0 回)
-- U6 地図の画像が無いシーンのダミーの地図を作る部品を足す: 着地(直し 0 回)
-- U7 MapScreen(地図の全画面のモーダル)を足す: 着地(直し 0 回)
-- U8 HUD の小地図 MiniMapWidget を足す: 着地(直し 0 回)
-- U9 地図の実行時の持ち主 MapRuntime を足す: 着地(直し 0 回)
-- U10 GameApplicationHandler に地図をつなぎ、--map-smoke を足して verify を通す: 着地(直し 0 回)
-- Done: 地図の全画面 `MapScreen`(UI の画面の積みに載せる全画面のモーダル)・HUD の小地図 `MiniMapWidget`・それらを持つ `MapRuntime` を `Game/UI/Map` に足し、`GameApplicationHandler` が値で持って起動後に用意し、毎フレーム更新し、終了前に片付ける。全画面は 1 つの UI の層に、地図の板 → 霧 → マーカー → ラベルの順で描く。霧は地図の全体を 0.35 倍の暗さで 1 枚描き、発見済みのセルの行のランを同じテクスチャの UV のまま通常の明るさで重ねる(同じテクスチャ・サンプラー LinearMipClamp・同じ合成なので 1 つのバッチになる)。表示域の外のランとマーカーは出さない。操作はパン(ドラッグ・矢印・左スティック)、ズーム(ホイール・トリガー・+/-)、マーカーの巡回(Q/E・肩のボタン)、決定、閉じる(Esc・B)。開いている間にシミュレーションを止めるかは設定(既定 true)。目的地の選択のモード(`BeginDestinationSelect` と絞り込み `IMapDestinationFilter`。既定の `MapReachedDestinationFilter` は到達済みの ID だけを選ばせ、選べないときは理由のキー `map.travel.*` を画面に出す)を持つ。入力のアクション `Map`(Gameplay の文脈。M キーとパッドの Back)で開く。小地図は同じ地図のテクスチャをプレイヤーの周りだけ UVRect で切り、円のマスクで HUD に出す(HUD のチャンネル `minimap`、方針の既定は非表示)。プレイヤーは追従カメラの pivot の Entity の位置と向き、敵は `EnemyComponent` の位置で、撃破済みは出さない。発見済みの格子はプレイヤーの位置で 0.5 秒ごとに発見する。地図の画像が無いシーンは単色 + 格子のダミーの地図(原点中心の ±256 m、512×512、ミップ付き)を作る。`--scene=<id> --map-smoke` で、シーンの準備の後に地図を開き、地図の対角線を発見済みにして `MAP_SMOKE=PASS` を出して終わる(`--capture-png` があれば撮影の終了に任せる)。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 1bcb96d の作業ツリー(変更なし)で回し、終了コード 0(Game.exe のリンクまで。`Game/UI/Map` の新しい 9 本と `GameApplicationHandler.cpp` をコンパイルし、エラー 0 件)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-build.txt`。U10 の作業ツリーで Release の Game のビルドも終了コード 0。変えた既存のファイル(`GameInputActions.h`・`DefaultInputBindings.json`・`ui_hud_policy.json`・`README.md`・`GameApplicationHandler.cpp/.h`)は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
-- 人が見るときの見どころ: `--game-flow` でタイトルから入り、プレイ中に M(パッドは Back)で地図が全画面で開く。今はどのシーンもダミーの地図(緑灰の地に格子)で、歩いた周りだけ明るくなる。マウスのドラッグ・ホイール、矢印・+/-、Q/E で動かし、Esc で閉じる。小地図は既定で出ない(`minimap` のチャンネルを表示にすると右上に円の小窓が出る)。`--scene=<id> --map-smoke --capture-png=<path> --capture-ui` で、対角線を発見済みにした地図を撮れる(撮影は回していない)。
-- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
-- Notes: 試験は作らない決まりなので、done-when (5) の `MapBoardOutputTest`・`MapScreenVulkanTest` は足していない(`Test/`・`Docs/Testing.md` は変えていない)。撮影・GPU の確かめは回さない決まり。
-- Notes: ハンドラが地図を値で持つため、`paths:` の外の `Game/GameApplicationHandler.h` に include 1 行とメンバ 1 つを足した。
-- Notes: 地図の地域とシーンの対応はまだ無く、全シーンでダミーの地図を使う(`MapRuntime::Attach` の地域が空)。地域を渡すと `Maps/<地域>/map_transform.json` と `Assets/Maps/<地域>/Map.png` を読む口はあるが、その経路は画像が無く通していない。発見の半径 40 m は仮の値。小地図には霧を重ねていない(未発見の範囲も見える)。暗い地図の板は丸める前の見える UV、ランは丸めた後の px から戻した UV を使うので、両者は 0.5 px 以内でずれうる。
-- Notes: 文字のキー `map.travel.unreached`・`map.travel.not_destination`・`map.travel.no_focus` は `Assets/Text` に無い(このタスクの範囲外。開発ビルドではキーがそのまま出る)。目的地の選択を使う G15-GR71-TRAVEL-WIRE の範囲で足す想定。
-- Notes: 地図はプレイ中(入力の文脈が Gameplay)だけ M で開く。`--scene=<id>` で直接入るシーンが Gameplay の文脈を積まない場合は M で開かない(`--map-smoke` は直接開く)。
-- 要起票: 発見済みの格子とマーカーの印を、実際の保存と読み込み(`Game/UI/Map/MapProgressSave.h` の `WriteMapProgress`・`ReadMapProgress` を進行データの保存の流れから呼ぶ)へつなぐ作業が、一覧のどのタスクにも無い。今は再起動すると地図の発見が消える。
-- U11 プレイヤーの向きを +Z 前方にそろえ、敵のマーカー ID を個体ごとに固定する: 着地(直し 0 回)
-- U12 地図の画面の矢印の角度を +Z 前方にそろえ、収まらない矢印を出さない: 着地(直し 0 回)
-- U13 小地図のプレイヤーの矢印を小窓の内側に収める: 着地(直し 0 回)
-- U15 霧の下地の板と発見済みの板で、同じ画素の UV をそろえる: 着地(直し 0 回)
-- U14 地図の画面のマーカーとラベルを表示域で切り、描いた板の数を外から読めるようにする: 着地(直し 1 回)
-- U16 シーンの地図の画像を使い(取れなければ格子の地図へ)、--map-smoke を UI の描画まで確かめる形にして verify を通す: 着地(直し 0 回)
-- Done(反復 2・評価の 6 点の直し): (1) プレイヤーの向きを、エンジンの前方(+Z)に合わせた。`MapWorldSources` は前方を `rotation * UnitZ` で求めて `atan2(x, z)`(0 = +Z、90 = +X。`QuadrupedLocomotionComponent` の Yaw と同じ)を返し、`WorldYawToScreenRadians` は前方を (sin, cos) として画面の角度に変える。全画面と小地図の矢印が進む向きを指す。(2) 開発ビルドでは `--map-smoke` でも Canvas を作り(`Game/Boot/GameBoot.cpp` の条件に 1 つ足した)、シーンの準備ができた時に UI が初期化されていなければ `MAP_SMOKE=FAIL reason=ui_uninitialized`、地図の画面が霧とマーカーの板を 1 枚も積めていなければ `reason=not_drawn` で終える。`MAP_SMOKE=PASS` の行に `boards=<数>` を足した。(3) シーンの ID から地図の地域を決める表(`ResolveMapRegionForScene`。grassland → `Maps/Grassland`)を足し、ゲームの流れなら InGame のシーン、`--scene=<id>` ならそのシーンの地域を `MapRuntime::Attach` に渡す。座標変換は読めて画像が取れないとき(要求が通らない・無効なハンドルが返る)は、地図を外さずに格子の地図へ切り替える(ログ `MAP_RUNTIME fallback=dummy`)。(4) 全画面の地図は、霧・マーカー・ラベルを積む間だけ表示域を整数 px に内側へ丸めた矩形で切る(見出し・閉じる案内・選べない理由はその外)。回転したプレイヤーの矢印は外接円が表示域に収まるときだけ出し、小地図の矢印は外接円が円(四角)の内側に収まる位置まで寄せる。(5) 敵のマーカー ID を個体(World の中で使い回されない `ObjectId`)ごとに一度だけ割り当て、撃破済みの判定より先に採番し、番号を使い回さない。先頭の個体を撃破しても 2 体目は `#2` のまま。(6) 霧の下地の板の矩形を表示域の内側へ整数 px に丸め、その角を `WindowToUV` で戻した UV を貼る。発見済みのランの板も同じ対応で UV を求めるので、同じ画素は同じ UV を引く(正方形の地図・801×600 px・倍率 1 で左端の U はどちらも 1/1200)。
-- 確かめ(反復 2): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 83ad501 で回し、終了コード 0(`MapRuntime.cpp`・`MapScreen.cpp`・`GameApplicationHandler.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-iter2-build.txt`。U16 の作業ツリーで Release の Game のビルドも終了コード 0。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
-- 人が見るときの見どころ(反復 2): `--game-flow` のプレイ中に M で地図を開き、歩く向きと矢印の向きが合うか。地図を端までパンしたとき、マーカーのアイコン・概略の円・ラベルが地図の枠の外にはみ出さないか。小地図のチャンネル `minimap` を表示にし、地図の四隅の近くで矢印が円の内側に留まるか。`Assets/Maps/Grassland/`(G12 が焼く地図の画像と座標変換)を置いて `--scene=grassland --map-smoke` を起動すると、ログの `MAP_RUNTIME attached source=asset` と `MAP_SMOKE=PASS ... texture=asset` で実際の画像を使ったことが分かる(撮影・起動の確かめは回していない)。
-- Notes(反復 2): `paths:` の外の `Game/Boot/GameBoot.cpp` に、開発ビルドの `--map-smoke` で Canvas を作る条件を 1 つ足した。地図の地域はゲームの流れと `--scene=<id>` の起動で決まり、ランチャーから後で入ったシーンは今までどおり格子の地図を使う。敵のマーカー ID は World の中で個体に固定するが、ランチャーを経て同じシーンに入り直すと個体の ObjectId が変わるので、前に入った時の敵の発見の印は引き継がない(起動し直した場合は走査の順が同じなら同じ ID)。この作業ツリーには `Assets/Maps/Grassland/` が無く、画像を使う経路は通していない。
-- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
-- U17 地図の座標変換を設定済みの AssetSystem から読み、発見の判定の直前に敵の位置を更新する: 着地(直し 0 回)
-- U18 地図の用意(MapRuntime::Attach)をアセットの設定の後へ移す: 着地(直し 0 回)
-- U20 U19 の差分を当て直し、準備の後に地図の確認が止まり続けないよう上限をかけて、タスクの verify を通す: 着地(直し 0 回)
-- Done(判断で再開した後・評価の 4 点の直し): (a) `m_MapRuntime.Attach` を、`OnPostInitialize` のアセットの設定(`ReloadConfiguredAssetManifest` と `InstallCookedManifestUnavailableAssetSystem`)の直後へ移した。UI の Host の設定は元の場所のまま。(b) 地図の座標変換は設定済みの `AssetSystem`(地形の系が持つもの。ハンドラの `m_AssetSystemSnapshot` と同時に設定される)から `Assets/<地域>/map_transform.json` を `AssetKind::Raw` で解決し、BOM を除いて `MapProjection::LoadFromJsonText` に渡す。`AssetSystem` が無いときと解決できないときだけ、展開済みのファイルを読む。どの経路で読んだかはログの `MAP_RUNTIME transform=cooked|loose|file` で分かる。(c) `--map-smoke` は開発ビルドの `registerMode` がランチャー以外のモードを作るときに立てる印(`MapRuntime::NotifySceneModeEntered`)の後から数える。地図が最前面に来るまで毎フレーム `IsSceneReady()` を見て、準備が済む前は地図を開かない。準備を待つ上限は 36000 フレーム(理由 `scene_not_ready`)、準備が済んでからの上限は今までどおり 1800 フレーム(理由 `timeout`)。準備が済んだ後、地図が最前面に来る前に準備の印が偽へ戻ったときも、1800 フレームで `timeout` として終える(地図を開くとシミュレーションが止まるので、印が偽のまま戻らず確認が終わらなくなるのを防ぐ)。(d) `MapRuntime::Tick` で、発見の判定(`UpdateDiscovery`)の直前に敵の位置を更新し、同じ時点のプレイヤーと敵の位置で判定する。同じフレームの定期の敵の更新は重ねない。
-- 確かめ(判断で再開した後): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 2cf0070(作業ツリーは変更なし)で回し、終了コード 0。構成は通常のもの(ImGui と文字描画あり)で、構成から 1067 段をビルドし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告とエラーは 0 件。出力は `.harness/relay/G15-GR70-MAP-SCREEN.verify/verify-1.txt`、写しは `.harness/runs/20261218-075213/verify-G15-GR70-MAP-SCREEN-build.txt`。`registerMode` の変更は前の実行枠で Release の Game のビルドも通っている(`.harness/runs/20261218-075213/U19-prev-unit-verify.txt`)。
-- 人が見るときの見どころ(判断で再開した後): `--scene=grassland --map-smoke` を起動し、ログで `SCENE_READY scene=grassland` の後に地図が開き、`MAP_SMOKE=PASS` で終わるかを見る。`Assets/Maps/Grassland/` を置かず、G12 の `map_transform.nvpkg` と地図の画像をマニフェストにだけ入れた構成では、ログの `MAP_RUNTIME transform=` が `cooked`、`MAP_SMOKE=PASS` の `texture=` が `asset` になるかを見る(Game の起動と撮影はしていない)。
-- Notes(判断で再開した後): 前の実行枠(NorvesLib-4)は `--map-smoke` を直す U19 の差分を作ったところで止まった。作業ツリーが移って取り込めなかったので、同じ差分を U20 で当て直し、準備の後に偽へ戻ったときの上限を足した。`registerMode` を通らないモード(ゲームの流れのタイトル・ポーズ・終わりの画面と、カットシーン)は印を立てない。`--game-flow` では、InGame が作るシーンのモードで印が立つ。`--scene=launcher --map-smoke` では、ランチャーからシーンに入るまで数え始めない。
-- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
-- U21 地図の確認をシーンへの入場の成否で進め、失敗なら撮影の有無に関わらず終了コード 1 で終え、タスクの verify を通す: 着地(直し 1 回)
-- Done(判断で再開した後 2 回目・評価の 2 点の直し): (1) 地図の確認(`--map-smoke`)を、シーンへの入場の成否で進めるようにした。新しい `MapSceneEntryGameMode`(`Game/UI/Map`)がランチャー以外のモードを包み、`Enter` が `Succeeded` を返したときだけ `MapRuntime::NotifySceneModeEntered` を呼ぶ。`Failed` を返したときとモードを作れなかったときは `NotifySceneModeEnterFailed` を呼び、地図を開かずに `MAP_SMOKE=FAIL reason=scene_enter_failed` を出して終了コード 1 で終える。`registerMode` にあった「モードを作る前に知らせる包み」はこれに置き換えた。(2) `MapRuntime::FinishSmoke` は 2 回目以降は何もしない。失敗は撮影の指定に関わらず `RequestExit(1)`、成功は撮影と併用していないときだけ `RequestExit(0)`(併用したときは終了を撮影に任せる。`--capture-session` も撮影に含めた)。(3) 地図の確認の結果が出るまで撮影を待たせる。結果が出るまで `HasPendingAssetConsumers()` が真を返し、`--capture-png` の撮影と終了が止まる(`--capture-png` は必ず読み込みが落ち着くのを待つ撮り方になる)。`--capture-views` の撮影も同じ間待つ。撮影が先に終了コード 0 で終えることはない。(4) 地図の確認が結果を出さずに残る経路を塞いだ。`MapRuntime::Attach` が失敗したら `attach_failed` で終了コード 1。`--scene=launcher` と `--map-smoke` の組、自分で終了を頼む `--map-capture`・`--camera-path-capture-time` と `--map-smoke` の併用は、引数の確かめで拒む。
-- 確かめ(判断で再開した後 2 回目): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 8b6e800(作業ツリーは変更なし)で回し、終了コード 0。通常の構成(ImGui と文字描画あり)で構成から 1068 段、`MapSceneEntryGameMode.cpp`・`MapRuntime.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告は 0 件。
-- 読んで確かめたこと(判断で再開した後 2 回目): 撮影の指定があるときも、`scene_not_ready`・`timeout`・`ui_uninitialized`・`closed`・`not_drawn`・`unrevealed`(`TickSmoke` → `FinishSmoke`)、`scene_enter_failed`(モードの包み → `NotifySceneModeEnterFailed` → `FinishSmoke`)、`attach_failed`(`Attach` → `FinishSmoke`)のどれも `RequestExit(1)` に届く。`Engine::RequestExit` は最初の要求だけが効く。撮影は結果が出るまで待つので、失敗したときの終了コードは 1 になる。
-- 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
-- Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
-- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+
+- U1 転送用のモード ID の上書きを生成関数の中身で見分け、登録し直して、届かなくなった要求を Aborted で閉じる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 1、完了)
+- Done: Cinematic が登録した転送用のモード ID が、後から別の生成関数で `Register` に上書きされたことを見分けるようにした。`GameModeRegistry` には、登録中の生成関数を返す照会 `FindCreator` だけを足した(`Register`・`Create`・`Contains` は変えていない)。転送の生成関数を名前付きの関数オブジェクト `ScriptPushCreator` にして持ち主と登録ごとの番号を持たせ、`std::function::target` で型・持ち主・番号・登録簿・元の ID が記録と一致するかを照合する。`PlayCutscene`(枠を確保する前)と `CinematicModule::Tick` で一致しない記録を見つけたら、次の 3 つをする。(1) その転送用 ID へ Push して開始待ちのままの要求を Aborted で閉じる。(2) 上書きした側の登録には触らず、今の番号付けの規則で空いている別の名前へ転送の生成関数を登録し直し、記録を更新する。(3) 警告 `CUTSCENE_SCRIPT stage=push_mode_overwritten` を 1 行出す。転送の生成関数は、既に閉じた要求(世代が変わった要求を含む)にはモードを作らない。上書きした生成関数が nullptr を返すか別のモードを返すかに関係なく、同じに扱う。`GameModeStateMachine` は変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` と `CinematicModule.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験は作らず、回していない。
+- コードを読んで追った結果: (a) 上書きの後に毎フレーム 1 件ずつ要求したとき: 次の `PlayCutscene` で上書きを見つけ、新しい名前の転送の生成関数へ Push する。元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr ならその要求を Aborted で閉じる。(b) 上書きした時点で、古い ID への Push が待ち行列に残っていたとき: 見つけた時点でその要求を Aborted で閉じる。後で上書きした側の包みから転送の生成関数が呼ばれても、閉じた要求にはモードを作らない。(c) 新しい名前もまた上書きされたとき: そのたびに同じ処理をするので、開始待ちで残るのは上書きの間に積んだ分だけになり、毎フレーム要求しても 65 件目で `request_full` にならない。(d) スクリプトの要求が止まった後: `Tick` が毎フレーム照合するので、上書きされた ID へ積んだ要求は次の Tick で閉じる。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界: 上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える(上書きした側の登録を消さない決まりのため)。古い ID への Push 自体は待ち行列に残るので、上書きした側の生成関数がそのとき別のモードを作ることはある(Cinematic の再生の枠は閉じている)。起動・撮影の確かめは回さない決まり。人が見るときは、スクリプトで `PlayCutscene` を 1 回呼んだ後に、`CutsceneMode.ScriptCutscenePush` を nullptr を返す生成関数で `Register` し直し、続けて毎フレーム `PlayCutscene` を呼ぶ。警告 `push_mode_overwritten` が 1 回出て、65 件目以降も `request_full` が出ないことを見る。
+- U2 転送の生成関数を複製したら登録番号を無効にし、複製を登録し直しても上書きとして見つける: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 2、完了)
+- Done: 評価者の差し戻しを直した。転送の生成関数の登録番号を、複製すると 0 になり移動では引き継ぐ型(`ScriptPushToken`)に包んだ。登録簿から `FindCreator` で複製した生成関数を、一時的な上書きの後に `Register` で戻しても、番号が 0 なので照合で上書きと見なされる。その ID に積んだ開始待ちの要求は Aborted で閉じ、転送の生成関数は空いている別の名前へ登録し直す。通常の登録(`std::function` への格納と `m_Creators[id] = std::move(creator)`)は移動だけなので、番号は保たれる。登録簿は `std::unordered_map` を継いだノード型なので、再ハッシュで生成関数が複製されることはない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界は反復 1 と同じ(上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える)。複製して戻すたびに上書きとして扱うので、その都度 ID が 1 つ増える。
+
+- U1 スレッド名の登録を版番号の比較交換で1人の書き手に限る: 着地(直し 0 回)
+
+### G19-GR112-CRASH-WRITER-P1(反復 1)
+- Done: `RegisterCrashThreadName` で、版番号を書き込み中へ進める比較交換に成功した書き手だけが名前を書くようにした。版番号は 1 = ID を取った直後で名前なし、3 以上の奇数 = 書き込み中、2 以上の偶数 = 確定。名前なしの 1 からは 3 へ、確定の偶数 v からは v+1 へ進め、書き終えたら +1 する。確定後の版番号は登録のたびに必ず大きくなるので、読み手の版番号の再確認が途中の読みを見逃さない。ほかの書き手が書き込み中なら yield して待ち、後から書き終えた名前が丸ごと残る。`FindCrashThreadName` は変えていない。ヘッダの説明に同時登録の扱いを書いた。
+- 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 書き込み中の書き手が止まったままだと、同じ ID への次の登録は待ち続ける(登録は起動時の呼び出しで、クラッシュ処理からは呼ばれない前提)。
+- U2 版番号が一周したときに確定値が 0 にならないようにする: 着地(直し 0 回)
+### G19-GR112-CRASH-WRITER-P1(反復 2)
+- Done: 評価の差し戻しを直した。32 ビットの版番号が一周して書き込み中の値が UINT32_MAX になったとき、確定値が 0 に戻り、次の書き込みで名前なしを表す 1 が現れて 2 人が同時に書けてしまっていた。確定値が 0 になる場合は 2 にし、初期化後に 0 と 1 が現れないようにした。読み手は変えていない。
+- 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 一周の前後で同じ確定値 2 が再び現れるが、その間に 2^31 回の登録が要るため、読み手の 1 回の読みの間に起きることは考えない。
+
+- G19-GR112-CRASH-WRITER-P1 要起票: `FindCrashThreadName` が `AAAA` の先頭2文字を読んだところで停止し、同じIDに `BBBB` を2,147,483,647回登録してから読み取りを再開すると、版番号が一周して元の確定値に戻り、`AABB` を返せます。今回の2人の同時登録とは別に、1回の読み取り中に版番号が一周する場合の制約が残ります。
+
+- U1 新しい画面の文字列・見出しの文字集合・HUD の既定をデータに足す: 着地(直し 0 回)
+- U2 新しい画面に共通の枠（見出し・中身の窓・戻るボタン・確認の小窓）を作る: 着地(直し 0 回)
+- U3 設定の値（音量 3 種・言語・UI の倍率）の読み書きをまとめる: 着地(直し 0 回)
+- U4 操作の割り当ての変更（候補の一覧・捕まえ始め・取り消し・適用と保存）をまとめる: 着地(直し 0 回)
+- U6 手動のセーブのスロットの要約を読み取りだけで集める: 着地(直し 1 回)
+- U9 クレジットの画面を作る: 着地(直し 1 回)
+- U5 設定の画面を作る: 着地(直し 0 回)
+- U7 手動のセーブの要求と完了の受け取り、選んだスロットのロードをまとめる: 着地(直し 0 回)
+- U10 ui-gallery のシーンの定義と起動引数の読み取りを足す: 着地(直し 0 回)
+- U8 セーブとロードの画面を作る: 着地(直し 0 回)
+- U11 ui-gallery の GameMode（背景・指定の画面を開く・倍率・準備完了）を作る: 着地(直し 0 回)
+- U12 ハンドラに ui-gallery の引数の読み取りと GameMode の登録をつなぐ: 着地(直し 0 回)
+
+## G15-GR68-GAME-SCREENS（2026-12-18、run 20261218-025213・反復 1）
+- Done: 設定・セーブとロード・クレジットの画面を `Game/UI/Screens/` に作った（SettingsScreen・SaveLoadScreen・CreditsScreen と、共通の枠 MenuScreenLayout、値を扱う SettingsModel・RebindController・SaveLoadController・SaveSlotSummary）。画面の文字はすべて `Assets/Text/ja.strings.json` のキー（足したキーは 24 件）。開発ビルドだけの検証のシーン `ui-gallery` を足した（`--scene=ui-gallery --ui-screen=<title|pause|settings|save|credits|confirm-quit|ending|map> --ui-scale=<0.5〜2.5>`。ランチャーのカードには出さない）。HUD の既定 `Assets/UI/ui_hud_policy.json` は、操作のプロンプト・暗転・顎のゲージ（GR20 の握りのゲージ）の 3 項目を `interaction_prompt`・`fade`・`grip_gauge` の名前で、どれも `visible: false` で並べた。
+- 証拠: `.harness/relay/G15-GR68-GAME-SCREENS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。新しい画面・ギャラリー・`GameApplicationHandler.cpp` をコンパイルして `Game.exe` までリンクし、警告は 0 件）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、新しいソース 20 本は UTF-8 + BOM + CRLF。試験（GameUiScreensTest を含む）は作らない・回さない決まりなので作っていない・回していない。アプリの起動と撮影はしていない。
+- 人が見るときの見どころ: `Game.exe --scene=ui-gallery --ui-screen=settings`（音量 3 つ・UI の倍率・無効の解像度とフルスクリーン・言語・操作の割り当て・無効のアクセシビリティの行、スクロールと戻る）、`--ui-screen=save`（セーブとロードの切り替え・スロット 3 つ・上書きの確認）、`--ui-screen=credits`（フォントの OFL の表記 2 件。ホイールと上下のキー・パッドで送る）を、`--ui-scale=0.5` と `2.5`、720p と 2160p で見る。撮影は `Scripts/CaptureScene.ps1 -Scene ui-gallery -GameArgs capture-ui,ui-screen=settings` の形で、準備完了の印は `SCENE_READY scene=ui-gallery`。
+- 決めたこと:
+  - ui-gallery は SceneCatalog.h の一覧（ランチャーのカード）の外に置き、`FindScene` が最後に照合する（ランチャーから入ると Canvas が作られず UI を描けないため）。GameMode の ID も SceneCatalog.h に置き（GameModeIds.h は範囲の外）、起動引数はハンドラの .cpp の中の変数に持った（ヘッダは範囲の外）。
+  - 手動のセーブのスロットは 0〜2 の 3 つ（`SaveLoadScreenConfig` の既定）。一覧は保存のファイルを読むだけで作り（改名も進行の適用もしない）、空き・使用中・読めない・新しい版を出す。状態の決め方は `SaveSlotStore::LoadSlot` と同じ順にした。ロードは今の GameSession に `SetCurrentSlot` してから `BeginContinue` する。
+  - 操作の割り当ては Gameplay の文脈のボタンの動作だけを並べ、キーボード・マウスの最初の割り当てを替えて保存する（Move・Look の 2 軸と Menu の文脈は扱わない）。動作の名前のキーは `input.action.<小文字の動作名>`。
+  - 言語の行は対応する言語の表（今は ja だけ）を回す。UI の倍率は UserSettings に欄が無いので保存しない。
+  - アクセシビリティは `SettingsScreen::SetAccessibilityRows` で外から行を足す口だけにし、行が無ければ無効の行を出す（G15-GR120 が使う）。
+  - ギャラリーの `map` は地図の画面がまだ無いので背景だけを出し、`UI_GALLERY_SCREEN_UNAVAILABLE screen=map` の警告を出す（G15-GR70-MAP-SCREEN が画面を作ったら UiGalleryMode に足す）。
+- Next: ランナーの評価。ui-gallery の撮影の確かめは G15-GR68-UI-CHECK と G15-GR69-TEXT-CHECK がする。
+- Notes:
+  - 既知の限界: 操作の割り当ての行は入力源のグリフ ID（例 `kb.Space`）をそのまま出す。グリフの表示は G15-GR121 が替える。キーで割り当ての捕まえを始めたとき、その決定のキーが新しい割り当てに入らないかは人が触って確かめる。
+  - 既知の限界: メニューの画面は Screen の層に描く。同じ層の中では文字が面より後に描かれる（`UiDrawList` の `MakeUiOrderInLayer` が種類を通し番号より先に比べる）ので、Pause の上に重ねると Pause の文字が透ける。ギャラリーは背景を Hud の層に描くので起きない。
+  - 実行枠 u1 には `Library/ThirdParty/freetype` のサブモジュールが無く、U4 の確かめは ImGui と文字描画を切った設定で通っていた。後の単位で既定の設定に戻してビルドし、仕上げのビルドも既定の設定で通った。
+  - 要起票: Title・Pause のメニューから設定・セーブとロード・クレジットの画面を開く接続（Game/GameModes の Flow のモードの変更と、Pause からロードした後のシーンの作り直しが要る。今は ui-gallery からだけ開ける）。
+  - 要起票: 保存した言語（UserSettings の Language）を Game が起動時に選び直す処理が無い（保存はするが次の起動で使われない）。
+
+- G15-GR68-GAME-SCREENS 要起票: ユーザーデータ保存先が無い状態（`SettingsModel::HasStore() == false`）で [SettingsScreen.cpp](file:///home/kawamon/.slots/NorvesLib-1/Game/UI/Screens/SettingsScreen.cpp#L89-L100) の `SettingsScreen::Back()` を呼ぶと、未変更（`m_bDirty == false`）でも `SettingsModel::SaveIfDirty()` が `false` を返し、保存失敗の警告と `settings.save_failed` が表示される（`OnLeave()` の `!m_Model.SaveIfDirty() && m_Model.IsDirty()` と判定が食い違っている）。
+- U13 地図の画面の枠を作り、ui-gallery で地図を開いて準備完了を画面の有無で決める: 着地(直し 0 回)
+- U14 入力の名前・修飾キー・ホイールの向きの表示の文字列を足す: 着地(直し 0 回)
+- U16 セーブの一覧の候補の選び方を実際のロードとそろえる: 着地(直し 0 回)
+- U15 操作の割り当ての表示を文字列の表から組み立てる: 着地(直し 0 回)
+
+### G15-GR68-GAME-SCREENS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - ui-gallery の `--ui-screen=map` で地図の画面の枠（`Game/UI/Map/MapScreen`。見出し・未発見の表示・戻る）を積み、選んだ画面が積まれたときだけ `SCENE_READY scene=ui-gallery` を出すようにした。地図の板・霧・マーカー・パンとズームは G15-GR70-MAP-SCREEN が同じ `MapScreen` に足す。
+  - 設定の画面の操作の割り当てを、`ja.strings.json` の `input.key.*`・`input.mouse.*`・`input.wheel.*`・`input.modifier.*`・`input.combo` から組み立てて表示する（例: `Ctrl+Space`、ホイールの上下左右）。言語を替えると次のフレームから新しい言語で出る。
+  - セーブの一覧で、主ファイルとバックアップを実際のロード（`SaveSlotStore::LoadSlot`）と同じ規則（版の移行の結果と書き込み番号）で選び、選んだ中身が読めなければ「読み込めないセーブデータ」と出すようにした。
+  - 保存先が無いときに、何も変えずに設定の画面を戻ると保存の失敗が出ていた不具合を直した（前の要起票の件）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` の操作の割り当ての行（既定のジャンプが「Space」、Ctrl を押しながら割り当てると「Ctrl+Space」）、`--ui-screen=map`（見出し「地図」と「未発見」と戻る）、`--ui-screen=save`（壊れた主ファイルのスロット）。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 地図の画面は後のタスクを待たず、同じ名前・場所（`Game/UI/Map/MapScreen`）の枠だけを先に作った（G15-GR70-MAP-SCREEN の done-when の置き場所に合わせた）。
+  - 範囲外で見つけたこと: `Library/Core/Private/Component/InputPromptComponent.cpp:212` に、入力のグリフの内部 ID をそのまま表示し得る処理がある（G15-GR121 のグリフの表が入れば置き換わる見込み。直していない）。
+
+- G15-GR68-GAME-SCREENS 要起票: `progress.flags` に保存対象として未登録のキーを含む正常なセーブを一覧で選ぶと、`SaveSlotSummary.cpp:107–112` はロードを有効にしますが、`GameApplicationHandler.cpp:4850–4855` は適用を拒否します。同じデータでは `GameSession.cpp:220–224` の「つづきから」も無効になります。
+
+- U1 UI の Label が文中の {icon:Action} を入力のグリフの板で描く(ライブラリ側): 着地(直し 0 回)
+- U2 Game の UI ホストを入力の割当と装置に結び、--force-input-device を足す: 着地(直し 0 回)
+- U3 近づいたときの操作のプロンプトを HUD に出す: 着地(直し 0 回)
+
+## G15-GR121-INLINE-PROMPT
+- Done:
+  - UI の Label が文中の `{icon:Action}` を、今の入力の文脈・装置・割当で解決し、文字の基準線と高さに合わせたグリフの板で描く。画像の無いもの(未割当など)は代わりの文字に置き換える。装置・割当・入力の文脈が変わると組み直す。
+  - Game の UI ホストが UiSystem のグリフの解決器を GameInputSettings の割当に結び、リバインドの確定を通知で受ける。
+  - 開発ビルドの起動引数 `--force-input-device=<keyboard|gamepad>` で、UI(文中と HUD)のグリフの装置を固定する(`Docs/Testing.md` に記載)。
+  - HUD の操作のプロンプト: `InteractionService::OnPromptChanged` を購読し、`hud.interaction_prompt`(`{icon:Interact} {0}`)に PromptTextKey の訳を入れて、`interaction_prompt` のチャンネルが表示のときだけ画面の下中央に描く。`ui_hud_policy.json` の既定は `visible: false` のまま。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(構成から Game.exe のリンクまで)。試験は作らない・回さない決まりなので、done-when の試験(TextLayoutInlineIconTest・InteractionPromptHudTest)は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: `Assets/UI/ui_hud_policy.json` の `interaction_prompt` を `{"visible": true}` にし、操作の対象を置いたシーンで近づくと、画面の下中央に「[ボタンのグリフ] 調べる」が出て、離れると消える。`--force-input-device=gamepad` と `keyboard` でグリフが替わる。設定の画面でリバインドすると、文中のグリフがすぐ替わる。
+- Notes:
+  - 判断: HUD は `IUiHost` に足した `OnDrawHud` から毎フレーム描く(UiSystem::Tick の HUD のチャンネルの更新の後、HUD の層)。方針が登録されていないときも出さない。
+  - 判断: `--force-input-device` は UI のグリフだけを固定し、ワールドの InputPromptComponent とカーソルの方針は実際の装置に従う。
+- U4 文中のアイコンを今の入力の文脈と操作名の全体で解決する(評価の差し戻し): 着地(直し 0 回)
+- G15-GR121-INLINE-PROMPT(反復 3、評価の差し戻しの直し):
+  - Done: 文中の `{icon:...}` を、`.` で文脈を分けずに今の InputMapper の文脈と操作名の全体で解決する(`UiSystem::ResolveInlineIcon`)。操作名に `.` を含む割当(例: `Gameplay` の `Menu.Confirm`)も今の文脈の割当で描く。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころは前の反復の記載と同じ(HUD の方針で `interaction_prompt` を有効にし、操作の対象に近づく。キーボードとパッドを替えて文中のグリフが替わるかを見る)。

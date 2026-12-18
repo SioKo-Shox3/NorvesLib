@@ -1,9 +1,11 @@
 ﻿// 全画面の地図を描き、表示位置と倍率の操作、マーカーの巡回、目的地の選択を処理する。
+// 地図が渡されていないときは、見出しと未発見の表示と戻るボタンを出す。
 #include "UI/Map/MapScreen.h"
 
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Text/StringTable.h"
+#include "UI/Screens/MenuScreenLayout.h"
 #include "UI/UiScaleModel.h"
 #include <cmath>
 
@@ -65,9 +67,14 @@ namespace Game::UI::Map
         SyncProjection();
     }
 
+    bool MapScreen::HasMap() const
+    {
+        return m_Sources.Projection && m_Sources.Projection->IsValid();
+    }
+
     bool MapScreen::SyncProjection()
     {
-        if (!m_Sources.Projection || !m_Sources.Projection->IsValid()) return false;
+        if (!HasMap()) return false;
 
         // 同じオブジェクトに地図を読み直した場合も、表示窓が持つ変換のコピーを更新する。
         const auto& next = m_Sources.Projection->GetTransform();
@@ -111,6 +118,11 @@ namespace Game::UI::Map
         return requested;
     }
 
+    MapScreen::EChoice MapScreen::ConsumeChoice()
+    {
+        return ConsumeCloseRequest() ? EChoice::Back : EChoice::None;
+    }
+
     void MapScreen::OnEnter()
     {
         m_SelectedId.clear();
@@ -121,6 +133,7 @@ namespace Game::UI::Map
         m_PendingSteps = 0;
         m_Input.Reset(m_Sources.Input);
         m_bNeedsInitialView = true;
+        m_bNeedsInitialFocus = true;
     }
 
     void MapScreen::OnLeave()
@@ -193,44 +206,68 @@ namespace Game::UI::Map
     void MapScreen::OnTick(const UiScreenTickContext& context)
     {
         m_LastMapBoardCount = 0;
+        if (!SyncProjection())
+        {
+            DrawPlaceholder(context);
+            return;
+        }
+
         const auto& widgets = context.Widgets;
         const auto screen = widgets.Scale.GetViewportRect();
         const auto rect = screen.Inset(UiInsets::Uniform(widgets.Scale.DpToPx(m_Settings.MarginDp)));
-        const bool valid = SyncProjection();
-        if (valid)
+        const auto window = m_View.GetCurrentWindow();
+        if (window.X != rect.X || window.Y != rect.Y || window.Width != rect.Width || window.Height != rect.Height)
         {
-            const auto window = m_View.GetCurrentWindow();
-            if (window.X != rect.X || window.Y != rect.Y || window.Width != rect.Width || window.Height != rect.Height)
-            {
-                m_View.SetWindowRect(rect.X, rect.Y, rect.Width, rect.Height);
-            }
-
-            // 初期位置、巡回、描画で同じフレームの可視マーカーを使う。
-            RefreshMarkers();
-            if (m_bNeedsInitialView && !rect.IsEmpty())
-            {
-                // 先に倍率を決め、全体表示の制限でプレイヤーの位置が中央に戻るのを防ぐ。
-                m_View.SetZoom(m_Settings.InitialZoom);
-                if (!m_Visible.empty() && m_Visible.back().Id == MapMarkerRegistry::PlayerMarkerId)
-                {
-                    CenterOnMarker(m_Visible.back());
-                }
-                else
-                {
-                    m_View.CenterOn({0.5, 0.5});
-                }
-                m_View.SnapToTarget();
-                m_bNeedsInitialView = false;
-            }
-            if (context.bIsTop) UpdateInput(context);
-            m_View.Tick(context.RealDeltaSeconds);
+            m_View.SetWindowRect(rect.X, rect.Y, rect.Width, rect.Height);
         }
+
+        // 初期位置、巡回、描画で同じフレームの可視マーカーを使う。
+        RefreshMarkers();
+        if (m_bNeedsInitialView && !rect.IsEmpty())
+        {
+            // 先に倍率を決め、全体表示の制限でプレイヤーの位置が中央に戻るのを防ぐ。
+            m_View.SetZoom(m_Settings.InitialZoom);
+            if (!m_Visible.empty() && m_Visible.back().Id == MapMarkerRegistry::PlayerMarkerId)
+            {
+                CenterOnMarker(m_Visible.back());
+            }
+            else
+            {
+                m_View.CenterOn({0.5, 0.5});
+            }
+            m_View.SnapToTarget();
+            m_bNeedsInitialView = false;
+        }
+        if (context.bIsTop) UpdateInput(context);
+        m_View.Tick(context.RealDeltaSeconds);
 
         const auto previousLayer = widgets.DrawList.GetLayer();
         widgets.DrawList.SetLayer(UiLayer::Screen);
         DrawPanel(widgets, screen, {0.015f, 0.018f, 0.02f, 1.0f}, UiDrawCategory::Surface);
-        if (valid) DrawMap(widgets, rect);
+        DrawMap(widgets, rect);
         widgets.DrawList.SetLayer(previousLayer);
+    }
+
+    void MapScreen::DrawPlaceholder(const UiScreenTickContext& context)
+    {
+        const auto frame = DrawMenuFrame(context, EMenuScreen::Map, "map.title"_id, false);
+        const auto& widgets = context.Widgets;
+        const auto previousLayer = widgets.DrawList.GetLayer();
+        widgets.DrawList.SetLayer(UiLayer::Screen);
+        UiLabelParams label;
+        label.Align = TextAlign::Center;
+        label.VerticalAlign = 0.5f;
+        label.MaxLines = 1;
+        DrawLabel(widgets, frame.ViewPx,
+                  NorvesLib::Core::Engine::GEngine->GetStringTable().Get("map.undiscovered"_id), label);
+        widgets.DrawList.SetLayer(previousLayer);
+
+        const UiWidgetId ids[]{frame.BackId};
+        SetMenuInitialFocus(context, ids, frame.BackId, m_bNeedsInitialFocus);
+        if (DrawMenuBack(context, frame))
+        {
+            RequestClose();
+        }
     }
 
     void MapScreen::DrawMap(const UiWidgetContext& widgets, const UiRect& rect)
@@ -321,15 +358,25 @@ namespace Game::UI::Map
         LOG_INFO("MAP_SCREEN action=blocked reason=%s", m_BlockedReasonKey.c_str());
     }
 
+    void MapScreen::RequestClose()
+    {
+        EndDestinationSelect();
+        m_bCloseRequested = true;
+        LOG_INFO("MAP_SCREEN action=close");
+    }
+
     bool MapScreen::OnAction(UiAction action)
     {
+        if (action == UiAction::Cancel)
+        {
+            RequestClose();
+            return true;
+        }
+        // 地図が無い間は、決定と巡回の操作を受け取らない。
+        if (!HasMap()) return false;
+
         switch (action)
         {
-        case UiAction::Cancel:
-            EndDestinationSelect();
-            m_bCloseRequested = true;
-            LOG_INFO("MAP_SCREEN action=close");
-            return true;
         case UiAction::Confirm:
             Confirm();
             return true;

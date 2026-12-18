@@ -81,6 +81,14 @@ namespace NorvesLib::Core::GameMode
             return m_Creators.find(id) != m_Creators.end();
         }
 
+        /// 指定 ID に登録されている生成関数を返す。未登録なら nullptr。
+        /// 返したポインタは、次に Register を呼ぶまでの間だけ使う。
+        const Creator* FindCreator(GameModeId id) const
+        {
+            auto it = m_Creators.find(id);
+            return it != m_Creators.end() ? &it->second : nullptr;
+        }
+
     private:
         /// GameModeId（= Identity）→ Creator のマッピング。Identity::Hasher でハッシュする。
         Container::UnorderedMap<GameModeId, Creator, GameModeId::Hasher> m_Creators;

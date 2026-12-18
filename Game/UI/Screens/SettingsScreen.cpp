@@ -1,0 +1,388 @@
+﻿// 音量、表示、言語、操作の割り当てとアクセシビリティをスクロールできる一覧に描く。
+#include "SettingsScreen.h"
+#include "InputBindingText.h"
+#include "MenuScreenLayout.h"
+#include "Engine/Engine.h"
+#include "Logging/LogMacros.h"
+#include "Text/StringTable.h"
+#include "UI/UiDrawList.h"
+#include <algorithm>
+
+namespace Game::UI
+{
+    using namespace NorvesLib::Core;
+    using namespace NorvesLib::Core::UI;
+
+    namespace
+    {
+        constexpr auto kScreen = EMenuScreen::Settings;
+        constexpr UiWidgetId kScrollId = MakeMenuId(kScreen, 1);
+        constexpr UiSliderRange kVolumeRange{0.0f, 1.0f, 0.05f};
+        constexpr UiSliderRange kScaleRange{kUiScaleMin, kUiScaleMax, 0.1f};
+
+        UiRect RightColumn(const UiRect& box, bool bWaiting = false)
+        {
+            const float left = UiScaleModel::SnapPx(box.X + box.Width * (bWaiting ? 0.32f : 0.5f));
+            return UiRect::FromEdges(left, box.Y, box.Right(), box.Bottom());
+        }
+    } // namespace
+
+    SettingsScreen::SettingsScreen()
+    {
+        bBlocksInput = true;
+        bShowsCursor = true;
+        bPausesSimulation = true;
+    }
+
+    void SettingsScreen::SetInputSettings(Game::Input::GameInputSettings* settings)
+    {
+        m_InputSettings = settings;
+    }
+
+    void SettingsScreen::SetAccessibilityRows(Container::Span<const SettingsExtraRow> rows)
+    {
+        m_ExtraRows = rows;
+    }
+
+    SettingsScreen::EChoice SettingsScreen::ConsumeChoice()
+    {
+        const EChoice choice = m_Choice;
+        m_Choice = EChoice::None;
+        return choice;
+    }
+
+    void SettingsScreen::OnEnter()
+    {
+        m_Choice = EChoice::None;
+        m_bNeedsInitialFocus = true;
+        m_bCancelCapture = false;
+        m_CaptureId = kInvalidUiWidgetId;
+        m_Scroll = {};
+        m_Error = {};
+        auto& engine = *Engine::GEngine;
+        m_Model.Attach(m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr,
+                       engine.GetUiSystem(), engine.GetStringTable());
+        if (m_InputSettings)
+        {
+            m_Rebind.Attach(*m_InputSettings);
+        }
+    }
+
+    void SettingsScreen::OnLeave()
+    {
+        m_Rebind.Detach();
+        if (!m_Model.SaveIfDirty())
+        {
+            NORVES_LOG_WARNING("SettingsScreen", "設定画面を閉じるときに設定を保存できませんでした。");
+        }
+        m_Model.Detach();
+    }
+
+    void SettingsScreen::Back()
+    {
+        if (m_Choice == EChoice::None)
+        {
+            if (!m_Model.SaveIfDirty())
+            {
+                m_Error = "settings.save_failed"_id;
+                NORVES_LOG_WARNING("SettingsScreen", "戻るときに設定を保存できませんでした。");
+            }
+            m_Choice = EChoice::Back;
+        }
+    }
+
+    bool SettingsScreen::OnAction(UiAction action)
+    {
+        if (m_Rebind.IsCapturing())
+        {
+            // 同じフレームに届くほかの入力も、待ち受けを終えるまでここで受け止める。
+            if (action == UiAction::Cancel)
+            {
+                m_bCancelCapture = true;
+            }
+            return true;
+        }
+        if (action != UiAction::Cancel)
+        {
+            return false;
+        }
+        Back();
+        return true;
+    }
+
+    void SettingsScreen::BuildRows(bool bEnabled)
+    {
+        m_Rows.clear();
+        m_EnabledIds.clear();
+        size_t previous = 0;
+        const auto add = [&](ERow kind, Identity key, bool bAvailable = false, size_t index = 0)
+        {
+            // 一覧の先頭はスクロール用に空け、戻るボタンの番号は使わない。
+            const size_t slot = m_Rows.size() + 2;
+            if (slot >= kMenuBackSlot)
+            {
+                return;
+            }
+            const auto id = MakeMenuId(kScreen, static_cast<uint32_t>(slot));
+            auto& row = m_Rows.emplace_back(Row{kind, key, index, {.Id = id, .bEnabled = bEnabled && bAvailable}});
+            if (row.Control.bEnabled)
+            {
+                if (!m_EnabledIds.empty())
+                {
+                    row.Control.NavUp = m_EnabledIds.back();
+                    m_Rows[previous].Control.NavDown = id;
+                }
+                row.Control.NavDown = MakeMenuId(kScreen, kMenuBackSlot);
+                previous = m_Rows.size() - 1;
+                m_EnabledIds.push_back(id);
+            }
+        };
+
+        const bool bStore = m_Model.HasStore();
+        add(ERow::Heading, "settings.tab.audio"_id);
+        add(ERow::Volume, "settings.volume.master"_id, bStore, static_cast<size_t>(ESettingsVolume::Master));
+        add(ERow::Volume, "settings.volume.sfx"_id, bStore, static_cast<size_t>(ESettingsVolume::Effect));
+        add(ERow::Volume, "settings.volume.ambience"_id, bStore, static_cast<size_t>(ESettingsVolume::Ambience));
+        add(ERow::Heading, "settings.tab.graphics"_id);
+        add(ERow::Scale, "settings.ui_scale"_id, true);
+        // 解像度とフルスクリーンは GR118・GR107 の後に有効にする。
+        add(ERow::Unavailable, "settings.resolution"_id);
+        add(ERow::Fullscreen, "settings.fullscreen"_id);
+        add(ERow::Heading, "settings.tab.language"_id);
+        add(ERow::Language, "settings.language"_id, bStore);
+        const auto entries = m_Rebind.GetEntries();
+        if (!entries.empty())
+        {
+            add(ERow::Heading, "settings.tab.controls"_id);
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                add(ERow::Binding, entries[i].LabelKey, true, i);
+            }
+        }
+        if (m_ExtraRows.empty())
+        {
+            add(ERow::Unavailable, "settings.accessibility"_id);
+        }
+        else
+        {
+            add(ERow::Heading, "settings.accessibility"_id);
+            for (size_t i = 0; i < m_ExtraRows.size(); ++i)
+            {
+                const auto& extra = m_ExtraRows[i];
+                add(ERow::Extra, extra.LabelKey, extra.Get.IsBound() && extra.Set.IsBound(), i);
+            }
+        }
+    }
+
+    void SettingsScreen::DrawRow(const UiScreenTickContext& context, const Row& row, const UiRect& box, float& uiScale)
+    {
+        const auto& widgets = context.Widgets;
+        auto& interaction = context.Interaction;
+        const auto& strings = Engine::GEngine->GetStringTable();
+        const auto& style = GetDefaultUiControlStyle();
+        UiLabelParams label;
+        label.VerticalAlign = 0.5f;
+        label.MaxLines = 1;
+        if (row.Kind == ERow::Heading)
+        {
+            label.ColorLinear = style.AccentColorLinear;
+            DrawLabel(widgets, box, strings.Get(row.LabelKey), label);
+            return;
+        }
+
+        auto control = row.Control;
+        const bool bWaiting = m_Rebind.IsCapturing() && control.Id == m_CaptureId;
+        control.bEnabled = control.bEnabled && !m_Rebind.IsCapturing();
+        control.RectPx = RightColumn(box, bWaiting);
+        const float end = control.RectPx.X - widgets.Scale.DpToPx(12.0f);
+        const auto name = UiRect::FromEdges(box.X, box.Y, end, box.Bottom());
+        if (!control.bEnabled && !bWaiting)
+        {
+            label.ColorLinear = style.DisabledTextColorLinear;
+        }
+        DrawLabel(widgets, name, strings.Get(row.LabelKey), label);
+
+        switch (row.Kind)
+        {
+        case ERow::Heading:
+            break;
+        case ERow::Volume:
+        {
+            const auto volume = static_cast<ESettingsVolume>(row.Index);
+            float value = m_Model.GetVolume(volume);
+            if (DrawSlider(widgets, interaction, control, kVolumeRange, value))
+            {
+                m_Model.SetVolume(volume, value);
+            }
+            break;
+        }
+        case ERow::Scale:
+            if (DrawSlider(widgets, interaction, control, kScaleRange, uiScale))
+            {
+                // ポインタで拡大したときも、次の配置で倍率の行を窓の中に保つ。
+                interaction.SetFocus(control.Id);
+            }
+            break;
+        case ERow::Unavailable:
+            DrawButton(widgets, interaction, control, strings.Get("settings.unavailable"_id));
+            break;
+        case ERow::Fullscreen:
+        {
+            const auto* store = m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr;
+            bool fullscreen = store && store->Get().bFullscreen;
+            DrawToggle(widgets, interaction, control, strings.Get("settings.unavailable"_id), fullscreen);
+            break;
+        }
+        case ERow::Language:
+        {
+            const auto key = m_Model.GetLanguageLabelKey();
+            if (DrawButton(widgets, interaction, control, strings.Get(key.IsValid() ? key : "settings.unavailable"_id)))
+            {
+                m_Model.CycleLanguage(1);
+            }
+            break;
+        }
+        case ERow::Binding:
+        {
+            if (bWaiting)
+            {
+                // 待ち受けの案内は右側を広げ、狭い画面でも取り消し方まで見せる。
+                DrawButton(widgets, interaction, control, {});
+                label.Style = "caption";
+                label.Align = TextAlign::Center;
+                label.ColorLinear = style.AccentColorLinear;
+                label.MaxLines = 2;
+                DrawLabel(widgets, control.RectPx, strings.Get("settings.rebind.waiting"_id), label);
+                break;
+            }
+            const auto& entry = m_Rebind.GetEntries()[row.Index];
+            const auto text = entry.bAssigned ? FormatInputBindingText(strings, entry.Binding)
+                                              : Container::AnsiString(strings.Get("input.unassigned"_id));
+            if (DrawButton(widgets, interaction, control, text))
+            {
+                if (m_Rebind.Begin(row.Index))
+                {
+                    m_Error = {};
+                    m_CaptureId = control.Id;
+                    interaction.SetFocus(control.Id);
+                }
+                else
+                {
+                    m_Error = "settings.rebind.failed"_id;
+                }
+            }
+            break;
+        }
+        case ERow::Extra:
+        {
+            const auto& extra = m_ExtraRows[row.Index];
+            float value = extra.Get.InvokeIfBound();
+            if (DrawSlider(widgets, interaction, control, extra.Range, value))
+            {
+                extra.Set(value);
+            }
+            break;
+        }
+        }
+    }
+
+    void SettingsScreen::OnTick(const UiScreenTickContext& context)
+    {
+        const bool bWasCapturing = m_Rebind.IsCapturing();
+        if (m_bCancelCapture)
+        {
+            m_Rebind.Cancel();
+            m_bCancelCapture = false;
+        }
+        if (m_Rebind.Tick() == ERebindTickResult::Failed)
+        {
+            m_Error = "settings.rebind.failed"_id;
+        }
+
+        const auto& widgets = context.Widgets;
+        auto& interaction = context.Interaction;
+        const auto frame = DrawMenuFrame(context, kScreen, "settings.title"_id, false);
+        const auto previousLayer = widgets.DrawList.GetLayer();
+        widgets.DrawList.SetLayer(UiLayer::Screen);
+
+        // 割り当てに使った入力で別の部品を動かさないよう、終了したフレームも操作を止める。
+        const bool bEnabled = context.bIsTop && !bWasCapturing && m_Choice == EChoice::None;
+        BuildRows(bEnabled);
+        if (bWasCapturing)
+        {
+            if (context.bIsTop)
+            {
+                interaction.SetFocus(m_CaptureId);
+            }
+            m_bNeedsInitialFocus = true;
+        }
+        else if (bEnabled)
+        {
+            SetMenuInitialFocus(context, m_EnabledIds, m_CaptureId, m_bNeedsInitialFocus);
+            m_CaptureId = kInvalidUiWidgetId;
+        }
+
+        // スクロールの窓は描画後に位置を更新する。倍率やフォーカスが変わった直後も
+        // 選んだ行が見えるよう、描画に使う矩形から先にずらし量を求める。
+        const bool bFollow = context.bIsTop && interaction.IsFocusFollowEnabled();
+        auto rows = MakeMenuRows(widgets.Scale, frame.ViewPx);
+        for (auto& row : m_Rows)
+        {
+            const auto box = rows.Next(kMenuRowHeightDp);
+            row.Control.RectPx = box;
+            if (bFollow && row.Control.Id == interaction.GetFocus())
+            {
+                const float bottom = box.Bottom() - frame.ViewPx.Height;
+                m_Scroll.OffsetPx = std::clamp(m_Scroll.OffsetPx, std::min(bottom, box.Y), box.Y);
+            }
+        }
+        const UiScrollListDesc list{
+            .Id = bEnabled ? kScrollId : kInvalidUiWidgetId,
+            .ViewRectPx = frame.ViewPx,
+            .ContentHeightPx = UiScaleModel::SnapPx(rows.GetUsedMainPx()),
+            .WheelStepPx = frame.RowHeightPx + frame.SpacingPx,
+        };
+        const float maxOffset = std::max(0.0f, list.ContentHeightPx - frame.ViewPx.Height);
+        // 戻るに移ったら、最後の有効な行より後にある無効な行も見せる。
+        m_Scroll.OffsetPx = bFollow && interaction.GetFocus() == frame.BackId
+                                ? maxOffset : std::min(m_Scroll.OffsetPx, maxOffset);
+        float uiScale = m_Model.GetUiScale();
+        {
+            UiScrollListScope scroll(widgets, interaction, list, m_Scroll);
+            for (const auto& row : m_Rows)
+            {
+                DrawRow(context, row, scroll.ContentToScreen(row.Control.RectPx), uiScale);
+            }
+        }
+
+        const auto& strings = Engine::GEngine->GetStringTable();
+        const UiControlDesc back{
+            .Id = frame.BackId,
+            .RectPx = RightColumn(frame.FooterPx),
+            .bEnabled = bEnabled && !m_Rebind.IsCapturing(),
+            .NavUp = m_EnabledIds.empty() ? kInvalidUiWidgetId : m_EnabledIds.back(),
+        };
+        if (DrawButton(widgets, interaction, back, strings.Get("settings.back"_id)))
+        {
+            Back();
+        }
+        if (m_Error.IsValid())
+        {
+            const auto& footer = frame.FooterPx;
+            const auto message = UiRect::FromEdges(footer.X, footer.Y, back.RectPx.X - frame.SpacingPx, footer.Bottom());
+            UiLabelParams label;
+            label.Style = "caption";
+            label.VerticalAlign = 0.5f;
+            label.MaxLines = 2;
+            label.ColorLinear = {1.0f, 0.55f, 0.45f, 1.0f};
+            DrawLabel(widgets, message, strings.Get(m_Error), label);
+        }
+        widgets.DrawList.SetLayer(previousLayer);
+
+        // 同じフレームの途中で行の位置と文字の倍率が食い違わないよう、描き終えてから反映する。
+        if (uiScale != m_Model.GetUiScale())
+        {
+            m_Model.SetUiScale(uiScale);
+        }
+    }
+} // namespace Game::UI
