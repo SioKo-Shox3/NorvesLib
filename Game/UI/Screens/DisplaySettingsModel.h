@@ -1,0 +1,77 @@
+﻿// 設定画面で選んだ表示設定を保持し、連続した変更をまとめて窓に反映する。
+#pragma once
+
+#include "Container/VariableArray.h"
+#include "Engine/DisplaySettings.h"
+#include <cstddef>
+#include <cstdint>
+
+namespace NorvesLib::Core::Save
+{
+    class SettingsStore;
+} // namespace NorvesLib::Core::Save
+
+namespace Game::UI
+{
+    /// フレームレートの上限の候補（fps）。0 は無制限。候補は調整用の仮の値。
+    inline constexpr uint32_t kFrameRateLimitChoices[] = {0, 30, 60, 120, 144};
+    /// 最後の変更から反映までの待ち時間（秒）。0.3 秒は仮の値。
+    inline constexpr float kDisplayApplyDebounceSeconds = 0.3f;
+
+    /// GameThread 専用。Attach で借りた保存先は Detach まで有効に保つ。
+    class DisplaySettingsModel
+    {
+    public:
+        /// 現在の表示設定とモニター・解像度の候補を読み直す。store が null なら保存しない。
+        void Attach(NorvesLib::Core::Save::SettingsStore* store);
+        /// 保留中の変更を反映してから保存先を外す。保存する場合は先に Flush、SaveIfDirty の順に呼ぶ。
+        void Detach();
+        /// 主窓があり、表示設定を変更できるか。
+        bool IsAvailable() const;
+
+        bool IsBorderless() const;
+        void SetBorderless(bool bBorderless);
+
+        size_t GetMonitorCount() const;
+        /// 選択中のモニターの番号。候補がなければ 0。
+        size_t GetMonitorIndex() const;
+        /// 候補の範囲外なら全項目が 0 の値を返す。
+        NorvesLib::Core::Engine::MonitorInfo GetMonitor(size_t index) const;
+        /// 正なら次、負なら前のモニターを選ぶ。両端は循環し、候補が 1 つ以下なら何もしない。
+        void CycleMonitor(int direction);
+
+        /// ウィンドウ表示ではクライアント領域、ボーダレスでは選択中のモニターの大きさを返す。
+        NorvesLib::Core::Engine::ClientSize GetResolution() const;
+        /// ウィンドウ表示で解像度の候補が 2 つ以上あるか。
+        bool CanChangeResolution() const;
+        void CycleResolution(int direction);
+
+        bool GetVSync() const;
+        void SetVSync(bool bVSync);
+
+        uint32_t GetFrameRateLimit() const;
+        /// kFrameRateLimitChoices を順に選ぶ。現在の値が候補になければ先頭を選ぶ。
+        void CycleFrameRateLimit(int direction);
+
+        /// 最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。
+        void Tick(float realDeltaSeconds);
+        /// 保留中の変更をすぐに反映する。
+        void Flush();
+
+        bool IsDirty() const { return m_bDirty; }
+        bool SaveIfDirty();
+
+    private:
+        void RebuildResolutions();
+        void MarkPending();
+        void UpdateStore();
+
+        NorvesLib::Core::Engine::DisplaySettings m_Pending;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Engine::MonitorInfo> m_Monitors;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Engine::ClientSize> m_Resolutions;
+        NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;
+        float m_SecondsSinceChange = 0.0f;
+        bool m_bPending = false;
+        bool m_bDirty = false;
+    };
+} // namespace Game::UI
