@@ -18397,3 +18397,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 手動のセーブの要求と完了の受け取り、選んだスロットのロードをまとめる: 着地(直し 0 回)
 - U10 ui-gallery のシーンの定義と起動引数の読み取りを足す: 着地(直し 0 回)
 - U8 セーブとロードの画面を作る: 着地(直し 0 回)
+- U11 ui-gallery の GameMode（背景・指定の画面を開く・倍率・準備完了）を作る: 着地(直し 0 回)
