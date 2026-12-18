@@ -18474,3 +18474,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 描画のアクセシビリティの設定の型と、RenderThread への値の受け渡しを足す: 着地(直し 0 回)
 - U2 設定のストアにアクセシビリティの欄を足す: 着地(直し 0 回)
 - U3 遊びのカメラに利用者の視野角・揺れ・速度の演出の倍率を掛ける: 着地(直し 0 回)
+- U9 前の実行枠で仕上がった U4・U5・U6 の差分を当て直す: 着地(直し 0 回)
