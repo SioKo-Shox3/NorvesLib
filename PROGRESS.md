@@ -18593,3 +18593,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
 - Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
