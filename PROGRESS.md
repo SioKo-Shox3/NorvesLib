@@ -18398,3 +18398,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 WinMain の順序を変え、印の開始と終了をつなぐ: 着地(直し 0 回)
 - U9 描画の致命と起動の失敗を報告と窓へつなぐ: 着地(直し 0 回)
 - U10 開発ビルドだけの故意のクラッシュ(--debug-crash)を作る: 着地(直し 0 回)
+- U11 クラッシュの報告の文書を書く: 着地(直し 0 回)
