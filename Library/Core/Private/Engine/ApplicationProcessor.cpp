@@ -4129,10 +4129,22 @@ namespace NorvesLib::Core::Engine
         auto* platformApp=sourceEngine ? sourceEngine->GetPlatformApp() : nullptr;
         bool exitRequested=false;int exitCode=0;
         uint32_t closeRequestCount = 0;
+        const auto hasPendingMinimize = [this] {
+            // 通知を保存できなかった場合は、最小化を見落とさないようにする。
+            if (m_bMinimizedQueueOverflow) return true;
+            for (bool minimized : m_PendingMinimized)
+            {
+                if (minimized) return true;
+            }
+            return false;
+        };
+        bool bMinimizeSeen = false;
+        bool bClientSizeSent = false;
         if(platformApp)
         {
             platformApp->PumpMessages();
             if (GEngine != sourceEngine) return false;
+            bMinimizeSeen = hasPendingMinimize();
             // 窓の移動・大きさの変更やメニューのモーダルのループは PumpMessages の中で回り、その間フレームは止まる。
             // 窓がループの終わりを伝えたら、止まっていた時間を次のフレームの経過時間に入れない。
             auto* mainWindow = sourceEngine->GetMainWindow();
@@ -4143,14 +4155,16 @@ namespace NorvesLib::Core::Engine
             }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
-            // 直前まで最小化していたフレームでは、下の復元の処理が時計を合わせ直した後に 1 回だけ渡す
-            if (mainWindow && !m_bFramePacingMinimized)
+            // 前のフレームで最小化していた場合も、今回のメッセージ処理中に最小化を受けた場合も、
+            // 復元時に時計を合わせ直してから寸法を 1 回だけ渡す。
+            if (mainWindow && !m_bFramePacingMinimized && !bMinimizeSeen)
             {
                 int clientWidth = 0;
                 int clientHeight = 0;
                 if (mainWindow->GetClientSize(clientWidth, clientHeight))
                 {
                     sourceEngine->GetRenderWorld().Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+                    bClientSizeSent = true;
                 }
             }
             exitRequested=platformApp->IsExitRequested();
@@ -4199,14 +4213,16 @@ namespace NorvesLib::Core::Engine
         {
             GEngine->RequestExit(exitCode);return false;
         }
+        // 模擬の通知も含め、キューを空にする前に最小化の有無を確かめる。
+        bMinimizeSeen = bMinimizeSeen || hasPendingMinimize();
         DispatchMinimizedEvents();
         if (GEngine != sourceEngine) return false;
 
         const bool bMinimized = IsInputWindowConnected() && m_bLastMinimized;
-        if (m_bFramePacingMinimized && !bMinimized)
+        if ((m_bFramePacingMinimized || bMinimizeSeen) && !bMinimized)
         {
             ResetFrameClock();
-            if (auto* mainWindow = sourceEngine->GetMainWindow())
+            if (auto* mainWindow = sourceEngine->GetMainWindow(); !bClientSizeSent && mainWindow)
             {
                 int clientWidth = 0;
                 int clientHeight = 0;
