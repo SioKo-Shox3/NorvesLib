@@ -40,14 +40,15 @@ namespace NorvesLib::Core::Rendering
         class PendingGPUTimestampFrames
         {
         public:
-            void RegisterList(uint64_t frameNumber, uint32_t listIndex)
+            void RegisterList(uint64_t frameNumber, uint32_t listIndex, bool bRecordedScopes)
             {
                 if (m_Frames.empty() || m_Frames.back().FrameNumber != frameNumber)
                 {
                     m_Frames.emplace_back().FrameNumber = frameNumber;
                 }
-                // リストの番号は作り直すまで変わらない。記録したものだけを提出順に並べる。
+                // 提出順に全リストを登録し、区間を記録できなかったリストがあればフレーム全体を公開しない。
                 Frame& frame = m_Frames.back();
+                frame.bDiscard = frame.bDiscard || !bRecordedScopes;
                 frame.ListIndices.push_back(listIndex);
                 frame.PerListResults.emplace_back();
             }
@@ -56,6 +57,10 @@ namespace NorvesLib::Core::Rendering
             {
                 for (Frame& frame : m_Frames)
                 {
+                    if (frame.bDiscard)
+                    {
+                        continue;
+                    }
                     const auto list = std::find(frame.ListIndices.begin(), frame.ListIndices.end(), listIndex);
                     if (list == frame.ListIndices.end())
                     {
@@ -77,34 +82,37 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
-            bool TryPopCompleted(uint64_t currentFrameNumber,
-                                 Container::VariableArray<RHI::GPUTimestampResult>& outResults,
+            uint64_t DropExpired(uint64_t currentFrameNumber)
+            {
+                const auto previousCount = m_Frames.size();
+                const auto newEnd = std::remove_if(m_Frames.begin(), m_Frames.end(), [currentFrameNumber](const Frame& frame)
+                {
+                    // 期限内にそろい、前のフレームを待っているだけの結果は残す。
+                    return currentFrameNumber >= frame.FrameNumber &&
+                           currentFrameNumber - frame.FrameNumber >= MaximumWaitFrames &&
+                           !frame.IsComplete();
+                });
+                m_Frames.erase(newEnd, m_Frames.end());
+                return previousCount - m_Frames.size();
+            }
+
+            bool TryPopCompleted(Container::VariableArray<RHI::GPUTimestampResult>& outResults,
                                  uint64_t& droppedFrameCount)
             {
-                while (!m_Frames.empty())
+                while (!m_Frames.empty() && m_Frames.front().bDiscard)
                 {
-                    const Frame& frame = m_Frames.front();
-                    const auto& lists = frame.PerListResults;
-                    const bool bComplete = std::all_of(lists.begin(), lists.end(), [](const auto& slot)
-                    {
-                        return !slot.empty();
-                    });
-                    if (bComplete)
-                    {
-                        RHI::MergeGPUTimestampResultsAcrossCommandLists(
-                            lists.data(), static_cast<uint32_t>(lists.size()), outResults);
-                        m_Frames.pop_front();
-                        return true;
-                    }
-                    if (currentFrameNumber <= frame.FrameNumber ||
-                        currentFrameNumber - frame.FrameNumber < MaximumWaitFrames)
-                    {
-                        break;
-                    }
-                    ++droppedFrameCount;
                     m_Frames.pop_front();
+                    ++droppedFrameCount;
                 }
-                return false;
+                if (m_Frames.empty() || !m_Frames.front().IsComplete())
+                {
+                    return false;
+                }
+                const auto& lists = m_Frames.front().PerListResults;
+                RHI::MergeGPUTimestampResultsAcrossCommandLists(
+                    lists.data(), static_cast<uint32_t>(lists.size()), outResults);
+                m_Frames.pop_front();
+                return true;
             }
 
             void Clear()
@@ -117,8 +125,17 @@ namespace NorvesLib::Core::Rendering
             struct Frame
             {
                 uint64_t FrameNumber = 0u;
+                bool bDiscard = false;
                 Container::VariableArray<uint32_t> ListIndices;
                 Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> PerListResults;
+
+                bool IsComplete() const
+                {
+                    return std::all_of(PerListResults.begin(), PerListResults.end(), [](const auto& slot)
+                    {
+                        return !slot.empty();
+                    });
+                }
             };
             Container::Deque<Frame> m_Frames;
         };

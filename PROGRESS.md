@@ -17582,3 +17582,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: G19-GR109-GPU-HISTORY の 3 回目の評価の指摘 2 件を直した。(1) `RenderingCoordinator` は提出の成功時に、そのフレームで GPU の区間を記録したリストを覚え、全リストの結果がそろったフレームだけを番号の順に 1 回合わせて、統計・`--trace`・GameThread への受け渡しへ出す。8 フレーム待ってもそろわないフレームは出さずに、捨てたフレームとして数える。リストの作り直し・初期化・終了で保留を捨てる。(2) `RenderWorld::TryConsumeCompletedGPUTimings()` は、記録ごとの未読の印で GPU の区間を 1 回ずつ返す。GPU の値を受け取った記録には、後の回で届いた同じフレームの値を入れない。確かめ: Debug と Release の Game のビルドが exit=0（`.harness/runs/20261217-222702/verify-1.txt`・`verify-2.txt`）。
 - Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
 - Notes: 待つフレーム数の 8 は、フレームスロットの数より大きい値として選んだ（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`。実測の根拠は無い）。計測を始めていないフレームの結果（古い入口 `BeginGPUTimestamp` だけで測った分）は出さなくなった。`Library/Core` にこれを使う所は無い。アプリの起動・撮影・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かし、CSV の GPU の行が 1 フレームに 1 組ずつ、番号の順に出ること。
+- U18 計測を始めたフレームの全リストを保留に登録し、記録できなかったリストがあるフレームと期限を過ぎたフレームを公開せずに数える: 着地(直し 0 回)

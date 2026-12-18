@@ -1178,7 +1178,7 @@ namespace NorvesLib::Core::Rendering
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
 #if NORVES_ENABLE_STATS
-        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial);
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial, bool bGPUTimingStarted);
         void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
 #endif
     };

@@ -2933,7 +2933,8 @@ namespace NorvesLib::Core::Rendering
     }
 
 #if NORVES_ENABLE_STATS
-    void RenderingCoordinator::RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial)
+    void RenderingCoordinator::RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial,
+                                                              bool bGPUTimingStarted)
     {
         uint64_t droppedScopeCount = 0u;
         const uint32_t listCount = m_JobCommandLists.empty() ? 1u : static_cast<uint32_t>(m_JobCommandLists.size());
@@ -2946,9 +2947,10 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             droppedScopeCount += commandList->GetLastDroppedGPUTimestampScopeCount();
-            if (commandList->GetLastRecordedGPUTimestampScopeCount() > 0u)
+            if (bGPUTimingStarted)
             {
-                m_PendingGPUTimestampFrames.RegisterList(frameNumber, listIndex);
+                const bool bRecordedScopes = commandList->GetLastRecordedGPUTimestampScopeCount() > 0u;
+                m_PendingGPUTimestampFrames.RegisterList(frameNumber, listIndex, bRecordedScopes);
             }
         }
         if (droppedScopeCount > 0u)
@@ -2962,6 +2964,8 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber)
     {
+        // 回収を飛ばした間に期限を過ぎたフレームへ、遅れて届いた結果を取り込まない。
+        uint64_t droppedFrameCount = m_PendingGPUTimestampFrames.DropExpired(currentFrameNumber);
         const uint32_t listCount = m_JobCommandLists.empty()
                                        ? 1u
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
@@ -2981,10 +2985,8 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // 今回の回収が空でも期限を調べ、待っていた後続のフレームを順に公開する。
-        uint64_t droppedFrameCount = 0u;
         Container::VariableArray<RenderPassGPUTiming> timings;
-        while (m_PendingGPUTimestampFrames.TryPopCompleted(currentFrameNumber, results, droppedFrameCount))
+        while (m_PendingGPUTimestampFrames.TryPopCompleted(results, droppedFrameCount))
         {
             timings.reserve(timings.size() + results.size());
             auto& statsManager = NorvesLib::Debug::StatsManager::Get();
@@ -6742,7 +6744,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
             if (endFrameResult.SubmissionSerial != 0u)
             {
-                RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial);
+                RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, false);
             }
 #endif
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
@@ -6875,6 +6877,7 @@ namespace NorvesLib::Core::Rendering
         // フレームのGPUの区間（FrameGPU）は加速構造の更新の記録より前に開き、更新の費用も含める。
         // タイムスタンプの書き込みは同じコマンドバッファへ足すだけで、記録の順序や同期は変えない。
 #if NORVES_ENABLE_STATS
+        bool bGPUTimingStarted = false;
         if (bGPUTimingActive)
         {
             // 最新の FrameGPU は PublishCompletedGPUTimestampResults が全リストの結果を合わせて求める
@@ -6885,6 +6888,7 @@ namespace NorvesLib::Core::Rendering
 
             if (m_CommandList->SupportsGPUTimestamps())
             {
+                bGPUTimingStarted = true;
                 m_CommandList->BeginGPUTimestampFrame(packet->FrameNumber);
                 m_CommandList->BeginGPUTimestamp(FrameGPUScopeName);
             }
@@ -7457,7 +7461,7 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
         if (endFrameResult.SubmissionSerial != 0u)
         {
-            RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial);
+            RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, bGPUTimingStarted);
         }
 #endif
         frameScopes.Begin("RT.FinishFrame");
