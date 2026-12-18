@@ -2780,7 +2780,7 @@ namespace NorvesLib::Core::Engine
     }
     catch (const std::exception& exception)
     {
-        LOG_ERROR("ApplicationProcessor::Initialize() - initialization threw an exception: %s", exception.what());
+        LOG_ERROR("ApplicationProcessor::Initialize() - 初期化中に例外が発生しました: %s", exception.what());
         return FailStartup(exception.what());
     }
     catch (...)

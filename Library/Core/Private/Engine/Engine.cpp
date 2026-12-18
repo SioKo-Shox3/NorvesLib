@@ -290,7 +290,6 @@ namespace NorvesLib::Core::Engine
                 NORVES_LOG_ERROR("Engine",
                                  "FATAL_ERROR kind=%s gpu=\"%s\" last_upload=\"%s\" message=\"%s\"",
                                  ToString(kind), gpuName, lastGpuUploadAsset, message);
-                Diagnostics::ReportRenderFatal(kind == FatalErrorKind::GpuDeviceLost, message);
             }
             else
             {
@@ -300,6 +299,11 @@ namespace NorvesLib::Core::Engine
         catch (...)
         {
             // 記録やログ出力で例外が発生しても、終了要求は発行する。
+        }
+
+        if (bRecorded)
+        {
+            Diagnostics::ReportRenderFatal(kind == FatalErrorKind::GpuDeviceLost, message);
         }
 
         RequestExit(1);

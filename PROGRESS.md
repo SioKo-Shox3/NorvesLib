@@ -18410,3 +18410,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 既知の限界: abort・terminate・purecall・不正な引数で落ちたときの終了コードは CRT の abort と同じ 3 で、適合する GPU が無いときの終了コード 3 と同じ値になる(この変更の前から abort は 3)。`Test-CrashReport.ps1` の `taskkill ... 2>$null` は Windows PowerShell 5.1 で `$ErrorActionPreference='Stop'` のとき、プロセスが先に終わる競合で失敗として止まりうる(実機の確かめで見る)。report.txt の `game_frame`・`game_stage`・`render_*`・`pass_history` はまだ記録されず 0 か空(G19-GR112-GPU-LOST が段とパスの記録を受け持つ)。MSVC の terminate・SIGABRT のスレッド単位の性質と Release の abort が UEF を通らない件は実機で確かめる。
 - Next: G19-GR112-GPU-LOST、G19-GR112-CRASH-CHECK(実機の起動の確かめ。今は回さない決まりで保留)。
 - Notes: 危険地帯(`Thread::Start`・`Thread.h`・`BootConfig.h`・RHI/Vulkan・Public API)を含むので評価者を通す。
+- U18 描画の致命のログで例外が出ても報告し、起動の失敗のログを日本語にする: 着地(直し 0 回)
