@@ -10127,7 +10127,7 @@
 - notes: 要件 `#### GR106` の受け入れ確認の「配布相当の起動煙試験」「ウォームアップ検証」「計測の記録」（ロードマップ 4040〜4043 行）。計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。相対のパス（`shader-root=ShaderBundleCheck` など）は実行ファイルのディレクトリから解決する（`AppLauncher::InitializePlatform` が作業ディレクトリを exe の場所へ移す。`AppLauncher.cpp:111`）。ロードマップの「RT 影」のモードは今は切り替えが無い（`--shadow-method` は csm|vsm だけ。`ApplicationProcessor.cpp:530-555`）ので、RT のパイプラインは既定の RTGI で通る。ウォームアップの時間は GPU と CPU の取り合いで揺れるので GPU を占有して回す。描画の見た目を変える修正はしない（漏れたパスをウォームアップへ足すだけ）。
 
 ## G19-GR107-QUALITY-TIERS: 品質のティア（High・Medium・Low）の表をデータで持ち、影・GI・SSR・SSAO・Bloom・DOF などのつまみへフレームの境目で適用する
-- status: todo
+- status: blocked
 - after: G19-GR106-PIPELINE-CACHE
 - gr: GR107
 - done-when: (1) 点光源の影: 切り替え後のティアの `Shadow.MaxPointLights` の上限の下で影を落とす点光源があり、今の点光源の影の方式でその影を描くパスの資源とパイプラインが `Shadow.PointResolution` の寸法でそろっていないときを重い切り替えにする。そろっているか、切り替え後に影を落とす点光源が無いとき(例: 両方の段とも 0 灯で `point_resolution` だけが違う)は重くしない。そろっているかは、そのパスが資源を作るときと同じ判定の関数で調べる。(2) GI: 切り替えの前後の RTGI と DDGI は、パケットへ実際に渡す値と同じ関数で求めた実効の状態で比べる。実効の状態には `--rt-gi=off`・`--force-no-rt`・RT の強制無効と装置の対応を反映する。前後とも実効で無効なら、`gi.rtgi`・`gi.ddgi`・`ddgi_probe_scale` の差では重くしない。(3) 描画経路: 資源の作り直しの判定は、今の描画経路にあって有効なパスだけを対象にする。`--renderer=path-tracing` のときはラスタのパスの欄の差で重くしない。Bloom のパスが無効のときは `bloom.mip_count` の差で重くしない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
