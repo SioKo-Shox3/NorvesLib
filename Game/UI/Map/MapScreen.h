@@ -9,6 +9,7 @@
 #include "UI/Map/MapScreenInput.h"
 #include "UI/Map/MapViewState.h"
 #include "UI/UiScreen.h"
+#include <cstdint>
 
 namespace Game::UI::Map
 {
@@ -75,6 +76,9 @@ namespace Game::UI::Map
         int32_t GetFocusedIndex() const { return m_FocusedIndex; }
         const Container::String& GetBlockedReasonKey() const { return m_BlockedReasonKey; }
 
+        /// 動作確認で、地図の画面が板を積めたかを見るための数。直近の OnTick で受け付けた霧とマーカーの板を数える。
+        uint32_t GetLastMapBoardCount() const { return m_LastMapBoardCount; }
+
         void OnEnter() override;
         void OnTick(const NorvesLib::Core::UI::UiScreenTickContext& context) override;
         void OnLeave() override;
@@ -104,6 +108,7 @@ namespace Game::UI::Map
         Container::String m_BlockedReasonKey;
         bool m_bCloseRequested = false;
 
+        uint32_t m_LastMapBoardCount = 0;
         Container::VariableArray<MapMarkerView> m_Visible;
         Container::VariableArray<DiscoveredGridRun> m_Runs;
         Container::VariableArray<NorvesLib::Core::UI::UiQuad> m_Quads;

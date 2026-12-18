@@ -5,6 +5,7 @@
 #include "Logging/LogMacros.h"
 #include "Text/StringTable.h"
 #include "UI/UiScaleModel.h"
+#include <cmath>
 
 namespace Game::UI::Map
 {
@@ -191,6 +192,7 @@ namespace Game::UI::Map
 
     void MapScreen::OnTick(const UiScreenTickContext& context)
     {
+        m_LastMapBoardCount = 0;
         const auto& widgets = context.Widgets;
         const auto screen = widgets.Scale.GetViewportRect();
         const auto rect = screen.Inset(UiInsets::Uniform(widgets.Scale.DpToPx(m_Settings.MarginDp)));
@@ -235,42 +237,62 @@ namespace Game::UI::Map
     {
         const auto& projection = *m_Sources.Projection;
         const auto window = m_View.GetCurrentWindow();
-        const DiscoveredGrid emptyGrid;
-        AppendMapFogBoards(widgets.DrawList, projection, window, m_Sources.Grid ? *m_Sources.Grid : emptyGrid,
-                           m_Sources.Texture, m_Settings.Fog, m_Runs, m_Quads);
+        const auto viewport = projection.ViewportRect(window);
+        // 霧の下地の板と同じ規則で、整数境界の誤差を許容して内側に丸める。
+        constexpr double pixelTolerance = 1e-6;
+        const UiRect inner = UiRect::FromEdges(
+            static_cast<float>(std::ceil(viewport.X - pixelTolerance)),
+            static_cast<float>(std::ceil(viewport.Y - pixelTolerance)),
+            static_cast<float>(std::floor(viewport.X + viewport.Width + pixelTolerance)),
+            static_cast<float>(std::floor(viewport.Y + viewport.Height + pixelTolerance)));
+        const UiRect clip = UiRect::Intersect(inner, rect);
 
-        m_Quads.clear();
-        BuildMapMarkerQuads(projection, window, widgets.Atlas, m_Visible, m_FocusedIndex, m_Settings.Markers, m_Quads);
-        for (const auto& quad : m_Quads)
-        {
-            widgets.DrawList.AddQuad(quad);
-        }
-
-        if (!widgets.TextStyles || !NorvesLib::Core::Engine::GEngine) return;
-        const auto& strings = NorvesLib::Core::Engine::GEngine->GetStringTable();
-        CollectMapMarkerLabels(projection, window, m_Visible, m_FocusedIndex, m_Settings.Markers, m_Labels);
+        const auto* engine = NorvesLib::Core::Engine::GEngine;
+        const auto* strings = widgets.TextStyles && engine ? &engine->GetStringTable() : nullptr;
         UiLabelParams label;
-        label.Style = "caption";
         label.MaxLines = 1;
-        label.VerticalAlign = 0.5f;
-        for (const auto& markerLabel : m_Labels)
+        if (!clip.IsEmpty())
         {
-            DrawLabel(widgets, markerLabel.BoxPx, strings.Get(Identity(markerLabel.LabelKey)), label);
+            widgets.DrawList.PushClipRect(clip);
+            const DiscoveredGrid emptyGrid;
+            m_LastMapBoardCount = AppendMapFogBoards(
+                widgets.DrawList, projection, window, m_Sources.Grid ? *m_Sources.Grid : emptyGrid,
+                m_Sources.Texture, m_Settings.Fog, m_Runs, m_Quads);
+
+            m_Quads.clear();
+            BuildMapMarkerQuads(projection, window, widgets.Atlas, m_Visible, m_FocusedIndex, m_Settings.Markers, m_Quads);
+            for (const auto& quad : m_Quads)
+            {
+                if (widgets.DrawList.AddQuad(quad)) ++m_LastMapBoardCount;
+            }
+
+            if (strings)
+            {
+                CollectMapMarkerLabels(projection, window, m_Visible, m_FocusedIndex, m_Settings.Markers, m_Labels);
+                label.Style = "caption";
+                label.VerticalAlign = 0.5f;
+                for (const auto& markerLabel : m_Labels)
+                {
+                    DrawLabel(widgets, markerLabel.BoxPx, strings->Get(Identity(markerLabel.LabelKey)), label);
+                }
+            }
+            widgets.DrawList.PopClipRect();
         }
 
+        if (!strings) return;
         const UiRect box = UiScaleModel::SnapRect(rect);
         label.Style = "heading";
         label.VerticalAlign = 0.0f;
-        DrawLabel(widgets, box, strings.Get("map.title"_id), label);
+        DrawLabel(widgets, box, strings->Get("map.title"_id), label);
         label.Style = "caption";
         label.Align = TextAlign::Right;
         label.VerticalAlign = 1.0f;
-        DrawLabel(widgets, box, strings.Get("map.close"_id), label);
+        DrawLabel(widgets, box, strings->Get("map.close"_id), label);
         if (IsDestinationSelectMode() && !m_BlockedReasonKey.empty())
         {
             label.Style = "body";
             label.Align = TextAlign::Center;
-            DrawLabel(widgets, box, strings.Get(Identity(m_BlockedReasonKey)), label);
+            DrawLabel(widgets, box, strings->Get(Identity(m_BlockedReasonKey)), label);
         }
     }
 
