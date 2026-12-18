@@ -17,6 +17,7 @@ namespace Game::Settings
     using Core::JsonDocument;
     using Core::JsonValue;
     using Core::JsonWriter;
+    using Core::Rendering::AccessibilityColorVisionMode;
     using Core::Rendering::AccessibilityOutlineMode;
 
     namespace
@@ -87,6 +88,46 @@ namespace Game::Settings
                    ReadNumber(object, "widthPx", outline.WidthPx, error);
         }
 
+        bool ReadColorVision(JsonValue object, Core::Rendering::AccessibilityRenderSettings& render, String& error)
+        {
+            if (!object.IsValid())
+            {
+                return true;
+            }
+            if (!object.IsObject())
+            {
+                error = "colorVision には JSON オブジェクトを指定してください。";
+                return false;
+            }
+            const auto mode = object.FindMember("mode");
+            if (mode.IsValid())
+            {
+                const auto& name = mode.AsString();
+                if (name == "none")
+                {
+                    render.ColorVisionMode = AccessibilityColorVisionMode::None;
+                }
+                else if (name == "protan")
+                {
+                    render.ColorVisionMode = AccessibilityColorVisionMode::Protan;
+                }
+                else if (name == "deutan")
+                {
+                    render.ColorVisionMode = AccessibilityColorVisionMode::Deutan;
+                }
+                else if (name == "tritan")
+                {
+                    render.ColorVisionMode = AccessibilityColorVisionMode::Tritan;
+                }
+                else
+                {
+                    error = "colorVision.mode には「none」「protan」「deutan」「tritan」のいずれかを指定してください。";
+                    return false;
+                }
+            }
+            return ReadNumber(object, "strength", render.ColorVisionStrength, error);
+        }
+
         bool ReadSettingsObject(JsonValue root, AccessibilitySettings& out, String& error)
         {
             if (!root.IsObject())
@@ -104,6 +145,7 @@ namespace Game::Settings
                 !ReadNumber(root, "flashReduction", render.FlashReduction, error) ||
                 !ReadNumber(root, "contrastGain", render.ContrastGain, error) ||
                 !ReadOutline(root.FindMember("outline"), render.Outline, error) ||
+                !ReadColorVision(root.FindMember("colorVision"), render, error) ||
                 !ReadNumber(root, "fovScale", next.FovScale, error) ||
                 !ReadNumber(root, "shakeScale", next.ShakeScale, error) ||
                 !ReadNumber(root, "speedEffectsScale", next.SpeedEffectsScale, error) ||
@@ -141,6 +183,21 @@ namespace Game::Settings
                 return "strong";
             default:
                 return "off";
+            }
+        }
+
+        const char* ColorVisionModeName(AccessibilityColorVisionMode mode)
+        {
+            switch (mode)
+            {
+            case AccessibilityColorVisionMode::Protan:
+                return "protan";
+            case AccessibilityColorVisionMode::Deutan:
+                return "deutan";
+            case AccessibilityColorVisionMode::Tritan:
+                return "tritan";
+            default:
+                return "none";
             }
         }
     } // namespace
@@ -197,6 +254,10 @@ namespace Game::Settings
         writer.WriteNumber("strength", render.Outline.Strength);
         writer.WriteNumber("widthPx", render.Outline.WidthPx);
         writer.WriteBool("occludedVisible", render.Outline.bOccludedVisible);
+        writer.EndObject();
+        writer.BeginObject("colorVision");
+        writer.WriteString("mode", ColorVisionModeName(render.ColorVisionMode));
+        writer.WriteNumber("strength", render.ColorVisionStrength);
         writer.EndObject();
         writer.WriteNumber("fovScale", settings.FovScale);
         writer.WriteNumber("shakeScale", settings.ShakeScale);

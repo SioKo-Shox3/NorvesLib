@@ -36,6 +36,7 @@ namespace Game::UI
         Vignette,
         FlashReduction,
         Contrast,
+        ColorVisionStrength,
         Fov,
         CameraShake,
         SpeedEffects
@@ -57,6 +58,10 @@ namespace Game::UI
         /// 今当てている値（`--accessibility` のファイルの値を含む）を返す。
         float GetAccessibility(ESettingsAccessibility field) const;
         void SetAccessibility(ESettingsAccessibility field, float value);
+
+        NorvesLib::Core::Identity GetColorVisionModeLabelKey() const;
+        /// 色覚の補正を次のモードに切り替え、最後のモードの次は補正なしに戻す。
+        void CycleColorVisionMode();
 
         float GetUiScale() const;
         /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。
