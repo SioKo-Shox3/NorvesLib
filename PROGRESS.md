@@ -18420,3 +18420,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: 保存した言語（UserSettings の Language）を Game が起動時に選び直す処理が無い（保存はするが次の起動で使われない）。
 
 - G15-GR68-GAME-SCREENS 要起票: ユーザーデータ保存先が無い状態（`SettingsModel::HasStore() == false`）で [SettingsScreen.cpp](file:///home/kawamon/.slots/NorvesLib-1/Game/UI/Screens/SettingsScreen.cpp#L89-L100) の `SettingsScreen::Back()` を呼ぶと、未変更（`m_bDirty == false`）でも `SettingsModel::SaveIfDirty()` が `false` を返し、保存失敗の警告と `settings.save_failed` が表示される（`OnLeave()` の `!m_Model.SaveIfDirty() && m_Model.IsDirty()` と判定が食い違っている）。
+- U13 地図の画面の枠を作り、ui-gallery で地図を開いて準備完了を画面の有無で決める: 着地(直し 0 回)

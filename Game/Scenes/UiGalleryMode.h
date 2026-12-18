@@ -7,6 +7,7 @@
 
 #include "Core/Public/GameMode/IGameMode.h"
 #include "Scenes/UiGalleryOptions.h"
+#include "UI/Map/MapScreen.h"
 #include "UI/Screens/ConfirmQuitScreen.h"
 #include "UI/Screens/CreditsScreen.h"
 #include "UI/Screens/EndingScreen.h"
@@ -56,6 +57,7 @@ namespace Game::Scenes
         Game::UI::CreditsScreen m_Credits;
         Game::UI::ConfirmQuitScreen m_ConfirmQuit;
         Game::UI::EndingScreen m_Ending;
+        Game::UI::Map::MapScreen m_Map;
         NorvesLib::Core::UI::UiScreen* m_pScreen = nullptr;
         float m_PreviousUserScale = 1.0f;
         uint32_t m_StableFrames = 0;

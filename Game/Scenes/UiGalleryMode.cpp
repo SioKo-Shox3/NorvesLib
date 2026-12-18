@@ -81,9 +81,7 @@ namespace Game::Scenes
         case EUiGalleryScreen::Ending:
             return &m_Ending;
         case EUiGalleryScreen::Map:
-            // 地図の画面ができたらここに追加する。それまでは背景だけを表示する。
-            LOG_WARNING("UI_GALLERY_SCREEN_UNAVAILABLE screen=map");
-            return nullptr;
+            return &m_Map;
         }
         return nullptr;
     }
@@ -106,6 +104,10 @@ namespace Game::Scenes
         {
             stack.RequestPush(*m_pScreen);
         }
+        else
+        {
+            LOG_ERROR_F("UI_GALLERY_SCREEN_UNAVAILABLE screen=%s", UiGalleryScreenName(m_Options.Screen));
+        }
         LOG_INFO_F("UI_GALLERY screen=%s scale=%g", UiGalleryScreenName(m_Options.Screen),
                    ui.GetScaleModel().GetUserScale());
         return GameModeEnterResult::Succeeded;
@@ -121,15 +123,16 @@ namespace Game::Scenes
         LogChoice(EUiGalleryScreen::Credits, m_Credits.ConsumeChoice());
         LogChoice(EUiGalleryScreen::ConfirmQuit, m_ConfirmQuit.ConsumeChoice());
         LogChoice(EUiGalleryScreen::Ending, m_Ending.ConsumeChoice());
+        LogChoice(EUiGalleryScreen::Map, m_Map.ConsumeChoice());
 
-        // 画面が積まれ、文字の焼き直し待ちがないフレームを連続で数える。
+        // 背景と選んだ画面が両方とも積まれ、文字の焼き直し待ちがないフレームを連続で数える。
         // 準備完了後に設定画面で倍率を変えても、入場の通知は繰り返さない。
         constexpr uint32_t kRequiredStableFrames = 10;
         if (m_StableFrames < kRequiredStableFrames)
         {
             auto& ui = ctx.EngineRef.GetUiSystem();
             const auto& stack = ui.GetScreenStack();
-            const bool bVisible = stack.Contains(m_Background) && (!m_pScreen || stack.Contains(*m_pScreen));
+            const bool bVisible = m_pScreen != nullptr && stack.Contains(m_Background) && stack.Contains(*m_pScreen);
             m_StableFrames = bVisible && !ui.GetFontService().IsRebuildPending() ? m_StableFrames + 1 : 0;
         }
         UpdateSceneAssembly(ctx.EngineRef, kUiGallerySceneId, m_StableFrames == kRequiredStableFrames);

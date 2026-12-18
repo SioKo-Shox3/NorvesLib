@@ -1,4 +1,4 @@
-﻿// 設定、セーブとロード、クレジットに共通する画面の配置と操作を定義する。
+﻿// メニュー画面に共通する配置と操作を定義する。
 #pragma once
 
 #include "Container/Span.h"
@@ -12,7 +12,8 @@ namespace Game::UI
     {
         Settings = 0x5000,
         SaveLoad = 0x6000,
-        Credits = 0x7000
+        Credits = 0x7000,
+        Map = 0x8000
     };
 
     // 0x001〜0x7FE は行と部品、0x7FF は戻るボタン、0x800〜0xFFF は確認の小窓に使う。
