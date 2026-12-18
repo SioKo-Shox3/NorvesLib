@@ -18472,44 +18472,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G15-GR68-GAME-SCREENS 要起票: `progress.flags` に保存対象として未登録のキーを含む正常なセーブを一覧で選ぶと、`SaveSlotSummary.cpp:107–112` はロードを有効にしますが、`GameApplicationHandler.cpp:4850–4855` は適用を拒否します。同じデータでは `GameSession.cpp:220–224` の「つづきから」も無効になります。
 
-- U1 描画のアクセシビリティの設定の型と、RenderThread への値の受け渡しを足す: 着地(直し 0 回)
-- U2 設定のストアにアクセシビリティの欄を足す: 着地(直し 0 回)
-- U3 遊びのカメラに利用者の視野角・揺れ・速度の演出の倍率を掛ける: 着地(直し 0 回)
-- U9 前の実行枠で仕上がった U4・U5・U6 の差分を当て直す: 着地(直し 0 回)
-- U8 起動の時と設定の変更でアクセシビリティの設定を適用し、撮影用の起動の引数を足す: 着地(直し 0 回)
-- U7 設定の画面にアクセシビリティの行を足し、UI の倍率を保存する: 着地(直し 1 回)
+- U1 UI の Label が文中の {icon:Action} を入力のグリフの板で描く(ライブラリ側): 着地(直し 0 回)
+- U2 Game の UI ホストを入力の割当と装置に結び、--force-input-device を足す: 着地(直し 0 回)
+- U3 近づいたときの操作のプロンプトを HUD に出す: 着地(直し 0 回)
 
-### G15-GR120-POST-MULTIPLIERS 反復 1
+## G15-GR121-INLINE-PROMPT
 - Done:
-  - 描画のアクセシビリティの設定 `AccessibilityRenderSettings`（動きぼけ・グレイン・ブルーム・ビネットの倍率、閃光の抑え、コントラストの倍率、輪郭の欄）を作り、`RenderWorld::SetAccessibilityRenderSettings` → `RenderingCoordinator` → `SnapshotSceneParameters` で `SceneProxy::Accessibility` へ値で写すようにした。SceneRevision のハッシュには入れていない（TAA・RTGI の履歴を捨てない）。`SceneProxy::Clear` で既定へ戻る。
-  - 描画のパスで倍率を掛ける: トーンマップ（`GPUToneMappingParams` の末尾に filmGrainScale・contrastGain を足して 208 バイト。コントラストは Grade の log2 のコントラストと従来の式の既存の調整点に掛ける）、ビネット（トーンマップ側とビネットのパス側の両方）、ブルームの強さ、動きぼけのシャッターの割合（0 でパスが働かない）、自動露出の順応の速さ（× (1 − 0.8 × 閃光の抑え)）。既定の値では 1.0 を掛けるだけで、式の並びは変えていない。
-  - ゲーム側: `Game/Settings/AccessibilitySettings`（値・範囲の補正・JSON の読み書き・保存の欄 `UserSettings::AccessibilityJson`）、遊びのカメラ（`FollowCameraComponent::SetAccessibility`。BaseFov・ShakeStrength・SpeedEffectsStrength に掛ける。カットシーンのカメラには掛けない）、`Game/Settings/AccessibilityController`（起動の時と `SettingsStore` の変更の通知で描画・UI の利用者の倍率・遊びのカメラへ当てる）。
-  - 設定の画面にアクセシビリティの 9 行（動きのぼかし・画面のざらつき・光のにじみ・画面の四隅の暗さ・急な明るさの変化を抑える・コントラスト・視野の広さ・カメラの揺れ・速さの演出）を足し、UI の倍率も保存するようにした（同じ JSON の `uiScale`）。
-  - 撮影用の起動の引数 `--accessibility=<json のパス>`（保存の値の代わりにファイルの値を起動の時に 1 回当てる。保存はしない）と見本 `Assets/Config/accessibility_{off,subtle,strong}.example.json`。
-  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` 相当（タスクの verify から試験のターゲットを外した形）exit=0、文字描画と ImGui を有効にした既定の構成で Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-1-game-build.txt`。試験は作らない・回さない決まりなので、done-when の試験（AccessibilityRenderSettingsTest など 5 本）は作っていない。
-- Next: 人が見るときの見どころ: 既定（設定が未保存）では Rendering3DTest とランチャーの各シーンの見た目が今と同じであること。`--scene=rendering3dtest --accessibility=Assets/Config/accessibility_strong.example.json` でグレイン・ビネット・動きぼけが消え、ブルームが弱まり、コントラストが少し強くなること。`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの行と、倍率を変えて戻った後の settings.json の `"accessibility"`。撮影・計測の確かめは回さない決まり。GPU の試験と撮影での確かめは G15-GR120-A11Y-CHECK。
+  - UI の Label が文中の `{icon:Action}` を、今の入力の文脈・装置・割当で解決し、文字の基準線と高さに合わせたグリフの板で描く。画像の無いもの(未割当など)は代わりの文字に置き換える。装置・割当・入力の文脈が変わると組み直す。
+  - Game の UI ホストが UiSystem のグリフの解決器を GameInputSettings の割当に結び、リバインドの確定を通知で受ける。
+  - 開発ビルドの起動引数 `--force-input-device=<keyboard|gamepad>` で、UI(文中と HUD)のグリフの装置を固定する(`Docs/Testing.md` に記載)。
+  - HUD の操作のプロンプト: `InteractionService::OnPromptChanged` を購読し、`hud.interaction_prompt`(`{icon:Interact} {0}`)に PromptTextKey の訳を入れて、`interaction_prompt` のチャンネルが表示のときだけ画面の下中央に描く。`ui_hud_policy.json` の既定は `visible: false` のまま。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(構成から Game.exe のリンクまで)。試験は作らない・回さない決まりなので、done-when の試験(TextLayoutInlineIconTest・InteractionPromptHudTest)は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: `Assets/UI/ui_hud_policy.json` の `interaction_prompt` を `{"visible": true}` にし、操作の対象を置いたシーンで近づくと、画面の下中央に「[ボタンのグリフ] 調べる」が出て、離れると消える。`--force-input-device=gamepad` と `keyboard` でグリフが替わる。設定の画面でリバインドすると、文中のグリフがすぐ替わる。
 - Notes:
-  - 判断: UI の拡大は Canvas の Ortho を変えず、UiScaleModel の利用者の倍率で行った（タスクの notes の決定どおり）。
-  - 判断: 操作の案内の配色（PromptTheme）は値と保存だけにして、設定の画面に行を出していない（使う側がまだ無く、効かない行になるため）。輪郭の欄の行も出していない（G15-GR120-HIGHLIGHT が足す）。
-  - 判断: 適用は状態を持たない自由関数で作り、`GameApplicationHandler.h` は変えていない。`--accessibility` は開発ビルドに限らず全構成で受け付ける。
-  - paths の外で変えたファイル: `Library/Core/Public/Rendering/AutoExposurePass.h`（私的な関数の引数を 1 つ足しただけ）、`Library/Core/Public/Save/SettingsStore.*`（保存の欄）、`Assets/Text/ja.strings.json`（9 キー）。
-  - 既知の限界: 遊びのカメラへの倍率は、起動の時と設定の変更の時に World の root Entity にある追従カメラへ当てる。今のゲームには追従カメラを作る箇所が無いが、後から作るカメラには次に設定が変わるまで当たらない。
-  - 既知の限界: `--accessibility` を付けたときは保存の変更に追従しない。その間に設定の画面で変えた値は保存されるが、画面の UI の倍率のほかはその起動では効かない。
-  - 要起票: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を案内の表示に効かせ、設定の画面に行を出す。どのタスクにも無い。
-  - 要起票: 追従カメラを作る側（今後の GameMode）が、作った時点で利用者の倍率を受け取る口（`Game::Settings` から今の値を引けるようにする等）。
-- U10 動きぼけの倍率をシャッター角の上限の前に掛ける: 着地(直し 0 回)
-- U11 アクセシビリティの適用で今の値を持ち、保存の変更は変わった項目だけを当てる: 着地(直し 0 回)
-- U12 追従カメラの視野角を 150 度に収め、作った時に今の倍率を受け取る: 着地(直し 0 回)
-- U13 設定の画面は今当てている値を出し、変えた項目だけを保存する: 着地(直し 0 回)
-
-### G15-GR120-POST-MULTIPLIERS 反復 2（評価の差し戻し 1 回目を直した）
-- Done:
-  - 動きぼけの倍率を、シャッター角の方式では角度に掛けてから上限（MotionBlurMaxStretch）を効かせるようにした。明示のシャッター時間の方式では従来の割合に掛ける。既定の 1.0 では値は前と同じ。
-  - アクセシビリティの適用（`Game/Settings/AccessibilityController`）が、今当てている値と最後に読んだ保存の値を持つようにした。設定の変更の通知では、保存の値が変わった項目だけを当てる（音量などの変更では何もしない。UI の倍率は保存の uiScale が変わったときだけ当てる）。`--accessibility` のときも通知を受け、利用者が変えた項目だけを反映する。
-  - 追従カメラは作った時に今の倍率を受け取る（`FollowCameraComponent::Initialize`）。倍率を掛けた基準の視野角と、速度の加算を含めた目標の視野角を、プロファイルと同じ上限 150 度に収めた。
-  - 設定の画面は今当てている値（`--accessibility` のファイルの値を含む）を出し、操作した項目だけを当てて保存する。UI の倍率はスライダーを動かしたときだけ保存する。
-  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-2-game-build.txt`）。試験は作らない・回さない決まりなので回していない。
-- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings --ui-scale=1.5` で音量だけを変えて戻り、settings.json の `"accessibility"` の `uiScale` が変わらないこと。`--accessibility=Assets/Config/accessibility_strong.example.json` で設定の画面に強い設定の値が出て、光のにじみを動かすとその起動で効くこと。撮影・計測の確かめは回さない決まり。
-- Notes:
-  - 判断: 今当てている値は `AccessibilityController.cpp` の無名名前空間に持ち、関数（`GetAppliedAccessibilitySettings`・`CommitAccessibilitySettings`）でだけ触る（`GameApplicationHandler.cpp` の `s_AccessibilityOverridePath` と同じ形）。設定の画面と追従カメラはこの関数を使う。
-  - 反復 1 の Notes の既知の限界 2 件（後から作る追従カメラに倍率が当たらない・`--accessibility` のとき設定の変更が効かない）と要起票（追従カメラが作った時点で倍率を受け取る口）は、この反復で直した。
+  - 判断: HUD は `IUiHost` に足した `OnDrawHud` から毎フレーム描く(UiSystem::Tick の HUD のチャンネルの更新の後、HUD の層)。方針が登録されていないときも出さない。
+  - 判断: `--force-input-device` は UI のグリフだけを固定し、ワールドの InputPromptComponent とカーソルの方針は実際の装置に従う。
+- U4 文中のアイコンを今の入力の文脈と操作名の全体で解決する(評価の差し戻し): 着地(直し 0 回)
+- G15-GR121-INLINE-PROMPT(反復 3、評価の差し戻しの直し):
+  - Done: 文中の `{icon:...}` を、`.` で文脈を分けずに今の InputMapper の文脈と操作名の全体で解決する(`UiSystem::ResolveInlineIcon`)。操作名に `.` を含む割当(例: `Gameplay` の `Menu.Confirm`)も今の文脈の割当で描く。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころは前の反復の記載と同じ(HUD の方針で `interaction_prompt` を有効にし、操作の対象に近づく。キーボードとパッドを替えて文中のグリフが替わるかを見る)。

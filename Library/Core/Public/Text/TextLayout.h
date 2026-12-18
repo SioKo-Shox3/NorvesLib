@@ -21,6 +21,7 @@ namespace NorvesLib::Core
         bool bEllipsis = true;
         float IconAdvancePx = 0.0f; ///< 0 以下ではアセンダーとディセンダーの和を使う。
         Math::Vector4 DefaultColor{1.0f};
+        uint64_t InlineIconGeneration = 0; ///< インラインアイコンの解決結果の世代。変わると組版をやり直す。
 
         bool operator==(const TextLayoutSettings&) const = default;
     };
@@ -61,6 +62,10 @@ namespace NorvesLib::Core
     class TextLayout
     {
     public:
+        static constexpr Container::AnsiStringView IconPrefix = "{icon:";
+        /// 先頭の {icon:Action} から Action を返す。記法が正しくなければ空を返す。
+        static Container::AnsiStringView ReadInlineIconAction(Container::AnsiStringView tag);
+
         /// 空文字列は 0 行。明示改行で終わる場合は、末尾の空行も配置する。
         static void Layout(Container::AnsiStringView utf8, const ITextMetrics& metrics,
                            const TextLayoutSettings& settings, TextLayoutResult& out);

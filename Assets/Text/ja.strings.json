@@ -236,6 +236,7 @@
     "input.action.jump": "ジャンプ",
     "input.action.sniff": "においをかぐ",
     "input.action.interact": "調べる",
+    "hud.interaction_prompt": "{icon:Interact} {0}",
 
     "common.ok": "決定",
     "common.cancel": "キャンセル",
