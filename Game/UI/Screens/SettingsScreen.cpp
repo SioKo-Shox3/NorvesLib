@@ -1,5 +1,6 @@
 ﻿// 音量、表示、言語、操作の割り当てとアクセシビリティをスクロールできる一覧に描く。
 #include "SettingsScreen.h"
+#include "InputBindingText.h"
 #include "MenuScreenLayout.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
@@ -70,7 +71,7 @@ namespace Game::UI
     void SettingsScreen::OnLeave()
     {
         m_Rebind.Detach();
-        if (!m_Model.SaveIfDirty() && m_Model.IsDirty())
+        if (!m_Model.SaveIfDirty())
         {
             NORVES_LOG_WARNING("SettingsScreen", "設定画面を閉じるときに設定を保存できませんでした。");
         }
@@ -255,8 +256,8 @@ namespace Game::UI
                 break;
             }
             const auto& entry = m_Rebind.GetEntries()[row.Index];
-            const auto text = entry.bAssigned ? Container::AnsiStringView(entry.BindingText)
-                                              : strings.Get("input.unassigned"_id);
+            const auto text = entry.bAssigned ? FormatInputBindingText(strings, entry.Binding)
+                                              : Container::AnsiString(strings.Get("input.unassigned"_id));
             if (DrawButton(widgets, interaction, control, text))
             {
                 if (m_Rebind.Begin(row.Index))

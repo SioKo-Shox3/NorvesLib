@@ -2,9 +2,9 @@
 #pragma once
 
 #include "Container/Span.h"
-#include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Input/GameInputSettings.h"
+#include "Input/InputBindingTypes.h"
 #include "Text/IdentityPool.h"
 
 namespace Game::UI
@@ -13,7 +13,7 @@ namespace Game::UI
     {
         NorvesLib::Core::Identity Action;
         NorvesLib::Core::Identity LabelKey;
-        NorvesLib::Core::Container::AnsiString BindingText;
+        NorvesLib::Core::Input::InputBinding Binding;
         bool bAssigned = false;
     };
 

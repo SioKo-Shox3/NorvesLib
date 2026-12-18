@@ -1,5 +1,6 @@
 ﻿// ゲーム操作のボタンごとに、キーボードかマウスの最初の割り当てを変更する。
 #include "RebindController.h"
+#include "Container/String.h"
 #include "Engine/Engine.h"
 #include "Input/GameInputActions.h"
 #include "Input/InputGlyphResolver.h"
@@ -78,7 +79,7 @@ namespace Game::UI
             if (slot < action.Bindings.size())
             {
                 entry.bAssigned = true;
-                CoreInput::InputGlyphResolver::BuildGlyphId(action.Bindings[slot].Source, entry.BindingText);
+                entry.Binding = action.Bindings[slot];
             }
         }
     }

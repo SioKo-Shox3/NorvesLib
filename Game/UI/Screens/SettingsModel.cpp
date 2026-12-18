@@ -158,11 +158,11 @@ namespace Game::UI
 
     bool SettingsModel::SaveIfDirty()
     {
-        if (!m_Store)
+        if (!m_bDirty)
         {
-            return false;
+            return true;
         }
-        if (m_bDirty && !m_Store->Save().bSuccess)
+        if (!m_Store || !m_Store->Save().bSuccess)
         {
             return false;
         }
