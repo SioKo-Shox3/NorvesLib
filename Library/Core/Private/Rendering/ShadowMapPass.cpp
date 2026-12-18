@@ -1059,9 +1059,24 @@ namespace NorvesLib::Core::Rendering
         Shutdown();
     }
 
+    namespace
+    {
+        // 設定時と再利用の判定時に、CSM の一辺を同じ範囲に収める。
+        constexpr uint32_t ClampShadowMapResolution(uint32_t resolution)
+        {
+            return std::clamp(resolution, 256u, 8192u);
+        }
+
+        // 設定時と再利用の判定時に、点光源の影の一面を同じ範囲に収める。
+        constexpr uint32_t ClampPointShadowResolution(uint32_t resolution)
+        {
+            return std::clamp(resolution, 64u, 4096u);
+        }
+    } // namespace
+
     void ShadowMapPass::SetResolution(uint32_t resolution)
     {
-        resolution = std::clamp(resolution, 256u, 8192u);
+        resolution = ClampShadowMapResolution(resolution);
         if (resolution == m_Settings.Resolution)
         {
             return;
@@ -1084,7 +1099,7 @@ namespace NorvesLib::Core::Rendering
 
     void ShadowMapPass::SetPointShadowResolution(uint32_t resolution)
     {
-        resolution = std::clamp(resolution, 64u, 4096u);
+        resolution = ClampPointShadowResolution(resolution);
         if (resolution == m_Settings.PointShadowResolution)
         {
             return;
@@ -1108,6 +1123,14 @@ namespace NorvesLib::Core::Rendering
 
     namespace
     {
+        // CreateShadowTargets は深度配列と同じ寸法のフレームバッファを全層分まとめて渡すため、寸法は配列で確認する。
+        bool HasShadowTargets(const RHI::TexturePtr& texture, const Container::VariableArray<RHI::FramebufferPtr>& framebuffers,
+                              uint32_t resolution, uint32_t layerCount)
+        {
+            return texture && texture->GetWidth() == resolution && texture->GetHeight() == resolution &&
+                   framebuffers.size() == layerCount;
+        }
+
         /** @brief 深度配列と全層のフレームバッファを作り、すべて揃ったときだけ渡します。 */
         bool CreateShadowTargets(RHI::IDevice& device, const RHI::RenderPassPtr& renderPass,
                                  const RHI::TextureDesc& desc, RHI::TexturePtr& outTexture,
@@ -1151,9 +1174,17 @@ namespace NorvesLib::Core::Rendering
         }
     } // namespace
 
+    bool ShadowMapPass::HasShadowMapTargetsFor(uint32_t resolution) const
+    {
+        return HasShadowTargets(m_ShadowMapTexture, m_ShadowFramebuffers,
+                                ClampShadowMapResolution(resolution), CSM_CASCADE_COUNT);
+    }
+
     bool ShadowMapPass::EnsureShadowMapTargets()
     {
-        if (m_ShadowMapTexture)
+        // コンストラクタに範囲外の解像度を渡した場合も、SetResolution で変更するまでは作成時の寸法を保つ。
+        if (HasShadowMapTargetsFor(m_Settings.Resolution) ||
+            (m_ShadowMapTexture && m_Settings.Resolution != ClampShadowMapResolution(m_Settings.Resolution)))
         {
             return true;
         }
@@ -2797,9 +2828,28 @@ namespace NorvesLib::Core::Rendering
         m_PointShadowAlphaClipUniformAllocator.Shutdown();
     }
 
+    bool ShadowMapPass::HasPointShadowTargetsFor(uint32_t resolution) const
+    {
+        return HasShadowTargets(m_PointShadowCubeTexture, m_PointShadowFramebuffers,
+                                ClampPointShadowResolution(resolution), PointShadowMaxLights * PointShadowFaceCount);
+    }
+
+    bool ShadowMapPass::HasPointShadowPipelines() const
+    {
+        return m_PointShadowPipeline && m_SkinnedPointShadowPipeline;
+    }
+
+    bool ShadowMapPass::HasPointShadowResourcesFor(uint32_t resolution) const
+    {
+        return HasPointShadowTargetsFor(resolution) && HasPointShadowPipelines();
+    }
+
     bool ShadowMapPass::EnsurePointShadowResources(const ViewRenderContext& context)
     {
-        if (m_PointShadowCubeTexture)
+        // CSM と同様に、初期設定の解像度は SetPointShadowResolution で変更するまで保つ。
+        const uint32_t faceResolution = m_Settings.PointShadowResolution;
+        if (HasPointShadowTargetsFor(faceResolution) ||
+            (m_PointShadowCubeTexture && faceResolution != ClampPointShadowResolution(faceResolution)))
         {
             return true;
         }
@@ -2827,7 +2877,6 @@ namespace NorvesLib::Core::Rendering
 
         // 灯ごとに6面（層 = 灯の番号 * 6 + 面）のキューブ配列。CSMと同じ深度形式で描き、
         // 深度には光源からの線形距離を範囲で割った値を書く。
-        const uint32_t faceResolution = m_Settings.PointShadowResolution;
         RHI::TextureDesc cubeDesc = RHI::TextureDesc::DepthStencil(
             faceResolution, faceResolution, m_Settings.DepthFormat, "PointShadowCubeMap");
         cubeDesc.ArraySize = PointShadowMaxLights;
@@ -2840,7 +2889,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 解像度だけが変わったときは、シェーダー、パイプライン、定数の割り当てをそのまま使う。
-        if (m_PointShadowPipeline)
+        if (HasPointShadowPipelines())
         {
             return true;
         }

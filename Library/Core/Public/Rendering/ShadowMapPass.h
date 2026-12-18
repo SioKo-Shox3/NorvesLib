@@ -152,6 +152,10 @@ namespace NorvesLib::Core::Rendering
         /** @brief CSM の各層に設定した一辺のピクセル数を返します。 */
         uint32_t GetResolution() const { return m_Settings.Resolution; }
 
+        /// 指定した解像度で CSM の深度配列と各層のフレームバッファを再利用できるかを返します。
+        /// 品質を切り替えるときは、フレームの境目で描画スレッドと GPU の完了を待ってから呼びます。
+        bool HasShadowMapTargetsFor(uint32_t resolution) const;
+
         /**
          * @brief 点光源の影のキューブの各面の一辺を 64～4096 ピクセルの範囲に収めて設定します。
          * @note GameThread と描画スレッドが止まっているフレームの境目に呼びます。
@@ -160,6 +164,10 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 点光源の影のキューブの各面に設定した一辺のピクセル数を返します。 */
         uint32_t GetPointShadowResolution() const { return m_Settings.PointShadowResolution; }
+
+        /// 指定した解像度のキューブ配列と各面のフレームバッファに加え、不透明用とスキニング用のパイプラインがあるかを返します。
+        /// 品質を切り替えるときは、フレームの境目で描画スレッドと GPU の完了を待ってから呼びます。
+        bool HasPointShadowResourcesFor(uint32_t resolution) const;
 
         /**
          * @brief 太陽の影の到達距離の上限（m）を設定します。
@@ -199,6 +207,12 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 初期化時と解像度の変更後に CSM の深度配列と各層のフレームバッファを作ります。 */
         bool EnsureShadowMapTargets();
+
+        /** @brief 点光源の影のキューブ配列と各面のフレームバッファが指定の解像度でそろっているかを返します。 */
+        bool HasPointShadowTargetsFor(uint32_t resolution) const;
+
+        /** @brief 解像度を変えても使い回せる不透明とスキニング用のパイプラインが両方あるかを返します。 */
+        bool HasPointShadowPipelines() const;
 
         /** @brief 点光源の影が必要なときにキューブ配列と各面のフレームバッファを用意します。 */
         bool EnsurePointShadowResources(const ViewRenderContext& context);
