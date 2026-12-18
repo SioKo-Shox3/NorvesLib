@@ -38,6 +38,8 @@
 #include "GameModes/AssetPreview/AssetPreviewMode.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseMode.h"
 #include "GameModes/CinematicShowcase/CinematicShowcaseScenes.h"
+#include "Scenes/UiGalleryMode.h"
+#include "Scenes/UiGalleryOptions.h"
 #endif
 #include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
@@ -197,6 +199,7 @@ namespace Game
         bool s_bSkyOcclusion = false;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
+        Game::Scenes::UiGalleryOptions s_UiGalleryOptions;
 #endif
         bool s_bSkyOccluderDemo = false;
         // --scene=<id>: ランチャーを飛ばして直接入るシーン（Scenes/SceneCatalog.h の id。launcher でランチャー）。引数なしの起動はランチャー。
@@ -1375,6 +1378,13 @@ namespace Game
         }
 
 #if NORVES_BUILD_DEVELOPMENT
+        String uiGalleryError;
+        if (!Scenes::ParseUiGalleryArguments(args, s_UiGalleryOptions, uiGalleryError))
+        {
+            LOG_ERROR_F("UI_GALLERY_ARGS_INVALID %s", uiGalleryError.c_str());
+            return false;
+        }
+
         Game::Cutscene::CutsceneSequenceOptions sequenceOptions;
         String sequenceError;
         const auto sequenceResult = Game::Cutscene::ParseCutsceneSequenceArguments(args, sequenceOptions, sequenceError);
@@ -6322,6 +6332,13 @@ namespace Game
         {
             LOG_WARNING_F("ASSET_PREVIEW_ARGS_IGNORED scene=%s --asset-preview-* は asset-preview のシーンだけで使います", scene->Id);
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if ((s_UiGalleryOptions.bScreenSpecified || s_UiGalleryOptions.bScaleSpecified) &&
+            !Scenes::SceneTextEquals(scene->Id, Scenes::kUiGallerySceneId))
+        {
+            LOG_WARNING_F("UI_GALLERY_ARGS_IGNORED scene=%s --ui-screen と --ui-scale は ui-gallery のシーンだけで使います", scene->Id);
+        }
+#endif
 
         // 視点の一覧。先頭が既定の視点。撮影スクリプトが -Views を省いたときに、全視点を撮るのに読む。
         {
@@ -7015,6 +7032,17 @@ namespace Game
                 mode->GetData().m_PreRenderSlot = preRenderSlot;
                 mode->GetData().m_GetSkeletalRuntime = getSkeletalRuntime;
                 return mode;
+            });
+        registerMode(
+            Scenes::kUiGalleryModeId,
+            [this](const GameModeParams&) -> Container::TUniquePtr<IGameMode>
+            {
+                const Scenes::UiGalleryServices services{
+                    &m_InputSettings, &m_GameSession,
+                    m_SaveDirectoryOverride.empty()
+                        ? NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory()
+                        : Platform::GetUserDataDirectoryUnder(m_SaveDirectoryOverride, "Game")};
+                return MakeUnique<Scenes::UiGalleryMode>(s_UiGalleryOptions, services);
             });
 #endif
 

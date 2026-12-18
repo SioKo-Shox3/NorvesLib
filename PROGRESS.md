@@ -18419,3 +18419,55 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 一周の前後で同じ確定値 2 が再び現れるが、その間に 2^31 回の登録が要るため、読み手の 1 回の読みの間に起きることは考えない。
 
 - G19-GR112-CRASH-WRITER-P1 要起票: `FindCrashThreadName` が `AAAA` の先頭2文字を読んだところで停止し、同じIDに `BBBB` を2,147,483,647回登録してから読み取りを再開すると、版番号が一周して元の確定値に戻り、`AABB` を返せます。今回の2人の同時登録とは別に、1回の読み取り中に版番号が一周する場合の制約が残ります。
+
+- U1 新しい画面の文字列・見出しの文字集合・HUD の既定をデータに足す: 着地(直し 0 回)
+- U2 新しい画面に共通の枠（見出し・中身の窓・戻るボタン・確認の小窓）を作る: 着地(直し 0 回)
+- U3 設定の値（音量 3 種・言語・UI の倍率）の読み書きをまとめる: 着地(直し 0 回)
+- U4 操作の割り当ての変更（候補の一覧・捕まえ始め・取り消し・適用と保存）をまとめる: 着地(直し 0 回)
+- U6 手動のセーブのスロットの要約を読み取りだけで集める: 着地(直し 1 回)
+- U9 クレジットの画面を作る: 着地(直し 1 回)
+- U5 設定の画面を作る: 着地(直し 0 回)
+- U7 手動のセーブの要求と完了の受け取り、選んだスロットのロードをまとめる: 着地(直し 0 回)
+- U10 ui-gallery のシーンの定義と起動引数の読み取りを足す: 着地(直し 0 回)
+- U8 セーブとロードの画面を作る: 着地(直し 0 回)
+- U11 ui-gallery の GameMode（背景・指定の画面を開く・倍率・準備完了）を作る: 着地(直し 0 回)
+- U12 ハンドラに ui-gallery の引数の読み取りと GameMode の登録をつなぐ: 着地(直し 0 回)
+
+## G15-GR68-GAME-SCREENS（2026-12-18、run 20261218-025213・反復 1）
+- Done: 設定・セーブとロード・クレジットの画面を `Game/UI/Screens/` に作った（SettingsScreen・SaveLoadScreen・CreditsScreen と、共通の枠 MenuScreenLayout、値を扱う SettingsModel・RebindController・SaveLoadController・SaveSlotSummary）。画面の文字はすべて `Assets/Text/ja.strings.json` のキー（足したキーは 24 件）。開発ビルドだけの検証のシーン `ui-gallery` を足した（`--scene=ui-gallery --ui-screen=<title|pause|settings|save|credits|confirm-quit|ending|map> --ui-scale=<0.5〜2.5>`。ランチャーのカードには出さない）。HUD の既定 `Assets/UI/ui_hud_policy.json` は、操作のプロンプト・暗転・顎のゲージ（GR20 の握りのゲージ）の 3 項目を `interaction_prompt`・`fade`・`grip_gauge` の名前で、どれも `visible: false` で並べた。
+- 証拠: `.harness/relay/G15-GR68-GAME-SCREENS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。新しい画面・ギャラリー・`GameApplicationHandler.cpp` をコンパイルして `Game.exe` までリンクし、警告は 0 件）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、新しいソース 20 本は UTF-8 + BOM + CRLF。試験（GameUiScreensTest を含む）は作らない・回さない決まりなので作っていない・回していない。アプリの起動と撮影はしていない。
+- 人が見るときの見どころ: `Game.exe --scene=ui-gallery --ui-screen=settings`（音量 3 つ・UI の倍率・無効の解像度とフルスクリーン・言語・操作の割り当て・無効のアクセシビリティの行、スクロールと戻る）、`--ui-screen=save`（セーブとロードの切り替え・スロット 3 つ・上書きの確認）、`--ui-screen=credits`（フォントの OFL の表記 2 件。ホイールと上下のキー・パッドで送る）を、`--ui-scale=0.5` と `2.5`、720p と 2160p で見る。撮影は `Scripts/CaptureScene.ps1 -Scene ui-gallery -GameArgs capture-ui,ui-screen=settings` の形で、準備完了の印は `SCENE_READY scene=ui-gallery`。
+- 決めたこと:
+  - ui-gallery は SceneCatalog.h の一覧（ランチャーのカード）の外に置き、`FindScene` が最後に照合する（ランチャーから入ると Canvas が作られず UI を描けないため）。GameMode の ID も SceneCatalog.h に置き（GameModeIds.h は範囲の外）、起動引数はハンドラの .cpp の中の変数に持った（ヘッダは範囲の外）。
+  - 手動のセーブのスロットは 0〜2 の 3 つ（`SaveLoadScreenConfig` の既定）。一覧は保存のファイルを読むだけで作り（改名も進行の適用もしない）、空き・使用中・読めない・新しい版を出す。状態の決め方は `SaveSlotStore::LoadSlot` と同じ順にした。ロードは今の GameSession に `SetCurrentSlot` してから `BeginContinue` する。
+  - 操作の割り当ては Gameplay の文脈のボタンの動作だけを並べ、キーボード・マウスの最初の割り当てを替えて保存する（Move・Look の 2 軸と Menu の文脈は扱わない）。動作の名前のキーは `input.action.<小文字の動作名>`。
+  - 言語の行は対応する言語の表（今は ja だけ）を回す。UI の倍率は UserSettings に欄が無いので保存しない。
+  - アクセシビリティは `SettingsScreen::SetAccessibilityRows` で外から行を足す口だけにし、行が無ければ無効の行を出す（G15-GR120 が使う）。
+  - ギャラリーの `map` は地図の画面がまだ無いので背景だけを出し、`UI_GALLERY_SCREEN_UNAVAILABLE screen=map` の警告を出す（G15-GR70-MAP-SCREEN が画面を作ったら UiGalleryMode に足す）。
+- Next: ランナーの評価。ui-gallery の撮影の確かめは G15-GR68-UI-CHECK と G15-GR69-TEXT-CHECK がする。
+- Notes:
+  - 既知の限界: 操作の割り当ての行は入力源のグリフ ID（例 `kb.Space`）をそのまま出す。グリフの表示は G15-GR121 が替える。キーで割り当ての捕まえを始めたとき、その決定のキーが新しい割り当てに入らないかは人が触って確かめる。
+  - 既知の限界: メニューの画面は Screen の層に描く。同じ層の中では文字が面より後に描かれる（`UiDrawList` の `MakeUiOrderInLayer` が種類を通し番号より先に比べる）ので、Pause の上に重ねると Pause の文字が透ける。ギャラリーは背景を Hud の層に描くので起きない。
+  - 実行枠 u1 には `Library/ThirdParty/freetype` のサブモジュールが無く、U4 の確かめは ImGui と文字描画を切った設定で通っていた。後の単位で既定の設定に戻してビルドし、仕上げのビルドも既定の設定で通った。
+  - 要起票: Title・Pause のメニューから設定・セーブとロード・クレジットの画面を開く接続（Game/GameModes の Flow のモードの変更と、Pause からロードした後のシーンの作り直しが要る。今は ui-gallery からだけ開ける）。
+  - 要起票: 保存した言語（UserSettings の Language）を Game が起動時に選び直す処理が無い（保存はするが次の起動で使われない）。
+
+- G15-GR68-GAME-SCREENS 要起票: ユーザーデータ保存先が無い状態（`SettingsModel::HasStore() == false`）で [SettingsScreen.cpp](file:///home/kawamon/.slots/NorvesLib-1/Game/UI/Screens/SettingsScreen.cpp#L89-L100) の `SettingsScreen::Back()` を呼ぶと、未変更（`m_bDirty == false`）でも `SettingsModel::SaveIfDirty()` が `false` を返し、保存失敗の警告と `settings.save_failed` が表示される（`OnLeave()` の `!m_Model.SaveIfDirty() && m_Model.IsDirty()` と判定が食い違っている）。
+- U13 地図の画面の枠を作り、ui-gallery で地図を開いて準備完了を画面の有無で決める: 着地(直し 0 回)
+- U14 入力の名前・修飾キー・ホイールの向きの表示の文字列を足す: 着地(直し 0 回)
+- U16 セーブの一覧の候補の選び方を実際のロードとそろえる: 着地(直し 0 回)
+- U15 操作の割り当ての表示を文字列の表から組み立てる: 着地(直し 0 回)
+
+### G15-GR68-GAME-SCREENS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - ui-gallery の `--ui-screen=map` で地図の画面の枠（`Game/UI/Map/MapScreen`。見出し・未発見の表示・戻る）を積み、選んだ画面が積まれたときだけ `SCENE_READY scene=ui-gallery` を出すようにした。地図の板・霧・マーカー・パンとズームは G15-GR70-MAP-SCREEN が同じ `MapScreen` に足す。
+  - 設定の画面の操作の割り当てを、`ja.strings.json` の `input.key.*`・`input.mouse.*`・`input.wheel.*`・`input.modifier.*`・`input.combo` から組み立てて表示する（例: `Ctrl+Space`、ホイールの上下左右）。言語を替えると次のフレームから新しい言語で出る。
+  - セーブの一覧で、主ファイルとバックアップを実際のロード（`SaveSlotStore::LoadSlot`）と同じ規則（版の移行の結果と書き込み番号）で選び、選んだ中身が読めなければ「読み込めないセーブデータ」と出すようにした。
+  - 保存先が無いときに、何も変えずに設定の画面を戻ると保存の失敗が出ていた不具合を直した（前の要起票の件）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` の操作の割り当ての行（既定のジャンプが「Space」、Ctrl を押しながら割り当てると「Ctrl+Space」）、`--ui-screen=map`（見出し「地図」と「未発見」と戻る）、`--ui-screen=save`（壊れた主ファイルのスロット）。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 地図の画面は後のタスクを待たず、同じ名前・場所（`Game/UI/Map/MapScreen`）の枠だけを先に作った（G15-GR70-MAP-SCREEN の done-when の置き場所に合わせた）。
+  - 範囲外で見つけたこと: `Library/Core/Private/Component/InputPromptComponent.cpp:212` に、入力のグリフの内部 ID をそのまま表示し得る処理がある（G15-GR121 のグリフの表が入れば置き換わる見込み。直していない）。
+
+- G15-GR68-GAME-SCREENS 要起票: `progress.flags` に保存対象として未登録のキーを含む正常なセーブを一覧で選ぶと、`SaveSlotSummary.cpp:107–112` はロードを有効にしますが、`GameApplicationHandler.cpp:4850–4855` は適用を拒否します。同じデータでは `GameSession.cpp:220–224` の「つづきから」も無効になります。
