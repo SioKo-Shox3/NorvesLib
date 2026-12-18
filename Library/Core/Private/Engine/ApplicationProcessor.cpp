@@ -2,6 +2,7 @@
 #include "Engine/FixedStepScheduler.h"
 #include "Engine/SimulationPauseState.h"
 #include "Engine/FrameClock.h"
+#include "Engine/FramePacer.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -14,6 +15,7 @@
 #include "Application/IWindow.h"
 #include "Platform/PlatformApplicationFactory.h"
 #include "Platform/PlatformFile.h"
+#include "Platform/PlatformProcess.h"
 #include "Rendering/FrameCaptureHdrWriter.h"
 #include "Rendering/GpuParticle/GpuParticleSimulationPass.h"
 #include "Rendering/RenderWorld.h"
@@ -1414,7 +1416,8 @@ namespace NorvesLib::Core::Engine
 
     ApplicationProcessor::ApplicationProcessor()
         : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>()),
-          m_FrameClock(Container::MakeUnique<FrameClock>())
+          m_FrameClock(Container::MakeUnique<FrameClock>()),
+          m_FramePacer(Container::MakeUnique<FramePacer>())
     {
     }
 
@@ -1511,12 +1514,6 @@ namespace NorvesLib::Core::Engine
         {
             NORVES_LOG_ERROR("SkeletalAssets", "owner骨格sessionの開始に失敗しました");
             return false;
-        }
-
-        // ターゲットフレームレートを設定
-        if (config.TargetFrameRate > 0.0f)
-        {
-            m_TargetFrameTime = 1.0f / config.TargetFrameRate;
         }
 
         m_bPauseOnFocusLoss = config.Display.bPauseOnFocusLoss;
@@ -2779,6 +2776,13 @@ namespace NorvesLib::Core::Engine
         m_FixedFrameClock.ResetCarry();
     }
 
+    void ApplicationProcessor::ResetFrameClock()
+    {
+        m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        m_FramePacer->Reset();
+    }
+
     bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
     {
         return m_FrameClock->BeginReplay(rawDeltaNanoseconds);
@@ -3438,12 +3442,20 @@ namespace NorvesLib::Core::Engine
             handler->OnPreRender();
         }
 
+        const DisplaySettings& display = GEngine->GetDisplaySettings();
+        // 撮影の間は、窓の前後や最小化に左右されないよう間引かず描画も飛ばさない
+        const bool bCapturing = bDeterministicCapture || !m_CapturePngPath.empty();
+        const bool bForeground = bCapturing || !m_HasWindowInputFocus || m_WindowInputFocused;
+        const Detail::BackgroundFramePolicy pacing = Detail::SelectBackgroundFramePolicy(
+            bForeground, m_bFramePacingMinimized && !bCapturing,
+            display.FrameRateLimit, display.BackgroundFrameRateLimit, display.MinimizedWaitMilliseconds);
+
         bool bRenderedExitReached = false;
         uint64_t renderedFrameCount = 0;
         // 描画処理
         {
             auto &renderWorld = GEngine->GetRenderWorld();
-            if (renderWorld.IsInitialized())
+            if (renderWorld.IsInitialized() && !pacing.bSkipRender)
             {
                 // 撮影では決定的かどうかに関わらず、GameMode が読み込み後の組み立て（大きな球の生成など）を終えて
                 // SceneReady になるまでを読み込み中として数える。
@@ -3638,6 +3650,11 @@ namespace NorvesLib::Core::Engine
                     bRenderedExitReached = false;
                 }
             }
+            else if (pacing.bSkipRender)
+            {
+                // デバッグの線は描画時にだけ消えるため、最小化の間に積もらないようここで消す。
+                NorvesLib::Core::GEngine.GetDebugDraw().Clear();
+            }
         }
 
         // OnPostRender呼び出し
@@ -3689,6 +3706,31 @@ namespace NorvesLib::Core::Engine
             statsManager.EndFrame();
         }
 #endif
+
+        // フレームの終わりで、上限の予定の時刻まで待つ。最小化の間は描画を飛ばした代わりに、
+        // メッセージが届くまで最長で設定の時間だけ待つ（Tick は回し続ける）。
+        if (!GEngine->IsExitRequested())
+        {
+            if (pacing.bSkipRender)
+            {
+                m_FramePacer->Reset();
+                if (pacing.MinimizedWaitMilliseconds > 0)
+                {
+                    (void)Platform::WaitForPlatformMessages(pacing.MinimizedWaitMilliseconds);
+                }
+            }
+            else
+            {
+                m_FramePacer->SetFrameRateLimit(pacing.FrameRateLimit);
+                const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                const int64_t target = m_FramePacer->AdvanceTarget(now);
+                if (target > now)
+                {
+                    Platform::PreciseSleepUntil(target, Detail::FramePacerSpinTailNanoseconds);
+                }
+            }
+        }
     }
 
     // この接続が所有する 1 件だけを積み外す。理由の変更通知は同期なので、先に所有状態を更新する。
@@ -4087,8 +4129,19 @@ namespace NorvesLib::Core::Engine
         uint32_t closeRequestCount = 0;
         if(platformApp)
         {
+            // 窓の移動・大きさの変更やメニューのモーダルのループは PumpMessages の中で回り、
+            // その間フレームは止まる。その時間を次のフレームの経過時間に入れない。
+            const auto pumpStart = std::chrono::steady_clock::now();
             platformApp->PumpMessages();
             if (GEngine != sourceEngine) return false;
+            const int64_t pumpNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - pumpStart).count();
+            if (pumpNanoseconds >= Detail::ModalPumpClockResetNanoseconds)
+            {
+                ResetFrameClock();
+                LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop pump_ms=%lld メッセージの処理が長く戻らなかったのでフレームの時計を合わせ直しました",
+                         static_cast<long long>(pumpNanoseconds / 1'000'000));
+            }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             if (auto* mainWindow = sourceEngine->GetMainWindow())
@@ -4148,6 +4201,23 @@ namespace NorvesLib::Core::Engine
         }
         DispatchMinimizedEvents();
         if (GEngine != sourceEngine) return false;
+
+        const bool bMinimized = IsInputWindowConnected() && m_bLastMinimized;
+        if (m_bFramePacingMinimized && !bMinimized)
+        {
+            ResetFrameClock();
+            if (auto* mainWindow = sourceEngine->GetMainWindow())
+            {
+                int clientWidth = 0;
+                int clientHeight = 0;
+                if (mainWindow->GetClientSize(clientWidth, clientHeight))
+                {
+                    sourceEngine->GetRenderWorld().Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+                }
+            }
+            LOG_INFO("FRAME_CLOCK_RESET reason=restore 最小化から戻ったのでフレームの時計を合わせ直しました");
+        }
+        m_bFramePacingMinimized = bMinimized;
 
         uint32_t forced = 0;
         uint32_t allowed = 0;

@@ -98,7 +98,6 @@ namespace Game::Boot
         config.LoadDisplaySettings = &LoadDisplaySettings;
 
         // エンジン設定
-        config.TargetFrameRate = 60.0f;
         config.bEnableDebugConsole = true;
 
         // 起動画面の太陽の影は VSM（--shadow-method=csm で CSM へ戻せる）
