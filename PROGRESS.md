@@ -18388,3 +18388,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR112-CRASH-WRITER 要起票: `CrashBreadcrumbs.cpp:247–252, 277–299` で同じスレッドIDに対して、Aが `AAAA` の先頭2文字を書いたところで停止し、Bが `BBBB` を登録してからAが残りを書き終えると、`FindCrashThreadName` がどちらも登録していない `BBAA` を返します。
 - U1 新しい画面の文字列・見出しの文字集合・HUD の既定をデータに足す: 着地(直し 0 回)
+- U2 新しい画面に共通の枠（見出し・中身の窓・戻るボタン・確認の小窓）を作る: 着地(直し 0 回)
