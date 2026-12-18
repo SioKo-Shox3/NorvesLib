@@ -1,6 +1,7 @@
 ﻿// 地図の準備と解放、毎フレームの更新、決めた経路の発見による動作確認を行う。
 #include "UI/Map/MapRuntime.h"
 
+#include "Asset/AssetSystem.h"
 #include "Engine/Engine.h"
 #include "Input/GameInputActions.h"
 #include "Logging/LogMacros.h"
@@ -14,6 +15,48 @@ namespace Game::UI::Map
     namespace
     {
         namespace Rendering = NorvesLib::Core::Rendering;
+
+        bool LoadMapTransform(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
+                              MapProjection& projection)
+        {
+            const auto assets = engine.GetTerrainSystem().GetAssetSystem();
+            if (assets)
+            {
+                const Container::String path = "Assets/" + mapAssetDir + "/map_transform.json";
+                const auto resolved = assets->ResolveAsset(Container::AnsiStringView(path.data(), path.size()),
+                                                           NorvesLib::Core::Asset::AssetKind::Raw);
+                if (resolved.Succeeded())
+                {
+                    const auto bytes = resolved.Blob.GetSpan();
+                    size_t offset = 0;
+                    if (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                    {
+                        offset = 3;
+                    }
+                    Container::String text;
+                    if (bytes.size() > offset)
+                    {
+                        text.append(reinterpret_cast<const char*>(bytes.data() + offset), bytes.size() - offset);
+                    }
+                    Container::String error;
+                    if (!projection.LoadFromJsonText(text, &error))
+                    {
+                        LOG_WARNING("地図の座標変換の JSON を読み込めませんでした。 path=%s error=%s",
+                                    path.c_str(), error.c_str());
+                        return false;
+                    }
+                    LOG_INFO("MAP_RUNTIME transform=%s", resolved.UsedCooked() ? "cooked" : "loose");
+                    return true;
+                }
+                LOG_INFO("AssetSystem で地図の座標変換を解決できないため、展開済みのファイルを読みます。"
+                         " path=%s status=%u reason=%s",
+                         path.c_str(), static_cast<uint32_t>(resolved.Status), resolved.Reason.c_str());
+            }
+
+            if (!projection.LoadFromAsset(mapAssetDir + "/map_transform.json")) return false;
+            LOG_INFO("MAP_RUNTIME transform=%s", "file");
+            return true;
+        }
 
         // 長いフレームでも同じ位置の処理は一度にまとめ、次の間隔までの端数を残す。
         bool IsDue(double& elapsed, double dt, double interval)
@@ -53,7 +96,7 @@ namespace Game::UI::Map
         m_Smoke = {};
         m_RevealElapsed = m_EnemyElapsed = m_SceneElapsed = 0.0;
 
-        m_bDummy = mapAssetDir.empty() || !m_Projection.LoadFromAsset(mapAssetDir + "/map_transform.json");
+        m_bDummy = mapAssetDir.empty() || !LoadMapTransform(engine, mapAssetDir, m_Projection);
         if (m_bDummy)
         {
             LOG_INFO("地図の画像が無いのでダミーの地図を使います。");
@@ -234,6 +277,7 @@ namespace Game::UI::Map
         m_bPushPending = false;
         const bool open = stack.Contains(m_Screen);
         const bool reveal = IsDue(m_RevealElapsed, dt, m_Settings.RevealIntervalSeconds);
+        const bool enemyRefreshDue = IsDue(m_EnemyElapsed, dt, m_Settings.EnemyRefreshIntervalSeconds);
         MapPlayerPose pose;
         bool hasPlayer = false;
         if (open || reveal || channels.GetAlpha(m_Settings.MiniMap.Channel) > 0.0f)
@@ -245,6 +289,8 @@ namespace Game::UI::Map
                 if (reveal)
                 {
                     m_Grid.Reveal(pose.WorldX, pose.WorldZ, m_Settings.RevealRadiusMeters);
+                    // 移動中の敵を前回の位置で発見しないよう、判定直前に位置を更新する。
+                    m_Markers.RefreshFrom(m_Enemies);
                     m_Markers.UpdateDiscovery(pose.WorldX, pose.WorldZ);
                 }
             }
@@ -253,7 +299,7 @@ namespace Game::UI::Map
                 m_Markers.ClearPlayer();
             }
         }
-        if (IsDue(m_EnemyElapsed, dt, m_Settings.EnemyRefreshIntervalSeconds)) m_Markers.RefreshFrom(m_Enemies);
+        if (enemyRefreshDue && !(reveal && hasPlayer)) m_Markers.RefreshFrom(m_Enemies);
         if (IsDue(m_SceneElapsed, dt, m_Settings.SceneRefreshIntervalSeconds)) m_Markers.RefreshFrom(m_Scene);
 
         if (!open && !stack.IsModalOpen())
