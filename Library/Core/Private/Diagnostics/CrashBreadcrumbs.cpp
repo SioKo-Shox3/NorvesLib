@@ -39,6 +39,7 @@ namespace NorvesLib::Core::Diagnostics
         {
             Atomic<uint32_t> ThreadId;
             // 1 は ID 取得直後で名前が未登録、3 以上の奇数は書き込み中、2 以上の偶数は名前が確定済み。
+            // 版番号が一周したら確定値を 2 に戻すため、初期化後は 0 も 1 も現れない。
             Atomic<uint32_t> Version{1};
             Atomic<char> Name[CrashThreadNameBytes];
         };
@@ -267,7 +268,9 @@ namespace NorvesLib::Core::Diagnostics
             // 読み手が書き込み中のバイトを読んだ場合に、版番号の再確認でその名前を捨てられるようにする。
             std::atomic_thread_fence(std::memory_order_release);
             StoreCrashName(entry.Name, name);
-            entry.Version.Store(writingVersion + 1, std::memory_order_release);
+            // 初期化後に 0 や未登録を表す 1 が現れないよう、版番号が一周したら確定値を 2 に戻す。
+            const uint32_t committedVersion = writingVersion == UINT32_MAX ? 2u : writingVersion + 1u;
+            entry.Version.Store(committedVersion, std::memory_order_release);
             return;
         }
     }

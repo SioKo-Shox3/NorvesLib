@@ -18410,3 +18410,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
 - Next: なし(評価待ち)。
 - Notes: 書き込み中の書き手が止まったままだと、同じ ID への次の登録は待ち続ける(登録は起動時の呼び出しで、クラッシュ処理からは呼ばれない前提)。
+- U2 版番号が一周したときに確定値が 0 にならないようにする: 着地(直し 0 回)
