@@ -18424,3 +18424,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U14 入力の名前・修飾キー・ホイールの向きの表示の文字列を足す: 着地(直し 0 回)
 - U16 セーブの一覧の候補の選び方を実際のロードとそろえる: 着地(直し 0 回)
 - U15 操作の割り当ての表示を文字列の表から組み立てる: 着地(直し 0 回)
+
+### G15-GR68-GAME-SCREENS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - ui-gallery の `--ui-screen=map` で地図の画面の枠（`Game/UI/Map/MapScreen`。見出し・未発見の表示・戻る）を積み、選んだ画面が積まれたときだけ `SCENE_READY scene=ui-gallery` を出すようにした。地図の板・霧・マーカー・パンとズームは G15-GR70-MAP-SCREEN が同じ `MapScreen` に足す。
+  - 設定の画面の操作の割り当てを、`ja.strings.json` の `input.key.*`・`input.mouse.*`・`input.wheel.*`・`input.modifier.*`・`input.combo` から組み立てて表示する（例: `Ctrl+Space`、ホイールの上下左右）。言語を替えると次のフレームから新しい言語で出る。
+  - セーブの一覧で、主ファイルとバックアップを実際のロード（`SaveSlotStore::LoadSlot`）と同じ規則（版の移行の結果と書き込み番号）で選び、選んだ中身が読めなければ「読み込めないセーブデータ」と出すようにした。
+  - 保存先が無いときに、何も変えずに設定の画面を戻ると保存の失敗が出ていた不具合を直した（前の要起票の件）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` の操作の割り当ての行（既定のジャンプが「Space」、Ctrl を押しながら割り当てると「Ctrl+Space」）、`--ui-screen=map`（見出し「地図」と「未発見」と戻る）、`--ui-screen=save`（壊れた主ファイルのスロット）。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 地図の画面は後のタスクを待たず、同じ名前・場所（`Game/UI/Map/MapScreen`）の枠だけを先に作った（G15-GR70-MAP-SCREEN の done-when の置き場所に合わせた）。
+  - 範囲外で見つけたこと: `Library/Core/Private/Component/InputPromptComponent.cpp:212` に、入力のグリフの内部 ID をそのまま表示し得る処理がある（G15-GR121 のグリフの表が入れば置き換わる見込み。直していない）。
