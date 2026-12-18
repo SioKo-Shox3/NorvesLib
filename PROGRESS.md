@@ -18554,3 +18554,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: トーンマップの後に描く UI・オーバーレイには色覚の補正が掛からない。PNG の連番の検査の塊ごとの方式は、1 秒の区間に上限を超えた塊の割合を見るので、同時に光った面積とは一致しない場合がある。番号の無いファイル名の並びは視点の混在として止まる。
   - 単位の確かめでは、実行枠に FreeType のサブモジュールが無いため ImGui と文字描画を OFF で構成した。タスクの verify は全部の構成で通った。
 - Notes(G15-GR120-COLOR-FLASH): 反復 3(run 20261218-085535): ランナーの再確認でビルドの行は exit=0、`python -m unittest discover -s Scripts/Accessibility/tests -v` だけが試験のフォルダが無いため exit=1(`ImportError: Start directory is not importable`)。試験を作らない決まりで、ランナーが外すのは ctest の行だけ。この行の扱いを `blocked/G15-GR120-COLOR-FLASH.md` に書いた(推奨: G13-GR21-NVNAV-COOK と同じく、この verify の行を項目から外して done にする)。
+## G15-GR120-COLOR-FLASH 完了（2026-12-18、run 20261218-085535・反復 4）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Accessibility/tests -v` の行を外し、notes に「試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を足して done にした。done-when の文は変えていない。実装は反復 2 で入れた 6 つの単位のまま。
+- 証拠: `.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。`.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-pyparse.txt`（`Scripts/Accessibility/check_flash_risk.py` が構文として読めて exit=0）。ctest の行と試験は決まりどおり回していない。
+- Next: 人が見るときの見どころは反復 2 の Next のとおり（`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの色覚の補正の行。どのシーンでも「なし」か強さ 0 なら前と同じ見た目）。撮影・計測の確かめは回さない決まり。
+- Notes(G15-GR120-COLOR-FLASH): ランナーが python の試験の行を ctest の行と同じく外すようにする変更は、このタスクの範囲の外。残る同じ形の行（G12-GR93-VALIDATE・G12-GR94-MAP-COMPOSE-COOK・G15-GR70-MAP-PYRAMID）は 13654 行の `要起票:` のまま。
