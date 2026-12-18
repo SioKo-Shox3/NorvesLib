@@ -5,6 +5,7 @@
 #include "Application/IApplicationHandler.h"
 #include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
+#include "Diagnostics/CrashHandlers.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
 #include "RHI/IDevice.h"
@@ -289,6 +290,7 @@ namespace NorvesLib::Core::Engine
                 NORVES_LOG_ERROR("Engine",
                                  "FATAL_ERROR kind=%s gpu=\"%s\" last_upload=\"%s\" message=\"%s\"",
                                  ToString(kind), gpuName, lastGpuUploadAsset, message);
+                Diagnostics::ReportRenderFatal(kind == FatalErrorKind::GpuDeviceLost, message);
             }
             else
             {
