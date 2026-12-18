@@ -2785,7 +2785,7 @@ namespace NorvesLib::Core::Engine
     }
     catch (...)
     {
-        LOG_ERROR("ApplicationProcessor::Initialize() - initialization threw an exception");
+        LOG_ERROR("ApplicationProcessor::Initialize() - 初期化中に不明な例外が発生しました");
         return FailStartup("initialize_exception");
     }
 

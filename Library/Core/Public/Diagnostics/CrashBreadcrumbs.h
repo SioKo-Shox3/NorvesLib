@@ -14,7 +14,14 @@ namespace NorvesLib::Core::Diagnostics
     inline constexpr uint32_t CrashThreadRoleCount = 2;
     inline constexpr uint32_t CrashPassHistoryCapacity = 256;
     inline constexpr uint32_t CrashPassNameBytes = 40;
-    inline constexpr uint32_t CrashThreadNameTableSize = 64;
+
+    // ApplicationProcessor.cpp の --job-workers の上限に合わせる。
+    inline constexpr uint32_t CrashMaxJobWorkers = 256;
+    // ワーカーが上限に達しても、ゲーム・描画・監視などのスレッドにさらに 256 枠を確保する。
+    inline constexpr uint32_t CrashNonWorkerThreadReserve = 256;
+    inline constexpr uint32_t CrashThreadNameTableSize = 512;
+    static_assert(CrashThreadNameTableSize >= CrashMaxJobWorkers + CrashNonWorkerThreadReserve);
+
     inline constexpr uint32_t CrashThreadNameBytes = 32;
 
     /** @brief クラッシュ報告に載せるパス履歴の 1 項目 */
@@ -69,7 +76,7 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief 新しい方から完全な項目を最大 maxCount 件集め、seq の昇順に out へ並べて件数を返す */
     uint32_t CopyRecentCrashPasses(CrashPassBreadcrumb* out, uint32_t maxCount) noexcept;
 
-    /** @brief 64 件の表に名前を登録する。同じ ID は上書きし、新規 ID で満杯なら何もしない */
+    /** @brief スレッド名を登録する。同じ ID の名前は上書きし、表が満杯なら新しい ID は登録しない */
     void RegisterCrashThreadName(uint32_t threadId, const char* name) noexcept;
 
     bool FindCrashThreadName(uint32_t threadId, char* out, uint32_t outBytes) noexcept;
