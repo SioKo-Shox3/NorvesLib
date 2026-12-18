@@ -1,6 +1,7 @@
-﻿// 設定画面から音量・言語・UI の倍率を読み書きする。
+﻿// 設定画面で音量、言語、UI の倍率とアクセシビリティの設定を読み書きする。
 #pragma once
 
+#include "Settings/AccessibilitySettings.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
@@ -28,6 +29,19 @@ namespace Game::UI
         Ambience
     };
 
+    enum class ESettingsAccessibility : uint8_t
+    {
+        MotionBlur,
+        FilmGrain,
+        Bloom,
+        Vignette,
+        FlashReduction,
+        Contrast,
+        Fov,
+        CameraShake,
+        SpeedEffects
+    };
+
     /// GameThread 専用。Attach で借りた参照は Detach まで有効に保つ。
     class SettingsModel
     {
@@ -41,7 +55,10 @@ namespace Game::UI
         float GetVolume(ESettingsVolume volume) const;
         void SetVolume(ESettingsVolume volume, float value);
 
-        // UserSettings に倍率の欄がないため、UI の倍率は保存しない。
+        float GetAccessibility(ESettingsAccessibility field) const;
+        void SetAccessibility(ESettingsAccessibility field, float value);
+
+        // UI の倍率はすぐに反映し、保存先があればアクセシビリティの設定と一緒に保存する。
         float GetUiScale() const;
         void SetUiScale(float scale);
 
@@ -53,9 +70,12 @@ namespace Game::UI
         bool SaveIfDirty();
 
     private:
+        void UpdateAccessibility(const Game::Settings::AccessibilitySettings& value);
+
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;
         NorvesLib::Core::UI::UiSystem* m_Ui = nullptr;
         NorvesLib::Core::StringTable* m_Strings = nullptr;
+        Game::Settings::AccessibilitySettings m_Accessibility;
         bool m_bDirty = false;
     };
 } // namespace Game::UI
