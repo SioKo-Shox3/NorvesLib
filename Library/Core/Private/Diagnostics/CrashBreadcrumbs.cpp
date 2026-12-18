@@ -4,6 +4,7 @@
 #include "Thread/Atomic.h"
 
 #include <atomic>
+#include <thread>
 
 namespace NorvesLib::Core::Diagnostics
 {
@@ -37,7 +38,7 @@ namespace NorvesLib::Core::Diagnostics
         struct ThreadNameEntry
         {
             Atomic<uint32_t> ThreadId;
-            // ID を取得した直後の項目は、最初の名前が確定するまで読み出せない。
+            // 1 は ID 取得直後で名前が未登録、3 以上の奇数は書き込み中、2 以上の偶数は名前が確定済み。
             Atomic<uint32_t> Version{1};
             Atomic<char> Name[CrashThreadNameBytes];
         };
@@ -244,9 +245,26 @@ namespace NorvesLib::Core::Diagnostics
                 continue;
             }
 
-            const uint32_t writingVersion = entry.Version.Load(std::memory_order_relaxed) | 1u;
-            entry.Version.Store(writingVersion, std::memory_order_relaxed);
-            // 読み取り側が書き換え中のバイトを見た場合は、世代番号の再確認で破棄する。
+            uint32_t writingVersion;
+            for (;;)
+            {
+                uint32_t expected = entry.Version.Load(std::memory_order_relaxed);
+                if (expected != 1u && (expected & 1u) != 0)
+                {
+                    std::this_thread::yield();
+                    continue;
+                }
+
+                // 初回は 1 から 3 へ進める。版番号を更新できた書き手だけが名前を書く。
+                writingVersion = expected == 1u ? 3u : expected + 1u;
+                if (entry.Version.CompareExchangeWeak(expected, writingVersion, std::memory_order_acquire,
+                                                      std::memory_order_relaxed))
+                {
+                    break;
+                }
+            }
+
+            // 読み手が書き込み中のバイトを読んだ場合に、版番号の再確認でその名前を捨てられるようにする。
             std::atomic_thread_fence(std::memory_order_release);
             StoreCrashName(entry.Name, name);
             entry.Version.Store(writingVersion + 1, std::memory_order_release);
