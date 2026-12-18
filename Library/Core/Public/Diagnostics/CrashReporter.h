@@ -88,7 +88,8 @@ namespace NorvesLib::Core::Diagnostics
      * @brief 報告の保存先のルートを設定し、指定の有無にかかわらず InitializeCrashReporter を呼ぶ
      *
      * 報告は `<root>/Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` に書く。
-     * nullptr または空文字なら未設定に戻し、SetCrashFallbackFolderName で決めた退避先を使う。
+     * 起動時に Reports で一時ファイルの作成を試す。作れない場合や nullptr または空文字を渡した場合は
+     * 未設定に戻し、SetCrashFallbackFolderName で決めた退避先を使う。
      *
      * @return 保存先を設定でき、InitializeCrashReporter が true を返した場合は true。
      * 保存先が長すぎる場合は、保存先を変えずに false を返す。
@@ -111,7 +112,10 @@ namespace NorvesLib::Core::Diagnostics
      */
     bool ConfigureStorage(const Boot::BootConfig& config);
 
-    /** @brief ConfigureStorage(config) が保存した窓の抑止設定を返す。呼び出し前は false。 */
+    /** @brief 起動設定を作る前に窓の抑止を設定する。ConfigureStorage(config) が後から上書きする。 */
+    void SetCrashDialogSuppressed(bool bSuppressed) noexcept;
+
+    /** @brief 現在の窓の抑止設定を返す。初期値は false。 */
     bool IsCrashDialogSuppressed() noexcept;
 
     /**
@@ -136,6 +140,7 @@ namespace NorvesLib::Core::Diagnostics
     /**
      * @brief ①フォルダ、②report.txt、③log_tail.txt、④GPU の書き手、⑤crash.dmp の順で報告を作る
      *
+     * 設定先で①か②に失敗した場合は、一時フォルダで①から一度だけやり直す。
      * ①〜④ではヒープも CRT のロックも使わない。窓は出さない。
      * 同時または入れ子の呼び出しは false で戻る。
      *
@@ -143,7 +148,7 @@ namespace NorvesLib::Core::Diagnostics
      */
     bool ReportFatal(CrashKind kind, const char* reason, const CrashExceptionInfo* exceptionInfo) noexcept;
 
-    /** @brief 直近の ReportFatal が作ったフォルダを返す。フォルダがなければ空文字を返す */
+    /** @brief 最後に report.txt を書けたフォルダを返す。一度も書けていなければ空文字を返す */
     const wchar_t* GetLastCrashReportDirectory() noexcept;
 
 } // namespace NorvesLib::Core::Diagnostics

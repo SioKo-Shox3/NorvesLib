@@ -18412,3 +18412,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 危険地帯(`Thread::Start`・`Thread.h`・`BootConfig.h`・RHI/Vulkan・Public API)を含むので評価者を通す。
 - U18 描画の致命のログで例外が出ても報告し、起動の失敗のログを日本語にする: 着地(直し 0 回)
 - U15 スレッドの名前を本処理の前に OS と報告の表へ登録する(全構成): 着地(直し 0 回)
+- U16 報告の保存先に書けなければ一時フォルダへ退避し、窓の抑止を先に設定できるようにする: 着地(直し 0 回)

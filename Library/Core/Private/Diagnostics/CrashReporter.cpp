@@ -7,6 +7,7 @@
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/DiagnosticLogRing.h"
 #include "Platform/PlatformCrash.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
 #include "Platform/RuntimePaths.h"
 #include "Text/Utf8.h"
@@ -192,10 +193,53 @@ namespace NorvesLib::Core::Diagnostics
             return path.Valid && Platform::CreateCrashDirectoryTree(path.Data);
         }
 
-        // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
-        uint32_t PrepareReportsRoot(PathWriter& path) noexcept
+        // 起動時だけ、設定を公開する前に Reports 直下でファイルを新規作成できるか確かめる。
+        bool CanCreateReportFile(const wchar_t* root, uint32_t length) noexcept
         {
-            if (TryAccess(g_storageRootAccess))
+            wchar_t buffer[CrashPathChars];
+            PathWriter path{buffer};
+            for (uint32_t i = 0; i < length; ++i)
+            {
+                path.Put(root[i]);
+            }
+            if (!CreateReportsRoot(path))
+            {
+                return false;
+            }
+
+            path.Separator();
+            path.Append(L".write-probe-");
+            WriteDecimal(path, GetDiagnosticLogTimestampNs());
+            if (!path.Valid)
+            {
+                return false;
+            }
+
+            bool bCreated = false;
+            try
+            {
+                const Container::WideString probe(buffer);
+                auto& files = Platform::GetDefaultFileOperations();
+                Platform::IFileOperations::Handle file = nullptr;
+                bCreated = files.CreateNew(probe, file) == 0;
+                if (bCreated)
+                {
+                    files.Close(file);
+                    files.Delete(probe);
+                }
+            }
+            catch (...)
+            {
+                // 作成後の後始末に失敗しても、保存先は切り替えない。
+            }
+            return bCreated;
+        }
+
+        // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
+        // bUseTemp が true なら設定先を試さない。途中で退避先に切り替えた場合も true にする。
+        uint32_t PrepareReportsRoot(PathWriter& path, bool& bUseTemp) noexcept
+        {
+            if (!bUseTemp && TryAccess(g_storageRootAccess))
             {
                 path.Append(g_storageRoot);
                 g_storageRootAccess.Store(0, std::memory_order_release);
@@ -214,6 +258,7 @@ namespace NorvesLib::Core::Diagnostics
                 }
             }
 
+            bUseTemp = true;
             const uint32_t length = Platform::GetCrashTempDirectory(path.Data, path.Capacity);
             if (!length)
             {
@@ -236,12 +281,12 @@ namespace NorvesLib::Core::Diagnostics
             return CreateReportsRoot(path) ? rootLength : 0;
         }
 
-        bool CreateReportDirectory(const char* buildId) noexcept
+        bool CreateReportDirectory(const char* buildId, bool& bUseTemp) noexcept
         {
             // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
             constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
             PathWriter path{g_reportDirectory};
-            const uint32_t rootLength = PrepareReportsRoot(path);
+            const uint32_t rootLength = PrepareReportsRoot(path, bUseTemp);
             if (!rootLength)
             {
                 return false;
@@ -952,20 +997,21 @@ namespace NorvesLib::Core::Diagnostics
         bool WriteFatalReport(CrashKind kind, const char* reason, const CrashExceptionInfo* exception) noexcept
         {
             const char* buildId = GetBuildIdString();
-            if (!CreateReportDirectory(buildId))
-            {
-                return false;
-            }
-
             const uint32_t threadId = exception && exception->ThreadId ? exception->ThreadId
                                                                      : Platform::GetCrashCurrentThreadId();
             const uint64_t now = GetDiagnosticLogTimestampNs();
             const ReportData report{
                 buildId, CrashKindToString(kind), reason, exception, threadId, CopyLogTail(),
                 CopyRecentCrashPasses(g_passes, CrashReportPassHistoryCount), GetReportRedactionTerms()};
-            if (!WriteReport(report))
+
+            bool bUseTemp = false;
+            while (!CreateReportDirectory(buildId, bUseTemp) || !WriteReport(report))
             {
-                return false;
+                if (bUseTemp)
+                {
+                    return false;
+                }
+                bUseTemp = true;
             }
 
             WriteLogTail(now, report.LogCount, report.Terms);
@@ -1020,6 +1066,10 @@ namespace NorvesLib::Core::Diagnostics
         {
             --length;
         }
+        if (length && !CanCreateReportFile(rootDirectory, length))
+        {
+            length = 0;
+        }
         AccessForUpdate(g_storageRootAccess);
         for (uint32_t i = 0; i < length; ++i)
         {
@@ -1064,6 +1114,11 @@ namespace NorvesLib::Core::Diagnostics
         return ConfigureStorage(root.empty() ? nullptr : root.c_str());
     }
 
+    void SetCrashDialogSuppressed(bool bSuppressed) noexcept
+    {
+        g_dialogSuppressed.Store(bSuppressed, std::memory_order_release);
+    }
+
     bool IsCrashDialogSuppressed() noexcept
     {
         return g_dialogSuppressed.Load(std::memory_order_acquire);
@@ -1076,7 +1131,8 @@ namespace NorvesLib::Core::Diagnostics
             return 0;
         }
         PathWriter path{out, 0, outChars < CrashPathChars ? outChars : CrashPathChars};
-        if (!PrepareReportsRoot(path))
+        bool bUseTemp = false;
+        if (!PrepareReportsRoot(path, bUseTemp))
         {
             out[0] = L'\0';
             return 0;
