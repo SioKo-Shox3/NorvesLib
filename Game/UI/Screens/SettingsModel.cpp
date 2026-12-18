@@ -3,6 +3,8 @@
 #include "Asset/AssetFileReader.h"
 #include "Logging/LogMacros.h"
 #include "Save/SettingsStore.h"
+#include "Settings/AccessibilityController.h"
+#include "Settings/AccessibilitySettings.h"
 #include "Text/StringTable.h"
 #include "UI/UiSystem.h"
 #include <algorithm>
@@ -85,8 +87,6 @@ namespace Game::UI
         m_Store = store;
         m_Ui = &ui;
         m_Strings = &strings;
-        m_Accessibility = store ? Game::Settings::ReadAccessibilitySettings(store->Get())
-                                : Game::Settings::AccessibilitySettings{};
     }
 
     void SettingsModel::Detach()
@@ -94,7 +94,6 @@ namespace Game::UI
         m_Store = nullptr;
         m_Ui = nullptr;
         m_Strings = nullptr;
-        m_Accessibility = {};
         m_bDirty = false;
     }
 
@@ -128,7 +127,7 @@ namespace Game::UI
 
     float SettingsModel::GetAccessibility(ESettingsAccessibility field) const
     {
-        const auto* value = FindAccessibilityField(m_Accessibility, field);
+        const auto* value = FindAccessibilityField(Game::Settings::GetAppliedAccessibilitySettings(), field);
         return value ? *value : 1.0f;
     }
 
@@ -138,29 +137,14 @@ namespace Game::UI
         {
             return;
         }
-        auto next = m_Accessibility;
-        if (auto* target = FindAccessibilityField(next, field))
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        if (auto* target = FindAccessibilityField(edited, field))
         {
             *target = value;
-            UpdateAccessibility(next);
-        }
-    }
-
-    void SettingsModel::UpdateAccessibility(const Game::Settings::AccessibilitySettings& value)
-    {
-        // NaN は項目ごとの既定値に戻してから、変更があるかを判定する。
-        const auto next = Game::Settings::SanitizeAccessibilitySettings(value);
-        if (next == m_Accessibility)
-        {
-            return;
-        }
-
-        auto settings = m_Store->Get();
-        Game::Settings::WriteAccessibilitySettings(settings, next);
-        if (m_Store->Set(settings))
-        {
-            m_bDirty = true;
-            m_Accessibility = next;
+            if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+            {
+                m_bDirty = true;
+            }
         }
     }
 
@@ -178,9 +162,12 @@ namespace Game::UI
         m_Ui->SetUserScale(std::isnan(scale) ? 1.0f : std::clamp(scale, kUiScaleMin, kUiScaleMax));
         if (m_Store)
         {
-            auto next = m_Accessibility;
-            next.UiScale = GetUiScale();
-            UpdateAccessibility(next);
+            auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+            edited.UiScale = GetUiScale();
+            if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+            {
+                m_bDirty = true;
+            }
         }
     }
 

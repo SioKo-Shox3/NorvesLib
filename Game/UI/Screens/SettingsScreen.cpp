@@ -197,7 +197,8 @@ namespace Game::UI
         }
     }
 
-    void SettingsScreen::DrawRow(const UiScreenTickContext& context, const Row& row, const UiRect& box, float& uiScale)
+    void SettingsScreen::DrawRow(const UiScreenTickContext& context, const Row& row, const UiRect& box,
+                                 float& uiScale, bool& bUiScaleChanged)
     {
         const auto& widgets = context.Widgets;
         auto& interaction = context.Interaction;
@@ -242,6 +243,7 @@ namespace Game::UI
         case ERow::Scale:
             if (DrawSlider(widgets, interaction, control, kScaleRange, uiScale))
             {
+                bUiScaleChanged = true;
                 // ポインタで拡大したときも、次の配置で倍率の行を窓の中に保つ。
                 interaction.SetFocus(control.Id);
             }
@@ -380,11 +382,12 @@ namespace Game::UI
         m_Scroll.OffsetPx = bFollow && interaction.GetFocus() == frame.BackId
                                 ? maxOffset : std::min(m_Scroll.OffsetPx, maxOffset);
         float uiScale = m_Model.GetUiScale();
+        bool bUiScaleChanged = false;
         {
             UiScrollListScope scroll(widgets, interaction, list, m_Scroll);
             for (const auto& row : m_Rows)
             {
-                DrawRow(context, row, scroll.ContentToScreen(row.Control.RectPx), uiScale);
+                DrawRow(context, row, scroll.ContentToScreen(row.Control.RectPx), uiScale, bUiScaleChanged);
             }
         }
 
@@ -413,7 +416,8 @@ namespace Game::UI
         widgets.DrawList.SetLayer(previousLayer);
 
         // 同じフレームの途中で行の位置と文字の倍率が食い違わないよう、描き終えてから反映する。
-        if (uiScale != m_Model.GetUiScale())
+        // 倍率のスライダーを動かしたときだけ保存する。
+        if (bUiScaleChanged)
         {
             m_Model.SetUiScale(uiScale);
         }

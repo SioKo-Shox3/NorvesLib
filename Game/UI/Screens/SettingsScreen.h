@@ -49,7 +49,7 @@ namespace Game::UI
         void Back();
         void BuildRows(bool bEnabled);
         void DrawRow(const NorvesLib::Core::UI::UiScreenTickContext& context, const Row& row,
-                     const NorvesLib::Core::UI::UiRect& box, float& uiScale);
+                     const NorvesLib::Core::UI::UiRect& box, float& uiScale, bool& bUiScaleChanged);
 
         Game::Input::GameInputSettings* m_InputSettings = nullptr;
         NorvesLib::Core::Container::Span<const SettingsExtraRow> m_ExtraRows;

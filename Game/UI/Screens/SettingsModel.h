@@ -1,7 +1,6 @@
 ﻿// 設定画面で音量、言語、UI の倍率とアクセシビリティの設定を読み書きする。
 #pragma once
 
-#include "Settings/AccessibilitySettings.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
@@ -55,11 +54,12 @@ namespace Game::UI
         float GetVolume(ESettingsVolume volume) const;
         void SetVolume(ESettingsVolume volume, float value);
 
+        /// 今当てている値（`--accessibility` のファイルの値を含む）を返す。
         float GetAccessibility(ESettingsAccessibility field) const;
         void SetAccessibility(ESettingsAccessibility field, float value);
 
-        // UI の倍率はすぐに反映し、保存先があればアクセシビリティの設定と一緒に保存する。
         float GetUiScale() const;
+        /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。
         void SetUiScale(float scale);
 
         NorvesLib::Core::Identity GetLanguageLabelKey() const;
@@ -70,12 +70,9 @@ namespace Game::UI
         bool SaveIfDirty();
 
     private:
-        void UpdateAccessibility(const Game::Settings::AccessibilitySettings& value);
-
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;
         NorvesLib::Core::UI::UiSystem* m_Ui = nullptr;
         NorvesLib::Core::StringTable* m_Strings = nullptr;
-        Game::Settings::AccessibilitySettings m_Accessibility;
         bool m_bDirty = false;
     };
 } // namespace Game::UI
