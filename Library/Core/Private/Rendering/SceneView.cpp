@@ -35,6 +35,7 @@
 #include "Rendering/ForwardPass.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/ToneMappingPass.h"
+#include "Rendering/HighlightOutlinePass.h"
 #include "Rendering/VignettePass.h"
 #include "Rendering/DebugDrawPass.h"
 #include "Rendering/LetterboxPass.h"
@@ -1772,6 +1773,9 @@ namespace NorvesLib::Core::Rendering
         auto toneMappingPass = MakeUnique<ToneMappingPass>(toneMappingSettings);
         postProcessStack->AddPass(std::move(toneMappingPass));
 
+        // 重要な物の輪郭(トーンマップの後・ビネットと FXAA の前。設定が Off かマスクが無ければ何もしない)
+        postProcessStack->AddPass(MakeUnique<HighlightOutlinePass>());
+
         // Vignette（ToneMapping後のdisplay-linear色へ適用）
         auto vignettePass = MakeUnique<VignettePass>();
         postProcessStack->AddPass(std::move(vignettePass));
@@ -1807,7 +1811,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderExtensions.ReinsertAll();
 
         NORVES_LOG_INFO("SceneView",
-                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
+                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> HighlightOutline(任意) -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,

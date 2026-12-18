@@ -95,6 +95,8 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
     inline constexpr Identity SceneDepth = Identity::Literal("Scene.Depth", sizeof("Scene.Depth") - 1);
     // TAA の前に描く半透明・粒子の被覆率(R8_UNORM)。書き手が積み、TemporalAAPass が現在の色の割合を 1 へ寄せる
     inline constexpr Identity SceneReactive = Identity::Literal("Scene.Reactive", sizeof("Scene.Reactive") - 1);
+    // 重要な物の輪郭のマスク(R8_UNORM。画素の値 = HighlightTag ÷ 255)。HighlightMaskPass が書き、HighlightOutlinePass が読む
+    inline constexpr Identity HighlightMask = Identity::Literal("Highlight.Mask", sizeof("Highlight.Mask") - 1);
     inline constexpr Identity LightingIndirectSpecular =
         Identity::Literal("Lighting.IndirectSpecular", sizeof("Lighting.IndirectSpecular") - 1);
     inline constexpr Identity LightingSpecularReflectance =
