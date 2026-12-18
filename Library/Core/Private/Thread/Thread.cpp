@@ -15,6 +15,58 @@ namespace NorvesLib::Thread
     {
         Atomic<Thread::StartHook> g_startHook{nullptr};
         Atomic<Thread::NameHook> g_nameHook{nullptr};
+
+#ifdef _WIN32
+        void ApplyThreadName(HANDLE handle, DWORD threadId, const Core::Container::String &name)
+        {
+            // Visual Studio のデバッガにスレッド名を通知するための情報
+#pragma pack(push, 8)
+            struct THREADNAME_INFO
+            {
+                DWORD dwType;
+                LPCSTR szName;
+                DWORD dwThreadID;
+                DWORD dwFlags;
+            };
+#pragma pack(pop)
+
+            // クラッシュダンプにスレッド名が残るよう、すべてのビルド構成で OS に名前を設定する。
+            // 名前は UTF-8 から UTF-16 へ変え、入りきらなければ切り詰める。失敗は無視する
+            wchar_t wideName[128] = {};
+            if (MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wideName, static_cast<int>(sizeof(wideName) / sizeof(wideName[0]))) == 0)
+            {
+                const int copied = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), static_cast<int>(name.size() < 127 ? name.size() : 127),
+                                                       wideName, 127);
+                wideName[copied > 0 ? copied : 0] = L'\0';
+            }
+            SetThreadDescription(handle, wideName);
+
+            THREADNAME_INFO info;
+            info.dwType = 0x1000;
+            info.szName = name.c_str();
+            info.dwThreadID = threadId;
+            info.dwFlags = 0;
+
+            __try
+            {
+                constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
+                RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(ULONG_PTR), reinterpret_cast<ULONG_PTR *>(&info));
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+
+            if (Thread::NameHook hook = g_nameHook.Load(std::memory_order_acquire))
+            {
+                hook(threadId, name.c_str());
+            }
+        }
+#elif defined(__linux__)
+        void ApplyThreadName(pthread_t handle, const Core::Container::String &name)
+        {
+            pthread_setname_np(handle, name.c_str());
+        }
+#endif
     }
 
     void Thread::SetStartHook(StartHook hook) noexcept
@@ -80,11 +132,19 @@ namespace NorvesLib::Thread
         }
 
         m_isRunning = true;
-        m_thread = std::thread([this, func = std::move(function)]()
+        m_thread = std::thread([this, func = std::move(function), name = m_name]()
         {
             if (StartHook hook = g_startHook.Load(std::memory_order_acquire))
             {
                 hook();
+            }
+            if (!name.empty())
+            {
+#ifdef _WIN32
+                ApplyThreadName(::GetCurrentThread(), ::GetCurrentThreadId(), name);
+#elif defined(__linux__)
+                ApplyThreadName(pthread_self(), name);
+#endif
             }
             func();
             m_isRunning = false;
@@ -172,50 +232,10 @@ namespace NorvesLib::Thread
         }
 
 #ifdef _WIN32
-        // Visual Studio のデバッガにスレッド名を通知するための情報
-#pragma pack(push, 8)
-        struct THREADNAME_INFO
-        {
-            DWORD dwType;
-            LPCSTR szName;
-            DWORD dwThreadID;
-            DWORD dwFlags;
-        };
-#pragma pack(pop)
-
-        // クラッシュダンプにスレッド名が残るよう、すべてのビルド構成で OS に名前を設定する。
-        // 名前は UTF-8 から UTF-16 へ変え、入りきらなければ切り詰める。失敗は無視する
-        wchar_t wideName[128] = {};
-        if (MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wideName, static_cast<int>(sizeof(wideName) / sizeof(wideName[0]))) == 0)
-        {
-            const int copied = MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), static_cast<int>(m_name.size() < 127 ? m_name.size() : 127),
-                                                   wideName, 127);
-            wideName[copied > 0 ? copied : 0] = L'\0';
-        }
-        SetThreadDescription(reinterpret_cast<HANDLE>(m_thread.native_handle()), wideName);
-
-        THREADNAME_INFO info;
-        info.dwType = 0x1000;
-        info.szName = m_name.c_str();
-        info.dwThreadID = GetThreadId(reinterpret_cast<HANDLE>(m_thread.native_handle()));
-        info.dwFlags = 0;
-
-        __try
-        {
-            constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
-            RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(ULONG_PTR), reinterpret_cast<ULONG_PTR *>(&info));
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
-
-        if (NameHook hook = g_nameHook.Load(std::memory_order_acquire))
-        {
-            hook(info.dwThreadID, m_name.c_str());
-        }
+        HANDLE handle = reinterpret_cast<HANDLE>(m_thread.native_handle());
+        ApplyThreadName(handle, ::GetThreadId(handle), m_name);
 #elif defined(__linux__)
-        // Linuxの場合
-        pthread_setname_np(m_thread.native_handle(), m_name.c_str());
+        ApplyThreadName(m_thread.native_handle(), m_name);
 #endif
     }
 
