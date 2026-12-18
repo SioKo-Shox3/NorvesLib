@@ -17799,3 +17799,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U18 影のパスと Bloom のパスに「この値に合う資源がそろっているか」の関数を足し、資源を作る判定と共有する: 着地(直し 0 回)
 - U19 パケットへ渡す GI の実効の状態を 1 つの関数で求め、パケットの組み立てがそれを使う: 着地(直し 0 回)
 - U20 重い切り替えの判定を、今の描画経路にあって有効なパスが次のフレームで資源を作るかで決め、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS。重い切り替え(ウォームアップあり)の判定を、今の描画経路にあって有効なパスが切り替え後に資源を作るかで決める形にした。値だけを比べる `RequiresQualityResourceRebuild` は消した。太陽の影は `ShadowMapPass::HasShadowMapTargetsFor`、点光源の影は切り替え後の `Shadow.MaxPointLights` を掛けて影を落とす点光源が残るときだけ `HasPointShadowResourcesFor`、Bloom は有効なときだけ `HasMipChainFor`、GI は `ResolveEffectiveGIState` の前後の差(LightingPass が有効なときだけ)で見る。`--renderer=path-tracing` のときは重くしない。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。
+- Notes: 点光源の影は方式が Cube でも Vsm でも `ShadowMapPass::Declare` がキューブ配列を用意するので、どちらの方式も同じ関数で判定する。VSM のページ表は最大灯数分を初期化時に確保し、ティアでは作り直さない。点光源の数は `SceneView::GetLightProxies()` とメインカメラから、パケットと同じ `BuildPointShadowSnapshot`・`LimitPointShadowLights` で数える。
+- Notes: 既知の限界。判定から次のパケットまでの間に影を落とす点光源が 0 灯から増えると初回の資源の作成を見逃す(逆に 0 灯になると余分にウォームアップする)。Bloom の各段をまだ一度も作っていないうちに切り替えると重いと判定する。GI を切るだけの切り替えも、実効の状態が変われば重いと判定する。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 影を落とす点光源のあるシーンで `--quality-tier=medium` から High へ切り替えたときの点光源の影の出方と、ログの「資源の作り直し: あり/なし」。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
