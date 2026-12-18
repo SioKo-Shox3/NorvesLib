@@ -26,6 +26,7 @@ namespace NorvesLib::Core::UI
     public:
         virtual ~IUiInlineIconSource() = default;
         /// action は {icon:...} の中身。false なら記法を残し、幅だけ確保して何も描かない。
+        /// 現在の入力文脈で action 全体を操作名として解決し、ドット（.）で文脈を分けない。
         virtual bool ResolveInlineIcon(Container::AnsiStringView action, UiInlineIcon& out) const = 0;
         /// 解決の結果が変わり得るたびに増える。
         virtual uint64_t GetInlineIconGeneration() const = 0;

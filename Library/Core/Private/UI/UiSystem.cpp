@@ -263,13 +263,7 @@ namespace NorvesLib::Core::UI
         {
             return false;
         }
-        const size_t dot = action.rfind('.');
-        const Identity context = dot == Container::AnsiStringView::npos
-            ? m_GlyphMapper->GetActiveContext() : Identity(action.substr(0, dot));
-        if (dot != Container::AnsiStringView::npos)
-        {
-            action.remove_prefix(dot + 1);
-        }
+        const Identity context = m_GlyphMapper->GetActiveContext();
         if (!context.IsValid() || action.empty())
         {
             return false;
