@@ -9,8 +9,6 @@ namespace NorvesLib::Core::Engine
     {
         /// 待ち時間の最後にスピンする長さ（ナノ秒）。
         inline constexpr int64_t FramePacerSpinTailNanoseconds = 500'000;
-        /// PumpMessages がこの時間以上戻らなければ時計を合わせ直す（ナノ秒、仮の値）。
-        inline constexpr int64_t ModalPumpClockResetNanoseconds = 50'000'000;
 
         /// std::chrono::steady_clock のナノ秒単位の時刻から、スピンを除いて眠る長さを求める。
         /// 目標時刻を過ぎていれば 0 を返し、時計が戻っても 1 フレーム分を上限とする。
@@ -37,10 +35,12 @@ namespace NorvesLib::Core::Engine
         void SetFrameRateLimit(uint32_t framesPerSecond);
         /// 現在の上限（fps）を返す。0 は無制限。
         uint32_t GetFrameRateLimit() const;
-        /// 予定を捨て、次の AdvanceTarget で渡された時刻から数え直す。
+        /// 予定を捨て、次の AdvanceTarget で渡されたフレームの開始時刻から数え直す。
         void Reset();
-        /// フレームの終わりに呼び、次の開始予定時刻（ナノ秒）を返す。待たない場合は now を返す。
-        int64_t AdvanceTarget(int64_t now);
+        /// フレームの終わりに呼び、次の開始予定時刻(ナノ秒)を返す。frameStart はこのフレームの Tick の開始の実測時刻。
+        /// 予定が無い(初回・Reset の後・上限の変更の後)ときは frameStart を起点に数え、目標を過ぎていれば待たない。
+        /// 待たない場合は now を返す。
+        int64_t AdvanceTarget(int64_t frameStart, int64_t now);
 
     private:
         uint32_t m_FrameRateLimit = 0; ///< フレームレートの上限（fps）。

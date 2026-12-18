@@ -3299,6 +3299,8 @@ namespace NorvesLib::Core::Engine
             m_FrameClock->ResetFixedTimeline();
         }
         const int64_t rawDeltaNanoseconds = AcquireFrameDeltaNanoseconds();
+        // 上限の待ちの起点にする、このフレームの Tick の開始の実測時刻(steady_clock のナノ秒)
+        const int64_t frameStartNanoseconds = m_LastFrameTimeNanoseconds;
         const float deltaTime = ClampVariableDeltaTime(rawDeltaNanoseconds);
         GEngine->SetDeltaTime(deltaTime);
         // 入力はゲーム用100ms clampの前の実dtで評価し、OnUpdateから同frame値を読める。
@@ -3724,7 +3726,7 @@ namespace NorvesLib::Core::Engine
                 m_FramePacer->SetFrameRateLimit(pacing.FrameRateLimit);
                 const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now().time_since_epoch()).count();
-                const int64_t target = m_FramePacer->AdvanceTarget(now);
+                const int64_t target = m_FramePacer->AdvanceTarget(frameStartNanoseconds, now);
                 if (target > now)
                 {
                     Platform::PreciseSleepUntil(target, Detail::FramePacerSpinTailNanoseconds);
@@ -4129,22 +4131,20 @@ namespace NorvesLib::Core::Engine
         uint32_t closeRequestCount = 0;
         if(platformApp)
         {
-            // 窓の移動・大きさの変更やメニューのモーダルのループは PumpMessages の中で回り、
-            // その間フレームは止まる。その時間を次のフレームの経過時間に入れない。
-            const auto pumpStart = std::chrono::steady_clock::now();
             platformApp->PumpMessages();
             if (GEngine != sourceEngine) return false;
-            const int64_t pumpNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - pumpStart).count();
-            if (pumpNanoseconds >= Detail::ModalPumpClockResetNanoseconds)
+            // 窓の移動・大きさの変更やメニューのモーダルのループは PumpMessages の中で回り、その間フレームは止まる。
+            // 窓がループの終わりを伝えたら、止まっていた時間を次のフレームの経過時間に入れない。
+            auto* mainWindow = sourceEngine->GetMainWindow();
+            if (mainWindow && mainWindow->ConsumeModalLoopExits() > 0)
             {
                 ResetFrameClock();
-                LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop pump_ms=%lld メッセージの処理が長く戻らなかったのでフレームの時計を合わせ直しました",
-                         static_cast<long long>(pumpNanoseconds / 1'000'000));
+                LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop 窓の移動・大きさの変更またはメニューの操作が終わったのでフレームの時計を合わせ直しました");
             }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
-            if (auto* mainWindow = sourceEngine->GetMainWindow())
+            // 直前まで最小化していたフレームでは、下の復元の処理が時計を合わせ直した後に 1 回だけ渡す
+            if (mainWindow && !m_bFramePacingMinimized)
             {
                 int clientWidth = 0;
                 int clientHeight = 0;

@@ -64,7 +64,7 @@ namespace NorvesLib::Core::Engine
         m_bScheduled = false;
     }
 
-    int64_t FramePacer::AdvanceTarget(int64_t now)
+    int64_t FramePacer::AdvanceTarget(int64_t frameStart, int64_t now)
     {
         if (m_FrameRateLimit == 0)
         {
@@ -73,7 +73,8 @@ namespace NorvesLib::Core::Engine
         }
         if (!m_bScheduled)
         {
-            m_NextFrameStart = now;
+            // 予定が無いときは、このフレームの開始の実測時刻を起点にする(時計が戻ったときは now)。
+            m_NextFrameStart = frameStart <= now ? frameStart : now;
             m_RemainderUnits = 0;
             m_bScheduled = true;
         }
