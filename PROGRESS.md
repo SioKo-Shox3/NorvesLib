@@ -18477,3 +18477,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U9 前の実行枠で仕上がった U4・U5・U6 の差分を当て直す: 着地(直し 0 回)
 - U8 起動の時と設定の変更でアクセシビリティの設定を適用し、撮影用の起動の引数を足す: 着地(直し 0 回)
 - U7 設定の画面にアクセシビリティの行を足し、UI の倍率を保存する: 着地(直し 1 回)
+
+### G15-GR120-POST-MULTIPLIERS 反復 1
+- Done:
+  - 描画のアクセシビリティの設定 `AccessibilityRenderSettings`（動きぼけ・グレイン・ブルーム・ビネットの倍率、閃光の抑え、コントラストの倍率、輪郭の欄）を作り、`RenderWorld::SetAccessibilityRenderSettings` → `RenderingCoordinator` → `SnapshotSceneParameters` で `SceneProxy::Accessibility` へ値で写すようにした。SceneRevision のハッシュには入れていない（TAA・RTGI の履歴を捨てない）。`SceneProxy::Clear` で既定へ戻る。
+  - 描画のパスで倍率を掛ける: トーンマップ（`GPUToneMappingParams` の末尾に filmGrainScale・contrastGain を足して 208 バイト。コントラストは Grade の log2 のコントラストと従来の式の既存の調整点に掛ける）、ビネット（トーンマップ側とビネットのパス側の両方）、ブルームの強さ、動きぼけのシャッターの割合（0 でパスが働かない）、自動露出の順応の速さ（× (1 − 0.8 × 閃光の抑え)）。既定の値では 1.0 を掛けるだけで、式の並びは変えていない。
+  - ゲーム側: `Game/Settings/AccessibilitySettings`（値・範囲の補正・JSON の読み書き・保存の欄 `UserSettings::AccessibilityJson`）、遊びのカメラ（`FollowCameraComponent::SetAccessibility`。BaseFov・ShakeStrength・SpeedEffectsStrength に掛ける。カットシーンのカメラには掛けない）、`Game/Settings/AccessibilityController`（起動の時と `SettingsStore` の変更の通知で描画・UI の利用者の倍率・遊びのカメラへ当てる）。
+  - 設定の画面にアクセシビリティの 9 行（動きのぼかし・画面のざらつき・光のにじみ・画面の四隅の暗さ・急な明るさの変化を抑える・コントラスト・視野の広さ・カメラの揺れ・速さの演出）を足し、UI の倍率も保存するようにした（同じ JSON の `uiScale`）。
+  - 撮影用の起動の引数 `--accessibility=<json のパス>`（保存の値の代わりにファイルの値を起動の時に 1 回当てる。保存はしない）と見本 `Assets/Config/accessibility_{off,subtle,strong}.example.json`。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` 相当（タスクの verify から試験のターゲットを外した形）exit=0、文字描画と ImGui を有効にした既定の構成で Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-1-game-build.txt`。試験は作らない・回さない決まりなので、done-when の試験（AccessibilityRenderSettingsTest など 5 本）は作っていない。
+- Next: 人が見るときの見どころ: 既定（設定が未保存）では Rendering3DTest とランチャーの各シーンの見た目が今と同じであること。`--scene=rendering3dtest --accessibility=Assets/Config/accessibility_strong.example.json` でグレイン・ビネット・動きぼけが消え、ブルームが弱まり、コントラストが少し強くなること。`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの行と、倍率を変えて戻った後の settings.json の `"accessibility"`。撮影・計測の確かめは回さない決まり。GPU の試験と撮影での確かめは G15-GR120-A11Y-CHECK。
+- Notes:
+  - 判断: UI の拡大は Canvas の Ortho を変えず、UiScaleModel の利用者の倍率で行った（タスクの notes の決定どおり）。
+  - 判断: 操作の案内の配色（PromptTheme）は値と保存だけにして、設定の画面に行を出していない（使う側がまだ無く、効かない行になるため）。輪郭の欄の行も出していない（G15-GR120-HIGHLIGHT が足す）。
+  - 判断: 適用は状態を持たない自由関数で作り、`GameApplicationHandler.h` は変えていない。`--accessibility` は開発ビルドに限らず全構成で受け付ける。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/AutoExposurePass.h`（私的な関数の引数を 1 つ足しただけ）、`Library/Core/Public/Save/SettingsStore.*`（保存の欄）、`Assets/Text/ja.strings.json`（9 キー）。
+  - 既知の限界: 遊びのカメラへの倍率は、起動の時と設定の変更の時に World の root Entity にある追従カメラへ当てる。今のゲームには追従カメラを作る箇所が無いが、後から作るカメラには次に設定が変わるまで当たらない。
+  - 既知の限界: `--accessibility` を付けたときは保存の変更に追従しない。その間に設定の画面で変えた値は保存されるが、画面の UI の倍率のほかはその起動では効かない。
+  - 要起票: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を案内の表示に効かせ、設定の画面に行を出す。どのタスクにも無い。
+  - 要起票: 追従カメラを作る側（今後の GameMode）が、作った時点で利用者の倍率を受け取る口（`Game::Settings` から今の値を引けるようにする等）。
