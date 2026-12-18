@@ -18394,3 +18394,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 地図の世界からの供給元(プレイヤーと敵)を足す: 着地(直し 0 回)
 - U6 地図の画像が無いシーンのダミーの地図を作る部品を足す: 着地(直し 0 回)
 - U7 MapScreen(地図の全画面のモーダル)を足す: 着地(直し 0 回)
+- U8 HUD の小地図 MiniMapWidget を足す: 着地(直し 0 回)
