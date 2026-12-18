@@ -8,6 +8,7 @@
 #include "UI/Map/MapMarkerBoards.h"
 #include "UI/Map/MapMarkerRegistry.h"
 #include "UI/Map/MapScreenInput.h"
+#include "UI/Map/MapTileCache.h"
 #include "UI/Map/MapViewState.h"
 #include "UI/UiScreen.h"
 #include <cstdint>
@@ -45,6 +46,7 @@ namespace Game::UI::Map
         MapFogStyle Fog;
         MapMarkerStyle Markers;
         MapScreenInputSettings Input;
+        MapTileSettings Tiles;
     };
 
     // 参照先は地図の所有者が画面より長く保持する。
@@ -91,7 +93,7 @@ namespace Game::UI::Map
         int32_t GetFocusedIndex() const { return m_FocusedIndex; }
         const Container::String& GetBlockedReasonKey() const { return m_BlockedReasonKey; }
 
-        /// 動作確認で、地図の画面が板を積めたかを見るための数。直近の OnTick で受け付けた霧とマーカーの板を数える。
+        /// 直近の OnTick で受け付けた縮小版、タイル、マーカーの板を数える。
         uint32_t GetLastMapBoardCount() const { return m_LastMapBoardCount; }
 
         void OnEnter() override;
@@ -128,6 +130,9 @@ namespace Game::UI::Map
         bool m_bNeedsInitialFocus = false;
 
         uint32_t m_LastMapBoardCount = 0;
+        MapTileCache m_TileCache;
+        Container::VariableArray<uint32_t> m_VisibleTiles;
+        Container::VariableArray<MapTileDrawItem> m_ReadyTiles;
         Container::VariableArray<MapMarkerView> m_Visible;
         Container::VariableArray<DiscoveredGridRun> m_Runs;
         Container::VariableArray<NorvesLib::Core::UI::UiQuad> m_Quads;
