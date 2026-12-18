@@ -17584,3 +17584,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 待つフレーム数の 8 は、フレームスロットの数より大きい値として選んだ（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`。実測の根拠は無い）。計測を始めていないフレームの結果（古い入口 `BeginGPUTimestamp` だけで測った分）は出さなくなった。`Library/Core` にこれを使う所は無い。アプリの起動・撮影・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かし、CSV の GPU の行が 1 フレームに 1 組ずつ、番号の順に出ること。
 - U18 計測を始めたフレームの全リストを保留に登録し、記録できなかったリストがあるフレームと期限を過ぎたフレームを公開せずに数える: 着地(直し 0 回)
 - U19 取り出し口が返す未読の GPU の区間を、300 フレームの履歴とは別に持つ: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-035709 の反復 1）
+
+- Done: 4 回目の評価の指摘 4 件を直した。(1) GPU の計測を始めたフレームでは、`RenderingCoordinator` が提出した全リストを保留に登録する。区間を 1 件も記録しなかったリストが 1 本でもあれば、そのフレームは公開せず、捨てたフレームとして 1 回数える。計測を始めていないフレーム（スワップチェーンの枠の番号が範囲外で、空のまま提出する経路を含む）は登録も数えもしない。(2) 結果を取り込む前に、8 フレームを過ぎてもそろっていないフレームを保留から外して数える。外したフレームの結果が後から届いても、受け取る先が無いので公開しない。(3) `RenderWorld` は回収した GPU の区間を、300 フレームの履歴とは別の未読の列（上限 4096 区間）に積み、`TryConsumeCompletedGPUTimings()` はそこから 1 回ずつ返す。上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレームの数に 1 を足す。履歴の記録の側で未読かどうかを持つのはやめた。(4) 未読の列には、履歴に対応する記録が無い区間も積む。そのため `BeginFrameStats` を呼ばずに `BeginFrame → Render → EndFrame` を繰り返す使い方でも、回収した区間が返る。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-035709/`）。ビルドしたコミットは 0fb1b56e2 で、未コミットの変更は無かった。評価者の再現手順 4 件は直した後のコードを読んでたどった。2 本を提出してリスト 1 が区間を記録できなければ、そのフレームは捨てたフレームとして 1 回数えられ、リスト 0 の結果が届いても公開されない。N の一部が届かないまま N+9 で回収すると、取り込みの前に N が外れて数えられ、残りが届いても公開されない。1 フレームだけ計測して 301 フレーム進めてから初めて取得しても、その区間が返る。`BeginFrameStats` を呼ばない使い方でも区間が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かすと、CSV の GPU の行は 1 フレームに 1 組だけ出る。GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）は、長く閉じた後に開いても、直近の最大 4096 区間と、その間に捨てたフレームの数を受け取る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めた値と規則は 3 つで、どれも実測の根拠は無い（人が後で直してよい）。リストが 1 本でも計測を始められなかったフレームは、フレームごと捨てる。そろうのを待つのは 8 フレーム（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`）。未読の区間の上限は 4096（`MaximumPublishedGPUTimingSamples`。RenderThread から GameThread へ渡す側の上限と同じ値）。
+- Notes: 既知の限界。未読の列は届いた順の先頭のフレームを最も古いフレームとして外す（RenderThread がフレームの番号の順に出すので、番号の最も小さいフレームと同じになる）。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の列が 4096 区間で頭打ちになり、捨てたフレームの数だけが増える。
+- Notes: 前の実行（20261217-232849）は、U18・U19 を取り込んだ後、記録を書く前に利用枠の上限で止まった。この回は実装を足さず、ビルドを回し直して記録した。統合ブランチは分岐の後にこのタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。統合のときに衝突を解く作業が要るかもしれない。
