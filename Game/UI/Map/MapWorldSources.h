@@ -2,6 +2,8 @@
 #pragma once
 
 #include "MapMarkerTypes.h"
+#include "Container/Map.h"
+#include "Container/Set.h"
 
 namespace NorvesLib::Core
 {
@@ -14,7 +16,8 @@ namespace Game::UI::Map
     {
         double WorldX = 0.0;
         double WorldZ = 0.0;
-        double YawDegrees = 0.0; // +Y 軸まわり。0 は世界の -Z を向き、上から見て反時計回りが正。
+        // +Y 軸まわりの向き（度）。QuadrupedLocomotionComponent の Yaw と同じく、0 は世界の +Z、90 は +X を向く。
+        double YawDegrees = 0.0;
     };
 
     // 根から深さ優先で最初に見つけた、有効な追従対象の位置と向きを返す。
@@ -33,6 +36,11 @@ namespace Game::UI::Map
         void CollectMarkers(Container::VariableArray<MapMarkerDesc>& out) const override;
 
     private:
+        const Container::String& GetOrAssignMarkerId(uint64_t objectId, const Container::String& enemyId) const;
+
         const NorvesLib::Core::World* m_World;
+        mutable Container::Map<uint64_t, Container::String> m_MarkerIdByObjectId;
+        mutable Container::Map<Container::String, size_t> m_NextOrdinalByEnemyId;
+        mutable Container::Set<Container::String> m_UsedMarkerIds;
     };
 }

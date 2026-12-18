@@ -18408,3 +18408,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 文字のキー `map.travel.unreached`・`map.travel.not_destination`・`map.travel.no_focus` は `Assets/Text` に無い(このタスクの範囲外。開発ビルドではキーがそのまま出る)。目的地の選択を使う G15-GR71-TRAVEL-WIRE の範囲で足す想定。
 - Notes: 地図はプレイ中(入力の文脈が Gameplay)だけ M で開く。`--scene=<id>` で直接入るシーンが Gameplay の文脈を積まない場合は M で開かない(`--map-smoke` は直接開く)。
 - 要起票: 発見済みの格子とマーカーの印を、実際の保存と読み込み(`Game/UI/Map/MapProgressSave.h` の `WriteMapProgress`・`ReadMapProgress` を進行データの保存の流れから呼ぶ)へつなぐ作業が、一覧のどのタスクにも無い。今は再起動すると地図の発見が消える。
+- U11 プレイヤーの向きを +Z 前方にそろえ、敵のマーカー ID を個体ごとに固定する: 着地(直し 0 回)

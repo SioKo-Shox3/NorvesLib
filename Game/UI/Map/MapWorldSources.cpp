@@ -2,7 +2,6 @@
 #include "MapWorldSources.h"
 
 #include "Component/SpringArmComponent.h"
-#include "Container/Map.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
 #include "Math/Transform.h"
 #include "Object/Entity.h"
@@ -56,7 +55,7 @@ namespace Game::UI::Map
                 return false;
             }
 
-            const auto forward = transform.rotation * NorvesLib::Math::Vector3(0.0f, 0.0f, -1.0f);
+            const auto forward = transform.rotation * NorvesLib::Math::Vector3::UnitZ;
             const double x = forward.x;
             const double z = forward.z;
             constexpr double DegreesPerRadian = 180.0 / 3.14159265358979323846;
@@ -64,7 +63,7 @@ namespace Game::UI::Map
             out.WorldX = position.x;
             out.WorldZ = position.z;
             out.YawDegrees = std::isfinite(x) && std::isfinite(z) && x * x + z * z > MinHorizontalLength * MinHorizontalLength
-                ? std::atan2(-x, -z) * DegreesPerRadian : 0.0;
+                ? std::atan2(x, z) * DegreesPerRadian : 0.0;
             return true;
         }
 
@@ -74,23 +73,6 @@ namespace Game::UI::Map
             const auto number = std::to_chars(digits, digits + sizeof(digits), ordinal);
             id += '#';
             id.append(digits, number.ptr - digits);
-        }
-
-        Container::String MakeEnemyMarkerId(const Container::String& enemyId, Container::Map<Container::String, size_t>& seen)
-        {
-            Container::String id = "enemy:";
-            id += enemyId;
-            auto [it, inserted] = seen.try_emplace(id, 1);
-            if (!inserted)
-            {
-                // 敵の ID 自体が「#2」などで終わる場合も、使用済みの番号を飛ばす。
-                do
-                {
-                    id = it->first;
-                    AppendOrdinal(id, ++it->second);
-                } while (!seen.try_emplace(id, 1).second);
-            }
-            return id;
         }
     }
 
@@ -116,12 +98,44 @@ namespace Game::UI::Map
 
     void MapEnemySource::SetWorld(const NorvesLib::Core::World* world)
     {
+        if (m_World == world)
+        {
+            return;
+        }
         m_World = world;
+        m_MarkerIdByObjectId.clear();
+        m_NextOrdinalByEnemyId.clear();
+        m_UsedMarkerIds.clear();
     }
 
     const char* MapEnemySource::GetSourceName() const
     {
         return SourceName;
+    }
+
+    const Container::String& MapEnemySource::GetOrAssignMarkerId(uint64_t objectId, const Container::String& enemyId) const
+    {
+        auto [it, inserted] = m_MarkerIdByObjectId.try_emplace(objectId);
+        auto& id = it->second;
+        if (!inserted)
+        {
+            return id;
+        }
+
+        // 初めて見た順に採番する。同じ World で走査順が同じなら、再起動後も同じ個体に同じ ID が付く。
+        auto& nextOrdinal = m_NextOrdinalByEnemyId.try_emplace(enemyId, 1).first->second;
+        do
+        {
+            id = "enemy:";
+            id += enemyId;
+            const size_t ordinal = nextOrdinal++;
+            if (ordinal > 1)
+            {
+                AppendOrdinal(id, ordinal);
+            }
+            // 敵の ID 自体が「#2」などで終わる場合も、使用済みの ID は飛ばす。
+        } while (!m_UsedMarkerIds.insert(id).second);
+        return id;
     }
 
     void MapEnemySource::CollectMarkers(Container::VariableArray<MapMarkerDesc>& out) const
@@ -131,22 +145,24 @@ namespace Game::UI::Map
             return;
         }
 
-        Container::Map<Container::String, size_t> seen;
         VisitComponents<Enemy::EnemyComponent>(m_World->GetRootEntities(), [&](const Entity& owner, const Enemy::EnemyComponent& enemy)
         {
-            if (enemy.GetState() == Enemy::EEnemyState::Defeated)
+            const auto& enemyId = enemy.GetEnemyId();
+            if (enemyId.empty())
             {
                 return false;
             }
-            const auto& id = enemy.GetEnemyId();
+
+            // 撃破済みの個体にも番号を確保し、発見済みの印が別の個体に移るのを防ぐ。
+            const auto& id = GetOrAssignMarkerId(owner.GetObjectId(), enemyId);
             MapPlayerPose pose;
-            if (id.empty() || !ReadMapPose(owner, pose))
+            if (enemy.GetState() == Enemy::EEnemyState::Defeated || !ReadMapPose(owner, pose))
             {
                 return false;
             }
 
             auto& marker = out.emplace_back();
-            marker.Id = MakeEnemyMarkerId(id, seen);
+            marker.Id = id;
             marker.Category = MapMarkerCategory::Enemy;
             marker.WorldX = pose.WorldX;
             marker.WorldZ = pose.WorldZ;
