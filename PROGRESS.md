@@ -18400,3 +18400,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U10 開発ビルドだけの故意のクラッシュ(--debug-crash)を作る: 着地(直し 0 回)
 - U11 クラッシュの報告の文書を書く: 着地(直し 0 回)
 - U14 故意のクラッシュの報告を検査する台本 Test-CrashReport.ps1 を書く: 着地(直し 0 回)
+- U12 ApplicationProcessor の起動の失敗の理由と故意のクラッシュをつなぎ、タスクの確かめを通す: 着地(直し 0 回)
