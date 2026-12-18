@@ -1,0 +1,297 @@
+﻿// 地図の準備と解放、毎フレームの更新、決めた経路の発見による動作確認を行う。
+#include "UI/Map/MapRuntime.h"
+
+#include "Engine/Engine.h"
+#include "Input/GameInputActions.h"
+#include "Logging/LogMacros.h"
+#include "Rendering/RenderResources.h"
+#include "UI/UiSystem.h"
+#include <cmath>
+
+namespace Game::UI::Map
+{
+    namespace
+    {
+        namespace Rendering = NorvesLib::Core::Rendering;
+
+        // 長いフレームでも同じ位置の処理は一度にまとめ、次の間隔までの端数を残す。
+        bool IsDue(double& elapsed, double dt, double interval)
+        {
+            elapsed += dt;
+            if (elapsed < interval) return false;
+            elapsed = interval > 0.0 ? std::fmod(elapsed, interval) : 0.0;
+            return true;
+        }
+    }
+
+    MapRuntime::MapRuntime()
+        : m_Lifetime(Container::MakeShared<Lifetime>())
+    {
+    }
+
+    MapRuntime::~MapRuntime()
+    {
+        Detach();
+    }
+
+    bool MapRuntime::Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
+                            const MapRuntimeSettings& settings)
+    {
+        Detach();
+        m_Engine = &engine;
+        m_Settings = settings;
+        // 設定のチャンネル名はビューなので、呼び出し側の文字列が消えても使えるようにする。
+        m_MiniMapChannel = Container::AnsiString(settings.MiniMap.Channel);
+        m_Settings.MiniMap.Channel = {m_MiniMapChannel.data(), m_MiniMapChannel.size()};
+        m_Smoke = {};
+        m_RevealElapsed = m_EnemyElapsed = m_SceneElapsed = 0.0;
+
+        m_bDummy = mapAssetDir.empty() || !m_Projection.LoadFromAsset(mapAssetDir + "/map_transform.json");
+        if (m_bDummy)
+        {
+            LOG_INFO("地図の画像が無いのでダミーの地図を使います。");
+            if (!m_Projection.SetTransform(MakeDummyMapTransform(settings.Dummy)))
+            {
+                LOG_ERROR("ダミーの地図の座標変換が無効です。");
+                Detach();
+                return false;
+            }
+        }
+        if (!m_Grid.Initialize(m_Projection.GetTransform()))
+        {
+            LOG_ERROR("地図の発見済みの格子を初期化できませんでした。");
+            Detach();
+            return false;
+        }
+
+        m_Markers = {};
+        if (!m_Markers.LoadRulesFromAsset(MapMarkerRegistry::DefaultRulesAssetPath))
+        {
+            LOG_WARNING("地図のマーカーの表示規則を読み込めませんでした。");
+        }
+        m_Scene.SetWorld(&engine.GetWorld());
+        m_Enemies.SetWorld(&engine.GetWorld());
+        m_Markers.RefreshFrom(m_Scene);
+        m_Markers.RefreshFrom(m_Enemies);
+        m_Screen.Configure(settings.Screen);
+        UpdateScreenSources();
+
+        if (!RequestTexture(mapAssetDir))
+        {
+            LOG_ERROR("地図のテクスチャの要求が受け付けられませんでした。");
+            Detach();
+            return false;
+        }
+        LOG_INFO("MAP_RUNTIME attached source=%s", m_bDummy ? "dummy" : "asset");
+        return true;
+    }
+
+    bool MapRuntime::RequestTexture(const Container::String& mapAssetDir)
+    {
+        auto& textures = m_Engine->GetRenderResources().Textures();
+        m_Lifetime->Owner = this;
+        // 作り直した後も、古い匿名テクスチャは要求を出した先に返す。
+        const auto onReady = [life = m_Lifetime, generation = m_Lifetime->Generation, dummy = m_bDummy,
+                              &textures](Rendering::TextureHandle handle)
+        {
+            if (!life->Owner || life->Generation != generation)
+            {
+                if (dummy && handle.IsValid()) textures.ReleaseTexture(handle);
+                return;
+            }
+            if (!handle.IsValid())
+            {
+                LOG_ERROR("地図のテクスチャを取得できませんでした。");
+                return;
+            }
+            life->Owner->m_Texture = {handle, textures.GetTextureClearSerial()};
+            life->Owner->UpdateScreenSources();
+        };
+        if (m_bDummy)
+        {
+            return RequestDummyMapTexture(textures, m_Settings.Dummy, onReady) != 0;
+        }
+        // キャッシュにある場合はこの呼び出しの中で結果が届き、要求番号は 0 になる。
+        const auto id = textures.LoadTextureAsync("Assets/" + mapAssetDir + "/Map.png", onReady,
+                                                  Rendering::TextureColorEncoding::Srgb);
+        return id != 0 || IsTextureReady();
+    }
+
+    void MapRuntime::UpdateScreenSources()
+    {
+        m_Screen.SetSources({&m_Projection, &m_Grid, &m_Markers, m_Texture, &m_Engine->GetInputSystem().GetState()});
+    }
+
+    void MapRuntime::Detach()
+    {
+        if (!IsAttached()) return;
+
+        // 積む要求だけが残っている場合も取り消す。
+        m_Engine->GetUiSystem().GetScreenStack().RemoveNow(m_Screen);
+        m_bPushPending = false;
+        m_Screen.EndDestinationSelect();
+        m_Screen.SetSources({});
+        m_Lifetime->Owner = nullptr;
+        ++m_Lifetime->Generation;
+        if (m_bDummy && m_Texture.Texture.IsValid())
+        {
+            m_Engine->GetRenderResources().Textures().ReleaseTexture(m_Texture.Texture);
+        }
+        m_Texture = {};
+        m_Scene.SetWorld(nullptr);
+        m_Enemies.SetWorld(nullptr);
+        m_Engine = nullptr;
+    }
+
+    bool MapRuntime::IsTextureReady() const
+    {
+        return IsAttached() && m_Texture.Texture.IsValid() &&
+               m_Texture.TextureClearSerial == m_Engine->GetRenderResources().Textures().GetTextureClearSerial();
+    }
+
+    bool MapRuntime::IsMapOpen() const
+    {
+        return IsAttached() && (m_bPushPending || m_Engine->GetUiSystem().GetScreenStack().Contains(m_Screen));
+    }
+
+    bool MapRuntime::OpenMap()
+    {
+        if (!IsAttached()) return false;
+        const auto check = CanOpenMap(m_OpenContext);
+        if (!check.bCanOpen)
+        {
+            LOG_INFO("MAP_OPEN blocked reason=%s", check.ReasonKey.c_str());
+            return false;
+        }
+        if (IsMapOpen()) return true;
+
+        m_Screen.Configure(m_Settings.Screen);
+        m_Engine->GetUiSystem().GetScreenStack().RequestPush(m_Screen);
+        m_bPushPending = true;
+        LOG_INFO("MAP_OPEN ok");
+        return true;
+    }
+
+    void MapRuntime::CloseMap()
+    {
+        if (IsMapOpen()) m_Engine->GetUiSystem().GetScreenStack().RequestRemove(m_Screen);
+    }
+
+    void MapRuntime::Tick(float realDeltaSeconds, bool bSceneReady)
+    {
+        if (!IsAttached()) return;
+        const double dt = std::isfinite(realDeltaSeconds) && realDeltaSeconds > 0.0f ? realDeltaSeconds : 0.0;
+        auto& ui = m_Engine->GetUiSystem();
+        auto& stack = ui.GetScreenStack();
+        const auto& channels = ui.GetHudChannels();
+        // 前フレームの要求は UI が反映済み。ここから先は同じフレームの二重要求を防ぐ。
+        m_bPushPending = false;
+        const bool open = stack.Contains(m_Screen);
+        const bool reveal = IsDue(m_RevealElapsed, dt, m_Settings.RevealIntervalSeconds);
+        MapPlayerPose pose;
+        bool hasPlayer = false;
+        if (open || reveal || channels.GetAlpha(m_Settings.MiniMap.Channel) > 0.0f)
+        {
+            hasPlayer = FindMapPlayerPose(m_Engine->GetWorld(), pose);
+            if (hasPlayer)
+            {
+                m_Markers.SetPlayer(pose.WorldX, pose.WorldZ, pose.YawDegrees);
+                if (reveal)
+                {
+                    m_Grid.Reveal(pose.WorldX, pose.WorldZ, m_Settings.RevealRadiusMeters);
+                    m_Markers.UpdateDiscovery(pose.WorldX, pose.WorldZ);
+                }
+            }
+            else
+            {
+                m_Markers.ClearPlayer();
+            }
+        }
+        if (IsDue(m_EnemyElapsed, dt, m_Settings.EnemyRefreshIntervalSeconds)) m_Markers.RefreshFrom(m_Enemies);
+        if (IsDue(m_SceneElapsed, dt, m_Settings.SceneRefreshIntervalSeconds)) m_Markers.RefreshFrom(m_Scene);
+
+        if (!open && !stack.IsModalOpen())
+        {
+            const auto action = m_Engine->GetInputMapper().GetAction(InputActions::GameplayContext, InputActions::Map);
+            if (action.Valid && action.Active && action.Button.Pressed) OpenMap();
+        }
+        if (open && m_Screen.ConsumeCloseRequest()) CloseMap();
+
+        if (!IsMapOpen() && IsTextureReady())
+        {
+            m_MiniMap.Draw(ui.MakeWidgetContext(), channels, m_Projection, m_Texture, hasPlayer ? &pose : nullptr,
+                           m_Settings.MiniMap);
+        }
+        if (m_SmokeOptions.bEnabled && !m_Smoke.bDone) TickSmoke(bSceneReady);
+    }
+
+    uint32_t MapRuntime::RevealSmokePath()
+    {
+        const double radius = m_Settings.RevealRadiusMeters;
+        if (!IsAttached() || !std::isfinite(radius) || radius <= 0.0) return 0;
+
+        const auto& world = m_Projection.GetTransform();
+        const double dx = world.WorldMaxX - world.WorldMinX;
+        const double dz = world.WorldMaxZ - world.WorldMinZ;
+        const double length = std::hypot(dx, dz);
+        const double steps = std::ceil(length / radius);
+        if (!std::isfinite(steps) || steps > UINT32_MAX) return 0;
+
+        uint32_t added = 0;
+        for (uint32_t i = 0; i < steps; ++i)
+        {
+            const double t = i * radius / length;
+            added += m_Grid.Reveal(world.WorldMinX + dx * t, world.WorldMinZ + dz * t, radius);
+        }
+        // 最後の区間が半径より短くても終点を含める。
+        return added + m_Grid.Reveal(world.WorldMaxX, world.WorldMaxZ, radius);
+    }
+
+    void MapRuntime::ConfigureSmoke(const MapSmokeOptions& options)
+    {
+        m_SmokeOptions = options;
+        m_Smoke = {};
+    }
+
+    void MapRuntime::TickSmoke(bool bSceneReady)
+    {
+        if (m_Smoke.Frames == 0 && !bSceneReady) return;
+        if (++m_Smoke.Frames > m_SmokeOptions.TimeoutFrames)
+        {
+            FinishSmoke("timeout");
+            return;
+        }
+
+        const auto& stack = m_Engine->GetUiSystem().GetScreenStack();
+        if (!m_Smoke.TopFrame)
+        {
+            if (!IsTextureReady()) return;
+            if (!IsMapOpen()) OpenMap();
+            if (stack.GetTop() != &m_Screen) return;
+            m_Smoke.TopFrame = m_Smoke.Frames;
+        }
+        if (m_Smoke.Frames - m_Smoke.TopFrame < m_SmokeOptions.SettleFrames) return;
+
+        RevealSmokePath();
+        FinishSmoke(stack.Contains(m_Screen) ? nullptr : "closed");
+    }
+
+    void MapRuntime::FinishSmoke(const char* failureReason)
+    {
+        m_Smoke.bDone = true;
+        const uint32_t revealed = m_Grid.CountRevealed();
+        if (!failureReason && !revealed) failureReason = "unrevealed";
+        if (failureReason)
+        {
+            LOG_ERROR("MAP_SMOKE=FAIL reason=%s", failureReason);
+        }
+        else
+        {
+            Container::VariableArray<MapMarkerView> visible;
+            m_Markers.CollectVisible(visible);
+            LOG_INFO("MAP_SMOKE=PASS revealed=%u markers=%zu texture=%s", revealed, visible.size(),
+                     m_bDummy ? "dummy" : "asset");
+        }
+        if (m_SmokeOptions.bExitWhenDone) m_Engine->RequestExit(failureReason ? 1 : 0);
+    }
+}

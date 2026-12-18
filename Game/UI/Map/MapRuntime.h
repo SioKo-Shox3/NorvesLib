@@ -1,0 +1,112 @@
+﻿// 地図のデータと画面をまとめて保持し、ゲーム側から更新する窓口を定義する。
+#pragma once
+
+#include "Container/PointerTypes.h"
+#include "UI/Map/MapAccess.h"
+#include "UI/Map/MapDummyTexture.h"
+#include "UI/Map/MapMarkerSceneSource.h"
+#include "UI/Map/MapScreen.h"
+#include "UI/Map/MapWorldSources.h"
+#include "UI/Map/MiniMapWidget.h"
+#include <cstdint>
+
+namespace NorvesLib::Core::Engine
+{
+    class Engine;
+}
+
+namespace Game::UI::Map
+{
+    struct MapRuntimeSettings
+    {
+        double RevealIntervalSeconds = 0.5;
+        double RevealRadiusMeters = 40.0;
+        double EnemyRefreshIntervalSeconds = 0.5;
+        double SceneRefreshIntervalSeconds = 2.0;
+        MapDummyDesc Dummy;
+        MapScreenSettings Screen;
+        MiniMapSettings MiniMap;
+    };
+
+    struct MapSmokeOptions
+    {
+        bool bEnabled = false;
+        bool bExitWhenDone = true; // 撮影側で終了するときは false。
+        uint32_t SettleFrames = 30;    // 地図が最前面に来てから経路を発見するまでのフレーム数。
+        uint32_t TimeoutFrames = 1800; // シーンの準備ができてからの制限フレーム数。
+    };
+
+    // GameThread 専用。GameApplicationHandler が値で持ち、エンジンの終了前に Detach する。
+    class MapRuntime
+    {
+    public:
+        MapRuntime();
+        ~MapRuntime();
+        MapRuntime(const MapRuntime&) = delete;
+        MapRuntime& operator=(const MapRuntime&) = delete;
+
+        // mapAssetDir は「Maps/<地域>」。空の場合や変換を読めない場合はダミーの地図を使う。
+        bool Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
+                    const MapRuntimeSettings& settings = {});
+        void Detach();
+        bool IsAttached() const { return m_Engine != nullptr; }
+
+        // Attach の前後どちらでも設定できる。シーンの準備状態は動作確認の開始にだけ使う。
+        void ConfigureSmoke(const MapSmokeOptions& options);
+        void Tick(float realDeltaSeconds, bool bSceneReady);
+
+        bool OpenMap();
+        void CloseMap();
+        bool IsMapOpen() const;
+        bool IsTextureReady() const;
+        MapOpenContext& GetOpenContext() { return m_OpenContext; }
+        MapScreen& GetScreen() { return m_Screen; }
+        DiscoveredGrid& GetGrid() { return m_Grid; }
+        MapMarkerRegistry& GetMarkers() { return m_Markers; }
+        const MapProjection& GetProjection() const { return m_Projection; }
+
+        // 世界の矩形の最小の角から最大の角までを発見し、新たに発見したセル数を返す。
+        uint32_t RevealSmokePath();
+
+    private:
+        struct Lifetime
+        {
+            MapRuntime* Owner = nullptr;
+            uint64_t Generation = 0;
+        };
+
+        struct SmokeState
+        {
+            uint64_t Frames = 0;
+            uint64_t TopFrame = 0;
+            bool bDone = false;
+        };
+
+        bool RequestTexture(const Container::String& mapAssetDir);
+        void UpdateScreenSources();
+        void TickSmoke(bool bSceneReady);
+        void FinishSmoke(const char* failureReason);
+
+        NorvesLib::Core::Engine::Engine* m_Engine = nullptr;
+        Container::TSharedPtr<Lifetime> m_Lifetime;
+        Container::AnsiString m_MiniMapChannel;
+        MapRuntimeSettings m_Settings;
+        MapProjection m_Projection;
+        DiscoveredGrid m_Grid;
+        MapMarkerRegistry m_Markers;
+        MapMarkerSceneSource m_Scene;
+        MapEnemySource m_Enemies;
+        MapBoardTexture m_Texture;
+        bool m_bDummy = false;
+
+        MapOpenContext m_OpenContext;
+        MapScreen m_Screen;
+        MiniMapWidget m_MiniMap;
+        bool m_bPushPending = false;
+        double m_RevealElapsed = 0.0;
+        double m_EnemyElapsed = 0.0;
+        double m_SceneElapsed = 0.0;
+        MapSmokeOptions m_SmokeOptions;
+        SmokeState m_Smoke;
+    };
+}
