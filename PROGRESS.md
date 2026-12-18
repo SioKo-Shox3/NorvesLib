@@ -18289,3 +18289,101 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: G15-GR119-GAME-FLOW の差し戻し（ボタンの ID）を直した。流れの 4 画面（Title・Pause・ConfirmQuit・Ending）のボタンの ID を、表示順ではなく選択肢ごとの固定の値（画面の先頭 + 選択肢の番号）にした。上下移動の行き先と初めのフォーカスも同じ ID で決める。「つづきから」の再開に失敗してボタンが一覧から外れた直後に、その ID に入った決定が残っていても、どのボタンにも当たらず捨てられ、タイトルに留まる。確かめは `cmake --build build --config Debug --target Game -- /m:1` が exit 0（5 つの画面のソースのコンパイルと Game のリンクを出力で確認）。試験・アプリの起動・撮影は回さない決まりなので回していない。
 - Notes: 人が見るときの見どころ（`--game-flow` で起動したタイトル画面）: 再開できるセーブがあるときは「はじめから・つづきから・ゲームを終了」の 3 つ、無いときは 2 つが並び、上下でフォーカスが隣へ移る。終了の確認の画面は「いいえ」に初めのフォーカスが載る。ポーズの画面は開発ビルドだけ 4 つ目に「ランチャーへ戻る」が出る。
 - Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。
+
+- U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
+- U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)
+- U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
+- U4 Windows のクラッシュ用のプラットフォームの関数とダンプの専用スレッド: 着地(直し 1 回)
+- U5 CrashReporter(報告のフォルダ・report.txt・log_tail.txt・GPU の書き手の呼び出し・crash.dmp): 着地(直し 1 回)
+## G19-GR112-CRASH-WRITER 落ちたときの報告の書き手とログの末尾のリング(2026-12-02、run 20261202-115352 の反復 2、完了)
+- Done: `Diagnostics/DiagnosticLogRing`(256 B × 2048 の静的なスロット、発番 + stamp の前後の確かめ、書式の呼ぶ所ごとの 1 秒 30 件の制限と「省略 N 件」の 1 行)、`LogRingSink`(Info 以上。`NORVES_ENABLE_LOGGING` のビルドで `InitializeLogging` の直後に AddSink、`ShutdownLogging` の前に RemoveSink)、`CrashBreadcrumbs`(ゲーム・描画のフレーム番号と段の名前、パスの履歴 256 件 × 64 B、スレッドの名前)、`Platform/PlatformCrash.h` と `WindowsPlatformCrash.cpp`(固定のバッファでの CreateFileW・WriteFile、OS・メモリ・コマンドライン、例外の module+RVA、起動時に作る専用のスレッドでの MiniDumpWriteDump と CommentStreamA)、`CrashReporter`(`ConfigureStorage`・`PublishCrashGpuInfo`・`SetCrashGpuFaultWriter`・`ReportFatal`。①フォルダ `Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` ②report.txt(`schema=norves_crash_report_v1`、利用者名・PC 名・`%USERPROFILE%` を `<user>`・`<pc>` へ置き換え) ③log_tail.txt ④GPU の書き手 ⑤crash.dmp の順)。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(コンパイラのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した)。Diagnostics・PlatformCrash・AppLauncher に由来する warning・error は 0 件。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST(`SetCrashGpuFaultWriter` で gpu_fault.txt・.bin を書く)。VulkanDevice の作成のときに `PublishCrashGpuInfo` を呼ぶ所の配置も、呼ぶ側の項目で行う。
+- 人が見るときの見どころ: 今は呼ぶ所が無いので、ゲームの動きと見た目は変わらない(開発ビルドではログの写しがリングへ入るだけ)。報告のフォルダが実際に出るのは G19-GR112-CRASH-HANDLERS の後。
+- Notes: 試験(done-when (7) の `DiagnosticLogRingTest`・`CrashReportWriterTest`)は試験を作らない決まりにより作っていない。ctest の verify の行は回していない。
+- Notes: 規約 3(シングルトン禁止)の例外として、診断の状態は名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + 翻訳単位の中の静的な POD にした(`Get()` を持つクラスは作っていない)。GEngine より前から要り OS のコールバックから参照されるため。作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- Notes: 絶対規則 8 に従い Release のログの層は作っていないので、Release の報告の log_tail.txt は「Release ではログを持たない」旨の 1 行だけになる。
+- U7 書式のポインタを LogEntry まで渡し、sink の洪水のキーにする: 着地(直し 0 回)
+- U9 Windows の下回りからローダーロックと呼び手の同期のダンプを除く: 着地(直し 0 回)
+- U11 ログのリングの本文の原子化と洪水の表の作り直し(U6 のレビュー済みの差分を当てる): 着地(直し 0 回)
+- U10 報告の書き手の個人情報の置き換え・GPU の ID・パスの長さを直す: 着地(直し 0 回)
+- U8 sink の登録をスコープガードにし、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-03、run 20261202-230231 の反復 1、完了)
+- Done: 反復 3 の差し戻しの 8 点を直した。①ログのリングのスロットの本文(時刻・スレッド・レベル・フラグ・行・カテゴリ・本文)を `Thread::Atomic` の語にし、周回した書き手と読み手が重なっても競合しない(256 B のまま) ②洪水の制限のキーを書式の文字列のポインタにした(`LogEntry` に既定 nullptr の欄を足し、`Logger::Log` から渡す。無いときだけファイル名 + 行のハッシュ)。表は 64 枠を全部探し、空きが無ければ窓の最も古い枠を追い出し(省略があれば先にその 1 行を積む)、窓の秒と件数を 1 つの原子の値で更新して巻き戻さない ③`LaunchApplication` の sink の登録を RAII のガードにし、例外で抜けても外れ、通常の終了でも `ShutdownLogging` の前に外れる ④報告のときにローダーロックを取る API を呼ばない(OS の版・%TEMP%・`NtQueryVirtualMemory` は起動時に写し、例外のモジュールは `VirtualQuery` と `NtQueryVirtualMemory` で引く) ⑤ダンプは専用のスレッドが受けられないとき即座に失敗を返し、受けるときは例外のレコードと CONTEXT を静的な領域へ写してから渡す ⑥`kind`・`build_id`・`config`・`git_hash`・`gpu_name` は置き換えずに書き、1〜2 バイトの利用者名・PC 名も前後が語の文字でないときに伏せる ⑦GPU の vendorId・deviceId を 32 ビットのまま書く ⑧報告のフォルダの長さの確かめに最長の `gpu_fault.txt` を使い、`schema` の行を最初に積む。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(Release は Core から作り直し、AppLauncher・DiagnosticLogRing・LogRingSink・CrashBreadcrumbs・CrashReporter・WindowsPlatformCrash・Logger をコンパイル。これらに由来する warning・error は Debug・Release とも 0 件)。並走するビルドのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した。出力は `.harness/runs/20261202-230231/verify-G19-GR112-CRASH-WRITER-U8-debug-release.txt`。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界: 8.3 の短い名前(`C:\Users\LONGUS~1\…`)の `%USERPROFILE%` は伏せない。ダンプの専用のスレッドの中の `MiniDumpWriteDump` 自体はローダーロックを取りうる(呼び手の待ちは 30 秒で切れる)。`CreateDirectoryW`・`CreateFileW` は OS の中でヒープを使いうる。crash.dmp のコメントの `last_pass` はエンジンのパスの名前なので置き換えをかけていない。
+- Notes: Logging の 3 ファイル(`LogTypes.h`・`Logger.h`・`Logger.cpp`)は、書式のポインタを sink まで渡すために触った(再開のときに paths へ足されたもの)。既存の `Logger::Log` の呼び出しは既定の引数で変えていない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- U12 洪水の制限の表を短い排他の中で作り直す: 着地(直し 0 回)
+- U13 Windows の下回りで報告のときに環境を読まず、大文字・小文字を区別しない比べの口を足す: 着地(直し 0 回)
+- U14 報告の書き手の伏せ字・保存先の初期化・GPU 名を直し、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 1〜2、完了)
+- Done: 反復 1 の差し戻しの 4 点を直した。①洪水の制限の表(64 枠 + 共有のあふれ枠 1 つ)を `Thread::Atomic` の短い排他で守り、排他の中で時刻を取り、自分のキー・空き・窓の過ぎた枠を全枠から探す。今の秒の枠は追い出さず、満杯の間はあふれ枠で数える。窓の過ぎた枠の省略は排他の中で控えて 0 にし、排他を出てから「省略 N 件」の行を書く(同じ秒に同じ書式が 30 件を超えて通らず、省略の件数も失わない) ②報告のときに環境変数と %TEMP% を読まない。伏せ字の情報と %TEMP% は起動時(`InitializeCrashReporter`)の写しだけを使い、写しが無ければ伏せ字の欄を `<redacted>` にし、`report.txt` の schema の次に `redaction=applied` か `redaction=unavailable` の行、`log_tail.txt` の先頭に伏せた旨の 1 行を書く ③`ConfigureStorage` は保存先の指定(nullptr・空を含む)に依らず `InitializeCrashReporter` を呼んでその成否を返す(保存先が長すぎれば保存先を変えずに false) ④`gpu_name` も伏せ字に通し、利用者名・PC 名・`%USERPROFILE%` の照合を UTF-8 のコード点ごとの比べにした(ASCII は表で、BMP の非 ASCII は `CompareStringOrdinal` の大文字の表で同一視する)。あわせて `AppLauncher.cpp` の英語のログ文 3 つを日本語にした。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。`CL_MPCount=1`、回し直し 0 回)。CrashReporter・AppLauncher・DiagnosticLogRing・WindowsPlatformCrash・LogRingSink・CrashBreadcrumbs に由来する warning・error は Debug・Release とも 0 件。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U14-debug-release.txt`。ctest の verify の行は試験を作らない・回さない決まりにより回していない。
+- Next: G19-GR112-CRASH-HANDLERS(起動時に `ConfigureStorage` を呼んで伏せ字の情報・%TEMP%・ダンプの専用のスレッドを用意し、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。開発ビルドのログのうち、トレースを開けなかったときの警告とアプリケーションの開始・終了の 2 行が日本語になる。
+- Notes: 洪水の表の排他は、組み込みでは Logger が sink を直列に呼ぶので取り合わない。既知の限界: 1 秒に 94 を超える別々の書式が出る瞬間だけ、その先が省略になる。`InitializeCrashReporter`(`ConfigureStorage`)を呼ぶ前に報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。8.3 の短い名前の `%USERPROFILE%` と、BMP の外の文字の大文字・小文字の違いは伏せない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- U15 洪水の表で窓が変わったときに全枠の省略を出し、表の排他で休まず待ちきれなければ数えずに書く: 着地(直し 0 回)
+- U16 補助平面の文字の大文字・小文字を対応の表で同一視する: 着地(直し 0 回)
+- U17 伏せ字の語を 3 つとも完全に取れたときだけ伏せ字を使えるとし、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 3、完了)
+- Done: 反復 2 の差し戻しの 3 点を直した。①ログのリングの頻度制限は、窓が変わった後の最初の書き込みで、窓の過ぎた全枠(64 枠 + あふれ枠)の省略を一度に控えて 1 枠 1 行で書く(控えの 8 件の上限を除いた)。②頻度表の排他は CPU の pause だけを挟む最大 1024 回の空回りで取り、休まない。取れなければ数えずに本文を書く(捨てない)。待ちきれの省略の仕組みは除いた。③伏せ字の語(USERPROFILE・USERNAME・COMPUTERNAME)は 3 つとも完全に取れたときだけ使い、1 つでも取れなければ report.txt は `redaction=unavailable`、値の欄は `<redacted>` になる。語の写しは 1024 文字と、その UTF-8 が必ず収まる大きさにした。補助平面の文字の大文字・小文字は Unicode 16.0 の単純な対応の表(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)で同一視する。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U17-debug-release.txt`。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと: 同じ秒に 64 を超える別々の書式が出たとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す。表に入らない書式を制限せずに通すと、1 つの書式の洪水でリングの 2048 枠が流れ、落ちる前の手がかりが消えるため、リングを守る方を採った。その秒だけ、30 件に達していない書式の行も省略の 1 行に畳まれることがある(既知の限界)。
+- Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
+## G19-GR112-CRASH-WRITER 判断役が決めた端の扱いに合わせた直し(2026-12-04、run 20261204-161637 の反復 1、完了)
+- U18 頻度表の排他を取れなかった書き込みを取り合いの枠で 1 秒 30 件までにする: 着地(直し 0 回)
+- U19 大小文字の照合の頭で 6 点を畳み、タスクの verify を通す: 着地(直し 0 回)
+- Done: ①ログのリングで頻度表の排他を取れなかった書き込みは、表とは別の取り合いの枠(窓の秒と件数を 1 つの原子の値に詰めて CAS で更新し、古い秒で巻き戻さない)で 1 秒 30 件まで通し、超えた分は省略として数える。取り合いの枠の省略は、窓が過ぎた後に「省略 N 件(頻度制限の表の排他を取れなかった書き込みが 1 秒に 30 件を超えた分)」の 1 行で書く。これでどの書き込みも通過か省略のどちらかに数える。②伏せ字の語の照合は、U+017F・U+212A・U+212B・U+2126・U+1E9E・U+03F4 の 6 点を両側で畳んでから比べ、ASCII の表は両方が ASCII のときだけ使う(ſ と S、ケルビン記号と k などが一致する)。片方でも ASCII でない BMP の対は CompareStringOrdinal(大小同一視)、補助平面は 8 範囲の表のまま。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。Release は今回変えた DiagnosticLogRing.cpp・WindowsPlatformCrash.cpp を再コンパイル。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-161637/verify-G19-GR112-CRASH-WRITER-U19-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保った。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと(盤面の判断役が done-when に書き足した端の扱い): (a) 64 枠に空きも前の秒の枠も無いとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す(その秒は、30 件に達していない書式も省略されうる)。(b) 頻度表の排他を取れなかった書き込みは取り合いの枠で 1 秒 30 件まで通す。取り合いのあった秒は、1 つの書式が表と取り合いの枠を合わせて最大 60 件通りうる。取り合いは Logger を通さずに WriteDiagnosticLog を直接呼ぶときだけ起きる(Logger は sink を直列に呼ぶ)。前の節の「表の排他を取れずに数えずに書いた行は頻度制限を通らない」は、この直しで当たらなくなった。
+- Notes: 伏せ字の照合の範囲: 6 点の固定の畳み → 両方が ASCII なら ASCII の表 → 片方でも ASCII でない BMP の対は OS の CompareStringOrdinal → 補助平面は Unicode 16.0 の CaseFolding の 8 範囲(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)。既知の限界(対象外): これ以外の OS の比べと Unicode の単純ケースフォールドの違い、OS の表に無い文字、T(İ・ı)、F(ß と ss など)、正規化(NFC と NFD)の違い、8.3 の短い名前、crash.dmp の CommentStreamA(last_pass は伏せ字を通さない)。
+- Notes: 既知の限界: 取り合いの枠の窓の更新と省略の数の回収は別々の原子の操作なので、窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまることがある(件数は失われない)。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
+- U20 取り合いの枠を窓と受けた件数の 1 語にし、キー 0 の書き込みでも省略を控える: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 取り合いの枠の窓の回収とキー 0 の省略の直し(2026-12-04、run 20261204-161637 の反復 2、完了)
+- Done: ログのリングの取り合いの枠を「上位 32 ビット = 窓の秒、下位 32 ビット = その窓で受けた件数(通した分 + 省略した分)」の 1 つの原子の値にし、別の省略の数を消した。窓を進める CAS に成功した 1 回の呼び出し(書き込み側の CountContendedWrite か、排他の中の CollectContendedDrops)だけが、更新前の値から前の窓の省略(受けた件数 − 30)を取り出す。CAS の後の省略は新しい窓に入るので、今の秒の省略を前の秒として取らず、二重にも取らない。キー 0 の書き込み(書式もファイル名も行も無い Logger::Log)も排他を取って窓の過ぎた枠(表の 64 枠・あふれ枠・取り合いの枠)の省略を控えて 1 行ずつ書き、本文は数えずに書く(排他を取れなければ取り合いの枠の省略だけ回収する)。
+- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。変えたファイルに由来する警告・エラーは 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりのため ctest は回していない。
+- Next: 評価(ランナー)。
+- Notes: 前の節の既知の限界「取り合いの枠の窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまる」は、この直しで当たらなくなった。
+- U21 洪水の制限のコメントを省略の行の 3 つの保証に揃え、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 省略の行の約束を判断役の (1)(c) に揃えて閉じる(2026-12-04、run 20261204-204821 の反復 1、完了)
+- Done: 盤面の判断役が done-when (1) に足した (c) に合わせて閉じた(判断の記録は `blocked/resolved/G19-GR112-CRASH-WRITER-20261204-204821.md`)。実装は書き直していない。今の実装が (c) を満たすことを読んで確かめた: 頻度表の排他を取れなかった書き込みは `CollectContendedDrops`・`CountContendedWrite` で取り合いの枠の省略だけを控え、表の 64 枠とあふれ枠の `Dropped` は枠に残る。次に表の排他を取った書き込みの `CountFloodWrite` が、枠の窓を進める前に全枠を走って窓の過ぎた枠の省略を控えて 0 に戻すので、省略の数は失われず、2 回書かれず、別の窓の分として書かれない。`DiagnosticLogRing.h` の `WriteDiagnosticLog` の doc と `.cpp` の取り合いの経路・`CountFloodWrite` の上のコメントを、「窓が変わった後に表の排他を最初に取った書き込みが控える」「排他を取れなかった書き込みは取り合いの枠の省略だけを控える」「省略の行の 3 つの保証」の言い方に揃えた(コードの行は変えていない)。
+- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。Diagnostics・CrashReporter・WindowsPlatformCrash・AppLauncher に由来する warning・error は 0 件)。出力は `.harness/runs/20261204-204821/verify-G19-GR112-CRASH-WRITER-U21-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8/2 と 15/8)、2 ファイルとも BOM 付きで全行 CRLF。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界(done-when (1)(c)): 秒の境で頻度表の排他を取り合うと、表の 64 枠とあふれ枠の「省略 N 件」の行は、取り合った書き込みの本文より後に出る(次に表の排他を取った書き込みが書く)。その間に落ちると、省略の数は枠に残ったまま log_tail.txt に行として出ない。
+- Notes: 排他の取り合いは、`WriteDiagnosticLog` を Logger を通さずに複数のスレッドから同時に直接呼ぶときだけ起きる。今のビルドで呼ぶのは `LogRingSink` の 1 か所だけで、Logger は sink を `m_sinkMutex` の下で直列に呼ぶので、取り合いは起きない。
+- Notes: G19-GR112-CRASH-HANDLERS が落ちた経路から `WriteDiagnosticLog` を Logger を通さずに直接呼ぶなら、上の行の遅れが実際の報告に現れうる。
+- Notes: 追跡している `TASKS.md` の done-when の文は書き換える前のまま。端の扱い (a)(b)(c) と照合の範囲の正は判断役の記録(`blocked/resolved/`)とこの節の Notes。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
+
+
+
+
+
+
+
+
+## G19-GR112-CRASH-WRITER 統合ブランチの取り込みと閉じ(2026-12-17、run 20261217-222841 の反復 1、完了)
+- Done: 判断役の指示どおり実装は変えずに閉じた。統合ブランチ `feature/scene-launcher` を取り込み、衝突した 2 ファイルを解いた。`AppLauncher.cpp` は、統合側が足したフレームの時系列の設定(`--perf-trace` の保持の秒数・`SetEnabled`)と終了時の `WritePerfTraceOnExit` を、ログのリングの sink の登録を管理するスコープガードの内側に置いた(`InitializeLogging` の直後に登録し、`ShutdownLogging` の前と例外で抜けたときに外れる位置のまま)。トレースのファイルを開けなかったときの警告は日本語の文のまま残した。`PROGRESS.md` は両側の記録を残した。`TASKS.md` と `CMakeLists.txt` は自動で合わさり、自分の項目の done-when は (a)(b)(c) を書き足した版、verify は Game の Debug・Release のビルドの 2 行になっている。取り込みで変わった自分の範囲のファイルは `AppLauncher.cpp` と `CMakeLists.txt` だけ。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を取り込み後の HEAD df8e54b20 で回し、どちらも終了コード 0(Game.exe のリンクまで通り、エラー 0 件。Diagnostics の 4 本・`WindowsPlatformCrash.cpp`・`AppLauncher.cpp` を両方の構成でコンパイルし、それらからの警告は 0 件)。行末は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
+- U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)
+- U23 伏せ字の語の UTF-16 を検査し、報告に書けなかった省略の件数を出し、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の 3 点の直し(2026-12-17、run 20261217-232448 の反復 1、完了)
+- Done: 判断役が絞った done-when の 3 点を直した。(1) `WriteSuppressedSummary` は `WriteLogRecord` が失敗すると、同じ件数・見出しの種類・発生元・時刻のまま新しい番号で別の枠に書き直す(最初の 1 回と書き直し 2048 回まで)。それでも書けなかった分と文を作れなかった分は静的な原子の数 `g_suppressedUnwritten` に足し、`GetDiagnosticLogSuppressedUnwritten()` で読み、`report.txt` の `log_suppressed_total` の次の行に `log_suppressed_unwritten=<件数>` として書く。表の 64 枠・あふれ枠・取り合いの枠の省略の行はどれもこの関数を通る。(2) 表の排他を取れなかった書き込みは、キー 0 も含めて `CountContendedWrite` で数え、取り合いの枠で 1 秒 30 件まで通す。表の排他を取れたときのキー 0 の扱いは変えていない。`DiagnosticLogRing.h` の説明を合わせた。(3) `ReadRedactionTerms` は環境変数を読んだ直後、UTF-8 へ変える前に UTF-16 を検査し、対になっていないサロゲートが 1 つでもあれば false を返す(`redaction=unavailable` と値の欄の `<redacted>` になる)。`WideToUtf8ForCrash` の置き換えの動きは変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を回し、どちらも終了コード 0。`CrashReporter.cpp` と `DiagnosticLogRing.cpp` を再コンパイルし、`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで通った。試験は作らず回していない。
+- 既知の限界: `log_suppressed_unwritten` は、頻度制限で省略した件数のうち、省略の行を作れなかったか、別の枠への書き直しを 2048 回試しても書けなかった件数の累計(普段は 0。0 でなければ log_tail.txt に省略の行が欠けている)。
+- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
+- Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
+
+- G19-GR112-CRASH-WRITER 要起票: `CrashBreadcrumbs.cpp:247–252, 277–299` で同じスレッドIDに対して、Aが `AAAA` の先頭2文字を書いたところで停止し、Bが `BBBB` を登録してからAが残りを書き終えると、`FindCrashThreadName` がどちらも登録していない `BBAA` を返します。

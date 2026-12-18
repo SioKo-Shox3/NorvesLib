@@ -229,6 +229,10 @@ set(PRIVATE_SOURCES
     Private/Text/FontAtlasTextMetrics.cpp
     Private/Logging/Logger.cpp
     Private/Logging/LogTypes.cpp
+    Private/Diagnostics/DiagnosticLogRing.cpp
+    Private/Diagnostics/LogRingSink.cpp
+    Private/Diagnostics/CrashBreadcrumbs.cpp
+    Private/Diagnostics/CrashReporter.cpp
     Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
     Private/Debug/DebugVisDraw.cpp
@@ -260,6 +264,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
+    Private/Platform/Windows/WindowsPlatformCrash.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
     Private/Platform/Windows/WindowsPlatformDialog.cpp
     Private/Boot/AppLauncher.cpp
@@ -752,6 +757,10 @@ set(PUBLIC_HEADERS
     Public/Logging/LoggingModule.h
     Public/Logging/Logger.h
     Public/Logging/LogMacros.h
+    Public/Diagnostics/DiagnosticLogRing.h
+    Public/Diagnostics/LogRingSink.h
+    Public/Diagnostics/CrashBreadcrumbs.h
+    Public/Diagnostics/CrashReporter.h
     Public/Debug/DebugConfig.h
     Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
@@ -777,6 +786,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
+    Public/Platform/PlatformCrash.h
     Public/Platform/PlatformDialog.h
     Public/Boot/AppLauncher.h
     Public/Boot/BootConfig.h

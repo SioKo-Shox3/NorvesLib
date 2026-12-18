@@ -10231,7 +10231,7 @@
 - notes: 設計はロードマップ 3708〜3710 行（1-1・1-2）・3760 行（4-1）と受け入れ確認 A1（4068 行）、要件 `#### GR112`（11521 行〜）。今の事実: ルートの `CMakeLists.txt` に MSVC のフラグの設定は無く、`cmake/` のディレクトリも無い（新しく作る）。Release は PDB を出さない（ロードマップ 3682 行）。PDB はシンボルでコードの振る舞いを変えないので、AGENTS.md の絶対規則 8（Release にデバッグ機能を入れない）には当たらないと読んだ。試験は足さない（ビルドの設定と台本の `-CheckOnly` で確かめる。BuildInfo の中身の写しの試験は契約を反証しない）。配布物に PDB を入れないことは G19-GR110-DIST-PACKAGE の中身の検査が見る。共有のファイル（ルートの `CMakeLists.txt`）は差分を小さくする。
 
 ## G19-GR112-CRASH-WRITER: 落ちたときに、ヒープとロックを使わずに report.txt・ログの末尾・ミニダンプを書く仕組みと、ログの末尾を持つ静的なリングを作る
-- status: todo
+- status: done
 - after: G19-GR112-BUILD-INFO
 - gr: GR112
 - done-when: (1) `DiagnosticLogRing.cpp` の `WriteSuppressedSummary` で、`WriteLogRecord` が失敗したら(書き込み中の枠や追い越された枠に当たったら)、元の件数・見出しの種類・発生元(level・category・line)を保ったまま、新しい番号で別の枠に書き直す。表の 64 枠・あふれ枠・取り合いの枠のどの省略の行も、この書き直しを通る。書き直しはリングの枠数(2048)回までとする。それでも書けなかった件数は静的な原子の数に足し、`report.txt` に `log_suppressed_unwritten=<件数>` として書く。省略の件数を 0 に戻した後に、行にも数にも残さず捨てる経路を残さない。
