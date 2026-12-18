@@ -168,6 +168,14 @@ namespace NorvesLib
                         return 0;
                     }
                     break;
+                case WM_EXITSIZEMOVE:
+                case WM_EXITMENULOOP:
+                    // ループの間はフレームが止まるので、終わったことを GameThread へ伝える。
+                    if (pThis && pThis->m_ModalLoopExitCount < UINT32_MAX)
+                    {
+                        ++pThis->m_ModalLoopExitCount;
+                    }
+                    break;
                 case WM_NCDESTROY:
                     if(pThis)
                     {
@@ -679,6 +687,13 @@ namespace NorvesLib
             {
                 const uint32_t count = m_CloseRequestCount;
                 m_CloseRequestCount = 0;
+                return count;
+            }
+
+            uint32_t WindowsWindow::ConsumeModalLoopExits() noexcept
+            {
+                const uint32_t count = m_ModalLoopExitCount;
+                m_ModalLoopExitCount = 0;
                 return count;
             }
 
