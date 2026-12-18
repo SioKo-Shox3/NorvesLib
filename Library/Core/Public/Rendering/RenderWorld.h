@@ -504,6 +504,8 @@ namespace NorvesLib::Core::Rendering
          * @brief 未読の GPU 計測区間を届いた順に 1 回ずつ返す。GameThread から呼ぶ。
          * 統計が有効なときは履歴とは別に最大 4096 区間を保持し、無効な区間も同名の区間もそのまま返す。
          * 上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレーム数に 1 を加える。
+         * Mailbox が上限を超えてフレームを外したときは、そのフレーム以前の未読区間も外し、
+         * 外した未読フレームの数を捨てたフレーム数に加える。
          * outDroppedFrameCount には前回の取得後に捨てたフレーム数を Mailbox での破棄分も含めて返す。
          */
         bool TryConsumeCompletedGPUTimings(

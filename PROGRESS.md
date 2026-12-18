@@ -17595,3 +17595,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界。未読の列は届いた順の先頭のフレームを最も古いフレームとして外す（RenderThread がフレームの番号の順に出すので、番号の最も小さいフレームと同じになる）。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の列が 4096 区間で頭打ちになり、捨てたフレームの数だけが増える。
 - Notes: 前の実行（20261217-232849）は、U18・U19 を取り込んだ後、記録を書く前に利用枠の上限で止まった。この回は実装を足さず、ビルドを回し直して記録した。統合ブランチは分岐の後にこのタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。統合のときに衝突を解く作業が要るかもしれない。
 - U20 0 番のリストが計測を始めなかったフレームでは、追加のリストにも計測を始めさせない: 着地(直し 0 回)
+- U21 Mailbox が上限で外したフレームを RenderWorld へ伝え、それ以前の未読の区間を先に外して数える: 着地(直し 0 回)

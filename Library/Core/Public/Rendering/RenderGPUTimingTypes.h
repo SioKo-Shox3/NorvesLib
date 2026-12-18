@@ -25,6 +25,14 @@ namespace NorvesLib::Core::Rendering
         bool bValid = false;
     };
 
+#if NORVES_ENABLE_STATS
+    struct GPUTimingOverflowDrop
+    {
+        uint64_t FrameCount = 0u;        // 前回の回収後に Mailbox が区間数の上限を超えて外したフレーム数
+        uint64_t NewestFrameNumber = 0u; // 外したフレームのうち最も新しい番号。FrameCount が 0 のときは使わない
+    };
+#endif
+
     // RenderThread が描き終えた 1 フレームの CPU 側の値を GameThread の履歴へ渡す。
     struct RenderFrameCPUTiming
     {
@@ -179,6 +187,10 @@ namespace NorvesLib::Core::Rendering
                     }
                     m_Timings.erase(destination, m_Timings.end());
                     ++m_DroppedFrameCount;
+#if NORVES_ENABLE_STATS
+                    ++m_OverflowDrop.FrameCount;
+                    m_OverflowDrop.NewestFrameNumber = std::max(m_OverflowDrop.NewestFrameNumber, oldestFrameNumber);
+#endif
                 }
             }
 
@@ -186,24 +198,50 @@ namespace NorvesLib::Core::Rendering
                          uint64_t& outDroppedFrameCount)
             {
                 Thread::ScopedLock lock(m_Mutex);
-                outTimings = m_Timings;
-                outDroppedFrameCount = m_DroppedFrameCount;
-                m_Timings.clear();
-                m_DroppedFrameCount = 0u;
-                return !outTimings.empty() || outDroppedFrameCount > 0u;
+                return ConsumeLocked(outTimings, outDroppedFrameCount);
             }
+
+#if NORVES_ENABLE_STATS
+            bool Consume(Container::VariableArray<RenderPassGPUTiming>& outTimings,
+                         uint64_t& outDroppedFrameCount, GPUTimingOverflowDrop& outOverflowDrop)
+            {
+                Thread::ScopedLock lock(m_Mutex);
+                outOverflowDrop = m_OverflowDrop;
+                return ConsumeLocked(outTimings, outDroppedFrameCount);
+            }
+#endif
 
             void Clear()
             {
                 Thread::ScopedLock lock(m_Mutex);
-                m_Timings.clear();
-                m_DroppedFrameCount = 0u;
+                ClearLocked();
             }
 
         private:
+            bool ConsumeLocked(Container::VariableArray<RenderPassGPUTiming>& outTimings,
+                               uint64_t& outDroppedFrameCount)
+            {
+                outTimings = m_Timings;
+                outDroppedFrameCount = m_DroppedFrameCount;
+                ClearLocked();
+                return !outTimings.empty() || outDroppedFrameCount > 0u;
+            }
+
+            void ClearLocked()
+            {
+                m_Timings.clear();
+                m_DroppedFrameCount = 0u;
+#if NORVES_ENABLE_STATS
+                m_OverflowDrop = {};
+#endif
+            }
+
             Thread::Mutex m_Mutex;
             Container::VariableArray<RenderPassGPUTiming> m_Timings;
             uint64_t m_DroppedFrameCount = 0u;
+#if NORVES_ENABLE_STATS
+            GPUTimingOverflowDrop m_OverflowDrop;
+#endif
         };
 
         class RenderFrameCPUTimingMailbox

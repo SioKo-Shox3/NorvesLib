@@ -938,7 +938,8 @@ namespace NorvesLib::Core::Rendering
     {
         Container::VariableArray<RenderPassGPUTiming> gpuTimings;
         uint64_t droppedGPUFrames = 0u;
-        m_RenderingCoordinator.TryConsumeCompletedGPUTimings(gpuTimings, droppedGPUFrames);
+        GPUTimingOverflowDrop overflowDrop;
+        m_RenderingCoordinator.TryConsumeCompletedGPUTimings(gpuTimings, droppedGPUFrames, overflowDrop);
 
         using NorvesLib::Debug::FrameStatsRecord;
         // 今回初めて GPU 時間が入った記録を 1 件ずつ控える。進行中の 1 件も含む。
@@ -992,6 +993,24 @@ namespace NorvesLib::Core::Rendering
             updatedRecords[index]->bGPUTimingsReceived = true;
         }
 
+        const auto dropOldestUnreadFrame = [this]()
+        {
+            const uint64_t oldestFrameNumber = m_UnreadGPUTimings.front().FrameNumber;
+            do
+            {
+                m_UnreadGPUTimings.pop_front();
+            }
+            while (!m_UnreadGPUTimings.empty() && m_UnreadGPUTimings.front().FrameNumber == oldestFrameNumber);
+            ++m_UnreadDroppedGPUFrameCount;
+        };
+
+        // Mailbox が上限で外したフレーム以前の未読分は、履歴の破棄数に加えずに先に外す。
+        while (overflowDrop.FrameCount > 0u && !m_UnreadGPUTimings.empty() &&
+               m_UnreadGPUTimings.front().FrameNumber <= overflowDrop.NewestFrameNumber)
+        {
+            dropOldestUnreadFrame();
+        }
+
         // 履歴に取り込めなかった区間も含め、回収したままの順序と内容で返す。
         for (auto& timing : gpuTimings)
         {
@@ -1002,13 +1021,7 @@ namespace NorvesLib::Core::Rendering
         // 同じフレームの区間がすべて揃ってから、先頭のフレーム単位で外す。
         while (m_UnreadGPUTimings.size() > MaximumPublishedGPUTimingSamples)
         {
-            const uint64_t oldestFrameNumber = m_UnreadGPUTimings.front().FrameNumber;
-            do
-            {
-                m_UnreadGPUTimings.pop_front();
-            }
-            while (!m_UnreadGPUTimings.empty() && m_UnreadGPUTimings.front().FrameNumber == oldestFrameNumber);
-            ++m_UnreadDroppedGPUFrameCount;
+            dropOldestUnreadFrame();
         }
 
         Container::VariableArray<RenderFrameCPUTiming> renderTimings;
