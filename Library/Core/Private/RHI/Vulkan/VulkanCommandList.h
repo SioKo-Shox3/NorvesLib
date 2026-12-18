@@ -504,6 +504,7 @@ namespace NorvesLib::RHI::Vulkan
         GPUTimestampScopeHandle BeginGPUTimestampScope(const char* scopeName) override;
         void EndGPUTimestampScope(GPUTimestampScopeHandle handle) override;
         void EndGPUTimestampFrame() override;
+        bool IsGPUTimestampFrameActive() const override;
         void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                           uint64_t submissionSerial) override;
         void AbortGPUTimestampFrame(uint32_t frameSlotIndex) noexcept override;

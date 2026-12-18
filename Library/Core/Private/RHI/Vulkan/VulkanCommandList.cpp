@@ -637,6 +637,15 @@ namespace NorvesLib::RHI::Vulkan
 #endif
     }
 
+    bool VulkanCommandList::IsGPUTimestampFrameActive() const
+    {
+#if NORVES_ENABLE_STATS
+        return m_bTimestampFrameActive;
+#else
+        return false;
+#endif
+    }
+
     void VulkanCommandList::CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                                          uint64_t submissionSerial)
     {

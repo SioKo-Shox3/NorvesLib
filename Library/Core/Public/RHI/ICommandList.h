@@ -269,6 +269,16 @@ namespace NorvesLib::RHI
         {
         }
 
+        /**
+         * @brief このリストで GPU タイムスタンプの計測フレームが開いているかを返す。
+         * BeginGPUTimestampFrame が受け付けられてから、EndGPUTimestampFrame で記録を終えるか、
+         * 計測を中止するまでの間だけ真を返す。未対応の実装と統計を無効にしたビルドでは偽を返す。
+         */
+        virtual bool IsGPUTimestampFrameActive() const
+        {
+            return false;
+        }
+
         virtual void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                                   uint64_t submissionSerial)
         {

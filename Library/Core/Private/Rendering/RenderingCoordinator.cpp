@@ -6966,7 +6966,8 @@ namespace NorvesLib::Core::Rendering
         }
         bool bRecordListTimestamps = false;
 #if NORVES_ENABLE_STATS
-        bRecordListTimestamps = bGPUTimingActive;
+        // 0 番が計測の開始を断られた場合も提出後に登録するが、追加のリストでは計測しない。
+        bRecordListTimestamps = bGPUTimingStarted && m_CommandList->IsGPUTimestampFrameActive();
 #endif
         JobRecordListSource recordListSource(*m_Device,
                                              m_JobCommandLists,
