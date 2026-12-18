@@ -9127,13 +9127,12 @@
 - notes: 設計はロードマップ 2906 行と要件 `#### GR70` の設計 3・4（T0）・6・7。ライブの真上のカメラは使わず、G12 の撮影の役（G12-GR94-MAP-CAPTURE。`MultiViewCapture` と `FreeCameraRig` の上に載せた撮影）が焼いた画像を貼る（ロードマップ 2906 行と G12 の決定）。選定課題 G15-S7（霧の描画）を決めた: T0（暗い地図 1 枚 + 発見済みの行のラン結合）。理由: エンジンの変更が無く第一候補（ロードマップ 4581 行）。縁がセル単位のブロック状になるのを許すかは、G15-GR70-MAP-CHECK で撮った絵を作者が見て決め、滑らかにするなら T1（Canvas の Erase のブレンドと OwnRT の層）を別の項目で足す。Point のサンプラーだと縮小で潰れるので LinearMipClamp を使う（要件の設計 3）。needs-gr の GR17: 敵の位置と撃破済みを敵の Component から読むため。試験を足す理由: 反証する契約は「窓とズームの板の寸法」「霧と地図が 1 バッチ」「地図の間はゲームへ入力が届かない」。破れると地図のずれ・バッチの増加・地図の中で四足が動くが、地図を開いたときだけ出て撮影の 1 枚では見えず、黙って起きる。共有のファイル（`GameApplicationHandler.cpp`・`DefaultInputBindings.json`）は差分を小さくする。
 
 ## G15-GR70-MAP-PYRAMID: 広い地図のためにズームの段ごとのタイルを作って cook し、地図の画面が窓とズームに要るタイルだけを読んで出す
-- status: blocked
+- status: todo
 - after: G15-GR70-MAP-SCREEN, G12-GR94-MAP-COMPOSE-COOK
 - gr: GR70
-- done-when: (1) G12 の `Scripts/Map/compose_map.py` に、全域の地図からズームの段ごとのタイル（`Maps/<地域>/z<n>/<x>_<y>`。タイルの大きさ 512px（仮・根拠なし）、段は原寸から 2048² まで）と目録 `map_tiles.json`（段・タイルの数・各タイルの UV の範囲・論理パス）を書く出力を足し、`Assets/AssetSets/<地域>Map.json` の雛形にタイルを BC7 sRGB で cook する項目を足す。(2) MapScreen が、窓とズームから必要な段（画面の 1 px あたりのテクスチャの px が 1〜2 の段）と見えるタイルを選び、見えるタイルだけを非同期で読み（`RenderResources::LoadTextureAsync`、`RenderResources.h:108`）、読めるまでは常駐の縮小版（2048²）を下に出して穴を出さず、上限の枚数（設定の値。既定 64 枚は根拠なしの仮）を超えたら遠い・古いタイルから解放する。2048² 以下の地図はタイルなしで 1 枚のまま描く。(3) 試験: `MapTilePyramidTest`（`LoggerSinkTest` の束）: 各ズームと窓で選んだタイルが窓を隙間なく覆う、段の選びが px の密度の規則どおり、上限での解放の順、読み込み中も縮小版で覆われる。`Scripts/Map/tests/test_map_pyramid.py`: 合成の地図で各段のタイルを貼り直すと元の縮小と 1 LSB 以内、目録の UV が貼りの位置と一致、同じ入力で同じハッシュ。G12 の `test_compose_map.py` が通る。
-- verify: `cmake --build build --config Debug --target LoggerSinkTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(MapTilePyramidTest|MapBoardOutputTest|MapViewStateTest|MapProjectionTest)$" --no-tests=error --output-on-failure --timeout 300`
-- verify: `python -m unittest discover -s Scripts/Map/tests -v`
+- done-when: (1) G12 の `Scripts/Map/compose_map.py` に、全域の地図からズームの段ごとのタイル（`Maps/<地域>/z<n>/<x>_<y>`。タイルの大きさ 512px（仮・根拠なし）、段は原寸から 2048² まで）と目録 `map_tiles.json`（段・タイルの数・各タイルの UV の範囲・論理パス）を書く出力を足し、`Assets/AssetSets/<地域>Map.json` の雛形にタイルを BC7 sRGB で cook する項目を足す。(2) MapScreen が、窓とズームから必要な段（画面の 1 px あたりのテクスチャの px が 1〜2 の段）と見えるタイルを選び、見えるタイルだけを非同期で読み（`RenderResources::LoadTextureAsync`）、読めるまでは常駐の縮小版（2048²）を下に出して穴を出さず、上限の枚数（設定の値。既定 64 枚は根拠なしの仮）を超えたら遠い・古いタイルから解放する。2048² 以下の地図はタイルなしで 1 枚のまま描く。(3) Debug の Game がビルドでき、地図の Python の台本が構文の確かめを通る。試験（MapTilePyramidTest・test_map_pyramid.py・test_compose_map.py）は 2026-11-14 のユーザーの決定により作らず回さない。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py`
 - paths: Scripts/Map, Assets/AssetSets, Game/UI/Map, Test/Game/Map, Test/Core/Logging/CMakeLists.txt, Docs/Testing.md, TASKS.md, PROGRESS.md
 - notes: G12-GR94-MAP-COMPOSE-COOK の notes が「ズームの要るタイルのピラミッドは GR70（G15 の地図の UI）の段階で足す」と書いているのを受ける項目。要件 `#### GR70` のリスク 2（4096² の RGBA8 は 64MiB）と、広い世界なら GR105 のタイル・ストリーミングが要る（要件の設計の最後の段落）への対応。谷ひとつの規模（企画で未定）なら 2048² の 1 枚で足り、この経路は使われないが、作者の決定（必要な機能は全部やる）で入れる。試験を足す理由: 反証する契約は「選んだタイルが窓を覆う」「読み込み中に穴が出ない」「上限を守る」。穴やメモリの増加はズームを動かしたときだけ出て撮影 1 枚では見えず、黙って起きる。やらないこと: 地図の画像の撮影と合成そのもの（G12）。
 
