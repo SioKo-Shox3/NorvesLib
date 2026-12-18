@@ -1824,6 +1824,42 @@ namespace NorvesLib::Core::Rendering
                         "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
+    bool QualityTierRequiresActivePassResources(const SceneView& sceneView, const QualityTierSettings& next,
+                                                uint32_t pointShadowLightCount, bool bGIChanged)
+    {
+        if (!sceneView.IsEnabled())
+        {
+            return false;
+        }
+
+        // LightingPass が RTGI を実行し、内部の DDGIProbePass でプローブを更新する。
+        if (bGIChanged)
+        {
+            const auto* lighting = dynamic_cast<const LightingPass*>(sceneView.FindPass("LightingPass"));
+            if (lighting && lighting->IsEnabled())
+            {
+                return true;
+            }
+        }
+
+        const auto* shadow = dynamic_cast<const ShadowMapPass*>(sceneView.FindPass("ShadowMapPass"));
+        if (shadow && shadow->IsEnabled())
+        {
+            // VSM でも ShadowMapPass は CSM の深度配列を用意し、対象の点光源があればキューブ配列も作る。
+            // VSM 自身のページ表は、ティアによらず最大灯数分を初期化時に確保する。
+            if (!shadow->HasShadowMapTargetsFor(next.Shadow.Resolution) ||
+                (pointShadowLightCount > 0u && !shadow->HasPointShadowResourcesFor(next.Shadow.PointResolution)))
+            {
+                return true;
+            }
+        }
+
+        // 起動時は設定を直接写し、最初の描画で各段を作る。ここはティアの切り替え時だけ通る。
+        const auto* stack = sceneView.GetPostProcessStack();
+        const auto* bloom = stack ? dynamic_cast<const BloomPass*>(stack->GetPass("BloomPass")) : nullptr;
+        return bloom && bloom->IsEnabled() && !bloom->HasMipChainFor(next.Bloom.MipCount);
+    }
+
     bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
                                            const QualityTierSettings& next,
                                            uint32_t renderWidth, uint32_t renderHeight)

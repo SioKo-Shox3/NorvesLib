@@ -5184,15 +5184,21 @@ namespace NorvesLib::Core::Rendering
     bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
     {
         const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
-        const bool bRebuild = (m_bInitialized && RequiresQualityResourceRebuild(m_QualitySettings, settings)) ||
-                              (bApplyToSceneView && QualityTierEnablesUncreatedPasses(
-                                  *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight));
+        // 有効に戻すパスの判定には切り替え前の設定も使う。
+        const bool bEnablesUncreatedPasses = bApplyToSceneView && QualityTierEnablesUncreatedPasses(
+            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight);
 
         const RHI::DeviceCapabilities noDeviceCapabilities{};
         const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;
         const EffectiveGIState previousGI = ResolveEffectiveGIState(capabilities);
         m_QualitySettings = settings;
         RefreshEffectiveGISettings();
+
+        // パストレーシングにはラスタの影・照明・Bloom が無い。設定は保持し、ウォームアップは省く。
+        if (!bApplyToSceneView)
+        {
+            return false;
+        }
 
         const EffectiveGIState currentGI = ResolveEffectiveGIState(capabilities);
         const DDGIVolumeParameters& previousDDGI = previousGI.DDGIVolume;
@@ -5203,11 +5209,17 @@ namespace NorvesLib::Core::Rendering
                                          previousDDGI.ProbeCountZ != currentDDGI.ProbeCountZ);
         const bool bGIChanged = previousGI.bRTGIActive != currentGI.bRTGIActive ||
                                 previousDDGI.bEnabled != currentDDGI.bEnabled || bProbeCountChanged;
-        if (bApplyToSceneView)
-        {
-            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
-        }
-        return bRebuild || (m_bInitialized && bGIChanged);
+
+        // 次のパケットの元になる光源表から、同じ選び方で点光源を数える。
+        // UpdatePacketLights がこの表に加える空の方向光は、点光源の選択に影響しない。
+        PointShadowSnapshot pointShadows;
+        BuildPointShadowSnapshot(m_MainSceneView->GetLightProxies(), m_bCameraSet ? &m_MainCamera : nullptr, pointShadows);
+        LimitPointShadowLights(pointShadows, m_QualitySettings.Shadow.MaxPointLights);
+
+        const bool bRebuild = bEnablesUncreatedPasses || QualityTierRequiresActivePassResources(
+            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged);
+        ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
+        return bRebuild;
     }
 
     bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)

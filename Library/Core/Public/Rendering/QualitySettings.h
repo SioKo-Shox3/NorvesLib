@@ -175,15 +175,11 @@ namespace NorvesLib::Core::Rendering
         QualityTierEntry Tiers[QualityTierCount];
     };
 
-    // 影の解像度と Bloom の段数は、ティアの値だけで資源の作り直しを判定できる。
-    // GI は RenderingCoordinator::ApplyQualityTier でシーンの要求を反映した実効値を比べる。
-    // 有効に戻すパスの資源は QualityTierEnablesUncreatedPasses で調べる。
-    inline bool RequiresQualityResourceRebuild(const QualityTierSettings& previous, const QualityTierSettings& next)
-    {
-        return previous.Shadow.Resolution != next.Shadow.Resolution ||
-               previous.Shadow.PointResolution != next.Shadow.PointResolution ||
-               previous.Bloom.MipCount != next.Bloom.MipCount;
-    }
+    // 今の描画経路で有効な影・照明・Bloom のパスが、切り替え後に資源を作るかを調べる。
+    // 点光源の数は次のティアの上限を掛けた後の値、GI の変化はパケットへ渡す実効値の差を使う。
+    // 描画スレッドと GPU の完了を待ち、パスに新しい設定を写す前に呼ぶ。
+    bool QualityTierRequiresActivePassResources(const SceneView& sceneView, const QualityTierSettings& next,
+                                                uint32_t pointShadowLightCount, bool bGIChanged);
 
     // 有効に戻すパスで画像やパイプラインの作成が必要なら true を返す。
     // 内部解像度を省略した場合は、直前のフレームの SceneColor で判断する。
