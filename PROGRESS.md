@@ -18414,3 +18414,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U15 スレッドの名前を本処理の前に OS と報告の表へ登録する(全構成): 着地(直し 0 回)
 - U16 報告の保存先に書けなければ一時フォルダへ退避し、窓の抑止を先に設定できるようにする: 着地(直し 0 回)
 - U17 起動の入口で窓の抑止とデバッガの扱いをそろえ、前回のログの場所を .session に残す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し(2026-12-18、run 20261218-075221 の反復 1、完了)
+- Done: スレッドは開始時、本処理の前に名前を OS(`SetThreadDescription`)と報告の表へ登録する(`Thread::Start` が開始時点の名前の写しを使う。開始前の `SetName` も効く)。RenderThread は Release でも名前を付けてから開始する。報告の保存先は、起動時に `Reports` に試しのファイルを作れなければ一時フォルダへ切り替え、報告の時に設定先で報告のフォルダか `report.txt` を作れなければ一時フォルダで 1 回だけやり直す。`WinMain` は引数の解析の直後に窓の抑止(`--no-dialog`・`NORVES_NO_DIALOG`)を決め、起動設定を作る途中の異常にも効かせる。デバッガが付いていてハンドラを設置しないときは、保存先の初期化も、起動の失敗と描画の致命の報告もしない。`.session` の running に今回のログの絶対パス `log=` を書き、次の起動では記録した場所のログを写す(`log=` の無い古い `.session` だけ今の作業ディレクトリのログ名を使う)。描画の致命のログの整形で例外が出ても報告を書く。起動の失敗のログの説明文を日本語にした。`Docs/Architecture/CrashReporting.md` を合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で Debug と Release の Game のビルドがどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Release の Game で `--debug-crash` は使えないので、RelWithDebInfo で `--debug-crash=av-render@frame=60 --no-dialog` を渡して落とし、report.txt の `thread_name` が `RenderThread` になること。`--user-data-dir` に書き込み禁止のフォルダを渡すと報告が `%TEMP%/NorvesLib/Game/Reports/` に出ること。作業ディレクトリを変えて強制終了と再起動をすると、unknown-exit に前回の場所の Game.log が写ること。
+- 採った判断: Game の `UserDataFolderName` は `Game` のままにした。タスクの決めごと(1)の「保存先は G8-S11 の決定と同じ場所」を優先し、セーブ・設定・パイプラインのキャッシュの場所(`%LOCALAPPDATA%/NorvesLib/Game/`)を動かさないため。`NorvesGame` へ移すなら、既存のデータの移し替えと `Game/GameApplicationHandler.cpp` のセーブの上書き先の固定の名前 `Game`(4779 行)を同じ変更で直す。描画スレッドの名前のため `Library/Core/Private/Rendering/RenderThread.cpp`(paths の外)のスレッドを作る 3 行を変えた。
+- Notes: 危険地帯(`Thread::Start`・`Thread.h`・RenderThread)を含むので評価者を通す。
