@@ -18539,3 +18539,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
 - U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)
 - U5 輪郭のタグの Component を足し、メッシュと skinned の写しへ渡す(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 1（輪郭のタグ・マスクのパス・輪郭のパス・設定の行を足した）
+- Done:
+  - 輪郭のタグ `HighlightTag`（None / Interact / Target / Landmark。`Rendering/HighlightTag.h`）を MeshProxy・SkinnedMeshProxy・DrawCommand・skinned の DrawCommand に持たせた。タグの付いた proxy は別の表で束ね、タグの無い束のキーと順・proxy のハッシュは前と同じ。
+  - Entity の側に `HighlightComponent`（PROPERTY の Tag をシーンに保存する）を足した。値の変更・付け外しで同じ Entity の MeshComponent・SkinnedMeshComponent の描画を更新させ、両者は proxy を作る時に持ち主のタグを読む。型は Engine のコンストラクタで登録し、`Docs/Architecture/TickStages.md` の Component の表に足した。
+  - `HighlightMaskPass`: タグの付いた DrawCommand だけを R8 のマスク（値はタグ）へ、TAA のジッタを外した投影で描く。SceneDepth は読むだけで深度を比べ、隠れた所も見せる設定では比べない。skinned は HeroSilhouettePass と同じ準備を使い、GBuffer・Lighting・`megageometry.frag` には触れていない。
+  - `HighlightOutlinePass`: マスクの境を Sobel で取り、トーンマップの後・ビネットの前（FXAA の前）に明度で足す。局所の平均の輝度で明るい背景は暗く、暗い背景は明るくし、距離で弱める。資源の名前 `HighlightMask` は `RenderGraphResourceNames.h` に置いた。
+  - 表示の方法が Off・強さ 0・タグの付いた物 0 件（深度が無いときを含む）では、どちらのパスも何も宣言しない。
+  - 設定の画面のアクセシビリティの節に、輪郭の 4 行（表示しない / 弱い / 強い・強さ・太さ・隠れた所も見せるか）を足した。今当てている値から出し、変えたら `CommitAccessibilitySettings` で反映して保存する。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本（`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag`）は単位の確かめで検査済み。試験（`HighlightTagTest`・`HighlightOutlineVulkanTest`）は試験を作らない・回さない決まりなので作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 設定の画面で輪郭を「弱い」「強い」にし、`HighlightComponent` を付けたメッシュ（通常と skinned）の周りに輪郭が出ること。明るい空を背にすると暗い縁、暗い地面を背にすると明るい縁になること。「隠れた所も見せる」を切ると手前の遮蔽物の後ろに出ないこと。既定の Off ではランチャーと各シーンの見た目が前と同じこと。
+- Notes:
+  - 判断: 輪郭の既定は Off（タスクの notes の決定どおり）。Subtle を既定にするかは G15-GR120-A11Y-CHECK の撮影で作者が決める。
+  - 判断: skinned の位置だけの頂点の処理は、影のビューの UBO に依る `ShadowMapPass` からは流用せず、HeroSilhouettePass と同じ準備の専用の頂点シェーダー（`highlight_mask_skinned.vert`）を足した。
+  - 判断: マスクのパスは SceneView で MotionBlurPass の直後に置いた。宣言したフレームは描く物が 0 件でもマスクを 0 で消す。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/HighlightTag.h`（タグの型）、`SceneProxyHash.h`・`SkinnedMeshTypes.h`・`DrawCommand.cpp`・`SkinnedDrawCommands.cpp`（タグを運ぶ数行）、`Engine.cpp`（型の登録 2 行）、`Assets/Shaders/highlight_mask_skinned.vert`、`Assets/Text/ja.strings.json`（7 キー）。
+  - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
