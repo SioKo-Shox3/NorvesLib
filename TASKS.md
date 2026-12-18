@@ -11504,3 +11504,11 @@ TASK にした理由（判断の根拠）:
 - paths: Game/UI/Screens/SaveSlotSummary.h, Game/UI/Screens/SaveSlotSummary.cpp, Game/UI/Screens/SaveLoadController.h, Game/UI/Screens/SaveLoadController.cpp, Game/UI/Screens/SaveLoadScreen.cpp, Assets/Text/ja.strings.json, TASKS.md, PROGRESS.md
 - from: G15-GR68-GAME-SCREENS
 - notes: 今のコードで確かめた不具合の流れは次のとおり。一覧は `FromJson` が通れば `Used` を返し、`SaveLoadScreen.cpp:275` がロードの行を有効にする。確定すると `SaveLoadController::Load` から `GameSession::BeginContinue` を経て `ConsumeSavePayload` へ進み、`CanApplyProgressSaveData`（`GameApplicationHandler.cpp:4850`）が適用を拒否する。その結果、画面には `save.load_failed` が出る。一覧の判定には `GEngine.GetGameStateStore()` が要るので、`SaveLoadController` から渡す。
+
+## G15-GR120-HIGHLIGHT-P1: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を HUD の案内の表示に効かせ、設定の画面に行を出す
+- status: todo
+- done-when: (1) `Game/UI/InteractionPromptHud.cpp` の `Draw` が、描くたびに `Game::Settings::GetAppliedAccessibilitySettings().PromptTheme` を読む。`EPromptTheme::Default` のときは今と同じ値で描く（白の文字 `{1,1,1,alpha}`、黒の板 `alpha * 0.5`、余白 12dp・6dp）。`EPromptTheme::HighContrast` のときは、ほぼ不透明の暗い板に明るい文字を載せ、板に縁取りを付けて描く（計画の文書 `Docs/Plans/GameFeatureRequirements.md` 12569 行の設計 3「高コントラストUI は GR68 のテーマ（暗背景+明文字+縁取り）」）。設定を変えると、次に描くフレームから効く。(2) 設定の画面のアクセシビリティの節に「操作の案内の配色」の行（標準 / 高コントラスト）を足す。行の値は今当てている値を出し、変えたら `CommitAccessibilitySettings` で反映と保存をする（ほかのアクセシビリティの行と同じ流れ）。行の文字は `Assets/Text/ja.strings.json` のキーにする。(3) Game の Debug ビルドが exit 0 で通る（試験は作らない・回さない）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/UI/InteractionPromptHud.cpp, Game/UI/InteractionPromptHud.h, Game/UI/Screens/SettingsModel.cpp, Game/UI/Screens/SettingsModel.h, Game/UI/Screens/SettingsScreen.cpp, Game/UI/Screens/SettingsScreen.h, Assets/Text/ja.strings.json, TASKS.md, PROGRESS.md
+- effort: high
+- from: G15-GR120-HIGHLIGHT
