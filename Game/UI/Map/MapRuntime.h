@@ -35,7 +35,9 @@ namespace Game::UI::Map
     struct MapSmokeOptions
     {
         bool bEnabled = false;
-        bool bExitWhenDone = true; // 撮影側で終了するときは false。
+        // 成功時に自分で終了を要求するか。撮影側に終了を任せるときは false。
+        // 失敗時は常に終了コード 1 を要求する。
+        bool bExitWhenDone = true;
         uint32_t SettleFrames = 30;    // 地図が最前面に来てから経路を発見するまでのフレーム数。
         uint32_t TimeoutFrames = 1800; // シーンの準備ができてから、確認を終えるまでの上限のフレーム数。
         // 最初にランチャー以外のモードに入ってから、シーンの準備ができるまで待つ上限のフレーム数。
@@ -59,8 +61,13 @@ namespace Game::UI::Map
 
         // Attach の前後どちらでも設定できる。
         void ConfigureSmoke(const MapSmokeOptions& options);
-        // ランチャー以外の GameMode を作るときに呼ぶ。地図の動作確認はこの後から数える。
+        // ランチャー以外の GameMode の Enter が Succeeded を返した後に呼ぶ。地図の確認はこの後から数える。
         void NotifySceneModeEntered();
+        // ランチャー以外の GameMode を作れなかったとき、または Enter が Failed を返したときに呼ぶ。
+        // 地図の確認が未完了なら、地図を開かずに失敗で終える。
+        void NotifySceneModeEnterFailed();
+        // 地図の確認が有効で結果がまだ出ていない間は true。ハンドラはこの間、撮影の開始と終了を待たせる。
+        bool IsHoldingEngineCapture() const { return m_SmokeOptions.bEnabled && !m_Smoke.bDone; }
         void Tick(float realDeltaSeconds, bool bSceneReady);
 
         bool OpenMap();

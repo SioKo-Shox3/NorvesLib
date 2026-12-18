@@ -18427,3 +18427,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ(判断で再開した後): `--scene=grassland --map-smoke` を起動し、ログで `SCENE_READY scene=grassland` の後に地図が開き、`MAP_SMOKE=PASS` で終わるかを見る。`Assets/Maps/Grassland/` を置かず、G12 の `map_transform.nvpkg` と地図の画像をマニフェストにだけ入れた構成では、ログの `MAP_RUNTIME transform=` が `cooked`、`MAP_SMOKE=PASS` の `texture=` が `asset` になるかを見る(Game の起動と撮影はしていない)。
 - Notes(判断で再開した後): 前の実行枠(NorvesLib-4)は `--map-smoke` を直す U19 の差分を作ったところで止まった。作業ツリーが移って取り込めなかったので、同じ差分を U20 で当て直し、準備の後に偽へ戻ったときの上限を足した。`registerMode` を通らないモード(ゲームの流れのタイトル・ポーズ・終わりの画面と、カットシーン)は印を立てない。`--game-flow` では、InGame が作るシーンのモードで印が立つ。`--scene=launcher --map-smoke` では、ランチャーからシーンに入るまで数え始めない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U21 地図の確認をシーンへの入場の成否で進め、失敗なら撮影の有無に関わらず終了コード 1 で終え、タスクの verify を通す: 着地(直し 1 回)

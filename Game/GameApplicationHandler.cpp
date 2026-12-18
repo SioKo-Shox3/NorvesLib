@@ -108,6 +108,7 @@
 #include "Cinematic/PostProcessLayers.h"
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
+#include "UI/Map/MapSceneEntryGameMode.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -4102,12 +4103,17 @@ namespace Game
 #if NORVES_BUILD_DEVELOPMENT
         if (bMapSmoke)
         {
-            if (m_StartupSceneId.empty())
+            if (m_StartupSceneId.empty() || Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kLauncherSceneId))
             {
-                LOG_ERROR("--map-smoke には --scene=<id> が必要です");
+                LOG_ERROR("--map-smoke にはランチャー以外の --scene=<id> が必要です");
                 return false;
             }
-            m_MapRuntime.ConfigureSmoke({true, capturePngPath.empty()});
+            if (!mapCaptureSpecPath.empty() || m_CameraPathCaptureTime >= 0.0)
+            {
+                LOG_ERROR("--map-smoke は --map-capture・--camera-path-capture-time と併用できません");
+                return false;
+            }
+            m_MapRuntime.ConfigureSmoke({true, capturePngPath.empty() && !bCaptureSession});
         }
         if (bCaptureSession)
         {
@@ -5837,7 +5843,8 @@ namespace Game
         }
         if (m_MultiViewCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
-            m_MultiViewCapture.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld(), HasPendingM9WorldWork());
+            m_MultiViewCapture.OnPreRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld(),
+                                           HasPendingM9WorldWork() || m_MapRuntime.IsHoldingEngineCapture());
         }
         if (m_MapCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
@@ -5912,7 +5919,8 @@ namespace Game
         }
         if (m_MultiViewCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
-            m_MultiViewCapture.OnPostRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld(), HasPendingM9WorldWork());
+            m_MultiViewCapture.OnPostRender(NorvesLib::Core::Engine::GEngine->GetRenderWorld(),
+                                            HasPendingM9WorldWork() || m_MapRuntime.IsHoldingEngineCapture());
         }
         if (m_MapCapture.IsEnabled() && NorvesLib::Core::Engine::GEngine)
         {
@@ -6144,6 +6152,11 @@ namespace Game
     {
         // --capture-views は撮り終えるまで、ApplicationProcessor の --capture-png の撮影と終了を止めておく
 #if NORVES_BUILD_DEVELOPMENT
+        // --map-smoke の結果が出るまで、ApplicationProcessor の --capture-png による撮影と終了を待たせる。
+        if (m_MapRuntime.IsHoldingEngineCapture())
+        {
+            return true;
+        }
         // パスの指定時刻の撮影が終わるまで、ApplicationProcessor の撮影を待たせる。
         if (m_CameraPathCaptureTime >= 0.0 && !m_CameraPathCapture.bFinished)
         {
@@ -6596,14 +6609,10 @@ namespace Game
             &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
 #if NORVES_BUILD_DEVELOPMENT
-            // 地図の動作確認は、ランチャー以外のモードに入った後から数える。
+            // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
             if (id != Launcher)
             {
-                creator = [this, inner = std::move(creator)](const GameModeParams& params)
-                {
-                    m_MapRuntime.NotifySceneModeEntered();
-                    return inner(params);
-                };
+                creator = Game::UI::Map::WrapGameModeCreatorWithMapSceneEntry(m_MapRuntime, std::move(creator));
             }
 #endif
             if (HasEnvironmentArguments())

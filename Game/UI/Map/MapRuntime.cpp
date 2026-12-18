@@ -104,6 +104,7 @@ namespace Game::UI::Map
             {
                 LOG_ERROR("ダミーの地図の座標変換が無効です。");
                 Detach();
+                if (m_SmokeOptions.bEnabled) FinishSmoke("attach_failed");
                 return false;
             }
         }
@@ -111,6 +112,7 @@ namespace Game::UI::Map
         {
             LOG_ERROR("地図の発見済みの格子を初期化できませんでした。");
             Detach();
+            if (m_SmokeOptions.bEnabled) FinishSmoke("attach_failed");
             return false;
         }
 
@@ -132,6 +134,7 @@ namespace Game::UI::Map
             {
                 LOG_ERROR("格子の地図のテクスチャの要求が受け付けられませんでした。");
                 Detach();
+                if (m_SmokeOptions.bEnabled) FinishSmoke("attach_failed");
                 return false;
             }
             m_bFallbackPending = true;
@@ -350,6 +353,11 @@ namespace Game::UI::Map
         m_bSceneModeEntered = true;
     }
 
+    void MapRuntime::NotifySceneModeEnterFailed()
+    {
+        if (m_SmokeOptions.bEnabled && !m_Smoke.bDone) FinishSmoke("scene_enter_failed");
+    }
+
     void MapRuntime::TickSmoke(bool bSceneReady)
     {
         // 最初の更新はシーンへの入場より先に来るので、モードに入るまで数えない。
@@ -414,6 +422,7 @@ namespace Game::UI::Map
 
     void MapRuntime::FinishSmoke(const char* failureReason)
     {
+        if (m_Smoke.bDone) return;
         m_Smoke.bDone = true;
         const uint32_t revealed = m_Grid.CountRevealed();
         if (!failureReason && !revealed) failureReason = "unrevealed";
@@ -428,6 +437,9 @@ namespace Game::UI::Map
             LOG_INFO("MAP_SMOKE=PASS revealed=%u markers=%zu texture=%s boards=%u", revealed, visible.size(),
                      m_bDummy ? "dummy" : "asset", m_Screen.GetLastMapBoardCount());
         }
-        if (m_SmokeOptions.bExitWhenDone) m_Engine->RequestExit(failureReason ? 1 : 0);
+        auto* engine = m_Engine ? m_Engine : NorvesLib::Core::Engine::GEngine;
+        if (!engine) return;
+        if (failureReason) engine->RequestExit(1);
+        else if (m_SmokeOptions.bExitWhenDone) engine->RequestExit(0);
     }
 }
