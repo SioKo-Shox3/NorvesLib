@@ -18539,3 +18539,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
 - U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
 - U5 設定の保存・適用・設定の画面に色覚の補正の行を足す: 着地(直し 1 回)
+- U6 アクセシビリティの文書を書き、タスクのビルドを確かめる: 着地(直し 0 回)

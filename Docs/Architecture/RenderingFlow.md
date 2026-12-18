@@ -176,6 +176,7 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 - `gradingMode == 2` のときだけ、トーンマップ演算子の前にシーンリニアで Grade を掛ける。順序は露出バイアス → ホワイトバランス → 暗部の持ち上げ → log2 空間のコントラスト（`出力 = pivot × (c / pivot)^contrast`）→ 彩度 → ハイライトの肩 → スプリットトーン。彩度の調整では、有効な保護色相の彩度を残す。Grade の各値が中立なら入力色をそのまま返す。
 - トーンマップ演算子の後、`gradingMode` が 0・1 なら従来の display-linear グレーディングと 1 枚のルック LUT を掛ける。ACES 2.0 SDR LUT 演算子では、この二つを省く。
 - `gradingMode == 2` の Look は、ACES 2.0 SDR LUT を含む全演算子の出力に掛ける。`LutA` と `LutB` の結果を `Blend` で混ぜ、`Intensity` で元の色への適用率を決める。
+- グレーディングと LUT の処理後、ビネットの前に色覚の補正を掛ける。設定と適用範囲、開発時の閃光の検査は[描画のアクセシビリティ](Accessibility.md)を参照。
 - 仕上げの順序はビネット → フィルムグレイン → ディザ。`Lens.Grain` は sRGB 符号化値でのフィルムグレインの標準偏差を表す。ディザは sRGB 符号化値に三角分布のノイズを加え、強さが 0 なら省く。
 - `bValid == true` のビネットは `ToneMappingPass` が掛ける。`VignettePass` は `PostProcess.Lens` の色収差だけを掛け、`BloomPass` は同じ `PostProcess.Lens` からレンズダートの強さを読む。
 
