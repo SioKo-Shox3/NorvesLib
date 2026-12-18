@@ -54,6 +54,7 @@
 #endif
 #include "Save/ProgressionSaveBridge.h"
 #include "Save/VegetationSaveBridge.h"
+#include "Settings/AccessibilityController.h"
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -161,6 +162,8 @@ namespace Game
         constexpr const TCHAR *kRendering3DTestPhysicsSmokeOption = TEXT("--rendering3dtest-physics-smoke");
         // --sky-occlusion: すべてのシーンで空の遮蔽を有効にする。
         constexpr const TCHAR *kSkyOcclusionOption = TEXT("--sky-occlusion");
+        // --accessibility=<path> で撮影用の設定を読み込む。見本は Assets/Config/accessibility_{off,subtle,strong}.example.json。
+        constexpr const TCHAR *kAccessibilityOption = TEXT("--accessibility=");
 #if NORVES_BUILD_DEVELOPMENT
         // --sun-shadow-auto-disable-lux=<lux>: 太陽の地表照度が指定値を下回ると太陽の影を省く（0 は省かない）。
         constexpr const TCHAR *kSunShadowAutoDisableLuxOption = TEXT("--sun-shadow-auto-disable-lux=");
@@ -197,6 +200,7 @@ namespace Game
         bool s_bRendering3DTestPhysicsSmoke = false;
         bool s_bPostProcessProfileArgument = false;
         bool s_bSkyOcclusion = false;
+        String s_AccessibilityOverridePath;
 #if NORVES_BUILD_DEVELOPMENT
         float s_SunShadowAutoDisableLux = -1.0f;
         Game::Scenes::UiGalleryOptions s_UiGalleryOptions;
@@ -1295,6 +1299,7 @@ namespace Game
         s_bRendering3DTestPhysicsSmoke = false;
         s_bPostProcessProfileArgument = false;
         s_bSkyOcclusion = false;
+        s_AccessibilityOverridePath.clear();
 #if NORVES_BUILD_DEVELOPMENT
         s_SunShadowAutoDisableLux = -1.0f;
 #endif
@@ -2544,6 +2549,21 @@ namespace Game
                     std::free(existingMaxDraw);
                 }
 #endif
+                continue;
+            }
+            if (TryStripPrefix(args[i], kAccessibilityOption, sceneValue))
+            {
+                if (!s_AccessibilityOverridePath.empty())
+                {
+                    LOG_ERROR("--accessibility が重複しています");
+                    return false;
+                }
+                if (sceneValue.empty())
+                {
+                    LOG_ERROR("--accessibility には設定の JSON ファイルのパスを指定してください");
+                    return false;
+                }
+                s_AccessibilityOverridePath = sceneValue;
                 continue;
             }
 #if NORVES_BUILD_DEVELOPMENT
@@ -4733,6 +4753,7 @@ namespace Game
             {
                 LOG_WARNING_F("SETTINGS storage=%s ユーザーデータの領域を作れないため設定ファイルを使いません", "unavailable");
             }
+            Game::Settings::InstallAccessibilitySettings(m_InputSettings.GetUserSettings(), s_AccessibilityOverridePath);
         }
 
         // ========================================
@@ -6030,6 +6051,7 @@ namespace Game
             settings->OnValueChanged().Remove(&ApplyUserVolumes);
         }
 #endif
+        Game::Settings::UninstallAccessibilitySettings(m_InputSettings.GetUserSettings());
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(
                 NorvesLib::Core::Module::GetModuleRegistry()))
         {
