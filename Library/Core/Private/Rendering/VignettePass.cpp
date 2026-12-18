@@ -1,4 +1,5 @@
 ﻿#include "Rendering/VignettePass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/VignettePassGpuTypes.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/ViewRenderContext.h"
@@ -471,6 +472,9 @@ namespace NorvesLib::Core::Rendering
                     params.softness = grading.VignetteSoftness;
                 }
             }
+            const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+                context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+            params.intensity *= accessibility.VignetteScale;
             if (activeCamera != nullptr)
             {
                 chromaticAberrationPixels = activeCamera->LensEffects.ChromaticAberrationPixels;

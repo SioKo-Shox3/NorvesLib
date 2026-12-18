@@ -20,6 +20,8 @@ namespace NorvesLib::Core::Save
         Container::String Language;
         // 入力の上書きを表す JSON オブジェクト。空は未保存。
         Container::String KeyBindingsJson;
+        // アクセシビリティの設定を表す JSON オブジェクト。空は未保存。中身は利用側が解釈する。
+        Container::String AccessibilityJson;
 
         bool operator==(const UserSettings&) const = default;
     };
@@ -43,7 +45,7 @@ namespace NorvesLib::Core::Save
         SettingsLoadResult Load();
         Platform::FileOperationResult Save();
         const UserSettings& Get() const { return m_Value; }
-        // 音量を正規化し、有効なキー割当は整形の差を除いた JSON に揃える。
+        // 音量を正規化し、キー割当とアクセシビリティの設定が有効な JSON オブジェクトなら整形の差を除く。
         bool Set(const UserSettings& value);
 
         // Add/Remove には同じ関数・オブジェクトとメソッド・Delegate を渡す。

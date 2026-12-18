@@ -113,6 +113,31 @@ namespace NorvesLib::Core::Save
             return !writer.HasError();
         }
 
+        bool ReadObjectJson(const JsonValue& value, Container::String& out)
+        {
+            if (!value.IsValid())
+            {
+                return true;
+            }
+            JsonWriter writer;
+            if (!value.IsObject() || !WriteValue(writer, nullptr, value) || !writer.IsComplete())
+            {
+                return false;
+            }
+            out = writer.ToString();
+            return true;
+        }
+
+        void NormalizeObjectJson(Container::String& text)
+        {
+            JsonDocument document;
+            if (!text.empty() && JsonDocument::TryParse(text, document))
+            {
+                // 正規化できない場合は元の値を残し、保存時にエラーを返す。
+                ReadObjectJson(document.GetRoot(), text);
+            }
+        }
+
         float NormalizeVolume(double value)
         {
             if (std::isnan(value))
@@ -226,15 +251,10 @@ namespace NorvesLib::Core::Save
                 return candidate;
             }
             candidate.Value.Language = language.AsString();
-            const auto bindings = root.FindMember("keyBindings");
-            if (bindings.IsValid())
+            if (!ReadObjectJson(root.FindMember("keyBindings"), candidate.Value.KeyBindingsJson) ||
+                !ReadObjectJson(root.FindMember("accessibility"), candidate.Value.AccessibilityJson))
             {
-                JsonWriter writer;
-                if (!bindings.IsObject() || !WriteValue(writer, nullptr, bindings) || !writer.IsComplete())
-                {
-                    return candidate;
-                }
-                candidate.Value.KeyBindingsJson = writer.ToString();
+                return candidate;
             }
             candidate.State = CandidateState::Valid;
             return candidate;
@@ -262,16 +282,8 @@ namespace NorvesLib::Core::Save
         normalized.MasterVolume = NormalizeVolume(value.MasterVolume);
         normalized.EffectVolume = NormalizeVolume(value.EffectVolume);
         normalized.AmbienceVolume = NormalizeVolume(value.AmbienceVolume);
-        if (!value.KeyBindingsJson.empty())
-        {
-            JsonDocument document;
-            JsonWriter writer;
-            if (JsonDocument::TryParse(value.KeyBindingsJson, document) && document.GetRoot().IsObject() &&
-                WriteValue(writer, nullptr, document.GetRoot()) && writer.IsComplete())
-            {
-                normalized.KeyBindingsJson = writer.ToString();
-            }
-        }
+        NormalizeObjectJson(normalized.KeyBindingsJson);
+        NormalizeObjectJson(normalized.AccessibilityJson);
         if (m_Value == normalized)
         {
             return false;
@@ -326,6 +338,12 @@ namespace NorvesLib::Core::Save
         {
             return Failure("キー割当は有効な JSON オブジェクトで指定してください。");
         }
+        JsonDocument accessibility;
+        if (!m_Value.AccessibilityJson.empty() &&
+            (!JsonDocument::TryParse(m_Value.AccessibilityJson, accessibility) || !accessibility.GetRoot().IsObject()))
+        {
+            return Failure("アクセシビリティの設定は有効な JSON オブジェクトで指定してください。");
+        }
         JsonWriter writer(true);
         writer.BeginObject();
         writer.WriteUInt64("formatVersion", SettingsFormatVersion);
@@ -343,6 +361,10 @@ namespace NorvesLib::Core::Save
         if (!m_Value.KeyBindingsJson.empty() && !WriteValue(writer, "keyBindings", bindings.GetRoot()))
         {
             return Failure("キー割当を情報を失わずに書き出せません。");
+        }
+        if (!m_Value.AccessibilityJson.empty() && !WriteValue(writer, "accessibility", accessibility.GetRoot()))
+        {
+            return Failure("アクセシビリティの設定を情報を失わずに書き出せません。");
         }
         writer.EndObject();
         if (!writer.IsComplete())

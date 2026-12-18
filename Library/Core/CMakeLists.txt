@@ -946,6 +946,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/HeroSilhouettePass.h
     Public/Rendering/SkySunLight.h
     Public/Rendering/VolumetricFog.h
+    Public/Rendering/AccessibilityRenderSettings.h
     Public/Rendering/CloudShadow.h
     Public/Rendering/HeightFogGpuParams.h
     Public/Rendering/Wind.h

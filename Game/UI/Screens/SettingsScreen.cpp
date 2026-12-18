@@ -1,4 +1,4 @@
-﻿// 音量、表示、言語、操作の割り当てとアクセシビリティをスクロールできる一覧に描く。
+﻿// 音量、表示、言語、操作の割り当てとアクセシビリティを変更できる一覧を描く。
 #include "SettingsScreen.h"
 #include "InputBindingText.h"
 #include "MenuScreenLayout.h"
@@ -7,6 +7,7 @@
 #include "Text/StringTable.h"
 #include "UI/UiDrawList.h"
 #include <algorithm>
+#include <iterator>
 
 namespace Game::UI
 {
@@ -19,6 +20,25 @@ namespace Game::UI
         constexpr UiWidgetId kScrollId = MakeMenuId(kScreen, 1);
         constexpr UiSliderRange kVolumeRange{0.0f, 1.0f, 0.05f};
         constexpr UiSliderRange kScaleRange{kUiScaleMin, kUiScaleMax, 0.1f};
+
+        struct AccessibilityRow
+        {
+            ESettingsAccessibility Field;
+            Identity LabelKey;
+            UiSliderRange Range;
+        };
+
+        constexpr AccessibilityRow kAccessibilityRows[] = {
+            {ESettingsAccessibility::MotionBlur, "settings.accessibility.motion_blur"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::FilmGrain, "settings.accessibility.film_grain"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::Bloom, "settings.accessibility.bloom"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::Vignette, "settings.accessibility.vignette"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::FlashReduction, "settings.accessibility.flash_reduction"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::Contrast, "settings.accessibility.contrast"_id, {0.5f, 2.0f, 0.05f}},
+            {ESettingsAccessibility::Fov, "settings.accessibility.fov"_id, {0.75f, 1.5f, 0.05f}},
+            {ESettingsAccessibility::CameraShake, "settings.accessibility.camera_shake"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::SpeedEffects, "settings.accessibility.speed_effects"_id, {0.0f, 1.0f, 0.1f}},
+        };
 
         UiRect RightColumn(const UiRect& box, bool bWaiting = false)
         {
@@ -159,13 +179,16 @@ namespace Game::UI
                 add(ERow::Binding, entries[i].LabelKey, true, i);
             }
         }
+        add(ERow::Heading, "settings.accessibility"_id);
         if (m_ExtraRows.empty())
         {
-            add(ERow::Unavailable, "settings.accessibility"_id);
+            for (size_t i = 0; i < std::size(kAccessibilityRows); ++i)
+            {
+                add(ERow::Accessibility, kAccessibilityRows[i].LabelKey, bStore, i);
+            }
         }
         else
         {
-            add(ERow::Heading, "settings.accessibility"_id);
             for (size_t i = 0; i < m_ExtraRows.size(); ++i)
             {
                 const auto& extra = m_ExtraRows[i];
@@ -174,7 +197,8 @@ namespace Game::UI
         }
     }
 
-    void SettingsScreen::DrawRow(const UiScreenTickContext& context, const Row& row, const UiRect& box, float& uiScale)
+    void SettingsScreen::DrawRow(const UiScreenTickContext& context, const Row& row, const UiRect& box,
+                                 float& uiScale, bool& bUiScaleChanged)
     {
         const auto& widgets = context.Widgets;
         auto& interaction = context.Interaction;
@@ -219,6 +243,7 @@ namespace Game::UI
         case ERow::Scale:
             if (DrawSlider(widgets, interaction, control, kScaleRange, uiScale))
             {
+                bUiScaleChanged = true;
                 // ポインタで拡大したときも、次の配置で倍率の行を窓の中に保つ。
                 interaction.SetFocus(control.Id);
             }
@@ -270,6 +295,16 @@ namespace Game::UI
                 {
                     m_Error = "settings.rebind.failed"_id;
                 }
+            }
+            break;
+        }
+        case ERow::Accessibility:
+        {
+            const auto& entry = kAccessibilityRows[row.Index];
+            float value = m_Model.GetAccessibility(entry.Field);
+            if (DrawSlider(widgets, interaction, control, entry.Range, value))
+            {
+                m_Model.SetAccessibility(entry.Field, value);
             }
             break;
         }
@@ -347,11 +382,12 @@ namespace Game::UI
         m_Scroll.OffsetPx = bFollow && interaction.GetFocus() == frame.BackId
                                 ? maxOffset : std::min(m_Scroll.OffsetPx, maxOffset);
         float uiScale = m_Model.GetUiScale();
+        bool bUiScaleChanged = false;
         {
             UiScrollListScope scroll(widgets, interaction, list, m_Scroll);
             for (const auto& row : m_Rows)
             {
-                DrawRow(context, row, scroll.ContentToScreen(row.Control.RectPx), uiScale);
+                DrawRow(context, row, scroll.ContentToScreen(row.Control.RectPx), uiScale, bUiScaleChanged);
             }
         }
 
@@ -380,7 +416,8 @@ namespace Game::UI
         widgets.DrawList.SetLayer(previousLayer);
 
         // 同じフレームの途中で行の位置と文字の倍率が食い違わないよう、描き終えてから反映する。
-        if (uiScale != m_Model.GetUiScale())
+        // 倍率のスライダーを動かしたときだけ保存する。
+        if (bUiScaleChanged)
         {
             m_Model.SetUiScale(uiScale);
         }

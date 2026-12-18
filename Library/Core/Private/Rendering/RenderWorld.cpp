@@ -367,6 +367,11 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.SetVolumetricFogParameters(parameters);
     }
 
+    void RenderWorld::SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings)
+    {
+        m_RenderingCoordinator.SetAccessibilityRenderSettings(settings);
+    }
+
     void RenderWorld::SetPaleFlatParameters(const PaleFlatParameters& parameters)
     {
         m_RenderingCoordinator.SetPaleFlatParameters(parameters);
