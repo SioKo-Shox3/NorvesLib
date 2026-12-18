@@ -18474,3 +18474,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 UI の Label が文中の {icon:Action} を入力のグリフの板で描く(ライブラリ側): 着地(直し 0 回)
 - U2 Game の UI ホストを入力の割当と装置に結び、--force-input-device を足す: 着地(直し 0 回)
 - U3 近づいたときの操作のプロンプトを HUD に出す: 着地(直し 0 回)
+
+## G15-GR121-INLINE-PROMPT
+- Done:
+  - UI の Label が文中の `{icon:Action}` を、今の入力の文脈・装置・割当で解決し、文字の基準線と高さに合わせたグリフの板で描く。画像の無いもの(未割当など)は代わりの文字に置き換える。装置・割当・入力の文脈が変わると組み直す。
+  - Game の UI ホストが UiSystem のグリフの解決器を GameInputSettings の割当に結び、リバインドの確定を通知で受ける。
+  - 開発ビルドの起動引数 `--force-input-device=<keyboard|gamepad>` で、UI(文中と HUD)のグリフの装置を固定する(`Docs/Testing.md` に記載)。
+  - HUD の操作のプロンプト: `InteractionService::OnPromptChanged` を購読し、`hud.interaction_prompt`(`{icon:Interact} {0}`)に PromptTextKey の訳を入れて、`interaction_prompt` のチャンネルが表示のときだけ画面の下中央に描く。`ui_hud_policy.json` の既定は `visible: false` のまま。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(構成から Game.exe のリンクまで)。試験は作らない・回さない決まりなので、done-when の試験(TextLayoutInlineIconTest・InteractionPromptHudTest)は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: `Assets/UI/ui_hud_policy.json` の `interaction_prompt` を `{"visible": true}` にし、操作の対象を置いたシーンで近づくと、画面の下中央に「[ボタンのグリフ] 調べる」が出て、離れると消える。`--force-input-device=gamepad` と `keyboard` でグリフが替わる。設定の画面でリバインドすると、文中のグリフがすぐ替わる。
+- Notes:
+  - 判断: HUD は `IUiHost` に足した `OnDrawHud` から毎フレーム描く(UiSystem::Tick の HUD のチャンネルの更新の後、HUD の層)。方針が登録されていないときも出さない。
+  - 判断: `--force-input-device` は UI のグリフだけを固定し、ワールドの InputPromptComponent とカーソルの方針は実際の装置に従う。
