@@ -17596,3 +17596,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前の実行（20261217-232849）は、U18・U19 を取り込んだ後、記録を書く前に利用枠の上限で止まった。この回は実装を足さず、ビルドを回し直して記録した。統合ブランチは分岐の後にこのタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。統合のときに衝突を解く作業が要るかもしれない。
 - U20 0 番のリストが計測を始めなかったフレームでは、追加のリストにも計測を始めさせない: 着地(直し 0 回)
 - U21 Mailbox が上限で外したフレームを RenderWorld へ伝え、それ以前の未読の区間を先に外して数える: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-043901 の反復 1）
+
+- Done: 5 回目の評価の指摘 2 件を直した。(1) 並列の記録に渡す追加のリストは、0 番のリスト（`m_CommandList`）が GPU の計測を始めたフレームでだけ計測を始める。0 番が計測用のクエリプールを作れなかったフレームと、0 番が計測の開始を断られたフレームでは、追加のリストも計測を始めない。そのために `ICommandList` に、計測を始めてまだ終えていないかを返す `IsGPUTimestampFrameActive()` を足した（既定は偽。Vulkan の実装が真を返しうるのは統計が有効なビルドだけ）。保留への登録の条件と捨てたフレームの数え方は変えていない。(2) `GPUTimingMailbox` は上限（4096 区間）のために外したフレームの数と、そのうち最も新しいフレームの番号を、期限切れなどの破棄と分けて持ち、取り出しのときに返す。`RenderWorld` は新しい区間を未読に足す前に、その番号以前の未読の区間をフレーム単位で外し、外したフレームを捨てたフレームの数に足す。`RenderWorld::TryConsumeCompletedGPUTimings()` の引数と型は変えていない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-043901/`）。ビルドしたコミットは 259149dc8 で、未コミットの変更は無かった。評価者の例 2 件は直した後のコードを読んでたどった。0 番だけがクエリプールを作れない状態で購読して並列に記録しても、追加のリストは計測を始めない。追加のリストだけが計測して保留に登録されないフレームはできない。フレーム 0 の 8 区間が未読のまま、フレーム 1〜205 の結果が各 20 区間届いてから初めて取得すると、4080 区間と、捨てたフレーム 2 件が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 見た目は変わらない。開発ビルドで GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）を長く閉じてから開くと、受け取る区間は直近の最大 4096 区間で、それより古いフレームの区間は残らない。捨てたフレームの数には外した古いフレームも入る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めたこと。0 番が `SupportsGPUTimestamps()` でも計測の開始を断られたフレーム（同じフレームの枠の前の結果をまだ読み出せていないときなど）は「0 番が計測を始めなかったフレーム」として扱い、追加のリストに計測を始めさせない。このフレームは今までと同じく全リストを登録し、捨てたフレームとして 1 回数える。
+- Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている（RenderThread がその順に出す）。引数が 2 つの `RenderingCoordinator::TryConsumeCompletedGPUTimings` は残してあり、Release（統計を切った側）が使う。
