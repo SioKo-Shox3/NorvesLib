@@ -18421,3 +18421,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: Release の Game で `--debug-crash` は使えないので、RelWithDebInfo で `--debug-crash=av-render@frame=60 --no-dialog` を渡して落とし、report.txt の `thread_name` が `RenderThread` になること。`--user-data-dir` に書き込み禁止のフォルダを渡すと報告が `%TEMP%/NorvesLib/Game/Reports/` に出ること。作業ディレクトリを変えて強制終了と再起動をすると、unknown-exit に前回の場所の Game.log が写ること。
 - 採った判断: Game の `UserDataFolderName` は `Game` のままにした。タスクの決めごと(1)の「保存先は G8-S11 の決定と同じ場所」を優先し、セーブ・設定・パイプラインのキャッシュの場所(`%LOCALAPPDATA%/NorvesLib/Game/`)を動かさないため。`NorvesGame` へ移すなら、既存のデータの移し替えと `Game/GameApplicationHandler.cpp` のセーブの上書き先の固定の名前 `Game`(4779 行)を同じ変更で直す。描画スレッドの名前のため `Library/Core/Private/Rendering/RenderThread.cpp`(paths の外)のスレッドを作る 3 行を変えた。
 - Notes: 危険地帯(`Thread::Start`・`Thread.h`・RenderThread)を含むので評価者を通す。
+- U19 ジョブシステムのワーカーと監視スレッドを、名前を付けてから開始する: 着地(直し 0 回)
