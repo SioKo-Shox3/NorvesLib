@@ -3,6 +3,11 @@
 
 #include "Platform/PlatformCrash.h"
 
+#include <csignal>
+#include <cstdlib>
+#include <exception>
+#include <intrin.h>
+
 #include <Windows.h>
 #include <DbgHelp.h>
 #include <winternl.h>
@@ -882,5 +887,183 @@ namespace NorvesLib::Core::Platform
         ReleaseWriterReference();
         InterlockedExchange(&GDumpUse, DumpIdle);
         return result;
+    }
+
+    namespace
+    {
+        constexpr LONG HandlersAbsent = 0;
+        constexpr LONG HandlersInstalling = 1;
+        constexpr LONG HandlersReady = 2;
+        volatile LONG GHandlerState = HandlersAbsent;
+        volatile LONG GCrashReportingThreadId = 0;
+        // DWORD のスレッド ID と区別できる負の値で、作成中も補助スレッドの重複を防ぐ。
+        constexpr LONG64 CrashHelperStarting = -1;
+        alignas(8) volatile LONG64 GCrashHelperThreadId = 0;
+        CrashHandlerCallbacks GCrashCallbacks{};
+
+        bool TryBeginCrashReport(DWORD threadId) noexcept
+        {
+            const LONG current = static_cast<LONG>(threadId);
+            const LONG owner = InterlockedCompareExchange(&GCrashReportingThreadId, current, 0);
+            if (owner == 0)
+            {
+                return true;
+            }
+            // 報告中のスレッドは補助スレッドの終了を待つため、補助スレッドをここで待たせない。
+            if (owner == current || InterlockedCompareExchange64(&GCrashHelperThreadId, 0, 0) == threadId)
+            {
+                return false;
+            }
+
+            // 別のスレッドが先にプロセスを終了して報告を中断しないよう、最初のスレッドに終了を任せる。
+            for (;;)
+            {
+                Sleep(INFINITE);
+            }
+        }
+
+        LONG WINAPI CrashUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointers) noexcept
+        {
+            const DWORD threadId = GetCurrentThreadId();
+            if (TryBeginCrashReport(threadId) && GCrashCallbacks.OnUnhandledException)
+            {
+                GCrashCallbacks.OnUnhandledException(exceptionPointers, threadId);
+            }
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+
+        [[noreturn]] void HandleCrtCrash(void (*callback)() noexcept) noexcept
+        {
+            if (TryBeginCrashReport(GetCurrentThreadId()) && callback)
+            {
+                callback();
+            }
+            TerminateCrashedProcess(CrashAbortExitCode);
+        }
+
+        void __cdecl HandleTerminate() noexcept
+        {
+            HandleCrtCrash(GCrashCallbacks.OnTerminate);
+        }
+
+        void __cdecl HandleAbortSignal(int) noexcept
+        {
+            HandleCrtCrash(GCrashCallbacks.OnAbortSignal);
+        }
+
+        void __cdecl HandlePureCall() noexcept
+        {
+            HandleCrtCrash(GCrashCallbacks.OnPureCall);
+        }
+
+        void __cdecl HandleInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*,
+                                            unsigned int, uintptr_t) noexcept
+        {
+            HandleCrtCrash(GCrashCallbacks.OnInvalidParameter);
+        }
+
+        struct CrashHelperRequest
+        {
+            void (*m_Function)(void*);
+            void* m_Context;
+        };
+
+        DWORD WINAPI CrashHelperThreadProc(void* parameter) noexcept
+        {
+            const auto& request = *static_cast<const CrashHelperRequest*>(parameter);
+            request.m_Function(request.m_Context);
+            return 0;
+        }
+    } // namespace
+
+    bool IsCrashDebuggerAttached() noexcept
+    {
+        return IsDebuggerPresent() != FALSE;
+    }
+
+    bool InstallCrashProcessHandlers(const CrashHandlerCallbacks& callbacks) noexcept
+    {
+        if (InterlockedCompareExchange(&GHandlerState, HandlersInstalling, HandlersAbsent) != HandlersAbsent)
+        {
+            return false;
+        }
+
+        // 設置直後から別のスレッドが参照できるよう、先に表全体を写し、以降は書き換えない。
+        GCrashCallbacks = callbacks;
+        SetUnhandledExceptionFilter(CrashUnhandledExceptionFilter);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        _set_purecall_handler(HandlePureCall);
+        _set_invalid_parameter_handler(HandleInvalidParameter);
+        InterlockedExchange(&GHandlerState, HandlersReady);
+        return true;
+    }
+
+    void InstallCrashThreadHandlers() noexcept
+    {
+        if (ReadInterlocked(GHandlerState) != HandlersReady)
+        {
+            return;
+        }
+
+        ULONG size = 64 * 1024;
+        SetThreadStackGuarantee(&size);
+        std::set_terminate(HandleTerminate);
+        std::signal(SIGABRT, HandleAbortSignal);
+    }
+
+    CrashFilterState ReinstallCrashUnhandledExceptionFilter() noexcept
+    {
+        if (ReadInterlocked(GHandlerState) != HandlersReady)
+        {
+            return CrashFilterState::NotInstalled;
+        }
+
+        const auto previous = SetUnhandledExceptionFilter(CrashUnhandledExceptionFilter);
+        return previous == CrashUnhandledExceptionFilter ? CrashFilterState::Kept : CrashFilterState::Restored;
+    }
+
+    bool RunOnCrashHelperThread(void (*function)(void* context), void* context) noexcept
+    {
+        if (!function || InterlockedCompareExchange64(&GCrashHelperThreadId, CrashHelperStarting, 0) != 0)
+        {
+            return false;
+        }
+
+        CrashHelperRequest request{function, context};
+        DWORD threadId = 0;
+        const HANDLE thread = CreateThread(nullptr, 0, CrashHelperThreadProc, &request, CREATE_SUSPENDED, &threadId);
+        if (!thread)
+        {
+            InterlockedExchange64(&GCrashHelperThreadId, 0);
+            return false;
+        }
+
+        // 起動直後の例外でも補助スレッドを識別できるよう、実行を再開する前に ID を記録する。
+        InterlockedExchange64(&GCrashHelperThreadId, threadId);
+        if (ResumeThread(thread) == static_cast<DWORD>(-1))
+        {
+            // まだ実行を開始していないスレッドを停止状態のまま残さない。
+            TerminateThread(thread, CrashAbortExitCode);
+            CloseHandle(thread);
+            InterlockedExchange64(&GCrashHelperThreadId, 0);
+            return false;
+        }
+
+        const DWORD result = WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        if (result != WAIT_OBJECT_0)
+        {
+            // 補助スレッドが参照する request と context の寿命を保証できない。
+            TerminateCrashedProcess(CrashAbortExitCode);
+        }
+        InterlockedExchange64(&GCrashHelperThreadId, 0);
+        return true;
+    }
+
+    [[noreturn]] void TerminateCrashedProcess(uint32_t exitCode) noexcept
+    {
+        ::TerminateProcess(GetCurrentProcess(), exitCode);
+        // 終了に失敗して戻った場合も CRT のハンドラに再入しない。
+        __fastfail(FAST_FAIL_FATAL_APP_EXIT);
     }
 } // namespace NorvesLib::Core::Platform

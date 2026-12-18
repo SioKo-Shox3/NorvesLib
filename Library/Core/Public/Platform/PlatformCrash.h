@@ -125,4 +125,63 @@ namespace NorvesLib::Core::Platform
                                       uint32_t crashedThreadId, const char* comment,
                                       uint32_t timeoutMilliseconds) noexcept;
 
+    /**
+     * @brief クラッシュ時にハンドラから呼ぶ受け口。どの関数も例外を投げない。
+     * UEF と CRT のハンドラに最初に入ったスレッドだけが受け口を呼び、補助スレッドを除く他のスレッドはプロセスの終了を待つ。
+     * 同じスレッドでの再入時や報告中の補助スレッドの異常時は、受け口を呼ばず各ハンドラの終了処理に直ちに進む。
+     */
+    struct CrashHandlerCallbacks
+    {
+        /** 未処理の SEH 例外。戻ると未処理例外フィルタ（UEF）は EXCEPTION_EXECUTE_HANDLER を返し、プロセスは例外コードで終了する。 */
+        void (*OnUnhandledException)(const void* platformExceptionPointers, uint32_t threadId) noexcept;
+        /** std::terminate から呼ぶ。戻ると TerminateCrashedProcess(CrashAbortExitCode) で終了する。 */
+        void (*OnTerminate)() noexcept;
+        /** abort() の SIGABRT で呼ぶ。戻ると TerminateCrashedProcess(CrashAbortExitCode) で終了する。 */
+        void (*OnAbortSignal)() noexcept;
+        /** 純粋仮想関数の呼び出しで使う。戻ると TerminateCrashedProcess(CrashAbortExitCode) で終了する。 */
+        void (*OnPureCall)() noexcept;
+        /** CRT が不正な引数を検出したときに呼ぶ。戻ると TerminateCrashedProcess(CrashAbortExitCode) で終了する。 */
+        void (*OnInvalidParameter)() noexcept;
+    };
+
+    /** @brief abort() と同じ終了コード */
+    inline constexpr uint32_t CrashAbortExitCode = 3;
+
+    enum class CrashFilterState : uint8_t
+    {
+        NotInstalled, ///< プロセスのハンドラの設置が済んでいないため、何もしなかった
+        Kept,         ///< 直前の UEF は自分のものだった
+        Restored      ///< 別の UEF に置き換えられていたため、自分のものに戻した
+    };
+
+    /** @brief IsDebuggerPresent でデバッガの接続を調べる */
+    bool IsCrashDebuggerAttached() noexcept;
+
+    /**
+     * @brief プロセス全体の未処理例外、純粋仮想関数の呼び出し、CRT の不正な引数を扱うハンドラを設置する。
+     * 受け口の表を静的領域に写し、abort() のメッセージ表示と障害報告を無効にする。
+     * 2 回目以降は何もせず false を返す。
+     */
+    bool InstallCrashProcessHandlers(const CrashHandlerCallbacks& callbacks) noexcept;
+
+    /**
+     * @brief 呼び出し元のスレッドで例外処理用に 64 KiB のスタックを確保し、terminate と SIGABRT を設定する。
+     * MSVC の terminate ハンドラはスレッドごとに設定するため、各スレッドの開始時に呼ぶ。
+     * InstallCrashProcessHandlers による設置が済んでいなければ何もしない。
+     */
+    void InstallCrashThreadHandlers() noexcept;
+
+    /** @brief ドライバなどが差し替えることのある UEF を設定し直し、直前も自分のものだったかを返す */
+    CrashFilterState ReinstallCrashUnhandledExceptionFilter() noexcept;
+
+    /**
+     * @brief クラッシュしたスレッドとは別のスレッドで窓を出すため、function(context) を新しいスレッドで実行し、終了を待つ。
+     * 補助スレッドが使用中の場合や作成・起動に失敗した場合は function を呼ばずに false を返す。
+     * 報告中に補助スレッドがクラッシュした場合や終了待ちに失敗した場合は、報告をやり直さずプロセスを終了する。
+     */
+    bool RunOnCrashHelperThread(void (*function)(void* context), void* context) noexcept;
+
+    /** @brief TerminateProcess で現在のプロセスを終了する */
+    [[noreturn]] void TerminateCrashedProcess(uint32_t exitCode) noexcept;
+
 } // namespace NorvesLib::Core::Platform
