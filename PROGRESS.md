@@ -18474,3 +18474,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 フレームの上限の待ちの部品と OS の待ちの関数を足す: 着地(直し 0 回)
 - U2 設定の画面の表示の行の値を持つモデルを Game に足す: 着地(直し 0 回)
 - U3 ApplicationProcessor に上限の待ち・背面の間引き・最小化の待ち・時計の合わせ直しをつなぐ: 着地(直し 0 回)
+- U4 設定の画面の表示の行を有効にする: 着地(直し 0 回)
