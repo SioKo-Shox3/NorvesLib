@@ -18394,3 +18394,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 前回の異常終了の印(Reports/.session)の読み書きを作る: 着地(直し 0 回)
 - U7 Vulkan の GPU の情報と候補を報告へ公開し、デバイスの作成の後に UEF を設定し直す: 着地(直し 0 回)
 - U13 dbghelp のライブラリの名前を小文字にそろえる: 着地(直し 0 回)
+- U6 Diagnostics のハンドラの設置と、描画の致命・起動の失敗・窓の入口を作る: 着地(直し 0 回)

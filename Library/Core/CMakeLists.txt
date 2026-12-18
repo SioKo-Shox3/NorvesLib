@@ -234,6 +234,7 @@ set(PRIVATE_SOURCES
     Private/Diagnostics/CrashBreadcrumbs.cpp
     Private/Diagnostics/CrashReporter.cpp
     Private/Diagnostics/CrashSession.cpp
+    Private/Diagnostics/CrashHandlers.cpp
     Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
     Private/Debug/DebugVisDraw.cpp
@@ -763,6 +764,7 @@ set(PUBLIC_HEADERS
     Public/Diagnostics/CrashBreadcrumbs.h
     Public/Diagnostics/CrashReporter.h
     Public/Diagnostics/CrashSession.h
+    Public/Diagnostics/CrashHandlers.h
     Public/Debug/DebugConfig.h
     Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
