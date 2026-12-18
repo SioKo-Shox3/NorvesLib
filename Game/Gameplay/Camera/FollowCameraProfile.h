@@ -4,6 +4,9 @@
 #include "Math/Vector3.h"
 namespace Game::Gameplay
 {
+    // 遊びのカメラの視野角の上限（度）。プロファイルの読み込みと利用者の倍率の両方で使う。
+    inline constexpr float kFollowCameraMaximumFov = 150.0f;
+
     struct FollowCameraProfile
     {
         NorvesLib::Math::Vector3 PositionHalfLives{.08f, .18f, .08f};
@@ -34,7 +37,7 @@ namespace Game::Gameplay
 
     // 非有限の倍率は 1 に戻し、有限の倍率はそれぞれの範囲に収める。
     FollowCameraAccessibility SanitizeFollowCameraAccessibility(const FollowCameraAccessibility& value);
-    // 倍率を範囲に収め、基準の視野角・揺れ・速度の演出だけに掛けた写しを返す。
+    // 倍率を範囲に収め、基準の視野角・揺れ・速度の演出だけに掛けた写しを返す。基準の視野角は上限に収める。
     FollowCameraProfile ApplyFollowCameraAccessibility(const FollowCameraProfile& profile,
                                                        const FollowCameraAccessibility& value);
 

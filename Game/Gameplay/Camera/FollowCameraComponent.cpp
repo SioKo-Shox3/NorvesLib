@@ -12,6 +12,8 @@
 #include "Physics/CharacterBodyComponent.h"
 #include "Physics/ColliderComponent.h"
 #include "Physics/RigidBodyComponent.h"
+#include "Settings/AccessibilityController.h"
+#include "Settings/AccessibilitySettings.h"
 #include <algorithm>
 #include <cmath>
 namespace Game::Gameplay
@@ -28,6 +30,9 @@ namespace Game::Gameplay
         SetTickGroupMask(TickGroupBit(ETickGroup::Input) | TickGroupBit(ETickGroup::Camera));
         SetTickPriority(-100);
         (void)m_ProfileReload.SetPath("Gameplay/FollowCameraProfile.json");
+        // 起動の後に作ったカメラも今の利用者の倍率で始める。
+        m_Accessibility = SanitizeFollowCameraAccessibility(
+            Game::Settings::ToFollowCameraAccessibility(Game::Settings::GetAppliedAccessibilitySettings()));
     }
     void FollowCameraComponent::Finalize()
     {
@@ -367,7 +372,10 @@ namespace Game::Gameplay
         if (camera)
         {
             float fov = camera->GetFieldOfView();
-            const float wanted = adjusted.BaseFov + m_Profile.FovGain * speed * speed * adjusted.SpeedEffectsStrength;
+            // 速度の加算を含めた目標の視野角を上限に収める。
+            const float wanted = std::min(
+                adjusted.BaseFov + m_Profile.FovGain * speed * speed * adjusted.SpeedEffectsStrength,
+                kFollowCameraMaximumFov);
             if (Math::TryCriticalDamp(fov, m_FovVelocity, wanted, m_Profile.FovHalfLife, dt) &&
                 fov != camera->GetFieldOfView())
                 camera->SetFieldOfView(fov);

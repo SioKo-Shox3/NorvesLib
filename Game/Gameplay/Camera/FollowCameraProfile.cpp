@@ -21,7 +21,7 @@ namespace Game::Gameplay
     {
         const auto scales = SanitizeFollowCameraAccessibility(value);
         auto adjusted = profile;
-        adjusted.BaseFov *= scales.FovScale;
+        adjusted.BaseFov = std::min(adjusted.BaseFov * scales.FovScale, kFollowCameraMaximumFov);
         adjusted.ShakeStrength *= scales.ShakeScale;
         adjusted.SpeedEffectsStrength *= scales.SpeedEffectsScale;
         return adjusted;
@@ -95,7 +95,7 @@ namespace Game::Gameplay
             }
         }
         next.PositionHalfLives.z = next.PositionHalfLives.x;
-        if (next.FadeEnd <= next.FadeStart || next.BaseFov + next.FovGain > 150)
+        if (next.FadeEnd <= next.FadeStart || next.BaseFov + next.FovGain > kFollowCameraMaximumFov)
             return false;
         out = next;
         return true;
