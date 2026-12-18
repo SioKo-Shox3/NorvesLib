@@ -31,7 +31,12 @@ namespace Game::UI::Map
     class MiniMapWidget
     {
     public:
-        // HUD に地図を描いたら true。不透明度が 0、地図またはテクスチャが無効なら描かない。
+        // 小地図に使う不透明度を返す。HUD の方針にチャンネルの登録がなければ 0（既定は無効）。
+        // 登録があれば、チャンネルと HUD 全体の不透明度の積を返す。
+        static float GetVisibleAlpha(const NorvesLib::Core::UI::UiHudChannels& channels, const MiniMapSettings& settings);
+
+        // HUD に地図を描いたら true。HUD の方針にチャンネルの登録がない場合、不透明度が 0 の場合、
+        // 地図またはテクスチャが無効な場合は描かない。
         // player が nullptr なら地図の中心を映し、矢印は描かない。
         bool Draw(const NorvesLib::Core::UI::UiWidgetContext& widgets, const NorvesLib::Core::UI::UiHudChannels& channels,
                   const MapProjection& projection, const MapBoardTexture& texture, const MapPlayerPose* player,

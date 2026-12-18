@@ -283,7 +283,7 @@ namespace Game::UI::Map
         const bool enemyRefreshDue = IsDue(m_EnemyElapsed, dt, m_Settings.EnemyRefreshIntervalSeconds);
         MapPlayerPose pose;
         bool hasPlayer = false;
-        if (open || reveal || channels.GetAlpha(m_Settings.MiniMap.Channel) > 0.0f)
+        if (open || reveal || MiniMapWidget::GetVisibleAlpha(channels, m_Settings.MiniMap) > 0.0f)
         {
             hasPlayer = FindMapPlayerPose(m_Engine->GetWorld(), pose);
             if (hasPlayer)

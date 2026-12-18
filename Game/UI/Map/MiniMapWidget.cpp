@@ -68,11 +68,18 @@ namespace Game::UI::Map
         }
     }
 
+    float MiniMapWidget::GetVisibleAlpha(const Ui::UiHudChannels& channels, const MiniMapSettings& settings)
+    {
+        // 未登録のチャンネルには GetAlpha が HUD 全体の不透明度を返すので、先に登録を確かめる。
+        if (channels.FindPolicy(settings.Channel) == nullptr) return 0.0f;
+        return channels.GetAlpha(settings.Channel);
+    }
+
     bool MiniMapWidget::Draw(const Ui::UiWidgetContext& widgets, const Ui::UiHudChannels& channels,
                              const MapProjection& projection, const MapBoardTexture& texture, const MapPlayerPose* player,
                              const MiniMapSettings& settings)
     {
-        const float alpha = channels.GetAlpha(settings.Channel);
+        const float alpha = GetVisibleAlpha(channels, settings);
         if (alpha <= 0.0f || !projection.IsValid() || !texture.Texture.IsValid()) return false;
 
         const auto rect = ResolveMiniMapRect(widgets.Scale, channels, settings);
