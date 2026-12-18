@@ -11468,3 +11468,13 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Release --target Game -- /m:1`
 - paths: Library/Core/Private/Diagnostics/CrashBreadcrumbs.cpp, Library/Core/Public/Diagnostics/CrashBreadcrumbs.h
 - from: G19-GR112-CRASH-WRITER
+
+## G15-GR71-TRAVEL-WIRE-P1: 地図の発見済みの格子とマーカーの印を、進行データの保存と読み込みの流れにつなぐ
+- status: todo
+- after: G15-GR70-MAP-SCREEN
+- effort: high
+- done-when: (1) `GameApplicationHandler::ProvideSaveSnapshot` で、地図の格子が初期化済みなら `Game::UI::Map::WriteMapProgress(m_MapRuntime.GetGrid(), m_MapRuntime.GetMarkers(), snapshot)` を呼び、`Progress.MapMask` を書く。格子が未初期化のとき（ランチャーや地図の無いシーン）は、`m_ProgressSaveData` の MapMask を消さずにそのまま保存する。書き込みに失敗したら警告を出し、ほかの保存はそのまま続ける。(2) `ApplyProgressSaveData` は、セーブの読み込み（`ConsumeSavePayload`）と新規開始（`ResetProgressForNewGame`）の両方から呼ばれる。ここで格子が初期化済みなら、`ReadMapProgress` で格子とマーカーの印を戻す。未初期化なら、`MapRuntime` がシーンに入り、格子を初期化してマーカーを集め終えた時点で、手元の `m_ProgressSaveData` から同じように戻す。新規開始では MapMask が空なので、発見済みの格子と印をすべて消す。読めなかったときは警告を出し、撃破状態などほかの進行の読み込みは止めない（`ApplyProgressSaveData` の戻り値を偽にしない）。(3) シーンを出て `MapRuntime` を外す（`Detach`）前に、今の格子と印を `m_ProgressSaveData` へ書き戻す。これで、ランチャーへ戻ってから保存しても、前の保存より後の発見が消えない。(4) Debug の `Game` のビルドが通る（試験は作らない・回さない）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameApplicationHandler.cpp, Game/GameApplicationHandler.h, Game/UI/Map/MapRuntime.h, Game/UI/Map/MapRuntime.cpp, Game/UI/Map/MapProgressSave.h, Game/UI/Map/MapProgressSave.cpp, TASKS.md, PROGRESS.md
+- from: G15-GR71-TRAVEL-WIRE
+- notes: 保存は計画の文書で求められている。`Docs/Plans/GameFeatureRequirements.md` の 7516 行（GR70 の要件「発見済み領域マスク（訪問で解放、保存対象）」）と 7574 行（設計 8「保存: DiscoveredGrid と、マーカーの発見済みフラグを GR76 の保存へ」）がそれに当たる。一方、作業の一覧ではどのタスクもこれを受け持っていない。G15-GR70-MAP-CORE は JSON との相互変換（`Game/UI/Map/MapProgressSave.cpp`）だけを作った。G15-GR70-MAP-SCREEN は発見（Reveal）を作るが、保存へのつなぎは done-when に無い。G15-GR71-TRAVEL-WIRE の done-when にも無い。統合ブランチでは `WriteMapProgress` と `ReadMapProgress` をどこからも呼んでいない。止まっている `task/G15-GR70-MAP-SCREEN` のブランチでも呼んでいない（そのブランチでは `MapRuntime` が `m_Grid` と `m_Markers` を持ち、`GameApplicationHandler` の `m_MapRuntime` として置かれる）。格子と印を持つ `MapRuntime` は G15-GR70-MAP-SCREEN が作るので、after にした。真似る形は `Game/Save/VegetationSaveBridge`（`CaptureDryness` と `ApplyDryness`）と、`GameApplicationHandler.cpp` の `ProvideSaveSnapshot` / `ApplyProgressSaveData` にある書き方。`ReadMapProgress` は、MapMask が空なら全部を未発見に戻す。格子の大きさや版が合わないときは失敗を返し、今の格子を変えない。
