@@ -18594,3 +18594,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
 - U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
+- U3 タイルの目録を読み、段と見えるタイルを選ぶ: 着地(直し 0 回)
