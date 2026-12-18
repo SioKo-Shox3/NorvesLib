@@ -18500,3 +18500,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U11 アクセシビリティの適用で今の値を持ち、保存の変更は変わった項目だけを当てる: 着地(直し 0 回)
 - U12 追従カメラの視野角を 150 度に収め、作った時に今の倍率を受け取る: 着地(直し 0 回)
 - U13 設定の画面は今当てている値を出し、変えた項目だけを保存する: 着地(直し 0 回)
+
+### G15-GR120-POST-MULTIPLIERS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - 動きぼけの倍率を、シャッター角の方式では角度に掛けてから上限（MotionBlurMaxStretch）を効かせるようにした。明示のシャッター時間の方式では従来の割合に掛ける。既定の 1.0 では値は前と同じ。
+  - アクセシビリティの適用（`Game/Settings/AccessibilityController`）が、今当てている値と最後に読んだ保存の値を持つようにした。設定の変更の通知では、保存の値が変わった項目だけを当てる（音量などの変更では何もしない。UI の倍率は保存の uiScale が変わったときだけ当てる）。`--accessibility` のときも通知を受け、利用者が変えた項目だけを反映する。
+  - 追従カメラは作った時に今の倍率を受け取る（`FollowCameraComponent::Initialize`）。倍率を掛けた基準の視野角と、速度の加算を含めた目標の視野角を、プロファイルと同じ上限 150 度に収めた。
+  - 設定の画面は今当てている値（`--accessibility` のファイルの値を含む）を出し、操作した項目だけを当てて保存する。UI の倍率はスライダーを動かしたときだけ保存する。
+  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-2-game-build.txt`）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings --ui-scale=1.5` で音量だけを変えて戻り、settings.json の `"accessibility"` の `uiScale` が変わらないこと。`--accessibility=Assets/Config/accessibility_strong.example.json` で設定の画面に強い設定の値が出て、光のにじみを動かすとその起動で効くこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 今当てている値は `AccessibilityController.cpp` の無名名前空間に持ち、関数（`GetAppliedAccessibilitySettings`・`CommitAccessibilitySettings`）でだけ触る（`GameApplicationHandler.cpp` の `s_AccessibilityOverridePath` と同じ形）。設定の画面と追従カメラはこの関数を使う。
+  - 反復 1 の Notes の既知の限界 2 件（後から作る追従カメラに倍率が当たらない・`--accessibility` のとき設定の変更が効かない）と要起票（追従カメラが作った時点で倍率を受け取る口）は、この反復で直した。

@@ -9178,7 +9178,7 @@
 - notes: 受け入れ確認はロードマップ 2917 行と要件 `#### GR71` の受け入れ確認（スモーク・受入れ記録）。暗転の長さの目安（G12 の 2 秒以内。G12-GR40-SNAP-PREFETCH の notes）は記録で、合否にしない。性能の門ではないので `gpu: exclusive` は付けない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR120-POST-MULTIPLIERS: 利用者のアクセシビリティの設定（動きぼけ・グレイン・ブルーム・ビネット・閃光の抑え・コントラスト・FOV・揺れ・速度の演出・UI の倍率）を、作品の値に掛ける乗数として描画とカメラへ渡す
-- status: doing
+- status: done
 - after: G8-GR76-SETTINGS, G15-GR68-GAME-SCREENS, G14-GR61-PROFILE-DATA, G14-GR61-GRADE-PASS, G14-GR61-LAYERS, G14-GR62-CUT-SERIAL, G14-GR62-LENS-SHUTTER, G14-GR62-DOF-WIDE, G14-GR62-DIRECTOR
 - gr: GR120
 - needs-gr: GR06
