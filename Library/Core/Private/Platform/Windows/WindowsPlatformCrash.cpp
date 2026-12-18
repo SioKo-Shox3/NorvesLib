@@ -335,6 +335,61 @@ namespace NorvesLib::Core::Platform
         return false;
     }
 
+    bool RemoveCrashDirectory(const wchar_t* path) noexcept
+    {
+        return path && *path && RemoveDirectoryW(path) != FALSE;
+    }
+
+    bool CanReplaceCrashFile(const wchar_t* path) noexcept
+    {
+        if (!path || !*path)
+        {
+            return false;
+        }
+        const HANDLE file = CreateFileW(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return GetLastError() == ERROR_FILE_NOT_FOUND;
+        }
+        CloseHandle(file);
+        return true;
+    }
+
+    bool AreCrashPathsEquivalent(const wchar_t* first, const wchar_t* second) noexcept
+    {
+        if (!first || !*first || !second || !*second)
+        {
+            return false;
+        }
+
+        if (CompareStringOrdinal(first, -1, second, -1, FALSE) == CSTR_EQUAL)
+        {
+            return true;
+        }
+
+        // リンクや短い名前でも同じ実体を見分ける。属性を取得できなければ大文字と小文字を区別せずに比べる。
+        const auto readId = [](const wchar_t* path, BY_HANDLE_FILE_INFORMATION& info)
+        {
+            const HANDLE file = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (file == INVALID_HANDLE_VALUE)
+            {
+                return false;
+            }
+            const bool bRead = GetFileInformationByHandle(file, &info) != FALSE;
+            CloseHandle(file);
+            return bRead;
+        };
+        BY_HANDLE_FILE_INFORMATION a{}, b{};
+        if (readId(first, a) && readId(second, b))
+        {
+            return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+                   a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+        }
+        return CompareStringOrdinal(first, -1, second, -1, TRUE) == CSTR_EQUAL;
+    }
+
     bool CreateCrashDirectoryTree(const wchar_t* path) noexcept
     {
         if (!path || !*path)

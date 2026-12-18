@@ -65,6 +65,15 @@ namespace NorvesLib::Core::Platform
     /** @brief 1 段だけ作る。作成できたら true、既にあれば bAlreadyExists に true を入れて false */
     bool CreateCrashDirectory(const wchar_t* path, bool& bAlreadyExists) noexcept;
 
+    /** @brief 空のフォルダを削除できたら true を返す */
+    bool RemoveCrashDirectory(const wchar_t* path) noexcept;
+
+    /** @brief ファイルがないか、内容を変えずに書き込みと削除の権限で開けたら true を返す */
+    bool CanReplaceCrashFile(const wchar_t* path) noexcept;
+
+    /** @brief 起動時にログや保存先の絶対パスが同じファイルまたはフォルダを指すか調べる */
+    bool AreCrashPathsEquivalent(const wchar_t* first, const wchar_t* second) noexcept;
+
     /** @brief 書き込み用にファイルを新規作成または上書きする。Windows では CREATE_ALWAYS を使う */
     CrashFileHandle OpenCrashFileForWrite(const wchar_t* path) noexcept;
 

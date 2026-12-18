@@ -88,13 +88,20 @@ namespace NorvesLib::Core::Diagnostics
      * @brief 報告の保存先のルートを設定し、指定の有無にかかわらず InitializeCrashReporter を呼ぶ
      *
      * 報告は `<root>/Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` に書く。
-     * 起動時に Reports で一時ファイルの作成を試す。作れない場合や nullptr または空文字を渡した場合は
-     * 未設定に戻し、SetCrashFallbackFolderName で決めた退避先を使う。
+     * 起動時に Reports で一時ファイルと子フォルダの作成を試し、既存の .session を置き換えられるかも確かめる。
+     * どれかに失敗した場合や nullptr または空文字を渡した場合は未設定に戻し、
+     * SetCrashFallbackFolderName で決めた退避先を使う。
      *
      * @return 保存先を設定でき、InitializeCrashReporter が true を返した場合は true。
      * 保存先が長すぎる場合は、保存先を変えずに false を返す。
      */
     bool ConfigureStorage(const wchar_t* rootDirectory) noexcept;
+
+    /** @brief ダンプ用スレッドを再初期化せず、以後の保存先を一時フォルダに切り替える。 */
+    void UseCrashFallbackStorage() noexcept;
+
+    /** @brief 一時フォルダに切り替わっても、前回の記録を読めるように設定時の Reports の場所を返す。未指定なら空。 */
+    void GetRequestedCrashReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept;
 
     /**
      * @brief 保存先が決まる前や書き込めないときの退避先 %TEMP%/NorvesLib/<名前>/ の名前を設定する。

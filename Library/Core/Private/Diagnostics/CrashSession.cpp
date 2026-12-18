@@ -71,10 +71,8 @@ namespace NorvesLib::Core::Diagnostics
             return PreviousSessionState::None;
         }
 
-        // log の値が空や不正でも、項目自体があれば true を返す。
-        bool ParseSession(StringView text)
+        void ParseSession(StringView text, PreviousSessionInfo& info)
         {
-            bool bHasLogField = false;
             while (!text.empty())
             {
                 const size_t end = text.find('\n');
@@ -93,41 +91,59 @@ namespace NorvesLib::Core::Diagnostics
                 const StringView value = line.substr(separator + 1);
                 if (key == StringView("state"))
                 {
-                    g_previous.State = ParseState(value);
+                    info.State = ParseState(value);
                 }
                 else if (key == StringView("build"))
                 {
-                    CopyField(g_previous.BuildId, value);
+                    CopyField(info.BuildId, value);
                 }
                 else if (key == StringView("pid"))
                 {
                     uint32_t pid = 0;
                     const auto parsed = std::from_chars(value.begin(), value.end(), pid);
-                    g_previous.ProcessId = parsed.ec == std::errc{} && parsed.ptr == value.end() ? pid : 0;
+                    info.ProcessId = parsed.ec == std::errc{} && parsed.ptr == value.end() ? pid : 0;
                 }
                 else if (key == StringView("log"))
                 {
-                    bHasLogField = true;
-                    CopyField(g_previous.LogPath, value);
-                    if (!Platform::IsAbsolutePath(g_previous.LogPath))
+                    info.bHasLogField = true;
+                    CopyField(info.LogPath, value);
+                    if (!Platform::IsAbsolutePath(info.LogPath))
                     {
-                        g_previous.LogPath[0] = '\0';
+                        info.LogPath[0] = '\0';
                     }
                 }
                 else if (key == StringView("report"))
                 {
-                    CopyField(g_previous.ReportDirectory, value);
+                    CopyField(info.ReportDirectory, value);
                 }
             }
-            if (g_previous.State != PreviousSessionState::Reported)
+            if (info.State != PreviousSessionState::Reported)
             {
-                g_previous.ReportDirectory[0] = '\0';
+                info.ReportDirectory[0] = '\0';
             }
-            if (g_previous.State != PreviousSessionState::Running)
+            if (info.State != PreviousSessionState::Running)
             {
-                g_previous.LogPath[0] = '\0';
+                info.LogPath[0] = '\0';
             }
-            return bHasLogField;
+        }
+
+        struct UnknownExit
+        {
+            String SessionPath;
+            VariableArray<uint8_t> Session;
+            VariableArray<uint8_t> Log;
+            String LogName;
+        };
+
+        Platform::FileErrorKind ReadPreviousSession(const String& reports, UnknownExit& previous)
+        {
+            previous.SessionPath = Platform::JoinPath(reports, ".session");
+            const auto read = Platform::ReadFileBytes(previous.SessionPath, previous.Session, MaxSessionBytes);
+            if (read.bSuccess && !previous.Session.empty())
+            {
+                ParseSession({reinterpret_cast<const char*>(previous.Session.data()), previous.Session.size()}, g_previous);
+            }
+            return read.Kind;
         }
 
         bool CreateUnknownExitDirectory(const String& reports, String& directory)
@@ -154,7 +170,6 @@ namespace NorvesLib::Core::Diagnostics
                 bool bAlreadyExists = false;
                 if (Platform::CreateCrashDirectory(native.c_str(), bAlreadyExists))
                 {
-                    CopyField(g_previous.UnknownExitDirectory, directory);
                     return true;
                 }
                 if (!bAlreadyExists)
@@ -165,44 +180,97 @@ namespace NorvesLib::Core::Diagnostics
             return false;
         }
 
-        void SaveUnknownExit(const String& reports, VariableArray<uint8_t>& session, const char* logPath)
+        // 退避先が変わっても同じ内容を使い、上限超過の印も一度だけ書く。
+        void ReadPreviousLog(UnknownExit& exit, const char* currentLogPath)
         {
-            String directory;
-            if (!CreateUnknownExitDirectory(reports, directory))
+            const char* logPath = g_previous.bHasLogField ? g_previous.LogPath : currentLogPath;
+            if (!currentLogPath || !logPath || !*logPath)
             {
                 return;
             }
 
-            VariableArray<uint8_t> log;
-            bool bReadLog = false;
-            if (logPath && *logPath)
-            {
-                const auto read = Platform::ReadFileBytes(logPath, log, MaxLogBytes);
-                bReadLog = read.bSuccess;
-                if (read.Kind == Platform::FileErrorKind::TooLarge)
-                {
-                    constexpr char skipped[] = "log_copy=skipped_too_large\n";
-                    if (session.back() != '\n')
-                    {
-                        session.push_back('\n');
-                    }
-                    session.insert(session.end(), skipped, skipped + sizeof(skipped) - 1);
-                }
-            }
-
-            Platform::WriteFileAtomic(Platform::JoinPath(directory, "session.txt"), session, false);
-            if (bReadLog)
+            const auto read = Platform::ReadFileBytes(logPath, exit.Log, MaxLogBytes);
+            if (read.bSuccess)
             {
                 const StringView path(logPath);
                 const size_t separator = path.find_last_of("\\/:");
-                const String name = path.substr(separator == StringView::npos ? 0 : separator + 1);
-                const String target = Platform::JoinPath(directory, name);
-                // 大文字と小文字の違いを含め、session.txt と同名のログで前回の記録を上書きしない。
-                if (!Platform::PathExists(target))
+                exit.LogName = path.substr(separator == StringView::npos ? 0 : separator + 1);
+            }
+            else if (read.Kind == Platform::FileErrorKind::TooLarge)
+            {
+                g_previous.bLogTooLarge = true;
+                constexpr char skipped[] = "log_copy=skipped_too_large\n";
+                if (exit.Session.back() != '\n')
                 {
-                    g_previous.bCopiedLog = Platform::WriteFileAtomic(target, log, false).bSuccess;
+                    exit.Session.push_back('\n');
+                }
+                exit.Session.insert(exit.Session.end(), skipped, skipped + sizeof(skipped) - 1);
+            }
+        }
+
+        bool SaveUnknownExit(const String& reports, const UnknownExit& exit)
+        {
+            String directory;
+            if (!CreateUnknownExitDirectory(reports, directory) ||
+                !Platform::WriteFileAtomic(Platform::JoinPath(directory, "session.txt"), exit.Session, false).bSuccess)
+            {
+                return false;
+            }
+            if (!exit.LogName.empty())
+            {
+                const String target = Platform::JoinPath(directory, exit.LogName);
+                // 大文字と小文字の違いを含め、session.txt と同名のログで前回の記録を上書きしない。
+                if (Platform::PathExists(target) || !Platform::WriteFileAtomic(target, exit.Log, false).bSuccess)
+                {
+                    return false;
+                }
+                g_previous.bCopiedLog = true;
+            }
+            CopyField(g_previous.UnknownExitDirectory, directory);
+            return true;
+        }
+
+        bool RecordSession(const String& reports, const UnknownExit& exit, Container::Span<const uint8_t> running)
+        {
+            if (!Platform::CreateDirectories(reports).bSuccess)
+            {
+                return false;
+            }
+            // .session の置換だけに失敗した場合、退避済みのファイルは作り直さない。
+            if (g_previous.State == PreviousSessionState::Running && !g_previous.UnknownExitDirectory[0] &&
+                !SaveUnknownExit(reports, exit))
+            {
+                return false;
+            }
+
+            const String path = Platform::JoinPath(reports, ".session");
+            Container::WideString native;
+            if (Platform::ToNativePath(path, native) || native.size() >= sizeof(g_sessionPath) / sizeof(wchar_t) ||
+                !Platform::WriteFileAtomic(path, running, false).bSuccess)
+            {
+                return false;
+            }
+            std::memcpy(g_sessionPath, native.c_str(), (native.size() + 1) * sizeof(wchar_t));
+            g_phase.Store(SessionPhase::Running);
+
+            // 退避と今回の記録が両方済んでから、別の場所に残った前回の running だけを消す。
+            if (g_previous.State == PreviousSessionState::Running && exit.SessionPath != path)
+            {
+                try
+                {
+                    Container::WideString source;
+                    if (!Platform::ToNativePath(exit.SessionPath, source) &&
+                        !Platform::AreCrashPathsEquivalent(source.c_str(), g_sessionPath))
+                    {
+                        Platform::DeleteFileIfExists(exit.SessionPath);
+                    }
+                }
+                catch (...)
+                {
+                    // 古い印を消せなくても、今回の記録は有効なままにする。
                 }
             }
+            return true;
         }
 
         void WriteFinalState(const char* text, uint32_t bytes) noexcept
@@ -242,19 +310,33 @@ namespace NorvesLib::Core::Diagnostics
 
         try
         {
+            UnknownExit previous;
             String reports;
-            if (!reportsDirectory || !*reportsDirectory || !Platform::WideToUtf8(reportsDirectory, reports) ||
-                !Platform::CreateDirectories(reports).bSuccess)
+            if (reportsDirectory && !Platform::WideToUtf8(reportsDirectory, reports))
             {
                 return false;
             }
-            const String path = Platform::JoinPath(reports, ".session");
-            Container::WideString native;
-            if (Platform::ToNativePath(path, native) || native.size() >= sizeof(g_sessionPath) / sizeof(wchar_t))
+            // 保存先を取得できなかったときはログの保護用に元の印だけを調べる。
+            // 保存先があれば、空のファイルや読み取り失敗を「ファイルなし」と扱わない。
+            if (reports.empty() || ReadPreviousSession(reports, previous) == Platform::FileErrorKind::NotFound)
+            {
+                wchar_t requested[CrashPathChars];
+                GetRequestedCrashReportsDirectory(requested);
+                String original;
+                if (*requested && !Platform::AreCrashPathsEquivalent(requested, reportsDirectory) &&
+                    Platform::WideToUtf8(requested, original))
+                {
+                    ReadPreviousSession(original, previous);
+                }
+            }
+            if (g_previous.State == PreviousSessionState::Running)
+            {
+                ReadPreviousLog(previous, currentLogPathUtf8);
+            }
+            if (reports.empty())
             {
                 return false;
             }
-            std::memcpy(g_sessionPath, native.c_str(), (native.size() + 1) * sizeof(wchar_t));
 
             Platform::CrashSystemInfo system{};
             Platform::GetCrashSystemInfo(system);
@@ -276,38 +358,36 @@ namespace NorvesLib::Core::Diagnostics
             g_cleanBytes = static_cast<uint32_t>(clean.size());
             g_reportPrefixBytes = static_cast<uint32_t>(reported.size());
 
-            VariableArray<uint8_t> session;
-            if (Platform::ReadFileBytes(path, session, MaxSessionBytes).bSuccess && !session.empty())
-            {
-                const bool bHasLogField = ParseSession({reinterpret_cast<const char*>(session.data()), session.size()});
-                if (g_previous.State == PreviousSessionState::Running)
-                {
-                    const char* logPath = currentLogPathUtf8 && bHasLogField ? g_previous.LogPath : currentLogPathUtf8;
-                    SaveUnknownExit(reports, session, logPath);
-                }
-            }
-
-            String running = String(Schema) + "state=running\n" + buildAndPid;
+            String running = String(Schema) + "state=running\n" + buildAndPid + "log=";
             const StringView logPath(currentLogPathUtf8 ? currentLogPathUtf8 : "");
             if (!logPath.empty() && logPath.size() < sizeof(g_previous.LogPath) &&
                 logPath.find_first_of("\r\n") == StringView::npos)
             {
-                running += "log=";
                 running += currentLogPathUtf8;
-                running += '\n';
             }
+            running += '\n';
             const Container::Span<const uint8_t> bytes{reinterpret_cast<const uint8_t*>(running.data()), running.size()};
-            if (!Platform::WriteFileAtomic(path, bytes, false).bSuccess)
+            if (RecordSession(reports, previous, bytes))
             {
-                return false;
+                return true;
             }
-            g_phase.Store(SessionPhase::Running);
-            return true;
+
+            UseCrashFallbackStorage();
+            wchar_t fallback[CrashPathChars];
+            return GetCrashReportsDirectory(fallback, CrashPathChars) != 0 &&
+                   !Platform::AreCrashPathsEquivalent(reportsDirectory, fallback) &&
+                   Platform::WideToUtf8(fallback, reports) && RecordSession(reports, previous, bytes);
         }
         catch (...)
         {
             return false;
         }
+    }
+
+    bool IsCrashSessionRecorded() noexcept
+    {
+        const auto phase = g_phase.Load();
+        return phase != SessionPhase::NotStarted && phase != SessionPhase::Starting;
     }
 
     const PreviousSessionInfo& GetPreviousCrashSession() noexcept

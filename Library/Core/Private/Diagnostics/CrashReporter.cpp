@@ -50,6 +50,7 @@ namespace NorvesLib::Core::Diagnostics
         };
 
         constinit wchar_t g_storageRoot[CrashPathChars]{};
+        constinit wchar_t g_requestedReports[CrashPathChars]{};
         constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
         constinit wchar_t g_fallbackFolderName[MaxFallbackFolderChars + 1]{};
         constinit Thread::Atomic<uint32_t> g_fallbackFolderAccess{0};
@@ -193,8 +194,8 @@ namespace NorvesLib::Core::Diagnostics
             return path.Valid && Platform::CreateCrashDirectoryTree(path.Data);
         }
 
-        // 起動時だけ、設定を公開する前に Reports 直下でファイルを新規作成できるか確かめる。
-        bool CanCreateReportFile(const wchar_t* root, uint32_t length) noexcept
+        // 起動時に Reports 直下でファイルと子フォルダを作れるか、既存の .session を置き換えられるか確かめる。
+        bool CanCreateReportEntries(const wchar_t* root, uint32_t length) noexcept
         {
             wchar_t buffer[CrashPathChars];
             PathWriter path{buffer};
@@ -208,6 +209,7 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             path.Separator();
+            const uint32_t prefixLength = path.Length;
             path.Append(L".write-probe-");
             WriteDecimal(path, GetDiagnosticLogTimestampNs());
             if (!path.Valid)
@@ -232,7 +234,24 @@ namespace NorvesLib::Core::Diagnostics
             {
                 // 作成後の後始末に失敗しても、保存先は切り替えない。
             }
-            return bCreated;
+            if (!bCreated)
+            {
+                return false;
+            }
+
+            path.Length = prefixLength;
+            path.Append(L".write-probe-dir-");
+            WriteDecimal(path, GetDiagnosticLogTimestampNs());
+            bool bAlreadyExists = false;
+            if (!path.Valid || !Platform::CreateCrashDirectory(buffer, bAlreadyExists))
+            {
+                return false;
+            }
+            Platform::RemoveCrashDirectory(buffer);
+
+            path.Length = prefixLength;
+            path.Append(L".session");
+            return path.Valid && Platform::CanReplaceCrashFile(buffer);
         }
 
         // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
@@ -1066,11 +1085,17 @@ namespace NorvesLib::Core::Diagnostics
         {
             --length;
         }
-        if (length && !CanCreateReportFile(rootDirectory, length))
+        const bool bWritable = length && CanCreateReportEntries(rootDirectory, length);
+        AccessForUpdate(g_storageRootAccess);
+        // 設定時や Reports の取得時に一時フォルダに切り替わっても、元の .session は読めることがある。
+        if (!length || !MakeChildPath(g_requestedReports, rootDirectory, L"Reports"))
+        {
+            g_requestedReports[0] = L'\0';
+        }
+        if (!bWritable)
         {
             length = 0;
         }
-        AccessForUpdate(g_storageRootAccess);
         for (uint32_t i = 0; i < length; ++i)
         {
             g_storageRoot[i] = rootDirectory[i];
@@ -1078,6 +1103,20 @@ namespace NorvesLib::Core::Diagnostics
         g_storageRoot[length] = L'\0';
         g_storageRootAccess.Store(0, std::memory_order_release);
         return InitializeCrashReporter();
+    }
+
+    void UseCrashFallbackStorage() noexcept
+    {
+        AccessForUpdate(g_storageRootAccess);
+        g_storageRoot[0] = L'\0';
+        g_storageRootAccess.Store(0, std::memory_order_release);
+    }
+
+    void GetRequestedCrashReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept
+    {
+        AccessForUpdate(g_storageRootAccess);
+        std::copy_n(g_requestedReports, CrashPathChars, out);
+        g_storageRootAccess.Store(0, std::memory_order_release);
     }
 
     void SetCrashFallbackFolderName(const wchar_t* name) noexcept

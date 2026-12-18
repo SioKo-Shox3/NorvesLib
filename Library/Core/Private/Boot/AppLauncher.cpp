@@ -627,6 +627,10 @@ namespace NorvesLib::Core::Boot
                     NORVES_LOG_WARNING("AppLauncher", "PREVIOUS_SESSION_UNKNOWN_EXIT pid=%u build=%s copy=\"%s\" log_copied=%d",
                                        previous.ProcessId, previous.BuildId, previous.UnknownExitDirectory, previous.bCopiedLog ? 1 : 0);
                 }
+                if (Diagnostics::AreCrashHandlersInstalled() && !Diagnostics::IsCrashSessionRecorded())
+                {
+                    NORVES_LOG_WARNING("AppLauncher", "CRASH_SESSION_NOT_RECORDED 今回の起動状態を .session に記録できませんでした");
+                }
             }
 #endif
 

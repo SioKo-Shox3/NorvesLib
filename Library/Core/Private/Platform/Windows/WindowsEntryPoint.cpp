@@ -2,9 +2,11 @@
 #include "Boot/EntryPoint.h"
 #include "Boot/BootConfig.h"
 #include "Container/Containers.h"
+#include "Container/StringView.h"
 #include "Diagnostics/CrashHandlers.h"
 #include "Diagnostics/CrashReporter.h"
 #include "Diagnostics/CrashSession.h"
+#include "Platform/PlatformCrash.h"
 #include "Platform/PlatformDialog.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
@@ -16,6 +18,41 @@
 
 namespace
 {
+#if NORVES_BUILD_DEVELOPMENT
+    bool ShouldPreservePreviousLog(const char *currentLogPath)
+    {
+        using namespace NorvesLib::Core;
+        const auto &previous = Diagnostics::GetPreviousCrashSession();
+        if (previous.State != Diagnostics::PreviousSessionState::Running || previous.bCopiedLog ||
+            previous.bLogTooLarge || !currentLogPath || !Platform::FileExists(currentLogPath))
+        {
+            return false;
+        }
+        // 古い形式だけは今回のパスを前回のログとして扱う。空の log= はログなしを表す。
+        if (!previous.bHasLogField)
+        {
+            return true;
+        }
+        Container::WideString previousPath, currentPath;
+        return *previous.LogPath && !Platform::ToNativePath(previous.LogPath, previousPath) &&
+               !Platform::ToNativePath(currentLogPath, currentPath) &&
+               Platform::AreCrashPathsEquivalent(previousPath.c_str(), currentPath.c_str());
+    }
+
+    NorvesLib::Core::Container::String LogNameWithProcessId(const TCHAR *logFileName)
+    {
+        using namespace NorvesLib::Core::Container;
+        const StringView path(logFileName);
+        const size_t separator = path.find_last_of(TEXT("\\/:"));
+        const size_t start = separator == StringView::npos ? 0 : separator + 1;
+        const size_t dot = path.find_last_of(TEXT('.'));
+        const size_t split = dot != StringView::npos && dot > start ? dot : path.size();
+        TCHAR suffix[16]{};
+        _stprintf_s(suffix, TEXT("-%lu"), GetCurrentProcessId());
+        return String(path.substr(0, split)) + suffix + (logFileName + split);
+    }
+#endif
+
     void EnableProcessDpiAwareness()
     {
         // 表示倍率が 100% を超える環境で OS に引き伸ばされず、ウィンドウの寸法を物理 px で扱うため。
@@ -199,26 +236,33 @@ int WINAPI WinMain(
     {
         Diagnostics::ConfigureStorage(config);
         wchar_t reports[Diagnostics::CrashPathChars];
-        if (Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) != 0)
-        {
-            const char *currentLogPath = nullptr;
+        const bool bHaveReports = Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) != 0;
+        const char *currentLogPath = nullptr;
 #if NORVES_BUILD_DEVELOPMENT
-            // LaunchApplication がログを開くときの作業ディレクトリを基準にする。
-            const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
+        // LaunchApplication がログを開くときの作業ディレクトリを基準にする。
+        const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
 #ifdef _UNICODE
-            NorvesLib::Core::Container::String logFileNameUtf8;
-            Platform::WideToUtf8(logFileName, logFileNameUtf8);
+        NorvesLib::Core::Container::String logFileNameUtf8;
+        Platform::WideToUtf8(logFileName, logFileNameUtf8);
 #else
-            const auto *logFileNameUtf8 = logFileName;
+        const auto *logFileNameUtf8 = logFileName;
 #endif
-            const auto fullPath = Platform::ResolveFullPathForDisplay(logFileNameUtf8);
-            if (Platform::IsAbsolutePath(fullPath))
-            {
-                currentLogPath = fullPath.c_str();
-            }
-#endif
-            Diagnostics::BeginCrashSession(reports, currentLogPath);
+        const auto fullPath = Platform::ResolveFullPathForDisplay(logFileNameUtf8);
+        if (Platform::IsAbsolutePath(fullPath))
+        {
+            currentLogPath = fullPath.c_str();
         }
+#endif
+        // 保存先を取得できなかった場合も、元の場所で読めた前回のログを上書きしない。
+        // Release はログを出さず、前回のログを上書きしないため、失敗時の処理は要らない。
+        // 前回の情報は記録できた範囲で残る。
+        [[maybe_unused]] const bool bRecorded = Diagnostics::BeginCrashSession(bHaveReports ? reports : nullptr, currentLogPath);
+#if NORVES_BUILD_DEVELOPMENT
+        if (!bRecorded && ShouldPreservePreviousLog(currentLogPath))
+        {
+            config.LogFileName = LogNameWithProcessId(logFileName);
+        }
+#endif
     }
 
     const int result = Boot::LaunchApplication(config);
