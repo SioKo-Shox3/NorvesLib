@@ -18403,6 +18403,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。2 通りの numstat は一致。試験は作らず、回していない。
 - Next: なし(評価待ち)。
 - Notes: 既知の限界は反復 1 と同じ(上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える)。複製して戻すたびに上書きとして扱うので、その都度 ID が 1 つ増える。
+
 - U1 スレッド名の登録を版番号の比較交換で1人の書き手に限る: 着地(直し 0 回)
 
 ### G19-GR112-CRASH-WRITER-P1(反復 1)
@@ -18416,3 +18417,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
 - Next: なし(評価待ち)。
 - Notes: 一周の前後で同じ確定値 2 が再び現れるが、その間に 2^31 回の登録が要るため、読み手の 1 回の読みの間に起きることは考えない。
+
+- G19-GR112-CRASH-WRITER-P1 要起票: `FindCrashThreadName` が `AAAA` の先頭2文字を読んだところで停止し、同じIDに `BBBB` を2,147,483,647回登録してから読み取りを再開すると、版番号が一周して元の確定値に戻り、`AABB` を返せます。今回の2人の同時登録とは別に、1回の読み取り中に版番号が一周する場合の制約が残ります。
