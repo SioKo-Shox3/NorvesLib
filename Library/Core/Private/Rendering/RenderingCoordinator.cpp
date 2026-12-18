@@ -5188,19 +5188,21 @@ namespace NorvesLib::Core::Rendering
                               (bApplyToSceneView && QualityTierEnablesUncreatedPasses(
                                   *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight));
 
-        // パケットに渡す RTGI の有効状態と、倍率を反映した DDGI の格子を比べる。
-        const bool bPreviousRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
-        const DDGIVolumeParameters previousDDGI = m_DDGIVolume;
+        const RHI::DeviceCapabilities noDeviceCapabilities{};
+        const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;
+        const EffectiveGIState previousGI = ResolveEffectiveGIState(capabilities);
         m_QualitySettings = settings;
         RefreshEffectiveGISettings();
 
-        const bool bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
-        const bool bProbeCountChanged = previousDDGI.bEnabled && m_DDGIVolume.bEnabled &&
-                                        (previousDDGI.ProbeCountX != m_DDGIVolume.ProbeCountX ||
-                                         previousDDGI.ProbeCountY != m_DDGIVolume.ProbeCountY ||
-                                         previousDDGI.ProbeCountZ != m_DDGIVolume.ProbeCountZ);
-        const bool bGIChanged = bPreviousRTGIEnabled != bRTGIEnabled ||
-                                previousDDGI.bEnabled != m_DDGIVolume.bEnabled || bProbeCountChanged;
+        const EffectiveGIState currentGI = ResolveEffectiveGIState(capabilities);
+        const DDGIVolumeParameters& previousDDGI = previousGI.DDGIVolume;
+        const DDGIVolumeParameters& currentDDGI = currentGI.DDGIVolume;
+        const bool bProbeCountChanged = previousDDGI.bEnabled && currentDDGI.bEnabled &&
+                                        (previousDDGI.ProbeCountX != currentDDGI.ProbeCountX ||
+                                         previousDDGI.ProbeCountY != currentDDGI.ProbeCountY ||
+                                         previousDDGI.ProbeCountZ != currentDDGI.ProbeCountZ);
+        const bool bGIChanged = previousGI.bRTGIActive != currentGI.bRTGIActive ||
+                                previousDDGI.bEnabled != currentDDGI.bEnabled || bProbeCountChanged;
         if (bApplyToSceneView)
         {
             ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
@@ -5682,16 +5684,8 @@ namespace NorvesLib::Core::Rendering
     {
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
-        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff)
-        {
-            ddgiVolume.bEnabled = false;
-        }
-        packet.Scene.SetDDGIVolumeParameters(
-            SanitizeDDGIVolumeParametersForRHI(
-                ddgiVolume,
-                capabilities.RayTracing.bAccelerationStructure,
-                capabilities.RayTracing.bRayQuery));
+        const EffectiveGIState gi = ResolveEffectiveGIState(capabilities);
+        packet.Scene.SetDDGIVolumeParameters(gi.DDGIVolume);
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
         packet.Scene.SetWindParameters(m_Wind);
@@ -5708,7 +5702,7 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
         packet.Scene.CloudShadow = m_CloudShadow;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        packet.bRTGIEnabled = gi.bPacketRTGIEnabled;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
         // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
@@ -8317,6 +8311,26 @@ namespace NorvesLib::Core::Rendering
         {
             m_DDGIVolume = ScaleDDGIProbeDensity(m_DDGIVolume, m_QualitySettings.GI.DDGIProbeScale);
         }
+    }
+
+    // パケットの組み立てと、品質ティアの切り替え時にウォームアップが必要かどうかの判定に使う。
+    RenderingCoordinator::EffectiveGIState RenderingCoordinator::ResolveEffectiveGIState(
+        const RHI::DeviceCapabilities& capabilities) const
+    {
+        EffectiveGIState state;
+        state.bPacketRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        state.bRTGIActive = state.bPacketRTGIEnabled && MakeRTGIRayQueryCapability(capabilities).IsUsable();
+
+        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
+        if (m_bRayTracingForcedOff)
+        {
+            ddgiVolume.bEnabled = false;
+        }
+        state.DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
+            ddgiVolume,
+            capabilities.RayTracing.bAccelerationStructure,
+            capabilities.RayTracing.bRayQuery);
+        return state;
     }
 
     void RenderingCoordinator::SetDDGIVolumeParameters(

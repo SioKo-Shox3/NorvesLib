@@ -832,6 +832,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief 要求とティアから有効な RTGI・DDGI を作り直す（GameThread）。 */
         void RefreshEffectiveGISettings();
 
+        struct EffectiveGIState
+        {
+            bool bPacketRTGIEnabled = false;
+            bool bRTGIActive = false;
+            DDGIVolumeParameters DDGIVolume;
+        };
+
+        EffectiveGIState ResolveEffectiveGIState(const RHI::DeviceCapabilities& capabilities) const;
+
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
         void SnapshotSceneParameters(FramePacket& packet,
