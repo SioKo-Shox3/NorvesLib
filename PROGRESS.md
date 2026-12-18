@@ -18497,3 +18497,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を案内の表示に効かせ、設定の画面に行を出す。どのタスクにも無い。
   - 要起票: 追従カメラを作る側（今後の GameMode）が、作った時点で利用者の倍率を受け取る口（`Game::Settings` から今の値を引けるようにする等）。
 - U10 動きぼけの倍率をシャッター角の上限の前に掛ける: 着地(直し 0 回)
+- U11 アクセシビリティの適用で今の値を持ち、保存の変更は変わった項目だけを当てる: 着地(直し 0 回)
