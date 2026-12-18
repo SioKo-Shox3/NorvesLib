@@ -1,0 +1,19 @@
+{
+  "motionBlurScale": 1.0,
+  "filmGrainScale": 1.0,
+  "bloomScale": 1.0,
+  "vignetteScale": 1.0,
+  "flashReduction": 0.0,
+  "contrastGain": 1.0,
+  "outline": {
+    "mode": "off",
+    "strength": 1.0,
+    "widthPx": 2.0,
+    "occludedVisible": false
+  },
+  "fovScale": 1.0,
+  "shakeScale": 1.0,
+  "speedEffectsScale": 1.0,
+  "uiScale": 1.0,
+  "promptTheme": "default"
+}

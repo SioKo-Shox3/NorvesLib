@@ -1,4 +1,4 @@
-﻿// 設定画面から音量・言語・UI の倍率を読み書きする。
+﻿// 設定画面で音量、言語、UI の倍率とアクセシビリティの設定を読み書きする。
 #pragma once
 
 #include "Text/IdentityPool.h"
@@ -28,6 +28,19 @@ namespace Game::UI
         Ambience
     };
 
+    enum class ESettingsAccessibility : uint8_t
+    {
+        MotionBlur,
+        FilmGrain,
+        Bloom,
+        Vignette,
+        FlashReduction,
+        Contrast,
+        Fov,
+        CameraShake,
+        SpeedEffects
+    };
+
     /// GameThread 専用。Attach で借りた参照は Detach まで有効に保つ。
     class SettingsModel
     {
@@ -41,8 +54,12 @@ namespace Game::UI
         float GetVolume(ESettingsVolume volume) const;
         void SetVolume(ESettingsVolume volume, float value);
 
-        // UserSettings に倍率の欄がないため、UI の倍率は保存しない。
+        /// 今当てている値（`--accessibility` のファイルの値を含む）を返す。
+        float GetAccessibility(ESettingsAccessibility field) const;
+        void SetAccessibility(ESettingsAccessibility field, float value);
+
         float GetUiScale() const;
+        /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。
         void SetUiScale(float scale);
 
         NorvesLib::Core::Identity GetLanguageLabelKey() const;
