@@ -5,6 +5,7 @@
 #include "Input/GameInputActions.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderResources.h"
+#include "Scenes/SceneCatalog.h"
 #include "UI/UiSystem.h"
 #include <cmath>
 
@@ -22,6 +23,12 @@ namespace Game::UI::Map
             elapsed = interval > 0.0 ? std::fmod(elapsed, interval) : 0.0;
             return true;
         }
+    }
+
+    Container::String ResolveMapRegionForScene(Container::AnsiStringView sceneId)
+    {
+        if (!sceneId.empty() && sceneId == Container::AnsiStringView(Scenes::kGrasslandSceneId)) return "Maps/Grassland";
+        return {};
     }
 
     MapRuntime::MapRuntime()
@@ -78,10 +85,15 @@ namespace Game::UI::Map
 
         if (!RequestTexture(mapAssetDir))
         {
-            LOG_ERROR("地図のテクスチャの要求が受け付けられませんでした。");
-            Detach();
-            return false;
+            if (m_bDummy)
+            {
+                LOG_ERROR("格子の地図のテクスチャの要求が受け付けられませんでした。");
+                Detach();
+                return false;
+            }
+            m_bFallbackPending = true;
         }
+        ApplyPendingFallback();
         LOG_INFO("MAP_RUNTIME attached source=%s", m_bDummy ? "dummy" : "asset");
         return true;
     }
@@ -101,7 +113,15 @@ namespace Game::UI::Map
             }
             if (!handle.IsValid())
             {
-                LOG_ERROR("地図のテクスチャを取得できませんでした。");
+                // 要求中に呼ばれることもあるため、ここでは別のテクスチャを要求しない。
+                if (dummy)
+                {
+                    LOG_ERROR("格子の地図のテクスチャを取得できませんでした。");
+                }
+                else
+                {
+                    life->Owner->m_bFallbackPending = true;
+                }
                 return;
             }
             life->Owner->m_Texture = {handle, textures.GetTextureClearSerial()};
@@ -115,6 +135,30 @@ namespace Game::UI::Map
         const auto id = textures.LoadTextureAsync("Assets/" + mapAssetDir + "/Map.png", onReady,
                                                   Rendering::TextureColorEncoding::Srgb);
         return id != 0 || IsTextureReady();
+    }
+
+    void MapRuntime::ApplyPendingFallback()
+    {
+        if (!m_bFallbackPending) return;
+        m_bFallbackPending = false;
+        LOG_WARNING("MAP_RUNTIME fallback=dummy 地図の画像を取得できないため、格子の地図に切り替えます。");
+
+        MapProjection projection;
+        if (!projection.SetTransform(MakeDummyMapTransform(m_Settings.Dummy)) ||
+            !m_Grid.Initialize(projection.GetTransform()))
+        {
+            LOG_ERROR("格子の地図の座標変換または発見済みの格子を初期化できませんでした。");
+            return;
+        }
+        m_Projection = projection;
+        m_bDummy = true;
+        ++m_Lifetime->Generation;
+        m_Texture = {};
+        if (!RequestTexture({}))
+        {
+            LOG_ERROR("格子の地図のテクスチャの要求が受け付けられませんでした。");
+        }
+        UpdateScreenSources();
     }
 
     void MapRuntime::UpdateScreenSources()
@@ -131,6 +175,7 @@ namespace Game::UI::Map
         m_bPushPending = false;
         m_Screen.EndDestinationSelect();
         m_Screen.SetSources({});
+        m_bFallbackPending = false;
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;
         if (m_bDummy && m_Texture.Texture.IsValid())
@@ -180,6 +225,7 @@ namespace Game::UI::Map
     void MapRuntime::Tick(float realDeltaSeconds, bool bSceneReady)
     {
         if (!IsAttached()) return;
+        ApplyPendingFallback();
         const double dt = std::isfinite(realDeltaSeconds) && realDeltaSeconds > 0.0f ? realDeltaSeconds : 0.0;
         auto& ui = m_Engine->GetUiSystem();
         auto& stack = ui.GetScreenStack();
@@ -255,7 +301,15 @@ namespace Game::UI::Map
 
     void MapRuntime::TickSmoke(bool bSceneReady)
     {
-        if (m_Smoke.Frames == 0 && !bSceneReady) return;
+        if (m_Smoke.Frames == 0)
+        {
+            if (!bSceneReady) return;
+            if (!m_Engine->GetUiSystem().IsInitialized())
+            {
+                FinishSmoke("ui_uninitialized");
+                return;
+            }
+        }
         if (++m_Smoke.Frames > m_SmokeOptions.TimeoutFrames)
         {
             FinishSmoke("timeout");
@@ -272,8 +326,18 @@ namespace Game::UI::Map
         }
         if (m_Smoke.Frames - m_Smoke.TopFrame < m_SmokeOptions.SettleFrames) return;
 
+        if (!stack.Contains(m_Screen))
+        {
+            FinishSmoke("closed");
+            return;
+        }
+        if (m_Screen.GetLastMapBoardCount() == 0)
+        {
+            FinishSmoke("not_drawn");
+            return;
+        }
         RevealSmokePath();
-        FinishSmoke(stack.Contains(m_Screen) ? nullptr : "closed");
+        FinishSmoke(nullptr);
     }
 
     void MapRuntime::FinishSmoke(const char* failureReason)
@@ -289,8 +353,8 @@ namespace Game::UI::Map
         {
             Container::VariableArray<MapMarkerView> visible;
             m_Markers.CollectVisible(visible);
-            LOG_INFO("MAP_SMOKE=PASS revealed=%u markers=%zu texture=%s", revealed, visible.size(),
-                     m_bDummy ? "dummy" : "asset");
+            LOG_INFO("MAP_SMOKE=PASS revealed=%u markers=%zu texture=%s boards=%u", revealed, visible.size(),
+                     m_bDummy ? "dummy" : "asset", m_Screen.GetLastMapBoardCount());
         }
         if (m_SmokeOptions.bExitWhenDone) m_Engine->RequestExit(failureReason ? 1 : 0);
     }

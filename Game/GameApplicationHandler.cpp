@@ -4918,7 +4918,8 @@ namespace Game
         {
             m_UiHost.Attach(*engine);
             engine->GetUiSystem().GetScreenStack().SetHost(&m_UiHost);
-            m_MapRuntime.Attach(*engine, Container::String());
+            const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
+            m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
         }
 
         // --vram-budget-mb の上限を RenderResources へ渡す（0 は上限なし。開発ビルドだけ）。

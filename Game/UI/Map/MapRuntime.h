@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/PointerTypes.h"
+#include "Container/StringView.h"
 #include "UI/Map/MapAccess.h"
 #include "UI/Map/MapDummyTexture.h"
 #include "UI/Map/MapMarkerSceneSource.h"
@@ -17,6 +18,9 @@ namespace NorvesLib::Core::Engine
 
 namespace Game::UI::Map
 {
+    // Assets からの相対パスを返す。地域の指定がないシーンでは空にする。
+    Container::String ResolveMapRegionForScene(Container::AnsiStringView sceneId);
+
     struct MapRuntimeSettings
     {
         double RevealIntervalSeconds = 0.5;
@@ -45,7 +49,7 @@ namespace Game::UI::Map
         MapRuntime(const MapRuntime&) = delete;
         MapRuntime& operator=(const MapRuntime&) = delete;
 
-        // mapAssetDir は「Maps/<地域>」。空の場合や変換を読めない場合はダミーの地図を使う。
+        // mapAssetDir は「Maps/<地域>」。空の場合や変換・画像を読めない場合は格子の地図を使う。
         bool Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
                     const MapRuntimeSettings& settings = {});
         void Detach();
@@ -83,6 +87,7 @@ namespace Game::UI::Map
         };
 
         bool RequestTexture(const Container::String& mapAssetDir);
+        void ApplyPendingFallback();
         void UpdateScreenSources();
         void TickSmoke(bool bSceneReady);
         void FinishSmoke(const char* failureReason);
@@ -98,6 +103,7 @@ namespace Game::UI::Map
         MapEnemySource m_Enemies;
         MapBoardTexture m_Texture;
         bool m_bDummy = false;
+        bool m_bFallbackPending = false;
 
         MapOpenContext m_OpenContext;
         MapScreen m_Screen;
