@@ -18425,3 +18425,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U20 スレッド名の表をワーカーの上限に合わせて広げ、起動の失敗のログを日本語にする: 着地(直し 0 回)
 - U21 前回の異常終了の印を、書けなければ一時フォルダで 1 回だけやり直し、ログの無い構成でも空の log= を書く: 着地(直し 1 回)
 - U22 文書を今の振る舞いに合わせ、タスクの確かめを通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 2 回目(2026-12-18、run 20261218-084916 の反復 1、完了)
+- Done: JobSystem のワーカーと監視スレッドを「作る → `SetName` → `Start`」の順にし、開始直後に落ちても名前が報告に残る。報告用のスレッド名の表を 512 件にした(`--job-workers` の上限 256 本 + ほかのスレッドの余裕を `static_assert` で示す)。`Initialize` の `catch (...)` のログを日本語にした。
+- Done: `.session` の running には常に `log=` を書く(Release やパスを残せないときは空)。起動時の試しに `Reports` の子フォルダの作成と既存の `.session` の置き換えを加えた。退避先・`session.txt`・ログの写し・`.session` のどれかを書けなければ、ログを開く前に一時フォルダで 1 回だけやり直す。一時フォルダに `.session` が無いときだけ元の `Reports/.session` を読み、退避後に読んだ側の `.session` を消す。`WinMain` は `BeginCrashSession` の失敗を受け、開発ビルドで前回のログを写せていなければ今回のログを `<名前>-<プロセスID>.log` で開く。記録できなかったときは開発ビルドのログに `CRASH_SESSION_NOT_RECORDED` が出る。
+- Done: `Docs/Architecture/CrashReporting.md` に、Game の既定の名前が `Game` で、変えるときはセーブと設定の移行と `GameApplicationHandler.cpp` の固定名の変更が要ることと、上の振る舞いを書いた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。
+- 採った判断: 判断役の決定どおり Game の既定のフォルダ名は `Game` のまま。前回のログを保存先にも一時フォルダにも写せなかったときは、前回のログの名前ではなく今回のログの名前を替える(前回のログの場所を動かさないため)。64 MiB を超えて写さないログは今までどおり名前を替えない。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<一時フォルダ> --no-dialog` を付けて起動し、taskkill の後にもう一度起動すると `Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入る。`--job-workers=256 --debug-crash=av-render@frame=60` で `report.txt` の `thread_name` が `RenderThread` になる。実機での確かめは G19-GR112-CRASH-CHECK。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
