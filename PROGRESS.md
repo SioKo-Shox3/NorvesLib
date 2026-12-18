@@ -18496,3 +18496,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 設定の保存先にモニター・垂直同期・フレームレートの上限の欄を足し、起動時に読む: 着地(直し 0 回)
 - U6 時計の合わせ直しを窓の通知に替え、上限を変えた最初のフレームの余分な待ちと復元の二重の Resize を直す: 着地(直し 0 回)
 - U8 設定の画面で 3 つの欄を保存し、最小化の間は反映を待たせ、保存を 1 回にまとめる: 着地(直し 0 回)
+
+### G19-GR118-FRAME-PACING 反復 3（評価の差し戻し 6 件を直して完了）
+- Done:
+  - 窓の移動・大きさの変更の後の時計の合わせ直しを、メッセージの処理にかかった時間（50 ms 以上）からの推測をやめ、OS の通知に替えた。窓が `WM_EXITSIZEMOVE`・`WM_EXITMENULOOP` を数え（`IWindow::ConsumeModalLoopExits()`）、`ApplicationProcessor` がメッセージの処理の後に毎フレーム取り出して、1 回以上なら `ResetFrameClock()` を呼ぶ。短い移動でも固定ステップがまとめて進まず、ふつうの重い処理では経過時間を捨てない。
+  - 上限の待ちの予定が無いとき（初回・`Reset` の後・上限の変更の後）は、そのフレームの `Tick` の開始の実測時刻から数え、目標を過ぎていれば待たないようにした（`FramePacer::AdvanceTarget(frameStart, now)`）。
+  - 最小化からの復元のフレームでは毎フレームの寸法の受け渡しを飛ばし、時計を合わせ直した後の `Resize` 1 回にまとめた。
+  - 設定の保存先（`Save::UserSettings`）に表示するモニター・垂直同期・フレームレートの上限の欄を足し、`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit` として読み書きする（欄が無い古いファイルは主モニター・オン・無制限）。Game の起動時の読み込み（`GameBoot.cpp` の `LoadDisplaySettings`）でこれらを表示設定へ移す。
+  - 設定の画面は、主窓が最小化の間は表示設定を反映せず保留し、復元の後に反映する。反映に失敗した値は保存しない。
+  - 音量と表示の両方を変えて戻ったときに保存先を 2 回保存して控え（`settings.json.bak`）まで上書きしていたので、画面が保存を 1 回だけにした（各モデルは `MarkSaved()` で印を消す。`SaveIfDirty` は無くした）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`SettingsStore.cpp`・`SettingsScreen.cpp` などを作り直して Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で垂直同期・上限・モニターを替えて戻り、起動し直しても残ること。上限を 60 にした直後に引っかかりが出ないこと。窓の枠を短くつかんで離した直後と、最小化から戻した直後に動きが飛ばないこと。ボーダレスを選んですぐ最小化し、戻すとボーダレスになること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 差し戻しの直しに要るので、タスクの paths の外の `Library/Core/Public/Application/IWindow.h`・`Library/Core/Private/Platform/Windows/WindowsWindow.{h,cpp}`（モーダルのループの終わりの通知）と `Library/Core/Public/Save/SettingsStore.h`・`Library/Core/Private/Save/SettingsStore.cpp`（表示の 3 欄）を変えた。どちらも欄と仮想関数を足しただけで、既存の振る舞いは変えていない。設定の版（`SettingsFormatVersion`）は上げていない。
+  - 判断: システムメニューのモーダルのループ（`WM_EXITMENULOOP`）の後も時計を合わせ直す（移動・大きさの変更と同じくフレームが止まるため）。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる（反映も保存もしない）。
+  - 反復 2 の要起票（`UserSettings` に 3 欄を足す件）はこの反復で済んだ。
