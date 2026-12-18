@@ -18538,3 +18538,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 輪郭のパス(マスクの境を明度で足す)を作り、後処理の束へ入れる: 着地(直し 0 回)
 - U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
 - U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)
+- U5 輪郭のタグの Component を足し、メッシュと skinned の写しへ渡す(仕上げの確かめ): 着地(直し 0 回)

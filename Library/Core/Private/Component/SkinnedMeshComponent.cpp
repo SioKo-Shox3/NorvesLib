@@ -1,4 +1,5 @@
 ﻿#include "Component/SkinnedMeshComponent.h"
+#include "Component/HighlightComponent.h"
 
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
@@ -850,6 +851,7 @@ namespace NorvesLib::Core::Component
         outProxy.AnimatedBounds = m_Pose.AnimatedBounds;
         outProxy.PartBounds = m_Pose.PartBounds;
         outProxy.bCastShadow = getbCastShadow().Get();
+        outProxy.Highlight = HighlightComponent::ResolveOwnerHighlightTag(GetOwner());
         outProxy.MinLod = m_MinLod;
         outProxy.ForcedLod = m_ForcedLod;
         outProxy.bHasAnimatedBounds = m_Pose.bHasAnimatedBounds;

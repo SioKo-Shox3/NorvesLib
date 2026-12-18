@@ -5,6 +5,7 @@
 #include "Application/IApplicationHandler.h"
 #include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
+#include "Component/HighlightComponent.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
 #include "RHI/IDevice.h"
@@ -59,6 +60,7 @@ namespace NorvesLib::Core::Engine
         // 静的ライブラリから型が落ちず、シーンの読み込みで名前から作れるように登録する。
         (void)Component::GroundContactComponent::StaticClass();
         (void)Component::GhostPoseComponent::StaticClass();
+        (void)Component::HighlightComponent::StaticClass();
         m_ScatterSystem.SetRenderWorld(&m_RenderWorld);
         // 物理モジュールの有無にかかわらず地形の高さを照会できるよう、生成時に結ぶ。
         // m_TerrainSystem は m_SceneQuery より先に宣言され、後で破棄される。

@@ -604,6 +604,7 @@ set(PRIVATE_SOURCES
     Private/Component/ViewClearanceComponent.cpp
     Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
+    Private/Component/HighlightComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
     Private/Component/InputPromptComponent.cpp
@@ -948,6 +949,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/HeroSilhouettePass.h
     Public/Rendering/HighlightMaskPass.h
     Public/Rendering/HighlightOutlinePass.h
+    Public/Rendering/HighlightTag.h
     Public/Rendering/SkySunLight.h
     Public/Rendering/VolumetricFog.h
     Public/Rendering/AccessibilityRenderSettings.h
@@ -1115,6 +1117,7 @@ set(PUBLIC_HEADERS
     Public/Component/ViewClearanceComponent.h
     Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
+    Public/Component/HighlightComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine
