@@ -10,6 +10,7 @@ layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
 #include "PathTracing/PathTracingCommon.glsl"
 #include "Common/DepthConvention.glsl"
 #include "Common/HeightFog.glsl"
+#include "Common/RayTracingInstanceMask.glsl"
 #include "PathTracing/PathTracingScene.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "PathTracing/PathTracingBsdf.glsl"
@@ -39,6 +40,11 @@ layout(set = 0, binding = 12, std430) readonly buffer PathEmissiveInstances
 } emissiveInstances;
 
 layout(location = 0) rayPayloadEXT PathPayload payload;
+
+uint PathRayOpaqueFlag()
+{
+    return RayTracingRayFlagsForMasked(gl_RayFlagsOpaqueEXT, 0xffu, parameters.rayAlphaClip.x);
+}
 
 uint NextRandom(inout uint state)
 {
@@ -253,8 +259,7 @@ vec3 FogSingleScattering(vec3 origin, vec3 direction, float distance)
             continue;
         }
         payload.Hit = 0u;
-        traceRayEXT(scene, gl_RayFlagsOpaqueEXT |
-                     gl_RayFlagsTerminateOnFirstHitEXT,
+        traceRayEXT(scene, PathRayOpaqueFlag() | gl_RayFlagsTerminateOnFirstHitEXT,
                     0xffu, 0u, 0u, 0u,
                     samplePosition, 0.001, lightDirection, 100000.0, 0);
         if (payload.Hit == 0u)
@@ -299,7 +304,7 @@ bool IsVisible(vec3 origin, vec3 direction, float maxDistance)
         return true;
     }
     payload.Hit = 1u;
-    traceRayEXT(scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT |
+    traceRayEXT(scene, PathRayOpaqueFlag() | gl_RayFlagsTerminateOnFirstHitEXT |
                            gl_RayFlagsSkipClosestHitShaderEXT,
                 0xffu, 0u, 0u, 0u, origin, 0.001, direction, maxDistance, 0);
     return payload.Hit == 0u;
@@ -404,7 +409,7 @@ bool IsEmitterPointVisible(vec3 shadowOrigin, vec3 target, uint instanceIndex, u
         return true;
     }
     payload.Hit = 0u;
-    traceRayEXT(scene, gl_RayFlagsOpaqueEXT, 0xffu, 0u, 0u, 0u, shadowOrigin, 0.001,
+    traceRayEXT(scene, PathRayOpaqueFlag(), 0xffu, 0u, 0u, 0u, shadowOrigin, 0.001,
                 toTarget / targetDistance, targetDistance * 1.001 + 0.001, 0);
     return payload.Hit == 0u ||
            (payload.InstanceIndex == instanceIndex && payload.PrimitiveIndex == primitiveIndex);
@@ -648,7 +653,7 @@ vec4 TracePixelSample(ivec2 pixel, ivec2 extent, uint sampleIndex)
     for (uint bounce = 0u; bounce < 8u; ++bounce)
     {
         payload.Hit = 0u;
-        traceRayEXT(scene, gl_RayFlagsOpaqueEXT, 0xffu, 0u, 0u, 0u,
+        traceRayEXT(scene, PathRayOpaqueFlag(), 0xffu, 0u, 0u, 0u,
                     origin, 0.001, direction, 100000.0, 0);
         if (payload.Hit == 0u)
         {

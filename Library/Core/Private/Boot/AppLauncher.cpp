@@ -7,6 +7,10 @@
 #include "Diagnostics/BuildInfo.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
+#if NORVES_ENABLE_LOGGING
+#include "Diagnostics/LogRingSink.h"
+#include "Logging/Logger.h"
+#endif
 #include "Engine/NorvesEngine.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformProcess.h"
@@ -24,6 +28,34 @@
 
 namespace
 {
+
+#if NORVES_ENABLE_LOGGING
+    /**
+     * @brief クラッシュ報告用にログの末尾を静的なリングへ写す sink の登録を管理する。
+     * 例外で抜けても ILogSink の契約に従い、sink の破棄と ShutdownLogging より前に登録を外す。
+     */
+    class LogRingSinkRegistration
+    {
+    public:
+        LogRingSinkRegistration()
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().AddSink(&m_Sink);
+        }
+
+        ~LogRingSinkRegistration()
+        {
+            NorvesLib::Core::Logging::Logger::GetInstance().RemoveSink(&m_Sink);
+        }
+
+        LogRingSinkRegistration(const LogRingSinkRegistration&) = delete;
+        LogRingSinkRegistration& operator=(const LogRingSinkRegistration&) = delete;
+        LogRingSinkRegistration(LogRingSinkRegistration&&) = delete;
+        LogRingSinkRegistration& operator=(LogRingSinkRegistration&&) = delete;
+
+    private:
+        NorvesLib::Core::Diagnostics::LogRingSink m_Sink;
+    };
+#endif
 
     bool StartsWithStr(const NorvesLib::Core::Container::String& value, const TCHAR* prefix)
     {
@@ -529,51 +561,58 @@ namespace NorvesLib::Core::Boot
             return -1;
         }
 
+        int result;
+        {
+#if NORVES_ENABLE_LOGGING
+            LogRingSinkRegistration logRingSinkRegistration;
+#endif
+
 #if NORVES_BUILD_DEVELOPMENT
-        // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
-        {
-            const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
-            NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
-                            Diagnostics::GetBuildIdString(),
-                            buildInfo.GitHash,
-                            buildInfo.bDirty ? 1 : 0,
-                            buildInfo.GitTime,
-                            buildInfo.Config);
-        }
-#endif
-
-#if NORVES_ENABLE_STATS
-        TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
-        Debug::FrameTimeline& timeline = Debug::StatsManager::Get().GetFrameTimeline();
-        if (traceOptions.bWritePerfTrace)
-        {
-            if (traceOptions.PerfTraceSeconds > Debug::FrameTimelineMaxRetentionSeconds)
+            // ログの先頭の行にビルド ID を出す(ログとビルドを突き合わせるため)
             {
-                NORVES_LOG_WARNING("Trace", "--perf-trace の秒数 %.3f は上限を超えています。直近 %.3f 秒までに切り詰めます",
-                                   traceOptions.PerfTraceSeconds, Debug::FrameTimelineMaxRetentionSeconds);
+                const Diagnostics::BuildInfo& buildInfo = Diagnostics::GetBuildInfo();
+                NORVES_LOG_INFO("AppLauncher", "BUILD_INFO id=%s git=%s dirty=%d git_time=%s config=%s",
+                                Diagnostics::GetBuildIdString(),
+                                buildInfo.GitHash,
+                                buildInfo.bDirty ? 1 : 0,
+                                buildInfo.GitTime,
+                                buildInfo.Config);
             }
-            timeline.SetRetentionSeconds(traceOptions.PerfTraceSeconds);
-        }
-        timeline.SetEnabled(traceOptions.bTimelineEnabled);
-        if (traceOptions.bEnableTrace &&
-            !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
-        {
-            NORVES_LOG_WARNING("Trace", "Failed to open trace file: %s", traceOptions.TraceFilePath.c_str());
-        }
 #endif
-
-        LOG_INFO("AppLauncher::LaunchApplication() - Starting application...");
-
-        // アプリケーション実行
-        int result = RunApplication(config);
 
 #if NORVES_ENABLE_STATS
-        // RenderThread・JobSystem は止まっている(終わったスレッドのリングは中身を残している)
-        WritePerfTraceOnExit(traceOptions);
-        Debug::StatsManager::Get().StopTrace();
+            TraceLaunchOptions traceOptions = ParseTraceLaunchOptions(config);
+            Debug::FrameTimeline& timeline = Debug::StatsManager::Get().GetFrameTimeline();
+            if (traceOptions.bWritePerfTrace)
+            {
+                if (traceOptions.PerfTraceSeconds > Debug::FrameTimelineMaxRetentionSeconds)
+                {
+                    NORVES_LOG_WARNING("Trace", "--perf-trace の秒数 %.3f は上限を超えています。直近 %.3f 秒までに切り詰めます",
+                                       traceOptions.PerfTraceSeconds, Debug::FrameTimelineMaxRetentionSeconds);
+                }
+                timeline.SetRetentionSeconds(traceOptions.PerfTraceSeconds);
+            }
+            timeline.SetEnabled(traceOptions.bTimelineEnabled);
+            if (traceOptions.bEnableTrace &&
+                !Debug::StatsManager::Get().StartTrace(traceOptions.TraceFilePath))
+            {
+                NORVES_LOG_WARNING("Trace", "トレースのファイルを開けなかった: %s", traceOptions.TraceFilePath.c_str());
+            }
 #endif
 
-        LOG_INFO("AppLauncher::LaunchApplication() - Application finished");
+            LOG_INFO("AppLauncher::LaunchApplication() - アプリケーションを開始する");
+
+            // アプリケーション実行
+            result = RunApplication(config);
+
+#if NORVES_ENABLE_STATS
+            // RenderThread・JobSystem は止まっている(終わったスレッドのリングは中身を残している)
+            WritePerfTraceOnExit(traceOptions);
+            Debug::StatsManager::Get().StopTrace();
+#endif
+
+            LOG_INFO("AppLauncher::LaunchApplication() - アプリケーションが終了した");
+        }
 
         // ロガー終了
         Logging::ShutdownLogging();

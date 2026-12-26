@@ -434,10 +434,21 @@ namespace NorvesLib::Modules::Gameplay::Combat
             auto* owner = world.ResolveEntityHandle(entry.Owner);
             const Core::EntityHandle bindingHandle = hitbox->GetBinding();
             auto* binding = world.ResolveEntityHandle(bindingHandle);
-            const bool bPoseAvailable = owner != nullptr && hitbox->GetOwner() == owner && binding != nullptr;
-            const bool bUsable = bPoseAvailable && IsUsableComponent(hitbox) &&
+            const auto* hitboxOwner = hitbox->GetOwner();
+            const bool bPaused = hitbox->m_bWindowOpen && m_Module.IsEnemyAttackPaused(*hitbox);
+            const bool bPoseAvailable = owner != nullptr && hitboxOwner == owner && binding != nullptr;
+            const bool bUsable = !bPaused && bPoseAvailable && IsUsableComponent(hitbox) &&
                                  IsUsableEntity(owner) && IsUsableEntity(binding);
-            if (hitbox->m_bWindowOpen)
+            if (bPaused)
+            {
+                // 姿勢は更新し、区間の寿命と再ヒットまでの時間は進めない。
+                hitbox->m_WindowOpenedAt += elapsed;
+                for (auto& record : hitbox->m_HitRecords)
+                {
+                    record.LastHitTime += elapsed;
+                }
+            }
+            else if (hitbox->m_bWindowOpen)
             {
                 const bool bHasProfile = Core::Container::IsValid(hitbox->m_Profile);
                 const bool bExpired = bHasProfile && hitbox->m_Profile->MaxDurationSeconds > 0.0f &&

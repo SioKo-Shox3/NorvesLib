@@ -12,7 +12,8 @@ namespace NorvesLib::Modules::Cinematic
         CameraPosition, CameraRotation, CameraFocalLengthMm, CameraAperture, CameraExposureEV100,
         CameraFocusDistance, CameraLetterbox, CameraFade,
         TransformPosition, TransformRotation, VisibilityKeys,
-        EnvSunAltitudeDegrees, EnvSunAzimuthDegrees, EnvFog, PostExposureCompensation
+        EnvSunAltitudeDegrees, EnvSunAzimuthDegrees, EnvFog, PostExposureCompensation,
+        EnvTimeOfDayHours, EnvRainIntensity, EnvCloudCover
     };
 
     /// チャンネルに格納できるキーの値の型。
@@ -173,7 +174,8 @@ namespace NorvesLib::Modules::Cinematic
         /// 現在選択されているキーの一覧を参照する。
         [[nodiscard]] const Container::VariableArray<TimelineKeyRef>& GetSelection() const;
 
-        /// 型が一致する有限値を tick 順に既定の補間で挿入する。同じ tick なら値だけを置き換える。
+        /// 型が一致する有限値を tick 順に挿入する。環境トラックの新しいキーには段補間を使う。
+        /// 同じ tick にキーがあれば補間を保ち、値だけを置き換える。
         /// ピント距離にキーが入ると、ショットのピントモードを None から Keys へ同じ編集で切り替える。
         bool AddKey(const TimelineChannelRef& channel, TimelineTick tick, const TimelineKeyValue& value);
         /// 各チャンネルに AddKey と同じ規則で同じ時刻のキーを追加し、まとめて 1 回の編集として確定する。

@@ -1687,7 +1687,7 @@ namespace NorvesLib::RHI::Vulkan
         Core::Platform::FileOperationResult readResult;
         try
         {
-            readResult = Core::Platform::ReadFileBytes(m_pipelineCachePath, bytes);
+            readResult = Core::Platform::ReadFileBytes(m_pipelineCachePath, bytes, MaxPipelineCacheFileSize);
         }
         catch (const std::exception &)
         {
@@ -1700,6 +1700,11 @@ namespace NorvesLib::RHI::Vulkan
             if (readResult.Kind == Core::Platform::FileErrorKind::NotFound)
             {
                 NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=missing キャッシュファイルがありません");
+            }
+            else if (readResult.Kind == Core::Platform::FileErrorKind::TooLarge)
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_LOAD result=rejected reason=file_size キャッシュファイルの大きさが読み込みの上限を超えています");
             }
             else
             {

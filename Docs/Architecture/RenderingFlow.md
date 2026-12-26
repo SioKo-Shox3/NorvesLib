@@ -176,7 +176,8 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 - `gradingMode == 2` のときだけ、トーンマップ演算子の前にシーンリニアで Grade を掛ける。順序は露出バイアス → ホワイトバランス → 暗部の持ち上げ → log2 空間のコントラスト（`出力 = pivot × (c / pivot)^contrast`）→ 彩度 → ハイライトの肩 → スプリットトーン。彩度の調整では、有効な保護色相の彩度を残す。Grade の各値が中立なら入力色をそのまま返す。
 - トーンマップ演算子の後、`gradingMode` が 0・1 なら従来の display-linear グレーディングと 1 枚のルック LUT を掛ける。ACES 2.0 SDR LUT 演算子では、この二つを省く。
 - `gradingMode == 2` の Look は、ACES 2.0 SDR LUT を含む全演算子の出力に掛ける。`LutA` と `LutB` の結果を `Blend` で混ぜ、`Intensity` で元の色への適用率を決める。
-- 仕上げの順序はビネット → フィルムグレイン → ディザ。`Lens.Grain` は sRGB 符号化値でのフィルムグレインの標準偏差を表す。ディザは sRGB 符号化値に三角分布のノイズを加え、強さが 0 なら省く。
+- グレーディングと LUT の後は、ビネット → フィルムグレイン → ディザ → 色覚の補正 → 出力の順に処理する。補正の設定と適用範囲、開発時の閃光の検査は[描画のアクセシビリティ](Accessibility.md)を参照。
+- `Lens.Grain` は sRGB 符号化値でのフィルムグレインの標準偏差を表す。ディザは sRGB 符号化値に三角分布のノイズを加え、強さが 0 なら省く。
 - `bValid == true` のビネットは `ToneMappingPass` が掛ける。`VignettePass` は `PostProcess.Lens` の色収差だけを掛け、`BloomPass` は同じ `PostProcess.Lens` からレンズダートの強さを読む。
 
 コントラストの調整箇所は三つある。新しい調整はシーンリニアの Grade（`PostProcess.Grade.Contrast`）で行う。display-linear の `CameraProxy::GradingContrast` と `GradingOverride` は既存シーンの見た目を保つ互換経路とし、表示段の利得（GR120 の `ContrastGain`）は Grade の上に掛ける。`ToneMappingPassGpuTypes.h` の `GPUToneMappingParams` を広げるときは欄を末尾に足し、ブロックの大きさと各欄のオフセットの `static_assert`、`tonemapping.frag` の GLSL ブロック `ToneMappingParams` を同じ変更で更新する。GR120 の欄は GR61 の欄（80 バイトから 192 バイトまで）の後ろに足す。

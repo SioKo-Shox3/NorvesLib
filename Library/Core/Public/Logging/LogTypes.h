@@ -49,6 +49,13 @@ namespace NorvesLib::Core::Logging
         int32_t lineNumber;
         std::chrono::system_clock::time_point timestamp;
         uint32_t threadId;
+
+        /**
+         * @brief printf 形式の書式文字列へのポインタ
+         * 呼び出し箇所を識別する頻度制限のキーに使い、文字列の内容は読まない。
+         * 書式を通らない入口では nullptr。
+         */
+        const char* format = nullptr;
     };
 
     /**

@@ -46,6 +46,14 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     uint ditherSeed;                      // フレームごとのディザのシード
     float _pad6;                          // 末尾の詰め物（未使用）
     float _pad7;                          // 末尾の詰め物（未使用）
+    float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
+    float contrastGain;                   // コントラストに掛ける利用者の倍率
+    float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
+    float _pad9;                          // 末尾の詰め物（未使用）
+    // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
+    vec4 colorVisionRow0;
+    vec4 colorVisionRow1;
+    vec4 colorVisionRow2;
 } params;
 
 // ACES 2.0 SDR 100 nit Rec.709 のベイク3D LUT（display-linear。x=R, y=G, z=B）
@@ -277,7 +285,7 @@ vec3 ApplyGrade(vec3 c)
     }
 
     float pivot = max(params.gradeContrastPivot, 1e-4);
-    float contrast = params.gradeContrast;
+    float contrast = params.gradeContrast * params.contrastGain;
     if (contrast != 1.0)
     {
         c = vec3(GradeContrastChannel(c.r, pivot, contrast),
@@ -483,14 +491,14 @@ void main()
         if (params.gradingMode == 1u)
         {
             // カメラの差し替え: 知覚的なS字のコントラスト、彩度、輝度を保つ色温度
-            result = ApplyContrastPerceptual(result, params.contrast, params.contrastPivot);
+            result = ApplyContrastPerceptual(result, params.contrast * params.contrastGain, params.contrastPivot);
             result = ApplySaturation(result, params.saturation);
             result = ApplyWhiteBalance(result, params.temperature);
         }
         else
         {
             // コントラスト
-            result = ApplyContrast(result, params.contrast);
+            result = ApplyContrast(result, params.contrast * params.contrastGain);
 
             // 彩度
             result = ApplySaturation(result, params.saturation);
@@ -515,14 +523,25 @@ void main()
     // ========================================
     // フィルムグレイン（出力変換の後、display空間。既定はオフ）
     // ========================================
-    if (params.filmGrainStrength > 0.0)
+    float grainStrength = params.filmGrainStrength * params.filmGrainScale;
+    if (grainStrength > 0.0)
     {
-        result = ApplyFilmGrain(result, uvec2(gl_FragCoord.xy), params.filmGrainSeed, params.filmGrainStrength);
+        result = ApplyFilmGrain(result, uvec2(gl_FragCoord.xy), params.filmGrainSeed, grainStrength);
     }
 
     if (params.ditherStrength > 0.0)
     {
         result = ApplyDither(result, uvec2(gl_FragCoord.xy), params.ditherSeed, params.ditherStrength);
+    }
+
+    // ========================================
+    // 色覚の補正（出力の直前に表示用の線形 Rec.709 に適用）
+    // ========================================
+    if (params.colorVisionEnabled != 0.0)
+    {
+        result = max(vec3(dot(params.colorVisionRow0.xyz, result),
+                          dot(params.colorVisionRow1.xyz, result),
+                          dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
     }
 
     outColor = vec4(result, 1.0);

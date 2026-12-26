@@ -113,6 +113,31 @@ namespace NorvesLib::Core::Save
             return !writer.HasError();
         }
 
+        bool ReadObjectJson(const JsonValue& value, Container::String& out)
+        {
+            if (!value.IsValid())
+            {
+                return true;
+            }
+            JsonWriter writer;
+            if (!value.IsObject() || !WriteValue(writer, nullptr, value) || !writer.IsComplete())
+            {
+                return false;
+            }
+            out = writer.ToString();
+            return true;
+        }
+
+        void NormalizeObjectJson(Container::String& text)
+        {
+            JsonDocument document;
+            if (!text.empty() && JsonDocument::TryParse(text, document))
+            {
+                // 正規化できない場合は元の値を残し、保存時にエラーを返す。
+                ReadObjectJson(document.GetRoot(), text);
+            }
+        }
+
         float NormalizeVolume(double value)
         {
             if (std::isnan(value))
@@ -135,6 +160,28 @@ namespace NorvesLib::Core::Save
             }
             out = NormalizeVolume(value.AsNumber());
             return true;
+        }
+
+        Engine::DisplayHdrMode ParseHdrMode(const Container::String& name)
+        {
+            if (name == "auto")
+            {
+                return Engine::DisplayHdrMode::Auto;
+            }
+            return name == "on" ? Engine::DisplayHdrMode::On : Engine::DisplayHdrMode::Off;
+        }
+
+        const char* HdrModeName(Engine::DisplayHdrMode mode)
+        {
+            switch (mode)
+            {
+            case Engine::DisplayHdrMode::Auto:
+                return "auto";
+            case Engine::DisplayHdrMode::On:
+                return "on";
+            default:
+                return "off";
+            }
         }
 
         bool ReadDimension(const JsonValue& parent, const char* key, uint32_t& out)
@@ -212,29 +259,40 @@ namespace NorvesLib::Core::Save
             }
             const auto display = root.FindMember("display");
             const auto fullscreen = display.FindMember("fullscreen");
+            const auto monitor = display.FindMember("monitor");
+            const auto vsync = display.FindMember("vsync");
+            const auto hdrMode = display.FindMember("hdrMode");
+            const auto paperWhite = display.FindMember("paperWhiteNits");
+            const auto peak = display.FindMember("peakNits");
             if (display.IsValid() && (!display.IsObject() ||
                 !ReadDimension(display, "width", candidate.Value.ResolutionWidth) ||
                 !ReadDimension(display, "height", candidate.Value.ResolutionHeight) ||
-                (fullscreen.IsValid() && !fullscreen.IsBoolean())))
+                (fullscreen.IsValid() && !fullscreen.IsBoolean()) ||
+                (monitor.IsValid() && !monitor.IsString()) ||
+                (vsync.IsValid() && !vsync.IsBoolean()) ||
+                !ReadDimension(display, "frameRateLimit", candidate.Value.FrameRateLimit) ||
+                (hdrMode.IsValid() && !hdrMode.IsString()) ||
+                (paperWhite.IsValid() && !paperWhite.IsNumber()) ||
+                (peak.IsValid() && !peak.IsNumber())))
             {
                 return candidate;
             }
             candidate.Value.bFullscreen = fullscreen.AsBool();
+            candidate.Value.MonitorDeviceName = monitor.AsString();
+            candidate.Value.bVSync = vsync.AsBool(true);
+            candidate.Value.HdrMode = ParseHdrMode(hdrMode.AsString());
+            candidate.Value.PaperWhiteNits = Engine::Detail::SanitizePaperWhiteNits(paperWhite.AsNumber());
+            candidate.Value.PeakNits = Engine::Detail::SanitizePeakNits(peak.AsNumber());
             const auto language = root.FindMember("language");
             if (language.IsValid() && !language.IsString())
             {
                 return candidate;
             }
             candidate.Value.Language = language.AsString();
-            const auto bindings = root.FindMember("keyBindings");
-            if (bindings.IsValid())
+            if (!ReadObjectJson(root.FindMember("keyBindings"), candidate.Value.KeyBindingsJson) ||
+                !ReadObjectJson(root.FindMember("accessibility"), candidate.Value.AccessibilityJson))
             {
-                JsonWriter writer;
-                if (!bindings.IsObject() || !WriteValue(writer, nullptr, bindings) || !writer.IsComplete())
-                {
-                    return candidate;
-                }
-                candidate.Value.KeyBindingsJson = writer.ToString();
+                return candidate;
             }
             candidate.State = CandidateState::Valid;
             return candidate;
@@ -262,16 +320,11 @@ namespace NorvesLib::Core::Save
         normalized.MasterVolume = NormalizeVolume(value.MasterVolume);
         normalized.EffectVolume = NormalizeVolume(value.EffectVolume);
         normalized.AmbienceVolume = NormalizeVolume(value.AmbienceVolume);
-        if (!value.KeyBindingsJson.empty())
-        {
-            JsonDocument document;
-            JsonWriter writer;
-            if (JsonDocument::TryParse(value.KeyBindingsJson, document) && document.GetRoot().IsObject() &&
-                WriteValue(writer, nullptr, document.GetRoot()) && writer.IsComplete())
-            {
-                normalized.KeyBindingsJson = writer.ToString();
-            }
-        }
+        normalized.HdrMode = Engine::Detail::SanitizeHdrMode(value.HdrMode);
+        normalized.PaperWhiteNits = Engine::Detail::SanitizePaperWhiteNits(value.PaperWhiteNits);
+        normalized.PeakNits = Engine::Detail::SanitizePeakNits(value.PeakNits);
+        NormalizeObjectJson(normalized.KeyBindingsJson);
+        NormalizeObjectJson(normalized.AccessibilityJson);
         if (m_Value == normalized)
         {
             return false;
@@ -326,6 +379,12 @@ namespace NorvesLib::Core::Save
         {
             return Failure("キー割当は有効な JSON オブジェクトで指定してください。");
         }
+        JsonDocument accessibility;
+        if (!m_Value.AccessibilityJson.empty() &&
+            (!JsonDocument::TryParse(m_Value.AccessibilityJson, accessibility) || !accessibility.GetRoot().IsObject()))
+        {
+            return Failure("アクセシビリティの設定は有効な JSON オブジェクトで指定してください。");
+        }
         JsonWriter writer(true);
         writer.BeginObject();
         writer.WriteUInt64("formatVersion", SettingsFormatVersion);
@@ -338,11 +397,21 @@ namespace NorvesLib::Core::Save
         writer.WriteUInt64("width", m_Value.ResolutionWidth);
         writer.WriteUInt64("height", m_Value.ResolutionHeight);
         writer.WriteBool("fullscreen", m_Value.bFullscreen);
+        writer.WriteString("monitor", m_Value.MonitorDeviceName);
+        writer.WriteBool("vsync", m_Value.bVSync);
+        writer.WriteUInt64("frameRateLimit", m_Value.FrameRateLimit);
+        writer.WriteString("hdrMode", HdrModeName(m_Value.HdrMode));
+        writer.WriteNumber("paperWhiteNits", m_Value.PaperWhiteNits);
+        writer.WriteNumber("peakNits", m_Value.PeakNits);
         writer.EndObject();
         writer.WriteString("language", m_Value.Language);
         if (!m_Value.KeyBindingsJson.empty() && !WriteValue(writer, "keyBindings", bindings.GetRoot()))
         {
             return Failure("キー割当を情報を失わずに書き出せません。");
+        }
+        if (!m_Value.AccessibilityJson.empty() && !WriteValue(writer, "accessibility", accessibility.GetRoot()))
+        {
+            return Failure("アクセシビリティの設定を情報を失わずに書き出せません。");
         }
         writer.EndObject();
         if (!writer.IsComplete())

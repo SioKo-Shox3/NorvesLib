@@ -17,6 +17,7 @@
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
 #include "Rendering/PaleFlatShading.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/Wind.h"
 #include "Rendering/RainModel.h"
 #include "Rendering/EnvironmentParameters.h"
@@ -148,6 +149,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t VsmPoolPages = 0;
         /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
         QualityTierSettings InitialQualitySettings;
+        HdrPresentationSettings HdrPresentation;
     };
 
     /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
@@ -160,6 +162,8 @@ namespace NorvesLib::Core::Rendering
         bool bVSync = true;           // 垂直同期を有効にする
         bool bHasRenderScale = false; // 内部解像度の倍率を指定する
         float RenderScale = 1.0f;     // 画面の大きさに対する倍率
+        bool bHasHdrPresentation = false;
+        HdrPresentationSettings HdrPresentation;
     };
 
     struct RenderingCoordinatorStatsSnapshot
@@ -531,6 +535,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief PaleFlat の設定を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetPaleFlatParameters(const PaleFlatParameters& parameters);
 
+        /** @brief GameThread で利用者の描画設定を有効範囲に収め、次の FramePacket へ値で渡す。 */
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings);
+
         /** @brief 世界共通の風を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetWindParameters(const WindParameters& parameters);
 
@@ -619,6 +626,9 @@ namespace NorvesLib::Core::Rendering
         const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
         const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
         const WindParameters& GetWindParameters() const { return m_Wind; }
+
+        /// GameThread で保持している利用者の描画設定を返す。
+        const AccessibilityRenderSettings& GetAccessibilityRenderSettings() const { return m_Accessibility; }
 
         /**
          * @brief 草・低木の株の束と風を設定する（GameThread）
@@ -770,7 +780,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief 画面の大きさ、垂直同期、内部解像度の倍率をまとめて反映する。
+         * @brief 画面の大きさ、垂直同期、HDR、内部解像度の倍率をまとめて反映する。
          * @note RenderWorld::BeginFrame で WaitForRender を終え、RenderThread と GPU が止まっている間だけ呼ぶ。
          */
         void ApplyDisplayChanges(const DisplayChangeRequest &request);
@@ -791,6 +801,9 @@ namespace NorvesLib::Core::Rendering
 
         /// 垂直同期が有効かどうかを返す。
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /// 反映済みの HDR 設定を返す。
+        const HdrPresentationSettings &GetHdrPresentation() const { return m_HdrPresentation; }
 
         /**
          * @brief 内部描画スケールを設定
@@ -865,6 +878,11 @@ namespace NorvesLib::Core::Rendering
          * @return 成功時true
          */
         bool CreateSwapChainFramebuffers();
+        bool CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void InvalidateSwapChainPresentationResources();
+        template <typename... Args>
+        bool FailPresentationResources(const char* message, Args... args);
 
         /**
          * @brief スワップチェーン依存の描画リソースを再生成
@@ -901,7 +919,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_PresentationLoadFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationClearFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationLoadFramebuffers;
-        bool m_bSwapChainFramebuffersReady = false;
+        enum class PresentationResourceState : uint8_t
+        {
+            Pending,
+            Ready,
+            Failed
+        };
+        PresentationResourceState m_PresentationResourceState = PresentationResourceState::Pending;
         RHI::Format m_SwapChainFormat = RHI::Format::UNKNOWN;
 
         // テスト三角形用リソース（将来的にマテリアルシステムに移行）
@@ -916,6 +940,7 @@ namespace NorvesLib::Core::Rendering
         // Blit と表示の合成の記述子は毎フレーム束ね直すので、飛行中のスロットごとに 1 組持ち、ViewRenderContext::FrameIndex で引く
         // （前のフレームの GPU が読む組を書き換えない）
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_BlitDescriptorSets;
+        RHI::BufferPtr m_PresentationParamsBuffer;
         Container::TSharedPtr<RHI::ISampler> m_BlitSampler;
         Container::TSharedPtr<RHI::IShader> m_CompositeAlphaOverFragmentShader;
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_CompositeAlphaOverDescriptorSets;
@@ -933,6 +958,7 @@ namespace NorvesLib::Core::Rendering
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
+        AccessibilityRenderSettings m_Accessibility = MakeDefaultAccessibilityRenderSettings();
         WindParameters m_Wind = MakeDefaultWindParameters();
         /** @brief 次の FramePacket へポインタだけを写す、不変の雨の調整の値。既定値で初期化する。 */
         Container::TSharedPtr<const RainTuning> m_RainTuning = Container::MakeShared<RainTuning>(MakeDefaultRainTuning());
@@ -1194,6 +1220,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_RenderHeight = 720;
         float m_RenderScale = 1.0f;
         bool m_bVSyncEnabled = true;
+        HdrPresentationSettings m_HdrPresentation;
         bool m_bMultiThreadedRendering = true;
         bool m_bMegaGeometryPassEnabled = false;
         bool m_bBoardInstanceBatchingEnabled = true;

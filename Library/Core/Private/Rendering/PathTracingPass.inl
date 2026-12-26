@@ -1,10 +1,12 @@
 ﻿// FramePacketの値スナップショットから独立したPT描画と履歴を実装する。
 #include "Rendering/PathTracingPass.h"
+#include "Container/UnorderedMap.h"
 #include "RHI/FrameResourceWriteTracker.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DfgLut.h"
 #include "Rendering/EnvironmentMapSource.h"
 #include "Rendering/FramePacket.h"
+#include "Rendering/FrameResourceOwner.h"
 #include "Rendering/LightingPassLightPacking.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/RenderResources.h"
@@ -13,6 +15,7 @@
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VolumetricFog.h"
+#include "RayTracingAlphaClipTable.h"
 #include "VolumetricFogScattering.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "RHI/IBuffer.h"
@@ -24,6 +27,7 @@
 #include "RHI/ITexture.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -58,6 +62,7 @@ namespace NorvesLib::Core::Rendering
             float FogTintAndSkyBlend[4] = {};
             /** @brief x=基準の仰角の正弦、y=余弦、zw=0 */
             float FogReferenceElevation[4] = {};
+            uint32_t RayAlphaClip[4] = {}; ///< x=場面に実在する切り抜きのビット
         };
 
         struct PathTracingInstance
@@ -78,6 +83,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t Textures[4] = {};
             /** @brief TLASと同じ物体→ワールド変換（行優先3x4）。発光三角形の標本化に使う。 */
             float ObjectToWorld[12] = {};
+            uint32_t AlphaClip[4] = {}; ///< アルベド番号、閾値と被覆率の乗数のビット列、有効フラグ
         };
 
         /** @brief 発光instanceの表の1要素。firstTriangleは発光三角形の通し番号の先頭。 */
@@ -89,8 +95,8 @@ namespace NorvesLib::Core::Rendering
             uint32_t Reserved = 0u;
         };
 
-        static_assert(sizeof(PathTracingParameters) == 304u);
-        static_assert(sizeof(PathTracingInstance) == 144u);
+        static_assert(sizeof(PathTracingParameters) == 320u);
+        static_assert(sizeof(PathTracingInstance) == 160u);
         static_assert(sizeof(PathTracingEmissiveInstance) == 16u);
         static_assert(sizeof(GPULightData) == 64u);
 
@@ -101,9 +107,9 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PathDefaultRoughnessTextureIndex = 3u;
         constexpr uint32_t PathTextureFlagBit = 0x80000000u;
         // 材質texture表の番号へ立てる、sparse（VT）の印。命中シェーダーが非常駐のタイルを読まず粗いミップへ逃げる。
-        constexpr uint32_t PathTextureSparseBit = 0x40000000u;
-        static_assert(PathTracingMaterialTextureCapacity <= PathTextureSparseBit,
-                      "材質texture表の番号がsparseの印のビットへ届きます");
+        constexpr uint32_t PathTextureSparseBit = RayTracingAlphaTextureSparseBit;
+        static_assert(PathTracingMaterialTextureUpdateAfterBindCapacity <= PathTextureSparseBit,
+                      "材質テクスチャ表の番号が sparse の印のビットに届きます");
         constexpr uint32_t PathMaterialTextureBinding = 8u;
         constexpr uint32_t PathDfgLutBinding = 9u;
         constexpr uint32_t PathEnvironmentBinding = 10u;
@@ -353,7 +359,13 @@ namespace NorvesLib::Core::Rendering
                                  sizeof(parameters.FogReferenceElevation));
         }
 
-        RHI::DescriptorSetDesc CreatePathTracingDescriptorSetDesc()
+        constexpr uint32_t GetPathMaterialTextureCapacity(bool bUpdateAfterBind)
+        {
+            return bUpdateAfterBind ? PathTracingMaterialTextureUpdateAfterBindCapacity
+                                    : PathTracingMaterialTextureFallbackCapacity;
+        }
+
+        RHI::DescriptorSetDesc CreatePathTracingDescriptorSetDesc(bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc desc;
             const RHI::ResourceBindType types[] = {
@@ -377,7 +389,8 @@ namespace NorvesLib::Core::Rendering
             materialTextures.binding = PathMaterialTextureBinding;
             materialTextures.type = RHI::ResourceBindType::CombinedImageSampler;
             materialTextures.stages = RHI::ShaderStage::AllRayTracing;
-            materialTextures.count = PathTracingMaterialTextureCapacity;
+            materialTextures.count = GetPathMaterialTextureCapacity(bUpdateAfterBind);
+            materialTextures.bUpdateAfterBind = bUpdateAfterBind;
             desc.bindings.push_back(materialTextures);
             const std::pair<uint32_t, RHI::ResourceBindType> lightingBindings[] = {
                 {PathDfgLutBinding, RHI::ResourceBindType::CombinedImageSampler},
@@ -503,6 +516,91 @@ namespace NorvesLib::Core::Rendering
                capabilities.bSampledImageArrayNonUniformIndexing;
     }
 
+    bool PathTracingPass::TryCreatePipeline(const ViewRenderContext& context, bool bUpdateAfterBind)
+    {
+        const auto closestHitShader = context.ShaderMgr->LoadShader(
+            bUpdateAfterBind ? "PathTracing/PathTracingClosestHitUpdateAfterBind.glsl"
+                             : "PathTracing/PathTracingClosestHit.glsl",
+            RHI::ShaderStage::ClosestHit);
+        const auto anyHitShader = context.ShaderMgr->LoadShader(
+            bUpdateAfterBind ? "PathTracing/PathTracingAnyHitUpdateAfterBind.glsl"
+                             : "PathTracing/PathTracingAnyHit.glsl",
+            RHI::ShaderStage::AnyHit);
+        if (!closestHitShader || !anyHitShader)
+        {
+            return false;
+        }
+
+        auto setDesc = CreatePathTracingDescriptorSetDesc(bUpdateAfterBind);
+        RHI::DescriptorSetLayoutPtr layout;
+        if (bUpdateAfterBind)
+        {
+            layout = context.Device->GetOrCreateDescriptorSetLayout(setDesc);
+            if (!layout)
+            {
+                return false;
+            }
+        }
+
+        RHI::RayTracingPipelineDesc desc;
+        RHI::RayTracingShaderGroupDesc rayGeneration;
+        rayGeneration.type = RHI::RayTracingShaderGroupType::General;
+        rayGeneration.generalShader = m_RayGenerationShader;
+        desc.shaderGroups.push_back(rayGeneration);
+        RHI::RayTracingShaderGroupDesc miss;
+        miss.type = RHI::RayTracingShaderGroupType::General;
+        miss.generalShader = m_MissShader;
+        desc.shaderGroups.push_back(miss);
+        RHI::RayTracingShaderGroupDesc hitGroup;
+        hitGroup.type = RHI::RayTracingShaderGroupType::TrianglesHit;
+        hitGroup.closestHitShader = closestHitShader;
+        hitGroup.anyHitShader = anyHitShader;
+        desc.shaderGroups.push_back(hitGroup);
+        desc.descriptorSetLayouts.push_back(std::move(setDesc));
+        if (!RHI::IsValidRayTracingPipelineDesc(desc))
+        {
+            return false;
+        }
+        auto pipeline = context.Device->CreateRayTracingPipeline(desc);
+        if (!pipeline)
+        {
+            return false;
+        }
+
+        m_Pipeline = std::move(pipeline);
+        m_ClosestHitShader = closestHitShader;
+        m_AnyHitShader = anyHitShader;
+        m_UpdateAfterBindLayout = std::move(layout);
+        return true;
+    }
+
+    bool PathTracingPass::SwitchMaterialTableToFallback(const ViewRenderContext& context)
+    {
+        try
+        {
+            if (!context.Device || !context.ShaderMgr || !TryCreatePipeline(context, false))
+            {
+                return false;
+            }
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        // どの履歴の枠にも、印なしのパイプラインと互換性のないセットを残さない。
+        for (History& history : m_Histories)
+        {
+            for (FrameResources& slot : history.FrameSlots)
+            {
+                slot.DescriptorSet.reset();
+            }
+        }
+        NORVES_LOG_WARNING("PathTracingPass",
+                           "パストレーサーの材質テクスチャ表に印付きの記述子セットを用意できないため、256 枠の構成に切り替えます");
+        return true;
+    }
+
     bool PathTracingPass::Initialize(ViewRenderContext& context)
     {
         if (m_bInitialized)
@@ -519,34 +617,35 @@ namespace NorvesLib::Core::Rendering
             "PathTracing/PathTracingRayGen.glsl", RHI::ShaderStage::RayGen);
         m_MissShader = context.ShaderMgr->LoadShader(
             "PathTracing/PathTracingMiss.glsl", RHI::ShaderStage::Miss);
-        m_ClosestHitShader = context.ShaderMgr->LoadShader(
-            "PathTracing/PathTracingClosestHit.glsl", RHI::ShaderStage::ClosestHit);
-        if (!m_RayGenerationShader || !m_MissShader || !m_ClosestHitShader)
+        if (!m_RayGenerationShader || !m_MissShader)
         {
             Shutdown();
             return false;
         }
 
-        RHI::RayTracingPipelineDesc desc;
-        RHI::RayTracingShaderGroupDesc rayGeneration;
-        rayGeneration.type = RHI::RayTracingShaderGroupType::General;
-        rayGeneration.generalShader = m_RayGenerationShader;
-        desc.shaderGroups.push_back(rayGeneration);
-        RHI::RayTracingShaderGroupDesc miss;
-        miss.type = RHI::RayTracingShaderGroupType::General;
-        miss.generalShader = m_MissShader;
-        desc.shaderGroups.push_back(miss);
-        RHI::RayTracingShaderGroupDesc closestHit;
-        closestHit.type = RHI::RayTracingShaderGroupType::TrianglesHit;
-        closestHit.closestHitShader = m_ClosestHitShader;
-        desc.shaderGroups.push_back(closestHit);
-        desc.descriptorSetLayouts.push_back(CreatePathTracingDescriptorSetDesc());
-        if (!RHI::IsValidRayTracingPipelineDesc(desc))
+        // 材質テクスチャの配列を含む印付きのレイアウトが上限に収まるかを調べる。
+        if (CanUseUpdateAfterBindTextureArray(context.Device->GetCapabilities(),
+                                              {CreatePathTracingDescriptorSetDesc(true)}))
+        {
+            try
+            {
+                TryCreatePipeline(context, true);
+            }
+            catch (...)
+            {
+                // 印付きの構成を作る途中で例外が出た場合も、通常の構成へ戻す。
+            }
+            if (!m_Pipeline)
+            {
+                NORVES_LOG_WARNING("PathTracingPass",
+                                   "印付きの記述子でパストレーサーの材質テクスチャ表を作れないため、256 枠の構成を使います");
+            }
+        }
+        if (!m_Pipeline && !TryCreatePipeline(context, false))
         {
             Shutdown();
             return false;
         }
-        m_Pipeline = context.Device->CreateRayTracingPipeline(desc);
 
         RHI::SamplerDesc samplerDesc;
         samplerDesc.filterMin = RHI::FilterMode::Point;
@@ -660,7 +759,7 @@ namespace NorvesLib::Core::Rendering
             if (!m_EnvironmentMapTexture)
             {
                 NORVES_LOG_WARNING("PathTracingPass",
-                                   "Environment map could not be loaded; the environment stays black");
+                                   "環境マップを読み込めなかったため、環境光は黒のままです");
             }
         }
         m_bInitialized = true;
@@ -671,9 +770,11 @@ namespace NorvesLib::Core::Rendering
     {
         m_Histories.clear();
         m_Pipeline.reset();
+        m_UpdateAfterBindLayout.reset();
         m_RayGenerationShader.reset();
         m_MissShader.reset();
         m_ClosestHitShader.reset();
+        m_AnyHitShader.reset();
         m_Sampler.reset();
         m_MaterialSampler.reset();
         m_DefaultWhiteTexture.reset();
@@ -760,11 +861,24 @@ namespace NorvesLib::Core::Rendering
         return history;
     }
 
+    RHI::DescriptorSetPtr PathTracingPass::TryCreateFrameDescriptorSet(const ViewRenderContext& context) const
+    {
+        RHI::FrameResourceProtectedCreationScope protectedCreation;
+        try
+        {
+            return m_UpdateAfterBindLayout
+                ? context.Device->CreateDescriptorSet(m_UpdateAfterBindLayout->GetDesc())
+                : context.Device->CreateDescriptorSet(CreatePathTracingDescriptorSetDesc());
+        }
+        catch (...)
+        {
+            return {};
+        }
+    }
+
     PathTracingPass::FrameResources* PathTracingPass::FindOrCreateFrameResources(
         const ViewRenderContext& context, History& history)
     {
-        // 飛行中のフレームの番号で引く枠の資源なので、守られていない上書きの見張りへ「守られている」と登録する
-        RHI::FrameResourceProtectedCreationScope protectedCreation;
         FrameResources* frameResources = nullptr;
         for (FrameResources& entry : history.FrameSlots)
         {
@@ -783,17 +897,23 @@ namespace NorvesLib::Core::Rendering
         }
         if (!frameResources->ParametersBuffer)
         {
+            RHI::FrameResourceProtectedCreationScope protectedCreation;
             RHI::BufferDesc desc(sizeof(PathTracingParameters),
                                  RHI::ResourceUsage::ConstantBuffer, true,
                                  "PathTracing.Parameters");
             frameResources->ParametersBuffer = context.Device->CreateBuffer(desc);
         }
-        if (!frameResources->DescriptorSet)
+        const bool bBorrowSet = m_UpdateAfterBindLayout && context.FrameResources;
+        if (!bBorrowSet && !frameResources->DescriptorSet)
         {
-            frameResources->DescriptorSet = context.Device->CreateDescriptorSet(
-                CreatePathTracingDescriptorSetDesc());
+            frameResources->DescriptorSet = TryCreateFrameDescriptorSet(context);
+            if (!frameResources->DescriptorSet && m_UpdateAfterBindLayout &&
+                SwitchMaterialTableToFallback(context))
+            {
+                frameResources->DescriptorSet = TryCreateFrameDescriptorSet(context);
+            }
         }
-        return frameResources->ParametersBuffer && frameResources->DescriptorSet
+        return frameResources->ParametersBuffer && (bBorrowSet || frameResources->DescriptorSet)
                    ? frameResources
                    : nullptr;
     }
@@ -812,14 +932,21 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<PathTracingInstance> instances;
         instances.resize(scene.Instances.size());
 
-        // 材質texture表。先頭4要素にGBufferと同じ既定textureを置き、有効なhandleは重複を除いて追加する。
+        // 先頭 4 枠は GBuffer と同じ既定値に固定し、以降は最初に見つけた順に番号を付ける。
+        const uint32_t capacity = GetPathMaterialTextureCapacity(m_UpdateAfterBindLayout != nullptr);
         Container::VariableArray<RHI::TexturePtr>& textureTable = frameResources.MaterialTextures;
         textureTable.clear();
         textureTable.push_back(m_DefaultWhiteTexture);
         textureTable.push_back(m_DefaultFlatNormalTexture);
         textureTable.push_back(m_DefaultBlackTexture);
         textureTable.push_back(m_DefaultMidGrayTexture);
-        const auto resolveTextureIndex = [&](TextureHandle handle, uint32_t defaultIndex) -> uint32_t
+        Container::UnorderedMap<const RHI::ITexture*, uint32_t> textureIndices;
+        for (uint32_t index = 0u; index < textureTable.size(); ++index)
+        {
+            textureIndices.emplace(textureTable[index].get(), index);
+        }
+        const auto resolveTextureIndex = [&](TextureHandle handle, uint32_t defaultIndex,
+                                             bool* bOverflow = nullptr) -> uint32_t
         {
             if (!handle.IsValid() || !context.Resources.Textures)
             {
@@ -831,25 +958,29 @@ namespace NorvesLib::Core::Rendering
                 return defaultIndex;
             }
             const uint32_t sparseBit = texture->IsSparse() ? PathTextureSparseBit : 0u;
-            for (uint32_t index = 0u; index < textureTable.size(); ++index)
+            const auto existing = textureIndices.find(texture.get());
+            if (existing != textureIndices.end())
             {
-                if (textureTable[index] == texture)
-                {
-                    return index | sparseBit;
-                }
+                return existing->second | sparseBit;
             }
-            if (textureTable.size() >= PathTracingMaterialTextureCapacity)
+            if (textureTable.size() >= capacity)
             {
                 if (!m_bMaterialTextureOverflowReported)
                 {
                     NORVES_LOG_WARNING("PathTracingPass",
-                                       "Material texture table is full; remaining textures use defaults");
+                                       "パストレーサーの材質テクスチャ表が満杯です。入らないテクスチャには既定値を使います");
                     m_bMaterialTextureOverflowReported = true;
+                }
+                if (bOverflow)
+                {
+                    *bOverflow = true;
                 }
                 return defaultIndex;
             }
+            const uint32_t index = static_cast<uint32_t>(textureTable.size());
             textureTable.push_back(texture);
-            return static_cast<uint32_t>(textureTable.size() - 1u) | sparseBit;
+            textureIndices.emplace(texture.get(), index);
+            return index | sparseBit;
         };
 
         for (const RayTracingSceneInstanceSnapshot& snapshot : scene.Instances)
@@ -923,8 +1054,20 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.ObjectColor[channel] = snapshot.Material.ObjectColor[channel];
             }
+            bool bAlbedoTextureOverflow = false;
             instance.Textures[0] = resolveTextureIndex(snapshot.Material.AlbedoTexture,
-                                                       PathDefaultAlbedoTextureIndex);
+                                                       PathDefaultAlbedoTextureIndex,
+                                                       &bAlbedoTextureOverflow);
+            if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque &&
+                snapshot.VertexStride >= RayTracingAlphaVertexMinimumStride &&
+                snapshot.VertexStride % 4u == 0u && !bAlbedoTextureOverflow)
+            {
+                instance.AlphaClip[0] = instance.Textures[0];
+                instance.AlphaClip[1] = std::bit_cast<uint32_t>(snapshot.Material.AlphaCutoff);
+                instance.AlphaClip[2] =
+                    std::bit_cast<uint32_t>(snapshot.Material.AlphaCoverageMultiplier);
+                instance.AlphaClip[3] = RayTracingAlphaClipFlagEnabled;
+            }
             instance.Textures[1] = resolveTextureIndex(snapshot.Material.NormalTexture,
                                                        PathDefaultNormalTextureIndex);
             if (snapshot.Material.bNormalTwoChannel)
@@ -1286,6 +1429,46 @@ namespace NorvesLib::Core::Rendering
             history.TextureStates[0] = RHI::ResourceState::ShaderResource;
             history.TextureStates[1] = RHI::ResourceState::ShaderResource;
         };
+        RHI::DescriptorSetPtr descriptorSet = frameResources.DescriptorSet;
+        if (m_UpdateAfterBindLayout && context.FrameResources)
+        {
+            try
+            {
+                descriptorSet = context.FrameResources->AllocateDescriptorSet(m_UpdateAfterBindLayout).Set;
+            }
+            catch (...)
+            {
+                descriptorSet.reset();
+            }
+            if (!descriptorSet)
+            {
+                if (!SwitchMaterialTableToFallback(context))
+                {
+                    restoreTextureStates();
+                    return;
+                }
+                frameResources.DescriptorSet = TryCreateFrameDescriptorSet(context);
+                descriptorSet = frameResources.DescriptorSet;
+                // 宣言時の番号を 256 枠で振り直し、カメラ標本を選ぶ前に累積を判定する。
+                if (!descriptorSet || !PrepareInstances(context, frameResources))
+                {
+                    restoreTextureStates();
+                    return;
+                }
+                m_BoundMaterialTextureCount = static_cast<uint32_t>(frameResources.MaterialTextures.size());
+                if (history.SampleCount > 0u &&
+                    history.MaterialTextureSignature != m_DeclaredMaterialTextureSignature)
+                {
+                    history.ResetAccumulation();
+                }
+            }
+        }
+        if (!descriptorSet)
+        {
+            restoreTextureStates();
+            return;
+        }
+
         // 空の有効性が変わった累積は捨てる。カメラ標本の添字を決める前に判定する。
         const SkyAtmosphereParameters sky = SanitizeSkyAtmosphereParameters(
             context.SnapshotScene ? context.SnapshotScene->SkyAtmosphere :
@@ -1347,6 +1530,7 @@ namespace NorvesLib::Core::Rendering
         parameters.ImageState[3] = static_cast<uint32_t>(
             context.SnapshotRayTracingScene->Instances.size());
         parameters.ImageState[2] = history.SampleCount;
+        parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->GetMaskedInstanceBits();
         if (bSkyValid)
         {
             const Math::Vector3 sunDirection = MakeSunDirectionFromAltitudeAzimuth(
@@ -1394,7 +1578,6 @@ namespace NorvesLib::Core::Rendering
         parameters.SampleState[3] = static_cast<uint32_t>(m_TransportScope);
         frameResources.ParametersBuffer->Update(&parameters, sizeof(parameters));
 
-        RHI::DescriptorSetPtr descriptorSet = frameResources.DescriptorSet;
         RHI::AccelerationStructurePtr topLevel =
             context.SnapshotRayTracingScene->TopLevel;
         if (cameraSample.ShutterTime < 1.0f)
@@ -1483,8 +1666,11 @@ namespace NorvesLib::Core::Rendering
         {
             descriptorSet->BindSampler(binding, bSkyValid ? context.SkyAtmosphere.Sampler : m_Sampler);
         }
-        // 配列の全要素を埋める。表にない要素は既定の白textureにする。
-        for (uint32_t element = 0u; element < PathTracingMaterialTextureCapacity; ++element)
+        // 部分束縛できるときは表の範囲だけを書き、通常の構成では残りを白で埋める。
+        const uint32_t writeCount = m_UpdateAfterBindLayout
+            ? static_cast<uint32_t>(frameResources.MaterialTextures.size())
+            : PathTracingMaterialTextureFallbackCapacity;
+        for (uint32_t element = 0u; element < writeCount; ++element)
         {
             const RHI::TexturePtr& texture = element < frameResources.MaterialTextures.size()
                 ? frameResources.MaterialTextures[element]

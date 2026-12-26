@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "HighlightTag.h"
 #include "Rendering/FurTypes.h"
 #include "SkinnedMeshTypes.h"
 #include "MaterialTypes.h"
@@ -144,6 +145,7 @@ namespace NorvesLib::Core::Rendering
         // インスタンスのデータの NormalMatrix[3] に段の遷移のフェードの値を持つ描画か。
         // GBuffer はディザの版で、解決の後の重ね描きとして描く。
         bool bLodCrossfade = false;
+        HighlightTag Highlight = HighlightTag::None;
 
         // カスタムデータ
         float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // シェーダーに渡すカスタムデータ
@@ -401,6 +403,7 @@ namespace NorvesLib::Core::Rendering
         float SortDepth = 0.0f;
         bool bCastShadow = true;       // シャドウを落とすか
         bool bSkyMapProxy = false;     // 空の遮蔽のマップが受け持つ樹冠か
+        HighlightTag Highlight = HighlightTag::None;
 
         // ========================================
         // バッチキー
@@ -587,13 +590,16 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief バッチキーからバッチを検索または作成
          * @param key バッチキー
+         * @param highlight 検査済みの輪郭タグ
          * @return バッチへの参照
          */
-        MeshBatch &FindOrCreateBatch(uint64_t key);
+        MeshBatch &FindOrCreateBatch(uint64_t key, HighlightTag highlight);
 
     private:
         // バッチマップ（キー -> バッチインデックス）
         Container::UnorderedMap<uint64_t, uint32_t> m_BatchMap;
+        // None は従来の表を使い、残りはタグごとに別の表で同じキーを引く。
+        Container::FixedArray<Container::UnorderedMap<uint64_t, uint32_t>, HighlightTagCount - 1> m_HighlightBatchMaps;
 
         // バッチリスト
         Container::VariableArray<MeshBatch> m_Batches;

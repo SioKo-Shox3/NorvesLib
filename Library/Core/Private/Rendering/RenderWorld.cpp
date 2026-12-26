@@ -7,6 +7,7 @@
 #include "Rendering/Viewport.h"
 #include "Resource/GLTFAnalyzer.h"
 #include "RHI/IDevice.h"
+#include "RHI/ISwapChain.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
 #include <algorithm>
@@ -87,6 +88,7 @@ namespace NorvesLib::Core::Rendering
         coordSettings.RenderScale = m_RenderScale;
         coordSettings.BackBufferCount = settings.BackBufferCount;
         coordSettings.bVSync = settings.bVSync;
+        coordSettings.HdrPresentation = m_bHdrPresentationPending ? m_PendingHdrPresentation : settings.HdrPresentation;
         coordSettings.bEnableMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         coordSettings.MaxDrawCallsPerFrame = settings.MaxDrawCallsPerFrame;
         coordSettings.bEnableValidation = settings.bEnableValidation;
@@ -142,6 +144,7 @@ namespace NorvesLib::Core::Rendering
             LOG_INFO("RenderThread started (multi-threaded rendering enabled)");
         }
 
+        m_bHdrPresentationPending = false;
         m_bInitialized = true;
         LOG_INFO("RenderWorld::Initialize() - Initialization completed successfully");
         return true;
@@ -195,6 +198,7 @@ namespace NorvesLib::Core::Rendering
         // デバイス参照の解放（Engine層がRHI終了を管理）
         m_Device.reset();
 
+        m_bHdrPresentationPending = false;
         m_bInitialized = false;
         LOG_INFO("RenderWorld::Shutdown() - Shutdown completed");
     }
@@ -228,7 +232,7 @@ namespace NorvesLib::Core::Rendering
 
         bool bRenderThreadQuiesced = false;
 
-        // 垂直同期と倍率が反映済みの値に戻っていれば、描画の完了を待つ必要はない。
+        // 垂直同期、HDR、倍率が反映済みの値に戻っていれば、描画の完了を待つ必要はない。
         DisplayChangeRequest request;
         bool bExpectedResizePending = true;
         if (m_bResizePending.CompareExchangeStrong(bExpectedResizePending,
@@ -251,7 +255,14 @@ namespace NorvesLib::Core::Rendering
             request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetRenderScale()) >= RenderScaleEpsilon;
         }
 
-        if (request.bHasSize || request.bHasVSync || request.bHasRenderScale)
+        if (m_bHdrPresentationPending)
+        {
+            m_bHdrPresentationPending = false;
+            request.HdrPresentation = m_PendingHdrPresentation;
+            request.bHasHdrPresentation = request.HdrPresentation != m_RenderingCoordinator.GetHdrPresentation();
+        }
+
+        if (request.bHasSize || request.bHasVSync || request.bHasRenderScale || request.bHasHdrPresentation)
         {
             WaitForRender();
             bRenderThreadQuiesced = true;
@@ -396,6 +407,11 @@ namespace NorvesLib::Core::Rendering
     void RenderWorld::SetVolumetricFogParameters(const VolumetricFogParameters& parameters)
     {
         m_RenderingCoordinator.SetVolumetricFogParameters(parameters);
+    }
+
+    void RenderWorld::SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings)
+    {
+        m_RenderingCoordinator.SetAccessibilityRenderSettings(settings);
     }
 
     void RenderWorld::SetPaleFlatParameters(const PaleFlatParameters& parameters)
@@ -852,6 +868,39 @@ namespace NorvesLib::Core::Rendering
         m_RenderScale = renderScale;
         m_PendingRenderScale.Store(renderScale, std::memory_order_release);
         m_bRenderScalePending.Store(true, std::memory_order_release);
+    }
+
+    void RenderWorld::SetHdrPresentation(const HdrPresentationSettings &settings)
+    {
+        m_PendingHdrPresentation = settings;
+        m_bHdrPresentationPending = true;
+    }
+
+    Container::VariableArray<RHI::PresentationSurfaceCandidate> RenderWorld::QueryPresentationSurfaces() const
+    {
+        if (!m_bInitialized)
+        {
+            return {};
+        }
+
+        // Screen が持つスワップチェーンは初期化から描画スレッドの停止まで同じオブジェクトを使う。
+        const auto swapChain = m_RenderingCoordinator.GetScreen().GetSwapChain();
+        if (!swapChain)
+        {
+            return {};
+        }
+        return swapChain->QueryPresentationSurfaces();
+    }
+
+    bool RenderWorld::IsRequestedSurfacePending() const
+    {
+        if (!m_bInitialized)
+        {
+            return false;
+        }
+
+        const auto swapChain = m_RenderingCoordinator.GetScreen().GetSwapChain();
+        return swapChain && swapChain->IsRequestedSurfacePending();
     }
 
     void RenderWorld::SetVSync(bool bEnabled)

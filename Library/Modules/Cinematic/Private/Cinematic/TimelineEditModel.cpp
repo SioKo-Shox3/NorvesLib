@@ -19,9 +19,22 @@ namespace NorvesLib::Modules::Cinematic
             return TimelineKeyValueType::Quaternion;
         case TimelineChannelId::VisibilityKeys:
             return TimelineKeyValueType::Bool;
-        default:
-            return TimelineKeyValueType::Float;
+        case TimelineChannelId::CameraFocalLengthMm:
+        case TimelineChannelId::CameraAperture:
+        case TimelineChannelId::CameraExposureEV100:
+        case TimelineChannelId::CameraFocusDistance:
+        case TimelineChannelId::CameraLetterbox:
+        case TimelineChannelId::CameraFade:
+        case TimelineChannelId::EnvSunAltitudeDegrees:
+        case TimelineChannelId::EnvSunAzimuthDegrees:
+        case TimelineChannelId::EnvFog:
+        case TimelineChannelId::EnvTimeOfDayHours:
+        case TimelineChannelId::EnvRainIntensity:
+        case TimelineChannelId::EnvCloudCover:
+        case TimelineChannelId::PostExposureCompensation:
+            break;
         }
+        return TimelineKeyValueType::Float;
     }
 
     TimelineTrackKind GetTimelineChannelTrackKind(TimelineChannelId channel)
@@ -45,6 +58,9 @@ namespace NorvesLib::Modules::Cinematic
         case TimelineChannelId::EnvSunAltitudeDegrees:
         case TimelineChannelId::EnvSunAzimuthDegrees:
         case TimelineChannelId::EnvFog:
+        case TimelineChannelId::EnvTimeOfDayHours:
+        case TimelineChannelId::EnvRainIntensity:
+        case TimelineChannelId::EnvCloudCover:
             return TimelineTrackKind::Env;
         case TimelineChannelId::PostExposureCompensation:
             return TimelineTrackKind::Post;

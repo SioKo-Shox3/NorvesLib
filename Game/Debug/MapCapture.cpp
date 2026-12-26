@@ -12,6 +12,7 @@
 #include "Core/Public/Object/World.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/SceneView.h"
 #include "Core/Public/Text/JsonDocument.h"
@@ -651,7 +652,7 @@ namespace Game::Debug
             return;
         }
         const uint64_t rendered = renderWorld.GetRenderedFrameCount();
-        const Scene::MapCaptureTile& tile = m_Plan.Tiles[m_TileIndex];
+        Scene::MapCaptureTile& tile = m_Plan.Tiles[m_TileIndex];
         if (m_Phase == Phase::Settling)
         {
             if (m_bCameraApplied && !m_bFirstMoveStarted)
@@ -660,7 +661,11 @@ namespace Game::Debug
                 m_Settle.RestartAfterMove(rendered, m_Plan.Spec.SettleFrames);
                 return;
             }
-            if (!m_Settle.OnPostRender(renderWorld, bOtherPending, rendered, "MAP_CAPTURE", tile.FileName.c_str()))
+            // 要求時のログには現在の表示設定を使い、保存名は読み戻した画面から決める。
+            const auto mode = renderWorld.GetRenderingCoordinator().GetHdrPresentation().Mode;
+            const String requestedName = mode == NorvesLib::RHI::HdrMode::Off
+                ? tile.FileName : R::MakeHdrCapturePath(tile.FileName);
+            if (!m_Settle.OnPostRender(renderWorld, bOtherPending, rendered, "MAP_CAPTURE", requestedName.c_str()))
             {
                 return;
             }
@@ -679,7 +684,7 @@ namespace Game::Debug
             }
             m_Phase = Phase::WaitingResult;
             m_WaitStartRenderedFrame = rendered;
-            LOG_INFO("MAP_CAPTURE tile=%s requested rendered=%llu", tile.FileName.c_str(),
+            LOG_INFO("MAP_CAPTURE tile=%s requested rendered=%llu", requestedName.c_str(),
                        static_cast<unsigned long long>(rendered));
             return;
         }
@@ -706,14 +711,25 @@ namespace Game::Debug
             return;
         }
         const String path = m_Plan.Spec.OutputDirectory + "/" + tile.FileName;
-        if (!CropFrame(frame, tile) || !SaveCapturedFramePng(frame, path))
+        String writtenPath;
+        bool bSaved = false;
+        if (CropFrame(frame, tile))
         {
-            LOG_ERROR("MAP_CAPTURE タイルを保存できません path=%s", path.c_str());
+            bSaved = SaveCapturedFrameImage(frame, path, &writtenPath);
+        }
+        else
+        {
+            writtenPath = R::IsHdrPresentationCapture(frame) ? R::MakeHdrCapturePath(path) : path;
+        }
+        tile.FileName = writtenPath.substr(m_Plan.Spec.OutputDirectory.size() + 1);
+        if (!bSaved)
+        {
+            LOG_ERROR("MAP_CAPTURE タイルを保存できません path=%s", writtenPath.c_str());
             Fail("save_failed");
             return;
         }
         LOG_INFO("MAP_CAPTURE tile=%s saved width=%u height=%u path=%s", tile.FileName.c_str(),
-                   frame.Width, frame.Height, path.c_str());
+                   frame.Width, frame.Height, writtenPath.c_str());
         ++m_TileIndex;
         if (m_TileIndex < m_Plan.Tiles.size())
         {

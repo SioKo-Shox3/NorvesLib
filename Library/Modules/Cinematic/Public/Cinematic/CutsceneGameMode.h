@@ -1,6 +1,7 @@
 ﻿// 全画面のカットシーンを再生するゲームモードと登録用の設定を定義する。
 #pragma once
 
+#include "Cinematic/CutscenePlaybackRegistry.h"
 #include "Cinematic/CutscenePlayer.h"
 #include "Container/PointerTypes.h"
 #include "Delegate/Delegate.h"
@@ -45,6 +46,7 @@ namespace NorvesLib::Modules::Cinematic
         Core::GameMode::GameModeParams Params;
         Core::Container::TUniquePtr<ICutsceneHost> Host;
         Core::Container::TUniquePtr<CutscenePlayer> Player;
+        CutscenePlaybackHandle Playback;
         Core::Container::TUniquePtr<CutsceneInputController> Input;
         double ElapsedSeconds = 0.0;
         bool bContextPushed = false;

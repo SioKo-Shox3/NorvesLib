@@ -12,6 +12,7 @@
 #include "Core/Public/Math/GeometryTypes.h"
 #include "Core/Public/Rendering/MaterialTypes.h"
 #include "GameModes/AssetPreview/AssetViewerModel.h"
+#include "GameModes/AssetPreview/AssetViewerReloadPlan.h"
 
 #include <cstddef>
 
@@ -98,6 +99,17 @@ namespace Game::GameModes
         const NorvesLib::Core::SkeletalAssetResource& asset,
         size_t clipIndex,
         bool bPlaying, float timeSeconds);
+
+    /// 表示中のクリップと再生設定を記録する。バインド姿勢ではクリップを選択していないものとする。
+    AssetViewerPlaybackState CaptureAssetPreviewPlayback(
+        const NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const NorvesLib::Core::SkeletalAssetResource& asset);
+
+    /// 新しい資産で同名のクリップを選び直す。復元できない場合はバインド姿勢に戻して偽を返す。
+    bool RestoreAssetPreviewPlayback(
+        NorvesLib::Core::Component::SkinnedMeshComponent& component,
+        const NorvesLib::Core::SkeletalAssetResource& asset,
+        const AssetViewerPlaybackState& state);
 
     /// 取り付けた資産の再生を止め、バインド姿勢に戻す。
     void ResetAssetPreviewBindPose(

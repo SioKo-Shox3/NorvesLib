@@ -65,15 +65,55 @@ namespace NorvesLib::Core::Rendering
         bool bGameThreadTimingsAvailable = false;
     };
 
-    /// 影を落とす不透明物体のinstance mask。DDGI・RTGIの光線はこのbitを調べ、RTの影の光線は0x04も調べる。
-    /// Assets/Shaders/Common/RayTracingInstanceMask.glslと一致させる。
+    /// 以下の instance mask の値と切り抜きビットを計算する式は Assets/Shaders/Common/RayTracingInstanceMask.glsl と一致させる。
+    /// 影を落とす不透明物体。RT の影・RTGI・DDGI・パストレーサーの各パスの全光線が調べる。
     inline constexpr uint8_t RayTracingInstanceMaskShadowCaster = 0x01u;
-    /// 影を落とさない不透明物体のinstance mask。全bitで調べるパストレーサーだけが当たる。
+    /// 影を落とさない不透明物体。パストレーサーの全光線と、
+    /// SetRTGINonShadowCasterOcclusion が有効なときの RTGI の拡散光線だけが調べる。
     inline constexpr uint8_t RayTracingInstanceMaskNonShadowCaster = 0x02u;
-    /// 空の遮蔽のマップが受け持つ樹冠（影を落とす物）。RTの影の光線（0x01|0x04）と全bitで調べるパストレーサーだけが当たり、
-    /// DDGI・RTGIの光線（0x01、拡散の0x03）には当たらない。0x02を立てないのは、
-    /// SetRTGINonShadowCasterOcclusionの拡散の光線（0x03）にも当てないため。
+    /// 空の遮蔽マップが受け持つ不透明な樹冠。RT の影とパストレーサーの全光線だけが調べる。
+    /// RTGI の拡散光線が影を落とさない物体も調べる設定でも、樹冠はその対象外。
     inline constexpr uint8_t RayTracingInstanceMaskSkyMapProxy = 0x04u;
+    /// 影を落とす切り抜き物体。対応する不透明ビット（0x01）と同じ光線が調べる。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedShadowCaster = 0x08u;
+    /// 影を落とさない切り抜き物体。対応する不透明ビット（0x02）と同じ光線が調べる。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedNonShadowCaster = 0x10u;
+    /// 空の遮蔽マップが受け持つ切り抜きの樹冠。対応する不透明ビット（0x04）と同じ光線が調べる。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedSkyMapProxy = 0x20u;
+    /// 切り抜きの全ビット。
+    inline constexpr uint8_t RayTracingInstanceMaskMaskedAll = 0x38u;
+
+    /// インスタンスの不透明ビットを、同じ光線が調べる切り抜きビットに置き換える。
+    inline constexpr uint8_t RayTracingInstanceMaskToMasked(uint8_t opaqueMask)
+    {
+        return static_cast<uint8_t>((opaqueMask & 0x07u) << 3u);
+    }
+
+    /// 光線の cull mask の不透明ビットに対応する切り抜きビット（0x01→0x08、0x02→0x10、0x04→0x20）を返す。
+    inline constexpr uint32_t RayTracingMaskedEquivalentBits(uint32_t opaqueCullMask)
+    {
+        return (opaqueCullMask & 0x07u) << 3u;
+    }
+
+    /// どちらの構成でも光線の cull mask に、同じ意味の切り抜きビットを足す。
+    /// パストレーサーの cull mask は、すべてのビットを含む 0xff のまま。
+    inline constexpr uint32_t RayTracingCullMaskWithMaskedEquivalents(uint32_t opaqueCullMask)
+    {
+        return opaqueCullMask | RayTracingMaskedEquivalentBits(opaqueCullMask);
+    }
+
+    /// パスが撃つ全光線の不透明ビットの論理和を使い、場面に実在する切り抜きに当たり得るかを判定する。
+    /// 重なりが無いフレームでは、RT の影・RTGI・DDGI は切り抜き用の配列と any-hit を持たない従来構成で撃つ。
+    inline constexpr bool RayTracingPassNeedsAlphaClip(uint32_t passOpaqueCullMasks, uint32_t sceneMaskedBits)
+    {
+        return (RayTracingMaskedEquivalentBits(passOpaqueCullMasks) & sceneMaskedBits) != 0u;
+    }
+
+    inline constexpr bool IsRayTracingShadowCasterMask(uint8_t mask)
+    {
+        return (mask & (RayTracingInstanceMaskShadowCaster |
+                        RayTracingInstanceMaskMaskedShadowCaster)) != 0u;
+    }
 
     /** @brief スキンの描画から借りる、レイトレーシング用の変形入力と選別用の境界 */
     struct RayTracingSkinnedInstanceSource
@@ -213,16 +253,12 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        /**
-         * @brief DDGI・RTGIのfallback用に、instance mask 0x01の物体があるか
-         *
-         * 0x01の物体がないシーンでは、DDGI・RTGIは従来の空のシーンと同じくfallbackする。
-         */
+        /** @brief DDGI・RTGIのfallback用に、影を落とす不透明物体または切り抜き物体があるか */
         bool HasShadowCasters() const
         {
             for (const RayTracingSceneInstanceSnapshot& instance : Instances)
             {
-                if ((instance.Instance.mask & RayTracingInstanceMaskShadowCaster) != 0u)
+                if (IsRayTracingShadowCasterMask(instance.Instance.mask))
                 {
                     return true;
                 }
@@ -230,18 +266,34 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        /** @brief RTの影の光線が当たるinstance mask 0x01または0x04の物体があるか */
+        /** @brief RTの影の光線が当たる、不透明または切り抜きの遮蔽物があるか */
         bool HasRayTracingShadowCasters() const
         {
+            constexpr uint8_t shadowMask = RayTracingInstanceMaskShadowCaster |
+                                           RayTracingInstanceMaskSkyMapProxy |
+                                           RayTracingInstanceMaskMaskedShadowCaster |
+                                           RayTracingInstanceMaskMaskedSkyMapProxy;
             for (const RayTracingSceneInstanceSnapshot& instance : Instances)
             {
-                if ((instance.Instance.mask & (RayTracingInstanceMaskShadowCaster |
-                                               RayTracingInstanceMaskSkyMapProxy)) != 0u)
+                if ((instance.Instance.mask & shadowMask) != 0u)
                 {
                     return true;
                 }
             }
             return false;
+        }
+
+        /// 場面に実在するインスタンスの切り抜きビットの論理和を返す。
+        /// 切り抜き構成では、各光線の cull mask がこの値に掛かる場合だけ不透明フラグを外す。
+        uint32_t GetMaskedInstanceBits() const
+        {
+            uint32_t maskedBits = 0u;
+            for (const RayTracingSceneInstanceSnapshot& instance : Instances)
+            {
+                maskedBits |= static_cast<uint32_t>(instance.Instance.mask) &
+                              static_cast<uint32_t>(RayTracingInstanceMaskMaskedAll);
+            }
+            return maskedBits;
         }
 
         void Clear()
