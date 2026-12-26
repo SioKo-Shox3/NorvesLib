@@ -9181,24 +9181,27 @@ namespace NorvesLib::Core::Rendering
                 ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight);
             }
         }
-        if (!m_MainSceneView)
+        for (const auto &view : m_Views)
         {
-            return;
-        }
-        for (uint32_t i = 0; i < m_MainSceneView->GetViewportCount(); ++i)
-        {
-            const auto viewport = m_MainSceneView->GetViewport(i);
-            if (!viewport)
+            if (!view || view->GetViewType() != ViewType::Scene)
             {
                 continue;
             }
-            auto camera = viewport->GetCamera();
-            if (ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight))
+            for (uint32_t i = 0; i < view->GetViewportCount(); ++i)
             {
-                // SetCamera は参照先の ID も書き換えるので、個別に指定された ID を保つ。
-                const auto cameraId = viewport->GetCameraId();
-                viewport->SetCamera(camera);
-                viewport->SetCameraId(cameraId);
+                const auto viewport = view->GetViewport(i);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto camera = viewport->GetCamera();
+                if (ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight))
+                {
+                    // SetCamera は参照先の ID も書き換えるので、個別に指定された ID を保つ。
+                    const auto cameraId = viewport->GetCameraId();
+                    viewport->SetCamera(camera);
+                    viewport->SetCameraId(cameraId);
+                }
             }
         }
     }
