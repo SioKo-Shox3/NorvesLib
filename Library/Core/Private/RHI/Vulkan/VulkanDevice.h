@@ -211,12 +211,12 @@ namespace NorvesLib::RHI::Vulkan
         void WaitIdle() override;
         bool IsDeviceLost() const override;
         bool TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const override;
-        void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
+        void MarkDeviceLost(RHI::DeviceLostKind kind, vk::Result result, const char* site, bool bInjected = false) noexcept;
         bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
 #if NORVES_BUILD_DEVELOPMENT
-        [[noreturn]] void ThrowForcedDeviceLost(const char* message);
+        [[noreturn]] void ThrowForcedDeviceLost(const char* site, const char* message);
 #endif
-        void ThrowIfFatalResult(vk::Result result, const char* message);
+        void ThrowIfFatalResult(vk::Result result, const char* site, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -636,7 +636,7 @@ namespace NorvesLib::RHI::Vulkan
         static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
                                                                             const VulkanQueueFamilyIndices &queues);
         void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
-        void ReportDeviceFaultOnce() noexcept;
+        void CaptureDeviceFaultOnce(vk::Result result, const char* site, bool bInjected) noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)
