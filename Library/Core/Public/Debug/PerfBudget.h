@@ -141,6 +141,55 @@ namespace NorvesLib::Debug
         uint64_t m_TotalViolationCount = 0u;
         bool m_bVideoMemoryNearLimit = false;
     };
+
+    struct HitchReport;
+    struct VideoMemoryBreakdown;
+
+    /** @brief 性能報告を書き出す時点の実行環境と累計 */
+    struct PerfReportInfo
+    {
+        Core::Container::String Configuration;
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        bool bVSync = false;
+        uint64_t TickCount = 0u;
+        uint64_t RenderedFrameCount = 0u;
+        /** @brief シーン名が不明なら空 */
+        Core::Container::String Scene;
+        uint64_t HitchCount = 0u;
+        uint64_t DroppedGPUTimingFrameCount = 0u;
+        uint64_t DroppedRenderFrameTimingCount = 0u;
+    };
+
+    /** @brief GameThread 専用の性能報告。内部で同期せず、記録を開始するまで記憶領域を確保しない */
+    class PerfReportRecorder
+    {
+    public:
+        PerfReportRecorder();
+        ~PerfReportRecorder();
+
+        /** @brief 前の記録を破棄して開始する。出力先が空なら停止する */
+        void Start(const Core::Container::String& outputPath);
+        bool IsActive() const;
+        /** @brief 記録を停止し、標本とヒッチを解放する */
+        void Reset();
+
+        /** @brief 各項目と各パスに、直近 100000 件の有限かつ非負の時間を残す */
+        void AddFrameMs(float ms);
+        void AddGameThreadMs(float ms);
+        void AddRenderThreadMs(float ms);
+        void AddGPUMs(float ms);
+        void AddPassMs(const Core::Container::String& passName, float ms);
+        /** @brief 最初の 1000 件の詳細を残し、以降は件数だけを数える */
+        void AddHitch(const HitchReport& report);
+
+        /** @brief 記録を保ったまま JSON を保存する。停止中または保存に失敗した場合は false を返す */
+        bool Write(const PerfReportInfo& info, const PerfBudgetChecker& checker, const VideoMemoryBreakdown& memory);
+
+    private:
+        struct Recording;
+        Core::Container::TUniquePtr<Recording> m_Recording;
+    };
 } // namespace NorvesLib::Debug
 
 #endif
