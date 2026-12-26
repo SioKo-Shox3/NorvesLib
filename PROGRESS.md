@@ -19343,3 +19343,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。
   - 帳簿（`TASKS.md`・`PROGRESS.md`）の衝突は統合ブランチの側を採った。
+
+- G19-GR107-QUALITY-TIERS 要起票: CanvasView がない状態で主画面の全ビューポートを無効にし、描画パスも描画命令もない別の SceneView に有効なビューポートを追加すると、通常描画はそのビューポートで主画面を代替描画します。条件（2）の前提と既存の描画処理が食い違います（`RenderFrameExecutor.cpp:266–269,294–299,663–701`）。
+- G19-GR107-QUALITY-TIERS 要起票: ラスタ描画をLowで初期化した後、同じ `RenderingCoordinator` の `Initialize` をHighの設定で再度呼ぶと、`GetQualitySettings().Shadow.Resolution` は2048に変わりますが、`ShadowMapPass::GetResolution()` は1024のままです（`RenderingCoordinator.cpp:3033–3040,3559`）。
