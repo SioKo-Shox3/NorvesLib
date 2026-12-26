@@ -19751,3 +19751,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ: 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<今の GPU 時間より小さい値>` を付けて Rendering3DTest と荒野を動かし、ログに「動的解像度の倍率 1 → 0.9」のような行が 60 フレーム以上の間隔で出ること、切り替えの瞬間に画面が止まらず、輪郭や細い物のちらつきが目立たないこと、UI の文字がぼけないこと。引数なしの起動は今までと同じに見えること。
 - G19-GR107-DYNAMIC-RES 要起票: 内部解像度の倍率が 1 未満のとき、マウスでの物の選択がずれる。`Game/Input/PickingController.cpp` は窓の座標をそのまま渡すが、`BuildPickingRay`(`CameraPicking.cpp:50-72`)は内部解像度のカメラの矩形の中の座標として扱うため。例: 倍率 0.5 では画面の中央のクリックが右下の端として扱われ、それより右・下は選べない。設定の画面の倍率でも前から起きる(コードを読んで確かめた。実行はしていない)。
 - Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U7 GPU の時間に余裕が続いたら、少なくとも 1 段は倍率を上げる: 着地(直し 0 回)

@@ -59,5 +59,12 @@ namespace NorvesLib::Core::Rendering
         double m_SmoothedGpuMs = 0.0;
         uint32_t m_OverBudgetCount = 0u;
         uint32_t m_UnderBudgetCount = 0u;
+
+        struct RaiseHistory
+        {
+            double BeforeGpuMs = 0.0;     // 計算値を超えて 1 段上げる直前の平滑値。0 なら履歴なし。
+            double RetryLimitMs = 0.0;    // 元の段で上げ直せる平滑値の上限。0 なら制限なし。
+        };
+        RaiseHistory m_RaiseHistory;
     };
 } // namespace NorvesLib::Core::Rendering

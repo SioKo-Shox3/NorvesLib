@@ -14,6 +14,7 @@ namespace NorvesLib::Core::Rendering
         constexpr double EmaAlpha = 0.1;             // 指数移動平均で新しい標本に掛ける重み。
         constexpr double LowerScaleRatio = 1.05;     // 目標に対してこの比率を超えたら下げる候補。
         constexpr double RaiseScaleRatio = 0.80;     // 目標に対してこの比率を下回ったら上げる候補。
+        constexpr double LoadChangeRatio = 1.1;      // 上げる前の平滑値のこの倍数を超えたら、負荷が変わったとみなす。
         constexpr uint32_t LowerScaleCount = 8u;     // 下げるまでに必要な連続標本数。
         constexpr uint32_t RaiseScaleCount = 90u;    // 上げるまでに必要な連続標本数。
         constexpr uint64_t MinStepInterval = 60u;    // 同じ段を保つ最短のフレーム数。
@@ -58,6 +59,7 @@ namespace NorvesLib::Core::Rendering
         m_WindowCount = 0u;
         m_WriteIndex = 0u;
         m_SmoothedGpuMs = 0.0;
+        m_RaiseHistory = {};
         m_OverBudgetCount = 0u;
         m_UnderBudgetCount = 0u;
     }
@@ -119,6 +121,19 @@ namespace NorvesLib::Core::Rendering
         m_UnderBudgetCount = m_SmoothedGpuMs < m_TargetGpuMs * RaiseScaleRatio
             ? std::min(m_UnderBudgetCount + 1u, RaiseScaleCount) : 0u;
 
+        if (m_RaiseHistory.RetryLimitMs > 0.0)
+        {
+            if (m_SmoothedGpuMs > m_RaiseHistory.BeforeGpuMs * LoadChangeRatio)
+            {
+                m_RaiseHistory = {};
+            }
+        }
+        else if (m_RaiseHistory.BeforeGpuMs > 0.0 && m_OverBudgetCount == 0u)
+        {
+            // 上げた先で一度でも下げる基準に収まれば、その後の超過は負荷の変化として扱う。
+            m_RaiseHistory = {};
+        }
+
         const bool bLower = m_OverBudgetCount >= LowerScaleCount;
         if ((!bLower && m_UnderBudgetCount < RaiseScaleCount) ||
             nextFrameNumber < m_FirstFrameNumber || nextFrameNumber - m_FirstFrameNumber < MinStepInterval)
@@ -126,10 +141,16 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        if (!bLower && (m_StepIndex == 0u ||
+            (m_RaiseHistory.RetryLimitMs > 0.0 && m_SmoothedGpuMs > m_RaiseHistory.RetryLimitMs)))
+        {
+            return false;
+        }
+
         const double ideal = GetScale() * std::sqrt(m_TargetGpuMs / m_SmoothedGpuMs);
         const auto last = static_cast<uint32_t>(m_Steps.size() - 1u);
-        // 降順に理想以下の最初の段を探す。見つからなければ、下げるときは最小、上げるときは現状を選ぶ。
-        const uint32_t limit = bLower ? last : m_StepIndex;
+        // 計算値以下で最大の段を選ぶ。なければ下げるときは最小、上げるときはすぐ上の段を選ぶ。
+        const uint32_t limit = bLower ? last : m_StepIndex - 1u;
         uint32_t candidate = bLower ? std::min(m_StepIndex + 1u, last) : 0u;
         while (candidate < limit && m_Steps[candidate] > ideal)
         {
@@ -139,7 +160,21 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
+
+        // BeginStep で履歴を消すので、次の段で使う値だけを引き継ぐ。
+        RaiseHistory nextHistory;
+        if (!bLower && m_Steps[candidate] > ideal)
+        {
+            nextHistory.BeforeGpuMs = m_SmoothedGpuMs;
+        }
+        else if (bLower && m_RaiseHistory.BeforeGpuMs > 0.0 && candidate == m_StepIndex + 1u)
+        {
+            // 元の段に戻る場合は、上げた先の予想時間が目標以下になるまで上げ直さない。
+            nextHistory.BeforeGpuMs = m_RaiseHistory.BeforeGpuMs;
+            nextHistory.RetryLimitMs = nextHistory.BeforeGpuMs * m_TargetGpuMs / m_SmoothedGpuMs;
+        }
         BeginStep(candidate, nextFrameNumber);
+        m_RaiseHistory = nextHistory;
         return true;
     }
 
