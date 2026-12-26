@@ -283,10 +283,8 @@ namespace NorvesLib
                     if (pThis)
                     {
                         (void)pThis->ApplyCursorMode(true);
-                        if (message == WM_MOVE)
-                        {
-                            pThis->CheckMonitorChange();
-                        }
+                        // 左上が動かなくても、窓の大きさだけで表示先のモニターが変わることがある。
+                        pThis->CheckMonitorChange();
                     }
                     break;
 
