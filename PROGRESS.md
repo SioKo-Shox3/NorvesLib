@@ -18873,3 +18873,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
   - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
 - U1 保存した言語を Game の起動時に選び直す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 保存した言語を起動時に選び直す 完了（2026-12-26、run 20261226-064638・反復 1）
+
+- Done: `GameApplicationHandler::OnInitialize` で設定ファイルを読んだ後に `Game::UI::ApplySavedLanguage`（`SettingsModel.cpp`）を呼び、保存した言語が今の言語と違えば選び直すようにした。対応する言語の一覧（`kLanguages`）と、読み込んで切り替える処理は、設定画面の `CycleLanguage` と共用する。
+  - 走る順: UI の初期化（既定の `ja` を読む）が先、言語の選び直しが後。切り替えると `StringTable::OnLanguageChanged` が飛び、文字の atlas の焼き直しは `UiFontService` が受け取って走らせる。
+  - 対応していないコードや読めないコードなら、今の言語のままにして警告を出す。保存してある値は書き換えない。
+  - 決まった言語と出どころを `UI_LANGUAGE language=ja source=saved`（または `default`）の 1 行で出す。設定ファイルや保存先が無いときに増えるのは、このログの 1 行だけ。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 今の言語は `ja` だけなので見た目は変わらない。起動のログに `UI_LANGUAGE` の行が 1 行出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 保存した言語が今の言語と同じだったときも、出どころは `saved` と出す。
+  - 既知の限界: 言語の資産を読めないときは、`StringTable` が理由を書くエラーの行も警告の前に出る。2 つ目の言語が無いので、別の言語への切り替えと焼き直しは動かして確かめていない。
