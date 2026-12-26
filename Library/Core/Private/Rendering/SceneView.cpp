@@ -53,6 +53,7 @@
 #include "Rendering/CameraViewConstants.h"
 #include "RHI/ITexture.h"
 #include "Math/MatrixUtils.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"

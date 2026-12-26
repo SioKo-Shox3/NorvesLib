@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <Windows.h>
 #endif
 
@@ -29,6 +30,8 @@ namespace NorvesLib::Core::Asset
         constexpr size_t KeyOffset = sizeof(Magic) + sizeof(uint64_t);
         constexpr size_t FixedHeaderSize = KeyOffset + 2 * sizeof(uint64_t);
 
+        // 壊れて巨大になったファイルをメモリ確保前に見分けるため、見出しと鍵を含む全体を 2 GiB に制限する。
+        constexpr size_t MaxFileBytes = size_t{2} * 1024 * 1024 * 1024;
         constexpr size_t SuffixSize = sizeof("-0000000000000000.ddc") - 1;
 
         String DefaultDirectory()
@@ -117,6 +120,16 @@ namespace NorvesLib::Core::Asset
                 value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
             }
             return value;
+        }
+
+        void WarnCacheException(const char* operation, const String& kind)
+        try
+        {
+            NORVES_LOG_WARNING("DerivedDataCache", "派生データの%s中に例外が発生しました kind=%s", operation, kind.c_str());
+        }
+        catch (const std::exception&)
+        {
+            // 警告の出力にもメモリが必要なため、ここでの例外も呼び出し元に渡さない。
         }
 
         bool CheckOperation(const Platform::FileOperationResult& result, const String& path)
@@ -220,6 +233,7 @@ namespace NorvesLib::Core::Asset
     }
 
     bool DerivedDataCache::TryRead(const DerivedDataKey& key, VariableArray<uint8_t>& outBytes)
+    try
     {
         Thread::ScopedLock lock(m_Mutex);
         if (m_Settings.Directory.empty() || !IsValidKind(key.Kind))
@@ -228,19 +242,23 @@ namespace NorvesLib::Core::Asset
         }
         const auto text = EncodeKey(key);
         const String path = Platform::JoinPath(m_Settings.Directory, EntryName(key.Kind, text));
-        VariableArray<uint8_t> file;
-        const auto result = Platform::ReadFileBytes(path, file);
-        if (result.Kind == Platform::FileErrorKind::NotFound || !CheckOperation(result, path))
-        {
-            return false;
-        }
-
         const auto discard = [&](const char* reason)
         {
             NORVES_LOG_WARNING("DerivedDataCache", "派生データ「%s」を破棄します。%s", path.c_str(), reason);
             CheckOperation(Platform::DeleteFileIfExists(path), path);
             return false;
         };
+
+        VariableArray<uint8_t> file;
+        const auto result = Platform::ReadFileBytes(path, file, MaxFileBytes);
+        if (result.Kind == Platform::FileErrorKind::TooLarge)
+        {
+            return discard("ファイルの大きさが上限の 2 GiB を超えています");
+        }
+        if (result.Kind == Platform::FileErrorKind::NotFound || !CheckOperation(result, path))
+        {
+            return false;
+        }
         if (file.size() < FixedHeaderSize)
         {
             return discard("見出しが途中で切れています");
@@ -275,8 +293,14 @@ namespace NorvesLib::Core::Asset
         outBytes.swap(file);
         return true;
     }
+    catch (const std::exception&)
+    {
+        WarnCacheException("読み込み", key.Kind);
+        return false;
+    }
 
     bool DerivedDataCache::Store(const DerivedDataKey& key, Span<const uint8_t> bytes)
+    try
     {
         Thread::ScopedLock lock(m_Mutex);
         if (m_Settings.Directory.empty() || !IsValidKind(key.Kind))
@@ -287,18 +311,17 @@ namespace NorvesLib::Core::Asset
         const int64_t start = Debug::FrameTimeline::NowTicks();
         const String& directory = m_Settings.Directory;
         const auto text = EncodeKey(key);
-        VariableArray<uint8_t> file;
-        if (text.size() > file.max_size() - FixedHeaderSize || bytes.size() > file.max_size() - FixedHeaderSize - text.size())
+        if (text.size() > MaxFileBytes - FixedHeaderSize || bytes.size() > MaxFileBytes - FixedHeaderSize - text.size())
         {
-            NORVES_LOG_WARNING("DerivedDataCache", "派生データが大きすぎるため保存できません");
+            NORVES_LOG_WARNING("DerivedDataCache", "ファイルの大きさが上限の 2 GiB を超えるため、派生データを保存できません");
             return false;
         }
         if (!CheckOperation(Platform::CreateDirectories(directory), directory))
         {
             return false;
         }
-        Platform::CleanupAtomicWriteTemporaries(directory);
 
+        VariableArray<uint8_t> file;
         file.reserve(FixedHeaderSize + text.size() + bytes.size());
         file.insert(file.end(), Magic, Magic + sizeof(Magic));
         AppendLe64(file, text.size());
@@ -320,6 +343,11 @@ namespace NorvesLib::Core::Asset
         NORVES_LOG_INFO("DerivedDataCache", "派生データを保存しました kind=%s bytes=%zu ms=%.3f",
             key.Kind.c_str(), file.size(), elapsedMs);
         return PruneGenerations(m_Settings, key.Kind, name);
+    }
+    catch (const std::exception&)
+    {
+        WarnCacheException("保存", key.Kind);
+        return false;
     }
 #else
     bool DerivedDataCache::IsEnabled() const

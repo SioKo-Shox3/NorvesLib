@@ -20200,3 +20200,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `StartupProfile.{h,cpp}`（段の記録に `cache_hit` を載せるため）と `Docs/Performance/StartupBudget.md`（`NORVES_DDC_DIR` を参照しないという説明が事実でなくなったため）。
   - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
   - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
+- U4 評価の指摘 3 件（無関係なファイルの削除・巨大な破損ファイルでの例外・パストレーサーの読み込みの計測の抜け）を直す: 着地(直し 0 回)

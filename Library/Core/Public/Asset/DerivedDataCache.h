@@ -40,10 +40,16 @@ namespace NorvesLib::Core::Asset
         DerivedDataCacheSettings GetSettings() const;
         bool IsEnabled() const;
 
-        /** @brief 鍵と内容の検査に成功したときだけ outBytes を置き換える。 */
+        /**
+         * @brief 鍵と内容の検査に成功したときだけ outBytes を置き換える。
+         * 2 GiB を超えるファイルは削除して false を返す。例外時は削除せずに false を返す。
+         */
         bool TryRead(const DerivedDataKey& key, Container::VariableArray<uint8_t>& outBytes);
 
-        /** @brief ファイルを置き換え、同じ種別の古い世代を上限まで整理する。 */
+        /**
+         * @brief ファイルを置き換え、同じ種別の古い世代を上限まで整理する。
+         * 見出しと鍵を含めて 2 GiB を超える場合は書き込まずに false を返す。例外時も false を返す。
+         */
         bool Store(const DerivedDataKey& key, Container::Span<const uint8_t> bytes);
 
     private:
