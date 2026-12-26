@@ -1,5 +1,6 @@
 ﻿// 手動セーブの完了を受け取り、選択したスロットの進行を既存のセッションに読み込む。
 #include "SaveLoadController.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Save/SaveService.h"
 #include "Session/GameSession.h"
 
@@ -113,6 +114,7 @@ namespace Game::UI
     bool SaveLoadController::ReadSummaries(uint32_t firstSlot, uint32_t count,
                                            Container::VariableArray<SaveSlotSummary>& out) const
     {
-        return ReadSaveSlotSummaries(m_SaveDirectory, firstSlot, count, out);
+        return ReadSaveSlotSummaries(m_SaveDirectory, firstSlot, count,
+                                     NorvesLib::Core::GEngine.GetGameStateStore(), out);
     }
 } // namespace Game::UI

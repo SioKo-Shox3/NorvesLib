@@ -115,6 +115,7 @@
 #include "Cinematic/PostProcessWeatherMap.h"
 #include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
+#include "UI/Screens/SettingsModel.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -4807,6 +4808,7 @@ namespace Game
                 LOG_WARNING_F("SETTINGS storage=%s ユーザーデータの領域を作れないため設定ファイルを使いません", "unavailable");
             }
             Game::Settings::InstallAccessibilitySettings(m_InputSettings.GetUserSettings(), s_AccessibilityOverridePath);
+            Game::UI::ApplySavedLanguage(m_InputSettings.GetUserSettings(), engine->GetStringTable());
         }
 
         // ========================================

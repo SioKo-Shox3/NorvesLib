@@ -18903,3 +18903,41 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 判断: `DefeatGate` に撃破を捨てる関数は足さず、公開済みの `Update` に「持ち主は誰も生きていない」と答えて撃破を完了させ、その結果を読み込んだ進行で上書きする形にした。`Library/` を変えずに済む。このとき `OnProgressionDefeatCompleted`・`OnDefeatCompleted`・`OnFinalUnlocked` の通知は出る（今、Game 側にこれらを受け取る処理は無い）。
   - 要起票: 遭遇領域の撃破済みの記録（`EncounterService` の `ClearedIds`）が、タイトルへ戻って「はじめから」を選んでも残る。`EncounterService::Reset` を呼ぶのは `GameplayModule::Shutdown` とロードの後の `RestoreLoadedProgress` だけで、`ResetProgressForNewGame` は呼ばない。前のプレイで撃破した領域は、新しいプレイで最初から撃破済みになる。コードを読んで確かめた（今の Game のシーンに遭遇領域を置くものは無いので、まだ起きない）。
+
+
+- U1 セーブの一覧の判定に、ロードと同じ「今のゲームに適用できるか」の確認を足す: 着地(直し 0 回)
+## G15-GR68-GAME-SCREENS-P1 セーブの一覧の判定をロードとそろえる 完了（2026-12-26、run 20261226-064822・反復 1）
+- Done:
+  - `ReadSaveSlotSummaries` が状態のストアを受け取り、選んだ進行データを `FromJson` で読んだ後、ロードと「つづきから」が使う `Session::CanApplyProgressSaveData` で確かめるようにした。台帳の保存対象に無いキー・型の違う値・適用できない撃破状態を含むスロットは `Unreadable` になり、「読み込めないセーブデータ」と出て、ロードの行は選べない。
+  - ストアは `SaveLoadController::ReadSummaries` から、`GameApplicationHandler::ConsumeSavePayload` と同じ `GEngine.GetGameStateStore()` を渡す。
+- 証拠: `.harness/runs/20261226-064822/G15-GR68-GAME-SCREENS-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 2 つの .cpp のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 台帳（`Assets/Data/state_keys.json`）に無いキーを含むセーブがあるとき、ロードの一覧でその行が「読み込めないセーブデータ」と出て選べないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 適用できないセーブには新しい状態や文言を足さず、既存の `Unreadable` を使った。セーブの一覧では、これまでの読めないスロットと同じく、確認のうえ上書きできる。
+  - 既知の限界: 手動のスロットに有効な主ファイルもバックアップも無いとき、「つづきから」は自動保存に切り替えて再開できるが、一覧は手動のセーブだけを見るので空きか読み込めないと出る（以前からの方針のまま）。
+
+- U1 保存した言語を Game の起動時に選び直す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 保存した言語を起動時に選び直す 完了（2026-12-26、run 20261226-064638・反復 1）
+
+- Done: `GameApplicationHandler::OnInitialize` で設定ファイルを読んだ後に `Game::UI::ApplySavedLanguage`（`SettingsModel.cpp`）を呼び、保存した言語が今の言語と違えば選び直すようにした。対応する言語の一覧（`kLanguages`）と、読み込んで切り替える処理は、設定画面の `CycleLanguage` と共用する。
+  - 走る順: UI の初期化（既定の `ja` を読む）が先、言語の選び直しが後。切り替えると `StringTable::OnLanguageChanged` が飛び、文字の atlas の焼き直しは `UiFontService` が受け取って走らせる。
+  - 対応していないコードや読めないコードなら、今の言語のままにして警告を出す。保存してある値は書き換えない。
+  - 決まった言語と出どころを `UI_LANGUAGE language=ja source=saved`（または `default`）の 1 行で出す。設定ファイルや保存先が無いときに増えるのは、このログの 1 行だけ。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 今の言語は `ja` だけなので見た目は変わらない。起動のログに `UI_LANGUAGE` の行が 1 行出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 保存した言語が今の言語と同じだったときも、出どころは `saved` と出す。
+  - 既知の限界: 言語の資産を読めないときは、`StringTable` が理由を書くエラーの行も警告の前に出る。2 つ目の言語が無いので、別の言語への切り替えと焼き直しは動かして確かめていない。
+- U2 保存した言語を使えないときに既定の言語を選び、警告を1行に収める: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 差し戻しの 2 件を直した 完了（2026-12-26、run 20261226-064638・反復 2）
+
+- Done: `Game/UI/Screens/SettingsModel.cpp` の `ApplySavedLanguage` を 2 点直した。
+  - 保存した言語を使えず、今の言語が空のときは、`UiSystemInitDesc::DefaultLanguage`（`ja`）を読み込んで選ぶ。通常の起動とランチャーでは Canvas を作らず、UI の初期化が走らないので、反復 1 では警告の後も言語が空のままだった。
+  - 対応していない言語の警告に、保存値を出さないようにした。保存値に改行があっても警告は 1 行に収まる。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter2-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。言語の決まり方はコードを追って確かめた。Game は起動していない。
+- Next: 人が見るときの見どころ: ユーザーデータの設定ファイルの `language` を `en` にして引数なしで起動すると、「保存した言語には対応していません。」の警告が 1 行と、`UI_LANGUAGE language=ja source=default` が出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
+  - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。

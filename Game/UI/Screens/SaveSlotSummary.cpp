@@ -4,6 +4,7 @@
 #include "Save/ProgressSaveData.h"
 #include "Save/SaveContainer.h"
 #include "Save/SaveMigration.h"
+#include "Session/GameSession.h"
 #include <cstdio>
 
 namespace Game::UI
@@ -77,7 +78,8 @@ namespace Game::UI
             return candidate;
         }
 
-        SaveSlotSummary ReadSlot(const Container::String& directory, uint32_t slot)
+        SaveSlotSummary ReadSlot(const Container::String& directory, uint32_t slot,
+                                 const CoreSave::GameStateStore& store)
         {
             char name[32]{};
             std::snprintf(name, sizeof(name), "slot_%u.sav", slot);
@@ -104,9 +106,10 @@ namespace Game::UI
                 const auto& selected = bBackupValid && (!bPrimaryValid || backup.WriteCounter > primary.WriteCounter)
                     ? backup : primary;
                 Game::Save::ProgressSaveData data;
-                if (!Game::Save::FromJson(selected.Payload, data))
+                if (!Game::Save::FromJson(selected.Payload, data) ||
+                    !Game::Session::CanApplyProgressSaveData(data, store))
                 {
-                    // ロード時と同じく、選んだ進行データを読めなくても別の候補には切り替えない。
+                    // 選んだ進行データを読めないか、今のゲームに適用できない場合は、別の候補に切り替えず Unreadable とする。
                     return {slot, ESaveSlotState::Unreadable};
                 }
                 return {slot, ESaveSlotState::Used, data.PlaySeconds, data.SavedAtUnix};
@@ -121,7 +124,7 @@ namespace Game::UI
     } // namespace
 
     bool ReadSaveSlotSummaries(const Container::String& directory, uint32_t firstSlot, uint32_t count,
-                               Container::VariableArray<SaveSlotSummary>& out)
+                               const CoreSave::GameStateStore& store, Container::VariableArray<SaveSlotSummary>& out)
     {
         out.clear();
         if (directory.empty() || (count != 0 && count - 1 > UINT32_MAX - firstSlot))
@@ -132,7 +135,7 @@ namespace Game::UI
         out.reserve(count);
         for (uint32_t offset = 0; offset < count; ++offset)
         {
-            out.push_back(ReadSlot(directory, firstSlot + offset));
+            out.push_back(ReadSlot(directory, firstSlot + offset, store));
         }
         return true;
     }
