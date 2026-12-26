@@ -18661,3 +18661,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。
 - U1 追従カメラに、目的地の向きへ一度に切る口を足す: 着地(直し 0 回)
+- U2 RestPointComponent から行き先の表を作る部品と、地図の画面の小さな口を足す: 着地(直し 0 回)

@@ -22,6 +22,9 @@ namespace Game::UI::Map
     {
     public:
         static constexpr const char* SourceName = "scene";
+        // 個別 ID が空なら空文字列を返す。
+        static Container::String MakeRestMarkerId(const Container::String& pointId);
+
         explicit MapMarkerSceneSource(const NorvesLib::Core::World* world = nullptr);
         void SetWorld(const NorvesLib::Core::World* world);
 
