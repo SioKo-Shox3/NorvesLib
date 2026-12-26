@@ -1,8 +1,7 @@
-﻿// 重要な物のマスクと深度を読み、距離に応じて輪郭の明度を変える。
+﻿// マスクにタグを書いた物の深度を読み、その物までの距離に応じて輪郭の明度を変える。
 #include "Rendering/HighlightOutlinePass.h"
 #include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/CameraViewConstants.h"
-#include "Rendering/DepthConvention.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/ShaderManager.h"
@@ -34,7 +33,7 @@ namespace NorvesLib::Core::Rendering
             float fadeStart = FadeStartMeters;
             float fadeEnd = FadeEndMeters;
             float farWeight = FarWeight;
-            float clearDepth = DepthConvention::ClearDepth();
+            float padding = 0.0f;
         };
         static_assert(sizeof(OutlineParams) == 112);
 
@@ -118,7 +117,7 @@ namespace NorvesLib::Core::Rendering
         if (!width || !height || !context->GetActiveCamera() ||
             !builder.TryGetTexture(RenderGraphResourceNames::HighlightMask, available) ||
             !builder.TryGetTexture(RenderGraphResourceNames::ToneMappedColor, available) ||
-            !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, available))
+            !builder.TryGetTexture(RenderGraphResourceNames::HighlightDepth, available))
         {
             return;
         }
@@ -126,7 +125,7 @@ namespace NorvesLib::Core::Rendering
         constexpr auto readState = RHI::ResourceState::ShaderResource;
         if (!builder.TryReadTexture(RenderGraphResourceNames::ToneMappedColor, m_Color, readState) ||
             !builder.TryReadTexture(RenderGraphResourceNames::HighlightMask, m_Mask, readState) ||
-            !builder.TryReadTexture(RenderGraphResourceNames::SceneDepth, m_Depth, readState))
+            !builder.TryReadTexture(RenderGraphResourceNames::HighlightDepth, m_HighlightDepth, readState))
         {
             return;
         }
@@ -230,7 +229,7 @@ namespace NorvesLib::Core::Rendering
 
         const auto color = resources.GetTexture(m_Color);
         const auto mask = resources.GetTexture(m_Mask);
-        const auto depth = resources.GetTexture(m_Depth);
+        const auto depth = resources.GetTexture(m_HighlightDepth);
         const CameraProxy* camera = context.GetActiveCamera();
         FrameResourceLane* frame = context.FrameResources;
         if (!color || !mask || !depth || !camera || !context.SnapshotScene || !frame)

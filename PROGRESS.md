@@ -18573,3 +18573,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - paths の外で変えたファイル: `Assets/Shaders/shaders.manifest.json`（4 行）、`Assets/Shaders/highlight_mask_skinned.vert`（定数の並びだけ）。
   - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
   - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
+- U8 輪郭のマスクに専用の深度を持たせ、斜面でも消えず、対象までの距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)

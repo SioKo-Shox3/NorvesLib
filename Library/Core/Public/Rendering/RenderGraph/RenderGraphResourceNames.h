@@ -97,6 +97,9 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
     inline constexpr Identity SceneReactive = Identity::Literal("Scene.Reactive", sizeof("Scene.Reactive") - 1);
     // 重要な物の輪郭のマスク(R8_UNORM。画素の値 = HighlightTag ÷ 255)。HighlightMaskPass が書き、HighlightOutlinePass が読む
     inline constexpr Identity HighlightMask = Identity::Literal("Highlight.Mask", sizeof("Highlight.Mask") - 1);
+    // 輪郭のマスクと同じ画素に、タグを書いた物の深度（D32_FLOAT、ジッタを外した投影）を持つ。
+    // HighlightMaskPass が書き、HighlightOutlinePass が読む。
+    inline constexpr Identity HighlightDepth = Identity::Literal("Highlight.Depth", sizeof("Highlight.Depth") - 1);
     inline constexpr Identity LightingIndirectSpecular =
         Identity::Literal("Lighting.IndirectSpecular", sizeof("Lighting.IndirectSpecular") - 1);
     inline constexpr Identity LightingSpecularReflectance =

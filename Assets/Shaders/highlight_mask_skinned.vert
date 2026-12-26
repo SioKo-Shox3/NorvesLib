@@ -16,6 +16,8 @@ layout(std140, set = 0, binding = 0) uniform HighlightMaskData
     vec4 windA;
     vec4 windB;
     float tagValue;
+    float compareSceneDepth;
+    vec2 jitterDirection;
 } mask;
 
 #include "Common/VertexAnimation.glsl"

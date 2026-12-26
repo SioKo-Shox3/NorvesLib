@@ -1,4 +1,4 @@
-﻿// 通常のメッシュとスキンメッシュのタグを、シーンの深度に合わせて R8 のマスクに書く。
+﻿// 通常のメッシュとスキンメッシュのタグと深度を対にして書き、シーンの深度は遮蔽の判定にだけ使う。
 #include "Rendering/HighlightMaskPass.h"
 
 #include "Logging/LogMacros.h"
@@ -41,7 +41,8 @@ namespace NorvesLib::Core::Rendering
             float WindA[4] = {};
             float WindB[4] = {};
             float TagValue = 0.0f;
-            float Padding[3] = {};
+            float CompareSceneDepth = 0.0f;
+            float JitterDirection[2] = {};
         };
         static_assert(sizeof(MaskUniform) == 240);
 
@@ -67,6 +68,7 @@ namespace NorvesLib::Core::Rendering
             RHI::DescriptorSetDesc desc;
             desc.bindings.push_back({0, RHI::ResourceBindType::ConstantBuffer,
                                      RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel});
+            desc.bindings.push_back({1, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
             if (bSkinned)
             {
                 desc.bindings.push_back({8, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
@@ -225,8 +227,19 @@ namespace NorvesLib::Core::Rendering
 
     bool HighlightMaskPass::Initialize(ViewRenderContext& context)
     {
-        // シェーダーと記述子は実際にタグを描くときに用意する。
-        m_bInitialized = context.Device && context.ShaderMgr;
+        if (m_bInitialized)
+        {
+            return true;
+        }
+        if (!context.Device || !context.ShaderMgr)
+        {
+            return false;
+        }
+
+        RHI::SamplerDesc sampler;
+        sampler.addressU = sampler.addressV = sampler.addressW = RHI::TextureAddressMode::Clamp;
+        m_PointSampler = context.Device->CreateSampler(sampler);
+        m_bInitialized = m_PointSampler != nullptr;
         return m_bInitialized;
     }
 
@@ -234,11 +247,13 @@ namespace NorvesLib::Core::Rendering
     {
         m_Mask = {};
         m_Depth = {};
+        m_SceneDepth = {};
         m_Mesh.Uniforms.Shutdown();
         m_Skinned.Uniforms.Shutdown();
         m_Mesh = {};
         m_Skinned = {};
         m_FragmentShader.reset();
+        m_PointSampler.reset();
         m_Framebuffer.reset();
         m_RenderPass.reset();
         m_bInitialized = false;
@@ -249,6 +264,7 @@ namespace NorvesLib::Core::Rendering
         // 有効なマスクのハンドルが、このフレームで宣言した印になる。
         m_Mask = {};
         m_Depth = {};
+        m_SceneDepth = {};
         const ViewRenderContext* context = builder.GetContext();
         if (!m_bEnabled || !context || !context->SnapshotScene)
         {
@@ -262,7 +278,7 @@ namespace NorvesLib::Core::Rendering
 
         const uint32_t width = context->GetActiveRenderWidth();
         const uint32_t height = context->GetActiveRenderHeight();
-        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, m_Depth))
+        if (!width || !height || !builder.TryGetTexture(RenderGraphResourceNames::SceneDepth, m_SceneDepth))
         {
             return;
         }
@@ -272,10 +288,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        if (!builder.TryUseAttachment(RenderGraphResourceNames::SceneDepth, m_Depth,
-                                      RGAttachmentKind::DepthStencil, RGAttachmentMutability::ReadOnly,
-                                      RHI::AttachmentLoadOp::Load, RHI::AttachmentStoreOp::Store,
-                                      RHI::ResourceState::DepthRead, RHI::ResourceState::DepthRead))
+        if (!builder.TryReadTexture(RenderGraphResourceNames::SceneDepth, m_SceneDepth, RHI::ResourceState::ShaderResource))
         {
             return;
         }
@@ -285,14 +298,21 @@ namespace NorvesLib::Core::Rendering
             RGTextureDesc::RenderTarget(width, height, RHI::Format::R8_UNORM, "Highlight.Mask"),
             RGAttachmentKind::Color, RHI::AttachmentLoadOp::Clear, RHI::AttachmentStoreOp::Store,
             RHI::ResourceState::RenderTarget, RHI::ResourceState::ShaderResource);
+        m_Depth = builder.WriteTextureAttachment(
+            RenderGraphResourceNames::HighlightDepth,
+            RGTextureDesc::DepthStencil(width, height, RHI::Format::D32_FLOAT, "Highlight.Depth"),
+            RGAttachmentKind::DepthStencil, RHI::AttachmentLoadOp::Clear, RHI::AttachmentStoreOp::Store,
+            RHI::ResourceState::DepthWrite, RHI::ResourceState::ShaderResource);
         builder.PreserveInsertionOrder();
     }
 
-    bool HighlightMaskPass::PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device)
+    bool HighlightMaskPass::PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device,
+                                           const RHI::TexturePtr& sceneDepth)
     {
         const auto mask = resources.GetTexture(m_Mask);
         const auto depth = resources.GetTexture(m_Depth);
-        if (!mask || !depth || !mask->GetWidth() || !mask->GetHeight() ||
+        if (!mask || !depth || !sceneDepth || !mask->GetWidth() || !mask->GetHeight() ||
+            mask->GetWidth() != sceneDepth->GetWidth() || mask->GetHeight() != sceneDepth->GetHeight() ||
             mask->GetWidth() != depth->GetWidth() || mask->GetHeight() != depth->GetHeight())
         {
             return false;
@@ -301,10 +321,8 @@ namespace NorvesLib::Core::Rendering
         if (!m_RenderPass || m_RenderPass->GetColorAttachmentFormat(0) != mask->GetFormat() ||
             m_RenderPass->GetDepthStencilFormat() != depth->GetFormat())
         {
-            m_Mesh.VisibleOnly.reset();
-            m_Mesh.IncludeOccluded.reset();
-            m_Skinned.VisibleOnly.reset();
-            m_Skinned.IncludeOccluded.reset();
+            m_Mesh.Pipeline.reset();
+            m_Skinned.Pipeline.reset();
             m_Framebuffer.reset();
 
             RHI::RenderPassDesc desc;
@@ -320,11 +338,13 @@ namespace NorvesLib::Core::Rendering
             auto& depthAttachment = desc.depthStencilAttachment;
             depthAttachment.format = depth->GetFormat();
             depthAttachment.isDepthStencil = true;
-            depthAttachment.clear = false;
-            depthAttachment.loadOp = RHI::AttachmentLoadOp::Load;
+            depthAttachment.clear = true;
+            depthAttachment.clearDepth = DepthConvention::ClearDepth();
+            depthAttachment.clearStencil = 0;
+            depthAttachment.loadOp = RHI::AttachmentLoadOp::Clear;
             depthAttachment.storeOp = RHI::AttachmentStoreOp::Store;
-            depthAttachment.initialState = RHI::ResourceState::DepthRead;
-            depthAttachment.finalState = RHI::ResourceState::DepthRead;
+            depthAttachment.initialState = RHI::ResourceState::DepthWrite;
+            depthAttachment.finalState = RHI::ResourceState::ShaderResource;
             m_RenderPass = device.CreateRenderPass(desc);
             if (!m_RenderPass)
             {
@@ -350,7 +370,7 @@ namespace NorvesLib::Core::Rendering
     RHI::PipelinePtr HighlightMaskPass::GetPipeline(ViewRenderContext& context, bool bSkinned)
     {
         auto& program = bSkinned ? m_Skinned : m_Mesh;
-        auto& pipeline = m_bOccludedVisible ? program.IncludeOccluded : program.VisibleOnly;
+        auto& pipeline = program.Pipeline;
         if (pipeline)
         {
             return pipeline;
@@ -384,15 +404,11 @@ namespace NorvesLib::Core::Rendering
             desc.vertexAttributes.push_back({1, 0, RHI::Format::R32G32B32_FLOAT, 3 * sizeof(float)});
         }
 
-        // ジッタや頂点計算の差で自分の面に隠れないよう、深度を手前へ寄せる。
+        // シーンに隠れた部分を見せる場合も、タグ同士の重なりは専用の深度で判定する。
         const auto mode = DepthConvention::GetMode();
-        const float towardCamera = DepthConvention::IsReversed(mode) ? 1.0f : -1.0f;
         desc.rasterState.cullMode = RHI::CullMode::None;
-        desc.rasterState.depthBiasEnable = !m_bOccludedVisible;
-        desc.rasterState.depthBiasConstantFactor = towardCamera * 4.0f;
-        desc.rasterState.depthBiasSlopeFactor = towardCamera * 0.125f;
-        desc.depthStencilState.depthTestEnable = !m_bOccludedVisible;
-        desc.depthStencilState.depthWriteEnable = false;
+        desc.depthStencilState.depthTestEnable = true;
+        desc.depthStencilState.depthWriteEnable = true;
         desc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual(mode);
         desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
         desc.renderPass = m_RenderPass;
@@ -407,7 +423,8 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        if (!context.CommandList || !context.Device || !PrepareTargets(resources, *context.Device))
+        const auto sceneDepth = resources.GetTexture(m_SceneDepth);
+        if (!context.CommandList || !context.Device || !PrepareTargets(resources, *context.Device, sceneDepth))
         {
             NORVES_LOG_ERROR("HighlightMaskPass", "輪郭のマスクの描画先を用意できませんでした");
             return;
@@ -417,6 +434,13 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy* activeCamera = context.GetActiveCamera();
         if (activeCamera && context.ShaderMgr)
         {
+            // 両軸とも NDC と画素の正方向が一致する。投影からジッタを外す前に向きを残す。
+            const auto sign = [](float value) { return value > 0.0f ? 1.0f : (value < 0.0f ? -1.0f : 0.0f); };
+            MaskUniform frame;
+            frame.CompareSceneDepth = m_bOccludedVisible ? 0.0f : 1.0f;
+            frame.JitterDirection[0] = sign(activeCamera->ProjectionJitterNdcX);
+            frame.JitterDirection[1] = sign(activeCamera->ProjectionJitterNdcY);
+
             CameraProxy camera = *activeCamera;
             camera.ProjectionJitterNdcX = 0.0f;
             camera.ProjectionJitterNdcY = 0.0f;
@@ -427,7 +451,6 @@ namespace NorvesLib::Core::Rendering
             {
                 frustum = MakeSkinnedViewFrustum(constants.ViewProjectionMatrix);
             }
-            MaskUniform frame;
             constants.CopyShaderView(frame.View);
             constants.CopyShaderProjection(frame.Projection);
             MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
@@ -497,9 +520,11 @@ namespace NorvesLib::Core::Rendering
                         NORVES_LOG_WARNING("HighlightMaskPass", "定数を確保できないため残りの描画を飛ばします");
                         break;
                     }
+                    draw.DescriptorSet = allocation.DescriptorSet;
+                    draw.DescriptorSet->BindTexture(1, sceneDepth);
+                    draw.DescriptorSet->BindSampler(1, m_PointSampler);
                     MaskUniform uniform = frame;
                     uniform.TagValue = static_cast<float>(key.Tag) / 255.0f;
-                    draw.DescriptorSet = allocation.DescriptorSet;
                     if (bSkinned)
                     {
                         const auto& prepared = skinnedCommand.Skinned.Prepared;
@@ -531,7 +556,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // 準備の結果が 0 件でも必ず 0 で消し、輪郭のパスに読み取り可能な画像を渡す。
+        // 描画が 0 件でもマスクと専用の深度を消去し、輪郭のパスに渡す。
         RecordMaskDraws(context, m_RenderPass, m_Framebuffer, draws);
     }
 }

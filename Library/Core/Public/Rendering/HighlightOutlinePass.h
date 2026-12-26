@@ -31,7 +31,7 @@ namespace NorvesLib::Core::Rendering
 
         RGTextureHandle m_Color;
         RGTextureHandle m_Mask;
-        RGTextureHandle m_Depth;
+        RGTextureHandle m_HighlightDepth;
         // このフレームに輪郭を宣言したときだけ有効。
         RGTextureHandle m_Output;
 

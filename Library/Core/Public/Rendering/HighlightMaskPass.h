@@ -1,4 +1,4 @@
-﻿// タグの付いた不透明・半透明のメッシュを輪郭用のマスクに描く。
+﻿// 不透明・半透明のメッシュのタグと深度を輪郭用に描く。
 #pragma once
 
 #include "Rendering/DynamicUniformAllocator.h"
@@ -7,6 +7,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    /// ジッタを外した投影で、画素ごとに最も手前の対象のタグと深度を残す。
     class HighlightMaskPass final : public IViewPass, public IRenderGraphPass
     {
     public:
@@ -26,19 +27,20 @@ namespace NorvesLib::Core::Rendering
         {
             DynamicUniformAllocator Uniforms;
             RHI::ShaderPtr VertexShader;
-            RHI::PipelinePtr VisibleOnly;
-            RHI::PipelinePtr IncludeOccluded;
+            RHI::PipelinePtr Pipeline;
         };
 
-        bool PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device);
+        bool PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device, const RHI::TexturePtr& sceneDepth);
         RHI::PipelinePtr GetPipeline(ViewRenderContext& context, bool bSkinned);
 
         RGTextureHandle m_Mask;
         RGTextureHandle m_Depth;
+        RGTextureHandle m_SceneDepth;
         bool m_bOccludedVisible = false;
         RHI::RenderPassPtr m_RenderPass;
         RHI::FramebufferPtr m_Framebuffer;
         RHI::ShaderPtr m_FragmentShader;
+        RHI::SamplerPtr m_PointSampler;
         MeshProgram m_Mesh;
         MeshProgram m_Skinned;
     };
