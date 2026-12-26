@@ -1,9 +1,12 @@
 ﻿// 地図の表示範囲に合わせてタイルを非同期で要求し、表示範囲から遠い記録から手放す。
 #include "UI/Map/MapTileCache.h"
 
+#include "Engine/Engine.h"
 #include "Rendering/RenderResources.h"
 #include "UI/Map/MapTilePyramid.h"
+#include "UI/UiFontService.h"
 #include <algorithm>
+#include <utility>
 
 namespace Game::UI::Map
 {
@@ -33,6 +36,18 @@ namespace Game::UI::Map
     {
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;
+        for (const auto& [index, entry] : m_Residents)
+        {
+            if (entry.IsReady())
+            {
+                ReleaseTile(entry.LogicalPath, entry.Texture.TextureClearSerial);
+            }
+        }
+        for (const auto& [index, tile] : m_Retired)
+        {
+            ReleaseTile(tile.LogicalPath, tile.TextureClearSerial);
+        }
+        m_Retired.clear();
         m_Residents.clear();
         m_Failed.clear();
         m_ToRequest.clear();
@@ -40,6 +55,26 @@ namespace Game::UI::Map
         m_HiddenCandidates.clear();
         m_Center = {0.5, 0.5};
         m_UpdateSerial = 0;
+    }
+
+    void MapTileCache::ReleaseTile(const Container::String& logicalPath, uint64_t textureClearSerial)
+    {
+        if (m_Textures && textureClearSerial == m_Textures->GetTextureClearSerial())
+        {
+            m_Textures->ReleaseCachedTexture(logicalPath, Rendering::TextureColorEncoding::Srgb);
+        }
+    }
+
+    MapTileCache::ResidentMap::iterator MapTileCache::Evict(ResidentMap::iterator it)
+    {
+        auto& entry = it->second;
+        if (entry.IsReady())
+        {
+            const uint64_t renderedFrames = NorvesLib::Core::Engine::GEngine->GetRenderWorld().GetRenderedFrameCount();
+            m_Retired.emplace(it->first, RetiredTile{std::move(entry.LogicalPath), entry.Texture.TextureClearSerial,
+                                                     renderedFrames});
+        }
+        return m_Residents.erase(it);
     }
 
     void MapTileCache::DiscardStale()
@@ -53,7 +88,7 @@ namespace Game::UI::Map
                                                 : entry.CancelSerial != cancelSerial;
             if (bStale || it->first >= m_Tiles->GetTiles().size())
             {
-                it = m_Residents.erase(it);
+                it = Evict(it);
             }
             else
             {
@@ -140,17 +175,33 @@ namespace Game::UI::Map
 
     bool MapTileCache::TrimTo(uint32_t limit)
     {
-        // GPU メモリはエンジンのキャッシュが保持する。画面側では記録だけを手放す。
+        // 読み込み済みのタイルは解放待ちに移し、要求中のタイルは記録だけを外す。
         while (m_Residents.size() > limit && !m_HiddenCandidates.empty())
         {
-            m_Residents.erase(m_HiddenCandidates.back().TileIndex);
+            Evict(m_Residents.find(m_HiddenCandidates.back().TileIndex));
             m_HiddenCandidates.pop_back();
         }
         // 表示範囲外の記録だけでは足りないときは、渡された順の後ろから手放す。
         while (m_Residents.size() > limit && !m_VisibleOverflow.empty())
         {
-            m_Residents.erase(m_VisibleOverflow.back());
+            Evict(m_Residents.find(m_VisibleOverflow.back()));
             m_VisibleOverflow.pop_back();
+        }
+        if (!m_Retired.empty())
+        {
+            const uint64_t renderedFrames = NorvesLib::Core::Engine::GEngine->GetRenderWorld().GetRenderedFrameCount();
+            const uint32_t delay = NorvesLib::Core::UI::UiFontService::kRetireDelayFrames;
+            for (auto it = m_Retired.begin(); it != m_Retired.end();)
+            {
+                const auto& tile = it->second;
+                if (renderedFrames - tile.RenderedFramesAtRetirement < delay)
+                {
+                    ++it;
+                    continue;
+                }
+                ReleaseTile(tile.LogicalPath, tile.TextureClearSerial);
+                it = m_Retired.erase(it);
+            }
         }
         return m_Residents.size() <= limit;
     }
@@ -159,7 +210,9 @@ namespace Game::UI::Map
     {
         // キャッシュ済みなら呼び出し中に完了するので、先に要求を記録する。
         const uint64_t serial = ++m_RequestSerial;
-        m_Residents.emplace(index, Entry{m_UpdateSerial, serial, m_Textures->GetAsyncTextureCancelSerial(), {}});
+        const auto& tile = m_Tiles->GetTiles()[index];
+        const uint64_t cancelSerial = m_Textures->GetAsyncTextureCancelSerial();
+        const auto resident = m_Residents.emplace(index, Entry{m_UpdateSerial, serial, cancelSerial, tile.LogicalPath, {}}).first;
         m_Lifetime->Owner = this;
         const auto onReady = [life = m_Lifetime, generation = m_Lifetime->Generation, index, serial]
                              (Rendering::TextureHandle handle)
@@ -189,8 +242,10 @@ namespace Game::UI::Map
             entry.Texture = {handle, owner->m_Textures->GetTextureClearSerial()};
         };
 
-        const auto& tile = m_Tiles->GetTiles()[index];
-        const auto id = m_Textures->LoadTextureAsync(tile.LogicalPath, onReady, Rendering::TextureColorEncoding::Srgb);
+        // 再び使うタイルは、キャッシュのハンドルを受け取る前に解放待ちから外す。
+        auto retired = m_Retired.extract(index);
+        const auto id = m_Textures->LoadTextureAsync(resident->second.LogicalPath, onReady,
+                                                      Rendering::TextureColorEncoding::Srgb);
         if (id == 0)
         {
             // 即時完了と受付拒否は同じ戻り値なので、まだ要求中のときだけ受付拒否とみなす。
@@ -198,6 +253,7 @@ namespace Game::UI::Map
             if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
             {
                 m_Residents.erase(it);
+                m_Retired.insert(std::move(retired));
                 return false;
             }
         }
