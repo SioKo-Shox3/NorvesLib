@@ -76,6 +76,8 @@ namespace Game::UI
         m_Pending = Engine::GEngine ? Engine::GEngine->GetDisplaySettings() : Engine::DisplaySettings{};
         m_bPending = false;
         m_bResolutionSelected = false;
+        m_bHdrModeEdited = false;
+        m_bPaperWhiteEdited = false;
         m_SecondsSinceChange = 0.0f;
 
         m_Monitors.clear();
@@ -90,6 +92,8 @@ namespace Game::UI
     {
         Flush();
         m_bPending = false;
+        m_bHdrModeEdited = false;
+        m_bPaperWhiteEdited = false;
         m_Store = nullptr;
         m_bDirty = false;
     }
@@ -252,6 +256,7 @@ namespace Game::UI
         }
         constexpr DisplayHdrMode choices[] = {DisplayHdrMode::Off, DisplayHdrMode::Auto, DisplayHdrMode::On};
         m_Pending.HdrMode = CycleChoice(choices, GetHdrMode(), direction);
+        m_bHdrModeEdited = true;
         MarkPending();
     }
 
@@ -283,6 +288,7 @@ namespace Game::UI
             }
         }
         m_Pending.PaperWhiteNits = next;
+        m_bPaperWhiteEdited = true;
         MarkPending();
     }
 
@@ -368,14 +374,15 @@ namespace Game::UI
         settings.MonitorDeviceName = m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : "";
         settings.bVSync = m_Pending.bVSync;
         settings.FrameRateLimit = m_Pending.FrameRateLimit;
-        // 保留中のモニター移動で使えなくなった項目は、保存済みの値を残す。
-        if (GetHdrStatus().bAvailable)
+        if (m_bHdrModeEdited)
         {
             settings.HdrMode = GetHdrMode();
-            if (CanChangePaperWhite())
-            {
-                settings.PaperWhiteNits = GetPaperWhiteNits();
-            }
+            m_bHdrModeEdited = false;
+        }
+        if (m_bPaperWhiteEdited)
+        {
+            settings.PaperWhiteNits = GetPaperWhiteNits();
+            m_bPaperWhiteEdited = false;
         }
         if (settings == current)
         {

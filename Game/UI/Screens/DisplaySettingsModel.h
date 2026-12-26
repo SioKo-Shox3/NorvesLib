@@ -90,6 +90,9 @@ namespace Game::UI
         float m_SecondsSinceChange = 0.0f;
         bool m_bPending = false;
         bool m_bResolutionSelected = false;
+        // 反映を待つ間に操作できなくなっても、画面で変更した項目は保存する。
+        bool m_bHdrModeEdited = false;
+        bool m_bPaperWhiteEdited = false;
         bool m_bDirty = false;
     };
 } // namespace Game::UI
