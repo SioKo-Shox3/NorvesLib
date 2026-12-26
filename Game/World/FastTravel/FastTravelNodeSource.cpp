@@ -100,7 +100,7 @@ namespace Game::FastTravel
         bool bChanged = false;
         for (const auto& point : points)
         {
-            bChanged |= point.bFastTravel ? registry.SetNode(point.Node) : registry.RemoveNode(point.Node.Id);
+            bChanged |= point.bFastTravel ? registry.SetNode(point.Node) : registry.RemoveNode(point.Node);
         }
         return bChanged;
     }

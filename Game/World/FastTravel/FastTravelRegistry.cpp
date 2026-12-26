@@ -1,6 +1,7 @@
 ﻿// ノードの解放を判定し、到達記録を共有のウェイポイント列と読み書きする。
 #include "FastTravelRegistry.h"
 #include <algorithm>
+#include <utility>
 
 namespace Game::FastTravel
 {
@@ -17,6 +18,23 @@ namespace Game::FastTravel
         WaypointKind ToWaypointKind(EFastTravelNodeKind kind)
         {
             return kind == EFastTravelNodeKind::Bed ? WaypointKind::Bed : WaypointKind::Poi;
+        }
+
+        WaypointRef MakeReachedRecord(const FastTravelNode& node, const Container::String& region, bool bFastTravel)
+        {
+            return {
+                .Id = node.Id,
+                .Kind = ToWaypointKind(node.Kind),
+                .Destination = {
+                    .Region = region,
+                    .Pos = {node.Position.x, node.Position.y, node.Position.z},
+                    .Yaw = node.YawDegrees,
+                    .NameKey = node.NameKey,
+                    .bAutoSaveOnArrival = node.bAutoSaveOnArrival,
+                    .AdvanceTimeMinutes = node.AdvanceTimeMinutes,
+                    .bFastTravel = bFastTravel,
+                },
+            };
         }
 
         auto FindDefinition(Container::VariableArray<WaypointRef>& records, const Container::String& id,
@@ -129,17 +147,22 @@ namespace Game::FastTravel
         return true;
     }
 
-    bool FastTravelRegistry::RemoveNode(const Container::String& id)
+    bool FastTravelRegistry::RemoveNode(const FastTravelNode& node)
     {
-        m_DisabledNodeIds.insert(id);
-        const auto record = FindDefinition(m_Reached, id, m_Region);
-        const bool changed = record != m_Reached.end() && record->Destination.bFastTravel;
-        if (changed)
+        m_DisabledNodeIds.insert(node.Id);
+        const auto record = FindDefinition(m_Reached, node.Id, m_Region);
+        bool changed = false;
+        if (record != m_Reached.end())
         {
-            record->Destination.bFastTravel = false;
+            auto updated = MakeReachedRecord(node, m_Region, false);
+            if (*record != updated)
+            {
+                *record = std::move(updated);
+                changed = true;
+            }
         }
 
-        const size_t index = FindNodeIndex(id);
+        const size_t index = FindNodeIndex(node.Id);
         if (index == m_Nodes.size())
         {
             return changed;
@@ -176,12 +199,11 @@ namespace Game::FastTravel
 
     void FastTravelRegistry::RecordReached(const FastTravelNode& node)
     {
-        const auto kind = ToWaypointKind(node.Kind);
         if (m_Region.empty())
         {
             if (!HasReachedRecord(node))
             {
-                m_Reached.push_back({node.Id, kind});
+                m_Reached.push_back({node.Id, ToWaypointKind(node.Kind)});
             }
             return;
         }
@@ -189,17 +211,7 @@ namespace Game::FastTravel
         // 地域の分からない記録は、別の地域の同じ ID にも対応するため残す。
         const auto found = FindDefinition(m_Reached, node.Id, m_Region);
         auto& record = found == m_Reached.end() ? m_Reached.emplace_back() : *found;
-        record.Id = node.Id;
-        record.Kind = kind;
-        record.Destination = {
-            .Region = m_Region,
-            .Pos = {node.Position.x, node.Position.y, node.Position.z},
-            .Yaw = node.YawDegrees,
-            .NameKey = node.NameKey,
-            .bAutoSaveOnArrival = node.bAutoSaveOnArrival,
-            .AdvanceTimeMinutes = node.AdvanceTimeMinutes,
-            .bFastTravel = true,
-        };
+        record = MakeReachedRecord(node, m_Region, true);
     }
 
     bool FastTravelRegistry::IsReachedAt(size_t index) const
@@ -254,6 +266,17 @@ namespace Game::FastTravel
         }
     }
 
+    bool FastTravelRegistry::IsRecordOfCurrentNode(const WaypointRef& record) const
+    {
+        const FastTravelNode* node = FindNode(record.Id);
+        if (!node)
+        {
+            return false;
+        }
+        return record.HasDestination() ? record.Destination.Region == m_Region
+                                       : record.Kind == ToWaypointKind(node->Kind);
+    }
+
     void FastTravelRegistry::WriteReached(Game::Save::ProgressSaveData& data) const
     {
         Container::VariableArray<WaypointRef> waypoints;
@@ -268,7 +291,8 @@ namespace Game::FastTravel
             const auto matches = [&](const WaypointRef& record) {
                 return IsSameReachedRecord(record, waypoint);
             };
-            if (!std::ranges::any_of(m_Reached, matches) && !std::ranges::any_of(waypoints, matches))
+            if (!IsRecordOfCurrentNode(waypoint) && !std::ranges::any_of(m_Reached, matches) &&
+                !std::ranges::any_of(waypoints, matches))
             {
                 waypoints.push_back(waypoint);
             }

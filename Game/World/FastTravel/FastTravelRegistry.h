@@ -19,9 +19,9 @@ namespace Game::FastTravel
 
         // 配置を優先し、種類が変わっても到達を引き継ぐ。空の ID と確認済みの同じ配置は無視する。
         bool SetNode(const FastTravelNode& node);
-        // 移動先にできない地点を表から外し、今の地域の定義に移動不可と記録する。
-        // 行き先を外したときか、定義の移動可否が変わったときだけ真を返す。
-        bool RemoveNode(const Container::String& id);
+        // 行き先を外し、今の地域に定義があれば最新の配置と移動不可の設定を反映する。
+        // 行き先を外したときか、定義が変わったときだけ真を返す。
+        bool RemoveNode(const FastTravelNode& node);
 
         const FastTravelNode* FindNode(const Container::String& id) const;
         const Container::VariableArray<FastTravelNode>& GetNodes() const;
@@ -36,7 +36,8 @@ namespace Game::FastTravel
         // 出力を到達済みの行き先で置き換える。常時解放を含み、ノードの登録順に並べる。
         void GetReachedNodeIds(Container::VariableArray<Container::String>& out) const;
 
-        // 寝床・目印は ID と地域（定義がなければ種類）で照合し、登録表の記録を優先する。
+        // 保存先の寝床・目印から、登録表の記録と重なるものと、行き先の表にある地点の古い記録を除く。
+        // 登録表と重ならない別地域の定義、種類の違う定義なしの記録、表にない地点の記録は残す。
         // チェックポイントは順序も重複もそのまま残す。
         void WriteReached(Game::Save::ProgressSaveData& data) const;
         // 同じ到達記録は先頭の 1 件だけを読み、今の場面で確認した移動可否と配置を優先して行き先を復元する。
@@ -48,6 +49,7 @@ namespace Game::FastTravel
         void RestoreNodes();
         // 同じ ID で記録と場面の両方に地域があれば地域を、それ以外は種類を照合する。
         bool HasReachedRecord(const FastTravelNode& node) const;
+        bool IsRecordOfCurrentNode(const Game::Save::WaypointRef& record) const;
         void RecordReached(const FastTravelNode& node);
         bool IsReachedAt(size_t index) const;
 

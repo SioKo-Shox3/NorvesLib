@@ -27,6 +27,8 @@ namespace Game::Save
         bool bAutoSaveOnArrival = false;
         double AdvanceTimeMinutes = 0.0;  // 0 以下なら時間を進めない。
         bool bFastTravel = true;          // 偽なら到達した地域を残し、行き先から外す。
+
+        bool operator==(const WaypointDestination&) const = default;
     };
 
     struct WaypointRef
@@ -34,6 +36,8 @@ namespace Game::Save
         Container::String Id;
         WaypointKind Kind = WaypointKind::Checkpoint;
         WaypointDestination Destination;
+
+        bool operator==(const WaypointRef&) const = default;
 
         bool HasDestination() const
         {

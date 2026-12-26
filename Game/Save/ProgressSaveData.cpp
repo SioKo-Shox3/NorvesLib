@@ -190,6 +190,26 @@ namespace Game::Save
                    std::abs(value.AsNumber()) <= std::numeric_limits<float>::max();
         }
 
+        bool IsMapRegionName(const Container::String& region)
+        {
+            constexpr char Prefix[] = "Maps/";
+            constexpr size_t PrefixLength = sizeof(Prefix) - 1;
+            if (region.size() <= PrefixLength || region.find(Prefix) != 0)
+            {
+                return false;
+            }
+            for (size_t index = PrefixLength; index < region.size(); ++index)
+            {
+                const char ch = region[index];
+                if (!(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z') &&
+                    !(ch >= '0' && ch <= '9') && ch != '_' && ch != '-')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // destination は任意の欄で、欄の無い旧いセーブは行き先の定義なしとして読めるため、formatVersion は上げない。
         bool ReadWaypointDestination(JsonValue field, WaypointDestination& out)
         {
@@ -204,7 +224,6 @@ namespace Game::Save
                 return false;
             }
 
-            constexpr char RegionPrefix[] = "Maps/";
             const JsonValue value = document.GetRoot();
             const JsonValue region = value.FindMember("region");
             const JsonValue pos = value.FindMember("pos");
@@ -213,8 +232,7 @@ namespace Game::Save
             const JsonValue autoSave = value.FindMember("autoSaveOnArrival");
             const JsonValue minutes = value.FindMember("advanceTimeMinutes");
             const JsonValue fastTravel = value.FindMember("fastTravel");
-            if (!value.IsObject() || !region.IsString() || region.AsString().find(RegionPrefix) != 0 ||
-                region.AsString().size() <= sizeof(RegionPrefix) - 1 ||
+            if (!value.IsObject() || !region.IsString() || !IsMapRegionName(region.AsString()) ||
                 !pos.IsArray() || pos.GetArraySize() != 3 || !IsFloatInRange(yaw) ||
                 !nameKey.IsString() || !autoSave.IsBoolean() || !fastTravel.IsBoolean() ||
                 !minutes.IsNumber() || !std::isfinite(minutes.AsNumber()))
