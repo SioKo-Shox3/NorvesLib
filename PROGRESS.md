@@ -19737,3 +19737,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U22 TAA の資源は最初に TAA を掛けるビューポートの寸法だけで調べ、主の SceneView が描かれないときは重い切り替えにしない。タスクの verify を回す: 着地(直し 0 回)
 - Done: G19-GR107-QUALITY-TIERS(直し)。ティアの切り替えで、TAA の資源は主の SceneView のビューポートを番号順に見て最初に TAA の条件を満たした 1 つの寸法だけで調べる。主の SceneView に描けるビューポートが無いときは、有効な CanvasView が無く、ほかの有効な View にも描けるビューポートが無い場合だけ内部解像度で調べ、それ以外はどの欄の差でもウォームアップを呼ばない。ティアの値はどの場合も各パスへ写す。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: CanvasView を有効にして主画面のビューポートを無効にした状態でティアを切り替えても、画面が止まらないこと。
+- U1 表の段を値の並びにし、CPU だけの DynamicResolutionController を足す: 着地(直し 0 回)

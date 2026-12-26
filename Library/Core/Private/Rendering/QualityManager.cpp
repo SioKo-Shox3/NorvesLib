@@ -13,6 +13,7 @@
 #include <charconv>
 #include <cmath>
 #include <type_traits>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -229,6 +230,54 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<const char*> m_Keys;
         };
 
+        void ReadDynamicResolutionSteps(SectionReader& fields, Container::VariableArray<float>& out)
+        {
+            const auto values = fields.Get("steps");
+            if (!values.IsArray())
+            {
+                if (values.IsValid())
+                {
+                    fields.Warn("steps", "倍率を数値の配列で指定してください。既定値を使います");
+                }
+                return;
+            }
+
+            Container::VariableArray<float> steps;
+            for (size_t i = 0; i < values.GetArraySize(); ++i)
+            {
+                const auto value = values.GetArrayElement(i);
+                if (!value.IsNumber() || !std::isfinite(value.AsNumber()))
+                {
+                    fields.Warn("steps[" + ValueText(i) + "]", "有限の数値でない値を無視しました");
+                    continue;
+                }
+
+                const double input = value.AsNumber();
+                const double clamped = std::clamp(input, 0.5, 1.0);
+                if (input != clamped)
+                {
+                    fields.Warn("steps[" + ValueText(i) + "]",
+                                "範囲外の値 " + ValueText(input) + " を " + ValueText(clamped) + " にしました");
+                }
+                steps.push_back(static_cast<float>(clamped));
+            }
+
+            if (steps.empty())
+            {
+                fields.Warn("steps", "有効な倍率がないため、既定値を使います");
+                return;
+            }
+            std::sort(steps.rbegin(), steps.rend());
+            steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+            if (steps.size() > MaxDynamicResolutionStepCount)
+            {
+                steps.resize(MaxDynamicResolutionStepCount);
+                fields.Warn("steps", "段数が上限を超えたため、倍率の大きい順に " +
+                            ValueText(MaxDynamicResolutionStepCount) + " 段を残しました");
+            }
+            out = std::move(steps);
+        }
+
         void ReadTier(SectionReader& tier, QualityTierEntry& entry)
         {
             auto& settings = entry.Settings;
@@ -261,9 +310,8 @@ namespace NorvesLib::Core::Rendering
             });
             tier.Section("dynamic_resolution", [&](SectionReader& fields)
             {
-                fields.Boolean("enabled", settings.DynamicResolution.bEnabled);
                 fields.Number("target_gpu_ms", settings.DynamicResolution.TargetGpuMs, 0, 1000, true);
-                fields.Number("steps", settings.DynamicResolution.Steps, 1, 8);
+                ReadDynamicResolutionSteps(fields, settings.DynamicResolution.Steps);
             });
             tier.Section("shadow", [&](SectionReader& fields)
             {

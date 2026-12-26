@@ -51,18 +51,20 @@ namespace NorvesLib::Core::Rendering
         return false;
     }
 
-    // 動的解像度で使う描画倍率の範囲。ここでは保持するだけで、描画には適用しない。
+    // 動的解像度で使う段をこの倍率の範囲に絞る。
     struct QualityRenderScaleRange
     {
         float Min = 1.0f;
         float Max = 1.0f;
     };
 
+    // 段ごとに一時資源のプールが増えるため、最大 5 段に制限する。
+    inline constexpr uint32_t MaxDynamicResolutionStepCount = 5u;
+
     struct QualityDynamicResolution
     {
-        bool bEnabled = false;
-        float TargetGpuMs = 0.0f; // 0 は目標 GPU 時間が未定。値は人が決める。
-        uint32_t Steps = 4u;
+        float TargetGpuMs = 0.0f; // 目標 GPU 時間が正のときだけ動的解像度を使う。
+        Container::VariableArray<float> Steps = {1.0f, 0.9f, 0.8f, 0.7f, 0.6f};
     };
 
     struct QualityShadowSettings
