@@ -18713,3 +18713,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 長辺が 2048 px を超える地図のシーンで地図の画面を開いてズームとパンを動かし、縮小版の上に細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048² 以下なので、この経路を通らない。
 - Next: G15-GR70-MAP-CHECK-P1、その後に G15-GR70-MAP-PYRAMID-P1。
 - U1 地図の格子とマーカーの印を進行データの保存・読み込み・新規開始・取り外しにつなぐ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 地図の発見状況の保存と読み込み（2026-12-26、run 20261226-051113・反復 1）
+- Done: 地図の発見済みの格子とマーカーの印（発見・噂）を、進行データの `Progress.MapMask` につないだ（U1）。
+  - 保存: `ProvideSaveSnapshot` が `WriteMapProgress` で書く。保存する格子が無いときは、手元の `MapMask` をそのまま保存する。書けなければ警告を出し、ほかの保存は続ける。
+  - 読み込みと新規開始: `ApplyProgressSaveData` が、撃破状態の反映より先に `ReadMapProgress` で戻す。読めなければ警告だけを出し、戻り値には影響させない。`MapRuntime` の取り付けが終わった直後にも、手元の進行データから同じように戻す。
+  - 取り外し: `MapRuntime` は、`Detach` の始めと、地図の画像を読めずダミーの地図へ切り替える直前に、今の格子と印を `m_ProgressSaveData` へ書き戻す。
+- 証拠: `.harness/runs/20261226-051113/` の `G15-GR71-TRAVEL-WIRE-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`MapProgressSave.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）、終了コードの記録は `G15-GR71-TRAVEL-WIRE-P1-verify-record.json`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、保存と読み込みの動きはコードを追って確かめた。
+- 採った判断: ランチャーと地図の無いシーンでも、`MapRuntime` はダミーの地図で格子を初期化する。寸法が地域の地図と同じ 128×128 で見分けられず、保存すると地域の地図の `MapMask` を上書きするので、ダミーの地図は「格子が未初期化」と同じ扱いにして `MapMask` を読み書きしない（`MapRuntime::HasSavableProgress`）。新規開始と読み込みのときは、ダミーの地図の発見を消すだけにする。
+- 既知の限界: `MapMask` に地域の名前は入っていない。地図のある地域は今は草原だけなので混ざらないが、地域を増やすときは地域ごとに分ける必要がある。`MapMask` を読めなかったときは今の格子が残り、次の保存でその格子が書かれる。
+- 人が見るときの見どころ: 草原の地図を cook したうえで `--scene=grassland` で起動し、歩いて霧を晴らして保存する。さらに歩いてから読み込むと、霧とマーカーが保存した時点に戻る。新規開始では全体が霧に戻る。
+- Notes(G15-GR71-TRAVEL-WIRE-P1): 要起票: ランチャーから草原のシーンに入ると、地図は起動時に取り付けたダミーのままで、発見状況が保存されない（`GameApplicationHandler::OnPostInitialize` の 1 か所だけが `MapRuntime::Attach` を呼び、ランチャー起動では地域を空で渡すため）。シーンに入るときに地域の地図を取り付け、出るときに外す作業が要る。取り付け直しと取り外しでの書き戻しは、この項目の仕組みがそのまま働く。
+- Next: 上の要起票の仕分け。
