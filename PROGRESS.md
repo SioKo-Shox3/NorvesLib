@@ -19344,8 +19344,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。
   - 帳簿（`TASKS.md`・`PROGRESS.md`）の衝突は統合ブランチの側を採った。
 
-- G19-GR107-QUALITY-TIERS 要起票: CanvasView がない状態で主画面の全ビューポートを無効にし、描画パスも描画命令もない別の SceneView に有効なビューポートを追加すると、通常描画はそのビューポートで主画面を代替描画します。条件（2）の前提と既存の描画処理が食い違います（`RenderFrameExecutor.cpp:266–269,294–299,663–701`）。
-- G19-GR107-QUALITY-TIERS 要起票: ラスタ描画をLowで初期化した後、同じ `RenderingCoordinator` の `Initialize` をHighの設定で再度呼ぶと、`GetQualitySettings().Shadow.Resolution` は2048に変わりますが、`ShadowMapPass::GetResolution()` は1024のままです（`RenderingCoordinator.cpp:3033–3040,3559`）。
 - U23 主の SceneView の代替描画が起きるかを、ほかの View が実際に描くか(通常描画と同じ条件)で決め、タスクの verify を回す: 着地(直し 0 回)
 
 ### G19-GR107-QUALITY-TIERS(反復 3。差し戻しの直し)
@@ -19356,9 +19354,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - なし(評価はランナーが回す)。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。
 - Notes:
   - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。人が見るときは、Rendering3DTest を `--quality-tier=high`・`medium`・`low` で起動し、影・Bloom・AO の差と、High が今までと同じ見た目であることを見る。
-  - 採った判断: 描画パスの無い SceneView に描画命令ができるかは、パケットを組むときと同じ準備(`SceneView::PrepareDrawCommandsForViewport`)をフレームの境目で 1 回呼んで調べる。呼ぶのは「主の SceneView に描けるビューポートが無く、有効な CanvasView も描画パスのある View も無く、描画パスの無い SceneView に描けるビューポートがある」ときだけ。LOD の切り替えの時計は同じフレーム番号では進まない(`SceneView.cpp` の `PrepareLODCrossfadeCullClock`)。
-  - 既知の限界: 判定はフレームの境目の状態で行う。その後パケットを組むまでにカメラや描くものが変わると(インポスターからメッシュへ戻る途中など)、実際の描画と食い違うことがある。
-  - 既知の限界: 主の SceneView が代わりに描かれるとき、ほかの View に描けるビューポートがあると、実際の描画はそのビューポートの寸法とカメラを使う(`RenderFrameExecutor.cpp` の `FindPrimaryViewportRenderPlan`)。ティアの判定は完了条件どおり主カメラと内部解像度全体で調べるので、そのビューポートが全画面でないときは寸法が合わない。ウォームアップも主の SceneView だけを内部解像度全体で描くので、この場合の資源は用意できない。
+  - 採った判断(2026-12-26 に書き直し): 主の SceneView に描けるビューポートが無いときは、ほかの View が描くかを調べず、ティアの切り替えを必ず軽い扱いにする(`ApplyQualityTier` は偽を返し、前もって資源を作る描画は回さない)。代わりの描画が起きるかの予測と、そのための描画命令の準備は消した。
+  - 既知の限界: 主の SceneView のビューポートがすべて無効で、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで各パスが資源を作るので、一瞬引っ掛かることがある。通常の起動と各シーンでは主のビューポートが有効なので、動きは変わらない。
+  - 既知の限界: 主の SceneView が無効の間に切り替えたときも同じで、再び有効にした最初の描画で資源を作る。
 ## G19-GR109-GPU-HISTORY 統合ブランチの取り込みで出た衝突を解く 完了（2026-12-26、run 20261226-092217・反復 2）
 - Done: 統合ブランチ `feature/scene-launcher`（HDR の表示の変更を含む）を取り込み、衝突した 2 か所を解いた。どちらも、同じ場所に両方が別々の行を足しただけの衝突だったので、両方の行を残した。実装は足していない。
   - `ApplicationProcessor.cpp`（RenderWorld の初期化の直後）: このタスクの起動引数の読み取り（`--no-gpu-timing`・`--perf-trace`・`--hitch-dump-dir=`）と `ConfigureFrameDiagnostics` の呼び出しを残し、その後ろに統合ブランチ側の `GEngine->RefreshDisplayHdr()` を置いた。
@@ -19642,3 +19640,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 要求 ID は資源の消去の後に 1 から数え直されることがあるので、`CancelSerial` が同じことも合わせて確かめる。読み込み中は目録やアセットの場所の変更をエンジンが断るので、この 2 つが同じなら同じ読み込みを指す。
   - 反復 1 の Notes の「同じ論理パスのタイル 2 枚」は「同じ読み込みを使うタイル 2 枚」に読み替える。
 - U24 主の SceneView に描けるビューポートが無いときは必ず軽い切り替えにし、代わりの描画の予測を消す。Initialize の再呼び出しで品質の設定を変えない。タスクの verify を回す: 着地(直し 0 回)
+
+## G19-GR107-QUALITY-TIERS 描けるビューポートが無いときの切り替えと Initialize の再呼び出し 完了（2026-12-26、run 20261226-102612・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。`ApplicationProcessor.cpp`（RenderWorld の初期化の直後）は `SetQualityManager` の側と `ConfigureFrameDiagnostics` の側を両方残し、`PROGRESS.md` も両方の節を残した。
+  - 主の SceneView に、有効で描ける寸法のあるビューポートが 1 つも無いとき、`RenderingCoordinator::ApplyQualityTier` は必ず偽を返す。CanvasView やほかの View は調べない。ティアの値は今どおり各パスへ写す。足りない資源は、最初の描画で各パスが作る。
+  - `ApplyQualityTier` から、通常の描画が主の SceneView を代わりに描くかの予測（`usesFallbackView`）と、そのための描画命令の準備を消した。使わなくなった `HasSkinnedDrawCommands` も消した。
+  - `QualityTierEnablesUncreatedPasses`（`SceneView.cpp`）から、描けるビューポートが無いときに内部解像度全体で動きぼけの資源を調べる判定を消した（呼ばれなくなったため）。
+  - 初期化済みの `RenderingCoordinator` の `Initialize` をもう一度呼んでも、品質の設定と実効の RTGI・DDGI の設定を書き換えないようにした（設定の写しを、初期化済みの早い戻りの後へ移した）。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1103/1104] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-102612/verify-1.txt`。
+- Next: なし。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。`--quality-tier=high`（既定）は今までの見た目と同じこと。
+- Notes:
+  - 撮影・計測の確かめは回さない決まりなので、見た目は確かめていない。試験は足していない。
+  - 採った判断: 主の SceneView に描けるビューポートが無いときは、前もって資源を作る描画を必ず省く。そのため、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで一瞬引っ掛かることがある。
+  - この節より前にあった、このタスクの「要起票」2 行（代わりの描画の予測の食い違い・`Initialize` の再呼び出し）は、今回の変更で片付いたので消した。`TASKS.md` の G19-GR107-QUALITY-TIERS-P1（`Initialize` の再呼び出し）は、この変更で中身が済んでいる。
