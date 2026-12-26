@@ -65,13 +65,6 @@ namespace NorvesLib::Core::Diagnostics
     inline constexpr uint32_t CrashReportPassHistoryCount = 64;
 
     /**
-     * @brief 報告作成の手順 ④ で reportDirectory に gpu_fault.txt と gpu_fault.bin を書く関数
-     *
-     * ファイルの中身は G19-GR112-GPU-LOST で定める。
-     */
-    using CrashGpuFaultWriter = void (*)(const wchar_t* reportDirectory);
-
-    /**
      * @brief 起動時にダンプ専用のスレッドとイベントを作り、伏せ字の情報と %TEMP% と OS の版を写す
      *
      * 伏せ字の情報は USERPROFILE、USERNAME、COMPUTERNAME から取得する。
@@ -145,11 +138,10 @@ namespace NorvesLib::Core::Diagnostics
      */
     void PublishCrashGpuCandidates(const CrashGpuCandidate* candidates, uint32_t count) noexcept;
 
-    void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept;
-
     /**
-     * @brief ①フォルダ、②report.txt、③log_tail.txt、④GPU の書き手、⑤crash.dmp の順で報告を作る
+     * @brief ①フォルダ、②report.txt、③log_tail.txt、④gpu_fault.bin と gpu_fault.txt、⑤crash.dmp の順で報告を作る
      *
+     * ④は GPU の故障記録があるときだけ行う。バイナリがあれば先に保存し、書けたバイト数を gpu_fault.txt に記す。
      * 設定先で①か②に失敗した場合は、一時フォルダで①から一度だけやり直す。
      * ①〜④ではヒープも CRT のロックも使わない。窓は出さない。
      * 同時または入れ子の呼び出しは false で戻る。

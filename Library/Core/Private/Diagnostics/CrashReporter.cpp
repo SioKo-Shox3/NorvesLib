@@ -6,6 +6,7 @@
 #include "Diagnostics/BuildInfo.h"
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/DiagnosticLogRing.h"
+#include "Diagnostics/GpuFaultSnapshot.h"
 #include "Platform/PlatformCrash.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
@@ -61,7 +62,6 @@ namespace NorvesLib::Core::Diagnostics
         constinit Thread::Atomic<uint32_t> g_gpuInfoAccess{0};
         constinit GpuCandidateList g_gpuCandidates{};
         constinit Thread::Atomic<uint32_t> g_gpuCandidatesAccess{0};
-        constinit Thread::Atomic<CrashGpuFaultWriter> g_gpuFaultWriter{nullptr};
         constinit Thread::Atomic<uint32_t> g_reporting{0};
 
         // 0 は未取得、1 は取得中、2 は公開済み。
@@ -763,6 +763,25 @@ namespace NorvesLib::Core::Diagnostics
             WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
         }
 
+        void WriteGpuDeviceFields(TextWriter& out, const CrashGpuInfo& gpu, const RedactionTerms& terms) noexcept
+        {
+            WriteField(out, "gpu_name", gpu.DeviceName, terms);
+            out.Key("gpu_vendor_id");
+            out.Hex(gpu.VendorId, 4);
+            out.EndLine();
+            out.Key("gpu_device_id");
+            out.Hex(gpu.DeviceId, 4);
+            out.EndLine();
+            out.Number("gpu_driver_version", gpu.DriverVersion);
+        }
+
+        void WriteGpuVulkanVersion(TextWriter& out, const CrashGpuInfo& gpu) noexcept
+        {
+            out.Key("gpu_vulkan_version");
+            WriteVulkanVersion(out, gpu.ApiVersion);
+            out.EndLine();
+        }
+
         void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
         {
             const bool published = CopyGpuInfo(g_reportGpuInfo);
@@ -775,15 +794,7 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             const auto& gpu = g_reportGpuInfo;
-            WriteField(out, "gpu_name", gpu.DeviceName, terms);
-            out.Key("gpu_vendor_id");
-            out.Hex(gpu.VendorId, 4);
-            out.EndLine();
-            out.Key("gpu_device_id");
-            out.Hex(gpu.DeviceId, 4);
-            out.EndLine();
-            out.Number("gpu_driver_version", gpu.DriverVersion);
-
+            WriteGpuDeviceFields(out, gpu, terms);
             out.Key("gpu_driver_version_text");
             const uint32_t driver = gpu.DriverVersion;
             if (gpu.VendorId == 0x10DE)
@@ -798,9 +809,7 @@ namespace NorvesLib::Core::Diagnostics
             }
             out.EndLine();
 
-            out.Key("gpu_vulkan_version");
-            WriteVulkanVersion(out, gpu.ApiVersion);
-            out.EndLine();
+            WriteGpuVulkanVersion(out, gpu);
         }
 
         void WriteGpuCandidates(TextWriter& out, const RedactionTerms& terms) noexcept
@@ -849,6 +858,16 @@ namespace NorvesLib::Core::Diagnostics
             }
         }
 
+        void WritePassLocation(TextWriter& out, const CrashPassBreadcrumb& pass) noexcept
+        {
+            out.Append("frame=");
+            WriteDecimal(out, pass.FrameNumber);
+            out.Append(";graph=");
+            WriteDecimal(out, pass.GraphOrdinal);
+            out.Append(";order=");
+            WriteDecimal(out, pass.ExecutionOrder);
+        }
+
         void WritePassHistory(TextWriter& out, uint32_t count, const RedactionTerms& terms) noexcept
         {
             out.Number("pass_history_count", count);
@@ -859,12 +878,8 @@ namespace NorvesLib::Core::Diagnostics
                 WriteDecimal(out, i);
                 out.Append("=seq=");
                 WriteDecimal(out, pass.Seq);
-                out.Append(";frame=");
-                WriteDecimal(out, pass.FrameNumber);
-                out.Append(";graph=");
-                WriteDecimal(out, pass.GraphOrdinal);
-                out.Append(";order=");
-                WriteDecimal(out, pass.ExecutionOrder);
+                out.Put(';');
+                WritePassLocation(out, pass);
                 out.Append(";name=");
                 WriteValue(out, pass.Name, terms);
                 out.EndLine();
@@ -1022,6 +1037,183 @@ namespace NorvesLib::Core::Diagnostics
                                          report.ThreadId, g_dumpComment, CrashDumpTimeoutMilliseconds);
         }
 
+        uint32_t WriteGpuFaultBinary(const GpuFaultSnapshot& snapshot) noexcept
+        {
+            if (!snapshot.VendorBinaryBytes || !MakeChildPath(g_filePath, g_reportDirectory, L"gpu_fault.bin"))
+            {
+                return 0;
+            }
+            const auto file = Platform::OpenCrashFileForWrite(g_filePath);
+            if (!file)
+            {
+                return 0;
+            }
+            const bool written = Platform::WriteCrashFile(file, snapshot.VendorBinary, snapshot.VendorBinaryBytes);
+            Platform::CloseCrashFile(file);
+            return written ? snapshot.VendorBinaryBytes : 0;
+        }
+
+        void WriteSignedNumber(TextWriter& out, const char* key, int32_t value) noexcept
+        {
+            out.Key(key);
+            int64_t magnitude = value;
+            if (magnitude < 0)
+            {
+                out.Put('-');
+                magnitude = -magnitude;
+            }
+            WriteDecimal(out, static_cast<uint64_t>(magnitude));
+            out.EndLine();
+        }
+
+        void WriteHex64(TextWriter& out, const char* key, uint64_t value) noexcept
+        {
+            out.Key(key);
+            out.Hex(value, 16);
+            out.EndLine();
+        }
+
+        void WriteIndexedPrefix(TextWriter& out, const char* name, uint32_t index) noexcept
+        {
+            out.Append(name);
+            out.Put('[');
+            WriteDecimal(out, index);
+            out.Append("].");
+        }
+
+        void WriteGpuLastPass(TextWriter& out, const GpuFaultSnapshot& snapshot, const RedactionTerms& terms) noexcept
+        {
+            const int32_t index = snapshot.GpuLastPassCheckpoint;
+            const auto* last = index >= 0 ? &snapshot.Checkpoints[index] : nullptr;
+            WriteField(out, "gpu_last_pass", last && last->bPassFound ? last->Pass.Name : nullptr, terms);
+            out.Key("gpu_last_pass_detail");
+            if (last)
+            {
+                out.Append("seq=");
+                WriteDecimal(out, last->Marker);
+                if (last->bPassFound)
+                {
+                    out.Put(';');
+                    WritePassLocation(out, last->Pass);
+                }
+                out.Append(";queue=");
+                out.Append(last->QueueName ? last->QueueName : "");
+                out.Append(";stage=");
+                out.Append(last->StageName ? last->StageName : "");
+            }
+            out.EndLine();
+        }
+
+        void WriteGpuFaultDetails(TextWriter& out, const GpuFaultSnapshot& snapshot, uint32_t binaryWritten,
+                                  const RedactionTerms& terms) noexcept
+        {
+            WriteGpuLastPass(out, snapshot, terms);
+            WriteRawField(out, "fault_status", snapshot.FaultStatus);
+            WriteSignedNumber(out, "fault_result", snapshot.FaultResult);
+            WriteField(out, "description", snapshot.Description, terms);
+            out.Number("address_count", snapshot.AddressCount);
+            out.Number("address_total", snapshot.AddressTotal);
+            for (uint32_t i = 0; i < snapshot.AddressCount; ++i)
+            {
+                const auto& address = snapshot.Addresses[i];
+                WriteIndexedPrefix(out, "address", i);
+                WriteRawField(out, "type", address.TypeName);
+                WriteIndexedPrefix(out, "address", i);
+                WriteHex64(out, "address", address.ReportedAddress);
+                WriteIndexedPrefix(out, "address", i);
+                out.Number("precision", address.AddressPrecision);
+            }
+
+            out.Number("vendor_count", snapshot.VendorCount);
+            out.Number("vendor_total", snapshot.VendorTotal);
+            for (uint32_t i = 0; i < snapshot.VendorCount; ++i)
+            {
+                const auto& vendor = snapshot.Vendors[i];
+                WriteIndexedPrefix(out, "vendor", i);
+                WriteField(out, "description", vendor.Description, terms);
+                WriteIndexedPrefix(out, "vendor", i);
+                WriteHex64(out, "code", vendor.FaultCode);
+                WriteIndexedPrefix(out, "vendor", i);
+                WriteHex64(out, "data", vendor.FaultData);
+            }
+            out.Number("vendor_binary_total", snapshot.VendorBinaryTotalBytes);
+            out.Number("vendor_binary_written", binaryWritten);
+
+            WriteRawField(out, "checkpoint_status", snapshot.CheckpointStatus);
+            out.Number("checkpoint_count", snapshot.CheckpointCount);
+            out.Number("checkpoint_total", snapshot.CheckpointTotal);
+            for (uint32_t i = 0; i < snapshot.CheckpointCount; ++i)
+            {
+                const auto& checkpoint = snapshot.Checkpoints[i];
+                WriteIndexedPrefix(out, "checkpoint", i);
+                WriteRawField(out, "queue", checkpoint.QueueName);
+                WriteIndexedPrefix(out, "checkpoint", i);
+                WriteRawField(out, "stage", checkpoint.StageName);
+                WriteIndexedPrefix(out, "checkpoint", i);
+                out.Number("marker", checkpoint.Marker);
+                WriteIndexedPrefix(out, "checkpoint", i);
+                WriteField(out, "pass", checkpoint.bPassFound ? checkpoint.Pass.Name : nullptr, terms);
+                WriteIndexedPrefix(out, "checkpoint", i);
+                out.Key("pass_detail");
+                if (checkpoint.bPassFound)
+                {
+                    WritePassLocation(out, checkpoint.Pass);
+                }
+                out.EndLine();
+            }
+            WriteGpuDeviceFields(out, snapshot.Gpu, terms);
+            WriteGpuVulkanVersion(out, snapshot.Gpu);
+        }
+
+        void WriteGpuFault(const RedactionTerms& terms) noexcept
+        {
+            bool bComplete = false;
+            const auto* snapshot = WaitForGpuFaultSnapshot(2000, bComplete);
+            if (!snapshot)
+            {
+                return;
+            }
+
+            // 採取中は開始時に確定した欄だけを読み、バイナリや故障の詳細には触れない。
+            const uint32_t binaryWritten = bComplete ? WriteGpuFaultBinary(*snapshot) : 0;
+            if (!MakeChildPath(g_filePath, g_reportDirectory, L"gpu_fault.txt"))
+            {
+                return;
+            }
+            const auto file = Platform::OpenCrashFileForWrite(g_filePath);
+            if (!file)
+            {
+                return;
+            }
+
+            TextWriter out{file, g_reportBuffer, sizeof(g_reportBuffer)};
+            out.Append("schema=norves_gpu_fault_v1\n");
+            out.Append(terms.bAvailable ? "redaction=applied\n" : "redaction=unavailable\n");
+            WriteRawField(out, "snapshot", bComplete ? "complete" : "incomplete");
+            WriteRawField(out, "trigger", snapshot->TriggerName);
+            WriteSignedNumber(out, "trigger_code", snapshot->TriggerResult);
+            WriteRawField(out, "site", snapshot->Site);
+            out.Number("injected", snapshot->bInjected ? 1 : 0);
+            const auto* cpuPass = snapshot->bCpuLastPassFound ? &snapshot->CpuLastPass : nullptr;
+            WriteField(out, "cpu_last_pass", cpuPass ? cpuPass->Name : nullptr, terms);
+            out.Key("cpu_last_pass_detail");
+            if (cpuPass)
+            {
+                out.Append("seq=");
+                WriteDecimal(out, cpuPass->Seq);
+                out.Put(';');
+                WritePassLocation(out, *cpuPass);
+            }
+            out.EndLine();
+
+            if (bComplete)
+            {
+                WriteGpuFaultDetails(out, *snapshot, binaryWritten, terms);
+            }
+            out.Flush();
+            Platform::CloseCrashFile(file);
+        }
+
         bool WriteFatalReport(CrashKind kind, const char* reason, const CrashExceptionInfo* exception) noexcept
         {
             const char* buildId = GetBuildIdString();
@@ -1043,10 +1235,7 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             WriteLogTail(now, report.LogCount, report.Terms);
-            if (const auto writer = g_gpuFaultWriter.Load(std::memory_order_acquire))
-            {
-                writer(g_reportDirectory);
-            }
+            WriteGpuFault(report.Terms);
             WriteDump(report);
 
             PathWriter lastDirectory{g_lastReportDirectory};
@@ -1220,11 +1409,6 @@ namespace NorvesLib::Core::Diagnostics
             item.MissingReasons[CrashGpuCandidateReasonBytes - 1] = '\0';
         }
         g_gpuCandidatesAccess.Store(0, std::memory_order_release);
-    }
-
-    void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept
-    {
-        g_gpuFaultWriter.Store(writer, std::memory_order_release);
     }
 
     bool ReportFatal(CrashKind kind, const char* reason, const CrashExceptionInfo* exceptionInfo) noexcept
