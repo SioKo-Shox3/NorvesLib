@@ -146,6 +146,7 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        HdrPresentationSettings HdrPresentation;
     };
 
     /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
@@ -158,6 +159,8 @@ namespace NorvesLib::Core::Rendering
         bool bVSync = true;           // 垂直同期を有効にする
         bool bHasRenderScale = false; // 内部解像度の倍率を指定する
         float RenderScale = 1.0f;     // 画面の大きさに対する倍率
+        bool bHasHdrPresentation = false;
+        HdrPresentationSettings HdrPresentation;
     };
 
     struct RenderingCoordinatorStatsSnapshot
@@ -808,7 +811,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief 画面の大きさ、垂直同期、内部解像度の倍率をまとめて反映する。
+         * @brief 画面の大きさ、垂直同期、HDR、内部解像度の倍率をまとめて反映する。
          * @note RenderWorld::BeginFrame で WaitForRender を終え、RenderThread と GPU が止まっている間だけ呼ぶ。
          */
         void ApplyDisplayChanges(const DisplayChangeRequest &request);
@@ -829,6 +832,9 @@ namespace NorvesLib::Core::Rendering
 
         /// 垂直同期が有効かどうかを返す。
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /// 反映済みの HDR 設定を返す。
+        const HdrPresentationSettings &GetHdrPresentation() const { return m_HdrPresentation; }
 
         /**
          * @brief 内部描画スケールを設定
@@ -891,6 +897,11 @@ namespace NorvesLib::Core::Rendering
          * @return 成功時true
          */
         bool CreateSwapChainFramebuffers();
+        bool CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void InvalidateSwapChainPresentationResources();
+        template <typename... Args>
+        bool FailPresentationResources(const char* message, Args... args);
 
         /**
          * @brief スワップチェーン依存の描画リソースを再生成
@@ -927,7 +938,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_PresentationLoadFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationClearFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationLoadFramebuffers;
-        bool m_bSwapChainFramebuffersReady = false;
+        enum class PresentationResourceState : uint8_t
+        {
+            Pending,
+            Ready,
+            Failed
+        };
+        PresentationResourceState m_PresentationResourceState = PresentationResourceState::Pending;
         RHI::Format m_SwapChainFormat = RHI::Format::UNKNOWN;
 
         // テスト三角形用リソース（将来的にマテリアルシステムに移行）
@@ -942,6 +959,7 @@ namespace NorvesLib::Core::Rendering
         // Blit と表示の合成の記述子は毎フレーム束ね直すので、飛行中のスロットごとに 1 組持ち、ViewRenderContext::FrameIndex で引く
         // （前のフレームの GPU が読む組を書き換えない）
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_BlitDescriptorSets;
+        RHI::BufferPtr m_PresentationParamsBuffer;
         Container::TSharedPtr<RHI::ISampler> m_BlitSampler;
         Container::TSharedPtr<RHI::IShader> m_CompositeAlphaOverFragmentShader;
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_CompositeAlphaOverDescriptorSets;
@@ -1218,6 +1236,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_RenderHeight = 720;
         float m_RenderScale = 1.0f;
         bool m_bVSyncEnabled = true;
+        HdrPresentationSettings m_HdrPresentation;
         bool m_bMultiThreadedRendering = true;
         bool m_bMegaGeometryPassEnabled = false;
         bool m_bBoardInstanceBatchingEnabled = true;

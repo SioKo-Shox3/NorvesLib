@@ -982,6 +982,11 @@ namespace NorvesLib::Core::Rendering
         /** @brief RenderFrame stack-owned, requested text-only graph diagnostics. */
         RenderGraphDebugCapture* DebugDumpCapture = nullptr;
 
+        /// スワップチェーンが選んだ提示面と、表示用の符号化に使う輝度。
+        RHI::PresentationSurfaceDesc PresentationSurface;
+        float PaperWhiteNits = RHI::kDefaultPresentationPaperWhiteNits;
+        float PeakNits = RHI::kDefaultPresentationPeakNits;
+
         /** @brief フレーム中だけ借用するGraph最終合成パス */
         PresentationPass* PresentationGraphPass = nullptr;
 

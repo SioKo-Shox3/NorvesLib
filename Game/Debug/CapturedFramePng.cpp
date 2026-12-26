@@ -3,6 +3,7 @@
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "stb_image_write.h"
 
 namespace Game::Debug
@@ -23,10 +24,26 @@ namespace Game::Debug
         }
     } // namespace
 
-    bool SaveCapturedFramePng(const NorvesLib::Core::Rendering::CapturedFrame& frame,
-                              const NorvesLib::Core::Container::String& path)
+    bool SaveCapturedFrameImage(const NorvesLib::Core::Rendering::CapturedFrame& frame,
+                                const NorvesLib::Core::Container::String& path,
+                                NorvesLib::Core::Container::String* writtenPath)
     {
+        namespace Rendering = NorvesLib::Core::Rendering;
         using NorvesLib::RHI::Format;
+        if (Rendering::IsHdrPresentationCapture(frame))
+        {
+            const auto exrPath = Rendering::MakeHdrCapturePath(path);
+            if (writtenPath)
+            {
+                *writtenPath = exrPath;
+            }
+            return Rendering::WriteCapturedFrameExr(frame, exrPath);
+        }
+
+        if (writtenPath)
+        {
+            *writtenPath = path;
+        }
         if (!frame.IsSuccess() || frame.Width == 0 || frame.Height == 0 || frame.BytesPerPixel != 4)
         {
             return false;

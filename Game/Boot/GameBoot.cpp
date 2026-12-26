@@ -80,6 +80,9 @@ namespace Game::Boot
             display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
         }
         display.bVSync = settings.bVSync;
+        display.HdrMode = settings.HdrMode;
+        display.PaperWhiteNits = settings.PaperWhiteNits;
+        display.PeakNits = settings.PeakNits;
         display.FrameRateLimit = settings.FrameRateLimit > NorvesLib::Core::Engine::MaxFrameRateLimit
             ? NorvesLib::Core::Engine::MaxFrameRateLimit : settings.FrameRateLimit;
         if (!settings.MonitorDeviceName.empty())
