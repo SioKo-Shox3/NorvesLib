@@ -1,15 +1,20 @@
-﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの生成。
+﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの読み込みと生成。
 #include "Rendering/DfgLut.h"
 
 #include "Debug/StartupProfile.h"
-#include "Container/Containers.h"
+#include "Container/VariableArray.h"
+#include "Engine/NorvesEngine.h"
+#include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace NorvesLib::Core::Rendering
 {
-    namespace
+    namespace Detail
     {
         void BuildDfgLutHalfData(uint16_t* outData)
         {
@@ -106,16 +111,78 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        bool TryReadBakedDfgLut(const Container::String& path, uint16_t* outData, Container::String& outReason)
+        {
+            Container::VariableArray<uint8_t> bytes;
+            const auto result = Platform::ReadFileBytes(path, bytes, DfgLutFileBytes);
+            if (!result.bSuccess && result.Kind != Platform::FileErrorKind::TooLarge)
+            {
+                outReason = result.Message;
+                return false;
+            }
+            if (result.Kind == Platform::FileErrorKind::TooLarge || bytes.size() != DfgLutFileBytes)
+            {
+                outReason = "ファイルの長さが一致しません";
+                return false;
+            }
+
+            DfgLutHeader header;
+            std::memcpy(&header, bytes.data(), sizeof(header));
+            const auto& expected = ExpectedDfgLutHeader;
+            if (std::memcmp(header.Magic, expected.Magic, sizeof(header.Magic)) != 0)
+            {
+                outReason = "見出しのマジックが一致しません";
+                return false;
+            }
+            if (header.Size != expected.Size)
+            {
+                outReason = "見出しの一辺の長さが一致しません";
+                return false;
+            }
+            if (header.SampleCount != expected.SampleCount)
+            {
+                outReason = "見出しの試料数が一致しません";
+                return false;
+            }
+            if (header.Format != expected.Format)
+            {
+                outReason = "見出しの画素形式が一致しません";
+                return false;
+            }
+            if (header.GeneratorVersion != expected.GeneratorVersion)
+            {
+                outReason = "見出しの生成バージョンが一致しません";
+                return false;
+            }
+
+            std::memcpy(outData, bytes.data() + sizeof(header), DfgLutPayloadBytes);
+            return true;
+        }
+    }
+
+    namespace
+    {
         // 積分結果を保持する固定長の表。破棄時に解放する資源を持たない。
         struct DfgLutTable
         {
-            uint16_t Values[DfgLutSize * DfgLutSize * 2] = {};
+            uint16_t Values[Detail::DfgLutValueCount] = {};
 
             DfgLutTable()
             {
                 Debug::ScopedStartupStage stage(Debug::StartupStageNames::DfgLut);
-                BuildDfgLutHalfData(Values);
+                const auto path = GEngine.GetRuntimePaths().ResolveAssetPath(Container::String(DfgLutAssetPath));
+                Container::String reason;
+                const bool bLoaded = Detail::TryReadBakedDfgLut(path, Values, reason);
+                if (!bLoaded)
+                {
+                    Detail::BuildDfgLutHalfData(Values);
+                }
                 stage.SetSuccess();
+                if (!bLoaded)
+                {
+                    NORVES_LOG_WARNING("DfgLut", "焼いた DFG LUT「%s」を読み込めなかったため、CPU で計算しました。%s",
+                                       path.c_str(), reason.c_str());
+                }
             }
         };
     }
