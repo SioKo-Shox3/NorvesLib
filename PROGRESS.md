@@ -20057,3 +20057,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 知っておくこと: コードを追った限り、ランチャーからのふつうの起動では最初の表示より前に非同期の資産待ちが無いので、`asset_flush` は出ない（集計では 0 ms）。`-Cache Off` でも実行ファイルの隣の `ShaderCache` は消さないので、2 回目からの起動では `shader_compile` が小さく出る。JSON の `cache` の欄に、キャッシュに当たった数を残す。
   - 予算の数値は空のまま。実測の後に G19-GR117-STARTUP-CHECK が埋める。
 - U4 最初のフレームの時刻を提出・表示の直後に取り、シェーダーの集計のログを終了までに必ず出す: 着地(直し 0 回)
+
+## G19-GR117-STARTUP-PROFILE 評価の指摘 2 件を直した 完了（2026-12-26、run 20261226-133150・反復 2）
+- Done:
+  - `first_frame_submitted` の時刻を、キューへの提出が成功した直後に取るようにした。キューのロック待ち・フェンスのリセット・提出の時間が入る。`first_frame_presented` は、表示の要求が受け付けられた直後に取る。受付の後に走りうるスワップチェーンの作り直しの時間は混ざらない。
+  - 提出の後にデバイスロストなどの例外が飛んでも、`first_frame_submitted` は残る。
+  - 最初の表示の前に起動が失敗したときも、終了処理で `shader_compile` の集計のログを 1 回出す。`--startup-profile=` が無くても出す。
+  - 同じ形の箇所として、`sky_lut` に生成の後のログ出力の時間が入っていたのも直した（段の終わりの時刻を `SetSuccess` で決める）。
+  - `Docs/Performance/StartupBudget.md` の測る範囲の説明を、実装に合わせて直した。
+- 証拠（`.harness/runs/20261226-133150/`）:
+  - `G19-GR117-STARTUP-PROFILE-verify-1-iter2.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目）が exit=0。変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-STARTUP-PROFILE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）。この PC に PowerShell が無い。実際の Game での時刻と、失敗したときのログも、アプリを起動しない決まりなので見ていない。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1 と同じ。
+- Notes:
+  - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
+  - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
