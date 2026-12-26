@@ -19335,3 +19335,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 上の流れは実機では確かめていない。
   - HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、次の窓の通知か設定の変更まで SDR のままになる（前の判断で許した動作。今回も変えていない）。
+- U3 FXAA と拡大とビネットを 1.0 を超える値に対応させる: 着地(直し 0 回)

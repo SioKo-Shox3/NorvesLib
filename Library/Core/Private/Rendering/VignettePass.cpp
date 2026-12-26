@@ -475,6 +475,11 @@ namespace NorvesLib::Core::Rendering
             const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
                 context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
             params.intensity *= accessibility.VignetteScale;
+            if (context.PresentationSurface.bHdr)
+            {
+                // 強さが 1 を超えると、画面の端で減光係数が負になる。
+                params.intensity = std::isfinite(params.intensity) ? std::clamp(params.intensity, 0.0f, 1.0f) : 0.0f;
+            }
             if (activeCamera != nullptr)
             {
                 chromaticAberrationPixels = activeCamera->LensEffects.ChromaticAberrationPixels;
