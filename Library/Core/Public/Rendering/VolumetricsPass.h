@@ -30,6 +30,14 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
+        /**
+         * @brief 空気遠近の視線の歩数を設定する。霧だけの歩数はその 3/4、局所霧は 1/2。
+         * 0 でシェーダーの既定（32・24・16 歩）に戻し、それ以外は 8〜64 歩に収める。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetStepCount(uint32_t atmosphereSteps);
+        uint32_t GetStepCount() const { return m_StepCount; }
+
     private:
         void LoadMissingShaders(const ViewRenderContext& context);
         bool PrepareResources(const RHI::TexturePtr& sceneColorTexture);
@@ -73,6 +81,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_CurrentHeight = 0;
         RHI::Format m_CurrentFormat = RHI::Format::UNKNOWN;
         RHI::ITexture* m_FramebufferSceneColorTexture = nullptr;
+        uint32_t m_StepCount = 0u;
         // 開発ビルドで NORVES_VOLUMETRIC_FOG_REFERENCE_STEPS が 1 なら、歩の配置の検証用に
         // 霧と空気遠近を等間隔・ずらし無し・上限無しの 256 歩で積む。
         bool m_bReferenceSteps = false;

@@ -90,6 +90,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief 次のフレームに使える履歴があるか。 */
         bool HasValidHistory() const { return m_History.IsValid(); }
 
+        /** @brief 指定した SceneColor の寸法と形式で履歴画像とパイプラインを再利用できるか。 */
+        bool HasResourcesFor(uint32_t width, uint32_t height, RHI::Format format) const
+        {
+            return m_CurrentWidth == width && m_CurrentHeight == height && m_CurrentFormat == format &&
+                   m_HistoryTextures[0] && m_HistoryTextures[1] &&
+                   m_ReactiveHistoryTextures[0] && m_ReactiveHistoryTextures[1] &&
+                   m_ResolvePipeline && m_CopyPipeline;
+        }
+
         /**
          * @brief 決定的な撮影のエポックで、ジッタの列を先頭へ戻して履歴を捨てる。
          *

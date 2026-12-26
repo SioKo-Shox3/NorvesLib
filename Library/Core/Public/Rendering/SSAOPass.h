@@ -93,6 +93,32 @@ namespace NorvesLib::Core::Rendering
         // パラメータ調整
         // ========================================
 
+        /**
+         * @brief AO の計算を切り替える。無効時もパスを実行し、遮蔽なしの可視率を出力する。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetAOEnabled(bool bEnabled);
+
+        /**
+         * @brief AO の計算が有効かどうかを返す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        bool IsAOEnabled() const { return m_bAOEnabled; }
+
+        /**
+         * @brief AO の計算と雑音除去のパイプラインを作り終えているか。
+         * AO が無効で起動した場合は、初めて有効にしたフレームで作る。
+         */
+        bool HasAOPipelines() const { return m_SSAOPipeline && m_BlurPipeline; }
+
+        /**
+         * @brief GTAO のスライスの片側あたりの深度の標本の段数を設定する。1 画素あたりの標本数はこの 4 倍。
+         * 0 で gtao.frag と同じ既定の 4 段に戻し、それ以外は 1〜16 段に収める。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetSampleCount(uint32_t stepsPerSide);
+        uint32_t GetSampleCount() const { return m_SampleCount; }
+
         void SetRadius(float radius) { m_Settings.Radius = radius; }
         void SetIntensity(float intensity) { m_Settings.Intensity = intensity; }
         const SSAOSettings &GetSettings() const { return m_Settings; }
@@ -132,7 +158,6 @@ namespace NorvesLib::Core::Rendering
                                         const RHI::TexturePtr &depthTexture,
                                         const RHI::TexturePtr &normalTexture,
                                         bool bRegisterLegacyBridge);
-        bool TryEnqueueNativeTransitionPasses(ViewRenderContext &context) const;
         /** @brief 記述子セットを借りる（持ち主の無い文脈では使い回さないセットを作り、パスを手放すまで持つ） */
         RHI::DescriptorSetPtr BorrowDescriptorSet(ViewRenderContext &context,
                                                   const RHI::DescriptorSetLayoutPtr &layout,
@@ -147,6 +172,8 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         SSAOSettings m_Settings;
+        bool m_bAOEnabled = true;
+        uint32_t m_SampleCount = 4u;
         const GBufferPass *m_GBufferPass = nullptr;
 
         // SSAOパス用リソース

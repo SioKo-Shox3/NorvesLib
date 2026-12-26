@@ -27,7 +27,7 @@ layout(set = 0, binding = 2) uniform GTAOParams
     mat4 view;           // ワールド → ビュー（法線の変換に使う）
     vec4 screenSize;     // xy=寸法, zw=1/寸法
     vec4 radiusParams;   // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
-    vec4 noiseParams;    // x=スライスの向きのずらし, y=段の位置のずらし（SSAOPassは0に固定する）, z=可視率の指数, w=未使用
+    vec4 noiseParams;    // x=スライスの向きのずらし, y=段の位置のずらし（SSAOPassは0に固定する）, z=可視率の指数, w=片側の段数（0 なら STEPS_PER_SIDE）
 } params;
 
 const float PI = 3.14159265358979;
@@ -68,10 +68,11 @@ float TraceHorizonCos(vec2 originUV,
     float horizonCos = lowHorizonCos;
     float falloffMul = -1.0 / max(params.radiusParams.z, 1.0e-4);
     float falloffAdd = params.radiusParams.y / max(params.radiusParams.z, 1.0e-4) + 1.0;
-    for (int stepIndex = 0; stepIndex < STEPS_PER_SIDE; ++stepIndex)
+    int stepsPerSide = params.noiseParams.w > 0.5 ? clamp(int(params.noiseParams.w + 0.5), 1, 16) : STEPS_PER_SIDE;
+    for (int stepIndex = 0; stepIndex < stepsPerSide; ++stepIndex)
     {
         // 段の位置は2乗で中心寄りに詰め、近い遮蔽（接地部）を細かく拾う
-        float t = (float(stepIndex) + stepNoise) / float(STEPS_PER_SIDE);
+        float t = (float(stepIndex) + stepNoise) / float(stepsPerSide);
         t *= t;
         float offsetPixels = MIN_STEP_PIXELS + t * max(radiusPixels - MIN_STEP_PIXELS, 0.0);
         vec2 samplePixel = originUV * vec2(depthSize) + directionPixels * offsetPixels;

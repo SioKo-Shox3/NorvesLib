@@ -10137,7 +10137,7 @@
 - notes: 要件 `#### GR106` の受け入れ確認の「配布相当の起動煙試験」「ウォームアップ検証」「計測の記録」（ロードマップ 4040〜4043 行）。計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。相対のパス（`shader-root=ShaderBundleCheck` など）は実行ファイルのディレクトリから解決する（`AppLauncher::InitializePlatform` が作業ディレクトリを exe の場所へ移す。`AppLauncher.cpp:111`）。ロードマップの「RT 影」のモードは今は切り替えが無い（`--shadow-method` は csm|vsm だけ。`ApplicationProcessor.cpp:530-555`）ので、RT のパイプラインは既定の RTGI で通る。ウォームアップの時間は GPU と CPU の取り合いで揺れるので GPU を占有して回す。描画の見た目を変える修正はしない（漏れたパスをウォームアップへ足すだけ）。
 
 ## G19-GR107-QUALITY-TIERS: 品質のティア（High・Medium・Low）の表をデータで持ち、影・GI・SSR・SSAO・Bloom・DOF などのつまみへフレームの境目で適用する
-- status: todo
+- status: done
 - after: G19-GR106-PIPELINE-CACHE
 - gr: GR107
 - done-when: (1) 主の SceneView に、有効で描ける寸法のあるビューポート(パケットを作るときと同じ `BuildViewportRenderPlan` の結果で `HasDrawableExtent()` が真のもの)が 1 つも無いとき、`ApplyQualityTier` は、CanvasView やほかの View の有無・中身・描画命令に依らず、どの欄の差でも偽を返し、`RunWarmupFrames` は呼ばれない。通常の描画が `FallbackView` で主の SceneView を代わりに描く場合も同じ扱いで、足りない資源は最初の描画で作られてよい。ティアの値は今どおり SceneView の各パスへ写す。(2) `ApplyQualityTier` は、ほかの View が描くかどうかを調べず、どの View の描画命令も準備しない(`usesFallbackView` と `HasSkinnedDrawCommands` が無く、`ApplyQualityTier` の中に `PrepareDrawCommandsForViewport` の呼び出しが無い。主の SceneView の番号を求める検索は残してよい)。(3) 初期化済みの `RenderingCoordinator` の `Initialize` を別の `InitialQualitySettings` でもう一度呼んでも、`GetQualitySettings()` の値と実効の RTGI・DDGI の設定は変わらない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。

@@ -117,6 +117,13 @@ namespace NorvesLib::Core::Rendering
         void SetSettings(const MotionBlurSettings& settings) { m_Settings = settings; }
         const MotionBlurSettings& GetSettings() const { return m_Settings; }
 
+        /** @brief 指定した SceneColor の寸法と形式で中間画像とパイプラインを再利用できるか。 */
+        bool HasResourcesFor(uint32_t width, uint32_t height, RHI::Format format) const
+        {
+            return m_CurrentWidth == width && m_CurrentHeight == height && m_CurrentFormat == format &&
+                   m_TileMaxTexture && m_GatherTexture && m_TileMaxPipeline && m_GatherPipeline && m_ResolvePipeline;
+        }
+
         /**
          * @brief sceneColor（RenderTarget状態）へ動きぼけを掛け、ShaderResource状態で返す
          *

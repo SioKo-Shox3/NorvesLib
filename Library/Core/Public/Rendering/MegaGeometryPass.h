@@ -371,6 +371,14 @@ namespace NorvesLib::Core::Rendering
         void SetSceneView(SceneView *sceneView) { m_SceneView = sceneView; }
         void SetSceneRenderer(SceneRenderer *renderer) { m_SceneRenderer = renderer; }
 
+        /**
+         * @brief 描画品質のティアに応じて、LOD の段を選ぶ誤差の閾値（MegaGeometryPassSettings::LODBias）に掛ける倍率を設定する。
+         * 大きいほど粗い段を選び、1 で元の閾値を使う。非有限値と 0 以下は 1 に戻し、それ以外は 0.25〜8 に収める。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetLODBiasScale(float scale);
+        float GetLODBiasScale() const { return m_LODBiasScale; }
+
         // ========================================
         // MegaMesh登録
         // ========================================
@@ -1339,6 +1347,7 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         MegaGeometryPassSettings m_Settings;
+        float m_LODBiasScale = 1.0f;
 
         // SceneView参照（外部所有）
         SceneView *m_SceneView = nullptr;

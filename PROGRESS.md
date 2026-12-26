@@ -19636,3 +19636,104 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-100118/units-verify-r2-1.txt`・`units-verify-r2-2.txt`。全体のビルドの記録は `units-verify-r2-U2.txt`）。ビルドしたコミットは de7853eb0。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない。
 - Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
 - Notes: 残る限界は、背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されないこと。人が見るときの見どころは反復 1 と同じ。
+
+## G19-GR107-QUALITY-TIERS 統合ブランチの取り込み 完了（2026-12-26、run 20261226-092217・反復 2）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込み、衝突した 3 つのファイルを解いた。`RenderWorld.h` と `RenderingCoordinator.h` の初期化の設定には、起動時のティアの設定（`InitialQualitySettings`）と HDR の表示の設定（`HdrPresentation`）の両方を残した。`ApplicationProcessor.cpp` は RenderWorld の初期化の後で、QualityManager を渡す処理と `RefreshDisplayHdr` の両方を呼ぶ。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[618/621] Linking CXX executable Game/Debug/Game.exe`）。
+- Next: 人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。既定（high）は今の描画と同じ見た目のはず。HDR の表示の切り替えとティアの切り替えを続けて行っても止まらないこと。
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。
+  - 帳簿（`TASKS.md`・`PROGRESS.md`）の衝突は統合ブランチの側を採った。
+- U23 主の SceneView の代替描画が起きるかを、ほかの View が実際に描くか(通常描画と同じ条件)で決め、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS(反復 3。差し戻しの直し)
+  - 品質のティアを切り替えるとき、主の SceneView に描けるビューポートが無い場合に「主の SceneView が代わりに描かれるか」を、通常の描画と同じ数え方で決めるようにした。ほかの View は、描画パスを持つか、そのビューポートに描画命令ができるときだけ「描く」と数える。空の SceneView にビューポートがあるだけなら、主の SceneView が代わりに描かれるので、資源の作り直しが要る切り替えではウォームアップを行う。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Linking CXX executable Game/Debug/Game.exe`)。出力は `.harness/runs/20261226-092217/verify-1.txt`。
+- Next:
+  - なし(評価はランナーが回す)。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。人が見るときは、Rendering3DTest を `--quality-tier=high`・`medium`・`low` で起動し、影・Bloom・AO の差と、High が今までと同じ見た目であることを見る。
+  - 採った判断(2026-12-26 に書き直し): 主の SceneView に描けるビューポートが無いときは、ほかの View が描くかを調べず、ティアの切り替えを必ず軽い扱いにする(`ApplyQualityTier` は偽を返し、前もって資源を作る描画は回さない)。代わりの描画が起きるかの予測と、そのための描画命令の準備は消した。
+  - 既知の限界: 主の SceneView のビューポートがすべて無効で、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで各パスが資源を作るので、一瞬引っ掛かることがある。通常の起動と各シーンでは主のビューポートが有効なので、動きは変わらない。
+  - 既知の限界: 主の SceneView が無効の間に切り替えたときも同じで、再び有効にした最初の描画で資源を作る。
+- Done:
+- Notes:
+
+
+- Notes:
+- U24 主の SceneView に描けるビューポートが無いときは必ず軽い切り替えにし、代わりの描画の予測を消す。Initialize の再呼び出しで品質の設定を変えない。タスクの verify を回す: 着地(直し 0 回)
+
+## G19-GR107-QUALITY-TIERS 描けるビューポートが無いときの切り替えと Initialize の再呼び出し 完了（2026-12-26、run 20261226-102612・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。`ApplicationProcessor.cpp`（RenderWorld の初期化の直後）は `SetQualityManager` の側と `ConfigureFrameDiagnostics` の側を両方残し、`PROGRESS.md` も両方の節を残した。
+  - 主の SceneView に、有効で描ける寸法のあるビューポートが 1 つも無いとき、`RenderingCoordinator::ApplyQualityTier` は必ず偽を返す。CanvasView やほかの View は調べない。ティアの値は今どおり各パスへ写す。足りない資源は、最初の描画で各パスが作る。
+  - `ApplyQualityTier` から、通常の描画が主の SceneView を代わりに描くかの予測（`usesFallbackView`）と、そのための描画命令の準備を消した。使わなくなった `HasSkinnedDrawCommands` も消した。
+  - `QualityTierEnablesUncreatedPasses`（`SceneView.cpp`）から、描けるビューポートが無いときに内部解像度全体で動きぼけの資源を調べる判定を消した（呼ばれなくなったため）。
+  - 初期化済みの `RenderingCoordinator` の `Initialize` をもう一度呼んでも、品質の設定と実効の RTGI・DDGI の設定を書き換えないようにした（設定の写しを、初期化済みの早い戻りの後へ移した）。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1103/1104] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-102612/verify-1.txt`。
+- Next: なし。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。`--quality-tier=high`（既定）は今までの見た目と同じこと。
+- Notes:
+  - 撮影・計測の確かめは回さない決まりなので、見た目は確かめていない。試験は足していない。
+  - 採った判断: 主の SceneView に描けるビューポートが無いときは、前もって資源を作る描画を必ず省く。そのため、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで一瞬引っ掛かることがある。
+  - この節より前にあった、このタスクの「要起票」2 行（代わりの描画の予測の食い違い・`Initialize` の再呼び出し）は、今回の変更で片付いたので消した。`TASKS.md` の G19-GR107-QUALITY-TIERS-P1（`Initialize` の再呼び出し）は、この変更で中身が済んでいる。
+- U9 U2・U3 の差分(レビュー済み)を当て直す: 着地(直し 0 回)
+- U4 ティアの型(U1 の差分)を当て直し、quality_tiers.json と表の読み手を足す: 着地(直し 0 回)
+- U5 SceneView でティアの値をパスへ写す: 着地(直し 0 回)
+- U7 QualityManager の本体を足し、GEngine のメンバにする: 着地(直し 0 回)
+- U6 RenderingCoordinator と RenderWorld にティアの適用を足す: 着地(直し 0 回)
+- U8 --quality-tier の起動引数と起動時のティアをつなぐ: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 4(run-id: 20261217-165222)
+- Done: 描画品質のティア(High・Medium・Low)を表のデータで持ち、フレームの境目でパスへ適用する仕組みを入れた。`QualitySettings.h` に `QualityTierSettings`(描画倍率の範囲・動的解像度の欄・影・GI・AO・SSR・Bloom・DOF・MotionBlur・TAA・`ExtraKnobs`)、`Assets/Config/quality_tiers.json` に 3 段の表(High は今の直書きの値。目標の fps・解像度・最低の仕様は null)、`QualityManager`(GEngine のメンバ。表の読み込み、`SetTier` の保留の印、`ExtraKnobs` の登録と未登録のキーの警告)、パスの setter(SSAO の有効・無効、SSR の歩数、Bloom の段数、影の解像度・点光源の影の解像度・シーンの影の距離の上限)、`ApplyQualityTierToSceneView`、`RenderWorld::BeginFrame` での保留の適用(WaitForRender の後。影の解像度・DDGI の作り直しを伴う重い切り替えのときだけ `RunWarmupFrames`)、起動引数 `--quality-tier=high|medium|low`(既定 high。不正な値は起動のエラー)。
+- 方針: RTGI・DDGI・点光源の影の灯数・TAA はティアの「許可」としてパケットを作るときに掛け、シーンが決めた値は書き換えない(High は全部許可で今と同じ)。影の `max_distance` はシーンが距離を指定しないときの距離(CSM・VSM 共通、High 80 m)、シーンが指定した距離には `scene_max_distance_limit` を上限として掛ける(0 は上限なし。High は 0)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Linking CXX executable Game/Debug/Game.exe` の行あり)。試験(QualityTierTableTest を含む)は作らない・回さない決まりで、verify の ctest の行は回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度。表の `render_scale_range`・`dynamic_resolution` はデータだけ入れてある)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で RT を切った見た目(RTGI → DDGI → IBL の順で IBL + SSAO へ落ちる見込み。Low の見た目の成立は GR124 の領域)が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- Notes: ロードマップのリスクにある「`RenderingRoadmap.md` の非ゴール(スケーラビリティと低スペック対応)の解除の記録」は `Docs/Plans/` が管理外なのでここに残す: 2026-12-17、GR107 の着手で、描画品質のティアの切り替えの仕組みを非ゴールから外して実装した。
+- 要起票: `AO.Samples`・`Volumetrics.Steps`(シェーダーの定数)と `LodBias`(`MegaGeometryPass` に setter が無い)は、このタスクの書き換え範囲の外なので表に入れていない。入れるにはシェーダーの定数を押し定数か UBO へ移し、`MegaGeometryPass` に setter を足す項目が要る。
+- 表の読み手: 型の違う値は拒否して既定のまま、範囲外はクランプ、欠けたキーは既定、知らないキーと未対応の `schema` は警告、ティアの間の単調性(High ≥ Medium ≥ Low)が崩れたら警告。表を読めないときは組み込みの既定の表(High は今の値、Medium・Low はそれぞれの既定値)で続ける。
+- U10 ティアの項目(AO の標本数・霧の歩数・LOD の倍率)を足し、影の距離を上限に一本化し、要求と適用済みのティアを分ける: 着地(直し 0 回)
+- U11 AO の標本数・霧の歩数・LOD の倍率をパスとシェーダーへ渡す口を足す: 着地(直し 0 回)
+- U12 影の距離の上限を既定とシーン指定の両方に掛け、点光源の影の失敗理由を日本語にする: 着地(直し 0 回)
+- U13 GI をシーンの要求とティアの合成にし、取得関数は合成した値を返す: 着地(直し 0 回)
+- U14 SceneView・RenderWorld・起動の処理を新しい口へつなぎ、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 2(run-id: 20261217-215217、反復 4 の差し戻しの直し)
+- Done: 評価者の指摘 7 件を直した。(1) ティアの表に `AO.Samples`(GTAO の片側の段数)・`Volumetrics.Steps`(空気遠近の歩数。霧だけは 3/4、局所霧は 1/2)・`LodBias`(MegaGeometry の誤差の閾値に掛ける倍率)を足し、`SSAOPass::SetSampleCount`・`VolumetricsPass::SetStepCount`・`MegaGeometryPass::SetLODBiasScale` からシェーダーの UBO の未使用の欄へ渡す(0 か既定なら今の定数)。(2) `QualityManager` は要求のティアと適用済みのティアを分け、`RenderWorld::BeginFrame` が描画スレッドと GPU の完了を待ってから `ConsumePendingTier` で取り出し、その時点で適用済みにする(`GetTier`・`GetCurrentSettings`・`GetExtraKnob` は適用済みを返す)。(3) 起動の終わり(アプリ側の初期化の後)に `ReportUnregisteredExtraKnobs` で全ティアの未登録の追加設定をキーごとに 1 回だけ警告する。(4) `RenderingCoordinator` はシーンが要求した RTGI・DDGI を別に持ち、ティアの許可とプローブ数の倍率を掛けた値を有効な値として持つ。`IsRTGIEnabled`・`GetDDGIVolumeParameters` は有効な値を、`IsRTGIRequested`・`GetRequestedDDGIVolumeParameters` は要求を返し、パケットは有効な値をそのまま使う。退避して戻す 3 か所(ウォームアップ・ランチャー・荒野の共通光)は要求を退避する。(5) `Shadow.MaxDistance` を太陽の影の到達距離の上限にし(0 は上限なし。High 0・Medium 200 m・Low 60 m)、シーンが距離を指定したときも指定しないとき(パスの既定 80 m)も CSM と VSM の両方に掛ける。`scene_max_distance_limit` は消した。(6) 点光源の影の失敗理由と起動引数のログの説明を日本語にした。
+- 訂正: 反復 4 の記録の「表を読めないときは組み込みの既定の表(High は今の値…)」の Medium・Low は、`MakeDefaultQualityTierTable` がそれぞれ別の既定値(`quality_tiers.json` と同じ値)を持つ。全段が High になるわけではない。
+- High で今の描画が変わらない理由: 影の上限 0 は掛けない、AO の段数 4・霧の歩数 32・LOD の倍率 1 はシェーダーとパスの今の定数と同じ、RTGI・DDGI は許可で倍率 1、パスの既定の影の距離 80 m は表で上書きしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`、`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。変更したシェーダー(gtao.frag・volumetrics.frag・volumetrics_probe.frag)は glslangValidator で exit=0。試験(QualityTierTableTest を含む)は作らない・回さない決まりで、verify の ctest の行は回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 値を渡すのに要る最小の変更として、タスクの書き換え範囲の外の `Assets/Shaders/gtao.frag`・`Assets/Shaders/Common/VolumetricsCommon.glsl`・`MegaGeometryPass.h/.cpp`・`Game/GameModes/Launcher/LauncherRoutine.cpp`・`Game/GameModes/Wasteland/WastelandCommonLight.cpp`(後の 2 つは各 1 行)を変えた。反復 4 の「要起票: AO.Samples・Volumetrics.Steps・LodBias」はこの反復で入れたので不要になった。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で、荒野のように影の距離を指定するシーンの太陽の影が 60 m で切れ、RTGI・DDGI が切れて IBL + SSAO(2 段)へ落ちた見た目が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- U15 追加設定の単調性を、値の無い段を登録時の既定値で補った 3 段で確かめる: 着地(直し 0 回)
+- U16 重い切り替えの判定からパスの有効化を外し、初めて資源を作るときだけパスの状態で重いとする: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 1(run-id: 20261217-225844、判断役の再開。反復 2 の差し戻しの直し)
+- Done: 評価者の指摘 2 件を直した。(1) 追加設定(ExtraKnobs)の並びを、登録済みのキーごとに値の無い段を登録時の既定値で補った 3 段の実効値で比べ、High ≥ Medium ≥ Low が崩れていれば警告する。`RegisterExtraKnob` の時点(そのキー)と `LoadTable` の後(登録済みの全キー)で確かめる(例: 既定値 0.5・High 0.25・Medium なし・Low 1.0 で high<medium と medium<low の 2 件)。表を読むときの「両方の段に値があるときの比較」は残した。ログの構成だけで動く。(2) `RequiresQualityResourceRebuild` を、値だけで資源の確保かパイプラインの作成が決まる 6 条件(影の解像度・点光源の影の解像度・RTGI・DDGI・プローブ数の倍率・Bloom の段数)に絞り、SSR・AO・DOF・MotionBlur・TAA の「無効から有効へ」を外した。一度も使っていないパスを有効にしたときだけ初めて資源を作る AO・DOF・MotionBlur・TAA は、パスの状態を見る `QualityTierEnablesUncreatedPasses` で判定し、`RenderingCoordinator::ApplyQualityTier` は両方の論理和で重い切り替えを決める。
+- 外した条件ごとの根拠(資源を作るか):
+  - SSR: `SSRPass::SetEnabled`(`SSRPass.h:95`)は `m_Settings.bEnabled` を書くだけで、`SSRPass.cpp:709` でシェーダーのフラグ `params.bEnabled` になるだけ。資源もパイプラインも作らないので常に軽い。
+  - AO: `SSAOPass::SetAOEnabled`(`SSAOPass.cpp:111-122`)はレンダーパスを捨て、次のフレームでレンダーパスとフレームバッファだけを作り直す(GPU のメモリの確保もパイプラインの作成も無いので軽い扱い)。パイプラインは `EnsureSSAOPipeline`・`EnsureBlurPipeline`(`SSAOPass.cpp:517,532,625-628,749-752`)が作り、既にあれば作らない。AO を無効で起動したときだけ未作成なので、`HasAOPipelines()` が偽のときだけ重い。
+  - DOF・MotionBlur: `IViewPass::SetEnabled` で切り替える。`View.cpp:215` は無効なパスを飛ばし、`View.cpp:223-229` で初めて有効になったフレームに `Initialize` を呼ぶ(DOF は `DepthOfFieldPass.inl:153` 以降でパイプラインとレンダーパスを作る。MotionBlur は `MotionBlurPass.inl:211` 以降で初期化し、`PrepareResources`(同 464 行以降)で画像とパイプラインを作る)。一度初期化した後は無効にしても資源は残るので、`IsInitialized()` が偽のときだけ重い。
+  - TAA: `TemporalAAPass` は後処理の積み重ねの初期化で必ず初期化される(`PostProcessStack.cpp:43`)。履歴の画像とパイプラインは最初に TAA を掛けたフレームの `PrepareResources`(`TemporalAAPass.inl:609-640`)で作り、寸法が変わるか `Shutdown` まで持つ。`HasHistoryResources()` が偽のときだけ重い。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`。構成からやり直したビルドで `[1019/1020] Linking CXX executable Game/Debug/Game.exe`。QualityManager.cpp・SceneView.cpp・RenderingCoordinator.cpp をコンパイルした行あり)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まりで回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 問い合わせのために、タスクの書き換え範囲の外の `TemporalAAPass.h` に読むだけの関数 `HasHistoryResources()` を 1 つ足した。TAA を使わないカメラだけのシーンでも、履歴の資源が未作成のうちに TAA を許すティアへ戻すと重い切り替えになる(安全側。TAA を使うかはカメラが決めるので、切り替えの時点では分からない)。
+- Notes: 既定の表の High と Low の往復は、影の解像度・GI・Bloom の段数が変わるので今もウォームアップが回る。撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の節と同じ。
+- U17 重い切り替えの判定を、GI は実効の状態の前後の差で、TAA・MotionBlur は今の描画先に合う資源の有無で決め、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 1(run-id: 20261217-233557、判断役の再開。重い切り替えの判定の直し)
+- Done: 評価者の指摘 2 件を直した。(1) GI が重い切り替えかどうかは、ティアの欄の差でなく、シーンの要求を反映した実効の状態の前後で決める。`RenderingCoordinator::ApplyQualityTier` が `RefreshEffectiveGISettings` の前後で、パケットへ出るのと同じ RTGI の有効(`m_bRTGIEnabled && !m_bRayTracingForcedOff`)、DDGI の有効、前後とも DDGI が有効なときのプローブ数(X・Y・Z)を比べる。前後とも DDGI が無効なら `ddgi_probe_scale` の差では重くならず、シーンが RTGI を要求していなければ `rtgi` の差でも重くならない。`RequiresQualityResourceRebuild` は影の解像度・点光源の影の解像度・Bloom の段数だけになり、GI の欄は入っていない。(2) TAA と MotionBlur を有効に戻すときは、次のフレームの描画先(SceneColor)の寸法と形式に合う画像とパイプラインがそろっているかを `TemporalAAPass::HasResourcesFor`・`MotionBlurPass::HasResourcesFor` で調べ、そろっていなければ重い切り替えにする。両パスの `PrepareResources` の作り直しの判定も同じ関数を使う。寸法は `RenderingCoordinator` の内部解像度から描画時と同じ `Viewport::GetPixelRect` で出し、形式は SSR の出力(無ければ Lighting の出力)の形式を使う。寸法か形式が分からないときは直前のフレームの SceneColor で調べ、それも無ければ重い扱いにする。`TemporalAAPass::HasHistoryResources` は使う所が無くなったので消した。`MotionBlurPass` の作成の失敗のログ 2 件を日本語にした。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`、`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりで回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 安全側に倒れて余分にウォームアップが走る場合が残る。開発用の `NORVES_RT_GI=0` では、パケットを作るときに DDGI が切られるので、実効の DDGI の差で重い扱いになっても資源は作られない。TAA・MotionBlur を使わないカメラだけのシーンでも、合う資源が無ければ重い扱いになる(使うかはカメラが決めるので、切り替えの時点では分からない)。大きさの違うビューポートが複数あるときも重い扱いになる。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: DDGI を使わないシーンでティアを切り替えても画面が一瞬止まらないこと、TAA を切ったティアの間に描画の倍率を変えてから戻しても絵が乱れないこと。ほかは反復 2 の節と同じ。
+- U18 影のパスと Bloom のパスに「この値に合う資源がそろっているか」の関数を足し、資源を作る判定と共有する: 着地(直し 0 回)
+- U19 パケットへ渡す GI の実効の状態を 1 つの関数で求め、パケットの組み立てがそれを使う: 着地(直し 0 回)
+- U20 重い切り替えの判定を、今の描画経路にあって有効なパスが次のフレームで資源を作るかで決め、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS。重い切り替え(ウォームアップあり)の判定を、今の描画経路にあって有効なパスが切り替え後に資源を作るかで決める形にした。値だけを比べる `RequiresQualityResourceRebuild` は消した。太陽の影は `ShadowMapPass::HasShadowMapTargetsFor`、点光源の影は切り替え後の `Shadow.MaxPointLights` を掛けて影を落とす点光源が残るときだけ `HasPointShadowResourcesFor`、Bloom は有効なときだけ `HasMipChainFor`、GI は `ResolveEffectiveGIState` の前後の差(LightingPass が有効なときだけ)で見る。`--renderer=path-tracing` のときは重くしない。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。
+- Notes: 点光源の影は方式が Cube でも Vsm でも `ShadowMapPass::Declare` がキューブ配列を用意するので、どちらの方式も同じ関数で判定する。VSM のページ表は最大灯数分を初期化時に確保し、ティアでは作り直さない。点光源の数は `SceneView::GetLightProxies()` とメインカメラから、パケットと同じ `BuildPointShadowSnapshot`・`LimitPointShadowLights` で数える。
+- Notes: 既知の限界。判定から次のパケットまでの間に影を落とす点光源が 0 灯から増えると初回の資源の作成を見逃す(逆に 0 灯になると余分にウォームアップする)。Bloom の各段をまだ一度も作っていないうちに切り替えると重いと判定する。GI を切るだけの切り替えも、実効の状態が変われば重いと判定する。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 影を落とす点光源のあるシーンで `--quality-tier=medium` から High へ切り替えたときの点光源の影の出方と、ログの「資源の作り直し: あり/なし」。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- U21 有効に戻すパスの判定を、有効な SceneView・有効な SSAOPass・TAA を掛けるビューポートだけに絞り、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS の差し戻し 3 件を直した(U21)。主の SceneView が無効のあいだはティアを切り替えてもウォームアップを呼ばず値だけ写す。SSAOPass 自体が無効なら AO のパイプラインの有無を見ない。TAA の資源は、切り替え後に TAA を掛けるビューポート(有効で描ける寸法がある・表示モードが Normal・カメラが TemporalAA を選ぶか TAA の強制指定がある)の寸法だけで調べる。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: Rendering3DTest を `--quality-tier=low` で起動し、実行中に High へ切り替えたとき、FXAA のカメラだけなら画面が止まらずに切り替わること。TAA のカメラなら切り替えの直後に数フレームの準備が入り、ログに「ウォームアップを完了できませんでした」が出ないこと。
+- Notes: 既知の限界。内部解像度が 0 のまま TAA を掛けるカメラがあるときは、寸法 0 で調べるので重い切り替えになる(初期化後は起きない)。主の SceneView が画面の一覧に無いときは、主カメラと内部解像度で TAA の対象を決める。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- U22 TAA の資源は最初に TAA を掛けるビューポートの寸法だけで調べ、主の SceneView が描かれないときは重い切り替えにしない。タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS(直し)。ティアの切り替えで、TAA の資源は主の SceneView のビューポートを番号順に見て最初に TAA の条件を満たした 1 つの寸法だけで調べる。主の SceneView に描けるビューポートが無いときは、有効な CanvasView が無く、ほかの有効な View にも描けるビューポートが無い場合だけ内部解像度で調べ、それ以外はどの欄の差でもウォームアップを呼ばない。ティアの値はどの場合も各パスへ写す。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: CanvasView を有効にして主画面のビューポートを無効にした状態でティアを切り替えても、画面が止まらないこと。
