@@ -294,6 +294,26 @@ namespace Game::UI
         }
     }
 
+    Game::Settings::EPromptTheme SettingsModel::GetPromptTheme() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().PromptTheme;
+    }
+
+    void SettingsModel::CyclePromptTheme()
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        using Theme = Game::Settings::EPromptTheme;
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        edited.PromptTheme = edited.PromptTheme == Theme::HighContrast ? Theme::Default : Theme::HighContrast;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
     float SettingsModel::GetUiScale() const
     {
         return m_Ui ? m_Ui->GetScaleModel().GetUserScale() : 1.0f;
