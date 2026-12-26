@@ -19016,14 +19016,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261226-071301/G15-GR120-HIGHLIGHT-P3-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`HeroSilhouettePass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での見え方は未確認。
 - Next: 人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なること。遮蔽物の無い所では何も重ならないこと。
 - Notes: 遮蔽物が主人公のすぐ手前（バイアスの幅の内側）にあるときは描かれない。前からの性質で、幅の大きさは変えていない。
-- U1 最小化の間に設定の画面が閉じるとき、反映を待っている表示の設定を保存先に渡す: 着地(直し 0 回)
 
-## G19-GR118-FRAME-PACING-P1 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する 完了（2026-12-26、run 20261226-073543・反復 1）
+- U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
 - Done:
-  - 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、窓への反映を待っている変更を保存先に渡すようにした（`DisplaySettingsModel::Flush` の最小化の分岐）。表示方式・モニター・解像度・垂直同期・フレームレートの上限の 5 つが対象。`IsDirty()` が真になるので、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` が `settings.json` に書き出す。
-  - 最小化の間は窓を動かさない。画面が開いたまま復元されたら、残しておいた変更を `Tick` が窓に反映する。最小化していないときの動きと、反映を待つ変更が無いときの動きは変えていない。
-  - `Detach`・`Flush` の説明を新しい動きに合わせた。
-  - G19-GR118-FRAME-PACING の反復 5 に「既知の限界」「要起票」として書いた、変えてから 0.3 秒以内に最小化してそのまま終了すると変更が保存されない件は、これで解消した。
-- 証拠: `.harness/runs/20261226-073543/G19-GR118-FRAME-PACING-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`DisplaySettingsModel.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、実際に `settings.json` に残るところは未確認（コードの流れを追って確かめた）。
-- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
-- Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
+  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
+- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。

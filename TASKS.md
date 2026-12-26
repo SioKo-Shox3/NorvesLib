@@ -9867,12 +9867,12 @@
 - notes: 設計はロードマップ 4000〜4004 行（事実）・4012〜4016 行（1〜3）・4020 行（5）、受け入れ確認 4115〜4118 行・4120 行。今のコードで確かめた事実: `PresentationColorSpace` は Unknown・Rec709D65、`PresentationTransfer` は Unknown・SRGB、`PresentationEncodePath` は Unsupported・HardwareSRGB・ShaderOETF だけ（`RHITypes.h:93-130`）、`PresentationEncodeParams` は EncodePath ＋ 詰め物の 16 バイト（164 行）、`RHI::Format` の R10G10B10A2 は無く G5-GR29-RHI-FORMATS が `R10G10B10A2_UNORM` を足す（その項目の done-when）。内部の約束は「1.0 = ペーパーホワイト（拡散の白）」（ロードマップ 4012 行）。UI は blit の前に PresentationColor へ合成済みなので、UI の白がそのままペーパーホワイトに乗り、HDR の UI の合成のための新しいパスは要らない。決定（ロードマップ 4016 行の推奨）: 第 1 の候補は scRGB（線形で PQ の符号化も 10bit の量子化も要らない）、第 2 が HDR10。色空間を黙って無視する暗黙の fallback の禁止（今の方針）は「合わない候補を通さない」の意味で保ち、HDR の候補が無いときに明示の SDR の候補へ落ちるのは許す。HdrMode を実行時に選ぶ口（設定・OS の HDR の検出・`--hdr`）は G19-GR125-HDR-DISPLAY。スワップチェーンを FP16・10bit にすると撮影の経路（TransferSrc・読み戻しの形式）に響く（ロードマップ 4221 行）ので、撮影の対応は G19-GR125-HDR-DISPLAY で行い、この項目は既定 Off で撮影の経路を変えない。`VulkanSwapChain.cpp` は G19-GR118-VSYNC-SCALE も触るので after にした。危険地帯: RHI/Vulkan・提示の経路・Public API なので評価者を通す。試験を足す理由: 反証する契約は「HDR の候補が無くても SDR へ落ちて起動する」「PQ・scRGB の符号化が CPU の参照と 1 コード以内」。破れると HDR の無いモニターで起動しない・HDR の色がずれるが、開発機のモニター（HDR の有無は未確認）では見えず黙って起きる。
 
 ## G19-GR125-HDR-DISPLAY: Windows の HDR の状態とパネルの輝度を取り、設定（Off・Auto・On・ペーパーホワイト）と OS の切り替えに合わせてスワップチェーンを選び直し、HDR の撮影を EXR で残す
-- status: blocked
+- status: todo
 - after: G19-GR125-HDR-PRESENT, G19-GR118-FRAME-PACING
 - gr: GR125
 - done-when: (1) `Library/Core/Public/Platform/PlatformGraphics.h` に `QueryDisplayHdrInfo(NativeWindowHandle)` があり、`WindowsPlatformGraphics.cpp` が DXGI と DisplayConfig から、Windows の HDR が有効か・パネルのピーク・OS の SDR の白の水準を取る。取れなければ「HDR 無効・不明」を返して落ちない。
   (2) `DisplaySettings` に HdrMode{Off, Auto, On}(既定 Off)・PaperWhiteNits(0 = OS の SDR の白の水準。取れなければ 80 nit)・PeakNits(0 = パネルのピーク)があり、`SettingsStore` に保存する。`Detail::DecideHdrPresentation` は、Auto なら OS の HDR が有効で HDR の形式が列挙されたときだけ HDR、On なら列挙されれば HDR、どちらでもなければ SDR を選ぶ。`--imgui` の間は SDR にしてログに 1 回出す。`--hdr=off|auto|on` で設定を上書きする。
-  (3) `WM_DISPLAYCHANGE`・モニターの移動・設定の変更で HDR の情報を取り直し、結果が変わったときだけスワップチェーンを作り直す。形式の列挙に失敗したときは、最小化からの復帰、画像の取得・提示の失敗による作り直しも含めて、前の画像を捨てずに保留し、次のフレームで選び直す。要求した HDR の形式が反映の時点で使えなければ Engine が判定し直し、別の HDR の形式があればそれに、無ければ SDR に切り替え、設定の画面に渡す状態と理由も合わせる。サーフェスの情報の取得とスワップチェーンの作成そのものの失敗は、今までどおり致命的なエラーとして扱う。
+  (3) `WM_DISPLAYCHANGE`・モニターの移動・設定の変更で HDR の情報を取り直し、結果が変わったときだけスワップチェーンを作り直す。起動後の作り直し(設定の変更、最小化からの復帰、画像の取得・提示の失敗)で形式の列挙に失敗するか、使える形式が無いときは、Debug でも assert や例外で止まらず、前の画像を捨てずに保留し、次のフレームで選び直す。要求した HDR の形式が反映の時点で使えなければ、作り直しを保留している間も含めて Engine が次のフレームで判定し直し、別の HDR の形式があればそれに、無ければ SDR に切り替え、設定の画面に渡す状態と理由も合わせる。起動時の最初の作成で形式を選べないとき、サーフェスの情報と提示方式の取得の失敗、スワップチェーンの作成そのものの失敗は、今までどおり致命的なエラーとして扱う。
   (4) 撮影の ColorSpace・Transfer に HDR の値が入り、スワップチェーンが HDR のときは EXR、SDR のときは PNG で保存する。HDR の形式の読み戻しは、TransferSrc に対応していれば行い、対応していなければ失敗の結果を返すことをコードで確かめる。
   (5) Game の設定の画面に HDR(Off・Auto・On)とペーパーホワイトの行がある。HDR が使えない環境では無効にして理由を出す。統合ブランチで足された設定の行も残っている。
   (6) Debug の Game のビルドが通る。
@@ -11536,7 +11536,7 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR70-MAP-CHECK
 
 ## G15-GR120-HIGHLIGHT-P2: 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
-- status: todo
+- status: done
 - done-when: 次を満たす。
   (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、描画のコードが読み込んでいるのに一覧に無い次の 11 本を足す。`entry` はすべて `main` で、今のファイル名の順の並びに入れる。
   - `stage` が `vertex`: `gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`shadow_ext.vert`・`skinned_shadow_ext.vert`・`megageometry_ext.vert`
