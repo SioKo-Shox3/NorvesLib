@@ -20201,3 +20201,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
   - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
 - U4 評価の指摘 3 件（無関係なファイルの削除・巨大な破損ファイルでの例外・パストレーサーの読み込みの計測の抜け）を直す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 評価の指摘 3 件を直した 完了（2026-12-26、run 20261226-152341・反復 3）
+- Done:
+  - 保存のときに、保存先のフォルダ全体の一時ファイルを消す処理をやめた。`DerivedDataCache` が消すのは、鍵から決まる自分のファイルと、同じ種別の古い世代だけ。今回の書き込みの一時ファイルは `WriteFileAtomic` が片付ける。
+  - 読み込むファイルに 2 GiB の上限を付けた。超えたファイルは、メモリを確保する前に警告して捨て、計算し直して上書きする。上限を超えるデータは保存もしない。
+  - 読み込みと保存の途中の例外（メモリ確保の失敗など）は、警告を出して「使えるデータが無い」と同じに扱う。起動は続き、計算し直す。
+  - パストレーサーの初期化で HDR を読む時間を、起動の記録の `ibl_source_decode` に戻した。ラスタ側の計測とは呼び出し元で分かれているので、二重には記録されない。
+  - `Docs/Performance/StartupBudget.md` に、パストレーサーの読み込みも測ることと、その記録には `cache_hit` が付かないことを足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter3.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 巨大なファイルやメモリ不足での実際の動きと、パストレーサーの起動の記録。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜2 と同じ。加えて、対応する GPU で `--renderer=path-tracing --startup-profile=<絶対パス>` を付けて起動すると、JSON の `ibl_source_decode` にパストレーサーの読み込みの時間が載る。
+- Notes:
+  - `paths` の外で変えたファイル: `PathTracingPass.inl` と `SceneView.cpp`（include 1 行）。抜けた計測は呼び出し元でしか戻せないため。
+  - 採った判断: 上限は 2 GiB。HDR の読み込みに使う stb_image が扱える画像は、保存する形（half）で約 1 GiB までなので、正しいデータは上限に当たらない。
+  - 知っておくこと: 保存の途中でプロセスが強制終了されると、`ibl_env-*.ddc.tmp-数字-数字` が保存先に残ることがある。自動では消さないので、残っていたら人が消してよい。
