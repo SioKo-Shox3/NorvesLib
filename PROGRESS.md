@@ -19338,3 +19338,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 FXAA と拡大とビネットを 1.0 を超える値に対応させる: 着地(直し 0 回)
 - U1 HDR の LUT を焼く台本と検査、LUT 本体、記録文書を足す: 着地(直し 1 回)
 - U5 表示設定のモデルに HDR の白とピークの試しの変更・確定・取り消しを足す: 着地(直し 1 回)
+- U2 トーンマップに HDR の LUT の演算子を足し、HDR の表示のときだけ使う: 着地(直し 0 回)

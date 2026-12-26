@@ -28,8 +28,8 @@ namespace NorvesLib::Core::Rendering
         float contrastPivot;
         // グレーディング用の見た目の3D LUT（binding 3）の混ぜ具合（0で掛けない）
         float lookLutIntensity;
-        float _pad4;
-        float _pad5;
+        float paperWhiteNits;
+        float outputPeakNits;
         float gradeExposureScale;             // 露出倍率（2^ExposureBias）
         float gradeContrast;                  // log2 空間のコントラスト（1 で変えない）
         float gradeContrastPivot;             // 露出後のシーンリニアの支点（既定 0.18）
@@ -47,8 +47,8 @@ namespace NorvesLib::Core::Rendering
         float lookLutWeightB;                 // binding 4 の LUT の重み
         float ditherStrength;                 // sRGB の符号化値でのディザの振幅（0 で無効）
         uint32_t ditherSeed;                  // フレームごとのディザのシード
-        float _pad6;                          // 末尾の詰め物（未使用）
-        float _pad7;                          // 末尾の詰め物（未使用）
+        float hdrLutExposure;                 // 基準白に合わせて HDR の LUT の入力に掛ける倍率
+        uint32_t bHdr;
         float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
         float contrastGain;                   // コントラストに掛ける利用者の倍率
         float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
@@ -76,8 +76,8 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, temperature) == 60);
     static_assert(offsetof(GPUToneMappingParams, contrastPivot) == 64);
     static_assert(offsetof(GPUToneMappingParams, lookLutIntensity) == 68);
-    static_assert(offsetof(GPUToneMappingParams, _pad4) == 72);
-    static_assert(offsetof(GPUToneMappingParams, _pad5) == 76);
+    static_assert(offsetof(GPUToneMappingParams, paperWhiteNits) == 72);
+    static_assert(offsetof(GPUToneMappingParams, outputPeakNits) == 76);
     static_assert(offsetof(GPUToneMappingParams, gradeExposureScale) == 80);
     static_assert(offsetof(GPUToneMappingParams, gradeContrast) == 84);
     static_assert(offsetof(GPUToneMappingParams, gradeContrastPivot) == 88);
@@ -95,8 +95,8 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, lookLutWeightB) == 172);
     static_assert(offsetof(GPUToneMappingParams, ditherStrength) == 176);
     static_assert(offsetof(GPUToneMappingParams, ditherSeed) == 180);
-    static_assert(offsetof(GPUToneMappingParams, _pad6) == 184);
-    static_assert(offsetof(GPUToneMappingParams, _pad7) == 188);
+    static_assert(offsetof(GPUToneMappingParams, hdrLutExposure) == 184);
+    static_assert(offsetof(GPUToneMappingParams, bHdr) == 188);
     static_assert(offsetof(GPUToneMappingParams, filmGrainScale) == 192);
     static_assert(offsetof(GPUToneMappingParams, contrastGain) == 196);
     static_assert(offsetof(GPUToneMappingParams, colorVisionEnabled) == 200);

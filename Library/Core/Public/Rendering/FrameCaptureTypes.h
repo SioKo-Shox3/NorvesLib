@@ -177,7 +177,7 @@ namespace NorvesLib::Core::Rendering
         struct ToneMapRecord
         {
             bool bRecorded = false;
-            /** @brief tonemapping.frag の operatorType（4: ACES 2.0 SDR LUT、5: NeutralLinear など） */
+            /** @brief tonemapping.frag の operatorType（4: ACES 2.0 SDR LUT、5: NeutralLinear、6: ACES 2.0 HDR LUT など） */
             uint32_t OperatorType = 0;
             bool bBypass = false;
             /** @brief 0: View の設定の式、1: カメラの差し替えの式 */

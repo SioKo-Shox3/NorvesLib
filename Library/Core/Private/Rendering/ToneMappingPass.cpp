@@ -17,6 +17,7 @@
 #include "RHI/IGPUResourceAllocator.h"
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
+#include "Math/HalfFloat.h"
 #include "FileStream/FileStream.h"
 #include "Engine/NorvesEngine.h"
 #include "Platform/RuntimePaths.h"
@@ -34,6 +35,18 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t Aces20LutOperatorType = 4u;
         constexpr uint32_t AcesFilmicOperatorType = 1u;
         constexpr uint32_t NeutralLinearOperatorType = 5u;
+        constexpr uint32_t Aces20HdrLutOperatorType = static_cast<uint32_t>(ToneMappingOperator::Aces20HdrLut);
+
+        bool IsAces20Lut(uint32_t operatorType)
+        {
+            return operatorType == Aces20LutOperatorType || operatorType == Aces20HdrLutOperatorType;
+        }
+
+        float ResolveHdrNits(float setting, float display, float fallback)
+        {
+            const float value = std::isfinite(setting) && setting > 0.0f ? setting : display;
+            return std::isfinite(value) && value > 0.0f ? std::clamp(value, 1.0f, 10000.0f) : fallback;
+        }
 
         // ディザにはグレインと別の開始値を使い、同じフレームでも模様を分ける。
         constexpr uint32_t DitherBaseSeed = 0xD1B54A35u;
@@ -51,6 +64,7 @@ namespace NorvesLib::Core::Rendering
         // shaper はシェーダに固定してあるので、見出しの値が一致するLUTだけを受け入れる
         constexpr float Aces20LutShaperOffset = 0.00390625f; // 2^-8
         constexpr float Aces20LutShaperMax = 256.0f;
+        constexpr float Aces20HdrLutShaperMax = 1024.0f;
 
         struct Lut3dHeader
         {
@@ -376,9 +390,11 @@ namespace NorvesLib::Core::Rendering
         m_ToneMappingDescriptorSetLayout.reset();
         m_SceneColorSampler.reset();
         m_ColorLutTexture.reset();
+        m_HdrColorLutTexture.reset();
         m_ColorLutFallbackTexture.reset();
         m_ColorLutSampler.reset();
         m_bColorLutLoadFailed = false;
+        m_bHdrColorLutLoadFailed = false;
         m_LookLutA = {};
         m_LookLutB = {};
         m_PreparedLookLut.reset();
@@ -825,7 +841,7 @@ namespace NorvesLib::Core::Rendering
 
         // 3D LUT の作成・転送は単発のコマンドの提出・待ちとバリアを伴うので、ここで直列に行う
         const CameraProxy* activeCamera = context.GetActiveCamera();
-        m_PreparedViewOperatorType = PrepareColorLut();
+        m_PreparedOperatorType = PrepareColorLut(activeCamera, context.PresentationSurface.bHdr);
         if (activeCamera && activeCamera->PostProcess.bValid)
         {
             PostProcessSettings pp = activeCamera->PostProcess;
@@ -836,19 +852,12 @@ namespace NorvesLib::Core::Rendering
                 m_PreparedLookLutB = PrepareLookLut(m_LookLutB, pp.Look.LutB);
             }
         }
-        else if (ResolveOperatorType(activeCamera, m_PreparedViewOperatorType) != Aces20LutOperatorType)
+        else if (!IsAces20Lut(m_PreparedOperatorType))
         {
             m_PreparedLookLut = PrepareLookLut(m_LookLutA, GetLegacyLookLutPath(activeCamera));
         }
         PrepareDisplayRamp();
         m_bLutsPreparedForRecord = true;
-    }
-
-    uint32_t ToneMappingPass::ResolveOperatorType(const CameraProxy* camera, uint32_t viewOperatorType)
-    {
-        return camera != nullptr && camera->ToneMapCurve == CameraToneMapCurve::NeutralLinear
-                   ? NeutralLinearOperatorType
-                   : viewOperatorType;
     }
 
     void ToneMappingPass::ExecuteWithInput(ViewRenderContext& context,
@@ -868,19 +877,29 @@ namespace NorvesLib::Core::Rendering
         // カメラがトーンマップの曲線を差し替えていればそれを使う（起動画面など、検証シーンの既定を変えずに切り替える）。
         const CameraProxy* activeCamera = context.GetActiveCamera();
         // 準備段を通ったフレーム（区間ごとの記録）は、用意済みの LUT を読むだけにする
-        const uint32_t viewOperatorType = bLutsPrepared ? m_PreparedViewOperatorType : PrepareColorLut();
-        const uint32_t operatorType = ResolveOperatorType(activeCamera, viewOperatorType);
-        const RHI::TexturePtr& colorLut =
-            operatorType == Aces20LutOperatorType ? m_ColorLutTexture : m_ColorLutFallbackTexture;
+        const bool bHdr = context.PresentationSurface.bHdr;
+        const uint32_t operatorType = bLutsPrepared ? m_PreparedOperatorType : PrepareColorLut(activeCamera, bHdr);
+        const RHI::TexturePtr& colorLut = operatorType == Aces20HdrLutOperatorType ? m_HdrColorLutTexture
+                                          : operatorType == Aces20LutOperatorType ? m_ColorLutTexture
+                                                                                  : m_ColorLutFallbackTexture;
         if (!colorLut)
         {
-            NORVES_LOG_WARNING("ToneMappingPass", "Color LUT texture not ready, skipping");
+            NORVES_LOG_WARNING("ToneMappingPass", "色の LUT の準備ができていないため描画を省きます");
             return;
         }
 
         // パラメータバッファ更新
         GPUToneMappingParams params = {};
         params.operatorType = operatorType;
+        params.bHdr = bHdr ? 1u : 0u;
+        if (operatorType == Aces20HdrLutOperatorType)
+        {
+            params.paperWhiteNits = ResolveHdrNits(m_Settings.PaperWhiteNits, context.PaperWhiteNits,
+                                                   RHI::kDefaultPresentationPaperWhiteNits);
+            params.outputPeakNits = ResolveHdrNits(m_Settings.OutputPeakNits, context.PeakNits,
+                                                   RHI::kDefaultPresentationPeakNits);
+            params.hdrLutExposure = ComputeHdrLutExposure(params.paperWhiteNits);
+        }
         const bool bDebugPostProcessBypass =
             IsDebugPostProcessBypassMode(context.GetActiveDebugMode());
         params.bBypass = bDebugPostProcessBypass ? 1u : 0u;
@@ -921,12 +940,18 @@ namespace NorvesLib::Core::Rendering
         }
         else
         {
-            if (operatorType != Aces20LutOperatorType)
+            if (!IsAces20Lut(operatorType))
             {
                 lookLut = bLutsPrepared ? m_PreparedLookLut : PrepareLookLut(m_LookLutA, GetLegacyLookLutPath(activeCamera));
             }
             params.lookLutIntensity = lookLut ? std::clamp(activeCamera->LookLut.Intensity, 0.0f, 1.0f) : 0.0f;
             params.vignetteIntensity = m_Settings.VignetteIntensity;
+            if (bHdr)
+            {
+                params.vignetteIntensity = std::isfinite(params.vignetteIntensity)
+                                               ? std::clamp(params.vignetteIntensity, 0.0f, 1.0f)
+                                               : 0.0f;
+            }
             params.vignetteRadius = m_Settings.VignetteRadius;
             params.vignetteSoftness = m_Settings.VignetteSoftness;
             params.filmGrainStrength = m_Settings.FilmGrainStrength > 0.0f ? m_Settings.FilmGrainStrength : 0.0f;
@@ -1166,14 +1191,9 @@ namespace NorvesLib::Core::Rendering
 #endif
     }
 
-    uint32_t ToneMappingPass::PrepareColorLut()
+    uint32_t ToneMappingPass::PrepareColorLut(const CameraProxy* camera, bool bHdr)
     {
-        if (!m_Device)
-        {
-            return static_cast<uint32_t>(m_Settings.Operator);
-        }
-
-        if (!m_ColorLutFallbackTexture)
+        if (m_Device && !m_ColorLutFallbackTexture)
         {
             // LUT演算子以外でも binding 2 を有効な3D textureで満たす
             RHI::TextureDesc fallbackDesc;
@@ -1199,55 +1219,112 @@ namespace NorvesLib::Core::Rendering
             catch (const std::exception& exception)
             {
                 NORVES_LOG_ERROR("ToneMappingPass",
-                                 "Failed to initialize color LUT fallback: %s",
+                                 "色の LUT の代替テクスチャを初期化できません: %s",
                                  exception.what());
                 m_ColorLutFallbackTexture.reset();
             }
         }
 
-        if (m_Settings.Operator != ToneMappingOperator::Aces20Lut)
+        if (camera && camera->ToneMapCurve == CameraToneMapCurve::NeutralLinear)
         {
-            return static_cast<uint32_t>(m_Settings.Operator);
+            return NeutralLinearOperatorType;
+        }
+        const uint32_t viewOperator = static_cast<uint32_t>(m_Settings.Operator);
+        if (!IsAces20Lut(viewOperator))
+        {
+            return viewOperator;
         }
 
+        if (!m_Device)
+        {
+            return AcesFilmicOperatorType;
+        }
+
+        // 読み込み側で原因を一度だけ記録し、失敗した LUT は再初期化まで読み直さない。
+        if (bHdr && !m_bHdrColorLutLoadFailed)
+        {
+            if (!m_HdrColorLutTexture)
+            {
+                m_HdrColorLutTexture = LoadAces20Lut(true);
+                m_bHdrColorLutLoadFailed = !m_HdrColorLutTexture;
+            }
+            if (m_HdrColorLutTexture)
+            {
+                return Aces20HdrLutOperatorType;
+            }
+        }
         if (!m_ColorLutTexture && !m_bColorLutLoadFailed)
         {
-            m_ColorLutTexture = LoadAces20SdrLut();
+            m_ColorLutTexture = LoadAces20Lut(false);
             m_bColorLutLoadFailed = !m_ColorLutTexture;
-            if (m_bColorLutLoadFailed)
-            {
-                NORVES_LOG_ERROR("ToneMappingPass",
-                                 "ACES 2.0 SDR LUT is unavailable; falling back to ACES Filmic");
-            }
         }
 
         return m_ColorLutTexture ? Aces20LutOperatorType : AcesFilmicOperatorType;
     }
 
-    RHI::TexturePtr ToneMappingPass::LoadAces20SdrLut() const
+    RHI::TexturePtr ToneMappingPass::LoadAces20Lut(bool bHdr)
     {
-        const Container::String path = ResolveAssetPath(Aces20SdrLutAssetPath);
+        const Container::String path = ResolveAssetPath(bHdr ? Aces20HdrLutAssetPath : Aces20SdrLutAssetPath);
         Lut3dHeader header = {};
         Container::VariableArray<uint8_t> texels;
         if (!ReadLut3dFile(path, Aces20LutMagic, header, texels))
         {
             return nullptr;
         }
-        if (header.ShaperOffset != Aces20LutShaperOffset || header.ShaperMax != Aces20LutShaperMax)
+        const float shaperMax = bHdr ? Aces20HdrLutShaperMax : Aces20LutShaperMax;
+        if (header.ShaperOffset != Aces20LutShaperOffset || header.ShaperMax != shaperMax ||
+            (bHdr && (header.Size != HdrLutSize || header.Reserved != 0u)))
         {
-            NORVES_LOG_ERROR("ToneMappingPass",
-                             "Color LUT header does not match the expected shaper/layout: %s",
-                             path.c_str());
+            NORVES_LOG_ERROR("ToneMappingPass", "ACES 2.0 の LUT の見出しが想定と異なります: %s", path.c_str());
             return nullptr;
         }
 
-        // 作成・転送の失敗は呼び出し側で ACES Filmic へ退避させる
-        RHI::TexturePtr lutTexture = CreateLut3dTexture(m_Device, header.Size, texels, "Aces20SdrRec709Lut");
+        if (bHdr)
+        {
+            // 灰の軸では RGB が等しい。生成時と同じく緑を使い、1.0 = 100 nit の値を輝度に戻す。
+            constexpr uint32_t stride = (HdrLutSize * HdrLutSize + HdrLutSize + 1u) * Lut3dBytesPerTexel;
+            for (uint32_t i = 0; i < HdrLutSize; ++i)
+            {
+                uint16_t green;
+                std::memcpy(&green, texels.data() + i * stride + sizeof(uint16_t), sizeof(green));
+                const float nits = Math::HalfToFloat(green) * 100.0f;
+                if (!std::isfinite(nits) || (i == 0 && nits != 0.0f) ||
+                    (i > 0 && nits < m_HdrGrayNits[i - 1]) || (i == HdrLutSize - 1 && nits != 1000.0f))
+                {
+                    NORVES_LOG_ERROR("ToneMappingPass", "HDR の LUT の灰の軸が不正です: %s", path.c_str());
+                    return nullptr;
+                }
+                m_HdrGrayNits[i] = nits;
+            }
+        }
+
+        const char* name = bHdr ? "Aces20HdrRec2020Lut" : "Aces20SdrRec709Lut";
+        RHI::TexturePtr lutTexture = CreateLut3dTexture(m_Device, header.Size, texels, name);
         if (lutTexture)
         {
-            NORVES_LOG_INFO("ToneMappingPass", "ACES 2.0 SDR LUT loaded (%u^3)", header.Size);
+            NORVES_LOG_INFO("ToneMappingPass", "ACES 2.0 の LUT を読み込みました（%u^3）: %s", header.Size, path.c_str());
         }
         return lutTexture;
+    }
+
+    float ToneMappingPass::ComputeHdrLutExposure(float paperWhiteNits) const
+    {
+        // 中間灰が基準白の 10% になる位置を格子上で補間し、shaper の逆関数で入力に戻す。
+        const float target = 0.10f * paperWhiteNits;
+        for (uint32_t i = 1; i < HdrLutSize; ++i)
+        {
+            const float low = m_HdrGrayNits[i - 1];
+            const float high = m_HdrGrayNits[i];
+            if (target <= high && high > low)
+            {
+                const float fraction = (target - low) / (high - low);
+                const float u = (static_cast<float>(i - 1) + fraction) / (HdrLutSize - 1);
+                const float span = std::log2(Aces20HdrLutShaperMax / Aces20LutShaperOffset + 1.0f);
+                const float k = Aces20LutShaperOffset * (std::exp2(u * span) - 1.0f) / 0.18f;
+                return std::isfinite(k) && k > 0.0f ? k : 1.0f;
+            }
+        }
+        return 1.0f;
     }
 
     RHI::TexturePtr ToneMappingPass::PrepareLookLut(LookLutSlot& slot, const char* assetPath)
