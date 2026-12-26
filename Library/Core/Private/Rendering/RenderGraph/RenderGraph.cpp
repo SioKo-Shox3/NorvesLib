@@ -10,6 +10,7 @@
 #include "RHI/TransientResourcePool.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/CrashBreadcrumbs.h"
+#include "Diagnostics/DebugCrash.h"
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"
 
@@ -2485,6 +2486,12 @@ namespace NorvesLib::Core::Rendering
                              pass->GetName());
         }
         bFlushedInSerialSegment |= FlushPendingFrameCommands(context) && !segment.bLayoutPlanned;
+#if NORVES_BUILD_DEVELOPMENT
+        if (context.CommandList)
+        {
+            Diagnostics::RecordDebugGpuFault(context, *context.CommandList, pass->GetName(), m_CrashGraphOrdinal, orderIndex);
+        }
+#endif
         return true;
     }
 
@@ -2709,6 +2716,12 @@ namespace NorvesLib::Core::Rendering
                 {
                     context.Renderer->ExecuteFrameCommands(pendingCommands, lists[index]);
                 }
+#if NORVES_BUILD_DEVELOPMENT
+                const uint32_t orderIndex = firstOrderIndex + index;
+                Diagnostics::RecordDebugGpuFault(segmentContexts[index], *lists[index],
+                                                 m_Passes[m_CompiledPassOrder[orderIndex]]->GetName(),
+                                                 m_CrashGraphOrdinal, orderIndex);
+#endif
             }
             for (uint32_t index = 0; index < parallelCount; ++index)
             {

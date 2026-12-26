@@ -25,8 +25,13 @@ namespace NorvesLib::Core::Diagnostics
         bool IsLaterPass(const CrashPassBreadcrumb& pass, const CrashPassBreadcrumb& other) noexcept
         {
             // 並列記録では seq の発番順と GPU の実行順が異なるため、グラフとその中の実行順で比べる。
-            return pass.GraphOrdinal > other.GraphOrdinal ||
-                   (pass.GraphOrdinal == other.GraphOrdinal && pass.ExecutionOrder > other.ExecutionOrder);
+            if (pass.GraphOrdinal != other.GraphOrdinal)
+            {
+                return pass.GraphOrdinal > other.GraphOrdinal;
+            }
+            // 同じパスの中では、パス本体と直後に差し込む計算の発番順が実行順になる。
+            return pass.ExecutionOrder != other.ExecutionOrder ? pass.ExecutionOrder > other.ExecutionOrder
+                                                               : pass.Seq > other.Seq;
         }
     }
 

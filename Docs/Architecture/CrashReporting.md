@@ -64,7 +64,8 @@ Game の既定の報告先は `%LOCALAPPDATA%/NorvesLib/Game/Reports/`。
 |---|---|
 | `report.txt` | 終了の理由、ビルド、スレッド、例外、GPU、実行環境など。これを書けなければ以降の処理を止める。 |
 | `log_tail.txt` | メモリに残っている直近の診断ログを最大 2,048 件、古い順に書く。先頭の `[-0.125]` は報告の 0.125 秒前を表し、続いて重要度、カテゴリ、スレッド ID、本文が並ぶ。 |
-| `gpu_fault.txt`、`gpu_fault.bin` | GPU の故障情報を書き出す関数を `SetCrashGpuFaultWriter` で登録した場合に、その関数が扱うファイル。現在は登録箇所がなく、`GpuLost` でも自動では作られない。 |
+| `gpu_fault.bin` | GPU のデバイス喪失を検知した記録があり、ドライバーからメーカー固有のバイナリを取得できたときだけ保存する。 |
+| `gpu_fault.txt` | GPU のデバイス喪失を検知した記録があれば、検知した場所、CPU と GPU の描画パス、ドライバーの故障情報を書く。 |
 | `crash.dmp` | 専用スレッドで作る Windows のミニダンプ。起動失敗や描画エラーでも作成を試み、完了を最大 30 秒待つ。専用スレッドの準備や書き込みに失敗した場合は残らないことがある。 |
 
 開発ビルドでログが 0 件なら `log_tail.txt` に「ログの記録が無い」と書く。
@@ -95,10 +96,10 @@ UTF-8 のテキストで、1 行に 1 項目を `欄の名前=値` の形で書�
 | `git_dirty` | ビルド時に作業ツリーに変更があれば `1`、なければ `0` | `0` |
 | `uptime_seconds` | プロセスの起動からの秒数。小数点以下 3 桁 | `12.345` |
 | `process_id` | プロセス ID | `4820` |
-| `game_frame` | ゲームスレッドで最後に記録したフレーム番号 | `0` |
-| `game_stage` | ゲームスレッドで最後に記録した処理の段階 | 空欄 |
-| `render_frame` | 描画スレッドで最後に記録したフレーム番号 | `0` |
-| `render_stage` | 描画スレッドで最後に記録した処理の段階 | 空欄 |
+| `game_frame` | ゲームスレッドで最後に記録したフレーム番号 | `43` |
+| `game_stage` | ゲームスレッドで最後に記録した処理の段階 | `Render` |
+| `render_frame` | 描画スレッドで最後に記録したフレーム番号 | `42` |
+| `render_stage` | 描画スレッドで最後に記録した処理の段階 | `Record` |
 | `exception_code` | Windows の例外コード | `0xc0000005` |
 | `exception_address` | 例外が起きた命令のアドレス | `0x00007ff600012340` |
 | `exception_module` | その命令を含む実行ファイルまたは DLL の名前 | `Game.exe` |
@@ -130,18 +131,52 @@ UTF-8 のテキストで、1 行に 1 項目を `欄の名前=値` の形で書�
 | `log_tail_records` | 報告用に読み取れた診断ログの件数 | `42` |
 | `log_suppressed_total` | 頻度制限で省略したログの累計件数 | `12` |
 | `log_suppressed_unwritten` | 省略したログのうち、省略件数を知らせる行にも記録できなかった件数の累計 | `0` |
-| `pass_history_count` | 報告に載せた直近の描画パスの件数。最大 64 件 | `0` |
-| `pass_history.<i>` | 通し番号、フレーム番号、グラフ番号、実行順、パス名。通し番号の昇順 | `pass_history.0=seq=1;frame=1;graph=0;order=0;name=DebugCrash` |
-| `last_pass` | 履歴の最後のパス名。履歴がなければ空欄 | 空欄 |
+| `pass_history_count` | 報告に載せた直近の描画パスの件数。最大 64 件 | `2` |
+| `pass_history.<i>` | 通し番号、フレーム番号、グラフ番号、実行順、パス名。通し番号の昇順 | `pass_history.0=seq=501;frame=42;graph=83;order=3;name=GBufferPass` |
+| `last_pass` | 履歴の最後のパス名。履歴がなければ空欄 | `LightingPass` |
 
 Windows の例外情報を受け取っていなければ `exception_code` から `exception_rva` までの 4 欄は空になる。
 モジュール名や先頭アドレスを取得できないときは、対応する欄だけが空になる。
-フレーム番号、処理の段階、描画パスを記録する関数は現在の Game からは呼ばれていない。
-フレーム番号と履歴の件数は `0`、処理の段階と `last_pass` は空欄になり、`pass_history.<i>` の行は出ない。
 
 `gpu_published=0` なら `gpu_name` から `gpu_vulkan_version` までの 6 欄は空になる。
 GPU を選べずに起動に失敗した場合でも、候補を列挙できていれば `gpu_candidate_<i>_missing` で不足した条件を調べられる。
 順位や優先指定だけで選ばれなかった候補にも `-` が入るので、選択の有無は `gpu_candidate_<i>_selected` で確かめる。
+
+### フレーム番号と処理の段階
+
+Game は各スレッドが最後に処理したフレーム番号と、その中で最後に入った段階を記録する。
+`game_frame` はゲームの更新を始めたときの番号、`render_frame` は描画側が受け取ったフレームの番号で、両者は異なることがある。
+記録を始める前は番号が `0`、段階が空欄になる。
+
+| `game_stage` | ゲーム側の処理 |
+|---|---|
+| `PreUpdate` | フレームの準備、アプリの更新処理、スクリプトの前処理 |
+| `GameMode` | ワールドの更新に先立ち、ゲームモードの状態を進める |
+| `World` | ワールドとその中のオブジェクトを更新する。一時停止中に続ける更新や読み込みも含む |
+| `Fixed` | 物理演算などを一定の時間刻みで進める |
+| `LateUpdate` | 描画用の補間率を設定し、ワールドの更新後の処理を行う |
+| `Sync` | ワールドの状態を描画用のデータに反映する |
+| `Render` | フレームのデータを描画側に渡す。受け渡しの待ち時間も含む |
+| `Idle` | フレームの更新を終えた、または途中で打ち切った |
+
+| `render_stage` | 描画側の処理 |
+|---|---|
+| `Prepare` | 受け取ったフレームの描画を準備する |
+| `Acquire` | 前の処理の完了を待ち、画面に出す画像を取得する。画面に出さない描画の開始も含む |
+| `Record` | 描画パスを実行し、GPU に渡す命令を記録する |
+| `Submit` | 記録した命令を GPU のキューに送る |
+| `Present` | 描画した画像を画面に出すよう要求する |
+| `Finish` | 送信を終えたフレームの後処理を行う |
+| `Idle` | フレームの描画処理を終えた |
+
+### 描画パスの履歴
+
+`pass_history.<i>` は CPU が描画パスの記録を始めたときの履歴で、`frame` は描画側のフレーム番号を示す。
+`seq` はパスを記録するたびに、`graph` は描画グラフを実行するたびに増える。どちらもプロセス内で `1` から始まる通し番号。
+`order` はそのグラフ内で GPU がパスを実行する順番で、`0` から始まる。
+並列に記録すると `seq` の順と実行順が異なることがある。GPU の実行順を追うときは `graph`、次に `order` を比べる。
+`last_pass` は履歴で `seq` が最大のパスで、CPU が記録を始めた時点で履歴に入る。
+GPU がどこまで進んだかを調べるには、`gpu_fault.txt` に残る GPU の通過点（チェックポイント）を見る。
 
 ### 報告の種別
 
@@ -179,6 +214,72 @@ GPU を選べずに起動に失敗した場合でも、候補を列挙できて�
 開発ビルドで起動失敗だけを知らせるログは `STARTUP_FAILURE_EXIT reason=<固定値> dialog=<shown または suppressed> exit_code=-1`。
 致命的なエラーの詳細がある場合は `FATAL_ERROR_EXIT` にまとめ、終了コードは適合する GPU がなければ `3`、その他は `1` になる。
 ログの初期化失敗や、起動前の確認で `PreflightResult::Fail` を返した場合には、この起動失敗の報告は作らない。
+
+## `gpu_fault.txt` の読み方
+
+GPU のデバイスが失われたことを最初に検知したときの記録を、すべてのビルド構成で保存する。
+画面の出力先だけが失われた場合（`SurfaceLost`）は作らない。
+まず `site` でエラーを検知した場所を確認する。`gpu_last_pass` に名前があれば `cpu_last_pass` と比べる。
+`cpu_last_pass` は検知時、`report.txt` の `last_pass` は報告の作成時の記録なので、異なることがある。
+検知した場所と故障の原因になったパスは異なることがある。
+
+| 欄の名前 | 意味 |
+|---|---|
+| `schema` | 書式は `norves_gpu_fault_v1` |
+| `redaction` | 伏せ字に必要な情報を取得できたら `applied`、取得できなければ `unavailable` |
+| `snapshot` | 採取を終えていれば `complete`。最大 2 秒待っても採取中なら `incomplete` |
+| `trigger`、`trigger_code` | 検知したエラーの名前 `VK_ERROR_DEVICE_LOST` と数値 `-4` |
+| `site` | エラーを検知した処理の名前。画像の取得時は `VulkanSwapChain::BeginFrame.AcquireImage`、フレームの送信時は `VulkanSwapChain::SubmitFrame.QueueSubmit` など |
+| `injected` | デバイス喪失を模擬した場合は `1`、実際にエラーを検知した場合は `0` |
+| `cpu_last_pass`、`cpu_last_pass_detail` | 検知時に CPU の履歴から読み取れた最新のパス名と `seq`、`frame`、`graph`、`order`。履歴がなければ両方とも空欄 |
+
+`snapshot=incomplete` の場合は `cpu_last_pass_detail` の行で終わり、`gpu_fault.bin` も作らない。
+`complete` は採取処理が終わったことを示す。どの情報を取得できたかは次の欄で分かる。
+`[i]` は `0` から始まる番号。アドレス、メーカー固有の情報、チェックポイントはそれぞれ最大 16 件を記録する。
+
+| 欄の名前 | 意味 |
+|---|---|
+| `gpu_last_pass`、`gpu_last_pass_detail` | GPU が最後に到達したと推定したパス名と `seq`、`frame`、`graph`、`order`、`queue`、`stage` |
+| `fault_status`、`fault_result` | 故障情報の取得状況と Vulkan の問い合わせ結果の数値。問い合わせていないときも数値は `0` になる |
+| `description` | ドライバーが返した故障の説明 |
+| `address_count`、`address_total` | 保存したアドレスの件数とドライバーが知らせた総数 |
+| `address[i].type`、`address[i].address`、`address[i].precision` | アクセスの種類（`WRITE_INVALID` など）、報告されたアドレス（16 進数）、アドレスの精度 |
+| `vendor_count`、`vendor_total` | 保存したメーカー固有の情報の件数とドライバーが知らせた総数 |
+| `vendor[i].description`、`vendor[i].code`、`vendor[i].data` | メーカーによる説明、故障コードと付加データ（ともに 16 進数） |
+| `vendor_binary_total`、`vendor_binary_written` | ドライバーが知らせたバイナリの総バイト数と `gpu_fault.bin` に書き込めたバイト数（最大 128 KiB） |
+| `checkpoint_status` | チェックポイントの取得状況 |
+| `checkpoint_count`、`checkpoint_total` | 保存したチェックポイントの件数とキューから取得した総数 |
+| `checkpoint[i].queue`、`checkpoint[i].stage` | キューの名前（`graphics` または `present`）と GPU の処理段階（`TOP_OF_PIPE` など。未識別なら `UNKNOWN`） |
+| `checkpoint[i].marker` | GPU がその段階で到達した印の番号。CPU の履歴の `seq` に対応する |
+| `checkpoint[i].pass`、`checkpoint[i].pass_detail` | 印に対応するパス名と `frame`、`graph`、`order`。履歴から読み取れなければ両方とも空欄 |
+| `gpu_name`、`gpu_vendor_id`、`gpu_device_id` | GPU の名前、メーカー ID、デバイス ID。ID は 16 進数 |
+| `gpu_driver_version`、`gpu_vulkan_version` | ドライバーのバージョンの整数値と、対応する Vulkan API のバージョン |
+
+### 故障情報とチェックポイントの取得状況
+
+| 値 | `fault_status` | `checkpoint_status` |
+|---|---|---|
+| `captured` | 故障の詳細を取得した。一部だけ取得できた場合も含む | 1 件以上取得した |
+| `feature_unavailable` | デバイスの故障情報を取得する機能が無効 | — |
+| `extension_unavailable` | — | チェックポイント用の拡張機能が無効 |
+| `function_unavailable` | 故障情報を取得する関数が使えなかった | チェックポイントを取得する関数が使えなかった |
+| `counts_failed` | 件数やサイズを取得できなかった | — |
+| `details_failed` | 件数やサイズを取得した後、詳細を取得できなかった | — |
+| `no_data` | — | 問い合わせたが、印が 1 件もなかった |
+| `injected` | デバイス喪失を模擬したため問い合わせていない | 同左 |
+
+### GPU が最後に到達したパスの決め方
+
+エンジンは描画パスの開始時に GPU の命令列に印を付ける。
+NVIDIA の拡張機能 `VK_NV_device_diagnostic_checkpoints` が使えると、処理の各段階で GPU がどの印に到達したかをキューごとに調べられる。
+NVIDIA 以外の GPU ではチェックポイントが空になる。CPU のパス履歴とドライバーから取得できた故障情報を手掛かりにする。
+
+印の番号に対応するパスを CPU の履歴から探し、`graph` が最も大きいものを選ぶ。
+同じグラフなら `order` が大きい方を選び、同じパス内に複数の印があれば `seq` が大きい方を選ぶ。
+履歴の上書きなどで対応するパスが 1 件も見つからない場合は、番号が `0` の印を除き、番号が最も大きい印を選ぶ。
+この場合は `seq`、`queue`、`stage` だけを
+`gpu_last_pass_detail` に残し、パス名は空欄にする。該当する印もなければ両欄とも空になる。
+印への到達だけではパスの完了や故障の原因は断定できない。各段階の印が示す詳しい進み具合は実機でまだ確認していない。
 
 ## 前回の異常終了の印
 
@@ -364,7 +465,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ArchiveReleaseSymbol
 
 ## 開発ビルドで故意にクラッシュを起こす方法
 
-`DebugCrash` が受け付ける形式は `--debug-crash=<kind>[@frame=N]`。この機能は開発ビルド専用で、`Release` には含まれない。
+`DebugCrash` の基本形式は `--debug-crash=<kind>[@frame=N]`。種別が `gpu-fault` のときだけ `@pass=<パス名>` も指定する。この機能は開発ビルド専用で、`Release` には含まれない。
 `@frame=N` は完了したフレームの数を正の整数で指定する。省略時は `1`。
 `startup-fail` を除き、完了数が初めて `N` 以上になったときに 1 回だけ処理する。描画とワーカーでは、該当する処理を実行した時点で異常が起きる。
 
@@ -380,6 +481,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ArchiveReleaseSymbol
 | `abort` | ゲームスレッドで `std::abort()` を呼ぶ | `Abort` |
 | `stack-overflow` | ゲームスレッドで再帰呼び出しを繰り返し、スタックを使い切る | `Crash` |
 | `fatal-render` | 描画スレッドで `std::runtime_error("debug-crash fatal-render")` を投げ、描画の致命的なエラーとして処理する | `FatalRender` |
+| `gpu-fault@pass=<パス名>` | 指定した描画パスの直後に GPU が無効なアドレスへ書き込む | `GpuLost` |
 | `startup-fail` | 起動時のゲームスレッドで `ShouldFailStartupForDebugCrash` が `true` を返し、呼び出し元が初期化失敗として扱う。フレーム数は待たない | `StartupFailure` |
 
 単一スレッド描画（`--render-thread=st`）では `av-render` と `fatal-render` の描画パスをゲームスレッドで実行する。
@@ -389,3 +491,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ArchiveReleaseSymbol
 `Scripts/Test-CrashReport.ps1` がある環境では `-Configuration`、`-BuildDirectory`、`-TimeoutSeconds` を指定し、`-Kinds` で確認する種別を選ぶ。
 スクリプトは `--user-data-dir` に一時フォルダを指定し、`--no-dialog` を付けて起動して `Reports` を検査する。
 `-SmokeOnly` は故意のクラッシュを起こさずに正常終了を確かめるときに使う。
+
+### 指定したパスの直後に GPU の故障を起こす
+
+**GPU ドライバーがリセットされ、同じ PC で動いているほかのアプリにも影響するおそれがある。**
+`--debug-crash=gpu-fault@pass=<パス名>` は GPU に無効なアドレスへの書き込みを 1 回だけ実行させる。
+これでデバイスが失われると `gpu_fault.txt` に `injected=0` と記録する。
+
+`@frame=N` は `@pass=<パス名>` の前後どちらにも付けられる。
+ゲーム側の完了フレーム数が `N` 以上になってから、描画側で最初に名前が一致したパスの直後に計算を記録する。
+パス名は `pass_history.<i>` の `name` で調べる。大文字と小文字を区別し、`IRenderGraphPass::GetName()` が返す名前全体と照合する。
+名前が一致しなければ実行しない。計算の直前に `DebugGpuFault@<パス名>` という印を付け、履歴には UTF-8 で 39 バイトに収まる部分までを残す。
+
+`gpu-fault` でパス名が未指定、空、または UTF-8 で 39 バイトを超える場合は `DEBUG_CRASH_INVALID` が出る。
+ほかの種別に `@pass=` を付けた場合や、不明な項目や重複した項目がある場合も指定は無効になる。
+`gpu-fault` の場合だけ `DEBUG_CRASH_ARMED` と `DEBUG_CRASH_FIRE` に `pass=<パス名>` が付く。
+バッファのデバイスアドレスが使えない場合や、シェーダーの読み込み、パイプラインの作成、命令の記録に失敗した場合は
+`DEBUG_CRASH_GPU_FAULT_FAILED reason=<理由>` を 1 回だけ出し、再試行しない。
+確認用の `debug_gpu_fault.comp` は標準のシェーダーバンドルに含まれないため、`--shader-bundle-required` を付けると読み込めない。
+
+デバイスを失わせずに終了時の処理だけを確認するには、開発ビルドで環境変数 `NORVESLIB_FORCE_DEVICE_LOST` に
+`submit`（命令の送信時）か `acquire`（画像の取得時）を設定する。
+この場合は `injected=1` となり、故障情報とチェックポイントをドライバーに問い合わせない。

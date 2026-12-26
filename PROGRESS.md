@@ -19951,3 +19951,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U4-verify.txt`・`-U5-verify.txt`・`-U6-verify.txt`)。Game のリンクはまだ確かめていない(U7 で行う)。アプリの起動と試験は回していない(回さない決まり)。
 - Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
 - Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
+- U7 開発ビルドで指定のパスの後ろに GPU の故障を差し込み、文書を合わせ、タスクの確かめを通す: 着地(直し 0 回)
