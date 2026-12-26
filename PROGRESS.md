@@ -18672,3 +18672,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 地図と寝床から行き先を選んで旅行を始める画面の流れを足す: 着地(直し 1 回)
 - G15-GR71-TRAVEL-WIRE(作業中): U4・U5・U7 を入れた(プレイヤーを探す関数と禁止の条件、シーンの入場と退場の通知、地図と寝床から移動を始める画面の流れ)。次は U6(ホストの実装)→ U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
   - 確かめ: 3 つとも単位の作業ツリーで Game の Debug ビルドが exit=0。U4・U7 は ImGui と文字描画を無効にした構成、U5 は有効の構成。全部を合わせた既定の構成のビルドは、最後に仕上げの確かめで通す。
+- U6 IFastTravelHost の実装（エンジンへの橋渡し）を足す: 着地(直し 0 回)
