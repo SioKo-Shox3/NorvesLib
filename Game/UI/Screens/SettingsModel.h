@@ -22,6 +22,8 @@ namespace NorvesLib::Core
 
 namespace Game::UI
 {
+    void ApplySavedLanguage(const NorvesLib::Core::Save::SettingsStore* store, NorvesLib::Core::StringTable& strings);
+
     enum class ESettingsVolume : uint8_t
     {
         Master,
