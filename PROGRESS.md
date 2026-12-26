@@ -18534,46 +18534,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 判断: 今当てている値は `AccessibilityController.cpp` の無名名前空間に持ち、関数（`GetAppliedAccessibilitySettings`・`CommitAccessibilitySettings`）でだけ触る（`GameApplicationHandler.cpp` の `s_AccessibilityOverridePath` と同じ形）。設定の画面と追従カメラはこの関数を使う。
   - 反復 1 の Notes の既知の限界 2 件（後から作る追従カメラに倍率が当たらない・`--accessibility` のとき設定の変更が効かない）と要起票（追従カメラが作った時点で倍率を受け取る口）は、この反復で直した。
-- U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
-- U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
-- U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
-- U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
-- U5 設定の保存・適用・設定の画面に色覚の補正の行を足す: 着地(直し 1 回)
-- U6 アクセシビリティの文書を書き、タスクのビルドを確かめる: 着地(直し 0 回)
-
-### G15-GR120-COLOR-FLASH 反復 2
-- Done:
-  - 色覚の補正: `AccessibilityRenderSettings` に `ColorVisionMode`（None / Protan / Deutan / Tritan）と `ColorVisionStrength`（0〜1、既定 1）を足した。Machado ら（2009）の重症度 1.0 の模擬の行列（行の和で正規化）と daltonize の補正 M = I + s × E × (I − S) を CPU で作り、トーンマップの UBO（256 バイト。`colorVisionEnabled`・`colorVisionRow0..2`）で渡す。`tonemapping.frag` は LUT・グレーディングの後、ビネットの前で、有効なときだけ掛ける。None と強さ 0 では分岐に入らないので、今と画素一致。
-  - 設定: アクセシビリティの JSON に `colorVision`（`mode`・`strength`）を足し、変わった項目だけを当てる仕組みに 2 項目を足した。設定の画面のアクセシビリティに、モードを切り替える行と強さのスライダー（0〜1・0.1 刻み）を足した。
-  - 閃光の検査: `Library/Core/Public/Rendering/FlashRiskAnalyzer.h`（CPU。一般の閃光と赤の閃光を WCAG 2.2 の 2.3.1 の定義の値で数える）と、撮った PNG の連番に同じ規則を掛ける `Scripts/Accessibility/check_flash_risk.py`（塊ごとの方式と `--whole-frame`。終了コードは 0 合格・1 違反・2 入力の誤り）を足した。実行時の絵は変えない。
-  - 文書: `Docs/Architecture/Accessibility.md`（式・行列の値・出典・掛ける位置・閾値の既定と出典・規則・使い方・限界）を足した。`GpuLayoutRegistry.md` にトーンマップの UBO を登録し、`RenderingFlow.md` から参照した。
-  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで。`.harness/relay/G15-GR120-COLOR-FLASH.verify/verify-1.txt`）。`check_flash_risk.py` は合成の連番（黒と白の切り替えが 1 秒に 12 回 / 2 回）で終了コード 1 / 0 を確かめた。試験は作らない・回さない決まりなので、`ColorVisionMatrixTest`・`FlashRiskAnalyzerTest`・`ColorVisionVulkanTest`・`test_check_flash_risk.py` は作っておらず、verify の ctest の行も回していない。verify の `python -m unittest discover -s Scripts/Accessibility/tests` は試験のフォルダが無いので exit=1（試験を作らない決まりによる）。
-- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティで「色覚の補正」を押すと、なし → 赤 → 緑 → 青 → なし の順に変わり、その下に強さのスライダーがあること。どのシーンでも「なし」か強さ 0 なら見た目が前と同じで、モードを選ぶと色が変わること。撮影・計測の確かめは回さない決まり。
-- Notes:
-  - 判断: Tritan の誤差の振り分けの係数（E）は出典が無いので、このエンジンで決めた値（青の誤差を赤と緑へ 0.7）にし、文書に書いた。
-  - 既知の限界: トーンマップの後に描く UI・オーバーレイには色覚の補正が掛からない。PNG の連番の検査の塊ごとの方式は、1 秒の区間に上限を超えた塊の割合を見るので、同時に光った面積とは一致しない場合がある。番号の無いファイル名の並びは視点の混在として止まる。
-  - 単位の確かめでは、実行枠に FreeType のサブモジュールが無いため ImGui と文字描画を OFF で構成した。タスクの verify は全部の構成で通った。
-- Notes(G15-GR120-COLOR-FLASH): 反復 3(run 20261218-085535): ランナーの再確認でビルドの行は exit=0、`python -m unittest discover -s Scripts/Accessibility/tests -v` だけが試験のフォルダが無いため exit=1(`ImportError: Start directory is not importable`)。試験を作らない決まりで、ランナーが外すのは ctest の行だけ。この行の扱いを `blocked/G15-GR120-COLOR-FLASH.md` に書いた(推奨: G13-GR21-NVNAV-COOK と同じく、この verify の行を項目から外して done にする)。
-## G15-GR120-COLOR-FLASH 完了（2026-12-18、run 20261218-085535・反復 4）
-- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Accessibility/tests -v` の行を外し、notes に「試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を足して done にした。done-when の文は変えていない。実装は反復 2 で入れた 6 つの単位のまま。
-- 証拠: `.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。`.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-pyparse.txt`（`Scripts/Accessibility/check_flash_risk.py` が構文として読めて exit=0）。ctest の行と試験は決まりどおり回していない。
-- Next: 人が見るときの見どころは反復 2 の Next のとおり（`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの色覚の補正の行。どのシーンでも「なし」か強さ 0 なら前と同じ見た目）。撮影・計測の確かめは回さない決まり。
-- Notes(G15-GR120-COLOR-FLASH): ランナーが python の試験の行を ctest の行と同じく外すようにする変更は、このタスクの範囲の外。残る同じ形の行（G12-GR93-VALIDATE・G12-GR94-MAP-COMPOSE-COOK・G15-GR70-MAP-PYRAMID）は 13654 行の `要起票:` のまま。
-- U7 色覚の補正をトーンマップの出力の直前へ移す: 着地(直し 0 回)
-- U8 FlashRiskAnalyzer が赤の閃光と暗い赤を見逃さないようにする: 着地(直し 0 回)
-- U9 check_flash_risk.py の赤の変化の見逃しと、同時でない面積の足し合わせを直す: 着地(直し 0 回)
-- U10 アクセシビリティの文書を直した実装に合わせ、タスクのビルドを確かめる: 着地(直し 0 回)
-## G15-GR120-COLOR-FLASH 評価の指摘 4 件の直し 完了（2026-12-26、run 20261226-042923・反復 2）
-- Done:
-  - 赤の閃光の見逃し: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` は、飽和した赤のフレームとそうでないフレームの色度差で赤の変化を見つけるようにした。始まりの候補は、直前に数えた変化より後で、今から 1 秒以内の全フレーム。使わなくなった `RedRatioSwing` は消した。
-  - 暗い赤: 色を持たない扱いを、既定では線形 RGB の合計が 0 の完全な黒だけにした（`NeutralRgbSum` の既定を 0.01 から 0 へ）。
-  - 同時に光っていない面積の足し合わせ: `check_flash_risk.py` の塊ごとの方式は、10 度の視野の位置ごとに、光っている面積の増減と、同じフレームで入れ替わった面積をそれぞれ求め、視野の 25% を超えた変化だけを 1 秒ごとに数えるようにした。JSON の `MaxFieldCoverage` は無くなり、`MaxTransitionsInOneSecond` が両方の方式で出る。
-  - 色覚の補正の位置: `tonemapping.frag` で、ビネット・フィルムグレイン・ディザの後、`outColor` へ書く直前に移した。`Accessibility.md`・`GpuLayoutRegistry.md`・`RenderingFlow.md` の説明もそろえた。
-- 証拠: `.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-build.txt`（Game の Debug ビルドが exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。`.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-flash-table.txt`（指摘 1〜3 の列を含む合成の連番 8 種を `check_flash_risk.py` に掛け、判定と終了コードがすべて期待どおり）。試験は作らない・回さない決まりなので、ctest の行は回していない。
-- Next: 人が見るときの見どころは、この項目の前の節（2026-12-18 の反復 2）の Next のとおり。撮影・計測の確かめは回さない決まり。
-- Notes:
-  - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
-  - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
 
 ### G15-GR70-MAP-SCREEN 統合ブランチの取り込み
 - Done:
@@ -18826,21 +18786,30 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 深度範囲は 0 ≤ 最小 < 最大 ≤ 1 を前提にし、最小と最大が同じときの備えは入れていない（完了の条件の範囲の外）。
   - 既知の限界: 標準 Z では遠いほど深度の刻みが粗く、近い前後を見分けられない（100 m 先で約 5 cm、500 m 先で約 1.2 m）。既定の逆 Z では 500 m 先でも 1 mm 未満。
   - 既知の限界: 「隠れた所も見せる」がオフのとき、マスクの 1 画素ごとに `SceneDepth` を読む回数が最大 4 回から 13 回に増えた。読むのはタグの付いた物が覆う画素だけ。描画の時間は測っていない。
-- U11 閃光の検査の「忘れる規則」と「同時に光る面積」の数え方を done-when の規則に置き換える: 着地(直し 0 回)
-## G15-GR120-COLOR-FLASH 閃光の検査の数え方の置き換え 完了（2026-12-26、run 20261226-053737・反復 1）
-- Done:
-  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面（`SettingsModel.{h,cpp}`・`SettingsScreen.{h,cpp}`）と `PROGRESS.md` の衝突を両側の行を残して解いた。設定の画面のアクセシビリティには、色覚の補正の行と輪郭の行の両方が並ぶ。
-  - 前の変化を 1 秒で忘れる: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` の両方で、一般は最後に向きが決まるか変化を数えてから、赤は最後に変化を数えてから、1 秒以上たったら前の向きを忘れるようにした。
-  - 同時に光る面積: `check_flash_risk.py` の塊ごとの方式を、直近 0.05 秒以内に変化した塊だけで数える 2 通り（明るくなる側と暗くなる側の広い方の入れ替わり・同じ塊のくり返しの回数）に置き換えた。0.05 秒は `FlashRiskSettings.SimultaneousSeconds`（Python だけ）。
-  - 文書: `Docs/Architecture/Accessibility.md` の設定の表・判定の規則・塊ごとの方式・「検査の限界」を実装に合わせた。
-- 道具に掛けた結果（`.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-flash-table.txt`。192×108 画素・60 fps。回数は 1 秒の最大の変化の回数）:
-  - 中央の 4×12 画素だけが別に光る 18×36 画素の長方形: 一般 8 回、違反（終了コード 1）。
-  - 時刻のずれた 10×36 画素の 2 領域: 一般 0 回、違反なし（終了コード 0）。
-  - (0,0,255)、(220,100,0)、(150,115,0) の後に (255,0,0) と (150,115,0) が交互になる全画面: 赤 7 回、違反（終了コード 1）。
-  - 相対輝度 0、0.2 の後に 0.9 と 0.2 が交互になる全画面: 一般 7 回、違反（終了コード 1）。
-  - 半径 40 画素の円が 1 秒に 2 回広がって縮む列（フレーム 0 は黒、フレーム 1〜4 で半径 10・20・30・40、5〜8 で 30・20・10・0、30 フレームごとにくり返す 180 枚）: 一般 4 回、違反なし（終了コード 0）。
-- 証拠: `.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）、`G15-GR120-COLOR-FLASH-iter1-help.txt`（`--help` が exit=0）、`G15-GR120-COLOR-FLASH-iter1-U11-verify.txt`（上の列を含む 13 列と、C++ の単独の実行）。試験は作らない・回さない決まりなので足していない。
-- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティに、色覚の補正（モードと強さ）と輪郭（表示方法・強さ・太さ・隠れた所）の行がそろって出ること。撮影・計測の確かめは回さない決まり。
-- Notes:
-  - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
-  - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
+
+- U1 地図の格子とマーカーの印を進行データの保存・読み込み・新規開始・取り外しにつなぐ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 地図の発見状況の保存と読み込み（2026-12-26、run 20261226-051113・反復 1）
+- Done: 地図の発見済みの格子とマーカーの印（発見・噂）を、進行データの `Progress.MapMask` につないだ（U1）。
+  - 保存: `ProvideSaveSnapshot` が `WriteMapProgress` で書く。保存する格子が無いときは、手元の `MapMask` をそのまま保存する。書けなければ警告を出し、ほかの保存は続ける。
+  - 読み込みと新規開始: `ApplyProgressSaveData` が、撃破状態の反映より先に `ReadMapProgress` で戻す。読めなければ警告だけを出し、戻り値には影響させない。`MapRuntime` の取り付けが終わった直後にも、手元の進行データから同じように戻す。
+  - 取り外し: `MapRuntime` は、`Detach` の始めと、地図の画像を読めずダミーの地図へ切り替える直前に、今の格子と印を `m_ProgressSaveData` へ書き戻す。
+- 証拠: `.harness/runs/20261226-051113/` の `G15-GR71-TRAVEL-WIRE-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`MapProgressSave.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）、終了コードの記録は `G15-GR71-TRAVEL-WIRE-P1-verify-record.json`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、保存と読み込みの動きはコードを追って確かめた。
+- 採った判断: ランチャーと地図の無いシーンでも、`MapRuntime` はダミーの地図で格子を初期化する。寸法が地域の地図と同じ 128×128 で見分けられず、保存すると地域の地図の `MapMask` を上書きするので、ダミーの地図は「格子が未初期化」と同じ扱いにして `MapMask` を読み書きしない（`MapRuntime::HasSavableProgress`）。新規開始と読み込みのときは、ダミーの地図の発見を消すだけにする。
+- 既知の限界: `MapMask` に地域の名前は入っていない。地図のある地域は今は草原だけなので混ざらないが、地域を増やすときは地域ごとに分ける必要がある。`MapMask` を読めなかったときは今の格子が残り、次の保存でその格子が書かれる。
+- 人が見るときの見どころ: 草原の地図を cook したうえで `--scene=grassland` で起動し、歩いて霧を晴らして保存する。さらに歩いてから読み込むと、霧とマーカーが保存した時点に戻る。新規開始では全体が霧に戻る。
+- Notes(G15-GR71-TRAVEL-WIRE-P1): 起票不要（この項目の反復 2 で直す）: ランチャーから草原のシーンに入ると、地図は起動時に取り付けたダミーのままで、発見状況が保存されない（`GameApplicationHandler::OnPostInitialize` の 1 か所だけが `MapRuntime::Attach` を呼び、ランチャー起動では地域を空で渡すため）。シーンに入るときに地域の地図を取り付け、出るときに外す作業が要る。取り付け直しと取り外しでの書き戻しは、この項目の仕組みがそのまま働く。
+- Next: 反復 2 で、シーンの切り替えに合わせた地図の取り付け直しを入れる。
+
+- G15-GR71-TRAVEL-WIRE-P1 起票不要（この項目の反復 2 で直す）: 引数なしのランチャー起動から草原シーン（`grassland`）へ入っても、`GameApplicationHandler::OnPostInitialize` で起動時に空地域で取り付けたダミー地図のまま `MapRuntime::Attach` し直されず、草原の地図表示と発見状況の保存・復元が働かない。また、草原シーンからポーズメニューでランチャーへ戻っても `MapRuntime::Detach` が呼ばれない。
+- U2 シーンの切り替えに合わせて地図を取り付け直し、発見状況を書き戻して復元する: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 シーンの切り替えに合わせた地図の取り付け直し（2026-12-26、run 20261226-051113・反復 2）
+
+- Done: 差し戻しの指摘（ランチャーと草原の間で地図が切り替わらない）を直した。これで、ランチャーから草原へ入ったときに保存済みの発見状況が戻り、草原からランチャーへ戻ったときに発見状況が `m_ProgressSaveData` へ書き戻される。
+  - `CreateGameModeStateMachine` でランチャーと各シーンのモードを登録するとき、モードを作った時点でそのシーンの地図の地域を控えるようにした（`ResolveMapRegionForGameMode`）。Release でも働く。
+  - 次の `OnUpdate` の始めに、取り付け済みの地域と違えば `MapRuntime::Attach` で取り付け直し、`ApplyMapProgress` で復元する。`Attach` は先頭で `Detach` を呼ぶので、出たシーンの格子と印は取り外しの前に書き戻される。
+- 証拠: `.harness/runs/20261226-051113/G15-GR71-TRAVEL-WIRE-P1-iter2-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、動きはコードを追って確かめた。
+- 採った判断: 取り付け直しは切り替えのその場ではなく次の更新で行う。同じフレームで積んだミニマップの描画が、手放すテクスチャを使うため。その間に保存が来ても、残っている格子から書くので発見は消えない。一時停止・カットシーン・タイトルとエンディングでは取り付け直さず、保存は付いたままの地図から書く。地域の無いシーンどうしの行き来でも取り付け直さない。
+- 人が見るときの見どころ: 引数なしで起動し、ランチャーから草原へ入って歩き、ポーズメニューでランチャーへ戻ってもう一度草原へ入る。晴らした霧とマーカーがそのまま残る。
+- Next: なし。
