@@ -518,6 +518,14 @@ namespace NorvesLib::Core::Platform
             return ERROR_SUCCESS;
         }
 
+        FileInfo MakeFileInfo(DWORD sizeHigh, DWORD sizeLow, FILETIME lastWrite)
+        {
+            return {
+                (static_cast<uint64_t>(sizeHigh) << 32) | sizeLow,
+                (static_cast<uint64_t>(lastWrite.dwHighDateTime) << 32) | lastWrite.dwLowDateTime
+            };
+        }
+
         bool IsTemporaryName(const wchar_t* name)
         {
             const Container::WideString text(name);
@@ -694,6 +702,115 @@ namespace NorvesLib::Core::Platform
             return result;
         }
         return read.Error == ERROR_SUCCESS ? Success() : Failure(read.Error, "ファイルを読み込めません");
+    }
+
+    FileOperationResult GetFileInfo(const Container::String& path, FileInfo& outInfo)
+    {
+        Container::WideString wide;
+        const uint32_t error = ToNativePath(path, wide);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "ファイル情報の取得先のパスが無効です");
+        }
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data))
+        {
+            return Failure(GetLastError(), "ファイル情報を取得できません");
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            return Failure(ERROR_DIRECTORY, "ファイルの代わりにディレクトリが指定されました");
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        {
+            // リンク先のファイルを開き、読み込むデータの大きさと更新時刻を取得する。
+            const HANDLE handle = CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return Failure(GetLastError(), "リンク先のファイルを開けません");
+            }
+            struct InfoHandle
+            {
+                HANDLE Value;
+                ~InfoHandle()
+                {
+                    CloseHandle(Value);
+                }
+            } owned{handle};
+
+            BY_HANDLE_FILE_INFORMATION target{};
+            if (!GetFileInformationByHandle(handle, &target))
+            {
+                const DWORD infoError = GetLastError();
+                return Failure(infoError, "リンク先のファイル情報を取得できません");
+            }
+            if (target.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                return Failure(ERROR_DIRECTORY, "リンク先がディレクトリです");
+            }
+            outInfo = MakeFileInfo(target.nFileSizeHigh, target.nFileSizeLow, target.ftLastWriteTime);
+            return Success();
+        }
+        outInfo = MakeFileInfo(data.nFileSizeHigh, data.nFileSizeLow, data.ftLastWriteTime);
+        return Success();
+    }
+
+    FileOperationResult EnumerateFiles(const Container::String& directory, Container::VariableArray<DirectoryFile>& outFiles)
+    {
+        Container::WideString pattern;
+        const uint32_t error = ToNativePath(directory, pattern);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "列挙するディレクトリのパスが無効です");
+        }
+        if (pattern.back() != L'\\' && pattern.back() != L'/')
+        {
+            pattern.push_back(L'\\');
+        }
+        pattern.push_back(L'*');
+        WIN32_FIND_DATAW entry{};
+        const HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
+        if (search == INVALID_HANDLE_VALUE)
+        {
+            const DWORD findError = GetLastError();
+            if (findError == ERROR_FILE_NOT_FOUND && DirectoryExists(directory))
+            {
+                outFiles.clear();
+                return Success();
+            }
+            return Failure(findError, "ディレクトリ内のファイルを列挙できません");
+        }
+        struct FindHandle
+        {
+            HANDLE Value;
+            ~FindHandle()
+            {
+                FindClose(Value);
+            }
+        } owned{search};
+
+        Container::VariableArray<DirectoryFile> files;
+        do
+        {
+            if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                continue;
+            }
+            auto& file = files.emplace_back();
+            if (!WideToUtf8(entry.cFileName, std::wcslen(entry.cFileName), file.Name))
+            {
+                return Failure(ERROR_NO_UNICODE_TRANSLATION, "ファイル名を UTF-8 に変換できません");
+            }
+            file.Info = MakeFileInfo(entry.nFileSizeHigh, entry.nFileSizeLow, entry.ftLastWriteTime);
+        } while (FindNextFileW(search, &entry));
+        const DWORD endError = GetLastError();
+        if (endError != ERROR_NO_MORE_FILES)
+        {
+            return Failure(endError, "ディレクトリ内のファイルの列挙が中断されました");
+        }
+        outFiles.swap(files);
+        return Success();
     }
 
     uint32_t CleanupAtomicWriteTemporaries(const Container::String& directory)

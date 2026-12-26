@@ -20199,3 +20199,72 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: タスクは Debug の AssetCook で焼くとしていたが、この PC では Debug の exe を起動できないので RelWithDebInfo で焼いた。上の 4 通りの一致から、Debug で焼いても同じになると判断した。
   - 知っておくこと: 積分の式や定数を変えたら、`DfgLutGeneratorVersion` を上げて焼き直す。上げ忘れを自動で見つける仕組みは無い(版が同じなら、古い値のファイルをそのまま読む)。
   - `paths` の外で変えたファイル: `Docs/Performance/StartupBudget.md` の 1 行(`dfg_lut` の測る範囲の説明)。
+
+- U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
+- U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)
+- U3 静的な HDR の IBL でキャッシュを使い、当たったら読み込みと計算を飛ばす: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 静的な HDR から作る間接光のデータをディスクに保存し、2 回目からの起動で読み込みと計算を省くようにした 完了（2026-12-26、run 20261226-152341・反復 1〜2）
+- Done:
+  - `Asset::DerivedDataCache`（`Library/Core/{Public,Private}/Asset/DerivedDataCache.{h,cpp}`）を `Engine::Engine` のメンバとして足した。鍵は種別・入力の指紋・アルゴリズムの版・ビルドの構成。マジック・鍵の全文・長さ・FNV-1a64 のハッシュを読むたびに調べ、合わないファイルは警告して捨てる。書き込みは `WriteFileAtomic`。同じ種別は新しい順に 4 件まで残す（4 は根拠のない仮の値で、`DerivedDataCacheSettings` で変えられる）。
+  - 保存先は実行ファイルの隣の `DerivedData`。環境変数 `NORVES_DDC_DIR` で替えられる。Release では読みも書きもしない。
+  - `LightingPass::LoadEnvironmentMap` は、保存したデータが使えれば HDR の読み込み・half への丸め・検証・縮小・拡散・プリフィルタを飛ばし、half の配列をそのままテクスチャへ上げる。使えなければ今までどおり計算し、転送が成功した後に保存する。保存の失敗は起動の失敗にしない。
+  - 起動の記録の `ibl_source_decode`・`ibl_derive`・`ibl_upload` に、静的な HDR の分だけ `cache_hit` が付く。ログの行にも `cache_hit=0` か `cache_hit=1` が出る。
+  - `PlatformFile.h` に `GetFileInfo`（大きさと最終更新時刻）と `EnumerateFiles`（直下のファイルの一覧。古い世代を消すのに使う）を足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）が exit=0。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U3-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 実際の Game での保存と読み戻し、短くなる時間、計算した結果と読み戻した結果の bit 一致。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり。done-when (3) の `IblDerivedCacheTest` も作っていない）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときは、Windows で Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` を 2 回起動する。2 回目の JSON で上の 3 段の `cache_hit` が `true` になり、`ibl_derive` がほぼ 0 ms になる。`build/Game/Debug/DerivedData/` に `ibl_env-*.ddc` が 1 つできる。静的な HDR を使う場面（Rendering3DTest など）の明るさと映り込みが 1 回目と 2 回目で同じことも見る。
+- Notes:
+  - `paths` の外で変えたファイル: `StartupProfile.{h,cpp}`（段の記録に `cache_hit` を載せるため）と `Docs/Performance/StartupBudget.md`（`NORVES_DDC_DIR` を参照しないという説明が事実でなくなったため）。
+  - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
+  - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
+- U4 評価の指摘 3 件（無関係なファイルの削除・巨大な破損ファイルでの例外・パストレーサーの読み込みの計測の抜け）を直す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 評価の指摘 3 件を直した 完了（2026-12-26、run 20261226-152341・反復 3）
+- Done:
+  - 保存のときに、保存先のフォルダ全体の一時ファイルを消す処理をやめた。`DerivedDataCache` が消すのは、鍵から決まる自分のファイルと、同じ種別の古い世代だけ。今回の書き込みの一時ファイルは `WriteFileAtomic` が片付ける。
+  - 読み込むファイルに 2 GiB の上限を付けた。超えたファイルは、メモリを確保する前に警告して捨て、計算し直して上書きする。上限を超えるデータは保存もしない。
+  - 読み込みと保存の途中の例外（メモリ確保の失敗など）は、警告を出して「使えるデータが無い」と同じに扱う。起動は続き、計算し直す。
+  - パストレーサーの初期化で HDR を読む時間を、起動の記録の `ibl_source_decode` に戻した。ラスタ側の計測とは呼び出し元で分かれているので、二重には記録されない。
+  - `Docs/Performance/StartupBudget.md` に、パストレーサーの読み込みも測ることと、その記録には `cache_hit` が付かないことを足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter3.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 巨大なファイルやメモリ不足での実際の動きと、パストレーサーの起動の記録。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜2 と同じ。加えて、対応する GPU で `--renderer=path-tracing --startup-profile=<絶対パス>` を付けて起動すると、JSON の `ibl_source_decode` にパストレーサーの読み込みの時間が載る。
+- Notes:
+  - `paths` の外で変えたファイル: `PathTracingPass.inl` と `SceneView.cpp`（include 1 行）。抜けた計測は呼び出し元でしか戻せないため。
+  - 採った判断: 上限は 2 GiB。HDR の読み込みに使う stb_image が扱える画像は、保存する形（half）で約 1 GiB までなので、正しいデータは上限に当たらない。
+  - 知っておくこと: 保存の途中でプロセスが強制終了されると、`ibl_env-*.ddc.tmp-数字-数字` が保存先に残ることがある。自動では消さないので、残っていたら人が消してよい。
+
+## G19-GR117-IBL-CACHE 統合ブランチを取り込んだ 完了（2026-12-26、run 20261226-152341・反復 4）
+- Done:
+  - `feature/scene-launcher` を取り込んだ。`Docs/Performance/StartupBudget.md` の衝突は段の表の 3 行だけ。`dfg_lut` は統合ブランチ側（焼いたファイルから読む）、`ibl_source_decode` と `ibl_derive` はこのタスク側（キャッシュが使えたときの説明）を残した。
+  - `PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に付け直した。ソースコードの衝突は無く、手で変えたコードも無い。
+- 証拠（`.harness/runs/20261226-152341/`）: `G19-GR117-IBL-CACHE-verify-1-iter4.txt` は、取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DfgLut.cpp`・`IblGeneration.cpp`・`LightingPass.cpp`・`SceneView.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。取り込んだ後の Release と RelWithDebInfo のビルドも回していない。
+- Next: タスクボードの統合。人が見るときの見どころは反復 1〜3 と同じ。
+- U5 ファイル情報の取得で、シンボリックリンクならリンク先の大きさと更新時刻を返す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE シンボリックリンクの HDR でも、リンク先が変わったら計算し直すようにした 完了（2026-12-26、run 20261226-152341・反復 5）
+- Done:
+  - `Platform::GetFileInfo` は、パスがシンボリックリンクなどのとき、リンク自体ではなくリンク先のファイルの大きさと更新時刻を返す。リンク先の HDR を差し替えて大きさか更新時刻が変わると、保存した IBL は使われず、計算し直す。通常のファイルの扱いは変えていない。
+  - リンク先を開けない・情報を取れない・リンク先がディレクトリのときは失敗を返す。このときはキャッシュを使わず、HDR を普通に読み込む。
+  - `PlatformFile.h` の説明に、`GetFileInfo` はリンク先、`EnumerateFiles` はリンク自体の情報を返すことを書いた。`EnumerateFiles` はキャッシュの古いファイルを選んで消すためだけに使うので、動きは変えていない。
+  - このタスクで足した英語の行末コメント 4 か所を消した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter5.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DerivedDataCache.cpp`・`WindowsPlatformFile.cpp`・`LightingPass.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U5-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 未確認: シンボリックリンクを使った実際の動き。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜3 と同じ。
+- Notes:
+  - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
+  - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。

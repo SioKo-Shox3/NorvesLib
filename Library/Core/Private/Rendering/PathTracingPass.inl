@@ -729,9 +729,14 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<float> radiance;
             uint32_t mapWidth = 0u;
             uint32_t mapHeight = 0u;
-            if (LoadEnvironmentRadianceSource(m_EnvironmentMapSource.Path,
-                                              m_EnvironmentMapSource.LuminanceScaleNits, radiance,
-                                              mapWidth, mapHeight))
+            bool bDecoded = false;
+            {
+                Debug::ScopedStartupStage decode(Debug::StartupStageNames::IblSourceDecode);
+                bDecoded = LoadEnvironmentRadianceSource(m_EnvironmentMapSource.Path,
+                    m_EnvironmentMapSource.LuminanceScaleNits, radiance, mapWidth, mapHeight);
+                decode.SetSuccess(bDecoded);
+            }
+            if (bDecoded)
             {
                 Container::VariableArray<uint16_t> halfRadiance(radiance.size());
                 for (size_t index = 0u; index < radiance.size(); ++index)

@@ -36,7 +36,13 @@
 #include "RHI/TransientResourcePool.h"
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
+#include "Asset/DerivedDataCache.h"
+#include "Container/PointerTypes.h"
+#include "Container/StringBuilder.h"
+#include "Debug/StartupProfile.h"
+#include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
 
 // HDR環境マップロード用
@@ -5474,40 +5480,119 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    // ========================================
-    // HDR環境マップロード（ミップマップ付きRGBA16_FLOAT）
-    // ========================================
+    namespace
+    {
+        Container::TUniquePtr<Asset::DerivedDataKey> MakeEnvironmentIblKey(
+            const Container::String& path, float luminanceScaleNits)
+        {
+            const auto resolvedPath = GEngine.GetRuntimePaths().ResolveAssetPath(path);
+            Container::String absolutePath;
+            if (resolvedPath.empty() || Platform::GetAbsolutePath(resolvedPath, absolutePath) != 0)
+            {
+                return nullptr;
+            }
+
+            const auto normalizedPath = Platform::NormalizePathLexically(absolutePath);
+            Platform::FileInfo info;
+            if (normalizedPath.empty() || !Platform::GetFileInfo(normalizedPath, info).bSuccess)
+            {
+                return nullptr;
+            }
+
+            Container::AnsiStringBuilder fingerprint;
+            fingerprint.Append("path=").Append(normalizedPath);
+            fingerprint.AppendFormat("|size=%llu|last_write_time=%llu|luminance_scale_nits=%08x"
+                                     "|working=%ux%u|diffuse=%ux%u|prefilter_mips=%u|prefilter_samples=%u",
+                                     info.Size, info.LastWriteTime, std::bit_cast<uint32_t>(luminanceScaleNits),
+                                     IblWorkingWidth, IblWorkingHeight, IblDiffuseWidth, IblDiffuseHeight,
+                                     IblPrefilterMipCount, IblPrefilterSampleCount);
+
+            auto key = Container::MakeUnique<Asset::DerivedDataKey>();
+            key->Kind = "ibl_env";
+            key->AlgorithmVersion = IblDerivedDataVersion;
+            key->Fingerprint = fingerprint.ToString();
+            return key;
+        }
+    }
+
     bool LightingPass::LoadEnvironmentMap(const Container::String &path)
     {
-        // ラスタとパストレーサーが同じ値の環境を使うよう、読み込みと換算は共有関数に任せる。
-        Container::VariableArray<float> sourceData;
-        uint32_t sourceWidth = 0u;
-        uint32_t sourceHeight = 0u;
-        if (!LoadEnvironmentRadianceSource(path, m_Settings.EnvironmentLuminanceScaleNits,
-                                           sourceData, sourceWidth, sourceHeight))
+        const float scale = m_Settings.EnvironmentLuminanceScaleNits;
+        auto* cache = Engine::GEngine ? &Engine::GEngine->GetDerivedDataCache() : nullptr;
+        Container::TUniquePtr<Asset::DerivedDataKey> key;
+        IblCpuData data;
+        bool bCacheHit = false;
+        // HDR の配列は計算が終わった時点で解放し、転送中は半精度の結果だけを持つ。
         {
-            return false;
+            Container::VariableArray<float> sourceData;
+            uint32_t sourceWidth = 0u;
+            uint32_t sourceHeight = 0u;
+            {
+                Debug::ScopedStartupStage decode(Debug::StartupStageNames::IblSourceDecode);
+                if (cache && cache->IsEnabled())
+                {
+                    key = MakeEnvironmentIblKey(path, scale);
+                    Container::VariableArray<uint8_t> bytes;
+                    if (key && cache->TryRead(*key, bytes))
+                    {
+                        bCacheHit = DeserializeIblCpuData(bytes, data);
+                        if (!bCacheHit)
+                        {
+                            NORVES_LOG_WARNING("LightingPass",
+                                               "保存した IBL を復元できないため、HDR から再計算します path=%s",
+                                               path.c_str());
+                        }
+                    }
+                }
+                const bool bDecoded = bCacheHit ||
+                    LoadEnvironmentRadianceSource(path, scale, sourceData, sourceWidth, sourceHeight);
+                decode.SetCacheHit(bCacheHit);
+                decode.SetSuccess(bDecoded);
+                if (!bDecoded)
+                {
+                    return false;
+                }
+            }
+
+            Debug::ScopedStartupStage derive(Debug::StartupStageNames::IblDerive);
+            const bool bComputed = bCacheHit || ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
+            derive.SetCacheHit(bCacheHit);
+            derive.SetSuccess(bComputed);
         }
 
         RHI::TexturePtr environmentTexture;
         RHI::TexturePtr diffuseTexture;
         RHI::TexturePtr prefilterTexture;
         float averageIrradiance[3] = {};
-        if (!CreateIblResources(m_Device,
-                                sourceData,
-                                sourceWidth,
-                                sourceHeight,
-                                "EnvironmentMap",
-                                "DiffuseIrradiance",
-                                "PrefilteredSpecular",
-                                environmentTexture,
-                                diffuseTexture,
-                                prefilterTexture,
-                                averageIrradiance))
         {
-            NORVES_LOG_ERROR("LightingPass",
-                             "Failed to create environment source or derived IBL resources");
-            return false;
+            Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
+            const bool bUploaded = UploadIblResources(m_Device, data,
+                                                      "EnvironmentMap", "DiffuseIrradiance", "PrefilteredSpecular",
+                                                      environmentTexture, diffuseTexture, prefilterTexture,
+                                                      averageIrradiance);
+            upload.SetCacheHit(bCacheHit);
+            upload.SetSuccess(bUploaded);
+            if (!bUploaded)
+            {
+                NORVES_LOG_ERROR("LightingPass", "環境マップまたは IBL のテクスチャを作成できませんでした");
+                return false;
+            }
+        }
+
+        if (key && !bCacheHit)
+        {
+            try
+            {
+                Container::VariableArray<uint8_t> bytes;
+                if (SerializeIblCpuData(data, bytes))
+                {
+                    cache->Store(*key, bytes);
+                }
+            }
+            catch (const std::exception&)
+            {
+                NORVES_LOG_WARNING("LightingPass", "IBL のキャッシュ保存中に例外が発生しました path=%s", path.c_str());
+            }
         }
 
         m_EnvironmentTexture = environmentTexture;
@@ -5515,7 +5600,14 @@ namespace NorvesLib::Core::Rendering
         std::copy_n(averageIrradiance, 3u, m_AverageIrradiance);
         m_PrefilteredSpecularTexture = prefilterTexture;
         m_EnvironmentMipLevels = 1u;
-        NORVES_LOG_INFO("LightingPass", "Environment source and derived IBL resources created");
+        if (bCacheHit)
+        {
+            NORVES_LOG_INFO("LightingPass", "キャッシュから静的な HDR の IBL を復元しました path=%s", path.c_str());
+        }
+        else
+        {
+            NORVES_LOG_INFO("LightingPass", "環境マップと IBL のテクスチャを作成しました");
+        }
         return true;
     }
 

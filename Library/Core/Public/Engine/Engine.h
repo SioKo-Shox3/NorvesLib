@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Asset/DerivedDataCache.h"
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
 #include "Debug/StartupProfile.h"
@@ -373,6 +374,12 @@ namespace NorvesLib::Core::Engine
         NorvesLib::Debug::StartupProfile& GetStartupProfile()
         {
             return m_StartupProfile;
+        }
+
+        /** @brief 描画の初期化から終了まで利用できる派生データのキャッシュを返す。 */
+        Asset::DerivedDataCache& GetDerivedDataCache()
+        {
+            return m_DerivedDataCache;
         }
 
         // ========== レンダリングシステム ==========
@@ -791,6 +798,9 @@ namespace NorvesLib::Core::Engine
 
         // 描画の終了まで起動の記録を保持するため、先に破棄される m_RenderWorld より前に置く。
         NorvesLib::Debug::StartupProfile m_StartupProfile;
+
+        // 描画の終了後にキャッシュを破棄するため、m_RenderWorld より前に置く。
+        Asset::DerivedDataCache m_DerivedDataCache;
 
         // レンダリングシステム（GEngine配下で実体保持）
         Rendering::RenderWorld m_RenderWorld;

@@ -68,6 +68,32 @@ namespace NorvesLib::Core::Platform
      */
     FileOperationResult ReadFileBytes(const Container::String& path, Container::VariableArray<uint8_t>& outBytes, size_t maxBytes);
 
+    /** @brief ファイルのバイト数と最終更新時刻（FILETIME の 100 ns 単位）。 */
+    struct FileInfo
+    {
+        uint64_t Size = 0;
+        uint64_t LastWriteTime = 0;
+    };
+
+    struct DirectoryFile
+    {
+        Container::String Name;
+        FileInfo Info;
+    };
+
+    /**
+     * @brief ファイルの大きさと最終更新時刻を返す。シンボリックリンクなどではリンク先の情報を返す。
+     * ディレクトリや存在しないファイルを指定した場合や、リンク先の情報を取得できない場合は失敗し、出力を変えない。
+     */
+    FileOperationResult GetFileInfo(const Container::String& path, FileInfo& outInfo);
+
+    /**
+     * @brief 直下のファイルだけを列挙する。名前はディレクトリを含まない UTF-8。
+     * シンボリックリンクなどではリンク自体の情報を返す。
+     * 空のディレクトリは成功し、存在しないディレクトリは NotFound で失敗する。失敗時は出力を変えない。
+     */
+    FileOperationResult EnumerateFiles(const Container::String& directory, Container::VariableArray<DirectoryFile>& outFiles);
+
     /** @brief 直下の「ファイル名.tmp-数字-数字」に一致する一時ファイルを削除し、削除数を返す。 */
     uint32_t CleanupAtomicWriteTemporaries(const Container::String& directory);
     bool FileExists(const Container::String& path);
