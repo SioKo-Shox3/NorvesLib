@@ -19368,3 +19368,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `upscale.frag`・`UpscalePass.h`（負の値を防ぐため）、`HdrTestPattern.h`（受け口の新設）、`FrameCaptureTypes.h`（演算子の番号の説明だけ）、`Scripts/Terrain/DisplayTransform.py`（知らない演算子を別の式で計算せずエラーにする）、`Assets/Text/ja.strings.json`（画面の文言）。
   - 調整の画面では、UI と別に描かれる粒子や、縁をぼかす処理・拡大の影響が模様の縁に重なることがある。窓の幅が 410 px 未満か高さが 240 px 未満だと、文字の一部が欠けることがある。
   - フレームごとの定数を使えない予備の提示の経路では、模様もパネルのピークで切られる。
+- U7 トーンマップの出力の上限と、白の明るさを上書きしたときの換算を直す: 着地(直し 0 回)

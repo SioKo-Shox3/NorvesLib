@@ -108,10 +108,16 @@ namespace NorvesLib::Core::Rendering
         /** @brief フィルムグレインの模様のseed（フレーム番号と合わせてフレームごとの模様を決める） */
         uint32_t FilmGrainSeed = 0u;
 
-        /** @brief HDR 出力のピーク輝度（nit）。0 なら表示の設定に従う。 */
+        /**
+         * @brief HDR LUT の出力上限（nit）。0 なら表示のピークを使う。
+         * 出力は常に表示のピークと 1000 nit のうち低い方を超えないようにする。
+         */
         float OutputPeakNits = 0.0f;
 
-        /** @brief HDR 出力の基準白の輝度（nit）。0 なら表示の設定に従う。 */
+        /**
+         * @brief HDR LUT の前で 3D 映像の露出を決める基準白（nit）。0 なら表示の設定に従う。
+         * UI の白と出力の 1.0 には常に表示の基準白を使う。
+         */
         float PaperWhiteNits = 0.0f;
     };
 

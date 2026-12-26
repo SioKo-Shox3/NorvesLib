@@ -29,8 +29,8 @@ namespace NorvesLib::Core::Rendering
         float contrastPivot;
         // グレーディング用の見た目の3D LUT（binding 3）の混ぜ具合（0で掛けない）
         float lookLutIntensity;
-        float paperWhiteNits;
-        float outputPeakNits;
+        float paperWhiteNits;                 // 出力の 1.0 と UI の白に対応する表示の基準白（nit）
+        float outputPeakNits;                 // 表示のピーク以下の出力上限（nit）。HDR LUT では 1000 nit も超えない
         float gradeExposureScale;             // 露出倍率（2^ExposureBias）
         float gradeContrast;                  // log2 空間のコントラスト（1 で変えない）
         float gradeContrastPivot;             // 露出後のシーンリニアの支点（既定 0.18）
@@ -48,7 +48,7 @@ namespace NorvesLib::Core::Rendering
         float lookLutWeightB;                 // binding 4 の LUT の重み
         float ditherStrength;                 // sRGB の符号化値でのディザの振幅（0 で無効）
         uint32_t ditherSeed;                  // フレームごとのディザのシード
-        float hdrLutExposure;                 // 基準白に合わせて HDR の LUT の入力に掛ける倍率
+        float hdrLutExposure;                 // 3D 映像の基準白に合わせて HDR LUT の入力に掛ける露出倍率
         uint32_t bHdr;
         float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
         float contrastGain;                   // コントラストに掛ける利用者の倍率

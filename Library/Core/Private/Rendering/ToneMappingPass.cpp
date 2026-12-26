@@ -43,9 +43,8 @@ namespace NorvesLib::Core::Rendering
             return operatorType == Aces20LutOperatorType || operatorType == Aces20HdrLutOperatorType;
         }
 
-        float ResolveHdrNits(float setting, float display, float fallback)
+        float ResolveHdrNits(float value, float fallback)
         {
-            const float value = std::isfinite(setting) && setting > 0.0f ? setting : display;
             return std::isfinite(value) && value > 0.0f ? std::clamp(value, 1.0f, 10000.0f) : fallback;
         }
 
@@ -925,19 +924,24 @@ namespace NorvesLib::Core::Rendering
         GPUToneMappingParams params = {};
         params.operatorType = operatorType;
         params.bHdr = bHdr ? 1u : 0u;
-        if (const HdrTestPattern* pattern = FindActiveHdrTestPattern(context))
+        const HdrTestPattern* pattern = FindActiveHdrTestPattern(context);
+        if (pattern || operatorType == Aces20HdrLutOperatorType)
         {
-            // 提示時に掛け戻す白と揃えるため、演算子ごとの白の設定は使わない。
-            params.paperWhiteNits = ResolveHdrNits(0.0f, context.PaperWhiteNits, RHI::kDefaultPresentationPaperWhiteNits);
-            SetHdrTestPatternParams(params, *pattern);
-        }
-        else if (operatorType == Aces20HdrLutOperatorType)
-        {
-            params.paperWhiteNits = ResolveHdrNits(m_Settings.PaperWhiteNits, context.PaperWhiteNits,
-                                                   RHI::kDefaultPresentationPaperWhiteNits);
-            params.outputPeakNits = ResolveHdrNits(m_Settings.OutputPeakNits, context.PeakNits,
-                                                   RHI::kDefaultPresentationPeakNits);
-            params.hdrLutExposure = ComputeHdrLutExposure(params.paperWhiteNits);
+            // 提示時に掛け戻す白は、3D 映像の露出を変えても表示の設定と揃える。
+            params.paperWhiteNits = ResolveHdrNits(context.PaperWhiteNits, RHI::kDefaultPresentationPaperWhiteNits);
+            if (pattern)
+            {
+                SetHdrTestPatternParams(params, *pattern);
+            }
+            else
+            {
+                const float exposureWhiteNits = ResolveHdrNits(m_Settings.PaperWhiteNits, params.paperWhiteNits);
+                params.hdrLutExposure = ComputeHdrLutExposure(exposureWhiteNits);
+                // HDR10 の提示時に RGB が成分ごとに切られないよう、表示のピークを上限にする。
+                const float displayPeakNits = ResolveHdrNits(context.PeakNits, RHI::kDefaultPresentationPeakNits);
+                const float requestedPeakNits = ResolveHdrNits(m_Settings.OutputPeakNits, displayPeakNits);
+                params.outputPeakNits = std::min(requestedPeakNits, displayPeakNits);
+            }
         }
         const bool bDebugPostProcessBypass =
             IsDebugPostProcessBypassMode(context.GetActiveDebugMode());

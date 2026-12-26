@@ -28,8 +28,8 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float temperature;        // 色温度シフト (-1..+1, 0=neutral)
     float contrastPivot;      // カメラの差し替えの式のコントラストの軸（表示のリニア値）
     float lookLutIntensity;   // 見た目の3D LUTの混ぜ具合（0で掛けない）
-    float paperWhiteNits;
-    float outputPeakNits;
+    float paperWhiteNits;                 // 出力の 1.0 と UI の白に対応する表示の基準白（nit）
+    float outputPeakNits;                 // 表示のピーク以下の出力上限（nit）。HDR LUT では 1000 nit も超えない
     float gradeExposureScale;             // 露出倍率（2^ExposureBias）
     float gradeContrast;                  // log2 空間のコントラスト（1 で変えない）
     float gradeContrastPivot;             // 露出後のシーンリニアの支点（既定 0.18）
@@ -47,7 +47,7 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float lookLutWeightB;                 // binding 4 の LUT の重み
     float ditherStrength;                 // sRGB の符号化値でのディザの振幅（0 で無効）
     uint ditherSeed;                      // フレームごとのディザのシード
-    float hdrLutExposure;                 // 基準白に合わせて HDR の LUT の入力に掛ける倍率
+    float hdrLutExposure;                 // 3D 映像の基準白に合わせて HDR LUT の入力に掛ける露出倍率
     uint bHdr;
     float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
     float contrastGain;                   // コントラストに掛ける利用者の倍率
@@ -167,7 +167,7 @@ vec3 TonemapAces20Lut(vec3 color)
     return textureLod(colorLut, lutCoord, 0.0).rgb;
 }
 
-// LUT の 1.0 は 100 nit。出力は基準白を 1.0 とする線形 Rec.709。
+// LUT の 1.0 は 100 nit。出力は表示の基準白を 1.0 とする線形 Rec.709。
 vec3 TonemapAces20HdrLut(vec3 color)
 {
     vec3 clamped = clamp(color * params.hdrLutExposure, vec3(0.0), vec3(ACES20_HDR_LUT_SHAPER_MAX));
@@ -594,9 +594,10 @@ void main()
                           dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
     }
 
-    if (params.operatorType == ACES20_HDR_LUT_OPERATOR && params.outputPeakNits < 1000.0)
+    // 見た目の LUT や色覚の補正で HDR LUT のピークを超えることがある。
+    if (params.operatorType == ACES20_HDR_LUT_OPERATOR)
     {
-        result = ApplyHdrEetf(result, params.paperWhiteNits, params.outputPeakNits);
+        result = ApplyHdrEetf(result, params.paperWhiteNits, min(params.outputPeakNits, 1000.0));
     }
     outColor = vec4(result, 1.0);
 }
