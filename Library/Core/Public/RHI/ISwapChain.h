@@ -1,10 +1,21 @@
 ﻿#pragma once
 
 #include "ICommandList.h"
+#include "PresentationSurfaceSelection.h"
 #include "RHITypes.h"
 
 namespace NorvesLib::RHI
 {
+    /** @brief フレームの開始前にまとめて反映する表示設定。幅と高さは 0 にした側の寸法を維持する。 */
+    struct SwapChainDisplaySettings
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool bVSync = true;
+        HdrMode Hdr = HdrMode::Off;
+        float PeakNits = kDefaultPresentationPeakNits; ///< HDR10 の最大輝度と MaxCLL（nit）。
+    };
+
     /** @brief スワップチェーンのフレーム開始結果。通常のフレームでは Success のときだけ画像を取得済み。 */
     enum class SwapChainBeginFrameStatus : uint8_t
     {
@@ -79,6 +90,15 @@ namespace NorvesLib::RHI
         virtual PresentationSurfaceDesc GetPresentationSurfaceDesc() const
         {
             return DescribePresentationSurface(GetFormat());
+        }
+
+        /**
+         * @brief 窓で使える提示面の候補を返す。未対応の場合や列挙に失敗した場合は空を返す。
+         * 描画スレッドの動作中もゲームスレッドから呼び出せる。
+         */
+        virtual Core::Container::VariableArray<PresentationSurfaceCandidate> QueryPresentationSurfaces() const
+        {
+            return {};
         }
 
         virtual bool ConsumePresentationDirty() = 0;
@@ -213,6 +233,20 @@ namespace NorvesLib::RHI
         virtual void SetVSync(bool bEnabled)
         {
             (void)bEnabled;
+        }
+
+        /**
+         * @brief GPU の処理が完了し、描画スレッドが停止している間に表示設定をまとめて反映する。
+         * 既定の実装は寸法と垂直同期だけを扱う。
+         */
+        virtual void ApplyDisplaySettings(const SwapChainDisplaySettings& settings)
+        {
+            if (settings.Width != 0 || settings.Height != 0)
+            {
+                Resize(settings.Width != 0 ? settings.Width : GetWidth(),
+                       settings.Height != 0 ? settings.Height : GetHeight());
+            }
+            SetVSync(settings.bVSync);
         }
 
         /**

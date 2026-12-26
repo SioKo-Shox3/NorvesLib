@@ -119,6 +119,7 @@ namespace NorvesLib::RHI::Vulkan
          * @param bEnabled 垂直同期を有効にする場合は true
          */
         void SetVSync(bool bEnabled) override;
+        void ApplyDisplaySettings(const SwapChainDisplaySettings& settings) override;
 
         /**
          * @brief フレーム開始（フェンス待機＋イメージ取得）
@@ -159,6 +160,7 @@ namespace NorvesLib::RHI::Vulkan
          */
         Format GetFormat() const override { return m_format; }
         PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
+        VariableArray<PresentationSurfaceCandidate> QueryPresentationSurfaces() const override;
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -220,13 +222,14 @@ namespace NorvesLib::RHI::Vulkan
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
         // 最小化で保留した作り直しは、復帰後の最初の BeginFrame で行う。
-        // 保留中に受け取った寸法と VSync の設定もそのときに反映する。
+        // 保留中に受け取った表示設定もそのときに反映する。
         bool m_bRecreatePending = false;
 
         // 初期化メソッド
         void CreateSurface();
         /// @brief スワップチェーンを作成する。幅か高さが 0 で作成を保留した場合は false を返す。
-        bool CreateSwapChain();
+        bool CreateSwapChain(vk::SurfaceFormatKHR surfaceFormat = {});
+        void UpdateHdrMetadata() const;
         void CreateImageViews();
         void CreateSyncObjects();
         /// @brief スワップチェーンの画像の数だけ描画の完了のセマフォを作る（作成と Resize で呼ぶ）
@@ -236,9 +239,10 @@ namespace NorvesLib::RHI::Vulkan
         /// @brief サーフェスが報告する幅か高さが 0 かどうかを調べる。
         bool IsSurfaceExtentZero();
         /// @brief 作り直しを要求する。すでに保留中なら BeginFrame に任せる。
-        void RequestRecreate();
+        /// 選択済みの形式はすぐに作り直すときだけ使い、保留した場合は復帰時に選び直す。
+        void RequestRecreate(vk::SurfaceFormatKHR surfaceFormat = {});
         /// @brief スワップチェーンと画像ごとの資源を作り直す。保留した場合は false を返す。
-        bool RecreateSwapChain();
+        bool RecreateSwapChain(vk::SurfaceFormatKHR surfaceFormat = {});
         /// @brief バックバッファ・描画の完了のセマフォ・スワップチェーンを破棄する（呼び出し側が GPU のアイドルを待ってから呼ぶ）
         void CleanupSwapChain();
         SwapChainBeginFrameStatus WaitForFrameSlot();
@@ -247,7 +251,9 @@ namespace NorvesLib::RHI::Vulkan
                                            bool bUseImageSemaphores);
         /// @brief slot の提出に含めたコマンドリストへ、その slot の提出番号までの完了を通知して忘れる
         void NotifyFrameSlotCommandListsCompleted(uint32_t frameSlot);
-        vk::SurfaceFormatKHR ChooseSurfaceFormat();
+        VariableArray<PresentationSurfaceCandidate> EnumeratePresentationSurfaces(VariableArray<vk::SurfaceFormatKHR>* outFormats) const;
+        /// @brief 列挙に失敗した場合や対応する組がない場合は eUndefined を返す。
+        vk::SurfaceFormatKHR ChooseSurfaceFormat(HdrMode mode) const;
         vk::PresentModeKHR ChoosePresentMode();
         vk::Extent2D ChooseSwapExtent();
         uint32_t GetMinImageCount();

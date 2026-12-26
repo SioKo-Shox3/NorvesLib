@@ -255,7 +255,7 @@ namespace NorvesLib::RHI::Vulkan
         RequestRecreate();
     }
 
-    void VulkanSwapChain::RequestRecreate()
+    void VulkanSwapChain::RequestRecreate(vk::SurfaceFormatKHR surfaceFormat)
     {
         if (m_bRecreatePending)
         {
@@ -268,7 +268,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         else
         {
-            RecreateSwapChain();
+            RecreateSwapChain(surfaceFormat);
         }
         if (m_bRecreatePending)
         {
@@ -276,11 +276,11 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
-    bool VulkanSwapChain::RecreateSwapChain()
+    bool VulkanSwapChain::RecreateSwapChain(vk::SurfaceFormatKHR surfaceFormat)
     {
         m_device->WaitIdle();
         CleanupSwapChain();
-        if (!CreateSwapChain())
+        if (!CreateSwapChain(surfaceFormat))
         {
             m_bRecreatePending = true;
             return false;
@@ -304,6 +304,53 @@ namespace NorvesLib::RHI::Vulkan
         NORVES_LOG_INFO("VulkanSwapChain", "VSync を %s にしました", bEnabled ? "on" : "off");
 
         RequestRecreate();
+    }
+
+    void VulkanSwapChain::ApplyDisplaySettings(const SwapChainDisplaySettings& settings)
+    {
+        const bool bSizeChanged = (settings.Width != 0 && settings.Width != m_width) ||
+                                  (settings.Height != 0 && settings.Height != m_height);
+        const bool bVSyncChanged = settings.bVSync != m_desc.vsync;
+        const bool bPeakChanged = settings.PeakNits != m_desc.peakNits;
+
+        // 現在の画像を手放す前に形式を選ぶ。失敗時は同じ要求を再度反映できるよう、直前の設定を保つ。
+        vk::SurfaceFormatKHR selected{};
+        if (!m_bRecreatePending && (bSizeChanged || bVSyncChanged || settings.Hdr != m_desc.hdrMode))
+        {
+            selected = ChooseSurfaceFormat(settings.Hdr);
+            if (selected.format == vk::Format::eUndefined)
+            {
+                NORVES_LOG_WARNING("VulkanSwapChain", "提示面の形式と色空間を選べなかったため、現在の表示を続けます");
+                return;
+            }
+        }
+
+        if (settings.Width != 0)
+        {
+            m_requestedWidth = settings.Width;
+        }
+        if (settings.Height != 0)
+        {
+            m_requestedHeight = settings.Height;
+        }
+        m_desc.vsync = settings.bVSync;
+        m_desc.hdrMode = settings.Hdr;
+        m_desc.peakNits = settings.PeakNits;
+        if (m_bRecreatePending)
+        {
+            return;
+        }
+
+        const bool bSurfaceChanged = selected.format != vk::Format::eUndefined &&
+                                     (selected.format != m_vkFormat || selected.colorSpace != m_colorSpace);
+        if (bSizeChanged || bVSyncChanged || bSurfaceChanged)
+        {
+            RequestRecreate(selected);
+        }
+        else if (bPeakChanged)
+        {
+            UpdateHdrMetadata();
+        }
     }
 
     PresentationSurfaceDesc VulkanSwapChain::GetPresentationSurfaceDesc() const
@@ -695,7 +742,7 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     // スワップチェーンの作成
-    bool VulkanSwapChain::CreateSwapChain()
+    bool VulkanSwapChain::CreateSwapChain(vk::SurfaceFormatKHR surfaceFormat)
     {
         // サーフェスのケイパビリティを取得
         auto capabilitiesResult = m_device->GetVkPhysicalDevice().getSurfaceCapabilitiesKHR(m_surface);
@@ -714,11 +761,35 @@ namespace NorvesLib::RHI::Vulkan
                                "SourceMissingTransferSrc: swapchain image does not support transfer source");
         }
 
-        // サーフェスフォーマットを選択
-        vk::SurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat();
+        if (surfaceFormat.format == vk::Format::eUndefined)
+        {
+            surfaceFormat = ChooseSurfaceFormat(m_desc.hdrMode);
+            if (surfaceFormat.format == vk::Format::eUndefined)
+            {
+                throw std::runtime_error("提示面の形式と色空間を選択できませんでした");
+            }
+        }
         m_vkFormat = surfaceFormat.format;
         m_colorSpace = surfaceFormat.colorSpace;
         m_format = FromVkFormatFromTable(m_vkFormat);
+#if NORVES_ENABLE_LOGGING
+        if (m_desc.hdrMode != HdrMode::Off)
+        {
+            const char* requested = HdrModeName(m_desc.hdrMode);
+            const char* format = string_VkFormat(static_cast<VkFormat>(m_vkFormat));
+            const char* colorSpace = string_VkColorSpaceKHR(static_cast<VkColorSpaceKHR>(m_colorSpace));
+            if (DescribePresentationSurface(m_format).bHdr)
+            {
+                NORVES_LOG_INFO("VulkanSwapChain", "HDR を選択しました（希望=%s 形式=%s 色空間=%s）",
+                                requested, format, colorSpace);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("VulkanSwapChain", "希望する HDR を利用できないため SDR を選択しました（希望=%s 形式=%s 色空間=%s）",
+                                   requested, format, colorSpace);
+            }
+        }
+#endif
 
         // プレゼントモードを選択
         m_presentMode = ChoosePresentMode();
@@ -773,22 +844,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         m_swapChain = swapChainResult.value;
 
-        if (m_colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT && m_pfnSetHdrMetadata != nullptr)
-        {
-            // 新しいスワップチェーンごとに Rec.2020 の原色、D65 の白色点、輝度を設定する。
-            const VkHdrMetadataEXT metadata{
-                .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
-                .displayPrimaryRed = {0.708f, 0.292f},
-                .displayPrimaryGreen = {0.170f, 0.797f},
-                .displayPrimaryBlue = {0.131f, 0.046f},
-                .whitePoint = {0.3127f, 0.3290f},
-                .maxLuminance = kDefaultPresentationPeakNits,
-                .minLuminance = 0.0f,
-                .maxContentLightLevel = kDefaultPresentationPeakNits,
-                .maxFrameAverageLightLevel = 0.0f}; // 最大フレーム平均輝度は不明。
-            const VkSwapchainKHR swapChain = static_cast<VkSwapchainKHR>(m_swapChain);
-            m_pfnSetHdrMetadata(static_cast<VkDevice>(m_device->GetVkDevice()), 1, &swapChain, &metadata);
-        }
+        UpdateHdrMetadata();
 
         // スワップチェーンイメージの取得
         auto imagesResult = m_device->GetVkDevice().getSwapchainImagesKHR(m_swapChain);
@@ -815,6 +871,26 @@ namespace NorvesLib::RHI::Vulkan
             m_requestedHeight = extent.height;
         }
         return true;
+    }
+
+    void VulkanSwapChain::UpdateHdrMetadata() const
+    {
+        if (m_colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT && m_pfnSetHdrMetadata != nullptr)
+        {
+            // Rec.2020 の原色、D65 の白色点、輝度を設定する。
+            const VkHdrMetadataEXT metadata{
+                .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
+                .displayPrimaryRed = {0.708f, 0.292f},
+                .displayPrimaryGreen = {0.170f, 0.797f},
+                .displayPrimaryBlue = {0.131f, 0.046f},
+                .whitePoint = {0.3127f, 0.3290f},
+                .maxLuminance = m_desc.peakNits,
+                .minLuminance = 0.0f,
+                .maxContentLightLevel = m_desc.peakNits,
+                .maxFrameAverageLightLevel = 0.0f}; // 最大フレーム平均輝度は不明。
+            const VkSwapchainKHR swapChain = static_cast<VkSwapchainKHR>(m_swapChain);
+            m_pfnSetHdrMetadata(static_cast<VkDevice>(m_device->GetVkDevice()), 1, &swapChain, &metadata);
+        }
     }
 
     // イメージビューの作成
@@ -898,52 +974,47 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
-    // サーフェスフォーマットの選択
-    vk::SurfaceFormatKHR VulkanSwapChain::ChooseSurfaceFormat()
+    VariableArray<PresentationSurfaceCandidate> VulkanSwapChain::QueryPresentationSurfaces() const
     {
-        // 利用可能なサーフェスフォーマットを取得
-        auto formatsResult = m_device->GetVkPhysicalDevice().getSurfaceFormatsKHR(m_surface);
+        return EnumeratePresentationSurfaces(nullptr);
+    }
+
+    VariableArray<PresentationSurfaceCandidate> VulkanSwapChain::EnumeratePresentationSurfaces(
+        VariableArray<vk::SurfaceFormatKHR>* outFormats) const
+    {
+        // 描画中の照会でも、作り直しで変わるスワップチェーンや表示設定には触れない。
+        const auto formatsResult = m_device->GetVkPhysicalDevice().getSurfaceFormatsKHR(m_surface);
         if (formatsResult.result != vk::Result::eSuccess)
         {
-            throw std::runtime_error("サーフェスフォーマットの取得に失敗しました");
+            return {};
         }
-        const auto &availableFormats = formatsResult.value;
+        const auto& availableFormats = formatsResult.value;
 
         // 選んだ添字で元の組を取り出せるよう、未知の形式や色空間も列挙順に残す。
+        if (outFormats)
+        {
+            outFormats->assign(availableFormats.begin(), availableFormats.end());
+        }
         VariableArray<PresentationSurfaceCandidate> candidates;
         candidates.reserve(availableFormats.size());
-        for (const auto &surface : availableFormats)
+        for (const auto& surface : availableFormats)
         {
             candidates.push_back(MakeSurfaceCandidate(FromVkFormatFromTable(surface.format), surface.colorSpace));
         }
+        return candidates;
+    }
 
+    vk::SurfaceFormatKHR VulkanSwapChain::ChooseSurfaceFormat(HdrMode mode) const
+    {
+        VariableArray<vk::SurfaceFormatKHR> formats;
+        const auto candidates = EnumeratePresentationSurfaces(&formats);
         const uint32_t index = RHI::Detail::ChoosePresentationSurface(
-            candidates.data(), static_cast<uint32_t>(candidates.size()), m_desc.hdrMode);
+            candidates.data(), static_cast<uint32_t>(candidates.size()), mode);
         if (index == kNoPresentationSurface)
         {
-            throw std::runtime_error("対応する提示面の形式・色空間・伝達関数の組み合わせがありません");
+            return {};
         }
-
-        const auto &selected = availableFormats[index];
-#if NORVES_ENABLE_LOGGING
-        if (m_desc.hdrMode != HdrMode::Off)
-        {
-            const char *requested = HdrModeName(m_desc.hdrMode);
-            const char *format = string_VkFormat(static_cast<VkFormat>(selected.format));
-            const char *colorSpace = string_VkColorSpaceKHR(static_cast<VkColorSpaceKHR>(selected.colorSpace));
-            if (DescribePresentationSurface(candidates[index].SurfaceFormat).bHdr)
-            {
-                NORVES_LOG_INFO("VulkanSwapChain", "HDR を選択しました（希望=%s 形式=%s 色空間=%s）",
-                                requested, format, colorSpace);
-            }
-            else
-            {
-                NORVES_LOG_WARNING("VulkanSwapChain", "希望する HDR を利用できないため SDR を選択しました（希望=%s 形式=%s 色空間=%s）",
-                                   requested, format, colorSpace);
-            }
-        }
-#endif
-        return selected;
+        return formats[index];
     }
 
     // プレゼントモードの選択

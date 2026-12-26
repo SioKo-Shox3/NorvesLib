@@ -67,6 +67,7 @@ namespace NorvesLib::RHI
         uint32_t bufferCount = 2;
         bool vsync = true;
         HdrMode hdrMode = HdrMode::Off; // 希望する HDR 表示方式。既定では SDR のみを使う。
+        float peakNits = kDefaultPresentationPeakNits; // HDR10 の最大輝度と MaxCLL（nit）。
     };
 
     /**

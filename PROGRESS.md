@@ -18662,3 +18662,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。
 - U1 Windows の HDR の状態・パネルの輝度・OS の SDR の白を照会する: 着地(直し 0 回)
 - U2 表示の設定に HDR の 3 欄を足して保存し、使う方式と輝度を決める純関数を作る: 着地(直し 0 回)
+- U3 スワップチェーンに候補の照会と、寸法・VSync・HDR をまとめて替える口を足す: 着地(直し 0 回)
