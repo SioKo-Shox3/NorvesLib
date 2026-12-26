@@ -35,6 +35,8 @@
 #include "Rendering/ForwardPass.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/ToneMappingPass.h"
+#include "Rendering/HighlightMaskPass.h"
+#include "Rendering/HighlightOutlinePass.h"
 #include "Rendering/VignettePass.h"
 #include "Rendering/DebugDrawPass.h"
 #include "Rendering/LetterboxPass.h"
@@ -1737,6 +1739,8 @@ namespace NorvesLib::Core::Rendering
         AddPass(Container::MakeUnique<DepthOfFieldPass>());
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
+        // 重要な物の輪郭のマスク(深度が出そろった後。設定が Off かタグの付いた物が無ければ何もしない)
+        AddPass(Container::MakeUnique<HighlightMaskPass>());
 
         // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
         //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox
@@ -1771,6 +1775,9 @@ namespace NorvesLib::Core::Rendering
         toneMappingSettings.VignetteIntensity = 0.0f;
         auto toneMappingPass = MakeUnique<ToneMappingPass>(toneMappingSettings);
         postProcessStack->AddPass(std::move(toneMappingPass));
+
+        // 重要な物の輪郭(トーンマップの後・ビネットと FXAA の前。設定が Off かマスクが無ければ何もしない)
+        postProcessStack->AddPass(MakeUnique<HighlightOutlinePass>());
 
         // Vignette（ToneMapping後のdisplay-linear色へ適用）
         auto vignettePass = MakeUnique<VignettePass>();
@@ -1807,7 +1814,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderExtensions.ReinsertAll();
 
         NORVES_LOG_INFO("SceneView",
-                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
+                        "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> HighlightOutline(任意) -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,

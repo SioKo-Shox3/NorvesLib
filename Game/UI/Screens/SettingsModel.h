@@ -1,6 +1,7 @@
 ﻿// 設定画面で音量、言語、UI の倍率とアクセシビリティの設定を読み書きする。
 #pragma once
 
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
@@ -39,7 +40,9 @@ namespace Game::UI
         ColorVisionStrength,
         Fov,
         CameraShake,
-        SpeedEffects
+        SpeedEffects,
+        OutlineStrength,
+        OutlineWidth
     };
 
     /// GameThread 専用。Attach で借りた参照は Detach まで有効に保つ。
@@ -48,7 +51,7 @@ namespace Game::UI
     public:
         void Attach(NorvesLib::Core::Save::SettingsStore* store, NorvesLib::Core::UI::UiSystem& ui,
                     NorvesLib::Core::StringTable& strings);
-        /// 保存は行わない。変更を残す場合は先に SaveIfDirty を呼ぶ。
+        /// 保存は行わない。変更を残す場合は、先に保存先を保存して MarkSaved を呼ぶ。
         void Detach();
         bool HasStore() const { return m_Store != nullptr; }
 
@@ -63,6 +66,15 @@ namespace Game::UI
         /// 色覚の補正を次のモードに切り替え、最後のモードの次は補正なしに戻す。
         void CycleColorVisionMode();
 
+        /// 現在の輪郭の表示方法を返す。
+        NorvesLib::Core::Rendering::AccessibilityOutlineMode GetOutlineMode() const;
+        /// 正なら次の表示方法、負なら前の表示方法に切り替える。
+        void CycleOutlineMode(int direction);
+        /// 隠れた部分にも輪郭を表示する設定かどうかを返す。
+        bool GetOutlineOccludedVisible() const;
+        /// 隠れた部分にも輪郭を表示するかどうかを設定する。
+        void SetOutlineOccludedVisible(bool bVisible);
+
         float GetUiScale() const;
         /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。
         void SetUiScale(float scale);
@@ -72,7 +84,8 @@ namespace Game::UI
         bool CycleLanguage(int direction);
 
         bool IsDirty() const { return m_bDirty; }
-        bool SaveIfDirty();
+        /// 保存先へ書き出した後に呼び、変更の印を消す。
+        void MarkSaved() { m_bDirty = false; }
 
     private:
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;

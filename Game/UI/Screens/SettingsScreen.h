@@ -1,6 +1,7 @@
 ﻿// 設定画面の操作と、外部から差し替えられるアクセシビリティの行を定義する。
 #pragma once
 
+#include "DisplaySettingsModel.h"
 #include "RebindController.h"
 #include "SettingsModel.h"
 #include "Delegate/Delegate.h"
@@ -39,7 +40,8 @@ namespace Game::UI
     private:
         enum class ERow : uint8_t
         {
-            Heading, Volume, Scale, Unavailable, Fullscreen, Language, Binding, Accessibility, ColorVisionMode, Extra
+            Heading, Volume, Scale, Borderless, Monitor, Resolution, VSync, FrameLimit,
+            Language, Binding, Accessibility, ColorVisionMode, OutlineMode, OutlineOccluded, Extra
         };
         struct Row
         {
@@ -49,6 +51,7 @@ namespace Game::UI
             NorvesLib::Core::UI::UiControlDesc Control;
         };
 
+        bool SaveSettings();
         void Back();
         void BuildRows(bool bEnabled);
         void DrawRow(const NorvesLib::Core::UI::UiScreenTickContext& context, const Row& row,
@@ -57,6 +60,7 @@ namespace Game::UI
         Game::Input::GameInputSettings* m_InputSettings = nullptr;
         NorvesLib::Core::Container::Span<const SettingsExtraRow> m_ExtraRows;
         SettingsModel m_Model;
+        DisplaySettingsModel m_Display;
         RebindController m_Rebind;
         NorvesLib::Core::Container::VariableArray<Row> m_Rows;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::UI::UiWidgetId> m_EnabledIds;

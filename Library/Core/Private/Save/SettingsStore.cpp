@@ -237,14 +237,21 @@ namespace NorvesLib::Core::Save
             }
             const auto display = root.FindMember("display");
             const auto fullscreen = display.FindMember("fullscreen");
+            const auto monitor = display.FindMember("monitor");
+            const auto vsync = display.FindMember("vsync");
             if (display.IsValid() && (!display.IsObject() ||
                 !ReadDimension(display, "width", candidate.Value.ResolutionWidth) ||
                 !ReadDimension(display, "height", candidate.Value.ResolutionHeight) ||
-                (fullscreen.IsValid() && !fullscreen.IsBoolean())))
+                (fullscreen.IsValid() && !fullscreen.IsBoolean()) ||
+                (monitor.IsValid() && !monitor.IsString()) ||
+                (vsync.IsValid() && !vsync.IsBoolean()) ||
+                !ReadDimension(display, "frameRateLimit", candidate.Value.FrameRateLimit)))
             {
                 return candidate;
             }
             candidate.Value.bFullscreen = fullscreen.AsBool();
+            candidate.Value.MonitorDeviceName = monitor.AsString();
+            candidate.Value.bVSync = vsync.AsBool(true);
             const auto language = root.FindMember("language");
             if (language.IsValid() && !language.IsString())
             {
@@ -356,6 +363,9 @@ namespace NorvesLib::Core::Save
         writer.WriteUInt64("width", m_Value.ResolutionWidth);
         writer.WriteUInt64("height", m_Value.ResolutionHeight);
         writer.WriteBool("fullscreen", m_Value.bFullscreen);
+        writer.WriteString("monitor", m_Value.MonitorDeviceName);
+        writer.WriteBool("vsync", m_Value.bVSync);
+        writer.WriteUInt64("frameRateLimit", m_Value.FrameRateLimit);
         writer.EndObject();
         writer.WriteString("language", m_Value.Language);
         if (!m_Value.KeyBindingsJson.empty() && !WriteValue(writer, "keyBindings", bindings.GetRoot()))

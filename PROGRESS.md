@@ -18574,3 +18574,255 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
   - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
+
+### G15-GR70-MAP-SCREEN 統合ブランチの取り込み
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、衝突を解いた。`Assets/UI/ui_hud_policy.json` は両側の項目（操作のプロンプト・暗転・顎のゲージ・小地図。どれも既定で非表示）を全部残した。
+  - `Game/UI/Map/MapScreen` は、統合ブランチ側の地図の枠（G15-GR68-GAME-SCREENS が ui-gallery 用に先に作ったもの）とこのタスクの地図の画面を 1 つにまとめた。地図が渡されたときは地図を描き、渡されていないとき（ui-gallery の `--ui-screen=map`）は枠と同じ見出し「地図」・「未発見」・戻るボタンを出す。ui-gallery が使う `ConsumeChoice()`（閉じる要求を `Back` で返す）を足した。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=map` が取り込みの前と同じ枠（見出し・未発見・戻る）のまま出ること。地図そのものの見え方は G15-GR70-MAP-CHECK で見る。
+- U22 小地図を HUD の方針に登録が無いときは描かず、そのための位置も取らない: 着地(直し 0 回)
+- G15-GR70-MAP-SCREEN(反復 3、評価の差し戻しの直し):
+  - Done: HUD の表示方針(`Assets/UI/ui_hud_policy.json`)に小地図のチャンネル `minimap` の登録が無いときは、小地図を描かず、小地図のためのプレイヤーの位置も取らない(`MiniMapWidget::GetVisibleAlpha`)。方針ファイルが無いときや、`minimap` の項目が無い古い方針でも、小地図は既定で出ない。登録があるときのフェードと表示の切り替えは今までどおり。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで。ImGui と文字描画を入れた構成)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころ: 今の方針(`minimap` は `"visible": false`)では、どのシーンでも小地図が出ないこと。方針の `minimap` を `"visible": true` にすると、草原(`--scene=grassland`)の画面の右上に円形の小地図が出る。地図の画面そのものの見え方は G15-GR70-MAP-CHECK で見る。
+- U1 地図を開く入力のアクション Map を足す: 着地(直し 0 回)
+- U2 地図の板と霧の板を作る関数を足す: 着地(直し 0 回)
+- U3 マーカーの板とラベルの置き場所を作る関数を足す: 着地(直し 0 回)
+- U4 地図の画面の入力を 1 フレーム分の命令にまとめる部品を足す: 着地(直し 0 回)
+- U5 地図の世界からの供給元(プレイヤーと敵)を足す: 着地(直し 0 回)
+- U6 地図の画像が無いシーンのダミーの地図を作る部品を足す: 着地(直し 0 回)
+- U7 MapScreen(地図の全画面のモーダル)を足す: 着地(直し 0 回)
+- U8 HUD の小地図 MiniMapWidget を足す: 着地(直し 0 回)
+- U9 地図の実行時の持ち主 MapRuntime を足す: 着地(直し 0 回)
+- U10 GameApplicationHandler に地図をつなぎ、--map-smoke を足して verify を通す: 着地(直し 0 回)
+## G15-GR70-MAP-SCREEN 地図の全画面・小地図・プレイヤーと敵の表示(2026-12-18、run 20261218-025217 の反復 1、完了)
+- Done: 地図の全画面 `MapScreen`(UI の画面の積みに載せる全画面のモーダル)・HUD の小地図 `MiniMapWidget`・それらを持つ `MapRuntime` を `Game/UI/Map` に足し、`GameApplicationHandler` が値で持って起動後に用意し、毎フレーム更新し、終了前に片付ける。全画面は 1 つの UI の層に、地図の板 → 霧 → マーカー → ラベルの順で描く。霧は地図の全体を 0.35 倍の暗さで 1 枚描き、発見済みのセルの行のランを同じテクスチャの UV のまま通常の明るさで重ねる(同じテクスチャ・サンプラー LinearMipClamp・同じ合成なので 1 つのバッチになる)。表示域の外のランとマーカーは出さない。操作はパン(ドラッグ・矢印・左スティック)、ズーム(ホイール・トリガー・+/-)、マーカーの巡回(Q/E・肩のボタン)、決定、閉じる(Esc・B)。開いている間にシミュレーションを止めるかは設定(既定 true)。目的地の選択のモード(`BeginDestinationSelect` と絞り込み `IMapDestinationFilter`。既定の `MapReachedDestinationFilter` は到達済みの ID だけを選ばせ、選べないときは理由のキー `map.travel.*` を画面に出す)を持つ。入力のアクション `Map`(Gameplay の文脈。M キーとパッドの Back)で開く。小地図は同じ地図のテクスチャをプレイヤーの周りだけ UVRect で切り、円のマスクで HUD に出す(HUD のチャンネル `minimap`、方針の既定は非表示)。プレイヤーは追従カメラの pivot の Entity の位置と向き、敵は `EnemyComponent` の位置で、撃破済みは出さない。発見済みの格子はプレイヤーの位置で 0.5 秒ごとに発見する。地図の画像が無いシーンは単色 + 格子のダミーの地図(原点中心の ±256 m、512×512、ミップ付き)を作る。`--scene=<id> --map-smoke` で、シーンの準備の後に地図を開き、地図の対角線を発見済みにして `MAP_SMOKE=PASS` を出して終わる(`--capture-png` があれば撮影の終了に任せる)。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 1bcb96d の作業ツリー(変更なし)で回し、終了コード 0(Game.exe のリンクまで。`Game/UI/Map` の新しい 9 本と `GameApplicationHandler.cpp` をコンパイルし、エラー 0 件)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-build.txt`。U10 の作業ツリーで Release の Game のビルドも終了コード 0。変えた既存のファイル(`GameInputActions.h`・`DefaultInputBindings.json`・`ui_hud_policy.json`・`README.md`・`GameApplicationHandler.cpp/.h`)は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: `--game-flow` でタイトルから入り、プレイ中に M(パッドは Back)で地図が全画面で開く。今はどのシーンもダミーの地図(緑灰の地に格子)で、歩いた周りだけ明るくなる。マウスのドラッグ・ホイール、矢印・+/-、Q/E で動かし、Esc で閉じる。小地図は既定で出ない(`minimap` のチャンネルを表示にすると右上に円の小窓が出る)。`--scene=<id> --map-smoke --capture-png=<path> --capture-ui` で、対角線を発見済みにした地図を撮れる(撮影は回していない)。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- Notes: 試験は作らない決まりなので、done-when (5) の `MapBoardOutputTest`・`MapScreenVulkanTest` は足していない(`Test/`・`Docs/Testing.md` は変えていない)。撮影・GPU の確かめは回さない決まり。
+- Notes: ハンドラが地図を値で持つため、`paths:` の外の `Game/GameApplicationHandler.h` に include 1 行とメンバ 1 つを足した。
+- Notes: 地図の地域とシーンの対応はまだ無く、全シーンでダミーの地図を使う(`MapRuntime::Attach` の地域が空)。地域を渡すと `Maps/<地域>/map_transform.json` と `Assets/Maps/<地域>/Map.png` を読む口はあるが、その経路は画像が無く通していない。発見の半径 40 m は仮の値。小地図には霧を重ねていない(未発見の範囲も見える)。暗い地図の板は丸める前の見える UV、ランは丸めた後の px から戻した UV を使うので、両者は 0.5 px 以内でずれうる。
+- Notes: 文字のキー `map.travel.unreached`・`map.travel.not_destination`・`map.travel.no_focus` は `Assets/Text` に無い(このタスクの範囲外。開発ビルドではキーがそのまま出る)。目的地の選択を使う G15-GR71-TRAVEL-WIRE の範囲で足す想定。
+- Notes: 地図はプレイ中(入力の文脈が Gameplay)だけ M で開く。`--scene=<id>` で直接入るシーンが Gameplay の文脈を積まない場合は M で開かない(`--map-smoke` は直接開く)。
+- 要起票: 発見済みの格子とマーカーの印を、実際の保存と読み込み(`Game/UI/Map/MapProgressSave.h` の `WriteMapProgress`・`ReadMapProgress` を進行データの保存の流れから呼ぶ)へつなぐ作業が、一覧のどのタスクにも無い。今は再起動すると地図の発見が消える。
+- U11 プレイヤーの向きを +Z 前方にそろえ、敵のマーカー ID を個体ごとに固定する: 着地(直し 0 回)
+- U12 地図の画面の矢印の角度を +Z 前方にそろえ、収まらない矢印を出さない: 着地(直し 0 回)
+- U13 小地図のプレイヤーの矢印を小窓の内側に収める: 着地(直し 0 回)
+- U15 霧の下地の板と発見済みの板で、同じ画素の UV をそろえる: 着地(直し 0 回)
+- U14 地図の画面のマーカーとラベルを表示域で切り、描いた板の数を外から読めるようにする: 着地(直し 1 回)
+- U16 シーンの地図の画像を使い(取れなければ格子の地図へ)、--map-smoke を UI の描画まで確かめる形にして verify を通す: 着地(直し 0 回)
+- Done(反復 2・評価の 6 点の直し): (1) プレイヤーの向きを、エンジンの前方(+Z)に合わせた。`MapWorldSources` は前方を `rotation * UnitZ` で求めて `atan2(x, z)`(0 = +Z、90 = +X。`QuadrupedLocomotionComponent` の Yaw と同じ)を返し、`WorldYawToScreenRadians` は前方を (sin, cos) として画面の角度に変える。全画面と小地図の矢印が進む向きを指す。(2) 開発ビルドでは `--map-smoke` でも Canvas を作り(`Game/Boot/GameBoot.cpp` の条件に 1 つ足した)、シーンの準備ができた時に UI が初期化されていなければ `MAP_SMOKE=FAIL reason=ui_uninitialized`、地図の画面が霧とマーカーの板を 1 枚も積めていなければ `reason=not_drawn` で終える。`MAP_SMOKE=PASS` の行に `boards=<数>` を足した。(3) シーンの ID から地図の地域を決める表(`ResolveMapRegionForScene`。grassland → `Maps/Grassland`)を足し、ゲームの流れなら InGame のシーン、`--scene=<id>` ならそのシーンの地域を `MapRuntime::Attach` に渡す。座標変換は読めて画像が取れないとき(要求が通らない・無効なハンドルが返る)は、地図を外さずに格子の地図へ切り替える(ログ `MAP_RUNTIME fallback=dummy`)。(4) 全画面の地図は、霧・マーカー・ラベルを積む間だけ表示域を整数 px に内側へ丸めた矩形で切る(見出し・閉じる案内・選べない理由はその外)。回転したプレイヤーの矢印は外接円が表示域に収まるときだけ出し、小地図の矢印は外接円が円(四角)の内側に収まる位置まで寄せる。(5) 敵のマーカー ID を個体(World の中で使い回されない `ObjectId`)ごとに一度だけ割り当て、撃破済みの判定より先に採番し、番号を使い回さない。先頭の個体を撃破しても 2 体目は `#2` のまま。(6) 霧の下地の板の矩形を表示域の内側へ整数 px に丸め、その角を `WindowToUV` で戻した UV を貼る。発見済みのランの板も同じ対応で UV を求めるので、同じ画素は同じ UV を引く(正方形の地図・801×600 px・倍率 1 で左端の U はどちらも 1/1200)。
+- 確かめ(反復 2): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 83ad501 で回し、終了コード 0(`MapRuntime.cpp`・`MapScreen.cpp`・`GameApplicationHandler.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-iter2-build.txt`。U16 の作業ツリーで Release の Game のビルドも終了コード 0。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ(反復 2): `--game-flow` のプレイ中に M で地図を開き、歩く向きと矢印の向きが合うか。地図を端までパンしたとき、マーカーのアイコン・概略の円・ラベルが地図の枠の外にはみ出さないか。小地図のチャンネル `minimap` を表示にし、地図の四隅の近くで矢印が円の内側に留まるか。`Assets/Maps/Grassland/`(G12 が焼く地図の画像と座標変換)を置いて `--scene=grassland --map-smoke` を起動すると、ログの `MAP_RUNTIME attached source=asset` と `MAP_SMOKE=PASS ... texture=asset` で実際の画像を使ったことが分かる(撮影・起動の確かめは回していない)。
+- Notes(反復 2): `paths:` の外の `Game/Boot/GameBoot.cpp` に、開発ビルドの `--map-smoke` で Canvas を作る条件を 1 つ足した。地図の地域はゲームの流れと `--scene=<id>` の起動で決まり、ランチャーから後で入ったシーンは今までどおり格子の地図を使う。敵のマーカー ID は World の中で個体に固定するが、ランチャーを経て同じシーンに入り直すと個体の ObjectId が変わるので、前に入った時の敵の発見の印は引き継がない(起動し直した場合は走査の順が同じなら同じ ID)。この作業ツリーには `Assets/Maps/Grassland/` が無く、画像を使う経路は通していない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U17 地図の座標変換を設定済みの AssetSystem から読み、発見の判定の直前に敵の位置を更新する: 着地(直し 0 回)
+- U18 地図の用意(MapRuntime::Attach)をアセットの設定の後へ移す: 着地(直し 0 回)
+- U20 U19 の差分を当て直し、準備の後に地図の確認が止まり続けないよう上限をかけて、タスクの verify を通す: 着地(直し 0 回)
+- Done(判断で再開した後・評価の 4 点の直し): (a) `m_MapRuntime.Attach` を、`OnPostInitialize` のアセットの設定(`ReloadConfiguredAssetManifest` と `InstallCookedManifestUnavailableAssetSystem`)の直後へ移した。UI の Host の設定は元の場所のまま。(b) 地図の座標変換は設定済みの `AssetSystem`(地形の系が持つもの。ハンドラの `m_AssetSystemSnapshot` と同時に設定される)から `Assets/<地域>/map_transform.json` を `AssetKind::Raw` で解決し、BOM を除いて `MapProjection::LoadFromJsonText` に渡す。`AssetSystem` が無いときと解決できないときだけ、展開済みのファイルを読む。どの経路で読んだかはログの `MAP_RUNTIME transform=cooked|loose|file` で分かる。(c) `--map-smoke` は開発ビルドの `registerMode` がランチャー以外のモードを作るときに立てる印(`MapRuntime::NotifySceneModeEntered`)の後から数える。地図が最前面に来るまで毎フレーム `IsSceneReady()` を見て、準備が済む前は地図を開かない。準備を待つ上限は 36000 フレーム(理由 `scene_not_ready`)、準備が済んでからの上限は今までどおり 1800 フレーム(理由 `timeout`)。準備が済んだ後、地図が最前面に来る前に準備の印が偽へ戻ったときも、1800 フレームで `timeout` として終える(地図を開くとシミュレーションが止まるので、印が偽のまま戻らず確認が終わらなくなるのを防ぐ)。(d) `MapRuntime::Tick` で、発見の判定(`UpdateDiscovery`)の直前に敵の位置を更新し、同じ時点のプレイヤーと敵の位置で判定する。同じフレームの定期の敵の更新は重ねない。
+- 確かめ(判断で再開した後): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 2cf0070(作業ツリーは変更なし)で回し、終了コード 0。構成は通常のもの(ImGui と文字描画あり)で、構成から 1067 段をビルドし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告とエラーは 0 件。出力は `.harness/relay/G15-GR70-MAP-SCREEN.verify/verify-1.txt`、写しは `.harness/runs/20261218-075213/verify-G15-GR70-MAP-SCREEN-build.txt`。`registerMode` の変更は前の実行枠で Release の Game のビルドも通っている(`.harness/runs/20261218-075213/U19-prev-unit-verify.txt`)。
+- 人が見るときの見どころ(判断で再開した後): `--scene=grassland --map-smoke` を起動し、ログで `SCENE_READY scene=grassland` の後に地図が開き、`MAP_SMOKE=PASS` で終わるかを見る。`Assets/Maps/Grassland/` を置かず、G12 の `map_transform.nvpkg` と地図の画像をマニフェストにだけ入れた構成では、ログの `MAP_RUNTIME transform=` が `cooked`、`MAP_SMOKE=PASS` の `texture=` が `asset` になるかを見る(Game の起動と撮影はしていない)。
+- Notes(判断で再開した後): 前の実行枠(NorvesLib-4)は `--map-smoke` を直す U19 の差分を作ったところで止まった。作業ツリーが移って取り込めなかったので、同じ差分を U20 で当て直し、準備の後に偽へ戻ったときの上限を足した。`registerMode` を通らないモード(ゲームの流れのタイトル・ポーズ・終わりの画面と、カットシーン)は印を立てない。`--game-flow` では、InGame が作るシーンのモードで印が立つ。`--scene=launcher --map-smoke` では、ランチャーからシーンに入るまで数え始めない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U21 地図の確認をシーンへの入場の成否で進め、失敗なら撮影の有無に関わらず終了コード 1 で終え、タスクの verify を通す: 着地(直し 1 回)
+- Done(判断で再開した後 2 回目・評価の 2 点の直し): (1) 地図の確認(`--map-smoke`)を、シーンへの入場の成否で進めるようにした。新しい `MapSceneEntryGameMode`(`Game/UI/Map`)がランチャー以外のモードを包み、`Enter` が `Succeeded` を返したときだけ `MapRuntime::NotifySceneModeEntered` を呼ぶ。`Failed` を返したときとモードを作れなかったときは `NotifySceneModeEnterFailed` を呼び、地図を開かずに `MAP_SMOKE=FAIL reason=scene_enter_failed` を出して終了コード 1 で終える。`registerMode` にあった「モードを作る前に知らせる包み」はこれに置き換えた。(2) `MapRuntime::FinishSmoke` は 2 回目以降は何もしない。失敗は撮影の指定に関わらず `RequestExit(1)`、成功は撮影と併用していないときだけ `RequestExit(0)`(併用したときは終了を撮影に任せる。`--capture-session` も撮影に含めた)。(3) 地図の確認の結果が出るまで撮影を待たせる。結果が出るまで `HasPendingAssetConsumers()` が真を返し、`--capture-png` の撮影と終了が止まる(`--capture-png` は必ず読み込みが落ち着くのを待つ撮り方になる)。`--capture-views` の撮影も同じ間待つ。撮影が先に終了コード 0 で終えることはない。(4) 地図の確認が結果を出さずに残る経路を塞いだ。`MapRuntime::Attach` が失敗したら `attach_failed` で終了コード 1。`--scene=launcher` と `--map-smoke` の組、自分で終了を頼む `--map-capture`・`--camera-path-capture-time` と `--map-smoke` の併用は、引数の確かめで拒む。
+- 確かめ(判断で再開した後 2 回目): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 8b6e800(作業ツリーは変更なし)で回し、終了コード 0。通常の構成(ImGui と文字描画あり)で構成から 1068 段、`MapSceneEntryGameMode.cpp`・`MapRuntime.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告は 0 件。
+- 読んで確かめたこと(判断で再開した後 2 回目): 撮影の指定があるときも、`scene_not_ready`・`timeout`・`ui_uninitialized`・`closed`・`not_drawn`・`unrevealed`(`TickSmoke` → `FinishSmoke`)、`scene_enter_failed`(モードの包み → `NotifySceneModeEnterFailed` → `FinishSmoke`)、`attach_failed`(`Attach` → `FinishSmoke`)のどれも `RequestExit(1)` に届く。`Engine::RequestExit` は最初の要求だけが効く。撮影は結果が出るまで待つので、失敗したときの終了コードは 1 になる。
+- 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
+- Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+
+### G19-GR118-FRAME-PACING（統合ブランチを取り込んで完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、`Game/UI/Screens/SettingsScreen.{h,cpp}` の衝突を解いた。設定の画面には、表示の行（フルスクリーン・表示するモニター・解像度・垂直同期・フレームレートの上限）と、統合ブランチで入ったアクセシビリティの 9 行の両方が並ぶ。どちらの変更も、画面を閉じるときの 1 回の保存で書き出す。両方が有効になって使う所の無くなった行の種類 `ERow::Unavailable` は消した。
+  - フレームの上限（`FramePacer`）、背面での間引き（既定 30 fps）、最小化の間の描画の省略と最大 100 ms の待ち、最小化からの復元と窓の移動・大きさの変更の後の時計の合わせ直しは、取り込みの前から変えていない。`BootConfig::TargetFrameRate` と `m_TargetFrameTime` は無くなっている。
+  - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 43d9d02fa で回し、終了コード 0。`SettingsStore.cpp`・`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`GameBoot.cpp`・`SettingsModel.cpp`・`DisplaySettingsModel.cpp`・`SettingsScreen.cpp` を作り直し、`Game/Debug/Game.exe` のリンクまで通った。試験は作らない・回さない決まりなので回していない。
+- Next: 実機の確かめは G19-GR118-RUNTIME-CHECK。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で、グラフィックの段の 5 行とアクセシビリティの 9 行が並び、両方を変えて戻り、起動し直しても残ること。設定の画面を開いたまま窓の枠をドラッグすると、解像度の行の数字が窓の大きさに合うこと。最小化から戻した直後と、窓の枠を短くつかんで離した直後に動きが飛ばないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 表示の 3 欄（`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit`）を足したが、設定の版（`SettingsFormatVersion`）は上げていない。欄の無い古いファイルは、主モニター・垂直同期オン・無制限として読む。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540 から 7680×4320 までの 16:9 の 9 種）と、既定の寸法を作業領域に収めた寸法にした。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる。窓の外枠の大きさを OS から取れないときは、収まらない候補が出ることがある。
+- U1 フレームの上限の待ちの部品と OS の待ちの関数を足す: 着地(直し 0 回)
+- U2 設定の画面の表示の行の値を持つモデルを Game に足す: 着地(直し 0 回)
+- U3 ApplicationProcessor に上限の待ち・背面の間引き・最小化の待ち・時計の合わせ直しをつなぐ: 着地(直し 0 回)
+- U4 設定の画面の表示の行を有効にする: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 2（完了）
+  - `Library/Core/Private/Engine/FramePacer.{h,cpp}` を作った。次のフレームの開始の予定を整数ナノ秒で持ち（1 秒を上限で割った端数を持ち越すので丸めの誤差が積もらない）、純関数 `Detail::ComputeSleepNanoseconds`・`Detail::SelectBackgroundFramePolicy` を持つ。`Platform::PreciseSleepUntil`（待機できる高精度タイマーで眠り、最後の 0.5 ms をスピン）と `Platform::WaitForPlatformMessages`（`MsgWaitForMultipleObjectsEx`）を足した。
+  - Tick の末尾で `DisplaySettings::FrameRateLimit`（既定 0 = 待たない）の予定の時刻まで待つ。窓が前に無い間は `BackgroundFrameRateLimit`（既定 30）で間引く。最小化の間は Tick を回し続けたまま描画のブロックを飛ばし、メッセージを最長 `MinimizedWaitMilliseconds`（既定 100 ms）待つ。撮影の間は間引かず、描画も飛ばさない。
+  - `ApplicationProcessor::ResetFrameClock()` を足した。最小化からの復元（明示に 1 回 Resize する）と、`PumpMessages` が 50 ms 以上戻らなかった後（窓の移動・大きさの変更のモーダルのループ）に呼び、ログに `FRAME_CLOCK_RESET reason=restore` / `reason=modal_loop` を出す。
+  - 使われていなかった `m_TargetFrameTime` と `BootConfig::TargetFrameRate` を消した（`Game/Boot/GameBoot.cpp` の設定の行も）。
+  - Game の設定の画面で、無効だった解像度とフルスクリーンの行を、フルスクリーン（ボーダレス）・表示するモニター・解像度・垂直同期・フレームレートの上限（無制限・30・60・120・144）の行に置き換えて有効にした。変更は 0.3 秒のデバウンスでまとめて `Engine::ApplyDisplaySettings` に反映し、画面を閉じる・戻るときに待っている変更を反映して `SettingsStore` に保存する（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、Game.exe のリンクまで。エラー 0 件）。試験は作らない・回さない決まりなので、done-when の試験（FramePacerPolicyTest・BackgroundFramePolicyTest・GameUiScreensTest のケース）は作っていない。`Test/` はこの作業ツリーに無いので `ScriptApplicationLifecycleContractTest.cpp` も直していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の 5 行（解像度はウィンドウ表示で候補が 2 つ以上のときだけ押せる）。上限を 30 fps にすると動きの細かさが落ちること、別の窓を前にすると 30 fps に落ちること、最小化して数十秒後に戻したときと窓の枠をつかんで動かした後に動きが飛ばないこと。実機での確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 窓の移動・大きさの変更のモーダルのループは、`PumpMessages` が 50 ms（`Detail::ModalPumpClockResetNanoseconds`。仮の値）以上戻らなかったことで見分ける。`WM_ENTERSIZEMOVE` を受ける窓の側は paths の外なので触っていない。
+  - 判断: 最小化の間は、描画の経路でしか空にならないデバッグの線（`DebugDrawQueue`）を描画の代わりに消す。資産の読み込みの GPU への反映も描画のブロックの中にあるので、最小化の間は進まず、戻してから続く。
+  - 判断: 設定の画面の文言 4 つ（`settings.monitor`・`settings.vsync`・`settings.frame_limit`・`settings.frame_limit.unlimited`）を `Assets/Text/ja.strings.json` に足した（タスクの paths の外だが、画面の行の名前に要る）。
+  - 既知の限界: `SettingsStore` の `UserSettings` には解像度とフルスクリーンの欄しか無いので、保存して次の起動で使われるのは解像度とボーダレスだけ。垂直同期・フレームレートの上限・表示するモニターは実行中に反映されるが、次の起動では既定に戻る。
+  - 要起票: `UserSettings`（`Library/Core/Public/Save/SettingsStore.h`）に垂直同期・フレームレートの上限・表示するモニターの欄を足して保存し、`Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` で起動時に読む。
+  - 既定の値（背面の上限 30・最小化の待ち 100 ms・デバウンス 0.3 秒・上限の選択肢）は根拠の無い仮の値で、`DisplaySettings` と `DisplaySettingsModel.h` の定数で作者が替えられる。
+- U5 窓のモーダルのループが終わった回数を窓の側で数える: 着地(直し 0 回)
+- U7 設定の保存先にモニター・垂直同期・フレームレートの上限の欄を足し、起動時に読む: 着地(直し 0 回)
+- U6 時計の合わせ直しを窓の通知に替え、上限を変えた最初のフレームの余分な待ちと復元の二重の Resize を直す: 着地(直し 0 回)
+- U8 設定の画面で 3 つの欄を保存し、最小化の間は反映を待たせ、保存を 1 回にまとめる: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 3（評価の差し戻し 6 件を直して完了）
+  - 窓の移動・大きさの変更の後の時計の合わせ直しを、メッセージの処理にかかった時間（50 ms 以上）からの推測をやめ、OS の通知に替えた。窓が `WM_EXITSIZEMOVE`・`WM_EXITMENULOOP` を数え（`IWindow::ConsumeModalLoopExits()`）、`ApplicationProcessor` がメッセージの処理の後に毎フレーム取り出して、1 回以上なら `ResetFrameClock()` を呼ぶ。短い移動でも固定ステップがまとめて進まず、ふつうの重い処理では経過時間を捨てない。
+  - 上限の待ちの予定が無いとき（初回・`Reset` の後・上限の変更の後）は、そのフレームの `Tick` の開始の実測時刻から数え、目標を過ぎていれば待たないようにした（`FramePacer::AdvanceTarget(frameStart, now)`）。
+  - 最小化からの復元のフレームでは毎フレームの寸法の受け渡しを飛ばし、時計を合わせ直した後の `Resize` 1 回にまとめた。
+  - 設定の保存先（`Save::UserSettings`）に表示するモニター・垂直同期・フレームレートの上限の欄を足し、`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit` として読み書きする（欄が無い古いファイルは主モニター・オン・無制限）。Game の起動時の読み込み（`GameBoot.cpp` の `LoadDisplaySettings`）でこれらを表示設定へ移す。
+  - 設定の画面は、主窓が最小化の間は表示設定を反映せず保留し、復元の後に反映する。反映に失敗した値は保存しない。
+  - 音量と表示の両方を変えて戻ったときに保存先を 2 回保存して控え（`settings.json.bak`）まで上書きしていたので、画面が保存を 1 回だけにした（各モデルは `MarkSaved()` で印を消す。`SaveIfDirty` は無くした）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`SettingsStore.cpp`・`SettingsScreen.cpp` などを作り直して Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で垂直同期・上限・モニターを替えて戻り、起動し直しても残ること。上限を 60 にした直後に引っかかりが出ないこと。窓の枠を短くつかんで離した直後と、最小化から戻した直後に動きが飛ばないこと。ボーダレスを選んですぐ最小化し、戻すとボーダレスになること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 差し戻しの直しに要るので、タスクの paths の外の `Library/Core/Public/Application/IWindow.h`・`Library/Core/Private/Platform/Windows/WindowsWindow.{h,cpp}`（モーダルのループの終わりの通知）と `Library/Core/Public/Save/SettingsStore.h`・`Library/Core/Private/Save/SettingsStore.cpp`（表示の 3 欄）を変えた。どちらも欄と仮想関数を足しただけで、既存の振る舞いは変えていない。設定の版（`SettingsFormatVersion`）は上げていない。
+  - 判断: システムメニューのモーダルのループ（`WM_EXITMENULOOP`）の後も時計を合わせ直す（移動・大きさの変更と同じくフレームが止まるため）。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる（反映も保存もしない）。
+  - 反復 2 の要起票（`UserSettings` に 3 欄を足す件）はこの反復で済んだ。
+- U9 1 回のメッセージ処理で最小化と復元を続けて受けたときも時計を合わせ直す: 着地(直し 0 回)
+- U10 解像度の候補を窓の側で窓枠を含めて作り、設定の画面のモデルが使う: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 4（評価の差し戻し 2 件を直して完了）
+  - 1 回のメッセージ処理の中で最小化と復元を続けて受け、最後が通常表示だった場合にも、フレームの時計を合わせ直すようにした。`ProcessPlatformMessages` が、メッセージ処理の直後と最小化の通知を配る直前に、このフレームで最小化の通知（`m_PendingMinimized` の true か、通知を保存できなかった印）を受けたかを確かめる。受けていれば毎フレームの寸法の受け渡しを飛ばし、復元の処理で `ResetFrameClock()` と `Resize` を 1 回ずつ呼ぶ。同じフレームで `Resize` を 2 回呼ばない。
+  - 解像度の候補を、窓の側が窓枠を含めて作るようにした。`IWindow::GetResolutionCandidates(表示方式, モニター名, 寸法)` を足し、`WindowsWindow` はウィンドウ表示の外枠（今ボーダレスなら保存してあるウィンドウ表示のスタイル）で `Detail::BuildResolutionCandidates` を呼び、寸法を作業領域に収めた補正後の値に直して返す。定型の寸法は `Engine::ResolutionPresets`（`DisplaySettings.h`）に移した。
+  - 設定の画面のモデル（`DisplaySettingsModel`）は、Game の固定の一覧と作業領域だけで絞る判定をやめ、窓が返す候補と補正後の現在値を使う。補正後の現在値は表示と候補の巡回にだけ使い、画面を開いただけでは保留にも保存の対象にもしない。反映の後は、補正後の現在値が一覧にあれば一覧を残す（狭い画面で 960×540 を選んだ後も元の大きさへ戻せる）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。作業領域の狭い画面（例: 1280×720 の表示でタスクバーあり）でも 960×540 などの候補が並び、出る寸法が実際の窓の大きさと合うこと。最小化してすぐ戻したときに動きが飛ばないこと。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540・1280×720・1600×900・1920×1080・2560×1440・3200×1800・3840×2160・5120×2880・7680×4320。すべて 16:9）に一本化した。Game にあった 1280×800・1366×768・1920×1200・2560×1600・3440×1440 は候補から消えた。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 窓の外枠の大きさを OS から取れないときは外枠を 0 として候補を作るので、収まらない候補が出ることがある。
+- U11 解像度の候補に既定の寸法を常に含め、ウィンドウ表示では窓の実寸を表示する: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 5（評価の差し戻し 2 件を直して完了）
+  - ウィンドウ表示の解像度の候補に、既定の寸法（1280×720）を窓枠込みで作業領域に収めた寸法を常に含めるようにした（`Detail::BuildResolutionCandidates`）。作業領域が 1280×680 の画面では、初回・960×540 を保存して起動し直した後・ボーダレスからウィンドウ表示に戻した後のどれでも、960×540 と、既定の寸法を収めた寸法の 2 つが並び、行を変えられる。
+  - ウィンドウ表示で変更を保留していない間は、解像度の行に窓の実寸（`IWindow::GetClientSize`）を出すようにした。設定の画面を開いたまま窓の大きさを変えると、次のフレームで表示と候補が実寸に合う。最小化の間は変えない。手で変えた寸法は保存せず、保存するのは利用者が選んだ寸法のまま（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 手で変えた窓を、前回選んだ寸法に選び直したときも窓が変わるようにした。`Engine::ApplyDisplaySettings` は前回と同じ要求の寸法の適用を省くので、解像度を選んだときだけモデルが `IWindow::SetClientSize` で窓に渡す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。画面を開いたまま窓の枠をドラッグすると数字が窓の大きさに合うこと。その後に垂直同期を変えても窓の大きさが保たれること。1280×720 を選び直すと窓が 1280×720 に戻ること。最大化した窓で行を押すと、最大化が解けて選んだ寸法になること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度を選び直したときの窓への反映は、paths の外の `Engine.cpp` を変えず、設定の画面のモデルの側で行った。垂直同期などほかの行だけを変えたときは、今までどおり手で変えた大きさが保たれる。
+  - 既知の限界: 最大化した窓の実寸は、窓枠込みで作業領域に収まる寸法より大きいことがある。その実寸は行に表示するが候補には入れず、窓枠込みで収めた寸法を候補に入れる。
+
+- G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。
+
+- U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
+- U3 タイルの目録を読み、段と見えるタイルを選ぶ: 着地(直し 0 回)
+- U2 地図の cook にタイルと目録を足す: 着地(直し 0 回)
+- U4 地図のタイルの要求と保持の上限を管理する: 着地(直し 0 回)
+- U5 地図の画面に読み込み済みのタイルを霧つきで重ねる: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 広い地図のズームの段ごとのタイル(2026-12-18、run 20261218-092648 の反復 1、完了)
+
+- Done:
+  - 合成(`Scripts/Map/compose_map.py`・新しい `Scripts/Map/map_pyramid.py`): 必須の引数 `--region` と合成設定の `tile_size`(既定 512、仮)を足した。原寸を z0 とし、縦横を半分(端数は切り上げ、端の画素を複製して 2×2 の整数平均)にした段のうち長辺が 2048 を超える段を、512px のタイル(端は複製で埋める)にして `tiles/z<n>/<x>_<y>.png` に書く。目録 `map_tiles.json`(段・タイルの数・各タイルの地図全体の UV・有効な画素の幅と高さ・論理パス `Assets/Maps/<地域>/z<n>/<x>_<y>.png`・縮小版の寸法)は段が 0 個でも書く。合成の報告に目録のハッシュ・タイルの枚数・タイル全体のハッシュを載せた。
+  - cook(`Scripts/Map/BuildMap.ps1`・`Assets/AssetSets/GrasslandMap.json`・`Scripts/Map/README.md`): 資産集合に、タイルを BC7 sRGB(`albedo`)で 1 枚 1 パッケージ(`z{z}/{x}_{y}.nvpkg`)に cook する雛形 `tile_textures` と、目録を Raw で cook する項目を足した。`BuildMap.ps1` は `--region` を渡し、合成の照合に目録とタイルを含め、合成後の目録からタイルの cook の項目を展開する(論理パスが目録と違えば止まる)。
+  - 地図の画面(`Game/UI/Map/MapTilePyramid`・`MapTileCache`・`MapScreen`・`MapFogBoards`・`MapRuntime`): `MapRuntime` が地図の座標変換と同じやり方で `map_tiles.json` を読み、段があるときだけ画面へ渡す。画面は 1 px あたりのテクスチャの px が 1 以上になる最も粗い段(縮小版で足りれば使わない)を選び、見えるタイルを窓の中心に近い順に `LoadTextureAsync`(sRGB)で要求し(1 回の更新で 8 件まで)、縮小版の霧の板の上に、読み込み済みのタイルを同じ霧の板の形で重ねる。読み込み中の場所は縮小版が見える。持つ記録(要求中 + 読み込み済み)は `MapScreenSettings::Tiles.MaxResidentTiles`(既定 64、仮)まで、超えたら見えていないものを遠い順・古い順に手放す。地図の付け替え・ダミー・`Detach` で記録を捨て、寿命の札と取り消し・消去の番号で古い完了を捨てる。2048² 以下の地図(今の草原)は目録の段が 0 個なので従来の 1 枚の描画のまま。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `Game/Debug/Game.exe` のリンクまで、エラー 0 件)。出力は `.harness/relay/G15-GR70-MAP-PYRAMID.verify/verify-1.txt`。`python3 -m py_compile` で両方の Python が通り、`map_pyramid.py` の純粋な関数を 5000×3000・1500×900・4097×2049 の合成の画像で確かめた(各段のタイルが隙間なく覆う・貼り直すと段の画像と一致・2 回で同じバイト)。この機械には OpenCV と PowerShell が無いので、合成全体と `BuildMap.ps1` は動かしていない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない決まりで `MapTilePyramidTest`・`test_map_pyramid.py` は作らず、ctest と `python -m unittest discover -s Scripts/Map/tests` の行は回していない(後者は `Scripts/Map/tests` が無いので ImportError で終わる)。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を `BuildMap.ps1` で作って cook し、そのシーンで地図を開いて(M キー)寄ると、ぼやけた縮小版の上に細かいタイルが順に重なる。霧の暗い範囲と発見済みの範囲の境目がタイルの継ぎ目でずれないことと、寄り引きを繰り返しても穴が出ないことを見る。今の草原の地図は 2048 以下なのでこの経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+- Notes:
+  - 判断: エンジンのテクスチャのキャッシュから 1 枚だけ外す API が無いので、上限での「解放」は画面が記録とハンドルを手放して描画に使わなくなることにした。`ReleaseTexture` は呼ばない(呼ぶとキャッシュが消えたハンドルを返し続ける)。GPU のメモリは資源の消去までエンジンのキャッシュに残る。
+  - 判断: 段は z0 = 原寸から粗い順。長辺 2048 以下の段は作らず、常駐の縮小版 `Map.png` が最も粗い段の代わりをする。小地図(`MiniMapWidget`)は縮小版 1 枚のまま。
+  - 実行時に地図のタイルを読むには、地図の cook の出力(`build/CookedMaps/<地域>`)がゲームの資産一覧に入っている必要がある(地図の画像・座標変換と同じ)。入っていなければ目録が見つからず縮小版だけで描く。
+  - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
+## G15-GR70-MAP-PYRAMID 差し戻しの扱い（2026-12-18、run 20261218-092648・反復 2）
+- Notes(G15-GR70-MAP-PYRAMID): 反復 1 の差し戻しは verify の `python -m unittest discover -s Scripts/Map/tests -v` だけ（exit=1、`Start directory is not importable`）。`Scripts/Map/tests` は試験を消したコミット 3ea128daa で消えていて、試験を作らずには通らない。ビルドの行は exit=0、ctest の行は回していない。この行の扱いの判断を `blocked/G15-GR70-MAP-PYRAMID.md` に書いた（推奨: G13-GR21-NVNAV-COOK と同じくこの verify の行を項目から外して done にする）。実装は U1〜U5 で着地済み。
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-042921・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの verify 2 本を今の実行枠で回して done にした。実装は U1〜U5 で着地済み（上の「広い地図のズームの段ごとのタイル」の節）。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` を構成からやり直して exit=0・エラー 0 件。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `build/Game/Debug/Game.exe` まで生成）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- Notes(G15-GR70-MAP-PYRAMID): 試験（MapTilePyramidTest・test_map_pyramid.py・test_compose_map.py）は決まりどおり作らず、回していない。この機械に OpenCV と PowerShell が無いため、地図の合成全体と `BuildMap.ps1` は動かしていない。Game も起動していない。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を作って cook したシーンで地図の画面を開き、ズームを動かしたときに、縮小版の上へ細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+
+- G15-GR70-MAP-PYRAMID 起票済み(G15-GR70-MAP-CHECK-P1): 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
+- U6 合成で入力を消さないようにし、地域名なしの従来の呼び方を戻す: 着地(直し 0 回)
+- U7 見えるタイルが上限を超えるときも枚数の上限を守る: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 差し戻しの直し（2026-12-26、run 20261226-042921・反復 2）
+- Done: 評価の指摘 2〜4 を直した。
+  - 指摘 2（U7）: `MapTileCache` は、中心に近い順に上限の枚数までを残す対象にし、超えた分は見えていないもの（遠い順・古い順）、見えているが対象の外のもの（遠い方から）の順に手放す。設定を下げたときも、近さの順が変わったときも、要求中と読み込み済みの合計は上限以下になる。
+  - 指摘 3（U6）: `compose_map.py` は出力先の `tiles` を丸ごと消さない。消すのは前回の `map_tiles.json` の段・列・行の番号から組んだ PNG だけ。撮影目録・撮影タイル・`--terrain`・`--options` のファイルがタイルか目録の出力先と重なるときは、何かを書く前にエラーで断る。
+  - 指摘 4（U6）: `compose()` の第 4 引数を `options` に戻し、`--region` を任意にした。省略するとタイルと目録を書かない従来の合成になる。
+- 指摘 1（上限を超えて外したタイルの GPU メモリが返らない）はこの項目では直していない。画面側は記録を手放すが、GPU のテクスチャはエンジンのキャッシュが資源の一括消去まで持ち続ける。直すにはキャッシュから 1 件を外す API が `Library/Core` に要り、この項目の `paths:` の外。統合ブランチの `G15-GR70-MAP-CHECK-P1`（この項目が `after`）が、その API と `MapTileCache` からの呼び出しを受け持つので、上の「要起票」は起票済み。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-r2-verify-1.txt`（Debug の Game のビルドが exit=0。`MapTileCache.cpp` のコンパイルと `Game.exe` のリンクまで）、`G15-GR70-MAP-PYRAMID-r2-verify-2.txt`（`py_compile` が exit=0。出力は空）、`G15-GR70-MAP-PYRAMID-r2-verify-record.json`（終了コード）、`G15-GR70-MAP-PYRAMID-r2-U6.txt`（合成を動かした確かめ）。
+- Notes(G15-GR70-MAP-PYRAMID): 合成の確かめは、OpenCV が無いので Pillow と NumPy の代わりの `cv2` を一時フォルダに置いて動かした。本物の OpenCV と `BuildMap.ps1` では動かしていない。タイルの上限の動きはコードを追って確かめただけで、Game は起動していない。試験は決まりどおり作らず回していない。
+- 採った判断: 地域名を省略したときに前回の `map_tiles.json` が残っていれば、消さずに注意を表示して報告に書く。
+- Next: G15-GR70-MAP-CHECK-P1。
+
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-045415・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの完了条件に対して verify 2 本を今の実行枠で回し、done にした。実装は U1〜U7 で着地済み（上の 3 つの節）。
+- 証拠: `.harness/runs/20261226-045415/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- 外したタイルの GPU メモリを返すことは、この項目の完了条件から外れた。`Library/Core` に足す API と、上限を超えて外した読み込み済みのタイルは `G15-GR70-MAP-CHECK-P1` が、読み込みの途中で外したタイルと上限 0 のときに捨てるタイルは続きの `G15-GR70-MAP-PYRAMID-P1` が受け持つ。どちらも統合ブランチの `TASKS.md` に起票済み。
+- Notes(G15-GR70-MAP-PYRAMID): 上の 2 つが終わるまでは、外したタイルの GPU メモリが資源の一括消去まで残る。既定の上限（64 枚）で問題が出るのは 4096² を超える地図だけ。本物の OpenCV での地図の合成全体と `BuildMap.ps1` は、この機械に OpenCV と PowerShell が無いので動かしていない。Game は起動しておらず、試験は決まりどおり作らず回していない。
+- 人が見るときの見どころ: 長辺が 2048 px を超える地図のシーンで地図の画面を開いてズームとパンを動かし、縮小版の上に細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048² 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK-P1、その後に G15-GR70-MAP-PYRAMID-P1。
+
+- U1 輪郭のタグの型を足し、描画の写しと DrawCommand へ運ぶ: 着地(直し 0 回)
+- U2 輪郭のパス(マスクの境を明度で足す)を作り、後処理の束へ入れる: 着地(直し 0 回)
+- U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
+- U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)
+- U5 輪郭のタグの Component を足し、メッシュと skinned の写しへ渡す(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 1（輪郭のタグ・マスクのパス・輪郭のパス・設定の行を足した）
+- Done:
+  - 輪郭のタグ `HighlightTag`（None / Interact / Target / Landmark。`Rendering/HighlightTag.h`）を MeshProxy・SkinnedMeshProxy・DrawCommand・skinned の DrawCommand に持たせた。タグの付いた proxy は別の表で束ね、タグの無い束のキーと順・proxy のハッシュは前と同じ。
+  - Entity の側に `HighlightComponent`（PROPERTY の Tag をシーンに保存する）を足した。値の変更・付け外しで同じ Entity の MeshComponent・SkinnedMeshComponent の描画を更新させ、両者は proxy を作る時に持ち主のタグを読む。型は Engine のコンストラクタで登録し、`Docs/Architecture/TickStages.md` の Component の表に足した。
+  - `HighlightMaskPass`: タグの付いた DrawCommand だけを R8 のマスク（値はタグ）へ、TAA のジッタを外した投影で描く。SceneDepth は読むだけで深度を比べ、隠れた所も見せる設定では比べない。skinned は HeroSilhouettePass と同じ準備を使い、GBuffer・Lighting・`megageometry.frag` には触れていない。
+  - `HighlightOutlinePass`: マスクの境を Sobel で取り、トーンマップの後・ビネットの前（FXAA の前）に明度で足す。局所の平均の輝度で明るい背景は暗く、暗い背景は明るくし、距離で弱める。資源の名前 `HighlightMask` は `RenderGraphResourceNames.h` に置いた。
+  - 表示の方法が Off・強さ 0・タグの付いた物 0 件（深度が無いときを含む）では、どちらのパスも何も宣言しない。
+  - 設定の画面のアクセシビリティの節に、輪郭の 4 行（表示しない / 弱い / 強い・強さ・太さ・隠れた所も見せるか）を足した。今当てている値から出し、変えたら `CommitAccessibilitySettings` で反映して保存する。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本（`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag`）は単位の確かめで検査済み。試験（`HighlightTagTest`・`HighlightOutlineVulkanTest`）は試験を作らない・回さない決まりなので作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 設定の画面で輪郭を「弱い」「強い」にし、`HighlightComponent` を付けたメッシュ（通常と skinned）の周りに輪郭が出ること。明るい空を背にすると暗い縁、暗い地面を背にすると明るい縁になること。「隠れた所も見せる」を切ると手前の遮蔽物の後ろに出ないこと。既定の Off ではランチャーと各シーンの見た目が前と同じこと。
+- Notes:
+  - 判断: 輪郭の既定は Off（タスクの notes の決定どおり）。Subtle を既定にするかは G15-GR120-A11Y-CHECK の撮影で作者が決める。
+  - 判断: skinned の位置だけの頂点の処理は、影のビューの UBO に依る `ShadowMapPass` からは流用せず、HeroSilhouettePass と同じ準備の専用の頂点シェーダー（`highlight_mask_skinned.vert`）を足した。
+  - 判断: マスクのパスは SceneView で MotionBlurPass の直後に置いた。宣言したフレームは描く物が 0 件でもマスクを 0 で消す。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/HighlightTag.h`（タグの型）、`SceneProxyHash.h`・`SkinnedMeshTypes.h`・`DrawCommand.cpp`・`SkinnedDrawCommands.cpp`（タグを運ぶ数行）、`Engine.cpp`（型の登録 2 行）、`Assets/Shaders/highlight_mask_skinned.vert`、`Assets/Text/ja.strings.json`（7 キー）。
+  - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
+- U6 輪郭のシェーダー 4 本を配布用の一覧に載せ、幅 1 の輪郭を 1 画素にする: 着地(直し 0 回)
+- U7 マスクのパスで半透明のメッシュと風で動くメッシュも正しい位置に描く: 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 2（評価の差し戻し 4 点を直した）
+- Done:
+  - 配布用のシェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、輪郭のシェーダー 4 本（`highlight_mask.frag`・`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_outline.frag`）を足した。無いままだと、この一覧から作ったまとまりを `--shader-bundle-required` で使うとき、輪郭が Off でも後処理の初期化が失敗していた。
+  - `HighlightMaskPass` は宣言でも描画でも、不透明と半透明をつないだ全部の描画から、タグの付いたメッシュと skinned を選ぶ。半透明のメッシュだけにタグを付けても輪郭が出る。
+  - 風で動く材質（草・樹木）の通常のメッシュは、GBuffer と同じ `ApplyVertexAnimation` で動かした位置をマスクに描く。記述子は、タグ・材質の値・試験の揺れの許可が全部同じ描画どうしだけで共有する。
+  - 輪郭の太さは、設定の 1〜8 がそのまま画素数になる（前は 1 と 2 がどちらも 2 画素だった）。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本の検査 exit=0、マスクの定数の並びが C++ と 3 本のシェーダーで一致。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 輪郭を「強い」にし、`HighlightComponent` を付けた半透明のメッシュの周りにも輪郭が出ること。風のある場面で、草か樹木の動きを付けた材質のメッシュの輪郭が、揺れる形に付いて動くこと。太さを 1 にすると 2 より細くなること。
+- Notes:
+  - 判断: 半透明のメッシュには、材質に風の設定があってもマスクで風を掛けない。半透明の描画（`forward_transparent.vert`）が頂点を動かさないので、マスクだけ動かすと輪郭がずれるため。
+  - 判断: 太さ 1 は境の右隣・下隣の画素との差で取るので、輪郭は物の左と上では外側、右と下では内側の 1 画素に出る。
+  - paths の外で変えたファイル: `Assets/Shaders/shaders.manifest.json`（4 行）、`Assets/Shaders/highlight_mask_skinned.vert`（定数の並びだけ）。
+  - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
+  - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
+- U8 輪郭のマスクに専用の深度を持たせ、斜面でも消えず、対象までの距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 3（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 資源の名前 `HighlightDepth` を足し、`HighlightMaskPass` はマスクと一緒に専用の深度画像（D32_FLOAT）へ描く。深度テストと書き込みを有効にしたので、タグの付いた物どうしが重なると、描く順によらず最も手前のタグと深度が残る。
+  - `SceneDepth` は読むだけにした。「隠れた所も見せる」がオフのとき、`highlight_mask.frag` が自分の画素と、TAA のジッタの向きに隣り合う画素（最大 4 画素）の最も奥の深度を取り、自分の深度を許容の分だけ手前へ寄せて比べる（許容の式は反復 4 で絞った。今の式は反復 4 の項）。固定の深度バイアスは外した。
+  - `HighlightOutlinePass` は `SceneDepth` を読まず、輪郭の周囲 8 画素と中央のうち、タグのある最も手前の画素の `HighlightDepth` から距離を求めて弱める。半透明の物と隠れた物でも、対象までの距離で弱まる。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-044816/shader-check.txt`）。
+  - 斜面の計算は、許容の式を替えた反復 4 の項に書き直した。
+  - 距離の計算: 空を背にした半透明の物の倍率は、10 m で 1.0、85 m で 0.7、150 m で 0.4（近方面 0.1 m・遠方面 1000 m で深度へ直してから戻した値。逆 Z と標準 Z で同じ）。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-044816/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」にし、`HighlightComponent` を付けた物の斜めの面で輪郭がちらつかないこと。半透明の物と、「隠れた所も見せる」で見える物の輪郭が、遠いほど弱くなること。手前の遮蔽物の横で、輪郭の揺れ（2 画素以内）が気になるか。
+- Notes:
+  - G15-GR120-HIGHLIGHT-MEGA は、R8 のマスクと一緒に `HighlightDepth` にも深度を書く必要がある。書かないと、輪郭のパスがその物までの距離を求められず、重なりの前後も決まらない。`SceneDepth` との比較も `highlight_mask.frag` と同じやり方にそろえる。
+  - 判断: 輪郭のシェーダーで周囲の色を読む座標は、頂点から渡された UV をやめて画素の座標から求める形にした。全画面の三角形では同じ値になる。
+  - 既知の限界: `SceneDepth` がフレームごとに半画素以内でずれるので、手前の遮蔽物の縁では輪郭が 2 画素以内で揺れることがある。透け抜き（Masked）の材質では、抜けた所を含む面の形に輪郭が付く。どちらも完了の条件で認めた範囲。
+- U9 隠れた面を見分ける許容を絞り、深度範囲を変えても輪郭が距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 4（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 隠れた面を見分ける許容を絞った。`highlight_mask.frag` は、1 画素分の深度の傾きと、周り 3×3 画素の `SceneDepth` の最大と最小の差の、小さい方に、丸め誤差の分（保存された深度の 2 の -21 乗倍）を足した値を許容にする。前の固定の項（`1e-4`）は、正射影では約 10 cm に当たり、壁の 5 cm 後ろに隠れた面の輪郭が出ていた。
+  - ビューポートの深度範囲を変えても、輪郭が距離で弱まる。`HighlightOutlinePass` はマスクを描くときと同じビューポートの深度範囲をシェーダーへ渡し、`highlight_outline.frag` は深度を元に戻してから距離を求める。
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面の行の種類（`ERow`）は統合ブランチの並びに `OutlineMode`・`OutlineOccluded` を足して解いた。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-050957/shader-check.txt`）。`OutlineParams` の 11 欄の位置は C++ と一致した（`depthRange` は 112 バイト目、C++ の大きさは 128 バイト）。
+  - 正射影の遮蔽の計算（近 0.1 m・遠 1000 m・逆 Z）: 10 m の遮蔽物の深度は 0.9900990、10.05 m の面は 0.9900490。どちらも正対していて傾きは 0 なので、許容は丸め誤差の分の 0.00000047 だけになる。許容を足しても 0.9900495 で遮蔽物より奥なので、タグは残らない。
+  - 斜面の計算: 逆 Z、深度 0.25、1 画素に 0.001 の傾き、横のジッタ −0.4375 画素のとき、比べる 2 画素の `SceneDepth` は 0.2504375 と 0.2494375 で、最も奥は 0.2494375。3×3 画素の差は 0.002 なので許容は傾きの 0.001 に丸め誤差の分を足した 0.0010001 になり、自分の深度は 0.2510001 へ寄る。最も奥より手前なのでタグが残る。
+  - 平面と 2 つの面の折れ目を、ジッタの 8 標本・逆 Z と標準 Z で計算し、画面の内側でタグが欠けた例は 0 件だった（傾きを決めた 151,312 通りと、傾きを乱数で振った 2,560 万通り。後者の出力は `.harness/runs/20261226-050957/depth-calc.txt`）。
+  - 深度範囲 0.2〜0.8 での距離の計算（透視投影・近 0.1 m・遠 1000 m）: 10・85・150 m の保存される深度は、逆 Z で 0.2059406・0.2006460・0.2003400、標準 Z で 0.7940594・0.7993541・0.7996600。元に戻すとどちらも 10.0・85.0・150.0 m になり、倍率は 1.0・0.7・0.4。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-050957/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」、「隠れた所も見せる」をオフにし、壁のすぐ後ろに隠れた物の輪郭が出ないこと。`HighlightComponent` を付けた物の斜めの面と角で、輪郭が欠けたりちらついたりしないこと。壁の縁の近く（2 画素以内）と画面の端の揺れが気になるか。
+- Notes:
+  - 判断: 深度範囲は 0 ≤ 最小 < 最大 ≤ 1 を前提にし、最小と最大が同じときの備えは入れていない（完了の条件の範囲の外）。
+  - 既知の限界: 標準 Z では遠いほど深度の刻みが粗く、近い前後を見分けられない（100 m 先で約 5 cm、500 m 先で約 1.2 m）。既定の逆 Z では 500 m 先でも 1 mm 未満。
+  - 既知の限界: 「隠れた所も見せる」がオフのとき、マスクの 1 画素ごとに `SceneDepth` を読む回数が最大 4 回から 13 回に増えた。読むのはタグの付いた物が覆う画素だけ。描画の時間は測っていない。

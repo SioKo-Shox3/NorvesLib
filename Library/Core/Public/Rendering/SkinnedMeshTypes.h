@@ -6,6 +6,7 @@
 #include "Container/Containers.h"
 #include "Math/GeometryTypes.h"
 #include "Math/Matrix4x4.h"
+#include "Rendering/HighlightTag.h"
 #include "Rendering/MaterialTypes.h"
 #include "Rendering/MeshVertexExtra.h"
 #include "Rendering/RenderTypes.h"
@@ -266,6 +267,7 @@ namespace NorvesLib::Core::Rendering
         // 空なら部位の境界なし(描画全体の境界を使う)。
         Container::VariableArray<Math::AABB> PartBounds;
         bool bCastShadow = true;
+        HighlightTag Highlight = HighlightTag::None; // 輪郭で強調する分類。None は強調しない。
         bool bHasAnimatedBounds = false;
         bool bVisible = true;
         uint32_t MinLod = 0; // これより細かい LOD にしない。

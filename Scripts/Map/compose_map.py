@@ -3,11 +3,18 @@
 import argparse
 import hashlib
 import json
+from os.path import normcase
 from pathlib import Path
+import re
 import sys
 
 import cv2
 import numpy as np
+
+if __package__:
+    from . import map_pyramid
+else:
+    import map_pyramid
 
 
 # 色は 0..1 の sRGB、混合の強さは 0..1。方位は +Z から +X へ時計回り。
@@ -29,6 +36,7 @@ DEFAULT_OPTIONS = {
     "road_opacity": 0.7,
     "road_color": [0.70, 0.59, 0.41],
     "tiles_dir": None,
+    "tile_size": 512,
 }
 PNG_COMPRESSION = 9
 
@@ -63,6 +71,8 @@ def _options(options):
             result[key] = color.tolist()
         elif key == "tiles_dir":
             result[key] = None if result[key] is None else str(result[key])
+        elif key == "tile_size":
+            _integer(result[key], key, 4)
         elif key == "major_contour_every":
             _integer(result[key], key, 1)
         else:
@@ -189,8 +199,8 @@ def _sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _json_bytes(value):
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+def _json_bytes(value, *, sort_keys=True):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=sort_keys, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
 def _terrain_hash(terrain):
@@ -282,10 +292,67 @@ def _crossings(heights, interval):
     return result
 
 
-def compose(manifest_path, terrain, out_dir, options=None):
+def _write_png(path, pixels):
+    encoded_pixels = cv2.cvtColor(pixels, cv2.COLOR_RGBA2BGRA) if pixels.ndim == 3 else pixels
+    if not cv2.imwrite(str(path), encoded_pixels, [cv2.IMWRITE_PNG_COMPRESSION, PNG_COMPRESSION]):
+        raise OSError(f"地図の画像を書き出せませんでした: {path}")
+    return _sha256(path.read_bytes())
+
+
+def _check_tile_inputs(out_dir, paths):
+    """タイルや目録の出力先と重なる入力だけを、書き込み前に拒否する。"""
+    tile_root = (out_dir / "tiles").resolve()
+    manifest_path = (out_dir / "map_tiles.json").resolve()
+    for path in paths:
+        source = Path(path).resolve()
+        if source == manifest_path or (
+                source.parent.parent == tile_root
+                and re.fullmatch(r"z[0-9]+", normcase(source.parent.name))
+                and re.fullmatch(r"[0-9]+_[0-9]+\.png", normcase(source.name))):
+            raise ValueError(f"入力ファイルが地図のタイルまたは目録の出力先と重なっています: {path}")
+
+
+def _previous_tiles(out_dir, warnings):
+    try:
+        data = (out_dir / "map_tiles.json").read_text(encoding="utf-8-sig")
+        return map_pyramid.tile_files(json.loads(data))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError):
+        warnings.append("前回の map_tiles.json を読み取れないか形式が正しくないため、タイルの削除を省略しました。")
+        return []
+
+
+def _write_pyramid(out_dir, manifest, files, warnings):
+    root = out_dir.resolve()
+    for name in _previous_tiles(out_dir, warnings):
+        path = root / name
+        # リンク先にある別のファイルや、同名のフォルダは消さない。
+        if path.is_file() and path.resolve() == path:
+            path.unlink(missing_ok=True)
+    digest = hashlib.sha256()
+    tile_count = 0
+    for name, tile in files:
+        path = out_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        digest.update(_write_png(path, tile).encode("ascii"))
+        tile_count += 1
+    data = _json_bytes(manifest, sort_keys=False)
+    (out_dir / "map_tiles.json").write_bytes(data)
+    return _sha256(data), {
+        "tile_count": tile_count,
+        "tiles_sha256": digest.hexdigest(),
+        "hash_note": "各 PNG の SHA-256 を小文字の16進数で目録順に区切りなく連結し、ASCII で SHA-256 を計算します。",
+    }
+
+
+def compose(manifest_path, terrain, out_dir, options=None, region=None):
     """タイルと地形を合成し、出力ファイル名と SHA-256、設定、注意事項を返す。"""
-    settings = _options(options)
     manifest_path, out_dir = Path(manifest_path), Path(out_dir)
+    if region is not None:
+        map_pyramid.validate_region(region)
+        _check_tile_inputs(out_dir, [manifest_path])
+    settings = _options(options)
     manifest_data = manifest_path.read_bytes()
     manifest = json.loads(manifest_data.decode("utf-8-sig"))
     if manifest.get("format") != "norves.map_capture_manifest" or manifest.get("version") != 1:
@@ -295,6 +362,8 @@ def compose(manifest_path, terrain, out_dir, options=None):
     if (transform["image_width"], transform["image_height"]) != (manifest["grid"]["map_width_px"], manifest["grid"]["map_height_px"]):
         raise ValueError("地図の座標変換と結合先の画像寸法が一致しません。")
     tiles_dir = Path(settings["tiles_dir"]) if settings["tiles_dir"] is not None else manifest_path.parent
+    if region is not None:
+        _check_tile_inputs(out_dir, (tiles_dir / tile["file"] for tile in manifest["tiles"]))
     rgb, tile_hashes = _stitch(manifest, tiles_dir)
     heights_grid = _terrain_heights(terrain)
     coordinates = _map_coordinates(terrain, transform)
@@ -311,7 +380,6 @@ def compose(manifest_path, terrain, out_dir, options=None):
     water, road = np.zeros_like(heights), np.zeros_like(heights)
     if mask is None:
         warnings.append("MSK0 が無いため、水と道の重ね合わせを省略しました。")
-        print(warnings[-1])
     else:
         mask = np.asarray(mask)
         if mask.dtype != np.uint8 or mask.shape != heights_grid.shape + (4,):
@@ -338,18 +406,29 @@ def compose(manifest_path, terrain, out_dir, options=None):
     if max(width, height) > 2048:
         scale = 2048 / max(width, height)
         preview = cv2.resize(rgba, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA)
+    if region is not None:
+        tile_manifest, files = map_pyramid.build_tile_manifest(
+            rgba, region, preview.shape[1], preview.shape[0], settings["tile_size"])
+        root = out_dir.resolve()
+        for name in map_pyramid.tile_files(tile_manifest):
+            if (root / name).resolve() != root / name:
+                raise ValueError(f"リンクを経由するタイルの出力先には書き込めません: {name}")
+    elif (out_dir / "map_tiles.json").exists():
+        warnings.append("地域名を省略したため、前回の map_tiles.json が残っています。新しい地図と合わない可能性があります。")
     out_dir.mkdir(parents=True, exist_ok=True)
     outputs = {}
     images = {"map_full.png": rgba, "map_2048.png": preview, "height_r8.png": _r8(height_normalized),
               "water_r8.png": _r8(water), "road_r8.png": _r8(road)}
     for name, pixels in images.items():
-        encoded_pixels = cv2.cvtColor(pixels, cv2.COLOR_RGBA2BGRA) if pixels.ndim == 3 else pixels
-        if not cv2.imwrite(str(out_dir / name), encoded_pixels, [cv2.IMWRITE_PNG_COMPRESSION, PNG_COMPRESSION]):
-            raise OSError(f"地図の画像を書き出せませんでした: {name}")
-        outputs[name] = _sha256((out_dir / name).read_bytes())
+        outputs[name] = _write_png(out_dir / name, pixels)
     transform_data = _json_bytes(transform)
     (out_dir / "map_transform.json").write_bytes(transform_data)
     outputs["map_transform.json"] = _sha256(transform_data)
+    result = {"files": outputs, "settings": settings, "warnings": warnings}
+    if region is not None:
+        outputs["map_tiles.json"], result["map_tiles"] = _write_pyramid(out_dir, tile_manifest, files, warnings)
+    for warning in warnings:
+        print(warning)
     report = {
         "format": "norves.map_compose_report", "version": 1,
         "inputs": {"manifest_sha256": _sha256(manifest_data), "terrain_sha256": _terrain_hash(terrain), "tiles_sha256": tile_hashes},
@@ -358,10 +437,12 @@ def compose(manifest_path, terrain, out_dir, options=None):
         "height_range_m": {"min": float(heights.min()), "max": float(heights.max())},
         "hash_note": "自己参照を避けるため、この報告自身のハッシュは返り値だけに含みます。",
     }
+    if region is not None:
+        report["map_tiles"] = result["map_tiles"]
     report_data = _json_bytes(report)
     (out_dir / "compose_report.json").write_bytes(report_data)
     outputs["compose_report.json"] = _sha256(report_data)
-    return {"files": outputs, "settings": settings, "warnings": warnings}
+    return result
 
 
 def _load_terrain(path):
@@ -378,17 +459,22 @@ def main():
     parser.add_argument("--manifest", required=True, help="撮影マニフェストの JSON")
     parser.add_argument("--terrain", required=True, help="地形の nvpkg または nvtrn")
     parser.add_argument("--out", required=True, help="出力ディレクトリ")
+    parser.add_argument("--region", help="地図の論理パスに使う地域名。省略するとタイルと目録は更新しません。")
     parser.add_argument("--tiles-dir", help="撮影タイルの基準ディレクトリ")
     parser.add_argument("--options", help="合成設定を記述した JSON ファイル")
     args = parser.parse_args()
     try:
+        if args.region is not None:
+            map_pyramid.validate_region(args.region)
+            _check_tile_inputs(Path(args.out), [p for p in (args.terrain, args.options) if p is not None])
         options = json.loads(Path(args.options).read_text(encoding="utf-8-sig")) if args.options else {}
         if args.tiles_dir is not None:
             options["tiles_dir"] = args.tiles_dir
-        result = compose(args.manifest, _load_terrain(args.terrain), args.out, options)
+        result = compose(args.manifest, _load_terrain(args.terrain), args.out, options, args.region)
     except (OSError, ValueError, KeyError, TypeError, ImportError, cv2.error) as error:
         parser.exit(1, f"地図の合成に失敗しました: {error}\n")
-    print(f"地図の合成が完了しました。出力ファイル数: {len(result['files'])}")
+    file_count = len(result["files"]) + result.get("map_tiles", {}).get("tile_count", 0)
+    print(f"地図の合成が完了しました。出力ファイル数: {file_count}")
 
 
 if __name__ == "__main__":

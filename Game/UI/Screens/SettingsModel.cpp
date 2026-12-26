@@ -17,6 +17,7 @@ namespace Game::UI
     using namespace NorvesLib::Core::literals;
     using namespace NorvesLib::Core::UI;
     using NorvesLib::Core::Rendering::AccessibilityColorVisionMode;
+    using NorvesLib::Core::Rendering::AccessibilityOutlineMode;
     using NorvesLib::Core::Save::SettingsStore;
     using NorvesLib::Core::Save::UserSettings;
 
@@ -53,6 +54,10 @@ namespace Game::UI
                 return &settings.ShakeScale;
             case ESettingsAccessibility::SpeedEffects:
                 return &settings.SpeedEffectsScale;
+            case ESettingsAccessibility::OutlineStrength:
+                return &settings.Render.Outline.Strength;
+            case ESettingsAccessibility::OutlineWidth:
+                return &settings.Render.Outline.WidthPx;
             }
             return nullptr;
         }
@@ -197,6 +202,57 @@ namespace Game::UI
         }
     }
 
+    AccessibilityOutlineMode SettingsModel::GetOutlineMode() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.Mode;
+    }
+
+    void SettingsModel::CycleOutlineMode(int direction)
+    {
+        if (!m_Store || direction == 0)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        auto& mode = edited.Render.Outline.Mode;
+        using Mode = AccessibilityOutlineMode;
+        switch (mode)
+        {
+        case Mode::Off:
+            mode = direction > 0 ? Mode::Subtle : Mode::Strong;
+            break;
+        case Mode::Subtle:
+            mode = direction > 0 ? Mode::Strong : Mode::Off;
+            break;
+        case Mode::Strong:
+            mode = direction > 0 ? Mode::Off : Mode::Subtle;
+            break;
+        }
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    bool SettingsModel::GetOutlineOccludedVisible() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.bOccludedVisible;
+    }
+
+    void SettingsModel::SetOutlineOccludedVisible(bool bVisible)
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        edited.Render.Outline.bOccludedVisible = bVisible;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
     float SettingsModel::GetUiScale() const
     {
         return m_Ui ? m_Ui->GetScaleModel().GetUserScale() : 1.0f;
@@ -263,20 +319,6 @@ namespace Game::UI
                 m_bDirty = true;
             }
         }
-        return true;
-    }
-
-    bool SettingsModel::SaveIfDirty()
-    {
-        if (!m_bDirty)
-        {
-            return true;
-        }
-        if (!m_Store || !m_Store->Save().bSuccess)
-        {
-            return false;
-        }
-        m_bDirty = false;
         return true;
     }
 } // namespace Game::UI

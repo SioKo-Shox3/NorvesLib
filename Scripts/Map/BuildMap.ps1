@@ -174,6 +174,79 @@ function Get-CaptureFiles {
     return $files
 }
 
+function Get-TileIndex {
+    param($Object, [string]$Name)
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or ($property.Value -isnot [int] -and $property.Value -isnot [long]) -or
+        $property.Value -lt 0) {
+        throw "地図の目録の $Name は 0 以上の整数にしてください。"
+    }
+    return [string]$property.Value
+}
+
+function Get-MapTiles {
+    param([string]$ManifestPath)
+    $manifest = Read-Json $ManifestPath
+    if ($null -eq $manifest -or $null -eq $manifest.PSObject.Properties['version'] -or
+        $manifest.version -ne 1 -or $null -eq $manifest.PSObject.Properties['levels'] -or
+        $manifest.levels -isnot [System.Array]) {
+        throw "地図の目録の形式または段の一覧が不正です: $ManifestPath"
+    }
+    foreach ($level in $manifest.levels) {
+        if ($null -eq $level -or $null -eq $level.PSObject.Properties['tiles'] -or
+            $level.tiles -isnot [System.Array]) {
+            throw "地図の目録のタイル一覧が不正です: $ManifestPath"
+        }
+        $z = Get-TileIndex $level 'level'
+        foreach ($tile in $level.tiles) {
+            if ($null -eq $tile) { throw "地図の目録に空のタイルがあります: $ManifestPath" }
+            $x = Get-TileIndex $tile 'x'
+            $y = Get-TileIndex $tile 'y'
+            [pscustomobject]@{
+                z = $z; x = $x; y = $y
+                logical_path = Get-RequiredString $tile 'logical_path' '地図の目録のタイル'
+                file = "tiles/z$z/${x}_$y.png"
+            }
+        }
+    }
+}
+
+function Get-ComposeFiles {
+    param([string]$ComposeDir)
+    foreach ($name in @('map_full.png', 'map_2048.png', 'height_r8.png', 'water_r8.png',
+            'road_r8.png', 'map_transform.json', 'compose_report.json', 'map_tiles.json')) {
+        Join-Path $ComposeDir $name
+    }
+    foreach ($tile in @(Get-MapTiles (Join-Path $ComposeDir 'map_tiles.json'))) {
+        Join-Path $ComposeDir $tile.file
+    }
+}
+
+function Expand-TileTextures {
+    param($Template, [string]$ManifestPath)
+    $usage = Get-RequiredString $Template 'cook_usage' 'tile_textures'
+    if ($usage -cne 'albedo') {
+        throw 'tile_textures の cook_usage には albedo を指定してください。'
+    }
+    $patterns = [ordered]@{}
+    foreach ($field in @('source_path', 'logical_path', 'package_name', 'entry_name')) {
+        $patterns[$field] = Get-RequiredString $Template $field 'tile_textures'
+    }
+    if ($null -ne $Template.PSObject.Properties['variant']) {
+        $patterns['variant'] = Get-RequiredString $Template 'variant' 'tile_textures'
+    }
+    foreach ($tile in @(Get-MapTiles $ManifestPath)) {
+        $entry = [ordered]@{ cook_usage = $usage }
+        foreach ($field in $patterns.Keys) {
+            $entry[$field] = $patterns[$field].Replace('{z}', $tile.z).Replace('{x}', $tile.x).Replace('{y}', $tile.y)
+        }
+        if ($entry.logical_path -cne $tile.logical_path) {
+            throw "タイルの論理パスが目録と一致しません。一覧は $($entry.logical_path)、目録は $($tile.logical_path) です。"
+        }
+        [pscustomobject]$entry
+    }
+}
+
 function Invoke-External {
     param([string]$Executable, [string[]]$Arguments, [string]$Description)
     & $Executable @Arguments | Out-Host
@@ -265,10 +338,11 @@ try {
 
         $captureFiles = @(Get-CaptureFiles $captureManifest $tilesDir)
         $composeInputs = New-Object System.Collections.ArrayList
-        [void]$composeInputs.Add([ordered]@{ options = $optionsJson })
+        [void]$composeInputs.Add([ordered]@{ region = $region; options = $optionsJson })
         foreach ($file in $captureFiles) { Add-FileInput $composeInputs 'capture' $file }
         Add-FileInput $composeInputs 'terrain' $terrainPath
         Add-FileInput $composeInputs 'compose_script' $composeScript
+        Add-FileInput $composeInputs 'map_pyramid' (Join-Path $PSScriptRoot 'map_pyramid.py')
         Add-FileInput $composeInputs 'terrain_reader' $readerScript
         $terrainExtension = [System.IO.Path]::GetExtension($terrainPath).ToLowerInvariant()
         if ($terrainExtension -eq '.json') {
@@ -285,9 +359,12 @@ try {
         }
         $composeStamp = Get-InputStamp $composeInputs
         $composeStampPath = Join-Path $composeDir '.map-build-compose.json'
-        $composeOutputs = @('map_full.png', 'map_2048.png', 'height_r8.png', 'water_r8.png',
-            'road_r8.png', 'map_transform.json', 'compose_report.json') | ForEach-Object { Join-Path $composeDir $_ }
-        if (Test-Stamp $composeStampPath $composeStamp $composeOutputs) {
+        $composeOutputs = @()
+        if (-not $Force) {
+            # 前回の目録を読めないときは合成し直す。
+            try { $composeOutputs = @(Get-ComposeFiles $composeDir) } catch { $composeOutputs = @() }
+        }
+        if ($composeOutputs.Count -gt 0 -and (Test-Stamp $composeStampPath $composeStamp $composeOutputs)) {
             Write-Host '合成: 入力が同じなので飛ばします。'
         }
         else {
@@ -311,12 +388,13 @@ try {
                 # PowerShell が外部コマンドの出力を読む文字コードと Python の出力を合わせる。
                 $env:PYTHONIOENCODING = "$([System.Console]::OutputEncoding.WebName):backslashreplace"
                 Invoke-External $pythonExe @($composeScript, '--manifest', $captureManifest, '--terrain', $terrainInput,
-                    '--out', $composeDir, '--tiles-dir', $tilesDir, '--options', $optionsPath) '地図の合成'
+                    '--out', $composeDir, '--region', $region, '--tiles-dir', $tilesDir, '--options', $optionsPath) '地図の合成'
             }
             finally {
                 [System.Environment]::SetEnvironmentVariable('PYTHONIOENCODING', $previousPythonEncoding, 'Process')
                 Remove-Item -LiteralPath $optionsPath -Force -ErrorAction SilentlyContinue
             }
+            $composeOutputs = @(Get-ComposeFiles $composeDir)
             Save-Stamp $composeStampPath $composeStamp $composeOutputs
         }
 
@@ -330,10 +408,25 @@ try {
         $cookInputs = New-Object System.Collections.ArrayList
         Add-FileInput $cookInputs 'asset_set' $assetSetPath
         Add-FileInput $cookInputs 'asset_cooker' $assetCook
+        $textureEntries = @($assetSet.textures)
+        $tileProperty = $assetSet.PSObject.Properties['tile_textures']
+        if ($null -ne $tileProperty) {
+            $template = $tileProperty.Value
+            if ($null -eq $template -or $template -isnot [pscustomobject]) {
+                throw '一覧の tile_textures にはオブジェクトを指定してください。'
+            }
+            $tileManifest = Resolve-RepoPath (Get-RequiredString $template 'manifest_source_path' 'tile_textures')
+            if ($tileManifest -ne (Join-Path $composeDir 'map_tiles.json')) {
+                throw 'tile_textures の manifest_source_path には compose_dir の map_tiles.json を指定してください。'
+            }
+            Add-FileInput $cookInputs 'tile_manifest' $tileManifest
+            $textureEntries += @(Expand-TileTextures $template $tileManifest)
+        }
         $seenPackages = @{}
         $seenKeys = @{}
         foreach ($kind in @('texture', 'raw')) {
-            $entries = if ($kind -eq 'texture') { $assetSet.textures } else { $assetSet.raws }
+            $entries = $assetSet.raws
+            if ($kind -eq 'texture') { $entries = $textureEntries }
             foreach ($entry in $entries) {
                 $logical = ConvertTo-LogicalPath (Get-RequiredString $entry 'logical_path' '一覧の項目') 'logical_path'
                 $entryName = ConvertTo-LogicalPath (Get-RequiredString $entry 'entry_name' '一覧の項目') 'entry_name'

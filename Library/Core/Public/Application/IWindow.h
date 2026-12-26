@@ -1,6 +1,8 @@
 ﻿#pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Engine/DisplaySettings.h"
@@ -135,6 +137,34 @@ public:
         return 1.0f;
     }
 
+    /// GameThread から、表示方式とモニター（nullptr か空文字列なら主モニター）を指定したときの解像度の候補を、幅・高さの昇順で返す。
+    /// ウィンドウ表示の候補には、既定の寸法を外枠込みで作業領域に収めた値が常に入る。
+    /// current には指定の寸法を渡す。戻ると、ウィンドウ表示では外枠を含めて作業領域に収めた補正後の寸法、ボーダレスではモニターの大きさになる。
+    /// 既定ではモニターの情報が無いので current を変えず、ウィンドウ表示では ResolutionPresets に current を加えた一覧、ボーダレスでは current だけを返す。
+    virtual Core::Container::VariableArray<Core::Engine::ClientSize> GetResolutionCandidates(
+        Core::Engine::WindowMode mode, const char* monitorDeviceName, Core::Engine::ClientSize& current) const
+    {
+        (void)monitorDeviceName;
+        if (mode == Core::Engine::WindowMode::Borderless)
+        {
+            return {current};
+        }
+
+        using Core::Engine::ClientSize;
+        using Core::Engine::ResolutionPresets;
+        Core::Container::VariableArray<ClientSize> candidates(std::begin(ResolutionPresets), std::end(ResolutionPresets));
+        const auto position = std::lower_bound(candidates.begin(), candidates.end(), current,
+            [](ClientSize a, ClientSize b)
+            {
+                return a.Width == b.Width ? a.Height < b.Height : a.Width < b.Width;
+            });
+        if (position == candidates.end() || *position != current)
+        {
+            candidates.insert(position, current);
+        }
+        return candidates;
+    }
+
     /**
      * @brief ウィンドウがアクティブかどうかを確認
      * @return アクティブかどうか
@@ -168,6 +198,10 @@ public:
 
     /// 前回の取り出しから届いた閉じる要求の回数を返し、回数を 0 に戻す。
     virtual uint32_t ConsumeCloseRequests() noexcept { return 0; }
+
+    /// 前回の取り出しから、窓の移動・大きさの変更のモーダルのループと、メニューのモーダルのループが終わった回数を返し、回数を 0 に戻す。
+    /// ループの間はフレームが止まるので、GameThread はメッセージの処理から戻った後に呼び、止まっていた時間を経過時間に入れない。
+    virtual uint32_t ConsumeModalLoopExits() noexcept { return 0; }
 
     /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
     /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。
