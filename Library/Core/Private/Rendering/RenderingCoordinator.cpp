@@ -8097,19 +8097,8 @@ namespace NorvesLib::Core::Rendering
         // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
         NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
 #endif
-#if NORVES_ENABLE_STARTUP_PROFILE
-        auto* startupProfile = !m_bWarmupFrameInProgress && Engine::GEngine
-            ? &Engine::GEngine->GetStartupProfile() : nullptr;
-        const int64_t submitTicks = startupProfile ? Debug::StartupProfile::NowTicks() : 0;
-#endif
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
-#if NORVES_ENABLE_STARTUP_PROFILE
-        if (startupProfile)
-        {
-            startupProfile->NoteFrameResult(submitTicks, endFrameResult.SubmissionSerial != 0, endFrameResult.bPresented);
-        }
-#endif
 #if NORVES_ENABLE_STATS
         if (endFrameResult.SubmissionSerial != 0u)
         {

@@ -20056,3 +20056,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 最初の表示が受け付けられた後に始まった処理は記録しない（シーンの切り替えなどを混ぜないため）。空の IBL は晴れの分を `sky_lut` に含め、`ibl_derive`・`ibl_upload` は静的な HDR・曇り・一様な環境の分だけにした。先読みのジョブの分はどこにも入れない。
   - 知っておくこと: コードを追った限り、ランチャーからのふつうの起動では最初の表示より前に非同期の資産待ちが無いので、`asset_flush` は出ない（集計では 0 ms）。`-Cache Off` でも実行ファイルの隣の `ShaderCache` は消さないので、2 回目からの起動では `shader_compile` が小さく出る。JSON の `cache` の欄に、キャッシュに当たった数を残す。
   - 予算の数値は空のまま。実測の後に G19-GR117-STARTUP-CHECK が埋める。
+- U4 最初のフレームの時刻を提出・表示の直後に取り、シェーダーの集計のログを終了までに必ず出す: 着地(直し 0 回)

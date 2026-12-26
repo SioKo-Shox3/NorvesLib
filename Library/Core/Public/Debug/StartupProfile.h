@@ -45,11 +45,14 @@ namespace NorvesLib::Debug
         StartupProfile();
         void SetOutputPath(const Core::Container::String& path);
         void SetPipelineCacheEnabled(bool bEnabled);
-        static int64_t NowTicks();
-        void NoteFrameResult(int64_t submitTicks, bool bSubmitted, bool bPresented);
+        static void NoteFrameSubmitted();
+        static void NoteFramePresented();
         void NoteShaderCacheHit(bool bBundle);
 
-        /** @brief 記録する全スレッドの停止後に GameThread から一度だけ呼ぶ。 */
+        /**
+         * @brief 記録する全スレッドの停止後に GameThread から一度だけ呼ぶ。
+         * 未出力のシェーダー集計をログに出し、保存先が指定されていれば JSON を書く。
+         */
         bool WriteReport();
 
     private:
@@ -89,6 +92,9 @@ namespace NorvesLib::Debug
             uint64_t Count = 0;
         };
 
+        static int64_t NowTicks();
+        void RecordFrameStage(uint32_t index, const char* name, int64_t endTicks);
+        void LogShaderCompilesOnce();
         int32_t BeginStage(const char* name, int32_t parentIndex);
         void AddShaderCompile(const ShaderFile& file, int64_t startTicks, int64_t durationTicks, bool bSuccess);
         double Milliseconds(int64_t ticks) const;
@@ -104,6 +110,7 @@ namespace NorvesLib::Debug
         Core::Container::FixedArray<Stage, StageCapacity + FrameStageCount> m_Stages;
 
         Thread::Mutex m_ShaderMutex;
+        bool m_bShaderCompilesLogged = false;
         uint64_t m_BundleHits = 0;
         uint64_t m_DiskHits = 0;
         uint32_t m_ActiveCompiles = 0;
@@ -121,11 +128,10 @@ namespace NorvesLib::Debug
         void SetPipelineCacheEnabled(bool)
         {
         }
-        static int64_t NowTicks()
+        static void NoteFrameSubmitted()
         {
-            return 0;
         }
-        void NoteFrameResult(int64_t, bool, bool)
+        static void NoteFramePresented()
         {
         }
         void NoteShaderCacheHit(bool)
@@ -138,7 +144,7 @@ namespace NorvesLib::Debug
 #endif
     };
 
-    /** @brief 名前には静的な寿命を持つ文字列を渡す。成功した場合だけ SetSuccess を呼ぶ。 */
+    /** @brief 名前には静的な寿命を持つ文字列を渡す。SetSuccess で計測を終え、省略時はスコープの終わりに失敗を記録する。 */
     class ScopedStartupStage
     {
     public:
@@ -150,16 +156,12 @@ namespace NorvesLib::Debug
 #if NORVES_ENABLE_STARTUP_PROFILE
         explicit ScopedStartupStage(const char* name);
         ~ScopedStartupStage();
-        void SetSuccess(bool bSuccess = true)
-        {
-            m_bSuccess = bSuccess;
-        }
+        void SetSuccess(bool bSuccess = true);
 
     private:
         StartupProfile* m_Profile = nullptr;
         ScopedStartupStage* m_Previous = nullptr;
         int32_t m_Index = -1;
-        bool m_bSuccess = false;
 #else
         explicit ScopedStartupStage(const char*)
         {

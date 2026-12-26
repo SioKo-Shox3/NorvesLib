@@ -5,6 +5,7 @@
 #include "VulkanCommandList.h"
 #include "RHI/PresentModeSelection.h"
 #include "RHI/SubmissionSerialAllocator.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
 #if NORVES_ENABLE_LOGGING
@@ -581,6 +582,10 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         result.bPresented = presentResult == vk::Result::eSuccess || presentResult == vk::Result::eSuboptimalKHR;
+        if (result.bPresented)
+        {
+            Debug::StartupProfile::NoteFramePresented();
+        }
 
         if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
         {
@@ -739,6 +744,10 @@ namespace NorvesLib::RHI::Vulkan
         // 以後に手放す RHI の資源は、次の提出の完了まで生かす
         m_device->NotifyDeferredDestroySubmitted(submittedSerial);
         result.SubmissionSerial = submittedSerial;
+        if (bUseImageSemaphores)
+        {
+            Debug::StartupProfile::NoteFrameSubmitted();
+        }
         // この slot のフェンスを次に待ったとき、束の全リストへ完了を通知する
         VariableArray<TWeakPtr<ICommandList>> &slotCommandLists = m_frameSlotCommandLists[m_currentFrame];
         for (uint32_t index = 0; index < commandListCount; ++index)

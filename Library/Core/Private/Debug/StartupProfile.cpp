@@ -144,6 +144,18 @@ namespace NorvesLib::Debug
         }
     }
 
+    void ScopedStartupStage::SetSuccess(bool bSuccess)
+    {
+        if (m_Index < 0)
+        {
+            return;
+        }
+        auto& stage = m_Profile->m_Stages[m_Index];
+        stage.DurationTicks = StartupProfile::NowTicks() - stage.StartTicks;
+        stage.bSuccess = bSuccess;
+        stage.bFinished = true;
+    }
+
     ScopedStartupStage::~ScopedStartupStage()
     {
         if (m_Index < 0)
@@ -151,75 +163,87 @@ namespace NorvesLib::Debug
             return;
         }
         s_CurrentStage = m_Previous;
-        auto& stage = m_Profile->m_Stages[m_Index];
-        stage.DurationTicks = StartupProfile::NowTicks() - stage.StartTicks;
-        stage.bSuccess = m_bSuccess;
-        stage.bFinished = true;
+        const auto& stage = m_Profile->m_Stages[m_Index];
+        if (!stage.bFinished)
+        {
+            SetSuccess(false);
+        }
         LogStage(stage.Name, m_Profile->Milliseconds(stage.DurationTicks), stage.bSuccess);
     }
 
-    void StartupProfile::NoteFrameResult(int64_t submitTicks, bool bSubmitted, bool bPresented)
+    void StartupProfile::RecordFrameStage(uint32_t index, const char* name, int64_t endTicks)
     {
-        auto state = m_State.Load();
-        if (state.bPresented || (!bPresented && (!bSubmitted || state.bSubmitted)))
+        auto& stage = m_Stages[index];
+        stage.Name = name;
+        stage.ThreadId = CurrentThreadId();
+        stage.StartTicks = m_OriginTicks;
+        stage.DurationTicks = endTicks - m_OriginTicks;
+        stage.bSuccess = true;
+        stage.bFinished = true;
+        LogStage(name, Milliseconds(stage.DurationTicks), true);
+    }
+
+    void StartupProfile::NoteFrameSubmitted()
+    {
+        if (!Core::Engine::GEngine)
+        {
+            return;
+        }
+        auto& profile = Core::Engine::GEngine->GetStartupProfile();
+        auto state = profile.m_State.Load();
+        if (state.bSubmitted)
         {
             return;
         }
 
-        const int64_t presentTicks = bPresented ? NowTicks() : 0;
-        bool bLogCompiles = false;
+        const int64_t endTicks = NowTicks();
+        do
+        {
+            auto next = state;
+            next.bSubmitted = true;
+            ++next.Count;
+            if (profile.m_State.CompareExchangeWeak(state, next))
+            {
+                profile.RecordFrameStage(state.Count, StartupStageNames::FirstFrameSubmitted, endTicks);
+                return;
+            }
+        } while (!state.bSubmitted);
+    }
+
+    void StartupProfile::NoteFramePresented()
+    {
+        if (!Core::Engine::GEngine)
+        {
+            return;
+        }
+        auto& profile = Core::Engine::GEngine->GetStartupProfile();
+        auto state = profile.m_State.Load();
+        if (state.bPresented)
+        {
+            return;
+        }
+
+        const int64_t endTicks = NowTicks();
         {
             // コンパイルとキャッシュ命中の受付も、表示の枠を予約した時点で締め切る。
-            Thread::ScopedLock lock(m_ShaderMutex);
+            Thread::ScopedLock lock(profile.m_ShaderMutex);
             for (;;)
             {
+                auto next = state;
+                next.bPresented = true;
+                ++next.Count;
+                if (profile.m_State.CompareExchangeWeak(state, next))
+                {
+                    break;
+                }
                 if (state.bPresented)
                 {
                     return;
                 }
-                auto next = state;
-                if (bSubmitted && !state.bSubmitted)
-                {
-                    next.bSubmitted = true;
-                    ++next.Count;
-                }
-                if (bPresented)
-                {
-                    next.bPresented = true;
-                    ++next.Count;
-                }
-                if (m_State.CompareExchangeWeak(state, next))
-                {
-                    break;
-                }
             }
-            bLogCompiles = bPresented && m_ActiveCompiles == 0;
         }
-
-        uint32_t index = state.Count;
-        const auto recordFrame = [&](const char* name, int64_t endTicks)
-        {
-            auto& stage = m_Stages[index++];
-            stage.Name = name;
-            stage.ThreadId = CurrentThreadId();
-            stage.StartTicks = m_OriginTicks;
-            stage.DurationTicks = endTicks - m_OriginTicks;
-            stage.bSuccess = true;
-            stage.bFinished = true;
-            LogStage(name, Milliseconds(stage.DurationTicks), true);
-        };
-        if (bSubmitted && !state.bSubmitted)
-        {
-            recordFrame(StartupStageNames::FirstFrameSubmitted, submitTicks);
-        }
-        if (bPresented)
-        {
-            recordFrame(StartupStageNames::FirstFramePresented, presentTicks);
-        }
-        if (bLogCompiles)
-        {
-            LogStage(StartupStageNames::ShaderCompile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
-        }
+        profile.RecordFrameStage(state.Count, StartupStageNames::FirstFramePresented, endTicks);
+        profile.LogShaderCompilesOnce();
     }
 
     void StartupProfile::NoteShaderCacheHit(bool bBundle)
@@ -339,11 +363,25 @@ namespace NorvesLib::Debug
                 return;
             }
         }
+        LogShaderCompilesOnce();
+    }
+
+    void StartupProfile::LogShaderCompilesOnce()
+    {
+        {
+            Thread::ScopedLock lock(m_ShaderMutex);
+            if (m_bShaderCompilesLogged || m_ActiveCompiles != 0)
+            {
+                return;
+            }
+            m_bShaderCompilesLogged = true;
+        }
         LogStage(StartupStageNames::ShaderCompile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
     }
 
     bool StartupProfile::WriteReport()
     {
+        LogShaderCompilesOnce();
         if (m_OutputPath.empty())
         {
             return false;
