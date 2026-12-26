@@ -11536,7 +11536,7 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR70-MAP-CHECK
 
 ## G15-GR120-HIGHLIGHT-P2: 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
-- status: todo
+- status: done
 - done-when: 次を満たす。
   (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、描画のコードが読み込んでいるのに一覧に無い次の 11 本を足す。`entry` はすべて `main` で、今のファイル名の順の並びに入れる。
   - `stage` が `vertex`: `gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`shadow_ext.vert`・`skinned_shadow_ext.vert`・`megageometry_ext.vert`
