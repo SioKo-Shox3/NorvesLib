@@ -515,16 +515,6 @@ void main()
     }
 
     // ========================================
-    // 色覚の補正（表示用の線形 Rec.709 に適用）
-    // ========================================
-    if (params.colorVisionEnabled != 0.0)
-    {
-        result = max(vec3(dot(params.colorVisionRow0.xyz, result),
-                          dot(params.colorVisionRow1.xyz, result),
-                          dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
-    }
-
-    // ========================================
     // Vignette（最終段で適用）
     // ========================================
     float vignette = ComputeVignette(fragUV, params.vignetteIntensity, params.vignetteRadius, params.vignetteSoftness);
@@ -542,6 +532,16 @@ void main()
     if (params.ditherStrength > 0.0)
     {
         result = ApplyDither(result, uvec2(gl_FragCoord.xy), params.ditherSeed, params.ditherStrength);
+    }
+
+    // ========================================
+    // 色覚の補正（出力の直前に表示用の線形 Rec.709 に適用）
+    // ========================================
+    if (params.colorVisionEnabled != 0.0)
+    {
+        result = max(vec3(dot(params.colorVisionRow0.xyz, result),
+                          dot(params.colorVisionRow1.xyz, result),
+                          dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
     }
 
     outColor = vec4(result, 1.0);
