@@ -22,6 +22,8 @@ namespace NorvesLib::Core::Diagnostics
     {
         PreviousSessionState State = PreviousSessionState::None;
         uint32_t ProcessId = 0;
+        /** 1601 年 1 月 1 日 0 時（UTC）から起動までの時間（100 ns 単位）。start が無ければ 0 */
+        uint64_t StartTime = 0;
         char BuildId[64] = {};
         /** Reported のときの前回の報告フォルダ（UTF-8）。無ければ空 */
         char ReportDirectory[3 * 1024] = {};
@@ -37,20 +39,30 @@ namespace NorvesLib::Core::Diagnostics
         bool bLogTooLarge = false;
     };
 
+    /** @brief 起動時の記録と前回のログの退避結果 */
+    struct CrashSessionStartResult
+    {
+        bool bRecorded = false;        ///< 今回の .session を書けたか
+        bool bPreviousLogSaved = true; ///< 前回のログを写せたか。写す必要がなければ true
+        bool bUseAlternateLog = false; ///< 呼び出し側が今回のログを別名で開くべきか
+    };
+
     /**
-     * @brief 平常時に一度だけ呼び、前回の .session を読んでから今回の状態を running として記録する。ヒープを使う。
-     * 一時フォルダに切り替わった場合は、そこに .session がないときだけ元の Reports の .session を読む。
-     * 前回が running なら時刻付きの unknown-exit フォルダを作り、前回の .session を session.txt に写す。
-     * 前回の log に記録されたログを同じ名前で写す。log の項目が無い場合だけ今回のパスを使う。
-     * 退避か記録に失敗したら、別の一時フォルダで未完の処理を一度だけやり直す。
-     * 前回の running を退避し、別の場所に今回の .session を書けたら、読み取った .session の削除を試みる。
-     * 削除に失敗しても今回の記録は成功とする。
-     * @param reportsDirectory 今回の保存先。取得できなければ nullptr を渡し、前回の情報だけを調べる。
-     * @param currentLogPathUtf8 今回のログの絶対パス（UTF-8）。空文字、改行を含むパス、LogPath に収まらないパスなら空の log= を書く。
-     * nullptr なら前回のログも写さず、空の log= を書く。
-     * @return 必要な退避を済ませ、今回の .session を書けたら true。2 回目以降は何もせず false
+     * @brief 平常時に一度だけ呼び、前回の状態を調べて今回の .session に running を書く。ヒープを使う。
+     * 指定先と一時フォルダの .session のうち、start が大きい方を前回とする。旧形式の start は 0 とみなす。
+     * 同じ値なら running を優先し、両方が running なら指定先を使う。
+     * 前回が running なら、今回の保存先の unknown-exit フォルダに session.txt と前回のログを写す。
+     * log の項目が無ければ今回のパスを使い、値が空ならログは写さない。
+     * 退避先への書き込みや今回の記録に失敗したら、一時フォルダで未完の処理を一度だけやり直す。
+     * 前回と今回のログが同じ既存ファイルで、ログの退避か今回の記録ができなければ、今回のログに別名を使う。
+     * @param reportsDirectory 今回の保存先。nullptr なら前回の情報と別名の要否だけを調べる。
+     * @param currentLogPathUtf8 今回のログの絶対パス（UTF-8）。nullptr ならログを写さず、別名も使わず、空の log= を書く。
+     * @param alternateLogPathUtf8 別名で開くときに running の log= に書く絶対パス（UTF-8）。
+     * nullptr、空文字、改行を含むパス、LogPath に収まらないパスなら、別名で開く場合も log= を空にする。
+     * @return 今回の記録と前回のログの退避の成否、別名を使うかどうか。2 回目以降は何もせず既定値を返す。
      */
-    bool BeginCrashSession(const wchar_t* reportsDirectory, const char* currentLogPathUtf8);
+    CrashSessionStartResult BeginCrashSession(const wchar_t* reportsDirectory, const char* currentLogPathUtf8,
+                                              const char* alternateLogPathUtf8);
 
     /** @brief 今回の .session を記録できたかを返す。正常終了後や報告後も true を保つ。 */
     bool IsCrashSessionRecorded() noexcept;

@@ -40,7 +40,7 @@ namespace NorvesLib::Core::Diagnostics
 
     /**
      * @brief 報告後の終了処理で、直近の報告フォルダがあればその場所を添えて窓を出し、閉じるまで待つ。
-     * 表示を抑止するかは呼び出し側が決める。補助スレッドを使えなければ呼び出し元で表示する。
+     * 表示を抑止するかは呼び出し側が決める。補助のスレッドを使えなければ窓を出さない。
      */
     void ShowFatalErrorDialogWithReport(const char* titleUtf8, const char* messageUtf8) noexcept;
 } // namespace NorvesLib::Core::Diagnostics

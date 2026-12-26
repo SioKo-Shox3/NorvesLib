@@ -80,6 +80,8 @@ namespace NorvesLib::Core::Platform
     bool WriteCrashFile(CrashFileHandle file, const void* data, uint32_t bytes) noexcept;
     void CloseCrashFile(CrashFileHandle file) noexcept;
     void GetCrashLocalTime(CrashLocalTime& out) noexcept;
+    /** @brief 1601 年 1 月 1 日 0 時（UTC）からの経過時間を 100 ns 単位で返す */
+    uint64_t GetCrashUtcFileTime() noexcept;
     uint32_t GetCrashCurrentThreadId() noexcept;
 
     /**

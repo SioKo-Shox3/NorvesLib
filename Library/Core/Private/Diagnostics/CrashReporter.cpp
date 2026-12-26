@@ -254,6 +254,33 @@ namespace NorvesLib::Core::Diagnostics
             return path.Valid && Platform::CanReplaceCrashFile(buffer);
         }
 
+        // 前回の印を探すときにも使うので、ここではフォルダを作らない。
+        uint32_t BuildFallbackReportsPath(PathWriter& path) noexcept
+        {
+            const uint32_t length = Platform::GetCrashTempDirectory(path.Data, path.Capacity);
+            if (!length)
+            {
+                return 0;
+            }
+            path.Length = length;
+            path.Valid = true;
+            path.Separator();
+            path.Append(L"NorvesLib");
+            if (TryAccess(g_fallbackFolderAccess))
+            {
+                if (*g_fallbackFolderName)
+                {
+                    path.Separator();
+                    path.Append(g_fallbackFolderName);
+                }
+                g_fallbackFolderAccess.Store(0, std::memory_order_release);
+            }
+            const uint32_t rootLength = path.Length;
+            path.Separator();
+            path.Append(L"Reports");
+            return path.Valid ? rootLength : 0;
+        }
+
         // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
         // bUseTemp が true なら設定先を試さない。途中で退避先に切り替えた場合も true にする。
         uint32_t PrepareReportsRoot(PathWriter& path, bool& bUseTemp) noexcept
@@ -278,26 +305,8 @@ namespace NorvesLib::Core::Diagnostics
             }
 
             bUseTemp = true;
-            const uint32_t length = Platform::GetCrashTempDirectory(path.Data, path.Capacity);
-            if (!length)
-            {
-                return 0;
-            }
-            path.Length = length;
-            path.Valid = true;
-            path.Separator();
-            path.Append(L"NorvesLib");
-            if (TryAccess(g_fallbackFolderAccess))
-            {
-                if (*g_fallbackFolderName)
-                {
-                    path.Separator();
-                    path.Append(g_fallbackFolderName);
-                }
-                g_fallbackFolderAccess.Store(0, std::memory_order_release);
-            }
-            const uint32_t rootLength = path.Length;
-            return CreateReportsRoot(path) ? rootLength : 0;
+            const uint32_t rootLength = BuildFallbackReportsPath(path);
+            return rootLength && Platform::CreateCrashDirectoryTree(path.Data) ? rootLength : 0;
         }
 
         bool CreateReportDirectory(const char* buildId, bool& bUseTemp) noexcept
@@ -1117,6 +1126,15 @@ namespace NorvesLib::Core::Diagnostics
         AccessForUpdate(g_storageRootAccess);
         std::copy_n(g_requestedReports, CrashPathChars, out);
         g_storageRootAccess.Store(0, std::memory_order_release);
+    }
+
+    void GetCrashFallbackReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept
+    {
+        PathWriter path{out};
+        if (!BuildFallbackReportsPath(path))
+        {
+            out[0] = L'\0';
+        }
     }
 
     void SetCrashFallbackFolderName(const wchar_t* name) noexcept

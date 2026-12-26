@@ -100,8 +100,11 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief ダンプ用スレッドを再初期化せず、以後の保存先を一時フォルダに切り替える。 */
     void UseCrashFallbackStorage() noexcept;
 
-    /** @brief 一時フォルダに切り替わっても、前回の記録を読めるように設定時の Reports の場所を返す。未指定なら空。 */
+    /** @brief 前回の .session を調べるため、今回の保存先にかかわらず設定時に指定した Reports のパスを返す。未指定なら空。 */
     void GetRequestedCrashReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept;
+
+    /** @brief %TEMP%/NorvesLib/<名前>/Reports のパスを返す。作成や保存先の切り替えは行わず、取得できなければ空にする。 */
+    void GetCrashFallbackReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept;
 
     /**
      * @brief 保存先が決まる前や書き込めないときの退避先 %TEMP%/NorvesLib/<名前>/ の名前を設定する。

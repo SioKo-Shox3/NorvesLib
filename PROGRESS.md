@@ -18435,3 +18435,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<一時フォルダ> --no-dialog` を付けて起動し、taskkill の後にもう一度起動すると `Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入る。`--job-workers=256 --debug-crash=av-render@frame=60` で `report.txt` の `thread_name` が `RenderThread` になる。実機での確かめは G19-GR112-CRASH-CHECK。
 - Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
 - Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
+- U25 U23・U24 の差分を当て直し、文書を前回の決め方とログの別名と窓の扱いに合わせる: 着地(直し 1 回)

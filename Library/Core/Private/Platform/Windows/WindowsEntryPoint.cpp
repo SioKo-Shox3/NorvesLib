@@ -6,37 +6,27 @@
 #include "Diagnostics/CrashHandlers.h"
 #include "Diagnostics/CrashReporter.h"
 #include "Diagnostics/CrashSession.h"
-#include "Platform/PlatformCrash.h"
 #include "Platform/PlatformDialog.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
 #include <Windows.h>
 #include <shellapi.h>
-#include <string>
 #include <utility>
 #pragma comment(lib, "Shell32.lib")
 
 namespace
 {
 #if NORVES_BUILD_DEVELOPMENT
-    bool ShouldPreservePreviousLog(const char *currentLogPath)
+    NorvesLib::Core::Container::String ResolveLogPath(const TCHAR *logFileName)
     {
         using namespace NorvesLib::Core;
-        const auto &previous = Diagnostics::GetPreviousCrashSession();
-        if (previous.State != Diagnostics::PreviousSessionState::Running || previous.bCopiedLog ||
-            previous.bLogTooLarge || !currentLogPath || !Platform::FileExists(currentLogPath))
-        {
-            return false;
-        }
-        // 古い形式だけは今回のパスを前回のログとして扱う。空の log= はログなしを表す。
-        if (!previous.bHasLogField)
-        {
-            return true;
-        }
-        Container::WideString previousPath, currentPath;
-        return *previous.LogPath && !Platform::ToNativePath(previous.LogPath, previousPath) &&
-               !Platform::ToNativePath(currentLogPath, currentPath) &&
-               Platform::AreCrashPathsEquivalent(previousPath.c_str(), currentPath.c_str());
+#ifdef _UNICODE
+        Container::String utf8;
+        Platform::WideToUtf8(logFileName, utf8);
+        return Platform::ResolveFullPathForDisplay(utf8);
+#else
+        return Platform::ResolveFullPathForDisplay(logFileName);
+#endif
     }
 
     NorvesLib::Core::Container::String LogNameWithProcessId(const TCHAR *logFileName)
@@ -97,7 +87,7 @@ namespace
         }
 
         // null 終端の分を含めた領域を確保して変換
-        std::string utf8(static_cast<std::string::size_type>(requiredLength - 1), '\0');
+        VariableArray<char> utf8(static_cast<size_t>(requiredLength));
         WideCharToMultiByte(
             CP_UTF8,
             0,
@@ -109,7 +99,7 @@ namespace
             nullptr);
 
         // String (TString<char>) へコピー
-        return String(utf8.c_str());
+        return String(utf8.data());
 #endif
     }
 
@@ -236,32 +226,22 @@ int WINAPI WinMain(
     {
         Diagnostics::ConfigureStorage(config);
         wchar_t reports[Diagnostics::CrashPathChars];
-        const bool bHaveReports = Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) != 0;
-        const char *currentLogPath = nullptr;
+        const auto *directory = Diagnostics::GetCrashReportsDirectory(reports, Diagnostics::CrashPathChars) ? reports : nullptr;
 #if NORVES_BUILD_DEVELOPMENT
         // LaunchApplication がログを開くときの作業ディレクトリを基準にする。
         const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
-#ifdef _UNICODE
-        NorvesLib::Core::Container::String logFileNameUtf8;
-        Platform::WideToUtf8(logFileName, logFileNameUtf8);
+        const auto alternateName = LogNameWithProcessId(logFileName);
+        const auto currentPath = ResolveLogPath(logFileName);
+        const auto alternatePath = ResolveLogPath(alternateName.c_str());
+        const auto session = Diagnostics::BeginCrashSession(directory,
+            Platform::IsAbsolutePath(currentPath) ? currentPath.c_str() : "",
+            Platform::IsAbsolutePath(alternatePath) ? alternatePath.c_str() : nullptr);
+        if (session.bUseAlternateLog)
+        {
+            config.LogFileName = alternateName;
+        }
 #else
-        const auto *logFileNameUtf8 = logFileName;
-#endif
-        const auto fullPath = Platform::ResolveFullPathForDisplay(logFileNameUtf8);
-        if (Platform::IsAbsolutePath(fullPath))
-        {
-            currentLogPath = fullPath.c_str();
-        }
-#endif
-        // 保存先を取得できなかった場合も、元の場所で読めた前回のログを上書きしない。
-        // Release はログを出さず、前回のログを上書きしないため、失敗時の処理は要らない。
-        // 前回の情報は記録できた範囲で残る。
-        [[maybe_unused]] const bool bRecorded = Diagnostics::BeginCrashSession(bHaveReports ? reports : nullptr, currentLogPath);
-#if NORVES_BUILD_DEVELOPMENT
-        if (!bRecorded && ShouldPreservePreviousLog(currentLogPath))
-        {
-            config.LogFileName = LogNameWithProcessId(logFileName);
-        }
+        Diagnostics::BeginCrashSession(directory, nullptr, nullptr);
 #endif
     }
 

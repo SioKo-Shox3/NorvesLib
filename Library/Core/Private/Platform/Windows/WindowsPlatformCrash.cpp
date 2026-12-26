@@ -484,6 +484,13 @@ namespace NorvesLib::Core::Platform
         out = {time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond};
     }
 
+    uint64_t GetCrashUtcFileTime() noexcept
+    {
+        FILETIME time{};
+        GetSystemTimePreciseAsFileTime(&time);
+        return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    }
+
     uint32_t GetCrashCurrentThreadId() noexcept
     {
         return GetCurrentThreadId();

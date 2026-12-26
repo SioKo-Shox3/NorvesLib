@@ -277,9 +277,6 @@ namespace NorvesLib::Core::Diagnostics
     {
         char directory[DirectoryBytes];
         DialogRequest request{titleUtf8, messageUtf8, GetReportDirectoryUtf8(directory)};
-        if (!Platform::RunOnCrashHelperThread(ShowDialog, &request))
-        {
-            ShowDialog(&request);
-        }
+        Platform::RunOnCrashHelperThread(ShowDialog, &request);
     }
 } // namespace NorvesLib::Core::Diagnostics
