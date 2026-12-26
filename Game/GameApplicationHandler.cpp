@@ -4950,6 +4950,11 @@ namespace Game
         }
     }
 
+    void GameApplicationHandler::BeginFastTravelScene()
+    {
+        m_FastTravel.BeginScene(m_SceneMapRegion);
+    }
+
     bool GameApplicationHandler::ProvideSaveSnapshot(String& payloadUtf8)
     {
         Game::Save::ProgressSaveData snapshot = m_ProgressSaveData;
@@ -6818,7 +6823,7 @@ namespace Game
             if (id != Launcher)
             {
                 creator = FastTravel::WrapGameModeCreatorWithObserver(
-                    {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginScene},
+                    {.OnEntered = {this, &GameApplicationHandler::BeginFastTravelScene},
                      .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndScene}},
                     std::move(creator));
 #if NORVES_BUILD_DEVELOPMENT

@@ -11,10 +11,15 @@ namespace Game::FastTravel
     class FastTravelRegistry
     {
     public:
-        // 空または重複する識別子は登録しない。保持中の記録のうち、識別子と種類が一致するものを引き継ぐ。
-        bool AddNode(const FastTravelNode& node);
-        // 定義と到達記録をすべて消す。
-        void Clear();
+        // 地域がある場面では、保存した定義から未読み込みの行き先を復元する。
+        void BeginScene(const Container::String& mapRegion);
+        // 場面の行き先だけを外し、すべての地域の到達記録と定義を残す。
+        void EndScene();
+
+        // 配置を優先し、種類が変わっても到達を引き継ぐ。空の ID と確認済みの同じ配置は無視する。
+        bool SetNode(const FastTravelNode& node);
+        // 移動先にできない配置は表から外し、今の地域の定義を消して到達記録だけ残す。
+        bool RemoveNode(const Container::String& id);
 
         const FastTravelNode* FindNode(const Container::String& id) const;
         const Container::VariableArray<FastTravelNode>& GetNodes() const;
@@ -28,23 +33,28 @@ namespace Game::FastTravel
 
         // 出力を到達済みの行き先で置き換える。常時解放を含み、ノードの登録順に並べる。
         void GetReachedNodeIds(Container::VariableArray<Container::String>& out) const;
-        size_t GetRetainedUnknownCount() const;
 
-        // チェックポイントは重複も含めて残し、未登録の寝床・目印は識別子と種類ごとの先頭を元の順に残す。
-        // 明示的な到達記録を登録順に書き、保持中の未知の記録のうち未出の組を末尾に足す。
+        // 寝床・目印は記録のある ID を定義ごと書き戻し、ほかの ID は種類ごとの先頭を残す。
+        // チェックポイントは重複も含めて残す。
         void WriteReached(Game::Save::ProgressSaveData& data) const;
-        // 寝床・目印の識別子と種類で到達記録を復元し、一致するノードがない組は保持する。チェックポイントは読み飛ばす。
+        // 記録を入れ替え、確認済みの配置を優先して行き先を復元する。重複した定義は先頭だけを採る。
         void ReadReached(const Game::Save::ProgressSaveData& data);
 
     private:
         size_t FindNodeIndex(const Container::String& id) const;
-        size_t FindWaypointNodeIndex(const Game::Save::WaypointRef& waypoint) const;
+        void EraseNodeAt(size_t index);
+        void RestoreNodes();
+        // 同じ ID で記録と場面の両方に地域があれば地域を、それ以外は種類を照合する。
+        bool HasReachedRecord(const FastTravelNode& node) const;
+        void RecordReached(const FastTravelNode& node);
         bool IsReachedAt(size_t index) const;
 
+        Container::String m_Region;
         Container::VariableArray<FastTravelNode> m_Nodes;
-        Container::VariableArray<uint8_t> m_ExplicitlyReached;
+        // m_Nodes と同じ順で、保存した定義から復元し、まだ配置を確認していない地点を示す。
+        Container::VariableArray<uint8_t> m_FromSave;
 
-        // 一致するノードがない寝床・目印を、識別子と種類の組ごとに初出順で保持する。
-        Container::VariableArray<Game::Save::WaypointRef> m_RetainedUnknown;
+        // 表にない地点も保持する。定義ありは ID と地域、定義なしは ID と種類の組ごとに 1 件。
+        Container::VariableArray<Game::Save::WaypointRef> m_Reached;
     };
 } // 名前空間 Game::FastTravel

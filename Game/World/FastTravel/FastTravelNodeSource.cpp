@@ -10,7 +10,6 @@
 #include "Object/World.h"
 #include "UI/Map/MapMarkerSceneSource.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace Game::FastTravel
@@ -84,25 +83,6 @@ namespace Game::FastTravel
                 CollectEntity(*child, out, seen);
             }
         }
-
-        bool SameDefinition(const FastTravelNode& a, const FastTravelNode& b)
-        {
-            return a.Id == b.Id && a.Position == b.Position && a.YawDegrees == b.YawDegrees &&
-                   a.Kind == b.Kind && a.Unlock == b.Unlock && a.NameKey == b.NameKey &&
-                   a.bAutoSaveOnArrival == b.bAutoSaveOnArrival && a.AdvanceTimeMinutes == b.AdvanceTimeMinutes;
-        }
-
-        void ReplaceNodes(FastTravelRegistry& registry, Container::Span<const FastTravelNode> nodes)
-        {
-            Game::Save::ProgressSaveData data;
-            registry.WriteReached(data);
-            registry.Clear();
-            for (const auto& node : nodes)
-            {
-                registry.AddNode(node);
-            }
-            registry.ReadReached(data);
-        }
     } // namespace
 
     void CollectRestPoints(const NorvesLib::Core::World& world, Container::VariableArray<FastTravelRestPoint>& out)
@@ -117,64 +97,12 @@ namespace Game::FastTravel
 
     bool MergeFastTravelNodes(Container::Span<const FastTravelRestPoint> points, FastTravelRegistry& registry)
     {
-        Container::VariableArray<FastTravelNode> merged;
         bool bChanged = false;
         for (const auto& point : points)
         {
-            if (point.Node.Id.empty())
-            {
-                continue;
-            }
-
-            // 定期的に集め直すため、最初の変更が見つかるまで表を複製しない。
-            const auto& nodes = bChanged ? merged : registry.GetNodes();
-            const auto found = std::ranges::find(nodes, point.Node.Id, &FastTravelNode::Id);
-            const bool bNeedsChange = point.bFastTravel
-                ? found == nodes.end() || !SameDefinition(*found, point.Node)
-                : found != nodes.end();
-            if (!bNeedsChange)
-            {
-                continue;
-            }
-
-            const auto index = static_cast<size_t>(found - nodes.begin());
-            if (!bChanged)
-            {
-                merged = registry.GetNodes();
-                bChanged = true;
-            }
-            if (!point.bFastTravel)
-            {
-                merged.erase(merged.begin() + index);
-            }
-            else if (index == merged.size())
-            {
-                merged.push_back(point.Node);
-            }
-            else
-            {
-                merged[index] = point.Node;
-            }
+            bChanged |= point.bFastTravel ? registry.SetNode(point.Node) : registry.RemoveNode(point.Node.Id);
         }
-        if (!bChanged)
-        {
-            return false;
-        }
-
-        // 保存データは ID と種類の組で照合するため、種類が変わった行き先も ID で到達済みに戻す。
-        Container::VariableArray<Container::String> reached;
-        registry.GetReachedNodeIds(reached);
-        ReplaceNodes(registry, merged);
-        for (const auto& id : reached)
-        {
-            registry.MarkReached(id);
-        }
-        return true;
-    }
-
-    void ClearFastTravelNodes(FastTravelRegistry& registry)
-    {
-        ReplaceNodes(registry, {});
+        return bChanged;
     }
 
     const FastTravelNode* FindFastTravelNodeByMarkerId(const FastTravelRegistry& registry,

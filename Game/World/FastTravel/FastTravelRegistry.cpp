@@ -6,31 +6,74 @@ namespace Game::FastTravel
 {
     namespace
     {
-        bool IsFastTravelKind(Game::Save::WaypointKind kind)
+        using Game::Save::WaypointKind;
+        using Game::Save::WaypointRef;
+
+        bool IsFastTravelKind(WaypointKind kind)
         {
-            return kind == Game::Save::WaypointKind::Bed || kind == Game::Save::WaypointKind::Poi;
+            return kind == WaypointKind::Bed || kind == WaypointKind::Poi;
         }
 
-        Game::Save::WaypointKind ToWaypointKind(EFastTravelNodeKind kind)
+        WaypointKind ToWaypointKind(EFastTravelNodeKind kind)
         {
-            return kind == EFastTravelNodeKind::Bed ? Game::Save::WaypointKind::Bed : Game::Save::WaypointKind::Poi;
+            return kind == EFastTravelNodeKind::Bed ? WaypointKind::Bed : WaypointKind::Poi;
         }
 
-        auto FindWaypoint(Container::VariableArray<Game::Save::WaypointRef>& waypoints,
-                          const Container::String& id, Game::Save::WaypointKind kind)
+        auto FindDefinition(Container::VariableArray<WaypointRef>& records, const Container::String& id,
+                            const Container::String& region)
         {
-            return std::ranges::find_if(waypoints, [&](const auto& waypoint) {
-                return waypoint.Id == id && waypoint.Kind == kind;
+            return std::ranges::find_if(records, [&](const auto& record) {
+                return record.Id == id && record.HasDestination() && record.Destination.Region == region;
             });
         }
 
-        void AppendUniqueWaypoint(Container::VariableArray<Game::Save::WaypointRef>& waypoints,
-                                  const Game::Save::WaypointRef& waypoint)
+        bool HasRecordWithoutDefinition(const Container::VariableArray<WaypointRef>& records,
+                                        const Container::String& id, WaypointKind kind)
         {
-            if (FindWaypoint(waypoints, waypoint.Id, waypoint.Kind) == waypoints.end())
+            return std::ranges::any_of(records, [&](const auto& record) {
+                return record.Id == id && record.Kind == kind && !record.HasDestination();
+            });
+        }
+    }
+
+    void FastTravelRegistry::BeginScene(const Container::String& mapRegion)
+    {
+        m_Region = mapRegion;
+        RestoreNodes();
+    }
+
+    void FastTravelRegistry::EndScene()
+    {
+        m_Nodes.clear();
+        m_FromSave.clear();
+        m_Region.clear();
+    }
+
+    void FastTravelRegistry::RestoreNodes()
+    {
+        if (m_Region.empty())
+        {
+            return;
+        }
+        for (const auto& record : m_Reached)
+        {
+            const auto& destination = record.Destination;
+            if (destination.Region != m_Region || FindNode(record.Id))
             {
-                waypoints.push_back(waypoint);
+                continue;
             }
+
+            auto& node = m_Nodes.emplace_back();
+            node.Id = record.Id;
+            node.Kind = record.Kind == WaypointKind::Bed ? EFastTravelNodeKind::Bed : EFastTravelNodeKind::Landmark;
+            node.Unlock = EFastTravelUnlock::Visit;
+            node.Position = {static_cast<float>(destination.Pos[0]), static_cast<float>(destination.Pos[1]),
+                             static_cast<float>(destination.Pos[2])};
+            node.YawDegrees = static_cast<float>(destination.Yaw);
+            node.NameKey = destination.NameKey;
+            node.bAutoSaveOnArrival = destination.bAutoSaveOnArrival;
+            node.AdvanceTimeMinutes = destination.AdvanceTimeMinutes;
+            m_FromSave.push_back(1);
         }
     }
 
@@ -40,40 +83,67 @@ namespace Game::FastTravel
         return static_cast<size_t>(found - m_Nodes.begin());
     }
 
-    size_t FastTravelRegistry::FindWaypointNodeIndex(const Game::Save::WaypointRef& waypoint) const
+    void FastTravelRegistry::EraseNodeAt(size_t index)
     {
-        const size_t index = FindNodeIndex(waypoint.Id);
-        if (index < m_Nodes.size() && ToWaypointKind(m_Nodes[index].Kind) == waypoint.Kind)
-        {
-            return index;
-        }
-        return m_Nodes.size();
+        m_Nodes.erase(m_Nodes.begin() + index);
+        m_FromSave.erase(m_FromSave.begin() + index);
     }
 
-    bool FastTravelRegistry::AddNode(const FastTravelNode& node)
+    bool FastTravelRegistry::SetNode(const FastTravelNode& node)
     {
-        if (node.Id.empty() || FindNode(node.Id))
+        if (node.Id.empty())
         {
             return false;
         }
 
-        const auto retained = FindWaypoint(m_RetainedUnknown, node.Id, ToWaypointKind(node.Kind));
-        const bool bRetained = retained != m_RetainedUnknown.end();
-        m_ExplicitlyReached.reserve(m_Nodes.size() + 1);
-        m_Nodes.push_back(node);
-        m_ExplicitlyReached.push_back(bRetained);
-        if (bRetained)
+        const size_t index = FindNodeIndex(node.Id);
+        const bool exists = index < m_Nodes.size();
+        if (exists && !m_FromSave[index] && m_Nodes[index] == node)
         {
-            m_RetainedUnknown.erase(retained);
+            return false;
+        }
+
+        const bool wasReached = exists && HasReachedRecord(m_Nodes[index]);
+        if (exists)
+        {
+            m_Nodes[index] = node;
+            m_FromSave[index] = 0;
+        }
+        else
+        {
+            m_Nodes.push_back(node);
+            m_FromSave.push_back(0);
+        }
+        if (wasReached || HasReachedRecord(node))
+        {
+            RecordReached(node);
         }
         return true;
     }
 
-    void FastTravelRegistry::Clear()
+    bool FastTravelRegistry::RemoveNode(const Container::String& id)
     {
-        m_Nodes.clear();
-        m_ExplicitlyReached.clear();
-        m_RetainedUnknown.clear();
+        const auto record = FindDefinition(m_Reached, id, m_Region);
+        const bool hadDefinition = record != m_Reached.end();
+        if (hadDefinition)
+        {
+            if (HasRecordWithoutDefinition(m_Reached, id, record->Kind))
+            {
+                m_Reached.erase(record);
+            }
+            else
+            {
+                record->Destination = {};
+            }
+        }
+
+        const size_t index = FindNodeIndex(id);
+        if (index == m_Nodes.size())
+        {
+            return hadDefinition;
+        }
+        EraseNodeAt(index);
+        return true;
     }
 
     const FastTravelNode* FastTravelRegistry::FindNode(const Container::String& id) const
@@ -87,9 +157,51 @@ namespace Game::FastTravel
         return m_Nodes;
     }
 
+    bool FastTravelRegistry::HasReachedRecord(const FastTravelNode& node) const
+    {
+        return std::ranges::any_of(m_Reached, [&](const auto& record) {
+            if (record.Id != node.Id)
+            {
+                return false;
+            }
+            if (record.HasDestination() && !m_Region.empty())
+            {
+                return record.Destination.Region == m_Region;
+            }
+            return record.Kind == ToWaypointKind(node.Kind);
+        });
+    }
+
+    void FastTravelRegistry::RecordReached(const FastTravelNode& node)
+    {
+        const auto kind = ToWaypointKind(node.Kind);
+        if (m_Region.empty())
+        {
+            if (!HasReachedRecord(node))
+            {
+                m_Reached.push_back({node.Id, kind});
+            }
+            return;
+        }
+
+        // 地域の分からない記録は、別の地域の同じ ID にも対応するため残す。
+        const auto found = FindDefinition(m_Reached, node.Id, m_Region);
+        auto& record = found == m_Reached.end() ? m_Reached.emplace_back() : *found;
+        record.Id = node.Id;
+        record.Kind = kind;
+        record.Destination = {
+            .Region = m_Region,
+            .Pos = {node.Position.x, node.Position.y, node.Position.z},
+            .Yaw = node.YawDegrees,
+            .NameKey = node.NameKey,
+            .bAutoSaveOnArrival = node.bAutoSaveOnArrival,
+            .AdvanceTimeMinutes = node.AdvanceTimeMinutes,
+        };
+    }
+
     bool FastTravelRegistry::IsReachedAt(size_t index) const
     {
-        return m_ExplicitlyReached[index] || m_Nodes[index].Unlock == EFastTravelUnlock::Always;
+        return m_Nodes[index].Unlock == EFastTravelUnlock::Always || HasReachedRecord(m_Nodes[index]);
     }
 
     bool FastTravelRegistry::IsReached(const Container::String& id) const
@@ -105,7 +217,7 @@ namespace Game::FastTravel
         {
             return false;
         }
-        m_ExplicitlyReached[index] = 1;
+        RecordReached(m_Nodes[index]);
         return true;
     }
 
@@ -139,61 +251,70 @@ namespace Game::FastTravel
         }
     }
 
-    size_t FastTravelRegistry::GetRetainedUnknownCount() const
-    {
-        return m_RetainedUnknown.size();
-    }
-
     void FastTravelRegistry::WriteReached(Game::Save::ProgressSaveData& data) const
     {
-        Container::VariableArray<Game::Save::WaypointRef> waypoints;
+        Container::VariableArray<WaypointRef> waypoints;
         for (const auto& waypoint : data.Progress.UnlockedWaypoints)
         {
             if (!IsFastTravelKind(waypoint.Kind))
             {
                 waypoints.push_back(waypoint);
+                continue;
             }
-            else if (FindWaypointNodeIndex(waypoint) == m_Nodes.size())
+
+            // 記録がある ID は、配置の更新や削除より前の定義で上書きしない。
+            if (std::ranges::find(m_Reached, waypoint.Id, &WaypointRef::Id) != m_Reached.end())
             {
-                AppendUniqueWaypoint(waypoints, waypoint);
+                continue;
             }
-        }
-        for (size_t index = 0; index < m_Nodes.size(); ++index)
-        {
-            const auto& node = m_Nodes[index];
-            if (m_ExplicitlyReached[index])
+            const bool duplicate = std::ranges::any_of(waypoints, [&](const auto& saved) {
+                return saved.Id == waypoint.Id && saved.Kind == waypoint.Kind;
+            });
+            if (!duplicate)
             {
-                waypoints.push_back({node.Id, ToWaypointKind(node.Kind)});
+                waypoints.push_back(waypoint);
             }
         }
-        for (const auto& waypoint : m_RetainedUnknown)
-        {
-            AppendUniqueWaypoint(waypoints, waypoint);
-        }
+        waypoints.insert(waypoints.end(), m_Reached.begin(), m_Reached.end());
         data.Progress.UnlockedWaypoints.swap(waypoints);
     }
 
     void FastTravelRegistry::ReadReached(const Game::Save::ProgressSaveData& data)
     {
-        Container::VariableArray<uint8_t> reached(m_Nodes.size(), 0);
-        Container::VariableArray<Game::Save::WaypointRef> retained;
+        m_Reached.clear();
         for (const auto& waypoint : data.Progress.UnlockedWaypoints)
         {
             if (!IsFastTravelKind(waypoint.Kind) || waypoint.Id.empty())
             {
                 continue;
             }
-            const size_t index = FindWaypointNodeIndex(waypoint);
-            if (index < m_Nodes.size())
+            if (waypoint.HasDestination() &&
+                FindDefinition(m_Reached, waypoint.Id, waypoint.Destination.Region) == m_Reached.end())
             {
-                reached[index] = 1;
+                m_Reached.push_back(waypoint);
             }
-            else
+            else if (!HasRecordWithoutDefinition(m_Reached, waypoint.Id, waypoint.Kind))
             {
-                AppendUniqueWaypoint(retained, waypoint);
+                // 同じ地域の二つ目以降の定義は、到達した種類だけを残す。
+                m_Reached.push_back({waypoint.Id, waypoint.Kind});
             }
         }
-        m_ExplicitlyReached.swap(reached);
-        m_RetainedUnknown.swap(retained);
+
+        // 前の進行から復元した行き先だけを外し、確認済みの配置を新しい記録に反映する。
+        for (size_t index = m_Nodes.size(); index > 0; --index)
+        {
+            if (m_FromSave[index - 1])
+            {
+                EraseNodeAt(index - 1);
+            }
+        }
+        for (const auto& node : m_Nodes)
+        {
+            if (HasReachedRecord(node))
+            {
+                RecordReached(node);
+            }
+        }
+        RestoreNodes();
     }
 } // 名前空間 Game::FastTravel
