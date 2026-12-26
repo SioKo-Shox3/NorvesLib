@@ -321,7 +321,8 @@ namespace Game::UI
 
     float DisplaySettingsModel::GetCalibrationPeakNits() const
     {
-        return m_Pending.PeakNits == 0.0f ? GetHdrStatus().PeakNits : m_Pending.PeakNits;
+        const float peak = m_Pending.PeakNits == 0.0f ? GetHdrStatus().PeakNits : m_Pending.PeakNits;
+        return std::max(peak, GetCalibrationPaperWhiteNits());
     }
 
     void DisplaySettingsModel::SetCalibrationPaperWhiteNits(float nits)
@@ -381,6 +382,11 @@ namespace Game::UI
         {
             m_Pending.PaperWhiteNits = m_OriginalPaperWhiteNits;
             m_Pending.PeakNits = m_OriginalPeakNits;
+        }
+        else if (m_Pending.PeakNits != 0.0f)
+        {
+            // 白を下げ直したときに選んだピークに戻せるよう、確定時だけ補正値を書き戻す。
+            m_Pending.PeakNits = GetCalibrationPeakNits();
         }
         m_bCalibratingHdr = false;
         ApplyHdrCalibration();

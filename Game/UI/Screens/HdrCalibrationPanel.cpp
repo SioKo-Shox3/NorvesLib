@@ -166,7 +166,9 @@ namespace Game::UI
         {
             display.SetCalibrationPaperWhiteNits(std::round(paper));
         }
-        const float low = std::log2(Engine::MinPeakNits);
+        const float paperNits = display.GetCalibrationPaperWhiteNits();
+        const float minPeakNits = std::max(Engine::MinPeakNits, paperNits);
+        const float low = std::log2(minPeakNits);
         const float high = std::log2(Engine::MaxPeakNits);
         const UiSliderRange peakRange{low, high, (high - low) / 120.0f};
         float peak = std::log2(std::clamp(display.GetCalibrationPeakNits(), Engine::MinPeakNits, Engine::MaxPeakNits));
@@ -203,8 +205,7 @@ namespace Game::UI
             label.Style = "caption";
             text(box(260, y + 38, 536, 60), strings.Get(hint), label);
         };
-        describe(56, "settings.hdr.calibration.white"_id, "settings.hdr.calibration.white_hint"_id,
-                 display.GetCalibrationPaperWhiteNits());
+        describe(56, "settings.hdr.calibration.white"_id, "settings.hdr.calibration.white_hint"_id, paperNits);
         describe(226, "settings.hdr.calibration.peak"_id, "settings.hdr.calibration.peak_hint"_id,
                  display.GetCalibrationPeakNits());
 

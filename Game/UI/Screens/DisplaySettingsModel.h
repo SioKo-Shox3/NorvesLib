@@ -70,8 +70,9 @@ namespace Game::UI
         /// 保留中の変更を反映した後も HDR で表示していれば調整を始める。
         void BeginHdrCalibration();
         bool IsCalibratingHdr() const { return m_bCalibratingHdr; }
-        /// 自動のときは OS の白と、直近の反映で決まったピークを返す。
+        /// 自動のときは OS の白を返す。
         float GetCalibrationPaperWhiteNits() const;
+        /// 手動の値か直近の自動ピークを、調整中の白を下限として返す。
         float GetCalibrationPeakNits() const;
         void SetCalibrationPaperWhiteNits(float nits);
         void SetCalibrationPeakNits(float nits);
