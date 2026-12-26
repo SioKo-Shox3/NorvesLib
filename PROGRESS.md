@@ -20178,45 +20178,24 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
   - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
-- U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
-- U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)
-- U3 静的な HDR の IBL でキャッシュを使い、当たったら読み込みと計算を飛ばす: 着地(直し 0 回)
 
-## G19-GR117-IBL-CACHE 静的な HDR から作る間接光のデータをディスクに保存し、2 回目からの起動で読み込みと計算を省くようにした 完了（2026-12-26、run 20261226-152341・反復 1〜2）
-- Done:
-  - `Asset::DerivedDataCache`（`Library/Core/{Public,Private}/Asset/DerivedDataCache.{h,cpp}`）を `Engine::Engine` のメンバとして足した。鍵は種別・入力の指紋・アルゴリズムの版・ビルドの構成。マジック・鍵の全文・長さ・FNV-1a64 のハッシュを読むたびに調べ、合わないファイルは警告して捨てる。書き込みは `WriteFileAtomic`。同じ種別は新しい順に 4 件まで残す（4 は根拠のない仮の値で、`DerivedDataCacheSettings` で変えられる）。
-  - 保存先は実行ファイルの隣の `DerivedData`。環境変数 `NORVES_DDC_DIR` で替えられる。Release では読みも書きもしない。
-  - `LightingPass::LoadEnvironmentMap` は、保存したデータが使えれば HDR の読み込み・half への丸め・検証・縮小・拡散・プリフィルタを飛ばし、half の配列をそのままテクスチャへ上げる。使えなければ今までどおり計算し、転送が成功した後に保存する。保存の失敗は起動の失敗にしない。
-  - 起動の記録の `ibl_source_decode`・`ibl_derive`・`ibl_upload` に、静的な HDR の分だけ `cache_hit` が付く。ログの行にも `cache_hit=0` か `cache_hit=1` が出る。
-  - `PlatformFile.h` に `GetFileInfo`（大きさと最終更新時刻）と `EnumerateFiles`（直下のファイルの一覧。古い世代を消すのに使う）を足した。
-- 証拠（`.harness/runs/20261226-152341/`）:
-  - `G19-GR117-IBL-CACHE-verify-1.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）が exit=0。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
-  - `G19-GR117-IBL-CACHE-U3-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
-  - 変更前との差の 2 通りの numstat は一致。
-- 未確認: 実際の Game での保存と読み戻し、短くなる時間、計算した結果と読み戻した結果の bit 一致。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
-- 回していないもの: 試験（作らない・回さない決まり。done-when (3) の `IblDerivedCacheTest` も作っていない）、verify の 2・3 行目、撮影・計測の確かめ。
-- Next: ランナーの評価。人が見るときは、Windows で Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` を 2 回起動する。2 回目の JSON で上の 3 段の `cache_hit` が `true` になり、`ibl_derive` がほぼ 0 ms になる。`build/Game/Debug/DerivedData/` に `ibl_env-*.ddc` が 1 つできる。静的な HDR を使う場面（Rendering3DTest など）の明るさと映り込みが 1 回目と 2 回目で同じことも見る。
-- Notes:
-  - `paths` の外で変えたファイル: `StartupProfile.{h,cpp}`（段の記録に `cache_hit` を載せるため）と `Docs/Performance/StartupBudget.md`（`NORVES_DDC_DIR` を参照しないという説明が事実でなくなったため）。
-  - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
-  - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
-- U4 評価の指摘 3 件（無関係なファイルの削除・巨大な破損ファイルでの例外・パストレーサーの読み込みの計測の抜け）を直す: 着地(直し 0 回)
+- U1 焼いた DFG LUT を読む実行時の経路と、焼く AssetCook のモードと、焼いたファイルを入れる: 着地(直し 0 回)
 
-## G19-GR117-IBL-CACHE 評価の指摘 3 件を直した 完了（2026-12-26、run 20261226-152341・反復 3）
+## G19-GR117-DFG-BAKE DFG LUT(鏡面反射を補正する表)を焼いたファイルから読むようにした 完了(2026-12-26、run 20261226-152337・反復 1)
 - Done:
-  - 保存のときに、保存先のフォルダ全体の一時ファイルを消す処理をやめた。`DerivedDataCache` が消すのは、鍵から決まる自分のファイルと、同じ種別の古い世代だけ。今回の書き込みの一時ファイルは `WriteFileAtomic` が片付ける。
-  - 読み込むファイルに 2 GiB の上限を付けた。超えたファイルは、メモリを確保する前に警告して捨て、計算し直して上書きする。上限を超えるデータは保存もしない。
-  - 読み込みと保存の途中の例外（メモリ確保の失敗など）は、警告を出して「使えるデータが無い」と同じに扱う。起動は続き、計算し直す。
-  - パストレーサーの初期化で HDR を読む時間を、起動の記録の `ibl_source_decode` に戻した。ラスタ側の計測とは呼び出し元で分かれているので、二重には記録されない。
-  - `Docs/Performance/StartupBudget.md` に、パストレーサーの読み込みも測ることと、その記録には `cache_hit` が付かないことを足した。
-- 証拠（`.harness/runs/20261226-152341/`）:
-  - `G19-GR117-IBL-CACHE-verify-1-iter3.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
-  - `G19-GR117-IBL-CACHE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 起動のときに CPU で積分していた DFG LUT を、`Assets/Lighting/DfgLutGgxSmith256.bin`(形式 NDFG0001、262168 バイト)から読む。ファイルが無い・読めない・長さか見出しが違うときだけ、今までと同じ積分で作り、理由とパスを書いた警告を 1 回出す。積分の式と定数は変えていない。
+  - `Library/Core/Private/Rendering/DfgLut.h` の `Detail` に、積分の `BuildDfgLutHalfData`、読み込みの `TryReadBakedDfgLut`、ファイルの見出しの定義を出した。書く側と読む側が同じ定義を使う。
+  - AssetCook に `--bake-dfg-lut --out <path>` を足した。一時ファイルから置き換えて書き、実行時と同じ関数で読み戻して照合する。
+  - 起動の段 `dfg_lut` は、読み込みと、読めないときの積分の全体を測る。`Docs/Performance/StartupBudget.md` の説明も合わせた。
+- 証拠(`.harness/runs/20261226-152337/`):
+  - `G19-GR117-DFG-BAKE-verify-1.txt`: Debug の Game と AssetCook のビルドが exit=0。`DfgLut.cpp`・`DfgLutBakeCli.cpp` のコンパイルと 2 つの exe のリンクの行がある。
+  - `G19-GR117-DFG-BAKE-U1-verify.txt`: 取り込む前の同じ差分で、RelWithDebInfo の AssetCook のビルドと Release の `DfgLut.cpp` のコンパイルが exit=0。焼いたファイルと、同じ exe で焼き直したファイルが `cmp` で一致。引数の誤りは終了コード 2。
+  - `dfg-crt-probe.txt`: 同じ積分を、最適化の有無と、Windows SDK の数学関数・wine の数学関数を組み合わせた 4 通りで回した結果。どれもコミットしたファイルの値の部分と SHA-256 が一致。
   - 変更前との差の 2 通りの numstat は一致。
-- 未確認: 巨大なファイルやメモリ不足での実際の動きと、パストレーサーの起動の記録。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
-- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
-- Next: ランナーの評価。人が見るときの見どころは反復 1〜2 と同じ。加えて、対応する GPU で `--renderer=path-tracing --startup-profile=<絶対パス>` を付けて起動すると、JSON の `ibl_source_decode` にパストレーサーの読み込みの時間が載る。
+- 未確認: 実際の Game での読み込みと所要時間、読めないときの警告(アプリを起動しない決まり)。Windows の実機での焼き直し。
+- 回していないもの: 試験。`AssetCookDfgLutBakeSmoke` と `DfgLutBakedAssetTest` は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。人が見るときは、どのシーンでもよいので入り、金属や磨いた面の映り込みの明るさが前と同じことと、ログに「焼いた DFG LUT」の警告が出ないことを見る。`--startup-profile=` の JSON では `dfg_lut` が短くなっているはず。
 - Notes:
-  - `paths` の外で変えたファイル: `PathTracingPass.inl` と `SceneView.cpp`（include 1 行）。抜けた計測は呼び出し元でしか戻せないため。
-  - 採った判断: 上限は 2 GiB。HDR の読み込みに使う stb_image が扱える画像は、保存する形（half）で約 1 GiB までなので、正しいデータは上限に当たらない。
-  - 知っておくこと: 保存の途中でプロセスが強制終了されると、`ibl_env-*.ddc.tmp-数字-数字` が保存先に残ることがある。自動では消さないので、残っていたら人が消してよい。
+  - 採った判断: タスクは Debug の AssetCook で焼くとしていたが、この PC では Debug の exe を起動できないので RelWithDebInfo で焼いた。上の 4 通りの一致から、Debug で焼いても同じになると判断した。
+  - 知っておくこと: 積分の式や定数を変えたら、`DfgLutGeneratorVersion` を上げて焼き直す。上げ忘れを自動で見つける仕組みは無い(版が同じなら、古い値のファイルをそのまま読む)。
+  - `paths` の外で変えたファイル: `Docs/Performance/StartupBudget.md` の 1 行(`dfg_lut` の測る範囲の説明)。

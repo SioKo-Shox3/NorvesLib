@@ -12,6 +12,7 @@
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
 #include "ShaderBakeCli.h"
+#include "DfgLutBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -644,6 +645,7 @@ namespace
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
@@ -797,6 +799,11 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
     {
         return shaderExitCode;
+    }
+    int dfgExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunDfgLutBakeCommand(argc, argv, dfgExitCode))
+    {
+        return dfgExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))
