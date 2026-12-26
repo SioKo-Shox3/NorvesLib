@@ -11538,3 +11538,12 @@ TASK にした理由（判断の根拠）:
 - paths: Assets/Shaders/shaders.manifest.json
 - weight: light
 - from: G15-GR120-HIGHLIGHT
+
+## G15-GR120-HIGHLIGHT-P3: 遮蔽物に隠れた主人公のシルエットを、既定の逆 Z（手前ほど深度が大きい）でも描けるように、深度の比較とバイアスの向きを深度の規約に合わせる
+- status: todo
+- effort: medium
+- done-when: (1) `Library/Core/Private/Rendering/HeroSilhouettePass.cpp` の `PrepareTargets` が、`Rendering/DepthConvention.h` の `DepthConvention::IsReversed()` を見てパイプラインの深度の設定を選ぶ。逆 Z では、比較を `CompareOp::Less`、バイアスを正の値（定数 `4.0`・傾き `0.125`）にする。標準 Z（`--depth-convention=standard`）では、今と同じ `CompareOp::Greater`・`-4.0`・`-0.125` のままにする。どちらでも、バイアスは主人公の深度を手前へ寄せる向きになる。(2) 「近いほど深度が小さいため Greater で通す」というコメント（262 行付近）とバイアスの定数の説明を、両方の規約に合う内容へ直す。(3) シルエットの既定（`bHeroSilhouette=false`）・色・不透明度・描く対象の選び方・シェーダー・ほかのパスは変えない。(4) 逆 Z と標準 Z のそれぞれで、遮蔽物の後ろの主人公は比較を通り、遮蔽物の無い主人公は自分の深度と比べて通らないことを手計算で確かめ、`PROGRESS.md` に書く。(5) Game の Debug ビルドが終了コード 0 で通る（試験は作らない・回さない。Game は起動しない）。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Rendering/HeroSilhouettePass.cpp, TASKS.md, PROGRESS.md
+- from: G15-GR120-HIGHLIGHT
+- notes: 統合ブランチのコードで不具合を確かめた（起動はしていない）。`HeroSilhouettePass.cpp:263` は比較を `CompareOp::Greater` に固定し、29〜30 行のバイアスも負の値に固定している。一方、同じパスが使う `CameraViewConstants::BuildForDevice` は、既定の逆 Z で射影の深度を反転する（`CameraViewConstants.cpp:65`）。そのため、隠れた主人公の深度は手前の面より小さくなり、比較に落ちて何も描かれない。G5-GR113-OCCLUDER-DITHER の完了条件「手前に何かある画素だけで描く」を、既定の設定で満たしていない。逆 Z への切り替え（G12-GR39-REVERSE-Z）のときに直し漏れた箇所で、カメラの深度を使うほかのパスは `DepthConvention` の比較を使っている。深度の規約は起動時に 1 回決まって途中で変わらないので、パイプラインを作るときに選べば足りる。`DepthConvention::DepthCompareOp()` は「手前だけを通す」比較で、ここで要る向きとは逆なので、そのまま使わない。人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なるか。描画の RenderThread 側の変更なので評価者を通す。
