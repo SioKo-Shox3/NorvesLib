@@ -18558,3 +18558,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
 - U6 輪郭のシェーダー 4 本を配布用の一覧に載せ、幅 1 の輪郭を 1 画素にする: 着地(直し 0 回)
 - U7 マスクのパスで半透明のメッシュと風で動くメッシュも正しい位置に描く: 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 2（評価の差し戻し 4 点を直した）
+- Done:
+  - 配布用のシェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、輪郭のシェーダー 4 本（`highlight_mask.frag`・`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_outline.frag`）を足した。無いままだと、この一覧から作ったまとまりを `--shader-bundle-required` で使うとき、輪郭が Off でも後処理の初期化が失敗していた。
+  - `HighlightMaskPass` は宣言でも描画でも、不透明と半透明をつないだ全部の描画から、タグの付いたメッシュと skinned を選ぶ。半透明のメッシュだけにタグを付けても輪郭が出る。
+  - 風で動く材質（草・樹木）の通常のメッシュは、GBuffer と同じ `ApplyVertexAnimation` で動かした位置をマスクに描く。記述子は、タグ・材質の値・試験の揺れの許可が全部同じ描画どうしだけで共有する。
+  - 輪郭の太さは、設定の 1〜8 がそのまま画素数になる（前は 1 と 2 がどちらも 2 画素だった）。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本の検査 exit=0、マスクの定数の並びが C++ と 3 本のシェーダーで一致。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 輪郭を「強い」にし、`HighlightComponent` を付けた半透明のメッシュの周りにも輪郭が出ること。風のある場面で、草か樹木の動きを付けた材質のメッシュの輪郭が、揺れる形に付いて動くこと。太さを 1 にすると 2 より細くなること。
+- Notes:
+  - 判断: 半透明のメッシュには、材質に風の設定があってもマスクで風を掛けない。半透明の描画（`forward_transparent.vert`）が頂点を動かさないので、マスクだけ動かすと輪郭がずれるため。
+  - 判断: 太さ 1 は境の右隣・下隣の画素との差で取るので、輪郭は物の左と上では外側、右と下では内側の 1 画素に出る。
+  - paths の外で変えたファイル: `Assets/Shaders/shaders.manifest.json`（4 行）、`Assets/Shaders/highlight_mask_skinned.vert`（定数の並びだけ）。
+  - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
+  - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
