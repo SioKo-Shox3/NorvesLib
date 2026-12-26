@@ -260,13 +260,15 @@ namespace NorvesLib::Debug
             {
                 return;
             }
-            current = {frameNumber, *value, true, false};
+            current = {frameNumber, *value, true};
             window.LatestSampleFrame = std::max(window.LatestSampleFrame, frameNumber);
         }
 
         float samples[WindowFrames];
         uint32_t sampleCount = 0u;
-        uint32_t exceedCount = 0u;
+        uint32_t p95ExceedCount = 0u;
+        uint32_t entryExceedCount = 0u;
+        bool bHasValueWithinBudget = false;
         for (const auto& sample : window.Samples)
         {
             if (!sample.bValid || sample.FrameNumber > frameNumber || frameNumber - sample.FrameNumber >= WindowFrames)
@@ -274,19 +276,23 @@ namespace NorvesLib::Debug
                 continue;
             }
             samples[sampleCount++] = sample.Value;
-            exceedCount += sample.bExceeded;
+            p95ExceedCount += sample.bP95Exceeded;
+            entryExceedCount += sample.bP95ExceededForEntry;
+            bHasValueWithinBudget |= sample.Value <= state.Budget;
         }
 
-        const bool bDecide = value && sampleCount >= MinSamplesForP95;
+        const bool bHasEnoughSamplesForEntry = sampleCount >= MinSamplesForEntry;
         float p95 = 0.0f;
-        if (bDecide)
+        if (value)
         {
             // フレーム統計と同じ切り上げ順位の値だけを選ぶ。
             const uint32_t rank = (sampleCount * 95u + 99u) / 100u;
             std::nth_element(samples, samples + rank - 1u, samples + sampleCount);
             p95 = samples[rank - 1u];
-            current.bExceeded = p95 > state.Budget;
-            exceedCount += current.bExceeded;
+            current.bP95Exceeded = p95 > state.Budget;
+            current.bP95ExceededForEntry = bHasEnoughSamplesForEntry && current.bP95Exceeded;
+            p95ExceedCount += current.bP95Exceeded;
+            entryExceedCount += current.bP95ExceededForEntry;
         }
 
         // 同じ項目の結果が前後したときも、違反の開始・解除の時点は巻き戻さない。
@@ -294,8 +300,8 @@ namespace NorvesLib::Debug
         {
             return;
         }
-        if (!window.bViolating && bDecide && current.bExceeded &&
-            exceedCount * RatioDenominator >= sampleCount * EnterNumerator)
+        if (!window.bViolating && value && current.bP95ExceededForEntry &&
+            entryExceedCount * RatioDenominator >= sampleCount * EnterNumerator)
         {
             window.bViolating = true;
             ++m_TotalViolationCount;
@@ -321,13 +327,17 @@ namespace NorvesLib::Debug
         }
         else if (window.bViolating)
         {
-            if (bDecide && window.ViolationIndex < MaxViolations)
+            if (value && window.ViolationIndex < MaxViolations)
             {
                 auto& record = m_Violations[window.ViolationIndex];
                 record.LastFrameNumber = frameNumber;
-                record.MaxP95 = std::max(record.MaxP95, p95);
+                if (bHasEnoughSamplesForEntry)
+                {
+                    record.MaxP95 = std::max(record.MaxP95, p95);
+                }
             }
-            if (exceedCount * RatioDenominator <= sampleCount * ExitNumerator)
+            if (sampleCount == 0u ||
+                (bHasValueWithinBudget && p95ExceedCount * RatioDenominator <= sampleCount * ExitNumerator))
             {
                 EndViolation(state, frameNumber);
             }

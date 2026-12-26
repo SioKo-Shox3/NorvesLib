@@ -59,9 +59,10 @@ namespace NorvesLib::Debug
         /** @brief p95 と比較した設定値 */
         float Budget = 0.0f;
         float EntryP95 = 0.0f;
+        /** @brief 違反中に窓内の計測が 20 件以上あったフレームでの p95 の最大値 */
         float MaxP95 = 0.0f;
         uint64_t FirstFrameNumber = 0u;
-        /** @brief 継続中は最後に判定したフレーム、解除後は解除したフレーム */
+        /** @brief 違反中は窓内の件数にかかわらず最後に計測したフレーム、解除後は解除したフレーム */
         uint64_t LastFrameNumber = 0u;
         bool bActive = false;
     };
@@ -98,23 +99,29 @@ namespace NorvesLib::Debug
     private:
         /** @brief 判定するフレームを含む直近 60 フレーム。欠測も 1 フレームと数える */
         static constexpr uint32_t WindowFrames = 60u;
-        /** @brief 窓の 1/3 未満しか走らないパスは判定しない。20 標本あれば最大値 1 個は p95 に影響しない */
-        static constexpr uint32_t MinSamplesForP95 = WindowFrames / 3u;
+        /** @brief 違反の開始と MaxP95 の更新に必要な窓内の最少計測件数。解除は 20 件未満でも判定する */
+        static constexpr uint32_t MinSamplesForEntry = WindowFrames / 3u;
         /**
-         * @brief 今回の p95 も予算を超え、かつ計測できた標本のうち p95 が予算を超えた割合が 3/4 以上で違反とする。
-         * この割合が 1/4 以下になったら違反を解除する。
+         * @brief 開始と解除の割合は、どちらも窓内で計測できたフレーム数を分母とする。
+         * 計測が 20 件以上あり p95 が予算を超えたフレームが 3/4 以上で、今回も両条件を満たせば違反に入る。
+         * 件数を問わず p95 が予算を超えたフレームが 1/4 以下で、窓内に予算以下の計測値があれば解除する。
+         * 計測がないフレームでも解除を判定し、窓内の計測が 0 件になれば解除する。
          */
         static constexpr uint32_t RatioDenominator = 4u;
         static constexpr uint32_t EnterNumerator = 3u;
         static constexpr uint32_t ExitNumerator = 1u;
         static constexpr size_t MaxViolations = 256u;
 
+        /** @brief 計測値と、そのフレームの窓で求めた p95 の超過判定 */
         struct FrameSample
         {
             uint64_t FrameNumber = 0u;
             float Value = 0.0f;
             bool bValid = false;
-            bool bExceeded = false;
+            /** @brief 解除の判定用。計測件数にかかわらず p95 が予算を超えた */
+            bool bP95Exceeded = false;
+            /** @brief 開始の判定用。計測が 20 件以上あり、p95 が予算を超えた */
+            bool bP95ExceededForEntry = false;
         };
 
         /** @brief 項目またはパスごとに、同じフレームの標本と超過判定を一緒に保つ */

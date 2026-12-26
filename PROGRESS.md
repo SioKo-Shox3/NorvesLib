@@ -19909,3 +19909,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
 - Next: ランナーの評価。人が見るときの見どころは反復 2 の項と同じ。
 - Notes: 人が決めることは前と同じで、`perf_budget.json` の `frame_ms` 以外の予算の値。決めるまで、その項目は判定しない。
+- U10 計測が 20 件未満のときの超過も、違反の解除の判定に数える: 着地(直し 0 回)
