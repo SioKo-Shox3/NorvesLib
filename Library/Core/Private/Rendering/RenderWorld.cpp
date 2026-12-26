@@ -861,6 +861,17 @@ namespace NorvesLib::Core::Rendering
         return swapChain->QueryPresentationSurfaces();
     }
 
+    bool RenderWorld::IsRequestedSurfacePending() const
+    {
+        if (!m_bInitialized)
+        {
+            return false;
+        }
+
+        const auto swapChain = m_RenderingCoordinator.GetScreen().GetSwapChain();
+        return swapChain && swapChain->IsRequestedSurfacePending();
+    }
+
     void RenderWorld::SetVSync(bool bEnabled)
     {
         if (m_bVSyncEnabled == bEnabled)

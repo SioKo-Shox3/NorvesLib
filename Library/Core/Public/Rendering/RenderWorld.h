@@ -621,6 +621,9 @@ namespace NorvesLib::Core::Rendering
         /// 描画中もゲームスレッドから提示面の候補を取得できる。初期化前は空を返す。
         Container::VariableArray<RHI::PresentationSurfaceCandidate> QueryPresentationSurfaces() const;
 
+        /// 描画中もゲームスレッドから表示形式の保留を確認できる。初期化前やスワップチェーンがない場合は false を返す。
+        bool IsRequestedSurfacePending() const;
+
         // ========================================
         // 統計
         // ========================================

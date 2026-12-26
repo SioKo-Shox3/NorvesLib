@@ -3,6 +3,7 @@
 #include "RHI/ISwapChain.h"
 #include "RHI/IDevice.h"
 #include "RHI/PresentationSurfaceSelection.h"
+#include "Thread/Atomic.h"
 
 // Windowsプラットフォーム用Vulkan拡張
 #ifdef _WIN32
@@ -161,6 +162,7 @@ namespace NorvesLib::RHI::Vulkan
         Format GetFormat() const override { return m_format; }
         PresentationSurfaceDesc GetPresentationSurfaceDesc() const override;
         VariableArray<PresentationSurfaceCandidate> QueryPresentationSurfaces() const override;
+        bool IsRequestedSurfacePending() const override { return m_bSurfaceSelectionPending.Load(); }
         bool ConsumePresentationDirty() override;
 
         uint32_t GetCurrentFrameIndex() const override { return m_currentFrame; }
@@ -225,7 +227,8 @@ namespace NorvesLib::RHI::Vulkan
         // 保留中に受け取った表示設定もそのときに反映する。
         bool m_bRecreatePending = false;
         // 形式の選び直しだけが残っている間は、現在の画像で描画を続けられる。
-        bool m_bSurfaceSelectionPending = false;
+        // ゲームスレッドもこの値を読み、使える HDR 方式を判定し直す。
+        Thread::Atomic<bool> m_bSurfaceSelectionPending{false};
         // 実寸はサーフェスに制限されるため、作り直しが済んだかを寸法の比較だけでは判定できない。
         bool m_bWidthPending = false;
         bool m_bHeightPending = false;

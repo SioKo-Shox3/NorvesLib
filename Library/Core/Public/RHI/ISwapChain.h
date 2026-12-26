@@ -101,6 +101,15 @@ namespace NorvesLib::RHI
             return {};
         }
 
+        /**
+         * @brief 要求した表示形式をまだ使えていない場合に true を返す。
+         * 描画スレッドの動作中もゲームスレッドから呼び出せる。
+         */
+        virtual bool IsRequestedSurfacePending() const
+        {
+            return false;
+        }
+
         virtual bool ConsumePresentationDirty() = 0;
 
         /**

@@ -278,8 +278,8 @@ namespace NorvesLib::RHI::Vulkan
 
     bool VulkanSwapChain::RecreateSwapChain(vk::SurfaceFormatKHR surfaceFormat)
     {
-        // 選び直しの途中で画像が古くなった場合や、最小化からの復帰時も、破棄の前に形式を確かめる。
-        if (m_bSurfaceSelectionPending && surfaceFormat.format == vk::Format::eUndefined)
+        // 作り直す理由にかかわらず、形式が決まるまで現在の画像を残す。
+        if (surfaceFormat.format == vk::Format::eUndefined)
         {
             surfaceFormat = ChooseSurfaceFormat(m_desc.hdrMode);
             if (surfaceFormat.format == vk::Format::eUndefined)
@@ -341,7 +341,7 @@ namespace NorvesLib::RHI::Vulkan
             return;
         }
 
-        if (m_bSurfaceSelectionPending || bHdrChanged || HasPendingSizeOrVSync())
+        if (m_bSurfaceSelectionPending.Load() || bHdrChanged || HasPendingSizeOrVSync())
         {
             TryApplyDisplaySettings();
         }
@@ -362,11 +362,11 @@ namespace NorvesLib::RHI::Vulkan
         const auto selected = ChooseSurfaceFormat(m_desc.hdrMode);
         if (selected.format == vk::Format::eUndefined)
         {
-            if (!m_bSurfaceSelectionPending)
+            if (!m_bSurfaceSelectionPending.Load())
             {
                 NORVES_LOG_WARNING("VulkanSwapChain", "提示面の形式と色空間を選べなかったため、現在の表示を続けて次のフレームで選び直します");
             }
-            m_bSurfaceSelectionPending = true;
+            m_bSurfaceSelectionPending.Store(true);
             return false;
         }
 
@@ -385,7 +385,7 @@ namespace NorvesLib::RHI::Vulkan
     {
         const bool bHdr = DescribePresentationSurface(m_format).bHdr;
 #if NORVES_ENABLE_LOGGING
-        if (m_desc.hdrMode != HdrMode::Off && (bHdr || !m_bSurfaceSelectionPending))
+        if (m_desc.hdrMode != HdrMode::Off && (bHdr || !m_bSurfaceSelectionPending.Load()))
         {
             const char* requested = HdrModeName(m_desc.hdrMode);
             const char* format = string_VkFormat(static_cast<VkFormat>(m_vkFormat));
@@ -405,7 +405,7 @@ namespace NorvesLib::RHI::Vulkan
 
         // 方式を指定した場合だけ、OS の切り替え中に選んだ SDR からの復帰を待つ。
         const bool bExplicitHdr = m_desc.hdrMode == HdrMode::ScRGB || m_desc.hdrMode == HdrMode::HDR10;
-        m_bSurfaceSelectionPending = bExplicitHdr && !bHdr;
+        m_bSurfaceSelectionPending.Store(bExplicitHdr && !bHdr);
     }
 
     PresentationSurfaceDesc VulkanSwapChain::GetPresentationSurfaceDesc() const
@@ -486,7 +486,7 @@ namespace NorvesLib::RHI::Vulkan
                 return SwapChainBeginFrameStatus::NotReady;
             }
         }
-        else if (m_bSurfaceSelectionPending && TryApplyDisplaySettings())
+        else if (m_bSurfaceSelectionPending.Load() && TryApplyDisplaySettings())
         {
             // 作り直した画像を取得する前に、呼び出し側で提示用の資源を更新する。
             return m_bRecreatePending ? SwapChainBeginFrameStatus::NotReady : SwapChainBeginFrameStatus::OutOfDate;
@@ -522,7 +522,8 @@ namespace NorvesLib::RHI::Vulkan
         if (acquireStatus == SwapChainBeginFrameStatus::OutOfDate)
         {
             RequestRecreate();
-            return acquireStatus;
+            // 画像が変わるまで、呼び出し側でも提示用の資源を作り直さずに待つ。
+            return m_bRecreatePending ? SwapChainBeginFrameStatus::NotReady : acquireStatus;
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
         {

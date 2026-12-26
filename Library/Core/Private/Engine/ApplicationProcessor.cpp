@@ -4307,7 +4307,9 @@ namespace NorvesLib::Core::Engine
             m_bDisplayHdrRefreshPending = true;
         }
         m_bFramePacingMinimized = bMinimized;
-        if (!bMinimized && (m_bDisplayHdrRefreshPending || sourceEngine->m_bHdrSurfaceRetryPending))
+        // 候補の照会後に要求した形式が使えなくなった場合も、窓の通知を待たずに判定し直す。
+        if (!bMinimized && (m_bDisplayHdrRefreshPending || sourceEngine->m_bHdrSurfaceRetryPending ||
+                            sourceEngine->GetRenderWorld().IsRequestedSurfacePending()))
         {
             // 窓の通知が重なったときは、候補の再試行と一緒に OS の状態も取り直す。
             const bool bRetryOnly = !m_bDisplayHdrRefreshPending;

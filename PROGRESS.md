@@ -19010,3 +19010,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 判断: 候補の照会に失敗した後の照会し直しは毎フレーム行うが、成功するまでは Windows への照会とログを繰り返さない。
   - 実機で未確認の点は反復 5 の Notes のまま。照会に失敗した後の復帰も、実機では起こしていない。
+- U16 作り直しは画像を捨てる前に必ず形式を選び、要求した HDR の形式を使えないときは Engine が判定し直す: 着地(直し 0 回)
