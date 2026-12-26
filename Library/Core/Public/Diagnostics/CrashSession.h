@@ -1,10 +1,14 @@
 ﻿// 起動ごとの状態を記録し、報告を残せずに終わった前回の起動を見つける。
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace NorvesLib::Core::Diagnostics
 {
+    /** .session 全体の読み書きに使うバイト数の上限 */
+    inline constexpr size_t MaxSessionBytes = 16 * 1024;
+
     /** @brief 前回の起動が残した状態 */
     enum class PreviousSessionState : uint8_t
     {
@@ -32,8 +36,8 @@ namespace NorvesLib::Core::Diagnostics
          * 一時フォルダにも退避できればそちらのパス。どこにも退避できなければ空。
          */
         char UnknownExitDirectory[3 * 1024] = {};
-        /** Running のときに記録した前回のログの絶対パス（UTF-8）。無ければ空 */
-        char LogPath[sizeof(ReportDirectory)] = {};
+        /** Running のときに記録した前回のログの絶対パス（UTF-8）。.session から読み取ったパス全体を保持する。無ければ空 */
+        char LogPath[MaxSessionBytes] = {};
         /** 前回のログを少なくとも 1 か所に写せたか */
         bool bCopiedLog = false;
         /** 値が空でも log の項目があれば true */
@@ -45,8 +49,9 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief 起動時の記録と前回のログの退避結果 */
     struct CrashSessionStartResult
     {
-        bool bRecorded = false;        ///< 今回の .session を書けたか
-        bool bPreviousLogSaved = true; ///< 前回のログを写せたか。写す必要がなければ true
+        bool bRecorded = false; ///< 今回の .session を書けたか
+        /** 前回のログを写せたか。写す必要がなければ true。ログの確認や読み取りで例外が出たときは false */
+        bool bPreviousLogSaved = true;
         /** 前回を判定できないか、同じファイルにある前回のログを保護する必要があるとき、今回だけ別名で開く。 */
         bool bUseAlternateLog = false;
     };
@@ -58,19 +63,24 @@ namespace NorvesLib::Core::Diagnostics
      * 同じ値なら running を優先し、両方が running なら指定先を使う。
      * 前回が running なら、保存先の unknown-exit フォルダに session.txt と読めた前回のログを写してから今回の印を書く。
      * log の項目が無ければ今回のパスを使い、値が空ならログは写さない。
-     * 退避や今回の記録に失敗して一時フォルダに切り替えた場合も、読み込んだ内容をそこへ退避してから印を書く。
+     * 指定先での退避や今回の記録に失敗したときは、例外が出た場合も含めて一時フォルダでやり直す。
+     * 保存先を切り替えた場合も、読み込んだ内容をそこへ退避してから印を書く。
      * 元の保存先に退避したファイルは残す。
      *
      * 次の場合は前回を判定できないため、開発ビルドでは今回の起動だけログを別名で開く。次回は改めて印を選ぶ。
-     * - どちらかの .session が読めない（16 KiB 超を含む）。もう一方に有効な印があれば退避の判断には使う。
+     * - どちらかの .session が読めない（16 KiB 超を含む）。パスの作成中や読み取り中に例外が出た場合も、
+     *   その .session だけを読めなかったものとし、もう一方に有効な印があれば退避に使う。
+     * - 2 つの .session が同じファイルかどうかの確認で例外が出た。両方を読み、上の規則で前回の印を選ぶ。
      * - 有効な印が 1 つもなく、読み取った .session が空か state が不明。
-     * - 印の読み取りからログの同一性の判定と読み取りが終わるまでに例外が出た。
+     * - 前回と今回のログが同じファイルかどうかの確認中や、前回のログの読み取り中に例外が出た。
+     *   ログは写さず、session.txt の退避と今回の .session の書き込みを続ける。
      *
      * 前回を判定できても、前回と今回のログが同じ既存ファイルで、ログの退避か今回の記録に失敗したときは別名を使う。
+     * 通常の名前でも別名でも、絶対パスを取得できない場合（nullptr または空文字）、パスに改行がある場合、
+     * パスを書くと末尾の改行を含めて .session 全体が 16 KiB を超える場合だけ、running の log= を空にする。
      * @param reportsDirectory 今回の保存先。nullptr なら前回の情報と別名の要否だけを調べる。
-     * @param currentLogPathUtf8 今回のログの絶対パス（UTF-8）。nullptr ならログを写さず、別名も使わず、空の log= を書く。
-     * @param alternateLogPathUtf8 別名で開くときに running の log= に書く絶対パス（UTF-8）。
-     * nullptr、空文字、改行を含むパス、LogPath に収まらないパスなら、別名で開く場合も log= を空にする。
+     * @param currentLogPathUtf8 通常の名前で開くログの絶対パス（UTF-8）。nullptr ならログを写さず、別名も使わず、空の log= を書く。
+     * @param alternateLogPathUtf8 別名で開くログの絶対パス（UTF-8）。log= が空でも別名を使うかどうかは変わらない。
      * @return 今回の記録と前回のログの退避の成否、別名を使うかどうか。2 回目以降は何もせず既定値を返す。
      */
     [[nodiscard]] CrashSessionStartResult BeginCrashSession(const wchar_t* reportsDirectory,

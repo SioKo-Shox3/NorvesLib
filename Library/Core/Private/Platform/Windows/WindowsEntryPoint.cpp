@@ -6,6 +6,7 @@
 #include "Diagnostics/CrashHandlers.h"
 #include "Diagnostics/CrashReporter.h"
 #include "Diagnostics/CrashSession.h"
+#include "Platform/PlatformCrash.h"
 #include "Platform/PlatformDialog.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/PlatformString.h"
@@ -29,7 +30,7 @@ namespace
 #endif
     }
 
-    NorvesLib::Core::Container::String LogNameWithProcessId(const TCHAR *logFileName)
+    NorvesLib::Core::Container::String MakeAlternateLogName(const TCHAR *logFileName)
     {
         using namespace NorvesLib::Core::Container;
         const StringView path(logFileName);
@@ -37,8 +38,9 @@ namespace
         const size_t start = separator == StringView::npos ? 0 : separator + 1;
         const size_t dot = path.find_last_of(TEXT('.'));
         const size_t split = dot != StringView::npos && dot > start ? dot : path.size();
-        TCHAR suffix[16]{};
-        _stprintf_s(suffix, TEXT("-%lu"), GetCurrentProcessId());
+        TCHAR suffix[48]{};
+        const auto startTime = NorvesLib::Core::Platform::GetCrashUtcFileTime();
+        _stprintf_s(suffix, TEXT("-%lu-%llu"), GetCurrentProcessId(), static_cast<unsigned long long>(startTime));
         return String(path.substr(0, split)) + suffix + (logFileName + split);
     }
 #endif
@@ -231,7 +233,7 @@ int WINAPI WinMain(
 #if NORVES_BUILD_DEVELOPMENT
         // LaunchApplication がログを開くときの作業ディレクトリを基準にする。
         const auto *logFileName = config.LogFileName.empty() ? TEXT("Game.log") : config.LogFileName.c_str();
-        const auto alternateName = LogNameWithProcessId(logFileName);
+        const auto alternateName = MakeAlternateLogName(logFileName);
         const auto currentPath = ResolveLogPath(logFileName);
         const auto alternatePath = ResolveLogPath(alternateName.c_str());
         const auto session = Diagnostics::BeginCrashSession(directory,

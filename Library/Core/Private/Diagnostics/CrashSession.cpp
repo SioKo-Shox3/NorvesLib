@@ -21,7 +21,6 @@ namespace NorvesLib::Core::Diagnostics
         using Container::StringView;
         using Container::VariableArray;
 
-        constexpr size_t MaxSessionBytes = 16 * 1024;
         constexpr size_t MaxLogBytes = 64 * 1024 * 1024;
         constexpr char Schema[] = "schema=norves_crash_session_v1\n";
         constexpr size_t HeaderBytes = 256;
@@ -135,6 +134,7 @@ namespace NorvesLib::Core::Diagnostics
 
         struct SessionCandidate
         {
+            String Path;
             PreviousSessionInfo Info;
             VariableArray<uint8_t> Bytes;
         };
@@ -164,9 +164,9 @@ namespace NorvesLib::Core::Diagnostics
             Unreadable
         };
 
-        SessionReadResult ReadSession(const String& path, SessionCandidate& candidate)
+        SessionReadResult ReadSession(SessionCandidate& candidate)
         {
-            const auto read = Platform::ReadFileBytes(path, candidate.Bytes, MaxSessionBytes);
+            const auto read = Platform::ReadFileBytes(candidate.Path, candidate.Bytes, MaxSessionBytes);
             if (!read.bSuccess)
             {
                 return read.Kind == Platform::FileErrorKind::NotFound ? SessionReadResult::Missing : SessionReadResult::Unreadable;
@@ -193,12 +193,47 @@ namespace NorvesLib::Core::Diagnostics
             GetRequestedCrashReportsDirectory(requested);
             GetCrashFallbackReportsDirectory(fallback);
 
-            const String requestedPath = SessionPath(requested);
-            const String fallbackPath = SessionPath(fallback);
+            bool bComparisonFailed = false;
+            const auto isSameSession = [&](const String& requestedPath, const String& fallbackPath)
+            {
+                try
+                {
+                    return IsSameFile(requestedPath, fallbackPath);
+                }
+                catch (...)
+                {
+                    // 同じファイルと確認できなければ、一時フォルダの印も読む。
+                    bComparisonFailed = true;
+                    return false;
+                }
+            };
+            const auto readCandidate = [&](const wchar_t* directory, SessionCandidate& candidate, const String* requestedPath)
+            {
+                if (!*directory)
+                {
+                    return SessionReadResult::Missing;
+                }
+                try
+                {
+                    candidate.Path = SessionPath(directory);
+                    if (requestedPath && isSameSession(*requestedPath, candidate.Path))
+                    {
+                        return SessionReadResult::Missing;
+                    }
+                    return ReadSession(candidate);
+                }
+                catch (...)
+                {
+                    candidate.Path.clear();
+                    candidate.Info = {};
+                    candidate.Bytes.clear();
+                    return SessionReadResult::Unreadable;
+                }
+            };
+
             SessionCandidate primary, temp;
-            const auto primaryRead = *requested ? ReadSession(requestedPath, primary) : SessionReadResult::Missing;
-            const auto tempRead = *fallback && !IsSameFile(requestedPath, fallbackPath)
-                ? ReadSession(fallbackPath, temp) : SessionReadResult::Missing;
+            const auto primaryRead = readCandidate(requested, primary, nullptr);
+            const auto tempRead = readCandidate(fallback, temp, &primary.Path);
 
             // 旧形式同士でも running を優先する。両方が running で開始時刻も同じなら指定先を使う。
             const bool bPreferTemp = temp.Info.State != PreviousSessionState::None &&
@@ -209,7 +244,7 @@ namespace NorvesLib::Core::Diagnostics
             g_previous = selected.Info;
             previous.Session.swap(selected.Bytes);
 
-            if (primaryRead == SessionReadResult::Unreadable || tempRead == SessionReadResult::Unreadable)
+            if (bComparisonFailed || primaryRead == SessionReadResult::Unreadable || tempRead == SessionReadResult::Unreadable)
             {
                 return false;
             }
@@ -252,10 +287,11 @@ namespace NorvesLib::Core::Diagnostics
             return false;
         }
 
-        bool IsValidLogPath(const char* path)
+        bool IsValidLogPath(const char* path, size_t prefixBytes)
         {
             const StringView value(path ? path : "");
-            return !value.empty() && value.size() < sizeof(g_previous.LogPath) &&
+            // log= までの本文とパスに、行末の改行 1 バイトを加える。
+            return !value.empty() && prefixBytes + value.size() + 1 <= MaxSessionBytes &&
                    value.find_first_of("\r\n") == StringView::npos;
         }
 
@@ -409,34 +445,49 @@ namespace NorvesLib::Core::Diagnostics
         try
         {
             const bool bMarkersKnown = ReadPreviousSession(previous);
-            if (g_previous.State == PreviousSessionState::Running && currentLogPathUtf8)
+            try
             {
-                // log の項目がない旧形式だけ、今回のパスを前回のログとみなす。
-                const char* logPath = g_previous.bHasLogField ? g_previous.LogPath : currentLogPathUtf8;
-                if (*logPath)
+                if (g_previous.State == PreviousSessionState::Running && currentLogPathUtf8)
                 {
-                    bSameLogFile = IsSameFile(logPath, currentLogPathUtf8);
-                    ReadPreviousLog(previous, logPath);
+                    // log の項目がない旧形式だけ、今回のパスを前回のログとみなす。
+                    const char* logPath = g_previous.bHasLogField ? g_previous.LogPath : currentLogPathUtf8;
+                    if (*logPath)
+                    {
+                        bSameLogFile = IsSameFile(logPath, currentLogPathUtf8);
+                        ReadPreviousLog(previous, logPath);
+                    }
                 }
+                bPreviousSessionKnown = bMarkersKnown;
             }
-
-            // ログの照合や読み取りで例外が出た場合も、前回を判定できないままにする。
-            bPreviousSessionKnown = bMarkersKnown;
+            catch (...)
+            {
+                // ログの退避が不要とは判断できない。読み取れた印だけを退避する。
+                previous.Log.clear();
+                previous.LogName.clear();
+                previous.bLogRequired = true;
+            }
 
             const String prefix = PrepareSessionHeaders(startTime);
             if (reportsDirectory && *reportsDirectory && !prefix.empty())
             {
                 const auto record = [&](const wchar_t* directory)
                 {
-                    String reports;
-                    if (!PrepareSessionDirectory(directory, previous, reports))
+                    try
+                    {
+                        String reports;
+                        if (!PrepareSessionDirectory(directory, previous, reports))
+                        {
+                            return false;
+                        }
+
+                        // .session には、この書き込みが成功した場合に開くログのパスを残す。
+                        const char* path = shouldUseAlternateLog(true) ? alternateLogPathUtf8 : currentLogPathUtf8;
+                        return WriteRunning(reports, prefix, IsValidLogPath(path, prefix.size()) ? path : "");
+                    }
+                    catch (...)
                     {
                         return false;
                     }
-
-                    // .session には、この書き込みが成功した場合に開くログのパスを残す。
-                    const char* path = shouldUseAlternateLog(true) ? alternateLogPathUtf8 : currentLogPathUtf8;
-                    return WriteRunning(reports, prefix, IsValidLogPath(path) ? path : "");
                 };
 
                 result.bRecorded = record(reportsDirectory);
