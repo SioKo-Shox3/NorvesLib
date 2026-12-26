@@ -4,6 +4,9 @@
 #include "Core/Public/UI/UiSystem.h"
 #include "Core/Public/UI/UiWidgets.h"
 #include "Gameplay/World/InteractionService.h"
+#include "Settings/AccessibilityController.h"
+#include "Settings/AccessibilitySettings.h"
+#include <algorithm>
 
 namespace Game::UI
 {
@@ -113,8 +116,22 @@ namespace Game::UI
         {
             const float x = widgets.Scale.DpToPx(12.0f);
             const float y = widgets.Scale.DpToPx(6.0f);
-            const UiRect panel = bounds.Inset({-x, -y, -x, -y});
-            DrawPanel(widgets, UiScaleModel::SnapRect(panel), {0.0f, 0.0f, 0.0f, alpha * 0.5f});
+            const UiRect panel = UiScaleModel::SnapRect(bounds.Inset({-x, -y, -x, -y}));
+            const auto theme = Game::Settings::GetAppliedAccessibilitySettings().PromptTheme;
+            if (theme != Game::Settings::EPromptTheme::HighContrast)
+            {
+                DrawPanel(widgets, panel, {0.0f, 0.0f, 0.0f, alpha * 0.5f});
+                return;
+            }
+
+            DrawPanel(widgets, panel, {0.0f, 0.0f, 0.0f, alpha * 0.95f});
+            // フェード中に縁が重ならないよう、板の外側に描き、四隅は上下の辺に含める。
+            const float edge = std::max(1.0f, UiScaleModel::SnapPx(widgets.Scale.DpToPx(2.0f)));
+            const UiRect outer = panel.Inset({-edge, -edge, -edge, -edge});
+            DrawPanel(widgets, {outer.X, outer.Y, outer.Width, edge}, label.ColorLinear);
+            DrawPanel(widgets, {outer.X, panel.Bottom(), outer.Width, edge}, label.ColorLinear);
+            DrawPanel(widgets, {outer.X, panel.Y, edge, panel.Height}, label.ColorLinear);
+            DrawPanel(widgets, {panel.Right(), panel.Y, edge, panel.Height}, label.ColorLinear);
         }
     }
 } // namespace Game::UI

@@ -178,6 +178,11 @@ namespace Game::Session
         }
     }
 
+    const String& GameSession::GetSaveDirectory() const
+    {
+        return m_SaveDirectory;
+    }
+
     void GameSession::SetCurrentSlot(uint32_t slot)
     {
         if (m_CurrentSlot != slot)

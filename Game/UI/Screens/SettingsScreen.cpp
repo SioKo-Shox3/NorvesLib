@@ -259,6 +259,7 @@ namespace Game::UI
                 add(ERow::Accessibility, entry.LabelKey, bStore, i);
             }
             add(ERow::OutlineOccluded, "settings.accessibility.outline_occluded"_id, bStore);
+            add(ERow::PromptTheme, "settings.accessibility.prompt_theme"_id, bStore);
         }
         else
         {
@@ -503,6 +504,17 @@ namespace Game::UI
             if (DrawToggle(widgets, interaction, control, {}, bVisible))
             {
                 m_Model.SetOutlineOccludedVisible(bVisible);
+            }
+            break;
+        }
+        case ERow::PromptTheme:
+        {
+            const auto key = m_Model.GetPromptTheme() == Game::Settings::EPromptTheme::HighContrast
+                                 ? "settings.accessibility.prompt_theme.high_contrast"_id
+                                 : "settings.accessibility.prompt_theme.default"_id;
+            if (DrawButton(widgets, interaction, control, strings.Get(key)))
+            {
+                m_Model.CyclePromptTheme();
             }
             break;
         }

@@ -68,6 +68,7 @@ namespace Game::Session
         bool IsPlaying() const;
 
         void SetSaveDirectory(const NorvesLib::Core::Container::String& directory);
+        const NorvesLib::Core::Container::String& GetSaveDirectory() const;
         void SetCurrentSlot(uint32_t slot);
         uint32_t GetCurrentSlot() const;
         /// 書き込みの完了を待ち、保存内容を適用せずに今のスロットから再開できるか調べる。

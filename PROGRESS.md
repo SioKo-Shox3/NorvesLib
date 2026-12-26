@@ -19027,3 +19027,92 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 別の HDR の形式へ替えるのは Engine だけにし、スワップチェーンは使えていないことを知らせるだけにした。画像の取得に失敗して作り直しも保留になったフレームは、提示用の資源を作り直さずに飛ばす。
   - 既知の限界: 使える形式が反映の直前に変わると、替わるまでの数フレームは SDR で表示される。HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、画面構成の変更・モニターの移動・最小化からの復帰・窓が前面に戻る・設定の変更のどれかが起きるまで SDR のままになる。
   - サーフェスの情報の取得とスワップチェーンの作成そのものの失敗は、これまでどおり致命的なエラーとして扱う。
+- U1 操作の案内の配色を HUD に効かせ、設定の画面に行を出す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P1 操作の案内の高コントラストの配色 完了（2026-12-26、run 20261226-070242・反復 1）
+
+- Done:
+  - `Game/UI/InteractionPromptHud.cpp` の `Draw` が、描くたびに今当てている `PromptTheme` を読む。標準のときは今までと同じ値で描く。高コントラストのときは、黒の板（不透明度 95%）に白の文字を載せ、板の外側に白の縁取り（2dp、最低 1px）を付ける。設定を変えると次に描くフレームから効く。
+  - 設定の画面のアクセシビリティの節の最後に「操作の案内の配色」の行（標準 / 高コントラスト）を足した。押すと切り替わり、`CommitAccessibilitySettings` で反映と保存をする。
+- 証拠: `.harness/runs/20261226-070242/G15-GR120-HIGHLIGHT-P1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0）。Game は起動していない。
+- Next: 人が見るときの見どころ: 設定の画面のアクセシビリティの節の最後の行で高コントラストに切り替え、操作できる物に近づいたときに画面の下に出る案内が、暗い板・白の文字・白の縁取りになること。標準に戻すと元の見た目に戻ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 縁取りは板の外側に描くので、高コントラストのときは案内の板が上下左右に 2dp ずつ大きく見える。フェード中に縁だけ濃くならないよう、板と縁は重ねていない。
+  - 既知の限界: `SetAccessibilityRows` で外から行を渡したときは、ほかの組み込みの行と同じく、この行も出ない。
+
+- U1 タイトルとポーズのメニューから、セーブとロード・設定・クレジットの画面を開く: 着地(直し 1 回)
+## G15-GR69-TEXT-CHECK-P1 タイトルとポーズから設定・セーブとロード・クレジットを開く 完了（2026-12-26、run 20261226-061254・反復 1）
+  - タイトルに「ロード」「設定」「クレジット」、ポーズに「セーブ」「ロード」「設定」の行を足した。ボタンの ID は選択肢ごとの固定の値（今までの値は変えず、後ろに足した）。「戻る」で閉じると、開いた行にフォーカスが戻る。
+  - 3 つの画面を持ち、積む・閉じる・ロードの成功を受け取る処理は `Game/GameModes/Flow/FlowMenuScreens.{h,cpp}`（新規）にまとめ、`TitleMode` と `PauseMenuMode` が使う。
+  - ポーズでロードに成功すると `RequestReset(InGame)` で全部のモードを後始末してから入り直し、タイトルでは `RequestChange(InGame)` で入る。失敗すると画面は閉じず、ロードの画面に `save.load_failed` が出る。
+  - ポーズの「セーブ」の行とセーブの画面は、同じ `SaveLoadScreenConfig::bManualSaveAllowed`（`FlowMenuServices::SaveLoad`。既定 true）を見る。タイトルではまだプレイしていないので常に false にし、ロードだけを出す。
+- 証拠: `.harness/runs/20261226-061254/G15-GR69-TEXT-CHECK-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動）:
+  - タイトルで「設定」「クレジット」「ロード」を開いて戻ると、開いた行が選ばれていること。開いている間、タイトルの文字が上の画面に重ならないこと。
+  - ポーズで「セーブ」した後に「ロード」すると、シーンが入り直して再開すること。
+  - 設定で UI の倍率を 2.5 にしても、タイトルとポーズの全部の行が画面に収まること。
+  - 判断: 同じ層では文字が必ず面の上に描かれるので、設定などを開いている間、下のタイトルとポーズは描かないようにした。
+  - 判断: ポーズの上に画面を開いたまま窓を閉じる操作をすると、その画面を閉じてから終了の確認を出す（確認の小窓の文字が重なるのと、キーの割り当ての入力待ちが操作を取るのを防ぐ）。「いいえ」でポーズに戻る。
+  - paths の外で変えたファイル: `Game/UI/Screens/FlowScreenLayout.cpp`。行が増え、UI の倍率が 2 を超えると上下の行が画面の外に出るため、高さが足りないときだけ行の高さと間隔を縮める。足りるときの配置は変わらない。
+  - 解決済み（反復 2 の U2）: 敵の撃破が完了する前（`DefeatGate` に保留が残っている間）にポーズからロードすると、捨てたプレイの撃破が読み込んだ進行に混ざる不具合。起票は要らない。
+- G15-GR69-TEXT-CHECK-P1 の評価で挙がった、保留中の撃破が読み込んだ進行に混ざる不具合は、反復 2 の U2 で解決済み。起票は要らない。
+- U2 ロードした進行を、前のプレイの後始末が済んでから適用し直す: 着地(直し 1 回)
+## G15-GR69-TEXT-CHECK-P1 差し戻しの直し（ロードした進行に前のプレイの結果を混ぜない） 完了（2026-12-26、run 20261226-061254・反復 2）
+- Done:
+  - 差し戻しの 2 件を直した。ロードは進行をその場で適用するが、前のシーンが片付くのは 2 フレーム後で、その間に前のシーンの位置で地図が発見済みになり、後始末の後に保留中の撃破が完了して進行に加わっていた。
+  - `GameApplicationHandler` が読み込んだ進行の写しを持ち、InGame を作るとき（前のモードの後始末の後、新しいシーンに入る前）に `RestoreLoadedProgress` で適用し直す。地図の発見・撃破・状態の値・枯れ度の全部が、読み込んだ内容に戻る。
+  - 適用し直す前に、`DefeatGate` に残っている保留中の撃破を全部片付け、遭遇領域の撃破済みの記録も消す。同じ ID の敵は、新しいプレイで倒せばまた数えられる。
+  - 「はじめから」を選ぶと写しを捨てるので、ロードした後にタイトルへ戻って新しく始めても、読み込んだ進行は出てこない。
+- 証拠: `.harness/runs/20261226-061254/G15-GR69-TEXT-CHECK-P1-iter2-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで、警告 0）。試験は作らない・回さない決まりなので足していない。Game は起動していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動し、`Assets/Config/game_flow.json` の `inGameScene` を `grassland` にする）: セーブした後に未発見の場所まで歩き、ポーズからロードして地図を開くと、その場所が未発見に戻っていること。
+  - 判断: `DefeatGate` に撃破を捨てる関数は足さず、公開済みの `Update` に「持ち主は誰も生きていない」と答えて撃破を完了させ、その結果を読み込んだ進行で上書きする形にした。`Library/` を変えずに済む。このとき `OnProgressionDefeatCompleted`・`OnDefeatCompleted`・`OnFinalUnlocked` の通知は出る（今、Game 側にこれらを受け取る処理は無い）。
+  - 要起票: 遭遇領域の撃破済みの記録（`EncounterService` の `ClearedIds`）が、タイトルへ戻って「はじめから」を選んでも残る。`EncounterService::Reset` を呼ぶのは `GameplayModule::Shutdown` とロードの後の `RestoreLoadedProgress` だけで、`ResetProgressForNewGame` は呼ばない。前のプレイで撃破した領域は、新しいプレイで最初から撃破済みになる。コードを読んで確かめた（今の Game のシーンに遭遇領域を置くものは無いので、まだ起きない）。
+- Done:
+- Notes:
+
+
+- Notes:
+- U3 プレイを作り直すたびに敵の地図の番号を振り直し、ロードの後に前のプレイの発見と一時的な値を残さない: 着地(直し 0 回)
+## G15-GR69-TEXT-CHECK-P1 差し戻しの直し（ロードの後も、発見した敵の印が地図に残るようにする） 完了（2026-12-26、run 20261226-070115・反復 1）
+- Done:
+  - 統合ブランチを取り込んだ（衝突は `PROGRESS.md` の追記だけ。両方を残した）。
+  - 敵の地図のマーカーの番号を、`InGame` のモードを作るたびに 1 から振り直すようにした（`MapRuntime::ResetEnemyMarkerIds`）。はじめから・つづきから・ロードのどれでも走る。前は同じ地域で作り直すと番号が続き、保存した印の `enemy:a` に対して、作り直した敵が `enemy:a#2` になって未発見に戻っていた。
+  - ロードした進行を適用し直す前に、地図の発見済みの格子とマーカーの印を消すようにした。セーブの地図のデータを読めないときは、前のプレイの発見を残さず、未発見から始まる。
+  - 同じ所で、プレイ中だけの状態の値（`GameStateScope::Session`）も既定へ戻すようにした。
+- 証拠: `.harness/runs/20261226-070115/G15-GR69-TEXT-CHECK-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 3 つの .cpp のコンパイルと Game.exe のリンクまで。変えたファイルの警告は 0）。試験は作らない・回さない決まりなので足していない。Game は起動していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動し、`Assets/Config/game_flow.json` の `inGameScene` を `grassland` にする）: セーブした後に未発見の場所まで歩き、ポーズからロードして地図を開くと、その場所が未発見に戻っていること。敵の印は、今のシーンに対象の敵がいないので画面では確かめられない。
+- Notes:
+  - 既知の限界: 1 回のプレイの途中で敵が作り直されたときの番号は、この項目では扱わない（番号は続きから付く）。
+  - 既知の限界: この変更より前に、同じ起動の中で 2 回目以降のプレイから保存したセーブには `enemy:a#2` のような印が残っていることがある。その印は、ロードしても元の敵には付かない。
+
+- U1 シルエットの深度の比較とバイアスを深度の規約に合わせる: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P3 遮蔽物に隠れた主人公のシルエットを、逆 Z でも描けるようにする 完了（2026-12-26、run 20261226-071301・反復 1）
+- Done: `HeroSilhouettePass.cpp` の `PrepareTargets` が `DepthConvention::IsReversed()` を見て、パイプラインの深度の設定を選ぶようにした。逆 Z は `Less`・定数 `+4.0`・傾き `+0.125`、標準 Z は今までと同じ `Greater`・`-4.0`・`-0.125`。コメントも両方の規約に合わせた。シルエットの既定（無効）・色・不透明度・描く対象・シェーダー・ほかのパスは変えていない。
+- 手計算（近方面 0.1 m・遠方面 1000 m、主人公 10 m、遮蔽物 5 m。バイアスは定数の分だけ。傾きの分も同じ向きに足されるので、遮蔽物の無い所の結果は変わらない）:
+
+  | 規約 | 主人公の深度 | バイアスの後 | 遮蔽物の深度 | 遮蔽物の後ろ | 遮蔽物なし（自分の深度と比べる） |
+  |---|---|---|---|---|---|
+  | 逆 Z | 0.00990099 | 主人公の深度 + 3.7e-9 | 0.01990199 | 主人公 < 遮蔽物なので `Less` を通る（描く） | 自分より大きいので `Less` を通らない（描かない） |
+  | 標準 Z | 0.99009901 | 主人公の深度 − 2.4e-7 | 0.98009801 | 主人公 > 遮蔽物なので `Greater` を通る（描く） | 自分より小さいので `Greater` を通らない（描かない） |
+
+- 証拠: `.harness/runs/20261226-071301/G15-GR120-HIGHLIGHT-P3-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`HeroSilhouettePass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での見え方は未確認。
+- Next: 人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なること。遮蔽物の無い所では何も重ならないこと。
+- Notes: 遮蔽物が主人公のすぐ手前（バイアスの幅の内側）にあるときは描かれない。前からの性質で、幅の大きさは変えていない。
+
+- U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
+- Done:
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
+  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
+- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。

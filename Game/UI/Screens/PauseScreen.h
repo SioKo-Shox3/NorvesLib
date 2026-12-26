@@ -14,11 +14,16 @@ namespace Game::UI
             Resume = 1,
             ReturnToTitle = 2,
             Quit = 3,
-            ReturnToLauncher = 4
+            ReturnToLauncher = 4,
+            Save = 5,
+            Load = 6,
+            Settings = 7
         };
 
         PauseScreen();
         void SetShowLauncherItem(bool bShow);
+        void SetShowSaveItem(bool bShow);
+        void SetCoveredByMenu(bool bCovered);
         EChoice ConsumeChoice();
 
         void OnEnter() override;
@@ -29,6 +34,9 @@ namespace Game::UI
     private:
         EChoice m_Choice = EChoice::None;
         bool m_bShowLauncherItem = false;
+        bool m_bShowSaveItem = true;
+        uint32_t m_FocusSlot = 0;
+        bool m_bCoveredByMenu = false;
         bool m_bNeedsInitialFocus = false;
     };
 } // namespace Game::UI

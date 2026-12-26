@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Core/Public/GameMode/IGameMode.h"
+#include "FlowMenuScreens.h"
 #include "UI/Screens/TitleScreen.h"
 
 namespace Game::Pause
@@ -19,7 +20,7 @@ namespace Game::GameModes
     class TitleMode final : public NorvesLib::Core::GameMode::IGameMode
     {
     public:
-        TitleMode(Game::Session::GameSession& session, Game::Pause::PauseMenu* devPauseMenu);
+        TitleMode(Game::Session::GameSession& session, Game::Pause::PauseMenu* devPauseMenu, const FlowMenuServices& services);
 
         NorvesLib::Core::GameMode::GameModeEnterResult Enter(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
         void Tick(NorvesLib::Core::GameMode::GameModeContext& ctx, float deltaTime) override;
@@ -33,6 +34,7 @@ namespace Game::GameModes
         Game::Session::GameSession& m_Session;
         Game::Pause::PauseMenu* m_pDevPauseMenu;
         Game::UI::TitleScreen m_Screen;
+        FlowMenuScreens m_Menus;
         bool m_bLeaving = false;
     };
 } // namespace Game::GameModes

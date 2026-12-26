@@ -13,11 +13,15 @@ namespace Game::UI
             None = 0,
             NewGame = 1,
             Continue = 2,
-            Quit = 3
+            Quit = 3,
+            Load = 4,
+            Settings = 5,
+            Credits = 6
         };
 
         TitleScreen();
         void SetContinueEnabled(bool bEnabled);
+        void SetCoveredByMenu(bool bCovered);
         EChoice ConsumeChoice();
 
         void OnEnter() override;
@@ -28,6 +32,8 @@ namespace Game::UI
     private:
         EChoice m_Choice = EChoice::None;
         bool m_bContinueEnabled = false;
+        uint32_t m_FocusSlot = 0;
+        bool m_bCoveredByMenu = false;
         bool m_bNeedsInitialFocus = false;
     };
 } // namespace Game::UI
