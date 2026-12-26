@@ -844,6 +844,9 @@ namespace NorvesLib::Core::Rendering
          * @return 成功時true
          */
         bool CreateSwapChainFramebuffers();
+        void InvalidateSwapChainPresentationResources();
+        template <typename... Args>
+        bool FailPresentationResources(const char* message, Args... args);
 
         /**
          * @brief スワップチェーン依存の描画リソースを再生成
@@ -880,7 +883,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_PresentationLoadFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationClearFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationLoadFramebuffers;
-        bool m_bSwapChainFramebuffersReady = false;
+        enum class PresentationResourceState : uint8_t
+        {
+            Pending,
+            Ready,
+            Failed
+        };
+        PresentationResourceState m_PresentationResourceState = PresentationResourceState::Pending;
         RHI::Format m_SwapChainFormat = RHI::Format::UNKNOWN;
 
         // テスト三角形用リソース（将来的にマテリアルシステムに移行）

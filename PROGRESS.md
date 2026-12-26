@@ -18664,3 +18664,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 表示の設定に HDR の 3 欄を足して保存し、使う方式と輝度を決める純関数を作る: 着地(直し 0 回)
 - U3 スワップチェーンに候補の照会と、寸法・VSync・HDR をまとめて替える口を足す: 着地(直し 0 回)
 - U4 HDR の BackBuffer の撮影を読み戻し、線形の EXR で保存する共通の関数を作る: 着地(直し 0 回)
+- U5 提示の資源の作り直しに失敗したときに未準備のままにし、古い提示の要求を解除する: 着地(直し 0 回)

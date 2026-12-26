@@ -3220,9 +3220,9 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         // 5. Framebuffers（スワップチェーンイメージごと）
         // ========================================
+        InvalidateSwapChainPresentationResources();
         if (!CreateSwapChainFramebuffers())
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffers");
             return false;
         }
 
@@ -3550,6 +3550,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_PresentationResourceState = PresentationResourceState::Ready;
         m_bInitialized = true;
         LOG_INFO("RenderingCoordinator::Initialize() - Initialization completed successfully");
         return true;
@@ -5054,7 +5055,7 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
-        m_bSwapChainFramebuffersReady = false;
+        m_PresentationResourceState = PresentationResourceState::Pending;
         m_RenderPass.reset();
         m_PresentationLoadRenderPass.reset();
         m_GraphPresentationClearRenderPass.reset();
@@ -6975,15 +6976,18 @@ namespace NorvesLib::Core::Rendering
         {
             const uint32_t presentationBufferCount = swapChain->GetBufferCount();
             const bool bPresentationResourcesMatchSwapChain =
-                m_bSwapChainFramebuffersReady &&
+                m_PresentationResourceState == PresentationResourceState::Ready &&
                 m_SwapChainFramebuffers.size() == presentationBufferCount &&
                 m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
                 m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
                 m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
-            if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+            // 最小化で画像がなくなった場合は、BeginFrame が画像を取得せずに復帰を待つ。
+            if (presentationBufferCount == 0)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "画像の取得の前に、スワップチェーンの提示用の資源を用意できませんでした");
+                InvalidateSwapChainPresentationResources();
+            }
+            else if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+            {
                 publishIncompleteStats();
                 return;
             }
@@ -7021,11 +7025,7 @@ namespace NorvesLib::Core::Rendering
             UpdateRenderResolution(swapChainWidth, swapChainHeight);
             RequestCanvasCameraSync();
 
-            if (!RecreateSwapChainPresentationResources())
-            {
-                NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "Failed to recreate swapchain presentation resources after acquire failure");
-            }
+            RecreateSwapChainPresentationResources();
 
             for (auto &view : m_Views)
             {
@@ -7970,12 +7970,8 @@ namespace NorvesLib::Core::Rendering
             m_Width = presentWidth;
             m_Height = presentHeight;
             m_SwapChainFormat = presentFormat;
-            m_bSwapChainFramebuffersReady = false;
-            m_SwapChainFramebuffers.clear();
-            m_PresentationLoadFramebuffers.clear();
-            m_GraphPresentationClearFramebuffers.clear();
-            m_GraphPresentationLoadFramebuffers.clear();
-            m_DepthTexture.reset();
+            // 読み取った変更は、次の画像取得前に作り直せるまで未準備の状態で保持する。
+            InvalidateSwapChainPresentationResources();
 
             UpdateRenderResolution(presentWidth, presentHeight);
             RequestCanvasCameraSync();
@@ -8733,10 +8729,7 @@ namespace NorvesLib::Core::Rendering
             m_Screen.Resize(m_Width, m_Height);
         }
 
-        if (!RecreateSwapChainPresentationResources())
-        {
-            NORVES_LOG_ERROR("RenderingCoordinator", "画面設定の変更時に表示資源を作り直せませんでした");
-        }
+        RecreateSwapChainPresentationResources();
 
         for (auto &view : m_Views)
         {
@@ -8808,15 +8801,36 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    void RenderingCoordinator::InvalidateSwapChainPresentationResources()
     {
-        m_bSwapChainFramebuffersReady = false;
+        if (m_PresentationResourceState == PresentationResourceState::Ready)
+        {
+            m_PresentationResourceState = PresentationResourceState::Pending;
+        }
+
+        // 記録の開始前か提出後に、直前の要求と結果が持つバックバッファなどの参照を手放す。
+        m_PresentationPass.SetRequest(PresentationPassRequest{});
         m_SwapChainFramebuffers.clear();
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
         m_DepthTexture.reset();
+    }
 
+    template <typename... Args>
+    bool RenderingCoordinator::FailPresentationResources(const char* message, Args... args)
+    {
+        // 作り直しが成功するまで、再試行のたびに同じ失敗を記録しない。
+        if (m_PresentationResourceState != PresentationResourceState::Failed)
+        {
+            m_PresentationResourceState = PresentationResourceState::Failed;
+            NORVES_LOG_ERROR("RenderingCoordinator", message, args...);
+        }
+        return false;
+    }
+
+    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    {
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain ||
             !m_RenderPass ||
@@ -8824,21 +8838,25 @@ namespace NorvesLib::Core::Rendering
             !m_GraphPresentationClearRenderPass ||
             !m_GraphPresentationLoadRenderPass)
         {
-            return false;
+            return FailPresentationResources("提示用のスワップチェーンかレンダーパスがありません");
         }
 
-        // デプステクスチャの作成
+        const uint32_t imageCount = swapChain->GetBufferCount();
+        if (imageCount == 0)
+        {
+            return FailPresentationResources("提示用の画像がありません");
+        }
+
+        // 深度テクスチャの作成
         RHI::TextureDesc depthDesc = RHI::TextureDesc::DepthStencil(
             swapChain->GetWidth(), swapChain->GetHeight(),
             RHI::Format::D32_FLOAT, "DepthBuffer");
         m_DepthTexture = m_Device->CreateTexture(depthDesc);
         if (!m_DepthTexture)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create depth texture");
-            return false;
+            return FailPresentationResources("提示用の深度テクスチャを作成できません");
         }
 
-        uint32_t imageCount = swapChain->GetBufferCount();
         m_SwapChainFramebuffers.reserve(imageCount);
         m_PresentationLoadFramebuffers.reserve(imageCount);
         m_GraphPresentationClearFramebuffers.reserve(imageCount);
@@ -8847,7 +8865,12 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t i = 0; i < imageCount; ++i)
         {
             RHI::FramebufferDesc fbDesc;
-            fbDesc.colorTargets.push_back(swapChain->GetBackBuffer(i));
+            const auto backBuffer = swapChain->GetBackBuffer(i);
+            if (!backBuffer)
+            {
+                return FailPresentationResources("提示用の画像を取得できません（image=%u）", i);
+            }
+            fbDesc.colorTargets.push_back(backBuffer);
             fbDesc.depthStencilTarget = m_DepthTexture;
             fbDesc.renderPass = m_RenderPass;
             fbDesc.width = swapChain->GetWidth();
@@ -8856,8 +8879,7 @@ namespace NorvesLib::Core::Rendering
             auto framebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!framebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_SwapChainFramebuffers.push_back(framebuffer);
@@ -8866,8 +8888,7 @@ namespace NorvesLib::Core::Rendering
             auto loadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!loadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_PresentationLoadFramebuffers.push_back(loadFramebuffer);
@@ -8876,8 +8897,7 @@ namespace NorvesLib::Core::Rendering
             auto graphClearFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphClearFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation clear framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_GraphPresentationClearFramebuffers.push_back(graphClearFramebuffer);
@@ -8886,24 +8906,31 @@ namespace NorvesLib::Core::Rendering
             auto graphLoadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphLoadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_GraphPresentationLoadFramebuffers.push_back(graphLoadFramebuffer);
         }
 
-        LOG_INFO("Created %u swapchain framebuffers with depth buffer", imageCount);
-        m_bSwapChainFramebuffersReady = true;
+        LOG_INFO("深度バッファ付きのフレームバッファを %u 個作成しました", imageCount);
         return true;
     }
 
     bool RenderingCoordinator::RecreateSwapChainPresentationResources()
     {
+        InvalidateSwapChainPresentationResources();
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain || !m_Device)
         {
+            return FailPresentationResources("スワップチェーンか描画デバイスがありません");
+        }
+        if (swapChain->GetBufferCount() == 0)
+        {
             return false;
+        }
+        if (!m_BlitVertexShader || !m_BlitFragmentShader || !m_BlitSampler || m_BlitDescriptorSets.empty())
+        {
+            return FailPresentationResources("提示用の Blit に必要な資源がありません");
         }
 
         RHI::AttachmentDesc colorAttachment;
@@ -8938,8 +8965,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderPass = m_Device->CreateRenderPass(renderPassDesc);
         if (!m_RenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::AttachmentDesc loadColorAttachment = colorAttachment;
@@ -8960,8 +8986,7 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadRenderPass = m_Device->CreateRenderPass(loadRenderPassDesc);
         if (!m_PresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation load render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Load）");
         }
 
         RHI::AttachmentDesc graphClearColorAttachment = colorAttachment;
@@ -8987,8 +9012,7 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationClearRenderPass = m_Device->CreateRenderPass(graphClearRenderPassDesc);
         if (!m_GraphPresentationClearRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation clear render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::RenderPassDesc graphLoadRenderPassDesc;
@@ -8999,8 +9023,7 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationLoadRenderPass = m_Device->CreateRenderPass(graphLoadRenderPassDesc);
         if (!m_GraphPresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation load render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Load）");
         }
         m_SwapChainFormat = swapChain->GetFormat();
 
@@ -9008,15 +9031,13 @@ namespace NorvesLib::Core::Rendering
             swapChain->GetPresentationSurfaceDesc();
         if (!RHI::IsSupportedPresentationSurface(presentationSurface, m_SwapChainFormat))
         {
-            NORVES_LOG_ERROR("RenderingCoordinator",
-                             "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
-                             static_cast<unsigned int>(m_SwapChainFormat),
-                             static_cast<unsigned int>(presentationSurface.ColorSpace),
-                             static_cast<unsigned int>(presentationSurface.Transfer));
-            return false;
+            return FailPresentationResources(
+                "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                static_cast<unsigned int>(m_SwapChainFormat),
+                static_cast<unsigned int>(presentationSurface.ColorSpace),
+                static_cast<unsigned int>(presentationSurface.Transfer));
         }
 
-        if (m_BlitVertexShader && m_BlitFragmentShader && !m_BlitDescriptorSets.empty())
         {
             RHI::DescriptorSetDesc blitDsDesc;
             RHI::DescriptorBinding texBinding;
@@ -9040,8 +9061,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
             if (!presentationParamsBuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを再作成できません");
-                return false;
+                return FailPresentationResources("提示用の符号化定数バッファを再作成できません");
             }
             presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
             for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
@@ -9073,8 +9093,7 @@ namespace NorvesLib::Core::Rendering
             m_BlitPipeline = m_Device->CreateGraphicsPipeline(blitPipelineDesc);
             if (!m_BlitPipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate blit pipeline");
-                return false;
+                return FailPresentationResources("提示用の Blit パイプラインを再作成できません");
             }
         }
 
@@ -9100,17 +9119,18 @@ namespace NorvesLib::Core::Rendering
             m_TrianglePipeline = m_Device->CreateGraphicsPipeline(triPipelineDesc);
             if (!m_TrianglePipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate triangle pipeline");
-                return false;
+                return FailPresentationResources("三角形の描画パイプラインを再作成できません");
             }
         }
 
-        const bool bCreated = CreateSwapChainFramebuffers();
-        if (bCreated)
+        if (!CreateSwapChainFramebuffers())
         {
-            swapChain->ConsumePresentationDirty();
+            return false;
         }
-        return bCreated;
+
+        swapChain->ConsumePresentationDirty();
+        m_PresentationResourceState = PresentationResourceState::Ready;
+        return true;
     }
 
 } // namespace NorvesLib::Core::Rendering
