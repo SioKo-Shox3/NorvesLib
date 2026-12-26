@@ -158,6 +158,7 @@ namespace Game::FastTravel
         m_bPrefetching = false;
         m_Points.clear();
         ClearFastTravelNodes(m_Registry);
+        UpdateReachedMarkers();
         m_RestRegistry.Clear();
     }
 
@@ -188,7 +189,7 @@ namespace Game::FastTravel
     {
         CollectRestPoints(m_Engine->GetWorld(), m_Points);
         MergeFastTravelNodes(m_Points, m_Registry);
-        MarkReachedMarkersDiscovered();
+        UpdateReachedMarkers();
 
         // 休息の可否は移動先の解放とは独立に扱い、休めなくなった寝床も表から外す。
         Container::VariableArray<FastTravelRestPoint> beds;
@@ -201,7 +202,7 @@ namespace Game::FastTravel
         MergeFastTravelNodes(beds, m_RestRegistry);
     }
 
-    void FastTravelRuntime::MarkReachedMarkersDiscovered()
+    void FastTravelRuntime::UpdateReachedMarkers()
     {
         if (!m_Map)
         {
@@ -210,10 +211,32 @@ namespace Game::FastTravel
 
         Container::VariableArray<Container::String> reached;
         m_Registry.GetReachedNodeIds(reached);
-        for (const auto& id : reached)
+        Container::VariableArray<UI::Map::MapMarkerDesc> markers;
+        markers.reserve(reached.size());
+        // 到達済みの ID は登録順に並ぶので、行き先の定義も同じ順に一度だけたどる。
+        auto id = reached.begin();
+        for (const auto& node : m_Registry.GetNodes())
         {
-            m_Map->GetMarkers().MarkDiscovered(UI::Map::MapMarkerSceneSource::MakeRestMarkerId(id));
+            if (id == reached.end())
+            {
+                break;
+            }
+            if (node.Id != *id)
+            {
+                continue;
+            }
+            ++id;
+
+            auto& marker = markers.emplace_back();
+            marker.Id = UI::Map::MapMarkerSceneSource::MakeRestMarkerId(node.Id);
+            marker.Category = UI::Map::MapMarkerCategory::Bed;
+            marker.LabelKey = node.NameKey;
+            marker.WorldX = node.Position.x;
+            marker.WorldZ = node.Position.z;
+            marker.YawDegrees = node.YawDegrees;
+            m_Map->GetMarkers().MarkDiscovered(marker.Id);
         }
+        m_Map->SetRetainedSceneMarkers(std::move(markers));
     }
 
     void FastTravelRuntime::RequestRest(uint64_t objectId)
@@ -258,7 +281,7 @@ namespace Game::FastTravel
     {
         if (m_Registry.NotifyUnlockEvent(id, event))
         {
-            MarkReachedMarkersDiscovered();
+            UpdateReachedMarkers();
             NORVES_LOG_INFO("FastTravel", "FAST_TRAVEL_REACHED node=%s", id.c_str());
         }
     }
@@ -405,6 +428,6 @@ namespace Game::FastTravel
     void FastTravelRuntime::ReadReached(const Game::Save::ProgressSaveData& data)
     {
         m_Registry.ReadReached(data);
-        MarkReachedMarkersDiscovered();
+        UpdateReachedMarkers();
     }
 } // namespace Game::FastTravel

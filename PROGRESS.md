@@ -18937,3 +18937,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G15-GR71-TRAVEL-WIRE 要起票: 無効なカメラに付いた `SpringArmComponent` をプレイヤーの追従カメラより先にワールドへ配置すると、`Game/UI/Map/MapWorldSources.cpp:74-86` の `FindMapPlayerPose` がカメラや腕の有効状態を確認せず最初の腕の支点を使うため、地図の現在地と発見半径の判定が別の対象の位置になる。
 - U14 到着を物理のステップの成功で確定し、選んだ有効なカメラだけにカットの印を付ける: 着地(直し 0 回)
+- U15 読み込みを解除した区画にある到達済みの地点を地図に残す: 着地(直し 0 回)

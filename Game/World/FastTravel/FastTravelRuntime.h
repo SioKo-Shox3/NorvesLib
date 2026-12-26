@@ -56,7 +56,8 @@ namespace Game::FastTravel
         void ResetScene(bool detach);
         void OnInteractionTriggered(const Container::String& actionId, uint64_t objectId);
         void RefreshPoints();
-        void MarkReachedMarkersDiscovered();
+        // 到達済みの地点を発見済みにし、区画の読み込みが解除された後も地図に残す。
+        void UpdateReachedMarkers();
         void RequestRest(uint64_t objectId);
         void UnlockNearby();
         void NotifyUnlock(const Container::String& id, EFastTravelUnlockEvent event);

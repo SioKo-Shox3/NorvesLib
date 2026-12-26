@@ -159,7 +159,7 @@ namespace Game::UI::Map
                 CollectEntity(*child, out, seen);
             }
         }
-    }
+    } // namespace
 
     Container::String MapMarkerSceneSource::MakeRestMarkerId(const Container::String& pointId)
     {
@@ -174,6 +174,16 @@ namespace Game::UI::Map
     void MapMarkerSceneSource::SetWorld(const NorvesLib::Core::World* world)
     {
         m_World = world;
+    }
+
+    bool MapMarkerSceneSource::SetRetainedMarkers(Container::VariableArray<MapMarkerDesc> markers)
+    {
+        if (m_RetainedMarkers == markers)
+        {
+            return false;
+        }
+        m_RetainedMarkers = std::move(markers);
+        return true;
     }
 
     const char* MapMarkerSceneSource::GetSourceName() const
@@ -193,5 +203,12 @@ namespace Game::UI::Map
         {
             CollectEntity(*root, out, seen);
         }
+        for (const auto& marker : m_RetainedMarkers)
+        {
+            if (seen.insert(marker.Id).second)
+            {
+                out.push_back(marker);
+            }
+        }
     }
-}
+} // namespace Game::UI::Map
