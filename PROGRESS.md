@@ -18728,3 +18728,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G15-GR71-TRAVEL-WIRE-P1 起票不要（この項目の反復 2 で直す）: 引数なしのランチャー起動から草原シーン（`grassland`）へ入っても、`GameApplicationHandler::OnPostInitialize` で起動時に空地域で取り付けたダミー地図のまま `MapRuntime::Attach` し直されず、草原の地図表示と発見状況の保存・復元が働かない。また、草原シーンからポーズメニューでランチャーへ戻っても `MapRuntime::Detach` が呼ばれない。
 - U2 シーンの切り替えに合わせて地図を取り付け直し、発見状況を書き戻して復元する: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 シーンの切り替えに合わせた地図の取り付け直し（2026-12-26、run 20261226-051113・反復 2）
+
+- Done: 差し戻しの指摘（ランチャーと草原の間で地図が切り替わらない）を直した。これで、ランチャーから草原へ入ったときに保存済みの発見状況が戻り、草原からランチャーへ戻ったときに発見状況が `m_ProgressSaveData` へ書き戻される。
+  - `CreateGameModeStateMachine` でランチャーと各シーンのモードを登録するとき、モードを作った時点でそのシーンの地図の地域を控えるようにした（`ResolveMapRegionForGameMode`）。Release でも働く。
+  - 次の `OnUpdate` の始めに、取り付け済みの地域と違えば `MapRuntime::Attach` で取り付け直し、`ApplyMapProgress` で復元する。`Attach` は先頭で `Detach` を呼ぶので、出たシーンの格子と印は取り外しの前に書き戻される。
+- 証拠: `.harness/runs/20261226-051113/G15-GR71-TRAVEL-WIRE-P1-iter2-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、動きはコードを追って確かめた。
+- 採った判断: 取り付け直しは切り替えのその場ではなく次の更新で行う。同じフレームで積んだミニマップの描画が、手放すテクスチャを使うため。その間に保存が来ても、残っている格子から書くので発見は消えない。一時停止・カットシーン・タイトルとエンディングでは取り付け直さず、保存は付いたままの地図から書く。地域の無いシーンどうしの行き来でも取り付け直さない。
+- 人が見るときの見どころ: 引数なしで起動し、ランチャーから草原へ入って歩き、ポーズメニューでランチャーへ戻ってもう一度草原へ入る。晴らした霧とマーカーがそのまま残る。
+- Next: なし。
