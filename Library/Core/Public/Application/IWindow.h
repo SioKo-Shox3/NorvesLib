@@ -203,6 +203,10 @@ public:
     /// ループの間はフレームが止まるので、GameThread はメッセージの処理から戻った後に呼び、止まっていた時間を経過時間に入れない。
     virtual uint32_t ConsumeModalLoopExits() noexcept { return 0; }
 
+    /// 前回の取り出しから表示環境が変わった回数を返し、回数を 0 に戻す。
+    /// OS から画面構成の変更通知が届くたびに 1 回、窓の表示先が別のモニターに移るたびに 1 回と数える。
+    virtual uint32_t ConsumeDisplayEnvironmentChanges() noexcept { return 0; }
+
     /// 開発用にフォーカス喪失を再現する間、実際のフォーカスがあっても
     /// OS のキー・文字・マウス・ホイール・raw mouse 入力を入力系へ渡さないようにする。
     virtual void SetInputSuppressed(bool suppressed) noexcept { (void)suppressed; }

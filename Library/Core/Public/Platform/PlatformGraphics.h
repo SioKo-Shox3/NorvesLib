@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Platform/NativeWindowHandle.h"
 #include "RHI/RHIDeviceDesc.h"
 
 namespace NorvesLib::Core::Platform
@@ -26,5 +27,18 @@ namespace NorvesLib::Core::Platform
      * @note GraphicsAPI::Default は解決後の API を渡すこと（Default 自体は false を返す）
      */
     bool IsGraphicsAPISupported(RHI::GraphicsAPI api);
+
+    /// 窓のあるモニターの表示情報。輝度は nit 単位で、0 は不明を表す。
+    struct DisplayHdrInfo
+    {
+        bool bValid = false;                    ///< 出力情報を取得できたか。false なら他の値は使わない。
+        bool bHdrEnabled = false;               ///< OS で HDR が有効か。
+        float MaxLuminanceNits = 0.0f;          ///< パネルのピーク輝度。
+        float MaxFullFrameLuminanceNits = 0.0f; ///< 画面全体での最大輝度。
+        float SdrWhiteNits = 0.0f;              ///< OS が SDR の白に割り当てる輝度。
+    };
+
+    /// 窓の表示先を照会する。SDR の白だけが不明な場合も出力情報は有効。
+    DisplayHdrInfo QueryDisplayHdrInfo(const NativeWindowHandle& window) noexcept;
 
 } // namespace NorvesLib::Core::Platform

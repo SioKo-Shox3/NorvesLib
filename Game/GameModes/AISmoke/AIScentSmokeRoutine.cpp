@@ -242,11 +242,12 @@ namespace Game::GameModes
             if (!ProjectSample(view.ViewProjectionMatrix, data.BandPoint, frame.Width, frame.Height, band) ||
                 !ProjectSample(view.ViewProjectionMatrix, data.ReferencePoint, frame.Width, frame.Height, reference))
                 return "capture_point_offscreen";
-            if (!Game::Debug::SaveCapturedFramePng(frame, data.CapturePath))
+            Container::String writtenPath;
+            if (!Game::Debug::SaveCapturedFrameImage(frame, data.CapturePath, &writtenPath))
                 return "capture";
             data.CaptureSaved = true;
             NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=capture path=%s band=%u,%u reference=%u,%u size=%ux%u band_s=%.3f game_time=%.3f dash=%.3f",
-                            data.CapturePath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height,
+                            writtenPath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height,
                             sBand, frame.GameTotalTime, dash);
             return nullptr;
         }

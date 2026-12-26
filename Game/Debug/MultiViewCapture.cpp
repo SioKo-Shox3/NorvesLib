@@ -271,17 +271,18 @@ namespace Game::Debug
             return;
         }
         const String path = m_OutputDirectory + TEXT("/") + viewName + TEXT(".png");
-        if (!SaveCapturedFramePng(capturedFrame, path))
+        String writtenPath;
+        if (!SaveCapturedFrameImage(capturedFrame, path, &writtenPath))
         {
             LOG_ERROR_F("CAPTURE_VIEWS save failed status=%u format=%u width=%u height=%u path=%s",
                         static_cast<unsigned int>(capturedFrame.Status), static_cast<unsigned int>(capturedFrame.Format),
-                        capturedFrame.Width, capturedFrame.Height, path.c_str());
+                        capturedFrame.Width, capturedFrame.Height, writtenPath.c_str());
             Fail("save_failed");
             return;
         }
         LOG_INFO_F("CAPTURE_VIEWS view=%s saved frame=%llu width=%u height=%u path=%s", viewName.c_str(),
                    static_cast<unsigned long long>(capturedFrame.FrameNumber), capturedFrame.Width,
-                   capturedFrame.Height, path.c_str());
+                   capturedFrame.Height, writtenPath.c_str());
         if (m_bCaptureHdr)
         {
             if (!NorvesLib::Core::Rendering::SaveCapturedSceneColorHdr(capturedFrame, path))
@@ -623,13 +624,15 @@ namespace Game::Debug
         if (Rendering::HasCaptureSessionPass(plan, CaptureSessionPass::Color))
         {
             const String colorPath = basePath + ".color.png";
-            if (!SaveCapturedFramePng(capturedFrame, colorPath))
+            String writtenPath;
+            if (!SaveCapturedFrameImage(capturedFrame, colorPath, &writtenPath))
             {
-                LOG_ERROR("CAPTURE_SESSION 色の PNG を保存できません path=%s", colorPath.c_str());
+                LOG_ERROR("CAPTURE_SESSION 色の %s を保存できません path=%s",
+                          writtenPath == colorPath ? "PNG" : "EXR", writtenPath.c_str());
                 Fail("save_failed");
                 return false;
             }
-            addFile(CaptureSessionPass::Color, ".color.png");
+            addFile(CaptureSessionPass::Color, writtenPath.c_str() + basePath.size());
         }
 
         const auto& options = m_SessionAovExport;

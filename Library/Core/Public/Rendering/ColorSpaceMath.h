@@ -14,6 +14,13 @@ namespace NorvesLib::Core::Rendering::ColorSpaceMath
         {0.0163916f, 0.0880132f, 0.8955950f}
     };
 
+    // kRec709ToRec2020 の逆行列。Rec.709 の色域外にある色の負の成分も残す。
+    inline constexpr float kRec2020ToRec709[3][3] = {
+        {1.660490296f, -0.587639106f, -0.072851598f},
+        {-0.124549970f, 1.132899922f, -0.008347964f},
+        {-0.018151119f, -0.100578724f, 1.118729878f}
+    };
+
     inline constexpr float kPqM1 = 2610.0f / 16384.0f;
     inline constexpr float kPqM2 = 2523.0f / 4096.0f * 128.0f;
     inline constexpr float kPqC1 = 3424.0f / 4096.0f;
@@ -22,14 +29,25 @@ namespace NorvesLib::Core::Rendering::ColorSpaceMath
     inline constexpr float kPqMaxNits = 10000.0f;
     inline constexpr float kScRgbWhiteNits = 80.0f;
 
-    /** @brief 線形 Rec.709 の RGB を線形 Rec.2020 に変換する。 */
-    inline Math::Vector3 Rec709ToRec2020(const Math::Vector3& rgb)
+    inline Math::Vector3 ApplyColorMatrix(const float (&matrix)[3][3], const Math::Vector3& rgb)
     {
         const auto dot = [&rgb](const float (&row)[3])
         {
             return row[0] * rgb.x + row[1] * rgb.y + row[2] * rgb.z;
         };
-        return {dot(kRec709ToRec2020[0]), dot(kRec709ToRec2020[1]), dot(kRec709ToRec2020[2])};
+        return {dot(matrix[0]), dot(matrix[1]), dot(matrix[2])};
+    }
+
+    /** @brief 線形 Rec.709 の RGB を線形 Rec.2020 に変換する。 */
+    inline Math::Vector3 Rec709ToRec2020(const Math::Vector3& rgb)
+    {
+        return ApplyColorMatrix(kRec709ToRec2020, rgb);
+    }
+
+    /** @brief 線形 Rec.2020 の RGB を線形 Rec.709 に変換する。 */
+    inline Math::Vector3 Rec2020ToRec709(const Math::Vector3& rgb)
+    {
+        return ApplyColorMatrix(kRec2020ToRec709, rgb);
     }
 
     /** @brief 10000 nit を 1 とする線形値を ST 2084 の PQ 符号値に変換する。 */
