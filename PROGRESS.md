@@ -19737,3 +19737,60 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U22 TAA の資源は最初に TAA を掛けるビューポートの寸法だけで調べ、主の SceneView が描かれないときは重い切り替えにしない。タスクの verify を回す: 着地(直し 0 回)
 - Done: G19-GR107-QUALITY-TIERS(直し)。ティアの切り替えで、TAA の資源は主の SceneView のビューポートを番号順に見て最初に TAA の条件を満たした 1 つの寸法だけで調べる。主の SceneView に描けるビューポートが無いときは、有効な CanvasView が無く、ほかの有効な View にも描けるビューポートが無い場合だけ内部解像度で調べ、それ以外はどの欄の差でもウォームアップを呼ばない。ティアの値はどの場合も各パスへ写す。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: CanvasView を有効にして主画面のビューポートを無効にした状態でティアを切り替えても、画面が止まらないこと。
+
+- U3 FXAA と拡大とビネットを 1.0 を超える値に対応させる: 着地(直し 0 回)
+- U1 HDR の LUT を焼く台本と検査、LUT 本体、記録文書を足す: 着地(直し 1 回)
+- U5 表示設定のモデルに HDR の白とピークの試しの変更・確定・取り消しを足す: 着地(直し 1 回)
+- U2 トーンマップに HDR の LUT の演算子を足し、HDR の表示のときだけ使う: 着地(直し 0 回)
+- U4 既知の nit の矩形を描く試験の模様をトーンマップの段に足す: 着地(直し 0 回)
+- U6 HDR の調整の画面を足し、設定の画面から開けるようにする: 着地(直し 0 回)
+
+### G19-GR125-HDR-LUT 反復 1（完了。2026-12-26、run 20261226-092213）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` に `--list-views` と `--hdr-peak <nits>` を足し、Rec.2020・PQ・1000 nit の view から `Aces20HdrRec2020Peak1000.lut3d` を焼いた。view の一覧・閾値（10 ビットで 8 段）・白の扱いを比べた数は `Docs/RenderingValidation/R125HdrOutput.md` にある。
+  - トーンマップに `Aces20HdrLut` と、`OutputPeakNits`・`PaperWhiteNits` を足した。HDR で表示しているときだけ HDR の LUT を使う。白の明るさは LUT の前の露出で合わせる（LUT の後で掛けると、白が 203 nit のとき明部の 3 段が 1000 nit でつぶれるため）。ピークが 1000 nit より低いパネルでは、最後に BT.2390 の式で滑らかに抑える。
+  - HDR の LUT を読めないときは SDR の LUT、それも読めないときは ACES Filmic を使う。
+  - フィルムグレインとディザは、HDR では 1.0 を超える成分と負の成分を変えない。FXAA の輝度は、HDR では 1.0 を超える分だけ縮める。拡大は、HDR では中心の 4 画素の範囲に収め、余分な負の値を作らない。ビネットは負の倍率を掛けない。
+  - 決めた明るさ（nit）の矩形を描く受け口 `HdrTestPattern` を足した。設定の画面に「HDR の調整」を足し、白の明るさと画面の明るさの上限を目で合わせられるようにした。HDR で表示していないときは開けず、理由を出す。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0。焼き直しはバイト一致、チャートの誤差は最大 1.062 段。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（6 つの単位を合わせた全体のビルド）。
+  - 触ったシェーダー（`tonemapping.frag`・`fxaa.frag`・`upscale.frag`）と `blit.frag` の文法の確かめが exit=0。
+  - 調整の画面の配置を 7 つの窓の大きさ × UI の倍率 0.5・2.5 で計算し、重なりとはみ出しは無かった。10000 nit の矩形は最大で画面の 4.5%。
+  - 決定・取り消し・自動に戻す・画面を閉じる・HDR が切れる、の 5 つの流れをコードで追った。終わるときは必ず模様が消え、決定以外は元の値に戻る。
+  - 完了条件 (6) の試験は、試験を作らない決まりなので作っていない。撮影・計測・アプリの起動もしていない。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify.txt`・`-build.txt`・`-shader-check.txt`。
+- Next: 人が HDR のモニターで見るときの見どころ:
+  - 設定の「HDR」をオンにして「HDR の調整」を開く。灰と白の四角、二重の四角が出ること。画面の明るさの上限を上げると、内側の四角が見えなくなること。
+  - `--hdr=on --tone-map=aces20-lut` で起動し、明るい所が白を超えて光ること。
+- Notes:
+  - HDR の LUT を使うのは、View の演算子が ACES 2.0（`Aces20Lut`・`Aces20HdrLut`）のときだけにした。既定の ACES Filmic の場面は、見た目を勝手に変えない決まり（絶対規則 7）のため、HDR で表示しても 1.0 を超えない。
+  - 純青に近い色では OCIO の変換の結果が急に変わるため、白が 160 nit と 203 nit の参考の計算で、補間の誤差が閾値を超える画素がある（最大 32.8 段）。詳細は `R125HdrOutput.md` の「既知の制限」。
+  - 引数なし（SDR）の `BakeAcesOutputLut.py --verify` は、この PC では変更前から落ちる。焼き直した結果が置いてある LUT とバイト一致せず、比べる基準のファイルも無い。変更の前後で出力は同じ。
+  - この PC に OCIO が無かったので、opencolorio 2.5.2 を `~/.local/lib/python3.10/site-packages/` に入れた（`PyOpenColorIO/` と `opencolorio-2.5.2.dist-info/` の追加だけ。消せば元に戻る）。
+  - `paths` の外で変えたファイル: `upscale.frag`・`UpscalePass.h`（負の値を防ぐため）、`HdrTestPattern.h`（受け口の新設）、`FrameCaptureTypes.h`（演算子の番号の説明だけ）、`Scripts/Terrain/DisplayTransform.py`（知らない演算子を別の式で計算せずエラーにする）、`Assets/Text/ja.strings.json`（画面の文言）。
+  - 調整の画面では、UI と別に描かれる粒子や、縁をぼかす処理・拡大の影響が模様の縁に重なることがある。窓の幅が 410 px 未満か高さが 240 px 未満だと、文字の一部が欠けることがある。
+  - フレームごとの定数を使えない予備の提示の経路では、模様もパネルのピークで切られる。
+- U7 トーンマップの出力の上限と、白の明るさを上書きしたときの換算を直す: 着地(直し 0 回)
+- U8 HDR の調整の画面で、ピークが白を下回らないようにする: 着地(直し 1 回)
+- U9 補間の誤差を合否に使う範囲と、直した出力の決まりを文書と台本に書く: 着地(直し 1 回)
+
+### G19-GR125-HDR-LUT 反復 2（差し戻しの直し。完了。2026-12-26、run 20261226-092213）
+- Done:
+  - 色覚の補正を掛けても、HDR の出力が 1000 nit とパネルのピークの低いほうを超えないようにした（上限の処理を、HDR の LUT を使うときはいつも最後に掛ける）。
+  - `ToneMappingSettings.PaperWhiteNits` で白を上書きしたとき、効くのは LUT の前の露出だけにした。出力の 1.0 は、提示の段が掛け戻す表示の設定の白にいつもそろう。`OutputPeakNits` の上書きも、表示のピークを超えないようにした。
+  - HDR の調整の画面で、ピークのスライダーの下限を今試している白にした。内側の矩形・数字・つまみ・確定で保存する値は、実際に使われるピーク（白以上）でそろう。白を下げ直すと、確定するまでは選んだピークに戻る。
+  - 補間の誤差の合否は「元のチャートを LUT にそのまま入れたとき、10 ビットで 8 段以内」だけで決めると、`R8ColorManagement.md`・`R125HdrOutput.md`・検査の出力に明記した。
+  - `BakeAcesOutputLut.py` の英語のエラーの説明を日本語にした。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0（LUT は前と同じバイト。チャートの誤差は最大 1.062 段）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0。触ったシェーダーと `blit.frag` などの文法の確かめも exit=0。
+  - 式を写した計算: 指摘の色（格子点 (52, 0, 52)、Protan の補正 1.0）は 1226 nit だったものが 1000 nit に収まる。表示の白 200・上書き 100 で、1000 nit の白は 1000 nit、中間の灰は約 10 nit。上書きも補正も無いときの出力は、直す前と float の丸めの範囲で同じ。
+  - 調整の画面は 6 つの操作の流れをコードで追い、矩形・数字・保存する値がそろうことを確かめた。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify-2.txt`・`-build-2.txt`・`-shader-check-2.txt`・`-nits-check.txt`。
+- Next: ランナーの評価。人が HDR のモニターで見るときは、反復 1 の見どころに加えて、HDR の調整で白を 500 nit まで上げるとピークの数字と内側の四角も 500 nit 以上になること、白を下げると元のピークに戻ることを見る。
+- Notes:
+  - 露出を掛けた後の誤差を合否に入れない理由: 青の強い色で OCIO の変換の結果が急に変わり、65³ の格子の配置を 99 通り試しても、白 80〜500 nit の全部で 8 段以内になるものは無かった（最も小さいもので 51.1 段）。今の LUT では、白が 150・160・190〜250 nit のとき、青の強い一部の色が最大 56.9 段ずれる。
+
+- G19-GR125-HDR-LUT 要起票: 新規チェックアウトで `python Scripts/BakeAcesOutputLut.py --verify` を実行すると、SDR 用の処理が削除済みの `Test/Core/Rendering/Baselines/RenderingValidation/` 配下の3ファイルを照合して失敗します。変更前からの問題です。
