@@ -18673,3 +18673,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR71-TRAVEL-WIRE(作業中): U4・U5・U7 を入れた(プレイヤーを探す関数と禁止の条件、シーンの入場と退場の通知、地図と寝床から移動を始める画面の流れ)。次は U6(ホストの実装)→ U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
   - 確かめ: 3 つとも単位の作業ツリーで Game の Debug ビルドが exit=0。U4・U7 は ImGui と文字描画を無効にした構成、U5 は有効の構成。全部を合わせた既定の構成のビルドは、最後に仕上げの確かめで通す。
 - U6 IFastTravelHost の実装（エンジンへの橋渡し）を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U6(暗転・ポーズ・スナップロード・テレポート・カメラのカット・時刻・保存を実物につなぐホスト)を入れた。次は U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
+  - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelHost.cpp` のコンパイルと `Game.exe` のリンクまで)。
+  - 既知の限界: 先読みのヒントには持ち主の区別が無い。ほかの処理が後から上書きしたヒントも、旅行の側の解除で消える。
