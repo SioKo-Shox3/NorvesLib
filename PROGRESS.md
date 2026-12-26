@@ -20055,3 +20055,39 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-134110/verify-1.txt`・`verify-2.txt`。差し戻しの例(一時フォルダが末尾の区切りまでで 887 文字、名前 `My Game`、ビルド ID `0.1.0+bb583aa73` の 15 文字)を手で計算した: `887 + NorvesLib 9 + \My Game 8 + \Reports\yyyyMMdd-HHmmss- 25 = 929` 文字。連番 2・`\gpu_fault.txt` 14・終端 1 を足すと 946 文字で 1,024 文字に収まるので、`My Game` が選ばれる。残りは 78 文字なので ID の 15 文字は全部残り、全体は 961 文字になる。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
 - Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
 - Notes: 反復 2 の Notes にある「ビルド ID を 96 文字で数えて決める」は、この変更で当てはまらなくなった。既知の限界: ビルド ID を 0 文字にしても 1,024 文字に収まらないほど一時フォルダのパスが長いとき(`My Game` なら末尾の区切りまでで 966 文字以上)は、置き換えた名前を使う。置き換えても文字数が減らない名前では、連番の付いた報告を作れないことがある。
+
+- U1 表の段を値の並びにし、CPU だけの DynamicResolutionController を足す: 着地(直し 0 回)
+- U2 一時資源のプールの所有権を共有にし、使わない資源を放す関数を足す: 着地(直し 0 回)
+- U3 大きさの変更で TAA の履歴を捨てた直後の数フレーム、履歴の混ぜを抑える: 着地(直し 0 回)
+- U4 RenderingCoordinator に軽い倍率の変更(SetDynamicRenderScale)を足し、パケットの値で描く: 着地(直し 0 回)
+- U6 ForwardPass が寸法だけの変更でパイプラインと予備の画像を作り直さないようにする: 着地(直し 0 回)
+- U5 QualityManager と起動引数・毎フレームの処理をつなぎ、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(動的解像度)。GPU の時間に合わせて、シーンの内部解像度を段ごとに変えるようにした。既定は切で、起動引数 `--dynamic-resolution-target-ms=<ms>`(0 より大きく 1000 以下)か、`quality_tiers.json` の `dynamic_resolution.target_gpu_ms` に値があるときだけ動く。`RenderingCoordinator::SetDynamicRenderScale` は設定の画面の倍率に掛ける段だけを変え、GPU を待たず、スワップチェーンと UI の解像度に触らない。設定の倍率が変わったら段は 1.0 に戻り、数え直す。寸法はパケットが値で持ち、RenderThread はパケットの値だけを読む。寸法の変更で TAA の履歴を捨てた直後は、履歴の混ぜを 1/2、1/3 … と進めてちらつきを抑える。寸法が変わった後だけ、120 フレーム使われない一時資源を放す。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[1104/1105] Linking CXX executable Game/Debug/Game.exe`)。Release では `RenderingCoordinator.cpp`・`RenderWorld.cpp`・`QualityManager.cpp`・`ApplicationProcessor.cpp` のコンパイルだけを確かめ、リンクはしていない。試験は作らない・回さない決まり、撮影・アプリの起動・GPU の計測の確かめも回さない決まりなので、段が目標に収まることと、GPU の待ちが増えないことは、コードを読んで確かめただけで実機では見ていない。
+- Notes: 採った判断。段は「計算した倍率以下で最も大きい段」に丸める(上げた直後に目標を超えて往復しないため)。表の `dynamic_resolution` は `enabled` を消し、`steps` を段の数から倍率の並びに変えた。RTGI は画素ごとの履歴の年齢で混ぜが元から抑えられているので変えていない。決定的な撮影・`--capture-png`・パストレーサー・`--no-gpu-timing` のときは動かさず、目標があれば理由を 1 回警告する。背面でフレームレートを落としている間は段を保つ。
+- Notes: タスクの `paths` の外で変えたファイル: `QualitySettings.h`・`quality_tiers.json`(段の並び)、`IGPUResourceAllocator.h`・`VulkanGPUResourceAllocator.cpp`・`RenderGraph.cpp`(一時資源の所有権の共有)、`FramePacket.h`(描画の寸法)、`RenderWorld.h/.cpp`(GPU 時間の受け渡し)、`TemporalAAPass.h`、`ForwardPass.h/.cpp`(寸法だけの変更でパイプラインと予備の画像を作り直し、キューの完了を待っていたのを、フレームバッファの差し替えだけにした)。
+- Notes: 既知の限界。既定のティア High は `render_scale_range` が 1.0〜1.0 なので、目標を渡しても段は変わらず警告が出る。使うには `--quality-tier=medium`(1.0・0.9・0.8)か `low`(1.0〜0.6)にするか、表の範囲を広げる。Release は GPU の時間が取れないので動かない。階調確認用の画像(既定は切)を有効にしていると、段の変更のフレームでキューの完了を 1 回待つ(`ToneMappingPass.cpp:1095-1148`)。
+- Notes: 人が見るときの見どころ: 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<今の GPU 時間より小さい値>` を付けて Rendering3DTest と荒野を動かし、ログに「動的解像度の倍率 1 → 0.9」のような行が 60 フレーム以上の間隔で出ること、切り替えの瞬間に画面が止まらず、輪郭や細い物のちらつきが目立たないこと、UI の文字がぼけないこと。引数なしの起動は今までと同じに見えること。
+- G19-GR107-DYNAMIC-RES 要起票: 内部解像度の倍率が 1 未満のとき、マウスでの物の選択がずれる。`Game/Input/PickingController.cpp` は窓の座標をそのまま渡すが、`BuildPickingRay`(`CameraPicking.cpp:50-72`)は内部解像度のカメラの矩形の中の座標として扱うため。例: 倍率 0.5 では画面の中央のクリックが右下の端として扱われ、それより右・下は選べない。設定の画面の倍率でも前から起きる(コードを読んで確かめた。実行はしていない)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U7 GPU の時間に余裕が続いたら、少なくとも 1 段は倍率を上げる: 着地(直し 0 回)
+- U9 内部解像度が変わったら、すべてのシーンビューの全画面カメラの寸法を合わせる: 着地(直し 0 回)
+- U8 ティアや設定の倍率を切り替えた最初のフレームから、新しい範囲の倍率で描く: 着地(直し 1 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。(1) GPU の時間に余裕が続いて上げる条件を満たしたら、必ず 1 段以上あげる。計算した倍率以下の段が今より上に無ければ、すぐ上の 1 段へ上げる。(2) ティアや表示の設定を切り替えた最初のフレームから、新しい範囲で選び直した倍率で描く(`RenderWorld::BeginFrame` で、切り替えの適用の後、資源の確認とパケットの確保の前に選び直す)。(3) 内部解像度が変わったら、`CreateSceneView` で足したものを含むすべてのシーンビューの全画面カメラの寸法を合わせる。UI のキャンバスは画面の解像度のまま。(4) 使える段が 1 つだけのときは、その段を固定の倍率にする(範囲が 0.8〜0.8 なら 0.8)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告 0 件(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[71/72] Linking CXX executable Game/Debug/Game.exe`)。Release では変えた `.cpp` のコンパイルだけを確かめ、リンクはしていない。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 採った判断。上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない(上げた先の見込みが目標以下になるまで待つ)。画面が周期的に揺れるのを防ぐため。元の段の GPU 時間が上げる前の 1.1 倍を超えたら、負荷が変わったとみなしてこの制限を解く。前に書いた「段は計算した倍率以下で最も大きい段に丸める」は、下げるときと、上げるときに該当する段がある場合だけの決まりになった。
+- Notes: 人が見るときの見どころ(追加): `quality_tiers.json` の Low に目標を入れるか `--dynamic-resolution-target-ms` を付けて段が下がった状態で、ティアを High へ切り替えた瞬間に、ぼけたフレームが 1 枚も挟まらないこと。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U10 倍率の上げ直しを止める制限を消し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間に余裕が 90 フレーム続いたら、前に上げて戻った後でも、必ず 1 段以上倍率を上げるようにした。上げ直しを止めていた制限(`RaiseHistory`・`RetryLimitMs`・`LoadChangeRatio`)を `DynamicResolutionController` から消した。代わりの制限は足していない。最大の段では何もしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0 で、`Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。Release のリンクを確かめたのは、このタスクでは初めて。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 前に書いた「上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない」という判断は取り消した。完了条件の「目標 × 0.80 未満が 90 フレーム続いたら上げる」に反し、余裕があるのに低い倍率のまま止まる場合があったため。
+- Notes: 既知の限界。負荷が一定でも、隣の段との間で上げ下げを繰り返す場合がある。段の選び方の式で計算すると、起きるのはティア Low の 0.6 と 0.7 の間だけで、GPU の時間が画素の数に完全に比例し、倍率 1.0 での時間が目標の約 2.14〜2.22 倍のとき。画素の数に依らない時間が 5 % あると約 2.04 倍の前後だけになり、1 割あれば起きない。Medium では起きない。変更の間隔は 60 フレーム以上空く。気になるときは、上げる基準の 0.80 を下げるか、Low の 0.6 と 0.7 の間隔を詰める。動的解像度は既定で切なので、普段の起動には影響しない。
+- Notes: 人が見るときの見どころ(追加): 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<ms>` を付けて重い場所から軽い場所へ移り、しばらく待つと倍率が 1.0 へ向けて上がっていくこと。同じ場所に立ち止まったまま、倍率が 0.6 と 0.7 の間で変わり続けて画面が揺れないか。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U11 段と計算値を比べるときに丸めの差を許し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間から計算した倍率が段とちょうど同じになるとき、その段を選ぶようにした。段は `float`、計算値は `double` なので、0.8 の段が計算値の 0.8 をわずかに上回ると判定され、0.7 まで下がっていた。`DynamicResolutionController.cpp` の比較 1 か所に 0.000001 の許容差(`IdealScaleTolerance`)を足した。ほかの条件としきい値は変えていない。
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は 2 か所で、どちらも両方の行を残した。`RenderWorld.cpp` の終了処理では、性能の報告を書いて GPU 時間の購読を外した後に、動的解像度の GPU 時間の受け取りを止める。もう 1 か所は `PROGRESS.md` の末尾。
+- 検証: 取り込みと直しの後で、`cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0。`[1109/1110] Linking CXX executable Game/Debug/Game.exe` と `Game/Release/Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。段の選び方の式を Python に写し、計算値が段と同じになる 72020 通り(目標 4〜40 ms)で計算すると、許容差なしでは 14404 件が 1 段ずれ、許容差ありでは 0 件。計算値が段より 0.00001 小さい 0.79999 では、今までどおり 0.7 を選ぶ。試験・アプリの起動・撮影・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 人が見るときの見どころは、このタスクの上の項と同じ(`--quality-tier=low --dynamic-resolution-target-ms=<ms>` で Rendering3DTest と荒野を動かす)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
