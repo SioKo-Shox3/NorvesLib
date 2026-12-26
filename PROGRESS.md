@@ -18674,3 +18674,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 必要な変更先に、タスクの paths に無いファイル（RHI のスワップチェーン・`SettingsStore`・`Screen`・`PresentationPass`・窓・`Game/Debug` の撮影など）が含まれる。
 - U6 主窓の表示の環境が変わったことを窓の側で数える: 着地(直し 0 回)
 - U7 描画の側で HDR の方式・ペーパーホワイト・ピークを寸法や VSync と一緒に 1 回で反映する: 着地(直し 0 回)
+- U8 ApplicationProcessor の単発の撮影を、HDR なら EXR、SDR なら PNG で保存する: 着地(直し 0 回)

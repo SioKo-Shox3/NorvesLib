@@ -22,6 +22,7 @@
 #include "Rendering/RenderingCoordinator.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/IViewPass.h"
+#include "Rendering/PathTracingExrOutput.h"
 #include "Rendering/PathTracingPass.h"
 #include "Rendering/PostProcessStack.h"
 #include "Rendering/ToneMappingPass.h"
@@ -3556,7 +3557,7 @@ namespace NorvesLib::Core::Engine
                 }
 
                 // 撮影: 終了条件に達したフレームで最終出力（overlay後のBackBuffer）の取得を要求し、
-                // 結果を受け取ってPNGに保存してから終了する。
+                // HDR は EXR、SDR は PNG で保存してから終了する。
                 if (!m_CapturePngPath.empty())
                 {
                     if (!m_bCaptureRequested && bRenderedExitReached)
@@ -3583,7 +3584,23 @@ namespace NorvesLib::Core::Engine
                         Rendering::CapturedFrame capturedFrame;
                         if (renderWorld.TryConsumeCapturedFrame(capturedFrame))
                         {
-                            const bool bPngSaved = SaveCapturedFramePng(capturedFrame, m_CapturePngPath);
+                            const bool bHdrPresentation = Rendering::IsHdrPresentationCapture(capturedFrame);
+                            const String capturePath = bHdrPresentation
+                                ? Rendering::MakeHdrCapturePath(m_CapturePngPath)
+                                : m_CapturePngPath;
+                            const bool bBackBufferSaved = bHdrPresentation
+                                ? Rendering::WriteCapturedFrameExr(capturedFrame, capturePath)
+                                : SaveCapturedFramePng(capturedFrame, capturePath);
+                            if (bBackBufferSaved)
+                            {
+                                LOG_INFO("ApplicationProcessor capture_backbuffer saved format=%s path=\"%s\"",
+                                         bHdrPresentation ? "EXR" : "PNG", capturePath.c_str());
+                            }
+                            else
+                            {
+                                LOG_ERROR("ApplicationProcessor capture_backbuffer failed format=%s path=\"%s\"",
+                                          bHdrPresentation ? "EXR" : "PNG", capturePath.c_str());
+                            }
                             const bool bHdrSaved =
                                 !m_bCaptureHdr || Rendering::SaveCapturedSceneColorHdr(capturedFrame, m_CapturePngPath);
                             const bool bAovSaved =
@@ -3622,24 +3639,27 @@ namespace NorvesLib::Core::Engine
                                               static_cast<unsigned int>(capturedFrame.SceneColor.Format));
                                 }
                             }
-                            if (bPngSaved && bHdrSaved && bAovSaved)
+                            const bool bCaptureSaved = bBackBufferSaved && bHdrSaved && bAovSaved;
+                            if (!bHdrPresentation && bCaptureSaved)
                             {
                                 LOG_INFO("ApplicationProcessor capture_png saved frame=%llu width=%u height=%u",
                                          static_cast<unsigned long long>(capturedFrame.FrameNumber),
                                          capturedFrame.Width,
                                          capturedFrame.Height);
-                                LogFramePacing(renderWorld);
-                                GEngine->RequestExit(0);
                             }
-                            else
+                            else if (!bHdrPresentation)
                             {
                                 LOG_ERROR("ApplicationProcessor capture_png failed: status=%u format=%u width=%u height=%u",
                                           static_cast<unsigned int>(capturedFrame.Status),
                                           static_cast<unsigned int>(capturedFrame.Format),
                                           capturedFrame.Width,
                                           capturedFrame.Height);
-                                GEngine->RequestExit(1);
                             }
+                            if (bCaptureSaved)
+                            {
+                                LogFramePacing(renderWorld);
+                            }
+                            GEngine->RequestExit(bCaptureSaved ? 0 : 1);
                         }
                         else if (renderedFrameCount - m_CaptureRequestedRenderedFrame >
                                  kCapturePngResultTimeoutRenderedFrames)
