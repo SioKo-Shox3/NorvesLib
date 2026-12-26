@@ -37,10 +37,8 @@ layout(std430, set = 0, binding = 8) readonly buffer VsmPoolBuffer
 #include "Common/VirtualShadowMap.glsl"
 #endif
 
-// 空気遠近の高度ごとの表の段数と、霧・空気遠近・参照の視線の歩数
+// 空気遠近の高度ごとの表の段数と、局所霧・遠方・参照用の固定歩数
 const uint kAerialProfileSize = 128u;
-const int kAtmosphereSteps = 32;
-const int kFogOnlySteps = 24;
 const int kLocalFogSteps = 16;
 const int kAtmosphereFarSteps = 8;
 const int kReferenceSteps = 256;
@@ -65,7 +63,7 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     vec4 aerialScattering; // x=高度 0 の Mie の散乱係数(1/m), y=高度ごとの表のいちばん上の段の高度(m), z=惑星の半径(m)
     // 高度ごとの表: [i] = 太陽の照度 × 透過率(lux), [kAerialProfileSize + i] = 太陽の照度 × 多重散乱の表 Ψ_ms(cd/m²)
     vec4 aerialProfile[2u * kAerialProfileSize];
-    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, z=空気遠近の歩数（0 なら kAtmosphereSteps。霧だけはその 3/4、局所霧は 1/2）, w=未使用
+    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, z=空気遠近の歩数, w=霧だけの歩数
     vec4 fogTintAndSkyBlend;    // rgb=霧の色味, w=空への寄せ（0..1）
     vec4 fogReferenceElevation; // x=基準の仰角の正弦, y=余弦, zw=未使用
     vec4 fogSteps;  // x=歩の配置（0=等間隔、1=指数）, y=指数の比, z=影つきの散乱を歩で積む距離の上限(m、0で上限なし), w=参照の256歩なら1
@@ -78,17 +76,12 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
 
 int AtmosphereStepCount()
 {
-    return params.fogRange.z > 0.5 ? clamp(int(params.fogRange.z + 0.5), 8, 64) : kAtmosphereSteps;
+    return max(int(params.fogRange.z), 1);
 }
 
 int FogOnlyStepCount()
 {
-    return params.fogRange.z > 0.5 ? max(AtmosphereStepCount() * 3 / 4, 1) : kFogOnlySteps;
-}
-
-int LocalFogStepCount()
-{
-    return params.fogRange.z > 0.5 ? max(AtmosphereStepCount() / 2, 1) : kLocalFogSteps;
+    return max(int(params.fogRange.w), 1);
 }
 
 bool IsFiniteFloat(float value)
@@ -473,14 +466,13 @@ void IntegrateLocalFog(vec3 rayDirection, float rayDistance, float sampleOffset,
 
     float fogDistance = params.fogRange.x > 0.0 ? min(rayDistance, params.fogRange.x) : rayDistance;
     float opticalDepth = LocalFogOpticalDepth(params.localFog, camera, rayDirection, 0.0, rangeStart);
-    int stepCount = LocalFogStepCount();
-    float stepLength = (rangeEnd - rangeStart) / float(stepCount);
+    float stepLength = (rangeEnd - rangeStart) / float(kLocalFogSteps);
     float planetRadius = params.aerialScattering.z;
     float originHeight = camera.y + params.mieExtinctionAndScaleHeight.z;
-    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex)
+    for (int stepIndex = 0; stepIndex < kLocalFogSteps; ++stepIndex)
     {
         float ta = rangeStart + float(stepIndex) * stepLength;
-        float tb = stepIndex == stepCount - 1
+        float tb = stepIndex == kLocalFogSteps - 1
             ? rangeEnd : rangeStart + float(stepIndex + 1) * stepLength;
         float sampleDistance = ta + sampleOffset * (tb - ta);
         vec3 samplePosition = camera + rayDirection * sampleDistance;

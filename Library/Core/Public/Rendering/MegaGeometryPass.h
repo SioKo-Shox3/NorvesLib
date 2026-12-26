@@ -252,9 +252,10 @@ namespace NorvesLib::Core::Rendering
          * @brief LODの段を選ぶ誤差の閾値（画素）
          *
          * 段で失われる形の誤差を画面へ投影した大きさがこの値以下になる最も粗い段を描く。
-         * 環境変数 NORVES_MEGA_LOD_ERROR_PX（正の数）で替えられる（撮り比べ用）。
-         * 1 画素は起動画面の撮り比べで決めた値: 近接（2.5 m）は LOD0、低角度（6 m）は LOD1 が選ばれ、
-         * 変更前の段と同じで見た目の差が出ない。これより粗い段（低角度の LOD2）は目地の陰影が目に見えて変わる。
+         * 既定の 1 画素は起動画面の撮り比べで決めた。近接（2.5 m）では LOD0、低角度（6 m）では LOD1 が
+         * 選ばれ、見た目の差が出ない。低角度でさらに粗い LOD2 を選ぶと、目地の陰影が目に見えて変わる。
+         * 品質ティアを適用すると、そのティアの閾値に置き換わる。
+         * 環境変数 NORVES_MEGA_LOD_ERROR_PX に正の有限値があれば、常にその値を使う。
          */
         float LODBias = 1.0f;
 
@@ -372,12 +373,12 @@ namespace NorvesLib::Core::Rendering
         void SetSceneRenderer(SceneRenderer *renderer) { m_SceneRenderer = renderer; }
 
         /**
-         * @brief 描画品質のティアに応じて、LOD の段を選ぶ誤差の閾値（MegaGeometryPassSettings::LODBias）に掛ける倍率を設定する。
-         * 大きいほど粗い段を選び、1 で元の閾値を使う。非有限値と 0 以下は 1 に戻し、それ以外は 0.25〜8 に収める。
+         * @brief LOD の段を選ぶ誤差の閾値（画素）を設定する。大きいほど粗い段を選ぶ。
+         * 0 以下や有限でない値を渡した場合と、環境変数で閾値を指定した場合は、現在の値を保つ。
          * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
          */
-        void SetLODBiasScale(float scale);
-        float GetLODBiasScale() const { return m_LODBiasScale; }
+        void SetLODBias(float bias);
+        float GetLODBias() const { return m_Settings.LODBias; }
 
         // ========================================
         // MegaMesh登録
@@ -1347,7 +1348,7 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         MegaGeometryPassSettings m_Settings;
-        float m_LODBiasScale = 1.0f;
+        bool m_bLODBiasFromEnvironment = false;
 
         // SceneView参照（外部所有）
         SceneView *m_SceneView = nullptr;

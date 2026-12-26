@@ -19803,15 +19803,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし。
 - Notes: 見た目の変化は無いので、人が見る所は無い。アプリの起動はしていない。
 
-- U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
+- U1 AO の標本数・霧の歩数・LOD のバイアスを定数バッファと設定の口から渡し、品質の表にそろえる: 着地(直し 1 回)
 
-## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
+### G19-GR107-DYNAMIC-RES-P1（完了。2026-12-26、run 20261226-115722・反復 1）
 - Done:
-  - `Scripts/BakeAcesOutputLut.py` は、引数なしなら SDR の LUT だけを書き出す。`Test/` の 3 ファイルの照合と書き出しは消した。
-  - `--verify` の照合を SDR と HDR で共通にした。ファイルの有無・大きさ・見出しを確かめ、本体は half で表せる隣どうしの値の 4 段以内の差なら合格とする。有限でない値があれば不合格。
-  - 補間の誤差と白の明るさは、置いてある LUT ファイルの値で調べる。閾値は変えていない。
-  - `R8ColorManagement.md` と `R125HdrOutput.md` の説明を合わせた。LUT の 2 ファイルは変えていない。
-- 検証: SDR と HDR の `--verify` がどちらも `RESULT=PASS`・exit=0。SDR は 121 成分が違い、最大 2 段。HDR はバイト一致。`git diff --exit-code b855fa425 -- Assets/ColorManagement` も exit=0。4 段は合格、5 段・ファイル無し・大きさ違い・見出し違い・有限でない値は不合格になることも、一時フォルダの写しで確かめた。
-- 証拠: `.harness/runs/20261226-121119/` の `verify-1.txt`〜`verify-3.txt`・`unit-verify.txt`。
-- Next: ランナーの評価。
-- Notes: 有限でない値は、バイト一致していても不合格にした。C++ とシェーダーは変えていないので Game はビルドしていない。試験は作っていない・回していない。見た目の変化は無い。
+  - GTAO のスライスの数と片側の段数を、`gtao.frag` の定数でなく定数バッファ（`GTAOParams.sampleParams`）から読むようにした。`SSAOPass::SetSampleCount(スライス, 段)` で変える。既定は 2 と 4。
+  - 霧の歩数を `VolumetricsPass::SetStepCount(空気遠近, 霧だけ)` で変え、定数バッファで渡すようにした。既定は 32 と 24。局所霧は、ティアに関わらずいつも 16 歩にした。参照用の 256 歩と遠方の 8 歩は変えていない。
+  - `MegaGeometryPass::SetLODBias` を足した。0 以下と有限でない値は警告を出して拒否し、前の値を保つ。環境変数 `NORVES_MEGA_LOD_ERROR_PX` に正しい値があるときは、いつもその値を使う（前は環境変数の値にティアの倍率が掛かっていた）。
+  - 品質の表に `ao.slices` と `volumetrics.fog_only_steps` を足した。範囲外の値のクランプ、欠けたキーの既定、ティア間の並びの警告も、ほかの項目と同じように働く。表の読み込みとフレームの境目での適用は G19-GR107-QUALITY-TIERS で入ったものを使っている。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（ImGui と文字描画を有効にした既定の構成）。
+  - 触ったシェーダー（`gtao.frag`・`volumetrics.frag`・`volumetrics_probe.frag`）と、`CloudLayerCommon.glsl` を使う雲の 3 本の文法の確かめが exit=0（逆 Z と標準 Z の両方）。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-115722/` の `G19-GR107-DYNAMIC-RES-P1-build.txt`・`-shader-check.txt`・`-U1-verify.txt`。
+- Next: ランナーの評価。人が見るときの見どころ: `--quality-tier=high` の荒野と Rendering3DTest が前と同じに見えること。`--quality-tier=low` で、岩の接地部の陰（AO）、遠景の霞の縞、離れた岩の形の粗さが許せる範囲か。
+- Notes:
+  - High の描画に使う値は前と同じ（GTAO 2・4、霧 32・24・局所霧 16、LOD 1.0）。
+  - Medium と Low は局所霧の歩数だけ変わる（前はそれぞれ 12 歩と 8 歩、今は 16 歩）。完了条件の「局所霧の 16 歩は変えない」に合わせた。スライスの数は 3 つのティアとも 2、霧だけの歩数は Medium 18・Low 12 で、前の描画と同じ値。
+  - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
+  - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
