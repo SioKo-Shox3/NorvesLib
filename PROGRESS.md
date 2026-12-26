@@ -19930,3 +19930,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
 - U1 使える名前ならクラッシュの報告の一時フォルダにもそのままの名前を使う: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-130604 の反復 1、完了)
+- Done: アプリの名前がフォルダ名に使えるものなら、空白や日本語があっても 64 文字を超えていても、クラッシュの報告が使う一時フォルダの名前にそのまま使うようにした。ユーザーデータの保存先の `<一時フォルダ>/NorvesLib/<名前>/` と同じフォルダになる。(a) 名前を使えるかの規則は `Platform::IsAppNameValid`(`WindowsPlatformPaths.cpp`)の 1 か所に置き、判定の中身は変えずに公開した。ユーザーデータの側とクラッシュの報告の両方が呼ぶ。(b) `SetCrashFallbackFolderName` は、そのままの名前(使えて 255 文字以下のときだけ)と、今までと同じ作り方の置き換えた名前の両方を覚える。(c) どちらを使うかは、パスを組み立てる `BuildFallbackReportsPath` が名前と一時フォルダのパスの長さだけで決める。足したのは計算と比較だけで、ヒープと CRT のロックは使わない。前回の `.session` を探す場所と保存のやり直し先は、どちらもこの関数を通る。(d) `CrashReporter.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-130604/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 採った判断。長さの上限は Windows の標準の値(フォルダ 247 文字、ファイル 259 文字)で判定し、ビルド ID は一律 32 文字と見込む。長いパスを使えるかの OS の設定や実際のビルド ID の長さで決めると、起動やビルドごとに別のフォルダになりうるため。一時フォルダのパスが `\\?\` で始まるときは 1,024 文字まで。既知の限界: (1) 報告のパスだけが上限を超える長い名前では置き換えた名前を使う(完了条件のとおり)ので、ユーザーデータの保存先とは別のフォルダになり、一時フォルダの側に残った前回の印を見落とすことがある。(2) `COM¹` のように規則は通るが Windows が予約している非 ASCII の名前では、一時フォルダに報告を作れないことがある(以前は `COM_` に置き換わっていた)。人が実機で見るときの見どころ: `UserDataFolderName` を `My Game` にし、ローカルアプリデータにフォルダを作れない状態で起動して強制終了した後、作れる状態で起動すると、`%LOCALAPPDATA%/NorvesLib/My Game/Reports/` に `<時刻>-unknown-exit/` ができる。
