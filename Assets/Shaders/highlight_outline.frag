@@ -35,7 +35,9 @@ float ReadTag(vec2 colorPixel)
 float SobelEdge(vec2 center)
 {
     // 中央の係数は両方向とも 0。タグの違う物が隣り合う境も拾う。
-    float radius = max(1.0, params.widthPx * 0.5);
+    // マスクと出力が同じ解像度なら、幅 W の設定で縦横の境に W 画素の帯ができる。
+    // 幅 1 では隣の画素との差だけを見る。
+    float radius = params.widthPx * 0.5;
     vec2 x = vec2(radius, 0.0);
     vec2 y = vec2(0.0, radius);
     float tl = ReadTag(center - x - y);
