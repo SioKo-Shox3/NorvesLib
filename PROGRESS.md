@@ -19822,3 +19822,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Medium と Low は局所霧の歩数だけ変わる（前はそれぞれ 12 歩と 8 歩、今は 16 歩）。完了条件の「局所霧の 16 歩は変えない」に合わせた。スライスの数は 3 つのティアとも 2、霧だけの歩数は Medium 18・Low 12 で、前の描画と同じ値。
   - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
   - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
+
+- U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
+
+## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` は、引数なしなら SDR の LUT だけを書き出す。`Test/` の 3 ファイルの照合と書き出しは消した。
+  - `--verify` の照合を SDR と HDR で共通にした。ファイルの有無・大きさ・見出しを確かめ、本体は half で表せる隣どうしの値の 4 段以内の差なら合格とする。有限でない値があれば不合格。
+  - 補間の誤差と白の明るさは、置いてある LUT ファイルの値で調べる。閾値は変えていない。
+  - `R8ColorManagement.md` と `R125HdrOutput.md` の説明を合わせた。LUT の 2 ファイルは変えていない。
+- 検証: SDR と HDR の `--verify` がどちらも `RESULT=PASS`・exit=0。SDR は 121 成分が違い、最大 2 段。HDR はバイト一致。`git diff --exit-code b855fa425 -- Assets/ColorManagement` も exit=0。4 段は合格、5 段・ファイル無し・大きさ違い・見出し違い・有限でない値は不合格になることも、一時フォルダの写しで確かめた。
+- 証拠: `.harness/runs/20261226-121119/` の `verify-1.txt`〜`verify-3.txt`・`unit-verify.txt`。
+- Next: ランナーの評価。
+- Notes: 有限でない値は、バイト一致していても不合格にした。C++ とシェーダーは変えていないので Game はビルドしていない。試験は作っていない・回していない。見た目の変化は無い。

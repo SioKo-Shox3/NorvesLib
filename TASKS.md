@@ -11623,7 +11623,7 @@ TASK にした理由（判断の根拠）:
 - notes: 元のタスクのブランチ（89d156ab2）で確かめた事実: `RenderingCoordinator::Initialize`（3075〜3082 行）は、初期化済みかどうかを調べる前に `m_QualitySettings` を書き換えて `RefreshEffectiveGISettings` を呼ぶ。各パスへ写す `ApplyQualityTierToSceneView`（3590 行）は初期化済みなら通らないので、設定の値と GI だけが新しくなり、影の解像度などは古いまま残る。その後の `ApplyQualityTier` は書き換わった値を切り替え前の設定として比べるので、資源の作り直しの要否も誤りうる。元のタスクの前は、初期化済みなら何も変えずに真を返していた。今のエンジンの呼び出し元は `RenderWorld::Initialize`（114 行）だけで、そちらが初期化済みなら先に戻るため、Game の通常の起動では起きない。起きるのは `RenderingCoordinator` を直接もう一度初期化したとき。直し方は、設定の代入と GI の更新を初期化済みの判定の後へ移すこと。
 
 ## G19-GR125-HDR-LUT-P1: `BakeAcesOutputLut.py` の SDR の処理から、削除済みの `Test/` の 3 ファイルの照合と書き出しを外し、別の PC でも `--verify` が通るようにする
-- status: todo
+- status: done
 - after: G19-GR125-HDR-LUT
 - done-when: (1) `Scripts/BakeAcesOutputLut.py` の SDR の処理が、`Test/Core/Rendering/Baselines/RenderingValidation/` の `R8AcesChart.rgba16f`・`R8AcesReference.rgba32f`・`R8AcesReference.png` を照合も書き出しもしない。引数なしで書き出すのは `Assets/ColorManagement/Aces20SdrRec709.lut3d` だけにし、`Test/` を作らない。使わなくなった定数・関数と、冒頭の説明の「チャート・基準画像」も消す。チャートと OCIO の基準の値は、今と同じくメモリの中で作って補間の誤差の検査に使う。(2) `--verify` の LUT の照合を、SDR と HDR で共通の次の形にする。ファイルが無い、大きさが違う、見出しの 32 バイトが違う、のどれかなら不合格。本体がバイト一致なら合格。バイト一致しないときは、RGBA16F の各成分の差が half で表せる隣どうしの値の 4 段以内なら合格とし、違った成分の数と最大の段数を表示する。4 段を超える成分や、有限でない値があれば不合格。(3) 補間の誤差と白の明るさの検査は、焼き直した値でなく、置いてある LUT ファイルから読んだ値で行う。閾値（SDR は 2/255、HDR は 8/1023）は変えない。(4) `Assets/ColorManagement/` の 2 つの LUT は焼き直さず、1 バイトも変えない。(5) `Docs/RenderingValidation/R8ColorManagement.md` の `--verify` の説明・合格条件・既知の制限と、`Docs/RenderingValidation/R125HdrOutput.md` のバイト一致の説明を、(2)(3) の決まりに合わせる。2026-09-26 の実測の記録は残す。(6) 下の verify がすべて exit=0 で、2 つの `--verify` の最後の行が `RESULT=PASS`。
 - verify: `python Scripts/BakeAcesOutputLut.py --verify`
