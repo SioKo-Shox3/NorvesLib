@@ -15,7 +15,13 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        // binding 0: 入力の色（combined image sampler）
+        struct GPUUpscaleParams
+        {
+            uint32_t bHdr;
+            uint32_t padding[3];
+        };
+        static_assert(sizeof(GPUUpscaleParams) == 16);
+
         RHI::DescriptorSetDesc CreateUpscaleDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc dsDesc;
@@ -24,6 +30,12 @@ namespace NorvesLib::Core::Rendering
             inputBinding.type = RHI::ResourceBindType::CombinedImageSampler;
             inputBinding.stages = RHI::ShaderStage::Pixel;
             dsDesc.bindings.push_back(inputBinding);
+
+            RHI::DescriptorBinding paramsBinding;
+            paramsBinding.binding = 1;
+            paramsBinding.type = RHI::ResourceBindType::ConstantBuffer;
+            paramsBinding.stages = RHI::ShaderStage::Pixel;
+            dsDesc.bindings.push_back(paramsBinding);
             return dsDesc;
         }
     } // namespace
@@ -102,6 +114,7 @@ namespace NorvesLib::Core::Rendering
         m_VertexShader.reset();
         m_FragmentShader.reset();
         m_UnownedDescriptorSets.clear();
+        m_UnownedBuffers.clear();
         m_DescriptorSetLayout.reset();
         m_LinearSampler.reset();
         m_Device = nullptr;
@@ -436,28 +449,45 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        // 記述子セットはこの Execute の分をフレームの持ち主から借りる。持ち主の無い文脈（RenderingCoordinator を
-        // 通さない検査）では使い回さないセットを作り、提出の完了を知る手段が無いのでパスを手放すまで持つ
+        GPUUpscaleParams params = {};
+        params.bHdr = context.PresentationSurface.bHdr ? 1u : 0u;
+
         RHI::DescriptorSetPtr descriptorSet;
+        RHI::BufferPtr paramsBuffer;
+        uint32_t paramsOffset = 0;
         if (FrameResourceLane* frameResources = context.FrameResources)
         {
+            const FrameUploadAllocation paramsAllocation = frameResources->AllocateConstants(params);
+            if (paramsAllocation.IsValid())
+            {
+                paramsBuffer = paramsAllocation.Buffer;
+                paramsOffset = paramsAllocation.GetOffset32();
+            }
             descriptorSet = frameResources->AllocateDescriptorSet(m_DescriptorSetLayout).Set;
         }
         else if (m_Device)
         {
+            paramsBuffer = m_Device->CreateBuffer(RHI::BufferDesc(
+                sizeof(params), RHI::ResourceUsage::ConstantBuffer, true, "UpscaleParamsUBO.Unowned"));
+            if (paramsBuffer)
+            {
+                paramsBuffer->Update(&params, sizeof(params));
+                m_UnownedBuffers.push_back(paramsBuffer);
+            }
             descriptorSet = m_Device->CreateDescriptorSet(CreateUpscaleDescriptorSetDesc());
             if (descriptorSet)
             {
                 m_UnownedDescriptorSets.push_back(descriptorSet);
             }
         }
-        if (!descriptorSet)
+        if (!paramsBuffer || !descriptorSet)
         {
-            NORVES_LOG_ERROR("UpscalePass", "記述子セットを借りられないため、このフレームは拡大を描きません");
+            NORVES_LOG_ERROR("UpscalePass", "定数か記述子セットを借りられないため、このフレームは拡大を描きません");
             EnqueueEmptyNativePass(context);
             return;
         }
 
+        descriptorSet->BindConstantBuffer(1, paramsBuffer, paramsOffset, sizeof(params));
         descriptorSet->BindTexture(0, inputTexture);
         descriptorSet->BindSampler(0, m_LinearSampler);
         descriptorSet->Update();

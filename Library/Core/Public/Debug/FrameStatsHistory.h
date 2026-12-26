@@ -185,7 +185,11 @@ namespace NorvesLib::Debug
         FrameStatsCountPercentiles VideoMemoryUsedBytes;
         /** @brief 標本のあるパスを GPU 時間の P95 が大きい順に並べた一覧 */
         Core::Container::VariableArray<FrameStatsPassSummary> Passes;
-        /** @brief GPU 計測の Mailbox が溢れて捨てたフレーム数の累計 */
+        /**
+         * @brief GPU 計測で捨てたフレーム数の累計
+         * Mailbox の上限を超えて外したフレーム、8 フレーム以内に全リストの結果がそろわず期限切れになったフレーム、
+         * 区間を記録できなかったリストを含むため公開しなかったフレームを数える。
+         */
         uint64_t DroppedGPUTimingFrameCount = 0u;
         /** @brief RenderThread の Mailbox が溢れて捨てた計測結果の累計 */
         uint64_t DroppedRenderFrameTimingCount = 0u;

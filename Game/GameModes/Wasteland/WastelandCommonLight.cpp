@@ -309,7 +309,7 @@ namespace Game::GameModes::WastelandCommonLight
             }
             // 板の値に周りの地形の照り返し・遮蔽を入れない（期待の値は一様な空と太陽だけから求める）
             RenderingCoordinator &coordinator = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator();
-            state.bPreviousRTGI = coordinator.IsRTGIEnabled();
+            state.bPreviousRTGI = coordinator.IsRTGIRequested();
             coordinator.SetRTGIEnabled(false);
             state.bRTGIOverridden = true;
         }

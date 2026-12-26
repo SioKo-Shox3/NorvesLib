@@ -29,7 +29,8 @@ namespace NorvesLib::Core::Rendering
         float view[16];
         float screenSize[4];   // xy=寸法, zw=1/寸法
         float radiusParams[4]; // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
-        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数
+        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数, w=未使用
+        float sampleParams[4]; // x=スライス数, y=片側の段数, zw=未使用
     };
 
     struct GPUBlurParams
@@ -38,7 +39,7 @@ namespace NorvesLib::Core::Rendering
         float texelSize[4]; // xy=1/width, 1/height
     };
 
-    static_assert(sizeof(GPUSSAOParams) == 240, "gtao.frag の GTAOParams と std140 の大きさが一致すること");
+    static_assert(sizeof(GPUSSAOParams) == 256, "gtao.frag の GTAOParams と std140 の大きさが一致すること");
     static_assert(sizeof(GPUBlurParams) == 80, "gtao_denoise.frag の DenoiseParams と std140 の大きさが一致すること");
 
     static constexpr uint32_t SSAO_PARAMS_SIZE = sizeof(GPUSSAOParams);
@@ -106,6 +107,25 @@ namespace NorvesLib::Core::Rendering
     SSAOPass::~SSAOPass()
     {
         Shutdown();
+    }
+
+    void SSAOPass::SetAOEnabled(bool bEnabled)
+    {
+        if (m_bAOEnabled == bEnabled)
+        {
+            return;
+        }
+
+        m_bAOEnabled = bEnabled;
+        // loadOp はレンダーパスの作成時に決まる。次の準備で両方のパスを選び直す。
+        m_SSAORenderPass.reset();
+        m_BlurRenderPass.reset();
+    }
+
+    void SSAOPass::SetSampleCount(uint32_t slices, uint32_t stepsPerSide)
+    {
+        m_SliceCount = slices == 0u ? DefaultSliceCount : std::clamp(slices, 1u, 8u);
+        m_SampleCount = stepsPerSide == 0u ? DefaultStepsPerSide : std::clamp(stepsPerSide, 1u, 16u);
     }
 
     // ========================================
@@ -254,14 +274,13 @@ namespace NorvesLib::Core::Rendering
             height == m_CurrentHeight &&
             !m_bUsingRenderGraphResources &&
             m_SSAORawTexture &&
-            m_SSAOBlurredTexture &&
-            m_SSAORenderPass &&
-            m_SSAOFramebuffer &&
-            m_SSAOPipeline &&
-            m_BlurRenderPass &&
-            m_BlurFramebuffer &&
-            m_BlurPipeline)
+            m_SSAOBlurredTexture)
         {
+            if (!m_SSAORenderPass || !m_SSAOFramebuffer || !m_BlurRenderPass || !m_BlurFramebuffer ||
+                (m_bAOEnabled && (!m_SSAOPipeline || !m_BlurPipeline)))
+            {
+                PrepareSSAOAttachments(width, height, m_SSAORawTexture, m_SSAOBlurredTexture, false);
+            }
             return;
         }
 
@@ -497,7 +516,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        if (!EnsureSSAOPipeline())
+        if (m_bAOEnabled && !EnsureSSAOPipeline())
         {
             return false;
         }
@@ -512,7 +531,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        return EnsureBlurPipeline();
+        return !m_bAOEnabled || EnsureBlurPipeline();
     }
 
     bool SSAOPass::EnsureSSAORenderPass(bool bUseRenderGraphInitialStates)
@@ -539,8 +558,9 @@ namespace NorvesLib::Core::Rendering
         RHI::AttachmentDesc colorAttach;
         colorAttach.format = RawFormat;
         colorAttach.isDepthStencil = false;
-        colorAttach.clear = false;
-        colorAttach.loadOp = RHI::AttachmentLoadOp::DontCare;
+        colorAttach.clear = !m_bAOEnabled;
+        colorAttach.clearColor[0] = m_bAOEnabled ? 0.0f : 1.0f;
+        colorAttach.loadOp = m_bAOEnabled ? RHI::AttachmentLoadOp::DontCare : RHI::AttachmentLoadOp::Clear;
         colorAttach.storeOp = RHI::AttachmentStoreOp::Store;
         colorAttach.initialState = bUseRenderGraphInitialStates
                                        ? RHI::ResourceState::RenderTarget
@@ -662,8 +682,9 @@ namespace NorvesLib::Core::Rendering
         RHI::AttachmentDesc colorAttach;
         colorAttach.format = m_Settings.OutputFormat;
         colorAttach.isDepthStencil = false;
-        colorAttach.clear = false;
-        colorAttach.loadOp = RHI::AttachmentLoadOp::DontCare;
+        colorAttach.clear = !m_bAOEnabled;
+        colorAttach.clearColor[0] = m_bAOEnabled ? 0.0f : 1.0f;
+        colorAttach.loadOp = m_bAOEnabled ? RHI::AttachmentLoadOp::DontCare : RHI::AttachmentLoadOp::Clear;
         colorAttach.storeOp = RHI::AttachmentStoreOp::Store;
         colorAttach.initialState = bUseRenderGraphInitialStates
                                        ? RHI::ResourceState::RenderTarget
@@ -767,24 +788,43 @@ namespace NorvesLib::Core::Rendering
                                               const RHI::TexturePtr &normalTexture,
                                               bool bRegisterLegacyBridge)
     {
-        if (!context.CommandList ||
-            !m_SSAOPipeline ||
-            !m_BlurPipeline ||
-            !m_SSAODescriptorSetLayout ||
-            !m_BlurDescriptorSetLayout ||
-            m_CurrentWidth == 0 ||
-            m_CurrentHeight == 0)
+        if (!context.CommandList || m_CurrentWidth == 0 || m_CurrentHeight == 0 ||
+            !m_SSAORenderPass || !m_SSAOFramebuffer || !m_BlurRenderPass || !m_BlurFramebuffer)
         {
             return;
         }
 
-        RHI::Viewport viewport = context.GetActiveLocalViewport();
-        RHI::ScissorRect scissor = context.GetActiveLocalScissor();
+        const RHI::Viewport viewport = context.GetActiveLocalViewport();
+        const RHI::ScissorRect scissor = context.GetActiveLocalScissor();
+        const auto enqueuePassesWithoutDraw = [&]()
+        {
+            context.EnqueueFullscreenPass(m_SSAORenderPass, m_SSAOFramebuffer, viewport, scissor, {}, {}, 0, 0);
+            context.EnqueueFullscreenPass(m_BlurRenderPass, m_BlurFramebuffer, viewport, scissor, {}, {}, 0, 0);
+        };
+
+        if (!m_bAOEnabled)
+        {
+            // 両方の出力を可視率 1 でクリアし、宣言どおりシェーダーから読める状態にする。
+            enqueuePassesWithoutDraw();
+            if (bRegisterLegacyBridge && context.SharedResources)
+            {
+                context.SharedResources->RegisterTexturePtr("SSAO", m_SSAOBlurredTexture);
+            }
+            return;
+        }
+
+        if (!m_SSAOPipeline || !m_BlurPipeline || !m_SSAODescriptorSetLayout || !m_BlurDescriptorSetLayout)
+        {
+            return;
+        }
 
         if (!depthTexture || !normalTexture)
         {
             NORVES_LOG_WARNING("SSAOPass", "GBuffer textures not available, skipping SSAO");
-            TryEnqueueNativeTransitionPasses(context);
+            if (m_bUsingRenderGraphResources)
+            {
+                enqueuePassesWithoutDraw();
+            }
             return;
         }
 
@@ -827,6 +867,8 @@ namespace NorvesLib::Core::Rendering
         ssaoParams.noiseParams[2] = std::isfinite(m_Settings.Intensity) && m_Settings.Intensity > 0.0f
                                         ? m_Settings.Intensity
                                         : 1.0f;
+        ssaoParams.sampleParams[0] = static_cast<float>(m_SliceCount);
+        ssaoParams.sampleParams[1] = static_cast<float>(m_SampleCount);
 
         blurParams.texelSize[0] = 1.0f / static_cast<float>(m_CurrentWidth);
         blurParams.texelSize[1] = 1.0f / static_cast<float>(m_CurrentHeight);
@@ -845,7 +887,10 @@ namespace NorvesLib::Core::Rendering
                                 "SSAOBlurParamsUBO.Unowned"))
         {
             NORVES_LOG_ERROR("SSAOPass", "定数か記述子セットを借りられないため、このフレームは SSAO を描きません");
-            TryEnqueueNativeTransitionPasses(context);
+            if (m_bUsingRenderGraphResources)
+            {
+                enqueuePassesWithoutDraw();
+            }
             return;
         }
 
@@ -879,46 +924,6 @@ namespace NorvesLib::Core::Rendering
         {
             context.SharedResources->RegisterTexturePtr("SSAO", m_SSAOBlurredTexture);
         }
-    }
-
-    bool SSAOPass::TryEnqueueNativeTransitionPasses(ViewRenderContext &context) const
-    {
-        if (!m_bUsingRenderGraphResources)
-        {
-            return false;
-        }
-
-        RHI::Viewport viewport = context.GetActiveLocalViewport();
-        RHI::ScissorRect scissor = context.GetActiveLocalScissor();
-
-        bool bEnqueued = false;
-        if (m_SSAORenderPass && m_SSAOFramebuffer)
-        {
-            context.EnqueueFullscreenPass(m_SSAORenderPass,
-                                          m_SSAOFramebuffer,
-                                          viewport,
-                                          scissor,
-                                          RHI::PipelinePtr{},
-                                          RHI::DescriptorSetPtr{},
-                                          0,
-                                          0);
-            bEnqueued = true;
-        }
-
-        if (m_BlurRenderPass && m_BlurFramebuffer)
-        {
-            context.EnqueueFullscreenPass(m_BlurRenderPass,
-                                          m_BlurFramebuffer,
-                                          viewport,
-                                          scissor,
-                                          RHI::PipelinePtr{},
-                                          RHI::DescriptorSetPtr{},
-                                          0,
-                                          0);
-            bEnqueued = true;
-        }
-
-        return bEnqueued;
     }
 
     RHI::DescriptorSetPtr SSAOPass::BorrowDescriptorSet(ViewRenderContext &context,
@@ -973,12 +978,12 @@ namespace NorvesLib::Core::Rendering
 
     bool SSAOPass::DeclaresAllLayoutChanges() const
     {
-        // GBuffer をグラフから読めるフレーム（SharedResources の旧経路を読み書きしない）で、パイプラインと
-        // ディスクリプタセットのレイアウトが揃っているときだけ。それ以外は Serial に残す。
+        // 旧経路の共有資源に触れず、記録に必要な資源が揃っている場合だけ並列にする。
+        // クリアだけなら描画パイプラインと記述子セットのレイアウトは使わない。
         return IsInitialized() && !m_bLegacyInputFallbackActive && m_GBufferDepthHandle.IsValid() &&
                m_GBufferNormalHandle.IsValid() && m_SSAORawHandle.IsValid() && m_SSAOBlurredHandle.IsValid() &&
-               m_SSAORenderPass && m_SSAOFramebuffer && m_SSAOPipeline && m_SSAODescriptorSetLayout &&
-               m_BlurRenderPass && m_BlurFramebuffer && m_BlurPipeline && m_BlurDescriptorSetLayout;
+               m_SSAORenderPass && m_SSAOFramebuffer && m_BlurRenderPass && m_BlurFramebuffer &&
+               (!m_bAOEnabled || (m_SSAOPipeline && m_SSAODescriptorSetLayout && m_BlurPipeline && m_BlurDescriptorSetLayout));
     }
 
     RGRecordPolicy SSAOPass::GetRecordPolicy() const

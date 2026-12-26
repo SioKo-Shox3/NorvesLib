@@ -42,11 +42,13 @@ namespace Game::UI::Map
         void Bind(NorvesLib::Core::Rendering::TextureResources* textures, const MapTilePyramid* tiles,
                   NorvesLib::Core::Rendering::TextureHandle overviewTexture);
         // 設定と参照先は維持し、失敗を含むすべての記録を捨てる。目録を同じ場所に読み直したときも呼ぶ。
-        // 読み込み済みのテクスチャを手放す。描画に渡したフレームが使い終わるまでエンジンが保持する。
+        // 要求中の読み込みを取り消し、読み込み済みのテクスチャを手放す。
+        // 描画に渡したテクスチャは、そのフレームが使い終わるまでエンジンが保持する。
         void Reset();
 
         // CollectVisibleTiles が返した中心に近い順に、範囲外・失敗済み・重複を除いて上限枚数までを優先する。
         // 枠が足りないときだけ、表示範囲外の記録、次いで優先対象外の表示中の記録を遠い方から手放す。
+        // 上限が 0 なら全タイルを外し、失敗の記録は残す。
         void Update(Container::Span<const uint32_t> visibleTiles);
         // 表示中で読み込み済みのタイルだけを、渡された順で out に上書きする。
         void CollectReady(Container::Span<const uint32_t> visibleTiles,
@@ -71,6 +73,7 @@ namespace Game::UI::Map
             uint64_t CancelSerial = 0;
             Container::String LogicalPath;
             MapBoardTexture Texture;
+            uint32_t LoadRequestId = 0; // エンジンが返す読み込みの要求 ID。
 
             bool IsReady() const { return Texture.Texture.IsValid(); }
         };
@@ -84,6 +87,7 @@ namespace Game::UI::Map
             uint64_t LastUsed;
         };
 
+        void ReleaseAll();
         void ReleaseTile(const Entry& entry);
         ResidentMap::iterator Evict(ResidentMap::iterator it);
         void DiscardStale();

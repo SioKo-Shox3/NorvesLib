@@ -5,6 +5,7 @@
 #include "FrameCaptureTypes.h"
 #include "FoliageTypes.h"
 #include "DDGIVolume.h"
+#include "QualitySettings.h"
 #include "SkyAtmosphere.h"
 #include "CloudShadow.h"
 #include "SunShadowParameters.h"
@@ -40,6 +41,8 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    class QualityManager;
+
 #if NORVES_ENABLE_STATS
     struct AovObjectNameSnapshot;
 #endif
@@ -100,6 +103,8 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定の 5120。--shadow-method=vsm のときだけ使う） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
         HdrPresentationSettings HdrPresentation;
     };
 
@@ -176,6 +181,12 @@ namespace NorvesLib::Core::Rendering
          * @brief 初期化済みかどうか
          */
         bool IsInitialized() const { return m_bInitialized; }
+
+        /**
+         * @brief ティアの切り替えの保留を取り出す管理役をつなぐ（持たない参照。nullptr で外す）
+         * @details 主スレッドから、ゲームのループが走る前につなぎ、終了の前に外す。
+         */
+        void SetQualityManager(QualityManager* manager);
 
         // ========================================
         // フレーム処理
@@ -780,6 +791,9 @@ namespace NorvesLib::Core::Rendering
 
         // RHIデバイス（Engine層から受け取り）
         Container::TSharedPtr<RHI::IDevice> m_Device;
+
+        // GEngine が所有する描画品質の管理役。RenderWorld は所有しない。
+        QualityManager* m_QualityManager = nullptr;
 
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;

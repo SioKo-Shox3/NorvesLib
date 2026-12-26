@@ -64,6 +64,12 @@ namespace NorvesLib::Core::Rendering
     {
         constexpr uint32_t kLensDirtTextureSize = 512;
 
+        // 設定と各段の作成、再利用の判定に使う要求段数を同じ範囲に収める。
+        constexpr uint32_t ClampBloomMipCount(uint32_t mipCount)
+        {
+            return std::clamp(mipCount, 1u, BloomPass::MaxBloomMipCount);
+        }
+
         // 決まった種から同じ列を返す乱数（xorshift32）。ダートの模様を起動ごとに変えない。
         class LensDirtRandom
         {
@@ -438,6 +444,17 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    void BloomPass::SetMipCount(uint32_t mipCount)
+    {
+        m_Settings.MipCount = ClampBloomMipCount(mipCount);
+    }
+
+    bool BloomPass::HasMipChainFor(uint32_t mipCount) const
+    {
+        // 1×1 に達すると縮小を終えるため、実際の段数より多く要求していても各段を再利用できる。
+        return !m_MipLevels.empty() && m_MipChainRequestedCount == ClampBloomMipCount(mipCount);
+    }
+
     void BloomPass::Setup(ViewRenderContext &context)
     {
         ReloadPendingShaders(context);
@@ -470,6 +487,7 @@ namespace NorvesLib::Core::Rendering
 
         const bool bNeedsPrepare =
             bNeedsOutputTexture ||
+            !HasMipChainFor(m_Settings.MipCount) ||
             !m_BloomRenderPass ||
             !m_BloomFramebuffer ||
             !m_BloomPipeline ||
@@ -850,15 +868,7 @@ namespace NorvesLib::Core::Rendering
 
     bool BloomPass::EnsureMipChain(uint32_t width, uint32_t height)
     {
-        const uint32_t requestedCount =
-            m_Settings.MipCount < 1u ? 1u
-                                     : (m_Settings.MipCount > MaxBloomMipCount ? MaxBloomMipCount
-                                                                               : m_Settings.MipCount);
-
-        if (!m_MipLevels.empty() &&
-            m_MipChainWidth == width &&
-            m_MipChainHeight == height &&
-            m_MipChainRequestedCount == requestedCount)
+        if (m_MipChainWidth == width && m_MipChainHeight == height && HasMipChainFor(m_Settings.MipCount))
         {
             // シェーダーの差し替えでは各段のテクスチャとフレームバッファを再利用する。
             return EnsureMipPipelines();
@@ -873,6 +883,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 段の寸法を決める（縦横とも1画素まで。1×1に達したらそれ以上は縮小しない）
+        const uint32_t requestedCount = ClampBloomMipCount(m_Settings.MipCount);
         VariableArray<BloomMipLevel> levels;
         uint32_t levelWidth = width;
         uint32_t levelHeight = height;
