@@ -9,6 +9,7 @@
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
 #include "Object/Entity.h"
+#include "UI/Map/MapMarkerSceneSource.h"
 #include "UI/Map/MapRuntime.h"
 #include "UI/UiSystem.h"
 #include <algorithm>
@@ -48,7 +49,13 @@ namespace Game::FastTravel
         , m_Rest(m_Host, m_RestRegistry, FastTravelSettings{.AutosaveReason = "rest"})
     {
         m_NoPlayer.SetQuery([this] { return !m_Engine || IsFastTravelPlayerMissing(m_Engine->GetWorld()); });
-        m_Cutscene.SetQuery([this] { return m_CutsceneCount > 0; });
+        m_Cutscene.SetQuery([this]
+        {
+            // サブルーチンや編集プレビューでは CutsceneMode に入らない。
+            // どの再生経路でも GameCutsceneHost が準備時に敵を停止し、終了・中断・破棄時に解除する。
+            const auto* gameplay = FindGameplay();
+            return m_CutsceneCount > 0 || (gameplay && gameplay->IsEnemyPaused());
+        });
         m_Engaged.SetQuery([this]
         {
             auto* gameplay = FindGameplay();
@@ -181,19 +188,32 @@ namespace Game::FastTravel
     {
         CollectRestPoints(m_Engine->GetWorld(), m_Points);
         MergeFastTravelNodes(m_Points, m_Registry);
+        MarkReachedMarkersDiscovered();
 
-        // 休める寝床には、移動先として未解放の点も含める。元の操作の可否は変えない。
+        // 休息の可否は移動先の解放とは独立に扱い、休めなくなった寝床も表から外す。
         Container::VariableArray<FastTravelRestPoint> beds;
         for (const auto& point : m_Points)
         {
-            if (point.bCanRest)
-            {
-                auto& bed = beds.emplace_back(point);
-                bed.bFastTravel = true;
-                bed.Node.Unlock = EFastTravelUnlock::Always;
-            }
+            auto& bed = beds.emplace_back(point);
+            bed.bFastTravel = point.bCanRest;
+            bed.Node.Unlock = EFastTravelUnlock::Always;
         }
         MergeFastTravelNodes(beds, m_RestRegistry);
+    }
+
+    void FastTravelRuntime::MarkReachedMarkersDiscovered()
+    {
+        if (!m_Map)
+        {
+            return;
+        }
+
+        Container::VariableArray<Container::String> reached;
+        m_Registry.GetReachedNodeIds(reached);
+        for (const auto& id : reached)
+        {
+            m_Map->GetMarkers().MarkDiscovered(UI::Map::MapMarkerSceneSource::MakeRestMarkerId(id));
+        }
     }
 
     void FastTravelRuntime::RequestRest(uint64_t objectId)
@@ -238,6 +258,7 @@ namespace Game::FastTravel
     {
         if (m_Registry.NotifyUnlockEvent(id, event))
         {
+            MarkReachedMarkersDiscovered();
             NORVES_LOG_INFO("FastTravel", "FAST_TRAVEL_REACHED node=%s", id.c_str());
         }
     }
@@ -384,5 +405,6 @@ namespace Game::FastTravel
     void FastTravelRuntime::ReadReached(const Game::Save::ProgressSaveData& data)
     {
         m_Registry.ReadReached(data);
+        MarkReachedMarkersDiscovered();
     }
 } // namespace Game::FastTravel

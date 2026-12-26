@@ -56,6 +56,7 @@ namespace Game::FastTravel
         void ResetScene(bool detach);
         void OnInteractionTriggered(const Container::String& actionId, uint64_t objectId);
         void RefreshPoints();
+        void MarkReachedMarkersDiscovered();
         void RequestRest(uint64_t objectId);
         void UnlockNearby();
         void NotifyUnlock(const Container::String& id, EFastTravelUnlockEvent event);

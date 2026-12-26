@@ -18699,3 +18699,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 3 単位とも、それぞれの作業ツリーで Game の Debug ビルドが exit=0(`Game.exe` のリンクまで)。3 つを合わせたビルドは U13 で回す。
   - 採った判断: 有効な追従カメラが無いとき(草原のシーンの自由カメラなど)は、「移動の対象がいない」理由で移動を禁止する。
 - 要起票: 地図の現在地(`Game/UI/Map/MapWorldSources.cpp` の `FindMapPlayerPose`)は、カメラが有効かを見ずに最初の `SpringArmComponent` の対象を使う。無効なカメラの腕を追従カメラより先に置くと、地図の現在地と発見の判定が別の対象の位置になる。
+- U13 サブルーチンのカットシーン中の禁止と、解放した地点の地図への反映をつなぎ、verify を通す: 着地(直し 0 回)
