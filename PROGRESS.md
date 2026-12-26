@@ -19711,3 +19711,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断: (a) 有効な印 1 つと、空か `state` の分からない `.session` 1 つの組は、判定できたものとして扱う(完了条件のとおり)。(b) `TEMP` に値があっても使えない(1023 文字を超える・絶対パスにできない)ときは `TMP`、それも使えなければ `GetTempPathW` へ進む。フォルダがあるか・書けるかは決めるときに確かめない。(c) 保存先は決まっているのに `.session` のパスを作れなかった場合は「読めない」に入れ、今回のログを別名にする。
 - Next: 残りは単位 U28(`Docs/Architecture/CrashReporting.md` を上の振る舞いに合わせ、タスクの verify を回す)。指示書は `.harness/relay/G19-GR112-CRASH-HANDLERS-U28.brief.md`。
 - Notes: 要起票: 保存先の名前に ASCII の英数字と `-`・`_`・`.` 以外の文字(空白など)があるか 64 文字を超えると、ユーザーデータの保存先が使う `%TEMP%/NorvesLib/<名前>/` と、クラッシュの報告が前回の印を探す `%TEMP%/NorvesLib/<置き換えた名前>/` が別のフォルダになり、既定の保存先を作れなかった起動が `%TEMP%` 側に残した `running` を、既定の保存先が使えるようになった次の起動が読まない(`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` と `CrashReporter.cpp` の `SetCrashFallbackFolderName`。Game の既定の名前 `Game` では起きない)。
+- U28 文書を判定できない場合・一時フォルダの決め方・切り替えた先への退避に合わせ、タスクの確かめを通す: 着地(直し 0 回)
