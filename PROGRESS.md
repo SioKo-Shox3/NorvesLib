@@ -19085,3 +19085,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261226-071301/G15-GR120-HIGHLIGHT-P3-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`HeroSilhouettePass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での見え方は未確認。
 - Next: 人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なること。遮蔽物の無い所では何も重ならないこと。
 - Notes: 遮蔽物が主人公のすぐ手前（バイアスの幅の内側）にあるときは描かれない。前からの性質で、幅の大きさは変えていない。
+- U16 向きとカメラの姿勢がそろったときだけ到着を確定し、要求時に選んだカメラへカットの印を付ける: 着地(直し 0 回)

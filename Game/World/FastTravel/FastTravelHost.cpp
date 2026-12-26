@@ -1,7 +1,8 @@
-﻿// ファストトラベルの要求をエンジンに渡し、物理の反映を待って移動を確定する。
+﻿// ファストトラベルの要求をエンジンに渡し、移動とカメラの姿勢が決まったら到着を確定する。
 #include "FastTravelHost.h"
 
 #include "FastTravelPlayer.h"
+#include "CameraLateUpdate.h"
 #include "Component/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -53,15 +54,6 @@ namespace Game::FastTravel
             body.SetMovementMode(mode);
         }
 
-        void CutCamera(const FastTravelPlayer& player, float yawDegrees, float dt)
-        {
-            if (auto* follow = Core::CastTo<Gameplay::FollowCameraComponent>(player.Arm))
-            {
-                follow->CutToHeading(yawDegrees, dt);
-            }
-            player.Camera->MarkCameraCut();
-        }
-
         void MarkSensorsTeleported(Core::Entity& entity)
         {
             using NorvesLib::Modules::Gameplay::World::ZoneSensorComponent;
@@ -80,17 +72,6 @@ namespace Game::FastTravel
                     MarkSensorsTeleported(*child);
                 }
             }
-        }
-
-        void MarkTeleport(Core::World& world, Core::Entity& root, float yawDegrees, float dt)
-        {
-            // 移動の対象が変わっていたら、別のプレイヤーのカメラには触れない。
-            const auto player = FindFastTravelPlayer(world);
-            if (player.Root == &root && player.Arm && player.Camera)
-            {
-                CutCamera(player, yawDegrees, dt);
-            }
-            MarkSensorsTeleported(root);
         }
     } // namespace
 
@@ -283,6 +264,9 @@ namespace Game::FastTravel
         TeleportRequest request;
         auto& root = *player.Root;
         request.RootId = root.GetObjectId();
+        request.CameraOwnerId = player.Arm->GetOwner()->GetObjectId();
+        request.SpringArmId = player.Arm->GetComponentId();
+        request.CameraId = player.Camera->GetComponentId();
         request.StartPosition = root.GetPosition();
         request.Position = position;
         request.YawDegrees = yawDegrees;
@@ -344,13 +328,15 @@ namespace Game::FastTravel
             const bool sameBody = body->GetComponentId() == m_Teleport.BodyId;
             const bool sameMotion = sameBody && body->GetMotionGeneration() == m_Teleport.MotionGeneration;
             const bool stepped = sameBody && body->GetState().StepSerial > m_Teleport.StepSerial;
-            // 物理ステップの成功後に移動モードが変わった場合は、位置と向きの両方で反映を確かめる。
-            const bool arrived = stepped && (sameMotion ||
-                (IsAtTarget(root->GetPosition(), m_Teleport.Position) &&
-                 std::abs(HeadingDeltaRadians(*root, m_Teleport.YawDegrees)) <= kHeadingToleranceRadians));
+            const bool applied = stepped && (sameMotion || IsAtTarget(root->GetPosition(), m_Teleport.Position));
+            m_Teleport.bPositionApplied |= applied;
+
+            // 同じ世代でも物理ステップの前に別の回転が加算されることがある。
+            const bool arrived = applied &&
+                std::abs(HeadingDeltaRadians(*root, m_Teleport.YawDegrees)) <= kHeadingToleranceRadians;
             if (!arrived)
             {
-                if (bRetry && !sameMotion)
+                if (bRetry && (stepped || !sameMotion))
                 {
                     m_Teleport.QueueMotion(*body);
                 }
@@ -358,7 +344,28 @@ namespace Game::FastTravel
             }
         }
 
-        MarkTeleport(world, *root, m_Teleport.YawDegrees, dt);
+        // 描画順が変わっても、要求時の組が同じ対象を追っている限りはそのまま使う。
+        CameraLateUpdateState saved;
+        saved.OwnerId = m_Teleport.CameraOwnerId;
+        saved.SpringArmId = m_Teleport.SpringArmId;
+        saved.CameraId = m_Teleport.CameraId;
+        Core::Entity* owner = nullptr;
+        FastTravelPlayer player{root};
+        if (!saved.Resolve(world, owner, player.Arm, player.Camera) ||
+            FastTravelPlayer::ResolveRoot(*player.Arm) != root)
+        {
+            player = FindFastTravelPlayer(world, root);
+        }
+        if (player.IsValid())
+        {
+            auto* follow = Core::CastTo<Gameplay::FollowCameraComponent>(player.Arm);
+            if (follow && !follow->CutToHeading(m_Teleport.YawDegrees, dt))
+            {
+                return false;
+            }
+            player.Camera->MarkCameraCut();
+        }
+        MarkSensorsTeleported(*root);
         m_Teleport.bFinished = true;
         return true;
     }
@@ -381,19 +388,19 @@ namespace Game::FastTravel
         {
             return true;
         }
-        if (m_Teleport.BodyId != 0)
+        auto* root = m_Engine->GetWorld().FindEntityByObjectId(m_Teleport.RootId);
+        if (root && !root->IsPendingDestroy())
         {
-            auto& world = m_Engine->GetWorld();
-            auto* root = world.FindEntityByObjectId(m_Teleport.RootId);
-            if (root && !root->IsPendingDestroy())
+            if (m_Teleport.BodyId != 0)
             {
                 CancelPendingMotion(*root);
-                // 位置だけが移った場合も、カメラとセンサーが移動前の履歴を使わないようにする。
-                const auto position = root->GetPosition();
-                if (position != m_Teleport.StartPosition && IsAtTarget(position, m_Teleport.Position))
-                {
-                    MarkTeleport(world, *root, m_Teleport.YawDegrees, 0.0f);
-                }
+            }
+            // 物理ステップが失敗しても、先に位置だけが書き換わることがある。
+            const auto position = root->GetPosition();
+            if (m_Teleport.BodyId == 0 || m_Teleport.bPositionApplied ||
+                (position != m_Teleport.StartPosition && IsAtTarget(position, m_Teleport.Position)))
+            {
+                MarkSensorsTeleported(*root);
             }
         }
         m_Teleport = {};

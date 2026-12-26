@@ -387,7 +387,13 @@ namespace Game::Gameplay
             DriveOwnerTransform(*visual);
             throw;
         }
-        if (m_LastResult != Core::Camera::CameraCollisionResult::Success)
+        if (bCameraCut && m_LastResult == Core::Camera::CameraCollisionResult::StartOverlapping)
+        {
+            // 始点から指定の向きを見る。重なりが解けたら腕を長さ 0 から伸ばす。
+            output = {request.Pivot, 0.f, 0.f, true};
+            candidate = {0.f, 0.f, true};
+        }
+        else if (m_LastResult != Core::Camera::CameraCollisionResult::Success)
         {
             DriveOwnerTransform(*visual);
             return;

@@ -45,7 +45,7 @@ namespace Game::FastTravel
 
         struct PlayerCandidate
         {
-            Entity* Pivot = nullptr;
+            Entity* Root = nullptr;
             SpringArmComponent* Arm = nullptr;
             CameraComponent* Camera = nullptr;
             bool bFollow = false;
@@ -61,8 +61,9 @@ namespace Game::FastTravel
             }
         };
 
-        // 描画順が 0 の FollowCameraComponent を見つけたら、残りの階層も探索を打ち切る。
-        bool FindPlayerIn(const NorvesLib::Core::Container::VariableArray<Entity*>& entities, PlayerCandidate& best)
+        // 条件を満たす描画順 0 の FollowCameraComponent があれば、残りの階層の探索を打ち切る。
+        bool FindPlayerIn(const NorvesLib::Core::Container::VariableArray<Entity*>& entities,
+                          const Entity* requiredRoot, PlayerCandidate& best)
         {
             for (const Entity* entity : entities)
             {
@@ -87,9 +88,10 @@ namespace Game::FastTravel
                         {
                             continue;
                         }
-                        if (Entity* pivot = arm->ResolvePivot())
+                        Entity* root = FastTravelPlayer::ResolveRoot(*arm);
+                        if (root && (!requiredRoot || root == requiredRoot))
                         {
-                            best = {pivot, arm, camera, bFollow, order};
+                            best = {root, arm, camera, bFollow, order};
                             if (bFollow && order == 0)
                             {
                                 return true;
@@ -98,7 +100,7 @@ namespace Game::FastTravel
                     }
                 }
 
-                if (FindPlayerIn(entity->GetChildEntities(), best))
+                if (FindPlayerIn(entity->GetChildEntities(), requiredRoot, best))
                 {
                     return true;
                 }
@@ -107,19 +109,20 @@ namespace Game::FastTravel
         }
     } // namespace
 
-    FastTravelPlayer FindFastTravelPlayer(NorvesLib::Core::World& world)
+    Entity* FastTravelPlayer::ResolveRoot(const SpringArmComponent& arm)
+    {
+        Entity* root = nullptr;
+        for (Entity* current = arm.ResolvePivot(); current; current = current->GetParentEntity())
+        {
+            root = current;
+        }
+        return root;
+    }
+
+    FastTravelPlayer FindFastTravelPlayer(NorvesLib::Core::World& world, const Entity* requiredRoot)
     {
         PlayerCandidate best;
-        FindPlayerIn(world.GetRootEntities(), best);
-        Entity* root = best.Pivot;
-        if (!root)
-        {
-            return {};
-        }
-        while (Entity* parent = root->GetParentEntity())
-        {
-            root = parent;
-        }
-        return {root, best.Arm, best.Camera};
+        FindPlayerIn(world.GetRootEntities(), requiredRoot, best);
+        return {best.Root, best.Arm, best.Camera};
     }
 } // namespace Game::FastTravel
