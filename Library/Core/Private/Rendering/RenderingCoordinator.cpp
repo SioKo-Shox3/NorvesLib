@@ -5185,8 +5185,10 @@ namespace NorvesLib::Core::Rendering
     {
         const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
         Container::VariableArray<TemporalAATargetExtent> taaTargets;
-        if (bApplyToSceneView && m_MainSceneView->IsEnabled() && !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled)
+        bool bDrawMainSceneView = bApplyToSceneView && m_MainSceneView->IsEnabled();
+        if (bDrawMainSceneView)
         {
+            const bool bEnablingTAA = !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled;
             const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
             const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
             CameraProxy mainCamera = m_MainCamera;
@@ -5217,24 +5219,63 @@ namespace NorvesLib::Core::Rendering
                     continue;
                 }
                 bHasDrawableViewport = true;
+                if (!bEnablingTAA)
+                {
+                    break;
+                }
+
                 // 描画時と同じく、計画にカメラがなければパケットの主カメラを使う。
                 const CameraProxy* camera = plan.bHasCamera ? &plan.Camera : activeMainCamera;
                 if (plan.DebugMode == DebugViewMode::Normal && usesTemporalAA(camera))
                 {
                     taaTargets.push_back({static_cast<uint32_t>(plan.PixelRect.Width),
                                           static_cast<uint32_t>(plan.PixelRect.Height)});
+                    // 同じフレームで TAA の履歴を使えるのは最初の対象だけ。
+                    break;
                 }
             }
 
-            // 描けるビューポートが一つもない場合だけ、通常表示で内部解像度全体に描く。
-            if (!bHasDrawableViewport && usesTemporalAA(activeMainCamera))
+            // 合成する場合や、ほかのビューに描けるビューポートがある場合は、主ビューの代替描画は行わない。
+            const auto usesFallbackView = [this, &views, &resolveCamera]()
             {
-                taaTargets.push_back({m_RenderWidth, m_RenderHeight});
+                for (uint32_t otherIndex = 0u; otherIndex < views.size(); ++otherIndex)
+                {
+                    const auto& view = views[otherIndex];
+                    if (!view || view == m_MainSceneView || !view->IsEnabled())
+                    {
+                        continue;
+                    }
+                    if (Container::DynamicPointerCast<CanvasView>(view))
+                    {
+                        return false;
+                    }
+
+                    const uint32_t count = view->GetViewportCount();
+                    for (uint32_t index = 0u; index < count; ++index)
+                    {
+                        const auto viewport = view->GetViewport(index);
+                        if (viewport && BuildViewportRenderPlan(*viewport, otherIndex, index, m_RenderWidth, m_RenderHeight,
+                                                                resolveCamera, nullptr).HasDrawableExtent())
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
+
+            if (!bHasDrawableViewport)
+            {
+                bDrawMainSceneView = usesFallbackView();
+                if (bDrawMainSceneView && bEnablingTAA && usesTemporalAA(activeMainCamera))
+                {
+                    taaTargets.push_back({m_RenderWidth, m_RenderHeight});
+                }
             }
         }
 
         // 有効に戻すパスの判定には切り替え前の設定も使う。
-        const bool bEnablesUncreatedPasses = bApplyToSceneView && QualityTierEnablesUncreatedPasses(
+        const bool bEnablesUncreatedPasses = bDrawMainSceneView && QualityTierEnablesUncreatedPasses(
             *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight, taaTargets);
 
         const RHI::DeviceCapabilities noDeviceCapabilities{};
@@ -5265,8 +5306,8 @@ namespace NorvesLib::Core::Rendering
         BuildPointShadowSnapshot(m_MainSceneView->GetLightProxies(), m_bCameraSet ? &m_MainCamera : nullptr, pointShadows);
         LimitPointShadowLights(pointShadows, m_QualitySettings.Shadow.MaxPointLights);
 
-        const bool bRebuild = bEnablesUncreatedPasses || QualityTierRequiresActivePassResources(
-            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged);
+        const bool bRebuild = bEnablesUncreatedPasses || (bDrawMainSceneView && QualityTierRequiresActivePassResources(
+            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged));
         ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
         return bRebuild;
     }

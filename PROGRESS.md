@@ -17809,3 +17809,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: Rendering3DTest を `--quality-tier=low` で起動し、実行中に High へ切り替えたとき、FXAA のカメラだけなら画面が止まらずに切り替わること。TAA のカメラなら切り替えの直後に数フレームの準備が入り、ログに「ウォームアップを完了できませんでした」が出ないこと。
 - Notes: 既知の限界。内部解像度が 0 のまま TAA を掛けるカメラがあるときは、寸法 0 で調べるので重い切り替えになる(初期化後は起きない)。主の SceneView が画面の一覧に無いときは、主カメラと内部解像度で TAA の対象を決める。
 - Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- U22 TAA の資源は最初に TAA を掛けるビューポートの寸法だけで調べ、主の SceneView が描かれないときは重い切り替えにしない。タスクの verify を回す: 着地(直し 0 回)
