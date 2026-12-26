@@ -18672,3 +18672,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: HDR の撮影の EXR は線形の Rec.709、1.0 = 80 nit にそろえる（HDR10 は PQ を戻して Rec.709 へ変換する）。Rec.709 の外の色は負の値のまま残す。
   - 判断: 設定で選べるペーパーホワイトは 80〜500 nit、ピークは 80〜10000 nit。範囲は根拠の無い仮の値で、`DisplaySettings.h` の定数で替えられる。
   - 判断: 必要な変更先に、タスクの paths に無いファイル（RHI のスワップチェーン・`SettingsStore`・`Screen`・`PresentationPass`・窓・`Game/Debug` の撮影など）が含まれる。
+- U6 主窓の表示の環境が変わったことを窓の側で数える: 着地(直し 0 回)

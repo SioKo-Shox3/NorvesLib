@@ -186,6 +186,8 @@ namespace NorvesLib
                         pThis->m_bBorderlessRefitPending = false;
                         pThis->m_bInputSuppressed = false;
                         pThis->m_CloseRequestCount = 0;
+                        pThis->m_DisplayEnvironmentChangeCount = 0;
+                        pThis->m_LastMonitor = nullptr;
                         pThis->m_isActive=false;pThis->m_hWnd=nullptr;
                         SetWindowLongPtr(hWnd,GWLP_USERDATA,0);
                     }
@@ -245,6 +247,7 @@ namespace NorvesLib
                     if (pThis)
                     {
                         (void)pThis->ApplyCursorMode(true);
+                        pThis->CheckMonitorChange();
                     }
                     return 0;
                 }
@@ -280,6 +283,10 @@ namespace NorvesLib
                     if (pThis)
                     {
                         (void)pThis->ApplyCursorMode(true);
+                        if (message == WM_MOVE)
+                        {
+                            pThis->CheckMonitorChange();
+                        }
                     }
                     break;
 
@@ -291,6 +298,11 @@ namespace NorvesLib
                             pThis->RequestBorderlessRefit();
                         }
                         (void)pThis->ApplyCursorMode(true);
+                        if (pThis->m_DisplayEnvironmentChangeCount < UINT32_MAX)
+                        {
+                            ++pThis->m_DisplayEnvironmentChangeCount;
+                        }
+                        pThis->CheckMonitorChange();
                     }
                     break;
 
@@ -683,6 +695,26 @@ namespace NorvesLib
                 }
             }
 
+            void WindowsWindow::CheckMonitorChange() noexcept
+            {
+                // 最小化に伴う画面外への移動では、最後の表示先を保つ。
+                if (!m_hWnd || m_bMinimized || IsIconic(m_hWnd))
+                {
+                    return;
+                }
+
+                const HMONITOR monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+                if (!monitor || monitor == m_LastMonitor)
+                {
+                    return;
+                }
+                if (m_LastMonitor && m_DisplayEnvironmentChangeCount < UINT32_MAX)
+                {
+                    ++m_DisplayEnvironmentChangeCount;
+                }
+                m_LastMonitor = monitor;
+            }
+
             uint32_t WindowsWindow::ConsumeCloseRequests() noexcept
             {
                 const uint32_t count = m_CloseRequestCount;
@@ -694,6 +726,13 @@ namespace NorvesLib
             {
                 const uint32_t count = m_ModalLoopExitCount;
                 m_ModalLoopExitCount = 0;
+                return count;
+            }
+
+            uint32_t WindowsWindow::ConsumeDisplayEnvironmentChanges() noexcept
+            {
+                const uint32_t count = m_DisplayEnvironmentChangeCount;
+                m_DisplayEnvironmentChangeCount = 0;
                 return count;
             }
 
@@ -1076,6 +1115,9 @@ namespace NorvesLib
                 {
                     LOG_WARNING("WINDOW_BORDERLESS_CREATE_FAILED ボーダレスに切り替えられませんでした");
                 }
+                // 作成中の位置調整は数えず、調整後の表示先を基準にする。
+                m_LastMonitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+                m_DisplayEnvironmentChangeCount = 0;
                 return true;
             }
 
