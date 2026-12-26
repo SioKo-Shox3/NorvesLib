@@ -41,6 +41,7 @@ namespace NorvesLib::Core::Rendering
         void Reset()
         {
             m_Proxies.clear();
+            m_HighlightCount = 0;
             m_ChangedSlots.clear();
             m_ChangedPositions.clear();
             m_PositionBySlot.clear();
@@ -93,6 +94,7 @@ namespace NorvesLib::Core::Rendering
             if (delta.bBaseline)
             {
                 m_Proxies.clear();
+                m_HighlightCount = 0;
                 m_PositionBySlot.clear();
                 m_Generation = sceneGeneration;
                 m_bAllChanged = true;
@@ -113,6 +115,7 @@ namespace NorvesLib::Core::Rendering
                 for (size_t index = delta.Size; index < m_Proxies.size(); ++index)
                 {
                     const MegaGeometryProxy& removed = m_Proxies[index];
+                    m_HighlightCount -= removed.IsHighlighted();
                     NoteChangedSlot(removed.SceneSlot);
                     UnmapSlot(removed.SceneSlot, static_cast<uint32_t>(index));
                     NotePendingRemoved(removed.ObjectId);
@@ -161,7 +164,9 @@ namespace NorvesLib::Core::Rendering
                 {
                     continue;
                 }
+                m_HighlightCount -= m_Proxies[index].IsHighlighted();
                 m_Proxies[index] = delta.Proxies[entry];
+                m_HighlightCount += m_Proxies[index].IsHighlighted();
                 MapSlot(m_Proxies[index].SceneSlot, index);
             }
             m_LastEntryCount = static_cast<uint32_t>(count);
@@ -345,6 +350,8 @@ namespace NorvesLib::Core::Rendering
         [[nodiscard]] uint64_t GetHistorySkippedRounds() const { return m_HistorySkippedRounds; }
         /** @brief 今、前の変換と変換が違う（次に描くときに揃える）proxy の数 */
         [[nodiscard]] size_t GetUnsettledCount() const { return m_Unsettled.size(); }
+        /** @brief 輪郭のタグが付いた有効な proxy の数 */
+        [[nodiscard]] size_t GetHighlightCount() const { return m_HighlightCount; }
 
         /** @brief 写しの配列（GameThread の SceneView と同じ並び。席のない位置はない） */
         [[nodiscard]] const Container::VariableArray<MegaGeometryProxy>& GetProxies() const { return m_Proxies; }
@@ -610,6 +617,7 @@ namespace NorvesLib::Core::Rendering
         };
 
         Container::VariableArray<MegaGeometryProxy> m_Proxies;
+        size_t m_HighlightCount = 0;
         Container::VariableArray<uint32_t> m_ChangedSlots;
         Container::VariableArray<uint32_t> m_ChangedPositions;
         Container::VariableArray<UnsettledEntry> m_Unsettled;

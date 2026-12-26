@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Rendering/AccessibilityRenderSettings.h"
+#include "Settings/AccessibilitySettings.h"
 #include "Text/IdentityPool.h"
 #include <cstdint>
 
@@ -22,6 +23,8 @@ namespace NorvesLib::Core
 
 namespace Game::UI
 {
+    void ApplySavedLanguage(const NorvesLib::Core::Save::SettingsStore* store, NorvesLib::Core::StringTable& strings);
+
     enum class ESettingsVolume : uint8_t
     {
         Master,
@@ -74,6 +77,10 @@ namespace Game::UI
         bool GetOutlineOccludedVisible() const;
         /// 隠れた部分にも輪郭を表示するかどうかを設定する。
         void SetOutlineOccludedVisible(bool bVisible);
+
+        Game::Settings::EPromptTheme GetPromptTheme() const;
+        /// 操作の案内の配色を標準と高コントラストの間で切り替える。
+        void CyclePromptTheme();
 
         float GetUiScale() const;
         /// UI の倍率はすぐに反映し、保存先があれば倍率の項目だけを保存する。

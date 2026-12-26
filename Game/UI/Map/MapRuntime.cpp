@@ -344,6 +344,12 @@ namespace Game::UI::Map
         m_Engine = nullptr;
     }
 
+    void MapRuntime::ResetEnemyMarkerIds()
+    {
+        m_Enemies.ResetMarkerIds();
+        m_Markers.RemoveSource(MapEnemySource::SourceName);
+    }
+
     bool MapRuntime::IsTextureReady() const
     {
         return IsAttached() && m_Texture.Texture.IsValid() &&

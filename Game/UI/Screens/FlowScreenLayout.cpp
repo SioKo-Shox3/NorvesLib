@@ -71,9 +71,12 @@ namespace Game::UI
         constexpr float bodyHeight = 44.0f;
         constexpr float captionHeight = 32.0f;
         const float headingHeight = bTitle ? 92.0f : 60.0f;
-        const float height = headingHeight + (bHasBody ? bodyHeight + spacing : 0.0f)
-                             + (layout.Caption.IsValid() ? captionHeight + spacing : 0.0f)
-                             + buttons.size() * (buttonHeight + spacing);
+        const float requiredHeight = headingHeight + (bHasBody ? bodyHeight + spacing : 0.0f)
+                                     + (layout.Caption.IsValid() ? captionHeight + spacing : 0.0f)
+                                     + buttons.size() * (buttonHeight + spacing);
+        const float availableHeight = scale.GetViewportRect().Height / scale.GetUiScale();
+        const float ratio = requiredHeight > availableHeight ? availableHeight / requiredHeight : 1.0f;
+        const float height = requiredHeight * ratio;
         const auto center = [&](float widthDp, float heightDp)
         {
             return scale.ResolveAnchor(UiAnchor::At({0.5f, 0.5f}, {0.5f, 0.5f}, {}, {widthDp, heightDp}));
@@ -84,23 +87,23 @@ namespace Game::UI
             DrawPanel(widgets, center(560.0f, height + 64.0f), {0.025f, 0.032f, 0.05f, 1.0f});
         }
         auto rows = MakeVStack(scale, center(bDialog ? 512.0f : 800.0f, height),
-                               {.SpacingDp = spacing, .CrossAlign = 0.5f});
+                               {.SpacingDp = spacing * ratio, .CrossAlign = 0.5f});
         UiLabelParams label;
         label.Align = TextAlign::Center;
         label.VerticalAlign = 0.5f;
         label.Style = bTitle ? "title" : "heading";
         const auto heading = layout.HeadingText.empty() ? strings.Get(layout.Heading) : layout.HeadingText;
-        DrawHeading(widgets, rows.Next(headingHeight), heading, label);
+        DrawHeading(widgets, rows.Next(headingHeight * ratio), heading, label);
         if (bHasBody)
         {
             label.Style = "body";
             const auto body = layout.BodyText.empty() ? strings.Get(layout.Body) : layout.BodyText;
-            DrawLabel(widgets, rows.Next(bodyHeight), body, label);
+            DrawLabel(widgets, rows.Next(bodyHeight * ratio), body, label);
         }
         if (layout.Caption.IsValid())
         {
             label.Style = "caption";
-            DrawLabel(widgets, rows.Next(captionHeight), strings.Get(layout.Caption), label);
+            DrawLabel(widgets, rows.Next(captionHeight * ratio), strings.Get(layout.Caption), label);
         }
 
         const auto firstId = static_cast<UiWidgetId>(layout.Screen);
@@ -144,7 +147,7 @@ namespace Game::UI
         {
             UiControlDesc desc;
             desc.Id = buttonId(buttons[i]);
-            desc.RectPx = rows.Next(buttonHeight, 420.0f);
+            desc.RectPx = rows.Next(buttonHeight * ratio, 420.0f);
             desc.bEnabled = buttons[i].bEnabled;
             desc.NavUp = findEnabled(i - 1, -1);
             desc.NavDown = findEnabled(i + 1, 1);

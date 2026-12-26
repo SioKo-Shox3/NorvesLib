@@ -217,6 +217,7 @@ namespace Game
         bool ProvideSaveSnapshot(NorvesLib::Core::Container::String& payloadUtf8);
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
         void ResetProgressForNewGame();
+        void RestoreLoadedProgress();
         bool ApplyProgressSaveData();
         void RequestQuitConfirm();
         void CaptureMapProgress(Game::Save::ProgressSaveData& out);
@@ -258,6 +259,9 @@ namespace Game
         Game::UI::GameUiHost m_UiHost;
         // 地図のデストラクタからも書き戻せるように、進行データを地図より後に破棄する。
         Game::Save::ProgressSaveData m_ProgressSaveData;
+        // 地図の切り替えによる書き戻しで、ロード時の発見状況が変わらないようにする。
+        Game::Save::ProgressSaveData m_PendingLoadedProgress;
+        bool m_bHasPendingLoadedProgress = false;
         /// 全画面の地図とミニマップ、発見済みの格子を管理する
         Game::UI::Map::MapRuntime m_MapRuntime;
         Game::FastTravel::FastTravelRuntime m_FastTravel;

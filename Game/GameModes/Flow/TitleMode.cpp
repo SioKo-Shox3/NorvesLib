@@ -13,9 +13,20 @@ namespace Game::GameModes
 {
     using namespace NorvesLib::Core::GameMode;
 
-    TitleMode::TitleMode(Game::Session::GameSession& session, Game::Pause::PauseMenu* devPauseMenu)
+    namespace
+    {
+        FlowMenuServices TitleMenuServices(FlowMenuServices services)
+        {
+            services.SaveLoad.bManualSaveAllowed = false;
+            return services;
+        }
+    } // namespace
+
+    TitleMode::TitleMode(Game::Session::GameSession& session, Game::Pause::PauseMenu* devPauseMenu,
+                         const FlowMenuServices& services)
         : m_Session(session)
         , m_pDevPauseMenu(devPauseMenu)
+        , m_Menus(session, TitleMenuServices(services))
     {
     }
 
@@ -42,7 +53,28 @@ namespace Game::GameModes
             return;
         }
 
+        auto& stack = ctx.EngineRef.GetUiSystem().GetScreenStack();
+        if (m_Menus.IsOpen())
+        {
+            m_Screen.ConsumeChoice();
+            m_Menus.Tick(stack);
+            m_Screen.SetCoveredByMenu(m_Menus.IsOpen());
+            if (m_Menus.ConsumeLoaded())
+            {
+                LOG_INFO("GAME_FLOW action=load");
+                m_bLeaving = true;
+                ctx.ControllerRef.RequestChange(InGame);
+            }
+            return;
+        }
+
         using EChoice = UI::TitleScreen::EChoice;
+        using EScreen = FlowMenuScreens::EScreen;
+        const auto openMenu = [&](EScreen screen)
+        {
+            m_Menus.Open(stack, screen);
+            m_Screen.SetCoveredByMenu(m_Menus.IsOpen());
+        };
         switch (m_Screen.ConsumeChoice())
         {
         case EChoice::None:
@@ -62,6 +94,21 @@ namespace Game::GameModes
             }
             break;
 
+        case EChoice::Load:
+            LOG_INFO("GAME_FLOW action=open_load");
+            openMenu(EScreen::Load);
+            return;
+
+        case EChoice::Settings:
+            LOG_INFO("GAME_FLOW action=open_settings");
+            openMenu(EScreen::Settings);
+            return;
+
+        case EChoice::Credits:
+            LOG_INFO("GAME_FLOW action=open_credits");
+            openMenu(EScreen::Credits);
+            return;
+
         case EChoice::Quit:
             LOG_INFO("GAME_FLOW action=quit");
             m_bLeaving = true;
@@ -75,6 +122,8 @@ namespace Game::GameModes
 
     void TitleMode::Leave(GameModeContext& ctx, GameModeExitReason)
     {
-        ctx.EngineRef.GetUiSystem().GetScreenStack().RemoveNow(m_Screen);
+        auto& stack = ctx.EngineRef.GetUiSystem().GetScreenStack();
+        m_Menus.CloseNow(stack);
+        stack.RemoveNow(m_Screen);
     }
 } // namespace Game::GameModes

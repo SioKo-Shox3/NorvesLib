@@ -30,6 +30,7 @@ namespace Game::UI::Map
     public:
         static constexpr const char* SourceName = "enemy";
         explicit MapEnemySource(const NorvesLib::Core::World* world = nullptr);
+        void ResetMarkerIds();
         void SetWorld(const NorvesLib::Core::World* world);
 
         const char* GetSourceName() const override;
