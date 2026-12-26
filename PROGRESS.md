@@ -19427,3 +19427,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR109-GPU-HISTORY 要起票: `FrameStatsHistory.h:142` は上限超過による破棄数と説明していますが、計測結果が 8 フレーム以内にそろわず期限切れになると、上限超過がなくても `RenderWorld.cpp:1075` 経由で `DroppedGPUTimingFrameCount` が増えます。
 - G19-GR109-GPU-HISTORY 要起票: 開発ビルドの Game をシーンの準備が終わって 120 フレーム以上動かしてから窓を最小化すると、ヒッチの警告が約 30 フレーム続けて出る(`--hitch-dump-dir` 指定時は JSON も書き出す)。最小化中の最長 100 ms の待ち(`ApplicationProcessor.cpp:3767-3773`)が `FrameMs` に入り、除外の印も付かないため。60 fps を超えて動いているときにフォーカスを外した場合も、背面の上限 30 fps の待ちで同じことが起きる。
 - U1 意図した待ちのフレームに除外の印を付け、捨てた GPU 計測の説明を直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY-P2（2026-12-26、run 20261226-100118 の反復 1）
+- Done: (1) `ApplicationProcessor::Tick()` で、最小化で描画を飛ばしたフレーム（`pacing.bSkipRender` が真。待ちの設定が 0 でも同じ）と、背面の上限が効いているフレーム（`pacing.FrameRateLimit` が `display.FrameRateLimit` と違う）の記録に `SuppressExplicit` を付けた。`EndFrameStats` を呼ぶ直前で、`NORVES_ENABLE_STATS` の中にある。待ちはその後、次の Tick の前に入るので、待ちの時間が `FrameMs` に入るのと同じ記録に印が付く。(2) `FrameStatsHistory.h` の `DroppedGPUTimingFrameCount` の説明を、実際に数えている 3 つ（Mailbox の上限を超えて外したフレーム、8 フレーム以内に全リストの結果がそろわず期限切れになったフレーム、区間を記録できなかったリストを含むため公開しなかったフレーム）に合わせた。数え方のコードは変えていない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY-P2.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261226-100118/units-verify-1.txt`・`units-verify-2.txt`）。ビルドしたコミットは 7096c8c1a で、未コミットの変更は無かった。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 確かめ（コードの読み取り）: `HitchDetector::Evaluate`（`HitchDetector.cpp` の 206〜211 行）は、`SuppressLoading` か `SuppressExplicit` の付いたフレームを、閾値の判定と中央値の窓への追加の両方より前に返す。そのため意図した待ちでは警告も JSON も出ず、前面に戻った直後の閾値も上がらない。`BuildSnapshot` は `SuppressMask` の印が付いた記録を分位の計算から除くので、今回の印の付いたフレームも除かれる（印を付ける所のコメントに書いた）。
+- 確かめ（印を付けないフレーム）: 撮影中は前面かつ最小化でない扱いになり、上限は `display.FrameRateLimit` のまま。前面のフレーム、背面の上限が 0 のとき、背面の上限が前面の上限以上のときも上限が変わらないので、印は付かない。前面で `FrameRateLimit` により待つフレームの扱いは変えていない。
+- 人が見るときの見どころ: 開発ビルドの Game を `--hitch-dump-dir=<dir>` 付きで起動し、シーンの準備が終わってから 120 フレーム以上動かす。窓を最小化しても、60 fps を超えて動いているときにフォーカスを外しても、ヒッチの警告と JSON が出ない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 既知の限界。背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されない。`display` は設定への参照なので、方針を決めた後の `OnPostRender` で表示設定を書き換えると、そのフレームだけ印の有無が変わりうる。今のコードにその経路は無い。
