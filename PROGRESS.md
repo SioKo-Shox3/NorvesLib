@@ -18891,3 +18891,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: 敵の撃破が完了する前（`DefeatGate` に保留が残っている間）にポーズからロードすると、捨てたプレイの撃破が読み込んだ進行に混ざる。ロードで `ProgressionState` を戻した後、入り直しで古い敵の `EnemyComponent::EndPlay` が保留を外し、次の `GameplayModule::Tick` の `DefeatGate::Update` が撃破を完了して `MarkDefeated` を呼ぶ。新しい敵の `Rearm` も「保留中」として無視され、その敵は次に倒しても数えられない。`DefeatGate` に保留中の撃破を捨てる口が無い。コードを読んで確かめた（今の Game のシーンに `EnemyComponent` を置くものは無いので、まだ起きない）。
 
 - G15-GR69-TEXT-CHECK-P1 要起票: 敵の撃破が保留中（`DefeatGate` に `DefeatHoldHandle` が残っている状態）にポーズからロードすると、読み込んだ進行の適用後に旧 `InGameMode` の後始末で敵の保留が外れ、次の `DefeatGate::Update`（[DefeatGate.cpp](file:///home/kawamon/.slots/NorvesLib-3/Library/Modules/Gameplay/Private/Gameplay/Progression/DefeatGate.cpp#L117-L165)）が破棄したプレイの撃破完了を通知して読み込んだ進行データへ混入し、新シーン側の `Rearm` も保留中扱いとして無視される（`DefeatGate` に保留中撃破を破棄する口が無い）。
+- U2 ロードした進行を、前のプレイの後始末が済んでから適用し直す: 着地(直し 1 回)
