@@ -9872,7 +9872,7 @@
 - gr: GR125
 - done-when: (1) `Library/Core/Public/Platform/PlatformGraphics.h` に `QueryDisplayHdrInfo(NativeWindowHandle)` があり、`WindowsPlatformGraphics.cpp` が DXGI と DisplayConfig から、Windows の HDR が有効か・パネルのピーク・OS の SDR の白の水準を取る。取れなければ「HDR 無効・不明」を返して落ちない。
   (2) `DisplaySettings` に HdrMode{Off, Auto, On}(既定 Off)・PaperWhiteNits(0 = OS の SDR の白の水準。取れなければ 80 nit)・PeakNits(0 = パネルのピーク)があり、`SettingsStore` に保存する。`Detail::DecideHdrPresentation` は、Auto なら OS の HDR が有効で HDR の形式が列挙されたときだけ HDR、On なら列挙されれば HDR、どちらでもなければ SDR を選ぶ。`--imgui` の間は SDR にしてログに 1 回出す。`--hdr=off|auto|on` で設定を上書きする。
-  (3) `WM_DISPLAYCHANGE`・モニターの移動・設定の変更で HDR の情報を取り直し、結果が変わったときだけスワップチェーンを作り直す。形式の列挙に失敗したときは、最小化からの復帰、画像の取得・提示の失敗による作り直しも含めて、前の画像を捨てずに保留し、次のフレームで選び直す。要求した HDR の形式が反映の時点で使えなければ Engine が判定し直し、別の HDR の形式があればそれに、無ければ SDR に切り替え、設定の画面に渡す状態と理由も合わせる。サーフェスの情報の取得とスワップチェーンの作成そのものの失敗は、今までどおり致命的なエラーとして扱う。
+  (3) `WM_DISPLAYCHANGE`・モニターの移動・設定の変更で HDR の情報を取り直し、結果が変わったときだけスワップチェーンを作り直す。起動後の作り直し(設定の変更、最小化からの復帰、画像の取得・提示の失敗)で形式の列挙に失敗するか、使える形式が無いときは、Debug でも assert や例外で止まらず、前の画像を捨てずに保留し、次のフレームで選び直す。要求した HDR の形式が反映の時点で使えなければ、作り直しを保留している間も含めて Engine が次のフレームで判定し直し、別の HDR の形式があればそれに、無ければ SDR に切り替え、設定の画面に渡す状態と理由も合わせる。起動時の最初の作成で形式を選べないとき、サーフェスの情報と提示方式の取得の失敗、スワップチェーンの作成そのものの失敗は、今までどおり致命的なエラーとして扱う。
   (4) 撮影の ColorSpace・Transfer に HDR の値が入り、スワップチェーンが HDR のときは EXR、SDR のときは PNG で保存する。HDR の形式の読み戻しは、TransferSrc に対応していれば行い、対応していなければ失敗の結果を返すことをコードで確かめる。
   (5) Game の設定の画面に HDR(Off・Auto・On)とペーパーホワイトの行がある。HDR が使えない環境では無効にして理由を出す。統合ブランチで足された設定の行も残っている。
   (6) Debug の Game のビルドが通る。
@@ -11536,7 +11536,7 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR70-MAP-CHECK
 
 ## G15-GR120-HIGHLIGHT-P2: 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
-- status: todo
+- status: done
 - done-when: 次を満たす。
   (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、描画のコードが読み込んでいるのに一覧に無い次の 11 本を足す。`entry` はすべて `main` で、今のファイル名の順の並びに入れる。
   - `stage` が `vertex`: `gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`shadow_ext.vert`・`skinned_shadow_ext.vert`・`megageometry_ext.vert`
@@ -11570,7 +11570,7 @@ TASK にした理由（判断の根拠）:
 - notes: 再現手順: 長辺 2048 px を超える地図で `MaxResidentTiles = 1` にし、タイル A の読み込みが終わる前に A が見えない位置へ動かして B を要求させる。`TextureAssetRuntime::FlushCompletedTextureLoads` は完了通知より先に A をキャッシュへ登録し、`RequestTile` の `onReady` は記録が無いので何もせずに戻る。そのため A の GPU のテクスチャが資源の一括消去まで残る。`Reset` の後に届いた完了も同じ。(5) を求める理由: `LoadTextureAsync` は、同じパスの読み込みが途中なら新しい要求をその読み込みへ相乗りさせる(`TextureAsyncLoadQueue::TryAppendDuplicate`)。読み込み途中の結果を捨てる動作と、外した後の読み直しは、`G15-GR70-MAP-CHECK-P1` の done-when (1) が API の側で受け持つので、ここでは `Library/Core` を変えない。外す処理は 1 つの関数にまとめ、`TrimTo`・`Reset`・`limit == 0` の 3 か所から呼ぶ。試験・起動・撮影・GPU の計測はしない。
 
 ## G19-GR118-FRAME-PACING-P1: 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する
-- status: todo
+- status: done
 - effort: high
 - done-when: (1) 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、反映を待っている変更があれば、選んだ値を `SettingsStore` に渡す。対象は、表示方式・モニター・解像度・垂直同期・フレームレートの上限。`DisplaySettingsModel::IsDirty()` を真にし、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` で `settings.json` に書き出す。次の起動では `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` がその値を読む。(2) 最小化の間は `Engine::ApplyDisplaySettings` と `IWindow::SetClientSize` を呼ばず、窓を動かさない。(3) 画面が開いたまま窓が復元されたら、今と同じく、保留していた変更を `Tick` で窓に反映する。(4) 最小化していないときの動きは変えない。0.3 秒待ってまとめて反映し、反映に失敗した値は保存せず、保存は 1 回にまとめる。(5) 保留が無いときは、最小化のまま閉じても保存先の値を変えない。(6) `DisplaySettingsModel.h` の `Detach`・`Flush` の説明を、新しい動きに合わせる。(7) Game が Debug でビルドできる（verify のコマンドが exit 0）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -11579,7 +11579,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合の流れは今のコードを読んで確かめた（起動しての再現はしていない）。`Tick` は最小化の間は何もしないので（`DisplaySettingsModel.cpp:249-252`）、0.3 秒たつ前に最小化すると変更は保留のまま残る。タスクバーから閉じると、プレイ中でなければ `OnCloseRequested` がそのまま終了を許す。終了処理で `SettingsScreen::OnLeave` が `SaveSettings` を呼ぶが、`Flush` は最小化を見て戻る（281〜284 行）。`UpdateStore` を通らないので `IsDirty()` は偽のままで、`SaveSettings` は何も書かずに成功を返す。続く `Detach`（87〜93 行）が保留を捨てる。警告も出ない。フレームレートの上限だけでなく、表示の 5 行すべてで起きる。直し方の案: 最小化の間に `Flush` を呼ぶのは `SaveSettings` と `Detach` だけなので、`Flush` の最小化の分岐で、保留を残したまま `UpdateStore()` を呼んでから戻る。最小化の間に `ApplyDisplaySettings` を呼ばない理由: モニターを変えていると `WindowsWindow::MoveToMonitor` が窓を復元し、表示方式と寸法の変更は窓が断る。選べる値は窓が返した候補とモニターの一覧から来ており、起動時にも `Engine` が補正するので、窓に反映する前に保存してよい。元のタスクの `PROGRESS.md` はこの動きを「既知の限界」と書いているので、直した後は解消したと進捗に書く。試験は作らない。起動しての確かめもしない。人が見るときの見どころは `PROGRESS.md` に書く: `--scene=ui-gallery --ui-screen=settings` で上限を変えてすぐ最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。
 
 ## G15-GR69-TEXT-CHECK-P1-P1: 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す
-- status: todo
+- status: done
 - after: G15-GR69-TEXT-CHECK-P1
 - effort: high
 - done-when: (1) `GameApplicationHandler::ResetProgressForNewGame` が `EncounterService` の実行状態を消す。前のプレイで撃破した領域に対して、`GetZoneState` が `Cleared` を返さなくなり、新しいプレイで領域に入ると進入の通知が出る。確定済みの `ClearedIds` と、確定待ちの `PendingClearedIds` の両方を消す。(2) 消す手順は、ロードの後の `RestoreLoadedProgress` と同じ関数を使う（同じ処理を 2 か所に書かない）。順番は、`DefeatGate` に残る保留を解く → `EncounterService::Evaluate` を経過 0 秒で 1 回呼び、環境プロファイルの解除を通知する → `EncounterService::Reset` → `ApplyProgressSaveData`。前のプレイの撃破の完了が、新しいプレイの進行に加わらない。(3) ロードの後の動きは変えない。「つづきから」とポーズからのロードでは、今と同じ時点で 1 回だけ消してから進行データを当てる。(4) Gameplay モジュールが無い構成では、遭遇領域の処理だけを飛ばし、ほかの進行の初期化は今と同じに行う。(5) Game が Debug でビルドできる（verify のコマンドが exit 0。試験は作らない・回さない）。

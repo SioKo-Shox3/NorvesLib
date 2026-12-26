@@ -19099,3 +19099,42 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ(前に書いた (1)〜(10) に足す分): (11) 低い天井や壁のすぐそばに行き先を置いて移動すると、明けたときにカメラがプレイヤーの位置から目的地の向きを見ていて、離れるとカメラが徐々に後ろへ下がる。
   - 採った判断: 到着時に要求時のカメラが使えないときは、ほかの対象を追うカメラの方が優先度が高くても、同じ対象を追うカメラを選ぶ(`FindFastTravelPlayer` に対象を絞る引数を足した)。
   - 既知の限界: 物理のステップが失敗し続けるか、障害物との重なり以外の理由でカメラの姿勢を求められないと、最長 20 秒暗転してから移動の失敗として戻る。位置だけは目的地に移っていることがある。
+
+- U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
+- Done:
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
+  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
+- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
+
+- U1 最小化の間に設定の画面が閉じるとき、反映を待っている表示の設定を保存先に渡す: 着地(直し 0 回)
+
+## G19-GR118-FRAME-PACING-P1 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する 完了（2026-12-26、run 20261226-073543・反復 1）
+- Done:
+  - 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、窓への反映を待っている変更を保存先に渡すようにした（`DisplaySettingsModel::Flush` の最小化の分岐）。表示方式・モニター・解像度・垂直同期・フレームレートの上限の 5 つが対象。`IsDirty()` が真になるので、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` が `settings.json` に書き出す。
+  - 最小化の間は窓を動かさない。画面が開いたまま復元されたら、残しておいた変更を `Tick` が窓に反映する。最小化していないときの動きと、反映を待つ変更が無いときの動きは変えていない。
+  - `Detach`・`Flush` の説明を新しい動きに合わせた。
+  - G19-GR118-FRAME-PACING の反復 5 に「既知の限界」「要起票」として書いた、変えてから 0.3 秒以内に最小化してそのまま終了すると変更が保存されない件は、これで解消した。
+- 証拠: `.harness/runs/20261226-073543/G19-GR118-FRAME-PACING-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`DisplaySettingsModel.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、実際に `settings.json` に残るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
+- Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
+
+- U1 「はじめから」でも、ロードの後と同じ関数で前のプレイの撃破の保留と遭遇領域の記録を消す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P1-P1 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す 完了（2026-12-26、run 20261226-074346・反復 1）
+- Done:
+  - 撃破の保留を解く → `EncounterService::Evaluate`（経過 0 秒）→ `EncounterService::Reset` の手順を `GameApplicationHandler::ClearEncounterRuntime` にまとめ、`ResetProgressForNewGame` の先頭と `RestoreLoadedProgress` の両方から呼ぶようにした。「はじめから」でも、確定済みと確定待ちの撃破の記録（`ClearedIds`・`PendingClearedIds`）が、空の進行データを当てる前に消える。
+  - 「つづきから」とポーズからのロードは、今までと同じ時点で 1 回だけ消す。「はじめから」の後に `InGame` を作るときは、待っているロードのデータが無いので `RestoreLoadedProgress` はすぐ戻り、二重に消さない。
+  - Gameplay モジュールが無い構成では `ClearEncounterRuntime` は何もせず、ほかの進行の初期化は今までどおり進む。
+- 証拠: `.harness/runs/20261226-074346/G15-GR69-TEXT-CHECK-P1-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`GameApplicationHandler.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、新しいプレイで進入の通知が出るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: 今の Game のシーンには遭遇領域を置くものが無いため、画面で見られる場所はまだ無い。遭遇領域のあるシーンができたら、領域の敵を倒してタイトルに戻り、「はじめから」で同じ領域に入ると敵が動き出すこと。

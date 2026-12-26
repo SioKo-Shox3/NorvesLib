@@ -218,6 +218,8 @@ namespace Game
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
         void ResetProgressForNewGame();
         void RestoreLoadedProgress();
+        // 前のプレイの撃破の保留と遭遇領域の実行状態を消す。進行データを適用する前に呼ぶ。
+        void ClearEncounterRuntime();
         bool ApplyProgressSaveData();
         void RequestQuitConfirm();
         void CaptureMapProgress(Game::Save::ProgressSaveData& out);
