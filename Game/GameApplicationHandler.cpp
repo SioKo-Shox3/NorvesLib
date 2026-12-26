@@ -5000,6 +5000,8 @@ namespace Game
 
     void GameApplicationHandler::ResetProgressForNewGame()
     {
+        ClearEncounterRuntime();
+
         m_PendingLoadedProgress = Game::Save::ProgressSaveData{};
         m_bHasPendingLoadedProgress = false;
         m_ProgressSaveData = Game::Save::ProgressSaveData{};
@@ -5015,19 +5017,7 @@ namespace Game
             return;
         }
 
-        // 前のシーンの撃破完了がロードした進行に加わらないよう、再適用の前に保留をすべて解く。
-        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
-        {
-            gameplay->GetDefeatGate().Update([](EntityHandle) { return false; });
-
-            // 撃破通知で追加された記録も消す。Reset では環境プロファイルの解除が通知されないため、先に評価する。
-            auto& encounters = gameplay->GetEncounterService();
-            if (auto* engine = NorvesLib::Core::Engine::GEngine)
-            {
-                encounters.Evaluate(engine->GetWorld(), 0.0f);
-            }
-            encounters.Reset();
-        }
+        ClearEncounterRuntime();
 
         m_ProgressSaveData = std::move(m_PendingLoadedProgress);
         m_bHasPendingLoadedProgress = false;
@@ -5042,6 +5032,23 @@ namespace Game
         if (!ApplyProgressSaveData())
         {
             LOG_WARNING("ロードした進行データを再適用できませんでした");
+        }
+    }
+
+    void GameApplicationHandler::ClearEncounterRuntime()
+    {
+        // 前のプレイの撃破完了が次の進行に加わらないよう、進行データを適用する前に保留をすべて解く。
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            gameplay->GetDefeatGate().Update([](EntityHandle) { return false; });
+
+            // 撃破通知で追加された記録も消す。Reset では環境プロファイルの解除が通知されないため、先に評価する。
+            auto& encounters = gameplay->GetEncounterService();
+            if (auto* engine = NorvesLib::Core::Engine::GEngine)
+            {
+                encounters.Evaluate(engine->GetWorld(), 0.0f);
+            }
+            encounters.Reset();
         }
     }
 
