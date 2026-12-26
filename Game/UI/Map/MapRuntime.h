@@ -65,6 +65,10 @@ namespace Game::UI::Map
         void Detach();
         bool IsAttached() const { return m_Engine != nullptr; }
 
+        /// プレイを作り直すとき、前のシーンの敵が World から外れた後に呼ぶ。
+        /// 敵の番号を振り直しても、発見済みの印は残る。
+        void ResetEnemyMarkerIds();
+
         /// 地域の地図を取り付け、格子とマーカーがそろったときだけ true を返す。
         /// ダミーの地図での発見は、地域の地図の保存値と混ざらないように保存しない。
         bool HasSavableProgress() const { return m_bOwnsProgress; }

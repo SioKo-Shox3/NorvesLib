@@ -5031,6 +5031,14 @@ namespace Game
 
         m_ProgressSaveData = std::move(m_PendingLoadedProgress);
         m_bHasPendingLoadedProgress = false;
+
+        // 地図のデータを読めなくても、前のプレイの発見を残さない。
+        if (m_MapRuntime.IsAttached())
+        {
+            m_MapRuntime.GetGrid().Clear();
+            m_MapRuntime.GetMarkers().ClearProgress();
+        }
+        NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
         if (!ApplyProgressSaveData())
         {
             LOG_WARNING("ロードした進行データを再適用できませんでした");
@@ -6938,6 +6946,8 @@ namespace Game
             });
             registry->Register(InGame, [this, registry, sceneMode, params](const GameModeParams&)
             {
+                // 保存した発見の印と敵の ID をそろえるため、毎回 1 から振り直す。
+                m_MapRuntime.ResetEnemyMarkerIds();
                 RestoreLoadedProgress();
                 return MakeUnique<InGameMode>(m_GameSession, *registry, sceneMode, params, &m_PauseMenu);
             });
