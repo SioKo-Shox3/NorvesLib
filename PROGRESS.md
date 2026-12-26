@@ -18685,3 +18685,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U6〜U8 を合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
 - Next: U10（Engine と起動の引数 `--hdr=`。U9 と同じファイルを触るので同時に渡せなかった）、その後に U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
 - U10 Engine と ApplicationProcessor で HDR の状態を照会・判断し、起動・設定・OS の切り替えで反映する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 4（途中。11 単位のうち 10 単位を取り込んだ）
+  - 入った部品: Engine が OS の HDR の状態と設定から使う方式・ペーパーホワイト・ピークを決め、前と違うときだけ描画の側へ渡す処理（`Engine::RefreshDisplayHdr`・`GetDisplayHdrStatus`）。照会し直すのは、起動・設定の反映・画面構成の変更とモニターの移動・最小化からの復元・窓が前面に戻ったとき。最小化の間は待たせ、復元の後に 1 回だけ行う。
+  - 起動の引数 `--hdr=off|auto|on` は設定より優先し、保存はしない。`--imgui` か `--animation-debug` の間は SDR に固定し、設定が Off 以外なら理由のログ（`DISPLAY_HDR`）を起動につき 1 回出す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U9 までを合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
+- Next: U11（設定の画面の HDR とペーパーホワイトの行）、その後にタスクの verify。指示書は `.harness/relay/` に用意済み。
+  - 判断: ランチャーと一時停止のメニューのために ImGui を登録しただけでは SDR に固定しない。今の ImGui は画面へ出す前の中間画像（PresentationColor）に描くので、画面の形式が HDR に変わっても同じ変換を通る。
