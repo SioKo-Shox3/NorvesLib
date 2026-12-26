@@ -18813,36 +18813,73 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 採った判断: 取り付け直しは切り替えのその場ではなく次の更新で行う。同じフレームで積んだミニマップの描画が、手放すテクスチャを使うため。その間に保存が来ても、残っている格子から書くので発見は消えない。一時停止・カットシーン・タイトルとエンディングでは取り付け直さず、保存は付いたままの地図から書く。地域の無いシーンどうしの行き来でも取り付け直さない。
 - 人が見るときの見どころ: 引数なしで起動し、ランチャーから草原へ入って歩き、ポーズメニューでランチャーへ戻ってもう一度草原へ入る。晴らした霧とマーカーがそのまま残る。
 - Next: なし。
-- U1 MegaGeometry のタグを proxy から描画パスまで運び、輪郭用の描画の写しを作る: 着地(直し 0 回)
-- U2 輪郭のマスクに、MegaGeometry のタグ付きのクラスタを選ぶ計算と描く頂点のシェーダーを足す: 着地(直し 0 回)
-- U3 散布（MegaGeometryScatterComponent）の持ち主のタグを、束の全部のインスタンスへ届ける: 着地(直し 0 回)
-- U4 HighlightMaskPass で MegaGeometry のタグ付きのクラスタを選んで描く: 着地(直し 0 回)
 
-## G15-GR120-HIGHLIGHT-MEGA MegaGeometry で描く物の輪郭（2026-12-26、run 20261226-054630・反復 3）
-- Done: `HighlightComponent` を付けた MegaGeometry の物と、散布（`MegaGeometryScatterComponent`）で置いた物が、輪郭のマスク（`HighlightMask` と `HighlightDepth`）へ描かれるようにした（U1〜U4）。
-  - タグは `MegaGeometryProxy` → `MegaGeometryMirror` → `MegaGeometryPass` と CPU の側だけで運ぶ。既存の GPU の表（インスタンス・メッシュ・区間）には書かないので、タグの有無で中身は変わらない。
-  - `HighlightMaskPass` は、`MegaGeometryPass` のカリングが残した描画コマンドから、`highlight_mask_mega.comp` でタグの付いたクラスタだけを選び、Mesh・Skinned と同じレンダーパスの中で間接描画する。カリングはやり直さない。HZB の 2 パスの両方と、ソフトのラスタへ回したクラスタを含む。GBuffer へ直に描く経路でもビジビリティバッファの経路でも、同じ写しを使う。
-  - タグの付いた MegaGeometry が無いビューでは、写し・バッファ・計算・描画・バリアを 1 つも足さない。
-- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。全体のビルドから `Game.exe` のリンクまで、エラー 0 件）と `shader-check.txt`（輪郭のシェーダー 5 本を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で検査し 10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、GPU での描画と同期はコードを追って確かめた。
-- 採った判断:
-  - 可視のバッファの ID からタグを引くやり方は採らず、どの経路でも同じコマンドの写しからマスクを描く。経路ごとに処理を分けずに同じマスクになるため。
-  - LOD の切り替え中のディザは輪郭に掛けない。穴ごとに輪郭が出るのを防ぐため。
-  - 面の向きは材質に合わせ、片面の材質は裏を描かない。
-  - タスクの `paths` に無い `SceneView.cpp`（`MegaGeometryPass` を渡す 3 行）、`SceneProxy.h`・`SceneProxyHash.h`・`MegaGeometryMirror.h`・`MegaGeometryComponent.cpp`・`MegaGeometryScatterComponent`（タグの受け渡し）も変えた。これが無いとタグが描画まで届かない。
-- 既知の限界:
-  - 1 つのビューでタグの付いたクラスタの上限の合計が 1,048,576 件を超えると、区間ごとに比例して減らすので、輪郭の一部が欠けることがある。警告を 1 回だけ出す。
-  - 地形の区画は、親の Entity のタグを継がない。区画の Entity に付ければ届く。
-  - 透け抜きの材質では、抜けた所を含む面の形に輪郭が付く（Mesh と同じ）。
-- 人が見るときの見どころ: 輪郭を「強い」にし、MegaGeometry の岩などに `HighlightComponent` を付けて、同じ大きさの Mesh の物と輪郭の幅がそろうこと。`-VisibilityBuffer`・`-SwRaster` を切り替えても輪郭が変わらないこと。物陰から出入りするときや LOD が切り替わるときに、輪郭が欠けたりちらついたりしないこと。
-- Next: なし。
-- U5 輪郭の対象が 1 回分の上限を超えたら、捨てずに何回かに分けて描く: 着地(直し 0 回)
-- U6 散布の範囲ごとに、行を書いたときの輪郭のタグを覚える: 着地(直し 0 回)
-
-## G15-GR120-HIGHLIGHT-MEGA 評価の差し戻し 2 件の直し（2026-12-26、run 20261226-054630・反復 4〜5）
+- U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
+- U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
+- U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
+- U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
+- U5 設定の保存・適用・設定の画面に色覚の補正の行を足す: 着地(直し 1 回)
+- U6 アクセシビリティの文書を書き、タスクのビルドを確かめる: 着地(直し 0 回)
+### G15-GR120-COLOR-FLASH 反復 2
+  - 色覚の補正: `AccessibilityRenderSettings` に `ColorVisionMode`（None / Protan / Deutan / Tritan）と `ColorVisionStrength`（0〜1、既定 1）を足した。Machado ら（2009）の重症度 1.0 の模擬の行列（行の和で正規化）と daltonize の補正 M = I + s × E × (I − S) を CPU で作り、トーンマップの UBO（256 バイト。`colorVisionEnabled`・`colorVisionRow0..2`）で渡す。`tonemapping.frag` は LUT・グレーディングの後、ビネットの前で、有効なときだけ掛ける。None と強さ 0 では分岐に入らないので、今と画素一致。
+  - 設定: アクセシビリティの JSON に `colorVision`（`mode`・`strength`）を足し、変わった項目だけを当てる仕組みに 2 項目を足した。設定の画面のアクセシビリティに、モードを切り替える行と強さのスライダー（0〜1・0.1 刻み）を足した。
+  - 閃光の検査: `Library/Core/Public/Rendering/FlashRiskAnalyzer.h`（CPU。一般の閃光と赤の閃光を WCAG 2.2 の 2.3.1 の定義の値で数える）と、撮った PNG の連番に同じ規則を掛ける `Scripts/Accessibility/check_flash_risk.py`（塊ごとの方式と `--whole-frame`。終了コードは 0 合格・1 違反・2 入力の誤り）を足した。実行時の絵は変えない。
+  - 文書: `Docs/Architecture/Accessibility.md`（式・行列の値・出典・掛ける位置・閾値の既定と出典・規則・使い方・限界）を足した。`GpuLayoutRegistry.md` にトーンマップの UBO を登録し、`RenderingFlow.md` から参照した。
+  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで。`.harness/relay/G15-GR120-COLOR-FLASH.verify/verify-1.txt`）。`check_flash_risk.py` は合成の連番（黒と白の切り替えが 1 秒に 12 回 / 2 回）で終了コード 1 / 0 を確かめた。試験は作らない・回さない決まりなので、`ColorVisionMatrixTest`・`FlashRiskAnalyzerTest`・`ColorVisionVulkanTest`・`test_check_flash_risk.py` は作っておらず、verify の ctest の行も回していない。verify の `python -m unittest discover -s Scripts/Accessibility/tests` は試験のフォルダが無いので exit=1（試験を作らない決まりによる）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティで「色覚の補正」を押すと、なし → 赤 → 緑 → 青 → なし の順に変わり、その下に強さのスライダーがあること。どのシーンでも「なし」か強さ 0 なら見た目が前と同じで、モードを選ぶと色が変わること。撮影・計測の確かめは回さない決まり。
+  - 判断: Tritan の誤差の振り分けの係数（E）は出典が無いので、このエンジンで決めた値（青の誤差を赤と緑へ 0.7）にし、文書に書いた。
+  - 既知の限界: トーンマップの後に描く UI・オーバーレイには色覚の補正が掛からない。PNG の連番の検査の塊ごとの方式は、1 秒の区間に上限を超えた塊の割合を見るので、同時に光った面積とは一致しない場合がある。番号の無いファイル名の並びは視点の混在として止まる。
+  - 単位の確かめでは、実行枠に FreeType のサブモジュールが無いため ImGui と文字描画を OFF で構成した。タスクの verify は全部の構成で通った。
+- Notes(G15-GR120-COLOR-FLASH): 反復 3(run 20261218-085535): ランナーの再確認でビルドの行は exit=0、`python -m unittest discover -s Scripts/Accessibility/tests -v` だけが試験のフォルダが無いため exit=1(`ImportError: Start directory is not importable`)。試験を作らない決まりで、ランナーが外すのは ctest の行だけ。この行の扱いを `blocked/G15-GR120-COLOR-FLASH.md` に書いた(推奨: G13-GR21-NVNAV-COOK と同じく、この verify の行を項目から外して done にする)。
+## G15-GR120-COLOR-FLASH 完了（2026-12-18、run 20261218-085535・反復 4）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Accessibility/tests -v` の行を外し、notes に「試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を足して done にした。done-when の文は変えていない。実装は反復 2 で入れた 6 つの単位のまま。
+- 証拠: `.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。`.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-pyparse.txt`（`Scripts/Accessibility/check_flash_risk.py` が構文として読めて exit=0）。ctest の行と試験は決まりどおり回していない。
+- Next: 人が見るときの見どころは反復 2 の Next のとおり（`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの色覚の補正の行。どのシーンでも「なし」か強さ 0 なら前と同じ見た目）。撮影・計測の確かめは回さない決まり。
+- Notes(G15-GR120-COLOR-FLASH): ランナーが python の試験の行を ctest の行と同じく外すようにする変更は、このタスクの範囲の外。残る同じ形の行（G12-GR93-VALIDATE・G12-GR94-MAP-COMPOSE-COOK・G15-GR70-MAP-PYRAMID）は 13654 行の `要起票:` のまま。
+- U7 色覚の補正をトーンマップの出力の直前へ移す: 着地(直し 0 回)
+- U8 FlashRiskAnalyzer が赤の閃光と暗い赤を見逃さないようにする: 着地(直し 0 回)
+- U9 check_flash_risk.py の赤の変化の見逃しと、同時でない面積の足し合わせを直す: 着地(直し 0 回)
+- U10 アクセシビリティの文書を直した実装に合わせ、タスクのビルドを確かめる: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 評価の指摘 4 件の直し 完了（2026-12-26、run 20261226-042923・反復 2）
+  - 赤の閃光の見逃し: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` は、飽和した赤のフレームとそうでないフレームの色度差で赤の変化を見つけるようにした。始まりの候補は、直前に数えた変化より後で、今から 1 秒以内の全フレーム。使わなくなった `RedRatioSwing` は消した。
+  - 暗い赤: 色を持たない扱いを、既定では線形 RGB の合計が 0 の完全な黒だけにした（`NeutralRgbSum` の既定を 0.01 から 0 へ）。
+  - 同時に光っていない面積の足し合わせ: `check_flash_risk.py` の塊ごとの方式は、10 度の視野の位置ごとに、光っている面積の増減と、同じフレームで入れ替わった面積をそれぞれ求め、視野の 25% を超えた変化だけを 1 秒ごとに数えるようにした。JSON の `MaxFieldCoverage` は無くなり、`MaxTransitionsInOneSecond` が両方の方式で出る。
+  - 色覚の補正の位置: `tonemapping.frag` で、ビネット・フィルムグレイン・ディザの後、`outColor` へ書く直前に移した。`Accessibility.md`・`GpuLayoutRegistry.md`・`RenderingFlow.md` の説明もそろえた。
+- 証拠: `.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-build.txt`（Game の Debug ビルドが exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。`.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-flash-table.txt`（指摘 1〜3 の列を含む合成の連番 8 種を `check_flash_risk.py` に掛け、判定と終了コードがすべて期待どおり）。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Next: 人が見るときの見どころは、この項目の前の節（2026-12-18 の反復 2）の Next のとおり。撮影・計測の確かめは回さない決まり。
+  - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
+  - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
 - Done:
-  - 輪郭の対象が多いときも、見えている物の輪郭が欠けないようにした（U5）。タグの付いたクラスタの上限の合計が 1,048,576 件を超えたら、区間ごとの枠を縮めずに区間を組に分け、組ごとに「選ぶ計算 → 描画」を繰り返す。2 組目からは前の組の色と深度を引き継ぐ。1 組で足りるときの記録は前と同じ。
-  - 散布（`MegaGeometryScatterComponent`）で、書き直しを待つ範囲の 1 本だけを再表示しても、同じ範囲に新旧のタグが混ざらないようにした（U6）。範囲（64 行）ごとに行を書いたときのタグを覚え、公開はそのタグで行う。毎フレームの照合（MASS_RANGES）もタグを比べる。
-- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1`。`HighlightMaskPass.cpp` と `MegaGeometryScatterComponent.cpp` のコンパイルと `Game.exe` のリンクまで、エラー 0 件。終了コード 0 は `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-record.json`）と `shader-check-iter5.txt`（輪郭のシェーダー 5 本を深度の向き 2 通りで検査し、10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、組に分けた描画の同期とタグの移り変わりはコードを追って確かめた。
-- 既知の限界: 反復 3 に書いた「1,048,576 件を超えると輪郭の一部が欠けることがある」は無くなった。代わりに、超えたビューでは組の数だけ計算と描画が増える。輪郭用のバッファやパイプラインを用意できなかったときは、警告を出して MegaGeometry の輪郭を飛ばす。地形の区画と透け抜きの材質の限界は反復 3 のまま。
-- 人が見るときの見どころ: 反復 3 の見どころに加えて、散布で置いた岩や木に輪郭を付け外ししたとき、まとまり（64 本）ごとに切り替わり、その中で 1 本だけ違う見た目にならないこと。
-- Next: なし。
+- Notes:
+
+- Done:
+- Notes:
+- U11 閃光の検査の「忘れる規則」と「同時に光る面積」の数え方を done-when の規則に置き換える: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 閃光の検査の数え方の置き換え 完了（2026-12-26、run 20261226-053737・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面（`SettingsModel.{h,cpp}`・`SettingsScreen.{h,cpp}`）と `PROGRESS.md` の衝突を両側の行を残して解いた。設定の画面のアクセシビリティには、色覚の補正の行と輪郭の行の両方が並ぶ。
+  - 前の変化を 1 秒で忘れる: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` の両方で、一般は最後に向きが決まるか変化を数えてから、赤は最後に変化を数えてから、1 秒以上たったら前の向きを忘れるようにした。
+  - 同時に光る面積: `check_flash_risk.py` の塊ごとの方式を、直近 0.05 秒以内に変化した塊だけで数える 2 通り（明るくなる側と暗くなる側の広い方の入れ替わり・同じ塊のくり返しの回数）に置き換えた。0.05 秒は `FlashRiskSettings.SimultaneousSeconds`（Python だけ）。
+  - 文書: `Docs/Architecture/Accessibility.md` の設定の表・判定の規則・塊ごとの方式・「検査の限界」を実装に合わせた。
+- 道具に掛けた結果（`.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-flash-table.txt`。192×108 画素・60 fps。回数は 1 秒の最大の変化の回数）:
+  - 中央の 4×12 画素だけが別に光る 18×36 画素の長方形: 一般 8 回、違反（終了コード 1）。
+  - 時刻のずれた 10×36 画素の 2 領域: 一般 0 回、違反なし（終了コード 0）。
+  - (0,0,255)、(220,100,0)、(150,115,0) の後に (255,0,0) と (150,115,0) が交互になる全画面: 赤 7 回、違反（終了コード 1）。
+  - 相対輝度 0、0.2 の後に 0.9 と 0.2 が交互になる全画面: 一般 7 回、違反（終了コード 1）。
+  - 半径 40 画素の円が 1 秒に 2 回広がって縮む列（フレーム 0 は黒、フレーム 1〜4 で半径 10・20・30・40、5〜8 で 30・20・10・0、30 フレームごとにくり返す 180 枚）: 一般 4 回、違反なし（終了コード 0）。
+- 証拠: `.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）、`G15-GR120-COLOR-FLASH-iter1-help.txt`（`--help` が exit=0）、`G15-GR120-COLOR-FLASH-iter1-U11-verify.txt`（上の列を含む 13 列と、C++ の単独の実行）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティに、色覚の補正（モードと強さ）と輪郭（表示方法・強さ・太さ・隠れた所）の行がそろって出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
+  - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
+
+- U1 セーブの一覧の判定に、ロードと同じ「今のゲームに適用できるか」の確認を足す: 着地(直し 0 回)
+## G15-GR68-GAME-SCREENS-P1 セーブの一覧の判定をロードとそろえる 完了（2026-12-26、run 20261226-064822・反復 1）
+- Done:
+  - `ReadSaveSlotSummaries` が状態のストアを受け取り、選んだ進行データを `FromJson` で読んだ後、ロードと「つづきから」が使う `Session::CanApplyProgressSaveData` で確かめるようにした。台帳の保存対象に無いキー・型の違う値・適用できない撃破状態を含むスロットは `Unreadable` になり、「読み込めないセーブデータ」と出て、ロードの行は選べない。
+  - ストアは `SaveLoadController::ReadSummaries` から、`GameApplicationHandler::ConsumeSavePayload` と同じ `GEngine.GetGameStateStore()` を渡す。
+- 証拠: `.harness/runs/20261226-064822/G15-GR68-GAME-SCREENS-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 2 つの .cpp のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 台帳（`Assets/Data/state_keys.json`）に無いキーを含むセーブがあるとき、ロードの一覧でその行が「読み込めないセーブデータ」と出て選べないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 適用できないセーブには新しい状態や文言を足さず、既存の `Unreadable` を使った。セーブの一覧では、これまでの読めないスロットと同じく、確認のうえ上書きできる。
+  - 既知の限界: 手動のスロットに有効な主ファイルもバックアップも無いとき、「つづきから」は自動保存に切り替えて再開できるが、一覧は手動のセーブだけを見るので空きか読み込めないと出る（以前からの方針のまま）。

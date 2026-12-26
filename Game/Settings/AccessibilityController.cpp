@@ -53,6 +53,10 @@ namespace Game::Settings
             copyChanged(result.Render.Outline.bOccludedVisible, before.Render.Outline.bOccludedVisible,
                         after.Render.Outline.bOccludedVisible);
 
+            copyChanged(result.Render.ColorVisionMode, before.Render.ColorVisionMode, after.Render.ColorVisionMode);
+            copyChanged(result.Render.ColorVisionStrength, before.Render.ColorVisionStrength,
+                        after.Render.ColorVisionStrength);
+
             copyChanged(result.FovScale, before.FovScale, after.FovScale);
             copyChanged(result.ShakeScale, before.ShakeScale, after.ShakeScale);
             copyChanged(result.SpeedEffectsScale, before.SpeedEffectsScale, after.SpeedEffectsScale);
