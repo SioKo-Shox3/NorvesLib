@@ -10306,7 +10306,7 @@
 - notes: 要件 `#### GR112` の受け入れ確認 A5（ロードマップ 4072 行）と 3-7（3756 行）。ロードマップは Release の実機と書くが、故意の fault は開発ビルドだけなので RelWithDebInfo（AGENTS.md の絶対規則 8）。device lost は GPU のドライバのやり直し（TDR）を起こしうり、同じ PC のほかのアプリ（ゲーム）に影響するので、GPU を占有し、利用者が PC を使ってよいと言ったときだけ回す（それまでは人に回す）。無限ループの型（TDR を待つ）は使わず、即時のページフォルトの型だけにする（ロードマップ 3756 行）。G19-GR118-RUNTIME-CHECK（G19 の後半）のデバイスロストの注入の確かめと同じ機会にまとめて回してよい。
 
 ## G19-GR117-STARTUP-PROFILE: 起動の段ごとの時間を記録して JSON に書き出し、予算と比べて超過を見つける台本を作る
-- status: todo
+- status: done
 - after: G11-GR54-SKY-SOURCE-SHARE, G19-GR109-TIMELINE-TRACE, G19-GR109-GPU-HISTORY, G19-GR109-BUDGET-VIEW
 - gr: GR117
 - needs-gr: GR109
