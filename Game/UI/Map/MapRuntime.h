@@ -7,6 +7,7 @@
 #include "UI/Map/MapDummyTexture.h"
 #include "UI/Map/MapMarkerSceneSource.h"
 #include "UI/Map/MapScreen.h"
+#include "UI/Map/MapTilePyramid.h"
 #include "UI/Map/MapWorldSources.h"
 #include "UI/Map/MiniMapWidget.h"
 #include <cstdint>
@@ -114,6 +115,7 @@ namespace Game::UI::Map
         MapMarkerSceneSource m_Scene;
         MapEnemySource m_Enemies;
         MapBoardTexture m_Texture;
+        MapTilePyramid m_Tiles;
         bool m_bDummy = false;
         bool m_bFallbackPending = false;
 
