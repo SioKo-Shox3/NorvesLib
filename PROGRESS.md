@@ -18680,3 +18680,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 3 単位それぞれで `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。3 単位を合わせたビルドは、次の単位のビルドで確かめる。試験は作らない・回さない決まりなので回していない。
 - Next: U9（Game の側の撮影の保存。同時に回す上限で今回は渡せなかった）、その後に U10（Engine と起動の引数）、U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
 - U9 Game の撮影の保存を、HDR なら EXR、SDR なら PNG で保存する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 3（途中。11 単位のうち 9 単位を取り込んだ）
+  - 入った部品: Game の側の撮影（連番・名前付きの視点・カメラの台本・カメラ経路・撮影セッション・地図・AI の確認用の撮影）を、画面が HDR なら EXR、SDR なら今までどおり PNG で保存する処理（`Game::Debug::SaveCapturedFrameImage`）。撮影セッションの一覧と地図の一覧には、実際に書いたファイルの名前が載る。まだどこからも HDR を選ばないので、既定の画と撮影の保存は変わらない。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U6〜U8 を合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
+- Next: U10（Engine と起動の引数 `--hdr=`。U9 と同じファイルを触るので同時に渡せなかった）、その後に U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
