@@ -18727,3 +18727,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 反復 2 で、シーンの切り替えに合わせた地図の取り付け直しを入れる。
 
 - G15-GR71-TRAVEL-WIRE-P1 起票不要（この項目の反復 2 で直す）: 引数なしのランチャー起動から草原シーン（`grassland`）へ入っても、`GameApplicationHandler::OnPostInitialize` で起動時に空地域で取り付けたダミー地図のまま `MapRuntime::Attach` し直されず、草原の地図表示と発見状況の保存・復元が働かない。また、草原シーンからポーズメニューでランチャーへ戻っても `MapRuntime::Detach` が呼ばれない。
+- U2 シーンの切り替えに合わせて地図を取り付け直し、発見状況を書き戻して復元する: 着地(直し 0 回)

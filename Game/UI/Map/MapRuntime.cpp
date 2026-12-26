@@ -137,6 +137,17 @@ namespace Game::UI::Map
         return {};
     }
 
+    Container::String ResolveMapRegionForGameMode(NorvesLib::Core::GameMode::GameModeId mode)
+    {
+        for (const auto& scene : Scenes::kSceneCatalog)
+        {
+            if (scene.Mode != mode) continue;
+            auto region = ResolveMapRegionForScene(scene.Id);
+            if (!region.empty()) return region;
+        }
+        return {};
+    }
+
     MapRuntime::MapRuntime()
         : m_Lifetime(Container::MakeShared<Lifetime>())
     {

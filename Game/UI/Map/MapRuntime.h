@@ -4,6 +4,7 @@
 #include "Container/PointerTypes.h"
 #include "Container/StringView.h"
 #include "Delegate/Delegate.h"
+#include "GameMode/GameModeId.h"
 #include "UI/Map/MapAccess.h"
 #include "UI/Map/MapDummyTexture.h"
 #include "UI/Map/MapMarkerSceneSource.h"
@@ -22,6 +23,9 @@ namespace Game::UI::Map
 {
     // Assets からの相対パスを返す。地域の指定がないシーンでは空にする。
     Container::String ResolveMapRegionForScene(Container::AnsiStringView sceneId);
+
+    // モードに対応するシーンの地域を返す。ランチャーなど、地域がない場合は空にする。
+    Container::String ResolveMapRegionForGameMode(NorvesLib::Core::GameMode::GameModeId mode);
 
     struct MapRuntimeSettings
     {

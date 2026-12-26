@@ -220,6 +220,8 @@ namespace Game
         void CaptureMapProgress(Game::Save::ProgressSaveData& out);
         void WriteBackMapProgress();
         void ApplyMapProgress();
+        void AttachSceneMap();
+        void UpdateSceneMap();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
@@ -256,6 +258,8 @@ namespace Game
         Game::Save::ProgressSaveData m_ProgressSaveData;
         /// 全画面の地図とミニマップ、発見済みの格子を管理する
         Game::UI::Map::MapRuntime m_MapRuntime;
+        NorvesLib::Core::Container::String m_SceneMapRegion;    // 現在のシーンの地域。空ならダミーの地図を使う。
+        NorvesLib::Core::Container::String m_AttachedMapRegion; // 最後に取り付けを試みた地域。
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =
