@@ -42,10 +42,12 @@ namespace Game::UI
         /// 正なら次、負なら前のモニターを選ぶ。両端は循環し、候補が 1 つ以下なら何もしない。
         void CycleMonitor(int direction);
 
-        /// ウィンドウ表示では窓枠を含めて作業領域に収めた補正後の寸法、ボーダレスでは選択中のモニターの大きさを返す。
+        /// ウィンドウ表示では窓の実寸を返す。実寸を取得できないときや表示方式・モニターの変更中は、作業領域に収めた要求寸法を返す。
+        /// 解像度を選んだ後は選択した寸法を、ボーダレスでは選択中のモニターの大きさを返す。
         NorvesLib::Core::Engine::ClientSize GetResolution() const;
-        /// ウィンドウ表示で解像度の候補が 2 つ以上あるか。
+        /// ウィンドウ表示で、表示中の寸法と異なる候補があるか。
         bool CanChangeResolution() const;
+        /// 正なら次、負なら前の解像度を選ぶ。表示中の寸法が候補にないときは先頭を選ぶ。
         void CycleResolution(int direction);
 
         bool GetVSync() const;
@@ -55,7 +57,8 @@ namespace Game::UI
         /// kFrameRateLimitChoices を順に選ぶ。現在の値が候補になければ先頭を選ぶ。
         void CycleFrameRateLimit(int direction);
 
-        /// 最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。
+        /// 変更の保留がないときは、ウィンドウの実寸が変われば表示と候補を更新する。
+        /// 保留中は最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。最小化の間は何もしない。
         void Tick(float realDeltaSeconds);
         /// 保留中の変更をすぐに反映する。主窓が最小化の間は反映せず、保留を残す。
         /// 反映に成功したときだけ保存先の値を変える。
@@ -66,7 +69,7 @@ namespace Game::UI
         void MarkSaved() { m_bDirty = false; }
 
     private:
-        void RebuildResolutions(bool bKeepIfCurrentListed = false);
+        void RebuildResolutions();
         void MarkPending();
         void UpdateStore();
 
@@ -77,6 +80,7 @@ namespace Game::UI
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;
         float m_SecondsSinceChange = 0.0f;
         bool m_bPending = false;
+        bool m_bResolutionSelected = false;
         bool m_bDirty = false;
     };
 } // namespace Game::UI

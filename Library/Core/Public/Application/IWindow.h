@@ -138,6 +138,7 @@ public:
     }
 
     /// GameThread から、表示方式とモニター（nullptr か空文字列なら主モニター）を指定したときの解像度の候補を、幅・高さの昇順で返す。
+    /// ウィンドウ表示の候補には、既定の寸法を外枠込みで作業領域に収めた値が常に入る。
     /// current には指定の寸法を渡す。戻ると、ウィンドウ表示では外枠を含めて作業領域に収めた補正後の寸法、ボーダレスではモニターの大きさになる。
     /// 既定ではモニターの情報が無いので current を変えず、ウィンドウ表示では ResolutionPresets に current を加えた一覧、ボーダレスでは current だけを返す。
     virtual Core::Container::VariableArray<Core::Engine::ClientSize> GetResolutionCandidates(

@@ -18,10 +18,10 @@ namespace Game::UI
 
     namespace
     {
-        bool IsMainWindowMinimized()
+        bool TryGetWindowedClientSize(const NorvesLib::IWindow& window, WindowMode mode, ClientSize& size)
         {
-            const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
-            return window && window->IsMinimized();
+            return mode == WindowMode::Windowed && window.GetWindowMode() == WindowMode::Windowed &&
+                window.GetClientSize(size.Width, size.Height);
         }
 
         bool SameDeviceName(const char* left, const char* right)
@@ -73,6 +73,7 @@ namespace Game::UI
         m_Store = store;
         m_Pending = Engine::GEngine ? Engine::GEngine->GetDisplaySettings() : Engine::DisplaySettings{};
         m_bPending = false;
+        m_bResolutionSelected = false;
         m_SecondsSinceChange = 0.0f;
 
         m_Monitors.clear();
@@ -107,8 +108,8 @@ namespace Game::UI
         if (m_Pending.Mode != mode)
         {
             m_Pending.Mode = mode;
-            RebuildResolutions();
             MarkPending();
+            RebuildResolutions();
         }
     }
 
@@ -152,32 +153,29 @@ namespace Game::UI
         if (!SameDeviceName(name, m_Pending.MonitorDeviceName))
         {
             m_Pending.SetMonitorDeviceName(name);
-            RebuildResolutions();
             MarkPending();
+            RebuildResolutions();
         }
     }
 
-    void DisplaySettingsModel::RebuildResolutions(bool bKeepIfCurrentListed)
+    void DisplaySettingsModel::RebuildResolutions()
     {
-        ClientSize current{m_Pending.ClientWidth, m_Pending.ClientHeight};
-        Container::VariableArray<ClientSize> candidates;
         const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
-        if (window)
+        const ClientSize requested{m_Pending.ClientWidth, m_Pending.ClientHeight};
+        if (!window)
         {
-            candidates = window->GetResolutionCandidates(
-                m_Pending.Mode, m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : nullptr, current);
-        }
-        else
-        {
-            candidates.push_back(current);
+            m_CurrentResolution = requested;
+            m_Resolutions = {requested};
+            return;
         }
 
-        // 反映後も元の寸法に戻せるよう、補正後の寸法が候補にあれば一覧を残す。
-        if (!bKeepIfCurrentListed || std::find(m_Resolutions.begin(), m_Resolutions.end(), current) == m_Resolutions.end())
-        {
-            m_Resolutions.swap(candidates);
-        }
-        m_CurrentResolution = current;
+        ClientSize actual;
+        const bool bUseActual = !m_bPending && TryGetWindowedClientSize(*window, m_Pending.Mode, actual);
+        // 最大化した窓の実寸は外枠込みで収まる寸法を超えることがあるので、候補用の写しだけを補正する。
+        ClientSize current = bUseActual ? actual : requested;
+        m_Resolutions = window->GetResolutionCandidates(
+            m_Pending.Mode, m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : nullptr, current);
+        m_CurrentResolution = bUseActual ? actual : current;
     }
 
     ClientSize DisplaySettingsModel::GetResolution() const
@@ -187,7 +185,10 @@ namespace Game::UI
 
     bool DisplaySettingsModel::CanChangeResolution() const
     {
-        return !IsBorderless() && m_Resolutions.size() >= 2;
+        return !IsBorderless() && std::any_of(m_Resolutions.begin(), m_Resolutions.end(), [this](ClientSize size)
+        {
+            return size != m_CurrentResolution;
+        });
     }
 
     void DisplaySettingsModel::CycleResolution(int direction)
@@ -199,6 +200,7 @@ namespace Game::UI
         m_CurrentResolution = CycleChoice(m_Resolutions, m_CurrentResolution, direction);
         m_Pending.ClientWidth = m_CurrentResolution.Width;
         m_Pending.ClientHeight = m_CurrentResolution.Height;
+        m_bResolutionSelected = true;
         MarkPending();
     }
 
@@ -243,7 +245,21 @@ namespace Game::UI
 
     void DisplaySettingsModel::Tick(float realDeltaSeconds)
     {
-        if (!m_bPending || realDeltaSeconds < 0.0f || std::isnan(realDeltaSeconds))
+        const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
+        if (window && window->IsMinimized())
+        {
+            return;
+        }
+        if (!m_bPending)
+        {
+            ClientSize actual;
+            if (window && TryGetWindowedClientSize(*window, m_Pending.Mode, actual) && actual != m_CurrentResolution)
+            {
+                RebuildResolutions();
+            }
+            return;
+        }
+        if (realDeltaSeconds < 0.0f || std::isnan(realDeltaSeconds))
         {
             return;
         }
@@ -261,18 +277,25 @@ namespace Game::UI
             return;
         }
         // 最小化の間は窓が表示方式の切り替えを断るので、復元の後に反映する。
-        if (IsMainWindowMinimized())
+        auto* window = Engine::GEngine->GetMainWindow();
+        if (window && window->IsMinimized())
         {
             return;
         }
         m_bPending = false;
-        const bool bApplied = Engine::GEngine->ApplyDisplaySettings(m_Pending);
+        bool bApplied = Engine::GEngine->ApplyDisplaySettings(m_Pending);
+        if (bApplied && m_bResolutionSelected && m_Pending.Mode == WindowMode::Windowed)
+        {
+            // エンジンは前回と同じ要求寸法の適用を省くため、選び直した寸法を窓に直接渡す。
+            bApplied = window && window->SetClientSize(m_Pending.ClientWidth, m_Pending.ClientHeight);
+            m_bResolutionSelected = false;
+        }
         if (!bApplied)
         {
             NORVES_LOG_WARNING("DisplaySettingsModel", "表示の設定を窓に反映できませんでした。");
         }
         m_Pending = Engine::GEngine->GetDisplaySettings();
-        RebuildResolutions(true);
+        RebuildResolutions();
         // 窓への反映に失敗してもエンジンは要求した値を保持するため、その値は保存しない。
         if (bApplied)
         {
