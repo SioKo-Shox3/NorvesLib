@@ -25,10 +25,8 @@ namespace NorvesLib::Core::Rendering
         float MinFlashAreaOfField = 0.25f;
         /// WCAG 2.2 の注にある 10 度の視野の目安（1024×768 の画面のうち 341×256）。
         float FieldScreenFraction = 87296.0f / 786432.0f;
-        /// このエンジンでは、赤の割合の変化が 0.1 未満なら雑音として山と谷の検出から除く。
-        float RedRatioSwing = 0.1f;
-        /// このエンジンでは、線形 RGB の合計が 0.01 未満なら無彩色として扱う。
-        float NeutralRgbSum = 0.01f;
+        /// 線形 RGB の合計が 0 またはこの値未満なら無彩色とする。既定では完全な黒だけが該当する。
+        float NeutralRgbSum = 0.0f;
     };
 
     /// 1 フレーム内の検査領域の色と、画面全体に占める面積の割合。
