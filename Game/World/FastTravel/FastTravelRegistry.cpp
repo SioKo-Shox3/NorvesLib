@@ -291,8 +291,7 @@ namespace Game::FastTravel
             const auto matches = [&](const WaypointRef& record) {
                 return IsSameReachedRecord(record, waypoint);
             };
-            if (!IsRecordOfCurrentNode(waypoint) && !std::ranges::any_of(m_Reached, matches) &&
-                !std::ranges::any_of(waypoints, matches))
+            if (!IsRecordOfCurrentNode(waypoint) && !std::ranges::any_of(m_Reached, matches))
             {
                 waypoints.push_back(waypoint);
             }
