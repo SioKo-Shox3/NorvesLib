@@ -19952,3 +19952,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
 - Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
 - U7 開発ビルドで指定のパスの後ろに GPU の故障を差し込み、文書を合わせ、タスクの確かめを通す: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 3、完了)
+- Done(U7): 開発ビルドだけで使える引数 `--debug-crash=gpu-fault@pass=<パス名>`(`@frame=N` も付けられる)を足した。名前が一致した最初のパスの直後に、無効なアドレスへ書く計算(`debug_gpu_fault.comp`)を 1 回だけ GPU に渡す。シェーダーの一覧 `shaders.manifest.json` では、配布のまとまりに入れない開発用として載せた。
+- Done(U7): `Docs/Architecture/CrashReporting.md` に、`gpu_fault.txt` の欄の意味、処理の段階とパスの履歴の読み方、故障を起こす引数の使い方を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。コンパイルとリンクの警告・エラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。シェーダーは glslangValidator の `--target-env vulkan1.2` で文法を通した。アプリの起動はしていない(回さない決まり)。
+- 試験: 人の決まりにより、`CrashReportWriterTest` のケースは足さず、既存の試験も回していない。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。
+- 人が見るときの見どころ: NVIDIA の GPU の PC で、開発ビルドの `Game.exe --scene=rendering3dtest --debug-crash=gpu-fault@pass=<report.txt の pass_history にある名前>@frame=120 --no-dialog` を起動する。GPU のドライバのやり直しが起きてほかのアプリにも影響しうるので、作業中のものを保存してから行う。報告のフォルダの `gpu_fault.txt` に、`trigger=VK_ERROR_DEVICE_LOST`・`injected=0`・`address[0].type`・`gpu_last_pass=DebugGpuFault@<パス名>`(39 バイトまで)が出るかを見る。
+- Notes: 採った判断。(a) パスの履歴とチェックポイントは、落ちたときの報告のためのもので計測ではないと読み、Release でも有効にした。外すと決めたら `NORVES_BUILD_DEVELOPMENT` の中へ閉じる。(b) 指定するパスの名前は 39 バイトまで。長い名前は不正な指定として警告を出し、故障を起こさない。(c) `--shader-bundle-required` を付けると確認用のシェーダーを読めないので、故障を起こせない(警告を出して描画を続ける)。
+- Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
