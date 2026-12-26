@@ -232,6 +232,7 @@ set(PRIVATE_SOURCES
     Private/Diagnostics/DiagnosticLogRing.cpp
     Private/Diagnostics/LogRingSink.cpp
     Private/Diagnostics/CrashBreadcrumbs.cpp
+    Private/Diagnostics/GpuFaultSnapshot.cpp
     Private/Diagnostics/CrashReporter.cpp
     Private/Diagnostics/CrashSession.cpp
     Private/Diagnostics/CrashHandlers.cpp
@@ -772,6 +773,7 @@ set(PUBLIC_HEADERS
     Public/Diagnostics/DiagnosticLogRing.h
     Public/Diagnostics/LogRingSink.h
     Public/Diagnostics/CrashBreadcrumbs.h
+    Public/Diagnostics/GpuFaultSnapshot.h
     Public/Diagnostics/CrashReporter.h
     Public/Diagnostics/CrashSession.h
     Public/Diagnostics/CrashHandlers.h
