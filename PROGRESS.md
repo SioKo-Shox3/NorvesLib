@@ -19932,3 +19932,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 GPU の故障の記録の型と置き場所を足し、パスの履歴を広げる: 着地(直し 0 回)
 - U2 コマンドリストに GPU のチェックポイントを記録する口を足す: 着地(直し 0 回)
 - U3 ゲームと描画のフレームの段階をクラッシュの報告へ記録する: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 1、途中)
+- Done(U1): GPU の故障の記録 `GpuFaultSnapshot`(固定長。プロセスで最初の 1 回だけ採る)と、報告を書く側が採取の終わりを上限つきで待って読む関数を足した。GPU が最後に着いたパスは、チェックポイントの番号からパスの履歴を引き、(グラフの番号, グラフの中の順) で比べて決める。パスの履歴は 256 件から 1024 件に広げた。
+- Done(U2): 対応しているデバイスだけ `VK_NV_device_diagnostic_checkpoints` を有効にし、`ICommandList::SetCheckpoint` を足した。まだ呼ぶ所は無い。
+- Done(U3): `report.txt` の `game_frame`・`game_stage`・`render_frame`・`render_stage` に値が入るよう、`Tick` と `RenderFrame` の段階を記録した。例外で抜けたときは、落ちた段階を残す。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U1-verify.txt`・`-U2-verify.txt`・`-U3-verify.txt`)。Game のリンクは最後の単位で確かめる。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U4(検知の口へ場所と結果を渡し、故障の情報を採る)・U5(`gpu_fault.txt` と `gpu_fault.bin` を書く)・U6(描画グラフのパスごとの番号)を同時に渡し、その後に U7(開発ビルドの故障の注入・文書・タスクの確かめ)。計画と指示書は `.harness/relay/G19-GR112-GPU-LOST*.md` に書いてある。
+- Notes: 採った判断。(a) 環境変数の注入(`NORVESLIB_FORCE_DEVICE_LOST`)ではデバイスが実際には失われていないので、ドライバへの故障の問い合わせを呼ばず、きっかけと場所と CPU の履歴だけを残す。(b) 画面の出力先が失われただけの `SurfaceLost` では `gpu_fault.txt` を作らない。(c) 使い手の無い `SetCrashGpuFaultWriter` は U5 で消す。(d) `paths` に無い `RenderGraph.h`(private のメンバ 1 つ)と `Docs/Architecture/CrashReporting.md`(この変更で事実と食い違う記述)も直す。
