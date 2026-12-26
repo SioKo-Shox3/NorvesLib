@@ -380,6 +380,9 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         uint64_t FrameNumber = 0; // フレーム番号
+        // このパケットを描く内部解像度。RenderThread はコーディネーターの現在値を参照せず、この寸法で描く。
+        uint32_t RenderWidth = 0;
+        uint32_t RenderHeight = 0;
         float DeltaTime = 0.0f;   // 前フレームからの経過時間
         double TotalTime = 0.0;   // アプリケーション開始からの経過時間
 
@@ -601,6 +604,8 @@ namespace NorvesLib::Core::Rendering
         void Clear()
         {
             FrameNumber = 0;
+            RenderWidth = 0;
+            RenderHeight = 0;
             DeltaTime = 0.0f;
             TotalTime = 0.0;
             GameTime = 0.0;

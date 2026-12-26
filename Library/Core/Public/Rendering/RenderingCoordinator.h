@@ -862,9 +862,18 @@ namespace NorvesLib::Core::Rendering
         void SetRenderScale(float renderScale);
 
         /**
-         * @brief 内部描画スケールを取得
+         * @brief 設定の倍率に掛ける動的な倍率だけを変更する。画面と UI の解像度は変えない。
+         * @note GameThread で BeginFrame の前に呼ぶ。RenderThread と GPU は動作中でもよい。
          */
+        void SetDynamicRenderScale(float dynamicScale);
+
+        /** @brief 設定の倍率と動的な倍率を掛け、0.5～1.0 に収めた実効倍率を返す。 */
         float GetRenderScale() const { return m_RenderScale; }
+        float GetDisplayRenderScale() const { return m_DisplayRenderScale; }
+        float GetDynamicRenderScale() const { return m_DynamicRenderScale; }
+
+        /** @brief 次のパケットに書く番号を返す。GameThread で BeginFrame の前に読む。 */
+        uint64_t GetNextFrameNumber() const { return m_GameThreadStats.FrameNumber; }
 
         // ========================================
         // 統計
@@ -1131,6 +1140,10 @@ namespace NorvesLib::Core::Rendering
 
         // フレーム内一時リソースプール
         RHI::TransientResourcePool m_TransientPool;
+        // RenderThread で直前に描いたパケットの寸法と、一時資源の整理を続けるフレーム数。
+        uint32_t m_LastPacketRenderWidth = 0;
+        uint32_t m_LastPacketRenderHeight = 0;
+        uint32_t m_TrimFramesRemaining = 0;
 
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
@@ -1269,10 +1282,19 @@ namespace NorvesLib::Core::Rendering
 #endif
 
         // 設定
+        // 提示面の幅と高さを一組で受け渡す。以下の画面寸法と内部解像度は GameThread 専用。
+        struct PresentationSize
+        {
+            uint32_t Width;
+            uint32_t Height;
+        };
+        Thread::Atomic<PresentationSize> m_PresentationSize{PresentationSize{1280, 720}};
         uint32_t m_Width = 1280;
         uint32_t m_Height = 720;
         uint32_t m_RenderWidth = 1280;
         uint32_t m_RenderHeight = 720;
+        float m_DisplayRenderScale = 1.0f;
+        float m_DynamicRenderScale = 1.0f;
         float m_RenderScale = 1.0f;
         bool m_bVSyncEnabled = true;
         HdrPresentationSettings m_HdrPresentation;
@@ -1321,7 +1343,8 @@ namespace NorvesLib::Core::Rendering
         bool m_bInitialized = false;
         bool m_bFrameSubmissionStarted = false;
 
-        void UpdateRenderResolution(uint32_t screenWidth, uint32_t screenHeight);
+        void SyncPresentationSize();
+        void UpdateRenderResolution();
         // キャンバス（UI）の描画先・正射影の大きさ。内部解像度（SetRenderScale）に依らず画面解像度。
         uint32_t GetCanvasWidth() const { return m_Width > 0 ? m_Width : 1u; }
         uint32_t GetCanvasHeight() const { return m_Height > 0 ? m_Height : 1u; }

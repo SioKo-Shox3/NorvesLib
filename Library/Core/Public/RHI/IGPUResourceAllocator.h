@@ -125,6 +125,7 @@ namespace NorvesLib::RHI
         uint64_t Offset = 0;                             ///< メモリ内オフセット
         uint64_t Size = 0;                               ///< サイズ
         AllocationType Type = AllocationType::Dedicated; ///< 確保タイプ
+        BufferPtr Owner;                                 ///< 所有権を共有できる場合に設定する
 
         bool IsValid() const { return Buffer != nullptr; }
     };
@@ -137,6 +138,7 @@ namespace NorvesLib::RHI
         ITexture *Texture = nullptr;                     ///< テクスチャ
         uint64_t Size = 0;                               ///< メモリサイズ
         AllocationType Type = AllocationType::Dedicated; ///< 確保タイプ
+        TexturePtr Owner;                                ///< 所有権を共有できる場合に設定する
 
         bool IsValid() const { return Texture != nullptr; }
     };

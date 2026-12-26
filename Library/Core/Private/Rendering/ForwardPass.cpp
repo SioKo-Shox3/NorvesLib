@@ -847,9 +847,32 @@ namespace NorvesLib::Core::Rendering
         // 単独フォワードパイプラインのFrameCommand化は未移行。
     }
 
-    bool ForwardPass::CreateTransparentResources(uint32_t width,
-                                                 uint32_t height,
-                                                 bool bUseRenderGraphInitialStates)
+    bool ForwardPass::CreateTransparentFramebuffer(uint32_t width, uint32_t height)
+    {
+        try
+        {
+            RHI::FramebufferDesc framebufferDesc;
+            framebufferDesc.renderPass = m_ForwardRenderPass;
+            framebufferDesc.colorTargets.push_back(m_SceneColorTexture);
+            framebufferDesc.depthStencilTarget = m_GBufferDepthTexture;
+            framebufferDesc.width = width;
+            framebufferDesc.height = height;
+            m_ForwardFramebuffer = m_Device->CreateFramebuffer(framebufferDesc);
+        }
+        catch (...)
+        {
+            // 準備と描画が別々に呼ばれても、古い描画先を使わせない。
+            m_ForwardFramebuffer.reset();
+        }
+        if (!m_ForwardFramebuffer)
+        {
+            NORVES_LOG_ERROR("ForwardPass", "半透明描画用のフレームバッファを作れませんでした");
+            return false;
+        }
+        return true;
+    }
+
+    bool ForwardPass::CreateTransparentResources(const RenderPassSignature& signature)
     {
         if (!m_Device ||
             !m_ShaderManager ||
@@ -862,10 +885,6 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-
-        const RenderPassSignature signature = CreateTransparentRenderPassSignature(width,
-                                                                                   height,
-                                                                                   bUseRenderGraphInitialStates);
 
         m_ForwardFramebuffer.reset();
         m_TransparentPipeline.reset();
@@ -925,17 +944,8 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        RHI::FramebufferDesc framebufferDesc;
-        framebufferDesc.renderPass = m_ForwardRenderPass;
-        framebufferDesc.colorTargets.push_back(m_SceneColorTexture);
-        framebufferDesc.depthStencilTarget = m_GBufferDepthTexture;
-        framebufferDesc.width = width;
-        framebufferDesc.height = height;
-
-        m_ForwardFramebuffer = m_Device->CreateFramebuffer(framebufferDesc);
-        if (!m_ForwardFramebuffer)
+        if (!CreateTransparentFramebuffer(signature.SceneColor.Width, signature.SceneColor.Height))
         {
-            NORVES_LOG_ERROR("ForwardPass", "Failed to create transparent forward framebuffer");
             return false;
         }
 
@@ -1115,12 +1125,11 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_TransparentRenderPassSignature = signature;
         return true;
     }
 
-    bool ForwardPass::AttachmentSignatureEquals(const AttachmentSignature& lhs,
-                                                const AttachmentSignature& rhs) const
+    bool ForwardPass::AttachmentPassSettingsEqual(const AttachmentSignature& lhs,
+                                                   const AttachmentSignature& rhs) const
     {
         return lhs.Kind == rhs.Kind &&
                lhs.Format == rhs.Format &&
@@ -1128,18 +1137,15 @@ namespace NorvesLib::Core::Rendering
                lhs.StoreOp == rhs.StoreOp &&
                lhs.InitialState == rhs.InitialState &&
                lhs.FinalState == rhs.FinalState &&
-               lhs.Target == rhs.Target &&
-               lhs.Width == rhs.Width &&
-               lhs.Height == rhs.Height &&
                lhs.bDepthReadOnly == rhs.bDepthReadOnly;
     }
 
-    bool ForwardPass::RenderPassSignatureEquals(const RenderPassSignature& lhs,
-                                                const RenderPassSignature& rhs) const
+    bool ForwardPass::AttachmentTargetsEqual(const AttachmentSignature& lhs,
+                                              const AttachmentSignature& rhs) const
     {
-        return lhs.bValid == rhs.bValid &&
-               AttachmentSignatureEquals(lhs.SceneColor, rhs.SceneColor) &&
-               AttachmentSignatureEquals(lhs.Depth, rhs.Depth);
+        return lhs.Target == rhs.Target &&
+               lhs.Width == rhs.Width &&
+               lhs.Height == rhs.Height;
     }
 
     ForwardPass::RenderPassSignature ForwardPass::CreateTransparentRenderPassSignature(
@@ -1189,25 +1195,34 @@ namespace NorvesLib::Core::Rendering
         const RenderPassSignature signature = CreateTransparentRenderPassSignature(width,
                                                                                    height,
                                                                                    bUseRenderGraphInitialStates);
-        const bool bResourcesChanged =
-            !RenderPassSignatureEquals(m_TransparentRenderPassSignature, signature) ||
-            !m_ForwardRenderPass ||
-            !m_ForwardFramebuffer ||
-            !m_TransparentPipeline ||
-            !m_WorldBoardPipeline ||
-            !m_RibbonTrailRenderPass ||
-            !m_RibbonTrailRenderer.IsInitialized();
+        const RenderPassSignature& previous = m_TransparentRenderPassSignature;
+        const bool bCanReusePasses =
+            previous.bValid && m_ForwardRenderPass && m_RibbonTrailRenderPass &&
+            m_TransparentPipeline && m_WorldBoardPipeline && m_RibbonTrailRenderer.IsInitialized() &&
+            m_ForwardFramebuffer &&
+            AttachmentPassSettingsEqual(previous.SceneColor, signature.SceneColor) &&
+            AttachmentPassSettingsEqual(previous.Depth, signature.Depth);
 
-        if (!bResourcesChanged)
+        if (bCanReusePasses)
         {
-            return true;
-        }
+            if (AttachmentTargetsEqual(previous.SceneColor, signature.SceneColor) &&
+                AttachmentTargetsEqual(previous.Depth, signature.Depth))
+            {
+                return true;
+            }
 
-        if (!CreateTransparentResources(width, height, bUseRenderGraphInitialStates))
+            // ビューポートとシザーは描画時に設定するため、描画先と寸法はフレームバッファだけに反映する。
+            if (!CreateTransparentFramebuffer(width, height))
+            {
+                return false;
+            }
+        }
+        else if (!CreateTransparentResources(signature))
         {
             return false;
         }
 
+        m_TransparentRenderPassSignature = signature;
         m_CurrentWidth = width;
         m_CurrentHeight = height;
         m_bTransparentRenderPassUsesRenderGraphInitialStates = bUseRenderGraphInitialStates;

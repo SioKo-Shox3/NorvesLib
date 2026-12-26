@@ -109,6 +109,13 @@ namespace NorvesLib::Core::Rendering
     };
 
 #if NORVES_ENABLE_STATS
+    /** @brief 描画パケットの番号と、フレーム全体の GPU 時間。 */
+    struct FrameGPUTime
+    {
+        uint64_t FrameNumber = 0;
+        float GpuMs = 0.0f;
+    };
+
     /** @brief 起動時に指定する GPU 計測とヒッチ検出の設定。 */
     struct FrameDiagnosticsSettings
     {
@@ -474,6 +481,11 @@ namespace NorvesLib::Core::Rendering
         /** @brief Initialize の成功後に GameThread から一度呼び、計測、ヒッチ検出、予算判定を設定する。初期化前は何もしない。 */
         void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
 
+        /** @brief GameThread でフレーム全体の GPU 時間の収集を切り替える。切り替え時に未取得分を消す。 */
+        void SetFrameGPUTimeCollectionEnabled(bool bEnabled);
+        /** @brief GameThread で回収済みの GPU 時間を古い順に取り出す。最大 256 件。 */
+        void ConsumeCompletedFrameGPUTimes(Container::VariableArray<FrameGPUTime>& outTimes);
+
         /**
          * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
          * @param frameNumber GameThread のフレーム番号。
@@ -810,6 +822,8 @@ namespace NorvesLib::Core::Rendering
         int64_t m_PoolBudgetValidFromTicks = 0;
         bool m_bHasVideoMemoryPoolStats = false;
         Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
+        Container::Deque<FrameGPUTime> m_CompletedFrameGPUTimes;
+        bool m_bFrameGPUTimeCollectionEnabled = false;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
         bool m_bFrameStatsOpen = false;

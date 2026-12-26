@@ -968,6 +968,20 @@ namespace NorvesLib::Core::Rendering
             plan.bHasCamera = camera.IsValid();
         }
 
+        bool ResizeFullCameraViewport(CameraProxy& camera, uint32_t oldWidth, uint32_t oldHeight,
+                                      uint32_t width, uint32_t height)
+        {
+            auto& rect = camera.Viewport;
+            if (rect.X != 0.0f || rect.Y != 0.0f ||
+                rect.Width != static_cast<float>(oldWidth) || rect.Height != static_cast<float>(oldHeight))
+            {
+                return false;
+            }
+            rect.Width = static_cast<float>(width);
+            rect.Height = static_cast<float>(height);
+            return true;
+        }
+
         template<typename CameraResolver>
         ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
                                                    uint32_t viewId,
@@ -3161,8 +3175,10 @@ namespace NorvesLib::Core::Rendering
 
         m_Width = settings.Width;
         m_Height = settings.Height;
-        m_RenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
-        UpdateRenderResolution(m_Width, m_Height);
+        m_PresentationSize.Store({m_Width, m_Height});
+        m_DisplayRenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
+        m_DynamicRenderScale = 1.0f;
+        UpdateRenderResolution();
         m_bVSyncEnabled = settings.bVSync;
         m_HdrPresentation = settings.HdrPresentation;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
@@ -5101,6 +5117,12 @@ namespace NorvesLib::Core::Rendering
         m_CanvasCameraId = 0;
         m_NextCameraId = 1;
         m_bCanvasCameraSyncPending.Store(false);
+        m_CurrentPacket = nullptr;
+        m_DynamicRenderScale = 1.0f;
+        UpdateRenderResolution();
+        m_LastPacketRenderWidth = 0;
+        m_LastPacketRenderHeight = 0;
+        m_TrimFramesRemaining = 0;
         m_PreviousMainCamera = CameraProxy{};
         m_bPreviousMainCameraValid = false;
         m_PreviousMegaGeometryWorlds.clear();
@@ -5292,6 +5314,8 @@ namespace NorvesLib::Core::Rendering
         bool bDrawMainSceneView = bApplyToSceneView && m_MainSceneView->IsEnabled();
         if (bDrawMainSceneView)
         {
+            // BeginFrame より前に、次の描画先と同じ寸法で資源の有無を調べる。
+            SyncPresentationSize();
             const bool bEnablingTAA = !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled;
             const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
             const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
@@ -5426,7 +5450,9 @@ namespace NorvesLib::Core::Rendering
         }
 
         const auto mainViewport = m_MainSceneView->GetMainViewport();
-        const CameraProxy savedViewportCamera = mainViewport ? mainViewport->GetCamera() : CameraProxy{};
+        const uint32_t savedWidth = m_RenderWidth;
+        const uint32_t savedHeight = m_RenderHeight;
+        CameraProxy savedViewportCamera = mainViewport ? mainViewport->GetCamera() : CameraProxy{};
         const uint64_t savedViewportCameraId = mainViewport ? mainViewport->GetCameraId() : 0u;
         const CameraProxy savedCamera = m_MainCamera;
         const bool bSavedCameraSet = m_bCameraSet;
@@ -5630,6 +5656,12 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_MainCamera = savedCamera;
+        // ウォームアップ中に提示面が変わった場合は、退避していたカメラにも新しい寸法を反映する。
+        if (savedWidth != m_RenderWidth || savedHeight != m_RenderHeight)
+        {
+            ResizeFullCameraViewport(m_MainCamera, savedWidth, savedHeight, m_RenderWidth, m_RenderHeight);
+            ResizeFullCameraViewport(savedViewportCamera, savedWidth, savedHeight, m_RenderWidth, m_RenderHeight);
+        }
         m_bCameraSet = bSavedCameraSet;
         if (mainViewport)
         {
@@ -5721,6 +5753,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        SyncPresentationSize();
         if (!m_bWarmupFrameInProgress)
         {
             ConsumePendingCanvasCameraSync();
@@ -5795,6 +5828,8 @@ namespace NorvesLib::Core::Rendering
         if (m_CurrentPacket)
         {
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
+            m_CurrentPacket->RenderWidth = m_RenderWidth;
+            m_CurrentPacket->RenderHeight = m_RenderHeight;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
             m_CurrentPacket->GameTime = m_GameTime;
@@ -7265,9 +7300,7 @@ namespace NorvesLib::Core::Rendering
             const uint32_t swapChainWidth = swapChain->GetWidth();
             const uint32_t swapChainHeight = swapChain->GetHeight();
 
-            m_Width = swapChainWidth;
-            m_Height = swapChainHeight;
-            UpdateRenderResolution(swapChainWidth, swapChainHeight);
+            m_PresentationSize.Store({swapChainWidth, swapChainHeight});
             RequestCanvasCameraSync();
 
             RecreateSwapChainPresentationResources();
@@ -7376,6 +7409,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_TransientPool.BeginFrame(frameIndex);
+        // 段の変更は最短 60 フレーム間隔。120 フレームなら隣の段にすぐ戻っても再利用でき、
+        // 最大 5 段を順に移っても同時に残す寸法の数を抑えられる。
+        constexpr uint32_t unusedFrameCount = 120;
+        if (m_LastPacketRenderWidth != 0 &&
+            (packet->RenderWidth != m_LastPacketRenderWidth || packet->RenderHeight != m_LastPacketRenderHeight))
+        {
+            m_TrimFramesRemaining = unusedFrameCount + m_TransientPool.GetSlotCount();
+        }
+        m_LastPacketRenderWidth = packet->RenderWidth;
+        m_LastPacketRenderHeight = packet->RenderHeight;
+        if (m_TrimFramesRemaining > 0)
+        {
+            m_TransientPool.TrimUnused(unusedFrameCount);
+            --m_TrimFramesRemaining;
+        }
         m_RenderGraph.BeginFrame(frameIndex);
         // TAA の履歴は最後に描いたフレームで書くので、描画がゲームのフレームを飛ばしたときは、velocity の基準
         // （物体の前の変換）もそのフレームのものへ付け替える。TAA を選んだカメラのときだけで、それ以外の
@@ -7602,8 +7650,8 @@ namespace NorvesLib::Core::Rendering
         }
         viewContext.ScreenWidth = swapChain->GetWidth();
         viewContext.ScreenHeight = swapChain->GetHeight();
-        viewContext.RenderWidth = m_RenderWidth;
-        viewContext.RenderHeight = m_RenderHeight;
+        viewContext.RenderWidth = packet->RenderWidth;
+        viewContext.RenderHeight = packet->RenderHeight;
         viewContext.DeltaTime = m_PreviousCompletedTotalFrameTimeMs * 0.001f;
         viewContext.TotalTime = packet->TotalTime;
         viewContext.bDeterministicCapture = packet->bDeterministicCapture;
@@ -8233,19 +8281,18 @@ namespace NorvesLib::Core::Rendering
         const uint32_t presentHeight = swapChain->GetHeight();
         const uint32_t presentBackBufferCount = swapChain->GetBufferCount();
         const RHI::Format presentFormat = swapChain->GetFormat();
+        const auto presentationSize = m_PresentationSize.Load();
         if (bPresentationDirty ||
-            presentWidth != m_Width ||
-            presentHeight != m_Height ||
+            presentWidth != presentationSize.Width ||
+            presentHeight != presentationSize.Height ||
             presentFormat != m_SwapChainFormat ||
             presentBackBufferCount != m_SwapChainFramebuffers.size())
         {
-            m_Width = presentWidth;
-            m_Height = presentHeight;
+            m_PresentationSize.Store({presentWidth, presentHeight});
             m_SwapChainFormat = presentFormat;
             // 読み取った変更は、次の画像取得前に作り直せるまで未準備の状態で保持する。
             InvalidateSwapChainPresentationResources();
 
-            UpdateRenderResolution(presentWidth, presentHeight);
             RequestCanvasCameraSync();
             for (auto &view : m_Views)
             {
@@ -8973,15 +9020,31 @@ namespace NorvesLib::Core::Rendering
         ApplyDisplayChanges(request);
     }
 
+    void RenderingCoordinator::SetDynamicRenderScale(float dynamicScale)
+    {
+        if (!m_bInitialized || m_CurrentPacket || m_bWarmupFrameInProgress || !std::isfinite(dynamicScale))
+        {
+            return;
+        }
+        dynamicScale = std::min(dynamicScale, 1.0f);
+        if (dynamicScale == m_DynamicRenderScale)
+        {
+            return;
+        }
+        m_DynamicRenderScale = dynamicScale;
+        UpdateRenderResolution();
+    }
+
     void RenderingCoordinator::ApplyDisplayChanges(const DisplayChangeRequest &request)
     {
         const float renderScale = std::clamp(request.RenderScale, 0.5f, 1.0f);
         if (!m_bInitialized)
         {
-            if (request.bHasRenderScale)
+            if (request.bHasRenderScale && m_DisplayRenderScale != renderScale)
             {
-                m_RenderScale = renderScale;
-                UpdateRenderResolution(m_Width, m_Height);
+                m_DisplayRenderScale = renderScale;
+                m_DynamicRenderScale = 1.0f;
+                UpdateRenderResolution();
             }
             if (request.bHasHdrPresentation)
             {
@@ -8997,7 +9060,7 @@ namespace NorvesLib::Core::Rendering
         // Resize は同じ大きさでも表示資源を作り直す。幅か高さが 0 のときは大きさの指定だけを無視する。
         const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
         const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
-        const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_RenderScale - renderScale) >= 0.0001f;
+        const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_DisplayRenderScale - renderScale) >= 0.0001f;
         const bool bChangeHdr = request.bHasHdrPresentation && request.HdrPresentation != m_HdrPresentation;
         const bool bResizeViews = bResize || bChangeVSync || bChangeRenderScale;
         if (!bResizeViews && !bChangeHdr)
@@ -9005,6 +9068,11 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        if (!bResize && bResizeViews)
+        {
+            // 通知済みの提示面の寸法を、下の View のリサイズで古い値に戻さない。
+            SyncPresentationSize();
+        }
         if (bResize && !bChangeVSync && !bChangeRenderScale)
         {
             LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
@@ -9014,7 +9082,7 @@ namespace NorvesLib::Core::Rendering
             LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
                      bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
                      m_bVSyncEnabled, bChangeVSync ? request.bVSync : m_bVSyncEnabled,
-                     m_RenderScale, bChangeRenderScale ? renderScale : m_RenderScale);
+                     m_DisplayRenderScale, bChangeRenderScale ? renderScale : m_DisplayRenderScale);
         }
 
         if (m_Device)
@@ -9033,12 +9101,14 @@ namespace NorvesLib::Core::Rendering
             {
                 m_Width = request.Width;
                 m_Height = request.Height;
+                m_PresentationSize.Store({m_Width, m_Height});
             }
             if (bChangeRenderScale)
             {
-                m_RenderScale = renderScale;
+                m_DisplayRenderScale = renderScale;
+                m_DynamicRenderScale = 1.0f;
             }
-            UpdateRenderResolution(m_Width, m_Height);
+            UpdateRenderResolution();
             m_bCanvasCameraSyncPending.Store(false);
             UpdateCanvasCameraForRenderResolution();
         }
@@ -9090,10 +9160,64 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    void RenderingCoordinator::UpdateRenderResolution(uint32_t screenWidth, uint32_t screenHeight)
+    void RenderingCoordinator::SyncPresentationSize()
     {
-        m_RenderWidth = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(screenWidth) * static_cast<double>(m_RenderScale))));
-        m_RenderHeight = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(screenHeight) * static_cast<double>(m_RenderScale))));
+        // キャンバスの同期要求が途中で消えても、提示面と前回反映した寸法の差は残る。
+        const auto size = m_PresentationSize.Load();
+        if (m_Width != size.Width || m_Height != size.Height)
+        {
+            m_Width = size.Width;
+            m_Height = size.Height;
+            UpdateRenderResolution();
+            RequestCanvasCameraSync();
+        }
+    }
+
+    void RenderingCoordinator::UpdateRenderResolution()
+    {
+        m_RenderScale = m_DynamicRenderScale == 1.0f
+            ? m_DisplayRenderScale
+            : std::clamp(m_DisplayRenderScale * m_DynamicRenderScale, 0.5f, 1.0f);
+        const uint32_t oldWidth = m_RenderWidth;
+        const uint32_t oldHeight = m_RenderHeight;
+        m_RenderWidth = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(m_Width) * m_RenderScale)));
+        m_RenderHeight = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(m_Height) * m_RenderScale)));
+        if (oldWidth == m_RenderWidth && oldHeight == m_RenderHeight)
+        {
+            return;
+        }
+
+        ResizeFullCameraViewport(m_MainCamera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight);
+        for (auto& [id, camera] : m_Cameras)
+        {
+            if (id != m_CanvasCameraId)
+            {
+                ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight);
+            }
+        }
+        for (const auto &view : m_Views)
+        {
+            if (!view || view->GetViewType() != ViewType::Scene)
+            {
+                continue;
+            }
+            for (uint32_t i = 0; i < view->GetViewportCount(); ++i)
+            {
+                const auto viewport = view->GetViewport(i);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto camera = viewport->GetCamera();
+                if (ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight))
+                {
+                    // SetCamera は参照先の ID も書き換えるので、個別に指定された ID を保つ。
+                    const auto cameraId = viewport->GetCameraId();
+                    viewport->SetCamera(camera);
+                    viewport->SetCameraId(cameraId);
+                }
+            }
+        }
     }
 
     void RenderingCoordinator::RequestCanvasCameraSync()
