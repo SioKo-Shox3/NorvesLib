@@ -10,6 +10,7 @@
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "Debug/StartupProfile.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
@@ -1028,9 +1029,16 @@ namespace
                                    float outAverageIrradiance[3])
     {
         IblCpuData data;
-        ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
-        return UploadIblResources(device, data, environmentName, diffuseName, prefilterName,
-                                  outEnvironment, outDiffuse, outPrefilter, outAverageIrradiance);
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::IblDerive);
+            const bool bComputed = ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
+            stage.SetSuccess(bComputed);
+        }
+        Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
+        const bool bUploaded = UploadIblResources(device, data, environmentName, diffuseName, prefilterName,
+                                                  outEnvironment, outDiffuse, outPrefilter, outAverageIrradiance);
+        upload.SetSuccess(bUploaded);
+        return bUploaded;
     }
 
 }

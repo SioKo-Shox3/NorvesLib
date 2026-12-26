@@ -1,6 +1,7 @@
 ﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの生成。
 #include "Rendering/DfgLut.h"
 
+#include "Debug/StartupProfile.h"
 #include "Container/Containers.h"
 
 #include <algorithm>
@@ -112,7 +113,9 @@ namespace NorvesLib::Core::Rendering
 
             DfgLutTable()
             {
+                Debug::ScopedStartupStage stage(Debug::StartupStageNames::DfgLut);
                 BuildDfgLutHalfData(Values);
+                stage.SetSuccess();
             }
         };
     }

@@ -3,6 +3,10 @@
 #include "Rendering/ShaderBinaryCache.h"
 #include "Rendering/ShaderSourceExpander.h"
 #include "Asset/FileChangeWatcher.h"
+#include "Debug/StartupProfile.h"
+#if NORVES_ENABLE_STARTUP_PROFILE
+#include "Engine/Engine.h"
+#endif
 #include "Engine/NorvesEngine.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
@@ -473,6 +477,12 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+#if NORVES_ENABLE_STARTUP_PROFILE
+        if (Engine::GEngine && (result == LoadResult::BundleHit || result == LoadResult::CacheHit))
+        {
+            Engine::GEngine->GetStartupProfile().NoteShaderCacheHit(result == LoadResult::BundleHit);
+        }
+#endif
         auto shader = m_Device->CreateShader(desc);
         if (!shader)
         {
@@ -538,7 +548,9 @@ namespace NorvesLib::Core::Rendering
         if (IsSlangFile(filename))
         {
             // Slang の include はコンパイラが解決するため、展開後のソースを使うキャッシュの対象外。
+            Debug::ScopedStartupShaderCompile stage(filename);
             result = compiler->CompileFromFile(fullPath, desc.stage, desc.entryPoint);
+            stage.SetSuccess(result.bSuccess);
         }
         else
         {
@@ -553,8 +565,12 @@ namespace NorvesLib::Core::Rendering
                     return LoadResult::CacheHit;
                 }
 
-                result = compiler->CompileFromSource(
-                    source, desc.stage, ShaderSourceExpander::GetShaderSourceName(filename), desc.entryPoint);
+                {
+                    Debug::ScopedStartupShaderCompile stage(filename);
+                    result = compiler->CompileFromSource(
+                        source, desc.stage, ShaderSourceExpander::GetShaderSourceName(filename), desc.entryPoint);
+                    stage.SetSuccess(result.bSuccess);
+                }
                 if (result.bSuccess && useDisk && !m_DiskCache->Write(key, result.ByteCode))
                 {
                     NORVES_LOG_WARNING_F("ShaderManager", "シェーダーキャッシュに書き込めません: %s", filename.c_str());

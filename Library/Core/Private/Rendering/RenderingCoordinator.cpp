@@ -1,6 +1,7 @@
 ﻿#include "Rendering/RenderingCoordinator.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/EngineChecks.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Ecs/EcsGpuSceneSlots.h"
@@ -3216,7 +3217,13 @@ namespace NorvesLib::Core::Rendering
         screenSettings.HdrPresentation = m_HdrPresentation;
         screenSettings.BackBufferCount = settings.BackBufferCount;
 
-        if (!m_Screen.Initialize(m_Device, screenSettings))
+        bool bScreenInitialized;
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::SwapchainCreate);
+            bScreenInitialized = m_Screen.Initialize(m_Device, screenSettings);
+            stage.SetSuccess(bScreenInitialized);
+        }
+        if (!bScreenInitialized)
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize Screen");
             return false;
