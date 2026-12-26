@@ -19426,3 +19426,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR109-GPU-HISTORY 要起票: `FrameStatsHistory.h:142` は上限超過による破棄数と説明していますが、計測結果が 8 フレーム以内にそろわず期限切れになると、上限超過がなくても `RenderWorld.cpp:1075` 経由で `DroppedGPUTimingFrameCount` が増えます。
 - G19-GR109-GPU-HISTORY 要起票: 開発ビルドの Game をシーンの準備が終わって 120 フレーム以上動かしてから窓を最小化すると、ヒッチの警告が約 30 フレーム続けて出る(`--hitch-dump-dir` 指定時は JSON も書き出す)。最小化中の最長 100 ms の待ち(`ApplicationProcessor.cpp:3767-3773`)が `FrameMs` に入り、除外の印も付かないため。60 fps を超えて動いているときにフォーカスを外した場合も、背面の上限 30 fps の待ちで同じことが起きる。
+
+## G19-GR109-GPU-HISTORY-P1（2026-12-26、run 20261226-095819 の反復 1）
+
+- 状態: BLOCKED（判断役に回した）。コードは変えていない。
+- 分かったこと: 上限を超えて捨てた区間の数を入れた警告は、G19-GR109-GPU-HISTORY で統合済み。完了条件の (2) と (3) の一部は、判断役が 2026-12-17 に廃止した「GPU の完了の時点で数を返す」方式を求めていて、今の作り（記録を終えた時点の数を、提出の直後に足す）と合わない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は `c598e7a9f` で終了コード 0。警告の条件はコードを読んで確かめた。アプリは起動していない。
+- Next: 判断役が、済んだものとして閉じるか、完了条件どおりに作り替えるかを決める。推奨は、コードを変えずに閉じること。
