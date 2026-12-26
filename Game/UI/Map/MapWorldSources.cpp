@@ -103,6 +103,11 @@ namespace Game::UI::Map
             return;
         }
         m_World = world;
+        ResetMarkerIds();
+    }
+
+    void MapEnemySource::ResetMarkerIds()
+    {
         m_MarkerIdByObjectId.clear();
         m_NextOrdinalByEnemyId.clear();
         m_UsedMarkerIds.clear();

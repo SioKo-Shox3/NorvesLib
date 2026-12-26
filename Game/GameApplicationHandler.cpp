@@ -95,7 +95,9 @@
 #include "Physics/IPhysicsModule.h"
 #include "Gameplay/IGameplayModule.h"
 #include "AI/IAIModule.h"
+#include "Gameplay/World/EncounterService.h"
 #include "Gameplay/World/InteractionService.h"
+#include "Gameplay/Progression/DefeatGate.h"
 
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/AudioClipResource.h"
@@ -4987,16 +4989,60 @@ namespace Game
         }
         m_ProgressSaveData = std::move(loaded);
         const bool bApplied = ApplyProgressSaveData();
+        if (bApplied)
+        {
+            m_PendingLoadedProgress = m_ProgressSaveData;
+            m_bHasPendingLoadedProgress = true;
+        }
         m_GameSession.NotifySavePayloadApplied(bApplied);
         return bApplied;
     }
 
     void GameApplicationHandler::ResetProgressForNewGame()
     {
+        m_PendingLoadedProgress = Game::Save::ProgressSaveData{};
+        m_bHasPendingLoadedProgress = false;
         m_ProgressSaveData = Game::Save::ProgressSaveData{};
         // 保存対象の値は ApplyToStateStore が戻す。新規開始時はプレイ中だけの値も戻す。
         NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
         ApplyProgressSaveData();
+    }
+
+    void GameApplicationHandler::RestoreLoadedProgress()
+    {
+        if (!m_bHasPendingLoadedProgress)
+        {
+            return;
+        }
+
+        // 前のシーンの撃破完了がロードした進行に加わらないよう、再適用の前に保留をすべて解く。
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            gameplay->GetDefeatGate().Update([](EntityHandle) { return false; });
+
+            // 撃破通知で追加された記録も消す。Reset では環境プロファイルの解除が通知されないため、先に評価する。
+            auto& encounters = gameplay->GetEncounterService();
+            if (auto* engine = NorvesLib::Core::Engine::GEngine)
+            {
+                encounters.Evaluate(engine->GetWorld(), 0.0f);
+            }
+            encounters.Reset();
+        }
+
+        m_ProgressSaveData = std::move(m_PendingLoadedProgress);
+        m_bHasPendingLoadedProgress = false;
+
+        // 地図のデータを読めなくても、前のプレイの発見を残さない。
+        if (m_MapRuntime.IsAttached())
+        {
+            m_MapRuntime.GetGrid().Clear();
+            m_MapRuntime.GetMarkers().ClearProgress();
+        }
+        NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
+        if (!ApplyProgressSaveData())
+        {
+            LOG_WARNING("ロードした進行データを再適用できませんでした");
+        }
     }
 
     bool GameApplicationHandler::ApplyProgressSaveData()
@@ -6896,16 +6942,19 @@ namespace Game
             auto* registry = &stateMachine->Registry();
             registry->Register(Title, [this](const GameModeParams&)
             {
-                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu);
+                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(InGame, [this, registry, sceneMode, params](const GameModeParams&)
             {
+                // 保存した発見の印と敵の ID をそろえるため、毎回 1 から振り直す。
+                m_MapRuntime.ResetEnemyMarkerIds();
+                RestoreLoadedProgress();
                 return MakeUnique<InGameMode>(m_GameSession, *registry, sceneMode, params, &m_PauseMenu);
             });
             registry->Register(GameModes::PauseMenu, [this](const GameModeParams&)
             {
                 constexpr bool bShowLauncherItem = NORVES_BUILD_DEVELOPMENT != 0;
-                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem);
+                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(ConfirmQuit, [this](const GameModeParams&)
             {
