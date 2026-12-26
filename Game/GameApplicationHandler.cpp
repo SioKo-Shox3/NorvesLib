@@ -6894,7 +6894,7 @@ namespace Game
             auto* registry = &stateMachine->Registry();
             registry->Register(Title, [this](const GameModeParams&)
             {
-                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu);
+                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(InGame, [this, registry, sceneMode, params](const GameModeParams&)
             {
@@ -6903,7 +6903,7 @@ namespace Game
             registry->Register(GameModes::PauseMenu, [this](const GameModeParams&)
             {
                 constexpr bool bShowLauncherItem = NORVES_BUILD_DEVELOPMENT != 0;
-                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem);
+                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(ConfirmQuit, [this](const GameModeParams&)
             {

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Core/Public/GameMode/IGameMode.h"
+#include "FlowMenuScreens.h"
 #include "Session/GameSession.h"
 #include "UI/Screens/PauseScreen.h"
 
@@ -11,7 +12,7 @@ namespace Game::GameModes
     {
     public:
         /// 開発用の「ランチャーに戻る」を表示するかは登録時に指定する。
-        PauseMenuMode(Session::GameSession& session, bool bShowLauncherItem);
+        PauseMenuMode(Session::GameSession& session, bool bShowLauncherItem, const FlowMenuServices& services);
 
         NorvesLib::Core::GameMode::GameModeEnterResult Enter(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
         void Tick(NorvesLib::Core::GameMode::GameModeContext& ctx, float deltaTime) override;
@@ -30,7 +31,9 @@ namespace Game::GameModes
 
         Session::GameSession& m_Session;
         bool m_bShowLauncherItem;
+        bool m_bShowSaveItem;
         UI::PauseScreen m_Screen;
+        FlowMenuScreens m_Menus;
         Session::EGameFlowStage m_PreviousStage = Session::EGameFlowStage::None;
         ETransition m_Transition = ETransition::None;
     };

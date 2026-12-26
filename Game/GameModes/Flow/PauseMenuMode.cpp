@@ -12,9 +12,12 @@ namespace Game::GameModes
     using Session::EGameFlowConfirm;
     using Session::EGameFlowStage;
 
-    PauseMenuMode::PauseMenuMode(Session::GameSession& session, bool bShowLauncherItem)
+    PauseMenuMode::PauseMenuMode(Session::GameSession& session, bool bShowLauncherItem,
+                                 const FlowMenuServices& services)
         : m_Session(session)
         , m_bShowLauncherItem(bShowLauncherItem)
+        , m_bShowSaveItem(services.SaveLoad.bManualSaveAllowed)
+        , m_Menus(session, services)
     {
     }
 
@@ -24,6 +27,7 @@ namespace Game::GameModes
         m_Session.SetStage(EGameFlowStage::PauseMenu);
         m_Transition = ETransition::None;
         m_Screen.SetShowLauncherItem(m_bShowLauncherItem);
+        m_Screen.SetShowSaveItem(m_bShowSaveItem);
         ctx.EngineRef.GetUiSystem().GetScreenStack().RequestPush(m_Screen);
         return GameModeEnterResult::Succeeded;
     }
@@ -36,8 +40,31 @@ namespace Game::GameModes
             return;
         }
 
+        auto& stack = ctx.EngineRef.GetUiSystem().GetScreenStack();
         using EChoice = UI::PauseScreen::EChoice;
-        switch (m_Screen.ConsumeChoice())
+        auto choice = m_Screen.ConsumeChoice();
+        if (m_Menus.IsOpen())
+        {
+            choice = EChoice::None;
+            m_Menus.Tick(stack);
+            m_Screen.SetCoveredByMenu(m_Menus.IsOpen());
+        }
+        // 終了確認から戻ったときはロード画面が既に閉じている。
+        if (m_Menus.ConsumeLoaded())
+        {
+            LOG_INFO("GAME_FLOW action=load");
+            m_Transition = ETransition::Leaving;
+            ctx.ControllerRef.RequestReset(InGame);
+            return;
+        }
+
+        using EScreen = FlowMenuScreens::EScreen;
+        const auto openMenu = [&](EScreen screen)
+        {
+            m_Menus.Open(stack, screen);
+            m_Screen.SetCoveredByMenu(m_Menus.IsOpen());
+        };
+        switch (choice)
         {
         case EChoice::None:
             return;
@@ -45,6 +72,18 @@ namespace Game::GameModes
             LOG_INFO("GAME_FLOW action=resume");
             m_Transition = ETransition::Leaving;
             ctx.ControllerRef.RequestPop();
+            return;
+        case EChoice::Save:
+            LOG_INFO("GAME_FLOW action=open_save");
+            openMenu(EScreen::Save);
+            return;
+        case EChoice::Load:
+            LOG_INFO("GAME_FLOW action=open_load");
+            openMenu(EScreen::Load);
+            return;
+        case EChoice::Settings:
+            LOG_INFO("GAME_FLOW action=open_settings");
+            openMenu(EScreen::Settings);
             return;
         case EChoice::ReturnToTitle:
             LOG_INFO("GAME_FLOW action=to_title");
@@ -67,9 +106,11 @@ namespace Game::GameModes
         ctx.ControllerRef.RequestPush(ConfirmQuit);
     }
 
-    void PauseMenuMode::Suspend(GameModeContext&)
+    void PauseMenuMode::Suspend(GameModeContext& ctx)
     {
-        // ポーズ画面は残し、上に重なる確認画面が入力を受け取る。
+        // 終了確認にロードの確認やキー割り当ての入力待ちを重ねない。
+        m_Menus.CloseNow(ctx.EngineRef.GetUiSystem().GetScreenStack());
+        m_Screen.SetCoveredByMenu(m_Menus.IsOpen());
     }
 
     void PauseMenuMode::Resume(GameModeContext&)
@@ -88,7 +129,9 @@ namespace Game::GameModes
 
     void PauseMenuMode::Leave(GameModeContext& ctx, GameModeExitReason reason)
     {
-        ctx.EngineRef.GetUiSystem().GetScreenStack().RemoveNow(m_Screen);
+        auto& stack = ctx.EngineRef.GetUiSystem().GetScreenStack();
+        m_Menus.CloseNow(stack);
+        stack.RemoveNow(m_Screen);
         if (reason == GameModeExitReason::Pop)
         {
             m_Session.SetStage(m_PreviousStage);
