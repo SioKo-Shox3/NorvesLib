@@ -19148,3 +19148,42 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 形式を選んだ直後に最小化されて寸法が 0 になると、画像を捨てた後に作成を保留する。復帰するまでは描かず、復帰後の `BeginFrame` で作り直す（前からの動作）。
   - 既知の限界: HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、画面構成の変更・モニターの移動・最小化からの復帰・窓が前面に戻る・設定の変更のどれかが起きるまで SDR のままになる。
   - 撮影・計測・アプリの起動・試験は回していない（回さない決まり）。
+
+
+- U1 最小化の間に設定の画面が閉じるとき、反映を待っている表示の設定を保存先に渡す: 着地(直し 0 回)
+
+## G19-GR118-FRAME-PACING-P1 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する 完了（2026-12-26、run 20261226-073543・反復 1）
+- Done:
+  - 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、窓への反映を待っている変更を保存先に渡すようにした（`DisplaySettingsModel::Flush` の最小化の分岐）。表示方式・モニター・解像度・垂直同期・フレームレートの上限の 5 つが対象。`IsDirty()` が真になるので、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` が `settings.json` に書き出す。
+  - 最小化の間は窓を動かさない。画面が開いたまま復元されたら、残しておいた変更を `Tick` が窓に反映する。最小化していないときの動きと、反映を待つ変更が無いときの動きは変えていない。
+  - `Detach`・`Flush` の説明を新しい動きに合わせた。
+  - G19-GR118-FRAME-PACING の反復 5 に「既知の限界」「要起票」として書いた、変えてから 0.3 秒以内に最小化してそのまま終了すると変更が保存されない件は、これで解消した。
+- 証拠: `.harness/runs/20261226-073543/G19-GR118-FRAME-PACING-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`DisplaySettingsModel.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、実際に `settings.json` に残るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
+- Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
+
+- U1 「はじめから」でも、ロードの後と同じ関数で前のプレイの撃破の保留と遭遇領域の記録を消す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P1-P1 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す 完了（2026-12-26、run 20261226-074346・反復 1）
+- Done:
+  - 撃破の保留を解く → `EncounterService::Evaluate`（経過 0 秒）→ `EncounterService::Reset` の手順を `GameApplicationHandler::ClearEncounterRuntime` にまとめ、`ResetProgressForNewGame` の先頭と `RestoreLoadedProgress` の両方から呼ぶようにした。「はじめから」でも、確定済みと確定待ちの撃破の記録（`ClearedIds`・`PendingClearedIds`）が、空の進行データを当てる前に消える。
+  - 「つづきから」とポーズからのロードは、今までと同じ時点で 1 回だけ消す。「はじめから」の後に `InGame` を作るときは、待っているロードのデータが無いので `RestoreLoadedProgress` はすぐ戻り、二重に消さない。
+  - Gameplay モジュールが無い構成では `ClearEncounterRuntime` は何もせず、ほかの進行の初期化は今までどおり進む。
+- 証拠: `.harness/runs/20261226-074346/G15-GR69-TEXT-CHECK-P1-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`GameApplicationHandler.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、新しいプレイで進入の通知が出るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: 今の Game のシーンには遭遇領域を置くものが無いため、画面で見られる場所はまだ無い。遭遇領域のあるシーンができたら、領域の敵を倒してタイトルに戻り、「はじめから」で同じ領域に入ると敵が動き出すこと。
+
+- U1 地図の現在地に、使用中の追従カメラの対象を選ぶ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P2 地図の現在地と発見の判定に、今使っている追従カメラの対象を使う 完了（2026-12-26、run 20261226-074730・反復 1）
+- Done:
+  - `FindMapPlayerPose`（`Game/UI/Map/MapWorldSources.cpp`）が、最初に見つけた `SpringArmComponent`（カメラを対象から一定の距離に保つ部品。以下「腕」）で探索を打ち切らず、全部を見てから 1 つ選ぶようにした。無効な腕、破棄予約された腕、有効でない Entity の腕、対象を解決できない腕は候補から外す。
+  - 使用中のカメラの腕を先に選ぶ。複数あれば `FollowCameraComponent`、カメラの描画順が小さいもの、走査の順で先のもの、の順に優先する。使用中が無ければ、候補のうち走査の順で最初のものを使う。
+  - `MapWorldSources.h` の説明を新しい選び方に合わせた。走査の関数と `MapEnemySource`（敵のマーカーの集め方と番号の付け方）は変えていない。
+- コードを追って確かめたこと:
+  - 使われていないカメラの腕が追従カメラより先にある場合: 先の腕は `firstPivot`（使用中が無いときの控え）に入るだけで、走査は続く。後から見つかった使用中の追従カメラの対象が `activePivot` に入り、こちらが選ばれる。
+  - `MapRuntime::Tick` は `FindMapPlayerPose` の結果 1 つを、現在地の印と向き（`SetPlayer`）、`DiscoveredGrid::Reveal`、`UpdateDiscovery` に渡している。このため、どれも追従カメラの対象の位置を使う。
+  - 草原で主人公の視点から自由飛行へ戻した場合: `SetHeroView` は主人公のカメラを `SetActiveCamera(false)` にするが、腕と持ち主の Entity は有効なまま残す。使用中の腕は無くなり、控えの主人公の腕が選ばれるので、主人公の位置が引き続き地図に出る。
+  - 候補が無いか、選んだ対象の位置が非有限なら、`out` に書く前に false を返す。
+- 証拠: `.harness/runs/20261226-074730/G15-GR71-TRAVEL-WIRE-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`MapWorldSources.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での動きは未確認。
+- Next: 人が見るときの見どころ: `--scene=grassland` で主人公の視点に入って地図を開き、自由飛行に戻してからもう一度開くと、どちらでも主人公の位置に印が出ること。
+- Notes: 今の Game のシーンは腕を 1 つずつしか置かないので、使われていない腕が先にある場合は画面では確かめられない。

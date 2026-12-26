@@ -1,4 +1,4 @@
-﻿// 表示設定の候補を作り、窓への反映に成功した表示設定を保存先に渡す。
+﻿// 表示設定の候補を作り、選んだ設定を窓と保存先に反映する。
 #include "DisplaySettingsModel.h"
 #include "Application/IWindow.h"
 #include "Engine/Engine.h"
@@ -331,10 +331,11 @@ namespace Game::UI
         {
             return;
         }
-        // 最小化の間は窓が表示方式の切り替えを断るので、復元の後に反映する。
         auto* window = Engine::GEngine->GetMainWindow();
         if (window && window->IsMinimized())
         {
+            // 窓には復元後に反映する。そのまま終了しても選んだ値が残るよう、先に保存先に渡す。
+            UpdateStore();
             return;
         }
         m_bPending = false;
