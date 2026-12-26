@@ -26,6 +26,7 @@ namespace Game::Save
         Container::String NameKey;        // 表示名の文字列キー。
         bool bAutoSaveOnArrival = false;
         double AdvanceTimeMinutes = 0.0;  // 0 以下なら時間を進めない。
+        bool bFastTravel = true;          // 偽なら到達した地域を残し、行き先から外す。
     };
 
     struct WaypointRef

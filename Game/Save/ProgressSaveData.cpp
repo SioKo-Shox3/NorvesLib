@@ -191,22 +191,32 @@ namespace Game::Save
         }
 
         // destination は任意の欄で、欄の無い旧いセーブは行き先の定義なしとして読めるため、formatVersion は上げない。
-        bool ReadWaypointDestination(JsonValue value, WaypointDestination& out)
+        bool ReadWaypointDestination(JsonValue field, WaypointDestination& out)
         {
-            if (!value.IsValid())
+            if (!field.IsValid())
             {
                 return true;
             }
 
+            JsonDocument document;
+            if (!field.IsString() || !JsonDocument::TryParse(field.AsString(), document))
+            {
+                return false;
+            }
+
+            constexpr char RegionPrefix[] = "Maps/";
+            const JsonValue value = document.GetRoot();
             const JsonValue region = value.FindMember("region");
             const JsonValue pos = value.FindMember("pos");
             const JsonValue yaw = value.FindMember("yaw");
             const JsonValue nameKey = value.FindMember("nameKey");
             const JsonValue autoSave = value.FindMember("autoSaveOnArrival");
             const JsonValue minutes = value.FindMember("advanceTimeMinutes");
-            if (!value.IsObject() || !region.IsString() || region.AsString().empty() ||
+            const JsonValue fastTravel = value.FindMember("fastTravel");
+            if (!value.IsObject() || !region.IsString() || region.AsString().find(RegionPrefix) != 0 ||
+                region.AsString().size() <= sizeof(RegionPrefix) - 1 ||
                 !pos.IsArray() || pos.GetArraySize() != 3 || !IsFloatInRange(yaw) ||
-                !nameKey.IsString() || !autoSave.IsBoolean() ||
+                !nameKey.IsString() || !autoSave.IsBoolean() || !fastTravel.IsBoolean() ||
                 !minutes.IsNumber() || !std::isfinite(minutes.AsNumber()))
             {
                 return false;
@@ -227,6 +237,7 @@ namespace Game::Save
             destination.NameKey = nameKey.AsString();
             destination.bAutoSaveOnArrival = autoSave.AsBool();
             destination.AdvanceTimeMinutes = minutes.AsNumber();
+            destination.bFastTravel = fastTravel.AsBool();
             out = std::move(destination);
             return true;
         }
@@ -476,19 +487,27 @@ namespace Game::Save
             if (waypoint.HasDestination())
             {
                 const auto& destination = waypoint.Destination;
-                writer.BeginObject("destination");
-                writer.WriteString("region", destination.Region);
-                writer.BeginArray("pos");
+                // 範囲外の数値でセーブ全体が読めなくなるのを防ぐため、定義は JSON 文字列に分ける。
+                JsonWriter definition;
+                definition.BeginObject();
+                definition.WriteString("region", destination.Region);
+                definition.BeginArray("pos");
                 for (double coordinate : destination.Pos)
                 {
-                    writer.WriteNumberElement(coordinate);
+                    definition.WriteNumberElement(coordinate);
                 }
-                writer.EndArray();
-                writer.WriteNumber("yaw", destination.Yaw);
-                writer.WriteString("nameKey", destination.NameKey);
-                writer.WriteBool("autoSaveOnArrival", destination.bAutoSaveOnArrival);
-                writer.WriteNumber("advanceTimeMinutes", destination.AdvanceTimeMinutes);
-                writer.EndObject();
+                definition.EndArray();
+                definition.WriteNumber("yaw", destination.Yaw);
+                definition.WriteString("nameKey", destination.NameKey);
+                definition.WriteBool("autoSaveOnArrival", destination.bAutoSaveOnArrival);
+                definition.WriteNumber("advanceTimeMinutes", destination.AdvanceTimeMinutes);
+                definition.WriteBool("fastTravel", destination.bFastTravel);
+                definition.EndObject();
+                if (!definition.IsComplete())
+                {
+                    return {};
+                }
+                writer.WriteString("destination", definition.ToString());
             }
             writer.EndObject();
         }

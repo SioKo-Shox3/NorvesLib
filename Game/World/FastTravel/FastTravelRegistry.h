@@ -2,6 +2,7 @@
 #pragma once
 
 #include "FastTravelNode.h"
+#include "Core/Public/Container/Set.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Save/ProgressSaveData.h"
 #include <cstddef>
@@ -13,12 +14,13 @@ namespace Game::FastTravel
     public:
         // 地域がある場面では、保存した定義から未読み込みの行き先を復元する。
         void BeginScene(const Container::String& mapRegion);
-        // 場面の行き先だけを外し、すべての地域の到達記録と定義を残す。
+        // 場面の行き先と配置の確認結果を消し、すべての地域の到達記録と定義を残す。
         void EndScene();
 
         // 配置を優先し、種類が変わっても到達を引き継ぐ。空の ID と確認済みの同じ配置は無視する。
         bool SetNode(const FastTravelNode& node);
-        // 移動先にできない配置は表から外し、今の地域の定義を消して到達記録だけ残す。
+        // 移動先にできない地点を表から外し、今の地域の定義に移動不可と記録する。
+        // 行き先を外したときか、定義の移動可否が変わったときだけ真を返す。
         bool RemoveNode(const Container::String& id);
 
         const FastTravelNode* FindNode(const Container::String& id) const;
@@ -34,10 +36,10 @@ namespace Game::FastTravel
         // 出力を到達済みの行き先で置き換える。常時解放を含み、ノードの登録順に並べる。
         void GetReachedNodeIds(Container::VariableArray<Container::String>& out) const;
 
-        // 寝床・目印は記録のある ID を定義ごと書き戻し、ほかの ID は種類ごとの先頭を残す。
-        // チェックポイントは重複も含めて残す。
+        // 寝床・目印は ID と地域（定義がなければ種類）で照合し、登録表の記録を優先する。
+        // チェックポイントは順序も重複もそのまま残す。
         void WriteReached(Game::Save::ProgressSaveData& data) const;
-        // 記録を入れ替え、確認済みの配置を優先して行き先を復元する。重複した定義は先頭だけを採る。
+        // 同じ到達記録は先頭の 1 件だけを読み、今の場面で確認した移動可否と配置を優先して行き先を復元する。
         void ReadReached(const Game::Save::ProgressSaveData& data);
 
     private:
@@ -54,7 +56,10 @@ namespace Game::FastTravel
         // m_Nodes と同じ順で、保存した定義から復元し、まだ配置を確認していない地点を示す。
         Container::VariableArray<uint8_t> m_FromSave;
 
-        // 表にない地点も保持する。定義ありは ID と地域、定義なしは ID と種類の組ごとに 1 件。
+        // 区画の解放後も、この場面で移動先にできないと確認した ID を覚えておく。
+        Container::Set<Container::String> m_DisabledNodeIds;
+
+        // 移動先にできない地点も含め、定義ありは ID と地域、定義なしは ID と種類の組ごとに 1 件。
         Container::VariableArray<Game::Save::WaypointRef> m_Reached;
     };
 } // 名前空間 Game::FastTravel
