@@ -17605,3 +17605,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
 - Notes: 決めたこと。0 番が `SupportsGPUTimestamps()` でも計測の開始を断られたフレーム（同じフレームの枠の前の結果をまだ読み出せていないときなど）は「0 番が計測を始めなかったフレーム」として扱い、追加のリストに計測を始めさせない。このフレームは今までと同じく全リストを登録し、捨てたフレームとして 1 回数える。
 - Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている（RenderThread がその順に出す）。引数が 2 つの `RenderingCoordinator::TryConsumeCompletedGPUTimings` は残してあり、Release（統計を切った側）が使う。
+
+## G19-GR109-GPU-HISTORY（2026-12-26、run 20261226-075559 の反復 1）
+
+- Done: 実装は足していない。前の実行（run 20261218-043901）は完了を返したが、評価が利用枠の上限で始まらず、`status` が doing に戻されていた。この回は verify を回し直して結果を記録した。直した中身は上の 2026-12-18 の記録（5 回目の評価の指摘 2 件）のとおり。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-075559/verify-1.txt`・`verify-2.txt`。元は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`）。どちらも 1021 段を最初から回し、出力に `FAILED` と `error` の行は無い。ビルドしたコミットは 6a0081e21 で、未コミットの変更は無かった。前の記録のコミット edb2b409b からの差分は `TASKS.md` の `status:` の 1 行だけで、コードは変わっていない。
+- 確かめ（完了条件の読み直し）: (1) 追加のリストが計測を始める条件は「0 番が計測を始め、その計測がまだ開いている」こと（`RenderingCoordinator.cpp` の 6970 行）。0 番の計測の開始は 6892 行、終了は 7415 行なので、条件を読む時点で 0 番の計測は開いている。0 番がクエリプールを作れないフレームでは条件が偽になり、追加のリストは計測を始めない。(2) 完了条件の例をたどった。Mailbox はフレーム 1 を外し、4080 区間と「外した数 1・最も新しい番号 1」を返す。`RenderWorld` は未読のフレーム 0 を先に外してから 4080 区間を足す（`RenderWorld.cpp` の 1008〜1012 行）。返るのは 4080 区間と、捨てたフレーム 2 件（未読から外した 1 件と Mailbox が外した 1 件）。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 2026-12-18 の記録と同じで、見た目は変わらない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 統合ブランチ（`feature/scene-launcher`）は分岐の後に、このタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。この回は統合ブランチを取り込んでいない。統合のときに衝突を解く作業が要るかもしれない。
