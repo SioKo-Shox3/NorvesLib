@@ -132,6 +132,9 @@ namespace
         bool bGameMode = false;
         bool bModules = false;
         bool bRunning = false;
+#if NORVES_ENABLE_STATS
+        bool bDynamicResolutionWarningIssued = false;
+#endif
     };
 
     ApplicationLifecycleState GApplicationLifecycleState;
@@ -1047,7 +1050,8 @@ namespace
     }
 
     // 非負の10進数（例 2.8）か分数（例 1/24）を読む。分母は正でなければならない。
-    bool TryParseNonNegativeRatio(const String& text, float& outValue)
+    bool TryParseNonNegativeRatio(const String& text, float& outValue,
+                                  double maximum = std::numeric_limits<float>::max())
     {
         double parts[2] = {0.0, 1.0};
         uint32_t partIndex = 0u;
@@ -1092,11 +1096,29 @@ namespace
             return false;
         }
         const double value = parts[0] / parts[1];
-        if (!std::isfinite(value) || value > static_cast<double>(std::numeric_limits<float>::max()))
+        if (!std::isfinite(value) || value > maximum)
         {
             return false;
         }
         outValue = static_cast<float>(value);
+        return true;
+    }
+
+    // --dynamic-resolution-target-ms=<ms> は全ティアの目標 GPU 時間を上書きする。
+    bool TryParseDynamicResolutionTargetOption(const String& argument, float& outTargetGpuMs, bool& bMatched)
+    {
+        const String prefix = TEXT("--dynamic-resolution-target-ms=");
+        bMatched = argument.size() >= prefix.size() && argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        float value = 0.0f;
+        if (!TryParseNonNegativeRatio(argument.substr(prefix.size()), value, 1000.0) || value <= 0.0f)
+        {
+            return false;
+        }
+        outTargetGpuMs = value;
         return true;
     }
 
@@ -1656,6 +1678,8 @@ namespace NorvesLib::Core::Engine
         bool bInvalidVsmPoolPages = false;
         Rendering::QualityTier qualityTier = Rendering::QualityTier::High;
         bool bInvalidQualityTier = false;
+        float dynamicResolutionTargetMs = 0.0f;
+        bool bInvalidDynamicResolutionTarget = false;
         Rendering::ToneMappingOperator toneMapOperator = Rendering::ToneMappingOperator::ACES;
         bool bToneMapOperatorRequested = false;
         float filmGrainStrength = 0.0f;
@@ -2014,6 +2038,14 @@ namespace NorvesLib::Core::Engine
             {
                 bInvalidQualityTier = true;
                 LOG_ERROR("ApplicationProcessor の起動引数 --quality-tier の値が不正です: 'high'・'medium'・'low' のどれかにしてください");
+            }
+
+            bool bMatchedDynamicResolutionTarget = false;
+            if (!TryParseDynamicResolutionTargetOption(args[i], dynamicResolutionTargetMs, bMatchedDynamicResolutionTarget) &&
+                bMatchedDynamicResolutionTarget)
+            {
+                bInvalidDynamicResolutionTarget = true;
+                LOG_ERROR("起動引数 --dynamic-resolution-target-ms には 0 より大きく 1000 以下の有限の数を指定してください");
             }
 
             // --shadow-probe: 太陽の影の標本のパスを足す（統計が有効な構成のみ。Release では無視される）。
@@ -2429,7 +2461,8 @@ namespace NorvesLib::Core::Engine
             LOG_WARNING("ApplicationProcessor runtime option --wait-for-asset-settle ignored without --exit-after-rendered-frames");
         }
 
-        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages || bInvalidQualityTier)
+        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages || bInvalidQualityTier ||
+            bInvalidDynamicResolutionTarget)
         {
             return false;
         }
@@ -2573,6 +2606,15 @@ namespace NorvesLib::Core::Engine
                 auto& qualityManager = NorvesLib::Core::GEngine.GetQualityManager();
                 qualityManager.LoadTable(qualityReader);
                 qualityManager.SetInitialTier(qualityTier);
+                qualityManager.SetDynamicResolutionAllowed(false);
+#if NORVES_ENABLE_STATS
+                qualityManager.SetDynamicResolutionTargetOverride(dynamicResolutionTargetMs);
+#else
+                if (dynamicResolutionTargetMs > 0.0f || qualityManager.GetDynamicResolutionTargetGpuMs() > 0.0f)
+                {
+                    LOG_WARNING("この構成では GPU 時間を計測できないため、動的解像度の目標を無視します");
+                }
+#endif
                 renderSettings.InitialQualitySettings = qualityManager.GetCurrentSettings();
             }
 
@@ -3386,6 +3428,112 @@ namespace NorvesLib::Core::Engine
         LOG_INFO("ApplicationProcessor::Shutdown() - Shutdown completed");
     }
 
+#if NORVES_ENABLE_STATS
+    // BeginFrame でティアや表示設定が変わっても、判断した時点の値をログに使う。
+    struct DynamicResolutionFrame
+    {
+        float PreviousScale;
+        float DisplayScale;
+        float TargetGpuMs;
+    };
+
+    static DynamicResolutionFrame UpdateDynamicResolution(Rendering::RenderWorld& renderWorld, bool bCapturing, bool bThrottled)
+    {
+        auto& quality = NorvesLib::Core::GEngine.GetQualityManager();
+        auto& coordinator = renderWorld.GetRenderingCoordinator();
+        const DynamicResolutionFrame frame{coordinator.GetDynamicRenderScale(), coordinator.GetDisplayRenderScale(),
+                                           quality.GetDynamicResolutionTargetGpuMs()};
+        const bool bHasTarget = frame.TargetGpuMs > 0.0f;
+        const char* reason = nullptr;
+        if (bHasTarget)
+        {
+            if (bCapturing)
+            {
+                reason = "撮影中です";
+            }
+            else if (coordinator.GetMainViewRenderer() == Rendering::RenderingMainViewRenderer::PathTracing)
+            {
+                reason = "主ビューがパストレーサーを使っています";
+            }
+            else if (coordinator.AreGPUTimingSubscriptionsDisabled())
+            {
+                reason = "--no-gpu-timing が指定されています";
+            }
+            else if (!coordinator.SupportsGPUTimings())
+            {
+                reason = "デバイスが GPU 時間の計測に対応していません";
+            }
+            if (reason && !GApplicationLifecycleState.bDynamicResolutionWarningIssued)
+            {
+                LOG_WARNING("動的解像度を無効にします。%s", reason);
+                GApplicationLifecycleState.bDynamicResolutionWarningIssued = true;
+            }
+        }
+
+        quality.SetDynamicResolutionAllowed(bHasTarget && !reason);
+        if (!bHasTarget || reason)
+        {
+            renderWorld.SetFrameGPUTimeCollectionEnabled(false);
+            if (frame.PreviousScale != 1.0f)
+            {
+                coordinator.SetDynamicRenderScale(1.0f);
+            }
+            return frame;
+        }
+
+        Container::VariableArray<Rendering::DynamicResolutionSample> samples;
+        if (quality.IsDynamicResolutionActive())
+        {
+            Container::VariableArray<Rendering::FrameGPUTime> times;
+            renderWorld.ConsumeCompletedFrameGPUTimes(times);
+            // 背面でフレームレートを落とした間の標本は、復帰後の判断にも使わない。
+            if (!bThrottled)
+            {
+                samples.reserve(times.size());
+                for (const auto& time : times)
+                {
+                    samples.push_back({time.FrameNumber, time.GpuMs});
+                }
+            }
+        }
+        const float scale = quality.UpdateDynamicResolution(frame.DisplayScale, coordinator.GetNextFrameNumber(), samples);
+        renderWorld.SetFrameGPUTimeCollectionEnabled(quality.IsDynamicResolutionActive());
+        coordinator.SetDynamicRenderScale(scale);
+        return frame;
+    }
+
+    static void LogDynamicResolutionChange(const Rendering::RenderWorld& renderWorld, const DynamicResolutionFrame& frame)
+    {
+        const auto& coordinator = renderWorld.GetRenderingCoordinator();
+        const float scale = coordinator.GetDynamicRenderScale();
+        if (scale == frame.PreviousScale)
+        {
+            return;
+        }
+        const auto& quality = NorvesLib::Core::GEngine.GetQualityManager();
+        Rendering::CameraProxy camera;
+        Rendering::ViewportRect rect;
+        uint32_t width = 0, height = 0;
+        if (!coordinator.ResolvePrimarySceneViewport(nullptr, camera, rect, width, height))
+        {
+            renderWorld.GetResolution(width, height);
+            width = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(width) * coordinator.GetRenderScale())));
+            height = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(height) * coordinator.GetRenderScale())));
+        }
+        const float gpuMs = quality.GetDynamicResolutionDecisionGpuMs();
+        if (gpuMs > 0.0f && frame.DisplayScale == coordinator.GetDisplayRenderScale())
+        {
+            LOG_INFO("動的解像度の倍率 %g → %g（判定時の GPU 時間 %g ms、目標 %g ms、内部解像度 %u x %u）",
+                     frame.PreviousScale, scale, gpuMs, frame.TargetGpuMs, width, height);
+        }
+        else
+        {
+            LOG_INFO("動的解像度の倍率を再設定しました %g → %g（目標 %g ms、内部解像度 %u x %u）",
+                     frame.PreviousScale, scale, frame.TargetGpuMs, width, height);
+        }
+    }
+#endif
+
     void ApplicationProcessor::Tick()
     {
 #if NORVES_ENABLE_STATS
@@ -3625,7 +3773,15 @@ namespace NorvesLib::Core::Engine
                                 m_FrameClock->GetFixedTimelineDeltaSeconds(m_FixedFrameClock),
                                 m_FrameClock->GetFixedTimelineTotalSeconds(m_FixedFrameClock));
                         }
+#if NORVES_ENABLE_STATS
+                        const auto resolution = UpdateDynamicResolution(
+                            renderWorld, bCapturing, pacing.FrameRateLimit != display.FrameRateLimit);
+#endif
                         renderWorld.BeginFrame();
+#if NORVES_ENABLE_STATS
+                        // 保留中の表示設定を適用した後で、実際に反映された段だけを記録する。
+                        LogDynamicResolutionChange(renderWorld, resolution);
+#endif
                     }
                     // BeginFrame で書き込み中パケットが確保された後に overlay 集合を載せる
                     // (同一フレームで RenderFrame が消費・1 フレーム遅延なし)。空なら完全 no-op。

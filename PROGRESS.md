@@ -19742,3 +19742,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 大きさの変更で TAA の履歴を捨てた直後の数フレーム、履歴の混ぜを抑える: 着地(直し 0 回)
 - U4 RenderingCoordinator に軽い倍率の変更(SetDynamicRenderScale)を足し、パケットの値で描く: 着地(直し 0 回)
 - U6 ForwardPass が寸法だけの変更でパイプラインと予備の画像を作り直さないようにする: 着地(直し 0 回)
+- U5 QualityManager と起動引数・毎フレームの処理をつなぎ、タスクの verify を回す: 着地(直し 0 回)

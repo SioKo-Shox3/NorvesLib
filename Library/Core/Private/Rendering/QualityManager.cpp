@@ -3,6 +3,7 @@
 #include "Asset/AssetFileReader.h"
 #include "Asset/AssetReadRequest.h"
 #include "Container/UnorderedMap.h"
+#include "Engine/DisplaySettings.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/DepthOfFieldPass.h"
@@ -516,6 +517,7 @@ namespace NorvesLib::Core::Rendering
 
     bool QualityManager::LoadTable(const Asset::AssetFileReader& reader)
     {
+        m_bDynamicResolutionConfigured = false;
 #if NORVES_ENABLE_LOGGING
         QualityTierTableReport report;
         const bool bLoaded = LoadQualityTierTable(reader, m_Table, &report);
@@ -602,6 +604,112 @@ namespace NorvesLib::Core::Rendering
     const QualityTierSettings& QualityManager::GetCurrentSettings() const
     {
         return GetSettings(m_AppliedTier);
+    }
+
+    void QualityManager::SetDynamicResolutionTargetOverride(float targetGpuMs)
+    {
+        m_DynamicResolutionTargetOverride = std::isfinite(targetGpuMs) && targetGpuMs > 0.0f ? targetGpuMs : 0.0f;
+    }
+
+    void QualityManager::SetDynamicResolutionAllowed(bool bAllowed)
+    {
+        m_bDynamicResolutionAllowed = bAllowed;
+        if (!bAllowed)
+        {
+            m_bDynamicResolutionConfigured = false;
+            m_DynamicResolutionDecisionGpuMs = 0.0f;
+        }
+    }
+
+    bool QualityManager::IsDynamicResolutionActive() const
+    {
+        return m_bDynamicResolutionConfigured && m_DynamicResolution.IsActive();
+    }
+
+    float QualityManager::GetDynamicResolutionTargetGpuMs() const
+    {
+        return m_DynamicResolutionTargetOverride > 0.0f
+            ? m_DynamicResolutionTargetOverride : GetCurrentSettings().DynamicResolution.TargetGpuMs;
+    }
+
+    float QualityManager::GetDynamicResolutionSmoothedGpuMs() const
+    {
+        return IsDynamicResolutionActive() ? m_DynamicResolution.GetSmoothedGpuMs() : 0.0f;
+    }
+
+    void QualityManager::ConfigureDynamicResolution(float displayScale, float targetGpuMs, uint64_t nextFrameNumber)
+    {
+        const auto& tier = GetCurrentSettings();
+        DynamicResolutionSettings settings;
+        settings.TargetGpuMs = targetGpuMs;
+        settings.MinScale = tier.RenderScaleRange.Min;
+        settings.MaxScale = tier.RenderScaleRange.Max;
+        // 表の段は降順。実効倍率がすべて下限に届かなくても、範囲内の最大の段を残す。
+        for (float step : tier.DynamicResolution.Steps)
+        {
+            if (step >= settings.MinScale && step <= settings.MaxScale &&
+                (settings.Steps.empty() || displayScale * step >= Engine::MinRenderScale))
+            {
+                settings.Steps.push_back(step);
+            }
+        }
+        m_DynamicResolution.Configure(settings, nextFrameNumber);
+        m_DynamicResolutionTier = GetTier();
+        m_DynamicResolutionDisplayScale = displayScale;
+        m_DynamicResolutionDecisionGpuMs = 0.0f;
+        m_bDynamicResolutionConfigured = true;
+
+#if NORVES_ENABLE_LOGGING
+        if (!m_DynamicResolution.IsActive())
+        {
+            NORVES_LOG_WARNING("QualityManager",
+                "ティア %s の render_scale_range と設定倍率 %g では内部解像度を変えられません。"
+                "--quality-tier=medium または --quality-tier=low を指定するか、表の範囲を広げてください",
+                GetQualityTierName(GetTier()), displayScale);
+            return;
+        }
+
+        String steps;
+        for (float step : m_DynamicResolution.GetSteps())
+        {
+            if (!steps.empty())
+            {
+                steps += ", ";
+            }
+            steps += ValueText(step);
+        }
+        NORVES_LOG_INFO("QualityManager", "動的解像度を開始します（目標 GPU 時間 %g ms、倍率の段 [%s]、設定倍率 %g）",
+                        targetGpuMs, steps.c_str(), displayScale);
+#endif
+    }
+
+    float QualityManager::UpdateDynamicResolution(float displayScale, uint64_t nextFrameNumber,
+                                                  const Container::VariableArray<DynamicResolutionSample>& samples)
+    {
+        const float targetGpuMs = GetDynamicResolutionTargetGpuMs();
+        if (!m_bDynamicResolutionAllowed || targetGpuMs <= 0.0f)
+        {
+            m_bDynamicResolutionConfigured = false;
+            m_DynamicResolutionDecisionGpuMs = 0.0f;
+            return 1.0f;
+        }
+        if (!m_bDynamicResolutionConfigured || m_DynamicResolutionTier != GetTier() ||
+            m_DynamicResolutionDisplayScale != displayScale || m_DynamicResolution.GetTargetGpuMs() != targetGpuMs)
+        {
+            ConfigureDynamicResolution(displayScale, targetGpuMs, nextFrameNumber);
+        }
+        if (!IsDynamicResolutionActive())
+        {
+            return 1.0f;
+        }
+        for (const auto& sample : samples)
+        {
+            if (m_DynamicResolution.AddSample(sample, nextFrameNumber))
+            {
+                m_DynamicResolutionDecisionGpuMs = sample.GpuMs;
+            }
+        }
+        return m_DynamicResolution.GetScale();
     }
 
     void QualityManager::RegisterExtraKnob(Identity key, float defaultValue)
