@@ -18668,3 +18668,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: `PointId` が空の休憩点は行き先にしない。地図はどこで開いても行き先を選べる。「眠る」は同じ寝床へ移動する形にして、暗転・時刻・保存を移動と同じ手順で行う。寝床の `InteractableComponent` の ActionId は `rest` とする。しがみつき中の禁止は、問い合わせの口だけを置く。
   - 既知の限界: 今は `FollowCameraComponent` を置く GameMode が無いので、カメラを一度に切る処理が実際に動くシーンはまだ無い。
 - U4 プレイヤーを探す関数と、ファストトラベルの禁止の既定の条件を足す: 着地(直し 0 回)
+- U5 GameMode の入場と退場を知らせる包みを足す: 着地(直し 0 回)
