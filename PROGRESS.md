@@ -19187,3 +19187,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261226-074730/G15-GR71-TRAVEL-WIRE-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`MapWorldSources.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での動きは未確認。
 - Next: 人が見るときの見どころ: `--scene=grassland` で主人公の視点に入って地図を開き、自由飛行に戻してからもう一度開くと、どちらでも主人公の位置に印が出ること。
 - Notes: 今の Game のシーンは腕を 1 つずつしか置かないので、使われていない腕が先にある場合は画面では確かめられない。
+- U18 使える形式が無い間は HDR の判定を次のフレームでやり直し、最小化のまま起動しても初期化を終える: 着地(直し 0 回)

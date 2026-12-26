@@ -198,8 +198,9 @@ namespace NorvesLib::Core::Engine
 
         const auto candidates = m_RenderWorld.QueryPresentationSurfaces();
         const auto count = static_cast<uint32_t>(candidates.size());
-        // 実際の窓には必ず形式がある。再試行だけのフレームでは、候補が取れるまで OS を照会しない。
-        m_bHdrSurfaceRetryPending = count == 0;
+        // 使える形式が一つもない間は次のフレームで判定し直し、再試行だけのフレームでは OS を照会しない。
+        m_bHdrSurfaceRetryPending =
+            RHI::Detail::ChoosePresentationSurface(candidates.data(), count, RHI::HdrMode::Auto) == RHI::kNoPresentationSurface;
         if (m_bHdrSurfaceRetryPending && bRetryOnly)
         {
             return;

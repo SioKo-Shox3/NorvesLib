@@ -3223,7 +3223,9 @@ namespace NorvesLib::Core::Rendering
         // 5. Framebuffers（スワップチェーンイメージごと）
         // ========================================
         InvalidateSwapChainPresentationResources();
-        if (!CreateSwapChainFramebuffers())
+        // 最小化したまま起動して画像がない場合は、復帰後のフレームで提示用の資源を作る。
+        const bool bHasSwapChainImages = swapChain->GetBufferCount() != 0;
+        if (bHasSwapChainImages && !CreateSwapChainFramebuffers())
         {
             return false;
         }
@@ -3537,7 +3539,9 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_PresentationResourceState = PresentationResourceState::Ready;
+        m_PresentationResourceState = bHasSwapChainImages
+            ? PresentationResourceState::Ready
+            : PresentationResourceState::Pending;
         m_bInitialized = true;
         LOG_INFO("RenderingCoordinator::Initialize() - Initialization completed successfully");
         return true;
