@@ -2,6 +2,7 @@
 #include "Debug/DebugConfig.h"
 #include "Debug/EngineChecks.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
 #include "Ecs/EcsGpuSceneSlots.h"
 #include "Ecs/EcsWorld.h"
 #include "Engine/Engine.h"
@@ -7036,6 +7037,19 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
+        struct CrashStageScope
+        {
+            const int ExceptionCount = std::uncaught_exceptions();
+            ~CrashStageScope()
+            {
+                // 例外を受けた側が報告を書くまで、巻き戻し中は失敗した段階を残す。
+                if (std::uncaught_exceptions() == ExceptionCount)
+                {
+                    Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Idle");
+                }
+            }
+        } crashStageScope;
+
 #if NORVES_ENABLE_STATS
         const auto renderThreadStartTime = std::chrono::high_resolution_clock::now();
 #endif
@@ -7090,6 +7104,8 @@ namespace NorvesLib::Core::Rendering
                                static_cast<unsigned long long>(packetConfirmation.GetConfirmedSerial()));
             return;
         }
+        Diagnostics::SetCrashThreadFrame(Diagnostics::CrashThreadRole::Render, packet->FrameNumber);
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Prepare");
 #if NORVES_ENABLE_STATS
         if (!m_bWarmupFrameInProgress && !bGPUTimingActive)
         {
@@ -7240,6 +7256,7 @@ namespace NorvesLib::Core::Rendering
             // Screen::BeginFrame と同じく、描画前にビュー間の共有リソースを更新する。
             m_Screen.GetSharedResourceRegistry().BeginFrame();
         }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Acquire");
         const RHI::SwapChainBeginFrameStatus beginFrameStatus = m_bWarmupFrameInProgress
             ? swapChain->BeginOffscreenFrame()
             : m_Screen.BeginFrame();
@@ -7276,6 +7293,7 @@ namespace NorvesLib::Core::Rendering
             publishIncompleteStats();
             return;
         }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Record");
         const uint32_t frameIndex = ResolveFrameIndex(*swapChain);
         AdvanceCompletedRenderFrameSerial(swapChain->GetCompletedSubmissionSerial());
         if (!m_FrameResourceOwners.IsUploadConfigured())
@@ -7332,6 +7350,7 @@ namespace NorvesLib::Core::Rendering
             PublishCompletedGPUTimestampResults(packet->FrameNumber);
 #endif
             m_CommandList->End();
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Submit");
             const RHI::SwapChainEndFrameResult endFrameResult =
                 SubmitJobCommandLists(*swapChain, m_JobCommandLists, false);
 #if NORVES_ENABLE_STATS
@@ -7340,6 +7359,10 @@ namespace NorvesLib::Core::Rendering
                 RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, false);
             }
 #endif
+            if (!endFrameResult.HasError())
+            {
+                Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Finish");
+            }
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
             m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
             if (m_RenderResources)
@@ -8090,6 +8113,7 @@ namespace NorvesLib::Core::Rendering
         // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
         NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
 #endif
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Submit");
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
 #if NORVES_ENABLE_STATS
@@ -8098,6 +8122,10 @@ namespace NorvesLib::Core::Rendering
             RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, bGPUTimingStarted);
         }
 #endif
+        if (!endFrameResult.HasError())
+        {
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Finish");
+        }
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&

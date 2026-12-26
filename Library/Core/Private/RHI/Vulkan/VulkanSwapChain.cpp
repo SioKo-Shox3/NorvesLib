@@ -6,6 +6,7 @@
 #include "RHI/PresentModeSelection.h"
 #include "RHI/SubmissionSerialAllocator.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
 #include "Logging/LogMacros.h"
 #if NORVES_ENABLE_LOGGING
 #include <vulkan/vk_enum_string_helper.h>
@@ -565,6 +566,7 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
+        Core::Diagnostics::SetCrashThreadStage(Core::Diagnostics::CrashThreadRole::Render, "Present");
         FrameStageScope presentStage("RT.Present");
         vk::PresentInfoKHR presentInfo = {};
         presentInfo.waitSemaphoreCount = 1;
