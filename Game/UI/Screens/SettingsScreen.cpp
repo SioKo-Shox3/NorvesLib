@@ -52,11 +52,11 @@ namespace Game::UI
             }
         }
 
-        Container::AnsiString PaperWhiteLabel(const StringTable& strings, float setting, float actual)
+        Container::AnsiString PaperWhiteLabel(const StringTable& strings, float setting, float autoNits)
         {
             const bool bAuto = setting == 0.0f;
             char number[16];
-            std::snprintf(number, sizeof(number), "%.0f", bAuto ? actual : setting);
+            std::snprintf(number, sizeof(number), "%.0f", bAuto ? autoNits : setting);
             const TextFormatArg args[]{{{}, number}};
             return strings.Format(bAuto ? "settings.hdr.white.auto"_id : "settings.hdr.white.nits"_id, args);
         }
@@ -370,7 +370,7 @@ namespace Game::UI
             const bool bMode = row.Kind == ERow::HdrMode;
             const auto status = m_Display.GetHdrStatus();
             const auto value = bMode ? Container::AnsiString(strings.Get(HdrModeLabel(m_Display.GetHdrMode())))
-                                     : PaperWhiteLabel(strings, m_Display.GetPaperWhiteNits(), status.PaperWhiteNits);
+                                     : PaperWhiteLabel(strings, m_Display.GetPaperWhiteNits(), status.AutoPaperWhiteNits);
             Identity reason;
             if (!status.bAvailable)
             {

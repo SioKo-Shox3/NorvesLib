@@ -184,19 +184,39 @@ namespace NorvesLib::Core::Engine
 
     void Engine::RefreshDisplayHdr()
     {
+        RefreshDisplayHdrInternal(false);
+    }
+
+    void Engine::RefreshDisplayHdrInternal(bool bRetryOnly)
+    {
         if (!m_MainWindow || !m_RenderWorld.IsInitialized())
         {
             return;
         }
 
-        const auto info = QueryWindowHdrInfo(*m_MainWindow);
         const auto candidates = m_RenderWorld.QueryPresentationSurfaces();
         const auto count = static_cast<uint32_t>(candidates.size());
+        // 実際の窓には必ず形式がある。再試行だけのフレームでは、候補が取れるまで OS を照会しない。
+        m_bHdrSurfaceRetryPending = count == 0;
+        if (m_bHdrSurfaceRetryPending && bRetryOnly)
+        {
+            return;
+        }
+
+        const auto info = QueryWindowHdrInfo(*m_MainWindow);
+        m_DisplayHdrStatus.AutoPaperWhiteNits = Detail::ResolvePaperWhiteNits(0.0f, info.SdrWhiteNits);
         const auto mode = GetRequestedHdrMode();
+        if (m_bHdrSurfaceRetryPending && Detail::WantsHdrPresentation(info.bHdrEnabled, mode, m_bImGuiDebugEnabled))
+        {
+            // HDR の方式を決められない間は、描画に渡した値と表示中の状態を保つ。
+            return;
+        }
+
         const auto decision = Detail::DecideHdrPresentation(
             info.bHdrEnabled, candidates.data(), count, mode, m_bImGuiDebugEnabled);
         const auto presentation = MakeHdrPresentation(decision.Mode, m_DisplaySettings, info);
-        const bool available = !m_bImGuiDebugEnabled && Detail::HasHdrPresentationSurface(candidates.data(), count);
+        const bool available = m_bHdrSurfaceRetryPending ? m_DisplayHdrStatus.bAvailable :
+            !m_bImGuiDebugEnabled && Detail::HasHdrPresentationSurface(candidates.data(), count);
         const bool changed = presentation != m_LastHdrPresentation;
         if (changed)
         {
@@ -220,8 +240,11 @@ namespace NorvesLib::Core::Engine
             m_bImGuiHdrReasonLogged |= explainImGui;
         }
 #endif
-        m_DisplayHdrStatus = {decision.Mode != RHI::HdrMode::Off, available, decision.Reason,
-                              presentation.PaperWhiteNits, presentation.PeakNits};
+        m_DisplayHdrStatus.bActive = decision.Mode != RHI::HdrMode::Off;
+        m_DisplayHdrStatus.bAvailable = available;
+        m_DisplayHdrStatus.Reason = decision.Reason;
+        m_DisplayHdrStatus.PaperWhiteNits = presentation.PaperWhiteNits;
+        m_DisplayHdrStatus.PeakNits = presentation.PeakNits;
     }
 
     bool Engine::ApplyDisplaySettings(const DisplaySettings& settings)

@@ -28,7 +28,7 @@ namespace NorvesLib::Core::Engine
         OsHdrOff
     };
 
-    /// 設定画面へ渡す HDR の状態と実際に使う輝度。
+    /// 設定画面へ渡す HDR の状態と輝度。
     struct DisplayHdrStatus
     {
         bool bActive = false;
@@ -36,6 +36,7 @@ namespace NorvesLib::Core::Engine
         DisplayHdrReason Reason = DisplayHdrReason::SettingOff; ///< HDR で表示するときは None。
         float PaperWhiteNits = 80.0f;
         float PeakNits = 1000.0f;
+        float AutoPaperWhiteNits = 80.0f; ///< 表示方式や手動設定にかかわらず、HDR で白の明るさを自動にしたときの値。
     };
 
     inline constexpr size_t MonitorDeviceNameCapacity = 32; // 終端を含むバイト数

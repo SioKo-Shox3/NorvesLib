@@ -4307,10 +4307,12 @@ namespace NorvesLib::Core::Engine
             m_bDisplayHdrRefreshPending = true;
         }
         m_bFramePacingMinimized = bMinimized;
-        if (!bMinimized && m_bDisplayHdrRefreshPending)
+        if (!bMinimized && (m_bDisplayHdrRefreshPending || sourceEngine->m_bHdrSurfaceRetryPending))
         {
+            // 窓の通知が重なったときは、候補の再試行と一緒に OS の状態も取り直す。
+            const bool bRetryOnly = !m_bDisplayHdrRefreshPending;
             m_bDisplayHdrRefreshPending = false;
-            sourceEngine->RefreshDisplayHdr();
+            sourceEngine->RefreshDisplayHdrInternal(bRetryOnly);
         }
 
         uint32_t forced = 0;

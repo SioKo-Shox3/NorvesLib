@@ -697,6 +697,7 @@ namespace NorvesLib::Core::Engine
         }
 
         Rendering::HdrPresentationSettings PrepareStartupHdrPresentation();
+        void RefreshDisplayHdrInternal(bool bRetryOnly);
 
         struct WindowedSizeRequest
         {
@@ -761,6 +762,7 @@ namespace NorvesLib::Core::Engine
         bool m_bImGuiDebugEnabled = false;
         DisplayHdrStatus m_DisplayHdrStatus;
         Rendering::HdrPresentationSettings m_LastHdrPresentation;
+        bool m_bHdrSurfaceRetryPending = false;
 #if NORVES_ENABLE_LOGGING
         bool m_bHdrStatusLogged = false;
         bool m_bLastOsHdrEnabled = false;
