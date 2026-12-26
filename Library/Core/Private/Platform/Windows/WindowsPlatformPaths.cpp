@@ -33,28 +33,6 @@ namespace NorvesLib::Core::Platform
             return result;
         }
 
-        bool IsAppNameValid(const Container::WideString& name)
-        {
-            if (name.empty() || name == L"." || name == L"..")
-            {
-                return false;
-            }
-            // Win32 が末尾を除去して別名や親ディレクトリとして扱うことを防ぐ。
-            if (name.back() == L'.' || name.back() == L' ')
-            {
-                return false;
-            }
-            for (const wchar_t value : name)
-            {
-                if (value < 32 || (value >= 127 && value <= 159) || value == L'\\' || value == L'/' ||
-                    value == L':' || value == L'*' || value == L'?' || value == L'"' || value == L'<' || value == L'>' || value == L'|')
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         bool EnsureDirectory(const Container::WideString& path)
         {
             if (CreateDirectoryW(path.c_str(), nullptr))
@@ -70,11 +48,36 @@ namespace NorvesLib::Core::Platform
         }
     }
 
+    bool IsAppNameValid(const wchar_t* name, size_t length) noexcept
+    {
+        if (!name || !length || (length == 1 && name[0] == L'.') ||
+            (length == 2 && name[0] == L'.' && name[1] == L'.'))
+        {
+            return false;
+        }
+        // Win32 が末尾を除去して別名や親ディレクトリとして扱うことを防ぐ。
+        if (name[length - 1] == L'.' || name[length - 1] == L' ')
+        {
+            return false;
+        }
+        for (size_t i = 0; i < length; ++i)
+        {
+            const wchar_t value = name[i];
+            if (value < 32 || (value >= 127 && value <= 159) || value == L'\\' || value == L'/' ||
+                value == L':' || value == L'*' || value == L'?' || value == L'"' || value == L'<' || value == L'>' || value == L'|')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     Container::String GetUserDataDirectoryUnder(const Container::String& rootDirectory, const Container::String& appName)
     {
         Container::WideString root;
         Container::WideString name;
-        if (!DecodePath(rootDirectory, root) || !DecodePath(appName, name) || !IsAppNameValid(name))
+        if (!DecodePath(rootDirectory, root) || !DecodePath(appName, name) ||
+            !IsAppNameValid(name.data(), name.size()))
         {
             return {};
         }
