@@ -8,6 +8,8 @@
 組み込まず、GPUでは3D textureの三線形補間だけを使う。LUTの値はsRGBの符号化を外したdisplay-linearにし、既存のsRGB提示
 （sRGB形式への書き込み）をそのまま使う。既定のトーンマップと既定の起動（Rendering3DTest）は変えない。
 
+HDR 用 LUT の設定と検査結果は [R125 色管理　ACES 2.0 の HDR 出力](R125HdrOutput.md) に記録した。
+
 ## 変換の固定値
 
 | 項目 | 値 |
