@@ -58,6 +58,9 @@ namespace NorvesLib::Core::Rendering
             const Container::String &path,
             NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
             TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        [[nodiscard]] TextureHandle DetachCachedTexture(const Container::String &path,
+                                                        TextureColorEncoding colorEncoding,
+                                                        TextureHandle handle);
         uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
                                               Container::VariableArray<uint8_t> pixels,
                                               NorvesLib::Core::Delegate<void, TextureHandle> onReady);
@@ -109,6 +112,8 @@ namespace NorvesLib::Core::Rendering
             const Container::TSharedPtr<const Asset::AssetSystem>& candidate);
         [[nodiscard]] bool IsBound() const noexcept;
         TextureAssetResolver &GetTextureAssetResolverLocked();
+        [[nodiscard]] TextureAssetLoadPlan BuildTextureLoadPlanLocked(
+            const Container::String &path, TextureColorEncoding colorEncoding);
         TextureHandle RegisterUploadedTexture(Container::TSharedPtr<RHI::ITexture> rhiTexture,
                                               const TextureCreateInfo &createInfo);
         void ReleaseTexture(TextureHandle handle);

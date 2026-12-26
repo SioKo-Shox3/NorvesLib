@@ -7,6 +7,7 @@
 #include "Core/Public/Text/JsonWriter.h"
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace Game::Save
@@ -183,6 +184,82 @@ namespace Game::Save
             return Fail(field + ".kind", pOutError);
         }
 
+        bool IsFloatInRange(JsonValue value)
+        {
+            return value.IsNumber() && std::isfinite(value.AsNumber()) &&
+                   std::abs(value.AsNumber()) <= std::numeric_limits<float>::max();
+        }
+
+        bool IsMapRegionName(const Container::String& region)
+        {
+            constexpr char Prefix[] = "Maps/";
+            constexpr size_t PrefixLength = sizeof(Prefix) - 1;
+            if (region.size() <= PrefixLength || region.find(Prefix) != 0)
+            {
+                return false;
+            }
+            for (size_t index = PrefixLength; index < region.size(); ++index)
+            {
+                const char ch = region[index];
+                if (!(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z') &&
+                    !(ch >= '0' && ch <= '9') && ch != '_' && ch != '-')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // destination は任意の欄で、欄の無い旧いセーブは行き先の定義なしとして読めるため、formatVersion は上げない。
+        bool ReadWaypointDestination(JsonValue field, WaypointDestination& out)
+        {
+            if (!field.IsValid())
+            {
+                return true;
+            }
+
+            JsonDocument document;
+            if (!field.IsString() || !JsonDocument::TryParse(field.AsString(), document))
+            {
+                return false;
+            }
+
+            const JsonValue value = document.GetRoot();
+            const JsonValue region = value.FindMember("region");
+            const JsonValue pos = value.FindMember("pos");
+            const JsonValue yaw = value.FindMember("yaw");
+            const JsonValue nameKey = value.FindMember("nameKey");
+            const JsonValue autoSave = value.FindMember("autoSaveOnArrival");
+            const JsonValue minutes = value.FindMember("advanceTimeMinutes");
+            const JsonValue fastTravel = value.FindMember("fastTravel");
+            if (!value.IsObject() || !region.IsString() || !IsMapRegionName(region.AsString()) ||
+                !pos.IsArray() || pos.GetArraySize() != 3 || !IsFloatInRange(yaw) ||
+                !nameKey.IsString() || !autoSave.IsBoolean() || !fastTravel.IsBoolean() ||
+                !minutes.IsNumber() || !std::isfinite(minutes.AsNumber()))
+            {
+                return false;
+            }
+
+            WaypointDestination destination;
+            for (size_t index = 0; index < 3; ++index)
+            {
+                const JsonValue coordinate = pos.GetArrayElement(index);
+                if (!IsFloatInRange(coordinate))
+                {
+                    return false;
+                }
+                destination.Pos[index] = coordinate.AsNumber();
+            }
+            destination.Region = region.AsString();
+            destination.Yaw = yaw.AsNumber();
+            destination.NameKey = nameKey.AsString();
+            destination.bAutoSaveOnArrival = autoSave.AsBool();
+            destination.AdvanceTimeMinutes = minutes.AsNumber();
+            destination.bFastTravel = fastTravel.AsBool();
+            out = std::move(destination);
+            return true;
+        }
+
         int HexDigit(char ch)
         {
             if (ch >= '0' && ch <= '9')
@@ -310,10 +387,15 @@ namespace Game::Save
             }
             for (size_t index = 0; index < waypoints.GetArraySize(); ++index)
             {
+                const JsonValue item = waypoints.GetArrayElement(index);
                 WaypointRef waypoint;
-                if (!ReadWaypoint(waypoints.GetArrayElement(index), waypoint, "progress.unlockedWaypoints[]", pOutError))
+                if (!ReadWaypoint(item, waypoint, "progress.unlockedWaypoints[]", pOutError))
                 {
                     return false;
+                }
+                if (!ReadWaypointDestination(item.FindMember("destination"), waypoint.Destination))
+                {
+                    LOG_WARNING("SAVE_WAYPOINT_DESTINATION_SKIPPED reason=InvalidEntry index=%zu 不正な行き先の定義を読み飛ばします", index);
                 }
                 out.UnlockedWaypoints.push_back(std::move(waypoint));
             }
@@ -419,6 +501,31 @@ namespace Game::Save
             if (!WriteWaypoint(writer, waypoint))
             {
                 return {};
+            }
+            if (waypoint.HasDestination())
+            {
+                const auto& destination = waypoint.Destination;
+                // 範囲外の数値でセーブ全体が読めなくなるのを防ぐため、定義は JSON 文字列に分ける。
+                JsonWriter definition;
+                definition.BeginObject();
+                definition.WriteString("region", destination.Region);
+                definition.BeginArray("pos");
+                for (double coordinate : destination.Pos)
+                {
+                    definition.WriteNumberElement(coordinate);
+                }
+                definition.EndArray();
+                definition.WriteNumber("yaw", destination.Yaw);
+                definition.WriteString("nameKey", destination.NameKey);
+                definition.WriteBool("autoSaveOnArrival", destination.bAutoSaveOnArrival);
+                definition.WriteNumber("advanceTimeMinutes", destination.AdvanceTimeMinutes);
+                definition.WriteBool("fastTravel", destination.bFastTravel);
+                definition.EndObject();
+                if (!definition.IsComplete())
+                {
+                    return {};
+                }
+                writer.WriteString("destination", definition.ToString());
             }
             writer.EndObject();
         }

@@ -227,6 +227,7 @@ namespace Game
         void ApplyMapProgress();
         void AttachSceneMap();
         void UpdateSceneMap();
+        void BeginFastTravelScene();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();

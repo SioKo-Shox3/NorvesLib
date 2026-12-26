@@ -17,10 +17,32 @@ namespace Game::Save
 
     enum class WaypointKind : uint8_t { Bed, Checkpoint, Poi };
 
+    // 到達済みの地点を、配置がまだ読み込まれていなくても行き先にするための定義。
+    struct WaypointDestination
+    {
+        Container::String Region;         // 地図の地域名(Maps/<地域>)。空なら定義なし。
+        double Pos[3] = {};               // ワールド座標での到着位置。
+        double Yaw = 0.0;                 // 到着時の向き(度)。
+        Container::String NameKey;        // 表示名の文字列キー。
+        bool bAutoSaveOnArrival = false;
+        double AdvanceTimeMinutes = 0.0;  // 0 以下なら時間を進めない。
+        bool bFastTravel = true;          // 偽なら到達した地域を残し、行き先から外す。
+
+        bool operator==(const WaypointDestination&) const = default;
+    };
+
     struct WaypointRef
     {
         Container::String Id;
         WaypointKind Kind = WaypointKind::Checkpoint;
+        WaypointDestination Destination;
+
+        bool operator==(const WaypointRef&) const = default;
+
+        bool HasDestination() const
+        {
+            return !Destination.Region.empty();
+        }
     };
 
     // ゲームプレイの実行時オブジェクトから独立した、保存用の値の集合。

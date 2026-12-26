@@ -112,7 +112,7 @@ namespace Game::FastTravel
         m_bDeferredClose = false;
     }
 
-    void FastTravelRuntime::BeginScene()
+    void FastTravelRuntime::BeginScene(const Container::String& mapRegion)
     {
         if (!IsAttached() || m_bInScene)
         {
@@ -123,6 +123,7 @@ namespace Game::FastTravel
         m_LastTick = Clock::now();
         m_CollectElapsed = 0.0;
         m_UnlockElapsed = kUnlockIntervalSeconds;
+        m_Registry.BeginScene(mapRegion);
         RefreshPoints();
     }
 
@@ -157,9 +158,9 @@ namespace Game::FastTravel
         m_Host.ClearPrefetch();
         m_bPrefetching = false;
         m_Points.clear();
-        ClearFastTravelNodes(m_Registry);
+        m_Registry.EndScene();
         UpdateReachedMarkers();
-        m_RestRegistry.Clear();
+        m_RestRegistry.EndScene();
     }
 
     void FastTravelRuntime::BeginCutscene()
@@ -428,6 +429,10 @@ namespace Game::FastTravel
     void FastTravelRuntime::ReadReached(const Game::Save::ProgressSaveData& data)
     {
         m_Registry.ReadReached(data);
+        if (m_bInScene)
+        {
+            MergeFastTravelNodes(m_Points, m_Registry);
+        }
         UpdateReachedMarkers();
     }
 } // namespace Game::FastTravel
