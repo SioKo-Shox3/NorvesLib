@@ -19636,90 +19636,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-100118/units-verify-r2-1.txt`・`units-verify-r2-2.txt`。全体のビルドの記録は `units-verify-r2-U2.txt`）。ビルドしたコミットは de7853eb0。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない。
 - Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
 - Notes: 残る限界は、背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されないこと。人が見るときの見どころは反復 1 と同じ。
-- U3 起動の設定から報告の保存先・退避先の名前・窓の抑止を決める: 着地(直し 0 回)
-- U1 Thread に開始と命名のフックを足す: 着地(直し 1 回)
-- U2 Windows のクラッシュのハンドラを設置する関数を Platform に足す: 着地(直し 2 回)
-- U4 致命の窓に報告の保存先とフォルダを開く口を足す: 着地(直し 0 回)
-- U5 前回の異常終了の印(Reports/.session)の読み書きを作る: 着地(直し 0 回)
-- U7 Vulkan の GPU の情報と候補を報告へ公開し、デバイスの作成の後に UEF を設定し直す: 着地(直し 0 回)
-- U13 dbghelp のライブラリの名前を小文字にそろえる: 着地(直し 0 回)
-- U6 Diagnostics のハンドラの設置と、描画の致命・起動の失敗・窓の入口を作る: 着地(直し 0 回)
-- U8 WinMain の順序を変え、印の開始と終了をつなぐ: 着地(直し 0 回)
-- U9 描画の致命と起動の失敗を報告と窓へつなぐ: 着地(直し 0 回)
-- U10 開発ビルドだけの故意のクラッシュ(--debug-crash)を作る: 着地(直し 0 回)
-- U11 クラッシュの報告の文書を書く: 着地(直し 0 回)
-- U14 故意のクラッシュの報告を検査する台本 Test-CrashReport.ps1 を書く: 着地(直し 0 回)
-- U12 ApplicationProcessor の起動の失敗の理由と故意のクラッシュをつなぎ、タスクの確かめを通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-HANDLERS クラッシュのハンドラと前回の異常終了の印(2026-12-18、run 20261218-025221 の反復 3、完了)
-- Done: `WinMain` を「引数の解析 → `Diagnostics::InstallHandlers()` → `CreateApplicationBootConfig()` → `ConfigureStorage(config)` → `BeginCrashSession`」の順にし、`LaunchApplication` の後で `EndCrashSession`・`ShutdownCrashReporter` を呼ぶ。`InstallHandlers` は UEF・`_set_abort_behavior`・purecall・不正な引数のハンドラをプロセスに、`std::set_terminate`・`signal(SIGABRT)`・`SetThreadStackGuarantee`(64 KiB)を呼んだスレッドに設置し、`Thread` の開始と命名のフック(関数ポインタ)で RenderThread と JobSystem のワーカーにも同じ設定とスレッドの名前の登録をする。Vulkan のデバイスの作成の後に UEF を設定し直す。保存先は `--user-data-dir` > `NORVES_USER_DATA_DIR` > `%LOCALAPPDATA%/NorvesLib/<UserDataFolderName>/` > `%TEMP%/NorvesLib/<名前>/`。描画の致命は `Engine::ReportFatalError` の最初の 1 件から `ReportRenderFatal`(GpuDeviceLost は kind=GpuLost)、起動中は起動の失敗の理由として保留する。起動の失敗は `ApplicationProcessor::Initialize` の 23 か所の失敗・`Run` の -1・`InitializePlatform` の失敗で理由を覚え、`AppLauncher` が kind=StartupFailure の報告を書く(GPU の名前・API の版・候補と足りない拡張と機能が入る)。窓は既存の `ShowFatalErrorDialog` に報告のフォルダを添えて別のスレッドから出し、はい/いいえでフォルダを開く。抑止は既存の `--no-dialog`・`NORVES_NO_DIALOG`。`Reports/.session` に state=running・build・pid を書き、報告の後は reported、正常の終了で clean。次の起動で running なら `Reports/<時刻>-unknown-exit/` に前回の .session と(開発ビルドは)Game.log を写し、`BUILD_INFO` の次に `PREVIOUS_SESSION_UNKNOWN_EXIT` を 1 行出す。開発ビルドだけ `--debug-crash=<kind>[@frame=N]`(8 種)を足した。`Scripts/Test-CrashReport.ps1` と `Docs/Architecture/CrashReporting.md` を書いた。`Dbghelp.lib` の綴りを小文字にした(大文字と小文字を区別する環境の Release のリンクの失敗)。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。撮影・計測・アプリの起動の確かめは回さない決まり。
-- 人が見るときの見どころ: Game を `--no-dialog` なしで `--debug-crash=av-game@frame=60` などで起動し、落ちた後の窓に保存先が出て「はい」でフォルダが開くこと。`--debug-crash=startup-fail` で起動の失敗の窓が出ること。強制終了の次の起動で Game.log に `PREVIOUS_SESSION_UNKNOWN_EXIT` が出ること。種別ごとの報告は `Scripts/Test-CrashReport.ps1 -Configuration RelWithDebInfo` で見る(G19-GR112-CRASH-CHECK)。
-- 採った判断: デバッガが付いていてハンドラを設置しないときは `.session` を書かない(デバッガで止めた起動を次の起動で異常終了と取り違えないため)。致命の情報の無い起動の失敗にも窓「起動に失敗したため終了します。」を出す(終了コードは今の -1 のまま)。`@frame` を省いたときは 1。描画側の故意のクラッシュは開発専用の overlay のパスで発火し、パケットが飛んでも 1 回に絞る。
-- 既知の限界: abort・terminate・purecall・不正な引数で落ちたときの終了コードは CRT の abort と同じ 3 で、適合する GPU が無いときの終了コード 3 と同じ値になる(この変更の前から abort は 3)。`Test-CrashReport.ps1` の `taskkill ... 2>$null` は Windows PowerShell 5.1 で `$ErrorActionPreference='Stop'` のとき、プロセスが先に終わる競合で失敗として止まりうる(実機の確かめで見る)。report.txt の `game_frame`・`game_stage`・`render_*`・`pass_history` はまだ記録されず 0 か空(G19-GR112-GPU-LOST が段とパスの記録を受け持つ)。MSVC の terminate・SIGABRT のスレッド単位の性質と Release の abort が UEF を通らない件は実機で確かめる。
-- Next: G19-GR112-GPU-LOST、G19-GR112-CRASH-CHECK(実機の起動の確かめ。今は回さない決まりで保留)。
-- Notes: 危険地帯(`Thread::Start`・`Thread.h`・`BootConfig.h`・RHI/Vulkan・Public API)を含むので評価者を通す。
-- U18 描画の致命のログで例外が出ても報告し、起動の失敗のログを日本語にする: 着地(直し 0 回)
-- U15 スレッドの名前を本処理の前に OS と報告の表へ登録する(全構成): 着地(直し 0 回)
-- U16 報告の保存先に書けなければ一時フォルダへ退避し、窓の抑止を先に設定できるようにする: 着地(直し 0 回)
-- U17 起動の入口で窓の抑止とデバッガの扱いをそろえ、前回のログの場所を .session に残す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し(2026-12-18、run 20261218-075221 の反復 1、完了)
-- Done: スレッドは開始時、本処理の前に名前を OS(`SetThreadDescription`)と報告の表へ登録する(`Thread::Start` が開始時点の名前の写しを使う。開始前の `SetName` も効く)。RenderThread は Release でも名前を付けてから開始する。報告の保存先は、起動時に `Reports` に試しのファイルを作れなければ一時フォルダへ切り替え、報告の時に設定先で報告のフォルダか `report.txt` を作れなければ一時フォルダで 1 回だけやり直す。`WinMain` は引数の解析の直後に窓の抑止(`--no-dialog`・`NORVES_NO_DIALOG`)を決め、起動設定を作る途中の異常にも効かせる。デバッガが付いていてハンドラを設置しないときは、保存先の初期化も、起動の失敗と描画の致命の報告もしない。`.session` の running に今回のログの絶対パス `log=` を書き、次の起動では記録した場所のログを写す(`log=` の無い古い `.session` だけ今の作業ディレクトリのログ名を使う)。描画の致命のログの整形で例外が出ても報告を書く。起動の失敗のログの説明文を日本語にした。`Docs/Architecture/CrashReporting.md` を合わせた。
-- 確かめ: `node ~/.agent-workflow/units.mjs verify` で Debug と Release の Game のビルドがどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。アプリの起動の確かめは回さない決まり。
-- 人が見るときの見どころ: Release の Game で `--debug-crash` は使えないので、RelWithDebInfo で `--debug-crash=av-render@frame=60 --no-dialog` を渡して落とし、report.txt の `thread_name` が `RenderThread` になること。`--user-data-dir` に書き込み禁止のフォルダを渡すと報告が `%TEMP%/NorvesLib/Game/Reports/` に出ること。作業ディレクトリを変えて強制終了と再起動をすると、unknown-exit に前回の場所の Game.log が写ること。
-- 採った判断: Game の `UserDataFolderName` は `Game` のままにした。タスクの決めごと(1)の「保存先は G8-S11 の決定と同じ場所」を優先し、セーブ・設定・パイプラインのキャッシュの場所(`%LOCALAPPDATA%/NorvesLib/Game/`)を動かさないため。`NorvesGame` へ移すなら、既存のデータの移し替えと `Game/GameApplicationHandler.cpp` のセーブの上書き先の固定の名前 `Game`(4779 行)を同じ変更で直す。描画スレッドの名前のため `Library/Core/Private/Rendering/RenderThread.cpp`(paths の外)のスレッドを作る 3 行を変えた。
-- Notes: 危険地帯(`Thread::Start`・`Thread.h`・RenderThread)を含むので評価者を通す。
-- U19 ジョブシステムのワーカーと監視スレッドを、名前を付けてから開始する: 着地(直し 0 回)
-- U20 スレッド名の表をワーカーの上限に合わせて広げ、起動の失敗のログを日本語にする: 着地(直し 0 回)
-- U21 前回の異常終了の印を、書けなければ一時フォルダで 1 回だけやり直し、ログの無い構成でも空の log= を書く: 着地(直し 1 回)
-- U22 文書を今の振る舞いに合わせ、タスクの確かめを通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 2 回目(2026-12-18、run 20261218-084916 の反復 1、完了)
-- Done: JobSystem のワーカーと監視スレッドを「作る → `SetName` → `Start`」の順にし、開始直後に落ちても名前が報告に残る。報告用のスレッド名の表を 512 件にした(`--job-workers` の上限 256 本 + ほかのスレッドの余裕を `static_assert` で示す)。`Initialize` の `catch (...)` のログを日本語にした。
-- Done: `.session` の running には常に `log=` を書く(Release やパスを残せないときは空)。起動時の試しに `Reports` の子フォルダの作成と既存の `.session` の置き換えを加えた。退避先・`session.txt`・ログの写し・`.session` のどれかを書けなければ、ログを開く前に一時フォルダで 1 回だけやり直す。一時フォルダに `.session` が無いときだけ元の `Reports/.session` を読み、退避後に読んだ側の `.session` を消す。`WinMain` は `BeginCrashSession` の失敗を受け、開発ビルドで前回のログを写せていなければ今回のログを `<名前>-<プロセスID>.log` で開く。記録できなかったときは開発ビルドのログに `CRASH_SESSION_NOT_RECORDED` が出る。
-- Done: `Docs/Architecture/CrashReporting.md` に、Game の既定の名前が `Game` で、変えるときはセーブと設定の移行と `GameApplicationHandler.cpp` の固定名の変更が要ることと、上の振る舞いを書いた。
-- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。
-- 採った判断: 判断役の決定どおり Game の既定のフォルダ名は `Game` のまま。前回のログを保存先にも一時フォルダにも写せなかったときは、前回のログの名前ではなく今回のログの名前を替える(前回のログの場所を動かさないため)。64 MiB を超えて写さないログは今までどおり名前を替えない。
-- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<一時フォルダ> --no-dialog` を付けて起動し、taskkill の後にもう一度起動すると `Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入る。`--job-workers=256 --debug-crash=av-render@frame=60` で `report.txt` の `thread_name` が `RenderThread` になる。実機での確かめは G19-GR112-CRASH-CHECK。
-- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
-- Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
-- U25 U23・U24 の差分を当て直し、文書を前回の決め方とログの別名と窓の扱いに合わせる: 着地(直し 1 回)
-
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 3 回目(2026-12-26、run 20261226-044146 の反復 1、完了)
-- Done: 起動時に、指定先の `Reports/.session` と一時フォルダの `%TEMP%/NorvesLib/<名前>/Reports/.session` の両方を読み、`start=`(その起動の開始時刻。1601 年 1 月 1 日 0 時 UTC からの 100 ns 単位の整数)の新しい方を前回とする。`start=` の無い古い形式は最も古い扱い、同じ値なら `running`、両方 `running` なら指定先。`running`・`clean`・`reported` のどれにも同じ `start=` を書く。「一時フォルダに無いときだけ元を読む」と「読んだ側の `.session` を消す」はやめた。
-- Done: 前回が `running` のときは、前回のログの退避を先に済ませ、その結果で今回のログの名前を決めてから `running` を書く。前回のログが今回のログと同じファイルで、写せなかった(読めない・64 MiB を超える・書けない・退避先を作れない)か、今回の `.session` をどこにも書けなかったときは、今回のログを `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたときは `log=` にその絶対パスを書く。`BeginCrashSession` は、記録できたか・前回のログを写せたか・別名を使うかを別々に返す。
-- Done: 補助のスレッドを作れない・動かせないときは、落ちた後だけでなく起動の失敗と描画の致命の失敗でも窓を出さない(呼び出し元のスレッドで窓の関数を呼ばない)。
-- Done: `Docs/Architecture/CrashReporting.md` の「前回の異常終了の印」と「エラーを知らせる窓」を上の振る舞いに合わせた。
-- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラーと警告 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。アプリの起動と試験は回していない(回さない決まり)。
-- 採った判断: (a) 前回の決め方・ログの別名・窓の扱いは判断役の決定(2026-12-18)のとおりにした。(b) 別名の絶対パスを `log=` に書けない(取得できない・改行を含む・長すぎる)ときも、今回のログは別名で開き、`log=` は空にする(前回のログを上書きしないことを優先した)。(c) 起動の前に行う確認(`PreflightCheck`。別のタスクで入った経路で、報告を書かず終了コード 1 で終える)の窓は、起動の失敗の報告の経路ではないので変えていない(呼び出し元のスレッドで出る)。
-- 既知の限界: 別名になった回は、`Game.log` だけを読むスクリプトが今回のログを見つけられない。`start=` は OS の時計の値なので、時計を戻すと前回を取り違えることがある。読んだ印は消さないので、一時フォルダに `running` が残ったまま `--user-data-dir` を起動のたびに新しいフォルダにすると、その `running` を毎回前回として退避する(指定先を変えなければ 1 回で済む)。`STARTUP_FAILURE_EXIT`・`FATAL_ERROR_EXIT` の `dialog=shown` は窓を出す前に書くので、補助のスレッドを使えず窓が出なかったときも `shown` のまま残る。
-- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<フォルダ> --no-dialog` を付けて起動し、taskkill の後に同じ引数でもう一度起動すると、`Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入り、`Reports/.session` に `start=` の行がある。taskkill の後に前回の `Game.log` を読み取り禁止にしてから起動し直すと、今回のログが `Game-<プロセスID>.log` になり、`.session` の `log=` がそのパスになる。実機では G19-GR112-CRASH-CHECK で確かめる。
-- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
-- Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
-- U27 クラッシュの報告が記憶する一時フォルダを TEMP、TMP、GetTempPathW の順で決める: 着地(直し 0 回)
-- U26 前回を判定できないときは今回のログを別名で開き、切り替えた先にも退避し、WinMain が記録の成否を受け取る: 着地(直し 0 回)
-
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 1、途中)
-- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(判断役の指示)。衝突は 3 か所。`Engine.cpp` の include は両方を残した。`CrashBreadcrumbs.h` の `RegisterCrashThreadName` の説明は、統合ブランチ側の「同じ ID への登録は 1 人ずつ」を残し、「64 件の表」という古い記述を消した(表の大きさは 512 のまま)。`PROGRESS.md` は統合ブランチの内容の後ろにこのタスクの記録を置いた。取り込みの直後に通常の構成で Debug と Release の Game をビルドし、どちらも exit=0(`.harness/runs/20261226-104537/postmerge-verify-1.txt`・`postmerge-verify-2.txt`)。
-- Done(指摘 1): 前回の `.session` の読み取りを「無い・読めた・読めない」に分けた。指定先か一時フォルダの `.session` を読めない(ファイルが無い場合は除く)、有効な印が 1 つも無いのに空か `state` の分からない `.session` がある、判定の途中で例外が出た、のどれかに当たる起動では、開発ビルドは今回のログを必ず `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたら `log=` にその絶対パスを書く。読めた側に有効な印があれば、それを前回として今までどおり退避する。この保護はその起動だけに効く。
-- Done(指摘 2): クラッシュの報告が起動時に覚える一時フォルダを、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらも使えないときだけ `GetTempPathW` の順で決める。環境変数の値は `GetFullPathNameW` で絶対パスにする。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使う。
-- Done(指摘 3): 保存先を一時フォルダへ切り替えたとき、前回が `running` なら、元の保存先で退避が済んでいても、切り替えた先の `Reports` に `<時刻>-unknown-exit/` を作ってから今回の `.session` を書く。読み込み済みの中身を使い回し、元の保存先の退避フォルダは消さない。
-- Done(指摘 4): `BeginCrashSession` に `[[nodiscard]]` を付けた。`WinMain` はどの構成でも結果を受け取り、`bRecorded` が true のときだけ終了時に `EndCrashSession` を呼ぶ。Release にログは足していない。
-- 指摘ごとの再現条件を防ぐ行: (1) 指定先の `.session` を別のプロセスが排他で開いている場合は、`CrashSession.cpp:167` の `ReadSession` が「読めない」を返し、`:212` で「判定できない」になり、`:404` の判定と `:460` で今回のログが別名になる。判定の途中の例外は `:424`(判定が済んだ印)に届かないので、`:402` の初期値「判定できない」のまま別名になる。(2) `TEMP` と `TMP` が別の場所を指す場合は、`WindowsPlatformCrash.cpp:152`〜`:173` が `TEMP` を先に選ぶ。(3) `.session` の置き換えだけに失敗した場合は、`CrashSession.cpp:344` が保存先ごとに退避するので、`:450` のやり直しで一時フォルダにも `unknown-exit` ができる。(4) Release で記録に失敗した場合は、`WindowsEntryPoint.cpp:245`〜`:253` が `bRecorded` を受け取り、`EndCrashSession` を呼ばない。
-- 確かめ: 単位ごとのビルド(文字描画と ImGui を切った構成)は、指摘 1・3・4 の変更が Debug と Release の Game で EXIT=0、指摘 2 の変更が Debug の Game で EXIT=0(`.harness/relay/G19-GR112-CRASH-HANDLERS-U26-verify.txt`・`G19-GR112-CRASH-HANDLERS-U27-verify.txt`)。通常の構成での確かめは、文書を直した後に回す。アプリの起動と試験は回していない(回さない決まり)。
-- 採った判断: (a) 有効な印 1 つと、空か `state` の分からない `.session` 1 つの組は、判定できたものとして扱う(完了条件のとおり)。(b) `TEMP` に値があっても使えない(1023 文字を超える・絶対パスにできない)ときは `TMP`、それも使えなければ `GetTempPathW` へ進む。フォルダがあるか・書けるかは決めるときに確かめない。(c) 保存先は決まっているのに `.session` のパスを作れなかった場合は「読めない」に入れ、今回のログを別名にする。
-- Next: 残りは単位 U28(`Docs/Architecture/CrashReporting.md` を上の振る舞いに合わせ、タスクの verify を回す)。指示書は `.harness/relay/G19-GR112-CRASH-HANDLERS-U28.brief.md`。
-- Notes: 要起票: 保存先の名前に ASCII の英数字と `-`・`_`・`.` 以外の文字(空白など)があるか 64 文字を超えると、ユーザーデータの保存先が使う `%TEMP%/NorvesLib/<名前>/` と、クラッシュの報告が前回の印を探す `%TEMP%/NorvesLib/<置き換えた名前>/` が別のフォルダになり、既定の保存先を作れなかった起動が `%TEMP%` 側に残した `running` を、既定の保存先が使えるようになった次の起動が読まない(`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` と `CrashReporter.cpp` の `SetCrashFallbackFolderName`。Game の既定の名前 `Game` では起きない)。
-- U28 文書を判定できない場合・一時フォルダの決め方・切り替えた先への退避に合わせ、タスクの確かめを通す: 着地(直し 0 回)
-
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 2、完了)
-- Done(文書): `Docs/Architecture/CrashReporting.md` を今の振る舞いに合わせた。(a) クラッシュの報告が使う一時フォルダは起動時に 1 回だけ決め、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらからも絶対パスを得られないときだけ `GetTempPathW` の順であること。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使うこと。(b) 前回を判定できない場合(`.session` を読めない・有効な印が無いのに空か `state` の分からない `.session` がある・判定の途中で例外が出た)と、そのとき開発ビルドが今回のログを必ず別名で開くこと、この保護がその起動だけに効くこと。(c) 保存先を一時フォルダへ切り替えたとき、元の保存先で退避が済んでいても切り替えた先に `unknown-exit` を作ること、`PREVIOUS_SESSION_UNKNOWN_EXIT` の `copy` が最後に退避できたフォルダを指すこと。(d) 今回の `.session` を書けなかった起動は、どの構成でも終了時に `clean` を書かないこと。「`GetTempPathW` で取得した一時フォルダ」「退避が済んでいれば今回の `.session` だけを書き直す」という古い記述は消した。
-- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-104537/verify-iter2-1.txt`・`verify-iter2-2.txt`。文書の単位の確かめは `.harness/relay/G19-GR112-CRASH-HANDLERS-U28-verify.txt`(BOM なし・CRLF のまま、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が同じ 49/18)。文書の記述は `CrashSession.cpp` の `ReadPreviousSession`・`SaveUnknownExit`・`PrepareSessionDirectory`・`BeginCrashSession`、`WindowsPlatformCrash.cpp` の `ReadTempDirectory`、`WindowsEntryPoint.cpp` の `WinMain` と突き合わせた。アプリの起動と試験は回していない(回さない決まり)。
-- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
-- Notes: 人が実機で見るときの見どころ。(1) 指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを起動すると、ログが `Game-<プロセスID>.log` にでき、元の `Game.log` が残る。(2) `TEMP` と `TMP` を別のフォルダにして既定の保存先を作れない状態で落とし、次に既定の保存先を使える状態で起動すると、`TEMP` 側の `running` が前回として退避される。(3) 指定先で `.session` の置き換えだけを拒んだ状態で起動すると、一時フォルダ側の `Reports` にも `<時刻>-unknown-exit/` ができる。片方の `.session` がずっと読めない環境では、起動のたびに別名のログが増える(文書に書いた既知の限界)。
-
-- G19-GR112-CRASH-HANDLERS 要起票: `BootConfig::UserDataFolderName` に空白・非 ASCII 文字など（ASCII 英数字と `-`・`_`・`.` 以外）を含むか 64 文字を超える名前を設定し、既定のローカルアプリデータフォルダを作れない状態で起動して強制終了した後、既定の保存先が復旧した状態で再起動すると、`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` が使った `%TEMP%/NorvesLib/<名前>/` と `CrashReporter.cpp` の `SetCrashFallbackFolderName` が作る `%TEMP%/NorvesLib/<置換後の名前>/` が一致せず、一時フォルダ側の `running` 印を見落とす（既定の `Game` では発生しない）。
 
 ## G19-GR107-QUALITY-TIERS 統合ブランチの取り込み 完了（2026-12-26、run 20261226-092217・反復 2）
 - Done: 統合ブランチ `feature/scene-launcher` を取り込み、衝突した 3 つのファイルを解いた。`RenderWorld.h` と `RenderingCoordinator.h` の初期化の設定には、起動時のティアの設定（`InitialQualitySettings`）と HDR の表示の設定（`HdrPresentation`）の両方を残した。`ApplicationProcessor.cpp` は RenderWorld の初期化の後で、QualityManager を渡す処理と `RefreshDisplayHdr` の両方を呼ぶ。
@@ -19906,10 +19822,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - Medium と Low は局所霧の歩数だけ変わる（前はそれぞれ 12 歩と 8 歩、今は 16 歩）。完了条件の「局所霧の 16 歩は変えない」に合わせた。スライスの数は 3 つのティアとも 2、霧だけの歩数は Medium 18・Low 12 で、前の描画と同じ値。
   - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
   - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
-- U29 別名のログに起動時刻を足し、前回の判定の例外を場所ごとに受け、log= の長さの上限を .session の 16 KiB だけにする: 着地(直し 0 回)
 
-## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 5 回目(2026-12-26、run 20261226-122130 の反復 1、完了)
-- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(衝突は `PROGRESS.md` の 1 か所で、両方の節を残した)。そのうえで評価の指摘 3 件を直した。(a) 別名で開くログの名前を `<名前>-<プロセスID>-<起動時刻>.<拡張子>` にした(`WindowsEntryPoint.cpp`。起動時刻は `Platform::GetCrashUtcFileTime()` の値の 10 進)。プロセス ID が前回と同じでも、前回の別名のログと名前が重ならない。(b) 前回の判定の例外を、場所ごとに受けるようにした(`CrashSession.cpp`)。`.session` の読み取りで例外が出た候補だけを読めなかったものとし、もう片方で前回を選ぶ。前回のログの確認と読み取りで例外が出たらログは写さず、`session.txt` の退避と今回の `.session` の書き込みを続ける。退避と書き込みの例外は、書けなかったときと同じく一時フォルダでやり直す。(c) `PreviousSessionInfo::LogPath` を `.session` の上限と同じ 16 KiB にし、書く側は `.session` の全体が 16 KiB 以下かだけで判定する。(d) `CrashSession.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
-- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-122130/`。Game の起動と試験は回していない(回さない決まり)。
-- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
-- Notes: 人が実機で見るときの見どころ。指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを 2 回起動すると、ログが `Game-<プロセスID>-<起動時刻>.log` の名前で起動ごとに別のファイルにでき、元の `Game.log` も残る。例外が出たときの動き(メモリが足りないときなど)と、長いパスの `log=` は実機で起こしにくいので、コードを読んで確かめた。採った判断: 2 つの `.session` が同じファイルかの比較で例外が出た起動も、前回を判定できないもの(今回のログは別名)にした。前回のログの確認や読み取りで例外が出たときは、ログを写す必要が無いとは確かめられないので `bPreviousLogSaved` を false にした。既知の限界: プロセス ID と起動時刻が両方一致する別名のログは上書きする。ログのパスを書くと `.session` が 16 KiB を超えるときは `log=` が空になり、次の起動でそのログを退避できない。
+- U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
+
+## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` は、引数なしなら SDR の LUT だけを書き出す。`Test/` の 3 ファイルの照合と書き出しは消した。
+  - `--verify` の照合を SDR と HDR で共通にした。ファイルの有無・大きさ・見出しを確かめ、本体は half で表せる隣どうしの値の 4 段以内の差なら合格とする。有限でない値があれば不合格。
+  - 補間の誤差と白の明るさは、置いてある LUT ファイルの値で調べる。閾値は変えていない。
+  - `R8ColorManagement.md` と `R125HdrOutput.md` の説明を合わせた。LUT の 2 ファイルは変えていない。
+- 検証: SDR と HDR の `--verify` がどちらも `RESULT=PASS`・exit=0。SDR は 121 成分が違い、最大 2 段。HDR はバイト一致。`git diff --exit-code b855fa425 -- Assets/ColorManagement` も exit=0。4 段は合格、5 段・ファイル無し・大きさ違い・見出し違い・有限でない値は不合格になることも、一時フォルダの写しで確かめた。
+- 証拠: `.harness/runs/20261226-121119/` の `verify-1.txt`〜`verify-3.txt`・`unit-verify.txt`。
+- Next: ランナーの評価。
+- Notes: 有限でない値は、バイト一致していても不合格にした。C++ とシェーダーは変えていないので Game はビルドしていない。試験は作っていない・回していない。見た目の変化は無い。
