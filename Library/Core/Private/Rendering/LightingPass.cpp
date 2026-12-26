@@ -3595,6 +3595,9 @@ namespace NorvesLib::Core::Rendering
         m_RTGIHistoryWidth = width;
         m_RTGIHistoryHeight = height;
         m_RTGIHistoryWriteIndex = 0u;
+        // DiffuseIndirectMain.glsl は有効な画素ごとに履歴の年齢を 0、信頼度を 0.25 に戻す。
+        // 履歴の重みは (1 - 1 / (年齢 + 1)) × 信頼度なので、寸法を変えた直後の数フレームは
+        // 現在の標本が主になり、TAA のように履歴の重みを別途抑える必要はない。
         InvalidateRTGIHistory();
         return true;
     }
