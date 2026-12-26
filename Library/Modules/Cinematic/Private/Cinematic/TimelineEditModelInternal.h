@@ -72,6 +72,15 @@ namespace NorvesLib::Modules::Cinematic::TimelineEditInternal
         case TimelineChannelId::EnvFog:
             visitor(track.Env.Fog);
             break;
+        case TimelineChannelId::EnvTimeOfDayHours:
+            visitor(track.Env.TimeOfDayHours);
+            break;
+        case TimelineChannelId::EnvRainIntensity:
+            visitor(track.Env.RainIntensity);
+            break;
+        case TimelineChannelId::EnvCloudCover:
+            visitor(track.Env.CloudCover);
+            break;
         case TimelineChannelId::PostExposureCompensation:
             visitor(track.Post.ExposureCompensation);
             break;

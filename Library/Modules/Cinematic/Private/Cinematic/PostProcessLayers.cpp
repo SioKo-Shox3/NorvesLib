@@ -61,6 +61,22 @@ namespace NorvesLib::Modules::Cinematic
         return m_AssetRoot;
     }
 
+    bool PostProcessLayers::TryGetProfile(AnsiStringView name, Profile& outProfile)
+    {
+        // 毎フレームの照会で不正な名前への警告が繰り返されないよう、報告は呼び出し側に任せる。
+        if (!IsValidName(name))
+        {
+            return false;
+        }
+        const auto* source = FindOrLoad(name);
+        if (!source || !source->Source.IsCurrentValid())
+        {
+            return false;
+        }
+        outProfile = source->Source.GetProfile();
+        return true;
+    }
+
     PostProcessLayers::NamedSource* PostProcessLayers::FindOrLoad(AnsiStringView name, bool* bCreated)
     {
         if (bCreated)

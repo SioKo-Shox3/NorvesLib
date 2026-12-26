@@ -58,7 +58,14 @@ namespace NorvesLib::Core::Component
         float GetAnimationTimeSeconds() const;
         void SetExternalAnimationDriven(bool enabled);
         bool IsExternalAnimationDriven() const { return m_bExternalAnimationDriven; }
+        /// 外部からローカル姿勢を受け取り、適用に成功した姿勢の写しを保持する。
         [[nodiscard]] bool SubmitLocalPose(const Animation::LocalPose&);
+        /// 最後に適用できた外部のローカル姿勢の写しを返す。初回の適用前と Finalize 後は空の配列を返す。
+        /// 外部駆動や骨格アセットを切り替えたときや、前の姿勢を消してから提出に失敗したときも空になる。
+        /// IsExternalAnimationDriven() と IsPoseCurrent() がともに true の間は、現在の姿勢を作ったローカル姿勢と同じ内容を返す。
+        /// 参照は次の姿勢の提出、外部駆動の切り替え、骨格アセットの差し替えのいずれかまで有効。
+        /// GameThread で読み、Begin から Finish の間は読まない。
+        const Animation::LocalPose& GetLastAppliedLocalPose() const noexcept { return m_LastAppliedLocalPose; }
         void SetPlaying(bool bPlaying);
         bool IsPlaying() const;
         void SetLooping(bool bLooping);
@@ -209,10 +216,12 @@ namespace NorvesLib::Core::Component
         Math::Matrix4x4 m_MeshNodeGlobalTransform;
         bool m_bMeshNodeTransformOverridden = false;
         Animation::SkeletalPoseSnapshot m_Pose;
+        // 最後に適用した外部姿勢の写し。駆動や骨格の変更、提出の失敗で前の姿勢を失ったときに空にする。
+        Animation::LocalPose m_LastAppliedLocalPose;
         Animation::SkeletalPoseContext m_PoseContext;
         Animation::PoseScratch m_PoseScratch;
         Animation::PoseBoundsSettings m_PoseBoundsSettings;
-        // 準備から確定まで、呼び手が資源と外部姿勢の寿命・不変性を保証する。
+        // 呼び手は資源を Finish の終了まで、外部姿勢を Run の終了まで変更せずに保持する。
         const AnimationClipResource* m_PendingClip = nullptr;
         const Animation::LocalPose* m_PendingLocalPose = nullptr;
         float m_PendingPoseTimeSeconds = 0.0f;

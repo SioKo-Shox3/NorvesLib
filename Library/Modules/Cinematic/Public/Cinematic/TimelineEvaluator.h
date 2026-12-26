@@ -77,6 +77,8 @@ namespace NorvesLib::Modules::Cinematic
         int32_t ClipIndex = -1;
         float ClipTimeSeconds = 0.0f;
         float Weight = 0.0f;
+        /// TimelineAnimationClip::Clip から写したクリップの論理名。
+        Container::String Clip;
     };
 
     struct EvaluatedActor
@@ -90,6 +92,11 @@ namespace NorvesLib::Modules::Cinematic
         Math::Quaternion Rotation;
         bool bHasVisibility = false;
         bool bVisible = true;
+        /// このアクターのアニメーショントラックにクリップが一つでもあれば、評価時刻にかかわらず true。
+        bool bHasAnimation = false;
+        /// 全トラックから重みが正のクリップだけを集める。該当するクリップがなければ、
+        /// 直前のクリップの終端の姿勢を保たず、空の配列を返す。
+        /// 空の配列を受け取った側は、メッシュを借りる前の姿勢に戻す。
         Container::VariableArray<EvaluatedAnimationClip> Clips;
     };
 
@@ -101,6 +108,12 @@ namespace NorvesLib::Modules::Cinematic
         float SunAzimuthDegrees = 0.0f;
         bool bHasFog = false;
         float Fog = 1.0f;
+        bool bHasTimeOfDay = false;
+        float TimeOfDayHours = 12.0f;
+        bool bHasRainIntensity = false;
+        float RainIntensity = 0.0f;
+        bool bHasCloudCover = false;
+        float CloudCover = 0.0f;
     };
 
     struct EvaluatedPost
@@ -138,7 +151,8 @@ namespace NorvesLib::Modules::Cinematic
     namespace TimelineEvaluator
     {
         /// 前回の出力と再生順によらず、指定 tick の全状態を書き直す。時刻は丸めず、
-        /// チャンネルは端の値を保ち、ショット・クリップ・字幕はそれぞれの区間外で無効になる。
+        /// チャンネルは端の値を保ち、アニメーションは EvaluatedActor::Clips の規則に従う。
+        /// ショットと字幕はそれぞれの区間外で無効になる。
         void Evaluate(const Timeline& timeline, TimelineTick tick, EvaluatedFrame& outFrame);
 
         /// [fromTick, toTick) のイベント・音声・制御・寿命の項目で出力を置き換える。

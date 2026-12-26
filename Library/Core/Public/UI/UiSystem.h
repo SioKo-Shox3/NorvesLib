@@ -1,6 +1,8 @@
 ﻿// UI の倍率・描画の列・atlas・フェード・HUD をまとめ、毎フレームの一時の板を出す。
 #pragma once
 
+#include "Debug/DebugConfig.h"
+#include "Input/InputGlyphResolver.h"
 #include "UI/UiAtlas.h"
 #include "UI/UiDrawList.h"
 #include "UI/UiFade.h"
@@ -14,6 +16,12 @@
 #include "UI/UiScreenStack.h"
 #include "UI/UiTextStyles.h"
 #include "UI/UiWidgets.h"
+
+namespace NorvesLib::Core::Input
+{
+    class InputMapper;
+    class InputSystem;
+}
 
 namespace NorvesLib::Core::UI
 {
@@ -38,9 +46,11 @@ namespace NorvesLib::Core::UI
     /// PostUpdate のモジュールの Tick で積んだ板は次のフレームで渡す。
     /// Tick は前フレームの部品に入力を反映し、画面の積みを更新して下から順に OnTick を呼ぶ。
     /// AppendBoardProxies で今フレームの部品登録を確定し、次の入力に使う。
-    class UiSystem
+    class UiSystem : private IUiInlineIconSource
     {
     public:
+        ~UiSystem() override;
+
         /// 起動時に同期で各部を読み込む。戻り値は UI の画像 atlas が利用できるかを表す。
         /// 再初期化には前回と同じテクスチャの登録先を渡す。
         bool Initialize(const UiSystemInitDesc& desc);
@@ -52,6 +62,26 @@ namespace NorvesLib::Core::UI
         void AttachServices(Input::InputRouter& router, Engine::SimulationPauseState& pauseState);
         /// GameThread 専用。Engine の破棄時に借用先が生きている間に結線を外す。複数回呼べる。
         void DetachServices();
+
+        /// GameThread 専用。割り当ての変更を通知する解決器を借りる。
+        Input::InputGlyphResolver& GetInputGlyphResolver() { return m_GlyphResolver; }
+        /// GameThread 専用。入力グリフの表と画像を借りる。
+        const Input::InputGlyphSet& GetInputGlyphSet() const { return m_GlyphSet; }
+        /// GameThread 専用。次に結線を外すまで入力、文脈、割り当てを借りる。
+        void AttachInputGlyphs(Input::InputSystem& input, const Input::InputMapper& mapper,
+                               const Input::InputBindingSet* bindings);
+        /// GameThread 専用。入力と割り当ての購読を解除する。複数回呼べる。
+        void DetachInputGlyphs();
+#if NORVES_BUILD_DEVELOPMENT
+        /// GameThread 専用。開発時に UI のグリフに使う装置だけを固定する。
+        void SetForcedInputDevice(Input::EInputDeviceKind kind);
+        /// GameThread 専用。グリフの装置を最後に通知された装置に戻す。
+        void ClearForcedInputDevice();
+#endif
+        /// GameThread 専用。UI のグリフの解決に使う装置を返す。
+        Input::EInputDeviceKind GetInlineIconDevice() const;
+        /// GameThread 専用。文中のアイコンの解決結果の世代を返す。
+        uint64_t GetInlineIconGeneration() const override { return m_InlineIconGeneration; }
 
         /// 画面の倍率を更新し、上限を掛けない実時間でフェードと HUD を進める。初期化前にも呼べる。
         /// 倍率・言語の変更は UiFontService がデバウンスの後に非同期で焼き直す。
@@ -81,10 +111,13 @@ namespace NorvesLib::Core::UI
         const UiInputController& GetInputController() const { return m_InputController; }
         /// GameThread 専用。方向入力によるフォーカス移動を調整するときに設定を借りる。
         UiFocusNavSettings& GetFocusNavSettings() { return m_NavSettings; }
-        UiWidgetContext MakeWidgetContext() { return {m_DrawList, m_ScaleModel, m_Atlas, &m_TextStyles}; }
+        UiWidgetContext MakeWidgetContext() { return {m_DrawList, m_ScaleModel, m_Atlas, &m_TextStyles, this}; }
         void SetUserScale(float userScale) { m_ScaleModel.SetUserScale(userScale); }
 
     private:
+        bool ResolveInlineIcon(Container::AnsiStringView action, UiInlineIcon& out) const override;
+        void OnActiveDeviceKindChanged(Input::EInputDeviceKind kind);
+        void OnBindingsChanged();
         void ApplyInputEvent(const UiInputEvent& event);
         void ApplyAction(UiAction action, Input::InputAction phase);
         const UiFocusable* GetOperableFocus() const;
@@ -99,6 +132,18 @@ namespace NorvesLib::Core::UI
         UiScaleModel m_ScaleModel;
         UiDrawList m_DrawList;
         UiAtlas m_Atlas;
+        Input::InputGlyphSet m_GlyphSet;
+        Input::InputGlyphResolver m_GlyphResolver;
+        Input::InputSystem* m_GlyphInput = nullptr;
+        const Input::InputMapper* m_GlyphMapper = nullptr;
+        const StringTable* m_Strings = nullptr;
+        Identity m_GlyphContext;
+        uint64_t m_InlineIconGeneration = 0;
+        Input::EInputDeviceKind m_ActiveDevice = Input::EInputDeviceKind::KeyboardMouse;
+#if NORVES_BUILD_DEVELOPMENT
+        Input::EInputDeviceKind m_ForcedDevice = Input::EInputDeviceKind::KeyboardMouse;
+        bool m_bForceInputDevice = false;
+#endif
         UiTextStyles m_TextStyles;
         UiFontService m_FontService;
         UiFade m_Fade;

@@ -201,13 +201,19 @@ namespace NorvesLib::Modules::Gameplay::Combat
     bool HitboxComponent::BeginAttack()
     {
         if (!IsOwnerThread() || !m_bCombatReady || !IsEnabled() || IsPendingDestroy() ||
-            !Core::Container::IsValid(m_Profile) || GetActorId() == 0 || !TryRegister())
+            !Core::Container::IsValid(m_Profile) || GetActorId() == 0)
         {
             return false;
         }
         auto* owner = GetOwner();
         auto* world = owner != nullptr ? owner->GetWorld() : nullptr;
-        auto* binding = world != nullptr ? world->ResolveEntityHandle(GetBinding()) : nullptr;
+        auto* module = world != nullptr ? GameplayModule::FindBoundModule(*world) : nullptr;
+        // 再登録で開いている区間が消える前に、停止中の開始要求を断る。
+        if (module == nullptr || module->IsEnemyAttackPaused(*this) || !module->GetCombatRuntime().Register(*this))
+        {
+            return false;
+        }
+        auto* binding = world->ResolveEntityHandle(GetBinding());
         if (owner == nullptr || owner->IsPendingDestroy() || !owner->IsActive() ||
             binding == nullptr || binding->IsPendingDestroy() || !binding->IsActive())
         {

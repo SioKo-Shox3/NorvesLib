@@ -688,15 +688,28 @@ namespace NorvesLib::RHI::Vulkan
             return;
         }
 
-        if (!m_borrowState)
+        const auto writeAndTrack = [this]()
         {
 #if NORVES_FRAME_RESOURCE_WRITE_TRACKING
-            if (m_writeTrack.Tracker)
+            const bool bUpdateAfterBind = m_layout->IsUpdateAfterBind();
+            if (m_writeTrack.Tracker && !bUpdateAfterBind)
             {
                 m_writeTrack.Tracker->OnDescriptorWrite(m_writeTrack);
             }
 #endif
-            (void)WriteBindings();
+            const WriteResult result = WriteBindings();
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+            if (m_writeTrack.Tracker && bUpdateAfterBind && result.Count > 0)
+            {
+                m_writeTrack.Tracker->OnDescriptorWrite(m_writeTrack, result.bUpdateAfterBindOnly);
+            }
+#endif
+            return result.Count;
+        };
+
+        if (!m_borrowState)
+        {
+            (void)writeAndTrack();
             m_bNeedsUpdate = false;
             return;
         }
@@ -721,13 +734,7 @@ namespace NorvesLib::RHI::Vulkan
             }
             return;
         }
-#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
-        if (m_writeTrack.Tracker)
-        {
-            m_writeTrack.Tracker->OnDescriptorWrite(m_writeTrack);
-        }
-#endif
-        const uint32_t writeCount = WriteBindings();
+        const uint32_t writeCount = writeAndTrack();
         m_bNeedsUpdate = false;
         m_borrowState->Stats.Writes += writeCount;
 #if NORVES_BUILD_DEVELOPMENT
@@ -740,7 +747,7 @@ namespace NorvesLib::RHI::Vulkan
         return m_borrowState && m_borrowState->Epoch.Load() != m_borrowEpoch;
     }
 
-    uint32_t VulkanDescriptorSet::WriteBindings()
+    VulkanDescriptorSet::WriteResult VulkanDescriptorSet::WriteBindings()
     {
         VariableArray<vk::WriteDescriptorSet> descriptorWrites;
         VariableArray<vk::DescriptorBufferInfo> bufferInfos;
@@ -957,20 +964,31 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
+        WriteResult result;
+        result.Count = static_cast<uint32_t>(descriptorWrites.size());
         if (!descriptorWrites.empty())
         {
             m_device->GetVkDevice().updateDescriptorSets(
-                static_cast<uint32_t>(descriptorWrites.size()),
+                result.Count,
                 descriptorWrites.data(),
                 0,
                 nullptr);
         }
 
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+        result.bUpdateAfterBindOnly = bCompareWritten && result.Count > 0;
+#endif
         // 準備中に例外が出た場合は保存値と設定の印が残り、次の Update で再び比較できる。
         for (size_t index = 0; index < writtenSlots.size(); ++index)
         {
             const auto& [slot, input] = writtenSlots[index];
             const vk::WriteDescriptorSet& writeDesc = descriptorWrites[index];
+#if NORVES_FRAME_RESOURCE_WRITE_TRACKING
+            if (result.bUpdateAfterBindOnly && !m_layout->IsUpdateAfterBindBinding(writeDesc.dstBinding))
+            {
+                result.bUpdateAfterBindOnly = false;
+            }
+#endif
             const auto* accelerationInfo =
                 static_cast<const vk::WriteDescriptorSetAccelerationStructureKHR*>(writeDesc.pNext);
             slot->written = WrittenDescriptor{
@@ -991,7 +1009,7 @@ namespace NorvesLib::RHI::Vulkan
             entry.second.bPendingWrite = false;
         }
 
-        return static_cast<uint32_t>(descriptorWrites.size());
+        return result;
     }
 
     vk::DescriptorSetLayout VulkanDescriptorSet::GetVkDescriptorSetLayout() const

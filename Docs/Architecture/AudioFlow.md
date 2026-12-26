@@ -624,7 +624,7 @@ Animator が出来事を配送していないときに `UpdateAnimation` を呼�
 配送中に `UpdateAnimation` を呼ぶと、通し番号も根の移動の記録も溜めた時間も変えずに `false` を返す。
 接地の印（`Point` と `Begin`）が出来事の列に加わるのは、グラフを進める処理（`AnimationEventQueue::Update`）の中だけである。
 
-グラフを差し替えたり（`SetGraph`）取り外したり（`Detach`）しても通し番号は変わらない。Animator は出来事の列を作り直し、`Batch` を 1 から数え直す。
+グラフを差し替えたり（`SetGraph`）取り外したり（`Detach`）しても通し番号は変わらない。Animator は出来事の列を作り直し、`Batch` は 0 に戻る（`AnimationEventQueue::Reset`）。`UpdateAnimation` を呼ぶたびに `MarkUpdateWithoutTime` で 1 進み、グラフを進めた更新では `AnimationEventQueue::Update` でさらに 1 進むので、差し替えの直後に成功した更新で最初に届く印の `Batch` は 2 になる。`Batch` の値そのものに意味は無く、利用側（足音の部品と足 IK）は大小と一致だけを比べる。
 新しい列に最初の印が加わるのはその後の `UpdateAnimation` なので、通し番号は前の記録より大きい。脚、`Batch`、`OffsetSeconds` が前のグラフの記録と一致しても、この印は別の接地として送る。
 
 Animator は配送中（`AnimationEventQueue::Dispatch`）に `SetGraph` を受け付けない。

@@ -181,6 +181,7 @@ namespace NorvesLib::Core::Rendering
     void View::Render(ViewRenderContext &context)
     {
         ResetFrameOutput();
+        m_bLastRenderRecordFailed = false;
         context.CurrentGraphExecutionResult = nullptr;
 
         if (!m_bEnabled || !m_bInitialized)
@@ -197,7 +198,8 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Graph)
         {
-            NORVES_LOG_ERROR("View", "RenderGraph context is required for pass-chain rendering");
+            m_bLastRenderRecordFailed = true;
+            NORVES_LOG_ERROR("View", "パスの描画に必要な描画グラフが渡されませんでした");
             return;
         }
 
@@ -226,8 +228,9 @@ namespace NorvesLib::Core::Rendering
 #endif
                         if (!pass->Initialize(context))
                         {
+                            m_bLastRenderRecordFailed = true;
                             NORVES_LOG_ERROR("View",
-                                             "Failed to initialize native RenderGraph pass: %s",
+                                             "ネイティブの描画グラフのパスの初期化に失敗しました: %s",
                                              pass->GetName());
                             return;
                         }
@@ -270,7 +273,8 @@ namespace NorvesLib::Core::Rendering
                     {
                         if (!m_PostProcessStack->Initialize(context))
                         {
-                            NORVES_LOG_ERROR("View", "Failed to initialize PostProcessStack");
+                            m_bLastRenderRecordFailed = true;
+                            NORVES_LOG_ERROR("View", "後段スタックの初期化に失敗しました");
                             return;
                         }
                     }
@@ -293,6 +297,7 @@ namespace NorvesLib::Core::Rendering
 #endif
                                 if (!postPass->Initialize(context))
                                 {
+                                    m_bLastRenderRecordFailed = true;
                                     NORVES_LOG_ERROR("View",
                                                      "ネイティブの後段パスの初期化に失敗しました: %s",
                                                      postPass->GetName());
@@ -328,16 +333,29 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Graph->Compile(context))
         {
-            NORVES_LOG_ERROR("View", "RenderGraph compile failed");
+            m_bLastRenderRecordFailed = true;
+            NORVES_LOG_ERROR("View", "描画グラフのコンパイルに失敗しました");
             ResetFrameOutput();
             return;
         }
 
         RenderGraphExecutionResult executionResult = context.Graph->ExecuteWithResult(context);
+
+        // 旧形式のパスと後段スタックの初期化の失敗も記録の失敗に数える。
+        for (const LegacyViewPassAdapter& adapter : adapters)
+        {
+            if (adapter.HasInitializeFailed())
+            {
+                m_bLastRenderRecordFailed = true;
+                break;
+            }
+        }
+
         if (!executionResult.bSuccess)
         {
+            m_bLastRenderRecordFailed = true;
             NORVES_LOG_ERROR("View",
-                             "RenderGraph execution failed after %u pass(es)",
+                             "描画グラフの実行に失敗しました（実行済みのパスは %u 個）",
                              context.Graph->GetLastExecutedPassCount());
             ResetFrameOutput();
             return;

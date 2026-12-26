@@ -23,6 +23,8 @@ namespace NorvesLib::Core::Engine
     inline constexpr float MaxRenderScale = 1.0f;
     inline constexpr uint32_t MaxFrameRateLimit = 1000;
     inline constexpr uint32_t DefaultBackgroundFrameRateLimit = 30;
+    inline constexpr uint32_t DefaultMinimizedWaitMilliseconds = 100;
+    inline constexpr uint32_t MaxMinimizedWaitMilliseconds = 1000;
 
     /// 仮想画面上の矩形（物理 px）。負の座標も取り、右端と下端は含まない。
     struct DisplayRect
@@ -52,6 +54,12 @@ namespace NorvesLib::Core::Engine
         constexpr bool operator==(const ClientSize&) const = default;
     };
 
+    /// ウィンドウ表示の解像度の候補に使う定型の寸法。幅・高さの昇順。
+    inline constexpr ClientSize ResolutionPresets[] = {
+        {960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
+        {3200, 1800}, {3840, 2160}, {5120, 2880}, {7680, 4320}
+    };
+
     struct MonitorInfo
     {
         DisplayRect MonitorRect;                           ///< モニター全体
@@ -74,7 +82,7 @@ namespace NorvesLib::Core::Engine
         char MonitorDeviceName[MonitorDeviceNameCapacity] = {};
         /// 垂直同期を使うか。現在は値の保持のみ。
         bool bVSync = true;
-        /// フレームレートの上限（fps）。0 は無制限。現在は値の保持のみ。
+        /// フレームレートの上限（fps）。0 は無制限。GameThread のフレームの終わりで次の予定の時刻まで待つ。
         uint32_t FrameRateLimit = 0;
         /// 出力に対する描画解像度の倍率（0.5～1.0）。現在は値の保持のみ。
         float RenderScale = 1.0f;
@@ -82,8 +90,11 @@ namespace NorvesLib::Core::Engine
         bool bPauseOnFocusLoss = true;
         /// フォーカスを失ったときに消音するか。現在は値の保持のみ。
         bool bMuteOnFocusLoss = false;
-        /// 背面にあるときのフレームレートの上限（fps）。0 は間引かない。現在は値の保持のみ。
+        /// 窓が前面に無い（フォーカスが無い）ときの上限（fps）。0 は間引かない。
+        /// FrameRateLimit も 0 でなければ小さい方を使う。30 は根拠のない仮の値。
         uint32_t BackgroundFrameRateLimit = DefaultBackgroundFrameRateLimit;
+        /// 最小化の間に、描画を飛ばしてメッセージを待つ最長の時間（ミリ秒）。0 は待たない。100 は根拠のない仮の値。
+        uint32_t MinimizedWaitMilliseconds = DefaultMinimizedWaitMilliseconds;
 
         void SetMonitorDeviceName(const char* name)
         {
@@ -123,6 +134,7 @@ namespace NorvesLib::Core::Engine
             MonitorDeviceName[MonitorDeviceNameCapacity - 1] = '\0';
             FrameRateLimit = clamp(FrameRateLimit, 0u, MaxFrameRateLimit);
             BackgroundFrameRateLimit = clamp(BackgroundFrameRateLimit, 0u, MaxFrameRateLimit);
+            MinimizedWaitMilliseconds = clamp(MinimizedWaitMilliseconds, 0u, MaxMinimizedWaitMilliseconds);
             RenderScale = std::isfinite(RenderScale) ? clamp(RenderScale, MinRenderScale, MaxRenderScale) : 1.0f;
         }
     };

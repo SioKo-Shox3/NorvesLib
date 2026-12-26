@@ -1,5 +1,6 @@
 ﻿// 自動露出の測定パス（AutoExposurePass）の実装。Coreの登録済みのSceneView.cppから取り込む。
 #include "Rendering/AutoExposurePass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "RHI/FrameResourceWriteTracker.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
@@ -320,7 +321,7 @@ namespace NorvesLib::Core::Rendering
         return &slot;
     }
 
-    void AutoExposurePass::ConsumeCompletedSlot(FrameSlot& slot)
+    void AutoExposurePass::ConsumeCompletedSlot(FrameSlot& slot, float speedScale)
     {
         if (!slot.bPending)
         {
@@ -370,7 +371,10 @@ namespace NorvesLib::Core::Rendering
                 ? static_cast<float>(std::min(slot.TotalTime - m_LastAdaptationTime,
                                               AutoExposurePassDetail::MaxAdaptationStepSeconds))
                 : 0.0f;
-        UpdateAutoExposureAdaptation(m_Adaptation, result, deltaSeconds, m_Settings);
+        AutoExposureSettings adaptationSettings = m_Settings;
+        adaptationSettings.SpeedBrighten *= speedScale;
+        adaptationSettings.SpeedDarken *= speedScale;
+        UpdateAutoExposureAdaptation(m_Adaptation, result, deltaSeconds, adaptationSettings);
         m_LastAdaptationTime = slot.TotalTime;
         if (bHadAdaptation)
         {
@@ -506,7 +510,9 @@ namespace NorvesLib::Core::Rendering
             return;
         }
         // このスロットを前に使った提出は、スワップチェーンの待機で完了している
-        ConsumeCompletedSlot(*slot);
+        const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+            context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+        ConsumeCompletedSlot(*slot, ComputeAccessibilityExposureSpeedScale(accessibility));
 
         const RHI::TexturePtr sceneColor = resources.GetTexture(m_InputSceneColorHandle);
         if (!sceneColor)

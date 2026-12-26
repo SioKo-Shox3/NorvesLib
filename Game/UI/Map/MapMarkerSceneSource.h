@@ -6,7 +6,7 @@
 namespace NorvesLib::Core
 {
     class World;
-}
+} // namespace NorvesLib::Core
 
 namespace Game::UI::Map
 {
@@ -18,17 +18,25 @@ namespace Game::UI::Map
     // 空でない個別 ID は型ごとに一意とし、GR93 の ValidateLevelMarkers は重複を DuplicateMarkerId で知らせる。
     // ID が重なる場合はシーンの順で最初の配置が ID を持ち、後の配置は警告をログに出して省く。
     // 非表示の見どころもその順で ID を確保し、地図への出力は省く。
+    // 区画の読み込みが解除された地点の印は、保持した一覧から補う。
+    // ワールドで使われた ID は警告なしで省き、ワールドがなければ何も出さない。
     class MapMarkerSceneSource final : public IMapMarkerSource
     {
     public:
         static constexpr const char* SourceName = "scene";
+        // 個別 ID が空なら空文字列を返す。
+        static Container::String MakeRestMarkerId(const Container::String& pointId);
+
         explicit MapMarkerSceneSource(const NorvesLib::Core::World* world = nullptr);
         void SetWorld(const NorvesLib::Core::World* world);
+        // 補う印の一覧が変わったときだけ差し替え、true を返す。
+        bool SetRetainedMarkers(Container::VariableArray<MapMarkerDesc> markers);
 
         const char* GetSourceName() const override;
         void CollectMarkers(Container::VariableArray<MapMarkerDesc>& out) const override;
 
     private:
         const NorvesLib::Core::World* m_World;
+        Container::VariableArray<MapMarkerDesc> m_RetainedMarkers;
     };
-}
+} // namespace Game::UI::Map

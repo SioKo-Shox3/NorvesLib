@@ -28,7 +28,9 @@
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
+#include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
+#include <exception>
 #include <chrono>
 #include <cstdio>
 #if NORVES_ENABLE_STATS
@@ -44,6 +46,107 @@ namespace NorvesLib::RHI::Vulkan
 {
     namespace
     {
+        constexpr uint32_t PipelineCacheMagic = 0x4350564e; // ファイル先頭の NVPC
+        constexpr uint32_t PipelineCacheVersion = 1;
+        constexpr size_t PipelineCacheHeaderSize = 56;
+        constexpr size_t MaxPipelineCacheFileSize = 512 * 1024 * 1024;
+        constexpr size_t VulkanPipelineCacheHeaderSize = 32;
+
+        template <typename T>
+        T ReadLittleEndian(const uint8_t *bytes)
+        {
+            T value = 0;
+            for (size_t index = 0; index < sizeof(T); ++index)
+            {
+                value |= static_cast<T>(bytes[index]) << (8 * index);
+            }
+            return value;
+        }
+
+        template <typename T>
+        void WriteLittleEndian(uint8_t *bytes, T value)
+        {
+            for (size_t index = 0; index < sizeof(T); ++index)
+            {
+                bytes[index] = static_cast<uint8_t>(value >> (8 * index));
+            }
+        }
+
+        uint64_t HashPipelineCacheData(const uint8_t *data, size_t size)
+        {
+            uint64_t hash = 14695981039346656037ull;
+            for (size_t index = 0; index < size; ++index)
+            {
+                hash ^= data[index];
+                hash *= 1099511628211ull;
+            }
+            return hash;
+        }
+
+        const char *FindPipelineCacheRejectionReason(
+            const VariableArray<uint8_t> &bytes, const vk::PhysicalDeviceProperties &properties)
+        {
+            if (bytes.size() < PipelineCacheHeaderSize || bytes.size() > MaxPipelineCacheFileSize)
+            {
+                return "file_size";
+            }
+
+            const uint8_t *header = bytes.data();
+            if (ReadLittleEndian<uint32_t>(header) != PipelineCacheMagic)
+            {
+                return "magic_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 4) != PipelineCacheVersion)
+            {
+                return "version_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 8) != properties.vendorID ||
+                ReadLittleEndian<uint32_t>(header + 12) != properties.deviceID)
+            {
+                return "device_mismatch";
+            }
+            if (std::memcmp(header + 16, properties.pipelineCacheUUID.data(), VK_UUID_SIZE) != 0)
+            {
+                return "uuid_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 32) != properties.driverVersion)
+            {
+                return "driver_mismatch";
+            }
+
+            const uint8_t *data = header + PipelineCacheHeaderSize;
+            const size_t dataSize = bytes.size() - PipelineCacheHeaderSize;
+            if (ReadLittleEndian<uint64_t>(header + 40) != dataSize || dataSize < VulkanPipelineCacheHeaderSize)
+            {
+                return "data_size";
+            }
+            if (ReadLittleEndian<uint64_t>(header + 48) != HashPipelineCacheData(data, dataSize))
+            {
+                return "hash_mismatch";
+            }
+
+            // VkPipelineCacheHeaderVersionOne の各フィールドをバイト列から読む。
+            const uint32_t headerSize = ReadLittleEndian<uint32_t>(data);
+            if (headerSize < VulkanPipelineCacheHeaderSize || headerSize > dataSize)
+            {
+                return "vulkan_header_size";
+            }
+            if (ReadLittleEndian<uint32_t>(data + 4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)
+            {
+                return "vulkan_header_version";
+            }
+            if (ReadLittleEndian<uint32_t>(data + 8) != properties.vendorID ||
+                ReadLittleEndian<uint32_t>(data + 12) != properties.deviceID)
+            {
+                return "vulkan_device_mismatch";
+            }
+            if (std::memcmp(data + 16, properties.pipelineCacheUUID.data(), VK_UUID_SIZE) != 0)
+            {
+                return "vulkan_uuid_mismatch";
+            }
+            return nullptr;
+        }
+
         enum class SingleTimeCommandFailurePointForTesting : uint32_t
         {
             None,
@@ -1187,6 +1290,45 @@ namespace NorvesLib::RHI::Vulkan
             return total;
         }
 
+        // 物理デバイスを指定しないときはインスタンス拡張を調べる。列挙に失敗した場合も任意拡張なしで続ける。
+        bool HasOptionalExtension(const char* name, vk::PhysicalDevice device = {})
+        {
+            const auto enumerate = [device](uint32_t* count, VkExtensionProperties* properties)
+            {
+                if (device)
+                {
+                    return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(device, nullptr, count, properties);
+                }
+                return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceExtensionProperties(nullptr, count, properties);
+            };
+
+            VariableArray<VkExtensionProperties> properties;
+            uint32_t count = 0;
+            VkResult result;
+            do
+            {
+                result = enumerate(&count, nullptr);
+                if (result == VK_SUCCESS && count != 0)
+                {
+                    properties.resize(count);
+                    result = enumerate(&count, properties.data());
+                }
+            } while (result == VK_INCOMPLETE);
+
+            if (result != VK_SUCCESS)
+            {
+                return false;
+            }
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                if (std::strcmp(properties[index].extensionName, name) == 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // 拡張の列挙に失敗したら、結果を例外に含めて初期化を中止する。
         Set<String> EnumerateDeviceExtensionNames(vk::PhysicalDevice device)
         {
@@ -1294,7 +1436,8 @@ namespace NorvesLib::RHI::Vulkan
 
     // コンストラクタ
     VulkanDevice::VulkanDevice(const VulkanInitParams &params)
-        : m_bValidationEnabled(params.bEnableValidation),
+        : m_pipelineCachePath(params.PipelineCachePath),
+          m_bValidationEnabled(params.bEnableValidation),
           m_preferredPhysicalDeviceIndex(params.PreferredDevice),
           m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated),
           m_capabilityOverrides(params.Overrides)
@@ -1320,52 +1463,64 @@ namespace NorvesLib::RHI::Vulkan
         }
         PickPhysicalDevice();
         CreateLogicalDevice();
+        try
+        {
+            CreatePipelineCache();
 #if NORVES_BUILD_DEVELOPMENT
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
 #endif
-        const char* forcedDeviceLostValue = std::getenv("NORVESLIB_FORCE_DEVICE_LOST");
+            const char* forcedDeviceLostValue = std::getenv("NORVESLIB_FORCE_DEVICE_LOST");
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-        if (forcedDeviceLostValue && forcedDeviceLostValue[0] != '\0')
-        {
-            ForcedDeviceLostPoint point = ForcedDeviceLostPoint::None;
-            if (std::strcmp(forcedDeviceLostValue, "submit") == 0)
+            if (forcedDeviceLostValue && forcedDeviceLostValue[0] != '\0')
             {
-                point = ForcedDeviceLostPoint::Submit;
-            }
-            else if (std::strcmp(forcedDeviceLostValue, "acquire") == 0)
-            {
-                point = ForcedDeviceLostPoint::Acquire;
-            }
+                ForcedDeviceLostPoint point = ForcedDeviceLostPoint::None;
+                if (std::strcmp(forcedDeviceLostValue, "submit") == 0)
+                {
+                    point = ForcedDeviceLostPoint::Submit;
+                }
+                else if (std::strcmp(forcedDeviceLostValue, "acquire") == 0)
+                {
+                    point = ForcedDeviceLostPoint::Acquire;
+                }
 
-            if (point != ForcedDeviceLostPoint::None)
-            {
-                m_forcedDeviceLostPoint.Store(point);
-                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION armed point=%s", forcedDeviceLostValue);
+                if (point != ForcedDeviceLostPoint::None)
+                {
+                    m_forcedDeviceLostPoint.Store(point);
+                    NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION armed point=%s", forcedDeviceLostValue);
+                }
+                else
+                {
+                    NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION ignored value=%s", forcedDeviceLostValue);
+                }
             }
-            else
-            {
-                NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION ignored value=%s", forcedDeviceLostValue);
-            }
-        }
 #endif
 #if defined(VK_EXT_device_address_binding_report)
-        if (m_bValidationEnabled &&
-            m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
-        {
-            SetupAddressBindingDebugMessenger();
-            if (m_addressBindingDebugMessenger)
+            if (m_bValidationEnabled &&
+                m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
             {
-                InitializeAddressBindingDiagnostics();
+                SetupAddressBindingDebugMessenger();
+                if (m_addressBindingDebugMessenger)
+                {
+                    InitializeAddressBindingDiagnostics();
+                }
             }
-        }
 #endif
-        m_ResourceAllocator = MakeUnique<VulkanGPUResourceAllocator>(this);
-        InitFormatMaps();
-        DetectCapabilities();
+            m_ResourceAllocator = MakeUnique<VulkanGPUResourceAllocator>(this);
+            InitFormatMaps();
+            DetectCapabilities();
+        }
+        catch (...)
+        {
+            if (m_pipelineCache)
+            {
+                m_device.destroyPipelineCache(m_pipelineCache);
+            }
+            throw;
+        }
     }
 
     // デストラクタ
@@ -1378,6 +1533,17 @@ namespace NorvesLib::RHI::Vulkan
         if (m_device)
         {
             waitResult = WaitIdleInternal();
+            if (waitResult != VK_ERROR_DEVICE_LOST)
+            {
+                try
+                {
+                    SavePipelineCache(PipelineCacheSavePolicy::Always);
+                }
+                catch (...)
+                {
+                    // 保存で例外が出てもデバイスの終了処理を続ける。
+                }
+            }
         }
 
         if (m_device && waitResult != VK_SUCCESS && waitResult != VK_ERROR_DEVICE_LOST)
@@ -1434,6 +1600,12 @@ namespace NorvesLib::RHI::Vulkan
         // 遅らせた破棄の残りを空ける（WaitIdle の後なので使用中ではない）
         DrainDeferredDestroyQueue("DeviceDestroy");
 
+        if (m_pipelineCache)
+        {
+            m_device.destroyPipelineCache(m_pipelineCache);
+            m_pipelineCache = nullptr;
+        }
+
         // デバイスを破棄
         if (m_device)
         {
@@ -1459,6 +1631,238 @@ namespace NorvesLib::RHI::Vulkan
         {
             m_instance.destroy();
         }
+    }
+
+    void VulkanDevice::CreatePipelineCache()
+    {
+        if (m_pipelineCachePath.empty())
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=disabled 保存先が無いので VkPipelineCache を使いません");
+            return;
+        }
+
+        // 保存の途中でプロセスが終了したときに残る一時ファイルを、読み込み前に片付ける。
+        try
+        {
+            const auto directory = Core::Platform::GetParentPath(m_pipelineCachePath);
+            if (!directory.empty())
+            {
+                const uint32_t removed = Core::Platform::CleanupAtomicWriteTemporaries(directory);
+                if (removed > 0)
+                {
+                    NORVES_LOG_INFO("VulkanDevice",
+                        "PIPELINE_CACHE_CLEANUP removed=%u 書きかけの一時ファイルを片付けました", removed);
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_CLEANUP result=failed reason=exception 書きかけの一時ファイルの片付け中に例外が発生しました");
+        }
+
+        if (TryLoadPipelineCache())
+        {
+            return;
+        }
+
+        // キャッシュの同期はドライバに任せる。
+        const vk::PipelineCacheCreateInfo createInfo{};
+        vk::PipelineCache cache{};
+        const vk::Result result = m_device.createPipelineCache(&createInfo, nullptr, &cache);
+        if (result == vk::Result::eSuccess)
+        {
+            m_pipelineCache = cache;
+        }
+        else
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_CREATE result=failed reason=create_empty vk_result=%d 空のキャッシュを作成できませんでした",
+                static_cast<int32_t>(result));
+        }
+    }
+
+    bool VulkanDevice::TryLoadPipelineCache()
+    {
+        VariableArray<uint8_t> bytes;
+        Core::Platform::FileOperationResult readResult;
+        try
+        {
+            readResult = Core::Platform::ReadFileBytes(m_pipelineCachePath, bytes, MaxPipelineCacheFileSize);
+        }
+        catch (const std::exception &)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_LOAD result=rejected reason=exception キャッシュの読み込み中に例外が発生しました");
+            return false;
+        }
+        if (!readResult.bSuccess)
+        {
+            if (readResult.Kind == Core::Platform::FileErrorKind::NotFound)
+            {
+                NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=missing キャッシュファイルがありません");
+            }
+            else if (readResult.Kind == Core::Platform::FileErrorKind::TooLarge)
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_LOAD result=rejected reason=file_size キャッシュファイルの大きさが読み込みの上限を超えています");
+            }
+            else
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_LOAD result=rejected reason=read_failed native_error=%u キャッシュファイルを読み込めませんでした",
+                    readResult.NativeError);
+            }
+            return false;
+        }
+
+        if (const char *reason = FindPipelineCacheRejectionReason(bytes, m_deviceProperties))
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_LOAD result=rejected reason=%s キャッシュファイルの検査に失敗しました", reason);
+            return false;
+        }
+
+        const vk::PipelineCacheCreateInfo createInfo{
+            .initialDataSize = bytes.size() - PipelineCacheHeaderSize,
+            .pInitialData = bytes.data() + PipelineCacheHeaderSize};
+        vk::PipelineCache cache{};
+        const vk::Result result = m_device.createPipelineCache(&createInfo, nullptr, &cache);
+        if (result != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_LOAD result=rejected reason=create_with_data vk_result=%d 初期データ付きのキャッシュを作成できませんでした",
+                static_cast<int32_t>(result));
+            return false;
+        }
+
+        m_pipelineCache = cache;
+        m_lastSavedPipelineCacheSize = createInfo.initialDataSize;
+        NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=accepted bytes=%zu キャッシュを読み込みました", m_lastSavedPipelineCacheSize);
+        return true;
+    }
+
+    void VulkanDevice::SavePipelineCache(PipelineCacheSavePolicy policy)
+    try
+    {
+        Thread::ScopedLock lock(m_pipelineCacheSaveMutex);
+        if (m_pipelineCachePath.empty() || !m_pipelineCache || m_bDeviceLost.Load())
+        {
+            return;
+        }
+
+        size_t dataSize = 0;
+        const vk::Result sizeResult = m_device.getPipelineCacheData(m_pipelineCache, &dataSize, nullptr);
+        if (sizeResult != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=query_size vk_result=%d キャッシュの大きさを取得できませんでした",
+                static_cast<int32_t>(sizeResult));
+            return;
+        }
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
+            return;
+        }
+        if (dataSize < VulkanPipelineCacheHeaderSize || dataSize > MaxPipelineCacheFileSize - PipelineCacheHeaderSize)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=data_size bytes=%zu キャッシュの大きさが保存範囲外です", dataSize);
+            return;
+        }
+
+        VariableArray<uint8_t> bytes(PipelineCacheHeaderSize + dataSize);
+        uint8_t *header = bytes.data();
+        uint8_t *data = header + PipelineCacheHeaderSize;
+        const vk::Result dataResult = m_device.getPipelineCacheData(m_pipelineCache, &dataSize, data);
+        if (dataResult == vk::Result::eIncomplete)
+        {
+            // サイズ照会の後にキャッシュが増えた場合は、全データを取得できる次の保存に任せる。
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=cache_changed キャッシュが増えたため次の保存で再取得します");
+            return;
+        }
+        if (dataResult != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=query_data vk_result=%d キャッシュのデータを取得できませんでした",
+                static_cast<int32_t>(dataResult));
+            return;
+        }
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
+            return;
+        }
+        if (dataSize < VulkanPipelineCacheHeaderSize)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=data_size bytes=%zu キャッシュの大きさが保存範囲外です", dataSize);
+            return;
+        }
+
+        WriteLittleEndian(header, PipelineCacheMagic);
+        WriteLittleEndian(header + 4, PipelineCacheVersion);
+        WriteLittleEndian(header + 8, m_deviceProperties.vendorID);
+        WriteLittleEndian(header + 12, m_deviceProperties.deviceID);
+        std::memcpy(header + 16, m_deviceProperties.pipelineCacheUUID.data(), VK_UUID_SIZE);
+        WriteLittleEndian(header + 32, m_deviceProperties.driverVersion);
+        WriteLittleEndian(header + 36, uint32_t{0});
+        WriteLittleEndian(header + 40, static_cast<uint64_t>(dataSize));
+        WriteLittleEndian(header + 48, HashPipelineCacheData(data, dataSize));
+
+        const auto parentPath = Core::Platform::GetParentPath(m_pipelineCachePath);
+        if (!parentPath.empty())
+        {
+            const auto result = Core::Platform::CreateDirectories(parentPath);
+            if (!result.bSuccess)
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_SAVE result=failed reason=create_directories native_error=%u 保存先のディレクトリを作成できませんでした",
+                    result.NativeError);
+                return;
+            }
+        }
+
+        const Core::Container::Span<const uint8_t> fileBytes(header, PipelineCacheHeaderSize + dataSize);
+        const auto writeResult = Core::Platform::WriteFileAtomic(m_pipelineCachePath, fileBytes, false);
+        if (!writeResult.bSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=write_failed native_error=%u キャッシュファイルを書き込めませんでした",
+                writeResult.NativeError);
+            return;
+        }
+
+        m_lastSavedPipelineCacheSize = dataSize;
+        NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=written bytes=%zu キャッシュを保存しました", dataSize);
+    }
+    catch (const std::exception &)
+    {
+        NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=exception キャッシュの保存中に例外が発生しました");
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void VulkanDevice::NotePipelineCreateCall(PipelineKind kind) noexcept
+    {
+        switch (kind)
+        {
+        case PipelineKind::Graphics:
+            m_graphicsPipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        case PipelineKind::Compute:
+            m_computePipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        case PipelineKind::RayTracing:
+            m_rayTracingPipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        }
+    }
+#endif
+
+    PipelineCreationCounts VulkanDevice::GetPipelineCreationCounts() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return {
+            m_graphicsPipelineCreationCount.Load(std::memory_order_relaxed),
+            m_computePipelineCreationCount.Load(std::memory_order_relaxed),
+            m_rayTracingPipelineCreationCount.Load(std::memory_order_relaxed)};
+#else
+        return {};
+#endif
     }
 
     // Vulkanインスタンス作成
@@ -2191,6 +2595,12 @@ namespace NorvesLib::RHI::Vulkan
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
+        if (HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_swapchain_colorspace");
+        }
+
         return extensions;
     }
 
@@ -2238,6 +2648,12 @@ namespace NorvesLib::RHI::Vulkan
             extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
             m_bMemoryBudgetExtensionEnabled = true;
             NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_memory_budget");
+        }
+
+        if (hasExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_hdr_metadata");
         }
 
         return extensions;
@@ -3034,8 +3450,16 @@ namespace NorvesLib::RHI::Vulkan
 
     SwapChainPtr VulkanDevice::CreateSwapChain(const SwapChainDesc &desc)
     {
+        const bool bSwapchainColorSpaceExtension = HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr;
+        if (HasOptionalExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME, m_physicalDevice))
+        {
+            pfnSetHdrMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
+                VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(static_cast<VkDevice>(m_device), "vkSetHdrMetadataEXT"));
+        }
+
         auto swapChain = MakeShared<VulkanSwapChain>(
-            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc);
+            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc, bSwapchainColorSpaceExtension, pfnSetHdrMetadata);
         return StaticPointerCast<ISwapChain>(swapChain);
     }
 

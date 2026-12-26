@@ -1,11 +1,13 @@
 ﻿// FramePacketのTLASを使うDDGIプローブレイ問い合わせを実装する。
 #include "Rendering/DDGIProbePass.h"
 #include "RHI/FrameResourceWriteTracker.h"
+#include "RayTracingAlphaClipTable.h"
 
 #include "Rendering/DDGIVolume.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/LightingPassGpuTypes.h"
+#include "Rendering/RenderResources.h"
 #include "Rendering/SceneProxy.h"
 #include "Rendering/ShaderManager.h"
 #include "Rendering/ViewRenderContext.h"
@@ -29,6 +31,10 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr uint32_t DDGIProbeRayWorkgroupSize = 64u;
+        // 探査・直射光の影・発光面の遮蔽に使う不透明マスクの論理和。
+        constexpr uint32_t DDGIProbeOpaqueCullMasks = RayTracingInstanceMaskShadowCaster;
+        constexpr uint32_t DDGIProbeRadianceAlphaTextureBinding = 6u;
+        constexpr uint32_t DDGIProbeIrradianceAlphaTextureBinding = 8u;
         constexpr uint32_t DDGIProbeAtlasTexelCount = 8u;
         constexpr uint32_t DDGIProbeAtlasInteriorTexelCount = 6u;
         constexpr uint32_t DDGIProbeAtlasMinimumArrayLayerCount = 2u;
@@ -48,6 +54,7 @@ namespace NorvesLib::Core::Rendering
             float RayLimits[4] = {};
             uint32_t SceneCounts[4] = {};
             float EnvironmentParameters[4] = {};
+            uint32_t RayAlphaClip[4] = {};
         };
 
         struct DDGIProbeIrradianceUpdateParameters
@@ -58,6 +65,7 @@ namespace NorvesLib::Core::Rendering
             uint32_t AtlasInfo[4] = {};
             float RayLimits[4] = {};
             uint32_t PassInfo[4] = {};
+            uint32_t RayAlphaClip[4] = {};
         };
 
         struct DDGIProbeRayInstanceData
@@ -71,11 +79,13 @@ namespace NorvesLib::Core::Rendering
             uint32_t IndexCount = 0u;
             uint32_t CustomIndex = UINT32_MAX;
             float Transform[12] = {};
+            float RayProxy[4] = {};
+            RayTracingAlphaClipGpuData AlphaClip{0u, 0.0f, 0.0f, 0u};
         };
 
-        static_assert(sizeof(DDGIProbeRayQueryParameters) == 96u);
-        static_assert(sizeof(DDGIProbeIrradianceUpdateParameters) == 96u);
-        static_assert(sizeof(DDGIProbeRayInstanceData) == 112u);
+        static_assert(sizeof(DDGIProbeRayQueryParameters) == 112u);
+        static_assert(sizeof(DDGIProbeIrradianceUpdateParameters) == 112u);
+        static_assert(sizeof(DDGIProbeRayInstanceData) == 144u);
         static_assert(sizeof(GPULightData) == 64u);
 
         bool IsFiniteNonNegative(float value)
@@ -85,6 +95,8 @@ namespace NorvesLib::Core::Rendering
 
         bool TryBuildDDGIProbeInstanceData(
             const RayTracingSceneSnapshot& scene,
+            const TextureResources* textures,
+            RayTracingAlphaTextureTable* alphaTextureTable,
             Container::VariableArray<DDGIProbeRayInstanceData>& outInstances,
             Container::VariableArray<RHI::BufferPtr>& outGeometryBuffers)
         {
@@ -136,8 +148,7 @@ namespace NorvesLib::Core::Rendering
                 DDGIProbeRayInstanceData instanceData;
                 instanceData.VertexAddress = vertexBuffer->GetDeviceAddress() + vertexOffsetBytes;
                 instanceData.IndexAddress = indexBuffer->GetDeviceAddress() + indexOffsetBytes;
-                // 命中面の反射率はGBuffer・パストレーサーと同じ規則（instance色×アルベドtexture、
-                // 材質のBaseColorは使わない）で作る。探査光線はtextureを引かないので白とみなす。
+                // 命中面の反射率にはインスタンス色を使い、アルベドの RGB は白とみなす。
                 for (uint32_t channel = 0u; channel < 4u; ++channel)
                 {
                     if (!IsFiniteNonNegative(snapshot.Material.ObjectColor[channel]))
@@ -170,6 +181,17 @@ namespace NorvesLib::Core::Rendering
                     instanceData.Transform[transformIndex] =
                         snapshot.Instance.transform[transformIndex];
                 }
+                instanceData.RayProxy[0] = snapshot.RayProxyErrorMeters;
+                if (alphaTextureTable != nullptr)
+                {
+                    RHI::TexturePtr albedo;
+                    if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque && textures &&
+                        snapshot.Material.AlbedoTexture.IsValid())
+                    {
+                        albedo = textures->GetRHITexturePtr(snapshot.Material.AlbedoTexture);
+                    }
+                    instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, albedo, *alphaTextureTable);
+                }
                 outInstances.push_back(instanceData);
                 outGeometryBuffers.push_back(vertexBuffer);
                 outGeometryBuffers.push_back(indexBuffer);
@@ -191,7 +213,8 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        RHI::DescriptorSetDesc CreateDDGIProbeRayQueryDescriptorSetDesc()
+        RHI::DescriptorSetDesc CreateDDGIProbeRayQueryDescriptorSetDesc(
+            bool bAlphaClip, bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
             const RHI::ResourceBindType types[] = {
@@ -201,7 +224,7 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::StructuredBuffer,
                 RHI::ResourceBindType::StructuredBuffer,
                 RHI::ResourceBindType::CombinedImageSampler};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 6u; ++bindingIndex)
+            for (uint32_t bindingIndex = 0u; bindingIndex < DDGIProbeRadianceAlphaTextureBinding; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
@@ -209,10 +232,16 @@ namespace NorvesLib::Core::Rendering
                 binding.stages = RHI::ShaderStage::Compute;
                 descriptorSetDesc.bindings.push_back(binding);
             }
+            if (bAlphaClip)
+            {
+                descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                    DDGIProbeRadianceAlphaTextureBinding, RHI::ShaderStage::Compute, bUpdateAfterBind));
+            }
             return descriptorSetDesc;
         }
 
-        RHI::DescriptorSetDesc CreateDDGIProbeIrradianceUpdateDescriptorSetDesc()
+        RHI::DescriptorSetDesc CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(
+            bool bAlphaClip, bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc descriptorSetDesc;
             const RHI::ResourceBindType types[] = {
@@ -224,13 +253,18 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceBindType::CombinedImageSampler,
                 RHI::ResourceBindType::RWTexture,
                 RHI::ResourceBindType::RWTexture};
-            for (uint32_t bindingIndex = 0u; bindingIndex < 8u; ++bindingIndex)
+            for (uint32_t bindingIndex = 0u; bindingIndex < DDGIProbeIrradianceAlphaTextureBinding; ++bindingIndex)
             {
                 RHI::DescriptorBinding binding;
                 binding.binding = bindingIndex;
                 binding.type = types[bindingIndex];
                 binding.stages = RHI::ShaderStage::Compute;
                 descriptorSetDesc.bindings.push_back(binding);
+            }
+            if (bAlphaClip)
+            {
+                descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                    DDGIProbeIrradianceAlphaTextureBinding, RHI::ShaderStage::Compute, bUpdateAfterBind));
             }
             return descriptorSetDesc;
         }
@@ -252,6 +286,66 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    const char* DDGIProbePass::CreatePipelineVariant(ViewRenderContext& context,
+                                                      bool bAlphaClip,
+                                                      PipelineVariant& outVariant,
+                                                      bool bUpdateAfterBind)
+    {
+        PipelineVariant variant;
+        const char* radianceShader = "DDGI/ProbeRadiance.comp";
+        const char* irradianceShader = "DDGI/ProbeIrradianceUpdate.comp";
+        if (bAlphaClip)
+        {
+            variant.bUpdateAfterBind = bUpdateAfterBind;
+            variant.AlphaTextureCapacity = bUpdateAfterBind ? RayTracingAlphaTextureUpdateAfterBindCapacity
+                                                             : RayTracingAlphaTextureFallbackCapacity;
+            radianceShader = bUpdateAfterBind ? "DDGI/ProbeRadianceAlphaClipUpdateAfterBind.comp"
+                                              : "DDGI/ProbeRadianceAlphaClip.comp";
+            irradianceShader = bUpdateAfterBind ? "DDGI/ProbeIrradianceUpdateAlphaClipUpdateAfterBind.comp"
+                                                : "DDGI/ProbeIrradianceUpdateAlphaClip.comp";
+        }
+
+        const auto createCompute = [&](const char* shaderPath,
+                                       RHI::DescriptorSetDesc descriptorSetDesc,
+                                       ComputeConfiguration& configuration)
+        {
+            // 共有レイアウトを先に取得し、配列がデバイスの上限を超える構成を弾く。
+            configuration.DescriptorSetLayout =
+                context.Device->GetOrCreateDescriptorSetLayout(descriptorSetDesc);
+            if (!configuration.DescriptorSetLayout)
+            {
+                return false;
+            }
+
+            RHI::ComputePipelineDesc pipelineDesc;
+            pipelineDesc.computeShader = context.ShaderMgr->LoadShader(shaderPath, RHI::ShaderStage::Compute);
+            if (!pipelineDesc.computeShader)
+            {
+                return false;
+            }
+            pipelineDesc.descriptorSetLayouts.push_back(descriptorSetDesc);
+            configuration.Pipeline = context.Device->CreateComputePipeline(pipelineDesc);
+            configuration.DescriptorSetDesc = std::move(descriptorSetDesc);
+            return !!configuration.Pipeline;
+        };
+
+        if (!createCompute(radianceShader,
+                           CreateDDGIProbeRayQueryDescriptorSetDesc(bAlphaClip, bUpdateAfterBind),
+                           variant.RayQuery))
+        {
+            return "プローブの放射輝度を計算するシェーダー、レイアウト、パイプラインの準備に失敗しました";
+        }
+        if (!createCompute(irradianceShader,
+                           CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(bAlphaClip, bUpdateAfterBind),
+                           variant.IrradianceUpdate))
+        {
+            return "放射照度を更新するシェーダー、レイアウト、パイプラインの準備に失敗しました";
+        }
+
+        outVariant = std::move(variant);
+        return nullptr;
+    }
+
     bool DDGIProbePass::EnsurePipeline(ViewRenderContext& context)
     {
         if (m_Device != nullptr && m_Device != context.Device)
@@ -262,8 +356,7 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        if (m_Pipeline && m_IrradianceUpdatePipeline && m_RayQueryDescriptorSetLayout &&
-            m_IrradianceUpdateDescriptorSetLayout && m_AtlasSampler &&
+        if (m_LegacyVariant.RayQuery.Pipeline && m_AtlasSampler &&
             m_DefaultIrradianceAtlas && m_DefaultDistanceAtlas)
         {
             return true;
@@ -287,52 +380,9 @@ namespace NorvesLib::Core::Rendering
 
         m_bPipelineAttempted = true;
         m_Device = context.Device;
-        m_ComputeShader = context.ShaderMgr->LoadShader(
-            "DDGI/ProbeRadiance.comp", RHI::ShaderStage::Compute);
-        if (!m_ComputeShader)
+        if (const char* failure = CreatePipelineVariant(context, false, m_LegacyVariant))
         {
-            DisableAfterResourceFailure("プローブレイ問い合わせシェーダーを読み込めません");
-            return false;
-        }
-
-        RHI::ComputePipelineDesc pipelineDesc;
-        pipelineDesc.computeShader = m_ComputeShader;
-        pipelineDesc.descriptorSetLayouts.push_back(
-            CreateDDGIProbeRayQueryDescriptorSetDesc());
-        m_Pipeline = context.Device->CreateComputePipeline(pipelineDesc);
-        if (!m_Pipeline)
-        {
-            DisableAfterResourceFailure("プローブレイ問い合わせパイプラインを作成できません");
-            return false;
-        }
-
-        m_IrradianceUpdateShader = context.ShaderMgr->LoadShader(
-            "DDGI/ProbeIrradianceUpdate.comp", RHI::ShaderStage::Compute);
-        if (!m_IrradianceUpdateShader)
-        {
-            DisableAfterResourceFailure("irradiance更新シェーダーを読み込めません");
-            return false;
-        }
-
-        RHI::ComputePipelineDesc updatePipelineDesc;
-        updatePipelineDesc.computeShader = m_IrradianceUpdateShader;
-        updatePipelineDesc.descriptorSetLayouts.push_back(
-            CreateDDGIProbeIrradianceUpdateDescriptorSetDesc());
-        m_IrradianceUpdatePipeline = context.Device->CreateComputePipeline(updatePipelineDesc);
-        if (!m_IrradianceUpdatePipeline)
-        {
-            DisableAfterResourceFailure("irradiance更新パイプラインを作成できません");
-            return false;
-        }
-
-        // Execute ごとにフレームの持ち主から借りる記述子セットの共有のレイアウト
-        m_RayQueryDescriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(
-            CreateDDGIProbeRayQueryDescriptorSetDesc());
-        m_IrradianceUpdateDescriptorSetLayout = context.Device->GetOrCreateDescriptorSetLayout(
-            CreateDDGIProbeIrradianceUpdateDescriptorSetDesc());
-        if (!m_RayQueryDescriptorSetLayout || !m_IrradianceUpdateDescriptorSetLayout)
-        {
-            DisableAfterResourceFailure("記述子セットのレイアウトを作成できません");
+            DisableAfterResourceFailure(failure);
             return false;
         }
 
@@ -389,6 +439,125 @@ namespace NorvesLib::Core::Rendering
             emptyDistance,
             DDGIProbeAtlasTexelCount * 2u * sizeof(uint16_t),
             sizeof(emptyDistance));
+        return true;
+    }
+
+    bool DDGIProbePass::EnsureAlphaClipPipeline(ViewRenderContext& context)
+    {
+        if (m_bAlphaClipUnavailable)
+        {
+            return false;
+        }
+        if (m_AlphaClipVariant.RayQuery.Pipeline)
+        {
+            return true;
+        }
+
+        const RHI::DeviceCapabilities& capabilities = context.Capabilities != nullptr
+            ? *context.Capabilities
+            : context.Device->GetCapabilities();
+        if (!capabilities.bSampledImageArrayNonUniformIndexing)
+        {
+            DisableAlphaClip("デバイスがサンプル画像配列の非一様インデックスに対応していません");
+            return false;
+        }
+
+        try
+        {
+            PipelineVariant variant;
+            if (CanUseUpdateAfterBindTextureArray(
+                    capabilities, {CreateDDGIProbeRayQueryDescriptorSetDesc(true, true)}) &&
+                CanUseUpdateAfterBindTextureArray(
+                    capabilities, {CreateDDGIProbeIrradianceUpdateDescriptorSetDesc(true, true)}))
+            {
+                const char* failure = nullptr;
+                try
+                {
+                    failure = CreatePipelineVariant(context, true, variant, true);
+                }
+                catch (...)
+                {
+                    failure = "構成の作成中に例外が発生しました";
+                }
+                if (failure)
+                {
+                    NORVES_LOG_WARNING("DDGIProbePass",
+                                       "印付きの記述子で DDGI の切り抜きの構成を作れないため、1024 枠の構成を使います。%s",
+                                       failure);
+                }
+            }
+            if (!variant.bUpdateAfterBind)
+            {
+                if (const char* failure = CreatePipelineVariant(context, true, variant))
+                {
+                    DisableAlphaClip(failure);
+                    return false;
+                }
+            }
+
+            RHI::SamplerDesc alphaSamplerDesc;
+            alphaSamplerDesc.filterMin = RHI::FilterMode::Anisotropic;
+            alphaSamplerDesc.filterMag = RHI::FilterMode::Anisotropic;
+            alphaSamplerDesc.filterMip = RHI::FilterMode::Anisotropic;
+            alphaSamplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+            alphaSamplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+            alphaSamplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+            alphaSamplerDesc.maxAnisotropy = 4u;
+            RHI::SamplerPtr sampler = context.Device->CreateSampler(alphaSamplerDesc);
+
+            RHI::TextureDesc whiteTextureDesc;
+            whiteTextureDesc.Width = 1u;
+            whiteTextureDesc.Height = 1u;
+            whiteTextureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+            whiteTextureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+            whiteTextureDesc.DebugName = "DDGIProbe.AlphaClip.White";
+            RHI::TexturePtr whiteTexture = context.Device->CreateTexture(whiteTextureDesc);
+            if (!sampler || !whiteTexture)
+            {
+                DisableAlphaClip("切り抜き用のサンプラーか既定テクスチャを作成できません");
+                return false;
+            }
+            const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+            whiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
+
+            m_AlphaClipVariant = std::move(variant);
+            m_AlphaTextureSampler = std::move(sampler);
+            m_DefaultWhiteTexture = std::move(whiteTexture);
+        }
+        catch (...)
+        {
+            DisableAlphaClip("切り抜き構成の資源の作成中に例外が発生しました");
+            return false;
+        }
+        return true;
+    }
+
+    bool DDGIProbePass::SwitchAlphaClipToFallback(ViewRenderContext& context)
+    {
+        if (!context.ShaderMgr)
+        {
+            DisableAlphaClip("シェーダー管理機能がないため、切り抜き用の 1024 枠の構成を作成できません");
+            return false;
+        }
+
+        try
+        {
+            PipelineVariant fallbackVariant;
+            if (const char* failure = CreatePipelineVariant(context, true, fallbackVariant, false))
+            {
+                DisableAlphaClip(failure);
+                return false;
+            }
+            m_AlphaClipVariant = std::move(fallbackVariant);
+        }
+        catch (...)
+        {
+            DisableAlphaClip("切り抜き用の 1024 枠の構成を作成中に例外が発生しました");
+            return false;
+        }
+
+        NORVES_LOG_WARNING("DDGIProbePass",
+                           "DDGI の切り抜きに印付きの記述子セットを用意できないため、1024 枠の構成に切り替えました");
         return true;
     }
 
@@ -522,21 +691,18 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    RHI::DescriptorSetPtr DDGIProbePass::AllocateFrameDescriptorSet(ViewRenderContext& context,
-                                                                    bool bRayQuery)
+    RHI::DescriptorSetPtr DDGIProbePass::AllocateFrameDescriptorSet(
+        ViewRenderContext& context, const ComputeConfiguration& configuration)
     {
         if (FrameResourceLane* frameResources = context.FrameResources)
         {
-            return frameResources->AllocateDescriptorSet(
-                bRayQuery ? m_RayQueryDescriptorSetLayout : m_IrradianceUpdateDescriptorSetLayout).Set;
+            return frameResources->AllocateDescriptorSet(configuration.DescriptorSetLayout).Set;
         }
         if (context.Device == nullptr)
         {
             return nullptr;
         }
-        RHI::DescriptorSetPtr descriptorSet = context.Device->CreateDescriptorSet(
-            bRayQuery ? CreateDDGIProbeRayQueryDescriptorSetDesc()
-                      : CreateDDGIProbeIrradianceUpdateDescriptorSetDesc());
+        RHI::DescriptorSetPtr descriptorSet = context.Device->CreateDescriptorSet(configuration.DescriptorSetDesc);
         if (descriptorSet)
         {
             m_UnownedDescriptorSets.push_back(descriptorSet);
@@ -655,6 +821,7 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr previousIrradianceAtlas;
         RHI::TexturePtr previousDistanceAtlas;
         bool bHasPreviousAtlas = false;
+        const PipelineVariant* variant = &m_LegacyVariant;
         RHI::DescriptorSetPtr rayQueryDescriptorSet;
         RHI::DescriptorSetPtr bounceDescriptorSet;
         RHI::DescriptorSetPtr updateDescriptorSet;
@@ -662,16 +829,100 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::BufferPtr> geometryBuffers;
         try
         {
-            if (!TryBuildDDGIProbeInstanceData(*context.SnapshotRayTracingScene,
-                                               instanceData,
-                                               geometryBuffers))
-            {
-                return false;
-            }
             if (!EnsurePipeline(context))
             {
                 return false;
             }
+
+            const auto& rayTracingScene = *context.SnapshotRayTracingScene;
+            const uint32_t sceneMaskedBits = rayTracingScene.GetMaskedInstanceBits();
+            bool bUseAlphaClip = RayTracingPassNeedsAlphaClip(DDGIProbeOpaqueCullMasks, sceneMaskedBits) &&
+                                 EnsureAlphaClipPipeline(context);
+            const auto allocateDescriptorSets = [&](const PipelineVariant& configuration)
+            {
+                rayQueryDescriptorSet = AllocateFrameDescriptorSet(context, configuration.RayQuery);
+                bounceDescriptorSet = AllocateFrameDescriptorSet(context, configuration.IrradianceUpdate);
+                updateDescriptorSet = AllocateFrameDescriptorSet(context, configuration.IrradianceUpdate);
+                return rayQueryDescriptorSet && bounceDescriptorSet && updateDescriptorSet;
+            };
+
+            if (bUseAlphaClip)
+            {
+                // 切り替え後の容量でテクスチャ番号を振るため、先に 3 つのセットをそろえる。
+                const auto tryAllocateAlphaClipSets = [&]()
+                {
+                    try
+                    {
+                        return allocateDescriptorSets(m_AlphaClipVariant);
+                    }
+                    catch (...)
+                    {
+                        return false;
+                    }
+                };
+                bUseAlphaClip = tryAllocateAlphaClipSets();
+                if (!bUseAlphaClip && m_AlphaClipVariant.bUpdateAfterBind)
+                {
+                    bUseAlphaClip = SwitchAlphaClipToFallback(context) && tryAllocateAlphaClipSets();
+                }
+                if (!bUseAlphaClip && !m_bAlphaClipUnavailable)
+                {
+                    DisableAlphaClip("切り抜き用の記述子セットを用意できません");
+                }
+            }
+
+            if (bUseAlphaClip)
+            {
+                const uint32_t capacity = m_AlphaClipVariant.AlphaTextureCapacity;
+                const bool bPartiallyBound = m_AlphaClipVariant.bUpdateAfterBind;
+                RayTracingAlphaTextureTable alphaTextureTable;
+                alphaTextureTable.Reset(m_DefaultWhiteTexture, capacity);
+                if (!TryBuildDDGIProbeInstanceData(rayTracingScene, context.Resources.Textures,
+                                                   &alphaTextureTable, instanceData, geometryBuffers))
+                {
+                    return false;
+                }
+
+                // フレームの持ち主から借りるセットは毎回新しいため、セットごとに初回の束縛を行う。
+                try
+                {
+                    RayTracingAlphaTextureBindings rayQueryBindings;
+                    RayTracingAlphaTextureBindings bounceBindings;
+                    RayTracingAlphaTextureBindings updateBindings;
+                    bUseAlphaClip =
+                        rayQueryBindings.Bind(rayQueryDescriptorSet, DDGIProbeRadianceAlphaTextureBinding,
+                                              alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound) &&
+                        bounceBindings.Bind(bounceDescriptorSet, DDGIProbeIrradianceAlphaTextureBinding,
+                                            alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound) &&
+                        updateBindings.Bind(updateDescriptorSet, DDGIProbeIrradianceAlphaTextureBinding,
+                                            alphaTextureTable, m_AlphaTextureSampler, capacity, bPartiallyBound);
+                }
+                catch (...)
+                {
+                    bUseAlphaClip = false;
+                }
+                if (bUseAlphaClip)
+                {
+                    variant = &m_AlphaClipVariant;
+                    if (alphaTextureTable.HasOverflowed() && !m_bAlphaTextureOverflowReported)
+                    {
+                        NORVES_LOG_WARNING("DDGIProbePass",
+                                           "切り抜き用テクスチャの表が満杯です。表に入らなかった材質は当たりとして扱います");
+                        m_bAlphaTextureOverflowReported = true;
+                    }
+                }
+                else
+                {
+                    DisableAlphaClip("切り抜き用のテクスチャを記述子セットに束縛できません");
+                }
+            }
+            if (!bUseAlphaClip &&
+                !TryBuildDDGIProbeInstanceData(rayTracingScene, context.Resources.Textures,
+                                               nullptr, instanceData, geometryBuffers))
+            {
+                return false;
+            }
+            const uint32_t activeMaskedBits = bUseAlphaClip ? sceneMaskedBits : 0u;
 
             const uint64_t instanceDataByteCount =
                 static_cast<uint64_t>(instanceData.empty() ? 1u : instanceData.size()) *
@@ -824,9 +1075,11 @@ namespace NorvesLib::Core::Rendering
                 updateParams.PassInfo[1] = bHasPreviousAtlas ? 1u : 0u;
                 updateParams.PassInfo[2] = resultCount;
                 updateParams.PassInfo[3] = static_cast<uint32_t>(instanceData.size());
+                updateParams.RayAlphaClip[0] = activeMaskedBits;
             }
 
             DDGIProbeRayQueryParameters parameters;
+            parameters.RayAlphaClip[0] = activeMaskedBits;
             parameters.VolumeOrigin[0] = volume.Origin.x;
             parameters.VolumeOrigin[1] = volume.Origin.y;
             parameters.VolumeOrigin[2] = volume.Origin.z;
@@ -869,10 +1122,9 @@ namespace NorvesLib::Core::Rendering
             uint32_t bounceParametersOffset = 0u;
             uint32_t updateParametersOffset = 0u;
             uint32_t instanceDataOffset = 0u;
-            rayQueryDescriptorSet = AllocateFrameDescriptorSet(context, true);
-            bounceDescriptorSet = AllocateFrameDescriptorSet(context, false);
-            updateDescriptorSet = AllocateFrameDescriptorSet(context, false);
-            if (!UploadFrameData(context, &parameters, sizeof(parameters), false,
+            const bool bHasDescriptorSets = bUseAlphaClip || allocateDescriptorSets(m_LegacyVariant);
+            if (!bHasDescriptorSets ||
+                !UploadFrameData(context, &parameters, sizeof(parameters), false,
                                  "DDGIProbeRayQuery.Parameters.Unowned",
                                  parametersBuffer, parametersOffset) ||
                 !UploadFrameData(context, &bounceParameters, sizeof(bounceParameters), false,
@@ -883,8 +1135,7 @@ namespace NorvesLib::Core::Rendering
                                  updateParametersBuffer, updateParametersOffset) ||
                 !UploadFrameData(context, instanceDataSource, instanceDataBufferSize, true,
                                  "DDGIProbeRayQuery.InstanceData.Unowned",
-                                 instanceDataBuffer, instanceDataOffset) ||
-                !rayQueryDescriptorSet || !bounceDescriptorSet || !updateDescriptorSet)
+                                 instanceDataBuffer, instanceDataOffset))
             {
                 // 借りられなかったフレームは更新しない（次のフレームで借り直す。パスは無効にしない）
                 NORVES_LOG_ERROR("DDGIProbePass",
@@ -892,8 +1143,7 @@ namespace NorvesLib::Core::Rendering
                 return false;
             }
 
-            if (!rayQueryDescriptorSet->BindAccelerationStructure(
-                0u, context.SnapshotRayTracingScene->TopLevel))
+            if (!rayQueryDescriptorSet->BindAccelerationStructure(0u, rayTracingScene.TopLevel))
             {
                 return false;
             }
@@ -927,8 +1177,7 @@ namespace NorvesLib::Core::Rendering
                                                  const RHI::BufferPtr& updateParametersSource,
                                                  uint32_t updateParametersSourceOffset)
             {
-                if (!descriptorSet->BindAccelerationStructure(
-                        0u, context.SnapshotRayTracingScene->TopLevel))
+                if (!descriptorSet->BindAccelerationStructure(0u, rayTracingScene.TopLevel))
                 {
                     return false;
                 }
@@ -1055,7 +1304,7 @@ namespace NorvesLib::Core::Rendering
             0u,
             resultBufferSize);
 
-        context.CommandList->SetPipeline(m_Pipeline);
+        context.CommandList->SetPipeline(variant->RayQuery.Pipeline);
         context.CommandList->SetDescriptorSet(rayQueryDescriptorSet);
         const uint32_t groupCountX =
             (resultCount + DDGIProbeRayWorkgroupSize - 1u) / DDGIProbeRayWorkgroupSize;
@@ -1097,7 +1346,7 @@ namespace NorvesLib::Core::Rendering
                 RHI::ResourceState::UnorderedAccess,
                 0u,
                 resultBufferSize);
-            context.CommandList->SetPipeline(m_IrradianceUpdatePipeline);
+            context.CommandList->SetPipeline(variant->IrradianceUpdate.Pipeline);
             context.CommandList->SetDescriptorSet(bounceDescriptorSet);
             context.CommandList->Dispatch(groupCountX, 1u, 1u);
             context.CommandList->BufferBarrier(
@@ -1109,7 +1358,7 @@ namespace NorvesLib::Core::Rendering
             viewResources->ResultState = RHI::ResourceState::ShaderResource;
         }
 
-        context.CommandList->SetPipeline(m_IrradianceUpdatePipeline);
+        context.CommandList->SetPipeline(variant->IrradianceUpdate.Pipeline);
         context.CommandList->SetDescriptorSet(updateDescriptorSet);
         const uint32_t atlasTexelCount =
             probeCount * DDGIProbeAtlasTexelCount * DDGIProbeAtlasTexelCount;
@@ -1181,6 +1430,15 @@ namespace NorvesLib::Core::Rendering
         return resources != nullptr && resources->bAtlasValid ? resources->AtlasProbeCount : 0u;
     }
 
+    void DDGIProbePass::DisableAlphaClip(const char* reason)
+    {
+        if (!m_bAlphaClipUnavailable)
+        {
+            m_bAlphaClipUnavailable = true;
+            NORVES_LOG_WARNING("DDGIProbePass", "DDGI は切り抜き材質を不透明として扱います。%s", reason);
+        }
+    }
+
     void DDGIProbePass::DisableAfterResourceFailure(const char* reason)
     {
         m_bUnavailable = true;
@@ -1198,13 +1456,11 @@ namespace NorvesLib::Core::Rendering
         m_ViewResources.clear();
         m_UnownedBuffers.clear();
         m_UnownedDescriptorSets.clear();
-        m_Pipeline.reset();
-        m_ComputeShader.reset();
-        m_IrradianceUpdatePipeline.reset();
-        m_IrradianceUpdateShader.reset();
-        m_RayQueryDescriptorSetLayout.reset();
-        m_IrradianceUpdateDescriptorSetLayout.reset();
+        m_LegacyVariant = {};
+        m_AlphaClipVariant = {};
         m_AtlasSampler.reset();
+        m_AlphaTextureSampler.reset();
+        m_DefaultWhiteTexture.reset();
         m_DefaultIrradianceAtlas.reset();
         m_DefaultDistanceAtlas.reset();
         m_DefaultIrradianceAtlasState = RHI::ResourceState::Undefined;
@@ -1212,6 +1468,7 @@ namespace NorvesLib::Core::Rendering
         m_Device = nullptr;
         m_bPipelineAttempted = false;
         m_bUnavailable = false;
+        m_bAlphaClipUnavailable = false;
         m_bFailureReported = false;
     }
 } // namespace NorvesLib::Core::Rendering

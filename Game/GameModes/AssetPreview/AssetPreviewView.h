@@ -40,6 +40,8 @@ namespace Game::GameModes
         void Attach(NorvesLib::Core::GameMode::GameModeContext& ctx, AssetPreviewData& data,
                     AssetPreviewTextureBoard* pBoard, const AssetPreviewLoadProfileTap* pLoadProfile);
         void Detach();
+        /// 板を描画に渡す前に、そのフレームの差し替えを反映する。
+        void RefreshAfterSwap();
         void OnImGui() override;
         const char* GetViewName() const override { return "AssetPreview"; }
 
@@ -67,6 +69,7 @@ namespace Game::GameModes
 
         NorvesLib::Core::Rendering::DebugViewMode m_EntryMode = NorvesLib::Core::Rendering::DebugViewMode::Normal;
         bool m_bChangedMode = false;
+        uint64_t m_SwapCount = 0;
         size_t m_AssetIndex = 0;
         size_t m_TextureIndex = 0;
         AssetViewerChannel m_Channel = AssetViewerChannel::Color;

@@ -90,6 +90,9 @@ namespace NorvesLib::RHI::Vulkan
         /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
         bool bAllowIntegrated = true;
 
+        /** @brief キャッシュの保存先。空なら VkPipelineCache を使いません。 */
+        Core::Container::String PipelineCachePath;
+
         /** @brief 選んだ GPU に適用する能力の上書き */
         RHI::CapabilityOverrides Overrides;
     };
@@ -221,11 +224,28 @@ namespace NorvesLib::RHI::Vulkan
         void SetCapabilitiesForTesting(const DeviceCapabilities& capabilities) { m_Capabilities = capabilities; }
         // VK_EXT_memory_budget が有効なときだけ DeviceLocal ヒープの予算と使用量を返す。
         VideoMemoryBudget GetVideoMemoryBudget() const override;
+        void SavePipelineCache(PipelineCacheSavePolicy policy) override;
+        PipelineCreationCounts GetPipelineCreationCounts() const override;
         Math::Matrix4x4 AdjustProjectionForClipSpace(
             const Math::Matrix4x4 &projection, bool bApplyYFlip = true) const override;
 
         // Vulkan固有のメソッド (vulkan.hpp型)
         vk::Device GetVkDevice() const { return m_device; }
+        /** @brief キャッシュが無効または未作成なら VK_NULL_HANDLE を返します。 */
+        vk::PipelineCache GetVkPipelineCache() const { return m_pipelineCache; }
+
+        enum class PipelineKind : uint8_t
+        {
+            Graphics,
+            Compute,
+            RayTracing
+        };
+#if NORVES_BUILD_DEVELOPMENT
+        void NotePipelineCreateCall(PipelineKind kind) noexcept;
+#else
+        void NotePipelineCreateCall(PipelineKind) noexcept {}
+#endif
+
         vk::PhysicalDevice GetVkPhysicalDevice() const { return m_physicalDevice; }
         uint32_t GetMaxDrawIndirectCount() const { return m_deviceProperties.limits.maxDrawIndirectCount; }
         vk::Instance GetVkInstance() const { return m_instance; }
@@ -378,6 +398,15 @@ namespace NorvesLib::RHI::Vulkan
         vk::PhysicalDevice m_physicalDevice;
         vk::Device m_device;
         vk::PhysicalDeviceProperties m_deviceProperties{};
+        vk::PipelineCache m_pipelineCache{};
+        Core::Container::String m_pipelineCachePath;
+        size_t m_lastSavedPipelineCacheSize = 0;
+        Thread::Mutex m_pipelineCacheSaveMutex;
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::Atomic<uint64_t> m_graphicsPipelineCreationCount{0};
+        Thread::Atomic<uint64_t> m_computePipelineCreationCount{0};
+        Thread::Atomic<uint64_t> m_rayTracingPipelineCreationCount{0};
+#endif
         vk::PhysicalDeviceFeatures m_deviceFeatures{};
         vk::PhysicalDeviceFeatures m_enabledDeviceFeatures{};
         vk::PhysicalDeviceMemoryProperties m_memoryProperties{};
@@ -580,6 +609,8 @@ namespace NorvesLib::RHI::Vulkan
         void SetupDebugMessenger();
         void PickPhysicalDevice();
         void CreateLogicalDevice();
+        void CreatePipelineCache();
+        bool TryLoadPipelineCache();
         void InitFormatMaps();
         void DetectCapabilities();
         void DetectSparseFormatProperties();

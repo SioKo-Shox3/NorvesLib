@@ -560,6 +560,7 @@ namespace NorvesLib::Core::Component
         InvalidateRootMotionFrame(false);
         if (++m_RootMotionFrame.UpdateSerial == 0)
             ++m_RootMotionFrame.UpdateSerial;
+        m_Instance.Events().MarkUpdateWithoutTime();
         auto* mesh = Mesh();
         if (!mesh || !m_Graph || !m_Graph->IsLoaded() || mesh->GetSkeletalAsset() != m_BoundAsset || !m_BoundAsset ||
             m_BoundAsset->GetSkeleton() != m_BoundSkeleton || m_BoundAsset->GetMesh() != m_BoundMesh ||

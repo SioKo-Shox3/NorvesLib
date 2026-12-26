@@ -8,6 +8,7 @@
 #include "Core/Public/Animation/SkeletalAssetResource.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Container/StringBuilder.h"
+#include "Core/Public/Container/StringView.h"
 #include "Core/Public/Debug/TuningRegistry.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Math/Quaternion.h"
@@ -32,16 +33,10 @@ namespace Game::GameModes
 
     namespace
     {
-        const AssetPreviewSkeletalResult* FindSkeletalResult(const AssetPreviewData& data,
-                                                             const AssetPreviewInstance& instance)
+        const AssetPreviewSkeletalResult* FindSkeletalResult(const AssetPreviewInstance& instance)
         {
-            const auto& results = data.m_SkeletalLoads.GetResults();
-            if (!instance.bSkeletal || instance.SkeletalResultIndex >= results.size())
-            {
-                return nullptr;
-            }
-            const auto& result = results[instance.SkeletalResultIndex];
-            return result.Asset ? &result : nullptr;
+            const auto* result = instance.Skeletal.get();
+            return instance.bSkeletal && result && result->Asset ? result : nullptr;
         }
 
         String AssetLabel(const AssetPreviewInstance& instance)
@@ -200,6 +195,93 @@ namespace Game::GameModes
             }
         }
 
+        const char* ReloadReasonLabel(const String& reason)
+        {
+            // 処理名や終了コードが続く場合は先頭の理由コードで説明を選ぶ。
+            const Core::Container::StringView detail(reason.c_str(), reason.size());
+            const auto code = detail.substr(0, detail.find(':'));
+            static constexpr struct
+            {
+                const char* Code;
+                const char* Label;
+            } reasons[] = {
+                {"watcher_unavailable", "ファイルの変更を監視できません"},
+                {"assetcook_missing", "AssetCook が見つかりません"},
+                {"source_missing", "元のファイルが見つかりません"},
+                {"source_not_gltf", "元のファイルが glTF / GLB 形式ではありません"},
+                {"session_directory_failed", "再読み込み用のフォルダーを作れませんでした"},
+                {"attempt_directory_failed", "焼き直し先のフォルダーを作れませんでした"},
+                {"cook_spawn_failed", "AssetCook を起動できませんでした"},
+                {"cook_poll_failed", "AssetCook の実行状態を確認できませんでした"},
+                {"cook_timeout", "AssetCook の実行が制限時間を超えました"},
+                {"cook_exit", "AssetCook がエラーで終了しました"},
+                {"manifest_merge_failed", "焼き直した結果のマニフェストをまとめられませんでした"},
+                {"bvh_settings_invalid", "BVH の設定（.preview.json）が正しくありません"},
+                {"clips_missing", "前の版にあったクリップが新しい版にありません"},
+                {"load_failed", "焼き直した資産を読み込めませんでした"},
+                {"swap_failed", "新しい版に差し替えられませんでした"},
+            };
+            for (const auto& entry : reasons)
+            {
+                if (code.compare(entry.Code) == 0)
+                {
+                    return entry.Label;
+                }
+            }
+            return "原因不明";
+        }
+
+        void DrawReloadStatus(const AssetPreviewReloadStatus& status)
+        {
+            ImGui::Text("版  %u", status.DisplayedVersion);
+            if (!status.bEnabled)
+            {
+                ImGui::TextWrapped("再読み込み  無効（%s）", ReloadReasonLabel(status.DisabledReason));
+            }
+            else
+            {
+                switch (status.Phase)
+                {
+                case AssetViewerReloadPhase::Idle:
+                    ImGui::TextUnformatted("再読み込み  待機中");
+                    break;
+                case AssetViewerReloadPhase::Cooking:
+                    ImGui::TextUnformatted("再読み込み  焼いている");
+                    break;
+                case AssetViewerReloadPhase::Loading:
+                    ImGui::TextUnformatted("再読み込み  読み込み中");
+                    break;
+                }
+            }
+            ImGui::Text("試行回数  %u", status.AttemptCount);
+            if (status.LastCookMilliseconds >= 0.0)
+            {
+                ImGui::Text("最後の焼き直し  %.3f ms", status.LastCookMilliseconds);
+            }
+            if (!status.LastWarning.empty())
+            {
+                ImGui::TextWrapped("警告  %s（%s）", ReloadReasonLabel(status.LastWarning), status.LastWarning.c_str());
+                for (const auto& name : status.MissingClips)
+                {
+                    ImGui::TextWrapped("・%s", name.c_str());
+                }
+            }
+            if (!status.LastFailureReason.empty())
+            {
+                ImGui::TextWrapped("最後の失敗  %s（%s）", ReloadReasonLabel(status.LastFailureReason),
+                                   status.LastFailureReason.c_str());
+                ImGui::TextUnformatted("前の版を表示しています");
+                if (!status.LastOutputTail.empty())
+                {
+                    ImGui::TextUnformatted("AssetCook の出力の末尾");
+                    for (const auto& line : status.LastOutputTail)
+                    {
+                        ImGui::TextWrapped("%s", line.c_str());
+                    }
+                }
+            }
+        }
+
         void DrawLoadMilliseconds(double milliseconds)
         {
             if (milliseconds < 0.0)
@@ -333,6 +415,7 @@ namespace Game::GameModes
         m_Summaries.clear();
         m_Violations.clear();
         m_Totals = {};
+        m_SwapCount = 0;
         m_pWorld = nullptr;
         m_pRenderWorld = nullptr;
         m_pRenderResources = nullptr;
@@ -354,9 +437,25 @@ namespace Game::GameModes
         m_bClipFailed = false;
     }
 
+    void AssetPreviewView::RefreshAfterSwap()
+    {
+        if (!m_pData || m_SwapCount == m_pData->m_Reloader.GetSwapCount())
+        {
+            return;
+        }
+        const auto& reloader = m_pData->m_Reloader;
+        m_SwapCount = reloader.GetSwapCount();
+        size_t index = 0;
+        if (reloader.TryGetLastSwappedIndex(index) && index == m_AssetIndex)
+        {
+            // 選択中の資産だけ、旧版の画像とクリップの操作結果を破棄する。
+            SelectAsset(index);
+        }
+        RebuildSummaries();
+    }
+
     void AssetPreviewView::RebuildSummaries()
     {
-        SelectAsset(0);
         m_Summaries.clear();
         m_Violations.clear();
         const auto& instances = m_pData->m_Instances;
@@ -372,7 +471,7 @@ namespace Game::GameModes
                 InspectAssetPreviewStaticModel(m_pRenderResources->MegaGeometry(), instance.MegaMesh,
                                                *m_pRenderResources, input);
             }
-            else if (const auto* result = FindSkeletalResult(*m_pData, instance))
+            else if (const auto* result = FindSkeletalResult(instance))
             {
                 InspectAssetPreviewSkeletal(*result->Asset, instance.ResolveSkinnedMesh(*m_pWorld),
                                             *m_pRenderResources, input);
@@ -491,6 +590,7 @@ namespace Game::GameModes
         auto& instances = m_pData->m_Instances;
         if (m_Summaries.size() != instances.size())
         {
+            SelectAsset(0);
             RebuildSummaries();
         }
         if (instances.empty())
@@ -512,6 +612,11 @@ namespace Game::GameModes
         auto& instance = instances[m_AssetIndex];
         const auto& summary = m_Summaries[m_AssetIndex];
         ImGui::TextWrapped("%s  %s", instance.bSkeletal ? "骨格" : "静的", instance.Path.c_str());
+        const auto statuses = m_pData->m_Reloader.GetStatuses();
+        if (m_AssetIndex < statuses.size())
+        {
+            DrawReloadStatus(statuses[m_AssetIndex]);
+        }
         DrawLoadMilliseconds(instance.LoadMilliseconds);
         if (!instance.bSkeletal)
         {
@@ -539,7 +644,7 @@ namespace Game::GameModes
         if (instance.bSkeletal)
         {
             ImGui::Text("選んだ資産の骨格の線  %zu 本", instance.BonePairs.size());
-            const auto* result = FindSkeletalResult(*m_pData, instance);
+            const auto* result = FindSkeletalResult(instance);
             auto* component = instance.ResolveSkinnedMesh(*m_pWorld);
             if (result && component && ImGui::CollapsingHeader("クリップ", ImGuiTreeNodeFlags_DefaultOpen))
             {
@@ -579,6 +684,11 @@ namespace Game::GameModes
                 if (ImGui::CollapsingHeader("制約の違反", ImGuiTreeNodeFlags_DefaultOpen))
                 {
                     DrawViolations();
+                }
+                if (!m_pData->m_Reloader.IsEnabled())
+                {
+                    ImGui::TextWrapped("再読み込みは無効です（%s）",
+                                       ReloadReasonLabel(m_pData->m_Reloader.GetDisabledReason()));
                 }
                 if (ImGui::CollapsingHeader("読み込めなかったもの"))
                 {

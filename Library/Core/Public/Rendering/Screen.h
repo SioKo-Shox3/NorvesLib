@@ -179,7 +179,8 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief VSync設定
+         * @brief 垂直同期を設定する。値が変わるとスワップチェーンを作り直す。
+         * @note 描画の静止点でだけ呼ぶ。
          */
         void SetVSync(bool bEnabled);
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }

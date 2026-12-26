@@ -2,6 +2,7 @@
 #include "Engine/FixedStepScheduler.h"
 #include "Engine/SimulationPauseState.h"
 #include "Engine/FrameClock.h"
+#include "Engine/FramePacer.h"
 #include "Ecs/EcsScheduler.h"
 #include "Engine/Engine.h"
 #include "Engine/NorvesEngine.h"
@@ -13,6 +14,8 @@
 #include "Application/IApplication.h"
 #include "Application/IWindow.h"
 #include "Platform/PlatformApplicationFactory.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformProcess.h"
 #include "Rendering/FrameCaptureHdrWriter.h"
 #include "Rendering/GpuParticle/GpuParticleSimulationPass.h"
 #include "Rendering/RenderWorld.h"
@@ -131,6 +134,24 @@ namespace
     };
 
     ApplicationLifecycleState GApplicationLifecycleState;
+
+    // 根拠のない仮のフレーム数。
+    constexpr uint32_t kStartupWarmupFrameCount = 4u;
+    // 根拠のない仮の間隔。Docs/Performance/ShaderStartup.md の記録を見て調整してよい。
+    constexpr std::chrono::minutes kPipelineCacheSaveInterval{5};
+
+    struct PipelineCacheRuntimeState
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        NorvesLib::RHI::PipelineCreationCounts CountsBeforeFirstVisibleFrame;
+        NorvesLib::RHI::PipelineCreationCounts CountsAtFirstVisibleFrame;
+        bool bCountsBeforeFirstVisibleFrameCaptured = false;
+        bool bFirstVisibleFrameCaptured = false;
+#endif
+        std::chrono::steady_clock::time_point LastSaveTime;
+    };
+
+    PipelineCacheRuntimeState GPipelineCacheRuntimeState;
 
     uint64_t ParsePositiveFrameCount(const TCHAR *pValueText, bool &bValid)
     {
@@ -870,6 +891,16 @@ namespace
         return argument == String(TEXT("--capture-deterministic"));
     }
 
+    bool IsPipelineCacheOption(const String& argument)
+    {
+        return argument.find(TEXT("--pipeline-cache=")) == 0;
+    }
+
+    bool IsNoWarmupOption(const String& argument)
+    {
+        return argument == TEXT("--no-warmup");
+    }
+
     // --capture-ui: --capture-png の撮影に画面空間の Canvas（製品の UI）を載せる（値を取らない）。
     bool IsCaptureUiOption(const String& argument)
     {
@@ -1385,7 +1416,8 @@ namespace NorvesLib::Core::Engine
 
     ApplicationProcessor::ApplicationProcessor()
         : m_FixedStepScheduler(Container::MakeUnique<FixedStepScheduler>()),
-          m_FrameClock(Container::MakeUnique<FrameClock>())
+          m_FrameClock(Container::MakeUnique<FrameClock>()),
+          m_FramePacer(Container::MakeUnique<FramePacer>())
     {
     }
 
@@ -1455,6 +1487,7 @@ namespace NorvesLib::Core::Engine
         if (!m_FixedStepScheduler->SetRate(fixedRate))
         { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return false; }
         GApplicationLifecycleState = {};
+        GPipelineCacheRuntimeState = {};
         m_FatalErrorSnapshot = {};
         m_bHasFatalErrorSnapshot = false;
         m_bDeviceLostAwaitingReport = false;
@@ -1481,12 +1514,6 @@ namespace NorvesLib::Core::Engine
         {
             NORVES_LOG_ERROR("SkeletalAssets", "owner骨格sessionの開始に失敗しました");
             return false;
-        }
-
-        // ターゲットフレームレートを設定
-        if (config.TargetFrameRate > 0.0f)
-        {
-            m_TargetFrameTime = 1.0f / config.TargetFrameRate;
         }
 
         m_bPauseOnFocusLoss = config.Display.bPauseOnFocusLoss;
@@ -1547,6 +1574,8 @@ namespace NorvesLib::Core::Engine
         bool bCaptureUi = false;
         bool bEnableCanvasView = config.bEnableCanvasView;
         bool bBoardInstanceBatchingEnabled = true;
+        bool bPipelineCacheEnabled = true;
+        bool bSkipWarmup = false;
         Rendering::RenderingMainViewRenderer mainViewRenderer = Rendering::RenderingMainViewRenderer::Raster;
         uint32_t pathTracingSamplesPerFrame = 1u;
         Rendering::PathTracingTransportScope pathTracingTransport =
@@ -2018,6 +2047,26 @@ namespace NorvesLib::Core::Engine
                 bCaptureUi = true;
             }
 
+            if (IsPipelineCacheOption(args[i]))
+            {
+                if (args[i] == TEXT("--pipeline-cache=off") || args[i] == TEXT("--pipeline-cache=on"))
+                {
+                    bPipelineCacheEnabled = args[i] == TEXT("--pipeline-cache=on");
+                    LOG_INFO("PIPELINE_CACHE_OPTION value=%s 起動引数を受け付けました",
+                             bPipelineCacheEnabled ? "on" : "off");
+                }
+                else
+                {
+                    LOG_WARNING("PIPELINE_CACHE_OPTION_INVALID 起動引数 --pipeline-cache には on または off を指定してください");
+                }
+            }
+
+            if (IsNoWarmupOption(args[i]))
+            {
+                bSkipWarmup = true;
+                LOG_INFO("PIPELINE_WARMUP_OPTION enabled=0 起動引数 --no-warmup を受け付けました");
+            }
+
             if (IsCaptureDeterministicOption(args[i]))
             {
                 bCaptureDeterministic = true;
@@ -2358,6 +2407,19 @@ namespace NorvesLib::Core::Engine
             deviceDesc.Overrides = capabilityOverrides;
 #endif
 
+            const auto& userDataDir = NorvesLib::Core::GEngine.GetRuntimePaths().GetUserDataDirectory();
+            if (bPipelineCacheEnabled && !userDataDir.empty())
+            {
+                deviceDesc.PipelineCachePath =
+                    Platform::JoinPath(Platform::JoinPath(userDataDir, "PipelineCache"), "pipeline_cache.bin");
+                LOG_INFO("PIPELINE_CACHE path=\"%s\" キャッシュの保存先を設定しました", deviceDesc.PipelineCachePath.c_str());
+            }
+            else
+            {
+                LOG_INFO("PIPELINE_CACHE disabled reason=%s ディスクのキャッシュを無効にしました",
+                         bPipelineCacheEnabled ? "no_user_data_dir" : "argument");
+            }
+
             RHI::RHIDeviceCreateFailure deviceFailure;
             m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
             if (!m_Device)
@@ -2410,7 +2472,9 @@ namespace NorvesLib::Core::Engine
             renderSettings.Width = static_cast<uint32_t>(clientWidth);
             renderSettings.Height = static_cast<uint32_t>(clientHeight);
             renderSettings.BackBufferCount = 2;
-            renderSettings.bVSync = true;
+            // 起動設定の表示設定（保存した設定を重ねて補正した値）を使う。
+            renderSettings.bVSync = GEngine->GetDisplaySettings().bVSync;
+            renderSettings.RenderScale = GEngine->GetDisplaySettings().RenderScale;
             renderSettings.bEnableMultiThreadedRendering = bEnableMultiThreadedRendering;
             renderSettings.bEnableValidation = config.bEnableRHIValidation;
             renderSettings.MainViewRenderer = mainViewRenderer;
@@ -2683,6 +2747,35 @@ namespace NorvesLib::Core::Engine
         {
             registry->CloseInitializationWindow();
         }
+
+        if (!bSkipWarmup)
+        {
+            bool bWarmupSucceeded = false;
+            try
+            {
+                bWarmupSucceeded = GEngine->GetRenderWorld().GetRenderingCoordinator().RunWarmupFrames(kStartupWarmupFrameCount);
+            }
+            catch (const std::exception& exception)
+            {
+                GEngine->ReportFatalError(&exception, exception.what());
+                return false;
+            }
+            catch (...)
+            {
+                GEngine->ReportFatalError(nullptr, "不明な例外");
+                return false;
+            }
+            if (!bWarmupSucceeded)
+            {
+                LOG_WARNING("PIPELINE_WARMUP result=failed パイプラインのウォームアップを完了できなかったため、起動を続けます");
+            }
+        }
+#if NORVES_BUILD_DEVELOPMENT
+        GPipelineCacheRuntimeState.CountsBeforeFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
+        GPipelineCacheRuntimeState.bCountsBeforeFirstVisibleFrameCaptured = true;
+#endif
+        GPipelineCacheRuntimeState.LastSaveTime = std::chrono::steady_clock::now();
+
         GEngine->SetRunning(true);
         GApplicationLifecycleState.bRunning = true;
         transaction.Commit();
@@ -2705,6 +2798,13 @@ namespace NorvesLib::Core::Engine
     {
         m_FixedStepScheduler->ResetRemainder();
         m_FixedFrameClock.ResetCarry();
+    }
+
+    void ApplicationProcessor::ResetFrameClock()
+    {
+        m_LastFrameTimeNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        m_FramePacer->Reset();
     }
 
     bool ApplicationProcessor::BeginFrameDeltaReplay(const Container::VariableArray<int64_t>& rawDeltaNanoseconds)
@@ -2995,6 +3095,11 @@ namespace NorvesLib::Core::Engine
             if (lifecycle.bRenderWorld)
             {
                 GEngine->GetRenderWorld().WaitForRender();
+#if NORVES_BUILD_DEVELOPMENT
+                auto& pipelineCache = GPipelineCacheRuntimeState;
+                pipelineCache.bFirstVisibleFrameCaptured = GEngine->GetRenderWorld().GetRenderingCoordinator()
+                    .TryGetPipelineCreationCountsAtFirstVisibleFrame(pipelineCache.CountsAtFirstVisibleFrame);
+#endif
                 GEngine->GetRenderWorld().QuiesceAsyncAssetProducersAndWait();
             }
             ReportUnrecordedDeviceLost("GPU の致命的なエラーが記録されないまま終了処理に入りました");
@@ -3071,6 +3176,33 @@ namespace NorvesLib::Core::Engine
             if (lifecycle.bDevice)
             {
                 ReportUnrecordedDeviceLost("終了処理の最後の GPU の待機で致命的なエラーを受けました");
+#if NORVES_BUILD_DEVELOPMENT
+                const auto& pipelineCache = GPipelineCacheRuntimeState;
+                if (m_Device && pipelineCache.bFirstVisibleFrameCaptured)
+                {
+                    const auto counts = m_Device->GetPipelineCreationCounts();
+                    const auto& firstVisibleFrame = pipelineCache.CountsAtFirstVisibleFrame;
+                    const auto graphics = static_cast<unsigned long long>(counts.Graphics - firstVisibleFrame.Graphics);
+                    const auto compute = static_cast<unsigned long long>(counts.Compute - firstVisibleFrame.Compute);
+                    const auto rt = static_cast<unsigned long long>(counts.RayTracing - firstVisibleFrame.RayTracing);
+                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレームの後の作成呼び出し数",
+                             graphics + compute + rt, graphics, compute, rt);
+
+                    if (pipelineCache.bCountsBeforeFirstVisibleFrameCaptured)
+                    {
+                        const auto& before = pipelineCache.CountsBeforeFirstVisibleFrame;
+                        const auto firstGraphics = static_cast<unsigned long long>(firstVisibleFrame.Graphics - before.Graphics);
+                        const auto firstCompute = static_cast<unsigned long long>(firstVisibleFrame.Compute - before.Compute);
+                        const auto firstRt = static_cast<unsigned long long>(firstVisibleFrame.RayTracing - before.RayTracing);
+                        LOG_INFO("PIPELINE_CREATE_FIRST_VISIBLE_FRAME count=%llu graphics=%llu compute=%llu rt=%llu 最初の可視フレームの中の作成呼び出し数（ウォームアップの漏れ）",
+                                 firstGraphics + firstCompute + firstRt, firstGraphics, firstCompute, firstRt);
+                    }
+                }
+                else
+                {
+                    LOG_INFO("PIPELINE_CREATE_AFTER_WARMUP_UNAVAILABLE reason=no_visible_frame");
+                }
+#endif
                 m_Device.reset();
                 lifecycle.bDevice = false;
             }
@@ -3200,6 +3332,8 @@ namespace NorvesLib::Core::Engine
             m_FrameClock->ResetFixedTimeline();
         }
         const int64_t rawDeltaNanoseconds = AcquireFrameDeltaNanoseconds();
+        // 上限の待ちの起点にする、このフレームの Tick の開始の実測時刻(steady_clock のナノ秒)
+        const int64_t frameStartNanoseconds = m_LastFrameTimeNanoseconds;
         const float deltaTime = ClampVariableDeltaTime(rawDeltaNanoseconds);
         GEngine->SetDeltaTime(deltaTime);
         // 入力はゲーム用100ms clampの前の実dtで評価し、OnUpdateから同frame値を読める。
@@ -3343,12 +3477,20 @@ namespace NorvesLib::Core::Engine
             handler->OnPreRender();
         }
 
+        const DisplaySettings& display = GEngine->GetDisplaySettings();
+        // 撮影の間は、窓の前後や最小化に左右されないよう間引かず描画も飛ばさない
+        const bool bCapturing = bDeterministicCapture || !m_CapturePngPath.empty();
+        const bool bForeground = bCapturing || !m_HasWindowInputFocus || m_WindowInputFocused;
+        const Detail::BackgroundFramePolicy pacing = Detail::SelectBackgroundFramePolicy(
+            bForeground, m_bFramePacingMinimized && !bCapturing,
+            display.FrameRateLimit, display.BackgroundFrameRateLimit, display.MinimizedWaitMilliseconds);
+
         bool bRenderedExitReached = false;
         uint64_t renderedFrameCount = 0;
         // 描画処理
         {
             auto &renderWorld = GEngine->GetRenderWorld();
-            if (renderWorld.IsInitialized())
+            if (renderWorld.IsInitialized() && !pacing.bSkipRender)
             {
                 // 撮影では決定的かどうかに関わらず、GameMode が読み込み後の組み立て（大きな球の生成など）を終えて
                 // SceneReady になるまでを読み込み中として数える。
@@ -3557,6 +3699,11 @@ namespace NorvesLib::Core::Engine
                     bRenderedExitReached = false;
                 }
             }
+            else if (pacing.bSkipRender)
+            {
+                // デバッグの線は描画時にだけ消えるため、最小化の間に積もらないようここで消す。
+                NorvesLib::Core::GEngine.GetDebugDraw().Clear();
+            }
         }
 
         // OnPostRender呼び出し
@@ -3588,6 +3735,16 @@ namespace NorvesLib::Core::Engine
         // 入力システムのフレーム終了
         GEngine->GetInputSystem().EndFrame();
 
+        if (m_Device)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - GPipelineCacheRuntimeState.LastSaveTime >= kPipelineCacheSaveInterval)
+            {
+                m_Device->SavePipelineCache(NorvesLib::RHI::PipelineCacheSavePolicy::OnlyIfGrown);
+                GPipelineCacheRuntimeState.LastSaveTime = now;
+            }
+        }
+
 #if NORVES_ENABLE_STATS
         if (bTraceActive)
         {
@@ -3602,6 +3759,31 @@ namespace NorvesLib::Core::Engine
             static_cast<double>(Debug::FrameTimeline::TicksPerSecond()));
         GEngine->GetRenderWorld().EndFrameStats(gtMs, frameStatsFlags);
 #endif
+
+        // フレームの終わりで、上限の予定の時刻まで待つ。最小化の間は描画を飛ばした代わりに、
+        // メッセージが届くまで最長で設定の時間だけ待つ（Tick は回し続ける）。
+        if (!GEngine->IsExitRequested())
+        {
+            if (pacing.bSkipRender)
+            {
+                m_FramePacer->Reset();
+                if (pacing.MinimizedWaitMilliseconds > 0)
+                {
+                    (void)Platform::WaitForPlatformMessages(pacing.MinimizedWaitMilliseconds);
+                }
+            }
+            else
+            {
+                m_FramePacer->SetFrameRateLimit(pacing.FrameRateLimit);
+                const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                const int64_t target = m_FramePacer->AdvanceTarget(frameStartNanoseconds, now);
+                if (target > now)
+                {
+                    Platform::PreciseSleepUntil(target, Detail::FramePacerSpinTailNanoseconds);
+                }
+            }
+        }
     }
 
     // この接続が所有する 1 件だけを積み外す。理由の変更通知は同期なので、先に所有状態を更新する。
@@ -3998,19 +4180,42 @@ namespace NorvesLib::Core::Engine
         auto* platformApp=sourceEngine ? sourceEngine->GetPlatformApp() : nullptr;
         bool exitRequested=false;int exitCode=0;
         uint32_t closeRequestCount = 0;
+        const auto hasPendingMinimize = [this] {
+            // 通知を保存できなかった場合は、最小化を見落とさないようにする。
+            if (m_bMinimizedQueueOverflow) return true;
+            for (bool minimized : m_PendingMinimized)
+            {
+                if (minimized) return true;
+            }
+            return false;
+        };
+        bool bMinimizeSeen = false;
+        bool bClientSizeSent = false;
         if(platformApp)
         {
             platformApp->PumpMessages();
             if (GEngine != sourceEngine) return false;
+            bMinimizeSeen = hasPendingMinimize();
+            // 窓の移動・大きさの変更やメニューのモーダルのループは PumpMessages の中で回り、その間フレームは止まる。
+            // 窓がループの終わりを伝えたら、止まっていた時間を次のフレームの経過時間に入れない。
+            auto* mainWindow = sourceEngine->GetMainWindow();
+            if (mainWindow && mainWindow->ConsumeModalLoopExits() > 0)
+            {
+                ResetFrameClock();
+                LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop 窓の移動・大きさの変更またはメニューの操作が終わったのでフレームの時計を合わせ直しました");
+            }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
-            if (auto* mainWindow = sourceEngine->GetMainWindow())
+            // 前のフレームで最小化していた場合も、今回のメッセージ処理中に最小化を受けた場合も、
+            // 復元時に時計を合わせ直してから寸法を 1 回だけ渡す。
+            if (mainWindow && !m_bFramePacingMinimized && !bMinimizeSeen)
             {
                 int clientWidth = 0;
                 int clientHeight = 0;
                 if (mainWindow->GetClientSize(clientWidth, clientHeight))
                 {
                     sourceEngine->GetRenderWorld().Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+                    bClientSizeSent = true;
                 }
             }
             exitRequested=platformApp->IsExitRequested();
@@ -4059,8 +4264,27 @@ namespace NorvesLib::Core::Engine
         {
             GEngine->RequestExit(exitCode);return false;
         }
+        // 模擬の通知も含め、キューを空にする前に最小化の有無を確かめる。
+        bMinimizeSeen = bMinimizeSeen || hasPendingMinimize();
         DispatchMinimizedEvents();
         if (GEngine != sourceEngine) return false;
+
+        const bool bMinimized = IsInputWindowConnected() && m_bLastMinimized;
+        if ((m_bFramePacingMinimized || bMinimizeSeen) && !bMinimized)
+        {
+            ResetFrameClock();
+            if (auto* mainWindow = sourceEngine->GetMainWindow(); !bClientSizeSent && mainWindow)
+            {
+                int clientWidth = 0;
+                int clientHeight = 0;
+                if (mainWindow->GetClientSize(clientWidth, clientHeight))
+                {
+                    sourceEngine->GetRenderWorld().Resize(static_cast<uint32_t>(clientWidth), static_cast<uint32_t>(clientHeight));
+                }
+            }
+            LOG_INFO("FRAME_CLOCK_RESET reason=restore 最小化から戻ったのでフレームの時計を合わせ直しました");
+        }
+        m_bFramePacingMinimized = bMinimized;
 
         uint32_t forced = 0;
         uint32_t allowed = 0;

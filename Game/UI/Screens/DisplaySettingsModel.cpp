@@ -1,0 +1,333 @@
+﻿// 表示設定の候補を作り、選んだ設定を窓と保存先に反映する。
+#include "DisplaySettingsModel.h"
+#include "Application/IWindow.h"
+#include "Engine/Engine.h"
+#include "Logging/LogMacros.h"
+#include "Save/SettingsStore.h"
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+namespace Game::UI
+{
+    using namespace NorvesLib::Core;
+    using Engine::ClientSize;
+    using Engine::MonitorInfo;
+    using Engine::WindowMode;
+    using NorvesLib::Core::Save::SettingsStore;
+
+    namespace
+    {
+        bool TryGetWindowedClientSize(const NorvesLib::IWindow& window, WindowMode mode, ClientSize& size)
+        {
+            return mode == WindowMode::Windowed && window.GetWindowMode() == WindowMode::Windowed &&
+                window.GetClientSize(size.Width, size.Height);
+        }
+
+        bool SameDeviceName(const char* left, const char* right)
+        {
+            const auto lower = [](char c)
+            {
+                return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+            };
+            for (size_t i = 0; i < Engine::MonitorDeviceNameCapacity; ++i)
+            {
+                if (lower(left[i]) != lower(right[i]))
+                {
+                    return false;
+                }
+                if (left[i] == '\0')
+                {
+                    return true;
+                }
+            }
+            return true;
+        }
+
+        size_t CycleIndex(size_t index, size_t count, int direction)
+        {
+            return direction > 0 ? (index + 1) % count : (index + count - 1) % count;
+        }
+
+        template<typename Choices, typename T>
+        T CycleChoice(const Choices& choices, T current, int direction)
+        {
+            const size_t count = std::size(choices);
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (choices[i] == current)
+                {
+                    return choices[CycleIndex(i, count, direction)];
+                }
+            }
+            return choices[0];
+        }
+    } // namespace
+
+    void DisplaySettingsModel::Attach(SettingsStore* store)
+    {
+        if (m_Store != store)
+        {
+            m_bDirty = false;
+        }
+        m_Store = store;
+        m_Pending = Engine::GEngine ? Engine::GEngine->GetDisplaySettings() : Engine::DisplaySettings{};
+        m_bPending = false;
+        m_bResolutionSelected = false;
+        m_SecondsSinceChange = 0.0f;
+
+        m_Monitors.clear();
+        if (IsAvailable())
+        {
+            m_Monitors = Engine::GEngine->GetMainWindow()->EnumerateMonitors();
+        }
+        RebuildResolutions();
+    }
+
+    void DisplaySettingsModel::Detach()
+    {
+        Flush();
+        m_bPending = false;
+        m_Store = nullptr;
+        m_bDirty = false;
+    }
+
+    bool DisplaySettingsModel::IsAvailable() const
+    {
+        return Engine::GEngine && Engine::GEngine->GetMainWindow();
+    }
+
+    bool DisplaySettingsModel::IsBorderless() const
+    {
+        return m_Pending.Mode == WindowMode::Borderless;
+    }
+
+    void DisplaySettingsModel::SetBorderless(bool bBorderless)
+    {
+        const auto mode = bBorderless ? WindowMode::Borderless : WindowMode::Windowed;
+        if (m_Pending.Mode != mode)
+        {
+            m_Pending.Mode = mode;
+            MarkPending();
+            RebuildResolutions();
+        }
+    }
+
+    size_t DisplaySettingsModel::GetMonitorCount() const
+    {
+        return m_Monitors.size();
+    }
+
+    size_t DisplaySettingsModel::GetMonitorIndex() const
+    {
+        size_t primary = 0;
+        for (size_t i = 0; i < m_Monitors.size(); ++i)
+        {
+            const auto& monitor = m_Monitors[i];
+            if (m_Pending.HasMonitorDeviceName() && SameDeviceName(m_Pending.MonitorDeviceName, monitor.DeviceName))
+            {
+                return i;
+            }
+            if (monitor.bPrimary)
+            {
+                primary = i;
+            }
+        }
+        return primary;
+    }
+
+    MonitorInfo DisplaySettingsModel::GetMonitor(size_t index) const
+    {
+        return index < m_Monitors.size() ? m_Monitors[index] : MonitorInfo{.Dpi = 0};
+    }
+
+    void DisplaySettingsModel::CycleMonitor(int direction)
+    {
+        if (direction == 0 || m_Monitors.size() < 2)
+        {
+            return;
+        }
+
+        const size_t next = CycleIndex(GetMonitorIndex(), m_Monitors.size(), direction);
+        const char* name = m_Monitors[next].DeviceName;
+        if (!SameDeviceName(name, m_Pending.MonitorDeviceName))
+        {
+            m_Pending.SetMonitorDeviceName(name);
+            MarkPending();
+            RebuildResolutions();
+        }
+    }
+
+    void DisplaySettingsModel::RebuildResolutions()
+    {
+        const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
+        const ClientSize requested{m_Pending.ClientWidth, m_Pending.ClientHeight};
+        if (!window)
+        {
+            m_CurrentResolution = requested;
+            m_Resolutions = {requested};
+            return;
+        }
+
+        ClientSize actual;
+        const bool bUseActual = !m_bPending && TryGetWindowedClientSize(*window, m_Pending.Mode, actual);
+        // 最大化した窓の実寸は外枠込みで収まる寸法を超えることがあるので、候補用の写しだけを補正する。
+        ClientSize current = bUseActual ? actual : requested;
+        m_Resolutions = window->GetResolutionCandidates(
+            m_Pending.Mode, m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : nullptr, current);
+        m_CurrentResolution = bUseActual ? actual : current;
+    }
+
+    ClientSize DisplaySettingsModel::GetResolution() const
+    {
+        return m_CurrentResolution;
+    }
+
+    bool DisplaySettingsModel::CanChangeResolution() const
+    {
+        return !IsBorderless() && std::any_of(m_Resolutions.begin(), m_Resolutions.end(), [this](ClientSize size)
+        {
+            return size != m_CurrentResolution;
+        });
+    }
+
+    void DisplaySettingsModel::CycleResolution(int direction)
+    {
+        if (direction == 0 || !CanChangeResolution())
+        {
+            return;
+        }
+        m_CurrentResolution = CycleChoice(m_Resolutions, m_CurrentResolution, direction);
+        m_Pending.ClientWidth = m_CurrentResolution.Width;
+        m_Pending.ClientHeight = m_CurrentResolution.Height;
+        m_bResolutionSelected = true;
+        MarkPending();
+    }
+
+    bool DisplaySettingsModel::GetVSync() const
+    {
+        return m_Pending.bVSync;
+    }
+
+    void DisplaySettingsModel::SetVSync(bool bVSync)
+    {
+        if (m_Pending.bVSync != bVSync)
+        {
+            m_Pending.bVSync = bVSync;
+            MarkPending();
+        }
+    }
+
+    uint32_t DisplaySettingsModel::GetFrameRateLimit() const
+    {
+        return m_Pending.FrameRateLimit;
+    }
+
+    void DisplaySettingsModel::CycleFrameRateLimit(int direction)
+    {
+        if (direction == 0)
+        {
+            return;
+        }
+        const auto next = CycleChoice(kFrameRateLimitChoices, m_Pending.FrameRateLimit, direction);
+        if (m_Pending.FrameRateLimit != next)
+        {
+            m_Pending.FrameRateLimit = next;
+            MarkPending();
+        }
+    }
+
+    void DisplaySettingsModel::MarkPending()
+    {
+        m_bPending = true;
+        m_SecondsSinceChange = 0.0f;
+    }
+
+    void DisplaySettingsModel::Tick(float realDeltaSeconds)
+    {
+        const auto* window = Engine::GEngine ? Engine::GEngine->GetMainWindow() : nullptr;
+        if (window && window->IsMinimized())
+        {
+            return;
+        }
+        if (!m_bPending)
+        {
+            ClientSize actual;
+            if (window && TryGetWindowedClientSize(*window, m_Pending.Mode, actual) && actual != m_CurrentResolution)
+            {
+                RebuildResolutions();
+            }
+            return;
+        }
+        if (realDeltaSeconds < 0.0f || std::isnan(realDeltaSeconds))
+        {
+            return;
+        }
+        m_SecondsSinceChange += realDeltaSeconds;
+        if (m_SecondsSinceChange >= kDisplayApplyDebounceSeconds)
+        {
+            Flush();
+        }
+    }
+
+    void DisplaySettingsModel::Flush()
+    {
+        if (!m_bPending || !Engine::GEngine)
+        {
+            return;
+        }
+        auto* window = Engine::GEngine->GetMainWindow();
+        if (window && window->IsMinimized())
+        {
+            // 窓には復元後に反映する。そのまま終了しても選んだ値が残るよう、先に保存先に渡す。
+            UpdateStore();
+            return;
+        }
+        m_bPending = false;
+        bool bApplied = Engine::GEngine->ApplyDisplaySettings(m_Pending);
+        if (bApplied && m_bResolutionSelected && m_Pending.Mode == WindowMode::Windowed)
+        {
+            // エンジンは前回と同じ要求寸法の適用を省くため、選び直した寸法を窓に直接渡す。
+            bApplied = window && window->SetClientSize(m_Pending.ClientWidth, m_Pending.ClientHeight);
+            m_bResolutionSelected = false;
+        }
+        if (!bApplied)
+        {
+            NORVES_LOG_WARNING("DisplaySettingsModel", "表示の設定を窓に反映できませんでした。");
+        }
+        m_Pending = Engine::GEngine->GetDisplaySettings();
+        RebuildResolutions();
+        // 窓への反映に失敗してもエンジンは要求した値を保持するため、その値は保存しない。
+        if (bApplied)
+        {
+            UpdateStore();
+        }
+    }
+
+    void DisplaySettingsModel::UpdateStore()
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+
+        const auto& current = m_Store->Get();
+        auto settings = current;
+        // ボーダレスでもウィンドウ表示に戻したときの寸法を保存する。
+        settings.ResolutionWidth = static_cast<uint32_t>(m_Pending.ClientWidth);
+        settings.ResolutionHeight = static_cast<uint32_t>(m_Pending.ClientHeight);
+        settings.bFullscreen = IsBorderless();
+        settings.MonitorDeviceName = m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : "";
+        settings.bVSync = m_Pending.bVSync;
+        settings.FrameRateLimit = m_Pending.FrameRateLimit;
+        if (settings == current)
+        {
+            return;
+        }
+
+        if (m_Store->Set(settings))
+        {
+            m_bDirty = true;
+        }
+    }
+} // namespace Game::UI

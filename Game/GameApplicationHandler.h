@@ -33,6 +33,10 @@
 #include "Scenes/SceneCycleSmoke.h"
 #include "Scenes/SceneViewSwitch.h"
 #include "Scripting/M6ScriptSmokeController.h"
+#include "Session/GameSession.h"
+#include "UI/GameUiHost.h"
+#include "UI/Map/MapRuntime.h"
+#include "World/FastTravel/FastTravelRuntime.h"
 #include "Debug/DebugCameraOverride.h"
 #include "Debug/DebugToolInput.h"
 
@@ -88,6 +92,7 @@ namespace Game
         virtual void OnPostRender() override;
         virtual void OnPreShutdown() override;
         virtual void OnShutdown() override;
+        NorvesLib::Core::Application::ECloseRequestResponse OnCloseRequested() override;
 
         // フォーカスイベント
         virtual void OnFocusGained() override;
@@ -211,6 +216,17 @@ namespace Game
     private:
         bool ProvideSaveSnapshot(NorvesLib::Core::Container::String& payloadUtf8);
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
+        void ResetProgressForNewGame();
+        void RestoreLoadedProgress();
+        // 前のプレイの撃破の保留と遭遇領域の実行状態を消す。進行データを適用する前に呼ぶ。
+        void ClearEncounterRuntime();
+        bool ApplyProgressSaveData();
+        void RequestQuitConfirm();
+        void CaptureMapProgress(Game::Save::ProgressSaveData& out);
+        void WriteBackMapProgress();
+        void ApplyMapProgress();
+        void AttachSceneMap();
+        void UpdateSceneMap();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
@@ -239,7 +255,20 @@ namespace Game
         uint32_t m_AudioSmokeFootstepsPlayed = 0;
         uint32_t m_AudioSmokeFootstepsFailed = 0;
 
+        bool m_bGameFlow = false;
+        Game::Session::GameSession m_GameSession;
+        Game::Session::GameFlowConfig m_GameFlowConfig;
+        Game::UI::GameUiHost m_UiHost;
+        // 地図のデストラクタからも書き戻せるように、進行データを地図より後に破棄する。
         Game::Save::ProgressSaveData m_ProgressSaveData;
+        // 地図の切り替えによる書き戻しで、ロード時の発見状況が変わらないようにする。
+        Game::Save::ProgressSaveData m_PendingLoadedProgress;
+        bool m_bHasPendingLoadedProgress = false;
+        /// 全画面の地図とミニマップ、発見済みの格子を管理する
+        Game::UI::Map::MapRuntime m_MapRuntime;
+        Game::FastTravel::FastTravelRuntime m_FastTravel;
+        NorvesLib::Core::Container::String m_SceneMapRegion;    // 現在のシーンの地域。空ならダミーの地図を使う。
+        NorvesLib::Core::Container::String m_AttachedMapRegion; // 最後に取り付けを試みた地域。
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =

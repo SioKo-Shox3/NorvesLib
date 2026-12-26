@@ -1,0 +1,5 @@
+﻿// 部分束縛したテクスチャ配列で切り抜き材質の被覆率を判定する RTGI の入口。
+#version 460
+#define NORVES_RAY_ALPHA_CLIP 1
+#define NORVES_RAY_ALPHA_TEXTURE_UPDATE_AFTER_BIND 1
+#include "RTGI/DiffuseIndirectMain.glsl"
