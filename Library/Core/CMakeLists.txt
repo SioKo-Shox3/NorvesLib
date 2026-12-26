@@ -247,6 +247,7 @@ set(PRIVATE_SOURCES
     Private/Debug/ChromeTraceWriter.cpp
     Private/Debug/FrameStatsHistory.cpp
     Private/Debug/HitchDetector.cpp
+    Private/Debug/PerfBudget.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -483,6 +484,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/BloomPass.cpp
     Private/Rendering/SSAOPass.cpp
     Private/Rendering/QualityManager.cpp
+    Private/Rendering/DynamicResolutionController.cpp
     Private/Rendering/FXAAPass.cpp
     Private/Rendering/UpscalePass.cpp
     Private/Rendering/SSRPass.cpp
@@ -790,6 +792,7 @@ set(PUBLIC_HEADERS
     Public/Debug/ChromeTraceWriter.h
     Public/Debug/FrameStatsHistory.h
     Public/Debug/HitchDetector.h
+    Public/Debug/PerfBudget.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -1076,6 +1079,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/SSAOPass.h
     Public/Rendering/QualitySettings.h
     Public/Rendering/QualityManager.h
+    Public/Rendering/DynamicResolutionController.h
     Public/Rendering/FXAAPass.h
     Public/Rendering/UpscalePass.h
     Public/Rendering/SSRPass.h

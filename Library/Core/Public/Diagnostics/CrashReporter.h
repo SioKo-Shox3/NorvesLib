@@ -81,11 +81,15 @@ namespace NorvesLib::Core::Diagnostics
      * @brief 報告の保存先のルートを設定し、指定の有無にかかわらず InitializeCrashReporter を呼ぶ
      *
      * 報告は `<root>/Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` に書く。
+     * 設定した保存先でも一時フォルダでも、フォルダ名にはビルド ID の先頭から最大 96 文字を使う。
+     * パスの上限 1,024 文字から、連番、最長のファイル名、終端を含めてビルド ID 以外の文字数を引く。
+     * ビルド ID が残りの文字数を超える場合は末尾を切り、残りがなければビルド ID を省く。
+     * report.txt の build_id にはビルド ID 全体を記録する。
      * 起動時に Reports で一時ファイルと子フォルダの作成を試し、既存の .session を置き換えられるかも確かめる。
      * どれかに失敗した場合や nullptr または空文字を渡した場合は未設定に戻し、
-     * SetCrashFallbackFolderName で決めた退避先を使う。
+     * SetCrashFallbackFolderName の規則で一時フォルダに退避する。
      *
-     * @return 保存先を設定でき、InitializeCrashReporter が true を返した場合は true。
+     * @return 退避先を使う場合も InitializeCrashReporter の戻り値を返す。
      * 保存先が長すぎる場合は、保存先を変えずに false を返す。
      */
     bool ConfigureStorage(const wchar_t* rootDirectory) noexcept;
@@ -96,20 +100,34 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief 前回の .session を調べるため、今回の保存先にかかわらず設定時に指定した Reports のパスを返す。未指定なら空。 */
     void GetRequestedCrashReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept;
 
-    /** @brief %TEMP%/NorvesLib/<名前>/Reports のパスを返す。作成や保存先の切り替えは行わず、取得できなければ空にする。 */
+    /**
+     * @brief 一時フォルダの下で前回の .session を探す Reports のパスを返す。
+     * 保存時と同じく SetCrashFallbackFolderName の規則でパスを決める。
+     * フォルダの作成や保存先の切り替えは行わず、取得できなければ空にする。
+     */
     void GetCrashFallbackReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept;
 
     /**
-     * @brief 保存先が決まる前や書き込めないときの退避先 %TEMP%/NorvesLib/<名前>/ の名前を設定する。
-     * nullptr または空文字なら %TEMP%/NorvesLib/ を使う。ASCII の英数字と '-'、'_'、'.' 以外は
-     * '_' に置き換え、先頭の 64 文字までを使う。'.' と '..' だけの名前は同じ長さの '_' に置き換える。
+     * @brief 一時フォルダの下の NorvesLib/<名前>/Reports に使うアプリ名を設定する。
+     * アプリ名と一時フォルダのパスが同じなら、ビルドが変わっても同じ名前を選ぶ。
+     * ユーザーデータのフォルダ名に使える 255 文字以下の名前なら、一時フォルダを拡張パスで表し、
+     * ビルド ID を 0 文字として、時刻の後の '-'、連番 -9、最長のファイル名、終端まで数える。
+     * パス全体が 1,024 文字（CrashPathChars）に収まれば元の名前を使う。
+     * これらの条件を満たさない場合や拡張パスにできない場合は名前を置き換える。
+     * 元の名前が Windows の予約名なら、同じフォルダを指す \\?\ で始まる拡張パスを使う。
+     * 今回のビルド ID（先頭 96 文字まで）で最長の報告フォルダのパスが 247 文字、
+     * またはファイルのパスが 259 文字を超える場合も同様。どちらも終端は数えない。
+     * 名前を置き換える場合は一時フォルダのパスの書き方を変えない。
+     * 置き換えには先頭の 64 文字までを使い、ASCII の英数字と '-'、'_'、'.' 以外を '_' に置き換える。
+     * '.' と '..' はそれぞれ '_' と '__' に置き換える。nullptr または空文字なら NorvesLib/Reports を使う。
      */
     void SetCrashFallbackFolderName(const wchar_t* name) noexcept;
 
     /**
      * @brief 起動設定から報告の保存先と窓の抑止を決める。ヒープを使うため、平常時に呼ぶ。
-     * Boot::ResolveUserDataFolderName の結果を退避先の名前にし、RuntimePaths::CollectProcessInputs と
-     * RuntimePaths::Resolve で得たユーザーデータの場所を Platform::Utf8ToWide で変換する。
+     * Boot::ResolveUserDataFolderName の結果から SetCrashFallbackFolderName と同じ規則で退避先の名前を決める。
+     * 途中に NUL があれば元の名前は使わず、NUL の手前までを置き換えの対象にする。
+     * RuntimePaths::CollectProcessInputs と RuntimePaths::Resolve で得たユーザーデータの場所を Platform::Utf8ToWide で変換する。
      * Boot::ShouldSuppressFatalErrorDialog の判定を保存する。
      * @return 変換したパス（空なら nullptr）を渡した ConfigureStorage(const wchar_t*) の戻り値。
      */
@@ -123,7 +141,7 @@ namespace NorvesLib::Core::Diagnostics
 
     /**
      * @brief <root>/Reports を作り、末尾の区切りを除いたパスを呼び出し側の out に書く。
-     * 保存先が未設定か作れない場合は %TEMP%/NorvesLib/<名前>/Reports を使う。
+     * 保存先が未設定か作れない場合は GetCrashFallbackReportsDirectory と同じ退避先を使う。
      * 報告中の静的な作業領域は使わない。outChars は終端を含むバッファの文字数。
      * @return 終端を除いた文字数。失敗した場合は 0。
      */

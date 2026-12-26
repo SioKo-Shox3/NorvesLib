@@ -3,6 +3,7 @@
 #include "Container/UnorderedMap.h"
 #include "Container/UnorderedSet.h"
 #include "Debug/DebugConfig.h"
+#include "Rendering/DynamicResolutionController.h"
 #include "Rendering/QualitySettings.h"
 #include "Thread/Atomic.h"
 
@@ -64,6 +65,19 @@ namespace NorvesLib::Core::Rendering
         const QualityTierSettings& GetSettings(QualityTier tier) const;
         const QualityTierSettings& GetCurrentSettings() const;
 
+        // 正の目標は全ティアに優先する。0 で表の値に戻す。
+        void SetDynamicResolutionTargetOverride(float targetGpuMs);
+        void SetDynamicResolutionAllowed(bool bAllowed);
+        // パケットの確保前に、完了した標本をフレーム番号の昇順で渡す。ティアや表示設定の適用直後は空の配列を渡す。
+        // 許可または目標がなければ 1.0 を返す。使える段が 1 つなら GPU 時間を集めず、その倍率を返す。
+        float UpdateDynamicResolution(float displayScale, uint64_t nextFrameNumber,
+                                      const Container::VariableArray<DynamicResolutionSample>& samples);
+        bool IsDynamicResolutionActive() const;
+        float GetDynamicResolutionTargetGpuMs() const;
+        float GetDynamicResolutionSmoothedGpuMs() const;
+        // 段の変更を決めた標本の時間。設定し直した直後は 0。
+        float GetDynamicResolutionDecisionGpuMs() const { return m_DynamicResolutionDecisionGpuMs; }
+
         // 各機能が追加の設定を登録し、終了時に解除する。再登録すると既定値を上書きする。
         // 登録したキーについて、値のないティアを登録時の既定値で補い、High ≥ Medium ≥ Low の順が崩れていれば警告する。
         void RegisterExtraKnob(Identity key, float defaultValue);
@@ -77,6 +91,16 @@ namespace NorvesLib::Core::Rendering
         float GetExtraKnob(Identity key, float fallback) const;
 
     private:
+        void ConfigureDynamicResolution(float displayScale, float targetGpuMs, uint64_t nextFrameNumber);
+
+        DynamicResolutionController m_DynamicResolution;
+        float m_DynamicResolutionTargetOverride = 0.0f;
+        float m_DynamicResolutionDisplayScale = 0.0f;
+        float m_DynamicResolutionDecisionGpuMs = 0.0f;
+        QualityTier m_DynamicResolutionTier = QualityTier::High;
+        bool m_bDynamicResolutionAllowed = false;
+        bool m_bDynamicResolutionConfigured = false;
+
         QualityTierTable m_Table;
         QualityTier m_RequestedTier = QualityTier::High;
         QualityTier m_AppliedTier = QualityTier::High;

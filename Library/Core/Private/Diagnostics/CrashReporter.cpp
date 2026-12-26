@@ -9,11 +9,13 @@
 #include "Diagnostics/GpuFaultSnapshot.h"
 #include "Platform/PlatformCrash.h"
 #include "Platform/PlatformFile.h"
+#include "Platform/PlatformPaths.h"
 #include "Platform/PlatformString.h"
 #include "Platform/RuntimePaths.h"
 #include "Text/Utf8.h"
 
 #include <algorithm>
+#include <iterator>
 #include <type_traits>
 
 namespace NorvesLib::Core::Diagnostics
@@ -21,6 +23,12 @@ namespace NorvesLib::Core::Diagnostics
     namespace
     {
         constexpr uint32_t MaxFallbackFolderChars = 64;
+        constexpr uint32_t MaxAppFolderChars = 255;
+        constexpr uint32_t MaxDirectoryBuildIdChars = 96;
+        // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
+        constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
+        constexpr uint32_t SequenceSuffixChars = std::size(L"-9") - 1;
+        constexpr uint32_t FileSuffixChars = 1 + (std::size(LongestReportFileName) - 1);
         constexpr uint32_t FileBufferBytes = 64 * 1024;
         constexpr uint32_t CommandLineChars = 32768;
         constexpr uint32_t RedactionTermChars = CrashPathChars;
@@ -54,6 +62,8 @@ namespace NorvesLib::Core::Diagnostics
         constinit wchar_t g_requestedReports[CrashPathChars]{};
         constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
         constinit wchar_t g_fallbackFolderName[MaxFallbackFolderChars + 1]{};
+        constinit wchar_t g_originalFolderName[MaxAppFolderChars + 1]{};
+        constinit uint32_t g_originalFolderLength = 0;
         constinit Thread::Atomic<uint32_t> g_fallbackFolderAccess{0};
         constinit Thread::Atomic<bool> g_dialogSuppressed{false};
         constinit wchar_t g_lastReportDirectory[CrashPathChars]{};
@@ -254,6 +264,128 @@ namespace NorvesLib::Core::Diagnostics
             return path.Valid && Platform::CanReplaceCrashFile(buffer);
         }
 
+        void SetFallbackFolderNames(const wchar_t* name, size_t nameLength) noexcept
+        {
+            const bool bValidOriginal = nameLength <= MaxAppFolderChars && Platform::IsAppNameValid(name, nameLength);
+            // 置き換える名前は途中に NUL があればその直前までを使う。
+            const uint32_t length = BoundedLength(name, MaxFallbackFolderChars);
+            // 現在のフォルダや親フォルダを指す名前は使わない。
+            const bool relative = (length == 1 && name[0] == L'.') ||
+                                  (length == 2 && name[0] == L'.' && name[1] == L'.');
+
+            AccessForUpdate(g_fallbackFolderAccess);
+            g_originalFolderLength = bValidOriginal ? static_cast<uint32_t>(nameLength) : 0;
+            for (uint32_t i = 0; i < g_originalFolderLength; ++i)
+            {
+                g_originalFolderName[i] = name[i];
+            }
+            g_originalFolderName[g_originalFolderLength] = L'\0';
+
+            for (uint32_t i = 0; i < length; ++i)
+            {
+                const wchar_t ch = name[i];
+                const bool alphanumeric = (ch >= L'0' && ch <= L'9') || (ch >= L'A' && ch <= L'Z') ||
+                                          (ch >= L'a' && ch <= L'z');
+                const bool allowed = alphanumeric || ch == L'-' || ch == L'_' || (ch == L'.' && !relative);
+                g_fallbackFolderName[i] = allowed ? ch : L'_';
+            }
+            g_fallbackFolderName[length] = L'\0';
+            g_fallbackFolderAccess.Store(0, std::memory_order_release);
+        }
+
+        struct ExtendedPathPrefix
+        {
+            const wchar_t* Text;
+            uint32_t ExtraChars;
+        };
+
+        ExtendedPathPrefix GetExtendedPathPrefix(const wchar_t* temp, uint32_t length) noexcept
+        {
+            static constexpr wchar_t Prefix[] = L"\\\\?\\";
+            static constexpr wchar_t UncPrefix[] = L"\\\\?\\UNC\\";
+            if (length >= 3 && temp[1] == L':' && temp[2] == L'\\' &&
+                ((temp[0] >= L'A' && temp[0] <= L'Z') || (temp[0] >= L'a' && temp[0] <= L'z')))
+            {
+                return {Prefix, std::size(Prefix) - 1};
+            }
+            if (length < 4 || temp[0] != L'\\' || temp[1] != L'\\')
+            {
+                return {};
+            }
+            if ((temp[2] == L'?' || temp[2] == L'.') && temp[3] == L'\\')
+            {
+                return {Prefix, 0};
+            }
+
+            // UNC ではサーバー名と共有名が必要。先頭の逆斜線 2 文字を 8 文字に置き換える。
+            uint32_t serverEnd = 2;
+            while (serverEnd < length && temp[serverEnd] != L'\\')
+            {
+                ++serverEnd;
+            }
+            if (serverEnd == 2 || serverEnd + 1 >= length || temp[serverEnd + 1] == L'\\')
+            {
+                return {};
+            }
+            return {UncPrefix, std::size(UncPrefix) - 1 - 2};
+        }
+
+        void ApplyExtendedPathPrefix(PathWriter& path, ExtendedPathPrefix prefix) noexcept
+        {
+            if (path.Length + prefix.ExtraChars >= path.Capacity)
+            {
+                path.Valid = false;
+                return;
+            }
+            // 終端も含めて後ろから移し、同じバッファの先頭に接頭辞を書く。
+            if (prefix.ExtraChars)
+            {
+                for (uint32_t i = path.Length + 1; i > 0; --i)
+                {
+                    path.Data[i - 1 + prefix.ExtraChars] = path.Data[i - 1];
+                }
+                path.Length += prefix.ExtraChars;
+            }
+            for (uint32_t i = 0; prefix.Text[i]; ++i)
+            {
+                path.Data[i] = prefix.Text[i];
+            }
+        }
+
+        // path は一時フォルダの下の NorvesLib まで。名前を決めてから、必要ならパスの書き方だけを変える。
+        void AppendFallbackFolder(PathWriter& path, uint32_t tempLength) noexcept
+        {
+            const auto prefix = GetExtendedPathPrefix(path.Data, tempLength);
+            constexpr uint32_t DirectorySuffixChars =
+                std::size(L"\\Reports\\yyyyMMdd-HHmmss-") - 1 + SequenceSuffixChars;
+            const uint32_t directoryWithoutId = path.Length + 1 + g_originalFolderLength + DirectorySuffixChars;
+
+            // ビルドが変わっても同じ場所で .session を探せるよう、名前を選ぶときはビルド ID を 0 文字と数える。
+            // 報告フォルダを作るときに、残りの文字数に合わせてビルド ID を短くする。
+            const uint32_t maxFileLength = prefix.ExtraChars + directoryWithoutId + FileSuffixChars;
+            if (g_originalFolderLength && prefix.Text && maxFileLength + 1 <= CrashPathChars)
+            {
+                // longPathAware でも長いパスの利用はレジストリの設定に依存する。標準の上限は終端を含まない。
+                constexpr uint32_t MaxDirectoryChars = 247;
+                constexpr uint32_t MaxFileChars = 259;
+                const uint32_t buildIdLength = BoundedLength(GetBuildIdString(), MaxDirectoryBuildIdChars);
+                const uint32_t directoryLength = directoryWithoutId + buildIdLength;
+                if (directoryLength > MaxDirectoryChars || directoryLength + FileSuffixChars > MaxFileChars ||
+                    Platform::IsWindowsReservedDeviceName(g_originalFolderName, g_originalFolderLength))
+                {
+                    ApplyExtendedPathPrefix(path, prefix);
+                }
+                path.Separator();
+                path.Append(g_originalFolderName);
+            }
+            else if (*g_fallbackFolderName)
+            {
+                // 通常のパスと拡張パスでは末尾の '.' の扱いが異なる。別のフォルダを指さないよう書き方を保つ。
+                path.Separator();
+                path.Append(g_fallbackFolderName);
+            }
+        }
+
         // 前回の印を探すときにも使うので、ここではフォルダを作らない。
         uint32_t BuildFallbackReportsPath(PathWriter& path) noexcept
         {
@@ -266,13 +398,13 @@ namespace NorvesLib::Core::Diagnostics
             path.Valid = true;
             path.Separator();
             path.Append(L"NorvesLib");
+            if (!path.Valid)
+            {
+                return 0;
+            }
             if (TryAccess(g_fallbackFolderAccess))
             {
-                if (*g_fallbackFolderName)
-                {
-                    path.Separator();
-                    path.Append(g_fallbackFolderName);
-                }
+                AppendFallbackFolder(path, length);
                 g_fallbackFolderAccess.Store(0, std::memory_order_release);
             }
             const uint32_t rootLength = path.Length;
@@ -311,8 +443,6 @@ namespace NorvesLib::Core::Diagnostics
 
         bool CreateReportDirectory(const char* buildId, bool& bUseTemp) noexcept
         {
-            // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
-            constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
             PathWriter path{g_reportDirectory};
             const uint32_t rootLength = PrepareReportsRoot(path, bUseTemp);
             if (!rootLength)
@@ -336,9 +466,14 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(path, time.Minute, 2);
             WriteDecimal(path, time.Second, 2);
             path.Put(L'-');
-            while (path.Valid && *buildId)
+
+            // 連番、区切り付きの最長ファイル名、終端の分を先に確保する。
+            const uint32_t requiredChars = path.Length + SequenceSuffixChars + FileSuffixChars + 1;
+            const uint32_t remaining = requiredChars < CrashPathChars ? CrashPathChars - requiredChars : 0;
+            const uint32_t buildIdLength = BoundedLength(buildId, std::min(MaxDirectoryBuildIdChars, remaining));
+            for (uint32_t i = 0; i < buildIdLength && path.Valid; ++i)
             {
-                path.Put(SafeBuildIdCharacter(*buildId++));
+                path.Put(SafeBuildIdCharacter(buildId[i]));
             }
 
             const uint32_t baseLength = path.Length;
@@ -1328,21 +1463,7 @@ namespace NorvesLib::Core::Diagnostics
 
     void SetCrashFallbackFolderName(const wchar_t* name) noexcept
     {
-        const uint32_t length = BoundedLength(name, MaxFallbackFolderChars);
-        // 現在のフォルダや親フォルダを指す名前は使わない。
-        const bool relative = (length == 1 && name[0] == L'.') ||
-                              (length == 2 && name[0] == L'.' && name[1] == L'.');
-        AccessForUpdate(g_fallbackFolderAccess);
-        for (uint32_t i = 0; i < length; ++i)
-        {
-            const wchar_t ch = name[i];
-            const bool alphanumeric = (ch >= L'0' && ch <= L'9') || (ch >= L'A' && ch <= L'Z') ||
-                                      (ch >= L'a' && ch <= L'z');
-            const bool allowed = alphanumeric || ch == L'-' || ch == L'_' || (ch == L'.' && !relative);
-            g_fallbackFolderName[i] = allowed ? ch : L'_';
-        }
-        g_fallbackFolderName[length] = L'\0';
-        g_fallbackFolderAccess.Store(0, std::memory_order_release);
+        SetFallbackFolderNames(name, BoundedLength(name, MaxAppFolderChars + 1));
     }
 
     bool ConfigureStorage(const Boot::BootConfig& config)
@@ -1351,7 +1472,7 @@ namespace NorvesLib::Core::Diagnostics
         const Container::String appName = Boot::ResolveUserDataFolderName(config);
         Container::WideString wideName;
         Platform::Utf8ToWide(appName, wideName);
-        SetCrashFallbackFolderName(wideName.c_str());
+        SetFallbackFolderNames(wideName.c_str(), wideName.size());
 
         const auto inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
         const auto paths = Platform::RuntimePaths::Resolve(inputs);

@@ -19929,46 +19929,165 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が実機で見るときの見どころ。指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを 2 回起動すると、ログが `Game-<プロセスID>-<起動時刻>.log` の名前で起動ごとに別のファイルにでき、元の `Game.log` も残る。例外が出たときの動き(メモリが足りないときなど)と、長いパスの `log=` は実機で起こしにくいので、コードを読んで確かめた。採った判断: 2 つの `.session` が同じファイルかの比較で例外が出た起動も、前回を判定できないもの(今回のログは別名)にした。前回のログの確認や読み取りで例外が出たときは、ログを写す必要が無いとは確かめられないので `bPreviousLogSaved` を false にした。既知の限界: プロセス ID と起動時刻が両方一致する別名のログは上書きする。ログのパスを書くと `.session` が 16 KiB を超えるときは `log=` が空になり、次の起動でそのログを退避できない。
 
 - G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
-- U1 GPU の故障の記録の型と置き場所を足し、パスの履歴を広げる: 着地(直し 0 回)
-- U2 コマンドリストに GPU のチェックポイントを記録する口を足す: 着地(直し 0 回)
-- U3 ゲームと描画のフレームの段階をクラッシュの報告へ記録する: 着地(直し 0 回)
 
-## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 1、途中)
-- Done(U1): GPU の故障の記録 `GpuFaultSnapshot`(固定長。プロセスで最初の 1 回だけ採る)と、報告を書く側が採取の終わりを上限つきで待って読む関数を足した。GPU が最後に着いたパスは、チェックポイントの番号からパスの履歴を引き、(グラフの番号, グラフの中の順) で比べて決める。パスの履歴は 256 件から 1024 件に広げた。
-- Done(U2): 対応しているデバイスだけ `VK_NV_device_diagnostic_checkpoints` を有効にし、`ICommandList::SetCheckpoint` を足した。まだ呼ぶ所は無い。
-- Done(U3): `report.txt` の `game_frame`・`game_stage`・`render_frame`・`render_stage` に値が入るよう、`Tick` と `RenderFrame` の段階を記録した。例外で抜けたときは、落ちた段階を残す。
-- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U1-verify.txt`・`-U2-verify.txt`・`-U3-verify.txt`)。Game のリンクは最後の単位で確かめる。アプリの起動と試験は回していない(回さない決まり)。
-- Next: U4(検知の口へ場所と結果を渡し、故障の情報を採る)・U5(`gpu_fault.txt` と `gpu_fault.bin` を書く)・U6(描画グラフのパスごとの番号)を同時に渡し、その後に U7(開発ビルドの故障の注入・文書・タスクの確かめ)。計画と指示書は `.harness/relay/G19-GR112-GPU-LOST*.md` に書いてある。
-- Notes: 採った判断。(a) 環境変数の注入(`NORVESLIB_FORCE_DEVICE_LOST`)ではデバイスが実際には失われていないので、ドライバへの故障の問い合わせを呼ばず、きっかけと場所と CPU の履歴だけを残す。(b) 画面の出力先が失われただけの `SurfaceLost` では `gpu_fault.txt` を作らない。(c) 使い手の無い `SetCrashGpuFaultWriter` は U5 で消す。(d) `paths` に無い `RenderGraph.h`(private のメンバ 1 つ)と `Docs/Architecture/CrashReporting.md`(この変更で事実と食い違う記述)も直す。
-- U4 device lost を検知した口で、1 回だけ故障の情報とチェックポイントを採る: 着地(直し 0 回)
-- U5 クラッシュの報告に gpu_fault.txt と gpu_fault.bin を書く: 着地(直し 0 回)
-- U6 描画グラフのパスごとに、CPU の履歴と GPU のチェックポイントへ同じ番号を記録する: 着地(直し 0 回)
+- U1 マウスの選択の座標を内部解像度の画素に換算する: 着地(直し 0 回)
 
-## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 2、途中)
-- Done(U4): device lost を検知するすべての所(提出・待ち・取得・提示・sparse の結び付け・`WaitIdle`)が、`VulkanDevice::MarkDeviceLost` へ場所の名前と結果を渡すようにした。最初の 1 回だけ、`VulkanDeviceDiagnostics.cpp` が故障の情報(アドレス・ベンダーの情報・128 KiB までのベンダーのバイナリ)とチェックポイントを採る。`DEVICE_LOST` のログに `result`・`site`・`injected` を足した。
-- Done(U5): 採った記録があるとき、報告のフォルダに `gpu_fault.txt` と `gpu_fault.bin`(ドライバがバイナリを返したときだけ)を書く。採取が 2 秒で終わらないときは、採取の始めに決まる欄(きっかけ・場所・CPU が最後に記録したパス)だけを書く。使い手の無い `SetCrashGpuFaultWriter` は消した。
-- Done(U6): 描画グラフのパスごとに、バリアの前で番号を 1 つ取り、CPU の履歴と GPU のチェックポイントへ同じ番号を残す。直列と並列のどちらの記録でも 1 回だけ記録する。
-- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U4-verify.txt`・`-U5-verify.txt`・`-U6-verify.txt`)。Game のリンクはまだ確かめていない(U7 で行う)。アプリの起動と試験は回していない(回さない決まり)。
-- Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
-- Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
-- U7 開発ビルドで指定のパスの後ろに GPU の故障を差し込み、文書を合わせ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR107-DYNAMIC-RES-P2 マウスの選択を内部解像度に合わせる(2026-12-26、run 20261226-130618 の反復 1、完了)
+- Done: `Game/Input/PickingController.cpp` に、窓の画素の座標を内部解像度の画素の座標へ直す `ConvertToRenderPixels` を足し、クリック・Shift ドラッグの矩形・Ctrl ドラッグの球(途中の表示を含む)の 3 つで判定の前に使う。横と縦は別々に「`ResolvePrimarySceneViewport` が返す描画解像度 ÷ `GetScreen()` の大きさ」を掛ける。大きさが 0 か取れないときは、カメラが無効なときと同じく選択を空にする。`CameraPicking.h` は座標の単位の説明だけを直した。クリックとドラッグを見分けるしきい値と `LevelEditView.cpp` は変えていない。
+- 確かめ: `units.mjs verify` で Debug の Game のビルドが exit=0(`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-130618/verify-1.txt`。Game の起動と試験は回していない(回さない決まり)。
+- Next: このタスクの残りは無い。
+- Notes: 人が見るときの見どころ。Rendering3DTest で内部解像度の倍率を 0.5 にし、画面の中央と右下にある物をクリック・Shift ドラッグ・Ctrl ドラッグで選ぶと、見えている位置の物が選ばれ、選択の枠が付く。倍率 1.0 では今までと同じ位置で選べる。
 
-## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 3、完了)
-- Done(U7): 開発ビルドだけで使える引数 `--debug-crash=gpu-fault@pass=<パス名>`(`@frame=N` も付けられる)を足した。名前が一致した最初のパスの直後に、無効なアドレスへ書く計算(`debug_gpu_fault.comp`)を 1 回だけ GPU に渡す。シェーダーの一覧 `shaders.manifest.json` では、配布のまとまりに入れない開発用として載せた。
-- Done(U7): `Docs/Architecture/CrashReporting.md` に、`gpu_fault.txt` の欄の意味、処理の段階とパスの履歴の読み方、故障を起こす引数の使い方を書いた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。コンパイルとリンクの警告・エラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。シェーダーは glslangValidator の `--target-env vulkan1.2` で文法を通した。アプリの起動はしていない(回さない決まり)。
-- 試験: 人の決まりにより、`CrashReportWriterTest` のケースは足さず、既存の試験も回していない。
-- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。
-- 人が見るときの見どころ: NVIDIA の GPU の PC で、開発ビルドの `Game.exe --scene=rendering3dtest --debug-crash=gpu-fault@pass=<report.txt の pass_history にある名前>@frame=120 --no-dialog` を起動する。GPU のドライバのやり直しが起きてほかのアプリにも影響しうるので、作業中のものを保存してから行う。報告のフォルダの `gpu_fault.txt` に、`trigger=VK_ERROR_DEVICE_LOST`・`injected=0`・`address[0].type`・`gpu_last_pass=DebugGpuFault@<パス名>`(39 バイトまで)が出るかを見る。
-- Notes: 採った判断。(a) パスの履歴とチェックポイントは、落ちたときの報告のためのもので計測ではないと読み、Release でも有効にした。外すと決めたら `NORVES_BUILD_DEVELOPMENT` の中へ閉じる。(b) 指定するパスの名前は 39 バイトまで。長い名前は不正な指定として警告を出し、故障を起こさない。(c) `--shader-bundle-required` を付けると確認用のシェーダーを読めないので、故障を起こせない(警告を出して描画を続ける)。
-- Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
-- U9 GPU の故障の注入の指示を FramePacket に写し、そのパケットの描画だけで発火させる: 着地(直し 0 回)
-- U8 故障の記録の持ち主を決めてから、デバイスの喪失をほかのスレッドに知らせる: 着地(直し 1 回)
+- U3 撮影の計測の検査に予算との比較を足す: 着地(直し 0 回)
+- U1 性能の予算の JSON・読み込み・超過の判定: 着地(直し 0 回)
+- U2 ビデオメモリの内訳の写し: 着地(直し 0 回)
+- U5 履歴の計測値を予算の判定へ流す: 着地(直し 0 回)
+- U6 性能の報告の集計と JSON の書き出し: 着地(直し 0 回)
+- U4 統計の窓の F3 での開閉と、時間の分位・パスごとの GPU の表: 着地(直し 0 回)
+- U7 `--perf-report` の接続と、統計の窓の違反・ヒッチ・ビデオメモリ: 着地(直し 0 回)
 
-## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 4、評価の指摘 2 件を直して完了)
-- Done(U8): 複数のスレッドが同時に device lost を検知したとき、報告に `gpu_fault.txt` が付かないことがある不具合を直した。`VulkanDevice::MarkDeviceLost` は、故障の情報を採るスレッドを決めてから、喪失をほかのスレッドに知らせる。先に報告を書き始めたスレッドも、採取の終わりを待つ(上限は 2 秒)。役目の重なっていた `m_bDeviceFaultReported` は消した。
-- Done(U9): 開発用の故障の注入が、指定より前のフレームに入ることがある不具合を直した。対象のパス名と注入の許可を、ゲーム側が `BeginFrame` で `FramePacket` に写し、描画側はそのパケットの値だけで判断する。`@frame=N` の条件を満たす前に作ったパケットでは、描画中でも故障を起こさない。Release にはこの欄も処理も入らない。`Docs/Architecture/CrashReporting.md` の説明も合わせた。
-- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。警告とエラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。直した 2 件はスレッドの順番の不具合なので、コードの実行順を読んで確かめた。アプリの起動と試験は回していない(回さない決まり)。
-- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。見どころは反復 3 の記録のとおり。
-- Notes: 注入の指示を `FramePacket` で渡すため、`paths` に無い `FramePacket.h` と `ViewRenderContext.h` に開発ビルドだけの欄を 1 つずつ足した。
-- Notes: 既知の限界。故障の情報を採るスレッドが 2 秒を超えて止まったときは、`gpu_fault.txt` が開始時の欄だけになるか、付かない。
+## G19-GR109-BUDGET-VIEW 性能の予算・報告・統計の窓 完了（2026-12-26、run 20261226-102131・反復 2）
+- Done:
+  - `Assets/Config/perf_budget.json`: 値があるのは `frame_ms = 16.6` だけ。GPU・GameThread・RenderThread・パス・ビデオメモリ・ヒッチの項目は null（人が決める）。
+  - `PerfBudgetChecker`: 項目ごとに直近 60 フレームの p95 を予算と比べる（入り・抜けの条件は下の反復 3 の項）。予算の無い項目・null・除外の印のあるフレーム（起動直後・ロード中）は見ない。違反はログに出し、統計の窓で赤字にする。
+  - ビデオメモリの内訳（`RenderWorld::GetVideoMemoryBreakdown`）: ヒープの使用量と予算、3 つのプールの目標、固定のプール、プール以外、一時テクスチャとバッファのプール、数えていない分。予算の 90% を超えたら警告する（85% を下回ると解除）。
+  - `--perf-report=<json>`: 終了時に、構成・解像度・フレーム数・frame/GT/RT/GPU の p50・p95・p99、パスごとの p50・p95・max、ヒッチ、予算の違反、ビデオメモリの内訳を 1 つの JSON に書く。
+  - 統計の窓（`--imgui`）: F3 で開閉。時間の分位の表、パスごとの GPU の表（上位 8 件と全件の切り替え）、予算の列と「超過」の赤字、ヒッチの数と違反の累計、ビデオメモリの節。
+  - `Scripts/CheckCaptureMetrics.py`: `--budget <json>` と `--no-stale-check`。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter2-verify-debug-game.txt`: 全部を取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。
+  - `G19-GR109-BUDGET-VIEW-iter2-U7-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。Release では今回の機能が消える。
+  - `G19-GR109-BUDGET-VIEW-iter2-U3-budget-check.txt`: `--budget` は予算に入る組で 0、超える組で 1。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験（作らない・回さない決まり。`PerfBudgetCheckerTest` と試験用の `Fixtures/PerfBudget/` は作っていない）。撮影・計測の確かめは回さない決まり。PowerShell の verify はこの PC では未確認。
+- 人が見るときの見どころ（開発ビルドを `--imgui` で起動。荒野などの重いシーンが分かりやすい）:
+  - F3 で「Engine Statistics」の窓が閉じ、もう一度押すと開く。Rendering3DTest でも、この間はワイヤーフレームに切り替わらない。
+  - 「直近のフレームの時間」のフレーム間隔の予算が 16.600 と出て、重い状態が続くと行が赤字の「超過」になる。
+  - 「パスごとの GPU 時間」の「全件を表示」と、「ビデオメモリ」の各行。
+  - `--perf-report=out/perf.json` を付けて終了すると、JSON ができる。
+- Next: ランナーの評価。予算の残りの値は人が決めて `perf_budget.json` に書く。
+- Notes:
+  - 垂直同期の間だけ予算を 1.1 倍にして比べる扱いは、反復 3 でやめた。
+  - 採った判断: 判定の窓の長さと入り・抜けの割合は実測の根拠がない仮の値。
+  - 採った判断: `paths` の外の `RenderGPUTimingTypes.h` と `RenderingCoordinator.cpp` に計 5 行を足した。一時テクスチャとバッファのプールの使用量を RenderThread から受け取る道が無く、done-when (5) を満たせないため。
+  - 採った判断: `--imgui` の間、F3 は統計の窓が先に受け取る。`--imgui` が無いときの F3 は今までどおり。
+  - 既知の限界: 終了時に待つ処理を足していないので、最後の 1 フレームの間隔と、まだ届いていない GPU の結果は報告に入らない。
+  - 既知の限界: 報告のシーンの名前は起動引数 `--scene=` の値。ランチャーから選んだシーンは null になる。
+  - 既知の限界: ビデオメモリの上限が取れない環境では、プールの目標が統計の窓で「未計測」と出る（報告の JSON は `limited: false`）。
+- U8 予算の判定の窓をフレーム番号で数え、予算をそのままの値で比べる: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 評価の差し戻し 2 件の直し 完了（2026-12-26、run 20261226-102131・反復 3）
+- Done:
+  - 予算の判定の窓を、計測できた標本の数でなくフレーム番号で数えるようにした。パスが走らなかったフレーム、除外の印のあるフレーム、結果が捨てられたフレームでも窓が進み、直近 60 フレームから外れた標本と判定は数えない。全項目とパスで同じ規則。
+  - 違反に入る条件: 窓の中で計測できた標本が 20 個以上あり、今回の p95 が予算を超え、かつ p95 が予算を超えた判定がその 3/4 以上（「今回の p95 が予算を超え」は、下の run 20261226-123126 で足した）。抜ける条件: 1/4 以下。標本が来なくなったときも抜ける。毎フレーム計測できる項目では、窓が埋まった後は前と同じ 45 回・15 回になる。
+  - 垂直同期の間だけフレームの予算を 1.1 倍にして比べる扱いを消した。判定・画面・報告のどれも `perf_budget.json` の値をそのまま使う。
+  - ビデオメモリの予算の判定も、除外の印のあるフレームを数えないようにした。90% の警告は前と同じ。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter3-verify-debug-game.txt`: 取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-iter3-U8-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。
+  - 評価で示された並び（1〜56 が 0.5 ms、57〜60 が 2 ms、61〜119 は走らない、120〜163 が 0.5 ms、予算 1 ms）を新しい規則で追うと、超過の判定は 59・60 の 2 回だけで違反にならない（コードを読んだ手計算。動かしてはいない）。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。PowerShell の verify はこの PC では未確認。
+- Next: ランナーの評価。
+- Notes:
+  - 人が知っておくこと: 60 Hz の画面で垂直同期を有効にすると、フレーム間隔は約 16.67 ms にそろうので、予算の 16.6 ms を超えて違反が出続ける。これを出したくなければ `perf_budget.json` の `frame_ms` を 16.7 にするか、垂直同期を切って見る。
+  - 既知の限界: 直近 60 フレームのうち計測が 20 フレーム未満のパスは、標本が少なく p95 が最大値と同じになるので、新しい違反には入らない。違反中の解除は 20 フレーム未満でも判定する。
+  - 統計の窓のタイトル「Engine Statistics」は変えていない。前からの名前で、`Docs/Architecture/RenderingFlow.md`（`paths` の外）がこの名前で案内しているため。
+- U9 今回の p95 が予算内のフレームでは違反に入らないようにする: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 走らない間を挟んで再開したパスが、予算内なのに違反になる不具合を直した 完了（2026-12-26、run 20261226-123126・反復 1）
+- Done:
+  - `PerfBudgetChecker` が違反に入る条件に「今回の p95 が予算を超えていること」を足した（`PerfBudget.cpp` の `Evaluate`）。前は窓の中の過去の判定の割合だけを見ていた。解除の条件・窓の長さ・割合は変えていない。`PerfBudget.h` の割合の定数の説明も合わせた。
+  - 違反に入る所はこの 1 か所だけで、同じ見落としはほかに無い。
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。ぶつかったのは `PROGRESS.md` だけで、両方の記述を残した。
+- 評価で示された並び（予算 1 ms。1〜60 が 0.5 ms、61〜64 が 2 ms、65〜83 が 0.5 ms、84〜123 は実行なし、124 が 0.5 ms）をコードで追った結果:
+  - 124 フレーム目の窓は 65〜124 で、計測できた標本は 20 個。p95 は 0.5 ms なので、今回は超過ではない。過去の超過の判定は 65〜83 の 19 個が残り、割合は 19/20 で 3/4 を超える。
+  - 前はここで違反に入った。今は「今回の p95 が予算を超えていること」を満たさないので入らない。続けて 0.5 ms が来る間も入らない。
+  - 同じ判定を Python に写して流しても同じ結果になった。毎フレーム 2 ms（64 で開始）、200 まで 0.5 ms・300 まで 2 ms・その後 0.5 ms（248 で開始、401 で解除）などの例は、直す前と変わらない。C++ のプログラムとしては動かしていない。
+- 証拠（`.harness/runs/20261226-123126/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）がどちらも exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2 の項と同じ。
+- Notes: 人が決めることは前と同じで、`perf_budget.json` の `frame_ms` 以外の予算の値。決めるまで、その項目は判定しない。
+- U10 計測が 20 件未満のときの超過も、違反の解除の判定に数える: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 予算を超えたまま一時止まって再開したパスの違反が、解除されて二重に記録される不具合を直した 完了（2026-12-26、run 20261226-130454・反復 1）
+- Done:
+  - `PerfBudgetChecker` が、計測値のあるフレームでは窓の中の件数に関わらず p95 を求め、違反の解除の判定に数えるようにした（`PerfBudget.cpp` の `Evaluate`）。前は計測が 20 件未満だと「超過でない」として数えていた。
+  - 違反に入る条件は変えていない（計測が 20 件以上・今回の p95 が予算超過・20 件以上で超過と判定したフレームが 3/4 以上）。
+  - 解除は、超過のフレームが計測できたフレームの 1/4 以下で、かつ窓に予算以下の計測値が残っているとき。計測が 0 件になったときも解除する。
+  - 記録の最後のフレームは、計測値のあるフレームごとに更新する。最大の p95 は 20 件以上のときだけ更新する。`MinSamplesForP95` は `MinSamplesForEntry` に改名し、`PerfBudget.h` の説明を規則に合わせた。
+- 判定の規則を Python に写して流した結果（予算 1 ms。C++ のプログラムとしては動かしていない）:
+  - 評価で示された並び（1〜64 が 2 ms、65〜105 は実行なし、106 以降が 2 ms）: 64 で入り、400 まで解除しない。106 以降が 0.5 ms なら 168 で解除する。
+  - 前回と前々回の評価の並び、1 と 25 だけ 2 ms の並び: 違反に入らない。
+  - 毎フレーム 2 ms は 64、1 つおきに走って 2 ms は 83 で入る。100 まで 2 ms で停止すると 160 で解除。201〜300 だけ 2 ms なら 248 で入り 401 で解除。
+- 証拠（`.harness/runs/20261226-130454/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）。どちらも exit=0（終了コードと対象のコミットは `-verify-record.json`）。`PerfBudget.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-U10-debug-release.txt`: 取り込む前の同じ差分のビルド。どちらも exit=0。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2（run 20261226-102131）の項と同じ。
+- Notes:
+  - 採った判断: 「1/4 以下なら解除」の式だけだと、違反中に短く予算内へ戻って止まり、1 フレームだけ超過して走ったときに、窓に残る計測値が超過だけなのに解除された（乱数の並び 4000 本中 6 本）。完了条件 (2) の「残る計測値がすべて予算を超えている間は解除しない」に合わせ、この場合は解除しないようにした（同じ 4000 本で 0 本）。
+  - 人が知っておくこと: 予算を超えたまま一時止まって再開したパスは、窓に残る計測がすべて超過している間は赤のまま残る。60 フレーム以上止まると一度解除され、再開後の超過は新しい違反として数える。
+  - 窓の 60 フレーム・最少の 20 件・3/4 と 1/4 の割合は、実測の根拠が無い仮の値のまま。`perf_budget.json` の `frame_ms` 以外の予算の値も人が決めるまで判定しない。
+
+- U1 使える名前ならクラッシュの報告の一時フォルダにもそのままの名前を使う: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-130604 の反復 1、完了)
+- Done: アプリの名前がフォルダ名に使えるものなら、空白や日本語があっても 64 文字を超えていても、クラッシュの報告が使う一時フォルダの名前にそのまま使うようにした。ユーザーデータの保存先の `<一時フォルダ>/NorvesLib/<名前>/` と同じフォルダになる。(a) 名前を使えるかの規則は `Platform::IsAppNameValid`(`WindowsPlatformPaths.cpp`)の 1 か所に置き、判定の中身は変えずに公開した。ユーザーデータの側とクラッシュの報告の両方が呼ぶ。(b) `SetCrashFallbackFolderName` は、そのままの名前(使えて 255 文字以下のときだけ)と、今までと同じ作り方の置き換えた名前の両方を覚える。(c) どちらを使うかは、パスを組み立てる `BuildFallbackReportsPath` が名前と一時フォルダのパスの長さだけで決める。足したのは計算と比較だけで、ヒープと CRT のロックは使わない。前回の `.session` を探す場所と保存のやり直し先は、どちらもこの関数を通る。(d) `CrashReporter.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-130604/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 採った判断。長さの上限は Windows の標準の値(フォルダ 247 文字、ファイル 259 文字)で判定し、ビルド ID は一律 32 文字と見込む。長いパスを使えるかの OS の設定や実際のビルド ID の長さで決めると、起動やビルドごとに別のフォルダになりうるため。一時フォルダのパスが `\\?\` で始まるときは 1,024 文字まで。既知の限界: (1) 報告のパスだけが上限を超える長い名前では置き換えた名前を使う(完了条件のとおり)ので、ユーザーデータの保存先とは別のフォルダになり、一時フォルダの側に残った前回の印を見落とすことがある。(2) `COM¹` のように規則は通るが Windows が予約している非 ASCII の名前では、一時フォルダに報告を作れないことがある(以前は `COM_` に置き換わっていた)。人が実機で見るときの見どころ: `UserDataFolderName` を `My Game` にし、ローカルアプリデータにフォルダを作れない状態で起動して強制終了した後、作れる状態で起動すると、`%LOCALAPPDATA%/NorvesLib/My Game/Reports/` に `<時刻>-unknown-exit/` ができる。
+- U2 長いパスと予約名では拡張パスを使い、元の名前のフォルダに報告を書く: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-130604 の反復 2、完了)
+- Done: 評価で差し戻された 2 点を直した。(a) 報告のパスが Windows の標準の上限(フォルダ 247 文字、ファイル 259 文字)を超えるときは、名前を置き換えず、`\\?\` で始まる書き方で同じフォルダに書く。ビルド ID を一律 32 文字と見込む計算はやめた。(b) 報告フォルダの名前に入れるビルド ID は先頭の 96 文字までにした(`report.txt` には全部残る)。どのフォルダにするかはこの 96 文字で数えるので、ビルドが変わっても同じになる。(c) `COM¹` などの Windows の予約名も `\\?\` で始まる書き方で、元の名前のフォルダに書く。予約名の判定は `Platform::IsWindowsReservedDeviceName` に置き、書き方を選ぶためだけに使う。`IsAppNameValid` とユーザーデータの保存先は変えていない。(d) `CrashReporter.h`・`PlatformPaths.h`・`Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-130604/G19-GR112-CRASH-HANDLERS-P1-iter2-verify-1.txt`・`-2.txt`。パスの文字数は例を手でたどって確かめた。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 反復 1 の Notes にある「ビルド ID は一律 32 文字と見込む」と既知の限界 (1)(2) は、この変更で当てはまらなくなった。採った判断: 予約名を `COM_` のような名前に置き換える案は採らなかった。ユーザーデータの側が元の名前のフォルダを作れる環境では、2 つのフォルダが分かれるため。既知の限界: 長いパスや予約名のフォルダは、エラーの窓の「報告のフォルダを開く」やエクスプローラーで開けないことがある(窓に出る保存先のパスは正しい)。`\\?\` を付けても 1,024 文字に収まらないほど一時フォルダのパスが長いときだけ、置き換えた名前を使う。
+- U3 元の名前を使うかをビルド ID 0 文字で決め、フォルダ名のビルド ID を残りの文字数に合わせて短くする: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-134110 の反復 1、完了)
+- Done: 評価で差し戻された 1 点を、判断役の決めた方法で直した。(a) アプリの元の名前を使うかは、ビルド ID を 0 文字と数えて、最も長い報告ファイルのパスが 1,024 文字に収まるかで決める(`CrashReporter.cpp` の `AppendFallbackFolder`)。(b) 報告フォルダを作るとき、フォルダ名に入れるビルド ID を、96 文字と 1,024 文字までの残りの小さい方までに短くする(`CreateReportDirectory`)。設定した保存先でも同じ。`report.txt` の `build_id` には全体が残る。(c) 連番と最も長いファイル名の文字数は、(a) と (b) で同じ定数を使う。(d) `CrashReporter.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-134110/verify-1.txt`・`verify-2.txt`。差し戻しの例(一時フォルダが末尾の区切りまでで 887 文字、名前 `My Game`、ビルド ID `0.1.0+bb583aa73` の 15 文字)を手で計算した: `887 + NorvesLib 9 + \My Game 8 + \Reports\yyyyMMdd-HHmmss- 25 = 929` 文字。連番 2・`\gpu_fault.txt` 14・終端 1 を足すと 946 文字で 1,024 文字に収まるので、`My Game` が選ばれる。残りは 78 文字なので ID の 15 文字は全部残り、全体は 961 文字になる。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 反復 2 の Notes にある「ビルド ID を 96 文字で数えて決める」は、この変更で当てはまらなくなった。既知の限界: ビルド ID を 0 文字にしても 1,024 文字に収まらないほど一時フォルダのパスが長いとき(`My Game` なら末尾の区切りまでで 966 文字以上)は、置き換えた名前を使う。置き換えても文字数が減らない名前では、連番の付いた報告を作れないことがある。
+
+- U1 表の段を値の並びにし、CPU だけの DynamicResolutionController を足す: 着地(直し 0 回)
+- U2 一時資源のプールの所有権を共有にし、使わない資源を放す関数を足す: 着地(直し 0 回)
+- U3 大きさの変更で TAA の履歴を捨てた直後の数フレーム、履歴の混ぜを抑える: 着地(直し 0 回)
+- U4 RenderingCoordinator に軽い倍率の変更(SetDynamicRenderScale)を足し、パケットの値で描く: 着地(直し 0 回)
+- U6 ForwardPass が寸法だけの変更でパイプラインと予備の画像を作り直さないようにする: 着地(直し 0 回)
+- U5 QualityManager と起動引数・毎フレームの処理をつなぎ、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(動的解像度)。GPU の時間に合わせて、シーンの内部解像度を段ごとに変えるようにした。既定は切で、起動引数 `--dynamic-resolution-target-ms=<ms>`(0 より大きく 1000 以下)か、`quality_tiers.json` の `dynamic_resolution.target_gpu_ms` に値があるときだけ動く。`RenderingCoordinator::SetDynamicRenderScale` は設定の画面の倍率に掛ける段だけを変え、GPU を待たず、スワップチェーンと UI の解像度に触らない。設定の倍率が変わったら段は 1.0 に戻り、数え直す。寸法はパケットが値で持ち、RenderThread はパケットの値だけを読む。寸法の変更で TAA の履歴を捨てた直後は、履歴の混ぜを 1/2、1/3 … と進めてちらつきを抑える。寸法が変わった後だけ、120 フレーム使われない一時資源を放す。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[1104/1105] Linking CXX executable Game/Debug/Game.exe`)。Release では `RenderingCoordinator.cpp`・`RenderWorld.cpp`・`QualityManager.cpp`・`ApplicationProcessor.cpp` のコンパイルだけを確かめ、リンクはしていない。試験は作らない・回さない決まり、撮影・アプリの起動・GPU の計測の確かめも回さない決まりなので、段が目標に収まることと、GPU の待ちが増えないことは、コードを読んで確かめただけで実機では見ていない。
+- Notes: 採った判断。段は「計算した倍率以下で最も大きい段」に丸める(上げた直後に目標を超えて往復しないため)。表の `dynamic_resolution` は `enabled` を消し、`steps` を段の数から倍率の並びに変えた。RTGI は画素ごとの履歴の年齢で混ぜが元から抑えられているので変えていない。決定的な撮影・`--capture-png`・パストレーサー・`--no-gpu-timing` のときは動かさず、目標があれば理由を 1 回警告する。背面でフレームレートを落としている間は段を保つ。
+- Notes: タスクの `paths` の外で変えたファイル: `QualitySettings.h`・`quality_tiers.json`(段の並び)、`IGPUResourceAllocator.h`・`VulkanGPUResourceAllocator.cpp`・`RenderGraph.cpp`(一時資源の所有権の共有)、`FramePacket.h`(描画の寸法)、`RenderWorld.h/.cpp`(GPU 時間の受け渡し)、`TemporalAAPass.h`、`ForwardPass.h/.cpp`(寸法だけの変更でパイプラインと予備の画像を作り直し、キューの完了を待っていたのを、フレームバッファの差し替えだけにした)。
+- Notes: 既知の限界。既定のティア High は `render_scale_range` が 1.0〜1.0 なので、目標を渡しても段は変わらず警告が出る。使うには `--quality-tier=medium`(1.0・0.9・0.8)か `low`(1.0〜0.6)にするか、表の範囲を広げる。Release は GPU の時間が取れないので動かない。階調確認用の画像(既定は切)を有効にしていると、段の変更のフレームでキューの完了を 1 回待つ(`ToneMappingPass.cpp:1095-1148`)。
+- Notes: 人が見るときの見どころ: 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<今の GPU 時間より小さい値>` を付けて Rendering3DTest と荒野を動かし、ログに「動的解像度の倍率 1 → 0.9」のような行が 60 フレーム以上の間隔で出ること、切り替えの瞬間に画面が止まらず、輪郭や細い物のちらつきが目立たないこと、UI の文字がぼけないこと。引数なしの起動は今までと同じに見えること。
+- G19-GR107-DYNAMIC-RES 要起票: 内部解像度の倍率が 1 未満のとき、マウスでの物の選択がずれる。`Game/Input/PickingController.cpp` は窓の座標をそのまま渡すが、`BuildPickingRay`(`CameraPicking.cpp:50-72`)は内部解像度のカメラの矩形の中の座標として扱うため。例: 倍率 0.5 では画面の中央のクリックが右下の端として扱われ、それより右・下は選べない。設定の画面の倍率でも前から起きる(コードを読んで確かめた。実行はしていない)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U7 GPU の時間に余裕が続いたら、少なくとも 1 段は倍率を上げる: 着地(直し 0 回)
+- U9 内部解像度が変わったら、すべてのシーンビューの全画面カメラの寸法を合わせる: 着地(直し 0 回)
+- U8 ティアや設定の倍率を切り替えた最初のフレームから、新しい範囲の倍率で描く: 着地(直し 1 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。(1) GPU の時間に余裕が続いて上げる条件を満たしたら、必ず 1 段以上あげる。計算した倍率以下の段が今より上に無ければ、すぐ上の 1 段へ上げる。(2) ティアや表示の設定を切り替えた最初のフレームから、新しい範囲で選び直した倍率で描く(`RenderWorld::BeginFrame` で、切り替えの適用の後、資源の確認とパケットの確保の前に選び直す)。(3) 内部解像度が変わったら、`CreateSceneView` で足したものを含むすべてのシーンビューの全画面カメラの寸法を合わせる。UI のキャンバスは画面の解像度のまま。(4) 使える段が 1 つだけのときは、その段を固定の倍率にする(範囲が 0.8〜0.8 なら 0.8)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告 0 件(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[71/72] Linking CXX executable Game/Debug/Game.exe`)。Release では変えた `.cpp` のコンパイルだけを確かめ、リンクはしていない。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 採った判断。上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない(上げた先の見込みが目標以下になるまで待つ)。画面が周期的に揺れるのを防ぐため。元の段の GPU 時間が上げる前の 1.1 倍を超えたら、負荷が変わったとみなしてこの制限を解く。前に書いた「段は計算した倍率以下で最も大きい段に丸める」は、下げるときと、上げるときに該当する段がある場合だけの決まりになった。
+- Notes: 人が見るときの見どころ(追加): `quality_tiers.json` の Low に目標を入れるか `--dynamic-resolution-target-ms` を付けて段が下がった状態で、ティアを High へ切り替えた瞬間に、ぼけたフレームが 1 枚も挟まらないこと。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U10 倍率の上げ直しを止める制限を消し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間に余裕が 90 フレーム続いたら、前に上げて戻った後でも、必ず 1 段以上倍率を上げるようにした。上げ直しを止めていた制限(`RaiseHistory`・`RetryLimitMs`・`LoadChangeRatio`)を `DynamicResolutionController` から消した。代わりの制限は足していない。最大の段では何もしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0 で、`Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。Release のリンクを確かめたのは、このタスクでは初めて。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 前に書いた「上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない」という判断は取り消した。完了条件の「目標 × 0.80 未満が 90 フレーム続いたら上げる」に反し、余裕があるのに低い倍率のまま止まる場合があったため。
+- Notes: 既知の限界。負荷が一定でも、隣の段との間で上げ下げを繰り返す場合がある。段の選び方の式で計算すると、起きるのはティア Low の 0.6 と 0.7 の間だけで、GPU の時間が画素の数に完全に比例し、倍率 1.0 での時間が目標の約 2.14〜2.22 倍のとき。画素の数に依らない時間が 5 % あると約 2.04 倍の前後だけになり、1 割あれば起きない。Medium では起きない。変更の間隔は 60 フレーム以上空く。気になるときは、上げる基準の 0.80 を下げるか、Low の 0.6 と 0.7 の間隔を詰める。動的解像度は既定で切なので、普段の起動には影響しない。
+- Notes: 人が見るときの見どころ(追加): 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<ms>` を付けて重い場所から軽い場所へ移り、しばらく待つと倍率が 1.0 へ向けて上がっていくこと。同じ場所に立ち止まったまま、倍率が 0.6 と 0.7 の間で変わり続けて画面が揺れないか。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U11 段と計算値を比べるときに丸めの差を許し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間から計算した倍率が段とちょうど同じになるとき、その段を選ぶようにした。段は `float`、計算値は `double` なので、0.8 の段が計算値の 0.8 をわずかに上回ると判定され、0.7 まで下がっていた。`DynamicResolutionController.cpp` の比較 1 か所に 0.000001 の許容差(`IdealScaleTolerance`)を足した。ほかの条件としきい値は変えていない。
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は 2 か所で、どちらも両方の行を残した。`RenderWorld.cpp` の終了処理では、性能の報告を書いて GPU 時間の購読を外した後に、動的解像度の GPU 時間の受け取りを止める。もう 1 か所は `PROGRESS.md` の末尾。
+- 検証: 取り込みと直しの後で、`cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0。`[1109/1110] Linking CXX executable Game/Debug/Game.exe` と `Game/Release/Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。段の選び方の式を Python に写し、計算値が段と同じになる 72020 通り(目標 4〜40 ms)で計算すると、許容差なしでは 14404 件が 1 段ずれ、許容差ありでは 0 件。計算値が段より 0.00001 小さい 0.79999 では、今までどおり 0.7 を選ぶ。試験・アプリの起動・撮影・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 人が見るときの見どころは、このタスクの上の項と同じ(`--quality-tier=low --dynamic-resolution-target-ms=<ms>` で Rendering3DTest と荒野を動かす)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。

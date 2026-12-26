@@ -11,6 +11,8 @@
 #include "Debug/Stats.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameTimeline.h"
+#include "Diagnostics/BuildInfo.h"
+#include "Rendering/VideoMemoryBudgetLogGate.h"
 #include <algorithm>
 #include <cmath>
 #endif
@@ -179,9 +181,17 @@ namespace NorvesLib::Core::Rendering
         }
 
 #if NORVES_ENABLE_STATS
-        if (!m_PendingHitches.empty())
+        const bool bWriteReport = m_PerfReportRecorder.IsActive();
+        if (bWriteReport || !m_PendingHitches.empty())
         {
             CollectCompletedFrameTimings();
+        }
+        if (bWriteReport)
+        {
+            ProcessFrameBudgetSamples();
+        }
+        if (!m_PendingHitches.empty())
+        {
             const auto* newest = m_FrameStatsHistory.GetNewest();
             for (const auto& hitch : m_PendingHitches)
             {
@@ -192,6 +202,27 @@ namespace NorvesLib::Core::Rendering
             m_PendingHitches.clear();
         }
         m_HitchDumpWriter.Stop();
+        if (bWriteReport)
+        {
+            const auto history = GetFrameStatsSnapshot();
+            NorvesLib::Debug::PerfReportInfo info;
+            info.Configuration = Diagnostics::GetBuildInfo().Config;
+            GetResolution(info.Width, info.Height);
+            info.bVSync = IsVSyncEnabled();
+            info.Scene = m_PerfReportScene;
+            info.TickCount = m_RecordedFrameCount;
+            info.RenderedFrameCount = GetRenderedFrameCount();
+            info.HitchCount = GetHitchCount();
+            info.DroppedGPUTimingFrameCount = history.DroppedGPUTimingFrameCount;
+            info.DroppedRenderFrameTimingCount = history.DroppedRenderFrameTimingCount;
+            m_PerfReportRecorder.Write(info, m_PerfBudgetChecker, m_VideoMemoryBreakdown);
+        }
+        if (m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = false;
+        }
+        SetFrameGPUTimeCollectionEnabled(false);
         if (m_bHitchTimingSubscribed)
         {
             m_RenderingCoordinator.RemoveGPUTimingSubscriber();
@@ -234,6 +265,9 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.Shutdown();
 #if NORVES_ENABLE_STATS
         ResetFrameStats();
+        // RenderResources は終了後も配分結果を保持する。すぐ再初期化した場合は、次の取得が確実に済むまで使わない。
+        m_PoolBudgetValidFromTicks = NorvesLib::Debug::FrameTimeline::NowTicks() +
+            VideoMemoryBudgetLogGate::PollInterval.count() * NorvesLib::Debug::FrameTimeline::TicksPerSecond();
         m_AovObjectNamesByFrame.clear();
 #endif
 
@@ -271,6 +305,25 @@ namespace NorvesLib::Core::Rendering
 
         // VRAM の予算と使用量を、初回と変化があったときだけログへ出す。
         m_RenderResources.PollVideoMemoryBudget();
+#if NORVES_ENABLE_STATS
+        // 再初期化後は、予算の取得間隔が過ぎてから始まった Tick で配分を読み直す。
+        if (m_PreviousFrameStartTicks >= m_PoolBudgetValidFromTicks)
+        {
+            m_PoolBudgetValidFromTicks = 0;
+            const auto& allocation = m_RenderResources.GetVideoMemoryBudgetResult();
+            auto& memory = m_VideoMemoryBreakdown;
+            memory.bLimited = allocation.bLimited;
+            memory.CeilingBytes = allocation.CeilingBytes;
+            memory.VirtualTextureTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::VirtualTexture);
+            memory.GeometryTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::Geometry);
+            memory.ShadowMapTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::ShadowMap);
+            memory.FixedPoolBytes = allocation.FixedPoolBytes;
+            memory.NonPoolBytes = allocation.NonPoolBytes;
+            memory.bNonPoolEstimated = allocation.bNonPoolEstimated;
+            m_bHasVideoMemoryPoolStats = true;
+            UpdateUnaccountedVideoMemory();
+        }
+#endif
 
         bool bRenderThreadQuiesced = false;
 
@@ -294,7 +347,7 @@ namespace NorvesLib::Core::Rendering
         if (m_bRenderScalePending.Exchange(false, std::memory_order_acq_rel))
         {
             request.RenderScale = m_PendingRenderScale.Load(std::memory_order_acquire);
-            request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetRenderScale()) >= RenderScaleEpsilon;
+            request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetDisplayRenderScale()) >= RenderScaleEpsilon;
         }
 
         if (m_bHdrPresentationPending)
@@ -304,7 +357,9 @@ namespace NorvesLib::Core::Rendering
             request.bHasHdrPresentation = request.HdrPresentation != m_RenderingCoordinator.GetHdrPresentation();
         }
 
-        if (request.bHasSize || request.bHasVSync || request.bHasRenderScale || request.bHasHdrPresentation)
+        const bool bApplyDisplayChanges = request.bHasSize || request.bHasVSync ||
+                                          request.bHasRenderScale || request.bHasHdrPresentation;
+        if (bApplyDisplayChanges)
         {
             WaitForRender();
             bRenderThreadQuiesced = true;
@@ -317,6 +372,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 取り出したティアはその時点で適用済みになるので、描画スレッドと GPU の完了を待ってから取り出す。
+        QualityTier pendingQualityTier = QualityTier::High;
+        bool bTierChanged = false;
         if (m_QualityManager != nullptr && m_QualityManager->HasPendingTier())
         {
             if (!bRenderThreadQuiesced)
@@ -324,17 +381,28 @@ namespace NorvesLib::Core::Rendering
                 WaitForRender();
                 bRenderThreadQuiesced = true;
             }
+            bTierChanged = m_QualityManager->ConsumePendingTier(pendingQualityTier);
+        }
 
-            QualityTier pendingQualityTier = QualityTier::High;
-            if (m_QualityManager->ConsumePendingTier(pendingQualityTier))
+        // 資源の確認とウォームアップにも、次のパケットと同じ内部解像度を使う。
+        if (m_QualityManager != nullptr && (bApplyDisplayChanges || bTierChanged))
+        {
+            const float scale = m_QualityManager->UpdateDynamicResolution(
+                m_RenderingCoordinator.GetDisplayRenderScale(), m_RenderingCoordinator.GetNextFrameNumber(), {});
+            m_RenderingCoordinator.SetDynamicRenderScale(scale);
+#if NORVES_ENABLE_STATS
+            SetFrameGPUTimeCollectionEnabled(m_QualityManager->IsDynamicResolutionActive());
+#endif
+        }
+
+        if (bTierChanged)
+        {
+            const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
+            NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
+                            GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
+            if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
             {
-                const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
-                NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
-                                GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
-                if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
-                {
-                    NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
-                }
+                NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
             }
         }
 
@@ -813,10 +881,30 @@ namespace NorvesLib::Core::Rendering
             m_bPerfTraceTimingSubscribed = false;
         }
 
+        m_PerfReportRecorder.Start(settings.PerfReportPath);
+        m_PerfReportScene = settings.Scene;
+        if (m_PerfReportRecorder.IsActive() && !m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = true;
+        }
+        else if (!m_PerfReportRecorder.IsActive() && m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = false;
+        }
+
         NorvesLib::Debug::HitchDetectorSettings detectorSettings{};
         const bool bLoaded = NorvesLib::Debug::LoadHitchDetectorSettings(detectorSettings);
         m_HitchDetector.Configure(detectorSettings);
         m_StartupSuppressionFrameCount = detectorSettings.StartupFrames;
+
+        NorvesLib::Debug::PerfBudgetSettings budgetSettings{};
+        if (!NorvesLib::Debug::LoadPerfBudgetSettings(budgetSettings))
+        {
+            budgetSettings = {};
+        }
+        m_PerfBudgetChecker.Configure(budgetSettings);
 
         const auto& directory = settings.HitchDumpDirectory;
         if (!directory.empty() && !m_HitchDumpWriter.Start(directory))
@@ -831,12 +919,43 @@ namespace NorvesLib::Core::Rendering
                         bLoaded ? "読み込み済み" : "未読込（既定値を使用）",
                         settings.bDisableGPUTimingSubscriptions ? "--no-gpu-timing で停止" : "有効",
                         m_HitchDumpWriter.IsRunning() ? directory.c_str() : "なし");
+        NORVES_LOG_INFO("Stats", "フレームの予算は %g ms（0 は予算なし）。予算を設定した描画パスは %u 件。",
+                        budgetSettings.FrameMs, static_cast<uint32_t>(budgetSettings.Passes.size()));
+    }
+
+    void RenderWorld::SetFrameGPUTimeCollectionEnabled(bool bEnabled)
+    {
+        if (!m_bInitialized || m_bFrameGPUTimeCollectionEnabled == bEnabled)
+        {
+            return;
+        }
+        if (bEnabled)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+        }
+        else
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+        }
+        m_bFrameGPUTimeCollectionEnabled = bEnabled;
+        m_CompletedFrameGPUTimes.clear();
+    }
+
+    void RenderWorld::ConsumeCompletedFrameGPUTimes(Container::VariableArray<FrameGPUTime>& outTimes)
+    {
+        outTimes.assign(m_CompletedFrameGPUTimes.begin(), m_CompletedFrameGPUTimes.end());
+        m_CompletedFrameGPUTimes.clear();
     }
 
     void RenderWorld::ResetFrameStats()
     {
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
+        m_PerfBudgetChecker.Reset();
+        m_PerfReportRecorder.Reset();
+        m_PerfReportScene.clear();
+        m_VideoMemoryBreakdown = {};
+        m_bHasVideoMemoryPoolStats = false;
         m_UnreadGPUTimings.clear();
         m_UnreadDroppedGPUFrameCount = 0u;
         m_PreviousFrameStartTicks = 0;
@@ -864,6 +983,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         CollectCompletedFrameTimings();
+        ProcessFrameBudgetSamples();
 
         // タイムラインはまだ前フレームだが、報告にかかる時間は今回の Tick に含まれる。
         const uint64_t latestFrameNumber = frameNumber > 0u ? frameNumber - 1u : 0u;
@@ -919,15 +1039,18 @@ namespace NorvesLib::Core::Rendering
         }
         ++m_RecordedFrameCount;
 
-        if (m_Device)
+        const RHI::VideoMemoryBudget budget = m_Device ? m_Device->GetVideoMemoryBudget() : RHI::VideoMemoryBudget{};
+        auto& memory = m_VideoMemoryBreakdown;
+        memory.bHeapValid = budget.bValid;
+        memory.HeapUsageBytes = budget.bValid ? budget.UsageBytes : 0u;
+        memory.HeapBudgetBytes = budget.bValid ? budget.BudgetBytes : 0u;
+        record.VideoMemoryUsedBytes = memory.HeapUsageBytes;
+        record.bVideoMemoryValid = memory.bHeapValid;
+        if (memory.bHeapValid)
         {
-            const RHI::VideoMemoryBudget budget = m_Device->GetVideoMemoryBudget();
-            if (budget.bValid)
-            {
-                record.VideoMemoryUsedBytes = budget.UsageBytes;
-                record.bVideoMemoryValid = true;
-            }
+            m_PerfBudgetChecker.UpdateVideoMemoryWarning(frameNumber, memory.HeapUsageBytes, memory.HeapBudgetBytes);
         }
+        UpdateUnaccountedVideoMemory();
         m_PreviousFrameStartTicks = nowTicks;
         m_bFrameStatsOpen = true;
     }
@@ -979,6 +1102,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
         NorvesLib::Debug::LogHitchReport(report);
+        m_PerfReportRecorder.AddHitch(report);
     }
 
     void RenderWorld::AddFrameStatsFlags(uint32_t flags)
@@ -1003,6 +1127,11 @@ namespace NorvesLib::Core::Rendering
             record->bGameThreadMsValid = true;
         }
         record->Flags |= flags;
+        // ロード中の印はフレームの途中でも付くため、ここで開始時の使用量を判定に渡す。
+        if (record->bVideoMemoryValid && (record->Flags & NorvesLib::Debug::FrameStatsFlags::SuppressMask) == 0u)
+        {
+            m_PerfBudgetChecker.AddVideoMemorySample(record->FrameNumber, record->VideoMemoryUsedBytes);
+        }
     }
 
     NorvesLib::Debug::FrameStatsHistorySnapshot RenderWorld::GetFrameStatsSnapshot() const
@@ -1010,6 +1139,97 @@ namespace NorvesLib::Core::Rendering
         NorvesLib::Debug::FrameStatsHistorySnapshot snapshot;
         m_FrameStatsHistory.BuildSnapshot(snapshot);
         return snapshot;
+    }
+
+    const NorvesLib::Debug::VideoMemoryBreakdown& RenderWorld::GetVideoMemoryBreakdown() const
+    {
+        return m_VideoMemoryBreakdown;
+    }
+
+    const NorvesLib::Debug::PerfBudgetChecker& RenderWorld::GetPerfBudgetChecker() const
+    {
+        return m_PerfBudgetChecker;
+    }
+
+    uint64_t RenderWorld::GetHitchCount() const
+    {
+        return m_HitchDetector.GetHitchCount();
+    }
+
+    void RenderWorld::UpdateUnaccountedVideoMemory()
+    {
+        auto& memory = m_VideoMemoryBreakdown;
+        memory.bUnaccountedValid = m_bHasVideoMemoryPoolStats && memory.bHeapValid &&
+                                   !memory.bNonPoolEstimated && memory.bTransientPoolValid;
+        memory.UnaccountedBytes = memory.bUnaccountedValid && memory.NonPoolBytes > memory.TransientPoolBytes
+            ? memory.NonPoolBytes - memory.TransientPoolBytes : 0u;
+    }
+
+    void RenderWorld::ProcessFrameBudgetSamples()
+    {
+        using NorvesLib::Debug::PerfBudgetItem;
+
+        // 描画スレッドと GPU の結果は別々に遅れて届くため、各記録で未処理の組だけを渡す。
+        const NorvesLib::Debug::FrameStatsRecord* latestCompleted = nullptr;
+        const uint32_t count = m_FrameStatsHistory.GetCount();
+        for (uint32_t index = 0u; index < count; ++index)
+        {
+            auto& record = m_FrameStatsHistory.GetFromOldest(index);
+            if (!record.bFrameMsValid)
+            {
+                continue;
+            }
+            latestCompleted = &record;
+            if ((record.Flags & NorvesLib::Debug::FrameStatsFlags::SuppressMask) != 0u)
+            {
+                record.bFrameBudgetProcessed = true;
+                record.bRenderThreadBudgetProcessed = true;
+                record.bGPUBudgetProcessed = true;
+                continue;
+            }
+
+            const uint64_t frameNumber = record.FrameNumber;
+            if (!record.bFrameBudgetProcessed)
+            {
+                const float adjustedMs = NorvesLib::Debug::FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
+                const float frameMs = std::max(adjustedMs, 0.0f);
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, frameMs);
+                m_PerfReportRecorder.AddFrameMs(frameMs);
+                if (record.bGameThreadMsValid)
+                {
+                    m_PerfBudgetChecker.AddSample(PerfBudgetItem::GameThread, frameNumber, record.GameThreadMs);
+                    m_PerfReportRecorder.AddGameThreadMs(record.GameThreadMs);
+                }
+                record.bFrameBudgetProcessed = true;
+            }
+            if (!record.bRenderThreadBudgetProcessed && record.bRenderThreadMsValid)
+            {
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::RenderThread, frameNumber, record.RenderThreadMs);
+                m_PerfReportRecorder.AddRenderThreadMs(record.RenderThreadMs);
+                record.bRenderThreadBudgetProcessed = true;
+            }
+            if (!record.bGPUBudgetProcessed && record.bGPUTimingsReceived)
+            {
+                if (record.bGPUMsValid)
+                {
+                    m_PerfBudgetChecker.AddSample(PerfBudgetItem::GPU, frameNumber, record.GPUMs);
+                    m_PerfReportRecorder.AddGPUMs(record.GPUMs);
+                }
+                for (const auto& pass : record.Passes)
+                {
+                    if (const auto* name = m_FrameStatsHistory.FindPassName(pass.NameIndex))
+                    {
+                        m_PerfBudgetChecker.AddPassSample(*name, frameNumber, pass.GPUMs);
+                        m_PerfReportRecorder.AddPassMs(*name, pass.GPUMs);
+                    }
+                }
+                record.bGPUBudgetProcessed = true;
+            }
+        }
+        if (latestCompleted)
+        {
+            m_PerfBudgetChecker.AdvanceToFrame(latestCompleted->FrameNumber);
+        }
     }
 
     void RenderWorld::CollectCompletedFrameTimings()
@@ -1033,6 +1253,15 @@ namespace NorvesLib::Core::Rendering
             if (!timing.bValid || !std::isfinite(timing.DurationMs) || timing.DurationMs < 0.0f)
             {
                 continue;
+            }
+            if (m_bFrameGPUTimeCollectionEnabled && timing.DurationMs > 0.0f && timing.PassName == FrameGPUScopeName)
+            {
+                constexpr size_t MaxFrameGPUTimes = 256;
+                if (m_CompletedFrameGPUTimes.size() >= MaxFrameGPUTimes)
+                {
+                    m_CompletedFrameGPUTimes.pop_front();
+                }
+                m_CompletedFrameGPUTimes.push_back({timing.FrameNumber, timing.DurationMs});
             }
             if (!previousTiming || previousTiming->FrameNumber != timing.FrameNumber)
             {
@@ -1105,6 +1334,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RenderFrameCPUTiming> renderTimings;
         uint64_t droppedRenderFrames = 0u;
         m_RenderingCoordinator.TryConsumeCompletedRenderFrameCPUTimings(renderTimings, droppedRenderFrames);
+        // RenderThread が描画完了順に追加する。履歴から外れたフレームでも最新の使用量を受け取る。
+        if (!renderTimings.empty())
+        {
+            m_VideoMemoryBreakdown.TransientPoolBytes = renderTimings.back().TransientPoolBytes;
+            m_VideoMemoryBreakdown.bTransientPoolValid = true;
+            UpdateUnaccountedVideoMemory();
+        }
         for (const RenderFrameCPUTiming& timing : renderTimings)
         {
             if (auto* renderRecord = m_FrameStatsHistory.FindByRenderFrame(timing.FrameNumber))

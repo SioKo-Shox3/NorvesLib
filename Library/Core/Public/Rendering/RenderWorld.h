@@ -28,6 +28,7 @@
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameStatsHistory.h"
 #include "Debug/HitchDetector.h"
+#include "Debug/PerfBudget.h"
 #endif
 #include "Thread/Atomic.h"
 #include <cstdint>
@@ -108,6 +109,13 @@ namespace NorvesLib::Core::Rendering
     };
 
 #if NORVES_ENABLE_STATS
+    /** @brief 描画パケットの番号と、フレーム全体の GPU 時間。 */
+    struct FrameGPUTime
+    {
+        uint64_t FrameNumber = 0;
+        float GpuMs = 0.0f;
+    };
+
     /** @brief 起動時に指定する GPU 計測とヒッチ検出の設定。 */
     struct FrameDiagnosticsSettings
     {
@@ -117,6 +125,13 @@ namespace NorvesLib::Core::Rendering
         bool bPerfTraceRequested = false;
         /** @brief --hitch-dump-dir で指定した出力先。空なら書き出さない。 */
         Container::String HitchDumpDirectory;
+        /**
+         * @brief --perf-report で指定した JSON の出力先。空なら記録しない。
+         * 終了時に追加の計測結果は待たず、間隔が未確定の最終フレームと未公開の GPU 時間は集計から除く。
+         */
+        Container::String PerfReportPath;
+        /** @brief 起動引数 --scene の指定値。指定がなければ空。 */
+        Container::String Scene;
     };
 #endif
 
@@ -463,8 +478,13 @@ namespace NorvesLib::Core::Rendering
         void EndFrame();
 
 #if NORVES_ENABLE_STATS
-        /** @brief Initialize の成功後に GameThread から一度呼び、計測とヒッチ検出を設定する。初期化前は何もしない。 */
+        /** @brief Initialize の成功後に GameThread から一度呼び、計測、ヒッチ検出、予算判定を設定する。初期化前は何もしない。 */
         void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
+
+        /** @brief GameThread でフレーム全体の GPU 時間の収集を切り替える。切り替え時に未取得分を消す。 */
+        void SetFrameGPUTimeCollectionEnabled(bool bEnabled);
+        /** @brief GameThread で回収済みの GPU 時間を古い順に取り出す。最大 256 件。 */
+        void ConsumeCompletedFrameGPUTimes(Container::VariableArray<FrameGPUTime>& outTimes);
 
         /**
          * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
@@ -484,6 +504,18 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 時間が確定した直近 300 フレームの記録と計測値の分位点を返す（GameThread 専用）。 */
         NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
+
+        /** @brief ビデオメモリの使用量と予算の最新の内訳を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::VideoMemoryBreakdown& GetVideoMemoryBreakdown() const;
+
+        /** @brief 初期化後にプールの配分と確保量を取得したか（GameThread 専用）。 */
+        bool HasVideoMemoryPoolStats() const { return m_bHasVideoMemoryPoolStats; }
+
+        /** @brief 性能の予算と違反の記録を参照する判定器を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::PerfBudgetChecker& GetPerfBudgetChecker() const;
+
+        /** @brief 検出したヒッチの累計を返す（GameThread 専用）。 */
+        uint64_t GetHitchCount() const;
 #endif
 
         /**
@@ -754,6 +786,8 @@ namespace NorvesLib::Core::Rendering
                          uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
+        void ProcessFrameBudgetSamples();
+        void UpdateUnaccountedVideoMemory();
 #endif
 
         // 非同期の読み込み（テクスチャ・モデル・glTF）が残っているか。ジオメトリの GPU への書き込みは含めない
@@ -781,7 +815,15 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        NorvesLib::Debug::PerfBudgetChecker m_PerfBudgetChecker;
+        NorvesLib::Debug::PerfReportRecorder m_PerfReportRecorder;
+        Container::String m_PerfReportScene;
+        NorvesLib::Debug::VideoMemoryBreakdown m_VideoMemoryBreakdown;
+        int64_t m_PoolBudgetValidFromTicks = 0;
+        bool m_bHasVideoMemoryPoolStats = false;
         Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
+        Container::Deque<FrameGPUTime> m_CompletedFrameGPUTimes;
+        bool m_bFrameGPUTimeCollectionEnabled = false;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
         bool m_bFrameStatsOpen = false;
@@ -793,6 +835,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<PendingHitch> m_PendingHitches;
         bool m_bHitchTimingSubscribed = false;
         bool m_bPerfTraceTimingSubscribed = false;
+        bool m_bPerfReportTimingSubscribed = false;
 
         struct AovObjectNamesForFrame
         {

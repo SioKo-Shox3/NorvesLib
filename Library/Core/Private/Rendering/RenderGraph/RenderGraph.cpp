@@ -3145,21 +3145,19 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_TransientPool)
         {
-            NORVES_LOG_ERROR("RenderGraph", "TransientResourcePool is null for texture '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時テクスチャ '%s' のプールが設定されていません",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        RHI::ITexture* texture = m_TransientPool->AcquireTexture(resource.TextureDesc.ToRHI());
-
-        if (!texture)
+        resource.ExecutionTexture = m_TransientPool->AcquireTextureShared(resource.TextureDesc.ToRHI());
+        if (!resource.ExecutionTexture)
         {
-            NORVES_LOG_ERROR("RenderGraph", "Failed to allocate transient texture '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時テクスチャ '%s' を確保できませんでした",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        resource.ExecutionTexture = RHI::TexturePtr(texture, [](RHI::ITexture*) {});
         return resource.ExecutionTexture;
     }
 
@@ -3188,22 +3186,20 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_TransientPool)
         {
-            NORVES_LOG_ERROR("RenderGraph", "TransientResourcePool is null for buffer '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時バッファ '%s' のプールが設定されていません",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        RHI::IBuffer* buffer = m_TransientPool->AcquireBuffer(resource.BufferDesc.Size,
-                                                              resource.BufferDesc.Usage,
-                                                              resource.BufferDesc.DebugName);
-        if (!buffer)
+        resource.ExecutionBuffer = m_TransientPool->AcquireBufferShared(
+            resource.BufferDesc.Size, resource.BufferDesc.Usage, resource.BufferDesc.DebugName);
+        if (!resource.ExecutionBuffer)
         {
-            NORVES_LOG_ERROR("RenderGraph", "Failed to allocate transient buffer '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時バッファ '%s' を確保できませんでした",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        resource.ExecutionBuffer = RHI::BufferPtr(buffer, [](RHI::IBuffer*) {});
         return resource.ExecutionBuffer;
     }
 

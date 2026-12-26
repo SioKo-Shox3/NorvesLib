@@ -3,6 +3,7 @@
 #include "Asset/AssetFileReader.h"
 #include "Asset/AssetReadRequest.h"
 #include "Container/UnorderedMap.h"
+#include "Engine/DisplaySettings.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/BloomPass.h"
 #include "Rendering/DepthOfFieldPass.h"
@@ -13,6 +14,7 @@
 #include <charconv>
 #include <cmath>
 #include <type_traits>
+#include <utility>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -231,6 +233,54 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<const char*> m_Keys;
         };
 
+        void ReadDynamicResolutionSteps(SectionReader& fields, Container::VariableArray<float>& out)
+        {
+            const auto values = fields.Get("steps");
+            if (!values.IsArray())
+            {
+                if (values.IsValid())
+                {
+                    fields.Warn("steps", "倍率を数値の配列で指定してください。既定値を使います");
+                }
+                return;
+            }
+
+            Container::VariableArray<float> steps;
+            for (size_t i = 0; i < values.GetArraySize(); ++i)
+            {
+                const auto value = values.GetArrayElement(i);
+                if (!value.IsNumber() || !std::isfinite(value.AsNumber()))
+                {
+                    fields.Warn("steps[" + ValueText(i) + "]", "有限の数値でない値を無視しました");
+                    continue;
+                }
+
+                const double input = value.AsNumber();
+                const double clamped = std::clamp(input, 0.5, 1.0);
+                if (input != clamped)
+                {
+                    fields.Warn("steps[" + ValueText(i) + "]",
+                                "範囲外の値 " + ValueText(input) + " を " + ValueText(clamped) + " にしました");
+                }
+                steps.push_back(static_cast<float>(clamped));
+            }
+
+            if (steps.empty())
+            {
+                fields.Warn("steps", "有効な倍率がないため、既定値を使います");
+                return;
+            }
+            std::sort(steps.rbegin(), steps.rend());
+            steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+            if (steps.size() > MaxDynamicResolutionStepCount)
+            {
+                steps.resize(MaxDynamicResolutionStepCount);
+                fields.Warn("steps", "段数が上限を超えたため、倍率の大きい順に " +
+                            ValueText(MaxDynamicResolutionStepCount) + " 段を残しました");
+            }
+            out = std::move(steps);
+        }
+
         void ReadTier(SectionReader& tier, QualityTierEntry& entry)
         {
             auto& settings = entry.Settings;
@@ -263,9 +313,8 @@ namespace NorvesLib::Core::Rendering
             });
             tier.Section("dynamic_resolution", [&](SectionReader& fields)
             {
-                fields.Boolean("enabled", settings.DynamicResolution.bEnabled);
                 fields.Number("target_gpu_ms", settings.DynamicResolution.TargetGpuMs, 0, 1000, true);
-                fields.Number("steps", settings.DynamicResolution.Steps, 1, 8);
+                ReadDynamicResolutionSteps(fields, settings.DynamicResolution.Steps);
             });
             tier.Section("shadow", [&](SectionReader& fields)
             {
@@ -474,6 +523,7 @@ namespace NorvesLib::Core::Rendering
 
     bool QualityManager::LoadTable(const Asset::AssetFileReader& reader)
     {
+        m_bDynamicResolutionConfigured = false;
 #if NORVES_ENABLE_LOGGING
         QualityTierTableReport report;
         const bool bLoaded = LoadQualityTierTable(reader, m_Table, &report);
@@ -560,6 +610,113 @@ namespace NorvesLib::Core::Rendering
     const QualityTierSettings& QualityManager::GetCurrentSettings() const
     {
         return GetSettings(m_AppliedTier);
+    }
+
+    void QualityManager::SetDynamicResolutionTargetOverride(float targetGpuMs)
+    {
+        m_DynamicResolutionTargetOverride = std::isfinite(targetGpuMs) && targetGpuMs > 0.0f ? targetGpuMs : 0.0f;
+    }
+
+    void QualityManager::SetDynamicResolutionAllowed(bool bAllowed)
+    {
+        m_bDynamicResolutionAllowed = bAllowed;
+        if (!bAllowed)
+        {
+            m_bDynamicResolutionConfigured = false;
+            m_DynamicResolutionDecisionGpuMs = 0.0f;
+        }
+    }
+
+    bool QualityManager::IsDynamicResolutionActive() const
+    {
+        return m_bDynamicResolutionConfigured && m_DynamicResolution.IsActive();
+    }
+
+    float QualityManager::GetDynamicResolutionTargetGpuMs() const
+    {
+        return m_DynamicResolutionTargetOverride > 0.0f
+            ? m_DynamicResolutionTargetOverride : GetCurrentSettings().DynamicResolution.TargetGpuMs;
+    }
+
+    float QualityManager::GetDynamicResolutionSmoothedGpuMs() const
+    {
+        return IsDynamicResolutionActive() ? m_DynamicResolution.GetSmoothedGpuMs() : 0.0f;
+    }
+
+    void QualityManager::ConfigureDynamicResolution(float displayScale, float targetGpuMs, uint64_t nextFrameNumber)
+    {
+        const auto& tier = GetCurrentSettings();
+        DynamicResolutionSettings settings;
+        settings.TargetGpuMs = targetGpuMs;
+        settings.MinScale = tier.RenderScaleRange.Min;
+        settings.MaxScale = tier.RenderScaleRange.Max;
+        // 表の段は降順。実効倍率がすべて下限に届かなくても、範囲内の最大の段を残す。
+        for (float step : tier.DynamicResolution.Steps)
+        {
+            if (step >= settings.MinScale && step <= settings.MaxScale &&
+                (settings.Steps.empty() || displayScale * step >= Engine::MinRenderScale))
+            {
+                settings.Steps.push_back(step);
+            }
+        }
+        m_DynamicResolution.Configure(settings, nextFrameNumber);
+        m_DynamicResolutionTier = GetTier();
+        m_DynamicResolutionDisplayScale = displayScale;
+        m_DynamicResolutionDecisionGpuMs = 0.0f;
+        m_bDynamicResolutionConfigured = true;
+
+#if NORVES_ENABLE_LOGGING
+        if (!m_DynamicResolution.IsActive())
+        {
+            NORVES_LOG_WARNING("QualityManager",
+                "ティア %s の render_scale_range と設定倍率 %g では使える段が 1 つのため、動的解像度の倍率を %g に固定します。"
+                "内部解像度を変えたい場合は、--quality-tier=medium か --quality-tier=low を指定するか、"
+                "表の render_scale_range を広げてください。",
+                GetQualityTierName(GetTier()), displayScale, m_DynamicResolution.GetScale());
+            return;
+        }
+
+        String steps;
+        for (float step : m_DynamicResolution.GetSteps())
+        {
+            if (!steps.empty())
+            {
+                steps += ", ";
+            }
+            steps += ValueText(step);
+        }
+        NORVES_LOG_INFO("QualityManager", "動的解像度を開始します（目標 GPU 時間 %g ms、倍率の段 [%s]、設定倍率 %g）",
+                        targetGpuMs, steps.c_str(), displayScale);
+#endif
+    }
+
+    float QualityManager::UpdateDynamicResolution(float displayScale, uint64_t nextFrameNumber,
+                                                  const Container::VariableArray<DynamicResolutionSample>& samples)
+    {
+        const float targetGpuMs = GetDynamicResolutionTargetGpuMs();
+        if (!m_bDynamicResolutionAllowed || targetGpuMs <= 0.0f)
+        {
+            m_bDynamicResolutionConfigured = false;
+            m_DynamicResolutionDecisionGpuMs = 0.0f;
+            return 1.0f;
+        }
+        if (!m_bDynamicResolutionConfigured || m_DynamicResolutionTier != GetTier() ||
+            m_DynamicResolutionDisplayScale != displayScale || m_DynamicResolution.GetTargetGpuMs() != targetGpuMs)
+        {
+            ConfigureDynamicResolution(displayScale, targetGpuMs, nextFrameNumber);
+        }
+        if (!IsDynamicResolutionActive())
+        {
+            return m_DynamicResolution.GetScale();
+        }
+        for (const auto& sample : samples)
+        {
+            if (m_DynamicResolution.AddSample(sample, nextFrameNumber))
+            {
+                m_DynamicResolutionDecisionGpuMs = sample.GpuMs;
+            }
+        }
+        return m_DynamicResolution.GetScale();
     }
 
     void QualityManager::RegisterExtraKnob(Identity key, float defaultValue)

@@ -8,21 +8,35 @@
 
 #if NORVES_ENABLE_STATS
 #include "Core/Public/Container/Containers.h"
+#include "Core/Public/Debug/FrameStatsHistory.h"
+#include "Core/Public/Debug/PerfBudget.h"
+#include "Core/Public/Input/IInputController.h"
+#include "Core/Public/Input/InputRouter.h"
 #endif
 
 namespace Game::Debug
 {
 
     /**
-     * @brief RenderingCoordinator の公開済み診断スナップショットを表示する ImGui ビュー
+     * @brief 描画の統計とフレーム履歴を表示する ImGui ビュー
      *
-     * RenderingCoordinator は Engine が所有し、このビューは登録側から借用したポインタを
-     * 保持するだけである。RenderGraph の live object には触れず、RenderThread が公開した
-     * 値コピーの mailbox だけをポーリングする。
+     * 描画中の RenderGraph には触れず、エンジンが公開した統計の写しを使う。
      */
     class EngineStatsImGuiView final : public NorvesLib::Modules::Gui::IImGuiView
+#if NORVES_ENABLE_STATS
+                                   , public NorvesLib::Core::Input::IInputController
+#endif
     {
     public:
+#if NORVES_ENABLE_STATS
+        EngineStatsImGuiView() = default;
+        ~EngineStatsImGuiView() override;
+        EngineStatsImGuiView(const EngineStatsImGuiView&) = delete;
+        EngineStatsImGuiView& operator=(const EngineStatsImGuiView&) = delete;
+
+        bool OnKey(const NorvesLib::Core::Input::KeyEvent& event) override;
+        const char* DebugName() const override { return GetViewName(); }
+#endif
         void SetRenderingCoordinator(NorvesLib::Core::Rendering::RenderingCoordinator* renderingCoordinator);
         void ClearRenderingCoordinator();
 
@@ -43,6 +57,18 @@ namespace Game::Debug
         bool m_bShaderReloadPending = false;
 #endif
 #if NORVES_ENABLE_STATS
+        void SetWindowOpen(bool bOpen);
+        void DrawFrameStats(double now);
+        void DrawPassTimings(const NorvesLib::Debug::PerfBudgetChecker& checker);
+
+        // 窓を閉じても F3 を受け取れるよう、入力の登録はビューを外すまで保つ。
+        NorvesLib::Core::Input::InputRouter* m_pInputRouter = nullptr;
+        bool m_bWindowOpen = true;
+        bool m_bGPUTimingSubscribed = false;
+        bool m_bShowAllPasses = false;
+        double m_NextFrameStatsUpdateTime = 0.0;
+        NorvesLib::Debug::FrameStatsHistorySnapshot m_FrameStats;
+
         // タイムライン(CPU の区間のリング)の見出しと、直近のフレームを Chrome trace へ書き出すボタン
         void DrawTimelineSection();
         void ExportRecentTimeline();
