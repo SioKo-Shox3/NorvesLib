@@ -4630,6 +4630,10 @@ namespace Game
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->SetImGuiDebugEnabled(m_bImGuiRequested);
+        }
 #if NORVES_BUILD_DEVELOPMENT
         // 初回描画後は Canvas を作れないため、資産の引数を指定してランチャーから入る場合も先に用意する。
         m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&

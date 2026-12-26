@@ -7,6 +7,7 @@
 #include "Component/GroundContactComponent.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
+#include "Platform/PlatformGraphics.h"
 #include "RHI/IDevice.h"
 #include "RHI/RHIErrors.h"
 #include <cmath>
@@ -138,6 +139,91 @@ namespace NorvesLib::Core::Engine
         return m_DisplaySettings;
     }
 
+    static Platform::DisplayHdrInfo QueryWindowHdrInfo(const NorvesLib::IWindow& window)
+    {
+        const auto info = Platform::QueryDisplayHdrInfo(window.GetNativeHandle());
+        return info.bValid ? info : Platform::DisplayHdrInfo{};
+    }
+
+    static Rendering::HdrPresentationSettings MakeHdrPresentation(
+        RHI::HdrMode mode, const DisplaySettings& settings, const Platform::DisplayHdrInfo& info)
+    {
+        // SDR では OS の白やパネルのピークが変わっても描画の設定を変えない。
+        if (mode == RHI::HdrMode::Off)
+        {
+            return {};
+        }
+        const float white = Detail::ResolvePaperWhiteNits(settings.PaperWhiteNits, info.SdrWhiteNits);
+        return {mode, white, Detail::ResolvePeakNits(settings.PeakNits, info.MaxLuminanceNits, white)};
+    }
+
+    Rendering::HdrPresentationSettings Engine::PrepareStartupHdrPresentation()
+    {
+        // 使える形式は最初のスワップチェーンを作った後で確定する。
+        const auto info = QueryWindowHdrInfo(*m_MainWindow);
+        const bool wantsHdr = Detail::WantsHdrPresentation(info.bHdrEnabled, GetRequestedHdrMode(), m_bImGuiDebugEnabled);
+        m_LastHdrPresentation = MakeHdrPresentation(wantsHdr ? RHI::HdrMode::Auto : RHI::HdrMode::Off,
+                                                   m_DisplaySettings, info);
+        return m_LastHdrPresentation;
+    }
+
+#if NORVES_ENABLE_LOGGING
+    static const char* HdrReasonName(DisplayHdrReason reason)
+    {
+        switch (reason)
+        {
+        case DisplayHdrReason::None: return "none";
+        case DisplayHdrReason::SettingOff: return "setting_off";
+        case DisplayHdrReason::ImGui: return "imgui";
+        case DisplayHdrReason::NoHdrSurface: return "no_hdr_surface";
+        case DisplayHdrReason::OsHdrOff: return "os_hdr_off";
+        }
+        return "unknown";
+    }
+#endif
+
+    void Engine::RefreshDisplayHdr()
+    {
+        if (!m_MainWindow || !m_RenderWorld.IsInitialized())
+        {
+            return;
+        }
+
+        const auto info = QueryWindowHdrInfo(*m_MainWindow);
+        const auto candidates = m_RenderWorld.QueryPresentationSurfaces();
+        const auto count = static_cast<uint32_t>(candidates.size());
+        const auto mode = GetRequestedHdrMode();
+        const auto decision = Detail::DecideHdrPresentation(
+            info.bHdrEnabled, candidates.data(), count, mode, m_bImGuiDebugEnabled);
+        const auto presentation = MakeHdrPresentation(decision.Mode, m_DisplaySettings, info);
+        const bool available = !m_bImGuiDebugEnabled && Detail::HasHdrPresentationSurface(candidates.data(), count);
+        const bool changed = presentation != m_LastHdrPresentation;
+        if (changed)
+        {
+            m_RenderWorld.SetHdrPresentation(presentation);
+            m_LastHdrPresentation = presentation;
+        }
+
+#if NORVES_ENABLE_LOGGING
+        const bool explainImGui = decision.Reason == DisplayHdrReason::ImGui &&
+            mode != DisplayHdrMode::Off && !m_bImGuiHdrReasonLogged;
+        if (!m_bHdrStatusLogged || changed || available != m_DisplayHdrStatus.bAvailable ||
+            decision.Reason != m_DisplayHdrStatus.Reason || info.bHdrEnabled != m_bLastOsHdrEnabled || explainImGui)
+        {
+            const char* format = decision.Mode == RHI::HdrMode::ScRGB ? "scRGB" :
+                                 decision.Mode == RHI::HdrMode::HDR10 ? "HDR10" : "off";
+            LOG_INFO("DISPLAY_HDR mode=%s reason=%s paper_white_nits=%g peak_nits=%g os_hdr=%d available=%d%s",
+                     format, HdrReasonName(decision.Reason), presentation.PaperWhiteNits, presentation.PeakNits,
+                     info.bHdrEnabled, available, explainImGui ? " ImGui のデバッグ表示を使うため SDR で表示します" : "");
+            m_bHdrStatusLogged = true;
+            m_bLastOsHdrEnabled = info.bHdrEnabled;
+            m_bImGuiHdrReasonLogged |= explainImGui;
+        }
+#endif
+        m_DisplayHdrStatus = {decision.Mode != RHI::HdrMode::Off, available, decision.Reason,
+                              presentation.PaperWhiteNits, presentation.PeakNits};
+    }
+
     bool Engine::ApplyDisplaySettings(const DisplaySettings& settings)
     {
         auto* window = m_MainWindow.get();
@@ -221,6 +307,7 @@ namespace NorvesLib::Core::Engine
                  next.HasMonitorDeviceName() ? next.MonitorDeviceName : "primary", bSuccess ? "ok" : "failed",
                  next.bVSync ? 1 : 0, static_cast<double>(next.RenderScale));
         m_DisplaySettings = next;
+        RefreshDisplayHdr();
         return bSuccess;
     }
 

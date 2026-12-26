@@ -1162,6 +1162,34 @@ namespace
         return true;
     }
 
+    bool TryParseHdrOption(const String& argument, NorvesLib::Core::Engine::DisplayHdrMode& outMode, bool& bMatched)
+    {
+        using NorvesLib::Core::Engine::DisplayHdrMode;
+        const String prefix = TEXT("--hdr=");
+        bMatched = argument.size() >= prefix.size() && argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        const String value = argument.substr(prefix.size());
+        if (value == TEXT("off"))
+        {
+            outMode = DisplayHdrMode::Off;
+            return true;
+        }
+        if (value == TEXT("auto"))
+        {
+            outMode = DisplayHdrMode::Auto;
+            return true;
+        }
+        if (value == TEXT("on"))
+        {
+            outMode = DisplayHdrMode::On;
+            return true;
+        }
+        return false;
+    }
+
     // --gpu=<0 以上の整数>（使う GPU の番号。物理デバイスの列挙の順）。範囲の外かは GPU を列挙するまで分からないので、ここでは見ない。
     bool TryParseGpuOption(const String& argument, int32_t& outIndex, bool& bMatched)
     {
@@ -1691,6 +1719,17 @@ namespace NorvesLib::Core::Engine
                 {
                     LOG_WARNING("ApplicationProcessor の起動引数 --seed を無視します。uint64 の範囲の10進整数を指定してください");
                 }
+            }
+
+            bool bMatchedHdr = false;
+            DisplayHdrMode hdrMode = DisplayHdrMode::Off;
+            if (TryParseHdrOption(args[i], hdrMode, bMatchedHdr))
+            {
+                GEngine->SetStartupHdrOverride(hdrMode);
+            }
+            else if (bMatchedHdr)
+            {
+                LOG_WARNING("ApplicationProcessor の起動引数 --hdr を無視します。off、auto、on のいずれかを指定してください");
             }
 
             bool bMatchedGpu = false;
@@ -2476,6 +2515,7 @@ namespace NorvesLib::Core::Engine
             // 起動設定の表示設定（保存した設定を重ねて補正した値）を使う。
             renderSettings.bVSync = GEngine->GetDisplaySettings().bVSync;
             renderSettings.RenderScale = GEngine->GetDisplaySettings().RenderScale;
+            renderSettings.HdrPresentation = GEngine->PrepareStartupHdrPresentation();
             renderSettings.bEnableMultiThreadedRendering = bEnableMultiThreadedRendering;
             renderSettings.bEnableValidation = config.bEnableRHIValidation;
             renderSettings.MainViewRenderer = mainViewRenderer;
@@ -2501,6 +2541,7 @@ namespace NorvesLib::Core::Engine
                 return false;
             }
             GApplicationLifecycleState.bRenderWorld = true;
+            GEngine->RefreshDisplayHdr();
             if (bCaptureDeterministic)
             {
                 GEngine->GetRenderWorld().SetDeterministicCapture(true);
@@ -3816,6 +3857,7 @@ namespace NorvesLib::Core::Engine
         m_bMinimizedPause = false;
         m_bEverFocused = false;
         m_bRealInputFocused = false;
+        m_bDisplayHdrRefreshPending = false;
         m_bRealMinimized = false;
         m_bSimulatedFocusLoss = false;
         m_bSimulatedMinimize = false;
@@ -3842,6 +3884,11 @@ namespace NorvesLib::Core::Engine
         if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
         {
             return;
+        }
+        // OS の SDR の白の変更は窓に通知されないので、前面に戻ったときにも取り直す。
+        if (m_HasWindowInputFocus && focused && !m_bRealInputFocused)
+        {
+            m_bDisplayHdrRefreshPending = true;
         }
         m_bRealInputFocused = focused;
         if (focused) m_bEverFocused = true;
@@ -4173,6 +4220,10 @@ namespace NorvesLib::Core::Engine
                 ResetFrameClock();
                 LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop 窓の移動・大きさの変更またはメニューの操作が終わったのでフレームの時計を合わせ直しました");
             }
+            if (mainWindow && mainWindow->ConsumeDisplayEnvironmentChanges() > 0)
+            {
+                m_bDisplayHdrRefreshPending = true;
+            }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             // 前のフレームで最小化していた場合も、今回のメッセージ処理中に最小化を受けた場合も、
@@ -4252,8 +4303,15 @@ namespace NorvesLib::Core::Engine
                 }
             }
             LOG_INFO("FRAME_CLOCK_RESET reason=restore 最小化から戻ったのでフレームの時計を合わせ直しました");
+            // 復元先が別のモニターでも移動通知がないことがある。
+            m_bDisplayHdrRefreshPending = true;
         }
         m_bFramePacingMinimized = bMinimized;
+        if (!bMinimized && m_bDisplayHdrRefreshPending)
+        {
+            m_bDisplayHdrRefreshPending = false;
+            sourceEngine->RefreshDisplayHdr();
+        }
 
         uint32_t forced = 0;
         uint32_t allowed = 0;

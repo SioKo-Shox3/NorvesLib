@@ -275,6 +275,7 @@ namespace NorvesLib::Core::Engine
         bool m_bMinimizedQueueOverflow = false;
         bool m_bLastMinimized = false;
         bool m_bFramePacingMinimized = false; // 描画の省略と待ちに使う、直前に見た最小化の状態
+        bool m_bDisplayHdrRefreshPending = false;
         bool m_bPauseOnFocusLoss = true;
         bool m_bEverFocused = false;
         bool m_bRealInputFocused = false;

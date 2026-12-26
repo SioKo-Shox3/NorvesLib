@@ -18684,3 +18684,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 入った部品: Game の側の撮影（連番・名前付きの視点・カメラの台本・カメラ経路・撮影セッション・地図・AI の確認用の撮影）を、画面が HDR なら EXR、SDR なら今までどおり PNG で保存する処理（`Game::Debug::SaveCapturedFrameImage`）。撮影セッションの一覧と地図の一覧には、実際に書いたファイルの名前が載る。まだどこからも HDR を選ばないので、既定の画と撮影の保存は変わらない。
   - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U6〜U8 を合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
 - Next: U10（Engine と起動の引数 `--hdr=`。U9 と同じファイルを触るので同時に渡せなかった）、その後に U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
+- U10 Engine と ApplicationProcessor で HDR の状態を照会・判断し、起動・設定・OS の切り替えで反映する: 着地(直し 0 回)
