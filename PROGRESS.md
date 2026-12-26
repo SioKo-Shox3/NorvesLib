@@ -18681,3 +18681,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelRuntime.cpp` のコンパイルと `Game.exe` のリンクまで)。
   - 採った判断: 最小化・フォーカス外れ・メニューで止まっている間は、暗転の時間と時間切れを進めない。旅行の途中でシーンを離れたら旅行を打ち切り、ポーズ・暗転・読み込み・画面を外す。
 - U9 GameApplicationHandler にファストトラベルをつなぎ、verify を通す: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): U9 で `GameApplicationHandler` に `FastTravelRuntime` をつないだ(起動後の用意・毎フレームの更新・カメラを決める前の処理・終了前の片付け・到達の記録の保存と読み込み・シーンとカットシーンの入退場の通知)。これでファストトラベルの部品がすべてゲームから動く。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(既定の構成で 1094 段。`Game/World/FastTravel` の全ファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - 採った判断: 旅行中に来た終了の要求は覚えておき、旅行が終わってから終了の確認を出す。旅行の間にプレイを離れていたら、そのまま終了する。
+  - 既知の限界: 閉じる操作を先送りしてから既定の 10 秒以内にもう一度閉じると、エンジンの今までの決まりで確認なしに終了する(旅行中も同じ)。
+  - 既知の限界: `RestPointComponent` を置いたレベルが `Assets` にまだ無いので、今あるシーンでは行き先が 1 つも出ない。`FollowCameraComponent` を置く GameMode も無いので、カメラを一度に切る処理が動くシーンも無い。
+- Next: ランナーの評価者の反証(危険地帯: Object の寿命とアセットの読み込み)。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ: 地図のあるシーンのレベルに、`PointId` と `NameKey` を入れ `bFastTravel` を有効にした `RestPointComponent` を 2 つ以上置き、片方に ActionId が `rest` の `InteractableComponent` を付けて動かす。(1) 近づいた点だけが地図で選べるようになり、選ぶと確認の小窓が出る。(2) 「移動する」で暗転し、明けたときに目的地の地面に立ち、`ArrivalYaw` の向きを向き、前の場所の残像が残らない。(3) 寝床を操作すると「眠る / 移動する / やめる」が出て、`bAdvancesTime` の寝床で眠ると時刻が進む。(4) カットシーン中と戦闘中は移動できず、理由が画面に出る。(5) 今あるシーンとランチャーの見た目と動きは変わらない。
+  - G15-GR71-TRAVEL-CHECK の verify が使う `Scripts/Test-FastTravel.ps1` と `FadeOverlayVulkanTest` は、試験と確認用の台本を足さない決まりのため作っていない。
