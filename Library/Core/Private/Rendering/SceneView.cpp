@@ -1862,12 +1862,18 @@ namespace NorvesLib::Core::Rendering
 
     bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
                                            const QualityTierSettings& next,
-                                           uint32_t renderWidth, uint32_t renderHeight)
+                                           uint32_t renderWidth, uint32_t renderHeight,
+                                           const Container::VariableArray<TemporalAATargetExtent>& taaTargets)
     {
+        if (!sceneView.IsEnabled())
+        {
+            return false;
+        }
+
         if (!previous.AO.bEnabled && next.AO.bEnabled)
         {
             const auto *pass = dynamic_cast<const SSAOPass *>(sceneView.FindPass("SSAOPass"));
-            if (pass && !pass->HasAOPipelines())
+            if (pass && pass->IsEnabled() && !pass->HasAOPipelines())
             {
                 return true;
             }
@@ -1884,7 +1890,7 @@ namespace NorvesLib::Core::Rendering
         const auto* motionBlur = !previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled
                                      ? dynamic_cast<const MotionBlurPass*>(sceneView.FindPass("MotionBlurPass"))
                                      : nullptr;
-        const auto* temporalAA = !previous.TAA.bEnabled && next.TAA.bEnabled
+        const auto* temporalAA = !previous.TAA.bEnabled && next.TAA.bEnabled && !taaTargets.empty()
                                      ? FindTemporalAAPass(sceneView.GetPostProcessStack())
                                      : nullptr;
         if (!motionBlur && !temporalAA)
@@ -1896,16 +1902,36 @@ namespace NorvesLib::Core::Rendering
             return true;
         }
 
-        const auto needsResources = [motionBlur, temporalAA](uint32_t width, uint32_t height, RHI::Format format)
-        {
-            return (motionBlur && !motionBlur->HasResourcesFor(width, height, format)) ||
-                   (temporalAA && !temporalAA->HasResourcesFor(width, height, format));
-        };
-        const RHI::Format format = ResolveSceneColorFormat(sceneView);
-        if (renderWidth == 0u || renderHeight == 0u || format == RHI::Format::UNKNOWN)
+        RHI::Format format = ResolveSceneColorFormat(sceneView);
+        const bool bUsePreviousSceneColor = renderWidth == 0u || renderHeight == 0u || format == RHI::Format::UNKNOWN;
+        if (bUsePreviousSceneColor)
         {
             const auto& sceneColor = sceneView.GetFrameSceneColorTexture();
-            return !sceneColor || needsResources(sceneColor->GetWidth(), sceneColor->GetHeight(), sceneColor->GetFormat());
+            if (!sceneColor)
+            {
+                return true;
+            }
+            format = sceneColor->GetFormat();
+            if (motionBlur && !motionBlur->HasResourcesFor(sceneColor->GetWidth(), sceneColor->GetHeight(), format))
+            {
+                return true;
+            }
+        }
+
+        // TAA は直前の SceneColor と描画先が異なることがあるので、常に次の描画先の寸法で調べる。
+        if (temporalAA)
+        {
+            for (const auto& target : taaTargets)
+            {
+                if (!temporalAA->HasResourcesFor(target.Width, target.Height, format))
+                {
+                    return true;
+                }
+            }
+        }
+        if (!motionBlur || bUsePreviousSceneColor)
+        {
+            return false;
         }
 
         // 同じフレームで描画倍率が変わっても、パケットと同じ内部解像度から各描画先の寸法を求める。
@@ -1924,13 +1950,13 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             bHasDrawableViewport = true;
-            if (needsResources(width, height, format))
+            if (!motionBlur->HasResourcesFor(width, height, format))
             {
                 return true;
             }
         }
         // ViewRenderContext は描画対象のビューポートが無いときに内部解像度をそのまま使う。
-        return !bHasDrawableViewport && needsResources(renderWidth, renderHeight, format);
+        return !bHasDrawableViewport && !motionBlur->HasResourcesFor(renderWidth, renderHeight, format);
     }
 
     // 描画品質のティアの設定を SceneView にある各パスへ写す。

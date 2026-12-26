@@ -5184,9 +5184,58 @@ namespace NorvesLib::Core::Rendering
     bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
     {
         const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
+        Container::VariableArray<TemporalAATargetExtent> taaTargets;
+        if (bApplyToSceneView && m_MainSceneView->IsEnabled() && !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled)
+        {
+            const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
+            const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
+            CameraProxy mainCamera = m_MainCamera;
+            ApplyTemporalAAPermission(mainCamera, settings.TAA.bEnabled);
+            const CameraProxy* activeMainCamera = m_bCameraSet ? &mainCamera : nullptr;
+            const auto usesTemporalAA = [bForced = m_MainSceneView->IsTemporalAAForced()](const CameraProxy* camera)
+            {
+                return camera && (bForced || camera->AntiAliasing == CameraAntiAliasingMode::TemporalAA);
+            };
+
+            const auto& views = m_Screen.GetViews();
+            const auto mainView = std::find(views.begin(), views.end(), m_MainSceneView);
+            const uint32_t viewIndex = static_cast<uint32_t>(mainView - views.begin());
+            const uint32_t viewportCount = mainView != views.end() ? m_MainSceneView->GetViewportCount() : 0u;
+            bool bHasDrawableViewport = false;
+            for (uint32_t viewportIndex = 0u; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = m_MainSceneView->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto plan = BuildViewportRenderPlan(*viewport, viewIndex, viewportIndex, m_RenderWidth, m_RenderHeight,
+                                                    resolveCamera, fallbackCamera);
+                ApplyTemporalAAPermission(plan.Camera, settings.TAA.bEnabled);
+                if (!plan.HasDrawableExtent())
+                {
+                    continue;
+                }
+                bHasDrawableViewport = true;
+                // 描画時と同じく、計画にカメラがなければパケットの主カメラを使う。
+                const CameraProxy* camera = plan.bHasCamera ? &plan.Camera : activeMainCamera;
+                if (plan.DebugMode == DebugViewMode::Normal && usesTemporalAA(camera))
+                {
+                    taaTargets.push_back({static_cast<uint32_t>(plan.PixelRect.Width),
+                                          static_cast<uint32_t>(plan.PixelRect.Height)});
+                }
+            }
+
+            // 描けるビューポートが一つもない場合だけ、通常表示で内部解像度全体に描く。
+            if (!bHasDrawableViewport && usesTemporalAA(activeMainCamera))
+            {
+                taaTargets.push_back({m_RenderWidth, m_RenderHeight});
+            }
+        }
+
         // 有効に戻すパスの判定には切り替え前の設定も使う。
         const bool bEnablesUncreatedPasses = bApplyToSceneView && QualityTierEnablesUncreatedPasses(
-            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight);
+            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight, taaTargets);
 
         const RHI::DeviceCapabilities noDeviceCapabilities{};
         const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;

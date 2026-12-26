@@ -181,12 +181,21 @@ namespace NorvesLib::Core::Rendering
     bool QualityTierRequiresActivePassResources(const SceneView& sceneView, const QualityTierSettings& next,
                                                 uint32_t pointShadowLightCount, bool bGIChanged);
 
+    struct TemporalAATargetExtent
+    {
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+    };
+
     // 有効に戻すパスで画像やパイプラインの作成が必要なら true を返す。
-    // 内部解像度を省略した場合は、直前のフレームの SceneColor で判断する。
+    // taaTargets には切り替え後に TAA を使う描画先の寸法だけを渡す。空なら TAA の資源は調べない。
+    // 動きぼけは内部解像度から各描画先の寸法を求める。内部解像度か形式が不明なら、
+    // 直前の SceneColor の寸法と形式を使う。TAA はその場合も形式だけを引き継ぐ。
     // フレームの境目で描画スレッドと GPU の完了を待ち、ApplyQualityTierToSceneView の前に呼ぶ。
     bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
                                            const QualityTierSettings& next,
-                                           uint32_t renderWidth = 0u, uint32_t renderHeight = 0u);
+                                           uint32_t renderWidth, uint32_t renderHeight,
+                                           const Container::VariableArray<TemporalAATargetExtent>& taaTargets);
 
     // SceneView のパスへティアの値を写す。無いパスは飛ばす。
     // GameThread と描画スレッドが止まっている間（起動時の SetupDeferredPipeline の直後、
