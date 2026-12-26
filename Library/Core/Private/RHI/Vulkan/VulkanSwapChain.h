@@ -221,14 +221,25 @@ namespace NorvesLib::RHI::Vulkan
         // 作成時に 1 回決め、スワップチェーンの寿命の間は変えない。
         uint32_t m_framesInFlight = MAX_FRAMES_IN_FLIGHT;
         bool m_bPresentationDirty = false;
-        // 最小化で保留した作り直しは、復帰後の最初の BeginFrame で行う。
+        // 最小化や形式の選び直しで保留した作り直しは、次の BeginFrame で再試行する。
         // 保留中に受け取った表示設定もそのときに反映する。
         bool m_bRecreatePending = false;
+        // 形式の選び直しだけが残っている間は、現在の画像で描画を続けられる。
+        bool m_bSurfaceSelectionPending = false;
+        // 実寸はサーフェスに制限されるため、作り直しが済んだかを寸法の比較だけでは判定できない。
+        bool m_bWidthPending = false;
+        bool m_bHeightPending = false;
+        bool m_bAppliedVSync = true;
 
         // 初期化メソッド
         void CreateSurface();
         /// @brief スワップチェーンを作成する。幅か高さが 0 で作成を保留した場合は false を返す。
         bool CreateSwapChain(vk::SurfaceFormatKHR surfaceFormat = {});
+        bool HasPendingSizeOrVSync() const;
+        /// @brief 保存した要求で形式を選び、作り直しを要求した場合だけ true を返す。
+        bool TryApplyDisplaySettings();
+        /// @brief 使用する提示面が決まったら、指定した HDR 方式を再度探す必要があるかを更新する。
+        void OnSurfaceSelected();
         void UpdateHdrMetadata() const;
         void CreateImageViews();
         void CreateSyncObjects();

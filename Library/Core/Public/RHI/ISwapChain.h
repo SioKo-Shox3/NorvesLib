@@ -237,6 +237,8 @@ namespace NorvesLib::RHI
 
         /**
          * @brief GPU の処理が完了し、描画スレッドが停止している間に表示設定をまとめて反映する。
+         * すぐに反映できなかった要求はスワップチェーンが保持し、後のフレームで反映する。
+         * 呼び出し側が同じ要求を送り直す必要はない。
          * 既定の実装は寸法と垂直同期だけを扱う。
          */
         virtual void ApplyDisplaySettings(const SwapChainDisplaySettings& settings)
