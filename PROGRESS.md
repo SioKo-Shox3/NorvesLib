@@ -20181,3 +20181,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
 - U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)
 - U3 静的な HDR の IBL でキャッシュを使い、当たったら読み込みと計算を飛ばす: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 静的な HDR から作る間接光のデータをディスクに保存し、2 回目からの起動で読み込みと計算を省くようにした 完了（2026-12-26、run 20261226-152341・反復 1〜2）
+- Done:
+  - `Asset::DerivedDataCache`（`Library/Core/{Public,Private}/Asset/DerivedDataCache.{h,cpp}`）を `Engine::Engine` のメンバとして足した。鍵は種別・入力の指紋・アルゴリズムの版・ビルドの構成。マジック・鍵の全文・長さ・FNV-1a64 のハッシュを読むたびに調べ、合わないファイルは警告して捨てる。書き込みは `WriteFileAtomic`。同じ種別は新しい順に 4 件まで残す（4 は根拠のない仮の値で、`DerivedDataCacheSettings` で変えられる）。
+  - 保存先は実行ファイルの隣の `DerivedData`。環境変数 `NORVES_DDC_DIR` で替えられる。Release では読みも書きもしない。
+  - `LightingPass::LoadEnvironmentMap` は、保存したデータが使えれば HDR の読み込み・half への丸め・検証・縮小・拡散・プリフィルタを飛ばし、half の配列をそのままテクスチャへ上げる。使えなければ今までどおり計算し、転送が成功した後に保存する。保存の失敗は起動の失敗にしない。
+  - 起動の記録の `ibl_source_decode`・`ibl_derive`・`ibl_upload` に、静的な HDR の分だけ `cache_hit` が付く。ログの行にも `cache_hit=0` か `cache_hit=1` が出る。
+  - `PlatformFile.h` に `GetFileInfo`（大きさと最終更新時刻）と `EnumerateFiles`（直下のファイルの一覧。古い世代を消すのに使う）を足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）が exit=0。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U3-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 実際の Game での保存と読み戻し、短くなる時間、計算した結果と読み戻した結果の bit 一致。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり。done-when (3) の `IblDerivedCacheTest` も作っていない）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときは、Windows で Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` を 2 回起動する。2 回目の JSON で上の 3 段の `cache_hit` が `true` になり、`ibl_derive` がほぼ 0 ms になる。`build/Game/Debug/DerivedData/` に `ibl_env-*.ddc` が 1 つできる。静的な HDR を使う場面（Rendering3DTest など）の明るさと映り込みが 1 回目と 2 回目で同じことも見る。
+- Notes:
+  - `paths` の外で変えたファイル: `StartupProfile.{h,cpp}`（段の記録に `cache_hit` を載せるため）と `Docs/Performance/StartupBudget.md`（`NORVES_DDC_DIR` を参照しないという説明が事実でなくなったため）。
+  - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
+  - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
