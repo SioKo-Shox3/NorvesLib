@@ -1,4 +1,5 @@
 #include "Component/MegaGeometryComponent.h"
+#include "Component/HighlightComponent.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
 
@@ -184,6 +185,7 @@ namespace NorvesLib::Core::Component
         outProxy.bCastShadow = getbCastShadow().Get();
         outProxy.bSkyMapProxy = IsSkyMapProxy();
         outProxy.LayerMask = getRenderLayerProp().Get();
+        outProxy.Highlight = HighlightComponent::ResolveOwnerHighlightTag(GetOwner());
         return true;
     }
 

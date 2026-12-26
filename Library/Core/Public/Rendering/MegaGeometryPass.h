@@ -6,6 +6,7 @@
 #include "Rendering/FrameUploadArena.h"
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/GBufferProgramRegistry.h"
+#include "Rendering/HighlightTag.h"
 #include "Rendering/HiZPyramidPass.h"
 #include "Rendering/IViewPass.h"
 #include "Math/Matrix4x4.h"
@@ -394,7 +395,7 @@ namespace NorvesLib::Core::Rendering
          * @brief そのフレームの描画（クラスタカリングの結果）をビジビリティバッファのラスタが引くための写し
          *
          * 1パス目・2パス目の IndirectDraw コマンド（区間ごとの連続した範囲）と、それを描くのに要るバッファ。
-         * RecordFrameCommand が、SetVisibilityDrawPlanEnabled(true) のときだけ作る。
+         * RecordFrameCommand が、ビジビリティバッファまたは輪郭用に求められたときに作る。
          */
         struct VisibilityDrawPlan
         {
@@ -455,6 +456,37 @@ namespace NorvesLib::Core::Rendering
             bool bStatsEnabled = false;
             Container::VariableArray<Section> Sections;
         };
+
+        /**
+         * @brief 輪郭のマスクへ描くための、今のビューのカリングの結果の写し
+         *
+         * ReleaseVisibilityDrawBuffers の後、間接描画の引数・件数・描画情報は Common、
+         * インスタンスとメッシュの表は GenericRead。中身は次のカリングまで残る。
+         */
+        struct HighlightDrawPlan
+        {
+            struct TaggedRow
+            {
+                uint32_t Row = 0;
+                HighlightTag Tag = HighlightTag::None;
+            };
+
+            VisibilityDrawPlan Draw; // bValid が偽なら空
+            uint32_t RowCount = 0;   // 描画順の表の行数
+            Container::VariableArray<TaggedRow> TaggedRows;
+            // 区間ごとの、全パスを合わせたタグ付きクラスタ数の上限
+            Container::VariableArray<uint32_t> SectionCapacities;
+            uint64_t FrameSerial = 0;
+            uint32_t ViewId = UINT32_MAX;
+            uint32_t ViewportId = UINT32_MAX;
+        };
+
+        /** @brief 輪郭用の写しを作るかを指定する。無効にすると手元の写しも捨てる。 */
+        void SetHighlightPlanEnabled(bool bEnabled);
+        /** @brief 描画パスの宣言時に、輪郭の対象があるかを判定する。 */
+        static bool HasHighlightInstances(const ViewRenderContext& context);
+        /** @brief 同じフレーム、ビュー、ビューポートの輪郭用の写しだけを返す。 */
+        const HighlightDrawPlan* FindHighlightDrawPlan(const ViewRenderContext& context) const;
 
         /**
          * @brief 2パスの遮蔽の途中で、ID・深度へ描く側（VisibilityRasterPass）が呼ばれる受け口
@@ -800,6 +832,7 @@ namespace NorvesLib::Core::Rendering
             float PreviousWorldMatrix[16];
             uint32_t Tint = 0xFFFFFFFFu; // 色味の RGB と段の遷移値の A（RGBA8）
             bool bLodCrossfade = false; // 段の遷移中か
+            HighlightTag Highlight = HighlightTag::None;
             uint32_t VariationSeed = 0; // プロキシの個体差の種
             // 影: 影を落とすか（プロキシの bCastShadow）と、ワールドの境界（プロキシの WorldBounds。半径が 0 以下なら分からない）
             bool bCastShadow = true;
@@ -827,8 +860,8 @@ namespace NorvesLib::Core::Rendering
         /** @brief proxy から描くインスタンスを作る */
         static MegaMeshInstance MakeMegaMeshInstance(const MegaGeometryProxy &proxy);
 
-        /** @brief 書き換えた個体の位置を、段の遷移中の一覧へ反映する */
-        void UpdateLodCrossfadePosition(size_t position);
+        /** @brief 書き換えた個体の位置を、段の遷移中と輪郭の対象の一覧へ反映する */
+        void UpdateInstancePositions(size_t position);
 
         /**
          * @brief RenderThread の写しの、変わった席のインスタンスだけを直す
@@ -1556,6 +1589,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<MegaMeshInstance> m_Instances;
         // 段の遷移中の位置だけを持ち、通常のフレームで全個体を走査しない
         Container::UnorderedSet<size_t> m_LodCrossfadePositions;
+        // 輪郭のタグが付いた個体の位置。描画順の行はカリングの記録ごとに引く。
+        Container::UnorderedSet<size_t> m_HighlightPositions;
         // 区間の印は記録ごとの番号で区別し、全区間の初期化と毎回の確保を避ける
         Container::VariableArray<uint64_t> m_SectionLodCrossfadeStamps;
         uint64_t m_LodCrossfadeStamp = 0;
@@ -1744,6 +1779,8 @@ namespace NorvesLib::Core::Rendering
         // このフレームで独自プログラムの区間を GBuffer のラスタで描くかを Declare で決める。
         bool m_bProgramRasterFrame = false;
         VisibilityDrawPlan m_VisibilityPlan;
+        bool m_bHighlightPlanEnabled = false;
+        HighlightDrawPlan m_HighlightPlan;
         // 描画の写しを作ったフレームの IndirectDraw・カウンタ・描画情報・拡張の位置のバッファが、Common へ戻されないまま残っているか
         bool m_bVisibilityBuffersHeld = false;
         RHI::BufferPtr m_HeldIndirectDrawBuffer;

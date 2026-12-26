@@ -20,6 +20,7 @@ layout(std140, set = 0, binding = 0) uniform HighlightMaskData
 } mask;
 
 layout(set = 0, binding = 1) uniform sampler2D sceneDepth;
+layout(location = 0) flat in float inTagValue;
 layout(location = 0) out vec4 outMask;
 
 void main()
@@ -60,5 +61,5 @@ void main()
         }
     }
 
-    outMask = vec4(mask.tagValue, 0.0, 0.0, 0.0);
+    outMask = vec4(inTagValue, 0.0, 0.0, 0.0);
 }
