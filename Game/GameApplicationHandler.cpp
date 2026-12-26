@@ -111,6 +111,7 @@
 #include "Cinematic/PostProcessLayers.h"
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
+#include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
@@ -4887,6 +4888,43 @@ namespace Game
         return true;
     }
 
+    void GameApplicationHandler::CaptureMapProgress(Game::Save::ProgressSaveData& out)
+    {
+        if (!m_MapRuntime.HasSavableProgress())
+        {
+            return;
+        }
+
+        String error;
+        if (!Game::UI::Map::WriteMapProgress(m_MapRuntime.GetGrid(), m_MapRuntime.GetMarkers(), out, &error))
+        {
+            LOG_WARNING("地図の発見状況を進行データに書き込めませんでした。%s", error.c_str());
+        }
+    }
+
+    void GameApplicationHandler::WriteBackMapProgress()
+    {
+        CaptureMapProgress(m_ProgressSaveData);
+    }
+
+    void GameApplicationHandler::ApplyMapProgress()
+    {
+        if (m_MapRuntime.HasSavableProgress())
+        {
+            String error;
+            if (!Game::UI::Map::ReadMapProgress(m_ProgressSaveData, m_MapRuntime.GetGrid(),
+                                                m_MapRuntime.GetMarkers(), &error))
+            {
+                LOG_WARNING("地図の発見状況を進行データから読み込めませんでした。%s", error.c_str());
+            }
+        }
+        else if (m_MapRuntime.IsAttached())
+        {
+            m_MapRuntime.GetGrid().Clear();
+            m_MapRuntime.GetMarkers().ClearProgress();
+        }
+    }
+
     bool GameApplicationHandler::ProvideSaveSnapshot(String& payloadUtf8)
     {
         Game::Save::ProgressSaveData snapshot = m_ProgressSaveData;
@@ -4897,6 +4935,7 @@ namespace Game
         {
             Game::Save::CaptureDryness(engine->GetVegetation().GetDrynessMap(), snapshot);
         }
+        CaptureMapProgress(snapshot);
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
         {
             if (!Game::Save::CaptureProgression(gameplay->GetProgressionState(), snapshot))
@@ -4945,6 +4984,7 @@ namespace Game
         {
             Game::Save::ApplyDryness(m_ProgressSaveData, engine->GetVegetation().GetDrynessMap());
         }
+        ApplyMapProgress();
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
         {
             if (!Game::Save::ApplyProgression(m_ProgressSaveData, gameplay->GetProgressionState()))
@@ -5084,7 +5124,12 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
-            m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
+            m_MapRuntime.SetProgressWriteBack(Delegate<void>(this, &GameApplicationHandler::WriteBackMapProgress));
+            if (m_MapRuntime.Attach(*engine,
+                                    m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId)))
+            {
+                ApplyMapProgress();
+            }
         }
 
 #if defined(NORVES_GAME_AUDIO)
@@ -6119,6 +6164,7 @@ namespace Game
         }
 
         m_MapRuntime.Detach();
+        m_MapRuntime.SetProgressWriteBack({});
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetUiSystem().GetScreenStack().SetHost(nullptr);

@@ -3,6 +3,7 @@
 
 #include "Container/PointerTypes.h"
 #include "Container/StringView.h"
+#include "Delegate/Delegate.h"
 #include "UI/Map/MapAccess.h"
 #include "UI/Map/MapDummyTexture.h"
 #include "UI/Map/MapMarkerSceneSource.h"
@@ -59,6 +60,13 @@ namespace Game::UI::Map
                     const MapRuntimeSettings& settings = {});
         void Detach();
         bool IsAttached() const { return m_Engine != nullptr; }
+
+        /// 地域の地図を取り付け、格子とマーカーがそろったときだけ true を返す。
+        /// ダミーの地図での発見は、地域の地図の保存値と混ざらないように保存しない。
+        bool HasSavableProgress() const { return m_bOwnsProgress; }
+
+        /// 取り外しやダミーの地図への切り替えで、保存対象の格子を捨てる直前に呼ぶ処理を設定する。
+        void SetProgressWriteBack(NorvesLib::Core::Delegate<void> writeBack);
 
         // Attach の前後どちらでも設定できる。
         void ConfigureSmoke(const MapSmokeOptions& options);
@@ -118,6 +126,8 @@ namespace Game::UI::Map
         MapTilePyramid m_Tiles;
         bool m_bDummy = false;
         bool m_bFallbackPending = false;
+        bool m_bOwnsProgress = false;
+        NorvesLib::Core::Delegate<void> m_ProgressWriteBack;
 
         MapOpenContext m_OpenContext;
         MapScreen m_Screen;

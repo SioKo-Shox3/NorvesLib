@@ -10,6 +10,7 @@
 #include "Scenes/SceneCatalog.h"
 #include "UI/UiSystem.h"
 #include <cmath>
+#include <utility>
 
 namespace Game::UI::Map
 {
@@ -146,6 +147,11 @@ namespace Game::UI::Map
         Detach();
     }
 
+    void MapRuntime::SetProgressWriteBack(NorvesLib::Core::Delegate<void> writeBack)
+    {
+        m_ProgressWriteBack = std::move(writeBack);
+    }
+
     bool MapRuntime::Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
                             const MapRuntimeSettings& settings)
     {
@@ -207,6 +213,7 @@ namespace Game::UI::Map
         }
         ApplyPendingFallback();
         LOG_INFO("MAP_RUNTIME attached source=%s", m_bDummy ? "dummy" : "asset");
+        m_bOwnsProgress = !m_bDummy;
         return true;
     }
 
@@ -255,6 +262,10 @@ namespace Game::UI::Map
         m_bFallbackPending = false;
         LOG_WARNING("MAP_RUNTIME fallback=dummy 地図の画像を取得できないため、格子の地図に切り替えます。");
 
+        if (m_bOwnsProgress)
+        {
+            m_ProgressWriteBack.InvokeIfBound();
+        }
         MapProjection projection;
         if (!projection.SetTransform(MakeDummyMapTransform(m_Settings.Dummy)) ||
             !m_Grid.Initialize(projection.GetTransform()))
@@ -262,6 +273,7 @@ namespace Game::UI::Map
             LOG_ERROR("格子の地図の座標変換または発見済みの格子を初期化できませんでした。");
             return;
         }
+        m_bOwnsProgress = false;
         m_Projection = projection;
         m_bDummy = true;
         m_Tiles.Clear();
@@ -288,6 +300,11 @@ namespace Game::UI::Map
     void MapRuntime::Detach()
     {
         if (!IsAttached()) return;
+        if (m_bOwnsProgress)
+        {
+            m_ProgressWriteBack.InvokeIfBound();
+            m_bOwnsProgress = false;
+        }
 
         // 積む要求だけが残っている場合も取り消す。
         m_Engine->GetUiSystem().GetScreenStack().RemoveNow(m_Screen);
