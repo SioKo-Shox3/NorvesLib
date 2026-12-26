@@ -65,6 +65,7 @@ namespace Game::FastTravel
             uint64_t StepSerial = 0;
             NorvesLib::Math::Vector3 Position;
             float YawDegrees = 0.0f;
+            bool bStartedAtTarget = false;
             bool bFinished = false;
 
             bool QueueMotion(NorvesLib::Modules::Physics::CharacterBodyComponent& body);

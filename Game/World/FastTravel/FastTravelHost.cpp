@@ -26,6 +26,11 @@ namespace Game::FastTravel
     {
         constexpr float kArrivalTolerance = 0.01f; // 1 cm
 
+        bool IsAtTarget(const Vector3& position, const Vector3& target)
+        {
+            return (position - target).LengthSquared() <= kArrivalTolerance * kArrivalTolerance;
+        }
+
         float HeadingRadians(float degrees)
         {
             return std::remainder(degrees, 360.0f) * (Math::Constants::PI / 180.0f);
@@ -99,7 +104,7 @@ namespace Game::FastTravel
             return;
         }
         ResolveTeleport();
-        // 出発時から目的地の範囲内にいた場合、仕上げの後も最初の物理ステップを待っていることがある。
+        // 位置だけが反映されて到着を確定した場合は、保留中の回転を取り消す。
         CancelPendingMotion();
         m_Teleport = {};
         CancelSnapLoad();
@@ -250,6 +255,7 @@ namespace Game::FastTravel
         BodyId = body.GetComponentId();
         MotionGeneration = body.GetMotionGeneration();
         StepSerial = body.GetState().StepSerial;
+        bStartedAtTarget = IsAtTarget(body.GetOwner()->GetPosition(), Position);
         return true;
     }
 
@@ -341,21 +347,18 @@ namespace Game::FastTravel
             {
                 return false;
             }
-            if (body->GetComponentId() != m_Teleport.BodyId ||
-                body->GetMotionGeneration() != m_Teleport.MotionGeneration)
+            const bool sameBody = body->GetComponentId() == m_Teleport.BodyId;
+            const bool sameMotion = sameBody && body->GetMotionGeneration() == m_Teleport.MotionGeneration;
+            const bool stepped = sameMotion && body->GetState().StepSerial > m_Teleport.StepSerial;
+            // 同じボディが範囲外から入った場合は、位置の反映後に移動モードが変わっても到着とみなす。
+            const bool arrivedByPosition = sameBody && !m_Teleport.bStartedAtTarget &&
+                                           IsAtTarget(root->GetPosition(), m_Teleport.Position);
+            if (!stepped && !arrivedByPosition)
             {
-                // 移動モードなどの変更で保留が消えた。打ち切るときは出し直さない。
-                if (bRetry)
+                if (bRetry && !sameMotion)
                 {
                     m_Teleport.QueueMotion(*body);
                 }
-                return false;
-            }
-            const bool stepped = body->GetState().StepSerial > m_Teleport.StepSerial;
-            const bool atTarget = (root->GetPosition() - m_Teleport.Position).LengthSquared() <=
-                                  kArrivalTolerance * kArrivalTolerance;
-            if (!stepped && !atTarget)
-            {
                 return false;
             }
         }
