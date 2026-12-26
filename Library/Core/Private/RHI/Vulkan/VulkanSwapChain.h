@@ -226,7 +226,7 @@ namespace NorvesLib::RHI::Vulkan
         // 最小化や形式の選び直しで保留した作り直しは、次の BeginFrame で再試行する。
         // 保留中に受け取った表示設定もそのときに反映する。
         bool m_bRecreatePending = false;
-        // 形式の選び直しだけが残っている間は、現在の画像で描画を続けられる。
+        // 作り直しの保留中も、形式を選べなかったときや指定した HDR 方式を使えず SDR を選んだときに立てる。
         // ゲームスレッドもこの値を読み、使える HDR 方式を判定し直す。
         Thread::Atomic<bool> m_bSurfaceSelectionPending{false};
         // 実寸はサーフェスに制限されるため、作り直しが済んだかを寸法の比較だけでは判定できない。

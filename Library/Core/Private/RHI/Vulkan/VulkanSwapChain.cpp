@@ -285,6 +285,7 @@ namespace NorvesLib::RHI::Vulkan
             if (surfaceFormat.format == vk::Format::eUndefined)
             {
                 m_bRecreatePending = true;
+                m_bSurfaceSelectionPending.Store(true);
                 return false;
             }
         }
@@ -1033,23 +1034,37 @@ namespace NorvesLib::RHI::Vulkan
         VariableArray<vk::SurfaceFormatKHR>* outFormats) const
     {
         // 描画中の照会でも、作り直しで変わるスワップチェーンや表示設定には触れない。
-        const auto formatsResult = m_device->GetVkPhysicalDevice().getSurfaceFormatsKHR(m_surface);
-        if (formatsResult.result != vk::Result::eSuccess)
+        const auto physicalDevice = m_device->GetVkPhysicalDevice();
+        VariableArray<vk::SurfaceFormatKHR> availableFormats;
+        uint32_t count = 0;
+        vk::Result result;
+        // Debug でも列挙の失敗を呼び出し側で扱えるよう、結果を直接受け取る。
+        do
+        {
+            result = physicalDevice.getSurfaceFormatsKHR(m_surface, &count, nullptr);
+            if (result == vk::Result::eSuccess && count != 0)
+            {
+                availableFormats.resize(count);
+                result = physicalDevice.getSurfaceFormatsKHR(m_surface, &count, availableFormats.data());
+            }
+        } while (result == vk::Result::eIncomplete);
+
+        if (result != vk::Result::eSuccess || count == 0)
         {
             return {};
         }
-        const auto& availableFormats = formatsResult.value;
+        availableFormats.resize(count);
 
         // 選んだ添字で元の組を取り出せるよう、未知の形式や色空間も列挙順に残す。
-        if (outFormats)
-        {
-            outFormats->assign(availableFormats.begin(), availableFormats.end());
-        }
         VariableArray<PresentationSurfaceCandidate> candidates;
         candidates.reserve(availableFormats.size());
         for (const auto& surface : availableFormats)
         {
             candidates.push_back(MakeSurfaceCandidate(FromVkFormatFromTable(surface.format), surface.colorSpace));
+        }
+        if (outFormats)
+        {
+            outFormats->swap(availableFormats);
         }
         return candidates;
     }

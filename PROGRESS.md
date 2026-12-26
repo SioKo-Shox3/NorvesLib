@@ -19116,3 +19116,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
   - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
+- U17 形式の列挙の失敗を Debug でも止まらずに扱い、作り直しの保留中も Engine に判定し直させる: 着地(直し 1 回)
