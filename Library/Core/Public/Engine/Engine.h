@@ -199,7 +199,7 @@ namespace NorvesLib::Core::Engine
          * ボーダレスで起動したときや、ボーダレスで別のモニターへ移動したときは記録を無効にする。
          * ボーダレスへの切り替えと同時に移動した場合や、寸法を適用するための移動または寸法の設定に失敗した場合も同様。
          * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
-         * 窓の操作後に取得したクライアント領域の実寸を VSync・RenderScale とともに RenderWorld へ渡す。
+         * 窓の操作後に取得したクライアント領域の実寸を VSync・RenderScale・HDR とともに RenderWorld へ渡す。
          * 同じフレームの BeginFrame でスワップチェーンと描画の大きさにまとめて反映する。同じ値なら作り直さない。
          * 通常時と背面時のフレームレート上限とフォーカス喪失時の消音は、値だけを保持する。
          * @return 窓の操作が一つでも失敗したら値を保持したまま false を返す。それ以外は true を返す。
@@ -211,6 +211,15 @@ namespace NorvesLib::Core::Engine
         /// 窓の操作に失敗した項目は次の ApplyDisplaySettings で再試行する。
         /// 利用者がドラッグで窓を移動したり、大きさを変えたりしても、この値には反映しない。
         const DisplaySettings& GetDisplaySettings() const;
+
+        /// 主窓で HDR を選べるか、使用中か、どの輝度を使うかを返す。
+        const DisplayHdrStatus& GetDisplayHdrStatus() const { return m_DisplayHdrStatus; }
+
+        /// 窓を動かさずに表示先を再照会し、次の BeginFrame へ変更を渡す。GameThread 専用。
+        void RefreshDisplayHdr();
+
+        /// 主窓の作成前に、今回の起動で ImGui のデバッグ表示を使うか指定する。
+        void SetImGuiDebugEnabled(bool enabled) { m_bImGuiDebugEnabled = enabled; }
 
         // ========== 実行状態 ==========
 
@@ -676,6 +685,20 @@ namespace NorvesLib::Core::Engine
         /// ボーダレスで起動したときは寸法の記録を無効にする。
         void SetStartupDisplaySettings(const DisplaySettings& settings);
 
+        void SetStartupHdrOverride(DisplayHdrMode mode)
+        {
+            m_HdrModeOverride = mode;
+            m_bHasHdrModeOverride = true;
+        }
+
+        DisplayHdrMode GetRequestedHdrMode() const
+        {
+            return m_bHasHdrModeOverride ? m_HdrModeOverride : m_DisplaySettings.HdrMode;
+        }
+
+        Rendering::HdrPresentationSettings PrepareStartupHdrPresentation();
+        void RefreshDisplayHdrInternal(bool bRetryOnly);
+
         struct WindowedSizeRequest
         {
             char MonitorDeviceName[MonitorDeviceNameCapacity]{};
@@ -733,6 +756,18 @@ namespace NorvesLib::Core::Engine
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
         // 補正後の設定。主モニターを表す空の名前はそのまま保持する。
         DisplaySettings m_DisplaySettings;
+        // 起動引数とデバッグ表示の指定は、保存する表示設定に含めない。
+        DisplayHdrMode m_HdrModeOverride = DisplayHdrMode::Off;
+        bool m_bHasHdrModeOverride = false;
+        bool m_bImGuiDebugEnabled = false;
+        DisplayHdrStatus m_DisplayHdrStatus;
+        Rendering::HdrPresentationSettings m_LastHdrPresentation;
+        bool m_bHdrSurfaceRetryPending = false;
+#if NORVES_ENABLE_LOGGING
+        bool m_bHdrStatusLogged = false;
+        bool m_bLastOsHdrEnabled = false;
+        bool m_bImGuiHdrReasonLogged = false;
+#endif
         // 起動時または移動に成功したときの表示先。空の指定は一覧があれば主モニターの名前に直す。
         char m_AppliedWindowMonitor[MonitorDeviceNameCapacity]{};
         // 操作に失敗したら、値に差がなくても次の適用でモニターへの移動とボーダレス表示の再適用を行う。

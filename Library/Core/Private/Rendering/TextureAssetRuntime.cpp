@@ -167,6 +167,19 @@ namespace NorvesLib::Core::Rendering
         return *m_TextureAssetResolver;
     }
 
+    TextureAssetLoadPlan TextureAssetRuntime::BuildTextureLoadPlanLocked(
+        const Container::String &path, TextureColorEncoding colorEncoding)
+    {
+        TextureAssetLoadPlan plan = GetTextureAssetResolverLocked().BuildTextureLoadPlan(path);
+        if (colorEncoding == TextureColorEncoding::Srgb)
+        {
+            // 同じパスでも、既定の形式（UNORM）と sRGB は別々にキャッシュする。
+            plan.bKeepSrgb = true;
+            plan.CacheKey += "|srgb";
+        }
+        return plan;
+    }
+
     bool TextureAssetRuntime::CanReloadSnapshotLocked() const
     {
         return IsBound() && m_TextureAsyncLoads &&
@@ -705,13 +718,7 @@ namespace NorvesLib::Core::Rendering
                 m_TextureAsyncLoads = Container::MakeUnique<TextureAsyncLoadQueue>();
             }
 
-            TextureAssetLoadPlan plan = GetTextureAssetResolverLocked().BuildTextureLoadPlan(path);
-            if (colorEncoding == TextureColorEncoding::Srgb)
-            {
-                // 同じパスの既定の読み込み（UNORM に読み替えたもの）とは別のテクスチャとしてキャッシュする
-                plan.bKeepSrgb = true;
-                plan.CacheKey += "|srgb";
-            }
+            TextureAssetLoadPlan plan = BuildTextureLoadPlanLocked(path, colorEncoding);
             m_AsyncPlanBuiltBarrierForTesting.InvokeIfBound(plan);
 
             cachedHandle = m_TextureHandleCache
@@ -783,6 +790,32 @@ namespace NorvesLib::Core::Rendering
         }
 
         return requestId;
+    }
+
+    TextureHandle TextureAssetRuntime::DetachCachedTexture(
+        const Container::String &path, TextureColorEncoding colorEncoding, TextureHandle handle)
+    {
+        Thread::ScopedLock assetLock(m_TextureAssetMutex);
+        if (!IsBound())
+        {
+            return TextureHandle::Invalid();
+        }
+
+        const auto plan = BuildTextureLoadPlanLocked(path, colorEncoding);
+        if (handle.IsValid())
+        {
+            if (m_TextureHandleCache)
+            {
+                m_TextureHandleCache->RemoveIfMatches(plan.CacheKey, handle);
+            }
+            return handle;
+        }
+
+        if (m_TextureAsyncLoads)
+        {
+            m_TextureAsyncLoads->DetachPending(plan.CacheKey);
+        }
+        return m_TextureHandleCache ? m_TextureHandleCache->Take(plan.CacheKey) : TextureHandle::Invalid();
     }
 
     uint32_t TextureAssetRuntime::CreateTextureAsyncFromPixels(
@@ -1054,16 +1087,19 @@ namespace NorvesLib::Core::Rendering
         for (auto &request : completedRequests)
         {
             auto &result = request->Result;
-            if (!isGenerationCurrent(result.AssetGeneration))
+            // 先に処理した要求のコールバックが、この要求を外して同じパスを読み直すことがある。
+            const bool bReleased = !m_TextureAsyncLoads || !m_TextureAsyncLoads->IsRegistered(request);
+            if (bReleased || !isGenerationCurrent(result.AssetGeneration))
             {
                 ++failedCount;
                 NORVES_LOG_INFO("AssetLoadProfile",
-                                "stage=texture_async_stale role=main_render source=%s request_id=%u path=\"%s\" cache_key=\"%s\" result_generation=%llu success=0",
+                                "stage=texture_async_stale role=main_render source=%s request_id=%u path=\"%s\" cache_key=\"%s\" result_generation=%llu success=0 released=%d",
                                 GetTextureLoadSourceName(result.Source),
                                 static_cast<unsigned int>(request->RequestId),
                                 result.Path.c_str(),
                                 result.CacheKey.c_str(),
-                                static_cast<unsigned long long>(result.AssetGeneration));
+                                static_cast<unsigned long long>(result.AssetGeneration),
+                                bReleased ? 1 : 0);
 
                 auto callbacks = takeCallbacksAndReleasePendingMap(request);
                 for (const auto &callback : callbacks)

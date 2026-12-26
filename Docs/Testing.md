@@ -7,3 +7,5 @@
   - 構成: `cmake -B build -S .`
   - ビルド: `cmake --build build --config Debug`
 - 見た目と動きは人がゲームで確かめる。Game を起動するとランチャー(シーン選択)が出て、各シーンへ入れる。`--scene=<id>` でランチャーを飛ばして直接入る。
+- 開発ビルドでは `--force-input-device=<keyboard|gamepad>` で、UI の文中と HUD の操作プロンプトに表示するボタンのグリフを指定した装置のものに固定する。
+  ワールドに置いた `InputPromptComponent` とカーソルの表示方針は実際に使っている装置に従う。

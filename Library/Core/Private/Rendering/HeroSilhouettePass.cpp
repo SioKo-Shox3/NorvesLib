@@ -1,6 +1,7 @@
 ﻿#include "Rendering/HeroSilhouettePass.h"
 
 #include "Rendering/CameraViewConstants.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/RenderExtension/RenderExtension.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
@@ -24,10 +25,11 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr const char* ExtensionName = "Ext.HeroSilhouette";
-        // 深度形式の精度の 4 単位と、画素当たりの最大勾配の 1/8 を手前へ寄せる。
+        // 主人公の深度を手前へ寄せるため、深度形式の精度の 4 単位と画素当たりの最大勾配の 1/8 を
+        // 逆 Z では足し、標準 Z では引く。
         // 計算経路の丸め差に余裕を持たせつつ、近い遮蔽物を見落とす幅を小さくする。
-        constexpr float HeroSilhouetteDepthBiasConstant = -4.0f;
-        constexpr float HeroSilhouetteDepthBiasSlope = -0.125f;
+        constexpr float HeroSilhouetteDepthBiasConstantMagnitude = 4.0f;
+        constexpr float HeroSilhouetteDepthBiasSlopeMagnitude = 0.125f;
 
         struct alignas(16) SilhouetteUniform
         {
@@ -253,14 +255,16 @@ namespace NorvesLib::Core::Rendering
             pipelineDesc.rasterState.polygonMode = RHI::PolygonMode::Fill;
             pipelineDesc.rasterState.cullMode = RHI::CullMode::Back;
             pipelineDesc.rasterState.frontFace = RHI::FrontFace::Clockwise;
+            const bool bReversedDepth = DepthConvention::IsReversed();
+            const float depthBiasSign = bReversedDepth ? 1.0f : -1.0f;
             pipelineDesc.rasterState.depthBiasEnable = true;
-            pipelineDesc.rasterState.depthBiasConstantFactor = HeroSilhouetteDepthBiasConstant;
-            pipelineDesc.rasterState.depthBiasSlopeFactor = HeroSilhouetteDepthBiasSlope;
+            pipelineDesc.rasterState.depthBiasConstantFactor = depthBiasSign * HeroSilhouetteDepthBiasConstantMagnitude;
+            pipelineDesc.rasterState.depthBiasSlopeFactor = depthBiasSign * HeroSilhouetteDepthBiasSlopeMagnitude;
             pipelineDesc.rasterState.lineWidth = 1.0f;
             pipelineDesc.depthStencilState.depthTestEnable = true;
             pipelineDesc.depthStencilState.depthWriteEnable = false;
-            // 透視・正射影とも近いほど深度が小さいため、手前の面に隠れた画素だけ Greater で通す。
-            pipelineDesc.depthStencilState.depthCompareOp = RHI::CompareOp::Greater;
+            // 手前の面に隠れた画素だけを通す。奥ほど深度が小さい逆 Z では Less、大きい標準 Z では Greater を使う。
+            pipelineDesc.depthStencilState.depthCompareOp = bReversedDepth ? RHI::CompareOp::Less : RHI::CompareOp::Greater;
             RHI::BlendAttachmentDesc blend;
             blend.blendEnable = true;
             blend.srcColorBlendFactor = RHI::BlendFactor::SrcAlpha;

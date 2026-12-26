@@ -22,6 +22,8 @@ namespace Game::UI::Map
         namespace Level = NorvesLib::Modules::Gameplay::Level;
         using NorvesLib::Core::Entity;
 
+        constexpr char kRestMarkerType[] = "rest";
+
         bool IsDestination(const Container::String& category)
         {
             constexpr char destination[] = "destination";
@@ -48,12 +50,21 @@ namespace Game::UI::Map
             id.append(digits, number.ptr - digits);
         }
 
+        Container::String MakeIndividualMarkerId(const char* type, const Container::String& id)
+        {
+            if (id.empty())
+            {
+                return {};
+            }
+            return Container::String(type) + ":" + id;
+        }
+
         Container::String MakeMarkerId(const char* type, const Container::String& id,
                                        const Container::String& key, size_t& emptyIdCount)
         {
             if (!id.empty())
             {
-                return Container::String(type) + ":" + id;
+                return MakeIndividualMarkerId(type, id);
             }
             if (key.empty())
             {
@@ -108,7 +119,7 @@ namespace Game::UI::Map
                 {
                     if (const auto* rest = NorvesLib::Core::CastTo<Level::RestPointComponent>(inner))
                     {
-                        auto id = MakeMarkerId("rest", *rest->getPointId(), key, emptyRestIdCount);
+                        auto id = MakeMarkerId(kRestMarkerType, *rest->getPointId(), key, emptyRestIdCount);
                         if (!ReserveMarkerId(seen, id, key))
                         {
                             continue;
@@ -148,6 +159,11 @@ namespace Game::UI::Map
                 CollectEntity(*child, out, seen);
             }
         }
+    } // namespace
+
+    Container::String MapMarkerSceneSource::MakeRestMarkerId(const Container::String& pointId)
+    {
+        return MakeIndividualMarkerId(kRestMarkerType, pointId);
     }
 
     MapMarkerSceneSource::MapMarkerSceneSource(const NorvesLib::Core::World* world)
@@ -158,6 +174,16 @@ namespace Game::UI::Map
     void MapMarkerSceneSource::SetWorld(const NorvesLib::Core::World* world)
     {
         m_World = world;
+    }
+
+    bool MapMarkerSceneSource::SetRetainedMarkers(Container::VariableArray<MapMarkerDesc> markers)
+    {
+        if (m_RetainedMarkers == markers)
+        {
+            return false;
+        }
+        m_RetainedMarkers = std::move(markers);
+        return true;
     }
 
     const char* MapMarkerSceneSource::GetSourceName() const
@@ -177,5 +203,12 @@ namespace Game::UI::Map
         {
             CollectEntity(*root, out, seen);
         }
+        for (const auto& marker : m_RetainedMarkers)
+        {
+            if (seen.insert(marker.Id).second)
+            {
+                out.push_back(marker);
+            }
+        }
     }
-}
+} // namespace Game::UI::Map

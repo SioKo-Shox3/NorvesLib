@@ -66,13 +66,59 @@ namespace NorvesLib::Modules::Cinematic
             call->SetReturnByte(registry && registry->Skip(ReadHandle(*call)));
         }
 
-        Core::GameMode::GameModeRegistry::Creator MakeScriptPushCreator(
-            Core::GameMode::GameModeRegistry* registry, Core::GameMode::GameModeId modeId)
+        // 登録番号は移動先に引き継ぎ、複製先では 0 にする。
+        // 登録簿から取り出した複製を登録し直しても、元の登録と区別できるようにする。
+        struct ScriptPushToken
         {
-            return [registry, modeId](const Core::GameMode::GameModeParams& params)
-                -> Core::Container::TUniquePtr<Core::GameMode::IGameMode>
+            uint64_t Value = 0;
+
+            ScriptPushToken() = default;
+            explicit ScriptPushToken(uint64_t value) noexcept : Value(value) {}
+            ScriptPushToken(const ScriptPushToken&) noexcept {}
+
+            ScriptPushToken& operator=(const ScriptPushToken& other) noexcept
             {
-                auto mode = registry->Create(modeId, params);
+                if (this != &other)
+                {
+                    Value = 0;
+                }
+                return *this;
+            }
+
+            ScriptPushToken(ScriptPushToken&& other) noexcept : Value(other.Value)
+            {
+                other.Value = 0;
+            }
+
+            ScriptPushToken& operator=(ScriptPushToken&& other) noexcept
+            {
+                if (this != &other)
+                {
+                    Value = other.Value;
+                    other.Value = 0;
+                }
+                return *this;
+            }
+        };
+
+        struct ScriptPushCreator
+        {
+            Core::GameMode::GameModeRegistry* Registry;
+            Core::GameMode::GameModeId ModeId;
+            // モジュールの破棄後も登録が残るため、持ち主のアドレスは照合にだけ使う。
+            const CutsceneScriptBindingState* Owner;
+            ScriptPushToken Token;
+
+            Core::Container::TUniquePtr<Core::GameMode::IGameMode> operator()(const Core::GameMode::GameModeParams& params) const
+            {
+                const CutscenePlaybackHandle request{params.CutscenePlaybackSlot, params.CutscenePlaybackGeneration};
+                if (auto* module = FindCinematicModule(Core::Module::GetModuleRegistry());
+                    module && request.IsValid() && !module->GetCutscenePlayback().IsPlaying(request))
+                {
+                    return nullptr;
+                }
+
+                auto mode = Registry->Create(ModeId, params);
                 if (mode)
                 {
                     return mode;
@@ -81,14 +127,25 @@ namespace NorvesLib::Modules::Cinematic
                 // 登録簿はモジュールより長く残るため、生成に失敗した時点で再生表を取得する。
                 if (auto* module = FindCinematicModule(Core::Module::GetModuleRegistry()))
                 {
-                    module->GetCutscenePlayback().Cancel({params.CutscenePlaybackSlot, params.CutscenePlaybackGeneration});
+                    module->GetCutscenePlayback().Cancel(request);
                 }
                 return nullptr;
-            };
+            }
+        };
+
+        using PushModeRegistration = CutsceneScriptBindingState::PushModeRegistration;
+
+        bool IsOwnScriptPushCreator(const CutsceneScriptBindingState& state, const Core::GameMode::GameModeRegistry& registry,
+                                    const PushModeRegistration& entry)
+        {
+            const auto* creator = registry.FindCreator(entry.PushModeId);
+            const auto* push = creator ? creator->target<ScriptPushCreator>() : nullptr;
+            return push && push->Owner == &state && push->Token.Value == entry.Token &&
+                   push->Registry == &registry && push->ModeId == entry.ModeId;
         }
 
-        Core::GameMode::GameModeId RegisterScriptPushMode(
-            Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId modeId)
+        PushModeRegistration RegisterScriptPushMode(
+            CutsceneScriptBindingState& state, Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId modeId)
         {
             Core::Container::String baseName(modeId.GetView());
             baseName += ".ScriptCutscenePush";
@@ -100,28 +157,25 @@ namespace NorvesLib::Modules::Cinematic
                 pushModeId = Core::Identity(name.ToString());
             }
 
-            registry.Register(pushModeId, MakeScriptPushCreator(&registry, modeId));
-            return pushModeId;
+            const uint64_t token = state.NextPushToken;
+            state.NextPushToken = token == UINT64_MAX ? 1 : token + 1;
+            registry.Register(pushModeId, ScriptPushCreator{&registry, modeId, &state, ScriptPushToken{token}});
+            return {&registry, modeId, pushModeId, token};
         }
 
-        Core::GameMode::GameModeId GetOrRegisterScriptPushModeId(
+        const PushModeRegistration& GetOrRegisterScriptPushMode(
             CutsceneScriptBindingState& state, Core::GameMode::GameModeRegistry& registry, Core::GameMode::GameModeId modeId)
         {
-            for (auto& entry : state.PushModeRegistrations)
+            for (const auto& entry : state.PushModeRegistrations)
             {
                 if (entry.Registry == &registry && entry.ModeId == modeId)
                 {
-                    if (!registry.Contains(entry.PushModeId))
-                    {
-                        entry.PushModeId = RegisterScriptPushMode(registry, modeId);
-                    }
-                    return entry.PushModeId;
+                    return entry;
                 }
             }
 
-            const auto pushModeId = RegisterScriptPushMode(registry, modeId);
-            state.PushModeRegistrations.push_back({&registry, modeId, pushModeId});
-            return pushModeId;
+            state.PushModeRegistrations.push_back(RegisterScriptPushMode(state, registry, modeId));
+            return state.PushModeRegistrations.back();
         }
 
         CutscenePlaybackHandle RequestPlayback(CutsceneScriptBindingState& state, const Core::Identity& id)
@@ -148,9 +202,14 @@ namespace NorvesLib::Modules::Cinematic
             }
 
             auto pushModeId = modeId;
+            uint64_t token = 0;
             if (auto* stateMachine = dynamic_cast<Core::GameMode::GameModeStateMachine*>(state.Engine->GetGameModeStateMachine()))
             {
-                pushModeId = GetOrRegisterScriptPushModeId(state, stateMachine->Registry(), modeId);
+                auto& registry = stateMachine->Registry();
+                RefreshScriptPushModes(state, registry);
+                const auto& entry = GetOrRegisterScriptPushMode(state, registry, modeId);
+                pushModeId = entry.PushModeId;
+                token = entry.Token;
             }
 
             const auto handle = state.Registry->Request(id);
@@ -163,6 +222,14 @@ namespace NorvesLib::Modules::Cinematic
             params.CutsceneId = id;
             params.CutscenePlaybackSlot = handle.Slot;
             params.CutscenePlaybackGeneration = handle.Generation;
+            if (token != 0)
+            {
+                if (state.PendingPushes.empty())
+                {
+                    state.PendingPushes.resize(CutscenePlaybackRegistry::MaxSlots);
+                }
+                state.PendingPushes[handle.Slot] = {handle, token};
+            }
             controller->RequestPush(pushModeId, params);
             return handle;
         }
@@ -199,6 +266,34 @@ namespace NorvesLib::Modules::Cinematic
             ReturnHandle(*call, RequestPlayback(GetState(*call), id));
         }
     } // namespace
+
+    void RefreshScriptPushModes(CutsceneScriptBindingState& state, Core::GameMode::GameModeRegistry& registry)
+    {
+        for (auto& entry : state.PushModeRegistrations)
+        {
+            if (entry.Registry != &registry || IsOwnScriptPushCreator(state, registry, entry))
+            {
+                continue;
+            }
+
+            for (auto& pending : state.PendingPushes)
+            {
+                if (pending.Token == entry.Token)
+                {
+                    if (state.Registry)
+                    {
+                        state.Registry->Cancel(pending.Handle);
+                    }
+                    pending.Token = 0;
+                }
+            }
+
+            const auto oldId = entry.PushModeId;
+            entry = RegisterScriptPushMode(state, registry, entry.ModeId);
+            NORVES_LOG_WARNING("Cinematic", "CUTSCENE_SCRIPT stage=push_mode_overwritten old=%s new=%s 転送用のモード ID が上書きされたか登録が消えたため、登録し直しました。",
+                               oldId.ToString().c_str(), entry.PushModeId.ToString().c_str());
+        }
+    }
 
     void RegisterCutsceneScriptBindings(Core::IScriptBindingRegistry& registry, CutsceneScriptBindingState& state)
     {

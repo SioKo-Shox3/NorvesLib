@@ -39,6 +39,7 @@ namespace NorvesLib::Core::Engine
 {
     class FixedStepScheduler;
     class FrameClock;
+    class FramePacer;
     struct FixedStepAdvanceResult;
     struct FixedStepFrameTiming;
     struct ApplicationFixedStepTestAccess;
@@ -102,6 +103,13 @@ namespace NorvesLib::Core::Engine
          * 読み込み待ちの間の刻みの違いや端数を記録・再生の 0 番に持ち越さないため。
          */
         void ResetFixedStepRemainder();
+
+        /**
+         * @brief フレームの時計の基準を今に合わせ、次のフレームの経過時間を 0 から数える。上限の待ちの予定も数え直す。
+         * 最小化からの復元と、窓の移動・大きさの変更のモーダルのループの後に GameThread で呼ぶ。
+         * 固定ステップの余りと固定時計は変えない。
+         */
+        void ResetFrameClock();
 
         /**
          * @brief 記録したフレームの経過時間（ナノ秒）の列をコピーし、次のフレームから先頭順に再生する。
@@ -266,6 +274,8 @@ namespace NorvesLib::Core::Engine
         Container::VariableArray<bool> m_PendingMinimized;
         bool m_bMinimizedQueueOverflow = false;
         bool m_bLastMinimized = false;
+        bool m_bFramePacingMinimized = false; // 描画の省略と待ちに使う、直前に見た最小化の状態
+        bool m_bDisplayHdrRefreshPending = false;
         bool m_bPauseOnFocusLoss = true;
         bool m_bEverFocused = false;
         bool m_bRealInputFocused = false;
@@ -320,9 +330,9 @@ namespace NorvesLib::Core::Engine
         // PreUpdate の handler の更新が失敗して終了を求めたら、このフレームの残りを走らせない
         bool m_bFrameStageAbort = false;
         Container::TUniquePtr<FrameClock> m_FrameClock;
+        Container::TUniquePtr<FramePacer> m_FramePacer;
         FixedFrameClock m_FixedFrameClock;
         int64_t m_LastFrameTimeNanoseconds = 0;
-        float m_TargetFrameTime = 1.0f / 60.0f; // デフォルト60FPS
         uint64_t m_ExitAfterFrames = 0;         // 0は無効
         uint64_t m_ExitAfterRenderedFrames = 0;
         uint64_t m_SimulateFocusLossFrame = 0;

@@ -530,11 +530,12 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
-        if (!Detail::TryBeginGPUTimestampScope(
-                batch,
-                m_currentFrameIndex,
-                scopeName,
-                handle))
+        const auto status = Detail::TryBeginGPUTimestampScope(batch, m_currentFrameIndex, scopeName, handle);
+        if (status == Detail::GPUTimestampScopeBeginStatus::DroppedAtLimit)
+        {
+            return {};
+        }
+        if (status == Detail::GPUTimestampScopeBeginStatus::Invalid)
         {
             ++m_InvalidGPUTimestampOperationCount;
             return {};
@@ -585,13 +586,25 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        if (!Detail::TryEndGPUTimestampFrame(m_TimestampFrameBatches[m_currentFrameIndex]))
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
+        if (!Detail::TryEndGPUTimestampFrame(batch))
         {
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
+        m_LastRecordedGPUTimestampScopeCount = batch.ScopeCount;
+        m_LastDroppedGPUTimestampScopeCount = batch.DroppedScopeCount;
         m_bTimestampFrameActive = false;
         m_bLegacyPrivateTimestampFrame = false;
+#endif
+    }
+
+    bool VulkanCommandList::IsGPUTimestampFrameActive() const
+    {
+#if NORVES_ENABLE_STATS
+        return m_bTimestampFrameActive;
+#else
+        return false;
 #endif
     }
 
@@ -634,13 +647,20 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        Detail::AbortGPUTimestampFrameBatch(m_TimestampFrameBatches[frameSlotIndex]);
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[frameSlotIndex];
         if (frameSlotIndex == m_currentFrameIndex)
         {
+            // 提出後にも中止の処理が呼ばれるので、記録済みで未提出のときだけ件数を消す。
+            if (batch.State == Detail::GPUTimestampFrameState::Recorded)
+            {
+                m_LastRecordedGPUTimestampScopeCount = 0u;
+                m_LastDroppedGPUTimestampScopeCount = 0u;
+            }
             m_bTimestampFrameActive = false;
             m_bLegacyPrivateTimestampFrame = false;
             m_LegacyGPUTimestampScope = {};
         }
+        Detail::AbortGPUTimestampFrameBatch(batch);
 #else
         (void)frameSlotIndex;
 #endif
@@ -659,8 +679,7 @@ namespace NorvesLib::RHI::Vulkan
         (void)Detail::TryNotifyGPUTimestampFrameCompleted(
             m_TimestampFrameBatches[frameSlotIndex],
             completedSubmissionSerial);
-        // 完了した slot はその場で読み出す（束の全リストの結果が、同じフレームの頭で揃う）。
-        // まだ読めない分は次の通知か、その slot の記録の開始で読み直す
+        // このリストでまだ読めない分は、次の通知か同じスロットの記録開始時に読み直す。
         ResolveGPUTimestampResultsForSlot(frameSlotIndex);
 #else
         (void)frameSlotIndex;
@@ -2920,6 +2939,8 @@ namespace NorvesLib::RHI::Vulkan
 
     void VulkanCommandList::PrepareGPUTimestampSlotForRecording()
     {
+        m_LastRecordedGPUTimestampScopeCount = 0u;
+        m_LastDroppedGPUTimestampScopeCount = 0u;
         if (!m_bTimestampSupported)
         {
             return;

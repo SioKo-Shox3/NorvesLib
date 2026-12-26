@@ -509,6 +509,7 @@ namespace NorvesLib::Core::Rendering
 
         CapturedFrame frame;
         frame.Status = FrameCaptureResultStatus::Success;
+        frame.SourceKind = m_ActiveRequest.SourceKind;
         frame.RequestId = m_PendingReadback.RequestId;
         frame.FrameNumber = m_PendingReadback.FrameNumber;
         frame.GameTotalTime = m_PendingReadback.GameTotalTime;
@@ -666,6 +667,7 @@ namespace NorvesLib::Core::Rendering
         case RHI::Format::R8G8B8A8_SRGB:
         case RHI::Format::B8G8R8A8_UNORM:
         case RHI::Format::B8G8R8A8_SRGB:
+        case RHI::Format::R10G10B10A2_UNORM:
             outBytesPerPixel = 4;
             return true;
         case RHI::Format::R16G16B16A16_FLOAT:
@@ -822,6 +824,7 @@ namespace NorvesLib::Core::Rendering
     {
         CapturedFrame frame;
         frame.Status = status;
+        frame.SourceKind = m_ActiveRequest.SourceKind;
         frame.RequestId = m_ActiveRequest.RequestId;
         frame.FrameNumber = frameNumber;
         frame.GameTotalTime = gameTotalTime;

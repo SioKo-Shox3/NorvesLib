@@ -33,6 +33,7 @@ namespace Game::FastTravel
         float MinBlackSeconds = 0.6f; ///< 読み込み開始から明転開始までの最小保持時間。
         uint32_t SettleFrames = 8;    ///< 移動後と時刻更新後にそれぞれ待つ描画フレーム数。
         float TimeoutSeconds = 20.0f; ///< 真っ黒のまま待つ実時間の上限。
+        Container::String AutosaveReason = "fast_travel"; ///< 到着時の保存理由。空なら既定のキーを使う。
     };
 
     struct FastTravelPermission

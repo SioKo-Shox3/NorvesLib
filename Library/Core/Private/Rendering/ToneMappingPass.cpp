@@ -1,4 +1,5 @@
 ﻿#include "Rendering/ToneMappingPass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
@@ -963,6 +964,24 @@ namespace NorvesLib::Core::Rendering
                 }
             }
         }
+
+        const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+            context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+        params.filmGrainScale = accessibility.FilmGrainScale;
+        params.contrastGain = accessibility.ContrastGain;
+        params.vignetteIntensity *= accessibility.VignetteScale;
+        params.colorVisionEnabled = IsColorVisionCorrectionActive(accessibility) ? 1.0f : 0.0f;
+        const ColorVisionMatrix colorVision = ComputeAccessibilityColorVisionMatrix(accessibility);
+        for (uint32_t column = 0; column < 3; ++column)
+        {
+            params.colorVisionRow0[column] = colorVision.M[0][column];
+            params.colorVisionRow1[column] = colorVision.M[1][column];
+            params.colorVisionRow2[column] = colorVision.M[2][column];
+        }
+        params.colorVisionRow0[3] = 0.0f;
+        params.colorVisionRow1[3] = 0.0f;
+        params.colorVisionRow2[3] = 0.0f;
+
         m_PreparedLookLut.reset();
         m_PreparedLookLutB.reset();
 
@@ -974,7 +993,7 @@ namespace NorvesLib::Core::Rendering
         const bool bDisplayRamp = m_bDisplayRampInput && m_DisplayRampTexture != nullptr;
         const RHI::TexturePtr& inputTexture = bDisplayRamp ? m_DisplayRampTexture : sceneColorPtr;
 
-        // 撮影の HDR の表示変換の記録（tonemapping.frag へ渡す値そのもの）
+        // 撮影時の HDR 表示変換の記録には、利用者の倍率を掛けた値を残す。
         m_LastCaptureRecord.bRecorded = true;
         m_LastCaptureRecord.OperatorType = params.operatorType;
         m_LastCaptureRecord.bBypass = params.bBypass != 0u;
@@ -983,7 +1002,7 @@ namespace NorvesLib::Core::Rendering
         {
             m_LastCaptureRecord.ColorFilter[i] = params.colorFilter[i];
         }
-        m_LastCaptureRecord.Contrast = params.contrast;
+        m_LastCaptureRecord.Contrast = params.contrast * params.contrastGain;
         m_LastCaptureRecord.ContrastPivot = params.contrastPivot;
         m_LastCaptureRecord.Saturation = params.saturation;
         m_LastCaptureRecord.Brightness = params.brightness;
@@ -992,7 +1011,7 @@ namespace NorvesLib::Core::Rendering
         m_LastCaptureRecord.Vignette[0] = params.vignetteIntensity;
         m_LastCaptureRecord.Vignette[1] = params.vignetteRadius;
         m_LastCaptureRecord.Vignette[2] = params.vignetteSoftness;
-        m_LastCaptureRecord.FilmGrainStrength = params.filmGrainStrength;
+        m_LastCaptureRecord.FilmGrainStrength = params.filmGrainStrength * params.filmGrainScale;
         m_LastCaptureRecord.bDisplayRamp = bDisplayRamp;
 
         // 定数と記述子セットはこの Execute の分をフレームの持ち主から借りる。持ち主の無い文脈（RenderingCoordinator を

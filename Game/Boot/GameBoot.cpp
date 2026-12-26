@@ -23,13 +23,17 @@ namespace Game::Boot
         return MakeShared<Game::GameApplicationHandler>();
     }
 
-    // 製品の UI を使う起動（ゲームの流れ・UI の見本のシーン・UI を載せた撮影）のときだけ Canvas を作る。
+    // ゲームの流れ・UI の見本のシーン・UI を載せた撮影・開発時の地図の動作確認で Canvas を作る。
     // 既定の起動とランチャーでは作らない。
     static void ConfigureBootFromArguments(BootConfig &config)
     {
         for (const auto &argument : config.Arguments)
         {
-            if (argument == TEXT("--game-flow") || argument == TEXT("--scene=ui-gallery") || argument == TEXT("--capture-ui"))
+            if (argument == TEXT("--game-flow") || argument == TEXT("--scene=ui-gallery") ||
+#if NORVES_BUILD_DEVELOPMENT
+                argument == TEXT("--map-smoke") ||
+#endif
+                argument == TEXT("--capture-ui"))
             {
                 config.bEnableCanvasView = true;
                 return;
@@ -75,11 +79,22 @@ namespace Game::Boot
         {
             display.Mode = settings.bFullscreen ? WindowMode::Borderless : WindowMode::Windowed;
         }
-        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d",
+        display.bVSync = settings.bVSync;
+        display.HdrMode = settings.HdrMode;
+        display.PaperWhiteNits = settings.PaperWhiteNits;
+        display.PeakNits = settings.PeakNits;
+        display.FrameRateLimit = settings.FrameRateLimit > NorvesLib::Core::Engine::MaxFrameRateLimit
+            ? NorvesLib::Core::Engine::MaxFrameRateLimit : settings.FrameRateLimit;
+        if (!settings.MonitorDeviceName.empty())
+        {
+            display.SetMonitorDeviceName(settings.MonitorDeviceName.c_str());
+        }
+        LOG_INFO("保存された表示設定を読み込んだ source=%s mode=%s mode_source=%s resolution_source=%s width=%d height=%d vsync=%d frame_limit=%u monitor=%s",
                  status == Save::SettingsLoadStatus::LoadedFromBackup ? "backup" : "settings",
                  display.Mode == WindowMode::Borderless ? "borderless" : "windowed",
                  bUseSavedMode ? "saved" : "boot", bUseResolution ? "saved" : "boot",
-                 display.ClientWidth, display.ClientHeight);
+                 display.ClientWidth, display.ClientHeight, display.bVSync ? 1 : 0, display.FrameRateLimit,
+                 display.HasMonitorDeviceName() ? display.MonitorDeviceName : "primary");
     }
 
     BootConfig GetBootConfig()
@@ -101,7 +116,6 @@ namespace Game::Boot
         config.LoadDisplaySettings = &LoadDisplaySettings;
 
         // エンジン設定
-        config.TargetFrameRate = 60.0f;
         config.bEnableDebugConsole = true;
 
         // 起動画面の太陽の影は VSM（--shadow-method=csm で CSM へ戻せる）

@@ -2922,26 +2922,104 @@ namespace NorvesLib::Core::Rendering
         return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount);
     }
 
+    bool RenderingCoordinator::TryConsumeCompletedRenderFrameCPUTimings(
+        Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+        uint64_t& outDroppedCount)
+    {
+        return m_RenderFrameCPUTimingMailbox.Consume(outTimings, outDroppedCount);
+    }
+
     bool RenderingCoordinator::SupportsGPUTimings() const
     {
         return m_CommandList && m_CommandList->SupportsGPUTimestamps();
     }
 
-    void RenderingCoordinator::PublishCompletedGPUTimestampResults()
+    void RenderingCoordinator::AddGPUTimingSubscriber()
     {
-        if (!m_CommandList)
-        {
-            return;
-        }
+        m_GPUTimingSubscriberCount.FetchAdd(1u);
+    }
 
-        // 仕事の番号の順（提出の順）にリストごとの結果を集め、同じフレームの同じ区間の名前で合わせる。
-        // FrameGPU は先頭のリストの開始から末尾のリストの終了まで、パスの区間は記録したリストの値になる
+    void RenderingCoordinator::RemoveGPUTimingSubscriber()
+    {
+        uint32_t count = m_GPUTimingSubscriberCount.Load();
+        while (count > 0u)
+        {
+            if (m_GPUTimingSubscriberCount.CompareExchangeWeak(count, count - 1u))
+            {
+                return;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        if (!m_bGPUTimingUnderflowWarned.Exchange(true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "GPU 時間の購読者が 0 のため、購読を解除できません");
+        }
+#endif
+    }
+
+    uint32_t RenderingCoordinator::GetGPUTimingSubscriberCount() const
+    {
+        return m_GPUTimingSubscriberCount.Load();
+    }
+
+    void RenderingCoordinator::SetGPUTimingSubscriptionsDisabled(bool bDisabled)
+    {
+        m_bGPUTimingSubscriptionsDisabled.Store(bDisabled);
+    }
+
+    bool RenderingCoordinator::AreGPUTimingSubscriptionsDisabled() const
+    {
+        return m_bGPUTimingSubscriptionsDisabled.Load();
+    }
+
+    bool RenderingCoordinator::IsGPUTimingRequested() const
+    {
+#if NORVES_ENABLE_STATS
+        return NorvesLib::Debug::StatsManager::Get().IsTraceActive() ||
+               (!AreGPUTimingSubscriptionsDisabled() && GetGPUTimingSubscriberCount() > 0u);
+#else
+        return false;
+#endif
+    }
+
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial,
+                                                              bool bGPUTimingStarted)
+    {
+        uint64_t droppedScopeCount = 0u;
+        const uint32_t listCount = m_JobCommandLists.empty() ? 1u : static_cast<uint32_t>(m_JobCommandLists.size());
+        for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
+        {
+            const auto& commandList = m_JobCommandLists.empty() ? m_CommandList : m_JobCommandLists[listIndex];
+            // 前のフレームで使ったリストも残るので、今回提出したリストだけを調べる。
+            if (!m_JobCommandLists.empty() && commandList->GetLastSubmissionSerial() != submissionSerial)
+            {
+                continue;
+            }
+            droppedScopeCount += commandList->GetLastDroppedGPUTimestampScopeCount();
+            if (bGPUTimingStarted)
+            {
+                const bool bRecordedScopes = commandList->GetLastRecordedGPUTimestampScopeCount() > 0u;
+                m_PendingGPUTimestampFrames.RegisterList(frameNumber, listIndex, bRecordedScopes);
+            }
+        }
+        if (droppedScopeCount > 0u)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
+                               static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
+                               static_cast<unsigned long long>(droppedScopeCount));
+        }
+    }
+
+    void RenderingCoordinator::PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber)
+    {
+        // 回収を飛ばした間に期限を過ぎたフレームへ、遅れて届いた結果を取り込まない。
+        uint64_t droppedFrameCount = m_PendingGPUTimestampFrames.DropExpired(currentFrameNumber);
         const uint32_t listCount = m_JobCommandLists.empty()
                                        ? 1u
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
-        Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
-        perListResults.resize(listCount);
-        bool bAnyResult = false;
+        Container::VariableArray<RHI::GPUTimestampResult> results;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
         {
             RHI::ICommandList* commandList = m_JobCommandLists.empty()
@@ -2949,59 +3027,43 @@ namespace NorvesLib::Core::Rendering
                                                  : m_JobCommandLists[listIndex].get();
             if (commandList)
             {
-                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
-                bAnyResult = bAnyResult || !perListResults[listIndex].empty();
+                commandList->ConsumeCompletedGPUTimestampResults(results);
+                if (!results.empty())
+                {
+                    m_PendingGPUTimestampFrames.Collect(listIndex, results);
+                }
             }
         }
-        if (!bAnyResult)
-        {
-            return;
-        }
-        Container::VariableArray<RHI::GPUTimestampResult> results;
-        RHI::MergeGPUTimestampResultsAcrossCommandLists(perListResults.data(), listCount, results);
 
         Container::VariableArray<RenderPassGPUTiming> timings;
-        timings.reserve(results.size());
-#if NORVES_ENABLE_STATS
-        NorvesLib::Debug::StatsManager& statsManager = NorvesLib::Debug::StatsManager::Get();
-        const bool bTraceActive = statsManager.IsTraceActive();
-        uint64_t latestFrameGPUFrameNumber = 0u;
-        bool bLatestFrameGPUFound = false;
-#endif
-        for (const RHI::GPUTimestampResult& result : results)
+        while (m_PendingGPUTimestampFrames.TryPopCompleted(results, droppedFrameCount))
         {
-#if NORVES_ENABLE_STATS
-            // 完了した最も新しいフレームの FrameGPU（全リストに合わせた値）を、フレームの GPU 時間の統計に使う
-            if (bTraceActive && result.bValid && result.DurationMs > 0.0f &&
-                result.ScopeName == FrameGPUScopeName &&
-                (!bLatestFrameGPUFound || result.FrameNumber >= latestFrameGPUFrameNumber))
+            timings.reserve(timings.size() + results.size());
+            auto& statsManager = NorvesLib::Debug::StatsManager::Get();
+            for (const auto& result : results)
             {
-                latestFrameGPUFrameNumber = result.FrameNumber;
-                bLatestFrameGPUFound = true;
-                m_LatestCompletedGPUTimeMs = result.DurationMs;
-                m_bLatestCompletedGPUTimeValid = true;
+                if (result.bValid && result.DurationMs > 0.0f && result.ScopeName == FrameGPUScopeName)
+                {
+                    m_LatestCompletedGPUTimeMs = result.DurationMs;
+                    m_bLatestCompletedGPUTimeValid = result.FrameNumber >= m_MinimumGPUTimeFrameNumber;
+                    if (m_bLatestCompletedGPUTimeValid)
+                    {
+                        statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+                    }
+                }
+                if (result.bValid)
+                {
+                    statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
+                }
+                timings.push_back({result.FrameNumber, result.ScopeName, result.DurationMs, result.bValid});
             }
-            // 完了したフレームの区間（FrameGPU・加速構造の更新・RenderGraph のパス）をトレースの行へ書く。
-            if (bTraceActive && result.bValid)
-            {
-                statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
-            }
-#endif
-            RenderPassGPUTiming timing;
-            timing.FrameNumber = result.FrameNumber;
-            timing.PassName = result.ScopeName;
-            timing.DurationMs = result.DurationMs;
-            timing.bValid = result.bValid;
-            timings.push_back(timing);
         }
-#if NORVES_ENABLE_STATS
-        if (bLatestFrameGPUFound)
+        if (!timings.empty() || droppedFrameCount > 0u)
         {
-            statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+            m_GPUTimingMailbox.Append(timings, droppedFrameCount);
         }
-#endif
-        m_GPUTimingMailbox.Append(timings);
     }
+#endif
 
     bool RenderingCoordinator::Initialize(const RenderingCoordinatorSettings &settings)
     {
@@ -3020,6 +3082,9 @@ namespace NorvesLib::Core::Rendering
         m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        m_MinimumGPUTimeFrameNumber = 0u;
+#endif
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_SceneRevision = 1u;
         m_LightRevision = 1u;
@@ -3028,7 +3093,11 @@ namespace NorvesLib::Core::Rendering
         m_bSceneRevisionHashValid = false;
         m_bLightRevisionHashValid = false;
         m_LightRevisionIntensities.clear();
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -3040,6 +3109,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
         UpdateRenderResolution(m_Width, m_Height);
         m_bVSyncEnabled = settings.bVSync;
+        m_HdrPresentation = settings.HdrPresentation;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         m_MaxDrawCallsPerFrame = settings.MaxDrawCallsPerFrame;
         m_RenderGraph.SetDebugDumpOptions(settings.RenderGraphDumpOptions);
@@ -3071,6 +3141,7 @@ namespace NorvesLib::Core::Rendering
         screenSettings.Height = settings.Height;
         screenSettings.WindowHandle = settings.WindowHandle;
         screenSettings.bVSync = settings.bVSync;
+        screenSettings.HdrPresentation = m_HdrPresentation;
         screenSettings.BackBufferCount = settings.BackBufferCount;
 
         if (!m_Screen.Initialize(m_Device, screenSettings))
@@ -3089,6 +3160,9 @@ namespace NorvesLib::Core::Rendering
             m_Screen.Shutdown();
             return false;
         }
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_JobCommandLists.push_back(m_CommandList);
 
@@ -3220,9 +3294,11 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         // 5. Framebuffers（スワップチェーンイメージごと）
         // ========================================
-        if (!CreateSwapChainFramebuffers())
+        InvalidateSwapChainPresentationResources();
+        // 最小化したまま起動して画像がない場合は、復帰後のフレームで提示用の資源を作る。
+        const bool bHasSwapChainImages = swapChain->GetBufferCount() != 0;
+        if (bHasSwapChainImages && !CreateSwapChainFramebuffers())
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffers");
             return false;
         }
 
@@ -3329,25 +3405,10 @@ namespace NorvesLib::Core::Rendering
                 m_BlitDescriptorSets.push_back(std::move(blitDescriptorSet));
             }
 
-            const RHI::PresentationEncodeParams presentationParams =
-                RHI::MakePresentationEncodeParams(presentationSurface, presentationFormat);
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
                 NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを作成できません");
                 return false;
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
             }
 
             // Blitパイプライン
@@ -3550,6 +3611,9 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_PresentationResourceState = bHasSwapChainImages
+            ? PresentationResourceState::Ready
+            : PresentationResourceState::Pending;
         m_bInitialized = true;
         LOG_INFO("RenderingCoordinator::Initialize() - Initialization completed successfully");
         return true;
@@ -4865,7 +4929,11 @@ namespace NorvesLib::Core::Rendering
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
         m_LatestAutoExposure = AutoExposureMeasurement{};
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -5042,6 +5110,7 @@ namespace NorvesLib::Core::Rendering
         // 3Dメッシュリソースの解放 → Blitリソースの解放
         m_BlitPipeline.reset();
         m_BlitDescriptorSets.clear();
+        m_PresentationParamsBuffer.reset();
         m_CompositeAlphaOverDescriptorSets.clear();
         m_BlitSampler.reset();
         m_CompositeAlphaOverFragmentShader.reset();
@@ -5054,13 +5123,16 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
-        m_bSwapChainFramebuffersReady = false;
+        m_PresentationResourceState = PresentationResourceState::Pending;
         m_RenderPass.reset();
         m_PresentationLoadRenderPass.reset();
         m_GraphPresentationClearRenderPass.reset();
         m_GraphPresentationLoadRenderPass.reset();
 
         // コマンドリストの解放
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_CommandList.reset();
 
@@ -5635,6 +5707,7 @@ namespace NorvesLib::Core::Rendering
                 capabilities.RayTracing.bRayQuery));
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
+        packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
         packet.Scene.SetWindParameters(m_Wind);
         packet.Scene.RainTuningSnapshot = m_RainTuning;
         packet.Scene.SetEnvironmentParameters(m_Environment);
@@ -6809,6 +6882,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
+#if NORVES_ENABLE_STATS
+        const auto renderThreadStartTime = std::chrono::high_resolution_clock::now();
+#endif
         if (!m_bInitialized || !packet)
         {
             return;
@@ -6819,6 +6895,8 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
         auto &statsManager = NorvesLib::Debug::StatsManager::Get();
         const bool bTraceActive = !m_bWarmupFrameInProgress && statsManager.IsTraceActive();
+        // 提示しないウォームアップのフレームは通常のフレームと番号が重なるので、GPU の時間も取らない
+        const bool bGPUTimingActive = !m_bWarmupFrameInProgress && IsGPUTimingRequested();
         std::chrono::high_resolution_clock::time_point renderFrameStartTime;
         if (bTraceActive)
         {
@@ -6858,6 +6936,14 @@ namespace NorvesLib::Core::Rendering
                                static_cast<unsigned long long>(packetConfirmation.GetConfirmedSerial()));
             return;
         }
+#if NORVES_ENABLE_STATS
+        if (!m_bWarmupFrameInProgress && !bGPUTimingActive)
+        {
+            // 計測を再開した後に届く、停止前の結果も現在の GPU 時間には使わない。
+            m_bLatestCompletedGPUTimeValid = false;
+            m_MinimumGPUTimeFrameNumber = packet->FrameNumber + 1u;
+        }
+#endif
         struct AppliedPacketScope
         {
             PacketConfirmation& Confirmation;
@@ -6974,15 +7060,18 @@ namespace NorvesLib::Core::Rendering
         {
             const uint32_t presentationBufferCount = swapChain->GetBufferCount();
             const bool bPresentationResourcesMatchSwapChain =
-                m_bSwapChainFramebuffersReady &&
+                m_PresentationResourceState == PresentationResourceState::Ready &&
                 m_SwapChainFramebuffers.size() == presentationBufferCount &&
                 m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
                 m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
                 m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
-            if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+            // 最小化で画像がなくなった場合は、BeginFrame が画像を取得せずに復帰を待つ。
+            if (presentationBufferCount == 0)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "画像の取得の前に、スワップチェーンの提示用の資源を用意できませんでした");
+                InvalidateSwapChainPresentationResources();
+            }
+            else if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+            {
                 publishIncompleteStats();
                 return;
             }
@@ -7020,11 +7109,7 @@ namespace NorvesLib::Core::Rendering
             UpdateRenderResolution(swapChainWidth, swapChainHeight);
             RequestCanvasCameraSync();
 
-            if (!RecreateSwapChainPresentationResources())
-            {
-                NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "Failed to recreate swapchain presentation resources after acquire failure");
-            }
+            RecreateSwapChainPresentationResources();
 
             for (auto &view : m_Views)
             {
@@ -7089,10 +7174,18 @@ namespace NorvesLib::Core::Rendering
             PrepareJobCommandLists(*m_Device, m_JobCommandLists, 1u, frameIndex);
             m_CommandList->BeginRecording();
             ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
-            PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+            PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
             m_CommandList->End();
             const RHI::SwapChainEndFrameResult endFrameResult =
                 SubmitJobCommandLists(*swapChain, m_JobCommandLists, false);
+#if NORVES_ENABLE_STATS
+            if (endFrameResult.SubmissionSerial != 0u)
+            {
+                RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, false);
+            }
+#endif
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
             m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
             if (m_RenderResources)
@@ -7215,7 +7308,9 @@ namespace NorvesLib::Core::Rendering
         {
             m_RenderResources->RecordTileUploads(*m_CommandList);
         }
-        PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
         ScopedGPUTimestampFrameRecording gpuTimestampFrameGuard(
             m_CommandList.get(),
             frameIndex);
@@ -7223,7 +7318,8 @@ namespace NorvesLib::Core::Rendering
         // フレームのGPUの区間（FrameGPU）は加速構造の更新の記録より前に開き、更新の費用も含める。
         // タイムスタンプの書き込みは同じコマンドバッファへ足すだけで、記録の順序や同期は変えない。
 #if NORVES_ENABLE_STATS
-        if (bTraceActive)
+        bool bGPUTimingStarted = false;
+        if (bGPUTimingActive)
         {
             // 最新の FrameGPU は PublishCompletedGPUTimestampResults が全リストの結果を合わせて求める
             if (m_bLatestCompletedGPUTimeValid)
@@ -7233,6 +7329,7 @@ namespace NorvesLib::Core::Rendering
 
             if (m_CommandList->SupportsGPUTimestamps())
             {
+                bGPUTimingStarted = true;
                 m_CommandList->BeginGPUTimestampFrame(packet->FrameNumber);
                 m_CommandList->BeginGPUTimestamp(FrameGPUScopeName);
             }
@@ -7242,9 +7339,9 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BuildAccelerationStructures");
         {
 #if NORVES_ENABLE_STATS
-            // 加速構造の更新は別の区間としても取り、トレースのGPUの行に出す。
+            // 加速構造の更新は独立した区間としても計測する。
             RHI::GPUTimestampScopeHandle accelerationStructureTimestamp;
-            if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+            if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
             {
                 accelerationStructureTimestamp =
                     m_CommandList->BeginGPUTimestampScope("AccelerationStructureBuild");
@@ -7310,7 +7407,8 @@ namespace NorvesLib::Core::Rendering
         }
         bool bRecordListTimestamps = false;
 #if NORVES_ENABLE_STATS
-        bRecordListTimestamps = bTraceActive;
+        // 0 番が計測の開始を断られた場合も提出後に登録するが、追加のリストでは計測しない。
+        bRecordListTimestamps = bGPUTimingStarted && m_CommandList->IsGPUTimestampFrameActive();
 #endif
         JobRecordListSource recordListSource(*m_Device,
                                              m_JobCommandLists,
@@ -7323,6 +7421,9 @@ namespace NorvesLib::Core::Rendering
         viewContext.TransientPool = &m_TransientPool;
         viewContext.SharedResources = &m_Screen.GetSharedResourceRegistry();
         viewContext.CurrentRenderPass = m_RenderPass.get();
+        viewContext.PresentationSurface = swapChain->GetPresentationSurfaceDesc();
+        viewContext.PaperWhiteNits = m_HdrPresentation.PaperWhiteNits;
+        viewContext.PeakNits = m_HdrPresentation.PeakNits;
         if (!m_bWarmupFrameInProgress)
         {
             viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
@@ -7781,7 +7882,7 @@ namespace NorvesLib::Core::Rendering
 
         // コマンド録画終了（0 番と、区間ごとの記録に渡したリスト。FrameGPU は合わせる側が先頭の開始から末尾の終了にする）
 #if NORVES_ENABLE_STATS
-        if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+        if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
         {
             m_CommandList->EndGPUTimestamp();
             m_CommandList->EndGPUTimestampFrame();
@@ -7832,6 +7933,12 @@ namespace NorvesLib::Core::Rendering
 #endif
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
+#if NORVES_ENABLE_STATS
+        if (endFrameResult.SubmissionSerial != 0u)
+        {
+            RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, bGPUTimingStarted);
+        }
+#endif
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&
@@ -7969,12 +8076,8 @@ namespace NorvesLib::Core::Rendering
             m_Width = presentWidth;
             m_Height = presentHeight;
             m_SwapChainFormat = presentFormat;
-            m_bSwapChainFramebuffersReady = false;
-            m_SwapChainFramebuffers.clear();
-            m_PresentationLoadFramebuffers.clear();
-            m_GraphPresentationClearFramebuffers.clear();
-            m_GraphPresentationLoadFramebuffers.clear();
-            m_DepthTexture.reset();
+            // 読み取った変更は、次の画像取得前に作り直せるまで未準備の状態で保持する。
+            InvalidateSwapChainPresentationResources();
 
             UpdateRenderResolution(presentWidth, presentHeight);
             RequestCanvasCameraSync();
@@ -8011,7 +8114,7 @@ namespace NorvesLib::Core::Rendering
             statsSnapshot.bGameThreadTimingsAvailable = bGameThreadTimingsAvailable;
 #if NORVES_ENABLE_STATS
             statsSnapshot.bRenderFrameTimingAvailable = bTraceActive;
-            statsSnapshot.bGPUTimeAvailable = bTraceActive && m_bLatestCompletedGPUTimeValid;
+            statsSnapshot.bGPUTimeAvailable = bGPUTimingActive && m_bLatestCompletedGPUTimeValid;
             statsSnapshot.bTotalFrameTimeAvailable = bTraceActive;
 #endif
             m_Diagnostics->PublishStatsSnapshot(statsSnapshot);
@@ -8021,6 +8124,13 @@ namespace NorvesLib::Core::Rendering
         if (bTraceActive)
         {
             m_PreviousCompletedTotalFrameTimeMs = renderStats.TotalFrameTimeMs;
+        }
+
+        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
+        {
+            const float renderThreadMs = std::chrono::duration<float, std::milli>(
+                std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls});
         }
 #endif
     }
@@ -8300,6 +8410,12 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetPaleFlatParameters(const PaleFlatParameters& parameters)
     {
         m_PaleFlat = SanitizePaleFlatParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetAccessibilityRenderSettings(
+        const AccessibilityRenderSettings& settings)
+    {
+        m_Accessibility = SanitizeAccessibilityRenderSettings(settings);
     }
 
     void RenderingCoordinator::SetWindParameters(const WindParameters& parameters)
@@ -8664,6 +8780,10 @@ namespace NorvesLib::Core::Rendering
                 m_RenderScale = renderScale;
                 UpdateRenderResolution(m_Width, m_Height);
             }
+            if (request.bHasHdrPresentation)
+            {
+                m_HdrPresentation = request.HdrPresentation;
+            }
             if (request.bHasVSync)
             {
                 m_bVSyncEnabled = request.bVSync;
@@ -8675,7 +8795,9 @@ namespace NorvesLib::Core::Rendering
         const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
         const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
         const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_RenderScale - renderScale) >= 0.0001f;
-        if (!bResize && !bChangeVSync && !bChangeRenderScale)
+        const bool bChangeHdr = request.bHasHdrPresentation && request.HdrPresentation != m_HdrPresentation;
+        const bool bResizeViews = bResize || bChangeVSync || bChangeRenderScale;
+        if (!bResizeViews && !bChangeHdr)
         {
             return;
         }
@@ -8684,7 +8806,7 @@ namespace NorvesLib::Core::Rendering
         {
             LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
         }
-        else
+        else if (bResizeViews)
         {
             LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
                      bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
@@ -8696,40 +8818,65 @@ namespace NorvesLib::Core::Rendering
         {
             m_Device->WaitIdle();
         }
-        m_PresentationPass.InvalidateOverlayResources();
-
-        // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
-        m_PacketManager.CancelInflightWrites();
-        m_PacketManager.DrainUnconsumedPackets();
-
-        if (bResize)
+        if (bResizeViews)
         {
-            m_Width = request.Width;
-            m_Height = request.Height;
-        }
-        if (bChangeRenderScale)
-        {
-            m_RenderScale = renderScale;
-        }
-        UpdateRenderResolution(m_Width, m_Height);
-        m_bCanvasCameraSyncPending.Store(false);
-        UpdateCanvasCameraForRenderResolution();
+            m_PresentationPass.InvalidateOverlayResources();
 
-        // 垂直同期を先に反映し、作り直したスワップチェーンの大きさを Screen::Resize で確認する。
+            // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
+            m_PacketManager.CancelInflightWrites();
+            m_PacketManager.DrainUnconsumedPackets();
+
+            if (bResize)
+            {
+                m_Width = request.Width;
+                m_Height = request.Height;
+            }
+            if (bChangeRenderScale)
+            {
+                m_RenderScale = renderScale;
+            }
+            UpdateRenderResolution(m_Width, m_Height);
+            m_bCanvasCameraSyncPending.Store(false);
+            UpdateCanvasCameraForRenderResolution();
+        }
+
         if (bChangeVSync)
         {
             m_bVSyncEnabled = request.bVSync;
-            m_Screen.SetVSync(m_bVSyncEnabled);
         }
-        if (bResize)
+        if (bChangeHdr)
         {
-            m_Screen.Resize(m_Width, m_Height);
+            m_HdrPresentation = request.HdrPresentation;
+        }
+        if (bResize || bChangeVSync || bChangeHdr)
+        {
+            RHI::SwapChainDisplaySettings settings;
+            settings.Width = bResize ? m_Width : 0;
+            settings.Height = bResize ? m_Height : 0;
+            settings.bVSync = m_bVSyncEnabled;
+            settings.Hdr = m_HdrPresentation.Mode;
+            settings.PeakNits = m_HdrPresentation.PeakNits;
+            m_Screen.ApplyDisplaySettings(settings);
         }
 
-        if (!RecreateSwapChainPresentationResources())
+        // HDR だけの変更では、実際に提示面が変わったときだけ提示用の資源を作り直す。
+        // 輝度の更新や同じ面への方式の切り替えでは、描画パケットとビューの履歴を保つ。
+        if (!bResizeViews)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "画面設定の変更時に表示資源を作り直せませんでした");
+            const auto swapChain = m_Screen.GetSwapChain();
+            if (swapChain->ConsumePresentationDirty())
+            {
+                m_PresentationPass.InvalidateOverlayResources();
+                RecreateSwapChainPresentationResources();
+            }
+            else if (m_PresentationResourceState == PresentationResourceState::Ready)
+            {
+                UpdatePresentationParamsBuffer(swapChain->GetPresentationSurfaceDesc());
+            }
+            return;
         }
+
+        RecreateSwapChainPresentationResources();
 
         for (auto &view : m_Views)
         {
@@ -8801,15 +8948,36 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    void RenderingCoordinator::InvalidateSwapChainPresentationResources()
     {
-        m_bSwapChainFramebuffersReady = false;
+        if (m_PresentationResourceState == PresentationResourceState::Ready)
+        {
+            m_PresentationResourceState = PresentationResourceState::Pending;
+        }
+
+        // 記録の開始前か提出後に、直前の要求と結果が持つバックバッファなどの参照を手放す。
+        m_PresentationPass.SetRequest(PresentationPassRequest{});
         m_SwapChainFramebuffers.clear();
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
         m_DepthTexture.reset();
+    }
 
+    template <typename... Args>
+    bool RenderingCoordinator::FailPresentationResources(const char* message, Args... args)
+    {
+        // 作り直しが成功するまで、再試行のたびに同じ失敗を記録しない。
+        if (m_PresentationResourceState != PresentationResourceState::Failed)
+        {
+            m_PresentationResourceState = PresentationResourceState::Failed;
+            NORVES_LOG_ERROR("RenderingCoordinator", message, args...);
+        }
+        return false;
+    }
+
+    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    {
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain ||
             !m_RenderPass ||
@@ -8817,21 +8985,25 @@ namespace NorvesLib::Core::Rendering
             !m_GraphPresentationClearRenderPass ||
             !m_GraphPresentationLoadRenderPass)
         {
-            return false;
+            return FailPresentationResources("提示用のスワップチェーンかレンダーパスがありません");
         }
 
-        // デプステクスチャの作成
+        const uint32_t imageCount = swapChain->GetBufferCount();
+        if (imageCount == 0)
+        {
+            return FailPresentationResources("提示用の画像がありません");
+        }
+
+        // 深度テクスチャの作成
         RHI::TextureDesc depthDesc = RHI::TextureDesc::DepthStencil(
             swapChain->GetWidth(), swapChain->GetHeight(),
             RHI::Format::D32_FLOAT, "DepthBuffer");
         m_DepthTexture = m_Device->CreateTexture(depthDesc);
         if (!m_DepthTexture)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create depth texture");
-            return false;
+            return FailPresentationResources("提示用の深度テクスチャを作成できません");
         }
 
-        uint32_t imageCount = swapChain->GetBufferCount();
         m_SwapChainFramebuffers.reserve(imageCount);
         m_PresentationLoadFramebuffers.reserve(imageCount);
         m_GraphPresentationClearFramebuffers.reserve(imageCount);
@@ -8840,7 +9012,12 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t i = 0; i < imageCount; ++i)
         {
             RHI::FramebufferDesc fbDesc;
-            fbDesc.colorTargets.push_back(swapChain->GetBackBuffer(i));
+            const auto backBuffer = swapChain->GetBackBuffer(i);
+            if (!backBuffer)
+            {
+                return FailPresentationResources("提示用の画像を取得できません（image=%u）", i);
+            }
+            fbDesc.colorTargets.push_back(backBuffer);
             fbDesc.depthStencilTarget = m_DepthTexture;
             fbDesc.renderPass = m_RenderPass;
             fbDesc.width = swapChain->GetWidth();
@@ -8849,8 +9026,7 @@ namespace NorvesLib::Core::Rendering
             auto framebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!framebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_SwapChainFramebuffers.push_back(framebuffer);
@@ -8859,8 +9035,7 @@ namespace NorvesLib::Core::Rendering
             auto loadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!loadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_PresentationLoadFramebuffers.push_back(loadFramebuffer);
@@ -8869,8 +9044,7 @@ namespace NorvesLib::Core::Rendering
             auto graphClearFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphClearFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation clear framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_GraphPresentationClearFramebuffers.push_back(graphClearFramebuffer);
@@ -8879,24 +9053,56 @@ namespace NorvesLib::Core::Rendering
             auto graphLoadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphLoadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_GraphPresentationLoadFramebuffers.push_back(graphLoadFramebuffer);
         }
 
-        LOG_INFO("Created %u swapchain framebuffers with depth buffer", imageCount);
-        m_bSwapChainFramebuffersReady = true;
+        LOG_INFO("深度バッファ付きのフレームバッファを %u 個作成しました", imageCount);
         return true;
+    }
+
+    bool RenderingCoordinator::CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        RHI::BufferDesc desc(sizeof(RHI::PresentationEncodeParams), RHI::ResourceUsage::ConstantBuffer,
+                             true, "PresentationEncodeParams");
+        m_PresentationParamsBuffer = m_Device->CreateBuffer(desc);
+        if (!m_PresentationParamsBuffer)
+        {
+            return false;
+        }
+        UpdatePresentationParamsBuffer(surface);
+        for (const auto &descriptorSet : m_BlitDescriptorSets)
+        {
+            descriptorSet->BindConstantBuffer(1, m_PresentationParamsBuffer, 0, sizeof(RHI::PresentationEncodeParams));
+        }
+        return true;
+    }
+
+    void RenderingCoordinator::UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        // フレームの持ち主がいない場合の定数は、新規作成時か GPU の停止中にだけ書く。
+        const auto params = RHI::MakePresentationEncodeParams(
+            surface, m_SwapChainFormat, m_HdrPresentation.PaperWhiteNits, m_HdrPresentation.PeakNits);
+        m_PresentationParamsBuffer->Update(&params, sizeof(params));
     }
 
     bool RenderingCoordinator::RecreateSwapChainPresentationResources()
     {
+        InvalidateSwapChainPresentationResources();
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain || !m_Device)
         {
+            return FailPresentationResources("スワップチェーンか描画デバイスがありません");
+        }
+        if (swapChain->GetBufferCount() == 0)
+        {
             return false;
+        }
+        if (!m_BlitVertexShader || !m_BlitFragmentShader || !m_BlitSampler || m_BlitDescriptorSets.empty())
+        {
+            return FailPresentationResources("提示用の Blit に必要な資源がありません");
         }
 
         RHI::AttachmentDesc colorAttachment;
@@ -8931,8 +9137,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderPass = m_Device->CreateRenderPass(renderPassDesc);
         if (!m_RenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::AttachmentDesc loadColorAttachment = colorAttachment;
@@ -8953,8 +9158,7 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadRenderPass = m_Device->CreateRenderPass(loadRenderPassDesc);
         if (!m_PresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation load render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Load）");
         }
 
         RHI::AttachmentDesc graphClearColorAttachment = colorAttachment;
@@ -8980,8 +9184,7 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationClearRenderPass = m_Device->CreateRenderPass(graphClearRenderPassDesc);
         if (!m_GraphPresentationClearRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation clear render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::RenderPassDesc graphLoadRenderPassDesc;
@@ -8992,8 +9195,7 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationLoadRenderPass = m_Device->CreateRenderPass(graphLoadRenderPassDesc);
         if (!m_GraphPresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation load render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Load）");
         }
         m_SwapChainFormat = swapChain->GetFormat();
 
@@ -9001,15 +9203,13 @@ namespace NorvesLib::Core::Rendering
             swapChain->GetPresentationSurfaceDesc();
         if (!RHI::IsSupportedPresentationSurface(presentationSurface, m_SwapChainFormat))
         {
-            NORVES_LOG_ERROR("RenderingCoordinator",
-                             "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
-                             static_cast<unsigned int>(m_SwapChainFormat),
-                             static_cast<unsigned int>(presentationSurface.ColorSpace),
-                             static_cast<unsigned int>(presentationSurface.Transfer));
-            return false;
+            return FailPresentationResources(
+                "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                static_cast<unsigned int>(m_SwapChainFormat),
+                static_cast<unsigned int>(presentationSurface.ColorSpace),
+                static_cast<unsigned int>(presentationSurface.Transfer));
         }
 
-        if (m_BlitVertexShader && m_BlitFragmentShader && !m_BlitDescriptorSets.empty())
         {
             RHI::DescriptorSetDesc blitDsDesc;
             RHI::DescriptorBinding texBinding;
@@ -9024,25 +9224,9 @@ namespace NorvesLib::Core::Rendering
             encodeBinding.stages = RHI::ShaderStage::Pixel;
             blitDsDesc.bindings.push_back(encodeBinding);
 
-            const RHI::PresentationEncodeParams presentationParams =
-                RHI::MakePresentationEncodeParams(presentationSurface, m_SwapChainFormat);
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを再作成できません");
-                return false;
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
+                return FailPresentationResources("提示用の符号化定数バッファを再作成できません");
             }
 
             RHI::GraphicsPipelineDesc blitPipelineDesc;
@@ -9066,8 +9250,7 @@ namespace NorvesLib::Core::Rendering
             m_BlitPipeline = m_Device->CreateGraphicsPipeline(blitPipelineDesc);
             if (!m_BlitPipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate blit pipeline");
-                return false;
+                return FailPresentationResources("提示用の Blit パイプラインを再作成できません");
             }
         }
 
@@ -9093,17 +9276,18 @@ namespace NorvesLib::Core::Rendering
             m_TrianglePipeline = m_Device->CreateGraphicsPipeline(triPipelineDesc);
             if (!m_TrianglePipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate triangle pipeline");
-                return false;
+                return FailPresentationResources("三角形の描画パイプラインを再作成できません");
             }
         }
 
-        const bool bCreated = CreateSwapChainFramebuffers();
-        if (bCreated)
+        if (!CreateSwapChainFramebuffers())
         {
-            swapChain->ConsumePresentationDirty();
+            return false;
         }
-        return bCreated;
+
+        swapChain->ConsumePresentationDirty();
+        m_PresentationResourceState = PresentationResourceState::Ready;
+        return true;
     }
 
 } // namespace NorvesLib::Core::Rendering

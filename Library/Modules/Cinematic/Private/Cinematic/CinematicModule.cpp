@@ -44,8 +44,15 @@ namespace NorvesLib::Modules::Cinematic
             void Tick(float deltaTime) override
             {
                 (void)deltaTime;
-                const auto* stateMachine = GetGameModeStateMachine();
-                if (stateMachine && !stateMachine->HasPendingTransitions())
+                auto* stateMachine = GetGameModeStateMachine();
+                if (!stateMachine)
+                {
+                    return;
+                }
+
+                // スクリプトからの要求が止まっても、上書きされた転送用 ID に積んだ開始待ちの要求を閉じる。
+                RefreshScriptPushModes(m_ScriptBindingState, stateMachine->Registry());
+                if (!stateMachine->HasPendingTransitions())
                 {
                     // Push が捨てられて Enter に届かなかった要求を閉じる。
                     m_CutscenePlayback.AbortPendingRequests();
@@ -65,9 +72,9 @@ namespace NorvesLib::Modules::Cinematic
             CutscenePlaybackRegistry& GetCutscenePlayback() override { return m_CutscenePlayback; }
 
         private:
-            const Core::GameMode::GameModeStateMachine* GetGameModeStateMachine() const
+            Core::GameMode::GameModeStateMachine* GetGameModeStateMachine()
             {
-                return m_Engine ? dynamic_cast<const Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine()) : nullptr;
+                return m_Engine ? dynamic_cast<Core::GameMode::GameModeStateMachine*>(m_Engine->GetGameModeStateMachine()) : nullptr;
             }
 
             PostProcessLayers m_PostProcessLayers;

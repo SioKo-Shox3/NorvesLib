@@ -244,6 +244,8 @@ set(PRIVATE_SOURCES
     Private/Debug/Stats.cpp
     Private/Debug/FrameTimeline.cpp
     Private/Debug/ChromeTraceWriter.cpp
+    Private/Debug/FrameStatsHistory.cpp
+    Private/Debug/HitchDetector.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -275,6 +277,8 @@ set(PRIVATE_SOURCES
     Private/Engine/NorvesEngine.cpp
     Private/Engine/SkeletalAssetSession.cpp
     Private/Engine/FixedStepScheduler.cpp
+    Private/Engine/FramePacer.cpp
+    Private/Engine/FramePacer.h
     Private/Engine/TimeScaleMath.cpp
     Private/Engine/TimeScaleMath.h
     Private/Engine/DisplaySettingsPolicy.h
@@ -370,6 +374,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
     Private/Rendering/CaptureSession.cpp
+    Private/Rendering/FlashRiskAnalyzer.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -415,6 +420,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/PostProcessStack.cpp
     Private/Rendering/GBufferPass.cpp
     Private/Rendering/HeroSilhouettePass.cpp
+    Private/Rendering/HighlightMaskPass.cpp
+    Private/Rendering/HighlightOutlinePass.cpp
     Private/Rendering/GBufferProgramOverlayPass.cpp
     Private/Rendering/GBufferProgramRegistry.cpp
     Private/Rendering/SkyAtmosphere.cpp
@@ -605,6 +612,7 @@ set(PRIVATE_SOURCES
     Private/Component/ViewClearanceComponent.cpp
     Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
+    Private/Component/HighlightComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
     Private/Component/InputPromptComponent.cpp
@@ -776,6 +784,8 @@ set(PUBLIC_HEADERS
     Public/Debug/Stats.h
     Public/Debug/FrameTimeline.h
     Public/Debug/ChromeTraceWriter.h
+    Public/Debug/FrameStatsHistory.h
+    Public/Debug/HitchDetector.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -950,8 +960,12 @@ set(PUBLIC_HEADERS
     Public/Rendering/SkyAtmosphere.h
     Public/Rendering/ViewClearance.h
     Public/Rendering/HeroSilhouettePass.h
+    Public/Rendering/HighlightMaskPass.h
+    Public/Rendering/HighlightOutlinePass.h
+    Public/Rendering/HighlightTag.h
     Public/Rendering/SkySunLight.h
     Public/Rendering/VolumetricFog.h
+    Public/Rendering/AccessibilityRenderSettings.h
     Public/Rendering/CloudShadow.h
     Public/Rendering/HeightFogGpuParams.h
     Public/Rendering/Wind.h
@@ -974,6 +988,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FrameCaptureHdrWriter.h
     Public/Rendering/AovExport.h
     Public/Rendering/CaptureSession.h
+    Public/Rendering/FlashRiskAnalyzer.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
@@ -1116,6 +1131,7 @@ set(PUBLIC_HEADERS
     Public/Component/ViewClearanceComponent.h
     Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
+    Public/Component/HighlightComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine
@@ -1449,7 +1465,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 
 # Windows固有の設定
 if(WIN32)
-    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore)
+    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore dxgi)
     target_compile_definitions(${MODULE_NAME} PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN

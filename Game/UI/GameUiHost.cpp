@@ -4,11 +4,16 @@
 #include "Core/Public/Input/InputMapper.h"
 #include "Core/Public/Input/InputSystem.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Module/ModuleRegistry.h"
+#include "Core/Public/UI/UiSystem.h"
+#include "Gameplay/IGameplayModule.h"
+#include "Gameplay/World/InteractionService.h"
 #include "Input/GameInputActions.h"
+#include "Input/GameInputSettings.h"
 
 namespace Game::UI
 {
-    void GameUiHost::Attach(NorvesLib::Core::Engine::Engine& engine)
+    void GameUiHost::Attach(NorvesLib::Core::Engine::Engine& engine, Game::Input::GameInputSettings& inputSettings)
     {
         if (m_InputMapper == &engine.GetInputMapper())
         {
@@ -19,14 +24,59 @@ namespace Game::UI
         m_InputMapper = &engine.GetInputMapper();
         m_InputSystem = &engine.GetInputSystem();
         ApplyModalInput(m_bModal);
+
+        auto& ui = engine.GetUiSystem();
+        ui.AttachInputGlyphs(*m_InputSystem, *m_InputMapper, &inputSettings.GetConfiguration().Current);
+        inputSettings.SetGlyphResolver(&ui.GetInputGlyphResolver());
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bForceInputDevice)
+        {
+            ui.SetForcedInputDevice(m_ForcedDevice);
+        }
+#endif
+        m_UiSystem = &ui;
+        m_InputSettings = &inputSettings;
+
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(
+                NorvesLib::Core::Module::GetModuleRegistry()))
+        {
+            m_InteractionPromptHud.Attach(gameplay->GetInteractionService(), engine.GetStringTable());
+        }
     }
 
     void GameUiHost::Detach()
     {
+        m_InteractionPromptHud.Detach();
+        if (m_InputSettings)
+        {
+            m_InputSettings->SetGlyphResolver(nullptr);
+        }
+        if (m_UiSystem)
+        {
+            m_UiSystem->DetachInputGlyphs();
+#if NORVES_BUILD_DEVELOPMENT
+            m_UiSystem->ClearForcedInputDevice();
+#endif
+        }
+        m_InputSettings = nullptr;
+        m_UiSystem = nullptr;
+
         ApplyModalInput(false);
         m_InputMapper = nullptr;
         m_InputSystem = nullptr;
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void GameUiHost::SetForcedInputDevice(NorvesLib::Core::Input::EInputDeviceKind kind)
+    {
+        m_ForcedDevice = kind;
+        m_bForceInputDevice = true;
+        if (m_UiSystem)
+        {
+            m_UiSystem->SetForcedInputDevice(kind);
+        }
+    }
+#endif
 
     void GameUiHost::ApplyModalInput(bool bModal)
     {
@@ -75,6 +125,11 @@ namespace Game::UI
             m_bCursorVisible = bVisible;
             LogState();
         }
+    }
+
+    void GameUiHost::OnDrawHud(NorvesLib::Core::UI::UiSystem& ui)
+    {
+        m_InteractionPromptHud.Draw(ui);
     }
 
     void GameUiHost::LogState() const

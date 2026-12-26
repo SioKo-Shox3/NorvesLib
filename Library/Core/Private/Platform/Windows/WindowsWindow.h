@@ -56,10 +56,14 @@ namespace NorvesLib
                 Container::VariableArray<Engine::MonitorInfo> EnumerateMonitors() const override;
                 bool MoveToMonitor(const char* deviceName) override;
                 float GetDpiScale() const override;
+                Container::VariableArray<Engine::ClientSize> GetResolutionCandidates(
+                    Engine::WindowMode mode, const char* monitorDeviceName, Engine::ClientSize& current) const override;
                 virtual bool IsActive() const override;
                 bool IsInputFocused() const override { return m_InputFocused; }
                 bool IsMinimized() const override { return m_bMinimized; }
                 uint32_t ConsumeCloseRequests() noexcept override;
+                uint32_t ConsumeModalLoopExits() noexcept override;
+                uint32_t ConsumeDisplayEnvironmentChanges() noexcept override;
                 void SetInputSuppressed(bool suppressed) noexcept override;
                 bool SetRawMouseEnabled(bool enabled) noexcept override;
                 bool IsRawMouseEnabled() const noexcept override { return m_RawMouseEnabled; }
@@ -90,6 +94,7 @@ namespace NorvesLib
                 void SetInputFocused(bool focused) noexcept;
                 bool AcceptsInput() const noexcept { return m_InputFocused && !m_bInputSuppressed; }
                 void SetMinimized(bool minimized) noexcept;
+                void CheckMonitorChange() noexcept;
                 void HandleRawMouseInput(HRAWINPUT handle,Input::InputSystem& input);
                 bool HasNativeInputFocus() const noexcept;
                 bool ApplyCursorMode(bool forceClip = false) noexcept;
@@ -143,6 +148,9 @@ namespace NorvesLib
                 DWORD m_WindowedStyle = 0;
                 DWORD m_WindowedExStyle = 0;
                 uint32_t m_CloseRequestCount = 0; // 前回の取り出しから届いた閉じる要求の回数
+                uint32_t m_ModalLoopExitCount = 0; // 前回の取り出しから終わったモーダルのループの回数
+                uint32_t m_DisplayEnvironmentChangeCount = 0;
+                HMONITOR m_LastMonitor = nullptr;
                 WindowsKeyRepeatGate m_KeyRepeatGate;
                 bool m_RawMouseEnabled = false;
                 bool m_OwnsRawMouseRegistration = false;
