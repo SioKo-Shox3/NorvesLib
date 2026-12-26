@@ -19942,3 +19942,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断。(a) 環境変数の注入(`NORVESLIB_FORCE_DEVICE_LOST`)ではデバイスが実際には失われていないので、ドライバへの故障の問い合わせを呼ばず、きっかけと場所と CPU の履歴だけを残す。(b) 画面の出力先が失われただけの `SurfaceLost` では `gpu_fault.txt` を作らない。(c) 使い手の無い `SetCrashGpuFaultWriter` は U5 で消す。(d) `paths` に無い `RenderGraph.h`(private のメンバ 1 つ)と `Docs/Architecture/CrashReporting.md`(この変更で事実と食い違う記述)も直す。
 - U4 device lost を検知した口で、1 回だけ故障の情報とチェックポイントを採る: 着地(直し 0 回)
 - U5 クラッシュの報告に gpu_fault.txt と gpu_fault.bin を書く: 着地(直し 0 回)
+- U6 描画グラフのパスごとに、CPU の履歴と GPU のチェックポイントへ同じ番号を記録する: 着地(直し 0 回)
