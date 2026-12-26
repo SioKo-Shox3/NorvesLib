@@ -18886,3 +18886,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 保存した言語が今の言語と同じだったときも、出どころは `saved` と出す。
   - 既知の限界: 言語の資産を読めないときは、`StringTable` が理由を書くエラーの行も警告の前に出る。2 つ目の言語が無いので、別の言語への切り替えと焼き直しは動かして確かめていない。
 - U2 保存した言語を使えないときに既定の言語を選び、警告を1行に収める: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 差し戻しの 2 件を直した 完了（2026-12-26、run 20261226-064638・反復 2）
+
+- Done: `Game/UI/Screens/SettingsModel.cpp` の `ApplySavedLanguage` を 2 点直した。
+  - 保存した言語を使えず、今の言語が空のときは、`UiSystemInitDesc::DefaultLanguage`（`ja`）を読み込んで選ぶ。通常の起動とランチャーでは Canvas を作らず、UI の初期化が走らないので、反復 1 では警告の後も言語が空のままだった。
+  - 対応していない言語の警告に、保存値を出さないようにした。保存値に改行があっても警告は 1 行に収まる。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter2-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。言語の決まり方はコードを追って確かめた。Game は起動していない。
+- Next: 人が見るときの見どころ: ユーザーデータの設定ファイルの `language` を `en` にして引数なしで起動すると、「保存した言語には対応していません。」の警告が 1 行と、`UI_LANGUAGE language=ja source=default` が出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
+  - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。

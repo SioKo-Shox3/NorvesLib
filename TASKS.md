@@ -11500,7 +11500,7 @@ TASK にした理由（判断の根拠）:
 - notes: 計画の文書との対応は次のとおり。要件 `#### GR68` の (b) は「メニュー・設定・ポーズ・地図・セーブ・クレジットの画面」を求め、ロードマップ 2904 行は Game の側に Title・Pause・Settings・Save/Load・Credits を置く。今のコードで確かめた事実は 3 つある。`TitleScreen::EChoice` には NewGame・Continue・Quit しか無い。`PauseScreen::EChoice` には Resume・ReturnToTitle・Quit・ReturnToLauncher しか無い。3 つの画面を積むのは `Game/Scenes/UiGalleryMode` だけで、上の文字列のキーは `ja.strings.json` にあるのに Game のどこからも使われていない。地図の行（`pause.map`）は G15-GR70-MAP-SCREEN が結ぶので、この項目では扱わない。
 
 ## G15-GR69-TEXT-CHECK-P2: 保存した言語（`UserSettings::Language`）を、Game の起動時に選び直す
-- status: doing
+- status: done
 - effort: high
 - done-when: (1) Game の起動で設定ファイルを読んだ後の処理を足す。`UserSettings::Language` が空でなく、今の言語と違えば、`StringTable::LoadLanguage` と `SetActiveLanguage` で選び直す。文字の atlas の焼き直しは、言語を変えたときの既存の通知（G15-GR69-ASYNC-ATLAS）で走らせる。(2) 読めないコードや対応していないコードなら、既定の言語のままにして警告を 1 行出す。(3) 決まった言語と出どころ（`saved` か `default`）を、ログに 1 行出す。(4) 設定ファイルが無いときと、ユーザーデータの保存先が無いときは、今と同じ動きにする。(5) Game が Debug でビルドできる（verify のコマンドが exit 0）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
