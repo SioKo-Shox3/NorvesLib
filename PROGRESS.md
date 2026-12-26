@@ -19046,3 +19046,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
 - Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
 - U1 「はじめから」でも、ロードの後と同じ関数で前のプレイの撃破の保留と遭遇領域の記録を消す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P1-P1 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す 完了（2026-12-26、run 20261226-074346・反復 1）
+- Done:
+  - 撃破の保留を解く → `EncounterService::Evaluate`（経過 0 秒）→ `EncounterService::Reset` の手順を `GameApplicationHandler::ClearEncounterRuntime` にまとめ、`ResetProgressForNewGame` の先頭と `RestoreLoadedProgress` の両方から呼ぶようにした。「はじめから」でも、確定済みと確定待ちの撃破の記録（`ClearedIds`・`PendingClearedIds`）が、空の進行データを当てる前に消える。
+  - 「つづきから」とポーズからのロードは、今までと同じ時点で 1 回だけ消す。「はじめから」の後に `InGame` を作るときは、待っているロードのデータが無いので `RestoreLoadedProgress` はすぐ戻り、二重に消さない。
+  - Gameplay モジュールが無い構成では `ClearEncounterRuntime` は何もせず、ほかの進行の初期化は今までどおり進む。
+- 証拠: `.harness/runs/20261226-074346/G15-GR69-TEXT-CHECK-P1-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`GameApplicationHandler.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、新しいプレイで進入の通知が出るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: 今の Game のシーンには遭遇領域を置くものが無いため、画面で見られる場所はまだ無い。遭遇領域のあるシーンができたら、領域の敵を倒してタイトルに戻り、「はじめから」で同じ領域に入ると敵が動き出すこと。

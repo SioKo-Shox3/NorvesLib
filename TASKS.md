@@ -11579,7 +11579,7 @@ TASK にした理由（判断の根拠）:
 - notes: 不具合の流れは今のコードを読んで確かめた（起動しての再現はしていない）。`Tick` は最小化の間は何もしないので（`DisplaySettingsModel.cpp:249-252`）、0.3 秒たつ前に最小化すると変更は保留のまま残る。タスクバーから閉じると、プレイ中でなければ `OnCloseRequested` がそのまま終了を許す。終了処理で `SettingsScreen::OnLeave` が `SaveSettings` を呼ぶが、`Flush` は最小化を見て戻る（281〜284 行）。`UpdateStore` を通らないので `IsDirty()` は偽のままで、`SaveSettings` は何も書かずに成功を返す。続く `Detach`（87〜93 行）が保留を捨てる。警告も出ない。フレームレートの上限だけでなく、表示の 5 行すべてで起きる。直し方の案: 最小化の間に `Flush` を呼ぶのは `SaveSettings` と `Detach` だけなので、`Flush` の最小化の分岐で、保留を残したまま `UpdateStore()` を呼んでから戻る。最小化の間に `ApplyDisplaySettings` を呼ばない理由: モニターを変えていると `WindowsWindow::MoveToMonitor` が窓を復元し、表示方式と寸法の変更は窓が断る。選べる値は窓が返した候補とモニターの一覧から来ており、起動時にも `Engine` が補正するので、窓に反映する前に保存してよい。元のタスクの `PROGRESS.md` はこの動きを「既知の限界」と書いているので、直した後は解消したと進捗に書く。試験は作らない。起動しての確かめもしない。人が見るときの見どころは `PROGRESS.md` に書く: `--scene=ui-gallery --ui-screen=settings` で上限を変えてすぐ最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。
 
 ## G15-GR69-TEXT-CHECK-P1-P1: 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す
-- status: todo
+- status: done
 - after: G15-GR69-TEXT-CHECK-P1
 - effort: high
 - done-when: (1) `GameApplicationHandler::ResetProgressForNewGame` が `EncounterService` の実行状態を消す。前のプレイで撃破した領域に対して、`GetZoneState` が `Cleared` を返さなくなり、新しいプレイで領域に入ると進入の通知が出る。確定済みの `ClearedIds` と、確定待ちの `PendingClearedIds` の両方を消す。(2) 消す手順は、ロードの後の `RestoreLoadedProgress` と同じ関数を使う（同じ処理を 2 か所に書かない）。順番は、`DefeatGate` に残る保留を解く → `EncounterService::Evaluate` を経過 0 秒で 1 回呼び、環境プロファイルの解除を通知する → `EncounterService::Reset` → `ApplyProgressSaveData`。前のプレイの撃破の完了が、新しいプレイの進行に加わらない。(3) ロードの後の動きは変えない。「つづきから」とポーズからのロードでは、今と同じ時点で 1 回だけ消してから進行データを当てる。(4) Gameplay モジュールが無い構成では、遭遇領域の処理だけを飛ばし、ほかの進行の初期化は今と同じに行う。(5) Game が Debug でビルドできる（verify のコマンドが exit 0。試験は作らない・回さない）。
