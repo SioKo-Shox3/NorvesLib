@@ -1,16 +1,16 @@
-﻿// 追従カメラの対象からファストトラベルで動かすプレイヤーを求める。
+﻿// 有効なカメラが追う対象からファストトラベルで動かすプレイヤーを求める。
 #pragma once
 
 namespace NorvesLib::Core
 {
     class Entity;
     class World;
-}
+} // namespace NorvesLib::Core
 
 namespace NorvesLib::Core::Component
 {
     class SpringArmComponent;
-}
+} // namespace NorvesLib::Core::Component
 
 namespace Game::FastTravel
 {
@@ -23,6 +23,8 @@ namespace Game::FastTravel
         bool IsValid() const { return Root != nullptr; }
     };
 
-    // GameThread 専用。根から深さ優先で、有効な対象を持つ最初の腕を探す。見つからなければ無効な値を返す。
+    // GameThread 専用。有効なカメラと同じ Entity にある有効な腕を選び、追従対象の根を返す。
+    // FollowCameraComponent を優先し、次に描画順が小さいものを選ぶ。同順なら根から深さ優先で先に見つけた腕を使う。
+    // 持ち主かその祖先が無効な腕は除く。追従対象を持つ候補がなければ無効な値を返す。
     FastTravelPlayer FindFastTravelPlayer(NorvesLib::Core::World& world);
 } // namespace Game::FastTravel

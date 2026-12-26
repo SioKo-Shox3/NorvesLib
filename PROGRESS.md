@@ -18690,3 +18690,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ: 地図のあるシーンのレベルに、`PointId` と `NameKey` を入れ `bFastTravel` を有効にした `RestPointComponent` を 2 つ以上置き、片方に ActionId が `rest` の `InteractableComponent` を付けて動かす。(1) 近づいた点だけが地図で選べるようになり、選ぶと確認の小窓が出る。(2) 「移動する」で暗転し、明けたときに目的地の地面に立ち、`ArrivalYaw` の向きを向き、前の場所の残像が残らない。(3) 寝床を操作すると「眠る / 移動する / やめる」が出て、`bAdvancesTime` の寝床で眠ると時刻が進む。(4) カットシーン中と戦闘中は移動できず、理由が画面に出る。(5) 今あるシーンとランチャーの見た目と動きは変わらない。
   - G15-GR71-TRAVEL-CHECK の verify が使う `Scripts/Test-FastTravel.ps1` と `FadeOverlayVulkanTest` は、試験と確認用の台本を足さない決まりのため作っていない。
 - U10 物理のステップで反映される前にテレポートを「適用済み」としない: 着地(直し 0 回)
+- U11 有効なカメラが追う対象だけをプレイヤーとして選ぶ: 着地(直し 0 回)
