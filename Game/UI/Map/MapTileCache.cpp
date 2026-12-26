@@ -4,6 +4,7 @@
 #include "Rendering/RenderResources.h"
 #include "UI/Map/MapTilePyramid.h"
 #include <algorithm>
+#include <utility>
 
 namespace Game::UI::Map
 {
@@ -19,27 +20,111 @@ namespace Game::UI::Map
         m_Settings = settings;
     }
 
-    void MapTileCache::Bind(Rendering::TextureResources* textures, const MapTilePyramid* tiles)
+    void MapTileCache::Bind(Rendering::TextureResources* textures, const MapTilePyramid* tiles,
+                            Rendering::TextureHandle overviewTexture)
     {
         if (textures != m_Textures || tiles != m_Tiles)
         {
+            // 読み込み先が異なると、ハンドルの値が同じでも別のテクスチャを指す。
+            if (textures == m_Textures || !textures)
+            {
+                // 読み込み先がなくても新しい縮小版は描くので、共有するタイルは記録だけを外す。
+                for (auto it = m_Residents.begin(); it != m_Residents.end();)
+                {
+                    const auto& entry = it->second;
+                    if (entry.IsReady() && entry.Texture.Texture == overviewTexture)
+                    {
+                        it = m_Residents.erase(it);
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
             Reset();
             m_Textures = textures;
             m_Tiles = tiles;
         }
+        m_OverviewTexture = overviewTexture;
     }
 
     void MapTileCache::Reset()
     {
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;
-        m_Residents.clear();
+        ReleaseAll();
         m_Failed.clear();
         m_ToRequest.clear();
         m_VisibleOverflow.clear();
         m_HiddenCandidates.clear();
         m_Center = {0.5, 0.5};
         m_UpdateSerial = 0;
+    }
+
+    void MapTileCache::ReleaseAll()
+    {
+        ResidentMap removed;
+        removed.swap(m_Residents);
+        for (const auto& [index, entry] : removed)
+        {
+            ReleaseTile(entry);
+        }
+    }
+
+    void MapTileCache::ReleaseTile(const Entry& entry)
+    {
+        if (!m_Textures)
+        {
+            return;
+        }
+
+        if (!entry.IsReady())
+        {
+            if (entry.CancelSerial != m_Textures->GetAsyncTextureCancelSerial())
+            {
+                return;
+            }
+
+            // パスの表記が違っても同じ読み込みを共有することがあるため、要求 ID で判定する。
+            for (const auto& [index, other] : m_Residents)
+            {
+                if (!other.IsReady() && other.CancelSerial == entry.CancelSerial && other.LoadRequestId == entry.LoadRequestId)
+                {
+                    return;
+                }
+            }
+            m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb);
+            return;
+        }
+
+        if (entry.Texture.TextureClearSerial != m_Textures->GetTextureClearSerial())
+        {
+            return;
+        }
+
+        // 目録を読み直すと同じパスでもハンドルが変わるため、縮小版や残るタイルとの共有はハンドルで判定する。
+        const auto handle = entry.Texture.Texture;
+        if (handle == m_OverviewTexture)
+        {
+            return;
+        }
+        for (const auto& [index, other] : m_Residents)
+        {
+            if (other.IsReady() && other.Texture.Texture == handle)
+            {
+                return;
+            }
+        }
+        m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb, handle);
+    }
+
+    MapTileCache::ResidentMap::iterator MapTileCache::Evict(ResidentMap::iterator it)
+    {
+        Entry entry = std::move(it->second);
+        auto next = m_Residents.erase(it);
+        ReleaseTile(entry);
+        return next;
     }
 
     void MapTileCache::DiscardStale()
@@ -53,7 +138,7 @@ namespace Game::UI::Map
                                                 : entry.CancelSerial != cancelSerial;
             if (bStale || it->first >= m_Tiles->GetTiles().size())
             {
-                it = m_Residents.erase(it);
+                it = Evict(it);
             }
             else
             {
@@ -140,16 +225,15 @@ namespace Game::UI::Map
 
     bool MapTileCache::TrimTo(uint32_t limit)
     {
-        // GPU メモリはエンジンのキャッシュが保持する。画面側では記録だけを手放す。
         while (m_Residents.size() > limit && !m_HiddenCandidates.empty())
         {
-            m_Residents.erase(m_HiddenCandidates.back().TileIndex);
+            Evict(m_Residents.find(m_HiddenCandidates.back().TileIndex));
             m_HiddenCandidates.pop_back();
         }
         // 表示範囲外の記録だけでは足りないときは、渡された順の後ろから手放す。
         while (m_Residents.size() > limit && !m_VisibleOverflow.empty())
         {
-            m_Residents.erase(m_VisibleOverflow.back());
+            Evict(m_Residents.find(m_VisibleOverflow.back()));
             m_VisibleOverflow.pop_back();
         }
         return m_Residents.size() <= limit;
@@ -159,7 +243,9 @@ namespace Game::UI::Map
     {
         // キャッシュ済みなら呼び出し中に完了するので、先に要求を記録する。
         const uint64_t serial = ++m_RequestSerial;
-        m_Residents.emplace(index, Entry{m_UpdateSerial, serial, m_Textures->GetAsyncTextureCancelSerial(), {}});
+        const auto& tile = m_Tiles->GetTiles()[index];
+        const uint64_t cancelSerial = m_Textures->GetAsyncTextureCancelSerial();
+        const auto resident = m_Residents.emplace(index, Entry{m_UpdateSerial, serial, cancelSerial, tile.LogicalPath, {}}).first;
         m_Lifetime->Owner = this;
         const auto onReady = [life = m_Lifetime, generation = m_Lifetime->Generation, index, serial]
                              (Rendering::TextureHandle handle)
@@ -189,17 +275,18 @@ namespace Game::UI::Map
             entry.Texture = {handle, owner->m_Textures->GetTextureClearSerial()};
         };
 
-        const auto& tile = m_Tiles->GetTiles()[index];
-        const auto id = m_Textures->LoadTextureAsync(tile.LogicalPath, onReady, Rendering::TextureColorEncoding::Srgb);
-        if (id == 0)
+        const auto id = m_Textures->LoadTextureAsync(resident->second.LogicalPath, onReady,
+                                                      Rendering::TextureColorEncoding::Srgb);
+        auto it = m_Residents.find(index);
+        if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
         {
             // 即時完了と受付拒否は同じ戻り値なので、まだ要求中のときだけ受付拒否とみなす。
-            auto it = m_Residents.find(index);
-            if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
+            if (id == 0)
             {
                 m_Residents.erase(it);
                 return false;
             }
+            it->second.LoadRequestId = id;
         }
         return true;
     }
@@ -214,7 +301,7 @@ namespace Game::UI::Map
         const uint32_t limit = m_Settings.MaxResidentTiles;
         if (limit == 0)
         {
-            m_Residents.clear();
+            ReleaseAll();
             return;
         }
 
