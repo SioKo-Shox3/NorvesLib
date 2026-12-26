@@ -35,6 +35,7 @@
 #include "Debug/DebugConfig.h"
 #include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/CrashHandlers.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
@@ -3610,6 +3611,8 @@ namespace NorvesLib::Core::Engine
 
     void ApplicationProcessor::Tick()
     {
+        Diagnostics::SetCrashThreadFrame(Diagnostics::CrashThreadRole::Game, GEngine->GetFrameCount());
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "PreUpdate");
 #if NORVES_ENABLE_STATS
         const int64_t frameStatsStartTicks = Debug::FrameTimeline::NowTicks();
         GEngine->GetRenderWorld().BeginFrameStats(GEngine->GetFrameCount(), frameStatsStartTicks);
@@ -3687,6 +3690,7 @@ namespace NorvesLib::Core::Engine
         RunFrameStage(EFrameStage::PreUpdate, deltaTime, handler);
         if (m_bFrameStageAbort)
         {
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Idle");
             return;
         }
 
@@ -3702,6 +3706,7 @@ namespace NorvesLib::Core::Engine
         }
 
         // ワールドからSceneViewへProxy同期
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Sync");
         GEngine->GetWorld().SyncToSceneView(
             &GEngine->GetRenderResources().Materials(),
             &GEngine->GetRenderResources().Meshes());
@@ -3842,6 +3847,7 @@ namespace NorvesLib::Core::Engine
                                                      bSceneAssembling,
                                                  m_bObservedPendingAssets, m_bAssetSettleBaselineLatched);
                 }
+                Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Render");
                 try
                 {
                     {
@@ -4137,6 +4143,7 @@ namespace NorvesLib::Core::Engine
                 }
             }
         }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Idle");
     }
 
     // この接続が所有する 1 件だけを積み外す。理由の変更通知は同期なので、先に所有状態を更新する。
@@ -4811,10 +4818,12 @@ namespace NorvesLib::Core::Engine
 #endif
         {
             // Bridge が進む間は、ゲーム内ポーズ中も GameMode の状態機械を進める。
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "GameMode");
             RunFrameStage(EFrameStage::PreSimulation, times.Unscaled, handler);
         }
         if (bWorldAdvance)
         {
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "World");
             GEngine->GetWorld().Tick(times);
             GEngine->GetVegetation().Tick(times.World);
             RunFrameStage(EFrameStage::PostTick, times.Particle, handler);
@@ -4825,9 +4834,11 @@ namespace NorvesLib::Core::Engine
             const float elapsedSeconds = rawDeltaNanoseconds > 0
                 ? static_cast<float>(static_cast<double>(rawDeltaNanoseconds) * 1e-9)
                 : 0.0f;
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "World");
             GEngine->GetWorld().TickWhenPaused(elapsedSeconds);
             GEngine->GetStreamingSystem().Update();
         }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "Fixed");
 #if NORVES_BUILD_DEVELOPMENT
         const FixedStepAdvanceResult result = bDebugStep
             ? AdvanceDebugFixedStep(&timing)
@@ -4845,6 +4856,7 @@ namespace NorvesLib::Core::Engine
             AdvanceFixedSimulation(times.PhysicsDeltaNanoseconds, bWorldAdvance, &timing);
         const float interpolationAlpha = static_cast<float>(result.RemainderScaledUnits) / 1'000'000'000.0f;
 #endif
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Game, "LateUpdate");
         (void)GEngine->GetWorld().SetRenderInterpolationAlpha(interpolationAlpha);
         if (bWorldAdvance)
         {

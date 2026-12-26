@@ -46,6 +46,7 @@ namespace NorvesLib::Core::Diagnostics
 
         static constinit ThreadRoleState g_threadRoles[CrashThreadRoleCount]{};
         static constinit PassSlot g_passSlots[CrashPassHistoryCapacity]{};
+        static constinit Atomic<uint32_t> g_graphOrdinal{};
         static constinit Atomic<uint64_t> g_passHead{};
         static constinit ThreadNameEntry g_threadNames[CrashThreadNameTableSize]{};
 
@@ -133,6 +134,11 @@ namespace NorvesLib::Core::Diagnostics
         default:
             return "unknown";
         }
+    }
+
+    uint32_t AllocateCrashGraphOrdinal() noexcept
+    {
+        return g_graphOrdinal.FetchAdd(1, std::memory_order_relaxed) + 1;
     }
 
     uint64_t RecordCrashPass(uint64_t frameNumber, uint32_t graphOrdinal, uint32_t executionOrder,

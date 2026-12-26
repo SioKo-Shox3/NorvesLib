@@ -464,6 +464,7 @@ namespace NorvesLib::RHI::Vulkan
         float GetLastGPUTimestampDurationMs() const override;
         void BeginDebugMarker(const char* name) override;
         void EndDebugMarker() override;
+        void SetCheckpoint(uint64_t marker) override;
         void Submit(bool bWaitForCompletion = false) override;
 
         void BeginRenderPass(RenderPassPtr renderPass, FramebufferPtr framebuffer) override;
@@ -770,6 +771,7 @@ namespace NorvesLib::RHI::Vulkan
 
         PFN_vkCmdBeginDebugUtilsLabelEXT m_pfnBeginDebugUtilsLabel = nullptr;
         PFN_vkCmdEndDebugUtilsLabelEXT m_pfnEndDebugUtilsLabel = nullptr;
+        PFN_vkCmdSetCheckpointNV m_pfnSetCheckpoint = nullptr;
 
 #if NORVES_ENABLE_STATS
         vk::QueryPool m_timestampQueryPool;

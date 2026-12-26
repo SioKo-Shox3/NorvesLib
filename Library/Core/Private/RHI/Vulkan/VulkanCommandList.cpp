@@ -343,6 +343,12 @@ namespace NorvesLib::RHI::Vulkan
         m_pfnEndDebugUtilsLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
             vkGetDeviceProcAddr(vkDevice, "vkCmdEndDebugUtilsLabelEXT"));
 
+        if (m_device->IsDiagnosticCheckpointsEnabled())
+        {
+            m_pfnSetCheckpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(
+                vkGetDeviceProcAddr(vkDevice, "vkCmdSetCheckpointNV"));
+        }
+
 #if NORVES_ENABLE_STATS
         CreateTimestampQueryPool();
 #endif
@@ -392,7 +398,7 @@ namespace NorvesLib::RHI::Vulkan
             1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(waitResult, "コマンドフェンスの待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::Begin.WaitFence", "コマンドフェンスの待機に失敗しました");
             throw std::runtime_error("コマンドフェンスの待機に失敗しました");
         }
 
@@ -781,6 +787,20 @@ namespace NorvesLib::RHI::Vulkan
         m_pfnEndDebugUtilsLabel(static_cast<VkCommandBuffer>(m_commandBuffer));
     }
 
+    void VulkanCommandList::SetCheckpoint(uint64_t marker)
+    {
+        if (!m_bIsRecording ||
+            m_pfnSetCheckpoint == nullptr ||
+            marker == 0)
+        {
+            return;
+        }
+
+        static_assert(sizeof(void*) == sizeof(uint64_t));
+        // GPU はポインタの参照先を読まず値だけを返すので、通し番号をそのまま渡す。
+        m_pfnSetCheckpoint(static_cast<VkCommandBuffer>(m_commandBuffer), reinterpret_cast<const void*>(marker));
+    }
+
     void VulkanCommandList::Submit(bool bWaitForCompletion)
     {
         // 中止したリスト（コマンドバッファを初期状態へ戻した）と、束で提出して完了待ちのリストは提出しない
@@ -865,12 +885,12 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
-            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::Submit.ResetFence", "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
-            m_device->ThrowIfFatalResult(submitResult, "コマンドの送信に失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
 
@@ -880,13 +900,13 @@ namespace NorvesLib::RHI::Vulkan
         const vk::Result resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
         if (resetResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::Submit.ResetFence", "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         const vk::Result result = queue.submit(1, &submitInfo, m_fence);
         if (result != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(result, "コマンドの送信に失敗しました");
+            m_device->ThrowIfFatalResult(result, "VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
         submitScope.Commit();
@@ -902,7 +922,7 @@ namespace NorvesLib::RHI::Vulkan
                 1, &m_fence, vk::True, UINT64_MAX);
             if (waitResult != vk::Result::eSuccess)
             {
-                m_device->ThrowIfFatalResult(waitResult, "コマンド送信完了の待機に失敗しました");
+                m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::Submit.WaitFence", "コマンド送信完了の待機に失敗しました");
                 throw std::runtime_error("コマンド送信完了の待機に失敗しました");
             }
 #if NORVES_ENABLE_STATS
@@ -913,7 +933,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowForcedDeviceLost("コマンドの送信に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました（注入）");
         }
 #endif
     }
@@ -1037,7 +1057,7 @@ namespace NorvesLib::RHI::Vulkan
         if (previousWaitResult != vk::Result::eSuccess)
         {
             AbortSubmissionBatch(commandLists, commandListCount);
-            m_device->ThrowIfFatalResult(previousWaitResult, "束の提出の前の待機に失敗しました");
+            m_device->ThrowIfFatalResult(previousWaitResult, "VulkanCommandList::SubmitBatchAndWait.WaitPrevious", "束の提出の前の待機に失敗しました");
             return 0u;
         }
 
@@ -1107,8 +1127,8 @@ namespace NorvesLib::RHI::Vulkan
                 submittedSerial);
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
-            m_device->ThrowIfFatalResult(resetResult, "束の提出の前のフェンスのリセットに失敗しました");
-            m_device->ThrowIfFatalResult(submitResult, "束の提出に失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::SubmitBatchAndWait.ResetFence", "束の提出の前のフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "VulkanCommandList::SubmitBatchAndWait.QueueSubmit", "束の提出に失敗しました");
             return 0u;
         }
         m_BatchNextSubmissionSerial = submittedSerial;
@@ -1116,7 +1136,7 @@ namespace NorvesLib::RHI::Vulkan
         const vk::Result waitResult = m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(waitResult, "束の提出の完了の待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::SubmitBatchAndWait.WaitFence", "束の提出の完了の待機に失敗しました");
             throw std::runtime_error("束の提出の完了の待機に失敗しました");
         }
         for (VulkanCommandList *list : batchLists)
@@ -1131,7 +1151,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowForcedDeviceLost("束の提出に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanCommandList::SubmitBatchAndWait.QueueSubmit", "束の提出に失敗しました（注入）");
         }
 #endif
         return submittedSerial;

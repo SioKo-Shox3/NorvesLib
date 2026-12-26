@@ -12,7 +12,8 @@ namespace NorvesLib::Core::Diagnostics
     };
 
     inline constexpr uint32_t CrashThreadRoleCount = 2;
-    inline constexpr uint32_t CrashPassHistoryCapacity = 256;
+    // ビューが多いシーンでも、GPU が処理中の 2 フレームと CPU が記録中の 1 フレームのパスを残す。
+    inline constexpr uint32_t CrashPassHistoryCapacity = 1024;
     inline constexpr uint32_t CrashPassNameBytes = 40;
 
     // ApplicationProcessor.cpp の --job-workers の上限に合わせる。
@@ -29,7 +30,9 @@ namespace NorvesLib::Core::Diagnostics
     {
         uint64_t Seq;
         uint64_t FrameNumber;
+        /** @brief AllocateCrashGraphOrdinal が返した描画グラフの実行番号 */
         uint32_t GraphOrdinal;
+        /** @brief グラフ内で GPU がパスを実行する順番 */
         uint32_t ExecutionOrder;
         char Name[CrashPassNameBytes];
     };
@@ -58,9 +61,14 @@ namespace NorvesLib::Core::Diagnostics
     /** @brief Game は "game"、Render は "render" を返す */
     const char* CrashThreadRoleToString(CrashThreadRole role) noexcept;
 
+    /** @brief 描画グラフの実行ごとに、プロセス内で 1 から始まる通し番号を返す。 */
+    uint32_t AllocateCrashGraphOrdinal() noexcept;
+
     /**
      * @brief 1 から始まる seq を原子的に発番して履歴へ書き、seq を返す
      *
+     * graphOrdinal には AllocateCrashGraphOrdinal の戻り値を渡す。
+     * executionOrder はそのグラフ内で GPU がパスを実行する順番で、記録したスレッドや発番順にはよらない。
      * 複数のスレッドから呼べる。name は 40 バイトの領域へ写し、ポインタは保持しない。
      * GPU のチェックポイントには同じ seq を渡す。
      */

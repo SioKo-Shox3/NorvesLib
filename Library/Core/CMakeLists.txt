@@ -232,6 +232,7 @@ set(PRIVATE_SOURCES
     Private/Diagnostics/DiagnosticLogRing.cpp
     Private/Diagnostics/LogRingSink.cpp
     Private/Diagnostics/CrashBreadcrumbs.cpp
+    Private/Diagnostics/GpuFaultSnapshot.cpp
     Private/Diagnostics/CrashReporter.cpp
     Private/Diagnostics/CrashSession.cpp
     Private/Diagnostics/CrashHandlers.cpp
@@ -655,6 +656,7 @@ set(PRIVATE_SOURCES
     Private/RHI/Vulkan/VulkanCommandList.cpp
     Private/RHI/Vulkan/VulkanDescriptorSet.cpp
     Private/RHI/Vulkan/VulkanDevice.cpp
+    Private/RHI/Vulkan/VulkanDeviceDiagnostics.cpp
     Private/RHI/Vulkan/VulkanFormatTable.h
     Private/RHI/Vulkan/VulkanFramebuffer.cpp
     Private/RHI/Vulkan/VulkanGPUResourceAllocator.cpp
@@ -775,6 +777,7 @@ set(PUBLIC_HEADERS
     Public/Diagnostics/DiagnosticLogRing.h
     Public/Diagnostics/LogRingSink.h
     Public/Diagnostics/CrashBreadcrumbs.h
+    Public/Diagnostics/GpuFaultSnapshot.h
     Public/Diagnostics/CrashReporter.h
     Public/Diagnostics/CrashSession.h
     Public/Diagnostics/CrashHandlers.h
@@ -1494,6 +1497,7 @@ source_group("RHI/Private" FILES
     Private/RHI/Vulkan/VulkanCommandList.cpp
     Private/RHI/Vulkan/VulkanDescriptorSet.cpp
     Private/RHI/Vulkan/VulkanDevice.cpp
+    Private/RHI/Vulkan/VulkanDeviceDiagnostics.cpp
     Private/RHI/Vulkan/VulkanFramebuffer.cpp
     Private/RHI/Vulkan/VulkanGPUResourceAllocator.cpp
     Private/RHI/Vulkan/VulkanPipeline.cpp

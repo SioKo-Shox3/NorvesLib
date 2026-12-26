@@ -20092,45 +20092,46 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころは、このタスクの上の項と同じ(`--quality-tier=low --dynamic-resolution-target-ms=<ms>` で Rendering3DTest と荒野を動かす)。
 - Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
 
-- U1 起動の段の記録器と JSON の書き出し: 着地(直し 0 回)
-- U3 集計と予算の判定の台本・空の予算・説明の文書: 着地(直し 1 回)
-- U2 起動の処理に段を差し込み、`--startup-profile=` で書き出す: 着地(直し 1 回)
+- U1 GPU の故障の記録の型と置き場所を足し、パスの履歴を広げる: 着地(直し 0 回)
+- U2 コマンドリストに GPU のチェックポイントを記録する口を足す: 着地(直し 0 回)
+- U3 ゲームと描画のフレームの段階をクラッシュの報告へ記録する: 着地(直し 0 回)
 
-## G19-GR117-STARTUP-PROFILE 起動の段ごとの時間を JSON に書き出し、予算と比べる台本を作った 完了（2026-12-26、run 20261226-133150・反復 1）
-- Done:
-  - `StartupProfile`（`Library/Core/{Public,Private}/Debug/StartupProfile.{h,cpp}`）を `Engine::Engine` のメンバとして足した。起動の 12 段の開始・所要・成否・スレッド・親の段を、固定の容量（256 件）に記録する。Debug と RelWithDebInfo だけで動き（`NORVES_ENABLE_STARTUP_PROFILE`）、Release では空の実装になる。ログの有無には依らない。
-  - Game の起動引数 `--startup-profile=<path>` で、終了のときに JSON を書く。デバイスの作成に失敗した起動でも、そこまでの段が残る。ログには `AssetLoadProfile` と同じ形の行（`role=startup`）を出す。
-  - 台本 `Scripts/SummarizeStartupProfile.ps1`（段ごとの中央値）と `Scripts/RunStartupBudget.ps1`（起動して測り、予算を超えた段の名前を出す。超過なし 0・超過あり 1・測れなかったとき 2）、空の予算 `Docs/Baselines/Startup/StartupBudget.json`、説明 `Docs/Performance/StartupBudget.md` を足した。
-- 証拠（`.harness/runs/20261226-133150/`）:
-  - `G19-GR117-STARTUP-PROFILE-verify-1.txt`: Debug の Game のビルド（verify の 1 行目）が exit=0。`StartupProfile.cpp` のコンパイルと `Game.exe` のリンクの行がある。
-  - `G19-GR117-STARTUP-PROFILE-U2-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
-  - `fixture-check.py`・`fixture-check.txt`: 台本の集計と判定の規則を Python に写し、合成の記録 3 本に当てた結果。中央値と、超過する段（shader_compile と first_frame_presented）が `-SelfTest` に書いた期待値と合う。
-  - 変更前との差の 2 通りの numstat は一致。
-- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）と、2 本の台本の PowerShell での実行。この PC に PowerShell が無い。実際の Game での JSON の書き出しも、アプリを起動しない決まりなので見ていない。
-- 回していないもの: 試験（作らない・回さない決まり。`StartupProfileTest` も作っていない）、撮影・計測の確かめ。
-- Next: ランナーの評価。人が見るときは、Windows で `powershell -File .\Scripts\RunStartupBudget.ps1 -SelfTest` が終了コード 0 で終わることと、Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` の JSON に段が並ぶことを見る。起動の流れと各シーンの見た目は変えていない。
-- Notes:
-  - `paths` の外で変えたファイル: `RenderWorld.cpp` に 3 行。`asset_flush` の範囲（読み込みの終わった資産を GPU の資源にする所）がここにしか無いため。
-  - 採った判断: `first_frame_submitted` は「プロセスの開始から、最初の通常のフレームの提出を呼ぶ直前まで」。提出と表示は 1 つの呼び出しの中で続けて行われ、間の時刻は `VulkanSwapChain.cpp`（`paths` の外）を変えないと取れない。
-  - 採った判断: 最初の表示が受け付けられた後に始まった処理は記録しない（シーンの切り替えなどを混ぜないため）。空の IBL は晴れの分を `sky_lut` に含め、`ibl_derive`・`ibl_upload` は静的な HDR・曇り・一様な環境の分だけにした。先読みのジョブの分はどこにも入れない。
-  - 知っておくこと: コードを追った限り、ランチャーからのふつうの起動では最初の表示より前に非同期の資産待ちが無いので、`asset_flush` は出ない（集計では 0 ms）。`-Cache Off` でも実行ファイルの隣の `ShaderCache` は消さないので、2 回目からの起動では `shader_compile` が小さく出る。JSON の `cache` の欄に、キャッシュに当たった数を残す。
-  - 予算の数値は空のまま。実測の後に G19-GR117-STARTUP-CHECK が埋める。
-- U4 最初のフレームの時刻を提出・表示の直後に取り、シェーダーの集計のログを終了までに必ず出す: 着地(直し 0 回)
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 1、途中)
+- Done(U1): GPU の故障の記録 `GpuFaultSnapshot`(固定長。プロセスで最初の 1 回だけ採る)と、報告を書く側が採取の終わりを上限つきで待って読む関数を足した。GPU が最後に着いたパスは、チェックポイントの番号からパスの履歴を引き、(グラフの番号, グラフの中の順) で比べて決める。パスの履歴は 256 件から 1024 件に広げた。
+- Done(U2): 対応しているデバイスだけ `VK_NV_device_diagnostic_checkpoints` を有効にし、`ICommandList::SetCheckpoint` を足した。まだ呼ぶ所は無い。
+- Done(U3): `report.txt` の `game_frame`・`game_stage`・`render_frame`・`render_stage` に値が入るよう、`Tick` と `RenderFrame` の段階を記録した。例外で抜けたときは、落ちた段階を残す。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U1-verify.txt`・`-U2-verify.txt`・`-U3-verify.txt`)。Game のリンクは最後の単位で確かめる。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U4(検知の口へ場所と結果を渡し、故障の情報を採る)・U5(`gpu_fault.txt` と `gpu_fault.bin` を書く)・U6(描画グラフのパスごとの番号)を同時に渡し、その後に U7(開発ビルドの故障の注入・文書・タスクの確かめ)。計画と指示書は `.harness/relay/G19-GR112-GPU-LOST*.md` に書いてある。
+- Notes: 採った判断。(a) 環境変数の注入(`NORVESLIB_FORCE_DEVICE_LOST`)ではデバイスが実際には失われていないので、ドライバへの故障の問い合わせを呼ばず、きっかけと場所と CPU の履歴だけを残す。(b) 画面の出力先が失われただけの `SurfaceLost` では `gpu_fault.txt` を作らない。(c) 使い手の無い `SetCrashGpuFaultWriter` は U5 で消す。(d) `paths` に無い `RenderGraph.h`(private のメンバ 1 つ)と `Docs/Architecture/CrashReporting.md`(この変更で事実と食い違う記述)も直す。
+- U4 device lost を検知した口で、1 回だけ故障の情報とチェックポイントを採る: 着地(直し 0 回)
+- U5 クラッシュの報告に gpu_fault.txt と gpu_fault.bin を書く: 着地(直し 0 回)
+- U6 描画グラフのパスごとに、CPU の履歴と GPU のチェックポイントへ同じ番号を記録する: 着地(直し 0 回)
 
-## G19-GR117-STARTUP-PROFILE 評価の指摘 2 件を直した 完了（2026-12-26、run 20261226-133150・反復 2）
-- Done:
-  - `first_frame_submitted` の時刻を、キューへの提出が成功した直後に取るようにした。キューのロック待ち・フェンスのリセット・提出の時間が入る。`first_frame_presented` は、表示の要求が受け付けられた直後に取る。受付の後に走りうるスワップチェーンの作り直しの時間は混ざらない。
-  - 提出の後にデバイスロストなどの例外が飛んでも、`first_frame_submitted` は残る。
-  - 最初の表示の前に起動が失敗したときも、終了処理で `shader_compile` の集計のログを 1 回出す。`--startup-profile=` が無くても出す。
-  - 同じ形の箇所として、`sky_lut` に生成の後のログ出力の時間が入っていたのも直した（段の終わりの時刻を `SetSuccess` で決める）。
-  - `Docs/Performance/StartupBudget.md` の測る範囲の説明を、実装に合わせて直した。
-- 証拠（`.harness/runs/20261226-133150/`）:
-  - `G19-GR117-STARTUP-PROFILE-verify-1-iter2.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目）が exit=0。変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクの行がある。
-  - `G19-GR117-STARTUP-PROFILE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
-  - 変更前との差の 2 通りの numstat は一致。
-- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）。この PC に PowerShell が無い。実際の Game での時刻と、失敗したときのログも、アプリを起動しない決まりなので見ていない。
-- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
-- Next: ランナーの評価。人が見るときの見どころは反復 1 と同じ。
-- Notes:
-  - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
-  - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 2、途中)
+- Done(U4): device lost を検知するすべての所(提出・待ち・取得・提示・sparse の結び付け・`WaitIdle`)が、`VulkanDevice::MarkDeviceLost` へ場所の名前と結果を渡すようにした。最初の 1 回だけ、`VulkanDeviceDiagnostics.cpp` が故障の情報(アドレス・ベンダーの情報・128 KiB までのベンダーのバイナリ)とチェックポイントを採る。`DEVICE_LOST` のログに `result`・`site`・`injected` を足した。
+- Done(U5): 採った記録があるとき、報告のフォルダに `gpu_fault.txt` と `gpu_fault.bin`(ドライバがバイナリを返したときだけ)を書く。採取が 2 秒で終わらないときは、採取の始めに決まる欄(きっかけ・場所・CPU が最後に記録したパス)だけを書く。使い手の無い `SetCrashGpuFaultWriter` は消した。
+- Done(U6): 描画グラフのパスごとに、バリアの前で番号を 1 つ取り、CPU の履歴と GPU のチェックポイントへ同じ番号を残す。直列と並列のどちらの記録でも 1 回だけ記録する。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U4-verify.txt`・`-U5-verify.txt`・`-U6-verify.txt`)。Game のリンクはまだ確かめていない(U7 で行う)。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
+- Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
+- U7 開発ビルドで指定のパスの後ろに GPU の故障を差し込み、文書を合わせ、タスクの確かめを通す: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 3、完了)
+- Done(U7): 開発ビルドだけで使える引数 `--debug-crash=gpu-fault@pass=<パス名>`(`@frame=N` も付けられる)を足した。名前が一致した最初のパスの直後に、無効なアドレスへ書く計算(`debug_gpu_fault.comp`)を 1 回だけ GPU に渡す。シェーダーの一覧 `shaders.manifest.json` では、配布のまとまりに入れない開発用として載せた。
+- Done(U7): `Docs/Architecture/CrashReporting.md` に、`gpu_fault.txt` の欄の意味、処理の段階とパスの履歴の読み方、故障を起こす引数の使い方を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。コンパイルとリンクの警告・エラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。シェーダーは glslangValidator の `--target-env vulkan1.2` で文法を通した。アプリの起動はしていない(回さない決まり)。
+- 試験: 人の決まりにより、`CrashReportWriterTest` のケースは足さず、既存の試験も回していない。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。
+- 人が見るときの見どころ: NVIDIA の GPU の PC で、開発ビルドの `Game.exe --scene=rendering3dtest --debug-crash=gpu-fault@pass=<report.txt の pass_history にある名前>@frame=120 --no-dialog` を起動する。GPU のドライバのやり直しが起きてほかのアプリにも影響しうるので、作業中のものを保存してから行う。報告のフォルダの `gpu_fault.txt` に、`trigger=VK_ERROR_DEVICE_LOST`・`injected=0`・`address[0].type`・`gpu_last_pass=DebugGpuFault@<パス名>`(39 バイトまで)が出るかを見る。
+- Notes: 採った判断。(a) パスの履歴とチェックポイントは、落ちたときの報告のためのもので計測ではないと読み、Release でも有効にした。外すと決めたら `NORVES_BUILD_DEVELOPMENT` の中へ閉じる。(b) 指定するパスの名前は 39 バイトまで。長い名前は不正な指定として警告を出し、故障を起こさない。(c) `--shader-bundle-required` を付けると確認用のシェーダーを読めないので、故障を起こせない(警告を出して描画を続ける)。
+- Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
+- U9 GPU の故障の注入の指示を FramePacket に写し、そのパケットの描画だけで発火させる: 着地(直し 0 回)
+- U8 故障の記録の持ち主を決めてから、デバイスの喪失をほかのスレッドに知らせる: 着地(直し 1 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 4、評価の指摘 2 件を直して完了)
+- Done(U8): 複数のスレッドが同時に device lost を検知したとき、報告に `gpu_fault.txt` が付かないことがある不具合を直した。`VulkanDevice::MarkDeviceLost` は、故障の情報を採るスレッドを決めてから、喪失をほかのスレッドに知らせる。先に報告を書き始めたスレッドも、採取の終わりを待つ(上限は 2 秒)。役目の重なっていた `m_bDeviceFaultReported` は消した。
+- Done(U9): 開発用の故障の注入が、指定より前のフレームに入ることがある不具合を直した。対象のパス名と注入の許可を、ゲーム側が `BeginFrame` で `FramePacket` に写し、描画側はそのパケットの値だけで判断する。`@frame=N` の条件を満たす前に作ったパケットでは、描画中でも故障を起こさない。Release にはこの欄も処理も入らない。`Docs/Architecture/CrashReporting.md` の説明も合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。警告とエラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。直した 2 件はスレッドの順番の不具合なので、コードの実行順を読んで確かめた。アプリの起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。見どころは反復 3 の記録のとおり。
+- Notes: 注入の指示を `FramePacket` で渡すため、`paths` に無い `FramePacket.h` と `ViewRenderContext.h` に開発ビルドだけの欄を 1 つずつ足した。
+- Notes: 既知の限界。故障の情報を採るスレッドが 2 秒を超えて止まったときは、`gpu_fault.txt` が開始時の欄だけになるか、付かない。

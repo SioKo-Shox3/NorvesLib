@@ -21,6 +21,11 @@
 #include "Thread/Mutex.h"
 #include "Thread/Thread.h"
 
+namespace NorvesLib::Core::Diagnostics
+{
+    struct GpuFaultSnapshot;
+}
+
 namespace NorvesLib::RHI::Vulkan
 {
     // 明示的なusing宣言（グローバル名前空間から参照）
@@ -211,12 +216,12 @@ namespace NorvesLib::RHI::Vulkan
         void WaitIdle() override;
         bool IsDeviceLost() const override;
         bool TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const override;
-        void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
+        void MarkDeviceLost(RHI::DeviceLostKind kind, vk::Result result, const char* site, bool bInjected = false) noexcept;
         bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
 #if NORVES_BUILD_DEVELOPMENT
-        [[noreturn]] void ThrowForcedDeviceLost(const char* message);
+        [[noreturn]] void ThrowForcedDeviceLost(const char* site, const char* message);
 #endif
-        void ThrowIfFatalResult(vk::Result result, const char* message);
+        void ThrowIfFatalResult(vk::Result result, const char* site, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -231,6 +236,7 @@ namespace NorvesLib::RHI::Vulkan
 
         // Vulkan固有のメソッド (vulkan.hpp型)
         vk::Device GetVkDevice() const { return m_device; }
+        bool IsDiagnosticCheckpointsEnabled() const { return m_bDiagnosticCheckpointsEnabled; }
         /** @brief キャッシュが無効または未作成なら VK_NULL_HANDLE を返します。 */
         vk::PipelineCache GetVkPipelineCache() const { return m_pipelineCache; }
 
@@ -417,6 +423,9 @@ namespace NorvesLib::RHI::Vulkan
         // VK_EXT_memory_budget を論理デバイスで有効にしたか（任意拡張）
         bool m_bMemoryBudgetExtensionEnabled = false;
 
+        // VK_NV_device_diagnostic_checkpoints を論理デバイスで有効にしたか（任意拡張）
+        bool m_bDiagnosticCheckpointsEnabled = false;
+
         // Cooperative Vector 機能構造体（Features2チェーン用）
         vk::PhysicalDeviceCooperativeVectorFeaturesNV m_cooperativeVectorFeatures{};
 
@@ -432,7 +441,6 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
 #endif
-        Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
         // Address Binding Report 機能構造体（Features2チェーン用）
@@ -632,7 +640,7 @@ namespace NorvesLib::RHI::Vulkan
         static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
                                                                             const VulkanQueueFamilyIndices &queues);
         void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
-        void ReportDeviceFaultOnce() noexcept;
+        void CaptureDeviceFault(Core::Diagnostics::GpuFaultSnapshot& snapshot) noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)
