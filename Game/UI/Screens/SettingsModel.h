@@ -50,7 +50,7 @@ namespace Game::UI
     public:
         void Attach(NorvesLib::Core::Save::SettingsStore* store, NorvesLib::Core::UI::UiSystem& ui,
                     NorvesLib::Core::StringTable& strings);
-        /// 保存は行わない。変更を残す場合は先に SaveIfDirty を呼ぶ。
+        /// 保存は行わない。変更を残す場合は、先に保存先を保存して MarkSaved を呼ぶ。
         void Detach();
         bool HasStore() const { return m_Store != nullptr; }
 
@@ -79,7 +79,8 @@ namespace Game::UI
         bool CycleLanguage(int direction);
 
         bool IsDirty() const { return m_bDirty; }
-        bool SaveIfDirty();
+        /// 保存先へ書き出した後に呼び、変更の印を消す。
+        void MarkSaved() { m_bDirty = false; }
 
     private:
         NorvesLib::Core::Save::SettingsStore* m_Store = nullptr;

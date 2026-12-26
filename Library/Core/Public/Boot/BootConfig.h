@@ -107,12 +107,6 @@ namespace NorvesLib::Core::Boot
          */
         bool bEnableMultiThreadedRendering = true;
 
-        /**
-         * @brief ターゲットフレームレート（FPS）
-         * 0以下の場合は無制限
-         */
-        float TargetFrameRate = 60.0f;
-
         // 物理/キャラクターの固定更新。描画FPSとは独立、比較用に60/120を選ぶ。
         uint32_t FixedUpdateRateHz = Engine::DefaultFixedUpdateRateHz;
 

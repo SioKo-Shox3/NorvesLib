@@ -4,9 +4,11 @@
 #include "MenuScreenLayout.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
+#include "Save/SettingsStore.h"
 #include "Text/StringTable.h"
 #include "UI/UiDrawList.h"
 #include <algorithm>
+#include <cstdio>
 #include <iterator>
 
 namespace Game::UI
@@ -98,6 +100,7 @@ namespace Game::UI
         auto& engine = *Engine::GEngine;
         m_Model.Attach(m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr,
                        engine.GetUiSystem(), engine.GetStringTable());
+        m_Display.Attach(m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr);
         if (m_InputSettings)
         {
             m_Rebind.Attach(*m_InputSettings);
@@ -107,18 +110,37 @@ namespace Game::UI
     void SettingsScreen::OnLeave()
     {
         m_Rebind.Detach();
-        if (!m_Model.SaveIfDirty())
+        if (!SaveSettings())
         {
             NORVES_LOG_WARNING("SettingsScreen", "設定画面を閉じるときに設定を保存できませんでした。");
         }
         m_Model.Detach();
+        m_Display.Detach();
+    }
+
+    bool SettingsScreen::SaveSettings()
+    {
+        m_Display.Flush();
+        if (!m_Model.IsDirty() && !m_Display.IsDirty())
+        {
+            return true;
+        }
+        // 音量と表示の変更は同じ保存先に入っているので、1 回だけ書き出す(2 回書くと変更前の控えが残らない)。
+        auto* store = m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr;
+        if (!store || !store->Save().bSuccess)
+        {
+            return false;
+        }
+        m_Model.MarkSaved();
+        m_Display.MarkSaved();
+        return true;
     }
 
     void SettingsScreen::Back()
     {
         if (m_Choice == EChoice::None)
         {
-            if (!m_Model.SaveIfDirty())
+            if (!SaveSettings())
             {
                 m_Error = "settings.save_failed"_id;
                 NORVES_LOG_WARNING("SettingsScreen", "戻るときに設定を保存できませんでした。");
@@ -181,9 +203,12 @@ namespace Game::UI
         add(ERow::Volume, "settings.volume.ambience"_id, bStore, static_cast<size_t>(ESettingsVolume::Ambience));
         add(ERow::Heading, "settings.tab.graphics"_id);
         add(ERow::Scale, "settings.ui_scale"_id, true);
-        // 解像度とフルスクリーンは GR118・GR107 の後に有効にする。
-        add(ERow::Unavailable, "settings.resolution"_id);
-        add(ERow::Fullscreen, "settings.fullscreen"_id);
+        const bool bDisplay = m_Display.IsAvailable();
+        add(ERow::Borderless, "settings.fullscreen"_id, bDisplay);
+        add(ERow::Monitor, "settings.monitor"_id, bDisplay);
+        add(ERow::Resolution, "settings.resolution"_id, bDisplay && m_Display.CanChangeResolution());
+        add(ERow::VSync, "settings.vsync"_id, bDisplay);
+        add(ERow::FrameLimit, "settings.frame_limit"_id, bDisplay);
         add(ERow::Heading, "settings.tab.language"_id);
         add(ERow::Language, "settings.language"_id, bStore);
         const auto entries = m_Rebind.GetEntries();
@@ -270,14 +295,74 @@ namespace Game::UI
                 interaction.SetFocus(control.Id);
             }
             break;
-        case ERow::Unavailable:
-            DrawButton(widgets, interaction, control, strings.Get("settings.unavailable"_id));
-            break;
-        case ERow::Fullscreen:
+        case ERow::Borderless:
         {
-            const auto* store = m_InputSettings ? m_InputSettings->GetUserSettings() : nullptr;
-            bool fullscreen = store && store->Get().bFullscreen;
-            DrawToggle(widgets, interaction, control, strings.Get("settings.unavailable"_id), fullscreen);
+            bool value = m_Display.IsBorderless();
+            if (DrawToggle(widgets, interaction, control, {}, value))
+            {
+                m_Display.SetBorderless(value);
+            }
+            break;
+        }
+        case ERow::Monitor:
+        {
+            char buffer[64];
+            Container::AnsiStringView text;
+            if (m_Display.GetMonitorCount() == 0)
+            {
+                text = strings.Get("settings.unavailable"_id);
+            }
+            else
+            {
+                const size_t index = m_Display.GetMonitorIndex();
+                const auto rect = m_Display.GetMonitor(index).MonitorRect;
+                std::snprintf(buffer, sizeof(buffer), "%zu: %d × %d", index + 1, rect.GetWidth(), rect.GetHeight());
+                text = Container::AnsiStringView(buffer);
+            }
+            if (DrawButton(widgets, interaction, control, text))
+            {
+                m_Display.CycleMonitor(1);
+            }
+            break;
+        }
+        case ERow::Resolution:
+        {
+            const auto size = m_Display.GetResolution();
+            char buffer[32];
+            std::snprintf(buffer, sizeof(buffer), "%d × %d", size.Width, size.Height);
+            if (DrawButton(widgets, interaction, control, Container::AnsiStringView(buffer)))
+            {
+                m_Display.CycleResolution(1);
+            }
+            break;
+        }
+        case ERow::VSync:
+        {
+            bool value = m_Display.GetVSync();
+            if (DrawToggle(widgets, interaction, control, {}, value))
+            {
+                m_Display.SetVSync(value);
+            }
+            break;
+        }
+        case ERow::FrameLimit:
+        {
+            const auto limit = m_Display.GetFrameRateLimit();
+            char buffer[16];
+            Container::AnsiStringView text;
+            if (limit == 0)
+            {
+                text = strings.Get("settings.frame_limit.unlimited"_id);
+            }
+            else
+            {
+                std::snprintf(buffer, sizeof(buffer), "%u fps", limit);
+                text = Container::AnsiStringView(buffer);
+            }
+            if (DrawButton(widgets, interaction, control, text))
+            {
+                m_Display.CycleFrameRateLimit(1);
+            }
             break;
         }
         case ERow::Language:
@@ -360,6 +445,7 @@ namespace Game::UI
 
     void SettingsScreen::OnTick(const UiScreenTickContext& context)
     {
+        m_Display.Tick(context.RealDeltaSeconds);
         const bool bWasCapturing = m_Rebind.IsCapturing();
         if (m_bCancelCapture)
         {

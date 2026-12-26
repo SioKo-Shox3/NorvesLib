@@ -272,18 +272,4 @@ namespace Game::UI
         }
         return true;
     }
-
-    bool SettingsModel::SaveIfDirty()
-    {
-        if (!m_bDirty)
-        {
-            return true;
-        }
-        if (!m_Store || !m_Store->Save().bSuccess)
-        {
-            return false;
-        }
-        m_bDirty = false;
-        return true;
-    }
 } // namespace Game::UI
