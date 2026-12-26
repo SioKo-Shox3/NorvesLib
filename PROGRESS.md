@@ -19340,3 +19340,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 表示設定のモデルに HDR の白とピークの試しの変更・確定・取り消しを足す: 着地(直し 1 回)
 - U2 トーンマップに HDR の LUT の演算子を足し、HDR の表示のときだけ使う: 着地(直し 0 回)
 - U4 既知の nit の矩形を描く試験の模様をトーンマップの段に足す: 着地(直し 0 回)
+- U6 HDR の調整の画面を足し、設定の画面から開けるようにする: 着地(直し 0 回)

@@ -7,6 +7,7 @@
 #include "Save/SettingsStore.h"
 #include "Text/StringTable.h"
 #include "UI/UiDrawList.h"
+#include "UI/UiSystem.h"
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
@@ -78,9 +79,9 @@ namespace Game::UI
             }
         }
 
-        UiRect RightColumn(const UiRect& box, bool bWaiting = false)
+        UiRect RightColumn(const UiRect& box, bool bWide = false)
         {
-            const float left = UiScaleModel::SnapPx(box.X + box.Width * (bWaiting ? 0.32f : 0.5f));
+            const float left = UiScaleModel::SnapPx(box.X + box.Width * (bWide ? 0.32f : 0.5f));
             return UiRect::FromEdges(left, box.Y, box.Right(), box.Bottom());
         }
     } // namespace
@@ -114,7 +115,8 @@ namespace Game::UI
         m_Choice = EChoice::None;
         m_bNeedsInitialFocus = true;
         m_bCancelCapture = false;
-        m_CaptureId = kInvalidUiWidgetId;
+        m_bCancelCalibration = false;
+        m_FocusRowId = kInvalidUiWidgetId;
         m_Scroll = {};
         m_Error = {};
         auto& engine = *Engine::GEngine;
@@ -129,6 +131,10 @@ namespace Game::UI
 
     void SettingsScreen::OnLeave()
     {
+        if (m_Display.IsCalibratingHdr())
+        {
+            EndCalibration(false);
+        }
         m_Rebind.Detach();
         if (!SaveSettings())
         {
@@ -169,8 +175,32 @@ namespace Game::UI
         }
     }
 
+    void SettingsScreen::EndCalibration(bool bCommit)
+    {
+        m_Calibration.End(m_Display, bCommit);
+        m_bCancelCalibration = false;
+        m_bNeedsInitialFocus = true;
+        if (bCommit && !SaveSettings())
+        {
+            m_Error = "settings.save_failed"_id;
+            NORVES_LOG_WARNING("SettingsScreen", "HDR の調整結果を保存できませんでした。");
+        }
+    }
+
     bool SettingsScreen::OnAction(UiAction action)
     {
+        if (Engine::GEngine->GetUiSystem().GetScreenStack().GetTop() != this)
+        {
+            return false;
+        }
+        if (m_Display.IsCalibratingHdr())
+        {
+            if (action == UiAction::Cancel)
+            {
+                m_bCancelCalibration = true;
+            }
+            return true;
+        }
         if (m_Rebind.IsCapturing())
         {
             // 同じフレームに届くほかの入力も、待ち受けを終えるまでここで受け止める。
@@ -231,6 +261,12 @@ namespace Game::UI
         add(ERow::FrameLimit, "settings.frame_limit"_id, bDisplay);
         add(ERow::HdrMode, "settings.hdr"_id, m_Display.GetHdrStatus().bAvailable);
         add(ERow::PaperWhite, "settings.hdr.white"_id, m_Display.CanChangePaperWhite());
+        add(ERow::HdrCalibration, "settings.hdr.calibration"_id, m_Display.CanCalibrateHdr());
+        if (bEnabled && m_FocusRowId == m_Rows.back().Control.Id && !m_Rows.back().Control.bEnabled)
+        {
+            // HDR が切れて調整を選べないときは、その上で最後に選べる行へ戻す。
+            m_FocusRowId = m_EnabledIds.back();
+        }
         add(ERow::Heading, "settings.tab.language"_id);
         add(ERow::Language, "settings.language"_id, bStore);
         const auto entries = m_Rebind.GetEntries();
@@ -289,9 +325,10 @@ namespace Game::UI
         }
 
         auto control = row.Control;
-        const bool bWaiting = m_Rebind.IsCapturing() && control.Id == m_CaptureId;
-        control.bEnabled = control.bEnabled && !m_Rebind.IsCapturing();
-        control.RectPx = RightColumn(box, bWaiting);
+        const bool bWaiting = m_Rebind.IsCapturing() && control.Id == m_FocusRowId;
+        control.bEnabled = control.bEnabled && !m_Rebind.IsCapturing() && !m_Display.IsCalibratingHdr();
+        const bool bExplainCalibration = row.Kind == ERow::HdrCalibration && !m_Display.CanCalibrateHdr();
+        control.RectPx = RightColumn(box, bWaiting || bExplainCalibration);
         const float end = control.RectPx.X - widgets.Scale.DpToPx(12.0f);
         const auto name = UiRect::FromEdges(box.X, box.Y, end, box.Bottom());
         if (!control.bEnabled && !bWaiting)
@@ -394,11 +431,14 @@ namespace Game::UI
         }
         case ERow::HdrMode:
         case ERow::PaperWhite:
+        case ERow::HdrCalibration:
         {
             const bool bMode = row.Kind == ERow::HdrMode;
+            const bool bCalibration = row.Kind == ERow::HdrCalibration;
             const auto status = m_Display.GetHdrStatus();
-            const auto value = bMode ? Container::AnsiString(strings.Get(HdrModeLabel(m_Display.GetHdrMode())))
-                                     : PaperWhiteLabel(strings, m_Display.GetPaperWhiteNits(), status.AutoPaperWhiteNits);
+            const auto value = bCalibration ? Container::AnsiString(strings.Get("settings.hdr.calibration.open"_id))
+                             : bMode ? Container::AnsiString(strings.Get(HdrModeLabel(m_Display.GetHdrMode())))
+                             : PaperWhiteLabel(strings, m_Display.GetPaperWhiteNits(), status.AutoPaperWhiteNits);
             Identity reason;
             if (!status.bAvailable)
             {
@@ -406,9 +446,13 @@ namespace Game::UI
                 reason = status.Reason == Engine::DisplayHdrReason::ImGui ? "settings.hdr.debug"_id
                                                                           : "settings.hdr.no_format"_id;
             }
-            else if (bMode && status.Reason == Engine::DisplayHdrReason::OsHdrOff)
+            else if ((bMode || bCalibration) && status.Reason == Engine::DisplayHdrReason::OsHdrOff)
             {
                 reason = "settings.hdr.os_off"_id;
+            }
+            else if (bCalibration && !status.bActive)
+            {
+                reason = "settings.hdr.calibration.off"_id;
             }
 
             bool bActivated;
@@ -426,7 +470,16 @@ namespace Game::UI
             {
                 bActivated = DrawButton(widgets, interaction, control, value);
             }
-            if (bActivated && bMode)
+            if (bActivated && bCalibration)
+            {
+                m_Calibration.Begin(m_Display);
+                if (m_Display.IsCalibratingHdr())
+                {
+                    m_Error = {};
+                    m_FocusRowId = control.Id;
+                }
+            }
+            else if (bActivated && bMode)
             {
                 m_Display.CycleHdrMode(1);
             }
@@ -466,7 +519,7 @@ namespace Game::UI
                 if (m_Rebind.Begin(row.Index))
                 {
                     m_Error = {};
-                    m_CaptureId = control.Id;
+                    m_FocusRowId = control.Id;
                     interaction.SetFocus(control.Id);
                 }
                 else
@@ -533,7 +586,24 @@ namespace Game::UI
 
     void SettingsScreen::OnTick(const UiScreenTickContext& context)
     {
+        if (m_Display.IsCalibratingHdr() && (m_bCancelCalibration || !m_Display.CanCalibrateHdr()))
+        {
+            EndCalibration(false);
+        }
         m_Display.Tick(context.RealDeltaSeconds);
+        if (m_Display.IsCalibratingHdr())
+        {
+            if (m_Display.CanCalibrateHdr())
+            {
+                const auto result = m_Calibration.Draw(context, m_Display);
+                if (result != HdrCalibrationPanel::Result::None)
+                {
+                    EndCalibration(result == HdrCalibrationPanel::Result::Commit);
+                }
+                return;
+            }
+            EndCalibration(false);
+        }
         const bool bWasCapturing = m_Rebind.IsCapturing();
         if (m_bCancelCapture)
         {
@@ -558,14 +628,14 @@ namespace Game::UI
         {
             if (context.bIsTop)
             {
-                interaction.SetFocus(m_CaptureId);
+                interaction.SetFocus(m_FocusRowId);
             }
             m_bNeedsInitialFocus = true;
         }
         else if (bEnabled)
         {
-            SetMenuInitialFocus(context, m_EnabledIds, m_CaptureId, m_bNeedsInitialFocus);
-            m_CaptureId = kInvalidUiWidgetId;
+            SetMenuInitialFocus(context, m_EnabledIds, m_FocusRowId, m_bNeedsInitialFocus);
+            m_FocusRowId = kInvalidUiWidgetId;
         }
 
         // スクロールの窓は描画後に位置を更新する。倍率やフォーカスが変わった直後も
@@ -606,7 +676,7 @@ namespace Game::UI
         const UiControlDesc back{
             .Id = frame.BackId,
             .RectPx = RightColumn(frame.FooterPx),
-            .bEnabled = bEnabled && !m_Rebind.IsCapturing(),
+            .bEnabled = bEnabled && !m_Rebind.IsCapturing() && !m_Display.IsCalibratingHdr(),
             .NavUp = m_EnabledIds.empty() ? kInvalidUiWidgetId : m_EnabledIds.back(),
         };
         if (DrawButton(widgets, interaction, back, strings.Get("settings.back"_id)))
