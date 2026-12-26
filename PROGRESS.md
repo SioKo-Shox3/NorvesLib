@@ -20199,6 +20199,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: タスクは Debug の AssetCook で焼くとしていたが、この PC では Debug の exe を起動できないので RelWithDebInfo で焼いた。上の 4 通りの一致から、Debug で焼いても同じになると判断した。
   - 知っておくこと: 積分の式や定数を変えたら、`DfgLutGeneratorVersion` を上げて焼き直す。上げ忘れを自動で見つける仕組みは無い(版が同じなら、古い値のファイルをそのまま読む)。
   - `paths` の外で変えたファイル: `Docs/Performance/StartupBudget.md` の 1 行(`dfg_lut` の測る範囲の説明)。
+
 - U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
 - U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)
 - U3 静的な HDR の IBL でキャッシュを使い、当たったら読み込みと計算を飛ばす: 着地(直し 0 回)
