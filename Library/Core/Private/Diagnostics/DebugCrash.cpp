@@ -47,8 +47,9 @@ namespace NorvesLib::Core::Diagnostics
         Thread::Atomic<uint64_t> g_frame{1};
         Thread::Atomic<DebugCrashKind> g_pendingRenderKind{DebugCrashKind::None};
 
-        // 起動時に履歴と同じ長さの領域へ写し、描画側での発火を許可した後は書き換えない。
+        // ゲーム側は許可後の各パケットにパス名を写し、描画側だけが最初の一致を記録する。
         char g_passName[CrashPassNameBytes]{};
+        bool g_bGpuFaultConsumed = false;
 
         DebugCrashKind ParseKind(Container::StringView value, uint64_t& frame)
         {
@@ -109,12 +110,11 @@ namespace NorvesLib::Core::Diagnostics
             return kind;
         }
 
-        void LogFire(DebugCrashKind kind, uint64_t frame)
+        void LogFire(DebugCrashKind kind, uint64_t frame, const char* passName = nullptr)
         {
-            const bool bGpuFault = kind == DebugCrashKind::GpuFault;
             NORVES_LOG_ERROR("DebugCrash", "DEBUG_CRASH_FIRE kind=%s frame=%llu%s%s",
                              ToString(kind), static_cast<unsigned long long>(frame),
-                             bGpuFault ? " pass=" : "", bGpuFault ? g_passName : "");
+                             passName ? " pass=" : "", passName ? passName : "");
 #if NORVES_ENABLE_LOGGING
             Logging::Logger::GetInstance().Flush();
 #endif
@@ -234,6 +234,7 @@ namespace NorvesLib::Core::Diagnostics
         g_pendingRenderKind.Store(DebugCrashKind::None);
         g_kind = DebugCrashKind::None;
         g_bTriggered = false;
+        g_bGpuFaultConsumed = false;
         g_frame.Store(1);
 
         constexpr Container::StringView prefix = TEXT("--debug-crash=");
@@ -296,8 +297,10 @@ namespace NorvesLib::Core::Diagnostics
         {
         case DebugCrashKind::AvRender:
         case DebugCrashKind::FatalRender:
-        case DebugCrashKind::GpuFault:
             g_pendingRenderKind.Store(g_kind);
+            break;
+        case DebugCrashKind::GpuFault:
+            // ゲーム側の g_bTriggered を見て、以降のパケットに指示を写す。
             break;
         case DebugCrashKind::AvWorker:
         case DebugCrashKind::ThrowWorker:
@@ -321,21 +324,33 @@ namespace NorvesLib::Core::Diagnostics
 
     Rendering::IViewPass* GetDebugCrashOverlayPass() noexcept
     {
-        const auto kind = g_pendingRenderKind.Load();
-        return kind == DebugCrashKind::AvRender || kind == DebugCrashKind::FatalRender ? &g_overlayPass : nullptr;
+        return g_pendingRenderKind.Load() != DebugCrashKind::None ? &g_overlayPass : nullptr;
+    }
+
+    DebugGpuFaultRequest GetDebugGpuFaultRequest() noexcept
+    {
+        if (g_kind != DebugCrashKind::GpuFault || !g_bTriggered)
+        {
+            return {};
+        }
+        DebugGpuFaultRequest request;
+        request.Frame = g_frame.Load();
+        std::memcpy(request.PassName, g_passName, sizeof(request.PassName));
+        return request;
     }
 
     void RecordDebugGpuFault(Rendering::ViewRenderContext& context, RHI::ICommandList& commandList,
                              const char* passName, uint32_t graphOrdinal, uint32_t executionOrder) noexcept
     {
-        auto expected = DebugCrashKind::GpuFault;
-        if (g_pendingRenderKind.Load() != expected || !passName || std::strcmp(passName, g_passName) != 0 ||
-            !g_pendingRenderKind.CompareExchangeStrong(expected, DebugCrashKind::None))
+        const auto* request = context.DebugGpuFault;
+        if (!request || !request->PassName[0] || g_bGpuFaultConsumed || !passName ||
+            std::strcmp(passName, request->PassName) != 0)
         {
             return;
         }
 
         // 準備に失敗しても、後続のパスや次のフレームで再試行しない。
+        g_bGpuFaultConsumed = true;
         if (!context.Capabilities || !context.Capabilities->bBufferDeviceAddress)
         {
             return LogGpuFaultFailure("buffer_device_address_unavailable");
@@ -364,9 +379,9 @@ namespace NorvesLib::Core::Diagnostics
             reason = "record_failed";
             // UTF-8 の文字を途中で切らないよう、履歴に収まる長さへの切り詰めは RecordCrashPass に任せる。
             char markerName[sizeof("DebugGpuFault@") - 1 + CrashPassNameBytes];
-            std::snprintf(markerName, sizeof(markerName), "DebugGpuFault@%s", passName);
+            std::snprintf(markerName, sizeof(markerName), "DebugGpuFault@%s", request->PassName);
             commandList.SetCheckpoint(RecordCrashPass(context.FrameNumber, graphOrdinal, executionOrder, markerName));
-            LogFire(DebugCrashKind::GpuFault, g_frame.Load());
+            LogFire(DebugCrashKind::GpuFault, request->Frame, request->PassName);
             commandList.SetPipeline(pipeline);
             commandList.Dispatch(1, 1, 1);
         }

@@ -19962,3 +19962,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: NVIDIA の GPU の PC で、開発ビルドの `Game.exe --scene=rendering3dtest --debug-crash=gpu-fault@pass=<report.txt の pass_history にある名前>@frame=120 --no-dialog` を起動する。GPU のドライバのやり直しが起きてほかのアプリにも影響しうるので、作業中のものを保存してから行う。報告のフォルダの `gpu_fault.txt` に、`trigger=VK_ERROR_DEVICE_LOST`・`injected=0`・`address[0].type`・`gpu_last_pass=DebugGpuFault@<パス名>`(39 バイトまで)が出るかを見る。
 - Notes: 採った判断。(a) パスの履歴とチェックポイントは、落ちたときの報告のためのもので計測ではないと読み、Release でも有効にした。外すと決めたら `NORVES_BUILD_DEVELOPMENT` の中へ閉じる。(b) 指定するパスの名前は 39 バイトまで。長い名前は不正な指定として警告を出し、故障を起こさない。(c) `--shader-bundle-required` を付けると確認用のシェーダーを読めないので、故障を起こせない(警告を出して描画を続ける)。
 - Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
+- U9 GPU の故障の注入の指示を FramePacket に写し、そのパケットの描画だけで発火させる: 着地(直し 0 回)

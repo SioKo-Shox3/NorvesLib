@@ -16,6 +16,9 @@
 #include "Rendering/PointShadowSnapshot.h"
 #include "Rendering/DebugOverlay.h"
 #include "Debug/Stats.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Diagnostics/DebugCrash.h"
+#endif
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Thread/Atomic.h"
@@ -573,6 +576,11 @@ namespace NorvesLib::Core::Rendering
          */
         Container::VariableArray<IViewPass *> OverlayPasses;
 
+#if NORVES_BUILD_DEVELOPMENT
+        /** @brief このフレームで GPU の故障を起こす指示（パス名が空なら故障を起こさない） */
+        Diagnostics::DebugGpuFaultRequest DebugGpuFault;
+#endif
+
 #if NORVES_ENABLE_STATS
         // ========================================
         // 名前つきテクスチャのデバッグ表示（統計が有効な構成だけ。GameThread が BeginFrame で写し RenderThread が読む）
@@ -648,6 +656,7 @@ namespace NorvesLib::Core::Rendering
             DebugLineVertices.clear();
 #if NORVES_BUILD_DEVELOPMENT
             DebugOverlayLineVertices.clear();
+            DebugGpuFault = {};
 #endif
             Stats = FrameStatsSnapshot{};
             GeneratedDrawCommandCount = 0;

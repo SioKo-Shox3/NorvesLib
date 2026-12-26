@@ -499,7 +499,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ArchiveReleaseSymbol
 これでデバイスが失われると `gpu_fault.txt` に `injected=0` と記録する。
 
 `@frame=N` は `@pass=<パス名>` の前後どちらにも付けられる。
-ゲーム側の完了フレーム数が `N` 以上になってから、描画側で最初に名前が一致したパスの直後に計算を記録する。
+ゲーム側が `N` フレーム以上の処理を終えた後に作るフレームだけが対象になる。
+それより前に作ったフレームはまだ描画中でも対象にならない。
+対象のフレームで指定した名前のパスを最初に描いた直後に、GPU の故障を起こす計算を記録する。
 パス名は `pass_history.<i>` の `name` で調べる。大文字と小文字を区別し、`IRenderGraphPass::GetName()` が返す名前全体と照合する。
 名前が一致しなければ実行しない。計算の直前に `DebugGpuFault@<パス名>` という印を付け、履歴には UTF-8 で 39 バイトに収まる部分までを残す。
 

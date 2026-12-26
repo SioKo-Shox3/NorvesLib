@@ -5788,6 +5788,12 @@ namespace NorvesLib::Core::Rendering
         }
         if (m_CurrentPacket)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            if (!m_bWarmupFrameInProgress)
+            {
+                m_CurrentPacket->DebugGpuFault = Diagnostics::GetDebugGpuFaultRequest();
+            }
+#endif
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
@@ -7689,6 +7695,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
 #endif
 #if NORVES_BUILD_DEVELOPMENT
+        viewContext.DebugGpuFault = &packet->DebugGpuFault;
         viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
 #endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
