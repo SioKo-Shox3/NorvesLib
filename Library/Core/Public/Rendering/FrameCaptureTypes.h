@@ -578,6 +578,7 @@ namespace NorvesLib::Core::Rendering
     struct CapturedFrame
     {
         FrameCaptureResultStatus Status = FrameCaptureResultStatus::SourceUnavailable;
+        FrameCaptureSourceKind SourceKind = FrameCaptureSourceKind::PresentationColor;
         uint64_t RequestId = 0;
         uint64_t FrameNumber = 0;
         /** @brief その画を描いたときの RenderExtensionFrameInfo::GameTotalTime（秒）。 */

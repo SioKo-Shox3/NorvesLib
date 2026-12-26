@@ -241,6 +241,8 @@ set(PRIVATE_SOURCES
     Private/Debug/Stats.cpp
     Private/Debug/FrameTimeline.cpp
     Private/Debug/ChromeTraceWriter.cpp
+    Private/Debug/FrameStatsHistory.cpp
+    Private/Debug/HitchDetector.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -776,6 +778,8 @@ set(PUBLIC_HEADERS
     Public/Debug/Stats.h
     Public/Debug/FrameTimeline.h
     Public/Debug/ChromeTraceWriter.h
+    Public/Debug/FrameStatsHistory.h
+    Public/Debug/HitchDetector.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -1455,7 +1459,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 
 # Windows固有の設定
 if(WIN32)
-    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore)
+    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore dxgi)
     target_compile_definitions(${MODULE_NAME} PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN

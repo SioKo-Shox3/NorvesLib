@@ -22,6 +22,7 @@
 #include "Rendering/RenderingCoordinator.h"
 #include "Rendering/SceneView.h"
 #include "Rendering/IViewPass.h"
+#include "Rendering/PathTracingExrOutput.h"
 #include "Rendering/PathTracingPass.h"
 #include "Rendering/PostProcessStack.h"
 #include "Rendering/ToneMappingPass.h"
@@ -1161,6 +1162,34 @@ namespace
         return true;
     }
 
+    bool TryParseHdrOption(const String& argument, NorvesLib::Core::Engine::DisplayHdrMode& outMode, bool& bMatched)
+    {
+        using NorvesLib::Core::Engine::DisplayHdrMode;
+        const String prefix = TEXT("--hdr=");
+        bMatched = argument.size() >= prefix.size() && argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        const String value = argument.substr(prefix.size());
+        if (value == TEXT("off"))
+        {
+            outMode = DisplayHdrMode::Off;
+            return true;
+        }
+        if (value == TEXT("auto"))
+        {
+            outMode = DisplayHdrMode::Auto;
+            return true;
+        }
+        if (value == TEXT("on"))
+        {
+            outMode = DisplayHdrMode::On;
+            return true;
+        }
+        return false;
+    }
+
     // --gpu=<0 以上の整数>（使う GPU の番号。物理デバイスの列挙の順）。範囲の外かは GPU を列挙するまで分からないので、ここでは見ない。
     bool TryParseGpuOption(const String& argument, int32_t& outIndex, bool& bMatched)
     {
@@ -1690,6 +1719,17 @@ namespace NorvesLib::Core::Engine
                 {
                     LOG_WARNING("ApplicationProcessor の起動引数 --seed を無視します。uint64 の範囲の10進整数を指定してください");
                 }
+            }
+
+            bool bMatchedHdr = false;
+            DisplayHdrMode hdrMode = DisplayHdrMode::Off;
+            if (TryParseHdrOption(args[i], hdrMode, bMatchedHdr))
+            {
+                GEngine->SetStartupHdrOverride(hdrMode);
+            }
+            else if (bMatchedHdr)
+            {
+                LOG_WARNING("ApplicationProcessor の起動引数 --hdr を無視します。off、auto、on のいずれかを指定してください");
             }
 
             bool bMatchedGpu = false;
@@ -2475,6 +2515,7 @@ namespace NorvesLib::Core::Engine
             // 起動設定の表示設定（保存した設定を重ねて補正した値）を使う。
             renderSettings.bVSync = GEngine->GetDisplaySettings().bVSync;
             renderSettings.RenderScale = GEngine->GetDisplaySettings().RenderScale;
+            renderSettings.HdrPresentation = GEngine->PrepareStartupHdrPresentation();
             renderSettings.bEnableMultiThreadedRendering = bEnableMultiThreadedRendering;
             renderSettings.bEnableValidation = config.bEnableRHIValidation;
             renderSettings.MainViewRenderer = mainViewRenderer;
@@ -2500,6 +2541,31 @@ namespace NorvesLib::Core::Engine
                 return false;
             }
             GApplicationLifecycleState.bRenderWorld = true;
+#if NORVES_ENABLE_STATS
+            Rendering::FrameDiagnosticsSettings diagnostics;
+            const String perfTracePrefix = TEXT("--perf-trace=");
+            const String hitchDumpPrefix = TEXT("--hitch-dump-dir=");
+            for (const String& argument : config.Arguments)
+            {
+                if (argument == TEXT("--no-gpu-timing"))
+                {
+                    diagnostics.bDisableGPUTimingSubscriptions = true;
+                }
+                else if (argument == TEXT("--perf-trace") ||
+                         (argument.size() >= perfTracePrefix.size() &&
+                          argument.substr(0, perfTracePrefix.size()) == perfTracePrefix))
+                {
+                    diagnostics.bPerfTraceRequested = true;
+                }
+                else if (argument.size() > hitchDumpPrefix.size() &&
+                         argument.substr(0, hitchDumpPrefix.size()) == hitchDumpPrefix)
+                {
+                    diagnostics.HitchDumpDirectory = argument.substr(hitchDumpPrefix.size());
+                }
+            }
+            GEngine->GetRenderWorld().ConfigureFrameDiagnostics(diagnostics);
+#endif
+            GEngine->RefreshDisplayHdr();
             if (bCaptureDeterministic)
             {
                 GEngine->GetRenderWorld().SetDeterministicCapture(true);
@@ -3276,6 +3342,15 @@ namespace NorvesLib::Core::Engine
     void ApplicationProcessor::Tick()
     {
 #if NORVES_ENABLE_STATS
+        const int64_t frameStatsStartTicks = Debug::FrameTimeline::NowTicks();
+        GEngine->GetRenderWorld().BeginFrameStats(GEngine->GetFrameCount(), frameStatsStartTicks);
+        // Tick の開始時に読み込み中なら、途中で完了しても読み込み処理を含むため、ヒッチ判定から除く。
+        if (!GEngine->GetDeterministicCapture().IsSceneReady())
+        {
+            GEngine->GetRenderWorld().AddFrameStatsFlags(NorvesLib::Debug::FrameStatsFlags::SuppressLoading);
+        }
+        uint32_t frameStatsFlags = 0u;
+
         auto &statsManager = Debug::StatsManager::Get();
         // フレームの境目をタイムラインへ付ける(トレースの CSV の有無に関係なく)
         statsManager.GetFrameTimeline().BeginFrame(GEngine->GetFrameCount());
@@ -3462,6 +3537,20 @@ namespace NorvesLib::Core::Engine
                 // 撮影では決定的かどうかに関わらず、GameMode が読み込み後の組み立て（大きな球の生成など）を終えて
                 // SceneReady になるまでを読み込み中として数える。
                 const bool bSceneAssembling = !deterministicCapture.IsSceneReady();
+#if NORVES_ENABLE_STATS
+                if (bSceneAssembling)
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::SuppressLoading;
+                }
+                if (renderWorld.HasPendingAsyncAssets())
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::LabelStreaming;
+                }
+                if (HasPendingSkeletalConsumers(skeletalSession, handler))
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::LabelSkeletalPending;
+                }
+#endif
                 if (m_bWaitForAssetSettle)
                 {
                     Detail::ObservePendingAssets(renderWorld.HasPendingAsyncAssets() ||
@@ -3556,7 +3645,7 @@ namespace NorvesLib::Core::Engine
                 }
 
                 // 撮影: 終了条件に達したフレームで最終出力（overlay後のBackBuffer）の取得を要求し、
-                // 結果を受け取ってPNGに保存してから終了する。
+                // HDR は EXR、SDR は PNG で保存してから終了する。
                 if (!m_CapturePngPath.empty())
                 {
                     if (!m_bCaptureRequested && bRenderedExitReached)
@@ -3583,7 +3672,23 @@ namespace NorvesLib::Core::Engine
                         Rendering::CapturedFrame capturedFrame;
                         if (renderWorld.TryConsumeCapturedFrame(capturedFrame))
                         {
-                            const bool bPngSaved = SaveCapturedFramePng(capturedFrame, m_CapturePngPath);
+                            const bool bHdrPresentation = Rendering::IsHdrPresentationCapture(capturedFrame);
+                            const String capturePath = bHdrPresentation
+                                ? Rendering::MakeHdrCapturePath(m_CapturePngPath)
+                                : m_CapturePngPath;
+                            const bool bBackBufferSaved = bHdrPresentation
+                                ? Rendering::WriteCapturedFrameExr(capturedFrame, capturePath)
+                                : SaveCapturedFramePng(capturedFrame, capturePath);
+                            if (bBackBufferSaved)
+                            {
+                                LOG_INFO("ApplicationProcessor capture_backbuffer saved format=%s path=\"%s\"",
+                                         bHdrPresentation ? "EXR" : "PNG", capturePath.c_str());
+                            }
+                            else
+                            {
+                                LOG_ERROR("ApplicationProcessor capture_backbuffer failed format=%s path=\"%s\"",
+                                          bHdrPresentation ? "EXR" : "PNG", capturePath.c_str());
+                            }
                             const bool bHdrSaved =
                                 !m_bCaptureHdr || Rendering::SaveCapturedSceneColorHdr(capturedFrame, m_CapturePngPath);
                             const bool bAovSaved =
@@ -3622,24 +3727,27 @@ namespace NorvesLib::Core::Engine
                                               static_cast<unsigned int>(capturedFrame.SceneColor.Format));
                                 }
                             }
-                            if (bPngSaved && bHdrSaved && bAovSaved)
+                            const bool bCaptureSaved = bBackBufferSaved && bHdrSaved && bAovSaved;
+                            if (!bHdrPresentation && bCaptureSaved)
                             {
                                 LOG_INFO("ApplicationProcessor capture_png saved frame=%llu width=%u height=%u",
                                          static_cast<unsigned long long>(capturedFrame.FrameNumber),
                                          capturedFrame.Width,
                                          capturedFrame.Height);
-                                LogFramePacing(renderWorld);
-                                GEngine->RequestExit(0);
                             }
-                            else
+                            else if (!bHdrPresentation)
                             {
                                 LOG_ERROR("ApplicationProcessor capture_png failed: status=%u format=%u width=%u height=%u",
                                           static_cast<unsigned int>(capturedFrame.Status),
                                           static_cast<unsigned int>(capturedFrame.Format),
                                           capturedFrame.Width,
                                           capturedFrame.Height);
-                                GEngine->RequestExit(1);
                             }
+                            if (bCaptureSaved)
+                            {
+                                LogFramePacing(renderWorld);
+                            }
+                            GEngine->RequestExit(bCaptureSaved ? 0 : 1);
                         }
                         else if (renderedFrameCount - m_CaptureRequestedRenderedFrame >
                                  kCapturePngResultTimeoutRenderedFrames)
@@ -3707,6 +3815,10 @@ namespace NorvesLib::Core::Engine
             statsManager.SetGameThreadTimeMs(gameThreadTimeMs);
             statsManager.EndFrame();
         }
+        const float gtMs = static_cast<float>(
+            static_cast<double>(Debug::FrameTimeline::NowTicks() - frameStatsStartTicks) * 1000.0 /
+            static_cast<double>(Debug::FrameTimeline::TicksPerSecond()));
+        GEngine->GetRenderWorld().EndFrameStats(gtMs, frameStatsFlags);
 #endif
 
         // フレームの終わりで、上限の予定の時刻まで待つ。最小化の間は描画を飛ばした代わりに、
@@ -3796,6 +3908,7 @@ namespace NorvesLib::Core::Engine
         m_bMinimizedPause = false;
         m_bEverFocused = false;
         m_bRealInputFocused = false;
+        m_bDisplayHdrRefreshPending = false;
         m_bRealMinimized = false;
         m_bSimulatedFocusLoss = false;
         m_bSimulatedMinimize = false;
@@ -3822,6 +3935,11 @@ namespace NorvesLib::Core::Engine
         if (!GEngine || GEngine != m_InputEngine || !m_InputWindow || GEngine->GetMainWindow() != m_InputWindow.get())
         {
             return;
+        }
+        // OS の SDR の白の変更は窓に通知されないので、前面に戻ったときにも取り直す。
+        if (m_HasWindowInputFocus && focused && !m_bRealInputFocused)
+        {
+            m_bDisplayHdrRefreshPending = true;
         }
         m_bRealInputFocused = focused;
         if (focused) m_bEverFocused = true;
@@ -4153,6 +4271,10 @@ namespace NorvesLib::Core::Engine
                 ResetFrameClock();
                 LOG_INFO("FRAME_CLOCK_RESET reason=modal_loop 窓の移動・大きさの変更またはメニューの操作が終わったのでフレームの時計を合わせ直しました");
             }
+            if (mainWindow && mainWindow->ConsumeDisplayEnvironmentChanges() > 0)
+            {
+                m_bDisplayHdrRefreshPending = true;
+            }
             closeRequestCount = platformApp->ConsumeCloseRequests();
             // WM_SIZE・WM_DPICHANGED で変わったクライアント領域の物理 px を描画へ渡す。同じ寸法なら RenderWorld::Resize は何もしない。
             // 前のフレームで最小化していた場合も、今回のメッセージ処理中に最小化を受けた場合も、
@@ -4232,8 +4354,19 @@ namespace NorvesLib::Core::Engine
                 }
             }
             LOG_INFO("FRAME_CLOCK_RESET reason=restore 最小化から戻ったのでフレームの時計を合わせ直しました");
+            // 復元先が別のモニターでも移動通知がないことがある。
+            m_bDisplayHdrRefreshPending = true;
         }
         m_bFramePacingMinimized = bMinimized;
+        // 候補の照会後に要求した形式が使えなくなった場合も、窓の通知を待たずに判定し直す。
+        if (!bMinimized && (m_bDisplayHdrRefreshPending || sourceEngine->m_bHdrSurfaceRetryPending ||
+                            sourceEngine->GetRenderWorld().IsRequestedSurfacePending()))
+        {
+            // 窓の通知が重なったときは、候補の再試行と一緒に OS の状態も取り直す。
+            const bool bRetryOnly = !m_bDisplayHdrRefreshPending;
+            m_bDisplayHdrRefreshPending = false;
+            sourceEngine->RefreshDisplayHdrInternal(bRetryOnly);
+        }
 
         uint32_t forced = 0;
         uint32_t allowed = 0;

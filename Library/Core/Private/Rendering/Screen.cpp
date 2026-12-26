@@ -30,6 +30,8 @@ namespace NorvesLib::Core::Rendering
             swapChainDesc.format = RHI::Format::B8G8R8A8_UNORM;
             swapChainDesc.bufferCount = settings.BackBufferCount;
             swapChainDesc.vsync = m_bVSyncEnabled;
+            swapChainDesc.hdrMode = settings.HdrPresentation.Mode;
+            swapChainDesc.peakNits = settings.HdrPresentation.PeakNits;
 
             m_SwapChain = m_Device->CreateSwapChain(swapChainDesc);
             if (!m_SwapChain)
@@ -75,16 +77,34 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        m_Width = width;
-        m_Height = height;
-
-        // 直前の SetVSync で既に窓の大きさになっていれば、スワップチェーンを二度作り直さずに済む。
         if (m_SwapChain && (m_SwapChain->GetWidth() != width || m_SwapChain->GetHeight() != height))
         {
             m_SwapChain->Resize(width, height);
         }
+        UpdateViewSize(width, height);
+    }
 
-        // 登録されているViewにもリサイズを通知
+    void Screen::ApplyDisplaySettings(const RHI::SwapChainDisplaySettings &settings)
+    {
+        m_bVSyncEnabled = settings.bVSync;
+        if (m_SwapChain)
+        {
+            m_SwapChain->ApplyDisplaySettings(settings);
+        }
+
+        const uint32_t width = settings.Width != 0 ? settings.Width : m_Width;
+        const uint32_t height = settings.Height != 0 ? settings.Height : m_Height;
+        if (width != m_Width || height != m_Height)
+        {
+            UpdateViewSize(width, height);
+        }
+    }
+
+    void Screen::UpdateViewSize(uint32_t width, uint32_t height)
+    {
+        m_Width = width;
+        m_Height = height;
+
         for (auto &view : m_Views)
         {
             if (view)

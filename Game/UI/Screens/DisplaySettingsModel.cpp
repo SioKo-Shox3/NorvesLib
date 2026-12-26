@@ -1,4 +1,4 @@
-﻿// 表示設定の候補を作り、窓への反映に成功した表示設定を保存先に渡す。
+﻿// 表示設定の候補を作り、選んだ設定を窓と保存先に反映する。
 #include "DisplaySettingsModel.h"
 #include "Application/IWindow.h"
 #include "Engine/Engine.h"
@@ -12,6 +12,8 @@ namespace Game::UI
 {
     using namespace NorvesLib::Core;
     using Engine::ClientSize;
+    using Engine::DisplayHdrMode;
+    using Engine::DisplayHdrStatus;
     using Engine::MonitorInfo;
     using Engine::WindowMode;
     using NorvesLib::Core::Save::SettingsStore;
@@ -74,6 +76,8 @@ namespace Game::UI
         m_Pending = Engine::GEngine ? Engine::GEngine->GetDisplaySettings() : Engine::DisplaySettings{};
         m_bPending = false;
         m_bResolutionSelected = false;
+        m_bHdrModeEdited = false;
+        m_bPaperWhiteEdited = false;
         m_SecondsSinceChange = 0.0f;
 
         m_Monitors.clear();
@@ -88,6 +92,8 @@ namespace Game::UI
     {
         Flush();
         m_bPending = false;
+        m_bHdrModeEdited = false;
+        m_bPaperWhiteEdited = false;
         m_Store = nullptr;
         m_bDirty = false;
     }
@@ -237,6 +243,55 @@ namespace Game::UI
         }
     }
 
+    DisplayHdrStatus DisplaySettingsModel::GetHdrStatus() const
+    {
+        return IsAvailable() ? Engine::GEngine->GetDisplayHdrStatus() : DisplayHdrStatus{};
+    }
+
+    void DisplaySettingsModel::CycleHdrMode(int direction)
+    {
+        if (direction == 0 || !GetHdrStatus().bAvailable)
+        {
+            return;
+        }
+        constexpr DisplayHdrMode choices[] = {DisplayHdrMode::Off, DisplayHdrMode::Auto, DisplayHdrMode::On};
+        m_Pending.HdrMode = CycleChoice(choices, GetHdrMode(), direction);
+        m_bHdrModeEdited = true;
+        MarkPending();
+    }
+
+    bool DisplaySettingsModel::CanChangePaperWhite() const
+    {
+        const auto status = GetHdrStatus();
+        return status.bAvailable && (GetHdrMode() != DisplayHdrMode::Off || status.bActive);
+    }
+
+    void DisplaySettingsModel::CyclePaperWhite(int direction)
+    {
+        if (direction == 0 || !CanChangePaperWhite())
+        {
+            return;
+        }
+
+        // 保存値が刻みの途中でも、操作した方向にある最初の候補を選ぶ。端の次は自動に戻る。
+        constexpr float step = 20.0f;
+        const float current = GetPaperWhiteNits();
+        float next = 0.0f;
+        for (float value = direction > 0 ? Engine::MinPaperWhiteNits : Engine::MaxPaperWhiteNits;
+             value >= Engine::MinPaperWhiteNits && value <= Engine::MaxPaperWhiteNits;
+             value += direction > 0 ? step : -step)
+        {
+            if (current == 0.0f || (direction > 0 ? value > current : value < current))
+            {
+                next = value;
+                break;
+            }
+        }
+        m_Pending.PaperWhiteNits = next;
+        m_bPaperWhiteEdited = true;
+        MarkPending();
+    }
+
     void DisplaySettingsModel::MarkPending()
     {
         m_bPending = true;
@@ -276,10 +331,11 @@ namespace Game::UI
         {
             return;
         }
-        // 最小化の間は窓が表示方式の切り替えを断るので、復元の後に反映する。
         auto* window = Engine::GEngine->GetMainWindow();
         if (window && window->IsMinimized())
         {
+            // 窓には復元後に反映する。そのまま終了しても選んだ値が残るよう、先に保存先に渡す。
+            UpdateStore();
             return;
         }
         m_bPending = false;
@@ -319,6 +375,16 @@ namespace Game::UI
         settings.MonitorDeviceName = m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : "";
         settings.bVSync = m_Pending.bVSync;
         settings.FrameRateLimit = m_Pending.FrameRateLimit;
+        if (m_bHdrModeEdited)
+        {
+            settings.HdrMode = GetHdrMode();
+            m_bHdrModeEdited = false;
+        }
+        if (m_bPaperWhiteEdited)
+        {
+            settings.PaperWhiteNits = GetPaperWhiteNits();
+            m_bPaperWhiteEdited = false;
+        }
         if (settings == current)
         {
             return;

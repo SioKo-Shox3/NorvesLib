@@ -17,7 +17,7 @@
 namespace NorvesLib::Core::Engine
 {
     class Engine;
-}
+} // namespace NorvesLib::Core::Engine
 
 namespace Game::UI::Map
 {
@@ -65,6 +65,10 @@ namespace Game::UI::Map
         void Detach();
         bool IsAttached() const { return m_Engine != nullptr; }
 
+        /// プレイを作り直すとき、前のシーンの敵が World から外れた後に呼ぶ。
+        /// 敵の番号を振り直しても、発見済みの印は残る。
+        void ResetEnemyMarkerIds();
+
         /// 地域の地図を取り付け、格子とマーカーがそろったときだけ true を返す。
         /// ダミーの地図での発見は、地域の地図の保存値と混ざらないように保存しない。
         bool HasSavableProgress() const { return m_bOwnsProgress; }
@@ -92,6 +96,9 @@ namespace Game::UI::Map
         DiscoveredGrid& GetGrid() { return m_Grid; }
         MapMarkerRegistry& GetMarkers() { return m_Markers; }
         const MapProjection& GetProjection() const { return m_Projection; }
+
+        // 地図を取り付け直しても補う印を保持する。シーンを離れるときは空の一覧を渡す。
+        void SetRetainedSceneMarkers(Container::VariableArray<MapMarkerDesc> markers);
 
         // 世界の矩形の最小の角から最大の角までを発見し、新たに発見したセル数を返す。
         uint32_t RevealSmokePath();
@@ -144,4 +151,4 @@ namespace Game::UI::Map
         MapSmokeOptions m_SmokeOptions;
         SmokeState m_Smoke;
     };
-}
+} // namespace Game::UI::Map

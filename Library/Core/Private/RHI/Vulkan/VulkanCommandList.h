@@ -51,6 +51,7 @@ namespace NorvesLib::RHI::Vulkan
             uint32_t FrameSlotIndex = UINT32_MAX;
             uint32_t ScopeCount = 0u;
             uint32_t ClosedScopeCount = 0u;
+            uint32_t DroppedScopeCount = 0u;
             bool bQueriesReset = false;
             FixedArray<GPUTimestampScopeRecord, MaximumGPUTimestampScopesPerFrame> Scopes;
         };
@@ -63,6 +64,7 @@ namespace NorvesLib::RHI::Vulkan
             batch.FrameSlotIndex = UINT32_MAX;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.bQueriesReset = false;
             for (GPUTimestampScopeRecord& scope : batch.Scopes)
             {
@@ -84,35 +86,44 @@ namespace NorvesLib::RHI::Vulkan
             batch.SubmissionSerial = 0u;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.FrameSlotIndex = UINT32_MAX;
             batch.bQueriesReset = true;
             batch.State = GPUTimestampFrameState::Recording;
             return true;
         }
 
-        inline bool TryBeginGPUTimestampScope(GPUTimestampFrameBatch& batch,
-                                              uint32_t frameSlotIndex,
-                                              const char* scopeName,
-                                              GPUTimestampScopeHandle& outHandle)
+        enum class GPUTimestampScopeBeginStatus : uint8_t
+        {
+            Begun,
+            DroppedAtLimit,
+            Invalid
+        };
+
+        inline GPUTimestampScopeBeginStatus TryBeginGPUTimestampScope(
+            GPUTimestampFrameBatch& batch,
+            uint32_t frameSlotIndex,
+            const char* scopeName,
+            GPUTimestampScopeHandle& outHandle)
         {
             outHandle = {};
             if (batch.State != GPUTimestampFrameState::Recording ||
                 !batch.bQueriesReset ||
-                batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+                (batch.FrameSlotIndex != UINT32_MAX && batch.FrameSlotIndex != frameSlotIndex))
             {
-                return false;
+                return GPUTimestampScopeBeginStatus::Invalid;
+            }
+            if (batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+            {
+                if (batch.DroppedScopeCount < UINT32_MAX)
+                {
+                    ++batch.DroppedScopeCount;
+                }
+                return GPUTimestampScopeBeginStatus::DroppedAtLimit;
             }
 
+            batch.FrameSlotIndex = frameSlotIndex;
             const uint32_t scopeIndex = batch.ScopeCount++;
-            if (batch.FrameSlotIndex == UINT32_MAX)
-            {
-                batch.FrameSlotIndex = frameSlotIndex;
-            }
-            if (batch.FrameSlotIndex != frameSlotIndex)
-            {
-                --batch.ScopeCount;
-                return false;
-            }
             GPUTimestampScopeRecord& scope = batch.Scopes[scopeIndex];
             scope.Name = scopeName ? scopeName : "GPU Scope";
             scope.bClosed = false;
@@ -120,7 +131,7 @@ namespace NorvesLib::RHI::Vulkan
             outHandle.FrameSlotIndex = frameSlotIndex;
             outHandle.ScopeIndex = scopeIndex;
             outHandle.FrameNumber = batch.FrameNumber;
-            return true;
+            return GPUTimestampScopeBeginStatus::Begun;
         }
 
         inline bool TryEndGPUTimestampScope(GPUTimestampFrameBatch& batch,
@@ -435,6 +446,7 @@ namespace NorvesLib::RHI::Vulkan
         GPUTimestampScopeHandle BeginGPUTimestampScope(const char* scopeName) override;
         void EndGPUTimestampScope(GPUTimestampScopeHandle handle) override;
         void EndGPUTimestampFrame() override;
+        bool IsGPUTimestampFrameActive() const override;
         void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                           uint64_t submissionSerial) override;
         void AbortGPUTimestampFrame(uint32_t frameSlotIndex) noexcept override;
@@ -443,6 +455,10 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t completedSubmissionSerial) override;
         void ConsumeCompletedGPUTimestampResults(
             VariableArray<GPUTimestampResult>& outResults) override;
+#if NORVES_ENABLE_STATS
+        uint32_t GetLastRecordedGPUTimestampScopeCount() const override { return m_LastRecordedGPUTimestampScopeCount; }
+        uint32_t GetLastDroppedGPUTimestampScopeCount() const override { return m_LastDroppedGPUTimestampScopeCount; }
+#endif
         void BeginGPUTimestamp(const char* markerName = nullptr) override;
         void EndGPUTimestamp() override;
         float GetLastGPUTimestampDurationMs() const override;
@@ -760,6 +776,8 @@ namespace NorvesLib::RHI::Vulkan
         bool m_bTimestampSupported = false;
         FixedArray<Detail::GPUTimestampFrameBatch, MAX_COMMAND_BUFFERS> m_TimestampFrameBatches;
         VariableArray<GPUTimestampResult> m_CompletedGPUTimestampResults;
+        uint32_t m_LastRecordedGPUTimestampScopeCount = 0u;
+        uint32_t m_LastDroppedGPUTimestampScopeCount = 0u;
         GPUTimestampScopeHandle m_LegacyGPUTimestampScope;
         FixedArray<uint64_t, MAX_COMMAND_BUFFERS> m_DirectFrameSlotSubmissionSerials = {};
         uint64_t m_DirectNextSubmissionSerial = 0u;

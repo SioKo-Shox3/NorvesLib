@@ -160,14 +160,15 @@ namespace Game::Debug
         AppendDecimal(path, targetFrames);
         path += TEXT(".png");
         m_bCaptureRequested = false;
-        if (!SaveCapturedFramePng(capturedFrame, path))
+        String writtenPath;
+        if (!SaveCapturedFrameImage(capturedFrame, path, &writtenPath))
         {
             LOG_ERROR_F("SEQUENCE_CAPTURE failed: status=%u format=%u width=%u height=%u path=%s",
                         static_cast<unsigned int>(capturedFrame.Status),
                         static_cast<unsigned int>(capturedFrame.Format),
                         capturedFrame.Width,
                         capturedFrame.Height,
-                        path.c_str());
+                        writtenPath.c_str());
             m_bFailed = true;
             RequestFailureExit();
             return;
@@ -177,7 +178,7 @@ namespace Game::Debug
                    static_cast<unsigned long long>(capturedFrame.FrameNumber),
                    capturedFrame.Width,
                    capturedFrame.Height,
-                   path.c_str());
+                   writtenPath.c_str());
         ++m_NextIndex;
     }
 } // namespace Game::Debug

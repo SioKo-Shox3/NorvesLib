@@ -1,7 +1,9 @@
 ﻿// ワールドの階層を辿り、追従対象と敵の位置と向きを地図用に変換する。
 #include "MapWorldSources.h"
 
+#include "Component/CameraComponent.h"
 #include "Component/SpringArmComponent.h"
+#include "Gameplay/Camera/FollowCameraComponent.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
 #include "Math/Transform.h"
 #include "Object/Entity.h"
@@ -17,6 +19,7 @@ namespace Game::UI::Map
     namespace
     {
         namespace Enemy = NorvesLib::Modules::Gameplay::Enemy;
+        using NorvesLib::Core::Component::CameraComponent;
         using NorvesLib::Core::Component::SpringArmComponent;
         using NorvesLib::Core::Entity;
 
@@ -44,6 +47,21 @@ namespace Game::UI::Map
                 }
             }
             return false;
+        }
+
+        const CameraComponent* FindActiveCameraWithLowestOrder(const Entity& owner)
+        {
+            const CameraComponent* first = nullptr;
+            for (const auto* inner : owner.GetInners())
+            {
+                const auto* camera = NorvesLib::Core::CastTo<CameraComponent>(inner);
+                if (camera && camera->IsActive() && !camera->IsPendingDestroy() && camera->IsActiveCamera()
+                    && (!first || camera->GetRenderOrder() < first->GetRenderOrder()))
+                {
+                    first = camera;
+                }
+            }
+            return first;
         }
 
         bool ReadMapPose(const Entity& entity, MapPlayerPose& out)
@@ -78,16 +96,46 @@ namespace Game::UI::Map
 
     bool FindMapPlayerPose(const NorvesLib::Core::World& world, MapPlayerPose& out)
     {
-        const Entity* pivot = nullptr;
-        VisitComponents<SpringArmComponent>(world.GetRootEntities(), [&](const Entity&, const SpringArmComponent& arm)
+        const Entity* firstPivot = nullptr;
+        const Entity* activePivot = nullptr;
+        bool activeIsFollow = false;
+        uint8_t activeOrder = 0;
+        VisitComponents<SpringArmComponent>(world.GetRootEntities(), [&](const Entity& owner, const SpringArmComponent& arm)
         {
-            if (!arm.HasValidPivot())
+            if (!arm.IsActive() || arm.IsPendingDestroy() || !owner.IsActiveInHierarchy())
             {
                 return false;
             }
-            pivot = arm.ResolvePivot();
-            return true;
+            const Entity* target = arm.ResolvePivot();
+            if (!target)
+            {
+                return false;
+            }
+            if (!firstPivot)
+            {
+                firstPivot = target;
+            }
+            if (!arm.IsTickEnabled() || !owner.IsTickEnabled())
+            {
+                return false;
+            }
+            const auto* camera = FindActiveCameraWithLowestOrder(owner);
+            if (!camera)
+            {
+                return false;
+            }
+
+            const bool isFollow = NorvesLib::Core::IsA<Game::Gameplay::FollowCameraComponent>(&arm);
+            const auto order = camera->GetRenderOrder();
+            if (!activePivot || (isFollow && !activeIsFollow) || (isFollow == activeIsFollow && order < activeOrder))
+            {
+                activePivot = target;
+                activeIsFollow = isFollow;
+                activeOrder = order;
+            }
+            return false;
         });
+        const Entity* pivot = activePivot ? activePivot : firstPivot;
         return pivot && ReadMapPose(*pivot, out);
     }
 
@@ -103,6 +151,11 @@ namespace Game::UI::Map
             return;
         }
         m_World = world;
+        ResetMarkerIds();
+    }
+
+    void MapEnemySource::ResetMarkerIds()
+    {
         m_MarkerIdByObjectId.clear();
         m_NextOrdinalByEnemyId.clear();
         m_UsedMarkerIds.clear();

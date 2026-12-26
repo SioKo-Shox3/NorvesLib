@@ -39,11 +39,12 @@ namespace Game::FastTravel
         /// プレイヤーを指定位置と向き（度）へ移すよう要求する。次の物理ステップで適用してよい。
         /// 要求を受理できなければ false を返す。
         virtual bool RequestTeleport(const NorvesLib::Math::Vector3& position, float yawDegrees) = 0;
-        /// 最後に受理したテレポートで位置が更新され、補間の履歴が切れたら true を返す。
+        /// 最後に受理したテレポートで位置と向きが反映され、補間の履歴が切れたら true を返す。
+        /// 対象を追うカメラがあれば、その姿勢が決まるまで待つ。
         virtual bool IsTeleportApplied() const = 0;
         /// 最後に受理したテレポートの結果を確定する。適用済みなら true を返す。
         /// 未適用なら保留中の要求を取り消し、以後の物理ステップで適用されないようにしてから false を返す。
-        /// 要求を受理していなければ false を返す。
+        /// false でも位置だけは移っていることがある。要求を受理していなければ false を返す。
         virtual bool ResolveTeleport() = 0;
 
         /// 描画側が描き終えたフレームの累計を返す。この値は単調に増える。
@@ -56,4 +57,4 @@ namespace Game::FastTravel
         /// オートセーブを要求する。reason には記録用の英語キー（例 "fast_travel"）を渡す。
         virtual void RequestAutosave(const Container::String& reason) = 0;
     };
-}
+} // namespace Game::FastTravel

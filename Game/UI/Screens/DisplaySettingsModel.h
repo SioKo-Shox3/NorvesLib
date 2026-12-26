@@ -24,9 +24,9 @@ namespace Game::UI
     public:
         /// 現在の表示設定とモニター・解像度の候補を読み直す。store が null なら保存しない。
         void Attach(NorvesLib::Core::Save::SettingsStore* store);
-        /// 保留中の変更を反映してから保存先を外す。
-        /// 保存する場合は先に Flush を呼び、保存先を保存してから MarkSaved を呼ぶ。
-        /// 主窓が最小化の間は反映していない変更を捨てる。
+        /// Flush を呼んでから保存先を外す。主窓が最小化中なら保留中の変更を保存先にだけ渡す。
+        /// Detach だけでは settings.json に書き出さない。保存する場合は Detach の前に
+        /// Flush、保存先の Save の順に呼び、保存に成功したら MarkSaved を呼ぶ。
         void Detach();
         /// 主窓があり、表示設定を変更できるか。
         bool IsAvailable() const;
@@ -57,11 +57,20 @@ namespace Game::UI
         /// kFrameRateLimitChoices を順に選ぶ。現在の値が候補になければ先頭を選ぶ。
         void CycleFrameRateLimit(int direction);
 
+        // 起動引数で表示方式を上書きしても、選択中の設定と実際の表示状態は分けて扱う。
+        NorvesLib::Core::Engine::DisplayHdrStatus GetHdrStatus() const;
+        NorvesLib::Core::Engine::DisplayHdrMode GetHdrMode() const { return m_Pending.HdrMode; }
+        void CycleHdrMode(int direction);
+        bool CanChangePaperWhite() const;
+        float GetPaperWhiteNits() const { return m_Pending.PaperWhiteNits; }
+        /// 自動（0）と範囲内の 20 nit 刻みの値を順に選ぶ。
+        void CyclePaperWhite(int direction);
+
         /// 変更の保留がないときは、ウィンドウの実寸が変われば表示と候補を更新する。
         /// 保留中は最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。最小化の間は何もしない。
         void Tick(float realDeltaSeconds);
-        /// 保留中の変更をすぐに反映する。主窓が最小化の間は反映せず、保留を残す。
-        /// 反映に成功したときだけ保存先の値を変える。
+        /// 保留中の変更をすぐに窓に反映し、成功したら保存先に渡す。
+        /// 主窓が最小化中なら、選んだ値を先に保存先に渡し、窓への反映は復元まで保留する。
         void Flush();
 
         bool IsDirty() const { return m_bDirty; }
@@ -81,6 +90,9 @@ namespace Game::UI
         float m_SecondsSinceChange = 0.0f;
         bool m_bPending = false;
         bool m_bResolutionSelected = false;
+        // 反映を待つ間に操作できなくなっても、画面で変更した項目は保存する。
+        bool m_bHdrModeEdited = false;
+        bool m_bPaperWhiteEdited = false;
         bool m_bDirty = false;
     };
 } // namespace Game::UI

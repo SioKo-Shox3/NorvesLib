@@ -44,6 +44,13 @@ namespace Game::Gameplay
         }
         // カメラownerは独立root Entityに置く。
         bool SetSubject(NorvesLib::Core::Entity* visualRoot, NorvesLib::Core::Entity* physicsRoot);
+        /// GameThread 専用。対象の移動後、OnLateUpdate で Camera 群の更新が済んでから呼ぶ。
+        /// 補間の履歴、衝突によるアームの縮み、揺れ、注視の固定を捨て、指定した向きを基準に対象の背後へ移る。
+        /// 向きは世界の +Y 軸まわりの角度（0 度が +Z、90 度が +X）。非有限なら何もせず false を返す。
+        /// 始点が障害物と重なるときは、対象の位置から指定した向きを見る姿勢でカットし、true を返す。
+        /// ほかの理由で姿勢を求められないときは false を返すので、呼び出し側は次のフレームで再試行できる。
+        /// true のときだけ、呼び出し側が描画に使うカメラにカットの印を付ける。
+        bool CutToHeading(float headingDegrees, float dt);
         // 同じInput群の移動処理に最新視線を渡す専用root Entity。実カメラとは別にする。
         bool SetViewSource(NorvesLib::Core::Entity* view);
         bool SetFollowSmoothing(float horizontalHalfLife, float verticalHalfLife);
@@ -103,8 +110,8 @@ namespace Game::Gameplay
         void ReadLook(float dt);
         void ReloadProfile(float dt);
         float SubjectSpeed() const;
-        void UpdateCamera(float dt);
-        void UpdateCameraBody(float dt);
+        void UpdateCamera(float dt, bool bCameraCut = false);
+        void UpdateCameraBody(float dt, bool bCameraCut);
         void MeasureYawRate(float dt) noexcept;
         NorvesLib::Core::Input::InputMapper* m_Input = nullptr;
         const NorvesLib::Core::Scene::SceneQuery* m_Query = nullptr;

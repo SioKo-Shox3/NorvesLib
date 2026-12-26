@@ -3,6 +3,7 @@
 #include "RenderTypes.h"
 #include "SharedResourceRegistry.h"
 #include "Platform/NativeWindowHandle.h"
+#include "RHI/PresentationSurfaceSelection.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include <cstdint>
@@ -17,12 +18,23 @@ namespace NorvesLib::RHI
     class ITexture2D;
     enum class SwapChainBeginFrameStatus : uint8_t;
     struct SwapChainEndFrameResult;
+    struct SwapChainDisplaySettings;
 }
 
 namespace NorvesLib::Core::Rendering
 {
     // 前方宣言
     class View;
+
+    /// 表示に使う HDR 方式と輝度。方式に対応する提示面がない場合は SDR で表示する。
+    struct HdrPresentationSettings
+    {
+        RHI::HdrMode Mode = RHI::HdrMode::Off;
+        float PaperWhiteNits = RHI::kDefaultPresentationPaperWhiteNits;
+        float PeakNits = RHI::kDefaultPresentationPeakNits;
+
+        bool operator==(const HdrPresentationSettings &) const = default;
+    };
 
     /**
      * @brief スクリーン設定
@@ -34,6 +46,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t Height = 720;        // 高さ
         bool bVSync = true;           // 垂直同期
         uint32_t BackBufferCount = 2; // バックバッファ数
+        HdrPresentationSettings HdrPresentation;
     };
 
     /**
@@ -93,6 +106,9 @@ namespace NorvesLib::Core::Rendering
          * @param height 新しい高さ
          */
         void Resize(uint32_t width, uint32_t height);
+
+        /// 描画の停止中に寸法、垂直同期、HDR を一括で反映し、寸法が変われば各ビューに通知する。
+        void ApplyDisplaySettings(const RHI::SwapChainDisplaySettings &settings);
 
         /**
          * @brief 幅を取得
@@ -200,6 +216,8 @@ namespace NorvesLib::Core::Rendering
         const SharedResourceRegistry &GetSharedResourceRegistry() const { return m_SharedResourceRegistry; }
 
     private:
+        void UpdateViewSize(uint32_t width, uint32_t height);
+
         // RHIリソース
         Container::TSharedPtr<RHI::IDevice> m_Device;
         Container::TSharedPtr<RHI::ISwapChain> m_SwapChain;

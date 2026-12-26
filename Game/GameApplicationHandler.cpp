@@ -20,6 +20,7 @@
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
+#include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "Core/Public/Rendering/PostProcessStack.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
@@ -95,7 +96,9 @@
 #include "Physics/IPhysicsModule.h"
 #include "Gameplay/IGameplayModule.h"
 #include "AI/IAIModule.h"
+#include "Gameplay/World/EncounterService.h"
 #include "Gameplay/World/InteractionService.h"
+#include "Gameplay/Progression/DefeatGate.h"
 
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/AudioClipResource.h"
@@ -113,6 +116,7 @@
 #include "Cinematic/PostProcessWeatherMap.h"
 #include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
+#include "World/FastTravel/ObservedGameMode.h"
 #include "UI/Screens/SettingsModel.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
@@ -232,7 +236,7 @@ namespace Game
 #endif
         // --capture-views=<視点,...|all>: 1回の起動で、シーンの名前付き視点を順に撮る（決定的な撮影と併せて使う）。
         // all は既定の視点（default）と残りの全視点。先頭が起動時の視点で、--scene-view とは併用しない。
-        // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
+        // 保存先は --capture-png のパスのフォルダの <視点>.png（HDR は .exr）（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
         // 2つ以上の視点は、実行中に視点を置き直せるシーン（自由飛行カメラのシーン）だけで撮れる。
         constexpr const TCHAR *kCaptureViewsOption = TEXT("--capture-views=");
         // --capture-session=<json>: 名前付き視点かカメラ経路を、撮影セッションの JSON に従って撮る（開発ビルドだけ）。
@@ -282,7 +286,7 @@ namespace Game
         constexpr const TCHAR *kParallelPoseOption = TEXT("--parallel-pose");
         constexpr const TCHAR *kParallelPoseMinOption = TEXT("--parallel-pose-min");
         constexpr const TCHAR *kParallelPoseGrainOption = TEXT("--parallel-pose-grain");
-        // --camera-path-capture-time=<秒>: 再生を固定刻みで進め、指定時刻の姿勢を PNG に撮る（開発ビルドだけ）。
+        // --camera-path-capture-time=<秒>: 再生を固定刻みで進め、指定時刻の画面を撮る（開発ビルドだけ）。
         constexpr const TCHAR *kCameraPathCaptureTimeOption = TEXT("--camera-path-capture-time=");
         // --banana-count=<n>: mega-bananas のバナナの本数（1〜kMaxBananaCount。既定 kDefaultBananaCount）。
         // mega-stress では、指定したときだけ同じ配置のバナナ n 本を個別の Entity と同時に置く（混在の負荷）。
@@ -749,7 +753,7 @@ namespace Game
         constexpr uint32_t kStressGeometryDefaultCount = 300u;
         uint32_t s_Rendering3DTestStressGeometryCount = 0;
         // --capture-sequence=<接頭辞> と --capture-sequence-rendered-frames=<n1,n2,...>: 1回の起動の中で、
-        // アセットが落ち着いてから n 枚目の描画フレームの最終出力を <接頭辞><n>.png に保存する。
+        // アセットが落ち着いてから n 枚目の描画フレームの最終出力を <接頭辞><n>.png（HDR は .exr）に保存する。
         constexpr const TCHAR *kCaptureSequenceOption = TEXT("--capture-sequence=");
         constexpr const TCHAR *kCaptureSequenceRenderedFramesOption = TEXT("--capture-sequence-rendered-frames=");
         // --vram-budget-mb=<MB>: VRAM の上限（0 は上限なし）。RenderResources へ渡し、VRAM_BUDGET のログに出す。
@@ -4399,7 +4403,7 @@ namespace Game
             }
             m_MultiViewCapture.Configure(m_CaptureViewNames, captureDirectory, captureSettledRenderedFrames,
                                          captureViewSettleRenderedFrames, &m_SceneViewSwitch);
-            // カメラの台本の撮影（capture=<名前>）は、同じフォルダの <先頭の視点>.<名前>.png へ書く
+            // カメラの台本の撮影（capture=<名前>）は、同じフォルダの <先頭の視点>.<名前>.png（HDR は .exr）へ書く
             m_CameraScriptCapture.Configure(captureDirectory, m_CaptureViewNames[0]);
 #if NORVES_BUILD_DEVELOPMENT
             m_MultiViewCapture.SetCaptureHdr(bCaptureHdr);
@@ -4631,6 +4635,10 @@ namespace Game
 #endif
 #if defined(NORVES_ENABLE_IMGUI)
         m_bImGuiRequested = bImGui;
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            engine->SetImGuiDebugEnabled(m_bImGuiRequested);
+        }
 #if NORVES_BUILD_DEVELOPMENT
         // 初回描画後は Canvas を作れないため、資産の引数を指定してランチャーから入る場合も先に用意する。
         m_bAssetPreviewCanvas = m_bImGuiRequested && !bAutomatedRun &&
@@ -4965,6 +4973,7 @@ namespace Game
                 LOG_WARNING("撃破状態をセーブへ写せませんでした。保持している撃破状態で保存を続けます");
             }
         }
+        m_FastTravel.WriteReached(snapshot);
         payloadUtf8 = Game::Save::ToJson(snapshot);
         return !payloadUtf8.empty();
     }
@@ -4987,16 +4996,67 @@ namespace Game
         }
         m_ProgressSaveData = std::move(loaded);
         const bool bApplied = ApplyProgressSaveData();
+        if (bApplied)
+        {
+            m_PendingLoadedProgress = m_ProgressSaveData;
+            m_bHasPendingLoadedProgress = true;
+        }
         m_GameSession.NotifySavePayloadApplied(bApplied);
         return bApplied;
     }
 
     void GameApplicationHandler::ResetProgressForNewGame()
     {
+        ClearEncounterRuntime();
+
+        m_PendingLoadedProgress = Game::Save::ProgressSaveData{};
+        m_bHasPendingLoadedProgress = false;
         m_ProgressSaveData = Game::Save::ProgressSaveData{};
         // 保存対象の値は ApplyToStateStore が戻す。新規開始時はプレイ中だけの値も戻す。
         NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
         ApplyProgressSaveData();
+    }
+
+    void GameApplicationHandler::RestoreLoadedProgress()
+    {
+        if (!m_bHasPendingLoadedProgress)
+        {
+            return;
+        }
+
+        ClearEncounterRuntime();
+
+        m_ProgressSaveData = std::move(m_PendingLoadedProgress);
+        m_bHasPendingLoadedProgress = false;
+
+        // 地図のデータを読めなくても、前のプレイの発見を残さない。
+        if (m_MapRuntime.IsAttached())
+        {
+            m_MapRuntime.GetGrid().Clear();
+            m_MapRuntime.GetMarkers().ClearProgress();
+        }
+        NorvesLib::Core::GEngine.GetGameStateStore().ResetScope(NorvesLib::Core::Save::GameStateScope::Session);
+        if (!ApplyProgressSaveData())
+        {
+            LOG_WARNING("ロードした進行データを再適用できませんでした");
+        }
+    }
+
+    void GameApplicationHandler::ClearEncounterRuntime()
+    {
+        // 前のプレイの撃破完了が次の進行に加わらないよう、進行データを適用する前に保留をすべて解く。
+        if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
+        {
+            gameplay->GetDefeatGate().Update([](EntityHandle) { return false; });
+
+            // 撃破通知で追加された記録も消す。Reset では環境プロファイルの解除が通知されないため、先に評価する。
+            auto& encounters = gameplay->GetEncounterService();
+            if (auto* engine = NorvesLib::Core::Engine::GEngine)
+            {
+                encounters.Evaluate(engine->GetWorld(), 0.0f);
+            }
+            encounters.Reset();
+        }
     }
 
     bool GameApplicationHandler::ApplyProgressSaveData()
@@ -5007,6 +5067,8 @@ namespace Game
             Game::Save::ApplyDryness(m_ProgressSaveData, engine->GetVegetation().GetDrynessMap());
         }
         ApplyMapProgress();
+        // 地図の印は保存値で置き換わるため、到達済みの地点の印は地図の後に付け直す。
+        m_FastTravel.ReadReached(m_ProgressSaveData);
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
         {
             if (!Game::Save::ApplyProgression(m_ProgressSaveData, gameplay->GetProgressionState()))
@@ -5148,6 +5210,12 @@ namespace Game
             m_SceneMapRegion = m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId);
             m_MapRuntime.SetProgressWriteBack(Delegate<void>(this, &GameApplicationHandler::WriteBackMapProgress));
             AttachSceneMap();
+            auto* engine = NorvesLib::Core::Engine::GEngine;
+            if (engine && !m_FastTravel.Attach(*engine, m_MapRuntime))
+            {
+                NORVES_LOG_WARNING("FastTravel", reinterpret_cast<const char*>(
+                    u8"FAST_TRAVEL_ATTACH_FAILED ファストトラベルを初期化できなかったため、無効のまま起動します"));
+            }
         }
 
 #if defined(NORVES_GAME_AUDIO)
@@ -5741,6 +5809,12 @@ namespace Game
         {
             UpdateSceneMap();
             m_MapRuntime.Tick(deltaTime, engine->GetDeterministicCapture().IsSceneReady());
+            m_FastTravel.Tick();
+            if (m_FastTravel.ConsumeDeferredCloseRequest() &&
+                OnCloseRequested() == NorvesLib::Core::Application::ECloseRequestResponse::AllowExit)
+            {
+                engine->RequestExit(0);
+            }
             // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
             if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
                 !m_GameSession.IsConfirmPushPending() &&
@@ -5911,6 +5985,7 @@ namespace Game
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
+        m_FastTravel.LateUpdate(deltaTime);
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
 
         // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
@@ -5996,17 +6071,30 @@ namespace Game
             {
                 m_CameraPathCapture.bWaitingResult = false;
                 m_CameraPathCapture.bFinished = true;
-                if (!Game::Debug::SaveCapturedFramePng(capturedFrame, m_CameraPathCapturePngPath))
+                String writtenPath;
+                const bool bSaved = Game::Debug::SaveCapturedFrameImage(
+                    capturedFrame, m_CameraPathCapturePngPath, &writtenPath);
+                const bool bHdr = Rendering::IsHdrPresentationCapture(capturedFrame);
+                if (!bSaved)
                 {
-                    LOG_ERROR_F("CAMERA_PATH_CAPTURE PNG の保存に失敗しました status=%u format=%u width=%u height=%u path=%s",
+                    LOG_ERROR_F("CAMERA_PATH_CAPTURE %s の保存に失敗しました status=%u format=%u width=%u height=%u path=%s",
+                                bHdr ? "EXR" : "PNG",
                                 static_cast<unsigned int>(capturedFrame.Status),
                                 static_cast<unsigned int>(capturedFrame.Format), capturedFrame.Width,
-                                capturedFrame.Height, m_CameraPathCapturePngPath.c_str());
+                                capturedFrame.Height, writtenPath.c_str());
                     NorvesLib::Core::Engine::GEngine->RequestExit(1);
                 }
                 else
                 {
-                    LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played", m_CameraPathCaptureTime);
+                    if (bHdr)
+                    {
+                        LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played path=%s",
+                                   m_CameraPathCaptureTime, writtenPath.c_str());
+                    }
+                    else
+                    {
+                        LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played", m_CameraPathCaptureTime);
+                    }
                     LOG_INFO("CAMERA_PATH_CAPTURE RequestExit code=0 保存後に終了します");
                     NorvesLib::Core::Engine::GEngine->RequestExit(0);
                 }
@@ -6182,6 +6270,7 @@ namespace Game
             gameplay->GetInteractionService().SetInteractPressedSource(NorvesLib::Core::Delegate<bool>{});
         }
 
+        m_FastTravel.Detach();
         m_MapRuntime.Detach();
         m_MapRuntime.SetProgressWriteBack({});
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
@@ -6333,6 +6422,18 @@ namespace Game
             return ECloseRequestResponse::AllowExit;
         }
 
+        if (m_FastTravel.IsTravelling())
+        {
+            m_FastTravel.DeferCloseRequest();
+            return ECloseRequestResponse::Defer;
+        }
+
+        RequestQuitConfirm();
+        return ECloseRequestResponse::Defer;
+    }
+
+    void GameApplicationHandler::RequestQuitConfirm()
+    {
         m_GameSession.SetPendingConfirm(Session::EGameFlowConfirm::QuitGame);
         LOG_INFO("GAME_FLOW action=close_requested");
         if (!m_GameSession.IsConfirmPushPending())
@@ -6340,7 +6441,6 @@ namespace Game
             m_GameSession.SetConfirmPushPending(true);
             m_pGameModeStateMachine->RequestPush(GameModes::ConfirmQuit);
         }
-        return ECloseRequestResponse::Defer;
     }
 
     void GameApplicationHandler::OnFocusGained()
@@ -6720,6 +6820,10 @@ namespace Game
         }
         else
         {
+            cutsceneCreator = FastTravel::WrapGameModeCreatorWithObserver(
+                {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginCutscene},
+                 .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndCutscene}},
+                std::move(cutsceneCreator));
             if (!s_bPostProcessProfileArgument)
             {
                 cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
@@ -6729,13 +6833,17 @@ namespace Game
 
         const auto registerMode = [this, &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
-#if NORVES_BUILD_DEVELOPMENT
-            // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
             if (id != Launcher)
             {
+                creator = FastTravel::WrapGameModeCreatorWithObserver(
+                    {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginScene},
+                     .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndScene}},
+                    std::move(creator));
+#if NORVES_BUILD_DEVELOPMENT
+                // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
                 creator = Game::UI::Map::WrapGameModeCreatorWithMapSceneEntry(m_MapRuntime, std::move(creator));
-            }
 #endif
+            }
             if (HasEnvironmentArguments())
             {
                 creator = [id, inner = std::move(creator)](const GameModeParams& params)
@@ -6896,16 +7004,19 @@ namespace Game
             auto* registry = &stateMachine->Registry();
             registry->Register(Title, [this](const GameModeParams&)
             {
-                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu);
+                return MakeUnique<TitleMode>(m_GameSession, &m_PauseMenu, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(InGame, [this, registry, sceneMode, params](const GameModeParams&)
             {
+                // 保存した発見の印と敵の ID をそろえるため、毎回 1 から振り直す。
+                m_MapRuntime.ResetEnemyMarkerIds();
+                RestoreLoadedProgress();
                 return MakeUnique<InGameMode>(m_GameSession, *registry, sceneMode, params, &m_PauseMenu);
             });
             registry->Register(GameModes::PauseMenu, [this](const GameModeParams&)
             {
                 constexpr bool bShowLauncherItem = NORVES_BUILD_DEVELOPMENT != 0;
-                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem);
+                return MakeUnique<PauseMenuMode>(m_GameSession, bShowLauncherItem, FlowMenuServices{&m_InputSettings});
             });
             registry->Register(ConfirmQuit, [this](const GameModeParams&)
             {

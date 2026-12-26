@@ -129,7 +129,7 @@ namespace Game::UI::Map
             elapsed = interval > 0.0 ? std::fmod(elapsed, interval) : 0.0;
             return true;
         }
-    }
+    } // namespace
 
     Container::String ResolveMapRegionForScene(Container::AnsiStringView sceneId)
     {
@@ -161,6 +161,14 @@ namespace Game::UI::Map
     void MapRuntime::SetProgressWriteBack(NorvesLib::Core::Delegate<void> writeBack)
     {
         m_ProgressWriteBack = std::move(writeBack);
+    }
+
+    void MapRuntime::SetRetainedSceneMarkers(Container::VariableArray<MapMarkerDesc> markers)
+    {
+        if (m_Scene.SetRetainedMarkers(std::move(markers)) && IsAttached())
+        {
+            m_Markers.RefreshFrom(m_Scene);
+        }
     }
 
     bool MapRuntime::Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
@@ -334,6 +342,12 @@ namespace Game::UI::Map
         m_Scene.SetWorld(nullptr);
         m_Enemies.SetWorld(nullptr);
         m_Engine = nullptr;
+    }
+
+    void MapRuntime::ResetEnemyMarkerIds()
+    {
+        m_Enemies.ResetMarkerIds();
+        m_Markers.RemoveSource(MapEnemySource::SourceName);
     }
 
     bool MapRuntime::IsTextureReady() const
@@ -544,4 +558,4 @@ namespace Game::UI::Map
         if (failureReason) engine->RequestExit(1);
         else if (m_SmokeOptions.bExitWhenDone) engine->RequestExit(0);
     }
-}
+} // namespace Game::UI::Map
