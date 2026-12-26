@@ -8289,7 +8289,8 @@ namespace NorvesLib::Core::Rendering
         {
             const float renderThreadMs = std::chrono::duration<float, std::milli>(
                 std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
-            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls});
+            const uint64_t transientPoolBytes = m_TransientPool.GetPoolMemoryUsage();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls, transientPoolBytes});
         }
 #endif
     }
