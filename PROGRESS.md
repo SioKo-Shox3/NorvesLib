@@ -18663,3 +18663,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 追従カメラに、目的地の向きへ一度に切る口を足す: 着地(直し 0 回)
 - U2 RestPointComponent から行き先の表を作る部品と、地図の画面の小さな口を足す: 着地(直し 0 回)
 - U3 移動の確認・寝床の選択・旅行中の入力止めの 3 つの画面と文言を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U1〜U3 を入れた。残りは U4・U5 → U6・U7 → U8 → U9 の順で、U4〜U9 のブリーフは `.harness/relay/G15-GR71-TRAVEL-WIRE-U<n>.brief.md` に書いてある。
+  - 作らないもの: `--fast-travel-smoke`、`Scripts/Test-FastTravel.ps1`、`FadeOverlayVulkanTest`、`FastTravelHostTest`(試験と確認用の台本を足さない決まりのため)。確かめは Game の Debug ビルド。
+  - 採った判断: `PointId` が空の休憩点は行き先にしない。地図はどこで開いても行き先を選べる。「眠る」は同じ寝床へ移動する形にして、暗転・時刻・保存を移動と同じ手順で行う。寝床の `InteractableComponent` の ActionId は `rest` とする。しがみつき中の禁止は、問い合わせの口だけを置く。
+  - 既知の限界: 今は `FollowCameraComponent` を置く GameMode が無いので、カメラを一度に切る処理が実際に動くシーンはまだ無い。
