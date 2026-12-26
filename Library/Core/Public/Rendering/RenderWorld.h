@@ -27,6 +27,7 @@
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameStatsHistory.h"
 #include "Debug/HitchDetector.h"
+#include "Debug/PerfBudget.h"
 #endif
 #include "Thread/Atomic.h"
 #include <cstdint>
@@ -452,7 +453,7 @@ namespace NorvesLib::Core::Rendering
         void EndFrame();
 
 #if NORVES_ENABLE_STATS
-        /** @brief Initialize の成功後に GameThread から一度呼び、計測とヒッチ検出を設定する。初期化前は何もしない。 */
+        /** @brief Initialize の成功後に GameThread から一度呼び、計測、ヒッチ検出、予算判定を設定する。初期化前は何もしない。 */
         void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
 
         /**
@@ -476,6 +477,12 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief ビデオメモリの使用量と予算の最新の内訳を返す（GameThread 専用）。 */
         const NorvesLib::Debug::VideoMemoryBreakdown& GetVideoMemoryBreakdown() const;
+
+        /** @brief 性能の予算と違反の記録を参照する判定器を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::PerfBudgetChecker& GetPerfBudgetChecker() const;
+
+        /** @brief 検出したヒッチの累計を返す（GameThread 専用）。 */
+        uint64_t GetHitchCount() const;
 #endif
 
         /**
@@ -746,6 +753,7 @@ namespace NorvesLib::Core::Rendering
                          uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
+        void ProcessFrameBudgetSamples();
         void UpdateUnaccountedVideoMemory();
 #endif
 
@@ -771,6 +779,7 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        NorvesLib::Debug::PerfBudgetChecker m_PerfBudgetChecker;
         NorvesLib::Debug::VideoMemoryBreakdown m_VideoMemoryBreakdown;
         int64_t m_PoolBudgetValidFromTicks = 0;
         Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;

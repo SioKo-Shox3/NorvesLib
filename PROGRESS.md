@@ -19594,3 +19594,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 撮影の計測の検査に予算との比較を足す: 着地(直し 0 回)
 - U1 性能の予算の JSON・読み込み・超過の判定: 着地(直し 0 回)
 - U2 ビデオメモリの内訳の写し: 着地(直し 0 回)
+- U5 履歴の計測値を予算の判定へ流す: 着地(直し 0 回)

@@ -809,6 +809,13 @@ namespace NorvesLib::Core::Rendering
         m_HitchDetector.Configure(detectorSettings);
         m_StartupSuppressionFrameCount = detectorSettings.StartupFrames;
 
+        NorvesLib::Debug::PerfBudgetSettings budgetSettings{};
+        if (!NorvesLib::Debug::LoadPerfBudgetSettings(budgetSettings))
+        {
+            budgetSettings = {};
+        }
+        m_PerfBudgetChecker.Configure(budgetSettings);
+
         const auto& directory = settings.HitchDumpDirectory;
         if (!directory.empty() && !m_HitchDumpWriter.Start(directory))
         {
@@ -822,12 +829,15 @@ namespace NorvesLib::Core::Rendering
                         bLoaded ? "読み込み済み" : "未読込（既定値を使用）",
                         settings.bDisableGPUTimingSubscriptions ? "--no-gpu-timing で停止" : "有効",
                         m_HitchDumpWriter.IsRunning() ? directory.c_str() : "なし");
+        NORVES_LOG_INFO("Stats", "フレームの予算は %g ms（0 は予算なし）。予算を設定した描画パスは %u 件。",
+                        budgetSettings.FrameMs, static_cast<uint32_t>(budgetSettings.Passes.size()));
     }
 
     void RenderWorld::ResetFrameStats()
     {
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
+        m_PerfBudgetChecker.Reset();
         m_VideoMemoryBreakdown = {};
         m_UnreadGPUTimings.clear();
         m_UnreadDroppedGPUFrameCount = 0u;
@@ -856,6 +866,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         CollectCompletedFrameTimings();
+        ProcessFrameBudgetSamples();
 
         // タイムラインはまだ前フレームだが、報告にかかる時間は今回の Tick に含まれる。
         const uint64_t latestFrameNumber = frameNumber > 0u ? frameNumber - 1u : 0u;
@@ -918,6 +929,10 @@ namespace NorvesLib::Core::Rendering
         memory.HeapBudgetBytes = budget.bValid ? budget.BudgetBytes : 0u;
         record.VideoMemoryUsedBytes = memory.HeapUsageBytes;
         record.bVideoMemoryValid = memory.bHeapValid;
+        if (memory.bHeapValid)
+        {
+            m_PerfBudgetChecker.UpdateVideoMemory(frameNumber, memory.HeapUsageBytes, memory.HeapBudgetBytes);
+        }
         UpdateUnaccountedVideoMemory();
         m_PreviousFrameStartTicks = nowTicks;
         m_bFrameStatsOpen = true;
@@ -1008,6 +1023,16 @@ namespace NorvesLib::Core::Rendering
         return m_VideoMemoryBreakdown;
     }
 
+    const NorvesLib::Debug::PerfBudgetChecker& RenderWorld::GetPerfBudgetChecker() const
+    {
+        return m_PerfBudgetChecker;
+    }
+
+    uint64_t RenderWorld::GetHitchCount() const
+    {
+        return m_HitchDetector.GetHitchCount();
+    }
+
     void RenderWorld::UpdateUnaccountedVideoMemory()
     {
         auto& memory = m_VideoMemoryBreakdown;
@@ -1015,6 +1040,66 @@ namespace NorvesLib::Core::Rendering
                                    !memory.bNonPoolEstimated && memory.bTransientPoolValid;
         memory.UnaccountedBytes = memory.bUnaccountedValid && memory.NonPoolBytes > memory.TransientPoolBytes
             ? memory.NonPoolBytes - memory.TransientPoolBytes : 0u;
+    }
+
+    void RenderWorld::ProcessFrameBudgetSamples()
+    {
+        using NorvesLib::Debug::PerfBudgetItem;
+
+        // 60 Hz の垂直同期では間隔が約 16.67 ms にそろい、16.6 ms の予算を毎回超えるため、間隔だけに余裕を持たせる。
+        constexpr float VSyncFrameLimitScale = 1.1f;
+        const float frameLimitScale = IsVSyncEnabled() ? VSyncFrameLimitScale : 1.0f;
+
+        // 描画スレッドと GPU の結果は別々に遅れて届くため、各記録で未処理の組だけを渡す。
+        const uint32_t count = m_FrameStatsHistory.GetCount();
+        for (uint32_t index = 0u; index < count; ++index)
+        {
+            auto& record = m_FrameStatsHistory.GetFromOldest(index);
+            if (!record.bFrameMsValid)
+            {
+                continue;
+            }
+            if ((record.Flags & NorvesLib::Debug::FrameStatsFlags::SuppressMask) != 0u)
+            {
+                record.bFrameBudgetProcessed = true;
+                record.bRenderThreadBudgetProcessed = true;
+                record.bGPUBudgetProcessed = true;
+                continue;
+            }
+
+            const uint64_t frameNumber = record.FrameNumber;
+            if (!record.bFrameBudgetProcessed)
+            {
+                const float adjustedMs = NorvesLib::Debug::FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, std::max(adjustedMs, 0.0f), frameLimitScale);
+                if (record.bGameThreadMsValid)
+                {
+                    m_PerfBudgetChecker.AddSample(PerfBudgetItem::GameThread, frameNumber, record.GameThreadMs);
+                }
+                record.bFrameBudgetProcessed = true;
+            }
+            if (!record.bRenderThreadBudgetProcessed && record.bRenderThreadMsValid)
+            {
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::RenderThread, frameNumber, record.RenderThreadMs);
+                record.bRenderThreadBudgetProcessed = true;
+            }
+            if (!record.bGPUBudgetProcessed && record.bGPUTimingsReceived)
+            {
+                if (record.bGPUMsValid)
+                {
+                    m_PerfBudgetChecker.AddSample(PerfBudgetItem::GPU, frameNumber, record.GPUMs);
+                }
+                for (const auto& pass : record.Passes)
+                {
+                    if (const auto* name = m_FrameStatsHistory.FindPassName(pass.NameIndex))
+                    {
+                        m_PerfBudgetChecker.AddPassSample(*name, frameNumber, pass.GPUMs);
+                    }
+                }
+                m_PerfBudgetChecker.EndPassSamples(frameNumber);
+                record.bGPUBudgetProcessed = true;
+            }
+        }
     }
 
     void RenderWorld::CollectCompletedFrameTimings()

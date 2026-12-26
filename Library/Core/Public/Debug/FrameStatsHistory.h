@@ -77,6 +77,12 @@ namespace NorvesLib::Debug
         uint64_t VideoMemoryUsedBytes = 0u;
         /** @brief ビデオメモリの使用量を取得したか */
         bool bVideoMemoryValid = false;
+        /** @brief フレーム間隔と GameThread の時間を予算判定に渡したか（除外分も処理済みとする） */
+        bool bFrameBudgetProcessed = false;
+        /** @brief RenderThread の時間を予算判定で処理済みか */
+        bool bRenderThreadBudgetProcessed = false;
+        /** @brief GPU 全体と各パスの時間を予算判定で処理済みか */
+        bool bGPUBudgetProcessed = false;
         /** @brief FrameStatsFlags の除外の印と原因のラベルの組み合わせ */
         uint32_t Flags = 0u;
         /** @brief FrameGPU を除くパスごとの GPU 時間。計測できたパスだけを記録する */
@@ -202,6 +208,7 @@ namespace NorvesLib::Debug
         /** @brief 進行中の 1 件を含めて履歴の件数を返す */
         uint32_t GetCount() const;
         /** @brief 最古の記録を 0 として、GetCount() 未満の添字で記録を参照する */
+        FrameStatsRecord& GetFromOldest(uint32_t index);
         const FrameStatsRecord& GetFromOldest(uint32_t index) const;
         /** @brief パス名を登録して同名なら同じ番号を返す。1024 件を超える新規名には UINT32_MAX を返し、一度だけ警告する */
         uint32_t InternPassName(const char* name);
