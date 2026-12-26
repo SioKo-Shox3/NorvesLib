@@ -28,7 +28,9 @@ namespace NorvesLib::Core::Rendering
      *    フレームでは履歴を使わない。
      * 3. 現在の色と輝度で重み付けして混ぜ、結果を次のフレームの履歴に残して SceneColor へ書き戻す。
      * 履歴が無い（最初のフレーム・カメラの切り替え・寸法の変更・その Viewport を TAA 無しで描いた後）ときや、
-     * 再投影が画面の外に出た画素は現在の色だけを使う。無効（既定）のときは何もしない。
+     * 再投影が画面の外に出た画素は現在の色だけを使う。
+     * 寸法の変更だけで履歴を捨てた直後は、数フレームの間だけ履歴を混ぜる割合を抑える。
+     * 無効（既定）のときは何もしない。
      */
     class TemporalAAPass : public IViewPass, public IRenderGraphPass
     {
@@ -154,6 +156,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_HistoryWriteIndex = 0u;
         // 履歴を書いたフレームの番号・Viewport・カメラ・露出。
         TemporalAAHistoryTracker m_History;
+        // 寸法の変更後に履歴へ積んだ枚数。通常の割合で混ぜるときは 0。
+        uint32_t m_HistoryFramesAfterResize = 0u;
         // 履歴を使ったフレーム数、そのうち描画がゲームのフレームを飛ばした（velocity の基準を履歴のフレームへ
         // 付け替えた）フレーム数、履歴があったのに使わなかったフレーム数と、そのうち velocity の物体の基準が
         // 揃わなかったフレーム数（終了時にログへ出す）。
