@@ -10147,7 +10147,7 @@
 - notes: 設計はロードマップ 3569〜3573 行・3581〜3583 行（■設計 1〜3・7・8）とリスク 4135〜4144 行、要件 `#### GR107`（11020 行〜）。決めたこと: 3 段で、既定は High = 今の描画（AGENTS.md の絶対規則 7 で起動画面と各シーンの見た目を変えない）。目標の数値は企画に無いので空にし、人が決める（ロードマップ 3569 行）。Low は RT を切って IBL + SSAO へ落ちる見込み（`ResolveRTGIIndirectLighting` の RTGI → DDGI → IBL → ラスタの順。ロードマップ 3581 行。UNCERTAIN: Low の見た目の成立は未確認で、RT の無い GPU での見た目の成立は GR124（G19 の後半）の領域。ここは切り替えだけを作る）。今の事実: 既定の影は VSM（`Game/Boot/GameBoot.cpp:35-38`）なので、ティアの影の項目は VSM の到達距離と点光源の数を含める。ロードマップの「`RenderingRoadmap.md` の非ゴールの解除の記録」（4141 行）は `Docs/Plans/` が管理外なので書かず、PROGRESS に書く。危険地帯（RenderThread・FramePacket・RHI。資源の作り直しはフレームの境目で、FramePacket が値で寸法を持つ前提を崩さない）なので評価者を通す。試験を足す理由: 反証する契約は「壊れた・欠けた表でも決まった既定へ落ち、単調でないティアに気づける」。破れると黙って別の設定で描かれ、撮影の差でしか気づけない。共有のファイル（`RenderingCoordinator.cpp`・`ApplicationProcessor.cpp`・`SceneView.cpp`）は差分を小さくする。やらないこと: 動的解像度（G19-GR107-DYNAMIC-RES）、ティアごとの実測（G19-GR107-CHECK）。
 
 ## G19-GR107-DYNAMIC-RES: 内部解像度を、スワップチェーンに触らない軽い経路で、GPU の時間に合わせて段ごとに変える
-- status: done
+- status: blocked
 - after: G19-GR107-QUALITY-TIERS, G19-GR109-GPU-HISTORY, G19-GR118-VSYNC-SCALE, G15-GR68-CANVAS-BOOT, G15-GR68-CANVAS-EXT, G15-GR68-UI-CORE, G15-GR68-UI-INTERACT, G15-GR68-GAME-SCREENS
 - gr: GR107
 - needs-gr: GR68
