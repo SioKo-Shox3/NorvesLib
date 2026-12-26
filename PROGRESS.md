@@ -18436,3 +18436,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
 - Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
 - U25 U23・U24 の差分を当て直し、文書を前回の決め方とログの別名と窓の扱いに合わせる: 着地(直し 1 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 3 回目(2026-12-26、run 20261226-044146 の反復 1、完了)
+- Done: 起動時に、指定先の `Reports/.session` と一時フォルダの `%TEMP%/NorvesLib/<名前>/Reports/.session` の両方を読み、`start=`(その起動の開始時刻。1601 年 1 月 1 日 0 時 UTC からの 100 ns 単位の整数)の新しい方を前回とする。`start=` の無い古い形式は最も古い扱い、同じ値なら `running`、両方 `running` なら指定先。`running`・`clean`・`reported` のどれにも同じ `start=` を書く。「一時フォルダに無いときだけ元を読む」と「読んだ側の `.session` を消す」はやめた。
+- Done: 前回が `running` のときは、前回のログの退避を先に済ませ、その結果で今回のログの名前を決めてから `running` を書く。前回のログが今回のログと同じファイルで、写せなかった(読めない・64 MiB を超える・書けない・退避先を作れない)か、今回の `.session` をどこにも書けなかったときは、今回のログを `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたときは `log=` にその絶対パスを書く。`BeginCrashSession` は、記録できたか・前回のログを写せたか・別名を使うかを別々に返す。
+- Done: 補助のスレッドを作れない・動かせないときは、落ちた後だけでなく起動の失敗と描画の致命の失敗でも窓を出さない(呼び出し元のスレッドで窓の関数を呼ばない)。
+- Done: `Docs/Architecture/CrashReporting.md` の「前回の異常終了の印」と「エラーを知らせる窓」を上の振る舞いに合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラーと警告 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。アプリの起動と試験は回していない(回さない決まり)。
+- 採った判断: (a) 前回の決め方・ログの別名・窓の扱いは判断役の決定(2026-12-18)のとおりにした。(b) 別名の絶対パスを `log=` に書けない(取得できない・改行を含む・長すぎる)ときも、今回のログは別名で開き、`log=` は空にする(前回のログを上書きしないことを優先した)。(c) 起動の前に行う確認(`PreflightCheck`。別のタスクで入った経路で、報告を書かず終了コード 1 で終える)の窓は、起動の失敗の報告の経路ではないので変えていない(呼び出し元のスレッドで出る)。
+- 既知の限界: 別名になった回は、`Game.log` だけを読むスクリプトが今回のログを見つけられない。`start=` は OS の時計の値なので、時計を戻すと前回を取り違えることがある。読んだ印は消さないので、一時フォルダに `running` が残ったまま `--user-data-dir` を起動のたびに新しいフォルダにすると、その `running` を毎回前回として退避する(指定先を変えなければ 1 回で済む)。`STARTUP_FAILURE_EXIT`・`FATAL_ERROR_EXIT` の `dialog=shown` は窓を出す前に書くので、補助のスレッドを使えず窓が出なかったときも `shown` のまま残る。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<フォルダ> --no-dialog` を付けて起動し、taskkill の後に同じ引数でもう一度起動すると、`Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入り、`Reports/.session` に `start=` の行がある。taskkill の後に前回の `Game.log` を読み取り禁止にしてから起動し直すと、今回のログが `Game-<プロセスID>.log` になり、`.session` の `log=` がそのパスになる。実機では G19-GR112-CRASH-CHECK で確かめる。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
