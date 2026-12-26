@@ -18909,3 +18909,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
   - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。
+- U1 操作の案内の配色を HUD に効かせ、設定の画面に行を出す: 着地(直し 0 回)
