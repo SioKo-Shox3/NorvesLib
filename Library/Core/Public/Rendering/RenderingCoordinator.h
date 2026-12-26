@@ -395,7 +395,54 @@ namespace NorvesLib::Core::Rendering
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief GameThread から呼び、完了した GPU 計測区間と捨てたフレームの情報をまとめて回収する。
+         * @param outTimings 前回の回収後に届いた区間のうち、Mailbox に残っているもの。
+         * @param outDroppedFrameCount 前回の回収後に捨てたフレームの総数。
+         * @param outOverflowDrop Mailbox が区間数の上限を超えて外したフレームの数と、そのうち最も新しい番号。
+         *                        この数は outDroppedFrameCount に含まれる。
+         * @return 回収する区間も捨てたフレームもない場合は false を返す。
+         */
+        bool TryConsumeCompletedGPUTimings(
+            Container::VariableArray<RenderPassGPUTiming>& outTimings,
+            uint64_t& outDroppedFrameCount,
+            GPUTimingOverflowDrop& outOverflowDrop)
+        {
+            return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount, outOverflowDrop);
+        }
+#endif
+
+        /**
+         * @brief GameThread から呼び、描画が完了したフレームの記録をまとめて回収する。
+         * @param outTimings 未回収のフレーム番号、CPU 時間、描画呼び出し回数を描画順に格納する。
+         * @param outDroppedCount 前回の回収以降に容量を超えて破棄したフレーム数。
+         * @return 回収する値がない場合は false を返す。
+         */
+        bool TryConsumeCompletedRenderFrameCPUTimings(
+            Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+            uint64_t& outDroppedCount);
+
         bool SupportsGPUTimings() const;
+
+        /** @brief どのスレッドからでも GPU 時間の購読者を 1 つ追加する。 */
+        void AddGPUTimingSubscriber();
+
+        /** @brief どのスレッドからでも購読者を 1 つ外す。すでに 0 なら数を変えず、開発ビルドで一度だけ警告する。 */
+        void RemoveGPUTimingSubscriber();
+
+        /** @brief GPU 時間の購読者数を返す。 */
+        uint32_t GetGPUTimingSubscriberCount() const;
+
+        /** @brief --no-gpu-timing による購読時の計測停止を設定する。--trace の計測は続ける。 */
+        void SetGPUTimingSubscriptionsDisabled(bool bDisabled);
+
+        /** @brief 購読による GPU 計測が無効かどうかを返す。 */
+        bool AreGPUTimingSubscriptionsDisabled() const;
+
+        /** @brief トレースまたは購読による GPU 計測の要求を返す。統計が無効なビルドでは常に false。 */
+        bool IsGPUTimingRequested() const;
 
         // ========================================
         // レンダリング実行（RenderThread）
@@ -1175,6 +1222,12 @@ namespace NorvesLib::Core::Rendering
         // 同期
         Thread::Mutex m_Mutex;
         Detail::GPUTimingMailbox m_GPUTimingMailbox;
+        Detail::RenderFrameCPUTimingMailbox m_RenderFrameCPUTimingMailbox;
+        Thread::Atomic<uint32_t> m_GPUTimingSubscriberCount{0u};
+        Thread::Atomic<bool> m_bGPUTimingSubscriptionsDisabled{false};
+#if NORVES_ENABLE_STATS
+        Thread::Atomic<bool> m_bGPUTimingUnderflowWarned{false};
+#endif
 
         // 設定
         uint32_t m_Width = 1280;
@@ -1198,6 +1251,10 @@ namespace NorvesLib::Core::Rendering
         float m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         float m_LatestCompletedGPUTimeMs = 0.0f;
         bool m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        uint64_t m_MinimumGPUTimeFrameNumber = 0u;
+        Detail::PendingGPUTimestampFrames m_PendingGPUTimestampFrames;
+#endif
         // RenderThread専用。SceneView の自動露出のパスから最後に取れた測定。
         AutoExposureMeasurement m_LatestAutoExposure;
 
@@ -1232,7 +1289,10 @@ namespace NorvesLib::Core::Rendering
         void RequestCanvasCameraSync();
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
-        void PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial, bool bGPUTimingStarted);
+        void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
+#endif
     };
 
 } // namespace NorvesLib::Core::Rendering
