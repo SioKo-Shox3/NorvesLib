@@ -35,7 +35,9 @@ namespace Game::UI::Map
         ++m_Lifetime->Generation;
         m_Residents.clear();
         m_Failed.clear();
-        m_Candidates.clear();
+        m_ToRequest.clear();
+        m_VisibleOverflow.clear();
+        m_HiddenCandidates.clear();
         m_Center = {0.5, 0.5};
         m_UpdateSerial = 0;
     }
@@ -60,9 +62,14 @@ namespace Game::UI::Map
         }
     }
 
-    void MapTileCache::MarkVisible(Container::Span<const uint32_t> visibleTiles)
+    void MapTileCache::SelectVisible(Container::Span<const uint32_t> visibleTiles)
     {
         ++m_UpdateSerial;
+        m_ToRequest.clear();
+        m_VisibleOverflow.clear();
+        Container::Set<uint32_t> missing;
+        uint32_t kept = 0;
+        const uint32_t limit = m_Settings.MaxResidentTiles;
         const auto& tiles = m_Tiles->GetTiles();
         MapUVRect bounds{1.0, 1.0, 0.0, 0.0};
         for (const uint32_t index : visibleTiles)
@@ -76,9 +83,32 @@ namespace Game::UI::Map
             bounds.MinV = std::min(bounds.MinV, uv.MinV);
             bounds.MaxU = std::max(bounds.MaxU, uv.MaxU);
             bounds.MaxV = std::max(bounds.MaxV, uv.MaxV);
+
             if (auto it = m_Residents.find(index); it != m_Residents.end())
             {
+                // 同じ番号が繰り返されたときは、最初に現れた位置を使う。
+                if (it->second.LastUsed == m_UpdateSerial)
+                {
+                    continue;
+                }
                 it->second.LastUsed = m_UpdateSerial;
+                if (kept < limit)
+                {
+                    ++kept;
+                }
+                else
+                {
+                    m_VisibleOverflow.push_back(index);
+                }
+            }
+            else if (kept < limit && !m_Failed.contains(index) && missing.insert(index).second)
+            {
+                // 今回要求できない分も、中心からの順番を決める枚数には含める。
+                ++kept;
+                if (m_ToRequest.size() < m_Settings.MaxRequestsPerUpdate)
+                {
+                    m_ToRequest.push_back(index);
+                }
             }
         }
         if (bounds.MinU < bounds.MaxU)
@@ -87,34 +117,40 @@ namespace Game::UI::Map
         }
     }
 
+    void MapTileCache::CollectHiddenCandidates()
+    {
+        for (const auto& [index, entry] : m_Residents)
+        {
+            if (entry.LastUsed == m_UpdateSerial)
+            {
+                continue;
+            }
+            const auto& uv = m_Tiles->GetTiles()[index].UV;
+            const double du = (uv.MinU + uv.MaxU) * 0.5 - m_Center.U;
+            const double dv = (uv.MinV + uv.MaxV) * 0.5 - m_Center.V;
+            m_HiddenCandidates.push_back({index, du * du + dv * dv, entry.LastUsed});
+        }
+        // 末尾から、遠いものを先に、同じ距離なら最後に使ったのが古いものを先に取り出す。
+        std::sort(m_HiddenCandidates.begin(), m_HiddenCandidates.end(), [](const auto& a, const auto& b)
+        {
+            return a.DistanceSquared == b.DistanceSquared ? a.LastUsed > b.LastUsed
+                                                          : a.DistanceSquared < b.DistanceSquared;
+        });
+    }
+
     bool MapTileCache::TrimTo(uint32_t limit)
     {
-        // この更新で追加するのは表示中のタイルだけなので、候補の順序は更新中に変わらない。
-        if (m_Residents.size() > limit && m_Candidates.empty())
+        // GPU メモリはエンジンのキャッシュが保持する。画面側では記録だけを手放す。
+        while (m_Residents.size() > limit && !m_HiddenCandidates.empty())
         {
-            for (const auto& [index, entry] : m_Residents)
-            {
-                if (entry.LastUsed == m_UpdateSerial)
-                {
-                    continue;
-                }
-                const auto& uv = m_Tiles->GetTiles()[index].UV;
-                const double du = (uv.MinU + uv.MaxU) * 0.5 - m_Center.U;
-                const double dv = (uv.MinV + uv.MaxV) * 0.5 - m_Center.V;
-                m_Candidates.push_back({index, du * du + dv * dv, entry.LastUsed});
-            }
-            // 末尾から、遠いものを先に、同じ距離なら最後に使ったのが古いものを先に取り出す。
-            std::sort(m_Candidates.begin(), m_Candidates.end(), [](const auto& a, const auto& b)
-            {
-                return a.DistanceSquared == b.DistanceSquared ? a.LastUsed > b.LastUsed
-                                                              : a.DistanceSquared < b.DistanceSquared;
-            });
+            m_Residents.erase(m_HiddenCandidates.back().TileIndex);
+            m_HiddenCandidates.pop_back();
         }
-        while (m_Residents.size() > limit && !m_Candidates.empty())
+        // 表示範囲外の記録だけでは足りないときは、渡された順の後ろから手放す。
+        while (m_Residents.size() > limit && !m_VisibleOverflow.empty())
         {
-            // GPU メモリはエンジンのキャッシュが保持する。画面側では記録だけを手放す。
-            m_Residents.erase(m_Candidates.back().TileIndex);
-            m_Candidates.pop_back();
+            m_Residents.erase(m_VisibleOverflow.back());
+            m_VisibleOverflow.pop_back();
         }
         return m_Residents.size() <= limit;
     }
@@ -175,24 +211,28 @@ namespace Game::UI::Map
             return;
         }
 
-        DiscardStale();
-        MarkVisible(visibleTiles);
-        m_Candidates.clear();
         const uint32_t limit = m_Settings.MaxResidentTiles;
-        const size_t count = std::min<size_t>(limit, visibleTiles.size());
-        uint32_t requests = 0;
-        for (size_t i = 0; i < count && requests < m_Settings.MaxRequestsPerUpdate; ++i)
+        if (limit == 0)
         {
-            const uint32_t index = visibleTiles[i];
-            if (index >= m_Tiles->GetTiles().size() || m_Residents.contains(index) || m_Failed.contains(index))
-            {
-                continue;
-            }
+            m_Residents.clear();
+            return;
+        }
+
+        DiscardStale();
+        SelectVisible(visibleTiles);
+        m_HiddenCandidates.clear();
+        if (m_Residents.size() + m_ToRequest.size() > limit)
+        {
+            CollectHiddenCandidates();
+        }
+
+        // 受付を断られたら後続の要求は出さないので、空ける枠は毎回 1 枚分だけにする。
+        for (const uint32_t index : m_ToRequest)
+        {
             if (!TrimTo(limit - 1) || !RequestTile(index))
             {
                 break;
             }
-            ++requests;
         }
         TrimTo(limit);
     }

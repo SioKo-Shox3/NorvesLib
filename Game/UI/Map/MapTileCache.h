@@ -40,7 +40,8 @@ namespace Game::UI::Map
         // 設定と参照先は維持し、失敗を含むすべての記録を捨てる。目録を同じ場所に読み直したときも呼ぶ。
         void Reset();
 
-        // CollectVisibleTiles が返した中心に近い順の番号を渡す。上限を下げても表示中の記録は残す。
+        // CollectVisibleTiles が返した中心に近い順に、範囲外・失敗済み・重複を除いて上限枚数までを優先する。
+        // 枠が足りないときだけ、表示範囲外の記録、次いで優先対象外の表示中の記録を遠い方から手放す。
         void Update(Container::Span<const uint32_t> visibleTiles);
         // 表示中で読み込み済みのタイルだけを、渡された順で out に上書きする。
         void CollectReady(Container::Span<const uint32_t> visibleTiles,
@@ -76,7 +77,8 @@ namespace Game::UI::Map
         };
 
         void DiscardStale();
-        void MarkVisible(Container::Span<const uint32_t> visibleTiles);
+        void SelectVisible(Container::Span<const uint32_t> visibleTiles);
+        void CollectHiddenCandidates();
         bool TrimTo(uint32_t limit);
         bool RequestTile(uint32_t index);
 
@@ -89,6 +91,8 @@ namespace Game::UI::Map
         Scene::MapUV m_Center{0.5, 0.5};
         Container::Map<uint32_t, Entry> m_Residents;
         Container::Set<uint32_t> m_Failed;
-        Container::VariableArray<EvictionCandidate> m_Candidates;
+        Container::VariableArray<uint32_t> m_ToRequest;
+        Container::VariableArray<uint32_t> m_VisibleOverflow;
+        Container::VariableArray<EvictionCandidate> m_HiddenCandidates;
     };
 } // namespace Game::UI::Map
