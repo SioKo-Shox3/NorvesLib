@@ -57,6 +57,15 @@ namespace Game::UI
         /// kFrameRateLimitChoices を順に選ぶ。現在の値が候補になければ先頭を選ぶ。
         void CycleFrameRateLimit(int direction);
 
+        // 起動引数で表示方式を上書きしても、選択中の設定と実際の表示状態は分けて扱う。
+        NorvesLib::Core::Engine::DisplayHdrStatus GetHdrStatus() const;
+        NorvesLib::Core::Engine::DisplayHdrMode GetHdrMode() const { return m_Pending.HdrMode; }
+        void CycleHdrMode(int direction);
+        bool CanChangePaperWhite() const;
+        float GetPaperWhiteNits() const { return m_Pending.PaperWhiteNits; }
+        /// 自動（0）と範囲内の 20 nit 刻みの値を順に選ぶ。
+        void CyclePaperWhite(int direction);
+
         /// 変更の保留がないときは、ウィンドウの実寸が変われば表示と候補を更新する。
         /// 保留中は最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。最小化の間は何もしない。
         void Tick(float realDeltaSeconds);

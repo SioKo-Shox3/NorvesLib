@@ -42,6 +42,25 @@ namespace Game::UI
             {ESettingsAccessibility::SpeedEffects, "settings.accessibility.speed_effects"_id, {0.0f, 1.0f, 0.1f}},
         };
 
+        Identity HdrModeLabel(Engine::DisplayHdrMode mode)
+        {
+            switch (mode)
+            {
+            case Engine::DisplayHdrMode::Auto: return "settings.hdr.auto"_id;
+            case Engine::DisplayHdrMode::On: return "settings.hdr.on"_id;
+            default: return "settings.hdr.off"_id;
+            }
+        }
+
+        Container::AnsiString PaperWhiteLabel(const StringTable& strings, float setting, float actual)
+        {
+            const bool bAuto = setting == 0.0f;
+            char number[16];
+            std::snprintf(number, sizeof(number), "%.0f", bAuto ? actual : setting);
+            const TextFormatArg args[]{{{}, number}};
+            return strings.Format(bAuto ? "settings.hdr.white.auto"_id : "settings.hdr.white.nits"_id, args);
+        }
+
         UiRect RightColumn(const UiRect& box, bool bWaiting = false)
         {
             const float left = UiScaleModel::SnapPx(box.X + box.Width * (bWaiting ? 0.32f : 0.5f));
@@ -193,6 +212,8 @@ namespace Game::UI
         add(ERow::Resolution, "settings.resolution"_id, bDisplay && m_Display.CanChangeResolution());
         add(ERow::VSync, "settings.vsync"_id, bDisplay);
         add(ERow::FrameLimit, "settings.frame_limit"_id, bDisplay);
+        add(ERow::HdrMode, "settings.hdr"_id, m_Display.GetHdrStatus().bAvailable);
+        add(ERow::PaperWhite, "settings.hdr.white"_id, m_Display.CanChangePaperWhite());
         add(ERow::Heading, "settings.tab.language"_id);
         add(ERow::Language, "settings.language"_id, bStore);
         const auto entries = m_Rebind.GetEntries();
@@ -340,6 +361,50 @@ namespace Game::UI
             if (DrawButton(widgets, interaction, control, text))
             {
                 m_Display.CycleFrameRateLimit(1);
+            }
+            break;
+        }
+        case ERow::HdrMode:
+        case ERow::PaperWhite:
+        {
+            const bool bMode = row.Kind == ERow::HdrMode;
+            const auto status = m_Display.GetHdrStatus();
+            const auto value = bMode ? Container::AnsiString(strings.Get(HdrModeLabel(m_Display.GetHdrMode())))
+                                     : PaperWhiteLabel(strings, m_Display.GetPaperWhiteNits(), status.PaperWhiteNits);
+            Identity reason;
+            if (!status.bAvailable)
+            {
+                // 設定がオフなら、HDR の形式がなくても理由は SettingOff になる。
+                reason = status.Reason == Engine::DisplayHdrReason::ImGui ? "settings.hdr.debug"_id
+                                                                          : "settings.hdr.no_format"_id;
+            }
+            else if (bMode && status.Reason == Engine::DisplayHdrReason::OsHdrOff)
+            {
+                reason = "settings.hdr.os_off"_id;
+            }
+
+            bool bActivated;
+            if (reason.IsValid())
+            {
+                // 通常のボタンは 1 行なので、理由があるときは値と案内を 2 行で重ねて描く。
+                bActivated = DrawButton(widgets, interaction, control, {});
+                const TextFormatArg args[]{{{}, value}};
+                label.Style = "caption";
+                label.Align = TextAlign::Center;
+                label.MaxLines = 2;
+                DrawLabel(widgets, control.RectPx, strings.Format(reason, args), label);
+            }
+            else
+            {
+                bActivated = DrawButton(widgets, interaction, control, value);
+            }
+            if (bActivated && bMode)
+            {
+                m_Display.CycleHdrMode(1);
+            }
+            else if (bActivated)
+            {
+                m_Display.CyclePaperWhite(1);
             }
             break;
         }

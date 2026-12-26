@@ -18691,3 +18691,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U9 までを合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
 - Next: U11（設定の画面の HDR とペーパーホワイトの行）、その後にタスクの verify。指示書は `.harness/relay/` に用意済み。
   - 判断: ランチャーと一時停止のメニューのために ImGui を登録しただけでは SDR に固定しない。今の ImGui は画面へ出す前の中間画像（PresentationColor）に描くので、画面の形式が HDR に変わっても同じ変換を通る。
+- U11 設定の画面に HDR とペーパーホワイトの行を足す: 着地(直し 0 回)

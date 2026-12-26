@@ -12,6 +12,8 @@ namespace Game::UI
 {
     using namespace NorvesLib::Core;
     using Engine::ClientSize;
+    using Engine::DisplayHdrMode;
+    using Engine::DisplayHdrStatus;
     using Engine::MonitorInfo;
     using Engine::WindowMode;
     using NorvesLib::Core::Save::SettingsStore;
@@ -237,6 +239,53 @@ namespace Game::UI
         }
     }
 
+    DisplayHdrStatus DisplaySettingsModel::GetHdrStatus() const
+    {
+        return IsAvailable() ? Engine::GEngine->GetDisplayHdrStatus() : DisplayHdrStatus{};
+    }
+
+    void DisplaySettingsModel::CycleHdrMode(int direction)
+    {
+        if (direction == 0 || !GetHdrStatus().bAvailable)
+        {
+            return;
+        }
+        constexpr DisplayHdrMode choices[] = {DisplayHdrMode::Off, DisplayHdrMode::Auto, DisplayHdrMode::On};
+        m_Pending.HdrMode = CycleChoice(choices, GetHdrMode(), direction);
+        MarkPending();
+    }
+
+    bool DisplaySettingsModel::CanChangePaperWhite() const
+    {
+        const auto status = GetHdrStatus();
+        return status.bAvailable && (GetHdrMode() != DisplayHdrMode::Off || status.bActive);
+    }
+
+    void DisplaySettingsModel::CyclePaperWhite(int direction)
+    {
+        if (direction == 0 || !CanChangePaperWhite())
+        {
+            return;
+        }
+
+        // 保存値が刻みの途中でも、操作した方向にある最初の候補を選ぶ。端の次は自動に戻る。
+        constexpr float step = 20.0f;
+        const float current = GetPaperWhiteNits();
+        float next = 0.0f;
+        for (float value = direction > 0 ? Engine::MinPaperWhiteNits : Engine::MaxPaperWhiteNits;
+             value >= Engine::MinPaperWhiteNits && value <= Engine::MaxPaperWhiteNits;
+             value += direction > 0 ? step : -step)
+        {
+            if (current == 0.0f || (direction > 0 ? value > current : value < current))
+            {
+                next = value;
+                break;
+            }
+        }
+        m_Pending.PaperWhiteNits = next;
+        MarkPending();
+    }
+
     void DisplaySettingsModel::MarkPending()
     {
         m_bPending = true;
@@ -319,6 +368,15 @@ namespace Game::UI
         settings.MonitorDeviceName = m_Pending.HasMonitorDeviceName() ? m_Pending.MonitorDeviceName : "";
         settings.bVSync = m_Pending.bVSync;
         settings.FrameRateLimit = m_Pending.FrameRateLimit;
+        // 保留中のモニター移動で使えなくなった項目は、保存済みの値を残す。
+        if (GetHdrStatus().bAvailable)
+        {
+            settings.HdrMode = GetHdrMode();
+            if (CanChangePaperWhite())
+            {
+                settings.PaperWhiteNits = GetPaperWhiteNits();
+            }
+        }
         if (settings == current)
         {
             return;
