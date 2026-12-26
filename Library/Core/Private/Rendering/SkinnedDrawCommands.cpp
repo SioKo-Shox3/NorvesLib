@@ -81,6 +81,7 @@ namespace NorvesLib::Core::Rendering
                 command.Draw.FirstInstance = 0;
                 command.Draw.bInstanced = false;
                 command.Draw.bCastShadow = proxy.bCastShadow && !submesh.bNoShadow && !IsSkinnedGhostOpacity(proxy.Opacity);
+                command.Draw.Highlight = SanitizeHighlightTag(proxy.Highlight);
                 command.Skinned.FrameLeaseIndex = frameIndex;
                 command.Skinned.BonePalette = proxy.BonePalette;
                 command.Skinned.LocalBounds = proxy.AnimatedBounds;

@@ -1,4 +1,5 @@
 ﻿#include "Component/MeshComponent.h"
+#include "Component/HighlightComponent.h"
 #include "Engine/Engine.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Thread/Atomic.h"
@@ -733,6 +734,7 @@ namespace NorvesLib::Core::Component
         // 描画フラグ
         outProxy.bVisible = getbVisible().Get();
         outProxy.bCastShadow = getbCastShadow().Get();
+        outProxy.Highlight = HighlightComponent::ResolveOwnerHighlightTag(GetOwner());
         outProxy.bSkyMapProxy = bSkyMapProxy.Get();
         outProxy.bReceiveShadow = getbReceiveShadow().Get();
         outProxy.LayerMask = getRenderLayerProp().Get();

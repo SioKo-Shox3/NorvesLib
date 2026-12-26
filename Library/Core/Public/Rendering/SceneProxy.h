@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "HighlightTag.h"
 #include "Rendering/ImpostorMath.h"
 #include "Rendering/PostProcessProfile.h"
 #include "MeshTypes.h"
@@ -131,6 +132,7 @@ namespace NorvesLib::Core::Rendering
 
         bool bVisible = true;                       // 描画するか
         bool bCastShadow = true;                    // シャドウを落とすか
+        HighlightTag Highlight = HighlightTag::None; // 輪郭で強調する分類。None は強調しない。
         // 空の遮蔽のマップ（樹冠だけの組）が光線の代わりに遮蔽を受け持つ物か。
         // 影を落とす物はTLASへinstance mask 0x04で入り、DDGI・RTGIの光線に当たらない。
         bool bSkyMapProxy = false;
