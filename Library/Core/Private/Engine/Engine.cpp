@@ -207,7 +207,6 @@ namespace NorvesLib::Core::Engine
         }
 
         const auto info = QueryWindowHdrInfo(*m_MainWindow);
-        m_DisplayHdrStatus.AutoPaperWhiteNits = Detail::ResolvePaperWhiteNits(0.0f, info.SdrWhiteNits);
         const auto mode = GetRequestedHdrMode();
         if (m_bHdrSurfaceRetryPending && Detail::WantsHdrPresentation(info.bHdrEnabled, mode, m_bImGuiDebugEnabled))
         {
@@ -247,6 +246,7 @@ namespace NorvesLib::Core::Engine
         m_DisplayHdrStatus.bAvailable = available;
         m_DisplayHdrStatus.Reason = decision.Reason;
         m_DisplayHdrStatus.PaperWhiteNits = presentation.PaperWhiteNits;
+        m_DisplayHdrStatus.AutoPaperWhiteNits = Detail::ResolvePaperWhiteNits(0.0f, info.SdrWhiteNits);
         m_DisplayHdrStatus.PeakNits = presentation.PeakNits;
     }
 

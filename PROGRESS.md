@@ -19314,3 +19314,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G15-GR71-TRAVEL-WIRE 要起票: 使用していないカメラの腕を別の対象に向けて追従カメラより先に置くと、地図の現在地と発見判定に別の対象の位置が使われます（G15-GR71-TRAVEL-WIRE-P2 で起票済み）。
 - G15-GR71-TRAVEL-WIRE 要起票: 到達済みの地点を保存して別の区画で再開すると、その地点の区画を読み込むまで地図に印が出ず、行き先に選べません（G15-GR71-TRAVEL-WIRE-P3 で起票済み）。
+- U19 HDR の判定を保留して戻るときは、設定の画面に渡す白の明るさの自動値も書き換えない: 着地(直し 0 回)
