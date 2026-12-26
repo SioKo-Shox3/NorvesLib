@@ -37,6 +37,7 @@ namespace Game::UI
             {ESettingsAccessibility::Vignette, "settings.accessibility.vignette"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::FlashReduction, "settings.accessibility.flash_reduction"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::Contrast, "settings.accessibility.contrast"_id, {0.5f, 2.0f, 0.05f}},
+            {ESettingsAccessibility::ColorVisionStrength, "settings.accessibility.color_vision_strength"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::Fov, "settings.accessibility.fov"_id, {0.75f, 1.5f, 0.05f}},
             {ESettingsAccessibility::CameraShake, "settings.accessibility.camera_shake"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::SpeedEffects, "settings.accessibility.speed_effects"_id, {0.0f, 1.0f, 0.1f}},
@@ -226,6 +227,10 @@ namespace Game::UI
             for (size_t i = 0; i < std::size(kAccessibilityRows); ++i)
             {
                 const auto& entry = kAccessibilityRows[i];
+                if (entry.Field == ESettingsAccessibility::ColorVisionStrength)
+                {
+                    add(ERow::ColorVisionMode, "settings.accessibility.color_vision"_id, bStore);
+                }
                 if (entry.Field == ESettingsAccessibility::OutlineStrength)
                 {
                     add(ERow::OutlineMode, "settings.accessibility.outline"_id, bStore);
@@ -405,6 +410,12 @@ namespace Game::UI
             }
             break;
         }
+        case ERow::ColorVisionMode:
+            if (DrawButton(widgets, interaction, control, strings.Get(m_Model.GetColorVisionModeLabelKey())))
+            {
+                m_Model.CycleColorVisionMode();
+            }
+            break;
         case ERow::Accessibility:
         {
             const auto& entry = kAccessibilityRows[row.Index];

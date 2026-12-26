@@ -9188,7 +9188,7 @@
 - notes: 設計はロードマップ 2908 行（GR120）と要件 `#### GR120` の設計 1・3・4・5、「段階をまたぐ注意」の「G15 / GR120」（4484 行: 動きぼけの乗数は `ShutterAngleDegrees` に掛け、FOV・揺れ・速度の演出の乗数は GR06 の `FollowCameraProfile` と GR62 のシェイクの値に掛ける）と「G14 / GR61」（4480 行: コントラストの調整点は 3 つにしない、UBO の配置は割り当ての表に登録して後ろへ足す）。今のコードで確かめた事実: 実行中にポストの設定を安全に変える経路が無く（要件の設計の事実、`ToneMappingPass.h:192` の `SetFilmGrain` は直接の書き換え）、値のスナップショットで RenderThread へ渡す前例が `SnapshotSceneParameters` にある。UI の拡大は要件の設計 3（Canvas の Ortho を `RenderWidth/UiScale` にする）を採らず、G15-GR68 の UiScaleModel の利用者の倍率で行う。理由: 文字の atlas を実効の px で焼いて Point のサンプラーで 1:1 に描く方式（G15-S3 の決定）と合い、Canvas の Ortho を変えると文字と板が拡大のサンプリングでぼける。選定課題 G15-S9（アクセシビリティの範囲）を決めた: 拡張の範囲まで全部（乗数・輪郭・UI の拡大と高コントラスト・FOV・揺れと速度の演出に加え、色覚の補正・MegaGeometry の輪郭・閃光の検査）。理由: 作者の決定（必要な機能は全部やる。縮小版は採らない）。色覚と閃光は G15-GR120-COLOR-FLASH、輪郭は G15-GR120-HIGHLIGHT・G15-GR120-HIGHLIGHT-MEGA。試験を足す理由: 反証する契約は「既定の乗数で今の見た目と一致」「SceneRevision に入らない」「UI の倍率が文字の実効 px と合う」。破れると設定を触っていない人の絵が変わる・設定の変更で TAA の履歴が毎回捨てられるが、撮影の 1 枚では気づきにくく、黙って起きる。共有のファイル（`SceneProxy.h`・`ToneMappingPassGpuTypes.h`・`tonemapping.frag`）は描画の進行中の作業（`TASKS.md` の SS- の項目）とぶつかりやすいので、着手の時に SS- の状態を確かめ、差分を小さくする。危険地帯: RenderThread へ渡す値の経路なので評価者を通す。
 
 ## G15-GR120-COLOR-FLASH: 色覚の補正（3x3 の行列）をトーンマップの出力に足し、作品の演出の閃光が閾値を超えないかを撮った連番で調べる道具を作る
-- status: todo
+- status: done
 - after: G15-GR120-POST-MULTIPLIERS
 - gr: GR120
 - done-when: (1) 色覚の補正: AccessibilityRenderSettings に `ColorVisionMode`（None / Protan / Deutan / Tritan）と強さ（0〜1）があり、`Assets/Shaders/tonemapping.frag` の `outColor` へ書く直前に 3x3 の行列を掛ける。行列は CPU で作って UBO へ入れる（シミュレーションの行列は Machado ら（2009）、補正は誤差を見える軸へ再配分する daltonize の手順。式と出典を `Docs/Architecture/Accessibility.md` に書く）。各行の和は 1 で、None と強さ 0 では補正の分岐に入らず、出力の式が今と同じ。

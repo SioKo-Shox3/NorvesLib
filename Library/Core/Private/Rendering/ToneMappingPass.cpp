@@ -970,6 +970,17 @@ namespace NorvesLib::Core::Rendering
         params.filmGrainScale = accessibility.FilmGrainScale;
         params.contrastGain = accessibility.ContrastGain;
         params.vignetteIntensity *= accessibility.VignetteScale;
+        params.colorVisionEnabled = IsColorVisionCorrectionActive(accessibility) ? 1.0f : 0.0f;
+        const ColorVisionMatrix colorVision = ComputeAccessibilityColorVisionMatrix(accessibility);
+        for (uint32_t column = 0; column < 3; ++column)
+        {
+            params.colorVisionRow0[column] = colorVision.M[0][column];
+            params.colorVisionRow1[column] = colorVision.M[1][column];
+            params.colorVisionRow2[column] = colorVision.M[2][column];
+        }
+        params.colorVisionRow0[3] = 0.0f;
+        params.colorVisionRow1[3] = 0.0f;
+        params.colorVisionRow2[3] = 0.0f;
 
         m_PreparedLookLut.reset();
         m_PreparedLookLutB.reset();

@@ -16,6 +16,7 @@ namespace Game::UI
     using namespace NorvesLib::Core;
     using namespace NorvesLib::Core::literals;
     using namespace NorvesLib::Core::UI;
+    using NorvesLib::Core::Rendering::AccessibilityColorVisionMode;
     using NorvesLib::Core::Rendering::AccessibilityOutlineMode;
     using NorvesLib::Core::Save::SettingsStore;
     using NorvesLib::Core::Save::UserSettings;
@@ -45,6 +46,8 @@ namespace Game::UI
                 return &settings.Render.FlashReduction;
             case ESettingsAccessibility::Contrast:
                 return &settings.Render.ContrastGain;
+            case ESettingsAccessibility::ColorVisionStrength:
+                return &settings.Render.ColorVisionStrength;
             case ESettingsAccessibility::Fov:
                 return &settings.FovScale;
             case ESettingsAccessibility::CameraShake:
@@ -57,6 +60,31 @@ namespace Game::UI
                 return &settings.Render.Outline.WidthPx;
             }
             return nullptr;
+        }
+
+        struct ColorVisionModeEntry
+        {
+            AccessibilityColorVisionMode Mode;
+            Identity LabelKey;
+        };
+
+        constexpr ColorVisionModeEntry kColorVisionModes[] = {
+            {AccessibilityColorVisionMode::None, "settings.accessibility.color_vision.none"_id},
+            {AccessibilityColorVisionMode::Protan, "settings.accessibility.color_vision.protan"_id},
+            {AccessibilityColorVisionMode::Deutan, "settings.accessibility.color_vision.deutan"_id},
+            {AccessibilityColorVisionMode::Tritan, "settings.accessibility.color_vision.tritan"_id},
+        };
+
+        size_t FindColorVisionMode(AccessibilityColorVisionMode mode)
+        {
+            for (size_t i = 0; i < std::size(kColorVisionModes); ++i)
+            {
+                if (kColorVisionModes[i].Mode == mode)
+                {
+                    return i;
+                }
+            }
+            return 0;
         }
 
         struct LanguageEntry
@@ -150,6 +178,27 @@ namespace Game::UI
             {
                 m_bDirty = true;
             }
+        }
+    }
+
+    Identity SettingsModel::GetColorVisionModeLabelKey() const
+    {
+        const auto mode = Game::Settings::GetAppliedAccessibilitySettings().Render.ColorVisionMode;
+        return kColorVisionModes[FindColorVisionMode(mode)].LabelKey;
+    }
+
+    void SettingsModel::CycleColorVisionMode()
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        const size_t current = FindColorVisionMode(edited.Render.ColorVisionMode);
+        edited.Render.ColorVisionMode = kColorVisionModes[(current + 1) % std::size(kColorVisionModes)].Mode;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
         }
     }
 
