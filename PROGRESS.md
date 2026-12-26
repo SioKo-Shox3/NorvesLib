@@ -18663,3 +18663,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 Windows の HDR の状態・パネルの輝度・OS の SDR の白を照会する: 着地(直し 0 回)
 - U2 表示の設定に HDR の 3 欄を足して保存し、使う方式と輝度を決める純関数を作る: 着地(直し 0 回)
 - U3 スワップチェーンに候補の照会と、寸法・VSync・HDR をまとめて替える口を足す: 着地(直し 0 回)
+- U4 HDR の BackBuffer の撮影を読み戻し、線形の EXR で保存する共通の関数を作る: 着地(直し 0 回)
