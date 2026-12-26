@@ -21,6 +21,11 @@
 #include "Thread/Mutex.h"
 #include "Thread/Thread.h"
 
+namespace NorvesLib::Core::Diagnostics
+{
+    struct GpuFaultSnapshot;
+}
+
 namespace NorvesLib::RHI::Vulkan
 {
     // 明示的なusing宣言（グローバル名前空間から参照）
@@ -436,7 +441,6 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
 #endif
-        Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
         // Address Binding Report 機能構造体（Features2チェーン用）
@@ -636,7 +640,7 @@ namespace NorvesLib::RHI::Vulkan
         static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
                                                                             const VulkanQueueFamilyIndices &queues);
         void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
-        void CaptureDeviceFaultOnce(vk::Result result, const char* site, bool bInjected) noexcept;
+        void CaptureDeviceFault(Core::Diagnostics::GpuFaultSnapshot& snapshot) noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)

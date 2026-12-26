@@ -289,37 +289,30 @@ namespace NorvesLib::RHI::Vulkan
 #endif
     }
 
-    void VulkanDevice::CaptureDeviceFaultOnce(vk::Result result, const char* site, bool bInjected) noexcept
+    void VulkanDevice::CaptureDeviceFault(Core::Diagnostics::GpuFaultSnapshot& snapshot) noexcept
     {
         // 呼び出し側が m_sparseBindMutex を保持している場合があるため、採取中はロックを取らない。
-        auto* snapshot = Core::Diagnostics::BeginGpuFaultSnapshot(
-            "VK_ERROR_DEVICE_LOST", static_cast<int32_t>(result), site, bInjected);
-        if (snapshot == nullptr)
-        {
-            return;
-        }
+        CopyFaultText(snapshot.Gpu.DeviceName, m_deviceProperties.deviceName.data());
+        snapshot.Gpu.VendorId = m_deviceProperties.vendorID;
+        snapshot.Gpu.DeviceId = m_deviceProperties.deviceID;
+        snapshot.Gpu.DriverVersion = m_deviceProperties.driverVersion;
+        snapshot.Gpu.ApiVersion = m_deviceProperties.apiVersion;
 
-        CopyFaultText(snapshot->Gpu.DeviceName, m_deviceProperties.deviceName.data());
-        snapshot->Gpu.VendorId = m_deviceProperties.vendorID;
-        snapshot->Gpu.DeviceId = m_deviceProperties.deviceID;
-        snapshot->Gpu.DriverVersion = m_deviceProperties.driverVersion;
-        snapshot->Gpu.ApiVersion = m_deviceProperties.apiVersion;
-
-        if (bInjected)
+        if (snapshot.bInjected)
         {
             // 注入ではデバイスが動作しているため、喪失後の診断情報は問い合わせない。
-            snapshot->FaultStatus = "injected";
-            snapshot->CheckpointStatus = "injected";
+            snapshot.FaultStatus = "injected";
+            snapshot.CheckpointStatus = "injected";
         }
         else
         {
-            CaptureFaultInfo(*snapshot, static_cast<VkDevice>(m_device), m_deviceFaultFeatures);
-            CaptureCheckpoints(*snapshot, *this);
+            CaptureFaultInfo(snapshot, static_cast<VkDevice>(m_device), m_deviceFaultFeatures);
+            CaptureCheckpoints(snapshot, *this);
         }
 
-        Core::Diagnostics::CompleteGpuFaultSnapshot(*snapshot);
+        Core::Diagnostics::CompleteGpuFaultSnapshot(snapshot);
 #if NORVES_ENABLE_LOGGING
-        LogFaultSnapshot(*snapshot);
+        LogFaultSnapshot(snapshot);
 #endif
     }
 } // namespace NorvesLib::RHI::Vulkan

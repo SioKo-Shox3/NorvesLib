@@ -29,6 +29,7 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/CrashReporter.h"
+#include "Diagnostics/GpuFaultSnapshot.h"
 #include "Platform/PlatformCrash.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
@@ -4743,16 +4744,19 @@ namespace NorvesLib::RHI::Vulkan
         {
             return;
         }
-        RecordFatalResultKind(kind);
-        // サーフェスの喪失を先に記録していても、デバイスの故障は独立して一度だけ採取する。
-        if (kind == RHI::DeviceLostKind::DeviceLost && m_bDeviceFaultReported.Exchange(true))
-        {
-            return;
-        }
-        const bool bFirstLoss = !m_bDeviceLost.Exchange(true);
+        // 喪失を知ったスレッドが報告時に採取の完了を待てるよう、種別やフラグを公開する前に採取を始める。
+        Core::Diagnostics::GpuFaultSnapshot* snapshot = nullptr;
         if (kind == RHI::DeviceLostKind::DeviceLost)
         {
-            CaptureDeviceFaultOnce(result, site, bInjected);
+            snapshot = Core::Diagnostics::BeginGpuFaultSnapshot(
+                "VK_ERROR_DEVICE_LOST", static_cast<int32_t>(result), site, bInjected);
+        }
+
+        RecordFatalResultKind(kind);
+        const bool bFirstLoss = !m_bDeviceLost.Exchange(true);
+        if (snapshot != nullptr)
+        {
+            CaptureDeviceFault(*snapshot);
         }
         if (bFirstLoss)
         {
