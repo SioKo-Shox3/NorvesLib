@@ -193,7 +193,7 @@ namespace NorvesLib::Core::Asset
             }
             return true;
         }
-    } // namespace
+    }
 #endif
 
     DerivedDataCache::DerivedDataCache()
@@ -365,4 +365,4 @@ namespace NorvesLib::Core::Asset
         return false;
     }
 #endif
-} // namespace NorvesLib::Core::Asset
+}

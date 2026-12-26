@@ -81,11 +81,15 @@ namespace NorvesLib::Core::Platform
         FileInfo Info;
     };
 
-    /** @brief ディレクトリや存在しないファイルでは失敗する。失敗時は出力を変えない。 */
+    /**
+     * @brief ファイルの大きさと最終更新時刻を返す。シンボリックリンクなどではリンク先の情報を返す。
+     * ディレクトリや存在しないファイルを指定した場合や、リンク先の情報を取得できない場合は失敗し、出力を変えない。
+     */
     FileOperationResult GetFileInfo(const Container::String& path, FileInfo& outInfo);
 
     /**
      * @brief 直下のファイルだけを列挙する。名前はディレクトリを含まない UTF-8。
+     * シンボリックリンクなどではリンク自体の情報を返す。
      * 空のディレクトリは成功し、存在しないディレクトリは NotFound で失敗する。失敗時は出力を変えない。
      */
     FileOperationResult EnumerateFiles(const Container::String& directory, Container::VariableArray<DirectoryFile>& outFiles);

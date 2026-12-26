@@ -5513,7 +5513,7 @@ namespace NorvesLib::Core::Rendering
             key->Fingerprint = fingerprint.ToString();
             return key;
         }
-    } // namespace
+    }
 
     bool LightingPass::LoadEnvironmentMap(const Container::String &path)
     {

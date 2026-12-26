@@ -56,4 +56,4 @@ namespace NorvesLib::Core::Asset
         mutable Thread::Mutex m_Mutex;
         DerivedDataCacheSettings m_Settings;
     };
-} // namespace NorvesLib::Core::Asset
+}

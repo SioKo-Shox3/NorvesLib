@@ -721,6 +721,37 @@ namespace NorvesLib::Core::Platform
         {
             return Failure(ERROR_DIRECTORY, "ファイルの代わりにディレクトリが指定されました");
         }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        {
+            // リンク先のファイルを開き、読み込むデータの大きさと更新時刻を取得する。
+            const HANDLE handle = CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return Failure(GetLastError(), "リンク先のファイルを開けません");
+            }
+            struct InfoHandle
+            {
+                HANDLE Value;
+                ~InfoHandle()
+                {
+                    CloseHandle(Value);
+                }
+            } owned{handle};
+
+            BY_HANDLE_FILE_INFORMATION target{};
+            if (!GetFileInformationByHandle(handle, &target))
+            {
+                const DWORD infoError = GetLastError();
+                return Failure(infoError, "リンク先のファイル情報を取得できません");
+            }
+            if (target.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                return Failure(ERROR_DIRECTORY, "リンク先がディレクトリです");
+            }
+            outInfo = MakeFileInfo(target.nFileSizeHigh, target.nFileSizeLow, target.ftLastWriteTime);
+            return Success();
+        }
         outInfo = MakeFileInfo(data.nFileSizeHigh, data.nFileSizeLow, data.ftLastWriteTime);
         return Success();
     }

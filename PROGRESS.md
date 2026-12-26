@@ -20249,3 +20249,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠（`.harness/runs/20261226-152341/`）: `G19-GR117-IBL-CACHE-verify-1-iter4.txt` は、取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DfgLut.cpp`・`IblGeneration.cpp`・`LightingPass.cpp`・`SceneView.cpp` のコンパイルと `Game.exe` のリンクの行がある。
 - 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。取り込んだ後の Release と RelWithDebInfo のビルドも回していない。
 - Next: タスクボードの統合。人が見るときの見どころは反復 1〜3 と同じ。
+- U5 ファイル情報の取得で、シンボリックリンクならリンク先の大きさと更新時刻を返す: 着地(直し 0 回)
