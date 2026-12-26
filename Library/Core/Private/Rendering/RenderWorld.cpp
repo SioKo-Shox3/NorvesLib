@@ -192,6 +192,7 @@ namespace NorvesLib::Core::Rendering
             m_PendingHitches.clear();
         }
         m_HitchDumpWriter.Stop();
+        SetFrameGPUTimeCollectionEnabled(false);
         if (m_bHitchTimingSubscribed)
         {
             m_RenderingCoordinator.RemoveGPUTimingSubscriber();
@@ -294,7 +295,7 @@ namespace NorvesLib::Core::Rendering
         if (m_bRenderScalePending.Exchange(false, std::memory_order_acq_rel))
         {
             request.RenderScale = m_PendingRenderScale.Load(std::memory_order_acquire);
-            request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetRenderScale()) >= RenderScaleEpsilon;
+            request.bHasRenderScale = std::abs(request.RenderScale - m_RenderingCoordinator.GetDisplayRenderScale()) >= RenderScaleEpsilon;
         }
 
         if (m_bHdrPresentationPending)
@@ -833,6 +834,30 @@ namespace NorvesLib::Core::Rendering
                         m_HitchDumpWriter.IsRunning() ? directory.c_str() : "なし");
     }
 
+    void RenderWorld::SetFrameGPUTimeCollectionEnabled(bool bEnabled)
+    {
+        if (!m_bInitialized || m_bFrameGPUTimeCollectionEnabled == bEnabled)
+        {
+            return;
+        }
+        if (bEnabled)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+        }
+        else
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+        }
+        m_bFrameGPUTimeCollectionEnabled = bEnabled;
+        m_CompletedFrameGPUTimes.clear();
+    }
+
+    void RenderWorld::ConsumeCompletedFrameGPUTimes(Container::VariableArray<FrameGPUTime>& outTimes)
+    {
+        outTimes.assign(m_CompletedFrameGPUTimes.begin(), m_CompletedFrameGPUTimes.end());
+        m_CompletedFrameGPUTimes.clear();
+    }
+
     void RenderWorld::ResetFrameStats()
     {
         m_PendingHitches.clear();
@@ -1033,6 +1058,15 @@ namespace NorvesLib::Core::Rendering
             if (!timing.bValid || !std::isfinite(timing.DurationMs) || timing.DurationMs < 0.0f)
             {
                 continue;
+            }
+            if (m_bFrameGPUTimeCollectionEnabled && timing.DurationMs > 0.0f && timing.PassName == FrameGPUScopeName)
+            {
+                constexpr size_t MaxFrameGPUTimes = 256;
+                if (m_CompletedFrameGPUTimes.size() >= MaxFrameGPUTimes)
+                {
+                    m_CompletedFrameGPUTimes.pop_front();
+                }
+                m_CompletedFrameGPUTimes.push_back({timing.FrameNumber, timing.DurationMs});
             }
             if (!previousTiming || previousTiming->FrameNumber != timing.FrameNumber)
             {

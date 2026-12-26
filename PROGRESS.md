@@ -19740,3 +19740,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 表の段を値の並びにし、CPU だけの DynamicResolutionController を足す: 着地(直し 0 回)
 - U2 一時資源のプールの所有権を共有にし、使わない資源を放す関数を足す: 着地(直し 0 回)
 - U3 大きさの変更で TAA の履歴を捨てた直後の数フレーム、履歴の混ぜを抑える: 着地(直し 0 回)
+- U4 RenderingCoordinator に軽い倍率の変更(SetDynamicRenderScale)を足し、パケットの値で描く: 着地(直し 0 回)
