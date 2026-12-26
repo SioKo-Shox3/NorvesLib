@@ -18574,3 +18574,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
   - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
 - U8 輪郭のマスクに専用の深度を持たせ、斜面でも消えず、対象までの距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 3（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 資源の名前 `HighlightDepth` を足し、`HighlightMaskPass` はマスクと一緒に専用の深度画像（D32_FLOAT）へ描く。深度テストと書き込みを有効にしたので、タグの付いた物どうしが重なると、描く順によらず最も手前のタグと深度が残る。
+  - `SceneDepth` は読むだけにした。「隠れた所も見せる」がオフのとき、`highlight_mask.frag` が自分の画素と、TAA のジッタの向きに隣り合う画素（最大 4 画素）の最も奥の深度を取り、自分の深度を 1 画素分の傾きだけ手前へ寄せて比べる。固定の深度バイアスは外した。
+  - `HighlightOutlinePass` は `SceneDepth` を読まず、輪郭の周囲 8 画素と中央のうち、タグのある最も手前の画素の `HighlightDepth` から距離を求めて弱める。半透明の物と隠れた物でも、対象までの距離で弱まる。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-044816/shader-check.txt`）。
+  - 斜面の計算: 逆 Z、深度 0.25、1 画素に 0.001 の傾き、横のジッタ −0.4375 画素のとき、比べる 2 画素の `SceneDepth` は 0.2504375 と 0.2494375 で、最も奥は 0.2494375。自分の深度は 0.25 + 0.001 + 0.25 × 0.0001 = 0.251025 へ寄せるので、手前と判定されてタグが残る。ジッタの 8 標本・縦横の傾き・逆 Z と標準 Z を組み合わせた 7,744 通りの平面でも、タグが欠けたものは 0 件だった。
+  - 距離の計算: 空を背にした半透明の物の倍率は、10 m で 1.0、85 m で 0.7、150 m で 0.4（近方面 0.1 m・遠方面 1000 m で深度へ直してから戻した値。逆 Z と標準 Z で同じ）。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-044816/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」にし、`HighlightComponent` を付けた物の斜めの面で輪郭がちらつかないこと。半透明の物と、「隠れた所も見せる」で見える物の輪郭が、遠いほど弱くなること。手前の遮蔽物の横で、輪郭の揺れ（1 画素以内）が気になるか。
+- Notes:
+  - G15-GR120-HIGHLIGHT-MEGA は、R8 のマスクと一緒に `HighlightDepth` にも深度を書く必要がある。書かないと、輪郭のパスがその物までの距離を求められず、重なりの前後も決まらない。`SceneDepth` との比較も `highlight_mask.frag` と同じやり方にそろえる。
+  - 判断: 輪郭のシェーダーで周囲の色を読む座標は、頂点から渡された UV をやめて画素の座標から求める形にした。全画面の三角形では同じ値になる。
+  - 既知の限界: `SceneDepth` がフレームごとに半画素以内でずれるので、手前の遮蔽物の縁では輪郭が 1 画素以内で揺れることがある。透け抜き（Masked）の材質では、抜けた所を含む面の形に輪郭が付く。どちらも完了の条件で認めた範囲。
