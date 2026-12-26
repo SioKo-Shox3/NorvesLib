@@ -19426,3 +19426,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR109-GPU-HISTORY 要起票: `FrameStatsHistory.h:142` は上限超過による破棄数と説明していますが、計測結果が 8 フレーム以内にそろわず期限切れになると、上限超過がなくても `RenderWorld.cpp:1075` 経由で `DroppedGPUTimingFrameCount` が増えます。
 - G19-GR109-GPU-HISTORY 要起票: 開発ビルドの Game をシーンの準備が終わって 120 フレーム以上動かしてから窓を最小化すると、ヒッチの警告が約 30 フレーム続けて出る(`--hitch-dump-dir` 指定時は JSON も書き出す)。最小化中の最長 100 ms の待ち(`ApplicationProcessor.cpp:3767-3773`)が `FrameMs` に入り、除外の印も付かないため。60 fps を超えて動いているときにフォーカスを外した場合も、背面の上限 30 fps の待ちで同じことが起きる。
+- U1 意図した待ちのフレームに除外の印を付け、捨てた GPU 計測の説明を直す: 着地(直し 0 回)

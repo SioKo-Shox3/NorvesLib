@@ -3818,6 +3818,12 @@ namespace NorvesLib::Core::Engine
         const float gtMs = static_cast<float>(
             static_cast<double>(Debug::FrameTimeline::NowTicks() - frameStatsStartTicks) * 1000.0 /
             static_cast<double>(Debug::FrameTimeline::TicksPerSecond()));
+        // 最小化中や背面での意図した待ちが FrameMs に入るため、ヒッチ判定と中央値の計算から除く。
+        // SuppressExplicit は SuppressMask に含まれるため、BuildSnapshot の分位点の計算からも除かれる。
+        if (pacing.bSkipRender || pacing.FrameRateLimit != display.FrameRateLimit)
+        {
+            frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::SuppressExplicit;
+        }
         GEngine->GetRenderWorld().EndFrameStats(gtMs, frameStatsFlags);
 #endif
 
