@@ -19335,3 +19335,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 上の流れは実機では確かめていない。
   - HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、次の窓の通知か設定の変更まで SDR のままになる（前の判断で許した動作。今回も変えていない）。
+
+## G19-GR107-QUALITY-TIERS 統合ブランチの取り込み 完了（2026-12-26、run 20261226-092217・反復 2）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込み、衝突した 3 つのファイルを解いた。`RenderWorld.h` と `RenderingCoordinator.h` の初期化の設定には、起動時のティアの設定（`InitialQualitySettings`）と HDR の表示の設定（`HdrPresentation`）の両方を残した。`ApplicationProcessor.cpp` は RenderWorld の初期化の後で、QualityManager を渡す処理と `RefreshDisplayHdr` の両方を呼ぶ。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[618/621] Linking CXX executable Game/Debug/Game.exe`）。
+- Next: 人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。既定（high）は今の描画と同じ見た目のはず。HDR の表示の切り替えとティアの切り替えを続けて行っても止まらないこと。
+- Notes:
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。
+  - 帳簿（`TASKS.md`・`PROGRESS.md`）の衝突は統合ブランチの側を採った。
