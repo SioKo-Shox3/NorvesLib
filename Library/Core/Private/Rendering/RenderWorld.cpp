@@ -10,6 +10,7 @@
 #include "Debug/Stats.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameTimeline.h"
+#include "Diagnostics/BuildInfo.h"
 #include "Rendering/VideoMemoryBudgetLogGate.h"
 #include <algorithm>
 #include <cmath>
@@ -171,9 +172,17 @@ namespace NorvesLib::Core::Rendering
         }
 
 #if NORVES_ENABLE_STATS
-        if (!m_PendingHitches.empty())
+        const bool bWriteReport = m_PerfReportRecorder.IsActive();
+        if (bWriteReport || !m_PendingHitches.empty())
         {
             CollectCompletedFrameTimings();
+        }
+        if (bWriteReport)
+        {
+            ProcessFrameBudgetSamples();
+        }
+        if (!m_PendingHitches.empty())
+        {
             const auto* newest = m_FrameStatsHistory.GetNewest();
             for (const auto& hitch : m_PendingHitches)
             {
@@ -184,6 +193,26 @@ namespace NorvesLib::Core::Rendering
             m_PendingHitches.clear();
         }
         m_HitchDumpWriter.Stop();
+        if (bWriteReport)
+        {
+            const auto history = GetFrameStatsSnapshot();
+            NorvesLib::Debug::PerfReportInfo info;
+            info.Configuration = Diagnostics::GetBuildInfo().Config;
+            GetResolution(info.Width, info.Height);
+            info.bVSync = IsVSyncEnabled();
+            info.Scene = m_PerfReportScene;
+            info.TickCount = m_RecordedFrameCount;
+            info.RenderedFrameCount = GetRenderedFrameCount();
+            info.HitchCount = GetHitchCount();
+            info.DroppedGPUTimingFrameCount = history.DroppedGPUTimingFrameCount;
+            info.DroppedRenderFrameTimingCount = history.DroppedRenderFrameTimingCount;
+            m_PerfReportRecorder.Write(info, m_PerfBudgetChecker, m_VideoMemoryBreakdown);
+        }
+        if (m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = false;
+        }
         if (m_bHitchTimingSubscribed)
         {
             m_RenderingCoordinator.RemoveGPUTimingSubscriber();
@@ -281,6 +310,7 @@ namespace NorvesLib::Core::Rendering
             memory.FixedPoolBytes = allocation.FixedPoolBytes;
             memory.NonPoolBytes = allocation.NonPoolBytes;
             memory.bNonPoolEstimated = allocation.bNonPoolEstimated;
+            m_bHasVideoMemoryPoolStats = true;
             UpdateUnaccountedVideoMemory();
         }
 #endif
@@ -804,6 +834,19 @@ namespace NorvesLib::Core::Rendering
             m_bPerfTraceTimingSubscribed = false;
         }
 
+        m_PerfReportRecorder.Start(settings.PerfReportPath);
+        m_PerfReportScene = settings.Scene;
+        if (m_PerfReportRecorder.IsActive() && !m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.AddGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = true;
+        }
+        else if (!m_PerfReportRecorder.IsActive() && m_bPerfReportTimingSubscribed)
+        {
+            m_RenderingCoordinator.RemoveGPUTimingSubscriber();
+            m_bPerfReportTimingSubscribed = false;
+        }
+
         NorvesLib::Debug::HitchDetectorSettings detectorSettings{};
         const bool bLoaded = NorvesLib::Debug::LoadHitchDetectorSettings(detectorSettings);
         m_HitchDetector.Configure(detectorSettings);
@@ -838,7 +881,10 @@ namespace NorvesLib::Core::Rendering
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
         m_PerfBudgetChecker.Reset();
+        m_PerfReportRecorder.Reset();
+        m_PerfReportScene.clear();
         m_VideoMemoryBreakdown = {};
+        m_bHasVideoMemoryPoolStats = false;
         m_UnreadGPUTimings.clear();
         m_UnreadDroppedGPUFrameCount = 0u;
         m_PreviousFrameStartTicks = 0;
@@ -985,6 +1031,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
         NorvesLib::Debug::LogHitchReport(report);
+        m_PerfReportRecorder.AddHitch(report);
     }
 
     void RenderWorld::AddFrameStatsFlags(uint32_t flags)
@@ -1036,7 +1083,7 @@ namespace NorvesLib::Core::Rendering
     void RenderWorld::UpdateUnaccountedVideoMemory()
     {
         auto& memory = m_VideoMemoryBreakdown;
-        memory.bUnaccountedValid = m_PoolBudgetValidFromTicks == 0 && memory.bHeapValid &&
+        memory.bUnaccountedValid = m_bHasVideoMemoryPoolStats && memory.bHeapValid &&
                                    !memory.bNonPoolEstimated && memory.bTransientPoolValid;
         memory.UnaccountedBytes = memory.bUnaccountedValid && memory.NonPoolBytes > memory.TransientPoolBytes
             ? memory.NonPoolBytes - memory.TransientPoolBytes : 0u;
@@ -1071,16 +1118,20 @@ namespace NorvesLib::Core::Rendering
             if (!record.bFrameBudgetProcessed)
             {
                 const float adjustedMs = NorvesLib::Debug::FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
-                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, std::max(adjustedMs, 0.0f), frameLimitScale);
+                const float frameMs = std::max(adjustedMs, 0.0f);
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, frameMs, frameLimitScale);
+                m_PerfReportRecorder.AddFrameMs(frameMs);
                 if (record.bGameThreadMsValid)
                 {
                     m_PerfBudgetChecker.AddSample(PerfBudgetItem::GameThread, frameNumber, record.GameThreadMs);
+                    m_PerfReportRecorder.AddGameThreadMs(record.GameThreadMs);
                 }
                 record.bFrameBudgetProcessed = true;
             }
             if (!record.bRenderThreadBudgetProcessed && record.bRenderThreadMsValid)
             {
                 m_PerfBudgetChecker.AddSample(PerfBudgetItem::RenderThread, frameNumber, record.RenderThreadMs);
+                m_PerfReportRecorder.AddRenderThreadMs(record.RenderThreadMs);
                 record.bRenderThreadBudgetProcessed = true;
             }
             if (!record.bGPUBudgetProcessed && record.bGPUTimingsReceived)
@@ -1088,12 +1139,14 @@ namespace NorvesLib::Core::Rendering
                 if (record.bGPUMsValid)
                 {
                     m_PerfBudgetChecker.AddSample(PerfBudgetItem::GPU, frameNumber, record.GPUMs);
+                    m_PerfReportRecorder.AddGPUMs(record.GPUMs);
                 }
                 for (const auto& pass : record.Passes)
                 {
                     if (const auto* name = m_FrameStatsHistory.FindPassName(pass.NameIndex))
                     {
                         m_PerfBudgetChecker.AddPassSample(*name, frameNumber, pass.GPUMs);
+                        m_PerfReportRecorder.AddPassMs(*name, pass.GPUMs);
                     }
                 }
                 m_PerfBudgetChecker.EndPassSamples(frameNumber);

@@ -9,6 +9,7 @@
 #if NORVES_ENABLE_STATS
 #include "Core/Public/Container/Containers.h"
 #include "Core/Public/Debug/FrameStatsHistory.h"
+#include "Core/Public/Debug/PerfBudget.h"
 #include "Core/Public/Input/IInputController.h"
 #include "Core/Public/Input/InputRouter.h"
 #endif
@@ -58,6 +59,7 @@ namespace Game::Debug
 #if NORVES_ENABLE_STATS
         void SetWindowOpen(bool bOpen);
         void DrawFrameStats(double now);
+        void DrawPassTimings(const NorvesLib::Debug::PerfBudgetChecker& checker);
 
         // 窓を閉じても F3 を受け取れるよう、入力の登録はビューを外すまで保つ。
         NorvesLib::Core::Input::InputRouter* m_pInputRouter = nullptr;

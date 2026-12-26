@@ -2545,6 +2545,8 @@ namespace NorvesLib::Core::Engine
             Rendering::FrameDiagnosticsSettings diagnostics;
             const String perfTracePrefix = TEXT("--perf-trace=");
             const String hitchDumpPrefix = TEXT("--hitch-dump-dir=");
+            const String perfReportPrefix = TEXT("--perf-report=");
+            const String scenePrefix = TEXT("--scene=");
             for (const String& argument : config.Arguments)
             {
                 if (argument == TEXT("--no-gpu-timing"))
@@ -2561,6 +2563,21 @@ namespace NorvesLib::Core::Engine
                          argument.substr(0, hitchDumpPrefix.size()) == hitchDumpPrefix)
                 {
                     diagnostics.HitchDumpDirectory = argument.substr(hitchDumpPrefix.size());
+                }
+                else if (argument.size() >= perfReportPrefix.size() &&
+                         argument.substr(0, perfReportPrefix.size()) == perfReportPrefix)
+                {
+                    if (argument.size() == perfReportPrefix.size())
+                    {
+                        LOG_WARNING("--perf-report= の出力先が空なので、この指定を無視します。");
+                        continue;
+                    }
+                    diagnostics.PerfReportPath = argument.substr(perfReportPrefix.size());
+                }
+                else if (argument.size() >= scenePrefix.size() &&
+                         argument.substr(0, scenePrefix.size()) == scenePrefix)
+                {
+                    diagnostics.Scene = argument.substr(scenePrefix.size());
                 }
             }
             GEngine->GetRenderWorld().ConfigureFrameDiagnostics(diagnostics);

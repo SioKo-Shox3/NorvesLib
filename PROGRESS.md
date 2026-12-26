@@ -19597,3 +19597,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 履歴の計測値を予算の判定へ流す: 着地(直し 0 回)
 - U6 性能の報告の集計と JSON の書き出し: 着地(直し 0 回)
 - U4 統計の窓の F3 での開閉と、時間の分位・パスごとの GPU の表: 着地(直し 0 回)
+- U7 `--perf-report` の接続と、統計の窓の違反・ヒッチ・ビデオメモリ: 着地(直し 0 回)
