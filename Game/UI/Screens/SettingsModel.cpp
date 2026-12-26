@@ -110,7 +110,7 @@ namespace Game::UI
             return kLanguageCount;
         }
 
-        bool TryActivateLanguage(StringTable& strings, const char* code)
+        bool TryActivateLanguage(StringTable& strings, Container::AnsiStringView code)
         {
             if (strings.SetActiveLanguage(code))
             {
@@ -129,12 +129,18 @@ namespace Game::UI
             const size_t index = FindLanguage(saved);
             if (index == kLanguageCount)
             {
-                NORVES_LOG_WARNING("SettingsModel", "保存した言語「%.*s」には対応していません。",
-                                   static_cast<int>(saved.size()), saved.data());
+                NORVES_LOG_WARNING("SettingsModel", "保存した言語には対応していません。");
             }
             else if (!TryActivateLanguage(strings, kLanguages[index].Code))
             {
                 NORVES_LOG_WARNING("SettingsModel", "保存した言語「%s」に切り替えられませんでした。", kLanguages[index].Code);
+            }
+
+            // Canvas を作らない起動では、UI の初期化で既定の言語が選ばれない。
+            const auto defaultLanguage = UiSystemInitDesc{}.DefaultLanguage;
+            if (strings.GetActiveLanguage().empty() && saved != defaultLanguage)
+            {
+                TryActivateLanguage(strings, defaultLanguage);
             }
         }
 
