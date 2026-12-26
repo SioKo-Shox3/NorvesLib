@@ -845,6 +845,7 @@ namespace NorvesLib::Core::Rendering
 
     void MegaGeometryPass::Shutdown()
     {
+        SetHighlightPlanEnabled(false);
 #if NORVES_ENABLE_STATS
         m_ObjectIdRedrawRecord = {};
         m_ObjectIdRedrawPipelines = {};
@@ -1030,6 +1031,7 @@ namespace NorvesLib::Core::Rendering
 
         m_Instances.clear();
         m_LodCrossfadePositions.clear();
+        m_HighlightPositions.clear();
         m_SectionLodCrossfadeStamps.clear();
         m_LodCrossfadeStamp = 0;
         m_SceneInstanceDeltas.clear();
@@ -1059,6 +1061,7 @@ namespace NorvesLib::Core::Rendering
         std::memcpy(instance.PreviousWorldMatrix, &proxy.PreviousWorldTransform, sizeof(float) * 16);
         instance.Tint = PackLODCrossfadeIntoTint(proxy.Tint, proxy.LODCrossfadeValue);
         instance.bLodCrossfade = proxy.LODCrossfadeValue != 0.0f;
+        instance.Highlight = SanitizeHighlightTag(proxy.Highlight);
         instance.VariationSeed = proxy.VariationSeed;
         instance.bCastShadow = proxy.bCastShadow;
         instance.WorldBounds = proxy.WorldBounds;
@@ -1066,7 +1069,7 @@ namespace NorvesLib::Core::Rendering
         return instance;
     }
 
-    void MegaGeometryPass::UpdateLodCrossfadePosition(size_t position)
+    void MegaGeometryPass::UpdateInstancePositions(size_t position)
     {
         if (m_Instances[position].bLodCrossfade)
         {
@@ -1075,6 +1078,14 @@ namespace NorvesLib::Core::Rendering
         else if (!m_LodCrossfadePositions.empty())
         {
             m_LodCrossfadePositions.erase(position);
+        }
+        if (m_Instances[position].Highlight != HighlightTag::None)
+        {
+            m_HighlightPositions.insert(position);
+        }
+        else if (!m_HighlightPositions.empty())
+        {
+            m_HighlightPositions.erase(position);
         }
     }
 
@@ -1341,6 +1352,10 @@ namespace NorvesLib::Core::Rendering
                 {
                     m_LodCrossfadePositions.erase(entry.Position);
                 }
+                if (entry.Instance.Highlight != HighlightTag::None)
+                {
+                    m_HighlightPositions.erase(entry.Position);
+                }
                 if (entry.NewPosition != NoPosition)
                 {
                     continue;
@@ -1407,7 +1422,7 @@ namespace NorvesLib::Core::Rendering
                 }
 
                 m_Instances[position] = MakeMegaMeshInstance(proxies[position]);
-                UpdateLodCrossfadePosition(position);
+                UpdateInstancePositions(position);
                 if (plan.bStructural && plan.Previous == NoPosition)
                 {
                     const uint32_t tableSlot = proxies[position].SceneSlot;
@@ -1450,7 +1465,7 @@ namespace NorvesLib::Core::Rendering
             {
                 const MegaMeshInstance before = m_Instances[position];
                 m_Instances[position] = MakeMegaMeshInstance(proxies[position]);
-                UpdateLodCrossfadePosition(position);
+                UpdateInstancePositions(position);
                 m_Instances[position].TableSlot = before.TableSlot;
                 NoteShadowPatched(position, before, m_Instances[position]);
                 MarkSceneTableDirty(position);
@@ -1476,6 +1491,7 @@ namespace NorvesLib::Core::Rendering
                         actual.Handle.Id == expected.Handle.Id &&
                         actual.bCastShadow == expected.bCastShadow && actual.Tint == expected.Tint &&
                         actual.bLodCrossfade == expected.bLodCrossfade &&
+                        actual.Highlight == expected.Highlight &&
                         actual.VariationSeed == expected.VariationSeed &&
                         std::memcmp(actual.WorldMatrix, expected.WorldMatrix, sizeof(expected.WorldMatrix)) == 0 &&
                         std::memcmp(actual.PreviousWorldMatrix, expected.PreviousWorldMatrix,
@@ -1536,6 +1552,7 @@ namespace NorvesLib::Core::Rendering
             BeginShadowRebuild(false);
             m_Instances.clear();
             m_LodCrossfadePositions.clear();
+            m_HighlightPositions.clear();
             m_InstanceSourceRevision = bFromMirror ? context.SnapshotMegaRevision : 0;
             m_InstanceSourceProxies = bFromMirror ? static_cast<const void *>(context.SnapshotMegaGeometryProxies) : nullptr;
 
@@ -1555,6 +1572,10 @@ namespace NorvesLib::Core::Rendering
                     if (m_Instances.back().bLodCrossfade)
                     {
                         m_LodCrossfadePositions.insert(m_Instances.size() - 1u);
+                    }
+                    if (m_Instances.back().Highlight != HighlightTag::None)
+                    {
+                        m_HighlightPositions.insert(m_Instances.size() - 1u);
                     }
                 }
                 // 無効な proxy を除いた並びは写しの位置と対応しない。揃うまで差分の起点にしない
@@ -2004,6 +2025,10 @@ namespace NorvesLib::Core::Rendering
 
     MegaGeometryPass::PreparedFrameAction MegaGeometryPass::PrepareFrame(ViewRenderContext &context, RenderGraphResources *resources)
     {
+        if (m_HighlightPlan.Draw.bValid)
+        {
+            m_HighlightPlan = HighlightDrawPlan{};
+        }
 #if NORVES_ENABLE_STATS
         // 空の描画やビジビリティバッファの経路でも、前のビューの間接描画は使わない。
         if (m_bObjectIdRedrawRecordEnabled)
@@ -3867,6 +3892,10 @@ namespace NorvesLib::Core::Rendering
         NORVES_PROFILE_SCOPE("MegaGeometryPass.RecordFrameCommand");
         ScopedGpuTimestamp gpuTimestamp(commandList, "MegaGeometry");
 
+        if (m_HighlightPlan.Draw.bValid)
+        {
+            m_HighlightPlan = HighlightDrawPlan{};
+        }
 #if NORVES_ENABLE_STATS
         // 同じフレームでも、次のカリングは共通の間接描画バッファを使い回す。
         if (m_bObjectIdRedrawRecordEnabled)
@@ -5760,10 +5789,101 @@ namespace NorvesLib::Core::Rendering
                                    RHI::ResourceState::Common);
         }
 
+        // どの描画経路でも、全パスの記録後に同じカリング結果を参照する。
+        if (m_bHighlightPlanEnabled && !m_HighlightPositions.empty())
+        {
+            auto &plan = m_HighlightPlan;
+            for (const size_t position : m_HighlightPositions)
+            {
+                if (position >= m_SceneInstanceRows.size() || position >= m_Instances.size())
+                {
+                    continue;
+                }
+                const uint32_t row = m_SceneInstanceRows[position];
+                if (row >= instanceTable.size())
+                {
+                    continue;
+                }
+                const uint32_t meshIndex = instanceTable[row].MeshIndex;
+                if (meshIndex >= tables.Meshes.size())
+                {
+                    continue;
+                }
+                const GPUMegaMesh &mesh = tables.Meshes[meshIndex];
+                const uint32_t section = mesh.SectionIndex;
+                if (section >= sectionCount)
+                {
+                    continue;
+                }
+
+                // 描画行を持つ個体が一つもなければ、バッファの参照も区間の表も作らない。
+                if (plan.TaggedRows.empty())
+                {
+                    buildVisibilityPlan(plan.Draw);
+                    plan.RowCount = static_cast<uint32_t>(instanceTable.size());
+                    plan.TaggedRows.reserve(m_HighlightPositions.size());
+                    plan.SectionCapacities.resize(sectionCount, 0u);
+                    plan.FrameSerial = frameSerial;
+                    plan.ViewId = command.ViewId;
+                    plan.ViewportId = command.ViewportId;
+                }
+                plan.TaggedRows.push_back({row, m_Instances[position].Highlight});
+
+                // 同じクラスタは両パスを合わせて最大 1 回だけ積まれる。加算のたびに記録できる数で抑える。
+                const uint64_t limit = plan.Draw.bCompactRecords
+                    ? plan.Draw.RecordSlots
+                    : static_cast<uint64_t>(plan.Draw.Sections[section].Capacity) * plan.Draw.PassCount;
+                uint32_t &capacity = plan.SectionCapacities[section];
+                capacity = static_cast<uint32_t>(std::min(limit, static_cast<uint64_t>(capacity) + mesh.ClusterCount));
+            }
+        }
+
         ReleaseStaleBuffers();
 #if NORVES_BUILD_DEVELOPMENT
         UpdateGpuSceneVram();
 #endif
+    }
+
+    void MegaGeometryPass::SetHighlightPlanEnabled(bool bEnabled)
+    {
+        m_bHighlightPlanEnabled = bEnabled;
+        if (!bEnabled && m_HighlightPlan.Draw.bValid)
+        {
+            m_HighlightPlan = HighlightDrawPlan{};
+        }
+    }
+
+    bool MegaGeometryPass::HasHighlightInstances(const ViewRenderContext& context)
+    {
+        if (context.SnapshotMegaMirror)
+        {
+            return context.SnapshotMegaMirror->GetHighlightCount() != 0;
+        }
+        if (context.SnapshotMegaGeometryProxies)
+        {
+            for (const MegaGeometryProxy& proxy : *context.SnapshotMegaGeometryProxies)
+            {
+                if (proxy.IsHighlighted())
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    const MegaGeometryPass::HighlightDrawPlan* MegaGeometryPass::FindHighlightDrawPlan(const ViewRenderContext& context) const
+    {
+        const auto& plan = m_HighlightPlan;
+        const auto* viewport = context.CurrentViewport;
+        if (m_bHighlightPlanEnabled && plan.Draw.bValid &&
+            plan.FrameSerial == context.ResolveRenderFrameSerial() &&
+            plan.ViewId == (viewport ? viewport->ViewId : UINT32_MAX) &&
+            plan.ViewportId == (viewport ? viewport->ViewportId : UINT32_MAX))
+        {
+            return &plan;
+        }
+        return nullptr;
     }
 
 #if NORVES_ENABLE_STATS
@@ -6032,7 +6152,7 @@ namespace NorvesLib::Core::Rendering
         // VSM のキャッシュ: 並びが変わるので、次に表を作るときに今の並びと鍵で引いて比べる
         BeginShadowRebuild(true);
         m_Instances.push_back(instance);
-        UpdateLodCrossfadePosition(m_Instances.size() - 1u);
+        UpdateInstancePositions(m_Instances.size() - 1u);
         m_InstanceSourceRevision = 0;
         m_InstanceSourceProxies = nullptr;
         // 前のフレームの HZB の契約: 席の表を決め直すので全量の再同期として数える
@@ -6048,6 +6168,7 @@ namespace NorvesLib::Core::Rendering
         BeginShadowRebuild(false);
         m_Instances.clear();
         m_LodCrossfadePositions.clear();
+        m_HighlightPositions.clear();
         FlushShadowRebuildWithoutInstances();
         m_InstanceSourceRevision = 0;
         m_InstanceSourceProxies = nullptr;
