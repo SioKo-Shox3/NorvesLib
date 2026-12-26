@@ -11613,7 +11613,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR109-GPU-HISTORY
 
 ## G19-GR107-QUALITY-TIERS-P1: 初期化済みの RenderingCoordinator で Initialize をもう一度呼んでも、品質の設定の値だけが書き換わらないようにする
-- status: todo
+- status: done
 - after: G19-GR107-QUALITY-TIERS
 - done-when: (1) 初期化済みの `RenderingCoordinator` で `Initialize` をもう一度呼ぶと、渡した設定に関わらず何も変えずに真を返す。`m_QualitySettings` と、そこから決まる `m_bRTGIEnabled`・`m_DDGIVolume` は呼ぶ前の値のまま。Low で初期化した後に High の設定でもう一度呼んでも、`GetQualitySettings().Shadow.Resolution` は 1024 のままで、`ShadowMapPass` が使う解像度と一致する。(2) 最初の `Initialize` と、`Shutdown` の後の `Initialize` では、今どおり `InitialQualitySettings` を `m_QualitySettings`・GI の有効な設定・SceneView の各パスへ反映する。`Initialize` の前に `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値も今どおり効く。(3) 実行中のティアの切り替え（`ApplyQualityTier`）の動作は変えない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
