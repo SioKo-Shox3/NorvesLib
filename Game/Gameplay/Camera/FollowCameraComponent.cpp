@@ -85,6 +85,35 @@ namespace Game::Gameplay
         m_MeasuredYawRate = 0;
         return true;
     }
+    bool FollowCameraComponent::CutToHeading(float headingDegrees, float dt)
+    {
+        if (!std::isfinite(headingDegrees))
+            return false;
+
+        // 姿勢を求め直せなくても、移動前の姿勢を再適用せずに次の更新を迎える。
+        m_bHasPose = false;
+        m_bFollowInitialized = false;
+        m_FollowVelocity = {};
+        m_bPreviousSubjectValid = false;
+        m_State = {};
+        m_YawVelocity = m_FovVelocity = m_FocusVelocity = 0;
+        m_MeasuredYawRate = 0;
+        m_bPreviousTickYawValid = false;
+        m_TimeSinceLook = 0;
+        m_Trauma = m_ShakeTime = 0;
+        m_bClingContinuing = false;
+        ClearLockOn();
+        SetYaw(headingDegrees + 180.f);
+        m_PreviousClingTargetYaw = GetYaw();
+
+        if (auto* owner = GetOwner())
+            if (auto* camera = owner->GetComponent<Core::Component::CameraComponent>())
+                camera->MarkCameraCut();
+
+        // 衝突判定は dt が 0 だと休止する。
+        UpdateCamera(std::isfinite(dt) && dt > 0 ? dt : 1.f / 60.f, true);
+        return m_bHasPose;
+    }
     bool FollowCameraComponent::SetViewSource(Core::Entity* view)
     {
         auto* owner = GetOwner();
@@ -199,12 +228,18 @@ namespace Game::Gameplay
         if (std::isfinite(length) && length > 1e-5f)
             view->SetRotation(Math::QuaternionUtils::LookRotation(direction / length, Math::Vector3::UnitY));
     }
-    void FollowCameraComponent::UpdateCamera(float dt)
+    void FollowCameraComponent::UpdateCamera(float dt, bool bCameraCut)
     {
+        // カットは同じフレーム内の再計算なので、ヨーの変化を速度に数えない。
+        if (bCameraCut)
+        {
+            UpdateCameraBody(dt, true);
+            return;
+        }
         // 途中の戻りと例外の再送出でも、全てのヨー変更後の実測を確定する。
         try
         {
-            UpdateCameraBody(dt);
+            UpdateCameraBody(dt, false);
         }
         catch (...)
         {
@@ -222,9 +257,9 @@ namespace Game::Gameplay
         m_PreviousTickYaw = tickYaw;
         m_bPreviousTickYawValid = true;
     }
-    void FollowCameraComponent::UpdateCameraBody(float dt)
+    void FollowCameraComponent::UpdateCameraBody(float dt, bool bCameraCut)
     {
-        const bool bValidYawDeltaTime = std::isfinite(dt) && dt > 0;
+        const bool bValidYawDeltaTime = !bCameraCut && std::isfinite(dt) && dt > 0;
         // 途中で更新に失敗した場合、古い目標位置を次の区間に使わない。
         const bool bPreviousSubjectValid = m_bPreviousSubjectValid;
         m_bPreviousSubjectValid = false;
@@ -376,8 +411,10 @@ namespace Game::Gameplay
             const float wanted = std::min(
                 adjusted.BaseFov + m_Profile.FovGain * speed * speed * adjusted.SpeedEffectsStrength,
                 kFollowCameraMaximumFov);
-            if (Math::TryCriticalDamp(fov, m_FovVelocity, wanted, m_Profile.FovHalfLife, dt) &&
-                fov != camera->GetFieldOfView())
+            if (bCameraCut)
+                camera->SetFieldOfView(wanted);
+            else if (Math::TryCriticalDamp(fov, m_FovVelocity, wanted, m_Profile.FovHalfLife, dt) &&
+                     fov != camera->GetFieldOfView())
                 camera->SetFieldOfView(fov);
             if (m_Profile.bAutoFocus)
             {
@@ -400,13 +437,16 @@ namespace Game::Gameplay
                 float current = camera->GetFocusDistance();
                 if (current <= 0)
                     current = focus;
-                if (Math::TryCriticalDamp(current, m_FocusVelocity, focus, m_Profile.FocusHalfLife, dt) &&
-                    current != camera->GetFocusDistance())
+                if (bCameraCut)
+                    (void)camera->SetFocusDistance(focus);
+                else if (Math::TryCriticalDamp(current, m_FocusVelocity, focus, m_Profile.FocusHalfLife, dt) &&
+                         current != camera->GetFocusDistance())
                     (void)camera->SetFocusDistance(current);
             }
         }
         m_Trauma = std::max(0.f, m_Trauma - m_Profile.TraumaDecay * dt);
-        m_ShakeTime = std::fmod(m_ShakeTime + dt, 1000.f);
+        if (!bCameraCut)
+            m_ShakeTime = std::fmod(m_ShakeTime + dt, 1000.f);
         const float shake = m_Trauma * m_Trauma * adjusted.ShakeStrength * .01745329252f;
         if (shake > 0)
             pose.rotation = pose.rotation *
