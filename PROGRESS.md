@@ -19598,3 +19598,32 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 性能の報告の集計と JSON の書き出し: 着地(直し 0 回)
 - U4 統計の窓の F3 での開閉と、時間の分位・パスごとの GPU の表: 着地(直し 0 回)
 - U7 `--perf-report` の接続と、統計の窓の違反・ヒッチ・ビデオメモリ: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 性能の予算・報告・統計の窓 完了（2026-12-26、run 20261226-102131・反復 2）
+- Done:
+  - `Assets/Config/perf_budget.json`: 値があるのは `frame_ms = 16.6` だけ。GPU・GameThread・RenderThread・パス・ビデオメモリ・ヒッチの項目は null（人が決める）。
+  - `PerfBudgetChecker`: 項目ごとに直近 60 標本の p95 を予算と比べ、直近 60 回の判定のうち 45 回以上の超過で違反に入り、15 回以下で抜ける。予算の無い項目・null・除外の印のあるフレーム（起動直後・ロード中）は見ない。違反はログに出し、統計の窓で赤字にする。
+  - ビデオメモリの内訳（`RenderWorld::GetVideoMemoryBreakdown`）: ヒープの使用量と予算、3 つのプールの目標、固定のプール、プール以外、一時テクスチャとバッファのプール、数えていない分。予算の 90% を超えたら警告する（85% を下回ると解除）。
+  - `--perf-report=<json>`: 終了時に、構成・解像度・フレーム数・frame/GT/RT/GPU の p50・p95・p99、パスごとの p50・p95・max、ヒッチ、予算の違反、ビデオメモリの内訳を 1 つの JSON に書く。
+  - 統計の窓（`--imgui`）: F3 で開閉。時間の分位の表、パスごとの GPU の表（上位 8 件と全件の切り替え）、予算の列と「超過」の赤字、ヒッチの数と違反の累計、ビデオメモリの節。
+  - `Scripts/CheckCaptureMetrics.py`: `--budget <json>` と `--no-stale-check`。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter2-verify-debug-game.txt`: 全部を取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。
+  - `G19-GR109-BUDGET-VIEW-iter2-U7-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。Release では今回の機能が消える。
+  - `G19-GR109-BUDGET-VIEW-iter2-U3-budget-check.txt`: `--budget` は予算に入る組で 0、超える組で 1。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験（作らない・回さない決まり。`PerfBudgetCheckerTest` と試験用の `Fixtures/PerfBudget/` は作っていない）。撮影・計測の確かめは回さない決まり。PowerShell の verify はこの PC では未確認。
+- 人が見るときの見どころ（開発ビルドを `--imgui` で起動。荒野などの重いシーンが分かりやすい）:
+  - F3 で「Engine Statistics」の窓が閉じ、もう一度押すと開く。Rendering3DTest でも、この間はワイヤーフレームに切り替わらない。
+  - 「直近のフレームの時間」のフレーム間隔の予算が 16.600 と出て、重い状態が続くと行が赤字の「超過」になる。
+  - 「パスごとの GPU 時間」の「全件を表示」と、「ビデオメモリ」の各行。
+  - `--perf-report=out/perf.json` を付けて終了すると、JSON ができる。
+- Next: ランナーの評価。予算の残りの値は人が決めて `perf_budget.json` に書く。
+- Notes:
+  - 採った判断: 垂直同期が有効な間は、フレーム間隔だけ予算の 1.1 倍を超えたときに超過とみなす。60 Hz の画面では間隔が約 16.67 ms にそろい、16.6 ms を必ず超えるため。報告の分位は実測のまま。
+  - 採った判断: 判定の窓（60 標本）と入り・抜けの回数（45・15）は実測の根拠がない仮の値。
+  - 採った判断: `paths` の外の `RenderGPUTimingTypes.h` と `RenderingCoordinator.cpp` に計 5 行を足した。一時テクスチャとバッファのプールの使用量を RenderThread から受け取る道が無く、done-when (5) を満たせないため。
+  - 採った判断: `--imgui` の間、F3 は統計の窓が先に受け取る。`--imgui` が無いときの F3 は今までどおり。
+  - 既知の限界: 終了時に待つ処理を足していないので、最後の 1 フレームの間隔と、まだ届いていない GPU の結果は報告に入らない。
+  - 既知の限界: 報告のシーンの名前は起動引数 `--scene=` の値。ランチャーから選んだシーンは null になる。
+  - 既知の限界: ビデオメモリの上限が取れない環境では、プールの目標が統計の窓で「未計測」と出る（報告の JSON は `limited: false`）。
