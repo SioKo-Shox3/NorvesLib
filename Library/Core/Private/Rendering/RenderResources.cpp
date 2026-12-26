@@ -418,6 +418,15 @@ namespace NorvesLib::Core::Rendering
                    : 0;
     }
 
+    void TextureResources::ReleaseCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (impl && impl->TextureAssets)
+        {
+            impl->TextureAssets->ReleaseCachedTexture(path, colorEncoding);
+        }
+    }
+
     uint32_t TextureResources::CreateTextureAsyncFromPixels(
         const TextureCreateInfo &createInfo,
         Container::VariableArray<uint8_t> pixels,

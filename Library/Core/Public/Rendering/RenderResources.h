@@ -113,6 +113,17 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        /// LoadTexture または LoadTextureAsync で読んだテクスチャをエンジンのキャッシュから 1 件外して手放す。
+        /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
+        /// 同じ path と colorEncoding で読み込んだ全員がハンドルを共有する。参照数は数えないため、唯一の利用者だけが呼べる。
+        /// ほかに利用者がいると、その利用者のハンドルも無効になる。
+        /// 呼んだ時点でハンドルからテクスチャを取得できなくなる。GPU メモリは ReleaseTexture と同じく、提出完了まで返さない。
+        /// 描画に渡したフレームが残っていると、そのフレームでは代わりのテクスチャが使われる。描画に使い終えてから呼ぶこと。
+        /// 同じ path と colorEncoding で読み込み中なら、結果は GPU にもキャッシュにも残さず、待っていたコールバックに無効なハンドルを渡す。
+        /// 次の LoadTextureAsync で読み込み直す。キャッシュにも読み込み中の要求にもなければ何もしない。
+        /// FlushCompletedTextureLoads と同じ GameThread から呼ぶ。読み込みのコールバックの中から呼んでもよい。
+        void ReleaseCachedTexture(const Container::String &path,
+                                  TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
         /// CPU の画素からテクスチャを作る要求を積む。GameThread がアセットの GPU の窓の外で作成するのを防ぐ。
         /// 非圧縮の色形式の 2D（TextureType::Texture2D）で、レンダーターゲットや深度ステンシルには使わない。
         /// 部分常駐を使わず、ミップ 0 の画素だけを渡す。幅・高さは 1 以上、深さと配列の要素数は 1 とする。
