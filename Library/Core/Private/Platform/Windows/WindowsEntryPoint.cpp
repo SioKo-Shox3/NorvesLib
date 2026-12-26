@@ -222,6 +222,7 @@ int WINAPI WinMain(
         config.bLogToStdout = false;
     }
 
+    bool bSessionRecorded = false;
     if (Diagnostics::AreCrashHandlersInstalled())
     {
         Diagnostics::ConfigureStorage(config);
@@ -241,12 +242,16 @@ int WINAPI WinMain(
             config.LogFileName = alternateName;
         }
 #else
-        Diagnostics::BeginCrashSession(directory, nullptr, nullptr);
+        const auto session = Diagnostics::BeginCrashSession(directory, nullptr, nullptr);
 #endif
+        bSessionRecorded = session.bRecorded;
     }
 
     const int result = Boot::LaunchApplication(config);
-    Diagnostics::EndCrashSession();
+    if (bSessionRecorded)
+    {
+        Diagnostics::EndCrashSession();
+    }
     Diagnostics::ShutdownCrashReporter();
     return result;
 }

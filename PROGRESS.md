@@ -19698,3 +19698,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
 - Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
 - U27 クラッシュの報告が記憶する一時フォルダを TEMP、TMP、GetTempPathW の順で決める: 着地(直し 0 回)
+- U26 前回を判定できないときは今回のログを別名で開き、切り替えた先にも退避し、WinMain が記録の成否を受け取る: 着地(直し 0 回)

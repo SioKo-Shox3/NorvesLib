@@ -157,13 +157,25 @@ namespace NorvesLib::Core::Diagnostics
             return Platform::JoinPath(reports, ".session");
         }
 
-        void ReadSession(const String& path, SessionCandidate& candidate)
+        enum class SessionReadResult : uint8_t
+        {
+            Missing,
+            Read,
+            Unreadable
+        };
+
+        SessionReadResult ReadSession(const String& path, SessionCandidate& candidate)
         {
             const auto read = Platform::ReadFileBytes(path, candidate.Bytes, MaxSessionBytes);
-            if (read.bSuccess && !candidate.Bytes.empty())
+            if (!read.bSuccess)
+            {
+                return read.Kind == Platform::FileErrorKind::NotFound ? SessionReadResult::Missing : SessionReadResult::Unreadable;
+            }
+            if (!candidate.Bytes.empty())
             {
                 ParseSession({reinterpret_cast<const char*>(candidate.Bytes.data()), candidate.Bytes.size()}, candidate.Info);
             }
+            return SessionReadResult::Read;
         }
 
         struct UnknownExit
@@ -174,7 +186,8 @@ namespace NorvesLib::Core::Diagnostics
             bool bLogRequired = false;
         };
 
-        void ReadPreviousSession(UnknownExit& previous)
+        // 片方が読めなくても、もう片方に有効な印があれば退避に使う。戻り値は前回を判定できたかどうか。
+        bool ReadPreviousSession(UnknownExit& previous)
         {
             wchar_t requested[CrashPathChars], fallback[CrashPathChars];
             GetRequestedCrashReportsDirectory(requested);
@@ -183,14 +196,9 @@ namespace NorvesLib::Core::Diagnostics
             const String requestedPath = SessionPath(requested);
             const String fallbackPath = SessionPath(fallback);
             SessionCandidate primary, temp;
-            if (!requestedPath.empty())
-            {
-                ReadSession(requestedPath, primary);
-            }
-            if (!fallbackPath.empty() && !IsSameFile(requestedPath, fallbackPath))
-            {
-                ReadSession(fallbackPath, temp);
-            }
+            const auto primaryRead = *requested ? ReadSession(requestedPath, primary) : SessionReadResult::Missing;
+            const auto tempRead = *fallback && !IsSameFile(requestedPath, fallbackPath)
+                ? ReadSession(fallbackPath, temp) : SessionReadResult::Missing;
 
             // 旧形式同士でも running を優先する。両方が running で開始時刻も同じなら指定先を使う。
             const bool bPreferTemp = temp.Info.State != PreviousSessionState::None &&
@@ -200,6 +208,14 @@ namespace NorvesLib::Core::Diagnostics
             auto& selected = bPreferTemp ? temp : primary;
             g_previous = selected.Info;
             previous.Session.swap(selected.Bytes);
+
+            if (primaryRead == SessionReadResult::Unreadable || tempRead == SessionReadResult::Unreadable)
+            {
+                return false;
+            }
+            // 有効な印が無い場合、どちらにも .session が無いときだけ前回の記録が無いと判断できる。
+            return g_previous.State != PreviousSessionState::None ||
+                   (primaryRead == SessionReadResult::Missing && tempRead == SessionReadResult::Missing);
         }
 
         bool CreateUnknownExitDirectory(const String& reports, String& directory)
@@ -324,9 +340,8 @@ namespace NorvesLib::Core::Diagnostics
             {
                 return false;
             }
-            // .session だけを書き直す場合は、退避済みのファイルを作り直さない。
-            return g_previous.State != PreviousSessionState::Running || g_previous.UnknownExitDirectory[0] ||
-                   SaveUnknownExit(reports, previous);
+            // 保存先を切り替えたときも、今回の .session を書く前に同じ内容をそこへ退避する。
+            return g_previous.State != PreviousSessionState::Running || SaveUnknownExit(reports, previous);
         }
 
         bool WriteRunning(const String& reports, const String& prefix, const char* logPath)
@@ -384,10 +399,16 @@ namespace NorvesLib::Core::Diagnostics
 
         const uint64_t startTime = Platform::GetCrashUtcFileTime();
         UnknownExit previous;
+        bool bPreviousSessionKnown = false;
         bool bSameLogFile = false;
+        const auto shouldUseAlternateLog = [&](bool bRecorded)
+        {
+            return currentLogPathUtf8 && (!bPreviousSessionKnown ||
+                (bSameLogFile && previous.bLogRequired && (!g_previous.bCopiedLog || !bRecorded)));
+        };
         try
         {
-            ReadPreviousSession(previous);
+            const bool bMarkersKnown = ReadPreviousSession(previous);
             if (g_previous.State == PreviousSessionState::Running && currentLogPathUtf8)
             {
                 // log の項目がない旧形式だけ、今回のパスを前回のログとみなす。
@@ -398,6 +419,9 @@ namespace NorvesLib::Core::Diagnostics
                     ReadPreviousLog(previous, logPath);
                 }
             }
+
+            // ログの照合や読み取りで例外が出た場合も、前回を判定できないままにする。
+            bPreviousSessionKnown = bMarkersKnown;
 
             const String prefix = PrepareSessionHeaders(startTime);
             if (reportsDirectory && *reportsDirectory && !prefix.empty())
@@ -410,9 +434,8 @@ namespace NorvesLib::Core::Diagnostics
                         return false;
                     }
 
-                    // 再試行でログを写せた場合も、退避の結果に合わせて今回の名前を決める。
-                    result.bUseAlternateLog = bSameLogFile && previous.bLogRequired && !g_previous.bCopiedLog;
-                    const char* path = result.bUseAlternateLog ? alternateLogPathUtf8 : currentLogPathUtf8;
+                    // .session には、この書き込みが成功した場合に開くログのパスを残す。
+                    const char* path = shouldUseAlternateLog(true) ? alternateLogPathUtf8 : currentLogPathUtf8;
                     return WriteRunning(reports, prefix, IsValidLogPath(path) ? path : "");
                 };
 
@@ -434,10 +457,7 @@ namespace NorvesLib::Core::Diagnostics
             // 記録できなくても、前回のログを上書きしないようにする。
         }
         result.bPreviousLogSaved = !previous.bLogRequired || g_previous.bCopiedLog;
-        if (!result.bRecorded)
-        {
-            result.bUseAlternateLog = bSameLogFile && previous.bLogRequired;
-        }
+        result.bUseAlternateLog = shouldUseAlternateLog(result.bRecorded);
         return result;
     }
 
