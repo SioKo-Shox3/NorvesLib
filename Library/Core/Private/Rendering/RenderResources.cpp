@@ -431,16 +431,17 @@ namespace NorvesLib::Core::Rendering
                    : 0;
     }
 
-    void TextureResources::ReleaseCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding)
+    void TextureResources::ReleaseCachedTexture(
+        const Container::String &path, TextureColorEncoding colorEncoding, TextureHandle handle)
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         if (impl && impl->TextureAssets)
         {
-            const auto handle = impl->TextureAssets->DetachCachedTexture(path, colorEncoding);
-            if (handle.IsValid())
+            const auto detached = impl->TextureAssets->DetachCachedTexture(path, colorEncoding, handle);
+            if (detached.IsValid())
             {
                 Thread::ScopedLock lock(impl->TextureReleaseMutex);
-                impl->PendingTextureReleases.push_back({handle, impl->RetireFrameCount});
+                impl->PendingTextureReleases.push_back({detached, impl->RetireFrameCount});
             }
         }
     }

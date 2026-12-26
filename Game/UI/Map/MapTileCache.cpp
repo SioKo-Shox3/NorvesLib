@@ -20,7 +20,8 @@ namespace Game::UI::Map
         m_Settings = settings;
     }
 
-    void MapTileCache::Bind(Rendering::TextureResources* textures, const MapTilePyramid* tiles)
+    void MapTileCache::Bind(Rendering::TextureResources* textures, const MapTilePyramid* tiles,
+                            Rendering::TextureHandle overviewTexture)
     {
         if (textures != m_Textures || tiles != m_Tiles)
         {
@@ -28,6 +29,7 @@ namespace Game::UI::Map
             m_Textures = textures;
             m_Tiles = tiles;
         }
+        m_OverviewTexture = overviewTexture;
     }
 
     void MapTileCache::Reset()
@@ -58,15 +60,20 @@ namespace Game::UI::Map
             return;
         }
 
-        // 解放すると同じパスの読み込みも取り消すので、要求中のタイルも含めて共有を調べる。
+        // 目録を読み直すと同じパスでもハンドルが変わるため、縮小版や残るタイルとの共有はハンドルで判定する。
+        const auto handle = entry.Texture.Texture;
+        if (handle == m_OverviewTexture)
+        {
+            return;
+        }
         for (const auto& [index, other] : m_Residents)
         {
-            if (other.LogicalPath == entry.LogicalPath || other.Texture.Texture == entry.Texture.Texture)
+            if (other.Texture.Texture == handle)
             {
                 return;
             }
         }
-        m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb);
+        m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb, handle);
     }
 
     MapTileCache::ResidentMap::iterator MapTileCache::Evict(ResidentMap::iterator it)

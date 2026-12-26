@@ -37,7 +37,9 @@ namespace Game::UI::Map
         MapTileCache& operator=(const MapTileCache&) = delete;
 
         void Configure(const MapTileSettings& settings);
-        void Bind(NorvesLib::Core::Rendering::TextureResources* textures, const MapTilePyramid* tiles);
+        // タイルを外すときに縮小版と小地図が使うテクスチャを手放さないよう、縮小版のハンドルを受け取る。
+        void Bind(NorvesLib::Core::Rendering::TextureResources* textures, const MapTilePyramid* tiles,
+                  NorvesLib::Core::Rendering::TextureHandle overviewTexture);
         // 設定と参照先は維持し、失敗を含むすべての記録を捨てる。目録を同じ場所に読み直したときも呼ぶ。
         // 読み込み済みのテクスチャを手放す。描画に渡したフレームが使い終わるまでエンジンが保持する。
         void Reset();
@@ -92,6 +94,7 @@ namespace Game::UI::Map
         MapTileSettings m_Settings;
         NorvesLib::Core::Rendering::TextureResources* m_Textures = nullptr;
         const MapTilePyramid* m_Tiles = nullptr;
+        NorvesLib::Core::Rendering::TextureHandle m_OverviewTexture = NorvesLib::Core::Rendering::TextureHandle::Invalid();
         Container::TSharedPtr<Lifetime> m_Lifetime = Container::MakeShared<Lifetime>();
         uint64_t m_RequestSerial = 0;
         uint64_t m_UpdateSerial = 0;

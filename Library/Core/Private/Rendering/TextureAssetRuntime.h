@@ -58,7 +58,9 @@ namespace NorvesLib::Core::Rendering
             const Container::String &path,
             NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
             TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
-        [[nodiscard]] TextureHandle DetachCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding);
+        [[nodiscard]] TextureHandle DetachCachedTexture(const Container::String &path,
+                                                        TextureColorEncoding colorEncoding,
+                                                        TextureHandle handle);
         uint32_t CreateTextureAsyncFromPixels(const TextureCreateInfo &createInfo,
                                               Container::VariableArray<uint8_t> pixels,
                                               NorvesLib::Core::Delegate<void, TextureHandle> onReady);

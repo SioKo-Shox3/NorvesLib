@@ -23,6 +23,19 @@ namespace NorvesLib::Core::Rendering
         return handle;
     }
 
+    bool TextureHandleCache::RemoveIfMatches(const Container::String &cacheKey, TextureHandle handle)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        auto it = m_Entries.find(cacheKey);
+        if (it == m_Entries.end() || it->second != handle)
+        {
+            return false;
+        }
+
+        m_Entries.erase(it);
+        return true;
+    }
+
     void TextureHandleCache::Store(const Container::String &cacheKey, TextureHandle handle)
     {
         Thread::ScopedLock lock(m_Mutex);

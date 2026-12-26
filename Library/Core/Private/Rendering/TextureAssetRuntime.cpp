@@ -792,7 +792,8 @@ namespace NorvesLib::Core::Rendering
         return requestId;
     }
 
-    TextureHandle TextureAssetRuntime::DetachCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding)
+    TextureHandle TextureAssetRuntime::DetachCachedTexture(
+        const Container::String &path, TextureColorEncoding colorEncoding, TextureHandle handle)
     {
         Thread::ScopedLock assetLock(m_TextureAssetMutex);
         if (!IsBound())
@@ -801,6 +802,15 @@ namespace NorvesLib::Core::Rendering
         }
 
         const auto plan = BuildTextureLoadPlanLocked(path, colorEncoding);
+        if (handle.IsValid())
+        {
+            if (m_TextureHandleCache)
+            {
+                m_TextureHandleCache->RemoveIfMatches(plan.CacheKey, handle);
+            }
+            return handle;
+        }
+
         if (m_TextureAsyncLoads)
         {
             m_TextureAsyncLoads->DetachPending(plan.CacheKey);
