@@ -112,7 +112,9 @@
 #include "Cinematic/PostProcessLayers.h"
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
+#include "UI/Map/MapProgressSave.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
+#include "UI/Screens/SettingsModel.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -4809,6 +4811,7 @@ namespace Game
                 LOG_WARNING_F("SETTINGS storage=%s ユーザーデータの領域を作れないため設定ファイルを使いません", "unavailable");
             }
             Game::Settings::InstallAccessibilitySettings(m_InputSettings.GetUserSettings(), s_AccessibilityOverridePath);
+            Game::UI::ApplySavedLanguage(m_InputSettings.GetUserSettings(), engine->GetStringTable());
         }
 
         // ========================================
@@ -4892,6 +4895,63 @@ namespace Game
         return true;
     }
 
+    void GameApplicationHandler::CaptureMapProgress(Game::Save::ProgressSaveData& out)
+    {
+        if (!m_MapRuntime.HasSavableProgress())
+        {
+            return;
+        }
+
+        String error;
+        if (!Game::UI::Map::WriteMapProgress(m_MapRuntime.GetGrid(), m_MapRuntime.GetMarkers(), out, &error))
+        {
+            LOG_WARNING("地図の発見状況を進行データに書き込めませんでした。%s", error.c_str());
+        }
+    }
+
+    void GameApplicationHandler::WriteBackMapProgress()
+    {
+        CaptureMapProgress(m_ProgressSaveData);
+    }
+
+    void GameApplicationHandler::ApplyMapProgress()
+    {
+        if (m_MapRuntime.HasSavableProgress())
+        {
+            String error;
+            if (!Game::UI::Map::ReadMapProgress(m_ProgressSaveData, m_MapRuntime.GetGrid(),
+                                                m_MapRuntime.GetMarkers(), &error))
+            {
+                LOG_WARNING("地図の発見状況を進行データから読み込めませんでした。%s", error.c_str());
+            }
+        }
+        else if (m_MapRuntime.IsAttached())
+        {
+            m_MapRuntime.GetGrid().Clear();
+            m_MapRuntime.GetMarkers().ClearProgress();
+        }
+    }
+
+    void GameApplicationHandler::AttachSceneMap()
+    {
+        if (auto* engine = NorvesLib::Core::Engine::GEngine)
+        {
+            m_AttachedMapRegion = m_SceneMapRegion;
+            if (m_MapRuntime.Attach(*engine, m_AttachedMapRegion))
+            {
+                ApplyMapProgress();
+            }
+        }
+    }
+
+    void GameApplicationHandler::UpdateSceneMap()
+    {
+        if (m_SceneMapRegion != m_AttachedMapRegion)
+        {
+            AttachSceneMap();
+        }
+    }
+
     bool GameApplicationHandler::ProvideSaveSnapshot(String& payloadUtf8)
     {
         Game::Save::ProgressSaveData snapshot = m_ProgressSaveData;
@@ -4902,6 +4962,7 @@ namespace Game
         {
             Game::Save::CaptureDryness(engine->GetVegetation().GetDrynessMap(), snapshot);
         }
+        CaptureMapProgress(snapshot);
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
         {
             if (!Game::Save::CaptureProgression(gameplay->GetProgressionState(), snapshot))
@@ -4950,6 +5011,7 @@ namespace Game
         {
             Game::Save::ApplyDryness(m_ProgressSaveData, engine->GetVegetation().GetDrynessMap());
         }
+        ApplyMapProgress();
         if (auto* gameplay = NorvesLib::Modules::Gameplay::FindGameplayModule(Module::GetModuleRegistry()))
         {
             if (!Game::Save::ApplyProgression(m_ProgressSaveData, gameplay->GetProgressionState()))
@@ -5086,10 +5148,11 @@ namespace Game
         }
 
         // 地図の画像を非同期で読み込んでいる間はアセット設定の差し替えが拒まれるため、設定後に地図を用意する。
-        if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
-            m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
+            m_SceneMapRegion = m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId);
+            m_MapRuntime.SetProgressWriteBack(Delegate<void>(this, &GameApplicationHandler::WriteBackMapProgress));
+            AttachSceneMap();
         }
 
 #if defined(NORVES_GAME_AUDIO)
@@ -5681,6 +5744,7 @@ namespace Game
         // ゲームの更新前に主カメラを控え、外部からの書き込みを検知する。
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
+            UpdateSceneMap();
             m_MapRuntime.Tick(deltaTime, engine->GetDeterministicCapture().IsSceneReady());
             // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
             if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
@@ -6137,6 +6201,7 @@ namespace Game
         }
 
         m_MapRuntime.Detach();
+        m_MapRuntime.SetProgressWriteBack({});
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             engine->GetUiSystem().GetScreenStack().SetHost(nullptr);
@@ -6680,11 +6745,7 @@ namespace Game
             stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
-        const auto registerMode = [
-#if NORVES_BUILD_DEVELOPMENT
-            this,
-#endif
-            &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
+        const auto registerMode = [this, &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
 #if NORVES_BUILD_DEVELOPMENT
             // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
@@ -6710,6 +6771,17 @@ namespace Game
             {
                 creator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(id, std::move(creator));
             }
+            creator = [this, region = UI::Map::ResolveMapRegionForGameMode(id), inner = std::move(creator)](
+                          const GameModeParams& params)
+            {
+                auto mode = inner(params);
+                if (mode)
+                {
+                    // 予約済みのミニマップ描画がテクスチャを使い終えるまで、地図の交換は次の OnUpdate に延ばす。
+                    m_SceneMapRegion = region;
+                }
+                return mode;
+            };
             stateMachine->Registry().Register(id, std::move(creator));
         };
         const bool bUseCookedModel = m_bRendering3DTestUseCookedModel;

@@ -41,7 +41,7 @@ namespace Game::UI
         enum class ERow : uint8_t
         {
             Heading, Volume, Scale, Borderless, Monitor, Resolution, VSync, FrameLimit,
-            HdrMode, PaperWhite, Language, Binding, Accessibility, Extra
+            HdrMode, PaperWhite, Language, Binding, Accessibility, ColorVisionMode, OutlineMode, OutlineOccluded, Extra
         };
         struct Row
         {

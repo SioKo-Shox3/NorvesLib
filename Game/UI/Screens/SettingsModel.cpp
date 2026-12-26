@@ -16,6 +16,8 @@ namespace Game::UI
     using namespace NorvesLib::Core;
     using namespace NorvesLib::Core::literals;
     using namespace NorvesLib::Core::UI;
+    using NorvesLib::Core::Rendering::AccessibilityColorVisionMode;
+    using NorvesLib::Core::Rendering::AccessibilityOutlineMode;
     using NorvesLib::Core::Save::SettingsStore;
     using NorvesLib::Core::Save::UserSettings;
 
@@ -44,14 +46,45 @@ namespace Game::UI
                 return &settings.Render.FlashReduction;
             case ESettingsAccessibility::Contrast:
                 return &settings.Render.ContrastGain;
+            case ESettingsAccessibility::ColorVisionStrength:
+                return &settings.Render.ColorVisionStrength;
             case ESettingsAccessibility::Fov:
                 return &settings.FovScale;
             case ESettingsAccessibility::CameraShake:
                 return &settings.ShakeScale;
             case ESettingsAccessibility::SpeedEffects:
                 return &settings.SpeedEffectsScale;
+            case ESettingsAccessibility::OutlineStrength:
+                return &settings.Render.Outline.Strength;
+            case ESettingsAccessibility::OutlineWidth:
+                return &settings.Render.Outline.WidthPx;
             }
             return nullptr;
+        }
+
+        struct ColorVisionModeEntry
+        {
+            AccessibilityColorVisionMode Mode;
+            Identity LabelKey;
+        };
+
+        constexpr ColorVisionModeEntry kColorVisionModes[] = {
+            {AccessibilityColorVisionMode::None, "settings.accessibility.color_vision.none"_id},
+            {AccessibilityColorVisionMode::Protan, "settings.accessibility.color_vision.protan"_id},
+            {AccessibilityColorVisionMode::Deutan, "settings.accessibility.color_vision.deutan"_id},
+            {AccessibilityColorVisionMode::Tritan, "settings.accessibility.color_vision.tritan"_id},
+        };
+
+        size_t FindColorVisionMode(AccessibilityColorVisionMode mode)
+        {
+            for (size_t i = 0; i < std::size(kColorVisionModes); ++i)
+            {
+                if (kColorVisionModes[i].Mode == mode)
+                {
+                    return i;
+                }
+            }
+            return 0;
         }
 
         struct LanguageEntry
@@ -76,7 +109,48 @@ namespace Game::UI
             }
             return kLanguageCount;
         }
+
+        bool TryActivateLanguage(StringTable& strings, Container::AnsiStringView code)
+        {
+            if (strings.SetActiveLanguage(code))
+            {
+                return true;
+            }
+            const Asset::AssetFileReader reader;
+            return strings.LoadLanguage(code, reader) && strings.SetActiveLanguage(code);
+        }
     } // namespace
+
+    void ApplySavedLanguage(const SettingsStore* store, StringTable& strings)
+    {
+        const auto saved = store ? Container::AnsiStringView(store->Get().Language) : Container::AnsiStringView{};
+        if (!saved.empty() && saved != strings.GetActiveLanguage())
+        {
+            const size_t index = FindLanguage(saved);
+            if (index == kLanguageCount)
+            {
+                NORVES_LOG_WARNING("SettingsModel", "保存した言語には対応していません。");
+            }
+            else if (!TryActivateLanguage(strings, kLanguages[index].Code))
+            {
+                NORVES_LOG_WARNING("SettingsModel", "保存した言語「%s」に切り替えられませんでした。", kLanguages[index].Code);
+            }
+
+            // Canvas を作らない起動では、UI の初期化で既定の言語が選ばれない。
+            const auto defaultLanguage = UiSystemInitDesc{}.DefaultLanguage;
+            if (strings.GetActiveLanguage().empty() && saved != defaultLanguage)
+            {
+                TryActivateLanguage(strings, defaultLanguage);
+            }
+        }
+
+#if NORVES_ENABLE_LOGGING
+        const auto active = strings.GetActiveLanguage();
+        const auto language = active.empty() ? Container::AnsiStringView("none") : active;
+        NORVES_LOG_INFO("SettingsModel", "UI_LANGUAGE language=%.*s source=%s",
+                        static_cast<int>(language.size()), language.data(), !saved.empty() && saved == active ? "saved" : "default");
+#endif
+    }
 
     void SettingsModel::Attach(SettingsStore* store, UiSystem& ui, StringTable& strings)
     {
@@ -148,6 +222,78 @@ namespace Game::UI
         }
     }
 
+    Identity SettingsModel::GetColorVisionModeLabelKey() const
+    {
+        const auto mode = Game::Settings::GetAppliedAccessibilitySettings().Render.ColorVisionMode;
+        return kColorVisionModes[FindColorVisionMode(mode)].LabelKey;
+    }
+
+    void SettingsModel::CycleColorVisionMode()
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        const size_t current = FindColorVisionMode(edited.Render.ColorVisionMode);
+        edited.Render.ColorVisionMode = kColorVisionModes[(current + 1) % std::size(kColorVisionModes)].Mode;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    AccessibilityOutlineMode SettingsModel::GetOutlineMode() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.Mode;
+    }
+
+    void SettingsModel::CycleOutlineMode(int direction)
+    {
+        if (!m_Store || direction == 0)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        auto& mode = edited.Render.Outline.Mode;
+        using Mode = AccessibilityOutlineMode;
+        switch (mode)
+        {
+        case Mode::Off:
+            mode = direction > 0 ? Mode::Subtle : Mode::Strong;
+            break;
+        case Mode::Subtle:
+            mode = direction > 0 ? Mode::Strong : Mode::Off;
+            break;
+        case Mode::Strong:
+            mode = direction > 0 ? Mode::Off : Mode::Subtle;
+            break;
+        }
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    bool SettingsModel::GetOutlineOccludedVisible() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.bOccludedVisible;
+    }
+
+    void SettingsModel::SetOutlineOccludedVisible(bool bVisible)
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        edited.Render.Outline.bOccludedVisible = bVisible;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
     float SettingsModel::GetUiScale() const
     {
         return m_Ui ? m_Ui->GetScaleModel().GetUserScale() : 1.0f;
@@ -194,15 +340,10 @@ namespace Game::UI
         const size_t next = current == kLanguageCount ? 0 : (current + step) % kLanguageCount;
         const char* code = kLanguages[next].Code;
 
-        // 読み込み済みならそのまま切り替えられる。未読み込みのときだけ資産を読む。
-        if (!m_Strings->SetActiveLanguage(code))
+        if (!TryActivateLanguage(*m_Strings, code))
         {
-            const Asset::AssetFileReader reader;
-            if (!m_Strings->LoadLanguage(code, reader) || !m_Strings->SetActiveLanguage(code))
-            {
-                NORVES_LOG_WARNING("SettingsModel", "言語を「%s」に切り替えられませんでした。", code);
-                return false;
-            }
+            NORVES_LOG_WARNING("SettingsModel", "言語を「%s」に切り替えられませんでした。", code);
+            return false;
         }
 
         if (m_Store->Get().Language != code)

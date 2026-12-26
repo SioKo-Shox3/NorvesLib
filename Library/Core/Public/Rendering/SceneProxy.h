@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "HighlightTag.h"
 #include "Rendering/ImpostorMath.h"
 #include "Rendering/PostProcessProfile.h"
 #include "MeshTypes.h"
@@ -131,6 +132,7 @@ namespace NorvesLib::Core::Rendering
 
         bool bVisible = true;                       // 描画するか
         bool bCastShadow = true;                    // シャドウを落とすか
+        HighlightTag Highlight = HighlightTag::None; // 輪郭で強調する分類。None は強調しない。
         // 空の遮蔽のマップ（樹冠だけの組）が光線の代わりに遮蔽を受け持つ物か。
         // 影を落とす物はTLASへinstance mask 0x04で入り、DDGI・RTGIの光線に当たらない。
         bool bSkyMapProxy = false;
@@ -262,6 +264,7 @@ namespace NorvesLib::Core::Rendering
         // 影を落とす物はTLASへinstance mask 0x04で入り、DDGI・RTGIの光線に当たらない。
         bool bSkyMapProxy = false;
         RenderLayer LayerMask = RenderLayer::Default;
+        HighlightTag Highlight = HighlightTag::None; // 輪郭で強調する分類。None は強調しない。
 
         /// 散布の 1 本ごとの色味（RGBA8。白は色を変えない）。1 本ずつの MegaGeometryComponent は既定のまま
         uint32_t Tint = 0xFFFFFFFFu;
@@ -282,6 +285,11 @@ namespace NorvesLib::Core::Rendering
         bool IsValid() const
         {
             return MegaMeshHandle.IsValid() && bVisible && !bHiddenByImpostor;
+        }
+
+        bool IsHighlighted() const
+        {
+            return IsValid() && SanitizeHighlightTag(Highlight) != HighlightTag::None;
         }
     };
 
