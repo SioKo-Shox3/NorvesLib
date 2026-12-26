@@ -1,7 +1,6 @@
 ﻿// メッシュと MegaGeometry のタグと深度を輪郭用に描く。
 #pragma once
 
-#include "Debug/DebugConfig.h"
 #include "Rendering/DynamicUniformAllocator.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
@@ -37,6 +36,15 @@ namespace NorvesLib::Core::Rendering
 
         struct MaskUniform;
         struct MegaDraw;
+        struct DrawList;
+
+        struct MaskRenderPasses
+        {
+            RHI::RenderPassPtr ClearFinal;
+            RHI::RenderPassPtr ClearIntermediate;
+            RHI::RenderPassPtr LoadIntermediate;
+            RHI::RenderPassPtr LoadFinal;
+        };
 
         struct MegaProgram
         {
@@ -50,9 +58,6 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr Commands;
             RHI::BufferPtr Counts;
             RHI::BufferPtr Args;
-#if NORVES_ENABLE_LOGGING
-            bool bWarnedCapacity = false;
-#endif
         };
 
         void DeclareTargets(RenderGraphBuilder& builder);
@@ -61,17 +66,19 @@ namespace NorvesLib::Core::Rendering
 
         bool PrepareMegaPipelines(ViewRenderContext& context, const MegaDraw& draw);
         bool PrepareMegaResources(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
-                                  const MaskUniform& frame, MegaDraw& draw, uint64_t total);
-        bool SelectMega(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
-                        const MaskUniform& frame, MegaDraw& draw);
-        void RecordMegaDraws(RHI::ICommandList& commands, const MegaDraw& draw) const;
+                                  const MaskUniform& frame, MegaDraw& draw);
+        bool PrepareGroupPasses(RHI::IDevice& device, size_t groupCount);
+        MegaDraw PrepareMega(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth, const MaskUniform& frame);
+        bool SelectMegaGroup(RHI::ICommandList& commands, const MegaDraw& draw, size_t groupIndex) const;
+        void RecordMegaDraws(RHI::ICommandList& commands, const MegaDraw& draw, size_t groupIndex) const;
+        void RecordPasses(ViewRenderContext& context, const DrawList& draws) const;
         void RestoreMegaBuffers(RHI::ICommandList& commands, const MegaDraw& draw, RHI::ResourceState outputState) const;
 
         RGTextureHandle m_Mask;
         RGTextureHandle m_Depth;
         RGTextureHandle m_SceneDepth;
         bool m_bOccludedVisible = false;
-        RHI::RenderPassPtr m_RenderPass;
+        MaskRenderPasses m_RenderPasses;
         RHI::FramebufferPtr m_Framebuffer;
         RHI::ShaderPtr m_FragmentShader;
         RHI::SamplerPtr m_PointSampler;
