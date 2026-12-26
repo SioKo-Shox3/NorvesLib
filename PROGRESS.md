@@ -19436,3 +19436,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
 - Notes: 既知の限界。背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されない。`display` は設定への参照なので、方針を決めた後の `OnPostRender` で表示設定を書き換えると、そのフレームだけ印の有無が変わりうる。今のコードにその経路は無い。
 - U2 除外の印を、フレームの方針を決めた直後に付ける: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY-P2（2026-12-26、run 20261226-100118 の反復 2）
+
+- Done: 評価の指摘を直した。`ApplicationProcessor::Tick()` の `SuppressExplicit` の判定を、`EndFrameStats` の直前から `pacing` を決めた直後へ移した。判定の後に `OnPostRender` などから `ApplyDisplaySettings()` で上限が変わっても、方針を決めた時の値で印が付く。条件の中身は同じ。`pacing` を決めた後に `display` を読む箇所は、この判定のほかに無い。反復 1 の Notes に書いた `display` の参照による限界は、これで無くなった。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-100118/units-verify-r2-1.txt`・`units-verify-r2-2.txt`。全体のビルドの記録は `units-verify-r2-U2.txt`）。ビルドしたコミットは de7853eb0。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 残る限界は、背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されないこと。人が見るときの見どころは反復 1 と同じ。
