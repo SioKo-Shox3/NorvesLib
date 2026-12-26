@@ -38,6 +38,7 @@ namespace Game::UI::Map
 
         void Configure(const MapTileSettings& settings);
         // タイルを外すときに縮小版と小地図が使うテクスチャを手放さないよう、縮小版のハンドルを受け取る。
+        // 参照先が替わるときは、切り替え前と切り替え後の両方の縮小版のハンドルを手放さない。
         void Bind(NorvesLib::Core::Rendering::TextureResources* textures, const MapTilePyramid* tiles,
                   NorvesLib::Core::Rendering::TextureHandle overviewTexture);
         // 設定と参照先は維持し、失敗を含むすべての記録を捨てる。目録を同じ場所に読み直したときも呼ぶ。

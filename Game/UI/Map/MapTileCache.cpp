@@ -25,6 +25,23 @@ namespace Game::UI::Map
     {
         if (textures != m_Textures || tiles != m_Tiles)
         {
+            // 読み込み先が異なると、ハンドルの値が同じでも別のテクスチャを指す。
+            if (textures == m_Textures || !textures)
+            {
+                // 読み込み先がなくても新しい縮小版は描くので、共有するタイルは記録だけを外す。
+                for (auto it = m_Residents.begin(); it != m_Residents.end();)
+                {
+                    const auto& entry = it->second;
+                    if (entry.IsReady() && entry.Texture.Texture == overviewTexture)
+                    {
+                        it = m_Residents.erase(it);
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
             Reset();
             m_Textures = textures;
             m_Tiles = tiles;
