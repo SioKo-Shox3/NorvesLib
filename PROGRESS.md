@@ -18563,3 +18563,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 FlashRiskAnalyzer が赤の閃光と暗い赤を見逃さないようにする: 着地(直し 0 回)
 - U9 check_flash_risk.py の赤の変化の見逃しと、同時でない面積の足し合わせを直す: 着地(直し 0 回)
 - U10 アクセシビリティの文書を直した実装に合わせ、タスクのビルドを確かめる: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 評価の指摘 4 件の直し 完了（2026-12-26、run 20261226-042923・反復 2）
+- Done:
+  - 赤の閃光の見逃し: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` は、飽和した赤のフレームとそうでないフレームの色度差で赤の変化を見つけるようにした。始まりの候補は、直前に数えた変化より後で、今から 1 秒以内の全フレーム。使わなくなった `RedRatioSwing` は消した。
+  - 暗い赤: 色を持たない扱いを、既定では線形 RGB の合計が 0 の完全な黒だけにした（`NeutralRgbSum` の既定を 0.01 から 0 へ）。
+  - 同時に光っていない面積の足し合わせ: `check_flash_risk.py` の塊ごとの方式は、10 度の視野の位置ごとに、光っている面積の増減と、同じフレームで入れ替わった面積をそれぞれ求め、視野の 25% を超えた変化だけを 1 秒ごとに数えるようにした。JSON の `MaxFieldCoverage` は無くなり、`MaxTransitionsInOneSecond` が両方の方式で出る。
+  - 色覚の補正の位置: `tonemapping.frag` で、ビネット・フィルムグレイン・ディザの後、`outColor` へ書く直前に移した。`Accessibility.md`・`GpuLayoutRegistry.md`・`RenderingFlow.md` の説明もそろえた。
+- 証拠: `.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-build.txt`（Game の Debug ビルドが exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。`.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-flash-table.txt`（指摘 1〜3 の列を含む合成の連番 8 種を `check_flash_risk.py` に掛け、判定と終了コードがすべて期待どおり）。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Next: 人が見るときの見どころは、この項目の前の節（2026-12-18 の反復 2）の Next のとおり。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
+  - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
