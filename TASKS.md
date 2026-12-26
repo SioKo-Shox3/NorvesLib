@@ -10125,7 +10125,7 @@
 - notes: 要件 `#### GR106` の受け入れ確認の「配布相当の起動煙試験」「ウォームアップ検証」「計測の記録」（ロードマップ 4040〜4043 行）。計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。相対のパス（`shader-root=ShaderBundleCheck` など）は実行ファイルのディレクトリから解決する（`AppLauncher::InitializePlatform` が作業ディレクトリを exe の場所へ移す。`AppLauncher.cpp:111`）。ロードマップの「RT 影」のモードは今は切り替えが無い（`--shadow-method` は csm|vsm だけ。`ApplicationProcessor.cpp:530-555`）ので、RT のパイプラインは既定の RTGI で通る。ウォームアップの時間は GPU と CPU の取り合いで揺れるので GPU を占有して回す。描画の見た目を変える修正はしない（漏れたパスをウォームアップへ足すだけ）。
 
 ## G19-GR107-QUALITY-TIERS: 品質のティア（High・Medium・Low）の表をデータで持ち、影・GI・SSR・SSAO・Bloom・DOF などのつまみへフレームの境目で適用する
-- status: todo
+- status: done
 - after: G19-GR106-PIPELINE-CACHE
 - gr: GR107
 - done-when: (1) `ApplyQualityTier` の TAA の資源の判定は、主の SceneView のビューポートを番号順に見て、最初に TAA の条件(今のコードの条件のまま)を満たしたものの寸法だけで行う。寸法の違う TemporalAA のビューポートが 2 つあり、先頭の寸法の資源がそろっているとき、`taa.enabled` だけが偽から真になる切り替えで `ApplyQualityTier` は偽を返す。先頭の寸法の資源が無いときは今どおり真を返す。(2) 主の SceneView に有効で描ける寸法のあるビューポートが 1 つも無いときは、通常の描画で `FallbackView` を使う場合(有効な CanvasView が無く、ほかの有効な View にも描けるビューポートが無い)だけ、今どおり内部解像度全体の寸法で資源を調べる。それ以外(有効な CanvasView があるときなど)は主の SceneView が描かれないので、TAA・動きぼけ・影・Bloom・GI などどの欄の差でも `ApplyQualityTier` は偽を返し、`RunWarmupFrames` を呼ばない。どちらの場合も、ティアの値は今どおり SceneView の各パスへ写す。(3) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
