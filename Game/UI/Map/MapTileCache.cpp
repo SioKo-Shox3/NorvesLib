@@ -53,15 +53,7 @@ namespace Game::UI::Map
     {
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;
-        ResidentMap removed;
-        removed.swap(m_Residents);
-        for (const auto& [index, entry] : removed)
-        {
-            if (entry.IsReady())
-            {
-                ReleaseTile(entry);
-            }
-        }
+        ReleaseAll();
         m_Failed.clear();
         m_ToRequest.clear();
         m_VisibleOverflow.clear();
@@ -70,9 +62,43 @@ namespace Game::UI::Map
         m_UpdateSerial = 0;
     }
 
+    void MapTileCache::ReleaseAll()
+    {
+        ResidentMap removed;
+        removed.swap(m_Residents);
+        for (const auto& [index, entry] : removed)
+        {
+            ReleaseTile(entry);
+        }
+    }
+
     void MapTileCache::ReleaseTile(const Entry& entry)
     {
-        if (!m_Textures || entry.Texture.TextureClearSerial != m_Textures->GetTextureClearSerial())
+        if (!m_Textures)
+        {
+            return;
+        }
+
+        if (!entry.IsReady())
+        {
+            if (entry.CancelSerial != m_Textures->GetAsyncTextureCancelSerial())
+            {
+                return;
+            }
+
+            // 要求中はまだハンドルがなく、同じ論理パスのタイルは読み込みを共有する。
+            for (const auto& [index, other] : m_Residents)
+            {
+                if (!other.IsReady() && other.CancelSerial == entry.CancelSerial && other.LogicalPath == entry.LogicalPath)
+                {
+                    return;
+                }
+            }
+            m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb);
+            return;
+        }
+
+        if (entry.Texture.TextureClearSerial != m_Textures->GetTextureClearSerial())
         {
             return;
         }
@@ -85,7 +111,7 @@ namespace Game::UI::Map
         }
         for (const auto& [index, other] : m_Residents)
         {
-            if (other.Texture.Texture == handle)
+            if (other.IsReady() && other.Texture.Texture == handle)
             {
                 return;
             }
@@ -97,10 +123,7 @@ namespace Game::UI::Map
     {
         Entry entry = std::move(it->second);
         auto next = m_Residents.erase(it);
-        if (entry.IsReady())
-        {
-            ReleaseTile(entry);
-        }
+        ReleaseTile(entry);
         return next;
     }
 
@@ -277,7 +300,7 @@ namespace Game::UI::Map
         const uint32_t limit = m_Settings.MaxResidentTiles;
         if (limit == 0)
         {
-            m_Residents.clear();
+            ReleaseAll();
             return;
         }
 
