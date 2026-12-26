@@ -8,6 +8,7 @@
 #include "Resource/GLTFAnalyzer.h"
 #include "RHI/IDevice.h"
 #include "RHI/ISwapChain.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameTimeline.h"
@@ -403,6 +404,7 @@ namespace NorvesLib::Core::Rendering
 
         if (assetFlushAction == Detail::AssetGpuFlushAction::FlushAndRender)
         {
+            Debug::ScopedStartupStage stage(bHasPendingAsyncAssets ? Debug::StartupStageNames::AssetFlush : nullptr);
             auto textureFlushStartTime = LoadProfileNow();
             uint32_t textureFlushProcessed = m_RenderResources.Textures().FlushCompletedTextureLoads();
             double textureFlushMs = LoadProfileElapsedMs(textureFlushStartTime);
@@ -429,6 +431,7 @@ namespace NorvesLib::Core::Rendering
                                 static_cast<unsigned int>(modelFlushProcessed),
                                 modelFlushMs);
             }
+            stage.SetSuccess();
         }
 
         if (assetFlushAction != Detail::AssetGpuFlushAction::DeferFlushAndSkipRender)

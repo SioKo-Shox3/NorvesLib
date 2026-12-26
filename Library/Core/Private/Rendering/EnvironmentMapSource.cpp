@@ -1,6 +1,7 @@
 ﻿// HDR正距円筒の環境マップを読み、ラスタのIBLとパストレーサーが共有する放射輝度へ換算する。
 #include "Rendering/EnvironmentMapSource.h"
 
+#include "Debug/StartupProfile.h"
 #include "Engine/NorvesEngine.h"
 #include "Logging/LogMacros.h"
 #include "Platform/PlatformFile.h"
@@ -41,6 +42,7 @@ namespace NorvesLib::Core::Rendering
                                        Container::VariableArray<float>& outRgba,
                                        uint32_t& outWidth, uint32_t& outHeight)
     {
+        Debug::ScopedStartupStage stage(Debug::StartupStageNames::IblSourceDecode);
         outRgba.clear();
         outWidth = 0u;
         outHeight = 0u;
@@ -115,6 +117,7 @@ namespace NorvesLib::Core::Rendering
         outRgba = std::move(sourceData);
         outWidth = sourceWidth;
         outHeight = sourceHeight;
+        stage.SetSuccess();
         return true;
     }
 }

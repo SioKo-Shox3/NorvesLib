@@ -13,6 +13,7 @@
 #include "RHI/ICommandList.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "Debug/StartupProfile.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
@@ -673,6 +674,7 @@ namespace NorvesLib::Core::Rendering
             !AreSkyKeyframeSetKeysEqual(state.SetKey, parameters);
         if (bFullReset || state.Window.IsJump(parameters.SunAltitudeDegrees))
         {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::SkyLut);
             const auto startTime = std::chrono::steady_clock::now();
             state.bSetKeyValid = false;
             state.RetireAllKeys(*m_RetireQueue);
@@ -710,6 +712,7 @@ namespace NorvesLib::Core::Rendering
             m_bCloudBlendDirty = true;
             const double elapsedMilliseconds = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startTime).count();
+            stage.SetSuccess();
             NORVES_LOG_INFO("SkyAtmospherePass",
                             "空の錨と LUT を %.1f ms で生成しました (radiance %ux%u, transmittance %ux%u, "
                             "sun altitude %.2f, azimuth %.2f, reused_tables=%d)",

@@ -18,18 +18,18 @@ namespace NorvesLib::Debug
 {
     namespace StartupStageNames
     {
-        inline constexpr const char* window_created = "window_created";
-        inline constexpr const char* rhi_device_create = "rhi_device_create";
-        inline constexpr const char* swapchain_create = "swapchain_create";
-        inline constexpr const char* shader_compile = "shader_compile";
-        inline constexpr const char* dfg_lut = "dfg_lut";
-        inline constexpr const char* ibl_source_decode = "ibl_source_decode";
-        inline constexpr const char* ibl_derive = "ibl_derive";
-        inline constexpr const char* ibl_upload = "ibl_upload";
-        inline constexpr const char* sky_lut = "sky_lut";
-        inline constexpr const char* asset_flush = "asset_flush";
-        inline constexpr const char* first_frame_submitted = "first_frame_submitted";
-        inline constexpr const char* first_frame_presented = "first_frame_presented";
+        inline constexpr const char* WindowCreated = "window_created";
+        inline constexpr const char* RhiDeviceCreate = "rhi_device_create";
+        inline constexpr const char* SwapchainCreate = "swapchain_create";
+        inline constexpr const char* ShaderCompile = "shader_compile";
+        inline constexpr const char* DfgLut = "dfg_lut";
+        inline constexpr const char* IblSourceDecode = "ibl_source_decode";
+        inline constexpr const char* IblDerive = "ibl_derive";
+        inline constexpr const char* IblUpload = "ibl_upload";
+        inline constexpr const char* SkyLut = "sky_lut";
+        inline constexpr const char* AssetFlush = "asset_flush";
+        inline constexpr const char* FirstFrameSubmitted = "first_frame_submitted";
+        inline constexpr const char* FirstFramePresented = "first_frame_presented";
     } // namespace StartupStageNames
 
     /** @brief 起動から最初の表示までに始まった処理を記録する。 */

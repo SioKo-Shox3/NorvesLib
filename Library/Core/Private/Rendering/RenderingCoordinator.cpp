@@ -1,6 +1,7 @@
 ﻿#include "Rendering/RenderingCoordinator.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/EngineChecks.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #include "Ecs/EcsGpuSceneSlots.h"
 #include "Ecs/EcsWorld.h"
@@ -3199,7 +3200,13 @@ namespace NorvesLib::Core::Rendering
         screenSettings.HdrPresentation = m_HdrPresentation;
         screenSettings.BackBufferCount = settings.BackBufferCount;
 
-        if (!m_Screen.Initialize(m_Device, screenSettings))
+        bool bScreenInitialized;
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::SwapchainCreate);
+            bScreenInitialized = m_Screen.Initialize(m_Device, screenSettings);
+            stage.SetSuccess(bScreenInitialized);
+        }
+        if (!bScreenInitialized)
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize Screen");
             return false;
@@ -8090,8 +8097,19 @@ namespace NorvesLib::Core::Rendering
         // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
         NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
 #endif
+#if NORVES_ENABLE_STARTUP_PROFILE
+        auto* startupProfile = !m_bWarmupFrameInProgress && Engine::GEngine
+            ? &Engine::GEngine->GetStartupProfile() : nullptr;
+        const int64_t submitTicks = startupProfile ? Debug::StartupProfile::NowTicks() : 0;
+#endif
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
+#if NORVES_ENABLE_STARTUP_PROFILE
+        if (startupProfile)
+        {
+            startupProfile->NoteFrameResult(submitTicks, endFrameResult.SubmissionSerial != 0, endFrameResult.bPresented);
+        }
+#endif
 #if NORVES_ENABLE_STATS
         if (endFrameResult.SubmissionSerial != 0u)
         {

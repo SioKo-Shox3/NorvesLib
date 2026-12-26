@@ -210,15 +210,15 @@ namespace NorvesLib::Debug
         };
         if (bSubmitted && !state.bSubmitted)
         {
-            recordFrame(StartupStageNames::first_frame_submitted, submitTicks);
+            recordFrame(StartupStageNames::FirstFrameSubmitted, submitTicks);
         }
         if (bPresented)
         {
-            recordFrame(StartupStageNames::first_frame_presented, presentTicks);
+            recordFrame(StartupStageNames::FirstFramePresented, presentTicks);
         }
         if (bLogCompiles)
         {
-            LogStage(StartupStageNames::shader_compile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
+            LogStage(StartupStageNames::ShaderCompile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
         }
     }
 
@@ -339,7 +339,7 @@ namespace NorvesLib::Debug
                 return;
             }
         }
-        LogStage(StartupStageNames::shader_compile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
+        LogStage(StartupStageNames::ShaderCompile, Milliseconds(m_CompileTicks), m_FailedCount == 0);
     }
 
     bool StartupProfile::WriteReport()
@@ -396,7 +396,7 @@ namespace NorvesLib::Debug
         }
 
         writer.BeginObject();
-        writer.WriteString("name", StartupStageNames::shader_compile);
+        writer.WriteString("name", StartupStageNames::ShaderCompile);
         writer.WriteNull("thread_id");
         if (m_CompileCount != 0)
         {

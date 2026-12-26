@@ -20035,3 +20035,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 窓の 60 フレーム・最少の 20 件・3/4 と 1/4 の割合は、実測の根拠が無い仮の値のまま。`perf_budget.json` の `frame_ms` 以外の予算の値も人が決めるまで判定しない。
 - U1 起動の段の記録器と JSON の書き出し: 着地(直し 0 回)
 - U3 集計と予算の判定の台本・空の予算・説明の文書: 着地(直し 1 回)
+- U2 起動の処理に段を差し込み、`--startup-profile=` で書き出す: 着地(直し 1 回)

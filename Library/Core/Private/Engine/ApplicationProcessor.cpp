@@ -33,6 +33,7 @@
 #include "Input/InputReplaySession.h"
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/CrashHandlers.h"
 #if NORVES_BUILD_DEVELOPMENT
@@ -1561,6 +1562,22 @@ namespace NorvesLib::Core::Engine
             return FailStartup("engine_create_failed");
         }
         GApplicationLifecycleState.bEngine = true;
+#if NORVES_ENABLE_STARTUP_PROFILE
+        const String startupProfilePrefix = TEXT("--startup-profile=");
+        for (const String& argument : config.Arguments)
+        {
+            if (argument.find(startupProfilePrefix) != 0)
+            {
+                continue;
+            }
+            if (argument.size() == startupProfilePrefix.size())
+            {
+                LOG_WARNING("--startup-profile= の出力先が空なので、この指定を無視します。");
+                continue;
+            }
+            GEngine->GetStartupProfile().SetOutputPath(argument.substr(startupProfilePrefix.size()));
+        }
+#endif
         GApplicationLifecycleState.bSkeletalSession = true;
         if (NorvesLib::Core::GEngine.GetSkeletalAssetSession().Begin(
                 NorvesLib::Core::GEngine.GetResourceRegistry(), Thread::JobSystem::Get(),
@@ -2471,7 +2488,13 @@ namespace NorvesLib::Core::Engine
         }
         GApplicationLifecycleState.bPlatform = true;
 
-        if (!CreateConfiguredMainWindow(config, display, bWindowBackground, !bFixedWindowSize))
+        bool bWindowCreated;
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::WindowCreated);
+            bWindowCreated = CreateConfiguredMainWindow(config, display, bWindowBackground, !bFixedWindowSize);
+            stage.SetSuccess(bWindowCreated);
+        }
+        if (!bWindowCreated)
         {
             LOG_ERROR("主窓を作成できなかった");
             return FailStartup("main_window_create_failed");
@@ -2503,7 +2526,14 @@ namespace NorvesLib::Core::Engine
             }
 
             RHI::RHIDeviceCreateFailure deviceFailure;
-            m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
+#if NORVES_ENABLE_STARTUP_PROFILE
+            GEngine->GetStartupProfile().SetPipelineCacheEnabled(!deviceDesc.PipelineCachePath.empty());
+#endif
+            {
+                Debug::ScopedStartupStage stage(Debug::StartupStageNames::RhiDeviceCreate);
+                m_Device = RHI::CreateRHIDevice(deviceDesc, &deviceFailure);
+                stage.SetSuccess(m_Device != nullptr);
+            }
             if (!m_Device)
             {
                 if (deviceFailure.bNoSuitableDevice)
@@ -3410,6 +3440,19 @@ namespace NorvesLib::Core::Engine
                     // 写しを作れなくても終了処理を続ける。
                 }
             }
+#if NORVES_ENABLE_STARTUP_PROFILE
+            if (GEngine)
+            {
+                try
+                {
+                    GEngine->GetStartupProfile().WriteReport();
+                }
+                catch (...)
+                {
+                    LOG_WARNING("起動記録の保存中に例外が発生しました。終了処理を続けます。");
+                }
+            }
+#endif
             DestroyEngine();
             lifecycle.bEngine = false;
         }
