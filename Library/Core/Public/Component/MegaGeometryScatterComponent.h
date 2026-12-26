@@ -12,7 +12,7 @@
  * - 作成・所有者の変換とメッシュの反映・解放は、EcsWorld の仕事の列（EcsMassWork.h）が 1 フレームの行数と時間の予算で
  *   範囲（またはチャンク）ごとに分けて進める。列は World の LateTick の段の系（LateTick.MassWork）が毎フレーム回す。
  *   - 作成: SetInstances は席の塊とチャンクの組を予約するだけで、行は範囲ごとに作る。範囲の全行を作って書いてから、その範囲を公開する。
- *   - 反映: 所有者のワールドの変換・メッシュ・影の変化は版を進め、範囲ごとに全行を書き直してから公開し直す。
+ *   - 反映: 所有者のワールド変換や輪郭のタグ、メッシュ、影が変わると版を進め、範囲ごとに全行を書き直してから公開し直す。
  *     書き直すまでの範囲は前の値で描く（公開中の範囲の proxy は、いつも範囲の全行の同じ版の値）。
  *     メッシュの表も版ごとに持ち、範囲は書いたときの表を指す（書き直すまでは前の表のメッシュで描き、どの範囲も指さなくなった表を捨てる）。
  *   - 解放: 破棄（World の木から外れる）と入力の与え直しでは、公開中の proxy をすぐ全部取り下げ（持ち主がこの直後にメッシュを
@@ -39,6 +39,7 @@
 #include "Math/Quaternion.h"
 #include "Math/Transform.h"
 #include "Math/Vector3.h"
+#include "Rendering/HighlightTag.h"
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/SceneProxy.h"
 
@@ -294,6 +295,8 @@ namespace NorvesLib::Core::Component
         uint32_t m_RewriteCursor = 0;
         /// 行に書いている所有者のワールドの変換（Poll が変化を見つけたら替えて版を進める）
         Math::Transform m_OwnerWorld;
+        /// 散布の全インスタンスで共有する所有者の輪郭のタグ
+        Rendering::HighlightTag m_OwnerHighlight = Rendering::HighlightTag::None;
         MassWork m_MassWork{*this};
         /// 仕事の列に載っているか
         bool m_bMassWorkRegistered = false;

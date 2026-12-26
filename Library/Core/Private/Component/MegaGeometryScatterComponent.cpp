@@ -1,5 +1,6 @@
 ﻿#include "Component/MegaGeometryScatterComponent.h"
 
+#include "Component/HighlightComponent.h"
 #include "Debug/EngineChecks.h"
 #include "Ecs/EcsGpuSceneSlots.h"
 #include "Ecs/EcsScheduler.h"
@@ -769,6 +770,7 @@ namespace NorvesLib::Core::Component
         ResetMeshTables();
         const Entity *owner = GetOwner();
         m_OwnerWorld = owner != nullptr ? owner->GetWorldTransform() : Math::Transform::Identity;
+        m_OwnerHighlight = HighlightComponent::ResolveOwnerHighlightTag(owner);
 
         // 行は仕事の列が範囲ごとに作る（LateTick の段の系が予算で進める）
         Ecs::EcsMassWorkQueue &queue = ecs.GetMassWork();
@@ -1087,6 +1089,7 @@ namespace NorvesLib::Core::Component
         outProxy.SceneSlot = slot->Value;
         outProxy.Tint = instance->Tint;
         outProxy.VariationSeed = instance->VariationSeed;
+        outProxy.Highlight = m_OwnerHighlight;
         return true;
     }
 
@@ -1296,10 +1299,12 @@ namespace NorvesLib::Core::Component
         }
         const Entity *entity = owner.GetOwner();
         const Math::Transform current = entity != nullptr ? entity->GetWorldTransform() : Math::Transform::Identity;
-        if (!SameTransformValues(current, owner.m_OwnerWorld))
+        const Rendering::HighlightTag highlight = HighlightComponent::ResolveOwnerHighlightTag(entity);
+        if (!SameTransformValues(current, owner.m_OwnerWorld) || highlight != owner.m_OwnerHighlight)
         {
-            // 所有者が動いた: 作った範囲を範囲ごとに書き直す（それまでは前の値で描く）
+            // 変換と輪郭のタグは同じ版で範囲ごとに反映する。
             owner.m_OwnerWorld = current;
+            owner.m_OwnerHighlight = highlight;
             owner.BumpContentVersion();
         }
     }
