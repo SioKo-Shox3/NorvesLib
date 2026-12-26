@@ -20135,3 +20135,46 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。見どころは反復 3 の記録のとおり。
 - Notes: 注入の指示を `FramePacket` で渡すため、`paths` に無い `FramePacket.h` と `ViewRenderContext.h` に開発ビルドだけの欄を 1 つずつ足した。
 - Notes: 既知の限界。故障の情報を採るスレッドが 2 秒を超えて止まったときは、`gpu_fault.txt` が開始時の欄だけになるか、付かない。
+
+- U1 起動の段の記録器と JSON の書き出し: 着地(直し 0 回)
+- U3 集計と予算の判定の台本・空の予算・説明の文書: 着地(直し 1 回)
+- U2 起動の処理に段を差し込み、`--startup-profile=` で書き出す: 着地(直し 1 回)
+
+## G19-GR117-STARTUP-PROFILE 起動の段ごとの時間を JSON に書き出し、予算と比べる台本を作った 完了（2026-12-26、run 20261226-133150・反復 1）
+- Done:
+  - `StartupProfile`（`Library/Core/{Public,Private}/Debug/StartupProfile.{h,cpp}`）を `Engine::Engine` のメンバとして足した。起動の 12 段の開始・所要・成否・スレッド・親の段を、固定の容量（256 件）に記録する。Debug と RelWithDebInfo だけで動き（`NORVES_ENABLE_STARTUP_PROFILE`）、Release では空の実装になる。ログの有無には依らない。
+  - Game の起動引数 `--startup-profile=<path>` で、終了のときに JSON を書く。デバイスの作成に失敗した起動でも、そこまでの段が残る。ログには `AssetLoadProfile` と同じ形の行（`role=startup`）を出す。
+  - 台本 `Scripts/SummarizeStartupProfile.ps1`（段ごとの中央値）と `Scripts/RunStartupBudget.ps1`（起動して測り、予算を超えた段の名前を出す。超過なし 0・超過あり 1・測れなかったとき 2）、空の予算 `Docs/Baselines/Startup/StartupBudget.json`、説明 `Docs/Performance/StartupBudget.md` を足した。
+- 証拠（`.harness/runs/20261226-133150/`）:
+  - `G19-GR117-STARTUP-PROFILE-verify-1.txt`: Debug の Game のビルド（verify の 1 行目）が exit=0。`StartupProfile.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-STARTUP-PROFILE-U2-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
+  - `fixture-check.py`・`fixture-check.txt`: 台本の集計と判定の規則を Python に写し、合成の記録 3 本に当てた結果。中央値と、超過する段（shader_compile と first_frame_presented）が `-SelfTest` に書いた期待値と合う。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）と、2 本の台本の PowerShell での実行。この PC に PowerShell が無い。実際の Game での JSON の書き出しも、アプリを起動しない決まりなので見ていない。
+- 回していないもの: 試験（作らない・回さない決まり。`StartupProfileTest` も作っていない）、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときは、Windows で `powershell -File .\Scripts\RunStartupBudget.ps1 -SelfTest` が終了コード 0 で終わることと、Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` の JSON に段が並ぶことを見る。起動の流れと各シーンの見た目は変えていない。
+- Notes:
+  - `paths` の外で変えたファイル: `RenderWorld.cpp` に 3 行。`asset_flush` の範囲（読み込みの終わった資産を GPU の資源にする所）がここにしか無いため。
+  - 採った判断: `first_frame_submitted` は「プロセスの開始から、最初の通常のフレームの提出を呼ぶ直前まで」。提出と表示は 1 つの呼び出しの中で続けて行われ、間の時刻は `VulkanSwapChain.cpp`（`paths` の外）を変えないと取れない。
+  - 採った判断: 最初の表示が受け付けられた後に始まった処理は記録しない（シーンの切り替えなどを混ぜないため）。空の IBL は晴れの分を `sky_lut` に含め、`ibl_derive`・`ibl_upload` は静的な HDR・曇り・一様な環境の分だけにした。先読みのジョブの分はどこにも入れない。
+  - 知っておくこと: コードを追った限り、ランチャーからのふつうの起動では最初の表示より前に非同期の資産待ちが無いので、`asset_flush` は出ない（集計では 0 ms）。`-Cache Off` でも実行ファイルの隣の `ShaderCache` は消さないので、2 回目からの起動では `shader_compile` が小さく出る。JSON の `cache` の欄に、キャッシュに当たった数を残す。
+  - 予算の数値は空のまま。実測の後に G19-GR117-STARTUP-CHECK が埋める。
+- U4 最初のフレームの時刻を提出・表示の直後に取り、シェーダーの集計のログを終了までに必ず出す: 着地(直し 0 回)
+
+## G19-GR117-STARTUP-PROFILE 評価の指摘 2 件を直した 完了（2026-12-26、run 20261226-133150・反復 2）
+- Done:
+  - `first_frame_submitted` の時刻を、キューへの提出が成功した直後に取るようにした。キューのロック待ち・フェンスのリセット・提出の時間が入る。`first_frame_presented` は、表示の要求が受け付けられた直後に取る。受付の後に走りうるスワップチェーンの作り直しの時間は混ざらない。
+  - 提出の後にデバイスロストなどの例外が飛んでも、`first_frame_submitted` は残る。
+  - 最初の表示の前に起動が失敗したときも、終了処理で `shader_compile` の集計のログを 1 回出す。`--startup-profile=` が無くても出す。
+  - 同じ形の箇所として、`sky_lut` に生成の後のログ出力の時間が入っていたのも直した（段の終わりの時刻を `SetSuccess` で決める）。
+  - `Docs/Performance/StartupBudget.md` の測る範囲の説明を、実装に合わせて直した。
+- 証拠（`.harness/runs/20261226-133150/`）:
+  - `G19-GR117-STARTUP-PROFILE-verify-1-iter2.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目）が exit=0。変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-STARTUP-PROFILE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）。この PC に PowerShell が無い。実際の Game での時刻と、失敗したときのログも、アプリを起動しない決まりなので見ていない。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1 と同じ。
+- Notes:
+  - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
+  - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
