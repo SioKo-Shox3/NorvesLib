@@ -1,6 +1,7 @@
 ﻿// 表示域に合わせて地図の板を作り、発見済みの範囲に同じ地図を通常の明るさで重ねる。
 #include "UI/Map/MapFogBoards.h"
 
+#include "UI/Map/MapTilePyramid.h"
 #include <algorithm>
 #include <cmath>
 
@@ -125,6 +126,36 @@ namespace Game::UI::Map
             {
                 ++count;
             }
+        }
+        return count;
+    }
+
+    uint32_t AppendMapTileFogBoards(NorvesLib::Core::UI::UiDrawList& drawList, const MapProjection& projection,
+                                    const MapWindow& window, const MapTilePyramid& tiles, uint32_t tileIndex,
+                                    const MapBoardTexture& texture, Container::Span<const UiQuad> baseQuads)
+    {
+        if (tileIndex >= tiles.GetTiles().size() || baseQuads.empty()) return 0;
+
+        // 隣り合うタイルの境界は地図全体の同じ UV から丸める。
+        const auto& uv = tiles.GetTiles()[tileIndex].UV;
+        const auto topLeft = projection.UVToWindow({uv.MinU, uv.MinV}, window);
+        const auto bottomRight = projection.UVToWindow({uv.MaxU, uv.MaxV}, window);
+        const UiRect tileRect = RoundedRect(topLeft, bottomRight);
+        if (tileRect.IsEmpty()) return 0;
+
+        // 縮小版で表示域の内側に丸めた下地と、発見済みの各ランの位置と色をそのまま使う。
+        uint32_t count = 0;
+        for (const auto& base : baseQuads)
+        {
+            const UiRect rect = UiRect::Intersect(tileRect, base.RectPx);
+            if (rect.IsEmpty()) continue;
+
+            UiQuad quad = base;
+            quad.RectPx = rect;
+            quad.UVRect = TextureRect(tiles.GetTileUVRect(tileIndex, WindowRectToUV(projection, window, rect)));
+            quad.Texture = texture.Texture;
+            quad.TextureClearSerial = texture.TextureClearSerial;
+            if (drawList.AddQuad(quad)) ++count;
         }
         return count;
     }

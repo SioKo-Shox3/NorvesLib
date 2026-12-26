@@ -37,10 +37,27 @@ namespace Game::UI
             {ESettingsAccessibility::Vignette, "settings.accessibility.vignette"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::FlashReduction, "settings.accessibility.flash_reduction"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::Contrast, "settings.accessibility.contrast"_id, {0.5f, 2.0f, 0.05f}},
+            {ESettingsAccessibility::ColorVisionStrength, "settings.accessibility.color_vision_strength"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::Fov, "settings.accessibility.fov"_id, {0.75f, 1.5f, 0.05f}},
             {ESettingsAccessibility::CameraShake, "settings.accessibility.camera_shake"_id, {0.0f, 1.0f, 0.1f}},
             {ESettingsAccessibility::SpeedEffects, "settings.accessibility.speed_effects"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::OutlineStrength, "settings.accessibility.outline_strength"_id, {0.0f, 1.0f, 0.1f}},
+            {ESettingsAccessibility::OutlineWidth, "settings.accessibility.outline_width"_id, {1.0f, 8.0f, 1.0f}},
         };
+
+        Identity OutlineModeLabelKey(Rendering::AccessibilityOutlineMode mode)
+        {
+            using Mode = Rendering::AccessibilityOutlineMode;
+            switch (mode)
+            {
+            case Mode::Subtle:
+                return "settings.accessibility.outline.subtle"_id;
+            case Mode::Strong:
+                return "settings.accessibility.outline.strong"_id;
+            default:
+                return "settings.accessibility.outline.off"_id;
+            }
+        }
 
         UiRect RightColumn(const UiRect& box, bool bWaiting = false)
         {
@@ -209,8 +226,18 @@ namespace Game::UI
         {
             for (size_t i = 0; i < std::size(kAccessibilityRows); ++i)
             {
-                add(ERow::Accessibility, kAccessibilityRows[i].LabelKey, bStore, i);
+                const auto& entry = kAccessibilityRows[i];
+                if (entry.Field == ESettingsAccessibility::ColorVisionStrength)
+                {
+                    add(ERow::ColorVisionMode, "settings.accessibility.color_vision"_id, bStore);
+                }
+                if (entry.Field == ESettingsAccessibility::OutlineStrength)
+                {
+                    add(ERow::OutlineMode, "settings.accessibility.outline"_id, bStore);
+                }
+                add(ERow::Accessibility, entry.LabelKey, bStore, i);
             }
+            add(ERow::OutlineOccluded, "settings.accessibility.outline_occluded"_id, bStore);
         }
         else
         {
@@ -383,6 +410,12 @@ namespace Game::UI
             }
             break;
         }
+        case ERow::ColorVisionMode:
+            if (DrawButton(widgets, interaction, control, strings.Get(m_Model.GetColorVisionModeLabelKey())))
+            {
+                m_Model.CycleColorVisionMode();
+            }
+            break;
         case ERow::Accessibility:
         {
             const auto& entry = kAccessibilityRows[row.Index];
@@ -390,6 +423,21 @@ namespace Game::UI
             if (DrawSlider(widgets, interaction, control, entry.Range, value))
             {
                 m_Model.SetAccessibility(entry.Field, value);
+            }
+            break;
+        }
+        case ERow::OutlineMode:
+            if (DrawButton(widgets, interaction, control, strings.Get(OutlineModeLabelKey(m_Model.GetOutlineMode()))))
+            {
+                m_Model.CycleOutlineMode(1);
+            }
+            break;
+        case ERow::OutlineOccluded:
+        {
+            bool bVisible = m_Model.GetOutlineOccludedVisible();
+            if (DrawToggle(widgets, interaction, control, {}, bVisible))
+            {
+                m_Model.SetOutlineOccludedVisible(bVisible);
             }
             break;
         }

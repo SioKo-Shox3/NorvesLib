@@ -18660,6 +18660,230 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 最大化した窓の実寸は、窓枠込みで作業領域に収まる寸法より大きいことがある。その実寸は行に表示するが候補には入れず、窓枠込みで収めた寸法を候補に入れる。
 
 - G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。
+
+- U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
+- U3 タイルの目録を読み、段と見えるタイルを選ぶ: 着地(直し 0 回)
+- U2 地図の cook にタイルと目録を足す: 着地(直し 0 回)
+- U4 地図のタイルの要求と保持の上限を管理する: 着地(直し 0 回)
+- U5 地図の画面に読み込み済みのタイルを霧つきで重ねる: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 広い地図のズームの段ごとのタイル(2026-12-18、run 20261218-092648 の反復 1、完了)
+
+- Done:
+  - 合成(`Scripts/Map/compose_map.py`・新しい `Scripts/Map/map_pyramid.py`): 必須の引数 `--region` と合成設定の `tile_size`(既定 512、仮)を足した。原寸を z0 とし、縦横を半分(端数は切り上げ、端の画素を複製して 2×2 の整数平均)にした段のうち長辺が 2048 を超える段を、512px のタイル(端は複製で埋める)にして `tiles/z<n>/<x>_<y>.png` に書く。目録 `map_tiles.json`(段・タイルの数・各タイルの地図全体の UV・有効な画素の幅と高さ・論理パス `Assets/Maps/<地域>/z<n>/<x>_<y>.png`・縮小版の寸法)は段が 0 個でも書く。合成の報告に目録のハッシュ・タイルの枚数・タイル全体のハッシュを載せた。
+  - cook(`Scripts/Map/BuildMap.ps1`・`Assets/AssetSets/GrasslandMap.json`・`Scripts/Map/README.md`): 資産集合に、タイルを BC7 sRGB(`albedo`)で 1 枚 1 パッケージ(`z{z}/{x}_{y}.nvpkg`)に cook する雛形 `tile_textures` と、目録を Raw で cook する項目を足した。`BuildMap.ps1` は `--region` を渡し、合成の照合に目録とタイルを含め、合成後の目録からタイルの cook の項目を展開する(論理パスが目録と違えば止まる)。
+  - 地図の画面(`Game/UI/Map/MapTilePyramid`・`MapTileCache`・`MapScreen`・`MapFogBoards`・`MapRuntime`): `MapRuntime` が地図の座標変換と同じやり方で `map_tiles.json` を読み、段があるときだけ画面へ渡す。画面は 1 px あたりのテクスチャの px が 1 以上になる最も粗い段(縮小版で足りれば使わない)を選び、見えるタイルを窓の中心に近い順に `LoadTextureAsync`(sRGB)で要求し(1 回の更新で 8 件まで)、縮小版の霧の板の上に、読み込み済みのタイルを同じ霧の板の形で重ねる。読み込み中の場所は縮小版が見える。持つ記録(要求中 + 読み込み済み)は `MapScreenSettings::Tiles.MaxResidentTiles`(既定 64、仮)まで、超えたら見えていないものを遠い順・古い順に手放す。地図の付け替え・ダミー・`Detach` で記録を捨て、寿命の札と取り消し・消去の番号で古い完了を捨てる。2048² 以下の地図(今の草原)は目録の段が 0 個なので従来の 1 枚の描画のまま。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `Game/Debug/Game.exe` のリンクまで、エラー 0 件)。出力は `.harness/relay/G15-GR70-MAP-PYRAMID.verify/verify-1.txt`。`python3 -m py_compile` で両方の Python が通り、`map_pyramid.py` の純粋な関数を 5000×3000・1500×900・4097×2049 の合成の画像で確かめた(各段のタイルが隙間なく覆う・貼り直すと段の画像と一致・2 回で同じバイト)。この機械には OpenCV と PowerShell が無いので、合成全体と `BuildMap.ps1` は動かしていない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない決まりで `MapTilePyramidTest`・`test_map_pyramid.py` は作らず、ctest と `python -m unittest discover -s Scripts/Map/tests` の行は回していない(後者は `Scripts/Map/tests` が無いので ImportError で終わる)。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を `BuildMap.ps1` で作って cook し、そのシーンで地図を開いて(M キー)寄ると、ぼやけた縮小版の上に細かいタイルが順に重なる。霧の暗い範囲と発見済みの範囲の境目がタイルの継ぎ目でずれないことと、寄り引きを繰り返しても穴が出ないことを見る。今の草原の地図は 2048 以下なのでこの経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+- Notes:
+  - 判断: エンジンのテクスチャのキャッシュから 1 枚だけ外す API が無いので、上限での「解放」は画面が記録とハンドルを手放して描画に使わなくなることにした。`ReleaseTexture` は呼ばない(呼ぶとキャッシュが消えたハンドルを返し続ける)。GPU のメモリは資源の消去までエンジンのキャッシュに残る。
+  - 判断: 段は z0 = 原寸から粗い順。長辺 2048 以下の段は作らず、常駐の縮小版 `Map.png` が最も粗い段の代わりをする。小地図(`MiniMapWidget`)は縮小版 1 枚のまま。
+  - 実行時に地図のタイルを読むには、地図の cook の出力(`build/CookedMaps/<地域>`)がゲームの資産一覧に入っている必要がある(地図の画像・座標変換と同じ)。入っていなければ目録が見つからず縮小版だけで描く。
+  - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
+## G15-GR70-MAP-PYRAMID 差し戻しの扱い（2026-12-18、run 20261218-092648・反復 2）
+- Notes(G15-GR70-MAP-PYRAMID): 反復 1 の差し戻しは verify の `python -m unittest discover -s Scripts/Map/tests -v` だけ（exit=1、`Start directory is not importable`）。`Scripts/Map/tests` は試験を消したコミット 3ea128daa で消えていて、試験を作らずには通らない。ビルドの行は exit=0、ctest の行は回していない。この行の扱いの判断を `blocked/G15-GR70-MAP-PYRAMID.md` に書いた（推奨: G13-GR21-NVNAV-COOK と同じくこの verify の行を項目から外して done にする）。実装は U1〜U5 で着地済み。
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-042921・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの verify 2 本を今の実行枠で回して done にした。実装は U1〜U5 で着地済み（上の「広い地図のズームの段ごとのタイル」の節）。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` を構成からやり直して exit=0・エラー 0 件。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `build/Game/Debug/Game.exe` まで生成）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- Notes(G15-GR70-MAP-PYRAMID): 試験（MapTilePyramidTest・test_map_pyramid.py・test_compose_map.py）は決まりどおり作らず、回していない。この機械に OpenCV と PowerShell が無いため、地図の合成全体と `BuildMap.ps1` は動かしていない。Game も起動していない。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を作って cook したシーンで地図の画面を開き、ズームを動かしたときに、縮小版の上へ細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+
+- G15-GR70-MAP-PYRAMID 起票済み(G15-GR70-MAP-CHECK-P1): 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
+- U6 合成で入力を消さないようにし、地域名なしの従来の呼び方を戻す: 着地(直し 0 回)
+- U7 見えるタイルが上限を超えるときも枚数の上限を守る: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 差し戻しの直し（2026-12-26、run 20261226-042921・反復 2）
+- Done: 評価の指摘 2〜4 を直した。
+  - 指摘 2（U7）: `MapTileCache` は、中心に近い順に上限の枚数までを残す対象にし、超えた分は見えていないもの（遠い順・古い順）、見えているが対象の外のもの（遠い方から）の順に手放す。設定を下げたときも、近さの順が変わったときも、要求中と読み込み済みの合計は上限以下になる。
+  - 指摘 3（U6）: `compose_map.py` は出力先の `tiles` を丸ごと消さない。消すのは前回の `map_tiles.json` の段・列・行の番号から組んだ PNG だけ。撮影目録・撮影タイル・`--terrain`・`--options` のファイルがタイルか目録の出力先と重なるときは、何かを書く前にエラーで断る。
+  - 指摘 4（U6）: `compose()` の第 4 引数を `options` に戻し、`--region` を任意にした。省略するとタイルと目録を書かない従来の合成になる。
+- 指摘 1（上限を超えて外したタイルの GPU メモリが返らない）はこの項目では直していない。画面側は記録を手放すが、GPU のテクスチャはエンジンのキャッシュが資源の一括消去まで持ち続ける。直すにはキャッシュから 1 件を外す API が `Library/Core` に要り、この項目の `paths:` の外。統合ブランチの `G15-GR70-MAP-CHECK-P1`（この項目が `after`）が、その API と `MapTileCache` からの呼び出しを受け持つので、上の「要起票」は起票済み。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-r2-verify-1.txt`（Debug の Game のビルドが exit=0。`MapTileCache.cpp` のコンパイルと `Game.exe` のリンクまで）、`G15-GR70-MAP-PYRAMID-r2-verify-2.txt`（`py_compile` が exit=0。出力は空）、`G15-GR70-MAP-PYRAMID-r2-verify-record.json`（終了コード）、`G15-GR70-MAP-PYRAMID-r2-U6.txt`（合成を動かした確かめ）。
+- Notes(G15-GR70-MAP-PYRAMID): 合成の確かめは、OpenCV が無いので Pillow と NumPy の代わりの `cv2` を一時フォルダに置いて動かした。本物の OpenCV と `BuildMap.ps1` では動かしていない。タイルの上限の動きはコードを追って確かめただけで、Game は起動していない。試験は決まりどおり作らず回していない。
+- 採った判断: 地域名を省略したときに前回の `map_tiles.json` が残っていれば、消さずに注意を表示して報告に書く。
+- Next: G15-GR70-MAP-CHECK-P1。
+
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-045415・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの完了条件に対して verify 2 本を今の実行枠で回し、done にした。実装は U1〜U7 で着地済み（上の 3 つの節）。
+- 証拠: `.harness/runs/20261226-045415/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- 外したタイルの GPU メモリを返すことは、この項目の完了条件から外れた。`Library/Core` に足す API と、上限を超えて外した読み込み済みのタイルは `G15-GR70-MAP-CHECK-P1` が、読み込みの途中で外したタイルと上限 0 のときに捨てるタイルは続きの `G15-GR70-MAP-PYRAMID-P1` が受け持つ。どちらも統合ブランチの `TASKS.md` に起票済み。
+- Notes(G15-GR70-MAP-PYRAMID): 上の 2 つが終わるまでは、外したタイルの GPU メモリが資源の一括消去まで残る。既定の上限（64 枚）で問題が出るのは 4096² を超える地図だけ。本物の OpenCV での地図の合成全体と `BuildMap.ps1` は、この機械に OpenCV と PowerShell が無いので動かしていない。Game は起動しておらず、試験は決まりどおり作らず回していない。
+- 人が見るときの見どころ: 長辺が 2048 px を超える地図のシーンで地図の画面を開いてズームとパンを動かし、縮小版の上に細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048² 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK-P1、その後に G15-GR70-MAP-PYRAMID-P1。
+
+- U1 輪郭のタグの型を足し、描画の写しと DrawCommand へ運ぶ: 着地(直し 0 回)
+- U2 輪郭のパス(マスクの境を明度で足す)を作り、後処理の束へ入れる: 着地(直し 0 回)
+- U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
+- U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)
+- U5 輪郭のタグの Component を足し、メッシュと skinned の写しへ渡す(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 1（輪郭のタグ・マスクのパス・輪郭のパス・設定の行を足した）
+- Done:
+  - 輪郭のタグ `HighlightTag`（None / Interact / Target / Landmark。`Rendering/HighlightTag.h`）を MeshProxy・SkinnedMeshProxy・DrawCommand・skinned の DrawCommand に持たせた。タグの付いた proxy は別の表で束ね、タグの無い束のキーと順・proxy のハッシュは前と同じ。
+  - Entity の側に `HighlightComponent`（PROPERTY の Tag をシーンに保存する）を足した。値の変更・付け外しで同じ Entity の MeshComponent・SkinnedMeshComponent の描画を更新させ、両者は proxy を作る時に持ち主のタグを読む。型は Engine のコンストラクタで登録し、`Docs/Architecture/TickStages.md` の Component の表に足した。
+  - `HighlightMaskPass`: タグの付いた DrawCommand だけを R8 のマスク（値はタグ）へ、TAA のジッタを外した投影で描く。SceneDepth は読むだけで深度を比べ、隠れた所も見せる設定では比べない。skinned は HeroSilhouettePass と同じ準備を使い、GBuffer・Lighting・`megageometry.frag` には触れていない。
+  - `HighlightOutlinePass`: マスクの境を Sobel で取り、トーンマップの後・ビネットの前（FXAA の前）に明度で足す。局所の平均の輝度で明るい背景は暗く、暗い背景は明るくし、距離で弱める。資源の名前 `HighlightMask` は `RenderGraphResourceNames.h` に置いた。
+  - 表示の方法が Off・強さ 0・タグの付いた物 0 件（深度が無いときを含む）では、どちらのパスも何も宣言しない。
+  - 設定の画面のアクセシビリティの節に、輪郭の 4 行（表示しない / 弱い / 強い・強さ・太さ・隠れた所も見せるか）を足した。今当てている値から出し、変えたら `CommitAccessibilitySettings` で反映して保存する。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本（`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag`）は単位の確かめで検査済み。試験（`HighlightTagTest`・`HighlightOutlineVulkanTest`）は試験を作らない・回さない決まりなので作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 設定の画面で輪郭を「弱い」「強い」にし、`HighlightComponent` を付けたメッシュ（通常と skinned）の周りに輪郭が出ること。明るい空を背にすると暗い縁、暗い地面を背にすると明るい縁になること。「隠れた所も見せる」を切ると手前の遮蔽物の後ろに出ないこと。既定の Off ではランチャーと各シーンの見た目が前と同じこと。
+- Notes:
+  - 判断: 輪郭の既定は Off（タスクの notes の決定どおり）。Subtle を既定にするかは G15-GR120-A11Y-CHECK の撮影で作者が決める。
+  - 判断: skinned の位置だけの頂点の処理は、影のビューの UBO に依る `ShadowMapPass` からは流用せず、HeroSilhouettePass と同じ準備の専用の頂点シェーダー（`highlight_mask_skinned.vert`）を足した。
+  - 判断: マスクのパスは SceneView で MotionBlurPass の直後に置いた。宣言したフレームは描く物が 0 件でもマスクを 0 で消す。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/HighlightTag.h`（タグの型）、`SceneProxyHash.h`・`SkinnedMeshTypes.h`・`DrawCommand.cpp`・`SkinnedDrawCommands.cpp`（タグを運ぶ数行）、`Engine.cpp`（型の登録 2 行）、`Assets/Shaders/highlight_mask_skinned.vert`、`Assets/Text/ja.strings.json`（7 キー）。
+  - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
+- U6 輪郭のシェーダー 4 本を配布用の一覧に載せ、幅 1 の輪郭を 1 画素にする: 着地(直し 0 回)
+- U7 マスクのパスで半透明のメッシュと風で動くメッシュも正しい位置に描く: 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 2（評価の差し戻し 4 点を直した）
+- Done:
+  - 配布用のシェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、輪郭のシェーダー 4 本（`highlight_mask.frag`・`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_outline.frag`）を足した。無いままだと、この一覧から作ったまとまりを `--shader-bundle-required` で使うとき、輪郭が Off でも後処理の初期化が失敗していた。
+  - `HighlightMaskPass` は宣言でも描画でも、不透明と半透明をつないだ全部の描画から、タグの付いたメッシュと skinned を選ぶ。半透明のメッシュだけにタグを付けても輪郭が出る。
+  - 風で動く材質（草・樹木）の通常のメッシュは、GBuffer と同じ `ApplyVertexAnimation` で動かした位置をマスクに描く。記述子は、タグ・材質の値・試験の揺れの許可が全部同じ描画どうしだけで共有する。
+  - 輪郭の太さは、設定の 1〜8 がそのまま画素数になる（前は 1 と 2 がどちらも 2 画素だった）。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本の検査 exit=0、マスクの定数の並びが C++ と 3 本のシェーダーで一致。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 輪郭を「強い」にし、`HighlightComponent` を付けた半透明のメッシュの周りにも輪郭が出ること。風のある場面で、草か樹木の動きを付けた材質のメッシュの輪郭が、揺れる形に付いて動くこと。太さを 1 にすると 2 より細くなること。
+- Notes:
+  - 判断: 半透明のメッシュには、材質に風の設定があってもマスクで風を掛けない。半透明の描画（`forward_transparent.vert`）が頂点を動かさないので、マスクだけ動かすと輪郭がずれるため。
+  - 判断: 太さ 1 は境の右隣・下隣の画素との差で取るので、輪郭は物の左と上では外側、右と下では内側の 1 画素に出る。
+  - paths の外で変えたファイル: `Assets/Shaders/shaders.manifest.json`（4 行）、`Assets/Shaders/highlight_mask_skinned.vert`（定数の並びだけ）。
+  - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
+  - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
+- U8 輪郭のマスクに専用の深度を持たせ、斜面でも消えず、対象までの距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 3（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 資源の名前 `HighlightDepth` を足し、`HighlightMaskPass` はマスクと一緒に専用の深度画像（D32_FLOAT）へ描く。深度テストと書き込みを有効にしたので、タグの付いた物どうしが重なると、描く順によらず最も手前のタグと深度が残る。
+  - `SceneDepth` は読むだけにした。「隠れた所も見せる」がオフのとき、`highlight_mask.frag` が自分の画素と、TAA のジッタの向きに隣り合う画素（最大 4 画素）の最も奥の深度を取り、自分の深度を許容の分だけ手前へ寄せて比べる（許容の式は反復 4 で絞った。今の式は反復 4 の項）。固定の深度バイアスは外した。
+  - `HighlightOutlinePass` は `SceneDepth` を読まず、輪郭の周囲 8 画素と中央のうち、タグのある最も手前の画素の `HighlightDepth` から距離を求めて弱める。半透明の物と隠れた物でも、対象までの距離で弱まる。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-044816/shader-check.txt`）。
+  - 斜面の計算は、許容の式を替えた反復 4 の項に書き直した。
+  - 距離の計算: 空を背にした半透明の物の倍率は、10 m で 1.0、85 m で 0.7、150 m で 0.4（近方面 0.1 m・遠方面 1000 m で深度へ直してから戻した値。逆 Z と標準 Z で同じ）。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-044816/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」にし、`HighlightComponent` を付けた物の斜めの面で輪郭がちらつかないこと。半透明の物と、「隠れた所も見せる」で見える物の輪郭が、遠いほど弱くなること。手前の遮蔽物の横で、輪郭の揺れ（2 画素以内）が気になるか。
+- Notes:
+  - G15-GR120-HIGHLIGHT-MEGA は、R8 のマスクと一緒に `HighlightDepth` にも深度を書く必要がある。書かないと、輪郭のパスがその物までの距離を求められず、重なりの前後も決まらない。`SceneDepth` との比較も `highlight_mask.frag` と同じやり方にそろえる。
+  - 判断: 輪郭のシェーダーで周囲の色を読む座標は、頂点から渡された UV をやめて画素の座標から求める形にした。全画面の三角形では同じ値になる。
+  - 既知の限界: `SceneDepth` がフレームごとに半画素以内でずれるので、手前の遮蔽物の縁では輪郭が 2 画素以内で揺れることがある。透け抜き（Masked）の材質では、抜けた所を含む面の形に輪郭が付く。どちらも完了の条件で認めた範囲。
+- U9 隠れた面を見分ける許容を絞り、深度範囲を変えても輪郭が距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 4（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 隠れた面を見分ける許容を絞った。`highlight_mask.frag` は、1 画素分の深度の傾きと、周り 3×3 画素の `SceneDepth` の最大と最小の差の、小さい方に、丸め誤差の分（保存された深度の 2 の -21 乗倍）を足した値を許容にする。前の固定の項（`1e-4`）は、正射影では約 10 cm に当たり、壁の 5 cm 後ろに隠れた面の輪郭が出ていた。
+  - ビューポートの深度範囲を変えても、輪郭が距離で弱まる。`HighlightOutlinePass` はマスクを描くときと同じビューポートの深度範囲をシェーダーへ渡し、`highlight_outline.frag` は深度を元に戻してから距離を求める。
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面の行の種類（`ERow`）は統合ブランチの並びに `OutlineMode`・`OutlineOccluded` を足して解いた。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-050957/shader-check.txt`）。`OutlineParams` の 11 欄の位置は C++ と一致した（`depthRange` は 112 バイト目、C++ の大きさは 128 バイト）。
+  - 正射影の遮蔽の計算（近 0.1 m・遠 1000 m・逆 Z）: 10 m の遮蔽物の深度は 0.9900990、10.05 m の面は 0.9900490。どちらも正対していて傾きは 0 なので、許容は丸め誤差の分の 0.00000047 だけになる。許容を足しても 0.9900495 で遮蔽物より奥なので、タグは残らない。
+  - 斜面の計算: 逆 Z、深度 0.25、1 画素に 0.001 の傾き、横のジッタ −0.4375 画素のとき、比べる 2 画素の `SceneDepth` は 0.2504375 と 0.2494375 で、最も奥は 0.2494375。3×3 画素の差は 0.002 なので許容は傾きの 0.001 に丸め誤差の分を足した 0.0010001 になり、自分の深度は 0.2510001 へ寄る。最も奥より手前なのでタグが残る。
+  - 平面と 2 つの面の折れ目を、ジッタの 8 標本・逆 Z と標準 Z で計算し、画面の内側でタグが欠けた例は 0 件だった（傾きを決めた 151,312 通りと、傾きを乱数で振った 2,560 万通り。後者の出力は `.harness/runs/20261226-050957/depth-calc.txt`）。
+  - 深度範囲 0.2〜0.8 での距離の計算（透視投影・近 0.1 m・遠 1000 m）: 10・85・150 m の保存される深度は、逆 Z で 0.2059406・0.2006460・0.2003400、標準 Z で 0.7940594・0.7993541・0.7996600。元に戻すとどちらも 10.0・85.0・150.0 m になり、倍率は 1.0・0.7・0.4。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-050957/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」、「隠れた所も見せる」をオフにし、壁のすぐ後ろに隠れた物の輪郭が出ないこと。`HighlightComponent` を付けた物の斜めの面と角で、輪郭が欠けたりちらついたりしないこと。壁の縁の近く（2 画素以内）と画面の端の揺れが気になるか。
+- Notes:
+  - 判断: 深度範囲は 0 ≤ 最小 < 最大 ≤ 1 を前提にし、最小と最大が同じときの備えは入れていない（完了の条件の範囲の外）。
+  - 既知の限界: 標準 Z では遠いほど深度の刻みが粗く、近い前後を見分けられない（100 m 先で約 5 cm、500 m 先で約 1.2 m）。既定の逆 Z では 500 m 先でも 1 mm 未満。
+  - 既知の限界: 「隠れた所も見せる」がオフのとき、マスクの 1 画素ごとに `SceneDepth` を読む回数が最大 4 回から 13 回に増えた。読むのはタグの付いた物が覆う画素だけ。描画の時間は測っていない。
+
+- U1 地図の格子とマーカーの印を進行データの保存・読み込み・新規開始・取り外しにつなぐ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 地図の発見状況の保存と読み込み（2026-12-26、run 20261226-051113・反復 1）
+- Done: 地図の発見済みの格子とマーカーの印（発見・噂）を、進行データの `Progress.MapMask` につないだ（U1）。
+  - 保存: `ProvideSaveSnapshot` が `WriteMapProgress` で書く。保存する格子が無いときは、手元の `MapMask` をそのまま保存する。書けなければ警告を出し、ほかの保存は続ける。
+  - 読み込みと新規開始: `ApplyProgressSaveData` が、撃破状態の反映より先に `ReadMapProgress` で戻す。読めなければ警告だけを出し、戻り値には影響させない。`MapRuntime` の取り付けが終わった直後にも、手元の進行データから同じように戻す。
+  - 取り外し: `MapRuntime` は、`Detach` の始めと、地図の画像を読めずダミーの地図へ切り替える直前に、今の格子と印を `m_ProgressSaveData` へ書き戻す。
+- 証拠: `.harness/runs/20261226-051113/` の `G15-GR71-TRAVEL-WIRE-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`MapProgressSave.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）、終了コードの記録は `G15-GR71-TRAVEL-WIRE-P1-verify-record.json`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、保存と読み込みの動きはコードを追って確かめた。
+- 採った判断: ランチャーと地図の無いシーンでも、`MapRuntime` はダミーの地図で格子を初期化する。寸法が地域の地図と同じ 128×128 で見分けられず、保存すると地域の地図の `MapMask` を上書きするので、ダミーの地図は「格子が未初期化」と同じ扱いにして `MapMask` を読み書きしない（`MapRuntime::HasSavableProgress`）。新規開始と読み込みのときは、ダミーの地図の発見を消すだけにする。
+- 既知の限界: `MapMask` に地域の名前は入っていない。地図のある地域は今は草原だけなので混ざらないが、地域を増やすときは地域ごとに分ける必要がある。`MapMask` を読めなかったときは今の格子が残り、次の保存でその格子が書かれる。
+- 人が見るときの見どころ: 草原の地図を cook したうえで `--scene=grassland` で起動し、歩いて霧を晴らして保存する。さらに歩いてから読み込むと、霧とマーカーが保存した時点に戻る。新規開始では全体が霧に戻る。
+- Notes(G15-GR71-TRAVEL-WIRE-P1): 起票不要（この項目の反復 2 で直す）: ランチャーから草原のシーンに入ると、地図は起動時に取り付けたダミーのままで、発見状況が保存されない（`GameApplicationHandler::OnPostInitialize` の 1 か所だけが `MapRuntime::Attach` を呼び、ランチャー起動では地域を空で渡すため）。シーンに入るときに地域の地図を取り付け、出るときに外す作業が要る。取り付け直しと取り外しでの書き戻しは、この項目の仕組みがそのまま働く。
+- Next: 反復 2 で、シーンの切り替えに合わせた地図の取り付け直しを入れる。
+
+- G15-GR71-TRAVEL-WIRE-P1 起票不要（この項目の反復 2 で直す）: 引数なしのランチャー起動から草原シーン（`grassland`）へ入っても、`GameApplicationHandler::OnPostInitialize` で起動時に空地域で取り付けたダミー地図のまま `MapRuntime::Attach` し直されず、草原の地図表示と発見状況の保存・復元が働かない。また、草原シーンからポーズメニューでランチャーへ戻っても `MapRuntime::Detach` が呼ばれない。
+- U2 シーンの切り替えに合わせて地図を取り付け直し、発見状況を書き戻して復元する: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 シーンの切り替えに合わせた地図の取り付け直し（2026-12-26、run 20261226-051113・反復 2）
+
+- Done: 差し戻しの指摘（ランチャーと草原の間で地図が切り替わらない）を直した。これで、ランチャーから草原へ入ったときに保存済みの発見状況が戻り、草原からランチャーへ戻ったときに発見状況が `m_ProgressSaveData` へ書き戻される。
+  - `CreateGameModeStateMachine` でランチャーと各シーンのモードを登録するとき、モードを作った時点でそのシーンの地図の地域を控えるようにした（`ResolveMapRegionForGameMode`）。Release でも働く。
+  - 次の `OnUpdate` の始めに、取り付け済みの地域と違えば `MapRuntime::Attach` で取り付け直し、`ApplyMapProgress` で復元する。`Attach` は先頭で `Detach` を呼ぶので、出たシーンの格子と印は取り外しの前に書き戻される。
+- 証拠: `.harness/runs/20261226-051113/G15-GR71-TRAVEL-WIRE-P1-iter2-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、動きはコードを追って確かめた。
+- 採った判断: 取り付け直しは切り替えのその場ではなく次の更新で行う。同じフレームで積んだミニマップの描画が、手放すテクスチャを使うため。その間に保存が来ても、残っている格子から書くので発見は消えない。一時停止・カットシーン・タイトルとエンディングでは取り付け直さず、保存は付いたままの地図から書く。地域の無いシーンどうしの行き来でも取り付け直さない。
+- 人が見るときの見どころ: 引数なしで起動し、ランチャーから草原へ入って歩き、ポーズメニューでランチャーへ戻ってもう一度草原へ入る。晴らした霧とマーカーがそのまま残る。
+- Next: なし。
+
+- U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
+- U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
+- U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
+- U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
+- U5 設定の保存・適用・設定の画面に色覚の補正の行を足す: 着地(直し 1 回)
+- U6 アクセシビリティの文書を書き、タスクのビルドを確かめる: 着地(直し 0 回)
+### G15-GR120-COLOR-FLASH 反復 2
+  - 色覚の補正: `AccessibilityRenderSettings` に `ColorVisionMode`（None / Protan / Deutan / Tritan）と `ColorVisionStrength`（0〜1、既定 1）を足した。Machado ら（2009）の重症度 1.0 の模擬の行列（行の和で正規化）と daltonize の補正 M = I + s × E × (I − S) を CPU で作り、トーンマップの UBO（256 バイト。`colorVisionEnabled`・`colorVisionRow0..2`）で渡す。`tonemapping.frag` は LUT・グレーディングの後、ビネットの前で、有効なときだけ掛ける。None と強さ 0 では分岐に入らないので、今と画素一致。
+  - 設定: アクセシビリティの JSON に `colorVision`（`mode`・`strength`）を足し、変わった項目だけを当てる仕組みに 2 項目を足した。設定の画面のアクセシビリティに、モードを切り替える行と強さのスライダー（0〜1・0.1 刻み）を足した。
+  - 閃光の検査: `Library/Core/Public/Rendering/FlashRiskAnalyzer.h`（CPU。一般の閃光と赤の閃光を WCAG 2.2 の 2.3.1 の定義の値で数える）と、撮った PNG の連番に同じ規則を掛ける `Scripts/Accessibility/check_flash_risk.py`（塊ごとの方式と `--whole-frame`。終了コードは 0 合格・1 違反・2 入力の誤り）を足した。実行時の絵は変えない。
+  - 文書: `Docs/Architecture/Accessibility.md`（式・行列の値・出典・掛ける位置・閾値の既定と出典・規則・使い方・限界）を足した。`GpuLayoutRegistry.md` にトーンマップの UBO を登録し、`RenderingFlow.md` から参照した。
+  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで。`.harness/relay/G15-GR120-COLOR-FLASH.verify/verify-1.txt`）。`check_flash_risk.py` は合成の連番（黒と白の切り替えが 1 秒に 12 回 / 2 回）で終了コード 1 / 0 を確かめた。試験は作らない・回さない決まりなので、`ColorVisionMatrixTest`・`FlashRiskAnalyzerTest`・`ColorVisionVulkanTest`・`test_check_flash_risk.py` は作っておらず、verify の ctest の行も回していない。verify の `python -m unittest discover -s Scripts/Accessibility/tests` は試験のフォルダが無いので exit=1（試験を作らない決まりによる）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティで「色覚の補正」を押すと、なし → 赤 → 緑 → 青 → なし の順に変わり、その下に強さのスライダーがあること。どのシーンでも「なし」か強さ 0 なら見た目が前と同じで、モードを選ぶと色が変わること。撮影・計測の確かめは回さない決まり。
+  - 判断: Tritan の誤差の振り分けの係数（E）は出典が無いので、このエンジンで決めた値（青の誤差を赤と緑へ 0.7）にし、文書に書いた。
+  - 既知の限界: トーンマップの後に描く UI・オーバーレイには色覚の補正が掛からない。PNG の連番の検査の塊ごとの方式は、1 秒の区間に上限を超えた塊の割合を見るので、同時に光った面積とは一致しない場合がある。番号の無いファイル名の並びは視点の混在として止まる。
+  - 単位の確かめでは、実行枠に FreeType のサブモジュールが無いため ImGui と文字描画を OFF で構成した。タスクの verify は全部の構成で通った。
+- Notes(G15-GR120-COLOR-FLASH): 反復 3(run 20261218-085535): ランナーの再確認でビルドの行は exit=0、`python -m unittest discover -s Scripts/Accessibility/tests -v` だけが試験のフォルダが無いため exit=1(`ImportError: Start directory is not importable`)。試験を作らない決まりで、ランナーが外すのは ctest の行だけ。この行の扱いを `blocked/G15-GR120-COLOR-FLASH.md` に書いた(推奨: G13-GR21-NVNAV-COOK と同じく、この verify の行を項目から外して done にする)。
+## G15-GR120-COLOR-FLASH 完了（2026-12-18、run 20261218-085535・反復 4）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Accessibility/tests -v` の行を外し、notes に「試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を足して done にした。done-when の文は変えていない。実装は反復 2 で入れた 6 つの単位のまま。
+- 証拠: `.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。`.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-pyparse.txt`（`Scripts/Accessibility/check_flash_risk.py` が構文として読めて exit=0）。ctest の行と試験は決まりどおり回していない。
+- Next: 人が見るときの見どころは反復 2 の Next のとおり（`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの色覚の補正の行。どのシーンでも「なし」か強さ 0 なら前と同じ見た目）。撮影・計測の確かめは回さない決まり。
+- Notes(G15-GR120-COLOR-FLASH): ランナーが python の試験の行を ctest の行と同じく外すようにする変更は、このタスクの範囲の外。残る同じ形の行（G12-GR93-VALIDATE・G12-GR94-MAP-COMPOSE-COOK・G15-GR70-MAP-PYRAMID）は 13654 行の `要起票:` のまま。
+- U7 色覚の補正をトーンマップの出力の直前へ移す: 着地(直し 0 回)
+- U8 FlashRiskAnalyzer が赤の閃光と暗い赤を見逃さないようにする: 着地(直し 0 回)
+- U9 check_flash_risk.py の赤の変化の見逃しと、同時でない面積の足し合わせを直す: 着地(直し 0 回)
+- U10 アクセシビリティの文書を直した実装に合わせ、タスクのビルドを確かめる: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 評価の指摘 4 件の直し 完了（2026-12-26、run 20261226-042923・反復 2）
+  - 赤の閃光の見逃し: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` は、飽和した赤のフレームとそうでないフレームの色度差で赤の変化を見つけるようにした。始まりの候補は、直前に数えた変化より後で、今から 1 秒以内の全フレーム。使わなくなった `RedRatioSwing` は消した。
+  - 暗い赤: 色を持たない扱いを、既定では線形 RGB の合計が 0 の完全な黒だけにした（`NeutralRgbSum` の既定を 0.01 から 0 へ）。
+  - 同時に光っていない面積の足し合わせ: `check_flash_risk.py` の塊ごとの方式は、10 度の視野の位置ごとに、光っている面積の増減と、同じフレームで入れ替わった面積をそれぞれ求め、視野の 25% を超えた変化だけを 1 秒ごとに数えるようにした。JSON の `MaxFieldCoverage` は無くなり、`MaxTransitionsInOneSecond` が両方の方式で出る。
+  - 色覚の補正の位置: `tonemapping.frag` で、ビネット・フィルムグレイン・ディザの後、`outColor` へ書く直前に移した。`Accessibility.md`・`GpuLayoutRegistry.md`・`RenderingFlow.md` の説明もそろえた。
+- 証拠: `.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-build.txt`（Game の Debug ビルドが exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。`.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-flash-table.txt`（指摘 1〜3 の列を含む合成の連番 8 種を `check_flash_risk.py` に掛け、判定と終了コードがすべて期待どおり）。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Next: 人が見るときの見どころは、この項目の前の節（2026-12-18 の反復 2）の Next のとおり。撮影・計測の確かめは回さない決まり。
+  - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
+  - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
+- Done:
+- Notes:
+
+- Done:
+- Notes:
+- U11 閃光の検査の「忘れる規則」と「同時に光る面積」の数え方を done-when の規則に置き換える: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 閃光の検査の数え方の置き換え 完了（2026-12-26、run 20261226-053737・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面（`SettingsModel.{h,cpp}`・`SettingsScreen.{h,cpp}`）と `PROGRESS.md` の衝突を両側の行を残して解いた。設定の画面のアクセシビリティには、色覚の補正の行と輪郭の行の両方が並ぶ。
+  - 前の変化を 1 秒で忘れる: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` の両方で、一般は最後に向きが決まるか変化を数えてから、赤は最後に変化を数えてから、1 秒以上たったら前の向きを忘れるようにした。
+  - 同時に光る面積: `check_flash_risk.py` の塊ごとの方式を、直近 0.05 秒以内に変化した塊だけで数える 2 通り（明るくなる側と暗くなる側の広い方の入れ替わり・同じ塊のくり返しの回数）に置き換えた。0.05 秒は `FlashRiskSettings.SimultaneousSeconds`（Python だけ）。
+  - 文書: `Docs/Architecture/Accessibility.md` の設定の表・判定の規則・塊ごとの方式・「検査の限界」を実装に合わせた。
+- 道具に掛けた結果（`.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-flash-table.txt`。192×108 画素・60 fps。回数は 1 秒の最大の変化の回数）:
+  - 中央の 4×12 画素だけが別に光る 18×36 画素の長方形: 一般 8 回、違反（終了コード 1）。
+  - 時刻のずれた 10×36 画素の 2 領域: 一般 0 回、違反なし（終了コード 0）。
+  - (0,0,255)、(220,100,0)、(150,115,0) の後に (255,0,0) と (150,115,0) が交互になる全画面: 赤 7 回、違反（終了コード 1）。
+  - 相対輝度 0、0.2 の後に 0.9 と 0.2 が交互になる全画面: 一般 7 回、違反（終了コード 1）。
+  - 半径 40 画素の円が 1 秒に 2 回広がって縮む列（フレーム 0 は黒、フレーム 1〜4 で半径 10・20・30・40、5〜8 で 30・20・10・0、30 フレームごとにくり返す 180 枚）: 一般 4 回、違反なし（終了コード 0）。
+- 証拠: `.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）、`G15-GR120-COLOR-FLASH-iter1-help.txt`（`--help` が exit=0）、`G15-GR120-COLOR-FLASH-iter1-U11-verify.txt`（上の列を含む 13 列と、C++ の単独の実行）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティに、色覚の補正（モードと強さ）と輪郭（表示方法・強さ・太さ・隠れた所）の行がそろって出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
+  - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
+
+- U1 セーブの一覧の判定に、ロードと同じ「今のゲームに適用できるか」の確認を足す: 着地(直し 0 回)
+## G15-GR68-GAME-SCREENS-P1 セーブの一覧の判定をロードとそろえる 完了（2026-12-26、run 20261226-064822・反復 1）
+- Done:
+  - `ReadSaveSlotSummaries` が状態のストアを受け取り、選んだ進行データを `FromJson` で読んだ後、ロードと「つづきから」が使う `Session::CanApplyProgressSaveData` で確かめるようにした。台帳の保存対象に無いキー・型の違う値・適用できない撃破状態を含むスロットは `Unreadable` になり、「読み込めないセーブデータ」と出て、ロードの行は選べない。
+  - ストアは `SaveLoadController::ReadSummaries` から、`GameApplicationHandler::ConsumeSavePayload` と同じ `GEngine.GetGameStateStore()` を渡す。
+- 証拠: `.harness/runs/20261226-064822/G15-GR68-GAME-SCREENS-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 2 つの .cpp のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 台帳（`Assets/Data/state_keys.json`）に無いキーを含むセーブがあるとき、ロードの一覧でその行が「読み込めないセーブデータ」と出て選べないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 適用できないセーブには新しい状態や文言を足さず、既存の `Unreadable` を使った。セーブの一覧では、これまでの読めないスロットと同じく、確認のうえ上書きできる。
+  - 既知の限界: 手動のスロットに有効な主ファイルもバックアップも無いとき、「つづきから」は自動保存に切り替えて再開できるが、一覧は手動のセーブだけを見るので空きか読み込めないと出る（以前からの方針のまま）。
+
 - U1 追従カメラに、目的地の向きへ一度に切る口を足す: 着地(直し 0 回)
 - U2 RestPointComponent から行き先の表を作る部品と、地図の画面の小さな口を足す: 着地(直し 0 回)
 - U3 移動の確認・寝床の選択・旅行中の入力止めの 3 つの画面と文言を足す: 着地(直し 0 回)

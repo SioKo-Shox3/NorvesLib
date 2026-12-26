@@ -1,6 +1,7 @@
 ﻿// 地図の準備と解放、毎フレームの更新、決めた経路の発見による動作確認を行う。
 #include "UI/Map/MapRuntime.h"
 
+#include "Asset/AssetFileReader.h"
 #include "Asset/AssetSystem.h"
 #include "Engine/Engine.h"
 #include "Input/GameInputActions.h"
@@ -9,6 +10,7 @@
 #include "Scenes/SceneCatalog.h"
 #include "UI/UiSystem.h"
 #include <cmath>
+#include <utility>
 
 namespace Game::UI::Map
 {
@@ -58,6 +60,67 @@ namespace Game::UI::Map
             return true;
         }
 
+        void LoadMapTiles(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
+                          MapTilePyramid& tiles)
+        {
+            namespace Asset = NorvesLib::Core::Asset;
+            const Container::String relative = mapAssetDir + "/map_tiles.json";
+            const Container::String path = "Assets/" + relative;
+            Asset::AssetBlob blob;
+            const auto assets = engine.GetTerrainSystem().GetAssetSystem();
+            if (assets)
+            {
+                const auto resolved = assets->ResolveAsset(Container::AnsiStringView(path.data(), path.size()),
+                                                           Asset::AssetKind::Raw);
+                if (resolved.Succeeded())
+                {
+                    blob = resolved.Blob;
+                }
+                else if (resolved.LooseReadStatus != Asset::AssetReadStatus::FileNotFound &&
+                         resolved.PackageReadStatus != Asset::AssetReadStatus::FileNotFound)
+                {
+                    LOG_WARNING("地図のタイル目録を解決できないため、展開済みのファイルを探します。 path=%s reason=%s",
+                                path.c_str(), resolved.Reason.c_str());
+                }
+            }
+            if (!blob.IsValid())
+            {
+                const auto file = Asset::AssetFileReader().Read(Container::AnsiStringView(relative.data(), relative.size()));
+                if (!file.Succeeded())
+                {
+                    if (file.Status == Asset::AssetReadStatus::FileNotFound)
+                    {
+                        LOG_INFO("地図のタイル目録がないため、縮小版だけを使います。 path=%s", path.c_str());
+                    }
+                    else
+                    {
+                        LOG_WARNING("地図のタイル目録を読めないため、縮小版だけを使います。 path=%s reason=%s",
+                                    path.c_str(), file.Reason.c_str());
+                    }
+                    return;
+                }
+                blob = file.Blob;
+            }
+
+            Container::String text;
+            if (!blob.IsEmpty())
+            {
+                text.append(reinterpret_cast<const char*>(blob.GetData()), blob.GetSize());
+            }
+            Container::String error;
+            if (!tiles.LoadFromJsonText(text, &error))
+            {
+                LOG_WARNING("地図のタイル目録が不正なため、縮小版だけを使います。 path=%s error=%s",
+                            path.c_str(), error.c_str());
+            }
+            else if (mapAssetDir != "Maps/" + tiles.GetRegion())
+            {
+                LOG_WARNING("地図とタイル目録の地域が違うため、縮小版だけを使います。 path=%s region=%s",
+                            path.c_str(), tiles.GetRegion().c_str());
+                tiles.Clear();
+            }
+        }
+
         // 長いフレームでも同じ位置の処理は一度にまとめ、次の間隔までの端数を残す。
         bool IsDue(double& elapsed, double dt, double interval)
         {
@@ -74,6 +137,17 @@ namespace Game::UI::Map
         return {};
     }
 
+    Container::String ResolveMapRegionForGameMode(NorvesLib::Core::GameMode::GameModeId mode)
+    {
+        for (const auto& scene : Scenes::kSceneCatalog)
+        {
+            if (scene.Mode != mode) continue;
+            auto region = ResolveMapRegionForScene(scene.Id);
+            if (!region.empty()) return region;
+        }
+        return {};
+    }
+
     MapRuntime::MapRuntime()
         : m_Lifetime(Container::MakeShared<Lifetime>())
     {
@@ -82,6 +156,11 @@ namespace Game::UI::Map
     MapRuntime::~MapRuntime()
     {
         Detach();
+    }
+
+    void MapRuntime::SetProgressWriteBack(NorvesLib::Core::Delegate<void> writeBack)
+    {
+        m_ProgressWriteBack = std::move(writeBack);
     }
 
     bool MapRuntime::Attach(NorvesLib::Core::Engine::Engine& engine, const Container::String& mapAssetDir,
@@ -107,6 +186,10 @@ namespace Game::UI::Map
                 if (m_SmokeOptions.bEnabled) FinishSmoke("attach_failed");
                 return false;
             }
+        }
+        else
+        {
+            LoadMapTiles(engine, mapAssetDir, m_Tiles);
         }
         if (!m_Grid.Initialize(m_Projection.GetTransform()))
         {
@@ -141,6 +224,7 @@ namespace Game::UI::Map
         }
         ApplyPendingFallback();
         LOG_INFO("MAP_RUNTIME attached source=%s", m_bDummy ? "dummy" : "asset");
+        m_bOwnsProgress = !m_bDummy;
         return true;
     }
 
@@ -189,6 +273,10 @@ namespace Game::UI::Map
         m_bFallbackPending = false;
         LOG_WARNING("MAP_RUNTIME fallback=dummy 地図の画像を取得できないため、格子の地図に切り替えます。");
 
+        if (m_bOwnsProgress)
+        {
+            m_ProgressWriteBack.InvokeIfBound();
+        }
         MapProjection projection;
         if (!projection.SetTransform(MakeDummyMapTransform(m_Settings.Dummy)) ||
             !m_Grid.Initialize(projection.GetTransform()))
@@ -196,8 +284,10 @@ namespace Game::UI::Map
             LOG_ERROR("格子の地図の座標変換または発見済みの格子を初期化できませんでした。");
             return;
         }
+        m_bOwnsProgress = false;
         m_Projection = projection;
         m_bDummy = true;
+        m_Tiles.Clear();
         ++m_Lifetime->Generation;
         m_Texture = {};
         if (!RequestTexture({}))
@@ -209,18 +299,30 @@ namespace Game::UI::Map
 
     void MapRuntime::UpdateScreenSources()
     {
-        m_Screen.SetSources({&m_Projection, &m_Grid, &m_Markers, m_Texture, &m_Engine->GetInputSystem().GetState()});
+        MapScreenSources sources{&m_Projection, &m_Grid, &m_Markers, m_Texture, &m_Engine->GetInputSystem().GetState()};
+        if (!m_bDummy && m_Tiles.HasLevels() && IsTextureReady())
+        {
+            sources.Tiles = &m_Tiles;
+            sources.Textures = &m_Engine->GetRenderResources().Textures();
+        }
+        m_Screen.SetSources(sources);
     }
 
     void MapRuntime::Detach()
     {
         if (!IsAttached()) return;
+        if (m_bOwnsProgress)
+        {
+            m_ProgressWriteBack.InvokeIfBound();
+            m_bOwnsProgress = false;
+        }
 
         // 積む要求だけが残っている場合も取り消す。
         m_Engine->GetUiSystem().GetScreenStack().RemoveNow(m_Screen);
         m_bPushPending = false;
         m_Screen.EndDestinationSelect();
         m_Screen.SetSources({});
+        m_Tiles.Clear();
         m_bFallbackPending = false;
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;

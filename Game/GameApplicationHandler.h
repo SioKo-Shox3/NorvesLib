@@ -219,6 +219,11 @@ namespace Game
         void ResetProgressForNewGame();
         bool ApplyProgressSaveData();
         void RequestQuitConfirm();
+        void CaptureMapProgress(Game::Save::ProgressSaveData& out);
+        void WriteBackMapProgress();
+        void ApplyMapProgress();
+        void AttachSceneMap();
+        void UpdateSceneMap();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
@@ -251,10 +256,13 @@ namespace Game
         Game::Session::GameSession m_GameSession;
         Game::Session::GameFlowConfig m_GameFlowConfig;
         Game::UI::GameUiHost m_UiHost;
+        // 地図のデストラクタからも書き戻せるように、進行データを地図より後に破棄する。
+        Game::Save::ProgressSaveData m_ProgressSaveData;
         /// 全画面の地図とミニマップ、発見済みの格子を管理する
         Game::UI::Map::MapRuntime m_MapRuntime;
         Game::FastTravel::FastTravelRuntime m_FastTravel;
-        Game::Save::ProgressSaveData m_ProgressSaveData;
+        NorvesLib::Core::Container::String m_SceneMapRegion;    // 現在のシーンの地域。空ならダミーの地図を使う。
+        NorvesLib::Core::Container::String m_AttachedMapRegion; // 最後に取り付けを試みた地域。
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;
         NorvesLib::Core::Container::TSharedPtr<CameraLateUpdateSlot> m_CameraLateUpdateSlot =

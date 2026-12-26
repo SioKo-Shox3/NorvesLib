@@ -5,6 +5,7 @@
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Text/StringTable.h"
+#include "UI/Map/MapTilePyramid.h"
 #include "UI/Screens/MenuScreenLayout.h"
 #include "UI/UiScaleModel.h"
 #include <cmath>
@@ -58,11 +59,15 @@ namespace Game::UI::Map
     void MapScreen::Configure(const MapScreenSettings& settings)
     {
         m_Settings = settings;
+        m_TileCache.Configure(settings.Tiles);
         bPausesSimulation = settings.bPauseSimulation;
     }
 
     void MapScreen::SetSources(const MapScreenSources& sources)
     {
+        m_TileCache.Bind(sources.Textures, sources.Tiles);
+        m_VisibleTiles.clear();
+        m_ReadyTiles.clear();
         m_Sources = sources;
         SyncProjection();
     }
@@ -300,6 +305,28 @@ namespace Game::UI::Map
             m_LastMapBoardCount = AppendMapFogBoards(
                 widgets.DrawList, projection, window, m_Sources.Grid ? *m_Sources.Grid : emptyGrid,
                 m_Sources.Texture, m_Settings.Fog, m_Runs, m_Quads);
+
+            if (m_Sources.Tiles && m_Sources.Textures)
+            {
+                const auto& tiles = *m_Sources.Tiles;
+                const int32_t level = tiles.SelectLevel(projection.PixelsPerU(window));
+                if (level >= 0)
+                {
+                    tiles.CollectVisibleTiles(level, m_View.GetVisibleUVRect(), m_VisibleTiles);
+                }
+                else
+                {
+                    m_VisibleTiles.clear();
+                }
+
+                m_TileCache.Update(m_VisibleTiles);
+                m_TileCache.CollectReady(m_VisibleTiles, m_ReadyTiles);
+                for (const auto& tile : m_ReadyTiles)
+                {
+                    m_LastMapBoardCount += AppendMapTileFogBoards(
+                        widgets.DrawList, projection, window, tiles, tile.TileIndex, tile.Texture, m_Quads);
+                }
+            }
 
             m_Quads.clear();
             BuildMapMarkerQuads(projection, window, widgets.Atlas, m_Visible, m_FocusedIndex, m_Settings.Markers, m_Quads);

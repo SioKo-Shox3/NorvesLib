@@ -369,6 +369,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
     Private/Rendering/CaptureSession.cpp
+    Private/Rendering/FlashRiskAnalyzer.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -414,6 +415,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/PostProcessStack.cpp
     Private/Rendering/GBufferPass.cpp
     Private/Rendering/HeroSilhouettePass.cpp
+    Private/Rendering/HighlightMaskPass.cpp
+    Private/Rendering/HighlightOutlinePass.cpp
     Private/Rendering/GBufferProgramOverlayPass.cpp
     Private/Rendering/GBufferProgramRegistry.cpp
     Private/Rendering/SkyAtmosphere.cpp
@@ -604,6 +607,7 @@ set(PRIVATE_SOURCES
     Private/Component/ViewClearanceComponent.cpp
     Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
+    Private/Component/HighlightComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
     Private/Component/InputPromptComponent.cpp
@@ -946,6 +950,9 @@ set(PUBLIC_HEADERS
     Public/Rendering/SkyAtmosphere.h
     Public/Rendering/ViewClearance.h
     Public/Rendering/HeroSilhouettePass.h
+    Public/Rendering/HighlightMaskPass.h
+    Public/Rendering/HighlightOutlinePass.h
+    Public/Rendering/HighlightTag.h
     Public/Rendering/SkySunLight.h
     Public/Rendering/VolumetricFog.h
     Public/Rendering/AccessibilityRenderSettings.h
@@ -971,6 +978,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FrameCaptureHdrWriter.h
     Public/Rendering/AovExport.h
     Public/Rendering/CaptureSession.h
+    Public/Rendering/FlashRiskAnalyzer.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
@@ -1113,6 +1121,7 @@ set(PUBLIC_HEADERS
     Public/Component/ViewClearanceComponent.h
     Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
+    Public/Component/HighlightComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine

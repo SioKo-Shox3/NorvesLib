@@ -16,6 +16,8 @@ namespace Game::UI
     using namespace NorvesLib::Core;
     using namespace NorvesLib::Core::literals;
     using namespace NorvesLib::Core::UI;
+    using NorvesLib::Core::Rendering::AccessibilityColorVisionMode;
+    using NorvesLib::Core::Rendering::AccessibilityOutlineMode;
     using NorvesLib::Core::Save::SettingsStore;
     using NorvesLib::Core::Save::UserSettings;
 
@@ -44,14 +46,45 @@ namespace Game::UI
                 return &settings.Render.FlashReduction;
             case ESettingsAccessibility::Contrast:
                 return &settings.Render.ContrastGain;
+            case ESettingsAccessibility::ColorVisionStrength:
+                return &settings.Render.ColorVisionStrength;
             case ESettingsAccessibility::Fov:
                 return &settings.FovScale;
             case ESettingsAccessibility::CameraShake:
                 return &settings.ShakeScale;
             case ESettingsAccessibility::SpeedEffects:
                 return &settings.SpeedEffectsScale;
+            case ESettingsAccessibility::OutlineStrength:
+                return &settings.Render.Outline.Strength;
+            case ESettingsAccessibility::OutlineWidth:
+                return &settings.Render.Outline.WidthPx;
             }
             return nullptr;
+        }
+
+        struct ColorVisionModeEntry
+        {
+            AccessibilityColorVisionMode Mode;
+            Identity LabelKey;
+        };
+
+        constexpr ColorVisionModeEntry kColorVisionModes[] = {
+            {AccessibilityColorVisionMode::None, "settings.accessibility.color_vision.none"_id},
+            {AccessibilityColorVisionMode::Protan, "settings.accessibility.color_vision.protan"_id},
+            {AccessibilityColorVisionMode::Deutan, "settings.accessibility.color_vision.deutan"_id},
+            {AccessibilityColorVisionMode::Tritan, "settings.accessibility.color_vision.tritan"_id},
+        };
+
+        size_t FindColorVisionMode(AccessibilityColorVisionMode mode)
+        {
+            for (size_t i = 0; i < std::size(kColorVisionModes); ++i)
+            {
+                if (kColorVisionModes[i].Mode == mode)
+                {
+                    return i;
+                }
+            }
+            return 0;
         }
 
         struct LanguageEntry
@@ -145,6 +178,78 @@ namespace Game::UI
             {
                 m_bDirty = true;
             }
+        }
+    }
+
+    Identity SettingsModel::GetColorVisionModeLabelKey() const
+    {
+        const auto mode = Game::Settings::GetAppliedAccessibilitySettings().Render.ColorVisionMode;
+        return kColorVisionModes[FindColorVisionMode(mode)].LabelKey;
+    }
+
+    void SettingsModel::CycleColorVisionMode()
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        const size_t current = FindColorVisionMode(edited.Render.ColorVisionMode);
+        edited.Render.ColorVisionMode = kColorVisionModes[(current + 1) % std::size(kColorVisionModes)].Mode;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    AccessibilityOutlineMode SettingsModel::GetOutlineMode() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.Mode;
+    }
+
+    void SettingsModel::CycleOutlineMode(int direction)
+    {
+        if (!m_Store || direction == 0)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        auto& mode = edited.Render.Outline.Mode;
+        using Mode = AccessibilityOutlineMode;
+        switch (mode)
+        {
+        case Mode::Off:
+            mode = direction > 0 ? Mode::Subtle : Mode::Strong;
+            break;
+        case Mode::Subtle:
+            mode = direction > 0 ? Mode::Strong : Mode::Off;
+            break;
+        case Mode::Strong:
+            mode = direction > 0 ? Mode::Off : Mode::Subtle;
+            break;
+        }
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
+        }
+    }
+
+    bool SettingsModel::GetOutlineOccludedVisible() const
+    {
+        return Game::Settings::GetAppliedAccessibilitySettings().Render.Outline.bOccludedVisible;
+    }
+
+    void SettingsModel::SetOutlineOccludedVisible(bool bVisible)
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        edited.Render.Outline.bOccludedVisible = bVisible;
+        if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+        {
+            m_bDirty = true;
         }
     }
 

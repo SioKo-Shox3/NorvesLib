@@ -3,16 +3,20 @@
 
 #include "Container/Set.h"
 #include "Container/Span.h"
+#include "Rendering/RenderResourcesFwd.h"
 #include "UI/Map/MapFogBoards.h"
 #include "UI/Map/MapMarkerBoards.h"
 #include "UI/Map/MapMarkerRegistry.h"
 #include "UI/Map/MapScreenInput.h"
+#include "UI/Map/MapTileCache.h"
 #include "UI/Map/MapViewState.h"
 #include "UI/UiScreen.h"
 #include <cstdint>
 
 namespace Game::UI::Map
 {
+    class MapTilePyramid;
+
     class IMapDestinationFilter
     {
     public:
@@ -42,6 +46,7 @@ namespace Game::UI::Map
         MapFogStyle Fog;
         MapMarkerStyle Markers;
         MapScreenInputSettings Input;
+        MapTileSettings Tiles;
     };
 
     // 参照先は地図の所有者が画面より長く保持する。
@@ -52,6 +57,9 @@ namespace Game::UI::Map
         const MapMarkerRegistry* Markers = nullptr;
         MapBoardTexture Texture;
         const NorvesLib::Core::Input::InputState* Input = nullptr; // 未指定ならポインタとホイールだけを読む。
+        // タイルを使うときだけ、地図の所有者から目録とテクスチャの読み込み先を借りる。
+        const MapTilePyramid* Tiles = nullptr;
+        NorvesLib::Core::Rendering::TextureResources* Textures = nullptr;
     };
 
     // GameThread 専用。所有者が値で持ち、破棄する前に UiScreenStack から外す。
@@ -88,7 +96,7 @@ namespace Game::UI::Map
         void SetBlockedReason(const Container::String& reasonKey);
         const Container::String& GetBlockedReasonKey() const { return m_BlockedReasonKey; }
 
-        /// 動作確認で、地図の画面が板を積めたかを見るための数。直近の OnTick で受け付けた霧とマーカーの板を数える。
+        /// 直近の OnTick で受け付けた縮小版、タイル、マーカーの板を数える。
         uint32_t GetLastMapBoardCount() const { return m_LastMapBoardCount; }
 
         void OnEnter() override;
@@ -125,6 +133,9 @@ namespace Game::UI::Map
         bool m_bNeedsInitialFocus = false;
 
         uint32_t m_LastMapBoardCount = 0;
+        MapTileCache m_TileCache;
+        Container::VariableArray<uint32_t> m_VisibleTiles;
+        Container::VariableArray<MapTileDrawItem> m_ReadyTiles;
         Container::VariableArray<MapMarkerView> m_Visible;
         Container::VariableArray<DiscoveredGridRun> m_Runs;
         Container::VariableArray<NorvesLib::Core::UI::UiQuad> m_Quads;

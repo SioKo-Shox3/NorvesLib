@@ -128,6 +128,11 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.bHasMaterialOverrides);
         h.Add(p.bVisible);
         h.Add(p.bCastShadow);
+        // タグのない写しのハッシュ値を従来どおりに保つ。
+        if (p.Highlight != HighlightTag::None)
+        {
+            h.Add(static_cast<uint32_t>(p.Highlight));
+        }
         h.Add(p.bSkyMapProxy);
         h.Add(p.bReceiveShadow);
         h.Add(p.bAffectDynamicIndirectLighting);
@@ -169,6 +174,11 @@ namespace NorvesLib::Core::Rendering
         h.Add(p.AnimatedBounds.Min);
         h.Add(p.AnimatedBounds.Max);
         h.Add(p.bCastShadow);
+        // タグのない写しのハッシュ値を従来どおりに保つ。
+        if (p.Highlight != HighlightTag::None)
+        {
+            h.Add(static_cast<uint32_t>(p.Highlight));
+        }
         h.Add(p.bHasAnimatedBounds);
         h.Add(p.bVisible);
         return h.Value();
