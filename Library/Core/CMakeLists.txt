@@ -243,6 +243,7 @@ set(PRIVATE_SOURCES
     Private/Debug/ChromeTraceWriter.cpp
     Private/Debug/FrameStatsHistory.cpp
     Private/Debug/HitchDetector.cpp
+    Private/Debug/PerfBudget.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -780,6 +781,7 @@ set(PUBLIC_HEADERS
     Public/Debug/ChromeTraceWriter.h
     Public/Debug/FrameStatsHistory.h
     Public/Debug/HitchDetector.h
+    Public/Debug/PerfBudget.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h

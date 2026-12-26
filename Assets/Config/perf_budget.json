@@ -1,0 +1,16 @@
+{
+  "frame_ms": 16.6,
+  "gpu_ms": null,
+  "gt_ms": null,
+  "rt_ms": null,
+  "passes": null,
+  "vram_mb": null,
+  "hitch": {
+    "median_scale": null,
+    "budget_scale": null,
+    "min_ms": null,
+    "window_frames": null,
+    "startup_frames": null
+  },
+  "scene": null
+}
