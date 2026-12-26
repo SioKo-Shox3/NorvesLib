@@ -19346,3 +19346,83 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人が見るときの見どころ: 開発ビルドの Game を `--trace` 無しで起動し、統計の窓に GPU のパスごとの時間が出ること。`--hitch-dump-dir=<dir>` を付けて長いフレームを起こし、そのフォルダに JSON が書かれること。
 - Notes:
   - 統合ブランチ側が `RenderWorld`・`RenderingCoordinator`・`ApplicationProcessor` に入れた変更は HDR の表示とスワップチェーンの設定で、GPU の計測・履歴・ヒッチの検出の行には触れていない（差分を読んで確かめた）。
+- U3 直近 300 フレームの履歴と分位を持つ FrameStatsHistory を新しく作る: 着地(直し 0 回)
+- U1 GPU の計測の購読の数と --no-gpu-timing を足し、GPU の計測の条件を「--trace か購読」に変え、上限に達したフレームを警告する: 着地(直し 1 回)
+- U4 ヒッチの判定と perf_budget.json の読み込みを持つ HitchDetector を新しく作る: 着地(直し 0 回)
+- U8 U5 の差分（ヒッチのログと Chrome trace の書き手）を当て直す: 着地(直し 0 回)
+- U6 U2 の差分を当て直し、RenderWorld に履歴を持たせ、Mailbox の消費を GameThread の 1 か所にし、GetFrameStatsSnapshot を公開する: 着地(直し 0 回)
+- U7 ヒッチの検出と購読と起動の引数をつなぎ、Tick の入口と終わりから履歴を更新する: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-115223 の反復 1）
+- Done: GPU のパスごとの時間を、`--trace` が無くても購読者がいれば取るようにした。購読は `RenderingCoordinator` の数（atomic）で数え、`--no-gpu-timing` で購読による計測を切れる（`--trace` の計測と CSV の GPU の行は今のまま。`VulkanCommandList.cpp` の `NORVES_ENABLE_STATS` の囲みは変えていない）。開発ビルドではヒッチの検出器が常に購読し、`--perf-trace` も購読する。
+- Done: RenderThread の 1 フレームの時間（`RenderFrame` の入口から出口まで。パケットの返却は含まない）と draw calls を、GPU の時間と同じ形の Mailbox で GameThread へ渡す。2 つの Mailbox を回収するのは `RenderWorld::CollectCompletedFrameTimings` だけで、既存の `RenderWorld::TryConsumeCompletedGPUTimings`（MegaBananas の表示が使う）は回収済みの結果の未読分を返す。
+- Done: `FrameStatsHistory`（`Library/Core/Public/Debug/FrameStatsHistory.h`）に直近 300 フレームの dt・GT・RT・GPU・パスごとの GPU・draw calls・VRAM の使用量と p50・p95・p99 を持ち、`RenderWorld::GetFrameStatsSnapshot()` で GameThread から読める。区間は `ApplicationProcessor::Tick` の入口から次の入口まで。分位は抑止の印（起動の直後・ロード中・書き出し・使い手の印）の付いたフレームを除く。
+- Done: `HitchDetector`（`Library/Core/Public/Debug/HitchDetector.h`）が、直近 60 フレームの中央値を基準に frame > max(2 × 中央値, 予算 × 1.5, 20 ms) を検出する。値は `Config/perf_budget.json` で変えられ、無ければ既定。RT と GPU が届いてから（最大 30 フレーム待つ）、フレーム番号・GT・RT・GPU・上位 5 区間と支配的な区間・最も長い GPU のパス・原因のラベルを警告のログに 1 回出し、`--hitch-dump-dir=<dir>` があれば直近 3 フレームの Chrome trace を専用のスレッドで `<dir>/hitch_frame<番号>.json` に書く。起動の直後の 120 フレームと、シーンの組み立て中（`IsSceneReady()` が偽）・書き出しを切り出したフレーム・`RenderWorld::AddFrameStatsFlags` で印を付けたフレームは数えない。
+- Done: 1 フレームの GPU の区間が上限（128）に達したコマンドリストがあるフレームで、警告を 1 回出す。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`（HEAD ad57e65e9、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（1020 段目で `Game/Debug/Game.exe` をリンク。出力に error と警告は 0 件）。ctest の行は試験を作らない・回さない決まりで回していない。done-when (6) の試験（`HitchDetectorTest` とケースの追加）は作っていない。Release のビルドは回していない（足した処理はすべて `NORVES_ENABLE_STATS` の中）。アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: Game を起動すると、ログに「ヒッチの閾値は最大値（…）」の 1 行が出る。`--trace` 無しでも MegaBananas の情報表示に MegaGeometry の GPU 時間が出る。`--hitch-dump-dir=<dir>` を付けてシーンを切り替えると、組み立て中のフレームはヒッチとして出ず、その後の単発の長いフレームだけが「ヒッチを検出しました」の警告と `hitch_frame<番号>.json` になる。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: ヒッチの閾値の値（2 倍・1.5 倍・20 ms・60 フレーム・120 フレーム）はロードマップの案で、実測の根拠は無い。ロードマップの P3（Release でも GPU を測る）は絶対規則 8 と食い違うので作っていない。Tick の途中で戻ったフレームは GT の時間を持たない。
+- Notes: 要起票: done-when (5) の「GPU の区間の上限（128）を超えて捨てた数」は RHI（`ICommandList.h`・`VulkanCommandList.*`）が数を返さないので数えていない。今は上限に達したフレームを警告するだけで、正確な数には RHI に数を返す口が要る。
+- U9 Tick の入口で読み込み中なら、その記録にロード中の除外の印を付ける: 着地(直し 0 回)
+- U10 判定から報告の時間だけを引き、件数の分位を足し、保留のヒッチの切り出しをそろえ、既存の GPU 時間の API を履歴から読む: 着地(直し 0 回)
+- Notes: G19-GR109-GPU-HISTORY の反復 2 で、評価の指摘のうち 5 点（終了時と保留が 8 件のときのヒッチの切り出し・ロードが終わったフレームの除外・報告の時間だけを判定から引く・draw calls と VRAM の分位・既存の GPU 時間の API が履歴から読む）を直した。残る (5) の「上限を超えて捨てた区間の数」は RHI を変えてよい範囲に足すかの判断待ち（`blocked/G19-GR109-GPU-HISTORY.md`）。
+- U12 U11 の差分（上限で断った GPU の計測区間を数えて返し、捨てたフレームでだけ警告する）を当て直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-165214 の反復 1）
+- Done: 1 フレームの GPU の計測区間の上限（128）のために断った区間を、Vulkan の記録でフレームごとに、ほかの不正な操作と分けて数える（`NORVES_ENABLE_STATS` の中だけ）。数はフレーム番号と組にして、`ICommandList::ConsumeCompletedGPUTimestampResults` の 2 引数の版（既定は数を返さない）から完了した結果と一緒に返す。`RenderingCoordinator` はリストをまたいで同じフレームの数を足し、1 件以上捨てたフレームでだけ、フレーム番号と捨てた数を入れた警告を 1 回出す。ちょうど 128 件で何も捨てていないフレームでは警告しない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。
+- 人が見るときの見どころ: 1 フレームの GPU の計測区間が 128 を超えるシーンでだけ、ログに「フレーム N で GPU 計測の区間数の上限（128）を超えた M 件の区間を記録しませんでした」が出る。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の記録の「要起票: done-when (5) …」は、判断役の判断で RHI の 4 ファイルを範囲に足し、このタスクの中で済ませた。
+- U15 U13 と U14 の差分（確定したフレームだけの 300 件・終了時の書き出し・断った区間の数の返し方）を当て直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-215213 の反復 1）
+- Done: 評価の指摘 4 件を直した。(a) `FrameStatsHistory` は進行中のフレームの記録を 300 件の外に 1 件だけ持ち、`GetFrameStatsSnapshot()` の記録と分位は、次の `Tick` の入口で時間が確定したフレームだけで作る。進行中の記録が確定した最古のフレームを押し出さない。(b) `HitchDumpWriter::Enqueue` に、書き出しの待ち行列に空きができるまで待つ指定を足し、`RenderWorld::Shutdown` の吐き出しだけで使う。保留のヒッチ（最大 8 件）を全部渡してから書き出しのスレッドを止め、スレッドは止まる前に待ち行列を空にする。実行中に待ち行列が上限（4 件）に達したときは、今までどおり捨てて警告する。(c) 上限（128）のために断った GPU の計測区間の数は、`ICommandList::GetLastDroppedGPUTimestampScopeCount()`（既定は 0。Vulkan は `NORVES_ENABLE_STATS` の中だけ）が、記録を終えた時点の値を返す。`RenderingCoordinator` は RenderThread で、提出に成功した後（提出番号が 0 でないとき）に、そのフレームで提出した全リストの数を足し、1 件以上ならフレーム番号と数を入れた警告を 1 回出す。(d) 完了した結果と一緒に数を返す 2 引数の `ConsumeCompletedGPUTimestampResults`・数の配列・`GPUTimestampDroppedScopeCount`・遅れて届いた数を扱う分岐は消した。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。評価者の再現手順 4 件は、直した後のコードを読んでたどった（16 ms が 297 回と 24 ms が 3 回なら確定した 300 件の p99 は 16 ms。保留 8 件のまま終了しても 8 件とも待ち行列に入る。最後のフレームと、リストごとに回収の時期がずれる場合も、数は提出の直後に足すので合う）。試験は作らず、アプリも起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: `--hitch-dump-dir=<dir>` を付けて長いフレームを続けて起こし、すぐ終了すると、保留していたヒッチの `hitch_frame<N>.json` が全件残る。1 フレームの GPU の計測区間が 128 を超えるシーンでは、そのフレームごとに警告が 1 回出る（終了の直前のフレームでも出る）。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の回に作った差分（U13・U14）は、実行枠が入れ替わって取り込めなかったので、全文を読んで確かめたうえで同じ中身を U15 として当て直した。G19-GR109-GPU-HISTORY-P1 は (c)(d) と同じ範囲で、その (2)「完了の時点で返す」と (3)「遅れて届いた数」は今の作りと合わない（済んだものとして閉じるか、仕分け役が見直す）。終了時に書き出しのスレッドがファイルの書き込みで止まっていると、`Shutdown` も空きを待って止まる（待ちに時間切れは無い）。
+- U16 同じフレームの GPU の計測結果を、提出した全リストの分がそろってから 1 回だけ合わせて、フレームの番号の順に出す: 着地(直し 0 回)
+- U17 履歴に入った GPU の区間を、届いた順に関わらず 1 回ずつ返し、後から届いた分で値を上書きしない: 着地(直し 0 回)
+- Done: G19-GR109-GPU-HISTORY の 3 回目の評価の指摘 2 件を直した。(1) `RenderingCoordinator` は提出の成功時に、そのフレームで GPU の区間を記録したリストを覚え、全リストの結果がそろったフレームだけを番号の順に 1 回合わせて、統計・`--trace`・GameThread への受け渡しへ出す。8 フレーム待ってもそろわないフレームは出さずに、捨てたフレームとして数える。リストの作り直し・初期化・終了で保留を捨てる。(2) `RenderWorld::TryConsumeCompletedGPUTimings()` は、記録ごとの未読の印で GPU の区間を 1 回ずつ返す。GPU の値を受け取った記録には、後の回で届いた同じフレームの値を入れない。確かめ: Debug と Release の Game のビルドが exit=0（`.harness/runs/20261217-222702/verify-1.txt`・`verify-2.txt`）。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 待つフレーム数の 8 は、フレームスロットの数より大きい値として選んだ（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`。実測の根拠は無い）。計測を始めていないフレームの結果（古い入口 `BeginGPUTimestamp` だけで測った分）は出さなくなった。`Library/Core` にこれを使う所は無い。アプリの起動・撮影・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かし、CSV の GPU の行が 1 フレームに 1 組ずつ、番号の順に出ること。
+- U18 計測を始めたフレームの全リストを保留に登録し、記録できなかったリストがあるフレームと期限を過ぎたフレームを公開せずに数える: 着地(直し 0 回)
+- U19 取り出し口が返す未読の GPU の区間を、300 フレームの履歴とは別に持つ: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-035709 の反復 1）
+- Done: 4 回目の評価の指摘 4 件を直した。(1) GPU の計測を始めたフレームでは、`RenderingCoordinator` が提出した全リストを保留に登録する。区間を 1 件も記録しなかったリストが 1 本でもあれば、そのフレームは公開せず、捨てたフレームとして 1 回数える。計測を始めていないフレーム（スワップチェーンの枠の番号が範囲外で、空のまま提出する経路を含む）は登録も数えもしない。(2) 結果を取り込む前に、8 フレームを過ぎてもそろっていないフレームを保留から外して数える。外したフレームの結果が後から届いても、受け取る先が無いので公開しない。(3) `RenderWorld` は回収した GPU の区間を、300 フレームの履歴とは別の未読の列（上限 4096 区間）に積み、`TryConsumeCompletedGPUTimings()` はそこから 1 回ずつ返す。上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレームの数に 1 を足す。履歴の記録の側で未読かどうかを持つのはやめた。(4) 未読の列には、履歴に対応する記録が無い区間も積む。そのため `BeginFrameStats` を呼ばずに `BeginFrame → Render → EndFrame` を繰り返す使い方でも、回収した区間が返る。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-035709/`）。ビルドしたコミットは 0fb1b56e2 で、未コミットの変更は無かった。評価者の再現手順 4 件は直した後のコードを読んでたどった。2 本を提出してリスト 1 が区間を記録できなければ、そのフレームは捨てたフレームとして 1 回数えられ、リスト 0 の結果が届いても公開されない。N の一部が届かないまま N+9 で回収すると、取り込みの前に N が外れて数えられ、残りが届いても公開されない。1 フレームだけ計測して 301 フレーム進めてから初めて取得しても、その区間が返る。`BeginFrameStats` を呼ばない使い方でも区間が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かすと、CSV の GPU の行は 1 フレームに 1 組だけ出る。GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）は、長く閉じた後に開いても、直近の最大 4096 区間と、その間に捨てたフレームの数を受け取る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めた値と規則は 3 つで、どれも実測の根拠は無い（人が後で直してよい）。リストが 1 本でも計測を始められなかったフレームは、フレームごと捨てる。そろうのを待つのは 8 フレーム（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`）。未読の区間の上限は 4096（`MaximumPublishedGPUTimingSamples`。RenderThread から GameThread へ渡す側の上限と同じ値）。
+- Notes: 既知の限界。未読の列は届いた順の先頭のフレームを最も古いフレームとして外す（RenderThread がフレームの番号の順に出すので、番号の最も小さいフレームと同じになる）。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の列が 4096 区間で頭打ちになり、捨てたフレームの数だけが増える。
+- Notes: 前の実行（20261217-232849）は、U18・U19 を取り込んだ後、記録を書く前に利用枠の上限で止まった。この回は実装を足さず、ビルドを回し直して記録した。統合ブランチは分岐の後にこのタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。統合のときに衝突を解く作業が要るかもしれない。
+- U20 0 番のリストが計測を始めなかったフレームでは、追加のリストにも計測を始めさせない: 着地(直し 0 回)
+- U21 Mailbox が上限で外したフレームを RenderWorld へ伝え、それ以前の未読の区間を先に外して数える: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-043901 の反復 1）
+- Done: 5 回目の評価の指摘 2 件を直した。(1) 並列の記録に渡す追加のリストは、0 番のリスト（`m_CommandList`）が GPU の計測を始めたフレームでだけ計測を始める。0 番が計測用のクエリプールを作れなかったフレームと、0 番が計測の開始を断られたフレームでは、追加のリストも計測を始めない。そのために `ICommandList` に、計測を始めてまだ終えていないかを返す `IsGPUTimestampFrameActive()` を足した（既定は偽。Vulkan の実装が真を返しうるのは統計が有効なビルドだけ）。保留への登録の条件と捨てたフレームの数え方は変えていない。(2) `GPUTimingMailbox` は上限（4096 区間）のために外したフレームの数と、そのうち最も新しいフレームの番号を、期限切れなどの破棄と分けて持ち、取り出しのときに返す。`RenderWorld` は新しい区間を未読に足す前に、その番号以前の未読の区間をフレーム単位で外し、外したフレームを捨てたフレームの数に足す。`RenderWorld::TryConsumeCompletedGPUTimings()` の引数と型は変えていない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-043901/`）。ビルドしたコミットは 259149dc8 で、未コミットの変更は無かった。評価者の例 2 件は直した後のコードを読んでたどった。0 番だけがクエリプールを作れない状態で購読して並列に記録しても、追加のリストは計測を始めない。追加のリストだけが計測して保留に登録されないフレームはできない。フレーム 0 の 8 区間が未読のまま、フレーム 1〜205 の結果が各 20 区間届いてから初めて取得すると、4080 区間と、捨てたフレーム 2 件が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 見た目は変わらない。開発ビルドで GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）を長く閉じてから開くと、受け取る区間は直近の最大 4096 区間で、それより古いフレームの区間は残らない。捨てたフレームの数には外した古いフレームも入る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めたこと。0 番が `SupportsGPUTimestamps()` でも計測の開始を断られたフレーム（同じフレームの枠の前の結果をまだ読み出せていないときなど）は「0 番が計測を始めなかったフレーム」として扱い、追加のリストに計測を始めさせない。このフレームは今までと同じく全リストを登録し、捨てたフレームとして 1 回数える。
+- Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている（RenderThread がその順に出す）。引数が 2 つの `RenderingCoordinator::TryConsumeCompletedGPUTimings` は残してあり、Release（統計を切った側）が使う。
+## G19-GR109-GPU-HISTORY（2026-12-26、run 20261226-075559 の反復 1）
+- Done: 実装は足していない。前の実行（run 20261218-043901）は完了を返したが、評価が利用枠の上限で始まらず、`status` が doing に戻されていた。この回は verify を回し直して結果を記録した。直した中身は上の 2026-12-18 の記録（5 回目の評価の指摘 2 件）のとおり。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-075559/verify-1.txt`・`verify-2.txt`。元は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`）。どちらも 1021 段を最初から回し、出力に `FAILED` と `error` の行は無い。ビルドしたコミットは 6a0081e21 で、未コミットの変更は無かった。前の記録のコミット edb2b409b からの差分は `TASKS.md` の `status:` の 1 行だけで、コードは変わっていない。
+- 確かめ（完了条件の読み直し）: (1) 追加のリストが計測を始める条件は「0 番が計測を始め、その計測がまだ開いている」こと（`RenderingCoordinator.cpp` の 6970 行）。0 番の計測の開始は 6892 行、終了は 7415 行なので、条件を読む時点で 0 番の計測は開いている。0 番がクエリプールを作れないフレームでは条件が偽になり、追加のリストは計測を始めない。(2) 完了条件の例をたどった。Mailbox はフレーム 1 を外し、4080 区間と「外した数 1・最も新しい番号 1」を返す。`RenderWorld` は未読のフレーム 0 を先に外してから 4080 区間を足す（`RenderWorld.cpp` の 1008〜1012 行）。返るのは 4080 区間と、捨てたフレーム 2 件（未読から外した 1 件と Mailbox が外した 1 件）。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 2026-12-18 の記録と同じで、見た目は変わらない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 統合ブランチ（`feature/scene-launcher`）は分岐の後に、このタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。この回は統合ブランチを取り込んでいない。統合のときに衝突を解く作業が要るかもしれない。
+## G19-GR109-GPU-HISTORY（2026-12-26、run 20261226-092217 の反復 1）
+- Done: 実装は足していない。前の実行（run 20261226-075559）は評価に合格した後、統合ブランチ（`feature/scene-launcher` の c0240a546）を取り込んで衝突を解き、取り込みのコミット（0d10b60c5）を積んだ。その後 verify を通したが、記録を書く前に利用枠の上限で止まった。この回は取り込みの結果を読み直し、verify を回し直して記録した。
+- Done（取り込みで解いた衝突）: 衝突したのは `RenderWorld.cpp` の 1 か所と `RenderingCoordinator.cpp` の 3 か所で、どれも両方の変更を残してある。統合ブランチは起動時に画面へ出さずに描くウォームアップのフレーム（`RunWarmupFrames`）を足していた。それに合わせて、このタスクの側の条件を 3 つ変えてある。(a) ウォームアップのフレームでは GPU の時間を取らない。このフレームの番号は後の通常のフレームと重なるためで、統合ブランチが `--trace` の計測を止めたのと同じ扱い。(b) ウォームアップのフレームを「計測を止めたフレーム」として扱わない。扱うと、番号が重なる通常のフレームの結果が現在の GPU 時間に使われなくなる。(c) ウォームアップのフレームの RenderThread の時間と draw calls は GameThread へ渡さない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261226-092217/units-verify-1.txt`・`units-verify-2.txt`）。この実行枠にビルドのフォルダが無かったので、構成から 1103 段を回した。出力に `FAILED` と `error` の行は無い。ビルドしたコミットは 0d10b60c5 で、未コミットの変更は無かった。
+- 確かめ（取り込みの読み直し）: このタスクの範囲の 15 ファイルについて、取り込み前のタスクの差分（0d68c96c7 から f5d0f0fb7 まで）と、取り込み後に統合ブランチと比べた差分（c0240a546 から 0d10b60c5 まで）を、足した行と消した行の集合で比べた。14 ファイルは同じだった。違うのは `RenderingCoordinator.cpp` だけで、上の (a)(b)(c) の条件 3 行と説明のコメント 1 行。ウォームアップは起動時に 1 回だけ、通常のフレームより前に呼ばれる（`ApplicationProcessor.cpp` の 2756 行）ので、そのとき保留中の計測結果は無い。
+- 確かめ（完了条件の読み直し）: (1) 追加のリストが計測を始める条件は「0 番が計測を始め、その計測がまだ開いている」ことのまま（`RenderingCoordinator.cpp` の 7419 行。0 番の開始は 7341 行、終了は 7893 行）。0 番が計測を始めたフレームでは、提出した全リストを保留に登録する（7944 行から呼ぶ `RegisterSubmittedGPUTimestamps`）。(2) `RenderWorld` は新しい区間を未読に足す前に、Mailbox が上限で外した番号以前の未読の区間を外して数える（`RenderWorld.cpp` の 1044〜1053 行）。完了条件の例で返るのは、4080 区間と、捨てたフレーム 2 件のまま。(3) は上のビルド。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 見た目は変わらない。開発ビルドで Game を起動すると、ログに「ヒッチの閾値は最大値（…）」の 1 行が出る。`--trace` を付けなくても、MegaBananas の情報表示に MegaGeometry の GPU 時間が出る。`--trace` を付けると、CSV の GPU の行は 1 フレームに 1 組だけ、番号の順に出る。`--hitch-dump-dir=<dir>` を付けてシーンを切り替えると、組み立て中のフレームはヒッチとして出ない。その後の単発の長いフレームだけが警告と `hitch_frame<番号>.json` になる。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めた値と規則。どれも実測の根拠は無く、人が後で直してよい。ヒッチの閾値は 2 倍・1.5 倍・20 ms・60 フレーム・120 フレーム。リストが 1 本でも区間を記録できなかったフレームは、フレームごと捨てて 1 回数える。全リストの結果がそろうのを待つのは 8 フレーム。未読の区間の上限は 4096。0 番が計測の開始を断られたフレームでは、追加のリストにも計測を始めさせない。ロードマップの P3（Release でも GPU を測る）は絶対規則 8 と食い違うので作っていない。
+- Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の区間が 4096 で頭打ちになり、捨てたフレームの数だけが増える。終了時に書き出しのスレッドがファイルの書き込みで止まっていると、`Shutdown` も空きを待って止まる。G19-GR109-GPU-HISTORY-P1 の完了条件 (2)(3) は、今の作り（上限で断った区間の数を提出の直後に足す）と合わない。
+- Notes: 前の実行が `PROGRESS.md` の衝突を統合ブランチの側で解いたので、このタスクの 2026-12-17 から 12-26 までの記録はこのファイルから消えている。全文は `git show f5d0f0fb7:PROGRESS.md` の 17547 行から読める。
+- Notes: 統合ブランチはこの取り込みの後に 53 コミット進み、このタスクの範囲のファイルを 6 つ変えた。今の統合ブランチと合わせると、`ApplicationProcessor.cpp` と `RenderWorld.cpp` が 1 か所ずつ衝突する（`git merge-tree` で確認）。この回は取り込みの指示が無いので取り込んでいない。
+
+- G19-GR109-GPU-HISTORY 要起票: `FrameStatsHistory.h:142` は上限超過による破棄数と説明していますが、計測結果が 8 フレーム以内にそろわず期限切れになると、上限超過がなくても `RenderWorld.cpp:1075` 経由で `DroppedGPUTimingFrameCount` が増えます。
+- G19-GR109-GPU-HISTORY 要起票: 開発ビルドの Game をシーンの準備が終わって 120 フレーム以上動かしてから窓を最小化すると、ヒッチの警告が約 30 フレーム続けて出る(`--hitch-dump-dir` 指定時は JSON も書き出す)。最小化中の最長 100 ms の待ち(`ApplicationProcessor.cpp:3767-3773`)が `FrameMs` に入り、除外の印も付かないため。60 fps を超えて動いているときにフォーカスを外した場合も、背面の上限 30 fps の待ちで同じことが起きる。
