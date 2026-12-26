@@ -18615,3 +18615,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
 ## G15-GR70-MAP-PYRAMID 差し戻しの扱い（2026-12-18、run 20261218-092648・反復 2）
 - Notes(G15-GR70-MAP-PYRAMID): 反復 1 の差し戻しは verify の `python -m unittest discover -s Scripts/Map/tests -v` だけ（exit=1、`Start directory is not importable`）。`Scripts/Map/tests` は試験を消したコミット 3ea128daa で消えていて、試験を作らずには通らない。ビルドの行は exit=0、ctest の行は回していない。この行の扱いの判断を `blocked/G15-GR70-MAP-PYRAMID.md` に書いた（推奨: G13-GR21-NVNAV-COOK と同じくこの verify の行を項目から外して done にする）。実装は U1〜U5 で着地済み。
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-042921・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの verify 2 本を今の実行枠で回して done にした。実装は U1〜U5 で着地済み（上の「広い地図のズームの段ごとのタイル」の節）。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` を構成からやり直して exit=0・エラー 0 件。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `build/Game/Debug/Game.exe` まで生成）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- Notes(G15-GR70-MAP-PYRAMID): 試験（MapTilePyramidTest・test_map_pyramid.py・test_compose_map.py）は決まりどおり作らず、回していない。この機械に OpenCV と PowerShell が無いため、地図の合成全体と `BuildMap.ps1` は動かしていない。Game も起動していない。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を作って cook したシーンで地図の画面を開き、ズームを動かしたときに、縮小版の上へ細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
