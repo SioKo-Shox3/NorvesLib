@@ -241,6 +241,8 @@ set(PRIVATE_SOURCES
     Private/Debug/Stats.cpp
     Private/Debug/FrameTimeline.cpp
     Private/Debug/ChromeTraceWriter.cpp
+    Private/Debug/FrameStatsHistory.cpp
+    Private/Debug/HitchDetector.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -476,6 +478,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/LetterboxPassGpuTypes.h
     Private/Rendering/BloomPass.cpp
     Private/Rendering/SSAOPass.cpp
+    Private/Rendering/QualityManager.cpp
     Private/Rendering/FXAAPass.cpp
     Private/Rendering/UpscalePass.cpp
     Private/Rendering/SSRPass.cpp
@@ -776,6 +779,8 @@ set(PUBLIC_HEADERS
     Public/Debug/Stats.h
     Public/Debug/FrameTimeline.h
     Public/Debug/ChromeTraceWriter.h
+    Public/Debug/FrameStatsHistory.h
+    Public/Debug/HitchDetector.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -1060,6 +1065,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
+    Public/Rendering/QualitySettings.h
+    Public/Rendering/QualityManager.h
     Public/Rendering/FXAAPass.h
     Public/Rendering/UpscalePass.h
     Public/Rendering/SSRPass.h

@@ -5,6 +5,7 @@
 #include "FrameCaptureTypes.h"
 #include "FoliageTypes.h"
 #include "DDGIVolume.h"
+#include "QualitySettings.h"
 #include "SkyAtmosphere.h"
 #include "CloudShadow.h"
 #include "SunShadowParameters.h"
@@ -24,6 +25,10 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Debug/DebugConfig.h"
+#if NORVES_ENABLE_STATS
+#include "Debug/FrameStatsHistory.h"
+#include "Debug/HitchDetector.h"
+#endif
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -35,6 +40,8 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    class QualityManager;
+
 #if NORVES_ENABLE_STATS
     struct AovObjectNameSnapshot;
 #endif
@@ -95,8 +102,23 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定の 5120。--shadow-method=vsm のときだけ使う） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
         HdrPresentationSettings HdrPresentation;
     };
+
+#if NORVES_ENABLE_STATS
+    /** @brief 起動時に指定する GPU 計測とヒッチ検出の設定。 */
+    struct FrameDiagnosticsSettings
+    {
+        /** @brief --no-gpu-timing で購読による GPU 計測を止める。 */
+        bool bDisableGPUTimingSubscriptions = false;
+        /** @brief --perf-trace の指定により GPU 計測を購読する。 */
+        bool bPerfTraceRequested = false;
+        /** @brief --hitch-dump-dir で指定した出力先。空なら書き出さない。 */
+        Container::String HitchDumpDirectory;
+    };
+#endif
 
     // ========================================
     // RenderWorld
@@ -151,6 +173,12 @@ namespace NorvesLib::Core::Rendering
          * @brief 初期化済みかどうか
          */
         bool IsInitialized() const { return m_bInitialized; }
+
+        /**
+         * @brief ティアの切り替えの保留を取り出す管理役をつなぐ（持たない参照。nullptr で外す）
+         * @details 主スレッドから、ゲームのループが走る前につなぎ、終了の前に外す。
+         */
+        void SetQualityManager(QualityManager* manager);
 
         // ========================================
         // フレーム処理
@@ -434,6 +462,30 @@ namespace NorvesLib::Core::Rendering
          */
         void EndFrame();
 
+#if NORVES_ENABLE_STATS
+        /** @brief Initialize の成功後に GameThread から一度呼び、計測とヒッチ検出を設定する。初期化前は何もしない。 */
+        void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
+
+        /**
+         * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
+         * @param frameNumber GameThread のフレーム番号。
+         * @param nowTicks Tick の入口で取得した NorvesLib::Debug::FrameTimeline::NowTicks() の値。
+         */
+        void BeginFrameStats(uint64_t frameNumber, int64_t nowTicks);
+
+        /** @brief GameThread で開いている記録に NorvesLib::Debug::FrameStatsFlags の除外の印やラベルを追加する。 */
+        void AddFrameStatsFlags(uint32_t flags);
+
+        /**
+         * @brief Tick の終わりに GameThread の処理時間をミリ秒で記録する（GameThread 専用）。
+         * @param flags NorvesLib::Debug::FrameStatsFlags の除外の印と原因のラベル。
+         */
+        void EndFrameStats(float gameThreadMs, uint32_t flags);
+
+        /** @brief 時間が確定した直近 300 フレームの記録と計測値の分位点を返す（GameThread 専用）。 */
+        NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
+#endif
+
         /**
          * @brief フレームの描画完了を待機
          */
@@ -464,6 +516,14 @@ namespace NorvesLib::Core::Rendering
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
+        /**
+         * @brief 未読の GPU 計測区間を届いた順に 1 回ずつ返す。GameThread から呼ぶ。
+         * 統計が有効なときは履歴とは別に最大 4096 区間を保持し、無効な区間も同名の区間もそのまま返す。
+         * 上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレーム数に 1 を加える。
+         * Mailbox が上限を超えてフレームを外したときは、そのフレーム以前の未読区間も外し、
+         * 外した未読フレームの数を捨てたフレーム数に加える。
+         * outDroppedFrameCount には前回の取得後に捨てたフレーム数を Mailbox での破棄分も含めて返す。
+         */
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
@@ -676,6 +736,26 @@ namespace NorvesLib::Core::Rendering
         bool IsShowBoundingBoxes() const { return m_bShowBoundingBoxes; }
 
     private:
+#if NORVES_ENABLE_STATS
+        /** @brief 描画スレッドと GPU の計測結果を待っているヒッチ。 */
+        struct PendingHitch
+        {
+            uint64_t FrameNumber;
+            float FrameMs;
+            float ThresholdMs;
+            float BaselineMedianMs;
+            uint32_t WaitedFrames = 0u;
+        };
+
+        /** @brief ヒッチの 2 フレーム前から最新のフレームまでを切り出す件数を、タイムラインの上限内で求める。 */
+        static uint32_t ComputeHitchSnapshotFrames(uint64_t latestFrameNumber, uint64_t hitchFrameNumber);
+        /** @brief ヒッチを報告する。タイムラインが有効なら直近 snapshotFrames フレームから上位区間を集計する。 */
+        void ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+                         uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
+        void ResetFrameStats();
+        void CollectCompletedFrameTimings();
+#endif
+
         // 非同期の読み込み（テクスチャ・モデル・glTF）が残っているか。ジオメトリの GPU への書き込みは含めない
         [[nodiscard]] bool HasPendingAssetLoads() const;
 
@@ -690,6 +770,9 @@ namespace NorvesLib::Core::Rendering
         // RHIデバイス（Engine層から受け取り）
         Container::TSharedPtr<RHI::IDevice> m_Device;
 
+        // GEngine が所有する描画品質の管理役。RenderWorld は所有しない。
+        QualityManager* m_QualityManager = nullptr;
+
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;
 #if NORVES_BUILD_DEVELOPMENT
@@ -697,6 +780,20 @@ namespace NorvesLib::Core::Rendering
 #endif
 
 #if NORVES_ENABLE_STATS
+        NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
+        uint64_t m_UnreadDroppedGPUFrameCount = 0u;
+        int64_t m_PreviousFrameStartTicks = 0;
+        bool m_bFrameStatsOpen = false;
+        uint64_t m_RecordedFrameCount = 0u;
+        uint32_t m_StartupSuppressionFrameCount = 120u;
+
+        NorvesLib::Debug::HitchDetector m_HitchDetector;
+        NorvesLib::Debug::HitchDumpWriter m_HitchDumpWriter;
+        Container::VariableArray<PendingHitch> m_PendingHitches;
+        bool m_bHitchTimingSubscribed = false;
+        bool m_bPerfTraceTimingSubscribed = false;
+
         struct AovObjectNamesForFrame
         {
             uint64_t RequestId;

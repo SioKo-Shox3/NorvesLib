@@ -3,6 +3,7 @@
 #include "Rendering/Viewport.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/ShadowMapPass.h"
 #include "Rendering/GBufferPass.h"
 #include "Rendering/GBufferProgramOverlayPass.h"
@@ -50,6 +51,7 @@
 #include "Rendering/NeuralMaterialDecodePass.h"
 #include "Rendering/MegaGeometryPass.h"
 #include "Rendering/CameraViewConstants.h"
+#include "RHI/ITexture.h"
 #include "Math/MatrixUtils.h"
 #include "Debug/Stats.h"
 #include "Logging/LogMacros.h"
@@ -266,6 +268,18 @@ namespace NorvesLib::Core::Rendering
             outCamera.PreExposure = exposure;
             outCamera.InvPreExposure = 1.0f / exposure;
             return true;
+        }
+
+        RHI::Format ResolveSceneColorFormat(const SceneView& sceneView)
+        {
+            // TAA と動きぼけは SSR の出力を優先する。反射を切っても SSR パスは色を出力する。
+            const auto* ssr = dynamic_cast<const SSRPass*>(sceneView.FindPass("SSRPass"));
+            if (ssr && ssr->IsEnabled())
+            {
+                return ssr->GetSettings().OutputFormat;
+            }
+            const auto* lighting = dynamic_cast<const LightingPass*>(sceneView.FindPass("LightingPass"));
+            return lighting && lighting->IsEnabled() ? lighting->GetSettings().OutputFormat : RHI::Format::UNKNOWN;
         }
 
         TemporalAAPass *FindTemporalAAPass(const PostProcessStack *postProcessStack)
@@ -1817,6 +1831,192 @@ namespace NorvesLib::Core::Rendering
 
         NORVES_LOG_INFO("SceneView",
                         "遅延の経路: ShadowMap -> GBuffer -> SSAO -> Lighting -> SSR -> Volumetrics -> Forward(Transparent) -> TemporalAA(任意) -> AutoExposure -> Bloom -> ToneMapping -> HighlightOutline(任意) -> Vignette -> FXAA -> Upscale -> DebugDraw -> Letterbox");
+    }
+
+    bool QualityTierRequiresActivePassResources(const SceneView& sceneView, const QualityTierSettings& next,
+                                                uint32_t pointShadowLightCount, bool bGIChanged)
+    {
+        if (!sceneView.IsEnabled())
+        {
+            return false;
+        }
+
+        // LightingPass が RTGI を実行し、内部の DDGIProbePass でプローブを更新する。
+        if (bGIChanged)
+        {
+            const auto* lighting = dynamic_cast<const LightingPass*>(sceneView.FindPass("LightingPass"));
+            if (lighting && lighting->IsEnabled())
+            {
+                return true;
+            }
+        }
+
+        const auto* shadow = dynamic_cast<const ShadowMapPass*>(sceneView.FindPass("ShadowMapPass"));
+        if (shadow && shadow->IsEnabled())
+        {
+            // VSM でも ShadowMapPass は CSM の深度配列を用意し、対象の点光源があればキューブ配列も作る。
+            // VSM 自身のページ表は、ティアによらず最大灯数分を初期化時に確保する。
+            if (!shadow->HasShadowMapTargetsFor(next.Shadow.Resolution) ||
+                (pointShadowLightCount > 0u && !shadow->HasPointShadowResourcesFor(next.Shadow.PointResolution)))
+            {
+                return true;
+            }
+        }
+
+        // 起動時は設定を直接写し、最初の描画で各段を作る。ここはティアの切り替え時だけ通る。
+        const auto* stack = sceneView.GetPostProcessStack();
+        const auto* bloom = stack ? dynamic_cast<const BloomPass*>(stack->GetPass("BloomPass")) : nullptr;
+        return bloom && bloom->IsEnabled() && !bloom->HasMipChainFor(next.Bloom.MipCount);
+    }
+
+    bool QualityTierEnablesUncreatedPasses(const SceneView& sceneView, const QualityTierSettings& previous,
+                                           const QualityTierSettings& next,
+                                           uint32_t renderWidth, uint32_t renderHeight,
+                                           const Container::VariableArray<TemporalAATargetExtent>& taaTargets)
+    {
+        if (!sceneView.IsEnabled())
+        {
+            return false;
+        }
+
+        if (!previous.AO.bEnabled && next.AO.bEnabled)
+        {
+            const auto *pass = dynamic_cast<const SSAOPass *>(sceneView.FindPass("SSAOPass"));
+            if (pass && pass->IsEnabled() && !pass->HasAOPipelines())
+            {
+                return true;
+            }
+        }
+        if (!previous.DOF.bEnabled && next.DOF.bEnabled)
+        {
+            const auto *pass = dynamic_cast<const DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass"));
+            if (pass && !pass->IsInitialized())
+            {
+                return true;
+            }
+        }
+
+        const auto* motionBlur = !previous.MotionBlur.bEnabled && next.MotionBlur.bEnabled
+                                     ? dynamic_cast<const MotionBlurPass*>(sceneView.FindPass("MotionBlurPass"))
+                                     : nullptr;
+        const auto* temporalAA = !previous.TAA.bEnabled && next.TAA.bEnabled && !taaTargets.empty()
+                                     ? FindTemporalAAPass(sceneView.GetPostProcessStack())
+                                     : nullptr;
+        if (!motionBlur && !temporalAA)
+        {
+            return false;
+        }
+        if (motionBlur && !motionBlur->IsInitialized())
+        {
+            return true;
+        }
+
+        RHI::Format format = ResolveSceneColorFormat(sceneView);
+        const bool bUsePreviousSceneColor = renderWidth == 0u || renderHeight == 0u || format == RHI::Format::UNKNOWN;
+        if (bUsePreviousSceneColor)
+        {
+            const auto& sceneColor = sceneView.GetFrameSceneColorTexture();
+            if (!sceneColor)
+            {
+                return true;
+            }
+            format = sceneColor->GetFormat();
+            if (motionBlur && !motionBlur->HasResourcesFor(sceneColor->GetWidth(), sceneColor->GetHeight(), format))
+            {
+                return true;
+            }
+        }
+
+        // TAA は直前の SceneColor と描画先が異なることがあるので、常に次の描画先の寸法で調べる。
+        if (temporalAA)
+        {
+            for (const auto& target : taaTargets)
+            {
+                if (!temporalAA->HasResourcesFor(target.Width, target.Height, format))
+                {
+                    return true;
+                }
+            }
+        }
+        if (!motionBlur || bUsePreviousSceneColor)
+        {
+            return false;
+        }
+
+        // 同じフレームで描画倍率が変わっても、パケットと同じ内部解像度から各描画先の寸法を求める。
+        for (uint32_t index = 0u; index < sceneView.GetViewportCount(); ++index)
+        {
+            const auto viewport = sceneView.GetViewport(index);
+            if (!viewport || !viewport->IsEnabled())
+            {
+                continue;
+            }
+            uint32_t x = 0u, y = 0u, width = 0u, height = 0u;
+            viewport->GetPixelRect(renderWidth, renderHeight, x, y, width, height);
+            if (width == 0u || height == 0u)
+            {
+                continue;
+            }
+            if (!motionBlur->HasResourcesFor(width, height, format))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // 描画品質のティアの設定を SceneView にある各パスへ写す。
+    // 太陽の影の到達距離にはティアの値を上限として掛ける（0 は上限なし）。
+    // 影を落とす点光源の数と GI・TAA の設定は、RenderingCoordinator がパケットを作るときに反映する。
+    void ApplyQualityTierToSceneView(SceneView& sceneView, const QualityTierSettings& settings)
+    {
+        if (auto *shadowMapPass = dynamic_cast<ShadowMapPass *>(sceneView.FindPass("ShadowMapPass")))
+        {
+            shadowMapPass->SetResolution(settings.Shadow.Resolution);
+            shadowMapPass->SetPointShadowResolution(settings.Shadow.PointResolution);
+            shadowMapPass->SetMaxDistanceLimit(settings.Shadow.MaxDistance);
+        }
+
+        if (auto *ssaoPass = dynamic_cast<SSAOPass *>(sceneView.FindPass("SSAOPass")))
+        {
+            ssaoPass->SetAOEnabled(settings.AO.bEnabled);
+            ssaoPass->SetSampleCount(settings.AO.Samples);
+        }
+
+        if (auto *ssrPass = dynamic_cast<SSRPass *>(sceneView.FindPass("SSRPass")))
+        {
+            ssrPass->SetEnabled(settings.SSR.bEnabled);
+            ssrPass->SetMaxSteps(settings.SSR.MaxSteps);
+        }
+
+        if (auto *volumetricsPass = dynamic_cast<VolumetricsPass *>(sceneView.FindPass("VolumetricsPass")))
+        {
+            volumetricsPass->SetStepCount(settings.Volumetrics.Steps);
+        }
+
+        if (auto *megaGeometryPass = dynamic_cast<MegaGeometryPass *>(sceneView.FindPass("MegaGeometryPass")))
+        {
+            megaGeometryPass->SetLODBiasScale(settings.LodBias);
+        }
+
+        if (auto *depthOfFieldPass = dynamic_cast<DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass")))
+        {
+            depthOfFieldPass->SetEnabled(settings.DOF.bEnabled);
+            depthOfFieldPass->SetWideSampleCount(settings.DOF.WideSampleCount);
+        }
+
+        if (auto *motionBlurPass = dynamic_cast<MotionBlurPass *>(sceneView.FindPass("MotionBlurPass")))
+        {
+            motionBlurPass->SetEnabled(settings.MotionBlur.bEnabled);
+        }
+
+        if (auto *postProcessStack = sceneView.GetPostProcessStack())
+        {
+            if (auto *bloomPass = dynamic_cast<BloomPass *>(postProcessStack->GetPass("BloomPass")))
+            {
+                bloomPass->SetMipCount(settings.Bloom.MipCount);
+            }
+        }
     }
 
     void SceneView::SetupPathTracingPipeline(uint32_t samplesPerFrame,

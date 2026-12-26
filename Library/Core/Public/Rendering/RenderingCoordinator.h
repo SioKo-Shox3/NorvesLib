@@ -12,6 +12,7 @@
 #include "RenderExtension/RenderExtensionData.h"
 #include "ViewRenderContext.h"
 #include "Rendering/DDGIVolume.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/AutoExposure.h"
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
@@ -146,6 +147,8 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
         HdrPresentationSettings HdrPresentation;
     };
 
@@ -328,6 +331,15 @@ namespace NorvesLib::Core::Rendering
         bool RunWarmupFrames(uint32_t frameCount);
 
         /**
+         * @brief 描画品質のティアの設定を適用する（GameThread。描画スレッドと GPU の完了を待った後のフレームの境目で呼ぶ）
+         * @return 資源の作り直しを伴う重い切り替えなら true。呼び出し側はその後に RunWarmupFrames を回す。
+         *         主の SceneView に描けるビューポートがないときは、ほかの View が描くかを調べず、必ず false を返す。
+         *         その場合もティアの値は各パスへ写す。足りない資源は各パスが最初の描画で作る。
+         */
+        bool ApplyQualityTier(const QualityTierSettings& settings);
+        const QualityTierSettings& GetQualitySettings() const { return m_QualitySettings; }
+
+        /**
          * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
          * @param outCounts 記録した作成呼び出し数の出力先
          * @return 記録を取得できた場合は true。未記録または開発ビルド以外では false。
@@ -395,7 +407,54 @@ namespace NorvesLib::Core::Rendering
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief GameThread から呼び、完了した GPU 計測区間と捨てたフレームの情報をまとめて回収する。
+         * @param outTimings 前回の回収後に届いた区間のうち、Mailbox に残っているもの。
+         * @param outDroppedFrameCount 前回の回収後に捨てたフレームの総数。
+         * @param outOverflowDrop Mailbox が区間数の上限を超えて外したフレームの数と、そのうち最も新しい番号。
+         *                        この数は outDroppedFrameCount に含まれる。
+         * @return 回収する区間も捨てたフレームもない場合は false を返す。
+         */
+        bool TryConsumeCompletedGPUTimings(
+            Container::VariableArray<RenderPassGPUTiming>& outTimings,
+            uint64_t& outDroppedFrameCount,
+            GPUTimingOverflowDrop& outOverflowDrop)
+        {
+            return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount, outOverflowDrop);
+        }
+#endif
+
+        /**
+         * @brief GameThread から呼び、描画が完了したフレームの記録をまとめて回収する。
+         * @param outTimings 未回収のフレーム番号、CPU 時間、描画呼び出し回数を描画順に格納する。
+         * @param outDroppedCount 前回の回収以降に容量を超えて破棄したフレーム数。
+         * @return 回収する値がない場合は false を返す。
+         */
+        bool TryConsumeCompletedRenderFrameCPUTimings(
+            Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+            uint64_t& outDroppedCount);
+
         bool SupportsGPUTimings() const;
+
+        /** @brief どのスレッドからでも GPU 時間の購読者を 1 つ追加する。 */
+        void AddGPUTimingSubscriber();
+
+        /** @brief どのスレッドからでも購読者を 1 つ外す。すでに 0 なら数を変えず、開発ビルドで一度だけ警告する。 */
+        void RemoveGPUTimingSubscriber();
+
+        /** @brief GPU 時間の購読者数を返す。 */
+        uint32_t GetGPUTimingSubscriberCount() const;
+
+        /** @brief --no-gpu-timing による購読時の計測停止を設定する。--trace の計測は続ける。 */
+        void SetGPUTimingSubscriptionsDisabled(bool bDisabled);
+
+        /** @brief 購読による GPU 計測が無効かどうかを返す。 */
+        bool AreGPUTimingSubscriptionsDisabled() const;
+
+        /** @brief トレースまたは購読による GPU 計測の要求を返す。統計が無効なビルドでは常に false。 */
+        bool IsGPUTimingRequested() const;
 
         // ========================================
         // レンダリング実行（RenderThread）
@@ -478,14 +537,20 @@ namespace NorvesLib::Core::Rendering
         void SetSkyAtmosphere(const SkyAtmosphereParameters& parameters);
 
         /**
-         * @brief DDGIプローブボリュームを次のFramePacketへ公開する
+         * @brief シーンが要求する DDGI プローブボリュームを設定する。
          */
         void SetDDGIVolumeParameters(const DDGIVolumeParameters& parameters);
+        /** @brief シーンの要求に描画品質のティアの許可とプローブ数の倍率を適用した値を返す。 */
         DDGIVolumeParameters GetDDGIVolumeParameters() const { return m_DDGIVolume; }
+        /** @brief シーンが要求した値を返す。退避して後で SetDDGIVolumeParameters で戻すときはこちらを使う。 */
+        DDGIVolumeParameters GetRequestedDDGIVolumeParameters() const { return m_RequestedDDGIVolume; }
 
-        /** @brief RTGIを次のFramePacketへ明示的に有効化または無効化する。 */
+        /** @brief シーンが RTGI を要求するかどうかを設定する。 */
         void SetRTGIEnabled(bool bEnabled);
+        /** @brief シーンの要求に描画品質のティアの許可を適用した値を返す。 */
         bool IsRTGIEnabled() const { return m_bRTGIEnabled; }
+        /** @brief シーンが要求した値を返す。退避して後で SetRTGIEnabled で戻すときはこちらを使う。 */
+        bool IsRTGIRequested() const { return m_bRTGIRequested; }
 
 #if NORVES_BUILD_DEVELOPMENT
         /**
@@ -826,6 +891,18 @@ namespace NorvesLib::Core::Rendering
         friend struct FramePacketWorldFieldSnapshotContractTestAccess;
         friend struct SkyOcclusionSnapshotContractTestAccess;
 
+        /** @brief 要求とティアから有効な RTGI・DDGI を作り直す（GameThread）。 */
+        void RefreshEffectiveGISettings();
+
+        struct EffectiveGIState
+        {
+            bool bPacketRTGIEnabled = false;
+            bool bRTGIActive = false;
+            DDGIVolumeParameters DDGIVolume;
+        };
+
+        EffectiveGIState ResolveEffectiveGIState(const RHI::DeviceCapabilities& capabilities) const;
+
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
         void SnapshotSceneParameters(FramePacket& packet,
@@ -924,6 +1001,9 @@ namespace NorvesLib::Core::Rendering
         CameraProxy m_MainCamera;
         CameraProxy m_PreviousMainCamera;
         SkyAtmosphereParameters m_SkyAtmosphere;
+        // シーンが要求した DDGI プローブボリュームを整えた値。
+        DDGIVolumeParameters m_RequestedDDGIVolume;
+        // シーンの要求と描画品質のティアを合成した DDGI の有効な値。
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
@@ -971,6 +1051,9 @@ namespace NorvesLib::Core::Rendering
         GpuParticleScene m_GpuParticles;
         RenderExtensionDataStore m_ExtensionData;
         DistortionScene m_Distortions;
+        // シーンが RTGI を要求しているかどうか。
+        bool m_bRTGIRequested = true;
+        // シーンの要求と描画品質のティアを合成した RTGI の有効な値。
         bool m_bRTGIEnabled = true;
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;
@@ -1095,6 +1178,9 @@ namespace NorvesLib::Core::Rendering
         ShaderReloadReport m_LastShaderReloadReport;
 #endif
 
+        // 描画品質の設定は GameThread だけが読み書きする。
+        QualityTierSettings m_QualitySettings;
+
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;
         RenderingMainViewRenderer m_MainViewRenderer = RenderingMainViewRenderer::Raster;
@@ -1175,6 +1261,12 @@ namespace NorvesLib::Core::Rendering
         // 同期
         Thread::Mutex m_Mutex;
         Detail::GPUTimingMailbox m_GPUTimingMailbox;
+        Detail::RenderFrameCPUTimingMailbox m_RenderFrameCPUTimingMailbox;
+        Thread::Atomic<uint32_t> m_GPUTimingSubscriberCount{0u};
+        Thread::Atomic<bool> m_bGPUTimingSubscriptionsDisabled{false};
+#if NORVES_ENABLE_STATS
+        Thread::Atomic<bool> m_bGPUTimingUnderflowWarned{false};
+#endif
 
         // 設定
         uint32_t m_Width = 1280;
@@ -1198,6 +1290,10 @@ namespace NorvesLib::Core::Rendering
         float m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         float m_LatestCompletedGPUTimeMs = 0.0f;
         bool m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        uint64_t m_MinimumGPUTimeFrameNumber = 0u;
+        Detail::PendingGPUTimestampFrames m_PendingGPUTimestampFrames;
+#endif
         // RenderThread専用。SceneView の自動露出のパスから最後に取れた測定。
         AutoExposureMeasurement m_LatestAutoExposure;
 
@@ -1232,7 +1328,10 @@ namespace NorvesLib::Core::Rendering
         void RequestCanvasCameraSync();
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
-        void PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial, bool bGPUTimingStarted);
+        void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
+#endif
     };
 
 } // namespace NorvesLib::Core::Rendering

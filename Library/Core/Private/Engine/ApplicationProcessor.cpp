@@ -758,6 +758,23 @@ namespace
         return true;
     }
 
+    // --quality-tier=high|medium|low
+    bool TryParseQualityTierOption(
+        const String& argument,
+        NorvesLib::Core::Rendering::QualityTier& outTier,
+        bool& bMatched)
+    {
+        const String prefix = TEXT("--quality-tier=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        const String value = argument.substr(prefix.size());
+        return NorvesLib::Core::Rendering::TryParseQualityTierName(value.c_str(), outTier);
+    }
+
     // --tone-map=aces|aces20-lut
     bool TryParseToneMapOption(
         const String& argument,
@@ -1637,6 +1654,8 @@ namespace NorvesLib::Core::Engine
         bool bInvalidPointShadowMethod = false;
         uint32_t vsmPoolPages = 0u;
         bool bInvalidVsmPoolPages = false;
+        Rendering::QualityTier qualityTier = Rendering::QualityTier::High;
+        bool bInvalidQualityTier = false;
         Rendering::ToneMappingOperator toneMapOperator = Rendering::ToneMappingOperator::ACES;
         bool bToneMapOperatorRequested = false;
         float filmGrainStrength = 0.0f;
@@ -1982,6 +2001,19 @@ namespace NorvesLib::Core::Engine
             {
                 bInvalidVsmPoolPages = true;
                 LOG_ERROR("ApplicationProcessor の起動引数 --vsm-pool-pages の値が不正です: 1 以上の整数にしてください");
+            }
+
+            // --quality-tier=high|medium|low: 描画品質のティア(既定は high)。不正な値は起動時のエラー
+            bool bMatchedQualityTier = false;
+            if (TryParseQualityTierOption(args[i], qualityTier, bMatchedQualityTier))
+            {
+                LOG_INFO("ApplicationProcessor の起動引数: quality_tier=%s",
+                         Rendering::GetQualityTierName(qualityTier));
+            }
+            else if (bMatchedQualityTier)
+            {
+                bInvalidQualityTier = true;
+                LOG_ERROR("ApplicationProcessor の起動引数 --quality-tier の値が不正です: 'high'・'medium'・'low' のどれかにしてください");
             }
 
             // --shadow-probe: 太陽の影の標本のパスを足す（統計が有効な構成のみ。Release では無視される）。
@@ -2397,7 +2429,7 @@ namespace NorvesLib::Core::Engine
             LOG_WARNING("ApplicationProcessor runtime option --wait-for-asset-settle ignored without --exit-after-rendered-frames");
         }
 
-        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages)
+        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages || bInvalidQualityTier)
         {
             return false;
         }
@@ -2535,12 +2567,47 @@ namespace NorvesLib::Core::Engine
             renderSettings.PointLightShadowMethod = pointShadowMethod;
             renderSettings.VsmPoolPages = vsmPoolPages;
 
+            // 描画品質の表を読み、起動時のティアの設定を初期化に渡す。表を読めないときは既定の表で続ける（警告は QualityManager が出す）。
+            {
+                Asset::AssetFileReader qualityReader;
+                auto& qualityManager = NorvesLib::Core::GEngine.GetQualityManager();
+                qualityManager.LoadTable(qualityReader);
+                qualityManager.SetInitialTier(qualityTier);
+                renderSettings.InitialQualitySettings = qualityManager.GetCurrentSettings();
+            }
+
             if (!GEngine->GetRenderWorld().Initialize(renderSettings))
             {
                 LOG_ERROR("Failed to initialize RenderWorld");
                 return false;
             }
             GApplicationLifecycleState.bRenderWorld = true;
+            // 実行中のティアの切り替えを、RenderWorld がフレームの境目で取り出せるようにつなぐ
+            GEngine->GetRenderWorld().SetQualityManager(&NorvesLib::Core::GEngine.GetQualityManager());
+#if NORVES_ENABLE_STATS
+            Rendering::FrameDiagnosticsSettings diagnostics;
+            const String perfTracePrefix = TEXT("--perf-trace=");
+            const String hitchDumpPrefix = TEXT("--hitch-dump-dir=");
+            for (const String& argument : config.Arguments)
+            {
+                if (argument == TEXT("--no-gpu-timing"))
+                {
+                    diagnostics.bDisableGPUTimingSubscriptions = true;
+                }
+                else if (argument == TEXT("--perf-trace") ||
+                         (argument.size() >= perfTracePrefix.size() &&
+                          argument.substr(0, perfTracePrefix.size()) == perfTracePrefix))
+                {
+                    diagnostics.bPerfTraceRequested = true;
+                }
+                else if (argument.size() > hitchDumpPrefix.size() &&
+                         argument.substr(0, hitchDumpPrefix.size()) == hitchDumpPrefix)
+                {
+                    diagnostics.HitchDumpDirectory = argument.substr(hitchDumpPrefix.size());
+                }
+            }
+            GEngine->GetRenderWorld().ConfigureFrameDiagnostics(diagnostics);
+#endif
             GEngine->RefreshDisplayHdr();
             if (bCaptureDeterministic)
             {
@@ -2765,6 +2832,9 @@ namespace NorvesLib::Core::Engine
         {
             registry->CloseInitializationWindow();
         }
+
+        // アプリ側と各機能の登録が済んだので、表の追加設定の未登録のキーをここで 1 回だけ警告する。
+        NorvesLib::Core::GEngine.GetQualityManager().ReportUnregisteredExtraKnobs();
 
         if (!bSkipWarmup)
         {
@@ -3186,6 +3256,7 @@ namespace NorvesLib::Core::Engine
             // レンダリングシステムをシャットダウン
             if (lifecycle.bRenderWorld)
             {
+                GEngine->GetRenderWorld().SetQualityManager(nullptr);
                 GEngine->GetRenderWorld().Shutdown();
                 lifecycle.bRenderWorld = false;
             }
@@ -3318,6 +3389,15 @@ namespace NorvesLib::Core::Engine
     void ApplicationProcessor::Tick()
     {
 #if NORVES_ENABLE_STATS
+        const int64_t frameStatsStartTicks = Debug::FrameTimeline::NowTicks();
+        GEngine->GetRenderWorld().BeginFrameStats(GEngine->GetFrameCount(), frameStatsStartTicks);
+        // Tick の開始時に読み込み中なら、途中で完了しても読み込み処理を含むため、ヒッチ判定から除く。
+        if (!GEngine->GetDeterministicCapture().IsSceneReady())
+        {
+            GEngine->GetRenderWorld().AddFrameStatsFlags(NorvesLib::Debug::FrameStatsFlags::SuppressLoading);
+        }
+        uint32_t frameStatsFlags = 0u;
+
         auto &statsManager = Debug::StatsManager::Get();
         // フレームの境目をタイムラインへ付ける(トレースの CSV の有無に関係なく)
         statsManager.GetFrameTimeline().BeginFrame(GEngine->GetFrameCount());
@@ -3493,6 +3573,15 @@ namespace NorvesLib::Core::Engine
         const Detail::BackgroundFramePolicy pacing = Detail::SelectBackgroundFramePolicy(
             bForeground, m_bFramePacingMinimized && !bCapturing,
             display.FrameRateLimit, display.BackgroundFrameRateLimit, display.MinimizedWaitMilliseconds);
+#if NORVES_ENABLE_STATS
+        // 後で表示設定が変わっても判定がずれないよう、方針を決めた直後に判定する。
+        // 最小化中や背面での意図した待ちが FrameMs に入るため、ヒッチ判定と中央値の計算から除く。
+        // SuppressExplicit は SuppressMask に含まれるため、BuildSnapshot の分位点の計算からも除かれる。
+        if (pacing.bSkipRender || pacing.FrameRateLimit != display.FrameRateLimit)
+        {
+            frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::SuppressExplicit;
+        }
+#endif
 
         bool bRenderedExitReached = false;
         uint64_t renderedFrameCount = 0;
@@ -3504,6 +3593,20 @@ namespace NorvesLib::Core::Engine
                 // 撮影では決定的かどうかに関わらず、GameMode が読み込み後の組み立て（大きな球の生成など）を終えて
                 // SceneReady になるまでを読み込み中として数える。
                 const bool bSceneAssembling = !deterministicCapture.IsSceneReady();
+#if NORVES_ENABLE_STATS
+                if (bSceneAssembling)
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::SuppressLoading;
+                }
+                if (renderWorld.HasPendingAsyncAssets())
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::LabelStreaming;
+                }
+                if (HasPendingSkeletalConsumers(skeletalSession, handler))
+                {
+                    frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::LabelSkeletalPending;
+                }
+#endif
                 if (m_bWaitForAssetSettle)
                 {
                     Detail::ObservePendingAssets(renderWorld.HasPendingAsyncAssets() ||
@@ -3768,6 +3871,10 @@ namespace NorvesLib::Core::Engine
             statsManager.SetGameThreadTimeMs(gameThreadTimeMs);
             statsManager.EndFrame();
         }
+        const float gtMs = static_cast<float>(
+            static_cast<double>(Debug::FrameTimeline::NowTicks() - frameStatsStartTicks) * 1000.0 /
+            static_cast<double>(Debug::FrameTimeline::TicksPerSecond()));
+        GEngine->GetRenderWorld().EndFrameStats(gtMs, frameStatsFlags);
 #endif
 
         // フレームの終わりで、上限の予定の時刻まで待つ。最小化の間は描画を飛ばした代わりに、

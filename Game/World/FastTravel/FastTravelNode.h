@@ -45,5 +45,7 @@ namespace Game::FastTravel
         Container::String NameKey;         // 表示名の文字列キー。
         bool bAutoSaveOnArrival = true;
         double AdvanceTimeMinutes = kFastTravelDefaultSleepMinutes; // 0 以下なら時間を進めない。
+
+        bool operator==(const FastTravelNode&) const = default;
     };
 } // 名前空間 Game::FastTravel

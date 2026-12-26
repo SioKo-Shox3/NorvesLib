@@ -122,6 +122,57 @@ namespace NorvesLib::Core::Rendering
             return volume;
         }
 
+        DDGIVolumeParameters ScaleDDGIProbeDensity(const DDGIVolumeParameters& volume, float scale)
+        {
+            if (scale >= 1.0f)
+            {
+                return volume;
+            }
+
+            // 格子の両端を保ち、プローブを減らした軸だけ間隔を広げる。
+            const auto scaleAxis = [scale](uint32_t& count, float& spacing)
+            {
+                if (count < 2u)
+                {
+                    return;
+                }
+                const uint32_t newCount = std::max(2u, static_cast<uint32_t>(count * scale + 0.5f));
+                if (newCount < count)
+                {
+                    spacing = spacing * (count - 1u) / (newCount - 1u);
+                    count = newCount;
+                }
+            };
+
+            DDGIVolumeParameters scaled = volume;
+            scaleAxis(scaled.ProbeCountX, scaled.ProbeSpacing.x);
+            scaleAxis(scaled.ProbeCountY, scaled.ProbeSpacing.y);
+            scaleAxis(scaled.ProbeCountZ, scaled.ProbeSpacing.z);
+            return scaled;
+        }
+
+        void LimitPointShadowLights(PointShadowSnapshot& snapshot, uint32_t maxLights)
+        {
+            maxLights = std::min(maxLights, PointShadowMaxLights);
+            if (snapshot.LightCount > maxLights)
+            {
+                // カメラに近い順に並んでいるので、先頭から上限までを残す。
+                snapshot.LightCount = maxLights;
+                for (uint32_t i = maxLights; i < PointShadowMaxLights; ++i)
+                {
+                    snapshot.Lights[i] = PointShadowLightSnapshot{};
+                }
+            }
+        }
+
+        void ApplyTemporalAAPermission(CameraProxy& camera, bool bAllowed)
+        {
+            if (!bAllowed && camera.AntiAliasing == CameraAntiAliasingMode::TemporalAA)
+            {
+                camera.AntiAliasing = CameraAntiAliasingMode::FXAA;
+            }
+        }
+
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
         constexpr uint64_t RevisionHashPrime = 1099511628211ull;
         constexpr uint64_t MeshProxyRevisionTag = 0x4D45534850524F58ull;
@@ -2923,26 +2974,104 @@ namespace NorvesLib::Core::Rendering
         return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount);
     }
 
+    bool RenderingCoordinator::TryConsumeCompletedRenderFrameCPUTimings(
+        Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+        uint64_t& outDroppedCount)
+    {
+        return m_RenderFrameCPUTimingMailbox.Consume(outTimings, outDroppedCount);
+    }
+
     bool RenderingCoordinator::SupportsGPUTimings() const
     {
         return m_CommandList && m_CommandList->SupportsGPUTimestamps();
     }
 
-    void RenderingCoordinator::PublishCompletedGPUTimestampResults()
+    void RenderingCoordinator::AddGPUTimingSubscriber()
     {
-        if (!m_CommandList)
-        {
-            return;
-        }
+        m_GPUTimingSubscriberCount.FetchAdd(1u);
+    }
 
-        // 仕事の番号の順（提出の順）にリストごとの結果を集め、同じフレームの同じ区間の名前で合わせる。
-        // FrameGPU は先頭のリストの開始から末尾のリストの終了まで、パスの区間は記録したリストの値になる
+    void RenderingCoordinator::RemoveGPUTimingSubscriber()
+    {
+        uint32_t count = m_GPUTimingSubscriberCount.Load();
+        while (count > 0u)
+        {
+            if (m_GPUTimingSubscriberCount.CompareExchangeWeak(count, count - 1u))
+            {
+                return;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        if (!m_bGPUTimingUnderflowWarned.Exchange(true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "GPU 時間の購読者が 0 のため、購読を解除できません");
+        }
+#endif
+    }
+
+    uint32_t RenderingCoordinator::GetGPUTimingSubscriberCount() const
+    {
+        return m_GPUTimingSubscriberCount.Load();
+    }
+
+    void RenderingCoordinator::SetGPUTimingSubscriptionsDisabled(bool bDisabled)
+    {
+        m_bGPUTimingSubscriptionsDisabled.Store(bDisabled);
+    }
+
+    bool RenderingCoordinator::AreGPUTimingSubscriptionsDisabled() const
+    {
+        return m_bGPUTimingSubscriptionsDisabled.Load();
+    }
+
+    bool RenderingCoordinator::IsGPUTimingRequested() const
+    {
+#if NORVES_ENABLE_STATS
+        return NorvesLib::Debug::StatsManager::Get().IsTraceActive() ||
+               (!AreGPUTimingSubscriptionsDisabled() && GetGPUTimingSubscriberCount() > 0u);
+#else
+        return false;
+#endif
+    }
+
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial,
+                                                              bool bGPUTimingStarted)
+    {
+        uint64_t droppedScopeCount = 0u;
+        const uint32_t listCount = m_JobCommandLists.empty() ? 1u : static_cast<uint32_t>(m_JobCommandLists.size());
+        for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
+        {
+            const auto& commandList = m_JobCommandLists.empty() ? m_CommandList : m_JobCommandLists[listIndex];
+            // 前のフレームで使ったリストも残るので、今回提出したリストだけを調べる。
+            if (!m_JobCommandLists.empty() && commandList->GetLastSubmissionSerial() != submissionSerial)
+            {
+                continue;
+            }
+            droppedScopeCount += commandList->GetLastDroppedGPUTimestampScopeCount();
+            if (bGPUTimingStarted)
+            {
+                const bool bRecordedScopes = commandList->GetLastRecordedGPUTimestampScopeCount() > 0u;
+                m_PendingGPUTimestampFrames.RegisterList(frameNumber, listIndex, bRecordedScopes);
+            }
+        }
+        if (droppedScopeCount > 0u)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
+                               static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
+                               static_cast<unsigned long long>(droppedScopeCount));
+        }
+    }
+
+    void RenderingCoordinator::PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber)
+    {
+        // 回収を飛ばした間に期限を過ぎたフレームへ、遅れて届いた結果を取り込まない。
+        uint64_t droppedFrameCount = m_PendingGPUTimestampFrames.DropExpired(currentFrameNumber);
         const uint32_t listCount = m_JobCommandLists.empty()
                                        ? 1u
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
-        Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
-        perListResults.resize(listCount);
-        bool bAnyResult = false;
+        Container::VariableArray<RHI::GPUTimestampResult> results;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
         {
             RHI::ICommandList* commandList = m_JobCommandLists.empty()
@@ -2950,59 +3079,43 @@ namespace NorvesLib::Core::Rendering
                                                  : m_JobCommandLists[listIndex].get();
             if (commandList)
             {
-                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
-                bAnyResult = bAnyResult || !perListResults[listIndex].empty();
+                commandList->ConsumeCompletedGPUTimestampResults(results);
+                if (!results.empty())
+                {
+                    m_PendingGPUTimestampFrames.Collect(listIndex, results);
+                }
             }
         }
-        if (!bAnyResult)
-        {
-            return;
-        }
-        Container::VariableArray<RHI::GPUTimestampResult> results;
-        RHI::MergeGPUTimestampResultsAcrossCommandLists(perListResults.data(), listCount, results);
 
         Container::VariableArray<RenderPassGPUTiming> timings;
-        timings.reserve(results.size());
-#if NORVES_ENABLE_STATS
-        NorvesLib::Debug::StatsManager& statsManager = NorvesLib::Debug::StatsManager::Get();
-        const bool bTraceActive = statsManager.IsTraceActive();
-        uint64_t latestFrameGPUFrameNumber = 0u;
-        bool bLatestFrameGPUFound = false;
-#endif
-        for (const RHI::GPUTimestampResult& result : results)
+        while (m_PendingGPUTimestampFrames.TryPopCompleted(results, droppedFrameCount))
         {
-#if NORVES_ENABLE_STATS
-            // 完了した最も新しいフレームの FrameGPU（全リストに合わせた値）を、フレームの GPU 時間の統計に使う
-            if (bTraceActive && result.bValid && result.DurationMs > 0.0f &&
-                result.ScopeName == FrameGPUScopeName &&
-                (!bLatestFrameGPUFound || result.FrameNumber >= latestFrameGPUFrameNumber))
+            timings.reserve(timings.size() + results.size());
+            auto& statsManager = NorvesLib::Debug::StatsManager::Get();
+            for (const auto& result : results)
             {
-                latestFrameGPUFrameNumber = result.FrameNumber;
-                bLatestFrameGPUFound = true;
-                m_LatestCompletedGPUTimeMs = result.DurationMs;
-                m_bLatestCompletedGPUTimeValid = true;
+                if (result.bValid && result.DurationMs > 0.0f && result.ScopeName == FrameGPUScopeName)
+                {
+                    m_LatestCompletedGPUTimeMs = result.DurationMs;
+                    m_bLatestCompletedGPUTimeValid = result.FrameNumber >= m_MinimumGPUTimeFrameNumber;
+                    if (m_bLatestCompletedGPUTimeValid)
+                    {
+                        statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+                    }
+                }
+                if (result.bValid)
+                {
+                    statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
+                }
+                timings.push_back({result.FrameNumber, result.ScopeName, result.DurationMs, result.bValid});
             }
-            // 完了したフレームの区間（FrameGPU・加速構造の更新・RenderGraph のパス）をトレースの行へ書く。
-            if (bTraceActive && result.bValid)
-            {
-                statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
-            }
-#endif
-            RenderPassGPUTiming timing;
-            timing.FrameNumber = result.FrameNumber;
-            timing.PassName = result.ScopeName;
-            timing.DurationMs = result.DurationMs;
-            timing.bValid = result.bValid;
-            timings.push_back(timing);
         }
-#if NORVES_ENABLE_STATS
-        if (bLatestFrameGPUFound)
+        if (!timings.empty() || droppedFrameCount > 0u)
         {
-            statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+            m_GPUTimingMailbox.Append(timings, droppedFrameCount);
         }
-#endif
-        m_GPUTimingMailbox.Append(timings);
     }
+#endif
 
     bool RenderingCoordinator::Initialize(const RenderingCoordinatorSettings &settings)
     {
@@ -3010,6 +3123,8 @@ namespace NorvesLib::Core::Rendering
         {
             return true;
         }
+        m_QualitySettings = settings.InitialQualitySettings;
+        RefreshEffectiveGISettings();
 
         m_bRayTracingForcedOff = !ResolveRayTracingEnabled();
 #if NORVES_BUILD_DEVELOPMENT
@@ -3021,6 +3136,9 @@ namespace NorvesLib::Core::Rendering
         m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        m_MinimumGPUTimeFrameNumber = 0u;
+#endif
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_SceneRevision = 1u;
         m_LightRevision = 1u;
@@ -3029,7 +3147,11 @@ namespace NorvesLib::Core::Rendering
         m_bSceneRevisionHashValid = false;
         m_bLightRevisionHashValid = false;
         m_LightRevisionIntensities.clear();
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -3058,7 +3180,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
-        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        m_RequestedDDGIVolume = SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, capabilities.RayTracing);
+        RefreshEffectiveGISettings();
         if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
             !MakeRTGIRayQueryCapability(capabilities).IsUsable())
         {
@@ -3092,6 +3215,9 @@ namespace NorvesLib::Core::Rendering
             m_Screen.Shutdown();
             return false;
         }
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_JobCommandLists.push_back(m_CommandList);
 
@@ -3516,6 +3642,7 @@ namespace NorvesLib::Core::Rendering
             m_MainSceneView->SetVsmPoolPages(settings.VsmPoolPages);
             m_MainSceneView->SetupDeferredPipeline(&m_SceneRenderer, settings.RasterDirectBrdfMode, settings.VisibilityBuffer,
                                                       settings.SwRaster, settings.SwRasterMaxPixels);
+            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
             NORVES_LOG_INFO("RenderingCoordinator", "Deferred pipeline configured on MainSceneView");
         }
 
@@ -4858,7 +4985,11 @@ namespace NorvesLib::Core::Rendering
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
         m_LatestAutoExposure = AutoExposureMeasurement{};
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -5055,6 +5186,9 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationLoadRenderPass.reset();
 
         // コマンドリストの解放
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_CommandList.reset();
 
@@ -5144,6 +5278,105 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
+    {
+        const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
+        Container::VariableArray<TemporalAATargetExtent> taaTargets;
+        bool bDrawMainSceneView = bApplyToSceneView && m_MainSceneView->IsEnabled();
+        if (bDrawMainSceneView)
+        {
+            const bool bEnablingTAA = !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled;
+            const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
+            const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
+            CameraProxy mainCamera = m_MainCamera;
+            ApplyTemporalAAPermission(mainCamera, settings.TAA.bEnabled);
+            const CameraProxy* activeMainCamera = m_bCameraSet ? &mainCamera : nullptr;
+            const auto usesTemporalAA = [bForced = m_MainSceneView->IsTemporalAAForced()](const CameraProxy* camera)
+            {
+                return camera && (bForced || camera->AntiAliasing == CameraAntiAliasingMode::TemporalAA);
+            };
+
+            const auto& views = m_Screen.GetViews();
+            const auto mainView = std::find(views.begin(), views.end(), m_MainSceneView);
+            const uint32_t viewIndex = static_cast<uint32_t>(mainView - views.begin());
+            const uint32_t viewportCount = mainView != views.end() ? m_MainSceneView->GetViewportCount() : 0u;
+            bool bHasDrawableViewport = false;
+            for (uint32_t viewportIndex = 0u; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = m_MainSceneView->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto plan = BuildViewportRenderPlan(*viewport, viewIndex, viewportIndex, m_RenderWidth, m_RenderHeight,
+                                                    resolveCamera, fallbackCamera);
+                ApplyTemporalAAPermission(plan.Camera, settings.TAA.bEnabled);
+                if (!plan.HasDrawableExtent())
+                {
+                    continue;
+                }
+                bHasDrawableViewport = true;
+                if (!bEnablingTAA)
+                {
+                    break;
+                }
+
+                // 描画時と同じく、計画にカメラがなければパケットの主カメラを使う。
+                const CameraProxy* camera = plan.bHasCamera ? &plan.Camera : activeMainCamera;
+                if (plan.DebugMode == DebugViewMode::Normal && usesTemporalAA(camera))
+                {
+                    taaTargets.push_back({static_cast<uint32_t>(plan.PixelRect.Width),
+                                          static_cast<uint32_t>(plan.PixelRect.Height)});
+                    // 同じフレームで TAA の履歴を使えるのは最初の対象だけ。
+                    break;
+                }
+            }
+
+            if (!bHasDrawableViewport)
+            {
+                // 描けるビューポートがなければ、足りない資源は各パスが最初の描画で作る。
+                bDrawMainSceneView = false;
+            }
+        }
+
+        // 有効に戻すパスの判定には切り替え前の設定も使う。
+        const bool bEnablesUncreatedPasses = bDrawMainSceneView && QualityTierEnablesUncreatedPasses(
+            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight, taaTargets);
+
+        const RHI::DeviceCapabilities noDeviceCapabilities{};
+        const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;
+        const EffectiveGIState previousGI = ResolveEffectiveGIState(capabilities);
+        m_QualitySettings = settings;
+        RefreshEffectiveGISettings();
+
+        // パストレーシングにはラスタの影・照明・Bloom が無い。設定は保持し、ウォームアップは省く。
+        if (!bApplyToSceneView)
+        {
+            return false;
+        }
+
+        const EffectiveGIState currentGI = ResolveEffectiveGIState(capabilities);
+        const DDGIVolumeParameters& previousDDGI = previousGI.DDGIVolume;
+        const DDGIVolumeParameters& currentDDGI = currentGI.DDGIVolume;
+        const bool bProbeCountChanged = previousDDGI.bEnabled && currentDDGI.bEnabled &&
+                                        (previousDDGI.ProbeCountX != currentDDGI.ProbeCountX ||
+                                         previousDDGI.ProbeCountY != currentDDGI.ProbeCountY ||
+                                         previousDDGI.ProbeCountZ != currentDDGI.ProbeCountZ);
+        const bool bGIChanged = previousGI.bRTGIActive != currentGI.bRTGIActive ||
+                                previousDDGI.bEnabled != currentDDGI.bEnabled || bProbeCountChanged;
+
+        // 次のパケットの元になる光源表から、同じ選び方で点光源を数える。
+        // UpdatePacketLights がこの表に加える空の方向光は、点光源の選択に影響しない。
+        PointShadowSnapshot pointShadows;
+        BuildPointShadowSnapshot(m_MainSceneView->GetLightProxies(), m_bCameraSet ? &m_MainCamera : nullptr, pointShadows);
+        LimitPointShadowLights(pointShadows, m_QualitySettings.Shadow.MaxPointLights);
+
+        const bool bRebuild = bEnablesUncreatedPasses || (bDrawMainSceneView && QualityTierRequiresActivePassResources(
+            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged));
+        ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
+        return bRebuild;
+    }
+
     bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)
     {
         if (frameCount == 0 || !m_bInitialized || !m_MainSceneView || !m_MainSceneView->IsEnabled() ||
@@ -5193,7 +5426,7 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy savedPreviousCamera = m_PreviousMainCamera;
         const uint64_t savedPreviousCameraFrame = m_PreviousMainCameraFrameNumber;
         const bool bSavedPreviousCameraValid = m_bPreviousMainCameraValid;
-        const bool bSavedRTGI = IsRTGIEnabled();
+        const bool bSavedRTGI = IsRTGIRequested();
         const bool bSavedTAA = m_MainSceneView->IsTemporalAAForced();
         const double savedLastFrameTime = m_LastFrameTime;
         const double savedTotalTime = m_TotalTime;
@@ -5272,6 +5505,7 @@ namespace NorvesLib::Core::Rendering
                 bWarmupRTGI = !m_bRayTracingForcedOff &&
                               MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable();
                 SetRTGIEnabled(bWarmupRTGI);
+                bWarmupRTGI = IsRTGIEnabled();
                 m_TotalTime = 0.0;
                 m_bFixedFrameTimePending = false;
 
@@ -5617,16 +5851,8 @@ namespace NorvesLib::Core::Rendering
     {
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
-        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff)
-        {
-            ddgiVolume.bEnabled = false;
-        }
-        packet.Scene.SetDDGIVolumeParameters(
-            SanitizeDDGIVolumeParametersForRHI(
-                ddgiVolume,
-                capabilities.RayTracing.bAccelerationStructure,
-                capabilities.RayTracing.bRayQuery));
+        const EffectiveGIState gi = ResolveEffectiveGIState(capabilities);
+        packet.Scene.SetDDGIVolumeParameters(gi.DDGIVolume);
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
         packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
@@ -5644,7 +5870,7 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
         packet.Scene.CloudShadow = m_CloudShadow;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        packet.bRTGIEnabled = gi.bPacketRTGIEnabled;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
         // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
@@ -5961,6 +6187,7 @@ namespace NorvesLib::Core::Rendering
                                          ? static_cast<float>(m_RenderWidth) / static_cast<float>(m_RenderHeight)
                                          : mainCamera.AspectRatio;
                 ResolveCameraLens(mainCamera, aspect);
+                ApplyTemporalAAPermission(mainCamera, m_QualitySettings.TAA.bEnabled);
                 m_CurrentPacket->Scene.MainCamera = mainCamera;
                 m_CurrentPacket->bHasMainCamera = true;
             }
@@ -6012,6 +6239,7 @@ namespace NorvesLib::Core::Rendering
                                          ? &m_CurrentPacket->Scene.MainCamera
                                          : nullptr,
                                      m_CurrentPacket->PointShadows);
+            LimitPointShadowLights(m_CurrentPacket->PointShadows, m_QualitySettings.Shadow.MaxPointLights);
 
             m_CurrentPacket->DrawCommands.clear();
             m_CurrentPacket->DrawCommands.reserve(m_MaxDrawCallsPerFrame);
@@ -6160,6 +6388,10 @@ namespace NorvesLib::Core::Rendering
                                                                           canvasView ? GetCanvasHeight() : m_RenderHeight,
                                                                           resolveCamera,
                                                                           fallbackCamera);
+                if (!m_bWarmupFrameInProgress)
+                {
+                    ApplyTemporalAAPermission(viewportPlan.Camera, m_QualitySettings.TAA.bEnabled);
+                }
                 if (m_bWarmupFrameInProgress)
                 {
                     viewportPlan.DebugMode = DebugViewMode::Normal;
@@ -6804,6 +7036,9 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
+#if NORVES_ENABLE_STATS
+        const auto renderThreadStartTime = std::chrono::high_resolution_clock::now();
+#endif
         if (!m_bInitialized || !packet)
         {
             return;
@@ -6814,6 +7049,8 @@ namespace NorvesLib::Core::Rendering
 #if NORVES_ENABLE_STATS
         auto &statsManager = NorvesLib::Debug::StatsManager::Get();
         const bool bTraceActive = !m_bWarmupFrameInProgress && statsManager.IsTraceActive();
+        // 提示しないウォームアップのフレームは通常のフレームと番号が重なるので、GPU の時間も取らない
+        const bool bGPUTimingActive = !m_bWarmupFrameInProgress && IsGPUTimingRequested();
         std::chrono::high_resolution_clock::time_point renderFrameStartTime;
         if (bTraceActive)
         {
@@ -6853,6 +7090,14 @@ namespace NorvesLib::Core::Rendering
                                static_cast<unsigned long long>(packetConfirmation.GetConfirmedSerial()));
             return;
         }
+#if NORVES_ENABLE_STATS
+        if (!m_bWarmupFrameInProgress && !bGPUTimingActive)
+        {
+            // 計測を再開した後に届く、停止前の結果も現在の GPU 時間には使わない。
+            m_bLatestCompletedGPUTimeValid = false;
+            m_MinimumGPUTimeFrameNumber = packet->FrameNumber + 1u;
+        }
+#endif
         struct AppliedPacketScope
         {
             PacketConfirmation& Confirmation;
@@ -7083,10 +7328,18 @@ namespace NorvesLib::Core::Rendering
             PrepareJobCommandLists(*m_Device, m_JobCommandLists, 1u, frameIndex);
             m_CommandList->BeginRecording();
             ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
-            PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+            PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
             m_CommandList->End();
             const RHI::SwapChainEndFrameResult endFrameResult =
                 SubmitJobCommandLists(*swapChain, m_JobCommandLists, false);
+#if NORVES_ENABLE_STATS
+            if (endFrameResult.SubmissionSerial != 0u)
+            {
+                RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, false);
+            }
+#endif
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
             m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
             if (m_RenderResources)
@@ -7209,7 +7462,9 @@ namespace NorvesLib::Core::Rendering
         {
             m_RenderResources->RecordTileUploads(*m_CommandList);
         }
-        PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
         ScopedGPUTimestampFrameRecording gpuTimestampFrameGuard(
             m_CommandList.get(),
             frameIndex);
@@ -7217,7 +7472,8 @@ namespace NorvesLib::Core::Rendering
         // フレームのGPUの区間（FrameGPU）は加速構造の更新の記録より前に開き、更新の費用も含める。
         // タイムスタンプの書き込みは同じコマンドバッファへ足すだけで、記録の順序や同期は変えない。
 #if NORVES_ENABLE_STATS
-        if (bTraceActive)
+        bool bGPUTimingStarted = false;
+        if (bGPUTimingActive)
         {
             // 最新の FrameGPU は PublishCompletedGPUTimestampResults が全リストの結果を合わせて求める
             if (m_bLatestCompletedGPUTimeValid)
@@ -7227,6 +7483,7 @@ namespace NorvesLib::Core::Rendering
 
             if (m_CommandList->SupportsGPUTimestamps())
             {
+                bGPUTimingStarted = true;
                 m_CommandList->BeginGPUTimestampFrame(packet->FrameNumber);
                 m_CommandList->BeginGPUTimestamp(FrameGPUScopeName);
             }
@@ -7236,9 +7493,9 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BuildAccelerationStructures");
         {
 #if NORVES_ENABLE_STATS
-            // 加速構造の更新は別の区間としても取り、トレースのGPUの行に出す。
+            // 加速構造の更新は独立した区間としても計測する。
             RHI::GPUTimestampScopeHandle accelerationStructureTimestamp;
-            if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+            if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
             {
                 accelerationStructureTimestamp =
                     m_CommandList->BeginGPUTimestampScope("AccelerationStructureBuild");
@@ -7304,7 +7561,8 @@ namespace NorvesLib::Core::Rendering
         }
         bool bRecordListTimestamps = false;
 #if NORVES_ENABLE_STATS
-        bRecordListTimestamps = bTraceActive;
+        // 0 番が計測の開始を断られた場合も提出後に登録するが、追加のリストでは計測しない。
+        bRecordListTimestamps = bGPUTimingStarted && m_CommandList->IsGPUTimestampFrameActive();
 #endif
         JobRecordListSource recordListSource(*m_Device,
                                              m_JobCommandLists,
@@ -7783,7 +8041,7 @@ namespace NorvesLib::Core::Rendering
 
         // コマンド録画終了（0 番と、区間ごとの記録に渡したリスト。FrameGPU は合わせる側が先頭の開始から末尾の終了にする）
 #if NORVES_ENABLE_STATS
-        if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+        if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
         {
             m_CommandList->EndGPUTimestamp();
             m_CommandList->EndGPUTimestampFrame();
@@ -7834,6 +8092,12 @@ namespace NorvesLib::Core::Rendering
 #endif
         const RHI::SwapChainEndFrameResult endFrameResult =
             SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
+#if NORVES_ENABLE_STATS
+        if (endFrameResult.SubmissionSerial != 0u)
+        {
+            RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, bGPUTimingStarted);
+        }
+#endif
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&
@@ -8009,7 +8273,7 @@ namespace NorvesLib::Core::Rendering
             statsSnapshot.bGameThreadTimingsAvailable = bGameThreadTimingsAvailable;
 #if NORVES_ENABLE_STATS
             statsSnapshot.bRenderFrameTimingAvailable = bTraceActive;
-            statsSnapshot.bGPUTimeAvailable = bTraceActive && m_bLatestCompletedGPUTimeValid;
+            statsSnapshot.bGPUTimeAvailable = bGPUTimingActive && m_bLatestCompletedGPUTimeValid;
             statsSnapshot.bTotalFrameTimeAvailable = bTraceActive;
 #endif
             m_Diagnostics->PublishStatsSnapshot(statsSnapshot);
@@ -8019,6 +8283,13 @@ namespace NorvesLib::Core::Rendering
         if (bTraceActive)
         {
             m_PreviousCompletedTotalFrameTimeMs = renderStats.TotalFrameTimeMs;
+        }
+
+        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
+        {
+            const float renderThreadMs = std::chrono::duration<float, std::milli>(
+                std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls});
         }
 #endif
     }
@@ -8238,21 +8509,57 @@ namespace NorvesLib::Core::Rendering
         m_SkyAtmosphere = parameters;
     }
 
+    void RenderingCoordinator::RefreshEffectiveGISettings()
+    {
+        m_bRTGIEnabled = m_bRTGIRequested && m_QualitySettings.GI.bRTGI;
+        m_DDGIVolume = m_RequestedDDGIVolume;
+        if (!m_QualitySettings.GI.bDDGI)
+        {
+            m_DDGIVolume.bEnabled = false;
+        }
+        else if (m_DDGIVolume.bEnabled)
+        {
+            m_DDGIVolume = ScaleDDGIProbeDensity(m_DDGIVolume, m_QualitySettings.GI.DDGIProbeScale);
+        }
+    }
+
+    // パケットの組み立てと、品質ティアの切り替え時にウォームアップが必要かどうかの判定に使う。
+    RenderingCoordinator::EffectiveGIState RenderingCoordinator::ResolveEffectiveGIState(
+        const RHI::DeviceCapabilities& capabilities) const
+    {
+        EffectiveGIState state;
+        state.bPacketRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        state.bRTGIActive = state.bPacketRTGIEnabled && MakeRTGIRayQueryCapability(capabilities).IsUsable();
+
+        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
+        if (m_bRayTracingForcedOff)
+        {
+            ddgiVolume.bEnabled = false;
+        }
+        state.DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
+            ddgiVolume,
+            capabilities.RayTracing.bAccelerationStructure,
+            capabilities.RayTracing.bRayQuery);
+        return state;
+    }
+
     void RenderingCoordinator::SetDDGIVolumeParameters(
         const DDGIVolumeParameters& parameters)
     {
-        m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
+        m_RequestedDDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            m_DDGIVolume =
-                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
+            m_RequestedDDGIVolume =
+                SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
+        RefreshEffectiveGISettings();
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
-        m_bRTGIEnabled = bEnabled;
-        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+        m_bRTGIRequested = bEnabled;
+        RefreshEffectiveGISettings();
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff && m_Device &&
             !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
         {
             WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);

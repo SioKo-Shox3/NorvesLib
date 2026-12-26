@@ -9,6 +9,33 @@ namespace NorvesLib::Core::Rendering
         return it != m_Entries.end() ? it->second : TextureHandle::Invalid();
     }
 
+    TextureHandle TextureHandleCache::Take(const Container::String &cacheKey)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        auto it = m_Entries.find(cacheKey);
+        if (it == m_Entries.end())
+        {
+            return TextureHandle::Invalid();
+        }
+
+        const TextureHandle handle = it->second;
+        m_Entries.erase(it);
+        return handle;
+    }
+
+    bool TextureHandleCache::RemoveIfMatches(const Container::String &cacheKey, TextureHandle handle)
+    {
+        Thread::ScopedLock lock(m_Mutex);
+        auto it = m_Entries.find(cacheKey);
+        if (it == m_Entries.end() || it->second != handle)
+        {
+            return false;
+        }
+
+        m_Entries.erase(it);
+        return true;
+    }
+
     void TextureHandleCache::Store(const Container::String &cacheKey, TextureHandle handle)
     {
         Thread::ScopedLock lock(m_Mutex);

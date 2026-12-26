@@ -551,6 +551,11 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
+    void MegaGeometryPass::SetLODBiasScale(float scale)
+    {
+        m_LODBiasScale = std::isfinite(scale) && scale > 0.0f ? std::clamp(scale, 0.25f, 8.0f) : 1.0f;
+    }
+
     // ========================================
     // Initialize
     // ========================================
@@ -4722,7 +4727,7 @@ namespace NorvesLib::Core::Rendering
         // TAA の View（投影にジッタがある）は画素より細かい位置を標本して貯めるので、細かい段まで描く（TemporalAAGeometryLodScale）
         const bool bProjectionJittered = cam.ProjectionJitterNdcX != 0.0f || cam.ProjectionJitterNdcY != 0.0f;
         baseUniform.LODBias =
-            m_Settings.LODBias * (bProjectionJittered ? GetTemporalAABlendParams().GeometryLodScale : 1.0f);
+            m_Settings.LODBias * m_LODBiasScale * (bProjectionJittered ? GetTemporalAABlendParams().GeometryLodScale : 1.0f);
         if (bOrthographic)
         {
             baseUniform.OrthoLod = 1u;

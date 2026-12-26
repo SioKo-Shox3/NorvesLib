@@ -162,7 +162,7 @@ namespace Game::GameModes
 
         // 地物の無い空だけの画面なので、間接光（RTGI）は要らない。Leave で戻す。
         auto &coordinator = ctx.EngineRef.GetRenderWorld().GetRenderingCoordinator();
-        data.m_bPreviousRTGI = coordinator.IsRTGIEnabled();
+        data.m_bPreviousRTGI = coordinator.IsRTGIRequested();
         coordinator.SetRTGIEnabled(false);
         ApplyLauncherEnvironment(ctx);
         PublishCamera(ctx, data);
