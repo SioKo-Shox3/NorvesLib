@@ -11528,11 +11528,11 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR120-HIGHLIGHT
 
 ## G15-GR70-MAP-CHECK-P1: 地図のタイルの上限を超えて外したタイルの GPU のテクスチャを、エンジンのキャッシュから外して手放す
-- status: blocked
+- status: todo
 - after: G15-GR70-MAP-PYRAMID
-- done-when: (1) `TextureResources` に、キャッシュから 1 件を外して GPU のテクスチャを手放す公開 API を足す。対象はパスと `TextureColorEncoding` で指す(例: `ReleaseCachedTexture(path, colorEncoding)`)。キャッシュの鍵の `|srgb` の区別は `LoadTextureAsync` と同じにする。破棄は `ReleaseTexture` と同じ遅延の経路を通り、提出が完了するまで GPU のメモリを返さない。外した後に同じパスで `LoadTextureAsync` を呼ぶと、新しく読み込み直す。同じパスの非同期の読み込みが途中のときは、届いた結果をキャッシュに残さない。キャッシュの持つハンドルを別の利用者と共有している場合の約束(参照数を持つか、唯一の利用者だけが呼べるか)を宣言のコメントに書く。(2) `Game/UI/Map/MapTileCache` の `TrimTo` は、上限を超えて外した読み込み済みのタイルについて、この API を呼ぶ。今は記録だけを外し、「GPU メモリはエンジンのキャッシュが保持する」と書いてある。`Reset` とデストラクタも、持っている読み込み済みのタイルを同じ API で手放す。ただし登録が消えたタイル(記録した `GetTextureClearSerial` の値が今の値と違うもの)については呼ばない。(3) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わり、Game のリンクまで通る。
+- done-when: (1) `TextureResources` に、キャッシュから 1 件を外して GPU のテクスチャを手放す公開 API `ReleaseCachedTexture` を足す。対象はパスと `TextureColorEncoding` で指し、読み込み済みのものを手放すときは受け取ったハンドルも渡せる。キャッシュの鍵の `|srgb` の区別は `LoadTextureAsync` と同じにする。ハンドルを渡したときは、キャッシュの登録が同じハンドルのときだけ登録を外し、別のハンドルの登録と、同じ鍵の読み込み中の要求は変えない。登録が無いか別のハンドルのとき(アセット目録の再読み込みの後など)も、渡されたハンドルは手放す。ハンドルを渡さないときは、キャッシュの登録を外して手放し、同じパスの非同期の読み込みが途中なら、届いた結果をキャッシュに残さない。どちらの破棄も `ReleaseTexture` と同じ遅延の経路を通り、提出が完了するまで GPU のメモリを返さない。登録を外した後に同じパスで `LoadTextureAsync` を呼ぶと、新しく読み込み直す。唯一の利用者だけが呼べるという約束を宣言のコメントに書く。(2) `Game/UI/Map/MapTileCache` の `TrimTo`・`Reset`・デストラクタは、外した読み込み済みのタイルを、記録したハンドルを渡してこの API で手放す。登録が消えたタイル(記録した `GetTextureClearSerial` の値が今の値と違うもの)については呼ばない。外したタイルと同じハンドルを、このキャッシュに残るほかのタイルか、`MapScreen::SetSources` で渡された縮小版が使っている間も呼ばない。共有を調べる相手はこの 2 つだけとし、ほかの利用者が同じパスを読む場合は (1) の約束で扱う。要求中に外したタイルと `Update` の上限 0 の分岐は G15-GR70-MAP-PYRAMID-P1 が受け持つので、ここでは求めない。(3) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わり、Game のリンクまで通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
-- paths: Library/Core/Public/Rendering/RenderResources.h, Library/Core/Private/Rendering/RenderResources.cpp, Library/Core/Private/Rendering/TextureAssetRuntime.h, Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Game/UI/Map/MapTileCache.h, Game/UI/Map/MapTileCache.cpp, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Rendering/RenderResources.h, Library/Core/Private/Rendering/RenderResources.cpp, Library/Core/Private/Rendering/TextureAssetRuntime.h, Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Library/Core/Private/Rendering/TextureAsyncLoadQueue.h, Library/Core/Private/Rendering/TextureAsyncLoadQueue.cpp, Library/Core/Private/Rendering/TextureHandleCache.h, Library/Core/Private/Rendering/TextureHandleCache.cpp, Game/UI/Map/MapTileCache.h, Game/UI/Map/MapTileCache.cpp, Game/UI/Map/MapScreen.cpp, TASKS.md, PROGRESS.md
 - from: G15-GR70-MAP-CHECK
 
 ## G15-GR120-HIGHLIGHT-P2: 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
