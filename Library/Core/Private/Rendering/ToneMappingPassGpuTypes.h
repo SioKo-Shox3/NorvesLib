@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Rendering/HdrTestPattern.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -28,8 +29,8 @@ namespace NorvesLib::Core::Rendering
         float contrastPivot;
         // グレーディング用の見た目の3D LUT（binding 3）の混ぜ具合（0で掛けない）
         float lookLutIntensity;
-        float _pad4;
-        float _pad5;
+        float paperWhiteNits;                 // 出力の 1.0 と UI の白に対応する表示の基準白（nit）
+        float outputPeakNits;                 // 表示のピーク以下の出力上限（nit）。HDR LUT では 1000 nit も超えない
         float gradeExposureScale;             // 露出倍率（2^ExposureBias）
         float gradeContrast;                  // log2 空間のコントラスト（1 で変えない）
         float gradeContrastPivot;             // 露出後のシーンリニアの支点（既定 0.18）
@@ -47,20 +48,22 @@ namespace NorvesLib::Core::Rendering
         float lookLutWeightB;                 // binding 4 の LUT の重み
         float ditherStrength;                 // sRGB の符号化値でのディザの振幅（0 で無効）
         uint32_t ditherSeed;                  // フレームごとのディザのシード
-        float _pad6;                          // 末尾の詰め物（未使用）
-        float _pad7;                          // 末尾の詰め物（未使用）
+        float hdrLutExposure;                 // 3D 映像の基準白に合わせて HDR LUT の入力に掛ける露出倍率
+        uint32_t bHdr;
         float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
         float contrastGain;                   // コントラストに掛ける利用者の倍率
         float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
-        float _pad9;                          // 末尾の詰め物（未使用）
+        uint32_t patternRectCount;
         // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
         float colorVisionRow0[4];
         float colorVisionRow1[4];
         float colorVisionRow2[4];
+        float patternRects[HdrTestPattern::MaxRects][4];
+        float patternNits[HdrTestPattern::MaxRects];
     };
 
     // tonemapping.frag の uniform ブロック（std140）と同じ配置でなければならない。
-    static_assert(sizeof(GPUToneMappingParams) == 256);
+    static_assert(sizeof(GPUToneMappingParams) == 336);
     static_assert(offsetof(GPUToneMappingParams, operatorType) == 0);
     static_assert(offsetof(GPUToneMappingParams, bBypass) == 4);
     static_assert(offsetof(GPUToneMappingParams, filmGrainSeed) == 8);
@@ -76,8 +79,8 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, temperature) == 60);
     static_assert(offsetof(GPUToneMappingParams, contrastPivot) == 64);
     static_assert(offsetof(GPUToneMappingParams, lookLutIntensity) == 68);
-    static_assert(offsetof(GPUToneMappingParams, _pad4) == 72);
-    static_assert(offsetof(GPUToneMappingParams, _pad5) == 76);
+    static_assert(offsetof(GPUToneMappingParams, paperWhiteNits) == 72);
+    static_assert(offsetof(GPUToneMappingParams, outputPeakNits) == 76);
     static_assert(offsetof(GPUToneMappingParams, gradeExposureScale) == 80);
     static_assert(offsetof(GPUToneMappingParams, gradeContrast) == 84);
     static_assert(offsetof(GPUToneMappingParams, gradeContrastPivot) == 88);
@@ -95,15 +98,17 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, lookLutWeightB) == 172);
     static_assert(offsetof(GPUToneMappingParams, ditherStrength) == 176);
     static_assert(offsetof(GPUToneMappingParams, ditherSeed) == 180);
-    static_assert(offsetof(GPUToneMappingParams, _pad6) == 184);
-    static_assert(offsetof(GPUToneMappingParams, _pad7) == 188);
+    static_assert(offsetof(GPUToneMappingParams, hdrLutExposure) == 184);
+    static_assert(offsetof(GPUToneMappingParams, bHdr) == 188);
     static_assert(offsetof(GPUToneMappingParams, filmGrainScale) == 192);
     static_assert(offsetof(GPUToneMappingParams, contrastGain) == 196);
     static_assert(offsetof(GPUToneMappingParams, colorVisionEnabled) == 200);
-    static_assert(offsetof(GPUToneMappingParams, _pad9) == 204);
+    static_assert(offsetof(GPUToneMappingParams, patternRectCount) == 204);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow0) == 208);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow1) == 224);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow2) == 240);
+    static_assert(offsetof(GPUToneMappingParams, patternRects) == 256);
+    static_assert(offsetof(GPUToneMappingParams, patternNits) == 320);
 
 } // namespace NorvesLib::Core::Rendering
 
