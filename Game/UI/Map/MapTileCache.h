@@ -39,7 +39,7 @@ namespace Game::UI::Map
         void Configure(const MapTileSettings& settings);
         void Bind(NorvesLib::Core::Rendering::TextureResources* textures, const MapTilePyramid* tiles);
         // 設定と参照先は維持し、失敗を含むすべての記録を捨てる。目録を同じ場所に読み直したときも呼ぶ。
-        // 直前のフレームの描画完了を待たず、解放待ちを含む読み込み済みのテクスチャも手放す。
+        // 読み込み済みのテクスチャを手放す。描画に渡したフレームが使い終わるまでエンジンが保持する。
         void Reset();
 
         // CollectVisibleTiles が返した中心に近い順に、範囲外・失敗済み・重複を除いて上限枚数までを優先する。
@@ -74,13 +74,6 @@ namespace Game::UI::Map
 
         using ResidentMap = Container::Map<uint32_t, Entry>;
 
-        struct RetiredTile
-        {
-            Container::String LogicalPath;
-            uint64_t TextureClearSerial;
-            uint64_t RenderedFramesAtRetirement;
-        };
-
         struct EvictionCandidate
         {
             uint32_t TileIndex;
@@ -88,7 +81,7 @@ namespace Game::UI::Map
             uint64_t LastUsed;
         };
 
-        void ReleaseTile(const Container::String& logicalPath, uint64_t textureClearSerial);
+        void ReleaseTile(const Entry& entry);
         ResidentMap::iterator Evict(ResidentMap::iterator it);
         void DiscardStale();
         void SelectVisible(Container::Span<const uint32_t> visibleTiles);
@@ -104,8 +97,6 @@ namespace Game::UI::Map
         uint64_t m_UpdateSerial = 0;
         Scene::MapUV m_Center{0.5, 0.5};
         ResidentMap m_Residents;
-        // 描画待ちのフレームでタイルが白く描かれないよう、描画が進むまで解放を待つ。
-        Container::Map<uint32_t, RetiredTile> m_Retired;
         Container::Set<uint32_t> m_Failed;
         Container::VariableArray<uint32_t> m_ToRequest;
         Container::VariableArray<uint32_t> m_VisibleOverflow;

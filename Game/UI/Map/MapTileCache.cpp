@@ -1,10 +1,8 @@
 ﻿// 地図の表示範囲に合わせてタイルを非同期で要求し、表示範囲から遠い記録から手放す。
 #include "UI/Map/MapTileCache.h"
 
-#include "Engine/Engine.h"
 #include "Rendering/RenderResources.h"
 #include "UI/Map/MapTilePyramid.h"
-#include "UI/UiFontService.h"
 #include <algorithm>
 #include <utility>
 
@@ -36,19 +34,15 @@ namespace Game::UI::Map
     {
         m_Lifetime->Owner = nullptr;
         ++m_Lifetime->Generation;
-        for (const auto& [index, entry] : m_Residents)
+        ResidentMap removed;
+        removed.swap(m_Residents);
+        for (const auto& [index, entry] : removed)
         {
             if (entry.IsReady())
             {
-                ReleaseTile(entry.LogicalPath, entry.Texture.TextureClearSerial);
+                ReleaseTile(entry);
             }
         }
-        for (const auto& [index, tile] : m_Retired)
-        {
-            ReleaseTile(tile.LogicalPath, tile.TextureClearSerial);
-        }
-        m_Retired.clear();
-        m_Residents.clear();
         m_Failed.clear();
         m_ToRequest.clear();
         m_VisibleOverflow.clear();
@@ -57,24 +51,33 @@ namespace Game::UI::Map
         m_UpdateSerial = 0;
     }
 
-    void MapTileCache::ReleaseTile(const Container::String& logicalPath, uint64_t textureClearSerial)
+    void MapTileCache::ReleaseTile(const Entry& entry)
     {
-        if (m_Textures && textureClearSerial == m_Textures->GetTextureClearSerial())
+        if (!m_Textures || entry.Texture.TextureClearSerial != m_Textures->GetTextureClearSerial())
         {
-            m_Textures->ReleaseCachedTexture(logicalPath, Rendering::TextureColorEncoding::Srgb);
+            return;
         }
+
+        // 解放すると同じパスの読み込みも取り消すので、要求中のタイルも含めて共有を調べる。
+        for (const auto& [index, other] : m_Residents)
+        {
+            if (other.LogicalPath == entry.LogicalPath || other.Texture.Texture == entry.Texture.Texture)
+            {
+                return;
+            }
+        }
+        m_Textures->ReleaseCachedTexture(entry.LogicalPath, Rendering::TextureColorEncoding::Srgb);
     }
 
     MapTileCache::ResidentMap::iterator MapTileCache::Evict(ResidentMap::iterator it)
     {
-        auto& entry = it->second;
+        Entry entry = std::move(it->second);
+        auto next = m_Residents.erase(it);
         if (entry.IsReady())
         {
-            const uint64_t renderedFrames = NorvesLib::Core::Engine::GEngine->GetRenderWorld().GetRenderedFrameCount();
-            m_Retired.emplace(it->first, RetiredTile{std::move(entry.LogicalPath), entry.Texture.TextureClearSerial,
-                                                     renderedFrames});
+            ReleaseTile(entry);
         }
-        return m_Residents.erase(it);
+        return next;
     }
 
     void MapTileCache::DiscardStale()
@@ -175,7 +178,6 @@ namespace Game::UI::Map
 
     bool MapTileCache::TrimTo(uint32_t limit)
     {
-        // 読み込み済みのタイルは解放待ちに移し、要求中のタイルは記録だけを外す。
         while (m_Residents.size() > limit && !m_HiddenCandidates.empty())
         {
             Evict(m_Residents.find(m_HiddenCandidates.back().TileIndex));
@@ -186,22 +188,6 @@ namespace Game::UI::Map
         {
             Evict(m_Residents.find(m_VisibleOverflow.back()));
             m_VisibleOverflow.pop_back();
-        }
-        if (!m_Retired.empty())
-        {
-            const uint64_t renderedFrames = NorvesLib::Core::Engine::GEngine->GetRenderWorld().GetRenderedFrameCount();
-            const uint32_t delay = NorvesLib::Core::UI::UiFontService::kRetireDelayFrames;
-            for (auto it = m_Retired.begin(); it != m_Retired.end();)
-            {
-                const auto& tile = it->second;
-                if (renderedFrames - tile.RenderedFramesAtRetirement < delay)
-                {
-                    ++it;
-                    continue;
-                }
-                ReleaseTile(tile.LogicalPath, tile.TextureClearSerial);
-                it = m_Retired.erase(it);
-            }
         }
         return m_Residents.size() <= limit;
     }
@@ -242,8 +228,6 @@ namespace Game::UI::Map
             entry.Texture = {handle, owner->m_Textures->GetTextureClearSerial()};
         };
 
-        // 再び使うタイルは、キャッシュのハンドルを受け取る前に解放待ちから外す。
-        auto retired = m_Retired.extract(index);
         const auto id = m_Textures->LoadTextureAsync(resident->second.LogicalPath, onReady,
                                                       Rendering::TextureColorEncoding::Srgb);
         if (id == 0)
@@ -253,7 +237,6 @@ namespace Game::UI::Map
             if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
             {
                 m_Residents.erase(it);
-                m_Retired.insert(std::move(retired));
                 return false;
             }
         }

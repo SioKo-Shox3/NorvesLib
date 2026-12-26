@@ -792,31 +792,20 @@ namespace NorvesLib::Core::Rendering
         return requestId;
     }
 
-    void TextureAssetRuntime::ReleaseCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding)
+    TextureHandle TextureAssetRuntime::DetachCachedTexture(const Container::String &path, TextureColorEncoding colorEncoding)
     {
-        TextureHandle handle = TextureHandle::Invalid();
+        Thread::ScopedLock assetLock(m_TextureAssetMutex);
+        if (!IsBound())
         {
-            Thread::ScopedLock assetLock(m_TextureAssetMutex);
-            if (!IsBound())
-            {
-                return;
-            }
-
-            const auto plan = BuildTextureLoadPlanLocked(path, colorEncoding);
-            if (m_TextureAsyncLoads)
-            {
-                m_TextureAsyncLoads->DetachPending(plan.CacheKey);
-            }
-            if (m_TextureHandleCache)
-            {
-                handle = m_TextureHandleCache->Take(plan.CacheKey);
-            }
+            return TextureHandle::Invalid();
         }
 
-        if (handle.IsValid())
+        const auto plan = BuildTextureLoadPlanLocked(path, colorEncoding);
+        if (m_TextureAsyncLoads)
         {
-            ReleaseTexture(handle);
+            m_TextureAsyncLoads->DetachPending(plan.CacheKey);
         }
+        return m_TextureHandleCache ? m_TextureHandleCache->Take(plan.CacheKey) : TextureHandle::Invalid();
     }
 
     uint32_t TextureAssetRuntime::CreateTextureAsyncFromPixels(

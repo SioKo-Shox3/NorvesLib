@@ -1,6 +1,7 @@
 ﻿#include "Rendering/RenderResources.h"
 
 #include "Asset/AssetSystem.h"
+#include "Container/Deque.h"
 #include "Logging/LogMacros.h"
 #include "RHI/IBuffer.h"
 #include "RHI/IDevice.h"
@@ -8,6 +9,7 @@
 #include "RHI/ITexture.h"
 #include "Rendering/CookedVirtualTexture.h"
 #include "Rendering/DrawCommand.h"
+#include "Rendering/FramePacket.h"
 #include "Rendering/GeometryPageRequestRing.h"
 #include "Rendering/GeometryPageStreamer.h"
 #include "Rendering/GeometryPool.h"
@@ -30,6 +32,7 @@
 #include "Resource/ModelAssetLoader.h"
 #include "Resource/ModelAssetRuntime.h"
 #include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -129,6 +132,16 @@ namespace NorvesLib::Core::Rendering
         Container::TSharedPtr<RHI::IDevice> Device;
         // GpuResources より先に宣言する（各ストアが破棄された後に最後まで残る）。
         GpuRetireQueue RetireQueue;
+
+        struct PendingTextureRelease
+        {
+            TextureHandle Handle;
+            uint64_t RequestedAtFrame;
+        };
+        Thread::Mutex TextureReleaseMutex;
+        uint64_t RetireFrameCount = 0;
+        Container::Deque<PendingTextureRelease> PendingTextureReleases;
+
         // sparse テクスチャへ結ぶ物理メモリのページ。sparse に対応しないデバイスでは作らない。
         // 期限の来た返却は RetireQueue を通ってここへ戻るので、Shutdown では RetireQueue を片付けてから手放す。
         Container::TUniquePtr<SparsePagePool> SparsePool;
@@ -423,7 +436,12 @@ namespace NorvesLib::Core::Rendering
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         if (impl && impl->TextureAssets)
         {
-            impl->TextureAssets->ReleaseCachedTexture(path, colorEncoding);
+            const auto handle = impl->TextureAssets->DetachCachedTexture(path, colorEncoding);
+            if (handle.IsValid())
+            {
+                Thread::ScopedLock lock(impl->TextureReleaseMutex);
+                impl->PendingTextureReleases.push_back({handle, impl->RetireFrameCount});
+            }
         }
     }
 
@@ -1815,6 +1833,26 @@ namespace NorvesLib::Core::Rendering
     void RenderResources::BeginRetireFrame(uint64_t completedSubmissionSerial)
     {
         m_Impl->RetireQueue.BeginFrame(completedSubmissionSerial);
+
+        // 解放要求時に残る最大 FRAME_PACKET_BUFFER_COUNT 枚に加え、古いハンドルを含むパケットがもう 1 枚届き得る。
+        // その最後の 1 枚を描き終えた次のフレームで登録を外す。
+        constexpr uint64_t TextureReleaseDelayFrames = FRAME_PACKET_BUFFER_COUNT + 2;
+        Container::VariableArray<TextureHandle> readyToRelease;
+        {
+            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
+            const uint64_t frame = ++m_Impl->RetireFrameCount;
+            auto &pending = m_Impl->PendingTextureReleases;
+            while (!pending.empty() && frame - pending.front().RequestedAtFrame >= TextureReleaseDelayFrames)
+            {
+                readyToRelease.push_back(pending.front().Handle);
+                pending.pop_front();
+            }
+        }
+        for (const auto handle : readyToRelease)
+        {
+            m_Impl->GpuResources->ReleaseTexture(handle);
+        }
+
         if (m_Impl->TileUpload)
         {
             m_Impl->TileUpload->BeginFrame(completedSubmissionSerial);
@@ -2363,6 +2401,10 @@ namespace NorvesLib::Core::Rendering
             m_Impl->VtPendingReady.clear();
         }
 
+        {
+            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
+            m_Impl->PendingTextureReleases.clear();
+        }
         if (m_Impl->GpuResources)
         {
             m_Impl->GpuResources->Clear();

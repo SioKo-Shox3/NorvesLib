@@ -18973,3 +18973,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 途中の読み込みを捨てるため、`paths:` の外の非公開の補助クラス `Library/Core/Private/Rendering/TextureAsyncLoadQueue.{h,cpp}` と `TextureHandleCache.{h,cpp}` に、小さな関数を合わせて 3 つ足した。今ある関数は変えていない。
   - 既知の限界: `Reset` は描画を待たずに手放すので、地図を開いたまま地域が切り替わると、最後の 1 フレームでタイルが白く描かれることがある。待っているタイルは地図の更新のときに手放すので、地図を閉じると、次に開くか地域が切り替わるまで残る。
   - 要求中に外したタイルと `Update` の上限 0 の分岐は変えていない。起票済みの G15-GR70-MAP-PYRAMID-P1 が受け持つ。
+- U3 描画待ちの保持をエンジンへ移し、同じ画像を使うタイルが残る間は手放さない: 着地(直し 0 回)

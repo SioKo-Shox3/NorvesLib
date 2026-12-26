@@ -113,14 +113,16 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
-        /// LoadTexture または LoadTextureAsync で読んだテクスチャをエンジンのキャッシュから 1 件外して手放す。
+        /// LoadTexture または LoadTextureAsync で読んだテクスチャをその場でキャッシュから外す。
+        /// 次の LoadTextureAsync は同じ画像を読み込み直す。
         /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
         /// 同じ path と colorEncoding で読み込んだ全員がハンドルを共有する。参照数は数えないため、唯一の利用者だけが呼べる。
-        /// ほかに利用者がいると、その利用者のハンドルも無効になる。
-        /// 呼んだ時点でハンドルからテクスチャを取得できなくなる。GPU メモリは ReleaseTexture と同じく、提出完了まで返さない。
-        /// 描画に渡したフレームが残っていると、そのフレームでは代わりのテクスチャが使われる。描画に使い終えてから呼ぶこと。
+        /// 描画に渡したフレームが使い終わるまで、エンジンがハンドルとテクスチャを保持する。
+        /// 呼び出し側は描画完了を待たなくてよい。呼び出し後に新しく積む描画にはこのハンドルを使わないこと。
+        /// その後は ReleaseTexture と同じ経路で、GPU への提出が完了してからメモリを返す。
+        /// 描画が進まない環境では ClearAllResources か Shutdown まで残る。
         /// 同じ path と colorEncoding で読み込み中なら、結果は GPU にもキャッシュにも残さず、待っていたコールバックに無効なハンドルを渡す。
-        /// 次の LoadTextureAsync で読み込み直す。キャッシュにも読み込み中の要求にもなければ何もしない。
+        /// キャッシュにも読み込み中の要求にもなければ何もしない。
         /// FlushCompletedTextureLoads と同じ GameThread から呼ぶ。読み込みのコールバックの中から呼んでもよい。
         void ReleaseCachedTexture(const Container::String &path,
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
@@ -484,7 +486,8 @@ namespace NorvesLib::Core::Rendering
 
         // GPU が使い終わるまで RHI 資源の破棄を待つ仕組み（ReleaseTexture・ReleaseBuffer が使う）。
         // RenderThread が、フレームの記録の開始（完了済みの提出 serial を渡す）・提出・中止の
-        // それぞれで呼ぶ。呼ばれない環境（ヘッドレスのテスト等）では、解放は即座に破棄される。
+        // それぞれで呼ぶ。BeginRetireFrame は、キャッシュから外したハンドルも描画待ちが済んだ分から手放す。
+        // 一度も記録を開始しない環境では、ReleaseTexture・ReleaseBuffer に渡した資源は即座に破棄される。
         void BeginRetireFrame(uint64_t completedSubmissionSerial);
         void CommitRetireFrame(uint64_t submissionSerial);
         void AbortRetireFrame();
