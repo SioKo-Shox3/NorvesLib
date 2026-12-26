@@ -18888,7 +18888,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 判断: 同じ層では文字が必ず面の上に描かれるので、設定などを開いている間、下のタイトルとポーズは描かないようにした。
   - 判断: ポーズの上に画面を開いたまま窓を閉じる操作をすると、その画面を閉じてから終了の確認を出す（確認の小窓の文字が重なるのと、キーの割り当ての入力待ちが操作を取るのを防ぐ）。「いいえ」でポーズに戻る。
   - paths の外で変えたファイル: `Game/UI/Screens/FlowScreenLayout.cpp`。行が増え、UI の倍率が 2 を超えると上下の行が画面の外に出るため、高さが足りないときだけ行の高さと間隔を縮める。足りるときの配置は変わらない。
-  - 要起票: 敵の撃破が完了する前（`DefeatGate` に保留が残っている間）にポーズからロードすると、捨てたプレイの撃破が読み込んだ進行に混ざる。ロードで `ProgressionState` を戻した後、入り直しで古い敵の `EnemyComponent::EndPlay` が保留を外し、次の `GameplayModule::Tick` の `DefeatGate::Update` が撃破を完了して `MarkDefeated` を呼ぶ。新しい敵の `Rearm` も「保留中」として無視され、その敵は次に倒しても数えられない。`DefeatGate` に保留中の撃破を捨てる口が無い。コードを読んで確かめた（今の Game のシーンに `EnemyComponent` を置くものは無いので、まだ起きない）。
+  - 解決済み（反復 2 の U2）: 敵の撃破が完了する前（`DefeatGate` に保留が残っている間）にポーズからロードすると、捨てたプレイの撃破が読み込んだ進行に混ざる不具合。起票は要らない。
 
-- G15-GR69-TEXT-CHECK-P1 要起票: 敵の撃破が保留中（`DefeatGate` に `DefeatHoldHandle` が残っている状態）にポーズからロードすると、読み込んだ進行の適用後に旧 `InGameMode` の後始末で敵の保留が外れ、次の `DefeatGate::Update`（[DefeatGate.cpp](file:///home/kawamon/.slots/NorvesLib-3/Library/Modules/Gameplay/Private/Gameplay/Progression/DefeatGate.cpp#L117-L165)）が破棄したプレイの撃破完了を通知して読み込んだ進行データへ混入し、新シーン側の `Rearm` も保留中扱いとして無視される（`DefeatGate` に保留中撃破を破棄する口が無い）。
+- G15-GR69-TEXT-CHECK-P1 の評価で挙がった、保留中の撃破が読み込んだ進行に混ざる不具合は、反復 2 の U2 で解決済み。起票は要らない。
 - U2 ロードした進行を、前のプレイの後始末が済んでから適用し直す: 着地(直し 1 回)
+## G15-GR69-TEXT-CHECK-P1 差し戻しの直し（ロードした進行に前のプレイの結果を混ぜない） 完了（2026-12-26、run 20261226-061254・反復 2）
+- Done:
+  - 差し戻しの 2 件を直した。ロードは進行をその場で適用するが、前のシーンが片付くのは 2 フレーム後で、その間に前のシーンの位置で地図が発見済みになり、後始末の後に保留中の撃破が完了して進行に加わっていた。
+  - `GameApplicationHandler` が読み込んだ進行の写しを持ち、InGame を作るとき（前のモードの後始末の後、新しいシーンに入る前）に `RestoreLoadedProgress` で適用し直す。地図の発見・撃破・状態の値・枯れ度の全部が、読み込んだ内容に戻る。
+  - 適用し直す前に、`DefeatGate` に残っている保留中の撃破を全部片付け、遭遇領域の撃破済みの記録も消す。同じ ID の敵は、新しいプレイで倒せばまた数えられる。
+  - 「はじめから」を選ぶと写しを捨てるので、ロードした後にタイトルへ戻って新しく始めても、読み込んだ進行は出てこない。
+- 証拠: `.harness/runs/20261226-061254/G15-GR69-TEXT-CHECK-P1-iter2-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで、警告 0）。試験は作らない・回さない決まりなので足していない。Game は起動していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動し、`Assets/Config/game_flow.json` の `inGameScene` を `grassland` にする）: セーブした後に未発見の場所まで歩き、ポーズからロードして地図を開くと、その場所が未発見に戻っていること。
+- Notes:
+  - 判断: `DefeatGate` に撃破を捨てる関数は足さず、公開済みの `Update` に「持ち主は誰も生きていない」と答えて撃破を完了させ、その結果を読み込んだ進行で上書きする形にした。`Library/` を変えずに済む。このとき `OnProgressionDefeatCompleted`・`OnDefeatCompleted`・`OnFinalUnlocked` の通知は出る（今、Game 側にこれらを受け取る処理は無い）。
+  - 要起票: 遭遇領域の撃破済みの記録（`EncounterService` の `ClearedIds`）が、タイトルへ戻って「はじめから」を選んでも残る。`EncounterService::Reset` を呼ぶのは `GameplayModule::Shutdown` とロードの後の `RestoreLoadedProgress` だけで、`ResetProgressForNewGame` は呼ばない。前のプレイで撃破した領域は、新しいプレイで最初から撃破済みになる。コードを読んで確かめた（今の Game のシーンに遭遇領域を置くものは無いので、まだ起きない）。
