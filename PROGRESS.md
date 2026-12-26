@@ -18677,3 +18677,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelHost.cpp` のコンパイルと `Game.exe` のリンクまで)。
   - 既知の限界: 先読みのヒントには持ち主の区別が無い。ほかの処理が後から上書きしたヒントも、旅行の側の解除で消える。
 - U8 ファストトラベルの持ち主（FastTravelRuntime）を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U8(ホスト・行き先の表・禁止の条件・画面の流れをまとめ、シーンの入退場・近づいたときの解放・寝床の操作・先読み・到達の記録を受け持つ `FastTravelRuntime`)を入れた。残りは U9(`GameApplicationHandler` へのつなぎと、仕上げの Game のビルド)だけ。
+  - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelRuntime.cpp` のコンパイルと `Game.exe` のリンクまで)。
+  - 採った判断: 最小化・フォーカス外れ・メニューで止まっている間は、暗転の時間と時間切れを進めない。旅行の途中でシーンを離れたら旅行を打ち切り、ポーズ・暗転・読み込み・画面を外す。
