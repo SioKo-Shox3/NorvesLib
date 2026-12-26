@@ -19802,6 +19802,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1104/1105] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-120341/verify-1.txt`。試験は作らない・回さない決まりで回していない。
 - Next: なし。
 - Notes: 見た目の変化は無いので、人が見る所は無い。アプリの起動はしていない。
+
 - U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
 
 ## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
