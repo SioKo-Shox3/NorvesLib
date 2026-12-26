@@ -19760,3 +19760,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころ(追加): `quality_tiers.json` の Low に目標を入れるか `--dynamic-resolution-target-ms` を付けて段が下がった状態で、ティアを High へ切り替えた瞬間に、ぼけたフレームが 1 枚も挟まらないこと。
 - Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
 - U10 倍率の上げ直しを止める制限を消し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間に余裕が 90 フレーム続いたら、前に上げて戻った後でも、必ず 1 段以上倍率を上げるようにした。上げ直しを止めていた制限(`RaiseHistory`・`RetryLimitMs`・`LoadChangeRatio`)を `DynamicResolutionController` から消した。代わりの制限は足していない。最大の段では何もしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0 で、`Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。Release のリンクを確かめたのは、このタスクでは初めて。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 前に書いた「上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない」という判断は取り消した。完了条件の「目標 × 0.80 未満が 90 フレーム続いたら上げる」に反し、余裕があるのに低い倍率のまま止まる場合があったため。
+- Notes: 既知の限界。負荷が一定でも、隣の段との間で上げ下げを繰り返す場合がある。段の選び方の式で計算すると、起きるのはティア Low の 0.6 と 0.7 の間だけで、GPU の時間が画素の数に完全に比例し、倍率 1.0 での時間が目標の約 2.14〜2.22 倍のとき。画素の数に依らない時間が 5 % あると約 2.04 倍の前後だけになり、1 割あれば起きない。Medium では起きない。変更の間隔は 60 フレーム以上空く。気になるときは、上げる基準の 0.80 を下げるか、Low の 0.6 と 0.7 の間隔を詰める。動的解像度は既定で切なので、普段の起動には影響しない。
+- Notes: 人が見るときの見どころ(追加): 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<ms>` を付けて重い場所から軽い場所へ移り、しばらく待つと倍率が 1.0 へ向けて上がっていくこと。同じ場所に立ち止まったまま、倍率が 0.6 と 0.7 の間で変わり続けて画面が揺れないか。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
