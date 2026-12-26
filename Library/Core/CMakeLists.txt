@@ -247,6 +247,7 @@ set(PRIVATE_SOURCES
     Private/Debug/FrameStatsHistory.cpp
     Private/Debug/HitchDetector.cpp
     Private/Debug/PerfBudget.cpp
+    Private/Debug/StartupProfile.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -789,6 +790,7 @@ set(PUBLIC_HEADERS
     Public/Debug/FrameStatsHistory.h
     Public/Debug/HitchDetector.h
     Public/Debug/PerfBudget.h
+    Public/Debug/StartupProfile.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
@@ -1357,6 +1359,7 @@ target_compile_definitions(${MODULE_NAME}
         NORVES_ENABLE_STATS=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
         NORVES_ENABLE_RENDERGRAPH_DUMP=$<IF:$<CONFIG:Debug>,1,0>
         NORVES_ENABLE_PROFILING=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
+        NORVES_ENABLE_STARTUP_PROFILE=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
         NORVES_ENABLE_CORE_TEXT=$<BOOL:${NORVES_ENABLE_CORE_TEXT}>
 )
 

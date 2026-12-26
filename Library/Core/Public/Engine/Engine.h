@@ -2,6 +2,7 @@
 
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
+#include "Debug/StartupProfile.h"
 #include "Engine/DeterministicCapture.h"
 #include "Engine/DisplaySettings.h"
 #include "Engine/FatalErrorInfo.h"
@@ -368,6 +369,11 @@ namespace NorvesLib::Core::Engine
 
         /// @brief GPU へのアップロード直前に段の名前を固定長の領域へ写す。
         void NoteGpuUploadAsset(const char* name);
+
+        NorvesLib::Debug::StartupProfile& GetStartupProfile()
+        {
+            return m_StartupProfile;
+        }
 
         // ========== レンダリングシステム ==========
 
@@ -782,6 +788,9 @@ namespace NorvesLib::Core::Engine
         bool m_bHasFatalErrorInfo = false;
         FatalErrorInfo m_FatalErrorInfo;
         char m_LastGpuUploadAsset[128]{};
+
+        // 描画の終了まで起動の記録を保持するため、先に破棄される m_RenderWorld より前に置く。
+        NorvesLib::Debug::StartupProfile m_StartupProfile;
 
         // レンダリングシステム（GEngine配下で実体保持）
         Rendering::RenderWorld m_RenderWorld;
