@@ -19335,3 +19335,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 上の流れは実機では確かめていない。
   - HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、次の窓の通知か設定の変更まで SDR のままになる（前の判断で許した動作。今回も変えていない）。
+
+## G19-GR109-GPU-HISTORY 統合ブランチの取り込みで出た衝突を解く 完了（2026-12-26、run 20261226-092217・反復 2）
+- Done: 統合ブランチ `feature/scene-launcher`（HDR の表示の変更を含む）を取り込み、衝突した 2 か所を解いた。どちらも、同じ場所に両方が別々の行を足しただけの衝突だったので、両方の行を残した。実装は足していない。
+  - `ApplicationProcessor.cpp`（RenderWorld の初期化の直後）: このタスクの起動引数の読み取り（`--no-gpu-timing`・`--perf-trace`・`--hitch-dump-dir=`）と `ConfigureFrameDiagnostics` の呼び出しを残し、その後ろに統合ブランチ側の `GEngine->RefreshDisplayHdr()` を置いた。
+  - `RenderWorld.cpp`（`Initialize` の終わり）: このタスクのヒッチの検出の初期化（`m_HitchDetector.Configure`・`ResetFrameStats`）を残し、その後ろに統合ブランチ側の `m_bHdrPresentationPending = false` を置いた。
+  - `PROGRESS.md` の衝突は統合ブランチ側を採った。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも exit=0。出力を開き、`ApplicationProcessor.cpp`・`RenderWorld.cpp`・`RenderingCoordinator.cpp` のコンパイルと Game.exe のリンクまで進んだことを確かめた。試験・アプリの起動・撮影・計測は回さない決まりなので、していない。
+- 証拠: `.harness/runs/20261226-092217/verify-G19-GR109-GPU-HISTORY-1.txt`（Debug）、`.harness/runs/20261226-092217/verify-G19-GR109-GPU-HISTORY-2.txt`（Release）。
+- Next: 人が見るときの見どころ: 開発ビルドの Game を `--trace` 無しで起動し、統計の窓に GPU のパスごとの時間が出ること。`--hitch-dump-dir=<dir>` を付けて長いフレームを起こし、そのフォルダに JSON が書かれること。
+- Notes:
+  - 統合ブランチ側が `RenderWorld`・`RenderingCoordinator`・`ApplicationProcessor` に入れた変更は HDR の表示とスワップチェーンの設定で、GPU の計測・履歴・ヒッチの検出の行には触れていない（差分を読んで確かめた）。
