@@ -19930,3 +19930,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
 - U1 マウスの選択の座標を内部解像度の画素に換算する: 着地(直し 0 回)
+
+## G19-GR107-DYNAMIC-RES-P2 マウスの選択を内部解像度に合わせる(2026-12-26、run 20261226-130618 の反復 1、完了)
+- Done: `Game/Input/PickingController.cpp` に、窓の画素の座標を内部解像度の画素の座標へ直す `ConvertToRenderPixels` を足し、クリック・Shift ドラッグの矩形・Ctrl ドラッグの球(途中の表示を含む)の 3 つで判定の前に使う。横と縦は別々に「`ResolvePrimarySceneViewport` が返す描画解像度 ÷ `GetScreen()` の大きさ」を掛ける。大きさが 0 か取れないときは、カメラが無効なときと同じく選択を空にする。`CameraPicking.h` は座標の単位の説明だけを直した。クリックとドラッグを見分けるしきい値と `LevelEditView.cpp` は変えていない。
+- 確かめ: `units.mjs verify` で Debug の Game のビルドが exit=0(`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-130618/verify-1.txt`。Game の起動と試験は回していない(回さない決まり)。
+- Next: このタスクの残りは無い。
+- Notes: 人が見るときの見どころ。Rendering3DTest で内部解像度の倍率を 0.5 にし、画面の中央と右下にある物をクリック・Shift ドラッグ・Ctrl ドラッグで選ぶと、見えている位置の物が選ばれ、選択の枠が付く。倍率 1.0 では今までと同じ位置で選べる。
