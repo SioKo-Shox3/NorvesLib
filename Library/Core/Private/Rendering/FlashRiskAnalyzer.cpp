@@ -10,13 +10,13 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        // 規則 1〜4 の入力に含まれる NaN は 0 として扱う。
+        // 入力に含まれる NaN は 0 として扱う。
         float ZeroIfNaN(float value)
         {
             return std::isnan(value) ? 0.0f : value;
         }
 
-        // 規則 2 の色度差に使う CIE 1976 の u'、v' を線形 RGB から求める。
+        // 赤の色度差に使う CIE 1976 の u'、v' を線形 RGB から求める。
         void SetChromaticity(FlashFrameSample& sample, float r, float g, float b)
         {
             const float x = 0.4124564f * r + 0.3575761f * g + 0.1804375f * b;
@@ -32,7 +32,7 @@ namespace NorvesLib::Core::Rendering
             return std::isfinite(fps) && fps > 0.0f ? fps : FlashRiskSettings{}.FramesPerSecond;
         }
 
-        // 規則 3。領域が 1 つの視野に収まるとみなし、変化の両端のうち広い側で判定する。
+        // 領域が 1 つの視野に収まるとみなし、変化の両端のうち広い側で判定する。
         bool ExceedsAreaThreshold(const FlashFrameSample& a, const FlashFrameSample& b, const FlashRiskSettings& settings)
         {
             const auto fieldArea = [&](const FlashFrameSample& sample)
@@ -42,20 +42,29 @@ namespace NorvesLib::Core::Rendering
             return std::max(fieldArea(a), fieldArea(b)) > settings.MinFlashAreaOfField;
         }
 
-        // 規則 1。輝度の向きが決まってから反転するまで、全条件を初めて満たした時点を記録する。
+        // 輝度の向きが決まるたびに、全条件を初めて満たした時点を記録する。
         void FindGeneralTransitions(Container::Span<const FlashFrameSample> samples, const FlashRiskSettings& settings,
                                     Container::VariableArray<size_t>& times)
         {
+            const double fps = EffectiveFramesPerSecond(settings.FramesPerSecond);
             const auto luminance = [&](size_t i) { return ZeroIfNaN(samples[i].RelativeLuminance); };
             const float threshold = settings.MinLuminanceChange;
             size_t lo = 0;
             size_t hi = 0;
             int dir = 0;
+            size_t last = 0;
             size_t anchor = 0;
             size_t ext = 0;
             bool marked = false;
             for (size_t i = 1; i < samples.size(); ++i)
             {
+                // 向きを決めたときか変化を数えたときから 1 秒たったら、直前の輝度から追い直す。
+                if (dir != 0 && static_cast<double>(i - last) >= fps)
+                {
+                    dir = 0;
+                    lo = hi = i - 1;
+                }
+
                 // 同じ値が続くときは最初のフレームを山または谷として残す。
                 const float value = luminance(i);
                 if (dir == 0)
@@ -74,6 +83,7 @@ namespace NorvesLib::Core::Rendering
                         anchor = hi > lo ? lo : hi;
                         ext = hi > lo ? hi : lo;
                         marked = false;
+                        last = i;
                     }
                 }
                 else
@@ -89,6 +99,7 @@ namespace NorvesLib::Core::Rendering
                         ext = i;
                         dir = -dir;
                         marked = false;
+                        last = i;
                     }
                 }
 
@@ -98,11 +109,12 @@ namespace NorvesLib::Core::Rendering
                 {
                     times.push_back(i);
                     marked = true;
+                    last = i;
                 }
             }
         }
 
-        // 規則 2。直前の変化以降で、今のフレームから 1 秒未満の候補を順にさかのぼる。
+        // 直前の変化以降で、今のフレームから 1 秒未満の候補を順にさかのぼる。
         void FindRedTransitions(Container::Span<const FlashFrameSample> samples, const FlashRiskSettings& settings,
                                 Container::VariableArray<size_t>& times)
         {
@@ -112,6 +124,11 @@ namespace NorvesLib::Core::Rendering
             size_t last = 0;
             for (size_t i = 1; i < samples.size(); ++i)
             {
+                if (state != 0 && static_cast<double>(i - last) >= fps)
+                {
+                    state = 0;
+                }
+
                 const bool red = isRed(i);
                 const int direction = red ? 1 : -1;
                 if (direction == state)
@@ -142,7 +159,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        // 規則 4。区間の両端をそれぞれ前にだけ進め、ちょうど 1 秒前の変化は除く。
+        // 区間の両端をそれぞれ前にだけ進め、ちょうど 1 秒前の変化は除く。
         FlashRiskKindReport CountInOneSecond(const Container::VariableArray<size_t>& times,
                                              const FlashRiskSettings& settings)
         {
@@ -170,13 +187,13 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    // 規則 1・2 の輝度と赤の割合を求める前に、sRGB の符号化値を線形の値に戻す。
+    // 輝度と赤の割合を求める前に、sRGB の符号化値を線形の値に戻す。
     float SrgbEncodedToLinear(float encoded)
     {
         return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
     }
 
-    // 規則 1〜3 で使う輝度、赤の割合、色度、面積を 1 フレーム分まとめる。
+    // 輝度、赤の割合、色度、面積を 1 フレーム分まとめる。
     FlashFrameSample MakeFlashFrameSample(float linearR, float linearG, float linearB, float screenArea,
                                           const FlashRiskSettings& settings)
     {
