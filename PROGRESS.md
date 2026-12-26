@@ -19347,3 +19347,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G19-GR107-QUALITY-TIERS 要起票: CanvasView がない状態で主画面の全ビューポートを無効にし、描画パスも描画命令もない別の SceneView に有効なビューポートを追加すると、通常描画はそのビューポートで主画面を代替描画します。条件（2）の前提と既存の描画処理が食い違います（`RenderFrameExecutor.cpp:266–269,294–299,663–701`）。
 - G19-GR107-QUALITY-TIERS 要起票: ラスタ描画をLowで初期化した後、同じ `RenderingCoordinator` の `Initialize` をHighの設定で再度呼ぶと、`GetQualitySettings().Shadow.Resolution` は2048に変わりますが、`ShadowMapPass::GetResolution()` は1024のままです（`RenderingCoordinator.cpp:3033–3040,3559`）。
 - U23 主の SceneView の代替描画が起きるかを、ほかの View が実際に描くか(通常描画と同じ条件)で決め、タスクの verify を回す: 着地(直し 0 回)
+
+### G19-GR107-QUALITY-TIERS(反復 3。差し戻しの直し)
+- Done:
+  - 品質のティアを切り替えるとき、主の SceneView に描けるビューポートが無い場合に「主の SceneView が代わりに描かれるか」を、通常の描画と同じ数え方で決めるようにした。ほかの View は、描画パスを持つか、そのビューポートに描画命令ができるときだけ「描く」と数える。空の SceneView にビューポートがあるだけなら、主の SceneView が代わりに描かれるので、資源の作り直しが要る切り替えではウォームアップを行う。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Linking CXX executable Game/Debug/Game.exe`)。出力は `.harness/runs/20261226-092217/verify-1.txt`。
+- Next:
+  - なし(評価はランナーが回す)。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。
+- Notes:
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。人が見るときは、Rendering3DTest を `--quality-tier=high`・`medium`・`low` で起動し、影・Bloom・AO の差と、High が今までと同じ見た目であることを見る。
+  - 採った判断: 描画パスの無い SceneView に描画命令ができるかは、パケットを組むときと同じ準備(`SceneView::PrepareDrawCommandsForViewport`)をフレームの境目で 1 回呼んで調べる。呼ぶのは「主の SceneView に描けるビューポートが無く、有効な CanvasView も描画パスのある View も無く、描画パスの無い SceneView に描けるビューポートがある」ときだけ。LOD の切り替えの時計は同じフレーム番号では進まない(`SceneView.cpp` の `PrepareLODCrossfadeCullClock`)。
+  - 既知の限界: 判定はフレームの境目の状態で行う。その後パケットを組むまでにカメラや描くものが変わると(インポスターからメッシュへ戻る途中など)、実際の描画と食い違うことがある。
+  - 既知の限界: 主の SceneView が代わりに描かれるとき、ほかの View に描けるビューポートがあると、実際の描画はそのビューポートの寸法とカメラを使う(`RenderFrameExecutor.cpp` の `FindPrimaryViewportRenderPlan`)。ティアの判定は完了条件どおり主カメラと内部解像度全体で調べるので、そのビューポートが全画面でないときは寸法が合わない。ウォームアップも主の SceneView だけを内部解像度全体で描くので、この場合の資源は用意できない。
