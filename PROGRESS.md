@@ -18625,3 +18625,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR70-MAP-PYRAMID 要起票: 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
 - U6 合成で入力を消さないようにし、地域名なしの従来の呼び方を戻す: 着地(直し 0 回)
 - U7 見えるタイルが上限を超えるときも枚数の上限を守る: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 差し戻しの直し（2026-12-26、run 20261226-042921・反復 2）
+- Done: 評価の指摘 2〜4 を直した。
+  - 指摘 2（U7）: `MapTileCache` は、中心に近い順に上限の枚数までを残す対象にし、超えた分は見えていないもの（遠い順・古い順）、見えているが対象の外のもの（遠い方から）の順に手放す。設定を下げたときも、近さの順が変わったときも、要求中と読み込み済みの合計は上限以下になる。
+  - 指摘 3（U6）: `compose_map.py` は出力先の `tiles` を丸ごと消さない。消すのは前回の `map_tiles.json` の段・列・行の番号から組んだ PNG だけ。撮影目録・撮影タイル・`--terrain`・`--options` のファイルがタイルか目録の出力先と重なるときは、何かを書く前にエラーで断る。
+  - 指摘 4（U6）: `compose()` の第 4 引数を `options` に戻し、`--region` を任意にした。省略するとタイルと目録を書かない従来の合成になる。
+- 指摘 1（上限を超えて外したタイルの GPU メモリが返らない）はこの項目では直していない。画面側は記録を手放すが、GPU のテクスチャはエンジンのキャッシュが資源の一括消去まで持ち続ける。直すにはキャッシュから 1 件を外す API が `Library/Core` に要り、この項目の `paths:` の外。統合ブランチの `G15-GR70-MAP-CHECK-P1`（この項目が `after`）が、その API と `MapTileCache` からの呼び出しを受け持つので、上の「要起票」は起票済み。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-r2-verify-1.txt`（Debug の Game のビルドが exit=0。`MapTileCache.cpp` のコンパイルと `Game.exe` のリンクまで）、`G15-GR70-MAP-PYRAMID-r2-verify-2.txt`（`py_compile` が exit=0。出力は空）、`G15-GR70-MAP-PYRAMID-r2-verify-record.json`（終了コード）、`G15-GR70-MAP-PYRAMID-r2-U6.txt`（合成を動かした確かめ）。
+- Notes(G15-GR70-MAP-PYRAMID): 合成の確かめは、OpenCV が無いので Pillow と NumPy の代わりの `cv2` を一時フォルダに置いて動かした。本物の OpenCV と `BuildMap.ps1` では動かしていない。タイルの上限の動きはコードを追って確かめただけで、Game は起動していない。試験は決まりどおり作らず回していない。
+- 採った判断: 地域名を省略したときに前回の `map_tiles.json` が残っていれば、消さずに注意を表示して報告に書く。
+- Next: G15-GR70-MAP-CHECK-P1。
