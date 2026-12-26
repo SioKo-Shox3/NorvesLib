@@ -11570,7 +11570,7 @@ TASK にした理由（判断の根拠）:
 - notes: 再現手順: 長辺 2048 px を超える地図で `MaxResidentTiles = 1` にし、タイル A の読み込みが終わる前に A が見えない位置へ動かして B を要求させる。`TextureAssetRuntime::FlushCompletedTextureLoads` は完了通知より先に A をキャッシュへ登録し、`RequestTile` の `onReady` は記録が無いので何もせずに戻る。そのため A の GPU のテクスチャが資源の一括消去まで残る。`Reset` の後に届いた完了も同じ。(5) を求める理由: `LoadTextureAsync` は、同じパスの読み込みが途中なら新しい要求をその読み込みへ相乗りさせる(`TextureAsyncLoadQueue::TryAppendDuplicate`)。読み込み途中の結果を捨てる動作と、外した後の読み直しは、`G15-GR70-MAP-CHECK-P1` の done-when (1) が API の側で受け持つので、ここでは `Library/Core` を変えない。外す処理は 1 つの関数にまとめ、`TrimTo`・`Reset`・`limit == 0` の 3 か所から呼ぶ。試験・起動・撮影・GPU の計測はしない。
 
 ## G19-GR118-FRAME-PACING-P1: 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する
-- status: todo
+- status: done
 - effort: high
 - done-when: (1) 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、反映を待っている変更があれば、選んだ値を `SettingsStore` に渡す。対象は、表示方式・モニター・解像度・垂直同期・フレームレートの上限。`DisplaySettingsModel::IsDirty()` を真にし、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` で `settings.json` に書き出す。次の起動では `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` がその値を読む。(2) 最小化の間は `Engine::ApplyDisplaySettings` と `IWindow::SetClientSize` を呼ばず、窓を動かさない。(3) 画面が開いたまま窓が復元されたら、今と同じく、保留していた変更を `Tick` で窓に反映する。(4) 最小化していないときの動きは変えない。0.3 秒待ってまとめて反映し、反映に失敗した値は保存せず、保存は 1 回にまとめる。(5) 保留が無いときは、最小化のまま閉じても保存先の値を変えない。(6) `DisplaySettingsModel.h` の `Detach`・`Flush` の説明を、新しい動きに合わせる。(7) Game が Debug でビルドできる（verify のコマンドが exit 0）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
