@@ -18665,3 +18665,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 スワップチェーンに候補の照会と、寸法・VSync・HDR をまとめて替える口を足す: 着地(直し 0 回)
 - U4 HDR の BackBuffer の撮影を読み戻し、線形の EXR で保存する共通の関数を作る: 着地(直し 0 回)
 - U5 提示の資源の作り直しに失敗したときに未準備のままにし、古い提示の要求を解除する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 1（途中。11 単位のうち 5 単位を取り込んだ）
+  - 入った部品: OS の HDR とパネルの輝度・SDR の白の照会（`Platform::QueryDisplayHdrInfo`）、表示の設定の 3 欄と保存・方式と輝度を決める純関数（`DisplaySettingsPolicy.h`）、スワップチェーンの候補の照会と一括の反映（`ISwapChain::ApplyDisplaySettings`）、HDR の BackBuffer の撮影を線形の EXR で書く関数（`WriteCapturedFrameExr`）、提示の資源の作り直しに失敗したときの再試行。まだどこからも HDR を選ばないので、画は変わらない。
+  - 確かめ: 各単位で `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。5 単位を合わせたビルドは、次の単位のビルドで確かめる。
+- Next: U6〜U9（窓の通知・描画の側の反映・2 か所の撮影の保存）を同時に渡し、その後に U10（Engine と起動の引数）、U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
+  - 判断: HDR の撮影の EXR は線形の Rec.709、1.0 = 80 nit にそろえる（HDR10 は PQ を戻して Rec.709 へ変換する）。Rec.709 の外の色は負の値のまま残す。
+  - 判断: 設定で選べるペーパーホワイトは 80〜500 nit、ピークは 80〜10000 nit。範囲は根拠の無い仮の値で、`DisplaySettings.h` の定数で替えられる。
+  - 判断: 必要な変更先に、タスクの paths に無いファイル（RHI のスワップチェーン・`SettingsStore`・`Screen`・`PresentationPass`・窓・`Game/Debug` の撮影など）が含まれる。
