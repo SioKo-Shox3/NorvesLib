@@ -9947,7 +9947,7 @@
 - notes: 要件 `#### GR109` の受け入れ確認（ロードマップ 4052〜4060 行）。ロードマップの「Release で実行して緑」「`RunPerfBudget.ps1 -Config Release`」「`NORVES_ENABLE_PERF` の OFF/ON のビルドの A/B」は、AGENTS.md の絶対規則 8 に合わせて RelWithDebInfo と実行時の切り替え（`--perf-timeline=off`）に替えた（ビルドを 2 つ作らない）。相対のパスは実行ファイルのディレクトリから解決する（`AppLauncher.cpp:111` の作業ディレクトリ）。LM Studio を起こして VRAM の予算の変化を見る確かめ（ロードマップ 4060 行）はほかのアプリを起こすので回さず、人に回す。SCN-MEGA の 100 万本の計測・G12-GR108-PERF-CHECK とは問いが違う（ここは計測の仕組みそのものの確かめ）。
 
 ## G19-GR125-HDR-LUT: ACES 2.0 の HDR の出力変換を LUT に焼いてトーンマップで使い、1.0 を超える値を後段とピークの調整の画面で正しく扱う
-- status: todo
+- status: done
 - after: G19-GR125-HDR-DISPLAY, G14-GR61-GRADE-PASS, G15-GR120-COLOR-FLASH
 - gr: GR125
 - done-when: (1) 最初に記録: `Scripts/BakeAcesOutputLut.py` に `--list-views` を足し、OCIO の組み込みの config（`studio-config-v4.0.0_aces-v2.0_ocio-v2.5`）の display ごとの view の名前とピークの一覧を `Docs/RenderingValidation/R125HdrOutput.md`（新規）に残す。Rec.2020・PQ・1000 nit の HDR の view が無ければ、焼かずに止めて PROGRESS.md に書く。(2) `--hdr-peak <nits>` で DISPLAY と VIEW を HDR のものに替えて `Assets/ColorManagement/Aces20HdrRec2020Peak1000.lut3d` を焼く（今の SDR の LUT と同じ NLUT3D01・65³・RGBA16F・log2 の shaper。出力は 1.0 = ペーパーホワイトの線形の値で、ピーク ÷ ペーパーホワイト 倍まで）。`--verify` が焼き直しのバイト一致と、LUT の補間の誤差が PQ の符号化の後で閾値（`Docs/RenderingValidation/R8ColorManagement.md` の 2/255 に当たる 10bit の値。決めた値を同じ文書に書く）の内であることを検査する。(3) `ToneMappingPass`（`Library/Core/Public/Rendering/ToneMappingPass.h:22` の `ToneMappingOperator`）に Aces20HdrLut を足し、ToneMappingSettings に OutputPeakNits と PaperWhiteNits を持たせる。HDR の提示（G19-GR125-HDR-DISPLAY の判定）のときだけ HDR の LUT を使い、SDR は今の `Aces20SdrRec709.lut3d` のまま。ペーパーホワイトは LUT の入力の側の露出の係数で扱う案を第 1 にし、(2) の検査で LUT の後の乗算と比べてハイライトの圧縮がずれないほうを採って文書に書く。パネルのピークが 1000 nit より低いときは最後に BT.2390 の EETF に当たる滑らかな頭打ちを掛け、高いときは 1000 nit のまま。(4) 1.0 を超える値の後段: `tonemapping.frag` の `ApplyFilmGrain`（219 行。222・233 行で 0〜1 に clamp する）を「1 までは今の符号化の値の雑音、1 を超える分は雑音を足さずに通す」に、`fxaa.frag` の輝度を HDR のときだけ知覚の変換（例 sqrt）にする。Vignette・Upscale が負の値を作らないことを確かめる。(5) ピークの調整の画面: `Game/UI/Screens/` に HDR の調整の画面（ペーパーホワイトの基準の灰と UI の白、ピークの頭打ちの模様）を足す。模様はトーンマップの段の試験の模様の出力（既知の nit の矩形）で描き、利用者が見えなくなる所でピークを決める。HDR が無効のときは開けない。(6) 試験: `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が通る。GPU の `R125HdrLutVulkanTest`（`R8AcesLutToneMappingVulkanTest` の束へ MEMBER。オフスクリーン）で、HDR の LUT のトーンマップ → scRGB の blit の読み戻しが CPU の参照（OCIO で焼いた LUT の値と ColorSpaceMath）と閾値の内、フィルムグレインが 1 を超える画素を変えない、FXAA の HDR の輝度で縁の判定が SDR のときと同じ画素を選ぶ。SDR の非回帰: `R8AcesLutToneMappingVulkanTest`・`R8FilmGrainVulkanTest`・golden の 2 本が変わらない。`GameUiScreensTest` の HDR の調整の画面のケース。
@@ -10137,7 +10137,7 @@
 - notes: 要件 `#### GR106` の受け入れ確認の「配布相当の起動煙試験」「ウォームアップ検証」「計測の記録」（ロードマップ 4040〜4043 行）。計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。相対のパス（`shader-root=ShaderBundleCheck` など）は実行ファイルのディレクトリから解決する（`AppLauncher::InitializePlatform` が作業ディレクトリを exe の場所へ移す。`AppLauncher.cpp:111`）。ロードマップの「RT 影」のモードは今は切り替えが無い（`--shadow-method` は csm|vsm だけ。`ApplicationProcessor.cpp:530-555`）ので、RT のパイプラインは既定の RTGI で通る。ウォームアップの時間は GPU と CPU の取り合いで揺れるので GPU を占有して回す。描画の見た目を変える修正はしない（漏れたパスをウォームアップへ足すだけ）。
 
 ## G19-GR107-QUALITY-TIERS: 品質のティア（High・Medium・Low）の表をデータで持ち、影・GI・SSR・SSAO・Bloom・DOF などのつまみへフレームの境目で適用する
-- status: todo
+- status: done
 - after: G19-GR106-PIPELINE-CACHE
 - gr: GR107
 - done-when: (1) 主の SceneView に、有効で描ける寸法のあるビューポート(パケットを作るときと同じ `BuildViewportRenderPlan` の結果で `HasDrawableExtent()` が真のもの)が 1 つも無いとき、`ApplyQualityTier` は、CanvasView やほかの View の有無・中身・描画命令に依らず、どの欄の差でも偽を返し、`RunWarmupFrames` は呼ばれない。通常の描画が `FallbackView` で主の SceneView を代わりに描く場合も同じ扱いで、足りない資源は最初の描画で作られてよい。ティアの値は今どおり SceneView の各パスへ写す。(2) `ApplyQualityTier` は、ほかの View が描くかどうかを調べず、どの View の描画命令も準備しない(`usesFallbackView` と `HasSkinnedDrawCommands` が無く、`ApplyQualityTier` の中に `PrepareDrawCommandsForViewport` の呼び出しが無い。主の SceneView の番号を求める検索は残してよい)。(3) 初期化済みの `RenderingCoordinator` の `Initialize` を別の `InitialQualitySettings` でもう一度呼んでも、`GetQualitySettings()` の値と実効の RTGI・DDGI の設定は変わらない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
@@ -11444,7 +11444,7 @@ TASK にした理由（判断の根拠）:
 - 修正は `CutsceneAnimation` の中で済みます。P2 の paths(GameCutsceneHost・GameCutsceneBridge)と重ならないので、after は付けていません。
 
 ## G19-GR107-DYNAMIC-RES-P1: AO のサンプル数・霧の歩数・MegaGeometry の LOD のバイアスを実行中に変えられるようにし、品質のティアの表に入れる
-- status: todo
+- status: done
 - after: G19-GR107-QUALITY-TIERS
 - done-when: (1) GTAO: `Assets/Shaders/gtao.frag` の `SLICE_COUNT`（2）と `STEPS_PER_SIDE`（4）を定数でなく `GTAOParams` の UBO から読む。`SSAOPass` に値を設定する口を足し、既定は今の 2 と 4 にする。(2) 霧: `Assets/Shaders/Common/VolumetricsCommon.glsl` の `kAtmosphereSteps`（32）と `kFogOnlySteps`（24）を、`VolumetricsPass` が UBO で渡す値に替える。`VolumetricsPass` に値を設定する口を足し、既定は今の 32 と 24 にする。参照用の 256 歩（`kReferenceSteps`）、遠方の 8 歩（`kAtmosphereFarSteps`）、局所霧の 16 歩（`kLocalFogSteps`）は変えない。`CloudLayerCommon.glsl` など同じ GLSL を取り込むシェーダーの動作も変えない。(3) `MegaGeometryPass` に `SetLODBias(float)` を足し、次のフレームの `baseUniform.LODBias` に反映する。0 以下と有限でない値は拒否する。環境変数 `NORVES_MEGA_LOD_ERROR_PX` で値を指定したときは、そちらを優先する。(4) `QualitySettings.h` の `QualityTierSettings` に AO{Samples}・Volumetrics{Steps}・LodBias を足し、ファイル冒頭の「表に含めない」の説明からこの 3 項目を外す。`Assets/Config/quality_tiers.json` の High は今の値（GTAO 2・4、霧 32・24、LOD のバイアス 1.0）にして、High の描画を変えない。`QualityManager` はほかのつまみと同じく、フレームの境目の軽い切り替えでこの 3 項目を各パスへ適用する。読み込みで、範囲外の値はクランプし、欠けたキーには既定を使い、ティア間で値が単調でなければ警告する。(5) Debug で Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -11613,7 +11613,7 @@ TASK にした理由（判断の根拠）:
 - from: G19-GR109-GPU-HISTORY
 
 ## G19-GR107-QUALITY-TIERS-P1: 初期化済みの RenderingCoordinator で Initialize をもう一度呼んでも、品質の設定の値だけが書き換わらないようにする
-- status: todo
+- status: done
 - after: G19-GR107-QUALITY-TIERS
 - done-when: (1) 初期化済みの `RenderingCoordinator` で `Initialize` をもう一度呼ぶと、渡した設定に関わらず何も変えずに真を返す。`m_QualitySettings` と、そこから決まる `m_bRTGIEnabled`・`m_DDGIVolume` は呼ぶ前の値のまま。Low で初期化した後に High の設定でもう一度呼んでも、`GetQualitySettings().Shadow.Resolution` は 1024 のままで、`ShadowMapPass` が使う解像度と一致する。(2) 最初の `Initialize` と、`Shutdown` の後の `Initialize` では、今どおり `InitialQualitySettings` を `m_QualitySettings`・GI の有効な設定・SceneView の各パスへ反映する。`Initialize` の前に `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値も今どおり効く。(3) 実行中のティアの切り替え（`ApplyQualityTier`）の動作は変えない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
@@ -11621,3 +11621,26 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: G19-GR107-QUALITY-TIERS
 - notes: 元のタスクのブランチ（89d156ab2）で確かめた事実: `RenderingCoordinator::Initialize`（3075〜3082 行）は、初期化済みかどうかを調べる前に `m_QualitySettings` を書き換えて `RefreshEffectiveGISettings` を呼ぶ。各パスへ写す `ApplyQualityTierToSceneView`（3590 行）は初期化済みなら通らないので、設定の値と GI だけが新しくなり、影の解像度などは古いまま残る。その後の `ApplyQualityTier` は書き換わった値を切り替え前の設定として比べるので、資源の作り直しの要否も誤りうる。元のタスクの前は、初期化済みなら何も変えずに真を返していた。今のエンジンの呼び出し元は `RenderWorld::Initialize`（114 行）だけで、そちらが初期化済みなら先に戻るため、Game の通常の起動では起きない。起きるのは `RenderingCoordinator` を直接もう一度初期化したとき。直し方は、設定の代入と GI の更新を初期化済みの判定の後へ移すこと。
+
+## G19-GR125-HDR-LUT-P1: `BakeAcesOutputLut.py` の SDR の処理から、削除済みの `Test/` の 3 ファイルの照合と書き出しを外し、別の PC でも `--verify` が通るようにする
+- status: todo
+- after: G19-GR125-HDR-LUT
+- done-when: (1) `Scripts/BakeAcesOutputLut.py` の SDR の処理が、`Test/Core/Rendering/Baselines/RenderingValidation/` の `R8AcesChart.rgba16f`・`R8AcesReference.rgba32f`・`R8AcesReference.png` を照合も書き出しもしない。引数なしで書き出すのは `Assets/ColorManagement/Aces20SdrRec709.lut3d` だけにし、`Test/` を作らない。使わなくなった定数・関数と、冒頭の説明の「チャート・基準画像」も消す。チャートと OCIO の基準の値は、今と同じくメモリの中で作って補間の誤差の検査に使う。(2) `--verify` の LUT の照合を、SDR と HDR で共通の次の形にする。ファイルが無い、大きさが違う、見出しの 32 バイトが違う、のどれかなら不合格。本体がバイト一致なら合格。バイト一致しないときは、RGBA16F の各成分の差が half で表せる隣どうしの値の 4 段以内なら合格とし、違った成分の数と最大の段数を表示する。4 段を超える成分や、有限でない値があれば不合格。(3) 補間の誤差と白の明るさの検査は、焼き直した値でなく、置いてある LUT ファイルから読んだ値で行う。閾値（SDR は 2/255、HDR は 8/1023）は変えない。(4) `Assets/ColorManagement/` の 2 つの LUT は焼き直さず、1 バイトも変えない。(5) `Docs/RenderingValidation/R8ColorManagement.md` の `--verify` の説明・合格条件・既知の制限と、`Docs/RenderingValidation/R125HdrOutput.md` のバイト一致の説明を、(2)(3) の決まりに合わせる。2026-09-26 の実測の記録は残す。(6) 下の verify がすべて exit=0 で、2 つの `--verify` の最後の行が `RESULT=PASS`。
+- verify: `python Scripts/BakeAcesOutputLut.py --verify`
+- verify: `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify`
+- verify: `git diff --exit-code b855fa425 -- Assets/ColorManagement`
+- paths: Scripts/BakeAcesOutputLut.py, Docs/RenderingValidation/R8ColorManagement.md, Docs/RenderingValidation/R125HdrOutput.md
+- effort: medium
+- from: G19-GR125-HDR-LUT
+- notes: b855fa425 で `--verify` を回して確かめた事実: 結果は `RESULT=FAIL`、exit=1。不合格は 4 件で、3 件は 6561bd239（`Test/` を消したコミット）で無くなったファイル、残りの 1 件は SDR の LUT 本体のバイト不一致。3 ファイルの照合を外すだけでは、この PC では通らない。LUT 本体の違いは 1,098,500 成分のうち 121 成分で、最大 2 段（sRGB の符号化の後で最大 0.079/255）。見出しと大きさは同じ。置いてある LUT で測ったチャートの誤差は最大 1.577/255 で、閾値の 2/255 に収まる。OCIO は記録と同じ 2.5.2 なので、計算機の種類の違いによる端数とみられる（`R125HdrOutput.md` の 137 行にも、計算機の種類が違うとバイト一致しないことがあると書いてある）。SDR の見た目を変えないため、LUT は焼き直さず照合の決まりのほうを直す。この台本を引数なしで回すと SDR の LUT を上書きするので、確かめには使わない。C++ とシェーダーは変えないので Game のビルドは要らない。試験は足さない。アプリの起動・撮影・GPU の計測もしない。3 つのファイルは UTF-8（BOM つき）・CRLF なので、行末と BOM を保つ。
+
+## G19-GR112-CRASH-HANDLERS-P1: アプリの名前に空白や日本語があるか 64 文字を超えるときも、クラッシュの報告が前回の異常終了の印を探す一時フォルダを、ユーザーデータの保存先と同じフォルダにする
+- status: todo
+- after: G19-GR112-CRASH-HANDLERS
+- done-when: (1) `GetUserDataDirectoryUnder` が受け付ける名前(空白・日本語などの非 ASCII・65 文字以上を含む)では、クラッシュの報告が使う `<一時フォルダ>/NorvesLib/<名前>/` が、ユーザーデータの保存先の `<一時フォルダ>/NorvesLib/<名前>/` と同じフォルダになる。`SetCrashFallbackFolderName` は、このような名前を `_` に置き換えず、64 文字で切らない。名前を使えるかの規則は `WindowsPlatformPaths.cpp` の `IsAppNameValid` の 1 か所に置き、クラッシュの報告もそれを呼ぶ。(2) その規則で使えない名前と、そのままの名前では報告のフォルダとファイルのパスが長すぎて作れない名前では、今と同じ「置き換えて 64 文字までにした名前」を使い、報告を書ける状態を保つ。どちらの名前を使うかは、名前と一時フォルダのパスだけで決め、同じ条件の起動では毎回同じフォルダになる。(3) 前回の `.session` を探す場所(`GetCrashFallbackReportsDirectory`)と、保存に失敗したときのやり直し先(`PrepareReportsRoot`)は、今と同じく同じフォルダを使う。落ちた経路でヒープと CRT のロックを使わない決まりも守る。(4) ユーザーデータの保存先のパス(`GetUserDataDirectory`・`GetUserDataDirectoryUnder` の結果)はどの名前でも変えない。名前が `Game` のときの報告の保存先も変えない。(5) `Docs/Architecture/CrashReporting.md` の「保存先の決め方」と `CrashReporter.h` の説明を、(1)(2) の名前の決め方に合わせる。(6) Debug と Release の Game がビルドできる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- verify: `cmake --build build --config Release --target Game -- /m:1`
+- paths: Library/Core/Private/Diagnostics/CrashReporter.cpp, Library/Core/Public/Diagnostics/CrashReporter.h, Library/Core/Private/Platform/Windows/WindowsPlatformPaths.cpp, Library/Core/Public/Platform/PlatformPaths.h, Docs/Architecture/CrashReporting.md
+- effort: high
+- from: G19-GR112-CRASH-HANDLERS
+- notes: 元のタスクのブランチ(bc34806ee)のコードをたどって確かめた事実(起動はしていない): `RuntimePaths.cpp:329` は名前をそのまま `GetUserDataDirectoryUnder` に渡し、`IsAppNameValid`(`WindowsPlatformPaths.cpp:36`)は空白も非 ASCII も受け付け、長さも制限しない。`SetCrashFallbackFolderName`(`CrashReporter.cpp:1140`)は ASCII の英数字と `-`・`_`・`.` 以外を `_` に替え、64 文字で切る。再現の流れ: 名前を `My Game` にし、ローカルアプリデータにフォルダを作れない状態で起動すると、`running` の印は `<一時フォルダ>/NorvesLib/My Game/Reports/.session` にできる。強制終了の後、ローカルアプリデータを使える状態で起動すると、`ReadPreviousSession`(`CrashSession.cpp`)は `%LOCALAPPDATA%` 側と `<一時フォルダ>/NorvesLib/My_Game/Reports/` だけを読むので、前回の異常終了を見落とす。`BootConfig::UserDataFolderName` が空なら実行ファイル名を使うので、実行ファイル名に空白や日本語があっても起きる。Game は `Game` を指定しているので起きない。ユーザーデータの側を置き換えた名前に合わせる直し方は、既にあるセーブと設定が見えなくなり、別のアプリと同じフォルダになりうるので採らない。`InstallHandlers`(`CrashHandlers.cpp`)は `InitializeCrashReporter` より前に名前を設定し、その時点では一時フォルダのパスがまだ記憶されていない。パスの長さの判定は、名前を設定するときでなくパスを組み立てるとき(`BuildFallbackReportsPath`)に行う。試験は足さず、アプリの起動もしない。

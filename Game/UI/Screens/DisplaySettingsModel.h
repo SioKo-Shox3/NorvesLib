@@ -24,7 +24,7 @@ namespace Game::UI
     public:
         /// 現在の表示設定とモニター・解像度の候補を読み直す。store が null なら保存しない。
         void Attach(NorvesLib::Core::Save::SettingsStore* store);
-        /// Flush を呼んでから保存先を外す。主窓が最小化中なら保留中の変更を保存先にだけ渡す。
+        /// HDR の調整中なら取り消し、通常の変更を Flush してから保存先を外す。
         /// Detach だけでは settings.json に書き出さない。保存する場合は Detach の前に
         /// Flush、保存先の Save の順に呼び、保存に成功したら MarkSaved を呼ぶ。
         void Detach();
@@ -66,10 +66,25 @@ namespace Game::UI
         /// 自動（0）と範囲内の 20 nit 刻みの値を順に選ぶ。
         void CyclePaperWhite(int direction);
 
+        bool CanCalibrateHdr() const { return GetHdrStatus().bActive; }
+        /// 保留中の変更を反映した後も HDR で表示していれば調整を始める。
+        void BeginHdrCalibration();
+        bool IsCalibratingHdr() const { return m_bCalibratingHdr; }
+        /// 自動のときは OS の白を返す。
+        float GetCalibrationPaperWhiteNits() const;
+        /// 手動の値か直近の自動ピークを、調整中の白を下限として返す。
+        float GetCalibrationPeakNits() const;
+        void SetCalibrationPaperWhiteNits(float nits);
+        void SetCalibrationPeakNits(float nits);
+        void ResetHdrCalibration();
+        /// 確定時は変更した項目だけを保存先に渡し、取り消し時は開始時の設定に戻す。
+        void EndHdrCalibration(bool bCommit);
+
         /// 変更の保留がないときは、ウィンドウの実寸が変われば表示と候補を更新する。
         /// 保留中は最後の変更から実時間で kDisplayApplyDebounceSeconds 秒たったら反映する。最小化の間は何もしない。
         void Tick(float realDeltaSeconds);
-        /// 保留中の変更をすぐに窓に反映し、成功したら保存先に渡す。
+        /// HDR の調整中は試している輝度だけを反映し、保存先には渡さない。
+        /// 通常の変更はすぐに窓に反映し、成功したら保存先に渡す。
         /// 主窓が最小化中なら、選んだ値を先に保存先に渡し、窓への反映は復元まで保留する。
         void Flush();
 
@@ -81,6 +96,8 @@ namespace Game::UI
         void RebuildResolutions();
         void MarkPending();
         void UpdateStore();
+        void SetCalibrationNits(float paperWhiteNits, float peakNits);
+        void ApplyHdrCalibration();
 
         NorvesLib::Core::Engine::DisplaySettings m_Pending;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Engine::MonitorInfo> m_Monitors;
@@ -94,5 +111,10 @@ namespace Game::UI
         bool m_bHdrModeEdited = false;
         bool m_bPaperWhiteEdited = false;
         bool m_bDirty = false;
+
+        float m_OriginalPaperWhiteNits = 0.0f;
+        float m_OriginalPeakNits = 0.0f;
+        bool m_bCalibratingHdr = false;
+        bool m_bCalibrationPending = false;
     };
 } // namespace Game::UI

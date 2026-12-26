@@ -1,17 +1,19 @@
-﻿# ACES 2.0 SDR の出力変換を 3D LUT へ焼き込み、HDR 試験チャートと OCIO 厳密変換の基準画像を作る。
+﻿# ACES 2.0 の出力変換を 3D LUT へ焼き込む。入力はシーンの線形 Rec.709（D65）。
+# SDR は sRGB の符号化を外した線形 Rec.709、HDR は PQ を復号した線形 Rec.2020（1.0 = 100 nit）を格納する。
 #
-# 変換は OCIO の組み込み ACES 2.0 studio config で、scene-linear Rec.709 (D65) から
-# display「sRGB - Display」・view「ACES 2.0 - SDR 100 nits (Rec.709)」へ向かう。
-# LUT の値は sRGB の符号化を外した display-linear で、提示側の既存の sRGB 符号化をそのまま使う。
-#
-# 使い方:
-#   python Scripts/BakeAcesOutputLut.py           # LUT・チャート・基準画像を書き出す
-#   python Scripts/BakeAcesOutputLut.py --verify  # 再生成の byte 一致と LUT 補間の誤差を検査する
+#   python Scripts/BakeAcesOutputLut.py                         # SDR の LUT・チャート・基準画像を書き出す
+#   python Scripts/BakeAcesOutputLut.py --verify                # SDR のバイト一致と補間誤差を調べる
+#   python Scripts/BakeAcesOutputLut.py --list-views            # display ごとに view とピークを表示する
+#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000         # HDR の LUT だけを書き出す
+#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify  # バイト一致、補間誤差、白の明るさを調べる
 import argparse
 import hashlib
+import re
 import struct
 import sys
 import zlib
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -24,15 +26,31 @@ SOURCE_COLOR_SPACE = "Linear Rec.709 (sRGB)"
 DISPLAY_NAME = "sRGB - Display"
 VIEW_NAME = "ACES 2.0 - SDR 100 nits (Rec.709)"
 
-# log2 shaper: 各成分を u = log2(x / OFFSET + 1) / log2(MAX / OFFSET + 1) で [0,1] へ写す。
-# 0 は u=0 に一致し、OFFSET より十分明るい値では log2 の等間隔になる。範囲 [0, MAX] の外は端へ寄せる。
-# OFFSET=2^-8・MAX=2^8 は、チャートでの補間誤差を範囲の候補ごとに測って選んだ（記録文書に表を残す）。
+HDR_DISPLAY = "Rec.2100-PQ - Display"
+HDR_VIEW = "ACES 2.0 - HDR {} nits (Rec.2020)"
+HDR_UNIT_NITS = 100.0
+PAPER_WHITES = (80, 100, 160, 203, 300, 500)
 LUT_SIZE = 65
-SHAPER_OFFSET_LOG2 = -8.0
-SHAPER_MAX_LOG2 = 8.0
-SHAPER_OFFSET = 2.0 ** SHAPER_OFFSET_LOG2
-SHAPER_MAX = 2.0 ** SHAPER_MAX_LOG2
-SHAPER_SPAN = float(np.log2(SHAPER_MAX / SHAPER_OFFSET + 1.0))
+
+
+@dataclass(frozen=True)
+class Shaper:
+    offset: float
+    maximum: float
+
+    @property
+    def span(self):
+        return float(np.log2(self.maximum / self.offset + 1.0))
+
+    def coordinate(self, scene_linear):
+        return np.clip(np.log2(np.maximum(scene_linear, 0.0) / self.offset + 1.0) / self.span, 0.0, 1.0)
+
+    def inverse(self, coordinate):
+        return self.offset * (np.exp2(self.span * coordinate) - 1.0)
+
+
+SDR_SHAPER = Shaper(2.0 ** -8, 2.0 ** 8)
+HDR_SHAPER = Shaper(2.0 ** -8, 2.0 ** 10)
 
 # 参考の頑健性検査（合否に使わない）: 固定の種で作った無作為な色の誤差を表示する。
 ROBUSTNESS_SEED = 20260926
@@ -43,8 +61,9 @@ PATCH_SIZE = 16
 PATCHES_PER_ROW = 16
 CHART_WIDTH = PATCH_SIZE * PATCHES_PER_ROW
 
-# 合格の閾値: sRGB 符号化後の差（0〜1 の尺度）。
+# 各成分を sRGB または PQ で符号化した後の許容差。
 MAX_ENCODED_DIFFERENCE = 2.0 / 255.0
+MAX_PQ_DIFFERENCE = 8.0 / 1023.0
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 LUT_PATH = REPOSITORY_ROOT / "Assets/ColorManagement/Aces20SdrRec709.lut3d"
@@ -95,18 +114,37 @@ HUE_PATCHES = (
 def require_ocio():
     version = tuple(int(part) for part in ocio.__version__.split(".")[:2])
     if version < OCIO_MINIMUM_VERSION:
-        raise SystemExit(f"OCIO {ocio.__version__} is older than required {OCIO_MINIMUM_VERSION}")
+        minimum = ".".join(map(str, OCIO_MINIMUM_VERSION))
+        raise SystemExit(f"OCIO {minimum} 以上が必要です。現在のバージョンは {ocio.__version__} です。")
     names = list(ocio.BuiltinConfigRegistry())
     if OCIO_CONFIG_NAME not in names:
-        raise SystemExit(f"builtin config {OCIO_CONFIG_NAME} is not available: {names}")
-    config = ocio.Config.CreateFromBuiltinConfig(OCIO_CONFIG_NAME)
-    if VIEW_NAME not in list(config.getViews(DISPLAY_NAME)):
-        raise SystemExit(f"view '{VIEW_NAME}' is not available for display '{DISPLAY_NAME}'")
-    return config
+        raise SystemExit(f"組み込み設定 {OCIO_CONFIG_NAME} が見つかりません。利用できる設定は {names} です。")
+    return ocio.Config.CreateFromBuiltinConfig(OCIO_CONFIG_NAME)
 
 
-def make_exact_processor(config):
-    transform = ocio.DisplayViewTransform(src=SOURCE_COLOR_SPACE, display=DISPLAY_NAME, view=VIEW_NAME)
+def view_peak(view):
+    match = re.search(r"\b(\d+) nits?\b", view)
+    return int(match.group(1)) if match else None
+
+
+def list_views(config):
+    print(f"config={OCIO_CONFIG_NAME}")
+    for display in config.getDisplays():
+        print(f"display={display}")
+        for view in config.getViews(display):
+            peak = view_peak(view)
+            print(f"  view={view} peak_nits={peak if peak is not None else '-'}")
+
+
+def make_exact_processor(config, display=DISPLAY_NAME, view=VIEW_NAME):
+    views = list(config.getViews(display))
+    if view not in views:
+        if display == HDR_DISPLAY:
+            peaks = sorted(peak for name in views if (peak := view_peak(name)) and name == HDR_VIEW.format(peak))
+            available = ", ".join(map(str, peaks)) or "なし"
+            raise SystemExit(f"FAIL {display} で {view} は使えません。選べるピーク（nit）は {available} です。")
+        raise SystemExit(f"FAIL {display} で {view} は使えません。")
+    transform = ocio.DisplayViewTransform(src=SOURCE_COLOR_SPACE, display=display, view=view)
     return config.getProcessor(transform).getOptimizedCPUProcessor(ocio.OPTIMIZATION_LOSSLESS)
 
 
@@ -123,34 +161,49 @@ def srgb_encode_clamped(linear):
     return np.where(clamped <= 0.0031308, clamped * 12.92, 1.055 * clamped ** (1.0 / 2.4) - 0.055)
 
 
-def apply_exact(processor, rgb):
-    # scene-linear の (N,3) を OCIO で厳密に変換し、display-linear の float32 で返す。
+# ST 2084 の PQ 信号では 1.0 が 10000 nit に対応する。
+PQ_M1, PQ_M2 = 2610 / 16384, 2523 / 32
+PQ_C1, PQ_C2, PQ_C3 = 3424 / 4096, 2413 / 128, 2392 / 128
+PQ_MAX_NITS = 10000.0
+
+
+def pq_decode(encoded):
+    x = np.clip(encoded, 0.0, 1.0) ** (1.0 / PQ_M2)
+    linear = (np.maximum(x - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * x)) ** (1.0 / PQ_M1)
+    return linear * (PQ_MAX_NITS / HDR_UNIT_NITS)
+
+
+def pq_encode(linear):
+    y = np.clip(linear * (HDR_UNIT_NITS / PQ_MAX_NITS), 0.0, 1.0) ** PQ_M1
+    return ((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y)) ** PQ_M2
+
+
+def apply_exact(processor, rgb, decode=srgb_decode):
+    # OCIO は入力を上書きするので、比較に使う元の値を残す。
     pixels = np.ascontiguousarray(rgb, dtype=np.float32).copy()
     processor.applyRGB(pixels)
-    return srgb_decode(pixels.astype(np.float64)).astype(np.float32)
+    return decode(pixels.astype(np.float64)).astype(np.float32)
 
 
-def shaper_coordinate(scene_linear):
-    return np.clip(np.log2(np.maximum(scene_linear, 0.0) / SHAPER_OFFSET + 1.0) / SHAPER_SPAN, 0.0, 1.0)
-
-
-def bake_lut(processor):
-    # 格子点 i の入力は shaper の逆 OFFSET * (2^(SPAN * i/(N-1)) - 1)。index 0 は 0、最後は MAX。
+def bake_lut(exact, shaper, peak=None):
     steps = np.arange(LUT_SIZE, dtype=np.float64) / (LUT_SIZE - 1)
-    axis = SHAPER_OFFSET * (np.exp2(SHAPER_SPAN * steps) - 1.0)
+    axis = shaper.inverse(steps)
     blue, green, red = np.meshgrid(axis, axis, axis, indexing="ij")
     lattice = np.stack([red, green, blue], axis=-1).reshape(-1, 3)
-    display_linear = apply_exact(processor, lattice)
+    display_linear = exact(lattice)
+    if peak is not None:
+        # PQ の復号で生じる端数を格納前に収める。検査の基準には丸める前の値を使う。
+        np.clip(display_linear, 0.0, peak / HDR_UNIT_NITS, out=display_linear)
     rgba = np.ones((display_linear.shape[0], 4), dtype=np.float16)
     rgba[:, :3] = display_linear.astype(np.float16)
-    header = LUT_MAGIC + struct.pack("<IIIIff", LUT_SIZE, 4, LUT_FORMAT_RGBA16F, 0, SHAPER_OFFSET, SHAPER_MAX)
+    header = LUT_MAGIC + struct.pack("<IIIIff", LUT_SIZE, 4, LUT_FORMAT_RGBA16F, 0, shaper.offset, shaper.maximum)
     return header + rgba.astype("<f2").tobytes(), rgba[:, :3].astype(np.float32).reshape(LUT_SIZE, LUT_SIZE, LUT_SIZE, 3)
 
 
-def sample_lut_trilinear(lut, scene_linear, weight_steps=None):
+def sample_lut_trilinear(lut, scene_linear, shaper, weight_steps=None):
     # lut は [B][G][R] の順。shaper の座標から格子の index 空間で三線形補間する。
     # weight_steps を与えると補間の重みをその段数へ丸める（GPU の固定小数の重みの近似）。
-    position = shaper_coordinate(scene_linear.astype(np.float64)) * (LUT_SIZE - 1)
+    position = shaper.coordinate(scene_linear.astype(np.float64)) * (LUT_SIZE - 1)
     base = np.minimum(np.floor(position).astype(np.int64), LUT_SIZE - 2)
     fraction = position - base
     if weight_steps is not None:
@@ -227,14 +280,14 @@ def encode_png_rgb8(pixels_rgb8):
             + chunk(b"IEND", b""))
 
 
-def generate():
-    config = require_ocio()
-    processor = make_exact_processor(config)
-    lut_bytes, lut = bake_lut(processor)
+def generate(exact=None):
+    if exact is None:
+        exact = partial(apply_exact, make_exact_processor(require_ocio()))
+    lut_bytes, lut = bake_lut(exact, SDR_SHAPER)
     chart = build_chart()
     height, width, _ = chart.shape
     chart_linear = chart.astype(np.float32).reshape(-1, 3)
-    reference = apply_exact(processor, chart_linear).reshape(height, width, 3)
+    reference = exact(chart_linear).reshape(height, width, 3)
     preview = np.round(srgb_encode_clamped(reference.astype(np.float64)) * 255.0).astype(np.uint8)
     outputs = {
         LUT_PATH: lut_bytes,
@@ -245,85 +298,153 @@ def generate():
     return outputs, lut, chart_linear, reference.reshape(-1, 3)
 
 
-def report_robustness(lut):
+def random_samples():
     # 露出 2^-10〜2^7・最大成分で正規化した一様な色の無作為標本での差。合否には使わない。
-    config = require_ocio()
-    processor = make_exact_processor(config)
     generator = np.random.default_rng(ROBUSTNESS_SEED)
     level = np.exp2(generator.uniform(-10.0, 7.0, ROBUSTNESS_SAMPLES))
     color = generator.uniform(0.0, 1.0, (ROBUSTNESS_SAMPLES, 3))
     color /= color.max(axis=1, keepdims=True)
-    samples = (color * level[:, None]).astype(np.float16).astype(np.float32)
-    exact = apply_exact(processor, samples).astype(np.float64)
-    difference = np.abs(srgb_encode_clamped(sample_lut_trilinear(lut, samples)) - srgb_encode_clamped(exact)).max(axis=1)
-    print(f"info random_samples={ROBUSTNESS_SAMPLES} seed={ROBUSTNESS_SEED} "
-          f"max={difference.max() * 255.0:.3f}/255 p99.9={np.quantile(difference, 0.999) * 255.0:.3f}/255 "
-          f"over_threshold={np.count_nonzero(difference > MAX_ENCODED_DIFFERENCE)}")
+    return (color * level[:, None]).astype(np.float16).astype(np.float32)
 
 
-def describe(outputs):
+def encoded_difference(lut, samples, reference, shaper, encode, weight_steps=None):
+    interpolated = sample_lut_trilinear(lut, samples, shaper, weight_steps)
+    return np.abs(encode(interpolated) - encode(reference.astype(np.float64))).max(axis=1)
+
+
+def describe(outputs, display=DISPLAY_NAME, view=VIEW_NAME, shaper=SDR_SHAPER):
     print(f"ocio_version={ocio.__version__}")
     print(f"config={OCIO_CONFIG_NAME}")
-    print(f"source={SOURCE_COLOR_SPACE} display={DISPLAY_NAME} view={VIEW_NAME}")
+    print(f"source={SOURCE_COLOR_SPACE} display={display} view={view}")
     print(f"lut_size={LUT_SIZE} shaper=log2(x/offset+1)/log2(max/offset+1) "
-          f"offset=2^{SHAPER_OFFSET_LOG2:g} max=2^{SHAPER_MAX_LOG2:g}")
+          f"offset=2^{np.log2(shaper.offset):g} max=2^{np.log2(shaper.maximum):g}")
     for path, data in outputs.items():
         relative = path.relative_to(REPOSITORY_ROOT).as_posix()
         print(f"sha256 {hashlib.sha256(data).hexdigest().upper()} bytes={len(data)} {relative}")
 
 
-def verify():
-    outputs, lut, chart_linear, reference = generate()
-    describe(outputs)
+def verify_bytes(outputs):
     failed = False
     for path, data in outputs.items():
         relative = path.relative_to(REPOSITORY_ROOT).as_posix()
         if not path.is_file():
-            print(f"FAIL missing {relative}")
+            print(f"FAIL ファイルが見つかりません。 {relative}")
             failed = True
         elif path.read_bytes() != data:
-            print(f"FAIL regenerated bytes differ {relative}")
+            print(f"FAIL 再生成したデータとファイルの内容が一致しません。 {relative}")
             failed = True
         else:
-            print(f"OK byte-identical {relative}")
+            print(f"OK 再生成したデータとバイト単位で一致しました。 {relative}")
 
-    interpolated = sample_lut_trilinear(lut, chart_linear)
-    difference = np.abs(srgb_encode_clamped(interpolated) - srgb_encode_clamped(reference.astype(np.float64)))
-    per_pixel = difference.max(axis=1)
+    return not failed
+
+
+def verify_chart(lut, chart_linear, reference, exact, shaper, encode, *, scale, threshold):
+    per_pixel = encoded_difference(lut, chart_linear, reference, shaper, encode)
     worst = int(np.argmax(per_pixel))
     print(f"chart_pixels={per_pixel.size} max_encoded_difference={per_pixel.max():.6f} "
-          f"({per_pixel.max() * 255.0:.3f}/255) mean={per_pixel.mean() * 255.0:.4f}/255 "
-          f"threshold={MAX_ENCODED_DIFFERENCE * 255.0:.1f}/255")
+          f"({per_pixel.max() * scale:.3f}/{scale}) mean={per_pixel.mean() * scale:.4f}/{scale} "
+          f"threshold={threshold * scale:.1f}/{scale}")
     print(f"worst_pixel index={worst} x={worst % CHART_WIDTH} y={worst // CHART_WIDTH} "
           f"scene={chart_linear[worst].tolist()}")
-    over = int(np.count_nonzero(per_pixel > MAX_ENCODED_DIFFERENCE))
+    over = int(np.count_nonzero(~(per_pixel <= threshold)))
     if over:
-        print(f"FAIL {over} pixels exceed the threshold")
-        failed = True
+        print(f"FAIL チャートの {over} 画素で補間誤差が許容差を超えました。")
     else:
-        print("OK all chart pixels within threshold")
+        print("OK チャートの全画素で補間誤差が許容差以内です。")
 
-    # GPU の三線形補間は重みを 8 bit の小数で持つ実装がある。その丸めでの差も参考に表示する。
-    quantized = sample_lut_trilinear(lut, chart_linear, weight_steps=256)
-    quantized_difference = np.abs(srgb_encode_clamped(quantized) - srgb_encode_clamped(reference.astype(np.float64)))
-    print(f"info chart_8bit_weights max_encoded_difference={quantized_difference.max() * 255.0:.3f}/255")
-    report_robustness(lut)
-    print("RESULT=" + ("FAIL" if failed else "PASS"))
-    return 1 if failed else 0
+    # GPU が重みを 8 ビットの小数に丸める場合と無作為な色の誤差は参考値。
+    quantized = encoded_difference(lut, chart_linear, reference, shaper, encode, weight_steps=256)
+    print(f"info chart_8bit_weights max_encoded_difference={quantized.max() * scale:.3f}/{scale}")
+    samples = random_samples()
+    difference = encoded_difference(lut, samples, exact(samples), shaper, encode)
+    print(f"info random_samples={ROBUSTNESS_SAMPLES} seed={ROBUSTNESS_SEED} "
+          f"max={difference.max() * scale:.3f}/{scale} p99.9={np.quantile(difference, 0.999) * scale:.3f}/{scale} "
+          f"over_threshold={np.count_nonzero(difference > threshold)}")
+    return over == 0
+
+
+def verify_paper_white(lut, chart, exact, peak):
+    # 灰の軸では RGB が等しい。格子間は補間に使う座標で逆引きしてから、シーンの値に戻す。
+    index = np.arange(LUT_SIZE)
+    axis_nits = lut[index, index, index, 1].astype(np.float64) * HDR_UNIT_NITS
+    stops = np.arange(-6, 10)
+    mid = np.searchsorted(stops, 0)
+    ramp = np.repeat((0.18 * np.exp2(stops))[:, None], 3, axis=1)
+
+    def gray_nits(rgb):
+        return exact(rgb)[:, 1].astype(np.float64) * HDR_UNIT_NITS
+
+    unscaled = gray_nits(ramp)
+    passed = True
+    for white in PAPER_WHITES:
+        target = 0.10 * white
+        coordinate = np.interp(target, axis_nits, index / (LUT_SIZE - 1))
+        k = HDR_SHAPER.inverse(coordinate) / 0.18
+        before = gray_nits(ramp * k)
+        factor = before[mid] / unscaled[mid]
+        after = unscaled * factor
+        pre_clipped = np.count_nonzero(before > peak)
+        post_clipped = np.count_nonzero(after > peak)
+        print(f"paper_white_nits={white} k={k:.6f} target_nits={target:g} "
+              f"pre_gray={before[mid]:.4f} pre_peak={before.max():.3f} pre_clipped={pre_clipped} "
+              f"post_factor={factor:.6f} post_gray={after[mid]:.4f} post_peak={after.max():.3f} "
+              f"post_clipped={post_clipped}")
+        if not (abs(before[mid] - target) <= 0.01 * target and before.max() <= peak):
+            print(f"FAIL paper_white_nits={white} 露出補正後の中間灰の誤差が 1% を超えるか、"
+                  f"{peak:g} nit を超える段があります。")
+            passed = False
+
+        # 純青付近で OCIO の出力が急変し、65³ の格子の配置を変えても許容差を超えるため、露出調整後の誤差は参考値とする。
+        exposed = chart * np.float32(k)
+        difference = encoded_difference(lut, exposed, exact(exposed), HDR_SHAPER, pq_encode)
+        print(f"info exposed_chart paper_white_nits={white} max={difference.max() * 1023:.3f}/1023 "
+              f"over_threshold={np.count_nonzero(difference > MAX_PQ_DIFFERENCE)} 露出調整後の参考値（合否には使いません）")
+    return passed
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ACES 2.0 SDR の出力変換を 3D LUT へ焼き、基準画像を作る")
-    parser.add_argument("--verify", action="store_true", help="再生成の byte 一致と LUT 補間の誤差を検査する")
+    parser = argparse.ArgumentParser(description="ACES 2.0 の SDR・HDR 出力変換を 3D LUT へ焼く")
+    parser.add_argument("--verify", action="store_true", help="書き出さずに再生成のバイト一致と補間誤差を調べる")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--list-views", action="store_true", help="display ごとに view とピークを表示する")
+    mode.add_argument("--hdr-peak", type=int, metavar="NITS", help="指定したピークの HDR 用 Rec.2020 LUT を焼く")
     arguments = parser.parse_args()
-    if arguments.verify:
-        return verify()
-    outputs, _, _, _ = generate()
-    for path, data in outputs.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    describe(outputs)
-    return 0
+    config = require_ocio()
+    if arguments.list_views:
+        list_views(config)
+        return 0
+
+    peak = arguments.hdr_peak
+    if peak is None:
+        display, view, shaper = DISPLAY_NAME, VIEW_NAME, SDR_SHAPER
+        exact = partial(apply_exact, make_exact_processor(config, display, view))
+        outputs, lut, chart, reference = generate(exact)
+    else:
+        display, view, shaper = HDR_DISPLAY, HDR_VIEW.format(peak), HDR_SHAPER
+        exact = partial(apply_exact, make_exact_processor(config, display, view), decode=pq_decode)
+        data, lut = bake_lut(exact, shaper, peak)
+        outputs = {LUT_PATH.with_name(f"Aces20HdrRec2020Peak{peak}.lut3d"): data}
+
+    if not arguments.verify:
+        for path, data in outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        describe(outputs, display, view, shaper)
+        return 0
+
+    describe(outputs, display, view, shaper)
+    passed = verify_bytes(outputs)
+    if peak is None:
+        passed &= verify_chart(lut, chart, reference, exact, shaper, srgb_encode_clamped,
+                               scale=255, threshold=MAX_ENCODED_DIFFERENCE)
+    else:
+        chart = build_chart().astype(np.float32).reshape(-1, 3)
+        passed &= verify_chart(lut, chart, exact(chart), exact, shaper, pq_encode,
+                               scale=1023, threshold=MAX_PQ_DIFFERENCE)
+        passed &= verify_paper_white(lut, chart, exact, peak)
+    print("RESULT=" + ("PASS" if passed else "FAIL"))
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

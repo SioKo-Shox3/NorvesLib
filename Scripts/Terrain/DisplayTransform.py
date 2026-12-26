@@ -43,6 +43,7 @@ OPERATOR_UNCHARTED2 = 2
 OPERATOR_EXPOSURE = 3
 OPERATOR_ACES20_LUT = 4
 OPERATOR_NEUTRAL_LINEAR = 5
+OPERATOR_ACES20_HDR_LUT = 6
 
 # ACES 2.0 LUT の shaper（tonemapping.frag・Scripts/BakeAcesOutputLut.py と同じ固定値）
 ACES_LUT_MAGIC = b"NLUT3D01"
@@ -251,6 +252,8 @@ def params_from_capture(meta):
     post = meta.get("post")
     display = meta.get("display", {})
     if post and post.get("tone_map_recorded"):
+        if int(post["tone_map_operator"]) == OPERATOR_ACES20_HDR_LUT:
+            raise UnsupportedDisplay("ACES 2.0 HDR LUT の表示変換には対応していません")
         params = {
             "operator": int(post["tone_map_operator"]),
             "bypass": bool(post.get("tone_map_bypass", False)),
@@ -321,8 +324,10 @@ def tone_mapping_pass(exposed, params, lut=None):
         mapped = tonemap_aces20_lut(exposed, lut if lut is not None else load_aces_lut())
     elif operator == OPERATOR_NEUTRAL_LINEAR:
         mapped = tonemap_neutral_linear(exposed)
-    else:
+    elif operator == OPERATOR_EXPOSURE:
         mapped = tonemap_exposure(exposed)
+    else:
+        raise UnsupportedDisplay(f"トーンマップの演算子 {operator} には対応していません")
     result = mapped.astype(np.float32)
     if operator != OPERATOR_ACES20_LUT:
         color_filter = np.array(params["color_filter"], dtype=np.float32)

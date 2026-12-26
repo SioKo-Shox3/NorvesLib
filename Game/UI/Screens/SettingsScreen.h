@@ -2,6 +2,7 @@
 #pragma once
 
 #include "DisplaySettingsModel.h"
+#include "HdrCalibrationPanel.h"
 #include "RebindController.h"
 #include "SettingsModel.h"
 #include "Delegate/Delegate.h"
@@ -41,7 +42,7 @@ namespace Game::UI
         enum class ERow : uint8_t
         {
             Heading, Volume, Scale, Borderless, Monitor, Resolution, VSync, FrameLimit,
-            HdrMode, PaperWhite, Language, Binding, Accessibility, ColorVisionMode, OutlineMode, OutlineOccluded,
+            HdrMode, PaperWhite, HdrCalibration, Language, Binding, Accessibility, ColorVisionMode, OutlineMode, OutlineOccluded,
             PromptTheme, Extra
         };
         struct Row
@@ -54,6 +55,7 @@ namespace Game::UI
 
         bool SaveSettings();
         void Back();
+        void EndCalibration(bool bCommit);
         void BuildRows(bool bEnabled);
         void DrawRow(const NorvesLib::Core::UI::UiScreenTickContext& context, const Row& row,
                      const NorvesLib::Core::UI::UiRect& box, float& uiScale, bool& bUiScaleChanged);
@@ -62,14 +64,16 @@ namespace Game::UI
         NorvesLib::Core::Container::Span<const SettingsExtraRow> m_ExtraRows;
         SettingsModel m_Model;
         DisplaySettingsModel m_Display;
+        HdrCalibrationPanel m_Calibration;
         RebindController m_Rebind;
         NorvesLib::Core::Container::VariableArray<Row> m_Rows;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::UI::UiWidgetId> m_EnabledIds;
         NorvesLib::Core::UI::UiScrollListState m_Scroll;
-        NorvesLib::Core::UI::UiWidgetId m_CaptureId = NorvesLib::Core::UI::kInvalidUiWidgetId;
+        NorvesLib::Core::UI::UiWidgetId m_FocusRowId = NorvesLib::Core::UI::kInvalidUiWidgetId;
         NorvesLib::Core::Identity m_Error;
         EChoice m_Choice = EChoice::None;
         bool m_bNeedsInitialFocus = false;
         bool m_bCancelCapture = false;
+        bool m_bCancelCalibration = false;
     };
 } // namespace Game::UI

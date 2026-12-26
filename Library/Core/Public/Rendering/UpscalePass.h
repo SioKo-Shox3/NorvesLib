@@ -76,8 +76,8 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_LinearSampler;
         // 共有の記述子セットのレイアウト（記述子セットは Execute ごとにフレームの持ち主から借りる）
         RHI::DescriptorSetLayoutPtr m_DescriptorSetLayout;
-        // 持ち主の無い文脈（RenderingCoordinator を通さない検査）で作った使い回さない記述子セット。
-        // 提出の完了を知る手段が無いので、パスを手放すまで持つ
+        // フレームの持ち主がいない場合は提出の完了が分からないため、定数と記述子セットを再利用せずパスが保持する。
+        Container::VariableArray<RHI::BufferPtr> m_UnownedBuffers;
         Container::VariableArray<RHI::DescriptorSetPtr> m_UnownedDescriptorSets;
         RHI::IDevice *m_Device = nullptr;
         const FXAAPass* m_InputPass = nullptr;

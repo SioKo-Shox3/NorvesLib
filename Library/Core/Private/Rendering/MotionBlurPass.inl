@@ -503,8 +503,7 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        const bool bSizeChanged = !m_GatherTexture || m_CurrentWidth != width ||
-                                  m_CurrentHeight != height || m_CurrentFormat != format;
+        const bool bSizeChanged = !HasResourcesFor(width, height, format);
         if (bSizeChanged)
         {
             m_TileMaxPipeline.reset();
@@ -555,7 +554,7 @@ namespace NorvesLib::Core::Rendering
                                     : RHI::PipelinePtr{};
             if (!m_TileMaxPipeline || !m_GatherPipeline || !m_ResolvePipeline)
             {
-                NORVES_LOG_ERROR("MotionBlurPass", "Failed to create textures, framebuffers or pipelines");
+                NORVES_LOG_ERROR("MotionBlurPass", "テクスチャ・フレームバッファ・パイプラインの作成に失敗しました");
                 m_TileMaxPipeline.reset();
                 m_TileMaxFramebuffer.reset();
                 m_TileMaxRenderPass.reset();
@@ -578,7 +577,7 @@ namespace NorvesLib::Core::Rendering
             m_FramebufferSceneColorTexture = m_ResolveFramebuffer ? sceneColor.get() : nullptr;
             if (!m_ResolveFramebuffer)
             {
-                NORVES_LOG_ERROR("MotionBlurPass", "Failed to create scene color framebuffer");
+                NORVES_LOG_ERROR("MotionBlurPass", "SceneColor のフレームバッファの作成に失敗しました");
                 return false;
             }
         }

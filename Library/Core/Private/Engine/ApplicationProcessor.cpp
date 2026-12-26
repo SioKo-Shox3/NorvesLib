@@ -766,6 +766,23 @@ namespace
         return true;
     }
 
+    // --quality-tier=high|medium|low
+    bool TryParseQualityTierOption(
+        const String& argument,
+        NorvesLib::Core::Rendering::QualityTier& outTier,
+        bool& bMatched)
+    {
+        const String prefix = TEXT("--quality-tier=");
+        bMatched = argument.size() >= prefix.size() &&
+                   argument.substr(0, prefix.size()) == prefix;
+        if (!bMatched)
+        {
+            return false;
+        }
+        const String value = argument.substr(prefix.size());
+        return NorvesLib::Core::Rendering::TryParseQualityTierName(value.c_str(), outTier);
+    }
+
     // --tone-map=aces|aces20-lut
     bool TryParseToneMapOption(
         const String& argument,
@@ -1645,6 +1662,8 @@ namespace NorvesLib::Core::Engine
         bool bInvalidPointShadowMethod = false;
         uint32_t vsmPoolPages = 0u;
         bool bInvalidVsmPoolPages = false;
+        Rendering::QualityTier qualityTier = Rendering::QualityTier::High;
+        bool bInvalidQualityTier = false;
         Rendering::ToneMappingOperator toneMapOperator = Rendering::ToneMappingOperator::ACES;
         bool bToneMapOperatorRequested = false;
         float filmGrainStrength = 0.0f;
@@ -1990,6 +2009,19 @@ namespace NorvesLib::Core::Engine
             {
                 bInvalidVsmPoolPages = true;
                 LOG_ERROR("ApplicationProcessor の起動引数 --vsm-pool-pages の値が不正です: 1 以上の整数にしてください");
+            }
+
+            // --quality-tier=high|medium|low: 描画品質のティア(既定は high)。不正な値は起動時のエラー
+            bool bMatchedQualityTier = false;
+            if (TryParseQualityTierOption(args[i], qualityTier, bMatchedQualityTier))
+            {
+                LOG_INFO("ApplicationProcessor の起動引数: quality_tier=%s",
+                         Rendering::GetQualityTierName(qualityTier));
+            }
+            else if (bMatchedQualityTier)
+            {
+                bInvalidQualityTier = true;
+                LOG_ERROR("ApplicationProcessor の起動引数 --quality-tier の値が不正です: 'high'・'medium'・'low' のどれかにしてください");
             }
 
             // --shadow-probe: 太陽の影の標本のパスを足す（統計が有効な構成のみ。Release では無視される）。
@@ -2407,7 +2439,7 @@ namespace NorvesLib::Core::Engine
             LOG_WARNING("ApplicationProcessor runtime option --wait-for-asset-settle ignored without --exit-after-rendered-frames");
         }
 
-        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages)
+        if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages || bInvalidQualityTier)
         {
             return FailStartup("invalid_shadow_settings");
         }
@@ -2551,12 +2583,23 @@ namespace NorvesLib::Core::Engine
             renderSettings.PointLightShadowMethod = pointShadowMethod;
             renderSettings.VsmPoolPages = vsmPoolPages;
 
+            // 描画品質の表を読み、起動時のティアの設定を初期化に渡す。表を読めないときは既定の表で続ける（警告は QualityManager が出す）。
+            {
+                Asset::AssetFileReader qualityReader;
+                auto& qualityManager = NorvesLib::Core::GEngine.GetQualityManager();
+                qualityManager.LoadTable(qualityReader);
+                qualityManager.SetInitialTier(qualityTier);
+                renderSettings.InitialQualitySettings = qualityManager.GetCurrentSettings();
+            }
+
             if (!GEngine->GetRenderWorld().Initialize(renderSettings))
             {
                 LOG_ERROR("Failed to initialize RenderWorld");
                 return FailStartup("render_world_initialize_failed");
             }
             GApplicationLifecycleState.bRenderWorld = true;
+            // 実行中のティアの切り替えを、RenderWorld がフレームの境目で取り出せるようにつなぐ
+            GEngine->GetRenderWorld().SetQualityManager(&NorvesLib::Core::GEngine.GetQualityManager());
 #if NORVES_ENABLE_STATS
             Rendering::FrameDiagnosticsSettings diagnostics;
             const String perfTracePrefix = TEXT("--perf-trace=");
@@ -2805,6 +2848,9 @@ namespace NorvesLib::Core::Engine
         {
             registry->CloseInitializationWindow();
         }
+
+        // アプリ側と各機能の登録が済んだので、表の追加設定の未登録のキーをここで 1 回だけ警告する。
+        NorvesLib::Core::GEngine.GetQualityManager().ReportUnregisteredExtraKnobs();
 
         if (!bSkipWarmup)
         {
@@ -3233,6 +3279,7 @@ namespace NorvesLib::Core::Engine
             // レンダリングシステムをシャットダウン
             if (lifecycle.bRenderWorld)
             {
+                GEngine->GetRenderWorld().SetQualityManager(nullptr);
                 GEngine->GetRenderWorld().Shutdown();
                 lifecycle.bRenderWorld = false;
             }

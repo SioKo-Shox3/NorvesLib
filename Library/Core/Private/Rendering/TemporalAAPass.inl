@@ -606,9 +606,7 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        const bool bSizeChanged = !m_HistoryTextures[0] || !m_ReactiveHistoryTextures[0] ||
-                                  !m_ReactiveHistoryTextures[1] || m_CurrentWidth != width ||
-                                  m_CurrentHeight != height || m_CurrentFormat != format;
+        const bool bSizeChanged = !HasResourcesFor(width, height, format);
         if (bSizeChanged)
         {
             // 寸法・形式が変わったら履歴を作り直し、次のフレームは現在の色だけを使う。

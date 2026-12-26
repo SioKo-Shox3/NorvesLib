@@ -481,6 +481,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/LetterboxPassGpuTypes.h
     Private/Rendering/BloomPass.cpp
     Private/Rendering/SSAOPass.cpp
+    Private/Rendering/QualityManager.cpp
     Private/Rendering/FXAAPass.cpp
     Private/Rendering/UpscalePass.cpp
     Private/Rendering/SSRPass.cpp
@@ -1070,6 +1071,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
+    Public/Rendering/QualitySettings.h
+    Public/Rendering/QualityManager.h
     Public/Rendering/FXAAPass.h
     Public/Rendering/UpscalePass.h
     Public/Rendering/SSRPass.h

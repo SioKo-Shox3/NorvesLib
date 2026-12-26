@@ -432,7 +432,7 @@ namespace NorvesLib::Core::Rendering
     MegaGeometryPass::MegaGeometryPass(const MegaGeometryPassSettings &settings)
         : m_Settings(settings)
     {
-        // 撮り比べ用に、LODの段を選ぶ誤差の閾値（画素）を環境変数で替えられるようにする。
+        // 撮り比べ用に環境変数で指定した LOD の誤差の閾値（画素）は、品質ティアを切り替えても維持する。
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -448,6 +448,7 @@ namespace NorvesLib::Core::Rendering
             if (end != value && *end == '\0' && std::isfinite(threshold) && threshold > 0.0f)
             {
                 m_Settings.LODBias = threshold;
+                m_bLODBiasFromEnvironment = true;
                 // 撮影の照合が差し替えの効きを確かめる行
                 NORVES_LOG_INFO("MegaGeometryPass", "MEGA_LOD_ERROR_PX threshold=%.3f source=env",
                                 static_cast<double>(threshold));
@@ -548,6 +549,20 @@ namespace NorvesLib::Core::Rendering
         if (IsInitialized())
         {
             Shutdown();
+        }
+    }
+
+    void MegaGeometryPass::SetLODBias(float bias)
+    {
+        if (!std::isfinite(bias) || bias <= 0.0f)
+        {
+            NORVES_LOG_WARNING("MegaGeometryPass", "LOD の誤差の閾値には正の有限値を指定してください。現在の値を維持します（指定値=%g）",
+                               static_cast<double>(bias));
+            return;
+        }
+        if (!m_bLODBiasFromEnvironment)
+        {
+            m_Settings.LODBias = bias;
         }
     }
 

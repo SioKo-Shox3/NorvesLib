@@ -28,6 +28,7 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/MegaGeometry/GeometryPageLayout.h"
@@ -119,6 +120,57 @@ namespace NorvesLib::Core::Rendering
                 WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Ddgi);
             }
             return volume;
+        }
+
+        DDGIVolumeParameters ScaleDDGIProbeDensity(const DDGIVolumeParameters& volume, float scale)
+        {
+            if (scale >= 1.0f)
+            {
+                return volume;
+            }
+
+            // 格子の両端を保ち、プローブを減らした軸だけ間隔を広げる。
+            const auto scaleAxis = [scale](uint32_t& count, float& spacing)
+            {
+                if (count < 2u)
+                {
+                    return;
+                }
+                const uint32_t newCount = std::max(2u, static_cast<uint32_t>(count * scale + 0.5f));
+                if (newCount < count)
+                {
+                    spacing = spacing * (count - 1u) / (newCount - 1u);
+                    count = newCount;
+                }
+            };
+
+            DDGIVolumeParameters scaled = volume;
+            scaleAxis(scaled.ProbeCountX, scaled.ProbeSpacing.x);
+            scaleAxis(scaled.ProbeCountY, scaled.ProbeSpacing.y);
+            scaleAxis(scaled.ProbeCountZ, scaled.ProbeSpacing.z);
+            return scaled;
+        }
+
+        void LimitPointShadowLights(PointShadowSnapshot& snapshot, uint32_t maxLights)
+        {
+            maxLights = std::min(maxLights, PointShadowMaxLights);
+            if (snapshot.LightCount > maxLights)
+            {
+                // カメラに近い順に並んでいるので、先頭から上限までを残す。
+                snapshot.LightCount = maxLights;
+                for (uint32_t i = maxLights; i < PointShadowMaxLights; ++i)
+                {
+                    snapshot.Lights[i] = PointShadowLightSnapshot{};
+                }
+            }
+        }
+
+        void ApplyTemporalAAPermission(CameraProxy& camera, bool bAllowed)
+        {
+            if (!bAllowed && camera.AntiAliasing == CameraAntiAliasingMode::TemporalAA)
+            {
+                camera.AntiAliasing = CameraAntiAliasingMode::FXAA;
+            }
         }
 
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
@@ -3071,6 +3123,8 @@ namespace NorvesLib::Core::Rendering
         {
             return true;
         }
+        m_QualitySettings = settings.InitialQualitySettings;
+        RefreshEffectiveGISettings();
 
         m_bRayTracingForcedOff = !ResolveRayTracingEnabled();
 #if NORVES_BUILD_DEVELOPMENT
@@ -3126,7 +3180,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
-        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        m_RequestedDDGIVolume = SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, capabilities.RayTracing);
+        RefreshEffectiveGISettings();
         if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
             !MakeRTGIRayQueryCapability(capabilities).IsUsable())
         {
@@ -3587,6 +3642,7 @@ namespace NorvesLib::Core::Rendering
             m_MainSceneView->SetVsmPoolPages(settings.VsmPoolPages);
             m_MainSceneView->SetupDeferredPipeline(&m_SceneRenderer, settings.RasterDirectBrdfMode, settings.VisibilityBuffer,
                                                       settings.SwRaster, settings.SwRasterMaxPixels);
+            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
             NORVES_LOG_INFO("RenderingCoordinator", "Deferred pipeline configured on MainSceneView");
         }
 
@@ -5222,6 +5278,105 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
+    {
+        const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
+        Container::VariableArray<TemporalAATargetExtent> taaTargets;
+        bool bDrawMainSceneView = bApplyToSceneView && m_MainSceneView->IsEnabled();
+        if (bDrawMainSceneView)
+        {
+            const bool bEnablingTAA = !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled;
+            const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
+            const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
+            CameraProxy mainCamera = m_MainCamera;
+            ApplyTemporalAAPermission(mainCamera, settings.TAA.bEnabled);
+            const CameraProxy* activeMainCamera = m_bCameraSet ? &mainCamera : nullptr;
+            const auto usesTemporalAA = [bForced = m_MainSceneView->IsTemporalAAForced()](const CameraProxy* camera)
+            {
+                return camera && (bForced || camera->AntiAliasing == CameraAntiAliasingMode::TemporalAA);
+            };
+
+            const auto& views = m_Screen.GetViews();
+            const auto mainView = std::find(views.begin(), views.end(), m_MainSceneView);
+            const uint32_t viewIndex = static_cast<uint32_t>(mainView - views.begin());
+            const uint32_t viewportCount = mainView != views.end() ? m_MainSceneView->GetViewportCount() : 0u;
+            bool bHasDrawableViewport = false;
+            for (uint32_t viewportIndex = 0u; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = m_MainSceneView->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto plan = BuildViewportRenderPlan(*viewport, viewIndex, viewportIndex, m_RenderWidth, m_RenderHeight,
+                                                    resolveCamera, fallbackCamera);
+                ApplyTemporalAAPermission(plan.Camera, settings.TAA.bEnabled);
+                if (!plan.HasDrawableExtent())
+                {
+                    continue;
+                }
+                bHasDrawableViewport = true;
+                if (!bEnablingTAA)
+                {
+                    break;
+                }
+
+                // 描画時と同じく、計画にカメラがなければパケットの主カメラを使う。
+                const CameraProxy* camera = plan.bHasCamera ? &plan.Camera : activeMainCamera;
+                if (plan.DebugMode == DebugViewMode::Normal && usesTemporalAA(camera))
+                {
+                    taaTargets.push_back({static_cast<uint32_t>(plan.PixelRect.Width),
+                                          static_cast<uint32_t>(plan.PixelRect.Height)});
+                    // 同じフレームで TAA の履歴を使えるのは最初の対象だけ。
+                    break;
+                }
+            }
+
+            if (!bHasDrawableViewport)
+            {
+                // 描けるビューポートがなければ、足りない資源は各パスが最初の描画で作る。
+                bDrawMainSceneView = false;
+            }
+        }
+
+        // 有効に戻すパスの判定には切り替え前の設定も使う。
+        const bool bEnablesUncreatedPasses = bDrawMainSceneView && QualityTierEnablesUncreatedPasses(
+            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight, taaTargets);
+
+        const RHI::DeviceCapabilities noDeviceCapabilities{};
+        const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;
+        const EffectiveGIState previousGI = ResolveEffectiveGIState(capabilities);
+        m_QualitySettings = settings;
+        RefreshEffectiveGISettings();
+
+        // パストレーシングにはラスタの影・照明・Bloom が無い。設定は保持し、ウォームアップは省く。
+        if (!bApplyToSceneView)
+        {
+            return false;
+        }
+
+        const EffectiveGIState currentGI = ResolveEffectiveGIState(capabilities);
+        const DDGIVolumeParameters& previousDDGI = previousGI.DDGIVolume;
+        const DDGIVolumeParameters& currentDDGI = currentGI.DDGIVolume;
+        const bool bProbeCountChanged = previousDDGI.bEnabled && currentDDGI.bEnabled &&
+                                        (previousDDGI.ProbeCountX != currentDDGI.ProbeCountX ||
+                                         previousDDGI.ProbeCountY != currentDDGI.ProbeCountY ||
+                                         previousDDGI.ProbeCountZ != currentDDGI.ProbeCountZ);
+        const bool bGIChanged = previousGI.bRTGIActive != currentGI.bRTGIActive ||
+                                previousDDGI.bEnabled != currentDDGI.bEnabled || bProbeCountChanged;
+
+        // 次のパケットの元になる光源表から、同じ選び方で点光源を数える。
+        // UpdatePacketLights がこの表に加える空の方向光は、点光源の選択に影響しない。
+        PointShadowSnapshot pointShadows;
+        BuildPointShadowSnapshot(m_MainSceneView->GetLightProxies(), m_bCameraSet ? &m_MainCamera : nullptr, pointShadows);
+        LimitPointShadowLights(pointShadows, m_QualitySettings.Shadow.MaxPointLights);
+
+        const bool bRebuild = bEnablesUncreatedPasses || (bDrawMainSceneView && QualityTierRequiresActivePassResources(
+            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged));
+        ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
+        return bRebuild;
+    }
+
     bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)
     {
         if (frameCount == 0 || !m_bInitialized || !m_MainSceneView || !m_MainSceneView->IsEnabled() ||
@@ -5271,7 +5426,7 @@ namespace NorvesLib::Core::Rendering
         const CameraProxy savedPreviousCamera = m_PreviousMainCamera;
         const uint64_t savedPreviousCameraFrame = m_PreviousMainCameraFrameNumber;
         const bool bSavedPreviousCameraValid = m_bPreviousMainCameraValid;
-        const bool bSavedRTGI = IsRTGIEnabled();
+        const bool bSavedRTGI = IsRTGIRequested();
         const bool bSavedTAA = m_MainSceneView->IsTemporalAAForced();
         const double savedLastFrameTime = m_LastFrameTime;
         const double savedTotalTime = m_TotalTime;
@@ -5350,6 +5505,7 @@ namespace NorvesLib::Core::Rendering
                 bWarmupRTGI = !m_bRayTracingForcedOff &&
                               MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable();
                 SetRTGIEnabled(bWarmupRTGI);
+                bWarmupRTGI = IsRTGIEnabled();
                 m_TotalTime = 0.0;
                 m_bFixedFrameTimePending = false;
 
@@ -5695,16 +5851,8 @@ namespace NorvesLib::Core::Rendering
     {
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
-        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff)
-        {
-            ddgiVolume.bEnabled = false;
-        }
-        packet.Scene.SetDDGIVolumeParameters(
-            SanitizeDDGIVolumeParametersForRHI(
-                ddgiVolume,
-                capabilities.RayTracing.bAccelerationStructure,
-                capabilities.RayTracing.bRayQuery));
+        const EffectiveGIState gi = ResolveEffectiveGIState(capabilities);
+        packet.Scene.SetDDGIVolumeParameters(gi.DDGIVolume);
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
         packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
@@ -5722,7 +5870,7 @@ namespace NorvesLib::Core::Rendering
         packet.Scene.AerialPerspective = m_AerialPerspective;
         packet.Scene.CloudLayer = m_CloudLayer;
         packet.Scene.CloudShadow = m_CloudShadow;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        packet.bRTGIEnabled = gi.bPacketRTGIEnabled;
         packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
 
         // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
@@ -6039,6 +6187,7 @@ namespace NorvesLib::Core::Rendering
                                          ? static_cast<float>(m_RenderWidth) / static_cast<float>(m_RenderHeight)
                                          : mainCamera.AspectRatio;
                 ResolveCameraLens(mainCamera, aspect);
+                ApplyTemporalAAPermission(mainCamera, m_QualitySettings.TAA.bEnabled);
                 m_CurrentPacket->Scene.MainCamera = mainCamera;
                 m_CurrentPacket->bHasMainCamera = true;
             }
@@ -6090,6 +6239,7 @@ namespace NorvesLib::Core::Rendering
                                          ? &m_CurrentPacket->Scene.MainCamera
                                          : nullptr,
                                      m_CurrentPacket->PointShadows);
+            LimitPointShadowLights(m_CurrentPacket->PointShadows, m_QualitySettings.Shadow.MaxPointLights);
 
             m_CurrentPacket->DrawCommands.clear();
             m_CurrentPacket->DrawCommands.reserve(m_MaxDrawCallsPerFrame);
@@ -6238,6 +6388,10 @@ namespace NorvesLib::Core::Rendering
                                                                           canvasView ? GetCanvasHeight() : m_RenderHeight,
                                                                           resolveCamera,
                                                                           fallbackCamera);
+                if (!m_bWarmupFrameInProgress)
+                {
+                    ApplyTemporalAAPermission(viewportPlan.Camera, m_QualitySettings.TAA.bEnabled);
+                }
                 if (m_bWarmupFrameInProgress)
                 {
                     viewportPlan.DebugMode = DebugViewMode::Normal;
@@ -7482,6 +7636,11 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
+        if (FindActiveHdrTestPattern(viewContext))
+        {
+            // HDR10 の符号化で矩形を切り詰めないよう、このフレームの提示上限だけを変える。
+            viewContext.PeakNits = HdrTestPattern::MaxNits;
+        }
         viewContext.ExtensionFrame = RenderExtensionFrameInfo{
             packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
             renderedObjectHistory.PreviousRenderedTotalTime,
@@ -8350,21 +8509,57 @@ namespace NorvesLib::Core::Rendering
         m_SkyAtmosphere = parameters;
     }
 
+    void RenderingCoordinator::RefreshEffectiveGISettings()
+    {
+        m_bRTGIEnabled = m_bRTGIRequested && m_QualitySettings.GI.bRTGI;
+        m_DDGIVolume = m_RequestedDDGIVolume;
+        if (!m_QualitySettings.GI.bDDGI)
+        {
+            m_DDGIVolume.bEnabled = false;
+        }
+        else if (m_DDGIVolume.bEnabled)
+        {
+            m_DDGIVolume = ScaleDDGIProbeDensity(m_DDGIVolume, m_QualitySettings.GI.DDGIProbeScale);
+        }
+    }
+
+    // パケットの組み立てと、品質ティアの切り替え時にウォームアップが必要かどうかの判定に使う。
+    RenderingCoordinator::EffectiveGIState RenderingCoordinator::ResolveEffectiveGIState(
+        const RHI::DeviceCapabilities& capabilities) const
+    {
+        EffectiveGIState state;
+        state.bPacketRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        state.bRTGIActive = state.bPacketRTGIEnabled && MakeRTGIRayQueryCapability(capabilities).IsUsable();
+
+        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
+        if (m_bRayTracingForcedOff)
+        {
+            ddgiVolume.bEnabled = false;
+        }
+        state.DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
+            ddgiVolume,
+            capabilities.RayTracing.bAccelerationStructure,
+            capabilities.RayTracing.bRayQuery);
+        return state;
+    }
+
     void RenderingCoordinator::SetDDGIVolumeParameters(
         const DDGIVolumeParameters& parameters)
     {
-        m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
+        m_RequestedDDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            m_DDGIVolume =
-                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
+            m_RequestedDDGIVolume =
+                SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
+        RefreshEffectiveGISettings();
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
-        m_bRTGIEnabled = bEnabled;
-        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+        m_bRTGIRequested = bEnabled;
+        RefreshEffectiveGISettings();
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff && m_Device &&
             !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
         {
             WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);

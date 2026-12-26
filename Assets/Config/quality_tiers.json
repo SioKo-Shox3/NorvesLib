@@ -1,0 +1,53 @@
+{
+  "schema": "quality_tiers.v1",
+  "tiers": {
+    "high": {
+      "targets": { "fps": null, "width": null, "height": null, "minimum_spec": null },
+      "render_scale_range": { "min": 1.0, "max": 1.0 },
+      "dynamic_resolution": { "enabled": false, "target_gpu_ms": null, "steps": 4 },
+      "shadow": { "resolution": 2048, "max_distance": 0.0, "point_resolution": 512, "max_point_lights": 4 },
+      "gi": { "rtgi": true, "ddgi": true, "ddgi_probe_scale": 1.0 },
+      "ao": { "enabled": true, "slices": 2, "samples": 4 },
+      "ssr": { "enabled": true, "max_steps": 64 },
+      "bloom": { "mip_count": 6 },
+      "dof": { "enabled": true, "wide_sample_count": 48 },
+      "motion_blur": { "enabled": true },
+      "taa": { "enabled": true },
+      "volumetrics": { "steps": 32, "fog_only_steps": 24 },
+      "lod_bias": 1.0,
+      "extra_knobs": {}
+    },
+    "medium": {
+      "targets": { "fps": null, "width": null, "height": null, "minimum_spec": null },
+      "render_scale_range": { "min": 0.75, "max": 1.0 },
+      "dynamic_resolution": { "enabled": false, "target_gpu_ms": null, "steps": 4 },
+      "shadow": { "resolution": 1024, "max_distance": 200.0, "point_resolution": 256, "max_point_lights": 2 },
+      "gi": { "rtgi": false, "ddgi": true, "ddgi_probe_scale": 0.5 },
+      "ao": { "enabled": true, "slices": 2, "samples": 3 },
+      "ssr": { "enabled": true, "max_steps": 32 },
+      "bloom": { "mip_count": 5 },
+      "dof": { "enabled": true, "wide_sample_count": 24 },
+      "motion_blur": { "enabled": true },
+      "taa": { "enabled": true },
+      "volumetrics": { "steps": 24, "fog_only_steps": 18 },
+      "lod_bias": 1.5,
+      "extra_knobs": {}
+    },
+    "low": {
+      "targets": { "fps": null, "width": null, "height": null, "minimum_spec": null },
+      "render_scale_range": { "min": 0.5, "max": 1.0 },
+      "dynamic_resolution": { "enabled": false, "target_gpu_ms": null, "steps": 4 },
+      "shadow": { "resolution": 1024, "max_distance": 60.0, "point_resolution": 256, "max_point_lights": 1 },
+      "gi": { "rtgi": false, "ddgi": false, "ddgi_probe_scale": 0.5 },
+      "ao": { "enabled": true, "slices": 2, "samples": 2 },
+      "ssr": { "enabled": false, "max_steps": 16 },
+      "bloom": { "mip_count": 4 },
+      "dof": { "enabled": false, "wide_sample_count": 24 },
+      "motion_blur": { "enabled": false },
+      "taa": { "enabled": false },
+      "volumetrics": { "steps": 16, "fog_only_steps": 12 },
+      "lod_bias": 2.0,
+      "extra_knobs": {}
+    }
+  }
+}

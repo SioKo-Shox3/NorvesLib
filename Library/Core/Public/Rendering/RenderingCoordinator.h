@@ -12,6 +12,7 @@
 #include "RenderExtension/RenderExtensionData.h"
 #include "ViewRenderContext.h"
 #include "Rendering/DDGIVolume.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/AutoExposure.h"
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
@@ -146,6 +147,8 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
         HdrPresentationSettings HdrPresentation;
     };
 
@@ -326,6 +329,15 @@ namespace NorvesLib::Core::Rendering
          *         箱を用意できない場合なども false。
          */
         bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
+         * @brief 描画品質のティアの設定を適用する（GameThread。描画スレッドと GPU の完了を待った後のフレームの境目で呼ぶ）
+         * @return 資源の作り直しを伴う重い切り替えなら true。呼び出し側はその後に RunWarmupFrames を回す。
+         *         主の SceneView に描けるビューポートがないときは、ほかの View が描くかを調べず、必ず false を返す。
+         *         その場合もティアの値は各パスへ写す。足りない資源は各パスが最初の描画で作る。
+         */
+        bool ApplyQualityTier(const QualityTierSettings& settings);
+        const QualityTierSettings& GetQualitySettings() const { return m_QualitySettings; }
 
         /**
          * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
@@ -525,14 +537,20 @@ namespace NorvesLib::Core::Rendering
         void SetSkyAtmosphere(const SkyAtmosphereParameters& parameters);
 
         /**
-         * @brief DDGIプローブボリュームを次のFramePacketへ公開する
+         * @brief シーンが要求する DDGI プローブボリュームを設定する。
          */
         void SetDDGIVolumeParameters(const DDGIVolumeParameters& parameters);
+        /** @brief シーンの要求に描画品質のティアの許可とプローブ数の倍率を適用した値を返す。 */
         DDGIVolumeParameters GetDDGIVolumeParameters() const { return m_DDGIVolume; }
+        /** @brief シーンが要求した値を返す。退避して後で SetDDGIVolumeParameters で戻すときはこちらを使う。 */
+        DDGIVolumeParameters GetRequestedDDGIVolumeParameters() const { return m_RequestedDDGIVolume; }
 
-        /** @brief RTGIを次のFramePacketへ明示的に有効化または無効化する。 */
+        /** @brief シーンが RTGI を要求するかどうかを設定する。 */
         void SetRTGIEnabled(bool bEnabled);
+        /** @brief シーンの要求に描画品質のティアの許可を適用した値を返す。 */
         bool IsRTGIEnabled() const { return m_bRTGIEnabled; }
+        /** @brief シーンが要求した値を返す。退避して後で SetRTGIEnabled で戻すときはこちらを使う。 */
+        bool IsRTGIRequested() const { return m_bRTGIRequested; }
 
 #if NORVES_BUILD_DEVELOPMENT
         /**
@@ -873,6 +891,18 @@ namespace NorvesLib::Core::Rendering
         friend struct FramePacketWorldFieldSnapshotContractTestAccess;
         friend struct SkyOcclusionSnapshotContractTestAccess;
 
+        /** @brief 要求とティアから有効な RTGI・DDGI を作り直す（GameThread）。 */
+        void RefreshEffectiveGISettings();
+
+        struct EffectiveGIState
+        {
+            bool bPacketRTGIEnabled = false;
+            bool bRTGIActive = false;
+            DDGIVolumeParameters DDGIVolume;
+        };
+
+        EffectiveGIState ResolveEffectiveGIState(const RHI::DeviceCapabilities& capabilities) const;
+
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
         void SnapshotSceneParameters(FramePacket& packet,
@@ -971,6 +1001,9 @@ namespace NorvesLib::Core::Rendering
         CameraProxy m_MainCamera;
         CameraProxy m_PreviousMainCamera;
         SkyAtmosphereParameters m_SkyAtmosphere;
+        // シーンが要求した DDGI プローブボリュームを整えた値。
+        DDGIVolumeParameters m_RequestedDDGIVolume;
+        // シーンの要求と描画品質のティアを合成した DDGI の有効な値。
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
@@ -1018,6 +1051,9 @@ namespace NorvesLib::Core::Rendering
         GpuParticleScene m_GpuParticles;
         RenderExtensionDataStore m_ExtensionData;
         DistortionScene m_Distortions;
+        // シーンが RTGI を要求しているかどうか。
+        bool m_bRTGIRequested = true;
+        // シーンの要求と描画品質のティアを合成した RTGI の有効な値。
         bool m_bRTGIEnabled = true;
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;
@@ -1141,6 +1177,9 @@ namespace NorvesLib::Core::Rendering
         mutable Thread::Mutex m_ShaderReloadReportMutex;
         ShaderReloadReport m_LastShaderReloadReport;
 #endif
+
+        // 描画品質の設定は GameThread だけが読み書きする。
+        QualityTierSettings m_QualitySettings;
 
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;
