@@ -19001,19 +19001,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 既知の限界: 1 回のプレイの途中で敵が作り直されたときの番号は、この項目では扱わない（番号は続きから付く）。
   - 既知の限界: この変更より前に、同じ起動の中で 2 回目以降のプレイから保存したセーブには `enemy:a#2` のような印が残っていることがある。その印は、ロードしても元の敵には付かない。
-- U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
 
-## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
-- Done:
-  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
-- 確かめ:
-  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
-  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
-    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
-    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
-    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
-  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
-- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
-- Notes:
-  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
-  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
+- U1 シルエットの深度の比較とバイアスを深度の規約に合わせる: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P3 遮蔽物に隠れた主人公のシルエットを、逆 Z でも描けるようにする 完了（2026-12-26、run 20261226-071301・反復 1）
+- Done: `HeroSilhouettePass.cpp` の `PrepareTargets` が `DepthConvention::IsReversed()` を見て、パイプラインの深度の設定を選ぶようにした。逆 Z は `Less`・定数 `+4.0`・傾き `+0.125`、標準 Z は今までと同じ `Greater`・`-4.0`・`-0.125`。コメントも両方の規約に合わせた。シルエットの既定（無効）・色・不透明度・描く対象・シェーダー・ほかのパスは変えていない。
+- 手計算（近方面 0.1 m・遠方面 1000 m、主人公 10 m、遮蔽物 5 m。バイアスは定数の分だけ。傾きの分も同じ向きに足されるので、遮蔽物の無い所の結果は変わらない）:
+
+  | 規約 | 主人公の深度 | バイアスの後 | 遮蔽物の深度 | 遮蔽物の後ろ | 遮蔽物なし（自分の深度と比べる） |
+  |---|---|---|---|---|---|
+  | 逆 Z | 0.00990099 | 主人公の深度 + 3.7e-9 | 0.01990199 | 主人公 < 遮蔽物なので `Less` を通る（描く） | 自分より大きいので `Less` を通らない（描かない） |
+  | 標準 Z | 0.99009901 | 主人公の深度 − 2.4e-7 | 0.98009801 | 主人公 > 遮蔽物なので `Greater` を通る（描く） | 自分より小さいので `Greater` を通らない（描かない） |
+
+- 証拠: `.harness/runs/20261226-071301/G15-GR120-HIGHLIGHT-P3-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`HeroSilhouettePass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での見え方は未確認。
+- Next: 人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なること。遮蔽物の無い所では何も重ならないこと。
+- Notes: 遮蔽物が主人公のすぐ手前（バイアスの幅の内側）にあるときは描かれない。前からの性質で、幅の大きさは変えていない。
