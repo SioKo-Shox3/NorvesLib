@@ -1944,7 +1944,6 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 同じフレームで描画倍率が変わっても、パケットと同じ内部解像度から各描画先の寸法を求める。
-        bool bHasDrawableViewport = false;
         for (uint32_t index = 0u; index < sceneView.GetViewportCount(); ++index)
         {
             const auto viewport = sceneView.GetViewport(index);
@@ -1958,14 +1957,12 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-            bHasDrawableViewport = true;
             if (!motionBlur->HasResourcesFor(width, height, format))
             {
                 return true;
             }
         }
-        // ViewRenderContext は描画対象のビューポートが無いときに内部解像度をそのまま使う。
-        return !bHasDrawableViewport && !motionBlur->HasResourcesFor(renderWidth, renderHeight, format);
+        return false;
     }
 
     // 描画品質のティアの設定を SceneView にある各パスへ写す。

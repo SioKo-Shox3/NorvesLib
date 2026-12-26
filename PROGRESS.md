@@ -19641,3 +19641,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 判断: 要求 ID は資源の消去の後に 1 から数え直されることがあるので、`CancelSerial` が同じことも合わせて確かめる。読み込み中は目録やアセットの場所の変更をエンジンが断るので、この 2 つが同じなら同じ読み込みを指す。
   - 反復 1 の Notes の「同じ論理パスのタイル 2 枚」は「同じ読み込みを使うタイル 2 枚」に読み替える。
+- U24 主の SceneView に描けるビューポートが無いときは必ず軽い切り替えにし、代わりの描画の予測を消す。Initialize の再呼び出しで品質の設定を変えない。タスクの verify を回す: 着地(直し 0 回)

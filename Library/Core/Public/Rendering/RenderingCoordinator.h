@@ -333,6 +333,8 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief 描画品質のティアの設定を適用する（GameThread。描画スレッドと GPU の完了を待った後のフレームの境目で呼ぶ）
          * @return 資源の作り直しを伴う重い切り替えなら true。呼び出し側はその後に RunWarmupFrames を回す。
+         *         主の SceneView に描けるビューポートがないときは、ほかの View が描くかを調べず、必ず false を返す。
+         *         その場合もティアの値は各パスへ写す。足りない資源は各パスが最初の描画で作る。
          */
         bool ApplyQualityTier(const QualityTierSettings& settings);
         const QualityTierSettings& GetQualitySettings() const { return m_QualitySettings; }
