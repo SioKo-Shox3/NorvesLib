@@ -19943,3 +19943,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-130604/G19-GR112-CRASH-HANDLERS-P1-iter2-verify-1.txt`・`-2.txt`。パスの文字数は例を手でたどって確かめた。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
 - Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
 - Notes: 反復 1 の Notes にある「ビルド ID は一律 32 文字と見込む」と既知の限界 (1)(2) は、この変更で当てはまらなくなった。採った判断: 予約名を `COM_` のような名前に置き換える案は採らなかった。ユーザーデータの側が元の名前のフォルダを作れる環境では、2 つのフォルダが分かれるため。既知の限界: 長いパスや予約名のフォルダは、エラーの窓の「報告のフォルダを開く」やエクスプローラーで開けないことがある(窓に出る保存先のパスは正しい)。`\\?\` を付けても 1,024 文字に収まらないほど一時フォルダのパスが長いときだけ、置き換えた名前を使う。
+- U3 元の名前を使うかをビルド ID 0 文字で決め、フォルダ名のビルド ID を残りの文字数に合わせて短くする: 着地(直し 0 回)

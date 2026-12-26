@@ -26,6 +26,8 @@ namespace NorvesLib::Core::Diagnostics
         constexpr uint32_t MaxDirectoryBuildIdChars = 96;
         // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
         constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
+        constexpr uint32_t SequenceSuffixChars = std::size(L"-9") - 1;
+        constexpr uint32_t FileSuffixChars = 1 + (std::size(LongestReportFileName) - 1);
         constexpr uint32_t FileBufferBytes = 64 * 1024;
         constexpr uint32_t CommandLineChars = 32768;
         constexpr uint32_t RedactionTermChars = CrashPathChars;
@@ -355,12 +357,12 @@ namespace NorvesLib::Core::Diagnostics
         {
             const auto prefix = GetExtendedPathPrefix(path.Data, tempLength);
             constexpr uint32_t DirectorySuffixChars =
-                std::size(L"\\Reports\\yyyyMMdd-HHmmss-") - 1 + (std::size(L"-9") - 1);
-            constexpr uint32_t FileSuffixChars = 1 + (std::size(LongestReportFileName) - 1);
+                std::size(L"\\Reports\\yyyyMMdd-HHmmss-") - 1 + SequenceSuffixChars;
             const uint32_t directoryWithoutId = path.Length + 1 + g_originalFolderLength + DirectorySuffixChars;
 
-            // ビルドが変わっても同じ場所で .session を探せるよう、拡張パスで最長のファイル名と終端まで数える。
-            const uint32_t maxFileLength = prefix.ExtraChars + directoryWithoutId + MaxDirectoryBuildIdChars + FileSuffixChars;
+            // ビルドが変わっても同じ場所で .session を探せるよう、名前を選ぶときはビルド ID を 0 文字と数える。
+            // 報告フォルダを作るときに、残りの文字数に合わせてビルド ID を短くする。
+            const uint32_t maxFileLength = prefix.ExtraChars + directoryWithoutId + FileSuffixChars;
             if (g_originalFolderLength && prefix.Text && maxFileLength + 1 <= CrashPathChars)
             {
                 // longPathAware でも長いパスの利用はレジストリの設定に依存する。標準の上限は終端を含まない。
@@ -464,7 +466,11 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(path, time.Minute, 2);
             WriteDecimal(path, time.Second, 2);
             path.Put(L'-');
-            const uint32_t buildIdLength = BoundedLength(buildId, MaxDirectoryBuildIdChars);
+
+            // 連番、区切り付きの最長ファイル名、終端の分を先に確保する。
+            const uint32_t requiredChars = path.Length + SequenceSuffixChars + FileSuffixChars + 1;
+            const uint32_t remaining = requiredChars < CrashPathChars ? CrashPathChars - requiredChars : 0;
+            const uint32_t buildIdLength = BoundedLength(buildId, std::min(MaxDirectoryBuildIdChars, remaining));
             for (uint32_t i = 0; i < buildIdLength && path.Valid; ++i)
             {
                 path.Put(SafeBuildIdCharacter(buildId[i]));
