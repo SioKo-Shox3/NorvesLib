@@ -20250,3 +20250,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。取り込んだ後の Release と RelWithDebInfo のビルドも回していない。
 - Next: タスクボードの統合。人が見るときの見どころは反復 1〜3 と同じ。
 - U5 ファイル情報の取得で、シンボリックリンクならリンク先の大きさと更新時刻を返す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE シンボリックリンクの HDR でも、リンク先が変わったら計算し直すようにした 完了（2026-12-26、run 20261226-152341・反復 5）
+- Done:
+  - `Platform::GetFileInfo` は、パスがシンボリックリンクなどのとき、リンク自体ではなくリンク先のファイルの大きさと更新時刻を返す。リンク先の HDR を差し替えて大きさか更新時刻が変わると、保存した IBL は使われず、計算し直す。通常のファイルの扱いは変えていない。
+  - リンク先を開けない・情報を取れない・リンク先がディレクトリのときは失敗を返す。このときはキャッシュを使わず、HDR を普通に読み込む。
+  - `PlatformFile.h` の説明に、`GetFileInfo` はリンク先、`EnumerateFiles` はリンク自体の情報を返すことを書いた。`EnumerateFiles` はキャッシュの古いファイルを選んで消すためだけに使うので、動きは変えていない。
+  - このタスクで足した英語の行末コメント 4 か所を消した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter5.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DerivedDataCache.cpp`・`WindowsPlatformFile.cpp`・`LightingPass.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U5-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 未確認: シンボリックリンクを使った実際の動き。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜3 と同じ。
+- Notes:
+  - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
+  - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。
