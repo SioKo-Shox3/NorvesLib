@@ -18817,3 +18817,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 輪郭のマスクに、MegaGeometry のタグ付きのクラスタを選ぶ計算と描く頂点のシェーダーを足す: 着地(直し 0 回)
 - U3 散布（MegaGeometryScatterComponent）の持ち主のタグを、束の全部のインスタンスへ届ける: 着地(直し 0 回)
 - U4 HighlightMaskPass で MegaGeometry のタグ付きのクラスタを選んで描く: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-MEGA MegaGeometry で描く物の輪郭（2026-12-26、run 20261226-054630・反復 3）
+- Done: `HighlightComponent` を付けた MegaGeometry の物と、散布（`MegaGeometryScatterComponent`）で置いた物が、輪郭のマスク（`HighlightMask` と `HighlightDepth`）へ描かれるようにした（U1〜U4）。
+  - タグは `MegaGeometryProxy` → `MegaGeometryMirror` → `MegaGeometryPass` と CPU の側だけで運ぶ。既存の GPU の表（インスタンス・メッシュ・区間）には書かないので、タグの有無で中身は変わらない。
+  - `HighlightMaskPass` は、`MegaGeometryPass` のカリングが残した描画コマンドから、`highlight_mask_mega.comp` でタグの付いたクラスタだけを選び、Mesh・Skinned と同じレンダーパスの中で間接描画する。カリングはやり直さない。HZB の 2 パスの両方と、ソフトのラスタへ回したクラスタを含む。GBuffer へ直に描く経路でもビジビリティバッファの経路でも、同じ写しを使う。
+  - タグの付いた MegaGeometry が無いビューでは、写し・バッファ・計算・描画・バリアを 1 つも足さない。
+- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。全体のビルドから `Game.exe` のリンクまで、エラー 0 件）と `shader-check.txt`（輪郭のシェーダー 5 本を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で検査し 10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、GPU での描画と同期はコードを追って確かめた。
+- 採った判断:
+  - 可視のバッファの ID からタグを引くやり方は採らず、どの経路でも同じコマンドの写しからマスクを描く。経路ごとに処理を分けずに同じマスクになるため。
+  - LOD の切り替え中のディザは輪郭に掛けない。穴ごとに輪郭が出るのを防ぐため。
+  - 面の向きは材質に合わせ、片面の材質は裏を描かない。
+  - タスクの `paths` に無い `SceneView.cpp`（`MegaGeometryPass` を渡す 3 行）、`SceneProxy.h`・`SceneProxyHash.h`・`MegaGeometryMirror.h`・`MegaGeometryComponent.cpp`・`MegaGeometryScatterComponent`（タグの受け渡し）も変えた。これが無いとタグが描画まで届かない。
+- 既知の限界:
+  - 1 つのビューでタグの付いたクラスタの上限の合計が 1,048,576 件を超えると、区間ごとに比例して減らすので、輪郭の一部が欠けることがある。警告を 1 回だけ出す。
+  - 地形の区画は、親の Entity のタグを継がない。区画の Entity に付ければ届く。
+  - 透け抜きの材質では、抜けた所を含む面の形に輪郭が付く（Mesh と同じ）。
+- 人が見るときの見どころ: 輪郭を「強い」にし、MegaGeometry の岩などに `HighlightComponent` を付けて、同じ大きさの Mesh の物と輪郭の幅がそろうこと。`-VisibilityBuffer`・`-SwRaster` を切り替えても輪郭が変わらないこと。物陰から出入りするときや LOD が切り替わるときに、輪郭が欠けたりちらついたりしないこと。
+- Next: なし。
