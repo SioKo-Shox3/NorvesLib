@@ -18676,3 +18676,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR71-TRAVEL-WIRE(作業中): U6(暗転・ポーズ・スナップロード・テレポート・カメラのカット・時刻・保存を実物につなぐホスト)を入れた。次は U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
   - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelHost.cpp` のコンパイルと `Game.exe` のリンクまで)。
   - 既知の限界: 先読みのヒントには持ち主の区別が無い。ほかの処理が後から上書きしたヒントも、旅行の側の解除で消える。
+- U8 ファストトラベルの持ち主（FastTravelRuntime）を足す: 着地(直し 0 回)
