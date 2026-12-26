@@ -172,6 +172,24 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        // AppendSkinnedDrawCommands と同じ条件で判定する。サブメッシュが空でも命令は 1 件できる。
+        bool HasSkinnedDrawCommands(const SceneView& sceneView)
+        {
+            for (const auto& proxy : sceneView.GetSkinnedMeshProxies())
+            {
+                if (!proxy.IsValid() || proxy.MaterialCount > MAX_MATERIAL_SLOTS)
+                {
+                    continue;
+                }
+                const SkinnedMeshFrameLease frame(proxy.AssetLease.lock(), proxy.ComponentId);
+                if (frame.IsValid() && frame.AssetLease->GetHandle() == proxy.MeshHandle)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
         constexpr uint64_t RevisionHashPrime = 1099511628211ull;
         constexpr uint64_t MeshProxyRevisionTag = 0x4D45534850524F58ull;
@@ -5252,7 +5270,7 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
-            // 合成する場合や、ほかのビューに描けるビューポートがある場合は、主ビューの代替描画は行わない。
+            // 合成せず、ほかのビューが描画パスも描画命令も実行しないときだけ主ビューを代わりに描く。
             const auto usesFallbackView = [this, &views, &resolveCamera]()
             {
                 for (uint32_t otherIndex = 0u; otherIndex < views.size(); ++otherIndex)
@@ -5266,6 +5284,10 @@ namespace NorvesLib::Core::Rendering
                     {
                         return false;
                     }
+                    if (view->GetPassCount() == 0u)
+                    {
+                        continue;
+                    }
 
                     const uint32_t count = view->GetViewportCount();
                     for (uint32_t index = 0u; index < count; ++index)
@@ -5276,6 +5298,41 @@ namespace NorvesLib::Core::Rendering
                         {
                             return false;
                         }
+                    }
+                }
+
+                // 合成や描画パスで決まらなかった場合だけ、パスのないシーンビューの命令を準備する。
+                for (uint32_t otherIndex = 0u; otherIndex < views.size(); ++otherIndex)
+                {
+                    const auto sceneView = Container::DynamicPointerCast<SceneView>(views[otherIndex]);
+                    if (!sceneView || sceneView == m_MainSceneView || !sceneView->IsEnabled() || sceneView->GetPassCount() > 0u)
+                    {
+                        continue;
+                    }
+
+                    bool bFirstDrawableViewport = true;
+                    const uint32_t count = sceneView->GetViewportCount();
+                    for (uint32_t index = 0u; index < count; ++index)
+                    {
+                        const auto viewport = sceneView->GetViewport(index);
+                        if (!viewport)
+                        {
+                            continue;
+                        }
+                        const auto plan = BuildViewportRenderPlan(*viewport, otherIndex, index, m_RenderWidth, m_RenderHeight,
+                                                                  resolveCamera, nullptr);
+                        if (!plan.HasDrawableExtent())
+                        {
+                            continue;
+                        }
+
+                        sceneView->PrepareDrawCommandsForViewport(plan);
+                        if (!sceneView->GetOpaqueCommands().empty() || !sceneView->GetTransparentCommands().empty() ||
+                            (bFirstDrawableViewport && HasSkinnedDrawCommands(*sceneView)))
+                        {
+                            return false;
+                        }
+                        bFirstDrawableViewport = false;
                     }
                 }
                 return true;
