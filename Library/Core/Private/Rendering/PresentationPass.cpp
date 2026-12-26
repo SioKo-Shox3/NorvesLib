@@ -61,10 +61,15 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // 描画先の形式に対応する提示面から、表示用の符号化定数を作る。
+        // 実際に選ばれた色空間と伝達関数が、描画先の形式に対応することを確かめる。
         const RHI::Format format = renderPass->GetColorAttachmentFormat(0);
-        const RHI::PresentationSurfaceDesc surface = RHI::DescribePresentationSurface(format);
-        const RHI::PresentationEncodeParams encodeParams = RHI::MakePresentationEncodeParams(surface, format);
+        if (!RHI::IsSupportedPresentationSurface(context.PresentationSurface, format))
+        {
+            NORVES_LOG_ERROR("PresentationPass", "提示面と描画先の形式が一致しません");
+            return nullptr;
+        }
+        const RHI::PresentationEncodeParams encodeParams = RHI::MakePresentationEncodeParams(
+            context.PresentationSurface, format, context.PaperWhiteNits, context.PeakNits);
 
         const RHI::DescriptorSetLayoutPtr layout =
             context.Device->GetOrCreateDescriptorSetLayout(CreatePresentationBlitDescriptorSetDesc());

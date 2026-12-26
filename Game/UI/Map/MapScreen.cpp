@@ -65,7 +65,7 @@ namespace Game::UI::Map
 
     void MapScreen::SetSources(const MapScreenSources& sources)
     {
-        m_TileCache.Bind(sources.Textures, sources.Tiles);
+        m_TileCache.Bind(sources.Textures, sources.Tiles, sources.Texture.Texture);
         m_VisibleTiles.clear();
         m_ReadyTiles.clear();
         m_Sources = sources;

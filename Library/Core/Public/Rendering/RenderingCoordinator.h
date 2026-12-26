@@ -146,6 +146,7 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        HdrPresentationSettings HdrPresentation;
     };
 
     /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
@@ -158,6 +159,8 @@ namespace NorvesLib::Core::Rendering
         bool bVSync = true;           // 垂直同期を有効にする
         bool bHasRenderScale = false; // 内部解像度の倍率を指定する
         float RenderScale = 1.0f;     // 画面の大きさに対する倍率
+        bool bHasHdrPresentation = false;
+        HdrPresentationSettings HdrPresentation;
     };
 
     struct RenderingCoordinatorStatsSnapshot
@@ -392,7 +395,54 @@ namespace NorvesLib::Core::Rendering
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief GameThread から呼び、完了した GPU 計測区間と捨てたフレームの情報をまとめて回収する。
+         * @param outTimings 前回の回収後に届いた区間のうち、Mailbox に残っているもの。
+         * @param outDroppedFrameCount 前回の回収後に捨てたフレームの総数。
+         * @param outOverflowDrop Mailbox が区間数の上限を超えて外したフレームの数と、そのうち最も新しい番号。
+         *                        この数は outDroppedFrameCount に含まれる。
+         * @return 回収する区間も捨てたフレームもない場合は false を返す。
+         */
+        bool TryConsumeCompletedGPUTimings(
+            Container::VariableArray<RenderPassGPUTiming>& outTimings,
+            uint64_t& outDroppedFrameCount,
+            GPUTimingOverflowDrop& outOverflowDrop)
+        {
+            return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount, outOverflowDrop);
+        }
+#endif
+
+        /**
+         * @brief GameThread から呼び、描画が完了したフレームの記録をまとめて回収する。
+         * @param outTimings 未回収のフレーム番号、CPU 時間、描画呼び出し回数を描画順に格納する。
+         * @param outDroppedCount 前回の回収以降に容量を超えて破棄したフレーム数。
+         * @return 回収する値がない場合は false を返す。
+         */
+        bool TryConsumeCompletedRenderFrameCPUTimings(
+            Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+            uint64_t& outDroppedCount);
+
         bool SupportsGPUTimings() const;
+
+        /** @brief どのスレッドからでも GPU 時間の購読者を 1 つ追加する。 */
+        void AddGPUTimingSubscriber();
+
+        /** @brief どのスレッドからでも購読者を 1 つ外す。すでに 0 なら数を変えず、開発ビルドで一度だけ警告する。 */
+        void RemoveGPUTimingSubscriber();
+
+        /** @brief GPU 時間の購読者数を返す。 */
+        uint32_t GetGPUTimingSubscriberCount() const;
+
+        /** @brief --no-gpu-timing による購読時の計測停止を設定する。--trace の計測は続ける。 */
+        void SetGPUTimingSubscriptionsDisabled(bool bDisabled);
+
+        /** @brief 購読による GPU 計測が無効かどうかを返す。 */
+        bool AreGPUTimingSubscriptionsDisabled() const;
+
+        /** @brief トレースまたは購読による GPU 計測の要求を返す。統計が無効なビルドでは常に false。 */
+        bool IsGPUTimingRequested() const;
 
         // ========================================
         // レンダリング実行（RenderThread）
@@ -761,7 +811,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief 画面の大きさ、垂直同期、内部解像度の倍率をまとめて反映する。
+         * @brief 画面の大きさ、垂直同期、HDR、内部解像度の倍率をまとめて反映する。
          * @note RenderWorld::BeginFrame で WaitForRender を終え、RenderThread と GPU が止まっている間だけ呼ぶ。
          */
         void ApplyDisplayChanges(const DisplayChangeRequest &request);
@@ -782,6 +832,9 @@ namespace NorvesLib::Core::Rendering
 
         /// 垂直同期が有効かどうかを返す。
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /// 反映済みの HDR 設定を返す。
+        const HdrPresentationSettings &GetHdrPresentation() const { return m_HdrPresentation; }
 
         /**
          * @brief 内部描画スケールを設定
@@ -844,6 +897,11 @@ namespace NorvesLib::Core::Rendering
          * @return 成功時true
          */
         bool CreateSwapChainFramebuffers();
+        bool CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void InvalidateSwapChainPresentationResources();
+        template <typename... Args>
+        bool FailPresentationResources(const char* message, Args... args);
 
         /**
          * @brief スワップチェーン依存の描画リソースを再生成
@@ -880,7 +938,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_PresentationLoadFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationClearFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationLoadFramebuffers;
-        bool m_bSwapChainFramebuffersReady = false;
+        enum class PresentationResourceState : uint8_t
+        {
+            Pending,
+            Ready,
+            Failed
+        };
+        PresentationResourceState m_PresentationResourceState = PresentationResourceState::Pending;
         RHI::Format m_SwapChainFormat = RHI::Format::UNKNOWN;
 
         // テスト三角形用リソース（将来的にマテリアルシステムに移行）
@@ -895,6 +959,7 @@ namespace NorvesLib::Core::Rendering
         // Blit と表示の合成の記述子は毎フレーム束ね直すので、飛行中のスロットごとに 1 組持ち、ViewRenderContext::FrameIndex で引く
         // （前のフレームの GPU が読む組を書き換えない）
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_BlitDescriptorSets;
+        RHI::BufferPtr m_PresentationParamsBuffer;
         Container::TSharedPtr<RHI::ISampler> m_BlitSampler;
         Container::TSharedPtr<RHI::IShader> m_CompositeAlphaOverFragmentShader;
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_CompositeAlphaOverDescriptorSets;
@@ -1157,6 +1222,12 @@ namespace NorvesLib::Core::Rendering
         // 同期
         Thread::Mutex m_Mutex;
         Detail::GPUTimingMailbox m_GPUTimingMailbox;
+        Detail::RenderFrameCPUTimingMailbox m_RenderFrameCPUTimingMailbox;
+        Thread::Atomic<uint32_t> m_GPUTimingSubscriberCount{0u};
+        Thread::Atomic<bool> m_bGPUTimingSubscriptionsDisabled{false};
+#if NORVES_ENABLE_STATS
+        Thread::Atomic<bool> m_bGPUTimingUnderflowWarned{false};
+#endif
 
         // 設定
         uint32_t m_Width = 1280;
@@ -1165,6 +1236,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_RenderHeight = 720;
         float m_RenderScale = 1.0f;
         bool m_bVSyncEnabled = true;
+        HdrPresentationSettings m_HdrPresentation;
         bool m_bMultiThreadedRendering = true;
         bool m_bMegaGeometryPassEnabled = false;
         bool m_bBoardInstanceBatchingEnabled = true;
@@ -1179,6 +1251,10 @@ namespace NorvesLib::Core::Rendering
         float m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         float m_LatestCompletedGPUTimeMs = 0.0f;
         bool m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        uint64_t m_MinimumGPUTimeFrameNumber = 0u;
+        Detail::PendingGPUTimestampFrames m_PendingGPUTimestampFrames;
+#endif
         // RenderThread専用。SceneView の自動露出のパスから最後に取れた測定。
         AutoExposureMeasurement m_LatestAutoExposure;
 
@@ -1213,7 +1289,10 @@ namespace NorvesLib::Core::Rendering
         void RequestCanvasCameraSync();
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
-        void PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial, bool bGPUTimingStarted);
+        void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
+#endif
     };
 
 } // namespace NorvesLib::Core::Rendering
