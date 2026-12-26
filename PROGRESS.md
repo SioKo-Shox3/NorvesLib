@@ -18958,3 +18958,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: `SetAccessibilityRows` で外から行を渡したときは、ほかの組み込みの行と同じく、この行も出ない。
 - U1 キャッシュから 1 件を外して GPU のテクスチャを手放す公開 API を足す: 着地(直し 0 回)
 - U2 地図のタイルを外すときに API を呼んで GPU のテクスチャを手放す: 着地(直し 0 回)
+
+## G15-GR70-MAP-CHECK-P1 上限を超えて外した地図のタイルの GPU のテクスチャを手放す 完了（2026-12-26、run 20261226-070957・反復 1）
+
+- Done:
+  - `TextureResources::ReleaseCachedTexture(path, colorEncoding)` を足した。`LoadTexture`・`LoadTextureAsync` で読んだテクスチャを、エンジンのキャッシュから 1 件外して手放す。キャッシュの鍵は `LoadTextureAsync` と同じ関数で作る（sRGB は別の鍵）。GPU のメモリは `ReleaseTexture` と同じ経路で、提出が完了してから返す。外した後の `LoadTextureAsync` は新しく読み込み直す。
+  - 同じパスの読み込みが途中なら、届いた結果を GPU にもキャッシュにも残さず、待っていたコールバックには無効なハンドルを渡す。その間に出した新しい要求は、外した読み込みに相乗りせず別の要求になる。
+  - 参照数は数えない。同じテクスチャのただ 1 人の利用者だけが呼べる、という約束を宣言のコメントに書いた。
+  - `MapTileCache` は、上限を超えて外した読み込み済みのタイルをこの API で手放す。`Reset` とデストラクタも、持っている読み込み済みのタイルを手放す。パスは要求したときのものを記録して使うので、目録が先に消えていても別のタイルを手放さない。登録が消えたタイル（記録した消去番号が今と違うもの）には呼ばない。
+- 証拠: `.harness/runs/20261226-070957/G15-GR70-MAP-CHECK-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、エラー 0 件。変えたファイルのコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は既定どおり有効）。81ebcdb8e からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動していない。
+- Next: G15-GR70-MAP-PYRAMID-P1（要求中に外したタイルと、上限 0 のときのタイル）。人が見るときの見どころ: 長辺が 2048 px を超える地図を開き、拡大・縮小と移動を続けたとき、画面の端や段の切り替わりでタイルが白く光らないこと、前に見た場所へ戻るとタイルがもう一度表示されること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: `TrimTo` は、外したタイルをその場では手放さず、描画済みのフレームが 5 枚進んでから API を呼ぶ。直前のフレームで描いたタイルをすぐ手放すと、描画待ちのフレームでそのタイルが白く描かれるため（文字の atlas の差し替えと同じ待ち方で、`UiFontService::kRetireDelayFrames` を使う）。待っている間に同じタイルがまた見えたら、読み直さずにそのまま使う。
+  - 判断: 途中の読み込みを捨てるため、`paths:` の外の非公開の補助クラス `Library/Core/Private/Rendering/TextureAsyncLoadQueue.{h,cpp}` と `TextureHandleCache.{h,cpp}` に、小さな関数を合わせて 3 つ足した。今ある関数は変えていない。
+  - 既知の限界: `Reset` は描画を待たずに手放すので、地図を開いたまま地域が切り替わると、最後の 1 フレームでタイルが白く描かれることがある。待っているタイルは地図の更新のときに手放すので、地図を閉じると、次に開くか地域が切り替わるまで残る。
+  - 要求中に外したタイルと `Update` の上限 0 の分岐は変えていない。起票済みの G15-GR70-MAP-PYRAMID-P1 が受け持つ。
