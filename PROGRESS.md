@@ -18593,3 +18593,70 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
 - Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+
+### G19-GR118-FRAME-PACING（統合ブランチを取り込んで完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、`Game/UI/Screens/SettingsScreen.{h,cpp}` の衝突を解いた。設定の画面には、表示の行（フルスクリーン・表示するモニター・解像度・垂直同期・フレームレートの上限）と、統合ブランチで入ったアクセシビリティの 9 行の両方が並ぶ。どちらの変更も、画面を閉じるときの 1 回の保存で書き出す。両方が有効になって使う所の無くなった行の種類 `ERow::Unavailable` は消した。
+  - フレームの上限（`FramePacer`）、背面での間引き（既定 30 fps）、最小化の間の描画の省略と最大 100 ms の待ち、最小化からの復元と窓の移動・大きさの変更の後の時計の合わせ直しは、取り込みの前から変えていない。`BootConfig::TargetFrameRate` と `m_TargetFrameTime` は無くなっている。
+  - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 43d9d02fa で回し、終了コード 0。`SettingsStore.cpp`・`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`GameBoot.cpp`・`SettingsModel.cpp`・`DisplaySettingsModel.cpp`・`SettingsScreen.cpp` を作り直し、`Game/Debug/Game.exe` のリンクまで通った。試験は作らない・回さない決まりなので回していない。
+- Next: 実機の確かめは G19-GR118-RUNTIME-CHECK。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で、グラフィックの段の 5 行とアクセシビリティの 9 行が並び、両方を変えて戻り、起動し直しても残ること。設定の画面を開いたまま窓の枠をドラッグすると、解像度の行の数字が窓の大きさに合うこと。最小化から戻した直後と、窓の枠を短くつかんで離した直後に動きが飛ばないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 表示の 3 欄（`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit`）を足したが、設定の版（`SettingsFormatVersion`）は上げていない。欄の無い古いファイルは、主モニター・垂直同期オン・無制限として読む。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540 から 7680×4320 までの 16:9 の 9 種）と、既定の寸法を作業領域に収めた寸法にした。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる。窓の外枠の大きさを OS から取れないときは、収まらない候補が出ることがある。
+- U1 フレームの上限の待ちの部品と OS の待ちの関数を足す: 着地(直し 0 回)
+- U2 設定の画面の表示の行の値を持つモデルを Game に足す: 着地(直し 0 回)
+- U3 ApplicationProcessor に上限の待ち・背面の間引き・最小化の待ち・時計の合わせ直しをつなぐ: 着地(直し 0 回)
+- U4 設定の画面の表示の行を有効にする: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 2（完了）
+  - `Library/Core/Private/Engine/FramePacer.{h,cpp}` を作った。次のフレームの開始の予定を整数ナノ秒で持ち（1 秒を上限で割った端数を持ち越すので丸めの誤差が積もらない）、純関数 `Detail::ComputeSleepNanoseconds`・`Detail::SelectBackgroundFramePolicy` を持つ。`Platform::PreciseSleepUntil`（待機できる高精度タイマーで眠り、最後の 0.5 ms をスピン）と `Platform::WaitForPlatformMessages`（`MsgWaitForMultipleObjectsEx`）を足した。
+  - Tick の末尾で `DisplaySettings::FrameRateLimit`（既定 0 = 待たない）の予定の時刻まで待つ。窓が前に無い間は `BackgroundFrameRateLimit`（既定 30）で間引く。最小化の間は Tick を回し続けたまま描画のブロックを飛ばし、メッセージを最長 `MinimizedWaitMilliseconds`（既定 100 ms）待つ。撮影の間は間引かず、描画も飛ばさない。
+  - `ApplicationProcessor::ResetFrameClock()` を足した。最小化からの復元（明示に 1 回 Resize する）と、`PumpMessages` が 50 ms 以上戻らなかった後（窓の移動・大きさの変更のモーダルのループ）に呼び、ログに `FRAME_CLOCK_RESET reason=restore` / `reason=modal_loop` を出す。
+  - 使われていなかった `m_TargetFrameTime` と `BootConfig::TargetFrameRate` を消した（`Game/Boot/GameBoot.cpp` の設定の行も）。
+  - Game の設定の画面で、無効だった解像度とフルスクリーンの行を、フルスクリーン（ボーダレス）・表示するモニター・解像度・垂直同期・フレームレートの上限（無制限・30・60・120・144）の行に置き換えて有効にした。変更は 0.3 秒のデバウンスでまとめて `Engine::ApplyDisplaySettings` に反映し、画面を閉じる・戻るときに待っている変更を反映して `SettingsStore` に保存する（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、Game.exe のリンクまで。エラー 0 件）。試験は作らない・回さない決まりなので、done-when の試験（FramePacerPolicyTest・BackgroundFramePolicyTest・GameUiScreensTest のケース）は作っていない。`Test/` はこの作業ツリーに無いので `ScriptApplicationLifecycleContractTest.cpp` も直していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の 5 行（解像度はウィンドウ表示で候補が 2 つ以上のときだけ押せる）。上限を 30 fps にすると動きの細かさが落ちること、別の窓を前にすると 30 fps に落ちること、最小化して数十秒後に戻したときと窓の枠をつかんで動かした後に動きが飛ばないこと。実機での確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 窓の移動・大きさの変更のモーダルのループは、`PumpMessages` が 50 ms（`Detail::ModalPumpClockResetNanoseconds`。仮の値）以上戻らなかったことで見分ける。`WM_ENTERSIZEMOVE` を受ける窓の側は paths の外なので触っていない。
+  - 判断: 最小化の間は、描画の経路でしか空にならないデバッグの線（`DebugDrawQueue`）を描画の代わりに消す。資産の読み込みの GPU への反映も描画のブロックの中にあるので、最小化の間は進まず、戻してから続く。
+  - 判断: 設定の画面の文言 4 つ（`settings.monitor`・`settings.vsync`・`settings.frame_limit`・`settings.frame_limit.unlimited`）を `Assets/Text/ja.strings.json` に足した（タスクの paths の外だが、画面の行の名前に要る）。
+  - 既知の限界: `SettingsStore` の `UserSettings` には解像度とフルスクリーンの欄しか無いので、保存して次の起動で使われるのは解像度とボーダレスだけ。垂直同期・フレームレートの上限・表示するモニターは実行中に反映されるが、次の起動では既定に戻る。
+  - 要起票: `UserSettings`（`Library/Core/Public/Save/SettingsStore.h`）に垂直同期・フレームレートの上限・表示するモニターの欄を足して保存し、`Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` で起動時に読む。
+  - 既定の値（背面の上限 30・最小化の待ち 100 ms・デバウンス 0.3 秒・上限の選択肢）は根拠の無い仮の値で、`DisplaySettings` と `DisplaySettingsModel.h` の定数で作者が替えられる。
+- U5 窓のモーダルのループが終わった回数を窓の側で数える: 着地(直し 0 回)
+- U7 設定の保存先にモニター・垂直同期・フレームレートの上限の欄を足し、起動時に読む: 着地(直し 0 回)
+- U6 時計の合わせ直しを窓の通知に替え、上限を変えた最初のフレームの余分な待ちと復元の二重の Resize を直す: 着地(直し 0 回)
+- U8 設定の画面で 3 つの欄を保存し、最小化の間は反映を待たせ、保存を 1 回にまとめる: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 3（評価の差し戻し 6 件を直して完了）
+  - 窓の移動・大きさの変更の後の時計の合わせ直しを、メッセージの処理にかかった時間（50 ms 以上）からの推測をやめ、OS の通知に替えた。窓が `WM_EXITSIZEMOVE`・`WM_EXITMENULOOP` を数え（`IWindow::ConsumeModalLoopExits()`）、`ApplicationProcessor` がメッセージの処理の後に毎フレーム取り出して、1 回以上なら `ResetFrameClock()` を呼ぶ。短い移動でも固定ステップがまとめて進まず、ふつうの重い処理では経過時間を捨てない。
+  - 上限の待ちの予定が無いとき（初回・`Reset` の後・上限の変更の後）は、そのフレームの `Tick` の開始の実測時刻から数え、目標を過ぎていれば待たないようにした（`FramePacer::AdvanceTarget(frameStart, now)`）。
+  - 最小化からの復元のフレームでは毎フレームの寸法の受け渡しを飛ばし、時計を合わせ直した後の `Resize` 1 回にまとめた。
+  - 設定の保存先（`Save::UserSettings`）に表示するモニター・垂直同期・フレームレートの上限の欄を足し、`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit` として読み書きする（欄が無い古いファイルは主モニター・オン・無制限）。Game の起動時の読み込み（`GameBoot.cpp` の `LoadDisplaySettings`）でこれらを表示設定へ移す。
+  - 設定の画面は、主窓が最小化の間は表示設定を反映せず保留し、復元の後に反映する。反映に失敗した値は保存しない。
+  - 音量と表示の両方を変えて戻ったときに保存先を 2 回保存して控え（`settings.json.bak`）まで上書きしていたので、画面が保存を 1 回だけにした（各モデルは `MarkSaved()` で印を消す。`SaveIfDirty` は無くした）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`SettingsStore.cpp`・`SettingsScreen.cpp` などを作り直して Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で垂直同期・上限・モニターを替えて戻り、起動し直しても残ること。上限を 60 にした直後に引っかかりが出ないこと。窓の枠を短くつかんで離した直後と、最小化から戻した直後に動きが飛ばないこと。ボーダレスを選んですぐ最小化し、戻すとボーダレスになること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 差し戻しの直しに要るので、タスクの paths の外の `Library/Core/Public/Application/IWindow.h`・`Library/Core/Private/Platform/Windows/WindowsWindow.{h,cpp}`（モーダルのループの終わりの通知）と `Library/Core/Public/Save/SettingsStore.h`・`Library/Core/Private/Save/SettingsStore.cpp`（表示の 3 欄）を変えた。どちらも欄と仮想関数を足しただけで、既存の振る舞いは変えていない。設定の版（`SettingsFormatVersion`）は上げていない。
+  - 判断: システムメニューのモーダルのループ（`WM_EXITMENULOOP`）の後も時計を合わせ直す（移動・大きさの変更と同じくフレームが止まるため）。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる（反映も保存もしない）。
+  - 反復 2 の要起票（`UserSettings` に 3 欄を足す件）はこの反復で済んだ。
+- U9 1 回のメッセージ処理で最小化と復元を続けて受けたときも時計を合わせ直す: 着地(直し 0 回)
+- U10 解像度の候補を窓の側で窓枠を含めて作り、設定の画面のモデルが使う: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 4（評価の差し戻し 2 件を直して完了）
+  - 1 回のメッセージ処理の中で最小化と復元を続けて受け、最後が通常表示だった場合にも、フレームの時計を合わせ直すようにした。`ProcessPlatformMessages` が、メッセージ処理の直後と最小化の通知を配る直前に、このフレームで最小化の通知（`m_PendingMinimized` の true か、通知を保存できなかった印）を受けたかを確かめる。受けていれば毎フレームの寸法の受け渡しを飛ばし、復元の処理で `ResetFrameClock()` と `Resize` を 1 回ずつ呼ぶ。同じフレームで `Resize` を 2 回呼ばない。
+  - 解像度の候補を、窓の側が窓枠を含めて作るようにした。`IWindow::GetResolutionCandidates(表示方式, モニター名, 寸法)` を足し、`WindowsWindow` はウィンドウ表示の外枠（今ボーダレスなら保存してあるウィンドウ表示のスタイル）で `Detail::BuildResolutionCandidates` を呼び、寸法を作業領域に収めた補正後の値に直して返す。定型の寸法は `Engine::ResolutionPresets`（`DisplaySettings.h`）に移した。
+  - 設定の画面のモデル（`DisplaySettingsModel`）は、Game の固定の一覧と作業領域だけで絞る判定をやめ、窓が返す候補と補正後の現在値を使う。補正後の現在値は表示と候補の巡回にだけ使い、画面を開いただけでは保留にも保存の対象にもしない。反映の後は、補正後の現在値が一覧にあれば一覧を残す（狭い画面で 960×540 を選んだ後も元の大きさへ戻せる）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。作業領域の狭い画面（例: 1280×720 の表示でタスクバーあり）でも 960×540 などの候補が並び、出る寸法が実際の窓の大きさと合うこと。最小化してすぐ戻したときに動きが飛ばないこと。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540・1280×720・1600×900・1920×1080・2560×1440・3200×1800・3840×2160・5120×2880・7680×4320。すべて 16:9）に一本化した。Game にあった 1280×800・1366×768・1920×1200・2560×1600・3440×1440 は候補から消えた。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 窓の外枠の大きさを OS から取れないときは外枠を 0 として候補を作るので、収まらない候補が出ることがある。
+- U11 解像度の候補に既定の寸法を常に含め、ウィンドウ表示では窓の実寸を表示する: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 5（評価の差し戻し 2 件を直して完了）
+  - ウィンドウ表示の解像度の候補に、既定の寸法（1280×720）を窓枠込みで作業領域に収めた寸法を常に含めるようにした（`Detail::BuildResolutionCandidates`）。作業領域が 1280×680 の画面では、初回・960×540 を保存して起動し直した後・ボーダレスからウィンドウ表示に戻した後のどれでも、960×540 と、既定の寸法を収めた寸法の 2 つが並び、行を変えられる。
+  - ウィンドウ表示で変更を保留していない間は、解像度の行に窓の実寸（`IWindow::GetClientSize`）を出すようにした。設定の画面を開いたまま窓の大きさを変えると、次のフレームで表示と候補が実寸に合う。最小化の間は変えない。手で変えた寸法は保存せず、保存するのは利用者が選んだ寸法のまま（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 手で変えた窓を、前回選んだ寸法に選び直したときも窓が変わるようにした。`Engine::ApplyDisplaySettings` は前回と同じ要求の寸法の適用を省くので、解像度を選んだときだけモデルが `IWindow::SetClientSize` で窓に渡す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。画面を開いたまま窓の枠をドラッグすると数字が窓の大きさに合うこと。その後に垂直同期を変えても窓の大きさが保たれること。1280×720 を選び直すと窓が 1280×720 に戻ること。最大化した窓で行を押すと、最大化が解けて選んだ寸法になること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度を選び直したときの窓への反映は、paths の外の `Engine.cpp` を変えず、設定の画面のモデルの側で行った。垂直同期などほかの行だけを変えたときは、今までどおり手で変えた大きさが保たれる。
+  - 既知の限界: 最大化した窓の実寸は、窓枠込みで作業領域に収まる寸法より大きいことがある。その実寸は行に表示するが候補には入れず、窓枠込みで収めた寸法を候補に入れる。
+
+- G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。

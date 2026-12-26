@@ -139,4 +139,17 @@ namespace NorvesLib::Core::Platform
      */
     bool TerminateProcess(ProcessHandle& process, uint32_t exitCode = 1);
 
+    /**
+     * @brief std::chrono::steady_clock の時間軸でナノ秒単位の指定時刻まで待つ。
+     * 高精度の待機可能タイマーで目標時刻の spinTailNanoseconds 前まで眠り、残りはスピンで待つ。
+     * 目標時刻を過ぎていればすぐ戻る。1 回で待つのは最長 1 秒。
+     */
+    void PreciseSleepUntil(int64_t targetNanoseconds, int64_t spinTailNanoseconds = 500'000);
+
+    /**
+     * @brief 呼び出したスレッドにメッセージや入力が届くか、指定時間が過ぎるまで待つ。
+     * メッセージは取り出さない。メッセージや入力があれば true を返す。
+     */
+    bool WaitForPlatformMessages(uint32_t timeoutMilliseconds);
+
 } // namespace NorvesLib::Core::Platform
