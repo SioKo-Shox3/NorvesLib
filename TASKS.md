@@ -11611,3 +11611,13 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Engine/ApplicationProcessor.cpp, Library/Core/Public/Debug/FrameStatsHistory.h
 - effort: medium
 - from: G19-GR109-GPU-HISTORY
+
+## G19-GR107-QUALITY-TIERS-P1: 初期化済みの RenderingCoordinator で Initialize をもう一度呼んでも、品質の設定の値だけが書き換わらないようにする
+- status: todo
+- after: G19-GR107-QUALITY-TIERS
+- done-when: (1) 初期化済みの `RenderingCoordinator` で `Initialize` をもう一度呼ぶと、渡した設定に関わらず何も変えずに真を返す。`m_QualitySettings` と、そこから決まる `m_bRTGIEnabled`・`m_DDGIVolume` は呼ぶ前の値のまま。Low で初期化した後に High の設定でもう一度呼んでも、`GetQualitySettings().Shadow.Resolution` は 1024 のままで、`ShadowMapPass` が使う解像度と一致する。(2) 最初の `Initialize` と、`Shutdown` の後の `Initialize` では、今どおり `InitialQualitySettings` を `m_QualitySettings`・GI の有効な設定・SceneView の各パスへ反映する。`Initialize` の前に `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値も今どおり効く。(3) 実行中のティアの切り替え（`ApplyQualityTier`）の動作は変えない。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Rendering/RenderingCoordinator.cpp
+- effort: medium
+- from: G19-GR107-QUALITY-TIERS
+- notes: 元のタスクのブランチ（89d156ab2）で確かめた事実: `RenderingCoordinator::Initialize`（3075〜3082 行）は、初期化済みかどうかを調べる前に `m_QualitySettings` を書き換えて `RefreshEffectiveGISettings` を呼ぶ。各パスへ写す `ApplyQualityTierToSceneView`（3590 行）は初期化済みなら通らないので、設定の値と GI だけが新しくなり、影の解像度などは古いまま残る。その後の `ApplyQualityTier` は書き換わった値を切り替え前の設定として比べるので、資源の作り直しの要否も誤りうる。元のタスクの前は、初期化済みなら何も変えずに真を返していた。今のエンジンの呼び出し元は `RenderWorld::Initialize`（114 行）だけで、そちらが初期化済みなら先に戻るため、Game の通常の起動では起きない。起きるのは `RenderingCoordinator` を直接もう一度初期化したとき。直し方は、設定の代入と GI の更新を初期化済みの判定の後へ移すこと。
