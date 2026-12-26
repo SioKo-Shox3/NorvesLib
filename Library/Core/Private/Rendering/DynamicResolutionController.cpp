@@ -9,6 +9,7 @@ namespace NorvesLib::Core::Rendering
     namespace
     {
         constexpr float ScaleTolerance = 1e-4f;       // 範囲の境目で許容する倍率の誤差。
+        constexpr double IdealScaleTolerance = 1e-6; // float の段と double の計算値を比べるときに許す丸めの差。
         constexpr uint32_t InitialSampleCount = 5u;  // この件数の中央値から平滑化を始める。
         constexpr double SpikeRatio = 3.0;           // 直前の中央値のこの倍数を超えた標本は窓だけに残す。
         constexpr double EmaAlpha = 0.1;             // 指数移動平均で新しい標本に掛ける重み。
@@ -136,7 +137,7 @@ namespace NorvesLib::Core::Rendering
         // 計算値以下で最大の段を選ぶ。なければ下げるときは最小、上げるときはすぐ上の段を選ぶ。
         const uint32_t limit = bLower ? last : m_StepIndex - 1u;
         uint32_t candidate = bLower ? std::min(m_StepIndex + 1u, last) : 0u;
-        while (candidate < limit && m_Steps[candidate] > ideal)
+        while (candidate < limit && m_Steps[candidate] > ideal + IdealScaleTolerance)
         {
             ++candidate;
         }
