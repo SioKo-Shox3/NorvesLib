@@ -72,6 +72,57 @@ namespace NorvesLib::Core::Platform
         return true;
     }
 
+    bool IsWindowsReservedDeviceName(const wchar_t* name, size_t length) noexcept
+    {
+        if (!name)
+        {
+            return false;
+        }
+
+        size_t stemLength = 0;
+        while (stemLength < length && name[stemLength] != L'.')
+        {
+            ++stemLength;
+        }
+        while (stemLength && name[stemLength - 1] == L' ')
+        {
+            --stemLength;
+        }
+
+        // ロケールに依存せず、ASCII の小文字だけを大文字にそろえる。
+        const auto matches = [name]<size_t N>(size_t count, const wchar_t (&device)[N]) noexcept
+        {
+            if (count != N - 1)
+            {
+                return false;
+            }
+            for (size_t i = 0; i < count; ++i)
+            {
+                wchar_t ch = name[i];
+                if (ch >= L'a' && ch <= L'z')
+                {
+                    ch = static_cast<wchar_t>(ch - L'a' + L'A');
+                }
+                if (ch != device[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        if (stemLength == 4)
+        {
+            const wchar_t digit = name[3];
+            const bool bDeviceNumber = (digit >= L'0' && digit <= L'9') ||
+                                       digit == L'¹' || digit == L'²' || digit == L'³';
+            return bDeviceNumber && (matches(3, L"COM") || matches(3, L"LPT"));
+        }
+        return matches(stemLength, L"CON") || matches(stemLength, L"PRN") ||
+               matches(stemLength, L"AUX") || matches(stemLength, L"NUL") ||
+               matches(stemLength, L"CONIN$") || matches(stemLength, L"CONOUT$");
+    }
+
     Container::String GetUserDataDirectoryUnder(const Container::String& rootDirectory, const Container::String& appName)
     {
         Container::WideString root;
