@@ -9199,7 +9199,7 @@
 - notes: 選定課題 G15-S9 で拡張の範囲を採った（G15-GR120-POST-MULTIPLIERS の notes）ことによる項目。要件 `#### GR120` の設計 3（色覚の補正は tonemapping.frag に 3x3 の行列）とリスク 7（一般の閃光・赤の閃光の厳密な検査は検証が難しい）、ロードマップ 4583 行（選定課題 G15-S9 の拡張の範囲）。世界の彩度がほぼ無いので色覚の補正の効果は小さい（要件の設計 3）が、マーカー・プロンプトの色の区別に効く。閃光の検査は実行時に絵を変えず、作品の演出（被弾・雷・ホワイトアウト）が閾値を超えるかを開発の時に知るための道具にする。閾値の既定は WCAG の定義の値で、ゲームの企画の決定ではない（根拠は文書の定義のみ）。UNCERTAIN: WCAG 2.3.1 の面積の閾値（画面の 25% 相当の扱い）と赤の閃光の定義の細部は、W3C の現行の文書を着手時に読んで値を写す（この計画では確かめていない）。試験を足す理由: 反証する契約は「None で今と画素一致・白が白のまま」「閃光の数え方」。行列の誤りは色の少ない世界で撮影 1 枚では見えにくく、検査の誤りは強い演出を見逃すだけで、どちらも黙って起きる。共有のファイル（`tonemapping.frag`・`ToneMappingPassGpuTypes.h`）は SS- の項目とぶつかりやすいので差分を小さくする。危険地帯: シェーダーと UBO の配置なので評価者を通す。
 
 ## G15-GR120-HIGHLIGHT: 重要な物（操作できる物・目標・目印）の輪郭を、専用のマスクのパスと明度で足す輪郭のパスで、低いコントラストの世界でも見失わないように描く（Mesh と Skinned）
-- status: todo
+- status: done
 - after: G15-GR120-POST-MULTIPLIERS
 - gr: GR120
 - done-when: (1) `HighlightTag`（None / Interact / Target / Landmark）を DrawCommand と MeshProxy・SkinnedMeshProxy に持たせ、Entity の側は `HighlightComponent`（PROPERTY でシーンに保存できる。型の登録と `Docs/Architecture/TickStages.md` の Component の表への記載を含む）。
