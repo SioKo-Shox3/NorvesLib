@@ -9151,7 +9151,7 @@
 - notes: 受け入れ確認はロードマップ 2916 行の GPU とスモークの部分、要件 `#### GR70` の受け入れ確認（Game のスモーク・受入れ記録）。本物の地図の見え方（ミップ・線形）は G12 の地図の画像ができてから分かる（要件のリスク 1）。性能の計測ではないので `gpu: exclusive` は付けない。失敗したら原因を PROGRESS.md に書き、直す項目を TASKS.md に足す（この項目でコードを直さない）。撮影の PNG は開いて見る。
 
 ## G15-GR71-TRAVEL-WIRE: ファストトラベルをゲームにつなぐ（暗転・ポーズ・スナップロード・テレポートとカメラのカット・時間のスキップ・オートセーブ・地図と寝床からの選択）
-- status: doing
+- status: done
 - after: G15-GR71-TRAVEL-CORE, G15-GR70-MAP-SCREEN, G12-GR40-SNAP-PREFETCH, G11-GR55-CLOCK-SKIP, G8-GR18-INTERACTION, G12-GR93-MARKERS-SNAP, G14-GR62-CUT-SERIAL, G14-GR62-LENS-SHUTTER, G14-GR62-DOF-WIDE, G14-GR62-DIRECTOR
 - gr: GR71
 - needs-gr: GR06
