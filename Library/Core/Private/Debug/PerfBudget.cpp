@@ -67,7 +67,7 @@ namespace NorvesLib::Debug
         {
             return budget > 0.0f && std::isfinite(budget);
         }
-    } // namespace
+    }
 
     bool ParsePerfBudgetSettings(const char* utf8, size_t length, PerfBudgetSettings& outSettings, String* outError)
     {
@@ -197,23 +197,19 @@ namespace NorvesLib::Debug
         {
             state.Window = {};
         }
-        m_Scratch.clear();
+        m_LastCompletedFrame = 0u;
         m_Violations.clear();
         m_TotalViolationCount = 0u;
         m_bVideoMemoryNearLimit = false;
     }
 
-    void PerfBudgetChecker::AddSample(PerfBudgetItem item, uint64_t frameNumber, float value, float limitScale)
+    void PerfBudgetChecker::AddSample(PerfBudgetItem item, uint64_t frameNumber, float value)
     {
-        if (!std::isfinite(limitScale) || limitScale < 0.0f)
-        {
-            return;
-        }
         for (auto& state : m_Items)
         {
             if (state.Item == item)
             {
-                Evaluate(state, frameNumber, value, limitScale);
+                Evaluate(state, frameNumber, &value);
                 return;
             }
         }
@@ -225,60 +221,80 @@ namespace NorvesLib::Debug
         {
             if (state.Name == passName)
             {
-                Evaluate(state, frameNumber, gpuMs, 1.0f);
+                Evaluate(state, frameNumber, &gpuMs);
                 return;
             }
         }
     }
 
-    void PerfBudgetChecker::EndPassSamples(uint64_t frameNumber)
+    void PerfBudgetChecker::AdvanceToFrame(uint64_t frameNumber)
     {
+        m_LastCompletedFrame = frameNumber;
+        const auto advance = [this, frameNumber](ItemState& state)
+        {
+            if (state.Window.bViolating && state.Window.LatestSampleFrame < frameNumber)
+            {
+                Evaluate(state, frameNumber, nullptr);
+            }
+        };
+        for (auto& state : m_Items)
+        {
+            advance(state);
+        }
         for (auto& state : m_Passes)
         {
-            auto& window = state.Window;
-            if (window.bReceived)
-            {
-                window.bReceived = false;
-                window.MissingFrames = 0u;
-            }
-            else if (window.SampleCount > 0u && ++window.MissingFrames >= MissingPassFrames)
-            {
-                if (window.bViolating)
-                {
-                    EndViolation(state, frameNumber);
-                }
-                window = {};
-            }
+            advance(state);
         }
     }
 
-    void PerfBudgetChecker::Evaluate(ItemState& state, uint64_t frameNumber, float value, float limitScale)
+    void PerfBudgetChecker::Evaluate(ItemState& state, uint64_t frameNumber, const float* value)
     {
-        if (!std::isfinite(value) || value < 0.0f)
-        {
-            return;
-        }
-
         auto& window = state.Window;
-        window.bReceived = true;
-        window.Samples[window.NextSample] = value;
-        window.NextSample = (window.NextSample + 1u) % SampleWindowSize;
-        window.SampleCount = std::min(window.SampleCount + 1u, SampleWindowSize);
-        if (window.SampleCount < SampleWindowSize)
+        auto& current = window.Samples[frameNumber % WindowFrames];
+        if (value)
+        {
+            // 遅れて届いた標本も自身のフレームで判定する。窓を過ぎた分で新しい標本を上書きしない。
+            if (!std::isfinite(*value) || *value < 0.0f ||
+                (frameNumber < m_LastCompletedFrame && m_LastCompletedFrame - frameNumber >= WindowFrames) ||
+                (current.bValid && current.FrameNumber > frameNumber))
+            {
+                return;
+            }
+            current = {frameNumber, *value, true, false};
+            window.LatestSampleFrame = std::max(window.LatestSampleFrame, frameNumber);
+        }
+
+        float samples[WindowFrames];
+        uint32_t sampleCount = 0u;
+        uint32_t exceedCount = 0u;
+        for (const auto& sample : window.Samples)
+        {
+            if (!sample.bValid || sample.FrameNumber > frameNumber || frameNumber - sample.FrameNumber >= WindowFrames)
+            {
+                continue;
+            }
+            samples[sampleCount++] = sample.Value;
+            exceedCount += sample.bExceeded;
+        }
+
+        const bool bDecide = value && sampleCount >= MinSamplesForP95;
+        float p95 = 0.0f;
+        if (bDecide)
+        {
+            // フレーム統計と同じ切り上げ順位の値だけを選ぶ。
+            const uint32_t rank = (sampleCount * 95u + 99u) / 100u;
+            std::nth_element(samples, samples + rank - 1u, samples + sampleCount);
+            p95 = samples[rank - 1u];
+            current.bExceeded = p95 > state.Budget;
+            exceedCount += current.bExceeded;
+        }
+
+        // 同じ項目の結果が前後したときも、違反の開始・解除の時点は巻き戻さない。
+        if (frameNumber < window.LatestSampleFrame)
         {
             return;
         }
-
-        m_Scratch.assign(window.Samples, window.Samples + SampleWindowSize);
-        const float p95 = FrameStatsHistory::ComputePercentiles(m_Scratch).P95;
-        // 未判定の位置は超過なし。判定が 60 回に満たなくても 45 回超過した時点で違反に入る。
-        bool& bExceeded = window.Exceeded[window.NextDecision];
-        window.ExceedCount -= bExceeded;
-        bExceeded = p95 > state.Budget * limitScale;
-        window.ExceedCount += bExceeded;
-        window.NextDecision = (window.NextDecision + 1u) % DecisionWindowSize;
-
-        if (!window.bViolating && window.ExceedCount >= EnterCount)
+        if (!window.bViolating && bDecide && exceedCount * RatioDenominator >= sampleCount * EnterNumerator)
         {
             window.bViolating = true;
             ++m_TotalViolationCount;
@@ -299,18 +315,18 @@ namespace NorvesLib::Debug
                 record.bActive = true;
             }
             const char* unit = state.Item == PerfBudgetItem::VideoMemory ? "MB" : "ms";
-            NORVES_LOG_WARNING("Stats", "フレーム %llu で %s の予算違反を検出しました。p95 %.3f %s、予算 %.3f %s、倍率 %.3f。",
-                               frameNumber, state.Name.c_str(), p95, unit, state.Budget, unit, limitScale);
+            NORVES_LOG_WARNING("Stats", "フレーム %llu で %s の予算違反を検出しました。p95 %.3f %s、予算 %.3f %s。",
+                               frameNumber, state.Name.c_str(), p95, unit, state.Budget, unit);
         }
         else if (window.bViolating)
         {
-            if (window.ViolationIndex < MaxViolations)
+            if (bDecide && window.ViolationIndex < MaxViolations)
             {
                 auto& record = m_Violations[window.ViolationIndex];
                 record.LastFrameNumber = frameNumber;
                 record.MaxP95 = std::max(record.MaxP95, p95);
             }
-            if (window.ExceedCount <= ExitCount)
+            if (exceedCount * RatioDenominator <= sampleCount * ExitNumerator)
             {
                 EndViolation(state, frameNumber);
             }
@@ -331,17 +347,19 @@ namespace NorvesLib::Debug
         NORVES_LOG_INFO("Stats", "フレーム %llu で %s の予算違反を解除しました。", frameNumber, state.Name.c_str());
     }
 
-    void PerfBudgetChecker::UpdateVideoMemory(uint64_t frameNumber, uint64_t usageBytes, uint64_t heapBudgetBytes)
+    void PerfBudgetChecker::AddVideoMemorySample(uint64_t frameNumber, uint64_t usageBytes)
+    {
+        const double usageMB = static_cast<double>(usageBytes) / BytesPerMB;
+        AddSample(PerfBudgetItem::VideoMemory, frameNumber, static_cast<float>(usageMB));
+    }
+
+    void PerfBudgetChecker::UpdateVideoMemoryWarning(uint64_t frameNumber, uint64_t usageBytes, uint64_t heapBudgetBytes)
     {
         const double usageMB = static_cast<double>(usageBytes) / BytesPerMB;
         double limitMB = static_cast<double>(heapBudgetBytes) / BytesPerMB;
-        if (IsValidBudget(m_Settings.VideoMemoryMB))
+        if (IsValidBudget(m_Settings.VideoMemoryMB) && (heapBudgetBytes == 0u || m_Settings.VideoMemoryMB < limitMB))
         {
-            if (heapBudgetBytes == 0u || m_Settings.VideoMemoryMB < limitMB)
-            {
-                limitMB = m_Settings.VideoMemoryMB;
-            }
-            AddSample(PerfBudgetItem::VideoMemory, frameNumber, static_cast<float>(usageMB));
+            limitMB = m_Settings.VideoMemoryMB;
         }
         if (limitMB == 0.0)
         {
@@ -673,7 +691,7 @@ namespace NorvesLib::Debug
             NORVES_LOG_INFO("Stats", "性能報告を %s に保存しました。", path.c_str());
             return true;
         }
-    } // namespace
+    }
 
     struct PerfReportRecorder::Recording
     {
@@ -815,6 +833,6 @@ namespace NorvesLib::Debug
         writer.EndObject();
         return SaveReport(recording.OutputPath, writer);
     }
-} // namespace NorvesLib::Debug
+}
 
 #endif

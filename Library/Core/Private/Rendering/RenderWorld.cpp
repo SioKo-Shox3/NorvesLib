@@ -977,7 +977,7 @@ namespace NorvesLib::Core::Rendering
         record.bVideoMemoryValid = memory.bHeapValid;
         if (memory.bHeapValid)
         {
-            m_PerfBudgetChecker.UpdateVideoMemory(frameNumber, memory.HeapUsageBytes, memory.HeapBudgetBytes);
+            m_PerfBudgetChecker.UpdateVideoMemoryWarning(frameNumber, memory.HeapUsageBytes, memory.HeapBudgetBytes);
         }
         UpdateUnaccountedVideoMemory();
         m_PreviousFrameStartTicks = nowTicks;
@@ -1056,6 +1056,11 @@ namespace NorvesLib::Core::Rendering
             record->bGameThreadMsValid = true;
         }
         record->Flags |= flags;
+        // ロード中の印はフレームの途中でも付くため、ここで開始時の使用量を判定に渡す。
+        if (record->bVideoMemoryValid && (record->Flags & NorvesLib::Debug::FrameStatsFlags::SuppressMask) == 0u)
+        {
+            m_PerfBudgetChecker.AddVideoMemorySample(record->FrameNumber, record->VideoMemoryUsedBytes);
+        }
     }
 
     NorvesLib::Debug::FrameStatsHistorySnapshot RenderWorld::GetFrameStatsSnapshot() const
@@ -1093,11 +1098,8 @@ namespace NorvesLib::Core::Rendering
     {
         using NorvesLib::Debug::PerfBudgetItem;
 
-        // 60 Hz の垂直同期では間隔が約 16.67 ms にそろい、16.6 ms の予算を毎回超えるため、間隔だけに余裕を持たせる。
-        constexpr float VSyncFrameLimitScale = 1.1f;
-        const float frameLimitScale = IsVSyncEnabled() ? VSyncFrameLimitScale : 1.0f;
-
         // 描画スレッドと GPU の結果は別々に遅れて届くため、各記録で未処理の組だけを渡す。
+        const NorvesLib::Debug::FrameStatsRecord* latestCompleted = nullptr;
         const uint32_t count = m_FrameStatsHistory.GetCount();
         for (uint32_t index = 0u; index < count; ++index)
         {
@@ -1106,6 +1108,7 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
+            latestCompleted = &record;
             if ((record.Flags & NorvesLib::Debug::FrameStatsFlags::SuppressMask) != 0u)
             {
                 record.bFrameBudgetProcessed = true;
@@ -1119,7 +1122,7 @@ namespace NorvesLib::Core::Rendering
             {
                 const float adjustedMs = NorvesLib::Debug::FrameMsWithoutDiagnostics(record.FrameMs, record.DiagnosticOverheadMs);
                 const float frameMs = std::max(adjustedMs, 0.0f);
-                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, frameMs, frameLimitScale);
+                m_PerfBudgetChecker.AddSample(PerfBudgetItem::Frame, frameNumber, frameMs);
                 m_PerfReportRecorder.AddFrameMs(frameMs);
                 if (record.bGameThreadMsValid)
                 {
@@ -1149,9 +1152,12 @@ namespace NorvesLib::Core::Rendering
                         m_PerfReportRecorder.AddPassMs(*name, pass.GPUMs);
                     }
                 }
-                m_PerfBudgetChecker.EndPassSamples(frameNumber);
                 record.bGPUBudgetProcessed = true;
             }
+        }
+        if (latestCompleted)
+        {
+            m_PerfBudgetChecker.AdvanceToFrame(latestCompleted->FrameNumber);
         }
     }
 

@@ -56,7 +56,7 @@ namespace NorvesLib::Debug
     {
         PerfBudgetItem Item = PerfBudgetItem::Frame;
         Core::Container::String PassName;
-        /** @brief 倍率を掛ける前の予算 */
+        /** @brief p95 と比較した設定値 */
         float Budget = 0.0f;
         float EntryP95 = 0.0f;
         float MaxP95 = 0.0f;
@@ -76,14 +76,16 @@ namespace NorvesLib::Debug
         /** @brief 設定を保って初期状態に戻す */
         void Reset();
 
-        /** @brief パス以外の標本を加え、p95 を予算の limitScale 倍と比較する。VideoMemory は MB で渡す */
-        void AddSample(PerfBudgetItem item, uint64_t frameNumber, float value, float limitScale = 1.0f);
+        /** @brief パス以外の標本を加え、p95 を予算と比較する。VideoMemory は MB で渡す */
+        void AddSample(PerfBudgetItem item, uint64_t frameNumber, float value);
         /** @brief 予算のあるパスの GPU 時間を加える */
         void AddPassSample(const Core::Container::String& passName, uint64_t frameNumber, float gpuMs);
-        /** @brief パスの受け渡しをフレームごとに締め切り、60 フレーム連続で欠けたパスの判定を消す */
-        void EndPassSamples(uint64_t frameNumber);
-        /** @brief ヒープと設定の小さい方で警告し、設定の予算で違反を判定する */
-        void UpdateVideoMemory(uint64_t frameNumber, uint64_t usageBytes, uint64_t heapBudgetBytes);
+        /** @brief 全項目とパスの窓を最新の確定フレームまで進め、標本がなくても解除を判定する */
+        void AdvanceToFrame(uint64_t frameNumber);
+        /** @brief 除外の印が確定した後、進行中のフレームの使用量を予算判定に加える */
+        void AddVideoMemorySample(uint64_t frameNumber, uint64_t usageBytes);
+        /** @brief ヒープと設定の小さい方を上限に、使用量の警告を更新する */
+        void UpdateVideoMemoryWarning(uint64_t frameNumber, uint64_t usageBytes, uint64_t heapBudgetBytes);
 
         bool IsVideoMemoryNearLimit() const;
         /** @brief Pass ではいずれかのパスが違反中かを返す */
@@ -94,28 +96,29 @@ namespace NorvesLib::Debug
         uint64_t GetTotalViolationCount() const;
 
     private:
-        /** @brief p95 を求める直近の標本数。実測の根拠がない仮の値 */
-        static constexpr uint32_t SampleWindowSize = 60u;
-        /** @brief 超過を数える直近の判定回数。実測の根拠がない仮の値 */
-        static constexpr uint32_t DecisionWindowSize = 60u;
-        /** @brief 違反に入る超過回数の下限。実測の根拠がない仮の値 */
-        static constexpr uint32_t EnterCount = 45u;
-        /** @brief 違反を解除する超過回数の上限。実測の根拠がない仮の値 */
-        static constexpr uint32_t ExitCount = 15u;
-        static constexpr uint32_t MissingPassFrames = 60u;
+        /** @brief 判定するフレームを含む直近 60 フレーム。欠測も 1 フレームと数える */
+        static constexpr uint32_t WindowFrames = 60u;
+        /** @brief 窓の 1/3 未満しか走らないパスは判定しない。20 標本あれば最大値 1 個は p95 に影響しない */
+        static constexpr uint32_t MinSamplesForP95 = WindowFrames / 3u;
+        /** @brief 計測できた標本のうち、p95 が予算を超えた割合が 3/4 以上で違反、1/4 以下で解除 */
+        static constexpr uint32_t RatioDenominator = 4u;
+        static constexpr uint32_t EnterNumerator = 3u;
+        static constexpr uint32_t ExitNumerator = 1u;
         static constexpr size_t MaxViolations = 256u;
 
-        /** @brief 予算がある項目またはパスごとに持つ、標本と超過判定のリング */
+        struct FrameSample
+        {
+            uint64_t FrameNumber = 0u;
+            float Value = 0.0f;
+            bool bValid = false;
+            bool bExceeded = false;
+        };
+
+        /** @brief 項目またはパスごとに、同じフレームの標本と超過判定を一緒に保つ */
         struct History
         {
-            float Samples[SampleWindowSize] = {};
-            bool Exceeded[DecisionWindowSize] = {};
-            uint32_t SampleCount = 0u;
-            uint32_t NextSample = 0u;
-            uint32_t NextDecision = 0u;
-            uint32_t ExceedCount = 0u;
-            uint32_t MissingFrames = 0u;
-            bool bReceived = false;
+            FrameSample Samples[WindowFrames] = {};
+            uint64_t LatestSampleFrame = 0u;
             /** @brief 記録の上限に達しても、違反中かどうかは独立して保持する */
             bool bViolating = false;
             size_t ViolationIndex = MaxViolations;
@@ -129,14 +132,14 @@ namespace NorvesLib::Debug
             History Window;
         };
 
-        void Evaluate(ItemState& state, uint64_t frameNumber, float value, float limitScale);
+        /** @brief 標本がないときは解除だけを判定する */
+        void Evaluate(ItemState& state, uint64_t frameNumber, const float* value);
         void EndViolation(ItemState& state, uint64_t frameNumber);
 
         PerfBudgetSettings m_Settings;
         Core::Container::VariableArray<ItemState> m_Items;
         Core::Container::VariableArray<ItemState> m_Passes;
-        /** @brief 分位の計算で標本の順序を変えないよう、全項目で使い回す作業領域 */
-        Core::Container::VariableArray<float> m_Scratch;
+        uint64_t m_LastCompletedFrame = 0u;
         Core::Container::VariableArray<PerfBudgetViolation> m_Violations;
         uint64_t m_TotalViolationCount = 0u;
         bool m_bVideoMemoryNearLimit = false;
@@ -190,6 +193,6 @@ namespace NorvesLib::Debug
         struct Recording;
         Core::Container::TUniquePtr<Recording> m_Recording;
     };
-} // namespace NorvesLib::Debug
+}
 
 #endif
