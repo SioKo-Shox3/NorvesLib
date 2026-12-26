@@ -10125,7 +10125,7 @@
 - notes: 要件 `#### GR106` の受け入れ確認の「配布相当の起動煙試験」「ウォームアップ検証」「計測の記録」（ロードマップ 4040〜4043 行）。計測は RelWithDebInfo（AGENTS.md の絶対規則 8）。相対のパス（`shader-root=ShaderBundleCheck` など）は実行ファイルのディレクトリから解決する（`AppLauncher::InitializePlatform` が作業ディレクトリを exe の場所へ移す。`AppLauncher.cpp:111`）。ロードマップの「RT 影」のモードは今は切り替えが無い（`--shadow-method` は csm|vsm だけ。`ApplicationProcessor.cpp:530-555`）ので、RT のパイプラインは既定の RTGI で通る。ウォームアップの時間は GPU と CPU の取り合いで揺れるので GPU を占有して回す。描画の見た目を変える修正はしない（漏れたパスをウォームアップへ足すだけ）。
 
 ## G19-GR107-QUALITY-TIERS: 品質のティア（High・Medium・Low）の表をデータで持ち、影・GI・SSR・SSAO・Bloom・DOF などのつまみへフレームの境目で適用する
-- status: done
+- status: blocked
 - after: G19-GR106-PIPELINE-CACHE
 - gr: GR107
 - done-when: (1) `QualityTierEnablesUncreatedPasses` は SceneView が無効なら false を返す。主の SceneView を `SetEnabled(false)` にしたまま Low から High へ切り替えても、`ApplyQualityTier` は偽を返し、`RunWarmupFrames` を呼ばず、「ウォームアップを完了できませんでした」の警告を出さない。ティアの値は今どおり SceneView の各パスへ反映する。(2) `SSAOPass` 自体が無効なとき(`SetPassEnabled("SSAOPass", false)` など)は、`ao.enabled` が偽から真になっても、SSAO のパイプラインの有無を理由に重い切り替えにしない。パスが有効でパイプラインが無いときは今どおり重い切り替えにする。(3) TAA の資源の有無は、切り替え後に TAA を掛けるビューポートだけを対象に、その寸法で調べる。対象は、パケットを作るときと同じ規則で選ぶ(有効で描ける寸法がある・表示モードが Normal・カメラが TemporalAA を選ぶか SceneView の TAA の強制指定がある)。FXAA のカメラ 1 台だけのときは、`taa.enabled` が偽から真になっても、TAA の履歴の資源の有無を理由に重い切り替えにしない。TAA を掛けるカメラがあって資源が無いときは今どおり重い切り替えにする(`TemporalAAPass::IsEnabled()` では対象から除かない)。(4) `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で終わる。
