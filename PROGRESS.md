@@ -18910,3 +18910,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
   - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。
 - U1 操作の案内の配色を HUD に効かせ、設定の画面に行を出す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P1 操作の案内の高コントラストの配色 完了（2026-12-26、run 20261226-070242・反復 1）
+
+- Done:
+  - `Game/UI/InteractionPromptHud.cpp` の `Draw` が、描くたびに今当てている `PromptTheme` を読む。標準のときは今までと同じ値で描く。高コントラストのときは、黒の板（不透明度 95%）に白の文字を載せ、板の外側に白の縁取り（2dp、最低 1px）を付ける。設定を変えると次に描くフレームから効く。
+  - 設定の画面のアクセシビリティの節の最後に「操作の案内の配色」の行（標準 / 高コントラスト）を足した。押すと切り替わり、`CommitAccessibilitySettings` で反映と保存をする。
+- 証拠: `.harness/runs/20261226-070242/G15-GR120-HIGHLIGHT-P1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0）。Game は起動していない。
+- Next: 人が見るときの見どころ: 設定の画面のアクセシビリティの節の最後の行で高コントラストに切り替え、操作できる物に近づいたときに画面の下に出る案内が、暗い板・白の文字・白の縁取りになること。標準に戻すと元の見た目に戻ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 縁取りは板の外側に描くので、高コントラストのときは案内の板が上下左右に 2dp ずつ大きく見える。フェード中に縁だけ濃くならないよう、板と縁は重ねていない。
+  - 既知の限界: `SetAccessibilityRows` で外から行を渡したときは、ほかの組み込みの行と同じく、この行も出ない。
