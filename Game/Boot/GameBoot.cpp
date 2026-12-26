@@ -101,6 +101,9 @@ namespace Game::Boot
     {
         BootConfig config;
 
+        // セーブ・設定・クラッシュ報告の置き場所を変えないように、従来の実行ファイル名と同じフォルダ名を使う。
+        config.UserDataFolderName = "Game";
+
         // ウィンドウ設定
         config.WindowTitle = TEXT("NorvesLib Game");
         config.Display.Mode = NorvesLib::Core::Engine::WindowMode::Windowed;

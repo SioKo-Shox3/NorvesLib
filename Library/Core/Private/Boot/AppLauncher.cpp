@@ -5,6 +5,8 @@
 #include "Debug/Stats.h"
 #include "Debug/ChromeTraceWriter.h"
 #include "Diagnostics/BuildInfo.h"
+#include "Diagnostics/CrashHandlers.h"
+#include "Diagnostics/CrashSession.h"
 #include "Logging/LoggingModule.h"
 #include "Logging/LogMacros.h"
 #if NORVES_ENABLE_LOGGING
@@ -217,22 +219,6 @@ namespace
     }
 #endif
 
-    bool ShouldSuppressFatalErrorDialog(const NorvesLib::Core::Boot::BootConfig& config)
-    {
-        for (const auto& arg : config.Arguments)
-        {
-            if (arg == TEXT("--no-dialog") ||
-                StartsWithStr(arg, TEXT("--exit-after-frames=")) ||
-                StartsWithStr(arg, TEXT("--exit-after-rendered-frames=")) ||
-                StartsWithStr(arg, TEXT("--capture-png=")))
-            {
-                return true;
-            }
-        }
-
-        return NorvesLib::Core::Platform::IsDialogSuppressedByEnvironment();
-    }
-
     // --window-background（自動の検証の起動）が付いているか。付いていれば、新しいコンソールの窓が前面に出て
     // 使っている人のフォーカスを奪わないように、デバッグ用のコンソールを開かない（ログはファイルへ出る）。
     bool HasWindowBackgroundArgument(const NorvesLib::Core::Boot::BootConfig& config)
@@ -331,7 +317,7 @@ namespace
     void ResolveRuntimePaths(const NorvesLib::Core::Boot::BootConfig& config)
     {
         namespace Platform = NorvesLib::Core::Platform;
-        const NorvesLib::Core::Container::String appName = GetApplicationName();
+        const NorvesLib::Core::Container::String appName = NorvesLib::Core::Boot::ResolveUserDataFolderName(config);
         const Platform::RuntimePathInputs inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
         const Platform::RuntimePaths paths = Platform::RuntimePaths::Resolve(inputs);
 
@@ -384,6 +370,27 @@ namespace
 namespace NorvesLib::Core::Boot
 {
 
+    Container::String ResolveUserDataFolderName(const BootConfig& config)
+    {
+        return config.UserDataFolderName.empty() ? GetApplicationName() : config.UserDataFolderName;
+    }
+
+    bool ShouldSuppressFatalErrorDialog(const BootConfig& config)
+    {
+        for (const auto& arg : config.Arguments)
+        {
+            if (arg == TEXT("--no-dialog") ||
+                StartsWithStr(arg, TEXT("--exit-after-frames=")) ||
+                StartsWithStr(arg, TEXT("--exit-after-rendered-frames=")) ||
+                StartsWithStr(arg, TEXT("--capture-png=")))
+            {
+                return true;
+            }
+        }
+
+        return NorvesLib::Core::Platform::IsDialogSuppressedByEnvironment();
+    }
+
     int RunApplication(const BootConfig& config)
     {
         Container::String logFullPath;
@@ -396,9 +403,34 @@ namespace NorvesLib::Core::Boot
         }
 #endif
 
+        const auto reportStartupFailure = [&config, &logFullPath](const char* reason, bool hasFatalError)
+        {
+            Diagnostics::ReportStartupFailure(reason);
+            if (hasFatalError)
+            {
+                // 致命的なエラーの詳細を示す窓だけを出す。
+                return;
+            }
+
+            const bool suppressDialog = ShouldSuppressFatalErrorDialog(config);
+            NORVES_LOG_ERROR("AppLauncher", "STARTUP_FAILURE_EXIT reason=%s dialog=%s exit_code=%d",
+                             reason, suppressDialog ? "suppressed" : "shown", -1);
+            if (!suppressDialog)
+            {
+                Container::String message = reinterpret_cast<const char*>(u8"起動に失敗したため終了します。");
+                if (!logFullPath.empty())
+                {
+                    message += reinterpret_cast<const char*>(u8"\nログ: ");
+                    message += logFullPath;
+                }
+                Diagnostics::ShowFatalErrorDialogWithReport(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
+            }
+        };
+
         // プラットフォーム初期化（作業ディレクトリ設定）
         if (!InitializePlatform(config))
         {
+            reportStartupFailure("platform_initialize_failed", false);
             return -1;
         }
 
@@ -465,7 +497,9 @@ namespace NorvesLib::Core::Boot
         // ApplicationProcessor を使用
         auto& processor = Engine::ApplicationProcessor::GetInstance();
 
+        Diagnostics::BeginStartupPhase();
         const bool bInitialized = processor.Initialize(effectiveConfig);
+        Diagnostics::EndStartupPhase(bInitialized);
         int exitCode = -1;
         if (bInitialized)
         {
@@ -478,6 +512,15 @@ namespace NorvesLib::Core::Boot
         Engine::ApplicationProcessor::DestroyInstance();
 
         ShutdownPlatform(config);
+
+        if (!bInitialized)
+        {
+            reportStartupFailure("application_initialize_failed", hasFatalError);
+        }
+        else if (exitCode == -1 && !hasFatalError)
+        {
+            reportStartupFailure("application_run_failed", false);
+        }
 
         if (hasFatalError)
         {
@@ -528,7 +571,7 @@ namespace NorvesLib::Core::Boot
                     message += reinterpret_cast<const char*>(u8"\nログ: ");
                     message += logFullPath;
                 }
-                Platform::ShowFatalErrorDialog(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
+                Diagnostics::ShowFatalErrorDialogWithReport(reinterpret_cast<const char*>(u8"エラー"), message.c_str());
             }
 
             return fatalExitCode;
@@ -577,6 +620,17 @@ namespace NorvesLib::Core::Boot
                                 buildInfo.bDirty ? 1 : 0,
                                 buildInfo.GitTime,
                                 buildInfo.Config);
+
+                const auto& previous = Diagnostics::GetPreviousCrashSession();
+                if (previous.State == Diagnostics::PreviousSessionState::Running)
+                {
+                    NORVES_LOG_WARNING("AppLauncher", "PREVIOUS_SESSION_UNKNOWN_EXIT pid=%u build=%s copy=\"%s\" log_copied=%d",
+                                       previous.ProcessId, previous.BuildId, previous.UnknownExitDirectory, previous.bCopiedLog ? 1 : 0);
+                }
+                if (Diagnostics::AreCrashHandlersInstalled() && !Diagnostics::IsCrashSessionRecorded())
+                {
+                    NORVES_LOG_WARNING("AppLauncher", "CRASH_SESSION_NOT_RECORDED 今回の起動状態を .session に記録できませんでした");
+                }
             }
 #endif
 

@@ -18,6 +18,29 @@ namespace
     const NorvesLib::Math::Vector4 SelectionColor(0.1f, 0.85f, 1.0f, 1.0f);
     const NorvesLib::Math::Vector4 SelectionSphereColor(0.1f, 0.85f, 1.0f, 1.0f);
     const NorvesLib::Math::Vector4 RayColor(1.0f, 0.25f, 0.1f, 0.75f);
+
+    bool ConvertToRenderPixels(const NorvesLib::Core::Rendering::RenderingCoordinator& coordinator, float& x, float& y)
+    {
+        const auto& screen = coordinator.GetScreen();
+        const uint32_t screenWidth = screen.GetWidth();
+        const uint32_t screenHeight = screen.GetHeight();
+        NorvesLib::Core::Rendering::CameraProxy resolvedCamera;
+        NorvesLib::Core::Rendering::ViewportRect pixelRect;
+        uint32_t renderWidth = 0;
+        uint32_t renderHeight = 0;
+        if (screenWidth == 0 || screenHeight == 0 ||
+            !coordinator.ResolvePrimarySceneViewport(nullptr, resolvedCamera, pixelRect, renderWidth, renderHeight) ||
+            renderWidth == 0 || renderHeight == 0)
+        {
+            return false;
+        }
+
+        const float scaleX = static_cast<float>(renderWidth) / static_cast<float>(screenWidth);
+        const float scaleY = static_cast<float>(renderHeight) / static_cast<float>(screenHeight);
+        x *= scaleX;
+        y *= scaleY;
+        return true;
+    }
 } // namespace
 
 namespace Game::Input
@@ -208,9 +231,10 @@ namespace Game::Input
             return;
         }
 
-        const NorvesLib::Core::Rendering::CameraProxy& camera =
-            engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        if (!camera.IsValid())
+        const auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+        const auto& camera = coordinator.GetMainCamera();
+        if (!camera.IsValid() ||
+            !ConvertToRenderPixels(coordinator, screenX, screenY))
         {
             return;
         }
@@ -250,9 +274,11 @@ namespace Game::Input
             return;
         }
 
-        const NorvesLib::Core::Rendering::CameraProxy& camera =
-            engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        if (!camera.IsValid())
+        const auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+        const auto& camera = coordinator.GetMainCamera();
+        if (!camera.IsValid() ||
+            !ConvertToRenderPixels(coordinator, x0, y0) ||
+            !ConvertToRenderPixels(coordinator, x1, y1))
         {
             m_SelectionHandles.clear();
             return;
@@ -340,9 +366,11 @@ namespace Game::Input
             return false;
         }
 
-        const NorvesLib::Core::Rendering::CameraProxy& camera =
-            engine->GetRenderWorld().GetRenderingCoordinator().GetMainCamera();
-        if (!camera.IsValid())
+        const auto& coordinator = engine->GetRenderWorld().GetRenderingCoordinator();
+        const auto& camera = coordinator.GetMainCamera();
+        if (!camera.IsValid() ||
+            !ConvertToRenderPixels(coordinator, centerX, centerY) ||
+            !ConvertToRenderPixels(coordinator, edgeX, edgeY))
         {
             return false;
         }

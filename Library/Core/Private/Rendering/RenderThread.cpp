@@ -107,13 +107,11 @@ namespace NorvesLib::Core::Rendering
         m_AssetGpuFlushWindowResumeId = 0;
         m_AssetGpuFlushWindowResumeReadyFrames = 0;
 
-        // スレッドを作成して開始
-        m_Thread = Container::MakeUnique<Thread::Thread>([this]()
-                                                         { RenderLoop(); });
-#if NORVES_ENABLE_STATS
-        // 統計のタイムラインと Chrome trace が、切り出した区間に関係なくこのスレッドを RenderThread と呼べるように名前を付ける
+        m_Thread = Container::MakeUnique<Thread::Thread>();
+        // 統計のタイムライン、Chrome trace、クラッシュ報告とダンプで
+        // このスレッドを RenderThread と識別できるように、開始前に名前を付ける。
         m_Thread->SetName(Container::String("RenderThread"));
-#endif
+        m_Thread->Start([this]() { RenderLoop(); });
 
         m_State.Store(static_cast<uint8_t>(RenderThreadState::Running), std::memory_order_release);
     }

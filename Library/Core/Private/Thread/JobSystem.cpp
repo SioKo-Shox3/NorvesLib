@@ -118,9 +118,9 @@ namespace NorvesLib::Thread
         if (m_sizingMode == SizingMode::SIZING_DYNAMIC)
         {
             m_monitorActive = true;
-            m_monitorThread = std::make_unique<Thread>([this]
-                                                       { MonitorThreadFunction(); });
+            m_monitorThread = std::make_unique<Thread>();
             m_monitorThread->SetName("JobSystem Monitor");
+            m_monitorThread->Start([this] { MonitorThreadFunction(); });
         }
     }
 
@@ -834,9 +834,9 @@ namespace NorvesLib::Thread
         if (oldMode == SizingMode::SIZING_FIXED && newMode == SizingMode::SIZING_DYNAMIC)
         {
             m_monitorActive = true;
-            m_monitorThread = std::make_unique<Thread>([this]
-                                                       { MonitorThreadFunction(); });
+            m_monitorThread = std::make_unique<Thread>();
             m_monitorThread->SetName("JobSystem Monitor");
+            m_monitorThread->Start([this] { MonitorThreadFunction(); });
         }
         // FIXEDに切り替える場合は、モニタースレッドを停止
         else if (oldMode == SizingMode::SIZING_DYNAMIC && newMode == SizingMode::SIZING_FIXED)
@@ -1196,13 +1196,13 @@ namespace NorvesLib::Thread
         }
 
         // ワーカースレッドを作成
-        auto thread = std::make_unique<Thread>([this, threadIndex]
-                                               { WorkerThreadFunction(threadIndex); });
+        auto thread = std::make_unique<Thread>();
 
         // スレッドに名前を設定
         Core::Container::String name = "JobSystem Worker ";
         name += std::to_string(threadIndex).c_str();
         thread->SetName(name);
+        thread->Start([this, threadIndex] { WorkerThreadFunction(threadIndex); });
 
         // リストに追加
         ScopedLock workerLock(m_workerThreadMutex);

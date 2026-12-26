@@ -6,6 +6,7 @@
 #include "Component/GhostPoseComponent.h"
 #include "Component/GroundContactComponent.h"
 #include "Component/HighlightComponent.h"
+#include "Diagnostics/CrashHandlers.h"
 #include "Logging/LogMacros.h"
 #include "Module/ModuleRegistry.h"
 #include "Platform/PlatformGraphics.h"
@@ -411,6 +412,11 @@ namespace NorvesLib::Core::Engine
         catch (...)
         {
             // 記録やログ出力で例外が発生しても、終了要求は発行する。
+        }
+
+        if (bRecorded)
+        {
+            Diagnostics::ReportRenderFatal(kind == FatalErrorKind::GpuDeviceLost, message);
         }
 
         RequestExit(1);
