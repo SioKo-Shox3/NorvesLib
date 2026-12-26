@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/Span.h"
+#include "Container/StringView.h"
 #include "Text/IdentityPool.h"
 #include "UI/UiScreen.h"
 
@@ -13,7 +14,9 @@ namespace Game::UI
         Title = 0x1000,
         Pause = 0x2000,
         ConfirmQuit = 0x3000,
-        Ending = 0x4000
+        Ending = 0x4000,
+        TravelConfirm = 0x9000,
+        RestPoint = 0xA000
     };
 
     struct FlowButton
@@ -29,6 +32,9 @@ namespace Game::UI
         NorvesLib::Core::Identity Heading;
         NorvesLib::Core::Identity Body;
         NorvesLib::Core::Identity Caption;
+        // 空でなければ、対応するキーの訳文に優先して表示する。
+        NorvesLib::Core::Container::AnsiStringView HeadingText;
+        NorvesLib::Core::Container::AnsiStringView BodyText;
         uint32_t InitialFocusSlot = 0; ///< 0 または指定のボタンが選べないときは、先頭の有効なボタンに合わせる。
     };
 
