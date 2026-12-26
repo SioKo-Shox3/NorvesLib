@@ -158,6 +158,7 @@ namespace NorvesLib::Modules::Physics
                 c->m_bLandedEvent = false;
                 c->m_bTeleport = false;
                 c->m_bTeleportedStep = true;
+                c->m_TeleportMovedGeneration = c->m_MotionGeneration;
             }
         }
         for (auto& body : m_BodySlots)
@@ -195,6 +196,8 @@ namespace NorvesLib::Modules::Physics
                 c->m_State.Velocity = velocity;
                 if (c->m_State.StepSerial != UINT64_MAX)
                     ++c->m_State.StepSerial;
+                if (c->m_bTeleportedStep)
+                    c->m_TeleportSucceededGeneration = c->m_MotionGeneration;
                 continue;
             }
             BuildBroadphase(m_WorkingBroadphase, true);
@@ -411,6 +414,8 @@ namespace NorvesLib::Modules::Physics
             c->m_State.GroundBody = moved.GroundBody;
             if (c->m_State.StepSerial != UINT64_MAX)
                 ++c->m_State.StepSerial;
+            if (c->m_bTeleportedStep)
+                c->m_TeleportSucceededGeneration = c->m_MotionGeneration;
             c->m_bLandedEvent = landed;
             c->m_bAnchor = false;
             if (moved.bGrounded && moved.GroundCollider.Index < m_ColliderSlots.size())

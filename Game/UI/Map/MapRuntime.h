@@ -17,7 +17,7 @@
 namespace NorvesLib::Core::Engine
 {
     class Engine;
-}
+} // namespace NorvesLib::Core::Engine
 
 namespace Game::UI::Map
 {
@@ -97,6 +97,9 @@ namespace Game::UI::Map
         MapMarkerRegistry& GetMarkers() { return m_Markers; }
         const MapProjection& GetProjection() const { return m_Projection; }
 
+        // 地図を取り付け直しても補う印を保持する。シーンを離れるときは空の一覧を渡す。
+        void SetRetainedSceneMarkers(Container::VariableArray<MapMarkerDesc> markers);
+
         // 世界の矩形の最小の角から最大の角までを発見し、新たに発見したセル数を返す。
         uint32_t RevealSmokePath();
 
@@ -148,4 +151,4 @@ namespace Game::UI::Map
         MapSmokeOptions m_SmokeOptions;
         SmokeState m_Smoke;
     };
-}
+} // namespace Game::UI::Map
