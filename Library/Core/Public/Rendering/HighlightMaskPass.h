@@ -1,12 +1,15 @@
-﻿// 不透明・半透明のメッシュのタグと深度を輪郭用に描く。
+﻿// メッシュと MegaGeometry のタグと深度を輪郭用に描く。
 #pragma once
 
+#include "Debug/DebugConfig.h"
 #include "Rendering/DynamicUniformAllocator.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 
 namespace NorvesLib::Core::Rendering
 {
+    class MegaGeometryPass;
+
     /// ジッタを外した投影で、画素ごとに最も手前の対象のタグと深度を残す。
     class HighlightMaskPass final : public IViewPass, public IRenderGraphPass
     {
@@ -17,6 +20,8 @@ namespace NorvesLib::Core::Rendering
         // 描画先は RenderGraph から受け取る。
         void Setup(ViewRenderContext&) override {}
         void Execute(ViewRenderContext&) override {}
+
+        void SetMegaGeometryPass(MegaGeometryPass* pass) { m_MegaGeometryPass = pass; }
 
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
@@ -30,8 +35,37 @@ namespace NorvesLib::Core::Rendering
             RHI::PipelinePtr Pipeline;
         };
 
+        struct MaskUniform;
+        struct MegaDraw;
+
+        struct MegaProgram
+        {
+            RHI::DescriptorSetLayoutPtr ComputeLayout;
+            RHI::DescriptorSetLayoutPtr DrawLayout;
+            RHI::PipelinePtr ArgsPipeline;
+            RHI::PipelinePtr SelectPipeline;
+            RHI::ShaderPtr VertexShader;
+            RHI::PipelinePtr OneSidedPipeline;
+            RHI::PipelinePtr TwoSidedPipeline;
+            RHI::BufferPtr Commands;
+            RHI::BufferPtr Counts;
+            RHI::BufferPtr Args;
+#if NORVES_ENABLE_LOGGING
+            bool bWarnedCapacity = false;
+#endif
+        };
+
+        void DeclareTargets(RenderGraphBuilder& builder);
         bool PrepareTargets(RenderGraphResources& resources, RHI::IDevice& device, const RHI::TexturePtr& sceneDepth);
         RHI::PipelinePtr GetPipeline(ViewRenderContext& context, bool bSkinned);
+
+        bool PrepareMegaPipelines(ViewRenderContext& context, const MegaDraw& draw);
+        bool PrepareMegaResources(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
+                                  const MaskUniform& frame, MegaDraw& draw, uint64_t total);
+        bool SelectMega(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
+                        const MaskUniform& frame, MegaDraw& draw);
+        void RecordMegaDraws(RHI::ICommandList& commands, const MegaDraw& draw) const;
+        void RestoreMegaBuffers(RHI::ICommandList& commands, const MegaDraw& draw, RHI::ResourceState outputState) const;
 
         RGTextureHandle m_Mask;
         RGTextureHandle m_Depth;
@@ -43,5 +77,8 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_PointSampler;
         MeshProgram m_Mesh;
         MeshProgram m_Skinned;
+        MegaGeometryPass* m_MegaGeometryPass = nullptr;
+        bool m_bHasMegaTargets = false;
+        MegaProgram m_Mega;
     };
 }

@@ -1,11 +1,13 @@
-﻿// 通常のメッシュとスキンメッシュのタグと深度を対にして書き、シーンの深度は遮蔽の判定にだけ使う。
+﻿// メッシュと MegaGeometry のタグと深度を対にして書き、シーンの深度は遮蔽の判定にだけ使う。
 #include "Rendering/HighlightMaskPass.h"
 
 #include "Logging/LogMacros.h"
 #include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DepthConvention.h"
+#include "Rendering/FrameResourceOwner.h"
 #include "Rendering/MaterialTypes.h"
+#include "Rendering/MegaGeometryPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
@@ -23,28 +25,55 @@
 #include "RHI/ITexture.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <exception>
 
 namespace NorvesLib::Core::Rendering
 {
+    // マスク用シェーダーの HighlightMaskData（std140）と同じ並び。
+    struct alignas(16) HighlightMaskPass::MaskUniform
+    {
+        float View[16] = {};
+        float Projection[16] = {};
+        float VertexAnimInstanceParams[4] = {};
+        float VertexAnimTime[4] = {};
+        float VertexAnimMaterial0[4] = {};
+        float VertexAnimMaterial1[4] = {};
+        float WindA[4] = {};
+        float WindB[4] = {};
+        float TagValue = 0.0f;
+        float CompareSceneDepth = 0.0f;
+        float JitterDirection[2] = {};
+    };
+
+    struct HighlightMaskPass::MegaDraw
+    {
+        struct OutputSection
+        {
+            uint32_t Base;
+            uint32_t Capacity;
+        };
+        static_assert(sizeof(OutputSection) == 2 * sizeof(uint32_t));
+
+        const MegaGeometryPass::HighlightDrawPlan* Plan = nullptr;
+        Container::VariableArray<OutputSection> Sections;
+        uint32_t TotalCapacity = 0;
+        bool bOneSided = false;
+        bool bTwoSided = false;
+        bool bUseIndirectCount = false;
+        uint32_t BatchSize = 1;
+        RHI::DescriptorSetPtr ComputeSet;
+        RHI::DescriptorSetPtr DrawSet;
+
+        bool BuildSections(const RHI::DeviceCapabilities& caps, uint64_t total);
+    };
+
     namespace
     {
-        // 3 本のシェーダーの HighlightMaskData（std140）と同じ並び。
-        struct alignas(16) MaskUniform
-        {
-            float View[16] = {};
-            float Projection[16] = {};
-            float VertexAnimInstanceParams[4] = {};
-            float VertexAnimTime[4] = {};
-            float VertexAnimMaterial0[4] = {};
-            float VertexAnimMaterial1[4] = {};
-            float WindA[4] = {};
-            float WindB[4] = {};
-            float TagValue = 0.0f;
-            float CompareSceneDepth = 0.0f;
-            float JitterDirection[2] = {};
-        };
-        static_assert(sizeof(MaskUniform) == 240);
+        constexpr uint32_t MegaCommandLimit = 1u << 20;
+        constexpr uint32_t IndirectCommandBytes = sizeof(MegaGeometry::DrawIndexedIndirectCommand);
+        static_assert(IndirectCommandBytes == 20);
 
         // 通常のメッシュで描画ごとに変わる定数だけを比較する。
         struct MeshSetKey
@@ -63,13 +92,27 @@ namespace NorvesLib::Core::Rendering
             RHI::DescriptorSetPtr DescriptorSet;
         };
 
-        RHI::DescriptorSetDesc MakeMaskLayout(bool bSkinned)
+        enum class MaskInput
+        {
+            Mesh,
+            Skinned,
+            Mega
+        };
+
+        RHI::DescriptorSetDesc MakeMaskLayout(MaskInput input)
         {
             RHI::DescriptorSetDesc desc;
             desc.bindings.push_back({0, RHI::ResourceBindType::ConstantBuffer,
                                      RHI::ShaderStage::Vertex | RHI::ShaderStage::Pixel});
             desc.bindings.push_back({1, RHI::ResourceBindType::CombinedImageSampler, RHI::ShaderStage::Pixel});
-            if (bSkinned)
+            if (input == MaskInput::Mega)
+            {
+                for (uint32_t binding = 2; binding <= 5; ++binding)
+                {
+                    desc.bindings.push_back({binding, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
+                }
+            }
+            else if (input == MaskInput::Skinned)
             {
                 desc.bindings.push_back({8, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
                 desc.bindings.push_back({9, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
@@ -78,6 +121,34 @@ namespace NorvesLib::Core::Rendering
             {
                 desc.bindings.push_back({7, RHI::ResourceBindType::StructuredBuffer, RHI::ShaderStage::Vertex});
             }
+            return desc;
+        }
+
+        RHI::GraphicsPipelineDesc MakeMaskPipelineDesc(const RHI::ShaderPtr& vertex, const RHI::ShaderPtr& fragment,
+                                                      const RHI::RenderPassPtr& renderPass,
+                                                      const RHI::DescriptorSetDesc& layout, bool bSkinned)
+        {
+            RHI::GraphicsPipelineDesc desc;
+            desc.vertexShader = vertex;
+            desc.pixelShader = fragment;
+            desc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
+            const uint32_t stride = bSkinned ? sizeof(SkinnedMeshVertex) : sizeof(Mesh3DVertex);
+            desc.vertexBindings.push_back({0, stride, RHI::VertexInputRate::Vertex});
+            desc.vertexAttributes.push_back({0, 0, RHI::Format::R32G32B32_FLOAT, 0});
+            if (bSkinned)
+            {
+                desc.vertexAttributes.push_back({1, 0, RHI::Format::R32G32B32_FLOAT, 3 * sizeof(float)});
+            }
+
+            // シーンに隠れた部分を見せる場合も、タグ同士の重なりは専用の深度で判定する。
+            const auto mode = DepthConvention::GetMode();
+            desc.rasterState.cullMode = RHI::CullMode::None;
+            desc.depthStencilState.depthTestEnable = true;
+            desc.depthStencilState.depthWriteEnable = true;
+            desc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual(mode);
+            desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
+            desc.renderPass = renderPass;
+            desc.descriptorSetLayouts.push_back(layout);
             return desc;
         }
 
@@ -102,13 +173,8 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<SkinnedPartDraw> PartDraws;
         };
 
-        void RecordMaskDraws(ViewRenderContext& context, const RHI::RenderPassPtr& renderPass,
-                             const RHI::FramebufferPtr& framebuffer, const Container::VariableArray<MaskDraw>& draws)
+        void RecordMaskDraws(RHI::ICommandList* commandList, const Container::VariableArray<MaskDraw>& draws)
         {
-            auto* commandList = context.CommandList;
-            commandList->BeginRenderPass(renderPass, framebuffer);
-            commandList->SetViewport(context.GetActiveLocalViewport());
-            commandList->SetScissor(context.GetActiveLocalScissor());
             const RHI::IPipeline* currentPipeline = nullptr;
             for (const auto& draw : draws)
             {
@@ -140,7 +206,6 @@ namespace NorvesLib::Core::Rendering
                     }
                 }
             }
-            commandList->EndRenderPass();
         }
 
         bool PrepareMesh(const ViewRenderContext& context, const DrawParams& source,
@@ -252,6 +317,9 @@ namespace NorvesLib::Core::Rendering
         m_Skinned.Uniforms.Shutdown();
         m_Mesh = {};
         m_Skinned = {};
+        m_Mega = {};
+        m_MegaGeometryPass = nullptr;
+        m_bHasMegaTargets = false;
         m_FragmentShader.reset();
         m_PointSampler.reset();
         m_Framebuffer.reset();
@@ -260,6 +328,17 @@ namespace NorvesLib::Core::Rendering
     }
 
     void HighlightMaskPass::Declare(RenderGraphBuilder& builder)
+    {
+        m_bHasMegaTargets = false;
+        DeclareTargets(builder);
+        if (m_MegaGeometryPass)
+        {
+            // 途中で宣言を見送ったビューにも、写しが不要なことを伝える。
+            m_MegaGeometryPass->SetHighlightPlanEnabled(m_bHasMegaTargets);
+        }
+    }
+
+    void HighlightMaskPass::DeclareTargets(RenderGraphBuilder& builder)
     {
         // 有効なマスクのハンドルが、このフレームで宣言した印になる。
         m_Mask = {};
@@ -282,8 +361,9 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
+        const bool bHasMega = m_MegaGeometryPass && MegaGeometryPass::HasHighlightInstances(*context);
         const auto commands = context->GetActiveDrawCommands();
-        if (std::none_of(commands.begin(), commands.end(), IsMaskTarget))
+        if (!bHasMega && std::none_of(commands.begin(), commands.end(), IsMaskTarget))
         {
             return;
         }
@@ -303,6 +383,15 @@ namespace NorvesLib::Core::Rendering
             RGTextureDesc::DepthStencil(width, height, RHI::Format::D32_FLOAT, "Highlight.Depth"),
             RGAttachmentKind::DepthStencil, RHI::AttachmentLoadOp::Clear, RHI::AttachmentStoreOp::Store,
             RHI::ResourceState::DepthWrite, RHI::ResourceState::ShaderResource);
+        m_bHasMegaTargets = bHasMega && m_Mask.IsValid() && m_Depth.IsValid();
+        if (m_bHasMegaTargets)
+        {
+            const auto complete = m_MegaGeometryPass->GetMegaGeometryCompleteHandle();
+            if (complete.IsValid())
+            {
+                builder.Read(complete, RHI::ResourceState::Common);
+            }
+        }
         builder.PreserveInsertionOrder();
     }
 
@@ -323,6 +412,8 @@ namespace NorvesLib::Core::Rendering
         {
             m_Mesh.Pipeline.reset();
             m_Skinned.Pipeline.reset();
+            m_Mega.OneSidedPipeline.reset();
+            m_Mega.TwoSidedPipeline.reset();
             m_Framebuffer.reset();
 
             RHI::RenderPassDesc desc;
@@ -385,36 +476,375 @@ namespace NorvesLib::Core::Rendering
         {
             m_FragmentShader = context.ShaderMgr->LoadShader("highlight_mask.frag", RHI::ShaderStage::Pixel);
         }
-        const auto layout = MakeMaskLayout(bSkinned);
+        const auto layout = MakeMaskLayout(bSkinned ? MaskInput::Skinned : MaskInput::Mesh);
         if (!program.VertexShader || !m_FragmentShader ||
             (!program.Uniforms.IsInitialized() && !program.Uniforms.Initialize(context.Device, sizeof(MaskUniform), layout)))
         {
             return {};
         }
 
-        RHI::GraphicsPipelineDesc desc;
-        desc.vertexShader = program.VertexShader;
-        desc.pixelShader = m_FragmentShader;
-        desc.primitiveTopology = RHI::PrimitiveTopology::TriangleList;
-        const uint32_t stride = bSkinned ? sizeof(SkinnedMeshVertex) : sizeof(Mesh3DVertex);
-        desc.vertexBindings.push_back({0, stride, RHI::VertexInputRate::Vertex});
-        desc.vertexAttributes.push_back({0, 0, RHI::Format::R32G32B32_FLOAT, 0});
-        if (bSkinned)
-        {
-            desc.vertexAttributes.push_back({1, 0, RHI::Format::R32G32B32_FLOAT, 3 * sizeof(float)});
-        }
-
-        // シーンに隠れた部分を見せる場合も、タグ同士の重なりは専用の深度で判定する。
-        const auto mode = DepthConvention::GetMode();
-        desc.rasterState.cullMode = RHI::CullMode::None;
-        desc.depthStencilState.depthTestEnable = true;
-        desc.depthStencilState.depthWriteEnable = true;
-        desc.depthStencilState.depthCompareOp = DepthConvention::DepthCompareOpOrEqual(mode);
-        desc.blendState.attachments.push_back(RHI::BlendAttachmentDesc{});
-        desc.renderPass = m_RenderPass;
-        desc.descriptorSetLayouts.push_back(layout);
+        const auto desc = MakeMaskPipelineDesc(program.VertexShader, m_FragmentShader, m_RenderPass, layout, bSkinned);
         pipeline = context.Device->CreateGraphicsPipeline(desc);
         return pipeline;
+    }
+
+    bool HighlightMaskPass::MegaDraw::BuildSections(const RHI::DeviceCapabilities& caps, uint64_t total)
+    {
+        bUseIndirectCount = caps.bDrawIndirectCount;
+        BatchSize = caps.bMultiDrawIndirect ? std::max(1u, caps.MaxDrawIndirectCount) : 1u;
+        Sections.reserve(Plan->Draw.SectionCount);
+        uint64_t remainder = 0;
+        for (uint32_t i = 0; i < Plan->Draw.SectionCount; ++i)
+        {
+            uint32_t capacity = Plan->SectionCapacities[i];
+            // GPU の件数は出力枠を超えても増えるので、装置の上限とは縮小前の値を比べる。
+            if (capacity > caps.MaxDrawIndirectCount)
+            {
+                bUseIndirectCount = false;
+            }
+            if (total > MegaCommandLimit)
+            {
+                // 余りを次の区間へ繰り越し、端数の切り捨てで総容量が減らないようにする。
+                const uint64_t scaled = static_cast<uint64_t>(capacity) * MegaCommandLimit + remainder;
+                capacity = static_cast<uint32_t>(scaled / total);
+                remainder = scaled % total;
+            }
+            Sections.push_back({TotalCapacity, capacity});
+            TotalCapacity += capacity;
+            if (capacity != 0)
+            {
+                const auto& section = Plan->Draw.Sections[i];
+                if (!section.VertexBuffer || !section.IndexBuffer)
+                {
+                    return false;
+                }
+                bOneSided |= !section.Material.bTwoSided;
+                bTwoSided |= section.Material.bTwoSided;
+            }
+        }
+        return true;
+    }
+
+    bool HighlightMaskPass::PrepareMegaPipelines(ViewRenderContext& context, const MegaDraw& draw)
+    {
+        if (!m_Mega.ArgsPipeline || !m_Mega.SelectPipeline)
+        {
+            // 引数を作る計算も同じセットの 0・2・3・8 を使う。
+            RHI::DescriptorSetDesc layout;
+            layout.bindings.push_back({0, RHI::ResourceBindType::ConstantBuffer, RHI::ShaderStage::Compute});
+            for (uint32_t binding = 1; binding <= 9; ++binding)
+            {
+                const auto type = binding >= 7 ? RHI::ResourceBindType::RWBuffer : RHI::ResourceBindType::StructuredBuffer;
+                layout.bindings.push_back({binding, type, RHI::ShaderStage::Compute});
+            }
+            m_Mega.ComputeLayout = context.Device->GetOrCreateDescriptorSetLayout(layout);
+            const auto ensurePipeline = [&](RHI::PipelinePtr& pipeline, const char* name)
+            {
+                if (!pipeline)
+                {
+                    RHI::ComputePipelineDesc desc;
+                    desc.computeShader = context.ShaderMgr->LoadShader(name, RHI::ShaderStage::Compute);
+                    if (!desc.computeShader)
+                    {
+                        return false;
+                    }
+                    desc.descriptorSetLayouts.push_back(layout);
+                    pipeline = context.Device->CreateComputePipeline(desc);
+                }
+                return pipeline != nullptr;
+            };
+            if (!m_Mega.ComputeLayout || !ensurePipeline(m_Mega.ArgsPipeline, "visbuffer_records_args.comp") ||
+                !ensurePipeline(m_Mega.SelectPipeline, "highlight_mask_mega.comp"))
+            {
+                return false;
+            }
+        }
+
+        if ((!draw.bOneSided || m_Mega.OneSidedPipeline) && (!draw.bTwoSided || m_Mega.TwoSidedPipeline))
+        {
+            return true;
+        }
+        if (!m_Mega.VertexShader)
+        {
+            m_Mega.VertexShader = context.ShaderMgr->LoadShader("highlight_mask_mega.vert", RHI::ShaderStage::Vertex);
+        }
+        if (!m_FragmentShader)
+        {
+            m_FragmentShader = context.ShaderMgr->LoadShader("highlight_mask.frag", RHI::ShaderStage::Pixel);
+        }
+        const auto layout = MakeMaskLayout(MaskInput::Mega);
+        if (!m_Mega.DrawLayout)
+        {
+            m_Mega.DrawLayout = context.Device->GetOrCreateDescriptorSetLayout(layout);
+        }
+        if (!m_Mega.VertexShader || !m_FragmentShader || !m_Mega.DrawLayout)
+        {
+            return false;
+        }
+
+        auto desc = MakeMaskPipelineDesc(m_Mega.VertexShader, m_FragmentShader, m_RenderPass, layout, false);
+        desc.rasterState.frontFace = RHI::FrontFace::Clockwise;
+        if (draw.bOneSided && !m_Mega.OneSidedPipeline)
+        {
+            desc.rasterState.cullMode = RHI::CullMode::Back;
+            m_Mega.OneSidedPipeline = context.Device->CreateGraphicsPipeline(desc);
+        }
+        if (draw.bTwoSided && !m_Mega.TwoSidedPipeline)
+        {
+            desc.rasterState.cullMode = RHI::CullMode::None;
+            m_Mega.TwoSidedPipeline = context.Device->CreateGraphicsPipeline(desc);
+        }
+        return (!draw.bOneSided || m_Mega.OneSidedPipeline) && (!draw.bTwoSided || m_Mega.TwoSidedPipeline);
+    }
+
+    bool HighlightMaskPass::PrepareMegaResources(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
+                                                 const MaskUniform& frame, MegaDraw& draw, uint64_t total)
+    {
+        const auto& plan = *draw.Plan;
+        const auto& source = plan.Draw;
+        auto* resources = context.FrameResources;
+        if (!resources || !source.IndirectBuffer || !source.CountBuffer || !source.DrawInfoBuffer ||
+            !source.RecordSectionBuffer || !source.InstanceBuffer || !source.MeshBuffer ||
+            source.SectionCount != plan.SectionCapacities.size() || source.SectionCount != source.Sections.size() ||
+            !source.PassCount || !plan.RowCount || source.RecordSectionOffset > UINT32_MAX)
+        {
+            return false;
+        }
+
+#if NORVES_ENABLE_LOGGING
+        if (total > MegaCommandLimit && !m_Mega.bWarnedCapacity)
+        {
+            NORVES_LOG_WARNING("HighlightMaskPass", "MegaGeometry の輪郭が %u 件を超えるため、区間ごとの容量を比例配分します",
+                               MegaCommandLimit);
+            m_Mega.bWarnedCapacity = true;
+        }
+#endif
+        const auto& caps = context.Device->GetCapabilities();
+        if (!draw.BuildSections(caps, total))
+        {
+            return false;
+        }
+
+        // 先頭の 4 語は間接 dispatch の引数と総数。各区間の開始位置の末尾にも総数を置く。
+        const uint64_t slots = static_cast<uint64_t>(source.SectionCount) * source.PassCount;
+        const uint64_t argsWords = 4 + slots + 1;
+        const uint64_t maxRange = caps.MaxStorageBufferRange ? std::min<uint64_t>(caps.MaxStorageBufferRange, UINT32_MAX)
+                                                            : UINT32_MAX;
+        if (source.IndirectBuffer->GetSize() > maxRange || source.CountBuffer->GetSize() > maxRange ||
+            source.DrawInfoBuffer->GetSize() > maxRange || source.RecordSectionBytes > maxRange ||
+            source.InstanceBufferBytes > maxRange || source.MeshBufferBytes > maxRange ||
+            argsWords > maxRange / sizeof(uint32_t) || draw.TotalCapacity * IndirectCommandBytes > maxRange ||
+            !PrepareMegaPipelines(context, draw))
+        {
+            return false;
+        }
+
+        const auto ensureBuffer = [&](RHI::BufferPtr& buffer, uint64_t count, uint32_t stride, const char* name)
+        {
+            if (buffer && buffer->GetSize() >= count * stride)
+            {
+                return true;
+            }
+            const auto usage = RHI::ResourceUsage::StorageBuffer | RHI::ResourceUsage::IndirectBuffer |
+                               RHI::ResourceUsage::TransferDst;
+            auto replacement = context.Device->CreateBuffer({std::bit_ceil(count) * stride, usage, false, name});
+            if (!replacement)
+            {
+                return false;
+            }
+            buffer = std::move(replacement);
+            return true;
+        };
+        if (!ensureBuffer(m_Mega.Commands, draw.TotalCapacity, IndirectCommandBytes, "Highlight.MegaCommands") ||
+            !ensureBuffer(m_Mega.Counts, source.SectionCount, sizeof(uint32_t), "Highlight.MegaCounts") ||
+            !ensureBuffer(m_Mega.Args, argsWords, sizeof(uint32_t), "Highlight.MegaArgs"))
+        {
+            return false;
+        }
+
+        const uint64_t tagWords = (static_cast<uint64_t>(plan.RowCount) + 3) / 4;
+        const auto tags = resources->AllocateUpload(tagWords * sizeof(uint32_t), FrameUploadUsage::Storage);
+        const uint64_t sectionBytes = draw.Sections.size() * sizeof(MegaDraw::OutputSection);
+        const auto sections = resources->AllocateUploadData(draw.Sections.data(), sectionBytes, FrameUploadUsage::Storage);
+        const uint32_t params[4] = {source.SectionCount, static_cast<uint32_t>(slots), source.RecordCommandBase,
+                                    source.bCompactRecords ? 1u : 0u};
+        const auto record = resources->AllocateConstants(params);
+        const auto mask = resources->AllocateConstants(frame);
+        const auto compute = resources->AllocateDescriptorSet(m_Mega.ComputeLayout);
+        const auto graphics = resources->AllocateDescriptorSet(m_Mega.DrawLayout);
+        if (!tags.IsValid() || !sections.IsValid() || !record.IsValid() || !mask.IsValid() ||
+            !compute.IsValid() || !graphics.IsValid())
+        {
+            return false;
+        }
+        auto* words = static_cast<uint32_t*>(tags.CPUAddress);
+        std::fill_n(words, tagWords, 0u);
+        for (const auto& entry : plan.TaggedRows)
+        {
+            if (entry.Row >= plan.RowCount)
+            {
+                return false;
+            }
+            words[entry.Row >> 2] |= static_cast<uint32_t>(entry.Tag) << ((entry.Row & 3u) * 8u);
+        }
+
+        const auto infoBytes = static_cast<uint32_t>(source.DrawInfoBuffer->GetSize());
+        compute.Set->BindConstantBuffer(0, record.Buffer, record.GetOffset32(), record.GetSize32());
+        compute.Set->BindStorageBuffer(1, source.IndirectBuffer, 0, static_cast<uint32_t>(source.IndirectBuffer->GetSize()));
+        compute.Set->BindStorageBuffer(2, source.CountBuffer, 0, static_cast<uint32_t>(source.CountBuffer->GetSize()));
+        compute.Set->BindStorageBuffer(3, source.RecordSectionBuffer, static_cast<uint32_t>(source.RecordSectionOffset),
+                                       static_cast<uint32_t>(source.RecordSectionBytes));
+        compute.Set->BindStorageBuffer(4, source.DrawInfoBuffer, 0, infoBytes);
+        compute.Set->BindStorageBuffer(5, tags.Buffer, tags.GetOffset32(), tags.GetSize32());
+        compute.Set->BindStorageBuffer(6, sections.Buffer, sections.GetOffset32(), sections.GetSize32());
+        compute.Set->BindStorageBuffer(7, m_Mega.Commands, 0, draw.TotalCapacity * IndirectCommandBytes);
+        compute.Set->BindStorageBuffer(8, m_Mega.Args, 0, static_cast<uint32_t>(argsWords * sizeof(uint32_t)));
+        compute.Set->BindStorageBuffer(9, m_Mega.Counts, 0, source.SectionCount * sizeof(uint32_t));
+        compute.Set->Update();
+        draw.ComputeSet = compute.Set;
+
+        graphics.Set->BindConstantBuffer(0, mask.Buffer, mask.GetOffset32(), mask.GetSize32());
+        graphics.Set->BindTexture(1, sceneDepth);
+        graphics.Set->BindSampler(1, m_PointSampler);
+        graphics.Set->BindStorageBuffer(2, source.DrawInfoBuffer, 0, infoBytes);
+        graphics.Set->BindStorageBuffer(3, source.InstanceBuffer, 0, static_cast<uint32_t>(source.InstanceBufferBytes));
+        graphics.Set->BindStorageBuffer(4, source.MeshBuffer, 0, static_cast<uint32_t>(source.MeshBufferBytes));
+        graphics.Set->BindStorageBuffer(5, tags.Buffer, tags.GetOffset32(), tags.GetSize32());
+        graphics.Set->Update();
+        draw.DrawSet = graphics.Set;
+        return true;
+    }
+
+    bool HighlightMaskPass::SelectMega(ViewRenderContext& context, const RHI::TexturePtr& sceneDepth,
+                                       const MaskUniform& frame, MegaDraw& draw)
+    {
+        draw.Plan = m_MegaGeometryPass->FindHighlightDrawPlan(context);
+        if (!draw.Plan)
+        {
+            return false;
+        }
+        uint64_t total = 0;
+        for (const uint32_t capacity : draw.Plan->SectionCapacities)
+        {
+            total += capacity;
+        }
+        if (!total)
+        {
+            return false;
+        }
+
+        // 資源の作成と借用は、写しと出力の状態を変える前にすべて済ませる。
+        try
+        {
+            if (!PrepareMegaResources(context, sceneDepth, frame, draw, total))
+            {
+                NORVES_LOG_WARNING("HighlightMaskPass", "輪郭用の資源を用意できないため MegaGeometry の描画を飛ばします");
+                return false;
+            }
+        }
+        catch (const std::exception&)
+        {
+            NORVES_LOG_WARNING("HighlightMaskPass", "輪郭用の資源の準備に失敗したため MegaGeometry の描画を飛ばします");
+            return false;
+        }
+
+        using RHI::ResourceState;
+        const auto& source = draw.Plan->Draw;
+        auto* commands = context.CommandList;
+        m_MegaGeometryPass->ReleaseVisibilityDrawBuffers(commands);
+        // Vulkan の Common は書き込み元の段もアクセスも引き継がない。カリングの書き込みを
+        // 計算と頂点シェーダーの両方から読めるよう、Common からの遷移の前に同期する。
+        commands->GlobalMemoryBarrier();
+        commands->BufferBarrier(source.IndirectBuffer, ResourceState::Common, ResourceState::GenericRead);
+        commands->BufferBarrier(source.CountBuffer, ResourceState::Common, ResourceState::GenericRead);
+        commands->BufferBarrier(source.DrawInfoBuffer, ResourceState::Common, ResourceState::GenericRead);
+        // RecordSectionBuffer は CountBuffer の一部か、ホストが書いた区間の表。
+
+        const auto clearOutput = [&](const RHI::BufferPtr& buffer, uint64_t bytes)
+        {
+            commands->BufferBarrier(buffer, ResourceState::Common, ResourceState::CopyDest);
+            commands->FillBuffer(buffer, 0, bytes, 0);
+            commands->BufferBarrier(buffer, ResourceState::CopyDest, ResourceState::UnorderedAccess);
+        };
+        clearOutput(m_Mega.Counts, source.SectionCount * sizeof(uint32_t));
+        if (draw.bUseIndirectCount)
+        {
+            commands->BufferBarrier(m_Mega.Commands, ResourceState::Common, ResourceState::UnorderedAccess);
+        }
+        else
+        {
+            clearOutput(m_Mega.Commands, draw.TotalCapacity * IndirectCommandBytes);
+        }
+
+        commands->BufferBarrier(m_Mega.Args, ResourceState::Common, ResourceState::UnorderedAccess);
+        commands->SetPipeline(m_Mega.ArgsPipeline);
+        commands->SetDescriptorSet(draw.ComputeSet, 0);
+        commands->Dispatch(1, 1, 1);
+        commands->BufferBarrier(m_Mega.Args, ResourceState::UnorderedAccess, ResourceState::GenericRead);
+
+        commands->SetPipeline(m_Mega.SelectPipeline);
+        commands->SetDescriptorSet(draw.ComputeSet, 0);
+        if (!commands->DispatchIndirect(m_Mega.Args, 0))
+        {
+            RestoreMegaBuffers(*commands, draw, ResourceState::UnorderedAccess);
+            NORVES_LOG_ERROR("HighlightMaskPass", "MegaGeometry の輪郭を選ぶ間接ディスパッチを実行できませんでした");
+            return false;
+        }
+        commands->BufferBarrier(m_Mega.Commands, ResourceState::UnorderedAccess, ResourceState::IndirectArgument);
+        commands->BufferBarrier(m_Mega.Counts, ResourceState::UnorderedAccess, ResourceState::IndirectArgument);
+        return true;
+    }
+
+    void HighlightMaskPass::RecordMegaDraws(RHI::ICommandList& commands, const MegaDraw& draw) const
+    {
+        const RHI::IPipeline* bound = nullptr;
+        for (uint32_t i = 0; i < draw.Sections.size(); ++i)
+        {
+            const auto& range = draw.Sections[i];
+            if (!range.Capacity)
+            {
+                continue;
+            }
+            const auto& section = draw.Plan->Draw.Sections[i];
+            const auto& pipeline = section.Material.bTwoSided ? m_Mega.TwoSidedPipeline : m_Mega.OneSidedPipeline;
+            if (pipeline.get() != bound)
+            {
+                commands.SetPipeline(pipeline);
+                commands.SetDescriptorSet(draw.DrawSet, 0);
+                bound = pipeline.get();
+            }
+            commands.SetVertexBuffer(section.VertexBuffer, 0, 0);
+            commands.SetIndexBuffer(section.IndexBuffer, 0, RHI::IndexType::Uint32);
+            const uint64_t offset = static_cast<uint64_t>(range.Base) * IndirectCommandBytes;
+            if (draw.bUseIndirectCount)
+            {
+                commands.DrawIndexedIndirectCount(m_Mega.Commands, offset, m_Mega.Counts, i * sizeof(uint32_t),
+                                                  range.Capacity, IndirectCommandBytes);
+                continue;
+            }
+
+            // 多重描画に対応しない装置では、同じ範囲を 1 件ずつ発行する。
+            for (uint32_t first = 0; first < range.Capacity;)
+            {
+                const uint32_t count = std::min(draw.BatchSize, range.Capacity - first);
+                commands.DrawIndexedIndirect(m_Mega.Commands, offset + first * IndirectCommandBytes, count,
+                                             IndirectCommandBytes);
+                first += count;
+            }
+        }
+    }
+
+    void HighlightMaskPass::RestoreMegaBuffers(RHI::ICommandList& commands, const MegaDraw& draw,
+                                               RHI::ResourceState outputState) const
+    {
+        using RHI::ResourceState;
+        const auto& source = draw.Plan->Draw;
+        commands.BufferBarrier(source.IndirectBuffer, ResourceState::GenericRead, ResourceState::Common);
+        commands.BufferBarrier(source.CountBuffer, ResourceState::GenericRead, ResourceState::Common);
+        commands.BufferBarrier(source.DrawInfoBuffer, ResourceState::GenericRead, ResourceState::Common);
+        commands.BufferBarrier(m_Mega.Commands, outputState, ResourceState::Common);
+        commands.BufferBarrier(m_Mega.Counts, outputState, ResourceState::Common);
+        commands.BufferBarrier(m_Mega.Args, ResourceState::GenericRead, ResourceState::Common);
     }
 
     void HighlightMaskPass::Execute(RenderGraphResources& resources, ViewRenderContext& context)
@@ -430,7 +860,10 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
+        static_assert(sizeof(MaskUniform) == 240);
         Container::VariableArray<MaskDraw> draws;
+        MegaDraw mega;
+        bool bDrawMega = false;
         const CameraProxy* activeCamera = context.GetActiveCamera();
         if (activeCamera && context.ShaderMgr)
         {
@@ -554,9 +987,32 @@ namespace NorvesLib::Core::Rendering
                 }
                 draws.push_back(std::move(draw));
             }
+            if (m_bHasMegaTargets && m_MegaGeometryPass)
+            {
+                bDrawMega = SelectMega(context, sceneDepth, frame, mega);
+            }
         }
+#if NORVES_ENABLE_LOGGING
+        else if (m_bHasMegaTargets && m_MegaGeometryPass && m_MegaGeometryPass->FindHighlightDrawPlan(context))
+        {
+            NORVES_LOG_WARNING("HighlightMaskPass", "カメラかシェーダーを利用できないため MegaGeometry の輪郭を描けません");
+        }
+#endif
 
         // 描画が 0 件でもマスクと専用の深度を消去し、輪郭のパスに渡す。
-        RecordMaskDraws(context, m_RenderPass, m_Framebuffer, draws);
+        auto* commandList = context.CommandList;
+        commandList->BeginRenderPass(m_RenderPass, m_Framebuffer);
+        commandList->SetViewport(context.GetActiveLocalViewport());
+        commandList->SetScissor(context.GetActiveLocalScissor());
+        RecordMaskDraws(commandList, draws);
+        if (bDrawMega)
+        {
+            RecordMegaDraws(*commandList, mega);
+        }
+        commandList->EndRenderPass();
+        if (bDrawMega)
+        {
+            RestoreMegaBuffers(*commandList, mega, RHI::ResourceState::IndirectArgument);
+        }
     }
 }
