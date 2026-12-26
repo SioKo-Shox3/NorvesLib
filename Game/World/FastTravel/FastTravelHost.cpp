@@ -25,13 +25,7 @@ namespace Game::FastTravel
 
     namespace
     {
-        constexpr float kArrivalTolerance = 0.01f; // 1 cm
         constexpr float kHeadingToleranceRadians = 0.5f * (Math::Constants::PI / 180.0f);
-
-        bool IsAtTarget(const Vector3& position, const Vector3& target)
-        {
-            return (position - target).LengthSquared() <= kArrivalTolerance * kArrivalTolerance;
-        }
 
         float HeadingRadians(float degrees)
         {
@@ -267,7 +261,6 @@ namespace Game::FastTravel
         request.CameraOwnerId = player.Arm->GetOwner()->GetObjectId();
         request.SpringArmId = player.Arm->GetComponentId();
         request.CameraId = player.Camera->GetComponentId();
-        request.StartPosition = root.GetPosition();
         request.Position = position;
         request.YawDegrees = yawDegrees;
         if (auto* body = root.GetComponent<Physics::CharacterBodyComponent>())
@@ -307,15 +300,15 @@ namespace Game::FastTravel
 
     bool FastTravelHost::TryFinishTeleport(float dt, bool bRetry)
     {
+        if (m_Teleport.bFinished)
+        {
+            return true;
+        }
         auto& world = m_Engine->GetWorld();
         auto* root = world.FindEntityByObjectId(m_Teleport.RootId);
         if (!root || root->IsPendingDestroy())
         {
             return false;
-        }
-        if (m_Teleport.bFinished)
-        {
-            return true;
         }
 
         if (m_Teleport.BodyId != 0)
@@ -328,11 +321,13 @@ namespace Game::FastTravel
             const bool sameBody = body->GetComponentId() == m_Teleport.BodyId;
             const bool sameMotion = sameBody && body->GetMotionGeneration() == m_Teleport.MotionGeneration;
             const bool stepped = sameBody && body->GetState().StepSerial > m_Teleport.StepSerial;
-            const bool applied = stepped && (sameMotion || IsAtTarget(root->GetPosition(), m_Teleport.Position));
-            m_Teleport.bPositionApplied |= applied;
+            if (sameBody && body->GetTeleportMovedGeneration() == m_Teleport.MotionGeneration)
+            {
+                m_Teleport.bPositionApplied = true;
+            }
 
-            // 同じ世代でも物理ステップの前に別の回転が加算されることがある。
-            const bool arrived = applied &&
+            // 瞬間移動のステップが成功しても別の回転が加わることがあるので、現在の向きも確認する。
+            const bool arrived = sameBody && body->GetTeleportSucceededGeneration() == m_Teleport.MotionGeneration &&
                 std::abs(HeadingDeltaRadians(*root, m_Teleport.YawDegrees)) <= kHeadingToleranceRadians;
             if (!arrived)
             {
@@ -395,10 +390,8 @@ namespace Game::FastTravel
             {
                 CancelPendingMotion(*root);
             }
-            // 物理ステップが失敗しても、先に位置だけが書き換わることがある。
-            const auto position = root->GetPosition();
-            if (m_Teleport.BodyId == 0 || m_Teleport.bPositionApplied ||
-                (position != m_Teleport.StartPosition && IsAtTarget(position, m_Teleport.Position)))
+            // 到着を確定できなくても、直接または物理で位置を移した場合はセンサーに知らせる。
+            if (m_Teleport.BodyId == 0 || m_Teleport.bPositionApplied)
             {
                 MarkSensorsTeleported(*root);
             }

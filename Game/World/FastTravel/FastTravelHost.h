@@ -71,10 +71,9 @@ namespace Game::FastTravel
             uint64_t BodyId = 0; // 0 なら世界変換を直接書き換えた。
             uint64_t MotionGeneration = 0;
             uint64_t StepSerial = 0;
-            NorvesLib::Math::Vector3 StartPosition; // 再要求しても最初の位置を保つ。
             NorvesLib::Math::Vector3 Position;
             float YawDegrees = 0.0f;
-            bool bPositionApplied = false; // 向きを再要求しても、一度反映されたことを残す。
+            bool bPositionApplied = false; // 物理が一度でも位置を移したら、再要求後も真のままにする。
             bool bFinished = false;
 
             bool QueueMotion(NorvesLib::Modules::Physics::CharacterBodyComponent& body);
