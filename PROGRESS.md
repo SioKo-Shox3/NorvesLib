@@ -18593,3 +18593,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
 - Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
 - Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+
+### G19-GR118-FRAME-PACING（統合ブランチを取り込んで完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、`Game/UI/Screens/SettingsScreen.{h,cpp}` の衝突を解いた。設定の画面には、表示の行（フルスクリーン・表示するモニター・解像度・垂直同期・フレームレートの上限）と、統合ブランチで入ったアクセシビリティの 9 行の両方が並ぶ。どちらの変更も、画面を閉じるときの 1 回の保存で書き出す。両方が有効になって使う所の無くなった行の種類 `ERow::Unavailable` は消した。
+  - フレームの上限（`FramePacer`）、背面での間引き（既定 30 fps）、最小化の間の描画の省略と最大 100 ms の待ち、最小化からの復元と窓の移動・大きさの変更の後の時計の合わせ直しは、取り込みの前から変えていない。`BootConfig::TargetFrameRate` と `m_TargetFrameTime` は無くなっている。
+  - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 43d9d02fa で回し、終了コード 0。`SettingsStore.cpp`・`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`GameBoot.cpp`・`SettingsModel.cpp`・`DisplaySettingsModel.cpp`・`SettingsScreen.cpp` を作り直し、`Game/Debug/Game.exe` のリンクまで通った。試験は作らない・回さない決まりなので回していない。
+- Next: 実機の確かめは G19-GR118-RUNTIME-CHECK。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で、グラフィックの段の 5 行とアクセシビリティの 9 行が並び、両方を変えて戻り、起動し直しても残ること。設定の画面を開いたまま窓の枠をドラッグすると、解像度の行の数字が窓の大きさに合うこと。最小化から戻した直後と、窓の枠を短くつかんで離した直後に動きが飛ばないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 表示の 3 欄（`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit`）を足したが、設定の版（`SettingsFormatVersion`）は上げていない。欄の無い古いファイルは、主モニター・垂直同期オン・無制限として読む。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540 から 7680×4320 までの 16:9 の 9 種）と、既定の寸法を作業領域に収めた寸法にした。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる。窓の外枠の大きさを OS から取れないときは、収まらない候補が出ることがある。
