@@ -19794,3 +19794,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 露出を掛けた後の誤差を合否に入れない理由: 青の強い色で OCIO の変換の結果が急に変わり、65³ の格子の配置を 99 通り試しても、白 80〜500 nit の全部で 8 段以内になるものは無かった（最も小さいもので 51.1 段）。今の LUT では、白が 150・160・190〜250 nit のとき、青の強い一部の色が最大 56.9 段ずれる。
 
 - G19-GR125-HDR-LUT 要起票: 新規チェックアウトで `python Scripts/BakeAcesOutputLut.py --verify` を実行すると、SDR 用の処理が削除済みの `Test/Core/Rendering/Baselines/RenderingValidation/` 配下の3ファイルを照合して失敗します。変更前からの問題です。
+
+## G19-GR107-QUALITY-TIERS-P1 初期化済みの RenderingCoordinator の Initialize の再呼び出し 完了（2026-12-26、run 20261226-120341・反復 1）
+- Done: コードの変更なし。完了条件の中身は、前のタスク G19-GR107-QUALITY-TIERS のコミット f059990be で済んでいた。コードを読んで次を確かめた。
+  - 初期化済みの `RenderingCoordinator::Initialize` は、設定に触る前に真を返す（`RenderingCoordinator.cpp` 3122〜3125 行）。`m_QualitySettings`・`m_bRTGIEnabled`・`m_DDGIVolume` は変わらない。
+  - 最初の `Initialize` と `Shutdown` の後の `Initialize` は、`InitialQualitySettings` を写して GI の有効な設定を作り直し（3126〜3127 行）、SceneView の各パスへ写す（3645 行）。前もって `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値は別のメンバに残り、作り直しで使われる。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1104/1105] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-120341/verify-1.txt`。試験は作らない・回さない決まりで回していない。
+- Next: なし。
+- Notes: 見た目の変化は無いので、人が見る所は無い。アプリの起動はしていない。
