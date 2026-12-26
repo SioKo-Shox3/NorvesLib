@@ -74,6 +74,8 @@ namespace NorvesLib::Debug
             int32_t ParentIndex = -1;
             bool bSuccess = false;
             bool bFinished = false;
+            bool bHasCacheResult = false;
+            bool bCacheHit = false;
         };
 
         // 枠の予約と初回表示による締め切りを一度の比較交換で行う。
@@ -157,6 +159,8 @@ namespace NorvesLib::Debug
         explicit ScopedStartupStage(const char* name);
         ~ScopedStartupStage();
         void SetSuccess(bool bSuccess = true);
+        /// 計測の終了時刻を変えずに、キャッシュがヒットしたかを記録する。SetSuccess の前後どちらでも呼べる。
+        void SetCacheHit(bool bHit);
 
     private:
         StartupProfile* m_Profile = nullptr;
@@ -167,6 +171,9 @@ namespace NorvesLib::Debug
         {
         }
         void SetSuccess(bool = true)
+        {
+        }
+        void SetCacheHit(bool)
         {
         }
 #endif

@@ -1,6 +1,7 @@
 ﻿// 正距円筒の放射輝度から IBL 用の資源を生成する。
 #pragma once
 
+#include "Container/Span.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
 #include "RHI/IDescriptorSet.h"
@@ -25,6 +26,11 @@ namespace NorvesLib::Core::Rendering
     inline constexpr uint32_t IblDiffuseWidth = 64u;
     inline constexpr uint32_t IblDiffuseHeight = 32u;
     inline constexpr uint32_t IblPrefilterMipCount = 9u;
+    inline constexpr uint32_t IblPrefilterSampleCount = 1024u;
+
+    // EnvironmentMapSource.cpp の HDR 読み込み・換算、ComputeIblCpuData の計算、
+    // または SerializeIblCpuData のデータの並びを変えたら、この版を上げる。
+    inline constexpr uint32_t IblDerivedDataVersion = 1u;
 
     /// 装置に依存しない IBL の計算結果。
     struct IblCpuData
@@ -45,6 +51,13 @@ namespace NorvesLib::Core::Rendering
                            uint32_t sourceWidth,
                            uint32_t sourceHeight,
                            IblCpuData& outData);
+
+    /// 寸法、ミップ数、平均照度、原画、拡散、全ミップをリトルエンディアンで書き出す。
+    /// 失敗時は出力を空にする。
+    bool SerializeIblCpuData(const IblCpuData& data, Container::VariableArray<uint8_t>& outBytes);
+
+    /// 寸法、ミップ数、平均照度、全長を確認して復元する。失敗時は ComputeIblCpuData と同じ空の状態にする。
+    bool DeserializeIblCpuData(Container::Span<const uint8_t> bytes, IblCpuData& outData);
 
     /// CPU の計算結果から RGBA16F の IBL テクスチャを作成し、同期的にアップロードする。
     /// RenderThread でコマンド記録の外から呼ぶ。

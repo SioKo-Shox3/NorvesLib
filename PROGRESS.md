@@ -20179,3 +20179,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
   - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
 - U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
+- U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)

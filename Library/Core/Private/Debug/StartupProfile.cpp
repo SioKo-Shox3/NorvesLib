@@ -36,9 +36,10 @@ namespace NorvesLib::Debug
 #endif
         }
 
-        void LogStage(const char* name, double ms, bool bSuccess)
+        void LogStage(const char* name, double ms, bool bSuccess, const char* cacheResult = "")
         {
-            NORVES_LOG_INFO("AssetLoadProfile", "stage=%s role=startup ms=%.3f success=%d", name, ms, bSuccess ? 1 : 0);
+            NORVES_LOG_INFO("AssetLoadProfile", "stage=%s role=startup ms=%.3f success=%d%s",
+                            name, ms, bSuccess ? 1 : 0, cacheResult);
         }
     }
 
@@ -156,6 +157,16 @@ namespace NorvesLib::Debug
         stage.bFinished = true;
     }
 
+    void ScopedStartupStage::SetCacheHit(bool bHit)
+    {
+        if (m_Index >= 0)
+        {
+            auto& stage = m_Profile->m_Stages[m_Index];
+            stage.bHasCacheResult = true;
+            stage.bCacheHit = bHit;
+        }
+    }
+
     ScopedStartupStage::~ScopedStartupStage()
     {
         if (m_Index < 0)
@@ -168,7 +179,8 @@ namespace NorvesLib::Debug
         {
             SetSuccess(false);
         }
-        LogStage(stage.Name, m_Profile->Milliseconds(stage.DurationTicks), stage.bSuccess);
+        const char* cacheResult = stage.bHasCacheResult ? (stage.bCacheHit ? " cache_hit=1" : " cache_hit=0") : "";
+        LogStage(stage.Name, m_Profile->Milliseconds(stage.DurationTicks), stage.bSuccess, cacheResult);
     }
 
     void StartupProfile::RecordFrameStage(uint32_t index, const char* name, int64_t endTicks)
@@ -422,6 +434,10 @@ namespace NorvesLib::Debug
                 writer.WriteNull("duration_ms");
             }
             writer.WriteBool("success", stage.bFinished && stage.bSuccess);
+            if (stage.bHasCacheResult)
+            {
+                writer.WriteBool("cache_hit", stage.bCacheHit);
+            }
             if (stage.ParentIndex >= 0)
             {
                 writer.WriteInt64("parent_index", stage.ParentIndex);
