@@ -18710,3 +18710,5 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ(前に書いた (1)〜(5) に足す分): (6) 寝床の上に立ち、`ArrivalYaw` と違う向きで「眠る」を選ぶと、明けたときに `ArrivalYaw` の向きを向く。(7) 元のモードのまま再生するカットシーンの間に地図で行き先を選ぶと、移動できない理由が出る。(8) `EnterRadius` を 30 m にした点に 25 m まで近づくと、その点が地図に出て選べる。
   - 既知の限界: 敵の停止の要求を今出すのはカットシーンだけ。ほかの機能が同じ要求を使うようになると、その間も「カットシーン中」の理由で移動を禁止する。
+
+- G15-GR71-TRAVEL-WIRE 要起票: 無効なカメラに付いた `SpringArmComponent` をプレイヤーの追従カメラより先にワールドへ配置すると、`Game/UI/Map/MapWorldSources.cpp:74-86` の `FindMapPlayerPose` がカメラや腕の有効状態を確認せず最初の腕の支点を使うため、地図の現在地と発見半径の判定が別の対象の位置になる。
