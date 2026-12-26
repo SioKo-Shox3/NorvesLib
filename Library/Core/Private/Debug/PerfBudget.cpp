@@ -294,7 +294,8 @@ namespace NorvesLib::Debug
         {
             return;
         }
-        if (!window.bViolating && bDecide && exceedCount * RatioDenominator >= sampleCount * EnterNumerator)
+        if (!window.bViolating && bDecide && current.bExceeded &&
+            exceedCount * RatioDenominator >= sampleCount * EnterNumerator)
         {
             window.bViolating = true;
             ++m_TotalViolationCount;

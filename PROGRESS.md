@@ -19891,3 +19891,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が知っておくこと: 60 Hz の画面で垂直同期を有効にすると、フレーム間隔は約 16.67 ms にそろうので、予算の 16.6 ms を超えて違反が出続ける。これを出したくなければ `perf_budget.json` の `frame_ms` を 16.7 にするか、垂直同期を切って見る。
   - 既知の限界: 直近 60 フレームのうち 20 フレーム未満しか走らないパスは、標本が少なく p95 が最大値と同じになるので判定しない。
   - 統計の窓のタイトル「Engine Statistics」は変えていない。前からの名前で、`Docs/Architecture/RenderingFlow.md`（`paths` の外）がこの名前で案内しているため。
+- U9 今回の p95 が予算内のフレームでは違反に入らないようにする: 着地(直し 0 回)

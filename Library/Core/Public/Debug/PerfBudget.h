@@ -100,7 +100,10 @@ namespace NorvesLib::Debug
         static constexpr uint32_t WindowFrames = 60u;
         /** @brief 窓の 1/3 未満しか走らないパスは判定しない。20 標本あれば最大値 1 個は p95 に影響しない */
         static constexpr uint32_t MinSamplesForP95 = WindowFrames / 3u;
-        /** @brief 計測できた標本のうち、p95 が予算を超えた割合が 3/4 以上で違反、1/4 以下で解除 */
+        /**
+         * @brief 今回の p95 も予算を超え、かつ計測できた標本のうち p95 が予算を超えた割合が 3/4 以上で違反とする。
+         * この割合が 1/4 以下になったら違反を解除する。
+         */
         static constexpr uint32_t RatioDenominator = 4u;
         static constexpr uint32_t EnterNumerator = 3u;
         static constexpr uint32_t ExitNumerator = 1u;
