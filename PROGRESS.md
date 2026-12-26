@@ -19046,3 +19046,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
 - Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
 - U1 地図の現在地に、使用中の追従カメラの対象を選ぶ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P2 地図の現在地と発見の判定に、今使っている追従カメラの対象を使う 完了（2026-12-26、run 20261226-074730・反復 1）
+- Done:
+  - `FindMapPlayerPose`（`Game/UI/Map/MapWorldSources.cpp`）が、最初に見つけた `SpringArmComponent`（カメラを対象から一定の距離に保つ部品。以下「腕」）で探索を打ち切らず、全部を見てから 1 つ選ぶようにした。無効な腕、破棄予約された腕、有効でない Entity の腕、対象を解決できない腕は候補から外す。
+  - 使用中のカメラの腕を先に選ぶ。複数あれば `FollowCameraComponent`、カメラの描画順が小さいもの、走査の順で先のもの、の順に優先する。使用中が無ければ、候補のうち走査の順で最初のものを使う。
+  - `MapWorldSources.h` の説明を新しい選び方に合わせた。走査の関数と `MapEnemySource`（敵のマーカーの集め方と番号の付け方）は変えていない。
+- コードを追って確かめたこと:
+  - 使われていないカメラの腕が追従カメラより先にある場合: 先の腕は `firstPivot`（使用中が無いときの控え）に入るだけで、走査は続く。後から見つかった使用中の追従カメラの対象が `activePivot` に入り、こちらが選ばれる。
+  - `MapRuntime::Tick` は `FindMapPlayerPose` の結果 1 つを、現在地の印と向き（`SetPlayer`）、`DiscoveredGrid::Reveal`、`UpdateDiscovery` に渡している。このため、どれも追従カメラの対象の位置を使う。
+  - 草原で主人公の視点から自由飛行へ戻した場合: `SetHeroView` は主人公のカメラを `SetActiveCamera(false)` にするが、腕と持ち主の Entity は有効なまま残す。使用中の腕は無くなり、控えの主人公の腕が選ばれるので、主人公の位置が引き続き地図に出る。
+  - 候補が無いか、選んだ対象の位置が非有限なら、`out` に書く前に false を返す。
+- 証拠: `.harness/runs/20261226-074730/G15-GR71-TRAVEL-WIRE-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`MapWorldSources.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での動きは未確認。
+- Next: 人が見るときの見どころ: `--scene=grassland` で主人公の視点に入って地図を開き、自由飛行に戻してからもう一度開くと、どちらでも主人公の位置に印が出ること。
+- Notes: 今の Game のシーンは腕を 1 つずつしか置かないので、使われていない腕が先にある場合は画面では確かめられない。
