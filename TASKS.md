@@ -11551,7 +11551,7 @@ TASK にした理由（判断の根拠）:
 - from: G15-GR120-HIGHLIGHT
 
 ## G15-GR120-HIGHLIGHT-P3: 遮蔽物に隠れた主人公のシルエットを、既定の逆 Z（手前ほど深度が大きい）でも描けるように、深度の比較とバイアスの向きを深度の規約に合わせる
-- status: todo
+- status: done
 - effort: medium
 - done-when: (1) `Library/Core/Private/Rendering/HeroSilhouettePass.cpp` の `PrepareTargets` が、`Rendering/DepthConvention.h` の `DepthConvention::IsReversed()` を見てパイプラインの深度の設定を選ぶ。逆 Z では、比較を `CompareOp::Less`、バイアスを正の値（定数 `4.0`・傾き `0.125`）にする。標準 Z（`--depth-convention=standard`）では、今と同じ `CompareOp::Greater`・`-4.0`・`-0.125` のままにする。どちらでも、バイアスは主人公の深度を手前へ寄せる向きになる。(2) 「近いほど深度が小さいため Greater で通す」というコメント（262 行付近）とバイアスの定数の説明を、両方の規約に合う内容へ直す。(3) シルエットの既定（`bHeroSilhouette=false`）・色・不透明度・描く対象の選び方・シェーダー・ほかのパスは変えない。(4) 逆 Z と標準 Z のそれぞれで、遮蔽物の後ろの主人公は比較を通り、遮蔽物の無い主人公は自分の深度と比べて通らないことを手計算で確かめ、`PROGRESS.md` に書く。(5) Game の Debug ビルドが終了コード 0 で通る（試験は作らない・回さない。Game は起動しない）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
