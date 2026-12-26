@@ -19943,3 +19943,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 device lost を検知した口で、1 回だけ故障の情報とチェックポイントを採る: 着地(直し 0 回)
 - U5 クラッシュの報告に gpu_fault.txt と gpu_fault.bin を書く: 着地(直し 0 回)
 - U6 描画グラフのパスごとに、CPU の履歴と GPU のチェックポイントへ同じ番号を記録する: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 2、途中)
+- Done(U4): device lost を検知するすべての所(提出・待ち・取得・提示・sparse の結び付け・`WaitIdle`)が、`VulkanDevice::MarkDeviceLost` へ場所の名前と結果を渡すようにした。最初の 1 回だけ、`VulkanDeviceDiagnostics.cpp` が故障の情報(アドレス・ベンダーの情報・128 KiB までのベンダーのバイナリ)とチェックポイントを採る。`DEVICE_LOST` のログに `result`・`site`・`injected` を足した。
+- Done(U5): 採った記録があるとき、報告のフォルダに `gpu_fault.txt` と `gpu_fault.bin`(ドライバがバイナリを返したときだけ)を書く。採取が 2 秒で終わらないときは、採取の始めに決まる欄(きっかけ・場所・CPU が最後に記録したパス)だけを書く。使い手の無い `SetCrashGpuFaultWriter` は消した。
+- Done(U6): 描画グラフのパスごとに、バリアの前で番号を 1 つ取り、CPU の履歴と GPU のチェックポイントへ同じ番号を残す。直列と並列のどちらの記録でも 1 回だけ記録する。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U4-verify.txt`・`-U5-verify.txt`・`-U6-verify.txt`)。Game のリンクはまだ確かめていない(U7 で行う)。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
+- Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
