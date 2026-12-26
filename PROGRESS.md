@@ -19487,3 +19487,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - G15-GR70-MAP-PYRAMID-P1 への注意: 論理パスが同じタイル 2 枚をどちらも読み込んでいる間に、片方を外してハンドル無しで `ReleaseCachedTexture` を呼ぶと、もう片方にも無効なハンドルが届き、読み込みに失敗したタイルとして扱われる（`m_Failed` に入る）。読み込み中のタイルどうしの共有は、ハンドルではなく論理パスで調べる必要がある。
   - 今の `MapRuntime` は、地図を外すときに先に空の参照先を渡すので、この不具合は起きていなかった。`SetSources` に別の目録と縮小版を直接渡したときに起きる。
   - 既知の限界: 縮小版のために残したテクスチャは、後で縮小版が替わっても手放さない。資源の一括消去か終了まで残る。
+
+## G19-GR109-GPU-HISTORY-P1（2026-12-26、run 20261226-095819 の反復 1）
+
+- 状態: BLOCKED（判断役に回した）。コードは変えていない。
+- 分かったこと: 上限を超えて捨てた区間の数を入れた警告は、G19-GR109-GPU-HISTORY で統合済み。完了条件の (2) と (3) の一部は、判断役が 2026-12-17 に廃止した「GPU の完了の時点で数を返す」方式を求めていて、今の作り（記録を終えた時点の数を、提出の直後に足す）と合わない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は `c598e7a9f` で終了コード 0。警告の条件はコードを読んで確かめた。アプリは起動していない。
+- Next: 判断役が、済んだものとして閉じるか、完了条件どおりに作り替えるかを決める。推奨は、コードを変えずに閉じること。
+
+## G19-GR109-GPU-HISTORY-P1（2026-12-26、run 20261226-100245 の反復 1）
+
+- Done: 書き直した完了条件を今のコードと照らし、すべて満たすことを確かめた。コードは変えていない。判断役の指示に従い、統合ブランチ（3165d5f87）を取り込んだ。取り込みで変わったのは `TASKS.md` だけ。
+- 確かめ（1）数える所: `Detail::TryBeginGPUTimestampScope` は、区間が 128 件に達した後に断ったものだけを `GPUTimestampFrameBatch::DroppedScopeCount` に足し、`DroppedAtLimit` を返す。状態の誤りは `Invalid` を返す。呼び出し元の `VulkanCommandList::BeginGPUTimestampScope` は `Invalid` と、記録していない・フレームが始まっていない場合だけを `m_InvalidGPUTimestampOperationCount` に数える。呼び出し元の処理は `NORVES_ENABLE_STATS` の囲みの中にある。
+- 確かめ（2）返す所: `ICommandList::GetLastDroppedGPUTimestampScopeCount` の既定は 0。Vulkan の実装は、`EndGPUTimestampFrame` が記録を終えた時点で写した数を返し、GPU の完了を待たない。次の記録の開始（`PrepareGPUTimestampSlotForRecording`）と、提出前の中止（`AbortGPUTimestampFrame`）で 0 に戻る。計測しなかったフレームも、記録の開始で 0 に戻ったままになる。完了の時点で数を返す口と、フレーム番号と数の組の型は無い。
+- 確かめ（3）警告: `RenderingCoordinator::RegisterSubmittedGPUTimestamps` は、今回の提出番号を持つリストの数だけを足し、1 件以上のときに、フレーム番号・上限・捨てた数を入れた警告を 1 回出す。呼び出し元の 2 か所は、どちらも提出番号が 0 でない（提出に成功した）ときだけ、提出の直後に呼ぶ。ちょうど 128 件なら数は 0 なので警告しない。
+- 確かめ（4）ビルド: `cmake --build build --config Debug --target Game -- /m:1` は b578a6e3d で終了コード 0。`Game/Debug/Game.exe` ができ、出力に `FAILED` と `error` の行は無い（`.harness/runs/20261226-100245/units-verify-1.txt`）。
+- 人が見るときの見どころ: 見た目は変わらない。警告が実際にログに出る所は、アプリを起動しない決まりのため確かめていない。開発ビルドで GPU の計測が動いていて、1 本のコマンドリストの区間が 128 件を超えたフレームでだけ出る。
+- Next: G19-GR109-GPU-HISTORY-P2。
