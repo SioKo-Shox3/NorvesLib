@@ -34,9 +34,11 @@
 #include "Platform/PlatformInputDevices.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashHandlers.h"
 #if NORVES_BUILD_DEVELOPMENT
 #include "Debug/DebugVisDraw.h"
 #include "Debug/DebugVisFlags.h"
+#include "Diagnostics/DebugCrash.h"
 #include "Rendering/CaptureSession.h"
 #include "Rendering/DebugDrawQueue.h"
 #endif
@@ -78,6 +80,12 @@ namespace
     constexpr TCHAR kDisableBoardInstanceBatchingOption[] = TEXT("--disable-board-instance-batching");
     constexpr size_t kDisableBoardInstanceBatchingOptionLength =
         (sizeof(kDisableBoardInstanceBatchingOption) / sizeof(TCHAR)) - 1;
+
+    bool FailStartup(const char* reason)
+    {
+        NorvesLib::Core::Diagnostics::SetStartupFailureReason(reason);
+        return false;
+    }
 
     class ApplicationInitializeTransaction final
     {
@@ -1510,7 +1518,7 @@ namespace NorvesLib::Core::Engine
         if (NorvesLib::Core::GEngine.GetSkeletalAssetSession().IsActive())
         {
             NORVES_LOG_ERROR("SkeletalAssets", "実行中の骨格sessionがあるため再初期化を拒否します");
-            return false;
+            return FailStartup("skeletal_session_already_active");
         }
         // 再初期化時に前回の記録・再生を引き継がない。
         m_InputReplaySession.reset();
@@ -1518,7 +1526,7 @@ namespace NorvesLib::Core::Engine
         for (const auto& argument : config.Arguments)
         {
             if (ParseFixedUpdateRateArgument(argument.c_str(),fixedRate)==FixedUpdateArgumentResult::Invalid)
-            { LOG_ERROR("固定更新の起動引数には60または120を指定してください");return false; }
+            { LOG_ERROR("固定更新の起動引数には60または120を指定してください");return FailStartup("invalid_fixed_update_rate_argument"); }
         }
         uint32_t jobWorkerCount = 0u;
         for (const auto& argument : config.Arguments)
@@ -1527,11 +1535,11 @@ namespace NorvesLib::Core::Engine
             if (!TryParseJobWorkersOption(argument, jobWorkerCount, bMatchedJobWorkers) && bMatchedJobWorkers)
             {
                 LOG_ERROR("ApplicationProcessor の起動引数 --job-workers の値が不正です: 1 以上 256 以下の整数にしてください");
-                return false;
+                return FailStartup("invalid_job_workers_argument");
             }
         }
         if (!m_FixedStepScheduler->SetRate(fixedRate))
-        { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return false; }
+        { LOG_ERROR("固定更新の設定が不正か、既に実行中です");return FailStartup("fixed_update_rate_set_failed"); }
         GApplicationLifecycleState = {};
         GPipelineCacheRuntimeState = {};
         m_FatalErrorSnapshot = {};
@@ -1550,7 +1558,7 @@ namespace NorvesLib::Core::Engine
         if (!CreateEngine())
         {
             LOG_ERROR("Failed to create engine");
-            return false;
+            return FailStartup("engine_create_failed");
         }
         GApplicationLifecycleState.bEngine = true;
         GApplicationLifecycleState.bSkeletalSession = true;
@@ -1559,7 +1567,7 @@ namespace NorvesLib::Core::Engine
                 Thread::Thread::GetCurrentThreadId()) != SkeletalRuntimeStatus::Success)
         {
             NORVES_LOG_ERROR("SkeletalAssets", "owner骨格sessionの開始に失敗しました");
-            return false;
+            return FailStartup("skeletal_session_begin_failed");
         }
 
         m_bPauseOnFocusLoss = config.Display.bPauseOnFocusLoss;
@@ -1574,7 +1582,7 @@ namespace NorvesLib::Core::Engine
             if (!handler)
             {
                 LOG_ERROR("Failed to create application handler");
-                return false;
+                return FailStartup("application_handler_create_failed");
             }
             GEngine->SetApplicationHandler(handler);
             GApplicationLifecycleState.bHandler = true;
@@ -1583,7 +1591,7 @@ namespace NorvesLib::Core::Engine
         else
         {
             LOG_ERROR("No handler creator specified in BootConfig");
-            return false;
+            return FailStartup("application_handler_creator_missing");
         }
 
         // コマンドライン引数を config.Arguments から取得してパース
@@ -2198,6 +2206,8 @@ namespace NorvesLib::Core::Engine
         }
 
 #if NORVES_BUILD_DEVELOPMENT
+        Diagnostics::ConfigureDebugCrash(config.Arguments);
+
         if (!captureSessionPath.empty() && !m_CapturePngPath.empty())
         {
             LOG_WARNING("ApplicationProcessor runtime option --capture-session と --capture-png は併用できない");
@@ -2431,13 +2441,13 @@ namespace NorvesLib::Core::Engine
 
         if (bInvalidShadowMethod || bInvalidPointShadowMethod || bInvalidVsmPoolPages || bInvalidQualityTier)
         {
-            return false;
+            return FailStartup("invalid_shadow_settings");
         }
 
 #if NORVES_BUILD_DEVELOPMENT
         if (bInvalidDepthConvention)
         {
-            return false;
+            return FailStartup("invalid_depth_convention");
         }
         // ハンドラの事前初期化と描画の初期化より前に、深度の規約を一度だけ確定する。
         NorvesLib::Core::GEngine.SetDepthConventionMode(depthConventionMode);
@@ -2450,21 +2460,21 @@ namespace NorvesLib::Core::Engine
         if (handler && !handler->OnPreInitialize(args))
         {
             LOG_ERROR("OnPreInitialize failed");
-            return false;
+            return FailStartup("pre_initialize_failed");
         }
 
         // プラットフォームアプリケーションを作成
         if (!CreatePlatformApplication(config))
         {
             LOG_ERROR("Failed to create platform application");
-            return false;
+            return FailStartup("platform_application_create_failed");
         }
         GApplicationLifecycleState.bPlatform = true;
 
         if (!CreateConfiguredMainWindow(config, display, bWindowBackground, !bFixedWindowSize))
         {
             LOG_ERROR("主窓を作成できなかった");
-            return false;
+            return FailStartup("main_window_create_failed");
         }
         GApplicationLifecycleState.bWindow = true;
         GEngine->SetStartupDisplaySettings(display);
@@ -2521,11 +2531,17 @@ namespace NorvesLib::Core::Engine
                                      joinedNames.c_str());
                 }
                 LOG_ERROR("Failed to initialize RHI");
-                return false;
+                return FailStartup(deviceFailure.Reason.empty() ? "rhi_device_create_failed" : deviceFailure.Reason.c_str());
             }
             GApplicationLifecycleState.bDevice = true;
         }
         LOG_INFO("RHI initialized successfully");
+#if NORVES_BUILD_DEVELOPMENT
+        if (Diagnostics::ShouldFailStartupForDebugCrash())
+        {
+            return FailStartup("debug_crash_startup_fail");
+        }
+#endif
 
         // レンダリングシステムを初期化
         {
@@ -2579,7 +2595,7 @@ namespace NorvesLib::Core::Engine
             if (!GEngine->GetRenderWorld().Initialize(renderSettings))
             {
                 LOG_ERROR("Failed to initialize RenderWorld");
-                return false;
+                return FailStartup("render_world_initialize_failed");
             }
             GApplicationLifecycleState.bRenderWorld = true;
             // 実行中のティアの切り替えを、RenderWorld がフレームの境目で取り出せるようにつなぐ
@@ -2676,7 +2692,7 @@ namespace NorvesLib::Core::Engine
                 if (!atlas->Build(FontAtlasDesc{}, reader, GEngine->GetRenderResources().Textures()))
                 {
                     NORVES_LOG_ERROR("ApplicationProcessor", "Failed to build default Core text atlas");
-                    return false;
+                    return FailStartup("default_font_atlas_build_failed");
                 }
                 GEngine->SetDefaultFontAtlas(atlas);
             }
@@ -2733,14 +2749,14 @@ namespace NorvesLib::Core::Engine
         if (scriptRuntime.Initialize(GEngine->GetWorld(), scriptServices) != EScriptRuntimeResult::Success)
         {
             LOG_ERROR("ScriptRuntime を初期化できませんでした");
-            return false;
+            return FailStartup("script_runtime_initialize_failed");
         }
 
         // OnInitialize呼び出し
         if (handler && !handler->OnInitialize())
         {
             LOG_ERROR("OnInitialize failed");
-            return false;
+            return FailStartup("handler_initialize_failed");
         }
         if (handler)
         {
@@ -2771,7 +2787,7 @@ namespace NorvesLib::Core::Engine
             if (!Module::GetModuleRegistry().InstallAll(*GEngine))
             {
                 LOG_ERROR("Module InstallAll failed");
-                return false;
+                return FailStartup("module_install_all_failed");
             }
             GApplicationLifecycleState.bModules = true;
             if (scriptRuntime.IsInitialized())
@@ -2823,7 +2839,7 @@ namespace NorvesLib::Core::Engine
             !GEngine->AddInputDevice(Platform::CreateGamepadDevice()))
         {
             LOG_ERROR("ゲームパッド入力deviceの生成に失敗しました");
-            return false;
+            return FailStartup("gamepad_device_create_failed");
         }
         // Handler/モジュールの初期化後に購読し、通知はmessage処理外へ遅延する。
         ConnectInputWindow(GEngine->GetMainWindowShared());
@@ -2846,12 +2862,12 @@ namespace NorvesLib::Core::Engine
             catch (const std::exception& exception)
             {
                 GEngine->ReportFatalError(&exception, exception.what());
-                return false;
+                return FailStartup("render_warmup_failed");
             }
             catch (...)
             {
                 GEngine->ReportFatalError(nullptr, "不明な例外");
-                return false;
+                return FailStartup("render_warmup_failed");
             }
             if (!bWarmupSucceeded)
             {
@@ -2871,10 +2887,15 @@ namespace NorvesLib::Core::Engine
 
         return true;
     }
+    catch (const std::exception& exception)
+    {
+        LOG_ERROR("ApplicationProcessor::Initialize() - 初期化中に例外が発生しました: %s", exception.what());
+        return FailStartup(exception.what());
+    }
     catch (...)
     {
-        LOG_ERROR("ApplicationProcessor::Initialize() - initialization threw an exception");
-        return false;
+        LOG_ERROR("ApplicationProcessor::Initialize() - 初期化中に不明な例外が発生しました");
+        return FailStartup("initialize_exception");
     }
 
     uint32_t ApplicationProcessor::GetFixedUpdateRateHz() const
@@ -3031,6 +3052,7 @@ namespace NorvesLib::Core::Engine
             if (!GEngine->GetInputDebugOverlay().Attach() || !GEngine->GetInputRebindCapture().Attach())
             {
                 LOG_ERROR("入力controllerの配線が一致しないためRunを開始できません");
+                Diagnostics::SetStartupFailureReason("input_controller_attach_failed");
                 return -1;
             }
         }
@@ -3038,6 +3060,7 @@ namespace NorvesLib::Core::Engine
         if (GEngine && !GEngine->InitializeInputDevices())
         {
             LOG_ERROR("入力deviceの開始に失敗しました");
+            Diagnostics::SetStartupFailureReason("input_device_start_failed");
             return -1;
         }
         bool inputDeviceWarning = false;
@@ -3537,6 +3560,12 @@ namespace NorvesLib::Core::Engine
         }
 
 #if NORVES_BUILD_DEVELOPMENT
+        Diagnostics::TickDebugCrash(GEngine->GetFrameCount());
+        if (Rendering::IViewPass *overlayPass = Diagnostics::GetDebugCrashOverlayPass())
+        {
+            overlayPasses.push_back(overlayPass);
+        }
+
         {
             auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
             // 草の可視化（Grass が有効なときだけ）。間引きの中心（フリーカメラの位置。無ければ主カメラの位置）の周りを描く
