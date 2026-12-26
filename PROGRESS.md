@@ -20179,3 +20179,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
   - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
 - U1 焼いた DFG LUT を読む実行時の経路と、焼く AssetCook のモードと、焼いたファイルを入れる: 着地(直し 0 回)
+
+## G19-GR117-DFG-BAKE DFG LUT(鏡面反射を補正する表)を焼いたファイルから読むようにした 完了(2026-12-26、run 20261226-152337・反復 1)
+- Done:
+  - 起動のときに CPU で積分していた DFG LUT を、`Assets/Lighting/DfgLutGgxSmith256.bin`(形式 NDFG0001、262168 バイト)から読む。ファイルが無い・読めない・長さか見出しが違うときだけ、今までと同じ積分で作り、理由とパスを書いた警告を 1 回出す。積分の式と定数は変えていない。
+  - `Library/Core/Private/Rendering/DfgLut.h` の `Detail` に、積分の `BuildDfgLutHalfData`、読み込みの `TryReadBakedDfgLut`、ファイルの見出しの定義を出した。書く側と読む側が同じ定義を使う。
+  - AssetCook に `--bake-dfg-lut --out <path>` を足した。一時ファイルから置き換えて書き、実行時と同じ関数で読み戻して照合する。
+  - 起動の段 `dfg_lut` は、読み込みと、読めないときの積分の全体を測る。`Docs/Performance/StartupBudget.md` の説明も合わせた。
+- 証拠(`.harness/runs/20261226-152337/`):
+  - `G19-GR117-DFG-BAKE-verify-1.txt`: Debug の Game と AssetCook のビルドが exit=0。`DfgLut.cpp`・`DfgLutBakeCli.cpp` のコンパイルと 2 つの exe のリンクの行がある。
+  - `G19-GR117-DFG-BAKE-U1-verify.txt`: 取り込む前の同じ差分で、RelWithDebInfo の AssetCook のビルドと Release の `DfgLut.cpp` のコンパイルが exit=0。焼いたファイルと、同じ exe で焼き直したファイルが `cmp` で一致。引数の誤りは終了コード 2。
+  - `dfg-crt-probe.txt`: 同じ積分を、最適化の有無と、Windows SDK の数学関数・wine の数学関数を組み合わせた 4 通りで回した結果。どれもコミットしたファイルの値の部分と SHA-256 が一致。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 実際の Game での読み込みと所要時間、読めないときの警告(アプリを起動しない決まり)。Windows の実機での焼き直し。
+- 回していないもの: 試験。`AssetCookDfgLutBakeSmoke` と `DfgLutBakedAssetTest` は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。人が見るときは、どのシーンでもよいので入り、金属や磨いた面の映り込みの明るさが前と同じことと、ログに「焼いた DFG LUT」の警告が出ないことを見る。`--startup-profile=` の JSON では `dfg_lut` が短くなっているはず。
+- Notes:
+  - 採った判断: タスクは Debug の AssetCook で焼くとしていたが、この PC では Debug の exe を起動できないので RelWithDebInfo で焼いた。上の 4 通りの一致から、Debug で焼いても同じになると判断した。
+  - 知っておくこと: 積分の式や定数を変えたら、`DfgLutGeneratorVersion` を上げて焼き直す。上げ忘れを自動で見つける仕組みは無い(版が同じなら、古い値のファイルをそのまま読む)。
+  - `paths` の外で変えたファイル: `Docs/Performance/StartupBudget.md` の 1 行(`dfg_lut` の測る範囲の説明)。
