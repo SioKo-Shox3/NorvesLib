@@ -11382,7 +11382,7 @@ TASK にした理由（判断の根拠）:
 動作には影響がなく、実装が正しいので、直すのは文書の 1 か所だけにしました。コードは触りません。文書を残したままにすると、次の評価でも同じ食い違いが指摘されるため、タスクにしています。
 
 ## G19-GR109-GPU-HISTORY-P1: GPU の計測で上限（1 フレーム 128 区間）を超えて捨てた区間の数を RHI から返し、捨てたフレームでだけ、その数を入れた警告を出す
-- status: todo
+- status: blocked
 - after: G19-GR109-GPU-HISTORY
 - done-when: (1) `VulkanCommandList` で数を取る。対象は、`Detail::TryBeginGPUTimestampScope`（`VulkanCommandList.h:93-104`）が上限（`ScopeCount >= MaximumGPUTimestampScopesPerFrame`）のために断った区間。これをフレームの記録（`GPUTimestampFrameBatch`）ごとに数える。状態の誤りで断ったもの（記録していない・フレームが始まっていない・クエリが未リセット）は数えない。今の `m_InvalidGPUTimestampOperationCount` はそのまま残す。数える処理は、今ある `NORVES_ENABLE_STATS` の囲みの中に置く。(2) `ICommandList` に、完了したフレームの {フレーム番号・捨てた数} を取り出す口を足す。組の型は `RHI/GPUTimestamp.h` に置き、既定の実装は空を返す。Vulkan の実装は `ConsumeCompletedGPUTimestampResults` が結果を返すのと同じ、フレームの完了の時点で返す。返すのは捨てた数が 1 以上のフレームだけ。中止したフレーム（`AbortGPUTimestampFrame`）の数は返さずに捨てる。(3) `RenderingCoordinator` の上限の警告を差し替える。今の警告は G19-GR109-GPU-HISTORY が足したもので、結果が上限の件数に達したコマンドリストを数えている。これを (2) の数をリストをまたいでフレームごとに足し合わせる形に替える。警告は捨てた数が 1 以上のフレームでだけ 1 回出し、フレーム番号と捨てた数を入れる。ちょうど 128 件で何も捨てていないフレームでは警告しない。同じフレームの数が遅れて届いても、2 回目の警告は出さない。(4) Game が Debug でビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
