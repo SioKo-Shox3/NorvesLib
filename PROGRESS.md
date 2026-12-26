@@ -19964,3 +19964,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
 - U9 GPU の故障の注入の指示を FramePacket に写し、そのパケットの描画だけで発火させる: 着地(直し 0 回)
 - U8 故障の記録の持ち主を決めてから、デバイスの喪失をほかのスレッドに知らせる: 着地(直し 1 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 4、評価の指摘 2 件を直して完了)
+- Done(U8): 複数のスレッドが同時に device lost を検知したとき、報告に `gpu_fault.txt` が付かないことがある不具合を直した。`VulkanDevice::MarkDeviceLost` は、故障の情報を採るスレッドを決めてから、喪失をほかのスレッドに知らせる。先に報告を書き始めたスレッドも、採取の終わりを待つ(上限は 2 秒)。役目の重なっていた `m_bDeviceFaultReported` は消した。
+- Done(U9): 開発用の故障の注入が、指定より前のフレームに入ることがある不具合を直した。対象のパス名と注入の許可を、ゲーム側が `BeginFrame` で `FramePacket` に写し、描画側はそのパケットの値だけで判断する。`@frame=N` の条件を満たす前に作ったパケットでは、描画中でも故障を起こさない。Release にはこの欄も処理も入らない。`Docs/Architecture/CrashReporting.md` の説明も合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。警告とエラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。直した 2 件はスレッドの順番の不具合なので、コードの実行順を読んで確かめた。アプリの起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。見どころは反復 3 の記録のとおり。
+- Notes: 注入の指示を `FramePacket` で渡すため、`paths` に無い `FramePacket.h` と `ViewRenderContext.h` に開発ビルドだけの欄を 1 つずつ足した。
+- Notes: 既知の限界。故障の情報を採るスレッドが 2 秒を超えて止まったときは、`gpu_fault.txt` が開始時の欄だけになるか、付かない。
