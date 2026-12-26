@@ -18675,3 +18675,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 主窓の表示の環境が変わったことを窓の側で数える: 着地(直し 0 回)
 - U7 描画の側で HDR の方式・ペーパーホワイト・ピークを寸法や VSync と一緒に 1 回で反映する: 着地(直し 0 回)
 - U8 ApplicationProcessor の単発の撮影を、HDR なら EXR、SDR なら PNG で保存する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 2（途中。11 単位のうち 8 単位を取り込んだ）
+  - 入った部品: 画面構成の変更とモニターの移動を数える窓の口（`IWindow::ConsumeDisplayEnvironmentChanges`）、HDR の方式・ペーパーホワイト・ピークを寸法や垂直同期とまとめて次の `BeginFrame` で反映する口（`RenderWorld::SetHdrPresentation`）と提示面の候補の照会（`RenderWorld::QueryPresentationSurfaces`）、`--capture-png` の撮影を HDR なら EXR で保存する処理。輝度だけの変更ではスワップチェーンを作り直さない。まだどこからも HDR を選ばないので、既定の画は変わらない。
+  - 確かめ: 3 単位それぞれで `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。3 単位を合わせたビルドは、次の単位のビルドで確かめる。試験は作らない・回さない決まりなので回していない。
+- Next: U9（Game の側の撮影の保存。同時に回す上限で今回は渡せなかった）、その後に U10（Engine と起動の引数）、U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
