@@ -19697,3 +19697,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<フォルダ> --no-dialog` を付けて起動し、taskkill の後に同じ引数でもう一度起動すると、`Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入り、`Reports/.session` に `start=` の行がある。taskkill の後に前回の `Game.log` を読み取り禁止にしてから起動し直すと、今回のログが `Game-<プロセスID>.log` になり、`.session` の `log=` がそのパスになる。実機では G19-GR112-CRASH-CHECK で確かめる。
 - Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
 - Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
+- U27 クラッシュの報告が記憶する一時フォルダを TEMP、TMP、GetTempPathW の順で決める: 着地(直し 0 回)

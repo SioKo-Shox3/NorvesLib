@@ -85,8 +85,9 @@ namespace NorvesLib::Core::Platform
     uint32_t GetCrashCurrentThreadId() noexcept;
 
     /**
-     * @brief 起動時に写した %TEMP% を末尾の区切り付きで書き、文字数を返す。失敗時は 0
-     * 写しがなければ 0 を返す。報告時の環境参照を避けるため、InitializeCrashDumpWriter を先に呼ぶ。
+     * @brief 起動時に記憶した一時フォルダのパスを末尾の区切り付きで書き、文字数を返す。失敗時は 0 を返す。
+     * InitializeCrashDumpWriter の初回呼び出し時に %TEMP%、%TMP% の順で絶対パスを求める。
+     * どちらからも取得できなければ GetTempPathW を使う。報告時には環境変数を読み直さない。
      */
     uint32_t GetCrashTempDirectory(wchar_t* out, uint32_t outChars) noexcept;
 

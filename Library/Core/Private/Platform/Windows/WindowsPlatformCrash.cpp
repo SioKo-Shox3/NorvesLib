@@ -145,9 +145,32 @@ namespace NorvesLib::Core::Platform
             return width;
         }
 
+        // 前回の起動で一時フォルダに残した .session を見落とさないよう、
+        // 環境変数を調べる順序を RuntimePaths::CollectProcessInputs とそろえる。
         uint32_t ReadTempDirectory(wchar_t* out, uint32_t capacity) noexcept
         {
-            uint32_t length = GetTempPathW(capacity, out);
+            constexpr const wchar_t* Names[] = {L"TEMP", L"TMP"};
+            wchar_t value[CrashPathChars];
+            uint32_t length = 0;
+            for (const wchar_t* name : Names)
+            {
+                if (!GetCrashEnvironmentVariable(name, value, CrashPathChars))
+                {
+                    continue;
+                }
+
+                const DWORD fullLength = GetFullPathNameW(value, capacity, out, nullptr);
+                if (fullLength && fullLength < capacity)
+                {
+                    length = fullLength;
+                    break;
+                }
+            }
+
+            if (!length)
+            {
+                length = GetTempPathW(capacity, out);
+            }
             if (!length || length >= capacity)
             {
                 out[0] = L'\0';
