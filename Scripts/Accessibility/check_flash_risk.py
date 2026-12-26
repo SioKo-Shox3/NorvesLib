@@ -1,6 +1,7 @@
 ﻿# 表示用の PNG 連番から、一般の閃光と赤の閃光が WCAG 2.2 の閾値を超えるかを調べる。
 import argparse
-from dataclasses import asdict, dataclass
+from collections import deque
+from dataclasses import asdict, dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -23,8 +24,7 @@ class FlashRiskSettings:
     MinRedChromaticityChange: float = 0.2  # WCAG 2.2 では色度差 Δu'v' がこの値を超える。
     MinFlashAreaOfField: float = 0.25  # WCAG では光る面積が 10 度の視野の 25% を超える。
     FieldScreenFraction: float = 87296.0 / 786432.0  # WCAG の注にある 341×256 / 1024×768。
-    RedRatioSwing: float = 0.1  # エンジンではこれ未満の赤の割合の変化を雑音として除く。
-    NeutralRgbSum: float = 0.01  # エンジンでは線形 RGB の合計がこれ未満なら無彩色とする。
+    NeutralRgbSum: float = 0.0  # 線形 RGB の合計が 0 またはこの値未満なら無彩色とする。
 
 
 def collect_frames(inputs, pattern):
@@ -81,159 +81,190 @@ def mean_linear_rgb(rgb8, table, cell_px):
     rows, cols = height // cell_px, width // cell_px
     if not rows or not cols:
         raise ValueError("--cell-px が画像の幅または高さを超えています。")
-    linear = table[rgb8[:rows * cell_px, :cols * cell_px]]
-    cells = linear.reshape(rows, cell_px, cols, cell_px, 3)
-    return cells.mean(axis=(1, 3), dtype=np.float64).astype(np.float32)
+    # 8 ビットのうちに同じ塊の同じ色成分を連続して並べ、線形化後は末尾の軸だけで平均する。
+    cells = rgb8[:rows * cell_px, :cols * cell_px].reshape(rows, cell_px, cols, cell_px, 3)
+    channels = cells.transpose(0, 2, 4, 1, 3).reshape(rows, cols, 3, -1)
+    return table[channels].mean(axis=-1, dtype=np.float64).astype(np.float32)
 
 
 def make_flash_frame_sample(rgb, settings):
-    """格子を 1 列に並べ、相対輝度と、赤の割合・色度をそれぞれ返す。"""
-    r, g, b = np.fmax(rgb.reshape(-1, 3).T, 0.0)
+    """塊ごとの相対輝度、飽和した赤かどうか、色度を返す。"""
+    r, g, b = np.moveaxis(np.fmax(rgb, 0.0), -1, 0)
     luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
     total = r + g + b
     neutral = (total < settings.NeutralRgbSum) | (total == 0)
     ratio = np.divide(r, total, out=np.zeros_like(r), where=~neutral)
 
-    # ほぼ黒の領域には D65 の白の色度を使う。輝度は元の色から求めた値を保つ。
+    # 無彩色とみなす領域には D65 の白の色度を使う。輝度は元の色から求めた値を保つ。
     r[neutral] = g[neutral] = b[neutral] = 1.0
     x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
     y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
     z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
     denominator = x + 15.0 * y + 3.0 * z
-    return luminance[None, :], np.stack((ratio, 4.0 * x / denominator, 9.0 * y / denominator))
+    return luminance, ratio >= settings.SaturatedRedRatio, 4.0 * x / denominator, 9.0 * y / denominator
 
 
-def is_general_transition(a, b, settings):
-    """規則 2。輝度差は山と谷を探すときに判定する。"""
-    return np.minimum(a[0], b[0]) < settings.MaxDarkerLuminance
+class Extrema:
+    """規則 1・5（ア）。各位置で向きが決まるか反転した時点を返す。"""
 
-
-def is_red_transition(a, b, settings):
-    """規則 3。片端が飽和した赤で、色度差が閾値を超える変化を数える。"""
-    du = a[1] - b[1]
-    dv = a[2] - b[2]
-    return ((np.maximum(a[0], b[0]) >= settings.SaturatedRedRatio)
-            & (np.sqrt(du * du + dv * dv) > settings.MinRedChromaticityChange))
-
-
-class TransitionTracker:
-    """規則 1。各列の先頭の成分で山と谷を探し、色度も同じ位置で保存する。"""
-
-    def __init__(self, first, frame_count, threshold, qualifies, settings):
-        self.threshold = threshold
-        self.qualifies = qualifies
-        self.settings = settings
+    def __init__(self, first):
         self.lo = first.copy()
         self.hi = first.copy()
-        self.direction = np.zeros(first.shape[1], dtype=np.int8)
-        self.anchor = first.copy()
-        self.ext = first.copy()
-        self.end = np.zeros(first.shape[1], dtype=np.intp)
-        self.marks = np.zeros((frame_count, first.shape[1]), dtype=np.uint8)
+        self.direction = np.zeros(first.shape, dtype=np.int8)
 
-    def record(self, mask):
-        # 反転を確認した時点から、変化が終わった山または谷の位置に戻って印を付ける。
-        cells = np.flatnonzero(mask & self.qualifies(self.anchor, self.ext, self.settings))
-        self.marks[self.end[cells], cells] = 1
-
-    def advance(self, index, sample):
-        value = sample[0]
-        waiting = self.direction == 0
-        rising = self.direction > 0
-        falling = self.direction < 0
-        # 同じ値が続くときは最初の極値を保つ。
-        extend = (rising & (value > self.ext[0])) | (falling & (value < self.ext[0]))
-        reverse = ((rising & (self.ext[0] - value >= self.threshold))
-                   | (falling & (value - self.ext[0] >= self.threshold)))
-        if reverse.any():
-            self.record(reverse)
-            self.anchor[:, reverse] = self.ext[:, reverse]
-            self.direction[reverse] *= -1
-
-        if waiting.any():
-            lower = waiting & (value < self.lo[0])
-            higher = waiting & (value > self.hi[0])
-            self.lo[:, lower] = sample[:, lower]
-            self.hi[:, higher] = sample[:, higher]
-            # 初めて幅に達するのは高値か安値を更新したときで、そのフレームが必ず終点になる。
-            start = waiting & (self.hi[0] - self.lo[0] >= self.threshold)
-            up, down = start & higher, start & lower
-            self.anchor[:, up] = self.lo[:, up]
-            self.anchor[:, down] = self.hi[:, down]
-            self.direction[up] = 1
-            self.direction[down] = -1
-            extend |= start
-
-        update = extend | reverse
-        self.ext[:, update] = sample[:, update]
-        self.end[update] = index
-
-    def finish(self):
-        # 最後の変化は反転せずに終わっても数える。
-        self.record(self.direction != 0)
-        return self.marks
+    def advance(self, value, width):
+        # 上昇中は谷を始点にして山だけを更新する。下降中は山を始点にして谷だけを更新する。
+        up = (self.direction <= 0) & (value - self.lo >= width)
+        down = (self.direction >= 0) & (self.hi - value >= width)
+        self.direction[up] = 1
+        self.direction[down] = -1
+        np.copyto(self.hi, value, where=up | ((self.direction >= 0) & (value > self.hi)))
+        np.copyto(self.lo, value, where=down | ((self.direction <= 0) & (value < self.lo)))
+        return up | down
 
 
-def max_field_coverage(mask, field_shape):
-    """2 次元の累積和から、視野内で上限を超えた塊の割合の最大値を求める。"""
+def general_transitions(extrema, marked, luminance, settings):
+    """規則 1。向きが決まってから輝度差と暗い側の条件が初めてそろった時点を記録する。"""
+    marked[extrema.advance(luminance, settings.MinLuminanceChange)] = False
+    anchor = np.where(extrema.direction > 0, extrema.lo, extrema.hi)
+    change = ((extrema.direction != 0) & ~marked
+              & (np.abs(luminance - anchor) >= settings.MinLuminanceChange)
+              & (np.minimum(luminance, anchor) < settings.MaxDarkerLuminance))
+    marked |= change
+    return np.where(change, extrema.direction, 0)
+
+
+class RedTracker:
+    """規則 2。直前の変化以降で、かつ直近 1 秒以内の色を新しい順に調べる。"""
+
+    def __init__(self, shape):
+        self.history = deque()
+        self.state = np.zeros(shape, dtype=np.int8)
+        self.last = np.zeros(shape, dtype=np.intp)
+
+    def advance(self, i, numbers, red, u, v, settings):
+        while self.history and numbers[i] - numbers[self.history[0][0]] >= settings.FramesPerSecond:
+            self.history.popleft()
+
+        has_red = red.any()
+        direction = np.where(red, 1, -1).astype(np.int8)
+        pending = self.state != direction
+        for j, was_red, old_u, old_v, had_red in reversed(self.history):
+            if not pending.any():
+                break
+            if not has_red and not had_red:
+                continue
+            candidates = pending & (j >= self.last) & (red != was_red)
+            if not candidates.any():
+                continue
+            du, dv = u - old_u, v - old_v
+            change = candidates & (np.sqrt(du * du + dv * dv) > settings.MinRedChromaticityChange)
+            self.state[change] = direction[change]
+            self.last[change] = i
+            pending[change] = False
+
+        self.history.append((i, red, u, v, has_red))
+        return np.where(self.last == i, self.state, 0)
+
+
+def field_sums(values, field_shape):
+    """2 次元の累積和から、視野の位置ごとに塊の値の和を求める。"""
     height, width = field_shape
-    integral = np.zeros((mask.shape[0] + 1, mask.shape[1] + 1), dtype=np.int64)
+    integral = np.zeros((values.shape[0] + 1, values.shape[1] + 1), dtype=np.int64)
     sums = integral[1:, 1:]
-    np.cumsum(mask, axis=0, out=sums)
+    np.cumsum(values, axis=0, out=sums)
     np.cumsum(sums, axis=1, out=sums)
-    counts = (integral[height:, width:] - integral[:-height, width:]
-              - integral[height:, :-width] + integral[:-height, :-width])
-    return int(counts.max()) / (height * width)
+    return (integral[height:, width:] - integral[:-height, width:]
+            - integral[height:, :-width] + integral[:-height, :-width])
 
 
-def count_in_one_second(marks, numbers, grid, whole_frame, settings):
-    """規則 4・5。各フレームで直近 1 秒間の変化を数え、面積と回数で判定する。"""
+def field_transitions(marks, indices, field_shape, width):
+    """規則 5（ア）。視野内で光る面積の増減を先頭から積算し、山と谷をたどる。"""
+    shape = tuple(n - f + 1 for n, f in zip(marks.shape[1:], field_shape))
+    area = np.zeros(shape, dtype=np.int64)
+    extrema = Extrema(area)
+    for i in indices:
+        area += field_sums(marks[i], field_shape)
+        yield i, extrema.advance(area, width)
+
+
+def count_swaps(marks, indices, numbers, fps, field_shape, width):
+    """規則 5（イ）。区間の直前の状態を基準に、同時に入れ替わる面積を数える。"""
+    shape = tuple(n - f + 1 for n, f in zip(marks.shape[1:], field_shape))
+    # 変化のないフレームから始めた区間は、次の変化から始めた区間に含まれる。
+    for start, k in enumerate(indices):
+        # 次に変化したときの符号。基準から離れるときは +1、基準に戻るときは −1。
+        direction = np.ones(marks.shape[1:], dtype=np.int8)
+        prev = np.zeros(shape, dtype=np.int8)
+        counts = np.zeros(shape, dtype=np.int64)
+        for t in indices[start:]:
+            if numbers[t] - numbers[k] >= fps:
+                break
+            changed = marks[t] != 0
+            delta = direction * changed
+            np.negative(direction, out=direction, where=changed)
+            if np.count_nonzero(changed) < width:
+                continue
+            total = field_sums(delta, field_shape)
+            up = (total >= width) & (prev != 1)
+            down = (total <= -width) & (prev != -1)
+            counts += up | down
+            prev[up] = 1
+            prev[down] = -1
+            yield numbers[t], int(counts.max())
+
+
+def count_in_one_second(transitions, numbers, fps):
+    """規則 4。ファイル番号の差がちょうど 1 秒以上になった変化を除く。"""
+    window = deque()
+    counts = 0
+    for i, change in transitions:
+        if not change.any():
+            continue
+        while window and numbers[i] - window[0][0] >= fps:
+            counts -= window.popleft()[1]
+        window.append((numbers[i], change))
+        counts += change
+        yield numbers[i], int(counts.max())
+
+
+def summarize(marks, numbers, whole_frame, settings):
+    """規則 3〜5。面積の条件を満たす変化の最大回数と、最初に上限を超えた番号を求める。"""
+    fps = settings.FramesPerSecond
+    indices = np.flatnonzero(marks.any(axis=(1, 2)))
     if whole_frame:
-        # 変化の両端で ScreenArea は常に 1。面積の条件を先に適用する。
+        # 規則 3。変化の両端で画面に占める割合は常に 1。
         if min(1.0, 1.0 / settings.FieldScreenFraction) <= settings.MinFlashAreaOfField:
-            marks = np.zeros_like(marks)
+            indices = indices[:0]
+        transitions = ((i, marks[i] != 0) for i in indices)
+        swaps = ()
     else:
         scale = math.sqrt(settings.FieldScreenFraction)
-        field_shape = tuple(min(n, max(1, int(n * scale + 0.5))) for n in grid)
+        field_shape = tuple(min(n, max(1, int(n * scale + 0.5))) for n in marks.shape[1:])
+        # 面積の閾値を厳密に超える最小の塊の数。
+        width = math.floor(math.prod(field_shape) * settings.MinFlashAreaOfField) + 1
+        transitions = field_transitions(marks, indices, field_shape, width)
+        swaps = count_swaps(marks, indices, numbers, fps, field_shape, width)
 
-    fps = settings.FramesPerSecond
-    if not math.isfinite(fps) or fps <= 0:
-        fps = FlashRiskSettings.FramesPerSecond
     limit = 2 * max(0.0, settings.MaxFlashesPerSecond)
-    counts = np.zeros(marks.shape[1], dtype=np.int64)
-    start = 0
     peak = 0
-    coverage = 0.0
-    first_violation = -1
-    for j, number in enumerate(numbers):
-        counts += marks[j]
-        # 番号の差を使い、欠番の時間も含める。ちょうど 1 秒前は除く。
-        while number - numbers[start] >= fps:
-            counts -= marks[start]
-            start += 1
-        current = int(counts.max())
-        peak = max(peak, current)
-        if current <= limit:
-            continue
-        if not whole_frame:
-            fraction = max_field_coverage((counts > limit).reshape(grid), field_shape)
-            coverage = max(coverage, fraction)
-            if fraction <= settings.MinFlashAreaOfField:
-                continue
-        if first_violation == -1:
-            first_violation = number
-
-    result = {"Violation": first_violation != -1, "FirstViolationFrame": first_violation,
-              "MaxFlashesPerSecond": peak / 2.0}
+    first = -1
+    for series in (count_in_one_second(transitions, numbers, fps), swaps):
+        for number, count in series:
+            peak = max(peak, count)
+            if count > limit and (first == -1 or number < first):
+                first = number
+    result = {"Violation": first != -1, "FirstViolationFrame": first,
+              "MaxTransitionsInOneSecond": peak, "MaxFlashesPerSecond": peak / 2.0}
     if whole_frame:
-        result.update(TransitionCount=int(marks.sum()), MaxTransitionsInOneSecond=peak)
-    else:
-        result["MaxFieldCoverage"] = coverage
+        result["TransitionCount"] = len(indices)
     return result
 
 
 def analyze_flash_risk(frames, settings, whole_frame=False, cell_px=None):
-    """PNG を 1 枚ずつ読み、規則 6 に従って一般と赤を別々に集計する。"""
+    """PNG を 1 枚ずつ読み、一般と赤を別々に集計する。"""
+    if not math.isfinite(settings.FramesPerSecond) or settings.FramesPerSecond <= 0:
+        settings = replace(settings, FramesPerSecond=FlashRiskSettings.FramesPerSecond)
     numbers = [number for number, _ in frames]
     missing = sum(max(0, b - a - 1) for a, b in zip(numbers, numbers[1:]))
     if missing:
@@ -251,18 +282,19 @@ def analyze_flash_risk(frames, settings, whole_frame=False, cell_px=None):
             raise ValueError(f"先頭の画像と大きさが違います（{path}）。")
 
         rgb = mean_linear_rgb(rgb8, table, cell_px)
-        luminance, color = make_flash_frame_sample(rgb, settings)
+        luminance, red, u, v = make_flash_frame_sample(rgb, settings)
         if index == 0:
-            grid = rgb.shape[:2]
-            general = TransitionTracker(luminance, len(frames), settings.MinLuminanceChange,
-                                        is_general_transition, settings)
-            red = TransitionTracker(color, len(frames), settings.RedRatioSwing, is_red_transition, settings)
+            extrema = Extrema(luminance)
+            marked = np.zeros(luminance.shape, dtype=bool)
+            tracker = RedTracker(luminance.shape)
+            general_marks = np.zeros((len(frames), *luminance.shape), dtype=np.int8)
+            red_marks = np.zeros_like(general_marks)
         else:
-            general.advance(index, luminance)
-            red.advance(index, color)
+            general_marks[index] = general_transitions(extrema, marked, luminance, settings)
+        red_marks[index] = tracker.advance(index, numbers, red, u, v, settings)
 
-    general_result = count_in_one_second(general.finish(), numbers, grid, whole_frame, settings)
-    red_result = count_in_one_second(red.finish(), numbers, grid, whole_frame, settings)
+    general_result = summarize(general_marks, numbers, whole_frame, settings)
+    red_result = summarize(red_marks, numbers, whole_frame, settings)
     return {
         "mode": "whole-frame" if whole_frame else "cells", "cell_px": cell_px,
         "fps": settings.FramesPerSecond, "frame_count": len(frames),
@@ -275,15 +307,13 @@ def analyze_flash_risk(frames, settings, whole_frame=False, cell_px=None):
 def print_report(report):
     mode = "画面全体" if report["mode"] == "whole-frame" else f"一辺 {report['cell_px']} 画素の塊ごと"
     print(f"対象　{report['frame_count']} 枚（番号 {report['first_frame']}〜{report['last_frame']}）、"
-          f"{report['fps']:g} fps、{mode}")
+          f"{report['fps']:g} fps、{mode}。面積の条件を満たす変化だけを数えます。")
     for key, label in (("General", "一般"), ("Red", "赤")):
         result = report[key]
         status = f"違反あり（最初の番号 {result['FirstViolationFrame']}）" if result["Violation"] else "違反なし"
-        if "MaxFieldCoverage" in result:
-            detail = f"視野内で上限を超えた面積の割合は最大 {result['MaxFieldCoverage']:.2%}"
-        else:
-            detail = f"変化は計 {result['TransitionCount']} 回、1 秒間に最大 {result['MaxTransitionsInOneSecond']} 回"
-        print(f"{label}　{status}。閃光は 1 秒間に最大 {result['MaxFlashesPerSecond']:g} 回。{detail}。")
+        detail = f"変化は計 {result['TransitionCount']} 回、" if "TransitionCount" in result else "視野内の変化は "
+        print(f"{label}　{status}。{detail}1 秒間に最大 "
+              f"{result['MaxTransitionsInOneSecond']} 回、閃光は 1 秒間に最大 {result['MaxFlashesPerSecond']:g} 回。")
 
 
 def main():
