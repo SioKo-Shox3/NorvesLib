@@ -12,6 +12,32 @@ namespace NorvesLib::Core::Engine
         Borderless
     };
 
+    enum class DisplayHdrMode : uint8_t
+    {
+        Off,
+        Auto, ///< OS の HDR 設定に従う。
+        On    ///< OS の設定にかかわらず HDR を要求する。
+    };
+
+    enum class DisplayHdrReason : uint8_t
+    {
+        None,
+        SettingOff,
+        ImGui,
+        NoHdrSurface,
+        OsHdrOff
+    };
+
+    /// 設定画面へ渡す HDR の状態と実際に使う輝度。
+    struct DisplayHdrStatus
+    {
+        bool bActive = false;
+        bool bAvailable = false; ///< HDR の形式があり、ImGui を使っていないときに選択できる。
+        DisplayHdrReason Reason = DisplayHdrReason::SettingOff; ///< HDR で表示するときは None。
+        float PaperWhiteNits = 80.0f;
+        float PeakNits = 1000.0f;
+    };
+
     inline constexpr size_t MonitorDeviceNameCapacity = 32; // 終端を含むバイト数
     inline constexpr int32_t DefaultClientWidth = 1280;
     inline constexpr int32_t DefaultClientHeight = 720;
@@ -21,10 +47,42 @@ namespace NorvesLib::Core::Engine
     inline constexpr int32_t MaxClientHeight = 4320;
     inline constexpr float MinRenderScale = 0.5f;
     inline constexpr float MaxRenderScale = 1.0f;
+    inline constexpr float MinPaperWhiteNits = 80.0f;
+    inline constexpr float MaxPaperWhiteNits = 500.0f;
+    inline constexpr float MinPeakNits = 80.0f;
+    inline constexpr float MaxPeakNits = 10000.0f;
     inline constexpr uint32_t MaxFrameRateLimit = 1000;
     inline constexpr uint32_t DefaultBackgroundFrameRateLimit = 30;
     inline constexpr uint32_t DefaultMinimizedWaitMilliseconds = 100;
     inline constexpr uint32_t MaxMinimizedWaitMilliseconds = 1000;
+
+    namespace Detail
+    {
+        inline DisplayHdrMode SanitizeHdrMode(DisplayHdrMode mode)
+        {
+            return mode == DisplayHdrMode::Auto || mode == DisplayHdrMode::On ? mode : DisplayHdrMode::Off;
+        }
+
+        /// JSON の数値も float に変換する前に範囲に収める。0 は自動設定。
+        inline float SanitizeNits(double value, float lower, float upper)
+        {
+            if (!std::isfinite(value) || value <= 0.0)
+            {
+                return 0.0f;
+            }
+            return value < lower ? lower : (value > upper ? upper : static_cast<float>(value));
+        }
+
+        inline float SanitizePaperWhiteNits(double value)
+        {
+            return SanitizeNits(value, MinPaperWhiteNits, MaxPaperWhiteNits);
+        }
+
+        inline float SanitizePeakNits(double value)
+        {
+            return SanitizeNits(value, MinPeakNits, MaxPeakNits);
+        }
+    }
 
     /// 仮想画面上の矩形（物理 px）。負の座標も取り、右端と下端は含まない。
     struct DisplayRect
@@ -96,6 +154,13 @@ namespace NorvesLib::Core::Engine
         /// 最小化の間に、描画を飛ばしてメッセージを待つ最長の時間（ミリ秒）。0 は待たない。100 は根拠のない仮の値。
         uint32_t MinimizedWaitMilliseconds = DefaultMinimizedWaitMilliseconds;
 
+        /// 希望する HDR の表示方式。
+        DisplayHdrMode HdrMode = DisplayHdrMode::Off;
+        /// ペーパーホワイト（nit）。0 は OS の SDR の白の水準を使う。
+        float PaperWhiteNits = 0.0f;
+        /// ピーク輝度（nit）。0 はパネルのピークを使う。
+        float PeakNits = 0.0f;
+
         void SetMonitorDeviceName(const char* name)
         {
             size_t i = 0;
@@ -135,6 +200,9 @@ namespace NorvesLib::Core::Engine
             FrameRateLimit = clamp(FrameRateLimit, 0u, MaxFrameRateLimit);
             BackgroundFrameRateLimit = clamp(BackgroundFrameRateLimit, 0u, MaxFrameRateLimit);
             MinimizedWaitMilliseconds = clamp(MinimizedWaitMilliseconds, 0u, MaxMinimizedWaitMilliseconds);
+            HdrMode = Detail::SanitizeHdrMode(HdrMode);
+            PaperWhiteNits = Detail::SanitizePaperWhiteNits(PaperWhiteNits);
+            PeakNits = Detail::SanitizePeakNits(PeakNits);
             RenderScale = std::isfinite(RenderScale) ? clamp(RenderScale, MinRenderScale, MaxRenderScale) : 1.0f;
         }
     };

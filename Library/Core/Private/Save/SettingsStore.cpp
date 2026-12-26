@@ -162,6 +162,28 @@ namespace NorvesLib::Core::Save
             return true;
         }
 
+        Engine::DisplayHdrMode ParseHdrMode(const Container::String& name)
+        {
+            if (name == "auto")
+            {
+                return Engine::DisplayHdrMode::Auto;
+            }
+            return name == "on" ? Engine::DisplayHdrMode::On : Engine::DisplayHdrMode::Off;
+        }
+
+        const char* HdrModeName(Engine::DisplayHdrMode mode)
+        {
+            switch (mode)
+            {
+            case Engine::DisplayHdrMode::Auto:
+                return "auto";
+            case Engine::DisplayHdrMode::On:
+                return "on";
+            default:
+                return "off";
+            }
+        }
+
         bool ReadDimension(const JsonValue& parent, const char* key, uint32_t& out)
         {
             const auto value = parent.FindMember(key);
@@ -239,19 +261,28 @@ namespace NorvesLib::Core::Save
             const auto fullscreen = display.FindMember("fullscreen");
             const auto monitor = display.FindMember("monitor");
             const auto vsync = display.FindMember("vsync");
+            const auto hdrMode = display.FindMember("hdrMode");
+            const auto paperWhite = display.FindMember("paperWhiteNits");
+            const auto peak = display.FindMember("peakNits");
             if (display.IsValid() && (!display.IsObject() ||
                 !ReadDimension(display, "width", candidate.Value.ResolutionWidth) ||
                 !ReadDimension(display, "height", candidate.Value.ResolutionHeight) ||
                 (fullscreen.IsValid() && !fullscreen.IsBoolean()) ||
                 (monitor.IsValid() && !monitor.IsString()) ||
                 (vsync.IsValid() && !vsync.IsBoolean()) ||
-                !ReadDimension(display, "frameRateLimit", candidate.Value.FrameRateLimit)))
+                !ReadDimension(display, "frameRateLimit", candidate.Value.FrameRateLimit) ||
+                (hdrMode.IsValid() && !hdrMode.IsString()) ||
+                (paperWhite.IsValid() && !paperWhite.IsNumber()) ||
+                (peak.IsValid() && !peak.IsNumber())))
             {
                 return candidate;
             }
             candidate.Value.bFullscreen = fullscreen.AsBool();
             candidate.Value.MonitorDeviceName = monitor.AsString();
             candidate.Value.bVSync = vsync.AsBool(true);
+            candidate.Value.HdrMode = ParseHdrMode(hdrMode.AsString());
+            candidate.Value.PaperWhiteNits = Engine::Detail::SanitizePaperWhiteNits(paperWhite.AsNumber());
+            candidate.Value.PeakNits = Engine::Detail::SanitizePeakNits(peak.AsNumber());
             const auto language = root.FindMember("language");
             if (language.IsValid() && !language.IsString())
             {
@@ -289,6 +320,9 @@ namespace NorvesLib::Core::Save
         normalized.MasterVolume = NormalizeVolume(value.MasterVolume);
         normalized.EffectVolume = NormalizeVolume(value.EffectVolume);
         normalized.AmbienceVolume = NormalizeVolume(value.AmbienceVolume);
+        normalized.HdrMode = Engine::Detail::SanitizeHdrMode(value.HdrMode);
+        normalized.PaperWhiteNits = Engine::Detail::SanitizePaperWhiteNits(value.PaperWhiteNits);
+        normalized.PeakNits = Engine::Detail::SanitizePeakNits(value.PeakNits);
         NormalizeObjectJson(normalized.KeyBindingsJson);
         NormalizeObjectJson(normalized.AccessibilityJson);
         if (m_Value == normalized)
@@ -366,6 +400,9 @@ namespace NorvesLib::Core::Save
         writer.WriteString("monitor", m_Value.MonitorDeviceName);
         writer.WriteBool("vsync", m_Value.bVSync);
         writer.WriteUInt64("frameRateLimit", m_Value.FrameRateLimit);
+        writer.WriteString("hdrMode", HdrModeName(m_Value.HdrMode));
+        writer.WriteNumber("paperWhiteNits", m_Value.PaperWhiteNits);
+        writer.WriteNumber("peakNits", m_Value.PeakNits);
         writer.EndObject();
         writer.WriteString("language", m_Value.Language);
         if (!m_Value.KeyBindingsJson.empty() && !WriteValue(writer, "keyBindings", bindings.GetRoot()))
