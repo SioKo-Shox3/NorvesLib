@@ -3526,6 +3526,15 @@ namespace NorvesLib::Core::Engine
         const Detail::BackgroundFramePolicy pacing = Detail::SelectBackgroundFramePolicy(
             bForeground, m_bFramePacingMinimized && !bCapturing,
             display.FrameRateLimit, display.BackgroundFrameRateLimit, display.MinimizedWaitMilliseconds);
+#if NORVES_ENABLE_STATS
+        // 後で表示設定が変わっても判定がずれないよう、方針を決めた直後に判定する。
+        // 最小化中や背面での意図した待ちが FrameMs に入るため、ヒッチ判定と中央値の計算から除く。
+        // SuppressExplicit は SuppressMask に含まれるため、BuildSnapshot の分位点の計算からも除かれる。
+        if (pacing.bSkipRender || pacing.FrameRateLimit != display.FrameRateLimit)
+        {
+            frameStatsFlags |= NorvesLib::Debug::FrameStatsFlags::SuppressExplicit;
+        }
+#endif
 
         bool bRenderedExitReached = false;
         uint64_t renderedFrameCount = 0;
