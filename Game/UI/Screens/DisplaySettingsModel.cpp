@@ -68,6 +68,7 @@ namespace Game::UI
 
     void DisplaySettingsModel::Attach(SettingsStore* store)
     {
+        EndHdrCalibration(false);
         if (m_Store != store)
         {
             m_bDirty = false;
@@ -90,6 +91,7 @@ namespace Game::UI
 
     void DisplaySettingsModel::Detach()
     {
+        EndHdrCalibration(false);
         Flush();
         m_bPending = false;
         m_bHdrModeEdited = false;
@@ -292,6 +294,120 @@ namespace Game::UI
         MarkPending();
     }
 
+    void DisplaySettingsModel::BeginHdrCalibration()
+    {
+        if (m_bCalibratingHdr)
+        {
+            return;
+        }
+
+        Flush();
+        if (m_bPending || !CanCalibrateHdr())
+        {
+            return;
+        }
+
+        // 自動の 0 を復元できるように、表示中の輝度ではなく設定値を控える。
+        m_Pending = Engine::GEngine->GetDisplaySettings();
+        m_OriginalPaperWhiteNits = m_Pending.PaperWhiteNits;
+        m_OriginalPeakNits = m_Pending.PeakNits;
+        m_bCalibratingHdr = true;
+    }
+
+    float DisplaySettingsModel::GetCalibrationPaperWhiteNits() const
+    {
+        return m_Pending.PaperWhiteNits == 0.0f ? GetHdrStatus().AutoPaperWhiteNits : m_Pending.PaperWhiteNits;
+    }
+
+    float DisplaySettingsModel::GetCalibrationPeakNits() const
+    {
+        return m_Pending.PeakNits == 0.0f ? GetHdrStatus().PeakNits : m_Pending.PeakNits;
+    }
+
+    void DisplaySettingsModel::SetCalibrationPaperWhiteNits(float nits)
+    {
+        SetCalibrationNits(Engine::Detail::SanitizePaperWhiteNits(nits), m_Pending.PeakNits);
+    }
+
+    void DisplaySettingsModel::SetCalibrationPeakNits(float nits)
+    {
+        SetCalibrationNits(m_Pending.PaperWhiteNits, Engine::Detail::SanitizePeakNits(nits));
+    }
+
+    void DisplaySettingsModel::ResetHdrCalibration()
+    {
+        SetCalibrationNits(0.0f, 0.0f);
+    }
+
+    void DisplaySettingsModel::SetCalibrationNits(float paperWhiteNits, float peakNits)
+    {
+        if (!m_bCalibratingHdr || (paperWhiteNits == m_Pending.PaperWhiteNits && peakNits == m_Pending.PeakNits))
+        {
+            return;
+        }
+        m_Pending.PaperWhiteNits = paperWhiteNits;
+        m_Pending.PeakNits = peakNits;
+        m_bCalibrationPending = true;
+        m_SecondsSinceChange = 0.0f;
+    }
+
+    void DisplaySettingsModel::ApplyHdrCalibration()
+    {
+        m_bCalibrationPending = false;
+        if (!Engine::GEngine)
+        {
+            return;
+        }
+
+        // 最小化中に取り消す場合も、窓の配置や寸法の変更を一緒に要求しない。
+        auto settings = Engine::GEngine->GetDisplaySettings();
+        if (settings.PaperWhiteNits == m_Pending.PaperWhiteNits && settings.PeakNits == m_Pending.PeakNits)
+        {
+            return;
+        }
+        settings.PaperWhiteNits = m_Pending.PaperWhiteNits;
+        settings.PeakNits = m_Pending.PeakNits;
+        // 窓の操作に失敗しても、エンジンは渡した輝度を保持する。
+        Engine::GEngine->ApplyDisplaySettings(settings);
+    }
+
+    void DisplaySettingsModel::EndHdrCalibration(bool bCommit)
+    {
+        if (!m_bCalibratingHdr)
+        {
+            return;
+        }
+        if (!bCommit)
+        {
+            m_Pending.PaperWhiteNits = m_OriginalPaperWhiteNits;
+            m_Pending.PeakNits = m_OriginalPeakNits;
+        }
+        m_bCalibratingHdr = false;
+        ApplyHdrCalibration();
+
+        const bool bWhiteChanged = m_Pending.PaperWhiteNits != m_OriginalPaperWhiteNits;
+        const bool bPeakChanged = m_Pending.PeakNits != m_OriginalPeakNits;
+        if (!bCommit || !m_Store || (!bWhiteChanged && !bPeakChanged))
+        {
+            return;
+        }
+
+        // 起動時の値が保存値と異なることがあるため、変更した項目だけを写す。
+        auto settings = m_Store->Get();
+        if (bWhiteChanged)
+        {
+            settings.PaperWhiteNits = m_Pending.PaperWhiteNits;
+        }
+        if (bPeakChanged)
+        {
+            settings.PeakNits = m_Pending.PeakNits;
+        }
+        if (m_Store->Set(settings))
+        {
+            m_bDirty = true;
+        }
+    }
+
     void DisplaySettingsModel::MarkPending()
     {
         m_bPending = true;
@@ -305,7 +421,7 @@ namespace Game::UI
         {
             return;
         }
-        if (!m_bPending)
+        if (!m_bPending && !m_bCalibrationPending)
         {
             ClientSize actual;
             if (window && TryGetWindowedClientSize(*window, m_Pending.Mode, actual) && actual != m_CurrentResolution)
@@ -327,11 +443,19 @@ namespace Game::UI
 
     void DisplaySettingsModel::Flush()
     {
-        if (!m_bPending || !Engine::GEngine)
+        if ((!m_bPending && !m_bCalibrationPending) || !Engine::GEngine)
         {
             return;
         }
         auto* window = Engine::GEngine->GetMainWindow();
+        if (m_bCalibratingHdr)
+        {
+            if (m_bCalibrationPending && (!window || !window->IsMinimized()))
+            {
+                ApplyHdrCalibration();
+            }
+            return;
+        }
         if (window && window->IsMinimized())
         {
             // 窓には復元後に反映する。そのまま終了しても選んだ値が残るよう、先に保存先に渡す。
