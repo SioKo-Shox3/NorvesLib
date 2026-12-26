@@ -1740,7 +1740,9 @@ namespace NorvesLib::Core::Rendering
         // 動きぼけは被写界深度の後のSceneColorへ掛ける。シャッター時間が0（既定）なら働かない。
         AddPass(Container::MakeUnique<MotionBlurPass>());
         // 重要な物の輪郭のマスク(深度が出そろった後。設定が Off かタグの付いた物が無ければ何もしない)
-        AddPass(Container::MakeUnique<HighlightMaskPass>());
+        auto highlightMaskPass = Container::MakeUnique<HighlightMaskPass>();
+        highlightMaskPass->SetMegaGeometryPass(megaGeometryPassPtr);
+        AddPass(std::move(highlightMaskPass));
 
         // PostProcessStack: TemporalAA -> AutoExposure -> Bloom -> ToneMapping -> Vignette -> FXAA -> Upscale
         //                   -> (DebugOverlay。統計の構成で選んだときだけ) -> DebugDraw -> Letterbox

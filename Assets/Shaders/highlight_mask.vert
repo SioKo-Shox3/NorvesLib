@@ -27,6 +27,8 @@ layout(std430, set = 0, binding = 7) readonly buffer InstanceBuffer
     InstanceData instances[];
 };
 
+layout(location = 0) flat out float outTagValue;
+
 void main()
 {
     vec4 params = VertexAnimationParamsForFrame(instances[gl_InstanceIndex].shadingParams, mask.vertexAnimTime);
@@ -36,4 +38,5 @@ void main()
     vec4 worldPos = instances[gl_InstanceIndex].world * vec4(inPosition, 1.0);
     worldPos.xyz = ApplyVertexAnimation(worldPos.xyz, inPosition, params, material, wind, origin, mask.vertexAnimTime.x);
     gl_Position = mask.projection * mask.view * worldPos;
+    outTagValue = mask.tagValue;
 }

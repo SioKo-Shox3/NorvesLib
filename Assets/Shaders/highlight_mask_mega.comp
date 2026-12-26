@@ -1,0 +1,132 @@
+﻿// カリング後の MegaGeometry の描画コマンドからタグ付きのものを選び、輪郭用に区間ごとに詰める。
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform RecordParams
+{
+    // x: 区間の数（パスによらない）, y: 区間の表の要素数（パスの数 × 区間の数）,
+    // z: コマンドを読む位置の足し分（詰めた経路は記録用のコマンドの先頭。旧の経路は 0）, w: 1 なら詰めた経路
+    uvec4 counts;
+} params;
+
+struct DrawIndexedIndirectCommand
+{
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int  vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer IndirectDrawBuffer
+{
+    DrawIndexedIndirectCommand drawCommands[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer DrawCountBuffer
+{
+    uint sectionCounts[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer SectionBuffer
+{
+    uvec2 sections[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer DrawInfoBuffer
+{
+    uvec2 drawInfos[];
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer RowTagBuffer
+{
+    uint rowTags[];
+};
+
+// 全パスで共有する区間ごとの出力範囲（x = 先頭、y = 容量）。
+layout(std430, set = 0, binding = 6) readonly buffer OutputSectionBuffer
+{
+    uvec2 outputSections[];
+};
+
+layout(std430, set = 0, binding = 7) writeonly buffer OutputDrawBuffer
+{
+    DrawIndexedIndirectCommand outputCommands[];
+};
+
+// 間接 dispatch の引数（visbuffer_records_args.comp が書く）。[3] = ワークグループの総数、
+// [4 + s] = 区間の表の添え字 s の先頭のワークグループの番号
+layout(std430, set = 0, binding = 8) readonly buffer RecordArgsBuffer
+{
+    uint recordArgs[];
+};
+
+layout(std430, set = 0, binding = 9) buffer OutputCountBuffer
+{
+    uint outputCounts[];
+};
+
+// visbuffer_records_args.comp の MAX_GROUPS_X と一致させる（x を超える分は y へ折り返す）
+const uint MAX_GROUPS_X = 65535u;
+
+void main()
+{
+    const uint groupIndex = gl_WorkGroupID.y * MAX_GROUPS_X + gl_WorkGroupID.x;
+    if (groupIndex >= recordArgs[3])
+    {
+        return;
+    }
+
+    // 先頭の番号が groupIndex 以下の最後の区間（空の区間は次の区間と先頭が同じなので、後ろの方が選ばれる）
+    uint low = 0u;
+    uint high = params.counts.y - 1u;
+    while (low < high)
+    {
+        const uint middle = (low + high + 1u) >> 1u;
+        if (recordArgs[4u + middle] <= groupIndex)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle - 1u;
+        }
+    }
+    const uint sectionSlot = low;
+
+    const uint sectionIndex = sectionSlot % params.counts.x;
+    const uvec2 outputSection = outputSections[sectionIndex];
+    if (outputSection.y == 0u)
+    {
+        return;
+    }
+
+    const uvec2 section = sections[sectionSlot];
+    const uint drawnCount = params.counts.w != 0u ? section.y : min(sectionCounts[sectionSlot], section.y);
+    const uint localIndex = (groupIndex - recordArgs[4u + sectionSlot]) * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+    if (localIndex >= drawnCount)
+    {
+        return;
+    }
+
+    const uint commandIndex = section.x + localIndex;
+    DrawIndexedIndirectCommand command = drawCommands[params.counts.z + commandIndex];
+    const uint row = drawInfos[command.firstInstance].x;
+    const uint tag = (rowTags[row >> 2] >> ((row & 3u) * 8u)) & 0xFFu;
+    if (tag == 0u)
+    {
+        return;
+    }
+
+    const uint slot = atomicAdd(outputCounts[sectionIndex], 1u);
+    if (slot >= outputSection.y)
+    {
+        return;
+    }
+
+    // 旧経路ではソフトウェアラスタライズに回したクラスタの instanceCount が 0 なので、マスクでは 1 に戻す。
+    command.instanceCount = 1u;
+    outputCommands[outputSection.x + slot] = command;
+}
