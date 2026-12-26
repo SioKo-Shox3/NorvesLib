@@ -18909,15 +18909,37 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
   - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。
-- U1 操作の案内の配色を HUD に効かせ、設定の画面に行を出す: 着地(直し 0 回)
 
-## G15-GR120-HIGHLIGHT-P1 操作の案内の高コントラストの配色 完了（2026-12-26、run 20261226-070242・反復 1）
+- U1 MegaGeometry のタグを proxy から描画パスまで運び、輪郭用の描画の写しを作る: 着地(直し 0 回)
+- U2 輪郭のマスクに、MegaGeometry のタグ付きのクラスタを選ぶ計算と描く頂点のシェーダーを足す: 着地(直し 0 回)
+- U3 散布（MegaGeometryScatterComponent）の持ち主のタグを、束の全部のインスタンスへ届ける: 着地(直し 0 回)
+- U4 HighlightMaskPass で MegaGeometry のタグ付きのクラスタを選んで描く: 着地(直し 0 回)
 
+## G15-GR120-HIGHLIGHT-MEGA MegaGeometry で描く物の輪郭（2026-12-26、run 20261226-054630・反復 3）
+- Done: `HighlightComponent` を付けた MegaGeometry の物と、散布（`MegaGeometryScatterComponent`）で置いた物が、輪郭のマスク（`HighlightMask` と `HighlightDepth`）へ描かれるようにした（U1〜U4）。
+  - タグは `MegaGeometryProxy` → `MegaGeometryMirror` → `MegaGeometryPass` と CPU の側だけで運ぶ。既存の GPU の表（インスタンス・メッシュ・区間）には書かないので、タグの有無で中身は変わらない。
+  - `HighlightMaskPass` は、`MegaGeometryPass` のカリングが残した描画コマンドから、`highlight_mask_mega.comp` でタグの付いたクラスタだけを選び、Mesh・Skinned と同じレンダーパスの中で間接描画する。カリングはやり直さない。HZB の 2 パスの両方と、ソフトのラスタへ回したクラスタを含む。GBuffer へ直に描く経路でもビジビリティバッファの経路でも、同じ写しを使う。
+  - タグの付いた MegaGeometry が無いビューでは、写し・バッファ・計算・描画・バリアを 1 つも足さない。
+- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。全体のビルドから `Game.exe` のリンクまで、エラー 0 件）と `shader-check.txt`（輪郭のシェーダー 5 本を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で検査し 10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、GPU での描画と同期はコードを追って確かめた。
+- 採った判断:
+  - 可視のバッファの ID からタグを引くやり方は採らず、どの経路でも同じコマンドの写しからマスクを描く。経路ごとに処理を分けずに同じマスクになるため。
+  - LOD の切り替え中のディザは輪郭に掛けない。穴ごとに輪郭が出るのを防ぐため。
+  - 面の向きは材質に合わせ、片面の材質は裏を描かない。
+  - タスクの `paths` に無い `SceneView.cpp`（`MegaGeometryPass` を渡す 3 行）、`SceneProxy.h`・`SceneProxyHash.h`・`MegaGeometryMirror.h`・`MegaGeometryComponent.cpp`・`MegaGeometryScatterComponent`（タグの受け渡し）も変えた。これが無いとタグが描画まで届かない。
+- 既知の限界:
+  - 1 つのビューでタグの付いたクラスタの上限の合計が 1,048,576 件を超えると、区間ごとに比例して減らすので、輪郭の一部が欠けることがある。警告を 1 回だけ出す。
+  - 地形の区画は、親の Entity のタグを継がない。区画の Entity に付ければ届く。
+  - 透け抜きの材質では、抜けた所を含む面の形に輪郭が付く（Mesh と同じ）。
+- 人が見るときの見どころ: 輪郭を「強い」にし、MegaGeometry の岩などに `HighlightComponent` を付けて、同じ大きさの Mesh の物と輪郭の幅がそろうこと。`-VisibilityBuffer`・`-SwRaster` を切り替えても輪郭が変わらないこと。物陰から出入りするときや LOD が切り替わるときに、輪郭が欠けたりちらついたりしないこと。
+- Next: なし。
+- U5 輪郭の対象が 1 回分の上限を超えたら、捨てずに何回かに分けて描く: 着地(直し 0 回)
+- U6 散布の範囲ごとに、行を書いたときの輪郭のタグを覚える: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-MEGA 評価の差し戻し 2 件の直し（2026-12-26、run 20261226-054630・反復 4〜5）
 - Done:
-  - `Game/UI/InteractionPromptHud.cpp` の `Draw` が、描くたびに今当てている `PromptTheme` を読む。標準のときは今までと同じ値で描く。高コントラストのときは、黒の板（不透明度 95%）に白の文字を載せ、板の外側に白の縁取り（2dp、最低 1px）を付ける。設定を変えると次に描くフレームから効く。
-  - 設定の画面のアクセシビリティの節の最後に「操作の案内の配色」の行（標準 / 高コントラスト）を足した。押すと切り替わり、`CommitAccessibilitySettings` で反映と保存をする。
-- 証拠: `.harness/runs/20261226-070242/G15-GR120-HIGHLIGHT-P1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0）。Game は起動していない。
-- Next: 人が見るときの見どころ: 設定の画面のアクセシビリティの節の最後の行で高コントラストに切り替え、操作できる物に近づいたときに画面の下に出る案内が、暗い板・白の文字・白の縁取りになること。標準に戻すと元の見た目に戻ること。撮影・計測の確かめは回さない決まり。
-- Notes:
-  - 判断: 縁取りは板の外側に描くので、高コントラストのときは案内の板が上下左右に 2dp ずつ大きく見える。フェード中に縁だけ濃くならないよう、板と縁は重ねていない。
-  - 既知の限界: `SetAccessibilityRows` で外から行を渡したときは、ほかの組み込みの行と同じく、この行も出ない。
+  - 輪郭の対象が多いときも、見えている物の輪郭が欠けないようにした（U5）。タグの付いたクラスタの上限の合計が 1,048,576 件を超えたら、区間ごとの枠を縮めずに区間を組に分け、組ごとに「選ぶ計算 → 描画」を繰り返す。2 組目からは前の組の色と深度を引き継ぐ。1 組で足りるときの記録は前と同じ。
+  - 散布（`MegaGeometryScatterComponent`）で、書き直しを待つ範囲の 1 本だけを再表示しても、同じ範囲に新旧のタグが混ざらないようにした（U6）。範囲（64 行）ごとに行を書いたときのタグを覚え、公開はそのタグで行う。毎フレームの照合（MASS_RANGES）もタグを比べる。
+- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1`。`HighlightMaskPass.cpp` と `MegaGeometryScatterComponent.cpp` のコンパイルと `Game.exe` のリンクまで、エラー 0 件。終了コード 0 は `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-record.json`）と `shader-check-iter5.txt`（輪郭のシェーダー 5 本を深度の向き 2 通りで検査し、10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、組に分けた描画の同期とタグの移り変わりはコードを追って確かめた。
+- 既知の限界: 反復 3 に書いた「1,048,576 件を超えると輪郭の一部が欠けることがある」は無くなった。代わりに、超えたビューでは組の数だけ計算と描画が増える。輪郭用のバッファやパイプラインを用意できなかったときは、警告を出して MegaGeometry の輪郭を飛ばす。地形の区画と透け抜きの材質の限界は反復 3 のまま。
+- 人が見るときの見どころ: 反復 3 の見どころに加えて、散布で置いた岩や木に輪郭を付け外ししたとき、まとまり（64 本）ごとに切り替わり、その中で 1 本だけ違う見た目にならないこと。
+- Next: なし。
