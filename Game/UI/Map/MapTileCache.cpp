@@ -86,10 +86,10 @@ namespace Game::UI::Map
                 return;
             }
 
-            // 要求中はまだハンドルがなく、同じ論理パスのタイルは読み込みを共有する。
+            // パスの表記が違っても同じ読み込みを共有することがあるため、要求 ID で判定する。
             for (const auto& [index, other] : m_Residents)
             {
-                if (!other.IsReady() && other.CancelSerial == entry.CancelSerial && other.LogicalPath == entry.LogicalPath)
+                if (!other.IsReady() && other.CancelSerial == entry.CancelSerial && other.LoadRequestId == entry.LoadRequestId)
                 {
                     return;
                 }
@@ -277,15 +277,16 @@ namespace Game::UI::Map
 
         const auto id = m_Textures->LoadTextureAsync(resident->second.LogicalPath, onReady,
                                                       Rendering::TextureColorEncoding::Srgb);
-        if (id == 0)
+        auto it = m_Residents.find(index);
+        if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
         {
             // 即時完了と受付拒否は同じ戻り値なので、まだ要求中のときだけ受付拒否とみなす。
-            auto it = m_Residents.find(index);
-            if (it != m_Residents.end() && it->second.RequestSerial == serial && !it->second.IsReady())
+            if (id == 0)
             {
                 m_Residents.erase(it);
                 return false;
             }
+            it->second.LoadRequestId = id;
         }
         return true;
     }

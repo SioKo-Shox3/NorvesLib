@@ -73,6 +73,7 @@ namespace Game::UI::Map
             uint64_t CancelSerial = 0;
             Container::String LogicalPath;
             MapBoardTexture Texture;
+            uint32_t LoadRequestId = 0; // エンジンが返す読み込みの要求 ID。
 
             bool IsReady() const { return Texture.Texture.IsValid(); }
         };
