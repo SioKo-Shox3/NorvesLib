@@ -10,6 +10,7 @@
 #include "Debug/Stats.h"
 #if NORVES_ENABLE_STATS
 #include "Debug/FrameTimeline.h"
+#include "Rendering/VideoMemoryBudgetLogGate.h"
 #include <algorithm>
 #include <cmath>
 #endif
@@ -225,6 +226,9 @@ namespace NorvesLib::Core::Rendering
         m_RenderingCoordinator.Shutdown();
 #if NORVES_ENABLE_STATS
         ResetFrameStats();
+        // RenderResources は終了後も配分結果を保持する。すぐ再初期化した場合は、次の取得が確実に済むまで使わない。
+        m_PoolBudgetValidFromTicks = NorvesLib::Debug::FrameTimeline::NowTicks() +
+            VideoMemoryBudgetLogGate::PollInterval.count() * NorvesLib::Debug::FrameTimeline::TicksPerSecond();
         m_AovObjectNamesByFrame.clear();
 #endif
 
@@ -262,6 +266,24 @@ namespace NorvesLib::Core::Rendering
 
         // VRAM の予算と使用量を、初回と変化があったときだけログへ出す。
         m_RenderResources.PollVideoMemoryBudget();
+#if NORVES_ENABLE_STATS
+        // 再初期化後は、予算の取得間隔が過ぎてから始まった Tick で配分を読み直す。
+        if (m_PreviousFrameStartTicks >= m_PoolBudgetValidFromTicks)
+        {
+            m_PoolBudgetValidFromTicks = 0;
+            const auto& allocation = m_RenderResources.GetVideoMemoryBudgetResult();
+            auto& memory = m_VideoMemoryBreakdown;
+            memory.bLimited = allocation.bLimited;
+            memory.CeilingBytes = allocation.CeilingBytes;
+            memory.VirtualTextureTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::VirtualTexture);
+            memory.GeometryTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::Geometry);
+            memory.ShadowMapTargetBytes = allocation.GetTargetBytes(VideoMemoryPool::ShadowMap);
+            memory.FixedPoolBytes = allocation.FixedPoolBytes;
+            memory.NonPoolBytes = allocation.NonPoolBytes;
+            memory.bNonPoolEstimated = allocation.bNonPoolEstimated;
+            UpdateUnaccountedVideoMemory();
+        }
+#endif
 
         bool bRenderThreadQuiesced = false;
 
@@ -806,6 +828,7 @@ namespace NorvesLib::Core::Rendering
     {
         m_PendingHitches.clear();
         m_FrameStatsHistory.Reset();
+        m_VideoMemoryBreakdown = {};
         m_UnreadGPUTimings.clear();
         m_UnreadDroppedGPUFrameCount = 0u;
         m_PreviousFrameStartTicks = 0;
@@ -888,15 +911,14 @@ namespace NorvesLib::Core::Rendering
         }
         ++m_RecordedFrameCount;
 
-        if (m_Device)
-        {
-            const RHI::VideoMemoryBudget budget = m_Device->GetVideoMemoryBudget();
-            if (budget.bValid)
-            {
-                record.VideoMemoryUsedBytes = budget.UsageBytes;
-                record.bVideoMemoryValid = true;
-            }
-        }
+        const RHI::VideoMemoryBudget budget = m_Device ? m_Device->GetVideoMemoryBudget() : RHI::VideoMemoryBudget{};
+        auto& memory = m_VideoMemoryBreakdown;
+        memory.bHeapValid = budget.bValid;
+        memory.HeapUsageBytes = budget.bValid ? budget.UsageBytes : 0u;
+        memory.HeapBudgetBytes = budget.bValid ? budget.BudgetBytes : 0u;
+        record.VideoMemoryUsedBytes = memory.HeapUsageBytes;
+        record.bVideoMemoryValid = memory.bHeapValid;
+        UpdateUnaccountedVideoMemory();
         m_PreviousFrameStartTicks = nowTicks;
         m_bFrameStatsOpen = true;
     }
@@ -979,6 +1001,20 @@ namespace NorvesLib::Core::Rendering
         NorvesLib::Debug::FrameStatsHistorySnapshot snapshot;
         m_FrameStatsHistory.BuildSnapshot(snapshot);
         return snapshot;
+    }
+
+    const NorvesLib::Debug::VideoMemoryBreakdown& RenderWorld::GetVideoMemoryBreakdown() const
+    {
+        return m_VideoMemoryBreakdown;
+    }
+
+    void RenderWorld::UpdateUnaccountedVideoMemory()
+    {
+        auto& memory = m_VideoMemoryBreakdown;
+        memory.bUnaccountedValid = m_PoolBudgetValidFromTicks == 0 && memory.bHeapValid &&
+                                   !memory.bNonPoolEstimated && memory.bTransientPoolValid;
+        memory.UnaccountedBytes = memory.bUnaccountedValid && memory.NonPoolBytes > memory.TransientPoolBytes
+            ? memory.NonPoolBytes - memory.TransientPoolBytes : 0u;
     }
 
     void RenderWorld::CollectCompletedFrameTimings()
@@ -1074,6 +1110,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RenderFrameCPUTiming> renderTimings;
         uint64_t droppedRenderFrames = 0u;
         m_RenderingCoordinator.TryConsumeCompletedRenderFrameCPUTimings(renderTimings, droppedRenderFrames);
+        // RenderThread が描画完了順に追加する。履歴から外れたフレームでも最新の使用量を受け取る。
+        if (!renderTimings.empty())
+        {
+            m_VideoMemoryBreakdown.TransientPoolBytes = renderTimings.back().TransientPoolBytes;
+            m_VideoMemoryBreakdown.bTransientPoolValid = true;
+            UpdateUnaccountedVideoMemory();
+        }
         for (const RenderFrameCPUTiming& timing : renderTimings)
         {
             if (auto* renderRecord = m_FrameStatsHistory.FindByRenderFrame(timing.FrameNumber))

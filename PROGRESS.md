@@ -19593,3 +19593,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 保存の後にレベルから消された地点は、保存した座標のまま行き先に残る。
 - U3 撮影の計測の検査に予算との比較を足す: 着地(直し 0 回)
 - U1 性能の予算の JSON・読み込み・超過の判定: 着地(直し 0 回)
+- U2 ビデオメモリの内訳の写し: 着地(直し 0 回)

@@ -39,6 +39,9 @@ namespace NorvesLib::Core::Rendering
         uint64_t FrameNumber = 0u;   // RenderPassGPUTiming と同じ描画パケットのフレーム番号
         float RenderThreadMs = 0.0f; // RenderFrame の入口から末尾までの時間（パケットの返却を除く）
         uint32_t DrawCallCount = 0u; // 統計のスナップショットと同じ描画呼び出し回数
+#if NORVES_ENABLE_STATS
+        uint64_t TransientPoolBytes = 0u; // 貸し出し分を戻した後の一時プールの使用量（バイト）
+#endif
     };
 
     namespace Detail

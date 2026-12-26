@@ -118,6 +118,46 @@ namespace NorvesLib::Debug
         FrameStatsPercentiles GPUMs;
     };
 
+    /**
+     * @brief ビデオメモリの使用量と予算の内訳。量はすべてバイト単位。
+     *
+     * ヒープの値は毎 Tick、プールへの配分は約 1 秒ごと、一時プールの使用量は描画完了時に取得する。
+     * 各値の取得時刻には最大で約 1 秒の差があるため、未計上分は概算となる。
+     */
+    struct VideoMemoryBreakdown
+    {
+        /** @brief デバイスからヒープの使用量と予算を取得できたか */
+        bool bHeapValid = false;
+        /** @brief このプロセスが使用しているヒープの量 */
+        uint64_t HeapUsageBytes = 0u;
+        /** @brief デバイスが報告したヒープの予算 */
+        uint64_t HeapBudgetBytes = 0u;
+        /** @brief プールへの配分に上限があるか */
+        bool bLimited = false;
+        /** @brief プールへの配分を計算するときの上限 */
+        uint64_t CeilingBytes = 0u;
+        /** @brief 仮想テクスチャのプールの目標量 */
+        uint64_t VirtualTextureTargetBytes = 0u;
+        /** @brief ジオメトリのプールの目標量 */
+        uint64_t GeometryTargetBytes = 0u;
+        /** @brief シャドウマップのプールの目標量 */
+        uint64_t ShadowMapTargetBytes = 0u;
+        /** @brief 目標を持たないプール（現在はシャドウマップ）の確保量の合計 */
+        uint64_t FixedPoolBytes = 0u;
+        /** @brief 配分対象と固定分のプールを除いた使用量。一時プールを含む */
+        uint64_t NonPoolBytes = 0u;
+        /** @brief ヒープの使用量を取得できず、プール以外の使用量を上限から見積もったか */
+        bool bNonPoolEstimated = false;
+        /** @brief 描画完了時の一時プールの使用量を受け取ったか */
+        bool bTransientPoolValid = false;
+        /** @brief 一時テクスチャとバッファをプールに戻した後の使用量 */
+        uint64_t TransientPoolBytes = 0u;
+        /** @brief ヒープと一時プールの使用量を取得し、NonPoolBytes が推定値でないか */
+        bool bUnaccountedValid = false;
+        /** @brief NonPoolBytes から一時プールの使用量を引いた残り。負になる場合は 0 */
+        uint64_t UnaccountedBytes = 0u;
+    };
+
     /** @brief 取得時点のフレーム履歴と集計結果の写し */
     struct FrameStatsHistorySnapshot
     {

@@ -473,6 +473,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 時間が確定した直近 300 フレームの記録と計測値の分位点を返す（GameThread 専用）。 */
         NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
+
+        /** @brief ビデオメモリの使用量と予算の最新の内訳を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::VideoMemoryBreakdown& GetVideoMemoryBreakdown() const;
 #endif
 
         /**
@@ -743,6 +746,7 @@ namespace NorvesLib::Core::Rendering
                          uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
         void ResetFrameStats();
         void CollectCompletedFrameTimings();
+        void UpdateUnaccountedVideoMemory();
 #endif
 
         // 非同期の読み込み（テクスチャ・モデル・glTF）が残っているか。ジオメトリの GPU への書き込みは含めない
@@ -767,6 +771,8 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        NorvesLib::Debug::VideoMemoryBreakdown m_VideoMemoryBreakdown;
+        int64_t m_PoolBudgetValidFromTicks = 0;
         Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
         uint64_t m_UnreadDroppedGPUFrameCount = 0u;
         int64_t m_PreviousFrameStartTicks = 0;
