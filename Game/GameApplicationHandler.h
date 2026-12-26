@@ -36,6 +36,7 @@
 #include "Session/GameSession.h"
 #include "UI/GameUiHost.h"
 #include "UI/Map/MapRuntime.h"
+#include "World/FastTravel/FastTravelRuntime.h"
 #include "Debug/DebugCameraOverride.h"
 #include "Debug/DebugToolInput.h"
 
@@ -217,6 +218,7 @@ namespace Game
         bool ConsumeSavePayload(NorvesLib::Core::Container::Span<const uint8_t> payloadUtf8);
         void ResetProgressForNewGame();
         bool ApplyProgressSaveData();
+        void RequestQuitConfirm();
         bool IsInteractPressed() const;
         void FailAudioSmoke(const char* reason);
         void UpdateAudioSmoke();
@@ -251,6 +253,7 @@ namespace Game
         Game::UI::GameUiHost m_UiHost;
         /// 全画面の地図とミニマップ、発見済みの格子を管理する
         Game::UI::Map::MapRuntime m_MapRuntime;
+        Game::FastTravel::FastTravelRuntime m_FastTravel;
         Game::Save::ProgressSaveData m_ProgressSaveData;
         Game::Input::GameInputSettings m_InputSettings;
         NorvesLib::Core::Scene::PhysicsLayerTable m_PhysicsLayers;

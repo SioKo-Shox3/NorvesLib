@@ -112,6 +112,7 @@
 #include "Cinematic/PostProcessLocationGameMode.h"
 #include "Cinematic/PostProcessWeatherMap.h"
 #include "UI/Map/MapSceneEntryGameMode.h"
+#include "World/FastTravel/ObservedGameMode.h"
 
 // モジュールシステム第2段 B-i: --imgui ゲートで ImGui モジュールを登録する。
 // 別 static lib(NorvesModule_ImGui)の自由関数を明示参照し、Core 在駐の ModuleRegistry
@@ -4904,6 +4905,7 @@ namespace Game
                 LOG_WARNING("撃破状態をセーブへ写せませんでした。保持している撃破状態で保存を続けます");
             }
         }
+        m_FastTravel.WriteReached(snapshot);
         payloadUtf8 = Game::Save::ToJson(snapshot);
         return !payloadUtf8.empty();
     }
@@ -4940,6 +4942,7 @@ namespace Game
 
     bool GameApplicationHandler::ApplyProgressSaveData()
     {
+        m_FastTravel.ReadReached(m_ProgressSaveData);
         Game::Save::ApplyToStateStore(m_ProgressSaveData, NorvesLib::Core::GEngine.GetGameStateStore());
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
@@ -5085,6 +5088,11 @@ namespace Game
         {
             const auto& sceneId = m_bGameFlow ? m_GameFlowConfig.InGameScene : m_StartupSceneId;
             m_MapRuntime.Attach(*engine, m_bLauncherStartup ? Container::String() : UI::Map::ResolveMapRegionForScene(sceneId));
+            if (!m_FastTravel.Attach(*engine, m_MapRuntime))
+            {
+                NORVES_LOG_WARNING("FastTravel", reinterpret_cast<const char*>(
+                    u8"FAST_TRAVEL_ATTACH_FAILED ファストトラベルを初期化できなかったため、無効のまま起動します"));
+            }
         }
 
 #if defined(NORVES_GAME_AUDIO)
@@ -5677,6 +5685,12 @@ namespace Game
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
             m_MapRuntime.Tick(deltaTime, engine->GetDeterministicCapture().IsSceneReady());
+            m_FastTravel.Tick();
+            if (m_FastTravel.ConsumeDeferredCloseRequest() &&
+                OnCloseRequested() == NorvesLib::Core::Application::ECloseRequestResponse::AllowExit)
+            {
+                engine->RequestExit(0);
+            }
             // 閉じる要求で終了の確認を積む途中は、その上にポーズを積まない
             if (m_bGameFlow && m_pGameModeStateMachine && m_GameSession.GetStage() == Session::EGameFlowStage::InGame &&
                 !m_GameSession.IsConfirmPushPending() &&
@@ -5847,6 +5861,7 @@ namespace Game
 
     void GameApplicationHandler::OnLateUpdate(float deltaTime)
     {
+        m_FastTravel.LateUpdate(deltaTime);
         m_CameraLateUpdateSlot->Dispatch(deltaTime);
 
         // 後段のカメラが提出したゲームカメラと演出のショットから、最終カメラをここで一度だけ確定する。
@@ -6118,6 +6133,7 @@ namespace Game
             gameplay->GetInteractionService().SetInteractPressedSource(NorvesLib::Core::Delegate<bool>{});
         }
 
+        m_FastTravel.Detach();
         m_MapRuntime.Detach();
         if (auto* engine = NorvesLib::Core::Engine::GEngine)
         {
@@ -6268,6 +6284,18 @@ namespace Game
             return ECloseRequestResponse::AllowExit;
         }
 
+        if (m_FastTravel.IsTravelling())
+        {
+            m_FastTravel.DeferCloseRequest();
+            return ECloseRequestResponse::Defer;
+        }
+
+        RequestQuitConfirm();
+        return ECloseRequestResponse::Defer;
+    }
+
+    void GameApplicationHandler::RequestQuitConfirm()
+    {
         m_GameSession.SetPendingConfirm(Session::EGameFlowConfirm::QuitGame);
         LOG_INFO("GAME_FLOW action=close_requested");
         if (!m_GameSession.IsConfirmPushPending())
@@ -6275,7 +6303,6 @@ namespace Game
             m_GameSession.SetConfirmPushPending(true);
             m_pGameModeStateMachine->RequestPush(GameModes::ConfirmQuit);
         }
-        return ECloseRequestResponse::Defer;
     }
 
     void GameApplicationHandler::OnFocusGained()
@@ -6655,6 +6682,10 @@ namespace Game
         }
         else
         {
+            cutsceneCreator = FastTravel::WrapGameModeCreatorWithObserver(
+                {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginCutscene},
+                 .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndCutscene}},
+                std::move(cutsceneCreator));
             if (!s_bPostProcessProfileArgument)
             {
                 cutsceneCreator = Cinematic::WrapGameModeCreatorWithPostProcessLocation(CutsceneMode, std::move(cutsceneCreator));
@@ -6662,19 +6693,19 @@ namespace Game
             stateMachine->Registry().Register(CutsceneMode, std::move(cutsceneCreator));
         }
 
-        const auto registerMode = [
-#if NORVES_BUILD_DEVELOPMENT
-            this,
-#endif
-            &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
+        const auto registerMode = [this, &stateMachine](GameModeId id, GameModeRegistry::Creator creator)
         {
-#if NORVES_BUILD_DEVELOPMENT
-            // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
             if (id != Launcher)
             {
+                creator = FastTravel::WrapGameModeCreatorWithObserver(
+                    {.OnEntered = {&m_FastTravel, &FastTravel::FastTravelRuntime::BeginScene},
+                     .OnLeaving = {&m_FastTravel, &FastTravel::FastTravelRuntime::EndScene}},
+                    std::move(creator));
+#if NORVES_BUILD_DEVELOPMENT
+                // 地図の確認はランチャー以外のモードへの入場に成功してから数え、入場に失敗したら失敗で終える。
                 creator = Game::UI::Map::WrapGameModeCreatorWithMapSceneEntry(m_MapRuntime, std::move(creator));
-            }
 #endif
+            }
             if (HasEnvironmentArguments())
             {
                 creator = [id, inner = std::move(creator)](const GameModeParams& params)

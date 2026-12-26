@@ -18680,3 +18680,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G15-GR71-TRAVEL-WIRE(作業中): U8(ホスト・行き先の表・禁止の条件・画面の流れをまとめ、シーンの入退場・近づいたときの解放・寝床の操作・先読み・到達の記録を受け持つ `FastTravelRuntime`)を入れた。残りは U9(`GameApplicationHandler` へのつなぎと、仕上げの Game のビルド)だけ。
   - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelRuntime.cpp` のコンパイルと `Game.exe` のリンクまで)。
   - 採った判断: 最小化・フォーカス外れ・メニューで止まっている間は、暗転の時間と時間切れを進めない。旅行の途中でシーンを離れたら旅行を打ち切り、ポーズ・暗転・読み込み・画面を外す。
+- U9 GameApplicationHandler にファストトラベルをつなぎ、verify を通す: 着地(直し 0 回)
