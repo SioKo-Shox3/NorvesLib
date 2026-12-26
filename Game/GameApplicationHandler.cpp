@@ -20,6 +20,7 @@
 #include "Core/Public/Platform/PlatformPaths.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Save/SaveService.h"
+#include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "Core/Public/Rendering/PostProcessStack.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
@@ -230,7 +231,7 @@ namespace Game
 #endif
         // --capture-views=<視点,...|all>: 1回の起動で、シーンの名前付き視点を順に撮る（決定的な撮影と併せて使う）。
         // all は既定の視点（default）と残りの全視点。先頭が起動時の視点で、--scene-view とは併用しない。
-        // 保存先は --capture-png のパスのフォルダの <視点>.png（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
+        // 保存先は --capture-png のパスのフォルダの <視点>.png（HDR は .exr）（--capture-png 自身はこの撮影が書く。Debug/MultiViewCapture.h）。
         // 2つ以上の視点は、実行中に視点を置き直せるシーン（自由飛行カメラのシーン）だけで撮れる。
         constexpr const TCHAR *kCaptureViewsOption = TEXT("--capture-views=");
         // --capture-session=<json>: 名前付き視点かカメラ経路を、撮影セッションの JSON に従って撮る（開発ビルドだけ）。
@@ -280,7 +281,7 @@ namespace Game
         constexpr const TCHAR *kParallelPoseOption = TEXT("--parallel-pose");
         constexpr const TCHAR *kParallelPoseMinOption = TEXT("--parallel-pose-min");
         constexpr const TCHAR *kParallelPoseGrainOption = TEXT("--parallel-pose-grain");
-        // --camera-path-capture-time=<秒>: 再生を固定刻みで進め、指定時刻の姿勢を PNG に撮る（開発ビルドだけ）。
+        // --camera-path-capture-time=<秒>: 再生を固定刻みで進め、指定時刻の画面を撮る（開発ビルドだけ）。
         constexpr const TCHAR *kCameraPathCaptureTimeOption = TEXT("--camera-path-capture-time=");
         // --banana-count=<n>: mega-bananas のバナナの本数（1〜kMaxBananaCount。既定 kDefaultBananaCount）。
         // mega-stress では、指定したときだけ同じ配置のバナナ n 本を個別の Entity と同時に置く（混在の負荷）。
@@ -747,7 +748,7 @@ namespace Game
         constexpr uint32_t kStressGeometryDefaultCount = 300u;
         uint32_t s_Rendering3DTestStressGeometryCount = 0;
         // --capture-sequence=<接頭辞> と --capture-sequence-rendered-frames=<n1,n2,...>: 1回の起動の中で、
-        // アセットが落ち着いてから n 枚目の描画フレームの最終出力を <接頭辞><n>.png に保存する。
+        // アセットが落ち着いてから n 枚目の描画フレームの最終出力を <接頭辞><n>.png（HDR は .exr）に保存する。
         constexpr const TCHAR *kCaptureSequenceOption = TEXT("--capture-sequence=");
         constexpr const TCHAR *kCaptureSequenceRenderedFramesOption = TEXT("--capture-sequence-rendered-frames=");
         // --vram-budget-mb=<MB>: VRAM の上限（0 は上限なし）。RenderResources へ渡し、VRAM_BUDGET のログに出す。
@@ -4397,7 +4398,7 @@ namespace Game
             }
             m_MultiViewCapture.Configure(m_CaptureViewNames, captureDirectory, captureSettledRenderedFrames,
                                          captureViewSettleRenderedFrames, &m_SceneViewSwitch);
-            // カメラの台本の撮影（capture=<名前>）は、同じフォルダの <先頭の視点>.<名前>.png へ書く
+            // カメラの台本の撮影（capture=<名前>）は、同じフォルダの <先頭の視点>.<名前>.png（HDR は .exr）へ書く
             m_CameraScriptCapture.Configure(captureDirectory, m_CaptureViewNames[0]);
 #if NORVES_BUILD_DEVELOPMENT
             m_MultiViewCapture.SetCaptureHdr(bCaptureHdr);
@@ -5932,17 +5933,30 @@ namespace Game
             {
                 m_CameraPathCapture.bWaitingResult = false;
                 m_CameraPathCapture.bFinished = true;
-                if (!Game::Debug::SaveCapturedFramePng(capturedFrame, m_CameraPathCapturePngPath))
+                String writtenPath;
+                const bool bSaved = Game::Debug::SaveCapturedFrameImage(
+                    capturedFrame, m_CameraPathCapturePngPath, &writtenPath);
+                const bool bHdr = Rendering::IsHdrPresentationCapture(capturedFrame);
+                if (!bSaved)
                 {
-                    LOG_ERROR_F("CAMERA_PATH_CAPTURE PNG の保存に失敗しました status=%u format=%u width=%u height=%u path=%s",
+                    LOG_ERROR_F("CAMERA_PATH_CAPTURE %s の保存に失敗しました status=%u format=%u width=%u height=%u path=%s",
+                                bHdr ? "EXR" : "PNG",
                                 static_cast<unsigned int>(capturedFrame.Status),
                                 static_cast<unsigned int>(capturedFrame.Format), capturedFrame.Width,
-                                capturedFrame.Height, m_CameraPathCapturePngPath.c_str());
+                                capturedFrame.Height, writtenPath.c_str());
                     NorvesLib::Core::Engine::GEngine->RequestExit(1);
                 }
                 else
                 {
-                    LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played", m_CameraPathCaptureTime);
+                    if (bHdr)
+                    {
+                        LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played path=%s",
+                                   m_CameraPathCaptureTime, writtenPath.c_str());
+                    }
+                    else
+                    {
+                        LOG_INFO_F("CAMERA_PATH_CAPTURE_FRAME time=%.4f mode=played", m_CameraPathCaptureTime);
+                    }
                     LOG_INFO("CAMERA_PATH_CAPTURE RequestExit code=0 保存後に終了します");
                     NorvesLib::Core::Engine::GEngine->RequestExit(0);
                 }
