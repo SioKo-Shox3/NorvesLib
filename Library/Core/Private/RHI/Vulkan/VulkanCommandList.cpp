@@ -343,6 +343,12 @@ namespace NorvesLib::RHI::Vulkan
         m_pfnEndDebugUtilsLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
             vkGetDeviceProcAddr(vkDevice, "vkCmdEndDebugUtilsLabelEXT"));
 
+        if (m_device->IsDiagnosticCheckpointsEnabled())
+        {
+            m_pfnSetCheckpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(
+                vkGetDeviceProcAddr(vkDevice, "vkCmdSetCheckpointNV"));
+        }
+
 #if NORVES_ENABLE_STATS
         CreateTimestampQueryPool();
 #endif
@@ -779,6 +785,20 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         m_pfnEndDebugUtilsLabel(static_cast<VkCommandBuffer>(m_commandBuffer));
+    }
+
+    void VulkanCommandList::SetCheckpoint(uint64_t marker)
+    {
+        if (!m_bIsRecording ||
+            m_pfnSetCheckpoint == nullptr ||
+            marker == 0)
+        {
+            return;
+        }
+
+        static_assert(sizeof(void*) == sizeof(uint64_t));
+        // GPU はポインタの参照先を読まず値だけを返すので、通し番号をそのまま渡す。
+        m_pfnSetCheckpoint(static_cast<VkCommandBuffer>(m_commandBuffer), reinterpret_cast<const void*>(marker));
     }
 
     void VulkanCommandList::Submit(bool bWaitForCompletion)

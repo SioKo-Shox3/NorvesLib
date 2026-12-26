@@ -2698,6 +2698,14 @@ namespace NorvesLib::RHI::Vulkan
             NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_memory_budget");
         }
 
+        m_bDiagnosticCheckpointsEnabled = false;
+        if (hasExtension(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+            m_bDiagnosticCheckpointsEnabled = true;
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_NV_device_diagnostic_checkpoints");
+        }
+
         if (hasExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME))
         {
             extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);

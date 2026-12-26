@@ -231,6 +231,7 @@ namespace NorvesLib::RHI::Vulkan
 
         // Vulkan固有のメソッド (vulkan.hpp型)
         vk::Device GetVkDevice() const { return m_device; }
+        bool IsDiagnosticCheckpointsEnabled() const { return m_bDiagnosticCheckpointsEnabled; }
         /** @brief キャッシュが無効または未作成なら VK_NULL_HANDLE を返します。 */
         vk::PipelineCache GetVkPipelineCache() const { return m_pipelineCache; }
 
@@ -416,6 +417,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // VK_EXT_memory_budget を論理デバイスで有効にしたか（任意拡張）
         bool m_bMemoryBudgetExtensionEnabled = false;
+
+        // VK_NV_device_diagnostic_checkpoints を論理デバイスで有効にしたか（任意拡張）
+        bool m_bDiagnosticCheckpointsEnabled = false;
 
         // Cooperative Vector 機能構造体（Features2チェーン用）
         vk::PhysicalDeviceCooperativeVectorFeaturesNV m_cooperativeVectorFeatures{};

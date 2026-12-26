@@ -19930,3 +19930,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
 - U1 GPU の故障の記録の型と置き場所を足し、パスの履歴を広げる: 着地(直し 0 回)
+- U2 コマンドリストに GPU のチェックポイントを記録する口を足す: 着地(直し 0 回)
