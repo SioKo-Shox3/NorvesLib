@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "unit": "ms",
+  "budgets": {
+    "Debug": {
+      "cache_on": {
+        "window_created": 10.5,
+        "rhi_device_create": null,
+        "swapchain_create": null,
+        "shader_compile": 35,
+        "dfg_lut": null,
+        "ibl_source_decode": 15,
+        "ibl_derive": null,
+        "ibl_upload": null,
+        "sky_lut": null,
+        "asset_flush": 6,
+        "first_frame_submitted": 400,
+        "first_frame_presented": 399
+      },
+      "cache_off": {
+        "window_created": null,
+        "rhi_device_create": null,
+        "swapchain_create": null,
+        "shader_compile": null,
+        "dfg_lut": null,
+        "ibl_source_decode": null,
+        "ibl_derive": null,
+        "ibl_upload": null,
+        "sky_lut": null,
+        "asset_flush": null,
+        "first_frame_submitted": null,
+        "first_frame_presented": null
+      }
+    },
+    "RelWithDebInfo": {
+      "cache_on": {
+        "window_created": null,
+        "rhi_device_create": null,
+        "swapchain_create": null,
+        "shader_compile": null,
+        "dfg_lut": null,
+        "ibl_source_decode": null,
+        "ibl_derive": null,
+        "ibl_upload": null,
+        "sky_lut": null,
+        "asset_flush": null,
+        "first_frame_submitted": null,
+        "first_frame_presented": null
+      },
+      "cache_off": {
+        "window_created": null,
+        "rhi_device_create": null,
+        "swapchain_create": null,
+        "shader_compile": null,
+        "dfg_lut": null,
+        "ibl_source_decode": null,
+        "ibl_derive": null,
+        "ibl_upload": null,
+        "sky_lut": null,
+        "asset_flush": null,
+        "first_frame_submitted": null,
+        "first_frame_presented": null
+      }
+    }
+  }
+}
