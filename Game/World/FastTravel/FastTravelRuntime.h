@@ -27,8 +27,9 @@ namespace Game::FastTravel
         void Detach();
         bool IsAttached() const { return m_Engine != nullptr; }
 
-        // シーンの Enter 成功後と Leave 直前に呼ぶ。
-        void BeginScene();
+        // Enter 成功後に地図の地域名を渡す。空なら保存した定義は使わない。
+        void BeginScene(const Container::String& mapRegion);
+        // Leave 直前に呼ぶ。
         void EndScene();
         void BeginCutscene();
         void EndCutscene();
