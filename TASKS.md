@@ -11520,3 +11520,18 @@ TASK にした理由（判断の根拠）:
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Public/Rendering/RenderResources.h, Library/Core/Private/Rendering/RenderResources.cpp, Library/Core/Private/Rendering/TextureAssetRuntime.h, Library/Core/Private/Rendering/TextureAssetRuntime.cpp, Game/UI/Map/MapTileCache.h, Game/UI/Map/MapTileCache.cpp, TASKS.md, PROGRESS.md
 - from: G15-GR70-MAP-CHECK
+
+## G15-GR120-HIGHLIGHT-P2: 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼くシェーダーの一覧へ足す
+- status: todo
+- done-when: 次を満たす。
+  (1) `Assets/Shaders/shaders.manifest.json` の `shaders` に、描画のコードが読み込んでいるのに一覧に無い次の 11 本を足す。`entry` はすべて `main` で、今のファイル名の順の並びに入れる。
+  - `stage` が `vertex`: `gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`shadow_ext.vert`・`skinned_shadow_ext.vert`・`megageometry_ext.vert`
+  - `stage` が `pixel`: `gbuffer_ext.frag`・`gbuffer_alphaclip_ext.frag`・`gbuffer_crossfade_ext.frag`・`megageometry_ext.frag`・`megageometry_crossfade_ext.frag`
+  - `stage` が `compute`: `skinning_compute_ext.comp`
+  - 読み込んでいる所は `GBufferPass.cpp:193–201`、`MegaGeometryPass.cpp:707–709`、`ShadowMapPass.cpp:1357–1358`、`SkinningComputePass.cpp:227`。どれも使っているので、`exclude` には入れない。
+  (2) 既にある項目・`exclude`・シェーダーの中身・C++ のコードは変えない。ファイルの UTF-8 の BOM と CRLF を保つ。
+  (3) RelWithDebInfo の AssetCook がビルドできる。そのビルドで `AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out <build の下の一時の場所>/shaders.nvspv` を 1 回回す(CPU だけ。Linux の PC では wine を使う)。`SHADER_COVERAGE` の行が `missing=0` になり、足した 11 本の変換も通って終了コード 0 で終わることを確かめ、コマンドと出力を `PROGRESS.md` に書く。Game は起動しない。
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Assets/Shaders/shaders.manifest.json
+- weight: light
+- from: G15-GR120-HIGHLIGHT
