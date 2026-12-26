@@ -201,6 +201,8 @@ add_library(AssetCookLib STATIC
     VfxEffectCookCli.h
     ShaderBakeCli.cpp
     ShaderBakeCli.h
+    DfgLutBakeCli.cpp
+    DfgLutBakeCli.h
 )
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
