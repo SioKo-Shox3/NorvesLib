@@ -20063,3 +20063,8 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が知っておくこと: 予算を超えたまま一時止まって再開したパスは、窓に残る計測がすべて超過している間は赤のまま残る。60 フレーム以上止まると一度解除され、再開後の超過は新しい違反として数える。
   - 窓の 60 フレーム・最少の 20 件・3/4 と 1/4 の割合は、実測の根拠が無い仮の値のまま。`perf_budget.json` の `frame_ms` 以外の予算の値も人が決めるまで判定しない。
 - U11 段と計算値を比べるときに丸めの差を許し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間から計算した倍率が段とちょうど同じになるとき、その段を選ぶようにした。段は `float`、計算値は `double` なので、0.8 の段が計算値の 0.8 をわずかに上回ると判定され、0.7 まで下がっていた。`DynamicResolutionController.cpp` の比較 1 か所に 0.000001 の許容差(`IdealScaleTolerance`)を足した。ほかの条件としきい値は変えていない。
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は 2 か所で、どちらも両方の行を残した。`RenderWorld.cpp` の終了処理では、性能の報告を書いて GPU 時間の購読を外した後に、動的解像度の GPU 時間の受け取りを止める。もう 1 か所は `PROGRESS.md` の末尾。
+- 検証: 取り込みと直しの後で、`cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0。`[1109/1110] Linking CXX executable Game/Debug/Game.exe` と `Game/Release/Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。段の選び方の式を Python に写し、計算値が段と同じになる 72020 通り(目標 4〜40 ms)で計算すると、許容差なしでは 14404 件が 1 段ずれ、許容差ありでは 0 件。計算値が段より 0.00001 小さい 0.79999 では、今までどおり 0.7 を選ぶ。試験・アプリの起動・撮影・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 人が見るときの見どころは、このタスクの上の項と同じ(`--quality-tier=low --dynamic-resolution-target-ms=<ms>` で Rendering3DTest と荒野を動かす)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
