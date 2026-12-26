@@ -11634,7 +11634,7 @@ TASK にした理由（判断の根拠）:
 - notes: b855fa425 で `--verify` を回して確かめた事実: 結果は `RESULT=FAIL`、exit=1。不合格は 4 件で、3 件は 6561bd239（`Test/` を消したコミット）で無くなったファイル、残りの 1 件は SDR の LUT 本体のバイト不一致。3 ファイルの照合を外すだけでは、この PC では通らない。LUT 本体の違いは 1,098,500 成分のうち 121 成分で、最大 2 段（sRGB の符号化の後で最大 0.079/255）。見出しと大きさは同じ。置いてある LUT で測ったチャートの誤差は最大 1.577/255 で、閾値の 2/255 に収まる。OCIO は記録と同じ 2.5.2 なので、計算機の種類の違いによる端数とみられる（`R125HdrOutput.md` の 137 行にも、計算機の種類が違うとバイト一致しないことがあると書いてある）。SDR の見た目を変えないため、LUT は焼き直さず照合の決まりのほうを直す。この台本を引数なしで回すと SDR の LUT を上書きするので、確かめには使わない。C++ とシェーダーは変えないので Game のビルドは要らない。試験は足さない。アプリの起動・撮影・GPU の計測もしない。3 つのファイルは UTF-8（BOM つき）・CRLF なので、行末と BOM を保つ。
 
 ## G19-GR112-CRASH-HANDLERS-P1: アプリの名前に空白や日本語があるか 64 文字を超えるときも、クラッシュの報告が前回の異常終了の印を探す一時フォルダを、ユーザーデータの保存先と同じフォルダにする
-- status: doing
+- status: done
 - after: G19-GR112-CRASH-HANDLERS
 - done-when: (1) `GetUserDataDirectoryUnder` が受け付ける名前(空白・日本語などの非 ASCII・65 文字以上を含む)では、クラッシュの報告が使う `<一時フォルダ>/NorvesLib/<名前>/` が、ユーザーデータの保存先の `<一時フォルダ>/NorvesLib/<名前>/` と同じフォルダになる。`SetCrashFallbackFolderName` は、このような名前を `_` に置き換えず、64 文字で切らない。名前を使えるかの規則は `WindowsPlatformPaths.cpp` の `IsAppNameValid` の 1 か所に置き、クラッシュの報告もそれを呼ぶ。(2) その規則で使えない名前と、そのままの名前では報告のフォルダとファイルのパスが長すぎて作れない名前では、今と同じ「置き換えて 64 文字までにした名前」を使い、報告を書ける状態を保つ。どちらの名前を使うかは、名前と一時フォルダのパスだけで決め、同じ条件の起動では毎回同じフォルダになる。(3) 前回の `.session` を探す場所(`GetCrashFallbackReportsDirectory`)と、保存に失敗したときのやり直し先(`PrepareReportsRoot`)は、今と同じく同じフォルダを使う。落ちた経路でヒープと CRT のロックを使わない決まりも守る。(4) ユーザーデータの保存先のパス(`GetUserDataDirectory`・`GetUserDataDirectoryUnder` の結果)はどの名前でも変えない。名前が `Game` のときの報告の保存先も変えない。(5) `Docs/Architecture/CrashReporting.md` の「保存先の決め方」と `CrashReporter.h` の説明を、(1)(2) の名前の決め方に合わせる。(6) Debug と Release の Game がビルドできる。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
