@@ -3040,6 +3040,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
         UpdateRenderResolution(m_Width, m_Height);
         m_bVSyncEnabled = settings.bVSync;
+        m_HdrPresentation = settings.HdrPresentation;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         m_MaxDrawCallsPerFrame = settings.MaxDrawCallsPerFrame;
         m_RenderGraph.SetDebugDumpOptions(settings.RenderGraphDumpOptions);
@@ -3071,6 +3072,7 @@ namespace NorvesLib::Core::Rendering
         screenSettings.Height = settings.Height;
         screenSettings.WindowHandle = settings.WindowHandle;
         screenSettings.bVSync = settings.bVSync;
+        screenSettings.HdrPresentation = m_HdrPresentation;
         screenSettings.BackBufferCount = settings.BackBufferCount;
 
         if (!m_Screen.Initialize(m_Device, screenSettings))
@@ -3329,25 +3331,10 @@ namespace NorvesLib::Core::Rendering
                 m_BlitDescriptorSets.push_back(std::move(blitDescriptorSet));
             }
 
-            const RHI::PresentationEncodeParams presentationParams =
-                RHI::MakePresentationEncodeParams(presentationSurface, presentationFormat);
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
                 NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを作成できません");
                 return false;
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
             }
 
             // Blitパイプライン
@@ -5043,6 +5030,7 @@ namespace NorvesLib::Core::Rendering
         // 3Dメッシュリソースの解放 → Blitリソースの解放
         m_BlitPipeline.reset();
         m_BlitDescriptorSets.clear();
+        m_PresentationParamsBuffer.reset();
         m_CompositeAlphaOverDescriptorSets.clear();
         m_BlitSampler.reset();
         m_CompositeAlphaOverFragmentShader.reset();
@@ -7324,6 +7312,9 @@ namespace NorvesLib::Core::Rendering
         viewContext.TransientPool = &m_TransientPool;
         viewContext.SharedResources = &m_Screen.GetSharedResourceRegistry();
         viewContext.CurrentRenderPass = m_RenderPass.get();
+        viewContext.PresentationSurface = swapChain->GetPresentationSurfaceDesc();
+        viewContext.PaperWhiteNits = m_HdrPresentation.PaperWhiteNits;
+        viewContext.PeakNits = m_HdrPresentation.PeakNits;
         if (!m_bWarmupFrameInProgress)
         {
             viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
@@ -8667,6 +8658,10 @@ namespace NorvesLib::Core::Rendering
                 m_RenderScale = renderScale;
                 UpdateRenderResolution(m_Width, m_Height);
             }
+            if (request.bHasHdrPresentation)
+            {
+                m_HdrPresentation = request.HdrPresentation;
+            }
             if (request.bHasVSync)
             {
                 m_bVSyncEnabled = request.bVSync;
@@ -8678,7 +8673,9 @@ namespace NorvesLib::Core::Rendering
         const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
         const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
         const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_RenderScale - renderScale) >= 0.0001f;
-        if (!bResize && !bChangeVSync && !bChangeRenderScale)
+        const bool bChangeHdr = request.bHasHdrPresentation && request.HdrPresentation != m_HdrPresentation;
+        const bool bResizeViews = bResize || bChangeVSync || bChangeRenderScale;
+        if (!bResizeViews && !bChangeHdr)
         {
             return;
         }
@@ -8687,7 +8684,7 @@ namespace NorvesLib::Core::Rendering
         {
             LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
         }
-        else
+        else if (bResizeViews)
         {
             LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
                      bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
@@ -8699,34 +8696,62 @@ namespace NorvesLib::Core::Rendering
         {
             m_Device->WaitIdle();
         }
-        m_PresentationPass.InvalidateOverlayResources();
-
-        // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
-        m_PacketManager.CancelInflightWrites();
-        m_PacketManager.DrainUnconsumedPackets();
-
-        if (bResize)
+        if (bResizeViews)
         {
-            m_Width = request.Width;
-            m_Height = request.Height;
-        }
-        if (bChangeRenderScale)
-        {
-            m_RenderScale = renderScale;
-        }
-        UpdateRenderResolution(m_Width, m_Height);
-        m_bCanvasCameraSyncPending.Store(false);
-        UpdateCanvasCameraForRenderResolution();
+            m_PresentationPass.InvalidateOverlayResources();
 
-        // 垂直同期を先に反映し、作り直したスワップチェーンの大きさを Screen::Resize で確認する。
+            // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
+            m_PacketManager.CancelInflightWrites();
+            m_PacketManager.DrainUnconsumedPackets();
+
+            if (bResize)
+            {
+                m_Width = request.Width;
+                m_Height = request.Height;
+            }
+            if (bChangeRenderScale)
+            {
+                m_RenderScale = renderScale;
+            }
+            UpdateRenderResolution(m_Width, m_Height);
+            m_bCanvasCameraSyncPending.Store(false);
+            UpdateCanvasCameraForRenderResolution();
+        }
+
         if (bChangeVSync)
         {
             m_bVSyncEnabled = request.bVSync;
-            m_Screen.SetVSync(m_bVSyncEnabled);
         }
-        if (bResize)
+        if (bChangeHdr)
         {
-            m_Screen.Resize(m_Width, m_Height);
+            m_HdrPresentation = request.HdrPresentation;
+        }
+        if (bResize || bChangeVSync || bChangeHdr)
+        {
+            RHI::SwapChainDisplaySettings settings;
+            settings.Width = bResize ? m_Width : 0;
+            settings.Height = bResize ? m_Height : 0;
+            settings.bVSync = m_bVSyncEnabled;
+            settings.Hdr = m_HdrPresentation.Mode;
+            settings.PeakNits = m_HdrPresentation.PeakNits;
+            m_Screen.ApplyDisplaySettings(settings);
+        }
+
+        // HDR だけの変更では、実際に提示面が変わったときだけ提示用の資源を作り直す。
+        // 輝度の更新や同じ面への方式の切り替えでは、描画パケットとビューの履歴を保つ。
+        if (!bResizeViews)
+        {
+            const auto swapChain = m_Screen.GetSwapChain();
+            if (swapChain->ConsumePresentationDirty())
+            {
+                m_PresentationPass.InvalidateOverlayResources();
+                RecreateSwapChainPresentationResources();
+            }
+            else if (m_PresentationResourceState == PresentationResourceState::Ready)
+            {
+                UpdatePresentationParamsBuffer(swapChain->GetPresentationSurfaceDesc());
+            }
+            return;
         }
 
         RecreateSwapChainPresentationResources();
@@ -8916,6 +8941,31 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool RenderingCoordinator::CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        RHI::BufferDesc desc(sizeof(RHI::PresentationEncodeParams), RHI::ResourceUsage::ConstantBuffer,
+                             true, "PresentationEncodeParams");
+        m_PresentationParamsBuffer = m_Device->CreateBuffer(desc);
+        if (!m_PresentationParamsBuffer)
+        {
+            return false;
+        }
+        UpdatePresentationParamsBuffer(surface);
+        for (const auto &descriptorSet : m_BlitDescriptorSets)
+        {
+            descriptorSet->BindConstantBuffer(1, m_PresentationParamsBuffer, 0, sizeof(RHI::PresentationEncodeParams));
+        }
+        return true;
+    }
+
+    void RenderingCoordinator::UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        // フレームの持ち主がいない場合の定数は、新規作成時か GPU の停止中にだけ書く。
+        const auto params = RHI::MakePresentationEncodeParams(
+            surface, m_SwapChainFormat, m_HdrPresentation.PaperWhiteNits, m_HdrPresentation.PeakNits);
+        m_PresentationParamsBuffer->Update(&params, sizeof(params));
+    }
+
     bool RenderingCoordinator::RecreateSwapChainPresentationResources()
     {
         InvalidateSwapChainPresentationResources();
@@ -9052,24 +9102,9 @@ namespace NorvesLib::Core::Rendering
             encodeBinding.stages = RHI::ShaderStage::Pixel;
             blitDsDesc.bindings.push_back(encodeBinding);
 
-            const RHI::PresentationEncodeParams presentationParams =
-                RHI::MakePresentationEncodeParams(presentationSurface, m_SwapChainFormat);
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
                 return FailPresentationResources("提示用の符号化定数バッファを再作成できません");
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
             }
 
             RHI::GraphicsPipelineDesc blitPipelineDesc;

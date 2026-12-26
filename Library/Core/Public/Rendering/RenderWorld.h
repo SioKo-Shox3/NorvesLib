@@ -95,6 +95,7 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定の 5120。--shadow-method=vsm のときだけ使う） */
         uint32_t VsmPoolPages = 0;
+        HdrPresentationSettings HdrPresentation;
     };
 
     // ========================================
@@ -614,6 +615,12 @@ namespace NorvesLib::Core::Rendering
          */
         bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
 
+        /// ゲームスレッドで HDR 設定を予約する。最後の指定を初期化時か次の BeginFrame で反映する。
+        void SetHdrPresentation(const HdrPresentationSettings &settings);
+
+        /// 描画中もゲームスレッドから提示面の候補を取得できる。初期化前は空を返す。
+        Container::VariableArray<RHI::PresentationSurfaceCandidate> QueryPresentationSurfaces() const;
+
         // ========================================
         // 統計
         // ========================================
@@ -729,7 +736,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bAsyncAssetProducersQuiesced = false;
 
         // ========================================
-        // 画面の大きさ・垂直同期・内部解像度の倍率の保留
+        // 画面の大きさ・垂直同期・HDR・内部解像度の倍率の保留
         // ========================================
 
         // 各項目の最後の値を次の BeginFrame でまとめて反映する。
@@ -740,6 +747,10 @@ namespace NorvesLib::Core::Rendering
         Thread::Atomic<bool> m_bPendingVSync{true};
         Thread::Atomic<bool> m_bRenderScalePending{false};
         Thread::Atomic<float> m_PendingRenderScale{1.0f};
+
+        // 予約と取り出しはゲームスレッドだけで行い、方式と輝度を一組で扱う。
+        HdrPresentationSettings m_PendingHdrPresentation;
+        bool m_bHdrPresentationPending = false;
 
         // ========================================
         // pre-device-teardown フック（device 解放直前・RenderThread 停止後に1回）
