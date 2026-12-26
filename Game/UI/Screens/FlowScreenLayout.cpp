@@ -57,7 +57,9 @@ namespace Game::UI
         const auto& scale = widgets.Scale;
         const auto& strings = Engine::GEngine->GetStringTable();
         const bool bTitle = layout.Screen == EFlowScreen::Title;
-        const bool bDialog = layout.Screen == EFlowScreen::ConfirmQuit;
+        const bool bDialog = layout.Screen == EFlowScreen::ConfirmQuit || layout.Screen == EFlowScreen::TravelConfirm
+                             || layout.Screen == EFlowScreen::RestPoint;
+        const bool bHasBody = !layout.BodyText.empty() || layout.Body.IsValid();
         const bool bDim = bDialog || layout.Screen == EFlowScreen::Pause;
         const auto previousLayer = widgets.DrawList.GetLayer();
         widgets.DrawList.SetLayer(bDialog ? UiLayer::Popup : UiLayer::Screen);
@@ -69,7 +71,7 @@ namespace Game::UI
         constexpr float bodyHeight = 44.0f;
         constexpr float captionHeight = 32.0f;
         const float headingHeight = bTitle ? 92.0f : 60.0f;
-        const float requiredHeight = headingHeight + (layout.Body.IsValid() ? bodyHeight + spacing : 0.0f)
+        const float requiredHeight = headingHeight + (bHasBody ? bodyHeight + spacing : 0.0f)
                                      + (layout.Caption.IsValid() ? captionHeight + spacing : 0.0f)
                                      + buttons.size() * (buttonHeight + spacing);
         const float availableHeight = scale.GetViewportRect().Height / scale.GetUiScale();
@@ -90,11 +92,13 @@ namespace Game::UI
         label.Align = TextAlign::Center;
         label.VerticalAlign = 0.5f;
         label.Style = bTitle ? "title" : "heading";
-        DrawHeading(widgets, rows.Next(headingHeight * ratio), strings.Get(layout.Heading), label);
-        if (layout.Body.IsValid())
+        const auto heading = layout.HeadingText.empty() ? strings.Get(layout.Heading) : layout.HeadingText;
+        DrawHeading(widgets, rows.Next(headingHeight * ratio), heading, label);
+        if (bHasBody)
         {
             label.Style = "body";
-            DrawLabel(widgets, rows.Next(bodyHeight * ratio), strings.Get(layout.Body), label);
+            const auto body = layout.BodyText.empty() ? strings.Get(layout.Body) : layout.BodyText;
+            DrawLabel(widgets, rows.Next(bodyHeight * ratio), body, label);
         }
         if (layout.Caption.IsValid())
         {

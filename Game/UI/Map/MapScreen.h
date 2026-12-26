@@ -91,6 +91,9 @@ namespace Game::UI::Map
         const MapViewState& GetViewState() const { return m_View; }
         MapViewState& GetViewState() { return m_View; }
         int32_t GetFocusedIndex() const { return m_FocusedIndex; }
+        const Container::String& GetFocusedMarkerId() const { return m_FocusedId; }
+        // 目的地の選択中だけ理由を表示し、フォーカスが移ったら消す。
+        void SetBlockedReason(const Container::String& reasonKey);
         const Container::String& GetBlockedReasonKey() const { return m_BlockedReasonKey; }
 
         /// 直近の OnTick で受け付けた縮小版、タイル、マーカーの板を数える。

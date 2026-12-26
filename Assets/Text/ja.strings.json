@@ -126,13 +126,28 @@
     "map.marker.remove": "目印を消す",
     "map.undiscovered": "未発見",
     "map.close": "地図を閉じる",
+    "map.travel.no_focus": "行き先を選んでください",
+    "map.travel.unreached": "まだ訪れていない場所です",
+    "map.travel.not_destination": "ここへは移動できません",
 
     "travel.title": "ファストトラベル",
     "travel.confirm.body": "「{name}」へ移動しますか？",
+    "travel.confirm.body_unnamed": "この場所へ移動しますか？",
     "travel.unavailable": "ここでは移動できません",
     "travel.in_combat": "戦闘中は移動できません",
     "travel.go": "移動する",
     "travel.cancel": "やめる",
+
+    "fast_travel.blocked.busy": "移動の準備中です",
+    "fast_travel.blocked.unknown_node": "その場所へは移動できません",
+    "fast_travel.blocked.not_reached": "まだ訪れていない場所です",
+    "fast_travel.blocked.cutscene": "イベント中は移動できません",
+    "fast_travel.blocked.engaged": "戦闘中は移動できません",
+    "fast_travel.blocked.clinging": "つかまっている間は移動できません",
+    "fast_travel.blocked.no_player": "今は移動できません",
+
+    "rest.title": "休憩",
+    "rest.sleep": "眠る",
 
     "input.key.a": "A",
     "input.key.b": "B",

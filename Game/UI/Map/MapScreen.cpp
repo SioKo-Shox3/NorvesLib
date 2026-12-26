@@ -108,6 +108,11 @@ namespace Game::UI::Map
         m_BlockedReasonKey.clear();
     }
 
+    void MapScreen::SetBlockedReason(const Container::String& reasonKey)
+    {
+        m_BlockedReasonKey = reasonKey;
+    }
+
     bool MapScreen::ConsumeSelectedDestination(Container::String& outMarkerId)
     {
         if (m_SelectedId.empty()) return false;
