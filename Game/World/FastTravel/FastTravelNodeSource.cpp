@@ -103,7 +103,7 @@ namespace Game::FastTravel
             }
             registry.ReadReached(data);
         }
-    }
+    } // namespace
 
     void CollectRestPoints(const NorvesLib::Core::World& world, Container::VariableArray<FastTravelRestPoint>& out)
     {
@@ -118,27 +118,36 @@ namespace Game::FastTravel
     bool MergeFastTravelNodes(Container::Span<const FastTravelRestPoint> points, FastTravelRegistry& registry)
     {
         Container::VariableArray<FastTravelNode> merged;
+        bool bChanged = false;
         for (const auto& point : points)
         {
-            if (!point.bFastTravel || point.Node.Id.empty())
+            if (point.Node.Id.empty())
             {
                 continue;
             }
 
             // 定期的に集め直すため、最初の変更が見つかるまで表を複製しない。
-            const auto& nodes = merged.empty() ? registry.GetNodes() : merged;
+            const auto& nodes = bChanged ? merged : registry.GetNodes();
             const auto found = std::ranges::find(nodes, point.Node.Id, &FastTravelNode::Id);
-            if (found != nodes.end() && SameDefinition(*found, point.Node))
+            const bool bNeedsChange = point.bFastTravel
+                ? found == nodes.end() || !SameDefinition(*found, point.Node)
+                : found != nodes.end();
+            if (!bNeedsChange)
             {
                 continue;
             }
 
             const auto index = static_cast<size_t>(found - nodes.begin());
-            if (merged.empty())
+            if (!bChanged)
             {
                 merged = registry.GetNodes();
+                bChanged = true;
             }
-            if (index == merged.size())
+            if (!point.bFastTravel)
+            {
+                merged.erase(merged.begin() + index);
+            }
+            else if (index == merged.size())
             {
                 merged.push_back(point.Node);
             }
@@ -147,7 +156,7 @@ namespace Game::FastTravel
                 merged[index] = point.Node;
             }
         }
-        if (merged.empty())
+        if (!bChanged)
         {
             return false;
         }
@@ -179,4 +188,4 @@ namespace Game::FastTravel
         const auto id = markerId.substr(separator + 1);
         return UI::Map::MapMarkerSceneSource::MakeRestMarkerId(id) == markerId ? registry.FindNode(id) : nullptr;
     }
-}
+} // namespace Game::FastTravel

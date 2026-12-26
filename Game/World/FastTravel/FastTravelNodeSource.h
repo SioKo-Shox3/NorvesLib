@@ -9,7 +9,7 @@
 namespace NorvesLib::Core
 {
     class World;
-}
+} // namespace NorvesLib::Core
 
 namespace Game::FastTravel
 {
@@ -32,7 +32,8 @@ namespace Game::FastTravel
     // PointId が空なら省き、重複時は最初の配置だけを採る。どちらもここでは警告しない。
     void CollectRestPoints(const NorvesLib::Core::World& world, Container::VariableArray<FastTravelRestPoint>& out);
 
-    // bFastTravel の点だけを反映し、到達記録と今回見つからなかった行き先を保つ。変更時だけ真を返す。
+    // 休憩点の bFastTravel が真なら行き先を追加または更新し、偽なら同じ ID の行き先を外す。
+    // 今回見つからなかった行き先と到達記録は残す。行き先の表が変わったときだけ真を返す。
     bool MergeFastTravelNodes(Container::Span<const FastTravelRestPoint> points, FastTravelRegistry& registry);
 
     // シーンを離れるときに行き先の定義をすべて外し、到達記録を残す。
@@ -41,4 +42,4 @@ namespace Game::FastTravel
     // 寝床のマーカー ID（rest:<PointId>）に対応する行き先がなければ nullptr を返す。
     const FastTravelNode* FindFastTravelNodeByMarkerId(const FastTravelRegistry& registry,
                                                      const Container::String& markerId);
-}
+} // namespace Game::FastTravel

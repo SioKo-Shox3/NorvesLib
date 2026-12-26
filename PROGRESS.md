@@ -18691,3 +18691,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - G15-GR71-TRAVEL-CHECK の verify が使う `Scripts/Test-FastTravel.ps1` と `FadeOverlayVulkanTest` は、試験と確認用の台本を足さない決まりのため作っていない。
 - U10 物理のステップで反映される前にテレポートを「適用済み」としない: 着地(直し 0 回)
 - U11 有効なカメラが追う対象だけをプレイヤーとして選ぶ: 着地(直し 0 回)
+- U12 移動先から外した休憩点を行き先の表から外す: 着地(直し 0 回)
