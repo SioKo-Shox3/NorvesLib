@@ -25,6 +25,7 @@ namespace Game::FastTravel
     namespace
     {
         constexpr float kArrivalTolerance = 0.01f; // 1 cm
+        constexpr float kHeadingToleranceRadians = 0.5f * (Math::Constants::PI / 180.0f);
 
         bool IsAtTarget(const Vector3& position, const Vector3& target)
         {
@@ -36,6 +37,13 @@ namespace Game::FastTravel
             return std::remainder(degrees, 360.0f) * (Math::Constants::PI / 180.0f);
         }
 
+        float HeadingDeltaRadians(const Core::Entity& root, float yawDegrees)
+        {
+            const auto forward = root.GetRotation() * Vector3::UnitZ;
+            const float yaw = std::atan2(forward.x, forward.z);
+            return std::remainder(HeadingRadians(yawDegrees) - yaw, Math::Constants::TWO_PI);
+        }
+
         void ClearMotion(Physics::CharacterBodyComponent& body)
         {
             // モードを切り替えると、次の物理ステップに残っている移動と回転が消える。
@@ -45,21 +53,13 @@ namespace Game::FastTravel
             body.SetMovementMode(mode);
         }
 
-        void CutCamera(Core::Component::SpringArmComponent& arm, float yawDegrees, float dt)
+        void CutCamera(const FastTravelPlayer& player, float yawDegrees, float dt)
         {
-            if (auto* follow = Core::CastTo<Gameplay::FollowCameraComponent>(&arm))
+            if (auto* follow = Core::CastTo<Gameplay::FollowCameraComponent>(player.Arm))
             {
-                // 姿勢を求め直せなかった場合も CutToHeading がカットの印を付ける。
                 follow->CutToHeading(yawDegrees, dt);
             }
-            else if (auto* owner = arm.GetOwner())
-            {
-                auto* camera = owner->GetComponent<Core::Component::CameraComponent>();
-                if (camera && !camera->IsPendingDestroy())
-                {
-                    camera->MarkCameraCut();
-                }
-            }
+            player.Camera->MarkCameraCut();
         }
 
         void MarkSensorsTeleported(Core::Entity& entity)
@@ -80,6 +80,17 @@ namespace Game::FastTravel
                     MarkSensorsTeleported(*child);
                 }
             }
+        }
+
+        void MarkTeleport(Core::World& world, Core::Entity& root, float yawDegrees, float dt)
+        {
+            // 移動の対象が変わっていたら、別のプレイヤーのカメラには触れない。
+            const auto player = FindFastTravelPlayer(world);
+            if (player.Root == &root && player.Arm && player.Camera)
+            {
+                CutCamera(player, yawDegrees, dt);
+            }
+            MarkSensorsTeleported(root);
         }
     } // namespace
 
@@ -104,8 +115,6 @@ namespace Game::FastTravel
             return;
         }
         ResolveTeleport();
-        // 位置だけが反映されて到着を確定した場合は、保留中の回転を取り消す。
-        CancelPendingMotion();
         m_Teleport = {};
         CancelSnapLoad();
         m_Snap = {};
@@ -238,9 +247,7 @@ namespace Game::FastTravel
 
     bool FastTravelHost::TeleportRequest::QueueMotion(Physics::CharacterBodyComponent& body)
     {
-        const auto forward = body.GetOwner()->GetRotation() * Vector3::UnitZ;
-        const float yaw = std::atan2(forward.x, forward.z);
-        const float delta = std::remainder(HeadingRadians(YawDegrees) - yaw, Math::Constants::TWO_PI);
+        const float delta = HeadingDeltaRadians(*body.GetOwner(), YawDegrees);
 
         // Teleport が保留中の回転を消すので、向きは位置の後に渡す。
         if (body.Teleport(Position) != Physics::EPhysicsResult::Success)
@@ -255,7 +262,6 @@ namespace Game::FastTravel
         BodyId = body.GetComponentId();
         MotionGeneration = body.GetMotionGeneration();
         StepSerial = body.GetState().StepSerial;
-        bStartedAtTarget = IsAtTarget(body.GetOwner()->GetPosition(), Position);
         return true;
     }
 
@@ -277,6 +283,7 @@ namespace Game::FastTravel
         TeleportRequest request;
         auto& root = *player.Root;
         request.RootId = root.GetObjectId();
+        request.StartPosition = root.GetPosition();
         request.Position = position;
         request.YawDegrees = yawDegrees;
         if (auto* body = root.GetComponent<Physics::CharacterBodyComponent>())
@@ -299,26 +306,13 @@ namespace Game::FastTravel
             }
             root.ResetRenderInterpolation();
         }
-        if (m_Teleport.RootId != request.RootId)
-        {
-            CancelPendingMotion();
-        }
         m_Teleport = request;
         return true;
     }
 
-    void FastTravelHost::CancelPendingMotion()
+    void FastTravelHost::CancelPendingMotion(Core::Entity& root)
     {
-        if (m_Teleport.BodyId == 0)
-        {
-            return;
-        }
-        auto* root = m_Engine->GetWorld().FindEntityByObjectId(m_Teleport.RootId);
-        if (!root || root->IsPendingDestroy())
-        {
-            return;
-        }
-        auto* body = root->GetComponent<Physics::CharacterBodyComponent>();
+        auto* body = root.GetComponent<Physics::CharacterBodyComponent>();
         if (body && body->GetComponentId() == m_Teleport.BodyId &&
             body->GetMotionGeneration() == m_Teleport.MotionGeneration &&
             body->GetState().StepSerial == m_Teleport.StepSerial)
@@ -349,11 +343,12 @@ namespace Game::FastTravel
             }
             const bool sameBody = body->GetComponentId() == m_Teleport.BodyId;
             const bool sameMotion = sameBody && body->GetMotionGeneration() == m_Teleport.MotionGeneration;
-            const bool stepped = sameMotion && body->GetState().StepSerial > m_Teleport.StepSerial;
-            // 同じボディが範囲外から入った場合は、位置の反映後に移動モードが変わっても到着とみなす。
-            const bool arrivedByPosition = sameBody && !m_Teleport.bStartedAtTarget &&
-                                           IsAtTarget(root->GetPosition(), m_Teleport.Position);
-            if (!stepped && !arrivedByPosition)
+            const bool stepped = sameBody && body->GetState().StepSerial > m_Teleport.StepSerial;
+            // 物理ステップの成功後に移動モードが変わった場合は、位置と向きの両方で反映を確かめる。
+            const bool arrived = stepped && (sameMotion ||
+                (IsAtTarget(root->GetPosition(), m_Teleport.Position) &&
+                 std::abs(HeadingDeltaRadians(*root, m_Teleport.YawDegrees)) <= kHeadingToleranceRadians));
+            if (!arrived)
             {
                 if (bRetry && !sameMotion)
                 {
@@ -363,13 +358,7 @@ namespace Game::FastTravel
             }
         }
 
-        // 移動の対象が変わっていたら、別のプレイヤーのカメラには触れない。
-        const auto player = FindFastTravelPlayer(world);
-        if (player.Root == root && player.Arm)
-        {
-            CutCamera(*player.Arm, m_Teleport.YawDegrees, dt);
-        }
-        MarkSensorsTeleported(*root);
+        MarkTeleport(world, *root, m_Teleport.YawDegrees, dt);
         m_Teleport.bFinished = true;
         return true;
     }
@@ -392,7 +381,21 @@ namespace Game::FastTravel
         {
             return true;
         }
-        CancelPendingMotion();
+        if (m_Teleport.BodyId != 0)
+        {
+            auto& world = m_Engine->GetWorld();
+            auto* root = world.FindEntityByObjectId(m_Teleport.RootId);
+            if (root && !root->IsPendingDestroy())
+            {
+                CancelPendingMotion(*root);
+                // 位置だけが移った場合も、カメラとセンサーが移動前の履歴を使わないようにする。
+                const auto position = root->GetPosition();
+                if (position != m_Teleport.StartPosition && IsAtTarget(position, m_Teleport.Position))
+                {
+                    MarkTeleport(world, *root, m_Teleport.YawDegrees, 0.0f);
+                }
+            }
+        }
         m_Teleport = {};
         CancelSnapLoad();
         return false;

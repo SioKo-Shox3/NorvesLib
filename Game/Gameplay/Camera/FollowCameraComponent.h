@@ -47,7 +47,7 @@ namespace Game::Gameplay
         /// GameThread 専用。対象を移したフレームの OnLateUpdate で、Camera 群の更新後に呼ぶ。
         /// 補間の履歴、衝突によるアームの縮み、揺れ、注視の固定を捨て、指定した向きを基準に対象の背後へ移る。
         /// 向きは世界の +Y 軸まわりの角度（0 度が +Z、90 度が +X）。非有限なら何もせず false を返す。
-        /// 同じ Entity の CameraComponent にカットの印を一度付け、姿勢を求め直せたときだけ true を返す。
+        /// 姿勢を求め直せたときだけ true を返す。カットの印は呼び出し側が描画に使うカメラに付ける。
         bool CutToHeading(float headingDegrees, float dt);
         // 同じInput群の移動処理に最新視線を渡す専用root Entity。実カメラとは別にする。
         bool SetViewSource(NorvesLib::Core::Entity* view);

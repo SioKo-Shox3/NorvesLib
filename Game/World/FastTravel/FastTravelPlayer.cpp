@@ -19,12 +19,17 @@ namespace Game::FastTravel
         using NorvesLib::Core::Component::SpringArmComponent;
         using NorvesLib::Core::Entity;
 
-        const CameraComponent* FindActiveCamera(const Entity& entity)
+        CameraComponent* FindActiveCamera(const Entity& entity)
         {
-            const CameraComponent* best = nullptr;
-            for (const auto* inner : entity.GetInners())
+            if (!entity.IsTickEnabled())
             {
-                const auto* camera = NorvesLib::Core::CastTo<CameraComponent>(inner);
+                return nullptr;
+            }
+
+            CameraComponent* best = nullptr;
+            for (auto* inner : entity.GetInners())
+            {
+                auto* camera = NorvesLib::Core::CastTo<CameraComponent>(inner);
                 if (camera && !camera->IsPendingDestroy() && camera->IsActive() && camera->IsActiveCamera() &&
                     (!best || camera->GetRenderOrder() < best->GetRenderOrder()))
                 {
@@ -42,6 +47,7 @@ namespace Game::FastTravel
         {
             Entity* Pivot = nullptr;
             SpringArmComponent* Arm = nullptr;
+            CameraComponent* Camera = nullptr;
             bool bFollow = false;
             uint8_t RenderOrder = 0;
 
@@ -65,13 +71,13 @@ namespace Game::FastTravel
                     continue;
                 }
 
-                if (const auto* camera = FindActiveCamera(*entity))
+                if (auto* camera = FindActiveCamera(*entity))
                 {
                     const uint8_t order = camera->GetRenderOrder();
                     for (auto* inner : entity->GetInners())
                     {
                         auto* arm = NorvesLib::Core::CastTo<SpringArmComponent>(inner);
-                        if (!arm || arm->IsPendingDestroy() || !arm->IsActive())
+                        if (!arm || arm->IsPendingDestroy() || !arm->IsActive() || !arm->IsTickEnabled())
                         {
                             continue;
                         }
@@ -83,7 +89,7 @@ namespace Game::FastTravel
                         }
                         if (Entity* pivot = arm->ResolvePivot())
                         {
-                            best = {pivot, arm, bFollow, order};
+                            best = {pivot, arm, camera, bFollow, order};
                             if (bFollow && order == 0)
                             {
                                 return true;
@@ -114,6 +120,6 @@ namespace Game::FastTravel
         {
             root = parent;
         }
-        return {root, best.Arm};
+        return {root, best.Arm, best.Camera};
     }
 } // namespace Game::FastTravel

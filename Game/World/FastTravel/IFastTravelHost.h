@@ -39,7 +39,7 @@ namespace Game::FastTravel
         /// プレイヤーを指定位置と向き（度）へ移すよう要求する。次の物理ステップで適用してよい。
         /// 要求を受理できなければ false を返す。
         virtual bool RequestTeleport(const NorvesLib::Math::Vector3& position, float yawDegrees) = 0;
-        /// 最後に受理したテレポートで位置が更新され、補間の履歴が切れたら true を返す。
+        /// 最後に受理したテレポートで位置と向きが反映され、補間の履歴が切れたら true を返す。
         virtual bool IsTeleportApplied() const = 0;
         /// 最後に受理したテレポートの結果を確定する。適用済みなら true を返す。
         /// 未適用なら保留中の要求を取り消し、以後の物理ステップで適用されないようにしてから false を返す。

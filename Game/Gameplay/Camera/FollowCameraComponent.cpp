@@ -88,7 +88,9 @@ namespace Game::Gameplay
     bool FollowCameraComponent::CutToHeading(float headingDegrees, float dt)
     {
         if (!std::isfinite(headingDegrees))
+        {
             return false;
+        }
 
         // 姿勢を求め直せなくても、移動前の姿勢を再適用せずに次の更新を迎える。
         m_bHasPose = false;
@@ -105,10 +107,6 @@ namespace Game::Gameplay
         ClearLockOn();
         SetYaw(headingDegrees + 180.f);
         m_PreviousClingTargetYaw = GetYaw();
-
-        if (auto* owner = GetOwner())
-            if (auto* camera = owner->GetComponent<Core::Component::CameraComponent>())
-                camera->MarkCameraCut();
 
         // 衝突判定は dt が 0 だと休止する。
         UpdateCamera(std::isfinite(dt) && dt > 0 ? dt : 1.f / 60.f, true);
