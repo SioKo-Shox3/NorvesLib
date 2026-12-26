@@ -663,9 +663,10 @@ namespace NorvesLib::Core::Rendering
         if (!m_DynamicResolution.IsActive())
         {
             NORVES_LOG_WARNING("QualityManager",
-                "ティア %s の render_scale_range と設定倍率 %g では内部解像度を変えられません。"
-                "--quality-tier=medium または --quality-tier=low を指定するか、表の範囲を広げてください",
-                GetQualityTierName(GetTier()), displayScale);
+                "ティア %s の render_scale_range と設定倍率 %g では使える段が 1 つのため、動的解像度の倍率を %g に固定します。"
+                "内部解像度を変えたい場合は、--quality-tier=medium か --quality-tier=low を指定するか、"
+                "表の render_scale_range を広げてください。",
+                GetQualityTierName(GetTier()), displayScale, m_DynamicResolution.GetScale());
             return;
         }
 
@@ -700,7 +701,7 @@ namespace NorvesLib::Core::Rendering
         }
         if (!IsDynamicResolutionActive())
         {
-            return 1.0f;
+            return m_DynamicResolution.GetScale();
         }
         for (const auto& sample : samples)
         {

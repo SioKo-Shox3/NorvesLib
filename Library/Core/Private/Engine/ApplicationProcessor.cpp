@@ -3429,57 +3429,35 @@ namespace NorvesLib::Core::Engine
     }
 
 #if NORVES_ENABLE_STATS
-    // BeginFrame でティアや表示設定が変わっても、判断した時点の値をログに使う。
+    // BeginFrame でティアと表示設定を反映した後に、倍率の変化と停止理由を記録する。
     struct DynamicResolutionFrame
     {
         float PreviousScale;
-        float DisplayScale;
-        float TargetGpuMs;
+        const char* StopReason;
     };
 
     static DynamicResolutionFrame UpdateDynamicResolution(Rendering::RenderWorld& renderWorld, bool bCapturing, bool bThrottled)
     {
         auto& quality = NorvesLib::Core::GEngine.GetQualityManager();
         auto& coordinator = renderWorld.GetRenderingCoordinator();
-        const DynamicResolutionFrame frame{coordinator.GetDynamicRenderScale(), coordinator.GetDisplayRenderScale(),
-                                           quality.GetDynamicResolutionTargetGpuMs()};
-        const bool bHasTarget = frame.TargetGpuMs > 0.0f;
-        const char* reason = nullptr;
-        if (bHasTarget)
+        DynamicResolutionFrame frame{coordinator.GetDynamicRenderScale(), nullptr};
+        if (bCapturing)
         {
-            if (bCapturing)
-            {
-                reason = "撮影中です";
-            }
-            else if (coordinator.GetMainViewRenderer() == Rendering::RenderingMainViewRenderer::PathTracing)
-            {
-                reason = "主ビューがパストレーサーを使っています";
-            }
-            else if (coordinator.AreGPUTimingSubscriptionsDisabled())
-            {
-                reason = "--no-gpu-timing が指定されています";
-            }
-            else if (!coordinator.SupportsGPUTimings())
-            {
-                reason = "デバイスが GPU 時間の計測に対応していません";
-            }
-            if (reason && !GApplicationLifecycleState.bDynamicResolutionWarningIssued)
-            {
-                LOG_WARNING("動的解像度を無効にします。%s", reason);
-                GApplicationLifecycleState.bDynamicResolutionWarningIssued = true;
-            }
+            frame.StopReason = "撮影中です";
         }
-
-        quality.SetDynamicResolutionAllowed(bHasTarget && !reason);
-        if (!bHasTarget || reason)
+        else if (coordinator.GetMainViewRenderer() == Rendering::RenderingMainViewRenderer::PathTracing)
         {
-            renderWorld.SetFrameGPUTimeCollectionEnabled(false);
-            if (frame.PreviousScale != 1.0f)
-            {
-                coordinator.SetDynamicRenderScale(1.0f);
-            }
-            return frame;
+            frame.StopReason = "主ビューがパストレーサーを使っています";
         }
+        else if (coordinator.AreGPUTimingSubscriptionsDisabled())
+        {
+            frame.StopReason = "--no-gpu-timing が指定されています";
+        }
+        else if (!coordinator.SupportsGPUTimings())
+        {
+            frame.StopReason = "デバイスが GPU 時間の計測に対応していません";
+        }
+        quality.SetDynamicResolutionAllowed(frame.StopReason == nullptr);
 
         Container::VariableArray<Rendering::DynamicResolutionSample> samples;
         if (quality.IsDynamicResolutionActive())
@@ -3496,7 +3474,8 @@ namespace NorvesLib::Core::Engine
                 }
             }
         }
-        const float scale = quality.UpdateDynamicResolution(frame.DisplayScale, coordinator.GetNextFrameNumber(), samples);
+        const float scale = quality.UpdateDynamicResolution(
+            coordinator.GetDisplayRenderScale(), coordinator.GetNextFrameNumber(), samples);
         renderWorld.SetFrameGPUTimeCollectionEnabled(quality.IsDynamicResolutionActive());
         coordinator.SetDynamicRenderScale(scale);
         return frame;
@@ -3504,13 +3483,20 @@ namespace NorvesLib::Core::Engine
 
     static void LogDynamicResolutionChange(const Rendering::RenderWorld& renderWorld, const DynamicResolutionFrame& frame)
     {
+        const auto& quality = NorvesLib::Core::GEngine.GetQualityManager();
+        const float targetGpuMs = quality.GetDynamicResolutionTargetGpuMs();
+        if (targetGpuMs > 0.0f && frame.StopReason && !GApplicationLifecycleState.bDynamicResolutionWarningIssued)
+        {
+            LOG_WARNING("動的解像度を無効にします。%s", frame.StopReason);
+            GApplicationLifecycleState.bDynamicResolutionWarningIssued = true;
+        }
+
         const auto& coordinator = renderWorld.GetRenderingCoordinator();
         const float scale = coordinator.GetDynamicRenderScale();
         if (scale == frame.PreviousScale)
         {
             return;
         }
-        const auto& quality = NorvesLib::Core::GEngine.GetQualityManager();
         Rendering::CameraProxy camera;
         Rendering::ViewportRect rect;
         uint32_t width = 0, height = 0;
@@ -3521,15 +3507,20 @@ namespace NorvesLib::Core::Engine
             height = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(height) * coordinator.GetRenderScale())));
         }
         const float gpuMs = quality.GetDynamicResolutionDecisionGpuMs();
-        if (gpuMs > 0.0f && frame.DisplayScale == coordinator.GetDisplayRenderScale())
+        if (gpuMs > 0.0f)
         {
             LOG_INFO("動的解像度の倍率 %g → %g（判定時の GPU 時間 %g ms、目標 %g ms、内部解像度 %u x %u）",
-                     frame.PreviousScale, scale, gpuMs, frame.TargetGpuMs, width, height);
+                     frame.PreviousScale, scale, gpuMs, targetGpuMs, width, height);
+        }
+        else if (targetGpuMs > 0.0f)
+        {
+            LOG_INFO("動的解像度の倍率を再設定しました %g → %g（目標 %g ms、内部解像度 %u x %u）",
+                     frame.PreviousScale, scale, targetGpuMs, width, height);
         }
         else
         {
-            LOG_INFO("動的解像度の倍率を再設定しました %g → %g（目標 %g ms、内部解像度 %u x %u）",
-                     frame.PreviousScale, scale, frame.TargetGpuMs, width, height);
+            LOG_INFO("目標 GPU 時間がないため動的解像度を停止しました。倍率 %g → %g（内部解像度 %u x %u）",
+                     frame.PreviousScale, scale, width, height);
         }
     }
 #endif
@@ -3779,7 +3770,7 @@ namespace NorvesLib::Core::Engine
 #endif
                         renderWorld.BeginFrame();
 #if NORVES_ENABLE_STATS
-                        // 保留中の表示設定を適用した後で、実際に反映された段だけを記録する。
+                        // ティアと表示設定を適用した後の目標と倍率を使う。
                         LogDynamicResolutionChange(renderWorld, resolution);
 #endif
                     }

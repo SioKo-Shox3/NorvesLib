@@ -305,7 +305,9 @@ namespace NorvesLib::Core::Rendering
             request.bHasHdrPresentation = request.HdrPresentation != m_RenderingCoordinator.GetHdrPresentation();
         }
 
-        if (request.bHasSize || request.bHasVSync || request.bHasRenderScale || request.bHasHdrPresentation)
+        const bool bApplyDisplayChanges = request.bHasSize || request.bHasVSync ||
+                                          request.bHasRenderScale || request.bHasHdrPresentation;
+        if (bApplyDisplayChanges)
         {
             WaitForRender();
             bRenderThreadQuiesced = true;
@@ -318,6 +320,8 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 取り出したティアはその時点で適用済みになるので、描画スレッドと GPU の完了を待ってから取り出す。
+        QualityTier pendingQualityTier = QualityTier::High;
+        bool bTierChanged = false;
         if (m_QualityManager != nullptr && m_QualityManager->HasPendingTier())
         {
             if (!bRenderThreadQuiesced)
@@ -325,17 +329,28 @@ namespace NorvesLib::Core::Rendering
                 WaitForRender();
                 bRenderThreadQuiesced = true;
             }
+            bTierChanged = m_QualityManager->ConsumePendingTier(pendingQualityTier);
+        }
 
-            QualityTier pendingQualityTier = QualityTier::High;
-            if (m_QualityManager->ConsumePendingTier(pendingQualityTier))
+        // 資源の確認とウォームアップにも、次のパケットと同じ内部解像度を使う。
+        if (m_QualityManager != nullptr && (bApplyDisplayChanges || bTierChanged))
+        {
+            const float scale = m_QualityManager->UpdateDynamicResolution(
+                m_RenderingCoordinator.GetDisplayRenderScale(), m_RenderingCoordinator.GetNextFrameNumber(), {});
+            m_RenderingCoordinator.SetDynamicRenderScale(scale);
+#if NORVES_ENABLE_STATS
+            SetFrameGPUTimeCollectionEnabled(m_QualityManager->IsDynamicResolutionActive());
+#endif
+        }
+
+        if (bTierChanged)
+        {
+            const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
+            NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
+                            GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
+            if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
             {
-                const bool bRebuild = m_RenderingCoordinator.ApplyQualityTier(m_QualityManager->GetSettings(pendingQualityTier));
-                NORVES_LOG_INFO("Rendering", "品質のティアを %s に切り替えました（資源の作り直し: %s）",
-                                GetQualityTierName(pendingQualityTier), bRebuild ? "あり" : "なし");
-                if (bRebuild && !m_RenderingCoordinator.RunWarmupFrames(QualityTierWarmupFrameCount))
-                {
-                    NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
-                }
+                NORVES_LOG_WARNING("Rendering", "品質のティアを切り替えた後のパイプラインのウォームアップを完了できませんでした");
             }
         }
 

@@ -68,7 +68,8 @@ namespace NorvesLib::Core::Rendering
         // 正の目標は全ティアに優先する。0 で表の値に戻す。
         void SetDynamicResolutionTargetOverride(float targetGpuMs);
         void SetDynamicResolutionAllowed(bool bAllowed);
-        // BeginFrame の直前に、完了した標本をフレーム番号の昇順で渡す。停止中は 1.0 を返す。
+        // パケットの確保前に、完了した標本をフレーム番号の昇順で渡す。ティアや表示設定の適用直後は空の配列を渡す。
+        // 許可または目標がなければ 1.0 を返す。使える段が 1 つなら GPU 時間を集めず、その倍率を返す。
         float UpdateDynamicResolution(float displayScale, uint64_t nextFrameNumber,
                                       const Container::VariableArray<DynamicResolutionSample>& samples);
         bool IsDynamicResolutionActive() const;
