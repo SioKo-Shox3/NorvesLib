@@ -70,6 +70,28 @@ def _tile_path(level, x, y):
     return f"z{level}/{x}_{y}.png"
 
 
+def tile_files(manifest):
+    """目録全体の段・列・行を確かめ、番号だけから出力ファイル名を組み立てる。"""
+    if (not isinstance(manifest, dict) or type(manifest.get("version")) is not int
+            or manifest["version"] != 1 or not isinstance(manifest.get("levels"), list)):
+        raise ValueError("目録の版または段の一覧が正しくありません。")
+    paths = []
+    for level in manifest["levels"]:
+        if not isinstance(level, dict) or not isinstance(level.get("tiles"), list):
+            raise ValueError("段にタイルの一覧がありません。")
+        index = level.get("level")
+        if type(index) is not int or index < 0:
+            raise ValueError("段の番号は 0 以上の整数にしてください。")
+        for tile in level["tiles"]:
+            if not isinstance(tile, dict):
+                raise ValueError("タイルの形式が正しくありません。")
+            x, y = tile.get("x"), tile.get("y")
+            if any(type(n) is not int or n < 0 for n in (x, y)):
+                raise ValueError("タイルの列と行は 0 以上の整数にしてください。")
+            paths.append(f"tiles/{_tile_path(index, x, y)}")
+    return paths
+
+
 def build_tile_manifest(rgba, region, base_width, base_height, tile_size=512):
     """目録と、目録順に出力先の相対パスと画素を返すイテレータを作る。"""
     validate_region(region)
