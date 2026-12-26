@@ -19794,3 +19794,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 露出を掛けた後の誤差を合否に入れない理由: 青の強い色で OCIO の変換の結果が急に変わり、65³ の格子の配置を 99 通り試しても、白 80〜500 nit の全部で 8 段以内になるものは無かった（最も小さいもので 51.1 段）。今の LUT では、白が 150・160・190〜250 nit のとき、青の強い一部の色が最大 56.9 段ずれる。
 
 - G19-GR125-HDR-LUT 要起票: 新規チェックアウトで `python Scripts/BakeAcesOutputLut.py --verify` を実行すると、SDR 用の処理が削除済みの `Test/Core/Rendering/Baselines/RenderingValidation/` 配下の3ファイルを照合して失敗します。変更前からの問題です。
+- U1 AO の標本数・霧の歩数・LOD のバイアスを定数バッファと設定の口から渡し、品質の表にそろえる: 着地(直し 1 回)

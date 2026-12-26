@@ -264,7 +264,7 @@ namespace NorvesLib::Core::Rendering
      * 0 番はそのフレームの媒質、1 番は検査用の割り振り（FrameCaptureAtmosphereTestMedia）。
      */
     inline constexpr uint32_t FrameCaptureAtmosphereMediumCount = 2u;
-    /** @brief 霧と空気遠近を一緒に積む視線の歩数（Common/VolumetricsCommon.glsl の kAtmosphereSteps と同じ。書き出しに記録する） */
+    /** @brief 霧と空気遠近を一緒に積むときの既定の歩数。大気の書き出しでは常にこの値を使い、march_steps に記録する。 */
     inline constexpr uint32_t VolumetricsAtmosphereMarchSteps = 32u;
 
     /** @brief 大気の書き出しの視線の種類 */

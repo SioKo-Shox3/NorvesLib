@@ -56,7 +56,7 @@ const float kLightJitterAdvance = 0.61803398875;
 // 行き来する歩の細部の有無がフレームごとに切り替わり、雲の縁が画素ごとにちらつく
 const float kDetailFadeStart = 30000.0;
 const float kDetailFadeEnd = 60000.0;
-// 雲までの区間の空気遠近を積む歩数（VolumetricsCommon.glsl の kAtmosphereSteps と同じ中点則）
+// 雲までの空気遠近は歩数を固定し、VolumetricsCommon.glsl の大気の書き出しと同じく各区間の中点で評価する。
 const int kCloudAerialSteps = 32;
 // 透過率がこれを下回ったら進むのをやめる
 const float kMinTransmittance = 0.01;
