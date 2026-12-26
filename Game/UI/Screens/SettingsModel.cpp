@@ -109,7 +109,48 @@ namespace Game::UI
             }
             return kLanguageCount;
         }
+
+        bool TryActivateLanguage(StringTable& strings, Container::AnsiStringView code)
+        {
+            if (strings.SetActiveLanguage(code))
+            {
+                return true;
+            }
+            const Asset::AssetFileReader reader;
+            return strings.LoadLanguage(code, reader) && strings.SetActiveLanguage(code);
+        }
     } // namespace
+
+    void ApplySavedLanguage(const SettingsStore* store, StringTable& strings)
+    {
+        const auto saved = store ? Container::AnsiStringView(store->Get().Language) : Container::AnsiStringView{};
+        if (!saved.empty() && saved != strings.GetActiveLanguage())
+        {
+            const size_t index = FindLanguage(saved);
+            if (index == kLanguageCount)
+            {
+                NORVES_LOG_WARNING("SettingsModel", "保存した言語には対応していません。");
+            }
+            else if (!TryActivateLanguage(strings, kLanguages[index].Code))
+            {
+                NORVES_LOG_WARNING("SettingsModel", "保存した言語「%s」に切り替えられませんでした。", kLanguages[index].Code);
+            }
+
+            // Canvas を作らない起動では、UI の初期化で既定の言語が選ばれない。
+            const auto defaultLanguage = UiSystemInitDesc{}.DefaultLanguage;
+            if (strings.GetActiveLanguage().empty() && saved != defaultLanguage)
+            {
+                TryActivateLanguage(strings, defaultLanguage);
+            }
+        }
+
+#if NORVES_ENABLE_LOGGING
+        const auto active = strings.GetActiveLanguage();
+        const auto language = active.empty() ? Container::AnsiStringView("none") : active;
+        NORVES_LOG_INFO("SettingsModel", "UI_LANGUAGE language=%.*s source=%s",
+                        static_cast<int>(language.size()), language.data(), !saved.empty() && saved == active ? "saved" : "default");
+#endif
+    }
 
     void SettingsModel::Attach(SettingsStore* store, UiSystem& ui, StringTable& strings)
     {
@@ -299,15 +340,10 @@ namespace Game::UI
         const size_t next = current == kLanguageCount ? 0 : (current + step) % kLanguageCount;
         const char* code = kLanguages[next].Code;
 
-        // 読み込み済みならそのまま切り替えられる。未読み込みのときだけ資産を読む。
-        if (!m_Strings->SetActiveLanguage(code))
+        if (!TryActivateLanguage(*m_Strings, code))
         {
-            const Asset::AssetFileReader reader;
-            if (!m_Strings->LoadLanguage(code, reader) || !m_Strings->SetActiveLanguage(code))
-            {
-                NORVES_LOG_WARNING("SettingsModel", "言語を「%s」に切り替えられませんでした。", code);
-                return false;
-            }
+            NORVES_LOG_WARNING("SettingsModel", "言語を「%s」に切り替えられませんでした。", code);
+            return false;
         }
 
         if (m_Store->Get().Language != code)
