@@ -34,8 +34,10 @@ namespace NorvesLib::Core::Rendering
             float fadeEnd = FadeEndMeters;
             float farWeight = FarWeight;
             float padding = 0.0f;
+            float depthRange[2];
+            float depthRangePadding[2] = {};
         };
-        static_assert(sizeof(OutlineParams) == 112);
+        static_assert(sizeof(OutlineParams) == 128);
 
         RHI::DescriptorSetDesc CreateOutlineLayout()
         {
@@ -258,13 +260,16 @@ namespace NorvesLib::Core::Rendering
         const float base = outline.Mode == AccessibilityOutlineMode::Strong ? StrongAmount : SubtleAmount;
         params.baseAmount = base * outline.Strength;
         params.widthPx = outline.WidthPx;
+        const auto viewport = context.GetActiveLocalViewport();
+        params.depthRange[0] = viewport.minDepth;
+        params.depthRange[1] = viewport.maxDepth;
 
         const auto allocation = frame->AllocateConstants(params);
         const auto descriptor = frame->AllocateDescriptorSet(m_DescriptorSetLayout);
         if (!allocation.IsValid() || !descriptor.IsValid())
         {
             NORVES_LOG_ERROR("HighlightOutlinePass", "輪郭の定数か記述子セットを借りられませんでした");
-            context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, context.GetActiveLocalViewport(),
+            context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport,
                                           context.GetActiveLocalScissor(), nullptr, nullptr);
             return;
         }
@@ -278,7 +283,7 @@ namespace NorvesLib::Core::Rendering
         set->BindSampler(2, m_PointSampler);
         set->BindConstantBuffer(3, allocation.Buffer, allocation.GetOffset32(), allocation.GetSize32());
         set->Update();
-        context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, context.GetActiveLocalViewport(),
+        context.EnqueueFullscreenPass(m_RenderPass, m_Framebuffer, viewport,
                                       context.GetActiveLocalScissor(), m_Pipeline, set);
     }
 }

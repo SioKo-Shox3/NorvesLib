@@ -22,6 +22,7 @@ layout(std140, set = 0, binding = 3) uniform OutlineParams
     float fadeEnd;
     float farWeight;
     float padding;
+    vec2 depthRange;
 } params;
 
 const vec3 Rec709 = vec3(0.2126, 0.7152, 0.0722);
@@ -79,7 +80,8 @@ float DistanceFade(NearestTarget nearest)
     }
 
     vec2 uv = (vec2(nearest.pixel) + 0.5) / params.maskSize;
-    vec4 view = params.inverseProjection * vec4(uv * 2.0 - 1.0, nearest.depth, 1.0);
+    float depth = (nearest.depth - params.depthRange.x) / (params.depthRange.y - params.depthRange.x);
+    vec4 view = params.inverseProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
     float d = length(view.xyz / view.w);
     float t = clamp((d - params.fadeStart) / (params.fadeEnd - params.fadeStart), 0.0, 1.0);
     return mix(1.0, params.farWeight, t);
