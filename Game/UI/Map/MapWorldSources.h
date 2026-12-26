@@ -20,7 +20,8 @@ namespace Game::UI::Map
         double YawDegrees = 0.0;
     };
 
-    // 根から深さ優先で最初に見つけた、有効な追従対象の位置と向きを返す。
+    // 使用中の腕の追従対象の位置と向きを返す。使用中の腕がなければ最初の有効な腕を使う。
+    // 使用中の腕が複数あれば FollowCameraComponent を優先し、次にカメラの描画順、最後に走査順で選ぶ。
     // 対象が見つからないか、位置が非有限なら out を変えずに false を返す。
     bool FindMapPlayerPose(const NorvesLib::Core::World& world, MapPlayerPose& out);
 
