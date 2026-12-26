@@ -18872,3 +18872,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
   - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
+
+- U1 セーブの一覧の判定に、ロードと同じ「今のゲームに適用できるか」の確認を足す: 着地(直し 0 回)
+## G15-GR68-GAME-SCREENS-P1 セーブの一覧の判定をロードとそろえる 完了（2026-12-26、run 20261226-064822・反復 1）
+- Done:
+  - `ReadSaveSlotSummaries` が状態のストアを受け取り、選んだ進行データを `FromJson` で読んだ後、ロードと「つづきから」が使う `Session::CanApplyProgressSaveData` で確かめるようにした。台帳の保存対象に無いキー・型の違う値・適用できない撃破状態を含むスロットは `Unreadable` になり、「読み込めないセーブデータ」と出て、ロードの行は選べない。
+  - ストアは `SaveLoadController::ReadSummaries` から、`GameApplicationHandler::ConsumeSavePayload` と同じ `GEngine.GetGameStateStore()` を渡す。
+- 証拠: `.harness/runs/20261226-064822/G15-GR68-GAME-SCREENS-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 2 つの .cpp のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 台帳（`Assets/Data/state_keys.json`）に無いキーを含むセーブがあるとき、ロードの一覧でその行が「読み込めないセーブデータ」と出て選べないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 適用できないセーブには新しい状態や文言を足さず、既存の `Unreadable` を使った。セーブの一覧では、これまでの読めないスロットと同じく、確認のうえ上書きできる。
+  - 既知の限界: 手動のスロットに有効な主ファイルもバックアップも無いとき、「つづきから」は自動保存に切り替えて再開できるが、一覧は手動のセーブだけを見るので空きか読み込めないと出る（以前からの方針のまま）。

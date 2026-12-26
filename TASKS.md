@@ -11508,7 +11508,7 @@ TASK にした理由（判断の根拠）:
 - notes: ロードマップ 1786 行は「各項目の適用は GR72（音量）・GR03（キー割当）・GR69（言語）が購読して行う」と書く。G8-GR76-SETTINGS も、言語の適用を GR69 の側へ回している。音量は起動時に `ApplyUserVolumes`（`GameApplicationHandler.cpp` の設定の読み込みの後）で当てているが、言語を当てる処理はどこにも無い。`UiSystem::Initialize`（`UiSystem.cpp:71-78`）は、言語がまだ決まっていないときだけ `UiSystemInitDesc::DefaultLanguage`（既定 `"ja"`）を読む。言語を選び直す処理と UI の初期化のどちらが先に走るかは、実装で確かめる。対応している言語の一覧は `SettingsModel.cpp` の `kLanguages` を共用する。今は `ja` だけなので見た目は変わらないが、2 つ目の言語を足すと、選んだ言語が次の起動で戻ってしまう。
 
 ## G15-GR68-GAME-SCREENS-P1: セーブの一覧で、今のゲームに適用できないセーブを「使用中（ロードできる）」と出さない
-- status: todo
+- status: done
 - effort: high
 - done-when: (1) `ReadSaveSlotSummaries`（`Game/UI/Screens/SaveSlotSummary.cpp`。`FromJson` の後の 107〜112 行あたり）に、ロードと同じ判定 `Session::CanApplyProgressSaveData`（`Game/Session/GameSession.cpp:26`）を入れる。ゲームの状態を保存する対象の一覧に無いキーを含むスロット、型の違う値を含むスロット、撃破状態を適用できないスロットは、`ESaveSlotState::Used` にしない（`Unreadable` か、既存の文字列表のキーを使う別の状態にする）。(2) 一覧でロードできると出るスロットと、選んで確定したときに `GameApplicationHandler::ConsumeSavePayload` が受け付けるスロットを一致させる。「つづきから」の判定（`GameSession::RefreshContinueAvailability`）とも一致させる。(3) Game が Debug でビルドできる（verify のコマンドが exit 0）。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
