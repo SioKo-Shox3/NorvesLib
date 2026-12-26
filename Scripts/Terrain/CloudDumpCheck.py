@@ -63,7 +63,7 @@ LIGHT_JITTER_ADVANCE = 0.61803398875
 # 細部で縁を削る強さを視線の距離で 1 から 0 へ下げる区間(m)（kDetailFadeStart・kDetailFadeEnd）
 DETAIL_FADE_START = 30000.0
 DETAIL_FADE_END = 60000.0
-# 雲までの区間の空気遠近を積む歩数（kCloudAerialSteps。VolumetricsCommon.glsl の kAtmosphereSteps と同じ中点則）
+# 雲までの空気遠近は CloudLayerCommon.glsl の kCloudAerialSteps と同じ歩数で、大気の書き出しと同じ中点則を使う。
 AERIAL_STEPS = 32
 MIN_TRANSMITTANCE = 0.01
 DENSITY_THRESHOLD = 0.001
