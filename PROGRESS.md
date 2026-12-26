@@ -19907,3 +19907,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
   - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
 - U29 別名のログに起動時刻を足し、前回の判定の例外を場所ごとに受け、log= の長さの上限を .session の 16 KiB だけにする: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 5 回目(2026-12-26、run 20261226-122130 の反復 1、完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(衝突は `PROGRESS.md` の 1 か所で、両方の節を残した)。そのうえで評価の指摘 3 件を直した。(a) 別名で開くログの名前を `<名前>-<プロセスID>-<起動時刻>.<拡張子>` にした(`WindowsEntryPoint.cpp`。起動時刻は `Platform::GetCrashUtcFileTime()` の値の 10 進)。プロセス ID が前回と同じでも、前回の別名のログと名前が重ならない。(b) 前回の判定の例外を、場所ごとに受けるようにした(`CrashSession.cpp`)。`.session` の読み取りで例外が出た候補だけを読めなかったものとし、もう片方で前回を選ぶ。前回のログの確認と読み取りで例外が出たらログは写さず、`session.txt` の退避と今回の `.session` の書き込みを続ける。退避と書き込みの例外は、書けなかったときと同じく一時フォルダでやり直す。(c) `PreviousSessionInfo::LogPath` を `.session` の上限と同じ 16 KiB にし、書く側は `.session` の全体が 16 KiB 以下かだけで判定する。(d) `CrashSession.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-122130/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 人が実機で見るときの見どころ。指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを 2 回起動すると、ログが `Game-<プロセスID>-<起動時刻>.log` の名前で起動ごとに別のファイルにでき、元の `Game.log` も残る。例外が出たときの動き(メモリが足りないときなど)と、長いパスの `log=` は実機で起こしにくいので、コードを読んで確かめた。採った判断: 2 つの `.session` が同じファイルかの比較で例外が出た起動も、前回を判定できないもの(今回のログは別名)にした。前回のログの確認や読み取りで例外が出たときは、ログを写す必要が無いとは確かめられないので `bPreviousLogSaved` を false にした。既知の限界: プロセス ID と起動時刻が両方一致する別名のログは上書きする。ログのパスを書くと `.session` が 16 KiB を超えるときは `log=` が空になり、次の起動でそのログを退避できない。
