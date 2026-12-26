@@ -18622,7 +18622,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 長辺が 2048 を超える地図を作って cook したシーンで地図の画面を開き、ズームを動かしたときに、縮小版の上へ細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048 以下なので、この経路を通らない。
 - Next: G15-GR70-MAP-CHECK。
 
-- G15-GR70-MAP-PYRAMID 要起票: 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
+- G15-GR70-MAP-PYRAMID 起票済み(G15-GR70-MAP-CHECK-P1): 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
 - U6 合成で入力を消さないようにし、地域名なしの従来の呼び方を戻す: 着地(直し 0 回)
 - U7 見えるタイルが上限を超えるときも枚数の上限を守る: 着地(直し 0 回)
 
@@ -18636,3 +18636,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes(G15-GR70-MAP-PYRAMID): 合成の確かめは、OpenCV が無いので Pillow と NumPy の代わりの `cv2` を一時フォルダに置いて動かした。本物の OpenCV と `BuildMap.ps1` では動かしていない。タイルの上限の動きはコードを追って確かめただけで、Game は起動していない。試験は決まりどおり作らず回していない。
 - 採った判断: 地域名を省略したときに前回の `map_tiles.json` が残っていれば、消さずに注意を表示して報告に書く。
 - Next: G15-GR70-MAP-CHECK-P1。
+
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-045415・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの完了条件に対して verify 2 本を今の実行枠で回し、done にした。実装は U1〜U7 で着地済み（上の 3 つの節）。
+- 証拠: `.harness/runs/20261226-045415/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- 外したタイルの GPU メモリを返すことは、この項目の完了条件から外れた。`Library/Core` に足す API と、上限を超えて外した読み込み済みのタイルは `G15-GR70-MAP-CHECK-P1` が、読み込みの途中で外したタイルと上限 0 のときに捨てるタイルは続きの `G15-GR70-MAP-PYRAMID-P1` が受け持つ。どちらも統合ブランチの `TASKS.md` に起票済み。
+- Notes(G15-GR70-MAP-PYRAMID): 上の 2 つが終わるまでは、外したタイルの GPU メモリが資源の一括消去まで残る。既定の上限（64 枚）で問題が出るのは 4096² を超える地図だけ。本物の OpenCV での地図の合成全体と `BuildMap.ps1` は、この機械に OpenCV と PowerShell が無いので動かしていない。Game は起動しておらず、試験は決まりどおり作らず回していない。
+- 人が見るときの見どころ: 長辺が 2048 px を超える地図のシーンで地図の画面を開いてズームとパンを動かし、縮小版の上に細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048² 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK-P1、その後に G15-GR70-MAP-PYRAMID-P1。
