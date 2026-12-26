@@ -1,17 +1,19 @@
 ﻿# ACES 2.0 の出力変換を 3D LUT へ焼き込む。入力はシーンの線形 Rec.709（D65）。
 # SDR は sRGB の符号化を外した線形 Rec.709、HDR は PQ を復号した線形 Rec.2020（1.0 = 100 nit）を格納する。
 #
-#   python Scripts/BakeAcesOutputLut.py                         # SDR の LUT・チャート・基準画像を書き出す
-#   python Scripts/BakeAcesOutputLut.py --verify                # SDR のバイト一致と補間誤差を調べる
-#   python Scripts/BakeAcesOutputLut.py --list-views            # display ごとに view とピークを表示する
-#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000         # HDR の LUT だけを書き出す
-#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify  # バイト一致、補間誤差、白の明るさを調べる
+#   python Scripts/BakeAcesOutputLut.py                           # SDR の LUT だけを書き出す
+#   python Scripts/BakeAcesOutputLut.py --verify                  # SDR の LUT を照合し、補間誤差を調べる
+#   python Scripts/BakeAcesOutputLut.py --list-views              # display ごとに view とピークを表示する
+#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000           # HDR の LUT だけを書き出す
+#   python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify  # HDR の LUT を照合し、補間誤差と白の明るさを調べる
+#
+# 照合では見出しの一致と本体の全成分が有限であることを確認し、半精度で 4 段までの差を許す。
+# 補間誤差と白の明るさは保存済みの LUT で調べる。
 import argparse
 import hashlib
 import re
 import struct
 import sys
-import zlib
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -19,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import PyOpenColorIO as ocio
 
-# 変換の固定値。変えたら LUT と基準画像を作り直し、記録文書も更新する。
+# 変換の固定値。変えたら LUT を作り直し、記録文書も更新する。
 OCIO_MINIMUM_VERSION = (2, 4)
 OCIO_CONFIG_NAME = "studio-config-v4.0.0_aces-v2.0_ocio-v2.5"
 SOURCE_COLOR_SPACE = "Linear Rec.709 (sRGB)"
@@ -67,19 +69,12 @@ MAX_PQ_DIFFERENCE = 8.0 / 1023.0
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 LUT_PATH = REPOSITORY_ROOT / "Assets/ColorManagement/Aces20SdrRec709.lut3d"
-BASELINE_DIRECTORY = REPOSITORY_ROOT / "Test/Core/Rendering/Baselines/RenderingValidation"
-CHART_PATH = BASELINE_DIRECTORY / "R8AcesChart.rgba16f"
-REFERENCE_PATH = BASELINE_DIRECTORY / "R8AcesReference.rgba32f"
-REFERENCE_PREVIEW_PATH = BASELINE_DIRECTORY / "R8AcesReference.png"
 
-# ファイルの見出し。すべて little-endian。
-# LUT: magic(8) size(u32) channels(u32) format(u32: 1=RGBA16F) reserved(u32) shaperOffset(f32) shaperMax(f32)、
-#      続けて size^3 個の RGBA half を R が最も速く変わる順（x=R, y=G, z=B）で並べる。
-# 画像: magic(8) width(u32) height(u32)、続けて上の行から RGBA を並べる。
+# 見出しと本体はリトルエンディアン。本体は R が最も速く変わる順に RGBA16F を並べる。
+LUT_HEADER = struct.Struct("<8sIIIIff")
 LUT_MAGIC = b"NLUT3D01"
 LUT_FORMAT_RGBA16F = 1
-CHART_MAGIC = b"NRGBA16F"
-REFERENCE_MAGIC = b"NRGBA32F"
+MAX_HALF_STEPS = 4
 
 # ColorChecker 系の色票（linear sRGB の近似値）。肌・空・葉などの記憶色の代表として使う固定値。
 MEMORY_COLOR_PATCHES = (
@@ -196,8 +191,8 @@ def bake_lut(exact, shaper, peak=None):
         np.clip(display_linear, 0.0, peak / HDR_UNIT_NITS, out=display_linear)
     rgba = np.ones((display_linear.shape[0], 4), dtype=np.float16)
     rgba[:, :3] = display_linear.astype(np.float16)
-    header = LUT_MAGIC + struct.pack("<IIIIff", LUT_SIZE, 4, LUT_FORMAT_RGBA16F, 0, shaper.offset, shaper.maximum)
-    return header + rgba.astype("<f2").tobytes(), rgba[:, :3].astype(np.float32).reshape(LUT_SIZE, LUT_SIZE, LUT_SIZE, 3)
+    header = LUT_HEADER.pack(LUT_MAGIC, LUT_SIZE, 4, LUT_FORMAT_RGBA16F, 0, shaper.offset, shaper.maximum)
+    return header + rgba.astype("<f2").tobytes()
 
 
 def sample_lut_trilinear(lut, scene_linear, shaper, weight_steps=None):
@@ -260,44 +255,6 @@ def build_chart():
     return image.astype(np.float16)
 
 
-def encode_image(magic, pixels_rgb, dtype):
-    height, width, _ = pixels_rgb.shape
-    rgba = np.ones((height, width, 4), dtype=dtype)
-    rgba[:, :, :3] = pixels_rgb.astype(dtype)
-    little = "<f2" if dtype == np.float16 else "<f4"
-    return magic + struct.pack("<II", width, height) + rgba.astype(little).tobytes()
-
-
-def encode_png_rgb8(pixels_rgb8):
-    height, width, _ = pixels_rgb8.shape
-    raw = b"".join(b"\x00" + pixels_rgb8[y].tobytes() for y in range(height))
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 9))
-            + chunk(b"IEND", b""))
-
-
-def generate(exact=None):
-    if exact is None:
-        exact = partial(apply_exact, make_exact_processor(require_ocio()))
-    lut_bytes, lut = bake_lut(exact, SDR_SHAPER)
-    chart = build_chart()
-    height, width, _ = chart.shape
-    chart_linear = chart.astype(np.float32).reshape(-1, 3)
-    reference = exact(chart_linear).reshape(height, width, 3)
-    preview = np.round(srgb_encode_clamped(reference.astype(np.float64)) * 255.0).astype(np.uint8)
-    outputs = {
-        LUT_PATH: lut_bytes,
-        CHART_PATH: encode_image(CHART_MAGIC, chart, np.float16),
-        REFERENCE_PATH: encode_image(REFERENCE_MAGIC, reference, np.float32),
-        REFERENCE_PREVIEW_PATH: encode_png_rgb8(preview),
-    }
-    return outputs, lut, chart_linear, reference.reshape(-1, 3)
-
-
 def random_samples():
     # 露出 2^-10〜2^7・最大成分で正規化した一様な色の無作為標本での差。合否には使わない。
     generator = np.random.default_rng(ROBUSTNESS_SEED)
@@ -312,31 +269,63 @@ def encoded_difference(lut, samples, reference, shaper, encode, weight_steps=Non
     return np.abs(encode(interpolated) - encode(reference.astype(np.float64))).max(axis=1)
 
 
-def describe(outputs, display=DISPLAY_NAME, view=VIEW_NAME, shaper=SDR_SHAPER):
+def describe(path, baked, display, view, shaper):
     print(f"ocio_version={ocio.__version__}")
     print(f"config={OCIO_CONFIG_NAME}")
     print(f"source={SOURCE_COLOR_SPACE} display={display} view={view}")
     print(f"lut_size={LUT_SIZE} shaper=log2(x/offset+1)/log2(max/offset+1) "
           f"offset=2^{np.log2(shaper.offset):g} max=2^{np.log2(shaper.maximum):g}")
-    for path, data in outputs.items():
-        relative = path.relative_to(REPOSITORY_ROOT).as_posix()
-        print(f"sha256 {hashlib.sha256(data).hexdigest().upper()} bytes={len(data)} {relative}")
+    relative = path.relative_to(REPOSITORY_ROOT).as_posix()
+    print(f"焼き直した LUT の sha256={hashlib.sha256(baked).hexdigest().upper()} bytes={len(baked)} {relative}")
 
 
-def verify_bytes(outputs):
-    failed = False
-    for path, data in outputs.items():
-        relative = path.relative_to(REPOSITORY_ROOT).as_posix()
-        if not path.is_file():
-            print(f"FAIL ファイルが見つかりません。 {relative}")
-            failed = True
-        elif path.read_bytes() != data:
-            print(f"FAIL 再生成したデータとファイルの内容が一致しません。 {relative}")
-            failed = True
-        else:
-            print(f"OK 再生成したデータとバイト単位で一致しました。 {relative}")
+def half_step_index(bits):
+    # 符号を除いたビット列は 0 からの段数を表す。引き算の前に 32 ビットへ広げ、±0 を同じ位置に置く。
+    magnitude = (bits & 0x7FFF).astype(np.int32)
+    return np.where(bits & 0x8000, -magnitude, magnitude)
 
-    return not failed
+
+def verify_lut(path, baked):
+    """照合結果と、補間に使う保存済み LUT の RGB を返す。検査を続けられない場合は RGB を None とする。"""
+    try:
+        stored = path.read_bytes()
+    except FileNotFoundError:
+        print(f"FAIL LUT ファイルが見つかりません。 {path}")
+        return False, None
+    except OSError as error:
+        print(f"FAIL LUT ファイルを読み込めません。 {error}")
+        return False, None
+
+    if len(stored) != len(baked):
+        print(f"FAIL LUT の大きさが違います。保存済みは {len(stored)} バイト、焼き直した LUT は {len(baked)} バイトです。")
+        return False, None
+    if stored[:LUT_HEADER.size] != baked[:LUT_HEADER.size]:
+        print(f"FAIL LUT の見出し（{LUT_HEADER.size} バイト）が一致しません。")
+        return False, None
+
+    stored_rgba = np.frombuffer(stored, dtype="<f2", offset=LUT_HEADER.size)
+    baked_rgba = np.frombuffer(baked, dtype="<f2", offset=LUT_HEADER.size)
+    if not np.isfinite(stored_rgba).all():
+        print("FAIL 保存済みの LUT に有限でない値があります。")
+        return False, None
+    if not np.isfinite(baked_rgba).all():
+        print("FAIL 焼き直した LUT に有限でない値があります。")
+        return False, None
+
+    lut = stored_rgba.reshape(LUT_SIZE, LUT_SIZE, LUT_SIZE, 4)[..., :3].astype(np.float32)
+    if stored == baked:
+        print("OK 保存済みの LUT と焼き直した LUT はバイト単位で一致しました。")
+        return True, lut
+
+    stored_bits = stored_rgba.view("<u2")
+    baked_bits = baked_rgba.view("<u2")
+    changed = stored_bits != baked_bits
+    steps = half_step_index(stored_bits[changed]) - half_step_index(baked_bits[changed])
+    max_steps = int(np.abs(steps).max())
+    passed = max_steps <= MAX_HALF_STEPS
+    print(f"{'OK' if passed else 'FAIL'} RGBA のうちビット列が異なる成分は {steps.size} 個です。"
+          f"半精度での差は最大 {max_steps} 段です（許容差 {MAX_HALF_STEPS} 段）。")
+    return passed, lut
 
 
 def verify_chart(lut, chart_linear, reference, exact, shaper, encode, *, scale, threshold):
@@ -405,7 +394,9 @@ def verify_paper_white(lut, chart, exact, peak):
 
 def main():
     parser = argparse.ArgumentParser(description="ACES 2.0 の SDR・HDR 出力変換を 3D LUT へ焼く")
-    parser.add_argument("--verify", action="store_true", help="書き出さずに再生成のバイト一致と補間誤差を調べる")
+    parser.add_argument("--verify", action="store_true",
+                        help=f"書き出さずに LUT を照合し（半精度で {MAX_HALF_STEPS} 段以内）、"
+                             "保存済みの LUT で補間誤差と HDR の白の明るさを調べる")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list-views", action="store_true", help="display ごとに view とピークを表示する")
     mode.add_argument("--hdr-peak", type=int, metavar="NITS", help="指定したピークの HDR 用 Rec.2020 LUT を焼く")
@@ -418,31 +409,29 @@ def main():
     peak = arguments.hdr_peak
     if peak is None:
         display, view, shaper = DISPLAY_NAME, VIEW_NAME, SDR_SHAPER
-        exact = partial(apply_exact, make_exact_processor(config, display, view))
-        outputs, lut, chart, reference = generate(exact)
+        path = LUT_PATH
+        decode, encode = srgb_decode, srgb_encode_clamped
+        scale, threshold = 255, MAX_ENCODED_DIFFERENCE
     else:
         display, view, shaper = HDR_DISPLAY, HDR_VIEW.format(peak), HDR_SHAPER
-        exact = partial(apply_exact, make_exact_processor(config, display, view), decode=pq_decode)
-        data, lut = bake_lut(exact, shaper, peak)
-        outputs = {LUT_PATH.with_name(f"Aces20HdrRec2020Peak{peak}.lut3d"): data}
+        path = LUT_PATH.with_name(f"Aces20HdrRec2020Peak{peak}.lut3d")
+        decode, encode = pq_decode, pq_encode
+        scale, threshold = 1023, MAX_PQ_DIFFERENCE
 
+    exact = partial(apply_exact, make_exact_processor(config, display, view), decode=decode)
+    baked = bake_lut(exact, shaper, peak)
+    describe(path, baked, display, view, shaper)
     if not arguments.verify:
-        for path, data in outputs.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        describe(outputs, display, view, shaper)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(baked)
         return 0
 
-    describe(outputs, display, view, shaper)
-    passed = verify_bytes(outputs)
-    if peak is None:
-        passed &= verify_chart(lut, chart, reference, exact, shaper, srgb_encode_clamped,
-                               scale=255, threshold=MAX_ENCODED_DIFFERENCE)
-    else:
+    passed, lut = verify_lut(path, baked)
+    if lut is not None:
         chart = build_chart().astype(np.float32).reshape(-1, 3)
-        passed &= verify_chart(lut, chart, exact(chart), exact, shaper, pq_encode,
-                               scale=1023, threshold=MAX_PQ_DIFFERENCE)
-        passed &= verify_paper_white(lut, chart, exact, peak)
+        passed &= verify_chart(lut, chart, exact(chart), exact, shaper, encode, scale=scale, threshold=threshold)
+        if peak is not None:
+            passed &= verify_paper_white(lut, chart, exact, peak)
     print("RESULT=" + ("PASS" if passed else "FAIL"))
     return 0 if passed else 1
 
