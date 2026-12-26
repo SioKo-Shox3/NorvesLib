@@ -877,6 +877,7 @@ namespace NorvesLib::Core::Component
         }
         range.bCreated = true;
         range.WrittenVersion = m_ContentVersion;
+        range.Highlight = m_OwnerHighlight;
         BindRangeMeshTable(range);
         ++m_CreatedRanges;
         m_CreatedRows += range.RowCount;
@@ -936,6 +937,7 @@ namespace NorvesLib::Core::Component
             --m_StaleRanges;
         }
         target.WrittenVersion = m_ContentVersion;
+        target.Highlight = m_OwnerHighlight;
         BindRangeMeshTable(target);
     }
 
@@ -1089,7 +1091,7 @@ namespace NorvesLib::Core::Component
         outProxy.SceneSlot = slot->Value;
         outProxy.Tint = instance->Tint;
         outProxy.VariationSeed = instance->VariationSeed;
-        outProxy.Highlight = m_OwnerHighlight;
+        outProxy.Highlight = m_Ranges[row / kRangeRows].Highlight;
         return true;
     }
 
@@ -1222,7 +1224,7 @@ namespace NorvesLib::Core::Component
                                      range.bCreated ? 1u : 0u);
                     continue;
                 }
-                // 公開中の範囲は全行がそろっている: 行が生きていて、描ける全行の proxy が行の値と一致する
+                // 公開中の範囲は全行がそろっている: 行が生きていて、描ける全行の proxy が行と範囲の値に一致する
                 Rendering::MegaGeometryProxy expected;
                 const MeshTable *meshes = FindMeshTable(range.MeshGeneration);
                 for (uint32_t row = range.FirstRow; row < range.FirstRow + range.RowCount; ++row)
@@ -1264,9 +1266,9 @@ namespace NorvesLib::Core::Component
                         std::memcmp(&actual->WorldTransform, &expected.WorldTransform, sizeof(expected.WorldTransform)) != 0 ||
                         actual->bCastShadow != expected.bCastShadow || actual->bSkyMapProxy != expected.bSkyMapProxy ||
                         actual->Tint != expected.Tint ||
-                        actual->VariationSeed != expected.VariationSeed)
+                        actual->VariationSeed != expected.VariationSeed || actual->Highlight != expected.Highlight)
                     {
-                        NoteAuditFailure(audit, "散布 %u の公開中の範囲 %u の行 %u の proxy が行の値と違う", m_BatchId, rangeIndex,
+                        NoteAuditFailure(audit, "散布 %u の公開中の範囲 %u の行 %u の proxy が行と範囲の値に一致しない", m_BatchId, rangeIndex,
                                          row);
                         break;
                     }

@@ -18836,3 +18836,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 輪郭を「強い」にし、MegaGeometry の岩などに `HighlightComponent` を付けて、同じ大きさの Mesh の物と輪郭の幅がそろうこと。`-VisibilityBuffer`・`-SwRaster` を切り替えても輪郭が変わらないこと。物陰から出入りするときや LOD が切り替わるときに、輪郭が欠けたりちらついたりしないこと。
 - Next: なし。
 - U5 輪郭の対象が 1 回分の上限を超えたら、捨てずに何回かに分けて描く: 着地(直し 0 回)
+- U6 散布の範囲ごとに、行を書いたときの輪郭のタグを覚える: 着地(直し 0 回)
