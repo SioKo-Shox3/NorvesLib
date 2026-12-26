@@ -29,7 +29,8 @@ namespace NorvesLib::Core::Rendering
         float view[16];
         float screenSize[4];   // xy=寸法, zw=1/寸法
         float radiusParams[4]; // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
-        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数, w=片側の段数（0 ならシェーダーの既定）
+        float noiseParams[4];  // x=スライスの向きのずらし, y=段の位置のずらし（どちらも0に固定）, z=可視率の指数, w=未使用
+        float sampleParams[4]; // x=スライス数, y=片側の段数, zw=未使用
     };
 
     struct GPUBlurParams
@@ -38,7 +39,7 @@ namespace NorvesLib::Core::Rendering
         float texelSize[4]; // xy=1/width, 1/height
     };
 
-    static_assert(sizeof(GPUSSAOParams) == 240, "gtao.frag の GTAOParams と std140 の大きさが一致すること");
+    static_assert(sizeof(GPUSSAOParams) == 256, "gtao.frag の GTAOParams と std140 の大きさが一致すること");
     static_assert(sizeof(GPUBlurParams) == 80, "gtao_denoise.frag の DenoiseParams と std140 の大きさが一致すること");
 
     static constexpr uint32_t SSAO_PARAMS_SIZE = sizeof(GPUSSAOParams);
@@ -121,9 +122,10 @@ namespace NorvesLib::Core::Rendering
         m_BlurRenderPass.reset();
     }
 
-    void SSAOPass::SetSampleCount(uint32_t stepsPerSide)
+    void SSAOPass::SetSampleCount(uint32_t slices, uint32_t stepsPerSide)
     {
-        m_SampleCount = stepsPerSide == 0u ? 4u : std::clamp(stepsPerSide, 1u, 16u);
+        m_SliceCount = slices == 0u ? DefaultSliceCount : std::clamp(slices, 1u, 8u);
+        m_SampleCount = stepsPerSide == 0u ? DefaultStepsPerSide : std::clamp(stepsPerSide, 1u, 16u);
     }
 
     // ========================================
@@ -865,7 +867,8 @@ namespace NorvesLib::Core::Rendering
         ssaoParams.noiseParams[2] = std::isfinite(m_Settings.Intensity) && m_Settings.Intensity > 0.0f
                                         ? m_Settings.Intensity
                                         : 1.0f;
-        ssaoParams.noiseParams[3] = static_cast<float>(m_SampleCount);
+        ssaoParams.sampleParams[0] = static_cast<float>(m_SliceCount);
+        ssaoParams.sampleParams[1] = static_cast<float>(m_SampleCount);
 
         blurParams.texelSize[0] = 1.0f / static_cast<float>(m_CurrentWidth);
         blurParams.texelSize[1] = 1.0f / static_cast<float>(m_CurrentHeight);

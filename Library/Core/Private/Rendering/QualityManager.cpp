@@ -36,6 +36,7 @@ namespace NorvesLib::Core::Rendering
         medium.Bloom.MipCount = 5u;
         medium.DOF.WideSampleCount = 24u;
         medium.Volumetrics.Steps = 24u;
+        medium.Volumetrics.FogOnlySteps = 18u;
         medium.LodBias = 1.5f;
 
         auto& low = table.Tiers[static_cast<uint32_t>(QualityTier::Low)].Settings;
@@ -49,6 +50,7 @@ namespace NorvesLib::Core::Rendering
         low.MotionBlur.bEnabled = false;
         low.TAA.bEnabled = false;
         low.Volumetrics.Steps = 16u;
+        low.Volumetrics.FogOnlySteps = 12u;
         low.LodBias = 2.0f;
         return table;
     }
@@ -331,6 +333,7 @@ namespace NorvesLib::Core::Rendering
             tier.Section("ao", [&](SectionReader& fields)
             {
                 fields.Boolean("enabled", settings.AO.bEnabled);
+                fields.Number("slices", settings.AO.Slices, 1, 8);
                 fields.Number("samples", settings.AO.Samples, 1, 16);
             });
             tier.Section("ssr", [&](SectionReader& fields)
@@ -359,6 +362,7 @@ namespace NorvesLib::Core::Rendering
             tier.Section("volumetrics", [&](SectionReader& fields)
             {
                 fields.Number("steps", settings.Volumetrics.Steps, 8, 64);
+                fields.Number("fog_only_steps", settings.Volumetrics.FogOnlySteps, 8, 64);
             });
             tier.Number("lod_bias", settings.LodBias, 0.25, 8);
             tier.ExtraKnobs(settings);
@@ -451,6 +455,7 @@ namespace NorvesLib::Core::Rendering
             check("gi.ddgi", upper.GI.bDDGI, lower.GI.bDDGI);
             check("gi.ddgi_probe_scale", upper.GI.DDGIProbeScale, lower.GI.DDGIProbeScale);
             check("ao.enabled", upper.AO.bEnabled, lower.AO.bEnabled);
+            check("ao.slices", upper.AO.Slices, lower.AO.Slices);
             check("ao.samples", upper.AO.Samples, lower.AO.Samples);
             check("ssr.enabled", upper.SSR.bEnabled, lower.SSR.bEnabled);
             check("ssr.max_steps", upper.SSR.MaxSteps, lower.SSR.MaxSteps);
@@ -460,6 +465,7 @@ namespace NorvesLib::Core::Rendering
             check("motion_blur.enabled", upper.MotionBlur.bEnabled, lower.MotionBlur.bEnabled);
             check("taa.enabled", upper.TAA.bEnabled, lower.TAA.bEnabled);
             check("volumetrics.steps", upper.Volumetrics.Steps, lower.Volumetrics.Steps);
+            check("volumetrics.fog_only_steps", upper.Volumetrics.FogOnlySteps, lower.Volumetrics.FogOnlySteps);
             check("lod_bias", upper.LodBias, lower.LodBias, true);
 
             if (upper.ExtraKnobs.empty() || lower.ExtraKnobs.empty())

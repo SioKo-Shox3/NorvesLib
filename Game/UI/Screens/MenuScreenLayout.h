@@ -13,7 +13,8 @@ namespace Game::UI
         Settings = 0x5000,
         SaveLoad = 0x6000,
         Credits = 0x7000,
-        Map = 0x8000
+        Map = 0x8000,
+        HdrCalibration = 0xB000
     };
 
     // 0x001〜0x7FE は行と部品、0x7FF は戻るボタン、0x800〜0xFFF は確認の小窓に使う。

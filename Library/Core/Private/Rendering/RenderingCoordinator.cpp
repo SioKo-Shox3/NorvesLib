@@ -28,6 +28,7 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/MegaGeometry/GeometryPageLayout.h"
@@ -7683,6 +7684,11 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
+        if (FindActiveHdrTestPattern(viewContext))
+        {
+            // HDR10 の符号化で矩形を切り詰めないよう、このフレームの提示上限だけを変える。
+            viewContext.PeakNits = HdrTestPattern::MaxNits;
+        }
         viewContext.ExtensionFrame = RenderExtensionFrameInfo{
             packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
             renderedObjectHistory.PreviousRenderedTotalTime,
@@ -8330,7 +8336,8 @@ namespace NorvesLib::Core::Rendering
         {
             const float renderThreadMs = std::chrono::duration<float, std::milli>(
                 std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
-            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls});
+            const uint64_t transientPoolBytes = m_TransientPool.GetPoolMemoryUsage();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls, transientPoolBytes});
         }
 #endif
     }

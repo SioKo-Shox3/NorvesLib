@@ -233,6 +233,9 @@ set(PRIVATE_SOURCES
     Private/Diagnostics/LogRingSink.cpp
     Private/Diagnostics/CrashBreadcrumbs.cpp
     Private/Diagnostics/CrashReporter.cpp
+    Private/Diagnostics/CrashSession.cpp
+    Private/Diagnostics/CrashHandlers.cpp
+    Private/Diagnostics/DebugCrash.cpp
     Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
     Private/Debug/DebugVisDraw.cpp
@@ -243,6 +246,7 @@ set(PRIVATE_SOURCES
     Private/Debug/ChromeTraceWriter.cpp
     Private/Debug/FrameStatsHistory.cpp
     Private/Debug/HitchDetector.cpp
+    Private/Debug/PerfBudget.cpp
     Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
@@ -771,6 +775,9 @@ set(PUBLIC_HEADERS
     Public/Diagnostics/LogRingSink.h
     Public/Diagnostics/CrashBreadcrumbs.h
     Public/Diagnostics/CrashReporter.h
+    Public/Diagnostics/CrashSession.h
+    Public/Diagnostics/CrashHandlers.h
+    Public/Diagnostics/DebugCrash.h
     Public/Debug/DebugConfig.h
     Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
@@ -782,6 +789,7 @@ set(PUBLIC_HEADERS
     Public/Debug/ChromeTraceWriter.h
     Public/Debug/FrameStatsHistory.h
     Public/Debug/HitchDetector.h
+    Public/Debug/PerfBudget.h
     Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h

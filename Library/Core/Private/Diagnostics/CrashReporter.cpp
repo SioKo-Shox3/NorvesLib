@@ -1,19 +1,25 @@
 ﻿// クラッシュ報告のファイル出力を実装する。
 #include "Diagnostics/CrashReporter.h"
 
+#include "Boot/BootConfig.h"
 #include "Debug/DebugConfig.h"
 #include "Diagnostics/BuildInfo.h"
 #include "Diagnostics/CrashBreadcrumbs.h"
 #include "Diagnostics/DiagnosticLogRing.h"
 #include "Platform/PlatformCrash.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/PlatformString.h"
+#include "Platform/RuntimePaths.h"
 #include "Text/Utf8.h"
 
+#include <algorithm>
 #include <type_traits>
 
 namespace NorvesLib::Core::Diagnostics
 {
     namespace
     {
+        constexpr uint32_t MaxFallbackFolderChars = 64;
         constexpr uint32_t FileBufferBytes = 64 * 1024;
         constexpr uint32_t CommandLineChars = 32768;
         constexpr uint32_t RedactionTermChars = CrashPathChars;
@@ -36,12 +42,25 @@ namespace NorvesLib::Core::Diagnostics
             char Utf8[RedactionTermBytes];
         };
 
+        struct GpuCandidateList
+        {
+            uint32_t Count;
+            uint32_t Total;
+            CrashGpuCandidate Items[CrashGpuCandidateCapacity];
+        };
+
         constinit wchar_t g_storageRoot[CrashPathChars]{};
+        constinit wchar_t g_requestedReports[CrashPathChars]{};
         constinit Thread::Atomic<uint32_t> g_storageRootAccess{0};
+        constinit wchar_t g_fallbackFolderName[MaxFallbackFolderChars + 1]{};
+        constinit Thread::Atomic<uint32_t> g_fallbackFolderAccess{0};
+        constinit Thread::Atomic<bool> g_dialogSuppressed{false};
         constinit wchar_t g_lastReportDirectory[CrashPathChars]{};
         constinit CrashGpuInfo g_gpuInfo{};
         constinit Thread::Atomic<uint32_t> g_gpuInfoPublished{0};
         constinit Thread::Atomic<uint32_t> g_gpuInfoAccess{0};
+        constinit GpuCandidateList g_gpuCandidates{};
+        constinit Thread::Atomic<uint32_t> g_gpuCandidatesAccess{0};
         constinit Thread::Atomic<CrashGpuFaultWriter> g_gpuFaultWriter{nullptr};
         constinit Thread::Atomic<uint32_t> g_reporting{0};
 
@@ -60,6 +79,7 @@ namespace NorvesLib::Core::Diagnostics
         constinit char g_dumpComment[DumpCommentBytes]{};
         constinit char g_threadName[CrashThreadNameBytes]{};
         constinit CrashGpuInfo g_reportGpuInfo{};
+        constinit GpuCandidateList g_reportGpuCandidates{};
         constinit DiagnosticLogRecord g_logRecords[DiagnosticLogRingCapacity]{};
         constinit CrashPassBreadcrumb g_passes[CrashReportPassHistoryCount]{};
 
@@ -83,11 +103,12 @@ namespace NorvesLib::Core::Diagnostics
         {
             wchar_t* Data;
             uint32_t Length = 0;
+            uint32_t Capacity = CrashPathChars;
             bool Valid = true;
 
             void Put(wchar_t ch) noexcept
             {
-                if (Length == CrashPathChars - 1)
+                if (Length + 1 >= Capacity)
                 {
                     Valid = false;
                     return;
@@ -166,49 +187,146 @@ namespace NorvesLib::Core::Diagnostics
             }
         }
 
-        bool CreateReportsRoot() noexcept
+        bool CreateReportsRoot(PathWriter& path) noexcept
         {
-            return MakeChildPath(g_reportDirectory, g_reportRoot, L"Reports") &&
-                   Platform::CreateCrashDirectoryTree(g_reportDirectory);
+            path.Separator();
+            path.Append(L"Reports");
+            return path.Valid && Platform::CreateCrashDirectoryTree(path.Data);
         }
 
-        bool PrepareReportsRoot() noexcept
+        // 起動時に Reports 直下でファイルと子フォルダを作れるか、既存の .session を置き換えられるか確かめる。
+        bool CanCreateReportEntries(const wchar_t* root, uint32_t length) noexcept
         {
-            g_reportRoot[0] = L'\0';
-            if (TryAccess(g_storageRootAccess))
+            wchar_t buffer[CrashPathChars];
+            PathWriter path{buffer};
+            for (uint32_t i = 0; i < length; ++i)
             {
-                PathWriter root{g_reportRoot};
-                root.Append(g_storageRoot);
-                g_storageRootAccess.Store(0, std::memory_order_release);
+                path.Put(root[i]);
             }
-            if (*g_reportRoot && CreateReportsRoot())
-            {
-                return true;
-            }
-
-            const uint32_t length = Platform::GetCrashTempDirectory(g_reportRoot, CrashPathChars);
-            if (!length)
+            if (!CreateReportsRoot(path))
             {
                 return false;
             }
-            PathWriter root{g_reportRoot, length};
-            root.Separator();
-            root.Append(L"NorvesLib");
-            return root.Valid && CreateReportsRoot();
+
+            path.Separator();
+            const uint32_t prefixLength = path.Length;
+            path.Append(L".write-probe-");
+            WriteDecimal(path, GetDiagnosticLogTimestampNs());
+            if (!path.Valid)
+            {
+                return false;
+            }
+
+            bool bCreated = false;
+            try
+            {
+                const Container::WideString probe(buffer);
+                auto& files = Platform::GetDefaultFileOperations();
+                Platform::IFileOperations::Handle file = nullptr;
+                bCreated = files.CreateNew(probe, file) == 0;
+                if (bCreated)
+                {
+                    files.Close(file);
+                    files.Delete(probe);
+                }
+            }
+            catch (...)
+            {
+                // 作成後の後始末に失敗しても、保存先は切り替えない。
+            }
+            if (!bCreated)
+            {
+                return false;
+            }
+
+            path.Length = prefixLength;
+            path.Append(L".write-probe-dir-");
+            WriteDecimal(path, GetDiagnosticLogTimestampNs());
+            bool bAlreadyExists = false;
+            if (!path.Valid || !Platform::CreateCrashDirectory(buffer, bAlreadyExists))
+            {
+                return false;
+            }
+            Platform::RemoveCrashDirectory(buffer);
+
+            path.Length = prefixLength;
+            path.Append(L".session");
+            return path.Valid && Platform::CanReplaceCrashFile(buffer);
         }
 
-        bool CreateReportDirectory(const char* buildId) noexcept
+        // 前回の印を探すときにも使うので、ここではフォルダを作らない。
+        uint32_t BuildFallbackReportsPath(PathWriter& path) noexcept
+        {
+            const uint32_t length = Platform::GetCrashTempDirectory(path.Data, path.Capacity);
+            if (!length)
+            {
+                return 0;
+            }
+            path.Length = length;
+            path.Valid = true;
+            path.Separator();
+            path.Append(L"NorvesLib");
+            if (TryAccess(g_fallbackFolderAccess))
+            {
+                if (*g_fallbackFolderName)
+                {
+                    path.Separator();
+                    path.Append(g_fallbackFolderName);
+                }
+                g_fallbackFolderAccess.Store(0, std::memory_order_release);
+            }
+            const uint32_t rootLength = path.Length;
+            path.Separator();
+            path.Append(L"Reports");
+            return path.Valid ? rootLength : 0;
+        }
+
+        // path に Reports までを書き、報告の storage 欄に使う親フォルダの文字数を返す。失敗時は 0。
+        // bUseTemp が true なら設定先を試さない。途中で退避先に切り替えた場合も true にする。
+        uint32_t PrepareReportsRoot(PathWriter& path, bool& bUseTemp) noexcept
+        {
+            if (!bUseTemp && TryAccess(g_storageRootAccess))
+            {
+                path.Append(g_storageRoot);
+                g_storageRootAccess.Store(0, std::memory_order_release);
+            }
+            if (path.Length || !path.Valid)
+            {
+                const uint32_t rootLength = path.Length;
+                if (CreateReportsRoot(path))
+                {
+                    return rootLength;
+                }
+                // 呼び出し側のバッファが小さいだけなら、保存先を切り替えない。
+                if (!path.Valid && path.Capacity < CrashPathChars)
+                {
+                    return 0;
+                }
+            }
+
+            bUseTemp = true;
+            const uint32_t rootLength = BuildFallbackReportsPath(path);
+            return rootLength && Platform::CreateCrashDirectoryTree(path.Data) ? rootLength : 0;
+        }
+
+        bool CreateReportDirectory(const char* buildId, bool& bUseTemp) noexcept
         {
             // ④ の gpu_fault.txt・gpu_fault.bin が最も長い。
             constexpr wchar_t LongestReportFileName[] = L"gpu_fault.txt";
-            if (!PrepareReportsRoot())
+            PathWriter path{g_reportDirectory};
+            const uint32_t rootLength = PrepareReportsRoot(path, bUseTemp);
+            if (!rootLength)
             {
                 return false;
             }
+            for (uint32_t i = 0; i < rootLength; ++i)
+            {
+                g_reportRoot[i] = path.Data[i];
+            }
+            g_reportRoot[rootLength] = L'\0';
 
             Platform::CrashLocalTime time{};
             Platform::GetCrashLocalTime(time);
-            PathWriter path{g_reportDirectory, BoundedLength(g_reportDirectory, CrashPathChars)};
             path.Separator();
             WriteDecimal(path, time.Year, 4);
             WriteDecimal(path, time.Month, 2);
@@ -640,6 +758,11 @@ namespace NorvesLib::Core::Diagnostics
             WriteDecimal(out, patch);
         }
 
+        void WriteVulkanVersion(TextWriter& out, uint32_t api) noexcept
+        {
+            WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
+        }
+
         void WriteGpuInfo(TextWriter& out, const RedactionTerms& terms) noexcept
         {
             const bool published = CopyGpuInfo(g_reportGpuInfo);
@@ -676,9 +799,54 @@ namespace NorvesLib::Core::Diagnostics
             out.EndLine();
 
             out.Key("gpu_vulkan_version");
-            const uint32_t api = gpu.ApiVersion;
-            WriteVersion(out, (api >> 22) & 0x7F, (api >> 12) & 0x3FF, api & 0xFFF);
+            WriteVulkanVersion(out, gpu.ApiVersion);
             out.EndLine();
+        }
+
+        void WriteGpuCandidates(TextWriter& out, const RedactionTerms& terms) noexcept
+        {
+            // 公開中なら待たずに未取得として扱い、前回の報告の候補を使わない。
+            auto& list = g_reportGpuCandidates;
+            if (TryAccess(g_gpuCandidatesAccess))
+            {
+                list = g_gpuCandidates;
+                g_gpuCandidatesAccess.Store(0, std::memory_order_release);
+            }
+            else
+            {
+                list.Count = 0;
+                list.Total = 0;
+            }
+
+            out.Number("gpu_candidates", list.Count);
+            out.Number("gpu_candidates_total", list.Total);
+            for (uint32_t i = 0; i < list.Count; ++i)
+            {
+                const auto& candidate = list.Items[i];
+                const auto writePrefix = [&out, i]() noexcept
+                {
+                    out.Append("gpu_candidate_");
+                    WriteDecimal(out, i);
+                };
+
+                writePrefix();
+                WriteField(out, "_name", candidate.DeviceName, terms);
+                writePrefix();
+                out.Key("_api");
+                WriteVulkanVersion(out, candidate.ApiVersion);
+                out.EndLine();
+                writePrefix();
+                out.Number("_selected", candidate.bSelected ? 1 : 0);
+                writePrefix();
+                if (candidate.MissingReasons[0])
+                {
+                    WriteField(out, "_missing", candidate.MissingReasons, terms);
+                }
+                else
+                {
+                    out.Append("_missing=-\n");
+                }
+            }
         }
 
         void WritePassHistory(TextWriter& out, uint32_t count, const RedactionTerms& terms) noexcept
@@ -754,6 +922,7 @@ namespace NorvesLib::Core::Diagnostics
             WriteField(out, "reason", report.Reason, terms);
             WriteField(out, "what", report.Exception ? report.Exception->What : nullptr, terms);
             WriteGpuInfo(out, terms);
+            WriteGpuCandidates(out, terms);
 
             out.Key("os_version");
             WriteVersion(out, system.OsMajor, system.OsMinor, system.OsBuild);
@@ -856,20 +1025,21 @@ namespace NorvesLib::Core::Diagnostics
         bool WriteFatalReport(CrashKind kind, const char* reason, const CrashExceptionInfo* exception) noexcept
         {
             const char* buildId = GetBuildIdString();
-            if (!CreateReportDirectory(buildId))
-            {
-                return false;
-            }
-
             const uint32_t threadId = exception && exception->ThreadId ? exception->ThreadId
                                                                      : Platform::GetCrashCurrentThreadId();
             const uint64_t now = GetDiagnosticLogTimestampNs();
             const ReportData report{
                 buildId, CrashKindToString(kind), reason, exception, threadId, CopyLogTail(),
                 CopyRecentCrashPasses(g_passes, CrashReportPassHistoryCount), GetReportRedactionTerms()};
-            if (!WriteReport(report))
+
+            bool bUseTemp = false;
+            while (!CreateReportDirectory(buildId, bUseTemp) || !WriteReport(report))
             {
-                return false;
+                if (bUseTemp)
+                {
+                    return false;
+                }
+                bUseTemp = true;
             }
 
             WriteLogTail(now, report.LogCount, report.Terms);
@@ -924,7 +1094,17 @@ namespace NorvesLib::Core::Diagnostics
         {
             --length;
         }
+        const bool bWritable = length && CanCreateReportEntries(rootDirectory, length);
         AccessForUpdate(g_storageRootAccess);
+        // 設定時や Reports の取得時に一時フォルダに切り替わっても、元の .session は読めることがある。
+        if (!length || !MakeChildPath(g_requestedReports, rootDirectory, L"Reports"))
+        {
+            g_requestedReports[0] = L'\0';
+        }
+        if (!bWritable)
+        {
+            length = 0;
+        }
         for (uint32_t i = 0; i < length; ++i)
         {
             g_storageRoot[i] = rootDirectory[i];
@@ -932,6 +1112,89 @@ namespace NorvesLib::Core::Diagnostics
         g_storageRoot[length] = L'\0';
         g_storageRootAccess.Store(0, std::memory_order_release);
         return InitializeCrashReporter();
+    }
+
+    void UseCrashFallbackStorage() noexcept
+    {
+        AccessForUpdate(g_storageRootAccess);
+        g_storageRoot[0] = L'\0';
+        g_storageRootAccess.Store(0, std::memory_order_release);
+    }
+
+    void GetRequestedCrashReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept
+    {
+        AccessForUpdate(g_storageRootAccess);
+        std::copy_n(g_requestedReports, CrashPathChars, out);
+        g_storageRootAccess.Store(0, std::memory_order_release);
+    }
+
+    void GetCrashFallbackReportsDirectory(wchar_t (&out)[CrashPathChars]) noexcept
+    {
+        PathWriter path{out};
+        if (!BuildFallbackReportsPath(path))
+        {
+            out[0] = L'\0';
+        }
+    }
+
+    void SetCrashFallbackFolderName(const wchar_t* name) noexcept
+    {
+        const uint32_t length = BoundedLength(name, MaxFallbackFolderChars);
+        // 現在のフォルダや親フォルダを指す名前は使わない。
+        const bool relative = (length == 1 && name[0] == L'.') ||
+                              (length == 2 && name[0] == L'.' && name[1] == L'.');
+        AccessForUpdate(g_fallbackFolderAccess);
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            const wchar_t ch = name[i];
+            const bool alphanumeric = (ch >= L'0' && ch <= L'9') || (ch >= L'A' && ch <= L'Z') ||
+                                      (ch >= L'a' && ch <= L'z');
+            const bool allowed = alphanumeric || ch == L'-' || ch == L'_' || (ch == L'.' && !relative);
+            g_fallbackFolderName[i] = allowed ? ch : L'_';
+        }
+        g_fallbackFolderName[length] = L'\0';
+        g_fallbackFolderAccess.Store(0, std::memory_order_release);
+    }
+
+    bool ConfigureStorage(const Boot::BootConfig& config)
+    {
+        g_dialogSuppressed.Store(Boot::ShouldSuppressFatalErrorDialog(config), std::memory_order_release);
+        const Container::String appName = Boot::ResolveUserDataFolderName(config);
+        Container::WideString wideName;
+        Platform::Utf8ToWide(appName, wideName);
+        SetCrashFallbackFolderName(wideName.c_str());
+
+        const auto inputs = Platform::RuntimePaths::CollectProcessInputs(config.Arguments, appName);
+        const auto paths = Platform::RuntimePaths::Resolve(inputs);
+        Container::WideString root;
+        Platform::Utf8ToWide(paths.GetUserDataDirectory(), root);
+        return ConfigureStorage(root.empty() ? nullptr : root.c_str());
+    }
+
+    void SetCrashDialogSuppressed(bool bSuppressed) noexcept
+    {
+        g_dialogSuppressed.Store(bSuppressed, std::memory_order_release);
+    }
+
+    bool IsCrashDialogSuppressed() noexcept
+    {
+        return g_dialogSuppressed.Load(std::memory_order_acquire);
+    }
+
+    uint32_t GetCrashReportsDirectory(wchar_t* out, uint32_t outChars) noexcept
+    {
+        if (!out || !outChars)
+        {
+            return 0;
+        }
+        PathWriter path{out, 0, outChars < CrashPathChars ? outChars : CrashPathChars};
+        bool bUseTemp = false;
+        if (!PrepareReportsRoot(path, bUseTemp))
+        {
+            out[0] = L'\0';
+            return 0;
+        }
+        return path.Length;
     }
 
     void PublishCrashGpuInfo(const CrashGpuInfo& info) noexcept
@@ -942,6 +1205,21 @@ namespace NorvesLib::Core::Diagnostics
         g_gpuInfo.DeviceName[CrashGpuNameBytes - 1] = '\0';
         g_gpuInfoPublished.Store(1, std::memory_order_release);
         g_gpuInfoAccess.Store(0, std::memory_order_release);
+    }
+
+    void PublishCrashGpuCandidates(const CrashGpuCandidate* candidates, uint32_t count) noexcept
+    {
+        AccessForUpdate(g_gpuCandidatesAccess);
+        g_gpuCandidates.Total = count;
+        g_gpuCandidates.Count = candidates ? std::min(count, CrashGpuCandidateCapacity) : 0;
+        for (uint32_t i = 0; i < g_gpuCandidates.Count; ++i)
+        {
+            auto& item = g_gpuCandidates.Items[i];
+            item = candidates[i];
+            item.DeviceName[CrashGpuNameBytes - 1] = '\0';
+            item.MissingReasons[CrashGpuCandidateReasonBytes - 1] = '\0';
+        }
+        g_gpuCandidatesAccess.Store(0, std::memory_order_release);
     }
 
     void SetCrashGpuFaultWriter(CrashGpuFaultWriter writer) noexcept

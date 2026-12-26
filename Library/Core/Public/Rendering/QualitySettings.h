@@ -91,8 +91,9 @@ namespace NorvesLib::Core::Rendering
     struct QualityAOSettings
     {
         bool bEnabled = true;
-        // スライスの片側あたりの深度の標本の段数。gtao.frag の既定と同じ 4。
-        // 1 画素あたりの標本数はこの 4 倍。
+        // GTAO で視線を含む平面（スライス）を何枚調べるか。
+        uint32_t Slices = 2u;
+        // 各スライスの片側で深度を調べる段数。1 画素あたりの標本数は最大で Slices × 2 × Samples。
         uint32_t Samples = 4u;
     };
 
@@ -126,9 +127,10 @@ namespace NorvesLib::Core::Rendering
 
     struct QualityVolumetricsSettings
     {
-        // 空気遠近の視線の歩数。霧だけの歩数はこの 3/4、局所霧は 1/2。
-        // 既定の 32 で今と同じ 32・24・16 になる。
+        // 空気遠近を計算するときに視線に沿って進む歩数。
         uint32_t Steps = 32u;
+        // 霧だけを計算するときの歩数。局所霧はこの設定にかかわらず 16 歩。
+        uint32_t FogOnlySteps = 24u;
     };
 
     struct QualityExtraKnobValue
@@ -150,7 +152,7 @@ namespace NorvesLib::Core::Rendering
         QualityMotionBlurSettings MotionBlur;
         QualityTemporalAASettings TAA;
         QualityVolumetricsSettings Volumetrics;
-        // MegaGeometryPass が LOD の段を選ぶ誤差の閾値に掛ける倍率。大きいほど粗い段を選ぶ。1 で今と同じ。
+        // MegaGeometryPass が LOD の段を選ぶときの誤差の閾値（画素）。大きいほど粗い段を選ぶ。
         float LodBias = 1.0f;
         // 草の密度や毛のシェル数、雨粒の数など、各機能が QualityManager に登録する値。
         Container::VariableArray<QualityExtraKnobValue> ExtraKnobs;

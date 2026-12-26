@@ -19766,3 +19766,299 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 既知の限界。負荷が一定でも、隣の段との間で上げ下げを繰り返す場合がある。段の選び方の式で計算すると、起きるのはティア Low の 0.6 と 0.7 の間だけで、GPU の時間が画素の数に完全に比例し、倍率 1.0 での時間が目標の約 2.14〜2.22 倍のとき。画素の数に依らない時間が 5 % あると約 2.04 倍の前後だけになり、1 割あれば起きない。Medium では起きない。変更の間隔は 60 フレーム以上空く。気になるときは、上げる基準の 0.80 を下げるか、Low の 0.6 と 0.7 の間隔を詰める。動的解像度は既定で切なので、普段の起動には影響しない。
 - Notes: 人が見るときの見どころ(追加): 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<ms>` を付けて重い場所から軽い場所へ移り、しばらく待つと倍率が 1.0 へ向けて上がっていくこと。同じ場所に立ち止まったまま、倍率が 0.6 と 0.7 の間で変わり続けて画面が揺れないか。
 - Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+
+- U3 FXAA と拡大とビネットを 1.0 を超える値に対応させる: 着地(直し 0 回)
+- U1 HDR の LUT を焼く台本と検査、LUT 本体、記録文書を足す: 着地(直し 1 回)
+- U5 表示設定のモデルに HDR の白とピークの試しの変更・確定・取り消しを足す: 着地(直し 1 回)
+- U2 トーンマップに HDR の LUT の演算子を足し、HDR の表示のときだけ使う: 着地(直し 0 回)
+- U4 既知の nit の矩形を描く試験の模様をトーンマップの段に足す: 着地(直し 0 回)
+- U6 HDR の調整の画面を足し、設定の画面から開けるようにする: 着地(直し 0 回)
+
+### G19-GR125-HDR-LUT 反復 1（完了。2026-12-26、run 20261226-092213）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` に `--list-views` と `--hdr-peak <nits>` を足し、Rec.2020・PQ・1000 nit の view から `Aces20HdrRec2020Peak1000.lut3d` を焼いた。view の一覧・閾値（10 ビットで 8 段）・白の扱いを比べた数は `Docs/RenderingValidation/R125HdrOutput.md` にある。
+  - トーンマップに `Aces20HdrLut` と、`OutputPeakNits`・`PaperWhiteNits` を足した。HDR で表示しているときだけ HDR の LUT を使う。白の明るさは LUT の前の露出で合わせる（LUT の後で掛けると、白が 203 nit のとき明部の 3 段が 1000 nit でつぶれるため）。ピークが 1000 nit より低いパネルでは、最後に BT.2390 の式で滑らかに抑える。
+  - HDR の LUT を読めないときは SDR の LUT、それも読めないときは ACES Filmic を使う。
+  - フィルムグレインとディザは、HDR では 1.0 を超える成分と負の成分を変えない。FXAA の輝度は、HDR では 1.0 を超える分だけ縮める。拡大は、HDR では中心の 4 画素の範囲に収め、余分な負の値を作らない。ビネットは負の倍率を掛けない。
+  - 決めた明るさ（nit）の矩形を描く受け口 `HdrTestPattern` を足した。設定の画面に「HDR の調整」を足し、白の明るさと画面の明るさの上限を目で合わせられるようにした。HDR で表示していないときは開けず、理由を出す。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0。焼き直しはバイト一致、チャートの誤差は最大 1.062 段。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（6 つの単位を合わせた全体のビルド）。
+  - 触ったシェーダー（`tonemapping.frag`・`fxaa.frag`・`upscale.frag`）と `blit.frag` の文法の確かめが exit=0。
+  - 調整の画面の配置を 7 つの窓の大きさ × UI の倍率 0.5・2.5 で計算し、重なりとはみ出しは無かった。10000 nit の矩形は最大で画面の 4.5%。
+  - 決定・取り消し・自動に戻す・画面を閉じる・HDR が切れる、の 5 つの流れをコードで追った。終わるときは必ず模様が消え、決定以外は元の値に戻る。
+  - 完了条件 (6) の試験は、試験を作らない決まりなので作っていない。撮影・計測・アプリの起動もしていない。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify.txt`・`-build.txt`・`-shader-check.txt`。
+- Next: 人が HDR のモニターで見るときの見どころ:
+  - 設定の「HDR」をオンにして「HDR の調整」を開く。灰と白の四角、二重の四角が出ること。画面の明るさの上限を上げると、内側の四角が見えなくなること。
+  - `--hdr=on --tone-map=aces20-lut` で起動し、明るい所が白を超えて光ること。
+- Notes:
+  - HDR の LUT を使うのは、View の演算子が ACES 2.0（`Aces20Lut`・`Aces20HdrLut`）のときだけにした。既定の ACES Filmic の場面は、見た目を勝手に変えない決まり（絶対規則 7）のため、HDR で表示しても 1.0 を超えない。
+  - 純青に近い色では OCIO の変換の結果が急に変わるため、白が 160 nit と 203 nit の参考の計算で、補間の誤差が閾値を超える画素がある（最大 32.8 段）。詳細は `R125HdrOutput.md` の「既知の制限」。
+  - 引数なし（SDR）の `BakeAcesOutputLut.py --verify` は、この PC では変更前から落ちる。焼き直した結果が置いてある LUT とバイト一致せず、比べる基準のファイルも無い。変更の前後で出力は同じ。
+  - この PC に OCIO が無かったので、opencolorio 2.5.2 を `~/.local/lib/python3.10/site-packages/` に入れた（`PyOpenColorIO/` と `opencolorio-2.5.2.dist-info/` の追加だけ。消せば元に戻る）。
+  - `paths` の外で変えたファイル: `upscale.frag`・`UpscalePass.h`（負の値を防ぐため）、`HdrTestPattern.h`（受け口の新設）、`FrameCaptureTypes.h`（演算子の番号の説明だけ）、`Scripts/Terrain/DisplayTransform.py`（知らない演算子を別の式で計算せずエラーにする）、`Assets/Text/ja.strings.json`（画面の文言）。
+  - 調整の画面では、UI と別に描かれる粒子や、縁をぼかす処理・拡大の影響が模様の縁に重なることがある。窓の幅が 410 px 未満か高さが 240 px 未満だと、文字の一部が欠けることがある。
+  - フレームごとの定数を使えない予備の提示の経路では、模様もパネルのピークで切られる。
+- U7 トーンマップの出力の上限と、白の明るさを上書きしたときの換算を直す: 着地(直し 0 回)
+- U8 HDR の調整の画面で、ピークが白を下回らないようにする: 着地(直し 1 回)
+- U9 補間の誤差を合否に使う範囲と、直した出力の決まりを文書と台本に書く: 着地(直し 1 回)
+
+### G19-GR125-HDR-LUT 反復 2（差し戻しの直し。完了。2026-12-26、run 20261226-092213）
+- Done:
+  - 色覚の補正を掛けても、HDR の出力が 1000 nit とパネルのピークの低いほうを超えないようにした（上限の処理を、HDR の LUT を使うときはいつも最後に掛ける）。
+  - `ToneMappingSettings.PaperWhiteNits` で白を上書きしたとき、効くのは LUT の前の露出だけにした。出力の 1.0 は、提示の段が掛け戻す表示の設定の白にいつもそろう。`OutputPeakNits` の上書きも、表示のピークを超えないようにした。
+  - HDR の調整の画面で、ピークのスライダーの下限を今試している白にした。内側の矩形・数字・つまみ・確定で保存する値は、実際に使われるピーク（白以上）でそろう。白を下げ直すと、確定するまでは選んだピークに戻る。
+  - 補間の誤差の合否は「元のチャートを LUT にそのまま入れたとき、10 ビットで 8 段以内」だけで決めると、`R8ColorManagement.md`・`R125HdrOutput.md`・検査の出力に明記した。
+  - `BakeAcesOutputLut.py` の英語のエラーの説明を日本語にした。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0（LUT は前と同じバイト。チャートの誤差は最大 1.062 段）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0。触ったシェーダーと `blit.frag` などの文法の確かめも exit=0。
+  - 式を写した計算: 指摘の色（格子点 (52, 0, 52)、Protan の補正 1.0）は 1226 nit だったものが 1000 nit に収まる。表示の白 200・上書き 100 で、1000 nit の白は 1000 nit、中間の灰は約 10 nit。上書きも補正も無いときの出力は、直す前と float の丸めの範囲で同じ。
+  - 調整の画面は 6 つの操作の流れをコードで追い、矩形・数字・保存する値がそろうことを確かめた。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify-2.txt`・`-build-2.txt`・`-shader-check-2.txt`・`-nits-check.txt`。
+- Next: ランナーの評価。人が HDR のモニターで見るときは、反復 1 の見どころに加えて、HDR の調整で白を 500 nit まで上げるとピークの数字と内側の四角も 500 nit 以上になること、白を下げると元のピークに戻ることを見る。
+- Notes:
+  - 露出を掛けた後の誤差を合否に入れない理由: 青の強い色で OCIO の変換の結果が急に変わり、65³ の格子の配置を 99 通り試しても、白 80〜500 nit の全部で 8 段以内になるものは無かった（最も小さいもので 51.1 段）。今の LUT では、白が 150・160・190〜250 nit のとき、青の強い一部の色が最大 56.9 段ずれる。
+
+- G19-GR125-HDR-LUT 要起票: 新規チェックアウトで `python Scripts/BakeAcesOutputLut.py --verify` を実行すると、SDR 用の処理が削除済みの `Test/Core/Rendering/Baselines/RenderingValidation/` 配下の3ファイルを照合して失敗します。変更前からの問題です。
+
+## G19-GR107-QUALITY-TIERS-P1 初期化済みの RenderingCoordinator の Initialize の再呼び出し 完了（2026-12-26、run 20261226-120341・反復 1）
+- Done: コードの変更なし。完了条件の中身は、前のタスク G19-GR107-QUALITY-TIERS のコミット f059990be で済んでいた。コードを読んで次を確かめた。
+  - 初期化済みの `RenderingCoordinator::Initialize` は、設定に触る前に真を返す（`RenderingCoordinator.cpp` 3122〜3125 行）。`m_QualitySettings`・`m_bRTGIEnabled`・`m_DDGIVolume` は変わらない。
+  - 最初の `Initialize` と `Shutdown` の後の `Initialize` は、`InitialQualitySettings` を写して GI の有効な設定を作り直し（3126〜3127 行）、SceneView の各パスへ写す（3645 行）。前もって `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値は別のメンバに残り、作り直しで使われる。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1104/1105] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-120341/verify-1.txt`。試験は作らない・回さない決まりで回していない。
+- Next: なし。
+- Notes: 見た目の変化は無いので、人が見る所は無い。アプリの起動はしていない。
+
+- U1 AO の標本数・霧の歩数・LOD のバイアスを定数バッファと設定の口から渡し、品質の表にそろえる: 着地(直し 1 回)
+
+### G19-GR107-DYNAMIC-RES-P1（完了。2026-12-26、run 20261226-115722・反復 1）
+- Done:
+  - GTAO のスライスの数と片側の段数を、`gtao.frag` の定数でなく定数バッファ（`GTAOParams.sampleParams`）から読むようにした。`SSAOPass::SetSampleCount(スライス, 段)` で変える。既定は 2 と 4。
+  - 霧の歩数を `VolumetricsPass::SetStepCount(空気遠近, 霧だけ)` で変え、定数バッファで渡すようにした。既定は 32 と 24。局所霧は、ティアに関わらずいつも 16 歩にした。参照用の 256 歩と遠方の 8 歩は変えていない。
+  - `MegaGeometryPass::SetLODBias` を足した。0 以下と有限でない値は警告を出して拒否し、前の値を保つ。環境変数 `NORVES_MEGA_LOD_ERROR_PX` に正しい値があるときは、いつもその値を使う（前は環境変数の値にティアの倍率が掛かっていた）。
+  - 品質の表に `ao.slices` と `volumetrics.fog_only_steps` を足した。範囲外の値のクランプ、欠けたキーの既定、ティア間の並びの警告も、ほかの項目と同じように働く。表の読み込みとフレームの境目での適用は G19-GR107-QUALITY-TIERS で入ったものを使っている。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（ImGui と文字描画を有効にした既定の構成）。
+  - 触ったシェーダー（`gtao.frag`・`volumetrics.frag`・`volumetrics_probe.frag`）と、`CloudLayerCommon.glsl` を使う雲の 3 本の文法の確かめが exit=0（逆 Z と標準 Z の両方）。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-115722/` の `G19-GR107-DYNAMIC-RES-P1-build.txt`・`-shader-check.txt`・`-U1-verify.txt`。
+- Next: ランナーの評価。人が見るときの見どころ: `--quality-tier=high` の荒野と Rendering3DTest が前と同じに見えること。`--quality-tier=low` で、岩の接地部の陰（AO）、遠景の霞の縞、離れた岩の形の粗さが許せる範囲か。
+- Notes:
+  - High の描画に使う値は前と同じ（GTAO 2・4、霧 32・24・局所霧 16、LOD 1.0）。
+  - Medium と Low は局所霧の歩数だけ変わる（前はそれぞれ 12 歩と 8 歩、今は 16 歩）。完了条件の「局所霧の 16 歩は変えない」に合わせた。スライスの数は 3 つのティアとも 2、霧だけの歩数は Medium 18・Low 12 で、前の描画と同じ値。
+  - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
+  - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
+
+- U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
+
+## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` は、引数なしなら SDR の LUT だけを書き出す。`Test/` の 3 ファイルの照合と書き出しは消した。
+  - `--verify` の照合を SDR と HDR で共通にした。ファイルの有無・大きさ・見出しを確かめ、本体は half で表せる隣どうしの値の 4 段以内の差なら合格とする。有限でない値があれば不合格。
+  - 補間の誤差と白の明るさは、置いてある LUT ファイルの値で調べる。閾値は変えていない。
+  - `R8ColorManagement.md` と `R125HdrOutput.md` の説明を合わせた。LUT の 2 ファイルは変えていない。
+- 検証: SDR と HDR の `--verify` がどちらも `RESULT=PASS`・exit=0。SDR は 121 成分が違い、最大 2 段。HDR はバイト一致。`git diff --exit-code b855fa425 -- Assets/ColorManagement` も exit=0。4 段は合格、5 段・ファイル無し・大きさ違い・見出し違い・有限でない値は不合格になることも、一時フォルダの写しで確かめた。
+- 証拠: `.harness/runs/20261226-121119/` の `verify-1.txt`〜`verify-3.txt`・`unit-verify.txt`。
+- Next: ランナーの評価。
+- Notes: 有限でない値は、バイト一致していても不合格にした。C++ とシェーダーは変えていないので Game はビルドしていない。試験は作っていない・回していない。見た目の変化は無い。
+
+- U3 起動の設定から報告の保存先・退避先の名前・窓の抑止を決める: 着地(直し 0 回)
+- U1 Thread に開始と命名のフックを足す: 着地(直し 1 回)
+- U2 Windows のクラッシュのハンドラを設置する関数を Platform に足す: 着地(直し 2 回)
+- U4 致命の窓に報告の保存先とフォルダを開く口を足す: 着地(直し 0 回)
+- U5 前回の異常終了の印(Reports/.session)の読み書きを作る: 着地(直し 0 回)
+- U7 Vulkan の GPU の情報と候補を報告へ公開し、デバイスの作成の後に UEF を設定し直す: 着地(直し 0 回)
+- U13 dbghelp のライブラリの名前を小文字にそろえる: 着地(直し 0 回)
+- U6 Diagnostics のハンドラの設置と、描画の致命・起動の失敗・窓の入口を作る: 着地(直し 0 回)
+- U8 WinMain の順序を変え、印の開始と終了をつなぐ: 着地(直し 0 回)
+- U9 描画の致命と起動の失敗を報告と窓へつなぐ: 着地(直し 0 回)
+- U10 開発ビルドだけの故意のクラッシュ(--debug-crash)を作る: 着地(直し 0 回)
+- U11 クラッシュの報告の文書を書く: 着地(直し 0 回)
+- U14 故意のクラッシュの報告を検査する台本 Test-CrashReport.ps1 を書く: 着地(直し 0 回)
+- U12 ApplicationProcessor の起動の失敗の理由と故意のクラッシュをつなぎ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS クラッシュのハンドラと前回の異常終了の印(2026-12-18、run 20261218-025221 の反復 3、完了)
+- Done: `WinMain` を「引数の解析 → `Diagnostics::InstallHandlers()` → `CreateApplicationBootConfig()` → `ConfigureStorage(config)` → `BeginCrashSession`」の順にし、`LaunchApplication` の後で `EndCrashSession`・`ShutdownCrashReporter` を呼ぶ。`InstallHandlers` は UEF・`_set_abort_behavior`・purecall・不正な引数のハンドラをプロセスに、`std::set_terminate`・`signal(SIGABRT)`・`SetThreadStackGuarantee`(64 KiB)を呼んだスレッドに設置し、`Thread` の開始と命名のフック(関数ポインタ)で RenderThread と JobSystem のワーカーにも同じ設定とスレッドの名前の登録をする。Vulkan のデバイスの作成の後に UEF を設定し直す。保存先は `--user-data-dir` > `NORVES_USER_DATA_DIR` > `%LOCALAPPDATA%/NorvesLib/<UserDataFolderName>/` > `%TEMP%/NorvesLib/<名前>/`。描画の致命は `Engine::ReportFatalError` の最初の 1 件から `ReportRenderFatal`(GpuDeviceLost は kind=GpuLost)、起動中は起動の失敗の理由として保留する。起動の失敗は `ApplicationProcessor::Initialize` の 23 か所の失敗・`Run` の -1・`InitializePlatform` の失敗で理由を覚え、`AppLauncher` が kind=StartupFailure の報告を書く(GPU の名前・API の版・候補と足りない拡張と機能が入る)。窓は既存の `ShowFatalErrorDialog` に報告のフォルダを添えて別のスレッドから出し、はい/いいえでフォルダを開く。抑止は既存の `--no-dialog`・`NORVES_NO_DIALOG`。`Reports/.session` に state=running・build・pid を書き、報告の後は reported、正常の終了で clean。次の起動で running なら `Reports/<時刻>-unknown-exit/` に前回の .session と(開発ビルドは)Game.log を写し、`BUILD_INFO` の次に `PREVIOUS_SESSION_UNKNOWN_EXIT` を 1 行出す。開発ビルドだけ `--debug-crash=<kind>[@frame=N]`(8 種)を足した。`Scripts/Test-CrashReport.ps1` と `Docs/Architecture/CrashReporting.md` を書いた。`Dbghelp.lib` の綴りを小文字にした(大文字と小文字を区別する環境の Release のリンクの失敗)。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Game を `--no-dialog` なしで `--debug-crash=av-game@frame=60` などで起動し、落ちた後の窓に保存先が出て「はい」でフォルダが開くこと。`--debug-crash=startup-fail` で起動の失敗の窓が出ること。強制終了の次の起動で Game.log に `PREVIOUS_SESSION_UNKNOWN_EXIT` が出ること。種別ごとの報告は `Scripts/Test-CrashReport.ps1 -Configuration RelWithDebInfo` で見る(G19-GR112-CRASH-CHECK)。
+- 採った判断: デバッガが付いていてハンドラを設置しないときは `.session` を書かない(デバッガで止めた起動を次の起動で異常終了と取り違えないため)。致命の情報の無い起動の失敗にも窓「起動に失敗したため終了します。」を出す(終了コードは今の -1 のまま)。`@frame` を省いたときは 1。描画側の故意のクラッシュは開発専用の overlay のパスで発火し、パケットが飛んでも 1 回に絞る。
+- 既知の限界: abort・terminate・purecall・不正な引数で落ちたときの終了コードは CRT の abort と同じ 3 で、適合する GPU が無いときの終了コード 3 と同じ値になる(この変更の前から abort は 3)。`Test-CrashReport.ps1` の `taskkill ... 2>$null` は Windows PowerShell 5.1 で `$ErrorActionPreference='Stop'` のとき、プロセスが先に終わる競合で失敗として止まりうる(実機の確かめで見る)。report.txt の `game_frame`・`game_stage`・`render_*`・`pass_history` はまだ記録されず 0 か空(G19-GR112-GPU-LOST が段とパスの記録を受け持つ)。MSVC の terminate・SIGABRT のスレッド単位の性質と Release の abort が UEF を通らない件は実機で確かめる。
+- Next: G19-GR112-GPU-LOST、G19-GR112-CRASH-CHECK(実機の起動の確かめ。今は回さない決まりで保留)。
+- Notes: 危険地帯(`Thread::Start`・`Thread.h`・`BootConfig.h`・RHI/Vulkan・Public API)を含むので評価者を通す。
+- U18 描画の致命のログで例外が出ても報告し、起動の失敗のログを日本語にする: 着地(直し 0 回)
+- U15 スレッドの名前を本処理の前に OS と報告の表へ登録する(全構成): 着地(直し 0 回)
+- U16 報告の保存先に書けなければ一時フォルダへ退避し、窓の抑止を先に設定できるようにする: 着地(直し 0 回)
+- U17 起動の入口で窓の抑止とデバッガの扱いをそろえ、前回のログの場所を .session に残す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し(2026-12-18、run 20261218-075221 の反復 1、完了)
+- Done: スレッドは開始時、本処理の前に名前を OS(`SetThreadDescription`)と報告の表へ登録する(`Thread::Start` が開始時点の名前の写しを使う。開始前の `SetName` も効く)。RenderThread は Release でも名前を付けてから開始する。報告の保存先は、起動時に `Reports` に試しのファイルを作れなければ一時フォルダへ切り替え、報告の時に設定先で報告のフォルダか `report.txt` を作れなければ一時フォルダで 1 回だけやり直す。`WinMain` は引数の解析の直後に窓の抑止(`--no-dialog`・`NORVES_NO_DIALOG`)を決め、起動設定を作る途中の異常にも効かせる。デバッガが付いていてハンドラを設置しないときは、保存先の初期化も、起動の失敗と描画の致命の報告もしない。`.session` の running に今回のログの絶対パス `log=` を書き、次の起動では記録した場所のログを写す(`log=` の無い古い `.session` だけ今の作業ディレクトリのログ名を使う)。描画の致命のログの整形で例外が出ても報告を書く。起動の失敗のログの説明文を日本語にした。`Docs/Architecture/CrashReporting.md` を合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で Debug と Release の Game のビルドがどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Release の Game で `--debug-crash` は使えないので、RelWithDebInfo で `--debug-crash=av-render@frame=60 --no-dialog` を渡して落とし、report.txt の `thread_name` が `RenderThread` になること。`--user-data-dir` に書き込み禁止のフォルダを渡すと報告が `%TEMP%/NorvesLib/Game/Reports/` に出ること。作業ディレクトリを変えて強制終了と再起動をすると、unknown-exit に前回の場所の Game.log が写ること。
+- 採った判断: Game の `UserDataFolderName` は `Game` のままにした。タスクの決めごと(1)の「保存先は G8-S11 の決定と同じ場所」を優先し、セーブ・設定・パイプラインのキャッシュの場所(`%LOCALAPPDATA%/NorvesLib/Game/`)を動かさないため。`NorvesGame` へ移すなら、既存のデータの移し替えと `Game/GameApplicationHandler.cpp` のセーブの上書き先の固定の名前 `Game`(4779 行)を同じ変更で直す。描画スレッドの名前のため `Library/Core/Private/Rendering/RenderThread.cpp`(paths の外)のスレッドを作る 3 行を変えた。
+- Notes: 危険地帯(`Thread::Start`・`Thread.h`・RenderThread)を含むので評価者を通す。
+- U19 ジョブシステムのワーカーと監視スレッドを、名前を付けてから開始する: 着地(直し 0 回)
+- U20 スレッド名の表をワーカーの上限に合わせて広げ、起動の失敗のログを日本語にする: 着地(直し 0 回)
+- U21 前回の異常終了の印を、書けなければ一時フォルダで 1 回だけやり直し、ログの無い構成でも空の log= を書く: 着地(直し 1 回)
+- U22 文書を今の振る舞いに合わせ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 2 回目(2026-12-18、run 20261218-084916 の反復 1、完了)
+- Done: JobSystem のワーカーと監視スレッドを「作る → `SetName` → `Start`」の順にし、開始直後に落ちても名前が報告に残る。報告用のスレッド名の表を 512 件にした(`--job-workers` の上限 256 本 + ほかのスレッドの余裕を `static_assert` で示す)。`Initialize` の `catch (...)` のログを日本語にした。
+- Done: `.session` の running には常に `log=` を書く(Release やパスを残せないときは空)。起動時の試しに `Reports` の子フォルダの作成と既存の `.session` の置き換えを加えた。退避先・`session.txt`・ログの写し・`.session` のどれかを書けなければ、ログを開く前に一時フォルダで 1 回だけやり直す。一時フォルダに `.session` が無いときだけ元の `Reports/.session` を読み、退避後に読んだ側の `.session` を消す。`WinMain` は `BeginCrashSession` の失敗を受け、開発ビルドで前回のログを写せていなければ今回のログを `<名前>-<プロセスID>.log` で開く。記録できなかったときは開発ビルドのログに `CRASH_SESSION_NOT_RECORDED` が出る。
+- Done: `Docs/Architecture/CrashReporting.md` に、Game の既定の名前が `Game` で、変えるときはセーブと設定の移行と `GameApplicationHandler.cpp` の固定名の変更が要ることと、上の振る舞いを書いた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。
+- 採った判断: 判断役の決定どおり Game の既定のフォルダ名は `Game` のまま。前回のログを保存先にも一時フォルダにも写せなかったときは、前回のログの名前ではなく今回のログの名前を替える(前回のログの場所を動かさないため)。64 MiB を超えて写さないログは今までどおり名前を替えない。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<一時フォルダ> --no-dialog` を付けて起動し、taskkill の後にもう一度起動すると `Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入る。`--job-workers=256 --debug-crash=av-render@frame=60` で `report.txt` の `thread_name` が `RenderThread` になる。実機での確かめは G19-GR112-CRASH-CHECK。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
+- U25 U23・U24 の差分を当て直し、文書を前回の決め方とログの別名と窓の扱いに合わせる: 着地(直し 1 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 3 回目(2026-12-26、run 20261226-044146 の反復 1、完了)
+- Done: 起動時に、指定先の `Reports/.session` と一時フォルダの `%TEMP%/NorvesLib/<名前>/Reports/.session` の両方を読み、`start=`(その起動の開始時刻。1601 年 1 月 1 日 0 時 UTC からの 100 ns 単位の整数)の新しい方を前回とする。`start=` の無い古い形式は最も古い扱い、同じ値なら `running`、両方 `running` なら指定先。`running`・`clean`・`reported` のどれにも同じ `start=` を書く。「一時フォルダに無いときだけ元を読む」と「読んだ側の `.session` を消す」はやめた。
+- Done: 前回が `running` のときは、前回のログの退避を先に済ませ、その結果で今回のログの名前を決めてから `running` を書く。前回のログが今回のログと同じファイルで、写せなかった(読めない・64 MiB を超える・書けない・退避先を作れない)か、今回の `.session` をどこにも書けなかったときは、今回のログを `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたときは `log=` にその絶対パスを書く。`BeginCrashSession` は、記録できたか・前回のログを写せたか・別名を使うかを別々に返す。
+- Done: 補助のスレッドを作れない・動かせないときは、落ちた後だけでなく起動の失敗と描画の致命の失敗でも窓を出さない(呼び出し元のスレッドで窓の関数を呼ばない)。
+- Done: `Docs/Architecture/CrashReporting.md` の「前回の異常終了の印」と「エラーを知らせる窓」を上の振る舞いに合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラーと警告 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。アプリの起動と試験は回していない(回さない決まり)。
+- 採った判断: (a) 前回の決め方・ログの別名・窓の扱いは判断役の決定(2026-12-18)のとおりにした。(b) 別名の絶対パスを `log=` に書けない(取得できない・改行を含む・長すぎる)ときも、今回のログは別名で開き、`log=` は空にする(前回のログを上書きしないことを優先した)。(c) 起動の前に行う確認(`PreflightCheck`。別のタスクで入った経路で、報告を書かず終了コード 1 で終える)の窓は、起動の失敗の報告の経路ではないので変えていない(呼び出し元のスレッドで出る)。
+- 既知の限界: 別名になった回は、`Game.log` だけを読むスクリプトが今回のログを見つけられない。`start=` は OS の時計の値なので、時計を戻すと前回を取り違えることがある。読んだ印は消さないので、一時フォルダに `running` が残ったまま `--user-data-dir` を起動のたびに新しいフォルダにすると、その `running` を毎回前回として退避する(指定先を変えなければ 1 回で済む)。`STARTUP_FAILURE_EXIT`・`FATAL_ERROR_EXIT` の `dialog=shown` は窓を出す前に書くので、補助のスレッドを使えず窓が出なかったときも `shown` のまま残る。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<フォルダ> --no-dialog` を付けて起動し、taskkill の後に同じ引数でもう一度起動すると、`Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入り、`Reports/.session` に `start=` の行がある。taskkill の後に前回の `Game.log` を読み取り禁止にしてから起動し直すと、今回のログが `Game-<プロセスID>.log` になり、`.session` の `log=` がそのパスになる。実機では G19-GR112-CRASH-CHECK で確かめる。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
+- U27 クラッシュの報告が記憶する一時フォルダを TEMP、TMP、GetTempPathW の順で決める: 着地(直し 0 回)
+- U26 前回を判定できないときは今回のログを別名で開き、切り替えた先にも退避し、WinMain が記録の成否を受け取る: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 1、途中)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(判断役の指示)。衝突は 3 か所。`Engine.cpp` の include は両方を残した。`CrashBreadcrumbs.h` の `RegisterCrashThreadName` の説明は、統合ブランチ側の「同じ ID への登録は 1 人ずつ」を残し、「64 件の表」という古い記述を消した(表の大きさは 512 のまま)。`PROGRESS.md` は統合ブランチの内容の後ろにこのタスクの記録を置いた。取り込みの直後に通常の構成で Debug と Release の Game をビルドし、どちらも exit=0(`.harness/runs/20261226-104537/postmerge-verify-1.txt`・`postmerge-verify-2.txt`)。
+- Done(指摘 1): 前回の `.session` の読み取りを「無い・読めた・読めない」に分けた。指定先か一時フォルダの `.session` を読めない(ファイルが無い場合は除く)、有効な印が 1 つも無いのに空か `state` の分からない `.session` がある、判定の途中で例外が出た、のどれかに当たる起動では、開発ビルドは今回のログを必ず `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたら `log=` にその絶対パスを書く。読めた側に有効な印があれば、それを前回として今までどおり退避する。この保護はその起動だけに効く。
+- Done(指摘 2): クラッシュの報告が起動時に覚える一時フォルダを、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらも使えないときだけ `GetTempPathW` の順で決める。環境変数の値は `GetFullPathNameW` で絶対パスにする。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使う。
+- Done(指摘 3): 保存先を一時フォルダへ切り替えたとき、前回が `running` なら、元の保存先で退避が済んでいても、切り替えた先の `Reports` に `<時刻>-unknown-exit/` を作ってから今回の `.session` を書く。読み込み済みの中身を使い回し、元の保存先の退避フォルダは消さない。
+- Done(指摘 4): `BeginCrashSession` に `[[nodiscard]]` を付けた。`WinMain` はどの構成でも結果を受け取り、`bRecorded` が true のときだけ終了時に `EndCrashSession` を呼ぶ。Release にログは足していない。
+- 指摘ごとの再現条件を防ぐ行: (1) 指定先の `.session` を別のプロセスが排他で開いている場合は、`CrashSession.cpp:167` の `ReadSession` が「読めない」を返し、`:212` で「判定できない」になり、`:404` の判定と `:460` で今回のログが別名になる。判定の途中の例外は `:424`(判定が済んだ印)に届かないので、`:402` の初期値「判定できない」のまま別名になる。(2) `TEMP` と `TMP` が別の場所を指す場合は、`WindowsPlatformCrash.cpp:152`〜`:173` が `TEMP` を先に選ぶ。(3) `.session` の置き換えだけに失敗した場合は、`CrashSession.cpp:344` が保存先ごとに退避するので、`:450` のやり直しで一時フォルダにも `unknown-exit` ができる。(4) Release で記録に失敗した場合は、`WindowsEntryPoint.cpp:245`〜`:253` が `bRecorded` を受け取り、`EndCrashSession` を呼ばない。
+- 確かめ: 単位ごとのビルド(文字描画と ImGui を切った構成)は、指摘 1・3・4 の変更が Debug と Release の Game で EXIT=0、指摘 2 の変更が Debug の Game で EXIT=0(`.harness/relay/G19-GR112-CRASH-HANDLERS-U26-verify.txt`・`G19-GR112-CRASH-HANDLERS-U27-verify.txt`)。通常の構成での確かめは、文書を直した後に回す。アプリの起動と試験は回していない(回さない決まり)。
+- 採った判断: (a) 有効な印 1 つと、空か `state` の分からない `.session` 1 つの組は、判定できたものとして扱う(完了条件のとおり)。(b) `TEMP` に値があっても使えない(1023 文字を超える・絶対パスにできない)ときは `TMP`、それも使えなければ `GetTempPathW` へ進む。フォルダがあるか・書けるかは決めるときに確かめない。(c) 保存先は決まっているのに `.session` のパスを作れなかった場合は「読めない」に入れ、今回のログを別名にする。
+- Next: 残りは単位 U28(`Docs/Architecture/CrashReporting.md` を上の振る舞いに合わせ、タスクの verify を回す)。指示書は `.harness/relay/G19-GR112-CRASH-HANDLERS-U28.brief.md`。
+- Notes: 要起票: 保存先の名前に ASCII の英数字と `-`・`_`・`.` 以外の文字(空白など)があるか 64 文字を超えると、ユーザーデータの保存先が使う `%TEMP%/NorvesLib/<名前>/` と、クラッシュの報告が前回の印を探す `%TEMP%/NorvesLib/<置き換えた名前>/` が別のフォルダになり、既定の保存先を作れなかった起動が `%TEMP%` 側に残した `running` を、既定の保存先が使えるようになった次の起動が読まない(`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` と `CrashReporter.cpp` の `SetCrashFallbackFolderName`。Game の既定の名前 `Game` では起きない)。
+- U28 文書を判定できない場合・一時フォルダの決め方・切り替えた先への退避に合わせ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 2、完了)
+- Done(文書): `Docs/Architecture/CrashReporting.md` を今の振る舞いに合わせた。(a) クラッシュの報告が使う一時フォルダは起動時に 1 回だけ決め、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらからも絶対パスを得られないときだけ `GetTempPathW` の順であること。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使うこと。(b) 前回を判定できない場合(`.session` を読めない・有効な印が無いのに空か `state` の分からない `.session` がある・判定の途中で例外が出た)と、そのとき開発ビルドが今回のログを必ず別名で開くこと、この保護がその起動だけに効くこと。(c) 保存先を一時フォルダへ切り替えたとき、元の保存先で退避が済んでいても切り替えた先に `unknown-exit` を作ること、`PREVIOUS_SESSION_UNKNOWN_EXIT` の `copy` が最後に退避できたフォルダを指すこと。(d) 今回の `.session` を書けなかった起動は、どの構成でも終了時に `clean` を書かないこと。「`GetTempPathW` で取得した一時フォルダ」「退避が済んでいれば今回の `.session` だけを書き直す」という古い記述は消した。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-104537/verify-iter2-1.txt`・`verify-iter2-2.txt`。文書の単位の確かめは `.harness/relay/G19-GR112-CRASH-HANDLERS-U28-verify.txt`(BOM なし・CRLF のまま、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が同じ 49/18)。文書の記述は `CrashSession.cpp` の `ReadPreviousSession`・`SaveUnknownExit`・`PrepareSessionDirectory`・`BeginCrashSession`、`WindowsPlatformCrash.cpp` の `ReadTempDirectory`、`WindowsEntryPoint.cpp` の `WinMain` と突き合わせた。アプリの起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 人が実機で見るときの見どころ。(1) 指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを起動すると、ログが `Game-<プロセスID>.log` にでき、元の `Game.log` が残る。(2) `TEMP` と `TMP` を別のフォルダにして既定の保存先を作れない状態で落とし、次に既定の保存先を使える状態で起動すると、`TEMP` 側の `running` が前回として退避される。(3) 指定先で `.session` の置き換えだけを拒んだ状態で起動すると、一時フォルダ側の `Reports` にも `<時刻>-unknown-exit/` ができる。片方の `.session` がずっと読めない環境では、起動のたびに別名のログが増える(文書に書いた既知の限界)。
+- G19-GR112-CRASH-HANDLERS 要起票: `BootConfig::UserDataFolderName` に空白・非 ASCII 文字など（ASCII 英数字と `-`・`_`・`.` 以外）を含むか 64 文字を超える名前を設定し、既定のローカルアプリデータフォルダを作れない状態で起動して強制終了した後、既定の保存先が復旧した状態で再起動すると、`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` が使った `%TEMP%/NorvesLib/<名前>/` と `CrashReporter.cpp` の `SetCrashFallbackFolderName` が作る `%TEMP%/NorvesLib/<置換後の名前>/` が一致せず、一時フォルダ側の `running` 印を見落とす（既定の `Game` では発生しない）。
+
+
+
+
+
+
+
+- U29 別名のログに起動時刻を足し、前回の判定の例外を場所ごとに受け、log= の長さの上限を .session の 16 KiB だけにする: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 5 回目(2026-12-26、run 20261226-122130 の反復 1、完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(衝突は `PROGRESS.md` の 1 か所で、両方の節を残した)。そのうえで評価の指摘 3 件を直した。(a) 別名で開くログの名前を `<名前>-<プロセスID>-<起動時刻>.<拡張子>` にした(`WindowsEntryPoint.cpp`。起動時刻は `Platform::GetCrashUtcFileTime()` の値の 10 進)。プロセス ID が前回と同じでも、前回の別名のログと名前が重ならない。(b) 前回の判定の例外を、場所ごとに受けるようにした(`CrashSession.cpp`)。`.session` の読み取りで例外が出た候補だけを読めなかったものとし、もう片方で前回を選ぶ。前回のログの確認と読み取りで例外が出たらログは写さず、`session.txt` の退避と今回の `.session` の書き込みを続ける。退避と書き込みの例外は、書けなかったときと同じく一時フォルダでやり直す。(c) `PreviousSessionInfo::LogPath` を `.session` の上限と同じ 16 KiB にし、書く側は `.session` の全体が 16 KiB 以下かだけで判定する。(d) `CrashSession.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-122130/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 人が実機で見るときの見どころ。指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを 2 回起動すると、ログが `Game-<プロセスID>-<起動時刻>.log` の名前で起動ごとに別のファイルにでき、元の `Game.log` も残る。例外が出たときの動き(メモリが足りないときなど)と、長いパスの `log=` は実機で起こしにくいので、コードを読んで確かめた。採った判断: 2 つの `.session` が同じファイルかの比較で例外が出た起動も、前回を判定できないもの(今回のログは別名)にした。前回のログの確認や読み取りで例外が出たときは、ログを写す必要が無いとは確かめられないので `bPreviousLogSaved` を false にした。既知の限界: プロセス ID と起動時刻が両方一致する別名のログは上書きする。ログのパスを書くと `.session` が 16 KiB を超えるときは `log=` が空になり、次の起動でそのログを退避できない。
+
+- G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
+
+- U1 マウスの選択の座標を内部解像度の画素に換算する: 着地(直し 0 回)
+
+## G19-GR107-DYNAMIC-RES-P2 マウスの選択を内部解像度に合わせる(2026-12-26、run 20261226-130618 の反復 1、完了)
+- Done: `Game/Input/PickingController.cpp` に、窓の画素の座標を内部解像度の画素の座標へ直す `ConvertToRenderPixels` を足し、クリック・Shift ドラッグの矩形・Ctrl ドラッグの球(途中の表示を含む)の 3 つで判定の前に使う。横と縦は別々に「`ResolvePrimarySceneViewport` が返す描画解像度 ÷ `GetScreen()` の大きさ」を掛ける。大きさが 0 か取れないときは、カメラが無効なときと同じく選択を空にする。`CameraPicking.h` は座標の単位の説明だけを直した。クリックとドラッグを見分けるしきい値と `LevelEditView.cpp` は変えていない。
+- 確かめ: `units.mjs verify` で Debug の Game のビルドが exit=0(`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-130618/verify-1.txt`。Game の起動と試験は回していない(回さない決まり)。
+- Next: このタスクの残りは無い。
+- Notes: 人が見るときの見どころ。Rendering3DTest で内部解像度の倍率を 0.5 にし、画面の中央と右下にある物をクリック・Shift ドラッグ・Ctrl ドラッグで選ぶと、見えている位置の物が選ばれ、選択の枠が付く。倍率 1.0 では今までと同じ位置で選べる。
+
+- U3 撮影の計測の検査に予算との比較を足す: 着地(直し 0 回)
+- U1 性能の予算の JSON・読み込み・超過の判定: 着地(直し 0 回)
+- U2 ビデオメモリの内訳の写し: 着地(直し 0 回)
+- U5 履歴の計測値を予算の判定へ流す: 着地(直し 0 回)
+- U6 性能の報告の集計と JSON の書き出し: 着地(直し 0 回)
+- U4 統計の窓の F3 での開閉と、時間の分位・パスごとの GPU の表: 着地(直し 0 回)
+- U7 `--perf-report` の接続と、統計の窓の違反・ヒッチ・ビデオメモリ: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 性能の予算・報告・統計の窓 完了（2026-12-26、run 20261226-102131・反復 2）
+- Done:
+  - `Assets/Config/perf_budget.json`: 値があるのは `frame_ms = 16.6` だけ。GPU・GameThread・RenderThread・パス・ビデオメモリ・ヒッチの項目は null（人が決める）。
+  - `PerfBudgetChecker`: 項目ごとに直近 60 フレームの p95 を予算と比べる（入り・抜けの条件は下の反復 3 の項）。予算の無い項目・null・除外の印のあるフレーム（起動直後・ロード中）は見ない。違反はログに出し、統計の窓で赤字にする。
+  - ビデオメモリの内訳（`RenderWorld::GetVideoMemoryBreakdown`）: ヒープの使用量と予算、3 つのプールの目標、固定のプール、プール以外、一時テクスチャとバッファのプール、数えていない分。予算の 90% を超えたら警告する（85% を下回ると解除）。
+  - `--perf-report=<json>`: 終了時に、構成・解像度・フレーム数・frame/GT/RT/GPU の p50・p95・p99、パスごとの p50・p95・max、ヒッチ、予算の違反、ビデオメモリの内訳を 1 つの JSON に書く。
+  - 統計の窓（`--imgui`）: F3 で開閉。時間の分位の表、パスごとの GPU の表（上位 8 件と全件の切り替え）、予算の列と「超過」の赤字、ヒッチの数と違反の累計、ビデオメモリの節。
+  - `Scripts/CheckCaptureMetrics.py`: `--budget <json>` と `--no-stale-check`。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter2-verify-debug-game.txt`: 全部を取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。
+  - `G19-GR109-BUDGET-VIEW-iter2-U7-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。Release では今回の機能が消える。
+  - `G19-GR109-BUDGET-VIEW-iter2-U3-budget-check.txt`: `--budget` は予算に入る組で 0、超える組で 1。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験（作らない・回さない決まり。`PerfBudgetCheckerTest` と試験用の `Fixtures/PerfBudget/` は作っていない）。撮影・計測の確かめは回さない決まり。PowerShell の verify はこの PC では未確認。
+- 人が見るときの見どころ（開発ビルドを `--imgui` で起動。荒野などの重いシーンが分かりやすい）:
+  - F3 で「Engine Statistics」の窓が閉じ、もう一度押すと開く。Rendering3DTest でも、この間はワイヤーフレームに切り替わらない。
+  - 「直近のフレームの時間」のフレーム間隔の予算が 16.600 と出て、重い状態が続くと行が赤字の「超過」になる。
+  - 「パスごとの GPU 時間」の「全件を表示」と、「ビデオメモリ」の各行。
+  - `--perf-report=out/perf.json` を付けて終了すると、JSON ができる。
+- Next: ランナーの評価。予算の残りの値は人が決めて `perf_budget.json` に書く。
+- Notes:
+  - 垂直同期の間だけ予算を 1.1 倍にして比べる扱いは、反復 3 でやめた。
+  - 採った判断: 判定の窓の長さと入り・抜けの割合は実測の根拠がない仮の値。
+  - 採った判断: `paths` の外の `RenderGPUTimingTypes.h` と `RenderingCoordinator.cpp` に計 5 行を足した。一時テクスチャとバッファのプールの使用量を RenderThread から受け取る道が無く、done-when (5) を満たせないため。
+  - 採った判断: `--imgui` の間、F3 は統計の窓が先に受け取る。`--imgui` が無いときの F3 は今までどおり。
+  - 既知の限界: 終了時に待つ処理を足していないので、最後の 1 フレームの間隔と、まだ届いていない GPU の結果は報告に入らない。
+  - 既知の限界: 報告のシーンの名前は起動引数 `--scene=` の値。ランチャーから選んだシーンは null になる。
+  - 既知の限界: ビデオメモリの上限が取れない環境では、プールの目標が統計の窓で「未計測」と出る（報告の JSON は `limited: false`）。
+- U8 予算の判定の窓をフレーム番号で数え、予算をそのままの値で比べる: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 評価の差し戻し 2 件の直し 完了（2026-12-26、run 20261226-102131・反復 3）
+- Done:
+  - 予算の判定の窓を、計測できた標本の数でなくフレーム番号で数えるようにした。パスが走らなかったフレーム、除外の印のあるフレーム、結果が捨てられたフレームでも窓が進み、直近 60 フレームから外れた標本と判定は数えない。全項目とパスで同じ規則。
+  - 違反に入る条件: 窓の中で計測できた標本が 20 個以上あり、今回の p95 が予算を超え、かつ p95 が予算を超えた判定がその 3/4 以上（「今回の p95 が予算を超え」は、下の run 20261226-123126 で足した）。抜ける条件: 1/4 以下。標本が来なくなったときも抜ける。毎フレーム計測できる項目では、窓が埋まった後は前と同じ 45 回・15 回になる。
+  - 垂直同期の間だけフレームの予算を 1.1 倍にして比べる扱いを消した。判定・画面・報告のどれも `perf_budget.json` の値をそのまま使う。
+  - ビデオメモリの予算の判定も、除外の印のあるフレームを数えないようにした。90% の警告は前と同じ。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter3-verify-debug-game.txt`: 取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-iter3-U8-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。
+  - 評価で示された並び（1〜56 が 0.5 ms、57〜60 が 2 ms、61〜119 は走らない、120〜163 が 0.5 ms、予算 1 ms）を新しい規則で追うと、超過の判定は 59・60 の 2 回だけで違反にならない（コードを読んだ手計算。動かしてはいない）。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。PowerShell の verify はこの PC では未確認。
+- Next: ランナーの評価。
+- Notes:
+  - 人が知っておくこと: 60 Hz の画面で垂直同期を有効にすると、フレーム間隔は約 16.67 ms にそろうので、予算の 16.6 ms を超えて違反が出続ける。これを出したくなければ `perf_budget.json` の `frame_ms` を 16.7 にするか、垂直同期を切って見る。
+  - 既知の限界: 直近 60 フレームのうち計測が 20 フレーム未満のパスは、標本が少なく p95 が最大値と同じになるので、新しい違反には入らない。違反中の解除は 20 フレーム未満でも判定する。
+  - 統計の窓のタイトル「Engine Statistics」は変えていない。前からの名前で、`Docs/Architecture/RenderingFlow.md`（`paths` の外）がこの名前で案内しているため。
+- U9 今回の p95 が予算内のフレームでは違反に入らないようにする: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 走らない間を挟んで再開したパスが、予算内なのに違反になる不具合を直した 完了（2026-12-26、run 20261226-123126・反復 1）
+- Done:
+  - `PerfBudgetChecker` が違反に入る条件に「今回の p95 が予算を超えていること」を足した（`PerfBudget.cpp` の `Evaluate`）。前は窓の中の過去の判定の割合だけを見ていた。解除の条件・窓の長さ・割合は変えていない。`PerfBudget.h` の割合の定数の説明も合わせた。
+  - 違反に入る所はこの 1 か所だけで、同じ見落としはほかに無い。
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。ぶつかったのは `PROGRESS.md` だけで、両方の記述を残した。
+- 評価で示された並び（予算 1 ms。1〜60 が 0.5 ms、61〜64 が 2 ms、65〜83 が 0.5 ms、84〜123 は実行なし、124 が 0.5 ms）をコードで追った結果:
+  - 124 フレーム目の窓は 65〜124 で、計測できた標本は 20 個。p95 は 0.5 ms なので、今回は超過ではない。過去の超過の判定は 65〜83 の 19 個が残り、割合は 19/20 で 3/4 を超える。
+  - 前はここで違反に入った。今は「今回の p95 が予算を超えていること」を満たさないので入らない。続けて 0.5 ms が来る間も入らない。
+  - 同じ判定を Python に写して流しても同じ結果になった。毎フレーム 2 ms（64 で開始）、200 まで 0.5 ms・300 まで 2 ms・その後 0.5 ms（248 で開始、401 で解除）などの例は、直す前と変わらない。C++ のプログラムとしては動かしていない。
+- 証拠（`.harness/runs/20261226-123126/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）がどちらも exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2 の項と同じ。
+- Notes: 人が決めることは前と同じで、`perf_budget.json` の `frame_ms` 以外の予算の値。決めるまで、その項目は判定しない。
+- U10 計測が 20 件未満のときの超過も、違反の解除の判定に数える: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 予算を超えたまま一時止まって再開したパスの違反が、解除されて二重に記録される不具合を直した 完了（2026-12-26、run 20261226-130454・反復 1）
+- Done:
+  - `PerfBudgetChecker` が、計測値のあるフレームでは窓の中の件数に関わらず p95 を求め、違反の解除の判定に数えるようにした（`PerfBudget.cpp` の `Evaluate`）。前は計測が 20 件未満だと「超過でない」として数えていた。
+  - 違反に入る条件は変えていない（計測が 20 件以上・今回の p95 が予算超過・20 件以上で超過と判定したフレームが 3/4 以上）。
+  - 解除は、超過のフレームが計測できたフレームの 1/4 以下で、かつ窓に予算以下の計測値が残っているとき。計測が 0 件になったときも解除する。
+  - 記録の最後のフレームは、計測値のあるフレームごとに更新する。最大の p95 は 20 件以上のときだけ更新する。`MinSamplesForP95` は `MinSamplesForEntry` に改名し、`PerfBudget.h` の説明を規則に合わせた。
+- 判定の規則を Python に写して流した結果（予算 1 ms。C++ のプログラムとしては動かしていない）:
+  - 評価で示された並び（1〜64 が 2 ms、65〜105 は実行なし、106 以降が 2 ms）: 64 で入り、400 まで解除しない。106 以降が 0.5 ms なら 168 で解除する。
+  - 前回と前々回の評価の並び、1 と 25 だけ 2 ms の並び: 違反に入らない。
+  - 毎フレーム 2 ms は 64、1 つおきに走って 2 ms は 83 で入る。100 まで 2 ms で停止すると 160 で解除。201〜300 だけ 2 ms なら 248 で入り 401 で解除。
+- 証拠（`.harness/runs/20261226-130454/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）。どちらも exit=0（終了コードと対象のコミットは `-verify-record.json`）。`PerfBudget.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-U10-debug-release.txt`: 取り込む前の同じ差分のビルド。どちらも exit=0。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2（run 20261226-102131）の項と同じ。
+- Notes:
+  - 採った判断: 「1/4 以下なら解除」の式だけだと、違反中に短く予算内へ戻って止まり、1 フレームだけ超過して走ったときに、窓に残る計測値が超過だけなのに解除された（乱数の並び 4000 本中 6 本）。完了条件 (2) の「残る計測値がすべて予算を超えている間は解除しない」に合わせ、この場合は解除しないようにした（同じ 4000 本で 0 本）。
+  - 人が知っておくこと: 予算を超えたまま一時止まって再開したパスは、窓に残る計測がすべて超過している間は赤のまま残る。60 フレーム以上止まると一度解除され、再開後の超過は新しい違反として数える。
+  - 窓の 60 フレーム・最少の 20 件・3/4 と 1/4 の割合は、実測の根拠が無い仮の値のまま。`perf_budget.json` の `frame_ms` 以外の予算の値も人が決めるまで判定しない。

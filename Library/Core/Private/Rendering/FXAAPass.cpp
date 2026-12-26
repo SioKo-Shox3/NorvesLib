@@ -14,17 +14,19 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    // UBO size: vec4 texelSize + float edge + float edgeMin + float subpixel + uint enabled = 32 bytes
     static constexpr uint32_t FXAA_PARAMS_SIZE = 32;
 
     struct GPUFXAAParams
     {
-        float texelSize[4]; // xy = 1/resolution, zw = resolution
+        float texelSize[2];
+        uint32_t bHdr;
+        uint32_t padding;
         float edgeThreshold;
         float edgeThresholdMin;
         float subpixelQuality;
         uint32_t bEnabled;
     };
+    static_assert(sizeof(GPUFXAAParams) == FXAA_PARAMS_SIZE);
 
     namespace
     {
@@ -477,8 +479,7 @@ namespace NorvesLib::Core::Rendering
         GPUFXAAParams params = {};
         params.texelSize[0] = 1.0f / static_cast<float>(m_CurrentWidth);
         params.texelSize[1] = 1.0f / static_cast<float>(m_CurrentHeight);
-        params.texelSize[2] = static_cast<float>(m_CurrentWidth);
-        params.texelSize[3] = static_cast<float>(m_CurrentHeight);
+        params.bHdr = context.PresentationSurface.bHdr ? 1u : 0u;
         params.edgeThreshold = m_Settings.EdgeThreshold;
         params.edgeThresholdMin = m_Settings.EdgeThresholdMin;
         params.subpixelQuality = m_Settings.SubpixelQuality;

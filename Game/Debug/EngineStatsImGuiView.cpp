@@ -7,6 +7,7 @@
 #if NORVES_ENABLE_STATS
 #include "Core/Public/Debug/ChromeTraceWriter.h"
 #include "Core/Public/Debug/Stats.h"
+#include "Core/Public/Engine/Engine.h"
 
 #include <cstdio>
 #include <ctime>
@@ -26,27 +27,115 @@
 namespace Game::Debug
 {
 
+#if NORVES_ENABLE_STATS
+    EngineStatsImGuiView::~EngineStatsImGuiView()
+    {
+        ClearRenderingCoordinator();
+    }
+
+    bool EngineStatsImGuiView::OnKey(const NorvesLib::Core::Input::KeyEvent& event)
+    {
+        using namespace NorvesLib::Core::Input;
+
+        if (event.Code != KeyCode::F3)
+        {
+            return false;
+        }
+        if (event.Action == InputAction::Pressed)
+        {
+            SetWindowOpen(!m_bWindowOpen);
+        }
+        // 長押しとキーを離したときも、下位の操作に F3 を渡さない。
+        return true;
+    }
+
+    void EngineStatsImGuiView::SetWindowOpen(bool bOpen)
+    {
+        m_bWindowOpen = bOpen;
+        if (!m_pRenderingCoordinator || m_bGPUTimingSubscribed == bOpen)
+        {
+            return;
+        }
+        if (bOpen)
+        {
+            m_pRenderingCoordinator->AddGPUTimingSubscriber();
+        }
+        else
+        {
+            m_pRenderingCoordinator->SetDebugOverlayTextureNamesRequested(false);
+            m_pRenderingCoordinator->RemoveGPUTimingSubscriber();
+        }
+        m_bGPUTimingSubscribed = bOpen;
+    }
+#endif
+
     void EngineStatsImGuiView::SetRenderingCoordinator(
         NorvesLib::Core::Rendering::RenderingCoordinator* renderingCoordinator)
     {
+#if NORVES_ENABLE_STATS
+        if (m_pRenderingCoordinator == renderingCoordinator && m_pInputRouter)
+        {
+            return;
+        }
+        ClearRenderingCoordinator();
+        m_pRenderingCoordinator = renderingCoordinator;
+        if (m_pRenderingCoordinator)
+        {
+            if (auto* engine = NorvesLib::Core::Engine::GEngine)
+            {
+                m_pInputRouter = &engine->GetInputRouter();
+                m_pInputRouter->RegisterController(this, NorvesLib::Core::Input::InputRouter::PriorityOverlay + 1);
+            }
+            SetWindowOpen(true);
+        }
+#else
         m_pRenderingCoordinator = renderingCoordinator;
         ResetCachedState();
+#endif
     }
 
     void EngineStatsImGuiView::ClearRenderingCoordinator()
     {
+#if NORVES_ENABLE_STATS
+        if (m_pInputRouter)
+        {
+            m_pInputRouter->UnregisterController(this);
+            m_pInputRouter = nullptr;
+        }
+        SetWindowOpen(false);
+#endif
         m_pRenderingCoordinator = nullptr;
         ResetCachedState();
     }
 
     void EngineStatsImGuiView::OnImGui()
     {
+#if NORVES_ENABLE_STATS
+        if (!m_bWindowOpen)
+        {
+            return;
+        }
+        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_FirstUseEver);
+        bool bOpen = true;
+        const bool bWindowVisible = ImGui::Begin("Engine Statistics", &bOpen);
+        if (!bOpen)
+        {
+            SetWindowOpen(false);
+            ImGui::End();
+            return;
+        }
+#else
         const bool bWindowVisible = ImGui::Begin("Engine Statistics");
+#endif
         if (m_pRenderingCoordinator == nullptr)
         {
             if (bWindowVisible)
             {
+#if NORVES_ENABLE_STATS
+                ImGui::TextUnformatted("描画の統計をまだ取得できません");
+#else
                 ImGui::TextUnformatted("Rendering coordinator unavailable.");
+#endif
             }
             ImGui::End();
             return;
@@ -173,6 +262,10 @@ namespace Game::Debug
             ImGui::TextUnformatted("Total frame: unavailable.");
         }
 
+#if NORVES_ENABLE_STATS
+        DrawFrameStats(now);
+#endif
+
         const bool bRenderGraphOpen = ImGui::CollapsingHeader("RenderGraph");
         if (bRenderGraphOpen)
         {
@@ -291,6 +384,233 @@ namespace Game::Debug
 #endif
 
 #if NORVES_ENABLE_STATS
+    namespace
+    {
+        using NorvesLib::Debug::PerfBudgetChecker;
+        using NorvesLib::Debug::PerfBudgetItem;
+
+        const ImVec4 ViolationColor(1.0f, 0.35f, 0.35f, 1.0f);
+
+        bool BeginTimingTable(const char* id, const char* nameColumn, bool bScroll)
+        {
+            ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
+            if (bScroll)
+            {
+                flags |= ImGuiTableFlags_ScrollY;
+            }
+            const float height = bScroll ? ImGui::GetTextLineHeightWithSpacing() * 10.0f : 0.0f;
+            if (!ImGui::BeginTable(id, 6, flags, ImVec2(0.0f, height)))
+            {
+                return false;
+            }
+            ImGui::TableSetupColumn(nameColumn, ImGuiTableColumnFlags_WidthStretch);
+            const float width = ImGui::GetFontSize() * 4.5f;
+            ImGui::TableSetupColumn("p50 (ms)", ImGuiTableColumnFlags_WidthFixed, width);
+            ImGui::TableSetupColumn("p95 (ms)", ImGuiTableColumnFlags_WidthFixed, width);
+            ImGui::TableSetupColumn("p99 (ms)", ImGuiTableColumnFlags_WidthFixed, width);
+            ImGui::TableSetupColumn("標本数", ImGuiTableColumnFlags_WidthFixed, width);
+            ImGui::TableSetupColumn("予算 (ms)", ImGuiTableColumnFlags_WidthFixed, width);
+            if (bScroll)
+            {
+                ImGui::TableSetupScrollFreeze(0, 1);
+            }
+            ImGui::TableHeadersRow();
+            return true;
+        }
+
+        void DrawTimingRow(const char* name, const NorvesLib::Debug::FrameStatsPercentiles& timing,
+                           float budgetMs, bool bViolating)
+        {
+            if (bViolating)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ViolationColor);
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::Text("%s%s", bViolating ? "超過 " : "", name);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", name);
+            }
+
+            ImGui::TableSetColumnIndex(1);
+            if (timing.SampleCount == 0)
+            {
+                ImGui::TextUnformatted("未計測");
+            }
+            else
+            {
+                ImGui::Text("%.3f", timing.P50);
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%.3f", timing.P95);
+                ImGui::TableSetColumnIndex(3);
+                ImGui::Text("%.3f", timing.P99);
+                ImGui::TableSetColumnIndex(4);
+                ImGui::Text("%u", timing.SampleCount);
+            }
+            ImGui::TableSetColumnIndex(5);
+            if (budgetMs > 0.0f)
+            {
+                ImGui::Text("%.3f", budgetMs);
+            }
+            else
+            {
+                ImGui::TextUnformatted("なし");
+            }
+            if (bViolating)
+            {
+                ImGui::PopStyleColor();
+            }
+        }
+
+        void DrawMemoryAmount(const char* label, uint64_t bytes, bool bValid)
+        {
+            if (bValid)
+            {
+                ImGui::Text("%s  %.2f MB", label, static_cast<double>(bytes) / (1024.0 * 1024.0));
+            }
+            else
+            {
+                ImGui::Text("%s  未計測", label);
+            }
+        }
+
+        void DrawVideoMemory(const NorvesLib::Core::Rendering::RenderWorld& world)
+        {
+            const auto& memory = world.GetVideoMemoryBreakdown();
+            const auto& checker = world.GetPerfBudgetChecker();
+            ImGui::SeparatorText("ビデオメモリ");
+            if (checker.IsVideoMemoryNearLimit())
+            {
+                ImGui::TextColored(ViolationColor, "予算の 90%% を超えました（85%% を下回るまで表示）");
+            }
+            const float budgetMB = checker.GetSettings().VideoMemoryMB;
+            if (budgetMB > 0.0f)
+            {
+                const bool bViolating = checker.IsViolating(PerfBudgetItem::VideoMemory);
+                ImGui::TextColored(bViolating ? ViolationColor : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                                   "設定した予算  %.2f MB%s", budgetMB, bViolating ? "  超過" : "");
+            }
+
+            DrawMemoryAmount("ヒープの使用量", memory.HeapUsageBytes, memory.bHeapValid);
+            const bool bHasBudget = memory.bHeapValid && memory.HeapBudgetBytes > 0u;
+            DrawMemoryAmount("ヒープの予算", memory.HeapBudgetBytes, bHasBudget);
+            ImGui::SameLine();
+            if (bHasBudget)
+            {
+                ImGui::Text("（使用率 %.1f%%）", 100.0 * memory.HeapUsageBytes / memory.HeapBudgetBytes);
+            }
+            else
+            {
+                ImGui::TextUnformatted("（使用率 未計測）");
+            }
+            DrawMemoryAmount("仮想テクスチャの目標", memory.VirtualTextureTargetBytes, memory.bLimited);
+            DrawMemoryAmount("ジオメトリの目標", memory.GeometryTargetBytes, memory.bLimited);
+            DrawMemoryAmount("影の目標", memory.ShadowMapTargetBytes, memory.bLimited);
+            DrawMemoryAmount("固定プールの確保量", memory.FixedPoolBytes, world.HasVideoMemoryPoolStats());
+            DrawMemoryAmount(memory.bNonPoolEstimated ? "プール以外の使用量（見込み）" : "プール以外の使用量",
+                             memory.NonPoolBytes, world.HasVideoMemoryPoolStats() && (memory.bHeapValid || memory.bNonPoolEstimated));
+            DrawMemoryAmount("一時テクスチャとバッファのプールの使用量", memory.TransientPoolBytes, memory.bTransientPoolValid);
+            DrawMemoryAmount("数えていない分（概算）", memory.UnaccountedBytes, memory.bUnaccountedValid);
+        }
+    }
+
+    void EngineStatsImGuiView::DrawFrameStats(double now)
+    {
+        ImGui::SeparatorText("直近のフレームの時間");
+        auto* engine = NorvesLib::Core::Engine::GEngine;
+        if (!engine || !engine->GetRenderWorld().IsInitialized())
+        {
+            ImGui::TextUnformatted("描画の初期化が終わると統計を表示します");
+            return;
+        }
+
+        const auto& world = engine->GetRenderWorld();
+        const auto& checker = world.GetPerfBudgetChecker();
+        const auto& budget = checker.GetSettings();
+        const bool bFrameOver = checker.IsViolating(PerfBudgetItem::Frame);
+        const bool bGameThreadOver = checker.IsViolating(PerfBudgetItem::GameThread);
+        const bool bRenderThreadOver = checker.IsViolating(PerfBudgetItem::RenderThread);
+        const bool bGPUOver = checker.IsViolating(PerfBudgetItem::GPU);
+        const bool bViolating = bFrameOver || bGameThreadOver || bRenderThreadOver || bGPUOver ||
+                                checker.IsViolating(PerfBudgetItem::Pass) || checker.IsViolating(PerfBudgetItem::VideoMemory);
+        ImGui::TextColored(bViolating ? ViolationColor : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                           "ヒッチ %llu 件  予算違反の累計 %llu 件%s",
+                           static_cast<unsigned long long>(world.GetHitchCount()),
+                           static_cast<unsigned long long>(checker.GetTotalViolationCount()), bViolating ? "  超過中" : "");
+
+        // 直近 300 フレームのコピーと並べ替えを両方の表で共有する。
+        if (now >= m_NextFrameStatsUpdateTime)
+        {
+            m_FrameStats = world.GetFrameStatsSnapshot();
+            m_NextFrameStatsUpdateTime = now + 0.25;
+        }
+
+        if (BeginTimingTable("FrameTimings", "項目", false))
+        {
+            DrawTimingRow("フレーム間隔", m_FrameStats.FrameMs, budget.FrameMs, bFrameOver);
+            DrawTimingRow("GameThread", m_FrameStats.GameThreadMs, budget.GameThreadMs, bGameThreadOver);
+            DrawTimingRow("RenderThread", m_FrameStats.RenderThreadMs, budget.RenderThreadMs, bRenderThreadOver);
+            DrawTimingRow("GPU", m_FrameStats.GPUMs, budget.GPUMs, bGPUOver);
+            ImGui::EndTable();
+        }
+
+        DrawPassTimings(checker);
+        DrawVideoMemory(world);
+    }
+
+    void EngineStatsImGuiView::DrawPassTimings(const PerfBudgetChecker& checker)
+    {
+        ImGui::SeparatorText("パスごとの GPU 時間");
+        ImGui::Checkbox("全件を表示", &m_bShowAllPasses);
+        ImGui::SameLine();
+        constexpr size_t passLimit = 8;
+        const size_t total = m_FrameStats.Passes.size();
+        const size_t shown = m_bShowAllPasses || total <= passLimit ? total : passLimit;
+        ImGui::Text("%zu / %zu 件", shown, total);
+        if (total == 0)
+        {
+            ImGui::TextUnformatted("未計測");
+            return;
+        }
+
+        if (shown < total && checker.IsViolating(PerfBudgetItem::Pass))
+        {
+            size_t hiddenViolations = 0;
+            for (size_t i = shown; i < total; ++i)
+            {
+                if (checker.IsPassViolating(m_FrameStats.Passes[i].Name))
+                {
+                    ++hiddenViolations;
+                }
+            }
+            if (hiddenViolations > 0)
+            {
+                ImGui::TextColored(ViolationColor, "表示していないパスのうち %zu 件が予算超過中です", hiddenViolations);
+            }
+        }
+
+        // 写しの先頭から p95 が大きい順に表示する。
+        if (BeginTimingTable("PassTimings", "パス名", m_bShowAllPasses))
+        {
+            for (size_t i = 0; i < shown; ++i)
+            {
+                const auto& pass = m_FrameStats.Passes[i];
+                float budgetMs = 0.0f;
+                for (const auto& budget : checker.GetSettings().Passes)
+                {
+                    if (budget.Name == pass.Name)
+                    {
+                        budgetMs = budget.Ms;
+                        break;
+                    }
+                }
+                DrawTimingRow(pass.Name.c_str(), pass.GPUMs, budgetMs, checker.IsPassViolating(pass.Name));
+            }
+            ImGui::EndTable();
+        }
+    }
+
     void EngineStatsImGuiView::DrawTimelineSection()
     {
         if (!ImGui::CollapsingHeader("タイムライン"))
@@ -501,6 +821,9 @@ namespace Game::Debug
         m_bShaderReloadPending = false;
 #endif
 #if NORVES_ENABLE_STATS
+        m_FrameStats = {};
+        m_NextFrameStatsUpdateTime = 0.0;
+        m_bShowAllPasses = false;
         m_DebugOverlayTextureNames.clear();
         m_DebugOverlayTextureNamesFrame = 0;
 #endif

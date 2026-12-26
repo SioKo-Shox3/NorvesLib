@@ -6,7 +6,7 @@
 // GTAO（Ground Truth Ambient Occlusion。Jimenez et al. 2016「Practical Realtime Strategies for
 // Accurate Indirect Occlusion」）
 // ========================================
-// 画素ごとに画面上の向きの違う2枚のスライス（視線を含む平面）を取り、各スライスの両側へ数段だけ
+// 画素ごとに設定した枚数のスライス（視線を含む平面）を異なる向きに取り、各スライスの両側へ
 // 深度を辿って地平線の角度を求め、法線をスライスへ投影した余弦重みの可視率を解析的に積分する。
 // 半径は世界の長さ（m）で与え、半径の外側へ向けて遮蔽の重みを0へ落とすので、部屋の大きさの
 // 面（壁全体）は遮蔽にならず、隅・接地部だけが暗くなる。
@@ -27,13 +27,12 @@ layout(set = 0, binding = 2) uniform GTAOParams
     mat4 view;           // ワールド → ビュー（法線の変換に使う）
     vec4 screenSize;     // xy=寸法, zw=1/寸法
     vec4 radiusParams;   // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
-    vec4 noiseParams;    // x=スライスの向きのずらし, y=段の位置のずらし（SSAOPassは0に固定する）, z=可視率の指数, w=片側の段数（0 なら STEPS_PER_SIDE）
+    vec4 noiseParams;    // x=スライスの向きのずらし, y=段の位置のずらし（SSAOPassは0に固定する）, z=可視率の指数, w=未使用
+    vec4 sampleParams;   // x=スライス数, y=片側の段数, zw=未使用
 } params;
 
 const float PI = 3.14159265358979;
 const float HALF_PI = 1.57079632679490;
-const int SLICE_COUNT = 2;
-const int STEPS_PER_SIDE = 4;
 // 中心の画素そのものを読まないよう、最初の段は少なくともこの画素数だけ離す
 const float MIN_STEP_PIXELS = 1.3;
 
@@ -68,7 +67,7 @@ float TraceHorizonCos(vec2 originUV,
     float horizonCos = lowHorizonCos;
     float falloffMul = -1.0 / max(params.radiusParams.z, 1.0e-4);
     float falloffAdd = params.radiusParams.y / max(params.radiusParams.z, 1.0e-4) + 1.0;
-    int stepsPerSide = params.noiseParams.w > 0.5 ? clamp(int(params.noiseParams.w + 0.5), 1, 16) : STEPS_PER_SIDE;
+    int stepsPerSide = max(int(params.sampleParams.y), 1);
     for (int stepIndex = 0; stepIndex < stepsPerSide; ++stepIndex)
     {
         // 段の位置は2乗で中心寄りに詰め、近い遮蔽（接地部）を細かく拾う
@@ -141,10 +140,11 @@ void main()
     float sliceNoise = fract((Bayer4x4(centerTexel) + 0.5) / 16.0 + params.noiseParams.x);
     float stepNoise = fract((Bayer4x4(centerTexel + ivec2(2, 1)) + 0.5) / 16.0 + params.noiseParams.y);
 
+    int sliceCount = max(int(params.sampleParams.x), 1);
     float visibility = 0.0;
-    for (int slice = 0; slice < SLICE_COUNT; ++slice)
+    for (int slice = 0; slice < sliceCount; ++slice)
     {
-        float phi = (float(slice) + sliceNoise) * PI / float(SLICE_COUNT);
+        float phi = (float(slice) + sliceNoise) * PI / float(sliceCount);
         vec2 directionPixels = vec2(cos(phi), sin(phi));
 
         // 画面上の向きをビュー空間の向きへ直す（同じ深度の隣の画素との差）
@@ -193,7 +193,7 @@ void main()
         visibility += projectedNormalLength * (arc0 + arc1);
     }
 
-    visibility /= float(SLICE_COUNT);
+    visibility /= float(sliceCount);
     // 雑音除去の平均が偏らないよう、ここでは上を切らない（下だけ0で止める）
     visibility = max(visibility, 0.0);
     outVisibility = pow(visibility, max(params.noiseParams.z, 1.0e-3));

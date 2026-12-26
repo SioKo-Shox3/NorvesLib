@@ -54,7 +54,7 @@ namespace NorvesLib::Core::Rendering
             float AerialScattering[4];
             // 空気遠近の高度ごとの表（SkyAerialProfile）。[i] = 太陽の照度 × 透過率、[SkyAerialProfileSize + i] = 太陽の照度 × Ψ_ms
             float AerialProfile[2u * SkyAerialProfileSize][4];
-            // x=霧の距離の上限（m、0 で視線全体）、y=周りの光の倍率、z=空気遠近の歩数（0 ならシェーダーの既定）、w=未使用
+            // x=霧の距離の上限（m、0 で視線全体）、y=周りの光の倍率、z=空気遠近の歩数、w=霧だけの歩数
             float FogRange[4];
             float FogTintAndSkyBlend[4];    // rgb=霧の色味, w=空への寄せ（0..1）
             float FogReferenceElevation[4]; // x=基準の仰角の正弦, y=余弦, zw=未使用
@@ -269,9 +269,9 @@ namespace NorvesLib::Core::Rendering
             bool bDirectionalAvailable = false;
         };
 
-        // volumetrics.frag（と同じ式を使う volumetrics_probe.frag）の定数を詰める。VolumetricsPass と AtmosphereProbePass が
-        // 同じ値で評価するよう、ここ 1 か所で作る
-        // 大気の書き出しでは雲の影を使わない（bAllowCloudShadow が偽）。
+        // volumetrics.frag と volumetrics_probe.frag は同じ式で霧と空気遠近を評価する。
+        // VolumetricsPass と AtmosphereProbePass で共通の入力値がそろうよう、定数をここ 1 か所で作る。
+        // 大気の書き出しでは常に既定の歩数を使い、雲の影を無効にする（bAllowCloudShadow は false）。
         void BuildVolumetricsParams(const ViewRenderContext& context,
                                     const CameraProxy& camera,
                                     const VolumetricFogParameters& fog,
@@ -282,6 +282,7 @@ namespace NorvesLib::Core::Rendering
                                     bool bActualShadowMapAvailable,
                                     bool bReferenceSteps,
                                     uint32_t atmosphereSteps,
+                                    uint32_t fogOnlySteps,
                                     bool bAllowCloudShadow,
                                     GPUVolumetricsParams& outParams,
                                     VolumetricsParamsState& outState)
@@ -324,6 +325,7 @@ namespace NorvesLib::Core::Rendering
             outParams.FogRange[0] = heightFog.MaxDistanceAndReserved[0];
             outParams.FogRange[1] = heightFog.FallbackColorAndAmbientScale[3];
             outParams.FogRange[2] = static_cast<float>(atmosphereSteps);
+            outParams.FogRange[3] = static_cast<float>(fogOnlySteps);
             for (uint32_t component = 0u; component < 4u; ++component)
             {
                 outParams.FogTintAndSkyBlend[component] = heightFog.TintAndSkyBlend[component];
@@ -446,9 +448,10 @@ namespace NorvesLib::Core::Rendering
         Shutdown();
     }
 
-    void VolumetricsPass::SetStepCount(uint32_t atmosphereSteps)
+    void VolumetricsPass::SetStepCount(uint32_t atmosphereSteps, uint32_t fogOnlySteps)
     {
-        m_StepCount = atmosphereSteps == 0u ? 0u : std::clamp(atmosphereSteps, 8u, 64u);
+        m_StepCount = atmosphereSteps == 0u ? VolumetricsAtmosphereMarchSteps : std::clamp(atmosphereSteps, 8u, 64u);
+        m_FogOnlyStepCount = fogOnlySteps == 0u ? VolumetricsFogOnlyMarchSteps : std::clamp(fogOnlySteps, 8u, 64u);
     }
 
     bool VolumetricsPass::Initialize(ViewRenderContext& context)
@@ -806,6 +809,7 @@ namespace NorvesLib::Core::Rendering
                                bActualShadowMapAvailable,
                                m_bReferenceSteps,
                                m_StepCount,
+                               m_FogOnlyStepCount,
                                bCloudShadowAvailable,
                                params,
                                paramsState);
@@ -1515,7 +1519,8 @@ namespace NorvesLib::Core::Rendering
                                    skyTransmittanceTexture,
                                    bActualShadowMapAvailable,
                                    false,
-                                   0u,
+                                   VolumetricsAtmosphereMarchSteps,
+                                   VolumetricsFogOnlyMarchSteps,
                                    false,
                                    mediumParams[medium],
                                    mediumParamsState[medium]);

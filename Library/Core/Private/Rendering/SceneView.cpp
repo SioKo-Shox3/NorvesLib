@@ -1980,7 +1980,7 @@ namespace NorvesLib::Core::Rendering
         if (auto *ssaoPass = dynamic_cast<SSAOPass *>(sceneView.FindPass("SSAOPass")))
         {
             ssaoPass->SetAOEnabled(settings.AO.bEnabled);
-            ssaoPass->SetSampleCount(settings.AO.Samples);
+            ssaoPass->SetSampleCount(settings.AO.Slices, settings.AO.Samples);
         }
 
         if (auto *ssrPass = dynamic_cast<SSRPass *>(sceneView.FindPass("SSRPass")))
@@ -1991,12 +1991,12 @@ namespace NorvesLib::Core::Rendering
 
         if (auto *volumetricsPass = dynamic_cast<VolumetricsPass *>(sceneView.FindPass("VolumetricsPass")))
         {
-            volumetricsPass->SetStepCount(settings.Volumetrics.Steps);
+            volumetricsPass->SetStepCount(settings.Volumetrics.Steps, settings.Volumetrics.FogOnlySteps);
         }
 
         if (auto *megaGeometryPass = dynamic_cast<MegaGeometryPass *>(sceneView.FindPass("MegaGeometryPass")))
         {
-            megaGeometryPass->SetLODBiasScale(settings.LodBias);
+            megaGeometryPass->SetLODBias(settings.LodBias);
         }
 
         if (auto *depthOfFieldPass = dynamic_cast<DepthOfFieldPass *>(sceneView.FindPass("DepthOfFieldPass")))

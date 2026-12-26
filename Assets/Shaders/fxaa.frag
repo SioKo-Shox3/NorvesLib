@@ -9,13 +9,15 @@
 layout(location = 0) in vec2 fragUV;
 layout(location = 0) out vec4 outColor;
 
-// binding 0: トーンマッピング後のLDRシーンカラー
+// トーンマップ後のシーンカラー
 layout(set = 0, binding = 0) uniform sampler2D inputTexture;
 
 // binding 1: FXAAパラメータ
 layout(set = 0, binding = 1) uniform FXAAParams
 {
-    vec4 texelSize;       // xy = 1.0/resolution, zw = resolution
+    vec2 texelSize;
+    uint bHdr;
+    uint padding;
     float edgeThreshold;  // エッジ検出閾値 (default: 0.0312)
     float edgeThresholdMin; // 最小エッジ閾値 (default: 0.0625)
     float subpixelQuality;  // サブピクセル品質 (default: 0.75)
@@ -23,11 +25,18 @@ layout(set = 0, binding = 1) uniform FXAAParams
 } params;
 
 // ========================================
-// 輝度計算（Rec.709）
+// 縁の判定に使う輝度
 // ========================================
 float FxaaLuma(vec3 rgb)
 {
-    return dot(rgb, vec3(0.299, 0.587, 0.114));
+    if (params.bHdr == 0u)
+    {
+        return dot(rgb, vec3(0.299, 0.587, 0.114));
+    }
+
+    // 基準の白で値と傾きをつなぎ、明るい部分だけを圧縮する。
+    float luma = max(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0);
+    return luma <= 1.0 ? luma : 2.0 * sqrt(luma) - 1.0;
 }
 
 // ========================================
