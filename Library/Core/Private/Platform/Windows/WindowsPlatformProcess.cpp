@@ -3,10 +3,15 @@
 #include "Platform/PlatformString.h"
 #include "Container/VariableArray.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cwchar>
 #include <utility>
 #include <Windows.h>
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 
 namespace NorvesLib::Core::Platform
 {
@@ -420,6 +425,68 @@ namespace NorvesLib::Core::Platform
         }
         // 状態の照会と停止要求の間に子が終了した場合も成功とする。
         return PollProcess(process).Status == ProcessPollStatus::Exited;
+    }
+
+    namespace
+    {
+        int64_t SteadyClockNanoseconds()
+        {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    } // namespace
+
+    void PreciseSleepUntil(int64_t targetNanoseconds, int64_t spinTailNanoseconds)
+    {
+        const int64_t now = SteadyClockNanoseconds();
+        if (targetNanoseconds <= now)
+        {
+            return;
+        }
+
+        constexpr int64_t MaxWaitNanoseconds = 1'000'000'000;
+        if (now <= INT64_MAX - MaxWaitNanoseconds && targetNanoseconds > now + MaxWaitNanoseconds)
+        {
+            targetNanoseconds = now + MaxWaitNanoseconds;
+        }
+
+        const int64_t spin = spinTailNanoseconds < 0 ? 0 : spinTailNanoseconds;
+        const int64_t sleep = targetNanoseconds - now - spin;
+        if (sleep >= 100)
+        {
+            HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            if (!timer)
+            {
+                timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+            }
+
+            bool bWaited = false;
+            if (timer)
+            {
+                // 相対時刻は 100 ナノ秒単位の負の値で指定する。
+                LARGE_INTEGER dueTime = {};
+                dueTime.QuadPart = -(sleep / 100);
+                if (SetWaitableTimer(timer, &dueTime, 0, nullptr, nullptr, FALSE))
+                {
+                    bWaited = WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
+                }
+                CloseHandle(timer);
+            }
+            if (!bWaited)
+            {
+                Sleep(static_cast<DWORD>(sleep / 1'000'000));
+            }
+        }
+
+        while (SteadyClockNanoseconds() < targetNanoseconds)
+        {
+            YieldProcessor();
+        }
+    }
+
+    bool WaitForPlatformMessages(uint32_t timeoutMilliseconds)
+    {
+        return MsgWaitForMultipleObjectsEx(0, nullptr, timeoutMilliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0;
     }
 
 } // namespace NorvesLib::Core::Platform

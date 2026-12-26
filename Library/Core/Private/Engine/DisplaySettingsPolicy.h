@@ -139,12 +139,8 @@ namespace NorvesLib::Core::Engine::Detail
             return {{monitor.MonitorRect.GetWidth(), monitor.MonitorRect.GetHeight()}};
         }
 
-        constexpr ClientSize presets[] = {
-            {960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440},
-            {3200, 1800}, {3840, 2160}, {5120, 2880}, {7680, 4320}
-        };
         Container::VariableArray<ClientSize> candidates;
-        for (const ClientSize size : presets)
+        for (const ClientSize size : ResolutionPresets)
         {
             if (FitClientSizeToWorkArea(size, monitor.WorkRect, frameWidth, frameHeight) == size)
             {
@@ -152,17 +148,22 @@ namespace NorvesLib::Core::Engine::Detail
             }
         }
 
-        // 定型の解像度は昇順なので、現在の大きさだけを同じ順序で差し込む。
-        current = FitClientSizeToWorkArea(current, monitor.WorkRect, frameWidth, frameHeight);
-        const auto position = std::lower_bound(candidates.begin(), candidates.end(), current,
-            [](ClientSize a, ClientSize b)
-            {
-                return a.Width == b.Width ? a.Height < b.Height : a.Width < b.Width;
-            });
-        if (position == candidates.end() || *position != current)
+        // 作業領域に収めた既定の寸法と現在の寸法を、定型の解像度と同じ昇順で差し込む。
+        const auto insertFitted = [&](ClientSize size)
         {
-            candidates.insert(position, current);
-        }
+            size = FitClientSizeToWorkArea(size, monitor.WorkRect, frameWidth, frameHeight);
+            const auto position = std::lower_bound(candidates.begin(), candidates.end(), size,
+                [](ClientSize a, ClientSize b)
+                {
+                    return a.Width == b.Width ? a.Height < b.Height : a.Width < b.Width;
+                });
+            if (position == candidates.end() || *position != size)
+            {
+                candidates.insert(position, size);
+            }
+        };
+        insertFitted({DefaultClientWidth, DefaultClientHeight});
+        insertFitted(current);
         return candidates;
     }
 } // namespace NorvesLib::Core::Engine::Detail

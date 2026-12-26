@@ -272,6 +272,8 @@ set(PRIVATE_SOURCES
     Private/Engine/NorvesEngine.cpp
     Private/Engine/SkeletalAssetSession.cpp
     Private/Engine/FixedStepScheduler.cpp
+    Private/Engine/FramePacer.cpp
+    Private/Engine/FramePacer.h
     Private/Engine/TimeScaleMath.cpp
     Private/Engine/TimeScaleMath.h
     Private/Engine/DisplaySettingsPolicy.h
