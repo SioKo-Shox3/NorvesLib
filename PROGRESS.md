@@ -18669,3 +18669,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 今は `FollowCameraComponent` を置く GameMode が無いので、カメラを一度に切る処理が実際に動くシーンはまだ無い。
 - U4 プレイヤーを探す関数と、ファストトラベルの禁止の既定の条件を足す: 着地(直し 0 回)
 - U5 GameMode の入場と退場を知らせる包みを足す: 着地(直し 0 回)
+- U7 地図と寝床から行き先を選んで旅行を始める画面の流れを足す: 着地(直し 1 回)
