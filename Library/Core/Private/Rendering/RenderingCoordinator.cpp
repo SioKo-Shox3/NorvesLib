@@ -28,6 +28,7 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/MegaGeometry/GeometryPageLayout.h"
@@ -7377,6 +7378,11 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
+        if (FindActiveHdrTestPattern(viewContext))
+        {
+            // HDR10 の符号化で矩形を切り詰めないよう、このフレームの提示上限だけを変える。
+            viewContext.PeakNits = HdrTestPattern::MaxNits;
+        }
         viewContext.ExtensionFrame = RenderExtensionFrameInfo{
             packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
             renderedObjectHistory.PreviousRenderedTotalTime,

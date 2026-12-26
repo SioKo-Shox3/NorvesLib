@@ -1,6 +1,7 @@
 ﻿#include "Rendering/ToneMappingPass.h"
 #include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ToneMappingPassGpuTypes.h"
@@ -46,6 +47,28 @@ namespace NorvesLib::Core::Rendering
         {
             const float value = std::isfinite(setting) && setting > 0.0f ? setting : display;
             return std::isfinite(value) && value > 0.0f ? std::clamp(value, 1.0f, 10000.0f) : fallback;
+        }
+
+        void SetHdrTestPatternParams(GPUToneMappingParams& params, const HdrTestPattern& pattern)
+        {
+            params.patternRectCount = std::min(pattern.RectCount, HdrTestPattern::MaxRects);
+            for (uint32_t i = 0; i < params.patternRectCount; ++i)
+            {
+                const HdrTestRect& rect = pattern.Rects[i];
+                if (!std::isfinite(rect.Left) || !std::isfinite(rect.Top) ||
+                    !std::isfinite(rect.Right) || !std::isfinite(rect.Bottom))
+                {
+                    // 不正な座標でほかの矩形を覆わないよう、初期値の空矩形のままにする。
+                    continue;
+                }
+                float* bounds = params.patternRects[i];
+                bounds[0] = std::clamp(std::min(rect.Left, rect.Right), 0.0f, 1.0f);
+                bounds[1] = std::clamp(std::min(rect.Top, rect.Bottom), 0.0f, 1.0f);
+                bounds[2] = std::clamp(std::max(rect.Left, rect.Right), 0.0f, 1.0f);
+                bounds[3] = std::clamp(std::max(rect.Top, rect.Bottom), 0.0f, 1.0f);
+                params.patternNits[i] = std::isfinite(rect.Nits)
+                    ? std::clamp(rect.Nits, 0.0f, HdrTestPattern::MaxNits) : 0.0f;
+            }
         }
 
         // ディザにはグレインと別の開始値を使い、同じフレームでも模様を分ける。
@@ -263,6 +286,16 @@ namespace NorvesLib::Core::Rendering
             return dsDesc;
         }
     } // namespace
+
+    const HdrTestPattern* FindActiveHdrTestPattern(const ViewRenderContext& context)
+    {
+        if (!context.PresentationSurface.bHdr)
+        {
+            return nullptr;
+        }
+        const HdrTestPattern* pattern = context.FindExtension(kHdrTestPatternKey);
+        return pattern && pattern->RectCount > 0u ? pattern : nullptr;
+    }
 
     static constexpr uint32_t TONEMAPPING_PARAMS_SIZE = sizeof(GPUToneMappingParams);
 
@@ -892,7 +925,13 @@ namespace NorvesLib::Core::Rendering
         GPUToneMappingParams params = {};
         params.operatorType = operatorType;
         params.bHdr = bHdr ? 1u : 0u;
-        if (operatorType == Aces20HdrLutOperatorType)
+        if (const HdrTestPattern* pattern = FindActiveHdrTestPattern(context))
+        {
+            // 提示時に掛け戻す白と揃えるため、演算子ごとの白の設定は使わない。
+            params.paperWhiteNits = ResolveHdrNits(0.0f, context.PaperWhiteNits, RHI::kDefaultPresentationPaperWhiteNits);
+            SetHdrTestPatternParams(params, *pattern);
+        }
+        else if (operatorType == Aces20HdrLutOperatorType)
         {
             params.paperWhiteNits = ResolveHdrNits(m_Settings.PaperWhiteNits, context.PaperWhiteNits,
                                                    RHI::kDefaultPresentationPaperWhiteNits);

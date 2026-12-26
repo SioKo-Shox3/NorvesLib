@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Rendering/HdrTestPattern.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -52,15 +53,17 @@ namespace NorvesLib::Core::Rendering
         float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
         float contrastGain;                   // コントラストに掛ける利用者の倍率
         float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
-        float _pad9;                          // 末尾の詰め物（未使用）
+        uint32_t patternRectCount;
         // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
         float colorVisionRow0[4];
         float colorVisionRow1[4];
         float colorVisionRow2[4];
+        float patternRects[HdrTestPattern::MaxRects][4];
+        float patternNits[HdrTestPattern::MaxRects];
     };
 
     // tonemapping.frag の uniform ブロック（std140）と同じ配置でなければならない。
-    static_assert(sizeof(GPUToneMappingParams) == 256);
+    static_assert(sizeof(GPUToneMappingParams) == 336);
     static_assert(offsetof(GPUToneMappingParams, operatorType) == 0);
     static_assert(offsetof(GPUToneMappingParams, bBypass) == 4);
     static_assert(offsetof(GPUToneMappingParams, filmGrainSeed) == 8);
@@ -100,10 +103,12 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, filmGrainScale) == 192);
     static_assert(offsetof(GPUToneMappingParams, contrastGain) == 196);
     static_assert(offsetof(GPUToneMappingParams, colorVisionEnabled) == 200);
-    static_assert(offsetof(GPUToneMappingParams, _pad9) == 204);
+    static_assert(offsetof(GPUToneMappingParams, patternRectCount) == 204);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow0) == 208);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow1) == 224);
     static_assert(offsetof(GPUToneMappingParams, colorVisionRow2) == 240);
+    static_assert(offsetof(GPUToneMappingParams, patternRects) == 256);
+    static_assert(offsetof(GPUToneMappingParams, patternNits) == 320);
 
 } // namespace NorvesLib::Core::Rendering
 

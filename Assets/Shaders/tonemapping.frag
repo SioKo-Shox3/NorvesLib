@@ -52,11 +52,13 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
     float contrastGain;                   // コントラストに掛ける利用者の倍率
     float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
-    float _pad9;                          // 末尾の詰め物（未使用）
+    uint patternRectCount;
     // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
     vec4 colorVisionRow0;
     vec4 colorVisionRow1;
     vec4 colorVisionRow2;
+    vec4 patternRects[4];
+    vec4 patternNits;
 } params;
 
 // ACES 2.0 の 3D LUT（SDR は線形 Rec.709、HDR は線形 Rec.2020。x=R, y=G, z=B）
@@ -442,6 +444,21 @@ vec3 ApplyDither(vec3 displayLinear, uvec2 pixel, uint seed, float strength)
 
 void main()
 {
+    if (params.patternRectCount != 0u)
+    {
+        float nits = 0.0;
+        for (uint i = 0u; i < params.patternRectCount; ++i)
+        {
+            vec4 rect = params.patternRects[i];
+            if (all(greaterThanEqual(fragUV, rect.xy)) && all(lessThan(fragUV, rect.zw)))
+            {
+                nits = params.patternNits[i];
+            }
+        }
+        outColor = vec4(vec3(nits / params.paperWhiteNits), 1.0);
+        return;
+    }
+
     if (params.bBypass != 0u)
     {
         outColor = texture(sceneColor, fragUV);

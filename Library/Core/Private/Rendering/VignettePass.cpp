@@ -2,6 +2,7 @@
 #include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/VignettePassGpuTypes.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ToneMappingPass.h"
@@ -487,10 +488,10 @@ namespace NorvesLib::Core::Rendering
         }
         params.chromaticAberrationPixels =
             std::isfinite(chromaticAberrationPixels) ? std::clamp(chromaticAberrationPixels, 0.0f, 16.0f) : 0.0f;
-        const bool bDebugPostProcessBypass =
-            IsDebugPostProcessBypassMode(context.GetActiveDebugMode());
-        params.bEnabled = bDebugPostProcessBypass ? 0u : (m_Settings.bEnabled ? 1u : 0u);
-        if (bDebugPostProcessBypass)
+        const bool bBypass = IsDebugPostProcessBypassMode(context.GetActiveDebugMode()) ||
+                             FindActiveHdrTestPattern(context) != nullptr;
+        params.bEnabled = bBypass ? 0u : (m_Settings.bEnabled ? 1u : 0u);
+        if (bBypass)
         {
             params.chromaticAberrationPixels = 0.0f;
         }
