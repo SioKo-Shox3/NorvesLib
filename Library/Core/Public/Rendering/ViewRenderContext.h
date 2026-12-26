@@ -35,6 +35,13 @@ namespace NorvesLib::RHI
     class IFramebuffer;
 }
 
+#if NORVES_BUILD_DEVELOPMENT
+namespace NorvesLib::Core::Diagnostics
+{
+    struct DebugGpuFaultRequest;
+}
+#endif
+
 namespace NorvesLib::Core::Rendering
 {
     // 前方宣言
@@ -845,6 +852,11 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief デバッグライン頂点スナップショット（FramePacket::DebugLineVerticesを指す） */
         const Container::VariableArray<DebugLineVertex> *SnapshotDebugLineVertices = nullptr;
+
+#if NORVES_BUILD_DEVELOPMENT
+        /** @brief このフレームの GPU 故障の指示（FramePacket::DebugGpuFault を指す） */
+        const Diagnostics::DebugGpuFaultRequest *DebugGpuFault = nullptr;
+#endif
 
 #if NORVES_ENABLE_STATS
         /** @brief このフレームの名前つきテクスチャのデバッグ表示の選択（FramePacket::DebugOverlay を指す。RenderThread 読み取り専用） */

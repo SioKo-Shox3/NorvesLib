@@ -6,6 +6,7 @@
 #include "RHI/PresentModeSelection.h"
 #include "RHI/SubmissionSerialAllocator.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
 #include "Logging/LogMacros.h"
 #if NORVES_ENABLE_LOGGING
 #include <vulkan/vk_enum_string_helper.h>
@@ -454,7 +455,7 @@ namespace NorvesLib::RHI::Vulkan
         const SwapChainBeginFrameStatus fenceStatus = Detail::ClassifyFenceWaitResult(waitResult);
         if (fenceStatus != SwapChainBeginFrameStatus::Success)
         {
-            m_device->ThrowIfFatalResult(waitResult, "フレームのフェンス待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "VulkanSwapChain::WaitForFrameSlot.WaitFence", "フレームのフェンス待機に失敗しました");
             return fenceStatus;
         }
         if (m_frameSlotSubmissionSerials[m_currentFrame] > m_completedSubmissionSerial)
@@ -502,7 +503,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Acquire))
         {
-            m_device->ThrowForcedDeviceLost("スワップチェーンの画像取得に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanSwapChain::BeginFrame.AcquireImage", "スワップチェーンの画像取得に失敗しました（注入）");
         }
 #endif
 
@@ -528,7 +529,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (acquireStatus != SwapChainBeginFrameStatus::Success)
         {
-            m_device->ThrowIfFatalResult(acquireResult, "スワップチェーンの画像取得に失敗しました");
+            m_device->ThrowIfFatalResult(acquireResult, "VulkanSwapChain::BeginFrame.AcquireImage", "スワップチェーンの画像取得に失敗しました");
             return acquireStatus;
         }
 
@@ -565,6 +566,7 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         // プレゼント（RenderThread の区間 RT.Present。作り直しも含める）
+        Core::Diagnostics::SetCrashThreadStage(Core::Diagnostics::CrashThreadRole::Render, "Present");
         FrameStageScope presentStage("RT.Present");
         vk::PresentInfoKHR presentInfo = {};
         presentInfo.waitSemaphoreCount = 1;
@@ -588,7 +590,7 @@ namespace NorvesLib::RHI::Vulkan
         }
         else if (presentResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(presentResult, "フレームの表示に失敗しました");
+            m_device->ThrowIfFatalResult(presentResult, "VulkanSwapChain::EndFrame.Present", "フレームの表示に失敗しました");
             result.Status = SwapChainEndFrameStatus::PresentationFailed;
             return result;
         }
@@ -722,7 +724,7 @@ namespace NorvesLib::RHI::Vulkan
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
-            m_device->ThrowIfFatalResult(resetResult, "フレームのフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanSwapChain::SubmitFrame.ResetFence", "フレームのフェンスのリセットに失敗しました");
             result.Status = SwapChainEndFrameStatus::FenceResetFailed;
             return result;
         }
@@ -730,7 +732,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             // リセット済みのフェンスが未通知のため、このスワップチェーンは再利用できない。
             m_device->NotifyDeferredDestroyFrameRecordingAborted();
-            m_device->ThrowIfFatalResult(submitResult, "フレームの送信に失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "VulkanSwapChain::SubmitFrame.QueueSubmit", "フレームの送信に失敗しました");
             result.Status = SwapChainEndFrameStatus::SubmitFailed;
             return result;
         }
@@ -750,7 +752,7 @@ namespace NorvesLib::RHI::Vulkan
         // 終了処理のフェンス待ちが戻るよう、実際に提出してフェンスが通知される状態にしてから注入する。
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowForcedDeviceLost("フレームの送信に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanSwapChain::SubmitFrame.QueueSubmit", "フレームの送信に失敗しました（注入）");
         }
 #endif
 

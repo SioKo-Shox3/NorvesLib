@@ -1,0 +1,23 @@
+﻿#version 460
+
+// ========================================
+// GPU のデバイスが失われたときのクラッシュ報告を確認する計算シェーダー。
+// 開発ビルドで --debug-crash=gpu-fault@pass=<パス名> を指定したときだけ、
+// 指定したパスの直後に未割り当てのアドレスへ書き込み、ページフォルトを起こす。
+// ========================================
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FaultTarget
+{
+    uint values[];
+};
+
+void main()
+{
+    FaultTarget target = FaultTarget(uvec2(0xBEEF0000u, 0x0000DEADu));
+    target.values[gl_GlobalInvocationID.x] = 1u;
+}

@@ -29,6 +29,7 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include "Diagnostics/CrashReporter.h"
+#include "Diagnostics/GpuFaultSnapshot.h"
 #include "Platform/PlatformCrash.h"
 #include "Platform/PlatformFile.h"
 #include "Platform/RuntimePaths.h"
@@ -820,7 +821,6 @@ namespace NorvesLib::RHI::Vulkan
 
     // 明示的なusing宣言（グローバル名前空間から参照）
     using ::NorvesLib::Core::Container::DynamicPointerCast;
-    using ::NorvesLib::Core::Container::FixedArray;
     using ::NorvesLib::Core::Container::MakeUnique;
     using ::NorvesLib::Core::Container::MakeShared;
     using ::NorvesLib::Core::Container::String;
@@ -841,7 +841,8 @@ namespace NorvesLib::RHI::Vulkan
             }
 
             const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle(static_cast<VkDevice>(device));
-            if (result != VK_SUCCESS)
+            // デバイス喪失は呼び出し側で故障情報を公開してから記録する。
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
             {
                 try
                 {
@@ -2698,6 +2699,14 @@ namespace NorvesLib::RHI::Vulkan
             NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_memory_budget");
         }
 
+        m_bDiagnosticCheckpointsEnabled = false;
+        if (hasExtension(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+            m_bDiagnosticCheckpointsEnabled = true;
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_NV_device_diagnostic_checkpoints");
+        }
+
         if (hasExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME))
         {
             extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
@@ -2958,7 +2967,7 @@ namespace NorvesLib::RHI::Vulkan
                 g_textureUpdateLayoutRollbackRequested = true;
             }
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-            ThrowIfFatalResult(submitResult, "キューへの送信に失敗しました");
+            ThrowIfFatalResult(submitResult, "VulkanDevice::EndSingleTimeCommands.QueueSubmit", "キューへの送信に失敗しました");
             throw std::runtime_error("キューへの送信に失敗しました");
         }
 
@@ -3009,7 +3018,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             CancelDeferredCommandBufferSlot();
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-            ThrowForcedDeviceLost("キューの完了待機に失敗しました（注入）");
+            ThrowForcedDeviceLost("VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました（注入）");
         }
 #endif
         if (queueWaitResult != vk::Result::eSuccess)
@@ -3018,7 +3027,7 @@ namespace NorvesLib::RHI::Vulkan
             {
                 CancelDeferredCommandBufferSlot();
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-                ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
+                ThrowIfFatalResult(queueWaitResult, "VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました");
             }
 
             const VkResult deviceWaitResult =
@@ -3031,7 +3040,7 @@ namespace NorvesLib::RHI::Vulkan
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
                 if (deviceWaitResult == VK_ERROR_DEVICE_LOST)
                 {
-                    ThrowIfFatalResult(static_cast<vk::Result>(deviceWaitResult), "キューの完了待機に失敗しました");
+                    ThrowIfFatalResult(static_cast<vk::Result>(deviceWaitResult), "VulkanDevice::EndSingleTimeCommands.DeviceWaitIdle", "キューの完了待機に失敗しました");
                 }
             }
             else
@@ -3042,7 +3051,7 @@ namespace NorvesLib::RHI::Vulkan
                     g_textureUpdateStagingDeferralRequested = true;
                 }
             }
-            ThrowIfFatalResult(queueWaitResult, "キューの完了待機に失敗しました");
+            ThrowIfFatalResult(queueWaitResult, "VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました");
             throw std::runtime_error("キューの完了待機に失敗しました");
         }
 
@@ -4380,6 +4389,10 @@ namespace NorvesLib::RHI::Vulkan
             // vkDeviceWaitIdle は全キューの外部同期を要求するので、提出・プレゼントと同じミューテックスの下で待つ
             Thread::ScopedLock queueLock(m_sparseBindMutex);
             result = WaitIdleWithoutResultCheck(m_device, "VulkanDevice::WaitIdle");
+            if (result == VK_ERROR_DEVICE_LOST)
+            {
+                MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, vk::Result::eErrorDeviceLost, "VulkanDevice::WaitIdle");
+            }
             if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
             {
                 // 破棄してよい分はキューロックを持ったまま退避する。手放した後に別のスレッドが出す提出と、
@@ -4407,10 +4420,6 @@ namespace NorvesLib::RHI::Vulkan
             {
                 DestroyDeferredHandle(entry.Kind, entry.Handle);
             }
-        }
-        if (result == VK_ERROR_DEVICE_LOST)
-        {
-            ReportDeviceFaultOnce();
         }
         return result;
     }
@@ -4729,18 +4738,32 @@ namespace NorvesLib::RHI::Vulkan
         m_firstFatalResultKind.CompareExchangeStrong(expected, static_cast<uint8_t>(kind));
     }
 
-    void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind) noexcept
+    void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind, vk::Result result, const char* site, bool bInjected) noexcept
     {
         if (kind != RHI::DeviceLostKind::DeviceLost && kind != RHI::DeviceLostKind::SurfaceLost)
         {
             return;
         }
+        // 喪失を知ったスレッドが報告時に採取の完了を待てるよう、種別やフラグを公開する前に採取を始める。
+        Core::Diagnostics::GpuFaultSnapshot* snapshot = nullptr;
+        if (kind == RHI::DeviceLostKind::DeviceLost)
+        {
+            snapshot = Core::Diagnostics::BeginGpuFaultSnapshot(
+                "VK_ERROR_DEVICE_LOST", static_cast<int32_t>(result), site, bInjected);
+        }
+
         RecordFatalResultKind(kind);
-        if (!m_bDeviceLost.Exchange(true))
+        const bool bFirstLoss = !m_bDeviceLost.Exchange(true);
+        if (snapshot != nullptr)
+        {
+            CaptureDeviceFault(*snapshot);
+        }
+        if (bFirstLoss)
         {
             try
             {
-                NORVES_LOG_ERROR("Vulkan", "DEVICE_LOST kind=%s", RHI::ToString(kind));
+                NORVES_LOG_ERROR("Vulkan", "DEVICE_LOST kind=%s result=%d site=%s injected=%d",
+                                 RHI::ToString(kind), static_cast<int32_t>(result), site, static_cast<int>(bInjected));
             }
             catch (...)
             {
@@ -4749,20 +4772,16 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
-    void VulkanDevice::ThrowIfFatalResult(vk::Result result, const char* message)
+    void VulkanDevice::ThrowIfFatalResult(vk::Result result, const char* site, const char* message)
     {
         RHI::DeviceLostKind kind{};
         if (!Detail::TryClassifyDeviceLost(result, kind))
         {
             return;
         }
-        if (kind == RHI::DeviceLostKind::DeviceLost)
+        if (kind == RHI::DeviceLostKind::DeviceLost || kind == RHI::DeviceLostKind::SurfaceLost)
         {
-            ReportDeviceFaultOnce();
-        }
-        else if (kind == RHI::DeviceLostKind::SurfaceLost)
-        {
-            MarkDeviceLost(kind);
+            MarkDeviceLost(kind, result, site);
         }
         else
         {
@@ -4783,123 +4802,12 @@ namespace NorvesLib::RHI::Vulkan
     }
 
 #if NORVES_BUILD_DEVELOPMENT
-    void VulkanDevice::ThrowForcedDeviceLost(const char* message)
+    void VulkanDevice::ThrowForcedDeviceLost(const char* site, const char* message)
     {
-        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, vk::Result::eErrorDeviceLost, site, true);
         throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, message);
     }
 #endif
-
-    void VulkanDevice::ReportDeviceFaultOnce() noexcept
-    try
-    {
-        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost);
-        if (m_bDeviceFaultReported.Exchange(true))
-        {
-            return;
-        }
-
-        if (m_deviceFaultFeatures.deviceFault != VK_TRUE)
-        {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT unavailable feature_device_fault=0");
-            return;
-        }
-
-        const PFN_vkGetDeviceFaultInfoEXT getDeviceFaultInfo =
-            VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT;
-        if (getDeviceFaultInfo == nullptr)
-        {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT unavailable function_pointer=0");
-            return;
-        }
-
-        VkDeviceFaultCountsEXT totalCounts{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT,
-            nullptr,
-            0,
-            0,
-            0};
-        const VkResult totalResult = getDeviceFaultInfo(static_cast<VkDevice>(m_device), &totalCounts, nullptr);
-        if (totalResult != VK_SUCCESS && totalResult != VK_INCOMPLETE)
-        {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT failed step=counts result=%d", static_cast<int32_t>(totalResult));
-            return;
-        }
-
-        const uint32_t totalAddressInfoCount = totalCounts.addressInfoCount;
-        const uint32_t totalVendorInfoCount = totalCounts.vendorInfoCount;
-        const VkDeviceSize totalVendorBinarySize = totalCounts.vendorBinarySize;
-        constexpr uint32_t maxCapturedFaultInfos = 16;
-        const uint32_t requestedAddressInfoCount = std::min(totalAddressInfoCount, maxCapturedFaultInfos);
-        const uint32_t requestedVendorInfoCount = std::min(totalVendorInfoCount, maxCapturedFaultInfos);
-
-        FixedArray<VkDeviceFaultAddressInfoEXT, 16> addressInfos{};
-        FixedArray<VkDeviceFaultVendorInfoEXT, 16> vendorInfos{};
-        VkDeviceFaultCountsEXT writtenCounts{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT,
-            nullptr,
-            requestedAddressInfoCount,
-            requestedVendorInfoCount,
-            0};
-        writtenCounts.vendorBinarySize = 0;
-        VkDeviceFaultInfoEXT faultInfo{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
-            nullptr,
-            {},
-            addressInfos.data(),
-            vendorInfos.data(),
-            nullptr};
-        faultInfo.pVendorBinaryData = nullptr;
-        const VkResult detailsResult = getDeviceFaultInfo(static_cast<VkDevice>(m_device), &writtenCounts, &faultInfo);
-        if (detailsResult != VK_SUCCESS && detailsResult != VK_INCOMPLETE)
-        {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT failed step=details result=%d", static_cast<int32_t>(detailsResult));
-            return;
-        }
-
-        const uint32_t writtenAddressInfoCount = std::min(writtenCounts.addressInfoCount, maxCapturedFaultInfos);
-        const uint32_t writtenVendorInfoCount = std::min(writtenCounts.vendorInfoCount, maxCapturedFaultInfos);
-        NORVES_LOG_ERROR(
-            "Vulkan",
-            "vkGetDeviceFaultInfoEXT captured result=%d total_addresses=%u written_addresses=%u total_vendors=%u written_vendors=%u total_vendor_binary_size=%llu written_vendor_binary_size=%llu description=%s",
-            static_cast<int32_t>(detailsResult),
-            totalAddressInfoCount,
-            writtenAddressInfoCount,
-            totalVendorInfoCount,
-            writtenVendorInfoCount,
-            static_cast<unsigned long long>(totalVendorBinarySize),
-            static_cast<unsigned long long>(writtenCounts.vendorBinarySize),
-            faultInfo.description);
-
-        for (uint32_t index = 0; index < writtenAddressInfoCount; ++index)
-        {
-            const VkDeviceFaultAddressInfoEXT &addressInfo = addressInfos[index];
-            NORVES_LOG_ERROR(
-                "Vulkan",
-                "vkGetDeviceFaultInfoEXT address index=%u type=%d reported_address=%llu precision=%llu",
-                index,
-                static_cast<int32_t>(addressInfo.addressType),
-                static_cast<unsigned long long>(addressInfo.reportedAddress),
-                static_cast<unsigned long long>(addressInfo.addressPrecision));
-        }
-
-        for (uint32_t index = 0; index < writtenVendorInfoCount; ++index)
-        {
-            const VkDeviceFaultVendorInfoEXT &vendorInfo = vendorInfos[index];
-            NORVES_LOG_ERROR(
-                "Vulkan",
-                "vkGetDeviceFaultInfoEXT vendor index=%u description=%s code=%llu data=%llu",
-                index,
-                vendorInfo.description,
-                static_cast<unsigned long long>(vendorInfo.vendorFaultCode),
-                static_cast<unsigned long long>(vendorInfo.vendorFaultData));
-        }
-    }
-
-    catch (...)
-    {
-        // 診断ログの失敗が待機や後始末に影響しないようにする。
-    }
 
     IGPUResourceAllocator* VulkanDevice::GetResourceAllocator()
     {
@@ -5536,12 +5444,12 @@ namespace NorvesLib::RHI::Vulkan
             const vk::Result bindResult = m_sparseBindingQueue.bindSparse(1, &bindInfo, nullptr);
             if (bindResult != vk::Result::eSuccess)
             {
-                NORVES_LOG_ERROR("Vulkan", "vkQueueBindSparse に失敗しました: result=%d tiles=%zu tailPages=%zu",
-                                 static_cast<int>(bindResult), request.Tiles.size(), request.MipTails.size());
                 if (bindResult == vk::Result::eErrorDeviceLost)
                 {
-                    ReportDeviceFaultOnce();
+                    MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, bindResult, "VulkanDevice::BindSparse.QueueBindSparse");
                 }
+                NORVES_LOG_ERROR("Vulkan", "vkQueueBindSparse に失敗しました: result=%d tiles=%zu tailPages=%zu",
+                                 static_cast<int>(bindResult), request.Tiles.size(), request.MipTails.size());
                 return false;
             }
             m_sparseBindSubmittedValue = signalValue;

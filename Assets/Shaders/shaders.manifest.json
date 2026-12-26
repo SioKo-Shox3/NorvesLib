@@ -215,6 +215,7 @@
     { "file": "RayTracing/RayTracingVisibilityMiss.glsl", "reason": "可視性を調べる光線のミス処理用で、現在の描画処理では読み込んでいない" },
     { "file": "RayTracing/RayTracingVisibilityRayGen.glsl", "reason": "可視性を調べる光線の生成用で、現在の描画処理では読み込んでいない" },
     { "file": "composite2d.frag", "reason": "シーンとキャンバスの合成用で、現在の描画処理では読み込んでいない" },
+    { "file": "debug_gpu_fault.comp", "reason": "開発ビルドで GPU の故障をわざと起こして報告を確認するためのシェーダー" },
     { "file": "hiz_occlusion_probe.comp", "reason": "Hi-Z による遮蔽判定を確認する試験専用" },
     { "file": "indirect_dispatch_probe.comp", "reason": "間接ディスパッチの実行数を確認する試験専用" },
     { "file": "mesh_particle_dissolve.frag", "reason": "メッシュ粒子の消滅効果用で、現在の描画処理では読み込んでいない" },

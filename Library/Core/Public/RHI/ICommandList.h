@@ -363,6 +363,16 @@ namespace NorvesLib::RHI
         }
 
         /**
+         * @brief GPU がこの位置に到達したことを示すチェックポイントを記録します。
+         * レンダーパスの内外で呼び出せます。対応していないデバイスでは何もしません。
+         * @param marker Diagnostics::RecordCrashPass が返す通し番号
+         */
+        virtual void SetCheckpoint(uint64_t marker)
+        {
+            (void)marker;
+        }
+
+        /**
          * @brief コマンドリストの実行
          * コマンドリストをGPUに送信して実行します。
          * @param waitForCompletion 完了を待つかどうか
