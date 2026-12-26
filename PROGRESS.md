@@ -19002,3 +19002,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 既知の限界: 1 回のプレイの途中で敵が作り直されたときの番号は、この項目では扱わない（番号は続きから付く）。
   - 既知の限界: この変更より前に、同じ起動の中で 2 回目以降のプレイから保存したセーブには `enemy:a#2` のような印が残っていることがある。その印は、ロードしても元の敵には付かない。
 - U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
+- Done:
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
+  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
+- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
