@@ -18557,3 +18557,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - paths の外で変えたファイル: `Library/Core/Public/Rendering/HighlightTag.h`（タグの型）、`SceneProxyHash.h`・`SkinnedMeshTypes.h`・`DrawCommand.cpp`・`SkinnedDrawCommands.cpp`（タグを運ぶ数行）、`Engine.cpp`（型の登録 2 行）、`Assets/Shaders/highlight_mask_skinned.vert`、`Assets/Text/ja.strings.json`（7 キー）。
   - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
 - U6 輪郭のシェーダー 4 本を配布用の一覧に載せ、幅 1 の輪郭を 1 画素にする: 着地(直し 0 回)
+- U7 マスクのパスで半透明のメッシュと風で動くメッシュも正しい位置に描く: 着地(直し 0 回)

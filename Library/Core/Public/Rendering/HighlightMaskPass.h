@@ -1,4 +1,4 @@
-﻿// タグの付いた不透明物を輪郭用のマスクに描く。
+﻿// タグの付いた不透明・半透明のメッシュを輪郭用のマスクに描く。
 #pragma once
 
 #include "Rendering/DynamicUniformAllocator.h"

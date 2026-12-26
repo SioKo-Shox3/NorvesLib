@@ -5,6 +5,7 @@
 #include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/DepthConvention.h"
+#include "Rendering/MaterialTypes.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/RenderResources.h"
@@ -12,6 +13,7 @@
 #include "Rendering/SkinnedLodSelection.h"
 #include "Rendering/VertexAnimation.h"
 #include "Rendering/ViewRenderContext.h"
+#include "Rendering/Wind.h"
 #include "Resource/SkeletalDrawRange.h"
 #include "RHI/IBuffer.h"
 #include "RHI/ICommandList.h"
@@ -34,10 +36,31 @@ namespace NorvesLib::Core::Rendering
             float Projection[16] = {};
             float VertexAnimInstanceParams[4] = {};
             float VertexAnimTime[4] = {};
+            float VertexAnimMaterial0[4] = {};
+            float VertexAnimMaterial1[4] = {};
+            float WindA[4] = {};
+            float WindB[4] = {};
             float TagValue = 0.0f;
             float Padding[3] = {};
         };
-        static_assert(sizeof(MaskUniform) == 176);
+        static_assert(sizeof(MaskUniform) == 240);
+
+        // 通常のメッシュで描画ごとに変わる定数だけを比較する。
+        struct MeshSetKey
+        {
+            HighlightTag Tag;
+            float TestDisplacement;
+            float Material0[4] = {};
+            float Material1[4] = {};
+
+            bool operator==(const MeshSetKey&) const = default;
+        };
+
+        struct MeshSet
+        {
+            MeshSetKey Key;
+            RHI::DescriptorSetPtr DescriptorSet;
+        };
 
         RHI::DescriptorSetDesc MakeMaskLayout(bool bSkinned)
         {
@@ -243,7 +266,7 @@ namespace NorvesLib::Core::Rendering
         {
             return;
         }
-        const auto commands = context->GetActiveOpaqueCommands();
+        const auto commands = context->GetActiveDrawCommands();
         if (std::none_of(commands.begin(), commands.end(), IsMaskTarget))
         {
             return;
@@ -409,12 +432,12 @@ namespace NorvesLib::Core::Rendering
             constants.CopyShaderProjection(frame.Projection);
             MakeVertexAnimationTimeConstants(context.ExtensionFrame, context.bVertexAnimationTestDisplacement,
                                              frame.VertexAnimTime);
+            PackVertexAnimationWindConstants(context.Wind, frame.WindA, frame.WindB);
 
-            // 通常のメッシュは同じタグの全描画で定数とインスタンスの表を共有する。
-            Container::FixedArray<RHI::DescriptorSetPtr, HighlightTagCount> meshSets{};
+            Container::VariableArray<MeshSet> meshSets;
             const uint64_t instanceBytes = context.InstanceDataBuffer ? context.InstanceDataBuffer->GetSize() : 0;
             DrawCommand skinnedCommand;
-            for (const auto& source : context.GetActiveOpaqueCommands())
+            for (const auto& source : context.GetActiveDrawCommands())
             {
                 if (!IsMaskTarget(source))
                 {
@@ -440,12 +463,32 @@ namespace NorvesLib::Core::Rendering
                     NORVES_LOG_WARNING("HighlightMaskPass", "輪郭のパイプラインを作れないため残りの描画を飛ばします");
                     break;
                 }
-                const auto tag = static_cast<uint32_t>(source.Draw.Highlight);
-                if (!bSkinned && meshSets[tag])
+                MeshSetKey key{source.Draw.Highlight, frame.VertexAnimTime[2]};
+                if (!bSkinned)
                 {
-                    draw.DescriptorSet = meshSets[tag];
+                    const auto blend = source.Draw.MaterialBlendMode;
+                    if (blend != BlendMode::Opaque && blend != BlendMode::Masked)
+                    {
+                        // 半透明は forward_transparent.vert に合わせ、風も試験の揺れも掛けない。
+                        key.TestDisplacement = 0.0f;
+                    }
+                    else if (context.Resources.Materials)
+                    {
+                        if (const auto* material = context.Resources.Materials->GetData(source.Draw.MaterialHandle))
+                        {
+                            PackVertexAnimationMaterialConstants(material->VertexAnimation, key.Material0, key.Material1);
+                        }
+                    }
+                    for (const auto& entry : meshSets)
+                    {
+                        if (entry.Key == key)
+                        {
+                            draw.DescriptorSet = entry.DescriptorSet;
+                            break;
+                        }
+                    }
                 }
-                else
+                if (!draw.DescriptorSet)
                 {
                     auto& program = bSkinned ? m_Skinned : m_Mesh;
                     const auto allocation = program.Uniforms.Allocate(context.FrameResources);
@@ -455,7 +498,7 @@ namespace NorvesLib::Core::Rendering
                         break;
                     }
                     MaskUniform uniform = frame;
-                    uniform.TagValue = static_cast<float>(tag) / 255.0f;
+                    uniform.TagValue = static_cast<float>(key.Tag) / 255.0f;
                     draw.DescriptorSet = allocation.DescriptorSet;
                     if (bSkinned)
                     {
@@ -469,9 +512,12 @@ namespace NorvesLib::Core::Rendering
                     }
                     else
                     {
+                        uniform.VertexAnimTime[2] = key.TestDisplacement;
+                        std::memcpy(uniform.VertexAnimMaterial0, key.Material0, sizeof(key.Material0));
+                        std::memcpy(uniform.VertexAnimMaterial1, key.Material1, sizeof(key.Material1));
                         draw.DescriptorSet->BindStorageBuffer(7, context.InstanceDataBuffer, 0,
                                                               static_cast<uint32_t>(instanceBytes));
-                        meshSets[tag] = draw.DescriptorSet;
+                        meshSets.push_back({key, draw.DescriptorSet});
                     }
                     allocation.Write(&uniform, sizeof(uniform));
                     draw.DescriptorSet->Update();

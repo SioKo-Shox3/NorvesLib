@@ -11,6 +11,10 @@ layout(std140, set = 0, binding = 0) uniform HighlightMaskData
     mat4 projection;
     vec4 vertexAnimInstanceParams;
     vec4 vertexAnimTime;
+    vec4 vertexAnimMaterial0;
+    vec4 vertexAnimMaterial1;
+    vec4 windA;
+    vec4 windB;
     float tagValue;
 } mask;
 
