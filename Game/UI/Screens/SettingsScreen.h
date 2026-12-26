@@ -1,4 +1,4 @@
-﻿// 設定画面の操作と、外部から追加できるアクセシビリティの行を定義する。
+﻿// 設定画面の操作と、外部から差し替えられるアクセシビリティの行を定義する。
 #pragma once
 
 #include "DisplaySettingsModel.h"
@@ -26,7 +26,8 @@ namespace Game::UI
         SettingsScreen();
         /// 画面を開く前に指定し、閉じるまで設定を借りる。未指定でも表示倍率は変更できる。
         void SetInputSettings(Game::Input::GameInputSettings* settings);
-        /// G15-GR120 がここに行を渡す。行と呼び出し先は持ち主が画面より長く生かす。
+        /// 行を渡すと、組み込みのアクセシビリティの行の代わりに使う。
+        /// 行と呼び出し先は持ち主が画面より長く生かす。
         void SetAccessibilityRows(NorvesLib::Core::Container::Span<const SettingsExtraRow> rows);
         EChoice ConsumeChoice();
 
@@ -39,8 +40,8 @@ namespace Game::UI
     private:
         enum class ERow : uint8_t
         {
-            Heading, Volume, Scale, Unavailable, Borderless, Monitor, Resolution, VSync, FrameLimit,
-            Language, Binding, Extra
+            Heading, Volume, Scale, Borderless, Monitor, Resolution, VSync, FrameLimit,
+            Language, Binding, Accessibility, Extra
         };
         struct Row
         {
@@ -54,7 +55,7 @@ namespace Game::UI
         void Back();
         void BuildRows(bool bEnabled);
         void DrawRow(const NorvesLib::Core::UI::UiScreenTickContext& context, const Row& row,
-                     const NorvesLib::Core::UI::UiRect& box, float& uiScale);
+                     const NorvesLib::Core::UI::UiRect& box, float& uiScale, bool& bUiScaleChanged);
 
         Game::Input::GameInputSettings* m_InputSettings = nullptr;
         NorvesLib::Core::Container::Span<const SettingsExtraRow> m_ExtraRows;

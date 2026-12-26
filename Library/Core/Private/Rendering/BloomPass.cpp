@@ -1,4 +1,5 @@
 ﻿#include "Rendering/BloomPass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
@@ -747,7 +748,9 @@ namespace NorvesLib::Core::Rendering
         GPUBloomParams params = {};
         const bool bDebugPostProcessBypass =
             IsDebugPostProcessBypassMode(context.GetActiveDebugMode());
-        params.intensity = bDebugPostProcessBypass ? 0.0f : m_Settings.Intensity;
+        const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+            context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+        params.intensity = bDebugPostProcessBypass ? 0.0f : m_Settings.Intensity * accessibility.BloomScale;
         params.radius = m_Settings.Radius;
         params.thresholdMode = m_Settings.Threshold > 0.0f ? 1.0f : 0.0f;
         params.inverseMipCount = 1.0f / static_cast<float>(m_MipLevels.size());

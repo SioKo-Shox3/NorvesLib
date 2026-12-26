@@ -23,13 +23,17 @@ namespace Game::Boot
         return MakeShared<Game::GameApplicationHandler>();
     }
 
-    // 製品の UI を使う起動（ゲームの流れ・UI の見本のシーン・UI を載せた撮影）のときだけ Canvas を作る。
+    // ゲームの流れ・UI の見本のシーン・UI を載せた撮影・開発時の地図の動作確認で Canvas を作る。
     // 既定の起動とランチャーでは作らない。
     static void ConfigureBootFromArguments(BootConfig &config)
     {
         for (const auto &argument : config.Arguments)
         {
-            if (argument == TEXT("--game-flow") || argument == TEXT("--scene=ui-gallery") || argument == TEXT("--capture-ui"))
+            if (argument == TEXT("--game-flow") || argument == TEXT("--scene=ui-gallery") ||
+#if NORVES_BUILD_DEVELOPMENT
+                argument == TEXT("--map-smoke") ||
+#endif
+                argument == TEXT("--capture-ui"))
             {
                 config.bEnableCanvasView = true;
                 return;

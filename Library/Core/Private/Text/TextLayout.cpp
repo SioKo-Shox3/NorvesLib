@@ -7,6 +7,28 @@
 
 namespace NorvesLib::Core
 {
+    Container::AnsiStringView TextLayout::ReadInlineIconAction(Container::AnsiStringView tag)
+    {
+        if (tag.substr(0, IconPrefix.size()) != IconPrefix)
+        {
+            return {};
+        }
+        for (size_t i = IconPrefix.size(); i < tag.size() && i <= IconPrefix.size() + 64; ++i)
+        {
+            const char c = tag[i];
+            if (c == '}')
+            {
+                return tag.substr(IconPrefix.size(), i - IconPrefix.size());
+            }
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                  || c == '_' || c == '.'))
+            {
+                break;
+            }
+        }
+        return {};
+    }
+
     namespace
     {
         constexpr char32_t NoLineStart[] =
@@ -53,31 +75,8 @@ namespace NorvesLib::Core
                 || (c >= 0x30000 && c <= 0x3347F);
         }
 
-        constexpr Container::AnsiStringView IconPrefix = "{icon:";
         constexpr Container::AnsiStringView ColorPrefix = "{color:#";
         constexpr Container::AnsiStringView ColorEnd = "{/color}";
-
-        Container::AnsiStringView ReadAction(Container::AnsiStringView tag)
-        {
-            if (tag.substr(0, IconPrefix.size()) != IconPrefix)
-            {
-                return {};
-            }
-            for (size_t i = IconPrefix.size(); i < tag.size() && i <= IconPrefix.size() + 64; ++i)
-            {
-                const char c = tag[i];
-                if (c == '}')
-                {
-                    return tag.substr(IconPrefix.size(), i - IconPrefix.size());
-                }
-                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-                      || c == '_' || c == '.'))
-                {
-                    break;
-                }
-            }
-            return {};
-        }
 
         int HexDigit(char c)
         {
@@ -142,13 +141,13 @@ namespace NorvesLib::Core
                         offset += colorLength;
                         continue;
                     }
-                    const auto action = ReadAction(tag);
+                    const auto action = TextLayout::ReadInlineIconAction(tag);
                     if (!action.empty())
                     {
                         const float advance = settings.IconAdvancePx > 0.0f ? settings.IconAdvancePx
                             : metrics.GetAscenderPx() + metrics.GetDescenderPx();
                         elements.push_back({0, start, advance, true, false, false, false, color, action});
-                        offset += IconPrefix.size() + action.size() + 1;
+                        offset += TextLayout::IconPrefix.size() + action.size() + 1;
                         continue;
                     }
                 }

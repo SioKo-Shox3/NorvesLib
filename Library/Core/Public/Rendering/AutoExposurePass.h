@@ -108,7 +108,7 @@ namespace NorvesLib::Core::Rendering
 
         bool EnsurePipeline(ViewRenderContext& context);
         FrameSlot* EnsureFrameSlot(uint32_t frameIndex);
-        void ConsumeCompletedSlot(FrameSlot& slot);
+        void ConsumeCompletedSlot(FrameSlot& slot, float speedScale);
         void DisableAfterFailure(const char* reason);
         void TrackTransition(float previousEV100,
                              float targetEV100,

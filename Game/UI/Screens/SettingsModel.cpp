@@ -1,8 +1,10 @@
-﻿// 音量と言語の変更を保存対象にし、UI の倍率はその場で反映する。
+﻿// 音量、言語、UI の倍率とアクセシビリティの設定を変更し、画面を閉じるときに保存する。
 #include "SettingsModel.h"
 #include "Asset/AssetFileReader.h"
 #include "Logging/LogMacros.h"
 #include "Save/SettingsStore.h"
+#include "Settings/AccessibilityController.h"
+#include "Settings/AccessibilitySettings.h"
 #include "Text/StringTable.h"
 #include "UI/UiSystem.h"
 #include <algorithm>
@@ -25,6 +27,32 @@ namespace Game::UI
             &UserSettings::EffectVolume,
             &UserSettings::AmbienceVolume,
         };
+
+        auto FindAccessibilityField(auto& settings, ESettingsAccessibility field) -> decltype(&settings.FovScale)
+        {
+            switch (field)
+            {
+            case ESettingsAccessibility::MotionBlur:
+                return &settings.Render.MotionBlurScale;
+            case ESettingsAccessibility::FilmGrain:
+                return &settings.Render.FilmGrainScale;
+            case ESettingsAccessibility::Bloom:
+                return &settings.Render.BloomScale;
+            case ESettingsAccessibility::Vignette:
+                return &settings.Render.VignetteScale;
+            case ESettingsAccessibility::FlashReduction:
+                return &settings.Render.FlashReduction;
+            case ESettingsAccessibility::Contrast:
+                return &settings.Render.ContrastGain;
+            case ESettingsAccessibility::Fov:
+                return &settings.FovScale;
+            case ESettingsAccessibility::CameraShake:
+                return &settings.ShakeScale;
+            case ESettingsAccessibility::SpeedEffects:
+                return &settings.SpeedEffectsScale;
+            }
+            return nullptr;
+        }
 
         struct LanguageEntry
         {
@@ -97,6 +125,29 @@ namespace Game::UI
         }
     }
 
+    float SettingsModel::GetAccessibility(ESettingsAccessibility field) const
+    {
+        const auto* value = FindAccessibilityField(Game::Settings::GetAppliedAccessibilitySettings(), field);
+        return value ? *value : 1.0f;
+    }
+
+    void SettingsModel::SetAccessibility(ESettingsAccessibility field, float value)
+    {
+        if (!m_Store)
+        {
+            return;
+        }
+        auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+        if (auto* target = FindAccessibilityField(edited, field))
+        {
+            *target = value;
+            if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+            {
+                m_bDirty = true;
+            }
+        }
+    }
+
     float SettingsModel::GetUiScale() const
     {
         return m_Ui ? m_Ui->GetScaleModel().GetUserScale() : 1.0f;
@@ -104,9 +155,19 @@ namespace Game::UI
 
     void SettingsModel::SetUiScale(float scale)
     {
-        if (m_Ui)
+        if (!m_Ui)
         {
-            m_Ui->SetUserScale(std::isnan(scale) ? 1.0f : std::clamp(scale, kUiScaleMin, kUiScaleMax));
+            return;
+        }
+        m_Ui->SetUserScale(std::isnan(scale) ? 1.0f : std::clamp(scale, kUiScaleMin, kUiScaleMax));
+        if (m_Store)
+        {
+            auto edited = Game::Settings::GetAppliedAccessibilitySettings();
+            edited.UiScale = GetUiScale();
+            if (Game::Settings::CommitAccessibilitySettings(m_Store, edited))
+            {
+                m_bDirty = true;
+            }
         }
     }
 

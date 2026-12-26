@@ -48,6 +48,16 @@ namespace Game::Gameplay
         bool SetViewSource(NorvesLib::Core::Entity* view);
         bool SetFollowSmoothing(float horizontalHalfLife, float verticalHalfLife);
         bool SetProfilePath(NorvesLib::Core::Container::AnsiStringView path);
+        /// GameThread から呼ぶ。カメラを作る側が利用者の設定の値を渡す。
+        void SetAccessibility(const FollowCameraAccessibility& value)
+        {
+            m_Accessibility = SanitizeFollowCameraAccessibility(value);
+        }
+        /// GameThread から呼ぶ。現在カメラに適用している倍率を返す。
+        const FollowCameraAccessibility& GetAccessibility() const
+        {
+            return m_Accessibility;
+        }
         bool SetLockOnTarget(NorvesLib::Core::Entity* target, float radius = 0);
         bool SetLockOnJoint(NorvesLib::Core::Entity* target, uint32_t jointIndex, float radius = 0);
         bool SetLockOn(NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Camera::ILockOnTarget> target);
@@ -108,6 +118,7 @@ namespace Game::Gameplay
         bool m_bHasPose = false;
         uint64_t m_CameraTickCount = 0;
         FollowCameraProfile m_Profile;
+        FollowCameraAccessibility m_Accessibility;
         NorvesLib::Core::Asset::TextAssetReloadTracker m_ProfileReload;
         NorvesLib::Core::Container::TWeakPtr<const NorvesLib::Core::Camera::ILockOnTarget> m_LockOn;
         NorvesLib::Core::Container::TSharedPtr<const NorvesLib::Core::Camera::ILockOnTarget> m_OwnedLockOn;

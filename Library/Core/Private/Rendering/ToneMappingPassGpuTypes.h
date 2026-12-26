@@ -49,10 +49,14 @@ namespace NorvesLib::Core::Rendering
         uint32_t ditherSeed;                  // フレームごとのディザのシード
         float _pad6;                          // 末尾の詰め物（未使用）
         float _pad7;                          // 末尾の詰め物（未使用）
+        float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
+        float contrastGain;                   // コントラストに掛ける利用者の倍率
+        float _pad8;                          // 末尾の詰め物（未使用）
+        float _pad9;                          // 末尾の詰め物（未使用）
     };
 
     // tonemapping.frag の uniform ブロック（std140）と同じ配置でなければならない。
-    static_assert(sizeof(GPUToneMappingParams) == 192);
+    static_assert(sizeof(GPUToneMappingParams) == 208);
     static_assert(offsetof(GPUToneMappingParams, operatorType) == 0);
     static_assert(offsetof(GPUToneMappingParams, bBypass) == 4);
     static_assert(offsetof(GPUToneMappingParams, filmGrainSeed) == 8);
@@ -89,6 +93,10 @@ namespace NorvesLib::Core::Rendering
     static_assert(offsetof(GPUToneMappingParams, ditherSeed) == 180);
     static_assert(offsetof(GPUToneMappingParams, _pad6) == 184);
     static_assert(offsetof(GPUToneMappingParams, _pad7) == 188);
+    static_assert(offsetof(GPUToneMappingParams, filmGrainScale) == 192);
+    static_assert(offsetof(GPUToneMappingParams, contrastGain) == 196);
+    static_assert(offsetof(GPUToneMappingParams, _pad8) == 200);
+    static_assert(offsetof(GPUToneMappingParams, _pad9) == 204);
 
 } // namespace NorvesLib::Core::Rendering
 

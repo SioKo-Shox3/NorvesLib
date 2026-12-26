@@ -10,6 +10,7 @@
 #include "SunShadowParameters.h"
 #include "VolumetricFog.h"
 #include "PaleFlatShading.h"
+#include "AccessibilityRenderSettings.h"
 #include "Wind.h"
 #include "RainModel.h"
 #include "RenderingCoordinator.h"
@@ -208,6 +209,9 @@ namespace NorvesLib::Core::Rendering
          * @param parameters GameThread側で保持し、FramePacketへ値コピーする設定
          */
         void SetVolumetricFogParameters(const VolumetricFogParameters& parameters);
+
+        /** @brief GameThread から呼び出し、利用者の描画設定を次の FramePacket から反映する。 */
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings);
 
         /**
          * @brief PaleFlat のシェーディングモデルの画素の見え方を設定する（GameThread）。

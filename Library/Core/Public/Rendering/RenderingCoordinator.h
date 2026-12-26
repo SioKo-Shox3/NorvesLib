@@ -16,6 +16,7 @@
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
 #include "Rendering/PaleFlatShading.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/Wind.h"
 #include "Rendering/RainModel.h"
 #include "Rendering/EnvironmentParameters.h"
@@ -515,6 +516,9 @@ namespace NorvesLib::Core::Rendering
         /** @brief PaleFlat の設定を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetPaleFlatParameters(const PaleFlatParameters& parameters);
 
+        /** @brief GameThread で利用者の描画設定を有効範囲に収め、次の FramePacket へ値で渡す。 */
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings);
+
         /** @brief 世界共通の風を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetWindParameters(const WindParameters& parameters);
 
@@ -603,6 +607,9 @@ namespace NorvesLib::Core::Rendering
         const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
         const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
         const WindParameters& GetWindParameters() const { return m_Wind; }
+
+        /// GameThread で保持している利用者の描画設定を返す。
+        const AccessibilityRenderSettings& GetAccessibilityRenderSettings() const { return m_Accessibility; }
 
         /**
          * @brief 草・低木の株の束と風を設定する（GameThread）
@@ -902,6 +909,7 @@ namespace NorvesLib::Core::Rendering
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
+        AccessibilityRenderSettings m_Accessibility = MakeDefaultAccessibilityRenderSettings();
         WindParameters m_Wind = MakeDefaultWindParameters();
         /** @brief 次の FramePacket へポインタだけを写す、不変の雨の調整の値。既定値で初期化する。 */
         Container::TSharedPtr<const RainTuning> m_RainTuning = Container::MakeShared<RainTuning>(MakeDefaultRainTuning());
