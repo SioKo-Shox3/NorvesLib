@@ -20423,3 +20423,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 前向き以外の smpl のループは NVAUD で表せないので、警告してループなしにする。
   - 音の cooker の版を上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
 - U5 RIFF の後ろのチャンクも末尾まで調べ、入力のレートの固定の範囲を外す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 3、差し戻しの直し、完了）
+- Done: 評価で差し戻された 2 件を `Tools/AssetCook/AudioImporter.cpp` で直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・判定・観測は変えていない）。
+  - RIFF のサイズが実際より小さくても、入力の末尾まで全部のチャンクを調べる。`data` の後ろの `smpl` のループを読み、入力を超えるチャンクは拒否する。
+  - 入力のレートは 0 以外を全部受ける。前の節に書いた 8000〜384000 Hz の制限は無くなった。変換後のフレーム数と係数表の大きさは個別に確かめ、収まらなければ理由を出して失敗する。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook-iter3.txt`（取り込み後の 4f969e299 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U5.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価。その後は G16-GR95-IMPORT-SETTINGS。
+- Notes:
+  - RIFF のサイズが実際と違い、`fmt` と `data` を読み終えた後に 8 バイト未満の切れ端が残るときは、警告して読み飛ばす。それ以外の切れ端は拒否する。
+  - WAV の後ろに 8 バイト以上の別のデータ（古い曲名タグなど）が付いていると、チャンクとして読んだ大きさが入力を超えれば拒否する。
+  - 極端に高いレートでは係数表が大きくなり、メモリを確保できなければ失敗する（768 kHz のように 48 kHz で割り切れるレートでは小さい）。
