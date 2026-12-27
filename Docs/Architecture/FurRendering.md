@@ -139,7 +139,13 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 
 環境の雨量を自動で渡す処理はまだない。環境の状態を使う側が GameThread で `GEngine->GetEnvironment()` の `IsEnabled()` を確認する。有効なら `GetState().RainIntensity` をそのまま `SetRainRate` に渡す。どちらも 0〜1 なので換算は要らない。
 
-雨宿りの範囲を表す体積が `SetRainExposure` に雨の当たり方を書き込む。屋根や樹冠の判定を加える場合は、その結果を体積による値とは別に持ち、小さい方を渡す。
+### 雨宿りの体積
+
+雨宿りの範囲を決める Entity に `ColliderComponent` を付けて形を設定し、`Game::Gameplay::RainShelterVolume` を追加する。この部品がコライダーをトリガーにする。毛のある側は `ColliderComponent` と `FurCoatComponent` を同じ Entity に付ける。別々の Entity に付けた場合は対象外になる。
+
+毛のある側のコライダーが有効な体積と一つでも重なっている間は、雨の当たり方が 0 になる。すべての体積から外れると 1 に戻る。`RainShelterVolume` が `SetRainExposure` でこの値を書き込むため、使う側が別に設定した値は上書きされる。屋根や樹冠の判定を加える場合は、その結果を体積による値とは別に持ち、小さい方を渡す。
+
+体積の Entity を停止して物理の固定ステップを挟まずに再開すると、重なりの開始が再通知されず、相手が一度出て入り直すまで雨を防げない。
 
 ### 画素ごとの濡れ
 
@@ -260,4 +266,20 @@ Scripts/CaptureScene.ps1 -Scene rendering3dtest -GameArgs fur-debug
 
 毛の流れ、根元から毛先の色と遮蔽、画面端での消え方を見る。TAA のあるビューとないビューでは、細い毛や遠い毛の残り方も見比べる。逆光で縁が明るくなるか、流れに沿って 2 本のハイライトの帯が出て 2 本目に毛色が付くか、SSAO の on/off で毛の暗さの荒れが少ないか、SSR を on にしても毛の画素に SSR の反射が乗らないかを見る。
 
+### 円筒の毛の濡れ方と乾き方
+
+`--fur-wetness` で円筒の毛の濡れ度を 0〜1 の範囲で固定できる。同じ視点で見比べるには、次のように起動する。
+
+```powershell
+Game.exe --fur-debug --scene-view=fur-near --fur-wetness=0
+Game.exe --fur-debug --scene-view=fur-near --fur-wetness=0.5
+Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1
+```
+
 濡れ度を上げたとき、毛が暗く灰に寄り、毛先が束になって短く太く垂れ、ハイライトの帯が細く強くなるかを見る。`W = 0` で乾いた毛の見た目に戻るかも確認する。
+
+時間による変化を見るには、`Game.exe --fur-debug --scene-view=fur-near --imgui` で起動し、「ファー材質の編集」の「円筒の毛」を見る。`--fur-wetness` も指定した場合は「濡れ度を固定する」のチェックを外す。
+
+1. 乾いた状態で「雨量」を 1 に上げると、「濡れ度」が上がる。
+2. 雨量を変えずに「雨宿りの体積を円筒に重ねる」にチェックを入れる。箱は画面に出ないが、「雨の当たり方」が 0 になり、濡れ度の上昇が止まって毛がゆっくり乾き始める。
+3. チェックを外すと「雨の当たり方」が 1 に戻り、濡れ度が再び上がる。

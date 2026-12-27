@@ -17,6 +17,8 @@
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
 #include "Core/Public/Resource/SkinnedMeshResource.h"
+#include "Gameplay/Weather/RainShelterVolume.h"
+#include "Physics/ColliderComponent.h"
 
 #include <cmath>
 #include <utility>
@@ -31,6 +33,16 @@ namespace Game::GameModes
         constexpr uint32_t kRows = 16;
         constexpr float kRadius = 0.25f;
         constexpr float kHalfHeight = 0.45f;
+
+        NorvesLib::Math::Vector3 GetRainShelterPosition(bool bOverCylinder)
+        {
+            auto position = FurDebugScene::GetCenter();
+            if (!bOverCylinder)
+            {
+                position.x += 1.0f;
+            }
+            return position;
+        }
 
         void BuildCylinder(SkinnedMeshResource& mesh)
         {
@@ -170,6 +182,35 @@ namespace Game::GameModes
         {
             return false;
         }
+        using NorvesLib::Modules::Physics::ColliderComponent;
+        using NorvesLib::Modules::Physics::EPhysicsResult;
+        auto* capsule = ctx.WorldRef.CreateComponent<ColliderComponent>(cylinder);
+        if (!capsule || capsule->SetCapsule(0.20f, 0.20f) != EPhysicsResult::Success)
+        {
+            LOG_ERROR("FUR_DEBUG %s", "円筒のカプセルコライダーを設定できません");
+            return false;
+        }
+
+        auto* shelter = ctx.ScopeRef.SpawnObject<Entity>();
+        if (!shelter)
+        {
+            LOG_ERROR("FUR_DEBUG %s", "雨宿りの体積を置く Entity を作成できません");
+            return false;
+        }
+        shelter->SetPosition(GetRainShelterPosition(false));
+        // 左右の振れを含めた円筒の半幅は 0.40 m。各方向に 0.05 m の余裕を取る。
+        auto* box = ctx.WorldRef.CreateComponent<ColliderComponent>(shelter);
+        if (!box || box->SetBox({0.45f, 0.50f, 0.30f}) != EPhysicsResult::Success)
+        {
+            LOG_ERROR("FUR_DEBUG %s", "雨宿りの箱のコライダーを設定できません");
+            return false;
+        }
+        if (!ctx.WorldRef.CreateComponent<Gameplay::RainShelterVolume>(shelter))
+        {
+            LOG_ERROR("FUR_DEBUG %s", "雨宿りの体積を追加できません");
+            return false;
+        }
+
         if (fixedWetness >= 0.0f)
         {
             coat->SetWetness(fixedWetness);
@@ -182,6 +223,7 @@ namespace Game::GameModes
         skin->SetVisible(true);
         m_World = &ctx.WorldRef;
         m_CylinderId = cylinder->GetObjectId();
+        m_RainShelterId = shelter->GetObjectId();
 
         Container::TSharedPtr<const Asset::AssetSystem> assets;
         if (getAssets.IsBound())
@@ -213,6 +255,20 @@ namespace Game::GameModes
         auto* cylinder = m_World ? m_World->FindEntityByObjectId(m_CylinderId) : nullptr;
         auto* coat = cylinder ? cylinder->GetComponent<Component::FurCoatComponent>() : nullptr;
         return coat && !coat->IsPendingDestroy() ? coat : nullptr;
+    }
+
+    bool FurDebugScene::IsRainShelterOverCylinder() const
+    {
+        const auto* shelter = m_World ? m_World->FindEntityByObjectId(m_RainShelterId) : nullptr;
+        return shelter && shelter->GetPosition() == GetCenter();
+    }
+
+    void FurDebugScene::SetRainShelterOverCylinder(bool bOverCylinder)
+    {
+        if (auto* shelter = m_World ? m_World->FindEntityByObjectId(m_RainShelterId) : nullptr)
+        {
+            shelter->SetPosition(GetRainShelterPosition(bOverCylinder));
+        }
     }
 
     void FurDebugScene::UpdateMaterial(Component::SkinnedMeshComponent& skin)
@@ -297,6 +353,7 @@ namespace Game::GameModes
         m_Material.Reset();
         m_bMaterialPending = false;
         m_CylinderId = 0;
+        m_RainShelterId = 0;
         m_Seconds = 0.0;
     }
 }

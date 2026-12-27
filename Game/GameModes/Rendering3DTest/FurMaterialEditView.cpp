@@ -116,13 +116,18 @@ namespace Game::GameModes
         constexpr float kPositiveMin = 0.0001f;
         constexpr auto kLog = ImGuiSliderFlags_Logarithmic;
 
-        void DrawCylinderRain(Component::FurCoatComponent& coat)
+        void DrawCylinderRain(FurDebugScene& scene, Component::FurCoatComponent& coat)
         {
             ImGui::SeparatorText("円筒の毛");
             float rainRate = coat.GetRainRate();
             if (ImGui::SliderFloat("雨量", &rainRate, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
             {
                 coat.SetRainRate(rainRate);
+            }
+            bool bOverCylinder = scene.IsRainShelterOverCylinder();
+            if (ImGui::Checkbox("雨宿りの体積を円筒に重ねる", &bOverCylinder))
+            {
+                scene.SetRainShelterOverCylinder(bOverCylinder);
             }
             bool bFrozen = coat.IsWetnessFrozen();
             if (ImGui::Checkbox("濡れ度を固定する", &bFrozen))
@@ -561,7 +566,7 @@ namespace Game::GameModes
         {
             if (auto* coat = m_Data.m_FurDebug->GetCylinderCoat())
             {
-                DrawCylinderRain(*coat);
+                DrawCylinderRain(*m_Data.m_FurDebug, *coat);
             }
         }
         DrawLoad();

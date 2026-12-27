@@ -40,6 +40,8 @@ namespace Game::GameModes
         bool Prepare(NorvesLib::Core::GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
                      NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness);
         NorvesLib::Core::Component::FurCoatComponent* GetCylinderCoat() const;
+        bool IsRainShelterOverCylinder() const;
+        void SetRainShelterOverCylinder(bool bOverCylinder);
         void Tick(float deltaTime, const NorvesLib::Core::Engine::DeterministicCapture& capture);
         bool IsLoading() const
         {
@@ -56,6 +58,7 @@ namespace Game::GameModes
         NorvesLib::Core::Rendering::WindParameters m_PreviousWind;
         NorvesLib::Core::Rendering::FurMaterialAsset m_Material;
         uint64_t m_CylinderId = 0;
+        uint64_t m_RainShelterId = 0;
         uint32_t m_FixedShellCount = 0;
         bool m_bMaterialPending = false;
         double m_Seconds = 0.0;
