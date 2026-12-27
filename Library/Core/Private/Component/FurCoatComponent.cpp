@@ -126,10 +126,7 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::BeginPlay()
     {
-        if (bBegunPlay)
-        {
-            return;
-        }
+        // World に入る前に AddComponent で初期化済みでも、参加先の World に Tick を登録する。
         Component::BeginPlay();
         Entity* owner = GetOwner();
         World* world = owner && !owner->IsPendingDestroy() ? owner->GetWorld() : nullptr;

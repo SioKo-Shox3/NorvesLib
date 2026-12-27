@@ -5,7 +5,11 @@
 #include "Container/PointerTypes.h"
 #include "Container/VariableArray.h"
 #include "Object/EntityHandle.h"
-#include "Scene/PhysicsHandles.h"
+
+namespace NorvesLib::Modules::Physics
+{
+    class ColliderComponent;
+}
 
 namespace Game::Gameplay
 {
@@ -30,27 +34,22 @@ namespace Game::Gameplay
 
     private:
         struct Subscription;
-        struct Overlap
-        {
-            NorvesLib::Core::Scene::ColliderHandle Collider;
-            NorvesLib::Core::EntityHandle Entity;
-        };
 
         void OnEcsRowDetaching() override { EndPlay(); }
         void OnRemovingFromOwnerOutsideWorld() override { EndPlay(); }
         void RefreshSubscription();
         void Unbind();
-        const NorvesLib::Core::World* GetActiveColliderWorld() const;
-        void OnOverlapBegin(NorvesLib::Core::Scene::ColliderHandle other);
-        void OnOverlapEnd(NorvesLib::Core::Scene::ColliderHandle other);
+        const NorvesLib::Modules::Physics::ColliderComponent* GetActiveCollider() const;
+        void SyncOverlaps();
         bool Shelters(NorvesLib::Core::EntityHandle entity) const;
+        bool HasOtherShelter(const NorvesLib::Core::Entity& root, NorvesLib::Core::EntityHandle entity) const;
         void RestoreExposure(NorvesLib::Core::EntityHandle entity) const;
         void RestoreAllExposures() const;
         void ClearOverlaps();
         void Tick();
 
         NorvesLib::Core::Container::TSharedPtr<Subscription> m_Subscription;
-        NorvesLib::Core::Container::VariableArray<Overlap> m_Overlaps;
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::EntityHandle> m_Overlaps;
         bool m_bWarned = false;
     };
 }

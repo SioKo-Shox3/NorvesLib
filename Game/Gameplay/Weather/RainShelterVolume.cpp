@@ -19,44 +19,6 @@ namespace Game::Gameplay
 
     namespace
     {
-        template<typename T, typename Predicate>
-        const Core::Entity* FindOwnerInSubtree(const Core::Entity& entity, const Predicate& matches)
-        {
-            if (entity.IsPendingDestroy())
-            {
-                return nullptr;
-            }
-            for (const auto* inner : entity.GetInners())
-            {
-                if (const auto* child = Core::CastTo<Core::Entity>(inner))
-                {
-                    if (const auto* found = FindOwnerInSubtree<T>(*child, matches))
-                    {
-                        return found;
-                    }
-                }
-                else if (const auto* component = Core::CastTo<T>(inner);
-                         component && !component->IsPendingDestroy() && matches(*component))
-                {
-                    return &entity;
-                }
-            }
-            return nullptr;
-        }
-
-        template<typename T, typename Predicate>
-        const Core::Entity* FindOwner(const Core::World& world, const Predicate& matches)
-        {
-            for (const auto* root : world.GetRootEntities())
-            {
-                if (const auto* found = FindOwnerInSubtree<T>(*root, matches))
-                {
-                    return found;
-                }
-            }
-            return nullptr;
-        }
-
         FurCoatComponent* FindCoat(const Core::World& world, Core::EntityHandle handle)
         {
             auto* entity = world.ResolveEntityHandle(handle);
@@ -73,6 +35,8 @@ namespace Game::Gameplay
         ColliderHandle Collider;
         Physics::PhysicsCallbackHandle Begin;
         Physics::PhysicsCallbackHandle End;
+        // 通知と毎フレームの照合で配列の領域を使い回す。
+        Core::Container::VariableArray<Core::EntityHandle> Scratch;
     };
 
     RainShelterVolume::RainShelterVolume()
@@ -145,23 +109,16 @@ namespace Game::Gameplay
         subscription->Owner = this;
         subscription->Collider = collider->GetColliderHandle();
         m_Subscription = subscription;
-        const auto onBegin = [subscription](const Physics::PhysicsContactEvent& event)
+        const auto onOverlapChanged = [subscription](const Physics::PhysicsContactEvent&)
         {
             if (subscription->Owner)
             {
-                subscription->Owner->OnOverlapBegin(event.Other);
-            }
-        };
-        const auto onEnd = [subscription](const Physics::PhysicsContactEvent& event)
-        {
-            if (subscription->Owner)
-            {
-                subscription->Owner->OnOverlapEnd(event.Other);
+                subscription->Owner->SyncOverlaps();
             }
         };
         if (collider->SetTrigger(true) != EPhysicsResult::Success ||
-            collider->AddOnOverlapBegin(onBegin, subscription->Begin) != EPhysicsResult::Success ||
-            collider->AddOnOverlapEnd(onEnd, subscription->End) != EPhysicsResult::Success)
+            collider->AddOnOverlapBegin(onOverlapChanged, subscription->Begin) != EPhysicsResult::Success ||
+            collider->AddOnOverlapEnd(onOverlapChanged, subscription->End) != EPhysicsResult::Success)
         {
             Unbind();
             if (!m_bWarned)
@@ -197,64 +154,73 @@ namespace Game::Gameplay
         ClearOverlaps();
     }
 
-    const Core::World* RainShelterVolume::GetActiveColliderWorld() const
+    const ColliderComponent* RainShelterVolume::GetActiveCollider() const
     {
         const auto* owner = GetOwner();
-        const auto* collider = owner ? owner->GetComponent<ColliderComponent>() : nullptr;
-        if (!m_Subscription || !collider || collider->IsPendingDestroy() || !collider->IsEnabled() ||
-            collider->GetColliderHandle() != m_Subscription->Collider || !owner->IsActiveInHierarchy())
+        if (!m_Subscription || IsPendingDestroy() || !owner || !owner->IsActiveInHierarchy() || !owner->GetWorld())
         {
             return nullptr;
         }
-        return owner->GetWorld();
+        const auto* collider = owner->GetComponent<ColliderComponent>();
+        if (!collider || collider->IsPendingDestroy() || !collider->IsEnabled() ||
+            collider->GetColliderHandle() != m_Subscription->Collider)
+        {
+            return nullptr;
+        }
+        return collider;
     }
 
-    void RainShelterVolume::OnOverlapBegin(ColliderHandle other)
+    void RainShelterVolume::SyncOverlaps()
     {
-        const auto* world = GetActiveColliderWorld();
-        if (!world || IsPendingDestroy())
+        const auto* collider = GetActiveCollider();
+        if (!collider)
         {
+            ClearOverlaps();
             return;
         }
-        const auto* entity = FindOwner<ColliderComponent>(*world, [other](const ColliderComponent& collider)
+
+        // 停止中に通知が届かなかった場合も、直前の固定ステップの組に合わせる。
+        auto& current = m_Subscription->Scratch;
+        collider->GetOverlappingEntities(current);
+        for (const auto entity : m_Overlaps)
         {
-            return collider.GetColliderHandle() == other;
-        });
-        const auto handle = entity ? entity->GetEntityHandle() : Core::EntityHandle{};
-        if (!handle.IsValid())
-        {
-            return;
-        }
-        for (auto& overlap : m_Overlaps)
-        {
-            // コライダーを交換した場合、新しい組の開始が古い組の終了より先に届く。
-            if (overlap.Entity == handle || overlap.Collider == other)
+            if (std::find(current.begin(), current.end(), entity) == current.end())
             {
-                overlap = {other, handle};
-                return;
+                RestoreExposure(entity);
             }
         }
-        m_Overlaps.push_back({other, handle});
-    }
-
-    void RainShelterVolume::OnOverlapEnd(ColliderHandle other)
-    {
-        // 相手が破棄されていても、開始時のハンドルで一覧から外せる。
-        const auto it = std::find_if(m_Overlaps.begin(), m_Overlaps.end(),
-                                     [other](const Overlap& overlap) { return overlap.Collider == other; });
-        if (it != m_Overlaps.end())
-        {
-            const auto entity = it->Entity;
-            m_Overlaps.erase(it);
-            RestoreExposure(entity);
-        }
+        m_Overlaps.swap(current);
+        current.clear();
     }
 
     bool RainShelterVolume::Shelters(Core::EntityHandle entity) const
     {
-        return IsEnabled() && GetActiveColliderWorld() &&
-               std::any_of(m_Overlaps.begin(), m_Overlaps.end(),
-                           [entity](const Overlap& overlap) { return overlap.Entity == entity; });
+        return IsEnabled() && GetActiveCollider() &&
+               std::find(m_Overlaps.begin(), m_Overlaps.end(), entity) != m_Overlaps.end();
+    }
+
+    bool RainShelterVolume::HasOtherShelter(const Core::Entity& root, Core::EntityHandle entity) const
+    {
+        if (root.IsPendingDestroy())
+        {
+            return false;
+        }
+        for (const auto* inner : root.GetInners())
+        {
+            if (const auto* child = Core::CastTo<Core::Entity>(inner))
+            {
+                if (HasOtherShelter(*child, entity))
+                {
+                    return true;
+                }
+            }
+            else if (const auto* volume = Core::CastTo<RainShelterVolume>(inner);
+                     volume && volume != this && volume->Shelters(entity))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     void RainShelterVolume::RestoreExposure(Core::EntityHandle entity) const
@@ -266,21 +232,21 @@ namespace Game::Gameplay
         {
             return;
         }
-        const auto* other = FindOwner<RainShelterVolume>(*world, [this, entity](const RainShelterVolume& volume)
+        for (const auto* root : world->GetRootEntities())
         {
-            return &volume != this && volume.Shelters(entity);
-        });
-        if (!other)
-        {
-            coat->SetRainExposure(1.0f);
+            if (HasOtherShelter(*root, entity))
+            {
+                return;
+            }
         }
+        coat->SetRainExposure(1.0f);
     }
 
     void RainShelterVolume::RestoreAllExposures() const
     {
-        for (const auto& overlap : m_Overlaps)
+        for (const auto entity : m_Overlaps)
         {
-            RestoreExposure(overlap.Entity);
+            RestoreExposure(entity);
         }
     }
 
@@ -302,19 +268,15 @@ namespace Game::Gameplay
             return;
         }
         RefreshSubscription();
+        SyncOverlaps();
         if (m_Overlaps.empty())
         {
             return;
         }
-        const auto* world = GetActiveColliderWorld();
-        if (!world)
+        const auto* world = GetOwner()->GetWorld();
+        for (const auto entity : m_Overlaps)
         {
-            ClearOverlaps();
-            return;
-        }
-        for (const auto& overlap : m_Overlaps)
-        {
-            if (auto* coat = FindCoat(*world, overlap.Entity))
+            if (auto* coat = FindCoat(*world, entity))
             {
                 coat->SetRainExposure(0.0f);
             }
