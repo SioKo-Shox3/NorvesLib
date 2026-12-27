@@ -364,6 +364,27 @@ namespace Game::GameModes
             return true;
         }
 
+        bool ReadSettingsJson(const char* assetPath, C::String& outPath, C::String& outJson)
+        {
+            Asset::AssetFileReader reader;
+            const auto asset = reader.Read(assetPath);
+            if (!asset.Succeeded())
+            {
+                LOG_ERROR("ANIMATION_DEBUG 設定ファイルを読めません path=%s read_status=%u", assetPath, unsigned(asset.Status));
+                return false;
+            }
+            const auto& path = asset.Path.GetResolvedPath();
+            const auto bytes = asset.Blob.GetSpan();
+            const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
+            if (bytes.size() == skip || !DecodeUtf8(path.data(), path.size(), outPath) ||
+                !DecodeUtf8(reinterpret_cast<const char*>(bytes.data() + skip), bytes.size() - skip, outJson))
+            {
+                LOG_ERROR("ANIMATION_DEBUG 設定ファイルのパスまたは内容を復号できません path=%s", assetPath);
+                return false;
+            }
+            return true;
+        }
+
         struct Resolver final : A::IClipResolver
         {
             C::TSharedPtr<AnimationClipResource> Slow, Fast;
@@ -442,10 +463,14 @@ namespace Game::GameModes
         m_ItemAsset->SetResources(itemMesh, skeleton, still);
         if (!m_CharacterAsset->Load() || !m_ItemAsset->Load())
             return false;
-        A::SocketReport socketReport;
-        if (!skeleton->ApplySocketsJson(
-                C::String(R"({"sockets":[{"name":"Mouth","parent":"Head","position":[0,0.55,0]}]})"), socketReport))
+        if (!ReadSettingsJson("Gameplay/AnimationDebugSockets.json", m_SocketsPath, m_SocketsJson))
             return false;
+        A::SocketReport socketReport;
+        if (!skeleton->ApplySocketsJson(m_SocketsJson, socketReport))
+        {
+            LOG_ERROR("ANIMATION_DEBUG ソケットの設定が不正です error=%u", unsigned(socketReport.Error));
+            return false;
+        }
         A::AnimGraphReport report;
         const C::String json(
             R"({"version":1,"params":[{"name":"Blend","type":"float","value":0.5},{"name":"Speed","type":"float","value":1},{"name":"Profile","type":"int"}],"syncGroups":[{"name":"Gait","speed":"Speed","minRate":0,"maxRate":2}],"nodes":[{"id":"slow","type":"clip","clip":"slow","syncGroup":"Gait"},{"id":"fast","type":"clip","clip":"fast","syncGroup":"Gait"},{"id":"mix","type":"blend2","children":["slow","fast"],"weight":"Blend"},{"id":"locomotion","type":"stateMachine","initial":"Blend","states":[{"name":"Slow","node":"slow"},{"name":"Blend","node":"mix"}]}],"root":"locomotion"})");
@@ -468,19 +493,25 @@ namespace Game::GameModes
         sword->SetSkeletalAsset(m_ItemAsset);
         sword->SetMaterial(material);
         sword->SetPlaying(false);
-        if (!animator->SetGraph(m_Graph) ||
-            !slots->ApplySlotsJson(C::String(R"({"holdSlots":[{"name":"Mouth","capacity":1,"acceptTags":["Sword"]}]})"),
-                                   socketReport))
+        if (!animator->SetGraph(m_Graph))
             return false;
-        if (!attachment->ApplySettingsJson(
-                C::String(
-                    R"({"attachProfiles":[{"name":"Along"},{"name":"Side","rotation":[0,0,-0.7071067811865475,0.7071067811865475]}],"grip":{"position":[0,0.05,0]}})"),
-                socketReport))
+        if (!slots->ApplySlotsJson(m_SocketsJson, socketReport))
+        {
+            LOG_ERROR("ANIMATION_DEBUG 保持スロットの設定が不正です error=%u", unsigned(socketReport.Error));
             return false;
+        }
+        if (!attachment->ApplySettingsJson(m_SocketsJson, socketReport))
+        {
+            LOG_ERROR("ANIMATION_DEBUG 取り付け位置と向きの設定が不正です error=%u", unsigned(socketReport.Error));
+            return false;
+        }
         attachment->BindProfileParameter(Identity("Profile"));
         const Identity tag("Sword");
         if (!attachment->Attach(character->GetObjectId(), Identity("Mouth"), Identity("Mouth"), .1f, {&tag, 1}))
+        {
+            LOG_ERROR("ANIMATION_DEBUG ソケットに取り付けられません socket=Mouth slot=Mouth");
             return false;
+        }
         // 剣はソケット先とは別のルートなので、自身に描画補間を要求する。
         item->SetRenderInterpolationEnabled(true);
         m_Character = character->GetObjectId();
@@ -607,25 +638,14 @@ namespace Game::GameModes
 
         m_WeightParameterNames = {"LeanWeight", "SpineWeight", "LookWeight", "FootIKWeight",
                                   "SpringBoneWeight", "FollowThroughWeight"};
-        Asset::AssetFileReader reader;
-        const auto asset = reader.Read("Gameplay/AnimationDebugQuadruped.posemod.json");
-        if (!asset.Succeeded())
-        {
-            LOG_ERROR("ANIMATION_DEBUG 四足の姿勢補正ファイルを読めません read_status=%u", unsigned(asset.Status));
-            return false;
-        }
-        const auto& path = asset.Path.GetResolvedPath();
-        const auto bytes = asset.Blob.GetSpan();
-        const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
-        if (!DecodeUtf8(path.data(), path.size(), m_PoseModifiersPath) ||
-            !DecodeUtf8(reinterpret_cast<const char*>(bytes.data() + skip), bytes.size() - skip, m_PoseModifiersJson))
+        if (!ReadSettingsJson("Gameplay/AnimationDebugQuadruped.posemod.json", m_PoseModifiersPath, m_PoseModifiersJson))
         {
             return false;
         }
         A::Procedural::PoseModifierConfigReport poseReport;
         if (bPoseModifiersEnabled)
         {
-            if (!animator->ApplyPoseModifiersFile(m_PoseModifiersPath, &poseReport))
+            if (!animator->ApplyPoseModifiersJson(m_PoseModifiersJson, &poseReport))
             {
                 LOG_ERROR("ANIMATION_DEBUG 四足の姿勢補正設定が不正です error=%u", unsigned(poseReport.Error));
                 return false;
@@ -789,6 +809,8 @@ namespace Game::GameModes
 #endif
         m_Character = 0;
         m_Item = 0;
+        m_SocketsJson.clear();
+        m_SocketsPath.clear();
         m_Graph.reset();
         m_ItemAsset.reset();
         m_CharacterAsset.reset();

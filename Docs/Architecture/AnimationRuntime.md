@@ -569,6 +569,8 @@ Skeleton v1にoptional SOCKを追加する。1件64Bで、STRS名offset u64/size
 
 ### 合成デバッグscene
 
+ソケットと保持の設定は `Assets/Gameplay/AnimationDebugSockets.json` から読み込む。
+
 NORVES_ENABLE_IMGUI=ONでビルドし、Gameへ--animation-debugを付けると合成パネルと保持物を追加する。明示指定時だけImGuiを有効にし、通常の起動画面は変更しない。Animator画面でparameter・状態・同期phase・停止/コマ送り、ソケット画面でprofileとoffsetを調整できる。厳密境界の比較を有効にすると全頂点をCPUで評価し、関節境界との最小・最大値と包含を比較する。この追加コストは比較を無効にすれば発生しない。色付き軸はWorld LateTick後の当frame姿勢から描く。viewはEnter成功直前に登録し、Leave冒頭で解除する。
 
 同じ場面には、`AnimationDebugScene.cpp` が骨格・箱のメッシュ・歩行クリップをコードで作る合成の四足キャラクターも置く。実リグではない。四足は平地・18 度の斜面・階段を通る経路を周回する。床・斜面・階段は Box コライダーを持ち、表示する箱と同じ位置・回転で物理の地面問い合わせを受ける。
