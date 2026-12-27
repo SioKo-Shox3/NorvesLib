@@ -20402,3 +20402,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
 - Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
 - U1 受入れの閾値を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U3 asset-set と cook の出力の検査が NVAUD v1 の PCM16 を受けるようにする: 着地(直し 0 回)
