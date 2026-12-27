@@ -20436,3 +20436,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - WAV の後ろに 8 バイト以上の別のデータ（古い曲名タグなど）が付いていると、チャンクとして読んだ大きさが入力を超えれば拒否する。
   - 極端に高いレートでは係数表が大きくなり、メモリを確保できなければ失敗する（768 kHz のように 48 kHz で割り切れるレートでは小さい）。
 - U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)

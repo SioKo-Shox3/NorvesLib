@@ -568,6 +568,7 @@ set(PRIVATE_SOURCES
     Private/Resource/ImportSettingsFile.cpp
     Private/Resource/ImportSettingsHash.h
     Private/Resource/ImportSettingsHash.cpp
+    Private/Resource/AudioImportSettings.h
     Private/Resource/ImportSettings.h
     Private/Resource/ImportSettings.cpp
     Private/Resource/ImportSettingsJson.cpp
