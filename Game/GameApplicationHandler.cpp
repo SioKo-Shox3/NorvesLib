@@ -179,7 +179,9 @@ namespace Game
         // --sky-occluder-demo: Rendering3DTest に空の遮蔽物を配置する。
         constexpr const TCHAR *kSkyOccluderDemoOption = TEXT("--sky-occluder-demo");
         constexpr const TCHAR* kM9WorldSmokeOption = TEXT("--m9-world-smoke");
+#if !defined(NORVES_GAME_AUDIO) || !NORVES_BUILD_DEVELOPMENT
         constexpr const TCHAR* kAudioSmokeOption = TEXT("--audio-smoke");
+#endif
         constexpr const TCHAR* kBridgePortOption = TEXT("--bridge-port");
         // 値を取らない bare フラグ(--enable-canvas-view と同類)。指定時のみ描画ダミー
         // モジュールを登録する不変条件ゲート。
@@ -3865,6 +3867,15 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_AUDIO) && NORVES_BUILD_DEVELOPMENT
+        String audioSmokeError;
+        if (!Game::Gameplay::Audio::ParseAudioSmokeArguments(args, m_AudioSmokeOptions, audioSmokeError))
+        {
+            LOG_ERROR("%s", audioSmokeError.c_str());
+            return false;
+        }
+        m_bAudioSmoke = m_AudioSmokeOptions.bRequested;
+#else
         for (const auto& arg : args)
         {
             if (arg == kAudioSmokeOption)
@@ -3872,6 +3883,7 @@ namespace Game
                 m_bAudioSmoke = true;
             }
         }
+#endif
         bool bM9WorldSmoke = false;
         for (size_t i = 0; i < args.size(); ++i)
         {
@@ -5271,6 +5283,25 @@ namespace Game
                     if (m_bAudioSmoke)
                     {
                         LOG_INFO("AUDIO_SMOKE stage=bank_loaded sounds=%u", report.LoadedDefinitionCount);
+#if NORVES_BUILD_DEVELOPMENT
+                        if (m_AudioSmokeOptions.Mode != Game::Gameplay::Audio::EAudioSmokeMode::Basic)
+                        {
+                            m_AudioSmokeScenario = Game::Gameplay::Audio::CreateAudioSmokeScenario(m_AudioSmokeOptions);
+                            if (!m_AudioSmokeScenario)
+                            {
+                                FailAudioSmoke("unsupported_mode");
+                                return;
+                            }
+                            const char* failure = "scenario_start";
+                            if (!m_AudioSmokeScenario->Start(*audio, *bankAssets, failure))
+                            {
+                                m_AudioSmokeScenario->Stop(*audio);
+                                FailAudioSmoke(failure);
+                                m_AudioSmokeScenario.reset();
+                                return;
+                            }
+                        }
+#endif
                         m_AudioSmokeStage = AudioSmokeStage::Ready;
                     }
                 }
@@ -5694,6 +5725,28 @@ namespace Game
         const int64_t now = NorvesLib::Core::Engine::GEngine->GetTimeSystem().GetElapsedNanoseconds();
         constexpr int64_t footstepIntervalNs = 50'000'000;
         constexpr int64_t drainTimeoutNs = 15'000'000'000;
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_AudioSmokeStage == AudioSmokeStage::Ready && m_AudioSmokeScenario)
+        {
+            using Game::Gameplay::Audio::EAudioSmokeProgress;
+            const char* failure = "scenario_update";
+            const auto progress = m_AudioSmokeScenario->Update(*audio, now, failure);
+            if (progress == EAudioSmokeProgress::Running)
+            {
+                return;
+            }
+            m_AudioSmokeScenario->Stop(*audio);
+            if (progress == EAudioSmokeProgress::Failed)
+            {
+                FailAudioSmoke(failure);
+                m_AudioSmokeScenario.reset();
+                return;
+            }
+            m_AudioSmokeScenario.reset();
+            m_AudioSmokeDrainStartNs = now;
+            m_AudioSmokeStage = AudioSmokeStage::Draining;
+        }
+#endif
         if (m_AudioSmokeStage == AudioSmokeStage::Ready)
         {
             if (sounds.PlayGlobal(Identity("Ambience.RainLoop"), {}, m_AudioSmokeRain) != AudioResult::Success)
@@ -6274,6 +6327,16 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_AudioSmokeScenario)
+        {
+            if (auto* audio = NorvesLib::Modules::Audio::FindAudioModule(NorvesLib::Core::Module::GetModuleRegistry()))
+            {
+                m_AudioSmokeScenario->Stop(*audio);
+            }
+            m_AudioSmokeScenario.reset();
+        }
+#endif
         // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
         m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
