@@ -9028,7 +9028,7 @@
 - notes: 選定課題 G16-S8(遮蔽の計算と適用の置き場所)を決めた: (b) G13 の GR116 の口(`G13-GR116-AUDIO-ACOUSTICS` の `SetVoiceAcoustics`・`SetVoiceFilter`・`AudioOcclusionUpdater` と `G13-GR116-ACOUSTIC-EVALUATOR` の `AcousticTransmissionEvaluator`)をそのまま使い、GR73 は `IAudioOcclusionProbe` も声ごとのフィルタの SPI も作らない。理由: G13 の計画(`G13.md`)が適用の口と評価器を作ると書き、「G16 の GR73 が入るときは、この適用口に GR73 の声の位置とリスナーを差し込む」としている。声ごとの LPF・減衰の SPI を 1 か所にする(ロードマップ 4595 行の基準)。壁のコライダーの遮蔽を実の PhysicsModule で確かめる完了条件(ロードマップ 2997 行)は、声とリスナーの結線を持つこの項目に置く。選定課題 G16-S7 の音の出来事は (E3): G13 の計画(`G13-GR24-PERCEPTION-SERVICE` の notes)が「G16 は GR75 の騒音をアダプタでこの口へ流す」と書くので、橋渡しはここで作る。前提が重い(GR116 の評価器は GR38・GR42・GR49・GR59 を、GR24 の知覚は GR09 などを待つ)ので、GR73・GR75 の本体はこの項目を待たない。遮蔽を既定で有効にするか・1 フレームのコストの計測は G13 の `G13-GR116-AUDIO-CHECK` の範囲(ロードマップ 2955 行の「GR09 で実測してから決める」はそちらで見る)。`Library/Core/Public/Scene/AcousticTransmission.h` は G13 のファイルなので、触るのは除く体を渡す口と距離の関数の呼び出しへの寄せだけにし、差分を小さくする。共有の `Test/Modules/Physics/CMakeLists.txt` も差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
 ## G14-GR127-VIDEO-EXPORT: カットシーンのショットを PT とラスタの蓄積で EXR に書き出し、表示の変換と外部の ffmpeg で AV1 10bit の動画にする工程を足す
-- status: doing
+- status: done
 - after: G14-GR66-SEQUENCE, G14-GR127-VIDEO-COOK
 - gr: GR127
 - needs-gr: GR02
