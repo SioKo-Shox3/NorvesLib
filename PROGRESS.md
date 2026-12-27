@@ -21039,3 +21039,67 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-iter2-verify-1.txt`・`-verify-2.txt`）。wine で、`assets/sample.nvpkg` の後に別のアセットを `Assets/sample.nvpkg` へ出すと、音声でも地形でも終了コード 1 になり、package と manifest の SHA-256 が変わらないことを見た。同じアセットの焼き直し、別の出力先での行の追加、`x/Assets/` のような途中のフォルダ、日本語のフォルダへの出力は成功する（同じフォルダの `G14-GR127-VIDEO-COOK-P1-U2-verify.txt`）。
 - Next: なし。
 - Notes: 草の場・散布・ナビは、manifest のフォルダ直下の `Assets/` への出力がこれまで終了コード 0 になりえたが、manifest の行は実際のファイルと違う場所を指していた。今は失敗する。`Scripts/` の既定の設定と `Docs/Architecture/` の例に、この出し方は無い。
+
+- U1 NVAUD v1 の文書に GainDb の正負のゼロの扱いを書く: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 1、完了）
+- Done: `Docs/Architecture/NVAUDv1.md` に、`gain_db` を float に変換した結果が 0（`-0` を含む）なら `GainDb` に `+0`（`0x00000000`）を書くことを足した。
+- コードは変えていない。`-0` を `+0` にそろえる処理は、着手の時点で e4b062759（G16-GR74-VORBIS-COOK）に入っていた。done-when (1) はコードを追って確かめた:
+  - WAV の `CookWaveToNvaudV1` と Vorbis の `CookOggToNvaudV1` は、どちらも `AudioCooker.cpp` の `WriteNvaudV1` でヘッダを書く。ここで `gainDb == 0.0f ? 0.0f : gainDb` のビット列を `GainDb` に書くので、`0`・`0.0`・`-0`・`-0.0` はどれも `0x00000000` になる。
+  - `gain_db` を使うのはヘッダへの書き込みと設定のハッシュだけで、波形の処理は使わない。そのため、ほかの欄と PCM も同じになり、NVAUD の全バイトが一致する。`cooked_hash` は NVAUD のバイト列から求めるので同じになる。
+  - `source_hash` は `ImportSettings.cpp` の `AppendDouble` が `-0` を `+0` にそろえるので同じになる。
+  - `AUDIO_COOK` の行の `gain_db` は、書いたヘッダを読み直した値（`result.GainDb = decoded.GainDb`）なので、どれも `0` と表示する。
+- done-when (2): 0 以外の値は float に変換したビット列をそのまま書き、省いたときは既定の 0 を書く。`source_hash` の計算も変えていない。
+- done-when (3): 反復 1 では `CookerRevisions.h` の `Audio` を 6 のままにしていたが、条件を満たさないと差し戻された。反復 2 で着手時の値 6 から 7 に上げた。
+- 証拠: `.harness/runs/20261227-200442/verify-G16-GR95-IMPORT-SETTINGS-P1-AssetCook.txt`（751a11912 で Debug の `AssetCook`、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、実際の cook でのバイト列の比較（この PC では Debug の `AssetCook.exe` を起動できない）。変更は文書だけなので `Game` はビルドしていない。
+- Next: ランナーの評価。
+- U2 音の cooker の版を 1 上げる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 2、完了）
+- Done: 差し戻しを直した。`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手時の値 6 から 7 に上げた（aaf6acab6）。書き出しのコードと文書は反復 1 のまま。
+- 証拠: 取り込んだ後の Debug の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-200442/verify-2-AssetCook.txt`）。同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（同じ場所の `build-2-ImpostorBaker.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。
+
+- U1 草の場から基準のカメラの周りの株を板の三角形にする CPU の関数: 着地(直し 0 回)
+- U2 パストレーサーに「平均の色の面」の材質を足す: 着地(直し 0 回)
+- U3 連番のパストレーサーの RT のシーンに草の板を足す: 着地(直し 0 回)
+- U4 連番のパストレーサーでファーの体の材質を置き換える: 着地(直し 0 回)
+- U5 材質テクスチャの表が満杯でも草の切り抜きが切れないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 2、完了）
+- Done:
+  - 連番のパストレーサー（主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外）のときだけ、草を加速構造に入れるようにした（5e8196233・8f3dd314b）。基準のカメラから半径 30 m 以内の株を、草の生成の CPU の写し（`RunGrassGenerateReference`）で選び、1 株を板 1 枚（三角形 2 枚）にする。20 万三角形を超える分は遠い株から落とし、数をログ `GRASS_PT_CARDS` に出す。
+  - 草の板は `SequenceFrame`・草の場・その版のどれかが変わったときに 1 回だけ作り、BLAS は記録の経路で作る。未構築の BLAS のうち草を先頭に回すので、累積の最初から草が写る。葉の形は any-hit がアルファで抜く。
+  - 草の mask は `0x40` にした。実時間の RT 影・RTGI・DDGI の光線はこのビットを調べないので、草に当たらない。
+  - 材質テクスチャの表（少ない機器では 256 枠）が満杯でも草の切り抜きが切れないよう、草があるときは草の 2 枚を先に表へ入れる（4f126a913）。
+  - `ShadingModel::Fur` の物は、連番のパストレーサーでは殻を入れず、体を毛の平均の色と粗さ 0.8 で描く（1d793b4b3・6382dc7f9）。`MaterialCreateData` の `Roughness`（0 以上）と `BaseColor`（白以外）で値を差し替えられる。
+  - `Docs/Architecture/RenderingFlow.md` に、草と毛の節を足した。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter2.txt`。4f126a913 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- コードを読んで確かめたこと: 連番でないパストレーサーとラスタでは、RT のシーンの写し・BLAS を作る順・材質の写しが変わらない。Fur でない材質は連番でも変わらない。
+- 回していないもの: 試験（作らない・回さない決まり。`GrassPathTracingCardsTest`・`FurPathTracingMaterialTest` と `Docs/Testing.md` への記載も作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。見た目と累積の動きは実機で確かめていない。
+- 人が見るときの見どころ: `Scripts/RenderCutscene.ps1` のパストレーサーの連番で、草の場のある場面を撮ったとき。カメラの周り 30 m の草が細い葉の形に抜けているか（四角い板に見えないか）、地面に草の影が落ちるか、30 m の境目が目立たないか。毛のある物は、殻の無い体が毛の平均の色に見えるか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。見た目の確かめは `G18-GR104-CHECK`（今は止めてある）。
+- Notes:
+  - 仮の値: 半径 30 m、上限 20 万三角形、毛の粗さ 0.8。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/MaterialTypes.h`。材質の写し（`RayTracingHitMaterialSnapshot`）に、平均の色に足す色と粗さの欄を加えただけ。パストレーサーへ値を渡す道がほかに無かった。
+  - 草に入らないもの: 世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増し、濡れ、動きぼけ。葉の曲がりは、根元と先端を結ぶ平らな板になる。
+  - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
+  - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
+  - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
+- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 3、完了）
+- Done:
+  - 評価で見つかった不具合を直した（172dc118f）。連番の番号（`SequenceFrame`）が同じ間は、草の場が差し替わっても取り下げられても、その番号で最初に作った板・索引・アトラスを使い続ける。BLAS と材質が途中で変わらないので、草が原因で累積が最初からになることは無い。
+  - 草の場の差し替えは、番号が変わったときに反映する。反復 2 の Done にある「`SequenceFrame`・草の場・その版のどれかが変わったときに作る」は、この動きに置き換わった。
+  - `Docs/Architecture/RenderingFlow.md` の草の節を、今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter3.txt`。172dc118f で Game を Debug でビルドし（前のビルドからの差分）、終了コード 0、警告とエラーは無し。同じ変更を別の作業ツリーで空のフォルダからビルドした記録（`.harness/relay/G18-GR104-FOLIAGE-FUR-PT-U6-verify.txt`）も終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。同じ番号の間に作り直さないことは、コードを読んで確かめただけである。
+- 人が見るときの見どころ: 反復 2 に書いたものと同じ。ログの `GRASS_PT_CARDS` が、連番の番号ごとに 1 行だけ出るか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。
+- Notes:
+  - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
+  - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
