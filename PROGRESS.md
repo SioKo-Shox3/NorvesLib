@@ -20527,3 +20527,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 asset-set の計画と出力の検査で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
 - U6 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 0 回)
 - U7 出力の検査と依存の記録の文書を Vorbis に合わせる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-155807 の反復 1〜3、完了）
+- Done: AssetCook が `.ogg` を再エンコードせずに NVAUD v1 の Vorbis（`nvaud.v1.vorbis`・`Aud1`）として格納する。
+  - 格納の前に全フレームを復号して確かめる。復号の失敗、3 チャンネル以上、44.1 kHz と 48 kHz 以外、音声の開始位置が 0 でないファイルは、理由を出して失敗する。パッケージもマニフェストも書かない。
+  - ループは `audio` 節の `loop.mode: manual` か、Vorbis コメントの `LOOPSTART`・`LOOPLENGTH` から決める。両方あって範囲が違えば失敗する。`trim`・`normalize`・`mono_downmix: true`・正の `crossfade_ms` も失敗する。
+  - asset-set の音で `source_path` が `.ogg` なら、`format` を省くと `nvaud.v1.vorbis` になる。出力の検査とレポートも Vorbis に対応した。音の cooker の版は 6。
+  - 文書: `NVAUDv1.md`・`AssetCookWorkflow.md`・`ImportSettings.md`・`CookOutputPackage.md`・`CookDependencySnapshot.md`。
+- 証拠: `.harness/runs/20261227-155807/verify-G16-GR74-VORBIS-COOK-AssetCook-iter3.txt`（4437d51e8 で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`（532a8391d と同じコードで Debug の `AssetCook` と `Game`、どちらも exit=0。その後の変更は文書だけ）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に `.ogg` を cook した結果。同じ入力でバイト列が一致すること、壊れたファイルを拒否することも、コードを読んで確かめただけである（試験は作らない・回さない決まり。done-when (3) の試験も作っていない）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes:
+  - `EncoderDelay` は 0 を書く。復号した最初のフレームがそのまま再生の先頭になるため。
+  - `LOOPSTART` だけのコメントは終了位置が決まらないので失敗にした。`LOOPLENGTH` だけなら先頭から繰り返す。
+  - 音声ページが実質 1 枚しかない短い `.ogg` では、開始位置のずれを末尾の切り詰めと見分けられないので、開始位置の検査を省く。
+  - done-when (2) に要るため、`paths` に無い `CookOutputPackage.cpp`・`CookCacheDecision.cpp` と新しい `VorbisImporter.{h,cpp}`、文書 3 つも変えた。
+  - G16-GR95-IMPORT-SETTINGS の要起票 2 件（`gain_db` の `0` と `-0` で出力が変わる）は、v1 の書き出しで `-0` を `0` にそろえたので解消した。起票は不要。
