@@ -98,7 +98,8 @@ def world_vertices(local, x, y, z, yaw, scale):
     roll = axis_angle((0.0, 0.0, 1.0), 0.5 * math.pi)
     turn = axis_angle((0.0, 1.0, 0.0), yaw)
     rotation = quaternion_multiply(roll, turn)
-    # 描画側の行ベクトル規約では、回転は共役（逆回転）として点に作用する
+    # 配置の回転 MakeBananaRotation(yaw) は R_y(-yaw)・R_z(-90°)。ここで作る roll・turn の積の共役がそれに等しい。
+    # 描画は R(q)・(s∘p) + t なので、この共役を点に掛ければ配置どおりの向きになる
     inverse = np.array([-rotation[0], -rotation[1], -rotation[2], rotation[3]])
     return rotate_points(inverse, local * scale) + np.array([x, y, z])
 

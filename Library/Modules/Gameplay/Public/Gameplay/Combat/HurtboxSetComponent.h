@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Component/Component.h"
+#include "Container/FixedArray.h"
 #include "Delegate/MulticastDelegate.h"
 #include "Gameplay/Combat/CombatHitEvent.h"
 #include "Gameplay/Combat/CombatJoint.h"
@@ -26,6 +27,8 @@ namespace NorvesLib::Modules::Gameplay::Combat
         return static_cast<EHurtboxFlags>(static_cast<uint32_t>(left) | static_cast<uint32_t>(right));
     }
 
+    inline constexpr uint32_t kMaxHurtboxAnchorJoints = 8;
+
     struct HurtboxPart
     {
         uint32_t PartId = 0;
@@ -40,6 +43,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
         float DamageScale = 1.0f;
         EHurtboxFlags Flags = EHurtboxFlags::None;
         int32_t Priority = 0;
+        // 突き立てる表面の探索に使う候補の関節名。
+        Core::Container::FixedArray<Core::Identity, kMaxHurtboxAnchorJoints> AnchorJoints;
+        uint32_t AnchorJointCount = 0;
         // 以下はランタイムが管理する前フレームの姿勢と束縛方式。
         Math::Transform PreviousTransform;
         bool bPreviousValid = false;

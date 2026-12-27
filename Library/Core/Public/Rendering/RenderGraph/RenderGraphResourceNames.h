@@ -37,6 +37,9 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
         Identity::Literal("Skinning.CurrentVertices", sizeof("Skinning.CurrentVertices") - 1);
     inline constexpr Identity SkinningPreviousVertices =
         Identity::Literal("Skinning.PreviousVertices", sizeof("Skinning.PreviousVertices") - 1);
+    // 今のフレームの拡張頂点（ワールド空間の接線・色・UV1。1 頂点 16 バイト）
+    inline constexpr Identity SkinningExtraVertices =
+        Identity::Literal("Skinning.ExtraVertices", sizeof("Skinning.ExtraVertices") - 1);
     // ビジビリティバッファ: 画素ごとの ID（R32_UINT。深度は GBuffer.Depth を共有）と、フレームごとの描画の記録の表
     inline constexpr Identity VisBufferId = Identity::Literal("VisBuffer.Id", sizeof("VisBuffer.Id") - 1);
     inline constexpr Identity VisBufferDrawRecords =
@@ -60,16 +63,43 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
     inline constexpr Identity VsmDirtyList = Identity::Literal("VSM.DirtyList", sizeof("VSM.DirtyList") - 1);
     inline constexpr Identity PointShadowCubeMap =
         Identity::Literal("PointShadowCubeMap", sizeof("PointShadowCubeMap") - 1);
+    inline constexpr Identity WorldFieldCurrent =
+        Identity::Literal("WorldField.Current", sizeof("WorldField.Current") - 1);
+    inline constexpr Identity WorldFieldPrevious =
+        Identity::Literal("WorldField.Previous", sizeof("WorldField.Previous") - 1);
+    inline constexpr Identity WorldFieldDrynessNear =
+        Identity::Literal("WorldField.DrynessNear", sizeof("WorldField.DrynessNear") - 1);
+    inline constexpr Identity WorldFieldDrynessFar =
+        Identity::Literal("WorldField.DrynessFar", sizeof("WorldField.DrynessFar") - 1);
+    inline constexpr Identity WorldFieldPuddleNear =
+        Identity::Literal("WorldField.PuddleNear", sizeof("WorldField.PuddleNear") - 1);
     inline constexpr Identity SkyAtmosphereTransmittance =
         Identity::Literal("SkyAtmosphere.Transmittance", sizeof("SkyAtmosphere.Transmittance") - 1);
     inline constexpr Identity SkyAtmosphereRadiance =
         Identity::Literal("SkyAtmosphere.Radiance", sizeof("SkyAtmosphere.Radiance") - 1);
     inline constexpr Identity SkyAtmosphereSunDisk =
         Identity::Literal("SkyAtmosphere.SunDisk", sizeof("SkyAtmosphere.SunDisk") - 1);
+    // 雲の底から太陽への透過率。CloudShadowMaskPass が書き、霧と照明が読む。
+    inline constexpr Identity CloudShadowMask = Identity::Literal("CloudShadowMask", sizeof("CloudShadowMask") - 1);
+    inline constexpr Identity SkyOcclusionOccluders =
+        Identity::Literal("SkyOcclusion.Occluders", sizeof("SkyOcclusion.Occluders") - 1);
+    inline constexpr Identity SkyOcclusionVisibility =
+        Identity::Literal("SkyOcclusion.Visibility", sizeof("SkyOcclusion.Visibility") - 1);
+    inline constexpr Identity SkyOcclusionAux =
+        Identity::Literal("SkyOcclusion.Aux", sizeof("SkyOcclusion.Aux") - 1);
+    // 真上からの雨の遮蔽の深度マップ。深度 =（topY − y）÷ range、1.0 は上が開けている。
+    inline constexpr Identity OverheadHeightMap = Identity::Literal("OverheadHeightMap", sizeof("OverheadHeightMap") - 1);
     inline constexpr Identity SSAORaw = Identity::Literal("SSAO.Raw", sizeof("SSAO.Raw") - 1);
     inline constexpr Identity SSAOBlurred = Identity::Literal("SSAO.Blurred", sizeof("SSAO.Blurred") - 1);
     inline constexpr Identity SceneColor = Identity::Literal("Scene.Color", sizeof("Scene.Color") - 1);
     inline constexpr Identity SceneDepth = Identity::Literal("Scene.Depth", sizeof("Scene.Depth") - 1);
+    // TAA の前に描く半透明・粒子の被覆率(R8_UNORM)。書き手が積み、TemporalAAPass が現在の色の割合を 1 へ寄せる
+    inline constexpr Identity SceneReactive = Identity::Literal("Scene.Reactive", sizeof("Scene.Reactive") - 1);
+    // 重要な物の輪郭のマスク(R8_UNORM。画素の値 = HighlightTag ÷ 255)。HighlightMaskPass が書き、HighlightOutlinePass が読む
+    inline constexpr Identity HighlightMask = Identity::Literal("Highlight.Mask", sizeof("Highlight.Mask") - 1);
+    // 輪郭のマスクと同じ画素に、タグを書いた物の深度（D32_FLOAT、ジッタを外した投影）を持つ。
+    // HighlightMaskPass が書き、HighlightOutlinePass が読む。
+    inline constexpr Identity HighlightDepth = Identity::Literal("Highlight.Depth", sizeof("Highlight.Depth") - 1);
     inline constexpr Identity LightingIndirectSpecular =
         Identity::Literal("Lighting.IndirectSpecular", sizeof("Lighting.IndirectSpecular") - 1);
     inline constexpr Identity LightingSpecularReflectance =

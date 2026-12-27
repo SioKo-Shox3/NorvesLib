@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "MeshVertexExtra.h"
 #include "RenderTypes.h"
 #include "Container/Containers.h"
 #include <cstdint>
@@ -292,6 +293,23 @@ namespace NorvesLib::Core::Rendering
 
             layout.ElementCount = 3;
             layout.Stride = offset;
+            return layout;
+        }
+
+        /** @brief 第 2 頂点ストリーム。要素の順は VertexExtra.glsl の location 3〜5 に合わせる。 */
+        static VertexLayout CreateMeshVertexExtraStream()
+        {
+            static_assert(MeshVertexExtraOffset::Tangent == 0);
+            static_assert(MeshVertexExtraOffset::Tangent + GetVertexFormatSize(VertexFormat::Half4) == MeshVertexExtraOffset::Color0);
+            static_assert(MeshVertexExtraOffset::Color0 + GetVertexFormatSize(VertexFormat::UByte4N) == MeshVertexExtraOffset::TexCoord1);
+            static_assert(MeshVertexExtraOffset::TexCoord1 + GetVertexFormatSize(VertexFormat::Half2) == MeshVertexExtraSize);
+
+            VertexLayout layout;
+            layout.Elements[0] = {VertexSemantic::Tangent, VertexFormat::Half4, MeshVertexExtraOffset::Tangent, 1};
+            layout.Elements[1] = {VertexSemantic::Color0, VertexFormat::UByte4N, MeshVertexExtraOffset::Color0, 1};
+            layout.Elements[2] = {VertexSemantic::TexCoord1, VertexFormat::Half2, MeshVertexExtraOffset::TexCoord1, 1};
+            layout.ElementCount = 3;
+            layout.Stride = MeshVertexExtraSize;
             return layout;
         }
 

@@ -31,6 +31,10 @@ namespace NorvesLib::Modules::Physics
         bool bHitCeiling = false;
         bool bStepped = false;
         bool bStuck = false;
+        static constexpr uint32_t MaxWallNormals = 4;
+        // 歩けない面に当たった順に、水平へ写して単位化した法線を記録する。ほぼ同じ向きは1つにまとめる。
+        Math::Vector3 WallNormals[MaxWallNormals];
+        uint32_t WallNormalCount = 0;
     };
     struct CharacterMoveScratch
     {

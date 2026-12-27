@@ -131,6 +131,20 @@ namespace NorvesLib
                 }
             }
 
+            uint32_t WindowsApplication::ConsumeCloseRequests() noexcept
+            {
+                uint32_t total = 0;
+                for (const auto& window : m_windows)
+                {
+                    if (window)
+                    {
+                        const uint32_t count = window->ConsumeCloseRequests();
+                        total += (std::min)(count, UINT32_MAX - total);
+                    }
+                }
+                return total;
+            }
+
             bool WindowsApplication::IsExitRequested() const
             {
                 return m_bExitRequested;

@@ -2,6 +2,7 @@
 #include "Animation/AnimationEvents.h"
 #include "Animation/SocketTypes.h"
 #include "Component/Component.h"
+#include "Delegate/MulticastDelegate.h"
 namespace NorvesLib::Core::Component
 {
     enum class AttachState : uint8_t
@@ -13,6 +14,13 @@ namespace NorvesLib::Core::Component
     struct AttachmentVelocity
     {
         Math::Vector3 Linear = Math::Vector3::Zero, Angular = Math::Vector3::Zero;
+    };
+    /// 成立した装着または解除の付け先、ソケット、スロットを表す。
+    struct SocketAttachmentEvent
+    {
+        uint64_t TargetId = 0;
+        Identity Socket;
+        Identity Slot;
     };
     class SocketAttachmentComponent : public Component
     {
@@ -29,6 +37,9 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool Attach(uint64_t target, Identity socket, Identity slot = {}, float blendSeconds = .1f,
                                   Container::Span<const Identity> tags = {}, float massMultiplier = 1);
         void Detach();
+        /// OnAttached は Attach が成立した直後、OnDetached は Detach が状態を片付けた直後に旧装着先の情報で通知する。
+        /// GameThread で同期に呼び、受け手の中で同じ部品の Attach・Detach を呼んでよい。
+        MulticastDelegate<const SocketAttachmentEvent&> OnAttached, OnDetached;
         /// 最後の追従更新が成功した付け先を返す。
         [[nodiscard]] Entity* GetRenderTarget() const;
         /// 付け先の描画変換から、現在の追従状態を使って描画変換を求める。

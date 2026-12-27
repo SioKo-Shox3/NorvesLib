@@ -9,6 +9,9 @@
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Ecs/EcsWorld.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/FileStream/FileStream.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Math/Quaternion.h"
@@ -34,8 +37,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
 #include <limits>
+#include <utility>
 
 using namespace NorvesLib::Core;
 using namespace NorvesLib::Core::Container;
@@ -310,30 +313,31 @@ namespace Game::GameModes
         /// ファイルを丸ごと読む。開けない・大きすぎるときは false
         bool ReadFileBytes(const String &path, VariableArray<uint8_t> &outBytes)
         {
-            std::ifstream stream(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!stream)
+            // 非 ASCII の資産のルートでも開けるよう UTF-8 のパスのまま開き、確保の前に大きさを確かめる。
+            NorvesLib::FileStream::FileStream stream;
+            if (!stream.Open(path, NorvesLib::FileStream::FileMode::Read, NorvesLib::FileStream::FileAccess::Read))
             {
                 return false;
             }
-            const std::streamoff size = stream.tellg();
-            if (size <= 0 || static_cast<size_t>(size) > kMaxMeshListBytes)
+            const int64_t size = stream.GetSize();
+            if (size <= 0 || static_cast<uint64_t>(size) > kMaxMeshListBytes)
             {
                 return false;
             }
-            outBytes.resize(static_cast<size_t>(size));
-            stream.seekg(0, std::ios::beg);
-            stream.read(reinterpret_cast<char *>(outBytes.data()), size);
-            return static_cast<bool>(stream);
+            VariableArray<uint8_t> bytes(static_cast<size_t>(size));
+            if (stream.Read(bytes.data(), bytes.size()) != bytes.size())
+            {
+                return false;
+            }
+            outBytes = std::move(bytes);
+            return true;
         }
 
         /// メッシュの一覧の JSON を読んで、1 件ずつ spec にする。形が違う件は警告して読み飛ばす
         bool LoadMeshList(VariableArray<StressMeshSpec> &outSpecs)
         {
-            String listPath = kMeshListRelativePath;
-#if defined(NORVES_SOURCE_ASSET_DIR)
-            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、リポジトリの Assets を基準に探す
-            listPath = String(NORVES_SOURCE_ASSET_DIR) + "/AssetSets/MegaStressMeshes.json";
-#endif
+            // 作業ディレクトリは実行ファイルのディレクトリのことがあるので、資産のルートを基準に探す
+            const String listPath = NorvesLib::Core::GEngine.GetRuntimePaths().ResolveAssetPath(String(kMeshListRelativePath));
             VariableArray<uint8_t> bytes;
             if (!ReadFileBytes(listPath, bytes))
             {
@@ -508,7 +512,8 @@ namespace Game::GameModes
         }
 
         /// 動かない Entity の向き。開いた殻は表を原点の方へ向け、置いた番号の向き yaw をばらつきに使う。それ以外は yaw のまま。
-        /// World は行ベクトルの規約なので、Y 軸まわりの回転 θ はローカルの XZ の向き φ をワールドの φ − θ へ写す
+        /// 保存する yaw は +Z から −X へ回る向きを正とし、方位角 φ = atan2(x, z) を φ − yaw に移す。
+        /// Entity と散布個体の Y 軸回転 θ は φ を φ + θ に移すため、どちらにも −yaw を渡す。
         float FacingYaw(const StressMeshLoad &load, float x, float z, float yaw)
         {
             if (!load.bOpenSide)
@@ -739,7 +744,7 @@ namespace Game::GameModes
             }
             object->SetPosition(x, load.BaseY, z);
             object->SetScale(load.BaseScale, load.BaseScale, load.BaseScale);
-            object->SetRotation(Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), yaw));
+            object->SetRotation(Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), -yaw));
             auto *component = ctx.WorldRef.CreateComponent<Component::MegaGeometryComponent>(object);
             if (component == nullptr)
             {
@@ -774,7 +779,7 @@ namespace Game::GameModes
             mover.pEntity->SetPosition(mover.BaseX + mover.Radius * std::sin(angle), mover.BaseY,
                                        mover.BaseZ + mover.Radius * std::cos(angle));
             mover.pEntity->SetRotation(
-                Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), mover.BaseYaw + mover.YawOmega * time));
+                Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), -(mover.BaseYaw + mover.YawOmega * time)));
         }
 
         /// 読めた種類から重みで 1 つ選ぶ（番号だけで決まる）。選べなければ -1
@@ -1003,7 +1008,7 @@ namespace Game::GameModes
                 const StressMeshLoad &load = stream.Assembly->Loads[record.Kind];
                 Component::MegaScatterInstance instance;
                 instance.Position = Math::Vector3(record.X, load.BaseY, record.Z);
-                instance.Rotation = Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), record.Yaw);
+                instance.Rotation = Math::Quaternion(Math::Vector3(0.0f, 1.0f, 0.0f), -record.Yaw);
                 instance.Scale = Math::Vector3(load.BaseScale, load.BaseScale, load.BaseScale);
                 instance.MeshIndex = record.Kind;
                 instances.push_back(instance);

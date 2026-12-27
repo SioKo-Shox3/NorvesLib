@@ -126,6 +126,45 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
+            if (request.Packet->CaptureRequest.SourceKind == FrameCaptureSourceKind::GBufferNormal)
+            {
+                auto* gbufferPass = dynamic_cast<GBufferPass*>(
+                    primarySceneView->FindPass("GBufferPass"));
+                if (gbufferPass)
+                {
+                    SetFrameCaptureSource(
+                        result.CaptureSources.GBufferNormal,
+                        gbufferPass->GetNormalTexturePtr(),
+                        request.Packet->FrameNumber);
+                }
+            }
+
+            if (request.Packet->CaptureRequest.SourceKind == FrameCaptureSourceKind::GBufferMaterial)
+            {
+                auto* gbufferPass = dynamic_cast<GBufferPass*>(
+                    primarySceneView->FindPass("GBufferPass"));
+                if (gbufferPass)
+                {
+                    SetFrameCaptureSource(
+                        result.CaptureSources.GBufferMaterial,
+                        gbufferPass->GetMaterialTexturePtr(),
+                        request.Packet->FrameNumber);
+                }
+            }
+
+            if (request.Packet->CaptureRequest.SourceKind == FrameCaptureSourceKind::GBufferEmissive)
+            {
+                auto* gbufferPass = dynamic_cast<GBufferPass*>(
+                    primarySceneView->FindPass("GBufferPass"));
+                if (gbufferPass)
+                {
+                    SetFrameCaptureSource(
+                        result.CaptureSources.GBufferEmissive,
+                        gbufferPass->GetEmissiveTexturePtr(),
+                        request.Packet->FrameNumber);
+                }
+            }
+
             const FrameCaptureSourceKind captureKind = request.Packet->CaptureRequest.SourceKind;
             if (captureKind == FrameCaptureSourceKind::RTGIDiffuseIndirect ||
                 captureKind == FrameCaptureSourceKind::RTGIHistoryAge)
@@ -224,7 +263,7 @@ namespace NorvesLib::Core::Rendering
                 const bool bClearPresentation = result.PresentationBlitCount == 0;
                 ApplyViewportRenderPlan(*request.Context, &viewportPlan);
                 ConfigurePresentationGraphPass(request, bClearPresentation);
-                if (!RenderViewForCurrentViewport(request, view.get()))
+                if (!RenderViewForCurrentViewport(request, view.get(), result))
                 {
                     continue;
                 }
@@ -257,7 +296,7 @@ namespace NorvesLib::Core::Rendering
             const bool bClearPresentation = result.PresentationBlitCount == 0;
             ApplyViewportRenderPlan(*request.Context, FindPrimaryViewportRenderPlan(*request.Packet));
             ConfigurePresentationGraphPass(request, bClearPresentation);
-            if (RenderViewForCurrentViewport(request, request.FallbackView))
+            if (RenderViewForCurrentViewport(request, request.FallbackView, result))
             {
                 ++result.RenderedViewportCount;
             }
@@ -346,7 +385,7 @@ namespace NorvesLib::Core::Rendering
 
                 ApplyViewportRenderPlan(*request.Context, &viewportPlan);
                 ConfigureNoPresentationGraphPass(request);
-                if (!RenderViewForCurrentViewport(request, view))
+                if (!RenderViewForCurrentViewport(request, view, result))
                 {
                     view->ResetFrameOutput();
                     continue;
@@ -621,7 +660,9 @@ namespace NorvesLib::Core::Rendering
         request.PendingFrameCommands->clear();
     }
 
-    bool RenderFrameExecutor::RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request, View *view)
+    bool RenderFrameExecutor::RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request,
+                                                           View *view,
+                                                           RenderFrameExecutionResult &result)
     {
         if (!view || !view->IsEnabled())
         {
@@ -630,13 +671,23 @@ namespace NorvesLib::Core::Rendering
 
         if (view->GetPassCount() > 0)
         {
+            view->ResetLastRenderRecordFailed();
             view->Render(*request.Context);
+            if (view->HasLastRenderRecordFailed())
+            {
+                ++result.RecordFailedViewportCount;
+            }
             return true;
         }
 
         if (dynamic_cast<CanvasView*>(view))
         {
+            view->ResetLastRenderRecordFailed();
             view->Render(*request.Context);
+            if (view->HasLastRenderRecordFailed())
+            {
+                ++result.RecordFailedViewportCount;
+            }
             return true;
         }
 

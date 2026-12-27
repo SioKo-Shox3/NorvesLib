@@ -1,0 +1,43 @@
+﻿{
+  "version": 1,
+  "name": "GrasslandModels",
+  "package_root": "Cooked/GrasslandModels",
+  "default_variant": "default",
+  "cook_assets": true,
+  "textures": [
+    {
+      "logical_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/cooked/dead_tree_trunk_02_albedo",
+      "cook_usage": "albedo",
+      "source_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_diff_4k.jpg",
+      "package_name": "Grassland/dead_tree_trunk_02_diff.nvpkg",
+      "entry_name": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_diff_4k.nvtex"
+    },
+    {
+      "logical_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/cooked/dead_tree_trunk_02_normal",
+      "cook_usage": "normal",
+      "flip_normal_y": true,
+      "source_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_nor_gl_4k.jpg",
+      "package_name": "Grassland/dead_tree_trunk_02_nor.nvpkg",
+      "entry_name": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_nor_gl_4k.nvtex"
+    },
+    {
+      "logical_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/cooked/dead_tree_trunk_02_orm",
+      "cook_usage": "orm",
+      "source_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_arm_4k.jpg",
+      "package_name": "Grassland/dead_tree_trunk_02_arm.nvpkg",
+      "entry_name": "Assets/Models/PolyHaven/dead_tree_trunk_02/textures/dead_tree_trunk_02_arm_4k.nvtex"
+    }
+  ],
+  "models": [
+    {
+      "logical_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf",
+      "source_path": "Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf",
+      "extra_sources": [
+        "Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02.bin"
+      ],
+      "fallback_min_triangles": 32768,
+      "package_name": "Grassland/dead_tree_trunk_02.nvpkg",
+      "entry_name": "Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.nvmesh"
+    }
+  ]
+}

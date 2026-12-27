@@ -126,6 +126,13 @@ namespace NorvesLib::Core::GameMode
             if (!next)
             {
                 NORVES_LOG_WARNING("GameMode", "GameModeRegistry has no creator for requested id (Change)");
+                // 置き換えに失敗したら、Push で中断した下のモードを再開する。
+                if (!m_Stack.empty())
+                {
+                    StackEntry& prev = m_Stack.back();
+                    GameModeContext resumeCtx = MakeContext(*prev.Scope, m_DeltaTime);
+                    prev.Mode->Resume(resumeCtx);
+                }
                 return;
             }
 
@@ -140,6 +147,12 @@ namespace NorvesLib::Core::GameMode
             {
                 entry.Scope->Cleanup();
                 m_Stack.pop_back();
+                if (!m_Stack.empty())
+                {
+                    StackEntry& prev = m_Stack.back();
+                    GameModeContext resumeCtx = MakeContext(*prev.Scope, m_DeltaTime);
+                    prev.Mode->Resume(resumeCtx);
+                }
             }
             return;
         }

@@ -1,0 +1,218 @@
+{
+  "formatVersion": 1,
+  "id": "showcase_outdoor",
+  "ticksPerSecond": 48000,
+  "frameRate": 24,
+  "duration": 192000,
+  "seed": 1,
+  "requires": {
+    "models": [],
+    "clips": [],
+    "audio": []
+  },
+  "actors": [
+    {
+      "name": "runner"
+    },
+    {
+      "name": "beacon"
+    }
+  ],
+  "tracks": [
+    {
+      "kind": "camera",
+      "name": "main_camera",
+      "shots": [
+        {
+          "start": 0,
+          "end": 96000,
+          "position": [
+            {
+              "t": 0,
+              "v": [
+                -2,
+                3,
+                -11
+              ]
+            },
+            {
+              "t": 96000,
+              "v": [
+                1,
+                3,
+                -11
+              ]
+            }
+          ],
+          "rotation": [
+            {
+              "t": 0,
+              "v": [
+                0.087156,
+                0,
+                0,
+                0.996195
+              ]
+            }
+          ],
+          "focalLengthMm": [
+            {
+              "t": 0,
+              "v": 28
+            }
+          ]
+        },
+        {
+          "start": 96000,
+          "end": 144000,
+          "blendIn": {
+            "mode": "cut",
+            "duration": 0
+          },
+          "position": [
+            {
+              "t": 96000,
+              "v": [
+                1.6,
+                1.2,
+                -3.3
+              ]
+            },
+            {
+              "t": 144000,
+              "v": [
+                3.6,
+                1.2,
+                -3.3
+              ]
+            }
+          ],
+          "lookAt": {
+            "actor": "runner",
+            "offset": [
+              0,
+              0,
+              0
+            ]
+          },
+          "focalLengthMm": [
+            {
+              "t": 96000,
+              "v": 40
+            }
+          ]
+        },
+        {
+          "start": 144000,
+          "end": 192000,
+          "blendIn": {
+            "mode": "blend",
+            "duration": 12000
+          },
+          "position": [
+            {
+              "t": 144000,
+              "v": [
+                5,
+                2.7,
+                -6.6
+              ]
+            },
+            {
+              "t": 192000,
+              "v": [
+                5.5,
+                3,
+                -7.5
+              ]
+            }
+          ],
+          "lookAt": {
+            "actor": "runner",
+            "offset": [
+              0,
+              0.45,
+              0
+            ]
+          },
+          "focalLengthMm": [
+            {
+              "t": 144000,
+              "v": 32
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "transform",
+      "name": "runner_move",
+      "actor": "runner",
+      "space": "world",
+      "position": [
+        {
+          "t": 0,
+          "v": [
+            -4,
+            0.5,
+            0
+          ]
+        },
+        {
+          "t": 96000,
+          "v": [
+            0,
+            0.5,
+            0
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            4,
+            0.5,
+            0
+          ]
+        }
+      ],
+      "rotation": [
+        {
+          "t": 0,
+          "v": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "transform",
+      "name": "beacon_turn",
+      "actor": "beacon",
+      "space": "world",
+      "rotation": [
+        {
+          "t": 0,
+          "v": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "t": 192000,
+          "v": [
+            0,
+            -0.382683,
+            0,
+            0.92388
+          ]
+        }
+      ]
+    }
+  ],
+  "labels": {}
+}

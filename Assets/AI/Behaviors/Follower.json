@@ -1,0 +1,111 @@
+{
+  "schema": "ai.behavior-machine.v1",
+  "initial": "Calm",
+  "states": [
+    {
+      "name": "Calm",
+      "initial": "Follow",
+      "children": [
+        { "name": "Follow", "behavior": "Follow", "target": "Leader" },
+        { "name": "Wait", "behavior": "Wait", "target": "Leader" },
+        { "name": "Investigate", "behavior": "Investigate", "target": "Leader" },
+        { "name": "Wander", "behavior": "Wander", "target": "Leader" }
+      ],
+      "transitions": [
+        {
+          "from": "Follow",
+          "to": "Wait",
+          "when": { "key": "Target.Leader.StillSeconds", "op": ">=", "value": 4 }
+        },
+        {
+          "from": "Wait",
+          "to": "Follow",
+          "when": { "key": "Target.Leader.StillSeconds", "op": "<", "value": 0.5 }
+        },
+        {
+          "from": "Follow",
+          "to": "Investigate",
+          "when": {
+            "and": [
+              { "key": "Perception.Leader.SinceSeconds", "op": ">=", "value": 3 },
+              { "key": "Perception.Leader.HasLastKnownPos", "op": "==", "value": true }
+            ]
+          }
+        },
+        {
+          "from": "Wait",
+          "to": "Investigate",
+          "when": {
+            "and": [
+              { "key": "Perception.Leader.SinceSeconds", "op": ">=", "value": 3 },
+              { "key": "Perception.Leader.HasLastKnownPos", "op": "==", "value": true }
+            ]
+          }
+        },
+        {
+          "from": "Investigate",
+          "to": "Follow",
+          "when": { "key": "Perception.Leader.Visible", "op": "==", "value": true }
+        },
+        {
+          "from": "Wander",
+          "to": "Follow",
+          "when": { "key": "Perception.Leader.Visible", "op": "==", "value": true }
+        },
+        {
+          "from": "Investigate",
+          "to": "Wander",
+          "when": { "key": "Self.TimeInState", "op": ">=", "value": 10 }
+        },
+        {
+          "from": "Wander",
+          "to": "Investigate",
+          "when": { "key": "Noise.Heard", "op": "==", "value": true }
+        }
+      ]
+    },
+    {
+      "name": "Wary",
+      "initial": "KeepDistance",
+      "children": [
+        { "name": "KeepDistance", "behavior": "KeepDistance", "target": "Leader" },
+        { "name": "Watch", "behavior": "Wait", "target": "Leader" }
+      ],
+      "transitions": [
+        {
+          "from": "KeepDistance",
+          "to": "Watch",
+          "when": { "key": "Target.Leader.StillSeconds", "op": ">=", "value": 3 }
+        },
+        {
+          "from": "Watch",
+          "to": "KeepDistance",
+          "when": { "key": "Target.Leader.StillSeconds", "op": "<", "value": 0.5 }
+        }
+      ]
+    },
+    { "name": "Afraid", "behavior": "Flee", "target": "Leader" }
+  ],
+  "transitions": [
+    {
+      "from": "*",
+      "to": "Afraid",
+      "when": { "key": "Affinity.Fear", "op": ">=", "value": 0.8 }
+    },
+    {
+      "from": "Calm",
+      "to": "Wary",
+      "when": { "key": "Affinity.Fear", "op": ">=", "value": 0.45 }
+    },
+    {
+      "from": "Wary",
+      "to": "Calm",
+      "when": { "key": "Affinity.Fear", "op": "<", "value": 0.3 }
+    },
+    {
+      "from": "Afraid",
+      "to": "Wary",
+      "when": { "key": "Affinity.Fear", "op": "<", "value": 0.6 }
+    }
+  ]
+}

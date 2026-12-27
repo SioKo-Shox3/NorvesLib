@@ -2,6 +2,7 @@
 #include "Text/JsonDocument.h"
 #include "Resource/MaterialImportDocument.h"
 #include "Resource/MaterialImportSettingsJson.h"
+#include "Asset/CookedSkeletalNameCodec.h"
 #include <utility>
 #include <cmath>
 #include <cstring>
@@ -227,6 +228,242 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(mesh.FindMember("flipU"), settings.bFlipU);
             return result == SettingsResult::Success ? ReadBool(mesh.FindMember("flipV"), settings.bFlipV) : result;
         }
+        SettingsResult ReadClip(const JsonValue& clip, ClipImportSettings& out)
+        {
+            ClipImportSettings candidate;
+            if (!clip.IsValid())
+            {
+                out = std::move(candidate);
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"root_joint", "loop", "loop_threshold", "authored_fps",
+                "source_fps", "time_scale", "analysis"};
+            auto result = CheckFields(clip, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto rootJoint = clip.FindMember("root_joint");
+            if (rootJoint.IsValid())
+            {
+                if (!rootJoint.IsString())
+                {
+                    return SettingsResult::InvalidType;
+                }
+                const auto& text = rootJoint.AsString();
+                const Container::Span<const Container::String::value_type> source{text.data(), text.size()};
+                const auto measured = Asset::MeasureSkeletalNameEncoding(2, source);
+                if (!measured.Succeeded() || measured.ByteCount == 0 || measured.ByteCount > 4096)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                Container::VariableArray<uint8_t> bytes(measured.ByteCount);
+                if (!Asset::EncodeSkeletalWireName(2, source, {bytes.data(), bytes.size()}).Succeeded())
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                candidate.RootJoint = Container::AnsiString(
+                    Container::AnsiStringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+                candidate.Keys |= ClipKeyRootJoint;
+            }
+            const auto loop = clip.FindMember("loop");
+            if (loop.IsValid())
+            {
+                if (loop.IsBoolean())
+                {
+                    candidate.Loop = loop.AsBool() ? ClipLoopSetting::Loop : ClipLoopSetting::Once;
+                }
+                else if (loop.IsString())
+                {
+                    constexpr const char* modes[] = {"auto", "true", "false"};
+                    result = ReadEnum(loop, modes, candidate.Loop);
+                    if (result != SettingsResult::Success)
+                    {
+                        return result;
+                    }
+                }
+                else
+                {
+                    return SettingsResult::InvalidType;
+                }
+                candidate.Keys |= ClipKeyLoop;
+            }
+            struct NumberField
+            {
+                const char* Name;
+                uint32_t Key;
+                double* Value;
+                bool bAllowZero;
+            };
+            const NumberField numbers[] = {
+                {"loop_threshold", ClipKeyLoopThreshold, &candidate.LoopThreshold, true},
+                {"authored_fps", ClipKeyAuthoredFps, &candidate.AuthoredFps, false},
+                {"source_fps", ClipKeySourceFps, &candidate.SourceFps, false},
+                {"time_scale", ClipKeyTimeScale, &candidate.TimeScale, false},
+            };
+            for (const auto& number : numbers)
+            {
+                const auto value = clip.FindMember(number.Name);
+                if (!value.IsValid())
+                {
+                    continue;
+                }
+                result = ReadNumber(value, *number.Value);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                if (number.bAllowZero ? *number.Value < 0 : *number.Value <= 0)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                candidate.Keys |= number.Key;
+            }
+            const auto analysis = clip.FindMember("analysis");
+            if (analysis.IsValid())
+            {
+                result = ReadBool(analysis, candidate.bAnalysis);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                candidate.Keys |= ClipKeyAnalysis;
+            }
+            constexpr uint32_t fpsKeys = ClipKeyAuthoredFps | ClipKeySourceFps;
+            const uint32_t specifiedFps = candidate.Keys & fpsKeys;
+            if ((specifiedFps != 0 && specifiedFps != fpsKeys) ||
+                (!candidate.bAnalysis && candidate.Keys != ClipKeyAnalysis))
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out = std::move(candidate);
+            return SettingsResult::Success;
+        }
+        SettingsResult ReadSkinnedLod(const JsonValue& skinnedLod, SkinnedLodImportSettings& out)
+        {
+            SkinnedLodImportSettings candidate;
+            if (!skinnedLod.IsValid())
+            {
+                out = std::move(candidate);
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"parts", "targets", "thetaRef"};
+            auto result = CheckFields(skinnedLod, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            candidate.bRequested = true;
+            const auto parts = skinnedLod.FindMember("parts");
+            if (parts.IsValid())
+            {
+                if (!parts.IsArray())
+                {
+                    return SettingsResult::InvalidType;
+                }
+                if (parts.GetArraySize() != 2)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                uint32_t limits[2] = {};
+                for (size_t index = 0; index < 2; ++index)
+                {
+                    double value = 0;
+                    result = ReadNumber(parts.GetArrayElement(index), value);
+                    if (result != SettingsResult::Success)
+                    {
+                        return result;
+                    }
+                    if (value < 1 || value > MaximumSkinnedLodParts || std::floor(value) != value)
+                    {
+                        return SettingsResult::InvalidValue;
+                    }
+                    limits[index] = static_cast<uint32_t>(value);
+                }
+                if (limits[0] > limits[1])
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                candidate.MinParts = limits[0];
+                candidate.MaxParts = limits[1];
+            }
+            const auto targets = skinnedLod.FindMember("targets");
+            if (targets.IsValid())
+            {
+                if (!targets.IsArray())
+                {
+                    return SettingsResult::InvalidType;
+                }
+                if (targets.GetArraySize() == 0 || targets.GetArraySize() > MaximumSkinnedLodTargets)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                candidate.Targets.clear();
+                candidate.Targets.reserve(targets.GetArraySize());
+                for (size_t index = 0; index < targets.GetArraySize(); ++index)
+                {
+                    double value = 0;
+                    result = ReadNumber(targets.GetArrayElement(index), value);
+                    if (result != SettingsResult::Success)
+                    {
+                        return result;
+                    }
+                    if (value <= 0 || value > 1 || (index == 0 ? value != 1 : value >= candidate.Targets.back()))
+                    {
+                        return SettingsResult::InvalidValue;
+                    }
+                    candidate.Targets.push_back(value);
+                }
+            }
+            const auto thetaRef = skinnedLod.FindMember("thetaRef");
+            if (thetaRef.IsValid())
+            {
+                result = ReadNumber(thetaRef, candidate.ThetaRef);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                if (candidate.ThetaRef <= 0 || candidate.ThetaRef > 3.141592653589793)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+            }
+            out = std::move(candidate);
+            return SettingsResult::Success;
+        }
+        SettingsResult ReadSurfaceSamples(const JsonValue& surfaceSamples, SurfaceSampleImportSettings& out)
+        {
+            SurfaceSampleImportSettings candidate;
+            if (!surfaceSamples.IsValid())
+            {
+                out = candidate;
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"count"};
+            auto result = CheckFields(surfaceSamples, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            candidate.bRequested = true;
+            const auto count = surfaceSamples.FindMember("count");
+            if (count.IsValid())
+            {
+                double value = 0;
+                result = ReadNumber(count, value);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                if (value < 1 || value > Skeletal::MaximumSurfaceSampleCount || std::floor(value) != value)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                candidate.Count = static_cast<uint32_t>(value);
+            }
+            out = candidate;
+            return SettingsResult::Success;
+        }
         SettingsResult CheckMeta(const JsonValue& meta)
         {
             if (!meta.IsValid())
@@ -272,8 +509,8 @@ namespace NorvesLib::Core::AssetImport
             return SettingsResult::InvalidRoot;
         }
         constexpr const char* fields[] = {"version", "meta", "units", "axes", "origin", "mesh",
-            "repair", "lod", "material", "collision", "clip", "materials"};
-        auto result = CheckFields(root, fields, allowMaterial ? 12 : 11);
+            "repair", "lod", "material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples", "materials"};
+        auto result = CheckFields(root, fields, allowMaterial ? 15 : 14);
         if (result != SettingsResult::Success)
         {
             return result;
@@ -309,9 +546,10 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
-        for (const char* name : {"repair", "lod", "material", "collision", "clip"})
+        for (const char* name : {"repair", "lod", "material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
         {
-            if (allowMaterial && std::strcmp(name, "material") == 0)
+            if (allowMaterial && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
+                std::strcmp(name, "skinnedLod") == 0 || std::strcmp(name, "surfaceSamples") == 0))
             {
                 continue;
             }
@@ -336,6 +574,21 @@ namespace NorvesLib::Core::AssetImport
     {
         ImportSettingsDocument candidate;
         auto status = ParseGeometrySettings(root, candidate.Geometry, true);
+        if (status != SettingsResult::Success)
+        {
+            return status;
+        }
+        status = ReadClip(root.FindMember("clip"), candidate.Clip);
+        if (status != SettingsResult::Success)
+        {
+            return status;
+        }
+        status = ReadSkinnedLod(root.FindMember("skinnedLod"), candidate.SkinnedLod);
+        if (status != SettingsResult::Success)
+        {
+            return status;
+        }
+        status = ReadSurfaceSamples(root.FindMember("surfaceSamples"), candidate.SurfaceSamples);
         if (status != SettingsResult::Success)
         {
             return status;

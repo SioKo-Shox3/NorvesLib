@@ -2,6 +2,8 @@
 
 #include "RHITypes.h"
 #include "RHIDeviceDesc.h"
+#include "Container/String.h"
+#include "Container/VariableArray.h"
 
 namespace NorvesLib::RHI
 {
@@ -27,5 +29,31 @@ namespace NorvesLib::RHI
      * @return 生成されたデバイスの共有ポインタ。失敗時は nullptr
      */
     DevicePtr CreateRHIDevice(const RHIDeviceDesc& desc);
+
+    /**
+     * @brief デバイスの作成に失敗したときの情報
+     */
+    struct RHIDeviceCreateFailure
+    {
+        /** @brief 必須の条件を満たす GPU が無かった（Vulkan に対応した GPU が 1 つも無い場合を含む） */
+        bool bNoSuitableDevice = false;
+
+        /** @brief 検出した GPU の名前（列挙の順） */
+        Core::Container::VariableArray<Core::Container::String> DetectedDeviceNames;
+
+        /** @brief 失敗の理由（ログ用） */
+        Core::Container::String Reason;
+    };
+
+    /**
+     * @brief RHIデバイスを生成して返す（失敗の情報つき）
+     *
+     * 1 引数版と同じくデバイスを作り、失敗したときは outFailure（nullptr 可）に理由を書く。
+     *
+     * @param desc デバイス生成記述子
+     * @param outFailure 失敗の情報の書き先。nullptr なら書かない
+     * @return 生成されたデバイスの共有ポインタ。失敗時は nullptr
+     */
+    DevicePtr CreateRHIDevice(const RHIDeviceDesc& desc, RHIDeviceCreateFailure* outFailure);
 
 } // namespace NorvesLib::RHI

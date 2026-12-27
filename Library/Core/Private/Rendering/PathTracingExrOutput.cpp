@@ -1,22 +1,22 @@
-﻿// 有限なRGBA32F読戻しをTinyEXR v3のZIP scanlineへ書き込み、完成後に公開する。
+﻿// パストレーサーの連番画像と HDR の画面を線形 RGB の EXR で保存する。
 #include "Rendering/PathTracingExrOutput.h"
 
 #include "Logging/LogMacros.h"
+#include "Math/HalfFloat.h"
+#include "RHI/FormatInfo.h"
+#include "Rendering/ColorSpaceMath.h"
+#include "Rendering/ExrImageWriter.h"
+#include "Rendering/FrameCaptureTypes.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <Windows.h>
-
-#include "exr.h"
 
 namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        constexpr uint32_t ScanlinesPerBlock = 16u;
-
         bool IsSafeSceneName(const char* name)
         {
             if (!name || !name[0])
@@ -37,6 +37,116 @@ namespace NorvesLib::Core::Rendering
             }
             return true;
         }
+
+        bool WriteLinearRgbExr(const Container::String& path, uint32_t width, uint32_t height,
+                               const float* pixels, size_t pixelStride)
+        {
+            const ExrImageChannel channels[3] = {
+                {"B", ExrPixelType::Float32, pixels + 2, pixelStride},
+                {"G", ExrPixelType::Float32, pixels + 1, pixelStride},
+                {"R", ExrPixelType::Float32, pixels, pixelStride}};
+            return WriteExrImage(path, width, height, channels, 3u);
+        }
+
+        Math::Vector3 DecodeScRgb(const uint8_t* pixel)
+        {
+            uint16_t rgb[3];
+            std::memcpy(rgb, pixel, sizeof(rgb));
+            return {Math::HalfToFloat(rgb[0]), Math::HalfToFloat(rgb[1]), Math::HalfToFloat(rgb[2])};
+        }
+
+        Math::Vector3 DecodeHdr10(const uint8_t* pixel, const float* pqToLinear)
+        {
+            uint32_t packed;
+            std::memcpy(&packed, pixel, sizeof(packed));
+            return ColorSpaceMath::Rec2020ToRec709({
+                pqToLinear[packed & 0x3ffu],
+                pqToLinear[(packed >> 10u) & 0x3ffu],
+                pqToLinear[(packed >> 20u) & 0x3ffu]});
+        }
+    }
+
+    bool IsHdrPresentationCapture(const CapturedFrame& frame)
+    {
+        return frame.SourceKind == FrameCaptureSourceKind::BackBuffer &&
+               RHI::DescribePresentationSurface(frame.Format).bHdr &&
+               RHI::IsSupportedPresentationSurface({frame.ColorSpace, frame.Transfer}, frame.Format);
+    }
+
+    Container::String MakeHdrCapturePath(const Container::String& path)
+    {
+        for (size_t i = path.size(); i > 0; --i)
+        {
+            const char ch = path[i - 1];
+            if (ch == '/' || ch == '\\')
+            {
+                break;
+            }
+            // ファイル名の先頭の点は名前の一部として残す。
+            if (ch == '.' && i > 1 && path[i - 2] != '/' && path[i - 2] != '\\')
+            {
+                return path.substr(0, i - 1) + ".exr";
+            }
+        }
+        return path + ".exr";
+    }
+
+    bool WriteCapturedFrameExr(const CapturedFrame& frame, const Container::String& path)
+    {
+        if (!frame.IsSuccess() || !IsHdrPresentationCapture(frame) || path.empty() ||
+            frame.Width == 0u || frame.Height == 0u || frame.Width > INT32_MAX || frame.Height > INT32_MAX)
+        {
+            return false;
+        }
+
+        // 入力の寸法と行のバイト数は 32 ビットなので、積を 64 ビットで求める。
+        const uint64_t pixelCount = static_cast<uint64_t>(frame.Width) * frame.Height;
+        Container::VariableArray<float> linearRgb;
+        if (frame.BytesPerPixel != RHI::GetFormatBytesPerPixel(frame.Format) ||
+            frame.RowPitchBytes < static_cast<uint64_t>(frame.Width) * frame.BytesPerPixel ||
+            frame.Pixels.size() < static_cast<uint64_t>(frame.RowPitchBytes) * frame.Height ||
+            pixelCount > linearRgb.max_size() / 3u)
+        {
+            return false;
+        }
+
+        // HDR10 の各符号値を一度だけ線形に戻し、scRGB と同じ 1.0 = 80 nit にそろえる。
+        const bool bHdr10 = frame.Format == RHI::Format::R10G10B10A2_UNORM;
+        float pqToLinear[1024];
+        if (bHdr10)
+        {
+            for (uint32_t code = 0; code < 1024u; ++code)
+            {
+                const float nits = ColorSpaceMath::PqEotf(static_cast<float>(code) / 1023.0f) * ColorSpaceMath::kPqMaxNits;
+                pqToLinear[code] = nits / ColorSpaceMath::kScRgbWhiteNits;
+            }
+        }
+
+        linearRgb.resize(static_cast<size_t>(pixelCount) * 3u);
+        size_t nonFiniteCount = 0;
+        float* output = linearRgb.data();
+        for (uint32_t y = 0; y < frame.Height; ++y)
+        {
+            const uint8_t* pixel = frame.Pixels.data() + static_cast<size_t>(y) * frame.RowPitchBytes;
+            for (uint32_t x = 0; x < frame.Width; ++x, pixel += frame.BytesPerPixel)
+            {
+                const Math::Vector3 rgb = bHdr10 ? DecodeHdr10(pixel, pqToLinear) : DecodeScRgb(pixel);
+                for (float value : {rgb.x, rgb.y, rgb.z})
+                {
+                    if (!std::isfinite(value))
+                    {
+                        value = 0.0f;
+                        ++nonFiniteCount;
+                    }
+                    *output++ = value;
+                }
+            }
+        }
+        if (nonFiniteCount != 0)
+        {
+            NORVES_LOG_WARNING("FrameCapture", "HDR 撮影の RGB 成分のうち非有限値 %zu 個を 0 に置き換えました", nonFiniteCount);
+        }
+        return WriteLinearRgbExr(path, frame.Width, frame.Height, linearRgb.data(), 3u);
     }
 
     bool WritePathTracingExrFrame(const char* outputDirectory,
@@ -74,95 +184,14 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        char finalPath[MAX_PATH] = {};
-        const int pathLength = std::snprintf(
-            finalPath, sizeof(finalPath), "%s/%s_seed%08x_spp%06u_frame%06u.exr",
-            outputDirectory, sceneName, seed, samplesPerPixel, frameIndex);
-        if (pathLength < 0 || pathLength >= static_cast<int>(sizeof(finalPath)))
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの出力パスが長すぎます");
-            return false;
-        }
+        // 出力先と完成パスは UTF-8 で扱う。
+        char finalSuffix[64];
+        std::snprintf(finalSuffix, sizeof(finalSuffix), "_seed%08x_spp%06u_frame%06u.exr",
+                      seed, samplesPerPixel, frameIndex);
+        const Container::String finalPath = Container::String(outputDirectory) + "/" + sceneName + finalSuffix;
 
-        exr_channel channels[3] = {};
-        std::memcpy(channels[0].name, "B", 2u);
-        std::memcpy(channels[1].name, "G", 2u);
-        std::memcpy(channels[2].name, "R", 2u);
-        for (exr_channel& channel : channels)
+        if (!WriteLinearRgbExr(finalPath, width, height, linearRgbaPixels, 4u))
         {
-            channel.pixel_type = EXR_PIXEL_FLOAT;
-            channel.x_sampling = 1;
-            channel.y_sampling = 1;
-        }
-        exr_header header = {};
-        header.part_type = EXR_PART_SCANLINE;
-        header.compression = EXR_COMPRESSION_ZIP;
-        header.line_order = EXR_LINEORDER_INCREASING_Y;
-        header.data_window = {0, 0, static_cast<int32_t>(width - 1u),
-                              static_cast<int32_t>(height - 1u)};
-        header.display_window = header.data_window;
-        header.pixel_aspect_ratio = 1.0f;
-        header.screen_window_width = 1.0f;
-        header.num_channels = 3;
-        header.channels = channels;
-
-        exr_writer* writer = nullptr;
-        if (exr_writer_create(nullptr, &writer) != EXR_SUCCESS)
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "TinyEXR writerを作成できません");
-            return false;
-        }
-        char temporaryPath[MAX_PATH] = {};
-        bool bSuccess = exr_writer_add_part(writer, &header, nullptr) == EXR_SUCCESS &&
-            GetTempFileNameA(outputDirectory, "pt", 0u, temporaryPath) != 0u &&
-            exr_writer_begin_stream_file(writer, temporaryPath,
-                                         EXR_COMPRESSION_ZIP) == EXR_SUCCESS;
-        if (bSuccess)
-        {
-            const size_t blockPixels = static_cast<size_t>(width) * ScanlinesPerBlock;
-            Container::VariableArray<float> blue(blockPixels);
-            Container::VariableArray<float> green(blockPixels);
-            Container::VariableArray<float> red(blockPixels);
-            for (uint32_t y = 0u; y < height && bSuccess; y += ScanlinesPerBlock)
-            {
-                const uint32_t rows = height - y < ScanlinesPerBlock
-                                          ? height - y : ScanlinesPerBlock;
-                for (uint32_t row = 0u; row < rows; ++row)
-                {
-                    for (uint32_t x = 0u; x < width; ++x)
-                    {
-                        const size_t source =
-                            (static_cast<size_t>(y + row) * width + x) * 4u;
-                        const size_t destination =
-                            static_cast<size_t>(row) * width + x;
-                        blue[destination] = linearRgbaPixels[source + 2u];
-                        green[destination] = linearRgbaPixels[source + 1u];
-                        red[destination] = linearRgbaPixels[source];
-                    }
-                }
-                const void* channelRows[3] = {
-                    blue.data(), green.data(), red.data()};
-                bSuccess = exr_writer_write_scanline_block(
-                    writer, 0, static_cast<int32_t>(y), channelRows) == EXR_SUCCESS;
-            }
-            if (bSuccess)
-            {
-                bSuccess = exr_writer_end_stream(writer) == EXR_SUCCESS;
-            }
-        }
-        exr_writer_destroy(writer);
-        if (bSuccess)
-        {
-            bSuccess = MoveFileExA(temporaryPath, finalPath,
-                                   MOVEFILE_REPLACE_EXISTING |
-                                       MOVEFILE_WRITE_THROUGH) != 0;
-        }
-        if (!bSuccess)
-        {
-            if (temporaryPath[0])
-            {
-                DeleteFileA(temporaryPath);
-            }
             NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの保存に失敗しました");
             return false;
         }

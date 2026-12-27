@@ -126,6 +126,7 @@
         ]
       },
       "settings": {
+        "reapply": true,
         "legs": [
           {
             "name": "FrontLeft",

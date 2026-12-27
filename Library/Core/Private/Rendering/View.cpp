@@ -9,6 +9,7 @@
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "Rendering/SceneRenderer.h"
+#include "Rendering/ShaderManager.h"
 #include "Rendering/ToneMappingPass.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VignettePass.h"
@@ -180,6 +181,7 @@ namespace NorvesLib::Core::Rendering
     void View::Render(ViewRenderContext &context)
     {
         ResetFrameOutput();
+        m_bLastRenderRecordFailed = false;
         context.CurrentGraphExecutionResult = nullptr;
 
         if (!m_bEnabled || !m_bInitialized)
@@ -196,7 +198,8 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Graph)
         {
-            NORVES_LOG_ERROR("View", "RenderGraph context is required for pass-chain rendering");
+            m_bLastRenderRecordFailed = true;
+            NORVES_LOG_ERROR("View", "パスの描画に必要な描画グラフが渡されませんでした");
             return;
         }
 
@@ -220,15 +223,25 @@ namespace NorvesLib::Core::Rendering
                 {
                     if (!pass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
+#endif
                         if (!pass->Initialize(context))
                         {
+                            m_bLastRenderRecordFailed = true;
                             NORVES_LOG_ERROR("View",
-                                             "Failed to initialize native RenderGraph pass: %s",
+                                             "ネイティブの描画グラフのパスの初期化に失敗しました: %s",
                                              pass->GetName());
                             return;
                         }
                     }
 
+#if NORVES_BUILD_DEVELOPMENT
+                    {
+                        ShaderLoadOwnerScope ownerScope(pass->GetName());
+                        pass->PrepareReloadedShaders(context);
+                    }
+#endif
                     context.Graph->AddPass(graphPass);
                     continue;
                 }
@@ -260,7 +273,8 @@ namespace NorvesLib::Core::Rendering
                     {
                         if (!m_PostProcessStack->Initialize(context))
                         {
-                            NORVES_LOG_ERROR("View", "Failed to initialize PostProcessStack");
+                            m_bLastRenderRecordFailed = true;
+                            NORVES_LOG_ERROR("View", "後段スタックの初期化に失敗しました");
                             return;
                         }
                     }
@@ -275,6 +289,27 @@ namespace NorvesLib::Core::Rendering
                         IRenderGraphPass* graphPass = dynamic_cast<IRenderGraphPass*>(postPass.get());
                         if (graphPass)
                         {
+                            // スタックの初期化後に追加したネイティブのパスも初期化する。
+                            if (!postPass->IsInitialized())
+                            {
+#if NORVES_BUILD_DEVELOPMENT
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
+#endif
+                                if (!postPass->Initialize(context))
+                                {
+                                    m_bLastRenderRecordFailed = true;
+                                    NORVES_LOG_ERROR("View",
+                                                     "ネイティブの後段パスの初期化に失敗しました: %s",
+                                                     postPass->GetName());
+                                    return;
+                                }
+                            }
+#if NORVES_BUILD_DEVELOPMENT
+                            {
+                                ShaderLoadOwnerScope ownerScope(postPass->GetName());
+                                postPass->PrepareReloadedShaders(context);
+                            }
+#endif
                             context.Graph->AddPass(graphPass);
                             continue;
                         }
@@ -298,16 +333,29 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Graph->Compile(context))
         {
-            NORVES_LOG_ERROR("View", "RenderGraph compile failed");
+            m_bLastRenderRecordFailed = true;
+            NORVES_LOG_ERROR("View", "描画グラフのコンパイルに失敗しました");
             ResetFrameOutput();
             return;
         }
 
         RenderGraphExecutionResult executionResult = context.Graph->ExecuteWithResult(context);
+
+        // 旧形式のパスと後段スタックの初期化の失敗も記録の失敗に数える。
+        for (const LegacyViewPassAdapter& adapter : adapters)
+        {
+            if (adapter.HasInitializeFailed())
+            {
+                m_bLastRenderRecordFailed = true;
+                break;
+            }
+        }
+
         if (!executionResult.bSuccess)
         {
+            m_bLastRenderRecordFailed = true;
             NORVES_LOG_ERROR("View",
-                             "RenderGraph execution failed after %u pass(es)",
+                             "描画グラフの実行に失敗しました（実行済みのパスは %u 個）",
                              context.Graph->GetLastExecutedPassCount());
             ResetFrameOutput();
             return;
@@ -342,19 +390,34 @@ namespace NorvesLib::Core::Rendering
             if (activeCamera)
             {
                 m_FrameSceneColorDisplay.bNeutralLinear = activeCamera->ToneMapCurve == CameraToneMapCurve::NeutralLinear;
-                const CameraGradingOverride& grading = activeCamera->GradingOverride;
-                m_FrameSceneColorDisplay.bGradingOverride = grading.bEnabled;
-                m_FrameSceneColorDisplay.Contrast = grading.Contrast;
-                m_FrameSceneColorDisplay.ContrastPivot = grading.ContrastPivot;
-                m_FrameSceneColorDisplay.Saturation = grading.Saturation;
-                m_FrameSceneColorDisplay.Temperature = grading.Temperature;
-                m_FrameSceneColorDisplay.VignetteIntensity = grading.VignetteIntensity;
-                m_FrameSceneColorDisplay.VignetteRadius = grading.VignetteRadius;
-                m_FrameSceneColorDisplay.VignetteSoftness = grading.VignetteSoftness;
-                m_FrameSceneColorDisplay.bLookLut =
-                    activeCamera->LookLut.AssetPath != nullptr && activeCamera->LookLut.Intensity > 0.0f;
-                m_FrameSceneColorDisplay.ChromaticAberrationPixels = activeCamera->LensEffects.ChromaticAberrationPixels;
-                m_FrameSceneColorDisplay.LensDirtIntensity = activeCamera->LensEffects.LensDirtIntensity;
+                if (activeCamera->PostProcess.bValid)
+                {
+                    PostProcessSettings profile = activeCamera->PostProcess;
+                    profile.Sanitize();
+                    m_FrameSceneColorDisplay.bGradingOverride = false;
+                    const PostProcessLook& look = profile.Look;
+                    m_FrameSceneColorDisplay.bLookLut = look.Intensity > 0.0f &&
+                        ((look.LutA != nullptr && look.LutA[0] != '\0') || (look.LutB != nullptr && look.LutB[0] != '\0'));
+                    const PostProcessLens& lens = profile.Lens;
+                    m_FrameSceneColorDisplay.ChromaticAberrationPixels = lens.ChromaticAberrationPixels;
+                    m_FrameSceneColorDisplay.LensDirtIntensity = lens.LensDirtIntensity;
+                }
+                else
+                {
+                    const CameraGradingOverride& grading = activeCamera->GradingOverride;
+                    m_FrameSceneColorDisplay.bGradingOverride = grading.bEnabled;
+                    m_FrameSceneColorDisplay.Contrast = grading.Contrast;
+                    m_FrameSceneColorDisplay.ContrastPivot = grading.ContrastPivot;
+                    m_FrameSceneColorDisplay.Saturation = grading.Saturation;
+                    m_FrameSceneColorDisplay.Temperature = grading.Temperature;
+                    m_FrameSceneColorDisplay.VignetteIntensity = grading.VignetteIntensity;
+                    m_FrameSceneColorDisplay.VignetteRadius = grading.VignetteRadius;
+                    m_FrameSceneColorDisplay.VignetteSoftness = grading.VignetteSoftness;
+                    m_FrameSceneColorDisplay.bLookLut =
+                        activeCamera->LookLut.AssetPath != nullptr && activeCamera->LookLut.Intensity > 0.0f;
+                    m_FrameSceneColorDisplay.ChromaticAberrationPixels = activeCamera->LensEffects.ChromaticAberrationPixels;
+                    m_FrameSceneColorDisplay.LensDirtIntensity = activeCamera->LensEffects.LensDirtIntensity;
+                }
             }
             // ポストのパスがこのフレームで実際に使った表示変換の値（RenderGraph の実行は終わっている）
             if (m_PostProcessStack)

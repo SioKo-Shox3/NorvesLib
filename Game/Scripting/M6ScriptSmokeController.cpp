@@ -5,6 +5,7 @@
 #include "Core/Public/Component/ScriptComponent.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
@@ -105,7 +106,7 @@ namespace Game::Scripting
             }
 
             const String logicalPath = argument.substr(prefixLength);
-            const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+            const AnsiString assetRoot = AnsiString(NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str());
             const Asset::AssetPath path = Asset::AssetPath::Normalize(
                 AnsiStringView(logicalPath.data(), logicalPath.size()),
                 AnsiStringView(assetRoot.data(), assetRoot.size()));
@@ -173,7 +174,7 @@ namespace Game::Scripting
             return;
         }
 
-        const AnsiString assetRoot = Asset::AssetFileReader::GetCompiledDefaultAssetRoot();
+        const AnsiString assetRoot = AnsiString(NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot().c_str());
         const String scriptPath = component->getScriptPath();
         const Asset::AssetPath normalizedScript = Asset::AssetPath::Normalize(
             AnsiStringView(scriptPath.data(), scriptPath.size()),

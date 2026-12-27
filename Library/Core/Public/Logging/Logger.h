@@ -268,9 +268,11 @@ namespace NorvesLib::Core::Logging
          * @param filename ファイル名
          * @param function 関数名
          * @param lineNumber 行番号
+         * @param format 頻度制限のキーに使う書式文字列へのポインタ
          */
         void Log(LogLevel level, const String &category, const String &message,
-                 const char *filename = "", const char *function = "", int32_t lineNumber = 0);
+                 const char *filename = "", const char *function = "", int32_t lineNumber = 0,
+                 const char *format = nullptr);
 
         /**
          * @brief フォーマット付きログエントリを記録
@@ -494,7 +496,7 @@ namespace NorvesLib::Core::Logging
 
         if constexpr (sizeof...(Args) == 0)
         {
-            Log(level, category, String(format), filename, function, lineNumber);
+            Log(level, category, String(format), filename, function, lineNumber, format);
             return;
         }
 
@@ -506,7 +508,7 @@ namespace NorvesLib::Core::Logging
             return;
         }
 
-        Log(level, category, formattedMessage, filename, function, lineNumber);
+        Log(level, category, formattedMessage, filename, function, lineNumber, format);
 #endif
     }
 

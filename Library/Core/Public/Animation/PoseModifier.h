@@ -8,6 +8,8 @@ namespace NorvesLib::Core
 } // namespace NorvesLib::Core
 namespace NorvesLib::Core::Animation
 {
+    class FootIKModifier;
+
     class PoseModifierContext
     {
       public:
@@ -99,5 +101,10 @@ namespace NorvesLib::Core::Animation
         virtual ~IPoseModifier() = default;
         virtual int32_t Order() const = 0;
         virtual bool Apply(LocalPose&, PoseModifierContext&) = 0;
+        // 足の接地補正なら自身を返す。設定による包みは中身へ委ねる。既定は nullptr。
+        virtual FootIKModifier* AsFootIKModifier()
+        {
+            return nullptr;
+        }
     };
 } // namespace NorvesLib::Core::Animation

@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- NorvesLib の実行ファイル(Game・AssetCook)が共有するアプリケーション マニフェスト。根の CMakeLists.txt の norves_apply_app_manifest が埋め込む。 -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <!-- 対象の OS は Windows 10・11(activeCodePage が効くのは Windows 10 1903 以降)。 -->
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <!-- プロセスの ANSI コードページを UTF-8 にする。argv と narrow の CRT・Win32 API が UTF-8 で動く。 -->
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <!-- MAX_PATH を超えるパスを許す(OS 側で長いパスが有効なときに効く)。 -->
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+      <!-- DPI は WindowsEntryPoint が実行の最初に SetProcessDpiAwarenessContext で決めるので書かない(ここに書くとその呼び出しが失敗する)。 -->
+    </windowsSettings>
+  </application>
+  <!-- 実行の権限は呼び出し元と同じ。リンカーの UAC の断片は /MANIFESTUAC:NO で止め、ここを唯一にする。 -->
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>

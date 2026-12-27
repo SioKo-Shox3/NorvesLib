@@ -178,35 +178,24 @@ namespace NorvesLib::Core::Animation::Procedural
             return definition && definition->Type == AnimParamType::Float && value ? value->Float : 0.0f;
         }
 
-        // メッシュノードは行、所有者のワールド行列は列にスケールを持つ。
-        // スケールを除き、行ベクトルから列規約の回転へ戻す。
-        bool TryRotation(const Math::Matrix4x4& matrix, bool bColumnScale, Math::Quaternion& out)
+        // 所有者のワールド行列もメッシュノードの行列も、各行の長さが軸ごとの拡縮を表す。
+        // 各行を正規化すると R(q) の転置になるため、四元数の共役を取って点を回す回転 q に戻す。
+        bool TryRotation(const Math::Matrix4x4& matrix, Math::Quaternion& out)
         {
             Math::Matrix4x4 rotation;
             for (size_t axis = 0; axis < 3; ++axis)
             {
-                double values[3];
-                for (size_t component = 0; component < 3; ++component)
-                {
-                    values[component] = bColumnScale ? matrix.m[component][axis] : matrix.m[axis][component];
-                }
-                const double length = std::sqrt(values[0] * values[0] + values[1] * values[1] +
-                                                values[2] * values[2]);
+                const double x = matrix.m[axis][0];
+                const double y = matrix.m[axis][1];
+                const double z = matrix.m[axis][2];
+                const double length = std::sqrt(x * x + y * y + z * z);
                 if (!std::isfinite(length) || length == 0.0)
                 {
                     return false;
                 }
-                for (size_t component = 0; component < 3; ++component)
-                {
-                    if (bColumnScale)
-                    {
-                        rotation.m[component][axis] = float(values[component] / length);
-                    }
-                    else
-                    {
-                        rotation.m[axis][component] = float(values[component] / length);
-                    }
-                }
+                rotation.m[axis][0] = float(x / length);
+                rotation.m[axis][1] = float(y / length);
+                rotation.m[axis][2] = float(z / length);
             }
             const auto q = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(rotation));
             const double length = std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z +
@@ -267,7 +256,7 @@ namespace NorvesLib::Core::Animation::Procedural
                     signals.Acceleration.z != 0.0f)
                 {
                     Math::Quaternion worldRotation;
-                    if (!TryRotation(context.MeshToWorld, true, worldRotation))
+                    if (!TryRotation(context.MeshToWorld, worldRotation))
                     {
                         return false;
                     }
@@ -305,7 +294,7 @@ namespace NorvesLib::Core::Animation::Procedural
         if (weightedBank != 0.0f || weightedPitch != 0.0f)
         {
             Math::Quaternion meshRotation;
-            if (!TryRotation(context.MeshNodeTransform, false, meshRotation))
+            if (!TryRotation(context.MeshNodeTransform, meshRotation))
             {
                 return false;
             }

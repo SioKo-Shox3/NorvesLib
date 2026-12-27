@@ -1,6 +1,8 @@
 ﻿#pragma once
 
 #include "RenderTypes.h"
+#include "HighlightTag.h"
+#include "Rendering/FurTypes.h"
 #include "SkinnedMeshTypes.h"
 #include "MaterialTypes.h"
 #include "MeshTypes.h"
@@ -60,19 +62,42 @@ namespace NorvesLib::Core::Rendering
         RHI::IndexType IndexType = RHI::IndexType::Uint16;  // インデックス要素型
     };
 
+    // 索引バッファ全体の位置で指定する一つの描画範囲と、その LOD。
+    struct SkinnedPartDraw
+    {
+        uint32_t FirstIndex = 0;
+        uint32_t IndexCount = 0;
+        uint32_t Lod = 0;
+    };
+
     struct SkinnedDrawParams
     {
         static constexpr uint32_t InvalidFrameLeaseIndex = UINT32_MAX;
 
         uint32_t FrameLeaseIndex = InvalidFrameLeaseIndex;
         SkinnedMeshPassKind PassKind = SkinnedMeshPassKind::None;
+        float Opacity = 1.0f; // 部品の不透明度。1 未満は残像
+        uint32_t ShellCount = 1; // GBuffer で描く殻数。1 は体の面だけ。Fur の slot にだけ設定し、影では使わない。
+        float LastShellFraction = 1.0f; // 最後の殻を残す割合（0 より大きく 1 以下）。断片シェーダーの間引きに使う。
+        Container::TSharedPtr<const FurMaterialData> Fur; // Fur の slot の材質の写し。ほかの slot は null。
         Container::TSharedPtr<const SkinnedMeshFrameLease> FrameLease;
         Container::VariableArray<Math::Matrix4x4> BonePalette;
+        // 姿勢から求めた AnimatedBounds。WorldMatrix を掛けると世界の境界になる。
+        Math::AABB LocalBounds;
+        bool bHasLocalBounds = false;
+        // proxy の PartBounds の写し。LOD 表の部位順で LocalBounds と同じ空間(WorldMatrix を掛けると世界の境界)。
+        // 数が表の部位数と違えば使わない。
+        Container::VariableArray<Math::AABB> PartBounds;
         // 直前のゲームのフレームの変換とパレット（velocity 用）。bHasPrevious が false なら現在と同じとみなす。
         Math::Matrix4x4 PreviousWorldMatrix;
         Container::VariableArray<Math::Matrix4x4> PreviousBonePalette;
         bool bHasPrevious = false;
         SkinnedMeshPreparedDraw Prepared;
+        // RenderThread のパスで詰める部位の描画範囲。GameThread では空。
+        // 空の場合、LOD 表の無い資産はサブメッシュ全体を描き、表のある資産は描画を省く。
+        Container::VariableArray<SkinnedPartDraw> PartDraws;
+        uint32_t MinLod = 0; // これより細かい LOD は選ばない。
+        int32_t ForcedLod = -1; // 0 以上で LOD を固定し、-1 で固定を解除する。
     };
 
     // ========================================
@@ -115,10 +140,16 @@ namespace NorvesLib::Core::Rendering
 
         // フラグ
         bool bCastShadow = true; // シャドウを落とすか
+        bool bSkyMapProxy = false; // 空の遮蔽のマップが受け持つ樹冠か
         bool bInstanced = false; // インスタンシング描画か
+        // インスタンスのデータの NormalMatrix[3] に段の遷移のフェードの値を持つ描画か。
+        // GBuffer はディザの版で、解決の後の重ね描きとして描く。
+        bool bLodCrossfade = false;
+        HighlightTag Highlight = HighlightTag::None;
 
         // カスタムデータ
         float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // シェーダーに渡すカスタムデータ
+        float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
     };
 
     // ========================================
@@ -371,6 +402,8 @@ namespace NorvesLib::Core::Rendering
         BlendMode MaterialBlendMode = BlendMode::Opaque;
         float SortDepth = 0.0f;
         bool bCastShadow = true;       // シャドウを落とすか
+        bool bSkyMapProxy = false;     // 空の遮蔽のマップが受け持つ樹冠か
+        HighlightTag Highlight = HighlightTag::None;
 
         // ========================================
         // バッチキー
@@ -383,10 +416,12 @@ namespace NorvesLib::Core::Rendering
          */
         uint64_t GetBatchKey() const
         {
-            // メッシュID + マテリアルID + サブメッシュ + シャドウ有無をキーにする
+            // 上位32 bitにメッシュID、8 bit以降にマテリアルID、2〜7 bitにサブメッシュ、1 bitに樹冠、0 bitに影の有無を置く
+            static_assert(MAX_MATERIAL_SLOTS <= 64u);
             return (static_cast<uint64_t>(MeshHandle.Id) << 32) |
                    (static_cast<uint64_t>(MaterialHandle.Id) << 8) |
-                   (static_cast<uint64_t>(SubMeshIndex) << 1) |
+                   (static_cast<uint64_t>(SubMeshIndex) << 2) |
+                   (bSkyMapProxy ? 2ull : 0ull) |
                    (bCastShadow ? 1ull : 0ull);
         }
 
@@ -404,6 +439,7 @@ namespace NorvesLib::Core::Rendering
         struct PerInstanceExtraData
         {
             float CustomData[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            float ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
             float SortDepth = 0.0f;
             bool bCastShadow = true;
         };
@@ -421,7 +457,8 @@ namespace NorvesLib::Core::Rendering
         void AddInstance(const Math::Matrix4x4 &worldTransform, uint64_t objectId = 0,
                          const float *customData = nullptr, bool bCastShadow = true,
                          float sortDepth = 0.0f,
-                         const Math::Matrix4x4 *previousWorldTransform = nullptr)
+                         const Math::Matrix4x4 *previousWorldTransform = nullptr,
+                         const float *shadingParams = nullptr)
         {
             InstanceTransforms.push_back(worldTransform);
             InstancePreviousTransforms.push_back(previousWorldTransform ? *previousWorldTransform : worldTransform);
@@ -433,6 +470,13 @@ namespace NorvesLib::Core::Rendering
                 extra.CustomData[1] = customData[1];
                 extra.CustomData[2] = customData[2];
                 extra.CustomData[3] = customData[3];
+            }
+            if (shadingParams)
+            {
+                for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                {
+                    extra.ShadingParams[i] = shadingParams[i];
+                }
             }
             extra.SortDepth = sortDepth;
             extra.bCastShadow = bCastShadow;
@@ -514,11 +558,13 @@ namespace NorvesLib::Core::Rendering
          * @brief DrawCommandを生成
          * @param outCommands 出力先のDrawCommandリスト
          * @param outInstanceData 出力先のGPUインスタンスデータリスト
+         * @param outInstanceObjectIds インスタンスデータと同じ順序の ObjectId の出力先（省略可）
          */
         void GenerateDrawCommands(Container::VariableArray<DrawCommand> &outCommands,
                                   Container::VariableArray<GPUSceneInstanceData> &outInstanceData,
                                   bool bAllowInstancing,
-                                  uint32_t minInstanceCount);
+                                  uint32_t minInstanceCount,
+                                  Container::VariableArray<uint64_t>* outInstanceObjectIds = nullptr);
 
         /**
          * @brief バッチをクリア
@@ -544,13 +590,16 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief バッチキーからバッチを検索または作成
          * @param key バッチキー
+         * @param highlight 検査済みの輪郭タグ
          * @return バッチへの参照
          */
-        MeshBatch &FindOrCreateBatch(uint64_t key);
+        MeshBatch &FindOrCreateBatch(uint64_t key, HighlightTag highlight);
 
     private:
         // バッチマップ（キー -> バッチインデックス）
         Container::UnorderedMap<uint64_t, uint32_t> m_BatchMap;
+        // None は従来の表を使い、残りはタグごとに別の表で同じキーを引く。
+        Container::FixedArray<Container::UnorderedMap<uint64_t, uint32_t>, HighlightTagCount - 1> m_HighlightBatchMaps;
 
         // バッチリスト
         Container::VariableArray<MeshBatch> m_Batches;

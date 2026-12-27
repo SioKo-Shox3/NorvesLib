@@ -4,13 +4,14 @@
 
 #include "Bridge/BridgeBase64.h"
 #include "Bridge/BridgeRuntimeState.h"
+#include "Bridge/BridgeSceneDocumentService.h"
 #include "Bridge/BridgeServerHost.h"
 #include "GameApplicationHandler.h"
 
 #include "Core/Public/Application/IWindow.h"
 #include "Core/Public/Component/Component.h"
-#include "Core/Public/Component/ScriptComponent.h"
 #include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/IClass.h"
@@ -28,18 +29,21 @@
 #include "Core/Public/Container/StringView.h"
 
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <unordered_map>
 
 #include <Windows.h>
 
 #include "Norves/Bridge/Dto/common.hpp"
+#include "Norves/Bridge/Dto/events.hpp"
 #include "Norves/Bridge/Dto/methods.hpp"
 
 namespace Game::Bridge
@@ -78,6 +82,27 @@ namespace Game::Bridge
                 return AdapterResult::ok(JsonValue{});
             }
             return AdapterResult::ok(std::move(parsed).value());
+        }
+
+        /** @brief 資産編集サービスの成功結果または構造化された拒否を SDK 型へ変換する。 */
+        AdapterResult ToAssetEditResult(const BridgeAssetEditReply& reply)
+        {
+            if (reply.bSuccess)
+            {
+                return OkLiteral(std::string_view(reply.ResultJson.c_str(), reply.ResultJson.size()));
+            }
+
+            const auto dataJson = BuildRejectionDataJson(reply.Rejection);
+            auto parsedData = JsonValue::parse(std::string_view(dataJson.c_str(), dataJson.size()));
+            std::optional<JsonValue> data = std::nullopt;
+            if (parsedData.is_ok())
+            {
+                data = std::move(parsedData).value();
+            }
+            return AdapterResult::err(BridgeError{
+                std::string(Norves::Bridge::ErrorEngineAssetEditRejected),
+                std::string(reply.Rejection.Message.c_str(), reply.Rejection.Message.size()),
+                std::move(data)});
         }
 
         /**
@@ -299,6 +324,26 @@ namespace Game::Bridge
             return std::string_view(s.data(), s.size());
         }
 
+        /** @brief 撮影要求のエラーにメソッド名と理由コードを付ける。 */
+        AdapterResult MakeCaptureError(std::string_view method, std::string_view reason,
+                                       std::string_view code, std::string_view message)
+        {
+            std::string data = R"({"method":")";
+            AppendJsonString(data, method);
+            data += R"(","reason":")";
+            AppendJsonString(data, reason);
+            data += R"("})";
+
+            auto parsed = JsonValue::parse(data);
+            if (parsed.is_err())
+            {
+                NORVES_LOG_WARNING("Bridge", reinterpret_cast<const char*>(u8"撮影エラーの詳細を JSON に変換できませんでした"));
+                return AdapterResult::err(BridgeError{std::string(code), std::string(message), std::nullopt});
+            }
+            return AdapterResult::err(
+                BridgeError{std::string(code), std::string(message), std::move(parsed).value()});
+        }
+
         /**
          * @brief Container::StringView を境界 std::string_view として借用する
          *
@@ -475,13 +520,36 @@ namespace Game::Bridge
             return true;
         }
 
+        // 先頭の負号を省略できる、1 桁以上の十進整数表記だけを受ける。
+        bool IsDecimalIntegerText(std::string_view text)
+        {
+            if (text.empty())
+            {
+                return false;
+            }
+            const std::size_t start = (text.front() == '-') ? 1 : 0;
+            if (start == text.size())
+            {
+                return false;
+            }
+            for (std::size_t i = start; i < text.size(); ++i)
+            {
+                if (text[i] < '0' || text[i] > '9')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /**
          * @brief プロパティの SerializedValue（NorvesLib 独自表記）を純 JSON 値へ変換して追記する
          *
          * 型の Kind / Name で分岐する。bool は "1"/"0" を true/false へ、算術型（Integer/Float）は
          * 十進テキストをそのまま JSON number へ（妥当性検証付き、不正なら文字列フォールバック）、
          * Vector2/3/4・Quaternion は VectorN(...) を JSON 数値配列へ、String やその他（Transform/
-         * Enum/未知）は JSON 文字列（AppendJsonString でエスケープ）として書き出す。
+         * 未知）は JSON 文字列（AppendJsonString でエスケープ）として書き出す。
+         * Enum は省略可能な負号と数字だけの整数表記なら JSON 数値へ、それ以外は文字列へ変換する。
          *
          * @param out 追記先
          * @param type プロパティの StableTypeId
@@ -535,18 +603,26 @@ namespace Game::Bridge
                     }
                     break;
                 }
+                case TypeKind::Enum:
+                {
+                    if (IsDecimalIntegerText(serialized))
+                    {
+                        out.append(serialized.data(), serialized.size());
+                        return;
+                    }
+                    break;
+                }
                 case TypeKind::String:
                 case TypeKind::Void:
                 case TypeKind::Object:
                 case TypeKind::Resource:
                 case TypeKind::Array:
-                case TypeKind::Enum:
                 case TypeKind::Custom:
                 default:
                     break;
             }
 
-            // String / Transform / Enum / 未知型などは JSON 文字列として綴る（schema は string 許容）。
+            // String / Transform / 整数表記でない Enum / 未知型などは JSON 文字列として綴る。
             out += '"';
             AppendJsonString(out, serialized);
             out += '"';
@@ -721,40 +797,11 @@ namespace Game::Bridge
             return target;
         }
 
-        NorvesLib::Core::Component::ScriptComponent* AsScriptComponent(
-            NorvesLib::Core::Component::Component* component) noexcept
-        {
-            using ScriptComponent = NorvesLib::Core::Component::ScriptComponent;
-            if (component == nullptr || component->GetClass() != ScriptComponent::StaticClass())
-            {
-                return nullptr;
-            }
-            return static_cast<ScriptComponent*>(component);
-        }
-
         std::string BuildEmptyObjectSnapshot(std::string_view objectId)
         {
             std::string out = R"({"objectId":")";
             AppendJsonString(out, objectId.empty() ? std::string_view{"0"} : objectId);
             out += R"(","properties":[]})";
-            return out;
-        }
-
-        std::string BuildScriptComponentSnapshot(
-            std::string_view objectId,
-            const NorvesLib::Core::Component::ScriptComponent& component)
-        {
-            std::string out = R"({"objectId":")";
-            AppendJsonString(out, objectId);
-            out += R"(","kind":"ScriptComponent","properties":[{"name":"ScriptPath","value":")";
-
-            const auto pathRef = component.getScriptPath();
-            AppendJsonString(out, ViewOf(*pathRef));
-            out += R"(","valueType":"string"},{"name":"ScriptClassName","value":")";
-
-            const auto classRef = component.getScriptClassName();
-            AppendJsonString(out, ViewOf(*classRef));
-            out += R"(","valueType":"string"}]})";
             return out;
         }
 
@@ -1475,40 +1522,6 @@ namespace Game::Bridge
             return true;
         }
 
-        bool ApplyScriptComponentStringProperty(
-            NorvesLib::Core::Component::ScriptComponent& component,
-            std::string_view propertyName,
-            std::string_view rawJsonValue,
-            std::string& outAppliedValueJson)
-        {
-            std::string decoded;
-            if (!DecodeJsonString(rawJsonValue, decoded))
-            {
-                return false;
-            }
-
-            NorvesLib::Core::Container::String value;
-            value.append(decoded.data(), decoded.size());
-            if (propertyName == "ScriptPath")
-            {
-                component.getScriptPath() = value;
-            }
-            else if (propertyName == "ScriptClassName")
-            {
-                component.getScriptClassName() = value;
-            }
-            else
-            {
-                return false;
-            }
-
-            outAppliedValueJson.clear();
-            outAppliedValueJson += '"';
-            AppendJsonString(outAppliedValueJson, decoded);
-            outAppliedValueJson += '"';
-            return true;
-        }
-
         /**
          * @brief wire JSON 値（純 JSON 値テキスト）を NorvesLib 内部シリアライズ表記へ逆変換する
          *
@@ -1521,7 +1534,9 @@ namespace Game::Bridge
          *   - String: wire JSON 文字列 `"..."` → 引用符を剥がし JSON アンエスケープして out。
          *   - Vector2/3/4・Quaternion（TypeInfo.Name 判定）: wire JSON 配列 `[a,b,c]` → 要素数を確認し
          *     `Vector3(a,b,c)` 形式（接頭辞 Math:: なし、SerializeValue と同形）へ。要素数不一致は false。
-         *   - 上記以外（Transform/enum/object/null/未知）: false。
+         *   - Enum: 省略可能な先頭の負号と 1 桁以上の数字のみを受け、そのまま out へ追記する。
+         *     小数点・指数・引用符・空白は受けず、値域の確認は DeserializeStable に任せる。
+         *   - 上記以外（Transform/object/null/未知）: false。
          *
          * @param type エンジン側プロパティ型の TypeInfo（借用）
          * @param wireJson extract_json_field が返した生の wire JSON 値テキスト（借用）
@@ -1650,14 +1665,22 @@ namespace Game::Bridge
                     out += assembled;
                     return true;
                 }
+                case TypeKind::Enum:
+                {
+                    if (!IsDecimalIntegerText(wireJson))
+                    {
+                        return false;
+                    }
+                    out.append(trimmed.data(), trimmed.size());
+                    return true;
+                }
                 case TypeKind::Void:
                 case TypeKind::Object:
                 case TypeKind::Resource:
                 case TypeKind::Array:
-                case TypeKind::Enum:
                 case TypeKind::Custom:
                 default:
-                    return false;  // Transform / enum / object / null / 未知は未対応。
+                    return false;  // Transform / object / null / 未知は未対応。
             }
         }
         /**
@@ -1821,7 +1844,7 @@ namespace Game::Bridge
     NorvesLibBridgeAdapter::getCapabilities(const JsonValue& /*params*/)
     {
         // runtime.control / log.stream / viewport.focus / viewport.thumbnail / scene.query / scene.edit / scene.liveUpdate /
-        // object.query / object.edit / asset.read / asset.reload を
+        // object.query / object.edit / asset.read / asset.reload / asset.edit を
         // 広告する。scene.query は scene.getTree と schema.getSnapshot を束ねる token（両者とも実装済み）。
         // scene.edit は scene.createObject / scene.deleteObject / scene.reparentObject /
         // scene.duplicateObject 用（実装済み。duplicate は新規 token を足さず scene.edit に含める）。
@@ -1829,11 +1852,11 @@ namespace Game::Bridge
         // object.query は object.getSnapshot 用（実装済み）。object.edit は object.setProperty 用
         // （実装済み）。asset.read は asset.resolve / asset.getManifest 用（実装済み＝NorvesLib アダプタが
         // handler が保持する immutable snapshot から解決する）。asset.reload は
-        // asset.reloadManifest 用（実装済み）。viewport.thumbnail は
+        // asset.reloadManifest 用（実装済み）。asset.edit は
+        // asset.getProperties / asset.setProperty / asset.save 用（実装済み）。viewport.thumbnail は
         // viewport.getThumbnail 用（実装済み、キャプチャ未到着時も cache/placeholder success）。
-        // 実エンジンの capability 検証は superset（部分集合包含）方針なので、実装済み token のみ
-        // 広告すればよい（mock の 8 token fixture には合わせない）。
-        return OkLiteral(
+        // 決定的な撮影が利用可能な場合だけ viewport.capture を広告する。
+        std::string capabilities =
             R"({"capabilities":[)"
             R"({"name":"runtime.control","version":"0.1","description":"Play/pause/stop control."},)"
             R"({"name":"log.stream"},)"
@@ -1845,7 +1868,14 @@ namespace Game::Bridge
             R"({"name":"object.query"},)"
             R"({"name":"object.edit"},)"
             R"({"name":"asset.read"},)"
-            R"({"name":"asset.reload"}]})");
+            R"({"name":"asset.reload"},)"
+            R"({"name":"asset.edit"})";
+        if (BridgeCaptureProtocol::IsCaptureAvailable(MakeEngineDeterministicFrameSource()))
+        {
+            capabilities += R"(,{"name":"viewport.capture"})";
+        }
+        capabilities += "]}";
+        return OkLiteral(capabilities);
     }
 
     AdapterResult
@@ -1867,9 +1897,116 @@ namespace Game::Bridge
         return AdapterResult::ok(snap.to_json());
     }
 
+    void NorvesLibBridgeAdapter::TickDeterministicCapture()
+    {
+        BridgeCaptureCompletedEvent event;
+        if (!m_CaptureProtocol.Drive(event))
+        {
+            return;
+        }
+        if (m_Host == nullptr)
+        {
+            NORVES_LOG_WARNING("Bridge", reinterpret_cast<const char*>(u8"撮影完了イベントの送信先がありません"));
+            return;
+        }
+
+        Norves::Bridge::Dto::ViewportCaptureCompletedEvent dto;
+        dto.captureId = std::string(ViewOf(event.CaptureId));
+        dto.status = event.bSucceeded ? Norves::Bridge::Dto::ViewportCaptureStatus::Succeeded
+                                      : Norves::Bridge::Dto::ViewportCaptureStatus::Failed;
+        dto.path = std::string(ViewOf(event.Path));
+        dto.width = event.Width;
+        dto.height = event.Height;
+        dto.frame = event.Frame;
+        dto.pixelDigest.value = std::string(ViewOf(event.PixelDigestHex));
+        dto.fileBytes = event.FileBytes;
+        if (!event.bSucceeded)
+        {
+            dto.failure.code = std::string(ViewOf(event.FailureCode));
+            dto.failure.message = std::string(ViewOf(event.FailureMessage));
+        }
+        m_Host->EmitEvent(Norves::Bridge::Dto::ViewportCaptureCompletedEventName, dto.to_json());
+    }
+
+    AdapterResult
+    NorvesLibBridgeAdapter::viewportCaptureDeterministic(const JsonValue& params)
+    {
+        const std::string paramsText = params.dump();
+        const auto parseString = [&](std::string_view key, NorvesLib::Core::Container::String& out) {
+            const std::optional<std::string> raw = ExtractTopLevelJsonField(paramsText, key);
+            std::string decoded;
+            if (!raw.has_value() || !DecodeJsonString(TrimJsonWhitespace(*raw), decoded))
+            {
+                return false;
+            }
+            out.append(decoded.data(), decoded.size());
+            return true;
+        };
+        const auto parseInteger = [&](std::string_view key, uint32_t& out) {
+            const std::optional<std::string> raw = ExtractTopLevelJsonField(paramsText, key);
+            if (!raw.has_value())
+            {
+                return false;
+            }
+            const std::string_view token = TrimJsonWhitespace(*raw);
+            if (token.empty())
+            {
+                return false;
+            }
+            const auto result = std::from_chars(token.data(), token.data() + token.size(), out);
+            return result.ec == std::errc{} && result.ptr == token.data() + token.size();
+        };
+
+        BridgeCaptureParams captureParams;
+        if (!parseString("captureDir", captureParams.CaptureDir) ||
+            !parseString("outputName", captureParams.OutputName) ||
+            !parseInteger("settleFrames", captureParams.SettleFrames) ||
+            !parseInteger("maxWidth", captureParams.MaxWidth) ||
+            !parseInteger("maxHeight", captureParams.MaxHeight))
+        {
+            return MakeCaptureError("viewport.captureDeterministic", "invalid_params",
+                                    Norves::Bridge::ErrorEngineInvalidParams,
+                                    reinterpret_cast<const char*>(u8"撮影のパラメータを読み取れませんでした"));
+        }
+
+        const BridgeCaptureAcceptResult result =
+            m_CaptureProtocol.Accept(captureParams, MakeEngineDeterministicFrameSource());
+        switch (result.Status)
+        {
+            case BridgeCaptureAcceptStatus::Accepted:
+            {
+                std::string response = R"({"captureId":")";
+                AppendJsonString(response, ViewOf(result.CaptureId));
+                response += R"("})";
+                return OkLiteral(response);
+            }
+            case BridgeCaptureAcceptStatus::Disabled:
+                return MakeCaptureError("viewport.captureDeterministic", "deterministic_capture_disabled",
+                                        Norves::Bridge::ErrorMethodNotSupported,
+                                        reinterpret_cast<const char*>(u8"決定的な撮影は有効になっていません"));
+            case BridgeCaptureAcceptStatus::InvalidParams:
+                return MakeCaptureError("viewport.captureDeterministic", ViewOf(result.Reason),
+                                        Norves::Bridge::ErrorEngineInvalidParams,
+                                        reinterpret_cast<const char*>(u8"撮影のパラメータが不正です"));
+            case BridgeCaptureAcceptStatus::Busy:
+                return MakeCaptureError("viewport.captureDeterministic", "capture_busy",
+                                        "ENGINE_CAPTURE_BUSY",
+                                        reinterpret_cast<const char*>(u8"別の撮影が進行中です"));
+        }
+        return MakeCaptureError("viewport.captureDeterministic", "invalid_params",
+                                Norves::Bridge::ErrorEngineInvalidParams,
+                                reinterpret_cast<const char*>(u8"撮影の受付結果が不正です"));
+    }
+
     AdapterResult
     NorvesLibBridgeAdapter::viewportGetThumbnail(const JsonValue& params)
     {
+        if (m_CaptureProtocol.IsBusy())
+        {
+            return MakeCaptureError("viewport.getThumbnail", "capture_busy", "ENGINE_CAPTURE_BUSY",
+                                    reinterpret_cast<const char*>(u8"別の撮影が進行中です"));
+        }
+
         const FrameCaptureThumbnailOptions options = ParseViewportThumbnailOptions(params);
 
         CapturedFrame frame;
@@ -2249,12 +2386,40 @@ namespace Game::Bridge
         const BridgeObjectTarget target = ResolveBridgeObjectTarget(world, objectId);
         if (target.Kind == EBridgeObjectTargetKind::Component)
         {
-            auto* scriptComponent = AsScriptComponent(target.ComponentValue);
-            if (scriptComponent == nullptr)
+            NorvesLib::Core::Container::VariableArray<BridgeSceneProperty> props;
+            if (target.ComponentValue == nullptr ||
+                !BridgeSceneDocumentService::ListProperties(*target.ComponentValue, props).Success)
             {
                 return OkLiteral(BuildEmptyObjectSnapshot(objectId));
             }
-            return OkLiteral(BuildScriptComponentSnapshot(objectId, *scriptComponent));
+
+            std::string text = R"({"objectId":")";
+            AppendJsonString(text, objectId);
+            text += R"(","kind":")";
+            const NorvesLib::Core::IClass* cls = target.ComponentValue->GetClass();
+            const std::string_view className =
+                (cls != nullptr) ? ViewOf(cls->GetClassName().GetView()) : std::string_view{};
+            AppendJsonString(text, className.empty() ? std::string_view{"Component"} : className);
+            text += R"(","properties":[)";
+
+            bool bFirstProp = true;
+            for (const BridgeSceneProperty& prop : props)
+            {
+                if (!bFirstProp)
+                {
+                    text += ',';
+                }
+                bFirstProp = false;
+                text += R"({"name":")";
+                AppendJsonString(text, ViewOf(prop.Name));
+                text += R"(","value":)";
+                AppendWireValue(text, prop.Type, ViewOf(prop.SerializedValue));
+                text += R"(,"valueType":")";
+                AppendJsonString(text, ResolveTypeName(prop.Type));
+                text += R"("})";
+            }
+            text += R"(]})";
+            return OkLiteral(text);
         }
 
         if (target.Kind != EBridgeObjectTargetKind::Entity || target.EntityValue == nullptr)
@@ -2372,24 +2537,37 @@ namespace Game::Bridge
         const BridgeObjectTarget target = ResolveBridgeObjectTarget(world, objectId);
         if (target.Kind == EBridgeObjectTargetKind::Component)
         {
-            auto* scriptComponent = AsScriptComponent(target.ComponentValue);
-            if (scriptComponent == nullptr)
+            NorvesLib::Core::Container::String name;
+            name.append(propertyName.data(), propertyName.size());
+            BridgeSceneProperty prop;
+            if (target.ComponentValue == nullptr ||
+                !BridgeSceneDocumentService::FindProperty(*target.ComponentValue, name, prop).Success)
             {
                 return OkLiteral(kRejected);
             }
 
-            std::string appliedValueJson;
-            if (!ApplyScriptComponentStringProperty(
-                    *scriptComponent,
-                    propertyName,
-                    wireValue,
-                    appliedValueJson))
+            const NorvesLib::Core::TypeInfo* typeInfo =
+                NorvesLib::Core::TypeRegistry::Get().FindStable(prop.Type);
+            if (typeInfo == nullptr)
+            {
+                return OkLiteral(kRejected);
+            }
+            std::string internalText;
+            if (!WireJsonToSerialized(*typeInfo, wireValue, internalText))
+            {
+                return OkLiteral(kRejected);
+            }
+            NorvesLib::Core::Container::String serializedValue;
+            serializedValue.append(internalText.data(), internalText.size());
+            BridgeSceneProperty applied;
+            if (!BridgeSceneDocumentService::SetProperty(
+                    *target.ComponentValue, name, serializedValue, &applied).Success)
             {
                 return OkLiteral(kRejected);
             }
 
             std::string out = R"({"accepted":true,"appliedValue":)";
-            out += appliedValueJson;
+            AppendWireValue(out, applied.Type, ViewOf(applied.SerializedValue));
             out += '}';
             return OkLiteral(out);
         }
@@ -2517,11 +2695,11 @@ namespace Game::Bridge
         // （エラー Result ではなく成功 Result に accepted:false を載せる＝result schema の必須形）。
         static constexpr std::string_view kRejected = R"({"accepted":false})";
 
-        // params を dump して parentId を読む（SDK の JsonValue に構造的読み取り API が無いため
-        // 最小スキャナ。objectSetProperty と同手法）。parentId は任意（無ければルート生成）。
+        // params を dump して parentId と kind を読む。parentId は任意で、省略時はルートに生成する。
         const std::string paramsText = params.dump();
         const std::optional<std::string> parentIdField =
             extract_string_field(paramsText, "parentId");
+        const std::optional<std::string> kindField = extract_string_field(paramsText, "kind");
 
         // GEngine 未生成なら reject（World を得られない）。
         auto* engine = NorvesLib::Core::Engine::GEngine;
@@ -2551,9 +2729,22 @@ namespace Game::Bridge
             parent = resolvedParent.EntityValue;
         }
 
-        // kind is ignored: no public dynamic-type+parent spawn API (AttachChildEntity is private);
-        // MVP always spawns a base Entity.
-        NorvesLib::Core::Entity* created = world.SpawnEntity<NorvesLib::Core::Entity>(parent);
+        // kind があれば指定クラスの Entity を生成し、省略時は基底 Entity を生成する。
+        NorvesLib::Core::Entity* created = nullptr;
+        if (kindField.has_value())
+        {
+            const std::string& kind = kindField.value();
+            NorvesLib::Core::Container::String className;
+            className.append(kind.data(), kind.size());
+            if (!BridgeSceneDocumentService::CreateEntity(world, className, parent, created).Success)
+            {
+                return OkLiteral(kRejected);
+            }
+        }
+        else
+        {
+            created = world.SpawnEntity<NorvesLib::Core::Entity>(parent);
+        }
         if (created == nullptr)
         {
             return OkLiteral(kRejected);  // World 未初期化含む生成失敗。
@@ -2780,6 +2971,41 @@ namespace Game::Bridge
         return OkLiteral(out);
     }
 
+
+    BridgeAssetEditService& NorvesLibBridgeAdapter::GetAssetEditService()
+    {
+        if (!m_AssetEditService)
+        {
+            // 資産の編集は選んだ資産のルートの下で行う（開発ではソースの Assets/）。
+            const Container::String& assetRoot = NorvesLib::Core::GEngine.GetRuntimePaths().GetAssetRoot();
+            m_AssetEditService = Container::MakeUnique<BridgeAssetEditService>(assetRoot);
+        }
+        return *m_AssetEditService;
+    }
+
+    AdapterResult
+    NorvesLibBridgeAdapter::assetGetProperties(const JsonValue& params)
+    {
+        const auto paramsJson = params.dump();
+        return ToAssetEditResult(GetAssetEditService().GetProperties(
+            Container::String(paramsJson.c_str())));
+    }
+
+    AdapterResult
+    NorvesLibBridgeAdapter::assetSetProperty(const JsonValue& params)
+    {
+        const auto paramsJson = params.dump();
+        return ToAssetEditResult(GetAssetEditService().SetProperty(
+            Container::String(paramsJson.c_str())));
+    }
+
+    AdapterResult
+    NorvesLibBridgeAdapter::assetSave(const JsonValue& params)
+    {
+        const auto paramsJson = params.dump();
+        return ToAssetEditResult(GetAssetEditService().Save(
+            Container::String(paramsJson.c_str())));
+    }
 
     AdapterResult
     NorvesLibBridgeAdapter::assetResolve(const JsonValue& params)

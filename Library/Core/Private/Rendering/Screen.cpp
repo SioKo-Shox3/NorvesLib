@@ -19,7 +19,6 @@ namespace NorvesLib::Core::Rendering
         m_Width = settings.Width;
         m_Height = settings.Height;
         m_bVSyncEnabled = settings.bVSync;
-        m_bFullscreen = settings.bFullscreen;
 
         // SwapChain作成
         if (m_Device && settings.WindowHandle.IsValid())
@@ -31,6 +30,8 @@ namespace NorvesLib::Core::Rendering
             swapChainDesc.format = RHI::Format::B8G8R8A8_UNORM;
             swapChainDesc.bufferCount = settings.BackBufferCount;
             swapChainDesc.vsync = m_bVSyncEnabled;
+            swapChainDesc.hdrMode = settings.HdrPresentation.Mode;
+            swapChainDesc.peakNits = settings.HdrPresentation.PeakNits;
 
             m_SwapChain = m_Device->CreateSwapChain(swapChainDesc);
             if (!m_SwapChain)
@@ -76,16 +77,34 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        m_Width = width;
-        m_Height = height;
-
-        // SwapChainのリサイズ
-        if (m_SwapChain)
+        if (m_SwapChain && (m_SwapChain->GetWidth() != width || m_SwapChain->GetHeight() != height))
         {
             m_SwapChain->Resize(width, height);
         }
+        UpdateViewSize(width, height);
+    }
 
-        // 登録されているViewにもリサイズを通知
+    void Screen::ApplyDisplaySettings(const RHI::SwapChainDisplaySettings &settings)
+    {
+        m_bVSyncEnabled = settings.bVSync;
+        if (m_SwapChain)
+        {
+            m_SwapChain->ApplyDisplaySettings(settings);
+        }
+
+        const uint32_t width = settings.Width != 0 ? settings.Width : m_Width;
+        const uint32_t height = settings.Height != 0 ? settings.Height : m_Height;
+        if (width != m_Width || height != m_Height)
+        {
+            UpdateViewSize(width, height);
+        }
+    }
+
+    void Screen::UpdateViewSize(uint32_t width, uint32_t height)
+    {
+        m_Width = width;
+        m_Height = height;
+
         for (auto &view : m_Views)
         {
             if (view)
@@ -176,14 +195,16 @@ namespace NorvesLib::Core::Rendering
 
     void Screen::SetVSync(bool bEnabled)
     {
-        m_bVSyncEnabled = bEnabled;
-        // TODO: SwapChainに反映
-    }
+        if (m_bVSyncEnabled == bEnabled)
+        {
+            return;
+        }
 
-    void Screen::SetFullscreen(bool bEnabled)
-    {
-        m_bFullscreen = bEnabled;
-        // TODO: SwapChainに反映
+        m_bVSyncEnabled = bEnabled;
+        if (m_SwapChain)
+        {
+            m_SwapChain->SetVSync(bEnabled);
+        }
     }
 
 } // namespace NorvesLib::Core::Rendering

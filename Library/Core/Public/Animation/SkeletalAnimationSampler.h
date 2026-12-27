@@ -31,6 +31,8 @@ namespace NorvesLib::Core::Animation
         // inverse bindを含まない、Entity空間の行ベクトル行列。
         Container::VariableArray<Math::Matrix4x4> JointModelMatrices;
         Math::AABB AnimatedBounds;
+        // LOD 表の部位順の部位ごとの境界。AnimatedBounds と同じ空間。空なら描画全体の境界を使う。
+        Container::VariableArray<Math::AABB> PartBounds;
         bool bHasAnimatedBounds = false;
 
         void Clear()
@@ -38,6 +40,7 @@ namespace NorvesLib::Core::Animation
             BonePalette.clear();
             JointModelMatrices.clear();
             AnimatedBounds = Math::AABB{};
+            PartBounds.clear();
             bHasAnimatedBounds = false;
         }
     };

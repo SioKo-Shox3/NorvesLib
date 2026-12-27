@@ -26,6 +26,7 @@ namespace NorvesLib::Core::Rendering
         // インデックスを 384 個（128 三角形）ごとに、メッシュの先頭から整列して区切ったブロックのローカル空間の AABB。
         // VSM が塊ごとの投影物の境界に使う。頂点の基点が 0 の描画でだけ引ける。求められなかったときは空
         Container::VariableArray<BoundingBox> BlockBounds;
+        Container::TSharedPtr<RHI::IBuffer> ExtraVertexBuffer; ///< 第 2 ストリームの頂点バッファ。拡張がなければ null
     };
 
 } // namespace NorvesLib::Core::Rendering

@@ -5,6 +5,8 @@
 // ---------------------------------------------------------------------------
 #include "Rendering/Terrain/TerrainSystem.h"
 
+#include "Engine/Engine.h"
+
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -78,6 +80,7 @@ namespace NorvesLib::Core::Rendering::Terrain
 
         TerrainSlot& slot = m_Slots[index];
         slot.Field = std::move(field);
+        slot.Puddle = {};
         slot.Previous = m_LastTerrain;
         slot.Next = TerrainHandle::InvalidIndex;
         if (m_LastTerrain == TerrainHandle::InvalidIndex)
@@ -98,6 +101,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         if (IsLiveHandle(handle))
         {
             ReleaseSlot(handle.Index);
+            PublishPuddleRenderData();
         }
     }
 
@@ -238,6 +242,52 @@ namespace NorvesLib::Core::Rendering::Terrain
         return m_AssetSystem;
     }
 
+    void TerrainSystem::SetWetness(float wetness)
+    {
+        m_Wetness = std::isfinite(wetness)
+            ? (wetness < 0.0f ? 0.0f : (wetness > 1.0f ? 1.0f : wetness)) : 0.0f;
+        if (Engine::GEngine != nullptr && &Engine::GEngine->GetTerrainSystem() == this)
+        {
+            const TerrainWetnessRenderData data{m_Wetness};
+            Engine::GEngine->GetRenderWorld().SetExtensionData(kTerrainWetnessRenderKey, data);
+        }
+    }
+
+    void TerrainSystem::SetPuddleRenderData(TerrainHandle handle, const TerrainPuddleRenderData& data)
+    {
+        if (IsLiveHandle(handle))
+        {
+            m_Slots[handle.Index].Puddle = data;
+            PublishPuddleRenderData();
+        }
+    }
+
+    void TerrainSystem::PublishPuddleRenderData() const
+    {
+        if (Engine::GEngine == nullptr || &Engine::GEngine->GetTerrainSystem() != this)
+        {
+            return;
+        }
+
+        TerrainPuddleRenderData data{};
+        // 複数あるときは、スプラットが有効な最初の地形を登録順に選ぶ。
+        for (uint32_t index = m_FirstTerrain; index != TerrainHandle::InvalidIndex; index = m_Slots[index].Next)
+        {
+            const TerrainPuddleRenderData& candidate = m_Slots[index].Puddle;
+            if (candidate.bValid && candidate.SplatArrayTexture.IsValid())
+            {
+                data = candidate;
+                break;
+            }
+        }
+        Engine::GEngine->GetRenderWorld().SetExtensionData(kTerrainPuddleRenderKey, data);
+    }
+
+    float TerrainSystem::GetWetness() const
+    {
+        return m_Wetness;
+    }
+
     void TerrainSystem::Clear()
     {
         while (m_FirstTerrain != TerrainHandle::InvalidIndex)
@@ -245,6 +295,8 @@ namespace NorvesLib::Core::Rendering::Terrain
             ReleaseSlot(m_FirstTerrain);
         }
         m_TileResidency.reset();
+        PublishPuddleRenderData();
+        SetWetness(0.0f);
     }
 
     const TerrainHeightField* TerrainSystem::FindTerrainRaw(float x, float z) const
@@ -287,6 +339,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         }
 
         slot.Field.reset();
+        slot.Puddle = {};
         slot.Previous = TerrainHandle::InvalidIndex;
         --m_TerrainCount;
         if (slot.Generation == std::numeric_limits<uint32_t>::max())

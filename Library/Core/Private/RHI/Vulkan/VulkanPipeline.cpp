@@ -322,6 +322,7 @@ namespace NorvesLib::RHI::Vulkan
         {
             // DescriptorBindingをDescriptorBindingDescに変換
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             for (const auto &binding : dsDesc.bindings)
             {
                 DescriptorBindingDesc bindingDesc;
@@ -336,9 +337,15 @@ namespace NorvesLib::RHI::Vulkan
                 bindingDesc.type = VulkanDevice::ConvertResourceBindType(binding.type);
 
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            auto layout = MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs);
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
             descriptorSetLayouts.push_back(layout);
         }
         m_descriptorSetLayouts = descriptorSetLayouts;
@@ -375,7 +382,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // パイプライン作成
         vk::Result result;
-        std::tie(result, m_pipeline) = m_device->GetVkDevice().createGraphicsPipeline(nullptr, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::Graphics);
+        std::tie(result, m_pipeline) = m_device->GetVkDevice().createGraphicsPipeline(
+            m_device->GetVkPipelineCache(), pipelineInfo);
         if (result != vk::Result::eSuccess)
         {
             throw std::runtime_error("グラフィックスパイプラインの作成に失敗しました");
@@ -422,6 +431,7 @@ namespace NorvesLib::RHI::Vulkan
         for (const auto &dsDesc : m_desc.descriptorSetLayouts)
         {
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             bindingDescs.reserve(dsDesc.bindings.size());
 
             for (const auto &binding : dsDesc.bindings)
@@ -436,9 +446,15 @@ namespace NorvesLib::RHI::Vulkan
                 }
                 bindingDesc.count = binding.count;
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            auto layout = MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs);
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
             descriptorSetLayouts.push_back(layout);
         }
 
@@ -454,7 +470,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // パイプライン作成
         vk::Result result;
-        std::tie(result, m_pipeline) = m_device->GetVkDevice().createComputePipeline(nullptr, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::Compute);
+        std::tie(result, m_pipeline) = m_device->GetVkDevice().createComputePipeline(
+            m_device->GetVkPipelineCache(), pipelineInfo);
         if (result != vk::Result::eSuccess)
         {
             throw std::runtime_error("コンピュートパイプラインの作成に失敗しました");
@@ -510,6 +528,7 @@ namespace NorvesLib::RHI::Vulkan
         for (const DescriptorSetDesc& setDesc : m_desc.descriptorSetLayouts)
         {
             VariableArray<DescriptorBindingDesc> bindingDescs;
+            VariableArray<uint32_t> updateAfterBindBindings;
             for (const DescriptorBinding& binding : setDesc.bindings)
             {
                 DescriptorBindingDesc bindingDesc;
@@ -522,9 +541,16 @@ namespace NorvesLib::RHI::Vulkan
                 }
                 bindingDesc.count = binding.count;
                 bindingDescs.push_back(bindingDesc);
+                if (binding.bUpdateAfterBind)
+                {
+                    updateAfterBindBindings.push_back(binding.binding);
+                }
             }
 
-            descriptorSetLayouts.push_back(MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs));
+            auto layout = updateAfterBindBindings.empty()
+                              ? MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs)
+                              : MakeShared<VulkanDescriptorSetLayout>(m_device, bindingDescs, updateAfterBindBindings);
+            descriptorSetLayouts.push_back(layout);
         }
         m_descriptorSetLayouts = descriptorSetLayouts;
         m_pipelineLayout = MakeShared<VulkanPipelineLayout>(m_device, descriptorSetLayouts);
@@ -632,7 +658,9 @@ namespace NorvesLib::RHI::Vulkan
         pipelineInfo.maxPipelineRayRecursionDepth = m_desc.maxPipelineRayRecursionDepth;
         pipelineInfo.layout = m_pipelineLayout->GetVkPipelineLayout();
 
-        const auto pipelineResult = m_device->GetVkDevice().createRayTracingPipelineKHR({}, {}, pipelineInfo);
+        m_device->NotePipelineCreateCall(VulkanDevice::PipelineKind::RayTracing);
+        const auto pipelineResult = m_device->GetVkDevice().createRayTracingPipelineKHR(
+            {}, m_device->GetVkPipelineCache(), pipelineInfo);
         if (pipelineResult.result != vk::Result::eSuccess)
         {
             throw std::runtime_error("Vulkanレイトレーシングpipelineの作成に失敗しました");

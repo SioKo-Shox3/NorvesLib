@@ -50,25 +50,34 @@
 | `SpringArmComponent` | Camera（主群） | 固定更新後の位置を読み、追従姿勢を更新 | Unscaled | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1938` |
 | `HoldSlotComponent` | PostPhysics（主群） | 保持状態の整理 | World | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1950` |
 | `SocketAttachmentComponent` | PostPhysics（主群） | 評価済みの姿勢からソケットの追従を更新 | World | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1960` |
+| `SurfaceAttachComponent` | PostPhysics（主群・優先度 50） | 刺さった物を相手のスキンの表面のアンカーフレームと offset の合成へ追従させ、相手の破棄・メッシュの差し替え・無効なフレームで外す。GR20 のしがみつきの拘束はこれより後の優先度 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `RegisterWorldSystems` |
+| `GroundContactComponent` | PostPhysics（主群・優先度 -1） | 固定ステップの公開番号が変わったときに、体と足ごとの接地のレイと表面の照会で同じ群の消費者（`FootSplashComponent` など優先度 0）より先に接地の状態を更新 | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/GroundContactComponent.cpp:171` |
 | `AnimatorComponent` | Animation（主群）・PoseFinalize | Animation でアニメを進め、PoseFinalize で評価とイベント配信 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1978` |
 | `SkinnedMeshComponent` | Animation（主群）・PoseFinalize | 自前の Animation 時刻更新と PoseFinalize での姿勢評価 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Object/World.cpp:1992` |
+| `GhostPoseComponent` | Animation（主群・優先度 100）・PoseFinalize（優先度 100）・PostPhysics（優先度 100） | Animator・SkinnedMesh の Animation の後に、残像の子の Entity（一時の印）を予算の段数だけ作り・消し、決めた時刻・予告・過去の姿勢を外部駆動の SubmitLocalPose で渡す。子は外部駆動なので自分の PoseFinalize では評価しない。PoseFinalize で Animator・SkinnedMesh の評価の後に、その時点の姿勢とワールドの変換を履歴へ積む。固定ステップと PostPhysics の移動の後に Scheduled・History の各段のワールドの変換を置き直し、そのフレームに積んだ履歴の変換をその時点の持ち主の変換に書き換える。Scheduled・History の子は持ち主の描画の補間を継がない。PostPhysics で残像より後に走る処理（優先度 100 以上）、Camera・PreRender の群、`World::LateTick` の後（Module の LateTick・Handler の OnLateUpdate）で持ち主を動かした分は契約の外とし、そのフレームは残像も持ち主と一緒に動き、そのフレームに積む履歴の位置は移動前の値のままになる（`SocketAttachmentComponent` と同じ PostPhysics の規約）。 | Animation | 非ポーズ時のsimulation | `Library/Core/Private/Component/GhostPoseComponent.cpp` の `BeginPlay` |
 | `ScriptComponent` | Default（主群） | Script の更新 | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/ScriptComponent.cpp:56` |
 | `CharacterBodyComponent` | Movement（主群）・PoseFinalize | 設定に応じ一方の群で可変更新の移動を要求 | World | 非ポーズ時のsimulation | `Library/Modules/Physics/Private/Physics/PhysicsModule.cpp:103` |
+| `NavObstacleComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の先頭、操舵の `BeginStep` より前で足跡を動的オーバーレイへ押す。変換の版が変わり、間隔と移動量の条件を満たすと押し直す。速すぎる間は押印を外す | 固定刻み（Physics）。間隔は固定歩の `dt` を積算して測る | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Navigation/NavObstacleComponent.cpp` の `Initialize` |
+| `SteeringAgentComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` で操舵し、固定駆動では `Physics.CharacterFixed` の `BeforeSimulation` で運動を要求。`PostLateTick.ModuleLateTick` で Animator へ公開し、有効時は操舵を描画 | 固定刻み（Physics）。可変駆動の運動は Body の World。公開・描画は delta を使わない | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Steering/SteeringAgentComponent.cpp` の `Initialize` |
+| `PerceiverComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の `PerceptionService::Step` が目の位置・視野・感度・更新周波数を読み、知覚者の記憶を更新する | 固定刻み（Physics） | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Perception/PerceiverComponent.cpp` の `Initialize` |
+| `StimulusEmitterComponent` | 群なし（AI モジュールに登録） | `AIModule::PreFixedTick` の `PerceptionService::Step` が姿勢に応じた可視点の高さ・匂いの強さ・動きの騒音係数を読む | 固定刻み（Physics） | 非ポーズ時のsimulation | `Library/Modules/AI/Private/AI/Perception/StimulusEmitterComponent.cpp` の `Initialize` |
 | `EnemyComponent` | Default（主群） | 状態の遷移、攻撃の窓の開閉、アニメの要求。同じフレームの Animation 群に効く | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/Enemy/EnemyComponent.cpp` |
-| `EnemyComponent` | Default（主群） | EnemyComponent と同じ本体を、型の完全一致のため自身の型で登録 | World | 非ポーズ時のsimulation | `Game/Gameplay/Enemy/EnemyComponent.cpp` の `Initialize` |
 | `HitboxComponent` | 群なし（Module Late で評価） | 攻撃判定の窓と命中を評価し、OnHit を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
 | `HurtboxSetComponent` | 群なし（Module Late で評価） | 部位ごとの被弾を評価し、OnHurt を通知 | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp` の `LateTick` |
 | `ZoneSensorComponent` | なし（群に登録しない） | 毎フレームの処理なし。位置は EncounterService と InteractionService が Module Late で読む | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:86` |
+| `HighlightComponent` | なし（群に登録しない） | 毎フレームの処理なし。タグの変更時に同じ Entity の `MeshComponent`・`SkinnedMeshComponent` に描画の更新を知らせる | World | 非ポーズ時のsimulation | `Library/Core/Private/Component/HighlightComponent.cpp` |
 | `EncounterZoneComponent` | なし（群に登録しない） | 毎フレームの処理なし。EncounterService が Module Late で状態機械を進める | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:87` |
 | `InteractableComponent` | なし（群に登録しない） | 毎フレームの処理なし。InteractionService が Module Late で候補を読む | World | 非ポーズ時のsimulation | `Library/Modules/Gameplay/Private/Gameplay/GameplayModule.cpp:88` |
-| `AudioComponent` | Tick なし（登録しない） | 毎フレームの処理なし。Initialize で持ち主のキーを採り、Finalize で ReleaseOwner（ループは fade-out、ワンショットは鳴り切る） | —（論理サウンド層の Update が実時間で進める） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp:80`（RegisterReflectedTypes） |
+| `AudioComponent` | Tick なし（群に登録しない） | World3D のものは音声モジュールの Tick が持ち主の位置を読み、再生中のインスタンスに渡す | —（論理サウンド層の Update が実時間で進める） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
+| `AudioListenerComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除し、音声モジュールの Tick がリスナーを解決するときに読む | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
+| `AudioZoneComponent` | Tick なし（群に登録しない） | Initialize / Finalize で音声モジュールに登録・解除する。音声モジュールの Tick がリスナーの位置を含むゾーンを一つ選び、環境音のミキサーへ渡す | —（音声モジュールの Tick の実時間） | Bridge の停止中も進む（通常 Module Tick は gate 外） | `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（Tick・RegisterReflectedTypes） |
 | `FollowCameraComponent` | Input（主群）・Camera | Input で視線入力、Camera で追従・衝突処理 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Camera/FollowCameraComponent.cpp:109` |
 | `QuadrupedLocomotionComponent` | Input（主群）・PoseFinalize・PostPhysics | 入力収集、ルート移動の取得、物理後の移動終了と見た目の更新 | Unscaled | 非ポーズ時のsimulation | `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp:212` |
 
-- 優先度は `FollowCameraComponent` が -100、`CharacterBodyComponent` が 10、そのほかは既定の 0。型の初期設定は、前者 2 型と `QuadrupedLocomotionComponent` が `Initialize`、Animation 系と SpringArm・HoldSlot・SocketAttachment がコンストラクタで行う。
+- 優先度は `FollowCameraComponent` が -100、`CharacterBodyComponent` が 10、`SurfaceAttachComponent` が 50、`GhostPoseComponent` が Animation・PoseFinalize・PostPhysics で 100（Animator・SkinnedMesh の評価や PostPhysics の既定優先度の処理の後）。そのほかは表に記載の値か既定の 0。型の初期設定は、前者 3 型と `QuadrupedLocomotionComponent` が `Initialize`、Animation 系と SpringArm・HoldSlot・SocketAttachment・GhostPose がコンストラクタで行う。
 - `ColliderComponent` と `RigidBodyComponent` は毎フレーム処理の登録がない。物理は `PhysicsModule` が登録した World の固定ステップの段で動き、`FixedBegin` の `Physics.FixedPre` が `StepPreFixed`、`FixedTick` の `Physics.FixedStep` が `StepFixed` を呼ぶ。Module の `PreFixedTick` と `FixedTick` は、それぞれ `FixedModulePre` と `FixedModulePost` で別に呼ばれる。
 - PostAnimation という群はない。アニメの姿勢を読んで付ける処理は `SocketAttachmentComponent`・`HoldSlotComponent` と同じ PostPhysics に置く。
-- 新しく `RegisterComponentTick` で登録する型は、同じ変更でこの表に足す。漏れは ctest `TickContractTableTest`(`Scripts/CheckTickContractTable.ps1`)が止める。台本は `Library` と `Game` の `.cpp` から `RegisterComponentTick(<型>::StaticClass()` と `RegisterComponentTick(StaticClass()`(後者はファイル名の型)を集め、この表の 1 列目(バッククォートで囲んだ型名)に無い型、または文書に消えた API の名前があれば失敗する。表の 1 列目は型名をバッククォートで囲んだもの 1 つだけにする。
+- 新しく `RegisterComponentTick` で登録する型は、同じ変更でこの表に足す。表の 1 列目は型名をバッククォートで囲んだもの 1 つだけにする。
 - 敵の Tick は Default 群で Animation 群より前に動き、アニメの要求を同じフレームに渡す。時計は World channel を使い、ヒットストップに追従する。
 - HealthComponentは可変Tickを持たず、ApplyDamageを呼んだ側のTickの中でOnDamaged・OnStaggerBroken・OnDefeatedを通知する。
 - `HitboxComponent`・`HurtboxSetComponent` は `RegisterComponentTick` で群に登録せず、Module Late と同じ進行 gate に従う。判定窓は `BeginAttack` / `EndAttack` の直接呼び出し、または同じ Entity の `AnimatorComponent::OnEvent` の Begin（Name が窓のイベント名と一致）と対応する WindowToken の End で開閉する。
@@ -80,27 +89,74 @@
 
 ## Bridge進行とポーズの3分類
 
-現時点では `GameApplicationHandler::ShouldAdvanceSimulation` による共通 gate が 1 つある。Bridge 無効なら進行し、有効時は Edit / Playing で進行、Paused / Stopped で停止する。`SimulationPauseState`、`bTickWhenPaused`、`World::TickWhenPaused` は未実装であり、将来欄を現在の機能として使わない。
+シミュレーションの進行には 2 つのゲートがある。
 
-| 分類 | 現行動作 | GR119 で拡張するときの契約 |
+- `bBridgeAdvance` は `IApplicationHandler::ShouldAdvanceSimulation()` の戻り値で、ハンドラがなければ `true`。ゲームでは Bridge が無効なら進行し、有効なら `Edit` / `Playing` で進行、`Paused` / `Stopped` でシミュレーション全体を停止する。
+- `bWorldAdvance` は `bBridgeAdvance && !GEngine->GetSimulationPauseState().IsWorldPaused()`。Bridge が進行していても、ゲーム内のポーズ理由が残っている間は通常のワールド更新を止める。
+
+`PreUpdate` の後、`TickSimulationAndHaptics` は Bridge の判定を 1 回行い、World の条件を振動出力に適用する。`TickSimulation` はその Bridge の判定を受け取り、入口で World の条件をもう一度評価する。以後の各段はこの値を使う。`OnUpdate` でのポーズ変更は当フレームに、判定後のゲームモードなどでの変更は次のフレームの進行に反映される。
+
+`Engine::Engine` が持つ `SimulationPauseState` は `GetSimulationPauseState()` で取得する。`Push` と `Pop` は `Menu`、`FocusLost`、`Minimized`、`Loading`、`Dialog` ごとに要求を数える。同じ理由を 2 回要求すると、2 回解除するまでその理由は有効。件数が 0 の理由を `Pop` すると警告を記録し、`false` を返す。`IsWorldPaused()` が `false` になるのは全理由が 0 件のときだけ。有効な理由のビット集合が変わるたびに `OnChanged` を 1 回通知し、変更後の集合を渡す。通知中の `Push`・`Pop`・`Reset` は要求数とビット集合に即座に反映され、ビット集合に変化があれば、その時点の集合を保留し、今の通知を全購読者に配り終えてから発生順に通知する。`ModuleRegistry::DispatchPauseStateChanged` はレジストリが `Running` のとき、登録順に `IModule::OnPauseStateChanged(reasons)` を呼ぶ。
+
+`UiScreenStack` は `bPausesSimulation` の画面が 0→1 個になったときだけ `SimulationPauseState` に `Menu` を 1 回積み、1→0 個になったときだけ外す。UI のトークンは `ShouldAdvanceSimulation` に AND せず、Bridge の `Paused` はシミュレーション全体を止める。`UiSystem::Tick` はシミュレーションの後に画面の出入りを反映するため、ポーズ画面を開いたフレームの進行判定は変わらず、通常のワールド更新は次のフレームから止まる。
+
+| 分類 | 進行条件 | 対象 |
 |---|---|---|
-| Bridgeの進行に従う | GameMode は共通 gate で更新 | GameMode の進行判断は Bridge に残し、ゲーム内 pause 状態と混同しない |
-| 非ポーズ時のsimulation | World 全群、Particle、固定ステップ、Module Late、Handler Late も同じ gate で更新 | Bridge 進行 AND ゲーム内非 pause の条件で実行 |
-| ポーズ中も更新する印付き対象 | 未実装、該当する印付き Component なし | `bTickWhenPaused` 等の明示指定を持つ対象だけ実時間 delta で更新し、割り当て表へ登録 |
+| Bridge の進行に従う | `bBridgeAdvance` | ゲームモードの状態機械とストリーミングはゲーム内ポーズ中も進む。 |
+| 非ポーズ時の simulation | `bWorldAdvance` | 通常のワールド更新、固定ステップ、物理後の更新を実行する。 |
+| ポーズ中も更新する印付き対象 | `bBridgeAdvance && !bWorldAdvance` | `World::TickWhenPaused` が、自身か所有者に印のある `Component` を通常の更新と同じ順序で更新する。各呼び先には 100 ms の上限で丸める前の実経過秒を渡す。 |
 
-時間の channel はシミュレーションが進むフレームの中で delta の取り方を決めるものであり、進行 gate を越える指定ではない。World / Animation は owner の時間倍率も適用し、Unscaled には適用しない。時間倍率による hit stop で World / Animation / Physics が 0 でも進行 gate が開いていれば Unscaled の呼び先は実行される。一方、シミュレーションの進行が停止中は Unscaled の型も呼ばれない。`Test/Core/Engine/ApplicationFixedStepPipelineTest.cpp` の `TestHitStopTimeChannels` は両方の条件を区別している。
+`Entity::SetTickWhenPaused` と `Component::SetTickWhenPaused` の既定値はどちらも `false`。`Entity` の印は直下の `Component` にだけ効き、子の `Entity` には伝わらない。`Component` の印は自身だけに効く。`World` は対象の `Component` を集合に保持する。両方の印が付いても集合には 1 件だけ入る。印の変更、`Component` の着脱、登録の解除時にだけ集合を更新するため、毎フレーム階層や各 `Entity` の子を走査して対象を探す必要はない。
 
-Handler の `OnUpdate` と Bridge の `DrainInbound`、入力評価・メンテナンス、描画同期後の通常 Module `TickAll`、`OnPreRender` は simulation gate の外にある。停止中は fixed scheduler の累積値を保持する。振動は既存の simulation / focus 通知で voice を取り消し、自動再開しない。
+`World::TickWhenPaused` は、印の付いた対象の集合が空なら順序の作り直しも呼び先の収集もせず、破棄予約の回収（`CleanupDestroyedObjects`）だけを行って抜ける。このとき順序の汚れの印は下ろさず、再開後の通常の更新で付け直す。集合が空でなく、かつ木の構造や Tick の設定が変わったフレームに限り、通常の `World::Tick` と共通の `SyncOrderedTicks` で先に呼び先を付け直す。この作り直しの費用は通常のフレームと同じで、変化の無いフレームでは走らない。集合内の各 `Component` の順序付きの登録記録から群・呼び出す本体・優先度・深さ優先の番号を取り、通常の更新と同じ群順で呼ぶ。各群内は優先度の昇順、同じ優先度では深さ優先の番号の昇順となる。呼び出し直前に所有者、印、対象の有効状態を確認し、最後に `CleanupDestroyedObjects` で破棄予約を回収する。
+
+通常のワールド更新では、時間チャンネルが呼び先の受け取る経過時間を決める。`World` と `Animation` には所有者の時間倍率も掛かる。ヒットストップでこれらの時間が 0 になっても、`bWorldAdvance` が開いていれば `Unscaled` の呼び先は進む。ゲーム内ポーズ中に更新を受けるには、チャンネルにかかわらず自身か所有者に印が必要となる。このとき `TickSimulation` が渡すのは、`ClampVariableDeltaTime` で丸める前の `rawDeltaNanoseconds` を秒に換算した値（0 以下なら 0 秒）。
+
+### 現在の更新と進行条件
+
+「ゲート外」の処理はゲーム内ポーズ中も Bridge 停止中も毎フレーム呼ばれる。
+
+| 更新 | ゲート | 持ち主・場所 |
+|---|---|---|
+| ワールドの通常の `Tick` 全群（`Input`〜`PoseFinalize`） | `bWorldAdvance` | `ApplicationProcessor::TickSimulation` → `World::Tick` |
+| アニメーションの進行と姿勢の確定（GR10） | `bWorldAdvance`（印の既定値） | `World` に登録した `AnimatorComponent` の `Animation` 群と `PoseFinalize` 群 |
+| 植生 | `bWorldAdvance` | `TickSimulation` が `World::Tick` の直後に `Vegetation::Tick` へ `World` の経過秒を渡す。 |
+| CPU 粒子と GPU 粒子の時計（GR57） | `bWorldAdvance` | `PostTick.Particles` → `ParticleSystem::Tick`。その中で `VfxEffectSystem::Tick` が GPU 粒子の経過時間を加算するため、`Unscaled` の GPU 粒子も停止する。 |
+| 気象の時間更新（GR49） | `bWorldAdvance` | `PostTick.Environment` → `EnvironmentSystem::Tick`。経過時間は `World` から取る。 |
+| 固定ステップ | `bWorldAdvance` | `AdvanceFixedSimulation` がワールドの `FixedBegin` / `FixedTick` / `FixedEnd` とモジュールの `PreFixedTick` / `FixedTick` を駆動する。停止中は累積値を保持し、その間の経過時間を加算しない。 |
+| AI の経路探索と操舵 | `bWorldAdvance` | 固定ステップ前半の `AIModule::PreFixedTick` が操舵の歩を始め、`m_Navigation.RunBudget()` の後に操舵速度を求める。運動結果の Animator への公開と操舵の描画は `PostLateTick.ModuleLateTick` の `AIModule::LateTick`。 |
+| 物理後のワールド更新 | `bWorldAdvance` | `TickSimulation` → `World::LateTick`（`PostPhysics`、`Camera`、`PreRender`） |
+| モジュールとハンドラの後段更新 | `bWorldAdvance` | `PostLateTick.ModuleLateTick` → `IModule::LateTick`、続いて `PostLateTick.HandlerLateUpdate` → `IApplicationHandler::OnLateUpdate` |
+| チャンネルの経過時間（GR02） | `bWorldAdvance`（`Unscaled` を除く） | `TickSimulation` は毎フレーム `TimeSystem::BeginFrame` に進行条件を渡す。停止中は `Unscaled` 以外の経過時間が 0 になり、内部の実時間は進む。 |
+| 振動の再生 | `bWorldAdvance` | `TickSimulationAndHaptics` が `SetHapticsPaused(!bWorldAdvance)` で停止を反映する。停止時に再生中の振動を取り消し、解除時も自動再開しない。 |
+| ゲームモードの状態機械 | `bBridgeAdvance` | `PreSimulation.GameModeStateMachine` → `UpdateGameModeStateMachine` に `Unscaled` の経過秒を渡す。 |
+| 印付きの対象のポーズ時更新 | `bBridgeAdvance && !bWorldAdvance` | `TickSimulation` → `World::TickWhenPaused(elapsedSeconds)`（100 ms の上限で丸める前の実経過秒） |
+| ストリーミング | `bBridgeAdvance` | 通常は `PostTick.Streaming`、ゲーム内ポーズ中は `TickSimulation` が直接 `StreamingSystem::Update` を呼ぶ。`Loading` によるポーズ中も読み込みが進む。 |
+| 入力の評価 | ゲート外 | `ApplicationProcessor::Tick` → `UpdateInputFrame`（`PreUpdate` の前） |
+| ハンドラの更新と Bridge 受信 | ゲート外 | `PreUpdate.HandlerUpdate` → `OnUpdate`。Bridge の受信はゲーム側の `DrainInbound` が処理する。 |
+| スクリプトのフレーム前処理・後処理 | ゲート外 | `PreUpdate.ScriptBegin` → `BeginFrameMaintenance`、`PostUpdate.ScriptEnd` → `EndFrameMaintenance` |
+| 気象の解決値の書き出しと近距離の雨 | ゲート外 | `TickSimulation` が `EnvironmentSystem::PublishTo`、`UpdateRainNear` の順に呼ぶ。 |
+| 振動出力の更新 | ゲート外 | `TickSimulationAndHaptics` → `UpdateHapticsFrame` → `UpdateHaptics` に実経過秒を渡す。 |
+| 描画の同期 | ゲート外 | `ApplicationProcessor::Tick` → `World::SyncToSceneView` |
+| UI（`UiSystem`） | ゲート外（ポーズ中も更新する） | `GameThread.TransientBoards` の `UiSystem::Tick` は `ClampVariableDeltaTime` の上限（0.1 秒）を掛けない実時間（`rawDeltaNanoseconds` の秒換算）を使う。画面倍率を更新し、直前に登録を終えた部品に入力を反映する。続いて `UiScreenStack::ApplyPending` が画面の出入り、ホストへの通知、ポーズ理由を反映する。各画面の `OnTick` を下から呼び、フェードと HUD を進める。一時の板の収集直後に `UiSystem::AppendBoardProxies` が UI の板を追加し、部品登録を確定して入力配送用のモーダル状態と当たり矩形を更新する。モーダル中に操作可能なフォーカス先がなければ、入力範囲内の最初の有効な部品に移す。 |
+| 空間検索の境界更新 | ゲート外 | `ApplicationProcessor::Tick` → `SceneQuery::Update`（描画同期後） |
+| モジュールの通常更新 | ゲート外 | `PostUpdate.ModuleTick` → `ModuleRegistry::TickAll` |
+| ハンドラの描画前処理 | ゲート外 | `ApplicationProcessor::Tick` → `IApplicationHandler::OnPreRender`（`PostUpdate` の後） |
+
+今後追加する `AIModule` の `FixedTick`（GR21〜GR24）は固定ステップとともに停止する。音のダッキング（GR73）は `OnPauseStateChanged` で受ける。それぞれの実装と同じ変更でこの表に行を足す。
 
 ## フレームの順序
 
 `ApplicationProcessor` のフレーム段は次の順に走る。各段内に記したシステムは登録順で実行される。World の段は Application の段の間に呼ばれる。
 
 1. gate 外で入力を評価し、`PreUpdate` の `PreUpdate.HandlerUpdate`（骨格資産の反映と Handler の `OnUpdate`）→ `PreUpdate.ScriptBegin` を実行する。
-2. 進行 gate 内で `PreSimulation` の `PreSimulation.GameModeStateMachine` → World の `Tick`（Input〜PoseFinalize）→ `PostTick` の `PostTick.Particles` を実行する。
-3. 進行 gate 内で固定ステップを 0 回以上実行する。各回は World の `FixedBegin`（Transform 確定・補間準備と `Physics.FixedPre`）→ `FixedModulePre.PreFixedTick` → World の `FixedTick`（`Physics.CharacterFixed`、`Physics.FixedStep` 等）→ `FixedModulePost.FixedTick` → World の `FixedEnd`（Transform 確定・補間履歴の記録・cleanup）の順。固定ステップが 0 回でも次の後段は 1 回実行する。
-4. 進行 gate 内で World の `LateTick`（PostPhysics → Camera → PreRender）→ `PostLateTick.ModuleLateTick` → `PostLateTick.HandlerLateUpdate` を実行する。Module の呼び出しは Running の registry で登録順。
+2. `bBridgeAdvance` が開いていれば `PreSimulation.GameModeStateMachine` を実行する。続いて `bWorldAdvance` が開いていれば `World::Tick`（`Input`〜`PoseFinalize`）→ `Vegetation::Tick` → `PostTick.Particles` → `PostTick.Environment` → `PostTick.Streaming` の順に実行する。ゲーム内ポーズ中はこの通常更新に代えて `World::TickWhenPaused` → `StreamingSystem::Update` の順に呼ぶ。
+3. `bWorldAdvance` が開いていれば固定ステップを 0 回以上実行する。各回はワールドの `FixedBegin`（変換の確定・補間準備と `Physics.FixedPre`）→ `FixedModulePre.PreFixedTick` → ワールドの `FixedTick`（`Physics.CharacterFixed`、`Physics.FixedStep` 等）→ `FixedModulePost.FixedTick` → ワールドの `FixedEnd`（変換の確定・補間履歴の記録・破棄予約の回収）の順。AI は `FixedModulePre.PreFixedTick` で動く障害物の押印を更新してから操舵速度を確定し、固定駆動の CharacterBody は同じ歩の `Physics.CharacterFixed` でその値を消費する。可変駆動では手順 2 の Movement または PoseFinalize で直近の固定歩の値を使う。
+4. `bWorldAdvance` が開いていれば、固定ステップが 0 回でも `World::LateTick`（`PostPhysics` → `Camera` → `PreRender`）を 1 回実行する。ゲート外で `UpdateWorldFieldInteractors` → `PublishTo` → `UpdateRainNear` を呼び、同じ `bWorldAdvance` が開いていれば `PostLateTick.ModuleLateTick` → `PostLateTick.HandlerLateUpdate` を実行する。レジストリが `Running` のとき、モジュールは登録順に呼ばれる。`AIModule::LateTick` は直近の運動結果を Animator へ公開し、操舵の描画が有効ならデバッグ描画を積む。
 5. gate 外で振動更新、World の描画同期、SceneQuery の通常 world-AABB 更新を行い、`PostUpdate.ScriptEnd` → `PostUpdate.ModuleTick`（通常の `TickAll`）→ Handler の `OnPreRender` → 描画へ進む。Handler はフレーム内で共有所有し、callback による差し替えでもそのフレームの対象を生存させる。
+
+`PostTick.Streaming` は焦点を受けたセルの状態遷移、Prepare の仕事の投入と完了の回収、予算つきのコミットとアンロードを GameThread で進める。
+マニフェストが無ければ何もしない。
 
 `PostLateTick.ModuleLateTick` の `GameplayModule::LateTick` は攻撃判定を 1 フレームに 1 回評価する。`CombatRuntime::Evaluate` の先頭で `World::UpdateWorldTransforms` を行い、姿勢評価・固定ステップ・PostPhysics のソケット追従後のシミュレーションの Transform（`GetWorldTransform`）を読む。
 時間は `TimeSystem::GetFrameTimes().World` を使い、ヒットストップに追従する。Module `LateTick` の引数の delta は Unscaled のため攻撃判定には使わない。
@@ -113,7 +169,8 @@ Handler の `OnUpdate` と Bridge の `DrainInbound`、入力評価・メンテ�
 
 - 最終のカメラの確定点は `PostLateTick` の Module `LateTick` の後に呼ばれる Handler の `OnLateUpdate`。現在の Game カメラの最終 proxy は `GameApplicationHandler::OnLateUpdate` の slot から確定する。ロードマップの「`IModule::LateTick` を最終のカメラの確定点」とする記述は採らない。
 - G14 CameraDirector の配置は未決の G14-S3 に残す。どこに所有しても候補・intent の評価と最終 commit を分け、当フレームの最終結果は Game の `OnLateUpdate` の確定境界で一度だけ反映する。Module の `LateTick` で準備しても、描画同期後の通常 Module Tick から別の camera を上書きする方式にはしない。
-- G16 listener は最終 commit 後の同じフレームの camera snapshot を読む。現在の順序なら、その後の通常 Module Tick か将来追加する明示的な確定通知が候補となる。Module の `LateTick` を最終カメラの読み取り点にしない。停止中の listener / Audio 方針は GR119 / GR73 で定め、現在の `AudioServiceModule` に listener 連携があるとは扱わない。
+- G16 listener は最終 commit 後の同じフレームの camera snapshot を読む。現在の順序なら、その後の通常 Module Tick か将来追加する明示的な確定通知が候補となる。Module の `LateTick` を最終カメラの読み取り点にしない。停止中も通常のモジュール更新でリスナーを解決する。
+- GR73 では、音のリスナーは Handler の `OnLateUpdate` 後に動く通常の Module の `TickAll` で、同じフレームの最終カメラを読む。
 - Game 専用の camera slot は `Delegate` と weak binding を使う。`OnUpdate` で前フレームの残件を破棄し、同一フレームで複数回予約した場合は最後を採用する。`OnLateUpdate` の呼び出しは pending を先に空にし、callback 内の新予約は同じ呼び出しでは実行しない。
 - 現在の camera snapshot は ID から live な Entity / Component を解決し、`UpdateRenderTransforms` → SpringArm の再更新 → `UpdateWorldTransforms` → proxy 生成の順で確定する。これにより Module Late 後の child pivot と SpringArm が更新した child camera を反映する。
 
@@ -131,7 +188,3 @@ Handler の `OnUpdate` と Bridge の `DrainInbound`、入力評価・メンテ�
 `World::Tick` と `World::LateTick` の入口で `UpdateWorldTransforms` を実行する。同じ順序付きの系の中では、呼び先が次の群へ移る境界で変換を更新する。同群内の setter 直後には暗黙同期しない。Late の PostPhysics 後は `UpdateRenderTransforms` が `UpdateWorldTransforms` を呼び、Camera〜PreRender の前に World と描画の変換を確定する。これらの入口と PostPhysics 後の確定は、対象が空の場合も維持する。
 
 前の群で変更した親の姿勢は次の群から子が読める。群ごとの一括確定を保ち、同群内の遅い observer に setter 直後の伝播を保証しない。固定ステップの前後にも変換を確定する。
-
-## 検証範囲
-
-群・設定・順序・破棄、固定ステップ、時間 channel、姿勢および camera 後段の試験結果は `Docs/Architecture/GameFoundationValidation.md` に記録する。

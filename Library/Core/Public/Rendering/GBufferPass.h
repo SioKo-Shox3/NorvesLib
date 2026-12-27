@@ -3,6 +3,7 @@
 #include "IViewPass.h"
 #include "SceneRenderer.h"
 #include "DynamicUniformAllocator.h"
+#include "Rendering/GBufferProgramRegistry.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/RenderGraph/IRenderGraphPass.h"
 #include "RHI/RHITypes.h"
@@ -12,12 +13,29 @@
 
 using namespace NorvesLib::Core::Container;
 
+namespace NorvesLib::RHI
+{
+    struct GraphicsPipelineDesc;
+}
+
 namespace NorvesLib::Core::Rendering
 {
+    /** @brief 第 2 頂点ストリームの入力を追加する。対応しない形式があれば false を返す。 */
+    [[nodiscard]] bool AppendMeshVertexExtraInput(RHI::GraphicsPipelineDesc& desc);
+
     struct SkinnedRenderPathContractTestAccess;
     // 前方宣言
     class SceneView;
     class VisibilityResolvePass;
+
+    /** @brief 頂点を動かす材質は解決で変位が消えるので、残像と同じく重ねて描く。 */
+    inline bool RequiresGBufferOverlayDraw(const MaterialResourceData* material, float opacity = 1.0f)
+    {
+        return RequiresGBufferOverlay(material, opacity) || MaterialHasVertexAnimation(material);
+    }
+
+    /** @brief 毛の殻・LOD の遷移・材質に基づき、描画を重ね描きに回すか判定する。 */
+    bool IsGBufferOverlayDrawCommand(const DrawCommand& command, const MaterialResourceData* material);
 
     /**
      * @brief GBufferパス設定
@@ -98,6 +116,8 @@ namespace NorvesLib::Core::Rendering
         void Shutdown() override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         // ========================================
         // IRenderGraphPass実装
@@ -154,6 +174,17 @@ namespace NorvesLib::Core::Rendering
         void SetVisibilityResolvePass(const VisibilityResolvePass* pass) { m_ResolvePass = pass; }
         const VisibilityResolvePass* GetVisibilityResolvePass() const { return m_ResolvePass; }
 
+        /** @brief このフレームの不透明描画に重ね描きの対象となる材質（プログラム・Masked・両面・頂点アニメ）があるか。 */
+        bool HasOverlayDraws(const ViewRenderContext& context) const;
+        /** @brief 解決が GBuffer を書くため、このパスの描画を止めているか。 */
+        bool IsDrawingSkippedForVisibility(const ViewRenderContext& context) const;
+        /** @brief 重ね描きのパイプラインと材質テクスチャを RenderThread で準備する。 */
+        void PrepareProgramOverlay(const ViewRenderContext& context);
+        /** @brief 準備済みの重ね描きの対象となる材質（プログラム・Masked・両面・頂点アニメ）を、指定された Load/Store の描画先へ積む。 */
+        void RecordProgramOverlay(ViewRenderContext& context,
+                                  const RHI::RenderPassPtr& renderPass,
+                                  const RHI::FramebufferPtr& framebuffer);
+
         // ========================================
         // GBufferアクセス
         // ========================================
@@ -164,6 +195,9 @@ namespace NorvesLib::Core::Rendering
         RHI::ITexture* GetEmissiveTexture() const { return m_EmissiveTexture.get(); }
         RHI::ITexture* GetVelocityTexture() const { return m_VelocityTexture.get(); }
         const RHI::TexturePtr& GetVelocityTexturePtr() const { return m_VelocityTexture; }
+        const RHI::TexturePtr& GetNormalTexturePtr() const { return m_NormalTexture; }
+        const RHI::TexturePtr& GetMaterialTexturePtr() const { return m_MaterialTexture; }
+        const RHI::TexturePtr& GetEmissiveTexturePtr() const { return m_EmissiveTexture; }
         RHI::ITexture* GetDepthTexture() const { return m_DepthTexture.get(); }
 
         RGResourceHandle GetAlbedoHandle() const { return m_AlbedoHandle.ToResourceHandle(); }
@@ -203,19 +237,42 @@ namespace NorvesLib::Core::Rendering
                                       const RHI::TexturePtr& emissive,
                                       const RHI::TexturePtr& velocity,
                                       const RHI::TexturePtr& depth);
-        bool CreateSkinnedGBufferPipelineVariant(RHI::PolygonMode polygonMode, RHI::PipelinePtr& outPipeline);
-        bool EnsureGBufferPipeline();
-        RHI::PipelinePtr SelectSkinnedGBufferPipeline(DebugViewMode mode) const;
+        bool AreGBufferResourcesReady() const;
+        struct StandardShader;
+        static const StandardShader s_StandardShaders[];
+        bool LoadStandardShaders(const ViewRenderContext& context);
+        void ReloadPendingShaders(const ViewRenderContext& context);
+        void RefreshGBufferPrograms();
+        bool PrepareProgramShaders(const ViewRenderContext& context, GBufferProgramId id,
+                                   const MaterialResourceData* material);
+        RHI::PipelinePtr GetGBufferPipeline(const ViewRenderContext& context,
+                                            const MaterialResourceData* material,
+                                            bool bSkinned, float opacity, bool bLodCrossfade, bool bVertexExtra,
+                                            GBufferProgramId programOverride = kStandardGBufferProgramId,
+                                            bool* outUsingProgramOverride = nullptr);
+        RHI::PipelinePtr CreateGBufferPipeline(const GBufferPipelineKey& key);
         bool TryPrepareSkinnedCommand(ViewRenderContext& context,
                                       const DrawCommand& source,
-                                      DrawCommand& outCommand) const;
-        bool CreateGBufferPipelineVariant(RHI::PolygonMode polygonMode, RHI::PipelinePtr& outPipeline);
-        RHI::PipelinePtr SelectGBufferPipeline(DebugViewMode mode) const;
+                                      DrawCommand& outCommand);
         bool IsMaterialDescriptorCacheEnabled();
         RHI::TexturePtr GetOrCreateConstantGrayTexture(float value);
         // 描く不透明の材質が使う 1x1 の灰色テクスチャ（作成と転送を伴う）を、並列の記録の前に作る
-        void PrepareConstantMaterialTextures(const ViewRenderContext& context);
+        void PrepareConstantMaterialTextures(const ViewRenderContext& context, bool bOverlayOnly = false);
+        enum class DrawSelection
+        {
+            StandardOnly,
+            OverlayOnly,
+            All
+        };
+        void ExecuteWithPuddleField(ViewRenderContext& context, const RHI::TexturePtr& puddleField);
+        void RecordGBufferDraws(ViewRenderContext& context,
+                                const RHI::RenderPassPtr& renderPass,
+                                const RHI::FramebufferPtr& framebuffer,
+                                DrawSelection selection,
+                                const RHI::TexturePtr& puddleField);
         void EnqueueGBufferGeometryPass(ViewRenderContext& context,
+                                        const RHI::RenderPassPtr& renderPass,
+                                        const RHI::FramebufferPtr& framebuffer,
                                         Container::TSharedPtr<Container::VariableArray<DrawCommand>> drawCommands,
                                         const RHI::Viewport &viewport,
                                         const RHI::ScissorRect &scissor,
@@ -290,19 +347,46 @@ namespace NorvesLib::Core::Rendering
         RGTextureHandle m_EmissiveHandle;
         RGTextureHandle m_VelocityHandle;
         RGTextureHandle m_DepthHandle;
+        RGTextureHandle m_PuddleFieldHandle;
+        // 同じ描画グラフの重ね描きが使う、このフレームの水たまりの層。
+        RHI::TexturePtr m_PuddleFieldTexture;
 
         // GBuffer用レンダーパス・フレームバッファ
         RHI::RenderPassPtr m_GBufferRenderPass;
         RHI::FramebufferPtr m_GBufferFramebuffer;
 
-        // GBuffer用パイプライン
-        RHI::PipelinePtr m_SkinnedGBufferPipeline;
-        RHI::PipelinePtr m_SkinnedGBufferWireframePipeline;
-        RHI::PipelinePtr m_GBufferPipeline;
+        // パイプラインと材質プログラムのシェーダーは描画スレッドで準備する。
+        struct ProgramShaders
+        {
+            Container::String Name;
+            RHI::ShaderPtr Vertex;
+            RHI::ShaderPtr Fragment;
+            RHI::ShaderPtr SkinnedVertex;
+            RHI::ShaderPtr ExtraVertex;
+            RHI::ShaderPtr SkinnedExtraVertex;
+            bool bValid = false;
+        };
+        GBufferPipelineTable m_Pipelines;
+        Container::UnorderedMap<GBufferProgramId, ProgramShaders> m_ProgramShaders;
+        Container::UnorderedMap<GBufferProgramId, bool> m_WarnedPrograms;
+        const GBufferProgramRegistry* m_ProgramRegistry = nullptr;
+        uint64_t m_ProgramRegistryRevision = 0;
         RHI::ShaderPtr m_SkinnedGBufferVertexShader;
-        RHI::PipelinePtr m_GBufferWireframePipeline;
         RHI::ShaderPtr m_GBufferVertexShader;
         RHI::ShaderPtr m_GBufferFragmentShader;
+        RHI::ShaderPtr m_GBufferAlphaClipFragmentShader;
+        RHI::ShaderPtr m_GBufferCrossfadeFragmentShader;
+        RHI::ShaderPtr m_GBufferExtraVertexShader;
+        RHI::ShaderPtr m_SkinnedGBufferExtraVertexShader;
+        RHI::ShaderPtr m_GBufferExtraFragmentShader;
+        RHI::ShaderPtr m_GBufferAlphaClipExtraFragmentShader;
+        RHI::ShaderPtr m_GBufferCrossfadeExtraFragmentShader;
+        // 初期化時に読み込めなかった任意のシェーダーと、差し替え待ちのものを区別する。
+        uint32_t m_PendingShaderMask = 0;
+        bool m_bPipelinesPrepared = false;
+        bool m_bParallelAttachmentsReady = false;
+        // 重ね描きの表はグラフの宣言段で準備し、記録中は読むだけにする。
+        bool m_bProgramOverlayPrepared = false;
 
         // デバイス参照
         RHI::IDevice* m_Device = nullptr;
@@ -327,6 +411,11 @@ namespace NorvesLib::Core::Rendering
 
         // PerObject UBOアロケータ
         DynamicUniformAllocator m_UniformAllocator;
+        // 同じ記述子配置で、ファーの材質と殻の描画定数を後置した UBO を借りる。
+        DynamicUniformAllocator m_FurUniformAllocator;
+        // フレームの環境定数を借りられない文脈用。初期化時に一度だけ書く。
+        RHI::BufferPtr m_DefaultEnvironmentBuffer;
+        RHI::BufferPtr m_DefaultPuddleSurfaceBuffer;
         int8_t m_MaterialDescriptorCacheState = -1;
 
         // デフォルトテクスチャ・サンプラー（テクスチャ未設定オブジェクト用）
@@ -335,6 +424,7 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_DefaultBlackTexture;      // 1x1 黒 (0,0,0,255) — メタリックデフォルト
         RHI::TexturePtr m_DefaultMidGrayTexture;    // 1x1 中間灰 (128,128,128,255) — ラフネスデフォルト
         RHI::SamplerPtr m_DefaultLinearSampler;
+        RHI::SamplerPtr m_PuddleFieldSampler;
         // 材質のスカラー値（金属度・粗さ）を表す 1x1 の灰色テクスチャ。8bit の値ごとに初回だけ作る。
         Container::UnorderedMap<uint32_t, RHI::TexturePtr> m_ConstantGrayTextures;
         // 準備段が灰色テクスチャを作ったフレーム（Execute は作らず、無ければ既定のテクスチャを使う）

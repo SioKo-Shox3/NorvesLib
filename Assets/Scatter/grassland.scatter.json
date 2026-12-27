@@ -2,7 +2,7 @@
   "version": 0,
   "terrain": {
     "path": "../TerrainSpecs/Grassland/GrasslandTerrain.json",
-    "cooked_hash": "2fbadb9d5677e80d"
+    "cooked_hash": "3455d60b54f23a5c"
   },
   "chunk_size_m": 32,
   "seed": 89021090,
@@ -23,14 +23,15 @@
       "brightness_variation": 0.1,
       "dry_from_mask": false,
       "collision": false,
-      "wind": { "stiffness": 1.0, "phase_seed": 1 }
+      "wind": { "stiffness": 1.0, "phase_seed": 1 },
+      "sky_occluder": { "shape": "ellipsoid", "class": "solid", "radius_m": 1.0, "height_m": 1.3 }
     },
     {
       "name": "fallen_log",
       "render_path": "mega",
-      "lods": ["Assets/Models/Grassland/FallenLog/FallenLog.gltf"],
-      "mesh_radius_m": 1.4,
-      "min_spacing_m": 3.0,
+      "lods": ["Assets/Models/PolyHaven/dead_tree_trunk_02/dead_tree_trunk_02_4k.gltf"],
+      "mesh_radius_m": 2.15,
+      "min_spacing_m": 5.6,
       "density": { "source": "constant", "value": 1.0 },
       "base_density_per_m2": 0.008,
       "height_band_m": [20, 45],
@@ -59,7 +60,8 @@
       "brightness_variation": 0.15,
       "dry_from_mask": true,
       "collision": false,
-      "wind": { "stiffness": 0.65, "phase_seed": 3 }
+      "wind": { "stiffness": 0.65, "phase_seed": 3 },
+      "sky_occluder": { "shape": "ellipsoid", "class": "canopy", "radius_m": 0.55, "height_m": 1.0, "base_ratio": 0.15, "kappa": 0.55 }
     },
     {
       "name": "forb_clump",

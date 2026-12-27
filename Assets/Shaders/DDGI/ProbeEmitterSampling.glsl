@@ -1,6 +1,6 @@
 ﻿// DDGIのprobeとprobe rayのhit面で共有する、発光面（発光するinstanceの三角形）の直接照度の見積もり。
 // 取り込む側で ProbeRayInstanceData・ProbeRayVertexData・ProbeRayIndexData・instances・sceneTopLevel・
-// parameters.rayLimits・Pi を定義しておく。
+// parameters.rayLimits と Pi を定義しておく。切り抜きの構成では parameters.rayAlphaClip と ProbeRayCandidateAlphaClipped も定義する。
 
 bool TryGetLocalTriangle(ProbeRayInstanceData instanceData,
                          uint primitiveIndex,
@@ -102,17 +102,30 @@ bool IsEmitterSampleVisible(vec3 receiverPosition, vec3 shadowOrigin, vec3 sampl
         return true;
     }
 
+    uint cullMask = RayTracingCullMaskWithMaskedEquivalents(RayTracingInstanceMaskShadowCaster);
+    uint rayFlags = gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT;
+#ifdef NORVES_RAY_ALPHA_CLIP
+    uint activeMaskedBits = parameters.rayAlphaClip.x;
+    rayFlags = RayTracingRayFlagsForMasked(rayFlags, cullMask, activeMaskedBits);
+#endif
     rayQueryEXT shadowQuery;
     rayQueryInitializeEXT(shadowQuery,
                           sceneTopLevel,
-                          gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                          RayTracingInstanceMaskShadowCaster,
+                          rayFlags,
+                          cullMask,
                           shadowOrigin,
                           parameters.rayLimits.x,
                           toSource / distanceToSource,
                           shadowDistance);
     while (rayQueryProceedEXT(shadowQuery))
     {
+#ifdef NORVES_RAY_ALPHA_CLIP
+        if (rayQueryGetIntersectionTypeEXT(shadowQuery, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+            !ProbeRayCandidateAlphaClipped(shadowQuery))
+        {
+            rayQueryConfirmIntersectionEXT(shadowQuery);
+        }
+#endif
     }
     return rayQueryGetIntersectionTypeEXT(shadowQuery, true) !=
            gl_RayQueryCommittedIntersectionTriangleEXT;

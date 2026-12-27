@@ -1,0 +1,4 @@
+﻿// 切り抜き材質の被覆率を判定する RTGI の入口。
+#version 460
+#define NORVES_RAY_ALPHA_CLIP 1
+#include "RTGI/DiffuseIndirectMain.glsl"

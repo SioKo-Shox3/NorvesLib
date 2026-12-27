@@ -1,5 +1,7 @@
 ﻿#include "Input/CameraInputCollector.h"
 
+#include <cmath>
+
 namespace Game::Input
 {
     const NorvesLib::Core::Input::KeyCode CameraInputCollector::kTrackedKeys[kTrackedKeyCount] = {
@@ -30,13 +32,21 @@ namespace Game::Input
 
     bool CameraInputCollector::OnMouseMove(const NorvesLib::Core::Input::MouseMoveEvent& event)
     {
+        return AddMouseDelta(event.DeltaX, event.DeltaY);
+    }
+
+    bool CameraInputCollector::AddMouseDelta(float deltaX, float deltaY)
+    {
         if (!m_bLeftDown && !m_bMiddleDown && !m_bRightDown)
         {
             return false;
         }
 
-        m_AccumDeltaX += event.DeltaX;
-        m_AccumDeltaY += event.DeltaY;
+        if (std::isfinite(deltaX) && std::isfinite(deltaY))
+        {
+            m_AccumDeltaX += deltaX;
+            m_AccumDeltaY += deltaY;
+        }
         return true;
     }
 

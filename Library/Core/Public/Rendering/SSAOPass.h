@@ -34,7 +34,7 @@ namespace NorvesLib::Core::Rendering
     /**
      * @brief 画面空間AOパス（GTAO: Ground Truth Ambient Occlusion）
      *
-     * GBufferの深度と法線から、画素ごとに画面上の2方向のスライスで地平線の角度を求め、余弦重みの
+     * GBufferの深度と法線から、画素ごとに画面上の各スライス（既定は 2 方向）の両側で地平線の角度を求め、余弦重みの
      * 可視率を解析的に積分します（Jimenez et al. 2016）。半径は世界の長さ（m）で、半径の外側の
      * 面は遮蔽にならないので、部屋の大きさの壁全体が暗くならず、隅・接地部・軒下だけが暗くなります。
      * 雑音は4×4の画素で一巡し、深度を考慮した4×4の平均で除きます。TAAのジッタが掛かったフレームでは
@@ -93,6 +93,33 @@ namespace NorvesLib::Core::Rendering
         // パラメータ調整
         // ========================================
 
+        /**
+         * @brief AO の計算を切り替える。無効時もパスを実行し、遮蔽なしの可視率を出力する。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetAOEnabled(bool bEnabled);
+
+        /**
+         * @brief AO の計算が有効かどうかを返す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        bool IsAOEnabled() const { return m_bAOEnabled; }
+
+        /**
+         * @brief AO の計算と雑音除去のパイプラインを作り終えているか。
+         * AO が無効で起動した場合は、初めて有効にしたフレームで作る。
+         */
+        bool HasAOPipelines() const { return m_SSAOPipeline && m_BlurPipeline; }
+
+        /**
+         * @brief GTAO のスライス数（1〜8 枚）と、各スライスの片側で深度を調べる段数（1〜16 段）を設定する。
+         * 0 を指定した項目は既定値（2 枚、片側 4 段）に戻す。
+         * 各スライスの両側を調べるため、1 画素あたりの標本数は最大でスライス数 × 2 × 片側の段数になる。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetSampleCount(uint32_t slices, uint32_t stepsPerSide);
+        uint32_t GetSampleCount() const { return m_SampleCount; }
+
         void SetRadius(float radius) { m_Settings.Radius = radius; }
         void SetIntensity(float intensity) { m_Settings.Intensity = intensity; }
         const SSAOSettings &GetSettings() const { return m_Settings; }
@@ -132,7 +159,6 @@ namespace NorvesLib::Core::Rendering
                                         const RHI::TexturePtr &depthTexture,
                                         const RHI::TexturePtr &normalTexture,
                                         bool bRegisterLegacyBridge);
-        bool TryEnqueueNativeTransitionPasses(ViewRenderContext &context) const;
         /** @brief 記述子セットを借りる（持ち主の無い文脈では使い回さないセットを作り、パスを手放すまで持つ） */
         RHI::DescriptorSetPtr BorrowDescriptorSet(ViewRenderContext &context,
                                                   const RHI::DescriptorSetLayoutPtr &layout,
@@ -147,6 +173,11 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         SSAOSettings m_Settings;
+        bool m_bAOEnabled = true;
+        static constexpr uint32_t DefaultSliceCount = 2u;
+        static constexpr uint32_t DefaultStepsPerSide = 4u;
+        uint32_t m_SliceCount = DefaultSliceCount;
+        uint32_t m_SampleCount = DefaultStepsPerSide;
         const GBufferPass *m_GBufferPass = nullptr;
 
         // SSAOパス用リソース

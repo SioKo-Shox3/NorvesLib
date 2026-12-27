@@ -28,6 +28,7 @@
 #include "Rendering/RenderGraph/RenderGraphTypes.h"
 #include "Rendering/FrameUseRing.h"
 #include "Rendering/ShadowMethod.h"
+#include "Rendering/WorldFieldTypes.h"
 #include "Rendering/VirtualShadowMapClipmap.h"
 #include "Rendering/VirtualShadowMapPointLights.h"
 #include "RHI/DeviceCapabilities.h"
@@ -45,6 +46,7 @@ namespace NorvesLib::Core::Rendering
 {
     class GpuResources;
     class MegaGeometryPass;
+    class RenderExtensionRegistry;
     class SkinningComputePass;
     class VirtualShadowMapMegaCull;
     class VirtualShadowMapMegaCullStatsReporter;
@@ -375,6 +377,8 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief スキニングの投影物の取り出し元（同じ View のパス。null ならスキニングの投影物は描かない） */
         void SetSkinningComputePass(const SkinningComputePass* pass) { m_SkinningPass = pass; }
+        /** @brief 同じ View の描画中に有効な、拡張の影の束の取り出し元 */
+        void SetRenderExtensionRegistry(const RenderExtensionRegistry* registry) { m_RenderExtensions = registry; }
         /** @brief MegaGeometry の投影物の取り出し元（同じ View の主の経路。null なら MegaGeometry の投影物はカリングしない） */
         void SetMegaGeometryPass(MegaGeometryPass* pass) { m_MegaPass = pass; }
         const MegaGeometryPass* GetMegaGeometryPass() const { return m_MegaPass; }
@@ -463,11 +467,13 @@ namespace NorvesLib::Core::Rendering
         void UpdatePointLights(const ViewRenderContext& context);
         void ReleaseResources();
         /** @brief 影を落とす手続きメッシュとスキニングを、塊の記録に集める（CPU。段の範囲に入らない塊は省く） */
-        void CollectCasters(ViewRenderContext& context);
+        void CollectCasters(ViewRenderContext& context, const WorldFieldSampleConstants& fieldConstants,
+                            bool bFieldRecentlyActive);
         /** @brief 集めた投影物の動きを前フレームの記録と比べて、無効にするページのライト空間の矩形（なければ全ページ）を決める */
         void PlanInvalidation(ViewRenderContext& context);
         /** @brief 集めた塊を書き、展開 → 描画を記録する。バッファは Common から UnorderedAccess へ進めて、Common へ戻す */
-        bool RecordRaster(ViewRenderContext& context, uint64_t frameSerial);
+        bool RecordRaster(ViewRenderContext& context, uint64_t frameSerial, const RHI::TexturePtr& worldFieldCurrent,
+                          const WorldFieldSampleConstants& fieldConstants);
         /** @brief MegaGeometry の投影物のカリングを記録する。バッファは Common から UnorderedAccess へ進めて、Common へ戻す */
         bool RecordMegaCull(ViewRenderContext& context, uint64_t frameSerial);
         /** @brief 投影物の内訳（CasterStats）を、値が変わったとき・60 回ごとに VSM_CASTERS として出す */
@@ -491,6 +497,8 @@ namespace NorvesLib::Core::Rendering
         bool m_bActive = false;
         VirtualShadowMap::FallbackReason m_FallbackReason = VirtualShadowMap::FallbackReason::None;
 
+        /** @brief アルベドの無いディゾルブ材質に使う白の 1×1 テクスチャ */
+        RHI::TexturePtr m_DefaultWhiteTexture;
         RHI::BufferPtr m_Pool;
         RHI::BufferPtr m_PageTable;
         RHI::BufferPtr m_RequestBits;
@@ -512,6 +520,7 @@ namespace NorvesLib::Core::Rendering
         Container::TUniquePtr<VirtualShadowMapMegaCull> m_MegaCull;
         Container::TUniquePtr<VirtualShadowMapMegaCullStatsReporter> m_MegaReporter;
         const SkinningComputePass* m_SkinningPass = nullptr;
+        const RenderExtensionRegistry* m_RenderExtensions = nullptr;
         // 投影物のカリングの入力を読み、キャッシュの無効化（MegaGeometryPass::TakeShadowInvalidation）を取り出す
         MegaGeometryPass* m_MegaPass = nullptr;
         StatsSlot m_StatsSlots[StatsSlotCount];
@@ -541,6 +550,10 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_SkinnedVerticesHandle;
         RGResourceHandle m_MegaCompleteHandle;
         RGTextureHandle m_DepthHandle;
+        RGTextureHandle m_WorldFieldCurrentHandle;
+        RGTextureHandle m_WorldFieldPreviousHandle;
+        double m_LastWorldFieldInteractorTime = 0.0;
+        bool m_bSawWorldFieldInteractor = false;
         bool m_bDeclared = false;
         /** @brief プール・表を初期値で埋めたか（最初の実行で 1 回） */
         bool m_bInitialFilled = false;

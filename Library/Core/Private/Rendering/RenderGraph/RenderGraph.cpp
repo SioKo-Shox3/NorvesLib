@@ -9,6 +9,8 @@
 #include "RHI/ITexture.h"
 #include "RHI/TransientResourcePool.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
+#include "Diagnostics/DebugCrash.h"
 #include "Logging/LogMacros.h"
 #include "Thread/JobSystem.h"
 
@@ -86,6 +88,16 @@ namespace NorvesLib::Core::Rendering
             RHI::ICommandList* m_CommandList = nullptr;
             RHI::GPUTimestampScopeHandle m_Handle;
         };
+
+        void RecordPassCheckpoint(const ViewRenderContext& context, uint32_t graphOrdinal,
+                                  uint32_t orderIndex, const IRenderGraphPass* pass)
+        {
+            const uint64_t marker = Diagnostics::RecordCrashPass(context.FrameNumber, graphOrdinal, orderIndex, pass->GetName());
+            if (context.CommandList)
+            {
+                context.CommandList->SetCheckpoint(marker);
+            }
+        }
 
         bool IsInvalidPassIndex(uint32_t passIndex)
         {
@@ -656,6 +668,9 @@ namespace NorvesLib::Core::Rendering
             IRenderGraphPass* pass = m_Passes[passIndex];
             if (!pass)
             {
+#if NORVES_ENABLE_STATS
+                m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
                 NORVES_LOG_ERROR("RenderGraph", "Null pass at index %u", passIndex);
                 ClearCompiledProducts();
                 return false;
@@ -664,8 +679,14 @@ namespace NorvesLib::Core::Rendering
             RenderGraphBuilder builder(this, passIndex, context);
             // 守られていない上書きの見張りが、書き込みを起こしたパスの名前を引く区間
             RHI::FrameResourceWriteScope writeScope(pass->GetName());
+#if NORVES_ENABLE_STATS
+            m_DeclaringPassIndex = passIndex;
+#endif
             pass->Declare(builder);
         }
+#if NORVES_ENABLE_STATS
+        m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
 
         if (m_bHasGraphError)
         {
@@ -755,6 +776,8 @@ namespace NorvesLib::Core::Rendering
             m_LastExecutionResult = result;
             return result;
         }
+
+        m_CrashGraphOrdinal = Diagnostics::AllocateCrashGraphOrdinal();
 
         // 記録の前に直列で決める: transient の確保（コンパイルした順）と、共有の layout の起点。
         if (!PlanRecording(context))
@@ -1043,6 +1066,9 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle;
         resource.Version = 0;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = m_DeclaringPassIndex;
+#endif
         m_NamedResources[name] = resource;
         return true;
     }
@@ -1075,6 +1101,9 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Buffer;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = 0;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = m_DeclaringPassIndex;
+#endif
         m_NamedResources[name] = resource;
         return true;
     }
@@ -1290,6 +1319,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         AddAccess(passIndex, handle.ToResourceHandle(), RGAccessMode::Write, state, finalState, name);
@@ -1340,6 +1374,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Texture;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         AddAttachmentAccess(passIndex,
@@ -1397,6 +1436,11 @@ namespace NorvesLib::Core::Rendering
         resource.Kind = RGResourceKind::Buffer;
         resource.CurrentHead = handle.ToResourceHandle();
         resource.Version = version;
+#if NORVES_ENABLE_STATS
+        resource.PublishedPassIndex = existing != m_NamedResources.end()
+                                          ? existing->second.PublishedPassIndex
+                                          : passIndex;
+#endif
         m_NamedResources[name] = resource;
 
         const uint32_t accessCountBefore = passIndex < m_PassDeclarations.size()
@@ -2391,6 +2435,8 @@ namespace NorvesLib::Core::Rendering
         AccumulatingStatTimer beforePassTimer(m_PassBarriersMs, m_bExecuteStageTiming);
         AccumulatingStatTimer afterPassTimer(m_PassFlushPendingMs, m_bExecuteStageTiming, false);
         bFlushedInSerialSegment |= FlushPendingFrameCommands(context) && !segment.bLayoutPlanned;
+        // GPU がバリア待ちで止まっても、そのバリアを必要とするパスが分かるように先に番号を記録する。
+        RecordPassCheckpoint(context, m_CrashGraphOrdinal, orderIndex, pass);
         while (nextBarrierIndex < m_CompiledBarriers.size() &&
                m_CompiledBarriers[nextBarrierIndex].CompiledOrderIndex == orderIndex)
         {
@@ -2440,6 +2486,12 @@ namespace NorvesLib::Core::Rendering
                              pass->GetName());
         }
         bFlushedInSerialSegment |= FlushPendingFrameCommands(context) && !segment.bLayoutPlanned;
+#if NORVES_BUILD_DEVELOPMENT
+        if (context.CommandList)
+        {
+            Diagnostics::RecordDebugGpuFault(context, *context.CommandList, pass->GetName(), m_CrashGraphOrdinal, orderIndex);
+        }
+#endif
         return true;
     }
 
@@ -2586,6 +2638,10 @@ namespace NorvesLib::Core::Rendering
                 [&](size_t index)
                 {
                     ViewRenderContext& segmentContext = segmentContexts[index];
+                    const uint32_t orderIndex = firstOrderIndex + static_cast<uint32_t>(index);
+                    const uint32_t passIndex = m_CompiledPassOrder[orderIndex];
+                    IRenderGraphPass* pass = m_Passes[passIndex];
+                    RecordPassCheckpoint(segmentContext, m_CrashGraphOrdinal, orderIndex, pass);
                     for (uint32_t barrierIndex = barrierBegins[index]; barrierIndex < barrierEnds[index]; ++barrierIndex)
                     {
                         if (!ExecuteBarrier(barrierIndex, segmentContext))
@@ -2593,8 +2649,6 @@ namespace NorvesLib::Core::Rendering
                             return;
                         }
                     }
-                    const uint32_t passIndex = m_CompiledPassOrder[firstOrderIndex + static_cast<uint32_t>(index)];
-                    IRenderGraphPass* pass = m_Passes[passIndex];
 #if NORVES_ENABLE_RENDERGRAPH_DUMP
                     const bool bDebugMarkers = ShouldEmitDebugMarkers();
                     if (bDebugMarkers)
@@ -2662,6 +2716,12 @@ namespace NorvesLib::Core::Rendering
                 {
                     context.Renderer->ExecuteFrameCommands(pendingCommands, lists[index]);
                 }
+#if NORVES_BUILD_DEVELOPMENT
+                const uint32_t orderIndex = firstOrderIndex + index;
+                Diagnostics::RecordDebugGpuFault(segmentContexts[index], *lists[index],
+                                                 m_Passes[m_CompiledPassOrder[orderIndex]]->GetName(),
+                                                 m_CrashGraphOrdinal, orderIndex);
+#endif
             }
             for (uint32_t index = 0; index < parallelCount; ++index)
             {
@@ -3085,21 +3145,19 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_TransientPool)
         {
-            NORVES_LOG_ERROR("RenderGraph", "TransientResourcePool is null for texture '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時テクスチャ '%s' のプールが設定されていません",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        RHI::ITexture* texture = m_TransientPool->AcquireTexture(resource.TextureDesc.ToRHI());
-
-        if (!texture)
+        resource.ExecutionTexture = m_TransientPool->AcquireTextureShared(resource.TextureDesc.ToRHI());
+        if (!resource.ExecutionTexture)
         {
-            NORVES_LOG_ERROR("RenderGraph", "Failed to allocate transient texture '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時テクスチャ '%s' を確保できませんでした",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        resource.ExecutionTexture = RHI::TexturePtr(texture, [](RHI::ITexture*) {});
         return resource.ExecutionTexture;
     }
 
@@ -3128,22 +3186,20 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_TransientPool)
         {
-            NORVES_LOG_ERROR("RenderGraph", "TransientResourcePool is null for buffer '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時バッファ '%s' のプールが設定されていません",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        RHI::IBuffer* buffer = m_TransientPool->AcquireBuffer(resource.BufferDesc.Size,
-                                                              resource.BufferDesc.Usage,
-                                                              resource.BufferDesc.DebugName);
-        if (!buffer)
+        resource.ExecutionBuffer = m_TransientPool->AcquireBufferShared(
+            resource.BufferDesc.Size, resource.BufferDesc.Usage, resource.BufferDesc.DebugName);
+        if (!resource.ExecutionBuffer)
         {
-            NORVES_LOG_ERROR("RenderGraph", "Failed to allocate transient buffer '%s'",
+            NORVES_LOG_ERROR("RenderGraph", "一時バッファ '%s' を確保できませんでした",
                              resource.DebugName ? resource.DebugName : "<unnamed>");
             return nullptr;
         }
 
-        resource.ExecutionBuffer = RHI::BufferPtr(buffer, [](RHI::IBuffer*) {});
         return resource.ExecutionBuffer;
     }
 
@@ -3197,6 +3253,9 @@ namespace NorvesLib::Core::Rendering
         m_PassDeclarations.clear();
         ClearCompiledProducts();
         m_NamedResources.clear();
+#if NORVES_ENABLE_STATS
+        m_DeclaringPassIndex = RGInvalidPassIndex;
+#endif
         m_TextureExports.clear();
         m_LastExecutionResult = RenderGraphExecutionResult{};
         m_LastExecutedPassCount = 0;

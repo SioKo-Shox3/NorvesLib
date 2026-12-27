@@ -47,6 +47,12 @@ namespace NorvesLib::Tools::AssetCook
         bool bCollision = false;
         double WindStiffness = 1.0;
         uint64_t WindPhaseSeed = 0;
+        uint32_t SkyOccluderShape = 0;
+        bool bSkyOccluderCanopy = false;
+        double SkyOccluderRadiusMeters = 0.0;
+        double SkyOccluderHeightMeters = 0.0;
+        double SkyOccluderBaseRatio = 0.0;
+        double SkyOccluderKappa = 0.0;
     };
 
     struct ScatterPlacementParams
@@ -122,6 +128,10 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<Layer> m_Layers;
         bool m_bInitialized = false;
     };
+
+    // 規則配置と配置一覧で同じ混合と種名の鍵を使う。
+    [[nodiscard]] uint64_t MixScatterSeed(uint64_t value);
+    [[nodiscard]] uint64_t ScatterSpeciesKey(const Core::Container::AnsiString& name);
 
     // 明示値が 0 のときだけ、最大の拡大を含めたメッシュの直径を間隔にする。
     [[nodiscard]] double ResolveScatterMinSpacing(const ScatterSpeciesRule& rule);

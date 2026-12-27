@@ -69,23 +69,14 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         {
             return Fail(reason, "logical_path");
         }
-        if (material.Alpha != ImportedAlphaMode::Opaque)
+        if (material.Alpha == ImportedAlphaMode::Blend)
         {
-            return Fail(reason, "alphaMode_requires_GR27");
+            return Fail(reason, "alphaMode_blend_unsupported");
         }
-        if (material.bDoubleSided)
-        {
-            return Fail(reason, "doubleSided_requires_GR27");
-        }
-        if (material.NormalScale != 1)
-        {
-            return Fail(reason, "normalScale_requires_shader_support");
-        }
-        if (material.EmissiveLuminanceNits > 0 && !material.EmissivePath.empty())
-        {
-            return Fail(reason, "emissiveTexture_requires_shader_support");
-        }
-        // OPAQUEのfactor alphaは仕様どおり無視。nits0の発光画像も寄与0で、読み込まない。
+        // OPAQUE の factor alpha は仕様どおり無視する。
+        // 0 nits の発光画像は寄与 0 のため読み込まず、正の nits なら sRGB で読み込む。
+        // normalScale は法線マップの XY に掛ける。
+        // MASKはテクスチャのα×factor alphaを被覆率としAlphaCutoffで切るが、MegaGeometryでは切り抜かない。
         return true;
     }
     bool ValidateImportedTexture(const Asset::CookedTextureData& texture, Asset::CookedTextureColorSpace colorSpace,

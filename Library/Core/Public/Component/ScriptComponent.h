@@ -28,6 +28,13 @@ namespace NorvesLib::Core
             /// World へ Tick の本体を登録する（ScriptRuntime が World に束ねられたときに呼ぶ）
             static void RegisterTick(World& world);
 
+            /// 固定ステップの段 "FixedTick" で束縛のスクリプトの FixedTick を呼ぶ系の名前
+            static constexpr const char* kFixedTickSystemName = "Script.FixedTick";
+
+            /// World の段 "FixedTick" に、束縛のスクリプトの FixedTick を呼ぶ系を 1 度だけ登録する（ScriptRuntime が World に束ねられたときに呼ぶ）。
+            /// 段の中は登録の順に走るので、モジュール（物理）の系より前に呼ぶ。登録済みなら何もせず true、段が無い・登録できないなら false
+            static bool RegisterFixedTick(World& world);
+
         protected:
             PROPERTY(Container::String, ScriptPath)
             PROPERTY(Container::String, ScriptClassName)

@@ -63,6 +63,7 @@ namespace NorvesLib::Modules::Gameplay::Enemy
         size_t GetRejectedTransitionCount() const { return m_RejectedTransitionCount; }
         int32_t GetCurrentPatternIndex() const { return m_CurrentPatternIndex; }
         size_t GetCurrentPhaseIndex() const { return m_CurrentPhaseIndex; }
+        /// モジュールに停止要求がある間は、初回の更新から思考と攻撃を進めない。
         void TickEnemy(float worldDeltaSeconds);
 
         /// HP が 0 になった瞬間、HealthComponent の通知中に配る。受け手は同期で破棄せず MarkForDestroy を使う。

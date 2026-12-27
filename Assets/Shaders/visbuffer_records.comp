@@ -6,6 +6,8 @@
 // MegaGeometryPass のカリングが積んだ IndirectDraw コマンド 1 つにつき、記録の表の「1 + コマンドの通しの位置」番へ
 // 記録を 1 行書く（visbuffer_mega.vert が同じ番号を ID に使う）。積まれたコマンドの数は区間ごとのカウンタ
 // （区間のコマンドの最大数で頭打ち）で、それより後ろの位置は書かない。
+// 同じ記録番号で、並列の表に拡張頂点のアドレス（塊の先頭 + 16 × drawExtras[commandIndex] バイト）を書く。
+// drawExtras が 0xFFFFFFFFu（拡張なし）のとき、または塊の先頭が 0 のときは、アドレスに 0 を書く。
 // 詰めた経路（counts.w = 1）では、区間の表（binding 3）が記録の区間の表（x = P の先頭、y = 数）で、位置 P は
 // 可視クラスタの詰めた並びの位置（ハードとソフトの両方。記録の番号は 1 + P）。コマンドは binding 1 の counts.z + P 番の
 // 記録用のコマンド（mega_bin_scatter.comp が書く）を読み、区間のカウンタ（binding 2）は読まない。
@@ -78,8 +80,25 @@ layout(std430, set = 0, binding = 8) readonly buffer RecordArgsBuffer
     uint recordArgs[];
 };
 
+layout(std430, set = 0, binding = 9) readonly buffer DrawExtraBuffer
+{
+    uint drawExtras[];
+};
+
+layout(std430, set = 0, binding = 10) writeonly buffer ExtraVertexAddressOut
+{
+    uvec2 extraVertexAddresses[];
+};
+
 // visbuffer_records_args.comp の MAX_GROUPS_X と一致させる（x を超える分は y へ折り返す）
 const uint MAX_GROUPS_X = 65535u;
+
+uvec2 RecordExtraAddressAdd(uvec2 baseAddress, uint byteOffset)
+{
+    uint carry;
+    const uint low = uaddCarry(baseAddress.x, byteOffset, carry);
+    return uvec2(low, baseAddress.y + carry);
+}
 
 void main()
 {
@@ -129,4 +148,9 @@ void main()
     // 材質の解決が、変位した球の法線の補正に使う LOD の段（描画番号の payload）
     record.previous = uvec4(0u, 0u, drawInfos[commandIndex].y, 0u);
     records[commandIndex + 1u] = record;
+
+    const uint extra = drawExtras[commandIndex];
+    extraVertexAddresses[commandIndex + 1u] = (extra == 0xFFFFFFFFu || addresses.xy == uvec2(0u))
+        ? uvec2(0u)
+        : RecordExtraAddressAdd(addresses.xy, 16u * extra);
 }

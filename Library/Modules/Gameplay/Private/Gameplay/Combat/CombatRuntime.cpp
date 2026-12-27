@@ -434,10 +434,21 @@ namespace NorvesLib::Modules::Gameplay::Combat
             auto* owner = world.ResolveEntityHandle(entry.Owner);
             const Core::EntityHandle bindingHandle = hitbox->GetBinding();
             auto* binding = world.ResolveEntityHandle(bindingHandle);
-            const bool bPoseAvailable = owner != nullptr && hitbox->GetOwner() == owner && binding != nullptr;
-            const bool bUsable = bPoseAvailable && IsUsableComponent(hitbox) &&
+            const auto* hitboxOwner = hitbox->GetOwner();
+            const bool bPaused = hitbox->m_bWindowOpen && m_Module.IsEnemyAttackPaused(*hitbox);
+            const bool bPoseAvailable = owner != nullptr && hitboxOwner == owner && binding != nullptr;
+            const bool bUsable = !bPaused && bPoseAvailable && IsUsableComponent(hitbox) &&
                                  IsUsableEntity(owner) && IsUsableEntity(binding);
-            if (hitbox->m_bWindowOpen)
+            if (bPaused)
+            {
+                // 姿勢は更新し、区間の寿命と再ヒットまでの時間は進めない。
+                hitbox->m_WindowOpenedAt += elapsed;
+                for (auto& record : hitbox->m_HitRecords)
+                {
+                    record.LastHitTime += elapsed;
+                }
+            }
+            else if (hitbox->m_bWindowOpen)
             {
                 const bool bHasProfile = Core::Container::IsValid(hitbox->m_Profile);
                 const bool bExpired = bHasProfile && hitbox->m_Profile->MaxDurationSeconds > 0.0f &&
@@ -467,7 +478,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
             }
             else if (bPoseAvailable)
             {
-                frame.CurrentTransform = binding->GetWorldTransform();
+                const auto world = binding->GetWorldTransform();
+                frame.bPoseAvailable = MakeCombatTransform(
+                    world.position, world.rotation, frame.CurrentTransform);
             }
             frame.bUsable = bUsable && frame.bPoseAvailable;
             if (frame.bPoseAvailable)
@@ -481,6 +494,16 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 snapshot.RegistrationIndex = entry.RegistrationIndex;
                 snapshot.bWindowOpen = hitbox->m_bWindowOpen;
                 snapshot.Volume = frame.Volume;
+                snapshot.AttackInstanceId = hitbox->m_AttackInstanceId;
+                if (Core::Container::IsValid(hitbox->m_Profile))
+                {
+                    const auto& profile = *hitbox->m_Profile;
+                    snapshot.ProfileId = profile.ProfileId.GetHash();
+                    snapshot.bStab = profile.bStab;
+                    snapshot.StabDepthMeters = profile.StabDepthMeters;
+                    snapshot.StabInsertSeconds = profile.StabInsertSeconds;
+                    snapshot.StabPullSeconds = profile.StabPullSeconds;
+                }
                 m_LastEvaluatedVolumes.push_back(snapshot);
             }
             hitboxFrames.push_back(frame);
@@ -524,7 +547,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
                 }
                 else if (frame.bPoseAvailable)
                 {
-                    frame.CurrentTransform = binding->GetWorldTransform();
+                    const auto world = binding->GetWorldTransform();
+                    frame.bPoseAvailable = MakeCombatTransform(
+                        world.position, world.rotation, frame.CurrentTransform);
                 }
                 frame.bUsable = frame.bUsable && frame.bPoseAvailable;
                 if (frame.bPoseAvailable)

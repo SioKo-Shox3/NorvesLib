@@ -120,20 +120,7 @@ namespace Game::GameModes
             return static_cast<float>(hash & 0xFFFFFFu) / 16777216.0f;
         }
 
-        /// 床に横たえたバナナの回転。長手（ローカル Y）を水平にし、反りの面も水平にして、太さ（ローカル X）を縦にする
-        Math::Quaternion MakeBananaRotation(float yaw)
-        {
-            const Math::Vector3 yAxis(0.0f, 1.0f, 0.0f);
-            const Math::Vector3 zAxis(0.0f, 0.0f, 1.0f);
-            const Math::Quaternion roll(zAxis, 0.5f * kPi);
-            const Math::Quaternion turn(yAxis, yaw);
-            // 描画側は行ベクトル規約なので、先に倒して（roll）から水平に回す（turn）には roll * turn と書く。
-            // 逆順だと長手が全個体で (1,0,0) に固定され、乱数の角度が反りを上下へ回して床へ食い込む
-            return roll * turn;
-        }
-
         /// バナナのローカルの点を、倍率と向きを掛けたワールドの差分（位置は含まない）へ変える 3×3 の列。
-        /// 描画側は行ベクトル規約で、回転は共役（逆回転）として点に作用する
         struct OrientBasis
         {
             Math::Vector3 ColumnX;
@@ -142,11 +129,10 @@ namespace Game::GameModes
 
             OrientBasis(const Math::Quaternion &rotation, float scale)
             {
-                const Math::Quaternion inverse(-rotation.x, -rotation.y, -rotation.z, rotation.w);
-                // 点ごとに四元数を掛けると遅いので、基底を 1 回回して 3×3 の列にする
-                ColumnX = inverse * Math::Vector3(scale, 0.0f, 0.0f);
-                ColumnY = inverse * Math::Vector3(0.0f, scale, 0.0f);
-                ColumnZ = inverse * Math::Vector3(0.0f, 0.0f, scale);
+                // 各点で同じ回転を計算せずに済むよう、拡縮した 3 軸に個体の回転をそのまま掛ける
+                ColumnX = rotation * Math::Vector3(scale, 0.0f, 0.0f);
+                ColumnY = rotation * Math::Vector3(0.0f, scale, 0.0f);
+                ColumnZ = rotation * Math::Vector3(0.0f, 0.0f, scale);
             }
 
             Math::Vector3 Apply(const Math::Vector3 &point) const
@@ -1239,6 +1225,14 @@ namespace Game::GameModes
         }
 
     } // namespace
+
+    Math::Quaternion MakeBananaRotation(float yaw)
+    {
+        // Z 軸まわりに横たえてから、長手を +X から +Z の方向へ yaw だけ回す
+        const Math::Quaternion roll(Math::Vector3::UnitZ, -0.5f * kPi);
+        const Math::Quaternion turn(Math::Vector3::UnitY, -yaw);
+        return turn * roll;
+    }
 
     void BuildBananaShape(const Asset::CookedMeshData &mesh, BananaShape &outShape)
     {

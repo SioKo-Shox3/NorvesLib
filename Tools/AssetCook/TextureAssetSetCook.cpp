@@ -1,6 +1,10 @@
 ﻿// texture spec v1の入力を共通管理controllerへ適合する。独立した公開・増分判断は置かない。
 #include "TextureAssetSetCook.h"
 #include "TextureAssetSetSpec.h"
+#include "TextureAssetSetGenerators.h"
+#include "CookerRevisions.h"
+#include "CookStateFile.h"
+#include "CookManagedTransactionController.h"
 #include "CookManagedStoreInitialization.h"
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
@@ -121,11 +125,57 @@ namespace NorvesLib::Tools::AssetCook
                 request.Report->bWarnBudget = request.bWarnBudget;
                 request.Report->RuntimeRoot = runtime;
             }
+            Core::Container::VariableArray<CookGeneratorRecord> records;
+            if (request.bRunGenerators && !spec.Generators.empty())
+            {
+                Core::Container::VariableArray<CookGeneratorRecord> previous;
+                if (observed == CookManagedStoreResult::Observed && observation.bRuntimeRootClaimed &&
+                    observation.Owner.bFinalRuntimeRootPresent)
+                {
+                    CookStateFileRequest stateScope;
+                    stateScope.RuntimeRoot = observation.Owner.FinalRuntimeRootLocator;
+                    stateScope.StatePath = stateScope.RuntimeRoot.parent_path() / Detail::ManagedStoreNative::StoreLeaf /
+                                           Detail::ManagedTransaction::StateLeaf(observation.CurrentRootClaimId);
+                    stateScope.ExpectedBinding = observation.Owner.ExpectedBinding;
+                    CookOwnedState state;
+                    const auto loaded = LoadCookOwnedState(stateScope, state, error);
+                    if (loaded == CookStateLoadResult::Missing)
+                    {
+                        return Fail(error, "generator_state_missing");
+                    }
+                    if (loaded == CookStateLoadResult::Error)
+                    {
+                        return Result::Error;
+                    }
+                    previous = std::move(state.Generators);
+                }
+                TextureAssetSetGeneratorRunResult ran;
+                Text runError;
+                const bool succeeded = RunTextureAssetSetGenerators(
+                    {sourceRoot, runtime, specPath, spec.Generators, previous}, ran, runError);
+                if (request.Report)
+                {
+                    request.Report->Generators = std::move(ran.Rows);
+                }
+                if (!succeeded)
+                {
+                    error = "texture_asset_set: ";
+                    error.append(runError);
+                    return Result::Error;
+                }
+                records = std::move(ran.Records);
+            }
             Core::Container::VariableArray<CookAssetBudget> budgets;
             Core::Container::VariableArray<SingleAssetCookRequest> assets;
+            Core::Container::VariableArray<uint64_t> revisions;
             Core::Container::VariableArray<CookPreparedPlan> plans;
             for (const auto& entry : spec.Textures)
             {
+                const uint64_t revision = CookerRevisionForKind(entry.Kind);
+                if (revision == 0)
+                {
+                    return Fail(error, "unknown_cooker_kind");
+                }
                 SingleAssetCookRequest single;
                 const auto rawSource = std::filesystem::u8path(entry.SourcePath.begin(), entry.SourcePath.end());
                 if (!Detail::ResolveTextureCliPath(rawSource, sourceRoot, single.InputPath, error))
@@ -165,12 +215,13 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 single.AssetSetEmission = spec.Emission;
                 CookPreparedPlan plan;
-                if (!PrepareCookOutputPlan(single, spec.Version, nullptr, plan, error))
+                if (!PrepareCookOutputPlan(single, revision, nullptr, plan, error))
                 {
                     return Result::Error;
                 }
                 plans.push_back(std::move(plan));
                 assets.push_back(std::move(single));
+                revisions.push_back(revision);
             }
             if (!ValidateCookOutputSet(plans, {&specPath, 1}, error))
             {
@@ -201,10 +252,16 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return ObservationFailure(observed);
             }
-            CookManagedBootstrapRequest managed{owner, assets, bytes, spec.Version, spec.Version == 1};
+            CookManagedBootstrapRequest managed{owner, assets, bytes};
+            managed.bLegacyTextureManifest = spec.Version == 1;
+            managed.CookerRevisions = revisions;
             managed.Jobs = request.Jobs;
             managed.bForce = request.bForce;
             managed.bPrune = request.bPrune;
+            if (request.bRunGenerators)
+            {
+                managed.Generators = &records;
+            }
             if (spec.Version == 2)
             {
                 managed.Budgets = budgets;

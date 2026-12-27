@@ -1,6 +1,8 @@
 ﻿#pragma once
 
 #include "RHITypes.h"
+#include "PresentationSurfaceSelection.h"
+#include "RHIErrors.h"
 #include "DeviceCapabilities.h"
 #include "IGPUResourceAllocator.h"
 #include "ITexture.h"
@@ -14,6 +16,14 @@
 namespace NorvesLib::RHI
 {
     class FrameResourceWriteTracker;
+
+    /** @brief パイプラインの作成の呼び出しの数（開発ビルドの診断。Release では 0） */
+    struct PipelineCreationCounts
+    {
+        uint64_t Graphics = 0;
+        uint64_t Compute = 0;
+        uint64_t RayTracing = 0;
+    };
 
     /**
      * @brief サンプラー作成情報
@@ -56,6 +66,8 @@ namespace NorvesLib::RHI
         Format format = Format::R8G8B8A8_UNORM;
         uint32_t bufferCount = 2;
         bool vsync = true;
+        HdrMode hdrMode = HdrMode::Off; // 希望する HDR 表示方式。既定では SDR のみを使う。
+        float peakNits = kDefaultPresentationPeakNits; // HDR10 の最大輝度と MaxCLL（nit）。
     };
 
     /**
@@ -191,12 +203,42 @@ namespace NorvesLib::RHI
     };
 
     /**
+     * @brief 形式の対応を調べる用途
+     */
+    enum class FormatUsage : uint8_t
+    {
+        Sampled,
+        RenderTarget,
+        Storage,
+        LinearMipGeneration
+    };
+
+    /**
+     * @brief パイプラインキャッシュを保存する条件
+     */
+    enum class PipelineCacheSavePolicy : uint8_t
+    {
+        Always,     ///< 大きさにかかわらず現在のデータを保存する。
+        OnlyIfGrown ///< 前回の保存時または読み込み時より大きくなったときだけ保存する。
+    };
+
+    /**
      * @brief デバイスインターフェース
      */
     class IDevice
     {
     public:
         virtual ~IDevice() = default;
+
+        /**
+         * @brief 指定した形式が用途に対応しているかを返す
+         * @note Vulkan では物理デバイスの optimal tiling の形式特性を照会する。
+         *       LinearMipGeneration は GenerateMipmaps を呼べるかを示す。
+         */
+        virtual bool IsFormatSupported(Format format, FormatUsage) const
+        {
+            return format != Format::UNKNOWN;
+        }
 
         /**
          * @brief バッファを作成
@@ -401,6 +443,12 @@ namespace NorvesLib::RHI
          */
         virtual void WaitIdle() = 0;
 
+        /// @brief デバイスまたは描画サーフェスの喪失を記録していれば true を返す。
+        virtual bool IsDeviceLost() const { return false; }
+
+        /// @brief 最初に受けた致命的な結果の種別を返す。途中の catch に例外が飲まれても後から取り出せる。記録が無ければ false を返す。
+        virtual bool TryGetFatalResultKind(DeviceLostKind& outKind) const { (void)outKind; return false; }
+
         /**
          * @brief 使用しているAPIを取得
          * @return 使用中のRHI API
@@ -418,6 +466,15 @@ namespace NorvesLib::RHI
          * @return 取得できないバックエンドでは bValid が false の値を返す
          */
         virtual VideoMemoryBudget GetVideoMemoryBudget() const { return {}; }
+
+        /**
+         * @brief 保存先が指定されていれば、パイプラインキャッシュをディスクへ保存する
+         * @param policy キャッシュの大きさが増えたときだけ保存するか、常に保存するかを指定する
+         */
+        virtual void SavePipelineCache(PipelineCacheSavePolicy policy) { (void)policy; }
+
+        /** @brief このデバイスでパイプライン作成を呼び出した累計を取得する */
+        virtual PipelineCreationCounts GetPipelineCreationCounts() const { return {}; }
 
         /**
          * @brief 描画API固有のクリップ空間に合わせてプロジェクション行列を補正

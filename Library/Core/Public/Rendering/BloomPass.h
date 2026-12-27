@@ -115,6 +115,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext &context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet &shaders) override;
         void Setup(ViewRenderContext &context) override;
         void Execute(ViewRenderContext &context) override;
 
@@ -158,6 +160,16 @@ namespace NorvesLib::Core::Rendering
         void SetSoftKnee(float softKnee) { m_Settings.SoftKnee = softKnee; }
 
         /**
+         * @brief 縮小の段数を 1〜MaxBloomMipCount に収め、変更があれば次の描画の準備で各段を作り直す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetMipCount(uint32_t mipCount);
+
+        /// 指定した段数で作った縮小・拡大の各段を再利用できるかを返す。
+        /// 品質を切り替えるときは、フレームの境目で描画スレッドと GPU の完了を待ってから呼ぶ。
+        bool HasMipChainFor(uint32_t mipCount) const;
+
+        /**
          * @brief 現在の設定を取得
          * @return ブルーム設定の参照
          */
@@ -184,6 +196,7 @@ namespace NorvesLib::Core::Rendering
             RHI::FramebufferPtr UpFramebuffer;
         };
 
+        bool EnsureMipPipelines();
         bool EnsureMipChain(uint32_t width, uint32_t height);
         void ReleaseMipChain();
         bool EnqueueMipChain(ViewRenderContext &context, const RHI::TexturePtr& sceneColorPtr);
@@ -198,6 +211,7 @@ namespace NorvesLib::Core::Rendering
                                 const void *data,
                                 uint32_t size,
                                 const char *unownedDebugName);
+        void ReloadPendingShaders(const ViewRenderContext &context);
         bool PrepareResources(uint32_t width,
                               uint32_t height,
                               const RHI::TexturePtr& outputTexture,
@@ -216,6 +230,7 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_InputSceneColorHandle;
 
         // パイプラインリソース
+        bool m_bShaderReloadPending = false;
         RHI::RenderPassPtr m_BloomRenderPass;
         RHI::FramebufferPtr m_BloomFramebuffer;
         RHI::PipelinePtr m_BloomPipeline;
