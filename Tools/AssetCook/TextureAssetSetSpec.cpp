@@ -4,6 +4,7 @@
 #include "Asset/AssetManifest.h"
 #include "Asset/CookedAudioFormat.h"
 #include "Asset/CookedSkeletalNameCodec.h"
+#include "Asset/CookedVideoFormat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -503,8 +504,11 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (defaultBudgets.IsObject())
             {
-                const char* kinds[] = {"texture", "model", "skeletal", "animation", "audio", "raw"};
-                if (!OnlyKeys(defaultBudgets, kinds, 6))
+                const char* kinds[] =
+                {
+                    "texture", "model", "skeletal", "animation", "audio", "video", "raw"
+                };
+                if (!OnlyKeys(defaultBudgets, kinds, sizeof(kinds) / sizeof(kinds[0])))
                 {
                     return {Error::InvalidValue, SIZE_MAX, "budgets.defaults"};
                 }
@@ -551,9 +555,12 @@ namespace NorvesLib::Tools::AssetCook
             TextureAssetSetEntry entry;
             if (candidate.Version == 2)
             {
-                const char* keys[] = {"kind",          "logical_path", "source_path", "format",   "package_name",
-                                      "entry_name",    "variant",      "entry_type",  "budget",   "joint_nodes",
-                                      "skeleton_path", "role_profile", "source_clip", "clip_name"};
+                const char* keys[] =
+                {
+                    "kind",          "logical_path", "source_path", "format",    "package_name",
+                    "entry_name",    "variant",      "entry_type",  "budget",    "joint_nodes",
+                    "skeleton_path", "role_profile", "source_clip", "clip_name", "audio_path", "audio_offset_us"
+                };
                 if (!OnlyKeys(item, keys, sizeof(keys) / sizeof(keys[0])))
                 {
                     return {Error::InvalidValue, index, "unsupported_asset_field"};
@@ -586,6 +593,10 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     entry.EntryType = Core::Asset::FormatAssetPackageFourCCText(
                         Core::Asset::CookedAudioFormatV0::EntryType);
+                }
+                else if (entry.Kind == "video")
+                {
+                    entry.EntryType = "Vid0";
                 }
                 else if (entry.Kind == "raw")
                 {
@@ -622,6 +633,31 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (candidate.Version == 2)
             {
+                if (item.HasMember("audio_path") &&
+                    (entry.Kind != "video" || StringField(item, "audio_path", entry.Video.AudioLogicalPath) != Error::None))
+                {
+                    return {Error::InvalidValue, index, "audio_path"};
+                }
+                if (item.HasMember("audio_offset_us"))
+                {
+                    JsonValue offset;
+                    constexpr auto limit = Core::Asset::CookedVideoFormatV0::MaxAudioOffsetMicroseconds;
+                    if (entry.Kind != "video" || Field(item, "audio_offset_us", offset) != Error::None ||
+                        !offset.IsIntegerLiteral() || offset.AsNumber() < -limit || offset.AsNumber() > limit)
+                    {
+                        return {Error::InvalidValue, index, "audio_offset_us"};
+                    }
+                    entry.Video.AudioOffsetMicroseconds = static_cast<int64_t>(offset.AsNumber());
+                }
+                if (entry.Kind == "video")
+                {
+                    AnsiString videoError;
+                    if (!ValidateVideoCookSettings(entry.Video, videoError))
+                    {
+                        const char* field = entry.Video.AudioLogicalPath.empty() ? "audio_offset_us" : "audio_path";
+                        return {Error::InvalidValue, index, field};
+                    }
+                }
                 if (defaultBudgets.HasMember(entry.Kind.c_str()))
                 {
                     JsonValue value;

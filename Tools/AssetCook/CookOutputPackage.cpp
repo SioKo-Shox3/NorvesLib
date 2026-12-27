@@ -5,6 +5,7 @@
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
 #include "Asset/CookedTextureFormat.h"
+#include "Asset/CookedVideoFormat.h"
 #include "FileStream/Package.h"
 #include <algorithm>
 #include <cstring>
@@ -208,6 +209,24 @@ namespace NorvesLib::Tools::AssetCook
                         (!bV1 || parsed.Audio.Codec == CookedAudioCodec::Pcm16)) ||
                        Fail(error, "audio_payload_mismatch");
             }
+            if (row.Kind == AssetKind::Video)
+            {
+                if (!Equal(format, CookedVideoFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedVideoFormatV0::EntryType || !row.bHasVideoMetadata)
+                {
+                    return Fail(error, "video_profile_mismatch");
+                }
+                const auto parsed = ParseCookedVideo(payload);
+                if (!parsed.Succeeded())
+                {
+                    return Fail(error, "video_payload_mismatch");
+                }
+                const auto& info = parsed.Video.Info;
+                const auto& metadata = row.VideoMetadata;
+                return (metadata.FrameCount == info.Frames.size() && metadata.FpsNumerator == info.FpsNumerator &&
+                        metadata.FpsDenominator == info.FpsDenominator) ||
+                       Fail(error, "video_metadata_mismatch");
+            }
             if ((row.Kind == AssetKind::Model && (Equal(format, "nvmesh.v0.mesh3d.pnt.u32.clustered") ||
                                                   Equal(format, "nvmesh.v1.mesh3d.pnt.u32.clustered"))))
             {
@@ -278,6 +297,10 @@ namespace NorvesLib::Tools::AssetCook
             if (!bSkeletal && expected.bHasSkeletalMetadata)
             {
                 return Fail(error, "unexpected_skeletal_metadata");
+            }
+            if (expected.Kind != AssetKind::Video && expected.bHasVideoMetadata)
+            {
+                return Fail(error, "unexpected_video_metadata");
             }
             FileStream::Package package;
             FileStream::PackageEntry entry;

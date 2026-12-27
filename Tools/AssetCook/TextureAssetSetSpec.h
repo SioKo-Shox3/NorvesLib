@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Container/Containers.h"
 #include "CookBatchReport.h"
+#include "VideoCooker.h"
 #include "Resource/MaterialImportPolicy.h"
 #include <cstddef>
 
@@ -13,6 +14,7 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::AnsiString LogicalPath, SourcePath, Format, PackageName, EntryName, Variant;
         Core::Container::AnsiString Kind = "texture", EntryType = "Tex0";
         CookAssetBudget Budget;
+        VideoCookSettings Video;
         Core::Container::VariableArray<uint32_t> JointNodes;
         Core::Container::AnsiString SkeletonPath, RoleProfilePath, SourceClip, ClipName;
     };
