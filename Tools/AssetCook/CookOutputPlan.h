@@ -11,7 +11,7 @@ namespace NorvesLib::Tools::AssetCook
     struct CookPreparedPlan
     {
         CookDecisionContext Context;
-        // primaryが先、参照された内包画像はImageIndex順。外部画像は依存にだけ入る。
+        // モデルは本体、ImageIndex 順の内包画像、衝突形状の順。外部画像は依存にだけ入る。
         Core::Container::VariableArray<CookPreparedOutput> Outputs;
     };
     // 同じPrepare/BuildInventoryで読み取り専用の観測を作る。Skip/公開許可は決定しない。

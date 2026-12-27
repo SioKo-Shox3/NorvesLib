@@ -229,19 +229,19 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(mesh.FindMember("flipU"), settings.bFlipU);
             return result == SettingsResult::Success ? ReadBool(mesh.FindMember("flipV"), settings.bFlipV) : result;
         }
-        SettingsResult ReadTriangleCount(const JsonValue& value, uint32_t& out)
+        SettingsResult ReadPositiveInteger(const JsonValue& value, uint32_t& out)
         {
-            double triangles = 0;
-            const auto result = ReadNumber(value, triangles);
+            double number = 0;
+            const auto result = ReadNumber(value, number);
             if (result != SettingsResult::Success)
             {
                 return result;
             }
-            if (triangles < 1 || triangles > UINT32_MAX || std::floor(triangles) != triangles)
+            if (number < 1 || number > UINT32_MAX || std::floor(number) != number)
             {
                 return SettingsResult::InvalidValue;
             }
-            out = static_cast<uint32_t>(triangles);
+            out = static_cast<uint32_t>(number);
             return SettingsResult::Success;
         }
         SettingsResult ReadRepair(const JsonValue& repair, MeshRepairImportSettings& out)
@@ -284,7 +284,7 @@ namespace NorvesLib::Core::AssetImport
             {
                 return result;
             }
-            result = ReadTriangleCount(drop.FindMember("maxTriangles"), out.MaxComponentTriangles);
+            result = ReadPositiveInteger(drop.FindMember("maxTriangles"), out.MaxComponentTriangles);
             if (result != SettingsResult::Success)
             {
                 return result;
@@ -316,7 +316,7 @@ namespace NorvesLib::Core::AssetImport
             {
                 return SettingsResult::InvalidValue;
             }
-            result = triangles.IsValid() ? ReadTriangleCount(triangles, out.TargetTriangles) :
+            result = triangles.IsValid() ? ReadPositiveInteger(triangles, out.TargetTriangles) :
                 ReadNumber(ratio, out.TargetRatio);
             if (result != SettingsResult::Success)
             {
@@ -349,6 +349,123 @@ namespace NorvesLib::Core::AssetImport
             }
             result = ReadBool(lod.FindMember("lockBoundary"), out.bLockBoundary);
             return result == SettingsResult::Success ? ReadBool(lod.FindMember("permissive"), out.bPermissive) : result;
+        }
+        SettingsResult ReadCollision(const JsonValue& collision, CollisionImportSettings& out)
+        {
+            if (!collision.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"mode", "box", "capsule", "compound", "convex", "perBone"};
+            auto result = CheckFields(collision, fields);
+            if (result != SettingsResult::Success || collision.GetObjectSize() == 0)
+            {
+                return result;
+            }
+            const auto mode = collision.FindMember("mode");
+            if (!mode.IsValid())
+            {
+                return SettingsResult::InvalidValue;
+            }
+            constexpr const char* modes[] = {"none", "box", "capsule", "sphere", "convex", "compound", "per_bone_capsules"};
+            result = ReadEnum(mode, modes, out.Mode);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+
+            // 使わない欄は空のオブジェクトでも受け付けない。
+            const auto box = collision.FindMember("box");
+            const auto capsule = collision.FindMember("capsule");
+            const auto compound = collision.FindMember("compound");
+            const auto convex = collision.FindMember("convex");
+            const auto perBone = collision.FindMember("perBone");
+            const bool bPerBone = out.Mode == CollisionImportMode::PerBoneCapsules;
+            if ((box.IsValid() && out.Mode != CollisionImportMode::Box) ||
+                (capsule.IsValid() && out.Mode != CollisionImportMode::Capsule && !bPerBone) ||
+                (compound.IsValid() && out.Mode != CollisionImportMode::Compound) ||
+                (convex.IsValid() && out.Mode != CollisionImportMode::Convex) ||
+                (perBone.IsValid() && !bPerBone))
+            {
+                return SettingsResult::InvalidValue;
+            }
+            if (box.IsValid())
+            {
+                constexpr const char* boxFields[] = {"yawOnly", "aabb"};
+                result = CheckFields(box, boxFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                result = ReadBool(box.FindMember("yawOnly"), out.bBoxYawOnly);
+                return result == SettingsResult::Success ? ReadBool(box.FindMember("aabb"), out.bBoxAabb) : result;
+            }
+            if (capsule.IsValid())
+            {
+                constexpr const char* capsuleFields[] = {"axis", "radiusPercentile"};
+                result = CheckFields(capsule, capsuleFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                const auto axis = capsule.FindMember("axis");
+                if (bPerBone && axis.IsValid())
+                {
+                    return SettingsResult::InvalidValue;
+                }
+                constexpr const char* axes[] = {"up", "pca"};
+                result = ReadEnum(axis, axes, out.CapsuleAxis);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                result = ReadOptionalNumber(capsule.FindMember("radiusPercentile"), out.CapsuleRadiusPercentile);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+            }
+            if (compound.IsValid())
+            {
+                constexpr const char* compoundFields[] = {"maxParts", "minVolumeRatio"};
+                result = CheckFields(compound, compoundFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                const auto parts = compound.FindMember("maxParts");
+                if (parts.IsValid())
+                {
+                    result = ReadPositiveInteger(parts, out.CompoundMaxParts);
+                    if (result != SettingsResult::Success)
+                    {
+                        return result;
+                    }
+                }
+                return ReadOptionalNumber(compound.FindMember("minVolumeRatio"), out.CompoundMinVolumeRatio);
+            }
+            if (convex.IsValid())
+            {
+                constexpr const char* convexFields[] = {"maxVertices"};
+                result = CheckFields(convex, convexFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                const auto vertices = convex.FindMember("maxVertices");
+                return vertices.IsValid() ? ReadPositiveInteger(vertices, out.ConvexMaxVertices) : SettingsResult::Success;
+            }
+            if (perBone.IsValid())
+            {
+                constexpr const char* perBoneFields[] = {"minWeight"};
+                result = CheckFields(perBone, perBoneFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                return ReadOptionalNumber(perBone.FindMember("minWeight"), out.PerBoneMinWeight);
+            }
+            return SettingsResult::Success;
         }
         SettingsResult ReadUtf8Text(const JsonValue& value, Container::AnsiString& out)
         {
@@ -877,12 +994,17 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
+        result = ReadCollision(root.FindMember("collision"), candidate.Collision);
+        if (result != SettingsResult::Success)
+        {
+            return result;
+        }
         result = CheckMeta(root.FindMember("meta"));
         if (result != SettingsResult::Success)
         {
             return result;
         }
-        for (const char* name : {"material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
+        for (const char* name : {"material", "clip", "audio", "skinnedLod", "surfaceSamples"})
         {
             if (bDocument && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
                 std::strcmp(name, "skinnedLod") == 0 || std::strcmp(name, "surfaceSamples") == 0))

@@ -1043,6 +1043,11 @@ namespace NorvesLib::Core::ResourceIO
                     NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
                         "lod", sidecarPath.c_str());
                 }
+                if (loadedImport.Settings.Collision.Mode != AssetImport::CollisionImportMode::None)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
+                        "collision", sidecarPath.c_str());
+                }
                 const auto transformed = AssetImport::ApplyImportTransform(
                     {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(Rendering::Mesh3DVertex)},
                     vertices.size(), layout, indices, loadedImport.Settings);

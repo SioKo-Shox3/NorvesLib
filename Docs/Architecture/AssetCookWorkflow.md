@@ -80,6 +80,16 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 | `crack` | 同じ位置の頂点を溶接して数えた境界辺が増えたかどうか |
 | `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
 
+`cook_report.json` の `collision` 欄には今回の cook で[モデルに衝突形状を当てはめた結果](#モデルから衝突形状の資産を作る)を記録する。`skipped` の行、衝突形状を作らなかった行、モデル以外の行では `null` になる。
+
+| `collision` 直下の項目 | 意味 |
+|---|---|
+| `mode`、`shape_count` | 指定した形状の種類と、実際に作った形の数 |
+| `shapes` | 形ごとの種類（`kind`）、[3 成分の寸法](NVCOLv0.md#座標と寸法)（`dimensions`）、凸包の頂点数（`convex_vertices`）と平面数（`convex_planes`）、関節名（`joint`、関節がなければ空文字列）を並べた配列 |
+| `solid_volume`、`shape_volume`、`volume_ratio`、`hull_volume_retained`、`milliseconds` | ログ `COLLISION_FIT` と同じ体積、比率、処理時間 |
+
+`cook_report.md` でも形状の種類、数、寸法、凸包の頂点数と平面数、体積、比率、処理時間を確認できる。骨ごとの形に付いた関節名は JSON の `shapes` で確認する。
+
 各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
@@ -542,3 +552,65 @@ AssetCook は取り込み時の変換を適用し、`repair` の指定があれ�
 簡略化前の三角形が使う各頂点から簡略化後の各面への最近点を求め、最短距離との差が `error_absolute` ＋ 対角の長さ × `1e-6` 以内の面で、最近点の法線と UV0 を重心座標で補間します。頂点ごとに元の法線との角度と元の UV0 からの距離を別々に最小化し、それぞれ全頂点での最大値を報告します（元の法線がゼロなら角度の集計から除き、補間後の法線がゼロなら 180 度とします）。
 
 成分と辺を数えるときは、UV の継ぎ目でも同じ位置の頂点を溶接して扱います。境界辺が増えると、亀裂が生じた可能性を示す警告 `MESH_SIMPLIFY_CRACK` に `asset`、`boundary_edges_in`、`boundary_edges_out` が出ます。この警告だけで cook が失敗することはありません。
+
+### モデルから衝突形状の資産を作る
+
+たとえば `model.glb` に箱を当てはめるには、モデルの隣に取り込み設定ファイル（sidecar）`model.glb.import.json` を置きます。次の設定を書いてモデルを cook してください。
+
+```json
+{"version": 1, "collision": {"mode": "box", "box": {"yawOnly": true}}}
+```
+
+この例では箱の回転を上下方向の軸の周りに限ります。形状の種類と設定値は [ImportSettings.md の「collision 節」](ImportSettings.md#collision-節) を参照してください。`collision` を省くか、空のオブジェクトにするか、`mode` を `none` にすると衝突形状を作りません。実行時にソースを直接読み込む場合も作りません。
+
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめます。骨格つきのモデルでは、メッシュを骨格に結び付けたときの姿勢（バインド姿勢）で、LOD を追加する前に形を当てはめます。
+
+#### 出力先とマニフェスト
+
+衝突形状はモデルとは別のパッケージに保存します。一括 cook では出力 1 件につきパッケージを 1 個ずつ管理します。パッケージを分けておくと、単体の増分 cook では衝突形状だけを更新するときにモデルのパッケージを書き換えずに済みます。
+
+| cook の方法 | 衝突形状のパッケージ | エントリ名（`entry_name`） |
+|---|---|---|
+| 静的モデル（単体・`--asset-set`） | `<モデルのパッケージ>.collision.nvpkg` | `__collision__` |
+| `--asset-set` の骨格つきモデル（`nvskel.v1.skinmesh.pnujiw.u32`） | `<メッシュのパッケージ>.collision.nvpk` | `__collision__` |
+| `--rig-split` | 骨格・メッシュ・クリップと同じ `Cooked/Rigs/` に `<source_hash>-<cooked_hash>-4.nvpk` | `<--logical の値>.skinmesh.collision` |
+
+静的モデルと `--asset-set` の骨格つきモデルでは、拡張子を含むパッケージ名の末尾に表の接尾辞を付けます。マニフェストにはメッシュの論理パスに `.collision` を付けた行が加わります。次はその行から種類と形式を示す 3 項目を抜き出した例です。
+
+```json
+{"kind": "collision", "format": "nvcol.v0.shapes", "entry_type": "Col0"}
+```
+
+`Scripts/CookAssets.ps1` が読む一覧（`textures`・`models`・`worlds`）では、`package_name` の末尾に `.collision.nvpkg` と `.img<番号>.nvpkg` は使えません。
+これらはモデルから自動で作る衝突形状と埋め込み画像のパッケージに使うため、`collision` 節の有無にかかわらず、その項目を焼く前に処理が止まります。
+
+#### 設定を変えて再度 cook する
+
+静的モデルの単体 cook で `--skip-if-unchanged` を付けると、モデルと衝突形状を別々に判定します。既存の sidecar で `collision` だけを変更した場合は衝突形状だけを作り直します。衝突形状を無効にすると、マニフェストから古い行を取り除きます。パッケージのファイルは残ります。
+
+静的モデルに初めて sidecar を追加するときは、衝突形状だけを指定してもモデルの `source_hash` が一度変わります。設定ファイルの有無も判定に使うためです。
+
+`--asset-set` は入力一覧の行ごとに変更を判定します。既存の `collision` 節の値だけを変更しても、その行の出力をすべて作り直します。モデルの中身と `source_hash` は変わりません。骨格つきのモデルで節を空にする場合の扱いは [collision 節](ImportSettings.md#collision-節) を参照してください。
+
+`--asset-set` で `collision` 節を外して cook すると、マニフェストと cook の記録から衝突形状の行が消えますが、パッケージのファイルは残ります。そのまま節を書き戻すと、`new_output_requires_absence` で cook が止まります。[CookManagedUpdate.cpp](../../Tools/AssetCook/CookManagedUpdate.cpp) で記録にないファイルの上書きを防いでいるためです。上の表で出力先を確認し、**残っている衝突形状のパッケージだけを削除してから、もう一度 cook してください。**
+
+#### 当てはめの結果とエラー
+
+当てはめに成功すると、標準エラー出力に `COLLISION_FIT` が 1 行出ます。一括 cook では[レポート](#一括-cook-のレポート)にも結果が残ります。該当するモデルの行で `collision` 欄を確認してください。
+
+| 項目 | 意味 |
+|---|---|
+| `asset`、`mode`、`shapes` | 衝突形状の論理パス、指定した種類、実際に作った形の数 |
+| `dimensions` | 形ごとに `;` で区切った値。`box` は X・Y・Z 各辺の長さの半分、`sphere` は半径、`capsule` は半径と両端の半球の中心間距離の半分、`convex` は頂点数と平面数 |
+| `solid_volume` | メッシュを小さな立方体に区切って見積もった中身の体積 |
+| `shape_volume` | 当てはめた形の体積の合計。重なった部分も形ごとに数える |
+| `volume_ratio` | `solid_volume` を `shape_volume` で割った値。分母が 0 なら 0 |
+| `hull_volume_retained` | 凸包の頂点を減らした後の体積を減らす前の体積で割った値。上限は 1。凸包以外では 1 |
+| `milliseconds` | 形の当てはめから [NVCOL v0](NVCOLv0.md) の書き出しと読み戻しの確認までにかかった時間（ミリ秒） |
+
+次の場合は cook が失敗します。
+
+- 静的モデルに `per_bone_capsules` を指定した場合は、骨格を使わない形状を選んでください。
+- 旧 NVSKEL（v0）で衝突形状を指定した場合は、`--rig-split` または `--asset-set` の骨格つきモデル（v1）を使ってください。
+- 平らなメッシュで凸包がつぶれる場合は、`convex` から `box` などに変えてください。
+- 骨ごとの形が一つも作れない場合は、`perBone.minWeight` を下げてください。

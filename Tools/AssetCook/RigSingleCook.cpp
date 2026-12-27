@@ -186,11 +186,13 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 if (outSkeletal)
                 {
                     *outSkeletal = {.bDecodeAttempted = true, .DecodeStatus = 0, .Report = result.DecodeReport};
+                    outSkeletal->bHasCollision = result.Collision.bRequested;
+                    outSkeletal->Collision = std::move(result.Collision.Report);
                 }
             }
             hash = result.SourceHash;
             images = std::move(result.TexturePlans);
-            // primaryを常に先頭にし、derived roleと画像を安定順に並べる。
+            // 主のメッシュ、骨格、クリップ、衝突形状、画像の順に並べる。
             entries.push_back(std::move(result.Mesh));
             entries.push_back(std::move(result.Skeleton));
             entries.push_back(std::move(result.Bank));
@@ -215,6 +217,18 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 {
                     return false;
                 }
+            }
+            if (result.Collision.bRequested)
+            {
+                auto& r = result.CollisionEntry.Reference;
+                r.EntryName = "__collision__";
+                auto package = request.PackagePath;
+                package += ".collision.nvpk";
+                if (!MakeCachePackagePath(package, request.ManifestPath.parent_path(), r.CookedPackage, error))
+                {
+                    return false;
+                }
+                entries.push_back(std::move(result.CollisionEntry));
             }
         }
         else
@@ -422,10 +436,13 @@ namespace NorvesLib::Tools::AssetCook::Detail
         for (auto& entry : entries)
         {
             auto& r = entry.Reference;
-            r.SourceHash = hash;
-            r.SourceHashHex = A::FormatAssetHashHex(hash);
+            if (r.Kind != A::AssetKind::Collision)
+            {
+                r.SourceHash = hash;
+                r.SourceHashHex = A::FormatAssetHashHex(hash);
+                r.CookedVersion = 1;
+            }
             r.Variant = request.Variant;
-            r.CookedVersion = 1;
             r.EntryTypeText = A::FormatAssetPackageFourCCText(r.EntryType);
             if (!bInventoryOnly)
             {

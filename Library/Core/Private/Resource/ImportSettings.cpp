@@ -8,6 +8,44 @@
 
 namespace NorvesLib::Core::AssetImport
 {
+    namespace
+    {
+        bool IsCollisionRatioValid(double value) noexcept
+        {
+            return value > 0.0 && value <= 1.0 &&
+                static_cast<float>(value) > 0.0f && static_cast<float>(value) <= 1.0f;
+        }
+
+        bool IsCollisionValid(const CollisionImportSettings& settings) noexcept
+        {
+            using Mode = CollisionImportMode;
+            const auto mode = settings.Mode;
+            const double weight = settings.PerBoneMinWeight;
+            if (mode > Mode::PerBoneCapsules || settings.CapsuleAxis > CollisionImportCapsuleAxis::Pca ||
+                (settings.bBoxYawOnly && settings.bBoxAabb) ||
+                !IsCollisionRatioValid(settings.CapsuleRadiusPercentile) ||
+                !IsCollisionRatioValid(settings.CompoundMinVolumeRatio) ||
+                settings.CompoundMaxParts < 1 || settings.CompoundMaxParts > 32 ||
+                settings.ConvexMaxVertices < 4 || settings.ConvexMaxVertices > 256 ||
+                !std::isfinite(weight) || weight < 0.0 || weight >= 1.0 ||
+                static_cast<float>(weight) < 0.0f || static_cast<float>(weight) >= 1.0f)
+            {
+                return false;
+            }
+
+            // 骨ごとのカプセルでは capsule 欄のうち半径の割合だけを使う。
+            constexpr CollisionImportSettings defaults;
+            return (mode == Mode::Box || (!settings.bBoxYawOnly && !settings.bBoxAabb)) &&
+                (mode == Mode::Capsule || settings.CapsuleAxis == defaults.CapsuleAxis) &&
+                (mode == Mode::Capsule || mode == Mode::PerBoneCapsules ||
+                    settings.CapsuleRadiusPercentile == defaults.CapsuleRadiusPercentile) &&
+                (mode == Mode::Compound || (settings.CompoundMaxParts == defaults.CompoundMaxParts &&
+                    settings.CompoundMinVolumeRatio == defaults.CompoundMinVolumeRatio)) &&
+                (mode == Mode::Convex || settings.ConvexMaxVertices == defaults.ConvexMaxVertices) &&
+                (mode == Mode::PerBoneCapsules || settings.PerBoneMinWeight == defaults.PerBoneMinWeight);
+        }
+    }
+
     SettingsResult ValidateSettings(const ImportSettings& settings) noexcept
     {
         if (!std::isfinite(settings.Scale) || settings.Scale <= 0 ||
@@ -49,6 +87,10 @@ namespace NorvesLib::Core::AssetImport
             }
         }
         else if (repair.MaxComponentTriangles != 0 || repair.MaxComponentAreaRatio != 0.0)
+        {
+            return SettingsResult::InvalidValue;
+        }
+        if (!IsCollisionValid(settings.Collision))
         {
             return SettingsResult::InvalidValue;
         }
@@ -180,6 +222,49 @@ namespace NorvesLib::Core::AssetImport
             }
             return hash;
         }
+    }
+
+    Container::VariableArray<uint8_t> EncodeCanonicalCollisionSettings(const CollisionImportSettings& settings)
+    {
+        Container::VariableArray<uint8_t> result;
+        if (settings.Mode == CollisionImportMode::None)
+        {
+            return result;
+        }
+        CanonicalSettingsWriter writer{result};
+        writer.Append(CollisionImportSettingsCanonicalVersion, 4);
+        writer.Append(static_cast<uint8_t>(settings.Mode), 1);
+        switch (settings.Mode)
+        {
+        case CollisionImportMode::Box:
+            writer.Append(settings.bBoxYawOnly ? 1 : 0, 1);
+            writer.Append(settings.bBoxAabb ? 1 : 0, 1);
+            break;
+        case CollisionImportMode::Capsule:
+            writer.Append(static_cast<uint8_t>(settings.CapsuleAxis), 1);
+            writer.AppendDouble(settings.CapsuleRadiusPercentile);
+            break;
+        case CollisionImportMode::Convex:
+            writer.Append(settings.ConvexMaxVertices, 4);
+            break;
+        case CollisionImportMode::Compound:
+            writer.Append(settings.CompoundMaxParts, 4);
+            writer.AppendDouble(settings.CompoundMinVolumeRatio);
+            break;
+        case CollisionImportMode::PerBoneCapsules:
+            writer.AppendDouble(settings.CapsuleRadiusPercentile);
+            writer.AppendDouble(settings.PerBoneMinWeight);
+            break;
+        case CollisionImportMode::Sphere:
+        case CollisionImportMode::None:
+            break;
+        }
+        return result;
+    }
+
+    uint64_t AppendCollisionImportSettingsHash(uint64_t hash, const CollisionImportSettings& settings)
+    {
+        return AppendCanonicalSettingsHash(hash, EncodeCanonicalCollisionSettings(settings));
     }
 
     Container::VariableArray<uint8_t> EncodeCanonicalClipSettings(const ClipImportSettings& settings)
