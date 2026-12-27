@@ -11762,7 +11762,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。`TextureAssetSetCli.cpp:44-49` の `reject` は、理由に必ず `texture_asset_set: ` を付ける。一方 `TextureAssetSetCook.cpp` の `Fail`（33 行）と `InvalidSpecField`（252 行）も同じ接頭辞を付けた理由を返すので、`kind` の誤りに限らず、spec の欄の誤り・JSON の構文の誤り・パスの誤りのすべてで二重になる。generators のパスの解決で `ResolveTextureCliPath` が失敗すると、`TextureAssetSetCook.cpp:461` がもう 1 回足すので三重になる。材質が参照する元画像のパスが `C:foo.png` のような形のときは、文の途中にもう 1 回出る。`Docs/Architecture/TextureAssetSetSpec.md` は接頭辞が 1 回の表示を例に書いているので、文書は直さなくてよい。この表示を読み取っているスクリプトは無い。`G17-GR97-COOK-INPUT-P1` と `G17-GR97-MANIFEST-P1` は同じファイルの別の不具合（レポートを保存できなかったときの案内）を直すタスクで、重複ではない。試験は作らない・回さない。
 
 ## G17-GR81-COOK-ENTRY-P1: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<ソース>.import.json`）だけを変えたときも、そのモデルを焼き直すようにする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の models の処理で、`generate` を持たない項目について、`source_path` の全名に `.import.json` を付けたファイル（例: `Dog.glb` なら `Dog.glb.import.json`）があれば、そのパスを変更の検出に使う並び（`$stampTexts`）の最後、`extra_sources` の後ろに足す。これで取り込み設定を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでそのモデルが焼き直される。`-CheckStamps` でも `stale` と出る。
   (2) 取り込み設定が無い項目では、空の要素も含めて何も足さない。印の元の文字列は今と同じままにし、既存のモデルを焼き直させない。`-SourceTexts` は変えず、取り込み設定が無いことを `COOK_ASSETS missing=` に数えない。
   (3) `generate` を持つ項目（起動画面の球・地形の区画）と、textures・worlds の印は変えない。AssetCook はこれらの項目で取り込み設定を読まない。
