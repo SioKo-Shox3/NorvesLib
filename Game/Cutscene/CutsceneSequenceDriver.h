@@ -9,7 +9,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Cinematic/CutsceneSequencePlan.h"
-#include "Cinematic/RasterAccumulationPlan.h"
+#include "Cutscene/CutsceneRasterSequence.h"
 #include "Debug/CaptureSettle.h"
 #endif
 
@@ -76,14 +76,15 @@ namespace Game::Cutscene
 
         /// CutsceneMode の DrivePlayer から毎フレーム呼び、準備と再生を進める。
         void DrivePlayer(NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime);
-        /// 描画前に読み込みの状態を確認する。
+        /// 描画前に読み込みの状態を確認し、ラスタの試料を撮る刻みでは撮影を要求する。
         void OnPreRender(NorvesLib::Core::Rendering::RenderWorld& renderWorld);
-        /// 描画後に撮影の要求と結果の受け取り、保存、終了の要求を行う。
+        /// 描画後に撮影結果を受け取り、保存と終了の判定を行う。
         void OnPostRender(NorvesLib::Core::Rendering::RenderWorld& renderWorld);
 
 #if NORVES_BUILD_DEVELOPMENT
     private:
-        enum class Phase : uint8_t { Disabled, Start, Preparing, Settling, Preroll, Advance, Capturing, Done, Failed };
+        friend class CutsceneRasterSequence;
+        enum class Phase : uint8_t { Disabled, Start, Preparing, Settling, Raster, Preroll, Advance, Capturing, Done, Failed };
 
         void Start(const NorvesLib::Modules::Cinematic::CutscenePlayer& player);
         void RequestCapture(NorvesLib::Core::Rendering::RenderWorld& renderWorld, uint32_t minimumSamples);
@@ -93,6 +94,7 @@ namespace Game::Cutscene
         Phase m_Phase = Phase::Disabled;
         NorvesLib::Modules::Cinematic::CutsceneSequencePlan m_Plan;
         NorvesLib::Modules::Cinematic::RasterAccumulationPlan m_RasterPlan;
+        CutsceneRasterSequence m_Raster;
         CutsceneSequenceManifest m_Manifest;
         CutsceneSequenceTiming m_Timing;
         Debug::CaptureSettle m_Settle;

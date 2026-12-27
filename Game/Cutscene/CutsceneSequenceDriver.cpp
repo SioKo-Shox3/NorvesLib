@@ -485,6 +485,13 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::Fail(const char* reason, const char* message)
     {
+        if (m_Phase == Phase::Raster)
+        {
+            if (auto* director = FindDirector())
+            {
+                director->ClearAccumulationSample();
+            }
+        }
         m_Phase = Phase::Failed;
         LOG_ERROR("CUTSCENE_SEQUENCE stage=failed reason=%s frame=%lld %s", reason, m_Frame, message);
         if (Engine::GEngine)
@@ -495,7 +502,8 @@ namespace Game::Cutscene
     {
         if (!Engine::GEngine)
             return Fail("no_engine", "エンジンを取得できません。");
-        Engine::GEngine->GetWorld().SetRenderInterpolationAllowed(false);
+        const bool bRaster = m_Manifest.Mode == CutsceneSequenceMode::Raster;
+        Engine::GEngine->GetWorld().SetRenderInterpolationAllowed(bRaster);
 
         String error;
         if (!Cinematic::CutsceneSequencePlan::TryCreate(player.GetTimeline(), 0, m_Plan, &error))
@@ -509,7 +517,6 @@ namespace Game::Cutscene
             return Fail("frame_overflow", "フレーム番号が EXR に書き出せる上限を超えています。");
 
         const uint32_t fps = m_Plan.GetFrameRate();
-        const bool bRaster = m_Manifest.Mode == CutsceneSequenceMode::Raster;
         if (bRaster)
         {
             if (m_Manifest.Shutter.empty())
@@ -554,13 +561,14 @@ namespace Game::Cutscene
         {
             return failMismatch("--fixed-frame-dt");
         }
-        if (bRaster)
+        if (!bRaster)
         {
-            return Fail("raster_unavailable", "ラスタ描画での連番の書き出しはまだ使えません。");
+            const double duration = m_Timing.FrameDurationNumerator / m_Timing.FrameDurationDenominator;
+            if (std::abs(duration * fps - 1.0) > 1.0e-9)
+            {
+                return failMismatch("--path-tracing-frame-duration");
+            }
         }
-        const double duration = m_Timing.FrameDurationNumerator / m_Timing.FrameDurationDenominator;
-        if (std::abs(duration * fps - 1.0) > 1.0e-9)
-            return failMismatch("--path-tracing-frame-duration");
 
         auto& directory = m_Manifest.OutputDirectory;
         if (!Platform::IsAbsolutePath(directory))
@@ -575,12 +583,20 @@ namespace Game::Cutscene
         m_Manifest.TicksPerFrame = m_Plan.GetTicksPerFrame();
         m_Plan.CollectCutFrames(range, m_Manifest.CutFrames);
         m_Frame = m_Plan.GetPrerollFrame(range);
-        m_FrameDuration = 1.0f / static_cast<float>(m_Manifest.FrameRate);
+        m_FrameDuration = 1.0f / static_cast<float>(stepsPerSecond);
         const auto delta = Engine::GEngine->GetTimeSystem().GetFrameTimes().Unscaled;
         if (std::abs(delta - m_FrameDuration) > 1.0e-7)
         {
-            LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みがタイムラインの 1 フレームと異なります。 dt=%g fps=%u",
-                        delta, m_Manifest.FrameRate);
+            if (bRaster)
+            {
+                LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みが描画 1 回の長さと異なります。 dt=%g steps_per_second=%u",
+                            delta, stepsPerSecond);
+            }
+            else
+            {
+                LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みがタイムラインの 1 フレームと異なります。 dt=%g fps=%u",
+                            delta, m_Manifest.FrameRate);
+            }
         }
         NorvesLib::Core::Container::StringBuilder cuts;
         for (const auto frame : m_Manifest.CutFrames)
@@ -617,7 +633,7 @@ namespace Game::Cutscene
         if (player.GetState() != State::Playing &&
             !(m_Phase == Phase::Capturing && player.GetState() == State::Finished))
             return Fail("playback_stopped", "書き出し中にカットシーンの再生が止まりました。");
-        if (m_Phase != Phase::Settling && m_Phase != Phase::Advance)
+        if (m_Phase != Phase::Settling && m_Phase != Phase::Advance && m_Phase != Phase::Raster)
             return;
 
         auto* director = FindDirector();
@@ -634,8 +650,18 @@ namespace Game::Cutscene
                 return;
             if (!sought || player.GetState() != State::Playing)
                 return Fail("seek_failed", "先行フレームへ移動できません。");
+            if (m_Manifest.Mode == CutsceneSequenceMode::Raster)
+            {
+                m_Phase = Phase::Raster;
+                m_Frame = m_Manifest.FirstFrame;
+                return m_Raster.DrivePlayer(*this, player, *director);
+            }
             director->SetSequenceFrame(1, m_FrameDuration);
             m_Phase = Phase::Preroll;
+        }
+        else if (m_Phase == Phase::Raster)
+        {
+            return m_Raster.DrivePlayer(*this, player, *director);
         }
         else
         {
@@ -654,6 +680,10 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::OnPreRender(Rendering::RenderWorld& renderWorld)
     {
+        if (m_Manifest.Mode == CutsceneSequenceMode::Raster && m_Phase != Phase::Failed && m_Phase != Phase::Done)
+        {
+            m_Raster.OnPreRender(*this, renderWorld);
+        }
         if (m_Phase == Phase::Settling && renderWorld.IsInitialized())
             m_Settle.OnPreRender(renderWorld, false);
     }
@@ -726,6 +756,21 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::OnPostRender(Rendering::RenderWorld& renderWorld)
     {
+        if (m_Manifest.Mode == CutsceneSequenceMode::Raster && m_Phase != Phase::Failed && m_Phase != Phase::Done)
+        {
+            m_Raster.OnPostRender(*this, renderWorld);
+            if (m_Phase == Phase::Done)
+            {
+                if (auto* director = FindDirector())
+                {
+                    director->ClearAccumulationSample();
+                }
+                LOG_INFO("CUTSCENE_SEQUENCE stage=done frames=%lld out=%s",
+                         m_Manifest.LastFrame - m_Manifest.FirstFrame + 1, m_Manifest.OutputDirectory.c_str());
+                Engine::GEngine->RequestExit(0);
+                return;
+            }
+        }
         if (m_Phase == Phase::Settling && renderWorld.IsInitialized())
         {
             m_bSettled = m_Settle.OnPostRender(renderWorld, false, renderWorld.GetRenderedFrameCount(),
