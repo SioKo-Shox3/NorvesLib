@@ -21173,3 +21173,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 反復 3 に書いた「停止して再開すると、相手が入り直すまで雨を防がない」という限界は無くなった。停止中に固定ステップが進んだ場合は、再開後の最初の固定ステップで重なりが見つかってから効く。
   - 採った判断: 物理の組の作り方と通知の出し方は変えず、読み取り専用の口だけを足した（`paths` の外の `Library/Modules/Physics` の 4 ファイル）。コライダーの形を外から読む口が無く、既存の照会では重なりを取り直せないため。
   - 要起票: World に入る前の Entity に `Entity::AddComponent` で付けてから World に加えると、`BeginPlay` が初期化済みですぐ戻り、World への登録が行われない部品がほかに 9 つある（`FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component`。コードを追って確かめた。実行はしていない）。
+- U8 毛の編集画面の濡れ度のスライダーを、選択したスキンに確実に届くように直す: 着地(直し 0 回)

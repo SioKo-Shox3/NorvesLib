@@ -57,6 +57,18 @@ namespace Game::GameModes
             return skins;
         }
 
+        // TickFurCoat が濡れ度を渡すのは、持ち主の最初のスキンだけ。
+        Component::FurCoatComponent* FindActiveCoatForSkin(const Skin& skin)
+        {
+            const auto* owner = skin.GetOwner();
+            if (!owner || !owner->IsActiveInHierarchy() || skin.IsPendingDestroy() || owner->GetComponent<Skin>() != &skin)
+            {
+                return nullptr;
+            }
+            auto* coat = owner->GetComponent<Component::FurCoatComponent>();
+            return coat && !coat->IsPendingDestroy() && coat->IsEnabled() ? coat : nullptr;
+        }
+
         AnsiString SkinLabel(const Skin& skin)
         {
             char id[48];
@@ -420,14 +432,12 @@ namespace Game::GameModes
         }
 
         DrawSlot(*selected, material);
-        auto* owner = selected->GetOwner();
-        auto* coat = owner ? owner->GetComponent<Component::FurCoatComponent>() : nullptr;
-        if (coat && !coat->IsPendingDestroy())
+        if (auto* coat = FindActiveCoatForSkin(*selected))
         {
-            const auto rememberWetness = [this, owner, coat]()
+            const auto rememberWetness = [this, coat]()
             {
                 m_OriginalCoatWetness.try_emplace(coat->GetComponentId(),
-                    CoatWetness{owner->GetObjectId(), coat->GetWetness(), coat->IsWetnessFrozen()});
+                    CoatWetness{coat->GetOwnerId(), coat->GetWetness(), coat->IsWetnessFrozen()});
             };
             float wetness = coat->GetWetness();
             if (ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
@@ -435,6 +445,8 @@ namespace Game::GameModes
                 rememberWetness();
                 coat->SetWetness(wetness);
                 coat->SetWetnessFrozen(true);
+                // ポーズ中は TickFurCoat が動かないので、ここでスキンにも渡す。
+                selected->SetFurWetness(coat->GetWetness());
             }
             if (ImGui::Button("時間で変える"))
             {
@@ -622,6 +634,10 @@ namespace Game::GameModes
             {
                 coat->SetWetness(original.Wetness);
                 coat->SetWetnessFrozen(original.bFrozen);
+                if (auto* skin = owner->GetComponent<Skin>(); skin && FindActiveCoatForSkin(*skin) == coat)
+                {
+                    skin->SetFurWetness(coat->GetWetness());
+                }
             }
         }
         m_Slots.clear();

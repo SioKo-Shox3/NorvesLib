@@ -109,7 +109,7 @@ Length の R、Flow の RG、DensityClump の RG、Region の R を読み、未�
 
 ### 濡れ度の時間変化
 
-毎 Tick、`PostPhysics` で `FurCoatComponent` が同じ Entity のスキンに `W` を渡す。濡れ度を固定していなければ、渡す前に `AdvanceCoatWetness` で `W` を更新する。スキンがないときや毛の力を計算できないときも濡れ度は進む。更新に失敗したときは直前の値を使う。
+毎 Tick、`PostPhysics` で `FurCoatComponent` が同じ Entity の最初のスキンに `W` を渡す。濡れ度を固定していなければ、渡す前に `AdvanceCoatWetness` で `W` を更新する。スキンがないときや毛の力を計算できないときも濡れ度は進む。更新に失敗したときは直前の値を使う。
 
 雨量 `RainRate`（既定 0）、雨の当たり方 `RainExposure`（既定 1）、濡れ度 `W`（既定 0）はいずれも単位のない 0〜1 の値である。当たり方が 0 なら雨は当たらず、1 ならすべて当たる。GameThread で `SetRainRate`、`SetRainExposure`、`SetWetness` に渡す。範囲外の値は 0〜1 に収め、無限大や NaN は無視する。
 
@@ -277,6 +277,8 @@ Game.exe --fur-debug --scene-view=fur-near --fur-wetness=1
 ```
 
 濡れ度を上げたとき、毛が暗く灰に寄り、毛先が束になって短く太く垂れ、ハイライトの帯が細く強くなるかを見る。`W = 0` で乾いた毛の見た目に戻るかも確認する。
+
+「ファー材質の編集」の「濡れ度（試験用）」スライダーは、選んだスキンに有効な `FurCoatComponent` が濡れ度を渡しているときはその部品の濡れ度を、それ以外のときは選んだスキンの `P0` を変更する。ポーズ中でも変更は毛の見た目に反映される。
 
 時間による変化を見るには、`Game.exe --fur-debug --scene-view=fur-near --imgui` で起動し、「ファー材質の編集」の「円筒の毛」を見る。`--fur-wetness` も指定した場合は「濡れ度を固定する」のチェックを外す。
 
