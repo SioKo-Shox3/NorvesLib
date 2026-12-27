@@ -18,6 +18,7 @@ namespace NorvesLib::Modules::Audio::Private
         ParseFailed,
         UnsupportedFormat,
         InvalidPayload,
+        UnsupportedCodec,
     };
 
     // cook 済みを優先し、無ければばらの PCM16 WAV を読む。

@@ -155,10 +155,18 @@ namespace NorvesLib::Modules::Audio::Private
             }
             return result;
         }
-        const auto parsed = Core::Asset::ParseCookedAudio(resolved.Blob);
+        auto parsed = Core::Asset::ParseCookedAudio(resolved.Blob);
+        if (parsed.Status == Core::Asset::CookedAudioParseStatus::UnsupportedCodec)
+        {
+            return AudioClipLoadResult::UnsupportedCodec;
+        }
         if (!parsed.Succeeded())
         {
             return AudioClipLoadResult::ParseFailed;
+        }
+        if (parsed.Audio.Codec != Core::Asset::CookedAudioCodec::Pcm16)
+        {
+            return AudioClipLoadResult::UnsupportedCodec;
         }
         const AudioPcmFormat format{parsed.Audio.SampleRate, parsed.Audio.ChannelCount,
                                     parsed.Audio.BitsPerSample, parsed.Audio.BlockAlignment};
@@ -166,17 +174,11 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return AudioClipLoadResult::UnsupportedFormat;
         }
-        const auto pcm = parsed.Audio.SourceBlob.TryCreateSubBlob(parsed.Audio.PayloadOffset, parsed.Audio.PayloadSize);
-        if (!pcm.IsValid() || pcm.IsEmpty())
-        {
-            return AudioClipLoadResult::InvalidPayload;
-        }
-        auto clip = Core::Container::MakeShared<AudioClipResource>(pcm, format, parsed.Audio.FrameCount);
+        auto clip = Core::Container::MakeShared<AudioClipResource>(std::move(parsed.Audio));
         if (!clip || !clip->IsValid())
         {
             return AudioClipLoadResult::InvalidPayload;
         }
-        clip->SetCookedCategory(parsed.Audio.Category);
         outClip = std::move(clip);
         return AudioClipLoadResult::Success;
     }

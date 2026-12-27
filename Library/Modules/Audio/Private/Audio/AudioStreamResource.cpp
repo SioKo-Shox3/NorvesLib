@@ -1,5 +1,6 @@
 ﻿#include "Audio/AudioStreamResource.h"
 
+#include <cmath>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio
@@ -77,7 +78,7 @@ namespace NorvesLib::Modules::Audio
     {
         return m_Audio.SourceBlob.IsValid() && m_Audio.FormatVersion == Core::Asset::CookedAudioFormatV1::VersionMajor &&
                m_Audio.Codec == Core::Asset::CookedAudioCodec::Vorbis && !GetEncodedBytes().empty() &&
-               m_Format.IsSupported() && m_Audio.TotalFrames != 0 &&
+               m_Format.IsSupported() && m_Audio.TotalFrames != 0 && std::isfinite(m_Audio.GainDb) &&
                (!m_Audio.HasLoop || (m_Audio.LoopStartFrame < m_Audio.LoopEndFrame && m_Audio.LoopEndFrame <= m_Audio.TotalFrames));
     }
 
@@ -116,9 +117,19 @@ namespace NorvesLib::Modules::Audio
         return m_Audio.LoopEndFrame;
     }
 
+    float AudioStreamResource::GetGainDb() const noexcept
+    {
+        return m_Audio.GainDb;
+    }
+
     Core::Asset::CookedAudioCategory AudioStreamResource::GetCookedCategory() const noexcept
     {
         return m_Audio.Category;
+    }
+
+    const Core::Asset::CookedAudioData& AudioStreamResource::GetCookedAudio() const noexcept
+    {
+        return m_Audio;
     }
 
     const Core::Asset::AssetBlob& AudioStreamResource::GetSourceBlob() const noexcept
