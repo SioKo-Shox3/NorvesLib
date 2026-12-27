@@ -41,7 +41,7 @@ python -B Scripts/Blender/pipeline.py --config Scripts/Blender/configs/bake_fixt
 
 `--dry-run` は設定を検査した後、選択した各段を `PIPELINE_STAGE index=<番号> name=<段> argv=<JSON配列>` として表示する。段の実行、ファイルの存在などの事前確認、出力や記録の作成はしない。
 
-通常実行では入力と仕様、選択した段のスクリプトと実行ファイルの存在を確認する。`rebuild` では `rebuild.base`、ウェイトの転送時は `weights.donor`、`bake` では指定した `bake.low` と `bake.profile` のファイルも確認する。`cook` は出力先が既にあると起動しない。開始時と終了時に `PIPELINE_STAGE`、記録後に `PIPELINE_RESULT` を出す。`status` は開始時 `start`、終了時 `ok` または `failed`。
+通常実行では入力と仕様、選択した段のスクリプトと実行ファイルの存在を確認する。出力フォルダを作る前に、全体の記録先と、選択した Blender の各段の記録先も確認する。`rebuild` では `rebuild.base`、ウェイトの転送時は `weights.donor`、`bake` では指定した `bake.low` と `bake.profile` のファイルも確認する。`cook` は出力先が既にあると起動しない。開始時と終了時に `PIPELINE_STAGE`、記録後に `PIPELINE_RESULT` を出す。`status` は開始時 `start`、終了時 `ok` または `failed`。
 
 `pipeline.py` の終了コードは成功 0、事前確認・処理・記録の失敗 1、引数や設定の誤り 2。`--help` は 0。各 Blender 段の終了コードは成功 0、処理の失敗またはしきい値の超過 1、設定の誤り 2。
 
@@ -277,7 +277,9 @@ RIG_RESULT status=<ok|fail> errors=<n> warnings=<n>
 
 `pipeline.py` は `<out>/record.json` に `record_version`（1）、`logical`、`spec`、`input`、`stages`、`status` を書く。`spec` と `input` は上記のファイルまたはディレクトリの記録。`stages` の各要素の鍵は `name`、`kind`、`argv`、`exit_code`、`inputs`、`config_sha256`、`outputs`、`blender_version`。`kind` は `blender`・`python`・`assetcook`。Blender の `config_sha256` は設定 JSON、他の段は `argv` の JSON のハッシュである。Blender の版と `outputs` はその段が書いた記録から読み、記録があり `outputs` がなければ、主出力が存在する場合に主出力の記録を使う。Blender 以外の段も主出力が存在する場合に主出力の記録を使い、版は `null`。段の共通入口は存在する入出力だけを記録する。パイプライン自体は主出力の不存在を失敗として扱わず、子の `exit_code` が 0 なら `outputs` が空でも成功し得る。各段の `status` 欄はなく、子プロセスの終了コードを `exit_code` に記録する。全体の `status` は `ok` または `failed`。
 
-Blender の段の記録 `<out>/<stage>/record.json` は段の起動前に消す。段が記録を書く前に失敗するなど、記録がない場合は、その段の `outputs` は空、`blender_version` は `null` となる。
+`<out>/record.json` または選択した Blender の段の `<out>/<stage>/record.json` が既にある場合は、シンボリックリンクでない通常のファイルで、JSON オブジェクトの `record_version` が整数の `1` であることを確認する。全体の記録では `stages` が配列で、段の記録では `stage` がその段の名前と一致する必要がある。どれか一つでも確認できなければ、記録を消したり書いたりせず、段を起動する前に終了する。
+
+事前確認を通ると、Blender の各段を起動する直前にその段の古い記録を消す。段が記録を書く前に失敗するなど、記録がない場合は、その段の `outputs` は空、`blender_version` は `null` となる。
 
 ファイル入力のハッシュは指定ファイル自体のものなので、外部 `.bin` などの参照ファイルは含まれない。事前確認が失敗した場合はパイプラインの記録を作らない。
 

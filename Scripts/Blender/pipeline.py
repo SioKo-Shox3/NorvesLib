@@ -16,7 +16,9 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -142,6 +144,11 @@ def read_config(path: str) -> dict:
     return config
 
 
+def pipeline_record_path(out: str, stage: Stage | None = None) -> str:
+    directory = out if stage is None else os.path.join(out, stage.name)
+    return absolute_path(os.path.join(directory, "record.json"))
+
+
 def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[Invocation]:
     invocations = []
     current_input = args.input
@@ -156,7 +163,7 @@ def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[In
                 "input": current_input,
                 "output": output,
                 "spec": args.spec,
-                "record": absolute_path(os.path.join(args.out, stage.name, "record.json")),
+                "record": pipeline_record_path(args.out, stage),
                 "settings": settings.get(stage.name, {}),
             }
             argv = [
@@ -202,8 +209,47 @@ def make_invocations(args, stages: tuple[Stage, ...], settings: dict) -> list[In
     return invocations
 
 
+def can_write_record(path: str, stage: Stage | None) -> bool:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        # Windows では途中にファイルがあっても FileNotFoundError になる場合がある。
+        for parent in Path(path).parents:
+            if os.path.lexists(parent):
+                return parent.is_dir()
+        return False
+    except OSError:
+        return False
+
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    try:
+        record = common.read_json(path)
+    except (OSError, ValueError, RecursionError):
+        return False
+
+    if not isinstance(record, dict):
+        return False
+    version = record.get("record_version")
+    if type(version) is not int or version != 1:
+        return False
+    if stage is None:
+        return isinstance(record.get("stages"), list)
+    return record.get("stage") == stage.name
+
+
 def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
     errors = []
+
+    def check_record(stage: Stage | None = None) -> None:
+        path = pipeline_record_path(args.out, stage)
+        if not can_write_record(path, stage):
+            errors.append(
+                f"{path} がこの道具の書いた記録かどうかを確認できません。"
+                "別の --out を選ぶか、そのファイルを退けてください。"
+            )
+
+    check_record()
     if not (os.path.isfile(args.input) or os.path.isdir(args.input)):
         errors.append(f"入力の資産がありません: {args.input}")
     if not os.path.isfile(args.spec):
@@ -212,6 +258,7 @@ def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
     for invocation in invocations:
         stage = invocation.stage
         if stage.kind == "blender":
+            check_record(stage)
             script = absolute_path(os.path.join(common.SCRIPT_DIR, stage.script))
             if not os.path.isfile(script):
                 errors.append(f"{stage.name} 段のスクリプトがまだありません: {script}")
@@ -276,7 +323,7 @@ def run_pipeline(args, invocations: list[Invocation], settings: dict) -> int:
             stage_input = common.path_entry(invocation.input_path)
             os.makedirs(os.path.dirname(invocation.output_path), exist_ok=True)
             if stage.kind == "blender":
-                version_path = absolute_path(os.path.join(args.out, stage.name, "record.json"))
+                version_path = pipeline_record_path(args.out, stage)
                 try:
                     os.remove(version_path)
                 except FileNotFoundError:
@@ -339,7 +386,7 @@ def run_pipeline(args, invocations: list[Invocation], settings: dict) -> int:
             break
 
     record["status"] = "ok" if succeeded else "failed"
-    record_path = absolute_path(os.path.join(args.out, "record.json"))
+    record_path = pipeline_record_path(args.out)
     try:
         common.write_json(record_path, record)
     except OSError as error:

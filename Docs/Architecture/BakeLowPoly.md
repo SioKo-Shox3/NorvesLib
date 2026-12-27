@@ -53,6 +53,8 @@ blender --background --factory-startup --python-exit-code 1 --python Scripts/Ble
 
 `pipeline.py` はさらに `<out>/record.json` に全体の結果、起動引数、子プロセスの終了コード、段の出力一覧などを記録する。
 
+`pipeline.py` は Blender の起動前に、全体の記録先 `<out>/record.json` と `bake` 段の記録先 `<out>/bake/record.json` を確認する。既存のファイルが[記録の形式](BlenderRigPipeline.md#記録)に合わない場合や、記録先がシンボリックリンクやフォルダの場合は、どちらの記録も消さず、書き込まずに終了する。書きかけで壊れた古い `record.json` も自動では消さないので、別の `--out` を選ぶか、該当するファイルを退けてから実行し直す。
+
 ## bake の設定
 
 `Scripts/Blender/bake_core.py` の `BAKE_FIELDS` にある欄を `settings.bake` に指定する。数値は有限で、範囲は両端を含む。文字列とパスは空にしない。`null` は指定なしを表す。
