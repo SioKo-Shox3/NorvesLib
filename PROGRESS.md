@@ -21442,3 +21442,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: `--coat-shake-at` があるとき、`--fur-wetness` は最初の濡れ度だけを決めて固定しない。固定したままだと身震いしても濡れ度が変わらないため。
   - `paths` の外で触ったもの: 風の時刻を読む `RenderingCoordinator.h` の取得関数 1 つ、引数を場面へ渡す `Game/GameApplicationHandler.h` と `Game/GameModes/Rendering3DTest` の 4 ファイル、文書 2 つ。
   - 限界: Animator を後から付けたフレームや、部品を再開したフレームより前に始まった窓は受け取れない。途中で部品か Animator を止めると、その窓の残りでは身震いしない。
+- U5 身震いの窓を最初のフレームから受け取り、時刻を割合で合わせ、Shake の開始を遅らせられるようにする: 着地(直し 0 回)

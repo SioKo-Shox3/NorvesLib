@@ -59,7 +59,8 @@ namespace NorvesLib::Core::Component
             return std::isfinite(speed) ? speed : 0.0f;
         }
 
-        constexpr auto kFurCoatTickGroups = TickGroupBit(ETickGroup::PoseFinalize) | TickGroupBit(ETickGroup::PostPhysics);
+        constexpr auto kFurCoatTickGroups = TickGroupBit(ETickGroup::Animation) | TickGroupBit(ETickGroup::PoseFinalize) |
+                                            TickGroupBit(ETickGroup::PostPhysics);
 
         float FixedStepSeconds(const Engine::FixedStepFrameTiming& timing)
         {
@@ -78,7 +79,7 @@ namespace NorvesLib::Core::Component
         struct Event
         {
             uint64_t WindowToken;
-            double OffsetSeconds;
+            double UpdateFraction;
             bool bBegin;
         };
 
@@ -88,6 +89,8 @@ namespace NorvesLib::Core::Component
         Container::VariableArray<uint64_t> OpenWindows;
         Container::VariableArray<Event> Pending;
         uint64_t TickSerial = 0;
+        uint64_t AnimationTickSerial = 0;
+        double AnimationUpdateSeconds = 0.0;
 
         ShakeSubscription(FurCoatComponent& coat, uint64_t animatorId)
             : Coat(coat), AnimatorId(animatorId)
@@ -139,7 +142,13 @@ namespace NorvesLib::Core::Component
                 return;
             }
             ApplyPreviousTick(Coat.GetOwner());
-            Pending.push_back({event.WindowToken, event.OffsetSeconds, event.Kind == Animation::AnimEventKind::Begin});
+            // 今回の更新前に届く中断の時刻は前回のものなので、今回の区間の始めに反映する。
+            double fraction = 0.0;
+            if (TickSerial != 0 && AnimationTickSerial == TickSerial && event.OffsetSeconds > 0.0)
+            {
+                fraction = AnimationUpdateSeconds > 0.0 ? std::min(event.OffsetSeconds / AnimationUpdateSeconds, 1.0) : 1.0;
+            }
+            Pending.push_back({event.WindowToken, fraction, event.Kind == Animation::AnimEventKind::Begin});
         }
     };
 
@@ -239,12 +248,19 @@ namespace NorvesLib::Core::Component
         return m_bWetnessFrozen;
     }
 
-    void FurCoatComponent::Shake(float durationSeconds)
+    void FurCoatComponent::Shake(float durationSeconds, double delaySeconds)
     {
-        if (std::isfinite(durationSeconds) && durationSeconds > 0.0f)
+        if (!std::isfinite(durationSeconds) || durationSeconds <= 0.0f || !std::isfinite(delaySeconds) || delaySeconds < 0.0)
         {
-            m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, static_cast<double>(durationSeconds));
+            return;
         }
+        if (delaySeconds > 0.0)
+        {
+            m_ShakeDelaySeconds = delaySeconds;
+            m_ScheduledShakeDurationSeconds = durationSeconds;
+            return;
+        }
+        m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, static_cast<double>(durationSeconds));
     }
 
     double FurCoatComponent::GetShakeRemainingSeconds() const
@@ -264,6 +280,17 @@ namespace NorvesLib::Core::Component
             tick.Name = "FurCoat.Update";
             tick.bPrimaryGroupOnly = false;
             tick.Groups = kFurCoatTickGroups;
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::Animation)] = [](Component& component, float)
+            {
+                auto& coat = static_cast<FurCoatComponent&>(component);
+                if (const auto* animator = coat.BindEvents())
+                {
+                    // 配送中に別の購読者が Animator を止めると更新秒数が消えるため、先に記録する。
+                    auto& subscription = *coat.m_ShakeSubscription;
+                    subscription.AnimationUpdateSeconds = animator->GetRootMotionFrame().UpdateSeconds;
+                    subscription.AnimationTickSerial = coat.GetOwner()->GetWorld()->GetTickSerial();
+                }
+            };
             tick.GroupRuns[static_cast<size_t>(ETickGroup::PoseFinalize)] = [](Component& component, float)
             {
                 static_cast<FurCoatComponent&>(component).CapturePreStepPosition();
@@ -277,7 +304,7 @@ namespace NorvesLib::Core::Component
         BindEvents();
     }
 
-    void FurCoatComponent::BindEvents()
+    const AnimatorComponent* FurCoatComponent::BindEvents()
     {
         auto* owner = GetOwner();
         auto* animator = owner && owner->IsActiveInHierarchy() ? owner->GetComponent<AnimatorComponent>() : nullptr;
@@ -285,11 +312,11 @@ namespace NorvesLib::Core::Component
             !animator || !animator->IsActive() || animator->IsPendingDestroy())
         {
             UnbindEvents();
-            return;
+            return nullptr;
         }
         if (m_ShakeSubscription && m_ShakeSubscription->AnimatorId == animator->GetComponentId())
         {
-            return;
+            return animator;
         }
 
         UnbindEvents();
@@ -304,6 +331,7 @@ namespace NorvesLib::Core::Component
             }
         });
         animator->OnEvent.Add(m_ShakeSubscription->Handler);
+        return animator;
     }
 
     void FurCoatComponent::UnbindEvents()
@@ -454,21 +482,44 @@ namespace NorvesLib::Core::Component
             }
         };
 
+        const double end = std::isfinite(dt) && dt > 0.0f ? dt : 0.0;
+        // dt の丸めで、区間の終わりに指定した予約が次の Tick にずれるのを防ぐ。
+        if (end > 0.0 && m_ShakeDelaySeconds > end && m_ShakeDelaySeconds <= std::numeric_limits<float>::max() &&
+            static_cast<float>(m_ShakeDelaySeconds) == dt)
+        {
+            m_ShakeDelaySeconds = end;
+        }
+
         double elapsed = 0.0;
+        const auto advanceTo = [&](double offset)
+        {
+            if (m_ShakeDelaySeconds > 0.0 && m_ShakeDelaySeconds <= offset && std::isfinite(offset))
+            {
+                advance(m_ShakeDelaySeconds - elapsed);
+                elapsed = m_ShakeDelaySeconds;
+                state.ShakeRemainingSeconds = std::max(state.ShakeRemainingSeconds, m_ScheduledShakeDurationSeconds);
+                m_ShakeDelaySeconds = 0.0;
+                m_ScheduledShakeDurationSeconds = 0.0;
+            }
+            advance(offset - elapsed);
+            elapsed = offset;
+        };
+
         if (m_ShakeSubscription)
         {
             auto& subscription = *m_ShakeSubscription;
-            const double end = std::isfinite(dt) && dt > 0.0f ? dt : 0.0;
             for (const auto& event : subscription.Pending)
             {
-                const double offset = std::isnan(event.OffsetSeconds) ? elapsed : std::clamp(event.OffsetSeconds, elapsed, end);
-                advance(offset - elapsed);
+                advanceTo(std::clamp(event.UpdateFraction * end, elapsed, end));
                 subscription.Apply(event, state.ShakeRemainingSeconds);
-                elapsed = offset;
             }
             subscription.Pending.clear();
         }
-        advance(dt - elapsed);
+        advanceTo(dt);
+        if (m_ShakeDelaySeconds > 0.0)
+        {
+            m_ShakeDelaySeconds -= end;
+        }
         Wetness = state.Wetness;
         m_ShakeRemainingSeconds = state.ShakeRemainingSeconds;
         if (!bValid)
@@ -485,10 +536,11 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::TickFurCoat(float dt)
     {
-        BindEvents();
         // スキンの有無や毛の力の計算に関係なく濡れ度と身震いの時間を更新する。
         Entity* owner = GetOwner();
         UpdateWetness(owner, dt);
+        // 配送中に Animator が外れても、受け取った窓を反映してから購読を外す。
+        BindEvents();
         auto* skin = FindSkin(owner);
         if (!skin)
         {
@@ -532,6 +584,8 @@ namespace NorvesLib::Core::Component
     {
         UnbindEvents();
         m_ShakeRemainingSeconds = 0.0;
+        m_ShakeDelaySeconds = 0.0;
+        m_ScheduledShakeDurationSeconds = 0.0;
         m_bWarnedInvalidWetnessInput = false;
         m_Motion = {};
         m_Dynamics = {};

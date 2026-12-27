@@ -10,13 +10,15 @@
 
 namespace NorvesLib::Core::Component
 {
+    class AnimatorComponent;
+
     /// 1 つの Entity に付ける FurCoatComponent は 1 つだけとする。複数付けた場合の動作は定めていない。
     class FurCoatComponent : public Component
     {
         REFLECTION_CLASS(FurCoatComponent, Component)
 
     public:
-        // PoseFinalize と PostPhysics の各群の最後に持ち主の位置を読む。
+        // Animation の最後に Animator の更新時間を、PoseFinalize と PostPhysics の最後に持ち主の位置を読む。
         static constexpr int16_t kTickPriority = INT16_MAX;
 
         FurCoatComponent();
@@ -49,9 +51,11 @@ namespace NorvesLib::Core::Component
         void SetWetnessFrozen(bool frozen);
         bool IsWetnessFrozen() const;
 
-        /// 身震いを始める。有限の正の秒数だけを受け付け、進行中なら残り時間と指定時間の長い方を使う。
-        void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds);
-        /// 身震いの残り時間[s]。アニメーションの Shake の窓が開いている間は正の無限大、停止中は 0。
+        /// 次の濡れ度の更新区間の始めから delaySeconds 秒後に身震いを始める。0 なら今すぐ始める。
+        /// 長さは正、待ち時間は 0 以上で、どちらも有限の場合だけ受け付ける。
+        /// 正の待ち時間を指定すると前の予約を置き換える。開始時は残り時間と指定時間の長い方を使う。
+        void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds, double delaySeconds = 0.0);
+        /// 予約を除いた身震いの残り時間[s]。Shake の窓が開いている間は正の無限大、停止中は 0。
         double GetShakeRemainingSeconds() const;
 
         /// シーンに保存する濡れ度。短い刻みで更新しても丸め誤差がたまらないように倍精度で保持する。
@@ -92,7 +96,7 @@ namespace NorvesLib::Core::Component
         struct ShakeSubscription;
 
         void SetDefaults();
-        void BindEvents();
+        const AnimatorComponent* BindEvents();
         void UnbindEvents();
         void CapturePreStepPosition();
         void UpdateWetness(const Entity* owner, float dt);
@@ -102,6 +106,8 @@ namespace NorvesLib::Core::Component
 
         Container::TSharedPtr<ShakeSubscription> m_ShakeSubscription;
         double m_ShakeRemainingSeconds = 0.0;
+        double m_ShakeDelaySeconds = 0.0;
+        double m_ScheduledShakeDurationSeconds = 0.0;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
         bool m_bWetnessFrozen = false;
         bool m_bWarnedInvalidWetnessInput = false;
