@@ -32,16 +32,30 @@ namespace NorvesLib::Core::Component
         PROPERTY(Math::Vector3, Gravity)
         PROPERTY(float, TeleportDistance)
 
+    protected:
+        void OnEcsRowDetaching() override;
+        void OnRemovingFromOwnerOutsideWorld() override;
+
     private:
+        struct MotionHistory
+        {
+            Rendering::FurCoatMotionState FrameMotion;
+            Rendering::FurCoatMotionState FixedMotion;
+            Math::Vector3 FixedAcceleration;
+            Math::Vector3 PreviousPosition;
+            uint64_t PreviousTickSerial = 0;
+        };
+
         void SetDefaults();
+        void CapturePreStepPosition();
         void TickFurCoat(float dt);
-        bool UpdateAcceleration(const Entity& owner, float dt);
+        bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
 
-        Rendering::FurCoatMotionState m_Motion;
+        MotionHistory m_Motion;
         Rendering::FurCoatDynamicsState m_Dynamics;
-        Math::Vector3 m_Acceleration;
-        bool m_bFixedStep = false;
+        Math::Vector3 m_PreStepPosition;
+        uint64_t m_PreStepTickSerial = 0;
         bool m_bWarnedInvalidInput = false;
     };
 }

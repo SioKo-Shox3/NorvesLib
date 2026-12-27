@@ -1,4 +1,4 @@
-﻿// 世界位置[m]の変化から加速度[m/s²]を求め、重力と慣性による毛先の変位を毛の長さに対する比[0, 0.6]で表す。
+﻿// 各区間の移動量[m]と経過時間[s]から加速度[m/s²]を求め、重力と慣性による毛先の変位を毛の長さに対する比[0, 0.6]で表す。
 // 入力加速度が一定なら、ばねの状態は時間[s]の分け方によらず丸め誤差の範囲で一致する。
 // 非有限の入力・状態、負の経過時間、範囲外の設定は拒否し、失敗時は状態も出力も変更しない。
 #pragma once
@@ -27,13 +27,12 @@ namespace NorvesLib::Core::Rendering
         float MaxForce = FurCoatMaxForce;
     };
 
-    /** @brief 世界位置の差分から加速度を求めるための記録。 */
+    /** @brief 移動量と経過時間から次の区間の加速度を求めるための記録。 */
     struct FurCoatMotionState
     {
-        Math::Vector3 PreviousPosition; ///< 前回の位置[m]。
-        Math::Vector3 PreviousVelocity; ///< 前回の速度[m/s]。
-        bool bHasPreviousPosition = false;
-        bool bHasPreviousVelocity = false;
+        Math::Vector3 PendingDisplacement; ///< 経過時間が 0 秒の間にたまった移動量[m]。
+        Math::Vector3 PreviousVelocity;    ///< 前の区間の平均速度[m/s]。
+        float PreviousSeconds = 0.0f;      ///< 前の区間の長さ[s]。0 なら前の速度はない。
     };
 
     /** @brief 加速度を平滑にするばねの状態。 */
@@ -47,13 +46,14 @@ namespace NorvesLib::Core::Rendering
     bool IsValidFurCoatDynamicsParams(const FurCoatDynamicsParams& params);
 
     /**
-     * @brief 世界位置[m]と経過時間[s]から速度[m/s]と加速度[m/s²]を順に求める。
-     * 初回と次の回は加速度を 0 とする。移動距離がしきい値[m]を超えた回も初回として扱う。
-     * 0 秒なら記録を進めず 0 を返し、移動は次の正の時間でまとめて扱う。
-     * 入力や記録が非有限、時間やしきい値が負、速度や加速度が float に収まらない場合は
+     * @brief 区間の移動量[m]と経過時間[s]から平均速度[m/s]を求め、前後の区間の中央の時間差で
+     * 平均速度の差を割って加速度[m/s²]を求める。前の速度がなければ加速度は 0 とする。
+     * 0 秒なら移動量をためて加速度を 0 とし、次に時間が進んだときにまとめて扱う。
+     * その移動距離がしきい値[m]を超えたら記録を初期化し、加速度を 0 とする。
+     * 入力や記録が非有限、時間やしきい値が負、結果が float に収まらない場合は
      * 記録と出力を変えずに false を返す。
      */
-    bool SampleFurCoatAcceleration(const Math::Vector3& position, float deltaSeconds, float teleportDistanceMeters,
+    bool SampleFurCoatAcceleration(const Math::Vector3& displacement, float deltaSeconds, float teleportDistanceMeters,
                                    FurCoatMotionState& inOutState, Math::Vector3& outAcceleration);
 
     /**
@@ -71,4 +71,4 @@ namespace NorvesLib::Core::Rendering
      */
     bool ComputeFurCoatForce(const FurCoatDynamicsParams& params, const Math::Vector3& gravity,
                              const FurCoatDynamicsState& state, Math::Vector3& outForce);
-} // namespace NorvesLib::Core::Rendering
+}

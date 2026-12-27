@@ -1,4 +1,4 @@
-﻿// 物理更新後の世界位置から加速度を求め、ばねで平滑にして毛の力に反映する。
+﻿// 固定ステップ前後の移動量から加速度を求め、ばねで平滑にして毛の力に反映する。
 #include "Component/FurCoatComponent.h"
 
 #include "Component/SkinnedMeshComponent.h"
@@ -22,29 +22,10 @@ namespace NorvesLib::Core::Component
             return skin && !skin->IsPendingDestroy() ? skin : nullptr;
         }
 
-        bool UsesFixedStep(const Entity& owner)
-        {
-            for (const Entity* cursor = &owner; cursor; cursor = cursor->GetParentEntity())
-            {
-                if (cursor->IsRenderInterpolationEnabled())
-                {
-                    return true;
-                }
-                if (!cursor->InheritsParentRenderInterpolation())
-                {
-                    break;
-                }
-            }
-            return false;
-        }
+        constexpr auto kFurCoatTickGroups = TickGroupBit(ETickGroup::PoseFinalize) | TickGroupBit(ETickGroup::PostPhysics);
 
-        float FixedStepSeconds()
+        float FixedStepSeconds(const Engine::FixedStepFrameTiming& timing)
         {
-            if (!Engine::GEngine)
-            {
-                return 0.0f;
-            }
-            const auto& timing = Engine::GEngine->GetFixedStepFrameTiming();
             if (!timing.bScheduled || timing.Rate == 0)
             {
                 return 0.0f;
@@ -87,6 +68,7 @@ namespace NorvesLib::Core::Component
         getGravity() = Math::Vector3(0.0f, -9.81f, 0.0f);
         getTeleportDistance() = 3.0f;
         SetTickGroup(ETickGroup::PostPhysics);
+        SetTickGroupMask(kFurCoatTickGroups);
         SetTickPriority(kTickPriority);
         SetTickEnabled(true);
     }
@@ -104,7 +86,13 @@ namespace NorvesLib::Core::Component
         {
             ComponentTickRegistration tick;
             tick.Name = "FurCoat.Update";
-            tick.Run = [](Component& component, float dt)
+            tick.bPrimaryGroupOnly = false;
+            tick.Groups = kFurCoatTickGroups;
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::PoseFinalize)] = [](Component& component, float)
+            {
+                static_cast<FurCoatComponent&>(component).CapturePreStepPosition();
+            };
+            tick.GroupRuns[static_cast<size_t>(ETickGroup::PostPhysics)] = [](Component& component, float dt)
             {
                 static_cast<FurCoatComponent&>(component).TickFurCoat(dt);
             };
@@ -112,25 +100,73 @@ namespace NorvesLib::Core::Component
         }
     }
 
-    bool FurCoatComponent::UpdateAcceleration(const Entity& owner, float dt)
+    void FurCoatComponent::CapturePreStepPosition()
     {
-        const bool fixedStep = UsesFixedStep(owner);
-        if (fixedStep != m_bFixedStep)
+        const Entity* owner = GetOwner();
+        const World* world = owner && !owner->IsPendingDestroy() ? owner->GetWorld() : nullptr;
+        if (world)
         {
-            m_bFixedStep = fixedStep;
-            m_Motion = {};
-            m_Acceleration = Math::Vector3::Zero;
+            m_PreStepPosition = owner->EvaluateWorldTransform().position;
+            m_PreStepTickSerial = world->GetTickSerial();
+        }
+    }
+
+    bool FurCoatComponent::SampleAcceleration(const Entity& owner, float dt, MotionHistory& next,
+                                              Math::Vector3& outAcceleration) const
+    {
+        const World* world = owner.GetWorld();
+        const uint64_t tickSerial = world ? world->GetTickSerial() : 0;
+        const Math::Vector3 position = owner.EvaluateWorldTransform().position;
+        const float limit = TeleportDistance.Get();
+        // 更新が途中で有効になったときは、欠けた区間をまたいで移動量を測らない。
+        if (m_Motion.PreviousTickSerial == 0 || m_Motion.PreviousTickSerial + 1 != tickSerial ||
+            m_PreStepTickSerial != tickSerial)
+        {
+            if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+                !std::isfinite(limit) || limit < 0.0f)
+            {
+                return false;
+            }
+            next = {};
+            next.PreviousPosition = position;
+            next.PreviousTickSerial = tickSerial;
+            outAcceleration = Math::Vector3::Zero;
+            return true;
         }
 
-        // 固定ステップの間に描画が複数回入ると、フレームごとの位置の差から求めた加速度が激しく振れる。
-        // 物理が進んだ時間で加速度を求め、次に進むまではその値でばねを動かす。
-        const float sampleSeconds = fixedStep ? FixedStepSeconds() : dt;
-        if (fixedStep && sampleSeconds == 0.0f)
+        // 固定ステップの回数はフレームごとに変わる。等速の移動を加速と誤認しないよう、
+        // 毎フレームの移動と固定ステップの移動を分け、それぞれが進んだ時間で速度を求める。
+        const auto timing = Engine::GEngine ? Engine::GEngine->GetFixedStepFrameTiming()
+                                            : Engine::FixedStepFrameTiming{};
+        const float fixedSeconds = FixedStepSeconds(timing);
+        Math::Vector3 frameDisplacement = m_PreStepPosition - m_Motion.PreviousPosition;
+        Math::Vector3 fixedDisplacement = position - m_PreStepPosition;
+        if (fixedSeconds == 0.0f)
         {
-            return std::isfinite(TeleportDistance.Get()) && TeleportDistance.Get() >= 0.0f;
+            frameDisplacement += fixedDisplacement;
+            fixedDisplacement = Math::Vector3::Zero;
         }
-        return Rendering::SampleFurCoatAcceleration(owner.EvaluateWorldTransform().position, sampleSeconds,
-                                                    TeleportDistance.Get(), m_Motion, m_Acceleration);
+
+        next = m_Motion;
+        Math::Vector3 frameAcceleration;
+        Math::Vector3 fixedAcceleration;
+        if (!Rendering::SampleFurCoatAcceleration(frameDisplacement, dt, limit, next.FrameMotion, frameAcceleration) ||
+            !Rendering::SampleFurCoatAcceleration(fixedDisplacement, fixedSeconds, limit, next.FixedMotion, fixedAcceleration))
+        {
+            return false;
+        }
+        if (timing.InputNanoseconds == 0)
+        {
+            next.FixedAcceleration = Math::Vector3::Zero;
+        }
+        else if (fixedSeconds > 0.0f)
+        {
+            next.FixedAcceleration = fixedAcceleration;
+        }
+        next.PreviousPosition = position;
+        next.PreviousTickSerial = tickSerial;
+        outAcceleration = frameAcceleration + next.FixedAcceleration;
+        return true;
     }
 
     void FurCoatComponent::TickFurCoat(float dt)
@@ -151,10 +187,13 @@ namespace NorvesLib::Core::Component
             .DampingRatio = DampingRatio.Get(),
             .MaxForce = MaxForce.Get()
         };
+        MotionHistory nextMotion;
+        auto nextDynamics = m_Dynamics;
+        Math::Vector3 acceleration;
         Math::Vector3 force;
-        if (!UpdateAcceleration(*owner, dt) ||
-            !Rendering::StepFurCoatDynamics(params, m_Acceleration, dt, m_Dynamics) ||
-            !Rendering::ComputeFurCoatForce(params, Gravity.Get(), m_Dynamics, force))
+        if (!SampleAcceleration(*owner, dt, nextMotion, acceleration) ||
+            !Rendering::StepFurCoatDynamics(params, acceleration, dt, nextDynamics) ||
+            !Rendering::ComputeFurCoatForce(params, Gravity.Get(), nextDynamics, force))
         {
             if (!m_bWarnedInvalidInput)
             {
@@ -164,6 +203,8 @@ namespace NorvesLib::Core::Component
             skin->SetFurForce(Math::Vector3::Zero);
             return;
         }
+        m_Motion = nextMotion;
+        m_Dynamics = nextDynamics;
         m_bWarnedInvalidInput = false;
         skin->SetFurForce(force);
     }
@@ -172,13 +213,25 @@ namespace NorvesLib::Core::Component
     {
         m_Motion = {};
         m_Dynamics = {};
-        m_Acceleration = Math::Vector3::Zero;
-        m_bFixedStep = false;
+        m_PreStepPosition = Math::Vector3::Zero;
+        m_PreStepTickSerial = 0;
         m_bWarnedInvalidInput = false;
         if (auto* skin = FindSkin(GetOwner()))
         {
             skin->SetFurForce(Math::Vector3::Zero);
         }
+    }
+
+    void FurCoatComponent::OnEcsRowDetaching()
+    {
+        ResetFurCoat();
+        Component::OnEcsRowDetaching();
+    }
+
+    void FurCoatComponent::OnRemovingFromOwnerOutsideWorld()
+    {
+        ResetFurCoat();
+        Component::OnRemovingFromOwnerOutsideWorld();
     }
 
     void FurCoatComponent::OnDisabled()

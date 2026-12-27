@@ -1,4 +1,4 @@
-﻿// 世界位置の差分とばねの厳密解から、重力と慣性による毛先の変位の比を求める。
+﻿// 区間ごとの移動量とばねの厳密解から、重力と慣性による毛先の変位の比を求める。
 #include "Rendering/FurCoatDynamics.h"
 
 #include <cfloat>
@@ -31,7 +31,7 @@ namespace NorvesLib::Core::Rendering
                    TryFloat((static_cast<double>(current.y) - previous.y) / time, result.y) &&
                    TryFloat((static_cast<double>(current.z) - previous.z) / time, result.z);
         }
-    } // namespace
+    }
 
     bool IsValidFurCoatDynamicsParams(const FurCoatDynamicsParams& params)
     {
@@ -43,47 +43,56 @@ namespace NorvesLib::Core::Rendering
                params.MaxForce >= 0.0f && params.MaxForce <= FurCoatMaxForce;
     }
 
-    bool SampleFurCoatAcceleration(const Math::Vector3& position, float deltaSeconds, float teleportDistanceMeters,
+    bool SampleFurCoatAcceleration(const Math::Vector3& displacement, float deltaSeconds, float teleportDistanceMeters,
                                    FurCoatMotionState& inOutState, Math::Vector3& outAcceleration)
     {
-        if (!IsFinite(position) || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f ||
+        if (!IsFinite(displacement) || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f ||
             !std::isfinite(teleportDistanceMeters) || teleportDistanceMeters < 0.0f ||
-            !IsFinite(inOutState.PreviousPosition) || !IsFinite(inOutState.PreviousVelocity))
+            !IsFinite(inOutState.PendingDisplacement) || !IsFinite(inOutState.PreviousVelocity) ||
+            !std::isfinite(inOutState.PreviousSeconds) || inOutState.PreviousSeconds < 0.0f)
         {
             return false;
         }
+
+        const auto& pending = inOutState.PendingDisplacement;
+        const double dx = static_cast<double>(pending.x) + displacement.x;
+        const double dy = static_cast<double>(pending.y) + displacement.y;
+        const double dz = static_cast<double>(pending.z) + displacement.z;
         if (deltaSeconds == 0.0f)
         {
+            Math::Vector3 total;
+            if (!TryFloat(dx, total.x) || !TryFloat(dy, total.y) || !TryFloat(dz, total.z))
+            {
+                return false;
+            }
+            inOutState.PendingDisplacement = total;
             outAcceleration = Math::Vector3::Zero;
             return true;
         }
 
-        FurCoatMotionState next;
-        next.PreviousPosition = position;
-        next.bHasPreviousPosition = true;
-        Math::Vector3 acceleration;
-        if (inOutState.bHasPreviousPosition)
+        const double limit = teleportDistanceMeters;
+        if (dx * dx + dy * dy + dz * dz > limit * limit)
         {
-            const Math::Vector3& previous = inOutState.PreviousPosition;
-            const double dx = static_cast<double>(position.x) - previous.x;
-            const double dy = static_cast<double>(position.y) - previous.y;
-            const double dz = static_cast<double>(position.z) - previous.z;
-            const double limit = teleportDistanceMeters;
-            if (dx * dx + dy * dy + dz * dz <= limit * limit)
-            {
-                if (!TryDerivative(position, previous, deltaSeconds, next.PreviousVelocity))
-                {
-                    return false;
-                }
-                next.bHasPreviousVelocity = true;
-                if (inOutState.bHasPreviousVelocity &&
-                    !TryDerivative(next.PreviousVelocity, inOutState.PreviousVelocity, deltaSeconds, acceleration))
-                {
-                    return false;
-                }
-            }
+            inOutState = {};
+            outAcceleration = Math::Vector3::Zero;
+            return true;
         }
-        inOutState = next;
+
+        Math::Vector3 velocity;
+        if (!TryFloat(dx / deltaSeconds, velocity.x) || !TryFloat(dy / deltaSeconds, velocity.y) ||
+            !TryFloat(dz / deltaSeconds, velocity.z))
+        {
+            return false;
+        }
+
+        Math::Vector3 acceleration;
+        const double midpointSeconds = (static_cast<double>(inOutState.PreviousSeconds) + deltaSeconds) * 0.5;
+        if (inOutState.PreviousSeconds > 0.0f &&
+            !TryDerivative(velocity, inOutState.PreviousVelocity, midpointSeconds, acceleration))
+        {
+            return false;
+        }
+        inOutState = {Math::Vector3::Zero, velocity, deltaSeconds};
         outAcceleration = acceleration;
         return true;
     }
@@ -189,4 +198,4 @@ namespace NorvesLib::Core::Rendering
         outForce = force;
         return true;
     }
-} // namespace NorvesLib::Core::Rendering
+}
