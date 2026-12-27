@@ -45,6 +45,8 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedTerrainLoader.cpp
     Private/Asset/CookedGrassFieldWriter.cpp
     Private/Asset/CookedGrassFieldLoader.cpp
+    Private/Asset/CookedFurMaterialWriter.cpp
+    Private/Asset/CookedFurMaterialLoader.cpp
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
@@ -737,6 +739,7 @@ set(PUBLIC_HEADERS
     Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
+    Public/Asset/CookedFurMaterialFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
     Public/Asset/DerivedDataCache.h
