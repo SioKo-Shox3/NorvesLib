@@ -766,6 +766,8 @@ namespace NorvesLib::Tools::AssetCook
             {
                 outDiagnostics->bMeshRepaired = meshResult.bRepaired;
                 outDiagnostics->MeshRepair = meshResult.Repair;
+                outDiagnostics->bMeshSimplified = meshResult.bSimplified;
+                outDiagnostics->MeshSimplify = meshResult.Simplify;
             }
             if (meshResult.FormatMajor == 1)
             {
