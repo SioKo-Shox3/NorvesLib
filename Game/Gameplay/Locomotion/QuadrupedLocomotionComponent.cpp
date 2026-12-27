@@ -1,5 +1,8 @@
 ﻿#include "Gameplay/Locomotion/QuadrupedLocomotionComponent.h"
 #include "Component/AnimatorComponent.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Debug/TuningRegistry.h"
+#endif
 #include "Ecs/EcsTypes.h"
 #include "Engine/Engine.h"
 #include "Game/Input/GameInputActions.h"
@@ -29,7 +32,7 @@ namespace Game::Gameplay
         SetTickGroup(ETickGroup::Input);
         SetTickGroupMask(TickGroupBit(ETickGroup::Input) | TickGroupBit(ETickGroup::PoseFinalize) |
                          TickGroupBit(ETickGroup::PostPhysics));
-        (void)m_Profile.SetPath("Gameplay/QuadrupedLocomotion.json");
+        (void)SetProfilePath("Gameplay/QuadrupedLocomotion.json");
     }
     Physics::CharacterBodyComponent* QuadrupedLocomotionComponent::Body() const
     {
@@ -67,8 +70,7 @@ namespace Game::Gameplay
     {
         if (!m_Profile.SetPath(path))
             return false;
-        m_ProfileError.clear();
-        m_bProfileReadFailed = false;
+        OnProfileSourceChanged();
         return true;
     }
     bool QuadrupedLocomotionComponent::SetProfileSource(const Core::Container::AnsiString& assetRoot,
@@ -80,10 +82,119 @@ namespace Game::Gameplay
             return false;
         }
         m_Profile = std::move(profile);
-        m_ProfileError.clear();
-        m_bProfileReadFailed = false;
+        OnProfileSourceChanged();
         return true;
     }
+    void QuadrupedLocomotionComponent::OnProfileSourceChanged()
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        UnregisterTuning();
+        m_LoadedProfilePath.clear();
+#endif
+        m_ProfileError.clear();
+        m_bProfileReadFailed = false;
+    }
+    bool QuadrupedLocomotionComponent::PollProfile(float dt)
+    {
+        Core::Asset::AssetBlob blob;
+        const auto poll = m_Profile.Poll(dt, blob);
+        if (poll == Core::Asset::TextAssetPollResult::Changed)
+        {
+            m_bProfileReadFailed = false;
+            if (!Locomotion::ParseQuadrupedLocomotionJson(blob.GetSpan(), m_Params, m_ProfileError))
+            {
+                NORVES_LOG_WARNING("Locomotion", "移動設定が不正なため以前の値を保持します");
+                return false;
+            }
+#if NORVES_BUILD_DEVELOPMENT
+            m_LoadedProfilePath = blob.GetSourcePath();
+            m_TuningParams = m_Params;
+#endif
+            return true;
+        }
+        if (poll == Core::Asset::TextAssetPollResult::ReadFailed && !m_bProfileReadFailed)
+        {
+            m_bProfileReadFailed = true;
+            NORVES_LOG_WARNING("Locomotion", "移動設定を読めないため以前の値を保持します");
+        }
+        return false;
+    }
+#if NORVES_BUILD_DEVELOPMENT
+    void QuadrupedLocomotionComponent::TryRegisterTuning()
+    {
+        if (m_pTuningGroup || m_LoadedProfilePath.empty() || !Core::Engine::GEngine)
+            return;
+        auto& registry = Core::Engine::GEngine->GetTuningRegistry();
+        if (registry.FindGroup("locomotion"))
+            return;
+
+        NorvesLib::Debug::TuningSource source;
+        source.Path = m_LoadedProfilePath;
+        source.Validate = [](Core::Container::Span<const uint8_t> bytes) {
+            Locomotion::QuadrupedLocomotionParams params;
+            Core::Container::String error;
+            return Locomotion::ParseQuadrupedLocomotionJson(bytes, params, error);
+        };
+        source.Reload = [this] {
+            m_Profile.Reset();
+            return PollProfile(0.0f);
+        };
+        auto* group = registry.RegisterGroup("locomotion", std::move(source));
+        if (!group)
+            return;
+        m_pTuningGroup = group;
+        group->SetLabel("歩様と旋回");
+
+        using Core::Container::String;
+        auto& p = m_TuningParams;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            auto& gait = p.Gaits[i];
+            const String index(1, static_cast<char>('0' + i));
+            const String name = "gait" + index + ".";
+            const String key = "gaits[" + index + "].";
+            const String label = "歩様 " + index + " の";
+            const auto add = [&](const char* field, float& value, const char* unit, const char* title) {
+                const float limit = std::min(value, std::numeric_limits<float>::max() / 4) * 4;
+                group->Float(name + field, &value, 0.01f, std::max(1.0f, limit), unit, label + title).Key(key + field);
+            };
+            add("speedMax", gait.SpeedMax, "m/s", "最高速度");
+            add("accel", gait.Acceleration, "m/s²", "加速度");
+            add("decel", gait.Deceleration, "m/s²", "減速度");
+            add("turnRateCap", gait.TurnRateCap, "rad/s", "旋回角速度の上限");
+            add("strideLength", gait.StrideLength, "m", "歩幅");
+        }
+        group->Float("pivot.speed", &p.PivotSpeed, 0, 2, "m/s", "その場旋回を始める移動速度の上限")
+            .Key("pivot.speed");
+        group->Float("pivot.enterAngle", &p.PivotEnterAngle, 0.01f, 3.14f, "rad", "その場旋回を始める角度")
+            .Key("pivot.enterAngle");
+        group->Float("pivot.exitAngle", &p.PivotExitAngle, 0, 1, "rad", "その場旋回を終える角度")
+            .Key("pivot.exitAngle");
+        group->Float("pivot.rate", &p.PivotRate, 0.01f, 16, "rad/s", "その場旋回の角速度").Key("pivot.rate");
+        group->Float("turnSlowdown", &p.TurnSlowdown, 0, 1, {}, "旋回時の減速率");
+        group->Float("lean.gain", &p.LeanGain, 0, 4, "倍", "旋回時の傾きの倍率").Key("lean.gain");
+        group->Float("lean.maxBank", &p.MaximumBank, 0, 1.57f, "rad", "旋回時の最大傾斜角").Key("lean.maxBank");
+        group->Float("lean.halfLife", &p.LeanHalfLife, 0, 0.4f, "秒", "傾きの半減期").Key("lean.halfLife");
+
+        group->SetChangedHandler([this] {
+            if (!Locomotion::QuadrupedLocomotionModel::IsValidParams(m_TuningParams))
+            {
+                m_TuningParams = m_Params;
+                return false;
+            }
+            m_Params = m_TuningParams;
+            return true;
+        });
+    }
+    void QuadrupedLocomotionComponent::UnregisterTuning()
+    {
+        if (!m_pTuningGroup)
+            return;
+        if (auto* engine = Core::Engine::GEngine)
+            engine->GetTuningRegistry().UnregisterGroup(m_pTuningGroup);
+        m_pTuningGroup = nullptr;
+    }
+#endif
     bool QuadrupedLocomotionComponent::SetDriveMode(Physics::CharacterDriveMode mode)
     {
         auto* body = Body();
@@ -189,11 +300,17 @@ namespace Game::Gameplay
     }
     void QuadrupedLocomotionComponent::EndPlay()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        UnregisterTuning();
+#endif
         Detach();
         Core::Component::Component::EndPlay();
     }
     void QuadrupedLocomotionComponent::Finalize()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        UnregisterTuning();
+#endif
         Detach();
         Core::Component::Component::Finalize();
     }
@@ -286,19 +403,11 @@ namespace Game::Gameplay
         }
         if (auto* root = Resolve(m_VisualRootId))
             root->SetRenderInterpolationEnabled(m_LastDrive == Physics::CharacterDriveMode::Fixed);
-        Core::Asset::AssetBlob blob;
-        const auto poll = m_Profile.Poll(dt, blob);
-        if (poll == Core::Asset::TextAssetPollResult::Changed)
-        {
-            m_bProfileReadFailed = false;
-            if (!Locomotion::ParseQuadrupedLocomotionJson(blob.GetSpan(), m_Params, m_ProfileError))
-                NORVES_LOG_WARNING("Locomotion", "移動設定が不正なため以前の値を保持します");
-        }
-        else if (poll == Core::Asset::TextAssetPollResult::ReadFailed && !m_bProfileReadFailed)
-        {
-            m_bProfileReadFailed = true;
-            NORVES_LOG_WARNING("Locomotion", "移動設定を読めないため以前の値を保持します");
-        }
+        PollProfile(dt);
+#if NORVES_BUILD_DEVELOPMENT
+        // 登録した側が終了したら、ファイルに変更がなくても次の入力処理で引き継ぐ。
+        TryRegisterTuning();
+#endif
         if (!ValidateInput())
             return;
         (void)m_Input->SetFixedButtonEventCapture(InputActions::Jump, true);
