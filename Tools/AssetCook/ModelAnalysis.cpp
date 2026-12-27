@@ -211,7 +211,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             return true;
         }
-    } // namespace
+    } // 名前空間
 
     bool AnalyzeModelGeometry(const ModelAnalysisInput& input, ModelAnalysisResult& out,
                               Core::Container::AnsiString& error)
@@ -273,7 +273,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     ++result.ZeroInfluenceVertices;
                 }
-                else if (bHasNonFiniteWeight || std::abs(sum - 1) > ModelAnalysisWeightSumTolerance)
+                if (bHasNonFiniteWeight || std::abs(sum - 1) > ModelAnalysisWeightSumTolerance)
                 {
                     ++result.WeightSumOffVertices;
                 }
@@ -320,4 +320,4 @@ namespace NorvesLib::Tools::AssetCook
         out = result;
         return true;
     }
-} // namespace NorvesLib::Tools::AssetCook
+} // 名前空間 NorvesLib::Tools::AssetCook

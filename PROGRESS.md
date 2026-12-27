@@ -20284,3 +20284,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値。企画で決まったら `Tools/AssetCook/ModelAnalysis.h` の定数と `Docs/Architecture/AssetCookWorkflow.md` を直す。
 - 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を同じ入力で 2 回回し、`<RuntimeRoot>.reports/` の 2 つのレポートを比べる。2 回目の行は `skipped` になり、`lost_weight_sum` と `lost_weight_max` が `null`、ほかの数は 1 回目と同じになる。
 - Notes: 分割 cook の profile と関節の上限をレポートの側にも写している件は、後続の G2-GR96-MODEL-ANALYSIS-P1 が受け持つ。
+- U5 影響 0 の頂点も重みの合計の異常として数える: 着地(直し 0 回)

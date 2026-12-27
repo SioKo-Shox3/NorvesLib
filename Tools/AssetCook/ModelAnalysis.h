@@ -34,12 +34,12 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t UvOverlappedTexels = 0;   // 2 回以上塗られた texel。
         double UvOverlapRatio = 0;         // 覆われた texel に対する重なりの割合。
         bool bHasInfluences = false;
-        uint64_t WeightSumOffVertices = 0;      // 正の重みを持ち、合計が不正または非有限の重みを含む頂点。
-        uint64_t ZeroInfluenceVertices = 0;    // 正の重みを持たない頂点。重みの合計異常には数えない。
+        uint64_t WeightSumOffVertices = 0;      // 重みの合計と 1 の差が許容値を超えるか、非有限の重みを含む頂点。
+        uint64_t ZeroInfluenceVertices = 0;    // 正の重みを持たない頂点。合計の判定とは独立に数える。
         double MaxWeightQuantizationError = 0; // 有限の重みを 8 bit に丸めて戻したときの最大差。
     };
 
     // 配列の長さやインデックスが不正なら false を返し、out を変更しない。
     [[nodiscard]] bool AnalyzeModelGeometry(const ModelAnalysisInput& input, ModelAnalysisResult& out,
                                             Core::Container::AnsiString& error);
-} // namespace NorvesLib::Tools::AssetCook
+} // 名前空間 NorvesLib::Tools::AssetCook
