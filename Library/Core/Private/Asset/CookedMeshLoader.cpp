@@ -3450,7 +3450,7 @@ namespace NorvesLib::Core::Asset
                 return Fail(CookedMeshParseStatus::EndianMismatch);
             }
             CookedMeshWireEnvelope envelope;
-            const auto wire=ValidateCookedMeshWireEnvelope(bytes,envelope);
+            const auto wire=ValidateCookedMeshWireEnvelope(bytes, envelope, !sourceBlob.IsPackageVerified());
             if (wire!=CookedMeshWireStatus::Success)
             {
                 return Fail(MeshWireFailure(wire));
