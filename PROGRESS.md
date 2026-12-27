@@ -20881,3 +20881,33 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 モデルの隣に衝突形状のパッケージを書き、manifest と増分の判定でモデルと別に扱う: 着地(直し 0 回)
 - U9 一括 cook の台本が、モデルの cook の衝突形状の行を受け入れるようにする: 着地(直し 0 回)
 - U8 cook の手順の文書を直し、全体のビルドを確かめる: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-185709 の反復 1、実装は終わり、verify の欄の直し待ち）
+- Done: 取り込み設定の `collision` 節で、モデルを cook するときに衝突形状の資産も作り、マニフェストから引けるようにした。
+  - 形は箱・カプセル・球・凸包・複数の凸包・骨ごとのカプセルの 6 種類。知らないキー、型の違い、選んだ形で使えない欄は拒否する。
+  - 静的モデルは取り込みの変換と修復の後・簡略化の前のメッシュ、骨格つきのモデルはバインド姿勢のメッシュに当てはめる。
+  - 資産の種類 `AssetKind::Collision`（番号 9、マニフェストの `kind` は `collision`）を足した。論理パスは `<モデルの論理パス>.collision`。
+  - 結果は `COLLISION_FIT` の 1 行と、`cook_report.json/.md` の `collision` の欄に出る。
+  - 単体の `--skip-if-unchanged` は、衝突の設定だけを変えると衝突形状だけを作り直し、設定を外すとマニフェストの古い行を取り除く。
+  - `Scripts/CookAssets.ps1` は、モデルの出力の末尾に衝突形状の 1 行が続くのを受け付ける。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md`、置き場を `NVCOLv0.md`、種類の一覧を `AssetFallbackPolicy.md` に書いた。
+- 証拠:
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0、警告 0 件（`.harness/runs/20261227-185709/build-G17-GR81-COOK-ENTRY.txt`、コードは a71d29918）。
+  - 静的の単体の cook は RelWithDebInfo の AssetCook を wine で動かした。衝突を頼まない 35 組 85 ファイルが変更前の exe とバイト一致。箱を頼んだ 6 組は、モデルの行とパッケージが頼まない場合と一致し、一辺 1 の立方体の半寸法が (0.5, 0.5, 0.5)。作り直しの判定は、2 形式 × 画像あり・なしの 4 条件で、無変更・衝突だけ・モデルの変更・節の削除・ファイルの破損を確かめた（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt`）。
+  - 骨格つきの cook は、衝突を頼まない 48 ファイルが変更前とバイト一致。骨ごとのカプセルに関節の名前が付く（`.harness/relay/G17-GR81-COOK-ENTRY-U7-verify.txt`）。
+- 残り: タスクの verify の 3 行目が、消えた試験のスクリプト `Test/Tools/AssetCookCliParityTest.py` を呼んでいて終了コード 2 で落ちる（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-3.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR81-COOK-ENTRY.md` に案を書いて止めた。done-when の (3) と違うパッケージの分け方も、同じファイルで確認を頼んだ。
+- Next: 判断役が verify の欄を直した後、統合ブランチを取り込み、新しい verify を回して完了にする。追加の実装は要らない見込み。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。どちらもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when の (4) の試験も足していない。
+- 人が見るときの見どころ: 今の資産には `collision` 節が無いので、ゲームの見た目も動きも変わらない。
+- Notes:
+  - 衝突形状は、モデルと同じパッケージではなく、隣の別のパッケージ（静的は `<モデルのパッケージ>.collision.nvpkg`）に書く。一括の cook が、出力 1 件にパッケージ 1 個・中身 1 個を前提にしているため。
+  - `collision` に中身があるときは `mode` が必須。空の節と `none` は「作らない」。骨ごとのカプセルでは `capsule.radiusPercentile` だけを併せて書ける。各欄の既定値は仮の値。
+  - 衝突形状の `source_hash` は、入力・変換と修復の設定・衝突の設定・当てはめの版から作り、簡略化の設定は入れない。骨格つきのモデルの `source_hash` は、設定ファイルから中身のある `collision` 節を除いたバイト列で作る。
+  - モデルの cooker の版は上げていない。衝突を頼まない出力が変わらないため。
+  - 旧 NVSKEL の cook は `collision` を拒否する。実行時に元のモデルを直接読むときは衝突形状を作らず、静的モデルでは警告を出す。
+  - 既知の限界: `--asset-set` は行ごとに判定するので、衝突の設定だけの変更でもモデルを焼き直す（中身とハッシュは変わらない）。節を外して残ったパッケージのファイルがあると、節を書き戻したときに `new_output_requires_absence` で止まる。残ったファイルを消してから cook し直す。
+  - 既知の限界: 設定ファイルの無い静的モデルに初めて設定ファイルを足すと、モデルの `source_hash` が 1 度変わる（前からの規則）。
+  - paths の外で変えたファイルは `blocked/G17-GR81-COOK-ENTRY.md` に並べた。
+  - 要起票: `Scripts/CookAssets.ps1` の作り直しの印に、モデルの隣の取り込み設定（`<ソース>.import.json`）が入っていない。取り込み設定だけを変えて回すと、モデルが skip されて変更が反映されない（コードを読んで確認。前からの問題で、`repair`・`lod`・`collision` のどれでも起きる）。
+  - 要起票: G17-GR97-COOK-INPUT の verify が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んでいて必ず落ちる。`cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行に直す。
