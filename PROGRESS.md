@@ -21576,3 +21576,30 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像の参照を残した nvmesh v0 で、画像をマニフェストに登録せず元画像だけを置くと、`ModelStaging.cpp:607,727–728` が解決済みのパスを使わず、モデルの読み込みに失敗する。変更前からの不具合。
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼いて増分判定すると、外部画像と BC 形式も照合される。`ImportSettings.md:535–537`、`CookOutputPlan.md:7`、`CookCacheDecision.md:10` の説明と一致しない。
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを255未満にすると、出力先は `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
+
+- U1 衝突形状の Resource と、論理パスからの同期の読み込みを足す: 着地(直し 0 回)
+- U2 衝突形状の資産を Entity のコライダーとして載せる・外す組み立てを足す: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-RUNTIME-BUILDER（run 20261227-213450 の反復 1、完了）
+- Done:
+  - Core: `LoadCollisionAsset(registry, assets, 論理パス)` を足した。クック済みの衝突形状を同期で読み、`CollisionAssetResource` を返す。同じパスの 2 回目はファイルを読まずに同じ Resource を返し、使う側が手放すと `CollectGarbage` で外れる。失敗したときは登録簿に何も残らない（`Library/Core/Public/Asset/CollisionAsset.h`）。
+  - Physics: `ColliderSetBuilder::Apply(root, asset, options)` を足した。0 番の形を root の `ColliderComponent` に、残りを子の Entity に載せ、レイヤー・マスク・UserData を全部の形に付ける。動的な剛体に 2 つ以上の形を載せようとすると、警告して何も作らずに失敗を返す。`ColliderSetBuilder::Remove(root)` は、作った子を消して root のコライダーを無効にする（`Library/Modules/Physics/Public/Physics/ColliderSetBuilder.h`）。
+  - `NVCOLv0.md` に実行時の読み込み、`PhysicsQueries.md` に載せ方と注意を書いた。
+- 証拠: 604019f92 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件。新しい 2 つの .cpp がコンパイルされている（`.harness/runs/20261227-213450/verify-1-G17-GR81-RUNTIME-BUILDER.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まりなので、完了条件の (3) と verify の ctest の行は対象外）と、アプリの起動。読み込み・載せ替え・取り外しの実行時の動きは、コードを読んで確かめただけ。
+- Next: ランナーの評価。後続は G17-GR81-CONVEX-RUNTIME（凸包の代わりの箱は `ColliderSetBuilder.cpp` の `FitConvexBox` と `COLLISION_CONVEX_FALLBACK`）。
+- Notes（採った判断）:
+  - 関節名の無い形を Entity に載せる形、ある形を骨ごとの形（`GetBoneShapes()`）とした。骨ごとの形だけの資産を `Apply` に渡すと `NoShapes` を返す。
+  - マニフェストに行が無いときは、ばらのファイルを読まずに `NotCooked` を返し、ログは出さない。壊れた資産のときだけ `COLLISION_ASSET_LOAD_FAILED` を出す。
+  - 子の Entity の変換は単位のままにし、形の姿勢は子の `ColliderComponent::SetLocalPose` に入れた。root の拡大が軸ごとに違っても、0 番の形と同じ計算になる。
+  - root がキネマティックなら、子にもキネマティックの剛体を付ける。付けないと静的な当たりとして扱われ、動くたびに静的な木が作り直され、押す速度も 0 になる。
+  - `Apply` は全部の形を先に検査し、失敗したら元の当たりを残す。2 回目の `Apply` は載せ替えになる。使い回す root のコライダーは有効・トリガーなしにそろえる。
+  - 作った子はシーンに保存しない。シーンを読み込むたびに `Apply` を呼ぶ。
+  - `COLLISION_CONVEX_FALLBACK` は起動中に 1 回だけ出す。呼び出しごとの数は結果の `ConvexFallbackCount` で分かる。
+- 既知の限界:
+  - 凸包の代わりの箱は形の局所軸に沿うので、斜めに長い凸包では大きめになる（G17-GR81-CONVEX-RUNTIME まで）。
+  - `Remove` は、`Apply` していない Entity に呼ぶと、自分で付けた `ColliderComponent` も無効にする。
+  - `CharacterBodyComponent` のある Entity に 2 つ以上の形を載せるときは、マスクから自分のレイヤーを外さないと、自分の子に当たる。
+  - 人が見るときの見どころは無い（どのシーンもまだ呼んでいないので、見た目も動きも変わらない）。
+
+- G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
