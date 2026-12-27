@@ -1,11 +1,17 @@
 ﻿#pragma once
 
+#include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Math/GeometryTypes.h"
 #include "Math/Transform.h"
 #include "Scene/SceneQuery.h"
 
 #include <cstdint>
+
+namespace NorvesLib::Math
+{
+    class ConvexHull;
+}
 
 namespace NorvesLib::Modules::Physics
 {
@@ -53,6 +59,8 @@ namespace NorvesLib::Modules::Physics
         Box,
         /// カプセル。
         Capsule,
+        /// 凸包。
+        Convex,
     };
 
     /// チャンクに登録する detached コライダーの記述。常に静的で、イベントの通知先を持たない。
@@ -85,6 +93,8 @@ namespace NorvesLib::Modules::Physics
         uint64_t UserData = 0;
         /// detached はトリガーを持てないため、true は登録時に拒否する。
         bool bTrigger = false;
+        /// 局所座標の凸包。形状が Convex のときだけ使う。
+        Core::Container::TSharedPtr<const Math::ConvexHull> Convex;
     };
 
     /// 常に静的でイベントの通知先を持たない detached コライダー群のチャンクを識別する鍵。
