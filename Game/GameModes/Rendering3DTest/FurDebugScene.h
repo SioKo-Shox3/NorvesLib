@@ -40,11 +40,14 @@ namespace Game::GameModes
         ~FurDebugScene();
         bool Prepare(NorvesLib::Core::GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
                      NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount,
-                     float initialWetness, float shakeAtSeconds);
+                     float initialWetness);
+#if NORVES_BUILD_DEVELOPMENT
+        void ScheduleCoatShake(float atSeconds);
+#endif
         NorvesLib::Core::Component::FurCoatComponent* GetCylinderCoat() const;
         bool IsRainShelterOverCylinder() const;
         void SetRainShelterOverCylinder(bool bOverCylinder);
-        void Tick(float deltaTime, const NorvesLib::Core::Engine::DeterministicCapture& capture);
+        void Tick(double worldDeltaSeconds, const NorvesLib::Core::Engine::DeterministicCapture& capture);
         bool IsLoading() const
         {
             return m_bMaterialPending;
@@ -64,8 +67,8 @@ namespace Game::GameModes
         uint32_t m_FixedShellCount = 0;
         bool m_bMaterialPending = false;
         double m_Seconds = 0.0;
-        float m_ShakeAtSeconds = -1.0f;
 #if NORVES_BUILD_DEVELOPMENT
+        float m_ShakeAtSeconds = -1.0f;
         double m_NextWetnessLogSeconds = 0.0;
         bool m_bWasShaking = false;
 #endif
