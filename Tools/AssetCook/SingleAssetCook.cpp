@@ -4,6 +4,7 @@
 #include "AssetCookLegacyOptions.h"
 #include "AssetCookOutput.h"
 #include "CookOutputSetGuard.h"
+#include "CookerRevisions.h"
 #include "MeshMaterialV1Plan.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
@@ -30,10 +31,7 @@ namespace NorvesLib::Tools::AssetCook
 {
     namespace
     {
-        const char* Utf8Text(const char8_t* text) noexcept
-        {
-            return reinterpret_cast<const char*>(text);
-        }
+        using Detail::Utf8Text;
 
         bool ResolveTextureUsageFormat(TextureUsage usage, Core::Container::AnsiStringView manifestFormat,
                                        TextureFormatOverride& outFormat) noexcept
@@ -1363,7 +1361,7 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookVideoAsset(CookOptions& options, std::string& error)
+        bool CookVideoAsset(const SingleAssetCookRequest& request, CookOptions& options, std::string& error)
         {
             using Core::Container::AnsiString;
             using Core::Container::VariableArray;
@@ -1392,8 +1390,7 @@ namespace NorvesLib::Tools::AssetCook
             if (!NormalizeSkeletalManifestPath(options.LogicalPath, reference.LogicalPath, error) ||
                 !NormalizeSkeletalManifestPath(options.EntryName, reference.EntryName, error) ||
                 !ValidateSkeletalAsciiField(reference.Variant, error) ||
-                !ValidateSkeletalAsciiField(reference.Format, error) ||
-                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, reference.CookedPackage, error))
+                !ValidateSkeletalAsciiField(reference.Format, error))
             {
                 return false;
             }
@@ -1403,6 +1400,24 @@ namespace NorvesLib::Tools::AssetCook
             if (!CookIvfToNvvid(inputBytes.data(), inputBytes.size(), reference.Format, options.Video, video, videoError))
             {
                 error.assign(videoError.data(), videoError.size());
+                return false;
+            }
+
+            Core::Asset::AssetManifest manifest;
+            if (!LoadExistingManifest(manifestPath, manifest, error))
+            {
+                return false;
+            }
+            CookPreparedPlan plan;
+            if (!PrepareCookOutputPlan(request, CookerRevisions::Video, &manifest, plan, videoError))
+            {
+                error = Utf8Text(u8"動画の出力先を確認できませんでした。--out と --manifest にはローカルドライブ上の"
+                                 u8"異なるパスを ASCII 文字で指定してください。入力やほかのアセットの出力と重なるパスは使えません。 ");
+                error.append(videoError.data(), videoError.size());
+                return false;
+            }
+            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, reference.CookedPackage, error))
+            {
                 return false;
             }
 
@@ -1428,11 +1443,11 @@ namespace NorvesLib::Tools::AssetCook
             if (!EncodeCookPathUtf8(manifestParent, manifestRoot) || !EncodeCookPathUtf8(manifestPath, manifestName) ||
                 !EncodeCookPathUtf8(packagePath, packageName))
             {
-                error = "動画の出力パスを UTF-8 に変換できませんでした。";
+                error = Utf8Text(u8"動画の出力パスを UTF-8 に変換できませんでした。");
                 return false;
             }
             AnsiString manifestJson;
-            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error) ||
+            if (!MergeValidatedManifestReferences(manifest, {&reference, 1}, manifestJson, error) ||
                 !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
                 !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
                 !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
@@ -1446,7 +1461,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 std::cerr << Utf8Text(u8"警告: 先頭のフレームが AV1 のキーフレームであることを確認できませんでした。\n");
             }
-            std::cerr << "AssetCook wrote video package=\"" << packageName.c_str()
+            std::cerr << Utf8Text(u8"AssetCook が動画を書き出しました。 package=\"") << packageName.c_str()
                       << "\" manifest=\"" << manifestName.c_str()
                       << "\" source_bytes=" << inputBytes.size()
                       << " nvvid_bytes=" << video.NvvidBytes.size()
@@ -2269,7 +2284,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         else if (options.Kind == "video")
         {
-            bSucceeded = CookVideoAsset(options, error);
+            bSucceeded = CookVideoAsset(request, options, error);
         }
         else if (options.Kind == "world")
         {

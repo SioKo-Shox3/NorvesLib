@@ -944,6 +944,42 @@ namespace NorvesLib::Tools::AssetCook::Detail
                left.Variant == right.Variant;
     }
 
+    bool LoadExistingManifest(
+        const std::filesystem::path& manifestPath,
+        Core::Asset::AssetManifest& manifest,
+        std::string& error)
+    {
+        std::error_code existsError;
+        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
+        if (existsError)
+        {
+            error = Utf8Text(u8"既存のマニフェストがあるか確認できませんでした。");
+            return false;
+        }
+        if (!bManifestExists)
+        {
+            manifest.Reset();
+            return true;
+        }
+
+        Core::Container::VariableArray<uint8_t> manifestBytes;
+        if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
+        {
+            error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
+            return false;
+        }
+        Core::Container::AnsiString manifestText;
+        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
+        const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
+        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        {
+            error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
+            error += ToStdString(manifest.GetParseError());
+            return false;
+        }
+        return true;
+    }
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
@@ -966,30 +1002,23 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
             }
         }
-        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
-        std::error_code existsError;
-        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
-        if (existsError)
+        Core::Asset::AssetManifest manifest;
+        if (!LoadExistingManifest(manifestPath, manifest, error))
         {
-            error = "failed to inspect existing manifest";
             return false;
         }
-        if (bManifestExists)
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+    }
+
+    bool MergeValidatedManifestReferences(
+        const Core::Asset::AssetManifest& manifest,
+        Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+        Core::Container::AnsiString& outJson,
+        std::string& error)
+    {
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
+        if (manifest.IsLoaded())
         {
-            NorvesLib::Core::Container::VariableArray<uint8_t> manifestBytes;
-            if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
-            {
-                return false;
-            }
-            NorvesLib::Core::Container::AnsiString manifestText;
-            manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
-            NorvesLib::Core::Asset::AssetManifest manifest;
-            const NorvesLib::Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-            if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
-            {
-                error = "existing manifest is invalid: " + ToStdString(manifest.GetParseError());
-                return false;
-            }
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
                 error = "manifest reference count overflow";

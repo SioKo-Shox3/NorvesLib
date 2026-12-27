@@ -78,6 +78,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint32_t MaterialSlotCount = 0;
     };
 
+    inline const char* Utf8Text(const char8_t* text) noexcept
+    {
+        return reinterpret_cast<const char*>(text);
+    }
+
     // 診断専用。filesystem I/Oへはこの文字列を戻さずnative pathを使う。
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators = true);
 
@@ -179,6 +184,18 @@ namespace NorvesLib::Tools::AssetCook::Detail
     bool SerializeCookedManifestReferences(
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> references,
         NorvesLib::Core::Container::AnsiString& outJson, std::string& error);
+
+    // ファイルがなければ成功とし、manifest は未読み込みの状態にする。
+    bool LoadExistingManifest(
+        const std::filesystem::path& manifestPath,
+        Core::Asset::AssetManifest& manifest,
+        std::string& error);
+
+    bool MergeValidatedManifestReferences(
+        const Core::Asset::AssetManifest& manifest,
+        Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+        Core::Container::AnsiString& outJson,
+        std::string& error);
 
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
