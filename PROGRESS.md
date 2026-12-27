@@ -20768,7 +20768,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
 - 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
 - 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
-- Next: ランナーの評価。その後は G17-GR80-REAL-CHECK（実物の高密度のメッシュで、時間とメモリの量を測る）。
+- Next: ランナーの評価。実物の高密度のメッシュで時間とメモリの量を測る G17-GR80-REAL-CHECK は、撮影・計測の確かめを回さない決まりで止めてある。
 - Notes:
   - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
   - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
