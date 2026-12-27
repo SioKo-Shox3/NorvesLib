@@ -69,23 +69,6 @@ namespace Game::GameModes
             return label;
         }
 
-        bool RestoreSlot(Skin& skin, uint32_t slot, MaterialHandle original)
-        {
-            // スロット 0 が共通材質を使っていた場合は、同じ材質を上書きとして残さない。
-            if (slot == 0)
-            {
-                if (!skin.SetMaterial(slot, MaterialHandle{}))
-                {
-                    return false;
-                }
-                if (skin.GetMaterial(slot) == original)
-                {
-                    return true;
-                }
-            }
-            return skin.SetMaterial(slot, original);
-        }
-
         // 変更の有無と操作の終了は別のフレームで届く。
         struct Sliders
         {
@@ -317,8 +300,8 @@ namespace Game::GameModes
         ImGui::BeginDisabled(!material.IsValid());
         if (ImGui::Button("割り当てる"))
         {
-            // 未指定のスロットが引き継いだスロット 0 の一時材質を、復元時に固定しない。
-            const auto original = m_Slot != 0 && current == skin.GetMaterial(0) ? Material{} : current;
+            Material original{};
+            (void)skin.TryGetSlotMaterialOverride(m_Slot, original);
             if (skin.SetMaterial(m_Slot, material))
             {
                 found = slots.try_emplace(m_Slot, SlotEdit{original, material}).first;
@@ -335,7 +318,7 @@ namespace Game::GameModes
         ImGui::BeginDisabled(found == slots.end());
         if (ImGui::Button("元に戻す"))
         {
-            if (RestoreSlot(skin, m_Slot, found->second.Original))
+            if (skin.SetMaterial(m_Slot, found->second.Original))
             {
                 slots.erase(found);
                 m_SlotError = nullptr;
@@ -548,7 +531,7 @@ namespace Game::GameModes
                 {
                     if (slot < skin->GetMaterialSlotCount() && skin->GetMaterial(slot) == edit.Assigned)
                     {
-                        if (!RestoreSlot(*skin, slot, edit.Original))
+                        if (!skin->SetMaterial(slot, edit.Original))
                         {
                             NORVES_LOG_WARNING("FurMaterialEdit", "元の材質に戻せませんでした。skin=%llu slot=%u", id, slot);
                         }
