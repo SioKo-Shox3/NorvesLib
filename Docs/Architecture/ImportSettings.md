@@ -1,6 +1,6 @@
 # 取り込み設定 v1
 
-取り込み設定は入力ファイルの隣に `<source>.import.json` として置く。この設定ファイルを sidecar と呼ぶ。モデルでは cook と直接読み込み（loose）で設定を共有する。静的な glTF/GLB には下記の geometry 変換を、骨格には一様な scale または fit を適用する。音声の cook では WAV ごとに [audio 節](#audio-節) を読む。
+取り込み設定は入力ファイルの隣に `<source>.import.json` として置く。この設定ファイルを sidecar と呼ぶ。モデルでは cook と直接読み込み（loose）で設定を共有する。静的な glTF/GLB には下記の geometry 変換を、骨格には一様な scale または fit を適用する。音声の cook では WAV または Ogg Vorbis のファイルごとに [audio 節](#audio-節) を読む。
 
 ## 共通の配置と責務
 
@@ -83,6 +83,8 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 
 `audio` とその中の `trim`・`normalize`・`loop`・`meta` はいずれも省略できる JSON オブジェクトである。表のドットは入れ子を表す。数値は有限とし、`〜` で示した範囲は両端を含む。
 
+`nvaud.v1.vorbis` では `trim`、`normalize`、`mono_downmix: true`、正の `loop.crossfade_ms` を指定できない。`loop` を指定する場合、`mode` は `none` または `manual` に限る。コメントとの照合やエラー名は [Vorbis の cook](AssetCookWorkflow.md#vorbis-の-cook) を参照。
+
 | `audio` 内のキー | 型と範囲 | 必須の組み合わせと省略時の動作 |
 |---|---|---|
 | `category` | 文字列 `sfx`・`ambience`・`footstep`・`music`・`ui` | 未指定 |
@@ -93,8 +95,8 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 | `trim.fade_ms` | 数値 0〜10000 ms | 0 |
 | `normalize.target_lufs` | 数値 −70〜0 LUFS | `normalize` があれば必須。節を省くと正規化しない |
 | `normalize.true_peak_db` | 数値 −60〜0 dBTP | 0。正規化時の true peak の上限 |
-| `loop.mode` | 文字列 `none`・`smpl`・`manual`・`auto` | `loop` があれば必須。節を省くと WAV の有効な `smpl` ループを使い、なければループしない |
-| `loop.start_frames`・`loop.end_frames` | 入力 WAV のフレーム番号を小数点や指数のない整数で指定。`0 ≤ start_frames < end_frames ≤ 2^53−1`。終端は含まない | `manual` では両方必須。他のモードではどちらも指定できない |
+| `loop.mode` | 文字列 `none`・`smpl`・`manual`・`auto` | `loop` があれば必須。節を省くと WAV では `smpl`、Vorbis ではコメントからループを読み取る。入力にループがなければ繰り返さない |
+| `loop.start_frames`・`loop.end_frames` | 入力音声のフレーム番号を小数点や指数のない整数で指定。`0 ≤ start_frames < end_frames ≤ 2^53−1`。終端は含まない | `manual` では両方必須。他のモードではどちらも指定できない |
 | `loop.crossfade_ms` | 数値 0〜60000 ms | 0。`none` では正の値を指定できない |
 | `meta.source`・`meta.conversion` | それぞれ空でない文字列。UTF-8 で各 4096 バイト以下 | どちらも任意。元のファイルと変換手順を記録する |
 
@@ -201,7 +203,7 @@ geometry の bytes とは別の列とする。`clip` 節が無い場合と空 ob
 
 `trim`・`normalize`・`loop` の中で省いた値には 0 を書く。`Keys` が 0 なら版も含めて 0 バイトとなる。`audio` の省略、`"audio": {}`、`"audio": {"meta": {}}` がこれに当たる。
 
-v1 の `source_hash` は WAV 全体の FNV-1a 64 に、`AppendAudioImportSettingsHash` で正規化したバイト列の長さ（u64、リトルエンディアン）、バイト列本体の順に連結して求める。空なら長さも連結しない。`audio.meta.source` と `audio.meta.conversion` の変更はハッシュに反映する。ルートの `meta`、JSON の空白やキーの順序は反映しない。[依存の判定](CookDependencySnapshot.md) では設定ファイル全体を使う。
+v1 の `source_hash` は入力の WAV または Ogg ファイル全体から FNV-1a 64 で求める。`AppendAudioImportSettingsHash` はその計算に、正規化した設定のバイト列の長さ（u64、リトルエンディアン）とバイト列本体を順に加える。バイト列が空なら長さも加えない。`audio.meta.source` と `audio.meta.conversion` の変更はハッシュに反映する。ルートの `meta`、JSON の空白やキーの順序は反映しない。[依存の判定](CookDependencySnapshot.md) では設定ファイル全体を使う。
 
 ## 共有geometry変換（GR78）
 
