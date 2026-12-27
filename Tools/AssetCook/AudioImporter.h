@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 
@@ -33,6 +34,19 @@ namespace NorvesLib::Tools::AssetCook
     /// WAV の読み取り後、レート変換の前に入力のフレーム位置でループを設定する。
     [[nodiscard]] bool ApplyAudioLoopSettings(ImportedAudio& audio, const Core::AssetImport::AudioImportSettings& settings,
                                               Core::Container::AnsiString& outError);
+
+    struct VorbisLoop
+    {
+        bool bHasLoop = false;
+        uint64_t StartFrame = 0;
+        uint64_t EndFrame = 0; // この位置はループに含めない。
+    };
+
+    /// audio.loop の指定と Vorbis のコメントの LOOPSTART・LOOPLENGTH から、ループの範囲を決める。
+    /// oggBytes には CreateVorbisDecoder が受け入れたバイト列を渡す。
+    [[nodiscard]] bool ResolveVorbisLoop(Core::Container::Span<const uint8_t> oggBytes, uint64_t totalFrames,
+                                         const Core::AssetImport::AudioImportSettings& settings,
+                                         VorbisLoop& outLoop, Core::Container::AnsiString& outError);
 
     /// 44.1 kHz と 48 kHz はそのまま保持し、それ以外はループ位置とともに 48 kHz に変換する。
     [[nodiscard]] bool ResampleImportedAudio(ImportedAudio& audio, Core::Container::AnsiString& outError);
