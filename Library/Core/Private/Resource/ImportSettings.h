@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Resource/CollisionImportSettings.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -55,6 +56,7 @@ namespace NorvesLib::Core::AssetImport
         bool bFlipV = false;
         MeshRepairImportSettings Repair;
         MeshLodImportSettings Lod;
+        CollisionImportSettings Collision;
     };
 
     enum class SettingsResult : uint8_t
@@ -77,6 +79,7 @@ namespace NorvesLib::Core::AssetImport
         size_t Size = 0;
     };
     // 基本の 52 バイトに、指定のある節だけを修復（20 バイト）、簡略化（42 バイト）の順に足す。
+    // 衝突設定は含めず、EncodeCanonicalCollisionSettings で別に扱う。
     // リトルエンディアンで浮動小数は IEEE binary64。-0 を +0 に揃え、構造体のパディングは含めない。
     // 設定が不正なら Size は 0。呼び出し側は設定ファイルがあるときだけハッシュに連結する。
     [[nodiscard]] CanonicalSettings EncodeCanonicalSettings(const ImportSettings& settings) noexcept;
