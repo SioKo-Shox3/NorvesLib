@@ -11776,3 +11776,32 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。models の処理（927〜934 行）が印に入れるのは `source_path` と `extra_sources` だけ。`Invoke-CookEntry` は印が同じなら AssetCook を呼ばずに前回の結果を返す（642〜665 行）。一方、AssetCook は `generate` の無いモデルで、隣の `<ソース>.import.json` を自動で読む（`Library/Core/Private/Resource/ImportSettingsFile.cpp:31-36`、`Tools/AssetCook/MeshCooker.cpp:2342-2356`）。そのため、設定だけを変えると古い結果が黙って使われ、エラーも出ない。`repair`・`lod` など、どの節でも同じ。
   今のリポジトリに `.import.json` は 1 つも無いので、この直しで焼き直しになる既存の資産は無い。ファイルの有無は `Resolve-RepoPath` で解いたパスを `Test-Path -LiteralPath … -PathType Leaf` で見ればよい。同名のフォルダやリンク切れなどの特殊な形は、完了の条件に含めない。`extra_sources` に同じファイルが既に書かれていて印に 2 回入っても問題ない。
   G17-GR81-COOK-ENTRY のブランチも同じスクリプトを変えているが、場所が違う（702 行付近の、焼いた後のマニフェストの照合）ので、その完了は待たなくてよい。その部分には触れない。`Docs/Architecture/ImportSettings.md` と `AssetCookWorkflow.md` はそのブランチが書き換えているので、説明はスクリプトの冒頭だけに書く。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
+
+## G6-GR35-WETNESS-STATE-P2: 毛の濡れ度の雨量を、環境の状態の雨量から毎 Tick 取る
+- status: todo
+- after: G6-GR35-WETNESS-STATE
+- done-when: (1) `FurCoatComponent` が `ETickGroup::PostPhysics` の Tick で `AdvanceCoatWetness` を呼ぶ前に、使う雨量を次の順で決める。`SetRainRate` で手動の値が指定されていればその値。指定が無く `GEngine->GetEnvironment().IsEnabled()` が真なら `GetState().RainIntensity`(どちらも 0〜1 なので換算しない)。どちらでもなければ 0。(2) 手動の指定をやめて環境の雨量に戻す口を 1 つ足す(例: `ClearRainRateOverride()`)。(3) `GetRainRate()` は、そのとき実際に使う雨量を返す。(4) `GEngine` が無いときも落ちず、手動の値か 0 を使う。(5) 環境が無効で `SetRainRate` も呼ばれていないときの濡れ方は、今と同じにする。`SetRainExposure`・`SetWetness`・`SetWetnessFrozen` の意味は変えない。(6) `Docs/Architecture/FurRendering.md` の「環境の雨量を自動で渡す処理はまだない」という説明を、上の優先順位と、環境の更新が `PostTick` なので 1 フレーム前の雨量を使うことの説明に直す。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component/FurCoatComponent.h, Library/Core/Private/Component/FurCoatComponent.cpp, Docs/Architecture/FurRendering.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE
+- notes: 計画の文書にあるのに、一覧のどのタスクにも無い作業。
+  - 根拠: `Docs/Plans/GameFeatureRoadmap.md` 1461 行が「rainRate は GR49 の環境状態」と決めている。G6-GR35-WETNESS-STATE の notes も「G7 が環境の状態からこの口へ書く」としている。G7-GR49 の実装の項目はすべて done だが、`SetRainRate` を呼ぶのは毛の確認の場面の操作画面だけで、環境が雨でも毛は濡れない。
+  - ほかのタスクとの分担: G11-GR36-WETNESS-DYNAMICS は乾く速さと身震い、G6-GR35-WETNESS-STATE-P1 は雨の当たり方だけを扱い、どちらにも雨量は入っていない。同じ `FurCoatComponent` を書き換えるが、互いに前提ではない。
+  - 手動の値を優先する理由: 毛の確認の場面の雨量のスライダーは、動かしたときだけ `SetRainRate` を呼ぶ。この順なら `FurMaterialEditView.cpp` を変えずに今の操作が残る。
+  - 環境の読み方の手本は `Game/Gameplay/Audio/AmbienceEnvironmentSource.cpp` 33〜36 行。Core の部品から `GEngine` を使う例は `FootSplashComponent.cpp` にある。読むのは GameThread だけにする。
+  - 試験は足さない(決まり)。
+
+## G6-GR35-WETNESS-STATE-P3: World に入る前の Entity に付けた部品の開始処理を、World に加わったときに 1 回だけ走らせる
+- status: todo
+- done-when: (1) `Entity::AddComponent`(`Library/Core/Private/Object/Entity.cpp` 820 行)は、持ち主の Entity が World に入っていないとき、`Initialize` だけを呼んで `BeginPlay` を呼ばない。(2) その部品の `BeginPlay` は、Entity が World に加わるときに `World::InitializeEntitySubtreeForWorld`(`Library/Core/Private/Object/World.cpp` 6575 行)から 1 回だけ呼ばれる。親の Entity ごと加わる場合も同じになる。(3) World に入っている Entity への `AddComponent`、`World::CreateComponent`、`World::CreateComponentOfClass`、`SpawnPrefab` の呼び出しの順と回数は変えない。(4) `FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component` について、World に入る前に付けた場合も参加時に `BeginPlay` の本体(Tick の登録や、描画・草・枯れ度への登録)まで進むことをコードで追い、結果を `PROGRESS.md` に書く。(5) World に加わらないまま破棄した部品で、始まっていない `EndPlay` が呼ばれない。(6) `Entity.h` の `AddComponent` の説明に、World の外では開始処理が参加時まで遅れることを書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Object/Entity.cpp, Library/Core/Public/Object/Entity.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE
+- notes: G6-GR35-WETNESS-STATE の反復 4 の評価で `FurCoatComponent` について差し戻された不具合と同じもので、ほかの部品に残っている分。
+  - 起き方: World の外で `Entity::AddComponent` を呼ぶと、その場で `BeginPlay` が走って `bBegunPlay` が真になる。World が無いので登録は行われない。その後 `World::AddObject` で加えると `BeginPlay` がもう一度呼ばれるが、9 つの部品は先頭の `if (bBegunPlay) return;` で戻る。Tick も描画への登録も行われず、多くは警告も出ない。
+  - 今の影響の範囲: リポジトリの中の呼び出し元(`World::CreateComponent`・`World::CreateComponentOfClass`・`GrasslandRoutine.cpp` 701 行)は、どれも World に入った Entity に付けている。`SpawnPrefab` は `AddInner` で組み立てるので当たらない。起きるのは、公開 API で Entity を組み立ててから World に加える使い方をしたとき。この使い方は `EnemyComponent.cpp` 106 行と `InteractableComponent.cpp` 33 行のコメントが前提にしている。
+  - 9 つの部品を 1 つずつ直さず、原因の `AddComponent` を 1 か所直す。`Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp` など、同じ早期の戻りを持つほかの部品にも効く。
+  - World から外した Entity を別の World に加え直す場合は、このタスクの範囲に入れない。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
