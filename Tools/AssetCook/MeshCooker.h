@@ -300,10 +300,10 @@ namespace NorvesLib::Tools::AssetCook
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
         const ClipOptimizeCookOptions* clipOptimize = nullptr);
     // nvmesh v0 と骨格 v0 の入力で primitive が使う材質から、テクスチャの論理パスを重複なく辞書順に集める。
+    // 照合済みの glTF/GLB 本体のバイト列だけを使い、外部ファイルは読み込まない。
     [[nodiscard]] bool CollectModelV0TextureReferences(
-        Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
-        Core::Container::AnsiStringView logicalPath, Core::Container::VariableArray<Core::Container::AnsiString>& out,
-        Core::Container::AnsiString& error);
+        Core::Container::Span<const uint8_t> source, Core::Container::AnsiStringView logicalPath,
+        Core::Container::VariableArray<Core::Container::AnsiString>& out, Core::Container::AnsiString& error);
     [[nodiscard]] bool CookGltfToNvmeshNativePath(
         const uint8_t *sourceBytes, size_t sourceSize, Core::Container::AnsiStringView format,
         const std::filesystem::path &sourcePath, Core::Container::AnsiStringView logicalPath, MeshCookResult &outResult,

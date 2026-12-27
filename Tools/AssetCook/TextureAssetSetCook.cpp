@@ -9,7 +9,6 @@
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
 #include "CookPathIdentity.h"
-#include "CookManagedTransactionController.h"
 #include "MeshCooker.h"
 #include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
@@ -165,7 +164,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         Text error;
                         anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
-                            bytes, asset.InputPath, row.LogicalPath, anomalies.ReferencedTextures, error);
+                            bytes, row.LogicalPath, anomalies.ReferencedTextures, error);
                     }
                     if (!anomalies.bTextureReferencesKnown)
                     {

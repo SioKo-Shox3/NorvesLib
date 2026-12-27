@@ -20358,3 +20358,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` と `zero_area_triangles` が出る。
 - Notes:
   - 知っておくこと: 照合で比べるのは入力の glTF/GLB ファイル本体だけ。外部の `.bin` や `.import.json` だけが変わっても、`missing_textures` は `null` にならない。
+- U11 v0 のテクスチャの参照を、照合で読んだ glTF/GLB 本体だけから求める: 着地(直し 0 回)
