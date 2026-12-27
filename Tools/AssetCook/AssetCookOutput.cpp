@@ -1,6 +1,7 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
 #include "Asset/CookedTerrainFormat.h"
+#include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
 #include <format>
 #include <iterator>
@@ -989,6 +990,42 @@ namespace NorvesLib::Tools::AssetCook::Detail
                left.Variant == right.Variant;
     }
 
+    bool LoadExistingManifest(
+        const std::filesystem::path& manifestPath,
+        Core::Asset::AssetManifest& manifest,
+        std::string& error)
+    {
+        std::error_code existsError;
+        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
+        if (existsError)
+        {
+            error = Utf8Text(u8"既存のマニフェストがあるか確認できませんでした。");
+            return false;
+        }
+        if (!bManifestExists)
+        {
+            manifest.Reset();
+            return true;
+        }
+
+        Core::Container::VariableArray<uint8_t> manifestBytes;
+        if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
+        {
+            error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
+            return false;
+        }
+        Core::Container::AnsiString manifestText;
+        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
+        const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
+        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        {
+            error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
+            error += ToStdString(manifest.GetParseError());
+            return false;
+        }
+        return true;
+    }
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
@@ -1011,30 +1048,23 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
             }
         }
-        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
-        std::error_code existsError;
-        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
-        if (existsError)
+        Core::Asset::AssetManifest manifest;
+        if (!LoadExistingManifest(manifestPath, manifest, error))
         {
-            error = "failed to inspect existing manifest";
             return false;
         }
-        if (bManifestExists)
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+    }
+
+    bool MergeValidatedManifestReferences(
+        const Core::Asset::AssetManifest& manifest,
+        Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+        Core::Container::AnsiString& outJson,
+        std::string& error)
+    {
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
+        if (manifest.IsLoaded())
         {
-            NorvesLib::Core::Container::VariableArray<uint8_t> manifestBytes;
-            if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
-            {
-                return false;
-            }
-            NorvesLib::Core::Container::AnsiString manifestText;
-            manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
-            NorvesLib::Core::Asset::AssetManifest manifest;
-            const NorvesLib::Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-            if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
-            {
-                error = "existing manifest is invalid: " + ToStdString(manifest.GetParseError());
-                return false;
-            }
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
                 error = "manifest reference count overflow";
@@ -1152,6 +1182,27 @@ namespace NorvesLib::Tools::AssetCook::Detail
                     AppendSkeletalJsonUInt32Field(outJson, "sample_count", m.SampleCount, false);
                 }
                 outJson += "},";
+            }
+            if (reference.bHasVideoMetadata)
+            {
+                const auto appendDouble = [&outJson](double value)
+                {
+                    char digits[64];
+                    const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
+                    outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
+                };
+                const auto& video = reference.VideoMetadata;
+                outJson += "\"metadata\":{\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "frame_count", video.FrameCount, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_numerator", video.FpsNumerator, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_denominator", video.FpsDenominator, true);
+                outJson += "\n        \"fps\":";
+                appendDouble(video.GetFramesPerSecond());
+                outJson += ",\n        \"duration\":";
+                appendDouble(video.GetDurationSeconds());
+                outJson += "\n      },\n      ";
             }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
@@ -1565,6 +1616,40 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!parsed.Succeeded())
         {
             error = "self-validation failed: world cooked terrain parse failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateVideoAssetSystemOutput(
+        const Core::Container::AnsiString& manifestParent,
+        const Core::Container::AnsiString& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        std::string& error)
+    {
+        AssetSystem system{manifestParent};
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), manifestPath))
+        {
+            error = "動画の出力確認でマニフェストを読み込めませんでした。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Video, variant);
+        if (!result.Succeeded() || result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "マニフェストから変換済みの動画を読み込めませんでした。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ動画が変換結果と一致しません。";
+            return false;
+        }
+        if (!Core::Asset::ParseCookedVideo(result.Blob).Succeeded())
+        {
+            error = "パッケージから読み込んだ動画を NVVID として解析できませんでした。";
             return false;
         }
         return true;

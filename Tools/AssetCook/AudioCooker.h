@@ -17,6 +17,13 @@ namespace NorvesLib::Tools::AssetCook
         uint16_t ChannelCount = 0;
         uint16_t BlockAlignment = 0;
         uint64_t FrameCount = 0;
+        uint32_t EntryType = 0;
+        Core::Container::AnsiString EntryTypeText;
+        uint32_t CookedVersion = 0;
+        bool bHasLoop = false;
+        uint64_t LoopStartFrame = 0;
+        uint64_t LoopEndFrame = 0; // 終端はループに含めない。
+        Core::Container::VariableArray<Core::Container::AnsiString> Warnings;
     };
 
     [[nodiscard]] bool IsSupportedAudioCookFormat(Core::Container::AnsiStringView format);

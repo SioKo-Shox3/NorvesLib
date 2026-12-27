@@ -6709,10 +6709,10 @@
 - notes: 要件 `#### GR108` の受け入れ確認の「計測の記録」（ロードマップ 2666 行）。ロードマップは Release と GR109 の `perf_report.json` で測ると書くが、計測は RelWithDebInfo（AGENTS.md の絶対規則 8）で、GR109（G19）はまだ無いので、今ある撮影の metrics（SCN-MEGA-METRICS・SCN-ECS-SCOPE-METRICS の区間の名前ごとの値）で測る。`--parallel-pose`・`--parallel-cull` の引数の名前は G12-GR108-POSE-PARALLEL・G12-GR108-CULL-PARALLEL で決めた形に合わせて直してよい。メガストレスの直列の側も同じ形で `stress-serial` へ撮ってから比べる。ハイブリッドのコアで E-core に載ると遅い（ロードマップ 2790 行）。まず Windows のスレッドディレクタに任せ、親和性は設定しない。
 
 ## G12-GR111-PACKAGE-READ: パッケージの先頭だけから索引を作り、エントリを範囲読みで直接読み、資産 1 つの解決でファイルの全体の読み込み・全体のコピー・繰り返しのハッシュをしないようにする
-- status: blocked
+- status: todo
 - after: TEST-REMOVE-1114
 - gr: GR111
-- done-when: (1) `AssetVerifyMode::IndexOnly` で、中身と索引の PayloadHash の不一致が分かったエントリは、同じパッケージ（パス・大きさ・更新の時刻）の索引がキャッシュにある間、2 回目から中身を読まず、ハッシュもせずに、解析の失敗（`CookedPackageParseFailed`）を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` のどれでも同じで、索引とマニフェストのハッシュも食い違うときも解析の失敗を先に返す。`Full` は今までどおり開くたびに 1 回ハッシュし、`None` は中身を読むときもハッシュしない。(2) 索引を使う経路で、パッケージのファイルの情報の取得か、ファイルを開くことに失敗したとき、`ResolveAsset` の `PackageReadStatus`・`Reason`・失敗の分類が、変更前の `AssetFileReader::Read` の判定と同じになる。解決済みのパスを UTF-8 から変換できなければ `InvalidPath`、パス自体（リンクならリンクそのもの）が無ければ `FileNotFound`、リンク先だけが無いときなどそれ以外は `OpenFailed`。判定は `AssetFileReader` と `AssetPackageStore` が同じ関数を使う。(3) Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通る。この項目に含めないもの: 分割リグの解析のハッシュの重複（G12-GR111-PACKAGE-READ-P1 で直す）、MegaGeometry のページを読むたびのハッシュ、英語の `Reason` の書き換え、ファイルを開けないことと大きさの上限の超過が重なったときの状態の優先順、試験。
+- done-when: (1) `AssetPackageStore::OpenInternal` で、`AssetVerifyMode::Full` の検証に成功しても、同じ索引に記録済みの不一致（`EntryVerificationState::Mismatched`）が `Matched` に変わらない。不一致の記録は、その索引がキャッシュから外れるまで残り、その間の `IndexOnly` は中身を読まず、ハッシュもせずに `CookedPackageParseFailed` を返す。`Full` の成否は、記録に関わらず、その回に計算したハッシュだけで決まる。(2) Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通る。この項目に含めないもの: 確認済みの、パッケージを開けない理由の判定（`AssetFileReader::DiagnoseOpenFailure`）、一致と記録した後に大きさと更新の時刻を変えずに中身だけを書き換えたファイルを `IndexOnly` で見つけること、分割リグの解析のハッシュの重複（G12-GR111-PACKAGE-READ-P1 で直す）、MegaGeometry のページを読むたびのハッシュ、英語の `Reason` の書き換え、ファイルを開けないことと大きさの上限の超過が重なったときの状態の優先順、試験。
 - verify: `cmake --build build --config Debug --target Game AssetCook ImpostorBaker -- /m:1`
 - verify: `cmake --build build --config Release --target Game -- /m:1`
 - paths: Library/Core/Public/Asset, Library/Core/Private/Asset, Library/Core/Private/FileStream/Package.cpp, Library/Core/Private/Rendering/TextureAssetLoader.cpp, Library/Core/Private/Rendering/TextureAssetLoader.h, Library/Core/Private/Asset/CookedTextureLoader.cpp, Library/Core/CMakeLists.txt, Test/Core/Asset, TASKS.md, PROGRESS.md
@@ -8166,7 +8166,7 @@
 - notes: 選定課題 G16-S1(NVAUD v1 の形)を決めた: (A1) 1 本の v1 ヘッダに Codec・TotalFrames・ループ・GainDb・Category・EncoderDelay を持たせて PCM16 と Vorbis を運び、マジック `NVAUDv1`・entry type `Aud1`・format `nvaud.v1.pcm16`/`nvaud.v1.vorbis` にする。理由: 形式の別がマジック・entry type・manifest の format の 3 か所で分かり、旧パーサは BadMagic で確実に拒否し、AssetCook の entry type の検査も明示に広げられる(ロードマップ 4588 行の推奨)。v0 は今の検査(magic `CookedAudioLoader.cpp:70`、版 `:76-80`、HeaderSize 68 `CookedAudioFormat.h:25`)のまま残す。`ParseCookedAudio` を呼ぶ側(`Tools/AssetCook/CookOutputPackage.cpp:106`・`AssetCookOutput.cpp:1517`・`AudioCooker.cpp:203`)はそのまま両方を読むようになる。`AudioClipResource` の側(Codec の拒否と v1 の欄の受け取り)は、G8 の GR72 の項目が clip の読み込みの経路を作り直すので G16-GR74-SOUND-STREAM-WIRE で行う。試験を足す前に `Docs/Testing.md` の 3 点(反証する契約・ほかで気づけるか・黙って起きるか)を書く。ロードマップ 2944〜2945・2986・3000 行、要件 `#### GR95` のデータ形式・`#### GR74` の P1。危険地帯: Public な形式とアセットの読み込みなので評価者を通す。やらないこと: cook(G16-GR95-WAV-IMPORT・G16-GR74-VORBIS-COOK)、復号。
 
 ## G16-GR95-WAV-IMPORT: AssetCook に WAV の変種(24/32bit・float・EXTENSIBLE・LIST/smpl 付き)の取り込みと 48kHz へのリサンプル・固定シードのディザを足し、NVAUD v1 の PCM16 を書く
-- status: todo
+- status: done
 - after: G16-GR95-NVAUD-V1-FORMAT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR95
 - needs-gr: GR96
@@ -8974,7 +8974,7 @@
 - notes: 設計はロードマップ 2907 行（GR71）と要件 `#### GR71` の設計（状態・待ちの条件・保存）、受け入れ確認の FastTravelStateMachineTest・TeleportContractTest・FastTravelRegistryTest。試験のソースは `Test/Game/FastTravel/` に置く（`Test/Game/Bridge` の前例）。「段階をまたぐ注意」（4482 行）に従い、テレポートは G4 の `CharacterBodyComponent::Teleport`（補間も切る）で行い、`Entity::SetWorldTransform` と速度 0 を自前で書くのは CharacterBody の無い Entity だけにする。状態の順を要件（WaitingLoad をテレポートの後に置く）から変えた: `CharacterBodyComponent::Teleport` は要求を保持して次の step で消費する（`CharacterBodyComponent.h:29-33`）ので、ワールドを止めたままでは適用されない。そこで、ワールドを止めたまま目的地のスナップロード（G12 の `RequestSnapLoad`）を先に済ませ（地面が無いまま再開して四足が落ちるのを防ぐ。G12-GR40-SNAP-PREFETCH の notes）、黒のままポーズを外してテレポートを適用し、目的地で TAA・露出・追従カメラが落ち着くまで黒を保つ。黒の間に世界が数フレーム進むが、入力はモーダルが consume し、敵の追跡は OnBeforeTeleport で先に解く。待ちの数（8 フレーム・0.6 秒・20 秒・0.45 秒）は要件の案の値で、実測で G15-GR71-TRAVEL-CHECK が見直す。選定課題 G15-S11（寝床）を決めた: (a) 採る形を既定のデータにする（ノードの種類 Bed、到着で眠る（GR55 の時間のスキップ）、到着でオートセーブ、セーブの地点と旅行の先が同じ集合）。理由: 作者の決定で企画が保留の提案もエンジンの機能として採る。(b) へは `FastTravelNodeKind`・`advanceTimeMinutes`・`bAutoSaveOnArrival` と Save の画面の `bManualSaveAllowed` の設定値で切り替わり、コードは同じ（ロードマップ 4585 行）。メニューからの手動のセーブは既定で残す（G15-GR68-GAME-SCREENS）。試験を足す理由: 反証する契約は「状態の順と待ちの条件」「ポーズの理由が必ず外れる」「止まっている間のテレポートは再開まで適用されない」。破れると暗転が解けない・地面の無い所へ落ちる・二重に暗転するが、旅行したときだけ出て撮影・ログでは気づけず、黙って起きる。やらないこと: ホストの実装・地図からの選択・スモーク（G15-GR71-TRAVEL-WIRE）。
 
 ## G14-GR127-VIDEO-COOK: 動画の cook 済みの形式 NVVID v0 と AssetKind::Video、IVF を詰める VideoCooker と読み込みを足す
-- status: todo
+- status: done
 - after: G5-GR89-NVTRN-FORMAT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR127
 - needs-gr: GR96
@@ -11684,3 +11684,14 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Resource/SkinnedMaterialBuilder.cpp, Library/Core/Private/Resource/SkinnedMaterialBuilder.h, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
 - from: G12-GR105-MODEL-TEXTURE-COOK
 - notes: G12-GR105-MODEL-VT-RUNTIME は題名と done-when (2) で骨格の材質も対象にしているが、作る側として挙げているのは静的モデルの `ModelStaging.cpp` だけ。骨格の材質の画像は `SkinnedMaterialBuilder.cpp` の `FinalizeTextures` が `FinalizePreparedTextureAsset` で全常駐に作るので、そのままでは骨格モデルの 4K の画像にストリーミングと予算が効かない。着手時に G12-GR105-MODEL-VT-RUNTIME の実装を読み、骨格の材質まで済んでいれば、足りない所だけを直して完了にする。`CreateVirtualTexture` は呼ぶたびに新しい仮想テクスチャを作り、論理パスごとの使い回しをしない(`RenderResources.cpp:707` 以降)。今の builder は基本色と法線の画像を所有していないので、所有を足す必要がある。完了の通知は `FlushCompletedTextureLoads` からメインスレッドで届く。危険地帯(資産の読み込み・Resource の寿命)なので評価者を通す。試験は作らず、起動・撮影・計測もしない。人が見るときの見どころ(資産プレビューの骨格モデルで、読み込みの直後に既定のテクスチャから本来の画像へ替わること、法線の向き、粗さと金属度)は `PROGRESS.md` に書く。やらないこと: ストリーマの方式の変更、シェーダーと描画パスの変更、骨格の cook の変更。
+
+## G12-GR105-MODEL-TEXTURE-COOK-P1: `CookedMaterialV1.md` の、骨格モデルの基本色に材質の色を焼き込む説明を、BC7 で出力する今の実装に合わせる
+- status: todo
+- after: G12-GR105-MODEL-TEXTURE-COOK
+- done-when: `Docs/Architecture/CookedMaterialV1.md` の「骨格つき資産の baseColorFactor の焼き込み(暫定)」の節が、`Tools/AssetCook/RigSplitCook.cpp` の `CookRigSplitV1NativePath` と `Tools/AssetCook/MeshMaterialV1Plan.cpp` の `EmitOpaqueAlbedo` の実装と一致する。(1) 焼いた基本色の形式を `nvtex.v0.2.bc7.srgb` と書く。論理パスの末尾の `.albedo.rgba8` と `.arm.rgba8` は名前だけで、画素の形式を表さないことを添える。(2) 「alphaは変えない」を実装どおりに直す。不透明(OPAQUE)の材質は 255 にそろえ、それ以外の材質は元の画像の値を残し、アルベドの画像が無い単色は 255 にする。MATS の BaseColor のアルファを元のまま保つという記述は残す。(3) 係数が (1,1,1) のときに「焼き込み導入前とバイト一致する」という記述を、係数の焼き込みを通らないという説明に直す。その場合も、不透明の材質の基本色にアルファが 255 でない画素があれば、アルファを 255 にした `.opaque.rgba8` の画像が別に出ることを書く。(4) 画像の番号の説明に、`.opaque.rgba8` の画像が使う `2^35 + 元画像番号` を足す。(5) 同じ節のほかの記述は、実装と合っていれば変えない。コードは変えない。
+- verify: `git grep -n "nvtex.v0.2.bc7.srgb" -- Docs/Architecture/CookedMaterialV1.md`
+- paths: Docs/Architecture/CookedMaterialV1.md
+- weight: light
+- effort: medium
+- from: G12-GR105-MODEL-TEXTURE-COOK
+- notes: 食い違いは元のタスクのブランチ(`task/G12-GR105-MODEL-TEXTURE-COOK`、0a56c5f14)のソースで確かめた。`RigSplitCook.cpp:696` の `baked.Format` は `GetTextureUsageManifestFormat(TextureUsage::Albedo)` で、`TextureCooker.cpp:1852` が `nvtex.v0.2.bc7.srgb` を返す。文書の 70 行目は `nvtex.v0.rgba8.srgb` のまま。アルファは、焼き込みの画素のループが不透明の材質で 255 を書く。統合ブランチの今の実装は無圧縮のままで文書と合っているので、元のタスクが統合された後に直す。元のタスクの直しでこの文書も直っていたら、(1)〜(4) を満たすかを確かめ、足りない所だけを直す。同じ規則の説明は `Docs/Architecture/AssetImportPipeline.md` と `Docs/Architecture/GltfMaterialCookV1.md` にあるので、言い方をそろえる。文書だけの変更なので、ビルド・試験・起動はしない。

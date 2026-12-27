@@ -4,7 +4,9 @@
 #include "AssetCookLegacyOptions.h"
 #include "AssetCookOutput.h"
 #include "CookOutputSetGuard.h"
+#include "CookerRevisions.h"
 #include "MeshMaterialV1Plan.h"
+#include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
 #include "RigRetargetCook.h"
 #include "RigSingleCook.h"
@@ -29,10 +31,7 @@ namespace NorvesLib::Tools::AssetCook
 {
     namespace
     {
-        const char* Utf8Text(const char8_t* text) noexcept
-        {
-            return reinterpret_cast<const char*>(text);
-        }
+        using Detail::Utf8Text;
 
         bool ResolveTextureUsageFormat(TextureUsage usage, Core::Container::AnsiStringView manifestFormat,
                                        TextureFormatOverride& outFormat) noexcept
@@ -1318,6 +1317,10 @@ namespace NorvesLib::Tools::AssetCook
                 error.assign(audioError.data(), audioError.size());
                 return false;
             }
+            for (const auto& warning : audioResult.Warnings)
+            {
+                std::cerr << "警告: " << warning.c_str() << "\n";
+            }
 
             const std::filesystem::path manifestParent = manifestPath.parent_path();
             NorvesLib::Core::Container::AnsiString cookedPackagePath;
@@ -1330,7 +1333,7 @@ namespace NorvesLib::Tools::AssetCook
             NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
             if (!BuildSingleSkeletalEntryPackage(
                     entryName,
-                    NorvesLib::Core::Asset::CookedAudioFormatV0::EntryType,
+                    audioResult.EntryType,
                     audioResult.NvaudBytes,
                     packageBytes,
                     cookedHash,
@@ -1348,11 +1351,11 @@ namespace NorvesLib::Tools::AssetCook
             reference.Format = format;
             reference.CookedPackage = cookedPackagePath;
             reference.EntryName = entryName;
-            reference.EntryType = NorvesLib::Core::Asset::CookedAudioFormatV0::EntryType;
-            reference.EntryTypeText = "Aud0";
+            reference.EntryType = audioResult.EntryType;
+            reference.EntryTypeText = audioResult.EntryTypeText;
             reference.CookedHash = cookedHash;
             reference.CookedHashHex = FormatAssetHashHex(cookedHash);
-            reference.CookedVersion = 0;
+            reference.CookedVersion = audioResult.CookedVersion;
 
             NorvesLib::Core::Container::AnsiString manifestJson;
             if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
@@ -1377,10 +1380,126 @@ namespace NorvesLib::Tools::AssetCook
                       << " nvaud_bytes=" << audioResult.NvaudBytes.size()
                       << " sample_rate=" << audioResult.SampleRate
                       << " channels=" << audioResult.ChannelCount
-                      << " frames=" << audioResult.FrameCount
-                      << "\n";
+                      << " frames=" << audioResult.FrameCount;
+            if (audioResult.bHasLoop)
+            {
+                std::cerr << " loop=[" << audioResult.LoopStartFrame << "," << audioResult.LoopEndFrame << ")";
+            }
+            std::cerr << "\n";
             return true;
         }
+
+        bool CookVideoAsset(const SingleAssetCookRequest& request, CookOptions& options, std::string& error)
+        {
+            using Core::Container::AnsiString;
+            using Core::Container::VariableArray;
+
+            auto& inputPath = options.InputPath;
+            auto& packagePath = options.PackagePath;
+            auto& manifestPath = options.ManifestPath;
+            if (!MakeAbsolutePath(inputPath, inputPath, error) ||
+                !MakeAbsolutePath(packagePath, packagePath, error) ||
+                !MakeAbsolutePath(manifestPath, manifestPath, error))
+            {
+                return false;
+            }
+
+            VariableArray<uint8_t> inputBytes;
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            {
+                return false;
+            }
+
+            Core::Asset::AssetCookedReference reference;
+            reference.Kind = AssetKind::Video;
+            reference.Variant = options.Variant.c_str();
+            reference.Format = options.Format.c_str();
+            const auto manifestParent = manifestPath.parent_path();
+            if (!NormalizeSkeletalManifestPath(options.LogicalPath, reference.LogicalPath, error) ||
+                !NormalizeSkeletalManifestPath(options.EntryName, reference.EntryName, error) ||
+                !ValidateSkeletalAsciiField(reference.Variant, error) ||
+                !ValidateSkeletalAsciiField(reference.Format, error))
+            {
+                return false;
+            }
+
+            VideoCookResult video;
+            AnsiString videoError;
+            if (!CookIvfToNvvid(inputBytes.data(), inputBytes.size(), reference.Format, options.Video, video, videoError))
+            {
+                error.assign(videoError.data(), videoError.size());
+                return false;
+            }
+
+            Core::Asset::AssetManifest manifest;
+            if (!LoadExistingManifest(manifestPath, manifest, error))
+            {
+                return false;
+            }
+            CookPreparedPlan plan;
+            if (!PrepareCookOutputPlan(request, CookerRevisions::Video, &manifest, plan, videoError))
+            {
+                error = Utf8Text(u8"動画の出力先を確認できませんでした。--out と --manifest にはローカルドライブ上の"
+                                 u8"異なるパスを ASCII 文字で指定してください。入力やほかのアセットの出力と重なるパスは使えません。 ");
+                error.append(videoError.data(), videoError.size());
+                return false;
+            }
+            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, reference.CookedPackage, error))
+            {
+                return false;
+            }
+
+            reference.SourceHash = video.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.EntryType = Core::Asset::CookedVideoFormatV0::EntryType;
+            reference.EntryTypeText = "Vid0";
+            reference.CookedVersion = 0;
+            reference.bHasVideoMetadata = true;
+            reference.VideoMetadata.FrameCount = video.FrameCount;
+            reference.VideoMetadata.FpsNumerator = video.FpsNumerator;
+            reference.VideoMetadata.FpsDenominator = video.FpsDenominator;
+
+            VariableArray<uint8_t> packageBytes;
+            if (!BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, video.NvvidBytes,
+                                                 packageBytes, reference.CookedHash, error))
+            {
+                return false;
+            }
+            reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
+
+            AnsiString manifestRoot, manifestName, packageName;
+            if (!EncodeCookPathUtf8(manifestParent, manifestRoot) || !EncodeCookPathUtf8(manifestPath, manifestName) ||
+                !EncodeCookPathUtf8(packagePath, packageName))
+            {
+                error = Utf8Text(u8"動画の出力パスを UTF-8 に変換できませんでした。");
+                return false;
+            }
+            AnsiString manifestJson;
+            if (!MergeValidatedManifestReferences(manifest, {&reference, 1}, manifestJson, error) ||
+                !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
+                !ValidateVideoAssetSystemOutput(manifestRoot, manifestName, manifestJson, reference.LogicalPath,
+                                                reference.Variant, video.NvvidBytes, error))
+            {
+                return false;
+            }
+
+            if (!video.bFirstFrameKeyConfirmed)
+            {
+                std::cerr << Utf8Text(u8"警告: 先頭のフレームが AV1 のキーフレームであることを確認できませんでした。\n");
+            }
+            std::cerr << Utf8Text(u8"AssetCook が動画を書き出しました。 package=\"") << packageName.c_str()
+                      << "\" manifest=\"" << manifestName.c_str()
+                      << "\" source_bytes=" << inputBytes.size()
+                      << " nvvid_bytes=" << video.NvvidBytes.size()
+                      << " size=" << video.Width << "x" << video.Height
+                      << " fps=" << video.FpsNumerator << "/" << video.FpsDenominator
+                      << " frames=" << video.FrameCount
+                      << " keyframes=" << video.KeyframeCount << "\n";
+            return true;
+        }
+
         // 地形の警告はコンパイル時の実行文字コードなので、標準エラー用に UTF-8 へ揃える。
         std::string TerrainWarningUtf8(const NorvesLib::Core::Container::AnsiString& warning)
         {
@@ -1728,6 +1847,7 @@ namespace NorvesLib::Tools::AssetCook
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.ClipOptimize = request.ClipOptimize;
+            options.Video = request.Video;
             options.RoleProfile = request.RoleProfile;
             return options;
         }
@@ -1993,9 +2113,30 @@ namespace NorvesLib::Tools::AssetCook
                     error = "unsupported audio --format";
                     return false;
                 }
-                if (outOptions.EntryTypeText != "Aud0")
+                const bool bV1 = outOptions.Format == Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16;
+                if (outOptions.EntryTypeText != (bV1 ? "Aud1" : "Aud0"))
                 {
-                    error = "--kind audio requires --entry-type Aud0";
+                    error = bV1 ? "--format nvaud.v1.pcm16 には --entry-type Aud1 を指定してください"
+                                : "--format nvaud.v0.pcm16 には --entry-type Aud0 を指定してください";
+                    return false;
+                }
+            }
+            else if (outOptions.Kind == "video")
+            {
+                if (!IsSupportedVideoCookFormat(outOptions.Format))
+                {
+                    error = "--kind video には --format nvvid.v0.av1.yuv420p10 を指定してください。";
+                    return false;
+                }
+                if (outOptions.EntryTypeText != "Vid0")
+                {
+                    error = "--kind video には --entry-type Vid0 を指定してください。";
+                    return false;
+                }
+                Core::Container::AnsiString videoError;
+                if (!ValidateVideoCookSettings(outOptions.Video, videoError))
+                {
+                    error.assign(videoError.data(), videoError.size());
                     return false;
                 }
             }
@@ -2032,7 +2173,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             else
             {
-                error = "--kind must be raw, texture, model, audio, or world";
+                error = "--kind には raw、texture、model、audio、video、world のいずれかを指定してください。";
                 return false;
             }
 
@@ -2077,6 +2218,7 @@ namespace NorvesLib::Tools::AssetCook
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.ClipOptimize = options.ClipOptimize;
+            request.Video = options.Video;
             request.RoleProfile = options.RoleProfile;
             return request;
         }
@@ -2128,6 +2270,12 @@ namespace NorvesLib::Tools::AssetCook
             !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
         {
             outError = ExternalImagesFormatError;
+            return false;
+        }
+        if (request.Kind != "video" &&
+            (!request.Video.AudioLogicalPath.empty() || request.Video.AudioOffsetMicroseconds != 0))
+        {
+            outError = "--audio-logical と --audio-offset-us は --kind video のときだけ指定できます。";
             return false;
         }
         if ((request.Kind == "model" || request.Kind == "animation") &&
@@ -2206,6 +2354,10 @@ namespace NorvesLib::Tools::AssetCook
         else if (options.Kind == "audio")
         {
             bSucceeded = CookAudioAsset(options, error);
+        }
+        else if (options.Kind == "video")
+        {
+            bSucceeded = CookVideoAsset(request, options, error);
         }
         else if (options.Kind == "world")
         {

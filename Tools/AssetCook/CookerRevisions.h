@@ -2,7 +2,7 @@
 #include "Container/String.h"
 #include <cstdint>
 
-// cooker の出力のバイトが変わったら、その種別の版を 1 上げる。
+// cooker の出力のバイトが変わる変更をしたら、その種別の版を 1 上げる。
 // 1 と 2 は管理 store の記録に spec の版を入れていたころの値なので使わない
 // （既存の記録を全件再 cook させるため）。
 namespace NorvesLib::Tools::AssetCook::CookerRevisions
@@ -11,11 +11,12 @@ namespace NorvesLib::Tools::AssetCook::CookerRevisions
     inline constexpr uint64_t Model = 8;
     inline constexpr uint64_t Skeletal = 5;
     inline constexpr uint64_t Animation = 3;
-    inline constexpr uint64_t Audio = 3;
+    inline constexpr uint64_t Audio = 4;
+    inline constexpr uint64_t Video = 4;
     inline constexpr uint64_t Raw = 3;
 
-    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Raw > 2,
-                  "Cooker revisions 1 and 2 are reserved for legacy spec revisions");
+    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Video > 2 && Raw > 2,
+                  "クッカーの版番号 1 と 2 は旧仕様で使用済みです。");
 }
 
 namespace NorvesLib::Tools::AssetCook
@@ -42,6 +43,10 @@ namespace NorvesLib::Tools::AssetCook
         if (kind == "audio")
         {
             return CookerRevisions::Audio;
+        }
+        if (kind == "video")
+        {
+            return CookerRevisions::Video;
         }
         if (kind == "raw")
         {

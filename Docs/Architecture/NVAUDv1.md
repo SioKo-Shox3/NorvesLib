@@ -4,7 +4,7 @@
 
 本書は cook 済み音声 NVAUD の v0 と v1 を規定する。v0 は PCM16 専用、v1 は単一のヘッダで PCM16 と Vorbis を運ぶ。v1 の `Codec = 2` は Opus の予約値であり、現在のパーサは拒否する。
 
-v1 で実装済みなのは形式とパーサである。v1 を書き出す cook（WAV の取り込み・Vorbis の cook）と復号は未実装である。
+AssetCook は WAV から v0 または v1 の PCM16 を書き出す。入力条件と変換方法は [音声の cook](AssetCookWorkflow.md#音声の-cook) を参照。AssetCook は Vorbis の書き出しには対応していない。
 
 定数と読み込み動作の正本は [CookedAudioFormat.h](../../Library/Core/Public/Asset/CookedAudioFormat.h) と [CookedAudioLoader.cpp](../../Library/Core/Private/Asset/CookedAudioLoader.cpp) である。
 
@@ -50,6 +50,8 @@ v1 で実装済みなのは形式とパーサである。v1 を書き出す cook
 ### v1 ヘッダ
 
 `CookedAudioFormatV1::HeaderSize = 104`。
+
+[AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) は `Codec = 0`（PCM16）とし、`GainDb`・`Category`・`EncoderDelay` をすべて 0 にする。ループがある場合だけ `Flags` の bit0 を立て、変換後の開始と終了を `LoopStartFrame` と `LoopEndFrame` に書く。ループがない場合はフラグと両端を 0 にする。
 
 | オフセット | 大きさ | 型 | 欄 | 値の決まり |
 | ---: | ---: | --- | --- | --- |
@@ -239,6 +241,6 @@ v0 に存在しない v1 の欄には、次の互換値を設定する。
 
 音声の欄（サンプルレート・チャンネル数・フレーム数・ループ・ゲイン・カテゴリ・エンコーダ遅延など）は manifest の `metadata` に出さず、NVAUD ヘッダを正本にする。正本を 1 か所にまとめ、manifest とヘッダの食い違いを作らないためである。
 
-現在の AssetCook のパッケージ検査は `nvaud.v0.pcm16` と `Aud0` の組だけを受け付け、v1 の書き出し対応には検査対象の拡張が必要である。
+[SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) は PCM16 の 2 通りの組を使い、manifest の `cooked_version` に v0 では `0`、v1 では `1` を書く。`SourceHash` は入力 WAV 全体から計算する。
 
-[CookOutputPackage.cpp](../../Tools/AssetCook/CookOutputPackage.cpp) の audio 分岐は上記の組を照合した後、`ParseCookedAudio` が成功し `BitsPerSample == 16` であることを確認する。この分岐はパース結果の `FormatVersion` 自体を比較しない。[SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) の現在の audio 出力は `CookedAudioFormatV0::EntryType` を使い、参照にも `EntryTypeText = "Aud0"`、`CookedVersion = 0` を設定する。
+[CookOutputPackage.cpp](../../Tools/AssetCook/CookOutputPackage.cpp) は `format` と `entry_type` の組を照合し、`ParseCookedAudio` で読み取った `FormatVersion` が `cooked_version` と一致すること、`BitsPerSample == 16` であることを確認する。v1 では `Codec` が PCM16 であることも確認する。

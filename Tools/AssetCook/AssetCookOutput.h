@@ -80,6 +80,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
     void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture);
 
+    inline const char* Utf8Text(const char8_t* text) noexcept
+    {
+        return reinterpret_cast<const char*>(text);
+    }
+
     // 診断専用。filesystem I/Oへはこの文字列を戻さずnative pathを使う。
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators = true);
 
@@ -182,6 +187,18 @@ namespace NorvesLib::Tools::AssetCook::Detail
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> references,
         NorvesLib::Core::Container::AnsiString& outJson, std::string& error);
 
+    // ファイルがなければ成功とし、manifest は未読み込みの状態にする。
+    bool LoadExistingManifest(
+        const std::filesystem::path& manifestPath,
+        Core::Asset::AssetManifest& manifest,
+        std::string& error);
+
+    bool MergeValidatedManifestReferences(
+        const Core::Asset::AssetManifest& manifest,
+        Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+        Core::Container::AnsiString& outJson,
+        std::string& error);
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
@@ -255,6 +272,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const NorvesLib::Core::Container::AnsiString& logicalPath,
         const NorvesLib::Core::Container::AnsiString& variant,
         const NorvesLib::Core::Container::VariableArray<uint8_t>& expectedPayload,
+        std::string& error);
+
+    bool ValidateVideoAssetSystemOutput(
+        const Core::Container::AnsiString& manifestParent,
+        const Core::Container::AnsiString& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
         std::string& error);
 
     bool ValidateAudioAssetSystemOutput(

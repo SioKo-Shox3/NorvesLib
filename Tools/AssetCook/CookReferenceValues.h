@@ -28,6 +28,8 @@ namespace NorvesLib::Tools::AssetCook::Detail::CookReferenceValues
     inline bool SameReference(const AssetCookedReference& a, const AssetCookedReference& b)
     {
         if (!SameIdentity(a, b) || a.CookedHash != b.CookedHash || a.bHasSkeletalMetadata != b.bHasSkeletalMetadata ||
+            a.bHasVideoMetadata != b.bHasVideoMetadata ||
+            (a.bHasVideoMetadata && a.VideoMetadata != b.VideoMetadata) ||
             a.bHasRigSplitMetadata != b.bHasRigSplitMetadata ||
             (a.bHasRigSplitMetadata && !SameRigMetadata(a.RigSplitMetadata, b.RigSplitMetadata)))
         {
