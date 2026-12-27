@@ -1038,7 +1038,7 @@ namespace NorvesLib::Core::ResourceIO
                     NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
                         "repair", sidecarPath.c_str());
                 }
-                if (loadedImport.Settings.bLodSectionPresent)
+                if (loadedImport.Settings.Lod.bRequested)
                 {
                     NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
                         "lod", sidecarPath.c_str());

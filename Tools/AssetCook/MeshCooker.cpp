@@ -2351,12 +2351,6 @@ namespace NorvesLib::Tools::AssetCook
             {
                 outcome = AssetImport::LoadImportSettingsFile(
                     sourcePath, effectiveImport, loadedImport);
-                if (outcome.Result == AssetImport::SettingsFileResult::Success &&
-                    loadedImport.Settings.bLodSectionPresent)
-                {
-                    outcome = {AssetImport::SettingsFileResult::InvalidSettings,
-                        AssetImport::SettingsResult::UnsupportedFeature};
-                }
             }
             if (outcome.Result != AssetImport::SettingsFileResult::Success)
             {
@@ -2368,17 +2362,16 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        struct RepairAttribute
+        struct MeshAttribute
         {
-            VariableArray<float>& Values;
+            VariableArray<float>* Values;
             uint32_t Width;
         };
 
-        bool RepairCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
-                            const AssetImport::MeshRepairImportSettings& repair, AnsiStringView logicalPath,
-                            MeshCookResult& result, AnsiString& error,
-                            VertexExtraAttributes& extras, VariableArray<float>& sourceNormals,
-                            VariableArray<MeshRepairGroup>* groups = nullptr)
+        template <typename Result, typename Process>
+        bool ProcessCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
+                             VertexExtraAttributes& extras, VariableArray<float>* sourceNormals,
+                             VariableArray<MeshRepairGroup>* groups, Result& processed, Process process)
         {
             static_assert(offsetof(MeshVertexPnt, Position) == offsetof(MeshRepairVertex, Position) &&
                           offsetof(MeshVertexPnt, Normal) == offsetof(MeshRepairVertex, Normal) &&
@@ -2397,11 +2390,11 @@ namespace NorvesLib::Tools::AssetCook
                 input.Groups = *groups;
             }
             // 属性の継ぎ目を残すため、存在する属性だけを頂点ごとに並べて比較する。
-            const RepairAttribute attributes[] = {
-                {extras.Tangents, 4}, {extras.Colors, 4}, {extras.TexCoords1, 2}, {sourceNormals, 3}};
+            const MeshAttribute attributes[] = {
+                {&extras.Tangents, 4}, {&extras.Colors, 4}, {&extras.TexCoords1, 2}, {sourceNormals, 3}};
             for (const auto& attribute : attributes)
             {
-                if (!attribute.Values.empty())
+                if (attribute.Values && !attribute.Values->empty())
                 {
                     input.ExtraAttributeStride += attribute.Width;
                 }
@@ -2411,18 +2404,56 @@ namespace NorvesLib::Tools::AssetCook
             size_t offset = 0;
             for (const auto& [values, width] : attributes)
             {
-                if (values.empty())
+                if (!values || values->empty())
                 {
                     continue;
                 }
                 for (size_t i = 0; i < vertices.size(); ++i)
                 {
-                    std::copy_n(values.data() + i * width, width, packed.data() + i * stride + offset);
+                    std::copy_n(values->data() + i * width, width, packed.data() + i * stride + offset);
                 }
                 offset += width;
             }
             input.ExtraAttributes = packed;
 
+            if (!process(input, processed))
+            {
+                return false;
+            }
+            vertices.resize(processed.Vertices.size());
+            for (size_t i = 0; i < vertices.size(); ++i)
+            {
+                vertices[i] = std::bit_cast<MeshVertexPnt>(processed.Vertices[i]);
+            }
+            indices = std::move(processed.Indices);
+            if (groups)
+            {
+                *groups = std::move(processed.Groups);
+            }
+            offset = 0;
+            for (const auto& [values, width] : attributes)
+            {
+                if (!values || values->empty())
+                {
+                    continue;
+                }
+                values->resize(vertices.size() * width);
+                for (size_t i = 0; i < vertices.size(); ++i)
+                {
+                    const size_t start = processed.VertexSources[i] * stride + offset;
+                    std::copy_n(packed.data() + start, width, values->data() + i * width);
+                }
+                offset += width;
+            }
+            return true;
+        }
+
+        bool RepairCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
+                            const AssetImport::MeshRepairImportSettings& repair, AnsiStringView logicalPath,
+                            MeshCookResult& result, AnsiString& error,
+                            VertexExtraAttributes& extras, VariableArray<float>& sourceNormals,
+                            VariableArray<MeshRepairGroup>* groups = nullptr)
+        {
             MeshRepairOptions options;
             options.bWeld = repair.bWeld;
             options.bRemoveDegenerate = repair.bRemoveDegenerate;
@@ -2432,35 +2463,14 @@ namespace NorvesLib::Tools::AssetCook
             options.MaxComponentAreaRatio = repair.MaxComponentAreaRatio;
             MeshRepairResult repaired;
             AnsiString reason;
-            if (!RepairMesh(input, options, repaired, reason))
+            const auto run = [&](const MeshRepairInput& input, MeshRepairResult& output)
+            {
+                return RepairMesh(input, options, output, reason);
+            };
+            if (!ProcessCookMesh(vertices, indices, extras, &sourceNormals, groups, repaired, run))
             {
                 error = AnsiString("メッシュの修復に失敗しました: ") + reason;
                 return false;
-            }
-            vertices.resize(repaired.Vertices.size());
-            for (size_t i = 0; i < vertices.size(); ++i)
-            {
-                vertices[i] = std::bit_cast<MeshVertexPnt>(repaired.Vertices[i]);
-            }
-            indices = std::move(repaired.Indices);
-            if (groups)
-            {
-                *groups = std::move(repaired.Groups);
-            }
-            offset = 0;
-            for (const auto& [values, width] : attributes)
-            {
-                if (values.empty())
-                {
-                    continue;
-                }
-                values.resize(vertices.size() * width);
-                for (size_t i = 0; i < vertices.size(); ++i)
-                {
-                    const size_t start = repaired.VertexSources[i] * stride + offset;
-                    std::copy_n(packed.data() + start, width, values.data() + i * width);
-                }
-                offset += width;
             }
 
             result.bRepaired = true;
@@ -2487,6 +2497,69 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool SimplifyCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
+                              const AssetImport::MeshLodImportSettings& lod, AnsiStringView logicalPath,
+                              MeshCookResult& result, AnsiString& error, VertexExtraAttributes& extras,
+                              VariableArray<MeshRepairGroup>* groups = nullptr)
+        {
+            MeshSimplifyOptions options;
+            options.TargetTriangles = lod.TargetTriangles;
+            options.TargetRatio = lod.TargetRatio;
+            options.MaxError = lod.MaxError;
+            options.NormalWeight = lod.NormalWeight;
+            options.TexCoordWeight = lod.UvWeight;
+            options.bLockBoundary = lod.bLockBoundary;
+            options.bPermissive = lod.bPermissive;
+            MeshSimplifyResult simplified;
+            AnsiString reason;
+            const auto run = [&](const MeshRepairInput& input, MeshSimplifyResult& output)
+            {
+                const auto start = std::chrono::steady_clock::now();
+                if (!SimplifyMesh(input, options, output, reason))
+                {
+                    return false;
+                }
+                output.Report.Milliseconds = static_cast<uint32_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+                        .count());
+                return true;
+            };
+            if (!ProcessCookMesh(vertices, indices, extras, nullptr, groups, simplified, run))
+            {
+                error = AnsiString("メッシュの簡略化に失敗しました: ") + reason;
+                return false;
+            }
+
+            result.bSimplified = true;
+            result.Simplify = simplified.Report;
+            const auto& report = result.Simplify;
+            const auto& in = report.Input;
+            const auto& out = report.Output;
+            const int pathLength = static_cast<int>(std::min<size_t>(logicalPath.size(), std::numeric_limits<int>::max()));
+            std::fprintf(stderr,
+                         "MESH_SIMPLIFY asset=%.*s target=%u reached=%d triangles_in=%u triangles_out=%u "
+                         "vertices_in=%u vertices_out=%u components_in=%u components_out=%u "
+                         "boundary_edges_in=%llu boundary_edges_out=%llu non_manifold_edges_in=%llu "
+                         "non_manifold_edges_out=%llu error_relative=%.9g error_absolute=%.9g "
+                         "max_normal_angle_degrees=%.9g max_uv_distance=%.9g milliseconds=%u\n",
+                         pathLength, logicalPath.data(), report.TargetTriangleCount, report.ReachedTarget() ? 1 : 0,
+                         in.TriangleCount, out.TriangleCount, in.VertexCount, out.VertexCount,
+                         in.ComponentCount, out.ComponentCount,
+                         static_cast<unsigned long long>(in.BoundaryEdgeCount),
+                         static_cast<unsigned long long>(out.BoundaryEdgeCount),
+                         static_cast<unsigned long long>(in.NonManifoldEdgeCount),
+                         static_cast<unsigned long long>(out.NonManifoldEdgeCount),
+                         report.ErrorRelative, report.ErrorAbsolute, report.MaxNormalAngleDegrees,
+                         report.MaxTexCoordDistance, report.Milliseconds);
+            if (report.HasCrack())
+            {
+                std::fprintf(stderr, "MESH_SIMPLIFY_CRACK asset=%.*s boundary_edges_in=%llu boundary_edges_out=%llu\n",
+                             pathLength, logicalPath.data(), static_cast<unsigned long long>(in.BoundaryEdgeCount),
+                             static_cast<unsigned long long>(out.BoundaryEdgeCount));
+            }
+            return true;
+        }
+
         bool CookMultiPrimitiveV1(const JsonValue& root, const Gltf::BufferSet& buffers,
                                   const std::filesystem::path& sourcePath, AnsiStringView logicalPath,
                                   uint64_t gltfSourceHash, const AssetImport::ImportSettingsFileOptions* importOptions,
@@ -2504,6 +2577,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             const auto& repair = materials.Import.Settings.Geometry.Repair;
+            const auto& lod = materials.Import.Settings.Geometry.Lod;
             VariableArray<MeshRepairGroup> ranges;
             SourceNormals sourceNormals;
             VertexExtraAttributes extras;
@@ -2527,8 +2601,9 @@ namespace NorvesLib::Tools::AssetCook
                 MeshRepairGroup range{static_cast<uint32_t>(vertices.size()),
                                       static_cast<uint32_t>(localVertices.size()), static_cast<uint32_t>(indices.size()),
                                       static_cast<uint32_t>(localIndices.size())};
-                if (repair.bRequested && !ExtractVertexExtraAttributes(accessors, bufferViews, buffers, primitive,
-                                                                       range.VertexStart, extras, error))
+                if ((repair.bRequested || lod.bRequested) &&
+                    !ExtractVertexExtraAttributes(accessors, bufferViews, buffers, primitive, range.VertexStart,
+                                                  extras, error))
                 {
                     return false;
                 }
@@ -2574,6 +2649,10 @@ namespace NorvesLib::Tools::AssetCook
             MeshCookResult result;
             if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error,
                                                       extras, sourceNormals.Values, &ranges))
+            {
+                return false;
+            }
+            if (lod.bRequested && !SimplifyCookMesh(vertices, indices, lod, logicalPath, result, error, extras, &ranges))
             {
                 return false;
             }
@@ -3109,6 +3188,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             const auto& repair = loadedImport.Settings.Repair;
+            const auto& lod = loadedImport.Settings.Lod;
 
             VariableArray<MeshVertexPnt> vertices;
             VariableArray<uint32_t> indices;
@@ -3153,13 +3233,17 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             MeshCookResult result;
-            if ((!bV1 || repair.bRequested) &&
+            if ((!bV1 || repair.bRequested || lod.bRequested) &&
                 !ExtractVertexExtraAttributes(accessors, bufferViews, buffers, primitive, 0, extras, error))
             {
                 return false;
             }
             if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error,
                                                       extras, sourceNormals.Values))
+            {
+                return false;
+            }
+            if (lod.bRequested && !SimplifyCookMesh(vertices, indices, lod, logicalPath, result, error, extras))
             {
                 return false;
             }
@@ -3281,6 +3365,8 @@ namespace NorvesLib::Tools::AssetCook
                 v1Result.SourceHash = sourceHash.Value;
                 v1Result.bRepaired = result.bRepaired;
                 v1Result.Repair = result.Repair;
+                v1Result.bSimplified = result.bSimplified;
+                v1Result.Simplify = result.Simplify;
                 v1Result.EmbeddedImages = std::move(result.EmbeddedImages);
                 v1Result.bHasImportSettings = loadedImport.bPresent;
                 v1Result.ImportSettingsPath = loadedImport.Path;

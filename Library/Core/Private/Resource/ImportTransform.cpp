@@ -315,7 +315,7 @@ namespace NorvesLib::Core::AssetImport
             settings.Up == SignedAxis::PositiveY && settings.Forward == SignedAxis::PositiveZ &&
             !settings.bMirrorX && settings.Origin == OriginMode::Keep &&
             settings.Winding == WindingMode::Keep && !settings.bFlipU && !settings.bFlipV &&
-            !settings.Repair.bRequested && !settings.bLodSectionPresent;
+            !settings.Repair.bRequested && !settings.Lod.bRequested;
     }
 
     UniformImportScale ResolveUniformImportScale(const ImportSettings& settings,

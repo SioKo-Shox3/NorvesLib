@@ -46,6 +46,8 @@ namespace NorvesLib::Tools::AssetCook
         double LostWeightSum = 0, LostWeightMax = 0;
         bool bHasMeshRepair = false; // cook 時だけ分かる。skipped の行と修復を頼んでいない行は不明。
         MeshRepairReport MeshRepair;
+        bool bHasMeshSimplify = false;
+        MeshSimplifyReport MeshSimplify;
         bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
         uint64_t ClippedSamples = 0, TrimmedFrames = 0;
     };

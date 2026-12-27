@@ -108,6 +108,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t LargestGroupBytes = 0;
         bool bRepaired = false;
         MeshRepairReport Repair;
+        bool bSimplified = false;
+        MeshSimplifyReport Simplify;
     };
 
     struct SkeletalCookResult
