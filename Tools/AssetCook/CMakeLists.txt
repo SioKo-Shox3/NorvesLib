@@ -118,6 +118,8 @@ add_library(AssetCookLib STATIC
     SingleAssetCook.h
     AudioCooker.cpp
     AudioCooker.h
+    AudioImporter.cpp
+    AudioImporter.h
     MeshCooker.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
