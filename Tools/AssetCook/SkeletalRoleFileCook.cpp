@@ -197,7 +197,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             const auto& cooked = candidate.Value.Cooked.Cook;
-            if (cooked.SourceHash != plan.Outputs[0].ExpectedIdentity.SourceHash)
+            const auto& identity = plan.Outputs[0].ExpectedIdentity;
+            if (cooked.SourceHash != identity.SourceHash)
             {
                 return Fail(error, "cooked_source_hash_changed");
             }
@@ -213,8 +214,8 @@ namespace NorvesLib::Tools::AssetCook
                                                     cooked.ClipCount,   cooked.SubmeshCount, cooked.MaterialSlotCount};
             C::AnsiString manifestJson;
             if (!BuildSkeletalManifestJson(r.LogicalPath, cooked.SourceHash, r.Variant, r.Format,
-                                           plan.Outputs[0].ExpectedIdentity.CookedPackage, r.EntryName, metadata,
-                                           packageHash, manifestJson, legacyError))
+                                           identity.CookedPackage, r.EntryName, metadata, packageHash, manifestJson,
+                                           legacyError, identity.bHasProvenance ? &identity.Provenance : nullptr))
             {
                 error = legacyError.c_str();
                 return false;

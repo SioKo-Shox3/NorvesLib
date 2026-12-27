@@ -3,6 +3,7 @@
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
+#include <utility>
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
@@ -763,6 +764,44 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
 
+    bool BuildManifestProvenanceJson(Core::Container::AnsiStringView logicalPath,
+                                     const Core::Asset::AssetProvenance& provenance,
+                                     Core::Container::AnsiString& outJson,
+                                     Core::Container::AnsiString& error)
+    {
+        Core::Container::AnsiString reason;
+        if (!Core::Asset::TryWriteAssetProvenanceJson(provenance, outJson, reason))
+        {
+            error = "logical_path=";
+            error.append(logicalPath.data(), logicalPath.size());
+            error += Utf8Text(u8" の provenance を書き出せません。");
+            error += reason;
+            return false;
+        }
+        return true;
+    }
+
+    static bool AppendManifestProvenanceField(Core::Container::AnsiStringView logicalPath,
+                                              const Core::Asset::AssetProvenance* provenance,
+                                              Core::Container::AnsiString& json, std::string& error)
+    {
+        if (!provenance)
+        {
+            return true;
+        }
+        Core::Container::AnsiString value;
+        Core::Container::AnsiString reason;
+        if (!BuildManifestProvenanceJson(logicalPath, *provenance, value, reason))
+        {
+            error = ToStdString(reason);
+            return false;
+        }
+        json += "\"provenance\":";
+        json += value;
+        json += ",\n      ";
+        return true;
+    }
+
     bool BuildManifestJson(const std::string &logicalPath,
                            const std::string &kind,
                            uint64_t sourceHash,
@@ -773,7 +812,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                            const std::string &entryTypeText,
                            uint64_t cookedHash,
                            std::string &outJson,
-                           std::string &error)
+                           std::string &error,
+                           const Core::Asset::AssetProvenance* provenance)
     {
         const std::pair<const char *, const std::string *> fields[] = {
             {"logical_path", &logicalPath},
@@ -793,6 +833,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
         }
 
+        Core::Container::AnsiString provenanceField;
+        if (!AppendManifestProvenanceField(logicalPath, provenance, provenanceField, error))
+        {
+            return false;
+        }
         outJson.clear();
         outJson += "{\n";
         outJson += "  \"version\":1,\n";
@@ -816,9 +861,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
         AppendJsonStringField(outJson, "entry_type", entryTypeText, true);
         outJson += "\n      ";
         AppendJsonStringField(outJson, "cooked_hash", ToStdString(FormatAssetHashHex(cookedHash)), true);
+        outJson += "\n      ";
+        outJson += provenanceField.c_str();
         outJson += (format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
-                       ? "\n      \"cooked_version\":1\n"
-                                                                  : "\n      \"cooked_version\":0\n";
+                       ? "\"cooked_version\":1\n"
+                       : "\"cooked_version\":0\n";
         outJson += "    }\n";
         outJson += "  ]\n";
         outJson += "}\n";
@@ -882,7 +929,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                                    const SkeletalManifestMetadata& metadata,
                                    uint64_t cookedHash,
                                    NorvesLib::Core::Container::AnsiString& outJson,
-                                   std::string& error)
+                                   std::string& error,
+                                   const Core::Asset::AssetProvenance* provenance)
     {
         if (!NorvesLib::Core::Skeletal::IsValidSkeletalTableMetadata(
                 metadata.SubmeshCount, metadata.MaterialSlotCount, metadata.IndexCount))
@@ -901,6 +949,11 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
         const NorvesLib::Core::Container::AnsiString sourceHashText = FormatAssetHashHex(sourceHash);
         const NorvesLib::Core::Container::AnsiString cookedHashText = FormatAssetHashHex(cookedHash);
+        Core::Container::AnsiString provenanceField;
+        if (!AppendManifestProvenanceField(logicalPath, provenance, provenanceField, error))
+        {
+            return false;
+        }
         outJson.clear();
         outJson += "{\n  \"version\":1,\n  \"assets\":[\n    {\n      ";
         AppendSkeletalJsonStringField(outJson, "logical_path", logicalPath, true);
@@ -932,7 +985,9 @@ namespace NorvesLib::Tools::AssetCook::Detail
         AppendSkeletalJsonUInt32Field(outJson, "submesh_count", metadata.SubmeshCount, true);
         outJson += "\n        ";
         AppendSkeletalJsonUInt32Field(outJson, "material_slot_count", metadata.MaterialSlotCount, false);
-        outJson += "\n      },\n      \"cooked_version\":0\n    }\n  ]\n}\n";
+        outJson += "\n      },\n      ";
+        outJson += provenanceField;
+        outJson += "\"cooked_version\":0\n    }\n  ]\n}\n";
         return true;
     }
 
@@ -1047,9 +1102,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
 
     bool SerializeCookedManifestReferences(
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> input,
-        NorvesLib::Core::Container::AnsiString& outJson, std::string& error)
+        NorvesLib::Core::Container::AnsiString& output, std::string& error)
     {
-        (void)error;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references(
             input.begin(), input.end());
         std::sort(references.begin(), references.end(), [](const auto& left, const auto& right)
@@ -1067,7 +1121,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
             return left.Variant < right.Variant;
         });
 
-        outJson = "{\n  \"version\":1,\n  \"assets\":[\n";
+        Core::Container::AnsiString outJson = "{\n  \"version\":1,\n  \"assets\":[\n";
         for (size_t index = 0; index < references.size(); ++index)
         {
             const auto& reference = references[index];
@@ -1158,11 +1212,17 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 appendDouble(video.GetDurationSeconds());
                 outJson += "\n      },\n      ";
             }
+            if (reference.bHasProvenance &&
+                !AppendManifestProvenanceField(reference.LogicalPath, &reference.Provenance, outJson, error))
+            {
+                return false;
+            }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
             outJson += index + 1 < references.size() ? ",\n" : "\n";
         }
         outJson += "  ]\n}\n";
+        output = std::move(outJson);
         return true;
     }
 
