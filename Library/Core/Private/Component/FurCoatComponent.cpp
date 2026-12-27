@@ -1,7 +1,9 @@
 ﻿// 持ち主の加速度に応じた毛の力と、雨・風・環境の乾きやすさ・身震いに応じた濡れ度を更新する。
 #include "Component/FurCoatComponent.h"
 
+#include "Component/AnimatorComponent.h"
 #include "Component/SkinnedMeshComponent.h"
+#include "Container/VariableArray.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
@@ -9,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace NorvesLib::Core::Component
 {
@@ -70,6 +73,76 @@ namespace NorvesLib::Core::Component
 
     IMPLEMENT_CLASS(FurCoatComponent, Component)
 
+    struct FurCoatComponent::ShakeSubscription
+    {
+        struct Event
+        {
+            uint64_t WindowToken;
+            double OffsetSeconds;
+            bool bBegin;
+        };
+
+        FurCoatComponent& Coat;
+        const uint64_t AnimatorId;
+        Delegate<void, const Animation::AnimEventInfo&> Handler;
+        Container::VariableArray<uint64_t> OpenWindows;
+        Container::VariableArray<Event> Pending;
+        uint64_t TickSerial = 0;
+
+        ShakeSubscription(FurCoatComponent& coat, uint64_t animatorId)
+            : Coat(coat), AnimatorId(animatorId)
+        {
+        }
+
+        void Apply(const Event& event, double& remainingSeconds)
+        {
+            if (event.bBegin)
+            {
+                OpenWindows.push_back(event.WindowToken);
+                remainingSeconds = std::numeric_limits<double>::infinity();
+                return;
+            }
+
+            // 中断も通常の終了と同じ。購読前に始まった窓の終了は無視する。
+            const auto it = std::find(OpenWindows.begin(), OpenWindows.end(), event.WindowToken);
+            if (it != OpenWindows.end())
+            {
+                OpenWindows.erase(it);
+                if (OpenWindows.empty())
+                {
+                    remainingSeconds = 0.0;
+                }
+            }
+        }
+
+        void ApplyPreviousTick(const Entity* owner)
+        {
+            const auto* world = owner ? owner->GetWorld() : nullptr;
+            const uint64_t current = world ? world->GetTickSerial() : 0;
+            if (TickSerial != current)
+            {
+                // 更新を休んだ間や Tick の外で届いた印は、時間を進めずに反映する。
+                for (const auto& event : Pending)
+                {
+                    Apply(event, Coat.m_ShakeRemainingSeconds);
+                }
+                Pending.clear();
+                TickSerial = current;
+            }
+        }
+
+        void Receive(const Animation::AnimEventInfo& event)
+        {
+            if (event.Name != "Shake"_id || event.Kind == Animation::AnimEventKind::Point ||
+                !Coat.IsActive() || Coat.IsPendingDestroy())
+            {
+                return;
+            }
+            ApplyPreviousTick(Coat.GetOwner());
+            Pending.push_back({event.WindowToken, event.OffsetSeconds, event.Kind == Animation::AnimEventKind::Begin});
+        }
+    };
+
     FurCoatComponent::FurCoatComponent()
         : Component()
     {
@@ -88,7 +161,10 @@ namespace NorvesLib::Core::Component
         SetDefaults();
     }
 
-    FurCoatComponent::~FurCoatComponent() = default;
+    FurCoatComponent::~FurCoatComponent()
+    {
+        UnbindEvents();
+    }
 
     void FurCoatComponent::SetDefaults()
     {
@@ -198,6 +274,62 @@ namespace NorvesLib::Core::Component
             };
             world->RegisterComponentTick(StaticClass(), tick);
         }
+        BindEvents();
+    }
+
+    void FurCoatComponent::BindEvents()
+    {
+        auto* owner = GetOwner();
+        auto* animator = owner && owner->IsActiveInHierarchy() ? owner->GetComponent<AnimatorComponent>() : nullptr;
+        if (!bBegunPlay || !IsActive() || IsPendingDestroy() ||
+            !animator || !animator->IsActive() || animator->IsPendingDestroy())
+        {
+            UnbindEvents();
+            return;
+        }
+        if (m_ShakeSubscription && m_ShakeSubscription->AnimatorId == animator->GetComponentId())
+        {
+            return;
+        }
+
+        UnbindEvents();
+        m_ShakeSubscription = Container::MakeShared<ShakeSubscription>(*this, animator->GetComponentId());
+        // Animator が配送前に複製した関数も、購読を外した後は部品に触れない。
+        Container::TWeakPtr<ShakeSubscription> weak = m_ShakeSubscription;
+        m_ShakeSubscription->Handler.Bind([weak](const Animation::AnimEventInfo& event)
+        {
+            if (auto subscription = weak.lock())
+            {
+                subscription->Receive(event);
+            }
+        });
+        animator->OnEvent.Add(m_ShakeSubscription->Handler);
+    }
+
+    void FurCoatComponent::UnbindEvents()
+    {
+        if (!m_ShakeSubscription)
+        {
+            return;
+        }
+        // Animator が先に破棄されることがあるため、持ち主に残っている部品から番号で探す。
+        if (auto* owner = GetOwner())
+        {
+            for (auto* inner : owner->GetInners())
+            {
+                auto* animator = CastTo<AnimatorComponent>(inner);
+                if (animator && animator->GetComponentId() == m_ShakeSubscription->AnimatorId)
+                {
+                    animator->OnEvent.Remove(m_ShakeSubscription->Handler);
+                    break;
+                }
+            }
+        }
+        if (!m_ShakeSubscription->OpenWindows.empty())
+        {
+            m_ShakeRemainingSeconds = 0.0;
+        }
+        m_ShakeSubscription.reset();
     }
 
     void FurCoatComponent::CapturePreStepPosition()
@@ -281,19 +413,14 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::UpdateWetness(const Entity* owner, float dt)
     {
-        // シーンの読み込みなどで直接書かれた値も、固定や計算の前に整える。
-        Wetness = SanitizeWetness(Wetness.Get());
-        if (m_bWetnessFrozen)
+        if (m_ShakeSubscription)
         {
-            if (std::isfinite(dt) && dt > 0.0f)
-            {
-                m_ShakeRemainingSeconds = std::max(0.0, m_ShakeRemainingSeconds - dt);
-            }
-            return;
+            m_ShakeSubscription->ApplyPreviousTick(owner);
         }
-
+        // シーンの読み込みなどで直接書かれた値も、固定や計算の前に整える。
+        Rendering::CoatWetnessState state{SanitizeWetness(Wetness.Get()), m_ShakeRemainingSeconds};
         auto environment = m_WetnessEnvironment;
-        if (Engine::GEngine)
+        if (!m_bWetnessFrozen && Engine::GEngine)
         {
             environment.WindSpeed = SampleWindSpeed(owner, Engine::GEngine->GetRenderWorld().GetRenderingCoordinator());
             const auto& weather = Engine::GEngine->GetEnvironment();
@@ -311,8 +438,40 @@ namespace NorvesLib::Core::Component
             .WindDryingScale = WindDryingScale.Get(),
             .ShakeTimeConstantSeconds = ShakeTimeConstantSeconds.Get()
         };
-        Rendering::CoatWetnessState state{Wetness.Get(), m_ShakeRemainingSeconds};
-        if (!Rendering::AdvanceCoatWetness(state, dt, environment, params))
+        bool bValid = true;
+        const auto advance = [&](double seconds)
+        {
+            if (m_bWetnessFrozen)
+            {
+                if (std::isfinite(seconds) && seconds > 0.0)
+                {
+                    state.ShakeRemainingSeconds = std::max(0.0, state.ShakeRemainingSeconds - seconds);
+                }
+            }
+            else if (!Rendering::AdvanceCoatWetness(state, seconds, environment, params))
+            {
+                bValid = false;
+            }
+        };
+
+        double elapsed = 0.0;
+        if (m_ShakeSubscription)
+        {
+            auto& subscription = *m_ShakeSubscription;
+            const double end = std::isfinite(dt) && dt > 0.0f ? dt : 0.0;
+            for (const auto& event : subscription.Pending)
+            {
+                const double offset = std::isnan(event.OffsetSeconds) ? elapsed : std::clamp(event.OffsetSeconds, elapsed, end);
+                advance(offset - elapsed);
+                subscription.Apply(event, state.ShakeRemainingSeconds);
+                elapsed = offset;
+            }
+            subscription.Pending.clear();
+        }
+        advance(dt - elapsed);
+        Wetness = state.Wetness;
+        m_ShakeRemainingSeconds = state.ShakeRemainingSeconds;
+        if (!bValid)
         {
             if (!m_bWarnedInvalidWetnessInput)
             {
@@ -321,13 +480,12 @@ namespace NorvesLib::Core::Component
             }
             return;
         }
-        Wetness = state.Wetness;
-        m_ShakeRemainingSeconds = state.ShakeRemainingSeconds;
         m_bWarnedInvalidWetnessInput = false;
     }
 
     void FurCoatComponent::TickFurCoat(float dt)
     {
+        BindEvents();
         // スキンの有無や毛の力の計算に関係なく濡れ度と身震いの時間を更新する。
         Entity* owner = GetOwner();
         UpdateWetness(owner, dt);
@@ -372,6 +530,7 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::ResetFurCoat()
     {
+        UnbindEvents();
         m_ShakeRemainingSeconds = 0.0;
         m_bWarnedInvalidWetnessInput = false;
         m_Motion = {};

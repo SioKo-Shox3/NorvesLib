@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Component.h"
+#include "Container/PointerTypes.h"
 #include "Rendering/CoatWetness.h"
 #include "Rendering/FurCoatDynamics.h"
 
@@ -50,7 +51,7 @@ namespace NorvesLib::Core::Component
 
         /// 身震いを始める。有限の正の秒数だけを受け付け、進行中なら残り時間と指定時間の長い方を使う。
         void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds);
-        /// 身震いの残り時間[s]。身震いをしていなければ 0。
+        /// 身震いの残り時間[s]。アニメーションの Shake の窓が開いている間は正の無限大、停止中は 0。
         double GetShakeRemainingSeconds() const;
 
         /// シーンに保存する濡れ度。短い刻みで更新しても丸め誤差がたまらないように倍精度で保持する。
@@ -88,13 +89,18 @@ namespace NorvesLib::Core::Component
             bool bMovesPerFrameInPostPhysics = false;
         };
 
+        struct ShakeSubscription;
+
         void SetDefaults();
+        void BindEvents();
+        void UnbindEvents();
         void CapturePreStepPosition();
         void UpdateWetness(const Entity* owner, float dt);
         void TickFurCoat(float dt);
         bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
 
+        Container::TSharedPtr<ShakeSubscription> m_ShakeSubscription;
         double m_ShakeRemainingSeconds = 0.0;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
         bool m_bWetnessFrozen = false;
