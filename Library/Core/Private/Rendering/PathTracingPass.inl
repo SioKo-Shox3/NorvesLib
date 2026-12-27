@@ -17,6 +17,7 @@
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VolumetricFog.h"
 #include "RayTracingAlphaClipTable.h"
+#include "VirtualTextureFeedbackMaterial.h"
 #include "VolumetricFogScattering.h"
 #include "Rendering/RenderGraph/RenderGraphResourceNames.h"
 #include "RHI/IBuffer.h"
@@ -86,6 +87,8 @@ namespace NorvesLib::Core::Rendering
             /** @brief TLASと同じ物体→ワールド変換（行優先3x4）。発光三角形の標本化に使う。 */
             float ObjectToWorld[12] = {};
             uint32_t AlphaClip[4] = {}; ///< アルベド番号、閾値と被覆率の乗数のビット列、有効フラグ
+            // VT の要求値は基本色（切り抜き兼用）・法線・金属度または ORM・粗さの順。ORM のときは粗さの枠を 0 にする。
+            uint32_t VirtualTextureFeedback[4] = {};
         };
 
         /** @brief 発光instanceの表の1要素。firstTriangleは発光三角形の通し番号の先頭。 */
@@ -98,7 +101,7 @@ namespace NorvesLib::Core::Rendering
         };
 
         static_assert(sizeof(PathTracingParameters) == 320u);
-        static_assert(sizeof(PathTracingInstance) == 160u);
+        static_assert(sizeof(PathTracingInstance) == 176u);
         static_assert(sizeof(PathTracingEmissiveInstance) == 16u);
         static_assert(sizeof(GPULightData) == 64u);
 
@@ -117,6 +120,7 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PathEnvironmentBinding = 10u;
         constexpr uint32_t PathLightBinding = 11u;
         constexpr uint32_t PathEmissiveBinding = 12u;
+        constexpr uint32_t PathVirtualTextureFeedbackBinding = 13u;
 
         uint64_t HashPathBytes(uint64_t hash, const void* data, size_t size)
         {
@@ -367,7 +371,8 @@ namespace NorvesLib::Core::Rendering
                                     : PathTracingMaterialTextureFallbackCapacity;
         }
 
-        RHI::DescriptorSetDesc CreatePathTracingDescriptorSetDesc(bool bUpdateAfterBind = false)
+        RHI::DescriptorSetDesc CreatePathTracingDescriptorSetDesc(const RHI::IDevice* device,
+                                                                  bool bUpdateAfterBind = false)
         {
             RHI::DescriptorSetDesc desc;
             const RHI::ResourceBindType types[] = {
@@ -407,7 +412,20 @@ namespace NorvesLib::Core::Rendering
                 binding.stages = RHI::ShaderStage::AllRayTracing;
                 desc.bindings.push_back(binding);
             }
+            if (UsesVirtualTextureFeedbackBinding(device))
+            {
+                AddVirtualTextureFeedbackBinding(desc, PathVirtualTextureFeedbackBinding,
+                                                 RHI::ShaderStage::AllRayTracing);
+            }
             return desc;
+        }
+
+        // Declare と Execute は同じ BeginRetireFrame から提出または中止までの間に走る。
+        // この間は要求の書き込み先と位相が固定されるので、材質表の作成時と束縛時に同じ値を取得できる。
+        TextureResources::VirtualTextureFeedbackTarget GetPathFeedbackTarget(const ViewRenderContext& context)
+        {
+            return context.Resources.Textures ? context.Resources.Textures->GetVirtualTextureFeedbackTarget()
+                                              : TextureResources::VirtualTextureFeedbackTarget{};
         }
 
         // ラスタの検証表示modeと同じ条件の環境光とBSDF。252は一様環境（LightingPassの検証用環境と同じ値）、
@@ -533,7 +551,7 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        auto setDesc = CreatePathTracingDescriptorSetDesc(bUpdateAfterBind);
+        auto setDesc = CreatePathTracingDescriptorSetDesc(context.Device, bUpdateAfterBind);
         RHI::DescriptorSetLayoutPtr layout;
         if (bUpdateAfterBind)
         {
@@ -627,7 +645,7 @@ namespace NorvesLib::Core::Rendering
 
         // 材質テクスチャの配列を含む印付きのレイアウトが上限に収まるかを調べる。
         if (CanUseUpdateAfterBindTextureArray(context.Device->GetCapabilities(),
-                                              {CreatePathTracingDescriptorSetDesc(true)}))
+                                              {CreatePathTracingDescriptorSetDesc(context.Device, true)}))
         {
             try
             {
@@ -875,7 +893,7 @@ namespace NorvesLib::Core::Rendering
         {
             return m_UpdateAfterBindLayout
                 ? context.Device->CreateDescriptorSet(m_UpdateAfterBindLayout->GetDesc())
-                : context.Device->CreateDescriptorSet(CreatePathTracingDescriptorSetDesc());
+                : context.Device->CreateDescriptorSet(CreatePathTracingDescriptorSetDesc(context.Device));
         }
         catch (...)
         {
@@ -952,8 +970,9 @@ namespace NorvesLib::Core::Rendering
         {
             textureIndices.emplace(textureTable[index].get(), index);
         }
+        const auto feedbackTarget = GetPathFeedbackTarget(context);
         const auto resolveTextureIndex = [&](TextureHandle handle, uint32_t defaultIndex,
-                                             bool* bOverflow = nullptr) -> uint32_t
+                                             uint32_t* feedback = nullptr, bool* bOverflow = nullptr) -> uint32_t
         {
             if (!handle.IsValid() || !context.Resources.Textures)
             {
@@ -966,11 +985,7 @@ namespace NorvesLib::Core::Rendering
             }
             const uint32_t sparseBit = texture->IsSparse() ? PathTextureSparseBit : 0u;
             const auto existing = textureIndices.find(texture.get());
-            if (existing != textureIndices.end())
-            {
-                return existing->second | sparseBit;
-            }
-            if (textureTable.size() >= capacity)
+            if (existing == textureIndices.end() && textureTable.size() >= capacity)
             {
                 if (!m_bMaterialTextureOverflowReported)
                 {
@@ -983,6 +998,15 @@ namespace NorvesLib::Core::Rendering
                     *bOverflow = true;
                 }
                 return defaultIndex;
+            }
+            if (feedback && sparseBit != 0u)
+            {
+                *feedback = ResolveVirtualTextureFeedbackParam(context.Resources.Textures, handle,
+                                                               texture.get(), feedbackTarget);
+            }
+            if (existing != textureIndices.end())
+            {
+                return existing->second | sparseBit;
             }
             const uint32_t index = static_cast<uint32_t>(textureTable.size());
             textureTable.push_back(texture);
@@ -1079,6 +1103,7 @@ namespace NorvesLib::Core::Rendering
             bool bAlbedoTextureOverflow = false;
             instance.Textures[0] = resolveTextureIndex(snapshot.Material.AlbedoTexture,
                                                        PathDefaultAlbedoTextureIndex,
+                                                       &instance.VirtualTextureFeedback[0],
                                                        &bAlbedoTextureOverflow);
             if (snapshot.Material.bAlphaMasked && !snapshot.bGeometryOpaque &&
                 snapshot.VertexStride >= RayTracingAlphaVertexMinimumStride &&
@@ -1098,7 +1123,8 @@ namespace NorvesLib::Core::Rendering
                 instance.Textures[0] |= PathTextureFlagBit;
             }
             instance.Textures[1] = resolveTextureIndex(snapshot.Material.NormalTexture,
-                                                       PathDefaultNormalTextureIndex);
+                                                       PathDefaultNormalTextureIndex,
+                                                       &instance.VirtualTextureFeedback[1]);
             if (snapshot.Material.bNormalTwoChannel)
             {
                 instance.Textures[1] |= PathTextureFlagBit;
@@ -1106,7 +1132,8 @@ namespace NorvesLib::Core::Rendering
             // ORM が解決できればそれを metallic・roughness の両方の番号にし、印を立てる。
             // 解決できないときは別々の枠（既定texture）の経路へ落とす。
             const uint32_t ormIndex =
-                resolveTextureIndex(snapshot.Material.ORMTexture, PathTextureFlagBit);
+                resolveTextureIndex(snapshot.Material.ORMTexture, PathTextureFlagBit,
+                                    &instance.VirtualTextureFeedback[2]);
             if (ormIndex != PathTextureFlagBit)
             {
                 instance.Textures[2] = ormIndex | PathTextureFlagBit;
@@ -1115,9 +1142,11 @@ namespace NorvesLib::Core::Rendering
             else
             {
                 instance.Textures[2] = resolveTextureIndex(snapshot.Material.MetallicTexture,
-                                                           PathDefaultMetallicTextureIndex);
+                                                           PathDefaultMetallicTextureIndex,
+                                                           &instance.VirtualTextureFeedback[2]);
                 instance.Textures[3] = resolveTextureIndex(snapshot.Material.RoughnessTexture,
-                                                           PathDefaultRoughnessTextureIndex);
+                                                           PathDefaultRoughnessTextureIndex,
+                                                           &instance.VirtualTextureFeedback[3]);
             }
             instance.Geometry[0] = snapshot.VertexStride;
             instance.Geometry[1] = snapshot.VertexCount;
@@ -1134,7 +1163,7 @@ namespace NorvesLib::Core::Rendering
             }
         }
         // handleの解放や差し替えで解決結果が既定textureへ変わっても履歴を捨てられるよう、
-        // 解決後のtexture実体と各instanceの表番号を署名にする。
+        // 解決後のtexture実体と各instanceの表番号を署名にする。毎フレーム位相が変わる VT の要求値は含めない。
         uint64_t textureSignature = 14695981039346656037ull;
         for (const RHI::TexturePtr& texture : textureTable)
         {
@@ -1492,7 +1521,8 @@ namespace NorvesLib::Core::Rendering
                 }
             }
         }
-        if (!descriptorSet)
+        const auto feedbackTarget = GetPathFeedbackTarget(context);
+        if (!descriptorSet || (UsesVirtualTextureFeedbackBinding(context.Device) && !feedbackTarget.Buffer))
         {
             restoreTextureStates();
             return;
@@ -1735,6 +1765,7 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindStorageBuffer(
             PathEmissiveBinding, frameResources.EmissiveBuffer, 0u,
             static_cast<uint32_t>(frameResources.EmissiveBuffer->GetSize()));
+        BindVirtualTextureFeedback(*descriptorSet, PathVirtualTextureFeedbackBinding, feedbackTarget);
         descriptorSet->Update();
 
         context.CommandList->SetPipeline(m_Pipeline);
@@ -1743,6 +1774,12 @@ namespace NorvesLib::Core::Rendering
         {
             restoreTextureStates();
             return;
+        }
+        if (feedbackTarget.bWriting)
+        {
+            // RecordHostReadBarrier は断片段と計算段だけを扱うため、レイの書き込みはここでホストから読めるようにする。
+            context.CommandList->BufferBarrier(feedbackTarget.Buffer, RHI::ResourceState::RayTracingStorage,
+                                               RHI::ResourceState::HostRead);
         }
         restoreTextureStates();
         history.CurrentIndex = m_TargetIndex;

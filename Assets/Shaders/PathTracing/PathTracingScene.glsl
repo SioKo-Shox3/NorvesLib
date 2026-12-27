@@ -23,6 +23,8 @@ struct PathInstance
     uvec4 textures; // x=アルベド、y=法線、z=金属度、w=粗さのテクスチャ配列番号
     vec4 objectToWorld[3]; // TLASと同じ物体→ワールド変換（行優先3x4）
     uvec4 alphaClip; // x=材質のテクスチャ表の番号（bit30=sparse）、y=閾値、z=被覆率の乗数（ビット列）、w=有効フラグ
+    // VT の要求値は基本色（切り抜き兼用）・法線・金属度または ORM・粗さの順。ORM のときは粗さの枠を 0 にする。
+    uvec4 virtualTextureFeedback;
 };
 layout(set = 0, binding = 2, std430) readonly buffer PathInstances
 {
