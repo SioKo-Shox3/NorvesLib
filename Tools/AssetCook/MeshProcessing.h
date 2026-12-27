@@ -83,6 +83,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t TargetTriangleCount = 0;
         double ErrorRelative = 0.0; // MaxError と同じ尺度
         double ErrorAbsolute = 0.0; // 頂点座標と同じ単位
+        // 溶接前の各使用頂点から簡略化後の面の最近点を調べ、最短距離との差が ErrorAbsolute + 境界ボックスの対角 × 1e-6
+        // 以内の候補で法線の角度と UV0 の距離を別々に最小化し、それぞれ全頂点での最大値を記録する。
         double MaxNormalAngleDegrees = 0.0, MaxTexCoordDistance = 0.0;
         uint32_t Milliseconds = 0; // 呼び出し側で記録する。
 

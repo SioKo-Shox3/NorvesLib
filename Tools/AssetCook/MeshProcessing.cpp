@@ -2,6 +2,7 @@
 
 #include "CookMeshOptimizer.h"
 #include "GeometryInspection.h"
+#include "MeshSurfaceDeviation.h"
 
 #include <algorithm>
 #include <bit>
@@ -608,14 +609,13 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool SimplifyGroups(const MeshRepairResult& mesh, Span<const uint32_t> positions, uint32_t positionCount,
-                            const MeshSimplifyOptions& options, MeshSimplifyReport& report,
+                            double diagonal, const MeshSimplifyOptions& options, MeshSimplifyReport& report,
                             CookSimplifyResult& simplified, AnsiString& error)
         {
             const uint32_t count = report.Input.TriangleCount;
             report.TargetTriangleCount = options.TargetTriangles != 0 ? options.TargetTriangles :
                 std::max(1u, static_cast<uint32_t>(std::round(count * options.TargetRatio)));
 
-            const double diagonal = BoundingBoxDiagonal(mesh.Vertices);
             constexpr double maxFloat = std::numeric_limits<float>::max();
             CookSimplifyParams params;
             params.TargetIndexCount = std::min(count, report.TargetTriangleCount) * 3;
@@ -794,6 +794,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         MeshSimplifyResult result{};
+        double diagonal = 0;
         VariableArray<uint32_t> positions;
         uint32_t positionCount = 0;
         if (!Inspect(mesh.Vertices, mesh.Indices, result.Report.Input, positions, positionCount))
@@ -810,8 +811,9 @@ namespace NorvesLib::Tools::AssetCook
                 VariableArray<uint8_t> removed(result.Report.Input.TriangleCount, 0);
                 Compact(mesh, attributes, removed, welded);
             }
+            diagonal = BoundingBoxDiagonal(welded.Vertices);
             CookSimplifyResult simplified;
-            if (!SimplifyGroups(welded, positions, positionCount, options, result.Report, simplified, error) ||
+            if (!SimplifyGroups(welded, positions, positionCount, diagonal, options, result.Report, simplified, error) ||
                 !AssembleGroups(welded, simplified.Indices, result, error))
             {
                 return false;
@@ -822,6 +824,14 @@ namespace NorvesLib::Tools::AssetCook
             error = "簡略化後のメッシュの形状を検査できません。";
             return false;
         }
+        MeshSurfaceDeviation deviation;
+        if (!MeasureMeshSurfaceDeviation({input.Vertices, input.Indices}, {result.Vertices, result.Indices},
+                                         result.Report.ErrorAbsolute + diagonal * 1e-6, deviation, error))
+        {
+            return false;
+        }
+        result.Report.MaxNormalAngleDegrees = deviation.MaxNormalAngleDegrees;
+        result.Report.MaxTexCoordDistance = deviation.MaxTexCoordDistance;
         error.clear();
         out = std::move(result);
         return true;

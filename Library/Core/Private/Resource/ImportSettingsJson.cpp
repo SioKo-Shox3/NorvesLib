@@ -898,10 +898,6 @@ namespace NorvesLib::Core::AssetImport
         result = ValidateSettings(candidate);
         if (result == SettingsResult::Success)
         {
-            if (bDocument && candidate.Lod.bRequested)
-            {
-                return SettingsResult::UnsupportedFeature;
-            }
             outSettings = candidate;
         }
         return result;
