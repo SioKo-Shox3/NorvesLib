@@ -272,14 +272,9 @@ namespace NorvesLib::Modules::Physics
             const double z1 = zAt(row + 1u);
             for (uint32_t column = columns.Begin; column < columns.End; ++column)
             {
-                if (residency)
+                if (residency && !residency->IsResident(heightField.GetCellTileId(column, row)))
                 {
-                    const float x = static_cast<float>(grid.FirstX + (column + 0.5) * grid.Spacing);
-                    const float z = static_cast<float>(grid.FirstZ + (row + 0.5) * grid.Spacing);
-                    if (!residency->IsResident(heightField.GetTileId(x, z)))
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 const double y00 = heightField.GetGridVertexHeight(column, row) + offset.y;

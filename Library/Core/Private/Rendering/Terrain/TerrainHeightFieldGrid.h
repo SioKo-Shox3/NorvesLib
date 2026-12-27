@@ -4,6 +4,7 @@
 #include "Container/VariableArray.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -53,6 +54,18 @@ namespace NorvesLib::Core::Rendering::Terrain
         float MaxHeight = 0.0f;
         /// 段 0 は表を持たず、段 1〜3 はそれぞれ stride 2・4・8
         LodLevel Lods[kLodCount];
+
+        /// 最細の升目が属するタイルの番号
+        uint32_t CellTileId(uint32_t column, uint32_t row) const
+        {
+            if (TileCells == 0u)
+            {
+                return kInvalidTerrainTileId;
+            }
+            const uint32_t tx = std::min(column / TileCells, TileCountX - 1u);
+            const uint32_t tz = std::min(row / TileCells, TileCountZ - 1u);
+            return tz * TileCountX + tx;
+        }
 
         /// ファイルの値
         float FileAt(uint32_t column, uint32_t row) const
