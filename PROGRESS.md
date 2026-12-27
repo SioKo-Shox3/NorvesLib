@@ -20874,3 +20874,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 人が見るときの見どころは無い。今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。未確認の点（`--asset-set` の `cook_report` と `MESH_SIMPLIFY_CRACK` の行の実際の出力、メモリの量）と、約 70 万三角形の球で非多様体辺が 18 本に増える限界は、run 20261227-173446 の反復 3 に書いたまま変わらない。
 - U2 資産の種類 collision(番号 9)を足し、manifest と管理 cook の検証で扱う: 着地(直し 0 回)
 - U1 取り込み設定の collision 節を読み、検証し、正規化 bytes とハッシュの関数を足す: 着地(直し 0 回)
+- U3 衝突形状の資産を作る共通部分と、結果を運ぶ構造体の欄を足す: 着地(直し 0 回)

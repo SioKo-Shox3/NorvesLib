@@ -4,6 +4,7 @@
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
 #include "Container/Span.h"
+#include "CollisionCook.h"
 #include "Resource/SkeletalImportOptions.h"
 #include "SkeletalImportReport.h"
 #include "MeshProcessing.h"
@@ -110,6 +111,7 @@ namespace NorvesLib::Tools::AssetCook
         MeshRepairReport Repair;
         bool bSimplified = false;
         MeshSimplifyReport Simplify;
+        CollisionCookResult Collision;
     };
 
     struct SkeletalCookResult
@@ -144,6 +146,8 @@ namespace NorvesLib::Tools::AssetCook
         bool bHasImportSettings = false;
         std::filesystem::path ImportSettingsPath;
         Core::Container::VariableArray<ModelImageFingerprint> EmbeddedImages;
+        bool bHasCollision = false;
+        uint64_t CollisionSourceHash = 0;
     };
     // 入力/設定のcache照合用。v0/骨格は画像decodeをしない。明示v1はARM inventoryのため画像解析をする。
     // geometry変換・cluster化・NVMESH/NVTEX出力は行わない。
