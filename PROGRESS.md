@@ -20701,3 +20701,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 同じキーの資産を作り直すと、新しい側に記録が無ければ古い記録は消える。作り直した資産に古い記録を付けないため。cook の入力から記録を付ける口は G17-GR97-COOK-INPUT で入る。
   - 管理 store で、記録がマニフェストにだけあり、ほかに変更が無い更新では、記録は状態のファイルに書かれない。マニフェストには残り、次に書き込む更新で状態にも入る。
   - 要起票: G17-GR81-COOK-ENTRY と G17-GR97-COOK-INPUT の `verify` が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んでいる（`python: can't open file`、終了コード 2）。今あるターゲットのビルドの 1 行に直す。
+
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-160325 の反復 4、完了）
+- Done: 統合ブランチを 2 回取り込み（ファーの材質と、メッシュの修復）、取り込んだ後のコードで `verify` を通した。実装は足していない。
+  - `verify` の 3 行は、判断役の決定で `AssetCook`・`ImpostorBaker`・`Game` のビルドの 1 行に置き換えた。元の行は、消えた試験のターゲットとスクリプトを名指ししていて必ず落ちるため。
+  - 衝突は 2 回とも `PROGRESS.md` だけで、両方の記述を残した。自動で混ざった 6 ファイルを開き、`AssetKind::Material` の追加と、`provenance` の読み・保持・書き出しが両方残っていることを確かめた。
+  - 材質の cook も既存の統合の書き出し（`BuildMergedManifestJson`）を通るので、新しい書き手への対応は要らなかった。
+- 証拠（取り込み後の c7944976c で回した）:
+  - `.harness/runs/20261227-160325/verify-G17-GR97-MANIFEST-merge-iter4.txt`: Debug の `AssetCook`・`ImpostorBaker`・`Game`。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-160325/prov-merge-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果（台本は同じフォルダの `prov-merge-check.sh`）。
+    - 記録の無いテクスチャ・球・骨格の分割の出力は、この項目の変更が入る前の `AssetCook` とバイト単位で同じ（8 ファイル）。
+    - 記録を持つマニフェストに材質を 2 回足しても、前からある行は記録を含めてすべて同じ。
+    - 不正な記録があるマニフェストに材質を足すと exit=1 で止まり、マニフェストは変わらない。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`）と BVH の cook の実際の出力。`--asset-set` はこの PC の wine では動かない。どちらもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (4) の試験の部分は無いものとして扱い、文書の部分は済んでいる。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+- Notes: 要起票: 不正な `provenance`（`origin` が `robot` など）を持つマニフェストに `AssetCook --kind material` で材質を足すと、「参照先の manifest を解析できません。」とパスだけが出て、不正な欄と `logical_path` が出ない（`SingleAssetCook.cpp:1380`）。モデルの cook では両方出る。
