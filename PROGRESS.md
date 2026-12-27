@@ -21191,3 +21191,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 pipeline.py に段 bake と --texture-formats を足し、設定の例を置く: 着地(直し 0 回)
 - U5 A・間引きだけの低ポリ・焼いた低ポリを同じ条件で描く render_compare.py を作る: 着地(直し 0 回)
 - U3 低ポリへ焼く段の本体 bake_lowpoly.py を作る: 着地(直し 1 回)
+- U6 BakeLowPoly.md と BlenderRigPipeline.md を実装に合わせて書く: 着地(直し 0 回)

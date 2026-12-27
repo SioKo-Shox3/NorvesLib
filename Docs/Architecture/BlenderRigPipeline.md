@@ -2,13 +2,13 @@
 
 ## 目的と置き場所
 
-Blender の生成物をエンジンへ渡す前の生成・検査・cook の入口を `Scripts/Blender/` に置く。共通骨格の検査規則を取り込み側の AssetCook と同じリポジトリで管理し、規則のずれを防ぐ。生成物は git 管理外の `Assets/Models/Generated/<id>/` に置く。
+Blender で資産を生成し、検査してからエンジン用に変換するスクリプトを `Scripts/Blender/` に置く。共通骨格の検査規則を取り込み側の AssetCook と同じリポジトリで管理し、規則のずれを防ぐ。生成物は git 管理外の `Assets/Models/Generated/<id>/` に置く。
 
 Blender の既定パスは `Y:\AI\blender\blender-5.2.2-windows-x64\blender.exe`。環境変数 `NORVESLIB_BLENDER` または `pipeline.py` の `--blender` で上書きできる。AssetCook の既定は `NORVESLIB_ASSETCOOK`、未設定なら `build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe` であり、`--assetcook` でも指定できる。
 
 ## 段と起動
 
-`python -B Scripts/Blender/pipeline.py --config <config.json> --out <dir>` を使う。出力は `--out` からの相対パスで、`<stem>` は `logical` の値。
+`Scripts/Blender/pipeline.py` に `--config` で設定ファイル、`--out` で出力先を指定する。表の出力は `--out` からの相対パスで、`<stem>` は `logical` の値。
 
 | 段 | 入力 | 出力 | 起動 |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Blender の既定パスは `Y:\AI\blender\blender-5.2.2-windows-x64\blender.exe`
 | `export` | 初期入力または直前の資産 | `export/<stem>.glb` または `export/<stem>.gltf` | Blender、`export_gltf.py` |
 | `validate` | 初期入力または直前の資産 | `validate/report.json` | `python -B validate_rig.py <asset> --spec <spec> --report <report>` |
 | `cook` | 初期入力または直前の資産 | `cooked/` | `AssetCook --rig-split --input <asset> --out <dir> --logical <stem>` |
+| `bake` | 高密度メッシュと、用意した場合は低ポリメッシュ | `bake/<stem>.gltf`、外部バッファ、PNG 3 枚、`bake/<stem>.assetset.json` | Blender、`bake_lowpoly.py` |
 
 中間資産に `.blend` を使うのは、GLB を挟むと骨格のない頂点グループや焼いた画像の材質が失われるため。`export.format` の既定は `glb`、`gltf` は分離形式である。
 
@@ -26,11 +27,21 @@ Blender の起動形は `blender --background --factory-startup --python-exit-co
 
 `--settings <path>` は `settings` オブジェクトだけを別ファイルから読む方法で、内部のパスはそのファイルのあるディレクトリから解決する。`--config` と `--settings` は同時に指定できない。設定の段名が未知の場合や、段の値がオブジェクトでない場合は拒否する。`validate`・`cook` の設定オブジェクトは受け付けるが CLI 引数に反映しない。
 
-`--stages validate,cook` のように段を選べる。省略時は全段を選び、指定順によらず表の順に実行する。未知の段や重複指定は引数エラーになる。資産を次に渡すのは `rebuild`・`weights`・`export` だけで、`validate` の次の `cook` には同じ資産を渡す。各段が失敗すると後続を起動しない。
+`--stages validate,cook` のように段を選べる。`--stages` と設定の `stages` を両方省くと、`rebuild`・`weights`・`export`・`validate`・`cook` の 5 段を選ぶ。指定順によらず表の順に実行し、未知の段や重複指定は引数エラーになる。`rebuild`・`weights`・`export` は出力した資産を次の段に渡す。`validate` の次の `cook` には検査した資産をそのまま渡す。各段が失敗すると後続を起動しない。
 
-選択した Blender の段は起動前に設定を検査し、未知の鍵を拒否し、既定値を補ってパスを絶対化する。選択していない Blender の段は設定がある場合だけ検査する。したがって `rebuild` を選ぶなら `rebuild.base` が必須であり、設定なしで全段を選ぶと引数エラーになる。段の記録とパイプラインの `config_sha256` は、この正規化後に渡す設定を含む JSON から求める。
+静的モデル用の `bake` は `--stages bake` または `"stages": ["bake"]` と明示したときだけ単独で選べる。骨格やアニメーションを出力しないので、ほかの段とは併用できない。`--texture-formats` は `bake` 専用で、`settings.bake.texture_formats` を上書きする。
 
-`--dry-run` は設定を検査した後、選択した各段を `PIPELINE_STAGE index=<番号> name=<段> argv=<JSON配列>` として表示する。段の実行、ファイルの存在などの事前確認、出力や記録の作成はしない。通常実行では入力と仕様、選択した段のスクリプトと実行ファイル、選択した `rebuild.base` と転送時の `weights.donor` のファイルの存在、cook 出力先の不存在を先に確認する。開始時と終了時に `PIPELINE_STAGE`、記録後に `PIPELINE_RESULT` を出す。`status` は開始時 `start`、終了時 `ok` または `failed`。
+```sh
+python -B Scripts/Blender/pipeline.py --config Scripts/Blender/configs/bake_fixture.json --stages bake --out baked
+```
+
+`bake` の設定、出力、AssetCook への渡し方は [BakeLowPoly.md](BakeLowPoly.md) を参照する。
+
+選択した Blender の段は起動前に設定を検査し、未知の鍵を拒否し、既定値を補ってパスを絶対化する。`rebuild`・`weights`・`export` は選択していなくても設定があれば検査する。`rebuild` を選ぶ場合は既定の 5 段を実行するときも `rebuild.base` が必須である。`bake` の各欄は選択時だけ検査する。この検査には `--dry-run` でも `pipeline.py` を実行する Python に numpy が必要になる。段の記録とパイプラインの `config_sha256` は、この正規化後に渡す設定を含む JSON から求める。
+
+`--dry-run` は設定を検査した後、選択した各段を `PIPELINE_STAGE index=<番号> name=<段> argv=<JSON配列>` として表示する。段の実行、ファイルの存在などの事前確認、出力や記録の作成はしない。
+
+通常実行では入力と仕様、選択した段のスクリプトと実行ファイルの存在を確認する。`rebuild` では `rebuild.base`、ウェイトの転送時は `weights.donor`、`bake` では指定した `bake.low` と `bake.profile` のファイルも確認する。`cook` は出力先が既にあると起動しない。開始時と終了時に `PIPELINE_STAGE`、記録後に `PIPELINE_RESULT` を出す。`status` は開始時 `start`、終了時 `ok` または `failed`。
 
 `pipeline.py` の終了コードは成功 0、事前確認・処理・記録の失敗 1、引数や設定の誤り 2。`--help` は 0。各 Blender 段の終了コードは成功 0、処理の失敗またはしきい値の超過 1、設定の誤り 2。
 
@@ -107,7 +118,11 @@ Blender の起動形は `blender --background --factory-startup --python-exit-co
 
 土台の各頂点から位置合わせ後の入力表面への最近傍距離を張り直し前に求めたものが `displacement`、Shrinkwrap と平滑化の反復後に求めたものが `residual`。`displacement` は同一頂点の変形前後の移動距離ではない。体長には `body_length` を使い、未指定なら位置合わせ後の入力のワールド境界箱の最長辺を使う。両方の最大値・p95 と体長比を記録し、選択した `distance_metric` と `distance_statistic` の体長比が `max_distance_ratio` を超えた場合は、ベイクと `.blend` の保存、段の記録を行って終了コード 1 を返す。
 
-Shrinkwrap と平滑化のモディファイアは適用前にスタックの先頭へ移す。ベイクは Cycles の CPU、指定したサンプル数とシードを使い、デノイズは無効。選択物からアクティブへのベイクで cage を有効にし、`cage_extrusion`・`max_ray_distance`・`bake_margin` と最初の UV を使う。色は diffuse の color、法線は tangent 空間で焼く。法線のみ、指定された反復数が正なら入力のコピーを先に平滑化する。
+Shrinkwrap と平滑化のモディファイアは適用前にスタックの先頭へ移す。`rebuild` と `bake` は `bake_cycles.py` で Cycles の設定、光線の当たり判定、画像を焼く処理を共有する。CPU でサンプル数とシードを固定し、デノイズと適応サンプリングを切る。
+
+`rebuild` は入力から土台の最初の UV に拡散色と接空間の法線を焼く。ケージを有効にし、`cage_extrusion` と `max_ray_distance` は指定した距離をそのまま使う。余白は `bake_margin` で指定する。`normal_presmooth_iterations` が正なら法線用に入力を複製して平滑化し、光線の当たりを調べ直す。
+
+UV 内で光線が当たった画素を使い、`bake_core.dilate` で色を線形光に戻してから周囲に広げる。法線は `bake_core.normalize_normals` で膨張させ、長さを 1 にそろえる。`BAKE` の `miss_ratio` は色、`normal_miss_ratio` は法線を焼くときに UV 内で光線が外れた割合を示す。
 
 画像は `.blend` と同じディレクトリの `<stem>_basecolor.png` と `<stem>_normal.png` に保存し、`.blend` に pack する。色は sRGB、法線は Non-Color とし、焼いた画像を使う材質を土台に設定する。段の `outputs` は `.blend` と 2 枚の PNG を含む。
 
@@ -129,11 +144,11 @@ Shrinkwrap と平滑化のモディファイアは適用前にスタックの先
 
 `actions=null` ならシーン内の全アクション、配列なら指定した名前だけを使う。存在しない名前は失敗する。アクションがなく `rest_clip_if_empty=true` なら各ポーズ骨の平行移動・回転・拡大にフレーム 0 と 1 の静止キーを持つ `rest` を作り、この場合の `frame_step` は 1 にする。`false` なら警告を出してクリップなしで続ける。各アクションの名前と範囲を `EXPORT_CLIP` に出す。
 
-出力後に GLB の JSON チャンクまたは `.gltf` の JSON を読み、分離形式のローカル参照ファイルの有無、書き出されたクリップの名前と個数が選択アクションに一致すること、各 sampler の補間が骨格仕様の `interpolations` に含まれることを確認する。既定仕様は `LINEAR` と `STEP`。書き出し器は `export_force_sampling=True` でも、キーのないチャンネルや 2 キーで値が変わらないチャンネルを `STEP` にすることがある。一定値なので `LINEAR` と同じであり、エンジンも `STEP` を受ける。これらの確認で不一致や欠落があれば、生成済みの出力と存在するファイルの記録を残して終了コード 1 を返す。`.gltf` の出力記録には本体のほか、参照するローカルのバッファと画像も含める。JSON の後処理は行わない（G6-S2）。
+出力後に GLB の JSON チャンクまたは `.gltf` の JSON を読み、分離形式のローカル参照ファイルの有無、書き出されたクリップの名前と個数が選択アクションに一致すること、各 sampler の補間が骨格仕様の `interpolations` に含まれることを確認する。既定仕様は `LINEAR` と `STEP`。書き出し器は `export_force_sampling=True` でも、キーのないチャンネルや 2 キーで値が変わらないチャンネルを `STEP` にすることがある。一定値なので `LINEAR` と同じであり、エンジンも `STEP` を受ける。これらの確認で不一致や欠落があれば、生成済みの出力と存在するファイルの記録を残して終了コード 1 を返す。`.gltf` の出力記録には本体のほか、参照するローカルのバッファと画像も含める。`export` 段は JSON の後処理を行わない。
 
 ## 出力の行
 
-各行はタグと `key=value` を空白でつなぐ。値の引用と JSON 表現は後述の検査段と共通。
+以下は骨格用の段の出力である。各行はタグと `key=value` を空白でつなぐ。値の引用と JSON 表現は後述の検査段と共通。
 
 ```text
 ALIGN mode=landmarks points=<n> scale=<number> rms_error=<number>
@@ -141,7 +156,7 @@ ALIGN mode=bbox scale=<number>
 MESH_STATS stage=rebuild base_vertices=<n> base_triangles=<n> source_vertices=<n> source_triangles=<n> body_length=<number> residual_max=<number> residual_p95=<number> residual_max_ratio=<number> residual_p95_ratio=<number> displacement_max=<number> displacement_p95=<number> displacement_max_ratio=<number> displacement_p95_ratio=<number> metric=<residual|displacement> statistic=<max|p95> threshold_ratio=<number>
 MESH_STATS stage=weights mode=<keep|transfer> vertices=<n> vertex_groups=<n> deform_groups=<n> zero_weight_vertices=<n> max_influences=<n>
 MESH_STATS stage=export file=<name> format=<glb|gltf> meshes_joined=<n> materials=<n> deform_bones=<n> clips=<n>
-BAKE size=<n> samples=<n> seed=<n> device=CPU presmooth_iterations=<n>
+BAKE size=<n> samples=<n> seed=<n> device=CPU miss_ratio=<number> normal_miss_ratio=<number> presmooth_iterations=<n>
 JOINT_MAP renamed=<n> unmapped=<JSON配列> merged=<JSONオブジェクト> unknown_targets=<JSON配列> unused_keys=<JSON配列>
 BLENDER_VERSION version=<版> table=<主版.副版>
 EXPORT_CLIP name=<name> frame_start=<number> frame_end=<number>
@@ -209,7 +224,7 @@ STAGE_RESULT stage=<rebuild|weights|export> status=<ok|failed> exit_code=<0|1> r
 
 `python -B Scripts/Blender/skeleton_spec.py --check` は仕様そのものを検査し、`SPEC_CHECK` を出す。`--emit-role-profile` は `vocabulary` と `target_roles` を JSON で標準出力し、`--out <path>` でファイルに書ける。どちらも `--spec <path>` で仕様を変更できる。正常は 0、不正な仕様は 1、引数の誤りは 2。
 
-`target_roles` は role ごとに `{"joint": <name>, "C": [1,0,0,0,1,0,0,0,1]}` の配列を持ち、正準 role 順と chain の配列順を保つ。恒等の `C` も明示する。これは [SkeletalRoleProfile.md](SkeletalRoleProfile.md) の GR84・GR85 の role profile v1 と共有できる断片であり、profile 全体として使うには `version`、`axes`、`units`、`position_convention`、`time`、`source_roles` などの必要な欄を別途指定する。
+`target_roles` は role ごとに `{"joint": <name>, "C": [1,0,0,0,1,0,0,0,1]}` の配列を持ち、正準 role 順と chain の配列順を保つ。恒等の `C` も明示する。これは [SkeletalRoleProfile.md](SkeletalRoleProfile.md) の role profile v1 と共有できる断片であり、profile 全体として使うには `version`、`axes`、`units`、`position_convention`、`time`、`source_roles` などの必要な欄を別途指定する。
 
 ## 資産の検査
 
@@ -276,4 +291,4 @@ AssetCook には `--morph drop`、`--cubicspline bake`、`--skin-influences redu
 
 ## 既知の限界
 
-この文書の時点で Blender 上では実行していない。Blender 上でしか分からない誤りは実機で実行して修正する。土台メッシュは作者が手で作る資産で、リポジトリにはない。glTF の JSON は書き出し後の確認に読み取るが、後処理はしない（G6-S2）。
+Blender 上での実行は未確認である。`rebuild` に使う土台メッシュは作者が手で作る資産で、リポジトリにはない。
