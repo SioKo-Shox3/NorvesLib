@@ -4,6 +4,8 @@
 #include "Component.h"
 #include "Rendering/FurCoatDynamics.h"
 
+#include <cstdint>
+
 namespace NorvesLib::Core::Component
 {
     class FurCoatComponent : public Component
@@ -11,7 +13,8 @@ namespace NorvesLib::Core::Component
         REFLECTION_CLASS(FurCoatComponent, Component)
 
     public:
-        static constexpr int16_t kTickPriority = 60;
+        // PoseFinalize と PostPhysics の各群の最後に持ち主の位置を読む。
+        static constexpr int16_t kTickPriority = INT16_MAX;
 
         FurCoatComponent();
         explicit FurCoatComponent(const FieldInitializer* initializer);
@@ -31,7 +34,7 @@ namespace NorvesLib::Core::Component
         PROPERTY(float, MaxForce)
         PROPERTY(Math::Vector3, Gravity)
         PROPERTY(float, TeleportDistance)
-        /// PostPhysics の優先度 60 より前に持ち主が毎フレーム動く場合は true にする。
+        /// PostPhysics で持ち主が毎フレーム動く場合は true にする。
         PROPERTY(bool, bMovesPerFrameInPostPhysics)
 
     protected:
