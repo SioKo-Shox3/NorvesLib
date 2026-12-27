@@ -92,6 +92,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         bool IsOwnerThread() const;
         bool TryRegister();
         void Unregister();
+        void ReleaseCombatState();
         void DetachAnimator();
         void HandleAnimationEvent(const Core::Animation::AnimEventInfo& event);
         void ResetWindow();

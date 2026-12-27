@@ -422,6 +422,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurPathTracingMaterial.h
     Private/Rendering/FurPathTracingMaterial.cpp
     Private/Rendering/FurCoatDynamics.cpp
+    Private/Rendering/CoatWetness.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -981,6 +982,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FurTypes.h
     Public/Rendering/FurMaterialAsset.h
     Public/Rendering/FurCoatDynamics.h
+    Public/Rendering/CoatWetness.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h

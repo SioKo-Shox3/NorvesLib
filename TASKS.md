@@ -7941,7 +7941,7 @@
 - notes: 確かめの対象はロードマップ 1486〜1488 行（Blender の目視・cook → 実行の往復・ImGui）。四足の設定 `Scripts/Blender/configs/dog_fur_maps.json`（骨名の正規表現 → モード・符号・領域の表）と、四足のファーの材質 `Assets/Materials/Fur/dog.furmat.json` はこの項目で作る（`Y:/AI` の資産と焼いたマップの PNG はリポジトリに入れない。Handoff.md 4 節）。UNCERTAIN: CaptureScene.ps1 が出す Game のログの名前と置き場（上の `Game.log` は仮）と、`--texture-asset-root` を `=` の形で受けるか（`Scripts/Test-M9World.ps1:478` は空白で区切って渡す）・`--texture-asset-manifest` を併せて渡す要否は、`Scripts/CaptureScene.ps1` の出力の節を読んで合わせる。ImGui の重ね描きは撮影の経路に写らない（G3-GR10-ANIM-DEBUG-LAUNCH-CHECK の notes）ので、(3) はログと見た目の変化で確かめる。既定の起動画面が変わらないことは G6-GR34-FUR-CHECK で確かめる。要件 `#### GR91`。
 
 ## G6-GR35-WETNESS-STATE: 毛の濡れ度を雨量と雨の当たり方から時間で上げ下げする状態（厳密解の純関数）を FurCoatComponent に持たせ、スキンのインスタンスの値で描画へ渡し、雨宿りの体積で上がらないようにする
-- status: todo
+- status: done
 - after: G6-GR34-COAT-SCENE, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR35
 - needs-gr: GR26
@@ -11793,7 +11793,7 @@ TASK にした理由（判断の根拠）:
   - 試験は足さない(決まり)。
 
 ## G6-GR35-WETNESS-STATE-P3: World に入る前の Entity に付けた部品の開始処理を、World に加わったときに 1 回だけ走らせる
-- status: todo
+- status: done
 - done-when: (1) `Entity::AddComponent`(`Library/Core/Private/Object/Entity.cpp` 820 行)は、持ち主の Entity が World に入っていないとき、`Initialize` だけを呼んで `BeginPlay` を呼ばない。(2) その部品の `BeginPlay` は、Entity が World に加わるときに `World::InitializeEntitySubtreeForWorld`(`Library/Core/Private/Object/World.cpp` 6575 行)から 1 回だけ呼ばれる。親の Entity ごと加わる場合も同じになる。(3) World に入っている Entity への `AddComponent`、`World::CreateComponent`、`World::CreateComponentOfClass`、`SpawnPrefab` の呼び出しの順と回数は変えない。(4) `FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component` について、World に入る前に付けた場合も参加時に `BeginPlay` の本体(Tick の登録や、描画・草・枯れ度への登録)まで進むことをコードで追い、結果を `PROGRESS.md` に書く。(5) World に加わらないまま破棄した部品で、始まっていない `EndPlay` が呼ばれない。(6) `Entity.h` の `AddComponent` の説明に、World の外では開始処理が参加時まで遅れることを書く。(7) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Object/Entity.cpp, Library/Core/Public/Object/Entity.h, TASKS.md, PROGRESS.md
@@ -11865,3 +11865,31 @@ TASK にした理由（判断の根拠）:
   - G12-GR105-MODEL-TEXTURE-COOK も同じスクリプトを変えるが、場所が違い（models の引数の組み立て）、自動で付ける名前も変えないので、前提にしない。
   - 新しい関数の名前と条件の書き方は任せる。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
+
+## G6-GR35-WETNESS-STATE-P4: `SpawnPrefab`・`World::AddObject` で加えた Entity から `TerrainComponent` だけを外したとき、置いた区画の子 Entity も外す
+- status: todo
+- done-when: (1) `TerrainComponent` が覚える持ち主の番号(`m_OwnerEntityId`)を、World に加わって新しい ObjectId が割り当てられた後の値にする。区画を置く時点(`PlaceTile`)では、必ず今の持ち主の ObjectId が入っている。(2) `SpawnPrefab`・`World::AddObject`・シーンのファイルの読み込みで加えた Entity から、区画を置いた後に `RemoveComponent` で `TerrainComponent` だけを外すと、`EndPlay` が持ち主を見つけ、近景と外周の区画の子 Entity を全部外す。Tick の途中で外したときは、今と同じく破棄の予約になる。(3) World に入っている Entity に `World::CreateComponent` で付けた場合の動きは変えない。(4) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さず、モデルを 1 回だけ返す。(5) `World::AttachRootEntity`・`World::AttachChildEntity` の開始処理と番号の割り当ての順は変えない。(6) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `World::AttachRootEntity`・`AttachChildEntity`(`Library/Core/Private/Object/World.cpp` 5500 行・5536 行の付近)は、`InitializeEntitySubtreeForWorld`(`BeginPlay` を呼ぶ)の後に `AssignFreshObjectIdsRecursive` を呼ぶ。`TerrainComponent::BeginPlay`(`TerrainComponent.cpp` 309 行)はその前の番号を覚える。番号は World が割り当てるまで 0 なので、`EndPlay`(1047 行)の `FindEntityByObjectId` は持ち主を見つけられず、子を外す処理を飛ばす。モデルは返すので、残った子は返却済みのモデルを指したままになる。
+  - 直し方の候補: 区画を置くのは最初の Tick より後なので、`PlaceTile` か `PlacePendingTiles` で持ち主の番号を覚える。`EntityHandle` は、Tick の途中に作った Entity では行がまだ無く無効になるので、`BeginPlay` で覚える値には使えない。
+  - `BeginPlay`・`Initialize` の中で ObjectId を覚える部品は、`*Component.cpp` を調べた範囲では `TerrainComponent` だけ。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
+- status: todo
+- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 共通の原因: `RemoveComponent` は、部品と持ち主のつながり(Outer)を切ってから `Finalize`・`EndPlay` を呼ぶ。その中で `GetOwner()` から `AnimatorComponent` を探すと見つからず、購読を外せない。
+  - `HitboxComponent`: `DetachAnimator`(`HitboxComponent.cpp` 300 行の付近)は、持ち主が無いとき、覚えた World と `EntityHandle` から探し直す。World の外で購読した場合は World が無く、Tick の途中に作った Entity では `EntityHandle` が無効なので、どちらも探せない。残った購読は中身が無効なので呼ばれても何もしないが、付け外しのたびに 1 件増える。
+  - `FootSplashComponent`: `UnbindEvents`(`FootSplashComponent.cpp` 130 行の付近)は `GetOwner()` だけに頼る。購読は `this` を直接持つので、外した後に接地のイベントが届くと破棄済みの部品を呼ぶ。提案には無いが、同じ原因でより重いので、このタスクで一緒に直す。
+  - 直し方の候補: 持ち主とのつながりが切れる直前に呼ばれる既存の通知を使う。World の中は `Component::OnEcsRowDetaching`、World の外は `Component::OnRemovingFromOwnerOutsideWorld`(`Library/Core/Public/Component/Component.h` 296〜304 行)。手本は `AnimalBrainComponent.cpp` 96〜106 行と、`Game/Gameplay/Audio/QuadrupedFootstepComponent.h` 65 行。
+  - 直すのはこの 2 つの部品だけ。`Entity::RemoveInner` と `MulticastDelegate` の動きは変えない。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
