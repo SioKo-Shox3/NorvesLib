@@ -20781,3 +20781,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
 - U1 音のモジュールの診断に、ストリームの復号にかかった時間の累計と、足音が解決した項目のキーを足す: 着地(直し 0 回)
 - U2 `--audio-smoke=<mode>` の土台(引数・場面の共通の口・GameApplicationHandler の結線)と定位のモードを作る: 着地(直し 1 回)
+- U3 ストリームのモード(3 本のループ・ヒッチ・途切れの数・復号の時間)を作る: 着地(直し 0 回)
