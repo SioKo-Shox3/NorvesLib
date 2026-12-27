@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <algorithm>
+#include <bit>
 
 namespace NorvesLib::Core::Rendering::MegaGeometry
 {
@@ -474,13 +475,14 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
 
                 const uint32_t currentTri = clusterTriangles[frontierHead++];
 
-                for (uint32_t neighborTri : adjacency.Neighbors[currentTri])
+                for (size_t i = adjacency.Offsets[currentTri]; i < adjacency.Offsets[currentTri + 1]; ++i)
                 {
                     if (clusterTriangles.size() >= MAX_TRIANGLES_PER_CLUSTER)
                     {
                         break;
                     }
 
+                    const uint32_t neighborTri = adjacency.Neighbors[i];
                     if (!assigned[neighborTri])
                     {
                         addTriangle(neighborTri);
@@ -528,6 +530,104 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
     // 隣接グラフ構築
     // ========================================
 
+    namespace
+    {
+        constexpr uint32_t InvalidEdge = UINT32_MAX;
+
+        struct EdgeOccurrence
+        {
+            uint64_t Key;
+            uint32_t Ordinal;
+        };
+
+        struct EdgeRange
+        {
+            uint32_t Begin;
+            uint32_t End;
+            uint32_t Rank;
+        };
+
+        // MSVC の 64 ビット整数ハッシュは下位バイトから順に FNV-1a を適用する。
+        uint64_t HashEdgeKey(uint64_t key)
+        {
+            uint64_t hash = 14695981039346656037ull;
+            for (uint32_t i = 0; i < 8; ++i)
+            {
+                hash ^= key & 0xffu;
+                hash *= 1099511628211ull;
+                key >>= 8;
+            }
+            return hash;
+        }
+
+        // 既に焼いた資産のクラスタの並びを保つため、MSVC のバケット巡回順で辺に順位を付ける。
+        void RankEdges(const VariableArray<EdgeOccurrence> &occurrences, const VariableArray<uint32_t> &edgeAt,
+                       VariableArray<EdgeRange> &edges, uint32_t triangleCount)
+        {
+            VariableArray<uint32_t> order;
+            order.reserve(edges.size());
+            for (uint32_t ordinal = 0; ordinal < edgeAt.size(); ++ordinal)
+            {
+                const uint32_t edge = edgeAt[ordinal];
+                if (edge != InvalidEdge && occurrences[edges[edge].Begin].Ordinal == ordinal)
+                {
+                    order.push_back(edge);
+                }
+            }
+
+            // バケットは最初に出現した順、同じバケットの辺は先頭へつなぐので出現の逆順になる。
+            auto group = [&](size_t count, size_t bucketCount)
+            {
+                VariableArray<uint32_t> heads(bucketCount, InvalidEdge);
+                VariableArray<uint32_t> buckets;
+                buckets.reserve(count);
+                VariableArray<uint32_t> next(edges.size());
+                for (size_t i = 0; i < count; ++i)
+                {
+                    const uint32_t edge = order[i];
+                    const uint64_t hash = HashEdgeKey(occurrences[edges[edge].Begin].Key);
+                    const uint32_t bucket = static_cast<uint32_t>(hash & (bucketCount - 1));
+                    if (heads[bucket] == InvalidEdge)
+                    {
+                        buckets.push_back(bucket);
+                    }
+                    next[edge] = heads[bucket];
+                    heads[bucket] = edge;
+                }
+
+                size_t index = 0;
+                for (uint32_t bucket : buckets)
+                {
+                    for (uint32_t edge = heads[bucket]; edge != InvalidEdge; edge = next[edge])
+                    {
+                        order[index++] = edge;
+                    }
+                }
+            };
+
+            // 予約と負荷率の判定は float の丸めも含めてそろえる。
+            const size_t reserved = static_cast<size_t>(std::ceil(static_cast<float>(triangleCount * 2u)));
+            size_t bucketCount = std::bit_ceil(std::max<size_t>(8, reserved));
+            size_t prefix = std::min(bucketCount, order.size());
+            while (prefix < order.size() && static_cast<float>(prefix + 1) / static_cast<float>(bucketCount) <= 1.0f)
+            {
+                ++prefix;
+            }
+            if (prefix < order.size())
+            {
+                // 再ハッシュ直前までを巡回順にし、残りは出現順のまま全体を再配置する。
+                // 三角形は 128 枚を超えるのでバケットは 512 以上。倍増すれば全 3 辺分が収まる。
+                group(prefix, bucketCount);
+                bucketCount *= 2;
+            }
+            group(order.size(), bucketCount);
+            for (uint32_t rank = 0; rank < order.size(); ++rank)
+            {
+                edges[order[rank]].Rank = rank;
+            }
+        }
+    }
+
     MeshClusterizer::TriangleAdjacency MeshClusterizer::BuildAdjacencyGraph(
         const void *vertexPositions,
         uint32_t vertexStride,
@@ -535,9 +635,6 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         uint32_t triangleCount,
         uint32_t vertexCount)
     {
-        TriangleAdjacency result;
-        result.Neighbors.resize(triangleCount);
-
         // 同じ位置の頂点を代表の番号へまとめ、UVの継ぎ目などで複製された頂点の両側をつなぐ。
         // 範囲外の番号は代表と衝突しないよう（代表は vertexCount 未満）そのまま使う
         const VariableArray<uint32_t> representatives =
@@ -547,11 +644,9 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
             return vertex < vertexCount ? representatives[vertex] : vertex;
         };
 
-        // エッジ→三角形のマッピングを構築
-        // key: エッジキー(代表v0,代表v1), value: このエッジを共有する三角形インデックスのリスト
-        UnorderedMap<uint64_t, VariableArray<uint32_t>> edgeToTriangles;
-        edgeToTriangles.reserve(static_cast<size_t>(triangleCount) * 2u);
-
+        const uint32_t edgeCount = triangleCount * 3u;
+        VariableArray<EdgeOccurrence> occurrences;
+        occurrences.reserve(edgeCount);
         for (uint32_t triIdx = 0; triIdx < triangleCount; ++triIdx)
         {
             const uint32_t corners[3] = {
@@ -566,35 +661,66 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
                 const uint32_t b = corners[(edge + 1) % 3];
                 if (a != b)
                 {
-                    edgeToTriangles[MakeEdgeKey(a, b)].push_back(triIdx);
+                    occurrences.push_back({MakeEdgeKey(a, b), triIdx * 3u + edge});
                 }
             }
         }
 
-        // エッジを共有する三角形同士を隣接として登録
-        for (const auto &[edgeKey, triangles] : edgeToTriangles)
+        // 同じ辺を共有する三角形は、通し番号の昇順で連続した区間に並ぶ。
+        std::sort(occurrences.begin(), occurrences.end(), [](const EdgeOccurrence &a, const EdgeOccurrence &b)
+                  { return a.Key != b.Key ? a.Key < b.Key : a.Ordinal < b.Ordinal; });
+
+        VariableArray<uint32_t> edgeAt(edgeCount, InvalidEdge);
+        VariableArray<EdgeRange> edges;
+        edges.reserve(occurrences.size());
+        for (uint32_t i = 0; i < occurrences.size();)
         {
-            for (size_t i = 0; i < triangles.size(); ++i)
+            const uint32_t begin = i;
+            const uint32_t edge = static_cast<uint32_t>(edges.size());
+            do
             {
-                for (size_t j = i + 1; j < triangles.size(); ++j)
+                edgeAt[occurrences[i].Ordinal] = edge;
+                ++i;
+            } while (i < occurrences.size() && occurrences[i].Key == occurrences[begin].Key);
+            edges.push_back({begin, i, 0});
+        }
+        RankEdges(occurrences, edgeAt, edges, triangleCount);
+
+        TriangleAdjacency result;
+        result.Offsets.resize(triangleCount + 1u);
+        result.Neighbors.reserve(occurrences.size());
+        VariableArray<uint32_t> seen(triangleCount, UINT32_MAX);
+        for (uint32_t tri = 0; tri < triangleCount; ++tri)
+        {
+            uint32_t incident[3];
+            uint32_t count = 0;
+            for (uint32_t side = 0; side < 3; ++side)
+            {
+                const uint32_t edge = edgeAt[tri * 3u + side];
+                if (edge != InvalidEdge)
                 {
-                    uint32_t triA = triangles[i];
-                    uint32_t triB = triangles[j];
+                    incident[count++] = edge;
+                }
+            }
+            std::sort(incident, incident + count, [&](uint32_t a, uint32_t b)
+                      { return edges[a].Rank < edges[b].Rank; });
 
-                    // 重複チェック
-                    auto &neighborsA = result.Neighbors[triA];
-                    if (std::find(neighborsA.begin(), neighborsA.end(), triB) == neighborsA.end())
+            // 辺の巡回順、次に辺の中の三角形順で、自分を除く各隣接先を最初の一度だけ記録する。
+            seen[tri] = tri;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const EdgeRange &edge = edges[incident[i]];
+                for (uint32_t j = edge.Begin; j < edge.End; ++j)
+                {
+                    const uint32_t neighbor = occurrences[j].Ordinal / 3u;
+                    if (seen[neighbor] != tri)
                     {
-                        neighborsA.push_back(triB);
-                    }
-
-                    auto &neighborsB = result.Neighbors[triB];
-                    if (std::find(neighborsB.begin(), neighborsB.end(), triA) == neighborsB.end())
-                    {
-                        neighborsB.push_back(triA);
+                        seen[neighbor] = tri;
+                        result.Neighbors.push_back(neighbor);
                     }
                 }
             }
+            result.Offsets[tri + 1] = result.Neighbors.size();
         }
 
         return result;

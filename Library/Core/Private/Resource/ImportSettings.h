@@ -13,6 +13,18 @@ namespace NorvesLib::Core::AssetImport
     enum class FitAxis : uint8_t { None, Up, Forward, Longest };
     enum class OriginMode : uint8_t { Keep, BoundsCenter, BoundsBottomCenter, SurfaceCentroid, Custom };
     enum class WindingMode : uint8_t { Keep, Flip, Auto };
+    enum class NormalRepairMode : uint8_t { Off, Invalid };
+
+    struct MeshRepairImportSettings
+    {
+        bool bRequested = false; // repair にキーがあるときだけ修復を指定する。
+        bool bWeld = true;
+        bool bRemoveDegenerate = true;
+        NormalRepairMode RecomputeNormals = NormalRepairMode::Invalid;
+        bool bDropSmallComponents = false;
+        uint32_t MaxComponentTriangles = 0; // 成分を除去するときだけ 1 以上。
+        double MaxComponentAreaRatio = 0.0; // 成分を除去するときだけ 0 より大きく 1 未満。
+    };
 
     struct ImportSettings
     {
@@ -27,6 +39,8 @@ namespace NorvesLib::Core::AssetImport
         WindingMode Winding = WindingMode::Keep;
         bool bFlipU = false;
         bool bFlipV = false;
+        MeshRepairImportSettings Repair;
+        bool bLodSectionPresent = false; // lod にキーがあるかどうかだけを記録する。
     };
 
     enum class SettingsResult : uint8_t
@@ -35,18 +49,20 @@ namespace NorvesLib::Core::AssetImport
         InvalidType, InvalidValue, UnsupportedFeature
     };
     [[nodiscard]] SettingsResult ValidateSettings(const ImportSettings& settings) noexcept;
-    // JSON解析は実JsonDocumentを使用する。未知/重複fieldを拒否し、成功時だけ出力を置換する。
-    // metaは検証だけ行い保存/hashへ含めない。未実装機能blockは空objectだけ受理する。
+    // 未知のキーと重複を拒否し、成功時だけ出力を置き換える。lod の中身は検証しない。
+    // meta は検証だけ行い、保存せずハッシュにも含めない。
     [[nodiscard]] SettingsResult ParseSettings(const JsonValue& root, ImportSettings& outSettings);
 
     inline constexpr uint32_t ImportSettingsSchemaVersion = 1;
-    inline constexpr size_t CanonicalSettingsSize = 52;
+    inline constexpr uint32_t ImportSettingsRepairVersion = 1;
+    inline constexpr size_t MaximumCanonicalSettingsSize = 52 + 20;
     struct CanonicalSettings
     {
-        uint8_t Bytes[CanonicalSettingsSize] = {};
+        uint8_t Bytes[MaximumCanonicalSettingsSize] = {};
         size_t Size = 0;
     };
-    // 固定幅LE、浮動小数はIEEE binary64。-0を+0へ揃え、structのpaddingを含めない。
-    // 不正設定はSize=0。sidecarの有無は呼出側が保持し、無しなら既存hashへ連結しない。
+    // 基本の 52 バイトに、修復を指定したときだけ 20 バイトを足す。
+    // リトルエンディアンで浮動小数は IEEE binary64。-0 を +0 に揃え、構造体のパディングは含めない。
+    // 設定が不正なら Size は 0。呼び出し側は設定ファイルがあるときだけハッシュに連結する。
     [[nodiscard]] CanonicalSettings EncodeCanonicalSettings(const ImportSettings& settings) noexcept;
 } // namespace NorvesLib::Core::AssetImport

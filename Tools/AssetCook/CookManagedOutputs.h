@@ -69,6 +69,8 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         }
         auto& row = request.Report->Assets[index];
         row.bProcessed = true;
+        row.bHasMeshRepair = diagnostics.Skeletal.bMeshRepaired;
+        row.MeshRepair = diagnostics.Skeletal.MeshRepair;
         if (diagnostics.Skeletal.bDecodeAttempted)
         {
             const auto policy = request.Assets[index].SkeletalDecode.InfluencePolicy;
