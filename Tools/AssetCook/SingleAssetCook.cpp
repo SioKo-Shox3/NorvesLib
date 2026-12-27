@@ -1270,6 +1270,69 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool SameMaterialFile(const std::filesystem::path& left, const std::filesystem::path& right,
+                              std::error_code& ec)
+        {
+            const auto canonicalLeft = std::filesystem::weakly_canonical(left, ec);
+            if (ec)
+            {
+                return false;
+            }
+            const auto canonicalRight = std::filesystem::weakly_canonical(right, ec);
+            if (ec)
+            {
+                return false;
+            }
+            if (SameCookOutputPath(canonicalLeft, canonicalRight))
+            {
+                return true;
+            }
+            // 新規出力はパスだけで判定し、両方が存在するときはハードリンクも調べる。
+            return std::filesystem::exists(left, ec) && std::filesystem::exists(right, ec) &&
+                   std::filesystem::equivalent(left, right, ec);
+        }
+
+        bool GuardMaterialOutput(const std::filesystem::path& output, const std::filesystem::path& other,
+                                 const char* description, auto& error)
+        {
+            std::error_code ec;
+            const bool same = SameMaterialFile(output, other, ec);
+            if (!ec && !same)
+            {
+                return true;
+            }
+            error = "--out ";
+            error += DescribeCookPath(output);
+            error += ec ? " と" : " は";
+            error += description;
+            error += "（";
+            error += DescribeCookPath(other);
+            error += ec ? "）のパスを確認できません。" : "）と同じファイルです。";
+            return false;
+        }
+
+        bool GuardMaterialPackages(const std::filesystem::path& output, const std::filesystem::path& manifestPath,
+                                   const AssetSystem& assets, const Core::Asset::AssetCookedReference* replacement,
+                                   auto& error)
+        {
+            const auto parent = manifestPath.parent_path();
+            for (size_t index = 0; index < assets.GetAssetCount(); ++index)
+            {
+                const auto& asset = assets.GetAssetReference(index);
+                if (replacement && HasSameManifestKey(asset, *replacement))
+                {
+                    continue;
+                }
+                const auto package = parent / std::filesystem::path(asset.CookedPackage.begin(), asset.CookedPackage.end());
+                const auto description = "資産「" + asset.LogicalPath + "」のパッケージ";
+                if (!GuardMaterialOutput(output, package, description.c_str(), error))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         struct TextureManifest
         {
             Core::Container::AnsiString Path;
@@ -1277,6 +1340,7 @@ namespace NorvesLib::Tools::AssetCook
         };
 
         bool LoadTextureManifests(const CookOptions& options, const std::filesystem::path& manifestPath,
+                                  const std::filesystem::path& packagePath,
                                   Core::Container::VariableArray<TextureManifest>& manifests, auto& error)
         {
             using Core::Container::AnsiString;
@@ -1289,6 +1353,10 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     error = Utf8Text(u8"参照先の manifest のパスが不正です。");
                     error += DescribeCookPath(path);
+                    return false;
+                }
+                if (!GuardMaterialOutput(packagePath, absolute, "参照目録 --reference-manifest", error))
+                {
                     return false;
                 }
                 Core::Container::VariableArray<uint8_t> bytes;
@@ -1306,7 +1374,18 @@ namespace NorvesLib::Tools::AssetCook
                     error += name.c_str();
                     return false;
                 }
-                return true;
+                // 出力目録と同じファイルなら、統合後に残る行だけを検査する。
+                std::error_code ec;
+                const bool sameManifest = SameMaterialFile(manifestPath, absolute, ec);
+                if (ec)
+                {
+                    error = "--out ";
+                    error += DescribeCookPath(packagePath);
+                    error += " の検査中に出力目録と参照目録を照合できません。";
+                    error += name.c_str();
+                    return false;
+                }
+                return sameManifest || GuardMaterialPackages(packagePath, absolute, manifest.Assets, nullptr, error);
             };
 
             if (options.ReferenceManifestPaths.empty())
@@ -1335,13 +1414,12 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool CookMaterialTexture(const MaterialTextureInput& input, FurMaterialTextureSource& source,
-                                 Core::Container::AnsiString& reason)
+                                 Core::Container::AnsiString& reason, auto& error)
         {
             Core::Container::AnsiString sourceName;
             Core::Container::VariableArray<uint8_t> bytes;
-            std::string readError;
             if (!EncodeCookPathUtf8(input.SourcePath, sourceName) ||
-                !ReadSkeletalBinaryFile(input.SourcePath, bytes, readError))
+                !ReadSkeletalBinaryFile(input.SourcePath, bytes, error))
             {
                 reason = "材質が参照する元画像を読み込めません。" + sourceName;
                 return false;
@@ -1372,6 +1450,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (!GuardMaterialOutput(packagePath, inputPath, "材質の入力 JSON", error) ||
+                !GuardMaterialOutput(packagePath, manifestPath, "出力目録 --manifest", error))
+            {
+                return false;
+            }
             Core::Asset::AssetCookedReference reference;
             reference.Kind = AssetKind::Material;
             reference.Variant = options.Variant.c_str();
@@ -1381,8 +1464,7 @@ namespace NorvesLib::Tools::AssetCook
             reference.CookedVersion = 0;
             if (!NormalizeSkeletalManifestPath(AnsiString(options.LogicalPath.c_str()), reference.LogicalPath, error) ||
                 !NormalizeSkeletalManifestPath(AnsiString(options.EntryName.c_str()), reference.EntryName, error) ||
-                !ValidateSkeletalAsciiField(reference.Variant, error) ||
-                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), reference.CookedPackage, error))
+                !ValidateSkeletalAsciiField(reference.Variant, error))
             {
                 return false;
             }
@@ -1395,7 +1477,13 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             VariableArray<TextureManifest> manifests;
-            if (options.MaterialTextures.empty() && !LoadTextureManifests(options, manifestPath, manifests, error))
+            if (options.MaterialTextures.empty() &&
+                !LoadTextureManifests(options, manifestPath, packagePath, manifests, error))
+            {
+                return false;
+            }
+            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(),
+                                                         reference.CookedPackage, error))
             {
                 return false;
             }
@@ -1408,7 +1496,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         if (input.LogicalPath == path)
                         {
-                            return CookMaterialTexture(input, source, reason);
+                            return CookMaterialTexture(input, source, reason, error);
                         }
                     }
                     reason = "材質の参照先が asset-set の入力にありません。";
@@ -1466,7 +1554,20 @@ namespace NorvesLib::Tools::AssetCook
             reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
             reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
             AnsiString manifestJson;
-            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error) ||
+            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
+            {
+                return false;
+            }
+            AssetSystem merged;
+            AnsiString manifestName;
+            if (!EncodeCookPathUtf8(manifestPath, manifestName) ||
+                !merged.LoadManifestFromJsonText(ToCoreString(manifestJson), manifestName))
+            {
+                error = "統合後の目録を確認できません。--out ";
+                error += DescribeCookPath(packagePath);
+                return false;
+            }
+            if (!GuardMaterialPackages(packagePath, manifestPath, merged, &reference, error) ||
                 !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
                 !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
                 !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error))
