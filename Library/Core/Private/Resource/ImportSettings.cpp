@@ -52,6 +52,19 @@ namespace NorvesLib::Core::AssetImport
         {
             return SettingsResult::InvalidValue;
         }
+        const auto& lod = settings.Lod;
+        if (!lod.bRequested)
+        {
+            return lod == MeshLodImportSettings{} ? SettingsResult::Success : SettingsResult::InvalidValue;
+        }
+        if ((lod.TargetTriangles == 0) == (lod.TargetRatio == 0.0) ||
+            !std::isfinite(lod.TargetRatio) || lod.TargetRatio < 0.0 || lod.TargetRatio > 1.0 ||
+            !std::isfinite(lod.MaxError) || lod.MaxError <= 0.0 ||
+            !std::isfinite(lod.NormalWeight) || lod.NormalWeight < 0.0 ||
+            !std::isfinite(lod.UvWeight) || lod.UvWeight < 0.0)
+        {
+            return SettingsResult::InvalidValue;
+        }
         return SettingsResult::Success;
     }
 
@@ -100,6 +113,18 @@ namespace NorvesLib::Core::AssetImport
             append(repair.bDropSmallComponents ? 1 : 0, 1);
             append(repair.MaxComponentTriangles, 4);
             appendDouble(repair.MaxComponentAreaRatio);
+        }
+        const auto& lod = settings.Lod;
+        if (lod.bRequested)
+        {
+            append(ImportSettingsLodVersion, 4);
+            append(lod.TargetTriangles, 4);
+            appendDouble(lod.TargetRatio);
+            appendDouble(lod.MaxError);
+            appendDouble(lod.NormalWeight);
+            appendDouble(lod.UvWeight);
+            append(lod.bLockBoundary ? 1 : 0, 1);
+            append(lod.bPermissive ? 1 : 0, 1);
         }
         result.Size = index;
         return result;

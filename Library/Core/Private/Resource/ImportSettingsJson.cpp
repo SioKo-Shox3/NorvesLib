@@ -229,6 +229,21 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(mesh.FindMember("flipU"), settings.bFlipU);
             return result == SettingsResult::Success ? ReadBool(mesh.FindMember("flipV"), settings.bFlipV) : result;
         }
+        SettingsResult ReadTriangleCount(const JsonValue& value, uint32_t& out)
+        {
+            double triangles = 0;
+            const auto result = ReadNumber(value, triangles);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            if (triangles < 1 || triangles > UINT32_MAX || std::floor(triangles) != triangles)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out = static_cast<uint32_t>(triangles);
+            return SettingsResult::Success;
+        }
         SettingsResult ReadRepair(const JsonValue& repair, MeshRepairImportSettings& out)
         {
             if (!repair.IsValid())
@@ -269,19 +284,71 @@ namespace NorvesLib::Core::AssetImport
             {
                 return result;
             }
-            double triangles = 0;
-            result = ReadNumber(drop.FindMember("maxTriangles"), triangles);
+            result = ReadTriangleCount(drop.FindMember("maxTriangles"), out.MaxComponentTriangles);
             if (result != SettingsResult::Success)
             {
                 return result;
             }
-            if (triangles < 1 || triangles > UINT32_MAX || std::floor(triangles) != triangles)
+            out.bDropSmallComponents = true;
+            return ReadNumber(drop.FindMember("maxAreaRatio"), out.MaxComponentAreaRatio);
+        }
+        SettingsResult ReadOptionalNumber(const JsonValue& value, double& out)
+        {
+            return value.IsValid() ? ReadNumber(value, out) : SettingsResult::Success;
+        }
+        SettingsResult ReadLod(const JsonValue& lod, MeshLodImportSettings& out)
+        {
+            if (!lod.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"targetTriangles", "targetRatio", "maxError",
+                "attributeWeights", "lockBoundary", "permissive"};
+            auto result = CheckFields(lod, fields);
+            if (result != SettingsResult::Success || lod.GetObjectSize() == 0)
+            {
+                return result;
+            }
+            out.bRequested = true;
+            const auto triangles = lod.FindMember("targetTriangles");
+            const auto ratio = lod.FindMember("targetRatio");
+            if (triangles.IsValid() == ratio.IsValid())
             {
                 return SettingsResult::InvalidValue;
             }
-            out.bDropSmallComponents = true;
-            out.MaxComponentTriangles = static_cast<uint32_t>(triangles);
-            return ReadNumber(drop.FindMember("maxAreaRatio"), out.MaxComponentAreaRatio);
+            result = triangles.IsValid() ? ReadTriangleCount(triangles, out.TargetTriangles) :
+                ReadNumber(ratio, out.TargetRatio);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            result = ReadOptionalNumber(lod.FindMember("maxError"), out.MaxError);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto weights = lod.FindMember("attributeWeights");
+            if (weights.IsValid())
+            {
+                constexpr const char* weightFields[] = {"normal", "uv"};
+                result = CheckFields(weights, weightFields);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                result = ReadOptionalNumber(weights.FindMember("normal"), out.NormalWeight);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                result = ReadOptionalNumber(weights.FindMember("uv"), out.UvWeight);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+            }
+            result = ReadBool(lod.FindMember("lockBoundary"), out.bLockBoundary);
+            return result == SettingsResult::Success ? ReadBool(lod.FindMember("permissive"), out.bPermissive) : result;
         }
         SettingsResult ReadUtf8Text(const JsonValue& value, Container::AnsiString& out)
         {
@@ -805,18 +872,10 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
-        const auto lod = root.FindMember("lod");
-        if (lod.IsValid())
+        result = ReadLod(root.FindMember("lod"), candidate.Lod);
+        if (result != SettingsResult::Success)
         {
-            if (!lod.IsObject())
-            {
-                return SettingsResult::UnsupportedFeature;
-            }
-            candidate.bLodSectionPresent = lod.GetObjectSize() != 0;
-            if (bDocument && candidate.bLodSectionPresent)
-            {
-                return SettingsResult::UnsupportedFeature;
-            }
+            return result;
         }
         result = CheckMeta(root.FindMember("meta"));
         if (result != SettingsResult::Success)
@@ -839,6 +898,10 @@ namespace NorvesLib::Core::AssetImport
         result = ValidateSettings(candidate);
         if (result == SettingsResult::Success)
         {
+            if (bDocument && candidate.Lod.bRequested)
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
             outSettings = candidate;
         }
         return result;

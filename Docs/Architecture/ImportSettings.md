@@ -40,7 +40,7 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 - `surfaceSamples`: スキンメッシュの表面の標本の取り込み設定。詳細は「surfaceSamples 節（GR60）」を参照する。
 - `audio` で NVAUD v1 の音声の加工、分類、音量、変換元の情報を指定する。
 - `repair` は静的メッシュの cook 専用の修復設定。詳細は「repair 節」を参照する。
-- `lod` は予約。省略と空の object を受け付ける。中身のある object は cook で `UnsupportedFeature` として拒否し、静的モデルの loose 読み込みでは警告して読み飛ばす。object 以外はどちらも拒否する。
+- `lod` は静的メッシュの cook 専用の簡略化設定。詳細は「lod 節」を参照する。
 - `collision` は予約。省略と空の object だけを受け付け、それ以外は `UnsupportedFeature` で拒否する。
 
 アニメーションのイベント・ソケット・IK・モディファイア・ループの範囲・ルート移動は `*.animmeta.json` などの実行時 sidecar で管理する。取り込み設定にも書くと、調整のたびに再 cook が必要になり、設定の管理場所が二つに分かれる。`clip` の `loop`・`analysis` は cook 時の自動判定に使う。判定結果は下書きであり、実行時のループ範囲やルート移動は実行時 sidecar で決める。
@@ -69,10 +69,47 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 - `recomputeNormals` が `"invalid"` なら長さが 0.5 未満の法線と非有限の法線を作り直す。`"off"` なら作り直さない。
 - `dropSmallComponents` を指定すると、三角形数が `maxTriangles` 以下で、面積の割合が `maxAreaRatio` 以下の成分をすべて除去する。上限と等しい場合も除去する。割合は成分の面積を全体の面積で割った倍精度の値で、全体の面積が 0 なら 0 とする。面積は三角形ごとの値を足して求めるため、加算の丸め誤差の分だけ判定の境目がずれることがある。三角形が 1 枚も残らなければ cook は失敗する。
 
-骨格の cook と実行時の骨格読み込みでは、中身のある `repair` と `lod` を拒否する。
+骨格の cook と実行時の骨格読み込みでは中身のある `repair` を拒否する。
 静的メッシュの cook では、`repair` にキーがあり、`recomputeNormals` が `"invalid"`（既定）なら、ノード変換や取り込み変換の前の値で法線を判定する。非有限の法線と長さが 0.5 未満の法線を変換後に作り直す。修復を指定しない場合や `"recomputeNormals": "off"` の場合は、非有限の法線を拒否する。
-静的モデルをソースから直接読む場合（loose）は、修復も LOD 生成も行わない。取り込み変換では非有限の法線を拒否する。`repair` で法線の作り直しを指定しても、長さ 0 の法線は 0 のまま残る。
-中身のある `repair` と `lod` について、読み込みごとに各節 1 回ずつ `IMPORT_SETTINGS_COOK_ONLY section=<節名> path=<設定ファイルのパス>` を警告として出す。
+静的モデルをソースから直接読む場合（loose）は修復しない。取り込み変換では非有限の法線を拒否する。`repair` で法線の作り直しを指定しても、長さ 0 の法線は 0 のまま残る。
+中身のある `repair` に対して読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` を警告として出す。
+
+## lod 節
+
+`lod` は静的メッシュの cook で三角形数を減らすときに使う。節を省略するか `"lod": {}` と書くと簡略化しない。
+キーを書く場合は `targetTriangles` と `targetRatio` のどちらか 1 つだけを指定する。`targetRatio` を使うと、修復後の三角形数に指定した比率を掛けた値が目標になる。
+
+| キー | 型と範囲 | 省略時 |
+|---|---|---|
+| `targetTriangles` | 1〜4294967295 の整数 | `targetRatio` が必須 |
+| `targetRatio` | 0 より大きく 1 以下の有限数 | `targetTriangles` が必須 |
+| `maxError` | 正の有限数 | `0.01`（仮） |
+| `attributeWeights` | object。空でもよく、片方の重みだけでも指定できる | 両方の既定値を使う |
+| `attributeWeights.normal` | 0 以上の有限数。法線の重み | `0.2`（仮） |
+| `attributeWeights.uv` | 0 以上の有限数。UV の重み | `0.1`（仮） |
+| `lockBoundary` | bool | `true` |
+| `permissive` | bool | `false` |
+
+`lod` と `attributeWeights` は object とする。未知のキーは `UnknownField`、重複は `DuplicateField`、型違いは `InvalidType`、値の範囲や目標の指定に誤りがあれば `InvalidValue` になる。
+
+`maxError` は誤差の上限を境界ボックスの対角の長さに対する比で指定する。上限に達すると簡略化を終え、三角形数が目標まで減っていなくても cook は成功する。
+`lockBoundary` が `true` なら、開いた縁の頂点を動かさない。`permissive` が `true` なら、UV などの継ぎ目をまたぐ頂点の統合を許す。
+
+骨格の cook と実行時の骨格読み込みでは中身のある `lod` を拒否する。
+静的モデルを直接読む場合（loose）は簡略化しない。中身のある `lod` に対して読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=lod path=<設定ファイルのパス>` を警告として出す。
+
+次の例では修復後の三角形数の半分を目標にする。法線の重みは既定のまま、UV の重みを 0.25 にする。
+
+```json
+{
+  "version": 1,
+  "repair": {"weld": true},
+  "lod": {
+    "targetRatio": 0.5,
+    "attributeWeights": {"uv": 0.25}
+  }
+}
+```
 
 ## clip 節（GR78・GR82）
 
@@ -128,7 +165,7 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 
 `audio` 内で未知のキーは `UnknownField`、重複は `DuplicateField`、型違い（オブジェクトが必要な箇所も含む）は `InvalidType` で拒否する。範囲外の値、必須キーの欠落、組み合わせの違反は `InvalidValue` になる。設定ファイルの診断には `InvalidSettings:InvalidValue` のように理由が付く。
 
-モデル用の sidecar では `audio` を省くか `{}` にする。それ以外は `UnsupportedFeature` になる。音声用の sidecar では、`units`・`axes`・`origin`・`mesh`・`material`・`clip`・`skinnedLod`・`surfaceSamples` と予約の `repair`・`lod`・`collision` は空のオブジェクト、`materials` は空の配列だけを許す。これらの節に中身があれば `UnsupportedFeature`、型が違えば `InvalidType` になる。
+モデル用の sidecar では `audio` を省くか `{}` にする。それ以外は `UnsupportedFeature` になる。音声用の sidecar では、`units`・`axes`・`origin`・`mesh`・`material`・`clip`・`skinnedLod`・`surfaceSamples`・`repair`・`lod`・`collision` は空のオブジェクト、`materials` は空の配列だけを許す。これらの節に中身があれば `UnsupportedFeature`、型が違えば `InvalidType` になる。
 
 `audio` を省くか `{}` にすると、出力のバイト列と `source_hash` はどちらも設定ファイルがない場合と同じになる。`nvaud.v0.pcm16` で音の設定を指定すると `audio_settings_require_v1` で拒否する。WAV の内容に応じたループのエラーと加工の順序は [音声の cook](AssetCookWorkflow.md#音声の-cook) を参照。
 
@@ -174,8 +211,8 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 
 ## 正規化bytes
 
-モデルの geometry の設定は、基本部分を 52 byte とする。`repair` にキーがあるときだけ offset 52 から 20 byte が続き、全体で 72 byte になる。
-`repair` を省略した場合と空の object を指定した場合は、どちらも基本部分だけを使う。`lod` は正規化 bytes に含めない。
+モデルの geometry の設定は基本部分の 52 byte に続けて、`repair`（20 byte）、`lod`（42 byte）の順に書く。省略した節と空の object は書かない。
+全体の長さは指定がなければ 52 byte、`repair` だけなら 72 byte、`lod` だけなら 94 byte、両方なら 114 byte になる。
 構造体のメモリ表現やパディングを直接ハッシュしない。
 整数はlittle endian、doubleはIEEE754 binary64のbit列をlittle endianにする。全ての-0を+0へ正規化する。
 
@@ -193,6 +230,11 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 | 49 | Winding: Keep=0 / Flip=1 / Auto=2 | 1 |
 | 50 | flipU 0/1 | 1 |
 | 51 | flipV 0/1 | 1 |
+
+`repair` にキーがある場合は次の 20 byte を加える。
+
+| offset | 内容 | byte |
+|---:|---|---:|
 | 52 | 修復設定のバージョン（`ImportSettingsRepairVersion`）u32 = 1 | 4 |
 | 56 | weld u8 0/1 | 1 |
 | 57 | removeDegenerate u8 0/1 | 1 |
@@ -200,6 +242,19 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 | 59 | dropSmallComponents u8（省略 = 0 / 指定 = 1） | 1 |
 | 60 | maxTriangles u32（dropSmallComponents 省略時は 0） | 4 |
 | 64 | maxAreaRatio binary64（dropSmallComponents 省略時は 0） | 8 |
+
+次の表の offset は `lod` 節の先頭からの位置を示す。節の先頭は `repair` の指定がなければ全体の offset 52、あれば offset 72 になる。
+
+| 節内の offset | 内容 | byte |
+|---:|---|---:|
+| 0 | 簡略化設定のバージョン（`ImportSettingsLodVersion`）u32 = 1 | 4 |
+| 4 | targetTriangles u32（省略時は 0） | 4 |
+| 8 | targetRatio binary64（省略時は 0） | 8 |
+| 16 | maxError binary64 | 8 |
+| 24 | attributeWeights.normal binary64 | 8 |
+| 32 | attributeWeights.uv binary64 | 8 |
+| 40 | lockBoundary u8 0/1 | 1 |
+| 41 | permissive u8 0/1 | 1 |
 
 無効なtyped値は正規化結果Size=0。JSONの空白・キー順・meta変更はbytesへ影響しない。
 sidecar無しと明示的な恒等設定は呼出側で区別する。無しなら従来source_hashへ何も連結しない。
@@ -293,7 +348,7 @@ bDisabledは読込をせず恒等設定へ戻すが、required/overrideと同時
 symlink先の通常fileは許すが、競合書換えに対するatomic snapshotやfilesystem sandboxではない。
 読み込んだPath/bPresentを返すので、接続層が採用設定をログへ示せる。
 
-`AppendImportSettingsHash` は既存の FNV-1a 64 の状態に、正規化 bytes の長さ（u64 LE、52 または 72）、その長さの正規化 bytes、`ImportCookAlgorithmVersion`（u32 LE、値は 1）を順に連結する。
+`AppendImportSettingsHash` は既存の FNV-1a 64 の状態に、正規化 bytes の長さ（u64 LE、52、72、94、114 のいずれか）、その長さの正規化 bytes、`ImportCookAlgorithmVersion`（u32 LE、値は 1）を順に連結する。
 既存hash値自体をもう一度byte化してhashし直す処理ではない。
 sidecar無しでは設定やalgorithm versionに依らず既存hashをそのまま返す。
 有りの不正typed設定は失敗する。将来algorithmの意味が変わるときはversionを更新する。
@@ -321,7 +376,7 @@ geometryだけの設定では埋込み画像bytesとtexture source_hashは変え
 NVMESH形式と既存材質は変更しない。失敗時はcandidateを公開しない。
 設定適用後に既存float演算でbounds/coneが非有限になる場合も、looseは公開前に拒否する。
 
-glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。修復を指定しない場合は cook と loose で設定適用後の頂点・index・bounds を揃える。
+glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。修復も簡略化も指定しない場合は cook と loose で設定適用後の頂点・index・bounds を揃える。
 metaや書式だけの変更ではhashを変えない。不正scale・fit退化・巨大scaleの拒否時は既存出力を保持する。
 
 自己完結GLB/data URIのcook APIはsource locatorが空でも従来どおり使用できる。
