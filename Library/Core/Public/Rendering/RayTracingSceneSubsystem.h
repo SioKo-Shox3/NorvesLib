@@ -15,6 +15,7 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    class TextureResources;
     class MeshResources;
     class MaterialResources;
     class MegaGeometryResources;
@@ -145,11 +146,18 @@ namespace NorvesLib::Core::Rendering
                                                    FramePacket& packet);
 
         /**
+         * @brief RenderThread でインスタンスの選別と並べ替えを終えた後、連番のパストレーサー用の草を足す。
+         * 主ビューがパストレーサーでないときも呼び、草のバッファとアトラスを手放す。
+         */
+        void AppendGrassPathTracingCards(RHI::IDevice& device, TextureResources& textures,
+                                         FramePacket& packet, bool bPathTracing);
+
+        /**
          * @brief FramePacket の幾何から BLAS を用意し、TLAS の Build・Update を RenderThread のコマンドリストへ記録する
          *
          * BLAS は幾何の鍵の表で共有し、その回に使わなかった BLAS は捨てる。まだ BLAS の無い幾何は、表が空の回
          * （起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ全部を同期で作る。それ以外の回は、表に当たる物が
-         * 1 つも無くても、出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り
+         * 1 つも無くても、連番の草を先頭に、ほかは出てきた順に予算（本数と三角形の数）に収まる分だけを記録して作り
          * （記録できなければ同期で作る）、残りの幾何を使うインスタンスはパケットから外して次の回へ回す
          * （残ったインスタンスの custom index は詰めた後の並びの番号）。
          * スキンはこの回の姿勢でワールド空間に変形し、BLAS の構築またはリフィットを記録する。
@@ -193,6 +201,16 @@ namespace NorvesLib::Core::Rendering
         void Shutdown();
 
     private:
+        // RenderThread で連番の最初のパケットから作る。頂点が無ければ空または作成失敗。
+        struct GrassPathTracingCache
+        {
+            Container::TSharedPtr<const GrassFieldRenderData> Field;
+            uint64_t ContentRevision = 0;
+            uint64_t SequenceFrame = 0;
+            RayTracingSceneInstanceSnapshot Instance;
+        };
+        GrassPathTracingCache m_GrassCards;
+
         struct BottomLevelCacheEntry
         {
             MeshDataHandle MeshHandle;

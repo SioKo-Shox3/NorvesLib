@@ -7,6 +7,7 @@
 #include "Rendering/EnvironmentMapSource.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/GrassPathTracingCards.h"
 #include "Rendering/LightingPassLightPacking.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/RenderResources.h"
@@ -1551,6 +1552,15 @@ namespace NorvesLib::Core::Rendering
             context.SnapshotRayTracingScene->Instances.size());
         parameters.ImageState[2] = history.SampleCount;
         parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->GetMaskedInstanceBits();
+        // 草の専用マスクは実時間用の切り抜きビットに含まれない。パストレーサーの全光線で any-hit を使う。
+        for (const auto& snapshot : context.SnapshotRayTracingScene->Instances)
+        {
+            if (snapshot.Instance.mask == GrassPathTracingInstanceMask)
+            {
+                parameters.RayAlphaClip[0] |= RayTracingInstanceMaskMaskedAll;
+                break;
+            }
+        }
         if (bSkyValid)
         {
             const Math::Vector3 sunDirection = MakeSunDirectionFromAltitudeAzimuth(

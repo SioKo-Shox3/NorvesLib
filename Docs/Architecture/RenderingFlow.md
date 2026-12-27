@@ -162,6 +162,23 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 スキンのないフレームでは変形も BLAS の記録も行わず、パイプライン作成や障壁の記録も発生しない。この経路による描画結果の変更や GPU の描画時間の増加はない。以前にスキンを処理していれば、`SkinnedRtStore` の残りのエントリを解放する。
 ラスタの通常の影（CSM と VSM）は従来からスキンを含み、RT とは別の経路で描く。
 
+### 連番のパストレーサーの草
+
+主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外のときだけ、`packet.GrassField` にある草を RT のシーンに加える。
+`RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::AppendGrassPathTracingCards` は各フレームで最初に描くパケットの主カメラ位置を基準にする。視界を確保する範囲（`ViewClearance`）、風、ゲーム時刻も同じパケットから取る。
+
+`GrassPathTracingCards.h` と `GrassPathTracingCards.cpp` の `BuildGrassPathTracingCards` は、根元が基準位置から半径 30 m 以内にある株を選び、1 株につき板 1 枚（三角形 2 枚）を作る。合計が 20 万三角形を超える分は遠い株から除く。
+`BuildGrassPathTracingAtlas` は種ごとの色と葉の輪郭を 1 枚の画像にまとめ、粗さも同じ配置で別の画像にまとめる。板の UV はこの 2 枚のアトラスの同じ区画を指す。
+草の場の基礎の枯れ度は色に反映する。世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増加、濡れ、草の動きぼけは反映しない。
+
+RenderThread は MegaGeometry の選別と並べ替えを終えてから、全ての板を 1 インスタンスとして末尾に加える。
+専用のマスク `0x40` はパストレーサーの主光線、影の光線、間接光の光線に含まれ、実時間の RT 影、RTGI、DDGI の光線には含まれない。
+`PathTracingPass.inl` は草があるときに `RayAlphaClip[0]` に切り抜きビットを加える。any-hit シェーダーは色のアトラスのアルファが 0.5 未満の部分に光線を通す。
+
+`BuildAccelerationStructures` は、各フレームの最初のサンプルから草を描けるよう、未構築の BLAS のうち草を先に作る。提出を取り消した場合は、記録だけの BLAS を次の回に作り直す。
+`SequenceFrame`、草の場の参照先、`ContentRevision` が同じ間は頂点と索引のバッファを使い回す。株がない場合や作成に失敗した場合も、この 3 つのいずれかが変わるまで再試行しない。
+草の場の参照先と `ContentRevision` が同じなら、連番が進んでもアトラスを使い回す。
+
 ### 太陽の影とカスケードの絞り込み
 
 `ShadowMapPass` は CSM の各カスケードで、MegaGeometry に加え、スキンと通常のメッシュの影を落とす描画を絞り込む。スキンの境界は `BuildSkinnedShadowCasterWorldBounds`、通常のメッシュは `MeshProxy` の境界球から求める。インスタンシングでは、同じメッシュの影を落とす proxy の境界球を包む球を使う。`SelectCascadedShadowCasterDraws` は `CascadedShadowCascadeMayContainCaster` を使い、影の地図の XY にかからないカスケードには描画を出さない。境界を求められない描画はすべての有効なカスケードに残す。ログ有効時は描画数か候補数が変わったときに `CSM_CASTER_CULL c0=<描いた>/<候補> …` を出す。
