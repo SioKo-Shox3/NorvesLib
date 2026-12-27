@@ -11865,3 +11865,31 @@ TASK にした理由（判断の根拠）:
   - G12-GR105-MODEL-TEXTURE-COOK も同じスクリプトを変えるが、場所が違い（models の引数の組み立て）、自動で付ける名前も変えないので、前提にしない。
   - 新しい関数の名前と条件の書き方は任せる。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
   - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
+
+## G6-GR35-WETNESS-STATE-P4: `SpawnPrefab`・`World::AddObject` で加えた Entity から `TerrainComponent` だけを外したとき、置いた区画の子 Entity も外す
+- status: todo
+- done-when: (1) `TerrainComponent` が覚える持ち主の番号(`m_OwnerEntityId`)を、World に加わって新しい ObjectId が割り当てられた後の値にする。区画を置く時点(`PlaceTile`)では、必ず今の持ち主の ObjectId が入っている。(2) `SpawnPrefab`・`World::AddObject`・シーンのファイルの読み込みで加えた Entity から、区画を置いた後に `RemoveComponent` で `TerrainComponent` だけを外すと、`EndPlay` が持ち主を見つけ、近景と外周の区画の子 Entity を全部外す。Tick の途中で外したときは、今と同じく破棄の予約になる。(3) World に入っている Entity に `World::CreateComponent` で付けた場合の動きは変えない。(4) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さず、モデルを 1 回だけ返す。(5) `World::AttachRootEntity`・`World::AttachChildEntity` の開始処理と番号の割り当ての順は変えない。(6) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `World::AttachRootEntity`・`AttachChildEntity`(`Library/Core/Private/Object/World.cpp` 5500 行・5536 行の付近)は、`InitializeEntitySubtreeForWorld`(`BeginPlay` を呼ぶ)の後に `AssignFreshObjectIdsRecursive` を呼ぶ。`TerrainComponent::BeginPlay`(`TerrainComponent.cpp` 309 行)はその前の番号を覚える。番号は World が割り当てるまで 0 なので、`EndPlay`(1047 行)の `FindEntityByObjectId` は持ち主を見つけられず、子を外す処理を飛ばす。モデルは返すので、残った子は返却済みのモデルを指したままになる。
+  - 直し方の候補: 区画を置くのは最初の Tick より後なので、`PlaceTile` か `PlacePendingTiles` で持ち主の番号を覚える。`EntityHandle` は、Tick の途中に作った Entity では行がまだ無く無効になるので、`BeginPlay` で覚える値には使えない。
+  - `BeginPlay`・`Initialize` の中で ObjectId を覚える部品は、`*Component.cpp` を調べた範囲では `TerrainComponent` だけ。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
+- status: todo
+- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 共通の原因: `RemoveComponent` は、部品と持ち主のつながり(Outer)を切ってから `Finalize`・`EndPlay` を呼ぶ。その中で `GetOwner()` から `AnimatorComponent` を探すと見つからず、購読を外せない。
+  - `HitboxComponent`: `DetachAnimator`(`HitboxComponent.cpp` 300 行の付近)は、持ち主が無いとき、覚えた World と `EntityHandle` から探し直す。World の外で購読した場合は World が無く、Tick の途中に作った Entity では `EntityHandle` が無効なので、どちらも探せない。残った購読は中身が無効なので呼ばれても何もしないが、付け外しのたびに 1 件増える。
+  - `FootSplashComponent`: `UnbindEvents`(`FootSplashComponent.cpp` 130 行の付近)は `GetOwner()` だけに頼る。購読は `this` を直接持つので、外した後に接地のイベントが届くと破棄済みの部品を呼ぶ。提案には無いが、同じ原因でより重いので、このタスクで一緒に直す。
+  - 直し方の候補: 持ち主とのつながりが切れる直前に呼ばれる既存の通知を使う。World の中は `Component::OnEcsRowDetaching`、World の外は `Component::OnRemovingFromOwnerOutsideWorld`(`Library/Core/Public/Component/Component.h` 296〜304 行)。手本は `AnimalBrainComponent.cpp` 96〜106 行と、`Game/Gameplay/Audio/QuadrupedFootstepComponent.h` 65 行。
+  - 直すのはこの 2 つの部品だけ。`Entity::RemoveInner` と `MulticastDelegate` の動きは変えない。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
