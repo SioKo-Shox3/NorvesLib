@@ -32,9 +32,9 @@ namespace NorvesLib::Core::Component
             return std::isfinite(wetness) ? std::clamp(wetness, 0.0, 1.0) : 0.0;
         }
 
-        float SampleWindSpeed(const Entity* owner, const Rendering::RenderingCoordinator& coordinator)
+        float SampleWindSpeed(const Entity* owner, const Rendering::RenderingCoordinator& coordinator,
+                              const Rendering::WindParameters& wind)
         {
-            const auto& wind = coordinator.GetWindParameters();
             if (!wind.bEnabled || !owner || owner->IsPendingDestroy())
             {
                 return 0.0f;
@@ -97,12 +97,11 @@ namespace NorvesLib::Core::Component
         {
         }
 
-        void Apply(const Event& event, double& remainingSeconds)
+        void Apply(const Event& event)
         {
             if (event.bBegin)
             {
                 OpenWindows.push_back(event.WindowToken);
-                remainingSeconds = std::numeric_limits<double>::infinity();
                 return;
             }
 
@@ -111,10 +110,6 @@ namespace NorvesLib::Core::Component
             if (it != OpenWindows.end())
             {
                 OpenWindows.erase(it);
-                if (OpenWindows.empty())
-                {
-                    remainingSeconds = 0.0;
-                }
             }
         }
 
@@ -127,7 +122,7 @@ namespace NorvesLib::Core::Component
                 // 更新を休んだ間や Tick の外で届いた印は、時間を進めずに反映する。
                 for (const auto& event : Pending)
                 {
-                    Apply(event, Coat.m_ShakeRemainingSeconds);
+                    Apply(event);
                 }
                 Pending.clear();
                 TickSerial = current;
@@ -265,6 +260,10 @@ namespace NorvesLib::Core::Component
 
     double FurCoatComponent::GetShakeRemainingSeconds() const
     {
+        if (m_ShakeSubscription && !m_ShakeSubscription->OpenWindows.empty())
+        {
+            return std::numeric_limits<double>::infinity();
+        }
         return m_ShakeRemainingSeconds;
     }
 
@@ -352,10 +351,6 @@ namespace NorvesLib::Core::Component
                     break;
                 }
             }
-        }
-        if (!m_ShakeSubscription->OpenWindows.empty())
-        {
-            m_ShakeRemainingSeconds = 0.0;
         }
         m_ShakeSubscription.reset();
     }
@@ -446,12 +441,15 @@ namespace NorvesLib::Core::Component
             m_ShakeSubscription->ApplyPreviousTick(owner);
         }
         // シーンの読み込みなどで直接書かれた値も、固定や計算の前に整える。
-        Rendering::CoatWetnessState state{SanitizeWetness(Wetness.Get()), m_ShakeRemainingSeconds};
+        double wetness = SanitizeWetness(Wetness.Get());
         auto environment = m_WetnessEnvironment;
         if (!m_bWetnessFrozen && Engine::GEngine)
         {
-            environment.WindSpeed = SampleWindSpeed(owner, Engine::GEngine->GetRenderWorld().GetRenderingCoordinator());
+            const auto& coordinator = Engine::GEngine->GetRenderWorld().GetRenderingCoordinator();
             const auto& weather = Engine::GEngine->GetEnvironment();
+            const auto wind = weather.IsEnabled() ? Rendering::SanitizeWindParameters(weather.Resolve().Wind)
+                                                  : coordinator.GetWindParameters();
+            environment.WindSpeed = SampleWindSpeed(owner, coordinator, wind);
             if (weather.IsEnabled())
             {
                 // 気温や湿度の値がないため、地表が乾く時間の既定値と現在値の比を乾きやすさとする。
@@ -469,16 +467,19 @@ namespace NorvesLib::Core::Component
         bool bValid = true;
         const auto advance = [&](double seconds)
         {
-            if (m_bWetnessFrozen)
+            if (!m_bWetnessFrozen)
             {
-                if (std::isfinite(seconds) && seconds > 0.0)
+                Rendering::CoatWetnessState state{wetness, GetShakeRemainingSeconds()};
+                if (!Rendering::AdvanceCoatWetness(state, seconds, environment, params))
                 {
-                    state.ShakeRemainingSeconds = std::max(0.0, state.ShakeRemainingSeconds - seconds);
+                    bValid = false;
                 }
+                wetness = state.Wetness;
             }
-            else if (!Rendering::AdvanceCoatWetness(state, seconds, environment, params))
+            // 窓が開いている間も、Shake() で指定した時間は経過する。
+            if (std::isfinite(seconds) && seconds > 0.0)
             {
-                bValid = false;
+                m_ShakeRemainingSeconds = std::max(0.0, m_ShakeRemainingSeconds - seconds);
             }
         };
 
@@ -497,7 +498,7 @@ namespace NorvesLib::Core::Component
             {
                 advance(m_ShakeDelaySeconds - elapsed);
                 elapsed = m_ShakeDelaySeconds;
-                state.ShakeRemainingSeconds = std::max(state.ShakeRemainingSeconds, m_ScheduledShakeDurationSeconds);
+                m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, m_ScheduledShakeDurationSeconds);
                 m_ShakeDelaySeconds = 0.0;
                 m_ScheduledShakeDurationSeconds = 0.0;
             }
@@ -511,7 +512,7 @@ namespace NorvesLib::Core::Component
             for (const auto& event : subscription.Pending)
             {
                 advanceTo(std::clamp(event.UpdateFraction * end, elapsed, end));
-                subscription.Apply(event, state.ShakeRemainingSeconds);
+                subscription.Apply(event);
             }
             subscription.Pending.clear();
         }
@@ -520,8 +521,7 @@ namespace NorvesLib::Core::Component
         {
             m_ShakeDelaySeconds -= end;
         }
-        Wetness = state.Wetness;
-        m_ShakeRemainingSeconds = state.ShakeRemainingSeconds;
+        Wetness = wetness;
         if (!bValid)
         {
             if (!m_bWarnedInvalidWetnessInput)

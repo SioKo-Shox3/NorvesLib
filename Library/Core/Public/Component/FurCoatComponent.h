@@ -53,9 +53,11 @@ namespace NorvesLib::Core::Component
 
         /// 次の濡れ度の更新区間の始めから delaySeconds 秒後に身震いを始める。0 なら今すぐ始める。
         /// 長さは正、待ち時間は 0 以上で、どちらも有限の場合だけ受け付ける。
-        /// 正の待ち時間を指定すると前の予約を置き換える。開始時は残り時間と指定時間の長い方を使う。
+        /// 正の待ち時間を指定すると前の予約を置き換える。開始時は Shake() の残り時間と指定時間の長い方を使う。
+        /// アニメの Shake の窓が開いている間も残り時間は減り、窓が閉じても時間が残っていれば身震いを続ける。
         void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds, double delaySeconds = 0.0);
-        /// 予約を除いた身震いの残り時間[s]。Shake の窓が開いている間は正の無限大、停止中は 0。
+        /// Shake の窓が 1 つでも開いていれば正の無限大、それ以外は予約を除く Shake() の残り時間[s]を返す。
+        /// 窓の開閉は、濡れ度の更新時と、前の Tick までの未処理のイベントをまとめて処理するときに反映する。
         double GetShakeRemainingSeconds() const;
 
         /// シーンに保存する濡れ度。短い刻みで更新しても丸め誤差がたまらないように倍精度で保持する。
