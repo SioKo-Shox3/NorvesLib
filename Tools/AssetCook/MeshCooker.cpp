@@ -1113,18 +1113,23 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool ValidateImageLogicalPath(AnsiStringView logicalPath, AnsiString& error)
+        {
+            if (!ValidateRelativePath(logicalPath, "材質画像の論理パス", error))
+            {
+                error = "材質画像の論理パスが不正です。モデルの論理パスには、印字できる ASCII 文字だけを使い、"
+                        "空の区間や . と .. を含まない、/ 区切りの相対パスを指定してください。";
+                return false;
+            }
+            return true;
+        }
+
         bool BuildEmbeddedTextureReference(AnsiStringView logicalModelPath, uint32_t imageIndex,
                                            Gltf::DataUriMime mime, AnsiString& outReference, AnsiString& error)
         {
             outReference = AnsiString(logicalModelPath) + ".img" + FormatInteger(imageIndex) +
                 (mime == Gltf::DataUriMime::Png ? ".png" : ".jpg");
-            if (!ValidateRelativePath(outReference, "埋め込み画像の論理パス", error))
-            {
-                error = "埋め込み画像の論理パスが不正です。モデルの論理パスには、印字できる ASCII 文字だけを使い、"
-                        "空の区間や . と .. を含まない、/ 区切りの相対パスを指定してください。";
-                return false;
-            }
-            return true;
+            return ValidateImageLogicalPath(outReference, error);
         }
 
         bool BuildLogicalTextureReference(AnsiStringView logicalModelPath, const Gltf::ImageSource& image,
@@ -1405,7 +1410,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             entry.LogicalPath += source.Mime == Gltf::DataUriMime::Png ? ".png" : ".jpg";
-            if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
+            if (!ValidateImageLogicalPath(entry.LogicalPath, error))
             {
                 return false;
             }
@@ -1520,7 +1525,7 @@ namespace NorvesLib::Tools::AssetCook
                 entry.SourceHash = Fnv1a64UpdateLe64(Fnv1a64UpdateLe64(hash, roughness), metallic);
             }
             entry.LogicalPath += ".rgba8";
-            if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
+            if (!ValidateImageLogicalPath(entry.LogicalPath, error))
             {
                 return false;
             }
