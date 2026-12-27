@@ -20470,3 +20470,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
 - U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
 - U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
+- U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
