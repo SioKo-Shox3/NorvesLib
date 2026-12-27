@@ -7941,14 +7941,13 @@
 - notes: 確かめの対象はロードマップ 1486〜1488 行（Blender の目視・cook → 実行の往復・ImGui）。四足の設定 `Scripts/Blender/configs/dog_fur_maps.json`（骨名の正規表現 → モード・符号・領域の表）と、四足のファーの材質 `Assets/Materials/Fur/dog.furmat.json` はこの項目で作る（`Y:/AI` の資産と焼いたマップの PNG はリポジトリに入れない。Handoff.md 4 節）。UNCERTAIN: CaptureScene.ps1 が出す Game のログの名前と置き場（上の `Game.log` は仮）と、`--texture-asset-root` を `=` の形で受けるか（`Scripts/Test-M9World.ps1:478` は空白で区切って渡す）・`--texture-asset-manifest` を併せて渡す要否は、`Scripts/CaptureScene.ps1` の出力の節を読んで合わせる。ImGui の重ね描きは撮影の経路に写らない（G3-GR10-ANIM-DEBUG-LAUNCH-CHECK の notes）ので、(3) はログと見た目の変化で確かめる。既定の起動画面が変わらないことは G6-GR34-FUR-CHECK で確かめる。要件 `#### GR91`。
 
 ## G6-GR35-WETNESS-STATE: 毛の濡れ度を雨量と雨の当たり方から時間で上げ下げする状態（厳密解の純関数）を FurCoatComponent に持たせ、スキンのインスタンスの値で描画へ渡し、雨宿りの体積で上がらないようにする
-- status: todo
+- status: blocked
 - after: G6-GR34-COAT-SCENE, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR35
 - needs-gr: GR26
-- done-when: 新規 `Library/Core/Public/Rendering/CoatWetness.h` と `Private/Rendering/CoatWetness.cpp`（`AutoExposure.h` と同じ純関数の流儀。`Library/Core/CMakeLists.txt` の明示の一覧へ足す）に `AdvanceCoatWetness(state, dt, env)` を置く。dW/dt = rate_w(1 − W) − rate_d·W の厳密解 W(t + dt) = Weq + (W − Weq)·exp(−(rate_w + rate_d)·dt)、Weq = rate_w /(rate_w + rate_d)、rate_w = kW × 雨量 × 当たり方（0〜1）、rate_d は定数（GR36 が環境と身震いへ広げる）。NaN・負の dt は状態を変えずに失敗を返し、dt = 0 は恒等、結果は [0, 1]。`FurCoatComponent` に濡れ度の状態と入力（`SetRainRate`・`SetRainExposure`。GR49 の環境の状態と GR59 の雨の遮蔽が入るまでの口）を足し、`ETickGroup::PostPhysics` で進めて、G5-GR26-MATERIAL-PARAMS が SkinnedMeshComponent に足すインスタンスの値の P0 へ毎 Tick 書く（パレットの再計算は起こさない）。インスタンスの値は `HashSkinnedMeshProxyRevision`（RenderingCoordinator.cpp:191）に入れない。`Game/Gameplay/Weather/RainShelterVolume`（物理のトリガー `ColliderComponent::SetTrigger`・`AddOnOverlapBegin`・`AddOnOverlapEnd`。Library/Modules/Physics/Public/Physics/ColliderComponent.h:27・36）が、重なった Entity の FurCoatComponent の当たり方を 0 にし、出たら戻す（体積が重なるときは数える）。`--fur-debug` の場面に雨量のスライダー（ImGui）と雨宿りの体積を 1 つ置き、撮影用に濡れ度を固定する `--fur-wetness=<0〜1>` を持たせる。試験が通る: `CoatWetnessStateTest`（`CameraViewConstantsTest` の束へ MEMBER。`AutoExposureMathTest` の隣）が、一定の rate での解析値（t が大きいと Weq）・刻みの分け方に不変（1×10 秒と 100×0.1 秒が ±1e-6 で一致）・雨 0 で指数の減衰・[0, 1] への制限・NaN と負の dt の拒否（状態が変わらない）・dt = 0 の恒等を確かめる。`SkeletalFramePacketSnapshotTest` に、濡れ度を毎フレーム変えても `ComputeSceneRevisionHash`（RenderingCoordinator.h:63）が変わらず、Materials の slot を変えると変わるケース。`RainShelterVolumeTest`（`PhysicsDynamicsTest` の束へ MEMBER。この束は既に Game/Gameplay のソースを入れている。Test/Modules/Physics/CMakeLists.txt:71〜72）が、体積に入ると濡れ度の上昇が止まり、出ると再び上がり、重なった 2 つの体積の片方から出ても 0 のまま、を確かめる。
-- verify: `cmake --build build --config Debug --target CameraViewConstantsTest SkeletalFramePacketSnapshotTest PhysicsDynamicsTest Game -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(CoatWetnessStateTest|AutoExposureMathTest|SkeletalFramePacketSnapshotTest|RainShelterVolumeTest|PhysicsLifecycleEventTest|FurCoatDynamicsTest)$" --no-tests=error --output-on-failure --timeout 300`
-- paths: Library/Core/Public/Rendering/CoatWetness.h, Library/Core/Private/Rendering/CoatWetness.cpp, Library/Core/Public/Component/FurCoatComponent.h, Library/Core/Private/Component/FurCoatComponent.cpp, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/CMakeLists.txt, Game/Gameplay/Weather, Game/GameModes/Rendering3DTest, Game/CMakeLists.txt, Test/Core/Rendering, Test/Modules/Physics, TASKS.md, PROGRESS.md
+- done-when: `Library/Core/Public/Rendering/CoatWetness.h` と `Private/Rendering/CoatWetness.cpp` の純関数 `AdvanceCoatWetness(state, dt, env)` が、dW/dt = rate_w(1 − W) − rate_d·W の厳密解で濡れ度を進める（rate_w = kW × 雨量 × 当たり方、rate_d は定数）。NaN・負の dt は状態を変えずに失敗を返し、dt = 0 は恒等、結果は [0, 1]。`FurCoatComponent` が濡れ度の状態と入力（`SetRainRate`・`SetRainExposure`）を持ち、`ETickGroup::PostPhysics` で進めて、毎 Tick `SkinnedMeshComponent::SetFurWetness` へ書く。Fur の材質の描画だけが P0 をその値にし、パレットの再計算は起こさない。スキンのインスタンスの値は `HashSkinnedMeshProxyRevision` に入れない。`Game/Gameplay/Weather/RainShelterVolume` は、有効な体積のどれか 1 つでも重なっている間は、その Entity の `FurCoatComponent` の当たり方を 0 にし、すべてから出たら 1 に戻す。`--fur-debug` の場面に雨量のスライダー（ImGui）と雨宿りの体積が 1 つあり、`--fur-wetness=<0〜1>` で濡れ度を固定できる。`FurMaterialEditView` の濡れ度のスライダーは、選択したスキンが有効な `FurCoatComponent` の更新対象のとき（部品が有効、持ち主が階層で有効、持ち主の最初のスキンが選択したスキン）だけ部品の濡れ度を変え、その場で選択したスキンの `SetFurWetness` にも書いてポーズ中でも描画に届く。それ以外のときは、従来どおり選択したスキンの P0 を直接変え、「材質の値に戻す」も使える。画面を外すと、変えた値がどちらも元に戻る。Debug で Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Rendering/CoatWetness.h, Library/Core/Private/Rendering/CoatWetness.cpp, Library/Core/Public/Component/FurCoatComponent.h, Library/Core/Private/Component/FurCoatComponent.cpp, Library/Core/Private/Rendering/RenderingCoordinator.cpp, Library/Core/CMakeLists.txt, Game/Gameplay/Weather, Game/GameModes/Rendering3DTest, Game/CMakeLists.txt, Docs/Architecture/FurRendering.md, TASKS.md, PROGRESS.md
 - notes: 提案『濡れた毛』（未定）は採る（作者の決定。ロードマップ 1463 行の「採用なら本設計の全部」）。雨量の正本は GR49（G7。まだ一覧に無い）で、G6 は G7 より前なので needs-gr に書かず、`SetRainRate` の口を開けておき、G7 が環境の状態からこの口へ書く（G7 の計画役へ渡す約束として `Docs/Architecture/FurRendering.md` に書く）。樹冠の下の遮蔽（GR59。G11）も同じで、それまでは物理のトリガーの雨宿りの体積で 0 にする（ロードマップ 1461 行）。物理は Library/Modules にあり Core から使えないので、体積は Game/Gameplay に置く（`FollowCameraComponent` と同じ層）。厳密解にするのは、提案『寝床』で時間が大きく飛んでも同じ式で安定するため（ロードマップ 1461・1463 行）。濡れ度を revision に入れないのは、毎フレーム変わる値で全画面の履歴が捨てられないため（ロードマップ 1445 行。MeshProxy は CustomData を混ぜていて、RenderingCoordinator.cpp:188 の `HashRevisionFloatArray(hash, proxy.CustomData, 4u)`、スキンでそれをやると毎フレーム履歴が飛ぶ）。インスタンスの値の口の名前は G5-GR26-MATERIAL-PARAMS に合わせる（`MeshComponent::SetShadingParams(index, value)` と同じ形の見込み。UNCERTAIN: スキンの側の名前は G5 の実装を読んで合わせる）。濡れ度の見た目（暗化・つや・束感）は G6-GR35-WET-LOOK。試験を足す理由: 刻みの分け方で濡れ方が変わる・revision に混ざって履歴が毎フレーム捨てられる・雨宿りから出ても乾いたまま、はどれも撮影 1 枚やログでは分からず、黙って起きる。危険地帯（RenderThread との受け渡し）なので評価者を通す。ロードマップ 1441〜1445・1461〜1464・1489・1491 行、要件 `#### GR35`。
 
 ## G6-GR35-WET-LOOK: 濡れ度に応じて毛を暗く・彩度を下げ・粗さを下げ、殻を短く太く束にして垂らし、Kajiya-Kay のハイライトを鋭く強くする
@@ -10459,7 +10458,7 @@
 - notes: ロードマップ 3368 行（段階 3）と完了条件 3446 行、リスク 3493 行（不透明だけの速い経路の性能を mask で分けて守る）。GR27 の材質のカットオフ（`G5-GR27-MASKED-GBUFFER` の `AlphaCutoff` と `Common/AlphaClip.glsl`）を needs-gr で待ち、判定は同じ関数を使う。G5 の GR27 の notes は「RT・DDGI・RTGI・パストレーサーには切り抜きを反映しない（GR104）」としているので、ここがその残り。ロードマップの `PathTracingPass.inl:480`・`RayTracingShadowPass.cpp:137` は調査のメモの位置で未確認なので読み直す。穴あきの板の影・間接光の golden の差は、再承認の手順（`Scripts/UpdateRenderingGoldenBaselines.ps1`）で `G18-GR104-CHECK` に記録する。危険地帯（RT のシェーダー・RenderThread）なので評価者を通す。
 
 ## G18-GR104-FOLIAGE-FUR-PT: パストレーサーの連番の撮影で、基準のカメラの周りの草を板の三角形にして加速構造へ入れ、ファーの体は平均の色と高い粗さの材質で近似する
-- status: todo
+- status: done
 - after: G18-GR104-MASKED-ANYHIT, G5-GR42-GRASS-FIELD-ASSET, G5-GR43-GRASS-GENERATE, G5-GR43-GRASS-DRAW, G6-GR34-SHELL-PASS, G6-GR34-FUR-LIGHTING, G6-GR34-COAT-SCENE
 - gr: GR104
 - needs-gr: GR42, GR43, GR34
@@ -11694,8 +11693,8 @@ TASK にした理由（判断の根拠）:
 - notes: 食い違いは元のタスクのブランチ(`task/G12-GR105-MODEL-TEXTURE-COOK`、0a56c5f14)のソースで確かめた。`RigSplitCook.cpp:696` の `baked.Format` は `GetTextureUsageManifestFormat(TextureUsage::Albedo)` で、`TextureCooker.cpp:1852` が `nvtex.v0.2.bc7.srgb` を返す。文書の 70 行目は `nvtex.v0.rgba8.srgb` のまま。アルファは、焼き込みの画素のループが不透明の材質で 255 を書く。統合ブランチの今の実装は無圧縮のままで文書と合っているので、元のタスクが統合された後に直す。元のタスクの直しでこの文書も直っていたら、(1)〜(4) を満たすかを確かめ、足りない所だけを直す。同じ規則の説明は `Docs/Architecture/AssetImportPipeline.md` と `Docs/Architecture/GltfMaterialCookV1.md` にあるので、言い方をそろえる。文書だけの変更なので、ビルド・試験・起動はしない。
 
 ## G14-GR127-VIDEO-COOK-P1: 音声と world の単体の cook が、同じ manifest に載っている別のアセットの package を上書きせず、理由を出して失敗するようにする
-- status: todo
-- done-when: (1) `Tools/AssetCook/AssetCookOutput.cpp` の `BuildMergedManifestJson` が、既存の manifest を読んだ後、今回書く行の `CookedPackage` と、manifest に残す行（論理パス・種別・variant の組が今回のどの行とも違う行）の `CookedPackage` を比べ、同じファイルを指すものがあれば false を返す。(2) 同じファイルかどうかは、manifest のあるフォルダを基準にした実際のパスで判定する。Windows での大文字と小文字の違い、`weakly_canonical` で同じになるパス、既にあるファイルどうしが `std::filesystem::equivalent` で同じになる場合を、どれも同じファイルとして扱う。package のファイルがまだ無いことは失敗の理由にしない。(3) エラー文は日本語で、重なった package の名前と、それを使っている既存のアセットの論理パスを示し、`--out` に別のパスを指定するよう書く。(4) この検査は package と manifest を書き出す前に終わり、失敗したときはどちらのファイルも変わらず、AssetCook は 0 以外で終わる。対象は `BuildMergedManifestJson` を呼ぶ単体の cook の全部で、`--kind audio`（NVAUD v0 と v1）と `--kind world`（地形・草の場・散布・ナビ）を含む。各呼び出し元で、書き出しがこの関数の後にあることをコードで確かめる。(5) 次の動きは変えない: 同じ論理パス・種別・variant の焼き直し（同じ `--out` でも別の `--out` でも成功する）、別々の `--out` で同じ manifest に行を足す cook、非 ASCII のフォルダへの出力、画像を内蔵したモデルと動画の cook に既にある検査、出力のバイト列。`CookerRevisions.h` の版は上げない。(6) Debug と RelWithDebInfo で `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は足さない。
+- status: done
+- done-when: (1) `Tools/AssetCook/AssetCookOutput.cpp` の `BuildMergedManifestJson` が、既存の manifest を読んだ後、今回書く行の `CookedPackage` と、manifest に残す行（論理パス・種別・variant の組が今回のどの行とも違う行）の `CookedPackage` を比べ、同じファイルを指すものがあれば false を返す。(2) 同じファイルかどうかは、manifest のあるフォルダを基準にした実際のパスで判定する。Windows での大文字と小文字の違い、`weakly_canonical` で同じになるパス、既にあるファイルどうしが `std::filesystem::equivalent` で同じになる場合を、どれも同じファイルとして扱う。package のファイルがまだ無いことは失敗の理由にしない。(3) (1) で断るときのエラー文は日本語で、重なった package の名前と、それを使っている既存のアセットの論理パスを示し、`--out` に別のパスを指定するよう書く。(4) manifest のフォルダからの相対パスが正規化で変わる `--out`（フォルダ直下の `Assets/` で始まるもの）は、manifest の行と実際のファイルが食い違うので、`MakeSkeletalCookedPackageManifestPath` が書き出しの前に断る。既存のアセットとの重なりの有無、焼き直しかどうか、正規化の前後がハードリンクで同じファイルを指すかどうかによらず断る。エラー文は日本語で、指定した相対パスと manifest に載る名前を示し、`--out` に別のパスを指定するよう書く。この場合は既存のアセットの論理パスを示さなくてよい。(5) (1) と (4) の検査は package と manifest を書き出す前に終わり、失敗したときはどちらのファイルも変わらず、AssetCook は 0 以外で終わる。対象は `BuildMergedManifestJson` を呼ぶ単体の cook の全部で、`--kind audio`（NVAUD v0 と v1）と `--kind world`（地形・草の場・散布・ナビ）を含む。各呼び出し元で、書き出しがこの関数の後にあることをコードで確かめる。(6) (4) で断る出力先を除き、次の動きは変えない: 同じ論理パス・種別・variant の焼き直し（同じ `--out` でも別の `--out` でも成功する）、別々の `--out` で同じ manifest に行を足す cook、`x/Assets/` のような途中のフォルダと非 ASCII のフォルダへの出力、画像を内蔵したモデルと動画の cook に既にある検査、出力のバイト列。`CookerRevisions.h` の版はこのタスクでは上げない。(7) Debug と RelWithDebInfo で `AssetCook` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は足さない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/AssetCookOutput.h, TASKS.md, PROGRESS.md
@@ -11723,7 +11722,7 @@ TASK にした理由（判断の根拠）:
 - notes: P1・P3・P5・P8 は同じ不具合。P7 は別の不具合だが、同じ画面の同じファイルを直すので 1 つにまとめた。どちらもコードを読んで確かめたもので、画面は動かしていない。保存: `NORVES_ENABLE_IMGUI` は構成に関係なく既定で ON なので、Release でも `--imgui` でこの画面が開く。`DrawSave`(`FurMaterialEditView.cpp:481-503`)は構成を見ずにボタンを出し、`SaveJson` は Release では必ず失敗を返す(`FurMaterialAsset.cpp:410-412`)。同じ cpp の `DrawLoad` が既に `#if NORVES_BUILD_DEVELOPMENT` を使っているので、その書き方に合わせる。元に戻す: `DrawSlot`(`FurMaterialEditView.cpp:320`)は、スロット 1 以降の材質がスロット 0 と同じなら個別設定が無いとみなし、無効なハンドルを覚える。このため戻すときに個別設定が外れ、`TryGetSlotMaterial`(`SkinnedMeshComponent.cpp:733-750`)がスロット 0 の材質を返すようになる。今の公開の関数は引き継いだ後の材質しか返さないので、個別設定の有無を読む関数が要る。今の Game には、2 つのスロットに同じ材質を個別に設定するコードは無い。ライブラリの利用側が設定したときに起きる。`GhostPoseComponent.cpp:66-67` も同じ見分け方をしているが、元の材質が変わるたびに写し直すので、このタスクでは変えない。`SkinnedMeshComponent.h` は公開の API なので評価者を通す。試験は足さない。アプリの起動での確かめもしない。
 
 ## G16-GR74-SOUND-STREAM-WIRE-P1: 再生に失敗した要求で「直前に鳴ったクリップ」の記録を進めず、続けて鳴る 2 回が同じクリップにならないようにする
-- status: todo
+- status: done
 - done-when: (1) `SoundSystem::Play` が `Success` を返すときだけ、選んだクリップを `DefinitionState::LastClipIndex` に記録する（例外は (2)）。今は受付を通った時点（`SoundSystem.cpp:497`）で記録するため、その後のピッチの上限（640 行）、最終の音量の検査、声の奪取、voice の作成・開始で失敗しても記録が進む。直した後は、これらの失敗で記録が変わらない。クリップが 2 本でピッチの揺らぎと再生の抑制が無い定義に、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2 回目は `InvalidState` のままで、3 回目は 1 回目と違うクリップを選ぶ。このことをコードを追って確かめ、`PROGRESS.md` に書く。(2) 選んだクリップ自体が使えない失敗（`Clip.IsValid()` が偽、3D でステレオ、`IsPlayableVoiceDesc` が偽）では、今と同じく記録を進める。進めないと、クリップが 2 本で片方が使えない定義は、もう片方が 1 回鳴った後、使えない方だけを選び続けて鳴らなくなる。この場合に、使える方が続けて鳴ることは認める。(3) 判定の順、戻り値、診断の数、音の出来事の件数、成功した再生で乱数を引く順と回数は変えない。`PlayAtClip` でクリップを指定した再生と、休眠で始まる再生も、成功したときは今までどおり記録する。(4) `Docs/Architecture/AudioFlow.md` の「受付を通ったときだけ、直前に選んだクリップの記録を更新する」（538 行あたり）と、`Docs/AudioValidation/GR72Acceptance.md` の「バリエーション」の節を、(1)(2) の規則に合わせて直す。(5) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Audio/Private/Audio/SoundSystem.cpp, Library/Modules/Audio/Private/Audio/SoundSystem.h, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR72Acceptance.md, TASKS.md, PROGRESS.md
@@ -11732,7 +11731,7 @@ TASK にした理由（判断の根拠）:
 - notes: 9664f7074 のコードを読んで確かめた（実行はしていない）。受付の `CheckPlayAdmission` が 497 行で記録を進め、ピッチの上限の検査はその後の 640 行にある。クリップが 2 本なら `SelectClipIndex` は必ず直前と違う方を返すので、失敗を 1 回挟むと 1 回目と 3 回目が必ず同じクリップになる。G8-GR72-SOUND-SYSTEM の done-when (1) の「直前と同じ clip を避ける」に反する。同じファイルの `RecordPlay` は成功の後にだけ呼ばれ、クールダウンと重複の抑制の記録を進めているので、クリップの記録もそこへ移すのが素直。足音の袋（`FootstepSystemImpl`）は自分で成功を見て進めているので変えない。試験は作らない・回さない。
 
 ## G17-GR97-COOK-INPUT-P1: 予算を超えた `--asset-set` でレポートを保存できなかったとき、無い保存先を案内せず、保存の失敗と理由を表示する
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `TextureAssetSetCookResult::BudgetExceeded` の分岐が、`report.ReportDirectory` が空のとき（レポートを保存できなかったとき）は「see adjacent .reports run directory」を出さず、予算の超過とレポートの保存の失敗の両方が分かる 1 行を stderr に出す。その行に `CookTextureAssetSetWithOutcome` が返した `error`（`budget_exceeded; report: <理由>` の形）を含める。(2) 理由の文字列が空のとき（`CookBatchReport.cpp` の `N::Direct` の失敗は理由を設定しない）も、保存に失敗したことは表示する。(3) レポートを保存できたときの表示（`cook_report_directory=<path>` と今の案内文）は変えない。どちらの場合も終了コードは 2 のままにする。予算超過以外の結果の表示と終了コードも変えない。(4) `<RuntimeRoot>.reports` が通常のファイルの場合に (1) の行が出ることを、`WriteCookBatchReport` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
@@ -11754,7 +11753,7 @@ TASK にした理由（判断の根拠）:
   `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
 
 ## G2-GR96-MODEL-ANALYSIS-P2-P1: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set:` を 1 行に 1 回だけ出す
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `reject` が、渡された理由の先頭に既に `texture_asset_set: ` があるときは接頭辞を足さず、無いときだけ足す。有効な spec v2 の 1 件目の資産の `kind` を未知の値に変えたとき、標準エラーの行が `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` の形になる。(2) `Tools/AssetCook/TextureAssetSetCook.cpp` で、接頭辞の付いた理由を別の文に入れ直す 2 か所も重ねない。generators の実行に失敗したときの `error = "texture_asset_set: "` と `runError` の連結と、`CollectMaterialTextures` の「元画像のパスが不正です」の後ろに付ける理由の 2 つ。どちらも、理由の先頭に接頭辞があればそれを除いてからつなぐ。(3) 接頭辞の重なり以外は変えない。接頭辞の無い理由（引数の誤り、`cook_managed_store: ...` など）の表示、理由の本文、終了コード、`--recover` の案内、予算超過の表示は今のまま。`cook_report.json` と `cook_report.md` のエラーも、(2) の 2 か所で重なりが消えるほかは今のまま。(4) `reject` に渡る理由の出どころ（`Fail`・`InvalidSpecField`・`ResolveTextureCliPath`・`TextureAssetSetOutput.cpp`・generators・材質の参照先）をコードで追い、どの行でも `texture_asset_set:` が 1 回だけになることを確かめ、`PROGRESS.md` に書く。(5) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
@@ -11777,3 +11776,54 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。models の処理（927〜934 行）が印に入れるのは `source_path` と `extra_sources` だけ。`Invoke-CookEntry` は印が同じなら AssetCook を呼ばずに前回の結果を返す（642〜665 行）。一方、AssetCook は `generate` の無いモデルで、隣の `<ソース>.import.json` を自動で読む（`Library/Core/Private/Resource/ImportSettingsFile.cpp:31-36`、`Tools/AssetCook/MeshCooker.cpp:2342-2356`）。そのため、設定だけを変えると古い結果が黙って使われ、エラーも出ない。`repair`・`lod` など、どの節でも同じ。
   今のリポジトリに `.import.json` は 1 つも無いので、この直しで焼き直しになる既存の資産は無い。ファイルの有無は `Resolve-RepoPath` で解いたパスを `Test-Path -LiteralPath … -PathType Leaf` で見ればよい。同名のフォルダやリンク切れなどの特殊な形は、完了の条件に含めない。`extra_sources` に同じファイルが既に書かれていて印に 2 回入っても問題ない。
   G17-GR81-COOK-ENTRY のブランチも同じスクリプトを変えているが、場所が違う（702 行付近の、焼いた後のマニフェストの照合）ので、その完了は待たなくてよい。その部分には触れない。`Docs/Architecture/ImportSettings.md` と `AssetCookWorkflow.md` はそのブランチが書き換えているので、説明はスクリプトの冒頭だけに書く。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
+
+## G6-GR35-WETNESS-STATE-P2: 毛の濡れ度の雨量を、環境の状態の雨量から毎 Tick 取る
+- status: todo
+- after: G6-GR35-WETNESS-STATE
+- done-when: (1) `FurCoatComponent` が `ETickGroup::PostPhysics` の Tick で `AdvanceCoatWetness` を呼ぶ前に、使う雨量を次の順で決める。`SetRainRate` で手動の値が指定されていればその値。指定が無く `GEngine->GetEnvironment().IsEnabled()` が真なら `GetState().RainIntensity`(どちらも 0〜1 なので換算しない)。どちらでもなければ 0。(2) 手動の指定をやめて環境の雨量に戻す口を 1 つ足す(例: `ClearRainRateOverride()`)。(3) `GetRainRate()` は、そのとき実際に使う雨量を返す。(4) `GEngine` が無いときも落ちず、手動の値か 0 を使う。(5) 環境が無効で `SetRainRate` も呼ばれていないときの濡れ方は、今と同じにする。`SetRainExposure`・`SetWetness`・`SetWetnessFrozen` の意味は変えない。(6) `Docs/Architecture/FurRendering.md` の「環境の雨量を自動で渡す処理はまだない」という説明を、上の優先順位と、環境の更新が `PostTick` なので 1 フレーム前の雨量を使うことの説明に直す。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Public/Component/FurCoatComponent.h, Library/Core/Private/Component/FurCoatComponent.cpp, Docs/Architecture/FurRendering.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE
+- notes: 計画の文書にあるのに、一覧のどのタスクにも無い作業。
+  - 根拠: `Docs/Plans/GameFeatureRoadmap.md` 1461 行が「rainRate は GR49 の環境状態」と決めている。G6-GR35-WETNESS-STATE の notes も「G7 が環境の状態からこの口へ書く」としている。G7-GR49 の実装の項目はすべて done だが、`SetRainRate` を呼ぶのは毛の確認の場面の操作画面だけで、環境が雨でも毛は濡れない。
+  - ほかのタスクとの分担: G11-GR36-WETNESS-DYNAMICS は乾く速さと身震い、G6-GR35-WETNESS-STATE-P1 は雨の当たり方だけを扱い、どちらにも雨量は入っていない。同じ `FurCoatComponent` を書き換えるが、互いに前提ではない。
+  - 手動の値を優先する理由: 毛の確認の場面の雨量のスライダーは、動かしたときだけ `SetRainRate` を呼ぶ。この順なら `FurMaterialEditView.cpp` を変えずに今の操作が残る。
+  - 環境の読み方の手本は `Game/Gameplay/Audio/AmbienceEnvironmentSource.cpp` 33〜36 行。Core の部品から `GEngine` を使う例は `FootSplashComponent.cpp` にある。読むのは GameThread だけにする。
+  - 試験は足さない(決まり)。
+
+## G6-GR35-WETNESS-STATE-P3: World に入る前の Entity に付けた部品の開始処理を、World に加わったときに 1 回だけ走らせる
+- status: todo
+- done-when: (1) `Entity::AddComponent`(`Library/Core/Private/Object/Entity.cpp` 820 行)は、持ち主の Entity が World に入っていないとき、`Initialize` だけを呼んで `BeginPlay` を呼ばない。(2) その部品の `BeginPlay` は、Entity が World に加わるときに `World::InitializeEntitySubtreeForWorld`(`Library/Core/Private/Object/World.cpp` 6575 行)から 1 回だけ呼ばれる。親の Entity ごと加わる場合も同じになる。(3) World に入っている Entity への `AddComponent`、`World::CreateComponent`、`World::CreateComponentOfClass`、`SpawnPrefab` の呼び出しの順と回数は変えない。(4) `FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component` について、World に入る前に付けた場合も参加時に `BeginPlay` の本体(Tick の登録や、描画・草・枯れ度への登録)まで進むことをコードで追い、結果を `PROGRESS.md` に書く。(5) World に加わらないまま破棄した部品で、始まっていない `EndPlay` が呼ばれない。(6) `Entity.h` の `AddComponent` の説明に、World の外では開始処理が参加時まで遅れることを書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Object/Entity.cpp, Library/Core/Public/Object/Entity.h, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE
+- notes: G6-GR35-WETNESS-STATE の反復 4 の評価で `FurCoatComponent` について差し戻された不具合と同じもので、ほかの部品に残っている分。
+  - 起き方: World の外で `Entity::AddComponent` を呼ぶと、その場で `BeginPlay` が走って `bBegunPlay` が真になる。World が無いので登録は行われない。その後 `World::AddObject` で加えると `BeginPlay` がもう一度呼ばれるが、9 つの部品は先頭の `if (bBegunPlay) return;` で戻る。Tick も描画への登録も行われず、多くは警告も出ない。
+  - 今の影響の範囲: リポジトリの中の呼び出し元(`World::CreateComponent`・`World::CreateComponentOfClass`・`GrasslandRoutine.cpp` 701 行)は、どれも World に入った Entity に付けている。`SpawnPrefab` は `AddInner` で組み立てるので当たらない。起きるのは、公開 API で Entity を組み立ててから World に加える使い方をしたとき。この使い方は `EnemyComponent.cpp` 106 行と `InteractableComponent.cpp` 33 行のコメントが前提にしている。
+  - 9 つの部品を 1 つずつ直さず、原因の `AddComponent` を 1 か所直す。`Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp` など、同じ早期の戻りを持つほかの部品にも効く。
+  - World から外した Entity を別の World に加え直す場合は、このタスクの範囲に入れない。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G17-GR81-COOK-ENTRY
+- done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
+  (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
+  (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR81-RUNTIME-BUILDER
+- notes: 元のモデルのデータが、成功の表示のまま壊れる不具合。報告は G17-GR81-COOK-ENTRY のブランチの `PROGRESS.md`（run 20261227-201415 の反復 2）にある。
+  - 実際の出力で確かめたもの: NVMESH v0 で、外部のバッファの URI を `out/main.nvpkg`、`--out` を同じファイルにすると、終了コード 0 で 400 バイトのバッファが 1,048 バイトのパッケージに変わる（実行枠 NorvesLib-1 の `.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt` の 525〜534 行）。
+  - コードを読んで確かめたもの（実行はしていない）: 統合ブランチの `Tools/AssetCook/SingleAssetCook.cpp` の 922〜983 行は、画像を埋め込んでいないモデルで、取り込み設定ファイルとの重なりしか見ずに書き出す。このため `--out` が `--input` と同じときや、`--manifest` が外部のバッファと同じときも止まらない。lodgraph も同じ経路を通る。`CookSkeletalModelAsset` にも、入力と出力先を比べる処理が無い。
+  - G17-GR81-COOK-ENTRY を前提にする理由: そのブランチが同じ関数を作り替え、衝突形状を作るときだけ働く照合を入れている（`MeshCooker.cpp` の `RecordCollisionInputs`、`CollisionCookResult::ExternalInputPaths`、`SingleAssetCook.cpp` の `WriteModelPackages`）。先に直すと大きく衝突する。外部の入力の一覧を衝突形状の指定に関係なく集め、書き出しの経路が分かれる前に 1 か所で比べる形にすると、変更が小さく済む。
+  - `CaptureCookDependencySnapshot` をそのまま呼ばない。外部の画像が無いだけで失敗するので、(5) を満たせなくなる。
+  - 範囲に入れないもの: `nvmesh.v1.mesh3d.pnt.u32.clustered`・`--asset-set`・`--rig-split`・BVH とロール表を使う骨格の cook（どれも前から依存ファイルとの重なりを調べて止まる）、`--generate` の指定があるもの、モデル以外の種類、ASCII 以外の文字を含む画像の URI（glTF の読み込みが受け付けない）。
+  - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。

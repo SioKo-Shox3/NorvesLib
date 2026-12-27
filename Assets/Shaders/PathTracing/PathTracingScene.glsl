@@ -14,11 +14,13 @@ struct PathInstance
 {
     uint64_t vertexAddress;
     uint64_t indexAddress;
-    vec4 baseColor;
+    vec4 baseColor; // 通常は材質の基本色。平均の色の面では rgb=加算する線形色、a=粗さ
     vec4 emission; // rgb=発光色、a=nits
     uvec4 geometry; // x=頂点幅、y=頂点数、z=索引数、w=インスタンス番号
     vec4 objectColor; // GBufferと同じ規則のinstance色
-    uvec4 textures; // x=アルベド、y=法線、z=metallic、w=roughnessのtexture配列番号。yの最上位ビット=法線が2チャンネル（BC5）、zの最上位ビット=z・wがORMの1枚（R=AO・G=粗さ・B=メタリック）
+    // 各番号の bit30 は sparse、bit31 は x=平均の色の面、y=2チャンネル法線（BC5）、
+    // z=金属度と粗さが同じ ORM（R=AO・G=粗さ・B=金属度）を指す印。
+    uvec4 textures; // x=アルベド、y=法線、z=金属度、w=粗さのテクスチャ配列番号
     vec4 objectToWorld[3]; // TLASと同じ物体→ワールド変換（行優先3x4）
     uvec4 alphaClip; // x=材質のテクスチャ表の番号（bit30=sparse）、y=閾値、z=被覆率の乗数（ビット列）、w=有効フラグ
 };
