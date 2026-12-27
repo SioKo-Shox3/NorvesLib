@@ -20838,3 +20838,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 採った判断: 空の `settings` と空の `skin` は、対象の種別なら指定なしと同じに扱う。対象外の種別では空でも拒否する。片方の割合だけを書いて既定値と大小が逆転した場合も、単体 cook と同じく拒否する。
 - Notes: 限界: `1e999` のように `double` に入らない数は、共通の JSON の読み取りが `invalid_spec_json` で先に拒否するので、欄の名前と添字が付かない。通常のクリップの cook は頂点を読まないので、`JOINTS_1` があっても割合の検査は起きず、`animation` の行の `anomalies` は `null` のまま。リターゲットで寸法合わせなどの取り込み設定があるときは頂点も読み、割合を検査する。
 - U2 桁あふれの割合と未知のキーの拒否に、資産の添字と欄の名前を出す: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 2。判断待ち）
+
+- Done: 評価の差し戻し 4 件のうち 2 件を直した（`f773589a0`）。
+  - `settings.skin` の割合に `1e999` のような `double` に入らない数を書くと、欄の名前と資産の添字を付けて拒否する。
+  - `settings` と `skin` の未知のキーは、`settings.skin.influence` のようにキーの名前まで出して拒否する。
+- 確かめ: 取り込んだ後のタスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。`ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U2-verify.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。エラー文の中身はコードを読んで確かめた。試験とアプリの起動はしていない。
+- Next: 残る 2 件は判断待ち。`animation` にも、割合による拒否と失った重みの記録を求めるかを決める。求めるなら `paths` の外のファイルを変える必要がある。推奨は、骨格 v0・v1 のモデルだけに求めること（`blocked/G2-GR96-MODEL-ANALYSIS-P2.md`）。
+- Notes: 反復 1 の Notes に書いた「`1e999` には欄の名前と添字が付かない」は、今回の直しで当てはまらなくなった。`settings` 以外の欄に書いた場合は、これまでどおり `invalid_spec_json` だけを出す。
