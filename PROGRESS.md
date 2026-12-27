@@ -20326,3 +20326,18 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 開発構成で同期の読み込みをすると、初めて開くエントリのハッシュは呼び出したスレッド（メインスレッドを含む）で計算される。仮想テクスチャを初めて開くときは、検証のためにエントリ全体を 1 回読む。
   - 開発構成で、未検証の同じエントリを複数のスレッドが同時に初めて開くと、読み込みは重なることがある。先に終わった検証が成功していれば、ハッシュは計算し直さない。
 - U13 破損の見つけ方の順を変更前にそろえ、位置だけの解決で要らないファイルを読まないようにする: 着地(直し 0 回)
+- 反復 4（3 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 破損の見つけ方の順: エントリの中身を検証するとき（Full と、IndexOnly の未検証の初回）は、中身と索引のハッシュの不一致（`CookedPackageParseFailed`）を、索引とマニフェストのハッシュの不一致（`CookedEntryHashMismatch`）より先に返す。変更前の `ResolveAsset` と同じ順。中身を検証しないとき（None と、IndexOnly の検証済み）は、中身を読まずに `CookedEntryHashMismatch` を返す。
+  - 先頭の 4 バイトが `NVPK` で識別子の壊れたファイルは、ヘッダ（最大 96 バイト）だけを読んで解析の失敗を返す。全体を読むのは、先頭が `NVPK` でない旧形式と、`WholeFile` を選んだときだけ。
+  - `AssetSystem::TryResolveCookedRange` は、マニフェストにクック済みの参照が無ければ、ファイルを開かずに「クック済みのエントリが使えない」で失敗を返す。
+  - `Package::OpenEntry` の動きは変えず、検証済みの印を付けない理由（AssetCook の自己検証がファイル内部のハッシュまで確かめる）をコメントに書いた。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-135226/`。コミット 44e9cc8f0 のソース）:
+  - `verify4-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー 0。変えた .cpp 3 本のコンパイルと、`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。警告は、手を付けていない FreeType の CMake の非推奨の 1 件だけ。
+  - `verify4-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れたファイルでの失敗の返し方は、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころは前と同じ（Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと）。
+- Notes:
+  - Release では、索引のハッシュの欄だけが壊れたパックは、解析の失敗でなくハッシュの不一致として失敗する。中身を読まないので両者を区別できない。
+  - `Package` を直接使って読むコードを後で足すと、その読み込みでは解析のときにもう一度ハッシュする。今、ゲームの実行中にそう読む所は無い。
