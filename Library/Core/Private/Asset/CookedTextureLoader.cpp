@@ -524,7 +524,7 @@ namespace NorvesLib::Core::Asset
                                                uint64_t fileSize64,
                                                bool bHavePayload,
                                                bool bMaterializeRowMajor,
-                                               AssetVerifyMode verifyMode)
+                                               bool bVerifyPayloadHash)
         {
             using namespace CookedTextureFormatV0;
 
@@ -791,7 +791,7 @@ namespace NorvesLib::Core::Asset
                 }
             }
 
-            if (bHavePayload && verifyMode == AssetVerifyMode::Full)
+            if (bHavePayload && bVerifyPayloadHash)
             {
                 const uint64_t computedPayloadHash = HashAssetPayloadForVerify(data + payloadOffset, payloadSize);
                 if (computedPayloadHash != payloadHash)
@@ -860,7 +860,7 @@ namespace NorvesLib::Core::Asset
         }
     }
 
-    CookedTextureParseResult ParseCookedTexture(AssetBlob sourceBlob, bool bMaterializeRowMajor, AssetVerifyMode verifyMode)
+    CookedTextureParseResult ParseCookedTexture(AssetBlob sourceBlob, bool bMaterializeRowMajor)
     {
         if (!sourceBlob.IsValid())
         {
@@ -868,8 +868,8 @@ namespace NorvesLib::Core::Asset
         }
 
         const Container::Span<const uint8_t> bytes = sourceBlob.GetSpan();
-        const AssetVerifyMode mode = sourceBlob.IsPackageVerified() ? AssetVerifyMode::None : verifyMode;
-        CookedTextureParseResult result = ParseInternal(bytes, static_cast<uint64_t>(bytes.size()), true, bMaterializeRowMajor, mode);
+        CookedTextureParseResult result = ParseInternal(bytes, static_cast<uint64_t>(bytes.size()), true,
+                                                       bMaterializeRowMajor, !sourceBlob.IsPackageVerified());
         if (result.Succeeded())
         {
             result.Texture.SourceBlob = std::move(sourceBlob);
@@ -929,7 +929,7 @@ namespace NorvesLib::Core::Asset
 
     CookedTextureParseResult ParseCookedTextureLayout(Container::Span<const uint8_t> metadataBytes, uint64_t fileSize)
     {
-        return ParseInternal(metadataBytes, fileSize, false, false, AssetVerifyMode::None);
+        return ParseInternal(metadataBytes, fileSize, false, false, false);
     }
 
     CookedTextureParseResult ReadCookedTextureLayout(const AssetFileReader &reader,

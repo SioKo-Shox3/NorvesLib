@@ -857,7 +857,7 @@ namespace NorvesLib::Core::Asset
             {
                 const auto& range = terrain.LayerRanges[static_cast<size_t>(tileIndex * layerCount + layerIndex)];
                 const AssetBlob sub = sourceBlob.TryCreateSubBlob(static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize));
-                const auto parsed = ParseCookedTexture(sub, false, AssetVerifyMode::None);
+                const auto parsed = ParseCookedTexture(sub, false);
                 const auto& layer = terrain.Layers[layerIndex];
                 if (!parsed.Succeeded() || parsed.Texture.PixelFormat != layer.PixelFormat || parsed.Texture.ColorSpace != layer.ColorSpace)
                 {
