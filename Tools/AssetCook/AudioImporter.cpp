@@ -72,22 +72,21 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "入力に RIFF WAVE ヘッダがありません。");
             }
-            const uint32_t riffSize = ReadLe32(source + 4);
-            if (riffSize != size - 8)
+            const bool bRiffSizeMismatch = ReadLe32(source + 4) != size - 8;
+            if (bRiffSizeMismatch)
             {
                 warnings.emplace_back("RIFF のサイズが入力の長さと一致しません。");
             }
-            const bool bHasTail = riffSize != 0 && riffSize != 0xFFFFFFFFu && riffSize < size - 8;
             size_t cursor = 12;
             while (cursor < size)
             {
-                if (bHasTail && chunks.Format.Data && chunks.Samples.Data && cursor - 8 >= riffSize)
-                {
-                    warnings.emplace_back("RIFF の後ろに余りがあるため、読み飛ばしました。");
-                    break;
-                }
                 if (size - cursor < 8)
                 {
+                    if (bRiffSizeMismatch && chunks.Format.Data && chunks.Samples.Data)
+                    {
+                        warnings.emplace_back("入力の末尾にチャンクヘッダに満たないデータがあるため、読み飛ばしました。");
+                        break;
+                    }
                     return Fail(error, "WAVE のチャンクヘッダが途中で切れています。");
                 }
                 const uint8_t* header = source + cursor;
@@ -151,11 +150,6 @@ namespace NorvesLib::Tools::AssetCook
             uint16_t Bits = 0;
             bool bFloat = false;
         };
-
-        bool IsSupportedRate(uint32_t rate)
-        {
-            return rate >= 8000 && rate <= 384000;
-        }
 
         bool ReadFormat(WaveChunk chunk, WaveFormat& format, ImportedAudio& audio, AnsiString& error)
         {
@@ -224,15 +218,15 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "チャンネル数は 1 または 2 にしてください。");
             }
-            if (!IsSupportedRate(audio.SampleRate))
+            if (audio.SampleRate == 0)
             {
-                return Fail(error, "サンプルレートは 8000 ～ 384000 Hz の範囲にしてください。");
+                return Fail(error, "サンプルレートに 0 Hz は指定できません。");
             }
             if (format.BlockAlignment != format.ChannelCount * format.Bits / 8)
             {
                 return Fail(error, "ブロックの大きさがチャンネル数とビット数に合いません。");
             }
-            if (ReadLe32(data + 8) != audio.SampleRate * format.BlockAlignment)
+            if (ReadLe32(data + 8) != static_cast<uint64_t>(audio.SampleRate) * format.BlockAlignment)
             {
                 audio.Warnings.emplace_back("1 秒あたりのバイト数がサンプルレートとブロックの大きさに合いません。");
             }
@@ -378,7 +372,7 @@ namespace NorvesLib::Tools::AssetCook
             VariableArray<float> Coefficients;
         };
 
-        void BuildFilter(ResampleFilter& filter, uint32_t sampleRate, uint64_t outputFrames)
+        bool BuildFilter(ResampleFilter& filter, uint32_t sampleRate, uint64_t outputFrames, AnsiString& error)
         {
             constexpr double Pi = 3.14159265358979323846;
             constexpr double Beta = 10.06;
@@ -390,8 +384,12 @@ namespace NorvesLib::Tools::AssetCook
             const uint64_t taps = 2ull * half;
             filter.HalfWidth = half;
             filter.Rows = std::min(filter.L, outputFrames);
-            // 最大でも 48000 行、各行 1024 個。正規化が済むまで 1 行分だけ倍精度で持つ。
+            if (filter.Rows > filter.Coefficients.max_size() / taps)
+            {
+                return Fail(error, "フィルターの係数の総数が配列に収まる上限を超えます。");
+            }
             filter.Coefficients.resize(static_cast<size_t>(filter.Rows * taps));
+            // 1 行の係数の数は入力レートで決まる。正規化が済むまで 1 行分だけ倍精度で持つ。
             VariableArray<double> weights(static_cast<size_t>(taps));
             double* row = weights.data();
             float* destination = filter.Coefficients.data();
@@ -421,6 +419,7 @@ namespace NorvesLib::Tools::AssetCook
                     *destination++ = static_cast<float>(row[j] / sum);
                 }
             }
+            return true;
         }
 
         double FilterSample(const float* input, int64_t frames, int64_t first, const float* weights,
@@ -463,9 +462,9 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            if (!IsSupportedRate(audio.SampleRate))
+            if (audio.SampleRate == 0)
             {
-                return Fail(error, "変換元のサンプルレートが 8000 ～ 384000 Hz の範囲外です。");
+                return Fail(error, "変換元のサンプルレートが 0 Hz のため、変換できません。");
             }
             const uint32_t divisor = std::gcd(audio.SampleRate, TargetRate);
             ResampleFilter filter{};
@@ -499,12 +498,15 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
 
-            BuildFilter(filter, audio.SampleRate, outputFrames);
+            if (!BuildFilter(filter, audio.SampleRate, outputFrames, error))
+            {
+                return false;
+            }
             const int taps = 2 * filter.HalfWidth;
             const float* table = filter.Coefficients.data();
             const int64_t frames = static_cast<int64_t>(audio.FrameCount);
-            const int64_t start = static_cast<int64_t>(audio.LoopStartFrame);
-            const int64_t end = static_cast<int64_t>(audio.LoopEndFrame);
+            const int64_t start = audio.bHasLoop ? static_cast<int64_t>(audio.LoopStartFrame) : 0;
+            const int64_t end = audio.bHasLoop ? static_cast<int64_t>(audio.LoopEndFrame) : 0;
             for (auto& channel : audio.Channels)
             {
                 VariableArray<float> converted(static_cast<size_t>(outputFrames));

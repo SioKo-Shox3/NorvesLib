@@ -20422,3 +20422,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 16bit の PCM をレートを変えずに cook するときは、ディザを加えず元の値を保つ。受けるレートは 8000〜384000 Hz。
   - 前向き以外の smpl のループは NVAUD で表せないので、警告してループなしにする。
   - 音の cooker の版を上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+- U5 RIFF の後ろのチャンクも末尾まで調べ、入力のレートの固定の範囲を外す: 着地(直し 0 回)
