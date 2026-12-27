@@ -644,16 +644,12 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                         return false;
                     }
 
-                    if (prepared.Payload && Asset::IsCookedTextureBlockCompressed(prepared.Payload->Texture.PixelFormat))
+                    // 1 層の BC7 Linear だけを ORM 画像 1 枚のまま使う。
+                    // ほかは分割を試し、分割できなければ設定に従って元画像で代用するか失敗を返す。
+                    if (prepared.Payload && prepared.Payload->Texture.LayerCount == 1 &&
+                        prepared.Payload->Texture.PixelFormat == Asset::CookedTexturePixelFormat::BC7 &&
+                        prepared.Payload->Texture.ColorSpace == Asset::CookedTextureColorSpace::Linear)
                     {
-                        const auto& texture = prepared.Payload->Texture;
-                        if (texture.LayerCount != 1 || texture.PixelFormat != Asset::CookedTexturePixelFormat::BC7 ||
-                            texture.ColorSpace != Asset::CookedTextureColorSpace::Linear)
-                        {
-                            NORVES_LOG_ERROR("GLTFAnalyzer", "圧縮した ORM 画像は 1 層の BC7 Linear が必要です。画像=%s",
-                                             textureReference.RequestPath.c_str());
-                            return false;
-                        }
                         outORMTexture = textures.FinalizePreparedTextureAsset(prepared, role, requestId);
                         return outORMTexture.IsValid();
                     }
