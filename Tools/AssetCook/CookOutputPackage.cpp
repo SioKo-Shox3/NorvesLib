@@ -6,6 +6,7 @@
 #include "Asset/CookedSkeletalFormat.h"
 #include "Asset/CookedTextureFormat.h"
 #include "FileStream/Package.h"
+#include <algorithm>
 #include <cstring>
 #include <exception>
 namespace NorvesLib::Tools::AssetCook
@@ -24,6 +25,86 @@ namespace NorvesLib::Tools::AssetCook
             error = "cook_output_package: ";
             error.append(code);
             return false;
+        }
+        template <bool bSkinned, typename Vertex>
+        void AnalyzeVertices(const Core::Container::VariableArray<Vertex>& vertices,
+                             const Core::Container::VariableArray<uint32_t>& indices, CookModelAnomalies& out)
+        {
+            Core::Container::VariableArray<float> positions, normals, texCoords, weights;
+            Core::Container::VariableArray<uint32_t> joints;
+            positions.reserve(vertices.size() * 3);
+            normals.reserve(vertices.size() * 3);
+            texCoords.reserve(vertices.size() * 2);
+            if constexpr (bSkinned)
+            {
+                joints.reserve(vertices.size() * 4);
+                weights.reserve(vertices.size() * 4);
+            }
+            for (const auto& vertex : vertices)
+            {
+                positions.insert(positions.end(), {vertex.Position.X, vertex.Position.Y, vertex.Position.Z});
+                normals.insert(normals.end(), {vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z});
+                texCoords.insert(texCoords.end(), {vertex.TexCoord.U, vertex.TexCoord.V});
+                if constexpr (bSkinned)
+                {
+                    for (size_t i = 0; i < 4; ++i)
+                    {
+                        joints.push_back(vertex.JointIndices[i]);
+                        weights.push_back(vertex.JointWeights[i]);
+                    }
+                }
+            }
+            const ModelAnalysisInput input{positions, normals, texCoords, indices, joints, weights,
+                                           bSkinned ? 4u : 0u};
+            AnsiString analysisError;
+            // 異常の集計不能は package の検証結果を変えない。
+            out.bAnalyzed = AnalyzeModelGeometry(input, out.Geometry, analysisError);
+        }
+        void AppendTextures(const Core::Skeletal::SkinMeshV1Data& mesh, CookModelAnomalies& out)
+        {
+            for (const auto& material : mesh.Materials)
+            {
+                for (const auto& texture : material.Textures)
+                {
+                    if (!texture.empty())
+                    {
+                        out.ReferencedTextures.push_back(texture);
+                    }
+                }
+            }
+        }
+        void AppendTextures(const CookedMeshData& mesh, CookModelAnomalies& out)
+        {
+            for (const auto& material : mesh.Materials)
+            {
+                const CookedMeshStringRef refs[] = {material.AlbedoTexture, material.NormalTexture,
+                                                    material.ArmTexture, material.EmissiveTexture};
+                for (const auto& ref : refs)
+                {
+                    if (ref.StringLength != 0)
+                    {
+                        out.ReferencedTextures.push_back(AnsiString(mesh.GetString(ref)));
+                    }
+                }
+            }
+        }
+        template <typename Mesh>
+        void CollectTextures(const Mesh& mesh, CookModelAnomalies& out)
+        {
+            auto& textures = out.ReferencedTextures;
+            try
+            {
+                AppendTextures(mesh, out);
+                std::sort(textures.begin(), textures.end());
+                textures.erase(std::unique(textures.begin(), textures.end()), textures.end());
+                out.bTextureReferencesKnown = true;
+            }
+            catch (...)
+            {
+                // 材質の集計に失敗しても、パッケージの検証結果と頂点の解析結果は保持する。
+                textures.clear();
+                out.bTextureReferencesKnown = false;
+            }
         }
         bool Profile(const AssetCookedReference& row, const AssetBlob& payload, CookAssetMetrics& metrics,
                      AnsiString& error)
@@ -47,6 +128,21 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 metrics.Joints = actual.JointCount;
                 metrics.Triangles = actual.IndexCount / 3;
+                if (actual.Role == 2)
+                {
+                    namespace S = Core::Skeletal;
+                    S::SkinMeshV1 mesh;
+                    S::RigV1Report parseReport;
+                    S::RigV1Limits limits;
+                    limits.MaxJoints = actual.Profile == 3 ? 256 : 128;
+                    if (S::ParseSkinMeshV1({payload.GetData(), payload.GetSize()}, mesh, parseReport, limits,
+                                          S::RigImportProfile(actual.Profile)))
+                    {
+                        const auto& data = *mesh.GetData();
+                        AnalyzeVertices<true>(data.Vertices, data.Indices, metrics.Anomalies);
+                        CollectTextures(data, metrics.Anomalies);
+                    }
+                }
                 return true;
             }
             if (row.Kind == AssetKind::Raw)
@@ -139,6 +235,8 @@ namespace NorvesLib::Tools::AssetCook
                 if (parsed.Succeeded())
                 {
                     metrics.Triangles = parsed.Mesh.Indices.size() / 3;
+                    AnalyzeVertices<false>(parsed.Mesh.Vertices, parsed.Mesh.Indices, metrics.Anomalies);
+                    CollectTextures(parsed.Mesh, metrics.Anomalies);
                 }
                 return (parsed.Succeeded() &&
                         parsed.Mesh.VersionMajor == (Equal(format, "nvmesh.v1.mesh3d.pnt.u32.clustered") ? 1 : 0)) ||
@@ -159,6 +257,7 @@ namespace NorvesLib::Tools::AssetCook
                 const auto& data = parsed.Data.Skeletal;
                 metrics.Triangles = data.Indices.size() / 3;
                 metrics.Joints = data.Joints.size();
+                AnalyzeVertices<true>(data.Vertices, data.Indices, metrics.Anomalies);
                 const auto& counts = row.SkeletalMetadata;
                 return (counts.VertexCount == data.Vertices.size() && counts.IndexCount == data.Indices.size() &&
                         counts.JointCount == data.Joints.size() && counts.ClipCount == data.Clips.size() &&

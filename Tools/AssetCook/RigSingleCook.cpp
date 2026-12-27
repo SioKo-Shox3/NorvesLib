@@ -146,7 +146,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
     bool BuildRigSingleOutputs(const SingleAssetCookRequest& request, C::Span<const uint8_t> source,
-                               bool bInventoryOnly, C::VariableArray<RigSplitCookEntry>& out, C::AnsiString& error)
+                               bool bInventoryOnly, C::VariableArray<RigSplitCookEntry>& out, C::AnsiString& error,
+                               SkeletalCookDiagnostics* outSkeletal)
     {
         C::VariableArray<RigSplitCookEntry> entries;
         C::VariableArray<MeshEmbeddedImage> images;
@@ -184,6 +185,10 @@ namespace NorvesLib::Tools::AssetCook::Detail
                     std::fprintf(stderr, "AssetCook warning: %s\n", warning.c_str());
                 }
                 PrintRigSplitBaseColorImportReport(split, result);
+                if (outSkeletal)
+                {
+                    *outSkeletal = {.bDecodeAttempted = true, .DecodeStatus = 0, .Report = result.DecodeReport};
+                }
             }
             hash = result.SourceHash;
             images = std::move(result.TexturePlans);
@@ -491,7 +496,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         out = std::move(entries);
         return true;
     }
-    bool CookRigSingleAsset(const SingleAssetCookRequest& request, C::AnsiString& error)
+    bool CookRigSingleAsset(const SingleAssetCookRequest& request, C::AnsiString& error,
+                            SkeletalCookDiagnostics* outSkeletal)
     {
         SingleAssetCookRequest normalized;
         CookPreparedPlan plan;
@@ -503,7 +509,9 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
         C::VariableArray<uint8_t> source;
         C::VariableArray<RigSplitCookEntry> entries;
-        if (!Read(normalized.InputPath, source) || !BuildRigSingleOutputs(normalized, source, false, entries, error))
+        SkeletalCookDiagnostics diagnostics;
+        if (!Read(normalized.InputPath, source) ||
+            !BuildRigSingleOutputs(normalized, source, false, entries, error, outSkeletal ? &diagnostics : nullptr))
         {
             return false;
         }
@@ -532,6 +540,14 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 return Fail(error, codecError.c_str());
             }
         }
-        return WriteSkeletalTextFile(normalized.ManifestPath, manifest, codecError) || Fail(error, codecError.c_str());
+        if (!WriteSkeletalTextFile(normalized.ManifestPath, manifest, codecError))
+        {
+            return Fail(error, codecError.c_str());
+        }
+        if (outSkeletal)
+        {
+            *outSkeletal = diagnostics;
+        }
+        return true;
     }
 } // namespace NorvesLib::Tools::AssetCook::Detail

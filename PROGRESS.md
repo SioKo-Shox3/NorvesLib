@@ -20268,6 +20268,142 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
   - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 1、完了）
+
+- Done:
+  - 一括 cook の `cook_report.json` と `cook_report.md` に、資産ごとの異常の数（`anomalies`）と欠けたテクスチャ（`missing_textures`）を出す実装は、11 月 5 日のコミットのまま変えていない。
+  - 統合ブランチを取り込んだ（2e4eb0b30）。取り込む前は、この PC の clang で Core の 4 ファイルがコンパイルできなかった。どれもこのタスクの差分の外で、取り込んだ後は通った。
+  - 試験を作らない決まりに合わせ、このタスクが足した試験を消した（`ModelAnalysisTest.cpp`、`ModelAnalysisFixture`、`TextureManagedCliTest.cpp` の `ModelAnalysisBatch`、CMake の登録、`Docs/Testing.md` の説明）。
+- 証拠（`.harness/runs/20261227-122349/`）:
+  - `verify-assetcook-debug.txt`: Debug の `AssetCook` のビルド。exit=0。`verify-record.json` に取り込み後の HEAD で回した記録がある。
+  - `build-game-debug.txt`: Debug の `Game` のビルド。exit=0。
+  - `build-assetcook-rwdi.txt`: RelWithDebInfo の `AssetCook` のビルド。exit=0。
+- 未確認: 取り込んだ後の `--asset-set` の実際の出力。この PC の wine では `cook_destination_lock: canonical_volume_failed` で cook の前に止まる（`asset-set-manual-check.txt`）。取り込む前の実装は、11 月 12 日に Windows で当時の ctest 9 本が通っている。取り込みで変わった `--asset-set` の管理の部分（外部コマンドの実行と、種別ごとの cooker の版）は、コードを読んで、異常の数を求める経路が残っていることを確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: 閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値。企画で決まったら `Tools/AssetCook/ModelAnalysis.h` の定数と `Docs/Architecture/AssetCookWorkflow.md` を直す。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を同じ入力で 2 回回し、`<RuntimeRoot>.reports/` の 2 つのレポートを比べる。2 回目の行は `skipped` になり、`lost_weight_sum` と `lost_weight_max` が `null`、ほかの数は 1 回目と同じになる。
+- Notes: 分割 cook の profile と関節の上限をレポートの側にも写している件は、後続の G2-GR96-MODEL-ANALYSIS-P1 が受け持つ。
+- U5 影響 0 の頂点も重みの合計の異常として数える: 着地(直し 0 回)
+- U6 縮約で失った重みを、実際の cook の decode の結果から行に入れる: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS 評価の差し戻しを直している（run 20261227-122349 の反復 2、続きあり）
+
+- Done:
+  - 重みが全部 0 の頂点を、影響 0 の数（`zero_influence`）と重みの合計の異常の数（`weight_sum_off`）の両方に数えるようにした（58a2ad689）。
+  - 縮約で失った重み（`lost_weight_sum`・`lost_weight_max`）を、実際の cook の decode の結果から行に入れるようにした（4a68975d4）。cook の後に入力を読み直して decode し直す処理は消した。予算の判定より前に入れるので、コードの上では、予算超過で終わっても cook した行に値が残る。
+- 証拠: `.harness/relay/G2-GR96-MODEL-ANALYSIS-U5-verify.txt` と `G2-GR96-MODEL-ANALYSIS-U6-verify.txt`。どちらも単位ごとの作業ツリーでの Debug の `AssetCook` のビルドで、exit=0。2 つを合わせた後のビルドはまだ回していない。
+- Next: 作業単位 U7（欠けたテクスチャを、骨格付きモデルと予算超過の実行でも正しく出す。文書も合わせる）。ブリーフは書いてある。その後に仕上げのビルド（`AssetCook` と、同じライブラリを使う `ImpostorBaker`）を回す。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/` の `SingleAssetCook`・`RigSingleCook`・`CookBatchWorkers`（各 `.h` と `.cpp`）、`CookManagedOutputs.h`、`CookManagedBootstrap.cpp`、`CookManagedUpdate.cpp`。cook の結果をレポートの行まで渡すには、間の関数に引数を足すしかないため。U7 では `MeshCooker.h` と `MeshCooker.cpp` も変える（テクスチャの論理パスの付け方を cook と 1 か所で共有するため）。
+  - 採った判断: asset-set の spec に、縮約の方針を指定する欄は足さない。spec の形を変える別の仕事なので、このタスクには入れない。今は 5 本目以降の影響を持つ入力は拒否されるので、cook した骨格の行の失った重みは 0 になる。
+  - asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない件は、G2-GR96-MODEL-ANALYSIS-P2 として起票済み。
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
+- U7 欠けたテクスチャを骨格付きモデルと予算超過の実行でも正しく出す: 着地(直し 1 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 3、完了）
+
+- Done:
+  - 評価で差し戻された残りの 3 件を直した（eb60bf12b）。どれも、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の誤り。
+    - 骨格付きモデルの行にも出す。骨格 v1 は cook したパッケージの材質から、骨格 v0 は入力の glTF の材質から参照を読む。
+    - 照合の相手を、今回の実行が作る texture と、公開済みの manifest にある texture だけにした。同じ論理パスが `raw` など別の種別でだけ登録されているときも、欠けているものとして並べる。
+    - 予算超過（終了コード 2）で終わっても、処理し終えた行には結果を残す。
+  - `Docs/Architecture/AssetCookWorkflow.md` のレポートの節を、反復 2 と 3 の動きに合わせた。
+- 証拠（eb60bf12b で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/verify-1.txt`: タスクの verify のビルド（Debug の `AssetCook`）。
+  - `.harness/runs/20261227-122349/` の `final-ImpostorBaker-Debug.txt`、`final-Game-Debug.txt`、`final-AssetCook-RelWithDebInfo.txt`。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるので、cooked と skipped、成功と予算超過、nvmesh と骨格 v0・v1 の組み合わせは、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり。verify の 2 行目の ctest を含む）、撮影・計測の確かめ。
+- Next: ランナーの評価。閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値のまま。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、外部画像を参照する骨格付きの glTF を、画像を spec に入れずに `AssetCook --asset-set` で cook する。`<RuntimeRoot>.reports/` のレポートの `missing_textures` に、その画像の論理パスが出る。その資産の予算の `max_triangles` を実際より小さくして終了コード 2 で終わらせても、同じ値が残る。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/MeshCooker.h` と `MeshCooker.cpp`。骨格 v0 の入力から参照を集める関数を足し、テクスチャの論理パスの付け方を nvmesh の cook と共有した。nvmesh の cook の結果とエラーの文は変えていない。
+  - 知っておくこと: 骨格 v0 の入力が cook の計画を立てた後に書き換わっていたら、その行の `missing_textures` だけが `null` になる。公開済みの manifest があるのに読めないときは、全部の行が `null` になる。どちらも cook の結果と終了コードは変えない。
+- U8 nvmesh v0 の欠けたテクスチャも入力の glTF から集める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-132730 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の漏れを直した（67e6847b2）。`nvmesh.v0` のパッケージは occlusion と emissive の参照を持たないため、この 2 つの画像が欠けていても出ていなかった。骨格 v0 と同じ関数で、入力の glTF から 5 種類の参照（baseColor・metallicRoughness・normal・occlusion・emissive）を集める。`nvmesh.v1` と骨格 v1 は、今までどおりパッケージから読む。
+  - 参照を集める関数の名前を、静的メッシュにも使う形（`CollectModelV0TextureReferences`）に改めた。テクスチャの参照をたどれないときのエラーの文 3 つを日本語にした。
+  - `Docs/Architecture/AssetCookWorkflow.md` の、参照の集め方と埋め込み画像の扱いを今の動きに合わせた。
+- 証拠（67e6847b2 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-132730/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。骨格の影響の縮約を spec で指定する機能は G2-GR96-MODEL-ANALYSIS-P2 が受け持つ。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、`emissiveTexture` の画像を spec に入れない `nvmesh.v0` の glTF を `AssetCook --asset-set` で 2 回 cook する。`<RuntimeRoot>.reports/` の 2 つのレポートの両方で、`missing_textures` にその画像の論理パスが出る。
+- Notes:
+  - 知っておくこと: `lost_weight_sum` と `lost_weight_max` は、P2 が入るまで骨格を cook した行で必ず 0 になる。一括 cook は 5 本目以降の影響を持つ入力を拒否するため。
+  - 知っておくこと: `nvmesh.v0` の cook は、occlusion と emissive だけに使われる埋め込み画像から texture を作らない。その画像も、用意されていないものとして `missing_textures` に並ぶ。
+- U9 面積 0 の三角形を、丸めと頂点の並び順に左右されずに数える: 着地(直し 0 回)
+- U10 欠けたテクスチャの照合を v1 でも入力の確認から始め、埋め込み画像の論理パスのエラーを日本語にする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-134528 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、入力の glTF/GLB が cook の計画を立てた後に書き換わっていた行は、用意されていないテクスチャを並べる欄 `missing_textures` を `null` にする（73e2ce8）。今までこの確認をしていたのは `nvmesh.v0` と骨格 v0 だけだった。`nvmesh.v1` と骨格 v1 でも、レポートを作るときに入力のファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。予算超過で終わったときも同じ。
+  - 面積 0 の三角形の数が座標の差の丸めと頂点の並び順で変わらないようにした（10d6737）。三角形を XY・YZ・ZX の 3 平面に投影し、向きの符号が 3 つとも 0 のときだけ数える。非有限の座標を含む三角形は今までどおり数える。
+  - 埋め込み画像から作る論理パスの検査に失敗したときの説明を、日本語の文にした（73e2ce8）。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` と `zero_area_triangles` の説明を、今の動きに合わせた。
+- 証拠（73e2ce8 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-134528/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。面積 0 の判定は完了条件にある 2 組の頂点について、6 通りの並びを式で追って確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` と `zero_area_triangles` が出る。
+- Notes:
+  - 知っておくこと: 照合で比べるのは入力の glTF/GLB ファイル本体だけ。外部の `.bin` や `.import.json` だけが変わっても、`missing_textures` は `null` にならない。
+- U11 v0 のテクスチャの参照を、照合で読んだ glTF/GLB 本体だけから求める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-135948 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、用意されていないテクスチャを並べる欄 `missing_textures` を作るとき、`nvmesh.v0` と骨格 v0 の行では外部の `.bin` を読み直さないようにした（6c6be39）。今までは参照を集める前に `.bin` を読んでいたので、cook の計画を立てた後に `.bin` だけが短くなったり消えたりすると、その行が `null` になっていた。今は、計画時と同じことを確かめた glTF/GLB 本体だけから参照を求める。
+  - 論理パスの形と、cook 側の結果・エラー文は変えていない。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` の説明に、`.bin` を読み直さないことを足した。
+- 証拠（6c6be39 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。アプリを起動しない決まりなので、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` が出る。
+- Notes:
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 は、`verify` が消した試験の `CookedMeshTest` と `ctest` を指しているので、このままでは落ちる。`done-when` が挙げる `TextureAssetSetCook.cpp` の設定の写しも、もう無い。始める前に `verify` をビルドだけにし、対象のファイルを直す必要がある。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-122340 の反復 1〜5）
+
 - U9 骨格モデルの cook の材質画像も、役割ごとの BC の形式と報告の行にそろえる: 着地(直し 0 回)
 - Done(G12-GR105-MODEL-TEXTURE-COOK、run 20261227-122340 の反復 1): 統合ブランチを取り込み（de2a26594）、骨格モデルの cook に残っていた 2 つの抜けを直した（09660ddde）。
   - 材質の色の係数を焼いた基本色の画像が無圧縮の `nvtex.v0.rgba8.srgb` のままだったので、ほかの基本色と同じ `nvtex.v0.2.bc7.srgb` にした。

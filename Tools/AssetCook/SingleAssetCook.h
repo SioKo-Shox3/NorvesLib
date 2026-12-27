@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Container/String.h"
 #include "SkeletalRoleFileRequest.h"
+#include "SkeletalImportReport.h"
 #include "ClipOptimizeCliOptions.h"
 #include "Resource/SkeletalImportOptions.h"
 #include "Resource/MaterialImportPolicy.h"
@@ -47,5 +48,7 @@ namespace NorvesLib::Tools::AssetCook
     };
     // 従来の単体cook・manifest・出力検証を再利用する。batch集約や新しい増分判定は追加しない。
     // errorは呼出結果で置換する。診断streamの出力規則は従来通り。
-    [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error);
+    // outSkeletal は骨格モデルをデコードして cook に成功したときだけ診断を返す。
+    [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error,
+                                       SkeletalCookDiagnostics* outSkeletal = nullptr);
 }
