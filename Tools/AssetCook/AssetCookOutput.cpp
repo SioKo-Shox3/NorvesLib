@@ -4,9 +4,55 @@
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
+#include <format>
+#include <iterator>
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture)
+    {
+        const auto mimeName = [](Core::Gltf::DataUriMime mime)
+        {
+            return mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
+        };
+        Core::Container::AnsiString formats, sizes, roles;
+        if (image.SourceImages.empty() && image.Payload == MeshImagePayload::RawRgba8)
+        {
+            formats = "none";
+            sizes = "0x0";
+        }
+        else if (image.SourceImages.empty())
+        {
+            formats = mimeName(Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes()));
+            std::format_to(std::back_inserter(sizes), "{}x{}", texture.Width, texture.Height);
+        }
+        else
+        {
+            roles = " source_role=";
+            for (const auto& source : image.SourceImages)
+            {
+                if (!formats.empty())
+                {
+                    formats += "+";
+                    sizes += "+";
+                    roles += "+";
+                }
+                formats += mimeName(source.Mime);
+                std::format_to(std::back_inserter(sizes), "{}x{}", source.Width, source.Height);
+                roles += source.Role == MeshImageSourceRole::BaseColor ? "baseColor" :
+                         source.Role == MeshImageSourceRole::Occlusion ? "occlusion" : "metallicRoughness";
+            }
+        }
+
+        // 並列処理で報告が混ざらないように、改行を含めて一度に書き出す。
+        Core::Container::AnsiString line;
+        std::format_to(std::back_inserter(line),
+                       "AssetCook model texture logical=\"{}\" source={} source_size={}{} size={}x{} format={} cooked_bytes={}\n",
+                       image.LogicalPath.c_str(), formats.c_str(), sizes.c_str(), roles.c_str(), texture.Width, texture.Height,
+                       image.Format.c_str(), texture.NvtexBytes.size());
+        std::cout.write(line.data(), static_cast<std::streamsize>(line.size()));
+    }
+
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators)
     {
         NorvesLib::Core::Container::AnsiString text;
@@ -1090,11 +1136,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
-        if (incoming.empty() || incoming.data() == nullptr)
+        if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
-            error = "manifest update requires asset references";
+            error = "マニフェストの更新には追加する資産か削除するキーが必要です。";
             return false;
         }
         for (size_t index = 0; index < incoming.size(); ++index)
@@ -1114,14 +1161,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             return false;
         }
-        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
     }
 
     bool MergeValidatedManifestReferences(
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
         if (manifest.IsLoaded())
@@ -1135,7 +1183,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
             {
                 const auto& reference = manifest.GetReference(index);
-                if (!IsReplacedManifestReference(reference, incoming))
+                if (!IsReplacedManifestReference(reference, incoming) &&
+                    !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
                 }

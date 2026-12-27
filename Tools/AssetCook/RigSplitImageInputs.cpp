@@ -96,19 +96,15 @@ namespace NorvesLib::Tools::AssetCook
     }
     bool RigSplitImageInputs::ReserveDerived(uint64_t bytes, uint32_t width, uint32_t height, C::AnsiString& error)
     {
-        uint64_t output = 0;
-        const uint64_t copyLimit = Limits.MaxTotalDecodedBytes + Limits.MaxTotalEncodedBytes;
-        if (!IsValidRigSplitImageLimits(Limits) || bytes != uint64_t(width) * height * 4 ||
+        if (!IsValidRigSplitImageLimits(Limits) || !width || !height || width > Limits.MaxDimension ||
+            height > Limits.MaxDimension || bytes != uint64_t(width) * height * 4 ||
             bytes > Limits.MaxDecodedBytes || DecodedBytes > Limits.MaxTotalDecodedBytes ||
-            bytes > Limits.MaxTotalDecodedBytes - DecodedBytes || ReturnedCopyBytes > copyLimit ||
-            bytes > (copyLimit - ReturnedCopyBytes) / 2 ||
-            !MeasureRigSplitTextureBytes(width, height, Limits, output) || !ReserveOutput(output, error))
+            bytes > Limits.MaxTotalDecodedBytes - DecodedBytes || !ReserveCopies(bytes, error))
         {
             error = "split_arm_output_limit";
             return false;
         }
-        // scratch pixelsとSetRawRgba8の所有copyを、最初の確保より前に両方予約する。
-        ReturnedCopyBytes += 2 * bytes;
+        // 作業用画素は材質のコピーに、SetRawRgba8 が持つ画素はモデルの展開分に 1 回ずつ含める。
         DecodedBytes += bytes;
         Core::Skeletal::Detail::ObserveSplitAllocation("arm_scratch_copy");
         return true;
@@ -208,25 +204,15 @@ namespace NorvesLib::Tools::AssetCook
                 error = "split_image_mime";
                 return false;
             }
-            if (OutputBytes >= Limits.MaxTotalOutputBytes)
-            {
-                error = "split_image_output_limit";
-                return false;
-            }
             const uint64_t copyLimit = Limits.MaxTotalDecodedBytes + Limits.MaxTotalEncodedBytes;
-            if (ReturnedCopyBytes > copyLimit || bytes.size() > (copyLimit - ReturnedCopyBytes) / 2)
+            // キャッシュの圧縮データは EncodedBytes に含める。材質には返す分だけを予約する。
+            if (ReturnedCopyBytes > copyLimit || bytes.size() >= copyLimit - ReturnedCopyBytes)
             {
                 error = "split_image_copy_limit";
                 return false;
             }
-            const uint64_t copyDecodedRemaining = copyLimit - ReturnedCopyBytes - 2 * bytes.size();
-            if (!copyDecodedRemaining)
-            {
-                error = "split_image_copy_limit";
-                return false;
-            }
+            const uint64_t copyDecodedRemaining = copyLimit - ReturnedCopyBytes - bytes.size();
             auto decodeLimits = Limits;
-            decodeLimits.MaxOutputBytes = std::min(Limits.MaxOutputBytes, Limits.MaxTotalOutputBytes - OutputBytes);
             decodeLimits.MaxDecodedBytes = std::min(
                 std::min(Limits.MaxDecodedBytes, Limits.MaxTotalDecodedBytes - DecodedBytes), copyDecodedRemaining);
             RigSplitImageEntry entry;
@@ -237,17 +223,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            uint64_t outputBytes = 0;
-            if (!MeasureRigSplitTextureBytes(entry.Decoded.Width, entry.Decoded.Height, Limits, outputBytes) ||
-                !ReserveOutput(outputBytes, error))
-            {
-                return false;
-            }
             entry.Encoded.ImageIndex = index;
-            if (!ReserveCopies(bytes.size(), error))
-            {
-                return false;
-            }
             Core::Skeletal::Detail::ObserveSplitAllocation("image_cache_copy");
             if (!entry.Encoded.SetBytes(bytes, false))
             {
@@ -260,7 +236,7 @@ namespace NorvesLib::Tools::AssetCook
             Entries.push_back(std::move(entry));
         }
         const auto& entry = Entries[found];
-        const uint64_t copyBytes = entry.Encoded.GetBytes().size() + entry.Decoded.Pixels.size();
+        const uint64_t copyBytes = uint64_t(entry.Encoded.GetBytes().size()) + entry.Decoded.Pixels.size();
         if (!ReserveCopies(copyBytes, error))
         {
             return false;

@@ -366,6 +366,25 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // 見積もりと書き出しで同じ段までタイルを数える。テイルの段にはタイルの表がない。
+        bool ComputeNvtexTileCount(CookedTexturePixelFormat pixelFormat, uint32_t width, uint32_t height,
+                                   uint32_t &firstTailMip, size_t &tileCount) noexcept
+        {
+            firstTailMip = ComputeCookedTextureFirstTailMip(pixelFormat, width, height);
+            tileCount = 0;
+            for (uint32_t i = 0; i < firstTailMip; ++i)
+            {
+                uint32_t tilesX = 0, tilesY = 0;
+                size_t mipTiles = 0;
+                if (!ComputeCookedTextureTileGrid(pixelFormat, width >> i, height >> i, tilesX, tilesY) ||
+                    !CheckedMultiply(tilesX, tilesY, mipTiles) || !CheckedAdd(tileCount, mipTiles, tileCount))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // ミップの並びを NVTEX に詰める。各ミップのバイト数は形式のブロック単位の大きさと一致していなければならない。
         // ブロック圧縮と R16 は v0.1 以上、それ以外は v0.0 で書ける。
         // versionMinor が v0.2 のときは、タイルより小さくない段を標準ブロック形状のタイル単位（ミップごと、行優先）に
@@ -411,19 +430,10 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
 
-                firstTailMip = ComputeCookedTextureFirstTailMip(pixelFormat, mips.front().Width, mips.front().Height);
-                for (uint32_t mipIndex = 0; mipIndex < firstTailMip; ++mipIndex)
+                if (!ComputeNvtexTileCount(pixelFormat, mips.front().Width, mips.front().Height, firstTailMip, tileCount))
                 {
-                    uint32_t tilesX = 0;
-                    uint32_t tilesY = 0;
-                    size_t mipTiles = 0;
-                    if (!ComputeCookedTextureTileGrid(pixelFormat, mips[mipIndex].Width, mips[mipIndex].Height, tilesX, tilesY) ||
-                        !CheckedMultiply(static_cast<size_t>(tilesX), static_cast<size_t>(tilesY), mipTiles) ||
-                        !CheckedAdd(tileCount, mipTiles, tileCount))
-                    {
-                        error = "テクスチャのタイル数が溢れた";
-                        return false;
-                    }
+                    error = "テクスチャのタイル数が溢れた";
+                    return false;
                 }
             }
 
@@ -527,6 +537,11 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     uint32_t tilesX = 0;
                     uint32_t tilesY = 0;
+                    if (mip.Width != (mips.front().Width >> mipIndex) || mip.Height != (mips.front().Height >> mipIndex))
+                    {
+                        error = "タイル数を求めたときの寸法とミップの寸法が一致しない";
+                        return false;
+                    }
                     (void)ComputeCookedTextureTileGrid(pixelFormat, mip.Width, mip.Height, tilesX, tilesY);
                     size_t tileCursor = payloadCursor;
                     for (uint32_t tileY = 0; tileY < tilesY; ++tileY)
@@ -1302,8 +1317,8 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookBlockCompressedUsage(const TextureSourceImage &source,
-                                      const OrmSourceImages &orm,
+        // 復号済みの RGBA8 からミップ・ブロック圧縮・タイル配置を共通で生成する。
+        bool CookBlockCompressedRgba8Usage(MipImage base,
                                       const TextureUsageCookParams &params,
                                       TextureCookResult &outResult,
                                       ErrorString &error)
@@ -1327,9 +1342,7 @@ namespace NorvesLib::Tools::AssetCook
                 info.OutputChannels = 4;
                 info.bSrgb = true;
 
-                MipImage base;
-                if (!DecodeSourceImage(source.Bytes, source.Size, info, source.Name, base, error) ||
-                    !BuildMipChain(std::move(base), info, sourceMips, error))
+                if (!BuildMipChain(std::move(base), info, sourceMips, error))
                 {
                     return false;
                 }
@@ -1345,12 +1358,8 @@ namespace NorvesLib::Tools::AssetCook
                 info.PixelFormat = CookedTexturePixelFormat::RGBA8UNorm;
                 info.OutputChannels = 4;
 
-                // 詰め済みの ORM（R=AO・G=粗さ・B=メタリックの1枚。glTF の ARM など）はそのまま使い、無ければ3枠から詰める。
-                MipImage base;
-                const bool bPrepacked = source.IsPresent();
-                if ((bPrepacked ? !DecodeSourceImage(source.Bytes, source.Size, info, source.Name, base, error)
-                                : !PackOrmBase(orm, base, error)) ||
-                    !BuildMipChain(std::move(base), info, sourceMips, error))
+                // R=AO・G=粗さ・B=メタリック・A=照明用の遮蔽をそのまま保持する。
+                if (!BuildMipChain(std::move(base), info, sourceMips, error))
                 {
                     return false;
                 }
@@ -1360,15 +1369,6 @@ namespace NorvesLib::Tools::AssetCook
             }
             case TextureUsage::Normal:
             {
-                TextureFormatInfo info;
-                info.PixelFormat = CookedTexturePixelFormat::RGBA8UNorm;
-                info.OutputChannels = 4;
-
-                MipImage base;
-                if (!DecodeSourceImage(source.Bytes, source.Size, info, source.Name, base, error))
-                {
-                    return false;
-                }
                 if (params.bFlipNormalY)
                 {
                     // OpenGL の向きの法線（Y が上）を DirectX の向き（Y が下）へ。緑を 255 から引く。
@@ -1393,10 +1393,15 @@ namespace NorvesLib::Tools::AssetCook
                 info.PixelFormat = CookedTexturePixelFormat::R8UNorm;
                 info.OutputChannels = 1;
 
-                MipImage base;
+                // 既存の単一チャンネルのミップ生成へ渡すため、RGBA8 の R だけを詰める。
+                const size_t pixelCount = static_cast<size_t>(base.Width) * base.Height;
+                for (size_t i = 0; i < pixelCount; ++i)
+                {
+                    base.Bytes[i] = base.Bytes[i * 4];
+                }
+                base.Bytes.resize(pixelCount);
                 VariableArray<MipImage> r8Mips;
-                if (!DecodeSourceImage(source.Bytes, source.Size, info, source.Name, base, error) ||
-                    !BuildMipChain(std::move(base), info, r8Mips, error))
+                if (!BuildMipChain(std::move(base), info, r8Mips, error))
                 {
                     return false;
                 }
@@ -1415,6 +1420,9 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             case TextureUsage::Rg16:
                 error = "rg16 はブロック圧縮の用途ではありません";
+                return false;
+            default:
+                error = "未対応のテクスチャ用途です";
                 return false;
             }
 
@@ -1445,6 +1453,29 @@ namespace NorvesLib::Tools::AssetCook
 
             outResult = std::move(result);
             return true;
+        }
+
+        bool CookBlockCompressedUsage(const TextureSourceImage& source,
+                                      const OrmSourceImages& orm,
+                                      const TextureUsageCookParams& params,
+                                      TextureCookResult& outResult,
+                                      ErrorString& error)
+        {
+            MipImage base;
+            TextureFormatInfo info;
+            // 詰め済み ORM が無いときだけ、個別の元画像を RGBA8 に詰める。
+            if (params.Usage == TextureUsage::Orm && !source.IsPresent())
+            {
+                if (!PackOrmBase(orm, base, error))
+                {
+                    return false;
+                }
+            }
+            else if (!DecodeSourceImage(source.Bytes, source.Size, info, source.Name, base, error))
+            {
+                return false;
+            }
+            return CookBlockCompressedRgba8Usage(std::move(base), params, outResult, error);
         }
 
         // 16 ビットの R・G を画素ごとに保持する。
@@ -1715,6 +1746,16 @@ namespace NorvesLib::Tools::AssetCook
                             TextureCookResult &outResult,
                             ErrorString &error)
     {
+        TextureUsageCookParams params;
+        if (TryGetTextureUsageFromManifestFormat({format.data(), format.size()}, params.Usage))
+        {
+            TextureSourceImage source;
+            source.Bytes = sourceBytes;
+            source.Size = sourceSize;
+            source.Name = sourceName;
+            return CookTextureForUsage(source, OrmSourceImages{}, params, outResult, error);
+        }
+
         TextureFormatInfo formatInfo;
         if (!ParseTextureFormat(format, formatInfo))
         {
@@ -1860,6 +1901,60 @@ namespace NorvesLib::Tools::AssetCook
         return "";
     }
 
+    bool TryGetTextureUsageFromManifestFormat(Core::Container::AnsiStringView format,
+                                               TextureUsage& outUsage) noexcept
+    {
+        constexpr TextureUsage usages[] = {TextureUsage::Albedo, TextureUsage::Normal, TextureUsage::Orm,
+                                           TextureUsage::Single, TextureUsage::Height16};
+        for (const TextureUsage usage : usages)
+        {
+            if (format == AnsiStringView(GetTextureUsageManifestFormat(usage)))
+            {
+                outUsage = usage;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool MeasureNvtexBytes(AnsiStringView format, uint32_t width, uint32_t height, uint64_t &outBytes) noexcept
+    {
+        TextureUsage usage;
+        if (!width || !height || !TryGetTextureUsageFromManifestFormat(format, usage) ||
+            (usage != TextureUsage::Albedo && usage != TextureUsage::Normal && usage != TextureUsage::Orm))
+        {
+            return false;
+        }
+        const auto pixelFormat = usage == TextureUsage::Normal ? CookedTexturePixelFormat::BC5
+                                                               : CookedTexturePixelFormat::BC7;
+        const uint32_t mipCount = ComputeCookedTextureFullMipCount(width, height);
+        uint32_t firstTailMip = 0;
+        size_t tileCount = 0, mipTableSize = 0, tileTableSize = 0, fileSize = 0;
+        if (!ComputeNvtexTileCount(pixelFormat, width, height, firstTailMip, tileCount) ||
+            !CheckedMultiply(mipCount, Format::MipRecordSize, mipTableSize) ||
+            !CheckedMultiply(tileCount, Format::TileRecordSize, tileTableSize) ||
+            !CheckedAdd(Format::HeaderSizeTiled, mipTableSize, fileSize) ||
+            !CheckedAdd(fileSize, tileTableSize, fileSize))
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < mipCount; ++i)
+        {
+            uint64_t rowBytes = 0, rowCount = 0;
+            size_t mipBytes = 0;
+            if (!ComputeCookedTextureMipLayout(pixelFormat, width, height, rowBytes, rowCount) ||
+                rowBytes > SIZE_MAX || rowCount > SIZE_MAX ||
+                !CheckedMultiply(size_t(rowBytes), size_t(rowCount), mipBytes) ||
+                !CheckedAdd(fileSize, mipBytes, fileSize))
+            {
+                return false;
+            }
+            ComputeMipSize(width, height, width, height);
+        }
+        outBytes = fileSize;
+        return true;
+    }
+
     bool CookTextureForUsage(const TextureSourceImage &source,
                              const OrmSourceImages &orm,
                              const TextureUsageCookParams &params,
@@ -1897,6 +1992,31 @@ namespace NorvesLib::Tools::AssetCook
 
         return CookBlockCompressedUsage(source, orm, params, outResult, error);
     }
+    bool CookRgba8ForUsage(Core::Container::Span<const uint8_t> pixels, uint32_t width, uint32_t height,
+                            const TextureUsageCookParams& params, TextureCookResult& out,
+                            Core::Container::AnsiString& error)
+    {
+        error.clear();
+        if (params.Usage == TextureUsage::Height16)
+        {
+            error = "生の RGBA8 から height16 は焼けません";
+            return false;
+        }
+        size_t count = 0, bytes = 0;
+        if (!width || !height || !pixels.data() || !CheckedMultiply(size_t{width}, size_t{height}, count) ||
+            !CheckedMultiply(count, size_t{4}, bytes) || bytes != pixels.size() ||
+            bytes > MaximumMaterialImageDecodedBytes)
+        {
+            error = "生の RGBA8 の画素数・大きさ・バイト数が不正、または上限を超えています";
+            return false;
+        }
+        MipImage base;
+        base.Width = width;
+        base.Height = height;
+        base.Bytes.assign(pixels.data(), pixels.data() + pixels.size());
+        return CookBlockCompressedRgba8Usage(std::move(base), params, out, error);
+    }
+
     bool DecodeTextureRgba8(Core::Container::Span<const uint8_t> encoded, DecodedTextureRgba8& out,
                             Core::Container::AnsiString& error)
     {
@@ -1946,6 +2066,12 @@ namespace NorvesLib::Tools::AssetCook
                           Core::Container::AnsiStringView format, TextureCookResult& out,
                           Core::Container::AnsiString& error)
     {
+        TextureUsageCookParams params;
+        if (TryGetTextureUsageFromManifestFormat(format, params.Usage))
+        {
+            return CookRgba8ForUsage(pixels, width, height, params, out, error);
+        }
+
         error.clear();
         size_t count = 0, bytes = 0, outputBytes = 0;
         TextureFormatInfo info;

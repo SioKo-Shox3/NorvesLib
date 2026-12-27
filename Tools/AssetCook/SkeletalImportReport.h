@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Span.h"
+#include "CollisionCook.h"
 #include "MeshProcessing.h"
 #include "Resource/SkeletalImportOptions.h"
 #include <cstddef>
@@ -19,6 +20,8 @@ namespace NorvesLib::Tools::AssetCook
         MeshRepairReport MeshRepair;
         bool bMeshSimplified = false;
         MeshSimplifyReport MeshSimplify;
+        bool bHasCollision = false;
+        CollisionCookReport Collision;
     };
     enum class SkeletalImportOutcome { Failed, PayloadReady, CacheHit };
     // cookでbaseColorFactorをアルベドへ焼いた材質の記録。スキン描画が材質の色を読まない間の暫定。

@@ -4,6 +4,7 @@
 #include "CookReferenceValues.h"
 #include "VorbisImporter.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Asset/CookedCollisionFormat.h"
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
@@ -176,6 +177,27 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     pixel = CookedTexturePixelFormat::R8UNorm;
                 }
+                else if (Equal(format, "nvtex.v0.2.bc7.srgb"))
+                {
+                    pixel = CookedTexturePixelFormat::BC7;
+                    color = CookedTextureColorSpace::SRGB;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc5.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC5;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc7.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC7;
+                }
+                else if (Equal(format, "nvtex.v0.2.bc4.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::BC4;
+                }
+                else if (Equal(format, "nvtex.v0.2.r16.linear"))
+                {
+                    pixel = CookedTexturePixelFormat::R16UNorm;
+                }
                 else
                 {
                     return Fail(error, "texture_format_unsupported");
@@ -204,6 +226,15 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "material_profile_mismatch");
                 }
                 return ParseCookedFurMaterial(payload).Succeeded() || Fail(error, "material_payload_mismatch");
+            }
+            if (row.Kind == AssetKind::Collision)
+            {
+                if (!Equal(format, CookedCollisionFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedCollisionFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "collision_profile_mismatch");
+                }
+                return ParseCookedCollision(payload.GetSpan()).Succeeded() || Fail(error, "collision_payload_mismatch");
             }
             if (row.Kind == AssetKind::Audio)
             {

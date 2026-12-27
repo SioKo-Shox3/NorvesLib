@@ -53,6 +53,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
     Private/Asset/CookedCollisionLoader.cpp
+    Private/Asset/CollisionAssetLoader.cpp
     Private/Asset/DerivedDataCache.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
@@ -422,6 +423,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurPathTracingMaterial.h
     Private/Rendering/FurPathTracingMaterial.cpp
     Private/Rendering/FurCoatDynamics.cpp
+    Private/Rendering/CoatWetness.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -580,6 +582,7 @@ set(PRIVATE_SOURCES
     Private/Resource/ImportSettingsHash.h
     Private/Resource/ImportSettingsHash.cpp
     Private/Resource/AudioImportSettings.h
+    Private/Resource/CollisionImportSettings.h
     Private/Resource/ImportSettings.h
     Private/Resource/ImportSettings.cpp
     Private/Resource/ImportSettingsJson.cpp
@@ -754,6 +757,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedFurMaterialFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
+    Public/Asset/CollisionAsset.h
     Public/Asset/DerivedDataCache.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
@@ -980,6 +984,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FurTypes.h
     Public/Rendering/FurMaterialAsset.h
     Public/Rendering/FurCoatDynamics.h
+    Public/Rendering/CoatWetness.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h

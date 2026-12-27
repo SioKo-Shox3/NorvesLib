@@ -301,6 +301,7 @@ namespace Game::GameModes
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bFurDebug = false;
         uint32_t m_FurDebugShellCount = 0; // 0 のときは距離に応じて殻数を変える。
+        float m_FurDebugWetness = -1.0f; // 未指定なら濡れ度を固定しない。
         NorvesLib::Core::Container::TSharedPtr<FurDebugScene> m_FurDebug;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;

@@ -41,7 +41,7 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 - `audio` で NVAUD v1 の音声の加工、分類、音量、変換元の情報を指定する。
 - `repair` は静的メッシュの cook 専用の修復設定。詳細は「repair 節」を参照する。
 - `lod` は静的メッシュの cook 専用の簡略化設定。詳細は「lod 節」を参照する。
-- `collision` は予約。省略と空の object だけを受け付け、それ以外は `UnsupportedFeature` で拒否する。
+- `collision` でモデルの cook 時に当てはめる衝突形状の種類と調整値を指定する。詳細は「collision 節」を参照する。
 
 アニメーションのイベント・ソケット・IK・モディファイア・ループの範囲・ルート移動は `*.animmeta.json` などの実行時 sidecar で管理する。取り込み設定にも書くと、調整のたびに再 cook が必要になり、設定の管理場所が二つに分かれる。`clip` の `loop`・`analysis` は cook 時の自動判定に使う。判定結果は下書きであり、実行時のループ範囲やルート移動は実行時 sidecar で決める。
 
@@ -110,6 +110,61 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
   }
 }
 ```
+
+## collision 節
+
+モデルの cook で `collision` に形状を指定すると、モデルと同じフォルダーに[衝突形状のパッケージ](AssetCookWorkflow.md#モデルから衝突形状の資産を作る)を作る。
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめる。
+骨格つきのモデルでは `--rig-split` または `--asset-set` の skinmesh（NVSKEL v1）を使う。LOD を追加する前のバインド姿勢のメッシュに形を当てはめる。旧 NVSKEL（v0）の cook で `mode` に `none` 以外を指定するとエラーになる。
+節を省略するか、`"collision": {}` または `"collision": {"mode": "none"}` と書くと、衝突形状を作らない。
+
+`collision` にキーを書く場合は、文字列の `mode` で形状を選ぶ。表の「使える欄」はすべて省略できる。`collision` と各欄は JSON オブジェクトで書く。選んだ形状で使えない欄は空の `{}` でも指定できない。
+
+| `mode` | 形状 | 使える欄 |
+|---|---|---|
+| `none` | 作らない | なし |
+| `box` | 箱 | `box` |
+| `capsule` | カプセル | `capsule` |
+| `sphere` | 球 | なし |
+| `convex` | 凸包 | `convex` |
+| `compound` | 複数の形状の組み合わせ | `compound` |
+| `per_bone_capsules` | 骨ごとのカプセル。骨格付きのモデル専用 | `perBone` と `capsule`（`radiusPercentile` のみ） |
+
+次の表の既定値は仮の値。使える欄やその中のキーを省くと、該当する既定値を使う。
+
+| キー | 型と範囲 | 既定値 | 意味 |
+|---|---|---|---|
+| `mode` | 上の表の文字列 | 節を省くか空にした場合は `none` | 衝突形状の種類 |
+| `box.yawOnly` | 真偽値 | `false` | 箱を上下方向の軸の周りでだけ回転させる |
+| `box.aabb` | 真偽値 | `false` | 箱の辺を座標軸に平行にする |
+| `capsule.axis` | 文字列 `up` または `pca` | `up` | 軸を上方向に向けるか、点の広がりが最大になる方向（主軸）に向ける |
+| `capsule.radiusPercentile` | 0 より大きく 1 以下の数 | `0.9` | 軸からの距離を小さい順に並べたとき、半径に使う値の位置を割合で指定する |
+| `compound.maxParts` | 1〜32 の整数 | `8` | 分割後の形状の数の上限 |
+| `compound.minVolumeRatio` | 0 より大きく 1 以下の数 | `0.8` | 形状の体積に対して中身が占める割合がこの値を下回ると、分割の候補になる |
+| `convex.maxVertices` | 4〜256 の整数 | `64` | 凸包の頂点数の上限 |
+| `perBone.minWeight` | 0 以上 1 未満の数 | `0.3` | その骨の重みがこの値を超える頂点を使う |
+
+`box.yawOnly` と `box.aabb` を同時に `true` にはできない。`per_bone_capsules` では骨ごとに主軸を求めるので、`capsule.axis` は指定できない。割合と重みは単精度に変換した後も表の範囲に収まる必要がある。
+
+未知のキーは `UnknownField`、同じキーの重複は `DuplicateField`、型の誤りは `InvalidType` になる。`mode` の指定漏れ、範囲外の値、使えない欄や組み合わせは `InvalidValue` になる。
+
+次の例では骨ごとにカプセルを当てはめる。骨の重みが 0.4 を超える頂点を使い、軸からの距離を小さい順に並べて 95% の位置にある値を半径にする。
+
+```json
+{
+  "version": 1,
+  "collision": {
+    "mode": "per_bone_capsules",
+    "capsule": {"radiusPercentile": 0.95},
+    "perBone": {"minWeight": 0.4}
+  }
+}
+```
+
+衝突形状の資産の `source_hash` には衝突設定を含める。既存の `collision` 節の値だけを変えてもモデルの `source_hash` は変わらない。ただし、設定ファイルの有無も判定に使うため、静的モデルに初めて設定ファイルを追加するとモデルの `source_hash` が変わる。
+骨格つきのモデルでは、設定ファイルから中身のある `collision` 節だけを除いたバイト列を使う。`"collision": {}` は空の節として残るため、節を省いた場合とモデルの `source_hash` が異なる。
+
+実行時にソースを直接読む場合は、静的モデルも骨格つきのモデルも衝突形状を作らない。静的モデルで `mode` が `none` 以外なら、読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=collision path=<設定ファイルのパス>` という警告を出す。骨格つきのモデルでは `collision` の書式と値を検査し、正しければこの警告を出さずにモデルを読み込む。
 
 ## clip 節（GR78・GR82）
 
@@ -259,6 +314,22 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 無効なtyped値は正規化結果Size=0。JSONの空白・キー順・meta変更はbytesへ影響しない。
 sidecar無しと明示的な恒等設定は呼出側で区別する。無しなら従来source_hashへ何も連結しない。
 cook algorithm versionと長さ前置きのhash連結は後続の接続層で行う。
+
+### collision 節の正規化 bytes
+
+`EncodeCanonicalCollisionSettings` はモデルとは別に衝突設定のバイト列を作る。`none`（節の省略と空のオブジェクトを含む）なら空の列を返す。
+それ以外は版番号（u32、値は 1）、`mode`（u8）、下表の値の順に並べる。省略したキーには既定値を使う。
+
+| `mode` | u8 の値 | 続けて書く値（左から順に） |
+|---|---:|---|
+| `box` | 1 | `yawOnly`、`aabb`（各 u8、偽は 0、真は 1） |
+| `capsule` | 2 | `axis`（u8、`up` は 0、`pca` は 1）、`radiusPercentile`（binary64） |
+| `sphere` | 3 | なし |
+| `convex` | 4 | `maxVertices`（u32） |
+| `compound` | 5 | `maxParts`（u32）、`minVolumeRatio`（binary64） |
+| `per_bone_capsules` | 6 | `radiusPercentile`（binary64）、`minWeight`（binary64） |
+
+`AppendCollisionImportSettingsHash` は FNV-1a 64 の計算に、列の長さ（u64、リトルエンディアン）と列の本体を順に加える。空の列なら長さも加えず、入力のハッシュをそのまま返す。
 
 ### clip 節の正規化 bytes
 

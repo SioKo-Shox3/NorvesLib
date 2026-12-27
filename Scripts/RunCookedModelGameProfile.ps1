@@ -583,6 +583,7 @@ if (($gltfLogicalPaths -join "`n") -ne (@($ExpectedTextureLogicalPaths | Sort-Ob
 $textureManifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
 
 New-Item -ItemType Directory -Path (Split-Path -Parent $ModelPackagePath) -Force | Out-Null
+# 画像は先に CookTextureAssetSet.ps1 で別に焼くので、モデルには元の論理パスを残す。
 Invoke-ToolProcess -ExePath $ResolvedAssetCookPath -WorkingDirectory $FixtureDir `
     -Timeout $TimeoutSeconds -Name 'AssetCookModel' -Arguments @(
         '--input', $ResolvedModelPath,
@@ -593,6 +594,7 @@ Invoke-ToolProcess -ExePath $ResolvedAssetCookPath -WorkingDirectory $FixtureDir
         '--entry', $ModelEntryName,
         '--entry-type', 'Msh0',
         '--format', $ModelFormat,
+        '--model-external-images=reference',
         '--variant', 'default'
     )
 $modelManifest = Get-Content -LiteralPath $ModelFragmentPath -Raw | ConvertFrom-Json

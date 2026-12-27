@@ -650,6 +650,21 @@ namespace NorvesLib::Core::Component
         return m_FurForce;
     }
 
+    void SkinnedMeshComponent::SetFurWetness(float wetness)
+    {
+        const float sanitized = Rendering::SanitizeShadingParam(wetness);
+        if (m_FurWetness != sanitized)
+        {
+            m_FurWetness = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    float SkinnedMeshComponent::GetFurWetness() const
+    {
+        return m_FurWetness;
+    }
+
     Container::TSharedPtr<const Rendering::SkinnedMeshAssetLease> SkinnedMeshComponent::GetMaterialBindingLease() const
     {
         if (!m_SkeletalAsset || !m_SkeletalAsset->GetMesh() || !m_SkeletalAsset->GetMesh()->IsLoaded())
@@ -766,6 +781,18 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
+    bool SkinnedMeshComponent::TryGetSlotMaterialOverride(uint32_t slot, Rendering::MaterialHandle& out) const
+    {
+        const auto lease = GetMaterialBindingLease();
+        if (!lease)
+        {
+            return false;
+        }
+        const auto handle = lease->GetHandle();
+        const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+        return m_SlotMaterials.TryGetOverride(handle.Id, handle.Generation, count, slot, out.Id);
+    }
+
     void SkinnedMeshComponent::SetCastShadow(bool bCastShadow)
     {
         getbCastShadow().Set(bCastShadow);
@@ -852,7 +879,7 @@ namespace NorvesLib::Core::Component
                 if (data != nullptr && data->Shading == Rendering::ShadingModel::Fur)
                 {
                     outProxy.FurSlots.push_back(
-                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce});
+                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce, m_FurWetness});
                 }
             }
         }

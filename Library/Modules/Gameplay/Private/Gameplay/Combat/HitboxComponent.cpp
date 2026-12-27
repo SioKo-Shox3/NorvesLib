@@ -67,11 +67,16 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             return;
         }
+        ReleaseCombatState();
+        Super::EndPlay();
+    }
+
+    void HitboxComponent::ReleaseCombatState()
+    {
         DetachAnimator();
         Unregister();
         ResetWindow();
         m_bCombatReady = false;
-        Super::EndPlay();
     }
 
     void HitboxComponent::Finalize()
@@ -80,7 +85,14 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             return;
         }
-        EndPlay();
+        if (bBegunPlay)
+        {
+            EndPlay();
+        }
+        else
+        {
+            ReleaseCombatState();
+        }
         Super::Finalize();
     }
 

@@ -83,6 +83,7 @@ namespace NorvesLib::Modules::Gameplay::Combat
         bool IsOwnerThread() const;
         bool TryRegister();
         void Unregister();
+        void ReleaseCombatState();
 
         Core::Container::VariableArray<HurtboxPart> m_Parts;
         Core::Container::VariableArray<Core::Container::TSharedPtr<CombatJointBindingState>> m_JointBindings;

@@ -1,5 +1,7 @@
 ﻿#include "RigSplitCook.h"
 #include "SurfaceSampleTableBuilder.h"
+#include "SkeletalRoleFileInput.h"
+#include "Text/JsonDocument.h"
 #include "Animation/RigRootFrame.h"
 #include "Animation/SkeletalBindRowMath.h"
 #include "MeshMaterialV1Plan.h"
@@ -53,6 +55,109 @@ namespace NorvesLib::Tools::AssetCook
                 Data({reinterpret_cast<const uint8_t*>(text.data()), text.size()});
             }
         };
+        bool IsCollisionKey(View key)
+        {
+            if (key.find('\\') == View::npos)
+            {
+                return key == View("\"collision\"");
+            }
+            Core::JsonDocument decoded;
+            return Core::JsonDocument::TryParseUtf8({reinterpret_cast<const uint8_t*>(key.data()), key.size()}, decoded) &&
+                   decoded.GetRoot().AsString() == C::String("collision");
+        }
+        // 検証済みの JSON からルート直下の空でない collision だけを除き、残りのバイト列を保存順に使う。
+        void HashRigSidecar(Hash& hash, const Bytes& bytes)
+        {
+            const View json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            constexpr const char* spaces = " \t\r\n";
+            size_t depth = 0, key = View::npos;
+            for (size_t i = 0; i < json.size(); ++i)
+            {
+                if (json[i] == '"')
+                {
+                    const size_t start = i++;
+                    while (json[i] != '"')
+                    {
+                        i += json[i] == '\\' ? 2 : 1;
+                    }
+                    if (depth == 1 && json[json.find_first_not_of(spaces, i + 1)] == ':' &&
+                        IsCollisionKey(json.substr(start, i + 1 - start)))
+                    {
+                        key = start;
+                    }
+                }
+                else if (json[i] == '{' || json[i] == '[')
+                {
+                    ++depth;
+                }
+                else if (json[i] == '}' || json[i] == ']')
+                {
+                    --depth;
+                    if (depth != 1 || key == View::npos)
+                    {
+                        continue;
+                    }
+                    // 空の節は残す。mode が none でも、キーがあれば節を除く。
+                    if (json[json.find_last_not_of(spaces, i - 1)] == '{')
+                    {
+                        break;
+                    }
+                    const size_t previous = json.find_last_not_of(spaces, key - 1);
+                    const size_t begin = json[previous] == ',' ? previous : key;
+                    size_t end = i + 1;
+                    if (begin == key)
+                    {
+                        const size_t comma = json.find_first_not_of(spaces, end);
+                        if (json[comma] == ',')
+                        {
+                            end = json.find_first_not_of(spaces, comma + 1);
+                        }
+                    }
+                    Bytes filtered(bytes.begin(), bytes.begin() + begin);
+                    filtered.insert(filtered.end(), bytes.begin() + end, bytes.end());
+                    hash.Data(filtered);
+                    return;
+                }
+            }
+            hash.Data(bytes);
+        }
+        bool CookBindCollision(const S::SkinMeshV1Data& mesh, const I::CollisionImportSettings& settings,
+                               View logicalPath, CollisionCookResult& result, Text& error)
+        {
+            // バインド姿勢の位置はメッシュ空間にある。関節ごとの形状だけ、溶接の際に影響の違いを区別する。
+            C::VariableArray<float> positions, weights;
+            C::VariableArray<uint32_t> joints;
+            C::VariableArray<C::String> names;
+            positions.reserve(mesh.Vertices.size() * 3);
+            for (const auto& vertex : mesh.Vertices)
+            {
+                positions.insert(positions.end(), {vertex.Position.X, vertex.Position.Y, vertex.Position.Z});
+            }
+            if (settings.Mode == I::CollisionImportMode::PerBoneCapsules)
+            {
+                names.resize(mesh.Topology.Joints.size());
+                for (size_t i = 0; i < names.size(); ++i)
+                {
+                    if (!DecodeSkeletalRoleUtf8Text(mesh.Topology.Joints[i].Name, names[i]))
+                    {
+                        error = "衝突形状に使う関節名を読み取れません";
+                        return false;
+                    }
+                }
+                joints.reserve(mesh.Vertices.size() * 4);
+                weights.reserve(mesh.Vertices.size() * 4);
+                for (const auto& vertex : mesh.Vertices)
+                {
+                    for (size_t i = 0; i < 4; ++i)
+                    {
+                        joints.push_back(vertex.JointIndices[i]);
+                        weights.push_back(vertex.JointWeights[i]);
+                    }
+                }
+            }
+            return CookCollisionShapes({positions, mesh.Indices, joints, weights, names}, settings, logicalPath,
+                                       result, error);
+        }
         Text Number(uint64_t n)
         {
             char bytes[32]{};
@@ -186,7 +291,6 @@ namespace NorvesLib::Tools::AssetCook
             ref.SourceHash = sourceHash;
             ref.SourceHashHex = A::FormatAssetHashHex(sourceHash);
             ref.Variant = request.Variant;
-            ref.CookedVersion = 1;
             ref.EntryName = ref.LogicalPath;
             ref.EntryTypeText = A::FormatAssetPackageFourCCText(ref.EntryType);
             // 既存package codecの境界だけstd errorを受け、公開結果は独自文字列へ戻す。
@@ -567,15 +671,19 @@ namespace NorvesLib::Tools::AssetCook
             }
             hash.Value = I::AppendClipImportSettingsHash(hash.Value, candidate.Import.Settings.Clip);
             hash.Number(GeometryClosureAlgorithmRevision);
-            hash.Data(source);
-            hash.Number(capture.Buffers.GetCount());
-            for (size_t i = 0; i < capture.Buffers.GetCount(); ++i)
+            const auto appendSource = [&](Hash& target)
             {
-                hash.Number(uint64_t(capture.Buffers.GetSourceKind(i)));
-                hash.Data(capture.Buffers.GetSourceBytes(i));
-            }
+                target.Data(source);
+                target.Number(capture.Buffers.GetCount());
+                for (size_t i = 0; i < capture.Buffers.GetCount(); ++i)
+                {
+                    target.Number(uint64_t(capture.Buffers.GetSourceKind(i)));
+                    target.Data(capture.Buffers.GetSourceBytes(i));
+                }
+            };
+            appendSource(hash);
             hash.Number(candidate.Import.bPresent);
-            hash.Data(candidate.Import.RawSourceBytes);
+            HashRigSidecar(hash, candidate.Import.RawSourceBytes);
             hash.String(request.SkeletonPath);
             hash.String(request.MeshPath);
             hash.String(request.BankPath);
@@ -586,8 +694,29 @@ namespace NorvesLib::Tools::AssetCook
                 return fail("split_import_policy");
             }
             hash.Value = policy.Value;
+            const auto& geometryImport = candidate.Import.Settings.Geometry;
+            if (IsCollisionCookRequested(geometryImport))
+            {
+                Hash collisionHash;
+                collisionHash.String("NorvesLib.RigSplit.Collision.v1");
+                collisionHash.Number(uint32_t(request.Profile));
+                appendSource(collisionHash);
+                const auto collisionPolicy = S::AppendSkeletalImportPolicyHash(collisionHash.Value, request.DecodeOptions);
+                auto& collision = candidate.Collision;
+                if (!collisionPolicy.bValid ||
+                    !ComputeCollisionCookSourceHash(collisionPolicy.Value, geometryImport, collision.SourceHash))
+                {
+                    return fail("衝突形状の入力ハッシュを計算できません");
+                }
+                collision.bRequested = true;
+                auto& ref = candidate.CollisionEntry.Reference;
+                FillCollisionReference(request.MeshPath, collision.SourceHash, ref);
+                ref.Variant = request.Variant;
+                ref.EntryName = ref.LogicalPath;
+            }
             for (const auto key : keys)
             {
+                images.BeginMaterial();
                 MeshMaterialV1Plan plan;
                 if (!PrepareMeshMaterialV1(root, capture.Buffers, request.SourcePath, request.MeshPath,
                                            key != UINT64_MAX, uint32_t(key), 0, nullptr, plan, error, &loaded))
@@ -612,8 +741,9 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return fail("split_surface_samples_albedo");
                         }
+                        const auto sourceIndex = SourceAlbedoImageIndex(albedo->ImageIndex);
                         const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
-                            [&](const auto& entry) { return entry.Index == albedo->ImageIndex; });
+                            [&](const auto& entry) { return entry.Index == sourceIndex; });
                         if (sourceImage == images.Entries.end())
                         {
                             return fail("split_surface_samples_albedo");
@@ -628,6 +758,7 @@ namespace NorvesLib::Tools::AssetCook
                     const float factor[] = {plan.Material.BaseColor[0], plan.Material.BaseColor[1],
                                             plan.Material.BaseColor[2]};
                     const bool bSolid = plan.Textures[0].empty();
+                    MeshEmbeddedImage baked;
                     auto albedo = plan.Images.end();
                     const DecodedTextureRgba8* decoded = nullptr;
                     uint32_t width = 4, height = 4;
@@ -639,9 +770,10 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return fail("split_albedo_bake");
                         }
+                        const auto sourceIndex = SourceAlbedoImageIndex(albedo->ImageIndex);
                         const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
                                                               [&](const auto& entry)
-                                                              { return entry.Index == albedo->ImageIndex; });
+                                                              { return entry.Index == sourceIndex; });
                         if (sourceImage == images.Entries.end())
                         {
                             return fail("split_albedo_bake");
@@ -649,6 +781,7 @@ namespace NorvesLib::Tools::AssetCook
                         decoded = &sourceImage->Decoded;
                         width = decoded->Width;
                         height = decoded->Height;
+                        baked.SourceImages.push_back({MeshImageSourceRole::BaseColor, sourceImage->Mime, width, height});
                     }
                     const uint64_t byteCount = uint64_t(width) * height * 4;
                     if (!images.ReserveDerived(byteCount, width, height, error))
@@ -672,6 +805,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return fail("split_albedo_bake");
                     }
+                    const bool bOpaque = (plan.Material.Flags & A::CookedMaterialFormatV1::AlphaModeMask) == 0;
                     Bytes pixels(static_cast<size_t>(byteCount));
                     for (size_t offset = 0; offset < pixels.size(); offset += 4)
                     {
@@ -679,16 +813,15 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             pixels[offset + channel] = table[channel][decoded ? decoded->Pixels[offset + channel] : 255];
                         }
-                        pixels[offset + 3] = decoded ? decoded->Pixels[offset + 3] : 255;
+                        pixels[offset + 3] = decoded && !bOpaque ? decoded->Pixels[offset + 3] : 255;
                     }
-                    MeshEmbeddedImage baked;
                     if (!baked.SetRawRgba8(pixels, width, height))
                     {
                         return fail("split_albedo_bake");
                     }
                     baked.ImageIndex = key == UINT64_MAX ? (uint64_t{3} << 33) : (uint64_t{1} << 34) + key;
                     baked.Roles = static_cast<uint8_t>(MeshImageRole::Albedo);
-                    baked.Format = "nvtex.v0.rgba8.srgb";
+                    baked.Format = GetTextureUsageManifestFormat(TextureUsage::Albedo);
                     baked.LogicalPath = request.MeshPath + (key == UINT64_MAX ? Text(".matdefault.albedo.rgba8")
                                                                                : Text(".mat") + Number(key) + ".albedo.rgba8");
                     Hash raw;
@@ -713,7 +846,7 @@ namespace NorvesLib::Tools::AssetCook
                         plan.Material.BaseColor[channel] = 1.0f;
                     }
                     plan.Images.push_back(std::move(baked));
-                    hash.String("NorvesLib.RigSplit.base-color-bake.v1");
+                    hash.String("NorvesLib.RigSplit.base-color-bake.v3");
                     for (float value : factor)
                     {
                         hash.Number(std::bit_cast<uint32_t>(value));
@@ -735,6 +868,8 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                // 統合済みの画像と重複したコピーを次の材質に持ち越さない。
+                plan.Images.clear();
                 plans.push_back(std::move(plan));
             }
             GeometryClosureInspection closure;
@@ -796,6 +931,27 @@ namespace NorvesLib::Tools::AssetCook
             }
             std::sort(candidate.TexturePlans.begin(), candidate.TexturePlans.end(),
                       [](const auto& a, const auto& b) { return a.ImageIndex < b.ImageIndex; });
+            // 同じ画像を使う材質をまとめ、実際に焼くものだけを一覧取得時にも数える。
+            for (const auto& image : candidate.TexturePlans)
+            {
+                uint32_t width = image.Width, height = image.Height;
+                if (image.Payload == MeshImagePayload::Encoded)
+                {
+                    const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
+                        [&](const auto& entry) { return entry.Index == image.ImageIndex; });
+                    if (sourceImage == images.Entries.end())
+                    {
+                        return fail("split_image_output_limit");
+                    }
+                    width = sourceImage->Decoded.Width;
+                    height = sourceImage->Decoded.Height;
+                }
+                uint64_t bytes = 0;
+                if (!MeasureNvtexBytes(image.Format, width, height, bytes) || !images.ReserveOutput(bytes, error))
+                {
+                    return fail("split_image_output_limit");
+                }
+            }
             if (request.ClipOptimize.bEnabled)
             {
                 hash.String("norves.clip-optimize.v1");
@@ -851,8 +1007,16 @@ namespace NorvesLib::Tools::AssetCook
             S::ClipBankV1 bank;
             if (!S::BuildSkeletonV1(rig, skeleton, report, request.Limits, request.Profile) ||
                 !S::BuildSkinMeshV1(rig, skeleton, request.SkeletonPath, slots, mesh, report, request.Limits,
-                                    request.Profile) ||
-                !S::BuildClipBankV1({&rig, 1}, bank, report, request.Limits, request.Profile,
+                                    request.Profile))
+            {
+                return fail("split_role_payload");
+            }
+            if (candidate.Collision.bRequested &&
+                !CookBindCollision(*mesh.GetData(), geometryImport.Collision, request.MeshPath, candidate.Collision, error))
+            {
+                return false;
+            }
+            if (!S::BuildClipBankV1({&rig, 1}, bank, report, request.Limits, request.Profile,
                                     bAnalyzeClips ? &analysisOptions : nullptr, optimizedClips))
             {
                 return fail("split_role_payload");
@@ -985,6 +1149,7 @@ namespace NorvesLib::Tools::AssetCook
                 ref.Format = formats[i];
                 ref.Kind = kinds[i];
                 ref.EntryType = types[i];
+                ref.CookedVersion = 1;
                 ref.bHasRigSplitMetadata = true;
                 ref.RigSplitMetadata.Role = uint32_t(i + 1);
                 ref.RigSplitMetadata.Profile = uint32_t(request.Profile);
@@ -1022,27 +1187,27 @@ namespace NorvesLib::Tools::AssetCook
                     bm.SampleCount += uint32_t(channel.Samples.size());
                 }
             }
+            C::VariableArray<A::AssetCookedReference> references;
             for (size_t i = 0; i < 3; ++i)
             {
                 if (!Package(request, *entries[i], uint32_t(i + 1), candidate.SourceHash, error))
                 {
                     return false;
                 }
+                references.push_back(entries[i]->Reference);
             }
-            candidate.ManifestJson = "{\"version\":1,\"assets\":[";
-            for (size_t i = 0; i < 3; ++i)
+            if (candidate.Collision.bRequested)
             {
-                if (i)
+                auto& entry = candidate.CollisionEntry;
+                entry.Payload = candidate.Collision.Payload;
+                if (!Package(request, entry, 4, candidate.Collision.SourceHash, error))
                 {
-                    candidate.ManifestJson.push_back(',');
+                    return false;
                 }
-                ManifestEntry(candidate.ManifestJson, entries[i]->Reference);
+                references.push_back(entry.Reference);
             }
-            candidate.ManifestJson += "]}";
-            A::AssetManifest verify;
-            if (!verify.LoadFromJsonText(C::String(candidate.ManifestJson.c_str())))
+            if (!SerializeRigSplitManifest(references, candidate.ManifestJson, error))
             {
-                error = verify.GetParseError();
                 return false;
             }
             out = std::move(candidate);

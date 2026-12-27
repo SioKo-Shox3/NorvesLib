@@ -103,7 +103,7 @@ namespace NorvesLib::Modules::Gameplay::Enemy
         {
             return;
         }
-        // World 未参加の Entity は、参加時にもう一度 BeginPlay が呼ばれる。
+        // Entity がまだ World に参加していない場合は、参加時に BeginPlay が呼ばれる。
         if (!GetOwner() || !GetOwner()->GetWorld())
         {
             return;
@@ -177,7 +177,15 @@ namespace NorvesLib::Modules::Gameplay::Enemy
     void EnemyComponent::Finalize()
     {
         Unsubscribe();
-        EndPlay();
+        if (bBegunPlay)
+        {
+            EndPlay();
+        }
+        else
+        {
+            m_Animator = nullptr;
+            m_OwnedAnimator.reset();
+        }
         Super::Finalize();
     }
 
