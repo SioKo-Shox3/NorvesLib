@@ -20463,3 +20463,42 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
 - G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
 - G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 4、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16` が、WAV の隣の `<ソース>.import.json` の `audio` 節を読み、指定した加工を掛けるようにした。
+  - 指定できるもの: 分類、`gain_db`、モノラル化、無音のトリム、ラウドネスの正規化、ループ（none・smpl・manual・auto）とクロスフェード、元のファイルと変換手順の記録（`meta`）。既定は全部無効。未知のキー・型違い・範囲外は `UnknownField`・`InvalidType`・`InvalidValue` で拒否する。
+  - 処理の順は、読み → ループの指定の反映 → レート変換 → モノラル化 → トリム → 正規化 → 自動のループ探しとクロスフェード → ディザと 16bit 化。正規化の補正は波形に掛け、`gain_db` と分類はヘッダの欄にだけ書く。
+  - 設定は `source_hash` に入り、音の設定ファイルを置く・変える・消すと、その音が再 cook の対象になる。節が無いか空なら `source_hash` は WAV だけから求める。
+  - cook が成功すると標準エラーに `AUDIO_COOK` の 1 行（時間・ピーク・LUFS・クリップ数・トリムしたフレーム数・継ぎ目の差分 RMS など）を出す。`cook_report.json` と `cook_report.md` の音の行にも同じ測り方の値を入れる。
+  - 使い方と決まりは `ImportSettings.md`・`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookDependencySnapshot.md`、受入れの閾値は `GR95Acceptance.md` に書いた。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook.txt`（取り込み後の fa5c2e6fe で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U10.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（ラウドネスの ±0.1 LU、トリムのフレーム数、ループの位置、継ぎ目の差分 RMS、設定なしのときのバイトの一致、再 cook の範囲）。`GR95Acceptance.md` の判定は「未判定」のまま。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioImportProcessingTest` などの追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。WAV の隣に `{"version": 1, "audio": {"category": "sfx", "normalize": {"target_lufs": -23}}}` を置いて cook すると、`AUDIO_COOK` の行の `lufs` が -23 の近くになり、`category="sfx"` が出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で変えたもの: 設定の型と読み込み（`AudioImportSettings.h`・`ImportSettingsFile.{h,cpp}`・`Library/Core/CMakeLists.txt`）、測定と加工（`AudioMeasure.{h,cpp}`・`AudioProcessing.{h,cpp}`・`Tools/AssetCook/CMakeLists.txt`）、`source_hash` の計画とレポートへの受け渡し（`CookCacheDecision.cpp`・`CookOutputPackage.cpp`・`CookBatchWorkers.{h,cpp}`・`CookManagedBootstrap.cpp`・`CookManagedUpdate.cpp`・`CookManagedOutputs.h`・`SingleAssetCook.h`・`Main.cpp`）、文書 2 つ（`AssetCookWorkflow.md`・`CookDependencySnapshot.md`）。
+  - `true_peak_db` を省くと 0 dBTP を上限にする。400 ms より短い音は全体を 1 ブロックとしてラウドネスを測る。`loop` を省くと今までどおり WAV の `smpl` を使う。
+  - `nvaud.v0.pcm16` では空でない `audio` 節を `audio_settings_require_v1` で拒否する。音の設定ファイルにモデル用の節の中身があるときも拒否する。
+  - レポートの `skipped` の行では、クリップ数とトリムしたフレーム数は出力から復元できないので null にする。
+  - 正規化の後にクロスフェードを掛ける順なので、継ぎ目の付近で振幅が最大で約 3 dB 上がり、`true_peak_db` を超えることがある。1.0 を超えた数はクリップ数に出る。
+  - 音の cooker の版を 4 から 5 へ上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 5、差し戻しの直し、完了）
+- Done: 評価で差し戻された 3 件を直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・観測・判定は変えていない）。
+  - `normalize` を指定した音は、統合ラウドネスを測れなくても波形全体の true peak を測り、`true_peak_db` を超えた分だけ音量を下げる。測れないときは増幅しない。下げた量は `AUDIO_COOK` の `normalize_gain_db` に出る。
+  - `loop.mode` が `auto` のとき、クロスフェードの長さより手前にある開始の候補も使う。開始をクロスフェードの長さの位置まで後ろへ移し、その位置で波形の似かたと残りの長さを比べる。48 kHz・100 ms の 1 kHz の正弦波に 40 ms のクロスフェードを指定すると、開始 1920・終了 4320 フレームになる（コードを追って求めた値で、実行した結果ではない）。
+  - 取り込み設定のファイルを読めないときのエラーの説明を日本語にした。指摘された 3 か所と、同じ形の 3 か所。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter5.txt`（取り込み後の 97cefe31c で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U14.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes:
+  - 開始を後ろへ移す `auto` の組は、移した先が零交差とは限らない。継ぎ目はクロスフェードでつなぐ。
+  - 音の cooker の版は 5 のまま。版 5 はまだ統合ブランチに入っていないので、上げ直していない。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 6、統合ブランチの取り込み、完了）
+- Done: 統合ブランチ `feature/scene-launcher`（動画の cook が入った版）を取り込み、`Tools/AssetCook` の 4 ファイルの衝突を解いた。どれも音と動画の追加が隣り合っていただけなので、両方を残した。
+  - `CookerRevisions.h`: 音の版は 5、動画の版は 4。
+  - `CookDependencySnapshot.cpp`: 音は設定ファイルを依存に取り、動画は音声の論理パスとずれを指紋に入れる。
+  - `SingleAssetCook.cpp`・`CMakeLists.txt`: 音の診断の受け渡しと、動画の引数の検査・ソースの登録を両方残した。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter6.txt`（取り込み後の 18e4aa61a で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-Game-iter6.txt`（同じコードで Debug の `Game`、exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV・動画を cook した結果（試験は作らない・回さない決まり）。
+- Next: タスクボードの統合。
+- Notes: `PROGRESS.md` の衝突は統合ブランチ側を採り、このタスクの反復 4・5 の節を上に戻した。
