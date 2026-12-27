@@ -88,6 +88,7 @@ namespace NorvesLib::Tools::AssetCook
         bool Capture(const SingleAssetCookRequest& request,uint64_t revision,CookDependencySnapshot& out,AnsiString& error)
         {
             const bool retarget = Detail::HasRigRetarget(request);
+            const bool video = Equal(request.Kind, "video");
             const bool model = (Equal(request.Kind, "model") || Equal(request.Kind, "animation")) &&
                                !Detail::IsBvhRetargetSource(request);
             const bool audio = Equal(request.Kind, "audio");
@@ -95,7 +96,7 @@ namespace NorvesLib::Tools::AssetCook
             if (bRole && !ValidateSkeletalRoleFileRequest(request, error)) return false;
             if (revision == 0 || request.InputPath.empty() ||
                 (!model && !Equal(request.Kind, "raw") && !Equal(request.Kind, "texture") &&
-                 !audio && !(retarget && Equal(request.Kind, "animation"))))
+                 !audio && !video && !(retarget && Equal(request.Kind, "animation"))))
             {
                 return Fail(error, "invalid source, kind, or cooker revision");
             }
@@ -116,6 +117,12 @@ namespace NorvesLib::Tools::AssetCook
             if (!hash.Path(source)) return Fail(error,"source locator is not Unicode");
             hash.Text(request.Kind);hash.Text(request.LogicalPath);hash.Text(request.EntryName);hash.Text(request.EntryTypeText);
             hash.Text(request.Format);hash.Text(request.Variant);
+            if (video)
+            {
+                hash.Text("norves.video-audio.v1");
+                hash.Text(request.Video.AudioLogicalPath);
+                hash.Integer(static_cast<uint64_t>(request.Video.AudioOffsetMicroseconds));
+            }
             if (Detail::IsRigSingleFormat(request.Format))
             {
                 hash.Text("rig-single.profile3.analysis1");

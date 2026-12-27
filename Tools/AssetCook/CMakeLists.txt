@@ -124,6 +124,8 @@ add_library(AssetCookLib STATIC
     AudioMeasure.h
     AudioProcessing.cpp
     AudioProcessing.h
+    VideoCooker.cpp
+    VideoCooker.h
     MeshCooker.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
