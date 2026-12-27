@@ -1,4 +1,5 @@
 ﻿#include "Asset/PackageSource.h"
+#include "Platform/PlatformFile.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -28,29 +29,6 @@ namespace NorvesLib::Core::Asset
         private:
             HANDLE m_Handle;
         };
-
-        bool ConvertUtf8Path(const Container::AnsiString& path, Container::VariableArray<wchar_t>& out)
-        {
-            if (path.empty() || path.size() > static_cast<size_t>((std::numeric_limits<int>::max)()) ||
-                std::memchr(path.data(), '\0', path.size()) != nullptr)
-            {
-                return false;
-            }
-
-            const int inputSize = static_cast<int>(path.size());
-            const int wideSize = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), inputSize, nullptr, 0);
-            if (wideSize <= 0)
-            {
-                return false;
-            }
-            out.resize(static_cast<size_t>(wideSize) + 1);
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), inputSize, out.data(), wideSize) != wideSize)
-            {
-                return false;
-            }
-            out[wideSize] = L'\0';
-            return true;
-        }
     } // namespace
 
     MemoryPackageSource::MemoryPackageSource(AssetBlob blob) : m_Blob(std::move(blob)) {}
@@ -87,13 +65,13 @@ namespace NorvesLib::Core::Asset
         const Container::AnsiString& resolvedPath, PackageSourceOpenStatus& outStatus)
     {
         outStatus = PackageSourceOpenStatus::OpenFailed;
-        Container::VariableArray<wchar_t> widePath;
-        if (!ConvertUtf8Path(resolvedPath, widePath))
+        Container::WideString nativePath;
+        if (Platform::ToNativePath(resolvedPath, nativePath) != ERROR_SUCCESS)
         {
             return {};
         }
 
-        ScopedHandle handle(CreateFileW(widePath.data(), GENERIC_READ,
+        ScopedHandle handle(CreateFileW(nativePath.c_str(), GENERIC_READ,
                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr));
         if (handle.Get() == INVALID_HANDLE_VALUE)

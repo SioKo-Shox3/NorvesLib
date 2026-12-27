@@ -1,50 +1,109 @@
 ﻿#include "AssetPackageStore.h"
 
+#include "Platform/PlatformFile.h"
+#include "Thread/ConditionVariable.h"
+#include "Thread/JobSystem.h"
+#include "Thread/Task.h"
+#include "Thread/Thread.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <utility>
-#include <Windows.h>
 
 namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        // ゲームは main のスレッドで Tick を回すため、main に入る前にその ID を記録する。
+        const auto MainThreadId = Thread::Thread::GetCurrentThreadId();
+        constexpr auto VerificationWaitLimit = std::chrono::milliseconds(100);
+
         AssetReadStatus QueryFile(const Container::AnsiString& path, uint64_t& size, uint64_t& lastWriteTime)
         {
-            if (path.empty() || path.size() > static_cast<size_t>((std::numeric_limits<int>::max)()) ||
-                std::memchr(path.data(), '\0', path.size()) != nullptr)
+            Platform::FileInfo info;
+            const auto result = Platform::GetFileInfo(path, info);
+            if (!result.bSuccess)
             {
-                return AssetReadStatus::OpenFailed;
-            }
-            const int inputSize = static_cast<int>(path.size());
-            const int wideSize = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), inputSize, nullptr, 0);
-            if (wideSize <= 0)
-            {
-                return AssetReadStatus::OpenFailed;
-            }
-            Container::VariableArray<wchar_t> widePath;
-            widePath.resize(static_cast<size_t>(wideSize) + 1);
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), inputSize, widePath.data(), wideSize) != wideSize)
-            {
-                return AssetReadStatus::OpenFailed;
-            }
-            widePath[wideSize] = L'\0';
-            WIN32_FILE_ATTRIBUTE_DATA attributes{};
-            if (!GetFileAttributesExW(widePath.data(), GetFileExInfoStandard, &attributes))
-            {
-                const DWORD error = GetLastError();
-                return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                return result.Kind == Platform::FileErrorKind::NotFound
                            ? AssetReadStatus::FileNotFound : AssetReadStatus::OpenFailed;
             }
-            if ((attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
-            {
-                return AssetReadStatus::OpenFailed;
-            }
-            size = (static_cast<uint64_t>(attributes.nFileSizeHigh) << 32) | attributes.nFileSizeLow;
-            lastWriteTime = (static_cast<uint64_t>(attributes.ftLastWriteTime.dwHighDateTime) << 32) |
-                            attributes.ftLastWriteTime.dwLowDateTime;
+            size = info.Size;
+            lastWriteTime = info.LastWriteTime;
             return AssetReadStatus::Success;
+        }
+
+        struct VerificationState
+        {
+            Thread::Mutex Mutex;
+            Thread::ConditionVariable Condition;
+            uint64_t Hash = 0;
+            bool bSubmitted = false;
+            bool bDone = false;
+        };
+
+        uint64_t ComputeVerificationHash(AssetBlob blob)
+        {
+            const auto compute = [blob = std::move(blob)]
+            {
+                return HashAssetPayloadForVerify(blob.GetData(), blob.GetSize());
+            };
+            if (Thread::Thread::GetCurrentThreadId() != MainThreadId)
+            {
+                return compute();
+            }
+            // ワーカーが 1 本だけのときは、ログ出力の常駐タスクで埋まることがある。
+            auto& jobs = Thread::JobSystem::Get();
+            if (!jobs.IsAcceptingTasks() || jobs.GetWorkerThreadCount() < 2)
+            {
+                return compute();
+            }
+
+            const auto state = Container::MakeShared<VerificationState>();
+            const auto task = Thread::Task::Create([state, compute]
+            {
+                // キューへの追加後に例外が出た場合は、呼び出し側だけが計算する。
+                {
+                    Thread::ScopedLock lock(state->Mutex);
+                    if (!state->bSubmitted)
+                    {
+                        return;
+                    }
+                }
+                const uint64_t hash = compute();
+                {
+                    Thread::ScopedLock lock(state->Mutex);
+                    state->Hash = hash;
+                    state->bDone = true;
+                }
+                state->Condition.NotifyOne();
+            });
+
+            Thread::ScopedLock lock(state->Mutex);
+            try
+            {
+                state->bSubmitted = jobs.SubmitTask(task);
+            }
+            catch (...)
+            {
+                return compute();
+            }
+            if (!state->bSubmitted)
+            {
+                return compute();
+            }
+
+            const auto done = [state] { return state->bDone; };
+            if (!state->Condition.WaitFor(state->Mutex, VerificationWaitLimit, done))
+            {
+                // 終了処理で先に取り消されたタスクも結果を返さない。
+                if (task->Cancel() || task->IsCanceled())
+                {
+                    return compute();
+                }
+                state->Condition.Wait(state->Mutex, done);
+            }
+            return state->Hash;
         }
 
         size_t GetVerificationBucket(const PackageIndexEntry& entry, size_t bucketCount)
@@ -316,7 +375,9 @@ namespace NorvesLib::Core::Asset
                 Thread::ScopedLock lock(verification.Mutex);
                 if (verifyMode == AssetVerifyMode::Full || !verification.bVerified)
                 {
-                    if (HashAssetPayloadForVerify(data, result.Blob.GetSize()) != result.Entry.PayloadHash)
+                    // 全ワーカーがこのエントリのロックを待っても、上限を過ぎれば
+                    // メインスレッドが未着手のタスクを取り消して自分で計算する。
+                    if (ComputeVerificationHash(result.Blob) != result.Entry.PayloadHash)
                     {
                         verification.bVerified = false;
                         result.Blob = AssetBlob::Invalid();
