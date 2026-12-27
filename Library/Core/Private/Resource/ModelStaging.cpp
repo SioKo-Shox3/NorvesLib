@@ -520,9 +520,33 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
     }
     namespace
     {
+        bool CreatePreparedMaterialTexture(Rendering::TextureResources& textures,
+                                           const Rendering::PreparedTextureAsset& prepared,
+                                           Rendering::TextureHandle& outTexture, const char* role, uint32_t requestId,
+                                           VariableArray<TSharedPtr<const void>>& owners,
+                                           bool* outNormalTwoChannel = nullptr)
+        {
+            TSharedPtr<const void> owner;
+            if (!textures.CreateMaterialTexture(prepared, outTexture, owner, role, requestId))
+            {
+                return false;
+            }
+            if (owner)
+            {
+                owners.push_back(std::move(owner));
+            }
+            if (outNormalTwoChannel)
+            {
+                // VT のミップテイルが常駐するまでは GPU 画像を取得できないため、クック済みの形式で判定する。
+                *outNormalTwoChannel = prepared.Payload->Texture.PixelFormat == Asset::CookedTexturePixelFormat::BC5;
+            }
+            return true;
+        }
+
         bool CreateTextureFromStagedData(Rendering::TextureResources &textures, const StagedTextureData &stagedTexture,
                                          Rendering::TextureHandle &outTexture, const char *role, uint32_t requestId,
-                                         VariableArray<TSharedPtr<const void>> &owners)
+                                         VariableArray<TSharedPtr<const void>>& owners,
+                                         bool* outNormalTwoChannel = nullptr)
         {
             if (!stagedTexture.HasData())
             {
@@ -531,22 +555,8 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
 
             if (stagedTexture.HasPreparedTexture())
             {
-                if (!textures.IsPreparedTextureAssetCurrent(stagedTexture.PreparedTexture))
-                {
-                    return false;
-                }
-
-                Rendering::TextureHandle textureHandle = textures.FinalizePreparedTextureAsset(
-                    stagedTexture.PreparedTexture,
-                    role,
-                    requestId);
-                if (!textureHandle.IsValid())
-                {
-                    return false;
-                }
-
-                outTexture = textureHandle;
-                return true;
+                return CreatePreparedMaterialTexture(textures, stagedTexture.PreparedTexture, outTexture, role,
+                                                     requestId, owners, outNormalTwoChannel);
             }
 
             if (!stagedTexture.HasLoosePixelData())
@@ -554,15 +564,25 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 return false;
             }
 
-            return CreateTextureFromPixels(textures, stagedTexture.DebugName, stagedTexture.Width, stagedTexture.Height,
-                                           stagedTexture.Format, stagedTexture.PixelData.data(),
-                                           stagedTexture.PixelData.size(), outTexture, owners);
+            if (!CreateTextureFromPixels(textures, stagedTexture.DebugName, stagedTexture.Width, stagedTexture.Height,
+                                         stagedTexture.Format, stagedTexture.PixelData.data(),
+                                         stagedTexture.PixelData.size(), outTexture, owners))
+            {
+                return false;
+            }
+            if (outNormalTwoChannel)
+            {
+                const auto normal = textures.GetRHITexturePtr(outTexture);
+                *outNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
+            }
+            return true;
         }
 
         bool CreateStandardTextureFromReference(Rendering::TextureResources &textures,
                                                 const TextureReference &textureReference, const String &debugName,
                                                 Rendering::TextureHandle &outTexture, const char *role,
-                                                uint32_t requestId, VariableArray<TSharedPtr<const void>> &owners)
+                                                uint32_t requestId, VariableArray<TSharedPtr<const void>>& owners,
+                                                bool* outNormalTwoChannel = nullptr)
         {
             if (!textureReference.HasReference())
             {
@@ -579,22 +599,8 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
 
                 if (prepared.Status == Rendering::PreparedTextureAssetStatus::CookedReady)
                 {
-                    if (!textures.IsPreparedTextureAssetCurrent(prepared))
-                    {
-                        return false;
-                    }
-
-                    Rendering::TextureHandle textureHandle = textures.FinalizePreparedTextureAsset(
-                        prepared,
-                        role,
-                        requestId);
-                    if (!textureHandle.IsValid())
-                    {
-                        return false;
-                    }
-
-                    outTexture = textureHandle;
-                    return true;
+                    return CreatePreparedMaterialTexture(textures, prepared, outTexture, role, requestId, owners,
+                                                         outNormalTwoChannel);
                 }
 
                 if (!ShouldUseLooseFallbackForPreparedStatus(prepared.Status))
@@ -609,7 +615,8 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 return false;
             }
 
-            return CreateTextureFromStagedData(textures, looseFallback, outTexture, role, requestId, owners);
+            return CreateTextureFromStagedData(textures, looseFallback, outTexture, role, requestId, owners,
+                                               outNormalTwoChannel);
         }
 
         bool CreateArmTexturesFromReference(Rendering::TextureResources &textures,
@@ -650,8 +657,8 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                         prepared.Payload->Texture.PixelFormat == Asset::CookedTexturePixelFormat::BC7 &&
                         prepared.Payload->Texture.StoredColorSpace == Asset::CookedTextureColorSpace::Linear)
                     {
-                        outORMTexture = textures.FinalizePreparedTextureAsset(prepared, role, requestId);
-                        return outORMTexture.IsValid();
+                        return CreatePreparedMaterialTexture(textures, prepared, outORMTexture, role,
+                                                             requestId, owners);
                     }
 
                     Rendering::PreparedCookedTextureMip0RGBA8UNormLinearSplit split;
@@ -832,11 +839,10 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                 {
                     continue;
                 }
-                StagedTextureData staged;
-                staged.PreparedTexture = prepared[i];
-                staged.bHasPreparedTexture = true;
-                if (!CreateTextureFromStagedData(textures, staged, *standard[i], role, requestId,
-                                                 material.TextureOwners))
+                const bool bNormal = static_cast<ImportedTextureRole>(i) == ImportedTextureRole::Normal;
+                if (!CreatePreparedMaterialTexture(textures, prepared[i], *standard[i], role, requestId,
+                                                   material.TextureOwners,
+                                                   bNormal ? &material.bNormalTwoChannel : nullptr))
                 {
                     reason = "imported_opaque: texture_finalize role=";
                     reason += roles[i];
@@ -954,10 +960,11 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
             bNormalFinalizeSuccess =
                 staging.NormalTexture.HasData()
                     ? CreateTextureFromStagedData(resources.Textures, staging.NormalTexture, material.NormalTexture,
-                                                  role, requestId, material.TextureOwners)
+                                                  role, requestId, material.TextureOwners, &material.bNormalTwoChannel)
                     : CreateStandardTextureFromReference(resources.Textures, staging.TextureReferences.Normal,
                                                          staging.DebugName + "_Normal", material.NormalTexture, role,
-                                                         requestId, material.TextureOwners);
+                                                         requestId, material.TextureOwners,
+                                                         &material.bNormalTwoChannel);
             if (staging.AOTexture.HasData() ||
                 staging.RoughnessTexture.HasData() ||
                 staging.MetallicTexture.HasData())
@@ -999,12 +1006,6 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         if (!bTextureFinalizeSuccess)
         {
             return Rendering::ModelHandle::Invalid();
-        }
-
-        if (material.NormalTexture.IsValid())
-        {
-            const auto normal = resources.Textures.GetRHITexturePtr(material.NormalTexture);
-            material.bNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
         }
 
         Rendering::MegaGeometry::MegaMeshCreateInfo createInfo;
