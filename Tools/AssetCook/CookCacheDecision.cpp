@@ -11,6 +11,7 @@
 #include "MeshCooker.h"
 #include "VideoCooker.h"
 #include "Asset/AssetPath.h"
+#include "Asset/CookedAudioFormat.h"
 #include <charconv>
 #include <algorithm>
 #include <cstring>
@@ -238,6 +239,10 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
+            }
+            else if (primary.Kind == AssetKind::Audio && r.Format == CookedAudioFormatV1::ManifestFormatPcm16)
+            {
+                primary.CookedVersion = CookedAudioFormatV1::VersionMajor;
             }
             else if (primary.Kind == AssetKind::Video)
             {
