@@ -20441,3 +20441,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確かめ。取り込んだ後のコードで、タスクの verify のビルド（Debug の AssetCook と Game）が終了コード 0（`.harness/runs/20261227-141236/verify-6-G14-GR127-VIDEO-COOK.txt`）。
 - Next: G14-GR127-VIDEO-RUNTIME。
 - Notes: 取り込んだ後のコードでは cook を実行していない。wine での cook の記録は、反復 4 と 5 の取り込み前のコードのもの。
+- U1 AssetKind::Video と manifest の動画の metadata を読み書きできるようにする: 着地(直し 0 回)
+- U2 NVVID v0 の形式の定義と読み込みを Core に足す: 着地(直し 0 回)
+- U3 IVF を NVVID に詰める VideoCooker と cooker の版を足す: 着地(直し 0 回)
+- U4 AssetCook の単体の cook に --kind video を足す: 着地(直し 0 回)
+- U5 一括 cook(--asset-set)で video を扱い、タスクの verify を通す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 4、完了）
+- Done: `AssetKind::Video`（10）と manifest の動画の metadata（frame_count・fps_numerator・fps_denominator・fps・duration）、cook 済みの形式 NVVID v0（`CookedVideoFormat.h`・`CookedVideoLoader.cpp`）、IVF を詰める `VideoCooker`、`AssetCook --kind video --format nvvid.v0.av1.yuv420p10 --entry-type Vid0`（任意で `--audio-logical`・`--audio-offset-us`）、`--asset-set` の spec 版 2 の `video`（任意の欄 `audio_path`・`audio_offset_us`）を足した。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、64×64・10 枚の合成の IVF が cook でき、入力を 1 バイト変えると source_hash が変わり、途中で切れた IVF・識別子の違い・AV1 以外・0 枚などは終了コード 1 になることを確かめた（同じ場所の `wine-cook-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。範囲読みは、先頭 256 バイトを `TryGetCookedVideoIndexSize` に渡して索引までの長さを得て、`ParseCookedVideoIndex` で索引を読み、`CookedVideoInfo::TryGetFrameRange` で連続するフレームの位置と長さを得る。この経路ではペイロードのハッシュを調べないので、実際のファイルの長さと `Info.FileSize` は呼ぶ側で比べる。
+- Notes: 採った判断: 受け付けるのは一定のフレームレートの IVF だけ（それ以外は理由を出して終了コード 1）。索引の pts はコマ番号で 0 から始まる。音声の論理パスは 128 バイトまで、音声のずれはマイクロ秒で前後 1 時間まで（正で音声が遅れる）。AV1 の中身は検査せず、キーフレームの印は OBU の見出しだけから付け、先頭のフレームがキーフレームと確かめられないときは警告だけを出す（デコードの検査は G14-GR127-DAV1D）。
+- Notes: 動いて確かめていないこと: `--asset-set` での動画の cook と 2 回目に飛ばす判定は、wine では出力先の排他の段階で止まるので、コードの経路を追って確かめただけ。破損した NVVID（ハッシュの不一致・索引の範囲外・未知の版・EndianMarker の違い）を断る処理も、試験を作らない決まりなのでコードの読み合わせとビルドまで。`NvvidFormatTest`・`AssetCookVideoSmoke` は同じ決まりで作っていない。`Docs/Architecture/AssetCookWorkflow.md` は paths の外なので、動画の説明を足していない。
+- U7 先頭のフレームのキーフレームの印を、判定の結果どおりに記録する: 着地(直し 0 回)
+- U6 動画の単体の cook が、ほかのアセットの出力を上書きしないようにする: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 3 つとも直した。(1) 動画の単体の cook は、書き出す前に既存の manifest を読み、`--out` と `--manifest` が、登録済みの別のアセットの package・入力・互いのどれかと重なると、日本語の理由を出して終了コード 1 で終わる。このとき package と manifest は書き換えない。(2) 索引のキーフレームの印は、先頭も含めて AV1 の見出しで確かめられたフレームだけに付け、印の無い先頭も読み込めるようにした。出力のバイトが変わるので cooker の版 `CookerRevisions::Video` を 4 に上げた。(3) 成功の 1 行を日本語にした（`package=` などのキーは同じ）。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-5-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、出力先の重なりなど 13 場面（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt`）と、印の並び 6 通り（`wine-keyframe-G14-GR127-VIDEO-COOK-U7.txt`）が期待どおりだった。どちらも同じ場所にあり、2 つの変更を別々の作業ツリーで確かめた記録。両方を合わせた後はビルドだけを回した。
+- Next: G14-GR127-VIDEO-RUNTIME。先頭のフレームの `bKeyframe` が false の動画もあるので、再生の開始は印の有無によらず先頭のフレームから行う。
+- Notes: 動画の `--out` と `--manifest` は、ローカルドライブの ASCII のパスだけを受け付けるようになった（`nvmesh.v1` のモデルの cook と同じ検査を使うため）。
+- Notes: 要起票: 動画以外の単体の cook は、別のアセットの package を上書きしても成功する。手順: `--kind audio` で `Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・同じ `--manifest` で続けて焼くと、2 回とも終了コード 0 で、manifest の 2 行が同じ `sample.nvpkg` を指し、中身は 2 本目だけになる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13）。
+
+- G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
+- G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
+- G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
