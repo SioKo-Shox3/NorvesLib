@@ -1,5 +1,6 @@
 ﻿#include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
+#include <utility>
 
 namespace NorvesLib::RHI
 {
@@ -81,7 +82,7 @@ namespace NorvesLib::RHI
             resource.LastUsedSerial = m_CurrentSerial;
             auto& resources = m_RTPool[resource.TextureKey];
             size_t& insertPosition = insertPositions[resource.TextureKey];
-            resources.insert(resources.begin() + static_cast<ptrdiff_t>(insertPosition), resource);
+            resources.insert(resources.begin() + static_cast<ptrdiff_t>(insertPosition), std::move(resource));
             ++insertPosition;
         }
 
@@ -89,7 +90,7 @@ namespace NorvesLib::RHI
         {
             resource.LastUsedFrameSlot = m_CurrentFrameSlot;
             resource.LastUsedSerial = m_CurrentSerial;
-            m_BufferPool[resource.BufferKeyValue].push_back(resource);
+            m_BufferPool[resource.BufferKeyValue].push_back(std::move(resource));
         }
 
         m_UsedRenderTargets.clear();
@@ -97,6 +98,22 @@ namespace NorvesLib::RHI
     }
 
     ITexture* TransientResourcePool::AcquireTexture(const TextureDesc& desc)
+    {
+        const auto* allocation = AcquireTextureAllocation(desc);
+        return allocation ? allocation->Texture : nullptr;
+    }
+
+    TexturePtr TransientResourcePool::AcquireTextureShared(const TextureDesc& desc)
+    {
+        const auto* allocation = AcquireTextureAllocation(desc);
+        if (!allocation)
+        {
+            return nullptr;
+        }
+        return allocation->Owner ? allocation->Owner : TexturePtr(allocation->Texture, [](ITexture*) {});
+    }
+
+    const TextureAllocation* TransientResourcePool::AcquireTextureAllocation(const TextureDesc& desc)
     {
         if (!m_bInitialized || !m_Allocator)
         {
@@ -115,11 +132,9 @@ namespace NorvesLib::RHI
                     resourceIt->LastUsedSerial < m_CurrentSerial &&
                     resourceIt->Texture.IsValid())
                 {
-                    PooledResource<ITexture> resource = *resourceIt;
+                    m_UsedRenderTargets.push_back(std::move(*resourceIt));
                     resources.erase(resourceIt);
-                    ITexture* texture = resource.Texture.Texture;
-                    m_UsedRenderTargets.push_back(resource);
-                    return texture;
+                    return &m_UsedRenderTargets.back().Texture;
                 }
             }
         }
@@ -137,11 +152,11 @@ namespace NorvesLib::RHI
 
         PooledResource<ITexture> resource;
         resource.Resource = allocation.Texture;
-        resource.Texture = allocation;
         resource.TextureKey = key;
         resource.Size = allocation.Size;
-        m_UsedRenderTargets.push_back(resource);
-        return allocation.Texture;
+        resource.Texture = std::move(allocation);
+        m_UsedRenderTargets.push_back(std::move(resource));
+        return &m_UsedRenderTargets.back().Texture;
     }
 
     ITexture* TransientResourcePool::AcquireRenderTarget(uint32_t width, uint32_t height, Format format, const char* debugName)
@@ -157,6 +172,22 @@ namespace NorvesLib::RHI
     }
 
     IBuffer* TransientResourcePool::AcquireBuffer(uint64_t size, ResourceUsage usage, const char* debugName)
+    {
+        const auto* allocation = AcquireBufferAllocation(size, usage, debugName);
+        return allocation ? allocation->Buffer : nullptr;
+    }
+
+    BufferPtr TransientResourcePool::AcquireBufferShared(uint64_t size, ResourceUsage usage, const char* debugName)
+    {
+        const auto* allocation = AcquireBufferAllocation(size, usage, debugName);
+        if (!allocation)
+        {
+            return nullptr;
+        }
+        return allocation->Owner ? allocation->Owner : BufferPtr(allocation->Buffer, [](IBuffer*) {});
+    }
+
+    const BufferAllocation* TransientResourcePool::AcquireBufferAllocation(uint64_t size, ResourceUsage usage, const char* debugName)
     {
         if (!m_bInitialized || !m_Allocator)
         {
@@ -178,11 +209,9 @@ namespace NorvesLib::RHI
                     resourceIt->LastUsedSerial < m_CurrentSerial &&
                     resourceIt->Buffer.IsValid())
                 {
-                    PooledResource<IBuffer> resource = *resourceIt;
+                    m_UsedBuffers.push_back(std::move(*resourceIt));
                     resources.erase(resourceIt);
-                    IBuffer* buffer = resource.Buffer.Buffer;
-                    m_UsedBuffers.push_back(resource);
-                    return buffer;
+                    return &m_UsedBuffers.back().Buffer;
                 }
             }
         }
@@ -201,11 +230,11 @@ namespace NorvesLib::RHI
 
         PooledResource<IBuffer> resource;
         resource.Resource = allocation.Buffer;
-        resource.Buffer = allocation;
         resource.BufferKeyValue = key;
         resource.Size = static_cast<size_t>(allocation.Size);
-        m_UsedBuffers.push_back(resource);
-        return allocation.Buffer;
+        resource.Buffer = std::move(allocation);
+        m_UsedBuffers.push_back(std::move(resource));
+        return &m_UsedBuffers.back().Buffer;
     }
 
     void TransientResourcePool::Trim()
@@ -252,6 +281,54 @@ namespace NorvesLib::RHI
                 ++it;
             }
         }
+    }
+
+    size_t TransientResourcePool::TrimUnused(uint64_t unusedFrameCount)
+    {
+        if (!m_Allocator)
+        {
+            return 0;
+        }
+
+        if (unusedFrameCount <= m_FramesInFlight)
+        {
+            unusedFrameCount = static_cast<uint64_t>(m_FramesInFlight) + 1;
+        }
+
+        size_t released = 0;
+        const auto trimPool = [this, unusedFrameCount, &released](auto& pool, auto freeResource)
+        {
+            for (auto it = pool.begin(); it != pool.end();)
+            {
+                auto& resources = it->second;
+                for (auto resource = resources.begin(); resource != resources.end();)
+                {
+                    if (m_CurrentSerial - resource->LastUsedSerial >= unusedFrameCount)
+                    {
+                        freeResource(*resource);
+                        resource = resources.erase(resource);
+                        ++released;
+                    }
+                    else
+                    {
+                        ++resource;
+                    }
+                }
+
+                if (resources.empty())
+                {
+                    it = pool.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        };
+
+        trimPool(m_RTPool, [this](auto& resource) { m_Allocator->FreeTexture(resource.Texture); });
+        trimPool(m_BufferPool, [this](auto& resource) { m_Allocator->FreeBuffer(resource.Buffer); });
+        return released;
     }
 
     void TransientResourcePool::ReleaseAll()

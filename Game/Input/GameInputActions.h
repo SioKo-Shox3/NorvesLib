@@ -17,6 +17,9 @@ namespace Game::InputActions
     inline constexpr auto Jump="Jump"_id;
     inline constexpr auto Sniff="Sniff"_id;
     inline constexpr auto Interact="Interact"_id;
+    inline constexpr auto Map="Map"_id;
     inline constexpr auto Confirm="Confirm"_id;
     inline constexpr auto Cancel="Cancel"_id;
+    inline constexpr auto CutsceneSkip="CutsceneSkip"_id;
+    inline constexpr auto CutscenePause="CutscenePause"_id;
 }

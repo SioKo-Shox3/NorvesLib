@@ -3,6 +3,7 @@
 #include "Asset/CookedMeshFormat.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Rendering/MeshVertexExtra.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,7 +41,7 @@ namespace NorvesLib::Tools::AssetCook
     };
 
     // 三角形リストのメッシュから、NVMESH v1 の LOD の階層を作る。
-    //   1. 位置・法線・UV が同じ頂点を溶接し、縮退した三角形を除く。
+    //   1. 位置・法線・UV が同じ頂点を溶接し、縮退した三角形を除く。拡張がある場合は拡張の値も一致した頂点を溶接する。
     //   2. 128 三角形・128 頂点以下のクラスタに分ける(段 0。誤差 0)。
     //   3. 約 4 クラスタずつ隣接でグループにし、グループの境界の頂点を固定して、法線・UV を保つ簡略化で
     //      三角形を半分にし、再びクラスタに分ける。これを根まで繰り返す。
@@ -55,6 +56,9 @@ namespace NorvesLib::Tools::AssetCook
     //      ラスタの段がフォールバックの段(影・RT が使う)より粗くならないので、両者の面のずれによる自己遮蔽が出ない。
     //   7. bLockOpenBoundary（既定 false）が真なら、メッシュの開いた外周の頂点をどの段でも動かさない。区画に分けて
     //      別々に焼いた地形のように、隣のメッシュと外周の頂点を共有するとき、段の違う区画の間に割れ目を作らない。
+    //   8. vertexExtras（既定 nullptr）は頂点数（vertexCount）と同じ要素数を持つ。指定した場合は溶接の比較に拡張の頂点も含め、
+    //      接線・色・UV1 の違う頂点を一つにしない。Output.VertexExtras に出力の頂点と同じ並びで写す。
+    //      簡略化の選び方と誤差には拡張の値を使わない。
     // 結果のクラスタ・インデックスは、クラスタごとに自分の頂点の範囲(最大 128 頂点)を持つ。
     [[nodiscard]] bool BakeMeshLodDag(const Core::Asset::CookedMeshVertex* vertices,
                                       size_t vertexCount,
@@ -65,5 +69,6 @@ namespace NorvesLib::Tools::AssetCook
                                       uint32_t fallbackMinTriangles = 0,
                                       uint32_t rootMaxClusters = 0,
                                       uint32_t rootMinTriangles = 0,
-                                      bool bLockOpenBoundary = false);
+                                      bool bLockOpenBoundary = false,
+                                      const Core::Rendering::MeshVertexExtra* vertexExtras = nullptr);
 }

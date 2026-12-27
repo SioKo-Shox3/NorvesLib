@@ -4,6 +4,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    struct AovExportOptions;
     struct CapturedFrame;
 
     /**
@@ -36,10 +37,14 @@ namespace NorvesLib::Core::Rendering
      *   <名前>.aov.terrain_id.pfm         … 1 チャンネル。画素の三角形が地形の面の材質なら 1、ほかの物なら 0（解決が面の法線と
      *                                       同じフレームに書いた値。空は 0、解決が書いていない画素は 255）
      *   <名前>.aov.json          … 大きさ・フレーム番号・各画像の意味（面の法線と地形の印は書いたフレームの番号と印）・カメラ（位置・向き・画角）
+     * pExportOptions が項目を頼んでいれば、PFM の後に WriteAovExportFiles（AovExport.h）でメートルの深度・ビュー空間の法線・
+     * 空のマスクの EXR と深度・法線の PNG（<名前>.export.*）を書き、aov.json に export 節（項目・写像・近遠・書いたファイル）を足す。
+     * pExportOptions の bValid が false（引数の打ち間違い）なら false を返す。nullptr か何も頼んでいないときの出力は書き出しが無いときと同じ。
      * 撮影の起動引数（--capture-aov）のための開発ビルドの機能で、開発ビルドでないときは何も書かず false を返す。
      * @return AOV が読み出せていて、対応する形式で、すべて書けたら true
      */
-    bool SaveCapturedAov(const CapturedFrame& frame, const Container::String& pngPath);
+    bool SaveCapturedAov(const CapturedFrame& frame, const Container::String& pngPath,
+                         const AovExportOptions* pExportOptions = nullptr);
 
     /**
      * @brief 撮影で同じフレームから読み出した大気の書き出し（--atmosphere-dump）と、そのフレームの空の LUT・前計算の表を書き出す

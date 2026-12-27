@@ -12,10 +12,13 @@ namespace NorvesLib::Core::Asset
 
         inline constexpr uint16_t VersionMajor = 0;
         inline constexpr uint16_t VersionMinor = 0;
+        inline constexpr uint16_t VersionMinorVertexExtra = 1;
+        inline constexpr uint32_t HeaderFlagVertexExtra = 1u;
         inline constexpr uint32_t EndianMarker = 0x01020304u;
 
         inline constexpr size_t HeaderSize = 256;
         inline constexpr size_t VertexRecordSize = 32;
+        inline constexpr size_t ExtraVertexRecordSize = 16;
         inline constexpr size_t SubmeshRecordSize = 64;
         inline constexpr size_t MaterialRecordSize = 64;
         inline constexpr size_t ClusterRecordSize = 80;
@@ -74,8 +77,12 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t ClusterMaxVertices = 204;
             inline constexpr size_t ClusterSettingsFlags = 208;
             inline constexpr size_t Flags = 212;
-            inline constexpr size_t Reserved0 = 216;
-            inline constexpr size_t Reserved1 = 224;
+            // minor 1 だけ Flags の bit 0 が立ち、216/224 は拡張頂点の節の位置とバイト数を示す。
+            // 節の並びは vertex → extra vertex → index。minor 0 では両方とも予約領域で 0。
+            inline constexpr size_t ExtraVertexOffset = 216;
+            inline constexpr size_t ExtraVertexSize = 224;
+            inline constexpr size_t Reserved0 = ExtraVertexOffset;
+            inline constexpr size_t Reserved1 = ExtraVertexSize;
             inline constexpr size_t Reserved2 = 232;
             inline constexpr size_t Reserved3 = 240;
             inline constexpr size_t Reserved4 = 248;

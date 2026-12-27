@@ -5,6 +5,11 @@ layout(location = 0) out vec4 outColor;
 
 layout(set = 0, binding = 0) uniform sampler2D inputTexture;
 
+layout(std140, set = 0, binding = 1) uniform UpscaleParams
+{
+    uint bHdr;
+} params;
+
 vec4 SampleCatmullRom(sampler2D tex, vec2 uv)
 {
     vec2 textureSizeF = vec2(textureSize(tex, 0));
@@ -36,6 +41,22 @@ vec4 SampleCatmullRom(sampler2D tex, vec2 uv)
     result += texture(tex, vec2(texPos0.x, texPos3.y)) * w0.x * w3.y;
     result += texture(tex, vec2(texPos12.x, texPos3.y)) * w12.x * w3.y;
     result += texture(tex, vec2(texPos3.x, texPos3.y)) * w3.x * w3.y;
+
+    if (params.bHdr != 0u)
+    {
+        // 外側の負の重みで、中心の 4 画素にない明暗が生じるのを防ぐ。
+        ivec2 base = ivec2(texPos1 - 0.5);
+        ivec2 last = ivec2(textureSizeF) - 1;
+        ivec2 p0 = clamp(base, ivec2(0), last);
+        ivec2 p1 = clamp(base + 1, ivec2(0), last);
+        vec4 c00 = texelFetch(tex, p0, 0);
+        vec4 c10 = texelFetch(tex, ivec2(p1.x, p0.y), 0);
+        vec4 c01 = texelFetch(tex, ivec2(p0.x, p1.y), 0);
+        vec4 c11 = texelFetch(tex, p1, 0);
+        vec4 lower = min(min(c00, c10), min(c01, c11));
+        vec4 upper = max(max(c00, c10), max(c01, c11));
+        result = clamp(result, lower, upper);
+    }
     return result;
 }
 

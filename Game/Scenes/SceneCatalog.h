@@ -7,6 +7,7 @@
 // （Scripts/CaptureScene.ps1）が、ここの定義を共通の参照元にする。
 // シーンを足すときは kSceneCatalog に1件足し、GameModeIds.h に GameMode の ID を、
 // GameApplicationHandler の CreateGameModeStateMachine に GameMode の登録を足す。
+// カードに出さない検証用シーンは kSceneCatalog の外に定義し、FindScene で一覧の検索後に照合する。
 // 文字列は UTF-8 の固定の文字列で、実行中に書き換えない。
 // ---------------------------------------------------------------------------
 
@@ -280,6 +281,9 @@ namespace Game::Scenes
     /// 負荷シーン mega-stress の id。シーンの一覧に載るのは開発ビルドだけ
     inline constexpr const char *kMegaStressSceneId = "mega-stress";
 
+    /// 資産の確認用シーンの id。シーンの一覧に載るのは開発ビルドだけ
+    inline constexpr const char *kAssetPreviewSceneId = "asset-preview";
+
 #if NORVES_BUILD_DEVELOPMENT
     /// 512 m 四方、原点 (0,0,0) の草原。生成式の谷は z/512 = 0.52 + 0.085 t (1.5 - 0.5 t²)、t = 2x/512 - 1。
     /// 尾根は谷から -Z へ約 102 m。高さは seed 89021 の生成式と 16bit 量子化から求めた固定値[m]。
@@ -339,6 +343,17 @@ namespace Game::Scenes
         "Assets/AssetSets/MegaStressMeshes.json",
         "Assets/Models/boulder_01_4k.gltf/boulder_01_4k.gltf",
         "Assets/Models/Cottage_Clean/Cottage_Clean.gltf",
+    };
+
+    inline constexpr SceneViewDescriptor kAssetPreviewViews[] = {
+        // +Z 側から資産の正面を見る既定の視点（画面の右が +X）
+        {"front", SceneViewKind::FreePose, 180.0f, -8.0f, 0.0f, {0.0f, 1.4f, 6.0f}},
+        // +X 側から列の端と資産の横顔を見る視点
+        {"side", SceneViewKind::FreePose, 90.0f, -8.0f, 0.0f, {6.0f, 1.4f, 0.0f}},
+        // 列の中央の資産へ寄って見る視点
+        {"close", SceneViewKind::FreePose, 180.0f, -12.0f, 0.0f, {0.0f, 1.0f, 2.5f}},
+        // 真上から格子と並びを見下ろす視点（画面の右が +X、上が -Z）
+        {"top", SceneViewKind::FreePose, 180.0f, -89.0f, 0.0f, {0.0f, 12.0f, 0.0f}},
     };
 #endif
 
@@ -474,10 +489,50 @@ namespace Game::Scenes
             nullptr,
             nullptr,
         },
+        {
+            kAssetPreviewSceneId,
+            "資産の確認",
+            "取り込んだ静的モデルと骨格つきの資産を論理パスで床に並べ、クリップ名を指定して再生する確認用シーン。--asset-preview-model・--asset-preview-skeletal・--asset-preview-clip・--asset-preview-time で選ぶ。開発ビルドだけ。",
+            "Assets/Textures/Launcher/sandbox.png",
+            "front",
+            Game::GameModes::AssetPreview,
+            kAssetPreviewViews,
+            sizeof(kAssetPreviewViews) / sizeof(kAssetPreviewViews[0]),
+            nullptr,
+            0,
+            nullptr,
+            nullptr,
+        },
 #endif
     };
 
     inline constexpr std::size_t kSceneCatalogCount = sizeof(kSceneCatalog) / sizeof(kSceneCatalog[0]);
+
+#if NORVES_BUILD_DEVELOPMENT
+    // UI の確認には起動時に Canvas が必要なため、ランチャーのカードには載せない。
+    using NorvesLib::Core::literals::operator""_id;
+    inline constexpr const char* kUiGallerySceneId = "ui-gallery";
+    inline constexpr NorvesLib::Core::GameMode::GameModeId kUiGalleryModeId = "UiGallery"_id;
+
+    inline constexpr SceneViewDescriptor kUiGalleryViews[] = {
+        {"screen", SceneViewKind::SceneDefault, 0.0f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}},
+    };
+
+    inline constexpr SceneDescriptor kUiGalleryScene = {
+        kUiGallerySceneId,
+        "UI ギャラリー",
+        "起動引数で画面と倍率を指定して、UI の配置を確認する。",
+        nullptr,
+        nullptr,
+        kUiGalleryModeId,
+        kUiGalleryViews,
+        sizeof(kUiGalleryViews) / sizeof(kUiGalleryViews[0]),
+        nullptr,
+        0,
+        nullptr,
+        nullptr,
+    };
+#endif
 
     /// --scene=<id> で直接入る、カードの無い「シーン」の id。ランチャーそのもの（引数なしの起動で入る）
     inline constexpr const char *kLauncherSceneId = "launcher";
@@ -510,6 +565,12 @@ namespace Game::Scenes
                 return &kSceneCatalog[index];
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (SceneTextEquals(kUiGalleryScene.Id, id))
+        {
+            return &kUiGalleryScene;
+        }
+#endif
         return nullptr;
     }
 

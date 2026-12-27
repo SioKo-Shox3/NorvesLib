@@ -1,74 +1,20 @@
-﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの生成。
+﻿// ラスタのIBLとパストレーサーが共有するsplit-sum DFG LUTの読み込みと生成。
 #include "Rendering/DfgLut.h"
 
-#include "Container/Containers.h"
+#include "Debug/StartupProfile.h"
+#include "Container/VariableArray.h"
+#include "Engine/NorvesEngine.h"
+#include "Logging/LogMacros.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace NorvesLib::Core::Rendering
 {
-    uint16_t FloatToHalfRne(float value)
-    {
-        union
-        {
-            float f;
-            uint32_t u;
-        } conv;
-        conv.f = value;
-        uint32_t f32 = conv.u;
-
-        const uint16_t sign = static_cast<uint16_t>((f32 >> 16u) & 0x8000u);
-        const uint32_t exponentBits = (f32 >> 23u) & 0xFFu;
-        const uint32_t mantissa = f32 & 0x007FFFFFu;
-        if (exponentBits == 0xFFu)
-        {
-            return mantissa == 0u ? sign | 0x7C00u : 0x7E00u;
-        }
-
-        const int32_t exponent = static_cast<int32_t>(exponentBits) - 127;
-        if (exponent > 15)
-        {
-            return sign | 0x7C00u;
-        }
-        if (exponent >= -14)
-        {
-            uint32_t roundedMantissa = mantissa;
-            const uint32_t truncated = roundedMantissa >> 13u;
-            const uint32_t remainder = roundedMantissa & 0x1FFFu;
-            const bool bRoundUp = remainder > 0x1000u ||
-                                   (remainder == 0x1000u && (truncated & 1u) != 0u);
-            roundedMantissa = truncated + (bRoundUp ? 1u : 0u);
-            int32_t roundedExponent = exponent;
-            if (roundedMantissa >= 0x400u)
-            {
-                roundedMantissa = 0u;
-                ++roundedExponent;
-            }
-            if (roundedExponent > 15)
-            {
-                return sign | 0x7C00u;
-            }
-            return sign |
-                   static_cast<uint16_t>((roundedExponent + 15) << 10u) |
-                   static_cast<uint16_t>(roundedMantissa);
-        }
-        if (exponent >= -25)
-        {
-            const uint32_t normalizedMantissa = mantissa | 0x00800000u;
-            const uint32_t shift = static_cast<uint32_t>(-exponent - 1);
-            const uint32_t truncated = normalizedMantissa >> shift;
-            const uint32_t remainderMask = (1u << shift) - 1u;
-            const uint32_t remainder = normalizedMantissa & remainderMask;
-            const uint32_t halfway = 1u << (shift - 1u);
-            const bool bRoundUp = remainder > halfway ||
-                                   (remainder == halfway && (truncated & 1u) != 0u);
-            return sign | static_cast<uint16_t>(truncated + (bRoundUp ? 1u : 0u));
-        }
-        return sign;
-    }
-
-    namespace
+    namespace Detail
     {
         void BuildDfgLutHalfData(uint16_t* outData)
         {
@@ -165,14 +111,78 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        bool TryReadBakedDfgLut(const Container::String& path, uint16_t* outData, Container::String& outReason)
+        {
+            Container::VariableArray<uint8_t> bytes;
+            const auto result = Platform::ReadFileBytes(path, bytes, DfgLutFileBytes);
+            if (!result.bSuccess && result.Kind != Platform::FileErrorKind::TooLarge)
+            {
+                outReason = result.Message;
+                return false;
+            }
+            if (result.Kind == Platform::FileErrorKind::TooLarge || bytes.size() != DfgLutFileBytes)
+            {
+                outReason = "ファイルの長さが一致しません";
+                return false;
+            }
+
+            DfgLutHeader header;
+            std::memcpy(&header, bytes.data(), sizeof(header));
+            const auto& expected = ExpectedDfgLutHeader;
+            if (std::memcmp(header.Magic, expected.Magic, sizeof(header.Magic)) != 0)
+            {
+                outReason = "見出しのマジックが一致しません";
+                return false;
+            }
+            if (header.Size != expected.Size)
+            {
+                outReason = "見出しの一辺の長さが一致しません";
+                return false;
+            }
+            if (header.SampleCount != expected.SampleCount)
+            {
+                outReason = "見出しの試料数が一致しません";
+                return false;
+            }
+            if (header.Format != expected.Format)
+            {
+                outReason = "見出しの画素形式が一致しません";
+                return false;
+            }
+            if (header.GeneratorVersion != expected.GeneratorVersion)
+            {
+                outReason = "見出しの生成バージョンが一致しません";
+                return false;
+            }
+
+            std::memcpy(outData, bytes.data() + sizeof(header), DfgLutPayloadBytes);
+            return true;
+        }
+    }
+
+    namespace
+    {
         // 積分結果を保持する固定長の表。破棄時に解放する資源を持たない。
         struct DfgLutTable
         {
-            uint16_t Values[DfgLutSize * DfgLutSize * 2] = {};
+            uint16_t Values[Detail::DfgLutValueCount] = {};
 
             DfgLutTable()
             {
-                BuildDfgLutHalfData(Values);
+                Debug::ScopedStartupStage stage(Debug::StartupStageNames::DfgLut);
+                const auto path = GEngine.GetRuntimePaths().ResolveAssetPath(Container::String(DfgLutAssetPath));
+                Container::String reason;
+                const bool bLoaded = Detail::TryReadBakedDfgLut(path, Values, reason);
+                if (!bLoaded)
+                {
+                    Detail::BuildDfgLutHalfData(Values);
+                }
+                stage.SetSuccess();
+                if (!bLoaded)
+                {
+                    NORVES_LOG_WARNING("DfgLut", "焼いた DFG LUT「%s」を読み込めなかったため、CPU で計算しました。%s",
+                                       path.c_str(), reason.c_str());
+                }
             }
         };
     }

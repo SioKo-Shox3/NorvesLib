@@ -12,17 +12,21 @@
  * - 作成・所有者の変換とメッシュの反映・解放は、EcsWorld の仕事の列（EcsMassWork.h）が 1 フレームの行数と時間の予算で
  *   範囲（またはチャンク）ごとに分けて進める。列は World の LateTick の段の系（LateTick.MassWork）が毎フレーム回す。
  *   - 作成: SetInstances は席の塊とチャンクの組を予約するだけで、行は範囲ごとに作る。範囲の全行を作って書いてから、その範囲を公開する。
- *   - 反映: 所有者のワールドの変換・メッシュ・影の変化は版を進め、範囲ごとに全行を書き直してから公開し直す。
- *     書き直すまでの範囲は前の値で描く（公開中の範囲の proxy は、いつも範囲の全行の同じ版の値）。
+ *   - 反映: 所有者のワールド変換や輪郭のタグ、メッシュ、影が変わると版を進め、範囲ごとに全行を書き直してから公開し直す。
+ *     範囲ごとに行を書いたときの輪郭のタグを記録する。書き直しを待つ間は、1 本だけ再表示しても範囲全体を再公開しても、
+ *     タグを含めて前の版の値で描く。
  *     メッシュの表も版ごとに持ち、範囲は書いたときの表を指す（書き直すまでは前の表のメッシュで描き、どの範囲も指さなくなった表を捨てる）。
  *   - 解放: 破棄（World の木から外れる）と入力の与え直しでは、公開中の proxy をすぐ全部取り下げ（持ち主がこの直後にメッシュを
  *     返しても描画が古いメッシュを読まない）、行の削除はチャンク 1 つずつ予算で分ける。全行を消したら塊とチャンクの組を返す。
  *     行の削除の後始末は列が持つので、Component が先に消えても続く。
  *     散布の番号（proxy の鍵）は席を予約するたびに列から新しく取るので、与え直した入力の proxy と解放中の前の行は鍵で区別できる。
  * - Active と可視は範囲の印で切り替える（印を変えた範囲だけを公開・取り下げる）。
+ * - 入力ごとの色味（RGBA8）と個体差の種を行と proxy に運ぶ。種が 0 なら散布の種と入力の番号から決める。
+ * - 1 本の非表示は入力の値と別の印で持ち、対象の行と proxy だけを変える（範囲の全行は書き直さない）。
+ *   作成待ちや書き直し待ちでも印を保持し、範囲を公開し直した後も隠したままにする。
  * - 行は散布ごとのチャンクの組（EcsWorld::AcquireChunkGroup）のアーキタイプに入れ、ほかの散布や行とチャンクを共有しない。
  * - メッシュは表で持ち、入力ごとに表の番号（MeshIndex）を選ぶ。1 つの散布に種類の違うメッシュを混ぜられる。
- * - 検査 MASS_RANGES: 公開中の範囲は全行がそろっている（行が生きていて、全行の proxy が行の値と一致する）、
+ * - 検査 MASS_RANGES: 公開中の範囲は全行がそろっている（行が生きていて、描ける全行の proxy が行と範囲の値に一致する）、
  *   公開していない範囲・解放した範囲の proxy は無い、を毎フレーム（仕事の無いフレームは 60 回に 1 回）突き合わせる。
  *
  * GameThread の並列の段の外で触る。行の作成は World の木に付いている間だけ行い、付く前に与えた入力は付いたときに作る。
@@ -36,6 +40,7 @@
 #include "Math/Quaternion.h"
 #include "Math/Transform.h"
 #include "Math/Vector3.h"
+#include "Rendering/HighlightTag.h"
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/SceneProxy.h"
 
@@ -44,6 +49,11 @@
 namespace NorvesLib::Core
 {
     class World;
+}
+
+namespace NorvesLib::Core::Rendering
+{
+    class SceneView;
 }
 
 namespace NorvesLib::Core::Component
@@ -55,6 +65,10 @@ namespace NorvesLib::Core::Component
         Math::Quaternion Rotation;
         Math::Vector3 Scale;
         uint32_t MeshIndex = 0;
+        /// 色味（RGBA8。R が下位 8 bit、G・B・A の順。GLSL の unpackUnorm4x8 と同じ並び）。白は色を変えない
+        uint32_t Tint = 0xFFFFFFFFu;
+        /// 個体差の種。0 なら散布の種と入力の番号から既定の種を決める
+        uint32_t VariationSeed = 0;
     };
 
     /// 入力から行を作る順
@@ -98,11 +112,22 @@ namespace NorvesLib::Core::Component
         void SetMegaMeshHandles(Container::Span<const Rendering::MegaGeometry::MegaMeshHandle> handles);
         Rendering::MegaGeometry::MegaMeshHandle GetMegaMeshHandle() const { return MegaMeshHandleValue.Get(); }
         void SetCastShadow(bool bCastShadow);
+        void SetSkyMapProxy(bool bSkyMapProxy);
         void SetVisible(bool bVisible);
         bool IsVisible() const { return bVisible.Get(); }
         /// 配置の種（保存する引数。値は使う側が決める）
-        void SetSeed(uint32_t seed) { Seed = seed; }
+        void SetSeed(uint32_t seed);
         uint32_t GetSeed() const { return Seed.Get(); }
+        /// 散布の種と入力の番号から決定的な個体差の種を作る
+        static uint32_t DefaultVariationSeed(uint32_t scatterSeed, uint32_t inputIndex);
+        /// 入力の色味（入力の外は白）
+        uint32_t GetInstanceTint(uint32_t inputIndex) const;
+        /// 入力の個体差の種（0 の指定は既定の種に解決する。入力の外は 0）
+        uint32_t GetInstanceVariationSeed(uint32_t inputIndex) const;
+        /// 入力の値を変えずに 1 本を隠す。GameThread の並列の段の外で呼ぶ（入力の外は false）
+        bool SetInstanceHidden(uint32_t inputIndex, bool bHidden);
+        /// 1 本の非表示の印（入力の外は false）
+        bool IsInstanceHidden(uint32_t inputIndex) const;
 
         /**
          * @brief 入力を与え直す。前の行と範囲は解放し（行の削除は予算で分ける）、入力の Morton 順に席の塊を予約する。
@@ -157,6 +182,7 @@ namespace NorvesLib::Core::Component
 
         PROPERTY(Rendering::MegaGeometry::MegaMeshHandle, MegaMeshHandleValue)
         PROPERTY(bool, bCastShadow)
+        PROPERTY(bool, bSkyMapProxy)
         PROPERTY(bool, bVisible)
         PROPERTY(uint32_t, Seed)
         /// 本数（保存する引数）
@@ -182,6 +208,8 @@ namespace NorvesLib::Core::Component
             uint32_t WrittenVersion = 0;
             /// 行を書いたときのメッシュの表の世代（作っていない範囲は 0）
             uint32_t MeshGeneration = 0;
+            /// 範囲の全行を書いたときの所有者の輪郭のタグ
+            Rendering::HighlightTag Highlight = Rendering::HighlightTag::None;
             bool bCreated = false;
             bool bActive = true;
             bool bVisible = true;
@@ -225,11 +253,16 @@ namespace NorvesLib::Core::Component
         bool ShouldPublish(const ScatterRange &range) const;
         /// 印と状態に合わせて範囲を公開・取り下げる。bRepublish なら公開中の範囲も公開し直す。作っていない範囲は何もしない
         void ReflectRange(uint32_t range, bool bRepublish);
+        /// 1 行を範囲が指すメッシュの表で公開し、描けなければ前の proxy も外す
+        void PublishRowProxy(Rendering::SceneView& view, Ecs::EcsWorld& ecs, uint32_t row,
+                             const MeshTable* meshes, bool bFullSync);
         void ReflectAllRanges(bool bRepublish);
         void Audit(Ecs::EcsMassAudit &audit) const;
 
         /// 入力（入力の番号の順）
         Container::VariableArray<MegaScatterInstance> m_Instances;
+        /// 入力の番号ごとの非表示の印（入力を与え直すと全て外す）
+        Container::VariableArray<uint8_t> m_InputHidden;
         /// 行の並べ方と範囲の初期の印（World の木に付いたときも使う）
         MegaScatterLayout m_Layout;
         /// メッシュの表の版（末尾が今の表。前の表は、書き直しを待つ範囲が指している間だけ残る）
@@ -265,6 +298,8 @@ namespace NorvesLib::Core::Component
         uint32_t m_RewriteCursor = 0;
         /// 行に書いている所有者のワールドの変換（Poll が変化を見つけたら替えて版を進める）
         Math::Transform m_OwnerWorld;
+        /// 範囲を作成・書き直すときに使う所有者の最新の輪郭のタグ。公開時は範囲に記録したタグを使う
+        Rendering::HighlightTag m_OwnerHighlight = Rendering::HighlightTag::None;
         MassWork m_MassWork{*this};
         /// 仕事の列に載っているか
         bool m_bMassWorkRegistered = false;

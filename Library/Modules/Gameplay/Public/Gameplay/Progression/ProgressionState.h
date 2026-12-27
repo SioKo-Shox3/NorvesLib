@@ -24,7 +24,9 @@ namespace NorvesLib::Modules::Gameplay
         bool IsFinalUnlocked() const;
         size_t GetIgnoredIdCount() const { return m_IgnoredIdCount; }
 
-        /// 初めて解放されたときだけ通知する。読込時に条件を満たす場合は通知せず解放済みとする。
+        /// MarkDefeated で未解放から解放に移ったときに 1 回だけ通知する。
+        /// 読み込みでは通知せず、読み込み後の解放状態に通知済みの旗を合わせる。
+        /// 未解放の状態を読み込んでから解放し直した場合は、もう 1 回通知する。
         Core::MulticastDelegate<> OnFinalUnlocked;
 
     private:

@@ -1,5 +1,7 @@
 ﻿#include "Rendering/ToneMappingPass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ToneMappingPassGpuTypes.h"
@@ -9,18 +11,22 @@
 #include "Rendering/RenderGraph/RenderGraphResources.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IGPUResourceAllocator.h"
 #include "RHI/TransientResourcePool.h"
 #include "Logging/LogMacros.h"
+#include "Math/HalfFloat.h"
+#include "FileStream/FileStream.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <exception>
-#include <fstream>
 
 namespace NorvesLib::Core::Rendering
 {
@@ -30,6 +36,44 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t Aces20LutOperatorType = 4u;
         constexpr uint32_t AcesFilmicOperatorType = 1u;
         constexpr uint32_t NeutralLinearOperatorType = 5u;
+        constexpr uint32_t Aces20HdrLutOperatorType = static_cast<uint32_t>(ToneMappingOperator::Aces20HdrLut);
+
+        bool IsAces20Lut(uint32_t operatorType)
+        {
+            return operatorType == Aces20LutOperatorType || operatorType == Aces20HdrLutOperatorType;
+        }
+
+        float ResolveHdrNits(float value, float fallback)
+        {
+            return std::isfinite(value) && value > 0.0f ? std::clamp(value, 1.0f, 10000.0f) : fallback;
+        }
+
+        void SetHdrTestPatternParams(GPUToneMappingParams& params, const HdrTestPattern& pattern)
+        {
+            params.patternRectCount = std::min(pattern.RectCount, HdrTestPattern::MaxRects);
+            for (uint32_t i = 0; i < params.patternRectCount; ++i)
+            {
+                const HdrTestRect& rect = pattern.Rects[i];
+                if (!std::isfinite(rect.Left) || !std::isfinite(rect.Top) ||
+                    !std::isfinite(rect.Right) || !std::isfinite(rect.Bottom))
+                {
+                    // 不正な座標でほかの矩形を覆わないよう、初期値の空矩形のままにする。
+                    continue;
+                }
+                float* bounds = params.patternRects[i];
+                bounds[0] = std::clamp(std::min(rect.Left, rect.Right), 0.0f, 1.0f);
+                bounds[1] = std::clamp(std::min(rect.Top, rect.Bottom), 0.0f, 1.0f);
+                bounds[2] = std::clamp(std::max(rect.Left, rect.Right), 0.0f, 1.0f);
+                bounds[3] = std::clamp(std::max(rect.Top, rect.Bottom), 0.0f, 1.0f);
+                params.patternNits[i] = std::isfinite(rect.Nits)
+                    ? std::clamp(rect.Nits, 0.0f, HdrTestPattern::MaxNits) : 0.0f;
+            }
+        }
+
+        // ディザにはグレインと別の開始値を使い、同じフレームでも模様を分ける。
+        constexpr uint32_t DitherBaseSeed = 0xD1B54A35u;
+        // プロファイルのグレインは View の設定に依存しない開始値を使う。
+        constexpr uint32_t ProfileFilmGrainBaseSeed = 0xA511E9B3u;
 
         // Scripts/BakeAcesOutputLut.py が書く見出し（32 byte、little-endian）
         constexpr char Aces20LutMagic[8] = {'N', 'L', 'U', 'T', '3', 'D', '0', '1'};
@@ -42,6 +86,7 @@ namespace NorvesLib::Core::Rendering
         // shaper はシェーダに固定してあるので、見出しの値が一致するLUTだけを受け入れる
         constexpr float Aces20LutShaperOffset = 0.00390625f; // 2^-8
         constexpr float Aces20LutShaperMax = 256.0f;
+        constexpr float Aces20HdrLutShaperMax = 1024.0f;
 
         struct Lut3dHeader
         {
@@ -57,11 +102,7 @@ namespace NorvesLib::Core::Rendering
 
         Container::String ResolveAssetPath(const char* relativePath)
         {
-            Container::String resolvedPath = relativePath;
-#ifdef NORVES_ASSET_DIR
-            resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + resolvedPath;
-#endif
-            return resolvedPath;
+            return GEngine.GetRuntimePaths().ResolveAssetPath(Container::String(relativePath));
         }
 
         RHI::TexturePtr ResolveSharedTexturePtr(ViewRenderContext& context, const char* name)
@@ -92,18 +133,18 @@ namespace NorvesLib::Core::Rendering
                            Lut3dHeader& outHeader,
                            Container::VariableArray<uint8_t>& outTexels)
         {
-            std::ifstream file(path.c_str(), std::ios::binary | std::ios::ate);
-            if (!file.is_open())
+            auto file = FileStream::FileStream::CreateUnique(
+                path, FileStream::FileMode::Read, FileStream::FileAccess::Read, FileStream::FileShare::ReadWrite);
+            const int64_t fileSize = file && file->IsOpen() ? file->GetSize() : -1;
+            if (fileSize < 0)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTを開けません: %s", path.c_str());
                 return false;
             }
 
-            const std::streamoff fileSize = file.tellg();
-            file.seekg(0, std::ios::beg);
             outHeader = {};
-            if (fileSize < static_cast<std::streamoff>(Lut3dHeaderSize) ||
-                !file.read(reinterpret_cast<char*>(&outHeader), sizeof(outHeader)))
+            if (fileSize < Lut3dHeaderSize ||
+                file->Read(&outHeader, sizeof(outHeader)) != sizeof(outHeader))
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTの見出しが途中で切れています: %s", path.c_str());
                 return false;
@@ -123,7 +164,7 @@ namespace NorvesLib::Core::Rendering
             }
 
             outTexels.resize(static_cast<size_t>(payloadSize));
-            if (!file.read(reinterpret_cast<char*>(outTexels.data()), static_cast<std::streamsize>(payloadSize)))
+            if (file->Read(outTexels.data(), payloadSize) != payloadSize)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "色のLUTのテクセルを読めません: %s", path.c_str());
                 return false;
@@ -167,10 +208,47 @@ namespace NorvesLib::Core::Rendering
             return lutTexture;
         }
 
+        const char* GetLegacyLookLutPath(const CameraProxy* camera)
+        {
+            if (camera && std::isfinite(camera->LookLut.Intensity) && camera->LookLut.Intensity > 0.0f)
+            {
+                return camera->LookLut.AssetPath;
+            }
+            return nullptr;
+        }
+
+        void SetProfileGradeParams(GPUToneMappingParams& params, const PostProcessGrade& grade)
+        {
+            params.gradeExposureScale = std::exp2(grade.ExposureBias);
+            params.gradeContrast = grade.Contrast;
+            params.gradeContrastPivot = grade.ContrastPivot;
+            params.gradeSaturation = grade.Saturation;
+
+            const float temperature = grade.WhiteBalance.Temperature;
+            const float tint = grade.WhiteBalance.Tint;
+            const float gain[3] = {1.0f + 0.2f * temperature, 1.0f - 0.2f * tint, 1.0f - 0.2f * temperature};
+            // 中立では倍率を厳密に 1 に保ち、それ以外では Rec.709 の輝度で正規化する。
+            const float luminance = temperature == 0.0f && tint == 0.0f
+                                        ? 1.0f
+                                        : 0.2126f * gain[0] + 0.7152f * gain[1] + 0.0722f * gain[2];
+            for (uint32_t i = 0; i < 3; ++i)
+            {
+                params.gradeWhiteBalanceGain[i] = gain[i] / luminance;
+                params.gradeShadowTint[i] = grade.ShadowTint[i];
+                params.gradeHighlightTint[i] = grade.HighlightTint[i];
+            }
+            params.gradeShadowLiftFloor = grade.ShadowLift.Amount * grade.ContrastPivot * std::exp2(-grade.ShadowLift.RangeEV);
+            params.gradeHighlightRolloffStart = grade.HighlightRolloff.Start;
+            params.gradeHighlightRolloffStrength = grade.HighlightRolloff.Strength;
+            params.gradeProtectedHueKeep = grade.ProtectedHue.bEnabled ? grade.ProtectedHue.Keep : 0.0f;
+            params.gradeProtectedHueCenterDeg = grade.ProtectedHue.CenterDeg;
+            params.gradeProtectedHueHalfWidthDeg = grade.ProtectedHue.WidthDeg * 0.5f;
+        }
+
         // binding 0: SceneColor（combined image sampler）
         // binding 1: ToneMappingParams UBO
         // binding 2: 表示変換の3D LUT（combined image sampler）
-        // binding 3: 見た目の3D LUT（combined image sampler）
+        // binding 3・4: 見た目の3D LUT A・B とサンプラー
         RHI::DescriptorSetDesc CreateToneMappingDescriptorSetDesc()
         {
             RHI::DescriptorSetDesc dsDesc;
@@ -198,9 +276,25 @@ namespace NorvesLib::Core::Rendering
             lookLutBinding.type = RHI::ResourceBindType::CombinedImageSampler;
             lookLutBinding.stages = RHI::ShaderStage::Pixel;
             dsDesc.bindings.push_back(lookLutBinding);
+
+            RHI::DescriptorBinding lookLutBindingB;
+            lookLutBindingB.binding = 4;
+            lookLutBindingB.type = RHI::ResourceBindType::CombinedImageSampler;
+            lookLutBindingB.stages = RHI::ShaderStage::Pixel;
+            dsDesc.bindings.push_back(lookLutBindingB);
             return dsDesc;
         }
     } // namespace
+
+    const HdrTestPattern* FindActiveHdrTestPattern(const ViewRenderContext& context)
+    {
+        if (!context.PresentationSurface.bHdr)
+        {
+            return nullptr;
+        }
+        const HdrTestPattern* pattern = context.FindExtension(kHdrTestPatternKey);
+        return pattern && pattern->RectCount > 0u ? pattern : nullptr;
+    }
 
     static constexpr uint32_t TONEMAPPING_PARAMS_SIZE = sizeof(GPUToneMappingParams);
 
@@ -233,7 +327,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "Device is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "デバイスがありません");
             return false;
         }
 
@@ -244,7 +338,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("ToneMappingPass", "ShaderManager がありません");
             return false;
         }
 
@@ -328,12 +422,16 @@ namespace NorvesLib::Core::Rendering
         m_ToneMappingDescriptorSetLayout.reset();
         m_SceneColorSampler.reset();
         m_ColorLutTexture.reset();
+        m_HdrColorLutTexture.reset();
         m_ColorLutFallbackTexture.reset();
         m_ColorLutSampler.reset();
         m_bColorLutLoadFailed = false;
-        m_LookLutTexture.reset();
-        m_LookLutPath.clear();
-        m_bLookLutLoadFailed = false;
+        m_bHdrColorLutLoadFailed = false;
+        m_LookLutA = {};
+        m_LookLutB = {};
+        m_PreparedLookLut.reset();
+        m_PreparedLookLutB.reset();
+        m_bLutsPreparedForRecord = false;
         m_DisplayRampTexture.reset();
         m_DisplayRampWidth = 0;
         m_DisplayRampHeight = 0;
@@ -343,12 +441,54 @@ namespace NorvesLib::Core::Rendering
         m_FramebufferOutputTexture = nullptr;
         m_RenderPassSignature = {};
 
+        m_bShaderReloadPending = false;
         m_bInitialized = false;
         NORVES_LOG_INFO("ToneMappingPass", "ToneMappingPass shutdown");
     }
 
+    void ToneMappingPass::OnShadersReloaded(const ShaderReloadSet &shaders)
+    {
+        if (!m_bInitialized)
+        {
+            return;
+        }
+
+        if (shaders.Contains("fullscreen.vert"))
+        {
+            m_ToneMappingVertexShader.reset();
+            m_ToneMappingPipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+        if (shaders.Contains("tonemapping.frag"))
+        {
+            m_ToneMappingFragmentShader.reset();
+            m_ToneMappingPipeline.reset();
+            m_bShaderReloadPending = true;
+        }
+    }
+
+    void ToneMappingPass::ReloadPendingShaders(const ViewRenderContext &context)
+    {
+        if (!m_bShaderReloadPending || !context.ShaderMgr)
+        {
+            return;
+        }
+
+        // 取得に失敗しても、次の差し替え通知までは毎フレーム読み直さない。
+        m_bShaderReloadPending = false;
+        if (!m_ToneMappingVertexShader)
+        {
+            m_ToneMappingVertexShader = context.ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+        }
+        if (!m_ToneMappingFragmentShader)
+        {
+            m_ToneMappingFragmentShader = context.ShaderMgr->LoadShader("tonemapping.frag", RHI::ShaderStage::Pixel);
+        }
+    }
+
     void ToneMappingPass::Setup(ViewRenderContext &context)
     {
+        ReloadPendingShaders(context);
         uint32_t width = context.GetActiveRenderWidth();
         uint32_t height = context.GetActiveRenderHeight();
 
@@ -565,7 +705,8 @@ namespace NorvesLib::Core::Rendering
 
     void ToneMappingPass::Execute(ViewRenderContext& context)
     {
-        if (!context.CommandList)
+        if (!context.CommandList ||
+            (m_bInitialized && (!m_ToneMappingVertexShader || !m_ToneMappingFragmentShader)))
         {
             return;
         }
@@ -594,6 +735,10 @@ namespace NorvesLib::Core::Rendering
         m_LastCaptureRecord = {};
         m_bLegacyInputFallbackActive = false;
         const ViewRenderContext *context = builder.GetContext();
+        if (context)
+        {
+            ReloadPendingShaders(*context);
+        }
         const uint32_t width = context ? context->GetActiveRenderWidth() : 1u;
         const uint32_t height = context ? context->GetActiveRenderHeight() : 1u;
 
@@ -712,6 +857,7 @@ namespace NorvesLib::Core::Rendering
     {
         m_bLutsPreparedForRecord = false;
         m_PreparedLookLut.reset();
+        m_PreparedLookLutB.reset();
         // Parallel の判定は初期化済みが前提（初期化の無いフレームは Serial の Execute が初期化する）
         if (!m_bInitialized)
         {
@@ -727,20 +873,23 @@ namespace NorvesLib::Core::Rendering
 
         // 3D LUT の作成・転送は単発のコマンドの提出・待ちとバリアを伴うので、ここで直列に行う
         const CameraProxy* activeCamera = context.GetActiveCamera();
-        m_PreparedViewOperatorType = PrepareColorLut();
-        if (ResolveOperatorType(activeCamera, m_PreparedViewOperatorType) != Aces20LutOperatorType)
+        m_PreparedOperatorType = PrepareColorLut(activeCamera, context.PresentationSurface.bHdr);
+        if (activeCamera && activeCamera->PostProcess.bValid)
         {
-            m_PreparedLookLut = PrepareLookLut(activeCamera);
+            PostProcessSettings pp = activeCamera->PostProcess;
+            pp.Sanitize();
+            if (pp.Look.Intensity > 0.0f)
+            {
+                m_PreparedLookLut = PrepareLookLut(m_LookLutA, pp.Look.LutA);
+                m_PreparedLookLutB = PrepareLookLut(m_LookLutB, pp.Look.LutB);
+            }
+        }
+        else if (!IsAces20Lut(m_PreparedOperatorType))
+        {
+            m_PreparedLookLut = PrepareLookLut(m_LookLutA, GetLegacyLookLutPath(activeCamera));
         }
         PrepareDisplayRamp();
         m_bLutsPreparedForRecord = true;
-    }
-
-    uint32_t ToneMappingPass::ResolveOperatorType(const CameraProxy* camera, uint32_t viewOperatorType)
-    {
-        return camera != nullptr && camera->ToneMapCurve == CameraToneMapCurve::NeutralLinear
-                   ? NeutralLinearOperatorType
-                   : viewOperatorType;
     }
 
     void ToneMappingPass::ExecuteWithInput(ViewRenderContext& context,
@@ -760,73 +909,149 @@ namespace NorvesLib::Core::Rendering
         // カメラがトーンマップの曲線を差し替えていればそれを使う（起動画面など、検証シーンの既定を変えずに切り替える）。
         const CameraProxy* activeCamera = context.GetActiveCamera();
         // 準備段を通ったフレーム（区間ごとの記録）は、用意済みの LUT を読むだけにする
-        const uint32_t viewOperatorType = bLutsPrepared ? m_PreparedViewOperatorType : PrepareColorLut();
-        const uint32_t operatorType = ResolveOperatorType(activeCamera, viewOperatorType);
-        const RHI::TexturePtr& colorLut =
-            operatorType == Aces20LutOperatorType ? m_ColorLutTexture : m_ColorLutFallbackTexture;
+        const bool bHdr = context.PresentationSurface.bHdr;
+        const uint32_t operatorType = bLutsPrepared ? m_PreparedOperatorType : PrepareColorLut(activeCamera, bHdr);
+        const RHI::TexturePtr& colorLut = operatorType == Aces20HdrLutOperatorType ? m_HdrColorLutTexture
+                                          : operatorType == Aces20LutOperatorType ? m_ColorLutTexture
+                                                                                  : m_ColorLutFallbackTexture;
         if (!colorLut)
         {
-            NORVES_LOG_WARNING("ToneMappingPass", "Color LUT texture not ready, skipping");
+            NORVES_LOG_WARNING("ToneMappingPass", "色の LUT の準備ができていないため描画を省きます");
             return;
-        }
-
-        // 見た目のLUTはグレーディングと同じく、表示変換そのものの ACES 2.0 SDR LUT には掛けない
-        RHI::TexturePtr lookLut = operatorType == Aces20LutOperatorType ? RHI::TexturePtr{}
-                                  : bLutsPrepared                       ? m_PreparedLookLut
-                                                                        : PrepareLookLut(activeCamera);
-        m_PreparedLookLut.reset();
-        const float lookLutIntensity = lookLut ? std::clamp(activeCamera->LookLut.Intensity, 0.0f, 1.0f) : 0.0f;
-        if (!lookLut)
-        {
-            lookLut = m_ColorLutFallbackTexture;
         }
 
         // パラメータバッファ更新
         GPUToneMappingParams params = {};
         params.operatorType = operatorType;
+        params.bHdr = bHdr ? 1u : 0u;
+        const HdrTestPattern* pattern = FindActiveHdrTestPattern(context);
+        if (pattern || operatorType == Aces20HdrLutOperatorType)
+        {
+            // 提示時に掛け戻す白は、3D 映像の露出を変えても表示の設定と揃える。
+            params.paperWhiteNits = ResolveHdrNits(context.PaperWhiteNits, RHI::kDefaultPresentationPaperWhiteNits);
+            if (pattern)
+            {
+                SetHdrTestPatternParams(params, *pattern);
+            }
+            else
+            {
+                const float exposureWhiteNits = ResolveHdrNits(m_Settings.PaperWhiteNits, params.paperWhiteNits);
+                params.hdrLutExposure = ComputeHdrLutExposure(exposureWhiteNits);
+                // HDR10 の提示時に RGB が成分ごとに切られないよう、表示のピークを上限にする。
+                const float displayPeakNits = ResolveHdrNits(context.PeakNits, RHI::kDefaultPresentationPeakNits);
+                const float requestedPeakNits = ResolveHdrNits(m_Settings.OutputPeakNits, displayPeakNits);
+                params.outputPeakNits = std::min(requestedPeakNits, displayPeakNits);
+            }
+        }
         const bool bDebugPostProcessBypass =
             IsDebugPostProcessBypassMode(context.GetActiveDebugMode());
         params.bBypass = bDebugPostProcessBypass ? 1u : 0u;
-        params.filmGrainSeed = m_Settings.FilmGrainStrength > 0.0f
-                                   ? MakeFilmGrainFrameSeed(m_Settings.FilmGrainSeed, context.FrameNumber)
-                                   : 0u;
-        // Vignette
-        params.vignetteIntensity = m_Settings.VignetteIntensity;
-        params.vignetteRadius = m_Settings.VignetteRadius;
-        params.vignetteSoftness = m_Settings.VignetteSoftness;
-        params.filmGrainStrength = m_Settings.FilmGrainStrength > 0.0f ? m_Settings.FilmGrainStrength : 0.0f;
-        params.gradingMode = 0u;
-        // Color Grading
-        params.colorFilter[0] = m_Settings.ColorFilter[0];
-        params.colorFilter[1] = m_Settings.ColorFilter[1];
-        params.colorFilter[2] = m_Settings.ColorFilter[2];
-        params.colorFilter[3] = m_Settings.ColorFilterIntensity;
-        // カメラがコントラストを指定していればそれを使う（起動画面など、検証シーンの既定を変えずに切り替える）。
-        params.contrast = activeCamera != nullptr && std::isfinite(activeCamera->GradingContrast) &&
-                                  activeCamera->GradingContrast >= 0.0f
-                              ? activeCamera->GradingContrast
-                              : m_Settings.Contrast;
-        params.saturation = m_Settings.Saturation;
-        params.brightness = m_Settings.Brightness;
-        params.temperature = m_Settings.Temperature;
-        // カメラがグレーディングを差し替えていれば、コントラスト・彩度・色温度をその値と式にする
-        // （有限でない値は差し替えない）。
-        if (activeCamera != nullptr && activeCamera->GradingOverride.bEnabled)
+        RHI::TexturePtr lookLut;
+        RHI::TexturePtr lookLutB;
+        if (activeCamera && activeCamera->PostProcess.bValid)
         {
-            const CameraGradingOverride& grading = activeCamera->GradingOverride;
-            if (std::isfinite(grading.Contrast) && grading.Contrast > 0.0f &&
-                std::isfinite(grading.ContrastPivot) && grading.ContrastPivot > 0.0f &&
-                std::isfinite(grading.Saturation) && grading.Saturation >= 0.0f &&
-                std::isfinite(grading.Temperature))
+            PostProcessSettings pp = activeCamera->PostProcess;
+            pp.Sanitize();
+            params.gradingMode = 2u;
+            for (float& component : params.colorFilter)
             {
-                params.gradingMode = 1u;
-                params.contrast = grading.Contrast;
-                params.contrastPivot = std::clamp(grading.ContrastPivot, 1.0e-4f, 1.0f);
-                params.saturation = grading.Saturation;
-                params.temperature = std::clamp(grading.Temperature, -1.0f, 1.0f);
+                component = 1.0f;
+            }
+            params.contrast = 1.0f;
+            params.saturation = 1.0f;
+            params.contrastPivot = 0.18f;
+            SetProfileGradeParams(params, pp.Grade);
+
+            if (pp.Look.Intensity > 0.0f)
+            {
+                lookLut = bLutsPrepared ? m_PreparedLookLut : PrepareLookLut(m_LookLutA, pp.Look.LutA);
+                lookLutB = bLutsPrepared ? m_PreparedLookLutB : PrepareLookLut(m_LookLutB, pp.Look.LutB);
+            }
+            params.lookLutWeightA = lookLut ? 1.0f - pp.Look.Blend : 0.0f;
+            params.lookLutWeightB = lookLutB ? pp.Look.Blend : 0.0f;
+            params.lookLutIntensity = (lookLut || lookLutB) ? std::clamp(pp.Look.Intensity, 0.0f, 1.0f) : 0.0f;
+
+            params.vignetteIntensity = pp.Lens.Vignette.Intensity;
+            params.vignetteRadius = pp.Lens.Vignette.Radius;
+            params.vignetteSoftness = pp.Lens.Vignette.Softness;
+            params.filmGrainStrength = pp.Lens.Grain;
+            params.filmGrainSeed = params.filmGrainStrength > 0.0f
+                                       ? MakeFilmGrainFrameSeed(ProfileFilmGrainBaseSeed, context.FrameNumber)
+                                       : 0u;
+            params.ditherStrength = pp.DitherStrength;
+            params.ditherSeed = MakeFilmGrainFrameSeed(DitherBaseSeed, context.FrameNumber);
+        }
+        else
+        {
+            if (!IsAces20Lut(operatorType))
+            {
+                lookLut = bLutsPrepared ? m_PreparedLookLut : PrepareLookLut(m_LookLutA, GetLegacyLookLutPath(activeCamera));
+            }
+            params.lookLutIntensity = lookLut ? std::clamp(activeCamera->LookLut.Intensity, 0.0f, 1.0f) : 0.0f;
+            params.vignetteIntensity = m_Settings.VignetteIntensity;
+            if (bHdr)
+            {
+                params.vignetteIntensity = std::isfinite(params.vignetteIntensity)
+                                               ? std::clamp(params.vignetteIntensity, 0.0f, 1.0f)
+                                               : 0.0f;
+            }
+            params.vignetteRadius = m_Settings.VignetteRadius;
+            params.vignetteSoftness = m_Settings.VignetteSoftness;
+            params.filmGrainStrength = m_Settings.FilmGrainStrength > 0.0f ? m_Settings.FilmGrainStrength : 0.0f;
+            params.filmGrainSeed = params.filmGrainStrength > 0.0f
+                                       ? MakeFilmGrainFrameSeed(m_Settings.FilmGrainSeed, context.FrameNumber)
+                                       : 0u;
+            params.gradingMode = 0u;
+            params.colorFilter[0] = m_Settings.ColorFilter[0];
+            params.colorFilter[1] = m_Settings.ColorFilter[1];
+            params.colorFilter[2] = m_Settings.ColorFilter[2];
+            params.colorFilter[3] = m_Settings.ColorFilterIntensity;
+            // カメラがコントラストを指定していればそれを使う（起動画面など、検証シーンの既定を変えずに切り替える）。
+            params.contrast = activeCamera != nullptr && std::isfinite(activeCamera->GradingContrast) &&
+                                      activeCamera->GradingContrast >= 0.0f
+                                  ? activeCamera->GradingContrast
+                                  : m_Settings.Contrast;
+            params.saturation = m_Settings.Saturation;
+            params.brightness = m_Settings.Brightness;
+            params.temperature = m_Settings.Temperature;
+            // カメラがグレーディングを差し替えていれば、コントラスト・彩度・色温度をその値と式にする
+            // （有限でない値は差し替えない）。
+            if (activeCamera != nullptr && activeCamera->GradingOverride.bEnabled)
+            {
+                const CameraGradingOverride& grading = activeCamera->GradingOverride;
+                if (std::isfinite(grading.Contrast) && grading.Contrast > 0.0f &&
+                    std::isfinite(grading.ContrastPivot) && grading.ContrastPivot > 0.0f &&
+                    std::isfinite(grading.Saturation) && grading.Saturation >= 0.0f &&
+                    std::isfinite(grading.Temperature))
+                {
+                    params.gradingMode = 1u;
+                    params.contrast = grading.Contrast;
+                    params.contrastPivot = std::clamp(grading.ContrastPivot, 1.0e-4f, 1.0f);
+                    params.saturation = grading.Saturation;
+                    params.temperature = std::clamp(grading.Temperature, -1.0f, 1.0f);
+                }
             }
         }
-        params.lookLutIntensity = lookLutIntensity;
+
+        const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+            context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+        params.filmGrainScale = accessibility.FilmGrainScale;
+        params.contrastGain = accessibility.ContrastGain;
+        params.vignetteIntensity *= accessibility.VignetteScale;
+        params.colorVisionEnabled = IsColorVisionCorrectionActive(accessibility) ? 1.0f : 0.0f;
+        const ColorVisionMatrix colorVision = ComputeAccessibilityColorVisionMatrix(accessibility);
+        for (uint32_t column = 0; column < 3; ++column)
+        {
+            params.colorVisionRow0[column] = colorVision.M[0][column];
+            params.colorVisionRow1[column] = colorVision.M[1][column];
+            params.colorVisionRow2[column] = colorVision.M[2][column];
+        }
+        params.colorVisionRow0[3] = 0.0f;
+        params.colorVisionRow1[3] = 0.0f;
+        params.colorVisionRow2[3] = 0.0f;
+
+        m_PreparedLookLut.reset();
+        m_PreparedLookLutB.reset();
 
         // 表示変換の照合の色の階段を、シーンの色の代わりに結ぶ（準備段の無いフレームはここで用意する）
         if (!bLutsPrepared)
@@ -836,7 +1061,7 @@ namespace NorvesLib::Core::Rendering
         const bool bDisplayRamp = m_bDisplayRampInput && m_DisplayRampTexture != nullptr;
         const RHI::TexturePtr& inputTexture = bDisplayRamp ? m_DisplayRampTexture : sceneColorPtr;
 
-        // 撮影の HDR の表示変換の記録（tonemapping.frag へ渡す値そのもの）
+        // 撮影時の HDR 表示変換の記録には、利用者の倍率を掛けた値を残す。
         m_LastCaptureRecord.bRecorded = true;
         m_LastCaptureRecord.OperatorType = params.operatorType;
         m_LastCaptureRecord.bBypass = params.bBypass != 0u;
@@ -845,7 +1070,7 @@ namespace NorvesLib::Core::Rendering
         {
             m_LastCaptureRecord.ColorFilter[i] = params.colorFilter[i];
         }
-        m_LastCaptureRecord.Contrast = params.contrast;
+        m_LastCaptureRecord.Contrast = params.contrast * params.contrastGain;
         m_LastCaptureRecord.ContrastPivot = params.contrastPivot;
         m_LastCaptureRecord.Saturation = params.saturation;
         m_LastCaptureRecord.Brightness = params.brightness;
@@ -854,7 +1079,7 @@ namespace NorvesLib::Core::Rendering
         m_LastCaptureRecord.Vignette[0] = params.vignetteIntensity;
         m_LastCaptureRecord.Vignette[1] = params.vignetteRadius;
         m_LastCaptureRecord.Vignette[2] = params.vignetteSoftness;
-        m_LastCaptureRecord.FilmGrainStrength = params.filmGrainStrength;
+        m_LastCaptureRecord.FilmGrainStrength = params.filmGrainStrength * params.filmGrainScale;
         m_LastCaptureRecord.bDisplayRamp = bDisplayRamp;
 
         // 定数と記述子セットはこの Execute の分をフレームの持ち主から借りる。持ち主の無い文脈（RenderingCoordinator を
@@ -906,8 +1131,10 @@ namespace NorvesLib::Core::Rendering
         descriptorSet->BindSampler(0, m_SceneColorSampler);
         descriptorSet->BindTexture(2, colorLut);
         descriptorSet->BindSampler(2, m_ColorLutSampler);
-        descriptorSet->BindTexture(3, lookLut);
+        descriptorSet->BindTexture(3, lookLut ? lookLut : m_ColorLutFallbackTexture);
         descriptorSet->BindSampler(3, m_ColorLutSampler);
+        descriptorSet->BindTexture(4, lookLutB ? lookLutB : m_ColorLutFallbackTexture);
+        descriptorSet->BindSampler(4, m_ColorLutSampler);
         descriptorSet->Update();
 
         RHI::Viewport viewport = context.GetActiveLocalViewport();
@@ -1007,14 +1234,9 @@ namespace NorvesLib::Core::Rendering
 #endif
     }
 
-    uint32_t ToneMappingPass::PrepareColorLut()
+    uint32_t ToneMappingPass::PrepareColorLut(const CameraProxy* camera, bool bHdr)
     {
-        if (!m_Device)
-        {
-            return static_cast<uint32_t>(m_Settings.Operator);
-        }
-
-        if (!m_ColorLutFallbackTexture)
+        if (m_Device && !m_ColorLutFallbackTexture)
         {
             // LUT演算子以外でも binding 2 を有効な3D textureで満たす
             RHI::TextureDesc fallbackDesc;
@@ -1040,84 +1262,139 @@ namespace NorvesLib::Core::Rendering
             catch (const std::exception& exception)
             {
                 NORVES_LOG_ERROR("ToneMappingPass",
-                                 "Failed to initialize color LUT fallback: %s",
+                                 "色の LUT の代替テクスチャを初期化できません: %s",
                                  exception.what());
                 m_ColorLutFallbackTexture.reset();
             }
         }
 
-        if (m_Settings.Operator != ToneMappingOperator::Aces20Lut)
+        if (camera && camera->ToneMapCurve == CameraToneMapCurve::NeutralLinear)
         {
-            return static_cast<uint32_t>(m_Settings.Operator);
+            return NeutralLinearOperatorType;
+        }
+        const uint32_t viewOperator = static_cast<uint32_t>(m_Settings.Operator);
+        if (!IsAces20Lut(viewOperator))
+        {
+            return viewOperator;
         }
 
+        if (!m_Device)
+        {
+            return AcesFilmicOperatorType;
+        }
+
+        // 読み込み側で原因を一度だけ記録し、失敗した LUT は再初期化まで読み直さない。
+        if (bHdr && !m_bHdrColorLutLoadFailed)
+        {
+            if (!m_HdrColorLutTexture)
+            {
+                m_HdrColorLutTexture = LoadAces20Lut(true);
+                m_bHdrColorLutLoadFailed = !m_HdrColorLutTexture;
+            }
+            if (m_HdrColorLutTexture)
+            {
+                return Aces20HdrLutOperatorType;
+            }
+        }
         if (!m_ColorLutTexture && !m_bColorLutLoadFailed)
         {
-            m_ColorLutTexture = LoadAces20SdrLut();
+            m_ColorLutTexture = LoadAces20Lut(false);
             m_bColorLutLoadFailed = !m_ColorLutTexture;
-            if (m_bColorLutLoadFailed)
-            {
-                NORVES_LOG_ERROR("ToneMappingPass",
-                                 "ACES 2.0 SDR LUT is unavailable; falling back to ACES Filmic");
-            }
         }
 
         return m_ColorLutTexture ? Aces20LutOperatorType : AcesFilmicOperatorType;
     }
 
-    RHI::TexturePtr ToneMappingPass::LoadAces20SdrLut() const
+    RHI::TexturePtr ToneMappingPass::LoadAces20Lut(bool bHdr)
     {
-        const Container::String path = ResolveAssetPath(Aces20SdrLutAssetPath);
+        const Container::String path = ResolveAssetPath(bHdr ? Aces20HdrLutAssetPath : Aces20SdrLutAssetPath);
         Lut3dHeader header = {};
         Container::VariableArray<uint8_t> texels;
         if (!ReadLut3dFile(path, Aces20LutMagic, header, texels))
         {
             return nullptr;
         }
-        if (header.ShaperOffset != Aces20LutShaperOffset || header.ShaperMax != Aces20LutShaperMax)
+        const float shaperMax = bHdr ? Aces20HdrLutShaperMax : Aces20LutShaperMax;
+        if (header.ShaperOffset != Aces20LutShaperOffset || header.ShaperMax != shaperMax ||
+            (bHdr && (header.Size != HdrLutSize || header.Reserved != 0u)))
         {
-            NORVES_LOG_ERROR("ToneMappingPass",
-                             "Color LUT header does not match the expected shaper/layout: %s",
-                             path.c_str());
+            NORVES_LOG_ERROR("ToneMappingPass", "ACES 2.0 の LUT の見出しが想定と異なります: %s", path.c_str());
             return nullptr;
         }
 
-        // 作成・転送の失敗は呼び出し側で ACES Filmic へ退避させる
-        RHI::TexturePtr lutTexture = CreateLut3dTexture(m_Device, header.Size, texels, "Aces20SdrRec709Lut");
+        if (bHdr)
+        {
+            // 灰の軸では RGB が等しい。生成時と同じく緑を使い、1.0 = 100 nit の値を輝度に戻す。
+            constexpr uint32_t stride = (HdrLutSize * HdrLutSize + HdrLutSize + 1u) * Lut3dBytesPerTexel;
+            for (uint32_t i = 0; i < HdrLutSize; ++i)
+            {
+                uint16_t green;
+                std::memcpy(&green, texels.data() + i * stride + sizeof(uint16_t), sizeof(green));
+                const float nits = Math::HalfToFloat(green) * 100.0f;
+                if (!std::isfinite(nits) || (i == 0 && nits != 0.0f) ||
+                    (i > 0 && nits < m_HdrGrayNits[i - 1]) || (i == HdrLutSize - 1 && nits != 1000.0f))
+                {
+                    NORVES_LOG_ERROR("ToneMappingPass", "HDR の LUT の灰の軸が不正です: %s", path.c_str());
+                    return nullptr;
+                }
+                m_HdrGrayNits[i] = nits;
+            }
+        }
+
+        const char* name = bHdr ? "Aces20HdrRec2020Lut" : "Aces20SdrRec709Lut";
+        RHI::TexturePtr lutTexture = CreateLut3dTexture(m_Device, header.Size, texels, name);
         if (lutTexture)
         {
-            NORVES_LOG_INFO("ToneMappingPass", "ACES 2.0 SDR LUT loaded (%u^3)", header.Size);
+            NORVES_LOG_INFO("ToneMappingPass", "ACES 2.0 の LUT を読み込みました（%u^3）: %s", header.Size, path.c_str());
         }
         return lutTexture;
     }
 
-    RHI::TexturePtr ToneMappingPass::PrepareLookLut(const CameraProxy* camera)
+    float ToneMappingPass::ComputeHdrLutExposure(float paperWhiteNits) const
     {
-        if (!m_Device || camera == nullptr || camera->LookLut.AssetPath == nullptr ||
-            camera->LookLut.AssetPath[0] == '\0' || !std::isfinite(camera->LookLut.Intensity) ||
-            camera->LookLut.Intensity <= 0.0f)
+        // 中間灰が基準白の 10% になる位置を格子上で補間し、shaper の逆関数で入力に戻す。
+        const float target = 0.10f * paperWhiteNits;
+        for (uint32_t i = 1; i < HdrLutSize; ++i)
+        {
+            const float low = m_HdrGrayNits[i - 1];
+            const float high = m_HdrGrayNits[i];
+            if (target <= high && high > low)
+            {
+                const float fraction = (target - low) / (high - low);
+                const float u = (static_cast<float>(i - 1) + fraction) / (HdrLutSize - 1);
+                const float span = std::log2(Aces20HdrLutShaperMax / Aces20LutShaperOffset + 1.0f);
+                const float k = Aces20LutShaperOffset * (std::exp2(u * span) - 1.0f) / 0.18f;
+                return std::isfinite(k) && k > 0.0f ? k : 1.0f;
+            }
+        }
+        return 1.0f;
+    }
+
+    RHI::TexturePtr ToneMappingPass::PrepareLookLut(LookLutSlot& slot, const char* assetPath)
+    {
+        if (!m_Device || assetPath == nullptr || assetPath[0] == '\0')
         {
             return nullptr;
         }
 
         // パスが変わったら読み直す（失敗したパスは、パスが変わるまで読み直さない）
-        if (m_LookLutPath != camera->LookLut.AssetPath)
+        if (slot.Path != assetPath)
         {
-            m_LookLutPath = camera->LookLut.AssetPath;
-            m_LookLutTexture.reset();
-            m_bLookLutLoadFailed = false;
+            slot.Path = assetPath;
+            slot.Texture.reset();
+            slot.bLoadFailed = false;
         }
-        if (!m_LookLutTexture && !m_bLookLutLoadFailed)
+        if (!slot.Texture && !slot.bLoadFailed)
         {
-            m_LookLutTexture = LoadLookLut(m_LookLutPath.c_str());
-            m_bLookLutLoadFailed = !m_LookLutTexture;
-            if (m_bLookLutLoadFailed)
+            slot.Texture = LoadLookLut(slot.Path.c_str());
+            slot.bLoadFailed = !slot.Texture;
+            if (slot.bLoadFailed)
             {
                 NORVES_LOG_ERROR("ToneMappingPass", "見た目のLUTを使えないため、掛けずに描画します: %s",
-                                 m_LookLutPath.c_str());
+                                 slot.Path.c_str());
             }
         }
-        return m_LookLutTexture;
+        return slot.Texture;
     }
 
     RHI::TexturePtr ToneMappingPass::LoadLookLut(const char* assetPath) const

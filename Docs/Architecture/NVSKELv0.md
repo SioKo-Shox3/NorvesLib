@@ -48,22 +48,47 @@ transformの保存順は従来のまま（平行移動成分は12/13/14）。こ
 | 264 / 272 | u64 / u64 | SubmeshOffset / Size |
 | 280 / 288 | u64 / u64 | MaterialSlotOffset / Size |
 | 296 / 300 | u32 / u32 | SubmeshCount / MaterialSlotCount |
-| 304 | u64 | ExtraVertexOffset=0 |
-| 312 / 316 | u32 / u32 | ExtraVertexRecordSize=0 / ExtraVertexFlags=0 |
+| 304 | u64 | ExtraVertexOffset |
+| 312 / 316 | u32 / u32 | ExtraVertexRecordSize / ExtraVertexFlags |
 
-ExtraVertexは現profileで未対応。非0を黙って無視せず拒否する。将来の拡張時は明示した版/profileの移行が必要。
 clip/channel/sampleのoffset/countは先頭256Bに既にあるため、複数clip専用の別headerを設けない。
+
+### 0.2 の頂点拡張
+
+`ExtraVertexOffset`、`ExtraVertexRecordSize`、`ExtraVertexFlags` がすべて 0 なら、頂点拡張の節はない。
+拡張がある場合は `ExtraVertexOffset` を 0 以外、`ExtraVertexRecordSize` を 16 とする。
+`ExtraVertexFlags` は頂点配列全体で共有し、次のビットを少なくとも 1 つ立てる。ほかのビットはすべて 0 とする。
+
+| ビット | 属性 | ビットを立てる条件 |
+|---|---|---|
+| 0 | Tangent | いずれかの primitive に `TANGENT` があるか、接線を生成した |
+| 1 | Color0 | いずれかの primitive に `COLOR_0` がある |
+| 2 | TexCoord1 | いずれかの primitive に `TEXCOORD_1` がある |
+
+頂点と同じ順に 1 頂点につき 1 件を格納し、節の大きさは `VertexCount × 16` バイトとする。
+記録の配置と値の規則は [NVMESHv0.md](NVMESHv0.md) の「minor 1（拡張の頂点）」と同じで、
+先頭から接線（half4）、色（リニアの RGBA8 UNORM）、UV1（half2）を並べる。
+属性が欠けている primitive では接線の全成分を 0（w = 0）、色を白（255, 255, 255, 255）、
+UV1 を UV0 と同じ値（half に丸める）として、欠けた属性だけを補う。
+
+頂点拡張の有無にかかわらず版は 0.2 のままとし、minor は上げない。
+頂点拡張に対応する前のエンジンは、拡張を含む 0.2 を `UnsupportedExtraVertex` で拒否する。
+対応後のエンジンも、頂点拡張を含む 0.2 で `ExtraVertexRecordSize` が 16 でない場合、`ExtraVertexFlags` が 0 か未知のビットを含む場合、
+または拡張の節の大きさが `VertexCount × 16` バイトと異なる場合は `UnsupportedExtraVertex` で拒否する。
+拡張の開始位置や詰め物の違反は、ほかの節と同じく範囲の違反として扱い、`InvalidSectionRange` を返す。
+3 属性ともなく、材質に `normalTexture` がない場合は拡張を省く。拡張のない出力は従来の 0.2 とバイト単位で一致する。
 
 ## 節の配置
 
 0.0/0.1: header → vertex → index → joint → clip → channel → sample → string
 
-0.2: header → vertex → index → joint → clip → channel → sample → submesh → slot → string
+0.2: header → vertex → index → joint → clip → channel → sample → submesh → slot → string → extra vertex（拡張があるときだけ）
 
 - 各節の開始は16B整列。前節末尾を16Bへ切り上げた場所へ次節を置き、任意の穴や重なりを認めない
 - record節のSizeはCount×RecordSizeに一致。indexはCount×4
-- 最後のstring末尾はFileSizeに一致。stringは空でもよい
-- 整列paddingは0で、hashへ含める。string参照のrange/版別の文字列制約とrecordの予約領域も別途検証する
+- string は空でもよい。拡張がなければ string の末尾が FileSize に一致する
+- 拡張があれば string の末尾を 16 バイト境界に切り上げた位置を ExtraVertexOffset とし、extra vertex の末尾を FileSize に合わせる
+- 整列の詰め物は 0 とし、頂点拡張の節とともに payload の hash に含める。string 参照の範囲、版ごとの文字列の制約、各記録の予約領域も別途検証する
 - index総数は非0・3の倍数、すべてのrecord countはu32内。各clip/channelが非空なのでClips<=Channels<=Samples
 - 節の乗算/加算/整列はoverflowを先に検査する。外部fileの宣言値を先にポインタへ変換しない
 
@@ -139,8 +164,6 @@ UTF-8は[RFC 3629](https://www.rfc-editor.org/rfc/rfc3629)のscalar範囲/最短
 - 入力とout全領域（未使用末尾を含む）の重複、pointer/サイズのoverflow、不正alignmentを拒否する
 - 借用viewは元stringTableの寿命に従う。loaderは必要なCore Stringへ変換して所有する
 
-純試験ではUTF-8/UTF-16/UTF-32とホストwchar_tを照合し、NULとsurrogateを除く全1,112,063 scalarを往復する。
-保存byte列4,382,591BのFNV値をPython標準UTF-8で独立生成した固定値と照合する。
 このcodec追加だけでは実reader/writerを切り替えず、Windows/Core全体やWindows TCHAR経路の実行済みを意味しない。
 
 ## 0.2 readerの接続状態
@@ -155,10 +178,6 @@ clip名/slot名の空や重複はwireでは表現できる。名前選択・一�
 エラー時は部分的なSkeletalやSourceBlobを公開しない。
 M9は表をResourceへ渡して範囲drawへ接続する。複数clipの選択は未対応なので明示拒否する。
 範囲drawのコード接続後もpalette共有/GPU受入れは未完で、reader/writerの受理だけを描画検証済みと扱わない。
-
-検証は純wire/submesh recordの通常・最適化・sanitizer試験と、手書き0.2のnative回帰登録を分ける。
-native回帰には2clip/2submesh/UTF-8、旧golden、範囲/予約/padding/hash/clip跨ぎと失敗出力を含めるが、
-このLinux環境ではWindows.h依存により実readerを含むCore全体の試験は未実行。
 
 ## 0.2 writerとcache移行
 
@@ -175,14 +194,11 @@ cacheは通常parse成功に加えてminor=2を要求する。source hashやmani
 minor0/1 payloadを最新出力としてskipしない。通常loadでは旧版を引き続き読める。
 GR82 Stage AのDecodeRigGltf/cookは複数clipをこの0.2へ保存する。旧DecodeSkeletalGltf/Analyzerはraw TwoClipsの拒否を維持する。
 
-純bounds/layoutの通常・最適化・sanitizerと名前/wire回帰を実行する。
-raw/GLB→cook→parseの表/Unicode保持・失敗出力保持、旧0.0/0.1 cache missと0.2 hitはnative回帰へ登録する。
 Windows依存のwriter/loader/cache/CLI統合は未実行で、GPU描画受入れも未完。
 
 名前をJSONの\u escapeで渡す経路では、high/low surrogateを一つのscalarへ結合する。
 孤立surrogate・途中切れ・不正な組合せはJsonDocumentで拒否し、有効な非BMP文字は4byte UTF-8になる。
-この修正は共通JSON parserにも適用する。純試験は全scalarのescape読取・UTF-8黄金hashとUTF-16/32出力を照合し、
-JsonDocument本体とAssetCookでのescape名の往復はnative回帰へ登録する（この環境では未実行）。
+この修正は共通JSON parserにも適用する。
 
 ## manifestの表数量metadata
 
@@ -191,5 +207,4 @@ JsonDocument本体とAssetCookでのescape名の往復はnative回帰へ登録�
 旧manifestの省略はbHasSubmeshCounts=false/数量0の「未知」として保持し、1件と推測して表示しない。
 他資産の追記mergeでも、既知の数量は保持し、旧省略は省略のまま残す。
 source hashや通常loadの互換は変更しない。既存0.2 cacheのmanifestに数量がない場合も、未知として扱い勝手に補完しない。
-純数量条件と既存layoutを検査し、manifest解析/1・2・8primitive cook/CLI/merge回帰を登録する。
 Windows依存のnative/CLI/CMake/PowerShell実行はこの環境では未実行。

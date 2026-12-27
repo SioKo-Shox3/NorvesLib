@@ -2,6 +2,8 @@
 
 #include "Asset/AssetPath.h"
 #include "Asset/AssetSystem.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/RuntimePaths.h"
 
 #include <string>
 
@@ -236,24 +238,8 @@ namespace NorvesLib::Core::Rendering
 
     Container::String TextureAssetResolver::ResolveLoosePath(const Container::String &path) const
     {
-        Container::String resolvedPath = path;
-#ifdef NORVES_ASSET_DIR
-        if (path.size() > 0 && path[0] != '/' && path[0] != '\\' &&
-            (path.size() < 2 || path[1] != ':'))
-        {
-            Container::String relativePath = path;
-            if (relativePath.size() > 7)
-            {
-                Container::String prefix = relativePath.substr(0, 7);
-                if (prefix == "Assets/" || prefix == "Assets\\")
-                {
-                    relativePath = relativePath.substr(7);
-                }
-            }
-            resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + relativePath;
-        }
-#endif
-        return resolvedPath;
+        // 相対パスは実行時の資産のルートの下へ置く(先頭の Assets/ は除く)。
+        return GEngine.GetRuntimePaths().ResolveAssetPath(path);
     }
 
     Container::AnsiString TextureAssetResolver::GetLooseAssetRoot() const
@@ -273,11 +259,7 @@ namespace NorvesLib::Core::Rendering
 
     Container::AnsiString TextureAssetResolver::GetDefaultAssetRoot()
     {
-#ifdef NORVES_ASSET_DIR
-        return Container::AnsiString(NORVES_ASSET_DIR);
-#else
-        return {};
-#endif
+        return Container::AnsiString(GEngine.GetRuntimePaths().GetAssetRoot().c_str());
     }
 
     Container::String TextureAssetResolver::MakeLegacyTextureCacheKey(const Container::String &resolvedPath)

@@ -33,6 +33,8 @@ namespace NorvesLib::Core::Animation
         // 登録/解除と配送はGameThread。Update中はcallbackを呼ばない。
         MulticastDelegate<const AnimEventInfo&> OnEvent;
         void Update(const AnimGraphData&, Container::Span<const AnimClipTraversal>, float dt);
+        // 時間を進めずに終わった更新も新しい回として扱う。次の Update まで、中断時の終了通知の位置は 0 秒になる。
+        void MarkUpdateWithoutTime();
         void InterruptAll();
         void Dispatch();
         void Reset();

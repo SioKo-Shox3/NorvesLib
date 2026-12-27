@@ -15,7 +15,10 @@ namespace NorvesLib::Core::Rendering
         BackBuffer,
         GBufferVelocity,
         RTGIDiffuseIndirect, ///< R6 RTGIのデノイズ後の間接光（検証用）
-        RTGIHistoryAge       ///< R6 RTGIの書き込み済み履歴age（検証用）
+        RTGIHistoryAge,      ///< R6 RTGIの書き込み済み履歴age（検証用）
+        GBufferNormal,       ///< RGBA16F。w にシェーディングモデルの ID と受け手の印（検証用）
+        GBufferMaterial,     ///< RGBA8。a に P0（検証用）
+        GBufferEmissive      ///< RGBA16F。a に P1（検証用）
     };
 
     struct FrameCaptureRequest
@@ -129,6 +132,10 @@ namespace NorvesLib::Core::Rendering
         RHI::ResourceState CurrentState = RHI::ResourceState::ShaderResource;
         RHI::ResourceState RestoreState = RHI::ResourceState::ShaderResource;
         uint64_t FrameNumber = 0;
+        /** @brief その画を描いたときの RenderExtensionFrameInfo::GameTotalTime（秒）。 */
+        double GameTotalTime = 0.0;
+        /** @brief その画を描いたときの RenderExtensionFrameInfo::PreviousRenderedTotalTime（秒）。 */
+        double PreviousRenderedTotalTime = 0.0;
         RHI::PresentationColorSpace ColorSpace = RHI::PresentationColorSpace::Unknown;
         RHI::PresentationTransfer Transfer = RHI::PresentationTransfer::Unknown;
         bool bHardwareSrgbEncode = false;
@@ -170,7 +177,7 @@ namespace NorvesLib::Core::Rendering
         struct ToneMapRecord
         {
             bool bRecorded = false;
-            /** @brief tonemapping.frag の operatorType（4: ACES 2.0 SDR LUT、5: NeutralLinear など） */
+            /** @brief tonemapping.frag の operatorType（4: ACES 2.0 SDR LUT、5: NeutralLinear、6: ACES 2.0 HDR LUT など） */
             uint32_t OperatorType = 0;
             bool bBypass = false;
             /** @brief 0: View の設定の式、1: カメラの差し替えの式 */
@@ -225,6 +232,26 @@ namespace NorvesLib::Core::Rendering
         float NearPlane = 0.1f;
         float FarPlane = 1000.0f;
         bool bOrthographic = false;
+        bool bHasCameraRelativeInverseViewProjection = false;
+        /**
+         * @brief 撮影に使った投影の、カメラの位置を原点にした逆ビュー射影行列。
+         * TAA のジッタ・正射影の幅・デバイスの Y の反転・逆 Z を含む。NDC は Vulkan のフレームバッファの向き（行 0 が上）。
+         * 広い正射影で描画の逆行列が行列式の閾値により単位行列になる場合は、倍精度で求め直した逆行列を記録する。
+         * AOV の書き出しで Ids.a のデバイス深度を戻すために使う。PFM の深度を求めるシェーダーには描画と同じ逆ビュー射影行列を渡す。
+         * CameraViewConstants::CopyShaderCameraRelativeInverseViewProjection と同じ GLSL の mat4 の列順。
+         * ベクトル v との積は out[r] = Σ_c m[c * 4 + r] * v[c]。
+         */
+        float CameraRelativeInverseViewProjection[16] = {};
+        /**
+         * @brief 同じフレームの物の ID の表（ObjectIdExportPass が作り GBufferAovPass が写す）。
+         * カメラと同じ道で撮影の記録へ運ぶ。添字は ID - 1、値は物の ObjectId。空なら表が無い。
+         */
+        Container::VariableArray<uint64_t> ObjectIds;
+        /**
+         * @brief 撮影の要求を受けた時点の名前。RenderWorld::TryConsumeCapturedFrame が載せる。
+         * ObjectIds と同じ並び。名前を引けない物や名前が無い物は空の文字列。ID の表が無ければ配列も空。
+         */
+        Container::VariableArray<Container::String> ObjectNames;
     };
 
     /** @brief 大気の書き出し（AtmosphereProbePass）が評価する視線の数の上限（volumetrics_probe.frag の kAtmosphereProbeMaxRays と同じ） */
@@ -237,7 +264,7 @@ namespace NorvesLib::Core::Rendering
      * 0 番はそのフレームの媒質、1 番は検査用の割り振り（FrameCaptureAtmosphereTestMedia）。
      */
     inline constexpr uint32_t FrameCaptureAtmosphereMediumCount = 2u;
-    /** @brief 霧と空気遠近を一緒に積む視線の歩数（Common/VolumetricsCommon.glsl の kAtmosphereSteps と同じ。書き出しに記録する） */
+    /** @brief 霧と空気遠近を一緒に積むときの既定の歩数。大気の書き出しでは常にこの値を使い、march_steps に記録する。 */
     inline constexpr uint32_t VolumetricsAtmosphereMarchSteps = 32u;
 
     /** @brief 大気の書き出しの視線の種類 */
@@ -371,6 +398,9 @@ namespace NorvesLib::Core::Rendering
         FrameCaptureSource GBufferVelocity;
         FrameCaptureSource RTGIDiffuseIndirect;
         FrameCaptureSource RTGIHistoryAge;
+        FrameCaptureSource GBufferNormal;
+        FrameCaptureSource GBufferMaterial;
+        FrameCaptureSource GBufferEmissive;
         /**
          * @brief GBufferAovPass の出力（RGBA32F）。表面 = アルベド（線形 RGB）+ 粗さ、幾何 = ワールドの法線 + 視線方向の深度 m
          *
@@ -426,6 +456,12 @@ namespace NorvesLib::Core::Rendering
                 return &RTGIDiffuseIndirect;
             case FrameCaptureSourceKind::RTGIHistoryAge:
                 return &RTGIHistoryAge;
+            case FrameCaptureSourceKind::GBufferNormal:
+                return &GBufferNormal;
+            case FrameCaptureSourceKind::GBufferMaterial:
+                return &GBufferMaterial;
+            case FrameCaptureSourceKind::GBufferEmissive:
+                return &GBufferEmissive;
             default:
                 return nullptr;
             }
@@ -439,6 +475,9 @@ namespace NorvesLib::Core::Rendering
             GBufferVelocity = FrameCaptureSource{};
             RTGIDiffuseIndirect = FrameCaptureSource{};
             RTGIHistoryAge = FrameCaptureSource{};
+            GBufferNormal = FrameCaptureSource{};
+            GBufferMaterial = FrameCaptureSource{};
+            GBufferEmissive = FrameCaptureSource{};
             AovSurface = FrameCaptureSource{};
             AovGeometry = FrameCaptureSource{};
             AovLighting = FrameCaptureSource{};
@@ -490,7 +529,10 @@ namespace NorvesLib::Core::Rendering
         bool bValid = false;
         /** @brief RGBA32F。rgb = アルベド（線形）、a = 粗さ。空の画素は rgb = 0・a = 0 */
         CapturedImage Surface;
-        /** @brief RGBA32F。xyz = ワールドの法線（GBuffer の値のまま）、w = 視線方向の深度 m。空の画素は xyz = 0・w = +∞ */
+        /**
+         * @brief RGBA32F。xyz = ワールドの法線（GBuffer の値のまま）、w = PFM の視線方向の深度 m。空の画素は xyz = 0・w = +∞。
+         * w は描画と同じ逆ビュー射影行列で求める従来の値。AOV の深度の書き出しは Ids.a を使う。
+         */
         CapturedImage Geometry;
         /**
          * @brief RGBA32F。r = 太陽の可視率（0〜1。影の地図・RT 影と接触影の結果で、n·l は掛けない）。空の画素は 0。
@@ -499,7 +541,11 @@ namespace NorvesLib::Core::Rendering
         CapturedImage Lighting;
         /**
          * @brief RGBA32F。r = 画素の三角形が地形の面の材質なら 1、ほかの物なら 0（可視バッファの解決が面の法線と同じフレームに書いた値）。
-         * 空の画素は 0、このフレームに解決が書いていない画素は 255。g・b・a は 0
+         * r は空の画素なら 0、このフレームに解決が書いていない物の画素なら 255。
+         * g = 物の ID（1〜16777215 の正確な整数を浮動小数で記録。物が無いか書かなかったときは 0）。
+         * b = 物の画素は 1、空は 0。
+         * a = 物の画素のデバイス深度（AOV の書き出しが Camera.CameraRelativeInverseViewProjection で戻す）。
+         * 空の画素は r・g・b・a とも 0。
          */
         CapturedImage Ids;
         FrameCaptureAovCamera Camera;
@@ -532,8 +578,13 @@ namespace NorvesLib::Core::Rendering
     struct CapturedFrame
     {
         FrameCaptureResultStatus Status = FrameCaptureResultStatus::SourceUnavailable;
+        FrameCaptureSourceKind SourceKind = FrameCaptureSourceKind::PresentationColor;
         uint64_t RequestId = 0;
         uint64_t FrameNumber = 0;
+        /** @brief その画を描いたときの RenderExtensionFrameInfo::GameTotalTime（秒）。 */
+        double GameTotalTime = 0.0;
+        /** @brief その画を描いたときの RenderExtensionFrameInfo::PreviousRenderedTotalTime（秒）。 */
+        double PreviousRenderedTotalTime = 0.0;
         uint32_t Width = 0;
         uint32_t Height = 0;
         RHI::Format Format = RHI::Format::UNKNOWN;

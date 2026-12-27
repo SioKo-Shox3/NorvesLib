@@ -2,6 +2,7 @@
 #include "AssetCookOutput.h"
 #include "CookedTerrainQuery.h"
 #include "GrassFieldCooker.h"
+#include "NavCooker.h"
 #include "MeshCooker.h"
 #include "RigRetargetCook.h"
 #include "RigSplitFileCook.h"
@@ -10,6 +11,8 @@
 #include "TextureAssetSetCook.h"
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
+#include "ShaderBakeCli.h"
+#include "DfgLutBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -36,6 +39,19 @@ namespace
         return true;
     }
 
+    // 資産の論理パスは ASCII だけを使う規則なので、0x80 以上のバイト(UTF-8 の多バイト文字の一部)を含むかを調べる。
+    bool ContainsNonAsciiByte(std::string_view text)
+    {
+        for (const char character : text)
+        {
+            if (static_cast<unsigned char>(character) >= 0x80)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
     {
         const bool bHasOrmSource = !options.OrmAoPath.empty() ||
@@ -44,9 +60,9 @@ namespace
                                    !options.OrmOcclusionPath.empty();
         if (options.Usage.empty())
         {
-            if (bHasOrmSource || !options.Quality.empty())
+            if (bHasOrmSource || !options.Quality.empty() || options.bHasHeightRange || options.bRequire16Bit)
             {
-                error = "--orm-* と --quality は --usage と一緒に指定してください";
+                error = "--orm-*・--quality・--height-range・--require-16bit は --usage と一緒に指定してください";
                 return false;
             }
             return true;
@@ -55,7 +71,7 @@ namespace
         NorvesLib::Tools::AssetCook::TextureUsage usage{};
         if (!NorvesLib::Tools::AssetCook::ParseTextureUsage(options.Usage, usage))
         {
-            error = "--usage は albedo・normal・orm・single・height16 のどれかです";
+            error = "--usage は albedo・normal・orm・single・height16・hdr・rg16 のどれかです";
             return false;
         }
 
@@ -65,16 +81,42 @@ namespace
             return false;
         }
 
-        if (!options.Format.empty())
+        using NorvesLib::Tools::AssetCook::TextureFormatOverride;
+        TextureFormatOverride formatOverride = TextureFormatOverride::Default;
+        if (!options.Format.empty() &&
+            !NorvesLib::Tools::AssetCook::ParseTextureFormatOverride(
+                {options.Format.data(), options.Format.size()}, formatOverride))
         {
-            error = "--usage が形式を決めるので --format は指定しないでください";
+            error = "--usage と一緒の --format は hdr の rgba16f か、albedo・orm の bc3 だけです";
             return false;
         }
-        options.Format = NorvesLib::Tools::AssetCook::GetTextureUsageManifestFormat(usage);
+        const char* manifestFormat =
+            NorvesLib::Tools::AssetCook::GetTextureUsageManifestFormat(usage, formatOverride);
+        if (manifestFormat[0] == '\0')
+        {
+            error = "--usage と一緒の --format は hdr の rgba16f か、albedo・orm の bc3 だけです";
+            return false;
+        }
+        options.Format = manifestFormat;
 
         if (!options.Quality.empty() && options.Quality != "fast" && options.Quality != "normal" && options.Quality != "best")
         {
             error = "--quality は fast・normal・best のどれかです";
+            return false;
+        }
+
+        if (options.bHasHeightRange &&
+            (usage != NorvesLib::Tools::AssetCook::TextureUsage::Height16 ||
+             !std::isfinite(options.HeightRangeMin) || !std::isfinite(options.HeightRangeMax) ||
+             options.HeightRangeMin >= options.HeightRangeMax))
+        {
+            error = "--height-range は --usage height16 で有限の min < max を指定してください";
+            return false;
+        }
+        if (options.bRequire16Bit && usage != NorvesLib::Tools::AssetCook::TextureUsage::Height16 &&
+            usage != NorvesLib::Tools::AssetCook::TextureUsage::Rg16)
+        {
+            error = "--require-16bit は --usage height16 か --usage rg16 と一緒に指定してください";
             return false;
         }
 
@@ -166,6 +208,24 @@ namespace
                 return ReadNextValue(argc, argv, index, value, error);
             };
 
+            const bool bClipFlag = argument == "--clip-optimize" || argument == "--clip-quantize";
+            bool clipConsumed = false;
+            const char* clipValue = equals != std::string::npos ? value.c_str() :
+                (bClipFlag || index + 1 >= argc ? nullptr : argv[index + 1]);
+            if (!NorvesLib::Tools::AssetCook::TryParseClipOptimizeArgument(
+                    argument, clipValue, outOptions.ClipOptimize, clipConsumed, error))
+            {
+                return false;
+            }
+            if (clipConsumed)
+            {
+                if (!bClipFlag && equals == std::string::npos)
+                {
+                    ++index;
+                }
+                continue;
+            }
+
             if (argument == "--input")
             {
                 if (!readValue())
@@ -194,6 +254,13 @@ namespace
             {
                 if (!readValue())
                 {
+                    return false;
+                }
+                if (ContainsNonAsciiByte(value))
+                {
+                    error = std::string(reinterpret_cast<const char*>(
+                                u8"--logical は ASCII だけを使えます(資産の論理パスは ASCII の規則): ")) +
+                            value;
                     return false;
                 }
                 outOptions.LogicalPath = value;
@@ -226,6 +293,11 @@ namespace
             {
                 if (!readValue())
                 {
+                    return false;
+                }
+                if (value.empty())
+                {
+                    error = "--format の値が空です";
                     return false;
                 }
                 outOptions.Format = value;
@@ -312,7 +384,7 @@ namespace
                 if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
                 {
                     error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
-                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z> を指定できます";
+                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z> を指定できます";
                     return false;
                 }
                 outOptions.Generate = NorvesLib::Core::Container::AnsiString(value.c_str());
@@ -320,6 +392,39 @@ namespace
             else if (argument == "--flip-normal-y")
             {
                 outOptions.bFlipNormalY = true;
+            }
+            else if (argument == "--height-range")
+            {
+                if (!readValue())
+                {
+                    return false;
+                }
+                const size_t comma = value.find(',');
+                float minimum = 0.0f;
+                float maximum = 0.0f;
+                if (comma == std::string::npos)
+                {
+                    error = "--height-range は有限の 2 数を min,max（min < max）で指定してください";
+                    return false;
+                }
+                const char* begin = value.data();
+                const char* end = begin + value.size();
+                const auto minResult = std::from_chars(begin, begin + comma, minimum);
+                const auto maxResult = std::from_chars(begin + comma + 1, end, maximum);
+                if (minResult.ec != std::errc{} || minResult.ptr != begin + comma ||
+                    maxResult.ec != std::errc{} || maxResult.ptr != end ||
+                    !std::isfinite(minimum) || !std::isfinite(maximum) || minimum >= maximum)
+                {
+                    error = "--height-range は有限の 2 数を min,max（min < max）で指定してください";
+                    return false;
+                }
+                outOptions.bHasHeightRange = true;
+                outOptions.HeightRangeMin = minimum;
+                outOptions.HeightRangeMax = maximum;
+            }
+            else if (argument == "--require-16bit")
+            {
+                outOptions.bRequire16Bit = true;
             }
             else if (argument == "--orm-metallic")
             {
@@ -342,6 +447,12 @@ namespace
                 error = "unknown argument: " + argument;
                 return false;
             }
+        }
+
+        if (outOptions.ClipOptimize.bQuantize)
+        {
+            error = reinterpret_cast<const char*>(u8"この cook では --clip-quantize を指定できません");
+            return false;
         }
 
         NorvesLib::Tools::AssetCook::ErrorString usageError;
@@ -534,11 +645,14 @@ namespace
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
             << "       AssetCook --input <配置.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvgfld> --entry-type Gfd0 --format nvgfld.v0  (草の場を焼く)\n"
+            << "       AssetCook --input <nav.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind world --entry <entry.nvnav> --entry-type Nav0 --format nvnav.v0 [--variant <name>]\n"
             << "       AssetCook --input <file> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind raw --entry <entry> --entry-type Raw "
             << "--format raw.v0 --variant default\n"
@@ -563,12 +677,20 @@ namespace
             << "       AssetCook --input <terrain_spec.json|terrain.nvtrn> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind model --entry <entry.nvmesh> --entry-type Msh0 "
             << "--format nvmesh.v1.mesh3d.pnt.u32.lodgraph --variant default --generate terrain-tile:nvtrn:<x>,<z>\n"
+            << "       外周区画: 同じ指定で --generate terrain-tile:nvtrn:outer:<x>,<z>\n"
+            << "テクスチャ用途: --usage albedo|normal|orm|single|height16|hdr|rg16\n"
+            << "用途の形式: [--format rgba16f（hdr）|bc3（albedo・orm）]（hdr の既定は BC6H）\n"
+            << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
+            << "高さの範囲: [--height-range <min>,<max>]（height16 のみ。有限の min < max）\n"
+            << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
             << "Model import: [--import-settings <file>] [--require-sidecar] OR [--no-sidecar] [--skip-if-unchanged]\n"
             << "  --model-textures=rgba8  モデルの材質画像を無圧縮の RGBA8 で出力\n"
             << "Skeletal import: [--skin-influences strict|reduce] [--skin-warn-dropped-weight 0..1] [--skin-fail-dropped-weight 0..1]\n"
             << "Cubic bake: [--cubicspline reject|bake] [--cubic-translation-tolerance meters] [--cubic-rotation-tolerance-deg degrees] [--cubic-scale-tolerance value]\n"
             << "Bake budgets: [--cubic-max-depth 0..24] [--cubic-max-channel-samples 2..1048576] [--cubic-max-asset-samples 2..4194304]\n"
-            << "Morph import: [--morph reject|drop]\n";
+            << "Morph import: [--morph reject|drop]\n"
+            << reinterpret_cast<const char*>(u8"クリップ設定: [--clip-optimize] [--clip-quantize] [--clip-max-vertex-error-m <m>] [--clip-max-joint-error-m <m>] ")
+            << "[--clip-max-rotation-error-deg <deg>] [--clip-report <path>]\n";
     }
 
     bool InspectModelFile(const std::filesystem::path& input, auto& error)
@@ -659,6 +781,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int navExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunNavCookCommand(argc, argv, navExitCode))
+    {
+        return navExitCode;
+    }
     int grassExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunGrassFieldCheckCommand(argc, argv, grassExitCode))
     {
@@ -668,6 +795,16 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunVfxEffectCookCommand(argc, argv, vfxExitCode))
     {
         return vfxExitCode;
+    }
+    int shaderExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
+    {
+        return shaderExitCode;
+    }
+    int dfgExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunDfgLutBakeCommand(argc, argv, dfgExitCode))
+    {
+        return dfgExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))

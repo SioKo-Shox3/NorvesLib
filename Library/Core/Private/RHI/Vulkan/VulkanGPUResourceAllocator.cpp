@@ -1,5 +1,6 @@
 ﻿#include "VulkanGPUResourceAllocator.h"
 #include "VulkanDevice.h"
+#include <utility>
 
 namespace NorvesLib::RHI::Vulkan
 {
@@ -39,6 +40,7 @@ namespace NorvesLib::RHI::Vulkan
         record.Buffer = buffer;
         record.Allocation = allocation;
         m_Buffers.push_back(record);
+        allocation.Owner = std::move(buffer);
 
         m_AllocatedMemory += static_cast<size_t>(allocation.Size);
         m_UsedMemory += static_cast<size_t>(allocation.Size);
@@ -87,6 +89,7 @@ namespace NorvesLib::RHI::Vulkan
         record.Texture = texture;
         record.Allocation = allocation;
         m_Textures.push_back(record);
+        allocation.Owner = std::move(texture);
 
         m_AllocatedMemory += allocation.Size;
         m_UsedMemory += allocation.Size;

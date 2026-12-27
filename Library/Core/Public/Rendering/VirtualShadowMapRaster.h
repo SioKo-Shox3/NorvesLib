@@ -17,6 +17,10 @@
 //     草・低木の株の塊（RecordKind::FoliageChunk）だけは頂点が FoliageVertex で、記録の World に置いた株の置き方と描画の定数の風で
 //     foliage.vert と同じ式（Common/FoliagePlacement.glsl）で置く（展開は三角形ごとのページの絞り込みをせず、境界が覆うページへ描く）。
 //   - 断片シェーダーは物理ページの texel へ atomicMin(floatBitsToUint(深度 [0,1])) を書く（何も無い texel は 1.0 のビット）。
+//   - 切り抜きの塊は Record.MaterialIndex = (範囲の添字 + 1) | (VT なら bit 31)、0 は不透明。
+//     Record.InstanceIndex は cutoff の float のビット、Record.Reserved は解決済みの被覆率の乗数の float のビット（不透明はインスタンスの生の w）。
+//     指定範囲だけアルベドを結んだマスク用で描き、α × 乗数 < cutoff の断片は atomicMin の前に捨てる（Hash でなく Test）。
+//     MegaGeometry のクラスタと草の株の塊は切り抜かない。
 //   - 物理ページへ書く前に、消去（VirtualShadowMapPages の VsmClear）が dirty のページを 1.0 のビットで埋めていること。
 //
 // 同じファイルに、MegaGeometry の投影物（bCastShadow のインスタンス）を段ごとにカリングする VirtualShadowMapMegaCull も置く
@@ -31,6 +35,7 @@
 // 装置が間接描画の firstInstance・バッファのアドレスを使えないときは作れない（IsReady が false）。
 
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/WorldFieldTypes.h"
 #include "Rendering/VirtualShadowMapClipmap.h"
 #include "Rendering/VirtualShadowMapPass.h"
 #include "Rendering/VirtualShadowMapSample.h"
@@ -51,12 +56,29 @@ namespace NorvesLib::Core::Rendering
 {
     class ShaderManager;
 
+    /** @brief VSM のディゾルブの表の 1 件（Common/VsmDrawVertex.glsl の VsmDissolveEntry と同じ並び） */
+    struct alignas(16) GPUVsmDissolveEntry
+    {
+        float Sweep[4] = {};           // xyz = 掃引の向き、w = 掃引の強さ
+        float Params[4] = {};          // x = ノイズの尺度、y = 材質の閾値、z = 種類、w = 有効の印
+        uint32_t ProtectBones[4] = {}; // 保護する骨のビットの組
+        uint32_t Skin[4] = {};         // 入力頂点のアドレスの下位・上位 32 ビットと予約領域
+    };
+    static_assert(sizeof(GPUVsmDissolveEntry) == 64u);
+    static_assert(offsetof(GPUVsmDissolveEntry, Sweep) == 0u);
+    static_assert(offsetof(GPUVsmDissolveEntry, Params) == 16u);
+    static_assert(offsetof(GPUVsmDissolveEntry, ProtectBones) == 32u);
+    static_assert(offsetof(GPUVsmDissolveEntry, Skin) == 48u);
+    inline constexpr uint32_t VsmDissolveKindProcedural = 0u;
+    inline constexpr uint32_t VsmDissolveKindSkinned = 1u;
+
     /**
      * @brief 影の塊の記録 1 行（storage buffer の 1 要素。GLSL の VsmShadowChunk と同じ 144 バイト）
      *
      * Record はビジビリティバッファの描画の記録（頂点・インデックスの読み方）。Kind は 0 以外・TriangleCount は 1 以上 128 以下にする。
      * World はローカル空間の位置をワールドへ変える 3×4 行列（行ごとに 4 要素。ワールドの x = World[0..3] と (位置, 1) の内積、y = World[4..7]、z = World[8..11]）。
      * ワールド空間の頂点（スキニングの出力など）は単位行列にする。
+     * 手続き・スキンの影の記録は前フレームを使わず、Record の前フレーム用 4 語に頂点アニメの生の値を格納する。
      * Bounds はワールドの境界（AABB）で、展開が覆うページを決める。三角形をすべて含むこと。
      * LevelMask はこの塊を展開するスライスの集合で、Reserved が組の番号 g（スライス / 32）。ビット b がスライス g × 32 + b。
      * CPU が境界から決めたスライスだけを展開が処理し、外のスライスは見ない。1 つの投影物が複数の組にまたがるときは、
@@ -80,10 +102,17 @@ namespace NorvesLib::Core::Rendering
 
     namespace VirtualShadowMap
     {
+        /** @brief 1 回の記録でマスク用の記述子セットを用意する範囲の数の上限 */
+        constexpr uint32_t MAX_MASKED_DRAWS = 1024;
         /** @brief 塊の記録の大きさ（バイト）。chunks 件ぶん（最低 1 件） */
         constexpr uint64_t RasterChunkBytes(uint32_t chunks)
         {
             return static_cast<uint64_t>(chunks == 0u ? 1u : chunks) * sizeof(VsmShadowChunk);
+        }
+        /** @brief 塊ごとの材質の頂点アニメの表の大きさ（vec4 2 つ、最低 1 件） */
+        constexpr uint64_t RasterChunkVertexAnimBytes(uint32_t chunks)
+        {
+            return static_cast<uint64_t>(chunks == 0u ? 1u : chunks) * 8u * sizeof(float);
         }
         /** @brief インスタンス（塊の番号・段と物理ページ・絶対のページの x・y の uvec4）の大きさ（バイト）。instances 件ぶん（最低 1 件） */
         constexpr uint64_t RasterInstanceBytes(uint32_t instances)
@@ -126,6 +155,46 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t RASTER_VIEWPORT = PAGE_RESOLUTION;
     } // namespace VirtualShadowMap
 
+    /** @brief VSM の展開・描画に渡す std140 定数。フィールドは株の頂点だけが読む。
+     * 風の頂点アニメは末尾の 2 つの vec4 と、塊ごとの材質の表を描画へ渡す。
+     */
+    struct alignas(16) VirtualShadowMapRasterParams
+    {
+        float lightRight[4];
+        float lightUp[4];
+        float lightDirection[4];
+        float depth[4];
+        uint32_t counts[4];
+        float foliageWind[4];
+        float foliageWindParams[4];
+        /** @brief 頂点アニメの今・前の時刻と試験の揺れの許可（影は x の今の時刻だけを使う） */
+        float vertexAnimTime[4];
+        WorldFieldSampleConstants worldField;
+        float vertexAnimWindA[4];
+        float vertexAnimWindB[4];
+    };
+    static_assert(offsetof(VirtualShadowMapRasterParams, lightRight) == 0u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, lightUp) == 16u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, lightDirection) == 32u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, depth) == 48u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, counts) == 64u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, foliageWind) == 80u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, foliageWindParams) == 96u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, vertexAnimTime) == 112u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, worldField) == 128u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, vertexAnimWindA) == 176u);
+    static_assert(offsetof(VirtualShadowMapRasterParams, vertexAnimWindB) == 192u);
+    static_assert(sizeof(VirtualShadowMapRasterParams) == 208u);
+
+    /** @brief 切り抜きの材質で描く、ホストが書いた塊の範囲（先頭の塊の番号の昇順・重ならない・ChunkCount の内側） */
+    struct VirtualShadowMapMaskedDraw
+    {
+        uint32_t FirstChunk = 0;
+        uint32_t ChunkCount = 0;
+        /** @brief 切り抜きに使うアルベド（材質の AlbedoTexture を解決したもの。ShaderResource 状態） */
+        RHI::TexturePtr Albedo;
+    };
+
     /**
      * @brief 1 回の記録の入力。バッファはすべて UnorderedAccess の状態で渡し、同じ状態で戻る
      */
@@ -156,6 +225,14 @@ namespace NorvesLib::Core::Rendering
         /** @brief 塊の記録（VsmShadowChunk の並び）と数 */
         RHI::BufferPtr Chunks;
         uint32_t ChunkCount = 0;
+        /** @brief 塊と同じ並びの材質の頂点アニメ（塊ごとに 2 つの vec4、最低 1 件ぶん） */
+        RHI::BufferPtr ChunkVertexAnim;
+        /** @brief ディゾルブの表と件数（空のときも無効な 1 件を含む） */
+        RHI::BufferPtr Dissolve;
+        uint32_t DissolveEntryCount = 1u;
+        /** @brief 切り抜きの範囲。配列の添字が Record.MaterialIndex の範囲の番号に対応する */
+        const VirtualShadowMapMaskedDraw* MaskedDraws = nullptr;
+        uint32_t MaskedDrawCount = 0;
         /**
          * @brief 展開の出力: インスタンス（容量はバッファの大きさ ÷ 16 バイト）と、間接描画の引数（塊の容量は (大きさ − 頭) ÷ 20 バイト。
          * ChunkCount + MegaCapacity 件ぶん以上）
@@ -178,6 +255,14 @@ namespace NorvesLib::Core::Rendering
          */
         float FoliageWind[4] = {1.0f, 0.0f, 0.0f, 0.0f};
         float FoliageWindParams[4] = {};
+        /** @brief 頂点アニメの現在・前回の時刻と試験の揺れの許可 */
+        float VertexAnimTime[4] = {};
+        /** @brief 材質の頂点アニメに使う風（無効ならすべて 0） */
+        float VertexAnimWindA[4] = {};
+        float VertexAnimWindB[4] = {};
+        /** @brief 株の根元で引く ShaderResource 状態の画像。無ければ中立画像を使い、変形を無効にする。 */
+        RHI::TexturePtr WorldFieldCurrent;
+        WorldFieldSampleConstants WorldField;
     };
 
     /** @brief 展開と描画の 2 つのパイプラインと、128×128 の添付なしのレンダーパスを持つ */
@@ -205,6 +290,10 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 直前の Record が記録した、ホストが書いた塊ごとの間接描画の回数（= その塊の数。MegaGeometry の 1 回は含まない） */
         uint32_t GetLastDrawCount() const { return m_LastDrawCount; }
+        /** @brief 直前の Record がマスク用で描いた塊の数 */
+        uint32_t GetLastMaskedDrawCount() const { return m_LastMaskedDrawCount; }
+        /** @brief 直前の Record が切り抜きの範囲内で不透明へ倒して描いた塊の数 */
+        uint32_t GetLastMaskedFallbackCount() const { return m_LastMaskedFallbackCount; }
         /** @brief 直前の Record が MegaGeometry のクラスタの記録を描く間接描画（DrawIndexedIndirectCount）を記録したか */
         bool WasMegaDrawRecorded() const { return m_bLastMegaDraw; }
         /** @brief MegaGeometry のクラスタの記録を描けるか（装置が DrawIndexedIndirectCount を使える） */
@@ -218,6 +307,7 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr Slices;
             RHI::DescriptorSetPtr ExpandSet;
             RHI::DescriptorSetPtr DrawSet;
+            Container::VariableArray<RHI::DescriptorSetPtr> MaskSets;
         };
 
         bool AcquireUse(Use*& outUse);
@@ -227,15 +317,23 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_ExpandArgsShader;
         RHI::ShaderPtr m_VertexShader;
         RHI::ShaderPtr m_FragmentShader;
+        RHI::ShaderPtr m_MaskVertexShader;
+        RHI::ShaderPtr m_MaskFragmentShader;
         RHI::PipelinePtr m_ExpandPipeline;
         RHI::PipelinePtr m_ExpandArgsPipeline;
         RHI::PipelinePtr m_DrawPipeline;
+        RHI::PipelinePtr m_MaskDrawPipeline;
+        RHI::SamplerPtr m_AlbedoSampler;
         RHI::RenderPassPtr m_RenderPass;
         RHI::FramebufferPtr m_Framebuffer;
         /** @brief 0, 1, 2, … の連番（頂点の番号 = 塊の中の三角形 × 3 + 角を作るための、描画の中で使う頂点の列） */
         RHI::BufferPtr m_IdentityIndices;
+        RHI::TexturePtr m_NeutralWorldField;
+        RHI::SamplerPtr m_WorldFieldSampler;
         FrameUseRing<Use> m_Uses;
         uint32_t m_LastDrawCount = 0;
+        uint32_t m_LastMaskedDrawCount = 0;
+        uint32_t m_LastMaskedFallbackCount = 0;
         bool m_bLastMegaDraw = false;
         bool m_bMegaSupported = false;
     };

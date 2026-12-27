@@ -283,7 +283,7 @@ namespace Game::GameModes::WastelandNightLights
             }
             object->SetPosition(position.x, position.y, position.z);
             object->SetScale(scale[0], scale[1], scale[2]);
-            object->SetRotation(NorvesLib::Math::Quaternion(NorvesLib::Math::Vector3(0.0f, 1.0f, 0.0f), placement.Yaw));
+            object->SetRotation(NorvesLib::Math::Quaternion(NorvesLib::Math::Vector3(0.0f, 1.0f, 0.0f), -placement.Yaw));
             mesh->SetMeshHandle(MeshDataHandle{meshId});
             mesh->SetMaterial(0, material);
             mesh->SetCastShadow(false);

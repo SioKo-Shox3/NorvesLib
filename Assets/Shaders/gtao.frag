@@ -1,10 +1,12 @@
 ﻿#version 450
 
+#include "Common/DepthConvention.glsl"
+
 // ========================================
 // GTAO（Ground Truth Ambient Occlusion。Jimenez et al. 2016「Practical Realtime Strategies for
 // Accurate Indirect Occlusion」）
 // ========================================
-// 画素ごとに画面上の向きの違う2枚のスライス（視線を含む平面）を取り、各スライスの両側へ数段だけ
+// 画素ごとに設定した枚数のスライス（視線を含む平面）を異なる向きに取り、各スライスの両側へ
 // 深度を辿って地平線の角度を求め、法線をスライスへ投影した余弦重みの可視率を解析的に積分する。
 // 半径は世界の長さ（m）で与え、半径の外側へ向けて遮蔽の重みを0へ落とすので、部屋の大きさの
 // 面（壁全体）は遮蔽にならず、隅・接地部だけが暗くなる。
@@ -26,12 +28,11 @@ layout(set = 0, binding = 2) uniform GTAOParams
     vec4 screenSize;     // xy=寸法, zw=1/寸法
     vec4 radiusParams;   // x=半径(m), y=減衰を始める距離(m), z=減衰の幅(m), w=画面上の半径の上限(画素)
     vec4 noiseParams;    // x=スライスの向きのずらし, y=段の位置のずらし（SSAOPassは0に固定する）, z=可視率の指数, w=未使用
+    vec4 sampleParams;   // x=スライス数, y=片側の段数, zw=未使用
 } params;
 
 const float PI = 3.14159265358979;
 const float HALF_PI = 1.57079632679490;
-const int SLICE_COUNT = 2;
-const int STEPS_PER_SIDE = 4;
 // 中心の画素そのものを読まないよう、最初の段は少なくともこの画素数だけ離す
 const float MIN_STEP_PIXELS = 1.3;
 
@@ -66,10 +67,11 @@ float TraceHorizonCos(vec2 originUV,
     float horizonCos = lowHorizonCos;
     float falloffMul = -1.0 / max(params.radiusParams.z, 1.0e-4);
     float falloffAdd = params.radiusParams.y / max(params.radiusParams.z, 1.0e-4) + 1.0;
-    for (int stepIndex = 0; stepIndex < STEPS_PER_SIDE; ++stepIndex)
+    int stepsPerSide = max(int(params.sampleParams.y), 1);
+    for (int stepIndex = 0; stepIndex < stepsPerSide; ++stepIndex)
     {
         // 段の位置は2乗で中心寄りに詰め、近い遮蔽（接地部）を細かく拾う
-        float t = (float(stepIndex) + stepNoise) / float(STEPS_PER_SIDE);
+        float t = (float(stepIndex) + stepNoise) / float(stepsPerSide);
         t *= t;
         float offsetPixels = MIN_STEP_PIXELS + t * max(radiusPixels - MIN_STEP_PIXELS, 0.0);
         vec2 samplePixel = originUV * vec2(depthSize) + directionPixels * offsetPixels;
@@ -103,8 +105,8 @@ void main()
     ivec2 centerTexel = clamp(ivec2(fragUV * vec2(depthSize)), ivec2(0), depthSize - 1);
     float depth = texelFetch(gbufferDepth, centerTexel, 0).r;
 
-    // 空（深度=1.0）は遮蔽なし
-    if (depth >= 0.9999)
+    // 背景（クリア値と等しい深度）は遮蔽なしとし、距離では切らない
+    if (IsBackgroundDepth(depth))
     {
         outVisibility = 1.0;
         return;
@@ -113,7 +115,7 @@ void main()
     vec2 centerUV = (vec2(centerTexel) + 0.5) / vec2(depthSize);
     vec3 centerPos = ReconstructViewPos(centerUV, depth);
     // 面からカメラへの向き。透視・正射影のどちらでも、同じ画素の近い面の点から求める。
-    vec3 viewDir = normalize(ReconstructViewPos(centerUV, 0.0) - centerPos);
+    vec3 viewDir = normalize(ReconstructViewPos(centerUV, kDepthNearest) - centerPos);
 
     vec3 worldNormal = texelFetch(gbufferNormal, centerTexel, 0).rgb;
     if (dot(worldNormal, worldNormal) < 1.0e-8)
@@ -138,10 +140,11 @@ void main()
     float sliceNoise = fract((Bayer4x4(centerTexel) + 0.5) / 16.0 + params.noiseParams.x);
     float stepNoise = fract((Bayer4x4(centerTexel + ivec2(2, 1)) + 0.5) / 16.0 + params.noiseParams.y);
 
+    int sliceCount = max(int(params.sampleParams.x), 1);
     float visibility = 0.0;
-    for (int slice = 0; slice < SLICE_COUNT; ++slice)
+    for (int slice = 0; slice < sliceCount; ++slice)
     {
-        float phi = (float(slice) + sliceNoise) * PI / float(SLICE_COUNT);
+        float phi = (float(slice) + sliceNoise) * PI / float(sliceCount);
         vec2 directionPixels = vec2(cos(phi), sin(phi));
 
         // 画面上の向きをビュー空間の向きへ直す（同じ深度の隣の画素との差）
@@ -190,7 +193,7 @@ void main()
         visibility += projectedNormalLength * (arc0 + arc1);
     }
 
-    visibility /= float(SLICE_COUNT);
+    visibility /= float(sliceCount);
     // 雑音除去の平均が偏らないよう、ここでは上を切らない（下だけ0で止める）
     visibility = max(visibility, 0.0);
     outVisibility = pow(visibility, max(params.noiseParams.z, 1.0e-3));

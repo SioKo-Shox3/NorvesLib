@@ -6,6 +6,8 @@
 #include <vulkan/vulkan.hpp>
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
+// 記録の未確定の BLAS の構築が、幾何の形（VulkanAccelerationStructure::BuiltGeometryShape）を持つ
+#include "VulkanAccelerationStructure.h"
 
 namespace NorvesLib::RHI::Vulkan
 {
@@ -49,6 +51,7 @@ namespace NorvesLib::RHI::Vulkan
             uint32_t FrameSlotIndex = UINT32_MAX;
             uint32_t ScopeCount = 0u;
             uint32_t ClosedScopeCount = 0u;
+            uint32_t DroppedScopeCount = 0u;
             bool bQueriesReset = false;
             FixedArray<GPUTimestampScopeRecord, MaximumGPUTimestampScopesPerFrame> Scopes;
         };
@@ -61,6 +64,7 @@ namespace NorvesLib::RHI::Vulkan
             batch.FrameSlotIndex = UINT32_MAX;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.bQueriesReset = false;
             for (GPUTimestampScopeRecord& scope : batch.Scopes)
             {
@@ -82,35 +86,44 @@ namespace NorvesLib::RHI::Vulkan
             batch.SubmissionSerial = 0u;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.FrameSlotIndex = UINT32_MAX;
             batch.bQueriesReset = true;
             batch.State = GPUTimestampFrameState::Recording;
             return true;
         }
 
-        inline bool TryBeginGPUTimestampScope(GPUTimestampFrameBatch& batch,
-                                              uint32_t frameSlotIndex,
-                                              const char* scopeName,
-                                              GPUTimestampScopeHandle& outHandle)
+        enum class GPUTimestampScopeBeginStatus : uint8_t
+        {
+            Begun,
+            DroppedAtLimit,
+            Invalid
+        };
+
+        inline GPUTimestampScopeBeginStatus TryBeginGPUTimestampScope(
+            GPUTimestampFrameBatch& batch,
+            uint32_t frameSlotIndex,
+            const char* scopeName,
+            GPUTimestampScopeHandle& outHandle)
         {
             outHandle = {};
             if (batch.State != GPUTimestampFrameState::Recording ||
                 !batch.bQueriesReset ||
-                batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+                (batch.FrameSlotIndex != UINT32_MAX && batch.FrameSlotIndex != frameSlotIndex))
             {
-                return false;
+                return GPUTimestampScopeBeginStatus::Invalid;
+            }
+            if (batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+            {
+                if (batch.DroppedScopeCount < UINT32_MAX)
+                {
+                    ++batch.DroppedScopeCount;
+                }
+                return GPUTimestampScopeBeginStatus::DroppedAtLimit;
             }
 
+            batch.FrameSlotIndex = frameSlotIndex;
             const uint32_t scopeIndex = batch.ScopeCount++;
-            if (batch.FrameSlotIndex == UINT32_MAX)
-            {
-                batch.FrameSlotIndex = frameSlotIndex;
-            }
-            if (batch.FrameSlotIndex != frameSlotIndex)
-            {
-                --batch.ScopeCount;
-                return false;
-            }
             GPUTimestampScopeRecord& scope = batch.Scopes[scopeIndex];
             scope.Name = scopeName ? scopeName : "GPU Scope";
             scope.bClosed = false;
@@ -118,7 +131,7 @@ namespace NorvesLib::RHI::Vulkan
             outHandle.FrameSlotIndex = frameSlotIndex;
             outHandle.ScopeIndex = scopeIndex;
             outHandle.FrameNumber = batch.FrameNumber;
-            return true;
+            return GPUTimestampScopeBeginStatus::Begun;
         }
 
         inline bool TryEndGPUTimestampScope(GPUTimestampFrameBatch& batch,
@@ -355,64 +368,6 @@ namespace NorvesLib::RHI::Vulkan
     };
 
     /**
-     * @brief パイプラインステートキャッシュ
-     */
-    struct PipelineStateCache
-    {
-        // グラフィックスパイプラインのキーと生成済みパイプラインのマッピング
-        struct GraphicsPipelineCacheKey
-        {
-            vk::RenderPass renderPass;
-            VariableArray<vk::ShaderModule> shaderModules;
-            VariableArray<vk::VertexInputBindingDescription> vertexBindings;
-            VariableArray<vk::VertexInputAttributeDescription> vertexAttributes;
-            vk::PrimitiveTopology topology;
-            vk::CullModeFlags cullMode;
-            vk::FrontFace frontFace;
-            vk::PolygonMode polygonMode;
-            bool bDepthTestEnable;
-            bool bDepthWriteEnable;
-            vk::CompareOp depthCompareOp;
-            bool bBlendEnable;
-            vk::BlendFactor srcColorBlendFactor;
-            vk::BlendFactor dstColorBlendFactor;
-            vk::BlendOp colorBlendOp;
-            vk::BlendFactor srcAlphaBlendFactor;
-            vk::BlendFactor dstAlphaBlendFactor;
-            vk::BlendOp alphaBlendOp;
-
-            // ハッシュ計算用関数
-            bool operator==(const GraphicsPipelineCacheKey &other) const;
-        };
-
-        struct GraphicsPipelineCacheKeyHash
-        {
-            std::size_t operator()(const GraphicsPipelineCacheKey &key) const;
-        };
-
-        // コンピュートパイプラインのキーと生成済みパイプラインのマッピング
-        struct ComputePipelineCacheKey
-        {
-            vk::ShaderModule computeShader;
-
-            // ハッシュ計算用関数
-            bool operator==(const ComputePipelineCacheKey &other) const;
-        };
-
-        struct ComputePipelineCacheKeyHash
-        {
-            std::size_t operator()(const ComputePipelineCacheKey &key) const;
-        };
-
-        // パイプラインキャッシュ
-        UnorderedMap<GraphicsPipelineCacheKey, vk::Pipeline, GraphicsPipelineCacheKeyHash> graphicsPipelines;
-        UnorderedMap<ComputePipelineCacheKey, vk::Pipeline, ComputePipelineCacheKeyHash> computePipelines;
-
-        // Vulkanパイプラインキャッシュオブジェクト
-        vk::PipelineCache pipelineCache;
-    };
-
-    /**
      * @brief シェーダーバインディングキー（ディスクリプタリソース管理用）
      */
     struct ShaderBindingKey
@@ -491,6 +446,7 @@ namespace NorvesLib::RHI::Vulkan
         GPUTimestampScopeHandle BeginGPUTimestampScope(const char* scopeName) override;
         void EndGPUTimestampScope(GPUTimestampScopeHandle handle) override;
         void EndGPUTimestampFrame() override;
+        bool IsGPUTimestampFrameActive() const override;
         void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                           uint64_t submissionSerial) override;
         void AbortGPUTimestampFrame(uint32_t frameSlotIndex) noexcept override;
@@ -499,11 +455,16 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t completedSubmissionSerial) override;
         void ConsumeCompletedGPUTimestampResults(
             VariableArray<GPUTimestampResult>& outResults) override;
+#if NORVES_ENABLE_STATS
+        uint32_t GetLastRecordedGPUTimestampScopeCount() const override { return m_LastRecordedGPUTimestampScopeCount; }
+        uint32_t GetLastDroppedGPUTimestampScopeCount() const override { return m_LastDroppedGPUTimestampScopeCount; }
+#endif
         void BeginGPUTimestamp(const char* markerName = nullptr) override;
         void EndGPUTimestamp() override;
         float GetLastGPUTimestampDurationMs() const override;
         void BeginDebugMarker(const char* name) override;
         void EndDebugMarker() override;
+        void SetCheckpoint(uint64_t marker) override;
         void Submit(bool bWaitForCompletion = false) override;
 
         void BeginRenderPass(RenderPassPtr renderPass, FramebufferPtr framebuffer) override;
@@ -533,6 +494,10 @@ namespace NorvesLib::RHI::Vulkan
                                       uint32_t maxDrawCount, uint32_t stride) override;
         void FillBuffer(BufferPtr buffer, uint64_t offset, uint64_t size, uint32_t value) override;
         void Dispatch(uint32_t threadGroupCountX, uint32_t threadGroupCountY, uint32_t threadGroupCountZ) override;
+        bool DrawIndirect(BufferPtr indirectBuffer, uint64_t offset, uint32_t drawCount, uint32_t stride) override;
+        bool DrawIndirectCount(BufferPtr indirectBuffer, uint64_t indirectOffset,
+                               BufferPtr countBuffer, uint64_t countOffset,
+                               uint32_t maxDrawCount, uint32_t stride) override;
         bool DispatchIndirect(BufferPtr indirectBuffer, uint64_t offset) override;
         bool BuildAccelerationStructure(const AccelerationStructureBuildDesc& desc) override;
         bool UpdateAccelerationStructure(const AccelerationStructureBuildDesc& desc) override;
@@ -607,32 +572,6 @@ namespace NorvesLib::RHI::Vulkan
         void OptimizedTextureBarrier(VulkanTexture *texture, ResourceState newState, const vk::ImageSubresourceRange &subresourceRange);
 
         /**
-         * @brief グラフィックスパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateGraphicsPipeline(const PipelineStateCache::GraphicsPipelineCacheKey &key);
-
-        /**
-         * @brief コンピュートパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateComputePipeline(const PipelineStateCache::ComputePipelineCacheKey &key);
-
-        /**
-         * @brief パイプラインキャッシュの保存
-         * @param filePath 保存先ファイルパス
-         */
-        void SavePipelineCache(const String &filePath);
-
-        /**
-         * @brief パイプラインキャッシュの読み込み
-         * @param filePath 読み込み元ファイルパス
-         */
-        void LoadPipelineCache(const String &filePath);
-
-        /**
          * @brief リソースバリア追跡のリセット
          */
         void ResetResourceBarriers();
@@ -641,20 +580,93 @@ namespace NorvesLib::RHI::Vulkan
         struct PendingAccelerationStructureBuild
         {
             TSharedPtr<VulkanAccelerationStructure> destination;
-            uint32_t instanceCount = 0;
+            uint32_t instanceCount = 0; // TLAS のときのインスタンスの数
+            // BLAS のときの幾何ごとの形（枠の完了で destination の直近の形として確定する）
+            VariableArray<VulkanAccelerationStructure::BuiltGeometryShape> geometryShapes;
+        };
+
+        /**
+         * @brief 加速構造の記録が使う、枠ごとの切り出しの輪（一時作業領域・インスタンスの表）
+         *
+         * 記録のたびにバッファを作らず、枠の中では先頭から順に切り出し、枠の Reset（その枠の GPU の完了の後）で先頭へ戻す。
+         * 足りなければ倍の容量で作り直し、古いバッファは枠の完了まで temporaryResources で保つ。
+         */
+        struct AccelerationStructureBufferRing
+        {
+            TSharedPtr<VulkanBuffer> buffer;
+            uint64_t usedBytes = 0;
+            uint32_t idleResets = 0; // 使わないまま Reset を迎えた回数
+        };
+
+        /** @brief 輪から切り出した範囲 */
+        struct AccelerationStructureBufferSlice
+        {
+            VulkanBuffer* buffer = nullptr;
+            uint64_t offset = 0;
+            uint64_t size = 0;
+            uint64_t deviceAddress = 0; // buffer の先頭のアドレス + offset
         };
 
         struct FrameResourceLease
         {
             VariableArray<TSharedPtr<void>> temporaryResources;
             VariableArray<PendingAccelerationStructureBuild> pendingAccelerationStructureBuilds;
+            AccelerationStructureBufferRing accelerationStructureScratchRing;
+            AccelerationStructureBufferRing accelerationStructureInstanceRing;
         };
 
         bool RecordTopLevelAccelerationStructureBuild(
             const AccelerationStructureBuildDesc& desc,
             AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief BLAS の Build・Update を記録する
+         *
+         * Update は source の直近の構築と幾何の形が同じときだけ記録する。source に構築の履歴が無ければ destination の Build に置き換える。
+         * 一時作業領域は枠の輪から取り、入力の頂点・インデックスと destination・source は枠の完了まで保つ。
+         */
+        bool RecordBottomLevelAccelerationStructureBuild(
+            const AccelerationStructureBuildDesc& desc,
+            AccelerationStructureBuildMode mode);
+
+        /**
+         * @brief 加速構造の構築の一時作業領域（GPU 専用）を今の枠の輪から切り出す
+         * @param size 要る大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは GetAccelerationStructureScratchAlignment() の倍数
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureScratch(uint64_t size, AccelerationStructureBufferSlice& outSlice);
+
+        /**
+         * @brief TLAS のインスタンスの表（CPU から書ける）を今の枠の輪から切り出し、data を書く
+         * @param data 書く中身
+         * @param size 書く大きさ（バイト）
+         * @param outSlice 切り出した範囲。デバイスアドレスは 16 バイト整列（Vulkan のインスタンスの配列の要件）
+         * @return 作れない・アドレスが 0・大きさのあふれのとき false
+         */
+        bool AllocateAccelerationStructureInstances(const void* data,
+                                                    uint64_t size,
+                                                    AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 一時作業領域のアドレスの整列（minAccelerationStructureScratchOffsetAlignment。最初の 1 回だけ引いて覚える） */
+        uint64_t GetAccelerationStructureScratchAlignment();
+
+        /** @brief 輪から整列した範囲を切り出す（足りなければ倍の容量で作り直す）。2 つの Allocate の共通の処理 */
+        bool AllocateFromAccelerationStructureRing(AccelerationStructureBufferRing& ring,
+                                                   uint64_t size,
+                                                   uint64_t alignment,
+                                                   uint64_t minimumCapacity,
+                                                   bool bCPUAccessible,
+                                                   const char* debugName,
+                                                   AccelerationStructureBufferSlice& outSlice);
+
+        /** @brief 枠の Reset で輪の使用量を先頭へ戻し、長く使わない輪のバッファを手放す */
+        static void RecycleAccelerationStructureRing(AccelerationStructureBufferRing& ring);
         vk::PipelineStageFlags ResolvePipelineStageFlags(ResourceState state) const;
         uint32_t GetLatestBuiltInstanceCount(const VulkanAccelerationStructure& resource) const;
+        /** @brief BLAS の直近の構築の形（今の枠の未確定の記録を新しい順に見て、無ければ資源の確定値）。空なら履歴なし */
+        const VariableArray<VulkanAccelerationStructure::BuiltGeometryShape>& GetLatestBuiltGeometryShapes(
+            const VulkanAccelerationStructure& resource) const;
         void CommitPendingAccelerationStructureBuilds(uint32_t frameSlotIndex);
 
         TSharedPtr<VulkanDevice> m_device;
@@ -709,11 +721,10 @@ namespace NorvesLib::RHI::Vulkan
         // リソースバリア追跡
         ResourceBarrierTracker m_barrierTracker;
 
-        // パイプラインステートキャッシュ
-        PipelineStateCache m_pipelineStateCache;
-
         // フレームスロットのGPU処理が完了するまで一時リソースを保持する
         FixedArray<FrameResourceLease, MAX_COMMAND_BUFFERS> m_frameResourceLeases = {};
+        // 加速構造の一時作業領域の整列（0 は未取得）
+        uint64_t m_accelerationStructureScratchAlignment = 0;
 
         // ディスクリプタセット管理
         struct DescriptorSetInfo
@@ -760,12 +771,15 @@ namespace NorvesLib::RHI::Vulkan
 
         PFN_vkCmdBeginDebugUtilsLabelEXT m_pfnBeginDebugUtilsLabel = nullptr;
         PFN_vkCmdEndDebugUtilsLabelEXT m_pfnEndDebugUtilsLabel = nullptr;
+        PFN_vkCmdSetCheckpointNV m_pfnSetCheckpoint = nullptr;
 
 #if NORVES_ENABLE_STATS
         vk::QueryPool m_timestampQueryPool;
         bool m_bTimestampSupported = false;
         FixedArray<Detail::GPUTimestampFrameBatch, MAX_COMMAND_BUFFERS> m_TimestampFrameBatches;
         VariableArray<GPUTimestampResult> m_CompletedGPUTimestampResults;
+        uint32_t m_LastRecordedGPUTimestampScopeCount = 0u;
+        uint32_t m_LastDroppedGPUTimestampScopeCount = 0u;
         GPUTimestampScopeHandle m_LegacyGPUTimestampScope;
         FixedArray<uint64_t, MAX_COMMAND_BUFFERS> m_DirectFrameSlotSubmissionSerials = {};
         uint64_t m_DirectNextSubmissionSerial = 0u;

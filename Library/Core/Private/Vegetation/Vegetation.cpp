@@ -1,7 +1,12 @@
 ﻿#include "Vegetation/Vegetation.h"
 
-#include "Vegetation/GrassField.h"
+#include "Rendering/GrassFieldRenderData.h"
 #include "Rendering/RenderWorld.h"
+#include "Rendering/Terrain/TerrainHeightField.h"
+#include "Vegetation/GrassField.h"
+
+#include <cmath>
+#include <utility>
 
 namespace NorvesLib::Core::Vegetation
 {
@@ -26,6 +31,7 @@ namespace NorvesLib::Core::Vegetation
             return false;
         }
         m_pGrassField = nullptr;
+        m_GroundHeightField.reset();
         m_bPublishedOnce = false;
         return true;
     }
@@ -40,24 +46,92 @@ namespace NorvesLib::Core::Vegetation
         return m_pGrassField;
     }
 
+    void Vegetation::SetGroundHeightField(Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> heightField)
+    {
+        m_GroundHeightField = std::move(heightField);
+    }
+
+    const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& Vegetation::GetGroundHeightField() const
+    {
+        return m_GroundHeightField;
+    }
+
+    DrynessMap& Vegetation::GetDrynessMap()
+    {
+        return m_DrynessMap;
+    }
+
+    const DrynessMap& Vegetation::GetDrynessMap() const
+    {
+        return m_DrynessMap;
+    }
+
+    void Vegetation::Tick(float worldDeltaSeconds)
+    {
+        m_DrynessMap.Tick(worldDeltaSeconds);
+    }
+
+    void Vegetation::PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ)
+    {
+        m_DrynessMap.CollectGpuSources(focusX, focusZ, m_GpuDrynessSources);
+        m_RenderDrynessSources.clear();
+        for (size_t i = 0; i < m_GpuDrynessSources.size() && i < Rendering::WorldFieldDrynessMaxSources; ++i)
+        {
+            const auto& source = m_GpuDrynessSources[i];
+            Rendering::WorldFieldDrynessSource renderSource{};
+            renderSource.CenterXZ[0] = source.CenterX;
+            renderSource.CenterXZ[1] = source.CenterZ;
+            renderSource.RadiusA = source.RadiusA;
+            renderSource.RadiusB = source.RadiusB;
+            renderSource.CosYaw = std::cos(source.Yaw);
+            renderSource.SinYaw = std::sin(source.Yaw);
+            renderSource.Falloff = source.Falloff;
+            renderSource.Level = source.CurrentLevel;
+            m_RenderDrynessSources.push_back(renderSource);
+        }
+        renderWorld.SetWorldFieldDryness({m_RenderDrynessSources.data(), m_RenderDrynessSources.size()});
+    }
+
     void Vegetation::PublishRenderData(Rendering::RenderWorld& renderWorld)
     {
         const uint64_t revision = m_pGrassField != nullptr ? m_pGrassField->GetRevision() : 0;
-        if (m_bPublishedOnce && m_pPublishedField == m_pGrassField && m_PublishedRevision == revision)
+        if (m_bPublishedOnce && m_pPublishedField == m_pGrassField && m_PublishedRevision == revision &&
+            m_pPublishedGroundHeightField == m_GroundHeightField.get())
         {
             return;
         }
 
         if (m_pGrassField != nullptr)
         {
-            renderWorld.SetGrassField(m_pGrassField->BuildRenderData());
+            auto built = m_pGrassField->BuildRenderData();
+            if (m_GroundHeightField)
+            {
+                auto withGround = Container::MakeShared<Rendering::GrassFieldRenderData>(*built);
+                withGround->GroundHeightField = m_GroundHeightField;
+                built = std::move(withGround);
+            }
+            renderWorld.SetGrassField(std::move(built));
         }
         else
         {
             renderWorld.SetGrassField(nullptr);
         }
+        Rendering::SkyOcclusionFieldLayout layout{};
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels;
+        if (m_pGrassField != nullptr && m_pGrassField->BuildSkyOcclusionUndergrowth(layout, texels))
+        {
+            renderWorld.SetExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey, layout);
+            renderWorld.SetExtensionArray(Rendering::kSkyOcclusionUndergrowthKey,
+                Container::Span<const Rendering::SkyOcclusionUndergrowthTexel>{texels.data(), texels.size()});
+        }
+        else
+        {
+            renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthLayoutKey.Name);
+            renderWorld.RemoveExtensionData(Rendering::kSkyOcclusionUndergrowthKey.Name);
+        }
         m_PublishedRevision = revision;
         m_pPublishedField = m_pGrassField;
+        m_pPublishedGroundHeightField = m_GroundHeightField.get();
         m_bPublishedOnce = true;
     }
 } // namespace NorvesLib::Core::Vegetation

@@ -70,11 +70,14 @@ struct GPUClusterData
     vec4 parentSphere;    // 焼き込み済みの階層: 親のグループの境界球 center.xyz + radius
     uvec4 bakedInfo;      // flags, parentError(asfloat), groupId, pageId
     uvec4 pageInfo;       // x = このクラスタを作ったグループ（もっと細かい子）のページ。最も細かい段は INVALID_PAGE_ID
+                          // y = ExtraVertexBias（int として読む。MEGA_EXTRA_VERTEX_BIAS_NONE は拡張なし）
 };
 
 const uint CLUSTER_FLAG_BAKED_LOD = 1u;
 const uint INVALID_GROUP_ID = 0xFFFFFFFFu;
 const uint INVALID_PAGE_ID = 0xFFFFFFFFu;
+const uint MEGA_EXTRA_VERTEX_BIAS_NONE = 0x80000000u;
+const uint MEGA_DRAW_EXTRA_NONE = 0xFFFFFFFFu;
 // ページの表の区画の値: 常駐していない（GeometryPageTable.h の PAGE_NON_RESIDENT と同じ）
 const uint PAGE_NON_RESIDENT = 0xFFFFFFFFu;
 
@@ -255,6 +258,13 @@ layout(std430, set = 0, binding = 7) readonly buffer SectionBuffer
 layout(std430, set = 0, binding = 8) MEGA_DRAW_OUTPUT_ACCESS buffer DrawInfoBuffer
 {
     uvec2 drawInfos[];
+};
+
+// drawInfos と同じ添字 c で引く。塊の頂点番号 n の拡張は、塊の先頭から 16 × (n + drawExtras[c]) バイト。
+// MEGA_DRAW_EXTRA_NONE は拡張なし。
+layout(std430, set = 0, binding = 27) MEGA_DRAW_OUTPUT_ACCESS buffer DrawExtraBuffer
+{
+    uint drawExtras[];
 };
 
 // set 0, binding 9: BVH のたどりの列（x = インスタンスの番号, y = 節の番号）。容量は固定で、節の列 2 本（段ごとに
@@ -486,7 +496,7 @@ float ComputeWorldRadiusScale()
  * @brief Hi-Z深度ピラミッドによるオクルージョンカリング
  *
  * クラスタの境界の球を包む AABB の8点を画面へ投影した矩形と最も手前の深度を、
- * Hi-Zの該当範囲の最大（最も遠い深度）と比べて、完全に遮蔽されているかを保守的に判定する。
+ * Hi-Zの該当範囲の最も遠い深度と比べて、完全に遮蔽されているかを保守的に判定する。
  * 判定の本体は Common/HiZOcclusion.glsl（GPUのテストが同じ関数を確かめる）。
  * @return true = カリング（完全に遮蔽）
  */
@@ -927,6 +937,15 @@ bool AppendSwRasterList(uint commandIndex)
     return true;
 }
 
+uint ComputeDrawExtraWord(MegaInstance instance, GPUClusterData cluster)
+{
+    if (cluster.pageInfo.y == MEGA_EXTRA_VERTEX_BIAS_NONE)
+    {
+        return MEGA_DRAW_EXTRA_NONE;
+    }
+    return uint(int(instance.drawInfo.y) + int(cluster.pageInfo.y));
+}
+
 /**
  * @brief 描画するクラスタのIndirectDrawコマンドを、そのインスタンスの材質の区間へ1つ積む
  *
@@ -969,6 +988,7 @@ void EmitDrawCommand(uint instanceIndex, MegaInstance instance, uint clusterInde
         drawCommands[commandIndex].vertexOffset = int(instance.drawInfo.y) + int(cluster.indexInfo.z); // VertexOffset（塊の先頭から）
         drawCommands[commandIndex].firstInstance = commandIndex;
         drawInfos[commandIndex] = uvec2(instanceIndex, ComputeDebugPayload(clusterIndex, cluster));
+        drawExtras[commandIndex] = ComputeDrawExtraWord(instance, cluster);
 
         if (cullData.swRasterEnabled != 0u)
         {
@@ -1049,9 +1069,11 @@ void ProcessCluster(uint instanceIndex, MegaInstance instance, uint clusterIndex
     uint usedChildPage = INVALID_PAGE_ID;
     // 描いたとき・LOD で選ばれたが遮蔽で落ちたときに使用の印を出す、このクラスタ自身のページ（焼き込みの階層を持たないクラスタはページを持たない）
     uint ownPage = ((cluster.bakedInfo.x & CLUSTER_FLAG_BAKED_LOD) != 0u) ? cluster.bakedInfo.w : INVALID_PAGE_ID;
+    // 両面の材質は裏からも見えるので、法線のコーンで捨てない。
     bool bPassesBasicTests =
         !FrustumCullSphere(center, radius) &&
-        !NormalConeCull(cluster.normalCone.xyz, cluster.normalCone.w, localCenter, localRadius) &&
+        (((instance.drawInfo.w & MEGA_MESH_FLAG_TWO_SIDED) != 0u) ||
+         !NormalConeCull(cluster.normalCone.xyz, cluster.normalCone.w, localCenter, localRadius)) &&
         (((cluster.bakedInfo.x & CLUSTER_FLAG_BAKED_LOD) != 0u)
              ? ShouldDrawBakedCluster(cluster, instance.bvhInfo.w, requestPage, usedChildPage)
              : ShouldDrawCluster(cluster, center));

@@ -1,10 +1,13 @@
 ﻿#include "ProgressSaveData.h"
 
+#include "Core/Public/Container/Set.h"
+#include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Save/GameStateStore.h"
 #include "Core/Public/Text/JsonDocument.h"
 #include "Core/Public/Text/JsonWriter.h"
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace Game::Save
@@ -181,6 +184,82 @@ namespace Game::Save
             return Fail(field + ".kind", pOutError);
         }
 
+        bool IsFloatInRange(JsonValue value)
+        {
+            return value.IsNumber() && std::isfinite(value.AsNumber()) &&
+                   std::abs(value.AsNumber()) <= std::numeric_limits<float>::max();
+        }
+
+        bool IsMapRegionName(const Container::String& region)
+        {
+            constexpr char Prefix[] = "Maps/";
+            constexpr size_t PrefixLength = sizeof(Prefix) - 1;
+            if (region.size() <= PrefixLength || region.find(Prefix) != 0)
+            {
+                return false;
+            }
+            for (size_t index = PrefixLength; index < region.size(); ++index)
+            {
+                const char ch = region[index];
+                if (!(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z') &&
+                    !(ch >= '0' && ch <= '9') && ch != '_' && ch != '-')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // destination は任意の欄で、欄の無い旧いセーブは行き先の定義なしとして読めるため、formatVersion は上げない。
+        bool ReadWaypointDestination(JsonValue field, WaypointDestination& out)
+        {
+            if (!field.IsValid())
+            {
+                return true;
+            }
+
+            JsonDocument document;
+            if (!field.IsString() || !JsonDocument::TryParse(field.AsString(), document))
+            {
+                return false;
+            }
+
+            const JsonValue value = document.GetRoot();
+            const JsonValue region = value.FindMember("region");
+            const JsonValue pos = value.FindMember("pos");
+            const JsonValue yaw = value.FindMember("yaw");
+            const JsonValue nameKey = value.FindMember("nameKey");
+            const JsonValue autoSave = value.FindMember("autoSaveOnArrival");
+            const JsonValue minutes = value.FindMember("advanceTimeMinutes");
+            const JsonValue fastTravel = value.FindMember("fastTravel");
+            if (!value.IsObject() || !region.IsString() || !IsMapRegionName(region.AsString()) ||
+                !pos.IsArray() || pos.GetArraySize() != 3 || !IsFloatInRange(yaw) ||
+                !nameKey.IsString() || !autoSave.IsBoolean() || !fastTravel.IsBoolean() ||
+                !minutes.IsNumber() || !std::isfinite(minutes.AsNumber()))
+            {
+                return false;
+            }
+
+            WaypointDestination destination;
+            for (size_t index = 0; index < 3; ++index)
+            {
+                const JsonValue coordinate = pos.GetArrayElement(index);
+                if (!IsFloatInRange(coordinate))
+                {
+                    return false;
+                }
+                destination.Pos[index] = coordinate.AsNumber();
+            }
+            destination.Region = region.AsString();
+            destination.Yaw = yaw.AsNumber();
+            destination.NameKey = nameKey.AsString();
+            destination.bAutoSaveOnArrival = autoSave.AsBool();
+            destination.AdvanceTimeMinutes = minutes.AsNumber();
+            destination.bFastTravel = fastTravel.AsBool();
+            out = std::move(destination);
+            return true;
+        }
+
         int HexDigit(char ch)
         {
             if (ch >= '0' && ch <= '9')
@@ -308,10 +387,15 @@ namespace Game::Save
             }
             for (size_t index = 0; index < waypoints.GetArraySize(); ++index)
             {
+                const JsonValue item = waypoints.GetArrayElement(index);
                 WaypointRef waypoint;
-                if (!ReadWaypoint(waypoints.GetArrayElement(index), waypoint, "progress.unlockedWaypoints[]", pOutError))
+                if (!ReadWaypoint(item, waypoint, "progress.unlockedWaypoints[]", pOutError))
                 {
                     return false;
+                }
+                if (!ReadWaypointDestination(item.FindMember("destination"), waypoint.Destination))
+                {
+                    LOG_WARNING("SAVE_WAYPOINT_DESTINATION_SKIPPED reason=InvalidEntry index=%zu 不正な行き先の定義を読み飛ばします", index);
                 }
                 out.UnlockedWaypoints.push_back(std::move(waypoint));
             }
@@ -319,6 +403,59 @@ namespace Game::Save
                    ReadMap(progress.FindMember("flags"), out.Flags, "progress.flags", pOutError, ReadBool) &&
                    ReadMap(progress.FindMember("ints"), out.Ints, "progress.ints", pOutError, ReadInt) &&
                    ReadMap(progress.FindMember("reals"), out.Reals, "progress.reals", pOutError, ReadReal);
+        }
+        // vegetation は v2 の任意の節で、SaveMigration は未知の欄を保持する。
+        // 節の無い旧いセーブは既定値で始まるため、版は上げない。
+        bool ReadVegetation(JsonValue vegetation, ProgressSaveData::VegetationData& out,
+                            Container::String* pOutError)
+        {
+            if (!CheckType(vegetation, JsonType::Object, "vegetation", pOutError))
+            {
+                return false;
+            }
+            const JsonValue dryness = vegetation.FindMember("dryness");
+            if (!CheckType(dryness, JsonType::Array, "vegetation.dryness", pOutError))
+            {
+                return false;
+            }
+
+            Container::Set<Container::String> keys;
+            out.Dryness.reserve(dryness.GetArraySize());
+            for (size_t index = 0; index < dryness.GetArraySize(); ++index)
+            {
+                const JsonValue item = dryness.GetArrayElement(index);
+                const JsonValue key = item.FindMember("key");
+                const JsonValue current = item.FindMember("current");
+                const JsonValue target = item.FindMember("target");
+                const JsonValue remaining = item.FindMember("remaining");
+                if (!item.IsObject() || !key.IsString() || !current.IsNumber() || !target.IsNumber() ||
+                    !remaining.IsNumber() || key.AsString().empty() ||
+                    key.AsString().find('\0') != Container::String::npos)
+                {
+                    LOG_WARNING("SAVE_DRYNESS_ENTRY_SKIPPED reason=InvalidEntry index=%zu 不正な枯れ度の項目を読み飛ばします", index);
+                    continue;
+                }
+
+                ProgressSaveData::DrynessSaveEntry entry;
+                entry.Key = key.AsString();
+                entry.CurrentLevel = static_cast<float>(current.AsNumber());
+                entry.TargetLevel = static_cast<float>(target.AsNumber());
+                entry.RemainingSeconds = static_cast<float>(remaining.AsNumber());
+                if (!std::isfinite(entry.CurrentLevel) || entry.CurrentLevel < 0.0f || entry.CurrentLevel > 1.0f ||
+                    !std::isfinite(entry.TargetLevel) || entry.TargetLevel < 0.0f || entry.TargetLevel > 1.0f ||
+                    !std::isfinite(entry.RemainingSeconds) || entry.RemainingSeconds < 0.0f)
+                {
+                    LOG_WARNING("SAVE_DRYNESS_ENTRY_SKIPPED reason=InvalidEntry index=%zu 不正な枯れ度の項目を読み飛ばします", index);
+                    continue;
+                }
+                if (!keys.emplace(entry.Key).second)
+                {
+                    LOG_WARNING("SAVE_DRYNESS_ENTRY_SKIPPED reason=DuplicateKey key=%s 重複した鍵の枯れ度を読み飛ばします", entry.Key.c_str());
+                    continue;
+                }
+                out.Dryness.push_back(std::move(entry));
+            }
+            return true;
         }
     } // namespace
 
@@ -365,6 +502,31 @@ namespace Game::Save
             {
                 return {};
             }
+            if (waypoint.HasDestination())
+            {
+                const auto& destination = waypoint.Destination;
+                // 範囲外の数値でセーブ全体が読めなくなるのを防ぐため、定義は JSON 文字列に分ける。
+                JsonWriter definition;
+                definition.BeginObject();
+                definition.WriteString("region", destination.Region);
+                definition.BeginArray("pos");
+                for (double coordinate : destination.Pos)
+                {
+                    definition.WriteNumberElement(coordinate);
+                }
+                definition.EndArray();
+                definition.WriteNumber("yaw", destination.Yaw);
+                definition.WriteString("nameKey", destination.NameKey);
+                definition.WriteBool("autoSaveOnArrival", destination.bAutoSaveOnArrival);
+                definition.WriteNumber("advanceTimeMinutes", destination.AdvanceTimeMinutes);
+                definition.WriteBool("fastTravel", destination.bFastTravel);
+                definition.EndObject();
+                if (!definition.IsComplete())
+                {
+                    return {};
+                }
+                writer.WriteString("destination", definition.ToString());
+            }
             writer.EndObject();
         }
         writer.EndArray();
@@ -407,6 +569,23 @@ namespace Game::Save
         }
         writer.EndObject();
         writer.EndObject();
+        writer.BeginObject("vegetation");
+        writer.BeginArray("dryness");
+        for (const auto& entry : data.Vegetation.Dryness)
+        {
+            if (entry.Key.find('\0') != Container::String::npos)
+            {
+                return {};
+            }
+            writer.BeginObject();
+            writer.WriteString("key", entry.Key);
+            writer.WriteNumber("current", static_cast<double>(entry.CurrentLevel));
+            writer.WriteNumber("target", static_cast<double>(entry.TargetLevel));
+            writer.WriteNumber("remaining", static_cast<double>(entry.RemainingSeconds));
+            writer.EndObject();
+        }
+        writer.EndArray();
+        writer.EndObject();
         writer.EndObject();
         return writer.IsComplete() ? writer.ToString() : Container::String{};
     }
@@ -448,7 +627,8 @@ namespace Game::Save
             !ReadReal(world.FindMember("timeOfDay"), candidate.World.TimeOfDay, "world.timeOfDay", pOutError) ||
             !ReadInt(world.FindMember("day"), candidate.World.Day, "world.day", pOutError) ||
             !ReadString(world.FindMember("weather"), candidate.World.Weather, "world.weather", pOutError) ||
-            !ReadProgress(root.FindMember("progress"), candidate.Progress, pOutError))
+            !ReadProgress(root.FindMember("progress"), candidate.Progress, pOutError) ||
+            !ReadVegetation(root.FindMember("vegetation"), candidate.Vegetation, pOutError))
         {
             return false;
         }

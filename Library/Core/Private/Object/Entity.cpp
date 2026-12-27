@@ -4,6 +4,9 @@
 #include "Object/ObjectCast.h"
 #include "Component/Component.h"
 #include "Component/MeshComponent.h"
+#include "Ecs/EcsTypes.h"
+#include "Ecs/EcsWorld.h"
+#include "Ecs/EcsTransformSystem.h"
 #include "Logging/LogMacros.h"
 
 namespace NorvesLib::Core
@@ -140,7 +143,7 @@ namespace NorvesLib::Core
     {
         // PROPERTYマクロは値初期化（0/false）するため、非ゼロデフォルト値を設定
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         // RotationはQuaternionのデフォルトが単位回転(0,0,0,1)なので設定不要
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
     }
@@ -149,7 +152,7 @@ namespace NorvesLib::Core
         : Object(initializer)
     {
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
     }
 
@@ -157,8 +160,21 @@ namespace NorvesLib::Core
         : Object(sourceObject)
     {
         getbTickEnabled().Set(true);
-        getbActive().Set(true);
+        InitializeActiveProperty();
         getScale().Set(Math::Vector3(1.0f, 1.0f, 1.0f));
+    }
+
+    void Entity::InitializeActiveProperty()
+    {
+        // 最初の Entity の構築時に、登録済みのプロパティへ観測を一度だけ付ける。
+        static const auto* property = []
+        {
+            s_PropertyPtr_bActive->SetChangeObserver(&Entity::OnActiveChanged);
+            return s_PropertyPtr_bActive;
+        }();
+
+        // 構築中の Entity は子も Component も持たないため、描画の dirty の再帰は何もしない。
+        property->Write(this, true);
     }
 
     Entity::~Entity()
@@ -236,6 +252,44 @@ namespace NorvesLib::Core
         Object::Finalize();
     }
 
+    bool Entity::IsActiveInHierarchy() const
+    {
+        // 自分の今の状態は常に見る。祖先を含めた判定は、階層のシステムが求めた EffectiveActive を読む
+        if (!IsActive() || IsPendingDestroy())
+        {
+            return false;
+        }
+        // 作成予約中の行・付け替え待ちがある間と、Active・PendingDestroy・親子の変更がまだ伝播されていない間は、キャッシュが古いので祖先をたどる
+        const World* world = GetWorld();
+        if (world && world->m_EcsWorld && world->m_PendingEntityRelinks.empty() && world->m_PendingEntityCreates.empty() &&
+            world->m_EcsTransformSystem && !world->m_EcsTransformSystem->HasUnpropagatedActiveChanges())
+        {
+            const Ecs::EcsEntity row = GetEcsEntity();
+            if (!row.IsNull() && world->m_EcsWorld->IsAlive(row))
+            {
+                const Ecs::EcsPropagatedTransform* propagated = world->m_EcsWorld->GetColumnValue<Ecs::EcsPropagatedTransform>(row);
+                if (propagated != nullptr && propagated->bValid != 0)
+                {
+                    return propagated->bEffectiveActive != 0;
+                }
+            }
+        }
+        // 行が無い・まだ求めていないときは、祖先をたどる
+        return IsActiveThroughAncestors();
+    }
+
+    bool Entity::IsActiveThroughAncestors() const
+    {
+        for (const Entity* current = this; current; current = current->GetParentEntity())
+        {
+            if (!current->IsActive() || current->IsPendingDestroy())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void Entity::SetActive(bool bNewActive)
     {
         if (IsActive() == bNewActive)
@@ -244,7 +298,21 @@ namespace NorvesLib::Core
         }
 
         getbActive().Set(bNewActive);
-        MarkRenderStateDirtyRecursive();
+    }
+
+    void Entity::OnActiveChanged(IUnknown* instance, const bool& previous, const bool& current)
+    {
+        if (previous == current)
+        {
+            return;
+        }
+
+        auto* entity = static_cast<Entity*>(instance);
+        entity->MarkRenderStateDirtyRecursive();
+        if (!current)
+        {
+            entity->NotifyComponentsDeactivatedRecursive();
+        }
     }
 
     // ========================================
@@ -270,6 +338,19 @@ namespace NorvesLib::Core
             outer = outer->GetOuter();
         }
         return nullptr;
+    }
+
+    void Entity::SetTickWhenPaused(bool bEnabled)
+    {
+        if (m_bTickWhenPaused == bEnabled)
+        {
+            return;
+        }
+        m_bTickWhenPaused = bEnabled;
+        if (m_PausedTickWorld)
+        {
+            m_PausedTickWorld->RefreshPausedTickTargets(*this);
+        }
     }
 
     bool Entity::IsInWorld() const
@@ -330,19 +411,34 @@ namespace NorvesLib::Core
                 world->ForgetPendingDestroy(*inner);
             }
         }
+        else if (auto* component = CastTo<Component::Component>(inner); component && component->GetOuter() == this)
+        {
+            component->OnRemovingFromOwnerOutsideWorld();
+        }
         return UnknownImpl::RemoveInner(inner);
     }
 
     bool Entity::AddInner(IUnknown* inner)
     {
-        if (CastTo<Entity>(inner) && IsInWorld())
+        // 自分自身や祖先を子にすると、Outer をたどる処理が循環する。
+        for (const IUnknown* ancestor = this; ancestor; ancestor = ancestor->GetOuter())
+        {
+            if (inner == ancestor)
+            {
+                return false;
+            }
+        }
+
+        auto* child = CastTo<Entity>(inner);
+        if (child && IsInWorld())
         {
             return false;
         }
 
+        const bool bWasActiveInHierarchy = child && child->IsActiveThroughAncestors();
         const bool bAdded = UnknownImpl::AddInner(inner);
         // 破棄予約済みの Component を木に戻したら、一覧へ積む
-        if (bAdded && inner->HasFlag(OF_PendingDestroy) && !CastTo<Entity>(inner))
+        if (bAdded && inner->HasFlag(OF_PendingDestroy) && !child)
         {
             if (World* world = GetWorld())
             {
@@ -358,6 +454,10 @@ namespace NorvesLib::Core
                 {
                     world->BindComponentRow(*component);
                 }
+            }
+            if (bWasActiveInHierarchy && !child->IsActiveThroughAncestors())
+            {
+                child->NotifyComponentsDeactivatedRecursive();
             }
         }
         return bAdded;
@@ -455,6 +555,11 @@ namespace NorvesLib::Core
         return LoadWorldTransformCache();
     }
 
+    Math::Transform Entity::EvaluateWorldTransform() const
+    {
+        return EvaluateWorldTransformNonMutating();
+    }
+
     void Entity::SetRenderInterpolationEnabled(bool enabled)
     {
         m_bRenderInterpolationOverride = true;
@@ -484,9 +589,22 @@ namespace NorvesLib::Core
             world->NoteRenderInterpolationChange(*this);
         }
     }
+    void Entity::SetInheritParentRenderInterpolation(bool inherit)
+    {
+        if (m_bInheritParentRenderInterpolation == inherit)
+            return;
+
+        m_bInheritParentRenderInterpolation = inherit;
+        ResetRenderInterpolation();
+        if (World *world = GetWorld())
+        {
+            world->NoteRenderInterpolationChange(*this);
+        }
+    }
+
     Math::Transform Entity::GetRenderWorldTransform() const
     {
-        // 補間する行とその子孫だけが描画の変換の列を持つ。無い・値をまだ求めていない行はワールドの変換と同じ
+        // 描画の変換が無いか、まだ求めていない行では、ワールドの変換を使う
         Ecs::EcsRenderTransform column{};
         if (Ecs::EcsReadColumnPart(GetEcsRow(), Ecs::EcsColumnInfoOf<Ecs::EcsRenderTransform>().Type, 0,
                                    static_cast<uint32_t>(sizeof(column)), &column) &&
@@ -812,6 +930,28 @@ namespace NorvesLib::Core
         for (auto *child : children)
         {
             child->MarkRenderStateDirtyRecursive();
+        }
+    }
+
+    void Entity::NotifyComponentsDeactivatedRecursive()
+    {
+        // 通知先が子の Entity を削除しても走査を続けられるよう、配列の写しを使う。
+        const auto children = GetChildEntities();
+        for (auto *child : children)
+        {
+            if (child && !child->IsPendingDestroy())
+            {
+                child->NotifyComponentsDeactivatedRecursive();
+            }
+        }
+
+        const auto components = GetComponents();
+        for (auto *component : components)
+        {
+            if (component && !component->IsPendingDestroy())
+            {
+                component->OnOwnerDeactivated();
+            }
         }
     }
 

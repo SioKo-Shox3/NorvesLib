@@ -19,12 +19,25 @@ using AffinityMask = uint64_t;
  * @brief スレッドラッパークラス
  * 
  * std::threadをラップし、NorvesLib環境に最適化されたスレッド管理を提供します
+ *
+ * 開始と命名のフックは、プロセスの起動初期にそれぞれ一度だけ登録します。
+ * フック内で例外を投げないでください。
  */
 class Thread 
 {
 public:
     using ThreadId = std::thread::id;
     using ThreadFunction = std::function<void()>;
+
+    /// 新しいスレッドで、渡された関数より前に呼ぶ関数
+    using StartHook = void (*)() noexcept;
+    /// Windows でスレッドの開始時または SetName で OS に名前を設定した後、対象のスレッド ID と UTF-8 の名前を渡して呼ぶ関数
+    using NameHook = void (*)(uint32_t nativeThreadId, const char* name) noexcept;
+
+    /// 開始フックを登録します。nullptr で登録を解除します。
+    static void SetStartHook(StartHook hook) noexcept;
+    /// 命名フックを登録します。nullptr で登録を解除します。
+    static void SetNameHook(NameHook hook) noexcept;
     
     /**
      * @brief デフォルトコンストラクタ

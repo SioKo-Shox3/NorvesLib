@@ -56,6 +56,12 @@ namespace NorvesLib::Core::Engine
             m_TotalNanoseconds = 0;
         }
 
+        /** @brief 刻み・有効状態・累積・直前の経過時間を保ち、次のフレームへ持ち越す端数だけを 0 にする */
+        void ResetCarry()
+        {
+            m_Carry = 0;
+        }
+
         /** @brief 端数を持ち越しながら 1 フレーム進め、その経過ナノ秒を返す */
         int64_t NextDeltaNanoseconds()
         {

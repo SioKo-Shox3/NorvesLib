@@ -43,13 +43,13 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | `Assets/Textures/Silver/silver_roughness.png` | `nvtex.v0.r8.linear` |
 | `Assets/Textures/Silver/silver_ao.png` | `nvtex.v0.r8.linear` |
 
-`stb_image` is still used at cook time by `AssetCook` to decode source images. Runtime smoke validation expects cooked `nvtex` loads and rejects loose `stb_image` fallback for these paths.
+`AssetCook` は cook 時の入力画像の復号に `stb_image` を使う。
 
 ## NVTEX v0.1（ブロック圧縮と R16）
 
 `CookedTextureFormatV0`（`Library/Core/Public/Asset/CookedTextureFormat.h`）の VersionMinor 1 は、v0.0 の上位互換で PixelFormat を足した版。
 ヘッダ・ミップ表のレイアウトと、ミップを全段（フルチェーン）必須とする規則は v0.0 と同じ。ローダーは v0.0 と v0.1 のどちらも読む。
-`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16）は v0.2（下記）で書く。
+`--format` 指定のクック（非圧縮の 3 形式）は v0.0 のまま書く。`--usage` 指定のクック（BC・R16・RGBA16F・RG16）は v0.2（下記）で書く。
 
 | PixelFormat | 値 | 1 ブロック | ColorSpace |
 | --- | --- | --- | --- |
@@ -59,12 +59,14 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 | BC5 | 6 | 4x4 画素・16 バイト | Linear のみ |
 | BC7 | 7 | 4x4 画素・16 バイト | Linear / sRGB |
 | R16UNorm | 8 | 1x1 画素・2 バイト | Linear のみ |
+| RGBA16F | 9 | 1x1 画素・8 バイト | Linear のみ（v0.1 以降） |
+| RG16UNorm | 10 | 1x1 画素・4 バイト | Linear のみ（v0.1 以降） |
 
-- BC1/BC4/BC5/BC7/R16UNorm は VersionMinor 1 でだけ有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
-- ミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
+- BC1/BC4/BC5/BC7/R16UNorm/RGBA16F/RG16UNorm は VersionMinor 1 以降で有効。v0.0 のヘッダにこれらの値があれば `UnknownPixelFormat` で拒否する。
+- BC 形式のミップのデータサイズは、ブロック単位で `ceil(width / 4) * ceil(height / 4) * ブロックのバイト数 * レイヤー数`。
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
-- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`）へ写し、
-  ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。`textureCompressionBC` に対応しないデバイスでは `TextureCreationFailed` になる。
+- 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
+  ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
 - glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は RGBA8 のときだけ通す。BC は理由（`unsupported pixel format`）を返して失敗する。
 
 ## NVTEX v0.2（タイル配置）
@@ -72,6 +74,13 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
 VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイル（64 KiB）ずつをファイルの範囲読みで取り出せるように、
 段のデータを標準ブロック形状のタイル単位に並べ、タイルの表を持つ。v0.0・v0.1 も引き続き読む。
 `AssetCook --usage ...`（`CookAssets` の起動画面の材質を含む）は v0.2 で書く。
+用途は `albedo`・`normal`・`orm`・`single`・`height16`・`hdr`・`rg16` を指定できる。
+
+- `--usage hdr`: EXR・HDR の浮動小数の入力を `nvtex.v0.2.rgba16f.linear` へ焼く。無圧縮で全ミップを持ち、ミップは線形の平均で作る。
+- `--usage rg16`: R・G を 16bit で保ち、`nvtex.v0.2.rg16.linear` へ焼く。
+- `--usage height16`: `nvtex.v0.2.r16.linear` へ焼く。浮動小数の入力には `--height-range <min>,<max>` が必須。
+  2 数は有限で `min < max` とし、この範囲を 0..65535 へ正規化する。範囲外の入力は失敗する。
+- `--require-16bit` は `height16`・`rg16` で指定でき、8bit の入力を失敗にする。`--height-range` は `height16` だけで指定できる。
 
 - **ヘッダは 160 バイト**（v0.0・v0.1 は 112 バイト）。112 バイト目から、TileWidth・TileHeight（texel）、FirstTailMip、TileDataBytes（65536）、
   TileTableOffset・TileTableSize、TailOffset・TailSize を持つ（`CookedTextureFormatV0::TiledHeaderOffset`）。
@@ -83,8 +92,9 @@ VersionMinor 2 は v0.1 の上位互換で、sparse テクスチャの 1 タイ�
   | --- | --- | --- | --- |
   | 1 | 256x256 | R8 | 256x256 |
   | 2 | 256x128 | RG8 / R16 | 256x128 |
-  | 4 | 128x128 | RGBA8 | 128x128 |
+  | 4 | 128x128 | RGBA8 / RG16 | 128x128 |
   | 8 | 128x64 | BC1 / BC4 | 512x256 |
+  | 8 | 128x64 | RGBA16F | 128x64 |
   | 16 | 64x64 | BC5 / BC7 | 256x256 |
 
   どれも 64 KiB。デバイスが標準ブロック形状でないタイルを返す形式は、結び付けの側が VT を使わず全常駐で描く
@@ -115,7 +125,7 @@ The direct Silver workflow loads texture assets through the runtime manifest and
 - `texture_cooked_parse`
 - `texture_cooked_upload`
 
-The direct smoke rejects `source=loose_stbi` for the cooked Silver logical paths. Loose `stb_image` loads remain valid only when no manifest is loaded, a requested variant is missing, or explicit debug fallback mode permits a cooked failure fallback.
+実行時の loose `stb_image` 読み込みは、manifest 未読込、要求 variant 不在、または明示した debug fallback による cooked 読み込み失敗時に限る。
 
 ## glTF Prepared Texture Workflow
 
@@ -198,25 +208,6 @@ Cook the Silver set into a standalone runtime root:
   -RuntimeRoot .\build\CookedAssetSets\Debug\Silver\RuntimeRoot
 ```
 
-Run the game smoke:
-
-```powershell
-.\Scripts\RunCookedTextureGameSmoke.ps1 `
-  -AssetCookExe .\build\Tools\AssetCook\Debug\AssetCook.exe `
-  -GameExe .\build\Game\Debug\Game.exe
-```
-
-Run the glTF prepared smoke:
-
-```powershell
-.\Scripts\RunCookedTextureGameSmoke.ps1 `
-  -AssetCookExe .\build\Tools\AssetCook\Debug\AssetCook.exe `
-  -GameExe .\build\Game\Debug\Game.exe `
-  -SpecPath .\Assets\AssetSets\Rendering3DTestSilverGltfTextures.json `
-  -ModelPath Assets/Models/Rendering3DTestSilverGltf/Rendering3DTestSilverGltf.gltf `
-  -ExpectedLoadMode GltfPrepared
-```
-
 Run the alternating three-pair real-Game model profile:
 
 ```powershell
@@ -233,7 +224,7 @@ untracked hashes, input/output paths, configuration, order, timestamps, OS, and 
 The runner treats missing logs/markers, skips, timeouts, nonzero exits, contract
 failures, or a non-shorter cooked median as failures and retains the evidence.
 
-Generated packages, manifests, and smoke logs are build outputs. Keep them under `build/` or other ignored output locations and do not commit them.
+生成したパッケージ・manifest・ログはビルド出力として `build/` などの管理外の場所に置き、コミットしない。
 
 ## モデルの取込設定（GR78）
 

@@ -1,0 +1,5 @@
+﻿// 印付きの切り抜き用テクスチャ配列を使って DDGI の放射照度を更新する。
+#version 460
+#define NORVES_RAY_ALPHA_CLIP 1
+#define NORVES_RAY_ALPHA_TEXTURE_UPDATE_AFTER_BIND 1
+#include "DDGI/ProbeIrradianceUpdateMain.glsl"

@@ -4,6 +4,7 @@
 #include "Container/Containers.h"
 #include "ModelMaterialStaging.h"
 #include "Rendering/GpuResourceTypes.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Rendering/MegaGeometry/MegaGeometryTypes.h"
 #include "Rendering/ProceduralMeshGenerator.h"
 #include "Rendering/RenderResourceContexts.h"
@@ -68,6 +69,9 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
     struct ModelStagingData
     {
         Container::VariableArray<Rendering::Mesh3DVertex> Vertices;
+        // 頂点と同じ数か空。glTF が TANGENT・COLOR_0・TEXCOORD_1 のどれかを持つか、
+        // 材質が normalTexture を持つときだけ埋まる。GPU への転送は後の項目で行う。
+        Container::VariableArray<Rendering::MeshVertexExtra> VertexExtras;
         Container::VariableArray<uint32_t> ClusterizedIndices;
         Container::VariableArray<Rendering::MegaGeometry::MeshCluster> Clusters;
         Rendering::BoundingSphere TotalBounds;

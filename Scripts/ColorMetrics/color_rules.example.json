@@ -1,0 +1,26 @@
+﻿{
+  "version": 1,
+  "status": "proposal",
+  "note": "汎用の例。値は仮。作品ごとの規則の JSON は使う側に置き、Scripts/ColorMetrics.py の --rules で渡す。書式は color_rules.py の冒頭を参照。",
+  "lightness": {
+    "band": [0.25, 0.95],
+    "max_below_ratio": 0.01,
+    "max_above_ratio": 0.01
+  },
+  "hue_chroma_threshold": 0.03,
+  "hue_rules": [
+    {
+      "name": "accent-blue",
+      "hue_range": [200, 260],
+      "chroma_threshold": 0.03,
+      "max_area_ratio": 0.02,
+      "max_chroma": 0.12
+    },
+    {
+      "name": "other-hues",
+      "hue_range": [260, 200],
+      "max_chroma": 0.06,
+      "max_chroma_exceed_ratio": 0.0001
+    }
+  ]
+}

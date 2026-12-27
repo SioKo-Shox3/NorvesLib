@@ -7,14 +7,17 @@
 #include "Thread/Atomic.h"
 #include "Object/ResourceRegistry.h"
 #include "Engine/AssetRegistry.h"
+#include "Platform/RuntimePaths.h"
 #include "Scripting/ScriptRuntime.h"
 #include "Save/GameStateStore.h"
 #include "Save/SaveService.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/Screen.h"
 #include "Rendering/RenderingCoordinator.h"
 #include "Rendering/RenderThread.h"
 #include "Rendering/DebugDrawQueue.h"
 #include "Rendering/RayTracingSceneSubsystem.h"
+#include "Rendering/QualityManager.h"
 
 namespace NorvesLib::Core
 {
@@ -174,6 +177,12 @@ namespace NorvesLib::Core
         Rendering::RayTracingSceneSubsystem& GetRayTracingSceneSubsystem() { return m_RayTracingSceneSubsystem; }
         const Rendering::RayTracingSceneSubsystem& GetRayTracingSceneSubsystem() const { return m_RayTracingSceneSubsystem; }
 
+        /// @brief 描画品質のティアを管理するオブジェクトへの参照を返す。
+        Rendering::QualityManager& GetQualityManager() { return m_QualityManager; }
+
+        /// @brief 描画品質のティアを管理するオブジェクトへの const 参照を返す。
+        const Rendering::QualityManager& GetQualityManager() const { return m_QualityManager; }
+
         SkeletalAssetSession& GetSkeletalAssetSession()
         {
             return m_SkeletalAssetSession;
@@ -188,10 +197,23 @@ namespace NorvesLib::Core
         Save::SaveService& GetSaveService();
         const Save::SaveService& GetSaveService() const;
 
+        /** @brief 起動時に決まったカメラの深度の規約を取得する */
+        Rendering::DepthConventionMode GetDepthConventionMode() const;
+        /** @brief 描画の初期化より前に 1 回だけ呼び、その後は規約を変更しない */
+        void SetDepthConventionMode(Rendering::DepthConventionMode mode);
+
         ScriptRuntime& GetScriptRuntime();
         const ScriptRuntime& GetScriptRuntime() const;
 
+        /** @brief 資産・シェーダー・cook の出力・ユーザーデータの場所を取得する(起動前は開発の既定) */
+        const Platform::RuntimePaths& GetRuntimePaths() const;
+        /** @brief 起動時に描画・資産の初期化より前に 1 回だけ呼び、その後は読むだけにする */
+        void SetRuntimePaths(const Platform::RuntimePaths& paths);
+
     private:
+        // ほかのサブシステムの構築中に読まれても構築済みであるよう先頭に置く。
+        Platform::RuntimePaths m_RuntimePaths = Platform::RuntimePaths::CreateDevelopmentDefaults(); ///< 実行時の場所
+        Rendering::DepthConventionMode m_DepthConventionMode = Rendering::DepthConventionMode::Reversed;
         Thread::Atomic<bool> m_isRunning;             ///< エンジンが実行中かどうか
         NorvesLib::Core::Container::String m_version; ///< エンジンのバージョン
         uint64_t m_FrameCounter = 0;                  ///< AssetRegistry更新用フレーム番号
@@ -207,6 +229,7 @@ namespace NorvesLib::Core
         Rendering::RenderThread m_RenderThread;                 ///< レンダースレッド
         Rendering::DebugDrawQueue m_DebugDraw;                  ///< デバッグ描画キュー
         Rendering::RayTracingSceneSubsystem m_RayTracingSceneSubsystem; ///< レイトレーシングシーン管理
+        Rendering::QualityManager m_QualityManager;             ///< 描画品質のティア
     };
 
     /**

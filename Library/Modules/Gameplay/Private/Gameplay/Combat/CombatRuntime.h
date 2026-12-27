@@ -37,6 +37,14 @@ namespace NorvesLib::Modules::Gameplay::Combat
         uint32_t PartId = 0;
         bool bWindowOpen = false;
         CombatSweepVolume Volume;
+
+        // 配送後にプロファイルが替わっても、評価時に当たりを作った攻撃の値を保持する。
+        uint64_t AttackInstanceId = 0;
+        uint64_t ProfileId = 0;
+        bool bStab = false;
+        float StabDepthMeters = 0.0f;
+        float StabInsertSeconds = 0.0f;
+        float StabPullSeconds = 0.0f;
     };
 
     /// GameplayModule が所有する登録簿。登録・解除・採番は所有スレッド専用。

@@ -12,6 +12,11 @@ namespace NorvesLib::Core::Engine
     class Engine;
 } // namespace NorvesLib::Core::Engine
 
+namespace NorvesLib::Core
+{
+    class IScriptBindingRegistry;
+} // namespace NorvesLib::Core
+
 namespace NorvesLib::Core::Module
 {
     class ModuleRegistry;
@@ -63,6 +68,8 @@ namespace NorvesLib::Core::Module
         virtual void FixedTick(float fixedDeltaTime) {}
         // 物理後のWorld LateTickに続き、描画同期前に呼ぶ。停止中は進めない。
         virtual void LateTick(float deltaTime) {}
+        // ゲーム内ポーズの理由のビットが変わったときだけ呼ばれる。
+        virtual void OnPauseStateChanged(uint32_t reasons) {}
         // Initialize の逆。RenderThread 静止後に駆動される(寿命順序は Registry が保証)。
         virtual void Shutdown() = 0;
         // Install の逆。最小実装では空で良い。
@@ -74,6 +81,10 @@ namespace NorvesLib::Core::Module
         // module-scoped ClassId 範囲予約が前提条件になる(計画 Risks 表参照)。
         virtual void RegisterReflectedTypes() {}   // Install 後に Registry が呼ぶ予約点
         virtual void UnregisterReflectedTypes() {} // Shutdown 前に Registry が呼ぶ予約点
+
+        // ScriptRuntime の初期化と InstallAll の後に GameThread で 1 回呼ばれる。AngelScript へ型・関数を登録する。
+        // 失敗した宣言は口がログに出す。既定は何もしない。
+        virtual void RegisterScriptBindings(IScriptBindingRegistry& /*registry*/) {}
 
         EModulePhase GetPhase() const { return m_Phase; }
 
