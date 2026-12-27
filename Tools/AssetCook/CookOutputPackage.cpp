@@ -2,6 +2,7 @@
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
 #include "Asset/CookedTextureFormat.h"
@@ -192,6 +193,15 @@ namespace NorvesLib::Tools::AssetCook
                 return (parsed.Succeeded() && parsed.Texture.PixelFormat == pixel &&
                         parsed.Texture.ColorSpace == color) ||
                        Fail(error, "texture_payload_mismatch");
+            }
+            if (row.Kind == AssetKind::Material)
+            {
+                if (!Equal(format, CookedFurMaterialFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedFurMaterialFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "material_profile_mismatch");
+                }
+                return ParseCookedFurMaterial(payload).Succeeded() || Fail(error, "material_payload_mismatch");
             }
             if (row.Kind == AssetKind::Audio)
             {

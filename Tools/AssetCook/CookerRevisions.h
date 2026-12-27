@@ -13,9 +13,10 @@ namespace NorvesLib::Tools::AssetCook::CookerRevisions
     inline constexpr uint64_t Skeletal = 4;
     inline constexpr uint64_t Animation = 3;
     inline constexpr uint64_t Audio = 3;
+    inline constexpr uint64_t Material = 3;
     inline constexpr uint64_t Raw = 3;
 
-    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Raw > 2,
+    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Material > 2 && Raw > 2,
                   "Cooker revisions 1 and 2 are reserved for legacy spec revisions");
 }
 
@@ -43,6 +44,10 @@ namespace NorvesLib::Tools::AssetCook
         if (kind == "audio")
         {
             return CookerRevisions::Audio;
+        }
+        if (kind == "material")
+        {
+            return CookerRevisions::Material;
         }
         if (kind == "raw")
         {

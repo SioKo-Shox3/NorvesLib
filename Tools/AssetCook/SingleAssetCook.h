@@ -10,6 +10,13 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 同じ asset-set と variant に属する、材質が参照するテクスチャの入力。
+    struct MaterialTextureInput
+    {
+        Core::Container::AnsiString LogicalPath, Format;
+        std::filesystem::path SourcePath;
+    };
+
     // argvに依存しない単体cook要求。CLIの明示指定有無はCLI解析側で検査する。
     struct SingleAssetCookRequest
     {
@@ -28,6 +35,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t DagRootMaxClusters = 0;
         std::filesystem::path InputPath, PackagePath, ManifestPath;
         Core::Container::VariableArray<std::filesystem::path> ReferenceManifestPaths;
+        Core::Container::VariableArray<MaterialTextureInput> MaterialTextures;
         Core::Container::AnsiString LogicalPath, Kind, EntryName, EntryTypeText, Format, Variant;
         std::filesystem::path ImportSettingsOverridePath;
         bool bNoSidecar = false;

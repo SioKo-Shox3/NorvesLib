@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <utility>
 
 namespace NorvesLib::Tools::AssetCook
@@ -501,8 +502,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (defaultBudgets.IsObject())
             {
-                const char* kinds[] = {"texture", "model", "skeletal", "animation", "audio", "raw"};
-                if (!OnlyKeys(defaultBudgets, kinds, 6))
+                const char* kinds[] = {"texture", "model", "skeletal", "animation", "audio", "material", "raw"};
+                if (!OnlyKeys(defaultBudgets, kinds, std::size(kinds)))
                 {
                     return {Error::InvalidValue, SIZE_MAX, "budgets.defaults"};
                 }
@@ -583,6 +584,10 @@ namespace NorvesLib::Tools::AssetCook
                 else if (entry.Kind == "audio")
                 {
                     entry.EntryType = "Aud0";
+                }
+                else if (entry.Kind == "material")
+                {
+                    entry.EntryType = "Mat0";
                 }
                 else if (entry.Kind == "raw")
                 {

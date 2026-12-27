@@ -51,7 +51,8 @@ namespace NorvesLib::Tools::AssetCook
         bool KeyKind(AssetKind kind)
         {
             return kind == AssetKind::Raw || kind == AssetKind::Texture || kind == AssetKind::Audio ||
-                   kind == AssetKind::Model || kind == AssetKind::Skeleton || kind == AssetKind::Animation;
+                   kind == AssetKind::Model || kind == AssetKind::Skeleton || kind == AssetKind::Animation ||
+                   kind == AssetKind::Material;
         }
         bool Canonical(StateView text)
         {

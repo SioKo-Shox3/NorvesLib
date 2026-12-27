@@ -1334,6 +1334,31 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool CookMaterialTexture(const MaterialTextureInput& input, FurMaterialTextureSource& source,
+                                 Core::Container::AnsiString& reason)
+        {
+            Core::Container::AnsiString sourceName;
+            Core::Container::VariableArray<uint8_t> bytes;
+            std::string readError;
+            if (!EncodeCookPathUtf8(input.SourcePath, sourceName) ||
+                !ReadSkeletalBinaryFile(input.SourcePath, bytes, readError))
+            {
+                reason = "材質が参照する元画像を読み込めません。" + sourceName;
+                return false;
+            }
+
+            // asset-set のテクスチャ行は用途・品質を指定しない。パッケージに入る NVTEX 全体をハッシュする。
+            TextureCookResult texture;
+            source.Format = input.Format;
+            if (!CookTextureToNvtex(bytes.data(), bytes.size(), input.Format.c_str(), sourceName, texture, reason))
+            {
+                return false;
+            }
+            source.NvtexBytes = std::move(texture.NvtexBytes);
+            source.CookedHash = ComputeAssetPackagePayloadHash(source.NvtexBytes.data(), source.NvtexBytes.size());
+            return true;
+        }
+
         bool CookFurMaterialAsset(const CookOptions& options, auto& error)
         {
             using Core::Container::AnsiString;
@@ -1370,13 +1395,25 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             VariableArray<TextureManifest> manifests;
-            if (!LoadTextureManifests(options, manifestPath, manifests, error))
+            if (options.MaterialTextures.empty() && !LoadTextureManifests(options, manifestPath, manifests, error))
             {
                 return false;
             }
             const FurMaterialTextureResolver resolve = [&](const AnsiString& path, FurMaterialTextureSource& source,
                                                            AnsiString& reason)
             {
+                if (!options.MaterialTextures.empty())
+                {
+                    for (const auto& input : options.MaterialTextures)
+                    {
+                        if (input.LogicalPath == path)
+                        {
+                            return CookMaterialTexture(input, source, reason);
+                        }
+                    }
+                    reason = "材質の参照先が asset-set の入力にありません。";
+                    return false;
+                }
                 for (const auto& manifest : manifests)
                 {
                     // 未登録のときに ResolveAsset が元画像を読み込むのを避ける。
@@ -1885,6 +1922,7 @@ namespace NorvesLib::Tools::AssetCook
             options.PackagePath = request.PackagePath;
             options.ManifestPath = request.ManifestPath;
             options.ReferenceManifestPaths = request.ReferenceManifestPaths;
+            options.MaterialTextures = request.MaterialTextures;
             options.LogicalPath = ToStdString(request.LogicalPath);
             options.Kind = ToStdString(request.Kind);
             options.EntryName = ToStdString(request.EntryName);
@@ -1976,6 +2014,13 @@ namespace NorvesLib::Tools::AssetCook
             for (auto& path : options.ReferenceManifestPaths)
             {
                 if (!MakeAbsolutePath(path, path, error))
+                {
+                    return finish(false);
+                }
+            }
+            for (auto& texture : options.MaterialTextures)
+            {
+                if (!MakeAbsolutePath(texture.SourcePath, texture.SourcePath, error))
                 {
                     return finish(false);
                 }
@@ -2226,6 +2271,7 @@ namespace NorvesLib::Tools::AssetCook
             request.PackagePath = options.PackagePath;
             request.ManifestPath = options.ManifestPath;
             request.ReferenceManifestPaths = options.ReferenceManifestPaths;
+            request.MaterialTextures = options.MaterialTextures;
             const auto copy = [](const std::string& value)
             {
                 return Core::Container::AnsiString(Core::Container::AnsiStringView(value.data(), value.size()));
