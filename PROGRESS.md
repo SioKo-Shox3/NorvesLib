@@ -21026,6 +21026,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 限界: `animation` だけを cook したときは、元のモデルで失った重みが割合を超えていても止まらないことがあり、レポートにも出ない。同じモデルを骨格として cook すれば分かる。
 
 - G2-GR96-MODEL-ANALYSIS-P2 要起票: 有効な spec v2 の資産で `kind` を未知の値に変えて `AssetCook --asset-set` に渡すと、`TextureAssetSetCli.cpp:46` と `TextureAssetSetCook.cpp:252` がそれぞれ接頭辞を付けるため、標準エラーに `texture_asset_set:` が二重に表示されます。
+
 - U1 NVAUD v1 の文書に GainDb の正負のゼロの扱いを書く: 着地(直し 0 回)
 
 ## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 1、完了）
