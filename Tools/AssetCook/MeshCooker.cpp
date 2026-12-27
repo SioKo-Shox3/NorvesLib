@@ -2497,6 +2497,54 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool ResolveCollisionHash(uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
+                                  bool& requested, uint64_t& sourceHash, AnsiString& error)
+        {
+            requested = IsCollisionCookRequested(settings);
+            if (requested && !ComputeCollisionCookSourceHash(gltfSourceHash, settings, sourceHash))
+            {
+                error = "衝突形状の入力ハッシュを計算できませんでした。";
+                return false;
+            }
+            return true;
+        }
+
+        bool CookMeshCollision(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
+                               uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
+                               AnsiStringView logicalPath, bool bCollisionOnly, CollisionCookResult& out, AnsiString& error)
+        {
+            bool requested = false;
+            uint64_t sourceHash = 0;
+            if (!ResolveCollisionHash(gltfSourceHash, settings, requested, sourceHash, error))
+            {
+                return false;
+            }
+            if (!requested)
+            {
+                if (bCollisionOnly)
+                {
+                    error = "衝突形状を作るには、取り込み設定の collision.mode に none 以外の形状を指定してください。";
+                    return false;
+                }
+                return true;
+            }
+
+            VariableArray<float> positions(vertices.size() * 3);
+            for (size_t i = 0; i < vertices.size(); ++i)
+            {
+                std::copy_n(vertices[i].Position, 3, positions.data() + i * 3);
+            }
+            CollisionFitInput input;
+            input.Positions = positions;
+            input.Indices = indices;
+            if (!CookCollisionShapes(input, settings.Collision, logicalPath, out, error))
+            {
+                return false;
+            }
+            out.SourceHash = sourceHash;
+            return true;
+        }
+
         bool SimplifyCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
                               const AssetImport::MeshLodImportSettings& lod, AnsiStringView logicalPath,
                               MeshCookResult& result, AnsiString& error, VertexExtraAttributes& extras,
@@ -2565,7 +2613,7 @@ namespace NorvesLib::Tools::AssetCook
                                   uint64_t gltfSourceHash, const AssetImport::ImportSettingsFileOptions* importOptions,
                                   const VariableArray<AccessorInfo>& accessors,
                                   const VariableArray<BufferViewInfo>& bufferViews, MeshCookResult& out,
-                                  AnsiString& error)
+                                  AnsiString& error, bool bCollisionOnly)
         {
             VariableArray<PrimitiveInfo> primitives;
             VariableArray<uint64_t> keys;
@@ -2651,6 +2699,16 @@ namespace NorvesLib::Tools::AssetCook
                                                       extras, sourceNormals.Values, &ranges))
             {
                 return false;
+            }
+            if (!CookMeshCollision(vertices, indices, gltfSourceHash, materials.Import.Settings.Geometry, logicalPath,
+                                   bCollisionOnly, result.Collision, error))
+            {
+                return false;
+            }
+            if (bCollisionOnly)
+            {
+                out = std::move(result);
+                return true;
             }
             if (lod.bRequested && !SimplifyCookMesh(vertices, indices, lod, logicalPath, result, error, extras, &ranges))
             {
@@ -2784,6 +2842,9 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        constexpr auto LegacySkeletalCollisionError =
+            "旧 NVSKEL の cook は取り込み設定の collision に対応していません。--rig-split(NVSKEL v1)で cook してください。";
+
         bool FingerprintModelCookSourceInternal(const uint8_t* sourceBytes, size_t sourceSize,
             AnsiStringView format, const std::filesystem::path& sourcePath, AnsiStringView logicalPath,
             ModelCookFingerprint& outResult, AnsiString& error,
@@ -2827,6 +2888,11 @@ namespace NorvesLib::Tools::AssetCook
             }
             const auto root = document.GetRoot();
             Gltf::BufferSet buffers;
+            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error))
+            {
+                return false;
+            }
+            const uint64_t gltfSourceHash = ComputeGltfSourceHash(sourceBytes, sourceSize, buffers);
             if (format == SupportedMeshFormatV1)
             {
                 if (HasMultiplePrimitives(root))
@@ -2834,15 +2900,18 @@ namespace NorvesLib::Tools::AssetCook
                     VariableArray<PrimitiveInfo> primitives;
                     VariableArray<uint64_t> keys;
                     MeshMaterialV1SetPlan materials;
-                    if (!ResolveCookBuffers(root, container, sourcePath, buffers, error) ||
-                        !ParsePrimitiveSet(root, primitives, keys, error) ||
-                        !PrepareMeshMaterialV1Set(root, buffers, sourcePath, logicalPath, keys,
-                                                  ComputeGltfSourceHash(sourceBytes, sourceSize, buffers),
+                    if (!ParsePrimitiveSet(root, primitives, keys, error) ||
+                        !PrepareMeshMaterialV1Set(root, buffers, sourcePath, logicalPath, keys, gltfSourceHash,
                                                   importOptions, materials, error))
                     {
                         return false;
                     }
                     ModelCookFingerprint result;
+                    if (!ResolveCollisionHash(gltfSourceHash, materials.Import.Settings.Geometry, result.bHasCollision,
+                                              result.CollisionSourceHash, error))
+                    {
+                        return false;
+                    }
                     result.SourceHash = materials.SourceHash;
                     result.ImportSettingsHash = materials.SettingsHash;
                     result.bHasImportSettings = materials.Import.bPresent;
@@ -2860,15 +2929,19 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 PrimitiveInfo primitive;
                 MeshMaterialV1Plan material;
-                if (!ResolveCookBuffers(root, container, sourcePath, buffers, error) ||
-                    !ParsePrimitive(root, primitive, error) ||
+                if (!ParsePrimitive(root, primitive, error) ||
                     !PrepareMeshMaterialV1(
                         root, buffers, sourcePath, logicalPath, primitive.bHasMaterial, primitive.MaterialIndex,
-                        ComputeGltfSourceHash(sourceBytes, sourceSize, buffers), importOptions, material, error))
+                        gltfSourceHash, importOptions, material, error))
                 {
                     return false;
                 }
                 ModelCookFingerprint result;
+                if (!ResolveCollisionHash(gltfSourceHash, material.Import.Settings.Geometry, result.bHasCollision,
+                                          result.CollisionSourceHash, error))
+                {
+                    return false;
+                }
                 result.SourceHash = material.SourceHash;
                 result.ImportSettingsHash = material.SettingsHash;
                 result.bHasImportSettings = material.Import.bPresent;
@@ -2885,9 +2958,13 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
             AssetImport::LoadedImportSettings settings;
-            if (!ResolveCookBuffers(root,container,sourcePath,buffers,error) ||
-                !LoadCookImportSettings(sourcePath,importOptions,settings,error))
+            if (!LoadCookImportSettings(sourcePath,importOptions,settings,error))
             {
+                return false;
+            }
+            if (format==SupportedSkeletalFormat && IsCollisionCookRequested(settings.Settings))
+            {
+                error = LegacySkeletalCollisionError;
                 return false;
             }
             if (format==SupportedSkeletalFormat && settings.bPresent &&
@@ -2940,6 +3017,11 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             ModelCookFingerprint result;
+            if (!ResolveCollisionHash(gltfSourceHash, settings.Settings, result.bHasCollision,
+                                      result.CollisionSourceHash, error))
+            {
+                return false;
+            }
             if (format==SupportedMeshFormat)
             {
                 PrimitiveInfo primitive;
@@ -2965,7 +3047,7 @@ namespace NorvesLib::Tools::AssetCook
                 });
             }
             const auto hash = AssetImport::AppendImportSettingsHash(
-                ComputeGltfSourceHash(sourceBytes,sourceSize,buffers),settings.bPresent,settings.Settings);
+                gltfSourceHash,settings.bPresent,settings.Settings);
             if (!hash.bValid)
             {
                 error = "invalid import settings hash";
@@ -3089,7 +3171,7 @@ namespace NorvesLib::Tools::AssetCook
                                       const std::filesystem::path &sourcePath, AnsiStringView logicalPath,
                                       MeshCookResult &outResult, AnsiString &error,
                                       const AssetImport::ImportSettingsFileOptions *importOptions,
-                                      uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters)
+                                      uint32_t fallbackMinTriangles, uint32_t dagRootMaxClusters, bool bCollisionOnly)
         {
             if (format != SupportedMeshFormat && format != SupportedMeshFormatV1 &&
                 format != SupportedMeshFormatLodGraph)
@@ -3161,11 +3243,11 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
+            const uint64_t gltfSourceHash = ComputeGltfSourceHash(sourceBytes, sourceSize, buffers);
             if (bMultiple)
             {
-                return CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath,
-                                            ComputeGltfSourceHash(sourceBytes, sourceSize, buffers), importOptions,
-                                            accessors, bufferViews, outResult, error);
+                return CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
+                                            accessors, bufferViews, outResult, error, bCollisionOnly);
             }
 
             const bool bV1 = format == SupportedMeshFormatV1;
@@ -3175,7 +3257,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 if (!PrepareMeshMaterialV1(
                         root, buffers, sourcePath, logicalPath, primitive.bHasMaterial, primitive.MaterialIndex,
-                        ComputeGltfSourceHash(sourceBytes, sourceSize, buffers), importOptions, materialV1, error))
+                        gltfSourceHash, importOptions, materialV1, error))
                 {
                     return false;
                 }
@@ -3242,6 +3324,16 @@ namespace NorvesLib::Tools::AssetCook
                                                       extras, sourceNormals.Values))
             {
                 return false;
+            }
+            if (!CookMeshCollision(vertices, indices, gltfSourceHash, loadedImport.Settings, logicalPath,
+                                   bCollisionOnly, result.Collision, error))
+            {
+                return false;
+            }
+            if (bCollisionOnly)
+            {
+                outResult = std::move(result);
+                return true;
             }
             if (lod.bRequested && !SimplifyCookMesh(vertices, indices, lod, logicalPath, result, error, extras))
             {
@@ -3354,9 +3446,8 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
-                const auto sourceHash =
-                    AssetImport::AppendImportSettingsHash(ComputeGltfSourceHash(sourceBytes, sourceSize, buffers),
-                                                          loadedImport.bPresent, loadedImport.Settings);
+                const auto sourceHash = AssetImport::AppendImportSettingsHash(
+                    gltfSourceHash, loadedImport.bPresent, loadedImport.Settings);
                 if (!sourceHash.bValid)
                 {
                     error = "invalid import settings hash";
@@ -3367,6 +3458,7 @@ namespace NorvesLib::Tools::AssetCook
                 v1Result.Repair = result.Repair;
                 v1Result.bSimplified = result.bSimplified;
                 v1Result.Simplify = result.Simplify;
+                v1Result.Collision = std::move(result.Collision);
                 v1Result.EmbeddedImages = std::move(result.EmbeddedImages);
                 v1Result.bHasImportSettings = loadedImport.bPresent;
                 v1Result.ImportSettingsPath = loadedImport.Path;
@@ -3418,7 +3510,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             const auto sourceHash = AssetImport::AppendImportSettingsHash(
-                ComputeGltfSourceHash(sourceBytes, sourceSize, buffers), loadedImport.bPresent, loadedImport.Settings);
+                gltfSourceHash, loadedImport.bPresent, loadedImport.Settings);
             if (!sourceHash.bValid)
             {
                 error = "invalid import settings hash";
@@ -5002,6 +5094,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            if (IsCollisionCookRequested(loadedImport.Settings))
+            {
+                error = LegacySkeletalCollisionError;
+                return false;
+            }
             if (loadedImport.bPresent && !AssetImport::SupportsSkeletalScaleImport(loadedImport.Settings))
             {
                 error = "skeletal import supports only uniform scale/fit; axes, mirror, origin and mesh changes are unsupported";
@@ -5446,11 +5543,28 @@ namespace NorvesLib::Tools::AssetCook
         }
         AnsiString internalError;
         if (!CookGltfToNvmeshInternal(sourceBytes, sourceSize, format, sourcePath, logicalPath, outResult,
-                                      internalError, importOptions, fallbackMinTriangles, dagRootMaxClusters))
+                                      internalError, importOptions, fallbackMinTriangles, dagRootMaxClusters, false))
         {
             error = internalError.c_str();
             return false;
         }
+        return true;
+    }
+
+    bool CookGltfCollisionNativePath(const uint8_t* sourceBytes, size_t sourceSize,
+                                     Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
+                                     Core::Container::AnsiStringView logicalPath, CollisionCookResult& outResult,
+                                     Core::Container::AnsiString& error,
+                                     const Core::AssetImport::ImportSettingsFileOptions* importOptions)
+    {
+        MeshCookResult result;
+        if (!ValidateNativeCookPaths(sourcePath, importOptions, error) ||
+            !CookGltfToNvmeshInternal(sourceBytes, sourceSize, format, sourcePath, logicalPath, result, error,
+                                      importOptions, 0, 0, true))
+        {
+            return false;
+        }
+        outResult = std::move(result.Collision);
         return true;
     }
 

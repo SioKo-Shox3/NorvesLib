@@ -318,6 +318,11 @@ namespace NorvesLib::Tools::AssetCook
         const std::filesystem::path &sourcePath, Core::Container::AnsiStringView logicalPath, MeshCookResult &outResult,
         Core::Container::AnsiString &error, const Core::AssetImport::ImportSettingsFileOptions *importOptions = nullptr,
         uint32_t fallbackMinTriangles = 0, uint32_t dagRootMaxClusters = 0);
+    // 静的メッシュの修復後、簡略化の前に衝突形状だけを作る。
+    [[nodiscard]] bool CookGltfCollisionNativePath(const uint8_t* sourceBytes, size_t sourceSize,
+        Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
+        Core::Container::AnsiStringView logicalPath, CollisionCookResult& outResult,
+        Core::Container::AnsiString& error, const Core::AssetImport::ImportSettingsFileOptions* importOptions);
     [[nodiscard]] bool CookGltfToNvskelNativePath(const uint8_t* sourceBytes, size_t sourceSize,
         Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
         SkeletalCookResult& outResult, Core::Container::AnsiString& error,
