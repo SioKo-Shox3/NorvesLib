@@ -20268,3 +20268,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
   - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 1、完了）
+
+- Done:
+  - 一括 cook の `cook_report.json` と `cook_report.md` に、資産ごとの異常の数（`anomalies`）と欠けたテクスチャ（`missing_textures`）を出す実装は、11 月 5 日のコミットのまま変えていない。
+  - 統合ブランチを取り込んだ（2e4eb0b30）。取り込む前は、この PC の clang で Core の 4 ファイルがコンパイルできなかった。どれもこのタスクの差分の外で、取り込んだ後は通った。
+  - 試験を作らない決まりに合わせ、このタスクが足した試験を消した（`ModelAnalysisTest.cpp`、`ModelAnalysisFixture`、`TextureManagedCliTest.cpp` の `ModelAnalysisBatch`、CMake の登録、`Docs/Testing.md` の説明）。
+- 証拠（`.harness/runs/20261227-122349/`）:
+  - `verify-assetcook-debug.txt`: Debug の `AssetCook` のビルド。exit=0。`verify-record.json` に取り込み後の HEAD で回した記録がある。
+  - `build-game-debug.txt`: Debug の `Game` のビルド。exit=0。
+  - `build-assetcook-rwdi.txt`: RelWithDebInfo の `AssetCook` のビルド。exit=0。
+- 未確認: 取り込んだ後の `--asset-set` の実際の出力。この PC の wine では `cook_destination_lock: canonical_volume_failed` で cook の前に止まる（`asset-set-manual-check.txt`）。取り込む前の実装は、11 月 12 日に Windows で当時の ctest 9 本が通っている。取り込みで変わった `--asset-set` の管理の部分（外部コマンドの実行と、種別ごとの cooker の版）は、コードを読んで、異常の数を求める経路が残っていることを確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: 閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値。企画で決まったら `Tools/AssetCook/ModelAnalysis.h` の定数と `Docs/Architecture/AssetCookWorkflow.md` を直す。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を同じ入力で 2 回回し、`<RuntimeRoot>.reports/` の 2 つのレポートを比べる。2 回目の行は `skipped` になり、`lost_weight_sum` と `lost_weight_max` が `null`、ほかの数は 1 回目と同じになる。
+- Notes: 分割 cook の profile と関節の上限をレポートの側にも写している件は、後続の G2-GR96-MODEL-ANALYSIS-P1 が受け持つ。
