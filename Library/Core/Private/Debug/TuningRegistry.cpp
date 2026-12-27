@@ -7,6 +7,7 @@
 #include "Text/JsonDocument.h"
 #include "Text/JsonWriter.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -184,6 +185,373 @@ namespace NorvesLib::Debug
         }
 #endif
 
+        Span<const uint8_t> WithoutBom(Span<const uint8_t> text)
+        {
+            if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
+            {
+                return text.subspan(3);
+            }
+            return text;
+        }
+
+        // キーの比較は復号済みの木で行い、原文をたどるためにメンバーと要素の順番を控える。
+        struct SourceField
+        {
+            JsonValue Value;
+            VariableArray<size_t> Indices;
+        };
+
+        const char* FindUniqueMember(JsonValue object, const String& key, size_t& index)
+        {
+            index = String::npos;
+            for (size_t i = 0; i < object.GetObjectSize(); ++i)
+            {
+                if (object.GetMemberName(i) == key)
+                {
+                    if (index != String::npos)
+                    {
+                        return "同じキーが複数あります。";
+                    }
+                    index = i;
+                }
+            }
+            return nullptr;
+        }
+
+        const char* SelectElement(JsonValue array, const String& selector, size_t& index)
+        {
+            if (!array.IsArray())
+            {
+                return "配列ではありません。";
+            }
+            const size_t equal = selector.find('=');
+            if (equal == String::npos)
+            {
+                if (selector.empty())
+                {
+                    return "配列の添字がありません。";
+                }
+                const char* end = selector.data() + selector.size();
+                const auto result = std::from_chars(selector.data(), end, index);
+                if (result.ec != std::errc{} || result.ptr != end || index >= array.GetArraySize())
+                {
+                    return "配列の添字が不正か、範囲外です。";
+                }
+                return nullptr;
+            }
+
+            if (equal == 0 || equal + 1 == selector.size() || selector.find('=', equal + 1) != String::npos)
+            {
+                return "配列の検索条件が不正です。";
+            }
+            const String key = selector.substr(0, equal);
+            const String expected = selector.substr(equal + 1);
+            index = String::npos;
+            for (size_t i = 0; i < array.GetArraySize(); ++i)
+            {
+                const auto element = array.GetArrayElement(i);
+                size_t member;
+                if (const char* error = FindUniqueMember(element, key, member))
+                {
+                    return error;
+                }
+                const auto value = element.GetMemberValue(member);
+                if (value.IsString() && value.AsString() == expected)
+                {
+                    if (index != String::npos)
+                    {
+                        return "検索条件に一致する要素が複数あります。";
+                    }
+                    index = i;
+                }
+            }
+            return index == String::npos ? "検索条件に一致する要素がありません。" : nullptr;
+        }
+
+        const char* ResolveField(JsonValue root, const TuningItem& item, SourceField& field)
+        {
+            field.Value = root;
+            const auto member = [&](const String& key) -> const char*
+            {
+                if (!field.Value.IsObject())
+                {
+                    return "オブジェクトではありません。";
+                }
+                size_t index;
+                if (const char* error = FindUniqueMember(field.Value, key, index))
+                {
+                    return error;
+                }
+                if (index == String::npos)
+                {
+                    return "キーがありません。";
+                }
+                field.Indices.push_back(index);
+                field.Value = field.Value.GetMemberValue(index);
+                return nullptr;
+            };
+            if (!item.bHasKey)
+            {
+                return member(item.Name);
+            }
+
+            const String& path = item.SourceKey;
+            constexpr const char* InvalidPath = "JSON の場所の指定が不正です。";
+            if (path.find('\0') != String::npos)
+            {
+                return InvalidPath;
+            }
+            size_t pos = 0;
+            for (;;)
+            {
+                const size_t start = pos;
+                while (pos < path.size() && path[pos] != '.' && path[pos] != '[' && path[pos] != ']')
+                {
+                    ++pos;
+                }
+                if (pos == start)
+                {
+                    return InvalidPath;
+                }
+                if (const char* error = member(path.substr(start, pos - start)))
+                {
+                    return error;
+                }
+                while (pos < path.size() && path[pos] == '[')
+                {
+                    const size_t end = path.find(']', ++pos);
+                    if (end == String::npos || path.find('[', pos) < end)
+                    {
+                        return InvalidPath;
+                    }
+                    size_t index;
+                    if (const char* error = SelectElement(field.Value, path.substr(pos, end - pos), index))
+                    {
+                        return error;
+                    }
+                    field.Indices.push_back(index);
+                    field.Value = field.Value.GetArrayElement(index);
+                    pos = end + 1;
+                }
+                if (pos == path.size())
+                {
+                    return nullptr;
+                }
+                if (path[pos++] != '.')
+                {
+                    return InvalidPath;
+                }
+            }
+        }
+
+        bool IsSpace(uint8_t ch)
+        {
+            return ch == ' ' || ch == '\r' || ch == '\n' || ch == '\t';
+        }
+
+        // 解析済みの原文で一つの値またはキーを飛ばす。文字列内の区切り記号は数えない。
+        size_t SkipValue(Span<const uint8_t> bytes, size_t pos)
+        {
+            size_t depth = 0;
+            while (pos < bytes.size())
+            {
+                const uint8_t ch = bytes[pos];
+                if (depth == 0 && (ch == ',' || ch == ':' || ch == ']' || ch == '}' || IsSpace(ch)))
+                {
+                    break;
+                }
+                ++pos;
+                if (ch == '"')
+                {
+                    while (pos < bytes.size())
+                    {
+                        const uint8_t unit = bytes[pos++];
+                        if (unit == '"')
+                        {
+                            break;
+                        }
+                        if (unit == '\\' && pos < bytes.size())
+                        {
+                            ++pos;
+                        }
+                    }
+                }
+                else if (ch == '[' || ch == '{')
+                {
+                    ++depth;
+                }
+                else if (ch == ']' || ch == '}')
+                {
+                    --depth;
+                }
+            }
+            return pos;
+        }
+
+        struct SourceEdit
+        {
+            size_t Begin;
+            size_t End;
+            String Text;
+        };
+
+        bool LocateValue(Span<const uint8_t> bytes, const VariableArray<size_t>& indices, SourceEdit& edit)
+        {
+            // オフセットは BOM を含む原文の先頭から数える。
+            size_t pos = bytes.size() - WithoutBom(bytes).size();
+            const auto skipSpace = [&]()
+            {
+                while (pos < bytes.size() && IsSpace(bytes[pos]))
+                {
+                    ++pos;
+                }
+            };
+            skipSpace();
+            for (const size_t index : indices)
+            {
+                if (pos >= bytes.size() || (bytes[pos] != '{' && bytes[pos] != '['))
+                {
+                    return false;
+                }
+                const bool bObject = bytes[pos++] == '{';
+                for (size_t i = 0; i <= index; ++i)
+                {
+                    skipSpace();
+                    if (bObject)
+                    {
+                        pos = SkipValue(bytes, pos);
+                        skipSpace();
+                        if (pos >= bytes.size() || bytes[pos++] != ':')
+                        {
+                            return false;
+                        }
+                        skipSpace();
+                    }
+                    if (i < index)
+                    {
+                        pos = SkipValue(bytes, pos);
+                        skipSpace();
+                        if (pos >= bytes.size() || bytes[pos++] != ',')
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            edit.Begin = pos;
+            edit.End = SkipValue(bytes, pos);
+            return edit.End > edit.Begin;
+        }
+
+        // float と int32_t は借用先の精度にそろえてから double に保持する。
+        struct SourceValues
+        {
+            double Components[3]{};
+            bool operator==(const SourceValues&) const = default;
+        };
+
+        bool IsVector(const TuningItem& item)
+        {
+            return item.Type == TuningType::Vector3 || item.Type == TuningType::Color;
+        }
+
+        const char* ReadSourceValues(JsonValue value, const TuningItem& item, SourceValues& values)
+        {
+            if (item.Type == TuningType::Bool)
+            {
+                if (!value.IsBoolean())
+                {
+                    return "真偽値ではありません。";
+                }
+                values.Components[0] = value.AsBool();
+            }
+            else if (item.Type == TuningType::Int)
+            {
+                if (!value.IsIntegerLiteral() || value.AsNumber() < INT32_MIN || value.AsNumber() > INT32_MAX)
+                {
+                    return "32 ビットの整数ではありません。";
+                }
+                values.Components[0] = static_cast<int32_t>(value.AsNumber());
+            }
+            else
+            {
+                const bool bVector = IsVector(item);
+                if (bVector && value.GetArraySize() != 3)
+                {
+                    return "要素が 3 つの配列ではありません。";
+                }
+                for (size_t i = 0; i < (bVector ? 3 : 1); ++i)
+                {
+                    const auto number = bVector ? value.GetArrayElement(i) : value;
+                    if (!IsFiniteNumber(number) || !std::isfinite(static_cast<float>(number.AsNumber())))
+                    {
+                        return "float で読める数値ではありません。";
+                    }
+                    values.Components[i] = static_cast<float>(number.AsNumber());
+                }
+            }
+            return nullptr;
+        }
+
+        SourceValues CurrentValues(const TuningItem& item)
+        {
+            switch (item.Type)
+            {
+            case TuningType::Float:
+                return {{*item.Float.Value}};
+            case TuningType::Int:
+                return {{static_cast<double>(*item.Int.Value)}};
+            case TuningType::Bool:
+                return {{*item.Bool.Value ? 1.0 : 0.0}};
+            case TuningType::Vector3:
+            case TuningType::Color:
+            {
+                const auto& v = *item.Vector.Value;
+                return {{v.x, v.y, v.z}};
+            }
+            }
+            return {};
+        }
+
+        bool FormatValue(TuningType type, double value, String& text)
+        {
+            if (type == TuningType::Bool)
+            {
+                text = value != 0 ? "true" : "false";
+                return true;
+            }
+            char buffer[64];
+            const auto result = type == TuningType::Int
+                ? std::to_chars(buffer, buffer + sizeof(buffer), static_cast<int32_t>(value))
+                : std::to_chars(buffer, buffer + sizeof(buffer), static_cast<float>(value));
+            if (result.ec != std::errc{})
+            {
+                return false;
+            }
+            text.append(buffer, result.ptr - buffer);
+            return true;
+        }
+
+        void RestoreDefault(const TuningItem& item)
+        {
+            switch (item.Type)
+            {
+            case TuningType::Float:
+                *item.Float.Value = item.Float.DefaultValue;
+                break;
+            case TuningType::Int:
+                *item.Int.Value = item.Int.DefaultValue;
+                break;
+            case TuningType::Bool:
+                *item.Bool.Value = item.Bool.DefaultValue;
+                break;
+            case TuningType::Vector3:
+            case TuningType::Color:
+                *item.Vector.Value = item.Vector.DefaultValue;
+                break;
+            }
+        }
+
         // 借用先は変更せず、保存時に一つでも値を丸めたら true を返す。
         bool WriteItem(JsonWriter& writer, const String& group, const TuningItem& item)
         {
@@ -275,6 +643,7 @@ namespace NorvesLib::Debug
 
     TuningGroup& TuningGroup::Add(TuningItem item)
     {
+        m_bCanSetKey = false;
         if (FindItem(item.Name))
         {
             NORVES_LOG_WARNING("Tuning", "%s.%s は登録済みです。", m_Name.c_str(), item.Name.c_str());
@@ -288,16 +657,27 @@ namespace NorvesLib::Debug
             return *this;
         }
 
-        // ファイルの値を適用する前に、範囲に収めた登録時の値を控える。
+        // 機能が読み込んだ値はそのまま既定値にし、必要なら入力範囲を広げる。
+        const auto initial = [&](double value)
+        {
+            if (!HasSource())
+            {
+                return Clamp(m_Name, item, value);
+            }
+            if (std::isfinite(value))
+            {
+                item.Min = std::min(item.Min, value);
+                item.Max = std::max(item.Max, value);
+            }
+            return value;
+        };
         switch (item.Type)
         {
         case TuningType::Float:
-            item.Float.DefaultValue = static_cast<float>(Clamp(m_Name, item, *item.Float.Value));
-            *item.Float.Value = item.Float.DefaultValue;
+            item.Float.DefaultValue = static_cast<float>(initial(*item.Float.Value));
             break;
         case TuningType::Int:
-            item.Int.DefaultValue = static_cast<int32_t>(Clamp(m_Name, item, *item.Int.Value));
-            *item.Int.Value = item.Int.DefaultValue;
+            item.Int.DefaultValue = static_cast<int32_t>(initial(*item.Int.Value));
             break;
         case TuningType::Bool:
             item.Bool.DefaultValue = *item.Bool.Value;
@@ -306,26 +686,60 @@ namespace NorvesLib::Debug
         case TuningType::Color:
         {
             const auto& v = *item.Vector.Value;
-            item.Vector.DefaultValue = ClampVector(m_Name, item, v.x, v.y, v.z);
-            *item.Vector.Value = item.Vector.DefaultValue;
+            item.Vector.DefaultValue = {static_cast<float>(initial(v.x)), static_cast<float>(initial(v.y)),
+                                        static_cast<float>(initial(v.z))};
             break;
         }
         }
         m_Items.push_back(std::move(item));
-        Apply(m_Items.back());
+        m_bCanSetKey = true;
+        if (!HasSource())
+        {
+            RestoreDefault(m_Items.back());
+            m_bPendingChange |= Apply(m_Items.back());
+        }
         return *this;
     }
 
-    void TuningGroup::Apply(const TuningItem& item)
+    TuningGroup& TuningGroup::Key(const String& path)
+    {
+        // 直前の登録が失敗した場合は、その前の項目を変更しない。
+        if (m_bCanSetKey && HasSource())
+        {
+            m_Items.back().SourceKey = path;
+            m_Items.back().bHasKey = true;
+        }
+        return *this;
+    }
+
+    void TuningGroup::SetChangedHandler(Core::Delegate<bool> handler)
+    {
+        m_ChangedHandler = std::move(handler);
+        if (m_bPendingChange && m_ChangedHandler.IsBound())
+        {
+            m_bPendingChange = false;
+            NotifyChanged();
+        }
+    }
+
+    void TuningGroup::NotifyChanged()
+    {
+        if (m_ChangedHandler.IsBound() && !m_ChangedHandler())
+        {
+            m_LastResult = "この組み合わせは反映できないため、直前の値に戻しました。";
+        }
+    }
+
+    bool TuningGroup::Apply(const TuningItem& item)
     {
         if (Core::Container::IsNull(m_Document))
         {
-            return;
+            return false;
         }
         const auto value = m_Document->GetRoot().FindMember("values").FindMember(item.Name.c_str());
         if (!value.IsValid())
         {
-            return;
+            return false;
         }
         switch (item.Type)
         {
@@ -333,21 +747,21 @@ namespace NorvesLib::Debug
             if (IsFiniteNumber(value))
             {
                 *item.Float.Value = static_cast<float>(Clamp(m_Name, item, value.AsNumber()));
-                return;
+                return true;
             }
             break;
         case TuningType::Int:
             if (IsFiniteNumber(value) && std::trunc(value.AsNumber()) == value.AsNumber())
             {
                 *item.Int.Value = static_cast<int32_t>(Clamp(m_Name, item, value.AsNumber()));
-                return;
+                return true;
             }
             break;
         case TuningType::Bool:
             if (value.IsBoolean())
             {
                 *item.Bool.Value = value.AsBool();
-                return;
+                return true;
             }
             break;
         case TuningType::Vector3:
@@ -360,7 +774,7 @@ namespace NorvesLib::Debug
                 if (IsFiniteNumber(x) && IsFiniteNumber(y) && IsFiniteNumber(z))
                 {
                     *item.Vector.Value = ClampVector(m_Name, item, x.AsNumber(), y.AsNumber(), z.AsNumber());
-                    return;
+                    return true;
                 }
             }
             break;
@@ -368,6 +782,7 @@ namespace NorvesLib::Debug
         NORVES_LOG_WARNING("Tuning", "%s.%s の値 %s を適用できません。現在の値を保ちます。",
                            m_Name.c_str(), item.Name.c_str(), Describe(value).c_str());
         m_LastResult = "一部の値を読み込めませんでした。";
+        return false;
     }
 
     double TuningGroup::ClampInput(const TuningItem& item, double value) const
@@ -379,35 +794,31 @@ namespace NorvesLib::Debug
     {
         for (const auto& item : m_Items)
         {
-            switch (item.Type)
-            {
-            case TuningType::Float:
-                *item.Float.Value = item.Float.DefaultValue;
-                break;
-            case TuningType::Int:
-                *item.Int.Value = item.Int.DefaultValue;
-                break;
-            case TuningType::Bool:
-                *item.Bool.Value = item.Bool.DefaultValue;
-                break;
-            case TuningType::Vector3:
-            case TuningType::Color:
-                *item.Vector.Value = item.Vector.DefaultValue;
-                break;
-            }
+            RestoreDefault(item);
         }
         m_LastResult = "既定値に戻しました。";
+        NotifyChanged();
     }
 
     bool TuningGroup::Fail(const char* message)
     {
         m_LastResult = message;
-        NORVES_LOG_WARNING("Tuning", "%s (%s) %s", m_Name.c_str(), m_Path.c_str(), message);
+        NORVES_LOG_WARNING("Tuning", "%s (%s) %s", m_Name.c_str(), GetPath().c_str(), message);
         return false;
     }
 
     bool TuningGroup::Reload()
     {
+        if (HasSource())
+        {
+            if (!CanReload())
+            {
+                return Fail("このグループは再読込できません。");
+            }
+            const bool bLoaded = m_Source.Reload();
+            m_LastResult = bLoaded ? "読み込みました。" : "再読込に失敗しました。";
+            return bLoaded;
+        }
         const uint64_t previousHash = m_ContentHash;
         const bool bLoaded = Load(false, false);
         // values の形式が不正でも、文書とハッシュを更新したら監視の基準を合わせる。
@@ -420,10 +831,7 @@ namespace NorvesLib::Debug
 
     bool TuningGroup::ParseDocument(Span<const uint8_t> text, JsonDocument& document)
     {
-        if (text.size() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf)
-        {
-            text = text.subspan(3);
-        }
+        text = WithoutBom(text);
         String error;
         if (!JsonDocument::TryParseUtf8(text, document, &error))
         {
@@ -475,15 +883,143 @@ namespace NorvesLib::Debug
             return Fail("values にオブジェクトを指定してください。");
         }
         m_LastResult = "読み込みました。";
+        bool bApplied = false;
         for (const auto& item : m_Items)
         {
-            Apply(item);
+            bApplied |= Apply(item);
         }
+        if (bApplied)
+        {
+            NotifyChanged();
+        }
+        return true;
+    }
+
+    bool TuningGroup::SaveSource()
+    {
+        VariableArray<uint8_t> bytes;
+        const auto read = Platform::ReadFileBytes(m_Source.Path, bytes);
+        if (!read.bSuccess)
+        {
+            return Fail(read.Kind == Platform::FileErrorKind::NotFound
+                ? "ファイルが見つかりません。" : "ファイルを読み込めませんでした。");
+        }
+        JsonDocument document;
+        if (!ParseDocument(bytes, document))
+        {
+            return false;
+        }
+
+        const auto failItem = [&](const TuningItem& item, const char* reason)
+        {
+            const String& path = item.bHasKey ? item.SourceKey : item.Name;
+            return Fail((item.Name + "（" + path + "）" + reason).c_str());
+        };
+        VariableArray<SourceEdit> edits;
+        VariableArray<SourceValues> expected;
+        bool bClamped = false;
+        for (const auto& item : m_Items)
+        {
+            SourceField field;
+            if (const char* error = ResolveField(document.GetRoot(), item, field))
+            {
+                return failItem(item, error);
+            }
+            SourceValues original;
+            if (const char* error = ReadSourceValues(field.Value, item, original))
+            {
+                return failItem(item, error);
+            }
+
+            auto values = CurrentValues(item);
+            for (size_t i = 0; i < (IsVector(item) ? 3 : 1); ++i)
+            {
+                double& value = values.Components[i];
+                if (value == original.Components[i])
+                {
+                    continue;
+                }
+                const double clamped = Clamp(m_Name, item, value);
+                bClamped |= clamped != value;
+                value = clamped;
+
+                if (IsVector(item))
+                {
+                    field.Indices.push_back(i);
+                }
+                SourceEdit edit;
+                if (!LocateValue(bytes, field.Indices, edit) || !FormatValue(item.Type, value, edit.Text))
+                {
+                    return failItem(item, "JSON の値を置き換えられませんでした。");
+                }
+                edits.push_back(std::move(edit));
+                if (IsVector(item))
+                {
+                    field.Indices.pop_back();
+                }
+            }
+            expected.push_back(values);
+        }
+        if (edits.empty())
+        {
+            m_LastResult = "変更はありません";
+            return true;
+        }
+
+        // 元の位置がずれないように末尾から差し替える。
+        std::sort(edits.begin(), edits.end(), [](const SourceEdit& a, const SourceEdit& b)
+        {
+            return a.Begin > b.Begin;
+        });
+        String text;
+        text.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        size_t next = bytes.size();
+        for (const auto& edit : edits)
+        {
+            if (edit.End > next)
+            {
+                return Fail("複数の項目が同じ場所を書き換えるため、保存を中止しました。");
+            }
+            text.replace(edit.Begin, edit.End - edit.Begin, edit.Text);
+            next = edit.Begin;
+        }
+
+        // 変更しなかった項目も含め、保存候補を同じ型で読み直す。
+        const Span<const uint8_t> output{reinterpret_cast<const uint8_t*>(text.data()), text.size()};
+        if (!ParseDocument(output, document))
+        {
+            return false;
+        }
+        for (size_t i = 0; i < m_Items.size(); ++i)
+        {
+            const auto& item = m_Items[i];
+            SourceField field;
+            SourceValues actual;
+            if (ResolveField(document.GetRoot(), item, field) || ReadSourceValues(field.Value, item, actual) ||
+                actual != expected[i])
+            {
+                return failItem(item, "保存する値を正しく読み直せませんでした。");
+            }
+        }
+        if (m_Source.Validate.IsBound() && !m_Source.Validate(WithoutBom(output)))
+        {
+            return Fail("機能側の検査で値を受け付けられなかったため、保存を中止しました。");
+        }
+        if (!Platform::WriteFileAtomic(m_Source.Path, output, false).bSuccess)
+        {
+            return Fail("ファイルを保存できませんでした。");
+        }
+        m_LastResult = bClamped ? "範囲外の値を丸めて保存しました。現在の値は変わりません。" : "保存しました。";
         return true;
     }
 
     bool TuningGroup::Save()
     {
+        if (HasSource())
+        {
+            return SaveSource();
+        }
+
         // 監視の通知前に編集されたキーも残す。登録値には反映せず、未登録の値だけを写す。
         JsonDocument current;
         VariableArray<uint8_t> currentBytes;
@@ -589,7 +1125,7 @@ namespace NorvesLib::Debug
 
     void TuningRegistry::Watch(const TuningGroup& group)
     {
-        if (m_Watcher->IsEnabled() && !m_Watcher->AddFile(group.m_Path))
+        if (!group.HasSource() && m_Watcher->IsEnabled() && !m_Watcher->AddFile(group.m_Path))
         {
             NORVES_LOG_WARNING("Tuning", "%s のファイル %s を監視できません。", group.GetName().c_str(), group.m_Path.c_str());
         }
@@ -597,26 +1133,53 @@ namespace NorvesLib::Debug
 
     TuningGroup* TuningRegistry::RegisterGroup(const String& name)
     {
+        return RegisterGroupImpl(name, {});
+    }
+
+    TuningGroup* TuningRegistry::RegisterGroup(const String& name, TuningSource source)
+    {
+        if (source.Path.empty() || source.Path.find('\0') != String::npos)
+        {
+            NORVES_LOG_WARNING("Tuning", "%s の保存先が不正です。", name.c_str());
+            return nullptr;
+        }
+        return RegisterGroupImpl(name, std::move(source));
+    }
+
+    TuningGroup* TuningRegistry::FindGroup(const String& name)
+    {
+        for (const auto& group : m_Groups)
+        {
+            if (group->GetName().size() == name.size() && _stricmp(group->GetName().c_str(), name.c_str()) == 0)
+            {
+                return group.get();
+            }
+        }
+        return nullptr;
+    }
+
+    TuningGroup* TuningRegistry::RegisterGroupImpl(const String& name, TuningSource source)
+    {
         if (!ValidName(name))
         {
             NORVES_LOG_WARNING("Tuning", "グループ名「%s」は英数字と _、- の 1～64 文字で指定してください。", name.c_str());
             return nullptr;
         }
-        for (const auto& group : m_Groups)
+        if (FindGroup(name))
         {
-            // Windows で同じファイルを指す名前は重ねて登録しない。
-            if (_stricmp(group->GetName().c_str(), name.c_str()) == 0)
-            {
-                NORVES_LOG_WARNING("Tuning", "グループ %s は登録済みです。", name.c_str());
-                return nullptr;
-            }
+            NORVES_LOG_WARNING("Tuning", "グループ %s は登録済みです。", name.c_str());
+            return nullptr;
         }
 
         auto group = TUniquePtr<TuningGroup>(new TuningGroup(this, name, m_Directory));
-        Watch(*group);
-        // 初回の観測は通知されないので、読み込み後の編集が比較の基準にならないよう先に観測する。
-        Poll(PollInterval);
-        group->Load(false, true);
+        group->m_Source = std::move(source);
+        if (!group->HasSource())
+        {
+            Watch(*group);
+            // 初回の観測は通知されないので、読み込み後の編集が比較の基準にならないよう先に観測する。
+            Poll(PollInterval);
+            group->Load(false, true);
+        }
         m_Groups.push_back(std::move(group));
         return m_Groups.back().get();
     }
@@ -629,8 +1192,12 @@ namespace NorvesLib::Debug
         {
             return;
         }
+        const bool bWatched = !group->HasSource();
         m_Groups.erase(it);
-        RefreshWatchBaseline();
+        if (bWatched)
+        {
+            RefreshWatchBaseline();
+        }
     }
 
     void TuningRegistry::RefreshWatchBaseline()
@@ -648,7 +1215,10 @@ namespace NorvesLib::Debug
         // Clear で通知待ちの変更も消えるので、基準を作った直後に全ファイルを照合する。
         for (const auto& group : m_Groups)
         {
-            group->Load(true, true);
+            if (!group->HasSource())
+            {
+                group->Load(true, true);
+            }
         }
     }
 
@@ -664,7 +1234,7 @@ namespace NorvesLib::Debug
             }
             for (const auto& group : m_Groups)
             {
-                if (group->m_Path == event.Path)
+                if (!group->HasSource() && group->m_Path == event.Path)
                 {
                     group->Load(true, true);
                     break;
