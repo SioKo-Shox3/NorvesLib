@@ -985,11 +985,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
-        if (incoming.empty() || incoming.data() == nullptr)
+        if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
-            error = "manifest update requires asset references";
+            error = "マニフェストの更新には追加する資産か削除するキーが必要です。";
             return false;
         }
         for (size_t index = 0; index < incoming.size(); ++index)
@@ -1008,14 +1009,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
         {
             return false;
         }
-        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
     }
 
     bool MergeValidatedManifestReferences(
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
         if (manifest.IsLoaded())
@@ -1033,7 +1035,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 {
                     return HasSameManifestKey(reference, replacement);
                 });
-                if (!bReplaced)
+                if (!bReplaced && !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
                 }
