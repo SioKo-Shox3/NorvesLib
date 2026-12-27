@@ -23,6 +23,7 @@
 # 地形スペックから草の場・散布を焼くときはクッカー内で NVTRN を作るため、worlds の項目の並び順に依存しない。
 #
 # 差分クック: 元のファイル・一覧の項目・共通設定・品質の内容から印を求め、変わらないものは前回の結果を使う。
+# generate のないモデルでは、ソースの隣に取り込み設定 <ソース>.import.json があれば、その内容も印に含める。
 # 地形（モデルの generate が terrain-tile: で始まる項目）の印は exe を含まず、崖の細部の版と地形の経路のソースの内容を含む。
 # NVTRN の区画は、さらに高さ入力・NVTRN の生成と読み取りに使うソースの内容も含む。
 # それ以外の印は AssetCook の exe の内容を含む。一覧外のソースやビルド設定・コンパイラの変更による出力差は
@@ -931,6 +932,13 @@ foreach ($specFile in $specFiles) {
                 throw "$context の extra_sources は配列にしてください"
             }
             $stampTexts += @($model.extra_sources)
+        }
+        # AssetCook が自動で読む取り込み設定だけを変えたときも焼き直す。
+        if (-not (Test-PropertyExists -Object $model -Name "generate")) {
+            $importSettingsText = "$sourceText.import.json"
+            if (Test-Path -LiteralPath (Resolve-RepoPath $importSettingsText) -PathType Leaf) {
+                $stampTexts += $importSettingsText
+            }
         }
 
         $cookArguments = @(
