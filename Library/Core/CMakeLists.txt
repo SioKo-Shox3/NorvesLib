@@ -53,6 +53,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
     Private/Asset/CookedCollisionLoader.cpp
+    Private/Asset/CollisionAssetLoader.cpp
     Private/Asset/DerivedDataCache.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
@@ -755,6 +756,7 @@ set(PUBLIC_HEADERS
     Public/Asset/CookedFurMaterialFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
+    Public/Asset/CollisionAsset.h
     Public/Asset/DerivedDataCache.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h

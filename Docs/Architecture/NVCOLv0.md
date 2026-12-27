@@ -17,6 +17,16 @@ NVCOL v0 は、取り込み時にモデルへ当てはめた衝突形状（球�
 
 エントリには NVCOLv0 本体を丸ごと格納する。`ParseCookedCollision` と `SerializeCookedCollision` はこの本体のバイト列を扱う。
 
+## 実行時の読み込み
+
+GameThread で `LoadCollisionAsset(registry, assets, logicalPath)` を呼ぶと、クック済みの衝突形状を同期で読み込む。初回の読み込みでマニフェストに該当する `collision` の行がなければ、ばらのファイルを読まずに `NotCooked` を返す。
+
+`ResourceRegistry` のキーには `AssetPath::Normalize` で正規化した論理パスを使う。同じパスの形状が読み込み済みなら、ファイルを読まずに同じ `CollisionAssetResource` の共有ポインタを返す。`Unload()` 後も登録が残っていれば、同じリソースに形状を読み直す。読み込みに失敗すると、戻り値の `Resource` は null になり、登録簿に新しい項目は残らない。読み直しに失敗したリソースは空のままになる。
+
+`GetShapes()` は `JointName` が空の形状を、`GetBoneShapes()` は関節名が付いた骨ごとの形状を返す。どちらも資産内の順序を保つ。凸包の頂点と平面はそれぞれ `GetConvexVertices(shape)` と `GetConvexPlanes(shape)` で参照できる。
+
+各 `Span` はリソースが生きていて `Unload()` されるまで有効。すべての呼び出し側が共有ポインタを手放すと、`CollectGarbage()` がリソースを解放して登録簿から外す。
+
 ## 座標と寸法
 
 形状の値は、取り込み時の変換（拡大を含む）を焼き込んだ資産空間で持つ。骨格つきのモデルでは、骨ごとの形状も含め、バインド姿勢のメッシュの座標系で位置と向きを表す。実行時の Entity の拡大に取り込み時と同じ拡大を含めると二重に掛かるため、取り込み時の拡大は一度だけ適用する。
