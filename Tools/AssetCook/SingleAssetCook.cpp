@@ -551,6 +551,13 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
+        bool SameModelFile(const std::filesystem::path& canonicalLeft, const std::filesystem::path& canonicalRight)
+        {
+            std::error_code ec;
+            return SameCookOutputPath(canonicalLeft, canonicalRight) ||
+                   (std::filesystem::equivalent(canonicalLeft, canonicalRight, ec) && !ec);
+        }
+
         // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
         bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
                                 const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
@@ -570,7 +577,7 @@ namespace NorvesLib::Tools::AssetCook
                 pending.push_back(std::move(item));
             }
 
-            // 安定したfilesystemを前提に、既存symlinkと未作成fileのWindows case aliasも検査する。
+            // 書き出しが終わるまでファイルやリンクの参照先が変わらないことを前提にする。
             std::error_code pathError;
             const auto canonicalInput = std::filesystem::weakly_canonical(inputPath, pathError);
             if (pathError)
@@ -597,25 +604,31 @@ namespace NorvesLib::Tools::AssetCook
                     error = "モデルに関連する出力パスを正規化できません。";
                     return false;
                 }
-                std::error_code inputError;
-                std::error_code manifestError;
-                const bool bSameInput = std::filesystem::equivalent(item.Path, inputPath, inputError);
-                const bool bSameManifest = std::filesystem::equivalent(item.Path, manifestPath, manifestError);
-                if (SameCookOutputPath(item.CanonicalPath, canonicalInput) || SameCookOutputPath(item.CanonicalPath, canonicalManifest) ||
-                    (!inputError && bSameInput) || (!manifestError && bSameManifest))
+                if (SameModelFile(item.CanonicalPath, canonicalInput) || SameModelFile(item.CanonicalPath, canonicalManifest))
                 {
                     error = "パッケージの出力先が入力またはマニフェストと重なっています。";
                     return false;
                 }
                 for (size_t previous = 0; previous < index; ++previous)
                 {
-                    std::error_code equivalentError;
-                    const bool bSameFile = std::filesystem::equivalent(pending[previous].Path, item.Path, equivalentError);
-                    if (SameCookOutputPath(pending[previous].CanonicalPath, item.CanonicalPath) || (!equivalentError && bSameFile))
+                    if (SameModelFile(pending[previous].CanonicalPath, item.CanonicalPath))
                     {
                         error = "複数のパッケージの出力先が重なっています。";
                         return false;
                     }
+                }
+            }
+            for (const auto& external : collision.ExternalInputPaths)
+            {
+                if (SameModelFile(canonicalManifest, external) ||
+                    std::any_of(pending.begin(), pending.end(), [&](const ModelPackage& item)
+                    {
+                        return SameModelFile(item.CanonicalPath, external);
+                    }))
+                {
+                    error = Utf8Text(u8"出力先がモデルの参照する外部ファイルと重なっています。 ");
+                    error += DescribeCookPath(external);
+                    return false;
                 }
             }
             VariableArray<AssetCookedReference> references;
@@ -684,9 +697,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 for (const auto& item : pending)
                 {
-                    std::error_code equivalentError;
-                    const bool bSameFile = std::filesystem::equivalent(retainedPath, item.Path, equivalentError);
-                    if (SameCookOutputPath(canonicalRetained, item.CanonicalPath) || (!equivalentError && bSameFile))
+                    if (SameModelFile(canonicalRetained, item.CanonicalPath))
                     {
                         error = "パッケージの出力先を別の資産が参照しています。";
                         return false;
@@ -741,7 +752,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (collision.bRequested)
             {
-                std::cerr << "AssetCook wrote collision package=\"" << MakeModelCollisionPackagePath(packagePath).generic_string()
+                std::cerr << Utf8Text(u8"AssetCook が衝突形状を書き出しました。 package=\"")
+                          << MakeModelCollisionPackagePath(packagePath).generic_string()
                           << "\" manifest=\"" << manifestPath.generic_string()
                           << "\" shapes=" << collision.Report.Shapes.size() << "\n";
             }
@@ -749,7 +761,7 @@ namespace NorvesLib::Tools::AssetCook
 
         void ReportRemovedCollision(const Core::Asset::AssetCookedReference& reference)
         {
-            std::cerr << "AssetCook removed stale collision entry logical_path=\""
+            std::cerr << Utf8Text(u8"AssetCook が古い衝突形状の登録を削除しました。 logical_path=\"")
                       << ToStdString(reference.LogicalPath) << "\"\n";
         }
 
@@ -811,7 +823,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             if (meshResult.EmbeddedImages.empty())
             {
-                std::cerr << "AssetCook wrote model package=\"" << packagePath.generic_string()
+                std::cerr << Utf8Text(u8"AssetCook がモデルを書き出しました。 package=\"") << packagePath.generic_string()
                           << "\" manifest=\"" << manifestPath.generic_string()
                           << "\" source_bytes=" << sourceSize
                           << " nvmesh_bytes=" << meshResult.NvmeshBytes.size()
@@ -822,7 +834,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             else
             {
-                std::cerr << "AssetCook wrote embedded model package=\"" << packagePath.generic_string()
+                std::cerr << Utf8Text(u8"AssetCook が画像を含むモデルを書き出しました。 package=\"") << packagePath.generic_string()
                           << "\" manifest=\"" << manifestPath.generic_string()
                           << "\" textures=" << meshResult.EmbeddedImages.size()
                           << " vertices=" << meshResult.VertexCount << " indices=" << meshResult.IndexCount << "\n";

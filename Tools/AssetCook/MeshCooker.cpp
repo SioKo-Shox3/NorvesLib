@@ -733,10 +733,26 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool ResolveCookBuffers(const JsonValue& root, const Gltf::ContainerView& container,
-                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error)
+                                const std::filesystem::path& sourcePath, Gltf::BufferSet& buffers, AnsiString& error,
+                                VariableArray<std::filesystem::path>* paths = nullptr)
         {
-            Gltf::BufferFileContext context{sourcePath};
-            const auto outcome = Gltf::ResolveJsonBuffers(root, container, Gltf::ReadBufferFile, &context, buffers);
+            struct Reader
+            {
+                Gltf::BufferFileContext File;
+                VariableArray<std::filesystem::path>* Paths;
+            } context{{sourcePath}, paths};
+            const auto read = [](Core::Container::Span<const uint8_t> uri, VariableArray<uint8_t>& bytes, void* data)
+            {
+                auto& reader = *static_cast<Reader*>(data);
+                std::filesystem::path path;
+                const auto result = Gltf::ReadBufferFileWithPath(uri, bytes, &reader.File, reader.Paths ? &path : nullptr);
+                if (reader.Paths && result == Gltf::ExternalBufferReadResult::Success)
+                {
+                    reader.Paths->push_back(std::move(path));
+                }
+                return result;
+            };
+            const auto outcome = Gltf::ResolveJsonBuffers(root, container, read, &context, buffers);
             if (outcome.Result == Gltf::BufferResolveResult::Success)
             {
                 return true;
@@ -2509,6 +2525,57 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        void RecordCollisionInputs(const JsonValue& root, const Gltf::BufferSet& buffers,
+                                   const std::filesystem::path& sourcePath,
+                                   VariableArray<std::filesystem::path>& bufferPaths, CollisionCookResult& collision)
+        {
+            if (!collision.bRequested)
+            {
+                return;
+            }
+            collision.ExternalInputPaths = std::move(bufferPaths);
+
+            // 画像の中身は読まず、実在する外部ファイルのパスだけを記録する。
+            const auto images = root.FindMember("images");
+            if (sourcePath.empty() || images.GetArraySize() == 0)
+            {
+                return;
+            }
+            std::error_code ec;
+            const auto absolute = std::filesystem::absolute(sourcePath, ec);
+            if (ec)
+            {
+                return;
+            }
+            const auto directory = std::filesystem::weakly_canonical(absolute.parent_path(), ec);
+            if (ec)
+            {
+                return;
+            }
+            for (size_t i = 0; i < images.GetArraySize(); ++i)
+            {
+                Gltf::ImageSource image;
+                if (Gltf::ImageSource::Resolve(root, i, buffers, image) != Gltf::ImageSourceResult::Success ||
+                    image.GetKind() != Gltf::ImageSourceKind::ExternalFile)
+                {
+                    continue;
+                }
+                const auto uri = image.GetExternalUri();
+                String utf8Uri;
+                utf8Uri.append(reinterpret_cast<const char*>(uri.data()), uri.size());
+                const auto relative = Gltf::MakeNativeSourcePath(utf8Uri);
+                if (relative.empty())
+                {
+                    continue;
+                }
+                auto path = std::filesystem::weakly_canonical(directory / relative, ec);
+                if (!ec && std::filesystem::is_regular_file(path, ec))
+                {
+                    collision.ExternalInputPaths.push_back(std::move(path));
+                }
+            }
+        }
+
         bool CookMeshCollision(const VariableArray<MeshVertexPnt>& vertices, const VariableArray<uint32_t>& indices,
                                uint64_t gltfSourceHash, const AssetImport::ImportSettings& settings,
                                AnsiStringView logicalPath, bool bCollisionOnly, CollisionCookResult& out, AnsiString& error)
@@ -3238,7 +3305,8 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             Gltf::BufferSet buffers;
-            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error))
+            VariableArray<std::filesystem::path> bufferPaths;
+            if (!ResolveCookBuffers(root, container, sourcePath, buffers, error, &bufferPaths))
             {
                 return false;
             }
@@ -3246,8 +3314,13 @@ namespace NorvesLib::Tools::AssetCook
             const uint64_t gltfSourceHash = ComputeGltfSourceHash(sourceBytes, sourceSize, buffers);
             if (bMultiple)
             {
-                return CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
-                                            accessors, bufferViews, outResult, error, bCollisionOnly);
+                if (!CookMultiPrimitiveV1(root, buffers, sourcePath, logicalPath, gltfSourceHash, importOptions,
+                                          accessors, bufferViews, outResult, error, bCollisionOnly))
+                {
+                    return false;
+                }
+                RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, outResult.Collision);
+                return true;
             }
 
             const bool bV1 = format == SupportedMeshFormatV1;
@@ -3330,6 +3403,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
+            RecordCollisionInputs(root, buffers, sourcePath, bufferPaths, result.Collision);
             if (bCollisionOnly)
             {
                 outResult = std::move(result);
