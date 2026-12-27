@@ -546,7 +546,8 @@ namespace NorvesLib::Tools::AssetCook
 
         struct LoopCandidate
         {
-            uint64_t Frame;
+            uint64_t Crossing; // 移動前の零交差
+            uint64_t Frame;    // 継ぎ目を比較する位置
             double Energy;
         };
 
@@ -567,7 +568,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         VariableArray<LoopCandidate> FindLoopCandidates(const ImportedAudio& audio, uint64_t first,
-                                                        uint64_t last, uint64_t halfWidth)
+                                                        uint64_t last, uint64_t halfWidth, uint64_t minFrame = 0)
         {
             constexpr uint64_t Limit = 512;
             const float* left = audio.Channels.front().data();
@@ -576,10 +577,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return static_cast<double>(left[frame]) + (right ? right[frame] : 0.0f);
             };
-            const auto visitCrossings = [&](auto visit)
+            const auto visitCrossings = [&](uint64_t begin, auto visit)
             {
-                double previous = sum(first - 1);
-                for (uint64_t frame = first; frame <= last; ++frame)
+                double previous = sum(begin - 1);
+                for (uint64_t frame = begin; frame <= last; ++frame)
                 {
                     const double current = sum(frame);
                     if (previous < 0.0 && current >= 0.0)
@@ -590,25 +591,41 @@ namespace NorvesLib::Tools::AssetCook
                 }
             };
 
-            // 先に個数を数え、最初と最後を含む等間隔の候補だけを保存する。
+            // 同じ開始位置に移る零交差は、移動量が最も小さいものを一つだけ別に残す。
+            uint64_t shiftedCrossing = 0;
             uint64_t count = 0;
-            visitCrossings([&](uint64_t) { ++count; });
-            VariableArray<LoopCandidate> candidates;
-            if (count == 0)
+            visitCrossings(first, [&](uint64_t frame)
             {
-                return candidates;
-            }
-            candidates.reserve(static_cast<size_t>(std::min(count, Limit)));
-            uint64_t index = 0;
-            uint64_t next = 0;
-            visitCrossings([&](uint64_t frame)
-            {
-                if (index++ == next)
+                if (frame < minFrame)
                 {
-                    candidates.push_back({frame, WindowProduct(audio, frame, frame, halfWidth)});
-                    next = count <= Limit ? index : candidates.size() * (count - 1) / (Limit - 1);
+                    shiftedCrossing = frame;
+                }
+                else
+                {
+                    ++count;
                 }
             });
+
+            // 移動しない零交差から、最初と最後を含む等間隔の候補を選ぶ。
+            VariableArray<LoopCandidate> candidates;
+            candidates.reserve(static_cast<size_t>(std::min(count, Limit)) + (shiftedCrossing != 0));
+            if (count != 0)
+            {
+                uint64_t index = 0;
+                uint64_t next = 0;
+                visitCrossings(std::max(first, minFrame), [&](uint64_t frame)
+                {
+                    if (index++ == next)
+                    {
+                        candidates.push_back({frame, frame, WindowProduct(audio, frame, frame, halfWidth)});
+                        next = count <= Limit ? index : candidates.size() * (count - 1) / (Limit - 1);
+                    }
+                });
+            }
+            if (shiftedCrossing != 0)
+            {
+                candidates.push_back({shiftedCrossing, minFrame, WindowProduct(audio, minFrame, minFrame, halfWidth)});
+            }
             return candidates;
         }
 
@@ -616,36 +633,45 @@ namespace NorvesLib::Tools::AssetCook
         {
             const uint64_t frames = audio.FrameCount;
             const uint64_t halfWidth = MillisecondsToFrames(10.0, audio.SampleRate);
-            const uint64_t first = std::max(halfWidth, fadeFrames);
-            if (halfWidth == 0 || first > frames / 3)
+            // 終了位置は最大でも frames − halfWidth。開始位置の手前とループ内にフェードが収まる必要がある。
+            if (halfWidth == 0 || halfWidth > frames / 3 || fadeFrames > (frames - halfWidth) / 2)
             {
                 return false;
             }
-            const auto starts = FindLoopCandidates(audio, first, frames / 3, halfWidth);
+            const auto starts = FindLoopCandidates(audio, halfWidth, frames / 3, halfWidth, fadeFrames);
             if (starts.empty())
             {
                 return false;
             }
             const auto ends = FindLoopCandidates(audio, frames * 2 / 3, frames - halfWidth, halfWidth);
             double bestScore = -std::numeric_limits<double>::infinity();
-            uint64_t bestStart = 0;
+            LoopCandidate bestStart{};
             uint64_t bestLength = 0;
             for (const auto& start : starts)
             {
                 for (const auto& end : ends)
                 {
+                    if (end.Frame <= start.Frame)
+                    {
+                        continue;
+                    }
+                    const uint64_t length = end.Frame - start.Frame;
+                    if (length < fadeFrames)
+                    {
+                        continue;
+                    }
                     const double energy = start.Energy + end.Energy;
                     if (energy == 0.0)
                     {
                         continue;
                     }
                     const double score = 2.0 * WindowProduct(audio, start.Frame, end.Frame, halfWidth) / energy;
-                    const uint64_t length = end.Frame - start.Frame;
-                    const bool bPreferRange = length > bestLength || (length == bestLength && start.Frame < bestStart);
+                    const bool bPreferRange = length > bestLength ||
+                                              (length == bestLength && start.Frame < bestStart.Frame);
                     if (score > bestScore || (score == bestScore && bPreferRange))
                     {
                         bestScore = score;
-                        bestStart = start.Frame;
+                        bestStart = start;
                         bestLength = length;
                     }
                 }
@@ -655,8 +681,9 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             audio.bHasLoop = true;
-            audio.LoopStartFrame = bestStart;
-            audio.LoopEndFrame = bestStart + bestLength;
+            // 開始位置の移動と警告は CrossfadeLoop が行う。
+            audio.LoopStartFrame = bestStart.Crossing;
+            audio.LoopEndFrame = bestStart.Frame + bestLength;
             return true;
         }
 
