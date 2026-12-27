@@ -117,20 +117,6 @@ namespace Game::Gameplay::Audio
                              seconds, m_Underruns, AverageDecodeMs(), ToMilliseconds(m_MaxDecodeNs));
                     m_NextLogSeconds = (std::floor(seconds / kProgressInterval) + 1.0) * kProgressInterval;
                 }
-                if (seconds >= m_Options.Minutes * 60.0)
-                {
-                    if (m_Options.HitchMs != 0 && m_Hitches == 0)
-                    {
-                        outFailure = "stream_hitch";
-                        return EAudioSmokeProgress::Failed;
-                    }
-                    LOG_INFO("AUDIO_SMOKE stage=stream_done streams=3 elapsed=%.1f hitches=%u underruns=%llu "
-                             "frames=%llu decode_frames=%llu decode_ms_avg=%.3f decode_ms_max=%.3f",
-                             seconds, m_Hitches, m_Underruns, m_Frames, m_DecodeFrames,
-                             AverageDecodeMs(), ToMilliseconds(m_MaxDecodeNs));
-                    return EAudioSmokeProgress::Finished;
-                }
-
                 if (m_Options.HitchMs != 0 && m_Hitches == 0 && seconds >= m_Options.HitchAtSeconds)
                 {
                     const int64_t start = FrameTimeline::NowTicks();
@@ -140,6 +126,16 @@ namespace Game::Gameplay::Audio
                     ++m_Hitches;
                     LOG_INFO("AUDIO_SMOKE stage=stream_hitch at=%.3f requested_ms=%u slept_ms=%.1f",
                              seconds, m_Options.HitchMs, sleptMs);
+                    return EAudioSmokeProgress::Running;
+                }
+
+                if (seconds >= m_Options.Minutes * 60.0)
+                {
+                    LOG_INFO("AUDIO_SMOKE stage=stream_done streams=3 elapsed=%.1f hitches=%u underruns=%llu "
+                             "frames=%llu decode_frames=%llu decode_ms_avg=%.3f decode_ms_max=%.3f",
+                             seconds, m_Hitches, m_Underruns, m_Frames, m_DecodeFrames,
+                             AverageDecodeMs(), ToMilliseconds(m_MaxDecodeNs));
+                    return EAudioSmokeProgress::Finished;
                 }
                 return EAudioSmokeProgress::Running;
             }
