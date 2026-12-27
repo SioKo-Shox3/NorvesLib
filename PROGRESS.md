@@ -20947,43 +20947,105 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。
 - Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
 - Notes: 対象外と決めた 4 つは、設定の自動判別、固定ステップの動きと `PostPhysics` の毎フレームの動きが同じ Entity で混ざる場合、`PostPhysics` で位置を読んだ後の移動（`Camera` 群以降と、同じ優先度 32767 で後に呼ばれるもの）、使う側が `FurCoatComponent` の優先度を変えた場合。これらでは、等速でも毛がわずかに揺れることがある。
-- U1 草の場から基準のカメラの周りの株を板の三角形にする CPU の関数: 着地(直し 0 回)
-- U2 パストレーサーに「平均の色の面」の材質を足す: 着地(直し 0 回)
-- U3 連番のパストレーサーの RT のシーンに草の板を足す: 着地(直し 0 回)
-- U4 連番のパストレーサーでファーの体の材質を置き換える: 着地(直し 0 回)
-- U5 材質テクスチャの表が満杯でも草の切り抜きが切れないようにする: 着地(直し 0 回)
 
-## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 2、完了）
-- Done:
-  - 連番のパストレーサー（主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外）のときだけ、草を加速構造に入れるようにした（5e8196233・8f3dd314b）。基準のカメラから半径 30 m 以内の株を、草の生成の CPU の写し（`RunGrassGenerateReference`）で選び、1 株を板 1 枚（三角形 2 枚）にする。20 万三角形を超える分は遠い株から落とし、数をログ `GRASS_PT_CARDS` に出す。
-  - 草の板は `SequenceFrame`・草の場・その版のどれかが変わったときに 1 回だけ作り、BLAS は記録の経路で作る。未構築の BLAS のうち草を先頭に回すので、累積の最初から草が写る。葉の形は any-hit がアルファで抜く。
-  - 草の mask は `0x40` にした。実時間の RT 影・RTGI・DDGI の光線はこのビットを調べないので、草に当たらない。
-  - 材質テクスチャの表（少ない機器では 256 枠）が満杯でも草の切り抜きが切れないよう、草があるときは草の 2 枚を先に表へ入れる（4f126a913）。
-  - `ShadingModel::Fur` の物は、連番のパストレーサーでは殻を入れず、体を毛の平均の色と粗さ 0.8 で描く（1d793b4b3・6382dc7f9）。`MaterialCreateData` の `Roughness`（0 以上）と `BaseColor`（白以外）で値を差し替えられる。
-  - `Docs/Architecture/RenderingFlow.md` に、草と毛の節を足した。
-- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter2.txt`。4f126a913 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
-- コードを読んで確かめたこと: 連番でないパストレーサーとラスタでは、RT のシーンの写し・BLAS を作る順・材質の写しが変わらない。Fur でない材質は連番でも変わらない。
-- 回していないもの: 試験（作らない・回さない決まり。`GrassPathTracingCardsTest`・`FurPathTracingMaterialTest` と `Docs/Testing.md` への記載も作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。見た目と累積の動きは実機で確かめていない。
-- 人が見るときの見どころ: `Scripts/RenderCutscene.ps1` のパストレーサーの連番で、草の場のある場面を撮ったとき。カメラの周り 30 m の草が細い葉の形に抜けているか（四角い板に見えないか）、地面に草の影が落ちるか、30 m の境目が目立たないか。毛のある物は、殻の無い体が毛の平均の色に見えるか。
-- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。見た目の確かめは `G18-GR104-CHECK`（今は止めてある）。
+- U1 音のモジュールの診断に、ストリームの復号にかかった時間の累計と、足音が解決した項目のキーを足す: 着地(直し 0 回)
+- U2 `--audio-smoke=<mode>` の土台(引数・場面の共通の口・GameApplicationHandler の結線)と定位のモードを作る: 着地(直し 1 回)
+- U3 ストリームのモード(3 本のループ・ヒッチ・途切れの数・復号の時間)を作る: 着地(直し 0 回)
+- U4 環境音のモード(雨 0→1→0 と 3 種の地表の足音)を作る: 着地(直し 0 回)
+- U5 起動・時間切れ・行の検査・終了コードを持つ台本 Scripts/Test-AudioSmoke.ps1 を作る: 着地(直し 0 回)
+- U6 作者が聴いて書き込む表と、音の設計文書のモードの説明を書く: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 4、完了）
+- Done: Game の `--audio-smoke` に `spatial`・`stream`・`ambience` の 3 つのモードを足し、起動から合否の判定までを行う台本 `Scripts/Test-AudioSmoke.ps1` を作った。
+  - `spatial`（約 47 秒）: 雨音が半径 5 m を 8 秒で 1 周し、これを 2 周する。続けて 25 m まで離れて戻り、打音に合わせて雨音を下げ、最後に残響の強さを 0 から 1 へ変える。
+  - `stream`（既定 10 分）: 圧縮した音 3 本を繰り返し鳴らし、途中でゲームスレッドを 300 ms 止める。音が途切れた回数と、1 フレームの復号の時間を行に出す。
+  - `ambience`（既定 40 秒）: 雨を 0→1→0 と変えながら、草・土・岩の上の足音を鳴らす。足音ごとに、調べたキーと実際に選んだキーを行に出す。
+  - 引数は `--audio-smoke-minutes`・`--audio-smoke-hitch-at`・`--audio-smoke-hitch-ms`・`--audio-smoke-rain-seconds`。知らないモードや範囲外の値では起動を止める。値なしの `--audio-smoke` の動きは変わらない。
+  - 台本は時間切れなら自分が起動したプロセスだけを止め、ログの行の順番と値を調べ、成功なら 0、失敗なら 1 を返す。
+  - 文書: `Docs/AudioValidation/GR73Acceptance.md`・`GR74Acceptance.md`・`GR75Acceptance.md` に、聴いて書き込む表（判定は空欄）を足した。使い方と行の形は `Docs/Architecture/AudioFlow.md` の「起動しての音の確かめ」にある。
+- 証拠（`.harness/runs/20261227-182912/`）: `verify-G16-AUDIO-SMOKE-MODES-Game.txt`（62eadb2a4 で Debug の `Game` をビルドし、`Game.exe` のリンクまで終了コード 0）。Release は `verify-G16-AUDIO-SMOKE-MODES-U2.txt` で `Game` のリンクまで、その後に中身を足した `AudioSmokeStream.cpp` と `AudioSmokeAmbience.cpp` は `-U3.txt`・`-U4.txt` でコンパイルまで通っている。
+- 未確認: 実際に鳴らした音と、台本の実行。起動の確かめは回さない決まりで、この PC には PowerShell も無い。台本は、ログの書式との照合とかっこ・引用符の対応だけを確かめた。Windows PowerShell 5.1 では一度も動かしていない。
+- 人が聴くときの見どころ: 台本を `-Mode spatial`・`-Mode stream`・`-Mode ambience` で動かし、上の 3 つの文書の表に沿って聴く。シーンには左右されない。`stream` には Vorbis の `.ogg` か、libvorbis に対応した `ffmpeg.exe` が要る。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
 - Notes:
-  - 仮の値: 半径 30 m、上限 20 万三角形、毛の粗さ 0.8。
-  - paths の外で変えたファイル: `Library/Core/Public/Rendering/MaterialTypes.h`。材質の写し（`RayTracingHitMaterialSnapshot`）に、平均の色に足す色と粗さの欄を加えただけ。パストレーサーへ値を渡す道がほかに無かった。
-  - 草に入らないもの: 世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増し、濡れ、動きぼけ。葉の曲がりは、根元と先端を結ぶ平らな板になる。
-  - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
-  - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
-  - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
-- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)
+  - `paths` に無い `Library/Modules/Audio` の 4 ファイルに診断の値を足した（`StreamDecodeNanoseconds`、`LastRequestedKey`・`LastResolvedKey`）。復号の時間と選んだキーは、モジュールの外からは取れないためである。鳴り方は変えていない。Release では 0 か空になる。
+  - `Scripts/Test-AudioSmoke.ps1` は試験の片付け（3ea128daa）で消えていたので、作り直した。verify にある `Scripts/Test-M9World.ps1` も今は無く、回せない。
+  - 試験は決まりにより作っておらず、回してもいない。
+- U7 台本が変換した素材を全部 1 つの目録にまとめて Game に渡し、足音の行を新しい並びで読む: 着地(直し 0 回)
+- U8 ストリームのモードで、終了の直前に指定したヒッチも必ず入れてから終える: 着地(直し 0 回)
+- U9 足音の行を `key=… resolved=…` で始まる並びにし、文書も合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 5、差し戻しの直し）
+- Done: 評価者が挙げた 3 件を直した。
+  - 台本 `Scripts/Test-AudioSmoke.ps1` から起動すると、どのモードも `reason=bank` で終わる不具合を直した。素材の変換のたびに一覧ファイル `manifest.json` が上書きされ、最後の 1 件しか残っていなかった。変換ごとに別の一覧へ出し、全件をまとめてから Game に渡す。
+  - `stream` で、再生の終わりの直前に指定した停止（ゲームスレッドを眠らせる処理）が抜けて失敗する不具合を直した。先に停止し、次の更新で復号の時間と途切れの回数を数えてから終わる。
+  - 足音の行を `AUDIO_SMOKE stage=footstep key=… resolved=…` で始まる並びにし、台本の読み取りと `Docs/Architecture/AudioFlow.md` も同じ順にした。
+- 証拠（`.harness/runs/20261227-182912/`）:
+  - `verify-G16-AUDIO-SMOKE-MODES-Game-iter5.txt`: a605c8fa0 で Debug の `Game` をビルドし、`Game.exe` のリンクまで警告 0 件・終了コード 0。
+  - `aux-G16-AUDIO-SMOKE-MODES-iter5-manifest.txt`: 台本と同じ引数で AssetCook（RelWithDebInfo）を回し、WAV 36 件と JSON 4 件が 1 件ずつ別の一覧に出て、まとめると 40 件そろう。Game が出す行の書式 24 種類は、台本の正規表現 24 個と 1 対 1 で合う。
+- 未確認: 台本そのものの実行と、実際に鳴らした音（起動の確かめは回さない決まりで、この PC には PowerShell も無い）。`stream` で使う `.ogg` の変換も、手元に素材が無く動かしていない。verify の `Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- 人が聴くときの見どころ: 反復 4 の記録から変わらない。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes: 試験は決まりにより作っておらず、回してもいない。
 
-## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 3、完了）
-- Done:
-  - 評価で見つかった不具合を直した（172dc118f）。連番の番号（`SequenceFrame`）が同じ間は、草の場が差し替わっても取り下げられても、その番号で最初に作った板・索引・アトラスを使い続ける。BLAS と材質が途中で変わらないので、草が原因で累積が最初からになることは無い。
-  - 草の場の差し替えは、番号が変わったときに反映する。反復 2 の Done にある「`SequenceFrame`・草の場・その版のどれかが変わったときに作る」は、この動きに置き換わった。
-  - `Docs/Architecture/RenderingFlow.md` の草の節を、今の動きに合わせた。
-- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter3.txt`。172dc118f で Game を Debug でビルドし（前のビルドからの差分）、終了コード 0、警告とエラーは無し。同じ変更を別の作業ツリーで空のフォルダからビルドした記録（`.harness/relay/G18-GR104-FOLIAGE-FUR-PT-U6-verify.txt`）も終了コード 0。
-- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。同じ番号の間に作り直さないことは、コードを読んで確かめただけである。
-- 人が見るときの見どころ: 反復 2 に書いたものと同じ。ログの `GRASS_PT_CARDS` が、連番の番号ごとに 1 行だけ出るか。
-- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。
-- Notes:
-  - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
-  - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
+- U1 spec v2 の assets[].settings.skin を読み、骨格の縮約の指定を資産ごとの cook に渡す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 1。完了）
+- Done: asset-set の spec v2 で、資産ごとに `settings.skin` を書けるようにした。`influences`（`"strict"` か `"reduce"`）、`warn_dropped_weight`、`fail_dropped_weight` の 3 欄で、5 本以上の影響を 4 本へ縮約する指定と、警告・拒否の割合を決める。受けるのは `nvskel.` の形式の `skeletal`・`model` と、`animation` だけ。
+- Done: 読んだ値を資産ごとの `SingleAssetCookRequest::SkeletalDecode` に入れた。値の検査は `IsValidSkeletalGltfDecodeOptions` だけを使い、範囲や大小の規則は写していない。
+- Done: 不正な指定は cook の前に拒否し、エラー文に欄の名前と資産の添字（` index=<添字>`）を出す。添字は、ほかの欄の失敗にも付くようになった。
+- Done: `Docs/Architecture/TextureAssetSetSpec.md` に欄・既定値・JSON の例・拒否の条件を足し、`Docs/Architecture/AssetCookWorkflow.md` の「常に `Strict`」の説明を今の動きに直した。
+- 確かめ:
+  - タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/` の `verify-1.txt` と `verify-2.txt`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U1-verify.txt`）。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。`settings` を書かない資産の出力・鍵・manifest が変わらないこと、割合だけの変更でも cook し直しになること、縮約した行に失った重みが出ることは、コードを読んで確かめた。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Notes: 採った判断: 空の `settings` と空の `skin` は、対象の種別なら指定なしと同じに扱う。対象外の種別では空でも拒否する。片方の割合だけを書いて既定値と大小が逆転した場合も、単体 cook と同じく拒否する。
+- Notes: 限界: `1e999` のように `double` に入らない数は、共通の JSON の読み取りが `invalid_spec_json` で先に拒否するので、欄の名前と添字が付かない。通常のクリップの cook は頂点を読まないので、`JOINTS_1` があっても割合の検査は起きず、`animation` の行の `anomalies` は `null` のまま。リターゲットで寸法合わせなどの取り込み設定があるときは頂点も読み、割合を検査する。
+- U2 桁あふれの割合と未知のキーの拒否に、資産の添字と欄の名前を出す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 2。判断待ち）
+- Done: 評価の差し戻し 4 件のうち 2 件を直した（`f773589a0`）。
+  - `settings.skin` の割合に `1e999` のような `double` に入らない数を書くと、欄の名前と資産の添字を付けて拒否する。
+  - `settings` と `skin` の未知のキーは、`settings.skin.influence` のようにキーの名前まで出して拒否する。
+- 確かめ: 取り込んだ後のタスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。`ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U2-verify.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。エラー文の中身はコードを読んで確かめた。試験とアプリの起動はしていない。
+- Next: 残る 2 件は判断待ち。`animation` にも、割合による拒否と失った重みの記録を求めるかを決める。求めるなら `paths` の外のファイルを変える必要がある。推奨は、骨格 v0・v1 のモデルだけに求めること（`blocked/G2-GR96-MODEL-ANALYSIS-P2.md`）。
+- Notes: 反復 1 の Notes に書いた「`1e999` には欄の名前と添字が付かない」は、今回の直しで当てはまらなくなった。`settings` 以外の欄に書いた場合は、これまでどおり `invalid_spec_json` だけを出す。
+- Next: ランナーの評価。
+
+
+
+
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-193348 の反復 1。完了）
+
+- Done: 判断の結果（割合による拒否と失った重みの記録は、骨格 v0・v1 の `skeletal`・`model` だけに求める）に沿って、`TextureAssetSetSpec.md` と `AssetCookWorkflow.md` を読み直した。書き換え後の完了条件 (3)(5)(6) と食い違う文は無く、コードも文書も足していない。
+- Done: 統合ブランチを取り込んだ（`f2e02d540`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ:
+  - 取り込んだ後のソースで、タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0。`Game` はこのライブラリを使わないので、ビルドしていない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。縮約した cook の実際の出力とレポートの値は、コードとビルドで確かめただけで、cook を実行しての確認はしていない。
+- Next: ランナーの評価。
+- Notes: 限界: `animation` だけを cook したときは、元のモデルで失った重みが割合を超えていても止まらないことがあり、レポートにも出ない。同じモデルを骨格として cook すれば分かる。
+
+- G2-GR96-MODEL-ANALYSIS-P2 要起票: 有効な spec v2 の資産で `kind` を未知の値に変えて `AssetCook --asset-set` に渡すと、`TextureAssetSetCli.cpp:46` と `TextureAssetSetCook.cpp:252` がそれぞれ接頭辞を付けるため、標準エラーに `texture_asset_set:` が二重に表示されます。
+
+- U1 NVAUD v1 の文書に GainDb の正負のゼロの扱いを書く: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 1、完了）
+- Done: `Docs/Architecture/NVAUDv1.md` に、`gain_db` を float に変換した結果が 0（`-0` を含む）なら `GainDb` に `+0`（`0x00000000`）を書くことを足した。
+- コードは変えていない。`-0` を `+0` にそろえる処理は、着手の時点で e4b062759（G16-GR74-VORBIS-COOK）に入っていた。done-when (1) はコードを追って確かめた:
+  - WAV の `CookWaveToNvaudV1` と Vorbis の `CookOggToNvaudV1` は、どちらも `AudioCooker.cpp` の `WriteNvaudV1` でヘッダを書く。ここで `gainDb == 0.0f ? 0.0f : gainDb` のビット列を `GainDb` に書くので、`0`・`0.0`・`-0`・`-0.0` はどれも `0x00000000` になる。
+  - `gain_db` を使うのはヘッダへの書き込みと設定のハッシュだけで、波形の処理は使わない。そのため、ほかの欄と PCM も同じになり、NVAUD の全バイトが一致する。`cooked_hash` は NVAUD のバイト列から求めるので同じになる。
+  - `source_hash` は `ImportSettings.cpp` の `AppendDouble` が `-0` を `+0` にそろえるので同じになる。
+  - `AUDIO_COOK` の行の `gain_db` は、書いたヘッダを読み直した値（`result.GainDb = decoded.GainDb`）なので、どれも `0` と表示する。
+- done-when (2): 0 以外の値は float に変換したビット列をそのまま書き、省いたときは既定の 0 を書く。`source_hash` の計算も変えていない。
+- done-when (3): 反復 1 では `CookerRevisions.h` の `Audio` を 6 のままにしていたが、条件を満たさないと差し戻された。反復 2 で着手時の値 6 から 7 に上げた。
+- 証拠: `.harness/runs/20261227-200442/verify-G16-GR95-IMPORT-SETTINGS-P1-AssetCook.txt`（751a11912 で Debug の `AssetCook`、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、実際の cook でのバイト列の比較（この PC では Debug の `AssetCook.exe` を起動できない）。変更は文書だけなので `Game` はビルドしていない。
+- Next: ランナーの評価。
+- U2 音の cooker の版を 1 上げる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 2、完了）
+- Done: 差し戻しを直した。`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手時の値 6 から 7 に上げた（aaf6acab6）。書き出しのコードと文書は反復 1 のまま。
+- 証拠: 取り込んだ後の Debug の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-200442/verify-2-AssetCook.txt`）。同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（同じ場所の `build-2-ImpostorBaker.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。

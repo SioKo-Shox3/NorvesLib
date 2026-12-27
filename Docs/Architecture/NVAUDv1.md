@@ -53,6 +53,8 @@ AssetCook は WAV を v0 または v1 の PCM16 に変換する。Ogg Vorbis（`
 
 [AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) は `Codec` に PCM16 なら `0`、Vorbis なら `1` を書く。どちらも [取り込み設定](ImportSettings.md#audio-節) の `audio.gain_db` を `GainDb` に、`audio.category` に対応する番号を `Category` に書く。省略時はそれぞれ 0 dB と 0（未指定）になる。
 
+AssetCook は `gain_db` を binary32 に変換し、結果がゼロ（`-0` を含む）なら `GainDb` に `+0`（`0x00000000`）を書く。そのため、`gain_db` に `0` と `-0` のどちらを指定しても、出力のバイト列は同じになる。
+
 WAV の `audio.normalize` によるラウドネスの補正は PCM の波形に反映する。Vorbis では `audio.normalize` を指定できない。`gain_db` はどちらもヘッダに残し、cook 時に波形には掛けない。
 
 ループがある場合だけ `Flags` の bit0 を立て、`LoopStartFrame` と `LoopEndFrame` に範囲を書く。WAV ではレート変換とクロスフェードによる位置の調整を終えた範囲を、Vorbis ではコメントや取り込み設定から決めた範囲を使う。ループがない場合はフラグと両端を 0 にする。
