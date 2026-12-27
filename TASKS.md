@@ -11753,7 +11753,7 @@ TASK にした理由（判断の根拠）:
   `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
 
 ## G2-GR96-MODEL-ANALYSIS-P2-P1: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set:` を 1 行に 1 回だけ出す
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `reject` が、渡された理由の先頭に既に `texture_asset_set: ` があるときは接頭辞を足さず、無いときだけ足す。有効な spec v2 の 1 件目の資産の `kind` を未知の値に変えたとき、標準エラーの行が `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` の形になる。(2) `Tools/AssetCook/TextureAssetSetCook.cpp` で、接頭辞の付いた理由を別の文に入れ直す 2 か所も重ねない。generators の実行に失敗したときの `error = "texture_asset_set: "` と `runError` の連結と、`CollectMaterialTextures` の「元画像のパスが不正です」の後ろに付ける理由の 2 つ。どちらも、理由の先頭に接頭辞があればそれを除いてからつなぐ。(3) 接頭辞の重なり以外は変えない。接頭辞の無い理由（引数の誤り、`cook_managed_store: ...` など）の表示、理由の本文、終了コード、`--recover` の案内、予算超過の表示は今のまま。`cook_report.json` と `cook_report.md` のエラーも、(2) の 2 か所で重なりが消えるほかは今のまま。(4) `reject` に渡る理由の出どころ（`Fail`・`InvalidSpecField`・`ResolveTextureCliPath`・`TextureAssetSetOutput.cpp`・generators・材質の参照先）をコードで追い、どの行でも `texture_asset_set:` が 1 回だけになることを確かめ、`PROGRESS.md` に書く。(5) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`

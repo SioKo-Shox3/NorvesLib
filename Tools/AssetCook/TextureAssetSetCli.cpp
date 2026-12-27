@@ -43,7 +43,9 @@ namespace NorvesLib::Tools::AssetCook
         }
         const auto reject = [&](const char* reason)
         {
-            std::fprintf(stderr, "AssetCook error: texture_asset_set: %s\n", reason);
+            constexpr char prefix[] = "texture_asset_set: ";
+            const bool hasPrefix = std::strncmp(reason, prefix, sizeof(prefix) - 1) == 0;
+            std::fprintf(stderr, "AssetCook error: %s%s\n", hasPrefix ? "" : prefix, reason);
             exitCode = 1;
             return true;
         };
