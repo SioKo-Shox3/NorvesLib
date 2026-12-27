@@ -53,9 +53,17 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
     };
-    // 従来の単体cook・manifest・出力検証を再利用する。batch集約や新しい増分判定は追加しない。
-    // errorは呼出結果で置換する。診断streamの出力規則は従来通り。
-    // outSkeletal は骨格モデルをデコードして cook に成功したときだけ診断を返す。
+    struct AudioCookDiagnostics
+    {
+        bool bAvailable = false;
+        uint64_t ClippedSamples = 0, TrimmedFrames = 0;
+    };
+    struct SingleAssetCookDiagnostics
+    {
+        SkeletalCookDiagnostics Skeletal;
+        AudioCookDiagnostics Audio;
+    };
+    // 単体の cook と出力の検証を行う。診断は呼び出しごとに初期化する。
     [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error,
-                                       SkeletalCookDiagnostics* outSkeletal = nullptr);
+                                       SingleAssetCookDiagnostics* outDiagnostics = nullptr);
 }

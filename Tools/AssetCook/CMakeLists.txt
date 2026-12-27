@@ -122,6 +122,10 @@ add_library(AssetCookLib STATIC
     AudioImporter.h
     FurMaterialCooker.cpp
     FurMaterialCooker.h
+    AudioMeasure.cpp
+    AudioMeasure.h
+    AudioProcessing.cpp
+    AudioProcessing.h
     VideoCooker.cpp
     VideoCooker.h
     MeshCooker.cpp

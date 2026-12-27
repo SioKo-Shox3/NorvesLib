@@ -118,4 +118,39 @@ namespace NorvesLib::Core::AssetImport
     {
         return LoadSettingsFileInternal(source, options, outSettings, ParseImportSettingsDocument);
     }
+    SettingsFileOutcome LoadAudioImportSettings(const std::filesystem::path& source,
+        const ImportSettingsFileOptions& options, LoadedAudioImportSettings& outSettings)
+    {
+        return LoadSettingsFileInternal(source, options, outSettings, ParseAudioImportDocument);
+    }
+
+    Container::AnsiString DescribeSettingsFileOutcome(const SettingsFileOutcome& outcome)
+    {
+        switch (outcome.Result)
+        {
+        case SettingsFileResult::Success: return "Success";
+        case SettingsFileResult::InvalidOptions: return "InvalidOptions";
+        case SettingsFileResult::Missing: return "Missing";
+        case SettingsFileResult::StatusFailed: return "StatusFailed";
+        case SettingsFileResult::NotRegularFile: return "NotRegularFile";
+        case SettingsFileResult::InvalidSize: return "InvalidSize";
+        case SettingsFileResult::OpenFailed: return "OpenFailed";
+        case SettingsFileResult::ReadFailed: return "ReadFailed";
+        case SettingsFileResult::InvalidJson: return "InvalidJson";
+        case SettingsFileResult::InvalidSettings: break;
+        default: return "Unknown";
+        }
+        switch (outcome.Validation)
+        {
+        case SettingsResult::Success: return "InvalidSettings:Success";
+        case SettingsResult::InvalidRoot: return "InvalidSettings:InvalidRoot";
+        case SettingsResult::InvalidVersion: return "InvalidSettings:InvalidVersion";
+        case SettingsResult::UnknownField: return "InvalidSettings:UnknownField";
+        case SettingsResult::DuplicateField: return "InvalidSettings:DuplicateField";
+        case SettingsResult::InvalidType: return "InvalidSettings:InvalidType";
+        case SettingsResult::InvalidValue: return "InvalidSettings:InvalidValue";
+        case SettingsResult::UnsupportedFeature: return "InvalidSettings:UnsupportedFeature";
+        default: return "InvalidSettings:Unknown";
+        }
+    }
 } // namespace NorvesLib::Core::AssetImport

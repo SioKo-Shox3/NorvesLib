@@ -1,4 +1,5 @@
 ﻿#include "Resource/ImportSettings.h"
+#include "Resource/AudioImportSettings.h"
 #include "Resource/ClipImportSettings.h"
 #include "Asset/AssetPackageFormat.h"
 #include <bit>
@@ -74,6 +75,58 @@ namespace NorvesLib::Core::AssetImport
         return result;
     }
 
+    namespace
+    {
+        struct CanonicalSettingsWriter
+        {
+            Container::VariableArray<uint8_t>& Bytes;
+
+            void Append(uint64_t value, size_t count)
+            {
+                for (size_t byte = 0; byte < count; ++byte)
+                {
+                    Bytes.push_back(static_cast<uint8_t>(value >> (byte * 8)));
+                }
+            }
+
+            void AppendDouble(double value)
+            {
+                static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+                Append(std::bit_cast<uint64_t>(value == 0.0 ? 0.0 : value), 8);
+            }
+
+            void AppendString(const Container::AnsiString& value)
+            {
+                Append(static_cast<uint32_t>(value.size()), 4);
+                for (const char byte : value)
+                {
+                    Bytes.push_back(static_cast<uint8_t>(byte));
+                }
+            }
+        };
+
+        uint64_t AppendCanonicalSettingsHash(uint64_t hash, const Container::VariableArray<uint8_t>& canonical)
+        {
+            if (canonical.empty())
+            {
+                return hash;
+            }
+            const auto append = [&](uint8_t byte)
+            {
+                hash = (hash ^ byte) * Asset::AssetPackageFormatV1::Fnv1a64Prime;
+            };
+            for (size_t byte = 0; byte < sizeof(uint64_t); ++byte)
+            {
+                append(static_cast<uint8_t>(static_cast<uint64_t>(canonical.size()) >> (byte * 8)));
+            }
+            for (const uint8_t byte : canonical)
+            {
+                append(byte);
+            }
+            return hash;
+        }
+    }
+
     Container::VariableArray<uint8_t> EncodeCanonicalClipSettings(const ClipImportSettings& settings)
     {
         Container::VariableArray<uint8_t> result;
@@ -81,56 +134,62 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
-        static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
-        const auto append = [&](uint64_t value, size_t count)
-        {
-            for (size_t byte = 0; byte < count; ++byte)
-            {
-                result.push_back(static_cast<uint8_t>(value >> (byte * 8)));
-            }
-        };
-        const auto appendDouble = [&](double value)
-        {
-            append(std::bit_cast<uint64_t>(value == 0.0 ? 0.0 : value), 8);
-        };
-        append(ClipImportSettingsCanonicalVersion, 4);
-        append(settings.Keys, 4);
-        if (settings.Keys & ClipKeyRootJoint)
-        {
-            append(static_cast<uint32_t>(settings.RootJoint.size()), 4);
-            for (size_t index = 0; index < settings.RootJoint.size(); ++index)
-            {
-                append(static_cast<uint8_t>(settings.RootJoint[index]), 1);
-            }
-        }
-        if (settings.Keys & ClipKeyLoop) { append(static_cast<uint8_t>(settings.Loop), 1); }
-        if (settings.Keys & ClipKeyLoopThreshold) { appendDouble(settings.LoopThreshold); }
-        if (settings.Keys & ClipKeyAuthoredFps) { appendDouble(settings.AuthoredFps); }
-        if (settings.Keys & ClipKeySourceFps) { appendDouble(settings.SourceFps); }
-        if (settings.Keys & ClipKeyTimeScale) { appendDouble(settings.TimeScale); }
-        if (settings.Keys & ClipKeyAnalysis) { append(settings.bAnalysis ? 1 : 0, 1); }
+        CanonicalSettingsWriter writer{result};
+        writer.Append(ClipImportSettingsCanonicalVersion, 4);
+        writer.Append(settings.Keys, 4);
+        if (settings.Keys & ClipKeyRootJoint) { writer.AppendString(settings.RootJoint); }
+        if (settings.Keys & ClipKeyLoop) { writer.Append(static_cast<uint8_t>(settings.Loop), 1); }
+        if (settings.Keys & ClipKeyLoopThreshold) { writer.AppendDouble(settings.LoopThreshold); }
+        if (settings.Keys & ClipKeyAuthoredFps) { writer.AppendDouble(settings.AuthoredFps); }
+        if (settings.Keys & ClipKeySourceFps) { writer.AppendDouble(settings.SourceFps); }
+        if (settings.Keys & ClipKeyTimeScale) { writer.AppendDouble(settings.TimeScale); }
+        if (settings.Keys & ClipKeyAnalysis) { writer.Append(settings.bAnalysis ? 1 : 0, 1); }
         return result;
     }
 
     uint64_t AppendClipImportSettingsHash(uint64_t hash, const ClipImportSettings& settings)
     {
+        return AppendCanonicalSettingsHash(hash, EncodeCanonicalClipSettings(settings));
+    }
+
+    Container::VariableArray<uint8_t> EncodeCanonicalAudioSettings(const AudioImportSettings& settings)
+    {
+        Container::VariableArray<uint8_t> result;
         if (!settings.IsPresent())
         {
-            return hash;
+            return result;
         }
-        const auto canonical = EncodeCanonicalClipSettings(settings);
-        const auto append = [&](uint8_t byte)
+        CanonicalSettingsWriter writer{result};
+        writer.Append(AudioImportSettingsCanonicalVersion, 4);
+        writer.Append(settings.Keys, 4);
+        if (settings.Has(AudioKeyCategory)) { writer.Append(static_cast<uint8_t>(settings.Category), 1); }
+        if (settings.Has(AudioKeyGainDb)) { writer.AppendDouble(settings.GainDb); }
+        if (settings.Has(AudioKeyMonoDownmix)) { writer.Append(settings.bMonoDownmix ? 1 : 0, 1); }
+        if (settings.Has(AudioKeyTrim))
         {
-            hash = (hash ^ byte) * Asset::AssetPackageFormatV1::Fnv1a64Prime;
-        };
-        for (size_t byte = 0; byte < sizeof(uint64_t); ++byte)
-        {
-            append(static_cast<uint8_t>(static_cast<uint64_t>(canonical.size()) >> (byte * 8)));
+            writer.AppendDouble(settings.Trim.ThresholdDb);
+            writer.AppendDouble(settings.Trim.MinKeepMs);
+            writer.AppendDouble(settings.Trim.FadeMs);
         }
-        for (const uint8_t byte : canonical)
+        if (settings.Has(AudioKeyNormalize))
         {
-            append(byte);
+            writer.AppendDouble(settings.Normalize.TargetLufs);
+            writer.AppendDouble(settings.Normalize.TruePeakDb);
         }
-        return hash;
+        if (settings.Has(AudioKeyLoop))
+        {
+            writer.Append(static_cast<uint8_t>(settings.Loop.Mode), 1);
+            writer.Append(settings.Loop.StartFrame, 8);
+            writer.Append(settings.Loop.EndFrame, 8);
+            writer.AppendDouble(settings.Loop.CrossfadeMs);
+        }
+        if (settings.Has(AudioKeyMetaSource)) { writer.AppendString(settings.MetaSource); }
+        if (settings.Has(AudioKeyMetaConversion)) { writer.AppendString(settings.MetaConversion); }
+        return result;
+    }
+
+    uint64_t AppendAudioImportSettingsHash(uint64_t hash, const AudioImportSettings& settings)
+    {
+        return AppendCanonicalSettingsHash(hash, EncodeCanonicalAudioSettings(settings));
     }
 } // namespace NorvesLib::Core::AssetImport
