@@ -1,6 +1,7 @@
 ﻿#include "AudioImporter.h"
 
 #include "Random/RandomStream.h"
+#include "Resource/AudioImportSettings.h"
 
 #include <algorithm>
 #include <bit>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <numbers>
 #include <numeric>
 #include <utility>
 
@@ -16,6 +18,8 @@ namespace NorvesLib::Tools::AssetCook
 {
     namespace
     {
+        using Core::AssetImport::AudioKeyLoop;
+        using Core::AssetImport::AudioLoopMode;
         using Core::Container::AnsiString;
         using Core::Container::VariableArray;
 
@@ -534,6 +538,167 @@ namespace NorvesLib::Tools::AssetCook
             audio.LoopEndFrame = outputEnd;
             return true;
         }
+
+        uint64_t MillisecondsToFrames(double milliseconds, uint32_t sampleRate)
+        {
+            return static_cast<uint64_t>(std::llround(milliseconds * sampleRate / 1000.0));
+        }
+
+        struct LoopCandidate
+        {
+            uint64_t Frame;
+            double Energy;
+        };
+
+        // 比較する区間は各候補の [位置 − halfWidth, 位置 + halfWidth)。チャンネル順、フレーム順に足す。
+        double WindowProduct(const ImportedAudio& audio, uint64_t a, uint64_t b, uint64_t halfWidth)
+        {
+            double product = 0.0;
+            for (const auto& channel : audio.Channels)
+            {
+                const float* left = channel.data() + (a - halfWidth);
+                const float* right = channel.data() + (b - halfWidth);
+                for (uint64_t i = 0; i < 2 * halfWidth; ++i)
+                {
+                    product += static_cast<double>(left[i]) * right[i];
+                }
+            }
+            return product;
+        }
+
+        VariableArray<LoopCandidate> FindLoopCandidates(const ImportedAudio& audio, uint64_t first,
+                                                        uint64_t last, uint64_t halfWidth)
+        {
+            constexpr uint64_t Limit = 512;
+            const float* left = audio.Channels.front().data();
+            const float* right = audio.Channels.size() == 2 ? audio.Channels.back().data() : nullptr;
+            const auto sum = [left, right](uint64_t frame)
+            {
+                return static_cast<double>(left[frame]) + (right ? right[frame] : 0.0f);
+            };
+            const auto visitCrossings = [&](auto visit)
+            {
+                double previous = sum(first - 1);
+                for (uint64_t frame = first; frame <= last; ++frame)
+                {
+                    const double current = sum(frame);
+                    if (previous < 0.0 && current >= 0.0)
+                    {
+                        visit(frame);
+                    }
+                    previous = current;
+                }
+            };
+
+            // 先に個数を数え、最初と最後を含む等間隔の候補だけを保存する。
+            uint64_t count = 0;
+            visitCrossings([&](uint64_t) { ++count; });
+            VariableArray<LoopCandidate> candidates;
+            if (count == 0)
+            {
+                return candidates;
+            }
+            candidates.reserve(static_cast<size_t>(std::min(count, Limit)));
+            uint64_t index = 0;
+            uint64_t next = 0;
+            visitCrossings([&](uint64_t frame)
+            {
+                if (index++ == next)
+                {
+                    candidates.push_back({frame, WindowProduct(audio, frame, frame, halfWidth)});
+                    next = count <= Limit ? index : candidates.size() * (count - 1) / (Limit - 1);
+                }
+            });
+            return candidates;
+        }
+
+        bool FindAutoLoop(ImportedAudio& audio, uint64_t fadeFrames)
+        {
+            const uint64_t frames = audio.FrameCount;
+            const uint64_t halfWidth = MillisecondsToFrames(10.0, audio.SampleRate);
+            const uint64_t first = std::max(halfWidth, fadeFrames);
+            if (halfWidth == 0 || first > frames / 3)
+            {
+                return false;
+            }
+            const auto starts = FindLoopCandidates(audio, first, frames / 3, halfWidth);
+            if (starts.empty())
+            {
+                return false;
+            }
+            const auto ends = FindLoopCandidates(audio, frames * 2 / 3, frames - halfWidth, halfWidth);
+            double bestScore = -std::numeric_limits<double>::infinity();
+            uint64_t bestStart = 0;
+            uint64_t bestLength = 0;
+            for (const auto& start : starts)
+            {
+                for (const auto& end : ends)
+                {
+                    const double energy = start.Energy + end.Energy;
+                    if (energy == 0.0)
+                    {
+                        continue;
+                    }
+                    const double score = 2.0 * WindowProduct(audio, start.Frame, end.Frame, halfWidth) / energy;
+                    const uint64_t length = end.Frame - start.Frame;
+                    const bool bPreferRange = length > bestLength || (length == bestLength && start.Frame < bestStart);
+                    if (score > bestScore || (score == bestScore && bPreferRange))
+                    {
+                        bestScore = score;
+                        bestStart = start.Frame;
+                        bestLength = length;
+                    }
+                }
+            }
+            if (bestLength == 0)
+            {
+                return false;
+            }
+            audio.bHasLoop = true;
+            audio.LoopStartFrame = bestStart;
+            audio.LoopEndFrame = bestStart + bestLength;
+            return true;
+        }
+
+        bool CrossfadeLoop(ImportedAudio& audio, uint64_t fadeFrames, AnsiString& error)
+        {
+            if (audio.LoopStartFrame < fadeFrames)
+            {
+                audio.Warnings.emplace_back("クロスフェードに必要な音声がループの手前に足りないため、開始位置を " +
+                                            Decimal(fadeFrames - audio.LoopStartFrame) + " フレーム後ろに移しました。");
+                audio.LoopStartFrame = fadeFrames;
+            }
+            const uint64_t start = audio.LoopStartFrame;
+            const uint64_t end = audio.LoopEndFrame;
+            if (end <= start || end - start < fadeFrames)
+            {
+                return Fail(error, "audio_loop_crossfade_too_long: クロスフェードの長さがループの長さを超えています。");
+            }
+            if (end > audio.FrameCount)
+            {
+                return Fail(error, "ループの終了位置が音声の末尾を超えています。");
+            }
+
+            // 末尾は丸め誤差を避けて直接コピーする。読み取り元を上書きしないよう後ろから混ぜる。
+            for (auto& channel : audio.Channels)
+            {
+                channel[end - 1] = channel[start - 1];
+            }
+            for (uint64_t n = fadeFrames - 1; n > 0; --n)
+            {
+                const double angle = static_cast<double>(n) / static_cast<double>(fadeFrames) * (std::numbers::pi / 2.0);
+                const double tailGain = std::cos(angle);
+                const double headGain = std::sin(angle);
+                for (auto& channel : audio.Channels)
+                {
+                    float& tail = channel[end - fadeFrames + n - 1];
+                    const float head = channel[start - fadeFrames + n - 1];
+                    tail = static_cast<float>(tail * tailGain + head * headGain);
+                }
+            }
+            audio.bPcm16Exact = false;
+            return true;
+        }
     } // namespace
 
     bool ImportWave(const uint8_t* sourceData, size_t sourceSize, ImportedAudio& outAudio, AnsiString& outError)
@@ -566,6 +731,48 @@ namespace NorvesLib::Tools::AssetCook
         return Fail(outError, "WAVE の読み取りに必要なメモリを確保できません。");
     }
 
+    bool ApplyAudioLoopSettings(ImportedAudio& audio, const Core::AssetImport::AudioImportSettings& settings,
+                                AnsiString& outError)
+    try
+    {
+        outError.clear();
+        if (!settings.Has(AudioKeyLoop))
+        {
+            return true;
+        }
+        const auto& loop = settings.Loop;
+        switch (loop.Mode)
+        {
+        case AudioLoopMode::None:
+        case AudioLoopMode::Auto:
+            audio.bHasLoop = false;
+            audio.LoopStartFrame = 0;
+            audio.LoopEndFrame = 0;
+            break;
+        case AudioLoopMode::Smpl:
+            if (!audio.bHasLoop)
+            {
+                return Fail(outError, "audio_loop_smpl_missing: WAV の smpl に有効なループがありません。");
+            }
+            break;
+        case AudioLoopMode::Manual:
+            if (loop.StartFrame >= loop.EndFrame || loop.EndFrame > audio.FrameCount)
+            {
+                return Fail(outError, "audio_loop_manual_range: ループの終了位置は開始位置より後で、"
+                                      "入力のフレーム数以下にしてください。");
+            }
+            audio.bHasLoop = true;
+            audio.LoopStartFrame = loop.StartFrame;
+            audio.LoopEndFrame = loop.EndFrame;
+            break;
+        }
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return Fail(outError, "ループの設定に必要なメモリを確保できません。");
+    }
+
     bool ResampleImportedAudio(ImportedAudio& audio, AnsiString& outError)
     try
     {
@@ -585,6 +792,36 @@ namespace NorvesLib::Tools::AssetCook
     {
         audio = {};
         return Fail(outError, "サンプルレート変換に必要なメモリを確保できません。");
+    }
+
+    bool FinalizeAudioLoop(ImportedAudio& audio, const Core::AssetImport::AudioImportSettings& settings,
+                           AnsiString& outError)
+    try
+    {
+        outError.clear();
+        if (!settings.Has(AudioKeyLoop))
+        {
+            return true;
+        }
+        const bool bAuto = settings.Loop.Mode == AudioLoopMode::Auto;
+        const uint64_t fadeFrames = MillisecondsToFrames(settings.Loop.CrossfadeMs, audio.SampleRate);
+        if (!bAuto && (!audio.bHasLoop || fadeFrames == 0))
+        {
+            return true;
+        }
+        if (!ValidateChannels(audio, outError))
+        {
+            return false;
+        }
+        if (bAuto && !FindAutoLoop(audio, fadeFrames))
+        {
+            return Fail(outError, "audio_loop_auto_not_found: ループの開始位置と終了位置の組が見つかりません。");
+        }
+        return fadeFrames == 0 || CrossfadeLoop(audio, fadeFrames, outError);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return Fail(outError, "ループの自動検出またはクロスフェードに必要なメモリを確保できません。");
     }
 
     bool QuantizeImportedAudioToPcm16(ImportedAudio& audio, VariableArray<uint8_t>& outPcmBytes, AnsiString& outError)
@@ -634,6 +871,7 @@ namespace NorvesLib::Tools::AssetCook
                 *destination++ = static_cast<uint8_t>(bits >> 8);
             }
         }
+        audio.ClippedSamples = clipped;
         if (clipped)
         {
             audio.Warnings.emplace_back("振幅の絶対値が 1.0 を超えたサンプルが " + Decimal(clipped) + " 件あります。");
