@@ -19,6 +19,7 @@ namespace NorvesLib::Core
     }
     namespace Component
     {
+        class FurCoatComponent;
         class SkinnedMeshComponent;
     }
     namespace Rendering
@@ -37,7 +38,8 @@ namespace Game::GameModes
 
         ~FurDebugScene();
         bool Prepare(NorvesLib::Core::GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
-                     NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount);
+                     NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness);
+        NorvesLib::Core::Component::FurCoatComponent* GetCylinderCoat() const;
         void Tick(float deltaTime, const NorvesLib::Core::Engine::DeterministicCapture& capture);
         bool IsLoading() const
         {

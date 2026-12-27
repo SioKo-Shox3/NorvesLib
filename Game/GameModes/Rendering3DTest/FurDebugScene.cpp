@@ -143,7 +143,7 @@ namespace Game::GameModes
     }
 
     bool FurDebugScene::Prepare(GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
-                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount)
+                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness)
     {
         if (!fallback.IsValid())
         {
@@ -161,9 +161,19 @@ namespace Game::GameModes
         }
         cylinder->SetPosition(GetCenter());
         auto* skin = ctx.WorldRef.CreateComponent<Component::SkinnedMeshComponent>(cylinder);
-        if (!skin || !ctx.WorldRef.CreateComponent<Component::FurCoatComponent>(cylinder))
+        if (!skin)
         {
             return false;
+        }
+        auto* coat = ctx.WorldRef.CreateComponent<Component::FurCoatComponent>(cylinder);
+        if (!coat)
+        {
+            return false;
+        }
+        if (fixedWetness >= 0.0f)
+        {
+            coat->SetWetness(fixedWetness);
+            coat->SetWetnessFrozen(true);
         }
         skin->SetSkeletalAsset(asset);
         skin->SetPlaying(false);
@@ -196,6 +206,13 @@ namespace Game::GameModes
         wind.bEnabled = true;
         m_RenderWorld->SetWindParameters(wind);
         return true;
+    }
+
+    Component::FurCoatComponent* FurDebugScene::GetCylinderCoat() const
+    {
+        auto* cylinder = m_World ? m_World->FindEntityByObjectId(m_CylinderId) : nullptr;
+        auto* coat = cylinder ? cylinder->GetComponent<Component::FurCoatComponent>() : nullptr;
+        return coat && !coat->IsPendingDestroy() ? coat : nullptr;
     }
 
     void FurDebugScene::UpdateMaterial(Component::SkinnedMeshComponent& skin)

@@ -4,6 +4,7 @@
 #include "FurMaterialEditView.h"
 #include "Rendering3DTestData.h"
 #include "Core/Public/Asset/AssetSystem.h"
+#include "Core/Public/Component/FurCoatComponent.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Logging/LogMacros.h"
@@ -114,6 +115,23 @@ namespace Game::GameModes
 
         constexpr float kPositiveMin = 0.0001f;
         constexpr auto kLog = ImGuiSliderFlags_Logarithmic;
+
+        void DrawCylinderRain(Component::FurCoatComponent& coat)
+        {
+            ImGui::SeparatorText("円筒の毛");
+            float rainRate = coat.GetRainRate();
+            if (ImGui::SliderFloat("雨量", &rainRate, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+            {
+                coat.SetRainRate(rainRate);
+            }
+            bool bFrozen = coat.IsWetnessFrozen();
+            if (ImGui::Checkbox("濡れ度を固定する", &bFrozen))
+            {
+                coat.SetWetnessFrozen(bFrozen);
+            }
+            ImGui::Text("雨の当たり方  %.3f    濡れ度  %.3f", coat.GetRainExposure(), coat.GetWetness());
+            ImGui::Separator();
+        }
 
         void DrawShape(Sliders& edit, FurParams& p)
         {
@@ -397,6 +415,30 @@ namespace Game::GameModes
         }
 
         DrawSlot(*selected, material);
+        auto* owner = selected->GetOwner();
+        auto* coat = owner ? owner->GetComponent<Component::FurCoatComponent>() : nullptr;
+        if (coat && !coat->IsPendingDestroy())
+        {
+            const auto rememberWetness = [this, owner, coat]()
+            {
+                m_OriginalCoatWetness.try_emplace(coat->GetComponentId(),
+                    CoatWetness{owner->GetObjectId(), coat->GetWetness(), coat->IsWetnessFrozen()});
+            };
+            float wetness = coat->GetWetness();
+            if (ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+            {
+                rememberWetness();
+                coat->SetWetness(wetness);
+                coat->SetWetnessFrozen(true);
+            }
+            if (ImGui::Button("時間で変える"))
+            {
+                rememberWetness();
+                coat->SetWetnessFrozen(false);
+            }
+            return;
+        }
+
         const float previous = selected->GetShadingParams(0);
         float wetness = std::clamp(previous, 0.0f, 1.0f);
         bool changed = ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
@@ -515,6 +557,13 @@ namespace Game::GameModes
             return;
         }
 
+        if (m_Data.m_FurDebug)
+        {
+            if (auto* coat = m_Data.m_FurDebug->GetCylinderCoat())
+            {
+                DrawCylinderRain(*coat);
+            }
+        }
         DrawLoad();
         if (m_Selected)
         {
@@ -560,8 +609,19 @@ namespace Game::GameModes
                 skin->SetShadingParams(0, wet->second);
             }
         }
+        for (const auto& [id, original] : m_OriginalCoatWetness)
+        {
+            auto* owner = m_World.FindEntityByObjectId(original.OwnerId);
+            auto* coat = owner ? owner->GetComponent<Component::FurCoatComponent>() : nullptr;
+            if (coat && !coat->IsPendingDestroy() && coat->GetComponentId() == id)
+            {
+                coat->SetWetness(original.Wetness);
+                coat->SetWetnessFrozen(original.bFrozen);
+            }
+        }
         m_Slots.clear();
         m_OriginalWetness.clear();
+        m_OriginalCoatWetness.clear();
         m_Selected = nullptr;
         for (auto& [key, asset] : m_Assets)
         {

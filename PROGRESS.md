@@ -20969,3 +20969,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 無効化・持ち主の停止・取り外しでは濡れ度を保ち、`EndPlay` で 0 に戻す。止まっていた時間は加えない。取り外しと `EndPlay` では雨の当たり方を 1 に戻す。
   - 前の U5 を 2 つに分けた。体積を使わない部分は U4 とファイルが重ならず、同時に進められるため。
 - U4 雨宿りの体積 RainShelterVolume を足す: 着地(直し 0 回)
+- U5 毛の確認の場面に --fur-wetness と雨量・濡れ度の操作を足す: 着地(直し 0 回)

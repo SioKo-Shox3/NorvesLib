@@ -1223,6 +1223,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bFurDebugRequested = false;
         m_FurDebugShellCount = 0;
+        m_FurDebugWetness = -1.0f;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
@@ -3257,6 +3258,16 @@ namespace Game
                 }
                 continue;
             }
+            const bool bMissingFurWetness = args[i] == TEXT("--fur-wetness");
+            if (bMissingFurWetness || TryStripPrefix(args[i], TEXT("--fur-wetness="), sceneValue))
+            {
+                if (bMissingFurWetness || !TryParseBoundedFloat(sceneValue, 0.0f, 1.0f, m_FurDebugWetness))
+                {
+                    LOG_ERROR("--fur-wetness は 0 から 1 までの数値で指定してください");
+                    return false;
+                }
+                continue;
+            }
             if (args[i] == TEXT("--pose-modifiers-off"))
             {
                 m_bPoseModifiersOffRequested = true;
@@ -4383,6 +4394,11 @@ namespace Game
         if (m_FurDebugShellCount != 0 && !m_bFurDebugRequested)
         {
             LOG_ERROR("--fur-shell-count には --fur-debug が必要です");
+            return false;
+        }
+        if (m_FurDebugWetness >= 0.0f && !m_bFurDebugRequested)
+        {
+            LOG_ERROR("--fur-wetness には --fur-debug が必要です");
             return false;
         }
         if (!ResolveStartupScene())
@@ -6574,9 +6590,10 @@ namespace Game
         {
             if (m_bFurDebugRequested)
             {
-                LOG_WARNING_F("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug と --fur-shell-count は rendering3dtest だけで使います", sceneId);
+                LOG_WARNING("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug、--fur-shell-count、--fur-wetness は rendering3dtest だけで使います", sceneId);
                 m_bFurDebugRequested = false;
                 m_FurDebugShellCount = 0;
+                m_FurDebugWetness = -1.0f;
             }
         };
         // タイトルとランチャーでは既定の視点だけを扱い、起動画面をレポートに残す。
@@ -7020,6 +7037,7 @@ namespace Game
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
                 mode->GetData().m_bFurDebug = m_bFurDebugRequested;
                 mode->GetData().m_FurDebugShellCount = m_FurDebugShellCount;
+                mode->GetData().m_FurDebugWetness = m_FurDebugWetness;
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;

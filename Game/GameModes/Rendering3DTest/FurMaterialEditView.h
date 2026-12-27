@@ -44,6 +44,13 @@ namespace Game::GameModes
             Material Assigned;
         };
 
+        struct CoatWetness
+        {
+            uint64_t OwnerId;
+            float Wetness;
+            bool bFrozen;
+        };
+
         void DrawLoad();
         void DrawSkin(Material material);
         void DrawSlot(Skin& skin, Material material);
@@ -70,6 +77,8 @@ namespace Game::GameModes
         using SlotEdits = NorvesLib::Core::Container::Map<uint32_t, SlotEdit>;
         NorvesLib::Core::Container::Map<uint64_t, SlotEdits> m_Slots;
         NorvesLib::Core::Container::Map<uint64_t, float> m_OriginalWetness;
+        // 同じ持ち主のスキンは濡れ度を共有するため、毛の部品ごとに最初の状態を控える。
+        NorvesLib::Core::Container::Map<uint64_t, CoatWetness> m_OriginalCoatWetness;
     };
 
     class FurMaterialEditSubRoutine final : public NorvesLib::Core::GameMode::ISubRoutine
