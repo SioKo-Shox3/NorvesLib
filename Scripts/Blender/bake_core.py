@@ -31,7 +31,6 @@ GREEN_MIN_SAMPLES = 16
 GREEN_CORRELATION_THRESHOLD = 0.3
 DELIGHT_AO_CORRELATION_THRESHOLD = 0.3
 DELIGHT_UP_CORRELATION_THRESHOLD = 0.3
-DELIGHT_AO_MIN_DENOMINATOR = 0.1
 SH_GAIN_MIN = 0.7
 SH_GAIN_MAX = 1.4
 
@@ -297,6 +296,8 @@ def normalize_normals(normal, coverage):
     covered = weights > 0
     vectors = _unit_image(image, "法線マップ") * 2 - 1
     stats = _green_stats(vectors, covered)
+    mean_vector = vectors.mean(axis=(0, 1), where=covered[..., None])
+    stats["mean_vector_length"] = float(np.linalg.norm(mean_vector))
     vectors = _push_pull(vectors, weights)
     lengths = np.sqrt(np.einsum("ijk,ijk->ij", vectors, vectors))
     invalid = lengths < NORMAL_MIN_LENGTH
@@ -415,7 +416,10 @@ def delight(albedo, ao, object_normals, coverage, *, mode="off", k=1.0, up_axis=
         return output, {"before": before, "after": before.copy(), "gain_min": 1.0, "gain_max": 1.0}
 
     if mode == "ao":
-        gain = 1 / np.maximum(1 + k * (occlusion - 1), DELIGHT_AO_MIN_DENOMINATOR)
+        # 1 + k * (AO - 1) を、k が 1 でも小さな AO が消えない順に計算する。
+        denominator = (1 - k) + k * occlusion
+        gain = 1.0 / np.maximum(denominator, sys.float_info.min)
+        gain[denominator == 0] = 1.0
     else:
         gain = _sh_gain(normals, luminance)
     # 最も明るい成分に合わせて RGB 共通の利得を下げ、色の比を保つ。
