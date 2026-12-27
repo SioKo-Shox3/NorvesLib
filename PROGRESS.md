@@ -20746,20 +20746,36 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
 - Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
 - Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
-- U1 焼いた画像の後処理（膨張・ARM・法線・デライト）を bake_core.py に作る: 着地(直し 0 回)
-- U2 glTF の契約への書き直しと予算の計算を足す: 着地(直し 0 回)
-- U3 記録・コマンドの入口を足し、AssetCook で cook できることを確かめる: 着地(直し 0 回)
-## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 2 で完了）
-- Done: `Scripts/Blender/bake_core.py` に、低ポリのメッシュへ焼いた画像を AssetCook 向けに仕上げる処理を作った。Blender を使わず、numpy と標準ライブラリだけで動く。UV の島の外を島の色で埋める処理、AO・粗さ・金属度を 1 枚に詰める処理、法線の正規化と統計、アルベドに焼き込まれた陰影の検出と補正（既定は補正なし）、glTF の書き直しと契約に合わない入力の拒否、予算の計算、`bake_record.json` の保存までを、1 つのコマンドか関数 `bake()` で通せる。使い方と式は `Docs/Architecture/BakeLowPoly.md`。
-- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。合成の低ポリを通した出力を、RelWithDebInfo の AssetCook を wine で動かして cook し、モデル 1 件とテクスチャ 3 件が終了コード 0。モデルの材質が指す 3 枚の論理パスは、テクスチャのマニフェストの論理パスと一致した。島の縁の色と島の色の差（8 ビット、上位 4 段のミップの最大）は、埋めない場合の 167 に対して 0。同じ入力の 2 回で PNG 3 枚・.gltf・.bin のハッシュが一致。予算の超過は `--strict-budget` で終了コード 2、GLB・引数の誤りは 1 で出力なし（`.harness/relay/G17-GR129-BAKE-CORE-U3-verify.txt`）。
-- Next: G17-GR129-BAKE-BLENDER。Blender の台本は `bake_core.bake()` を import して呼ぶ。
-- Notes: 試験を作らない・回さない決まりなので、`BakeCoreTest.py` と `RenderingPerceptualDiffTest` の `--compare-png` は作らず、`Docs/Testing.md` も変えていない。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。G17-GR129-BAKE-CHECK の `--compare-png` による比較は、この口が無いので使えない。
-- Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
-- Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
-- U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
-## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
-- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
-- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
-- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
-- Next: G17-GR129-BAKE-BLENDER。
-- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
+
+- U1 PCM の資源に v1 のループ・音量・分類を持たせ、PCM とストリームのどちらかを持つ値 SoundClip を足す: 着地(直し 0 回)
+- U2 Vorbis の clip をバンクから読み、SoundSystem が PCM と同じ経路でストリームの voice を鳴らす: 着地(直し 0 回)
+- U3 定義に指定が無ければ clip の v1 のループを使い、clip の GainDb を音量に足す: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 2、全単位まで完了）
+- Done: cook 済みの Vorbis をバンクの音の定義から鳴らせるようにし、NVAUD v1 のヘッダにあるループの範囲・音量・分類を再生に使うようにした（bff4828e1・9b567d668・20ed39db4）。
+  - `AudioClipLoader` は Codec を見て、PCM16（v0 と v1）を `AudioClipResource`、Vorbis を `AudioStreamResource` として読む。音の定義はどちらか一方を持つ値 `SoundClip` を並べる。`AudioClipResource` は PCM16 でないデータを拒否する。
+  - バンクの定義に `stream` を足した。省くと Vorbis なら真、PCM16 なら偽になる。指定と clip が食い違う定義、PCM16 と Vorbis が混ざった定義は `StreamMismatch`、未対応の Codec は `UnsupportedCodec` で、その定義だけを拒否して診断に出す。
+  - `SoundSystem` は voice を作るときに `CreateStreamVoice` と `CreateVoice` を選び分ける。フェード・優先度・奪取・バス・休眠・3D・持ち主ごとの停止は PCM と同じコードを通る。
+  - ループするかどうかは、定義の `loop` の指定、無ければ clip の v1 のループで決める。範囲は定義の範囲、clip の範囲、clip 全体の順に選ぶ。clip の GainDb は `volume_db` に足し、奪取の順位にも効く。分類は `bus` の指定が無いときの送り先になる。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-Game-AssetCook.txt`（20ed39db4 で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。Vorbis の再生・ループの継ぎ目・フェード・奪取・休眠からの復帰は、コードを読んで確かめただけである。done-when (4) の試験とバンクの fixture は、試験を作らない・回さない決まりなので作っていない。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes:
+  - `paths` に無い `Game/Cutscene/CutsceneAudio.cpp` も変えた。音の定義の clip を直接読んでいて、型の変更でビルドできなくなるため。長い音の警告は、全部をメモリに読む PCM16 だけに出す。
+  - AI に渡す音の大きさには clip の GainDb を足さない。clip を選ぶ前に記録するためで、文書にも書いた。
+  - 再生できない clip の検査は、2D の音でもほかの声を奪う前に行うようにした。これまで 2D の音は奪った後に失敗することがあった。
+  - 環境音の層に使えるのは、どの clip を選んでもループする定義だけである。
+  - cook していないばらの `.ogg` は読めない。
+- U4 バンクに書いたループ区間を 0 でも優先し、32 ビットを超えるフレーム位置のループと復帰を通す: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 3、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 2 件と、同じ原因の箇所を直した（8314f157d）。
+  - バンクの定義に `loop_begin_frame` か `loop_length_frames` のどちらかが書いてあれば、値が 0 でもその区間を使う。書いたかどうかは `SoundDefinition::bHasLoopRange` に持つ。クリップの v1 の区間を使うのは、両方を省いたときだけである。
+  - `AudioVoiceDesc` のループの開始・長さと再生の開始位置を `uint64_t` にした。`UINT32_MAX` を超える位置にループがある Vorbis も鳴る。休眠からの復帰でも、位置を `UINT32_MAX` に切り詰めない。
+  - `IsPlayableVoiceDesc` は、開始 + 長さが桁あふれしても誤って通さない比べ方にした。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-U4-Game-AssetCook.txt`（8314f157d で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。直した 2 つの例はコードを読んで確かめただけである。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。試験は作らない・回さない決まり。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
+
+- G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。

@@ -1,6 +1,5 @@
 ﻿#include "Audio/SoundBank.h"
 
-#include "Audio/AudioClipResource.h"
 #include "Audio/AudioMixer.h"
 #include "Text/JsonDocument.h"
 
@@ -17,7 +16,7 @@ namespace NorvesLib::Modules::Audio::Private
         using Core::Scene::ESoundClass;
 
         constexpr const char* DefinitionKeys[] = {
-            "id", "clips", "volume_db", "volume_jitter_db", "pitch_jitter_semitones",
+            "id", "clips", "stream", "volume_db", "volume_jitter_db", "pitch_jitter_semitones",
             "loop", "loop_begin_frame", "loop_length_frames", "priority", "max_instances",
             "limit_policy", "cooldown_ms", "dedupe_window_ms", "dedupe_radius",
             "fade_in_ms", "fade_out_ms", "spatial", "category", "sound_class", "noise_radius", "source_ref", "bus", "duck_tag"};
@@ -160,11 +159,12 @@ namespace NorvesLib::Modules::Audio::Private
                 const char* Key;
                 uint32_t* Value;
                 uint32_t Maximum;
+                bool* PresenceFlag = nullptr;
             };
             const UIntField integers[] = {
                 {"priority", &priority, UINT8_MAX},
-                {"loop_begin_frame", &definition.LoopBeginFrame, UINT32_MAX},
-                {"loop_length_frames", &definition.LoopLengthFrames, UINT32_MAX},
+                {"loop_begin_frame", &definition.LoopBeginFrame, UINT32_MAX, &definition.bHasLoopRange},
+                {"loop_length_frames", &definition.LoopLengthFrames, UINT32_MAX, &definition.bHasLoopRange},
                 {"max_instances", &definition.MaxInstances, UINT32_MAX},
                 {"cooldown_ms", &definition.CooldownMs, UINT32_MAX},
                 {"dedupe_window_ms", &definition.DedupeWindowMs, UINT32_MAX},
@@ -185,9 +185,23 @@ namespace NorvesLib::Modules::Audio::Private
                     return false;
                 }
                 *field.Value = static_cast<uint32_t>(number);
+                if (field.PresenceFlag != nullptr)
+                {
+                    *field.PresenceFlag = true;
+                }
             }
             definition.Priority = static_cast<uint8_t>(priority);
 
+            const auto stream = object.FindMember("stream");
+            if (stream.IsValid())
+            {
+                if (!stream.IsBoolean())
+                {
+                    diagnostic.Detail = TEXT("stream");
+                    return false;
+                }
+                definition.bStream = stream.AsBool();
+            }
             const auto loop = object.FindMember("loop");
             if (loop.IsValid())
             {
@@ -196,7 +210,7 @@ namespace NorvesLib::Modules::Audio::Private
                     diagnostic.Detail = TEXT("loop");
                     return false;
                 }
-                definition.bLoop = loop.AsBool();
+                definition.LoopMode = loop.AsBool() ? SoundLoopMode::On : SoundLoopMode::Off;
             }
             const auto policy = object.FindMember("limit_policy");
             if (policy.IsValid())
@@ -273,14 +287,35 @@ namespace NorvesLib::Modules::Audio::Private
             for (size_t index = 0; index < clips.GetArraySize(); ++index)
             {
                 const auto& path = clips.GetArrayElement(index).AsString();
-                auto clip = resolveClip.IsBound() ? resolveClip(path) : Core::Container::TSharedPtr<AudioClipResource>{};
-                if (!clip || !clip->IsValid())
+                SoundClip clip;
+                const auto result = resolveClip.IsBound() ? resolveClip(path, clip) : AudioClipLoadResult::NotCooked;
+                if (result != AudioClipLoadResult::Success || !clip.IsValid())
                 {
-                    diagnostic.Reason = SoundBankRejectReason::MissingClip;
+                    diagnostic.Reason = result == AudioClipLoadResult::UnsupportedCodec
+                        ? SoundBankRejectReason::UnsupportedCodec : SoundBankRejectReason::MissingClip;
                     diagnostic.Detail = path;
                     return false;
                 }
-                if (definition.Spatial == SoundSpatialMode::ThreeD && clip->GetFormat().ChannelCount == 2)
+                if (!stream.IsValid() && index == 0)
+                {
+                    definition.bStream = clip.IsStream();
+                }
+                if (definition.bStream != clip.IsStream())
+                {
+                    diagnostic.Reason = SoundBankRejectReason::StreamMismatch;
+                    if (stream.IsValid())
+                    {
+                        diagnostic.Detail = definition.bStream ? TEXT("stream が true ですが、") : TEXT("stream が false ですが、");
+                    }
+                    else
+                    {
+                        diagnostic.Detail = definition.bStream ? TEXT("先頭のクリップは Vorbis ですが、") : TEXT("先頭のクリップは PCM16 ですが、");
+                    }
+                    diagnostic.Detail += path;
+                    diagnostic.Detail += clip.IsStream() ? TEXT(" は Vorbis です。") : TEXT(" は PCM16 です。");
+                    return false;
+                }
+                if (definition.Spatial == SoundSpatialMode::ThreeD && clip.GetFormat().ChannelCount == 2)
                 {
                     diagnostic.Reason = SoundBankRejectReason::SpatialStereoClip;
                     diagnostic.Detail = path;

@@ -26,6 +26,7 @@ set(AUDIO_PUBLIC_HEADERS
     Public/Audio/ImpactSoundMap.h
     Public/Audio/ISoundSystem.h
     Public/Audio/SoundBankTypes.h
+    Public/Audio/SoundClip.h
 )
 
 # Core と stb_vorbis にだけリンクし、cook とランタイムが XAudio2 に依存せずに復号を共有する。
@@ -88,6 +89,7 @@ add_library(NorvesAudioDomain STATIC
     Private/Audio/ImpactSoundMap.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
+    Private/Audio/SoundClip.cpp
     Private/Audio/AudioClipLoader.h
     Private/Audio/AudioClipLoader.cpp
     Private/Audio/SoundSystem.h
@@ -175,6 +177,7 @@ source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
     Private/Audio/ImpactSoundMap.cpp
     Private/Audio/SoundBank.h
     Private/Audio/SoundBank.cpp
+    Private/Audio/SoundClip.cpp
     Private/Audio/AudioClipLoader.h
     Private/Audio/AudioClipLoader.cpp
     Private/Audio/SoundSystem.h
