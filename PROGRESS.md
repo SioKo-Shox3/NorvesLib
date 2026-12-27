@@ -21619,3 +21619,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 専用の JSON が無い値（踏み倒しの形・毛の力・霧の歩・雲の影）と、時刻と天候の固定は `Assets/Tuning` に置く。
   - 描画パスだけが持つ定数（草の生成の距離・踏み倒しの戻る速さ）、Entity ごとの局所霧、天候のプリセットの編集は登録しない。
 - U5 歩様と旋回の設定を登録する: 着地(直し 0 回)
+- U6 足 IK・傾き・ばねと、ソケットのオフセットを登録する: 着地(直し 1 回)

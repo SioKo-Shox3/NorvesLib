@@ -729,12 +729,12 @@ namespace Game::GameModes
         if (m_Character && m_Item)
         {
             m_AnimatorView.Attach(world, m_Character);
-            m_SocketView.Attach(world, m_Character, m_Item);
+            m_SocketView.Attach(world, m_Character, m_Item, m_SocketsPath);
         }
         if (m_Quadruped)
         {
             m_PoseModifierView.Attach(world, m_Quadruped, m_PoseModifiersJson, m_GroundQuery.get(),
-                                      m_bPoseModifiersEnabled);
+                                      m_bPoseModifiersEnabled, m_PoseModifiersPath);
         }
 #else
         (void)world;

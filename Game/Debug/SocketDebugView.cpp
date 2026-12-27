@@ -4,6 +4,11 @@
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Component/SocketAttachmentComponent.h"
 #include "Core/Public/Engine/NorvesEngine.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Core/Public/Engine/Engine.h"
+#include "Core/Public/Platform/PlatformFile.h"
+#include <algorithm>
+#endif
 #include "Core/Public/Math/MatrixUtils.h"
 #include "Core/Public/Math/QuaternionUtils.h"
 #include "Core/Public/Object/World.h"
@@ -11,26 +16,158 @@
 namespace Game::Debug
 {
     using namespace NorvesLib::Core;
+    namespace C = NorvesLib::Core::Container;
     namespace M = NorvesLib::Math;
     SocketDebugView::~SocketDebugView()
     {
         Detach();
     }
-    void SocketDebugView::Attach(World& world, uint64_t owner, uint64_t item)
+    void SocketDebugView::Attach(World& world, uint64_t owner, uint64_t item, const C::String& path)
     {
         Detach();
         m_World = &world;
         m_Owner = owner;
         m_Item = item;
+#if NORVES_BUILD_DEVELOPMENT
+        RegisterTuning(path);
+#endif
         NorvesLib::Modules::Gui::RegisterImGuiView(this);
     }
     void SocketDebugView::Detach()
     {
         NorvesLib::Modules::Gui::UnregisterImGuiView(this);
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_Group)
+        {
+            if (auto* engine = Engine::GEngine)
+            {
+                engine->GetTuningRegistry().UnregisterGroup(m_Group);
+            }
+            m_Group = nullptr;
+            m_Edits.clear();
+        }
+#endif
         m_World = nullptr;
         m_Owner = 0;
         m_Item = 0;
     }
+    Component::SocketAttachmentComponent* SocketDebugView::FindAttachment() const
+    {
+        auto* item = m_World ? m_World->FindEntityByObjectId(m_Item) : nullptr;
+        auto* attachment = item && !item->IsPendingDestroy() ? item->GetComponent<Component::SocketAttachmentComponent>() : nullptr;
+        return attachment && !attachment->IsPendingDestroy() ? attachment : nullptr;
+    }
+#if NORVES_BUILD_DEVELOPMENT
+    void SocketDebugView::RegisterTuning(const C::String& path)
+    {
+        auto* attachment = FindAttachment();
+        if (path.empty() || !Engine::GEngine || !attachment)
+            return;
+
+        NorvesLib::Debug::TuningSource source;
+        source.Path = path;
+        source.Validate = [](C::Span<const uint8_t> bytes)
+        {
+            C::VariableArray<Animation::AttachProfile> profiles;
+            M::Transform grip;
+            Animation::SocketReport report;
+            const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            return Animation::ParseAttachProfiles(json, profiles, grip, report);
+        };
+        source.Reload = [this]()
+        {
+            auto* target = FindAttachment();
+            C::VariableArray<uint8_t> bytes;
+            if (!target || !Platform::ReadFileBytes(m_Group->GetPath(), bytes, 1048576).bSuccess || bytes.empty())
+                return false;
+            const size_t skip = bytes.size() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
+            const C::String json(C::StringView(reinterpret_cast<const char*>(bytes.data() + skip), bytes.size() - skip));
+            Animation::SocketReport report;
+            // 登録中の名前がすべて残っていることを、保持の設定を置き換える前に確かめる。
+            C::VariableArray<Animation::AttachProfile> profiles;
+            M::Transform grip;
+            if (!Animation::ParseAttachProfiles(json, profiles, grip, report))
+                return false;
+            for (const auto& edit : m_Edits)
+            {
+                if (std::none_of(profiles.begin(), profiles.end(), [&](const auto& profile) { return profile.Name == edit.Name; }))
+                    return false;
+            }
+            if (!target->ApplySettingsJson(json, report))
+                return false;
+            SyncProfiles(*target);
+            return true;
+        };
+        m_Group = Engine::GEngine->GetTuningRegistry().RegisterGroup("hold_profiles", std::move(source));
+        if (!m_Group)
+            return;
+        m_Group->SetLabel("保持の位置と回転");
+        // 全件をそろえてから登録し、再読込でも借用先を動かさない。
+        for (const auto& profile : attachment->GetProfiles())
+            m_Edits.push_back({profile.Name, profile.Offset, profile.Offset});
+        for (auto& edit : m_Edits)
+        {
+            const auto name = edit.Name.ToString();
+            const auto prefix = C::String("attachProfiles[name=") + name + "].";
+            const auto position = prefix + "position";
+            m_Group->Vector3(position, &edit.Value.position, -2, 2, "m", name + " の位置").Key(position);
+            auto& q = edit.Value.rotation;
+            float* components[] = {&q.x, &q.y, &q.z, &q.w};
+            for (size_t i = 0; i < 4; ++i)
+            {
+                const auto key = prefix + "rotation[" + "0123"[i] + "]";
+                m_Group->Float(key, components[i], -1, 1, {}, name + " の回転 " + "xyzw"[i]).Key(key);
+            }
+        }
+        m_Group->SetChangedHandler([this]() { return ApplyTuning(); });
+    }
+
+    void SocketDebugView::SyncProfiles(Component::SocketAttachmentComponent& attachment)
+    {
+        const auto profiles = attachment.GetProfiles();
+        for (auto& edit : m_Edits)
+        {
+            for (const auto& profile : profiles)
+            {
+                if (profile.Name == edit.Name)
+                {
+                    edit.Applied = profile.Offset;
+                    break;
+                }
+            }
+            edit.Value = edit.Applied;
+        }
+    }
+
+    bool SocketDebugView::ApplyTuning()
+    {
+        auto* attachment = FindAttachment();
+        if (!attachment)
+        {
+            for (auto& edit : m_Edits)
+                edit.Value = edit.Applied;
+            return false;
+        }
+        const auto profiles = attachment->GetProfiles();
+        for (auto& edit : m_Edits)
+        {
+            auto& value = edit.Value;
+            if (value.position == edit.Applied.position && value.rotation == edit.Applied.rotation)
+                continue;
+            uint32_t index = 0;
+            while (index < profiles.size() && profiles[index].Name != edit.Name)
+                ++index;
+            value.rotation = M::QuaternionUtils::Normalize(value.rotation);
+            if (index == profiles.size() || !attachment->SetProfileOffset(index, value))
+            {
+                SyncProfiles(*attachment);
+                return false;
+            }
+        }
+        SyncProfiles(*attachment);
+        return true;
+    }
+#endif
     void SocketDebugView::SubmitDebugDraw()
     {
         if (!m_bAxes || !m_World)
@@ -56,9 +193,8 @@ namespace Game::Debug
     void SocketDebugView::OnImGui()
     {
         const bool visible = ImGui::Begin("ソケットと保持");
-        auto* item = m_World ? m_World->FindEntityByObjectId(m_Item) : nullptr;
-        auto* attachment = item ? item->GetComponent<Component::SocketAttachmentComponent>() : nullptr;
-        if (visible && attachment && !attachment->IsPendingDestroy())
+        auto* attachment = FindAttachment();
+        if (visible && attachment)
         {
             ImGui::Checkbox("ソケット軸", &m_bAxes);
             const char* states[] = {"未保持", "補間中", "保持中"};
@@ -91,6 +227,10 @@ namespace Game::Debug
         }
         else if (visible)
             ImGui::TextUnformatted("保持コンポーネントがありません");
+#if NORVES_BUILD_DEVELOPMENT
+        if (attachment && m_Group)
+            SyncProfiles(*attachment);
+#endif
         ImGui::End();
         SubmitDebugDraw();
     }
