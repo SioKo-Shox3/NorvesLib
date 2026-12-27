@@ -121,6 +121,47 @@ namespace NorvesLib::Tools::AssetCook
             }
             json += ",\"missing_textures\":" + MissingTextures(row, true);
         }
+        C::AnsiString RepairTopologyJson(const MeshRepairTopology& topology)
+        {
+            return "{\"triangles\":" + Number(topology.TriangleCount) + ",\"vertices\":" + Number(topology.VertexCount) +
+                   ",\"components\":" + Number(topology.ComponentCount) +
+                   ",\"boundary_edges\":" + Number(topology.BoundaryEdgeCount) +
+                   ",\"non_manifold_edges\":" + Number(topology.NonManifoldEdgeCount) + "}";
+        }
+        void AppendRepair(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
+        {
+            json += ",\"repair\":";
+            if (!row.bHasMeshRepair)
+            {
+                json += "null";
+                return;
+            }
+            const auto& repair = row.MeshRepair;
+            const auto& input = repair.Input;
+            const auto& output = repair.Output;
+            json += "{\"input\":" + RepairTopologyJson(input) + ",\"output\":" + RepairTopologyJson(output);
+            md += "  - repair: triangles=" + Number(input.TriangleCount) + "->" + Number(output.TriangleCount) +
+                  ", vertices=" + Number(input.VertexCount) + "->" + Number(output.VertexCount) +
+                  ", components=" + Number(input.ComponentCount) + "->" + Number(output.ComponentCount) +
+                  ", boundary_edges=" + Number(input.BoundaryEdgeCount) + "->" + Number(output.BoundaryEdgeCount) +
+                  ", non_manifold_edges=" + Number(input.NonManifoldEdgeCount) + "->" + Number(output.NonManifoldEdgeCount);
+
+            const auto append = [&](const C::AnsiString& name, const C::AnsiString& value)
+            {
+                json += ",\"" + name + "\":" + value;
+                md += ", " + name + "=" + value;
+            };
+            append("rebuilt_normals", Number(repair.RebuiltNormalCount));
+            append("unresolved_normals", Number(repair.UnresolvedNormalCount));
+            append("removed_degenerate_triangles", Number(repair.RemovedDegenerateTriangleCount));
+            append("removed_duplicate_triangles", Number(repair.RemovedDuplicateTriangleCount));
+            append("removed_triangle_area", Real(repair.RemovedTriangleArea));
+            append("removed_components", Number(repair.RemovedComponentCount));
+            append("removed_component_triangles", Number(repair.RemovedComponentTriangleCount));
+            append("removed_component_area", Real(repair.RemovedComponentArea));
+            json += "}";
+            md += "\n";
+        }
         uint32_t Exceeded(const CookAssetMetrics& m, const CookAssetBudget& b)
         {
             return uint32_t(m.Triangles > b.MaxTriangles) + uint32_t(m.Joints > b.MaxJoints) +
@@ -234,6 +275,7 @@ namespace NorvesLib::Tools::AssetCook
                   ", triangles=" + Number(m.Triangles) + ", joints=" + Number(m.Joints) +
                   ", texture_bytes=" + Number(m.TextureBytes) + ", cooked_bytes=" + Number(m.CookedBytes) + "\n";
             AppendAnomalies(a, json, md);
+            AppendRepair(a, json, md);
             json += "}";
         }
         json += "],\"totals\":{\"triangles\":" + Number(report.Totals.Triangles) +

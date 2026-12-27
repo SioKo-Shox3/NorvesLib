@@ -758,8 +758,13 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        void ReportLodGraphCook(const MeshCookResult &meshResult)
+        void ReportModelCook(const MeshCookResult& meshResult, SkeletalCookDiagnostics* outDiagnostics)
         {
+            if (outDiagnostics)
+            {
+                outDiagnostics->bMeshRepaired = meshResult.bRepaired;
+                outDiagnostics->MeshRepair = meshResult.Repair;
+            }
             if (meshResult.FormatMajor == 1)
             {
                 // LOD
@@ -779,7 +784,8 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
-        bool CookModelAsset(const CookOptions& options, std::string& error, const CookPreparedPlan* guardedV1 = nullptr)
+        bool CookModelAsset(const CookOptions& options, std::string& error, SkeletalCookDiagnostics* outDiagnostics,
+                            const CookPreparedPlan* guardedV1 = nullptr)
         {
             std::filesystem::path inputPath;
             std::filesystem::path packagePath;
@@ -916,7 +922,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
-                ReportLodGraphCook(meshResult);
+                ReportModelCook(meshResult, outDiagnostics);
                 return true;
             }
 
@@ -997,7 +1003,7 @@ namespace NorvesLib::Tools::AssetCook
                       << " indices=" << meshResult.IndexCount
                       << " clusters=" << meshResult.ClusterCount
                       << "\n";
-            ReportLodGraphCook(meshResult);
+            ReportModelCook(meshResult, outDiagnostics);
             return true;
         }
 
@@ -2147,7 +2153,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             else
             {
-                bSucceeded = CookModelAsset(options, error, bV1 ? &guardedV1 : nullptr);
+                bSucceeded = CookModelAsset(options, error, outSkeletal, bV1 ? &guardedV1 : nullptr);
             }
         }
         else if (options.Kind == "audio")
