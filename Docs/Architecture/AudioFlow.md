@@ -198,7 +198,7 @@ AUDIO_SMOKE stage=reverb enclosure=%.3f decay=%.3f room_hf=%.1f
 AUDIO_SMOKE stage=reverb_done enclosure=1.000 decay=%.3f room_hf=%.1f
 ```
 
-`stream` の `fill_ms` は 3 本の初回充填に使った復号時間である。`stream_progress` は 10 秒ごとに出る。平均と最大は初回充填を除き、復号したフレームごとに 3 本の復号時間を合計して求める。`stream_hitch` は停止後に出る。`at` は停止開始時の経過秒、`slept_ms` は実際の停止時間である。
+`stream` の `fill_ms` は 3 本の初回充填に使った復号時間である。`stream_progress` は 10 秒ごとに出る。平均と最大は初回充填を除き、復号したフレームごとに 3 本の復号時間を合計して求める。`stream_hitch` は停止後に出る。`at` は停止開始時の経過秒、`slept_ms` は実際の停止時間である。指定した停止時刻が再生終了の直前でも、先に停止し、次の更新で復号時間と音が途切れた回数を集計してから `stream_done` を出す。
 
 ```text
 AUDIO_SMOKE stage=stream_started streams=3 minutes=%.2f hitch_at=%.1f hitch_ms=%u fill_ms=%.3f
@@ -213,7 +213,7 @@ AUDIO_SMOKE stage=stream_done streams=3 elapsed=%.1f hitches=%u underruns=%llu f
 AUDIO_SMOKE stage=ambience_started rain_seconds=%.1f layers=%u surfaces=3 surface_source=synthetic
 AUDIO_SMOKE stage=ambience elapsed=%.1f rain=%.3f active=%u dormant=%u
 AUDIO_SMOKE stage=ambience_layer id=%s gain=%.4f dormant=<0|1>
-AUDIO_SMOKE stage=footstep foot=%u gait=%u surface=%s wetness=%.2f key=%s resolved=%s result=<played|failed>
+AUDIO_SMOKE stage=footstep key=%s resolved=%s foot=%u gait=%u surface=%s wetness=%.2f result=<played|failed>
 AUDIO_SMOKE stage=footsteps_done submitted=%llu played=%llu unresolved=%llu play_failed=%llu
 AUDIO_SMOKE stage=ambience_done sleep=%llu wake=%llu play_failed=%llu
 ```

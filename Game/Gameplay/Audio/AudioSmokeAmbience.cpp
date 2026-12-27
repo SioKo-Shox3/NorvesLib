@@ -267,10 +267,11 @@ namespace Game::Gameplay::Audio
                 ground.PuddleDepth = 0.05f * std::clamp((rain - 0.5f) * 2.0f, 0.0f, 1.0f);
                 const auto result = m_Footsteps->SubmitFootfall(event);
                 const auto diagnostics = m_Footsteps->GetDiagnostics();
-                LOG_INFO("AUDIO_SMOKE stage=footstep foot=%u gait=%u surface=%s wetness=%.2f key=%s resolved=%s result=%s",
-                         static_cast<uint32_t>(event.FootIndex), static_cast<uint32_t>(event.GaitId),
-                         ground.SurfaceName.c_str(), ground.Wetness, diagnostics.LastRequestedKey.c_str(),
+                LOG_INFO("AUDIO_SMOKE stage=footstep key=%s resolved=%s foot=%u gait=%u surface=%s wetness=%.2f result=%s",
+                         diagnostics.LastRequestedKey.c_str(),
                          diagnostics.LastResolvedKey.empty() ? "none" : diagnostics.LastResolvedKey.c_str(),
+                         static_cast<uint32_t>(event.FootIndex), static_cast<uint32_t>(event.GaitId),
+                         ground.SurfaceName.c_str(), ground.Wetness,
                          result == AudioResult::Success ? "played" : "failed");
             }
 
