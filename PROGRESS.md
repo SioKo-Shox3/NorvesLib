@@ -20278,3 +20278,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 TextureAssetLoader の重複した流れを OpenCookedEntry へ移す: 着地(直し 0 回)
 - U6 検証の方針の試験と新旧の経路の同値性の試験、タスクの verify: 着地(直し 0 回)
 - G12-GR111-PACKAGE-READ: 6 単位は着地済み。verify はビルドが通り、ctest は 14 本のうち ModelResourcesAssetCookSmoke だけが落ちる(「exactly three GPU buffers must be created」。be18928f で頂点・インデックス・クラスタが共有のジオメトリのプールへ移った後の古い期待で、この項目の変更の前からある)。試験の直しは BUILD-HEALTH-1109 の 41c1c20b にあり統合ブランチへ未着地なので、after に足して待つ。統合されたら統合ブランチを取り込み、verify の 2 行を回し直して done にする。
+- Done: パッケージの先頭だけから作る索引（`PackageIndex`）、1 つのハンドルを複数のスレッドから同時に読む範囲読み（`PackageSource`）、索引のキャッシュ（`AssetPackageStore`）を足し、`AssetSystem::ResolveAsset` と `TextureAssetLoader` の読み込みを `AssetSystem::OpenCookedEntry` の 1 本にした。資産 1 つの解決で読むのは、初回の先頭の表と対象のエントリだけになり、ハッシュは最大 1 回。Release はハッシュせず、開発構成は同じエントリの初回だけハッシュする。
+- 取り込み: 統合ブランチ `feature/scene-launcher` を取り込んだ（590121e03）。`Test/` は統合ブランチで消えているので、この項目で足した試験 3 本（`PackageIndexTest`・`PackageRangeReadTest`・`AssetVerifyModeTest`）と、変更していた `AssetSystemTest.cpp`・`Test/Core/Asset/CMakeLists.txt` も消した。コードの衝突は無かった。
+- 証拠（`.harness/runs/20261227-122344/`）:
+  - `verify-G12-GR111-PACKAGE-READ.txt`: 取り込んだ後の `cmake --build build --config Debug -- /m:1`（verify の 1 行目から試験のターゲットを外した形）。エラー 0 で、変更したファイルのコンパイルと `AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。exit=0 は `units.mjs verify` の記録で確認した。
+  - `release-objects-G12-GR111-PACKAGE-READ.txt`: 変更した .cpp 9 本と使い手の `TextureAssetRuntime.cpp` だけを Release でコンパイルし、エラー・警告 0。Release の全体のビルドはしていない。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: verify の 2 行目と done-when (5) の試験（作らない・回さない決まり）、撮影・計測の確かめ。取り込んだ後のコードを実際に動かした確かめは無い。
+- Next: ランナーの評価（資産の読み込みと寿命の危険地帯）。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャを使うシーンで、テクスチャの欠けや色の変化が無いこと。続きは G12-GR111-MANIFEST-INDEX。
+- Notes:
+  - Release は壊れたパックを読み込み時に見つけない。クックの時の全検証（G12-GR111-PACK-WRITER の `--verify-pack`）が前提になる。
+  - 知っておくこと: パッケージのファイル自体がシンボリックリンクのときは、索引のキャッシュが効かず毎回先頭の表を読み直す（大きさと更新時刻をリンクそのものから取るため。読んだ結果は正しい）。フォルダのリンクには影響しない。コードを読んで分かったことで、動かして確かめてはいない。
