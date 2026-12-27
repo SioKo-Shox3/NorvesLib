@@ -8198,7 +8198,7 @@
 - notes: 選定課題 G16-S2(圧縮のコーデックとデコーダ・置き場所)を決めた: コーデックは (1) Vorbis + stb_vorbis のベンダリング、置き場所は (b) stb_vorbis と薄いラッパを独立の静的ターゲットにして `NorvesAudioDomain` と AssetCook の両方がリンクする。理由: 単一ファイルで小さく、`Library/ThirdParty/stb` の前例があり、cook の検証とランタイムが同じ復号を使える(ビット一致の試験が書ける)。(a) は Tools がドメイン全体に依存し、(c) は Core の責務が広がる。Opus(3)はパケットの索引表が要りベンダリングが大きいので採らず、Codec の欄の予約だけ残す。(4) 圧縮しない・(5) ADPCM は長尺の雨の常駐のメモリを減らす要件に届かない。取り込み方の前例は `Library/ThirdParty/meshoptimizer/{CMakeLists.txt,UPSTREAM.json}` と tinyexr(`Library/Core/CMakeLists.txt:863-877`)。前例の文書が名指す `AngelScriptVendorContractTest` は実在しない(ロードマップ 4589 行)ので照合の試験はここで作る。UNCERTAIN: stb_vorbis の最新の版と既知の脆弱性(2023 年ごろにメモリ安全の報告が複数あったと記憶するが確かめていない)。取り込む前に上流の issue と advisory を確かめて `StbVorbis.md` に記録し、直った版か当てた修正を取り込む。直っていないものが残るなら、入力を cook で検証済み・ハッシュ照合済みのものに限る緩和を書く。この PC には ffmpeg がある(`where ffmpeg` で WinGet の Links に見つけた)が、libvorbis を含むかは UNCERTAIN で、無ければ別のエンコーダの入手を PROGRESS.md に書いて blocked にする。stb_vorbis は浮動小数点で復号するので、ビット一致は同じビルドの中の比較に限る(構成をまたいで比べない)。`Test/Modules/Audio/CMakeLists.txt` は G8 の項目も触るので差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: 第三者のパーサがメモリを読むので評価者を通す。
 
 ## G16-GR74-VORBIS-COOK: AssetCook で .ogg を再エンコードせずに NVAUD v1 の Vorbis(`nvaud.v1.vorbis`・`Aud1`)へ cook し、全フレームを復号して検証する
-- status: done
+- status: doing
 - after: G16-GR74-VORBIS-DECODER, G16-GR95-IMPORT-SETTINGS, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR74
 - needs-gr: GR96
