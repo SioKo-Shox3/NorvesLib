@@ -1,6 +1,7 @@
 ﻿// 円筒を左右に振り、毛の動きと距離による殻数の変化を見られるようにする。
 #pragma once
 
+#include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Delegate/Delegate.h"
 #include "Core/Public/Rendering/FurMaterialAsset.h"
 #include "Core/Public/Rendering/MaterialTypes.h"
@@ -38,7 +39,8 @@ namespace Game::GameModes
 
         ~FurDebugScene();
         bool Prepare(NorvesLib::Core::GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
-                     NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount, float fixedWetness);
+                     NorvesLib::Core::Rendering::MaterialHandle fallback, uint32_t fixedShellCount,
+                     float initialWetness, float shakeAtSeconds);
         NorvesLib::Core::Component::FurCoatComponent* GetCylinderCoat() const;
         bool IsRainShelterOverCylinder() const;
         void SetRainShelterOverCylinder(bool bOverCylinder);
@@ -62,5 +64,10 @@ namespace Game::GameModes
         uint32_t m_FixedShellCount = 0;
         bool m_bMaterialPending = false;
         double m_Seconds = 0.0;
+        float m_ShakeAtSeconds = -1.0f;
+#if NORVES_BUILD_DEVELOPMENT
+        double m_NextWetnessLogSeconds = 0.0;
+        bool m_bWasShaking = false;
+#endif
     };
 }

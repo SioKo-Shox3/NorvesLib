@@ -3545,7 +3545,7 @@ namespace Game::GameModes
         {
             data.m_FurDebug = MakeShared<FurDebugScene>();
             if (!data.m_FurDebug->Prepare(ctx, data.m_GetAssetSystem, data.m_CobbleStoneMaterial,
-                                          data.m_FurDebugShellCount, data.m_FurDebugWetness))
+                                          data.m_FurDebugShellCount, data.m_FurDebugWetness, data.m_CoatShakeAtSeconds))
             {
                 LOG_ERROR("FUR_DEBUG 毛を確認する円筒の準備に失敗しました");
                 return GameModeEnterResult::Failed;

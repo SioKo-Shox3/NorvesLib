@@ -380,6 +380,7 @@ namespace Game
         bool m_bFurDebugRequested = false;
         uint32_t m_FurDebugShellCount = 0;
         float m_FurDebugWetness = -1.0f;
+        float m_CoatShakeAtSeconds = -1.0f;
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
