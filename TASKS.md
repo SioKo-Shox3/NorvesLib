@@ -11793,7 +11793,7 @@ TASK にした理由（判断の根拠）:
   - 試験は足さない(決まり)。
 
 ## G6-GR35-WETNESS-STATE-P3: World に入る前の Entity に付けた部品の開始処理を、World に加わったときに 1 回だけ走らせる
-- status: todo
+- status: done
 - done-when: (1) `Entity::AddComponent`(`Library/Core/Private/Object/Entity.cpp` 820 行)は、持ち主の Entity が World に入っていないとき、`Initialize` だけを呼んで `BeginPlay` を呼ばない。(2) その部品の `BeginPlay` は、Entity が World に加わるときに `World::InitializeEntitySubtreeForWorld`(`Library/Core/Private/Object/World.cpp` 6575 行)から 1 回だけ呼ばれる。親の Entity ごと加わる場合も同じになる。(3) World に入っている Entity への `AddComponent`、`World::CreateComponent`、`World::CreateComponentOfClass`、`SpawnPrefab` の呼び出しの順と回数は変えない。(4) `FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component` について、World に入る前に付けた場合も参加時に `BeginPlay` の本体(Tick の登録や、描画・草・枯れ度への登録)まで進むことをコードで追い、結果を `PROGRESS.md` に書く。(5) World に加わらないまま破棄した部品で、始まっていない `EndPlay` が呼ばれない。(6) `Entity.h` の `AddComponent` の説明に、World の外では開始処理が参加時まで遅れることを書く。(7) Debug で `Game` のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Core/Private/Object/Entity.cpp, Library/Core/Public/Object/Entity.h, TASKS.md, PROGRESS.md
@@ -11844,3 +11844,52 @@ TASK にした理由（判断の根拠）:
   - 外部が解除した後に、同じ材質 B を個別に設定し直した場合は見分けられない。この場合は対象外とする。
   - G6-GR35-WETNESS-STATE も同じ cpp の濡れ度の部分を書き換えるが、前提ではない。濡れ度の部分には触らない。
   - 試験は足さない。アプリの起動での確かめもしない。
+
+## G17-GR81-COOK-ENTRY-P2: `Scripts/CookAssets.ps1` の絞った cook で、対象外の項目を引き継ぐとき、パッケージ名の前半が同じだけの別の項目を一緒に拾わないようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の `Invoke-CookEntry` が、既存の `manifest.json` から対象外の項目を引き継ぐとき（553〜564 行）、次の行だけを拾う。その項目自身のパッケージの行と、その項目から自動で作ったパッケージの行。自動で作ったパッケージは、名前が `<その項目のパッケージ>.collision.nvpkg` か `<その項目のパッケージ>.img<番号>.nvpkg` に全体で一致するものに限る。
+  (2) 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` の 2 モデルがあるとき、次のどの場合も、集約マニフェストに各モデルの行と、それぞれの埋め込み画像・衝突形状の行が 1 件ずつ載る。後者だけを対象にした場合、前者だけを対象にした場合、どちらでもない別の項目だけを対象にした場合。一覧での 2 つの並び順は問わない。`a.nvpkg.extra.nvpkg.img0.nvpkg` のような後者の画像を、前者の行として拾わない。
+  (3) `-CheckStamps` の戻り値で同じ絞り込みをしている所（638〜640 行）も同じ条件にする。条件は 1 か所にまとめ、両方から使う。
+  (4) 名前がこのように重ならない項目では、引き継ぐ行とその並びを今と変えない。親の項目の照合（論理パス・種類・変種の序数比較）、印の計算、状態ファイル、焼いた後のマニフェストの検査（714〜728 行付近）、一覧で使えない末尾の検査も変えない。
+  (5) スクリプトの冒頭の「対象を絞る」の説明に、引き継ぐのがその項目の行と、自動で作った埋め込み画像・衝突形状の行だけであることを書く。
+  (6) (1)〜(4) を差分とコードを読んで確かめ、(2) の場合ごとの結果を `PROGRESS.md` に書く。Debug の `AssetCook` のビルドが通る。スクリプトの実行は、この PC に PowerShell が無いので求めない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR81-COOK-ENTRY
+- notes: G17-GR81-COOK-ENTRY の評価で別タスクに回された、前からある不具合。統合ブランチ 84f3481b7 のコードを読んで確かめた（実行はしていない）。
+  - 起き方: 引き継ぎの条件が「パッケージ名が同じ、または `<パッケージ名>.` で始まる」なので、`a.nvpkg` の引き継ぎが `a.nvpkg.extra.nvpkg` の行も拾う。後者は自分の番でも、焼いた結果か引き継ぎとして 1 回足される（1004 行）。同じ行が 2 件ある `manifest.json` は、エンジンの読み込みが `DuplicateAsset` で拒否する（`Library/Core/Private/Asset/AssetManifest.cpp` 628 行）。どちらも対象でないときも、同じ理由で重複する。
+  - 今の影響の範囲: 今の一覧の 657 項目（textures・models・worlds）に、この形で名前が重なる組は無い。起きるのは、そういう名前の項目を一覧に足したとき。
+  - 条件を末尾の形で決めてよい理由: モデルの cook が自動で付ける名前は `.img<番号>.nvpkg` と `.collision.nvpkg` の 2 つだけ（`Tools/AssetCook/SingleAssetCook.cpp` 524 行付近、`Tools/AssetCook/ModelCookCache.cpp` 129・189 行）。一覧の `package_name` では、この 2 つの末尾は既に使えない（545 行付近の検査）。
+  - 直す前のスクリプトで重複した `manifest.json` ができていたら、`-OnlyLogicalPath` を付けない全件の cook で作り直せる。重複した行を取り除く処理は足さなくてよい。
+  - G12-GR105-MODEL-TEXTURE-COOK も同じスクリプトを変えるが、場所が違い（models の引数の組み立て）、自動で付ける名前も変えないので、前提にしない。
+  - 新しい関数の名前と条件の書き方は任せる。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。
+  - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
+
+## G6-GR35-WETNESS-STATE-P4: `SpawnPrefab`・`World::AddObject` で加えた Entity から `TerrainComponent` だけを外したとき、置いた区画の子 Entity も外す
+- status: todo
+- done-when: (1) `TerrainComponent` が覚える持ち主の番号(`m_OwnerEntityId`)を、World に加わって新しい ObjectId が割り当てられた後の値にする。区画を置く時点(`PlaceTile`)では、必ず今の持ち主の ObjectId が入っている。(2) `SpawnPrefab`・`World::AddObject`・シーンのファイルの読み込みで加えた Entity から、区画を置いた後に `RemoveComponent` で `TerrainComponent` だけを外すと、`EndPlay` が持ち主を見つけ、近景と外周の区画の子 Entity を全部外す。Tick の途中で外したときは、今と同じく破棄の予約になる。(3) World に入っている Entity に `World::CreateComponent` で付けた場合の動きは変えない。(4) 持ち主の Entity ごと、祖先ごと、World ごと破棄するときは、今と同じく子を二重に外さず、モデルを 1 回だけ返す。(5) `World::AttachRootEntity`・`World::AttachChildEntity` の開始処理と番号の割り当ての順は変えない。(6) (1)〜(4) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Component/TerrainComponent.cpp, Library/Core/Public/Component/TerrainComponent.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 起き方: `World::AttachRootEntity`・`AttachChildEntity`(`Library/Core/Private/Object/World.cpp` 5500 行・5536 行の付近)は、`InitializeEntitySubtreeForWorld`(`BeginPlay` を呼ぶ)の後に `AssignFreshObjectIdsRecursive` を呼ぶ。`TerrainComponent::BeginPlay`(`TerrainComponent.cpp` 309 行)はその前の番号を覚える。番号は World が割り当てるまで 0 なので、`EndPlay`(1047 行)の `FindEntityByObjectId` は持ち主を見つけられず、子を外す処理を飛ばす。モデルは返すので、残った子は返却済みのモデルを指したままになる。
+  - 直し方の候補: 区画を置くのは最初の Tick より後なので、`PlaceTile` か `PlacePendingTiles` で持ち主の番号を覚える。`EntityHandle` は、Tick の途中に作った Entity では行がまだ無く無効になるので、`BeginPlay` で覚える値には使えない。
+  - `BeginPlay`・`Initialize` の中で ObjectId を覚える部品は、`*Component.cpp` を調べた範囲では `TerrainComponent` だけ。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G6-GR35-WETNESS-STATE-P5: `HitboxComponent` と `FootSplashComponent` を Entity から外したとき、`AnimatorComponent` のイベントの購読を残さない
+- status: todo
+- done-when: (1) World に入っていない Entity に `AnimatorComponent` と `HitboxComponent` を付け、`HitboxComponent` を `RemoveComponent` で外すと、`AnimatorComponent` の `OnEvent.GetSize()` が付ける前の数に戻る。付け外しを繰り返しても増えない。(2) World に入っている Entity と、Tick の途中に作った Entity(ECS の行が後から作られるもの)でも、行ができた後に `HitboxComponent` を外すと購読が残らない。(3) World に入っている Entity から `FootSplashComponent` だけを外すと、`AnimatorComponent` の `OnEvent` から購読が外れ、その後の接地のイベントで破棄済みの部品が呼ばれない。(4) World の外で付けた `HitboxComponent` は、Entity が World に加わった後に購読が 1 件だけになり、攻撃の区間の開始と終了のイベントを今と同じく受け取る。(5) `AnimatorComponent` が先に外れた場合と、Entity ごと破棄する場合に、破棄済みの `AnimatorComponent` に触らない。(6) (1)〜(5) をコードで追って確かめ、結果を `PROGRESS.md` に書く。(7) Debug で `Game` のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Modules/Gameplay/Public/Gameplay/Combat/HitboxComponent.h, Library/Modules/Gameplay/Private/Gameplay/Combat/HitboxComponent.cpp, Library/Core/Public/Component/FootSplashComponent.h, Library/Core/Private/Component/FootSplashComponent.cpp, TASKS.md, PROGRESS.md
+- effort: high
+- from: G6-GR35-WETNESS-STATE-P3
+- notes: コードを読んで確かめた不具合。実行では確かめていない。
+  - 共通の原因: `RemoveComponent` は、部品と持ち主のつながり(Outer)を切ってから `Finalize`・`EndPlay` を呼ぶ。その中で `GetOwner()` から `AnimatorComponent` を探すと見つからず、購読を外せない。
+  - `HitboxComponent`: `DetachAnimator`(`HitboxComponent.cpp` 300 行の付近)は、持ち主が無いとき、覚えた World と `EntityHandle` から探し直す。World の外で購読した場合は World が無く、Tick の途中に作った Entity では `EntityHandle` が無効なので、どちらも探せない。残った購読は中身が無効なので呼ばれても何もしないが、付け外しのたびに 1 件増える。
+  - `FootSplashComponent`: `UnbindEvents`(`FootSplashComponent.cpp` 130 行の付近)は `GetOwner()` だけに頼る。購読は `this` を直接持つので、外した後に接地のイベントが届くと破棄済みの部品を呼ぶ。提案には無いが、同じ原因でより重いので、このタスクで一緒に直す。
+  - 直し方の候補: 持ち主とのつながりが切れる直前に呼ばれる既存の通知を使う。World の中は `Component::OnEcsRowDetaching`、World の外は `Component::OnRemovingFromOwnerOutsideWorld`(`Library/Core/Public/Component/Component.h` 296〜304 行)。手本は `AnimalBrainComponent.cpp` 96〜106 行と、`Game/Gameplay/Audio/QuadrupedFootstepComponent.h` 65 行。
+  - 直すのはこの 2 つの部品だけ。`Entity::RemoveInner` と `MulticastDelegate` の動きは変えない。
+  - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
