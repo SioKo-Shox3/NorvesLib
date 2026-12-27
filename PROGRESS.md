@@ -20830,7 +20830,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`。この PC の wine では動かない）、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力。どれもコードとの照合だけ。
 - 採った判断:
   - `paths` に無い `CookManagedTransactionController.cpp`・`CookManagedTransactionIntent.cpp`・`SingleAssetCook.cpp`・`CookedTerrainQuery.cpp` も変えた。先の 3 つは評価の指摘が名指しした場所で、最後の 1 つは同じ形で理由を捨てていた読みのため。変えたのはマニフェストの読みと、その失敗の伝え方だけ。
-  - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、不正な記録を「変更あり」とみなして cook に進む。続く統合の書き出しが理由を出して止まるので、変えていない。
+  - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、この回では変えなかった。埋め込み画像の無いモデルと通常の骨格モデルで不正な記録が上書きされていたので、次の回（run 20261227-181811）で直した。
 - Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
 - Notes: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
 - U6 --skip-if-unchanged の判定で不正な記録を見つけたら、書き込む前に理由を出して中止する: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-181811 の反復 1、評価の差し戻しの直し）
+- Done: モデルと骨格モデルの `--skip-if-unchanged` で、既存のマニフェストに不正な生成元の記録（`provenance`）があると、何も書かずに中止するようにした（作業単位 U6）。
+  - 標準エラー出力に、マニフェストのパス・`logical_path`・欄・理由が出る。終了コードは 1。
+  - マニフェストが無い、JSON が壊れている、記録以外の欄が不正、内容が一致しないときは、今までどおり cook に進む。
+  - `AssetManifest.cpp` の英語のエラー文 2 か所を日本語にした。
+  - 文書 `Docs/Architecture/AssetProvenance.md` に、単体の cook が既存のマニフェストを読む場合と、読まずに作り直す場合を資産の種類ごとに書いた。`Docs/Architecture/ImportSettings.md` に、不正な記録で中止することを足した。
+  - 統合ブランチを取り込んだ（ab6cede7b）。衝突は `PROGRESS.md` だけで、両方の記述を残した。`SingleAssetCook.cpp` には、音声の圧縮形式の変更と、材質の参照先の理由表示の両方が残っている。
+- 証拠（`.harness/runs/20261227-181811/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の 2572f04c2 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。
+  - `G17-GR97-MANIFEST-U6-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。
+    - `sphere.gltf` と骨格モデルで、`origin` が `robot` の記録があると、入力が同じでも変わっていても exit=1。マニフェストとパッケージの中身も更新時刻も変わらない。画像を埋め込んだモデルでも同じ。
+    - 記録が無いときと正しい記録があるときは、cook を省略してファイルを変えない。
+    - JSON の破損・マニフェストの不在・`source_hash` の不一致では作り直し、出力は最初の cook とバイト単位で同じ。
+    - 記録の無い出力は、この項目の変更が入る前の版とバイト単位で同じ（3 種類のモデル）。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`。この PC の wine では動かない）、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力。どれもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+- Notes:
+  - `--skip-if-unchanged` を付けない単体の cook のうち、既存のマニフェストを読まないもの（埋め込み画像の無いモデルなど）は、今までどおり全体を作り直し、前の記録も残さない。クリップ最適化のレポートを指定したときも同じ。
+  - 画像を埋め込んだモデルは、JSON が壊れていると省略の判定の後で統合の読み込みに進み、そこで中止する。この動きは前から同じ。
