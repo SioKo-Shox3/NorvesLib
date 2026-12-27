@@ -20463,6 +20463,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
 - G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
 - G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
+
 ## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 4、完了）
 - Done: `AssetCook --kind audio --format nvaud.v1.pcm16` が、WAV の隣の `<ソース>.import.json` の `audio` 節を読み、指定した加工を掛けるようにした。
   - 指定できるもの: 分類、`gain_db`、モノラル化、無音のトリム、ラウドネスの正規化、ループ（none・smpl・manual・auto）とクロスフェード、元のファイルと変換手順の記録（`meta`）。既定は全部無効。未知のキー・型違い・範囲外は `UnknownField`・`InvalidType`・`InvalidValue` で拒否する。
@@ -20502,3 +20503,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: 実際に WAV・動画を cook した結果（試験は作らない・回さない決まり）。
 - Next: タスクボードの統合。
 - Notes: `PROGRESS.md` の衝突は統合ブランチ側を採り、このタスクの反復 4・5 の節を上に戻した。
+- U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)
+- U3 統合ラウドネス・true peak・ピーク・継ぎ目を測る AudioMeasure を足す: 着地(直し 0 回)
+- U4 audio 節を解析し、音のソースの sidecar を読む入口を足す: 着地(直し 0 回)
+- U5 モノ化・無音のトリム・ラウドネスの正規化を行う AudioProcessing を足す: 着地(直し 0 回)
+- U6 ループの指定の反映・auto のループ探し・クロスフェードを AudioImporter に足す: 着地(直し 0 回)
+- U7 取り込みレポートに音の欄を足し、cook の診断を音でも返せる口にする: 着地(直し 0 回)
+- U9 音の sidecar を依存に取り、計画の source_hash を cook とそろえる: 着地(直し 0 回)
+- U8 v1 の cook に設定の読み込み・加工・AUDIO_COOK のログをつなぐ: 着地(直し 0 回)
+- U10 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 1 回)
+- U11 ラウドネスを測れない波形にも true peak の上限を掛ける: 着地(直し 0 回)
+- U12 自動ループで、開始を後ろへ移せばクロスフェードできる組も選ぶ: 着地(直し 0 回)
+- U13 取り込み設定のファイルを読めないときのエラーの説明を日本語にする: 着地(直し 0 回)
+- U14 true peak の上限と自動ループの決まりを文書に合わせ、仕上げのビルドを回す: 着地(直し 0 回)
+
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV を `audio.gain_db` が `0.0` と `-0.0` の設定でそれぞれ v1 に変換すると、`source_hash` は同じですが、ヘッダの `GainDb` の符号ビットと `cooked_hash` が変わります（`ImportSettings.cpp:95,166`、`AudioCooker.cpp:95,121`）。
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV で `gain_db` を `0` と `-0` に変えて cook すると、`source_hash` は同じでも、NVAUD の `GainDb` の符号ビットが異なり、出力のバイト列が変わる（`ImportSettings.cpp:95`、`AudioCooker.cpp:95,121`）。
