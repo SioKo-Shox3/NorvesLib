@@ -342,7 +342,6 @@ namespace NorvesLib::Tools::AssetCook
                     totalArea += area;
                 }
             }
-            const double limit = totalArea * options.MaxComponentAreaRatio;
             for (uint32_t t = 0; t < removed.size(); ++t)
             {
                 if (removed[t])
@@ -351,7 +350,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const uint32_t root = components[t].Parent;
                 const auto& component = components[root];
-                if (component.Count <= options.MaxComponentTriangles && component.Area <= limit)
+                const double areaRatio = totalArea > 0.0 ? component.Area / totalArea : 0.0;
+                if (component.Count <= options.MaxComponentTriangles && areaRatio <= options.MaxComponentAreaRatio)
                 {
                     removed[t] = 1;
                     if (t == root)
