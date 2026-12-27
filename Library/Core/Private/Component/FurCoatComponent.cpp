@@ -1,10 +1,11 @@
-﻿// 持ち主の加速度に応じた毛の力と、雨量と雨の当たり方に応じた濡れ度を更新する。
+﻿// 持ち主の加速度に応じた毛の力と、雨・風・環境の乾きやすさ・身震いに応じた濡れ度を更新する。
 #include "Component/FurCoatComponent.h"
 
 #include "Component/SkinnedMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
+#include "Rendering/Wind.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,38 @@ namespace NorvesLib::Core::Component
             }
             auto* skin = owner->GetComponent<SkinnedMeshComponent>();
             return skin && !skin->IsPendingDestroy() ? skin : nullptr;
+        }
+
+        double SanitizeWetness(double wetness)
+        {
+            return std::isfinite(wetness) ? std::clamp(wetness, 0.0, 1.0) : 0.0;
+        }
+
+        float SampleWindSpeed(const Entity* owner, const Rendering::RenderingCoordinator& coordinator)
+        {
+            const auto& wind = coordinator.GetWindParameters();
+            if (!wind.bEnabled || !owner || owner->IsPendingDestroy())
+            {
+                return 0.0f;
+            }
+
+            const Math::Vector3 position = owner->EvaluateWorldTransform().position;
+            // 風の計算で水平位置から求める格子の番号が整数の範囲を超えないようにする。
+            constexpr float maxCoordinate = 1.0e7f;
+            if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+                std::abs(position.x) > maxCoordinate || std::abs(position.z) > maxCoordinate)
+            {
+                return 0.0f;
+            }
+
+            const float time = Rendering::WindClockSeconds(coordinator.GetGameTimeSeconds());
+            if (!std::isfinite(time))
+            {
+                return 0.0f;
+            }
+            const Math::Vector3 velocity = Rendering::EvaluateWind(wind, position, time);
+            const float speed = std::hypot(velocity.x, velocity.z);
+            return std::isfinite(speed) ? speed : 0.0f;
         }
 
         constexpr auto kFurCoatTickGroups = TickGroupBit(ETickGroup::PoseFinalize) | TickGroupBit(ETickGroup::PostPhysics);
@@ -59,6 +92,12 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::SetDefaults()
     {
+        const Rendering::CoatWetnessParams wetnessDefaults;
+        getWetness() = 0.0;
+        getDryTimeConstantSeconds() = wetnessDefaults.DryTimeConstantSeconds;
+        getWindDryingScale() = wetnessDefaults.WindDryingScale;
+        getShakeTimeConstantSeconds() = wetnessDefaults.ShakeTimeConstantSeconds;
+
         const Rendering::FurCoatDynamicsParams defaults;
         getStiffness() = defaults.Stiffness;
         getGravityScale() = defaults.GravityScale;
@@ -105,13 +144,13 @@ namespace NorvesLib::Core::Component
     {
         if (std::isfinite(wetness))
         {
-            m_WetnessState.Wetness = std::clamp(wetness, 0.0f, 1.0f);
+            Wetness = SanitizeWetness(wetness);
         }
     }
 
     float FurCoatComponent::GetWetness() const
     {
-        return static_cast<float>(m_WetnessState.Wetness);
+        return static_cast<float>(SanitizeWetness(Wetness.Get()));
     }
 
     void FurCoatComponent::SetWetnessFrozen(bool frozen)
@@ -122,6 +161,19 @@ namespace NorvesLib::Core::Component
     bool FurCoatComponent::IsWetnessFrozen() const
     {
         return m_bWetnessFrozen;
+    }
+
+    void FurCoatComponent::Shake(float durationSeconds)
+    {
+        if (std::isfinite(durationSeconds) && durationSeconds > 0.0f)
+        {
+            m_ShakeRemainingSeconds = std::max(m_ShakeRemainingSeconds, static_cast<double>(durationSeconds));
+        }
+    }
+
+    double FurCoatComponent::GetShakeRemainingSeconds() const
+    {
+        return m_ShakeRemainingSeconds;
     }
 
     void FurCoatComponent::BeginPlay()
@@ -227,15 +279,58 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
-    void FurCoatComponent::TickFurCoat(float dt)
+    void FurCoatComponent::UpdateWetness(const Entity* owner, float dt)
     {
-        // スキンの有無や毛の力の計算に関係なく進める。更新に失敗した場合は現在値を使う。
-        if (!m_bWetnessFrozen)
+        // シーンの読み込みなどで直接書かれた値も、固定や計算の前に整える。
+        Wetness = SanitizeWetness(Wetness.Get());
+        if (m_bWetnessFrozen)
         {
-            Rendering::AdvanceCoatWetness(m_WetnessState, dt, m_WetnessEnvironment);
+            if (std::isfinite(dt) && dt > 0.0f)
+            {
+                m_ShakeRemainingSeconds = std::max(0.0, m_ShakeRemainingSeconds - dt);
+            }
+            return;
         }
 
+        auto environment = m_WetnessEnvironment;
+        if (Engine::GEngine)
+        {
+            environment.WindSpeed = SampleWindSpeed(owner, Engine::GEngine->GetRenderWorld().GetRenderingCoordinator());
+            const auto& weather = Engine::GEngine->GetEnvironment();
+            if (weather.IsEnabled())
+            {
+                // 気温や湿度の値がないため、地表が乾く時間の既定値と現在値の比を乾きやすさとする。
+                environment.DryFactor = Environment::EnvironmentState{}.DryTimeConstantSeconds /
+                                        weather.GetState().DryTimeConstantSeconds;
+            }
+        }
+
+        const Rendering::CoatWetnessParams params
+        {
+            .DryTimeConstantSeconds = DryTimeConstantSeconds.Get(),
+            .WindDryingScale = WindDryingScale.Get(),
+            .ShakeTimeConstantSeconds = ShakeTimeConstantSeconds.Get()
+        };
+        Rendering::CoatWetnessState state{Wetness.Get(), m_ShakeRemainingSeconds};
+        if (!Rendering::AdvanceCoatWetness(state, dt, environment, params))
+        {
+            if (!m_bWarnedInvalidWetnessInput)
+            {
+                LOG_WARNING("COAT_WETNESS_INVALID_INPUT 毛の濡れ度の計算に無効な値があるため、現在の濡れ度を保ちます");
+                m_bWarnedInvalidWetnessInput = true;
+            }
+            return;
+        }
+        Wetness = state.Wetness;
+        m_ShakeRemainingSeconds = state.ShakeRemainingSeconds;
+        m_bWarnedInvalidWetnessInput = false;
+    }
+
+    void FurCoatComponent::TickFurCoat(float dt)
+    {
+        // スキンの有無や毛の力の計算に関係なく濡れ度と身震いの時間を更新する。
         Entity* owner = GetOwner();
+        UpdateWetness(owner, dt);
         auto* skin = FindSkin(owner);
         if (!skin)
         {
@@ -277,6 +372,8 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::ResetFurCoat()
     {
+        m_ShakeRemainingSeconds = 0.0;
+        m_bWarnedInvalidWetnessInput = false;
         m_Motion = {};
         m_Dynamics = {};
         m_PreStepPosition = Math::Vector3::Zero;
@@ -318,7 +415,6 @@ namespace NorvesLib::Core::Component
     void FurCoatComponent::EndPlay()
     {
         ResetFurCoat();
-        m_WetnessState = {};
         m_WetnessEnvironment.RainExposure = 1.0f;
         Component::EndPlay();
     }

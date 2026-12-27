@@ -1,4 +1,4 @@
-﻿// 移動と重力から求めた毛の力と、雨で変わる濡れ度を同じ Entity のスキンに渡す。
+﻿// 移動と重力から求めた毛の力と、雨・風・環境の乾きやすさ・身震いで変わる濡れ度を同じ Entity のスキンに渡す。
 #pragma once
 
 #include "Component.h"
@@ -24,6 +24,7 @@ namespace NorvesLib::Core::Component
         ~FurCoatComponent() override;
 
         void BeginPlay() override;
+        /// 身震いを止め、シーンに保存する濡れ度は保つ。
         void EndPlay() override;
         void OnDisabled() override;
         void OnOwnerDeactivated() override;
@@ -37,13 +38,29 @@ namespace NorvesLib::Core::Component
         void SetRainExposure(float rainExposure);
         float GetRainExposure() const;
 
-        /// 現在の濡れ度。既定は乾いた状態の 0。
+        /// 濡れ度を設定する。既定は乾いた状態の 0。
         void SetWetness(float wetness);
+        /// 保存値を 0〜1 に収めて返す。非有限の値は 0 とみなす。
         float GetWetness() const;
 
-        /// 固定中も毎 Tick 現在の濡れ度をスキンに渡す。解除するとその値から更新を再開する。
+        /// 固定中も身震いの残り時間は減らし、毎 Tick 現在の濡れ度をスキンに渡す。
+        /// 固定を解除するとその濡れ度から更新を再開する。
         void SetWetnessFrozen(bool frozen);
         bool IsWetnessFrozen() const;
+
+        /// 身震いを始める。有限の正の秒数だけを受け付け、進行中なら残り時間と指定時間の長い方を使う。
+        void Shake(float durationSeconds = Rendering::CoatShakeDefaultDurationSeconds);
+        /// 身震いの残り時間[s]。身震いをしていなければ 0。
+        double GetShakeRemainingSeconds() const;
+
+        /// シーンに保存する濡れ度。短い刻みで更新しても丸め誤差がたまらないように倍精度で保持する。
+        PROPERTY(double, Wetness)
+        /// 無風で環境の乾きやすさが標準のときに毛が乾く時定数[s]。
+        PROPERTY(float, DryTimeConstantSeconds)
+        /// 水平風速 1 m/s あたりの乾く速さの増加率[s/m]。
+        PROPERTY(float, WindDryingScale)
+        /// 身震いで水を振り落とす時定数[s]。
+        PROPERTY(float, ShakeTimeConstantSeconds)
 
         PROPERTY(float, Stiffness)
         PROPERTY(float, GravityScale)
@@ -73,13 +90,15 @@ namespace NorvesLib::Core::Component
 
         void SetDefaults();
         void CapturePreStepPosition();
+        void UpdateWetness(const Entity* owner, float dt);
         void TickFurCoat(float dt);
         bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
 
-        Rendering::CoatWetnessState m_WetnessState;
+        double m_ShakeRemainingSeconds = 0.0;
         Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
         bool m_bWetnessFrozen = false;
+        bool m_bWarnedInvalidWetnessInput = false;
 
         MotionHistory m_Motion;
         Rendering::FurCoatDynamicsState m_Dynamics;
