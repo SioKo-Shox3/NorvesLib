@@ -137,8 +137,7 @@ namespace NorvesLib::Tools::AssetCook
                     namespace S = Core::Skeletal;
                     S::SkinMeshV1 mesh;
                     S::RigV1Report parseReport;
-                    S::RigV1Limits limits;
-                    limits.MaxJoints = actual.Profile == 3 ? 256 : 128;
+                    const auto limits = Detail::RigLimitsForProfile(actual.Profile);
                     if (S::ParseSkinMeshV1({payload.GetData(), payload.GetSize()}, mesh, parseReport, limits,
                                           S::RigImportProfile(actual.Profile)))
                     {
