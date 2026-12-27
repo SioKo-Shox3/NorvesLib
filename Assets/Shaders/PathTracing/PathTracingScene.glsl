@@ -10,6 +10,52 @@
 #define PATH_MATERIAL_TEXTURE_CAPACITY 256u
 #endif
 
+#ifdef NORVES_PATH_HIT
+#include "Common/SparseResidencySampling.glsl"
+#define NORVES_VT_FEEDBACK_COMPUTE 1
+#define VT_FEEDBACK_BINDING 13
+#include "Common/VirtualTextureFeedback.glsl"
+
+layout(set = 0, binding = 8) uniform sampler2D materialTextures[PATH_MATERIAL_TEXTURE_CAPACITY];
+
+const uint TEXTURE_SPARSE_BIT = 0x40000000u;
+const uint TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
+
+// 要求を書かない構成では材質の要求値を読み出さない。
+#if defined(NORVES_SPARSE_RESIDENCY_SHADING) && defined(NORVES_VT_FEEDBACK)
+#define NORVES_SAMPLE_PATH_TEXTURE(TEX, UV, PARAM) SamplePathMaterialTexture(TEX, UV, PARAM)
+vec4 SamplePathMaterialTexture(uint textureIndex, vec2 uv, uint feedbackParam)
+#else
+#define NORVES_SAMPLE_PATH_TEXTURE(TEX, UV, PARAM) SamplePathMaterialTexture(TEX, UV)
+vec4 SamplePathMaterialTexture(uint textureIndex, vec2 uv)
+#endif
+{
+    uint index = textureIndex & TEXTURE_INDEX_MASK;
+#ifdef NORVES_SPARSE_RESIDENCY_SHADING
+    if ((textureIndex & TEXTURE_SPARSE_BIT) != 0u)
+    {
+        vec4 color;
+        float level;
+        NORVES_SAMPLE_SPARSE_RESIDENT_LOD(materialTextures[nonuniformEXT(index)], uv, 0.0, color, level);
+#ifdef NORVES_VT_FEEDBACK
+        // 粗い段で色を得たときも、要求するのは最初に標本した LOD 0 のタイル。
+        if (feedbackParam != 0u)
+        {
+            uint capacity = VirtualTextureFeedbackCapacity(feedbackParam, level > 0.0, gl_LaunchIDEXT.xy);
+            if (capacity != 0u)
+            {
+                ivec2 mipSize = textureSize(materialTextures[nonuniformEXT(index)], 0);
+                WriteVirtualTextureFeedbackTile(uv, feedbackParam, 0, mipSize, capacity);
+            }
+        }
+#endif
+        return color;
+    }
+#endif
+    return textureLod(materialTextures[nonuniformEXT(index)], uv, 0.0);
+}
+#endif
+
 struct PathInstance
 {
     uint64_t vertexAddress;
