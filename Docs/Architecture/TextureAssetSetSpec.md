@@ -14,6 +14,63 @@ manifestに出るlogical/package/entry/variant/formatは既存単体CLIのASCII�
 
 2026-10-04実受入: f3100edb564182d82d03851be1c1afed8bb1ce1e / run37207785735のWindowsでCore/tools build、12CPU、既存7CLI/79byte一致を確認。TextureAssetSetSpecTestでは実2specの5+3row全所有fieldと入力破棄後の保持を確認した。当時のfixture構築は3区間appendで行い、汎用String::replaceの別件不具合への依存を避けた。
 
+## spec v2 の assets[].settings
+
+`AssetCook --asset-set` の spec v2 では、1 頂点に 5 本以上の関節が影響するときの扱いを資産ごとに `settings.skin` で指定できる。対象は `format` が `nvskel.` で始まる `skeletal`・`model` と、`animation` の 3 種類。次の例は `assets` に入れる資産 1 件を示す。
+
+```json
+{
+  "kind": "skeletal",
+  "logical_path": "Models/rig.glb",
+  "source_path": "Source/rig.glb",
+  "format": "nvskel.v0.skinned.pnujiw.u32",
+  "package_name": "rig.nvpkg",
+  "entry_name": "rig.nvskel",
+  "settings": {
+    "skin": {
+      "influences": "reduce",
+      "warn_dropped_weight": 0.01,
+      "fail_dropped_weight": 0.25
+    }
+  }
+}
+```
+
+`settings` と `skin` は任意のオブジェクトで、`settings` に書けるのは `skin` だけ。次の 3 欄はすべて省略できる。
+
+| `skin` のキー | 型 | 既定値 | 意味 |
+|---|---|---|---|
+| `influences` | 文字列 | `"strict"` | `"strict"` は glTF の追加の関節と重みの組（`JOINTS_1`・`WEIGHTS_1` など）を拒否する。`"reduce"` は重みの大きい順に最大 4 本を残し、残した重みの合計を 1 にそろえる |
+| `warn_dropped_weight` | 数値 | `0.01` | 失った重みの割合がこの値を超えた頂点を警告の対象にする |
+| `fail_dropped_weight` | 数値 | `0.25` | 失った重みの割合がこの値を超えた頂点があれば、その資産の cook を拒否する |
+
+割合は頂点ごとに、取り除いた重みの合計を元の重みの合計で割った値。割合の欄を書けるのは `influences` に `"reduce"` を指定したときだけで、既定値を書く場合も同じ。片方だけ書いた場合はもう片方に既定値を使う。どちらも 0 以上 1 以下の有限な数とし、警告の割合は拒否の割合以下にする。
+
+`settings` を省略した資産の出力、増分判定の鍵、manifest の内容は従来と同じになる。対象の資産では `"settings": {}` と `"settings": {"skin": {}}` も省略と同じ扱いになる。`influences` または一方の割合だけでも値が変わると、その資産の鍵が変わり、次回はその資産を cook し直す。spec v1 では `settings` を未知の欄として無視する。
+
+通常の `animation` の cook では設定値を検査する。クリップの読み込みでは頂点を読まないため、失った重みの割合による警告や拒否は起きない。
+
+別の骨格に動きを移すリターゲットでは、移し元と移し先の glTF に同じ `skin` の設定を渡す。頂点を読むかどうかは各ファイルの[取り込み設定](ImportSettings.md)で決まる。`units.fit` を指定した場合や `origin.mode` が `keep`・`custom` 以外の場合は頂点も読み、縮約時に割合を検査する。元の動きが BVH の場合は移し先の glTF にだけ適用する。
+
+拒否時の `TextureAssetSetResult.Field` とエラーは次のとおり。キーと `influences` の値は大文字と小文字を区別する。
+
+| 拒否する場合 | `Field` | エラー |
+|---|---|---|
+| 対象外の資産に `settings` がある（空でも不可） | `settings` | `InvalidValue` |
+| `settings` に未知のキーがある | `unsupported_settings_field` | `InvalidValue`。例えば 2 件目に `foo` と書くと、キー名を含めて `texture_asset_set: invalid spec field unsupported_settings_field settings.foo index=1` と表示する |
+| `skin` に未知のキーがある | `unsupported_settings_skin_field` | `InvalidValue`。例えば 2 件目に `influence` と書くと、キー名を含めて `texture_asset_set: invalid spec field unsupported_settings_skin_field settings.skin.influence index=1` と表示する |
+| `settings` または `skin` が重複、オブジェクト以外（`null` を含む） | `settings` または `settings.skin` | 順に `DuplicateField`、`InvalidType` |
+| `influences` が重複、文字列以外（`null` を含む）、許可した 2 値以外 | `settings.skin.influences` | 順に `DuplicateField`、`InvalidType`、`InvalidValue` |
+| 割合の欄が重複、数値以外（`null` を含む） | `settings.skin.warn_dropped_weight` または `settings.skin.fail_dropped_weight` | 順に `DuplicateField`、`InvalidType` |
+| `"reduce"` の指定なしで割合を書いた、または割合が非有限か範囲外 | `settings.skin.warn_dropped_weight` または `settings.skin.fail_dropped_weight` | `InvalidValue` |
+| 既定値を含めて警告の割合が拒否の割合を超える | `settings.skin` | `InvalidValue` |
+
+`TextureIndex` は `assets` の 0 始まりの添字。例えば 2 件目で割合が逆転すると `texture_asset_set: invalid spec field settings.skin index=1` と表示する。`generators` の要素で失敗したときはその要素の添字を使う。`TextureIndex` が `SIZE_MAX` のときは `index` を付けない。
+
+同じ資産の `settings` と `skin` に未知のキーが複数あるときは、最初に書いたキーを親の欄の名前と一緒に表示する。印字できる ASCII 文字はそのまま表示し、改行は `\u000A`、漢字の「日」は `\u65E5` のように表す。この表記でキー名が 128 バイトを超えるときは、文字の途中で切れないように末尾を省き、`...` を付ける。
+
+割合に `1e999` や `1e-999` のような `double` で表せない数を書くと、欄の名前と資産の添字を表示して拒否する。例えば 2 件目の `fail_dropped_weight` が `1e999` なら `texture_asset_set: invalid spec field settings.skin.fail_dropped_weight index=1` と表示する。カンマの抜けなど、ほかにも JSON の構文に誤りがあるときは `texture_asset_set: invalid_spec_json` と表示する。
+
 ## spec v2 の generators
 
 `AssetCook --asset-set` が受け付ける spec v2 では、トップレベルの任意欄 `generators` に cook 前の外部コマンドを宣言できる。省略または空配列は宣言なしを表す。spec v1 では `generators` は未知の欄として無視され、内容の検査も実行も行わない。
