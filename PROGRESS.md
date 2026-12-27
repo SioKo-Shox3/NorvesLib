@@ -20686,3 +20686,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 風の応答の係数と、頂点シェーダーの風の力(U2 の差分の当て直し): 着地(直し 0 回)
 - U8 毛の力の計算の純関数(U3 の差分の当て直し): 着地(直し 0 回)
 - U4 毛の力を毎 Tick 作る FurCoatComponent: 着地(直し 0 回)
+- U5 毛の確認用の場面と起動引数: 着地(直し 0 回)
