@@ -20757,3 +20757,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
 - Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
 - U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
+- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
+- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
+- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
+- Next: G17-GR129-BAKE-BLENDER。
+- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
