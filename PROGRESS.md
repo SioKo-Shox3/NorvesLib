@@ -20339,3 +20339,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 知っておくこと: `lost_weight_sum` と `lost_weight_max` は、P2 が入るまで骨格を cook した行で必ず 0 になる。一括 cook は 5 本目以降の影響を持つ入力を拒否するため。
   - 知っておくこと: `nvmesh.v0` の cook は、occlusion と emissive だけに使われる埋め込み画像から texture を作らない。その画像も、用意されていないものとして `missing_textures` に並ぶ。
 - U9 面積 0 の三角形を、丸めと頂点の並び順に左右されずに数える: 着地(直し 0 回)
+- U10 欠けたテクスチャの照合を v1 でも入力の確認から始め、埋め込み画像の論理パスのエラーを日本語にする: 着地(直し 0 回)

@@ -1119,7 +1119,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 outReference = AnsiString(logicalModelPath) + ".img" + FormatInteger(imageIndex) +
                     (image.GetMime() == Gltf::DataUriMime::Png ? ".png" : ".jpg");
-                return ValidateRelativePath(outReference, "embedded image logical path", error);
+                if (!ValidateRelativePath(outReference, "埋め込み画像の論理パス", error))
+                {
+                    error = "埋め込み画像の論理パスが不正です。モデルの論理パスには、印字できる ASCII 文字だけを使い、"
+                            "空の区間や . と .. を含まない、/ 区切りの相対パスを指定してください。";
+                    return false;
+                }
+                return true;
             }
 
             const auto uri = image.GetExternalUri();

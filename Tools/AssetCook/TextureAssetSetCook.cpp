@@ -106,19 +106,10 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
-        // nvmesh v0 と骨格 v0 は、入力のサイズとハッシュが計画時の値と一致した場合だけ参照を集める。
-        bool CollectModelV0ReportTextures(const std::filesystem::path& path, const CookReportSource& source,
-                                          CookAssetReportRow& row)
+        bool ReadVerifiedReportSource(const std::filesystem::path& path, const CookReportSource& source, Bytes& bytes)
         {
-            Bytes bytes;
-            if (!ReadBytes(path, bytes, source.Size) || bytes.size() != source.Size ||
-                Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size()) != source.ContentHash)
-            {
-                return false;
-            }
-            Text error;
-            return CollectModelV0TextureReferences(bytes, path, row.LogicalPath,
-                                                   row.Metrics.Anomalies.ReferencedTextures, error);
+            return ReadBytes(path, bytes, source.Size) && bytes.size() == source.Size &&
+                   Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size()) == source.ContentHash;
         }
 
         void PopulateMissingTextures(CookReportContext& context, CookBatchReport& report)
@@ -164,11 +155,17 @@ namespace NorvesLib::Tools::AssetCook
                 try
                 {
                     const auto& asset = context.Assets[i];
+                    Bytes bytes;
+                    if (!ReadVerifiedReportSource(asset.InputPath, context.Sources[i], bytes))
+                    {
+                        continue;
+                    }
                     if (asset.Format == "nvmesh.v0.mesh3d.pnt.u32.clustered" ||
                         IsSupportedSkeletalCookFormat(asset.Format))
                     {
-                        anomalies.bTextureReferencesKnown =
-                            CollectModelV0ReportTextures(asset.InputPath, context.Sources[i], row);
+                        Text error;
+                        anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
+                            bytes, asset.InputPath, row.LogicalPath, anomalies.ReferencedTextures, error);
                     }
                     if (!anomalies.bTextureReferencesKnown)
                     {
