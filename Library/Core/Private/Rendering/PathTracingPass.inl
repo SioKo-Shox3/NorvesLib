@@ -990,6 +990,14 @@ namespace NorvesLib::Core::Rendering
             return index | sparseBit;
         };
 
+        // 表が満杯でも草の切り抜きを保てるよう、末尾にある草のテクスチャを先に登録する。
+        const auto& lastInstance = scene.Instances.back();
+        if (lastInstance.Instance.mask == GrassPathTracingInstanceMask)
+        {
+            resolveTextureIndex(lastInstance.Material.AlbedoTexture, PathDefaultAlbedoTextureIndex);
+            resolveTextureIndex(lastInstance.Material.RoughnessTexture, PathDefaultRoughnessTextureIndex);
+        }
+
         for (const RayTracingSceneInstanceSnapshot& snapshot : scene.Instances)
         {
             const uint32_t index = snapshot.Instance.customIndex;
