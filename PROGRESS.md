@@ -21375,3 +21375,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
 
 - G17-GR81-COOK-ENTRY 要起票: 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` の2モデルを全件 cook し、後者だけを `-OnlyLogicalPath` で再処理すると、前者の引き継ぎ処理も後者を拾います。集約マニフェストで後者の行が重複し、読み込みが `DuplicateAsset` で失敗します（変更前からある `Scripts/CookAssets.ps1:553–564、1004、1228` の処理をコードで確認）。
+- U9 編集画面を外したときにスキンの濡れ度も最初の値へ戻し、毛の部品は 1 つの Entity に 1 つという前提を書く: 着地(直し 0 回)

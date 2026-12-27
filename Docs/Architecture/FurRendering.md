@@ -16,7 +16,7 @@
 
 ### 重力と加速度から毛の力を求める
 
-`SkinnedMeshComponent` と同じ Entity に `FurCoatComponent` を置く。`FurCoatComponent` は毎 Tick、持ち主の世界位置の変化から加速度を求め、スキンに毛の力を渡す。毛の力は毛先の変位を毛の長さに対する比で表した世界空間のベクトルである。次の式の `F` は頂点シェーダーが風や濡れの影響を加える前の値を指す。
+`SkinnedMeshComponent` と同じ Entity に `FurCoatComponent` を 1 つだけ付ける。同じ Entity に複数の `FurCoatComponent` を付けた場合の動作は定めていない。`FurCoatComponent` は毎 Tick、持ち主の世界位置の変化から加速度を求め、スキンに毛の力を渡す。毛の力は毛先の変位を毛の長さに対する比で表した世界空間のベクトルである。次の式の `F` は頂点シェーダーが風や濡れの影響を加える前の値を指す。
 
 `F = 大きさの制限((重力 × GravityScale − 平滑した加速度 × InertiaScale) ÷ Stiffness)`
 
@@ -141,7 +141,7 @@ W(t + dt) = Weq + (W(t) − Weq) × exp(−(a + b) × dt)
 
 ### 雨宿りの体積
 
-雨宿りの範囲を決める Entity に `ColliderComponent` を付けて形を設定し、`Game::Gameplay::RainShelterVolume` を追加する。この部品がコライダーをトリガーにする。毛のある側は `ColliderComponent` と `FurCoatComponent` を同じ Entity に付ける。別々の Entity に付けた場合は対象外になる。
+雨宿りの範囲を決める Entity に `ColliderComponent` を付けて形を設定し、`Game::Gameplay::RainShelterVolume` を追加する。この部品がコライダーをトリガーにする。毛のある側は `ColliderComponent` と `FurCoatComponent` を同じ Entity に付ける。別々の Entity に付けた場合は対象外になる。1 つの Entity に付ける `FurCoatComponent` は 1 つだけとし、複数付けた場合の動作は定めていない。
 
 毛のある側のコライダーが有効な体積と一つでも重なっている間は、雨の当たり方が 0 になる。すべての体積から外れると 1 に戻る。`RainShelterVolume` が `SetRainExposure` でこの値を書き込むため、使う側が別に設定した値は上書きされる。屋根や樹冠の判定を加える場合は、その結果を体積による値とは別に持ち、小さい方を渡す。
 

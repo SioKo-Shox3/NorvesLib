@@ -9,6 +9,7 @@
 
 namespace NorvesLib::Core::Component
 {
+    /// 1 つの Entity に付ける FurCoatComponent は 1 つだけとする。複数付けた場合の動作は定めていない。
     class FurCoatComponent : public Component
     {
         REFLECTION_CLASS(FurCoatComponent, Component)

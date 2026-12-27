@@ -417,10 +417,15 @@ namespace Game::GameModes
         DrawSlot(*selected, material);
         if (auto* coat = FindActiveCoatForSkin(*selected))
         {
-            const auto rememberWetness = [this, coat]()
+            const auto rememberWetness = [this, coat, selected]()
             {
                 m_OriginalCoatWetness.try_emplace(coat->GetComponentId(),
-                    CoatWetness{coat->GetOwnerId(), coat->GetWetness(), coat->IsWetnessFrozen()});
+                    CoatWetness{
+                        .OwnerId = coat->GetOwnerId(),
+                        .SkinId = selected->GetComponentId(),
+                        .Wetness = coat->GetWetness(),
+                        .SkinWetness = selected->GetFurWetness(),
+                        .bFrozen = coat->IsWetnessFrozen()});
             };
             float wetness = coat->GetWetness();
             if (ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
@@ -623,7 +628,9 @@ namespace Game::GameModes
                 coat->SetWetnessFrozen(original.bFrozen);
                 if (auto* skin = owner->GetComponent<Skin>(); skin && FindActiveCoatForSkin(*skin) == coat)
                 {
-                    skin->SetFurWetness(coat->GetWetness());
+                    // 部品を有効に戻した直後は、次の Tick までスキンの濡れ度が未指定のことがある。
+                    skin->SetFurWetness(skin->GetComponentId() == original.SkinId
+                        ? original.SkinWetness : coat->GetWetness());
                 }
             }
         }
