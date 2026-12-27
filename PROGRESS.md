@@ -20959,3 +20959,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `SkinnedMeshComponent.{h,cpp}`・`SkinnedMeshTypes.h`・`SkinnedDrawCommands.cpp`（上の道を通すため）、`GhostPoseComponent.cpp`（残像に今の濡れ度を写す 1 行）。U3 以降で `GameApplicationHandler.{h,cpp}`（引数）と `Docs/Architecture/FurRendering.md` も変える。
   - スキンのインスタンスの値を構成の番号から外したので、濡れ度やディゾルブの閾値が急に変わると、間接光（RTGI）の追従が遅れることがある。
   - 要起票: 環境の状態の雨量（`EnvironmentState::RainIntensity`）を `FurCoatComponent::SetRainRate` へ渡す処理が、一覧のどのタスクにも無い。
+- U3 FurCoatComponent に濡れ度の状態と雨の入力を持たせ、毎 Tick 進めてスキンへ書く: 着地(直し 0 回)

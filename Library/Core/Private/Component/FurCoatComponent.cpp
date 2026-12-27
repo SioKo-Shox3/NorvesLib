@@ -1,4 +1,4 @@
-﻿// 固定ステップの前後またはフレーム全体の移動から加速度を求め、ばねで平滑にして毛の力に反映する。
+﻿// 持ち主の加速度に応じた毛の力と、雨量と雨の当たり方に応じた濡れ度を更新する。
 #include "Component/FurCoatComponent.h"
 
 #include "Component/SkinnedMeshComponent.h"
@@ -6,6 +6,7 @@
 #include "Logging/LogMacros.h"
 #include "Object/World.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace NorvesLib::Core::Component
@@ -72,6 +73,55 @@ namespace NorvesLib::Core::Component
         SetTickGroupMask(kFurCoatTickGroups);
         SetTickPriority(kTickPriority);
         SetTickEnabled(true);
+    }
+
+    void FurCoatComponent::SetRainRate(float rainRate)
+    {
+        if (std::isfinite(rainRate))
+        {
+            m_WetnessEnvironment.RainRate = std::clamp(rainRate, 0.0f, 1.0f);
+        }
+    }
+
+    float FurCoatComponent::GetRainRate() const
+    {
+        return m_WetnessEnvironment.RainRate;
+    }
+
+    void FurCoatComponent::SetRainExposure(float rainExposure)
+    {
+        if (std::isfinite(rainExposure))
+        {
+            m_WetnessEnvironment.RainExposure = std::clamp(rainExposure, 0.0f, 1.0f);
+        }
+    }
+
+    float FurCoatComponent::GetRainExposure() const
+    {
+        return m_WetnessEnvironment.RainExposure;
+    }
+
+    void FurCoatComponent::SetWetness(float wetness)
+    {
+        if (std::isfinite(wetness))
+        {
+            m_WetnessState.Wetness = std::clamp(wetness, 0.0f, 1.0f);
+        }
+    }
+
+    float FurCoatComponent::GetWetness() const
+    {
+        return static_cast<float>(m_WetnessState.Wetness);
+    }
+
+    void FurCoatComponent::SetWetnessFrozen(bool frozen)
+    {
+        m_bWetnessFrozen = frozen;
+    }
+
+    bool FurCoatComponent::IsWetnessFrozen() const
+    {
+        return m_bWetnessFrozen;
     }
 
     void FurCoatComponent::BeginPlay()
@@ -182,12 +232,20 @@ namespace NorvesLib::Core::Component
 
     void FurCoatComponent::TickFurCoat(float dt)
     {
+        // スキンの有無や毛の力の計算に関係なく進める。更新に失敗した場合は現在値を使う。
+        if (!m_bWetnessFrozen)
+        {
+            Rendering::AdvanceCoatWetness(m_WetnessState, dt, m_WetnessEnvironment);
+        }
+
         Entity* owner = GetOwner();
         auto* skin = FindSkin(owner);
         if (!skin)
         {
             return;
         }
+
+        skin->SetFurWetness(GetWetness());
 
         const Rendering::FurCoatDynamicsParams params
         {
@@ -230,18 +288,21 @@ namespace NorvesLib::Core::Component
         if (auto* skin = FindSkin(GetOwner()))
         {
             skin->SetFurForce(Math::Vector3::Zero);
+            skin->SetFurWetness(-1.0f);
         }
     }
 
     void FurCoatComponent::OnEcsRowDetaching()
     {
         ResetFurCoat();
+        m_WetnessEnvironment.RainExposure = 1.0f;
         Component::OnEcsRowDetaching();
     }
 
     void FurCoatComponent::OnRemovingFromOwnerOutsideWorld()
     {
         ResetFurCoat();
+        m_WetnessEnvironment.RainExposure = 1.0f;
         Component::OnRemovingFromOwnerOutsideWorld();
     }
 
@@ -260,6 +321,8 @@ namespace NorvesLib::Core::Component
     void FurCoatComponent::EndPlay()
     {
         ResetFurCoat();
+        m_WetnessState = {};
+        m_WetnessEnvironment.RainExposure = 1.0f;
         Component::EndPlay();
     }
 }

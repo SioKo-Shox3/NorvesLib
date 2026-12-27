@@ -1,7 +1,8 @@
-﻿// 持ち主の移動と重力から毛先の変位の比を求め、同じ Entity のスキンに渡す。
+﻿// 移動と重力から求めた毛の力と、雨で変わる濡れ度を同じ Entity のスキンに渡す。
 #pragma once
 
 #include "Component.h"
+#include "Rendering/CoatWetness.h"
 #include "Rendering/FurCoatDynamics.h"
 
 #include <cstdint>
@@ -25,6 +26,23 @@ namespace NorvesLib::Core::Component
         void EndPlay() override;
         void OnDisabled() override;
         void OnOwnerDeactivated() override;
+
+        // 雨と濡れ度の読み書きは GameThread で行う。有限の値は 0〜1 に収め、非有限の値は無視する。
+        /// 雨量は単位のない値で、既定は 0。
+        void SetRainRate(float rainRate);
+        float GetRainRate() const;
+
+        /// 雨の当たり方。0 で当たらず、既定の 1 ですべて当たる。
+        void SetRainExposure(float rainExposure);
+        float GetRainExposure() const;
+
+        /// 現在の濡れ度。既定は乾いた状態の 0。
+        void SetWetness(float wetness);
+        float GetWetness() const;
+
+        /// 固定中も毎 Tick 現在の濡れ度をスキンに渡す。解除するとその値から更新を再開する。
+        void SetWetnessFrozen(bool frozen);
+        bool IsWetnessFrozen() const;
 
         PROPERTY(float, Stiffness)
         PROPERTY(float, GravityScale)
@@ -57,6 +75,10 @@ namespace NorvesLib::Core::Component
         void TickFurCoat(float dt);
         bool SampleAcceleration(const Entity& owner, float dt, MotionHistory& next, Math::Vector3& outAcceleration) const;
         void ResetFurCoat();
+
+        Rendering::CoatWetnessState m_WetnessState;
+        Rendering::CoatWetnessEnvironment m_WetnessEnvironment;
+        bool m_bWetnessFrozen = false;
 
         MotionHistory m_Motion;
         Rendering::FurCoatDynamicsState m_Dynamics;
