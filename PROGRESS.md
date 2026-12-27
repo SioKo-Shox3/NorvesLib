@@ -21011,3 +21011,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が聴くときの見どころ: 反復 4 の記録から変わらない。
 - Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
 - Notes: 試験は決まりにより作っておらず、回してもいない。
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-193348 の反復 1。完了）
+
+- Done: 判断の結果（割合による拒否と失った重みの記録は、骨格 v0・v1 の `skeletal`・`model` だけに求める）に沿って、`TextureAssetSetSpec.md` と `AssetCookWorkflow.md` を読み直した。書き換え後の完了条件 (3)(5)(6) と食い違う文は無く、コードも文書も足していない。
+- Done: 統合ブランチを取り込んだ（`f2e02d540`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ:
+  - 取り込んだ後のソースで、タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0。`Game` はこのライブラリを使わないので、ビルドしていない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。縮約した cook の実際の出力とレポートの値は、コードとビルドで確かめただけで、cook を実行しての確認はしていない。
+- Next: ランナーの評価。
+- Notes: 限界: `animation` だけを cook したときは、元のモデルで失った重みが割合を超えていても止まらないことがあり、レポートにも出ない。同じモデルを骨格として cook すれば分かる。
