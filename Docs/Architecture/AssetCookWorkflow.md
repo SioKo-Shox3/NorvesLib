@@ -47,7 +47,7 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 - `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
 - `weight_sum_off` は重みの合計と 1 の差が許容差を超える頂点と、非有限の重みを含む頂点を数える。`zero_influence` は正の重みがない頂点を数える。両者は独立に判定するため、正の重みがない頂点は両方に含まれる。影響データがないときは両方 `null`。
 - `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
-- `lost_weight_sum` と `lost_weight_max` は影響の縮約で失った重みの合計と、1 頂点あたりの最大値を示す。骨格 v0・v1 の `cooked` の行には、実際の cook で入力をデコードした結果を記録する。予算超過で終わっても値は残る。asset-set の spec には縮約の方針を指定する欄がなく、現在は常に `Strict` で 5 本目以降の影響を持つ入力を拒否する。このため、骨格を cook した行では両方とも 0 になる。`skipped` の行や nvmesh の行では両方 `null`。
+- `lost_weight_sum` と `lost_weight_max` は縮約で失った重みの割合を頂点ごとに求めたときの合計と最大値を示す。骨格 v0・v1 の `cooked` の行に記録する値は、spec v2 の [`settings.skin.influences`](TextureAssetSetSpec.md#spec-v2-の-assetssettings) で決まる。`"reduce"` では実際の cook で求めた値が入り、既定の `"strict"`（`Strict`）では両方とも 0 になる。予算超過で終わっても値は残る。`skipped` の行と nvmesh の行では両方とも `null`。`animation` の行ではリターゲットで頂点を読んだ場合も `anomalies` 自体が `null` になる。
 
 `cook_report.json` の各行には `repair` 欄があり、今回の cook で静的メッシュを修復した結果を記録する。`skipped` の行、修復を指定していない行、対象外の種別では `null` になる。
 

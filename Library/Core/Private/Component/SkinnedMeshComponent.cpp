@@ -634,6 +634,22 @@ namespace NorvesLib::Core::Component
         return m_Opacity;
     }
 
+    void SkinnedMeshComponent::SetFurForce(const Math::Vector3& force)
+    {
+        const bool bFinite = std::isfinite(force.x) && std::isfinite(force.y) && std::isfinite(force.z);
+        const Math::Vector3 sanitized = bFinite ? force : Math::Vector3{};
+        if (m_FurForce != sanitized)
+        {
+            m_FurForce = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    const Math::Vector3& SkinnedMeshComponent::GetFurForce() const
+    {
+        return m_FurForce;
+    }
+
     Container::TSharedPtr<const Rendering::SkinnedMeshAssetLease> SkinnedMeshComponent::GetMaterialBindingLease() const
     {
         if (!m_SkeletalAsset || !m_SkeletalAsset->GetMesh() || !m_SkeletalAsset->GetMesh()->IsLoaded())
@@ -835,7 +851,8 @@ namespace NorvesLib::Core::Component
                 const Rendering::MaterialResourceData* data = materials->GetData(handle);
                 if (data != nullptr && data->Shading == Rendering::ShadingModel::Fur)
                 {
-                    outProxy.FurSlots.push_back(Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur});
+                    outProxy.FurSlots.push_back(
+                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce});
                 }
             }
         }

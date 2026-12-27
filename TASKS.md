@@ -7900,7 +7900,7 @@
 - notes: 照明は GBuffer しか読まないので、領域の表（材質の値）を照明から直には引けない。領域ごとのハイライトの違いは Fur の FS が領域の表から粗さを書き、照明が粗さから Kajiya-Kay の指数を決める形で運ぶ（G6-S8 の割り当てのまま、GBuffer の枠を増やさない）。ずらしの量と透過の指数は照明の定数で、既定は仮（ゲームの数値・演出で企画が決めていないものはデータで差し替えられる形にする）。照明の UBO を広げるときは割り当て表 `Docs/Architecture/GpuLayoutRegistry.md` を更新する。全画素の分岐を足しても、ID は Normal を読む既存の texture() の 4 成分目なので読みは増えない（ロードマップ 1375 行）。ニューラル BRDF の分岐は G5-GR26-LIGHTING-MODELS が ID ≠ 0 で解析の式へ落とすのをそのまま使う。パストレーサーと RT にはスキンが入らない（GR104）ので、毛はそれらの対象外。止める条件: Fur の材質の無い golden 4 本が 1 画素でも変わったら完了にしない（ロードマップ 1511 行）。試験を足す理由: 毛の向きの復元の誤り（極での基底の跳び・角の符号）や SSR の飛ばし漏れは、毛のハイライトが少しずれるかノイズが出るだけで、撮影 1 枚やログでは区別できず、黙って起きる。危険地帯（ライティング・GBuffer）なので評価者を通す。撮影での目視（近景の毛先・逆光の縁・層の縞）は G6-GR34-FUR-CHECK。ロードマップ 1371〜1375・1472〜1473・1506 行、要件 `#### GR34`。
 
 ## G6-GR34-COAT-SCENE: 毛の力（重力の垂れ・体の動きの慣性・風）を作る FurCoatComponent と、合成のファントムと四足を置いたファーの調整の場面（--fur-debug）を足す
-- status: todo
+- status: done
 - after: G6-GR34-SHELL-PASS, G6-GR91-FUR-MATERIAL-ASSET, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM
 - gr: GR34
 - needs-gr: GR46
@@ -8711,7 +8711,7 @@
 - notes: 段階をまたぐ注意 4405・4486 行のとおり、風は G7-S1 で決めた GR46 の CPU の評価関数(G5-GR46-WIND-FIELD の `Library/Core/Public/Rendering/Wind.h` の `EvaluateWind`)を呼び、`WindField::SampleWind` は使わない。気象の正本は G7-GR49-ENV-SYSTEM の `Library/Core/Public/Environment/EnvironmentState.h`、濡れは G7 の GR53。地表は G5-GR38-HEIGHTFIELD-QUERY の `TerrainSystem::SampleGround` の `GroundSample.SurfaceId`(層 → 表面の名前の表は地形の材質の記述)、草は G5-GR42-GRASS-FIELD-CORE の `Sample(x,z)` の `GrassSample.Density`、接地は G3-GR11-FOOT-CONTACT-SOURCE の `Foot.<LF|RF|LH|RH>.Down`、Animator の出来事は `AnimatorComponent::OnEvent`(`AnimatorComponent.h:61`)。G13 の GR115(表面の照会 `SceneQuery::QuerySurface`。`G13-GR115-*`)は多くの前提を待つので、ここでは `ISurfaceQuery` に GR38 だけを包ませ、GR115 の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE で行う(seam の型は変えない)。特定の場面には付けず、Component とデータの受け口だけを作る。`Game/GameApplicationHandler.cpp` は共有のファイルなので差分を小さくし、起動の流れと各シーンの見た目を変えない(音だけ)。試験を足す前に `Docs/Testing.md` の 3 点を書く。起動しての確かめは G16-GR75-AMBIENCE-CHECK。
 
 ## G16-AUDIO-SMOKE-MODES: 音の起動の確かめに使う Game の `--audio-smoke` のモード(定位・ストリーム・環境音)と台本のモードを足す(この項目では起動しない)
-- status: todo
+- status: done
 - after: G16-GR74-SOUND-STREAM-WIRE, G16-GR75-REAL-INPUTS, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR73, GR74, GR75
 - needs-gr: GR72
@@ -11661,10 +11661,10 @@ TASK にした理由（判断の根拠）:
 - notes: 元のタスクの done-when (4)「1 回の読み込みのハッシュは最大 1 回」の取りこぼしで、評価者の 2 回目の差し戻しの指摘 4 と同じ件。元のタスクの paths に `Library/Core/Private/Resource` が無く、そこでは直せない。コードを読んで確かめた事実（起動はしていない）: `IsPackageVerified()` は元のタスクのブランチ `task/G12-GR111-PACKAGE-READ` にだけあり、分割リグの解析は `result.Blob.GetSpan()` のバイト列だけを受け取るので、印が届かない。`LoadRigSplitForPublication` から骨格を読むと、パッケージの層とは別に、`FullBlobHash`・`ReadEnvelope`・`ContentHash` で計 3 回、中身のほぼ全体をハッシュする。メッシュも同じ 3 回、クリップは `FullBlobHash` と本体の 2 回に、圧縮があればその分が加わる。検証の方針を見ずに計算するので、Release でも 0 回にならない。`RigBytesHash` とパッケージの `ComputeAssetPackagePayloadHash` はどちらも同じ定数の FNV-1a 64 で、`RigSplitPublicationIdentity.cpp:511-519` が今も両者の一致を求めているので、索引の値で置き換えても `ContentHash` の意味は変わらない。行番号は統合ブランチのもの。元のタスクの直しに分割リグの分が既に入っていたら、(1)〜(5) を満たすかを確かめ、足りない所だけを直す。資産の読み込みの危険地帯なので評価者を通す。やらないこと: 試験の追加、NVSKEL v1 の形式の変更、ほかの資産の種別の解析。
 
 ## G2-GR96-MODEL-ANALYSIS-P2: asset-set の spec の `settings` で、骨格の影響を 4 本へ縮約する指定と、警告・拒否の割合を資産ごとに書けるようにする
-- status: todo
+- status: done
 - after: G2-GR96-MODEL-ANALYSIS
 - gr: GR96
-- done-when: (1) spec v2 の `assets[]` の要素に、任意の欄 `settings` を足す。中に置けるのは `skin` だけで、`skin` に置けるのは `influences`（`"strict"` か `"reduce"`）・`warn_dropped_weight`・`fail_dropped_weight`（0〜1 の数）だけにする。(2) `settings.skin` を受けるのは、骨格の形式（`nvskel.`）で cook する `skeletal`・`model` と、`animation` の資産だけにする。次のどれかに当たれば、cook を始める前に資産の添字と欄の名前を付けて拒否する: 対象外の種別、未知のキー、キーの重複、型違い、有限でない数、範囲の外、警告の割合が拒否の割合より大きい、`influences` が `"reduce"` でないのに割合を書いた。割合の既定値と範囲は単体 cook と同じで、値の組み合わせの検査は `IsValidSkeletalGltfDecodeOptions` を使い、規則を写さない。(3) `TextureAssetSetCook.cpp` が、読んだ設定を資産ごとの `SingleAssetCookRequest::SkeletalDecode` に入れる。これで `JOINTS_1`・`WEIGHTS_1` を持つ glTF を、骨格 v0・骨格 v1・クリップのどれでも縮約して cook でき、拒否の割合を超えた頂点があれば今の単体 cook と同じエラーで失敗する。(4) `settings` を書かない資産は今と同じ `Strict` のままで、cook の出力・増分判定の鍵・manifest は変わらない。`CookerRevisions.h` の版は上げない。`influences` か割合だけを変えたときは、その資産が増分判定で cook し直しになる。(5) 縮約して cook した行の `cook_report.json` の `lost_weight_sum`・`lost_weight_max` に、実際の cook の結果の値が出る。(6) `Docs/Architecture/TextureAssetSetSpec.md` に欄・既定値・拒否の条件と JSON の例を書き、`Docs/Architecture/AssetCookWorkflow.md` の「spec には縮約の方針を指定する欄がなく、常に `Strict`」という説明を今の動きに直す。(7) `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は足さず、アプリは起動しない。
+- done-when: (1) spec v2 の `assets[]` の要素に、任意の欄 `settings` を足す。中に置けるのは `skin` だけで、`skin` に置けるのは `influences`（`"strict"` か `"reduce"`）・`warn_dropped_weight`・`fail_dropped_weight`（0〜1 の数）だけにする。(2) `settings.skin` を受けるのは、骨格の形式（`nvskel.`）で cook する `skeletal`・`model` と、`animation` の資産だけにする。次のどれかに当たれば、cook を始める前に資産の添字と欄の名前を付けて拒否する: 対象外の種別、未知のキー、キーの重複、型違い、有限でない数、範囲の外、警告の割合が拒否の割合より大きい、`influences` が `"reduce"` でないのに割合を書いた。割合の既定値と範囲は単体 cook と同じで、値の組み合わせの検査は `IsValidSkeletalGltfDecodeOptions` を使い、規則を写さない。(3) `TextureAssetSetCook.cpp` が、読んだ設定を資産ごとの `SingleAssetCookRequest::SkeletalDecode` に入れる。これで `JOINTS_1`・`WEIGHTS_1` を持つ glTF を、骨格 v0・骨格 v1 の `skeletal`・`model` では縮約して cook でき、拒否の割合を超えた頂点があれば今の単体 cook と同じエラーで失敗する。`animation` は同じ glTF と縮約の指定を受けて cook できればよい。頂点を読むかどうかは今のクリップの cook の動きのままとし、頂点を読まない cook に割合の警告と拒否は求めない。(4) `settings` を書かない資産は今と同じ `Strict` のままで、cook の出力・増分判定の鍵・manifest は変わらない。`CookerRevisions.h` の版は上げない。`influences` か割合だけを変えたときは、その資産が増分判定で cook し直しになる。(5) 縮約して cook した骨格 v0・v1 の `skeletal`・`model` の行の `cook_report.json` の `lost_weight_sum`・`lost_weight_max` に、実際の cook の結果の値が出る。`animation` の行は、別の骨格への移し替えで頂点を読んで縮約した場合も含めて、`anomalies` が `null` のままでよい。(6) `Docs/Architecture/TextureAssetSetSpec.md` に欄・既定値・拒否の条件と JSON の例、および `animation` で割合の検査が働く場合と働かない場合を書き、`Docs/Architecture/AssetCookWorkflow.md` の「spec には縮約の方針を指定する欄がなく、常に `Strict`」という説明を今の動きに直す。(7) `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は足さず、アプリは起動しない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/TextureAssetSetSpec.h, Tools/AssetCook/TextureAssetSetSpec.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, Docs/Architecture/TextureAssetSetSpec.md, Docs/Architecture/AssetCookWorkflow.md
@@ -11703,7 +11703,7 @@ TASK にした理由（判断の根拠）:
 - notes: 4 つの提案は同じ不具合。記録は `/home/kawamon/.slots/NorvesLib-1/.harness/runs/20261227-141236/wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13（2505〜2586 行）。`Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・`--manifest`・`--entry` で続けて cook すると、2 回とも終了コード 0 になる。manifest の 2 行が同じ `sample.nvpkg` を指し、1 本目の行の `cooked_hash`（2de72f51df28e88f）は、2 本目で上書きされた中身と合わない。コードを読んで確かめた事実: 既存の manifest に行を足す `BuildMergedManifestJson` は、`SingleAssetCook.cpp` の `CookAudioAsset`・`CookWorldAsset`・`CookGrassFieldAsset`・`CookScatterAsset`・`CookEmbeddedModelAssets` と、`NavCooker.cpp` のナビの cook から呼ばれる。このうち残す行の package との重なりを調べるのは `CookEmbeddedModelAssets` だけ（`SingleAssetCook.cpp:635-663`）で、比べ方はこれに倣える。動画は `PrepareCookOutputPlan` に既存の manifest を渡して断っている。この関数は出力先を ASCII のパスに限るので、音声と world には使わない（今通る非 ASCII のフォルダへの出力が失敗するようになる）。raw・texture・画像を内蔵しない NVMESH v0・骨格 v0 の単体の cook は、manifest を 1 件だけの内容で書き直すので、2 行が同じ package を指す状態にはならず、対象に含めない。`Scripts/CookAssets.ps1` は項目ごとに一時の manifest を消してから cook するので、この検査には掛からない。`AssetCookOutput.cpp` は同じ台本の地形の印の元に入っているため、変更の後の最初の実行で地形の項目が焼き直しになる（ソースを変えたときの決まりどおりの動き）。
 
 ## G16-GR95-IMPORT-SETTINGS-P1: 音の取り込み設定で `gain_db` に `-0` を書いても、`0` と同じバイト列の NVAUD v1 を出す
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/AudioCooker.cpp` の `CookWaveToNvaudV1` が、float に変換した後のゲインが 0 と等しいとき（`-0.0` を含む）は `+0.0f` に直してから、ヘッダの `GainDb` へ書く。同じ WAV で `audio.gain_db` だけを `0`・`0.0`・`-0`・`-0.0` に変えたとき、`source_hash` に加えて、ヘッダの `GainDb` のビット列（`0x00000000`）、NVAUD の全バイト、`cooked_hash`、`AUDIO_COOK` の行の `gain_db` の表示も同じになることを、コードを追って確かめ `PROGRESS.md` に書く。(2) 0 以外の `gain_db` と、`gain_db` を省いたときの出力のバイト列は変えない。`source_hash` の計算（`ImportSettings.cpp` の正規化）も変えない。(3) 出力のバイト列が変わる入力があるので、`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手した時点の値から 1 上げる。(4) `Docs/Architecture/NVAUDv1.md` の `GainDb` の書き出しの説明に、`-0` を `+0` にそろえて書くことを足す。(5) Debug の `AssetCook` のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - paths: Tools/AssetCook/AudioCooker.cpp, Tools/AssetCook/CookerRevisions.h, Docs/Architecture/NVAUDv1.md, TASKS.md, PROGRESS.md
@@ -11751,3 +11751,28 @@ TASK にした理由（判断の根拠）:
 - from: G17-GR97-MANIFEST
 - notes: コードを読んで確かめた（実行はしていない）。`CookManagedUpdate.cpp:651-660` と `CookManagedBootstrap.cpp:586-595` は、公開の途中で失敗すると `NeedsRecovery` か `CommittedButError` を返し、`CookImpl` はそれをそのまま返す。しかし `CookTextureAssetSetWithOutcome` は `WriteCookBatchReport` が失敗すると、予算超過以外の失敗をすべて `Result::Error` に替える（統合ブランチでは 608 行）。G17-GR97-MANIFEST のブランチの版も、理由の文字列は両方残すが、最後の行で同じく `Error` に替えている。そのため CLI は `default` の分岐に入り、案内が出ない。`StorePublishedButError` と `CommittedButError` の案内も同じ原因で消えるので、一緒に直す。
   `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
+
+## G2-GR96-MODEL-ANALYSIS-P2-P1: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set:` を 1 行に 1 回だけ出す
+- status: todo
+- done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `reject` が、渡された理由の先頭に既に `texture_asset_set: ` があるときは接頭辞を足さず、無いときだけ足す。有効な spec v2 の 1 件目の資産の `kind` を未知の値に変えたとき、標準エラーの行が `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` の形になる。(2) `Tools/AssetCook/TextureAssetSetCook.cpp` で、接頭辞の付いた理由を別の文に入れ直す 2 か所も重ねない。generators の実行に失敗したときの `error = "texture_asset_set: "` と `runError` の連結と、`CollectMaterialTextures` の「元画像のパスが不正です」の後ろに付ける理由の 2 つ。どちらも、理由の先頭に接頭辞があればそれを除いてからつなぐ。(3) 接頭辞の重なり以外は変えない。接頭辞の無い理由（引数の誤り、`cook_managed_store: ...` など）の表示、理由の本文、終了コード、`--recover` の案内、予算超過の表示は今のまま。`cook_report.json` と `cook_report.md` のエラーも、(2) の 2 か所で重なりが消えるほかは今のまま。(4) `reject` に渡る理由の出どころ（`Fail`・`InvalidSpecField`・`ResolveTextureCliPath`・`TextureAssetSetOutput.cpp`・generators・材質の参照先）をコードで追い、どの行でも `texture_asset_set:` が 1 回だけになることを確かめ、`PROGRESS.md` に書く。(5) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TextureAssetSetCli.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G2-GR96-MODEL-ANALYSIS-P2
+- notes: コードを読んで確かめた（実行はしていない）。`TextureAssetSetCli.cpp:44-49` の `reject` は、理由に必ず `texture_asset_set: ` を付ける。一方 `TextureAssetSetCook.cpp` の `Fail`（33 行）と `InvalidSpecField`（252 行）も同じ接頭辞を付けた理由を返すので、`kind` の誤りに限らず、spec の欄の誤り・JSON の構文の誤り・パスの誤りのすべてで二重になる。generators のパスの解決で `ResolveTextureCliPath` が失敗すると、`TextureAssetSetCook.cpp:461` がもう 1 回足すので三重になる。材質が参照する元画像のパスが `C:foo.png` のような形のときは、文の途中にもう 1 回出る。`Docs/Architecture/TextureAssetSetSpec.md` は接頭辞が 1 回の表示を例に書いているので、文書は直さなくてよい。この表示を読み取っているスクリプトは無い。`G17-GR97-COOK-INPUT-P1` と `G17-GR97-MANIFEST-P1` は同じファイルの別の不具合（レポートを保存できなかったときの案内）を直すタスクで、重複ではない。試験は作らない・回さない。
+
+## G17-GR81-COOK-ENTRY-P1: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<ソース>.import.json`）だけを変えたときも、そのモデルを焼き直すようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の models の処理で、`generate` を持たない項目について、`source_path` の全名に `.import.json` を付けたファイル（例: `Dog.glb` なら `Dog.glb.import.json`）があれば、そのパスを変更の検出に使う並び（`$stampTexts`）の最後、`extra_sources` の後ろに足す。これで取り込み設定を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでそのモデルが焼き直される。`-CheckStamps` でも `stale` と出る。
+  (2) 取り込み設定が無い項目では、空の要素も含めて何も足さない。印の元の文字列は今と同じままにし、既存のモデルを焼き直させない。`-SourceTexts` は変えず、取り込み設定が無いことを `COOK_ASSETS missing=` に数えない。
+  (3) `generate` を持つ項目（起動画面の球・地形の区画）と、textures・worlds の印は変えない。AssetCook はこれらの項目で取り込み設定を読まない。
+  (4) スクリプトの冒頭の「差分クック」の説明に、モデルの隣の取り込み設定も印に含むことを書く。
+  (5) (1)〜(3) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。AssetCook の Debug のビルドが通る。確かめの台本・試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR81-COOK-ENTRY
+- notes: コードを読んで確かめた（実行はしていない）。models の処理（927〜934 行）が印に入れるのは `source_path` と `extra_sources` だけ。`Invoke-CookEntry` は印が同じなら AssetCook を呼ばずに前回の結果を返す（642〜665 行）。一方、AssetCook は `generate` の無いモデルで、隣の `<ソース>.import.json` を自動で読む（`Library/Core/Private/Resource/ImportSettingsFile.cpp:31-36`、`Tools/AssetCook/MeshCooker.cpp:2342-2356`）。そのため、設定だけを変えると古い結果が黙って使われ、エラーも出ない。`repair`・`lod` など、どの節でも同じ。
+  今のリポジトリに `.import.json` は 1 つも無いので、この直しで焼き直しになる既存の資産は無い。ファイルの有無は `Resolve-RepoPath` で解いたパスを `Test-Path -LiteralPath … -PathType Leaf` で見ればよい。同名のフォルダやリンク切れなどの特殊な形は、完了の条件に含めない。`extra_sources` に同じファイルが既に書かれていて印に 2 回入っても問題ない。
+  G17-GR81-COOK-ENTRY のブランチも同じスクリプトを変えているが、場所が違う（702 行付近の、焼いた後のマニフェストの照合）ので、その完了は待たなくてよい。その部分には触れない。`Docs/Architecture/ImportSettings.md` と `AssetCookWorkflow.md` はそのブランチが書き換えているので、説明はスクリプトの冒頭だけに書く。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。

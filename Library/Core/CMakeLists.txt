@@ -417,6 +417,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurGBufferEncoding.cpp
     Private/Rendering/FurMaterialGpu.cpp
     Private/Rendering/FurMaterialAsset.cpp
+    Private/Rendering/FurCoatDynamics.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -640,6 +641,7 @@ set(PRIVATE_SOURCES
     Private/Component/WitherSourceComponent.cpp
     Private/Component/FootSplashComponent.cpp
     Private/Component/GroundContactComponent.cpp
+    Private/Component/FurCoatComponent.cpp
     Private/Component/ParticleEmitterComponent.cpp
     Private/Component/MegaGeometryScatterComponent.cpp
     Private/Component/LightComponent.cpp
@@ -974,6 +976,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
     Public/Rendering/FurMaterialAsset.h
+    Public/Rendering/FurCoatDynamics.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h
@@ -1197,6 +1200,7 @@ set(PUBLIC_HEADERS
     Public/Component/WitherSourceComponent.h
     Public/Component/FootSplashComponent.h
     Public/Component/GroundContactComponent.h
+    Public/Component/FurCoatComponent.h
     Public/Component/ParticleEmitterComponent.h
     Public/Component/MegaGeometryScatterComponent.h
     Public/Component/LightComponent.h

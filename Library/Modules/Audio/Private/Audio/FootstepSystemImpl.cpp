@@ -2,6 +2,7 @@
 #include "Audio/FootstepSystemImpl.h"
 
 #include "Audio/SoundSystem.h"
+#include "Debug/DebugConfig.h"
 #include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 
@@ -20,6 +21,17 @@ namespace NorvesLib::Modules::Audio::Private
         constexpr StringView DefaultName("default");
         constexpr size_t kMaxFallbackNames = 8;
         constexpr uint32_t kRefusalLimit = 3;
+
+        void WriteFootstepKey(Core::Container::String& key, StringView gait, StringView surface)
+        {
+            constexpr StringView prefix("footstep.");
+            key.clear();
+            key.reserve(prefix.size() + gait.size() + 1 + surface.size());
+            key.append(prefix.data(), prefix.size());
+            key.append(gait.data(), gait.size());
+            key += '.';
+            key.append(surface.data(), surface.size());
+        }
 
         size_t RandomIndex(Random::Generator& generator, size_t last)
         {
@@ -329,10 +341,7 @@ namespace NorvesLib::Modules::Audio::Private
     {
         ++m_Diagnostics.UnresolvedCount;
         auto& key = m_Diagnostics.LastUnresolvedKey;
-        key = "footstep.";
-        key.append(gait.data(), gait.size());
-        key += '.';
-        key.append(surface.data(), surface.size());
+        WriteFootstepKey(key, gait, surface);
         if (m_WarnedKeys.insert(Core::IdentityHash(key.data(), key.size())).second)
         {
             LOG_WARNING_F("FOOTSTEP_UNRESOLVED key=%s 地表と歩様に対応する足音がありません", key.c_str());
@@ -342,6 +351,10 @@ namespace NorvesLib::Modules::Audio::Private
     AudioResult FootstepSystemImpl::SubmitFootfall(const FootfallEvent& event)
     {
         ++m_Diagnostics.SubmittedCount;
+#if NORVES_ENABLE_STATS
+        m_Diagnostics.LastRequestedKey.clear();
+        m_Diagnostics.LastResolvedKey.clear();
+#endif
         if (!m_bHasActive)
         {
             ++m_Diagnostics.DroppedNoDefinitionCount;
@@ -389,6 +402,13 @@ namespace NorvesLib::Modules::Audio::Private
             surfaces[surfaceCount++] = DefaultName;
         }
         const uint32_t index = ResolveEntry(gait, {surfaces, surfaceCount});
+#if NORVES_ENABLE_STATS
+        WriteFootstepKey(m_Diagnostics.LastRequestedKey, gait, surface);
+        if (index != UINT32_MAX)
+        {
+            m_Diagnostics.LastResolvedKey = m_Active.Entries[index].Key;
+        }
+#endif
         if (index == UINT32_MAX)
         {
             RecordUnresolved(gait, surface);
