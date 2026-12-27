@@ -22,10 +22,8 @@ namespace NorvesLib::Core::Rendering
         using Slot = Asset::FurMaterialTextureSlot;
         using State = FurMaterialAssetState;
 
-#if NORVES_ENABLE_LOGGING
         constexpr const char* SlotNames[] = {"albedo", "normal", "length", "flow", "densityClump", "region"};
         static_assert(sizeof(SlotNames) / sizeof(SlotNames[0]) == Asset::FurMaterialTextureSlotCount);
-#endif
     }
 
     struct FurMaterialAsset::SharedState
@@ -169,10 +167,12 @@ namespace NorvesLib::Core::Rendering
             }
             if (!handle.IsValid())
             {
-                NORVES_LOG_WARNING("FurMaterialAsset", "テクスチャを読み込めないため、この枠を無効にします。slot=%s path=%s",
-                                   SlotNames[index], Desc.Textures[index].LogicalPath.c_str());
+                Fail(Container::AnsiString("参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。slot=") +
+                     SlotNames[index] + " path=" + Desc.Textures[index].LogicalPath);
+                NORVES_LOG_WARNING("FurMaterialAsset", "%s", Error.c_str());
+                return;
             }
-            else if (static_cast<Slot>(index) == Slot::Normal)
+            if (static_cast<Slot>(index) == Slot::Normal)
             {
                 const auto* normal = Resources->Textures().GetRHITexture(handle);
                 bNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
@@ -265,8 +265,8 @@ namespace NorvesLib::Core::Rendering
                     }
                 },
                 encoding);
-            // 戻り値 0 は即時完了か受付拒否。コールバックが来なかったときだけ失敗として数える。
-            if (request == 0 && state->Pending == pendingBefore)
+            // 戻り値 0 は即時完了か受付拒否。状態も残りの件数も変わらなければ受付拒否と判断する。
+            if (request == 0 && state->Status == State::Loading && state->Pending == pendingBefore)
             {
                 state->FinishTexture(i, TextureHandle::Invalid());
             }

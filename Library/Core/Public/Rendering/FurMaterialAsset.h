@@ -29,7 +29,9 @@ namespace NorvesLib::Core::Rendering
         FurMaterialAsset(const FurMaterialAsset&) = delete;
         FurMaterialAsset& operator=(const FurMaterialAsset&) = delete;
 
-        // 読み込みを受け付けたら true。即座に完了する場合もある。再読み込みでは同じ材質を更新する。
+        // 読み込みを受け付けたら true。同期的に失敗した場合は false を返す。
+        // 参照したマップを 1 枚でも読めなければ Failed になり、材質を作成せず、既存の材質も変更しない。
+        // 同じ RenderResources で再読み込みに成功すると、同じ材質を更新する。
         bool Load(RenderResources& resources, const Container::TSharedPtr<const Asset::AssetSystem>& assets,
                   Container::AnsiStringView logicalPath);
         // 材質を解放し、後から届くテクスチャの読み込み結果を無視する。
