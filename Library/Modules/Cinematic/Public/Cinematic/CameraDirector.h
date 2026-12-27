@@ -76,7 +76,14 @@ namespace NorvesLib::Modules::Cinematic
         /// 現在の連番を返す。連番を使わないときは 0。
         [[nodiscard]] uint64_t GetSequenceFrame() const { return m_SequenceFrame; }
 
-        /// フレームの最後に一度呼ぶ。通常再生で入力も遷移もないフレームでは、描画側の主カメラにレイヤーの適用・解除だけを反映する。
+        /// GameThread 専用。次の Commit または即時提出から、描画用の写しに正規化デバイス座標で
+        /// 投影のずれを設定し、TAA を使わないように FXAA を指定する。同じ連番でも毎回反映する。
+        void SetAccumulationSample(float projectionJitterNdcX, float projectionJitterNdcY);
+        /// GameThread 専用。次の Commit または即時提出でずれを 0 にし、元のアンチエイリアス方式に戻す。
+        /// Reset でも解除する。新しい入力がなくても、次の Commit で主カメラに反映する。
+        void ClearAccumulationSample();
+
+        /// フレームの最後に一度呼ぶ。通常再生で入力も遷移もなければ、主カメラにレイヤーと試料の指定・解除を反映する。
         /// 連番中はレイヤーの遷移もカメラと同じ時間で進め、同じ番号の間は進めない。
         /// 同じフレームに SubmitGameCamera を複数回呼んだ場合は最後の提出だけを取り込み、上書きされた提出は数えない。
         /// SubmitGameCameraImmediate で即時に書いた入力はその時点で取り込み、同じ入力を Commit で二度数えない。
@@ -110,21 +117,36 @@ namespace NorvesLib::Modules::Cinematic
             bool bFromGameCamera = false;
         };
 
+        struct AppliedSample
+        {
+            uint64_t MainCameraId = 0;
+            uint64_t SourceCameraId = 0;
+            float JitterNdcX = 0.0f;
+            float JitterNdcY = 0.0f;
+            Core::Rendering::CameraAntiAliasingMode InputAntiAliasing = Core::Rendering::CameraAntiAliasingMode::FXAA;
+        };
+
+        /// 描画用の主カメラを読み戻したときだけ、前の試料の指定を取り除く。
+        bool RestoreAppliedSample(Core::Rendering::CameraProxy& camera) const;
+        /// 描画用の写しに試料の指定を反映し、書き込んだ主カメラの登録 ID を返す。
+        uint64_t PublishCamera(Core::Rendering::CameraProxy& camera, Core::Rendering::RenderWorld& renderWorld);
         void SyncShotOverride(const BlendSpec& spec, bool bExplicitSwitch);
         /// Director が最後に書いた有効な PostProcess が同じ入力元で据え置かれているかを返す。
         /// 控えた入力元の ID と提出時の SourceCameraId がともに 0 のときだけ、
         /// CameraId が主カメラの登録 ID と一致する再提出も同じ入力元とみなす。
         bool IsHeldPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post) const;
-        /// 受け取ったカメラの PostProcess が据え置きなら、控えた入力に戻す。
+        /// 描画用の試料の指定を取り除き、PostProcess が据え置きなら控えた入力に戻す。
         /// そのとき、控えた入力元の ID が 0 なら、主カメラの登録 ID を入力元として
         /// 控え直さないように CameraId も 0 に戻す。
         /// SubmitGameCamera・PushShot・UpdateShot はカメラを保存する前に必ずこの関数を呼ぶ。
-        void RestoreHeldInputPost(Core::Rendering::CameraProxy& camera) const;
+        void RestoreCameraInput(Core::Rendering::CameraProxy& camera) const;
         /// 据え置きなら true を返す。それ以外は 2 つの ID から入力元を決め、
         /// 入力元の ID と PostProcess を控え直して、主カメラの登録 ID の控えを消す。
         bool CaptureInputPost(uint64_t sourceCameraId, uint64_t cameraId, const Core::Rendering::PostProcessSettings& post);
         /// 主カメラに書き込み、提出された PostProcess が据え置きだったかを返す。
         bool WriteCamera(Core::Rendering::CameraProxy camera, Core::Rendering::RenderWorld& renderWorld);
+        /// 主カメラの PostProcess を変更する必要がなければ nullptr を返す。
+        const Core::Rendering::PostProcessSettings* ResolveMainCameraPost(const Core::Rendering::CameraProxy& current);
         void ApplyLayersToMainCamera(Core::Rendering::RenderWorld& renderWorld);
         void ConsumeInputCutSerial(uint32_t input);
         void BeginTransition(const BlendSpec& spec, bool bFromPassThrough = false);
@@ -151,6 +173,11 @@ namespace NorvesLib::Modules::Cinematic
         uint64_t m_SequenceFrame = 0;
         uint64_t m_LastCommittedSequenceFrame = 0;
         float m_SequenceFrameDurationSeconds = 0.0f;
+        float m_SampleJitterNdcX = 0.0f;
+        float m_SampleJitterNdcY = 0.0f;
+        bool m_bAccumulationSampleEnabled = false;
+        /// 次の試料の指定や解除の後も、主カメラには直前に書いた試料が残る。
+        AppliedSample m_AppliedSample;
         uint32_t m_CutSerial = 0;
         uint32_t m_PendingCutCount = 0;
         uint32_t m_LastInputCutSerial = 0;
