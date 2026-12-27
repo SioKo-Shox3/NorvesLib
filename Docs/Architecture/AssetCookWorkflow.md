@@ -581,6 +581,9 @@ AssetCook は取り込み時の変換を適用し、`repair` の指定があれ�
 {"kind": "collision", "format": "nvcol.v0.shapes", "entry_type": "Col0"}
 ```
 
+`Scripts/CookAssets.ps1` が読む一覧（`textures`・`models`・`worlds`）では、`package_name` の末尾に `.collision.nvpkg` と `.img<番号>.nvpkg` は使えません。
+これらはモデルから自動で作る衝突形状と埋め込み画像のパッケージに使うため、`collision` 節の有無にかかわらず、その項目を焼く前に処理が止まります。
+
 #### 設定を変えて再度 cook する
 
 静的モデルの単体 cook で `--skip-if-unchanged` を付けると、モデルと衝突形状を別々に判定します。既存の sidecar で `collision` だけを変更した場合は衝突形状だけを作り直します。衝突形状を無効にすると、マニフェストから古い行を取り除きます。パッケージのファイルは残ります。

@@ -541,6 +541,12 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
+    # モデルから自動で作るパッケージと出力先が重なるのを防ぐ。
+    if ([regex]::IsMatch($CookedPackage.TrimEnd([char[]]'. '), '\.(collision|img[0-9]+)\.nvpkg$',
+            [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) {
+        throw "論理パス「$LogicalPath」のパッケージ名「$CookedPackage」は一覧の package_name には使えません。この末尾はモデルから自動で作るパッケージに使います。"
+    }
+
     $script:LastCookEntryMissingUntargeted = $false
     # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
