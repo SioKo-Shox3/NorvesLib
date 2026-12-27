@@ -34,15 +34,19 @@ namespace NorvesLib::Tools::AssetCook
     };
     enum class ArmImageStatus : uint8_t
     {
-        Success, InvalidImage, InvalidPolicy, IncompatibleDimensions, InvalidOutput, OverlappingStorage
+        Success, InvalidImage, InvalidPolicy, OutputLimit, InvalidOutput, OverlappingStorage
     };
-    // Presentなら密なWidth*Height*4 bytes必須。省略textureはglTFの白sampleを使い、実測とは区別する。
-    // factorsはAO strength/roughnessFactor/metallicFactor。呼出中の入力変更禁止。
-    // textureとして残るAOとMRだけ同寸法が必要。定数化後に使わない画像の寸法差は許す。
+    // Present が真なら、画像は隙間なく並んだ Width × Height × 4 バイトの RGBA8 とする。
+    // 画像がなければ glTF の既定値である白を使い、元画像がある場合と区別する。
+    // factors は順に AO の強さ、粗さの係数、金属度の係数。呼び出し中は入力を変更しない。
+    // 元画像のヒストグラムで判定し、テクスチャとして残る画像の最大の幅と高さを出力に使う。
+    // 出力のバイト数が上限を超えた場合は OutputLimit を返し、out は変更しない。
     [[nodiscard]] ArmImageStatus AnalyzeArmImages(const ArmImageInputs& images,
         const Core::AssetImport::ArmImportPolicy& policy, const double (&factors)[3], ArmImagePlan& out) noexcept;
-    // 再解析で全入力/出力を検証してから書く。失敗時はpixelsとplanを保持。余剰末尾は非変更。
-    // 入力・出力・planの重複は禁止。alphaはactive MR、なければactive AOの元値を保持する（glTF ARMでは未使用）。
+    // 入力、pixels、out の領域は互いに重ねない。再解析と検証を終えてから書き込む。
+    // 失敗時は pixels と out を変更しない。成功時も pixels の余った末尾は変更しない。
+    // 出力画素の中心に最も近い元画素を選ぶ。アルファは金属度・粗さの画像から取り、
+    // その画像を使わない場合は AO の画像から取る。
     [[nodiscard]] ArmImageStatus BakeArmImages(const ArmImageInputs& images,
         const Core::AssetImport::ArmImportPolicy& policy, const double (&factors)[3],
         Core::Container::Span<uint8_t> pixels, ArmImagePlan& out) noexcept;

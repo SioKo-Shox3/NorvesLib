@@ -35,6 +35,19 @@ namespace NorvesLib::Tools::AssetCook
             return count != 0 && count <= std::numeric_limits<size_t>::max() / 4 &&
                 image.Pixels.size() == static_cast<size_t>(count) * 4 && ValidRange(image.Pixels.data(), image.Pixels.size());
         }
+        bool FitsOutput(uint64_t pixelCount) noexcept
+        {
+            return pixelCount <= MaximumMaterialImageDecodedBytes / 4 && pixelCount <= std::numeric_limits<size_t>::max() / 4;
+        }
+        // 出力画素の中心に最も近い元画像の画素を選ぶ。
+        uint32_t NearestCoordinate(uint32_t position, uint32_t sourceSize, uint32_t outputSize) noexcept
+        {
+            if (sourceSize == outputSize)
+            {
+                return position;
+            }
+            return static_cast<uint32_t>((uint64_t(2) * position + 1) * sourceSize / (uint64_t(2) * outputSize));
+        }
         bool OverlapsInputs(const void* data, size_t bytes, const ArmImageInputs& images,
             const Core::AssetImport::ArmImportPolicy& policy, const double (&factors)[3]) noexcept
         {
@@ -58,7 +71,7 @@ namespace NorvesLib::Tools::AssetCook
         const uint32_t width = std::max(occlusion.Width, metallicRoughness.Width);
         const uint32_t height = std::max(occlusion.Height, metallicRoughness.Height);
         const uint64_t count = uint64_t(width) * height;
-        if (count > MaximumMaterialImageDecodedBytes / 4 || count > std::numeric_limits<size_t>::max() / 4)
+        if (!FitsOutput(count))
         {
             error = "ORM の出力画像が上限を超えています";
             return false;
@@ -67,12 +80,12 @@ namespace NorvesLib::Tools::AssetCook
         // 各方向の大きい寸法に合わせ、画素中心に最も近い元画素を選ぶ。
         for (uint32_t y = 0; y < height; ++y)
         {
-            const auto aoY = static_cast<uint32_t>((uint64_t(2) * y + 1) * occlusion.Height / (uint64_t(2) * height));
-            const auto mrY = static_cast<uint32_t>((uint64_t(2) * y + 1) * metallicRoughness.Height / (uint64_t(2) * height));
+            const auto aoY = NearestCoordinate(y, occlusion.Height, height);
+            const auto mrY = NearestCoordinate(y, metallicRoughness.Height, height);
             for (uint32_t x = 0; x < width; ++x)
             {
-                const auto aoX = static_cast<uint32_t>((uint64_t(2) * x + 1) * occlusion.Width / (uint64_t(2) * width));
-                const auto mrX = static_cast<uint32_t>((uint64_t(2) * x + 1) * metallicRoughness.Width / (uint64_t(2) * width));
+                const auto aoX = NearestCoordinate(x, occlusion.Width, width);
+                const auto mrX = NearestCoordinate(x, metallicRoughness.Width, width);
                 const size_t ao = (size_t(aoY) * occlusion.Width + aoX) * 4;
                 const size_t mr = (size_t(mrY) * metallicRoughness.Width + mrX) * 4;
                 const size_t dst = (size_t(y) * width + x) * 4;
@@ -132,24 +145,22 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return ArmImageStatus::InvalidPolicy;
             }
-            // 存在しないtextureをtexture modeだけで新規生成せず、glTF既定sampleのスカラーへ戻す。
+            // 画像がなければ、テクスチャを指定されても glTF の既定値から求めた定数を使う。
             result.Channels[channel].UseTexture = result.Channels[channel].UseTexture && result.HasSourceImage[channel];
             if (result.Channels[channel].UseTexture)
             {
                 result.TextureMask |= static_cast<uint8_t>(1u << channel);
                 const auto& image = channel == 0 ? images.Occlusion : images.MetallicRoughness;
-                if (result.Width == 0)
-                {
-                    result.Width = image.Width;
-                    result.Height = image.Height;
-                    result.ByteCount = image.Pixels.size();
-                }
-                else if (result.Width != image.Width || result.Height != image.Height)
-                {
-                    return ArmImageStatus::IncompatibleDimensions;
-                }
+                result.Width = std::max(result.Width, image.Width);
+                result.Height = std::max(result.Height, image.Height);
             }
         }
+        const uint64_t count = uint64_t(result.Width) * result.Height;
+        if (!FitsOutput(count))
+        {
+            return ArmImageStatus::OutputLimit;
+        }
+        result.ByteCount = static_cast<size_t>(count) * 4;
         out = result;
         return ArmImageStatus::Success;
     }
@@ -190,22 +201,26 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
         }
-        const auto& alphaSource = (result.TextureMask & 6) != 0 ? images.MetallicRoughness : images.Occlusion;
-        for (size_t offset = 0; offset < result.ByteCount; offset += 4)
+        const auto& occlusion = images.Occlusion;
+        const auto& metallicRoughness = images.MetallicRoughness;
+        const bool bUseAo = result.Channels[0].UseTexture;
+        const bool bUseMr = result.Channels[1].UseTexture || result.Channels[2].UseTexture;
+        for (uint32_t y = 0; y < result.Height; ++y)
         {
-            for (size_t channel = 0; channel < 3; ++channel)
+            const auto aoY = bUseAo ? NearestCoordinate(y, occlusion.Height, result.Height) : 0;
+            const auto mrY = bUseMr ? NearestCoordinate(y, metallicRoughness.Height, result.Height) : 0;
+            for (uint32_t x = 0; x < result.Width; ++x)
             {
-                if ((result.TextureMask & (1u << channel)) != 0)
-                {
-                    const auto& source = channel == 0 ? images.Occlusion : images.MetallicRoughness;
-                    pixels[offset + channel] = lookup[channel][source.Pixels[offset + channel]];
-                }
-                else
-                {
-                    pixels[offset + channel] = constants[channel];
-                }
+                const auto aoX = bUseAo ? NearestCoordinate(x, occlusion.Width, result.Width) : 0;
+                const auto mrX = bUseMr ? NearestCoordinate(x, metallicRoughness.Width, result.Width) : 0;
+                const size_t ao = (size_t(aoY) * occlusion.Width + aoX) * 4;
+                const size_t mr = (size_t(mrY) * metallicRoughness.Width + mrX) * 4;
+                const size_t dst = (size_t(y) * result.Width + x) * 4;
+                pixels[dst] = bUseAo ? lookup[0][occlusion.Pixels[ao]] : constants[0];
+                pixels[dst + 1] = result.Channels[1].UseTexture ? lookup[1][metallicRoughness.Pixels[mr + 1]] : constants[1];
+                pixels[dst + 2] = result.Channels[2].UseTexture ? lookup[2][metallicRoughness.Pixels[mr + 2]] : constants[2];
+                pixels[dst + 3] = bUseMr ? metallicRoughness.Pixels[mr + 3] : occlusion.Pixels[ao + 3];
             }
-            pixels[offset + 3] = alphaSource.Pixels[offset + 3];
         }
         out = result;
         return ArmImageStatus::Success;
