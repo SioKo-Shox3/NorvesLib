@@ -2,6 +2,7 @@
 
 #include "Math/GeometryIntersection.h"
 #include "Math/VectorUtils.h"
+#include "Physics/ConvexHeightFieldContact.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 
 #include <algorithm>
@@ -192,7 +193,7 @@ namespace NorvesLib::Modules::Physics
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(query, *proxy.Convex, outContact);
             }
             return false;
         }
@@ -229,7 +230,7 @@ namespace NorvesLib::Modules::Physics
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(query, *proxy.Convex, outContact);
             }
             return false;
         }
@@ -257,7 +258,7 @@ namespace NorvesLib::Modules::Physics
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(query, *proxy.Convex, outContact);
             }
             return false;
         }
@@ -1096,7 +1097,7 @@ namespace NorvesLib::Modules::Physics
                 return hit;
             }
             case EPhysicsProxyShape::Convex:
-                break;
+                return Math::SweepCapsule(shape, *proxy.Convex, query.Direction, query.MaxDistance, settings);
             }
             Math::GeometrySweepHit result;
             result.Result = Math::EGeometrySweepResult::InvalidArgument;
@@ -1970,6 +1971,12 @@ namespace NorvesLib::Modules::Physics
         const PhysicsShapeProxy& second,
         Math::GeometryContact& outContact)
     {
+        if ((first.Shape == EPhysicsProxyShape::Convex && !IsValidProxyGeometry(first))
+            || (second.Shape == EPhysicsProxyShape::Convex && !IsValidProxyGeometry(second)))
+        {
+            return false;
+        }
+
         switch (first.Shape)
         {
         case EPhysicsProxyShape::Sphere:
@@ -1989,7 +1996,7 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Sphere, second, outContact);
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(first.Sphere, *second.Convex, outContact);
             }
             return false;
         case EPhysicsProxyShape::Box:
@@ -2014,7 +2021,7 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Box, second, outContact);
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(first.Box, *second.Convex, outContact);
             }
             return false;
         case EPhysicsProxyShape::Capsule:
@@ -2029,7 +2036,7 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Capsule, second, outContact);
             case EPhysicsProxyShape::Convex:
-                return false;
+                return Math::ComputeContact(first.Capsule, *second.Convex, outContact);
             }
             return false;
         case EPhysicsProxyShape::HeightField:
@@ -2061,12 +2068,39 @@ namespace NorvesLib::Modules::Physics
                 return StoreHeightFieldContact(first, contacts, outContact, false);
             }
             case EPhysicsProxyShape::HeightField:
-            case EPhysicsProxyShape::Convex:
                 return false;
+            case EPhysicsProxyShape::Convex:
+                return first.HeightField && ComputeConvexHeightFieldContact(*first.HeightField,
+                    first.HeightFieldOrigin, first.TileResidency.get(), *second.Convex, outContact);
             }
             return false;
         case EPhysicsProxyShape::Convex:
-            return false;
+        {
+            bool bHit = false;
+            switch (second.Shape)
+            {
+            case EPhysicsProxyShape::Sphere:
+                bHit = Math::ComputeContact(second.Sphere, *first.Convex, outContact);
+                break;
+            case EPhysicsProxyShape::Box:
+                bHit = Math::ComputeContact(second.Box, *first.Convex, outContact);
+                break;
+            case EPhysicsProxyShape::Capsule:
+                bHit = Math::ComputeContact(second.Capsule, *first.Convex, outContact);
+                break;
+            case EPhysicsProxyShape::HeightField:
+                bHit = second.HeightField && ComputeConvexHeightFieldContact(*second.HeightField,
+                    second.HeightFieldOrigin, second.TileResidency.get(), *first.Convex, outContact);
+                break;
+            case EPhysicsProxyShape::Convex:
+                return Math::ComputeContact(*first.Convex, *second.Convex, outContact);
+            }
+            if (bHit)
+            {
+                ReverseContact(outContact);
+            }
+            return bHit;
+        }
         }
         return false;
     }

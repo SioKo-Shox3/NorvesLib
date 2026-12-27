@@ -21607,3 +21607,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 凸包の距離・侵入・接触・分離・掃引を足す: 着地(直し 0 回)
 - U3 物理の写しに凸包の形を足し、境界・検査・レイを通す: 着地(直し 0 回)
 - U4 高さ場と凸包の最も深い接触を求める関数を足す: 着地(直し 0 回)
+- U5 Overlap・掃引・接触の解決に凸包をつなぐ: 着地(直し 0 回)
