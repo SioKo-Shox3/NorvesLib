@@ -261,6 +261,16 @@ namespace NorvesLib::Tools::AssetCook
             return Fnv1a64Update(hash, bytes, sizeof(bytes));
         }
 
+        uint64_t AppendMeshV0ImagePolicyHash(uint64_t hash, const AssetImport::ImportSettingsFileOptions* importOptions)
+        {
+            if (!importOptions || !importOptions->bReferenceExternalModelImages)
+            {
+                return hash;
+            }
+            constexpr char tag[] = "NorvesLib.NVMESH.v0.externalImages=reference";
+            return Fnv1a64Update(hash, reinterpret_cast<const uint8_t*>(tag), sizeof(tag));
+        }
+
         uint64_t AppendClipOptimizeHash(uint64_t hash, const ClipOptimizeCookOptions& options)
         {
             constexpr char tag[] = "norves.clip-optimize.v1";
@@ -2862,7 +2872,8 @@ namespace NorvesLib::Tools::AssetCook
                 VariableArray<MeshEmbeddedImage> images;
                 if (!ParsePrimitive(root,primitive,error) ||
                     !ResolveMaterialReferences(root, primitive, logicalPath, buffers, sourcePath, importOptions,
-                                               true, images, references, error))
+                                               !importOptions || !importOptions->bReferenceExternalModelImages,
+                                               images, references, error))
                 {
                     return false;
                 }
@@ -2897,7 +2908,9 @@ namespace NorvesLib::Tools::AssetCook
                 error = "骨格importのpolicy hashを生成できません";
                 return false;
             }
-            result.SourceHash = policyHash.Value;
+            result.SourceHash = format == SupportedMeshFormat
+                ? AppendMeshV0ImagePolicyHash(policyHash.Value, importOptions)
+                : policyHash.Value;
             result.bHasImportSettings=settings.bPresent;
             result.ImportSettingsPath=settings.Path;
             if (settings.bPresent)
@@ -3332,7 +3345,9 @@ namespace NorvesLib::Tools::AssetCook
                 error = "invalid import settings hash";
                 return false;
             }
-            result.SourceHash = bV1 ? materialV1.SourceHash : sourceHash.Value;
+            result.SourceHash = bV1
+                ? materialV1.SourceHash
+                : AppendMeshV0ImagePolicyHash(sourceHash.Value, importOptions);
             result.bHasImportSettings = loadedImport.bPresent;
             result.ImportSettingsPath = loadedImport.Path;
             if (loadedImport.bPresent)

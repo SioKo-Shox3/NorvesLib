@@ -114,13 +114,16 @@ namespace NorvesLib::Tools::AssetCook
         constexpr char ModelTexturesSkeletalError[] =
             "--model-textures=rgba8 は静的モデル（nvmesh）の cook だけで使えます";
         constexpr char ExternalImagesFormatError[] =
-            "--model-external-images=reference は LOD の階層を持つ静的モデル（lodgraph）だけで使えます";
+            "--model-external-images=reference は nvmesh v0 と lodgraph の静的モデルだけで使えます";
+        constexpr char MeshV0Format[] = "nvmesh.v0.mesh3d.pnt.u32.clustered";
         constexpr char LodGraphFormat[] = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
 
         bool CanReferenceExternalModelImages(Core::Container::AnsiStringView format,
                                              const SkeletalRoleFileRequest& role)
         {
-            return format == Core::Container::AnsiStringView(LodGraphFormat) && !HasSkeletalRoleFileRequest(role);
+            return (format == Core::Container::AnsiStringView(MeshV0Format) ||
+                    format == Core::Container::AnsiStringView(LodGraphFormat)) &&
+                   !HasSkeletalRoleFileRequest(role);
         }
 
         bool HasUnsupportedModelTextureTarget(Core::Container::AnsiStringView format,
@@ -733,7 +736,9 @@ namespace NorvesLib::Tools::AssetCook
         {
             bSkipped=false;
             // レポートは省略された測定値を復元できないため、指定時は必ず再調理する。
-            if (!options.bSkipIfUnchanged || (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
+            // マニフェストの照合では材質の参照先を比べないため、外部画像の参照指定時は必ず焼き直す。
+            if (!options.bSkipIfUnchanged || options.ImportSettings.bReferenceExternalModelImages ||
+                (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
             {
                 return true;
             }
