@@ -65,6 +65,7 @@ namespace NorvesLib::Core::Rendering
                             furCopies[slotIndex] = Container::MakeShared<const FurMaterialData>(slot.Fur);
                         }
                         command.Skinned.Fur = furCopies[slotIndex];
+                        command.Skinned.FurForce = slot.Force;
                         break;
                     }
                 }

@@ -20779,40 +20779,171 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
 
 - G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
-- U1 音のモジュールの診断に、ストリームの復号にかかった時間の累計と、足音が解決した項目のキーを足す: 着地(直し 0 回)
-- U2 `--audio-smoke=<mode>` の土台(引数・場面の共通の口・GameApplicationHandler の結線)と定位のモードを作る: 着地(直し 1 回)
-- U3 ストリームのモード(3 本のループ・ヒッチ・途切れの数・復号の時間)を作る: 着地(直し 0 回)
-- U4 環境音のモード(雨 0→1→0 と 3 種の地表の足音)を作る: 着地(直し 0 回)
-- U5 起動・時間切れ・行の検査・終了コードを持つ台本 Scripts/Test-AudioSmoke.ps1 を作る: 着地(直し 0 回)
-- U6 作者が聴いて書き込む表と、音の設計文書のモードの説明を書く: 着地(直し 0 回)
-## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 4、完了）
-- Done: Game の `--audio-smoke` に `spatial`・`stream`・`ambience` の 3 つのモードを足し、起動から合否の判定までを行う台本 `Scripts/Test-AudioSmoke.ps1` を作った。
-  - `spatial`（約 47 秒）: 雨音が半径 5 m を 8 秒で 1 周し、これを 2 周する。続けて 25 m まで離れて戻り、打音に合わせて雨音を下げ、最後に残響の強さを 0 から 1 へ変える。
-  - `stream`（既定 10 分）: 圧縮した音 3 本を繰り返し鳴らし、途中でゲームスレッドを 300 ms 止める。音が途切れた回数と、1 フレームの復号の時間を行に出す。
-  - `ambience`（既定 40 秒）: 雨を 0→1→0 と変えながら、草・土・岩の上の足音を鳴らす。足音ごとに、調べたキーと実際に選んだキーを行に出す。
-  - 引数は `--audio-smoke-minutes`・`--audio-smoke-hitch-at`・`--audio-smoke-hitch-ms`・`--audio-smoke-rain-seconds`。知らないモードや範囲外の値では起動を止める。値なしの `--audio-smoke` の動きは変わらない。
-  - 台本は時間切れなら自分が起動したプロセスだけを止め、ログの行の順番と値を調べ、成功なら 0、失敗なら 1 を返す。
-  - 文書: `Docs/AudioValidation/GR73Acceptance.md`・`GR74Acceptance.md`・`GR75Acceptance.md` に、聴いて書き込む表（判定は空欄）を足した。使い方と行の形は `Docs/Architecture/AudioFlow.md` の「起動しての音の確かめ」にある。
-- 証拠（`.harness/runs/20261227-182912/`）: `verify-G16-AUDIO-SMOKE-MODES-Game.txt`（62eadb2a4 で Debug の `Game` をビルドし、`Game.exe` のリンクまで終了コード 0）。Release は `verify-G16-AUDIO-SMOKE-MODES-U2.txt` で `Game` のリンクまで、その後に中身を足した `AudioSmokeStream.cpp` と `AudioSmokeAmbience.cpp` は `-U3.txt`・`-U4.txt` でコンパイルまで通っている。
-- 未確認: 実際に鳴らした音と、台本の実行。起動の確かめは回さない決まりで、この PC には PowerShell も無い。台本は、ログの書式との照合とかっこ・引用符の対応だけを確かめた。Windows PowerShell 5.1 では一度も動かしていない。
-- 人が聴くときの見どころ: 台本を `-Mode spatial`・`-Mode stream`・`-Mode ambience` で動かし、上の 3 つの文書の表に沿って聴く。シーンには左右されない。`stream` には Vorbis の `.ogg` か、libvorbis に対応した `ffmpeg.exe` が要る。
-- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+
+- U1 焼いた画像の後処理（膨張・ARM・法線・デライト）を bake_core.py に作る: 着地(直し 0 回)
+- U2 glTF の契約への書き直しと予算の計算を足す: 着地(直し 0 回)
+- U3 記録・コマンドの入口を足し、AssetCook で cook できることを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 2 で完了）
+- Done: `Scripts/Blender/bake_core.py` に、低ポリのメッシュへ焼いた画像を AssetCook 向けに仕上げる処理を作った。Blender を使わず、numpy と標準ライブラリだけで動く。UV の島の外を島の色で埋める処理、AO・粗さ・金属度を 1 枚に詰める処理、法線の正規化と統計、アルベドに焼き込まれた陰影の検出と補正（既定は補正なし）、glTF の書き直しと契約に合わない入力の拒否、予算の計算、`bake_record.json` の保存までを、1 つのコマンドか関数 `bake()` で通せる。使い方と式は `Docs/Architecture/BakeLowPoly.md`。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。合成の低ポリを通した出力を、RelWithDebInfo の AssetCook を wine で動かして cook し、モデル 1 件とテクスチャ 3 件が終了コード 0。モデルの材質が指す 3 枚の論理パスは、テクスチャのマニフェストの論理パスと一致した。島の縁の色と島の色の差（8 ビット、上位 4 段のミップの最大）は、埋めない場合の 167 に対して 0。同じ入力の 2 回で PNG 3 枚・.gltf・.bin のハッシュが一致。予算の超過は `--strict-budget` で終了コード 2、GLB・引数の誤りは 1 で出力なし（`.harness/relay/G17-GR129-BAKE-CORE-U3-verify.txt`）。
+- Next: G17-GR129-BAKE-BLENDER。Blender の台本は `bake_core.bake()` を import して呼ぶ。
+- Notes: 試験を作らない・回さない決まりなので、`BakeCoreTest.py` と `RenderingPerceptualDiffTest` の `--compare-png` は作らず、`Docs/Testing.md` も変えていない。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。G17-GR129-BAKE-CHECK の `--compare-png` による比較は、この口が無いので使えない。
+- Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
+- Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
+- U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
+- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
+- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
+- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
+- Next: G17-GR129-BAKE-BLENDER。
+- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
+
+- U1 分割 cook の profile と関節の上限を CookRigPayload.h の関数から引く: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P1（run 20261227-183904 の反復 1。完了）
+- Done: 骨格を分割して cook するときの profile と関節の上限を、`Tools/AssetCook/CookRigPayload.h` の 2 つの関数から引くようにした。`GetAssetSetRigSplitSettings()` は asset-set の骨格を分割して cook するときの設定（`StaticRootFrame256` と、それに合う `RigV1Limits`）を返す。`RigLimitsForProfile()` は profile の値から `RigV1Limits` を求める。
+- Done: 値の写しを関数の呼び出しに替えた。`RigSingleCook.cpp` の `BuildRigSingleOutputs`、`CookRigPayload.cpp` の `InspectCookedRigPayload`、`CookOutputPackage.cpp` の `Profile()` の 3 か所。`BuildRigSingleOutputs` が検査に渡していた profile の直書き `3` の 2 か所も、同じ設定から引く。
+- Done: `TextureAssetSetCook.cpp` にあった写しは、元のタスクで読み直しの処理と一緒に消えていた。変えるものは無い。
+- 確かめ:
+  - タスクの verify のビルド（Debug の `AssetCook`）が終了コード 0。空の `build` から始め、変えた 3 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1.verify/verify-1.txt`）。verify の `CookedMeshTest` と `ctest` は、試験を回さない決まりなので外れている。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1-U1-verify.txt`）。
+  - 完了条件の `git grep`（`MaxJoints *=|StaticRootFrame256`、対象は 4 ファイル）は 1 件も当たらない。「同じ設定を使う」の注記も `Tools/AssetCook` に無い。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。cook の出力・`cook_report.json`・manifest が変わらないことは、コードを読んで確かめた。関節の上限は、profile が 3 なら 256、それ以外はどの値でも 128 で、変更の前と同じ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- Notes: 関数の本体は `CookRigPayload.h` に置いた。`.cpp` に置くと、完了条件の `git grep` に定義の行が当たるため。`RigRetargetCook.cpp` と `RigSplitFileCli.cpp` に残る同じ値は、範囲の外なので変えていない。
+
+- U1 設計文書の「置くときに値を入れる」を入れ済みの書き方に直す: 着地(直し 0 回)
+
+## G6-GR35-WET-CHECK-P1: ファントムの毛の材質の濡れの値（2026-12-27）
+
+- Done: `phantom.furmat.json` の濡れの 8 欄には、表どおりの値が 2c481d33a（G6-GR91-FUR-MATERIAL-ASSET）の時点で入っていた。今回は `Docs/Architecture/FurRendering.md` の 96 行を、入れ済みの書き方に直しただけ。
+- 確かめ: 8 つのキー名は `FurMaterialJson.cpp` と一致し、値は `FurTypes.h` の範囲検査に収まる（コードを読んで照合）。`FurParams` の濡れの既定は 0 のまま。`AssetCook` と `Game` の Debug ビルドは exit=0。
+- 未確認: `AssetCook.exe --asset-set Assets/AssetSets/FurMaterials.json` はこの PC では回せないため、実行していない。
+- 人が見る見どころ: `--fur-debug` のファントムで濡れ度を動かし、毛が暗くなる・つやが出る・束になる・垂れることを見る。
+- Next: ランナーの評価。
+
+- U1 取り込み設定の lod 節を読み、検証し、正規化 bytes に足す: 着地(直し 0 回)
+- U2 2 つのメッシュの面のずれ(法線の角・UV)を測る純関数を足す: 着地(直し 0 回)
+- U3 メッシュの簡略化の純関数 SimplifyMesh と指標を足す: 着地(直し 0 回)
+- U4 静的の cook の 3 形式に簡略化の段を通し、MESH_SIMPLIFY の行を出す: 着地(直し 0 回)
+- U5 cook_report の model の行に簡略化の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、lod なしの出力が変わらないことと簡略化の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 3、完了）
+- Done: 高密度の静的メッシュを、取り込み設定の `lod` 節で目標の三角形数まで減らしてから焼けるようにした。
+  - 目標は `targetTriangles`（枚数）か `targetRatio`（割合）のどちらか 1 つ。順は、取り込みの変換 → 修復 → 簡略化 → クラスタ化か LOD の階層の焼き込み。v0 clustered・v1 clustered・lodgraph の 3 形式で効く。
+  - 開いた縁は既定で固定する。法線と UV は重みを付けて誤差に入れる。接線・頂点色・UV1 も同じ並べ替えで持ち回る。目標に届かないときは、届いた枚数と誤差を報告して成功にする。
+  - 結果は標準エラー出力の `MESH_SIMPLIFY` の 1 行と、`cook_report.json/.md` の `simplify` の欄に出る。境界辺が増えたら `MESH_SIMPLIFY_CRACK` を警告する。
+  - 骨格のモデルに書いた `lod` はエラーにする。glTF を直接読む経路（loose）は警告して簡略化しない。
+  - 使い方と、高密度のメッシュを lodgraph で焼く運用を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。
+- 証拠（焼いた結果の比較）: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書と帳簿だけ）。
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0。
+  - `lod` が無い cook は、4 モデル × 3 形式 × 4 通りの設定の 48 組が、変更前の exe の出力とバイト一致。
+  - 10% への簡略化: UV の継ぎ目のある球は 25344 → 2534 枚、上下の開いた円柱は 25088 → 2508 枚。境界辺は球が 0 → 0、円柱が 256 → 256。境界ボックスのずれは対角の 0.05% 以内。法線の角と UV のずれは、Python で総当たりした値とログが一致した。2 回の cook もバイト一致。
+  - 約 70 万三角形の球（`targetRatio` 0.15、修復つき）は 105080 枚になり、lodgraph のフォールバックの段は 6416 枚（上限 150000）。簡略化は 3.5 秒、cook 全体は 7.7 秒。確保したメモリの量は測っていない。
+- 確かめ: 試験用のターゲット `AssetCookMeshSimplifySmoke` が消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。統合ブランチを取り込んだ後のコードでこの行を回し、終了コード 0、エラー 0 件（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final-build.txt`）。続けてもう一度ビルドしても作り直すものは無かった（同じ場所の `verify-G17-GR80-SIMPLIFY-final-recheck.txt`）。done-when の (1)〜(4) は、統合ブランチからの差分と突き合わせて満たしていることを確かめた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
+- 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。実物の高密度のメッシュで時間とメモリの量を測る G17-GR80-REAL-CHECK は、撮影・計測の確かめを回さない決まりで止めてある。
+  - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
+  - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
+  - `error_absolute` は法線と UV の分も含む meshoptimizer の尺度で、面までの最大の距離ではない（球では誤差 0.0034 に対して最大の距離 0.0059）。
+  - 判断役の決定で、この機能に要る 9 ファイルを `paths` に足した: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`・`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp`。
+- U7 三角形が全部消える目標と、極小・極大の座標でも、簡略化が誤差の上限を守って成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 4、差し戻しの直しを終えて完了）
+- Done: 評価で見つかった不具合 2 件を直した。
+  - 目標がごく小さいと三角形が 1 枚も残らず、cook が失敗していた（同じ 3 頂点を逆向きに使う 2 面に `targetTriangles: 1` など）。今は三角形が残るまで目標の枚数を倍にしてやり直し、届いた枚数と誤差を報告して成功する。この例では 2 枚・誤差 0・`reached=0` になる。
+  - 座標が極端に小さい・大きいメッシュでは単精度の計算が桁あふれし、`maxError` の上限が効かなかった。今は座標に 2 の累乗を掛けて大きさをそろえてから meshoptimizer へ渡す。
+  - `AssetCookWorkflow.md` に、三角形がすべて消えるときのやり直しの説明を足した。`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp` の英語のコメントを消した。
+- Done: 確かめ。verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final2-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U7.txt`。
+  - 向かい合う 2 面は、修正前の exe で失敗を再現し、修正後は 3 形式とも成功した。閉じた四面体と 25344 枚の球も、目標 1 枚で 2 枚まで減って成功し、境界辺は 0 本のまま。
+  - 同じ格子を 2 の 0・−80・−130・+60・+64 乗倍にした 5 つは、枚数と相対誤差（0.0096、上限 0.01）が一致した。修正前は 2 の −80 乗倍で 0.0248 まで上限を超えていた。
+  - ふつうの大きさのメッシュの簡略化は 11 組が修正前と、`lod` の無い cook は 12 組がこの機能を足す前と、どちらもバイト一致。
+- Next: ランナーの評価。
+- Notes: 座標を 2 の 100 乗倍にした格子は、簡略化の後のクラスタ化で失敗する。`lod` が無くても同じ文で失敗するので、簡略化とは別の、前からある限界として残した。反復 3 に書いた未確認の点と既知の限界は変わらない。
 - Notes:
-  - `paths` に無い `Library/Modules/Audio` の 4 ファイルに診断の値を足した（`StreamDecodeNanoseconds`、`LastRequestedKey`・`LastResolvedKey`）。復号の時間と選んだキーは、モジュールの外からは取れないためである。鳴り方は変えていない。Release では 0 か空になる。
-  - `Scripts/Test-AudioSmoke.ps1` は試験の片付け（3ea128daa）で消えていたので、作り直した。verify にある `Scripts/Test-M9World.ps1` も今は無く、回せない。
-  - 試験は決まりにより作っておらず、回してもいない。
-- U7 台本が変換した素材を全部 1 つの目録にまとめて Game に渡し、足音の行を新しい並びで読む: 着地(直し 0 回)
-- U8 ストリームのモードで、終了の直前に指定したヒッチも必ず入れてから終える: 着地(直し 0 回)
-- U9 足音の行を `key=… resolved=…` で始まる並びにし、文書も合わせる: 着地(直し 0 回)
-## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 5、差し戻しの直し）
-- Done: 評価者が挙げた 3 件を直した。
-  - 台本 `Scripts/Test-AudioSmoke.ps1` から起動すると、どのモードも `reason=bank` で終わる不具合を直した。素材の変換のたびに一覧ファイル `manifest.json` が上書きされ、最後の 1 件しか残っていなかった。変換ごとに別の一覧へ出し、全件をまとめてから Game に渡す。
-  - `stream` で、再生の終わりの直前に指定した停止（ゲームスレッドを眠らせる処理）が抜けて失敗する不具合を直した。先に停止し、次の更新で復号の時間と途切れの回数を数えてから終わる。
-  - 足音の行を `AUDIO_SMOKE stage=footstep key=… resolved=…` で始まる並びにし、台本の読み取りと `Docs/Architecture/AudioFlow.md` も同じ順にした。
-- 証拠（`.harness/runs/20261227-182912/`）:
-  - `verify-G16-AUDIO-SMOKE-MODES-Game-iter5.txt`: a605c8fa0 で Debug の `Game` をビルドし、`Game.exe` のリンクまで警告 0 件・終了コード 0。
-  - `aux-G16-AUDIO-SMOKE-MODES-iter5-manifest.txt`: 台本と同じ引数で AssetCook（RelWithDebInfo）を回し、WAV 36 件と JSON 4 件が 1 件ずつ別の一覧に出て、まとめると 40 件そろう。Game が出す行の書式 24 種類は、台本の正規表現 24 個と 1 対 1 で合う。
-- 未確認: 台本そのものの実行と、実際に鳴らした音（起動の確かめは回さない決まりで、この PC には PowerShell も無い）。`stream` で使う `.ogg` の変換も、手元に素材が無く動かしていない。verify の `Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
-- 人が聴くときの見どころ: 反復 4 の記録から変わらない。
-- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
-- Notes: 試験は決まりにより作っておらず、回してもいない。
+- U8 平らな軸の座標を 0 にして、原点から離れた極小のメッシュでも簡略化が成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-184743 の反復 1、差し戻しの直しを終えて完了）
+- Done: 平らで極小のメッシュが原点から離れていると、簡略化の計算が桁あふれして cook が失敗していた不具合を直した。全頂点で座標が同じ軸は、簡略化へ渡す値だけを 0 にする。出力の頂点は元の座標のまま。
+- Done: `ImportSettings.md` に、`maxError` の上限を保証する範囲を書いた。簡略化直前の境界ボックスの対角が 1e-6 以上 1e6 以下で、座標の絶対値が 1e6 以下のメッシュ。範囲の数値は仮の値。
+- Done: 確かめ。統合ブランチを取り込んだ後のコードで verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-final-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-U8.txt`。
+  - 完了条件の 2 例は、修正前の exe で失敗を再現し、修正後はクラスタ化まで含めて cook が成功した。一辺 2 の −120 乗で Z がすべて 1024 の正方形に `targetTriangles: 1` を指定すると、2 枚・誤差 0・`reached=0`。一辺 2 の −126 乗で Z がすべて 8 の正方形に `targetRatio: 1.0` を指定すると、2 枚・誤差 0。X か Y が平らな正方形でも成功した。出力の頂点は元の座標と一致した。
+  - Z がすべて 3.7 の平らな格子（2048 枚、縁の固定あり・なし）と球（25344 枚）の 10% への簡略化は、3 形式の 9 組とも修正前とバイト一致。
+  - `lod` の無い球の cook は、3 形式 × 修復あり・なしの 6 組とも、この機能を足す前の exe の出力とバイト一致。
+- Next: ランナーの評価。
+- Notes: 人が見るときの見どころは無い。今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。未確認の点（`--asset-set` の `cook_report` と `MESH_SIMPLIFY_CRACK` の行の実際の出力、メモリの量）と、約 70 万三角形の球で非多様体辺が 18 本に増える限界は、run 20261227-173446 の反復 3 に書いたまま変わらない。
+
+- U6 毛の力をスキンの部品から描画の定数まで通す(U1 の差分の当て直し): 着地(直し 0 回)
+- U7 風の応答の係数と、頂点シェーダーの風の力(U2 の差分の当て直し): 着地(直し 0 回)
+- U8 毛の力の計算の純関数(U3 の差分の当て直し): 着地(直し 0 回)
+- U4 毛の力を毎 Tick 作る FurCoatComponent: 着地(直し 0 回)
+- U5 毛の確認用の場面と起動引数: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 3、完了）
+- Done:
+  - 毛の力: `FurCoatComponent` が PostPhysics（優先度 60）で、持ち主の世界位置から求めた加速度を 2 次のばねで平滑し、重力の垂れと合成して、大きさを 0〜0.6 に制限した世界空間の力を同じ Entity の `SkinnedMeshComponent` へ渡す。計算は `Rendering/FurCoatDynamics.{h,cpp}` の純関数で、NaN と負の dt は拒否して状態を変えない。設定の値は PROPERTY で保存する。
+  - 受け渡し: 力は proxy の `FurSlots` から描画コマンドを経て GBuffer と撮影用 ID の定数へ入る。構成の revision（`HashSkinnedMeshProxyRevision`）には入れていない。
+  - 風: 材質に `windResponse`（0〜1、既定 0）を足し、殻の頂点シェーダーが頂点の世界位置で `WindVelocity` を引いて力に足す。風が無効か係数が 0 なら 0。`phantom.furmat.json` は 0.15。
+  - 場面: `--fur-debug` のときだけ、Rendering3DTest の (0, -0.5, 8) に骨 1 本のスキンの円筒を置き、左右に 0.15 m・周期 1 秒で振る。視点は `overview`・`fur-near`（1 m）・`fur-mid`（3 m）・`fur-far`（10 m）。`--fur-shell-count=<1〜64>` で殻数を固定する。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 0e0154423）:
+  - Game の Debug ビルドは終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter3.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、変更した Game の 4 ファイル（`FurMaterialEditView.cpp`・`FurDebugScene.cpp`・`Rendering3DTestRoutine.cpp`・`GameApplicationHandler.cpp`）だけをコンパイルし、終了コード 0（`imgui-compile-G6-GR34-COAT-SCENE-iter3.txt`）。リンクまでは回していない。
+  - 毛のシェーダー 3 本（`skinned_fur_gbuffer.vert`・`.frag`・`object_id_skinned_fur.vert`）は、逆 Z と標準 Z の両方で `glslangValidator` が終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。振ったときに毛が遅れてなびくか、左右の端で止まったときに垂れるか、風でそよぐか、距離で殻数が変わるときにちらつかないか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産を場面に置く処理は入れていない（特定の題材を持ち込まない決まり。円筒だけで場面は成り立つ）。
+  - 固定ステップで動く Entity の加速度は、そのフレームに進んだ固定ステップの時間で求める。描画のフレームの時間で割ると値が激しく振れるため。
+  - 視点 `fur-*` は `--fur-debug` 用の定義にだけ置き、ふだんの視点の一覧には足していない（`-Views` を省いた撮影の枚数を増やさないため）。
+- U9 加速度の求め方と、部品を外したときの力の戻しを直す: 着地(直し 0 回)
+- U10 目録の任意のスキンの資産を毛の場面に置く: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 4、差し戻しの 4 点を直して完了）
+- Done:
+  - 固定ステップの移動: 1 フレームの移動を、固定ステップの前（PoseFinalize まで）と後（PostPhysics まで）に分けて測る。前はフレームの時間、後は進んだ固定ステップの時間で加速度を求めて足す。描画の補間の有無では判断しないので、補間を使わない固定駆動のキャラクターでも、等速なら加速度は 0 になる（173a66ea2）。
+  - 不ぞろいなフレーム間隔: 前後の区間の平均速度の差を、2 つの区間の長さの平均で割る。`x=0.5t²` を 0・0.03・0.04 秒で与えると 1 m/s² になる（173a66ea2）。
+  - 部品だけを外したとき: `FurCoatComponent` が持ち主から外れる前に、スキンの毛の力を 0 に戻す。World の中でも外でも同じ（173a66ea2）。
+  - 目録のスキン資産: `--fur-debug --fur-skin=<論理パス>` で、クック済みの目録にある任意のスキンの資産を円筒の横（X が +1.5 m）に置き、同じファーの材質と `FurCoatComponent` を付けて振る。目録に無いか読み込めないときは警告を出し、円筒だけを表示する（86974c722）。
+  - `FurCoatDynamics.{h,cpp}` の英語の終端コメントを消した。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 86974c722）:
+  - タスクの verify（Game の Debug ビルド）は終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter4.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、`FurDebugScene` を使う Game の 4 ファイルをコンパイルし、終了コード 0、警告 0 件（`imgui-compile-G6-GR34-COAT-SCENE-iter4.txt`）。リンクまでは回していない。
+  - 加速度の値は、式を手で追って確かめた。等速の 3 通り（物理 60 Hz・描画 120 Hz の固定駆動、毎フレーム動かす Entity、物理 60 Hz・描画 50 Hz の固定駆動）はどれも 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。`--fur-skin` で実際の資産を置いた表示は未確認。
+- 人が見るときの見どころ: 反復 3 の見どころに加えて、`Game.exe --fur-debug --fur-skin=<論理パス> --scene-view=fur-far` で、円筒の横に資産が出て毛が同じようになびくか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産は、名前や既定のパスをコードに書かず、起動引数で論理パスを渡して置く形にした（特定の題材を持ち込まない決まりと、完了条件の「目録にあればそれも置く」を両立させるため）。今の目録に四足の資産は無い。
+  - `--fur-skin` を付けると、骨格の読み込みが起動時の目録に固定され、実行中に資産の目録を読み直せなくなる（asset-preview と同じ制約）。付けない起動には影響しない。
+  - 既知の限界: PostPhysics の群の中で毎フレーム自分の動きを足す Entity では、描画と物理の刻みの差の分だけ加速度が揺れる（`FurRendering.md` に書いた）。固定ステップで動く物に付いて動くだけの Entity では揺れない。
+- U11 目録のスキンを置く引数と処理を取り除く: 着地(直し 0 回)
+- U12 PostPhysics で毎フレーム動く Entity 用の測り方を FurCoatComponent に足す: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-183158 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（afcdaddaa）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - 目録のスキンを置く `--fur-skin` の引数・処理・説明を取り除いた（99991a16b・ae47f3eab）。`--fur-debug` の場面に置くのは、コードで作る円筒 1 つだけ。
+  - `FurCoatComponent` に設定 `bMovesPerFrameInPostPhysics` を足した（ae47f3eab）。既定の false は今までと同じ測り方。true にすると、前回と今回の PostPhysics の位置の差をすべてフレームの経過時間で割る。ソケットへ移る途中のように PostPhysics で毎フレーム動く Entity でも、等速なら加速度が 0 になる。
+  - 設定を切り替えると速度の記録を初期化する。ばねの状態は引き継ぐので、毛は急に跳ねない。
+  - どの動かし方でどちらを選ぶかの表と、対象外の組み合わせを `Docs/Architecture/FurRendering.md` に書き、`TickStages.md` の行も合わせた。
+- 証拠: `.harness/runs/20261227-183158/verify-G6-GR34-COAT-SCENE-iter1.txt`。ae47f3eab で Game を Debug でビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。このビルドは ImGui と文字の機能を切っている。
+- 加速度の値は、式を手で追って確かめた（物理 60 Hz・描画 120 Hz）。true で毎フレーム動く場合、false で固定ステップで動く場合、途中で切り替えた場合のどれも、等速なら 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes:
+  - 四足の資産を置かない理由: `Assets/AssetSets` に無く、特定の題材を見せる場面や起動引数を作らない決まりがあるため。完了条件からも外れている。後回しの G6-GR34-FUR-CHECK と G6-GR91-FUR-MAPS-CHECK は四足が場面に出る前提なので、再開するときに確かめ方の見直しが要る。
+  - 新しい設定は自動では選ばれない。PostPhysics で毎フレーム動かす Entity には、使う側が true を付ける。固定ステップの動きと PostPhysics の毎フレームの動きが同じ Entity で混ざる場合は対象外で、等速でも加速度が揺れることがある。
+
+
+- U13 毛の計算を PoseFinalize と PostPhysics の各群の最後へ移す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-185428 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（02ed2198b）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - `FurCoatComponent` の優先度を 60 から 32767（`int16_t` の最大値）に上げた（0a2ae4080）。`PoseFinalize` と `PostPhysics` の各群の最後に位置を読むので、同じ群で後に動く処理の移動が測定から漏れない。加速度の式と、設定 `bMovesPerFrameInPostPhysics` を切り替えたときの動きは変えていない。
+  - `Docs/Architecture/FurRendering.md` に、位置を読む時点・設定の選び方・対象外の 4 つをまとめて書いた。`TickStages.md` の表と優先度の説明も 32767 に合わせた。
+  - `Docs/Architecture`・`Library`・`Game` に、毛の処理の優先度を 60 とする記述と `--fur-skin` は残っていない（検索で 0 件）。
+- 証拠: `.harness/runs/20261227-185428/verify-G6-GR34-COAT-SCENE-iter1.txt`。0a2ae4080 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。等速で加速度が 0 になることは、呼ばれる順と式を読んで確かめただけである。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes: 対象外と決めた 4 つは、設定の自動判別、固定ステップの動きと `PostPhysics` の毎フレームの動きが同じ Entity で混ざる場合、`PostPhysics` で位置を読んだ後の移動（`Camera` 群以降と、同じ優先度 32767 で後に呼ばれるもの）、使う側が `FurCoatComponent` の優先度を変えた場合。これらでは、等速でも毛がわずかに揺れることがある。

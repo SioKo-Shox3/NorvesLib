@@ -134,6 +134,7 @@ add_library(AssetCookLib STATIC
     VideoCooker.h
     MeshCooker.cpp
     MeshProcessing.cpp
+    MeshSurfaceDeviation.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
     GrassFieldCooker.cpp
@@ -182,6 +183,7 @@ add_library(AssetCookLib STATIC
     MeshMaterialV1Plan.h
     MeshCooker.h
     MeshProcessing.h
+    MeshSurfaceDeviation.h
     MaterialImport.cpp
     MaterialImport.h
     SkeletalImportReport.cpp

@@ -244,6 +244,7 @@ namespace NorvesLib::Core::Rendering
         MaterialHandle Material; // 写した元の材質
         uint64_t Revision = 0;    // 写したときの MaterialResourceData::Revision
         FurMaterialData Fur;     // 値・領域の表・4 枚のマップの handle の写し
+        Math::Vector3 Force{};   // 世界空間の毛の力（毛先の変位の比。0 は曲げない）。
     };
 
     struct SkinnedMeshProxy

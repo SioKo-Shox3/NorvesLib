@@ -24,6 +24,7 @@
 #include "Core/Public/Rendering/PostProcessStack.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/FurTypes.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Debug/CapturedFramePng.h"
 #include "Core/Public/Rendering/ToneMappingPass.h"
@@ -1222,6 +1223,8 @@ namespace Game
 
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
+        m_bFurDebugRequested = false;
+        m_FurDebugShellCount = 0;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
@@ -3239,6 +3242,23 @@ namespace Game
                 m_bAnimationDebugRequested = true;
                 continue;
             }
+            if (args[i] == TEXT("--fur-debug"))
+            {
+                m_bFurDebugRequested = true;
+                continue;
+            }
+            const bool bMissingFurShellCount = args[i] == TEXT("--fur-shell-count");
+            if (bMissingFurShellCount || TryStripPrefix(args[i], TEXT("--fur-shell-count="), sceneValue))
+            {
+                using namespace NorvesLib::Core::Rendering;
+                if (bMissingFurShellCount || !TryParseUInt32(sceneValue, m_FurDebugShellCount) ||
+                    m_FurDebugShellCount < FurMinLayerCount || m_FurDebugShellCount > FurMaxLayerCount)
+                {
+                    LOG_ERROR("--fur-shell-count は %u から %u までの整数で指定してください", FurMinLayerCount, FurMaxLayerCount);
+                    return false;
+                }
+                continue;
+            }
             if (args[i] == TEXT("--pose-modifiers-off"))
             {
                 m_bPoseModifiersOffRequested = true;
@@ -4371,6 +4391,11 @@ namespace Game
                 LOG_ERROR("--capture-views は --capture-sequence と併用できません");
                 return false;
             }
+        }
+        if (m_FurDebugShellCount != 0 && !m_bFurDebugRequested)
+        {
+            LOG_ERROR("--fur-shell-count には --fur-debug が必要です");
+            return false;
         }
         if (!ResolveStartupScene())
         {
@@ -6604,14 +6629,24 @@ namespace Game
         String sceneReport;
 
         // ランチャーから始める: --scene=launcher、--scene を省いた起動、--scene-cycle-smoke（ランチャーと行き来する）。
-        // --animation-debug は Rendering3DTest の機能なので、--scene を省いても既定のシーンへ入る。
+        // --animation-debug と --fur-debug は --scene を省いても既定のシーンへ入る。
         const bool bExplicitLauncher = Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kLauncherSceneId);
-        const bool bImplicitLauncher = m_StartupSceneId.empty() && !m_bAnimationDebugRequested;
+        const bool bImplicitLauncher = m_StartupSceneId.empty() && !m_bAnimationDebugRequested && !m_bFurDebugRequested;
         m_bLauncherStartup = !m_bGameFlow && (bExplicitLauncher || bImplicitLauncher || m_SceneCycle.IsEnabled());
+        const auto ignoreFurDebug = [this](const char* sceneId)
+        {
+            if (m_bFurDebugRequested)
+            {
+                LOG_WARNING_F("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug と --fur-shell-count は rendering3dtest だけで使います", sceneId);
+                m_bFurDebugRequested = false;
+                m_FurDebugShellCount = 0;
+            }
+        };
         // タイトルとランチャーでは既定の視点だけを扱い、起動画面をレポートに残す。
         if (m_bGameFlow || m_bLauncherStartup)
         {
             const char* screenId = m_bGameFlow ? m_StartupSceneId.c_str() : Scenes::kLauncherSceneId;
+            ignoreFurDebug(screenId);
             if (!m_StartupSceneView.empty())
             {
                 LOG_ERROR_F("SCENE_VIEW_UNKNOWN scene=%s view=\"%s\" ランチャーに名前付き視点はありません",
@@ -6660,6 +6695,17 @@ namespace Game
         {
             LOG_ERROR_F("SCENE_CATALOG_INVALID 既定のシーン（%s）が一覧に無い", Scenes::kDefaultSceneId);
             return false;
+        }
+        if (m_bFurDebugRequested)
+        {
+            if (Scenes::SceneTextEquals(scene->Id, Scenes::kRendering3DTestFurDebugScene.Id))
+            {
+                scene = &Scenes::kRendering3DTestFurDebugScene;
+            }
+            else
+            {
+                ignoreFurDebug(scene->Id);
+            }
         }
         m_StartupSceneId = String(scene->Id);
         if (m_AssetPreviewArguments.HasAny() && !Scenes::SceneTextEquals(scene->Id, Scenes::kAssetPreviewSceneId))
@@ -7035,6 +7081,8 @@ namespace Game
                     s_Rendering3DTestSkinnedProbeMaterialCount == 2u;
                 mode->GetData().m_StartupSkinnedProbeMaterialCount = s_Rendering3DTestSkinnedProbeMaterialCount;
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
+                mode->GetData().m_bFurDebug = m_bFurDebugRequested;
+                mode->GetData().m_FurDebugShellCount = m_FurDebugShellCount;
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;
