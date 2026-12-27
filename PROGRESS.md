@@ -21634,3 +21634,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていないので、見た目も動きも変わらない）。
 - U8 小さな隙間を重なりと取り違えないようにする: 着地(直し 0 回)
 - U9 地形の升目の番号からタイル番号を求める口を足し、凸包の接触で使う: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 5、評価の差し戻しの直し、完了）
+- Done:
+  - 離れている形を「重なっている」と答える不具合を直した（`Library/Core/Private/Math/ConvexGeometry.cpp`）。距離がしきい値以下かどうかでは決めず、頂点から離れていることを丸め誤差の上限つきで確かめて決める。差し戻しの例（一辺 262144 の立方体と、3/16384 離れた球）では、`SweepSphere` が `NoHit` ではなく距離 3/16384 の `Hit` を返す流れになることを、式を追って確かめた。
+  - 読み込まれていないタイルの隣で、地面との接触を取りこぼす不具合を直した（`ConvexHeightFieldContact.cpp`）。タイル番号を升目の中心の座標からではなく、列・行の番号から求める。計算は地形の箱の接触と共有する（`TerrainHeightField::GetCellTileId` を足した）。
+- 証拠: e9e354691 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告とエラーは 0 件。変えた 4 つの .cpp がコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-2-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。実装そのものは動かしていない。
+- Notes（採った判断）:
+  - `paths` の外で変えたファイル: `TerrainHeightField.h`・`TerrainHeightField.cpp`・`TerrainHeightFieldGrid.h`・`TerrainHeightFieldQuery.cpp`。タイルの大きさを外から読む口が無いため、読み取り専用の関数を 1 つ足し、既存の計算をそこへ移した。地形の既存の問い合わせの結果は変わらない。反復 4 の「地形のクラスは変えていない」は、この変更で当てはまらなくなった。
+  - 直し方は、実装の前に同じ手順を Python で書いて計算し、選んだ（リポジトリの外の使い捨てで、削除済み）。点・線分・箱と箱の組を約 3000 通り試し、寸法の 1e-13 倍以上の隙間はすべて「離れている」と判定できた。点を箱の内側へずらした配置のうち 1 件も「離れている」になった。薄い箱を突き抜けて外へ出た配置と見ているが、確かめていない。
+  - 名前空間の終端の `// namespace` は、`Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 既知の限界: 寸法の 1e-14 倍ほどの隙間は倍精度の丸め誤差と区別できず、接触（深さ 0）と答えることがある。
+- Next: ランナーの評価。
