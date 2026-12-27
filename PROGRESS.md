@@ -20479,3 +20479,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 動いて確かめていないこと: Game の起動、EXR の連番の書き出し、ffmpeg での符号化、中断と再開。撮影・計測の確かめは回さない決まり。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、`RasterAccumulationPlanTest` は作らず、verify の ctest も回していない。移す元の `R8ExrSequenceValidation` は前に消えていたので、履歴にある版から戻した。
 - Notes: 採った判断: シャッターの区間はフレームの時刻で終わる過去側で、パストレーサーと同じ。撮影の結果は次の描画で届くので、1 枚の刻みはシャッターの区間に K の 2 倍を置き、1 つおきに撮る。書き出し中は動きぼけと TAA を切る。EXR はブルームより前の画なので、ブルーム・グレーディング・ビネット・画面のフェード・レターボックスは動画に入らない。
 - Notes: タスクの notes の「パストレーサーにはスキンと MegaGeometry が写らない」は、今のコードでは当てはまらない。不透明なスキンと、選ばれた MegaGeometry は対象に入る。草と遠景の雨は入らないので、これらが要る場面はラスタで書き出す。
+- U11 確認済みの U10 の差分を当て、ビルドを取り直す: 着地(直し 0 回)

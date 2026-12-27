@@ -42,6 +42,7 @@ namespace Game::Cutscene
         uint32_t Width = 0;
         uint32_t Height = 0;
         uint32_t RasterSamples = 16;
+        bool bKeepExistingFrames = false;
         NorvesLib::Core::Container::String SceneName;
         NorvesLib::Core::Container::String CutsceneId;
         NorvesLib::Core::Container::String OutputDirectory;
@@ -89,6 +90,7 @@ namespace Game::Cutscene
         void Start(const NorvesLib::Modules::Cinematic::CutscenePlayer& player);
         void RequestCapture(NorvesLib::Core::Rendering::RenderWorld& renderWorld, uint32_t minimumSamples);
         bool WriteFrame(const NorvesLib::Core::Rendering::CapturedFrame& frame);
+        bool SaveFrame(const NorvesLib::Core::Container::VariableArray<float>& pixels, uint32_t samples);
         void Fail(const char* reason, const char* message);
 
         Phase m_Phase = Phase::Disabled;
@@ -99,6 +101,8 @@ namespace Game::Cutscene
         CutsceneSequenceTiming m_Timing;
         Debug::CaptureSettle m_Settle;
         bool m_bHasFrameRange = false;
+        bool m_bKeepExistingFrames = false;
+        bool m_bManifestSaved = false;
         bool m_bSettled = false;
         float m_FrameDuration = 0.0f;
         int64_t m_Frame = 0;

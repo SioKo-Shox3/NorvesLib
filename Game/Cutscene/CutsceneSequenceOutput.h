@@ -56,7 +56,8 @@ namespace Game::Cutscene
         }
     };
 
-    /// <出力名>_manifest_frames<開始番号>-<終了番号>.txt を上書きし、成功時に outPath に保存先を返す。
+    /// 最初の画像を保存する直前に、予定範囲の撮影条件を一時ファイルから置き換える。
+    /// 成功時に outPath に <出力名>_manifest_frames<開始番号>-<終了番号>.txt のパスを返す。
     bool WriteCutsceneSequenceManifest(const CutsceneSequenceManifest& manifest,
                                        NorvesLib::Core::Container::String* outPath = nullptr);
 

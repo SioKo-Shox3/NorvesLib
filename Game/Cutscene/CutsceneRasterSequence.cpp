@@ -8,6 +8,7 @@
 #include "Core/Public/Debug/FrameTimeline.h"
 #include "Core/Public/Engine/Engine.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Rendering/IViewPass.h"
 #include "Core/Public/Rendering/PathTracingExrOutput.h"
 #include "Core/Public/Rendering/RenderingCoordinator.h"
@@ -19,6 +20,7 @@ namespace Game::Cutscene
 {
     namespace Cinematic = NorvesLib::Modules::Cinematic;
     namespace Engine = NorvesLib::Core::Engine;
+    namespace Platform = NorvesLib::Core::Platform;
     namespace Rendering = NorvesLib::Core::Rendering;
 
     void CutsceneRasterSequence::DrivePlayer(CutsceneSequenceDriver& driver, Cinematic::CutscenePlayer& player,
@@ -48,6 +50,19 @@ namespace Game::Cutscene
         m_bCaptureStep = false;
         if (m_Step != 0)
         {
+            if (m_Step == 1 && driver.m_bKeepExistingFrames)
+            {
+                const auto path = Rendering::MakeSequenceExrFramePath(manifest.OutputDirectory.c_str(),
+                    manifest.GetOutputName().c_str(), static_cast<uint32_t>(driver.m_Frame));
+                Platform::FileInfo info;
+                const auto result = Platform::GetFileInfo(path, info);
+                if (!result.bSuccess && result.Kind != Platform::FileErrorKind::NotFound)
+                {
+                    return driver.Fail("exr_check_failed", "保存済みの EXR の大きさを確認できません。");
+                }
+                m_bReplayOnly = result.bSuccess && info.Size > 0;
+            }
+
             const auto& plan = driver.m_RasterPlan;
             const auto tick = plan.GetStepTick(driver.m_Frame, m_Step, driver.m_Plan.IsCutFrame(driver.m_Frame));
             const auto target = std::clamp<Cinematic::TimelineTick>(tick, 0, driver.m_Plan.GetDuration());
@@ -62,9 +77,10 @@ namespace Game::Cutscene
                 return driver.Fail("advance_failed", "指定した刻みの時刻まで再生できませんでした。");
             }
             uint32_t sampleIndex = 0;
-            m_bCaptureStep = plan.TryGetSampleIndex(m_Step, sampleIndex);
-            if (m_bCaptureStep)
+            if (plan.TryGetSampleIndex(m_Step, sampleIndex))
             {
+                // 保存済みのフレームも同じ時刻と画素のずれで描画し、次のフレームに履歴を引き継ぐ。
+                m_bCaptureStep = !m_bReplayOnly;
                 m_Jitter = plan.GetJitter(sampleIndex, manifest.Width, manifest.Height);
             }
         }
@@ -181,19 +197,9 @@ namespace Game::Cutscene
             return driver.Fail("incomplete_frame", "フレームの最後までに指定した枚数の試料がそろいませんでした。");
         }
         const auto& manifest = driver.m_Manifest;
-        const auto& name = manifest.GetOutputName();
-        if (!Rendering::WriteSequenceExrFrame(manifest.OutputDirectory.c_str(), name.c_str(),
-                static_cast<uint32_t>(driver.m_Frame), manifest.Width, manifest.Height, m_Pixels.data(), m_Pixels.size()))
+        if (!driver.SaveFrame(m_Pixels, manifest.RasterSamples))
         {
-            return driver.Fail("exr_save_failed", "EXR を保存できません。");
-        }
-        if (!AppendCutsceneSequenceFrameLog(manifest.OutputDirectory, name, driver.m_Frame, manifest.RasterSamples))
-        {
-            return driver.Fail("frame_log_failed", "平均に使った試料の枚数を記録できません。");
-        }
-        if (driver.m_Frame == manifest.FirstFrame && !WriteCutsceneSequenceManifest(manifest))
-        {
-            return driver.Fail("manifest_save_failed", "連番の撮影条件を保存できません。");
+            return;
         }
         LOG_INFO("CUTSCENE_SEQUENCE stage=frame frame=%lld samples=%u cut=%d",
                  driver.m_Frame, manifest.RasterSamples, driver.m_Plan.IsCutFrame(driver.m_Frame) ? 1 : 0);
@@ -235,7 +241,7 @@ namespace Game::Cutscene
         }
 
         // 最後の試料は N−1 で要求し、N で受け取る。待つための余分な描画は入れない。
-        if (!m_bCaptureStep && driver.m_RequestId != 0)
+        if (!m_bReplayOnly && !m_bCaptureStep && driver.m_RequestId != 0)
         {
             ReadSample(driver, renderWorld);
             if (driver.HasFailed())
@@ -248,17 +254,28 @@ namespace Game::Cutscene
             ++m_Step;
             return;
         }
-        SaveFrame(driver);
-        if (driver.HasFailed())
+        if (m_bReplayOnly)
         {
-            return;
+            LOG_INFO("CUTSCENE_SEQUENCE stage=replay frame=%lld cut=%d",
+                     driver.m_Frame, driver.m_Plan.IsCutFrame(driver.m_Frame) ? 1 : 0);
+        }
+        else
+        {
+            SaveFrame(driver);
+            if (driver.HasFailed())
+            {
+                return;
+            }
         }
         if (driver.m_Frame == driver.m_Manifest.LastFrame)
         {
             driver.m_Phase = CutsceneSequenceDriver::Phase::Done;
             return;
         }
-        m_Accumulator.Reset();
+        if (!m_bReplayOnly)
+        {
+            m_Accumulator.Reset();
+        }
         ++driver.m_Frame;
         m_Step = 1;
     }

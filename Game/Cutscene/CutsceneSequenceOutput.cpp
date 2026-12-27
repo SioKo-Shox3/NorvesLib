@@ -142,8 +142,13 @@ namespace Game::Cutscene
             text.AppendFormat("%lld", manifest.CutFrames[i]);
         }
         text.Append('\n');
-        if (!WriteSequenceText(path, FileMode::Write, text.ToString()))
+        const String contents = text.ToString();
+        const NorvesLib::Core::Container::Span<const uint8_t> bytes{
+            reinterpret_cast<const uint8_t*>(contents.data()), contents.size()};
+        const auto result = Platform::WriteFileAtomic(path, bytes, false);
+        if (!result.bSuccess)
         {
+            LOG_WARNING("CUTSCENE_SEQUENCE 連番の撮影条件を保存できません。 path=%s %s", path.c_str(), result.Message.c_str());
             return false;
         }
         if (outPath)

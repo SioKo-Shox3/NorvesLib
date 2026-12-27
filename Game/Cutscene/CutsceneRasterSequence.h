@@ -43,6 +43,7 @@ namespace Game::Cutscene
         uint32_t m_Step = 0; // 助走中は 0。出力中はフレームごとに 1 から N まで進む。
         bool m_bStepReady = false;
         bool m_bCaptureStep = false;
+        bool m_bReplayOnly = false;
     };
 } // namespace Game::Cutscene
 #endif

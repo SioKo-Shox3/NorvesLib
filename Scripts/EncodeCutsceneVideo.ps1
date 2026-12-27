@@ -72,14 +72,17 @@ function Get-FramePath([int]$Number) {
     return [IO.Path]::Combine($OutDir, ('{0}_frame{1:d6}.exr' -f $Shot, $Number))
 }
 
-function Remove-TemporaryExr {
-    # ExrImageWriter は完成前の画像にプロセス番号と通し番号を付ける。別の連番や他の一時ファイルは残す。
-    $pattern = '^' + [regex]::Escape($Shot) + '_frame[0-9]{6,}\.exr\.([0-9]+)\.[0-9]+\.tmp\z'
-    foreach ($path in [IO.Directory]::EnumerateFiles($OutDir, '*.tmp')) {
-        if ([IO.Path]::GetFileName($path) -cnotmatch $pattern) { continue }
-        # 同じ番号のプロセスが動いている間は、書き込み中の可能性がある。
+function Remove-TemporarySequenceFiles {
+    # このショットの EXR と manifest の一時ファイルだけを対象にする。どちらも最初の括弧が書き手のプロセス番号。
+    $prefix = '^' + [regex]::Escape($Shot)
+    $exrPattern = $prefix + '_frame[0-9]{6,}\.exr\.([0-9]+)\.[0-9]+\.tmp\z'
+    $manifestPattern = $prefix + '_manifest_frames[0-9]{6,}-[0-9]{6,}\.txt\.tmp-([0-9]+)-[0-9]+\z'
+    foreach ($path in [IO.Directory]::EnumerateFiles($OutDir, '*.tmp*')) {
+        $name = [IO.Path]::GetFileName($path)
+        if ($name -cnotmatch $exrPattern -and $name -cnotmatch $manifestPattern) { continue }
+        # プロセス番号を確認できないときや、同じ番号のプロセスが動いている間は残す。
         $writerId = 0
-        if ([int]::TryParse($Matches[1], [ref]$writerId) -and
+        if (-not [int]::TryParse($Matches[1], [ref]$writerId) -or
             (Get-Process -Id $writerId -ErrorAction SilentlyContinue)) { continue }
         [IO.File]::Delete($path)
     }
@@ -283,7 +286,8 @@ function Invoke-Tool([string]$Tag, [string]$Program, [string[]]$Arguments) {
 }
 
 function Get-SequenceState {
-    # 範囲の先頭を保存した時点で Game が manifest を作る。範囲は条件の照合にだけ使う。
+    # Game は最初の EXR を保存する直前に、予定範囲の描画条件を manifest に書く。
+    # 保存が済んだ番号は、空でない EXR から判断する。
     $covered = [bool[]]::new($frames)
     $cuts = [bool[]]::new($frames)
     $otherDir = '別の -OutDir を指定してください。'
@@ -348,7 +352,7 @@ function Get-RenderRanges($State) {
         if ($State.Cuts[$i]) { $cut = $i }
         if ($State.Present[$i]) { continue }
 
-        # ラスタ描画は直前のカットから状態を作り直す。同じカット内で欠番が離れていても一度で描く。
+        # ラスタはカットの先頭から最後の欠番まで再生する。間の保存済みフレームは撮影しない。
         $start = $i
         if ($Renderer -eq 'raster') { $start = $cut }
         if ($null -ne $pending -and ($start -gt $pending.Last + 1 -or
@@ -356,8 +360,11 @@ function Get-RenderRanges($State) {
             $pending
             $pending = $null
         }
-        if ($null -eq $pending) { $pending = [pscustomobject]@{ First = $start; Last = $i } }
+        if ($null -eq $pending) {
+            $pending = [pscustomobject]@{ First = $start; Last = $i; Missing = 0 }
+        }
         $pending.Last = $i
+        $pending.Missing += 1
     }
     if ($null -ne $pending) { $pending }
 }
@@ -552,6 +559,7 @@ $report = [ordered]@{
     skip_cook = $SkipCook.IsPresent
     ffmpeg_version = $null
     rendered_frames = 0
+    replayed_frames = 0
     exr_files = 0
     exr_bytes = 0L
     ivf_bytes = 0L
@@ -607,6 +615,7 @@ try {
         $expected.steps_per_frame = $steps
         $gameArgs += @(
             '--renderer=raster', '--frames-in-flight=1', '--no-gpu-timing', '--taa-geometry-lod-scale=1'
+            '--cutscene-export-existing=keep'
             "--cutscene-export-samples=$Samples", "--cutscene-export-shutter=$Shutter"
             "--fixed-frame-dt=1/$($fps * $steps)"
         )
@@ -696,8 +705,8 @@ try {
     )
     $report.display = $displayArgs
     $report.encode = $encodeArgs
+    Remove-TemporarySequenceFiles
     $state = Get-SequenceState
-    Remove-TemporaryExr
     $preflightClock.Stop()
 
     $renderClock.Start()
@@ -705,7 +714,7 @@ try {
     $logStart = Get-FileLength $frameLog
     foreach ($range in Get-RenderRanges $state) {
         $span = "$($range.First)-$($range.Last)"
-        Write-Host "$Shot のフレーム $span を描画します。"
+        Write-Host "$Shot のフレーム $span を再生し、そのうち $($range.Missing) 枚を撮影して保存します。"
         $tag = "game-$span"
         [void](Invoke-Tool $tag $gamePath ($gameArgs + "--cutscene-export-frames=$span"))
         for ($i = $range.First; $i -le $range.Last; ++$i) {
@@ -713,6 +722,8 @@ try {
                 throw "フレーム $i の EXR が見つからないか空です。"
             }
         }
+        # 中断した範囲ではどこまで再生したか分からないため、全画像を確認できた範囲だけを数える。
+        $report.replayed_frames += ($range.Last - $range.First + 1) - $range.Missing
     }
     $state = Get-SequenceState
     $missingFrame = [Array]::IndexOf($state.Present, $false)
@@ -760,7 +771,7 @@ finally {
             $report.exr_bytes += $bytes
         }
     }
-    # Game は保存した画像ごとに 1 行追記する。途中で止まった範囲や、カットの頭から描き直した分も数える。
+    # 今回の実行で Game が撮影して保存し、_frames.txt に追記した行を数える。再生だけのフレームは含まない。
     if ($frameLog -and (Get-FileLength $frameLog) -gt $logStart) {
         $reader = [IO.StreamReader]::new($frameLog, $utf8)
         try {
@@ -779,6 +790,6 @@ finally {
     foreach ($directory in $runDir, $OutDir) {
         [IO.File]::AppendAllText([IO.Path]::Combine($directory, "$Shot-summary.jsonl"), $summary, $utf8)
     }
-    Write-Host "今回の描画は $($report.rendered_frames) 枚、EXR は計 $($report.exr_bytes) バイト、IVF は $($report.ivf_bytes) バイト、パッケージは $($report.package_bytes) バイトです。"
+    Write-Host "今回の保存は $($report.rendered_frames) 枚、再生のみは $($report.replayed_frames) 枚、EXR は計 $($report.exr_bytes) バイト、IVF は $($report.ivf_bytes) バイト、パッケージは $($report.package_bytes) バイトです。"
 }
 exit $report.exit

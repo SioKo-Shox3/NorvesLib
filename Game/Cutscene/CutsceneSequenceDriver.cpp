@@ -85,6 +85,7 @@ namespace Game::Cutscene
         struct ExportArguments
         {
             String Renderer;
+            String Existing;
             String Width;
             String Height;
             String WindowSize;
@@ -125,6 +126,11 @@ namespace Game::Cutscene
             }
             if (options.Mode == CutsceneSequenceMode::PathTracing)
             {
+                if (!args.Existing.empty())
+                {
+                    return invalid("--cutscene-export-existing はラスタ描画専用です。パストレーサーでは "
+                                   "--cutscene-export-frames で欠けたフレームの番号を指定してください。");
+                }
                 if (!args.Samples.empty() || !args.Shutter.empty())
                 {
                     return invalid("--cutscene-export-samples と --cutscene-export-shutter はラスタ描画専用です。");
@@ -132,6 +138,11 @@ namespace Game::Cutscene
                 return true;
             }
 
+            if (!args.Existing.empty() && args.Existing != "keep" && args.Existing != "overwrite")
+            {
+                return invalid("--cutscene-export-existing は keep または overwrite にしてください。");
+            }
+            options.bKeepExistingFrames = args.Existing == "keep";
             if (!spp.empty() || !args.PathTracingArgument.empty())
             {
                 const String name = !spp.empty() ? String("--cutscene-export-spp") : args.PathTracingArgument;
@@ -279,6 +290,7 @@ namespace Game::Cutscene
             {"--cutscene-export-spp", spp},
             {"--cutscene-export-out", options.OutputDirectory},
             {"--cutscene-export-renderer", exportArgs.Renderer},
+            {"--cutscene-export-existing", exportArgs.Existing},
             {"--cutscene-export-width", exportArgs.Width},
             {"--cutscene-export-height", exportArgs.Height},
             {"--cutscene-export-samples", exportArgs.Samples},
@@ -468,6 +480,7 @@ namespace Game::Cutscene
         m_Timing = options.Timing;
         m_Manifest.Seed = options.Seed;
         m_bHasFrameRange = options.bHasFrameRange;
+        m_bKeepExistingFrames = options.bKeepExistingFrames;
         m_Manifest.FirstFrame = options.FirstFrame;
         m_Manifest.LastFrame = options.LastFrame;
         m_Phase = Phase::Start;
@@ -727,28 +740,39 @@ namespace Game::Cutscene
             return false;
         }
 
+        return SaveFrame(pixels, frame.PathTracingSampleCount);
+    }
+
+    bool CutsceneSequenceDriver::SaveFrame(const VariableArray<float>& pixels, uint32_t samples)
+    {
+        // ラスタでは範囲の先頭が保存済みのことがある。最初に保存する画像の寸法が決まってから記録する。
+        if (!m_bManifestSaved)
+        {
+            if (!WriteCutsceneSequenceManifest(m_Manifest))
+            {
+                Fail("manifest_save_failed", "連番の撮影条件を保存できません。");
+                return false;
+            }
+            m_bManifestSaved = true;
+        }
+
         const auto& directory = m_Manifest.OutputDirectory;
         const auto& name = m_Manifest.GetOutputName();
         const auto index = static_cast<uint32_t>(m_Frame);
         const bool bSaved = m_Manifest.Mode == CutsceneSequenceMode::Legacy
             ? Rendering::WritePathTracingExrFrame(directory.c_str(), name.c_str(), m_Manifest.Seed,
-                                                  m_Manifest.SamplesPerPixel, index, frame.Width, frame.Height,
+                                                  m_Manifest.SamplesPerPixel, index, m_Manifest.Width, m_Manifest.Height,
                                                   pixels.data(), pixels.size())
-            : Rendering::WriteSequenceExrFrame(directory.c_str(), name.c_str(), index, frame.Width, frame.Height,
+            : Rendering::WriteSequenceExrFrame(directory.c_str(), name.c_str(), index, m_Manifest.Width, m_Manifest.Height,
                                                pixels.data(), pixels.size());
         if (!bSaved)
         {
             Fail("exr_save_failed", "EXR を保存できません。");
             return false;
         }
-        if (!AppendCutsceneSequenceFrameLog(directory, name, m_Frame, frame.PathTracingSampleCount))
+        if (!AppendCutsceneSequenceFrameLog(directory, name, m_Frame, samples))
         {
             Fail("frame_log_failed", "フレームの累積試料数を記録できません。");
-            return false;
-        }
-        if (bFirst && !WriteCutsceneSequenceManifest(m_Manifest))
-        {
-            Fail("manifest_save_failed", "連番の撮影条件を保存できません。");
             return false;
         }
         return true;

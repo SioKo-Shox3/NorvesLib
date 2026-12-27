@@ -50,13 +50,21 @@ namespace NorvesLib::Core::Rendering
 
         constexpr const char* kInvalidExrOutput = "EXRの出力条件が無効です";
 
+        Container::String MakeExrFramePath(const char* outputDirectory, const char* sequenceName, const char* suffix)
+        {
+            if (!outputDirectory || !outputDirectory[0] || !IsSafeSequenceName(sequenceName))
+            {
+                return {};
+            }
+            return Container::String(outputDirectory) + "/" + sequenceName + suffix;
+        }
+
         // 呼び出し元の関数名でログを残せるよう、失敗時は理由を、成功時は nullptr を返す。
-        const char* WriteExrFrame(const char* outputDirectory, const char* sequenceName, const char* finalSuffix,
+        const char* WriteExrFrame(const Container::String& finalPath,
                                   uint32_t width, uint32_t height, const float* linearRgbaPixels,
                                   size_t floatCount, Container::String* writtenPath)
         {
-            if (!outputDirectory || !outputDirectory[0] ||
-                !IsSafeSequenceName(sequenceName) || !linearRgbaPixels ||
+            if (finalPath.empty() || !linearRgbaPixels ||
                 width == 0u || height == 0u || width > INT32_MAX || height > INT32_MAX)
             {
                 return kInvalidExrOutput;
@@ -75,8 +83,6 @@ namespace NorvesLib::Core::Rendering
                 }
             }
 
-            // 出力先と完成パスは UTF-8 で扱う。
-            const Container::String finalPath = Container::String(outputDirectory) + "/" + sequenceName + finalSuffix;
             if (!WriteLinearRgbExr(finalPath, width, height, linearRgbaPixels, 4u))
             {
                 return "EXRの保存に失敗しました";
@@ -209,7 +215,8 @@ namespace NorvesLib::Core::Rendering
         char finalSuffix[64];
         std::snprintf(finalSuffix, sizeof(finalSuffix), "_seed%08x_spp%06u_frame%06u.exr",
                       seed, samplesPerPixel, frameIndex);
-        const char* error = WriteExrFrame(outputDirectory, sceneName, finalSuffix, width, height,
+        const auto path = MakeExrFramePath(outputDirectory, sceneName, finalSuffix);
+        const char* error = WriteExrFrame(path, width, height,
                                           linearRgbaPixels, floatCount, writtenPath);
         if (error)
         {
@@ -217,6 +224,13 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         return true;
+    }
+
+    Container::String MakeSequenceExrFramePath(const char* outputDirectory, const char* sequenceName, uint32_t frameIndex)
+    {
+        char suffix[32];
+        std::snprintf(suffix, sizeof(suffix), "_frame%06u.exr", frameIndex);
+        return MakeExrFramePath(outputDirectory, sequenceName, suffix);
     }
 
     bool WriteSequenceExrFrame(const char* outputDirectory,
@@ -228,9 +242,8 @@ namespace NorvesLib::Core::Rendering
                                size_t floatCount,
                                Container::String* writtenPath)
     {
-        char finalSuffix[32];
-        std::snprintf(finalSuffix, sizeof(finalSuffix), "_frame%06u.exr", frameIndex);
-        const char* error = WriteExrFrame(outputDirectory, sequenceName, finalSuffix, width, height,
+        const auto path = MakeSequenceExrFramePath(outputDirectory, sequenceName, frameIndex);
+        const char* error = WriteExrFrame(path, width, height,
                                           linearRgbaPixels, floatCount, writtenPath);
         if (error)
         {
