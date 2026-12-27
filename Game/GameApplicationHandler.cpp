@@ -1223,6 +1223,7 @@ namespace Game
         m_bAnimationDebugRequested = false;
         m_bFurDebugRequested = false;
         m_FurDebugShellCount = 0;
+        m_FurDebugSkinPath = {};
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
@@ -3253,6 +3254,16 @@ namespace Game
                 }
                 continue;
             }
+            const bool bMissingFurSkin = args[i] == TEXT("--fur-skin");
+            if (bMissingFurSkin || TryStripPrefix(args[i], TEXT("--fur-skin="), sceneValue))
+            {
+                if (bMissingFurSkin || sceneValue.empty() || !m_FurDebugSkinPath.TrySet(sceneValue))
+                {
+                    LOG_ERROR("--fur-skin=<論理パス> の形式で有効なスキンの論理パスを指定してください");
+                    return false;
+                }
+                continue;
+            }
             if (args[i] == TEXT("--pose-modifiers-off"))
             {
                 m_bPoseModifiersOffRequested = true;
@@ -4379,6 +4390,11 @@ namespace Game
         if (m_FurDebugShellCount != 0 && !m_bFurDebugRequested)
         {
             LOG_ERROR("--fur-shell-count には --fur-debug が必要です");
+            return false;
+        }
+        if (!m_FurDebugSkinPath.IsEmpty() && !m_bFurDebugRequested)
+        {
+            LOG_ERROR("--fur-skin には --fur-debug が必要です");
             return false;
         }
         if (!ResolveStartupScene())
@@ -6570,9 +6586,11 @@ namespace Game
         {
             if (m_bFurDebugRequested)
             {
-                LOG_WARNING_F("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug と --fur-shell-count は rendering3dtest だけで使います", sceneId);
+                LOG_WARNING_F("FUR_DEBUG_ARGS_IGNORED scene=%s %s は rendering3dtest だけで使います", sceneId,
+                              m_FurDebugSkinPath.IsEmpty() ? "--fur-debug と --fur-shell-count" : "--fur-debug、--fur-shell-count、--fur-skin");
                 m_bFurDebugRequested = false;
                 m_FurDebugShellCount = 0;
+                m_FurDebugSkinPath = {};
             }
         };
         // タイトルとランチャーでは既定の視点だけを扱い、起動画面をレポートに残す。
@@ -7016,6 +7034,7 @@ namespace Game
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
                 mode->GetData().m_bFurDebug = m_bFurDebugRequested;
                 mode->GetData().m_FurDebugShellCount = m_FurDebugShellCount;
+                mode->GetData().m_FurDebugSkinPath = m_FurDebugSkinPath;
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;

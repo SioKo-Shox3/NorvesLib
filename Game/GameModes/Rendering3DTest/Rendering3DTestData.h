@@ -301,6 +301,7 @@ namespace Game::GameModes
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bFurDebug = false;
         uint32_t m_FurDebugShellCount = 0; // 0 のときは距離に応じて殻数を変える。
+        NorvesLib::Core::SkeletalAssetRef m_FurDebugSkinPath;
         NorvesLib::Core::Container::TSharedPtr<FurDebugScene> m_FurDebug;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;

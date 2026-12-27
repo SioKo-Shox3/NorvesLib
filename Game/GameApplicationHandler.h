@@ -2,6 +2,7 @@
 
 #include "CameraLateUpdate.h"
 #include "Input/GameInputSettings.h"
+#include "Core/Public/Asset/AssetRef.h"
 #include "Core/Public/Scene/PhysicsLayerTable.h"
 #include <cstdint>
 
@@ -372,6 +373,7 @@ namespace Game
         bool m_bAnimationDebugRequested = false;
         bool m_bFurDebugRequested = false;
         uint32_t m_FurDebugShellCount = 0;
+        NorvesLib::Core::SkeletalAssetRef m_FurDebugSkinPath;
         bool m_bPoseModifiersOffRequested = false;
         bool m_bAINavSmoke = false;
         bool m_bAIPerceptionSmoke = false;
