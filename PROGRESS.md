@@ -20779,3 +20779,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
 
 - G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
+
+- U1 焼いた画像の後処理（膨張・ARM・法線・デライト）を bake_core.py に作る: 着地(直し 0 回)
+- U2 glTF の契約への書き直しと予算の計算を足す: 着地(直し 0 回)
+- U3 記録・コマンドの入口を足し、AssetCook で cook できることを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 2 で完了）
+- Done: `Scripts/Blender/bake_core.py` に、低ポリのメッシュへ焼いた画像を AssetCook 向けに仕上げる処理を作った。Blender を使わず、numpy と標準ライブラリだけで動く。UV の島の外を島の色で埋める処理、AO・粗さ・金属度を 1 枚に詰める処理、法線の正規化と統計、アルベドに焼き込まれた陰影の検出と補正（既定は補正なし）、glTF の書き直しと契約に合わない入力の拒否、予算の計算、`bake_record.json` の保存までを、1 つのコマンドか関数 `bake()` で通せる。使い方と式は `Docs/Architecture/BakeLowPoly.md`。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。合成の低ポリを通した出力を、RelWithDebInfo の AssetCook を wine で動かして cook し、モデル 1 件とテクスチャ 3 件が終了コード 0。モデルの材質が指す 3 枚の論理パスは、テクスチャのマニフェストの論理パスと一致した。島の縁の色と島の色の差（8 ビット、上位 4 段のミップの最大）は、埋めない場合の 167 に対して 0。同じ入力の 2 回で PNG 3 枚・.gltf・.bin のハッシュが一致。予算の超過は `--strict-budget` で終了コード 2、GLB・引数の誤りは 1 で出力なし（`.harness/relay/G17-GR129-BAKE-CORE-U3-verify.txt`）。
+- Next: G17-GR129-BAKE-BLENDER。Blender の台本は `bake_core.bake()` を import して呼ぶ。
+- Notes: 試験を作らない・回さない決まりなので、`BakeCoreTest.py` と `RenderingPerceptualDiffTest` の `--compare-png` は作らず、`Docs/Testing.md` も変えていない。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。G17-GR129-BAKE-CHECK の `--compare-png` による比較は、この口が無いので使えない。
+- Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
+- Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
+- U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
+- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
+- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
+- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
+- Next: G17-GR129-BAKE-BLENDER。
+- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。

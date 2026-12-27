@@ -9677,7 +9677,7 @@
 - notes: GR97 の設計【4】【5】【6】（ロードマップ 3118〜3122 行）。選定課題 G17-S9（生成の側の道具の置き場）: ロードマップは記録の正規化と登録簿を DogGame の `art/generator/provenance.py`・`art/provenance/registry.json` に置くが、`C:/Users/KINGkawamura/Documents/DogGame` は git の管理外で中身が `.claude` だけ（`art/generated` の記録も無い）なので、G6-S1（`Scripts/Blender/`）と同じ理由で NorvesLib の `Scripts/Provenance/` に置き、登録簿のパスは呼び手が引数で指定する。`generate.py`・`make3d.py`・`make_video.py` に出力のハッシュを足す変更（3118 行の最小の変更）は DogGame の側の道具でリポジトリに無いので、この項目ではやらず `要起票:` で残す。申告の書式は頒布先ごとに違い、Steam の要件の文言は確かめていない（3120 行）ので、項目を揃えた一覧までを作る。配布の構成へ入れるのは GR110（G19）。ロードマップの起票の目安（PROV-DOGGAME-P1 と PROV-REPORT-P1）は、どちらも同じ場所の Python なので 1 項目にした。試験を足す理由: 監査の旗の取りこぼし（非商用・学習データの未確認）は配布の後まで誰も気づかず黙って起きる。verify の 3 行目は Y: の実物の記録を読むだけで書き換えない。
 
 ## G17-GR129-BAKE-CORE: ベイクの後処理（膨張・ARM のパック・法線の検査・glTF の契約への書き直し・予算・デライト）を Blender に依らない Python にし、cook の契約を試験で縛る
-- status: todo
+- status: done
 - after: G6-GR103-RIG-SPEC-VALIDATE, G2-GR79-SKIN-BASECOLOR-BAKE, G2-GR79-SKINNED-MATERIAL-BUILDER, G2-GR79-EMISSIVE-NORMALSCALE, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR129
 - needs-gr: GR79, GR96
