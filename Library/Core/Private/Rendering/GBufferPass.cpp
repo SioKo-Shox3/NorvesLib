@@ -1537,6 +1537,10 @@ namespace NorvesLib::Core::Rendering
                                                           std::max(uboData.shadingParams[0], 0.0f));
                 // 解決できなかったマップは、既定テクスチャを束縛しても有効の印を立てない。
                 furUbo.Material.Counts[2] &= furMapMask;
+                furUbo.Draw.Force[0] = command.Skinned.FurForce.x;
+                furUbo.Draw.Force[1] = command.Skinned.FurForce.y;
+                furUbo.Draw.Force[2] = command.Skinned.FurForce.z;
+                furUbo.Draw.Force[3] = 0.0f;
                 furUbo.Draw.Shell[0] = static_cast<float>(command.Skinned.ShellCount);
                 furUbo.Draw.Shell[1] = command.Skinned.LastShellFraction;
                 furUbo.Draw.Shell[2] = static_cast<float>(command.Skinned.ShellCount - 1u) + command.Skinned.LastShellFraction;

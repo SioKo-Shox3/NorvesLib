@@ -110,6 +110,14 @@ namespace NorvesLib::Core::Component
         /** @brief スキンの不透明度を取得する */
         float GetOpacity() const;
 
+        /**
+         * @brief 世界空間の毛の力（毛先の変位の比）を設定する。ファーの材質を付けた slot にだけ効く。
+         * いずれかの成分が有限でなければ、全成分を 0 にする。
+         */
+        void SetFurForce(const Math::Vector3& force);
+        /** @brief 世界空間の毛の力を取得する。未設定なら全成分が 0。 */
+        const Math::Vector3& GetFurForce() const;
+
         uint32_t GetMaterialSlotCount() const;
         int32_t FindMaterialSlot(Container::StringView name) const;
         [[nodiscard]] bool SetSlotMaterial(uint32_t slot, Rendering::MaterialHandle material);
@@ -235,6 +243,7 @@ namespace NorvesLib::Core::Component
         Rendering::MaterialHandle m_OwnedMaterial;
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
         float m_Opacity = 1.0f;
+        Math::Vector3 m_FurForce{};
         uint32_t m_MinLod = 0;
         int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;

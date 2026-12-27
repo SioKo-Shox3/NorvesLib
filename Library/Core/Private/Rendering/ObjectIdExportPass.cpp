@@ -817,6 +817,10 @@ namespace NorvesLib::Core::Rendering
                     FurObjectIdVertexUniform furUniform{};
                     furUniform.Object = uniform;
                     furUniform.Material = PackFurMaterialGpuParams(*skinned.Fur, std::max(wetness, 0.0f));
+                    furUniform.Draw.Force[0] = skinned.FurForce.x;
+                    furUniform.Draw.Force[1] = skinned.FurForce.y;
+                    furUniform.Draw.Force[2] = skinned.FurForce.z;
+                    furUniform.Draw.Force[3] = 0.0f;
                     furUniform.Draw.Shell[0] = static_cast<float>(skinned.ShellCount);
                     furUniform.Draw.Shell[1] = skinned.LastShellFraction;
                     furUniform.Draw.Shell[2] = static_cast<float>(skinned.ShellCount - 1u) + skinned.LastShellFraction;

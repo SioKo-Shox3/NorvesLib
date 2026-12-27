@@ -128,6 +128,22 @@ namespace NorvesLib::Tools::AssetCook
                    ",\"boundary_edges\":" + Number(topology.BoundaryEdgeCount) +
                    ",\"non_manifold_edges\":" + Number(topology.NonManifoldEdgeCount) + "}";
         }
+        void AppendMeshTopology(const MeshRepairTopology& input, const MeshRepairTopology& output,
+                                C::AnsiString& json, C::AnsiString& md)
+        {
+            json += "{\"input\":" + RepairTopologyJson(input) + ",\"output\":" + RepairTopologyJson(output);
+            md += "triangles=" + Number(input.TriangleCount) + "->" + Number(output.TriangleCount) +
+                  ", vertices=" + Number(input.VertexCount) + "->" + Number(output.VertexCount) +
+                  ", components=" + Number(input.ComponentCount) + "->" + Number(output.ComponentCount) +
+                  ", boundary_edges=" + Number(input.BoundaryEdgeCount) + "->" + Number(output.BoundaryEdgeCount) +
+                  ", non_manifold_edges=" + Number(input.NonManifoldEdgeCount) + "->" + Number(output.NonManifoldEdgeCount);
+        }
+        void AppendMeshField(C::AnsiString& json, C::AnsiString& md,
+                             const C::AnsiString& name, const C::AnsiString& value)
+        {
+            json += ",\"" + name + "\":" + value;
+            md += ", " + name + "=" + value;
+        }
         void AppendRepair(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
         {
             json += ",\"repair\":";
@@ -137,28 +153,38 @@ namespace NorvesLib::Tools::AssetCook
                 return;
             }
             const auto& repair = row.MeshRepair;
-            const auto& input = repair.Input;
-            const auto& output = repair.Output;
-            json += "{\"input\":" + RepairTopologyJson(input) + ",\"output\":" + RepairTopologyJson(output);
-            md += "  - repair: triangles=" + Number(input.TriangleCount) + "->" + Number(output.TriangleCount) +
-                  ", vertices=" + Number(input.VertexCount) + "->" + Number(output.VertexCount) +
-                  ", components=" + Number(input.ComponentCount) + "->" + Number(output.ComponentCount) +
-                  ", boundary_edges=" + Number(input.BoundaryEdgeCount) + "->" + Number(output.BoundaryEdgeCount) +
-                  ", non_manifold_edges=" + Number(input.NonManifoldEdgeCount) + "->" + Number(output.NonManifoldEdgeCount);
-
-            const auto append = [&](const C::AnsiString& name, const C::AnsiString& value)
+            md += "  - repair: ";
+            AppendMeshTopology(repair.Input, repair.Output, json, md);
+            AppendMeshField(json, md, "rebuilt_normals", Number(repair.RebuiltNormalCount));
+            AppendMeshField(json, md, "unresolved_normals", Number(repair.UnresolvedNormalCount));
+            AppendMeshField(json, md, "removed_degenerate_triangles", Number(repair.RemovedDegenerateTriangleCount));
+            AppendMeshField(json, md, "removed_duplicate_triangles", Number(repair.RemovedDuplicateTriangleCount));
+            AppendMeshField(json, md, "removed_triangle_area", Real(repair.RemovedTriangleArea));
+            AppendMeshField(json, md, "removed_components", Number(repair.RemovedComponentCount));
+            AppendMeshField(json, md, "removed_component_triangles", Number(repair.RemovedComponentTriangleCount));
+            AppendMeshField(json, md, "removed_component_area", Real(repair.RemovedComponentArea));
+            json += "}";
+            md += "\n";
+        }
+        void AppendSimplify(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
+        {
+            json += ",\"simplify\":";
+            if (row.Kind != "model" || row.bSkipped || !row.bHasMeshSimplify)
             {
-                json += ",\"" + name + "\":" + value;
-                md += ", " + name + "=" + value;
-            };
-            append("rebuilt_normals", Number(repair.RebuiltNormalCount));
-            append("unresolved_normals", Number(repair.UnresolvedNormalCount));
-            append("removed_degenerate_triangles", Number(repair.RemovedDegenerateTriangleCount));
-            append("removed_duplicate_triangles", Number(repair.RemovedDuplicateTriangleCount));
-            append("removed_triangle_area", Real(repair.RemovedTriangleArea));
-            append("removed_components", Number(repair.RemovedComponentCount));
-            append("removed_component_triangles", Number(repair.RemovedComponentTriangleCount));
-            append("removed_component_area", Real(repair.RemovedComponentArea));
+                json += "null";
+                return;
+            }
+            const auto& simplify = row.MeshSimplify;
+            md += "  - simplify: ";
+            AppendMeshTopology(simplify.Input, simplify.Output, json, md);
+            AppendMeshField(json, md, "target_triangles", Number(simplify.TargetTriangleCount));
+            AppendMeshField(json, md, "reached_target", simplify.ReachedTarget() ? "true" : "false");
+            AppendMeshField(json, md, "error_relative", Real(simplify.ErrorRelative));
+            AppendMeshField(json, md, "error_absolute", Real(simplify.ErrorAbsolute));
+            AppendMeshField(json, md, "max_normal_angle_degrees", Real(simplify.MaxNormalAngleDegrees));
+            AppendMeshField(json, md, "max_uv_distance", Real(simplify.MaxTexCoordDistance));
+            AppendMeshField(json, md, "crack", simplify.HasCrack() ? "true" : "false");
+            AppendMeshField(json, md, "milliseconds", Number(simplify.Milliseconds));
             json += "}";
             md += "\n";
         }
@@ -301,6 +327,7 @@ namespace NorvesLib::Tools::AssetCook
                   ", texture_bytes=" + Number(m.TextureBytes) + ", cooked_bytes=" + Number(m.CookedBytes) + "\n";
             AppendAnomalies(a, json, md);
             AppendRepair(a, json, md);
+            AppendSimplify(a, json, md);
             AppendAudio(a, json, md);
             json += "}";
         }

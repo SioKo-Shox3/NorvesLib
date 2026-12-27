@@ -7900,7 +7900,7 @@
 - notes: 照明は GBuffer しか読まないので、領域の表（材質の値）を照明から直には引けない。領域ごとのハイライトの違いは Fur の FS が領域の表から粗さを書き、照明が粗さから Kajiya-Kay の指数を決める形で運ぶ（G6-S8 の割り当てのまま、GBuffer の枠を増やさない）。ずらしの量と透過の指数は照明の定数で、既定は仮（ゲームの数値・演出で企画が決めていないものはデータで差し替えられる形にする）。照明の UBO を広げるときは割り当て表 `Docs/Architecture/GpuLayoutRegistry.md` を更新する。全画素の分岐を足しても、ID は Normal を読む既存の texture() の 4 成分目なので読みは増えない（ロードマップ 1375 行）。ニューラル BRDF の分岐は G5-GR26-LIGHTING-MODELS が ID ≠ 0 で解析の式へ落とすのをそのまま使う。パストレーサーと RT にはスキンが入らない（GR104）ので、毛はそれらの対象外。止める条件: Fur の材質の無い golden 4 本が 1 画素でも変わったら完了にしない（ロードマップ 1511 行）。試験を足す理由: 毛の向きの復元の誤り（極での基底の跳び・角の符号）や SSR の飛ばし漏れは、毛のハイライトが少しずれるかノイズが出るだけで、撮影 1 枚やログでは区別できず、黙って起きる。危険地帯（ライティング・GBuffer）なので評価者を通す。撮影での目視（近景の毛先・逆光の縁・層の縞）は G6-GR34-FUR-CHECK。ロードマップ 1371〜1375・1472〜1473・1506 行、要件 `#### GR34`。
 
 ## G6-GR34-COAT-SCENE: 毛の力（重力の垂れ・体の動きの慣性・風）を作る FurCoatComponent と、合成のファントムと四足を置いたファーの調整の場面（--fur-debug）を足す
-- status: todo
+- status: done
 - after: G6-GR34-SHELL-PASS, G6-GR91-FUR-MATERIAL-ASSET, G5-GR46-WIND-FIELD, G5-GR46-VERTEX-ANIM
 - gr: GR34
 - needs-gr: GR46
@@ -8711,7 +8711,7 @@
 - notes: 段階をまたぐ注意 4405・4486 行のとおり、風は G7-S1 で決めた GR46 の CPU の評価関数(G5-GR46-WIND-FIELD の `Library/Core/Public/Rendering/Wind.h` の `EvaluateWind`)を呼び、`WindField::SampleWind` は使わない。気象の正本は G7-GR49-ENV-SYSTEM の `Library/Core/Public/Environment/EnvironmentState.h`、濡れは G7 の GR53。地表は G5-GR38-HEIGHTFIELD-QUERY の `TerrainSystem::SampleGround` の `GroundSample.SurfaceId`(層 → 表面の名前の表は地形の材質の記述)、草は G5-GR42-GRASS-FIELD-CORE の `Sample(x,z)` の `GrassSample.Density`、接地は G3-GR11-FOOT-CONTACT-SOURCE の `Foot.<LF|RF|LH|RH>.Down`、Animator の出来事は `AnimatorComponent::OnEvent`(`AnimatorComponent.h:61`)。G13 の GR115(表面の照会 `SceneQuery::QuerySurface`。`G13-GR115-*`)は多くの前提を待つので、ここでは `ISurfaceQuery` に GR38 だけを包ませ、GR115 の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE で行う(seam の型は変えない)。特定の場面には付けず、Component とデータの受け口だけを作る。`Game/GameApplicationHandler.cpp` は共有のファイルなので差分を小さくし、起動の流れと各シーンの見た目を変えない(音だけ)。試験を足す前に `Docs/Testing.md` の 3 点を書く。起動しての確かめは G16-GR75-AMBIENCE-CHECK。
 
 ## G16-AUDIO-SMOKE-MODES: 音の起動の確かめに使う Game の `--audio-smoke` のモード(定位・ストリーム・環境音)と台本のモードを足す(この項目では起動しない)
-- status: todo
+- status: done
 - after: G16-GR74-SOUND-STREAM-WIRE, G16-GR75-REAL-INPUTS, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR73, GR74, GR75
 - needs-gr: GR72
@@ -9385,7 +9385,7 @@
   選定課題 G17-S5（cook 専用の節の loose での扱い）: 修復・簡略化は meshoptimizer を使う cook 専用の処理で、loose（Game に meshoptimizer を入れない）では行わず、警告を出して読み続ける。理由: 拒否にすると同じ sidecar で loose の確認ができなくなる。黙って無視しない規約（`ImportSettings.md:32`）は警告で満たす。G2 の `G2-GR96-MODEL-ANALYSIS`（同じ `CookBatchReport` を触る）・`G2-GR96-COOKER-REVISION`（model の cooker の版。この項目は出力を変えるので model の版を上げて表を直す）・`G2-GR78-SIDECAR-CLIP-SECTION`（同じ取り込み設定）を needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。共有のファイル（`MeshCooker.cpp`・`ImportSettingsJson.cpp`・試験の束の `CMakeLists.txt`）は差分を小さくする。試験を足す理由: 修復が三角形を黙って落とす・継ぎ目の法線が割れると、遠景で細い部品が消える・陰影に筋が出るだけで、撮影では見分けにくく黙って起きる。やらないこと: 目標の三角形数への簡略化（G17-GR80-SIMPLIFY）、遠景のインポスター（P4。GR48 の `G12-GR48-IMPOSTOR-BAKE`）、スキンの簡略化（`G10-GR63-LOD-BUILDER`）。
 
 ## G17-GR80-SIMPLIFY: 取り込み設定の lod 節で、修復したメッシュを継ぎ目と縁を保ったまま目標の三角形数へ簡略化してから cook する
-- status: todo
+- status: done
 - after: G17-GR80-REPAIR
 - gr: GR80
 - done-when: (1) 取り込み設定の `lod` 節を実装する: `{targetTriangles: 正の整数 | targetRatio: (0,1], maxError: 正の数（境界ボックスの対角に対する比。既定 0.01、仮）, attributeWeights: {normal: 非負, uv: 非負}（既定は仮の値）, lockBoundary: bool(既定 true), permissive: bool(既定 false)}`。`targetTriangles` と `targetRatio` の同時指定は拒否する。正規化の bytes と hash に足し、節が無いときは今と同じ。
@@ -9634,16 +9634,15 @@
 - notes: 実物の資産での計測は起動の扱いにする（BRIEF の「測る」）。方式ごとの sidecar と cook の行はこの項目で作る（上の verify は box の 1 本で、ほかの方式は sidecar と出力のディレクトリを替えて同じ形で回す）。`--rig-split` の引数は `Tools/AssetCook/RigSplitFileCli.cpp` の使い方に合わせる。実物の資産も cooked もコミットしない。
 
 ## G17-GR97-MANIFEST: マニフェストの各エントリに生成元・ライセンスの記録（provenance）を持たせ、読み・保持・すべての書き手の書き出しで落とさない
-- status: blocked
+- status: todo
 - after: G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR96
-- done-when: (1) 新規 `Library/Core/Public/Asset/AssetProvenance.h` と `Library/Core/Private/Asset/AssetProvenance.cpp` に値型 `AssetProvenance`（schema 1。origin = ai_generated|human_made|third_party|mixed、created、tools[]{role = image|shape|texture|rig|weights|motion|audio|other, name, version, file, license, page}、records[]{path, hash}、inputs[]{kind, path, hash}、postprocess[]{tool, script, args, input_hash, output_hash}、output_hash、license{id, commercial = yes|no|unknown, attribution, notes_ref}、training_data[]{name, status = clear|terms-apply|unverified, ref}）と、JSON の解析・決まった順の書き出し・検証（文字列は ASCII だけ、文字列の長さと配列の個数の上限、列挙値、hash は 16 桁の小文字の hex、未知のキーと重複の拒否）を置く。
-  (2) `AssetCookedReference` に `bHasProvenance` と `Provenance` を足し、`AssetManifest::LoadFromDocument` が各エントリの `provenance` を解析して保持する。`version` が 1 で `assets` が配列のマニフェストでは、全エントリの provenance をほかの欄より先に検査する。1 件でも不正なら、ほかの欄に誤りがあっても `InvalidProvenance` で読みを失敗にし、理由と logical_path（読めないときは `assets` の番号）を出す。既存のマニフェストを読む cook（統合の書き出し・材質・BVH・管理 store・モデルと骨格モデルの `--skip-if-unchanged`）は、不正な provenance を見つけたら、マニフェスト・パッケージ・状態ファイル・管理 store を書き換えずに中止し、理由と logical_path を出す。管理 store の更新に `--run-generators` を付けたときは、生成処理を起動する前にも既存のマニフェストを検査し、不正な provenance があれば生成処理を 1 つも起動せずに中止する。spec v2 の `--asset-set` のレポート（`<RuntimeRoot>.reports`）は、中止したときも今どおり書く。cook の失敗に続いてレポートの保存も失敗したら、元の診断を残し、その後ろに保存の失敗を足す。JSON の破損・マニフェストの不在・`version` や `assets` の形の不正・provenance 以外の欄だけの不正・内容の不一致の扱いは今と変えない（`--skip-if-unchanged` は cook に進む）。既存のマニフェストを読まずに全体を作り直す単体の cook の動作は変えない。provenance の無いマニフェストは今どおり読める。
-  (3) 書き手: `SerializeCookedManifestReferences`、既存の manifest を読んで足す `BuildMergedManifestJson`、`SerializeLegacyTextureManifest`、管理 store の書き出し、rig-split・BVH の書き出しが provenance をそのまま出す。管理 store が skipped の資産の参照を前の状態から戻すときも provenance を戻す（状態の記録に provenance を持たせる）。provenance の無いエントリの出力は今とバイト一致。
-  (4) `Docs/Architecture/AssetProvenance.md`（新規）に、欄・上限・規則と、単体の cook が既存のマニフェストを読む場合と読まない場合の扱い、不正な provenance で中止するときに書かないものと書くもの（レポート）を書く。`Docs/Architecture/ImportSettings.md` の `--skip-if-unchanged` の説明に、不正な provenance で中止することを足す。`Docs/Architecture/ManagedTextureAssetSetCli.md` の `--run-generators` の説明に、起動の前に既存のマニフェストの provenance を検査することを足す。
+- done-when: (1) `AssetManifest::LoadFromDocument` が不正な provenance を見つけたとき、そのエントリの `logical_path` が文字列でない・空・印字できる ASCII 以外の文字（ヌル文字を含む）を含む場合は、診断に `assets[番号]` を出し、その後ろに不正な欄と理由が切れずに続く。読める `logical_path` のときの診断は今と変えない。
+  (2) spec v2 の `--asset-set` が予算超過で止まり、レポートの保存にも失敗したとき、`Tools/AssetCook/TextureAssetSetCli.cpp` が予算超過の診断と保存に失敗した理由の両方を標準エラー出力に出し、終了コード 2 を返す。レポートを保存できたときの表示と終了コードは今と変えない。
+  (3) verify のビルドが通る。
 - verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1`
-- paths: Library/Core/Public/Asset/AssetProvenance.h, Library/Core/Private/Asset/AssetProvenance.cpp, Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/ModelCookCache.cpp, Tools/AssetCook/ModelCookCache.h, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/TextureAssetSetOutput.cpp, Tools/AssetCook/TextureAssetSetOutput.h, Tools/AssetCook/CookManagedTransactionController.cpp, Tools/AssetCook/CookManagedTransactionIntent.cpp, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/CookStateFile.cpp, Tools/AssetCook/CookOwnedState.cpp, Tools/AssetCook/CookedTerrainQuery.cpp, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/RigSplitCook.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/SkeletalRoleFileCook.cpp, Docs/Architecture/AssetProvenance.md, Docs/Architecture/ImportSettings.md, Docs/Architecture/ManagedTextureAssetSetCli.md, TASKS.md, PROGRESS.md
+- paths: Library/Core/Public/Asset/AssetProvenance.h, Library/Core/Private/Asset/AssetProvenance.cpp, Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/ModelCookCache.cpp, Tools/AssetCook/ModelCookCache.h, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/TextureAssetSetCli.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/TextureAssetSetOutput.cpp, Tools/AssetCook/TextureAssetSetOutput.h, Tools/AssetCook/CookManagedTransactionController.cpp, Tools/AssetCook/CookManagedTransactionIntent.cpp, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/CookStateFile.cpp, Tools/AssetCook/CookOwnedState.cpp, Tools/AssetCook/CookedTerrainQuery.cpp, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/RigSplitCook.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/SkeletalRoleFileCook.cpp, Docs/Architecture/AssetProvenance.md, Docs/Architecture/ImportSettings.md, Docs/Architecture/ManagedTextureAssetSetCli.md, TASKS.md, PROGRESS.md
 - notes: GR97 の設計【1】【3】（ロードマップ 3112・3116 行）。今のコードに provenance は無い（Library・Tools を grep して 0 件。`Scripts/RunCookedModelGameProfile.ps1:305` の `Get-Provenance` は計測の記録の別物）。ロードマップの「BuildMergedAudioManifestJson が既知の欄だけを再出力するので未知のメンバは書き直しで消える」は、今の統合の関数 `BuildMergedManifestJson` と書き手が 4 系統あることに置き換わっているので、全部を直す。`CookTextureAssetSet.ps1` は今は `AssetCook --asset-set` を呼ぶだけ（191〜194 行）なので、PowerShell の側の書き手は無い。後で入る G12 の `G12-GR111-PACK-WRITER` は `SerializeCookedManifestReferences` の形を使う前提なので、そこで落ちないことはこの項目の書き出しの試験で守る。provenance の中身は記録の JSON を複製せず、パスとハッシュ（FNV-1a64。manifest と同じ）で参照する（3110 行）。日本語のメモは入れず notes_ref で記録のファイルを指す（manifest は ASCII 限定）。
   「段階をまたぐ注意」4434 行の「GR97 は GR96・GR78 だけに依存し、GR128・GR127・GR122 が待っているので G2 の終わりへ移す案」に合わせ、G5・G6・G12 を待たない（needs-gr は GR96 だけ）。危険地帯（アセットロード・Public API）なので評価者を通す。試験を足す理由: 書き手の 1 つが provenance を落とすと、申告の一覧から資産が黙って消え、配布の前まで気づけない。`AssetCookCliParity` の既存の 79 出力の基準（provenance の無い入力）は変えない。
 
@@ -11731,3 +11730,25 @@ TASK にした理由（判断の根拠）:
 - from: G16-GR74-SOUND-STREAM-WIRE
 - effort: medium
 - notes: 9664f7074 のコードを読んで確かめた（実行はしていない）。受付の `CheckPlayAdmission` が 497 行で記録を進め、ピッチの上限の検査はその後の 640 行にある。クリップが 2 本なら `SelectClipIndex` は必ず直前と違う方を返すので、失敗を 1 回挟むと 1 回目と 3 回目が必ず同じクリップになる。G8-GR72-SOUND-SYSTEM の done-when (1) の「直前と同じ clip を避ける」に反する。同じファイルの `RecordPlay` は成功の後にだけ呼ばれ、クールダウンと重複の抑制の記録を進めているので、クリップの記録もそこへ移すのが素直。足音の袋（`FootstepSystemImpl`）は自分で成功を見て進めているので変えない。試験は作らない・回さない。
+
+## G17-GR97-COOK-INPUT-P1: 予算を超えた `--asset-set` でレポートを保存できなかったとき、無い保存先を案内せず、保存の失敗と理由を表示する
+- status: todo
+- done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `TextureAssetSetCookResult::BudgetExceeded` の分岐が、`report.ReportDirectory` が空のとき（レポートを保存できなかったとき）は「see adjacent .reports run directory」を出さず、予算の超過とレポートの保存の失敗の両方が分かる 1 行を stderr に出す。その行に `CookTextureAssetSetWithOutcome` が返した `error`（`budget_exceeded; report: <理由>` の形）を含める。(2) 理由の文字列が空のとき（`CookBatchReport.cpp` の `N::Direct` の失敗は理由を設定しない）も、保存に失敗したことは表示する。(3) レポートを保存できたときの表示（`cook_report_directory=<path>` と今の案内文）は変えない。どちらの場合も終了コードは 2 のままにする。予算超過以外の結果の表示と終了コードも変えない。(4) `<RuntimeRoot>.reports` が通常のファイルの場合に (1) の行が出ることを、`WriteCookBatchReport` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TextureAssetSetCli.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-COOK-INPUT
+- notes: コードを読んで確かめた（実行はしていない）。`<RuntimeRoot>.reports` が通常のファイルだと、`CookBatchReport.cpp` の `WriteCookBatchReport` は `N::Directory` で失敗し、理由 `cook_managed_store: type_reparse_or_identity` を返す。`ReportDirectory` は空のまま残る。`TextureAssetSetCook.cpp:600-606` は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。しかし `TextureAssetSetCli.cpp:252-255` はその `error` を使わず固定の案内文だけを出すので、利用者は存在しないレポートを探すことになる。フォルダの作成やファイルの書き込みに失敗したときも同じ。元のタスクの paths に `TextureAssetSetCli.cpp` は無く、一覧にも同じ直しは無い。この案内文を読み取っているスクリプトは無い。レポートの保存先や書き方、`TextureAssetSetCook.cpp` は変えない。試験は作らない・回さない。
+
+## G17-GR97-MANIFEST-P1: `--asset-set` の更新が復旧の要る状態で止まり、レポートの保存にも失敗したとき、`--recover` を使う案内を出す
+- status: todo
+- after: G17-GR97-MANIFEST
+- done-when: (1) `Tools/AssetCook/TextureAssetSetCook.cpp` の `CookTextureAssetSetWithOutcome` が、cook の結果が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` のどれかで、レポートの保存にも失敗したとき（保存の途中で例外が出たときを含む）、結果を `Error` に替えずにそのまま返す。(2) そのときの `error` に、元の失敗の理由とレポートを保存できなかった理由の両方が入る（`<元の理由>; report: <保存の理由>` の形）。(3) これにより `TextureAssetSetCli.cpp` の既存の分岐に入り、`NeedsRecovery` では `--recover --runtime-root` の案内、残り 2 つでは「published store preserved」「committed state preserved」の案内が stderr に出て、続けて (2) の理由が出る。終了コードは 1 のまま。(4) 次の結果と表示は、G17-GR97-MANIFEST を統合した時点から変えない: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき（`CommittedButError`）、予算超過（`BudgetExceeded`、終了コード 2）、`Busy`・`Conflict`・`Error`。(5) `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合に (3) の案内が出ることを、`UpdateCookManagedAssetSet` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。(6) verify のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TextureAssetSetCook.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-MANIFEST
+- notes: コードを読んで確かめた（実行はしていない）。`CookManagedUpdate.cpp:651-660` と `CookManagedBootstrap.cpp:586-595` は、公開の途中で失敗すると `NeedsRecovery` か `CommittedButError` を返し、`CookImpl` はそれをそのまま返す。しかし `CookTextureAssetSetWithOutcome` は `WriteCookBatchReport` が失敗すると、予算超過以外の失敗をすべて `Result::Error` に替える（統合ブランチでは 608 行）。G17-GR97-MANIFEST のブランチの版も、理由の文字列は両方残すが、最後の行で同じく `Error` に替えている。そのため CLI は `default` の分岐に入り、案内が出ない。`StorePublishedButError` と `CommittedButError` の案内も同じ原因で消えるので、一緒に直す。
+  `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。

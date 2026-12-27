@@ -30,7 +30,7 @@ layout(std140, set = 0, binding = 0) uniform MVPData
     vec4 dissolveParams; // 544: 消失の有効性とノイズ・縁・ディザの幅。
     uvec4 dissolveProtectBones; // 560: 消失から保護する骨のビットの組。
     FurMaterialParams fur; // 576: ファーの材質の値（496 バイト）。
-    vec4 furDrawForce; // 1072: xyz は世界空間の毛の力、w は予約の 0。
+    vec4 furDrawForce; // 1072: xyz は CPU が渡す世界空間の毛の力（重力と体の加速度。未設定は 0）、w は 0。
     vec4 furShellParams; // 1088: 殻数、最後の殻の割合、連続の殻数、皮膚と毛の粗さ。
 } mvp;
 

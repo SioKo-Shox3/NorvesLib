@@ -47,6 +47,7 @@ namespace NorvesLib::Core::Asset
             {"aoRoot", &FurParams::AoRoot},
             {"aoExponent", &FurParams::AoExponent},
             {"tilt", &FurParams::Tilt},
+            {"windResponse", &FurParams::WindResponse},
         };
         constexpr FloatField<FurParams> WetFields[] = {
             {"wetDarken", &FurParams::WetDarken},

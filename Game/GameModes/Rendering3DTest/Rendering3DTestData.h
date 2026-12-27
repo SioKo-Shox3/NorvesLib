@@ -2,6 +2,7 @@
 
 #include "CameraLateUpdate.h"
 #include "GameModes/Rendering3DTest/AnimationDebugScene.h"
+#include "GameModes/Rendering3DTest/FurDebugScene.h"
 
 #include "Core/Public/Container/Containers.h"
 #include "Core/Public/Delegate/Delegate.h"
@@ -298,6 +299,9 @@ namespace Game::GameModes
         bool m_bStartupSkinnedProbe = false;
         // --startup-skinned-probe-materials=<n> の値。2 のとき左右の半分を別の材質 slot にした 2 submesh のパネルにする（既定は 1）。
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
+        bool m_bFurDebug = false;
+        uint32_t m_FurDebugShellCount = 0; // 0 のときは距離に応じて殻数を変える。
+        NorvesLib::Core::Container::TSharedPtr<FurDebugScene> m_FurDebug;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;
         /// --imgui または --animation-debug を指定すると true になり、空の太陽の編集画面を表示する。

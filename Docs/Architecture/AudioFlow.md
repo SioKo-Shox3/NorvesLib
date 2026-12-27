@@ -83,12 +83,8 @@ XAudio2 の生成または初期化に失敗すると `NullAudioBackend` へ切�
 `AUDIO_BACKEND fallback=null reason=...` を記録する。
 `IAudioModule::GetBackendStatus()` から種類・フォールバックの有無・理由を取得できる。
 
-`--m9-world-smoke` と `--audio-smoke` はフォールバックを許可しない。
-`--audio-smoke` は雨と足音を鳴らし、終了時に次の印を出す。
-
-```text
-AUDIO_SMOKE stage=shutdown voices=0 callbacks=0 shutdown_complete=1
-```
+`--m9-world-smoke` と `--audio-smoke` の全モードでは `NullAudioBackend` へのフォールバックを許可しない。
+`--audio-smoke` は値を付けないと雨と足音を鳴らす。`spatial`、`stream`、`ambience` の指定とログの読み方は[「起動しての音の確かめ」](#起動しての音の確かめ)を参照。
 
 通常起動の `OnPostInitialize` は音声モジュールがあれば既定のバンク
 `Assets/Audio/Banks/default.soundbank.json` を論理パス
@@ -109,6 +105,125 @@ WAV はすべて `Scripts/GenerateProvisionalAudio.py` で生成した `Assets/A
 既定のバンクと同じく、これらの WAV と足音・環境音・イベントの JSON は配布用の自動変換（cook）に登録していない。
 cook の有無にかかわらず、`AssetSystem` には `Assets/` を除いた同じ論理パスを渡す。
 音を差し替えるときは、バンクの `clips` と出所を表す `source_ref` を設定する。
+
+## 起動しての音の確かめ
+
+音声を有効にした Game で、次のいずれかを指定する。`spatial`、`stream`、`ambience` は `NORVES_GAME_AUDIO` が定義され、`NORVES_BUILD_DEVELOPMENT` が有効な構成（Debug、RelWithDebInfo）に限る。この 3 モードは Release に含まれない。
+
+| Game の引数 | 台本の `-Mode` | 鳴らす音 |
+|---|---|---|
+| `--audio-smoke` | `basic`（既定） | 雨音を 3 秒かけて立ち上げ、足音を 50 ms 間隔で 100 回鳴らす。 |
+| `--audio-smoke=spatial` | `spatial` | 雨音を半径 5 m で正面から右回りに 2 周させる（1 周 8 秒）。正面で 16 秒かけて 5 m から 25 m まで離して戻す。続く 7 秒は打音に合わせて雨音を下げ、最後の 8 秒は打音の残響を変える。 |
+| `--audio-smoke=stream` | `stream` | `Audio/Banks/audio_smoke_stream.soundbank.json` から Vorbis のストリームを 3 本同時に繰り返し再生する。途中でゲームスレッドを一時停止する（ヒッチ）。 |
+| `--audio-smoke=ambience` | `ambience` | 雨を強めてから弱め、濡れ具合に応じた足音を草・土・岩の順で鳴らす。既定では 3 秒ごとに地表、9 秒ごとに歩様を替える。 |
+
+どのモードでも `GameAudioInputs::Install` は呼ばない。`ambience` は `Audio/Footsteps.json` と `Audio/Ambience/Default.ambience.json` を自分で読み込み、合成した地表から地表名・濡れ具合・水深を返す。雨量は指定時間の最初の 4 割で 0 から 1 に上げ、次の 2 割で 1 に保ち、残りの 4 割で 0 に戻す。地表は 3 秒ごとに替える。指定時間が 18 秒未満なら、その 1/6 を間隔とする。地表が一巡するたびに歩様を替える。
+
+| Game の追加引数 | 台本の引数 | モード | 意味と範囲 |
+|---|---|---|---|
+| `--audio-smoke-minutes=<m>` | `-Minutes` | `stream` | 再生時間。0 分を超え 1440 分以下。小数も指定できる。既定は 10 分。 |
+| `--audio-smoke-hitch-at=<s>` | `-HitchAtSeconds` | `stream` | 再生開始からヒッチまでの秒数。0 以上で再生時間未満。既定は再生時間の半分。 |
+| `--audio-smoke-hitch-ms=<ms>` | `-HitchMs` | `stream` | 停止時間。0〜10000 の整数で、既定は 300 ms。0 なら止めない。 |
+| `--audio-smoke-rain-seconds=<s>` | `-RainSeconds` | `ambience` | 雨が強まり、やむまでの時間。5〜3600 秒で、既定は 40 秒。 |
+
+Game は未知のモード、同じ引数の重複、モードに合わない引数、数値に変換できない値や範囲外の値を受け取ると、日本語で `LOG_ERROR` を出して起動を止める。台本もモードに合わない引数があれば Game を起動する前にエラーを出す。
+
+### 台本の使い方
+
+Windows で `Game` と `AssetCook` を同じ構成でビルドし、リポジトリのルートで `Scripts/Test-AudioSmoke.ps1` を実行する。台本は毎回、一時フォルダに素材を変換してから Game を起動する。音が鳴り始めるまでに変換の時間がかかる。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1 -Mode spatial -EvidenceDir .\logs\audio\spatial
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1 -Mode stream -Minutes 1 -HitchAtSeconds 20 -HitchMs 300
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1 -Mode ambience -RainSeconds 20
+```
+
+`-Configuration` は `Debug`（既定）か `RelWithDebInfo`、`-BuildDirectory` の既定は `build` である。
+`-TimeoutSeconds` で Game の終了を待つ上限を秒で指定する。省略時または 0 のとき、`basic` と `spatial` では 180 秒待つ。`stream` では再生時間に 180 秒、`ambience` では雨の時間に 120 秒を加えた長さを上限とする。
+
+`stream` では `-StreamOgg` で Vorbis の `.ogg` を 1〜3 本指定する。3 本に満たないときは先頭から順に繰り返して 3 本にする。省略時は `-FfmpegPath` か `PATH` で見つけた libvorbis 対応の `ffmpeg.exe` で弱い雨・強い雨・風の WAV を変換する。
+`powershell -File` ではコンマで並べた値が一つの文字列になる。複数のファイルを渡すときは PowerShell 内で直接呼ぶ。
+
+```powershell
+.\Scripts\Test-AudioSmoke.ps1 -Mode stream -StreamOgg a.ogg,b.ogg
+```
+
+`-BuildDirectory`、`-EvidenceDir`、`-StreamOgg`、`-FfmpegPath` の相対パスはすべてリポジトリのルートから数える。
+Game の窓は非表示である。`-EvidenceDir` を指定すると、終了後に保存先の `game\Game.log` で聴いた時刻と各行を照らし合わせ、`result.json` で台本の判定を確認できる。分割された古い行は `game\Game.1.log` などに残る。
+
+### 台本が判定する条件
+
+Game が制限時間内に終了コード 0 で終わり、`stage=failure` がなく、共通の行とモードの行が所定の順序と書式で並ぶことを確かめる。`bank_loaded` の件数は既定のバンクの定義数と一致し、`shutdown` の後に `AUDIO_SMOKE stage=` の行がないことが条件である。
+
+| モード | ログで確かめる条件 |
+|---|---|
+| `basic` | 雨の立ち上がりが 3000 ms で、足音は成功 100 回、失敗 0 回。 |
+| `spatial` | 周回は 30 行以上で距離は 5.0 ± 0.2 m。30〜150 度では右、210〜330 度では左の利得が大きく、両側の記録がある。`virtual=1` があり、休眠と復帰が同数で各 1 回以上。打音は 3 回で `min_gain` は 0.5 未満、`end_gain` は 0.9 以上。閉鎖度は 0.1 未満から下がらずに 1.000 に達する。 |
+| `stream` | 3 本で開始・終了し、指定どおりの停止時間を要求する。ヒッチの記録と集計は各 1 回（`-HitchMs 0` なら 0 回）。終了時の `underruns` は 0。`-AllowUnderruns` を付けるとバッファが空になった回数を判定から外す。 |
+| `ambience` | 環境音と層の記録があり、休眠・復帰が各 1 回以上。草・土・岩の接地がそろい、各接地の `key` と `resolved` が足音の定義に合い、`result=played` である。足音の `unresolved` と、足音・環境音の `play_failed` はすべて 0。 |
+
+台本は条件を満たすと `AUDIO_SMOKE result=pass` を出して終了コード 0 を返す。準備・起動・時間切れ・ログの照合で失敗すると `AUDIO_SMOKE result=fail reason=...` を含む例外を出し、終了コードは 1 になる。
+聞こえ方は作者が[空間音響](../AudioValidation/GR73Acceptance.md#作者の聴感の確かめ)、[ストリーム](../AudioValidation/GR74Acceptance.md#作者の聴感の確かめ)、[環境音と足音](../AudioValidation/GR75Acceptance.md#作者の聴感の確かめ)の表に記す。
+
+### Game のログの行
+
+`LOG_INFO` は 1 行に一つの出来事を記録する。`%.1f`、`%.2f`、`%.3f`、`%.4f` は小数点以下の桁数を示す。`%u`、`%llu`、`%zu` は整数、`%s` は文字列である。`< >` は実際の値か候補を示す。
+共通の最初の 2 行に続いてモードごとの行が入り、最後に `shutdown` が出る。`<n>` は既定のバンクから読み込んだ定義数である。
+
+```text
+AUDIO_SMOKE stage=registered
+AUDIO_SMOKE stage=bank_loaded sounds=<n>
+AUDIO_SMOKE stage=shutdown voices=0 callbacks=0 shutdown_complete=1
+```
+
+`basic` では雨の開始と足音の集計を記録する。
+
+```text
+AUDIO_SMOKE stage=rain_started fade_in_ms=3000
+AUDIO_SMOKE stage=footsteps played=%u failed=%u
+```
+
+`spatial` ではカメラの位置を最長 2 秒待ち、取得できなければ原点を使う。方位は正面が 0 度、右が 90 度、背後が 180 度、左が 270 度である。`spatial`、`distance`、`reverb` は 0.5 秒ごと、`duck` は 0.25 秒ごとに記録する。`virtual=1` は休眠中を示す。
+
+```text
+AUDIO_SMOKE stage=spatial_started listener=<camera|origin> radius=5.0 period=8.0 laps=2
+AUDIO_SMOKE stage=spatial azimuth=%.1f gainL=%.4f gainR=%.4f dist=%.3f
+AUDIO_SMOKE stage=spatial_done laps=2
+AUDIO_SMOKE stage=distance dist=%.3f gainL=%.4f gainR=%.4f virtual=<0|1>
+AUDIO_SMOKE stage=distance_done virtualize=%llu devirtualize=%llu
+AUDIO_SMOKE stage=duck gain=%.4f
+AUDIO_SMOKE stage=duck_done triggers=3 min_gain=%.4f end_gain=%.4f
+AUDIO_SMOKE stage=reverb enclosure=%.3f decay=%.3f room_hf=%.1f
+AUDIO_SMOKE stage=reverb_done enclosure=1.000 decay=%.3f room_hf=%.1f
+```
+
+`stream` の `fill_ms` は 3 本の初回充填に使った復号時間である。`stream_progress` は 10 秒ごとに出る。平均と最大は初回充填を除き、復号したフレームごとに 3 本の復号時間を合計して求める。`stream_hitch` は停止後に出る。`at` は停止開始時の経過秒、`slept_ms` は実際の停止時間である。指定した停止時刻が再生終了の直前でも、先に停止し、次の更新で復号時間と音が途切れた回数を集計してから `stream_done` を出す。
+
+```text
+AUDIO_SMOKE stage=stream_started streams=3 minutes=%.2f hitch_at=%.1f hitch_ms=%u fill_ms=%.3f
+AUDIO_SMOKE stage=stream_hitch at=%.3f requested_ms=%u slept_ms=%.1f
+AUDIO_SMOKE stage=stream_progress elapsed=%.1f underruns=%llu decode_ms_avg=%.3f decode_ms_max=%.3f
+AUDIO_SMOKE stage=stream_done streams=3 elapsed=%.1f hitches=%u underruns=%llu frames=%llu decode_frames=%llu decode_ms_avg=%.3f decode_ms_max=%.3f
+```
+
+`ambience` は 0.5 秒ごとに全体と各層を記録する。`dormant=1` は休眠中を示す。`footstep` は接地ごとに出る。`resolved` は該当する項目がなければ `none` になる。足音の集計後も全層が休眠するまで環境音の記録が続く。
+
+```text
+AUDIO_SMOKE stage=ambience_started rain_seconds=%.1f layers=%u surfaces=3 surface_source=synthetic
+AUDIO_SMOKE stage=ambience elapsed=%.1f rain=%.3f active=%u dormant=%u
+AUDIO_SMOKE stage=ambience_layer id=%s gain=%.4f dormant=<0|1>
+AUDIO_SMOKE stage=footstep key=%s resolved=%s foot=%u gait=%u surface=%s wetness=%.2f result=<played|failed>
+AUDIO_SMOKE stage=footsteps_done submitted=%llu played=%llu unresolved=%llu play_failed=%llu
+AUDIO_SMOKE stage=ambience_done sleep=%llu wake=%llu play_failed=%llu
+```
+
+音声の再生や終了処理などに失敗すると、Game は `LOG_ERROR` で次のいずれかの行を出し、終了コード 1 を返す。理由には英小文字と `_` を使う。終了処理で声・コールバック・未処理のイベントが残った場合は 2 行目の書式で各件数も記録する。
+
+```text
+AUDIO_SMOKE stage=failure reason=<英小文字と_>
+AUDIO_SMOKE stage=failure reason=shutdown_not_drained voices=%u callbacks=%u pending_events=%zu
+```
 
 ## バスとミキサー
 
@@ -366,6 +481,8 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 **終わり。** ワンショットは最後の実データを含むチャンクに終端の印を付ける。復号やループのシークに失敗したら、そのチャンクで復号済みのフレームを終端とし、まだ 1 フレームもなければ無音 1 フレームを提出する。XAudio2 のストリームでは `OnBufferEnd` から通知を送らず、自然終了は `XAUDIO2_END_OF_STREAM` を付けた最終チャンクの `OnStreamEnd` だけで `Drained` とする。メールボックスは同じ voice の未処理通知を 1 件に合流するため、チャンクの消費まで送ると先の消費通知が最後の `Drained` を飲み込む。消費はキューの残数から読み、停止中（`Stopping`）も残数が 0 になれば `Drained` に進む。開始前（`Submitted`）の補充に失敗した voice は通知もキューの消費も起きないため、すぐに `Drained` にする。
 
+`AudioDiagnostics.StreamDecodeNanoseconds` は、voice 作成時の初回充填を含め、復号に使った時間の累計をナノ秒で表す。Release では 0 である。
+
 **アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
 
 **ループ。** `CreateStreamVoice` はループの開始と終端を 64 ビットのフレーム位置でフィーダーに渡す。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
@@ -396,6 +513,8 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
 
 歩様の識別子は `locomotion.v1` の歩様の番号（0〜3）である。音のキーに使う名前は足音の JSON の `gait_names[GaitId]` から引く。範囲外の番号は `default` とする。地表名は `ISurfaceQuery` から受け取り、ASCII の大文字と小文字を区別せずに照合する。
+
+`FootstepRuntimeDiagnostics` の `LastRequestedKey` は最後の接地で最初に調べたキー、`LastResolvedKey` は選んだ項目のキーである。該当する項目がなければ `LastResolvedKey` は空で、Release では両方とも空である。
 
 ### 再読込と 1 フレームの更新
 

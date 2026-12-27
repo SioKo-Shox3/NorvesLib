@@ -24,7 +24,7 @@ struct FurMaterialParams
     vec4 growth; // x: 毛の最大長×長さの倍率（m）、y: 密度、z: 束の幅、w: 束の強さ。
     vec4 strand; // x: 根元の半径、y: 毛先の半径、z: 細りの指数、w: 毛の傾き。
     vec4 undercoat; // rgb: 下毛の線形色、a: アルベドとの混合量。
-    vec4 occlusion; // x: 根元の遮蔽の明るさ、y: 遮蔽の指数、zw: 空き（0）。
+    vec4 occlusion; // x: 根元の遮蔽の明るさ、y: 遮蔽の指数、z: 風の応答の係数、w: 空き（0）。
     vec4 wetGeometry; // x: 長さの縮み、y: 半径の増し分、z: 束の強さ、w: 垂れ。各値は濡れ度を乗算済み。
     vec4 wetShading; // x: 暗化、y: 彩度低下、z: 粗さの減少、w: 鏡面の強まり。各値は濡れ度を乗算済み。
     FurMaterialRegion regions[FUR_MAX_REGION_COUNT]; // 使用領域と未使用枠の既定値。

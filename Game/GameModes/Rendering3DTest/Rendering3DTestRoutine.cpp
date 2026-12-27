@@ -1406,6 +1406,10 @@ namespace Game::GameModes
                     return false;
                 }
             }
+            if (data.m_FurDebug && data.m_FurDebug->IsLoading())
+            {
+                return false;
+            }
             return !data.m_BoulderAsyncState && !data.m_CottageAsyncState && data.m_ScanPropLoads.empty() &&
                    !data.m_pBigSphereMegaData && !data.m_BigSphereBuildTask;
         }
@@ -1585,8 +1589,12 @@ namespace Game::GameModes
                 return false;
             }
 
-            // 負荷モードは、カメラの軸を格子の中心へ移す（視点の引数はその周りの角度と距離になる）
-            if (data.m_bStressTextures && data.m_bStressGeometry)
+            // カメラの軸を、毛を確認する円筒または負荷モードの格子の中心へ移す。
+            if (data.m_bFurDebug)
+            {
+                data.m_pCameraPivotObject->SetPosition(FurDebugScene::GetCenter());
+            }
+            else if (data.m_bStressTextures && data.m_bStressGeometry)
             {
                 data.m_pCameraPivotObject->SetPosition(kStressGridCenterX, 0.0f, kStressCombinedPivotZ);
             }
@@ -3533,6 +3541,15 @@ namespace Game::GameModes
                 return GameModeEnterResult::Failed;
             }
         }
+        if (data.m_bFurDebug)
+        {
+            data.m_FurDebug = MakeShared<FurDebugScene>();
+            if (!data.m_FurDebug->Prepare(ctx, data.m_GetAssetSystem, data.m_CobbleStoneMaterial, data.m_FurDebugShellCount))
+            {
+                LOG_ERROR("FUR_DEBUG 毛を確認する円筒の準備に失敗しました");
+                return GameModeEnterResult::Failed;
+            }
+        }
         const TWeakPtr<AnimationDebugScene> weakAnimationDebug = data.m_AnimationDebug;
 #if NORVES_BUILD_DEVELOPMENT
         // コールバックの所有者は data で、破棄前の Leave で解除される。
@@ -3629,6 +3646,11 @@ namespace Game::GameModes
             return;
         }
 #endif
+        // PostPhysics で FurCoatComponent が位置を読む前に円筒を動かす。
+        if (data.m_FurDebug)
+        {
+            data.m_FurDebug->Tick(deltaTime, ctx.EngineRef.GetDeterministicCapture());
+        }
         // Bridge等による通常Tick前の削除にも、IDから再解決して対応する。
         data.m_pCameraObject = nullptr;
         data.m_pSpringArmComponent = nullptr;
@@ -4267,6 +4289,11 @@ namespace Game::GameModes
         Game::Scenes::EndSceneAssembly(ctx.EngineRef);
         if (data.m_AnimationDebug) data.m_AnimationDebug->Stop();
         data.m_AnimationDebug.reset();
+        if (data.m_FurDebug)
+        {
+            data.m_FurDebug->Stop();
+            data.m_FurDebug.reset();
+        }
         (void)reason;
         data.m_LateCameraState.reset();
         data.m_CameraScript.Stop();
