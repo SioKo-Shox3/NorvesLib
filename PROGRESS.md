@@ -21610,3 +21610,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 Overlap・掃引・接触の解決に凸包をつなぐ: 着地(直し 0 回)
 - U6 凸包をコライダーと Entity の無い静的なコライダーに登録できるようにする: 着地(直し 0 回)
 - U7 衝突形状の資産の凸包を、箱の代わりをやめて凸包のコライダーで載せる: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-CONVEX-RUNTIME（run 20261227-222220 の反復 4、完了）
+- Done:
+  - Math: 凸包の値型 `Math::ConvexHull`（頂点 64・平面 124 まで）を足した。凸包へのレイ、GJK の距離、EPA の侵入の深さと法線、`ComputeContact`・`ComputeSeparation`（球・OBB・カプセル・凸包 × 凸包）、`SweepSphere`・`SweepCapsule` の凸包の版が使える（`Library/Core/Public/Math/ConvexGeometry.h`）。既存の `GeometryIntersection.h` は変えていない。
+  - Physics: `ColliderComponent::SetConvex` と、Entity を作らない静的なコライダーの `EStaticColliderShape::Convex`・`StaticColliderDesc::Convex` を足した。Raycast・Overlap・掃引・接触の解決と、`CharacterMover` が使う問い合わせのどれでも、凸包が他の形と同じに当たる。地形の高さ場と凸包の接触、物理の形のデバッグ表示にも対応した。
+  - `ColliderSetBuilder`: 凸包を箱で代わりにする処理（`COLLISION_CONVEX_FALLBACK`・`ConvexFallbackCount`）を消し、資産の頂点と平面から凸包のコライダーを作るようにした。
+  - `PhysicsQueries.md` に凸包のコライダーの使い方・上限・制限を書いた。
+- 証拠: f5db64be7 で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、コンパイラのエラーと警告は 0 件。変えた 7 つの .cpp がすべてコンパイルされ、`Game.exe` のリンクまで通っている（`.harness/runs/20261227-222220/verify-1-G17-GR81-CONVEX-RUNTIME.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まりなので、完了条件の (4) と verify の ctest の行は対象外）と、アプリの起動。当たりの深さ・法線の向き・掃引の停止位置は、式と符号をコードで読んで確かめただけで、数値では確かめていない。
+- Next: ランナーの評価。
+- Notes（採った判断）:
+  - 凸包は頂点と平面を中心からの相対座標で持つ。世界座標の原点から遠くても形の精度が落ちない。
+  - 拡大は頂点に掛け、平面の法線は余因子で変換する。軸ごとに違う拡大や鏡映でも、外側を包む箱にはならない。
+  - 変換が同じ間は、世界座標の凸包を作り直さずに使い回す。
+  - 取り込みは凸包の頂点を 256 まで許すが、実行時は 64 まで。超えた資産では `Apply` が `InvalidShape` を返し、警告 `COLLISION_CONVEX_LIMIT_EXCEEDED` で直し方を出す。取り込みの既定は 64 なので、既定のままなら超えない。
+  - 高さ場と凸包の接触は物理モジュールの側で計算し、地形のクラスは変えていない。
+- 既知の限界:
+  - 凸包は問い合わせの対象にだけ使える。問い合わせる側の形は、Overlap が球・箱・カプセル、掃引が球・カプセルのまま。
+  - 動的な剛体に載せた凸包は、衝突で回転しない（ほかの形と同じ）。
+  - 静的なコライダーの JSON（`norves.static-colliders.v1`）には凸包を書けない。
+  - 凸包の数を増やしたときの処理時間は測っていない。
+  - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていないので、見た目も動きも変わらない）。
