@@ -20300,3 +20300,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない。GR96 の設計案の種別ごとの `settings` に当たり、一覧に担当のタスクが無い。
   - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
 - U7 欠けたテクスチャを骨格付きモデルと予算超過の実行でも正しく出す: 着地(直し 1 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 3、完了）
+
+- Done:
+  - 評価で差し戻された残りの 3 件を直した（eb60bf12b）。どれも、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の誤り。
+    - 骨格付きモデルの行にも出す。骨格 v1 は cook したパッケージの材質から、骨格 v0 は入力の glTF の材質から参照を読む。
+    - 照合の相手を、今回の実行が作る texture と、公開済みの manifest にある texture だけにした。同じ論理パスが `raw` など別の種別でだけ登録されているときも、欠けているものとして並べる。
+    - 予算超過（終了コード 2）で終わっても、処理し終えた行には結果を残す。
+  - `Docs/Architecture/AssetCookWorkflow.md` のレポートの節を、反復 2 と 3 の動きに合わせた。
+- 証拠（eb60bf12b で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/verify-1.txt`: タスクの verify のビルド（Debug の `AssetCook`）。
+  - `.harness/runs/20261227-122349/` の `final-ImpostorBaker-Debug.txt`、`final-Game-Debug.txt`、`final-AssetCook-RelWithDebInfo.txt`。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるので、cooked と skipped、成功と予算超過、nvmesh と骨格 v0・v1 の組み合わせは、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり。verify の 2 行目の ctest を含む）、撮影・計測の確かめ。
+- Next: ランナーの評価。閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値のまま。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、外部画像を参照する骨格付きの glTF を、画像を spec に入れずに `AssetCook --asset-set` で cook する。`<RuntimeRoot>.reports/` のレポートの `missing_textures` に、その画像の論理パスが出る。その資産の予算の `max_triangles` を実際より小さくして終了コード 2 で終わらせても、同じ値が残る。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/MeshCooker.h` と `MeshCooker.cpp`。骨格 v0 の入力から参照を集める関数を足し、テクスチャの論理パスの付け方を nvmesh の cook と共有した。nvmesh の cook の結果とエラーの文は変えていない。
+  - 知っておくこと: 骨格 v0 の入力が cook の計画を立てた後に書き換わっていたら、その行の `missing_textures` だけが `null` になる。公開済みの manifest があるのに読めないときは、全部の行が `null` になる。どちらも cook の結果と終了コードは変えない。
