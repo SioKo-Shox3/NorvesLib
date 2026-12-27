@@ -21186,3 +21186,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
 - Next: ランナーの評価。
 - Notes: なし。
+
+- U1 スロットの個別設定を読む関数を足し、「元に戻す」で個別設定を保つ: 着地(直し 0 回)
+- U2 Release では「保存」のボタンを出さず、文書にも書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET-P1（run 20261227-201915 の反復 1、完了）
+- Done: 「ファー材質の編集」画面の 2 つの不具合を直した。
+  - 個別設定の読み取り（c558d8107）: `SkeletalMaterialBindings::TryGetOverride` と `SkinnedMeshComponent::TryGetSlotMaterialOverride` を足した。現在の世代の個別設定があるときだけ true と材質を返す。既存の関数の結果は変えていない。
+  - 元に戻す（c558d8107）: `DrawSlot` は割り当ての前の個別設定をこの関数で調べ、無ければ無効なハンドルを覚える。「元に戻す」とシーンを離れるときの復元は、覚えた値をそのまま `SetMaterial(slot, …)` に渡す。`RestoreSlot` は消した。
+  - 保存（577a03276）: Release では「保存」のボタンを出さず、「JSON に保存できるのは開発ビルドだけです。」と表示する。`NVMATv0.md` にも書いた。
+- done-when (4) の 3 通りを、コードを追って確かめた:
+  - スロット 0 と 1 に同じ材質を個別に設定していた場合: `TryGetSlotMaterialOverride(1)` がその材質を返すので、`Original` に入る。戻すと 1 の個別設定として書き直される。`TryGet` は 1 の個別設定を先に使うので、その後 0 を変えても 1 は変わらない。
+  - 個別設定の無いスロット 1 の場合: 関数が false を返し、`Original` は無効なハンドルのまま。戻すと個別設定の値が 0 になり、`TryGetSlotMaterial` はスロット 0 の材質を返す。
+  - 共通材質を使っていたスロット 0 の場合: 同じく `Original` は無効なハンドル。戻すと個別設定の値が 0 になり、共通材質を返す。
+- 証拠: `.harness/runs/20261227-201915/` の `verify-G6-GR91-FUR-MATERIAL-ASSET-P1-Debug.txt` と `-Release.txt`（`Game` のビルド。どちらも終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- 人が見るときの見どころ: `Game.exe --scene=rendering3dtest --imgui` の「ファー材質の編集」。Release では「保存」のボタンの代わりに上の 1 行が出る。
+- Next: ランナーの評価。
+- Notes: 変更は 2 つの作業単位に分け、どちらも直し 0 回で取り込んだ。
+
+- G6-GR91-FUR-MATERIAL-ASSET-P1 要起票: `FurMaterialEditView.cpp:292–298,321` で、スロット1に材質Aを個別設定し、編集画面で0と1に材質Bを割り当てる。外部から `SetMaterial(1, {})` で1の設定を解除しても、0から引き継ぐBと割り当てたBが同じため、解除を検出できない。1で「元に戻す」を押すとAが再設定され、0に従わなくなる。変更前からある不具合。
