@@ -10459,7 +10459,7 @@
 - notes: ロードマップ 3368 行（段階 3）と完了条件 3446 行、リスク 3493 行（不透明だけの速い経路の性能を mask で分けて守る）。GR27 の材質のカットオフ（`G5-GR27-MASKED-GBUFFER` の `AlphaCutoff` と `Common/AlphaClip.glsl`）を needs-gr で待ち、判定は同じ関数を使う。G5 の GR27 の notes は「RT・DDGI・RTGI・パストレーサーには切り抜きを反映しない（GR104）」としているので、ここがその残り。ロードマップの `PathTracingPass.inl:480`・`RayTracingShadowPass.cpp:137` は調査のメモの位置で未確認なので読み直す。穴あきの板の影・間接光の golden の差は、再承認の手順（`Scripts/UpdateRenderingGoldenBaselines.ps1`）で `G18-GR104-CHECK` に記録する。危険地帯（RT のシェーダー・RenderThread）なので評価者を通す。
 
 ## G18-GR104-FOLIAGE-FUR-PT: パストレーサーの連番の撮影で、基準のカメラの周りの草を板の三角形にして加速構造へ入れ、ファーの体は平均の色と高い粗さの材質で近似する
-- status: done
+- status: doing
 - after: G18-GR104-MASKED-ANYHIT, G5-GR42-GRASS-FIELD-ASSET, G5-GR43-GRASS-GENERATE, G5-GR43-GRASS-DRAW, G6-GR34-SHELL-PASS, G6-GR34-FUR-LIGHTING, G6-GR34-COAT-SCENE
 - gr: GR104
 - needs-gr: GR42, GR43, GR34
