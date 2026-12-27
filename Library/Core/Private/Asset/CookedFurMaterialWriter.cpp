@@ -58,6 +58,7 @@ namespace NorvesLib::Core::Asset
             WriteFloat(data, ParamsOffset::WetThicken, params.WetThicken);
             WriteFloat(data, ParamsOffset::WetClump, params.WetClump);
             WriteFloat(data, ParamsOffset::WetSag, params.WetSag);
+            WriteFloat(data, ParamsOffset::WindResponse, params.WindResponse);
         }
 
         void WriteRegion(uint8_t* data, const Rendering::FurRegion& region)

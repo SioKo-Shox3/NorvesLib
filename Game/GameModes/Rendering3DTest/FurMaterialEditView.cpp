@@ -127,6 +127,7 @@ namespace Game::GameModes
             edit.Value("毛先の半径", p.TipRadius);
             edit.Value("細りの指数", p.ThicknessExponent, kPositiveMin, 16.0f, kLog);
             edit.Value("傾き", p.Tilt);
+            edit.Value("風への応答", p.WindResponse);
             edit.Value("下毛の赤", p.UndercoatColor[0]);
             edit.Value("下毛の緑", p.UndercoatColor[1]);
             edit.Value("下毛の青", p.UndercoatColor[2]);
