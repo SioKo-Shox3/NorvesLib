@@ -11914,3 +11914,32 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: G12-GR105-MODEL-TEXTURE-COOK
 - notes: 不具合は統合ブランチの da64cf094 のコードを読んで確かめた。nvmesh v0 の読み込みは、材質の参照に論理パス(`RequestPath`)だけを入れる(`ModelAssetLoader.cpp:135-137`)。`TextureAssetResolver::BuildPreparedTexturePlan` は元画像の場所を求めて `prepared.ResolvedFallbackPath` に入れるが、`CreateStandardTextureFromReference` の最後と `CreateArmTexturesFromReference` の後半は元の参照をそのまま `DecodeStandardTextureFallback`・`DecodeArmTextureFallback` に渡す。どちらも空のパスなら偽を返すので、`FinalizeModelStaging` が無効なハンドルを返す。外部画像の参照を残して焼いたモデル(`--model-external-images=reference`)で、画像を manifest に載せずに元画像だけを置くと起きる。同じファイルを G12-GR105-MODEL-VT-RUNTIME も書き換えるので、着手時に最新の実装を読む。そのタスクで直っていたら、(1)〜(5) を満たすかを確かめ、足りない所だけを直す。配布の構成で元画像の読み込みを禁じるのは G19-GR110-COOKED-ONLY の仕事なので、ここでは入れない。危険地帯(資産の読み込み)なので評価者を通す。試験は作らず、起動・撮影・計測もしない。
+
+## G17-GR81-RUNTIME-BUILDER-P2: 論理パスの正規化を何度通しても同じ結果にし、`Assets/Assets/…` の検索で別の資産を返さない
+- status: todo
+- done-when: (1) `AssetPath::Normalize` が返した論理パスをもう一度 `Normalize` に渡しても、同じ論理パスが返る。区切りと `.`・`..` を片付けた後のパスから、先頭の `Assets` の要素を無くなるまで除く。`Assets/Assets/a.collision`・`Assets/./Assets/a.collision`・`x/../Assets/a.collision` は、どれも 1 回で `a.collision` になる。`GetResolvedPath` も同じ論理パスから作る。(2) 除いた結果が空になるパス（`Assets`・`Assets/Assets`）は無効を返す。(3) 途中の `Assets`（`x/Assets/a`）、絶対パス、`Assets` の大文字小文字の区別、`..` で根より上へ出るパスの拒否は今と変えない。(4) その結果、同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` の両方を持つマニフェストは、既にある重複の検査で読み込みに失敗し、`FindCookedVariant` と `ResolveAsset` が片方の名前でもう片方の参照を返すことが無い。(5) `AssetPath.h` のコメントに、先頭の `Assets/` を全部除くことと、何度通しても結果が同じことを書く。(6) Debug の Game と AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game AssetCook -- /m:1`
+- paths: Library/Core/Private/Asset/AssetPath.cpp, Library/Core/Public/Asset/AssetPath.h, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR81-RUNTIME-BUILDER
+- notes: 不具合は統合ブランチの 458e7d064 のコードを読んで確かめた。`AssetPath.cpp` の `NormalizeRelativePath` は先頭の `Assets/` を 1 回だけ、`.`・`..` を片付ける前に除く。`AssetSystem::FindCookedVariant` と `ResolveAsset` は正規化した結果を `AssetManifest::Resolve` に渡し、そこ（`AssetManifest.cpp:413`）でもう一度正規化するので、`Assets/Assets/a.collision` は `Assets/a.collision` を経て `a.collision` になる。`AssetSystem` の 1 か所だけを直さない理由: `TextureAssetResolver`・`ModelAssetRuntime` も正規化済みのパスを `AssetSystem` に渡し、ばらのファイルの読み込み（`AssetFileReader`）も正規化し直すので、同じ食い違いが残る。リポジトリに `Assets/Assets/` の下のファイルは無いので、今ある資産の引き方は変わらない。資産の読み込みの危険地帯なので評価者を通す。やらないこと: マニフェストの検索の作り替え（G12-GR111-MANIFEST-INDEX の範囲）、試験。
+
+## G17-GR129-BAKE-BLENDER-P1: cook した静的モデルの接線・頂点色・第 2 UV を描画まで渡す
+- status: todo
+- after: G17-GR129-BAKE-BLENDER
+- done-when: (1) `BuildModelStagingFromCookedMesh`（`Library/Core/Private/Resource/ModelAssetLoader.cpp`）が、`CookedMeshData::VertexExtras` が空でないとき、`Vertices` と同じ並びのまま `ModelStagingData::VertexExtras` に写す。これで `FinalizeModelStaging` が `MegaMeshCreateInfo::ExtraVertexData` に渡し、法線マップが頂点の接線で解かれる。(2) 数が頂点の数と違うときは、資産の名前と両方の数をログに出して失敗を返す。(3) 空のとき（拡張の頂点を持たない資産）の結果は今と同じ。(4) 同期の読み込み・ワーカーの読み込み・確認ビューアの再読み込みは、どれもこの関数を通ったまま同じ結果になる。(5) `Docs/Architecture/BakeLowPoly.md` の「制限と未確認の範囲」から、接線が描画まで届かないという記述を外し、今の動きに直す。(6) Debug の Game のビルドが通る。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Library/Core/Private/Resource/ModelAssetLoader.cpp, Docs/Architecture/BakeLowPoly.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR129-BAKE-BLENDER
+- notes: 不具合は統合ブランチの 458e7d064 のコードを読んで確かめた。`CookedMeshLoader.cpp:746` は接線を `VertexExtras` に読むが、`BuildModelStagingFromCookedMesh` は位置・法線・UV0 だけを写す。`ModelStaging.cpp:1015` は空なら渡さない。glTF を直に読む経路（`GLTFAnalyzer.cpp:1206`）は渡しているので、cook したモデルだけ画面の微分から作る基底になる。G17-GR33-VISBUFFER-MEGA の「取り込んだ静的モデルの法線マップを頂点の接線で解く」の取りこぼし。受け側（`MegaGeometryResourceStore`・シェーダー）は実装済みなので触らない。`after` は、(5) で直す記述が元のタスクのブランチにあるため。法線マップを持つ cook 済みモデルの陰影がわずかに変わるのは、この直しの狙いどおり。人が見るときの見どころ（シーンと物）を `PROGRESS.md` に書く。資産の読み込みの危険地帯なので評価者を通す。やらないこと: `ModelStaging.cpp`・`ModelStaging.h` の変更（G12-GR105-MODEL-VT-RUNTIME が書き換え中）、起動・撮影、試験。
+
+## G17-GR129-BAKE-BLENDER-P2: `AssetCook --asset-set` が、テクスチャの圧縮形式の名前（`nvtex.v0.2.bc7.srgb` など）を受け付けて cook する
+- status: todo
+- after: G17-GR129-BAKE-BLENDER
+- done-when: (1) `IsSupportedTextureCookFormat`（`Tools/AssetCook/TextureCooker.cpp`）が、今の無圧縮の 4 形式に加えて、`TryGetTextureUsageFromManifestFormat` が用途を返す 5 形式（`nvtex.v0.2.bc7.srgb`・`nvtex.v0.2.bc5.linear`・`nvtex.v0.2.bc7.linear`・`nvtex.v0.2.bc4.linear`・`nvtex.v0.2.r16.linear`）を受ける。`--asset-set` の spec の `format` と、単体の `--kind texture --format` のどちらでも、`CookTextureToNvtex` の用途ごとの圧縮へ進む。形式の一覧を別に書き足さず、既にある関数を使う。(2) それ以外の形式名（`nvtex.v0.2.bc3.srgb`・`nvtex.v0.2.bc6h.linear` など、出力の検査 `CookOutputPackage.cpp` が受けないもの）は今までどおり拒否する。(3) 無圧縮の 4 形式と `--usage` 指定の cook の出力は変えず、`CookerRevisions::Texture` は上げない。(4) `Scripts/Blender/bake_lowpoly.py` の、`bc` を選ぶと一括の cook ができないという警告を外す。(5) `Docs/Architecture/BakeLowPoly.md` の、一括の cook では `rgba8` を使うという案内と、`--asset-set` が BC を受け付けないという制限を外す。同じ節の、BC5 の法線の Z を復元しない・BC7 の ARM を読めないという記述も、今の `ModelStaging.cpp`（BC5 なら `bNormalTwoChannel` を立て、線形の BC7 は 1 枚の ORM として使う）に合わせる。(6) `Docs/Architecture/AssetCookWorkflow.md` の「`--format` 指定のクックは v0.0 のまま書く」に、上の 5 形式は v0.2 で書くことを足す。(7) Debug の AssetCook のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TextureCooker.cpp, Tools/AssetCook/TextureCooker.h, Scripts/Blender/bake_lowpoly.py, Docs/Architecture/BakeLowPoly.md, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR129-BAKE-BLENDER
+- notes: 不具合は統合ブランチの 458e7d064 のコードを読んで確かめた。`SingleAssetCook.cpp:2701-2704` は用途の指定が無いとき `IsSupportedTextureCookFormat` で調べ、`ParseTextureFormat` の無圧縮の 4 形式以外を `unsupported texture --format` で落とす。spec v2 の `assets` には用途（`usage`）の欄が無いので、圧縮を選ぶ手段は `format` しかない。cook の本体（`CookTextureToNvtex`、`TextureCooker.cpp:1750`）と出力の検査（`CookOutputPackage.cpp:180-199`）は、この 5 形式に対応済み。元のタスクの `--texture-formats bc` が出す spec を cook できるようにする直しで、新しい形式は足さない。`after` は、(4)(5) で直す警告と記述が元のタスクのブランチにあるため。やらないこと: BC3・BC6H・RGBA16F・RG16 を asset-set で受けること、spec への欄の追加、Blender の起動、試験。
