@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/PointerTypes.h"
 #include "Vegetation/DrynessMap.h"
 
 #include <cstdint>
@@ -7,6 +8,10 @@
 namespace NorvesLib::Core::Rendering
 {
     class RenderWorld;
+    namespace Terrain
+    {
+        class TerrainHeightField;
+    }
 }
 
 namespace NorvesLib::Core::Vegetation
@@ -23,20 +28,30 @@ namespace NorvesLib::Core::Vegetation
         bool UnregisterGrassField(GrassField* pField);
         GrassField* GetGrassField();
         const GrassField* GetGrassField() const;
+        /** @brief GameThread 専用。次の PublishRenderData で描画データに載せる高さ場を設定する。 */
+        void SetGroundHeightField(Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> heightField);
+        /** @brief GameThread 専用。次の PublishRenderData で描画データに載せる高さ場を取得する。 */
+        const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& GetGroundHeightField() const;
         /** @brief 枯れ度マップを取得する。 */
         DrynessMap& GetDrynessMap();
         /** @brief 読み取り専用の枯れ度マップを取得する。 */
         const DrynessMap& GetDrynessMap() const;
         /** @brief World のチャンネルの dt（ポーズとヒットストップに従う）で進める。 */
         void Tick(float worldDeltaSeconds);
-        /** @brief GameThread で変更時だけ描画データを公開する。初回と解除後は未登録なら null を送る。 */
+        /** @brief GameThread で変更時だけ草と下草の描画データを公開する。未登録なら草は null、下草は削除する。 */
         void PublishRenderData(Rendering::RenderWorld& renderWorld);
+        /** @brief 毎フレーム GameThread で呼ぶ。焦点の XZ に近い順に GPU の上限まで源を選び、描画へ渡す（0 件でも渡す）。 */
+        void PublishDrynessSources(Rendering::RenderWorld& renderWorld, float focusX, float focusZ);
 
     private:
         DrynessMap m_DrynessMap;
+        Container::VariableArray<DrynessSource> m_GpuDrynessSources;
+        Container::VariableArray<Rendering::WorldFieldDrynessSource> m_RenderDrynessSources;
         GrassField* m_pGrassField = nullptr;
+        Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField> m_GroundHeightField;
         uint64_t m_PublishedRevision = 0; // 公開した場の Revision。
         const GrassField* m_pPublishedField = nullptr;
+        const Rendering::Terrain::TerrainHeightField* m_pPublishedGroundHeightField = nullptr;
         bool m_bPublishedOnce = false;
     };
 } // namespace NorvesLib::Core::Vegetation

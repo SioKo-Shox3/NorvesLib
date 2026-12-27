@@ -10,6 +10,12 @@ namespace NorvesLib::RHI::Vulkan
     using ::NorvesLib::Core::Container::VariableArray;
 
     /**
+     * @brief CompileFromSource の対象環境、最適化、定義など出力を変える設定を変更したら手動で 1 上げる。
+     * ディスクキャッシュとバンドルの指紋が変わり、キャッシュの古い SPIR-V を使わなくなる。
+     */
+    inline constexpr uint32_t ShaderCompileOptionsRevision = 1;
+
+    /**
      * @brief Vulkan向けシェーダーコンパイラ実装
      *
      * shaderc (Vulkan SDK同梱)を使用してGLSLソースコードを
@@ -26,6 +32,8 @@ namespace NorvesLib::RHI::Vulkan
         VulkanShaderCompiler &operator=(const VulkanShaderCompiler &) = delete;
 
         // IShaderCompiler実装
+        ShaderCompilerFingerprint GetFingerprint() const override;
+
         ShaderCompileResult CompileFromSource(
             const String &source,
             ShaderStage stage,
@@ -63,6 +71,14 @@ namespace NorvesLib::RHI::Vulkan
         void SetVsmLightingStatsEnabled(bool bEnabled) { m_bVsmLightingStats = bEnabled; }
 
     private:
+        struct MacroDefinition
+        {
+            const char* Name;
+            const char* Value;
+        };
+
+        VariableArray<MacroDefinition> GetMacroDefinitions() const;
+
         /** @brief NORVES_SPARSE_RESIDENCY_SHADING を定義するか */
         bool m_bSparseResidencyShading = false;
 

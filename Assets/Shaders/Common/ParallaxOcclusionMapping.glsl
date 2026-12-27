@@ -2,21 +2,40 @@
 // ラスタの材質シェーダー（gbuffer.frag・forward_transparent.frag・megageometry.frag）が共有する。
 // IsCotangentFrameDegenerate を使うため、Common/PbrMaterialEvaluation.glsl の後に取り込む。
 // 高さのサンプルは Common/SparseResidencySampling.glsl の関数を使うので、それも先に取り込む。
-// 画面微分を使うので、どちらの関数も動的に一様な制御フローで呼ぶ。
+
+struct CotangentDerivatives
+{
+    vec3 dp1;
+    vec3 dp2;
+    vec2 duv1;
+    vec2 duv2;
+};
+
+// 画面微分を取る関数は、動的に一様な制御フローで呼ぶ。
+// Vulkan の dFdy は OpenGL と符号が逆なので、位置と UV の両方で反転する。
+CotangentDerivatives QueryCotangentDerivatives(vec3 worldPos, vec2 texCoord)
+{
+    CotangentDerivatives d;
+    d.dp1 = dFdx(worldPos);
+    d.dp2 = -dFdy(worldPos);
+    d.duv1 = dFdx(texCoord);
+    d.duv2 = -dFdy(texCoord);
+    return d;
+}
 
 /**
  * @brief 画面微分から余接フレーム（T=+∇u, B=+∇v, N）を作る。
  *
  * Christian Schüler "Normal Mapping Without Precomputed Tangents" に基づく。
- * Vulkan の dFdy は OpenGL と符号が逆なので、位置とUVの両方の dFdy を反転して揃える。
+ * 取得済みの微分から基底を組むので、画素ごとに異なる分岐の中で呼んでよい。
  * T・B は長さの比を保ったまま長い方が 1 になるよう共通の倍率で正規化し、直交化はしない。
  */
-mat3 CalculateCotangentFrame(vec3 worldNormal, vec3 worldPos, vec2 texCoord)
+mat3 BuildCotangentFrame(vec3 worldNormal, CotangentDerivatives d)
 {
-    vec3 dp1 = dFdx(worldPos);
-    vec3 dp2 = -dFdy(worldPos);
-    vec2 duv1 = dFdx(texCoord);
-    vec2 duv2 = -dFdy(texCoord);
+    vec3 dp1 = d.dp1;
+    vec3 dp2 = d.dp2;
+    vec2 duv1 = d.duv1;
+    vec2 duv2 = d.duv2;
 
     vec3 N = normalize(worldNormal);
     vec3 dp2perp = cross(dp2, N);
@@ -40,6 +59,12 @@ mat3 CalculateCotangentFrame(vec3 worldNormal, vec3 worldPos, vec2 texCoord)
 
     float invmax = inversesqrt(maxLen2);
     return mat3(T * invmax, B * invmax, N);
+}
+
+// 画面微分も取るため、動的に一様な制御フローで呼ぶ。
+mat3 CalculateCotangentFrame(vec3 worldNormal, vec3 worldPos, vec2 texCoord)
+{
+    return BuildCotangentFrame(worldNormal, QueryCotangentDerivatives(worldPos, texCoord));
 }
 
 #include "Common/ParallaxOcclusionMappingCore.glsl"

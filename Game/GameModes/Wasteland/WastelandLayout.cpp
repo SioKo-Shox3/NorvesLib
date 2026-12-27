@@ -274,8 +274,8 @@ namespace Game::GameModes::WastelandLayout
             return range[0] + (range[1] - range[0]) * t;
         }
 
-        /// ローカルの (lx, lz) を Y 軸まわりに yaw 回したワールドの差分。World は行ベクトルの規約なので、
-        /// ローカルの XZ の向き φ（+Z から +X へ測った角）はワールドの φ − yaw へ写る
+        /// 配置表の Yaw を a とすると、ローカルの (x, z) は (x cos a − z sin a, z cos a + x sin a) に移る。
+        /// Entity の Y 軸まわりの回転には符号を反転した −a を渡す。
         void RotateXZ(float lx, float lz, float yaw, float &outX, float &outZ)
         {
             const float c = std::cos(yaw);

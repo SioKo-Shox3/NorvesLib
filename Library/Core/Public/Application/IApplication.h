@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <cstdint>
 #include "Container/PointerTypes.h"
 #include "Container/VariableArray.h"
 #include "Container/String.h"
@@ -58,6 +59,9 @@ namespace NorvesLib
          * @brief 溜まったOSメッセージを全て処理する
          */
         virtual void PumpMessages() = 0;
+
+        /// 登録された全てのウィンドウの閉じる要求の回数を合計して返し、各ウィンドウの回数を 0 に戻す。
+        virtual uint32_t ConsumeCloseRequests() noexcept = 0;
 
         /**
          * @brief 終了要求（WM_QUITなど）が発生しているかを返す

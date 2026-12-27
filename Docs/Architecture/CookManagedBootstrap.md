@@ -49,6 +49,8 @@ workspace直下のS=`.norves-assetcook`で、排他作成した`.transaction-sta
 
 全renameは同volume、no-replace、既知ID/byte印/親/実長名を照合する。rename成功直後に公開済みflagを立て、後続観測やclose失敗を未公開扱いに戻さない。manifest/package/state/indexがパスごとに途中状態を見せない保証はない。協調writerはvolume mutex、ordinary observerはpendingで停止する。
 
+workspaceを親にする存在確認と移動（公開前のRootLeafの不在確認、root.stage→workspace/RootLeafとその巻き戻し、復旧のRootLeaf探索）は、対象のleafと実長名かshort aliasがfold一致する項目だけを残す読み流しの列挙で検査する。ほかの項目はためず、上限（1 directory 16384件・全列挙65536件・metadata 32MiB）は残した項目にだけ掛かるので、workspaceの項目数ではentry_limitにならない。列挙の失敗は不在と扱わず、大文字小文字違いやshort aliasの一致は従来どおり存在（destination_existsまたはcontrol_name_collision）として拒否する。Sの制御領域（pending・stage・claim）とpackageの親directoryは、従来どおり全件を列挙して上限を掛ける。
+
 ## 復旧
 
 source/specを読まず、receipt.stageまたはreceipt.commitの既知ID/bodyで判断する。どちらも不明、両方存在、同bytes別IDならConflictで保持する。
@@ -63,15 +65,8 @@ commit済みは全final後像を照合して確定する。完全commitまたは
 
 before/after imageとreceiptの保存IDは当該transactionの条件付き復旧用で、恒久的file lineageではない。intent.json/header.json自身の自己IDをwireへ循環して埋め込まない。同じ意味のintent bytesを別IDのfileへ置いた場合、それだけを拒否する永続sealはない。検証済み固定store/pending内で今回読んだintent IDを、そのprocess内の清掃前に再照合する。
 
-stable namespaceと協調writerが前提。認証・悪意あるfilesystem writer対策・powerloss耐久性・atomic-reader可視性は保証しない。flushと実process終了は電源断試験の代わりではない。
+stable namespaceと協調writerが前提。認証・悪意あるfilesystem writer対策・powerloss耐久性・atomic-reader可視性は保証しない。flushと実process終了だけでは電源断の耐久性を証明できない。
 
-## 検証
-
-実textureの新規公開、共通cacheのSkip、sibling claim保持、未知root/child/親差替え/同bytes別ID/壊れたside document、spec/source変更、Busyとout保持を確認する。
-
-公開・receipt・rollback・退役の16境界の実child process終了に、keepalive mutexを残すabandoned再開を追加する。source/spec不在で原indexのbytes/IDを保ってrollbackまたはcommit確定する。Prepared/Retired残物と未知prefix directoryのID/bytes不変も検査する。Release/Close故障注入は実cleanup後の失敗報告であり、実OS故障の再現ではない。
-
-short alias、Unicode物理親のASCII alias、SUBSTは条件flagを残す。0は未実測として扱う。既存32CPU、単体7CLI/79出力byte、texture v1の固定10出力byteと5診断byteを維持し、新しいexecutor試験を含む33CPUを受入条件とする。
 
 ## stage集合の検査契約
 

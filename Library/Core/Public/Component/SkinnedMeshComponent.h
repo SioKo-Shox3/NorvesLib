@@ -3,11 +3,17 @@
 
 #include "Animation/SkeletalAnimationSampler.h"
 #include "Animation/SkeletalAssetResource.h"
+#include "Asset/AssetBinding.h"
 #include "Component.h"
 #include "Ecs/EcsRenderTypes.h"
 #include "Math/Matrix4x4.h"
 #include "Rendering/SkinnedMeshTypes.h"
 #include "Resource/SkeletalMaterialBindings.h"
+
+namespace NorvesLib::Core::Rendering
+{
+    class MaterialResources;
+} // namespace NorvesLib::Core::Rendering
 
 namespace NorvesLib::Core::Component
 {
@@ -26,14 +32,21 @@ namespace NorvesLib::Core::Component
 
         void Initialize() override;
         void Finalize() override;
+        void BeginPlay() override;
+        void OnPropertyApplied(const ClassProperty& property) override;
         /// Animation の群の本体（World の順序付きの系が呼ぶ）。再生中の clip の時刻を進める
         void AdvanceAnimationTime(float deltaTime);
         /// PoseFinalize の群の本体。外部（Animator）が姿勢を渡していなければ dirty な姿勢を評価する
         void TickPoseFinalizeGroup();
 
         void SetSkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset);
+        void SetSkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset, Container::StringView sourcePath);
         const Container::TSharedPtr<SkeletalAssetResource>& GetSkeletalAsset() const;
-        // 同aggregateに属する明示clipだけを受理する。失敗時は旧選択を保持する。
+        const SkeletalAssetRef& GetSkeletalAssetPath() const { return SkeletalAssetPath.Get(); }
+        void SetSkeletalAssetPath(const SkeletalAssetRef& reference);
+        const TextureAssetRef& GetMaterialTexture() const { return MaterialTexture.Get(); }
+        void SetMaterialTexture(const TextureAssetRef& reference);
+        // 同aggregateに属する明示clipだけを受理する。空なら明示選択を外し、失敗時は旧選択を保持する。
         [[nodiscard]] bool SetAnimationClip(const Container::TSharedPtr<AnimationClipResource>& clip);
         // 明示選択が無い場合だけ旧先頭別名を使う。membership喪失時は空でfallbackしない。
         Container::TSharedPtr<AnimationClipResource> GetAnimationClip() const;
@@ -45,16 +58,28 @@ namespace NorvesLib::Core::Component
         float GetAnimationTimeSeconds() const;
         void SetExternalAnimationDriven(bool enabled);
         bool IsExternalAnimationDriven() const { return m_bExternalAnimationDriven; }
+        /// 外部からローカル姿勢を受け取り、適用に成功した姿勢の写しを保持する。
         [[nodiscard]] bool SubmitLocalPose(const Animation::LocalPose&);
+        /// 最後に適用できた外部のローカル姿勢の写しを返す。初回の適用前と Finalize 後は空の配列を返す。
+        /// 外部駆動や骨格アセットを切り替えたときや、前の姿勢を消してから提出に失敗したときも空になる。
+        /// IsExternalAnimationDriven() と IsPoseCurrent() がともに true の間は、現在の姿勢を作ったローカル姿勢と同じ内容を返す。
+        /// 参照は次の姿勢の提出、外部駆動の切り替え、骨格アセットの差し替えのいずれかまで有効。
+        /// GameThread で読み、Begin から Finish の間は読まない。
+        const Animation::LocalPose& GetLastAppliedLocalPose() const noexcept { return m_LastAppliedLocalPose; }
         void SetPlaying(bool bPlaying);
         bool IsPlaying() const;
         void SetLooping(bool bLooping);
         bool IsLooping() const;
         void SetPlaybackRate(float playbackRate);
         float GetPlaybackRate() const;
+        // 全 slot の共通材質を設定し、現在の世代の slot 0 の上書きも外す。
         void SetMaterial(Rendering::MaterialHandle material);
+        // slot 0 の別名。描画 lease があれば GetMaterial(0) と同じ値を返し、無ければ共通材質を返す。
         Rendering::MaterialHandle GetMaterial() const;
-        // 旧APIはslot0の別名。未指定slotはslot0へ落ち、無効handleでoverrideを解除する。
+        // SetMaterial(slot, …) は SetSlotMaterial の別名。上書きは描画 lease の handle（mesh の ID と描画世代）に結び付く。
+        // 未指定の slot は同じ世代の slot 0 の上書き、それも無ければ共通材質を使う。
+        // 世代が変わると共通材質を使う。無効 handle を渡すと指定した slot の上書きが外れる。
+        // MaterialTexture で共通材質が変わると、現在の世代の slot 0 の上書きも外れる。
         [[nodiscard]] bool SetMaterial(uint32_t slot, Rendering::MaterialHandle material);
         Rendering::MaterialHandle GetMaterial(uint32_t slot) const;
         /**
@@ -70,6 +95,21 @@ namespace NorvesLib::Core::Component
          */
         float GetShadingParams(uint32_t index) const;
 
+        /**
+         * @brief ディゾルブの閾値をインスタンスの P0 に設定する。0 = 全面が残る、1 = 全面が消える。
+         * 負と NaN は未指定で材質の P0 を使い、1 を超える値は 1 に収める。
+         * P0 は PaleFlat の消滅度と同じ欄を共有する。
+         */
+        void SetDissolveThreshold(float threshold);
+
+        /** @brief インスタンスの P0 のディゾルブ閾値を取得する。PaleFlat の消滅度と同じ欄を共有する。 */
+        float GetDissolveThreshold() const;
+
+        /** @brief 不透明度を 0〜1 に収めて設定する。NaN は 1 とする */
+        void SetOpacity(float opacity);
+        /** @brief スキンの不透明度を取得する */
+        float GetOpacity() const;
+
         uint32_t GetMaterialSlotCount() const;
         int32_t FindMaterialSlot(Container::StringView name) const;
         [[nodiscard]] bool SetSlotMaterial(uint32_t slot, Rendering::MaterialHandle material);
@@ -77,10 +117,19 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const;
         void SetCastShadow(bool bCastShadow);
         bool CastsShadow() const;
+
+        // 選べる最も細かい LOD を設定する。
+        void SetMinLod(uint32_t lod);
+        uint32_t GetMinLod() const;
+        // アンカー間の描画やゴーストでは 0 を指定して LOD0 に固定する。負の値で固定を解除する。
+        void SetForcedLod(int32_t lod);
+        int32_t GetForcedLod() const;
+
         void SetVisible(bool bVisible);
         bool IsVisible() const;
 
-        [[nodiscard]] bool BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy);
+        /// materials を渡すと、Fur の材質の slot の値を proxy の FurSlots へ写す。nullptr なら FurSlots は空。
+        [[nodiscard]] bool BuildSkinnedMeshProxy(Rendering::SkinnedMeshProxy& outProxy, const Rendering::MaterialResources* materials = nullptr);
 
         // 姿勢が最新か（評価し直す必要が無いか）。描画の同期の検査が、副作用なしに proxy を作れるかの判定に使う
         [[nodiscard]] bool IsPoseCurrent() const { return HasCurrentPose(); }
@@ -124,13 +173,27 @@ namespace NorvesLib::Core::Component
         void OnEcsRowAttached() override;
         void OnEcsRowDetaching() override;
 
-        // 描画の値（メッシュの handle・可視・影を落とす）は World の木にいる間 ECS の行（EcsSkinnedRender）の列にあり、
-        // 無い間は予備の値にある。メッシュの handle はアセットから求めた値の写しで、保存の対象にならない型
-        ECS_PROPERTY(Ecs::EcsSkinnedRender, MeshHandle, Rendering::SkinnedMeshHandle, MeshHandle)
+        PROPERTY(SkeletalAssetRef, SkeletalAssetPath)
+        PROPERTY(TextureAssetRef, MaterialTexture)
+        PROPERTY(Container::String, AnimationClipName)
+        PROPERTY(bool, bPlaying)
+        PROPERTY(bool, bLooping)
+        PROPERTY(float, PlaybackRate)
+        PROPERTY(float, AnimationTimeSeconds)
+
+        // 可視・影の値は World の木にいる間 ECS の行にあり、無い間は予備の値にある。
         ECS_PROPERTY(Ecs::EcsSkinnedRender, bVisible, bool, bVisible)
         ECS_PROPERTY(Ecs::EcsSkinnedRender, bCastShadow, bool, bCastShadow)
 
       private:
+        void ApplySkeletalAsset(const Container::TSharedPtr<SkeletalAssetResource>& asset);
+        void ApplyAnimationClipName();
+        void PollAssetBindings();
+        // 今の描画 lease の世代の slot 0 の上書きを外す。lease が無ければ何もしない。
+        void ClearSlotZeroOverride();
+        void ReleaseOwnedMaterial();
+        Rendering::SkinnedMeshHandle LoadMeshHandle() const;
+        void StoreMeshHandle(Rendering::SkinnedMeshHandle handle);
         // 材質の handle は行が付いている間 ECS の列（EcsSkinnedRender）が正で、無い間は下の予備のメンバが正
         Rendering::MaterialHandle LoadMaterial() const;
         void StoreMaterial(Rendering::MaterialHandle material);
@@ -146,15 +209,19 @@ namespace NorvesLib::Core::Component
         void ReservePoseEvaluationBuffers(size_t jointCount);
         Math::Matrix4x4 BuildOwnerWorldTransform() const;
 
+        Asset::AssetBinding m_SkeletalBinding;
+        Asset::AssetBinding m_MaterialTextureBinding;
         Container::TSharedPtr<SkeletalAssetResource> m_SkeletalAsset;
         Container::TSharedPtr<AnimationClipResource> m_SelectedClip;
         Math::Matrix4x4 m_MeshNodeGlobalTransform;
         bool m_bMeshNodeTransformOverridden = false;
         Animation::SkeletalPoseSnapshot m_Pose;
+        // 最後に適用した外部姿勢の写し。駆動や骨格の変更、提出の失敗で前の姿勢を失ったときに空にする。
+        Animation::LocalPose m_LastAppliedLocalPose;
         Animation::SkeletalPoseContext m_PoseContext;
         Animation::PoseScratch m_PoseScratch;
         Animation::PoseBoundsSettings m_PoseBoundsSettings;
-        // 準備から確定まで、呼び手が資源と外部姿勢の寿命・不変性を保証する。
+        // 呼び手は資源を Finish の終了まで、外部姿勢を Run の終了まで変更せずに保持する。
         const AnimationClipResource* m_PendingClip = nullptr;
         const Animation::LocalPose* m_PendingLocalPose = nullptr;
         float m_PendingPoseTimeSeconds = 0.0f;
@@ -163,14 +230,15 @@ namespace NorvesLib::Core::Component
         Container::TWeakPtr<SkinnedMeshResource> m_EvaluatedMesh;
         Container::TWeakPtr<SkeletonResource> m_EvaluatedSkeleton;
         Container::TWeakPtr<AnimationClipResource> m_EvaluatedClip;
+        Rendering::SkinnedMeshHandle m_MeshHandle;
         Rendering::MaterialHandle m_Material;
+        Rendering::MaterialHandle m_OwnedMaterial;
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+        float m_Opacity = 1.0f;
+        uint32_t m_MinLod = 0;
+        int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;
-        float m_AnimationTimeSeconds = 0.0f;
-        float m_PlaybackRate = 1.0f;
         bool m_bExternalAnimationDriven = false;
-        bool m_bPlaying = true;
-        bool m_bLooping = true;
         bool m_bPoseDirty = true;
     };
 } // namespace NorvesLib::Core::Component

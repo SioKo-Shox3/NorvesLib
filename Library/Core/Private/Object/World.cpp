@@ -256,6 +256,14 @@ namespace NorvesLib::Core
             }
         }
 
+        Component::TickGroupMask ParticipatingTickGroups(const Component::Component& target,
+                                                         const Component::ComponentTickRegistration& registration)
+        {
+            const auto groups = registration.bPrimaryGroupOnly ? Component::TickGroupBit(target.GetTickGroup())
+                                                                : registration.Groups;
+            return target.GetTickGroupMask() & groups;
+        }
+
         class ScopedWorldFlag
         {
         public:
@@ -1135,6 +1143,7 @@ namespace NorvesLib::Core
         LOG_INFO("World::Finalize() - Destroying %llu objects",
                  static_cast<uint64_t>(GetObjectCount()));
 
+        ScopedWorldFlag finalizing(m_bFinalizing);
         while (!m_Inners.empty())
         {
             IUnknown* inner = m_Inners.back();
@@ -1181,6 +1190,11 @@ namespace NorvesLib::Core
         m_TextBoardSeen.clear();
         m_bTextBoardOrderDirty = false;
 
+        m_PausedTickTargets.clear();
+        for (auto& calls : m_PausedTickCalls)
+        {
+            calls.clear();
+        }
         m_PendingDestroyEntities.clear();
         m_PendingDestroyComponents.clear();
 
@@ -1298,6 +1312,71 @@ namespace NorvesLib::Core
         return UnknownImpl::RemoveInner(inner);
     }
 
+    Entity* World::SpawnEntityOfClass(const IClass& cls, Entity* parent)
+    {
+        if (!HasFlag(OF_Initialized) || !cls.IsChildOf(Entity::StaticClass()))
+        {
+            return nullptr;
+        }
+
+        IUnknown* instance = cls.NewInstance(nullptr);
+        if (!instance)
+        {
+            return nullptr;
+        }
+
+        Entity* object = CastTo<Entity>(instance);
+        if (!object)
+        {
+            delete instance;
+            return nullptr;
+        }
+
+        const bool bAttached = parent
+            ? AttachChildEntity(parent, object)
+            : AttachRootEntity(object);
+        if (!bAttached)
+        {
+            if (object->HasFlag(OF_Initialized))
+            {
+                object->Finalize();
+            }
+            delete object;
+            return nullptr;
+        }
+
+        return object;
+    }
+
+    Component::Component* World::CreateComponentOfClass(Entity* owner, const IClass& cls)
+    {
+        if (!owner || owner->GetWorld() != this || !cls.IsChildOf(Component::Component::StaticClass()))
+        {
+            return nullptr;
+        }
+
+        IUnknown* instance = cls.NewInstance(nullptr);
+        if (!instance)
+        {
+            return nullptr;
+        }
+
+        Component::Component* component = CastTo<Component::Component>(instance);
+        if (!component)
+        {
+            delete instance;
+            return nullptr;
+        }
+
+        if (!owner->AddComponent(component))
+        {
+            delete component;
+            return nullptr;
+        }
+
+        return component;
+    }
+
     bool World::AddObject(Entity* object)
     {
         if (!AttachRootEntity(object))
@@ -1320,6 +1399,12 @@ namespace NorvesLib::Core
         if (pOutAliases)
         {
             pOutAliases->clear();
+        }
+
+        if (m_bFinalizing)
+        {
+            NORVES_LOG_WARNING("World", "World の終了中はプレハブを生成できません。");
+            return nullptr;
         }
 
         if (!HasFlag(OF_Initialized))
@@ -1409,6 +1494,35 @@ namespace NorvesLib::Core
         return DestroyEntitySubtree(*entity);
     }
 
+    bool World::AddEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        if (!callback)
+        {
+            return false;
+        }
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            if (listener.Callback == callback && listener.User == user)
+            {
+                return false;
+            }
+        }
+        m_EntityRemovedListeners.push_back({callback, user});
+        return true;
+    }
+
+    void World::RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user)
+    {
+        for (auto it = m_EntityRemovedListeners.begin(); it != m_EntityRemovedListeners.end(); ++it)
+        {
+            if (it->Callback == callback && it->User == user)
+            {
+                m_EntityRemovedListeners.erase(it);
+                return;
+            }
+        }
+    }
+
     bool World::ReparentEntity(Entity* entity, Entity* newParent)
     {
         if (!entity || entity->GetWorld() != this || entity->GetOuter() == nullptr)
@@ -1445,6 +1559,7 @@ namespace NorvesLib::Core
         }
 
         UpdateWorldTransforms();
+        const bool bWasActiveInHierarchy = entity->IsActiveInHierarchy();
         const Math::Transform savedWorldTransform = entity->GetWorldTransform();
 
         if (!MoveEntityInnerAtomic(*entity, *newOwner))
@@ -1455,6 +1570,13 @@ namespace NorvesLib::Core
         entity->SetWorldTransform(savedWorldTransform);
         MarkEntitySubtreeTransformDirty(*entity);
         MarkEntitySubtreeRenderStateDirty(*entity);
+
+        // ECS の有効状態は付け替え前の値が残りうるため、現在の祖先をたどる。
+        if (bWasActiveInHierarchy && !entity->IsActiveThroughAncestors())
+        {
+            // 有効な階層から無効な親の下へ移ったときは、SetActive(false) と同じく部分木の Component へ後順で知らせる。
+            entity->NotifyComponentsDeactivatedRecursive();
+        }
         return true;
     }
 
@@ -1500,6 +1622,106 @@ namespace NorvesLib::Core
             }
         }
         return count;
+    }
+
+    struct World::TickTimeContext
+    {
+        World& Owner;
+        const Engine::FrameTimes* PreviousTimes;
+        float PreviousDelta;
+        bool PreviousActive;
+        TickTimeContext(World& owner, const Engine::FrameTimes* times, float delta)
+            : Owner(owner), PreviousTimes(owner.m_ActiveTickTimes), PreviousDelta(owner.m_ActiveTickDelta),
+              PreviousActive(owner.m_bHasActiveTickTime)
+        {
+            owner.m_ActiveTickTimes = times;
+            owner.m_ActiveTickDelta = delta;
+            owner.m_bHasActiveTickTime = true;
+        }
+        ~TickTimeContext()
+        {
+            Owner.m_ActiveTickTimes = PreviousTimes;
+            Owner.m_ActiveTickDelta = PreviousDelta;
+            Owner.m_bHasActiveTickTime = PreviousActive;
+        }
+    };
+
+    void World::RefreshPausedTickTarget(Component::Component& component)
+    {
+        const Entity* owner = component.GetOwner();
+        if (component.m_PausedTickWorld == this && owner && (component.IsTickWhenPaused() || owner->IsTickWhenPaused()))
+        {
+            m_PausedTickTargets.insert(&component);
+        }
+        else
+        {
+            m_PausedTickTargets.erase(&component);
+        }
+    }
+
+    void World::RefreshPausedTickTargets(Entity& entity)
+    {
+        for (Component::Component* component : entity.GetComponents())
+        {
+            RefreshPausedTickTarget(*component);
+        }
+    }
+
+    void World::TickWhenPaused(float unscaledDeltaTime)
+    {
+        if (!HasFlag(OF_Initialized) || IsDeferringObjectRemoval() ||
+            !std::isfinite(unscaledDeltaTime) || unscaledDeltaTime < 0)
+        {
+            return;
+        }
+        EndTickCollection();
+        // 印の付いた対象が無ければ、順序の作り直しも呼び先の収集もせず、破棄予約の回収だけを行う。
+        // 順序の汚れの印は再開後の通常の更新まで残す。
+        if (m_PausedTickTargets.empty())
+        {
+            CleanupDestroyedObjects();
+            return;
+        }
+        if (m_bOrderedTicksDirty)
+        {
+            SyncOrderedTicks();
+        }
+        {
+            ScopedWorldFlag dispatch(m_bDispatchingTicks);
+            ScopedWorldFlag paused(m_bTickingWhenPaused);
+            // 物理の欄はナノ秒整数。問い合わせには丸める前の未スケールの秒を使う。
+            const double ns = std::round(static_cast<double>(unscaledDeltaTime) * 1e9);
+            const int64_t maxNs = std::numeric_limits<int64_t>::max();
+            const Engine::FrameTimes times{unscaledDeltaTime, unscaledDeltaTime, unscaledDeltaTime,
+                                           unscaledDeltaTime, unscaledDeltaTime,
+                                           ns >= static_cast<double>(maxNs) ? maxNs : static_cast<int64_t>(ns)};
+            TickTimeContext context(*this, &times, unscaledDeltaTime);
+            CollectPausedTickCalls();
+            for (auto& calls : m_PausedTickCalls)
+            {
+                if (calls.empty())
+                {
+                    continue;
+                }
+                UpdateWorldTransforms();
+                for (const PausedTickCall& call : calls)
+                {
+                    if (!call.Target)
+                    {
+                        continue;
+                    }
+                    auto& target = *call.Target;
+                    if (target.GetOwner() == call.Owner && CanDispatchEntity(*call.Owner) &&
+                        (call.Owner->IsTickWhenPaused() || target.IsTickWhenPaused()) &&
+                        target.IsActive() && target.IsTickEnabled() && !target.IsPendingDestroy())
+                    {
+                        call.Body(target, unscaledDeltaTime);
+                    }
+                }
+                calls.clear();
+            }
+        }
+        CleanupDestroyedObjects();
     }
 
     void World::Tick(float deltaTime)
@@ -1878,14 +2100,11 @@ namespace NorvesLib::Core
                 {
                     continue;
                 }
-                const auto primary = component->GetTickGroup();
-                const auto mask = component->GetTickGroupMask();
+                const auto groups = ParticipatingTickGroups(*component, *registration);
                 for (uint8_t index = 0; index < Component::TickGroupCount; ++index)
                 {
                     const auto group = static_cast<Component::ETickGroup>(index);
-                    if ((mask & Component::TickGroupBit(group)) == 0 ||
-                        (registration->bPrimaryGroupOnly ? group != primary
-                                                         : (registration->Groups & Component::TickGroupBit(group)) == 0) ||
+                    if ((groups & Component::TickGroupBit(group)) == 0 ||
                         registration->BodyFor(group) == nullptr)
                     {
                         continue;
@@ -1918,6 +2137,12 @@ namespace NorvesLib::Core
             return false;
         if (!Engine::IsValidTimeChannel(channel))
             return false;
+        if (m_bTickingWhenPaused)
+        {
+            // ポーズ中は持ち主の時間倍率も掛けず、全チャネルで本体と同じ秒数を返す。
+            out = m_ActiveTickTimes->Unscaled;
+            return true;
+        }
         const float base = m_ActiveTickTimes ? m_ActiveTickTimes->GetDelta(channel) : m_ActiveTickDelta;
         const bool local = channel == Engine::TimeChannel::World || channel == Engine::TimeChannel::Animation;
         const double delta = double(base) * (local ? owner.GetCustomTimeDilation() : 1.f);
@@ -1950,6 +2175,35 @@ namespace NorvesLib::Core
         /// 最後に収集で見つけた回（m_OrderedTickWalk）
         uint64_t SeenWalk = 0;
     };
+
+    void World::CollectPausedTickCalls()
+    {
+        for (auto& calls : m_PausedTickCalls)
+        {
+            calls.clear();
+        }
+        for (Component::Component* component : m_PausedTickTargets)
+        {
+            const auto it = m_OrderedTicks.find(component);
+            if (it == m_OrderedTicks.end())
+            {
+                continue;
+            }
+            for (const auto& record : it->second)
+            {
+                auto& calls = m_PausedTickCalls[static_cast<size_t>(record->Group)];
+                calls.push_back({record->OwnerEntity, component, record->Body, record->Priority, record->Ordinal});
+            }
+        }
+        // 通常の更新と同じく、各群では優先度、次に深さ優先の番号が小さい順に呼ぶ。
+        for (auto& calls : m_PausedTickCalls)
+        {
+            std::sort(calls.begin(), calls.end(), [](const PausedTickCall& lhs, const PausedTickCall& rhs)
+            {
+                return lhs.Priority != rhs.Priority ? lhs.Priority < rhs.Priority : lhs.Ordinal < rhs.Ordinal;
+            });
+        }
+    }
 
     void World::SetPoseEvaluationParallelSettings(const PoseEvaluationParallelSettings& settings)
     {
@@ -2166,27 +2420,7 @@ namespace NorvesLib::Core
                                    const Engine::FrameTimes* times)
     {
         ScopedWorldFlag dispatch(m_bDispatchingTicks);
-        struct TickTimeContext
-        {
-            World& Owner;
-            const Engine::FrameTimes* PreviousTimes;
-            float PreviousDelta;
-            bool PreviousActive;
-            TickTimeContext(World& owner, const Engine::FrameTimes* times, float delta)
-                : Owner(owner), PreviousTimes(owner.m_ActiveTickTimes), PreviousDelta(owner.m_ActiveTickDelta),
-                  PreviousActive(owner.m_bHasActiveTickTime)
-            {
-                owner.m_ActiveTickTimes = times;
-                owner.m_ActiveTickDelta = delta;
-                owner.m_bHasActiveTickTime = true;
-            }
-            ~TickTimeContext()
-            {
-                Owner.m_ActiveTickTimes = PreviousTimes;
-                Owner.m_ActiveTickDelta = PreviousDelta;
-                Owner.m_bHasActiveTickTime = PreviousActive;
-            }
-        } context(*this, times, deltaTime);
+        TickTimeContext context(*this, times, deltaTime);
         auto publishedGroup = Component::ETickGroup::Count;
         auto publish = [&](Component::ETickGroup group)
         {
@@ -2573,8 +2807,30 @@ namespace NorvesLib::Core
         m_TickDupFailures = 0;
     }
 
+    void World::UnbindPausedTickComponent(Component::Component& component)
+    {
+        if (component.m_PausedTickWorld != this)
+        {
+            return;
+        }
+        component.m_PausedTickWorld = nullptr;
+        m_PausedTickTargets.erase(&component);
+        // 持ち主の印だけで収集した呼び先も、切り離した時点で全群から無効にする。
+        for (auto& calls : m_PausedTickCalls)
+        {
+            for (auto& call : calls)
+            {
+                if (call.Target == &component)
+                {
+                    call = {};
+                }
+            }
+        }
+    }
+
     void World::InvalidateTickComponent(Component::Component& component)
     {
+        UnbindPausedTickComponent(component);
         if (m_FrameAsyncQueue)
         {
             m_FrameAsyncQueue->CancelOwner(FrameAsyncOwnerKeyOf(component));
@@ -3527,7 +3783,8 @@ namespace NorvesLib::Core
                 return;
             }
             Rendering::SkinnedMeshProxy skinnedMeshProxy;
-            if (skinnedMeshComp->BuildSkinnedMeshProxy(skinnedMeshProxy))
+            // 材質の Update は変更の通知で行を dirty にし、ここで値を写し直す。
+            if (skinnedMeshComp->BuildSkinnedMeshProxy(skinnedMeshProxy, materials))
             {
                 skinnedMeshProxy.ObjectId = entity.GetObjectId();
                 skinnedMeshProxy.ComponentId = skinnedMeshComp->GetComponentId();
@@ -3804,7 +4061,7 @@ namespace NorvesLib::Core
                     }
                     ++examined;
                     Rendering::SkinnedMeshProxy probe;
-                    const bool bBuilt = skinned->BuildSkinnedMeshProxy(probe);
+                    const bool bBuilt = skinned->BuildSkinnedMeshProxy(probe, materials);
                     const bool bPresent = viewSkinned.find(skinned->GetComponentId()) != viewSkinned.end();
                     if (bBuilt)
                     {
@@ -4225,6 +4482,20 @@ namespace NorvesLib::Core
                                                Ecs::EcsWorldTransform{rhs.position, rhs.rotation, rhs.scale});
         }
 
+        /// 描画で親に依存する場合だけ親を返す。
+        const Entity* GetRenderInterpolationParent(const Entity& entity)
+        {
+            return entity.InheritsParentRenderInterpolation() ? entity.GetParentEntity() : nullptr;
+        }
+
+        /// 自身の履歴で描画する設定では、ソケットの描画姿勢による上書きも止める。
+        Component::SocketAttachmentComponent* GetRenderSocketAttachment(const Entity& entity)
+        {
+            return entity.InheritsParentRenderInterpolation()
+                ? entity.GetComponent<Component::SocketAttachmentComponent>()
+                : nullptr;
+        }
+
         /// 根から数えた Entity の深さ（Outer/Inner の木で数える。階層の列が同期点まで古い間も正しい）
         uint32_t CountEntityDepth(const Entity& entity)
         {
@@ -4296,8 +4567,12 @@ namespace NorvesLib::Core
         if (!m_bRenderInterpolationAllowed)
             return false;
         for (const Entity* cursor = &entity; cursor; cursor = cursor->GetParentEntity())
+        {
             if (cursor->m_bRenderInterpolationEnabled)
                 return true;
+            if (!cursor->InheritsParentRenderInterpolation())
+                return false;
+        }
         return false;
     }
 
@@ -4334,7 +4609,7 @@ namespace NorvesLib::Core
     bool World::ReconcileRenderRow(Entity& entity, Ecs::EcsEntity row)
     {
         Ecs::EcsWorld& ecs = *m_EcsWorld;
-        // 要求と許可から決まる組: タグ = 要求した、描画の変換 = 要求した行かその子孫（許可されている間）、履歴 = 要求して許可されている
+        // タグは自身の要求を表す。許可されている間は、自身の要求か親からの継承で描画の変換を持ち、自身の要求で履歴を持つ
         const bool bTag = entity.m_bRenderInterpolationEnabled;
         const bool bRender = IsRenderParticipating(entity);
         const bool bHistory = m_bRenderInterpolationAllowed && bTag;
@@ -4532,7 +4807,7 @@ namespace NorvesLib::Core
             Entity* entity = ResolveRenderEntity(row);
             if (!entity || entity->IsPendingDestroy() || HasPendingEntityAncestor(*entity))
                 continue;
-            const auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            const auto* attachment = GetRenderSocketAttachment(*entity);
             if (attachment && attachment->GetRenderTarget())
             {
                 continue;
@@ -4594,7 +4869,8 @@ namespace NorvesLib::Core
             const uint64_t parentId = parent ? parent->GetObjectId() : 0;
             const Ecs::EcsRenderTransform* parentRender =
                 parent ? ecs.GetColumnValue<Ecs::EcsRenderTransform>(parent->m_EcsEntity) : nullptr;
-            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr;
+            const bool bInherited = m_bRenderInterpolationAllowed && parentRender != nullptr &&
+                                    entity.InheritsParentRenderInterpolation();
             if ((render->ParentId != parentId || (render->bInherited != 0) != bInherited) && history && !target)
             {
                 history->History.Clear();
@@ -4626,7 +4902,7 @@ namespace NorvesLib::Core
             }
         };
 
-        // 付いた行とその子孫を後回しにし、それ以外は従来どおり親から処理する。
+        // ソケットから描画姿勢を求める行と、その描画姿勢を継ぐ行を後回しにする。
         for (const Ecs::EcsEntity row : m_RenderRows)
         {
             Entity* entity = ResolveRenderEntity(row);
@@ -4640,13 +4916,13 @@ namespace NorvesLib::Core
             {
                 continue;
             }
-            auto* attachment = entity->GetComponent<Component::SocketAttachmentComponent>();
+            auto* attachment = GetRenderSocketAttachment(*entity);
             Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
             bool bDefer = target != nullptr;
-            for (const Entity* ancestor = entity->GetParentEntity(); !bDefer && ancestor;
-                 ancestor = ancestor->GetParentEntity())
+            for (const Entity* ancestor = GetRenderInterpolationParent(*entity); !bDefer && ancestor;
+                 ancestor = GetRenderInterpolationParent(*ancestor))
             {
-                const auto* ancestorAttachment = ancestor->GetComponent<Component::SocketAttachmentComponent>();
+                const auto* ancestorAttachment = GetRenderSocketAttachment(*ancestor);
                 bDefer = ancestorAttachment && ancestorAttachment->GetRenderTarget();
             }
             if (bDefer)
@@ -4680,7 +4956,7 @@ namespace NorvesLib::Core
             bool bProgress = false;
             for (DeferredRow& item : deferred)
             {
-                if (item.bDone || isWaiting(item.EntityPtr->GetParentEntity()) || isWaiting(item.Target))
+                if (item.bDone || isWaiting(GetRenderInterpolationParent(*item.EntityPtr)) || isWaiting(item.Target))
                 {
                     continue;
                 }
@@ -4725,12 +5001,13 @@ namespace NorvesLib::Core
                                 uint32_t& count, const char*& error)
     {
         Ecs::EcsWorld& ecs = *m_EcsWorld;
-        const bool bInherited = m_bRenderInterpolationAllowed && bParentInterpolated;
+        const bool bInherited = m_bRenderInterpolationAllowed && bParentInterpolated &&
+                                entity.InheritsParentRenderInterpolation();
         const bool bInterpolated = m_bRenderInterpolationAllowed && (bInherited || entity.IsRenderInterpolationEnabled());
         const Math::Transform world = entity.GetWorldTransform();
         const bool bHasRow = !row.IsNull() && ecs.IsAlive(row);
         const bool bRender = bHasRow && ecs.GetColumnValue<Ecs::EcsRenderTransform>(row) != nullptr;
-        const auto* attachment = bRender ? entity.GetComponent<Component::SocketAttachmentComponent>() : nullptr;
+        const auto* attachment = bRender ? GetRenderSocketAttachment(entity) : nullptr;
         Entity* target = attachment ? attachment->GetRenderTarget() : nullptr;
         bool bUnresolved = false;
         if (target)
@@ -4752,9 +5029,9 @@ namespace NorvesLib::Core
                     return false;
                 }
                 visiting.push_back(current);
-                const auto* currentAttachment = current->GetComponent<Component::SocketAttachmentComponent>();
+                const auto* currentAttachment = GetRenderSocketAttachment(*current);
                 const Entity* currentTarget = currentAttachment ? currentAttachment->GetRenderTarget() : nullptr;
-                const bool bBlocked = self(self, current->GetParentEntity()) || self(self, currentTarget);
+                const bool bBlocked = self(self, GetRenderInterpolationParent(*current)) || self(self, currentTarget);
                 visiting.pop_back();
                 if (!bBlocked)
                 {
@@ -5251,6 +5528,7 @@ namespace NorvesLib::Core
             return false;
         }
 
+        const bool bWasActiveInHierarchy = child->IsActiveThroughAncestors();
         AppendInnerReference(*parent, *child);
         SetOuterReference(*child, parent);
 
@@ -5260,6 +5538,10 @@ namespace NorvesLib::Core
         MarkEntitySubtreeTransformDirty(*child);
         MarkEntitySubtreeRenderStateDirty(*child);
         NotifyEntitySubtreeAdded(*child);
+        if (bWasActiveInHierarchy && !child->IsActiveThroughAncestors())
+        {
+            child->NotifyComponentsDeactivatedRecursive();
+        }
         return true;
     }
 
@@ -5331,21 +5613,20 @@ namespace NorvesLib::Core
 
     void World::BindEntitySubtreeRows(Entity& entity)
     {
+        entity.m_PausedTickWorld = this;
         // 木に部分木が加わった。Tick の呼び先と深さ優先の番号、Text の板の順を次の収集で付け直す
         m_bOrderedTicksDirty = true;
         m_bTextBoardOrderDirty = true;
-        if (m_EntityArchetype == Ecs::kInvalidEcsArchetype)
-        {
-            return;
-        }
-        Ecs::EcsWorld& ecs = *m_EcsWorld;
-        if (entity.m_EcsCreateSlot == kNoEntityCreateSlot && !ecs.IsAlive(entity.m_EcsEntity) && m_Scheduler->IsRunning())
+        const bool bNeedsRow = m_EntityArchetype != Ecs::kInvalidEcsArchetype &&
+                               entity.m_EcsCreateSlot == kNoEntityCreateSlot && !m_EcsWorld->IsAlive(entity.m_EcsEntity);
+        if (bNeedsRow && m_Scheduler->IsRunning())
         {
             // 段の最中は作成を予約し、行は段の終わりの同期点で作る
             ReserveEntityRowCreate(entity);
         }
-        else if (entity.m_EcsCreateSlot == kNoEntityCreateSlot && !ecs.IsAlive(entity.m_EcsEntity))
+        else if (bNeedsRow)
         {
+            Ecs::EcsWorld& ecs = *m_EcsWorld;
             const Ecs::EcsEntity row = ecs.CreateEntity(m_EntityArchetype);
             if (row.IsNull())
             {
@@ -5391,12 +5672,14 @@ namespace NorvesLib::Core
     {
         // 木の Entity に Component が加わった。Tick の呼び先と深さ優先の番号を次の収集で付け直す
         m_bOrderedTicksDirty = true;
-        if (ComponentArchetypeFor(component) == Ecs::kInvalidEcsArchetype || !m_EcsWorld)
+        Entity* owner = component.GetOwner();
+        if (!owner || owner->GetWorld() != this)
         {
             return;
         }
-        Entity* owner = component.GetOwner();
-        if (!owner || owner->GetWorld() != this)
+        component.m_PausedTickWorld = this;
+        RefreshPausedTickTarget(component);
+        if (ComponentArchetypeFor(component) == Ecs::kInvalidEcsArchetype || !m_EcsWorld)
         {
             return;
         }
@@ -5631,6 +5914,7 @@ namespace NorvesLib::Core
 
     void World::UnbindEntitySubtreeRows(Entity& entity)
     {
+        NotifyEntityRemovedListeners(entity);
         if (!m_EcsWorld)
         {
             return;
@@ -5659,6 +5943,7 @@ namespace NorvesLib::Core
 
     void World::ReleaseEntityRow(Entity& entity)
     {
+        entity.m_PausedTickWorld = nullptr;
         if (entity.m_EcsCreateSlot != kNoEntityCreateSlot)
         {
             // 作成の予約がまだ再生されていない: 札を取り消す（行は無いので消すものも無い）
@@ -5706,6 +5991,7 @@ namespace NorvesLib::Core
 
     void World::ReleaseComponentRow(Component::Component& component, bool bUnlink)
     {
+        UnbindPausedTickComponent(component);
         if (component.m_EcsCreateSlot != kNoEntityCreateSlot)
         {
             // 作成の予約がまだ再生されていない: 札を取り消す（行は無いので消すものも無い）
@@ -6408,6 +6694,20 @@ namespace NorvesLib::Core
         for (auto* child : children)
         {
             NotifyEntitySubtreeRemoved(*child);
+        }
+    }
+
+    void World::NotifyEntityRemovedListeners(Entity& entity)
+    {
+        for (const auto& listener : m_EntityRemovedListeners)
+        {
+            listener.Callback(listener.User, entity);
+        }
+
+        auto children = entity.GetChildEntities();
+        for (auto* child : children)
+        {
+            NotifyEntityRemovedListeners(*child);
         }
     }
 

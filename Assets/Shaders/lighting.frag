@@ -1,4 +1,6 @@
-#version 450
+﻿#version 450
+
+#include "Common/CloudShadowMaskSample.glsl"
 
 layout(location = 0) in vec2 fragUV;
 
@@ -39,7 +41,7 @@ layout(std140, set = 0, binding = 4) uniform LightingParams
     vec4 contactShadowParams; // x=レイの長さ(m、0で無効), y=雑音の時間のずらし, z=遮る物体の厚さの下限(m)
     mat4 invViewProjectionCameraRelative; // カメラの位置を原点にした逆ViewProjection（深度から位置を戻すときの画素の向き）
     vec4 depthLinearization; // x=近方面(m), y=近方面÷遠方面（正射影は0で、invViewProjectionで戻す）
-    vec4 shadingModelParams[2]; // [0] x=Furのwrap（0でLambert）, y=Fur鏡面粗さの下限, z=Eye鏡面のP0あたりの増分（鏡面×(1+P0×値)）, w=予約0; [1] 予約（0）
+    vec4 shadingModelParams[2]; // [0] x=Furのwrap（0でLambert）, y=Fur鏡面粗さの下限, z=Eye鏡面のP0あたりの増分（鏡面×(1+P0×値)）, w=予約0; [1] x=Furの一つ目のローブのずらし, y=二つ目のずらし, z=一つ目の強さ, w=二つ目の強さ
     uvec4 skyOcclusionInfo; // 有効 / 段の数 / 解像度 / 反射を辿る最大距離（m、float のビット列）
     vec4 skyOcclusionParams; // 強度 / 拡散の指数 / 地面高(m) / 鏡面の強さ
     vec4 skyOcclusionBounce; // rgb=遮蔽物の反射色×強度、w=0
@@ -48,6 +50,10 @@ layout(std140, set = 0, binding = 4) uniform LightingParams
     vec4 paleFlatColorAndWrapMin; // rgb=PaleFlat のリニア色（ConvertPaleFlatColorToLinear）、w=WrapMin
     vec4 paleFlatShape; // x=ShadowStrength、y=AmbientLocalMix、z=SpecularScale、w=Flatness
     vec4 paleFlatAverageIrradiance; // rgb=拡散照度の資源と組の全球の平均照度 E_avg（ambientColor.w を掛ける前）、w=有効1・無効0（rgbも0）
+    vec4 cloudShadowCenterAndExtent; // x=中心X(m), y=中心Z(m), z=一辺(m), w=地面の太陽の直達に雲の影を掛けるなら1
+    vec4 cloudShadowSunAndBottom; // xyz=太陽へ向かう向き, w=雲の底の高度(m)
+    vec4 cloudShadowOutside; // x=マスクの外の透過率（一様の直達の係数f）, y=1/f, zw=未使用
+    vec4 furShadingParams; // x=Furの二つ目の指数の倍率, y=逆光の透過の指数, z=逆光の透過の強さ, w=Furの画素にSSAOを掛ける割合
 } params;
 
 // ライトデータ構造
@@ -90,6 +96,7 @@ layout(set = 0, binding = 27) uniform sampler2D rtgiSpecularHit;
 layout(set = 0, binding = 28) uniform sampler2D rtgiSpecularSky;
 layout(set = 0, binding = 29) uniform sampler2DArray skyOcclusionVisibility;
 layout(set = 0, binding = 30) uniform sampler2DArray skyOcclusionAux;
+layout(set = 0, binding = 33) uniform sampler2D cloudShadowMask; // LIGHTING_CLOUD_SHADOW_MASK_BINDING
 // 点光源のキューブシャドウ（キューブiに光源からの距離/範囲を格納。無いフレームは距離1の既定値）
 layout(set = 0, binding = 20) uniform samplerCubeArray pointShadowCubes;
 
@@ -145,14 +152,26 @@ layout(location = 2) out vec4 outSpecularReflectance;
 // PBR関連関数
 // ========================================
 
+#include "Common/DepthConvention.glsl"
 #include "Common/GBufferEncoding.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "Common/ShadingModels.glsl"
 #include "Common/SkyOcclusion.glsl"
+#include "Common/Puddle.glsl"
+
+NORVES_DECLARE_PUDDLE_SURFACE_UBO(0, 31)
+layout(set = 0, binding = 32) uniform sampler2D overheadHeightMap;
 
 SkyOcclusionResult EvaluateSkyOcclusion(vec3 P, vec3 N)
 {
     return EvaluateSkyOcclusion(P, N, skyOcclusionVisibility, skyOcclusionAux,
+        params.skyOcclusionInfo, params.skyOcclusionParams,
+        params.skyOcclusionWindowOrigin, params.skyOcclusionTexelMeters);
+}
+
+float EvaluateSkyCanopyVisibility(vec3 P, vec3 N)
+{
+    return EvaluateSkyCanopyVisibility(P, N, skyOcclusionVisibility, skyOcclusionAux,
         params.skyOcclusionInfo, params.skyOcclusionParams,
         params.skyOcclusionWindowOrigin, params.skyOcclusionTexelMeters);
 }
@@ -288,6 +307,7 @@ vec3 SamplePrefilteredSpecular(vec3 direction, float roughness)
 // （深度 = 遠方面 ÷ (遠方面 - 近方面) × (1 - 近方面 ÷ 前方への距離) なので、前方への距離は 1 ÷ ((1 - 深度) + 深度 × 近方面 ÷ 遠方面) に比例する）。絶対座標の逆ViewProjectionで戻すと、数 km 先では
 // 1 - 深度が小さく行列の丸めが桁落ちで m 単位の位置のずれになり、そのずれが TAA のジッタのたびに画面全体でまとまって変わる
 // （太陽の影の判定が揺れ、遠景に大きな影の斑が出る）。1 - 深度は float で丸めなく求まる
+// 深度から距離を求める式の置き場は Common/DepthConvention.glsl。
 vec3 ReconstructWorldPosition(vec2 uv, float depth)
 {
     // UV→NDC座標変換 (VulkanのY軸反転を考慮)
@@ -295,10 +315,10 @@ vec3 ReconstructWorldPosition(vec2 uv, float depth)
     if (params.depthLinearization.x > 0.0)
     {
         vec4 ray4 = params.invViewProjectionCameraRelative * vec4(clipPos.xy, 0.5, 1.0);
-        float denominator = (1.0 - depth) + depth * params.depthLinearization.y;
+        float denominator = LinearDepthDenominator(depth, params.depthLinearization.y);
         if (ray4.w != 0.0 && denominator > 0.0)
         {
-            float rayDenominator = 0.5 + 0.5 * params.depthLinearization.y;
+            float rayDenominator = LinearDepthDenominator(0.5, params.depthLinearization.y);
             return params.cameraPosition.xyz + (ray4.xyz / ray4.w) * (rayDenominator / denominator);
         }
     }
@@ -407,7 +427,7 @@ float InterleavedGradientNoise(vec2 pixel)
 vec3 ReconstructGeometricNormal(ivec2 texel, ivec2 depthSize, vec3 fallback)
 {
     float centerDepth = texelFetch(gbufferDepth, texel, 0).r;
-    if (centerDepth >= 1.0)
+    if (IsBackgroundDepth(centerDepth))
     {
         return fallback;
     }
@@ -425,7 +445,7 @@ vec3 ReconstructGeometricNormal(ivec2 texel, ivec2 depthSize, vec3 fallback)
                 continue;
             }
             float neighborDepth = texelFetch(gbufferDepth, neighbor, 0).r;
-            if (neighborDepth >= 1.0)
+            if (IsBackgroundDepth(neighborDepth))
             {
                 continue;
             }
@@ -514,7 +534,7 @@ float CalculateContactShadow(vec3 worldPos, float depth, vec3 normal, vec3 L, fl
         }
         ivec2 texel = clamp(ivec2(sampleUV * vec2(depthSize)), ivec2(0), depthSize - ivec2(1));
         float sceneDepth = texelFetch(gbufferDepth, texel, 0).r;
-        if (sceneDepth >= 1.0)
+        if (IsBackgroundDepth(sceneDepth))
         {
             continue; // 空は遮らない
         }
@@ -1105,8 +1125,8 @@ void main()
         }
         if (params.bIBLEnabled != 0u)
         {
-            // スクリーンUVからワールド方向を復元（far planeのdepth=1.0を使用）
-            vec4 clipPos = vec4(fragUV * 2.0 - 1.0, 1.0, 1.0);
+            // スクリーンUVからワールド方向を復元（遠方面（深度の規約のクリア値）の点を使う）
+            vec4 clipPos = vec4(fragUV * 2.0 - 1.0, kDepthClear, 1.0);
             vec4 worldPos4 = params.invViewProjection * clipPos;
             vec3 worldPos = worldPos4.xyz / worldPos4.w;
             vec3 rayDir = normalize(worldPos - params.cameraPosition.xyz);
@@ -1198,6 +1218,8 @@ void main()
         pale = MakePaleFlatInputs(params.paleFlatColorAndWrapMin, params.paleFlatShape,
                                   params.paleFlatAverageIrradiance);
         shadingSurface.id = normalData.shadingModelId;
+        shadingSurface.furWetGloss = shadingSurface.id == GBUFFER_SHADING_MODEL_FUR
+            ? GBufferDecodeFurWetGloss(albedoSample.a) : 0.0;
         shadingSurface.p0 = GBufferDecodeP0(texture(gbufferMaterial, fragUV));
         shadingSurface.p1 = GBufferDecodeP1(texture(gbufferEmissive, fragUV));
         shadingSurface.albedo = albedo;
@@ -1226,7 +1248,15 @@ void main()
             outColor = vec4(vec3(ssao), 1.0);
             return;
         }
-        ao *= ssao;
+        if (bShadingModelActive && shadingSurface.id == GBUFFER_SHADING_MODEL_FUR)
+        {
+            // 殻の深度の段差で画面空間 AO が荒れるので、毛の画素は割合 furShadingParams.w でだけ掛ける。
+            ao *= mix(1.0, ssao, params.furShadingParams.w);
+        }
+        else
+        {
+            ao *= ssao;
+        }
         diffuseAO = GTAOMultiBounce(ao, albedo);
     }
     else if (params.debugViewMode == DEBUG_VIEW_MODE_AMBIENT_OCCLUSION)
@@ -1290,6 +1320,13 @@ void main()
         LightData light = lightBuffer.lights[i];
         float lightType = light.position.w;
         vec3 lightColor = light.chromaticityAndIntensity.rgb * light.chromaticityAndIntensity.w;
+        if (lightType < 0.5 && light.attenuation.z > 0.5 && params.cloudShadowCenterAndExtent.w > 0.5)
+        {
+            // 空の太陽に含まれる一様の減光を外し、この場所の雲の透過率へ置き換える。
+            lightColor *= params.cloudShadowOutside.y * CloudShadowMaskLookup(
+                cloudShadowMask, worldPos, params.cloudShadowCenterAndExtent,
+                params.cloudShadowSunAndBottom, params.cloudShadowOutside.x);
+        }
 
         vec3 L;
         float attenuation = 1.0;
@@ -1390,8 +1427,8 @@ void main()
             vec2 dfg = texture(brdfLUT, dfgCoordinate).rg;
             EvaluateShadingModelDirect(shadingSurface, N, V, L, H,
                                        lightColor * attenuation, dot(N, L), shadow, dfg,
-                                       params.shadingModelParams[0], pale,
-                                       Lo_diffuse, Lo_specular);
+                                       params.shadingModelParams[0], params.shadingModelParams[1],
+                                       params.furShadingParams, pale, Lo_diffuse, Lo_specular);
         }
         else if (bValidationLambert)
         {
@@ -1488,12 +1525,34 @@ void main()
             }
         }
 
+        // RTGI・DDGI の光線は樹冠（instance mask 0x04）に当たらないので、樹冠だけの空の遮蔽で拡散を補う。
+        // 地形・岩・小屋は光線が解くので全種別の組は使わない。鏡面は円錐のまま。
+        if (params.skyOcclusionInfo.x != 0u && (bRTGIAvailable || bDDGIAvailable))
+        {
+            float canopyVisibility = EvaluateSkyCanopyVisibility(worldPos, N);
+            rtgiDiffuseRadiance *= canopyVisibility;
+            ddgiIrradiance *= canopyVisibility;
+        }
+
         // スペキュラAO（Lagarde 2014: 視線角度とラフネスに基づく遮蔽近似）
         specularAO = ComputeSpecularAO(NdotV, ao, roughness);
         float skyConeSpecularOcclusion = 1.0;
         if (params.skyOcclusionInfo.x != 0u)
         {
             skyConeSpecularOcclusion = EvaluateSkySpecularOcclusion(worldPos, N, reflect(-V, N), iblRoughness);
+        }
+        // 水たまりの画素（DefaultLit の P1 = 被覆）は、雨の遮蔽マップの上の空の見え方で空由来の鏡面を遮る。
+        float puddleCoverage = 0.0;
+        if (normalData.shadingModelId == GBUFFER_SHADING_MODEL_DEFAULT_LIT)
+        {
+            float coverage = GBufferDecodeP1(texture(gbufferEmissive, fragUV));
+            puddleCoverage = isnan(coverage) ? 0.0 : clamp(coverage, 0.0, 1.0);
+        }
+        if (puddleCoverage > 0.0)
+        {
+            skyConeSpecularOcclusion *= mix(1.0,
+                OverheadHeightMapSkyVisibility(overheadHeightMap, PuddleOverheadView(u_PuddleSurface.params), worldPos),
+                puddleCoverage);
         }
         // RTGI の鏡面の光線が空へ抜けた割合と、当たった面が返す光（EvaluateRTGIEnvironmentSpecular）
         float rtgiSkySpecularOcclusion = 1.0;
@@ -1654,7 +1713,7 @@ void main()
         // 発光は露出を掛けた後で足す（下の outColor）。
     }
 
-    // 直接光には AO を掛けない。光の向きが決まっている直接光の遮蔽は影（CSM・RT影・接触影）が解き、
+    // Fur 以外の直接光には AO を掛けない。光の向きが決まっている直接光の遮蔽は影（CSM・RT影・接触影）が解き、
     // 材質の細かな凹凸の明暗は法線マップが出す。材質の AO は全方向から来る光の遮蔽の値なので、直接光に
     // 掛けると日なたの面まで暗くなる（材質AOを使わない Cycles の参照と比べて確かめた。SCN-WL-MATERIAL-AO-SHADING）
 

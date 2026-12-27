@@ -143,6 +143,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_Stats.TotalProxies++;
+        const HighlightTag highlight = SanitizeHighlightTag(proxy.Highlight);
 
         if (proxy.SubMeshCount == 0)
         {
@@ -161,11 +162,12 @@ namespace NorvesLib::Core::Rendering
                 tempBatch.MaterialBlendMode = proxy.MaterialBlendModes[i];
                 tempBatch.SortDepth = proxy.SortDepth;
                 tempBatch.bCastShadow = proxy.bCastShadow;
+                tempBatch.bSkyMapProxy = proxy.bSkyMapProxy;
 
                 uint64_t key = tempBatch.GetBatchKey();
 
                 // バッチを検索または作成
-                MeshBatch &batch = FindOrCreateBatch(key);
+                MeshBatch &batch = FindOrCreateBatch(key, highlight);
                 batch.MeshHandle = proxy.MeshHandle;
                 batch.MaterialHandle = proxy.Materials[i];
                 batch.SubMeshIndex = i;
@@ -174,6 +176,8 @@ namespace NorvesLib::Core::Rendering
                 batch.VertexOffset = 0;
                 batch.MaterialBlendMode = proxy.MaterialBlendModes[i];
                 batch.bCastShadow = proxy.bCastShadow;
+                batch.Highlight = highlight;
+                batch.bSkyMapProxy = proxy.bSkyMapProxy;
 
                 // インスタンスを追加（カスタムデータとシャドウフラグも含む）
                 batch.AddInstance(proxy.WorldTransform,
@@ -207,11 +211,12 @@ namespace NorvesLib::Core::Rendering
             tempBatch.MaterialBlendMode = proxy.MaterialBlendModes[materialIndex];
             tempBatch.SortDepth = proxy.SortDepth;
             tempBatch.bCastShadow = proxy.bCastShadow;
+            tempBatch.bSkyMapProxy = proxy.bSkyMapProxy;
 
             uint64_t key = tempBatch.GetBatchKey();
 
             // バッチを検索または作成
-            MeshBatch &batch = FindOrCreateBatch(key);
+            MeshBatch &batch = FindOrCreateBatch(key, highlight);
             batch.MeshHandle = proxy.MeshHandle;
             batch.MaterialHandle = proxy.Materials[materialIndex];
             batch.SubMeshIndex = i;
@@ -220,6 +225,8 @@ namespace NorvesLib::Core::Rendering
             batch.VertexOffset = subMesh.VertexStart;
             batch.MaterialBlendMode = proxy.MaterialBlendModes[materialIndex];
             batch.bCastShadow = proxy.bCastShadow;
+            batch.Highlight = highlight;
+            batch.bSkyMapProxy = proxy.bSkyMapProxy;
 
             // インスタンスを追加（カスタムデータとシャドウフラグも含む）
             batch.AddInstance(proxy.WorldTransform,
@@ -241,10 +248,15 @@ namespace NorvesLib::Core::Rendering
     void MeshBatcher::GenerateDrawCommands(Container::VariableArray<DrawCommand> &outCommands,
                                            Container::VariableArray<GPUSceneInstanceData> &outInstanceData,
                                            bool bAllowInstancing,
-                                           uint32_t minInstanceCount)
+                                           uint32_t minInstanceCount,
+                                           Container::VariableArray<uint64_t>* outInstanceObjectIds)
     {
         outCommands.clear();
         outInstanceData.clear();
+        if (outInstanceObjectIds)
+        {
+            outInstanceObjectIds->clear();
+        }
         m_Stats.TotalBatches = static_cast<uint32_t>(m_Batches.size());
         m_Stats.TotalDrawCommands = 0;
         m_Stats.InstancedDrawCalls = 0;
@@ -273,6 +285,8 @@ namespace NorvesLib::Core::Rendering
                 cmd.Draw.FirstInstance = static_cast<uint32_t>(outInstanceData.size());
                 cmd.Draw.InstanceDataOffset = cmd.Draw.FirstInstance;
                 cmd.Draw.bCastShadow = batch.bCastShadow;
+                cmd.Draw.bSkyMapProxy = batch.bSkyMapProxy;
+                cmd.Draw.Highlight = batch.Highlight;
                 // カスタムデータとフラグをコピー（最初のインスタンスの値を使用）
                 if (!batch.InstanceExtraData.empty())
                 {
@@ -305,6 +319,12 @@ namespace NorvesLib::Core::Rendering
                                              shadingParams,
                                              instanceData);
                     outInstanceData.push_back(instanceData);
+                    if (outInstanceObjectIds)
+                    {
+                        outInstanceObjectIds->push_back(instanceIndex < batch.InstanceObjectIds.size()
+                                                           ? batch.InstanceObjectIds[instanceIndex]
+                                                           : 0);
+                    }
 
                     if (instanceIndex == 0)
                     {
@@ -338,6 +358,8 @@ namespace NorvesLib::Core::Rendering
                                         : 0;
                 cmd.Draw.FirstInstance = static_cast<uint32_t>(outInstanceData.size());
                 cmd.Draw.InstanceDataOffset = cmd.Draw.FirstInstance;
+                cmd.Draw.bSkyMapProxy = batch.bSkyMapProxy;
+                cmd.Draw.Highlight = batch.Highlight;
                 // カスタムデータとフラグをコピー
                 if (instanceIndex < batch.InstanceExtraData.size())
                 {
@@ -362,6 +384,10 @@ namespace NorvesLib::Core::Rendering
                                          cmd.Draw.ShadingParams,
                                          instanceData);
                 outInstanceData.push_back(instanceData);
+                if (outInstanceObjectIds)
+                {
+                    outInstanceObjectIds->push_back(cmd.Draw.ObjectId);
+                }
 
                 outCommands.push_back(cmd);
             }
@@ -373,21 +399,28 @@ namespace NorvesLib::Core::Rendering
     void MeshBatcher::Clear()
     {
         m_BatchMap.clear();
+        for (auto &batchMap : m_HighlightBatchMaps)
+        {
+            batchMap.clear();
+        }
         m_Batches.clear();
         m_Stats = BatchStats{};
     }
 
-    MeshBatch &MeshBatcher::FindOrCreateBatch(uint64_t key)
+    MeshBatch &MeshBatcher::FindOrCreateBatch(uint64_t key, HighlightTag highlight)
     {
-        auto it = m_BatchMap.find(key);
-        if (it != m_BatchMap.end())
+        auto &batchMap = highlight == HighlightTag::None
+                             ? m_BatchMap
+                             : m_HighlightBatchMaps[static_cast<uint32_t>(highlight) - 1];
+        auto it = batchMap.find(key);
+        if (it != batchMap.end())
         {
             return m_Batches[it->second];
         }
 
         uint32_t index = static_cast<uint32_t>(m_Batches.size());
         m_Batches.emplace_back();
-        m_BatchMap[key] = index;
+        batchMap[key] = index;
         return m_Batches[index];
     }
 

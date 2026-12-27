@@ -304,6 +304,7 @@ namespace NorvesLib::Core::Rendering
         m_CurrentHeight = 0u;
         m_CurrentFormat = RHI::Format::UNKNOWN;
         m_History.Invalidate();
+        m_HistoryFramesAfterResize = 0u;
     }
 
     void TemporalAAPass::Shutdown()
@@ -366,6 +367,7 @@ namespace NorvesLib::Core::Rendering
             outJitter = m_FrameJitter;
             return true;
         }
+        m_FrameJitterIndex = m_JitterIndex;
         m_FrameJitter = ComputeTemporalAAJitter(m_JitterIndex, width, height);
         // 開発ビルドの --taa-jitter-scale（既定 1）。解決の段もこのずらし量を読むので、ここで一緒に縮める
         const float jitterScale = GetTemporalAABlendParams().JitterScale;
@@ -462,14 +464,17 @@ namespace NorvesLib::Core::Rendering
             return texture && texture->GetWidth() == sceneColor->GetWidth() &&
                    texture->GetHeight() == sceneColor->GetHeight();
         };
-        const CameraProxy* camera = context.GetActiveCamera();
-        if ((!m_bInitialized && !Initialize(context)) || !camera || !sameSize(sceneDepth) ||
-            !sameSize(velocity) || !PrepareResources(sceneColor))
+        // 働けないフレームは SceneColor を変えずに渡し、履歴を捨てる。
+        const auto skipFrame = [&]()
         {
-            // 働けないフレームは SceneColor を変えずに渡し、履歴を捨てる。
             m_History.Invalidate();
             context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
                                           RHI::ResourceState::ShaderResource);
+        };
+        const CameraProxy* camera = context.GetActiveCamera();
+        if ((!m_bInitialized && !Initialize(context)) || !camera || !sameSize(sceneDepth) || !sameSize(velocity))
+        {
+            skipFrame();
             return;
         }
 
@@ -480,7 +485,7 @@ namespace NorvesLib::Core::Rendering
             reactive = m_ZeroReactiveTexture;
         }
 
-        // 履歴は、同じ Viewport が前に描いたフレームで書き、同じカメラで、露出が有限で、velocity の基準
+        // 履歴は、同じ Viewport が前に描いたフレームで書き、同じカメラ（カットをまたがない）で、露出が有限で、velocity の基準
         // （物体の前の変換と前のカメラ）が履歴を書いたフレームのときだけ使う。描画がゲームのフレームを
         // 飛ばしたときは、RenderingCoordinator が物体の前の変換を、SceneView が前のカメラを、最後に描いた
         // （履歴を書いた）フレームのものへ付け替えている。
@@ -492,6 +497,17 @@ namespace NorvesLib::Core::Rendering
         historyQuery.bHasPreviousCamera = previousCamera != nullptr;
         historyQuery.PreviousObjectStateFrameNumber = context.PreviousObjectStateFrameNumber;
         historyQuery.bPreviousObjectStateComplete = context.bPreviousObjectStateComplete;
+        // 資源を作り直すと履歴が消えるので、寸法以外に履歴を使えない理由がないか先に調べる。
+        const bool bResizeOnly = m_CurrentWidth != 0u && m_CurrentHeight != 0u &&
+            (m_CurrentWidth != sceneColor->GetWidth() || m_CurrentHeight != sceneColor->GetHeight()) &&
+            m_CurrentFormat == sceneColor->GetFormat() &&
+            m_History.Evaluate(historyQuery) == TemporalAAHistoryDecision::Reuse;
+        if (!PrepareResources(sceneColor))
+        {
+            skipFrame();
+            return;
+        }
+
         const TemporalAAHistoryDecision historyDecision = m_History.Evaluate(historyQuery);
         const bool bUseHistory = historyDecision == TemporalAAHistoryDecision::Reuse;
         if (bUseHistory)
@@ -523,6 +539,18 @@ namespace NorvesLib::Core::Rendering
         params.ImageSize[3] = 1.0f / params.ImageSize[1];
         const TemporalAABlendParams& blendParams = GetTemporalAABlendParams();
         params.Blend[0] = blendParams.CurrentFrameWeight;
+        // 寸法を変えたフレームを 1 枚目とし、現在の色の割合が通常値に下がるまで累積平均を使う。
+        uint32_t nextHistoryFramesAfterResize = bResizeOnly ? 1u : 0u;
+        if (bUseHistory && m_HistoryFramesAfterResize > 0u)
+        {
+            const uint32_t frameCount = m_HistoryFramesAfterResize + 1u;
+            const float weight = 1.0f / static_cast<float>(frameCount);
+            if (weight > blendParams.CurrentFrameWeight)
+            {
+                params.Blend[0] = weight;
+                nextHistoryFramesAfterResize = frameCount;
+            }
+        }
         params.Blend[1] = bUseHistory ? camera->PreExposure / m_History.GetPreExposure() : 1.0f;
         params.Blend[2] = blendParams.VarianceClipGamma;
         params.Blend[3] = blendParams.SharpenStrength;
@@ -545,9 +573,7 @@ namespace NorvesLib::Core::Rendering
                              m_UnownedBuffers))
         {
             NORVES_LOG_ERROR("TemporalAAPass", "定数か記述子セットを借りられないため、このフレームは TAA を掛けません");
-            m_History.Invalidate();
-            context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
-                                          RHI::ResourceState::ShaderResource);
+            skipFrame();
             return;
         }
 
@@ -593,6 +619,7 @@ namespace NorvesLib::Core::Rendering
 
         m_HistoryWriteIndex = readIndex;
         m_History.Record(historyQuery, *camera);
+        m_HistoryFramesAfterResize = nextHistoryFramesAfterResize;
     }
 
     bool TemporalAAPass::PrepareResources(const RHI::TexturePtr& sceneColor)
@@ -605,9 +632,7 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        const bool bSizeChanged = !m_HistoryTextures[0] || !m_ReactiveHistoryTextures[0] ||
-                                  !m_ReactiveHistoryTextures[1] || m_CurrentWidth != width ||
-                                  m_CurrentHeight != height || m_CurrentFormat != format;
+        const bool bSizeChanged = !HasResourcesFor(width, height, format);
         if (bSizeChanged)
         {
             // 寸法・形式が変わったら履歴を作り直し、次のフレームは現在の色だけを使う。

@@ -194,11 +194,6 @@ namespace Game::GameModes::WastelandTalus
             return Smooth(kPatchRange, 0.7f * coarse + 0.3f * fine);
         }
 
-        Quaternion Conjugate(const Quaternion &q)
-        {
-            return Quaternion(-q.x, -q.y, -q.z, q.w);
-        }
-
         /// 上 (0,1,0) を単位ベクトル n へ回す回転
         Quaternion RotateUpTo(const Vector3 &n)
         {
@@ -431,8 +426,8 @@ namespace Game::GameModes::WastelandTalus
                 const float sink = mesh == TalusMesh::Slab ? outHeight * kSlabSinkFraction
                                                            : outHeight * kCragSinkFraction + kCragSinkMeters;
                 outInstance.Position = Vector3(originX, std::clamp(lowest - sink, lower, upper), originZ);
-                // 描画の行ベクトルの規約に合わせ、ワールドの回転の共役を渡す
-                outInstance.Rotation = Conjugate(worldRotation);
+                // 接地と寸法の計算に使った向きで描画する。
+                outInstance.Rotation = worldRotation;
                 outInstance.Scale = Vector3(scale, scale, scale);
                 outInstance.MeshIndex = static_cast<uint32_t>(mesh);
                 return true;

@@ -845,6 +845,10 @@ namespace NorvesLib::Tools::AssetCook
                     ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
                                                   meshResult, meshError, options.FallbackMinTriangles,
                                                   options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::NvtrnOuter
+                    ? CookTerrainNvtrnOuterTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                        terrainTileZ, options.Format, logicalPath, meshResult, meshError,
+                        options.FallbackMinTriangles, options.DagRootMaxClusters)
                 : bTerrainTile && terrainSource == TerrainTileSource::Nvtrn
                     ? CookTerrainNvtrnTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
                                                    terrainTileZ, options.Format, logicalPath, meshResult, meshError,
@@ -1703,6 +1707,11 @@ namespace NorvesLib::Tools::AssetCook
         bool NormalizeCacheCookRequest(const SingleAssetCookRequest& request, SingleAssetCookRequest& out,
                                        Core::Container::AnsiString& outError)
         {
+            if ((request.Kind == "model" || request.Kind == "animation") &&
+                RejectFbxModelSourceFile(request.InputPath, outError))
+            {
+                return false;
+            }
             std::string clipError;
             if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError))
             {
@@ -2048,6 +2057,11 @@ namespace NorvesLib::Tools::AssetCook
     }
     bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
     {
+        if ((request.Kind == "model" || request.Kind == "animation") &&
+            RejectFbxModelSourceFile(request.InputPath, outError))
+        {
+            return false;
+        }
         std::string clipError;
         const bool bRetargetClip = Detail::HasRigRetarget(request) && request.Kind == "animation" &&
                                    request.Format == "nvskel.v1.clips";

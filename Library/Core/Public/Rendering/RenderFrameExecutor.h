@@ -52,6 +52,9 @@ namespace NorvesLib::Core::Rendering
         // The overlay seam reads this to pick the path-dependent presentation load family (backward compatible: default false).
         bool bComposite = false;
         FrameCaptureSourceSet CaptureSources;
+
+        // View が描画の記録に失敗したビューポートの数。フォールバック描画も含む。
+        uint32_t RecordFailedViewportCount = 0;
     };
 
     class RenderFrameExecutor
@@ -76,7 +79,9 @@ namespace NorvesLib::Core::Rendering
         static void ConfigureNoPresentationGraphPass(const RenderFrameExecutionRequest &request);
         static void ClearStage2RequestsAndResults(const RenderFrameExecutionRequest &request);
         static void FlushPendingFrameCommands(const RenderFrameExecutionRequest &request);
-        static bool RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request, View *view);
+        static bool RenderViewForCurrentViewport(const RenderFrameExecutionRequest &request,
+                                                 View *view,
+                                                 RenderFrameExecutionResult &result);
         static void ConfigurePresentationGraphPass(const RenderFrameExecutionRequest &request, bool bClearPresentation);
         static bool WasPresentationHandledByGraph(const RenderFrameExecutionRequest &request);
         static bool TryExportGraphCaptureSource(const RenderFrameExecutionRequest& request,

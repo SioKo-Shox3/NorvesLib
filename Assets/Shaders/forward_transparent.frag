@@ -1,4 +1,5 @@
 ﻿#version 450
+#extension GL_GOOGLE_include_directive : require
 #ifdef NORVES_SPARSE_RESIDENCY_SHADING
 #extension GL_ARB_sparse_texture2 : require
 #endif
@@ -8,6 +9,8 @@ layout(location = 1) in vec3 fragNormal;
 layout(location = 2) in vec2 fragTexCoord;
 layout(location = 3) in vec4 fragObjectColor;
 
+#include "Common/HeightFog.glsl"
+
 layout(set = 0, binding = 0) uniform MVPData
 {
     mat4 view;
@@ -15,7 +18,7 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 cameraPosition;
     vec4 emissiveColor;
     vec4 pomParams; // x=heightScale, y=hasHeightMap, z=ORMの1枚が metallicTexture の枠に張られているか（1/0）, w=法線が2チャンネル（BC5）か（1/0）
-    vec4 sceneColorParams; // x=プリエクスポージャ、y=被覆率を出す印
+    vec4 sceneColorParams; // x=プリエクスポージャ、y=被覆率を出す印、z=濡れの感度（DefaultLit の材質の P0。負は未指定で 1）
     mat4 lightView[4];
     mat4 lightProjection[4];
     vec4 shadowSplitDistances[2];
@@ -36,6 +39,8 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 skyOcclusionParams;
     ivec4 skyOcclusionWindowOrigin[4];
     vec4 skyOcclusionTexelMeters;
+    HeightFogParams heightFog; // 高さフォグ（C++ の GPUHeightFogParams。offset 912）
+    LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams。offset 1008）
 } mvp;
 
 layout(set = 0, binding = 1) uniform sampler2D albedoTexture;
@@ -67,6 +72,8 @@ layout(set = 0, binding = 13) uniform sampler2D dfgLut;
 layout(set = 0, binding = 14) uniform samplerCubeArray pointShadowCubes;
 layout(set = 0, binding = 16) uniform sampler2DArray skyOcclusionVisibility;
 layout(set = 0, binding = 17) uniform sampler2DArray skyOcclusionAux;
+// 空の放射輝度 LUT。無いときは黒の 1×1。
+layout(set = 0, binding = 18) uniform sampler2D heightFogSkyRadiance;
 
 layout(location = 0) out vec4 outColor;
 
@@ -78,6 +85,9 @@ layout(location = 0) out vec4 outColor;
 #include "Common/ParallaxOcclusionMapping.glsl"
 #include "Common/PointShadow.glsl"
 #include "Common/SkyOcclusion.glsl"
+#include "Common/WetSurface.glsl"
+
+NORVES_DECLARE_ENVIRONMENT_UBO(0, 19)
 
 vec2 EquirectangularUV(vec3 direction)
 {
@@ -277,6 +287,9 @@ void main()
     float metallic = clamp(textureSamples.Material.r, 0.0, 1.0);
     float roughness = clamp(textureSamples.Material.g, 0.04, 1.0);
     float ao = clamp(textureSamples.Material.b, 0.0, 1.0);
+    ApplyWetSurfaceFromEnvironment(baseColor, roughness, metallic, normal,
+                                   normalize(gl_FrontFacing ? fragNormal : -fragNormal),
+                                   u_Environment.params, ResolveWetSurfaceResponse(-1.0, mvp.sceneColorParams.z, true));
     vec3 direct = vec3(0.0);
     float NdotV = max(dot(normal, viewDirection), 0.0);
     vec3 F0d = vec3(0.04);
@@ -382,5 +395,9 @@ void main()
         outColor = vec4(1.0, 0.0, 0.0, alpha);
         return;
     }
-    outColor = vec4((direct + ambient + emissive) * mvp.sceneColorParams.x, alpha);
+    vec4 litColor = vec4((direct + ambient + emissive) * mvp.sceneColorParams.x, alpha);
+    // 背後の不透明は霧の後の色なので、straight alpha の混合で霧を掛けた色を重ねる。
+    outColor = ApplyHeightFogStraightAlpha(litColor,
+                                         EvaluateHeightFogForward(mvp.heightFog, heightFogSkyRadiance, fragWorldPos));
+    outColor = ApplyLocalFogStraightAlpha(outColor, EvaluateLocalFogForward(mvp.localFog, mvp.heightFog, heightFogSkyRadiance, fragWorldPos));
 }

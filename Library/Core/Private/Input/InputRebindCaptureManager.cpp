@@ -167,7 +167,7 @@ namespace NorvesLib::Core::Input
                 Active = false;
             }
         } guard(m_bInternalReset);
-        m_System.ReleaseAll();
+        m_System.ReleaseAllFromController();
     }
     bool InputRebindCaptureManager::OnKey(const KeyEvent& event)
     {

@@ -1,18 +1,22 @@
 ﻿#include "Rendering/RenderResources.h"
 
 #include "Asset/AssetSystem.h"
+#include "Container/Deque.h"
 #include "Logging/LogMacros.h"
 #include "RHI/IBuffer.h"
 #include "RHI/IDevice.h"
 #include "RHI/IShader.h"
 #include "RHI/ITexture.h"
 #include "Rendering/CookedVirtualTexture.h"
+#include "Rendering/DrawCommand.h"
+#include "Rendering/FramePacket.h"
 #include "Rendering/GeometryPageRequestRing.h"
 #include "Rendering/GeometryPageStreamer.h"
 #include "Rendering/GeometryPool.h"
 #include "Rendering/GpuResourceStore.h"
 #include "Rendering/GpuRetireQueue.h"
 #include "Rendering/MegaGeometryResourceStore.h"
+#include "Rendering/MeshTypes.h"
 #include "Rendering/ProceduralMeshGpuStore.h"
 #include "Rendering/RenderMaterialStore.h"
 #include "Rendering/SkinnedMeshGpuStore.h"
@@ -28,6 +32,7 @@
 #include "Resource/ModelAssetLoader.h"
 #include "Resource/ModelAssetRuntime.h"
 #include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -122,9 +127,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         Thread::Atomic<uint64_t> NextHandleId{1};
+        // 資源の消去で登録済みのテクスチャがすべて消えるたびに増える。
+        Thread::Atomic<uint64_t> TextureClearSerial{0};
         Container::TSharedPtr<RHI::IDevice> Device;
         // GpuResources より先に宣言する（各ストアが破棄された後に最後まで残る）。
         GpuRetireQueue RetireQueue;
+
+        struct PendingTextureRelease
+        {
+            TextureHandle Handle;
+            uint64_t RequestedAtFrame;
+        };
+        Thread::Mutex TextureReleaseMutex;
+        uint64_t RetireFrameCount = 0;
+        Container::Deque<PendingTextureRelease> PendingTextureReleases;
+
         // sparse テクスチャへ結ぶ物理メモリのページ。sparse に対応しないデバイスでは作らない。
         // 期限の来た返却は RetireQueue を通ってここへ戻るので、Shutdown では RetireQueue を片付けてから手放す。
         Container::TUniquePtr<SparsePagePool> SparsePool;
@@ -412,6 +429,50 @@ namespace NorvesLib::Core::Rendering
         return impl && impl->TextureAssets
                    ? impl->TextureAssets->LoadTextureAsync(path, std::move(callback), colorEncoding)
                    : 0;
+    }
+
+    void TextureResources::ReleaseCachedTexture(
+        const Container::String &path, TextureColorEncoding colorEncoding, TextureHandle handle)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (impl && impl->TextureAssets)
+        {
+            const auto detached = impl->TextureAssets->DetachCachedTexture(path, colorEncoding, handle);
+            if (detached.IsValid())
+            {
+                Thread::ScopedLock lock(impl->TextureReleaseMutex);
+                impl->PendingTextureReleases.push_back({detached, impl->RetireFrameCount});
+            }
+        }
+    }
+
+    uint32_t TextureResources::CreateTextureAsyncFromPixels(
+        const TextureCreateInfo &createInfo,
+        Container::VariableArray<uint8_t> pixels,
+        NorvesLib::Core::Delegate<void, TextureHandle> onReady)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets
+                   ? impl->TextureAssets->CreateTextureAsyncFromPixels(createInfo, std::move(pixels), std::move(onReady))
+                   : 0;
+    }
+
+    bool TextureResources::IsAcceptingAsyncTextureRequests() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets && impl->TextureAssets->IsAcceptingAsyncTextureRequests();
+    }
+
+    uint64_t TextureResources::GetAsyncTextureCancelSerial() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->TextureAssets ? impl->TextureAssets->GetAsyncTextureCancelSerial() : 0;
+    }
+
+    uint64_t TextureResources::GetTextureClearSerial() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl ? impl->TextureClearSerial.Load(std::memory_order_acquire) : 0;
     }
 
     uint32_t TextureResources::FlushCompletedTextureLoads()
@@ -974,19 +1035,79 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
-                                                                       vertices,
-                                                                       vertexSize,
-                                                                       indices,
-                                                                       indexCount,
-                                                                       subMeshes,
-                                                                       subMeshCount);
-        if (bRegistered)
+        try
         {
-            // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
-            m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(handle,
+                                                                         vertices,
+                                                                         vertexSize,
+                                                                         indices,
+                                                                         indexCount,
+                                                                         subMeshes,
+                                                                         subMeshCount);
+            if (bRegistered)
+            {
+                // 行が先に handle を持っていた場合、境界と部分メッシュの範囲がこの登録で決まる
+                m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            }
+            return bRegistered;
         }
-        return bRegistered;
+        catch (...)
+        {
+            // RegisterMesh は登録を始めるときに同じ ID の行を消す。
+            // この呼び出しが入れた行があれば、ここで取り除く。
+            impl->ProceduralMeshes->UnregisterMesh(handle);
+            throw;
+        }
+    }
+
+    bool MeshResources::Register(MeshDataHandle handle, const MeshCreateInfo& info)
+    {
+        if (!info.ExtraVertexData.empty() && info.ExtraVertexData.size() != info.VertexCount)
+        {
+            NORVES_LOG_WARNING("MeshResources", "拡張の頂点数が一致しないためメッシュを登録できません。vertexCount=%u extraCount=%zu",
+                               info.VertexCount, info.ExtraVertexData.size());
+            return false;
+        }
+
+        // 登録先はインデックスを常に 32 ビット単位で読み取る。
+        if (info.IndexType != IndexFormat::UInt32 ||
+            (info.IndexDataSize != 0 && info.IndexDataSize < info.IndexCount * sizeof(uint32_t)))
+        {
+            return false;
+        }
+
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (!impl || !impl->bInitialized || !impl->Device || !impl->ProceduralMeshes)
+        {
+            return false;
+        }
+
+        // 拡張頂点がなければ、RegisterMesh は最初に同じ ID の行を消すため、
+        // 表に残るのはこの呼び出しが入れた行だけになる。
+        // 拡張頂点があれば、バッファが揃うまで既存の行を残すため、登録成功後だけ行を外す。
+        bool bMayHoldOwnRow = info.ExtraVertexData.empty();
+        try
+        {
+            const bool bRegistered = impl->ProceduralMeshes->RegisterMesh(
+                handle, info.VertexData, info.VertexDataSize,
+                static_cast<const uint32_t*>(info.IndexData), info.IndexCount,
+                info.SubMeshes.data(), static_cast<uint32_t>(info.SubMeshes.size()),
+                info.ExtraVertexData.data(), static_cast<uint32_t>(info.ExtraVertexData.size()));
+            if (bRegistered)
+            {
+                bMayHoldOwnRow = true;
+                m_pOwner->ChangeLog().Notify(RenderResourceKind::Mesh, handle.Id);
+            }
+            return bRegistered;
+        }
+        catch (...)
+        {
+            if (bMayHoldOwnRow)
+            {
+                impl->ProceduralMeshes->UnregisterMesh(handle);
+            }
+            throw;
+        }
     }
 
     const MeshResources::MeshGPUData *MeshResources::GetGPUData(MeshDataHandle handle) const
@@ -1077,6 +1198,29 @@ namespace NorvesLib::Core::Rendering
                    : false;
     }
 
+    bool SkinnedMeshResources::ResolvePartDraws(
+        const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease,
+        const DrawCommand& command,
+        const SkinnedLodView& mainView,
+        float shadowTexelWorldMeters,
+        Container::VariableArray<SkinnedPartDraw>& outPartDraws,
+        Container::VariableArray<uint8_t>* outPartLods,
+        const SkinnedPartDrawOptions& options)
+    {
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (!impl || !impl->SkinnedMeshes)
+        {
+            outPartDraws.clear();
+            if (outPartLods)
+            {
+                outPartLods->clear();
+            }
+            return false;
+        }
+        return impl->SkinnedMeshes->ResolvePartDraws(frameLease, command, mainView, shadowTexelWorldMeters,
+                                                    outPartDraws, outPartLods, options);
+    }
+
     bool SkinnedMeshResources::MarkLastUse(
         const SkinnedMeshPreparedDraw& prepared,
         const Container::TSharedPtr<const SkinnedMeshFrameLease>& frameLease)
@@ -1126,6 +1270,13 @@ namespace NorvesLib::Core::Rendering
         out.clear();
         auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         return impl && impl->SkinnedMeshes && impl->SkinnedMeshes->TryGetChunks(handle, out);
+    }
+
+    bool SkinnedMeshResources::TryGetSurfaceSource(SkinnedMeshHandle handle, SkinnedSurfaceGpuSource& out) const
+    {
+        out = {};
+        auto* impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->SkinnedMeshes && impl->SkinnedMeshes->TryGetSurfaceSource(handle, out);
     }
 
     void SkinnedMeshResources::SetChunkBuilderForTesting(MeshIndexChunkBuilder builder)
@@ -1392,10 +1543,24 @@ namespace NorvesLib::Core::Rendering
                    : MegaGeometry::MegaMeshHandle::Invalid();
     }
 
+    Container::String MegaGeometryResources::GetModelSourcePath(ModelHandle handle) const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->MegaGeometryResources
+                   ? impl->MegaGeometryResources->GetModelSourcePath(handle)
+                   : Container::String{};
+    }
+
     size_t MegaGeometryResources::GetModelCount() const
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         return impl && impl->MegaGeometryResources ? impl->MegaGeometryResources->GetModelCount() : 0;
+    }
+
+    uint32_t MegaGeometryResources::GetGBufferProgramMeshCount() const
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        return impl && impl->MegaGeometryResources ? impl->MegaGeometryResources->GetGBufferProgramMeshCount() : 0;
     }
 
     void MegaGeometryResources::ReleaseModel(ModelHandle handle)
@@ -1669,6 +1834,26 @@ namespace NorvesLib::Core::Rendering
     void RenderResources::BeginRetireFrame(uint64_t completedSubmissionSerial)
     {
         m_Impl->RetireQueue.BeginFrame(completedSubmissionSerial);
+
+        // 解放要求時に残る最大 FRAME_PACKET_BUFFER_COUNT 枚に加え、古いハンドルを含むパケットがもう 1 枚届き得る。
+        // その最後の 1 枚を描き終えた次のフレームで登録を外す。
+        constexpr uint64_t TextureReleaseDelayFrames = FRAME_PACKET_BUFFER_COUNT + 2;
+        Container::VariableArray<TextureHandle> readyToRelease;
+        {
+            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
+            const uint64_t frame = ++m_Impl->RetireFrameCount;
+            auto &pending = m_Impl->PendingTextureReleases;
+            while (!pending.empty() && frame - pending.front().RequestedAtFrame >= TextureReleaseDelayFrames)
+            {
+                readyToRelease.push_back(pending.front().Handle);
+                pending.pop_front();
+            }
+        }
+        for (const auto handle : readyToRelease)
+        {
+            m_Impl->GpuResources->ReleaseTexture(handle);
+        }
+
         if (m_Impl->TileUpload)
         {
             m_Impl->TileUpload->BeginFrame(completedSubmissionSerial);
@@ -2172,6 +2357,8 @@ namespace NorvesLib::Core::Rendering
 
     void RenderResources::ClearAllResources()
     {
+        m_Impl->TextureClearSerial.FetchAdd(1, std::memory_order_release);
+
         if (m_Impl->ModelAssets)
         {
             if (m_Impl->bShuttingDown)
@@ -2215,6 +2402,10 @@ namespace NorvesLib::Core::Rendering
             m_Impl->VtPendingReady.clear();
         }
 
+        {
+            Thread::ScopedLock lock(m_Impl->TextureReleaseMutex);
+            m_Impl->PendingTextureReleases.clear();
+        }
         if (m_Impl->GpuResources)
         {
             m_Impl->GpuResources->Clear();

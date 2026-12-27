@@ -184,10 +184,19 @@ namespace NorvesLib::Core::Rendering
         /** @brief パケットのゲームのフレーム番号。 */
         uint64_t FrameNumber = 0;
 
-        /** @brief パケットに記録したゲームの累積時間。 */
+        /**
+         * @brief パケットのゲームの時間（FramePacket::GameTime）。World チャンネルの時間の積算で、ポーズ中は止まる。
+         * EnvironmentState::GameTimeSeconds と同じ刻みを使う。起点は別で、Enable・SkipTime・LoadState は環境の起点だけを動かす。
+         * AdvanceGameTime を呼ばない入口では FramePacket::TotalTime を使う。
+         * 決定的な撮影では 1/60 秒の固定刻みで、エポックの 0 番のフレームから数え直す。
+         */
         double GameTotalTime = 0.0;
 
-        /** @brief ゲームのフレーム時間。RenderThread のフレーム時間である ViewRenderContext::DeltaTime とは別。 */
+        /**
+         * @brief このフレームのシミュレーションで GameTotalTime が進んだ秒。進まないフレームは 0。
+         * 決定的な撮影と AdvanceGameTime を呼ばない入口では FramePacket::DeltaTime を使う。
+         * RenderThread のフレーム時間である ViewRenderContext::DeltaTime とは別。
+         */
         float GameDeltaTime = 0.0f;
 
         /**
@@ -197,5 +206,12 @@ namespace NorvesLib::Core::Rendering
          * 初回は GameTotalTime - GameDeltaTime。
          */
         double PreviousRenderedTotalTime = 0.0;
+
+        /**
+         * @brief RenderThread が最後に描いたパケットの FramePacket::TotalTime（壁時計。ポーズでも進む）。
+         * 共通の風が無効なとき、従来の草・低木の時計（ViewRenderContext::TotalTime）で前の時刻を求めるのに使う。
+         * 初回は TotalTime - DeltaTime。決定的な撮影では PreviousRenderedTotalTime と同じ値。
+         */
+        double PreviousRenderedPacketTotalTime = 0.0;
     };
 } // namespace NorvesLib::Core::Rendering

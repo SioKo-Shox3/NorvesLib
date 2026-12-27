@@ -118,6 +118,9 @@ namespace NorvesLib::Core
         virtual void Initialize() override;
         virtual void Finalize() override;
 
+        /// @brief Finalize がルートを破棄している間は true。この間、SpawnPrefab は生成を拒む。
+        bool IsFinalizing() const { return m_bFinalizing; }
+
         /**
          * @brief Component を持ち主として非同期の仕事を受け付ける。全操作は GameThread で呼ぶ。
          * 結果の配送は World の段 Tick の先頭だけで行う。Component とその祖先が破棄予約中、
@@ -204,6 +207,7 @@ namespace NorvesLib::Core
             return SpawnEntity<T>(nullptr);
         }
 
+        /// @brief World の終了中（IsFinalizing）は nullptr を返す。
         Entity* SpawnPrefab(
             const PrefabAsset& prefab,
             Entity* parent = nullptr,
@@ -251,6 +255,22 @@ namespace NorvesLib::Core
         }
 
         /**
+         * @brief クラスを実行時に指定して World 管理下の Entity を生成する
+         * @param cls 生成するクラス。Entity の派生でなければ失敗する
+         * @param parent 親。nullptr ならルートに置く
+         * @return 生成した Entity。失敗したら nullptr。所有権は World が持つ
+         */
+        Entity* SpawnEntityOfClass(const IClass& cls, Entity* parent = nullptr);
+
+        /**
+         * @brief クラスを実行時に指定して Component を生成し、owner に付ける
+         * @param owner 持ち主の Entity。この World にいなければ失敗する
+         * @param cls 生成するクラス。Component の派生でなければ失敗する
+         * @return 生成した Component。失敗したら nullptr。所有権は owner が持つ
+         */
+        Component::Component* CreateComponentOfClass(Entity* owner, const IClass& cls);
+
+        /**
          * @brief EntityをInnerとして追加
          * @param object 追加するEntity（OuterがこのWorldに設定されます）
          */
@@ -268,6 +288,17 @@ namespace NorvesLib::Core
          * @return 除去できた場合true
          */
         bool RemoveEntity(Entity* entity);
+
+        /// 部分木が World の木から外れるとき（破棄、RemoveInner による切り離し、木にいるままの解放）に、外れる Entity ごとに登録順に呼ばれる。
+        /// World の Finalize による破棄でも呼ばれる。ReparentEntity による付け替えでは呼ばれない。user は登録時の値。
+        using EntityRemovedCallback = void (*)(void* user, Entity& entity);
+
+        /// 除去の通知を登録する。callback が nullptr か、同じ (callback, user) が登録済みなら false を返す。
+        /// GameThread 専用。通知の最中に登録・解除しないこと。
+        bool AddEntityRemovedListener(EntityRemovedCallback callback, void* user);
+
+        /// 登録を外す。登録が無ければ何もしない。GameThread 専用。通知の最中に解除しないこと。
+        void RemoveEntityRemovedListener(EntityRemovedCallback callback, void* user);
 
         /**
          * @brief Entityを同一World内の別親へ移動
@@ -311,6 +342,12 @@ namespace NorvesLib::Core
          */
         void Tick(float deltaTime);
         void Tick(const Engine::FrameTimes& times);
+
+        /// ポーズ中は候補の Component を通常と同じ順で未スケールの経過秒で更新し、最後に破棄予約を回収する。
+        void TickWhenPaused(float unscaledDeltaTime);
+        /// ポーズ中に呼ぶ候補の Component の数。
+        size_t GetTickWhenPausedEntryCount() const { return m_PausedTickTargets.size(); }
+
         // 同じフレームの収集結果を用い、物理後の群を実行する。再収集はしない。
         void LateTick(float deltaTime);
         void LateTick(const Engine::FrameTimes& times);
@@ -545,6 +582,7 @@ namespace NorvesLib::Core
     private:
         friend class Engine::ApplicationProcessor;
         friend class Entity;
+        friend class Component::Component;
         friend struct WorldTickGroupTestAccess;
         bool IsDeferringObjectRemoval() const
         {
@@ -553,6 +591,7 @@ namespace NorvesLib::Core
         Container::TUniquePtr<Thread::FrameAsyncQueue> m_FrameAsyncQueue;
         uint32_t m_FrameAsyncMaxConcurrent = Thread::FrameAsyncQueueSettings{}.MaxConcurrent;
         bool m_bClosingFrameAsyncQueue = false;
+        bool m_bFinalizing = false;
         uint64_t m_TickSerial = 0;
         float m_RenderInterpolationAlpha = 1;
         bool m_bRenderInterpolationAllowed = true;
@@ -596,7 +635,9 @@ namespace NorvesLib::Core
         void SyncOrderedTicks();
         void CollectOrderedTicks(Entity& entity, size_t& ordinal);
         bool CanDispatchEntity(const Entity& entity) const;
+        struct TickTimeContext;
         const Engine::FrameTimes* m_ActiveTickTimes = nullptr;
+        bool m_bTickingWhenPaused = false;
         float m_ActiveTickDelta = 0;
         bool m_bHasActiveTickTime = false;
         bool TryResolveChannelDelta(const Entity& owner, Engine::TimeChannel channel, float& out) const;
@@ -656,6 +697,21 @@ namespace NorvesLib::Core
         void LateTickWithFrameTimes(const Engine::FrameTimes* times, float deltaTime);
         void DispatchTickGroups(Component::ETickGroup first, Component::ETickGroup last, float deltaTime,
                                 const Engine::FrameTimes* times = nullptr);
+        /// 自分か持ち主に印がある Component の集合。印の変更と木への着脱時に更新する。
+        Container::UnorderedSet<Component::Component*> m_PausedTickTargets;
+        struct PausedTickCall
+        {
+            Entity* Owner;
+            Component::Component* Target;
+            Component::ComponentTickFn Body;
+            int16_t Priority;
+            size_t Ordinal;
+        };
+        Container::VariableArray<PausedTickCall> m_PausedTickCalls[Component::TickGroupCount];
+        void RefreshPausedTickTarget(Component::Component& component);
+        void RefreshPausedTickTargets(Entity& entity);
+        void CollectPausedTickCalls();
+        void UnbindPausedTickComponent(Component::Component& component);
         void InvalidateTickComponent(Component::Component& component);
         void InvalidateTickEntitySubtree(Entity& entity);
         void CollectPendingComponents(Entity& entity, Container::VariableArray<Component::Component*>& output);
@@ -675,6 +731,12 @@ namespace NorvesLib::Core
         /// 破棄予約の一覧（積んだ順。OF_InDestroyList が立っているものだけが載る）
         Container::VariableArray<Component::Component*> m_PendingDestroyComponents;
         Container::VariableArray<Entity*> m_PendingDestroyEntities;
+        struct EntityRemovedListener
+        {
+            EntityRemovedCallback Callback = nullptr;
+            void* User = nullptr;
+        };
+        Container::VariableArray<EntityRemovedListener> m_EntityRemovedListeners;
         /// 検査 WORLD_CLEANUP の pass を 1 回以上出したか（破棄が無い間も pass を 1 回は出す）
         bool m_bCleanupCheckReported = false;
         bool m_bDispatchingTicks = false;
@@ -886,6 +948,8 @@ namespace NorvesLib::Core
         void MarkEntitySubtreeTransformDirty(Entity& entity);
         void NotifyEntitySubtreeAdded(Entity& entity);
         void NotifyEntitySubtreeRemoved(Entity& entity);
+        /// 外れる部分木の各 Entity を除去リスナーに通知する。
+        void NotifyEntityRemovedListeners(Entity& entity);
         void RemoveEntitySubtreeProxies(Entity& entity);
         bool IsEntityRoot(const Entity& entity) const;
         bool IsEntityInSubtree(const Entity& root, const Entity& candidate) const;

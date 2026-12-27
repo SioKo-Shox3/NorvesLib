@@ -269,6 +269,16 @@ namespace NorvesLib::RHI
         {
         }
 
+        /**
+         * @brief このリストで GPU タイムスタンプの計測フレームが開いているかを返す。
+         * BeginGPUTimestampFrame が受け付けられてから、EndGPUTimestampFrame で記録を終えるか、
+         * 計測を中止するまでの間だけ真を返す。未対応の実装と統計を無効にしたビルドでは偽を返す。
+         */
+        virtual bool IsGPUTimestampFrameActive() const
+        {
+            return false;
+        }
+
         virtual void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                                   uint64_t submissionSerial)
         {
@@ -293,6 +303,24 @@ namespace NorvesLib::RHI
             Core::Container::VariableArray<GPUTimestampResult>& outResults)
         {
             outResults.clear();
+        }
+
+        /**
+         * @brief 最後に記録を終えたフレームで、実際に記録した GPU 計測の区間数を返す。
+         * 次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
+         */
+        virtual uint32_t GetLastRecordedGPUTimestampScopeCount() const
+        {
+            return 0u;
+        }
+
+        /**
+         * @brief 最後に記録を終えたフレームで、上限を超えて記録できなかった GPU 計測の区間数を返す。
+         * GPU の完了を待たずに取得できる。次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
+         */
+        virtual uint32_t GetLastDroppedGPUTimestampScopeCount() const
+        {
+            return 0u;
         }
 
         /**
@@ -332,6 +360,16 @@ namespace NorvesLib::RHI
          */
         virtual void EndDebugMarker()
         {
+        }
+
+        /**
+         * @brief GPU がこの位置に到達したことを示すチェックポイントを記録します。
+         * レンダーパスの内外で呼び出せます。対応していないデバイスでは何もしません。
+         * @param marker Diagnostics::RecordCrashPass が返す通し番号
+         */
+        virtual void SetCheckpoint(uint64_t marker)
+        {
+            (void)marker;
         }
 
         /**
@@ -583,7 +621,9 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief TLASのBuildコマンドを記録
+         * @brief TLAS・BLAS の Build を記録する
+         *
+         * 一時作業領域はコマンドリストの枠ごとの輪から取り、入力のバッファと構築の先は枠の完了まで保つ。
          * @param desc 構築内容
          * @return RT未対応、入力不正、または記録失敗時はfalse
          */
@@ -594,7 +634,12 @@ namespace NorvesLib::RHI
         }
 
         /**
-         * @brief TLASのUpdateコマンドを記録。sourceのBuild数が不明な場合はdestinationを再Buildすることがあります
+         * @brief TLAS・BLAS の Update を記録する
+         *
+         * TLAS は source の直近の構築とインスタンスの数が同じときだけ Update として記録する。
+         * BLAS は source の直近の構築と幾何の形（種類・頂点の形式・インデックスの型・最大頂点・三角形の数）が
+         * 同じなら Update、違えば destination の Build として記録する。
+         * BLAS と TLAS はどちらも、source の構築の履歴が無ければ destination の Build として記録する。
          * @param desc 更新内容
          * @return RT未対応、入力不正、または記録失敗時はfalse
          */

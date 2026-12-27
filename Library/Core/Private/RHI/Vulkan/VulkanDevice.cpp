@@ -24,9 +24,16 @@
 #include <filesystem>
 #include <limits>
 #include <cstring>
+#include <cstdlib>
 #include "Container/Containers.h"
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashReporter.h"
+#include "Diagnostics/GpuFaultSnapshot.h"
+#include "Platform/PlatformCrash.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
+#include <exception>
 #include <chrono>
 #include <cstdio>
 #if NORVES_ENABLE_STATS
@@ -42,6 +49,107 @@ namespace NorvesLib::RHI::Vulkan
 {
     namespace
     {
+        constexpr uint32_t PipelineCacheMagic = 0x4350564e; // ファイル先頭の NVPC
+        constexpr uint32_t PipelineCacheVersion = 1;
+        constexpr size_t PipelineCacheHeaderSize = 56;
+        constexpr size_t MaxPipelineCacheFileSize = 512 * 1024 * 1024;
+        constexpr size_t VulkanPipelineCacheHeaderSize = 32;
+
+        template <typename T>
+        T ReadLittleEndian(const uint8_t *bytes)
+        {
+            T value = 0;
+            for (size_t index = 0; index < sizeof(T); ++index)
+            {
+                value |= static_cast<T>(bytes[index]) << (8 * index);
+            }
+            return value;
+        }
+
+        template <typename T>
+        void WriteLittleEndian(uint8_t *bytes, T value)
+        {
+            for (size_t index = 0; index < sizeof(T); ++index)
+            {
+                bytes[index] = static_cast<uint8_t>(value >> (8 * index));
+            }
+        }
+
+        uint64_t HashPipelineCacheData(const uint8_t *data, size_t size)
+        {
+            uint64_t hash = 14695981039346656037ull;
+            for (size_t index = 0; index < size; ++index)
+            {
+                hash ^= data[index];
+                hash *= 1099511628211ull;
+            }
+            return hash;
+        }
+
+        const char *FindPipelineCacheRejectionReason(
+            const VariableArray<uint8_t> &bytes, const vk::PhysicalDeviceProperties &properties)
+        {
+            if (bytes.size() < PipelineCacheHeaderSize || bytes.size() > MaxPipelineCacheFileSize)
+            {
+                return "file_size";
+            }
+
+            const uint8_t *header = bytes.data();
+            if (ReadLittleEndian<uint32_t>(header) != PipelineCacheMagic)
+            {
+                return "magic_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 4) != PipelineCacheVersion)
+            {
+                return "version_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 8) != properties.vendorID ||
+                ReadLittleEndian<uint32_t>(header + 12) != properties.deviceID)
+            {
+                return "device_mismatch";
+            }
+            if (std::memcmp(header + 16, properties.pipelineCacheUUID.data(), VK_UUID_SIZE) != 0)
+            {
+                return "uuid_mismatch";
+            }
+            if (ReadLittleEndian<uint32_t>(header + 32) != properties.driverVersion)
+            {
+                return "driver_mismatch";
+            }
+
+            const uint8_t *data = header + PipelineCacheHeaderSize;
+            const size_t dataSize = bytes.size() - PipelineCacheHeaderSize;
+            if (ReadLittleEndian<uint64_t>(header + 40) != dataSize || dataSize < VulkanPipelineCacheHeaderSize)
+            {
+                return "data_size";
+            }
+            if (ReadLittleEndian<uint64_t>(header + 48) != HashPipelineCacheData(data, dataSize))
+            {
+                return "hash_mismatch";
+            }
+
+            // VkPipelineCacheHeaderVersionOne の各フィールドをバイト列から読む。
+            const uint32_t headerSize = ReadLittleEndian<uint32_t>(data);
+            if (headerSize < VulkanPipelineCacheHeaderSize || headerSize > dataSize)
+            {
+                return "vulkan_header_size";
+            }
+            if (ReadLittleEndian<uint32_t>(data + 4) != VK_PIPELINE_CACHE_HEADER_VERSION_ONE)
+            {
+                return "vulkan_header_version";
+            }
+            if (ReadLittleEndian<uint32_t>(data + 8) != properties.vendorID ||
+                ReadLittleEndian<uint32_t>(data + 12) != properties.deviceID)
+            {
+                return "vulkan_device_mismatch";
+            }
+            if (std::memcmp(data + 16, properties.pipelineCacheUUID.data(), VK_UUID_SIZE) != 0)
+            {
+                return "vulkan_uuid_mismatch";
+            }
+            return nullptr;
+        }
+
         enum class SingleTimeCommandFailurePointForTesting : uint32_t
         {
             None,
@@ -713,7 +821,6 @@ namespace NorvesLib::RHI::Vulkan
 
     // 明示的なusing宣言（グローバル名前空間から参照）
     using ::NorvesLib::Core::Container::DynamicPointerCast;
-    using ::NorvesLib::Core::Container::FixedArray;
     using ::NorvesLib::Core::Container::MakeUnique;
     using ::NorvesLib::Core::Container::MakeShared;
     using ::NorvesLib::Core::Container::String;
@@ -734,9 +841,17 @@ namespace NorvesLib::RHI::Vulkan
             }
 
             const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkDeviceWaitIdle(static_cast<VkDevice>(device));
-            if (result != VK_SUCCESS)
+            // デバイス喪失は呼び出し側で故障情報を公開してから記録する。
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
             {
-                NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                try
+                {
+                    NORVES_LOG_ERROR("Vulkan", "vkDeviceWaitIdle failed context=%s result=%d", context, static_cast<int32_t>(result));
+                }
+                catch (...)
+                {
+                    // ログの失敗で待機結果の伝達を止めない。
+                }
             }
             return result;
         }
@@ -745,7 +860,9 @@ namespace NorvesLib::RHI::Vulkan
             const AccelerationStructureDesc& desc)
         {
             vk::BuildAccelerationStructureFlagsKHR flags =
-                vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+                desc.preferFastBuild
+                    ? vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastBuild
+                    : vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
             if (desc.allowUpdate)
             {
                 flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;
@@ -886,6 +1003,104 @@ namespace NorvesLib::RHI::Vulkan
         }
     }
 
+    bool VulkanAccelerationStructure::MakeBottomLevelGeometries(
+        const AccelerationStructureBuildDesc& desc,
+        VariableArray<vk::AccelerationStructureGeometryKHR>& outGeometries,
+        VariableArray<vk::AccelerationStructureBuildRangeInfoKHR>& outRanges,
+        VariableArray<BuiltGeometryShape>& outShapes,
+        VariableArray<TSharedPtr<VulkanBuffer>>* outInputBuffers) const
+    {
+        outGeometries.clear();
+        outRanges.clear();
+        outShapes.clear();
+        outGeometries.reserve(desc.geometries.size());
+        outRanges.reserve(desc.geometries.size());
+        outShapes.reserve(desc.geometries.size());
+        for (const AccelerationStructureGeometryDesc& geometryDesc : desc.geometries)
+        {
+            vk::AccelerationStructureGeometryKHR geometry{};
+            if (geometryDesc.opaque)
+            {
+                geometry.flags = vk::GeometryFlagBitsKHR::eOpaque;
+            }
+            vk::AccelerationStructureBuildRangeInfoKHR buildRange{};
+            BuiltGeometryShape shape;
+            if (geometryDesc.type == AccelerationStructureGeometryType::Triangles)
+            {
+                const AccelerationStructureTriangleGeometryDesc& triangles = geometryDesc.triangles;
+                TSharedPtr<VulkanBuffer> vertexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.vertexBuffer);
+                TSharedPtr<VulkanBuffer> indexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.indexBuffer);
+                if (!vertexBuffer || vertexBuffer->m_device.get() != m_device.get() ||
+                    (triangles.indexBuffer &&
+                     (!indexBuffer || indexBuffer->m_device.get() != m_device.get())))
+                {
+                    return false;
+                }
+
+                vk::AccelerationStructureGeometryTrianglesDataKHR triangleData{};
+                triangleData.vertexFormat = triangles.vertexFormat == Format::R32G32B32_FLOAT
+                    ? vk::Format::eR32G32B32Sfloat
+                    : vk::Format::eR32G32B32A32Sfloat;
+                triangleData.vertexData.deviceAddress =
+                    vertexBuffer->GetDeviceAddress() + triangles.vertexOffset;
+                triangleData.vertexStride = triangles.vertexStride;
+                triangleData.maxVertex = triangles.vertexCount - 1u;
+                triangleData.indexType = vk::IndexType::eNoneKHR;
+                if (indexBuffer)
+                {
+                    triangleData.indexType = triangles.indexFormat == IndexType::Uint16
+                        ? vk::IndexType::eUint16
+                        : vk::IndexType::eUint32;
+                    triangleData.indexData.deviceAddress =
+                        indexBuffer->GetDeviceAddress() + triangles.indexOffset;
+                }
+                geometry.geometryType = vk::GeometryTypeKHR::eTriangles;
+                geometry.geometry.triangles = triangleData;
+                buildRange.primitiveCount = indexBuffer
+                    ? triangles.indexCount / 3u
+                    : triangles.vertexCount / 3u;
+
+                shape.vertexFormat = triangleData.vertexFormat;
+                shape.indexType = triangleData.indexType;
+                shape.maxVertex = triangleData.maxVertex;
+                if (outInputBuffers)
+                {
+                    outInputBuffers->push_back(vertexBuffer);
+                    if (indexBuffer)
+                    {
+                        outInputBuffers->push_back(indexBuffer);
+                    }
+                }
+            }
+            else
+            {
+                const AccelerationStructureAabbGeometryDesc& aabbs = geometryDesc.aabbs;
+                TSharedPtr<VulkanBuffer> inputBuffer = DynamicPointerCast<VulkanBuffer>(aabbs.buffer);
+                if (!inputBuffer || inputBuffer->m_device.get() != m_device.get())
+                {
+                    return false;
+                }
+                vk::AccelerationStructureGeometryAabbsDataKHR aabbData{};
+                aabbData.data.deviceAddress = inputBuffer->GetDeviceAddress() + aabbs.offset;
+                aabbData.stride = aabbs.stride;
+                geometry.geometryType = vk::GeometryTypeKHR::eAabbs;
+                geometry.geometry.aabbs = aabbData;
+                buildRange.primitiveCount = aabbs.primitiveCount;
+                if (outInputBuffers)
+                {
+                    outInputBuffers->push_back(inputBuffer);
+                }
+            }
+            shape.geometryType = geometry.geometryType;
+            shape.flags = geometry.flags;
+            shape.primitiveCount = buildRange.primitiveCount;
+            outGeometries.push_back(geometry);
+            outRanges.push_back(buildRange);
+            outShapes.push_back(shape);
+        }
+        return true;
+    }
+
     bool VulkanAccelerationStructure::Build(const AccelerationStructureBuildDesc& desc)
     {
         if (desc.destination.get() != this || desc.mode != AccelerationStructureBuildMode::Build ||
@@ -898,70 +1113,14 @@ namespace NorvesLib::RHI::Vulkan
         {
             VariableArray<vk::AccelerationStructureGeometryKHR> geometries;
             VariableArray<vk::AccelerationStructureBuildRangeInfoKHR> buildRanges;
+            VariableArray<BuiltGeometryShape> builtShapes;
             TSharedPtr<VulkanBuffer> instanceBuffer;
             uint32_t builtInstanceCount = 0;
             if (desc.type == AccelerationStructureType::BottomLevel)
             {
-                for (const AccelerationStructureGeometryDesc& geometryDesc : desc.geometries)
+                if (!MakeBottomLevelGeometries(desc, geometries, buildRanges, builtShapes, nullptr))
                 {
-                    vk::AccelerationStructureGeometryKHR geometry{};
-                    if (geometryDesc.opaque)
-                    {
-                        geometry.flags = vk::GeometryFlagBitsKHR::eOpaque;
-                    }
-                    vk::AccelerationStructureBuildRangeInfoKHR buildRange{};
-                    if (geometryDesc.type == AccelerationStructureGeometryType::Triangles)
-                    {
-                        const AccelerationStructureTriangleGeometryDesc& triangles = geometryDesc.triangles;
-                        TSharedPtr<VulkanBuffer> vertexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.vertexBuffer);
-                        TSharedPtr<VulkanBuffer> indexBuffer = DynamicPointerCast<VulkanBuffer>(triangles.indexBuffer);
-                        if (!vertexBuffer || vertexBuffer->m_device.get() != m_device.get() ||
-                            (triangles.indexBuffer &&
-                             (!indexBuffer || indexBuffer->m_device.get() != m_device.get())))
-                        {
-                            return false;
-                        }
-
-                        vk::AccelerationStructureGeometryTrianglesDataKHR triangleData{};
-                        triangleData.vertexFormat = triangles.vertexFormat == Format::R32G32B32_FLOAT
-                            ? vk::Format::eR32G32B32Sfloat
-                            : vk::Format::eR32G32B32A32Sfloat;
-                        triangleData.vertexData.deviceAddress =
-                            vertexBuffer->GetDeviceAddress() + triangles.vertexOffset;
-                        triangleData.vertexStride = triangles.vertexStride;
-                        triangleData.maxVertex = triangles.vertexCount - 1u;
-                        triangleData.indexType = vk::IndexType::eNoneKHR;
-                        if (indexBuffer)
-                        {
-                            triangleData.indexType = triangles.indexFormat == IndexType::Uint16
-                                ? vk::IndexType::eUint16
-                                : vk::IndexType::eUint32;
-                            triangleData.indexData.deviceAddress =
-                                indexBuffer->GetDeviceAddress() + triangles.indexOffset;
-                        }
-                        geometry.geometryType = vk::GeometryTypeKHR::eTriangles;
-                        geometry.geometry.triangles = triangleData;
-                        buildRange.primitiveCount = indexBuffer
-                            ? triangles.indexCount / 3u
-                            : triangles.vertexCount / 3u;
-                    }
-                    else
-                    {
-                        const AccelerationStructureAabbGeometryDesc& aabbs = geometryDesc.aabbs;
-                        TSharedPtr<VulkanBuffer> inputBuffer = DynamicPointerCast<VulkanBuffer>(aabbs.buffer);
-                        if (!inputBuffer || inputBuffer->m_device.get() != m_device.get())
-                        {
-                            return false;
-                        }
-                        vk::AccelerationStructureGeometryAabbsDataKHR aabbData{};
-                        aabbData.data.deviceAddress = inputBuffer->GetDeviceAddress() + aabbs.offset;
-                        aabbData.stride = aabbs.stride;
-                        geometry.geometryType = vk::GeometryTypeKHR::eAabbs;
-                        geometry.geometry.aabbs = aabbData;
-                        buildRange.primitiveCount = aabbs.primitiveCount;
-                    }
-                    geometries.push_back(geometry);
-                    buildRanges.push_back(buildRange);
+                    return false;
                 }
             }
             else
@@ -1074,7 +1233,16 @@ namespace NorvesLib::RHI::Vulkan
             {
                 m_lastBuiltInstanceCount = builtInstanceCount;
             }
+            else
+            {
+                // 記録の Update が、この形と同じかを見て使う
+                m_lastBuiltGeometryShapes = std::move(builtShapes);
+            }
             return true;
+        }
+        catch (const RHI::DeviceLostError&)
+        {
+            throw;
         }
         catch (const std::exception& error)
         {
@@ -1091,17 +1259,203 @@ namespace NorvesLib::RHI::Vulkan
     const VariableArray<const char *> baseDeviceExtensions = {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 
+    namespace
+    {
+        // Vulkan の物理デバイスの種別を、選定の関数が見る種別にする
+        RHI::PhysicalDeviceKind ToPhysicalDeviceKind(vk::PhysicalDeviceType type) noexcept
+        {
+            switch (type)
+            {
+            case vk::PhysicalDeviceType::eDiscreteGpu:
+                return RHI::PhysicalDeviceKind::Discrete;
+            case vk::PhysicalDeviceType::eIntegratedGpu:
+                return RHI::PhysicalDeviceKind::Integrated;
+            case vk::PhysicalDeviceType::eVirtualGpu:
+                return RHI::PhysicalDeviceKind::Virtual;
+            case vk::PhysicalDeviceType::eCpu:
+                return RHI::PhysicalDeviceKind::Cpu;
+            default:
+                return RHI::PhysicalDeviceKind::Other;
+            }
+        }
+
+        // DEVICE_LOCAL のヒープの大きさの合計（バイト）
+        uint64_t SumDeviceLocalHeapBytes(const vk::PhysicalDeviceMemoryProperties &memoryProperties) noexcept
+        {
+            uint64_t total = 0;
+            for (uint32_t i = 0; i < memoryProperties.memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; ++i)
+            {
+                if (memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal)
+                {
+                    total += memoryProperties.memoryHeaps[i].size;
+                }
+            }
+            return total;
+        }
+
+        // 物理デバイスを指定しないときはインスタンス拡張を調べる。列挙に失敗した場合も任意拡張なしで続ける。
+        bool HasOptionalExtension(const char* name, vk::PhysicalDevice device = {})
+        {
+            const auto enumerate = [device](uint32_t* count, VkExtensionProperties* properties)
+            {
+                if (device)
+                {
+                    return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(device, nullptr, count, properties);
+                }
+                return VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceExtensionProperties(nullptr, count, properties);
+            };
+
+            VariableArray<VkExtensionProperties> properties;
+            uint32_t count = 0;
+            VkResult result;
+            do
+            {
+                result = enumerate(&count, nullptr);
+                if (result == VK_SUCCESS && count != 0)
+                {
+                    properties.resize(count);
+                    result = enumerate(&count, properties.data());
+                }
+            } while (result == VK_INCOMPLETE);
+
+            if (result != VK_SUCCESS)
+            {
+                return false;
+            }
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                if (std::strcmp(properties[index].extensionName, name) == 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // 拡張の列挙に失敗したら、結果を例外に含めて初期化を中止する。
+        Set<String> EnumerateDeviceExtensionNames(vk::PhysicalDevice device)
+        {
+            VariableArray<VkExtensionProperties> properties;
+            uint32_t count = 0;
+            VkResult result;
+            do
+            {
+                result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+                if (result == VK_SUCCESS && count != 0)
+                {
+                    properties.resize(count);
+                    result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateDeviceExtensionProperties(
+                        device, nullptr, &count, properties.data());
+                }
+            } while (result == VK_INCOMPLETE);
+
+            if (result != VK_SUCCESS)
+            {
+                NORVES_LOG_ERROR("VulkanDevice", "GPU_EXTENSION_ENUMERATE_FAILED result=%d デバイス拡張を列挙できませんでした",
+                                 static_cast<int>(result));
+                String message = "Vulkan のデバイス拡張を列挙できませんでした（";
+                message += vk::to_string(static_cast<vk::Result>(result)).c_str();
+                message += "）";
+                throw std::runtime_error(message.c_str());
+            }
+
+            Set<String> extensions;
+            for (uint32_t index = 0; index < count; ++index)
+            {
+                extensions.insert(String(properties[index].extensionName));
+            }
+            return extensions;
+        }
+
+        RayTracingFeatureAvailability QueryRayTracingAvailability(
+            vk::PhysicalDevice device, uint32_t apiVersion, const Set<String> &extensions, bool bBufferDeviceAddress)
+        {
+            RayTracingFeatureAvailability availability;
+            availability.bBufferDeviceAddress = bBufferDeviceAddress;
+            availability.bAccelerationStructureExtension =
+                extensions.contains(String(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
+            availability.bDeferredHostOperationsExtension =
+                extensions.contains(String(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+            availability.bRayQueryExtension = extensions.contains(String(VK_KHR_RAY_QUERY_EXTENSION_NAME));
+            availability.bRayTracingPipelineExtension = extensions.contains(String(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
+            if (apiVersion < VK_API_VERSION_1_2 ||
+                !availability.bAccelerationStructureExtension || !availability.bDeferredHostOperationsExtension)
+            {
+                return availability;
+            }
+
+            vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures{};
+            vk::PhysicalDeviceFeatures2 features2{};
+            features2.pNext = &accelerationStructureFeatures;
+            device.getFeatures2(&features2);
+            availability.bAccelerationStructureFeature = accelerationStructureFeatures.accelerationStructure == VK_TRUE;
+
+            if (availability.bRayQueryExtension)
+            {
+                vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
+                features2.pNext = &rayQueryFeatures;
+                device.getFeatures2(&features2);
+                availability.bRayQueryFeature = rayQueryFeatures.rayQuery == VK_TRUE;
+            }
+
+            if (availability.bRayTracingPipelineExtension)
+            {
+                vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures{};
+                features2.pNext = &rayTracingPipelineFeatures;
+                device.getFeatures2(&features2);
+                availability.bRayTracingPipelineFeature = rayTracingPipelineFeatures.rayTracingPipeline == VK_TRUE;
+            }
+
+            return availability;
+        }
+
+        template <size_t Capacity>
+        void CopyCrashGpuText(char (&out)[Capacity], const char *text) noexcept
+        {
+            size_t length = 0;
+            while (length + 1 < Capacity && text[length])
+            {
+                out[length] = text[length];
+                ++length;
+            }
+            out[length] = '\0';
+        }
+
+        void FormatDriverVersion(uint32_t vendorId, uint32_t driverVersion, char *out, size_t size)
+        {
+            if (vendorId == 0x10DE)
+            {
+                std::snprintf(out, size, "%u.%u.%u.%u", (driverVersion >> 22) & 0x3FFu,
+                              (driverVersion >> 14) & 0xFFu, (driverVersion >> 6) & 0xFFu, driverVersion & 0x3Fu);
+                return;
+            }
+#ifdef _WIN32
+            if (vendorId == 0x8086)
+            {
+                std::snprintf(out, size, "%u.%u", driverVersion >> 14, driverVersion & 0x3FFFu);
+                return;
+            }
+#endif
+            std::snprintf(out, size, "%u.%u.%u", driverVersion >> 22,
+                          (driverVersion >> 12) & 0x3FFu, driverVersion & 0xFFFu);
+        }
+    } // namespace
+
     // ファクトリメソッド
     DevicePtr VulkanDevice::Create(const VulkanInitParams &params)
     {
-        TSharedPtr<VulkanDevice> device = MakeShared<VulkanDevice>(params.bEnableValidation);
+        TSharedPtr<VulkanDevice> device = MakeShared<VulkanDevice>(params);
         RegisterVulkanDeviceOwner(device);
         return StaticPointerCast<IDevice>(device);
     }
 
     // コンストラクタ
-    VulkanDevice::VulkanDevice(bool bEnableValidation)
-        : m_bValidationEnabled(bEnableValidation)
+    VulkanDevice::VulkanDevice(const VulkanInitParams &params)
+        : m_pipelineCachePath(params.PipelineCachePath),
+          m_bValidationEnabled(params.bEnableValidation),
+          m_preferredPhysicalDeviceIndex(params.PreferredDevice),
+          m_bAllowIntegratedPhysicalDevice(params.bAllowIntegrated),
+          m_capabilityOverrides(params.Overrides)
     {
 #if NORVES_ENABLE_STATS
         // デバイスを作ったスレッドを単発の提出の集計で main と呼ぶ
@@ -1124,20 +1478,74 @@ namespace NorvesLib::RHI::Vulkan
         }
         PickPhysicalDevice();
         CreateLogicalDevice();
-#if defined(VK_EXT_device_address_binding_report)
-        if (m_bValidationEnabled &&
-            m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
+        const auto filterState = Core::Platform::ReinstallCrashUnhandledExceptionFilter();
+        if (filterState == Core::Platform::CrashFilterState::Restored)
         {
-            SetupAddressBindingDebugMessenger();
-            if (m_addressBindingDebugMessenger)
-            {
-                InitializeAddressBindingDiagnostics();
-            }
+            NORVES_LOG_WARNING("VulkanDevice", "CRASH_FILTER_RESTORED 未処理例外フィルタが置き換えられていたので設定し直しました");
         }
+        else if (filterState == Core::Platform::CrashFilterState::Kept)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "CRASH_FILTER_KEPT 未処理例外フィルタは変更されていませんでした");
+        }
+
+        try
+        {
+            CreatePipelineCache();
+#if NORVES_BUILD_DEVELOPMENT
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
 #endif
-        m_ResourceAllocator = MakeUnique<VulkanGPUResourceAllocator>(this);
-        InitFormatMaps();
-        DetectCapabilities();
+            const char* forcedDeviceLostValue = std::getenv("NORVESLIB_FORCE_DEVICE_LOST");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+            if (forcedDeviceLostValue && forcedDeviceLostValue[0] != '\0')
+            {
+                ForcedDeviceLostPoint point = ForcedDeviceLostPoint::None;
+                if (std::strcmp(forcedDeviceLostValue, "submit") == 0)
+                {
+                    point = ForcedDeviceLostPoint::Submit;
+                }
+                else if (std::strcmp(forcedDeviceLostValue, "acquire") == 0)
+                {
+                    point = ForcedDeviceLostPoint::Acquire;
+                }
+
+                if (point != ForcedDeviceLostPoint::None)
+                {
+                    m_forcedDeviceLostPoint.Store(point);
+                    NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION armed point=%s", forcedDeviceLostValue);
+                }
+                else
+                {
+                    NORVES_LOG_WARNING("Vulkan", "DEVICE_LOST_INJECTION ignored value=%s", forcedDeviceLostValue);
+                }
+            }
+#endif
+#if defined(VK_EXT_device_address_binding_report)
+            if (m_bValidationEnabled &&
+                m_addressBindingReportFeatures.reportAddressBinding == VK_TRUE)
+            {
+                SetupAddressBindingDebugMessenger();
+                if (m_addressBindingDebugMessenger)
+                {
+                    InitializeAddressBindingDiagnostics();
+                }
+            }
+#endif
+            m_ResourceAllocator = MakeUnique<VulkanGPUResourceAllocator>(this);
+            InitFormatMaps();
+            DetectCapabilities();
+        }
+        catch (...)
+        {
+            if (m_pipelineCache)
+            {
+                m_device.destroyPipelineCache(m_pipelineCache);
+            }
+            throw;
+        }
     }
 
     // デストラクタ
@@ -1150,6 +1558,17 @@ namespace NorvesLib::RHI::Vulkan
         if (m_device)
         {
             waitResult = WaitIdleInternal();
+            if (waitResult != VK_ERROR_DEVICE_LOST)
+            {
+                try
+                {
+                    SavePipelineCache(PipelineCacheSavePolicy::Always);
+                }
+                catch (...)
+                {
+                    // 保存で例外が出てもデバイスの終了処理を続ける。
+                }
+            }
         }
 
         if (m_device && waitResult != VK_SUCCESS && waitResult != VK_ERROR_DEVICE_LOST)
@@ -1206,6 +1625,12 @@ namespace NorvesLib::RHI::Vulkan
         // 遅らせた破棄の残りを空ける（WaitIdle の後なので使用中ではない）
         DrainDeferredDestroyQueue("DeviceDestroy");
 
+        if (m_pipelineCache)
+        {
+            m_device.destroyPipelineCache(m_pipelineCache);
+            m_pipelineCache = nullptr;
+        }
+
         // デバイスを破棄
         if (m_device)
         {
@@ -1231,6 +1656,238 @@ namespace NorvesLib::RHI::Vulkan
         {
             m_instance.destroy();
         }
+    }
+
+    void VulkanDevice::CreatePipelineCache()
+    {
+        if (m_pipelineCachePath.empty())
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=disabled 保存先が無いので VkPipelineCache を使いません");
+            return;
+        }
+
+        // 保存の途中でプロセスが終了したときに残る一時ファイルを、読み込み前に片付ける。
+        try
+        {
+            const auto directory = Core::Platform::GetParentPath(m_pipelineCachePath);
+            if (!directory.empty())
+            {
+                const uint32_t removed = Core::Platform::CleanupAtomicWriteTemporaries(directory);
+                if (removed > 0)
+                {
+                    NORVES_LOG_INFO("VulkanDevice",
+                        "PIPELINE_CACHE_CLEANUP removed=%u 書きかけの一時ファイルを片付けました", removed);
+                }
+            }
+        }
+        catch (const std::exception&)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_CLEANUP result=failed reason=exception 書きかけの一時ファイルの片付け中に例外が発生しました");
+        }
+
+        if (TryLoadPipelineCache())
+        {
+            return;
+        }
+
+        // キャッシュの同期はドライバに任せる。
+        const vk::PipelineCacheCreateInfo createInfo{};
+        vk::PipelineCache cache{};
+        const vk::Result result = m_device.createPipelineCache(&createInfo, nullptr, &cache);
+        if (result == vk::Result::eSuccess)
+        {
+            m_pipelineCache = cache;
+        }
+        else
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_CREATE result=failed reason=create_empty vk_result=%d 空のキャッシュを作成できませんでした",
+                static_cast<int32_t>(result));
+        }
+    }
+
+    bool VulkanDevice::TryLoadPipelineCache()
+    {
+        VariableArray<uint8_t> bytes;
+        Core::Platform::FileOperationResult readResult;
+        try
+        {
+            readResult = Core::Platform::ReadFileBytes(m_pipelineCachePath, bytes, MaxPipelineCacheFileSize);
+        }
+        catch (const std::exception &)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_LOAD result=rejected reason=exception キャッシュの読み込み中に例外が発生しました");
+            return false;
+        }
+        if (!readResult.bSuccess)
+        {
+            if (readResult.Kind == Core::Platform::FileErrorKind::NotFound)
+            {
+                NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=missing キャッシュファイルがありません");
+            }
+            else if (readResult.Kind == Core::Platform::FileErrorKind::TooLarge)
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_LOAD result=rejected reason=file_size キャッシュファイルの大きさが読み込みの上限を超えています");
+            }
+            else
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_LOAD result=rejected reason=read_failed native_error=%u キャッシュファイルを読み込めませんでした",
+                    readResult.NativeError);
+            }
+            return false;
+        }
+
+        if (const char *reason = FindPipelineCacheRejectionReason(bytes, m_deviceProperties))
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_LOAD result=rejected reason=%s キャッシュファイルの検査に失敗しました", reason);
+            return false;
+        }
+
+        const vk::PipelineCacheCreateInfo createInfo{
+            .initialDataSize = bytes.size() - PipelineCacheHeaderSize,
+            .pInitialData = bytes.data() + PipelineCacheHeaderSize};
+        vk::PipelineCache cache{};
+        const vk::Result result = m_device.createPipelineCache(&createInfo, nullptr, &cache);
+        if (result != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice",
+                "PIPELINE_CACHE_LOAD result=rejected reason=create_with_data vk_result=%d 初期データ付きのキャッシュを作成できませんでした",
+                static_cast<int32_t>(result));
+            return false;
+        }
+
+        m_pipelineCache = cache;
+        m_lastSavedPipelineCacheSize = createInfo.initialDataSize;
+        NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_LOAD result=accepted bytes=%zu キャッシュを読み込みました", m_lastSavedPipelineCacheSize);
+        return true;
+    }
+
+    void VulkanDevice::SavePipelineCache(PipelineCacheSavePolicy policy)
+    try
+    {
+        Thread::ScopedLock lock(m_pipelineCacheSaveMutex);
+        if (m_pipelineCachePath.empty() || !m_pipelineCache || m_bDeviceLost.Load())
+        {
+            return;
+        }
+
+        size_t dataSize = 0;
+        const vk::Result sizeResult = m_device.getPipelineCacheData(m_pipelineCache, &dataSize, nullptr);
+        if (sizeResult != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=query_size vk_result=%d キャッシュの大きさを取得できませんでした",
+                static_cast<int32_t>(sizeResult));
+            return;
+        }
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
+            return;
+        }
+        if (dataSize < VulkanPipelineCacheHeaderSize || dataSize > MaxPipelineCacheFileSize - PipelineCacheHeaderSize)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=data_size bytes=%zu キャッシュの大きさが保存範囲外です", dataSize);
+            return;
+        }
+
+        VariableArray<uint8_t> bytes(PipelineCacheHeaderSize + dataSize);
+        uint8_t *header = bytes.data();
+        uint8_t *data = header + PipelineCacheHeaderSize;
+        const vk::Result dataResult = m_device.getPipelineCacheData(m_pipelineCache, &dataSize, data);
+        if (dataResult == vk::Result::eIncomplete)
+        {
+            // サイズ照会の後にキャッシュが増えた場合は、全データを取得できる次の保存に任せる。
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=cache_changed キャッシュが増えたため次の保存で再取得します");
+            return;
+        }
+        if (dataResult != vk::Result::eSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=query_data vk_result=%d キャッシュのデータを取得できませんでした",
+                static_cast<int32_t>(dataResult));
+            return;
+        }
+        if (policy == PipelineCacheSavePolicy::OnlyIfGrown && dataSize <= m_lastSavedPipelineCacheSize)
+        {
+            NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=unchanged キャッシュの大きさが増えていません");
+            return;
+        }
+        if (dataSize < VulkanPipelineCacheHeaderSize)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=data_size bytes=%zu キャッシュの大きさが保存範囲外です", dataSize);
+            return;
+        }
+
+        WriteLittleEndian(header, PipelineCacheMagic);
+        WriteLittleEndian(header + 4, PipelineCacheVersion);
+        WriteLittleEndian(header + 8, m_deviceProperties.vendorID);
+        WriteLittleEndian(header + 12, m_deviceProperties.deviceID);
+        std::memcpy(header + 16, m_deviceProperties.pipelineCacheUUID.data(), VK_UUID_SIZE);
+        WriteLittleEndian(header + 32, m_deviceProperties.driverVersion);
+        WriteLittleEndian(header + 36, uint32_t{0});
+        WriteLittleEndian(header + 40, static_cast<uint64_t>(dataSize));
+        WriteLittleEndian(header + 48, HashPipelineCacheData(data, dataSize));
+
+        const auto parentPath = Core::Platform::GetParentPath(m_pipelineCachePath);
+        if (!parentPath.empty())
+        {
+            const auto result = Core::Platform::CreateDirectories(parentPath);
+            if (!result.bSuccess)
+            {
+                NORVES_LOG_WARNING("VulkanDevice",
+                    "PIPELINE_CACHE_SAVE result=failed reason=create_directories native_error=%u 保存先のディレクトリを作成できませんでした",
+                    result.NativeError);
+                return;
+            }
+        }
+
+        const Core::Container::Span<const uint8_t> fileBytes(header, PipelineCacheHeaderSize + dataSize);
+        const auto writeResult = Core::Platform::WriteFileAtomic(m_pipelineCachePath, fileBytes, false);
+        if (!writeResult.bSuccess)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=write_failed native_error=%u キャッシュファイルを書き込めませんでした",
+                writeResult.NativeError);
+            return;
+        }
+
+        m_lastSavedPipelineCacheSize = dataSize;
+        NORVES_LOG_INFO("VulkanDevice", "PIPELINE_CACHE_SAVE result=written bytes=%zu キャッシュを保存しました", dataSize);
+    }
+    catch (const std::exception &)
+    {
+        NORVES_LOG_WARNING("VulkanDevice", "PIPELINE_CACHE_SAVE result=failed reason=exception キャッシュの保存中に例外が発生しました");
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void VulkanDevice::NotePipelineCreateCall(PipelineKind kind) noexcept
+    {
+        switch (kind)
+        {
+        case PipelineKind::Graphics:
+            m_graphicsPipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        case PipelineKind::Compute:
+            m_computePipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        case PipelineKind::RayTracing:
+            m_rayTracingPipelineCreationCount.FetchAdd(1, std::memory_order_relaxed);
+            break;
+        }
+    }
+#endif
+
+    PipelineCreationCounts VulkanDevice::GetPipelineCreationCounts() const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return {
+            m_graphicsPipelineCreationCount.Load(std::memory_order_relaxed),
+            m_computePipelineCreationCount.Load(std::memory_order_relaxed),
+            m_rayTracingPipelineCreationCount.Load(std::memory_order_relaxed)};
+#else
+        return {};
+#endif
     }
 
     // Vulkanインスタンス作成
@@ -1290,13 +1947,23 @@ namespace NorvesLib::RHI::Vulkan
             createInfo.pNext = nullptr;
         }
 
-        // インスタンス作成
-        auto result = vk::createInstance(createInfo);
-        if (result.result != vk::Result::eSuccess)
+        // Vulkan-Hpp の成功時用のオーバーロードを避け、失敗時の VkResult を受け取る。
+        VkInstance rawInstance = VK_NULL_HANDLE;
+        const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkCreateInstance(
+            reinterpret_cast<const VkInstanceCreateInfo *>(&createInfo), nullptr, &rawInstance);
+        if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
         {
-            throw std::runtime_error("Vulkanインスタンスの作成に失敗しました");
+            // Vulkan 1.2 に対応したドライバーが無い。利用者への窓に出すため、適合する GPU が無い扱いにする。
+            throw NoSuitableDeviceError("Vulkan 1.2 に対応したドライバーが見つかりません", {});
         }
-        m_instance = result.value;
+        if (result != VK_SUCCESS)
+        {
+            String message = "Vulkan インスタンスの作成に失敗しました（";
+            message += vk::to_string(static_cast<vk::Result>(result)).c_str();
+            message += "）";
+            throw std::runtime_error(message.c_str());
+        }
+        m_instance = vk::Instance(rawInstance);
 
         // インスタンスレベルの関数ポインタを初期化
         VULKAN_HPP_DEFAULT_DISPATCHER.init(m_instance);
@@ -1344,39 +2011,149 @@ namespace NorvesLib::RHI::Vulkan
 #endif
 
     // 物理デバイスの選択
+    // 必須の条件を満たす全部の候補から RHI::Detail::SelectPhysicalDevice で選ぶ。キューの族の索引は候補ごとに持ち、選んだ後に 1 度だけメンバへ写す。
     void VulkanDevice::PickPhysicalDevice()
     {
-        // デバイス一覧取得
-        auto devicesResult = m_instance.enumeratePhysicalDevices();
-        if (devicesResult.result != vk::Result::eSuccess || devicesResult.value.empty())
+        // 件数と一覧を取得し、一覧が収まらなかったら件数から取り直す。
+        VariableArray<VkPhysicalDevice> devices;
+        uint32_t deviceCount = 0;
+        VkResult result;
+        do
         {
-            throw std::runtime_error("Vulkanをサポートするデバイスが見つかりません");
+            result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumeratePhysicalDevices(m_instance, &deviceCount, nullptr);
+            if (result == VK_SUCCESS && deviceCount != 0)
+            {
+                devices.resize(deviceCount);
+                result = VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumeratePhysicalDevices(m_instance, &deviceCount, devices.data());
+            }
+        } while (result == VK_INCOMPLETE);
+
+        if (result != VK_SUCCESS)
+        {
+            const String resultName(vk::to_string(static_cast<vk::Result>(result)).c_str());
+            NORVES_LOG_ERROR("VulkanDevice", "GPU_ENUMERATE_FAILED result=%s", resultName.c_str());
+            String message = "Vulkan の物理デバイスを列挙できませんでした（";
+            message += resultName;
+            message += "）";
+            throw std::runtime_error(message.c_str());
+        }
+        devices.resize(deviceCount);
+
+        // 候補の列と、同じ順のキューの族の索引の列を作る（ここではメンバに書かない）
+        VariableArray<RHI::PhysicalDeviceCandidate> candidates;
+        VariableArray<VulkanQueueFamilyIndices> candidateQueues;
+        candidates.reserve(devices.size());
+        candidateQueues.reserve(devices.size());
+        for (vk::PhysicalDevice device : devices)
+        {
+            const VulkanQueueFamilyIndices queues = FindQueueFamilies(device);
+            candidates.push_back(DescribePhysicalDeviceCandidate(device, queues));
+            candidateQueues.push_back(queues);
         }
 
-        auto devices = devicesResult.value;
+        RHI::DeviceSelectionCriteria criteria;
+        criteria.PreferredDevice = m_preferredPhysicalDeviceIndex;
+        criteria.bAllowIntegrated = m_bAllowIntegratedPhysicalDevice;
+        const RHI::DeviceSelectionResult selection = RHI::Detail::SelectPhysicalDevice(candidates, criteria);
 
-        // 適切なデバイスを探す
-        for (const auto &device : devices)
+        // 適合する GPU がない場合も、例外を投げる前に候補ごとの不足を記録する。
+        Core::Diagnostics::CrashGpuCandidate crashCandidates[Core::Diagnostics::CrashGpuCandidateCapacity]{};
+        for (uint32_t i = 0; i < deviceCount && i < Core::Diagnostics::CrashGpuCandidateCapacity; ++i)
         {
-            if (IsDeviceSuitable(device))
+            auto &item = crashCandidates[i];
+            CopyCrashGpuText(item.DeviceName, candidates[i].Name.c_str());
+            item.ApiVersion = candidates[i].ApiVersion;
+            item.bSelected = static_cast<int32_t>(i) == selection.SelectedIndex;
+            const String &reasons = selection.RejectReasons[i];
+            if (reasons != "lower_rank" && reasons != "not_preferred")
             {
-                m_physicalDevice = device;
-
-                // デバイス情報を取得
-                m_deviceProperties = m_physicalDevice.getProperties();
-                m_deviceFeatures = m_physicalDevice.getFeatures();
-                m_memoryProperties = m_physicalDevice.getMemoryProperties();
-
-                // キューファミリーを取得
-                FindQueueFamilies(m_physicalDevice);
-                break;
+                CopyCrashGpuText(item.MissingReasons, reasons.c_str());
             }
         }
+        Core::Diagnostics::PublishCrashGpuCandidates(crashCandidates, deviceCount);
 
-        if (!m_physicalDevice)
+        // 候補ごとに、選定結果と理由を 1 行で出す。
+        for (size_t index = 0; index < candidates.size(); ++index)
         {
-            throw std::runtime_error("適切なGPUデバイスが見つかりません");
+            [[maybe_unused]] const RHI::PhysicalDeviceCandidate &candidate = candidates[index];
+            [[maybe_unused]] const String &reasons = selection.RejectReasons[index];
+            [[maybe_unused]] const char *resultTag = "rejected";
+            if (static_cast<int32_t>(index) == selection.SelectedIndex)
+            {
+                resultTag = "selected";
+            }
+            else if (reasons == "lower_rank" || reasons == "not_preferred")
+            {
+                resultTag = reasons.c_str();
+            }
+            NORVES_LOG_INFO("VulkanDevice",
+                            "GPU_CANDIDATE index=%d name=\"%s\" type=%s vram_mib=%llu api=%u.%u.%u rt=%d result=%s reasons=%s",
+                            static_cast<int>(index), candidate.Name.c_str(), RHI::Detail::ToString(candidate.Kind),
+                            static_cast<unsigned long long>(candidate.DeviceLocalHeapBytes / (1024ull * 1024ull)),
+                            (candidate.ApiVersion >> 22) & 0x7Fu, (candidate.ApiVersion >> 12) & 0x3FFu,
+                            candidate.ApiVersion & 0xFFFu, candidate.bRayTracing ? 1 : 0, resultTag,
+                            reasons.empty() ? "-" : reasons.c_str());
         }
+
+        // --gpu=N を自動へ戻したときは、その理由を警告に出す
+        if (selection.bPreferredOutOfRange)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "GPU_PREFERRED_IGNORED index=%d reason=out_of_range count=%d",
+                               m_preferredPhysicalDeviceIndex, static_cast<int>(candidates.size()));
+        }
+        else if (selection.bPreferredRejected)
+        {
+            [[maybe_unused]] const size_t preferred = static_cast<size_t>(m_preferredPhysicalDeviceIndex);
+            NORVES_LOG_WARNING("VulkanDevice", "GPU_PREFERRED_IGNORED index=%d reason=rejected reasons=%s",
+                               m_preferredPhysicalDeviceIndex,
+                               preferred < selection.RejectReasons.size() ? selection.RejectReasons[preferred].c_str() : "-");
+        }
+
+        if (selection.SelectedIndex < 0 || static_cast<size_t>(selection.SelectedIndex) >= devices.size())
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "GPU_SELECT_FAILED reason=%s count=%d",
+                             candidates.empty() ? "no_physical_device" : selection.Reason.c_str(),
+                             static_cast<int>(candidates.size()));
+            VariableArray<String> detectedNames;
+            detectedNames.reserve(candidates.size());
+            for (const RHI::PhysicalDeviceCandidate &candidate : candidates)
+            {
+                detectedNames.push_back(candidate.Name);
+            }
+            const char *message = candidates.empty()
+                                      ? "Vulkan に対応した GPU が見つかりません"
+                                      : "必須の条件（Vulkan 1.2・グラフィックスとコンピュートのキュー・swapchain・"
+                                        "samplerAnisotropy）を満たす GPU が見つかりません";
+            throw NoSuitableDeviceError(message, std::move(detectedNames));
+        }
+
+        const size_t selectedIndex = static_cast<size_t>(selection.SelectedIndex);
+        m_selectedPhysicalDeviceIndex = selection.SelectedIndex;
+        m_physicalDevice = devices[selectedIndex];
+
+        // デバイス情報を取得
+        m_deviceProperties = m_physicalDevice.getProperties();
+        Core::Diagnostics::CrashGpuInfo gpuInfo{};
+        CopyCrashGpuText(gpuInfo.DeviceName, m_deviceProperties.deviceName.data());
+        gpuInfo.VendorId = m_deviceProperties.vendorID;
+        gpuInfo.DeviceId = m_deviceProperties.deviceID;
+        gpuInfo.DriverVersion = m_deviceProperties.driverVersion;
+        gpuInfo.ApiVersion = m_deviceProperties.apiVersion;
+        Core::Diagnostics::PublishCrashGpuInfo(gpuInfo);
+
+        m_deviceFeatures = m_physicalDevice.getFeatures();
+        m_memoryProperties = m_physicalDevice.getMemoryProperties();
+
+        // 選んだ候補のキューの族の索引をメンバへ写す（メンバへ書くのはここだけ）
+        const VulkanQueueFamilyIndices &selectedQueues = candidateQueues[selectedIndex];
+        m_graphicsQueueFamilyIndex = selectedQueues.Graphics;
+        m_computeQueueFamilyIndex = selectedQueues.Compute;
+        m_transferQueueFamilyIndex = selectedQueues.Transfer;
+        m_presentQueueFamilyIndex = selectedQueues.Present;
+        m_sparseQueueFamilyIndex = selectedQueues.Sparse;
+
+        NORVES_LOG_INFO("VulkanDevice", "GPU_SELECT index=%d reason=\"%s\"", selection.SelectedIndex,
+                        selection.Reason.c_str());
     }
 
     // 論理デバイスの作成
@@ -1417,7 +2194,12 @@ namespace NorvesLib::RHI::Vulkan
         const vk::PhysicalDeviceFeatures physicalFeatures = m_physicalDevice.getFeatures();
         vk::PhysicalDeviceFeatures2 features2{};
         features2.features.samplerAnisotropy = VK_TRUE;
-        features2.features.fillModeNonSolid = VK_TRUE; // ワイヤーフレームなどのサポート
+        // ワイヤーフレーム用。対応しているときだけ有効にし、非対応なら線・点のパイプラインを塗りで作る。
+        features2.features.fillModeNonSolid = physicalFeatures.fillModeNonSolid == VK_TRUE ? VK_TRUE : VK_FALSE;
+        if (features2.features.fillModeNonSolid != VK_TRUE)
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "GPU_FEATURE_FALLBACK feature=fillModeNonSolid 線・点の描画は塗りで描きます");
+        }
         features2.features.drawIndirectFirstInstance =
             physicalFeatures.drawIndirectFirstInstance == VK_TRUE ? VK_TRUE : VK_FALSE;
         // 多重の間接描画は、物理デバイスが対応している場合だけ有効にする。
@@ -1477,6 +2259,11 @@ namespace NorvesLib::RHI::Vulkan
         // 配列sampled imageの非一様添字は、PTの材質texture配列が対応時だけ使う。
         m_vulkan12Features.shaderSampledImageArrayNonUniformIndexing =
             vulkan12Query.shaderSampledImageArrayNonUniformIndexing == VK_TRUE ? VK_TRUE : VK_FALSE;
+        // 光線の経路から材質のテクスチャを引く配列に使う。
+        m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind =
+            vulkan12Query.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE ? VK_TRUE : VK_FALSE;
+        m_vulkan12Features.descriptorBindingPartiallyBound =
+            vulkan12Query.descriptorBindingPartiallyBound == VK_TRUE ? VK_TRUE : VK_FALSE;
         // storage buffer・shared memory の 64bit アトミック（ソフトウェアラスタの深度+IDの詰め込み用）。
         // SPIR-V の Int64Atomics は Int64 が前提なので、shaderInt64 を有効にできるときだけ載せる。
         const bool bInt64Enabled = features2.features.shaderInt64 == VK_TRUE;
@@ -1486,88 +2273,21 @@ namespace NorvesLib::RHI::Vulkan
             bInt64Enabled && vulkan12Query.shaderSharedInt64Atomics == VK_TRUE ? VK_TRUE : VK_FALSE;
         features2.pNext = &m_vulkan12Features;
 
-        // 任意のデバイス拡張は機能照会より先に選定する。
+        // 選んだ GPU の照会結果に上書きを適用し、論理デバイスの作成と能力の報告で共有する。
+        const auto availableDeviceExtensions = EnumerateDeviceExtensionNames(m_physicalDevice);
+        OptionalFeatureAvailability rawAvailability;
+        rawAvailability.RayTracing = QueryRayTracingAvailability(
+            m_physicalDevice, m_deviceProperties.apiVersion, availableDeviceExtensions,
+            m_vulkan12Features.bufferDeviceAddress == VK_TRUE);
+        rawAvailability.bCooperativeVectorExtension =
+            availableDeviceExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME));
+        rawAvailability.bClusterAccelerationStructureExtension =
+            availableDeviceExtensions.contains(String("VK_NV_cluster_acceleration_structure"));
+        m_optionalFeatureAvailability = ApplyCapabilityOverrides(rawAvailability, m_capabilityOverrides);
+
         auto extensions = GetDeviceExtensions();
-
-        vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeaturesQuery{};
-        vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeaturesQuery{};
-        vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeaturesQuery{};
-        const auto availableDeviceExtensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        // Vulkan 1.2のBDAとdeferred host operationsが揃う場合だけRT拡張を照会する。
-        bool bAccelerationStructureExtensionAvailable = false;
-        bool bDeferredHostOperationsExtensionAvailable = false;
-        bool bRayQueryExtensionAvailable = false;
-        bool bRayTracingPipelineExtensionAvailable = false;
-        if (availableDeviceExtensionsResult.result == vk::Result::eSuccess &&
-            m_deviceProperties.apiVersion >= VK_API_VERSION_1_2)
-        {
-            const auto& availableDeviceExtensions = availableDeviceExtensionsResult.value;
-            auto hasDeviceExtension = [&availableDeviceExtensions](const char* name) -> bool
-            {
-                for (const auto& extension : availableDeviceExtensions)
-                {
-                    if (String(extension.extensionName.data()) == String(name))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-
-            bAccelerationStructureExtensionAvailable =
-                hasDeviceExtension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-            bDeferredHostOperationsExtensionAvailable =
-                hasDeviceExtension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-            const bool bAccelerationStructureDependencyAvailable =
-                bAccelerationStructureExtensionAvailable &&
-                bDeferredHostOperationsExtensionAvailable;
-
-            if (bAccelerationStructureDependencyAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 accelerationStructureFeatures2Query{};
-                accelerationStructureFeatures2Query.pNext = &accelerationStructureFeaturesQuery;
-                m_physicalDevice.getFeatures2(&accelerationStructureFeatures2Query);
-            }
-
-            bRayQueryExtensionAvailable =
-                bAccelerationStructureDependencyAvailable &&
-                hasDeviceExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-            if (bRayQueryExtensionAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 rayQueryFeatures2Query{};
-                rayQueryFeatures2Query.pNext = &rayQueryFeaturesQuery;
-                m_physicalDevice.getFeatures2(&rayQueryFeatures2Query);
-            }
-
-            bRayTracingPipelineExtensionAvailable =
-                bAccelerationStructureDependencyAvailable &&
-                hasDeviceExtension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-            if (bRayTracingPipelineExtensionAvailable)
-            {
-                vk::PhysicalDeviceFeatures2 rayTracingPipelineFeatures2Query{};
-                rayTracingPipelineFeatures2Query.pNext = &rayTracingPipelineFeaturesQuery;
-                m_physicalDevice.getFeatures2(&rayTracingPipelineFeatures2Query);
-            }
-        }
-
-        RayTracingFeatureAvailability rayTracingAvailability;
-        rayTracingAvailability.bAccelerationStructureExtension =
-            bAccelerationStructureExtensionAvailable;
-        rayTracingAvailability.bDeferredHostOperationsExtension =
-            bDeferredHostOperationsExtensionAvailable;
-        rayTracingAvailability.bBufferDeviceAddress =
-            m_vulkan12Features.bufferDeviceAddress == VK_TRUE;
-        rayTracingAvailability.bAccelerationStructureFeature =
-            accelerationStructureFeaturesQuery.accelerationStructure == VK_TRUE;
-        rayTracingAvailability.bRayQueryExtension = bRayQueryExtensionAvailable;
-        rayTracingAvailability.bRayQueryFeature = rayQueryFeaturesQuery.rayQuery == VK_TRUE;
-        rayTracingAvailability.bRayTracingPipelineExtension =
-            bRayTracingPipelineExtensionAvailable;
-        rayTracingAvailability.bRayTracingPipelineFeature =
-            rayTracingPipelineFeaturesQuery.rayTracingPipeline == VK_TRUE;
-
         const RayTracingCapabilities rayTracingCapabilities =
-            ResolveRayTracingCapabilities(rayTracingAvailability);
+            ResolveRayTracingCapabilities(m_optionalFeatureAvailability.RayTracing);
         m_accelerationStructureFeatures = vk::PhysicalDeviceAccelerationStructureFeaturesKHR{};
         m_accelerationStructureFeatures.accelerationStructure =
             rayTracingCapabilities.bAccelerationStructure ? VK_TRUE : VK_FALSE;
@@ -1858,49 +2578,49 @@ namespace NorvesLib::RHI::Vulkan
         return true;
     }
 
-    // デバイスが適切かどうかの判定
-    bool VulkanDevice::IsDeviceSuitable(vk::PhysicalDevice device)
+    // 物理デバイスから選定の候補を作る（選定の関数は Vulkan の型を見ないので、ここで必要な値を全部埋める）
+    RHI::PhysicalDeviceCandidate VulkanDevice::DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
+                                                                              const VulkanQueueFamilyIndices &queues)
     {
-        // 物理デバイスのプロパティと機能
-        auto deviceProperties = device.getProperties();
-        auto deviceFeatures = device.getFeatures();
+        const vk::PhysicalDeviceProperties deviceProperties = device.getProperties();
+        const vk::PhysicalDeviceFeatures deviceFeatures = device.getFeatures();
+        const vk::PhysicalDeviceMemoryProperties memoryProperties = device.getMemoryProperties();
 
-        // キューファミリーのサポートチェック
-        FindQueueFamilies(device);
-        bool bHasRequiredQueueFamilies =
-            m_graphicsQueueFamilyIndex != UINT32_MAX &&
-            m_computeQueueFamilyIndex != UINT32_MAX;
+        RHI::PhysicalDeviceCandidate candidate;
+        candidate.Name = String(deviceProperties.deviceName.data());
+        candidate.Kind = ToPhysicalDeviceKind(deviceProperties.deviceType);
+        candidate.DeviceLocalHeapBytes = SumDeviceLocalHeapBytes(memoryProperties);
+        candidate.ApiVersion = deviceProperties.apiVersion;
+        candidate.VendorId = deviceProperties.vendorID;
+        candidate.DriverVersion = deviceProperties.driverVersion;
+        candidate.bHasRequiredQueues = queues.Graphics != UINT32_MAX && queues.Compute != UINT32_MAX;
+        candidate.bSamplerAnisotropy = deviceFeatures.samplerAnisotropy == VK_TRUE;
 
-        // 拡張機能のサポートチェック
-        auto extensionsResult = device.enumerateDeviceExtensionProperties();
-        if (extensionsResult.result != vk::Result::eSuccess)
-        {
-            return false;
-        }
-
-        auto availableExtensions = extensionsResult.value;
-
-        Set<String> requiredExtensions;
+        const auto availableExtensions = EnumerateDeviceExtensionNames(device);
+        candidate.bHasSwapchain = true;
         for (const auto &ext : baseDeviceExtensions)
         {
-            requiredExtensions.insert(String(ext));
+            if (!availableExtensions.contains(String(ext)))
+            {
+                candidate.bHasSwapchain = false;
+                break;
+            }
         }
 
-        for (const auto &extension : availableExtensions)
+        bool bBufferDeviceAddress = false;
+        if (candidate.ApiVersion >= VK_API_VERSION_1_2)
         {
-            requiredExtensions.erase(String(extension.extensionName.data()));
+            vk::PhysicalDeviceVulkan12Features vulkan12Features{};
+            vk::PhysicalDeviceFeatures2 features2{};
+            features2.pNext = &vulkan12Features;
+            device.getFeatures2(&features2);
+            bBufferDeviceAddress = vulkan12Features.bufferDeviceAddress == VK_TRUE;
         }
+        const RayTracingCapabilities caps = ResolveRayTracingCapabilities(
+            QueryRayTracingAvailability(device, candidate.ApiVersion, availableExtensions, bBufferDeviceAddress));
+        candidate.bRayTracing = caps.bRayQuery || caps.bRayTracingPipeline;
 
-        bool bExtensionsSupported = requiredExtensions.empty();
-
-        // 物理デバイスの選定
-        bool bIsDiscrete = deviceProperties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
-        bool bHasAnisotropySupport = deviceFeatures.samplerAnisotropy;
-
-        return bHasRequiredQueueFamilies &&
-               bExtensionsSupported &&
-               bHasAnisotropySupport &&
-               bIsDiscrete; // 離散GPUを優先
+        return candidate;
     }
 
     // 必要なインスタンス拡張機能を取得
@@ -1924,6 +2644,12 @@ namespace NorvesLib::RHI::Vulkan
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         }
 
+        if (HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_swapchain_colorspace");
+        }
+
         return extensions;
     }
 
@@ -1937,28 +2663,14 @@ namespace NorvesLib::RHI::Vulkan
             return extensions;
         }
 
-        // 利用可能な拡張を列挙
-        auto extensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        if (extensionsResult.result != vk::Result::eSuccess)
+        const auto available = EnumerateDeviceExtensionNames(m_physicalDevice);
+        const auto hasExtension = [&available](const char* name)
         {
-            return extensions;
-        }
-
-        auto available = extensionsResult.value;
-        auto hasExtension = [&available](const char *name) -> bool
-        {
-            for (const auto &ext : available)
-            {
-                if (String(ext.extensionName.data()) == String(name))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return available.contains(String(name));
         };
 
         // VK_NV_cooperative_vector（Neural Shaders）
-        if (hasExtension(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             extensions.push_back(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
             NORVES_LOG_INFO("VulkanDevice", "Optional extension enabled: VK_NV_cooperative_vector");
@@ -1987,6 +2699,20 @@ namespace NorvesLib::RHI::Vulkan
             NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_memory_budget");
         }
 
+        m_bDiagnosticCheckpointsEnabled = false;
+        if (hasExtension(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+            m_bDiagnosticCheckpointsEnabled = true;
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_NV_device_diagnostic_checkpoints");
+        }
+
+        if (hasExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME))
+        {
+            extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+            NORVES_LOG_INFO("VulkanDevice", "任意拡張を有効化: VK_EXT_hdr_metadata");
+        }
+
         return extensions;
     }
 
@@ -2010,7 +2736,7 @@ namespace NorvesLib::RHI::Vulkan
                     result.DeviceLocalHeapBytes += memoryProperties.memoryHeaps[i].size;
                 }
             }
-            return result;
+            return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
         }
 
         vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetProperties{};
@@ -2029,20 +2755,15 @@ namespace NorvesLib::RHI::Vulkan
             }
         }
 
-        // 拡張が有効なら取得は成功とする。予算が0の場合も値の異常として呼び出し側（テスト）に見せる。
+        // 拡張が有効なら取得は成功とし、予算が 0 の場合も呼び出し側へ伝える。
         result.bValid = true;
-        return result;
+        return ApplyVideoMemoryBudgetOverride(result, m_capabilityOverrides);
     }
 
-    // キューファミリーのインデックス取得
-    void VulkanDevice::FindQueueFamilies(vk::PhysicalDevice device)
+    // キューファミリーのインデックス取得（結果は候補ごとに返し、メンバに書かない）
+    VulkanQueueFamilyIndices VulkanDevice::FindQueueFamilies(vk::PhysicalDevice device)
     {
-        // 前の候補（デバイス選定で不採用の GPU）の族番号を持ち越さない
-        m_graphicsQueueFamilyIndex = UINT32_MAX;
-        m_computeQueueFamilyIndex = UINT32_MAX;
-        m_transferQueueFamilyIndex = UINT32_MAX;
-        m_presentQueueFamilyIndex = UINT32_MAX;
-        m_sparseQueueFamilyIndex = UINT32_MAX;
+        VulkanQueueFamilyIndices indices;
 
         // キューファミリーのプロパティ取得
         auto queueFamilies = device.getQueueFamilyProperties();
@@ -2055,43 +2776,36 @@ namespace NorvesLib::RHI::Vulkan
             // グラフィックスキュー
             if (queueFamily.queueFlags & vk::QueueFlagBits::eGraphics)
             {
-                m_graphicsQueueFamilyIndex = i;
-                m_presentQueueFamilyIndex = i; // 通常はグラフィックスキューでプレゼントも可能
+                indices.Graphics = i;
+                indices.Present = i; // 通常はグラフィックスキューでプレゼントも可能
             }
 
             // コンピュートキュー（可能ならグラフィックスとは別のキューを使用）
             if (queueFamily.queueFlags & vk::QueueFlagBits::eCompute)
             {
-                if (m_computeQueueFamilyIndex == UINT32_MAX ||
+                if (indices.Compute == UINT32_MAX ||
                     !(queueFamily.queueFlags & vk::QueueFlagBits::eGraphics))
                 {
-                    m_computeQueueFamilyIndex = i;
+                    indices.Compute = i;
                 }
             }
 
             // 転送専用キュー（可能ならグラフィックスとは別のキューを使用）
             if (queueFamily.queueFlags & vk::QueueFlagBits::eTransfer)
             {
-                if (m_transferQueueFamilyIndex == UINT32_MAX ||
+                if (indices.Transfer == UINT32_MAX ||
                     !(queueFamily.queueFlags & vk::QueueFlagBits::eGraphics))
                 {
-                    m_transferQueueFamilyIndex = i;
+                    indices.Transfer = i;
                 }
             }
         }
 
-        // コンピュートキューがない場合はグラフィックスキューで代用
-        if (m_computeQueueFamilyIndex == UINT32_MAX)
-        {
-            m_computeQueueFamilyIndex = m_graphicsQueueFamilyIndex;
-        }
-
         // sparse の結び付けキュー: グラフィックスの族が持てばそれを使い、無ければ持つ最初の族
-        m_sparseQueueFamilyIndex = UINT32_MAX;
-        if (m_graphicsQueueFamilyIndex != UINT32_MAX &&
-            (queueFamilies[m_graphicsQueueFamilyIndex].queueFlags & vk::QueueFlagBits::eSparseBinding))
+        if (indices.Graphics != UINT32_MAX &&
+            (queueFamilies[indices.Graphics].queueFlags & vk::QueueFlagBits::eSparseBinding))
         {
-            m_sparseQueueFamilyIndex = m_graphicsQueueFamilyIndex;
+            indices.Sparse = indices.Graphics;
         }
         else
         {
@@ -2099,11 +2813,13 @@ namespace NorvesLib::RHI::Vulkan
             {
                 if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eSparseBinding)
                 {
-                    m_sparseQueueFamilyIndex = i;
+                    indices.Sparse = i;
                     break;
                 }
             }
         }
+
+        return indices;
     }
 
     // メモリタイプのインデックス検索
@@ -2250,11 +2966,8 @@ namespace NorvesLib::RHI::Vulkan
             {
                 g_textureUpdateLayoutRollbackRequested = true;
             }
-            if (submitResult == vk::Result::eErrorDeviceLost)
-            {
-                ReportDeviceFaultOnce();
-            }
             m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            ThrowIfFatalResult(submitResult, "VulkanDevice::EndSingleTimeCommands.QueueSubmit", "キューへの送信に失敗しました");
             throw std::runtime_error("キューへの送信に失敗しました");
         }
 
@@ -2282,7 +2995,8 @@ namespace NorvesLib::RHI::Vulkan
 #endif
             queueWaitResult = bInjectWaitFailure
                 ? vk::Result::eErrorOutOfHostMemory
-                : m_graphicsQueue.waitIdle();
+                : static_cast<vk::Result>(
+                      VULKAN_HPP_DEFAULT_DISPATCHER.vkQueueWaitIdle(static_cast<VkQueue>(m_graphicsQueue)));
 #if NORVES_ENABLE_STATS
             gpuWaitMs = ElapsedImmediateSubmitMs(gpuWaitStart);
 #endif
@@ -2298,14 +3012,22 @@ namespace NorvesLib::RHI::Vulkan
         {
         }
 #endif
+#if NORVES_BUILD_DEVELOPMENT
+        // 実際の待機が完了してから注入し、コマンドバッファを解放できるようにする。
+        if (queueWaitResult == vk::Result::eSuccess && ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
+        {
+            CancelDeferredCommandBufferSlot();
+            m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
+            ThrowForcedDeviceLost("VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました（注入）");
+        }
+#endif
         if (queueWaitResult != vk::Result::eSuccess)
         {
             if (queueWaitResult == vk::Result::eErrorDeviceLost)
             {
                 CancelDeferredCommandBufferSlot();
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
-                ReportDeviceFaultOnce();
-                throw std::runtime_error("キューの完了待機に失敗しました");
+                ThrowIfFatalResult(queueWaitResult, "VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました");
             }
 
             const VkResult deviceWaitResult =
@@ -2318,7 +3040,7 @@ namespace NorvesLib::RHI::Vulkan
                 m_device.freeCommandBuffers(commandPool, 1, &commandBuffer);
                 if (deviceWaitResult == VK_ERROR_DEVICE_LOST)
                 {
-                    ReportDeviceFaultOnce();
+                    ThrowIfFatalResult(static_cast<vk::Result>(deviceWaitResult), "VulkanDevice::EndSingleTimeCommands.DeviceWaitIdle", "キューの完了待機に失敗しました");
                 }
             }
             else
@@ -2329,6 +3051,7 @@ namespace NorvesLib::RHI::Vulkan
                     g_textureUpdateStagingDeferralRequested = true;
                 }
             }
+            ThrowIfFatalResult(queueWaitResult, "VulkanDevice::EndSingleTimeCommands.QueueWaitIdle", "キューの完了待機に失敗しました");
             throw std::runtime_error("キューの完了待機に失敗しました");
         }
 
@@ -2504,8 +3227,14 @@ namespace NorvesLib::RHI::Vulkan
 
     void VulkanDevice::InitializeAddressBindingDiagnostics()
     {
-#if defined(NORVES_ASSET_DIR)
-        String assetDirectory = NORVES_ASSET_DIR;
+        // 開発の構成の中だけで動く診断(配布の構成には開発の資産のルートが無いので動かない)。
+        const String assetDirectory = NorvesLib::Core::Platform::RuntimePaths::GetDevelopmentAssetDirectory();
+        if (assetDirectory.empty())
+        {
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートがありません");
+            return;
+        }
+
         constexpr const char *assetsName = "Assets";
         const size_t assetsNameLength = 6;
         if (assetDirectory.size() <= assetsNameLength ||
@@ -2513,7 +3242,7 @@ namespace NorvesLib::RHI::Vulkan
             (assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '/' &&
              assetDirectory[assetDirectory.size() - assetsNameLength - 1] != '\\'))
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR must end in Assets");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 開発の資産のルートが Assets で終わっていません");
             return;
         }
 
@@ -2523,7 +3252,7 @@ namespace NorvesLib::RHI::Vulkan
         std::filesystem::create_directories(diagnosticsDirectory.c_str(), errorCode);
         if (errorCode)
         {
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot create diagnostics directory");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のディレクトリを作れません");
             return;
         }
 
@@ -2535,15 +3264,12 @@ namespace NorvesLib::RHI::Vulkan
         if (!m_addressBindingDiagnosticsSink || !m_addressBindingDiagnosticsSink->IsOpen())
         {
             m_addressBindingDiagnosticsSink.reset();
-            NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: cannot open diagnostics file");
+            NORVES_LOG_WARNING("VulkanDevice", "アドレスの束縛の診断を止めます: 診断のファイルを開けません");
             return;
         }
 
         m_addressBindingDiagnosticsSink->WriteString("schema=vulkan_device_address_binding_v1\r\n");
         m_addressBindingDiagnosticsSink->Flush();
-#else
-        NORVES_LOG_WARNING("VulkanDevice", "Address binding diagnostics disabled: NORVES_ASSET_DIR is unavailable");
-#endif
     }
 
     void VulkanDevice::ShutdownAddressBindingDiagnostics()
@@ -2781,8 +3507,16 @@ namespace NorvesLib::RHI::Vulkan
 
     SwapChainPtr VulkanDevice::CreateSwapChain(const SwapChainDesc &desc)
     {
+        const bool bSwapchainColorSpaceExtension = HasOptionalExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        PFN_vkSetHdrMetadataEXT pfnSetHdrMetadata = nullptr;
+        if (HasOptionalExtension(VK_EXT_HDR_METADATA_EXTENSION_NAME, m_physicalDevice))
+        {
+            pfnSetHdrMetadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
+                VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(static_cast<VkDevice>(m_device), "vkSetHdrMetadataEXT"));
+        }
+
         auto swapChain = MakeShared<VulkanSwapChain>(
-            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc);
+            TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc, bSwapchainColorSpaceExtension, pfnSetHdrMetadata);
         return StaticPointerCast<ISwapChain>(swapChain);
     }
 
@@ -2883,6 +3617,7 @@ namespace NorvesLib::RHI::Vulkan
                     AppendEnumKey(key, binding.type);
                     AppendEnumKey(key, binding.stages);
                     key.push_back(binding.count);
+                    key.push_back(binding.bUpdateAfterBind ? 1u : 0u);
                 }
             }
         }
@@ -3122,19 +3857,30 @@ namespace NorvesLib::RHI::Vulkan
         return FindOrCreateCachedObject<IFramebuffer>(ObjectCacheKind::Framebuffer, key, create);
     }
 
-    PipelinePtr VulkanDevice::CreateGraphicsPipeline(const GraphicsPipelineDesc &desc)
+    PipelinePtr VulkanDevice::CreateGraphicsPipeline(const GraphicsPipelineDesc& desc)
     {
-        VariableArray<uint64_t> key;
-        AppendGraphicsPipelineKey(key, desc);
-        return FindOrCreateCachedObject<IPipeline>(
-            ObjectCacheKind::Pipeline,
-            key,
-            [this, &desc]()
-            {
-                auto pipeline = MakeShared<VulkanGraphicsPipeline>(
-                    TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}), desc);
-                return StaticPointerCast<IPipeline>(pipeline);
-            });
+        const auto findOrCreate = [this](const GraphicsPipelineDesc& pipelineDesc)
+        {
+            VariableArray<uint64_t> key;
+            AppendGraphicsPipelineKey(key, pipelineDesc);
+            return FindOrCreateCachedObject<IPipeline>(
+                ObjectCacheKind::Pipeline,
+                key,
+                [this, &pipelineDesc]()
+                {
+                    auto pipeline = MakeShared<VulkanGraphicsPipeline>(
+                        TSharedPtr<VulkanDevice>(this, [](VulkanDevice*) {}), pipelineDesc);
+                    return StaticPointerCast<IPipeline>(pipeline);
+                });
+        };
+
+        if (m_enabledDeviceFeatures.fillModeNonSolid != VK_TRUE && desc.rasterState.polygonMode != PolygonMode::Fill)
+        {
+            GraphicsPipelineDesc fillDesc = desc;
+            fillDesc.rasterState.polygonMode = PolygonMode::Fill;
+            return findOrCreate(fillDesc);
+        }
+        return findOrCreate(desc);
     }
 
     PipelinePtr VulkanDevice::CreateComputePipeline(const ComputePipelineDesc &desc)
@@ -3262,104 +4008,152 @@ namespace NorvesLib::RHI::Vulkan
     bool VulkanDevice::IsWithinDescriptorArrayLimits(const VariableArray<DescriptorSetDesc> &sets,
                                                      uint32_t fragmentColorAttachmentCount) const
     {
-        bool bHasArrayBinding = false;
+        const DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        bool bHasUpdateAfterBindSet = false;
+        bool bHasStandardArrayBinding = false;
         for (const DescriptorSetDesc &set : sets)
         {
+            bool bSetUpdateAfterBind = false;
+            bool bSetHasArrayBinding = false;
             for (const DescriptorBinding &binding : set.bindings)
             {
-                bHasArrayBinding = bHasArrayBinding || binding.count > 1u;
+                if (binding.bUpdateAfterBind)
+                {
+                    if (!updateAfterBind.bSupported || binding.type != ResourceBindType::CombinedImageSampler)
+                    {
+                        return false;
+                    }
+                    bSetUpdateAfterBind = true;
+                }
+                bSetHasArrayBinding = bSetHasArrayBinding || binding.count > 1u;
             }
+            bHasUpdateAfterBindSet = bHasUpdateAfterBindSet || bSetUpdateAfterBind;
+            bHasStandardArrayBinding = bHasStandardArrayBinding || (!bSetUpdateAfterBind && bSetHasArrayBinding);
         }
-        if (!bHasArrayBinding)
+        if (!bHasStandardArrayBinding && !bHasUpdateAfterBindSet)
         {
             return true;
         }
 
-        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
-        const ShaderStage stages[] = {
-            ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
-            ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
-            ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
-            ShaderStage::Callable};
-        uint64_t totalSamplers = 0u;
-        uint64_t totalSampledImages = 0u;
-        for (const DescriptorSetDesc &set : sets)
+        const auto checkLimits = [&](bool bSkipUpdateAfterBindSets,
+                                     uint32_t maxPerStageSamplers,
+                                     uint32_t maxPerStageSampledImages,
+                                     uint32_t maxPerStageResources,
+                                     uint32_t maxSetSamplers,
+                                     uint32_t maxSetSampledImages)
         {
-            for (const DescriptorBinding &binding : set.bindings)
+            const auto shouldSkipSet = [bSkipUpdateAfterBindSets](const DescriptorSetDesc &set)
             {
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Sampler)
-                {
-                    totalSamplers += binding.count;
-                }
-                if (binding.type == ResourceBindType::CombinedImageSampler ||
-                    binding.type == ResourceBindType::Texture)
-                {
-                    totalSampledImages += binding.count;
-                }
-            }
-        }
-        if (totalSamplers > limits.maxDescriptorSetSamplers ||
-            totalSampledImages > limits.maxDescriptorSetSampledImages)
-        {
-            return false;
-        }
-
-        for (ShaderStage stage : stages)
-        {
-            uint64_t stageSamplers = 0u;
-            uint64_t stageSampledImages = 0u;
-            // maxPerStageResourcesは単独samplerと加速構造を数えず、fragmentのcolor attachmentを数える。
-            uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                return bSkipUpdateAfterBindSets &&
+                       std::any_of(set.bindings.begin(), set.bindings.end(),
+                                   [](const DescriptorBinding &binding) { return binding.bUpdateAfterBind; });
+            };
+            const ShaderStage stages[] = {
+                ShaderStage::Vertex, ShaderStage::Hull, ShaderStage::Domain, ShaderStage::Geometry,
+                ShaderStage::Pixel, ShaderStage::Compute, ShaderStage::RayGen, ShaderStage::Miss,
+                ShaderStage::ClosestHit, ShaderStage::AnyHit, ShaderStage::Intersection,
+                ShaderStage::Callable};
+            uint64_t totalSamplers = 0u;
+            uint64_t totalSampledImages = 0u;
             for (const DescriptorSetDesc &set : sets)
             {
+                if (shouldSkipSet(set))
+                {
+                    continue;
+                }
                 for (const DescriptorBinding &binding : set.bindings)
                 {
-                    if ((binding.stages & stage) == ShaderStage::None)
-                    {
-                        continue;
-                    }
-                    if (binding.type != ResourceBindType::Sampler &&
-                        binding.type != ResourceBindType::AccelerationStructure)
-                    {
-                        stageResources += binding.count;
-                    }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Sampler)
                     {
-                        stageSamplers += binding.count;
+                        totalSamplers += binding.count;
                     }
                     if (binding.type == ResourceBindType::CombinedImageSampler ||
                         binding.type == ResourceBindType::Texture)
                     {
-                        stageSampledImages += binding.count;
+                        totalSampledImages += binding.count;
                     }
                 }
             }
-            if (stageSamplers > limits.maxPerStageDescriptorSamplers ||
-                stageSampledImages > limits.maxPerStageDescriptorSampledImages ||
-                stageResources > limits.maxPerStageResources)
+            if (totalSamplers > maxSetSamplers ||
+                totalSampledImages > maxSetSampledImages)
             {
                 return false;
             }
+
+            for (ShaderStage stage : stages)
+            {
+                uint64_t stageSamplers = 0u;
+                uint64_t stageSampledImages = 0u;
+                // 単独サンプラーと加速構造を除き、フラグメント段ではカラーアタッチメント数を加える。
+                uint64_t stageResources = stage == ShaderStage::Pixel ? fragmentColorAttachmentCount : 0u;
+                for (const DescriptorSetDesc &set : sets)
+                {
+                    if (shouldSkipSet(set))
+                    {
+                        continue;
+                    }
+                    for (const DescriptorBinding &binding : set.bindings)
+                    {
+                        if ((binding.stages & stage) == ShaderStage::None)
+                        {
+                            continue;
+                        }
+                        if (binding.type != ResourceBindType::Sampler &&
+                            binding.type != ResourceBindType::AccelerationStructure)
+                        {
+                            stageResources += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Sampler)
+                        {
+                            stageSamplers += binding.count;
+                        }
+                        if (binding.type == ResourceBindType::CombinedImageSampler ||
+                            binding.type == ResourceBindType::Texture)
+                        {
+                            stageSampledImages += binding.count;
+                        }
+                    }
+                }
+                if (stageSamplers > maxPerStageSamplers ||
+                    stageSampledImages > maxPerStageSampledImages ||
+                    stageResources > maxPerStageResources)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        const vk::PhysicalDeviceLimits &limits = m_deviceProperties.limits;
+        // 通常の上限には update-after-bind の印が無いセットだけを数える。
+        if ((bHasStandardArrayBinding || bHasUpdateAfterBindSet) &&
+            !checkLimits(bHasUpdateAfterBindSet,
+                         limits.maxPerStageDescriptorSamplers,
+                         limits.maxPerStageDescriptorSampledImages,
+                         limits.maxPerStageResources,
+                         limits.maxDescriptorSetSamplers,
+                         limits.maxDescriptorSetSampledImages))
+        {
+            return false;
         }
-        return true;
+
+        // update-after-bind の上限には印の有無にかかわらず全セットを数える。
+        return !bHasUpdateAfterBindSet ||
+               checkLimits(false,
+                           updateAfterBind.MaxPerStageSamplers,
+                           updateAfterBind.MaxPerStageSampledImages,
+                           updateAfterBind.MaxPerStageResources,
+                           updateAfterBind.MaxSetSamplers,
+                           updateAfterBind.MaxSetSampledImages);
     }
 
     DescriptorSetPtr VulkanDevice::CreateDescriptorSet(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor set arrays exceed the physical device descriptor limits");
-                return nullptr;
-            }
-        }
         // DescriptorBindingをDescriptorBindingDescに変換
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3371,12 +4165,52 @@ namespace NorvesLib::RHI::Vulkan
             if (!IsSupportedDescriptorBindingCount(binding))
             {
                 NORVES_LOG_ERROR("VulkanDevice",
-                                 "Descriptor binding %u has an unsupported array count %u",
+                                 "ディスクリプタの binding %u の要素数 %u は扱えません",
                                  binding.binding,
                                  binding.count);
                 return nullptr;
             }
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "ディスクリプタセットの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
+        }
+
+        if (bUpdateAfterBind)
+        {
+            try
+            {
+                const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+                auto layout = MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings);
+                auto pool = MakeShared<VulkanDescriptorPool>(device, 10, bindingDescs, bUpdateAfterBind);
+                auto descriptorSet = MakeShared<VulkanDescriptorSet>(device, desc, layout, pool);
+                return StaticPointerCast<IDescriptorSet>(descriptorSet);
+            }
+            catch (const std::exception &exception)
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "update-after-bind のディスクリプタセットを作れません（%s）",
+                                 exception.what());
+                return nullptr;
+            }
         }
 
         // ディスクリプタセットレイアウトの作成
@@ -3401,17 +4235,8 @@ namespace NorvesLib::RHI::Vulkan
 
     DescriptorSetLayoutPtr VulkanDevice::GetOrCreateDescriptorSetLayout(const DescriptorSetDesc &desc)
     {
-        {
-            VariableArray<DescriptorSetDesc> sets;
-            sets.push_back(desc);
-            if (!IsWithinDescriptorArrayLimits(sets))
-            {
-                NORVES_LOG_ERROR("VulkanDevice",
-                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
-                return nullptr;
-            }
-        }
         VariableArray<DescriptorBindingDesc> bindingDescs;
+        VariableArray<uint32_t> updateAfterBindBindings;
         bindingDescs.reserve(desc.bindings.size());
         for (const auto &binding : desc.bindings)
         {
@@ -3429,6 +4254,27 @@ namespace NorvesLib::RHI::Vulkan
             bindingDesc.stages = binding.stages;
             bindingDesc.count = binding.count;
             bindingDescs.push_back(bindingDesc);
+            if (binding.bUpdateAfterBind)
+            {
+                updateAfterBindBindings.push_back(binding.binding);
+            }
+        }
+
+        const bool bUpdateAfterBind = !updateAfterBindBindings.empty();
+        if (bUpdateAfterBind && !GetCapabilities().DescriptorUpdateAfterBind.bSupported)
+        {
+            NORVES_LOG_ERROR("VulkanDevice", "このデバイスはディスクリプタの update-after-bind に対応していません");
+            return nullptr;
+        }
+        {
+            VariableArray<DescriptorSetDesc> sets;
+            sets.push_back(desc);
+            if (!IsWithinDescriptorArrayLimits(sets))
+            {
+                NORVES_LOG_ERROR("VulkanDevice",
+                                 "共有のディスクリプタセットレイアウトの配列が物理デバイスの記述子の上限を超えています");
+                return nullptr;
+            }
         }
 
         // 形の並びは binding の順にそろえる（並べる順だけが違う作成情報は同じレイアウトにする）。
@@ -3436,15 +4282,19 @@ namespace NorvesLib::RHI::Vulkan
         std::sort(bindingDescs.begin(), bindingDescs.end(),
                   [](const DescriptorBindingDesc &lhs, const DescriptorBindingDesc &rhs)
                   { return lhs.binding < rhs.binding; });
+        std::sort(updateAfterBindBindings.begin(), updateAfterBindBindings.end());
         VariableArray<uint32_t> signature;
-        signature.reserve(bindingDescs.size() * 4);
+        signature.reserve(bindingDescs.size() * 5);
         uint64_t hash = 14695981039346656037ull;
         for (const DescriptorBindingDesc &bindingDesc : bindingDescs)
         {
-            const uint32_t values[4] = {bindingDesc.binding,
+            const bool bBindingUpdateAfterBind = std::binary_search(
+                updateAfterBindBindings.begin(), updateAfterBindBindings.end(), bindingDesc.binding);
+            const uint32_t values[5] = {bindingDesc.binding,
                                         static_cast<uint32_t>(bindingDesc.type),
                                         static_cast<uint32_t>(bindingDesc.stages),
-                                        bindingDesc.count};
+                                        bindingDesc.count,
+                                        bBindingUpdateAfterBind ? 1u : 0u};
             for (const uint32_t value : values)
             {
                 signature.push_back(value);
@@ -3465,9 +4315,10 @@ namespace NorvesLib::RHI::Vulkan
         TSharedPtr<VulkanDescriptorSetLayout> layout;
         try
         {
-            layout = MakeShared<VulkanDescriptorSetLayout>(
-                TSharedPtr<VulkanDevice>(this, [](VulkanDevice *) {}),
-                bindingDescs);
+            const TSharedPtr<VulkanDevice> device(this, [](VulkanDevice *) {});
+            layout = bUpdateAfterBind
+                         ? MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs, updateAfterBindBindings)
+                         : MakeShared<VulkanDescriptorSetLayout>(device, bindingDescs);
         }
         catch (const std::exception &exception)
         {
@@ -3538,6 +4389,10 @@ namespace NorvesLib::RHI::Vulkan
             // vkDeviceWaitIdle は全キューの外部同期を要求するので、提出・プレゼントと同じミューテックスの下で待つ
             Thread::ScopedLock queueLock(m_sparseBindMutex);
             result = WaitIdleWithoutResultCheck(m_device, "VulkanDevice::WaitIdle");
+            if (result == VK_ERROR_DEVICE_LOST)
+            {
+                MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, vk::Result::eErrorDeviceLost, "VulkanDevice::WaitIdle");
+            }
             if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
             {
                 // 破棄してよい分はキューロックを持ったまま退避する。手放した後に別のスレッドが出す提出と、
@@ -3565,10 +4420,6 @@ namespace NorvesLib::RHI::Vulkan
             {
                 DestroyDeferredHandle(entry.Kind, entry.Handle);
             }
-        }
-        if (result == VK_ERROR_DEVICE_LOST)
-        {
-            ReportDeviceFaultOnce();
         }
         return result;
     }
@@ -3865,109 +4716,98 @@ namespace NorvesLib::RHI::Vulkan
 #endif
     }
 
-    void VulkanDevice::ReportDeviceFaultOnce()
+    bool VulkanDevice::IsDeviceLost() const
     {
-        if (m_bDeviceFaultReported.Exchange(true))
+        return m_bDeviceLost.Load();
+    }
+
+    bool VulkanDevice::TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const
+    {
+        const uint8_t kind = m_firstFatalResultKind.Load();
+        if (kind == NoFatalResultKind)
+        {
+            return false;
+        }
+        outKind = static_cast<RHI::DeviceLostKind>(kind);
+        return true;
+    }
+
+    void VulkanDevice::RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept
+    {
+        uint8_t expected = NoFatalResultKind;
+        m_firstFatalResultKind.CompareExchangeStrong(expected, static_cast<uint8_t>(kind));
+    }
+
+    void VulkanDevice::MarkDeviceLost(RHI::DeviceLostKind kind, vk::Result result, const char* site, bool bInjected) noexcept
+    {
+        if (kind != RHI::DeviceLostKind::DeviceLost && kind != RHI::DeviceLostKind::SurfaceLost)
         {
             return;
         }
-
-        if (m_deviceFaultFeatures.deviceFault != VK_TRUE)
+        // 喪失を知ったスレッドが報告時に採取の完了を待てるよう、種別やフラグを公開する前に採取を始める。
+        Core::Diagnostics::GpuFaultSnapshot* snapshot = nullptr;
+        if (kind == RHI::DeviceLostKind::DeviceLost)
         {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT unavailable feature_device_fault=0");
-            return;
+            snapshot = Core::Diagnostics::BeginGpuFaultSnapshot(
+                "VK_ERROR_DEVICE_LOST", static_cast<int32_t>(result), site, bInjected);
         }
 
-        const PFN_vkGetDeviceFaultInfoEXT getDeviceFaultInfo =
-            VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceFaultInfoEXT;
-        if (getDeviceFaultInfo == nullptr)
+        RecordFatalResultKind(kind);
+        const bool bFirstLoss = !m_bDeviceLost.Exchange(true);
+        if (snapshot != nullptr)
         {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT unavailable function_pointer=0");
-            return;
+            CaptureDeviceFault(*snapshot);
         }
-
-        VkDeviceFaultCountsEXT totalCounts{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT,
-            nullptr,
-            0,
-            0,
-            0};
-        const VkResult totalResult = getDeviceFaultInfo(static_cast<VkDevice>(m_device), &totalCounts, nullptr);
-        if (totalResult != VK_SUCCESS && totalResult != VK_INCOMPLETE)
+        if (bFirstLoss)
         {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT failed step=counts result=%d", static_cast<int32_t>(totalResult));
-            return;
-        }
-
-        const uint32_t totalAddressInfoCount = totalCounts.addressInfoCount;
-        const uint32_t totalVendorInfoCount = totalCounts.vendorInfoCount;
-        const VkDeviceSize totalVendorBinarySize = totalCounts.vendorBinarySize;
-        constexpr uint32_t maxCapturedFaultInfos = 16;
-        const uint32_t requestedAddressInfoCount = std::min(totalAddressInfoCount, maxCapturedFaultInfos);
-        const uint32_t requestedVendorInfoCount = std::min(totalVendorInfoCount, maxCapturedFaultInfos);
-
-        FixedArray<VkDeviceFaultAddressInfoEXT, 16> addressInfos{};
-        FixedArray<VkDeviceFaultVendorInfoEXT, 16> vendorInfos{};
-        VkDeviceFaultCountsEXT writtenCounts{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT,
-            nullptr,
-            requestedAddressInfoCount,
-            requestedVendorInfoCount,
-            0};
-        writtenCounts.vendorBinarySize = 0;
-        VkDeviceFaultInfoEXT faultInfo{
-            VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
-            nullptr,
-            {},
-            addressInfos.data(),
-            vendorInfos.data(),
-            nullptr};
-        faultInfo.pVendorBinaryData = nullptr;
-        const VkResult detailsResult = getDeviceFaultInfo(static_cast<VkDevice>(m_device), &writtenCounts, &faultInfo);
-        if (detailsResult != VK_SUCCESS && detailsResult != VK_INCOMPLETE)
-        {
-            NORVES_LOG_ERROR("Vulkan", "vkGetDeviceFaultInfoEXT failed step=details result=%d", static_cast<int32_t>(detailsResult));
-            return;
-        }
-
-        const uint32_t writtenAddressInfoCount = std::min(writtenCounts.addressInfoCount, maxCapturedFaultInfos);
-        const uint32_t writtenVendorInfoCount = std::min(writtenCounts.vendorInfoCount, maxCapturedFaultInfos);
-        NORVES_LOG_ERROR(
-            "Vulkan",
-            "vkGetDeviceFaultInfoEXT captured result=%d total_addresses=%u written_addresses=%u total_vendors=%u written_vendors=%u total_vendor_binary_size=%llu written_vendor_binary_size=%llu description=%s",
-            static_cast<int32_t>(detailsResult),
-            totalAddressInfoCount,
-            writtenAddressInfoCount,
-            totalVendorInfoCount,
-            writtenVendorInfoCount,
-            static_cast<unsigned long long>(totalVendorBinarySize),
-            static_cast<unsigned long long>(writtenCounts.vendorBinarySize),
-            faultInfo.description);
-
-        for (uint32_t index = 0; index < writtenAddressInfoCount; ++index)
-        {
-            const VkDeviceFaultAddressInfoEXT &addressInfo = addressInfos[index];
-            NORVES_LOG_ERROR(
-                "Vulkan",
-                "vkGetDeviceFaultInfoEXT address index=%u type=%d reported_address=%llu precision=%llu",
-                index,
-                static_cast<int32_t>(addressInfo.addressType),
-                static_cast<unsigned long long>(addressInfo.reportedAddress),
-                static_cast<unsigned long long>(addressInfo.addressPrecision));
-        }
-
-        for (uint32_t index = 0; index < writtenVendorInfoCount; ++index)
-        {
-            const VkDeviceFaultVendorInfoEXT &vendorInfo = vendorInfos[index];
-            NORVES_LOG_ERROR(
-                "Vulkan",
-                "vkGetDeviceFaultInfoEXT vendor index=%u description=%s code=%llu data=%llu",
-                index,
-                vendorInfo.description,
-                static_cast<unsigned long long>(vendorInfo.vendorFaultCode),
-                static_cast<unsigned long long>(vendorInfo.vendorFaultData));
+            try
+            {
+                NORVES_LOG_ERROR("Vulkan", "DEVICE_LOST kind=%s result=%d site=%s injected=%d",
+                                 RHI::ToString(kind), static_cast<int32_t>(result), site, static_cast<int>(bInjected));
+            }
+            catch (...)
+            {
+                // ログの確保に失敗しても喪失の記録は残す。
+            }
         }
     }
+
+    void VulkanDevice::ThrowIfFatalResult(vk::Result result, const char* site, const char* message)
+    {
+        RHI::DeviceLostKind kind{};
+        if (!Detail::TryClassifyDeviceLost(result, kind))
+        {
+            return;
+        }
+        if (kind == RHI::DeviceLostKind::DeviceLost || kind == RHI::DeviceLostKind::SurfaceLost)
+        {
+            MarkDeviceLost(kind, result, site);
+        }
+        else
+        {
+            RecordFatalResultKind(kind);
+        }
+        throw RHI::DeviceLostError(kind, message);
+    }
+
+    bool VulkanDevice::ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        return point != ForcedDeviceLostPoint::None &&
+               m_forcedDeviceLostPoint.CompareExchangeStrong(point, ForcedDeviceLostPoint::None);
+#else
+        (void)point;
+        return false;
+#endif
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void VulkanDevice::ThrowForcedDeviceLost(const char* site, const char* message)
+    {
+        MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, vk::Result::eErrorDeviceLost, site, true);
+        throw RHI::DeviceLostError(RHI::DeviceLostKind::DeviceLost, message);
+    }
+#endif
 
     IGPUResourceAllocator* VulkanDevice::GetResourceAllocator()
     {
@@ -4017,39 +4857,42 @@ namespace NorvesLib::RHI::Vulkan
         m_Capabilities.bIsNvidia = (props.vendorID == 0x10DE);
         m_Capabilities.bIsDiscreteGPU = (props.deviceType == vk::PhysicalDeviceType::eDiscreteGpu);
 
-        // ドライバの版を1回だけ出す（ドライバの更新で画面微分・LOD の挙動が変わる実装があるため、撮影のログから版を引けるようにする）。
-        // NVIDIA の driverVersion は 10・8・8・6 bit に分かれる（610.88 なら major=610・minor=88）。他社は Vulkan の版の詰め方。
+        // 撮影ログから、画面微分や LOD の挙動に影響するドライバの版を特定できるようにする。
+        [[maybe_unused]] char driverText[48] = {};
+        FormatDriverVersion(props.vendorID, props.driverVersion, driverText, sizeof(driverText));
+        if (props.vendorID == 0x10DE)
         {
-            const uint32_t driverVersion = props.driverVersion;
-            if (props.vendorID == 0x10DE)
-            {
-                NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=nvidia version=%u.%u.%u.%u raw=0x%08x",
-                                props.deviceName.data(), (driverVersion >> 22) & 0x3FFu, (driverVersion >> 14) & 0xFFu,
-                                (driverVersion >> 6) & 0xFFu, driverVersion & 0x3Fu, driverVersion);
-            }
-            else
-            {
-                NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=0x%04x version=%u.%u.%u raw=0x%08x",
-                                props.deviceName.data(), static_cast<unsigned>(props.vendorID), driverVersion >> 22,
-                                (driverVersion >> 12) & 0x3FFu, driverVersion & 0xFFFu, driverVersion);
-            }
+            NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=nvidia version=%s raw=0x%08x",
+                            props.deviceName.data(), driverText, props.driverVersion);
+        }
+        else
+        {
+            NORVES_LOG_INFO("VulkanDevice", "GPU_DRIVER name=%s vendor=0x%04x version=%s raw=0x%08x",
+                            props.deviceName.data(), static_cast<unsigned>(props.vendorID), driverText, props.driverVersion);
         }
 
-        // 利用可能な拡張を列挙
-        auto extensionsResult = m_physicalDevice.enumerateDeviceExtensionProperties();
-        Set<String> availableExtensions;
-        if (extensionsResult.result == vk::Result::eSuccess)
+        [[maybe_unused]] const uint64_t deviceLocalHeapBytes = SumDeviceLocalHeapBytes(m_memoryProperties);
+        NORVES_LOG_INFO("VulkanDevice", "GPU_SELECTED index=%d name=\"%s\" type=%s vram_mib=%llu driver=%s",
+                        m_selectedPhysicalDeviceIndex, props.deviceName.data(),
+                        RHI::Detail::ToString(ToPhysicalDeviceKind(props.deviceType)),
+                        static_cast<unsigned long long>(deviceLocalHeapBytes / (1024ull * 1024ull)), driverText);
+
+#if NORVES_ENABLE_LOGGING
+        if (m_capabilityOverrides.HasAny())
         {
-            for (const auto &ext : extensionsResult.value)
-            {
-                availableExtensions.insert(String(ext.extensionName.data()));
-            }
+            NORVES_LOG_WARNING("VulkanDevice",
+                               "CAPABILITY_OVERRIDES no_rt=%d no_neural=%d no_mega_geometry=%d vram_budget_mib=%u 起動引数で GPU の能力を絞っています",
+                               static_cast<int>(m_capabilityOverrides.bDisableRayTracing),
+                               static_cast<int>(m_capabilityOverrides.bDisableCooperativeVector),
+                               static_cast<int>(m_capabilityOverrides.bDisableMegaGeometry),
+                               m_capabilityOverrides.VramBudgetMiB);
         }
+#endif
 
         // ========================================
         // Neural Shaders (Cooperative Vector)
         // ========================================
-        if (availableExtensions.contains(String(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME)))
+        if (m_optionalFeatureAvailability.bCooperativeVectorExtension)
         {
             // Features2チェーンで実際のサポート状況を問い合わせ
             vk::PhysicalDeviceCooperativeVectorFeaturesNV coopFeatures{};
@@ -4081,11 +4924,11 @@ namespace NorvesLib::RHI::Vulkan
         // Mega Geometry (Cluster Acceleration Structure) - 検出のみ
         // ========================================
         m_Capabilities.MegaGeometry.bAccelerationStructureSupported =
-            availableExtensions.contains(String("VK_KHR_acceleration_structure"));
+            m_optionalFeatureAvailability.RayTracing.bAccelerationStructureExtension;
         m_Capabilities.MegaGeometry.bRayTracingPipelineSupported =
-            availableExtensions.contains(String("VK_KHR_ray_tracing_pipeline"));
+            m_optionalFeatureAvailability.RayTracing.bRayTracingPipelineExtension;
         m_Capabilities.MegaGeometry.bSupported =
-            availableExtensions.contains(String("VK_NV_cluster_acceleration_structure")) &&
+            m_optionalFeatureAvailability.bClusterAccelerationStructureExtension &&
             m_Capabilities.MegaGeometry.bAccelerationStructureSupported;
 
         m_Capabilities.RayTracing.bAccelerationStructure =
@@ -4093,6 +4936,28 @@ namespace NorvesLib::RHI::Vulkan
         m_Capabilities.RayTracing.bRayQuery = m_rayQueryFeatures.rayQuery == VK_TRUE;
         m_Capabilities.RayTracing.bRayTracingPipeline =
             m_rayTracingPipelineFeatures.rayTracingPipeline == VK_TRUE;
+
+        DescriptorUpdateAfterBindCapabilities &updateAfterBind = m_Capabilities.DescriptorUpdateAfterBind;
+        updateAfterBind.bSupported =
+            m_vulkan12Features.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE &&
+            m_vulkan12Features.descriptorBindingPartiallyBound == VK_TRUE;
+        if (updateAfterBind.bSupported)
+        {
+            vk::PhysicalDeviceVulkan12Properties vulkan12Props{};
+            vk::PhysicalDeviceProperties2 props2{};
+            props2.pNext = &vulkan12Props;
+            m_physicalDevice.getProperties2(&props2);
+
+            updateAfterBind.MaxPerStageSamplers = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSamplers;
+            updateAfterBind.MaxPerStageSampledImages = vulkan12Props.maxPerStageDescriptorUpdateAfterBindSampledImages;
+            updateAfterBind.MaxPerStageResources = vulkan12Props.maxPerStageUpdateAfterBindResources;
+            updateAfterBind.MaxSetSamplers = vulkan12Props.maxDescriptorSetUpdateAfterBindSamplers;
+            updateAfterBind.MaxSetSampledImages = vulkan12Props.maxDescriptorSetUpdateAfterBindSampledImages;
+        }
+        NORVES_LOG_INFO("VulkanDevice", "DEVICE_CAPS descriptor_uab supported=%d stage_sampled=%u set_sampled=%u",
+                        updateAfterBind.bSupported ? 1 : 0,
+                        updateAfterBind.MaxPerStageSampledImages,
+                        updateAfterBind.MaxSetSampledImages);
 
         // ========================================
         // Draw Indirect (論理デバイスで有効化済みのコア機能)
@@ -4116,6 +4981,7 @@ namespace NorvesLib::RHI::Vulkan
                 (m_enabledDeviceFeatures.drawIndirectFirstInstance == VK_TRUE);
             m_Capabilities.bMultiDrawIndirect =
                 (m_enabledDeviceFeatures.multiDrawIndirect == VK_TRUE);
+            m_Capabilities.MaxDrawIndirectCount = m_deviceProperties.limits.maxDrawIndirectCount;
             m_Capabilities.bTextureCompressionBC =
                 (m_enabledDeviceFeatures.textureCompressionBC == VK_TRUE);
             m_Capabilities.bGeometryShader =
@@ -4578,12 +5444,12 @@ namespace NorvesLib::RHI::Vulkan
             const vk::Result bindResult = m_sparseBindingQueue.bindSparse(1, &bindInfo, nullptr);
             if (bindResult != vk::Result::eSuccess)
             {
-                NORVES_LOG_ERROR("Vulkan", "vkQueueBindSparse に失敗しました: result=%d tiles=%zu tailPages=%zu",
-                                 static_cast<int>(bindResult), request.Tiles.size(), request.MipTails.size());
                 if (bindResult == vk::Result::eErrorDeviceLost)
                 {
-                    ReportDeviceFaultOnce();
+                    MarkDeviceLost(RHI::DeviceLostKind::DeviceLost, bindResult, "VulkanDevice::BindSparse.QueueBindSparse");
                 }
+                NORVES_LOG_ERROR("Vulkan", "vkQueueBindSparse に失敗しました: result=%d tiles=%zu tailPages=%zu",
+                                 static_cast<int>(bindResult), request.Tiles.size(), request.MipTails.size());
                 return false;
             }
             m_sparseBindSubmittedValue = signalValue;

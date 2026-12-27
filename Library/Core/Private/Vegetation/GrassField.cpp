@@ -1,7 +1,11 @@
 ﻿#include "Vegetation/GrassField.h"
 
+#include "Rendering/GrassGenerateReference.h"
+#include "Vegetation/DrynessMap.h"
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace NorvesLib::Core::Vegetation
@@ -109,11 +113,8 @@ namespace NorvesLib::Core::Vegetation
             Chunk chunk;
             chunk.Coord = coord;
             chunk.LayerA.assign(layerA.begin(), layerA.end());
+            // LayerB の A は基礎の枯れ度（cook が地形の枯れ草を写す）なのでそのまま保つ。
             chunk.LayerB.assign(layerB.begin(), layerB.end());
-            for (uint64_t offset = 3; offset < layerBBytes; offset += 4)
-            {
-                chunk.LayerB[offset] = 0;
-            }
             m_Chunks.insert_or_assign(MakeChunkKey(coord), std::move(chunk));
         }
         ++m_Revision;
@@ -230,7 +231,8 @@ namespace NorvesLib::Core::Vegetation
         return pixels.data() + offset;
     }
 
-    Math::Vector3 GrassField::SampleLayer(const Chunk& chunk, float localX, float localZ, bool bLayerA) const
+    Math::Vector3 GrassField::SampleLayer(const Chunk& chunk, float localX, float localZ, bool bLayerA,
+                                         float* pOutAlpha) const
     {
         const uint32_t resolution = bLayerA ? m_Desc.LayerAResolution : m_Desc.LayerBResolution;
         const float pixelWidth = m_Desc.ChunkSizeMeters / static_cast<float>(resolution);
@@ -246,18 +248,32 @@ namespace NorvesLib::Core::Vegetation
         const uint8_t* p11 = ReadPixel(chunk, i + 1, j + 1, bLayerA);
 
         // 隣接の有無によらず、各成分を X、Z の順で同じ演算列により補間する。
-        float channels[3];
-        for (uint32_t channel = 0; channel < 3; ++channel)
+        float channels[4];
+        const uint32_t channelCount = pOutAlpha ? 4u : 3u;
+        for (uint32_t channel = 0; channel < channelCount; ++channel)
         {
             const float row0 = Lerp(static_cast<float>(p00[channel]), static_cast<float>(p10[channel]), fractionX);
             const float row1 = Lerp(static_cast<float>(p01[channel]), static_cast<float>(p11[channel]), fractionX);
             channels[channel] = Lerp(row0, row1, fractionZ);
+        }
+        if (pOutAlpha)
+        {
+            *pOutAlpha = channels[3] * Rendering::kGrassInv255;
         }
         return Math::Vector3(channels[0], channels[1], channels[2]);
     }
 
     GrassSample GrassField::Sample(float x, float z) const
     {
+        return SampleInternal(x, z, nullptr);
+    }
+
+    GrassSample GrassField::SampleInternal(float x, float z, float* pOutBaseDryness) const
+    {
+        if (pOutBaseDryness)
+        {
+            *pOutBaseDryness = 0.0f;
+        }
         GrassSample sample;
         GrassChunkCoord coord;
         if (!TryGetChunkCoord(x, z, coord))
@@ -289,7 +305,7 @@ namespace NorvesLib::Core::Vegetation
         {
             sample.HeightMeters = Lerp(pSpecies->HeightMinMeters, pSpecies->HeightMaxMeters, layerA.y / 255.0f);
         }
-        const Math::Vector3 layerB = SampleLayer(*pChunk, localX, localZ, false);
+        const Math::Vector3 layerB = SampleLayer(*pChunk, localX, localZ, false, pOutBaseDryness);
         sample.Tint = Math::Vector3(layerB.x / 128.0f, layerB.y / 128.0f, layerB.z / 128.0f);
         return sample;
     }
@@ -307,20 +323,59 @@ namespace NorvesLib::Core::Vegetation
 
     float GrassField::QueryOcclusion(const Math::Vector3& a, const Math::Vector3& b) const
     {
+        return QueryOcclusion(a, b, 0.5f, nullptr);
+    }
+
+    float GrassField::QueryOcclusion(const Math::Vector3& a, const Math::Vector3& b, float stepMeters,
+                                    const DrynessMap* pDryness) const
+    {
+        return std::exp(-QueryOpticalDepth(a, b, stepMeters, pDryness));
+    }
+
+    float GrassField::QueryOcclusion(const Math::Vector3& a, const Math::Vector3& b, float stepMeters,
+                                    const DrynessMap* pDryness, float opacityScale, float* pOutMaxTopHeight) const
+    {
+        const float tau = QueryOpticalDepth(a, b, stepMeters, pDryness, pOutMaxTopHeight);
+        if (!std::isfinite(opacityScale) || opacityScale < 0.0f)
+        {
+            opacityScale = 1.0f;
+        }
+        if (opacityScale == 0.0f)
+        {
+            return 1.0f;
+        }
+        if (std::isnan(tau))
+        {
+            return 0.0f;
+        }
+        return std::exp(-std::max(0.0f, tau) * opacityScale);
+    }
+
+    float GrassField::QueryOpticalDepth(const Math::Vector3& a, const Math::Vector3& b, float stepMeters,
+                                        const DrynessMap* pDryness, float* pOutMaxTopHeight) const
+    {
+        if (pOutMaxTopHeight)
+        {
+            *pOutMaxTopHeight = -std::numeric_limits<float>::infinity();
+        }
         if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) ||
             !std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.z))
         {
-            return 1.0f;
+            return 0.0f;
         }
         const Math::Vector3 delta = b - a;
         const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
         if (!std::isfinite(length) || length == 0.0f)
         {
-            return 1.0f;
+            return 0.0f;
         }
-        // 約 524 km を超える区間は刻みを伸ばし、積分回数と整数変換の範囲を制限する。
+        if (!std::isfinite(stepMeters) || stepMeters <= 0.0f)
+        {
+            stepMeters = 0.5f;
+        }
+        // 指定の刻みで積分回数が上限を超えるときは、刻みを伸ばして区間全体を覆う。
         constexpr uint64_t MaxOcclusionSteps = 1u << 20;
-        const double stepCount = std::ceil(static_cast<double>(length) / 0.5);
+        const double stepCount = std::ceil(static_cast<double>(length) / static_cast<double>(stepMeters));
         const uint64_t limitedCount = stepCount >= static_cast<double>(MaxOcclusionSteps) ?
             MaxOcclusionSteps : static_cast<uint64_t>(stepCount);
         const uint64_t count = limitedCount > 0 ? limitedCount : 1;
@@ -330,17 +385,34 @@ namespace NorvesLib::Core::Vegetation
         {
             const float fraction = (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
             const Math::Vector3 point = a + delta * fraction;
-            const GrassSample sample = Sample(point.x, point.z);
+            float baseDryness = 0.0f;
+            const GrassSample sample = SampleInternal(point.x, point.z, pDryness ? &baseDryness : nullptr);
             const GrassSpecies* pSpecies = m_SpeciesTable.Find(sample.SpeciesId);
-            const float height = sample.HeightMeters;
-            const float above = point.y - GetGroundHeight(point.x, point.z);
+            float height = sample.HeightMeters;
+            float density = sample.Density;
+            if (pDryness && pSpecies)
+            {
+                const float fieldDryness = pDryness->Sample(point.x, point.z);
+                const float dryness = Rendering::GrassEffectiveDryness(fieldDryness, baseDryness);
+                if (dryness > 0.0f)
+                {
+                    density *= Rendering::GrassLerp(1.0f, pSpecies->Dryness.DensityScale, dryness);
+                    height *= Rendering::GrassLerp(1.0f, pSpecies->Dryness.HeightScale, dryness);
+                }
+            }
+            const float groundHeight = GetGroundHeight(point.x, point.z);
+            const float above = point.y - groundHeight;
             if (height > 0.0f && pSpecies != nullptr)
             {
-                const float sigma = sample.Density * pSpecies->Opacity * Saturate((height - above) / height);
+                const float sigma = density * pSpecies->Opacity * Saturate((height - above) / height);
                 tau += sigma * stepLength;
+                if (pOutMaxTopHeight && density > 0.0f)
+                {
+                    *pOutMaxTopHeight = std::max(*pOutMaxTopHeight, groundHeight + height);
+                }
             }
         }
-        return std::exp(-tau);
+        return tau;
     }
 
     GrassSurface GrassField::QuerySurface(float x, float z) const
@@ -352,6 +424,111 @@ namespace NorvesLib::Core::Vegetation
     float GrassField::GetCameraClearance(const Math::Vector3& position) const
     {
         return Sample(position.x, position.z).HeightMeters;
+    }
+
+    bool GrassField::BuildSkyOcclusionUndergrowth(Rendering::SkyOcclusionFieldLayout& outLayout,
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel>& outTexels,
+        float texelMeters, uint32_t maxResolution) const
+    {
+        if (m_Chunks.empty() || !std::isfinite(m_Desc.ChunkSizeMeters) || m_Desc.ChunkSizeMeters <= 0.0f ||
+            !std::isfinite(texelMeters) || texelMeters <= 0.0f || maxResolution == 0u)
+        {
+            return false;
+        }
+
+        int32_t minChunkX = INT32_MAX;
+        int32_t minChunkZ = INT32_MAX;
+        int32_t maxChunkX = INT32_MIN;
+        int32_t maxChunkZ = INT32_MIN;
+        for (const auto& entry : m_Chunks)
+        {
+            const GrassChunkCoord coord = entry.second.Coord;
+            minChunkX = std::min(minChunkX, coord.X);
+            minChunkZ = std::min(minChunkZ, coord.Z);
+            maxChunkX = std::max(maxChunkX, coord.X);
+            maxChunkZ = std::max(maxChunkZ, coord.Z);
+        }
+
+        const double minX = static_cast<double>(minChunkX) * m_Desc.ChunkSizeMeters;
+        const double minZ = static_cast<double>(minChunkZ) * m_Desc.ChunkSizeMeters;
+        const double maxX = static_cast<double>(static_cast<int64_t>(maxChunkX) + 1) * m_Desc.ChunkSizeMeters;
+        const double maxZ = static_cast<double>(static_cast<int64_t>(maxChunkZ) + 1) * m_Desc.ChunkSizeMeters;
+        const double maxFloat = std::numeric_limits<float>::max();
+        if (std::abs(minX) > maxFloat || std::abs(minZ) > maxFloat ||
+            std::abs(maxX) > maxFloat || std::abs(maxZ) > maxFloat)
+        {
+            return false;
+        }
+
+        Rendering::SkyOcclusionFieldLayout layout{};
+        layout.OriginX = static_cast<float>(minX);
+        layout.OriginZ = static_cast<float>(minZ);
+        // 丸めで最小の角が内側に入らないよう、必要な場合だけ外側へ寄せる。
+        if (static_cast<double>(layout.OriginX) > minX)
+        {
+            layout.OriginX = std::nextafter(layout.OriginX, -std::numeric_limits<float>::infinity());
+        }
+        if (static_cast<double>(layout.OriginZ) > minZ)
+        {
+            layout.OriginZ = std::nextafter(layout.OriginZ, -std::numeric_limits<float>::infinity());
+        }
+        if (!std::isfinite(layout.OriginX) || !std::isfinite(layout.OriginZ))
+        {
+            return false;
+        }
+
+        const double extentX = maxX - layout.OriginX;
+        const double extentZ = maxZ - layout.OriginZ;
+        const uint32_t resolutionLimit = std::min(maxResolution, 8192u);
+        const double requiredTexelMeters = std::max(static_cast<double>(texelMeters),
+            std::max(extentX, extentZ) / static_cast<double>(resolutionLimit));
+        if (!std::isfinite(requiredTexelMeters) || requiredTexelMeters > maxFloat)
+        {
+            return false;
+        }
+        layout.TexelMeters = static_cast<float>(requiredTexelMeters);
+        // 格子の右端が範囲の内側にならず、指定された解像度も超えないようにする。
+        if (static_cast<double>(layout.TexelMeters) < requiredTexelMeters)
+        {
+            layout.TexelMeters = std::nextafter(layout.TexelMeters, std::numeric_limits<float>::infinity());
+        }
+        if (!std::isfinite(layout.TexelMeters))
+        {
+            return false;
+        }
+        const double width = std::ceil(extentX / layout.TexelMeters);
+        const double height = std::ceil(extentZ / layout.TexelMeters);
+        if (width < 1.0 || height < 1.0 || width > resolutionLimit || height > resolutionLimit)
+        {
+            return false;
+        }
+        layout.Width = static_cast<uint32_t>(width);
+        layout.Height = static_cast<uint32_t>(height);
+        if (!Rendering::IsValidSkyOcclusionFieldLayout(layout))
+        {
+            return false;
+        }
+
+        Container::VariableArray<Rendering::SkyOcclusionUndergrowthTexel> texels(
+            static_cast<size_t>(layout.Width) * layout.Height);
+        for (uint32_t j = 0u; j < layout.Height; ++j)
+        {
+            const double z = static_cast<double>(layout.OriginZ) + (static_cast<double>(j) + 0.5) * layout.TexelMeters;
+            for (uint32_t i = 0u; i < layout.Width; ++i)
+            {
+                const double x = static_cast<double>(layout.OriginX) + (static_cast<double>(i) + 0.5) * layout.TexelMeters;
+                if (std::abs(x) > maxFloat || std::abs(z) > maxFloat)
+                {
+                    continue;
+                }
+                const GrassSample sample = Sample(static_cast<float>(x), static_cast<float>(z));
+                texels[static_cast<size_t>(j) * layout.Width + i] =
+                    Rendering::ComputeSkyOcclusionUndergrowthLayer(sample.Density, sample.HeightMeters);
+            }
+        }
+        outTexels.swap(texels);
+        outLayout = layout;
+        return true;
     }
 
     Container::TSharedPtr<const Rendering::GrassFieldRenderData> GrassField::BuildRenderData() const
@@ -410,6 +587,16 @@ namespace NorvesLib::Core::Vegetation
                 gpu.LodDistanceMeters[index] = species.Lod[index].DistanceMeters;
                 gpu.LodKeepFraction[index] = species.Lod[index].KeepFraction;
             }
+            CopyColor(species.Dryness.Color, gpu.DryColor);
+            gpu.DryColor[3] = species.Dryness.ColorWeight;
+            gpu.DrynessScales[0] = species.Dryness.DensityScale;
+            gpu.DrynessScales[1] = species.Dryness.HeightScale;
+            gpu.DrynessScales[2] = species.Dryness.BendAdd;
+            gpu.DrynessScales[3] = species.Dryness.FarColorWeight;
+            gpu.DrynessFar[0] = species.Dryness.FarHeightFlatten;
+            gpu.DrynessFar[1] = 0.0f;
+            gpu.DrynessFar[2] = 0.0f;
+            gpu.DrynessFar[3] = 0.0f;
             data->Species.push_back(gpu);
         }
         return data;

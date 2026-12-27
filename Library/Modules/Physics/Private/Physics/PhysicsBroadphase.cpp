@@ -943,6 +943,20 @@ namespace NorvesLib::Modules::Physics
             {
                 return Result::NoHit;
             }
+            if (bApplyFilter && query.Filter.MobilityPolicy == Core::Scene::EPhysicsQueryMobilityPolicy::StaticOnly
+                && !(proxy.bStatic || proxy.Mobility == EPhysicsProxyMobility::Static))
+            {
+                return Result::NoHit;
+            }
+            if (bApplyFilter && query.Filter.bExcludeHeightFields && proxy.Shape == EPhysicsProxyShape::HeightField)
+            {
+                return Result::NoHit;
+            }
+            if (bApplyFilter && query.Filter.IgnoreEntity.IsValid() && proxy.bHasEntity
+                && proxy.Entity == query.Filter.IgnoreEntity)
+            {
+                return Result::NoHit;
+            }
             if (!HasRepresentableQueryScale(proxy,query))
             {
                 return Result::InvalidArgument;
@@ -1217,6 +1231,7 @@ namespace NorvesLib::Modules::Physics
                 return Result::InvalidArgument;
             }
             hit.SurfaceId = CalculateSurfaceId(proxy, hit.Point);
+            hit.Surface = proxy.Surface;
             outHit = hit;
             return Result::Success;
         }
@@ -1730,6 +1745,7 @@ namespace NorvesLib::Modules::Physics
                 outHit.Distance = hit[0].Distance;
                 outHit.UserData = hit[0].UserData;
                 outHit.SurfaceId = hit[0].SurfaceId;
+                outHit.Surface = hit[0].Surface;
             }
             return result;
         }
@@ -1770,6 +1786,7 @@ namespace NorvesLib::Modules::Physics
                 hit.bHasEntity = source.bHasEntity;
                 hit.UserData = source.UserData;
                 hit.SurfaceId = source.SurfaceId;
+                hit.Surface = source.Surface;
                 hit.Contact.Normal = source.Normal * -1.0f;
                 hit.Contact.Depth = source.Depth;
                 hit.Contact.Point = source.Point;

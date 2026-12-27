@@ -1,11 +1,12 @@
 ﻿#pragma once
 
 #include "Debug/DebugConfig.h"
+#include "Debug/FrameTimeline.h"
 #include "Container/Containers.h"
 #include "Thread/Atomic.h"
 #include "Thread/Mutex.h"
 #include <chrono>
-#include <fstream>
+#include <cstdio>
 
 /**
  * @file Stats.h
@@ -53,12 +54,12 @@ namespace NorvesLib::Debug
         ScopedStat(const char* name, const char* category = "Stats")
             : m_Name(name)
             , m_Category(category)
-            , m_StartTime(std::chrono::high_resolution_clock::now())
+            , m_StartTicks(FrameTimeline::NowTicks())
         {
         }
 
         /**
-         * @brief デストラクタ - 計測結果をログ出力
+         * @brief デストラクタ - 区間をトレースの CSV とタイムラインへ記録する
          */
         ~ScopedStat();
 
@@ -69,7 +70,8 @@ namespace NorvesLib::Debug
     private:
         const char* m_Name;
         const char* m_Category;
-        std::chrono::high_resolution_clock::time_point m_StartTime;
+        // 始まりの QueryPerformanceCounter の値
+        int64_t m_StartTicks;
 #else
         // リリースビルドでは何もしない
         ScopedStat(const char*, const char* = "Stats") {}
@@ -164,6 +166,10 @@ namespace NorvesLib::Debug
         uint64_t FrameNumber = 0;
         float DeltaTime = 0.0f;
         float FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+        // 固定ステップの取りこぼしの累計。SetFixedStepDroppedStepsTotal で書き、UpdateRenderingStats では値を保つ。
+        uint64_t FixedStepDroppedStepsTotal = 0;
+#endif
 
         // 描画統計
         uint32_t DrawCalls = 0;
@@ -193,6 +199,9 @@ namespace NorvesLib::Debug
             FrameNumber = 0;
             DeltaTime = 0.0f;
             FPS = 0.0f;
+#if NORVES_ENABLE_STATS
+            FixedStepDroppedStepsTotal = 0;
+#endif
             DrawCalls = 0;
             TrianglesRendered = 0;
             VisibleObjects = 0;
@@ -251,7 +260,13 @@ namespace NorvesLib::Debug
     {
     public:
         StatsManager() = default;
-        ~StatsManager() = default;
+        ~StatsManager()
+        {
+            if (m_TraceFile != nullptr)
+            {
+                std::fclose(m_TraceFile);
+            }
+        }
 
         // コピー禁止
         StatsManager(const StatsManager&) = delete;
@@ -302,7 +317,18 @@ namespace NorvesLib::Debug
 
         void BeginFrame(uint64_t frameNumber, float deltaTime);
         void EndFrame();
+        /**
+         * @brief 長さだけ分かっている区間を記録する(終わりを今とみなしてタイムラインへも書く)
+         */
         void RecordScope(const char* name, const char* category, float durationMs);
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief 始まりと終わりの時刻(QueryPerformanceCounter の値)の分かっている区間を記録する(開発ビルドだけ)
+         *
+         * タイムラインへ書き、トレースの CSV が有効なら長さを µs に切り捨てて CSV へも書く。
+         */
+        void RecordScopeTicks(const char* name, const char* category, int64_t startTicks, int64_t endTicks);
+#endif
         /**
          * @brief 完了したGPUの区間を1行としてトレースへ書く
          * @param frameNumber 区間を記録したフレームの番号（GPUの完了はCPUのフレームより遅れる）
@@ -311,6 +337,8 @@ namespace NorvesLib::Debug
          */
         void RecordGPUScope(uint64_t frameNumber, const char* name, float durationMs);
         void SetGameThreadTimeMs(float timeMs);
+        /// 固定ステップの取りこぼしの累計を書き込む。ゲームスレッドから呼ぶ。
+        void SetFixedStepDroppedStepsTotal(uint64_t total);
         void SetRenderPrepareTimeMs(float timeMs);
         void SetRenderThreadTimeMs(float timeMs);
         void SetRenderFrameTimeMs(float timeMs);
@@ -329,7 +357,19 @@ namespace NorvesLib::Debug
 #endif
         }
 
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief CPU の区間と GPU の標本を積むタイムライン(開発ビルドだけ)
+         */
+        FrameTimeline& GetFrameTimeline() { return m_FrameTimeline; }
+        const FrameTimeline& GetFrameTimeline() const { return m_FrameTimeline; }
+#endif
+
     private:
+#if NORVES_ENABLE_STATS
+        // 長さの分かった区間をトレースの CSV と FrameProfile::Events へ書く(CSV が無効なら何もしない)
+        void RecordTraceScope(const char* name, const char* category, float durationMs);
+#endif
         void WriteTraceHeader();
         void WriteFrameTraceLine();
         void WriteScopeTraceLine(const ProfileEvent& event);
@@ -342,7 +382,10 @@ namespace NorvesLib::Debug
         RenderingStats m_RenderingStats;
         MemoryStats m_MemoryStats;
         String m_TraceOutputPath = String("NorvesLib.trace.csv");
-        std::ofstream m_TraceFile;
+        std::FILE* m_TraceFile = nullptr;
+#if NORVES_ENABLE_STATS
+        FrameTimeline m_FrameTimeline;
+#endif
     };
 
 } // namespace NorvesLib::Debug

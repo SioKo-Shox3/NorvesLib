@@ -10,11 +10,18 @@ namespace NorvesLib::Modules::Audio::Private
     {
     public:
         AudioResult Initialize(IAudioBackendEventSink& eventSink, uint64_t shutdownEpoch) override;
-        AudioResult CreateVoice(VoiceHandle handle, const AudioPcmFormat& format,
-                                float maxFrequencyRatio, AudioBackendEventMailbox& mailbox) override;
+        using IAudioBackend::CreateVoice;
+        AudioResult CreateVoice(VoiceHandle handle, const AudioBackendVoiceDesc& desc,
+                                AudioBackendEventMailbox& mailbox) override;
+        AudioResult CreateBus(AudioBusId bus, AudioBusId parent) override;
+        AudioResult SetBusVolume(AudioBusId bus, float gain) override;
         AudioResult SubmitVoice(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
                                 const AudioBufferDesc& bufferDesc) override;
+        AudioResult SubmitVoiceChunk(VoiceHandle handle, Core::Container::Span<const uint8_t> pcmBytes,
+                                     bool bEndOfStream) override;
+        AudioResult GetVoiceQueuedBufferCount(VoiceHandle handle, uint32_t& outCount) override;
         AudioResult SetVoiceVolume(VoiceHandle handle, float volume) override;
+        AudioResult SetVoiceFilter(VoiceHandle handle, float lowpassCutoffHz, float oneOverQ) override;
         AudioResult SetVoiceFrequencyRatio(VoiceHandle handle, float ratio) override;
         AudioResult SetVoiceOutputGains(VoiceHandle handle, float leftGain, float rightGain) override;
         AudioResult PauseVoice(VoiceHandle handle) override;
@@ -26,17 +33,29 @@ namespace NorvesLib::Modules::Audio::Private
         void Shutdown() override;
 
     private:
+        struct Bus
+        {
+            bool bCreated = false;
+            float Volume = 1.0f;
+        };
+
         struct Voice
         {
             VoiceHandle Handle;
             AudioBackendEventMailbox* Mailbox = nullptr;
             bool bSubmitted = false;
             bool bLoop = false;
+            bool bStreaming = false;
+            bool bStarted = false;
+            bool bPaused = false;
+            bool bEndOfStreamQueued = false;
+            uint32_t QueuedChunks = 0;
         };
 
         Voice* Resolve(VoiceHandle handle);
         void PublishDrained(Voice& voice);
 
+        Bus m_Buses[kAudioBusCount]{};
         Core::Container::VariableArray<Voice> m_Voices;
         IAudioBackendEventSink* m_EventSink = nullptr;
         uint64_t m_ShutdownEpoch = 0;

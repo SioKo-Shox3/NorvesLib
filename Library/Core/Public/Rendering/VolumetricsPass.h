@@ -14,12 +14,17 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    /** @brief 空気遠近を含めず、霧だけを視線に沿って積むときの既定の歩数。 */
+    inline constexpr uint32_t VolumetricsFogOnlyMarchSteps = 24u;
+
     class VolumetricsPass : public IViewPass, public IRenderGraphPass
     {
     public:
         ~VolumetricsPass() override;
 
         const char* GetName() const override { return "VolumetricsPass"; }
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -28,7 +33,16 @@ namespace NorvesLib::Core::Rendering
         void Declare(RenderGraphBuilder& builder) override;
         void Execute(RenderGraphResources& resources, ViewRenderContext& context) override;
 
+        /**
+         * @brief 空気遠近と霧だけの場合の歩数をそれぞれ 8〜64 歩に収める。局所霧は常に 16 歩。
+         * 0 を指定した項目は既定値（空気遠近は 32 歩、霧だけの場合は 24 歩）に戻す。
+         * フレームの境目（GameThread と描画スレッドが止まっている間）に呼ぶ。
+         */
+        void SetStepCount(uint32_t atmosphereSteps, uint32_t fogOnlySteps);
+        uint32_t GetStepCount() const { return m_StepCount; }
+
     private:
+        void LoadMissingShaders(const ViewRenderContext& context);
         bool PrepareResources(const RHI::TexturePtr& sceneColorTexture);
         void EnqueueEmptyNativePass(ViewRenderContext& context,
                                     const RHI::TexturePtr& sceneColorTexture) const;
@@ -36,6 +50,7 @@ namespace NorvesLib::Core::Rendering
         RHI::IDevice* m_Device = nullptr;
         RHI::ShaderPtr m_VertexShader;
         RHI::ShaderPtr m_FragmentShader;
+        bool m_bShaderReloadPending = false;
         RHI::SamplerPtr m_SceneDepthSampler;
         RHI::SamplerPtr m_SkyRadianceSampler;
         // 空の透過率 LUT（横が天頂角の余弦）を引く線形・端で止めるサンプラー
@@ -69,6 +84,11 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_CurrentHeight = 0;
         RHI::Format m_CurrentFormat = RHI::Format::UNKNOWN;
         RHI::ITexture* m_FramebufferSceneColorTexture = nullptr;
+        uint32_t m_StepCount = VolumetricsAtmosphereMarchSteps;
+        uint32_t m_FogOnlyStepCount = VolumetricsFogOnlyMarchSteps;
+        // 開発ビルドで NORVES_VOLUMETRIC_FOG_REFERENCE_STEPS が 1 なら、歩の配置の検証用に
+        // 霧と空気遠近を等間隔・ずらし無し・上限無しの 256 歩で積む。
+        bool m_bReferenceSteps = false;
     };
 
 #if NORVES_ENABLE_STATS

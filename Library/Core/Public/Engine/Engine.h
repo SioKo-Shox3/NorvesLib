@@ -1,9 +1,15 @@
 ﻿#pragma once
 
+#include "Asset/DerivedDataCache.h"
 #include "Container/PointerTypes.h"
 #include "Debug/EngineChecks.h"
+#include "Debug/StartupProfile.h"
 #include "Engine/DeterministicCapture.h"
+#include "Engine/DisplaySettings.h"
+#include "Engine/FatalErrorInfo.h"
 #include "Engine/TimeSystem.h"
+#include "Random/RandomStreamRegistry.h"
+#include "Engine/SimulationPauseState.h"
 #include "Engine/FixedStepFrameTiming.h"
 #include "GameMode/IStateMachine.h"
 #include "Application/IApplication.h"
@@ -14,18 +20,27 @@
 #include "Scatter/ScatterSystem.h"
 #include "Object/World.h"
 #include "Scene/SceneQuery.h"
+#include "Scene/SurfaceRegistry.h"
+#include "Scene/AcousticTransmission.h"
+#include "Scene/TerrainSurfaceProvider.h"
+#include "Text/StringTable.h"
 #include "Input/InputSystem.h"
 #include "Input/IInputDevice.h"
 #include "Input/HapticsService.h"
 #include "Container/VariableArray.h"
 #include "Input/InputRouter.h"
 #include "Input/InputMapper.h"
+#include "Debug/TuningRegistry.h"
 #include "Input/InputRebindCaptureManager.h"
 #include "Input/InputDebugOverlayController.h"
 #include "Particle/ParticleSystem.h"
+#include "UI/UiSystem.h"
+#include "Environment/EnvironmentSystem.h"
 #include "Streaming/StreamingSystem.h"
 #include "Vegetation/Vegetation.h"
 #include "Thread/Atomic.h"
+#include "Thread/Mutex.h"
+#include <exception>
 
 namespace NorvesLib::Core::Application
 {
@@ -174,6 +189,40 @@ namespace NorvesLib::Core::Engine
             return m_MainWindow;
         }
 
+        /**
+         * @brief 表示設定を主窓に適用する。GameThread だけから呼ぶ。
+         *
+         * Sanitize で値を有効範囲に収め、表示方式とモニターを主窓に反映する。
+         * 設定のモニター名が空なら、比較と移動には一覧から得た主モニターの名前を使う。設定は空のまま保つ。
+         * ウィンドウ表示では、モニター名、補正後の要求寸法、作業領域、DPI が前回の有効な記録と
+         * すべて一致するときは寸法の適用を省く。寸法を適用するときは先に窓を指定のモニターへ移す。
+         * 作業領域か DPI だけが変わった場合は最大化を解かず、元に戻したときの位置と大きさを更新する。
+         * モニターを一覧から特定できないときは、設定の名前、空の作業領域、DPI 0 を使う。
+         * ボーダレスで起動したときや、ボーダレスで別のモニターへ移動したときは記録を無効にする。
+         * ボーダレスへの切り替えと同時に移動した場合や、寸法を適用するための移動または寸法の設定に失敗した場合も同様。
+         * ボーダレスではモニター全体を使い、指定した大きさはウィンドウ表示に戻すときのために保持する。
+         * 窓の操作後に取得したクライアント領域の実寸を VSync・RenderScale・HDR とともに RenderWorld へ渡す。
+         * 同じフレームの BeginFrame でスワップチェーンと描画の大きさにまとめて反映する。同じ値なら作り直さない。
+         * 通常時と背面時のフレームレート上限とフォーカス喪失時の消音は、値だけを保持する。
+         * @return 窓の操作が一つでも失敗したら値を保持したまま false を返す。それ以外は true を返す。
+         *         主窓がないときも VSync と RenderScale を RenderWorld へ渡し、設定を保持して true を返す。
+         */
+        bool ApplyDisplaySettings(const DisplaySettings& settings);
+
+        /// 最後に受け付けた表示設定の要求を Sanitize で補正した値を返す。起動時は補正した起動設定を返す。
+        /// 窓の操作に失敗した項目は次の ApplyDisplaySettings で再試行する。
+        /// 利用者がドラッグで窓を移動したり、大きさを変えたりしても、この値には反映しない。
+        const DisplaySettings& GetDisplaySettings() const;
+
+        /// 主窓で HDR を選べるか、使用中か、どの輝度を使うかを返す。
+        const DisplayHdrStatus& GetDisplayHdrStatus() const { return m_DisplayHdrStatus; }
+
+        /// 窓を動かさずに表示先を再照会し、次の BeginFrame へ変更を渡す。GameThread 専用。
+        void RefreshDisplayHdr();
+
+        /// 主窓の作成前に、今回の起動で ImGui のデバッグ表示を使うか指定する。
+        void SetImGuiDebugEnabled(bool enabled) { m_bImGuiDebugEnabled = enabled; }
+
         // ========== 実行状態 ==========
 
         /**
@@ -312,6 +361,27 @@ namespace NorvesLib::Core::Engine
             return DecodeExitRequested(exitState);
         }
 
+        /// @brief 最初の致命的エラーを記録し、終了コード 1 で終了を要求する。
+        /// @return GameThread または RenderThread からの報告で、最初の 1 件を記録したときだけ true。
+        bool ReportFatalError(const std::exception* exception, const char* fallbackMessage) noexcept;
+
+        /// @brief 最初の致命的エラーの記録があれば outInfo に写し、true を返す。
+        bool TryGetFatalErrorInfo(FatalErrorInfo& outInfo) const;
+
+        /// @brief GPU へのアップロード直前に段の名前を固定長の領域へ写す。
+        void NoteGpuUploadAsset(const char* name);
+
+        NorvesLib::Debug::StartupProfile& GetStartupProfile()
+        {
+            return m_StartupProfile;
+        }
+
+        /** @brief 描画の初期化から終了まで利用できる派生データのキャッシュを返す。 */
+        Asset::DerivedDataCache& GetDerivedDataCache()
+        {
+            return m_DerivedDataCache;
+        }
+
         // ========== レンダリングシステム ==========
 
         /**
@@ -402,6 +472,27 @@ namespace NorvesLib::Core::Engine
             return m_ParticleSystem;
         }
 
+        UI::UiSystem& GetUiSystem()
+        {
+            return m_UiSystem;
+        }
+
+        const UI::UiSystem& GetUiSystem() const
+        {
+            return m_UiSystem;
+        }
+
+        // GameThread の気象の正本を取得する。
+        Environment::EnvironmentSystem& GetEnvironment()
+        {
+            return m_EnvironmentSystem;
+        }
+
+        const Environment::EnvironmentSystem& GetEnvironment() const
+        {
+            return m_EnvironmentSystem;
+        }
+
         /// セルのストリーミングを管理する。GameThread で使用する。
         Streaming::StreamingSystem& GetStreamingSystem()
         {
@@ -439,6 +530,70 @@ namespace NorvesLib::Core::Engine
         const Scene::SceneQuery &GetSceneQuery() const
         {
             return m_SceneQuery;
+        }
+
+        /**
+         * @brief 表面の語彙の登録簿を取得
+         */
+        Scene::SurfaceRegistry &GetSurfaceRegistry()
+        {
+            return m_SurfaceRegistry;
+        }
+
+        /**
+         * @brief 表面の語彙の登録簿を取得（const版）
+         */
+        const Scene::SurfaceRegistry &GetSurfaceRegistry() const
+        {
+            return m_SurfaceRegistry;
+        }
+
+        /**
+         * @brief 地形の表面の provider を取得
+         */
+        Scene::TerrainSurfaceProvider &GetTerrainSurfaceProvider()
+        {
+            return m_TerrainSurfaceProvider;
+        }
+
+        /**
+         * @brief 地形の表面の provider を取得（const版）
+         */
+        const Scene::TerrainSurfaceProvider &GetTerrainSurfaceProvider() const
+        {
+            return m_TerrainSurfaceProvider;
+        }
+
+        /**
+         * @brief 音の通りにくさの評価器を取得（GameThread 専用）
+         */
+        Scene::AcousticTransmissionEvaluator &GetAcoustics()
+        {
+            return m_Acoustics;
+        }
+
+        /**
+         * @brief 音の通りにくさの評価器を取得（const版、GameThread 専用）
+         */
+        const Scene::AcousticTransmissionEvaluator &GetAcoustics() const
+        {
+            return m_Acoustics;
+        }
+
+        /**
+         * @brief 言語ごとの文字列表を取得
+         */
+        StringTable &GetStringTable()
+        {
+            return m_StringTable;
+        }
+
+        /**
+         * @brief 言語ごとの文字列表を取得（const版）
+         */
+        const StringTable &GetStringTable() const
+        {
+            return m_StringTable;
         }
 
         // ========== 入力システム ==========
@@ -486,8 +641,27 @@ namespace NorvesLib::Core::Engine
         {
             return m_TimeSystem;
         }
+        // 用途別の乱数ストリーム。GameThread 専用。
+        NorvesLib::Random::RandomStreamRegistry& GetRandomStreams()
+        {
+            return m_RandomStreams;
+        }
+        const NorvesLib::Random::RandomStreamRegistry& GetRandomStreams() const
+        {
+            return m_RandomStreams;
+        }
+        SimulationPauseState& GetSimulationPauseState()
+        {
+            return m_SimulationPauseState;
+        }
+        const SimulationPauseState& GetSimulationPauseState() const
+        {
+            return m_SimulationPauseState;
+        }
         Input::InputMapper& GetInputMapper() { return m_InputMapper; }
         const Input::InputMapper& GetInputMapper() const { return m_InputMapper; }
+        NorvesLib::Debug::TuningRegistry& GetTuningRegistry() { return m_TuningRegistry; }
+        const NorvesLib::Debug::TuningRegistry& GetTuningRegistry() const { return m_TuningRegistry; }
         Input::InputDebugOverlayController& GetInputDebugOverlay() { return m_InputDebugOverlay; }
         const Input::InputDebugOverlayController& GetInputDebugOverlay() const { return m_InputDebugOverlay; }
         Input::InputRebindCaptureManager& GetInputRebindCapture() { return m_InputRebindCapture; }
@@ -500,6 +674,8 @@ namespace NorvesLib::Core::Engine
         bool InitializeInputDevices();
         bool PollInputDevices(double unscaledTimeSeconds);
         bool SetInputDevicesFocused(bool focused) noexcept;
+        /// 入力機器と振動には devicesFocused、入力の評価には inputFocused を適用する。
+        bool SetInputDevicesFocused(bool devicesFocused, bool inputFocused) noexcept;
         bool CanUpdateInputDeviceFocus() const noexcept
         {
             return !m_bInputDevicesBusy && !m_HapticsService.IsBusy();
@@ -516,6 +692,45 @@ namespace NorvesLib::Core::Engine
 
     private:
         friend class ApplicationProcessor;
+
+        /// 起動設定を補正して保持する。窓は動かさない。
+        /// 主窓がウィンドウ表示なら、補正後の要求寸法と起動時のモニター名、作業領域、DPI を記録する。
+        /// ボーダレスで起動したときは寸法の記録を無効にする。
+        void SetStartupDisplaySettings(const DisplaySettings& settings);
+
+        void SetStartupHdrOverride(DisplayHdrMode mode)
+        {
+            m_HdrModeOverride = mode;
+            m_bHasHdrModeOverride = true;
+        }
+
+        DisplayHdrMode GetRequestedHdrMode() const
+        {
+            return m_bHasHdrModeOverride ? m_HdrModeOverride : m_DisplaySettings.HdrMode;
+        }
+
+        Rendering::HdrPresentationSettings PrepareStartupHdrPresentation();
+        void RefreshDisplayHdrInternal(bool bRetryOnly);
+
+        struct WindowedSizeRequest
+        {
+            char MonitorDeviceName[MonitorDeviceNameCapacity]{};
+            ClientSize RequestedSize{}; // 作業領域に合わせて縮める前の寸法
+            DisplayRect WorkRect{};
+            uint32_t Dpi = 0;
+
+            bool operator==(const WindowedSizeRequest& other) const;
+        };
+
+        struct WindowedSizeRecord
+        {
+            bool bValid = false;
+            WindowedSizeRequest Request;
+        };
+
+        // 一度取得したモニター一覧を使って設定を補正し、窓の配置と寸法の判定に使う値を返す。
+        static WindowedSizeRequest SanitizeForWindow(DisplaySettings& settings, const NorvesLib::IWindow* window);
+
         FixedStepFrameTiming m_FixedStepFrameTiming;
         class HapticsDeviceOutput;
         bool FlushHapticsInternal() noexcept;
@@ -552,6 +767,40 @@ namespace NorvesLib::Core::Engine
         Container::TSharedPtr<Application::IApplicationHandler> m_Handler;
         Container::TUniquePtr<GameMode::IStateMachine> m_GameModeStateMachine;
         Container::TSharedPtr<NorvesLib::IWindow> m_MainWindow;
+        // 補正後の設定。主モニターを表す空の名前はそのまま保持する。
+        DisplaySettings m_DisplaySettings;
+        // 起動引数とデバッグ表示の指定は、保存する表示設定に含めない。
+        DisplayHdrMode m_HdrModeOverride = DisplayHdrMode::Off;
+        bool m_bHasHdrModeOverride = false;
+        bool m_bImGuiDebugEnabled = false;
+        DisplayHdrStatus m_DisplayHdrStatus;
+        Rendering::HdrPresentationSettings m_LastHdrPresentation;
+        bool m_bHdrSurfaceRetryPending = false;
+#if NORVES_ENABLE_LOGGING
+        bool m_bHdrStatusLogged = false;
+        bool m_bLastOsHdrEnabled = false;
+        bool m_bImGuiHdrReasonLogged = false;
+#endif
+        // 起動時または移動に成功したときの表示先。空の指定は一覧があれば主モニターの名前に直す。
+        char m_AppliedWindowMonitor[MonitorDeviceNameCapacity]{};
+        // 操作に失敗したら、値に差がなくても次の適用でモニターへの移動とボーダレス表示の再適用を行う。
+        bool m_bRetryWindowPlacement = false;
+        // ウィンドウ表示で最後に適用した要求を、起動時も含めて記録する。
+        // ボーダレスで起動したときや、ボーダレスで別のモニターへ移ったときは無効。
+        // ウィンドウ表示で寸法を適用する際に、モニターへの移動か寸法の設定に失敗しても無効。
+        WindowedSizeRecord m_AppliedWindowedSize;
+
+        // RenderThread の停止まで致命的エラーとアップロードの記録を保持する。
+        mutable Thread::Mutex m_FatalErrorMutex;
+        bool m_bHasFatalErrorInfo = false;
+        FatalErrorInfo m_FatalErrorInfo;
+        char m_LastGpuUploadAsset[128]{};
+
+        // 描画の終了まで起動の記録を保持するため、先に破棄される m_RenderWorld より前に置く。
+        NorvesLib::Debug::StartupProfile m_StartupProfile;
+
+        // 描画の終了後にキャッシュを破棄するため、m_RenderWorld より前に置く。
+        Asset::DerivedDataCache m_DerivedDataCache;
 
         // レンダリングシステム（GEngine配下で実体保持）
         Rendering::RenderWorld m_RenderWorld;
@@ -567,12 +816,28 @@ namespace NorvesLib::Core::Engine
         World m_World;
 
         Particle::ParticleSystem m_ParticleSystem;
+        /// GameThread で更新し、Canvas に板を渡す UI。
+        UI::UiSystem m_UiSystem;
+        // GameThread の気象の正本。
+        Environment::EnvironmentSystem m_EnvironmentSystem;
         Streaming::StreamingSystem m_StreamingSystem;
         Vegetation::Vegetation m_Vegetation;
         TimeSystem m_TimeSystem;
+        NorvesLib::Random::RandomStreamRegistry m_RandomStreams;
+        SimulationPauseState m_SimulationPauseState;
 
         // シーン空間検索（GEngine配下で実体保持）
         Scene::SceneQuery m_SceneQuery;
+        // 表面の語彙の登録簿（GEngine 配下で実体保持）
+        Scene::SurfaceRegistry m_SurfaceRegistry;
+        // 地形の層と草の密度から表面を返す provider（SceneQuery が借りる）。参照する系より後に宣言する。
+        Scene::TerrainSurfaceProvider m_TerrainSurfaceProvider;
+        Scene::VegetationSurfaceProvider m_VegetationSurfaceProvider;
+        // 音の通りにくさの評価器（GEngine 配下で実体保持。GameThread 専用）。
+        // SceneQuery・表面の登録簿・草・地形・気象を借りるので、それらより後に宣言して先に破棄する。
+        Scene::AcousticTransmissionEvaluator m_Acoustics;
+        // 言語ごとの文字列表
+        StringTable m_StringTable;
 
         // 入力システム（GEngine配下で実体保持）
         Input::InputSystem m_InputSystem;
@@ -581,6 +846,7 @@ namespace NorvesLib::Core::Engine
         Input::InputRouter m_InputRouter;
         // 借用先の正本/Routerより後に宣言し、先に破棄する。
         Input::InputMapper m_InputMapper;
+        NorvesLib::Debug::TuningRegistry m_TuningRegistry;
         Input::InputDebugOverlayController m_InputDebugOverlay;
         Input::InputRebindCaptureManager m_InputRebindCapture;
         // 入力System/Mapperより先に停止・破棄する。deviceはこれらを長期借用しない。

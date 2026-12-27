@@ -1,5 +1,7 @@
 ﻿#include "Rendering/GBufferProgramRegistry.h"
 
+#include "Rendering/SkinnedMeshTypes.h"
+#include "Rendering/FurShellLod.h"
 #include "Logging/LogMacros.h"
 #include "Text/IdentityPool.h"
 #include "Thread/Mutex.h"
@@ -30,17 +32,44 @@ namespace NorvesLib::Core::Rendering
         return id == kStandardGBufferProgramId ? 1u : id;
     }
 
-    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe)
+    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe,
+                                             float opacity, bool bVertexExtra)
     {
         GBufferPipelineKey key;
         key.Program = material ? material->ProgramId : kStandardGBufferProgramId;
-        // 既存の見た目を保つため、両面と切り抜きは後続の G5-GR27-MASKED-GBUFFER で接続する。
-        // 現時点では bTwoSided と Blend を読まず、背面カリング・切り抜きなしに固定する。
-        key.Cull = RHI::CullMode::Back;
-        key.bAlphaClip = false;
+        // 両面はカリングせず、Masked・視界確保の遮蔽物・残像は切り抜きの変種で描く。
+        key.Cull = material && material->bTwoSided ? RHI::CullMode::None : RHI::CullMode::Back;
+        key.bAlphaClip = (material && (material->Blend == BlendMode::Masked || material->bViewClearanceOccluder)) ||
+                         IsSkinnedGhostOpacity(opacity);
         key.Polygon = bWireframe ? RHI::PolygonMode::Line : RHI::PolygonMode::Fill;
         key.bSkinned = bSkinned;
+        key.bVertexExtra = bVertexExtra;
         return key;
+    }
+
+    GBufferAlphaClip ResolveGBufferAlphaClip(const MaterialResourceData* material, bool bTemporalAAApplied, float opacity)
+    {
+        if (IsSkinnedGhostOpacity(opacity))
+        {
+            return bTemporalAAApplied ? GBufferAlphaClip::Hash : GBufferAlphaClip::Test;
+        }
+        if (!material || material->Blend != BlendMode::Masked)
+        {
+            return GBufferAlphaClip::None;
+        }
+        return material->AlphaClip == AlphaClipMode::Hash && bTemporalAAApplied
+                   ? GBufferAlphaClip::Hash
+                   : GBufferAlphaClip::Test;
+    }
+
+    bool RequiresGBufferOverlay(const MaterialResourceData* material, float opacity)
+    {
+        // 視界確保の遮蔽物と残像も ID のラスタから外し、解決の後に重ねる。
+        return IsSkinnedGhostOpacity(opacity) ||
+               (material && (material->ProgramId != kStandardGBufferProgramId ||
+                             material->Blend == BlendMode::Masked || material->bTwoSided ||
+                             material->Shading == ShadingModel::Fur ||
+                             material->bViewClearanceOccluder));
     }
 
     struct GBufferProgramRegistry::State
@@ -114,6 +143,19 @@ namespace NorvesLib::Core::Rendering
     GBufferProgramRegistry::GBufferProgramRegistry()
         : m_State(Container::MakeUnique<State>())
     {
+        // 全 SceneView の登録簿が持つ組み込みのプログラムを、初期化の窓が開いている間に登録する。
+        GBufferProgramDesc dissolve;
+        dissolve.Name = DissolveGBufferProgramName;
+        dissolve.VertexShader = "gbuffer_dissolve.vert";
+        dissolve.FragmentShader = "gbuffer_dissolve.frag";
+        dissolve.SkinnedVertexShader = "skinned_gbuffer_dissolve.vert";
+        (void)Register(dissolve);
+
+        GBufferProgramDesc furShell;
+        furShell.Name = FurShellGBufferProgramName;
+        furShell.FragmentShader = "skinned_fur_gbuffer.frag";
+        furShell.SkinnedVertexShader = "skinned_fur_gbuffer.vert";
+        (void)Register(furShell);
     }
 
     GBufferProgramRegistry::~GBufferProgramRegistry() = default;

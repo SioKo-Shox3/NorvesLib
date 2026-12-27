@@ -1,0 +1,4 @@
+﻿// 切り抜き材質を扱う DDGI の放射照度を更新する。
+#version 460
+#define NORVES_RAY_ALPHA_CLIP 1
+#include "DDGI/ProbeIrradianceUpdateMain.glsl"

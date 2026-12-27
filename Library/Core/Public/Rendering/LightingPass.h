@@ -10,6 +10,7 @@
 #include "Rendering/RTGIContract.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/VirtualShadowMapSample.h"
+#include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -38,6 +39,30 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief Eye の鏡面の強さの P0 あたりの増分 */
         float EyeSpecularBoostPerP0 = 3.0f;
+
+        /** @brief Fur の一つ目（色なし）の Kajiya-Kay のローブで、毛の接線を法線の方向へずらす量 */
+        float FurPrimaryShift = 0.1f;
+
+        /** @brief Fur の二つ目（毛色）のローブで、毛の接線を法線の方向へずらす量 */
+        float FurSecondaryShift = -0.1f;
+
+        /** @brief Fur の一つ目のローブの強さ */
+        float FurPrimarySpecularStrength = 0.05f;
+
+        /** @brief Fur の二つ目のローブの強さ（毛色を掛ける） */
+        float FurSecondarySpecularStrength = 0.05f;
+
+        /** @brief Fur の二つ目の指数に使う、一つ目の指数（GBuffer の粗さから決まる）の倍率 */
+        float FurSecondaryExponentScale = 0.5f;
+
+        /** @brief Fur の逆光の透過 pow(saturate(V·−L), p) の指数 p */
+        float FurTransmissionPower = 8.0f;
+
+        /** @brief Fur の逆光の透過の強さ */
+        float FurTransmissionStrength = 1.0f;
+
+        /** @brief Fur の画素に画面空間 AO を掛ける割合（0 で掛けず、1 で DefaultLit と同じ。殻の深度の段差による荒れを弱める） */
+        float FurSsaoWeight = 0.3f;
     };
 
     /**
@@ -199,6 +224,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -366,6 +393,9 @@ namespace NorvesLib::Core::Rendering
                                const RHI::TexturePtr& rtgiDiffuseIndirectTexture,
                                bool bRegisterLegacyOutputs);
         bool EnsureRTGIComputePipeline(ViewRenderContext& context);
+        RHI::DescriptorSetPtr BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context);
+        RHI::DescriptorSetPtr TryBorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context, bool bUpdateAfterBind);
+        void DisableRTGIAlphaClip(const char* reason);
         bool EnsureRTGIDenoiserResources(ViewRenderContext& context,
                                           uint32_t width,
                                           uint32_t height);
@@ -408,9 +438,6 @@ namespace NorvesLib::Core::Rendering
          */
         bool LoadEnvironmentMap(const Container::String& path);
         bool GenerateValidationSnapshots();
-        bool EnsureSkyAtmosphereIbl(const SkyAtmosphereParameters& parameters,
-                                    uint32_t radianceWidth,
-                                    uint32_t radianceHeight);
         /**
          * @brief シーンの指定に合わせて、静的HDR環境と一様な環境を入れ替える
          *
@@ -455,10 +482,20 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_LightingPipeline;
         RHI::ShaderPtr m_LightingVertexShader;
         RHI::ShaderPtr m_LightingFragmentShader;
+        bool m_bLightingShaderReloadPending = false;
         RHI::ShaderPtr m_RTGIComputeShader;
         RHI::PipelinePtr m_RTGIComputePipeline;
         /** @brief RTGI の記述子セットの共有のレイアウト（セットは Execute ごとに借りる） */
         RHI::DescriptorSetLayoutPtr m_RTGIComputeDescriptorSetLayout;
+        RHI::ShaderPtr m_RTGIAlphaComputeShader;
+        RHI::PipelinePtr m_RTGIAlphaComputePipeline;
+        RHI::DescriptorSetLayoutPtr m_RTGIAlphaComputeDescriptorSetLayout;
+        RHI::DescriptorSetDesc m_RTGIAlphaComputeDescriptorSetDesc;
+        bool m_bRTGIAlphaUpdateAfterBind = false;
+        bool m_bRTGIAlphaClipUnavailable = false;
+        RHI::TexturePtr m_RTGIAlphaWhiteTexture;
+        RHI::SamplerPtr m_RTGIAlphaMaterialSampler;
+        bool m_bRTGIAlphaTextureOverflowReported = false;
         RHI::ShaderPtr m_RTGIDenoiserShader;
         RHI::PipelinePtr m_RTGIDenoiserPipeline;
         RHI::DescriptorSetLayoutPtr m_RTGIDenoiserDescriptorSetLayout;
@@ -471,6 +508,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::BufferPtr> m_RTGIGeometryBuffers;
         /** @brief RTGIのinstanceの表。フレームをまたいで持ち、行ごとに比べて変わった行だけ書き換える */
         Container::VariableArray<RTGIInstanceData> m_RTGIInstances;
+        bool m_bRTGIInstancesUseAlphaClip = false;
         /**
          * @brief m_RTGIInstances の今の中身がGPUの置き場に届いたと確かめられたか
          *
@@ -585,11 +623,6 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_DiffuseIrradianceTexture;
         float m_AverageIrradiance[3] = {}; ///< 対応する拡散照度の資源の全球の平均照度（強度を掛ける前）
         RHI::TexturePtr m_PrefilteredSpecularTexture;
-        RHI::TexturePtr m_SkyAtmosphereDiffuseIrradianceTexture;
-        float m_SkyAtmosphereAverageIrradiance[3] = {}; ///< 対応する拡散照度の資源の全球の平均照度（強度を掛ける前）
-        RHI::TexturePtr m_SkyAtmospherePrefilteredSpecularTexture;
-        /** @brief 地表から見た空の環境（視線方向の透過率込み）。RTGI・DDGIの不交差へ公開する。 */
-        RHI::TexturePtr m_SkyAtmosphereEnvironmentTexture;
         RHI::TexturePtr m_ValidationRaw250EnvironmentTexture;
         RHI::TexturePtr m_ValidationRaw250DiffuseIrradianceTexture;
         float m_ValidationRaw250AverageIrradiance[3] = {}; ///< 対応する拡散照度の資源の全球の平均照度（強度を掛ける前）
@@ -606,6 +639,7 @@ namespace NorvesLib::Core::Rendering
         RHI::TexturePtr m_FramePointShadowCubeTexture;
         RHI::TexturePtr m_DefaultDDGIIrradianceAtlas;
         RHI::TexturePtr m_DefaultDDGIDistanceAtlas;
+        RHI::TexturePtr m_DefaultRTGITerrainSplatArray; // RTGI のスプラットを使わないときに束ねる 2 層の配列（1×1・0）
         RHI::SamplerPtr m_IBLSampler;         ///< 環境放射輝度用サンプラー
         RHI::SamplerPtr m_DiffuseIrradianceSampler;
         RHI::SamplerPtr m_PrefilteredSpecularSampler;
@@ -613,13 +647,6 @@ namespace NorvesLib::Core::Rendering
         RHI::SamplerPtr m_DDGISampler;
         uint32_t m_EnvironmentMipLevels = 1;  ///< 環境マップのミップレベル数
         bool m_bIBLAvailable = false;         ///< IBLリソースが利用可能か
-        SkyAtmosphereParameters m_SkyAtmosphereIblParameters;
-        uint32_t m_SkyAtmosphereIblRadianceWidth = 0;
-        uint32_t m_SkyAtmosphereIblRadianceHeight = 0;
-        bool m_bSkyAtmosphereIblCacheValid = false;
-        // 最後に空由来の IBL を作った空の model。太陽だけが動いたときは、太陽に依らない表をここから写す。
-        Container::TUniquePtr<SkyAtmosphereModel> m_SkyAtmosphereIblModel;
-        bool m_bSkyAtmosphereIblAvailable = false;
         // 静的HDR環境の一様な差し替え（SceneProxy::bStaticEnvironmentUniform）。差し替えている間は、読み込んだ静的HDRの
         // 3 枚を退避し、一様な放射輝度から作った 3 枚を m_EnvironmentTexture などの位置に置く（選ぶ側の式は変えない）
         RHI::TexturePtr m_LoadedEnvironmentTexture;

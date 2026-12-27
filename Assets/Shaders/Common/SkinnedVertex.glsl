@@ -31,6 +31,9 @@ struct SkinnedVertex
 {
     vec3 position;
     vec3 normal;
+#ifdef GBUFFER_VERTEX_EXTRA
+    vec3 tangent;
+#endif
 };
 
 SkinnedVertex SkinVertex()
@@ -47,6 +50,9 @@ SkinnedVertex SkinVertex()
     SkinnedVertex result;
     result.position = vec3(0.0);
     result.normal = vec3(0.0);
+#ifdef GBUFFER_VERTEX_EXTRA
+    result.tangent = vec3(0.0);
+#endif
     float totalWeight = 0.0;
     uint boneCount = uint(skinning.paletteMatrices.length()) / 2u;
     for (uint influenceIndex = 0u; influenceIndex < 4u; ++influenceIndex)
@@ -61,6 +67,10 @@ SkinnedVertex SkinVertex()
         mat4 normalMatrix = skinning.paletteMatrices[boneIndex * 2u + 1u];
         result.position += (positionMatrix * vec4(inPosition, 1.0)).xyz * weight;
         result.normal += (mat3(normalMatrix) * inNormal) * weight;
+#ifdef GBUFFER_VERTEX_EXTRA
+        // 接線は位置の行列から平行移動を除いて変換する。
+        result.tangent += (mat3(positionMatrix) * inTangent.xyz) * weight;
+#endif
         totalWeight += weight;
     }
 
@@ -68,11 +78,17 @@ SkinnedVertex SkinVertex()
     {
         result.position = inPosition;
         result.normal = inNormal;
+#ifdef GBUFFER_VERTEX_EXTRA
+        result.tangent = inTangent.xyz;
+#endif
         return result;
     }
 
     result.position /= totalWeight;
     result.normal /= totalWeight;
+#ifdef GBUFFER_VERTEX_EXTRA
+    result.tangent /= totalWeight;
+#endif
     if (dot(result.normal, result.normal) > 0.000001)
     {
         result.normal = normalize(result.normal);

@@ -1,10 +1,12 @@
 ﻿#include "Rendering/GrassGenerateReference.h"
 
 #include "Rendering/MegaGeometryPass.h"
+#include "Rendering/Terrain/TerrainHeightField.h"
 #include "Math/MatrixUtils.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 // 判定の手前で積と和を融合させない。シェーダー側も対応する式へ precise を付ける。
 #if defined(_MSC_VER)
@@ -186,6 +188,50 @@ namespace NorvesLib::Core::Rendering
             speciesId = ReadPixel(pixels, nearestX, nearestZ, resolution)[3] & 63u;
         }
 
+        float SampleLayerB(const uint8_t* pixels, uint32_t resolution, float invPixelWidth,
+                           float localX, float localZ)
+        {
+            if (pixels == nullptr || resolution == 0)
+            {
+                return 0.0f;
+            }
+            const float u = localX * invPixelWidth - 0.5f;
+            const float v = localZ * invPixelWidth - 0.5f;
+            const int32_t i = static_cast<int32_t>(std::floor(u));
+            const int32_t j = static_cast<int32_t>(std::floor(v));
+            const float fractionX = u - static_cast<float>(i);
+            const float fractionZ = v - static_cast<float>(j);
+            const uint8_t* p00 = ReadPixel(pixels, i, j, resolution);
+            const uint8_t* p10 = ReadPixel(pixels, i + 1, j, resolution);
+            const uint8_t* p01 = ReadPixel(pixels, i, j + 1, resolution);
+            const uint8_t* p11 = ReadPixel(pixels, i + 1, j + 1, resolution);
+            const float row0 = GrassLerp(static_cast<float>(p00[3]), static_cast<float>(p10[3]), fractionX);
+            const float row1 = GrassLerp(static_cast<float>(p01[3]), static_cast<float>(p11[3]), fractionX);
+            return GrassLerp(row0, row1, fractionZ) * kGrassInv255;
+        }
+
+        float SampleDrynessReferenceLayer(const float* values, uint32_t resolution, float u, float v)
+        {
+            if (values == nullptr || resolution == 0)
+            {
+                return 0.0f;
+            }
+            // 正規化座標の画素中心と ClampToEdge を、明示的な四点補間で再現する。
+            const float texelX = u * static_cast<float>(resolution) - 0.5f;
+            const float texelZ = v * static_cast<float>(resolution) - 0.5f;
+            const int32_t i = static_cast<int32_t>(std::floor(texelX));
+            const int32_t j = static_cast<int32_t>(std::floor(texelZ));
+            const float fractionX = texelX - static_cast<float>(i);
+            const float fractionZ = texelZ - static_cast<float>(j);
+            const size_t x0 = static_cast<size_t>(ClampPixel(i, resolution));
+            const size_t x1 = static_cast<size_t>(ClampPixel(i + 1, resolution));
+            const size_t z0 = static_cast<size_t>(ClampPixel(j, resolution));
+            const size_t z1 = static_cast<size_t>(ClampPixel(j + 1, resolution));
+            const float row0 = GrassLerp(values[z0 * resolution + x0], values[z0 * resolution + x1], fractionX);
+            const float row1 = GrassLerp(values[z1 * resolution + x0], values[z1 * resolution + x1], fractionX);
+            return GrassLerp(row0, row1, fractionZ);
+        }
+
         float ComputeKeepFraction(float distanceSquared, const GrassGenerateConstants& constants)
         {
             if (distanceSquared > constants.BandMaxDistanceSquared[2] || distanceSquared > constants.KeepDistanceSquared[3])
@@ -219,6 +265,182 @@ namespace NorvesLib::Core::Rendering
             return 1.0f - smooth;
         }
     } // namespace
+
+    const Terrain::TerrainHeightField* GetGrassGroundHeightField(const Terrain::TerrainHeightField* heightFieldOrNull,
+        const GrassGenerateSettings& settings)
+    {
+        if (heightFieldOrNull == nullptr || !heightFieldOrNull->IsGrid())
+        {
+            return nullptr;
+        }
+
+        const Terrain::TerrainGridLayout grid = heightFieldOrNull->GetGridLayout();
+        if (grid.Columns < 2u || grid.Rows < 2u || !std::isfinite(grid.Spacing) || grid.Spacing <= 0.0)
+        {
+            return nullptr;
+        }
+        const double maxVertices = std::ceil(settings.TileSizeMeters / grid.Spacing) + 2.0;
+        return maxVertices <= kGrassMaxTileHeightAxis ? heightFieldOrNull : nullptr;
+    }
+
+    bool ComputeGrassTileHeightWindow(const Terrain::TerrainHeightField& heightField, float originX, float originZ,
+        float tileSize, GrassTileHeightWindow& outWindow)
+    {
+        const Terrain::TerrainGridLayout grid = heightField.GetGridLayout();
+        const double u0 = (static_cast<double>(originX) - grid.FirstX) / grid.Spacing;
+        const double u1 = (static_cast<double>(originX) + tileSize - grid.FirstX) / grid.Spacing;
+        const double v0 = (static_cast<double>(originZ) - grid.FirstZ) / grid.Spacing;
+        const double v1 = (static_cast<double>(originZ) + tileSize - grid.FirstZ) / grid.Spacing;
+        const uint32_t lastColumn = grid.Columns - 1u;
+        const uint32_t lastRow = grid.Rows - 1u;
+        if (u1 < 0.0 || u0 > lastColumn || v1 < 0.0 || v0 > lastRow)
+        {
+            return false;
+        }
+
+        const uint32_t c0 = static_cast<uint32_t>(std::clamp(std::floor(u0), 0.0, static_cast<double>(lastColumn - 1u)));
+        const uint32_t c1 = static_cast<uint32_t>(std::clamp(std::ceil(u1), static_cast<double>(c0 + 1u),
+                                                           static_cast<double>(lastColumn)));
+        const uint32_t r0 = static_cast<uint32_t>(std::clamp(std::floor(v0), 0.0, static_cast<double>(lastRow - 1u)));
+        const uint32_t r1 = static_cast<uint32_t>(std::clamp(std::ceil(v1), static_cast<double>(r0 + 1u),
+                                                           static_cast<double>(lastRow)));
+        const uint32_t columns = c1 - c0 + 1u;
+        const uint32_t rows = r1 - r0 + 1u;
+        if (columns > kGrassMaxTileHeightAxis || rows > kGrassMaxTileHeightAxis)
+        {
+            return false;
+        }
+
+        float minHeight = std::numeric_limits<float>::infinity();
+        float maxHeight = -std::numeric_limits<float>::infinity();
+        for (uint32_t row = r0; row <= r1; ++row)
+        {
+            for (uint32_t column = c0; column <= c1; ++column)
+            {
+                const float height = heightField.GetGridVertexHeight(column, row);
+                minHeight = std::min(minHeight, height);
+                maxHeight = std::max(maxHeight, height);
+            }
+        }
+        outWindow = {c0, r0, columns, rows, minHeight, maxHeight};
+        return true;
+    }
+
+    void AppendGrassTileHeights(const Terrain::TerrainHeightField& heightField, GrassTileInfo* tiles,
+        uint32_t tileCount, Container::VariableArray<float>& outHeights)
+    {
+        for (uint32_t tileIndex = 0; tileIndex < tileCount; ++tileIndex)
+        {
+            GrassTileInfo& tile = tiles[tileIndex];
+            if ((tile.Flags & kGrassTileFlagHeightField) == 0u)
+            {
+                continue;
+            }
+
+            tile.HeightOffset = static_cast<uint32_t>(outHeights.size());
+            const uint32_t columns = tile.HeightSize & 0xFFFFu;
+            const uint32_t rows = tile.HeightSize >> 16u;
+            for (uint32_t row = 0; row < rows; ++row)
+            {
+                for (uint32_t column = 0; column < columns; ++column)
+                {
+                    outHeights.push_back(heightField.GetGridVertexHeight(
+                        tile.HeightFirstColumn + column, tile.HeightFirstRow + row));
+                }
+            }
+        }
+    }
+
+    void SetGrassHeightGrid(GrassGenerateConstants& constants, const Terrain::TerrainHeightField* heightFieldOrNull)
+    {
+        if (heightFieldOrNull == nullptr)
+        {
+            std::fill_n(constants.HeightGrid, 4, 0.0f);
+            return;
+        }
+
+        const Terrain::TerrainGridLayout grid = heightFieldOrNull->GetGridLayout();
+        constants.HeightGrid[0] = static_cast<float>(grid.FirstX);
+        constants.HeightGrid[1] = static_cast<float>(grid.FirstZ);
+        constants.HeightGrid[2] = static_cast<float>(grid.Spacing);
+        constants.HeightGrid[3] = static_cast<float>(1.0 / grid.Spacing);
+    }
+
+    bool SampleGrassTileHeight(const GrassGenerateConstants& constants, const GrassTileInfo& tile,
+        const float* heights, float x, float z, float& outHeight)
+    {
+        const float windowX = constants.HeightGrid[0] + static_cast<float>(tile.HeightFirstColumn) * constants.HeightGrid[2];
+        const float windowZ = constants.HeightGrid[1] + static_cast<float>(tile.HeightFirstRow) * constants.HeightGrid[2];
+        const float u = (x - windowX) * constants.HeightGrid[3];
+        const float v = (z - windowZ) * constants.HeightGrid[3];
+        const uint32_t columns = tile.HeightSize & 0xFFFFu;
+        const uint32_t rows = tile.HeightSize >> 16u;
+        if (!(u >= 0.0f) || !(v >= 0.0f) || u > static_cast<float>(columns - 1u) || v > static_cast<float>(rows - 1u))
+        {
+            return false;
+        }
+
+        const uint32_t ci = std::min(static_cast<uint32_t>(std::floor(u)), columns - 2u);
+        const uint32_t ri = std::min(static_cast<uint32_t>(std::floor(v)), rows - 2u);
+        const float fu = u - static_cast<float>(ci);
+        const float fv = v - static_cast<float>(ri);
+        const uint32_t base = tile.HeightOffset + ri * columns + ci;
+        const float h00 = heights[base];
+        const float h10 = heights[base + 1u];
+        const float h01 = heights[base + columns];
+        const float h11 = heights[base + columns + 1u];
+        const bool bMain = ((tile.HeightFirstColumn + ci + tile.HeightFirstRow + ri) & 1u) == 0u;
+        if (bMain)
+        {
+            outHeight = fu >= fv
+                ? ((1.0f - fu) * h00 + (fu - fv) * h10) + fv * h11
+                : ((1.0f - fv) * h00 + (fv - fu) * h01) + fu * h11;
+        }
+        else
+        {
+            outHeight = fu + fv <= 1.0f
+                ? (((1.0f - fu) - fv) * h00 + fu * h10) + fv * h01
+                : (((fu + fv) - 1.0f) * h11 + (1.0f - fv) * h10) + (1.0f - fu) * h01;
+        }
+        return true;
+    }
+
+    float SampleGrassDrynessLayersReference(const GrassDrynessReferenceLayers& layers,
+        const WorldFieldDrynessSampleConstants& constants, float x, float z, bool bFarOnly)
+    {
+        if (constants.bEnabled == 0)
+        {
+            return 0.0f;
+        }
+
+        const float farU = (x - constants.FarOriginXZ[0]) * constants.FarInvExtent;
+        const float farV = (z - constants.FarOriginXZ[1]) * constants.FarInvExtent;
+        float farValue = 0.0f;
+        if (constants.FarInvExtent > 0.0f && farU >= 0.0f && farV >= 0.0f &&
+            farU < 1.0f && farV < 1.0f)
+        {
+            farValue = SampleDrynessReferenceLayer(layers.FarValues, layers.Resolution, farU, farV);
+        }
+        if (bFarOnly)
+        {
+            return farValue;
+        }
+
+        const float nearU = (x - constants.NearOriginXZ[0]) * constants.NearInvExtent;
+        const float nearV = (z - constants.NearOriginXZ[1]) * constants.NearInvExtent;
+        if (constants.NearInvExtent <= 0.0f || nearU < 0.0f || nearV < 0.0f ||
+            nearU >= 1.0f || nearV >= 1.0f)
+        {
+            return farValue;
+        }
+
+        const float nearValue = SampleDrynessReferenceLayer(layers.NearValues, layers.Resolution, nearU, nearV);
+        const float edgeMeters = std::min(std::min(nearU, 1.0f - nearU), std::min(nearV, 1.0f - nearV)) /
+            constants.NearInvExtent;
+        const float weight = constants.NearBlendMeters > 0.0f ?
+            GrassSaturate(edgeMeters / constants.NearBlendMeters) : 1.0f;
+        return GrassLerp(farValue, nearValue, weight);
+    }
 
     GrassGenerateConstants BuildGrassGenerateConstants(const GrassGenerateSettings& settings,
         const Math::Vector3& cameraPos, const Math::Vector4 frustumPlanes[6], uint32_t layerARes,
@@ -277,6 +499,11 @@ namespace NorvesLib::Core::Rendering
         constants.SamplingAndFacing[3] = 1.0f / (fadeEnd - fadeStart);
         constants.BladeQuantMaxMeters[0] = settings.HeightQuantMaxMeters;
         constants.BladeQuantMaxMeters[1] = settings.WidthQuantMaxMeters;
+        constants.DrynessParams[0] = constants.BandMaxDistanceSquared[0];
+        const float drynessDistanceSpan = constants.BandMaxDistanceSquared[1] - constants.BandMaxDistanceSquared[0];
+        constants.DrynessParams[1] = drynessDistanceSpan > 0.0f ? 1.0f / drynessDistanceSpan : 0.0f;
+        constants.DrynessParams[2] = static_cast<float>(layerBRes) / chunkSize;
+        // Dryness は初期値の 0 のまま返し、GPU のフィールドを束縛するときに呼び出し側が設定する。
 
         float shaderMatrix[16];
         Math::MatrixUtils::TransposeToShaderData(hizOrNull != nullptr ? hizOrNull->ViewProjection :
@@ -308,7 +535,8 @@ namespace NorvesLib::Core::Rendering
 
     GrassGenerateCounts RunGrassGenerateReference(const GrassFieldRenderData& field,
         const GrassGenerateConstants& constants, const GrassTileInfo* tiles, uint32_t tileCount,
-        Container::VariableArray<GrassBladeRecord>* outRecords)
+        Container::VariableArray<GrassBladeRecord>* outRecords, const GrassDrynessReferenceLayers* drynessLayers,
+        const float* tileHeights, size_t tileHeightCount)
     {
         assert((constants.Flags[0] & kGrassGenerateFlagHiZ) == 0);
         GrassGenerateCounts counts;
@@ -318,7 +546,9 @@ namespace NorvesLib::Core::Rendering
         }
         const float chunkSize = constants.TileChunkFadeFacing[1];
         const uint32_t resolution = constants.LayerResolutions[0];
-        assert(resolution == field.LayerAResolution && chunkSize == field.ChunkSizeMeters);
+        assert(resolution == field.LayerAResolution && constants.LayerResolutions[1] == field.LayerBResolution &&
+               chunkSize == field.ChunkSizeMeters);
+        const uint32_t layerBResolution = field.LayerBResolution;
         const float invPixelWidth = constants.SamplingAndFacing[0];
         const float baseCellArea = constants.SamplingAndFacing[1];
 
@@ -333,6 +563,20 @@ namespace NorvesLib::Core::Rendering
             const float spacing = constants.BandSpacingMeters[band];
             const uint32_t n = constants.BandCellsPerAxis[band];
             counts.Candidates += static_cast<uint64_t>(n) * n;
+            const bool bUseHeightField = (tile.Flags & kGrassTileFlagHeightField) != 0u;
+            if (bUseHeightField)
+            {
+                const uint32_t columns = tile.HeightSize & 0xFFFFu;
+                const uint32_t rows = tile.HeightSize >> 16u;
+                const size_t heightOffset = tile.HeightOffset;
+                const size_t heightCount = static_cast<size_t>(columns) * rows;
+                if (tileHeights == nullptr || columns < 2u || rows < 2u ||
+                    columns > kGrassMaxTileHeightAxis || rows > kGrassMaxTileHeightAxis ||
+                    heightOffset > tileHeightCount || heightCount > tileHeightCount - heightOffset)
+                {
+                    continue;
+                }
+            }
             const int32_t cx = GrassFloorDiv(tile.TileX, constants.TilesPerChunk[0]);
             const int32_t cz = GrassFloorDiv(tile.TileZ, constants.TilesPerChunk[0]);
             const GrassFieldChunkRenderData* pChunk = FindChunk(field, cx, cz);
@@ -347,6 +591,10 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             const uint8_t* pixels = field.LayerAPixels.data() + pChunk->LayerAByteOffset;
+            const uint64_t layerBPixelEnd = static_cast<uint64_t>(pChunk->LayerBByteOffset) +
+                static_cast<uint64_t>(layerBResolution) * layerBResolution * 4;
+            const uint8_t* layerBPixels = layerBResolution != 0 && layerBPixelEnd <= field.LayerBPixels.size() ?
+                field.LayerBPixels.data() + pChunk->LayerBByteOffset : nullptr;
             const float chunkOriginX = static_cast<float>(cx) * chunkSize;
             const float chunkOriginZ = static_cast<float>(cz) * chunkSize;
             for (uint32_t j = 0; j < n; ++j)
@@ -361,7 +609,11 @@ namespace NorvesLib::Core::Rendering
                     const float jz = GrassHashToUnit(GrassHash(gx, gz, saltBase + kGrassHashSaltJitterZ));
                     const float x = tile.OriginX + (static_cast<float>(i) + jx) * spacing;
                     const float z = tile.OriginZ + (static_cast<float>(j) + jz) * spacing;
-                    const float y = tile.GroundY;
+                    float y = tile.GroundY;
+                    if (bUseHeightField && !SampleGrassTileHeight(constants, tile, tileHeights, x, z, y))
+                    {
+                        continue;
+                    }
 
                     // 手順 2。シェーダーは precise を付け、積和を融合させず左から足す。
                     const float dx = x - constants.CameraPosition[0];
@@ -380,18 +632,31 @@ namespace NorvesLib::Core::Rendering
                     float green;
                     uint32_t speciesId;
                     // GLSL へ写すため差と積も float で行う。画素の中心と番地は GrassField と同じ。
-                    SampleLayerA(pixels, resolution, invPixelWidth, x - chunkOriginX, z - chunkOriginZ,
-                                 red, green, speciesId);
+                    const float localX = x - chunkOriginX;
+                    const float localZ = z - chunkOriginZ;
+                    SampleLayerA(pixels, resolution, invPixelWidth, localX, localZ, red, green, speciesId);
                     if (speciesId >= field.Species.size())
                     {
                         speciesId = 0;
                     }
                     const GrassSpeciesGpuData& species = field.Species[speciesId];
+                    const float baseDryness = SampleLayerB(layerBPixels, layerBResolution, constants.DrynessParams[2],
+                                                           localX, localZ);
+                    const float fieldDryness = drynessLayers != nullptr && constants.Dryness.bEnabled != 0 ?
+                        SampleGrassDrynessLayersReference(*drynessLayers, constants.Dryness, x, z, band == 2u) : 0.0f;
+                    const float dryness = GrassEffectiveDryness(fieldDryness, baseDryness);
+                    const float farWeight = GrassDrynessFarWeight(distanceSquared, constants);
                     const float speciesDensity = species.BladesPerSquareMeter * baseCellArea;
                     const float densityScale = speciesDensity < 1.0f ? speciesDensity : 1.0f;
-                    const float density = (red * kGrassInv255) * densityScale;
+                    float density = (red * kGrassInv255) * densityScale;
                     const float heightScale = green * kGrassInv255;
                     const float hash2 = GrassHashToUnit(GrassHash(gx, gz, saltBase + kGrassHashSaltKeep));
+                    float colorAmount = 0.0f;
+                    if (dryness > 0.0f)
+                    {
+                        density *= GrassLerp(1.0f, species.DrynessScales[0], dryness);
+                        colorAmount = dryness * GrassLerp(species.DryColor[3], species.DrynessScales[3], farWeight);
+                    }
                     // 手順 4。厳密な > の比較を保つ。シェーダーは precise を付ける。
                     const float keepProbability = density * keepBand;
                     if (!(keepProbability > hash2))
@@ -400,7 +665,12 @@ namespace NorvesLib::Core::Rendering
                     }
 
                     const float heightRandom = GrassHashToUnit(GrassHash(gx, gz, saltBase + kGrassHashSaltHeight));
-                    const float height = Lerp(species.HeightMinMeters, species.HeightMaxMeters, heightRandom) * heightScale;
+                    float height = Lerp(species.HeightMinMeters, species.HeightMaxMeters, heightRandom) * heightScale;
+                    if (dryness > 0.0f)
+                    {
+                        height *= GrassLerp(1.0f, species.DrynessScales[1], dryness) *
+                            (1.0f - (species.DrynessFar[0] * farWeight) * dryness);
+                    }
                     if (height <= 0.0f)
                     {
                         continue;
@@ -480,6 +750,7 @@ namespace NorvesLib::Core::Rendering
                         }
                         record.Packed = PackGrassBlade(recordHeight, width, speciesId, fade,
                             constants.BladeQuantMaxMeters[0], constants.BladeQuantMaxMeters[1]);
+                        record.DrynessPacked = dryness > 0.0f ? PackGrassDryness(dryness, colorAmount) : 0u;
                         outRecords->push_back(record);
                     }
                 }

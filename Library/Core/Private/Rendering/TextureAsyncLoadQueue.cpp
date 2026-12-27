@@ -232,6 +232,32 @@ namespace NorvesLib::Core::Rendering
         return {request->RequestId, true};
     }
 
+    void TextureAsyncLoadQueue::DetachPending(const Container::String &cacheKey)
+    {
+        auto state = m_State;
+        if (!state)
+        {
+            return;
+        }
+
+        // タスクが結果を書き終えてからコールバックを呼べるよう、完了待ちの列には要求を残す。
+        Thread::ScopedLock lock(state->AsyncLoadMutex);
+        state->PendingTextureLoadsByPath.erase(cacheKey);
+    }
+
+    bool TextureAsyncLoadQueue::IsRegistered(const RequestPtr &request) const
+    {
+        auto state = m_State;
+        if (!state || !request)
+        {
+            return false;
+        }
+
+        Thread::ScopedLock lock(state->AsyncLoadMutex);
+        const auto it = state->PendingTextureLoadsByPath.find(request->CacheKey);
+        return it != state->PendingTextureLoadsByPath.end() && it->second == request;
+    }
+
     TextureAsyncLoadQueue::CompletedBatch TextureAsyncLoadQueue::DetachCompletedRequests()
     {
         CompletedBatch batch;

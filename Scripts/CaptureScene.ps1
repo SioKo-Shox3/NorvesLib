@@ -9,7 +9,7 @@
 #
 # -Views を省くと、そのシーンの全視点を撮る。既定の視点を default.png に、残りの視点を <名前>.png に撮る（既定の視点の実際の
 # 名前は metrics.json の scene_view に入る）。-Views を与えると、その視点だけを撮る（視点の名前は Game/Scenes/SceneCatalog.h のシーンの定義）。
-# 決定的な撮影で -Views を省いたとき・2 つ以上の視点を与えたときは、Game を 1 回だけ起動し、--capture-views でシーンの組み立てを
+# -InputReplay を使わない決定的な撮影で -Views を省いたとき・2 つ以上の視点を与えたときは、Game を 1 回だけ起動し、--capture-views でシーンの組み立てを
 # 1 回で済ませて視点を順に撮る（視点ごとにカメラを置き直し、ストリーミングが追いつくのを待ってから、決定的な撮影のエポックを
 # 始め直して撮る。Game/Debug/MultiViewCapture.h）。その起動のログ・検証レイヤーのログは views.Game.log・views.Validation.log で、
 # シーンの報告は視点ごとの <視点>.SceneReport.txt へ写す。実行中に視点を置き直せないシーン（Game が報告に capture_views=unsupported を
@@ -18,9 +18,17 @@
 # -LaunchPerView を付けると、2 つ以上の視点でも視点ごとに起動する（前の視点のジオメトリのページの常駐を持ち越さない。
 # 荒野の --wasteland-finest-lod のように、視点を続けて撮ると常駐が置き場の上限に当たって追い出しと読み直しが続く撮影に使う）。
 # どちらで撮ったかは metrics.json の capture_mode（multi_view・per_view）と、視点ごとの capture_run（起動の名前）に入る。
+# -InputReplay <file> で入力を再生するときは、-Views を省いても視点ごとに Game を起動する。
+# Release では使えない。atmosphere-dump、cloud-dump、-GameArgs の capture-views、撮影の段取りを含むカメラの台本と併用すると、Game の起動前に失敗する。
+# 起動ごとにログを確認し、INPUT_SESSION_START replay=1 が無ければ撮影を失敗とする。
+# -CaptureFrames 120,300 を併せると、読み込みが落ち着いてから 120、300 枚目の描画を <視点>-f120.png、<視点>-f300.png に保存する。
+# powershell -File で呼ぶときも -CaptureFrames 120,300 と指定できる。
 # -Width と -Height は両方を与えると --window-size=<幅>x<高さ> で窓とバックバッファの大きさを替える。
 # -GameArgs は Game へ足す引数を、先頭の -- を除いてカンマ区切りで与える（例: -GameArgs night,sun-elevation=10）。
 #   値にカンマを含む引数（startup-camera=0,5,2.5）は、カンマの次が英字で始まらない限り分けない。
+# -Rains・-Wetnesses・-CloudCovers は 0〜1 の値を並べ、直積の組ごとに OutDir の別フォルダへ撮る。
+# -Wind は方位（0〜360 度）、速さ（0〜100 m/s）、突風（0〜1）を順に与え、すべての組に適用する。
+# 気象はシーン準備後に有効になり、GR50・GR53 が入るまでは空の曇り度のほかは見た目が変わらない。
 # -RequireAssets を付けると、資産の欠けを失敗にする。付けないときは欠けを metrics.json の missing_assets に数えて警告として出す。
 #   欠けの検出は2つ。シーンの定義の必要な資産は Game が --scene-report で書く報告（<視点>.SceneReport.txt）から読むので、
 #   ログを書かない Release でも検査できる。各シーンが読み込み失敗で出す印（COOKED_MODEL_MISSING・MEGA_BANANAS_ASSET_MISSING など）は
@@ -98,6 +106,7 @@ param(
     [string[]]$Views = @(),
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo')]
     [string]$Configuration = 'Debug',
+    [Alias('W', 'Wi')]
     [ValidateRange(0, 7680)]
     [int]$Width = 0,
     [ValidateRange(0, 4320)]
@@ -136,12 +145,227 @@ param(
     [ValidateRange(0.0, 255.0)]
     [double]$CompareMeanLuminanceLimit = 0.1,
     [ValidateRange(0.0, 100.0)]
-    [double]$ComparePsnrLimit = 45.0
+    [double]$ComparePsnrLimit = 45.0,
+    [string[]]$Rains = @(),
+    [string[]]$Wetnesses = @(),
+    [string[]]$CloudCovers = @(),
+    [string[]]$Wind = @(),
+    [ValidateNotNullOrEmpty()]
+    [string]$InputReplay,
+    [string[]]$CaptureFrames = @()
 )
 
 $ErrorActionPreference = 'Stop'
 $invariant = [System.Globalization.CultureInfo]::InvariantCulture
 
+# カンマ区切りの文字列や配列を、範囲を確かめて数値の配列にする。
+function ConvertTo-NumberList([string[]]$Values, [double]$Minimum, [double]$Maximum, [string]$Name)
+{
+    $numbers = @()
+    foreach ($item in ($Values -join ',').Split(',', [StringSplitOptions]::RemoveEmptyEntries))
+    {
+        $number = 0.0
+        if (-not [double]::TryParse($item.Trim(), [Globalization.NumberStyles]::Float, $invariant, [ref]$number) -or
+            [double]::IsNaN($number) -or [double]::IsInfinity($number) -or
+            $number -lt $Minimum -or $number -gt $Maximum)
+        {
+            throw "CAPTURE_SCENE result=fail reason=invalid_$Name value=$item（$Minimum〜$Maximum）"
+        }
+        $numbers += $number
+    }
+    return ,$numbers
+}
+
+try
+{
+    $rainList = ConvertTo-NumberList $Rains 0.0 1.0 'rain'
+    $wetnessList = ConvertTo-NumberList $Wetnesses 0.0 1.0 'wetness'
+    $cloudCoverList = ConvertTo-NumberList $CloudCovers 0.0 1.0 'cloud_cover'
+}
+catch
+{
+    Write-Output $_.Exception.Message
+    exit 1
+}
+$windArgument = $null
+if ($PSBoundParameters.ContainsKey('Wind'))
+{
+    $windInput = $Wind -join ','
+    $windParts = @($windInput.Split(','))
+    $parsedWind = @()
+    $windMaximums = @(360.0, 100.0, 1.0)
+    if ($windParts.Count -eq 3)
+    {
+        for ($windIndex = 0; $windIndex -lt 3; ++$windIndex)
+        {
+            $number = 0.0
+            if (-not [double]::TryParse($windParts[$windIndex].Trim(), [Globalization.NumberStyles]::Float, $invariant, [ref]$number) -or
+                [double]::IsNaN($number) -or [double]::IsInfinity($number) -or
+                $number -lt 0.0 -or $number -gt $windMaximums[$windIndex])
+            {
+                break
+            }
+            $parsedWind += $number
+        }
+    }
+    if ($parsedWind.Count -ne 3)
+    {
+        Write-Output "CAPTURE_SCENE result=fail reason=invalid_wind value=$windInput（方位 0〜360 度、速さ 0〜100 m/s、突風 0〜1 の3つを指定する）"
+        exit 1
+    }
+    $windArgument = ($parsedWind | ForEach-Object { $_.ToString($invariant) }) -join ','
+}
+
+# 値の組ごとに独立した PowerShell で台本を呼ぶ。型定義や終了コードが他の組に影響しないようにする。
+if ($rainList.Count -gt 0 -or $wetnessList.Count -gt 0 -or $cloudCoverList.Count -gt 0)
+{
+    $rainOptions = @($null)
+    $wetnessOptions = @($null)
+    $cloudCoverOptions = @($null)
+    if ($rainList.Count -gt 0) { $rainOptions = @($rainList) }
+    if ($wetnessList.Count -gt 0) { $wetnessOptions = @($wetnessList) }
+    if ($cloudCoverList.Count -gt 0) { $cloudCoverOptions = @($cloudCoverList) }
+
+    $baseChildParameters = @{}
+    foreach ($key in $PSBoundParameters.Keys)
+    {
+        if ($key -in @('Rains', 'Wetnesses', 'CloudCovers')) { continue }
+        $parameterValue = $PSBoundParameters[$key]
+        if ($parameterValue -is [System.Management.Automation.SwitchParameter]) { $parameterValue = [bool]$parameterValue }
+        $baseChildParameters[$key] = $parameterValue
+    }
+    $childCommand = @(
+        '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)'
+        'try {'
+        '$request = [System.Management.Automation.PSSerializer]::Deserialize([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())))'
+        '$childParameters = @{}'
+        'foreach ($key in $request.Parameters.Keys) { $childParameters[$key] = $request.Parameters[$key] }'
+        '$captureScript = $request.ScriptPath'
+        '& $captureScript @childParameters'
+        'exit $LASTEXITCODE'
+        '} catch {'
+        '[Console]::Error.WriteLine($_.Exception.Message)'
+        'exit 1'
+        '}'
+    ) -join [Environment]::NewLine
+    $encodedChildCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCommand))
+    $failedCombinations = @()
+    foreach ($rain in $rainOptions)
+    {
+        foreach ($wetness in $wetnessOptions)
+        {
+            foreach ($cloudCover in $cloudCoverOptions)
+            {
+                $nameParts = @()
+                $childGameArgs = @($GameArgs)
+                if ($null -ne $rain)
+                {
+                    $value = $rain.ToString($invariant)
+                    $nameParts += "rain$value"
+                    $childGameArgs += "rain=$value"
+                }
+                if ($null -ne $wetness)
+                {
+                    $value = $wetness.ToString($invariant)
+                    $nameParts += "wet$value"
+                    $childGameArgs += "wetness=$value"
+                }
+                if ($null -ne $cloudCover)
+                {
+                    $value = $cloudCover.ToString($invariant)
+                    $nameParts += "cloud$value"
+                    $childGameArgs += "cloud-cover=$value"
+                }
+                $combinationName = $nameParts -join '-'
+                $childProcess = $null
+                try
+                {
+                    $childParameters = $baseChildParameters.Clone()
+                    $childParameters['GameArgs'] = $childGameArgs
+                    $childParameters['OutDir'] = Join-Path $OutDir $combinationName
+                    $request = [pscustomobject]@{ ScriptPath = $PSCommandPath; Parameters = $childParameters }
+                    $serializedRequest = [System.Management.Automation.PSSerializer]::Serialize($request, 10)
+                    $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($serializedRequest))
+                    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+                    $startInfo.FileName = (Get-Command powershell.exe -CommandType Application).Source
+                    $startInfo.Arguments = "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encodedChildCommand"
+                    $startInfo.WorkingDirectory = (Get-Location).ProviderPath
+                    $startInfo.UseShellExecute = $false
+                    $startInfo.CreateNoWindow = $true
+                    $startInfo.RedirectStandardInput = $true
+                    $startInfo.RedirectStandardOutput = $true
+                    $startInfo.RedirectStandardError = $true
+                    $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+                    $startInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+                    $childProcess = [System.Diagnostics.Process]::Start($startInfo)
+                    $stderrTask = $childProcess.StandardError.ReadToEndAsync()
+                    $childProcess.StandardInput.WriteLine($payload)
+                    $childProcess.StandardInput.Close()
+                    while ($null -ne ($line = $childProcess.StandardOutput.ReadLine())) { Write-Output $line }
+                    $childProcess.WaitForExit()
+                    $errorText = $stderrTask.GetAwaiter().GetResult()
+                    if ($errorText.Trim() -ne '') { Write-Output $errorText.TrimEnd() }
+                    if ($childProcess.ExitCode -ne 0)
+                    {
+                        $failedCombinations += [pscustomobject]@{ Name = $combinationName; Detail = "exit_code=$($childProcess.ExitCode)" }
+                    }
+                }
+                catch
+                {
+                    $detail = $_.Exception.Message -replace '[\r\n]+', ' '
+                    $failedCombinations += [pscustomobject]@{ Name = $combinationName; Detail = $detail }
+                }
+                finally
+                {
+                    if ($null -ne $childProcess) { $childProcess.Dispose() }
+                }
+            }
+        }
+    }
+    if ($failedCombinations.Count -gt 0)
+    {
+        foreach ($failure in $failedCombinations)
+        {
+            Write-Output "CAPTURE_SCENE result=fail reason=weather_capture_failed combination=$($failure.Name) detail=$($failure.Detail)"
+        }
+        exit 1
+    }
+    exit 0
+}
+
+$captureFrameParts = @($CaptureFrames | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+[int[]]$captureFrameList = @()
+foreach ($frameText in $captureFrameParts)
+{
+    $frameNumber = 0
+    if ($frameText -notmatch '^[0-9]+$' -or -not [int]::TryParse($frameText, [ref]$frameNumber) -or $frameNumber -lt 1)
+    {
+        Write-Output "CAPTURE_SCENE result=fail reason=invalid_capture_frames（-CaptureFrames は 1 以上の整数をカンマで区切って指定してください。$frameText）"
+        exit 1
+    }
+    $captureFrameList += $frameNumber
+}
+
+if ($captureFrameList.Count -gt 0 -and -not $InputReplay)
+{
+    Write-Output 'CAPTURE_SCENE result=fail reason=replay_required（-CaptureFrames には -InputReplay が必要です）'
+    exit 1
+}
+if ($InputReplay)
+{
+    if ($Configuration -eq 'Release')
+    {
+        Write-Output 'CAPTURE_SCENE result=fail reason=replay_without_log（Release はログが無く、入力の再生が始まったかを確かめられない。Debug か RelWithDebInfo を使う）'
+        exit 1
+    }
+    if (-not (Test-Path -LiteralPath $InputReplay -PathType Leaf))
+    {
+        Write-Output "CAPTURE_SCENE result=fail reason=replay_missing（入力記録がありません。$InputReplay）"
+        exit 1
+    }
+    $replayPath = (Resolve-Path -LiteralPath $InputReplay).ProviderPath
+    $replayHash = (Get-FileHash -LiteralPath $replayPath -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 if ($Scene -notmatch '^[a-z0-9][a-z0-9-]*$')
 {
     Write-Output "CAPTURE_SCENE result=fail reason=invalid_scene value=$Scene"
@@ -231,8 +455,8 @@ if (@($viewNames | Select-Object -Unique).Count -ne $viewNames.Count)
 $shots = New-Object System.Collections.ArrayList
 # -Views を省いたときは、撮った後の報告（views=・capture_views=）で残りの視点を足す
 $expandViews = ($viewNames.Count -eq 0)
-# 決定的な撮影で、-Views を省いたとき・2 つ以上の視点を与えたときは、1 回の起動で撮る（--capture-views）
-$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView
+# 決定的な撮影で、-Views を省いたとき・2 つ以上の視点を与えたときは、1 回の起動で撮る（--capture-views）。入力を再生するときは視点ごとに起動する
+$useMultiView = ($GpuTimingFrames -eq 0) -and ($expandViews -or $viewNames.Count -ge 2) -and -not $LaunchPerView -and $captureFrameList.Count -eq 0 -and -not $InputReplay
 if ($expandViews)
 {
     [void]$shots.Add([pscustomobject]@{ Name = 'default'; SceneView = ''; DefaultViewName = '' })
@@ -258,6 +482,7 @@ foreach ($gameArgument in $GameArgs)
         }
     }
 }
+if ($null -ne $windArgument) { $extraArguments += "--wind=$windArgument" }
 # 計測の窓から外す、末尾の撮影のフレームの直前のフレーム数
 $timingTailFrames = 2
 $pathCaptureFrames = $null
@@ -365,6 +590,23 @@ foreach ($argument in $extraArguments)
             $useMultiView = $true
         }
     }
+}
+if ($InputReplay -and ($useMultiView -or ($extraArguments -match '^--capture-views(=|$)')))
+{
+    Write-Output 'CAPTURE_SCENE result=fail reason=replay_requires_per_view（入力の再生には視点ごとの起動が必要です。atmosphere-dump、cloud-dump、-GameArgs の capture-views、撮影の段取りを含むカメラの台本とは併用できません）'
+    exit 1
+}
+
+if ($captureFrameList.Count -gt 0)
+{
+    if ($useMultiView -or $hasPathCaptureTime -or $Hdr -or $Aov)
+    {
+        Write-Output 'CAPTURE_SCENE result=fail reason=incompatible_capture（連続撮影には --capture-views が必要な指定、カメラパスの撮影時刻、HDR、AOV を併用できません）'
+        exit 1
+    }
+    # Game は重複を除いて昇順に撮る。最後の要求の結果待ち（最大 120 フレーム）を過ぎてから終了用の 1 枚を撮る。
+    $sequenceFrames = @($captureFrameList | Sort-Object -Unique)
+    $sequenceExit = [long]$sequenceFrames[-1] + 121
 }
 
 # 置く数の指定（-RequireAssets のとき、置いた数と突き合わせる）。指定が無ければ $null
@@ -1024,6 +1266,17 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
     # 1 回の起動で撮るときの --capture-png は先頭の視点の PNG（Game はそのフォルダへ全視点を <視点>.png で書く）
     $firstShotName = if ($bMultiRun) { if ($expandViews) { 'default' } else { $run.Shots[0].Name } } else { $run.Shots[0].Name }
     $pngPath = Join-Path $outRoot "$firstShotName.png"
+    if ($captureFrameList.Count -gt 0)
+    {
+        # --capture-deterministic に必要な --capture-png は一時ファイルへ向け、指定した画像だけを集計する。
+        $pngPath = Join-Path $outRoot "$([guid]::NewGuid()).png"
+        $sequencePrefix = Join-Path $outRoot "$firstShotName-f"
+        $sceneView = $run.Shots[0].SceneView
+        $run.Shots = @(foreach ($frame in $sequenceFrames)
+        {
+            [pscustomobject]@{ Name = "$firstShotName-f$frame"; SceneView = $sceneView; DefaultViewName = '' }
+        })
+    }
     $viewLogPath = Join-Path $outRoot "$($run.Label).Game.log"
     $viewValidationLogPath = Join-Path $outRoot "$($run.Label).Validation.log"
     $viewReportPath = Join-Path $outRoot "$($run.Label).SceneReport.txt"
@@ -1043,6 +1296,13 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
     $arguments = @("--scene=$Scene", "--capture-png=`"$pngPath`"", "--scene-report=`"$viewReportPath`"")
     # 検証の起動は窓を前面に出さない（使っている人の作業を遮らない）
     $arguments += '--window-background'
+    if ($InputReplay) { $arguments += "--input-replay=`"$replayPath`"" }
+    if ($captureFrameList.Count -gt 0)
+    {
+        $arguments += "--capture-sequence=`"$sequencePrefix`""
+        $arguments += "--capture-sequence-rendered-frames=$($captureFrameList -join ',')"
+        if ($GpuTimingFrames -eq 0) { $arguments += "--exit-after-rendered-frames=$sequenceExit" }
+    }
     if ($GpuTimingFrames -gt 0)
     {
         # 実時間の計測: 決定的な撮影にせず、トレースを取って決まった描画フレーム数の後に撮る
@@ -1053,6 +1313,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         {
             $exitRenderedFrames += $pathCaptureFrames + 120
         }
+        if ($captureFrameList.Count -gt 0) { $exitRenderedFrames = [Math]::Max([long]$exitRenderedFrames, $sequenceExit) }
         $arguments += "--exit-after-rendered-frames=$exitRenderedFrames"
     }
     else
@@ -1132,6 +1393,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         $failures += "$($run.Label): timeout（$runTimeoutSeconds 秒で終わらなかった）"
     }
     $runStopwatch.Stop()
+    if ($captureFrameList.Count -gt 0) { [IO.File]::Delete($pngPath) }
     Write-Output ("CAPTURE_SCENE run label={0} mode={1} seconds={2:0.0} exit_code={3}" -f $run.Label, $(if ($bMultiRun) { 'multi_view' } else { 'per_view' }), $runStopwatch.Elapsed.TotalSeconds, $exitCode)
 
     if (Test-Path -LiteralPath $gameLogPath)
@@ -1181,7 +1443,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
             {
                 $perViewExpanded = $true
                 # 先頭が既定の視点（今撮っているもの）。残りの視点を撮る起動を足す
-                $run.Shots[0].DefaultViewName = $sceneViews[0]
+                foreach ($shot in $run.Shots) { $shot.DefaultViewName = $sceneViews[0] }
                 foreach ($otherView in @($sceneViews | Select-Object -Skip 1))
                 {
                     $otherShot = [pscustomobject]@{ Name = $otherView; SceneView = $otherView; DefaultViewName = '' }
@@ -1303,6 +1565,10 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         {
             $failures += "$($run.Label): SCENE_READY（シーンの組み立ての完了）がログに無い"
         }
+        if ($InputReplay -and -not (Select-String -LiteralPath $viewLogPath -Pattern 'INPUT_SESSION_START replay=1' -SimpleMatch -Quiet))
+        {
+            $failures += "$($run.Label): 入力の再生が始まっていない（INPUT_SESSION_START replay=1 がログに無い）"
+        }
         if ($GpuTimingFrames -gt 0 -and $null -eq $sceneReadyFrame)
         {
             $failures += "$($run.Label): SCENE_READY_FRAME（SceneReady のフレーム番号）がログに無く、計測の窓を決められない"
@@ -1410,7 +1676,7 @@ for ($runIndex = 0; $runIndex -lt $runs.Count; ++$runIndex)
         $shotPngPath = Join-Path $outRoot "$($shot.Name).png"
         # 視点ごとのシーンの報告: 1 回の起動で撮った視点には、その起動の報告を写す（出力の形を視点ごとの起動と揃える）
         $shotReportPath = Join-Path $outRoot "$($shot.Name).SceneReport.txt"
-        if ($bMultiRun -and (Test-Path -LiteralPath $viewReportPath))
+        if (($bMultiRun -or $captureFrameList.Count -gt 0) -and (Test-Path -LiteralPath $viewReportPath))
         {
             Copy-Item -LiteralPath $viewReportPath -Destination $shotReportPath -Force
         }
@@ -1693,6 +1959,10 @@ $metrics = [ordered]@{
     comparison = $comparison
     views = $results
     failures = $failures
+}
+if ($InputReplay)
+{
+    $metrics['input_replay'] = [ordered]@{ path = $InputReplay; sha256 = $replayHash; frames = $captureFrameList }
 }
 $metricsPath = Join-Path $outRoot 'metrics.json'
 $metricsJson = $metrics | ConvertTo-Json -Depth 8

@@ -28,7 +28,9 @@ namespace NorvesLib::Core::Rendering
      *    フレームでは履歴を使わない。
      * 3. 現在の色と輝度で重み付けして混ぜ、結果を次のフレームの履歴に残して SceneColor へ書き戻す。
      * 履歴が無い（最初のフレーム・カメラの切り替え・寸法の変更・その Viewport を TAA 無しで描いた後）ときや、
-     * 再投影が画面の外に出た画素は現在の色だけを使う。無効（既定）のときは何もしない。
+     * 再投影が画面の外に出た画素は現在の色だけを使う。
+     * 寸法の変更だけで履歴を捨てた直後は、数フレームの間だけ履歴を混ぜる割合を抑える。
+     * 無効（既定）のときは何もしない。
      */
     class TemporalAAPass : public IViewPass, public IRenderGraphPass
     {
@@ -57,6 +59,9 @@ namespace NorvesLib::Core::Rendering
                         uint32_t height,
                         TemporalAAJitter& outJitter);
 
+        /** @brief 今のフレームのジッタの番号。切り抜きの Hash の位相に使う。 */
+        uint64_t GetFrameJitterIndex() const { return m_FrameJitterIndex; }
+
         /**
          * @brief Viewport を描く前に、その Viewport へ TAA を掛けるかを知らせる
          *
@@ -73,9 +78,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief 描画がフレームを飛ばしたときに前のカメラにする、履歴を書いたフレームのカメラ（無ければ null）。 */
         const CameraProxy* FindReprojectionCamera(uint32_t viewportId, uint64_t cameraId, uint64_t sourceCameraId,
-                                                  uint64_t frameNumber) const
+                                                  uint32_t cutSerial, uint64_t frameNumber) const
         {
-            return m_History.FindReprojectionCamera(viewportId, cameraId, sourceCameraId, frameNumber);
+            return m_History.FindReprojectionCamera(viewportId, cameraId, sourceCameraId, cutSerial, frameNumber);
         }
 
         /** @brief 履歴を書いたフレームの番号（FindReprojectionCamera が返すカメラのフレーム）。 */
@@ -87,6 +92,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief 次のフレームに使える履歴があるか。 */
         bool HasValidHistory() const { return m_History.IsValid(); }
 
+        /** @brief 指定した SceneColor の寸法と形式で履歴画像とパイプラインを再利用できるか。 */
+        bool HasResourcesFor(uint32_t width, uint32_t height, RHI::Format format) const
+        {
+            return m_CurrentWidth == width && m_CurrentHeight == height && m_CurrentFormat == format &&
+                   m_HistoryTextures[0] && m_HistoryTextures[1] &&
+                   m_ReactiveHistoryTextures[0] && m_ReactiveHistoryTextures[1] &&
+                   m_ResolvePipeline && m_CopyPipeline;
+        }
+
         /**
          * @brief 決定的な撮影のエポックで、ジッタの列を先頭へ戻して履歴を捨てる。
          *
@@ -95,6 +109,7 @@ namespace NorvesLib::Core::Rendering
         void ResetForDeterministicEpoch()
         {
             m_JitterIndex = 0u;
+            m_FrameJitterIndex = 0u;
             m_History.Invalidate();
         }
 
@@ -141,6 +156,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_HistoryWriteIndex = 0u;
         // 履歴を書いたフレームの番号・Viewport・カメラ・露出。
         TemporalAAHistoryTracker m_History;
+        // 寸法の変更後に履歴へ積んだ枚数。通常の割合で混ぜるときは 0。
+        uint32_t m_HistoryFramesAfterResize = 0u;
         // 履歴を使ったフレーム数、そのうち描画がゲームのフレームを飛ばした（velocity の基準を履歴のフレームへ
         // 付け替えた）フレーム数、履歴があったのに使わなかったフレーム数と、そのうち velocity の物体の基準が
         // 揃わなかったフレーム数（終了時にログへ出す）。
@@ -151,6 +168,7 @@ namespace NorvesLib::Core::Rendering
 
         // BeginFrame が決めたこのフレームのジッタと、それを受け取った Viewport。
         uint64_t m_JitterIndex = 0u;
+        uint64_t m_FrameJitterIndex = 0u;
         bool m_bFrameBegun = false;
         uint64_t m_FrameNumber = 0u;
         uint32_t m_FrameViewportId = 0u;

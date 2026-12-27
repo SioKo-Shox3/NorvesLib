@@ -134,11 +134,12 @@ namespace Game::Debug
         }
         m_bWaitingResult = false;
         const String path = m_OutputDirectory + TEXT("/") + m_ViewName + TEXT(".") + m_PendingTag + TEXT(".png");
-        if (!SaveCapturedFramePng(capturedFrame, path))
+        String writtenPath;
+        if (!SaveCapturedFrameImage(capturedFrame, path, &writtenPath))
         {
             LOG_ERROR_F("CAMERA_SCRIPT_CAPTURE save failed status=%u format=%u width=%u height=%u path=%s",
                         static_cast<unsigned int>(capturedFrame.Status), static_cast<unsigned int>(capturedFrame.Format),
-                        capturedFrame.Width, capturedFrame.Height, path.c_str());
+                        capturedFrame.Width, capturedFrame.Height, writtenPath.c_str());
             Fail("save_failed");
             return;
         }
@@ -153,6 +154,6 @@ namespace Game::Debug
         LOG_INFO_F("CAMERA_SCRIPT_CAPTURE saved tag=%s frame=%llu requested_engine_frame=%llu width=%u height=%u path=%s",
                    m_PendingTag.c_str(), static_cast<unsigned long long>(capturedFrame.FrameNumber),
                    static_cast<unsigned long long>(m_PendingEngineFrame), capturedFrame.Width, capturedFrame.Height,
-                   path.c_str());
+                   writtenPath.c_str());
     }
 } // namespace Game::Debug

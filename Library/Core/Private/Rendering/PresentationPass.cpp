@@ -61,12 +61,15 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // 符号化の経路はスワップチェーンの形式で決まる（sRGB の形式は機器が符号化し、UNORM はシェーダが OETF をかける）
-        RHI::PresentationEncodeParams encodeParams;
-        encodeParams.EncodePath =
-            RHI::GetPresentationEncodePath(renderPass->GetColorAttachmentFormat(0)) == RHI::PresentationEncodePath::ShaderOETF
-                ? 1u
-                : 0u;
+        // 実際に選ばれた色空間と伝達関数が、描画先の形式に対応することを確かめる。
+        const RHI::Format format = renderPass->GetColorAttachmentFormat(0);
+        if (!RHI::IsSupportedPresentationSurface(context.PresentationSurface, format))
+        {
+            NORVES_LOG_ERROR("PresentationPass", "提示面と描画先の形式が一致しません");
+            return nullptr;
+        }
+        const RHI::PresentationEncodeParams encodeParams = RHI::MakePresentationEncodeParams(
+            context.PresentationSurface, format, context.PaperWhiteNits, context.PeakNits);
 
         const RHI::DescriptorSetLayoutPtr layout =
             context.Device->GetOrCreateDescriptorSetLayout(CreatePresentationBlitDescriptorSetDesc());

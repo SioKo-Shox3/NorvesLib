@@ -1,6 +1,7 @@
 ﻿#include "Scripting/AngelScriptEngineOwner.h"
 
 #include "EngineGlobals/MemoryOverrides.h"
+#include "Logging/LogMacros.h"
 
 #include <cstdlib>
 
@@ -79,6 +80,7 @@ namespace NorvesLib::Core::Scripting
         GAngelScriptAllocatorState = {};
         GAngelScriptAllocatorState.bActive = true;
         m_Diagnostics = {};
+        m_ScriptDiagnostics.Reset();
 
         if (asSetGlobalMemoryFunctions(&AngelScriptAllocate, &AngelScriptFree) < 0)
         {
@@ -94,6 +96,20 @@ namespace NorvesLib::Core::Scripting
             if (m_Engine == nullptr)
             {
                 Shutdown();
+                return false;
+            }
+
+            // コンパイル・登録の診断（行・列・本文）を輪とログへ残すため、コールバックの登録を必須とする
+            const int messageCallbackResult =
+                m_Engine->SetMessageCallback(asFUNCTION(AngelScriptEngineOwner::OnEngineMessage), this, asCALL_CDECL);
+            if (messageCallbackResult < 0)
+            {
+                NORVES_LOG_ERROR("Scripting", "AngelScript のメッセージのコールバックを登録できません: code=%d",
+                                 messageCallbackResult);
+                if (Shutdown())
+                {
+                    m_Diagnostics.LastResult = EScriptRuntimeResult::LoadFailed;
+                }
                 return false;
             }
 
@@ -184,6 +200,105 @@ namespace NorvesLib::Core::Scripting
     const ScriptRuntimeDiagnostics& AngelScriptEngineOwner::GetDiagnostics() const
     {
         return m_Diagnostics;
+    }
+
+    const ScriptDiagnostics& AngelScriptEngineOwner::GetScriptDiagnostics() const
+    {
+        return m_ScriptDiagnostics;
+    }
+
+    void AngelScriptEngineOwner::OnEngineMessage(const asSMessageInfo* message, void* param)
+    {
+        // AngelScript の中から呼ばれるので、例外を外へ出さない
+        try
+        {
+            if (message == nullptr || param == nullptr)
+            {
+                return;
+            }
+
+            const char* section = message->section != nullptr ? message->section : "";
+            const char* text = message->message != nullptr ? message->message : "";
+            EScriptDiagnosticType type = EScriptDiagnosticType::Error;
+            const char* typeName = "error";
+            if (message->type == asMSGTYPE_WARNING)
+            {
+                type = EScriptDiagnosticType::Warning;
+                typeName = "warning";
+            }
+            else if (message->type == asMSGTYPE_INFORMATION)
+            {
+                type = EScriptDiagnosticType::Information;
+                typeName = "info";
+            }
+
+            static_cast<AngelScriptEngineOwner*>(param)->m_ScriptDiagnostics.Push(
+                section, static_cast<int32_t>(message->row), static_cast<int32_t>(message->col), type, text);
+            if (type == EScriptDiagnosticType::Information)
+            {
+                NORVES_LOG_INFO("Scripting", "SCRIPT_DIAGNOSTIC section=%s row=%d col=%d type=%s text=%s",
+                                section, message->row, message->col, typeName, text);
+            }
+            else
+            {
+                NORVES_LOG_WARNING("Scripting", "SCRIPT_DIAGNOSTIC section=%s row=%d col=%d type=%s text=%s",
+                                   section, message->row, message->col, typeName, text);
+            }
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void ScriptDiagnostics::Reset()
+    {
+        for (ScriptDiagnostic& entry : m_Entries)
+        {
+            entry = ScriptDiagnostic{};
+        }
+        m_NextIndex = 0;
+        m_Count = 0;
+        m_LatestSerial = 0;
+    }
+
+    void ScriptDiagnostics::Push(
+        const char* section, int32_t row, int32_t column, EScriptDiagnosticType type, const char* text)
+    {
+        ScriptDiagnostic& entry = m_Entries[m_NextIndex];
+        entry.Section = section != nullptr ? section : "";
+        entry.Row = row;
+        entry.Column = column;
+        entry.Type = type;
+        entry.Text = text != nullptr ? text : "";
+        entry.Serial = ++m_LatestSerial;
+        m_NextIndex = (m_NextIndex + 1) % Capacity;
+        if (m_Count < Capacity)
+        {
+            ++m_Count;
+        }
+    }
+
+    uint32_t ScriptDiagnostics::GetCount() const
+    {
+        return m_Count;
+    }
+
+    uint64_t ScriptDiagnostics::GetLatestSerial() const
+    {
+        return m_LatestSerial;
+    }
+
+    bool ScriptDiagnostics::GetFromNewest(uint32_t indexFromNewest, ScriptDiagnostic& outDiagnostic) const
+    {
+        if (indexFromNewest >= m_Count)
+        {
+            return false;
+        }
+
+        // 最新は m_NextIndex の 1 つ前。そこから indexFromNewest だけ古い方へ戻る
+        const uint32_t index = (m_NextIndex + Capacity - 1 - indexFromNewest) % Capacity;
+        outDiagnostic = m_Entries[index];
+        return true;
     }
 
     void AngelScriptEngineOwner::SetLastResult(EScriptRuntimeResult result)

@@ -121,7 +121,9 @@ namespace NorvesLib::Core::Rendering
                                               const uint32_t *indices,
                                               uint32_t indexCount,
                                               const SubMesh* subMeshes,
-                                              uint32_t subMeshCount)
+                                              uint32_t subMeshCount,
+                                              const MeshVertexExtra* extras,
+                                              uint32_t extraCount)
     {
         if (!m_Device ||
             !handle.IsValid() ||
@@ -133,6 +135,16 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        if (extraCount > 0 && (!extras || vertexSize % sizeof(Mesh3DVertex) != 0 ||
+                               extraCount != vertexSize / sizeof(Mesh3DVertex)))
+        {
+            NORVES_LOG_WARNING("MeshResources", "第 1 ストリームと拡張の頂点データが対応していません。vertexSize=%zu extraCount=%u",
+                               vertexSize, extraCount);
+            return false;
+        }
+
+        // 拡張がある場合は、すべてのバッファが揃ってから既存の登録を置き換える。
+        if (extraCount == 0)
         {
             Thread::ScopedLock lock(m_Mutex);
             m_Meshes.erase(handle.Id);
@@ -166,6 +178,18 @@ namespace NorvesLib::Core::Rendering
         indexBuffer->Update(indices, ibSize);
 
         ProceduralMeshGPUData gpuData;
+        if (extraCount > 0)
+        {
+            const size_t extraSize = extraCount * sizeof(MeshVertexExtra);
+            RHI::BufferDesc extraDesc(static_cast<uint64_t>(extraSize), kVertexBufferUsage, true, "MeshExtraVB");
+            gpuData.ExtraVertexBuffer = m_Device->CreateBuffer(extraDesc);
+            if (!gpuData.ExtraVertexBuffer)
+            {
+                NORVES_LOG_ERROR("MeshResources", "メッシュの拡張頂点バッファを作成できませんでした。");
+                return false;
+            }
+            gpuData.ExtraVertexBuffer->Update(extras, extraSize);
+        }
         gpuData.VertexBuffer = vertexBuffer;
         gpuData.IndexBuffer = indexBuffer;
         gpuData.IndexCount = indexCount;
@@ -180,12 +204,14 @@ namespace NorvesLib::Core::Rendering
             gpuData.SubMeshes[i].MaterialIndex = subMeshes[i].MaterialIndex;
         }
 
+        NORVES_LOG_INFO("MeshResources", "メッシュを登録します。handle=%llu", static_cast<unsigned long long>(handle.Id));
+
+        // 表に行を挿入した後は、ログ出力やメモリ確保など例外を出しうる処理を置かない。
+        // 拡張頂点があるときは呼び出し元が true を受け取った後だけ行を外すため、挿入後に例外が抜けると行が残る。
         {
             Thread::ScopedLock lock(m_Mutex);
-            m_Meshes[handle.Id] = std::move(gpuData);
+            m_Meshes.insert_or_assign(handle.Id, std::move(gpuData));
         }
-
-        NORVES_LOG_INFO("MeshResources", "Mesh registered successfully");
         return true;
     }
 
@@ -274,6 +300,11 @@ namespace NorvesLib::Core::Rendering
             {
                 ++outBufferCount;
                 outBufferBytes += static_cast<size_t>(data.VertexBuffer->GetSize());
+            }
+            if (data.ExtraVertexBuffer)
+            {
+                ++outBufferCount;
+                outBufferBytes += static_cast<size_t>(data.ExtraVertexBuffer->GetSize());
             }
             if (data.IndexBuffer)
             {

@@ -5,6 +5,7 @@
 #include "Container/PointerTypes.h"
 #include "Math/Matrix4x4.h"
 #include "RHI/RHITypes.h"
+#include "Rendering/DepthConvention.h"
 #include "Rendering/FrameCaptureTypes.h"
 #include <cstdint>
 
@@ -45,7 +46,7 @@ namespace NorvesLib::Core::Rendering
         bool bClearColor = true;
         float ClearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         bool bClearDepth = true;
-        float ClearDepth = 1.0f;
+        float ClearDepth = DepthConvention::ClearDepth();
     };
 
     /**
@@ -245,6 +246,21 @@ namespace NorvesLib::Core::Rendering
          */
         RHI::TexturePtr GetFrameOutputTexture() const { return m_FrameOutputTexture; }
 
+        /**
+         * @brief 直近の Render(ViewRenderContext&) で描画の記録に失敗したかを返す。
+         * 描画グラフのコンパイルや実行、パスや後段スタックの初期化に失敗した場合と、
+         * パスの描画に必要な描画グラフが渡されなかった場合を含む。
+         * 旧形式のパスや後段スタックを包むアダプターでの初期化失敗も含む。
+         * 有効なパスが 0 件で描画を見送った場合は false。Render の入口で失敗状態を解除する。
+         */
+        bool HasLastRenderRecordFailed() const { return m_bLastRenderRecordFailed; }
+
+        /**
+         * @brief Render の呼び出し側が描画前に呼び、記録失敗フラグを解除する。
+         * 派生クラスの Render が View::Render を通らずに戻っても、前回の失敗状態が残らないようにする。
+         */
+        void ResetLastRenderRecordFailed() { m_bLastRenderRecordFailed = false; }
+
         /** @brief RenderThread-only executor seam for the exported SceneColor texture. */
         const RHI::TexturePtr& GetFrameSceneColorTexture() const;
 
@@ -324,6 +340,7 @@ namespace NorvesLib::Core::Rendering
         Container::TSharedPtr<RHI::IRenderTarget> m_OutputRenderTarget;
         Container::TSharedPtr<RHI::ITexture2D> m_OutputTexture;
         RHI::TexturePtr m_FrameOutputTexture;
+        bool m_bLastRenderRecordFailed = false;
         RHI::TexturePtr m_FrameSceneColorTexture;
         float m_FrameSceneColorPreExposure = 0.0f;
         RHI::TexturePtr m_FrameAovTextures[4];
@@ -340,7 +357,7 @@ namespace NorvesLib::Core::Rendering
         uint32_t m_Width = 1280;
         uint32_t m_Height = 720;
         float m_ClearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        float m_ClearDepth = 1.0f;
+        float m_ClearDepth = DepthConvention::ClearDepth();
         bool m_bClearColor = true;
         bool m_bClearDepth = true;
         bool m_bEnabled = true;

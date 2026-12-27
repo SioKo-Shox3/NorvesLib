@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Math/GeometryTypes.h"
 #include "RenderExtension/RenderExtensionData.h"
 
 #include <cmath>
@@ -15,6 +16,16 @@ namespace NorvesLib::Core::Rendering
 
     /// 試験の正弦の揺れを選ぶ shadingParams[2] の値。
     inline constexpr float VertexAnimationKindTestSineParam = 1.0f;
+
+    /// 試験の揺れが有効な描画の世界境界を X 軸の両側に最大振幅分だけ広げる。
+    inline void ExpandBoundsForVertexAnimationTest(Math::AABB& worldBounds, bool bTestDisplacement, float animationKind)
+    {
+        if (bTestDisplacement && animationKind >= 0.5f)
+        {
+            worldBounds.Min.x -= VertexAnimationTestSineAmplitudeMeters;
+            worldBounds.Max.x += VertexAnimationTestSineAmplitudeMeters;
+        }
+    }
 
     /// 最後に描画されたフレームから現在までの経過時間を倍精度の差分から求める。
     inline float VertexAnimationPreviousDeltaSeconds(const RenderExtensionFrameInfo& frame)

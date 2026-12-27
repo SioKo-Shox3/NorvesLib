@@ -8,6 +8,7 @@
 #include "Gameplay/Combat/HitboxComponent.h"
 #include "Gameplay/Combat/HurtboxSetComponent.h"
 #include "Gameplay/Enemy/EnemyComponent.h"
+#include "Gameplay/Grip/SurfaceAttachComponent.h"
 #include "Gameplay/Level/GameplayComponentClasses.h"
 #include "Gameplay/World/EncounterZoneComponent.h"
 #include "Gameplay/World/InteractableComponent.h"
@@ -58,7 +59,7 @@ namespace NorvesLib::Modules::Gameplay
           m_EncounterService(m_ProgressionState),
           m_IsDefeatHoldOwnerAlive(this, &GameplayModule::IsDefeatHoldOwnerAlive)
     {
-        m_DefeatGate.OnDefeatCompleted.Add(&m_ProgressionState, &ProgressionState::MarkDefeated);
+        m_DefeatGate.OnProgressionDefeatCompleted.Add(&m_ProgressionState, &ProgressionState::MarkDefeated);
         m_InteractionService.SetEngagedQuery(Core::MakeDelegate(&m_EncounterService, &World::EncounterService::IsSensorEngaged));
     }
 
@@ -80,6 +81,66 @@ namespace NorvesLib::Modules::Gameplay
     void GameplayModule::SetRunSeed(uint64_t seed)
     {
         m_RunSeed = seed;
+    }
+
+    bool GameplayModule::PushEnemyPause()
+    {
+        if (!IsOwnerThread() || m_EnemyPauseCount == UINT32_MAX)
+        {
+            return false;
+        }
+        ++m_EnemyPauseCount;
+        return true;
+    }
+
+    void GameplayModule::PopEnemyPause()
+    {
+        if (IsOwnerThread() && m_EnemyPauseCount > 0)
+        {
+            --m_EnemyPauseCount;
+        }
+    }
+
+    bool GameplayModule::IsEnemyPaused() const
+    {
+        return IsOwnerThread() && m_EnemyPauseCount > 0;
+    }
+
+    bool GameplayModule::IsEnemyAttackPaused(const Combat::HitboxComponent& hitbox) const
+    {
+        if (!IsEnemyPaused())
+        {
+            return false;
+        }
+        const auto* owner = hitbox.GetOwner();
+        if (owner == nullptr)
+        {
+            return false;
+        }
+        const auto hasLiveEnemy = [](const Core::Entity& entity)
+        {
+            for (auto* inner : entity.GetInners())
+            {
+                const auto* enemy = Core::CastTo<Enemy::EnemyComponent>(inner);
+                if (enemy != nullptr && !enemy->IsPendingDestroy())
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (hasLiveEnemy(*owner))
+        {
+            return true;
+        }
+        const uint64_t actorId = hitbox.GetActorId();
+        if (actorId == 0 || actorId == owner->GetObjectId())
+        {
+            return false;
+        }
+        const auto* world = owner->GetWorld();
+        const auto* actor = world != nullptr ? world->FindEntityByObjectId(actorId) : nullptr;
+        return actor != nullptr && hasLiveEnemy(*actor);
     }
 
     void GameplayModule::SetCombatResponseSettings(const Combat::CombatResponseSettings& settings)
@@ -116,12 +177,14 @@ namespace NorvesLib::Modules::Gameplay
         m_Engine = &engine;
         m_CombatResponse.SetEngine(m_Engine);
         RegisterWorldSystems(engine.GetWorld());
+        m_SurfaceAnchorRuntime.BindWorld(&engine.GetWorld());
         return true;
     }
 
     void GameplayModule::RegisterWorldSystems(Core::World& world)
     {
         Enemy::EnemyComponent::RegisterTick(world);
+        Grip::SurfaceAttachComponent::RegisterTick(world);
     }
 
     void GameplayModule::RegisterReflectedTypes()
@@ -137,12 +200,16 @@ namespace NorvesLib::Modules::Gameplay
         }
         m_CombatResponse.Reset();
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_bInitialized = m_Engine != nullptr;
         if (!m_bInitialized)
         {
             return false;
         }
         m_CombatResponse.SetEngine(m_Engine);
+        m_CombatRuntime.OnAnyHit.Add(this, &GameplayModule::QueueSurfaceStabHit);
 
         const auto definition = Core::Asset::AssetFileReader().Read("Gameplay/progression.json");
         if (!definition.Succeeded())
@@ -185,9 +252,14 @@ namespace NorvesLib::Modules::Gameplay
 
     GameplayModule* GameplayModule::FindBoundModule(const Core::World& world)
     {
+        return FindBoundModule(&world);
+    }
+
+    GameplayModule* GameplayModule::FindBoundModule(const Core::World* world)
+    {
         auto* module = dynamic_cast<GameplayModule*>(FindGameplayModule(Core::Module::GetModuleRegistry()));
         if (module == nullptr || !module->m_bInitialized || module->m_Engine == nullptr ||
-            &module->m_Engine->GetWorld() != &world)
+            &module->m_Engine->GetWorld() != world)
         {
             return nullptr;
         }
@@ -203,6 +275,14 @@ namespace NorvesLib::Modules::Gameplay
         }
     }
 
+    void GameplayModule::QueueSurfaceStabHit(const Combat::CombatHitEvent& event)
+    {
+        if (IsOwnerThread() && m_bInitialized)
+        {
+            m_SurfaceStab.QueueHit(event);
+        }
+    }
+
     void GameplayModule::LateTick(float)
     {
         if (!IsOwnerThread() || !m_bInitialized || m_Engine == nullptr)
@@ -213,6 +293,8 @@ namespace NorvesLib::Modules::Gameplay
         auto& world = m_Engine->GetWorld();
         const auto& times = m_Engine->GetTimeSystem().GetFrameTimes();
         m_CombatRuntime.Evaluate(world, times.World);
+        m_SurfaceStab.Process(world, m_CombatRuntime);
+        m_SurfaceAnchorRuntime.ServicePendingRestores(world);
         m_CombatResponse.Flush();
 #if NORVES_ENABLE_DEBUG_OUTPUT
         if (m_CombatResponse.GetSettings().bDebugDraw)
@@ -234,9 +316,13 @@ namespace NorvesLib::Modules::Gameplay
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();
+        m_SurfaceAnchorRuntime.Reset(m_Engine ? &m_Engine->GetWorld() : nullptr);
         m_bInitialized = false;
+        m_CombatRuntime.OnAnyHit.Remove(this, &GameplayModule::QueueSurfaceStabHit);
+        m_SurfaceStab.Reset();
         m_InteractionService.Reset();
         m_EncounterService.Reset();
+        m_EnemyPauseCount = 0;
     }
 
     void GameplayModule::Uninstall(Core::Engine::Engine&)
@@ -245,6 +331,7 @@ namespace NorvesLib::Modules::Gameplay
         {
             return;
         }
+        m_SurfaceAnchorRuntime.BindWorld(nullptr);
         m_CombatResponse.Reset();
         m_CombatResponse.SetEngine(nullptr);
         m_CombatRuntime.ResetTransientState();

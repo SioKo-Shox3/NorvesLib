@@ -2,6 +2,7 @@
 #include "AssetCookOutput.h"
 #include "CookedTerrainQuery.h"
 #include "GrassFieldCooker.h"
+#include "NavCooker.h"
 #include "MeshCooker.h"
 #include "RigRetargetCook.h"
 #include "RigSplitFileCook.h"
@@ -10,6 +11,8 @@
 #include "TextureAssetSetCook.h"
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
+#include "ShaderBakeCli.h"
+#include "DfgLutBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -34,6 +37,19 @@ namespace
         ++index;
         outValue = argv[index];
         return true;
+    }
+
+    // 資産の論理パスは ASCII だけを使う規則なので、0x80 以上のバイト(UTF-8 の多バイト文字の一部)を含むかを調べる。
+    bool ContainsNonAsciiByte(std::string_view text)
+    {
+        for (const char character : text)
+        {
+            if (static_cast<unsigned char>(character) >= 0x80)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     bool ResolveTextureUsageOptions(CookOptions &options, NorvesLib::Tools::AssetCook::ErrorString &error)
@@ -240,6 +256,13 @@ namespace
                 {
                     return false;
                 }
+                if (ContainsNonAsciiByte(value))
+                {
+                    error = std::string(reinterpret_cast<const char*>(
+                                u8"--logical は ASCII だけを使えます(資産の論理パスは ASCII の規則): ")) +
+                            value;
+                    return false;
+                }
                 outOptions.LogicalPath = value;
             }
             else if (argument == "--kind")
@@ -361,7 +384,7 @@ namespace
                 if (value != "displaced-sphere" && value.rfind("terrain-tile:", 0) != 0)
                 {
                     error = "--generate は displaced-sphere・terrain-tile:<x>,<z>・terrain-tile:dem:<x>,<z>・"
-                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z> を指定できます";
+                            "terrain-tile:dem-plain:<x>,<z>・terrain-tile:nvtrn:<x>,<z>・terrain-tile:nvtrn:outer:<x>,<z> を指定できます";
                     return false;
                 }
                 outOptions.Generate = NorvesLib::Core::Container::AnsiString(value.c_str());
@@ -622,11 +645,14 @@ namespace
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
             << "       AssetCook --input <配置.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvgfld> --entry-type Gfd0 --format nvgfld.v0  (草の場を焼く)\n"
+            << "       AssetCook --input <nav.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind world --entry <entry.nvnav> --entry-type Nav0 --format nvnav.v0 [--variant <name>]\n"
             << "       AssetCook --input <file> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind raw --entry <entry> --entry-type Raw "
             << "--format raw.v0 --variant default\n"
@@ -651,6 +677,7 @@ namespace
             << "       AssetCook --input <terrain_spec.json|terrain.nvtrn> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind model --entry <entry.nvmesh> --entry-type Msh0 "
             << "--format nvmesh.v1.mesh3d.pnt.u32.lodgraph --variant default --generate terrain-tile:nvtrn:<x>,<z>\n"
+            << "       外周区画: 同じ指定で --generate terrain-tile:nvtrn:outer:<x>,<z>\n"
             << "テクスチャ用途: --usage albedo|normal|orm|single|height16|hdr|rg16\n"
             << "用途の形式: [--format rgba16f（hdr）|bc3（albedo・orm）]（hdr の既定は BC6H）\n"
             << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
@@ -753,6 +780,11 @@ namespace
 
 int main(int argc, char **argv)
 {
+    int navExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunNavCookCommand(argc, argv, navExitCode))
+    {
+        return navExitCode;
+    }
     int grassExitCode = 0;
     if (NorvesLib::Tools::AssetCook::RunGrassFieldCheckCommand(argc, argv, grassExitCode))
     {
@@ -762,6 +794,16 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunVfxEffectCookCommand(argc, argv, vfxExitCode))
     {
         return vfxExitCode;
+    }
+    int shaderExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
+    {
+        return shaderExitCode;
+    }
+    int dfgExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunDfgLutBakeCommand(argc, argv, dfgExitCode))
+    {
+        return dfgExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))

@@ -5,11 +5,13 @@
 // ローカルの座標のまま PLY（binary_little_endian。頂点の位置と法線、三角形。地形の書き出し WastelandTerrainExport と同じ並び）で
 // <保存先>/occlusion_props.<名前>.ply に、形の一覧を occlusion_props.manifest.json に、置いた配置（形の名前・位置・四元数・
 // 拡大率・影を落とすか）を occlusion_props.placements.csv に書く。間引かず、溶接もしない（描くのと同じ三角形）。
-// ワールドの位置 = 位置 + (四元数の共役の回転)(拡大率 ⊙ ローカルの位置)（Entity と散布の行ベクトルのワールド行列と同じ写し方）。
+// CSV の四元数は Entity または散布する個体に設定した回転の共役。
+// ワールドの位置 = 位置 + (CSV の四元数の共役の回転)(拡大率 ⊙ ローカルの位置)。
 // 読むのは Scripts/Terrain/BlenderOcclusionReference.py（座標の変換はそちらで行う）。
 // 地形の書き出しのファイルは Cycles の参照の入力の記録（ReferenceCheck.py の terrain_mesh）に入るので、小物はこのファイルに分ける。
 
 #include "Core/Public/Container/Containers.h"
+#include "Core/Public/Math/Quaternion.h"
 
 #include <cstdint>
 
@@ -42,8 +44,8 @@ namespace Game::GameModes::WastelandPropExport
         /// 形の名前（MeshRecord::Name）
         NorvesLib::Core::Container::String Mesh;
         float Position[3] = {};
-        /// 四元数 (x, y, z, w)
-        float Rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        /// Entity または散布する個体に設定した回転。CSV に書くときに共役を取る。
+        NorvesLib::Math::Quaternion Rotation;
         float Scale[3] = {1.0f, 1.0f, 1.0f};
         bool bCastShadow = false;
     };

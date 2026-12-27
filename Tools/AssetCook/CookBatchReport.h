@@ -36,11 +36,17 @@ namespace NorvesLib::Tools::AssetCook
         bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
         double LostWeightSum = 0, LostWeightMax = 0;
     };
+    // generator 1 つの結果。Status は "ran"・"skipped"・"failed"・"not_run"(前の generator の失敗で走らなかった)のどれか。
+    struct CookGeneratorReportRow
+    {
+        Core::Container::AnsiString Name, Status;
+    };
     struct CookBatchReport
     {
         bool bEnabled = false, bWarnBudget = false;
         std::filesystem::path RuntimeRoot, ReportDirectory;
         Core::Container::VariableArray<CookAssetReportRow> Assets;
+        Core::Container::VariableArray<CookGeneratorReportRow> Generators;
         CookAssetMetrics Totals;
         uint32_t BudgetErrors = 0;
         bool bFailed = false;

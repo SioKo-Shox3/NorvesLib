@@ -116,6 +116,7 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         inline constexpr uint32_t CullStatsBinding = 6u;
         inline constexpr uint32_t CullSectionBinding = 7u;
         inline constexpr uint32_t CullDrawInfoBinding = 8u;
+        inline constexpr uint32_t CullDrawExtraBinding = 27u;
         inline constexpr uint32_t BvhQueueBinding = 9u;
         inline constexpr uint32_t BvhCounterBinding = 10u;
         inline constexpr uint32_t CullPageTableBinding = 11u;

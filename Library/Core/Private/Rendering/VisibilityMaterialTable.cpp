@@ -1,6 +1,7 @@
 ﻿#include "Rendering/VisibilityMaterialTable.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace NorvesLib::Core::Rendering::VisibilityBuffer
@@ -13,6 +14,22 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
         {
             words[0] = static_cast<uint32_t>(id & 0xFFFFFFFFull);
             words[1] = static_cast<uint32_t>(id >> 32);
+        }
+
+        // 既定の材質は追加の枠を 0 のまま保ち、同じ値の材質を同じ件へまとめる
+        void StoreAdditionalMaterialValues(MaterialEntry& entry, TextureHandle emissiveTexture,
+                                           float emissiveLuminanceNits, float normalScale)
+        {
+            if (emissiveTexture.IsValid() && emissiveLuminanceNits > 0.0f)
+            {
+                StoreHandle(&entry.TexturesE[0], emissiveTexture.Id);
+                entry.Header[0] |= MATERIAL_FLAG_EMISSIVE_TEXTURE;
+            }
+            if (std::isfinite(normalScale) && normalScale != 1.0f)
+            {
+                std::memcpy(&entry.TexturesE[2], &normalScale, sizeof(float));
+                entry.Header[0] |= MATERIAL_FLAG_NORMAL_SCALE;
+            }
         }
 
         // ハンドルの 64bit を、下位・上位の 2 語から戻す
@@ -73,6 +90,50 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
             return hash != 0u ? hash : 1u;
         }
 
+        // スプラットの値だけを要約する。構造体のパディングやフレームの濡れ度は含めない
+        uint32_t HashTerrainSplat(const MegaGeometry::MegaTerrainSplat& splat)
+        {
+            uint32_t hash = 2166136261u;
+            const auto mix = [&hash](const void* data, size_t bytes)
+            {
+                const uint8_t* p = static_cast<const uint8_t*>(data);
+                for (size_t index = 0; index < bytes; ++index)
+                {
+                    hash = (hash ^ p[index]) * 16777619u;
+                }
+            };
+            for (const TextureHandle* handle : {&splat.AlbedoArrayTexture, &splat.NormalArrayTexture,
+                                                &splat.ArmArrayTexture, &splat.SplatArrayTexture})
+            {
+                mix(&handle->Id, sizeof(handle->Id));
+            }
+            mix(&splat.LayerCount, sizeof(splat.LayerCount));
+            const uint8_t twoChannel = splat.bNormalTwoChannel ? 1u : 0u;
+            mix(&twoChannel, sizeof(twoChannel));
+            mix(splat.SplatMinXZ, sizeof(splat.SplatMinXZ));
+            mix(splat.SplatMaxXZ, sizeof(splat.SplatMaxXZ));
+            mix(&splat.CliffLayer, sizeof(splat.CliffLayer));
+            mix(splat.CliffSlopeDegrees, sizeof(splat.CliffSlopeDegrees));
+            mix(&splat.HeightBlendDepth, sizeof(splat.HeightBlendDepth));
+            mix(&splat.UvRotationWavelength, sizeof(splat.UvRotationWavelength));
+            mix(&splat.UvRotationDegrees, sizeof(splat.UvRotationDegrees));
+            for (const MegaGeometry::MegaTerrainSplatLayer& layer : splat.Layers)
+            {
+                mix(&layer.TileMeters, sizeof(layer.TileMeters));
+                mix(&layer.Wettability, sizeof(layer.Wettability));
+                // 名前は終端までを読む。終端より後ろの未使用バイトは材質の識別に含めない
+                size_t length = 0;
+                while (length < sizeof(layer.SurfaceName) && layer.SurfaceName[length] != '\0')
+                {
+                    ++length;
+                }
+                mix(layer.SurfaceName, length);
+                const uint8_t terminator = 0u;
+                mix(&terminator, sizeof(terminator));
+            }
+            return hash != 0u ? hash : 1u;
+        }
+
         bool SameBytes(const MaterialEntry& a, const MaterialEntry& b)
         {
             return std::memcmp(&a, &b, sizeof(MaterialEntry)) == 0;
@@ -120,6 +181,7 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
         StoreHandle(&entry.TexturesC[0], data->AOTexture.Id);
         StoreHandle(&entry.TexturesC[2], data->ORMTexture.Id);
         StoreHandle(&entry.TexturesD[0], data->HeightTexture.Id);
+        StoreAdditionalMaterialValues(entry, data->EmissiveTexture, data->EmissiveLuminanceNits, data->NormalScale);
         return entry;
     }
 
@@ -163,6 +225,14 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
                           (material.bHasHeightMap ? MATERIAL_FLAG_HAS_HEIGHT : 0u) | MATERIAL_FLAG_MEGA_GEOMETRY;
         entry.Header[1] = ToGBufferShadingModelId(material.Shading);
         entry.Header[2] = static_cast<uint32_t>(BlendMode::Opaque);
+        if (material.bTwoSided)
+        {
+            entry.Header[0] |= MATERIAL_FLAG_TWO_SIDED;
+        }
+        if (material.Blend == BlendMode::Masked)
+        {
+            entry.Header[0] |= MATERIAL_FLAG_OPAQUE_ALBEDO_ALPHA;
+        }
         if (material.TerrainBlend.IsTerrainSurface())
         {
             entry.Header[0] |= MATERIAL_FLAG_TERRAIN_SURFACE;
@@ -176,6 +246,11 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
             entry.Header[0] |= MATERIAL_FLAG_TERRAIN_BLEND;
             entry.Header[3] = HashTerrainBlend(material.TerrainBlend);
         }
+        else if (material.TerrainBlend.IsSplatEnabled())
+        {
+            entry.Header[0] |= MATERIAL_FLAG_TERRAIN_SPLAT;
+            entry.Header[3] = HashTerrainSplat(material.TerrainBlend.Splat);
+        }
         StoreHandle(&entry.TexturesA[0], material.AlbedoTexture.Id);
         StoreHandle(&entry.TexturesA[2], material.NormalTexture.Id);
         StoreHandle(&entry.TexturesB[0], material.MetallicTexture.Id);
@@ -183,6 +258,7 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
         StoreHandle(&entry.TexturesC[0], material.AOTexture.Id);
         StoreHandle(&entry.TexturesC[2], material.ORMTexture.Id);
         StoreHandle(&entry.TexturesD[0], material.HeightTexture.Id);
+        StoreAdditionalMaterialValues(entry, material.EmissiveTexture, material.EmissiveLuminanceNits, material.NormalScale);
         return entry;
     }
 
@@ -196,6 +272,7 @@ namespace NorvesLib::Core::Rendering::VisibilityBuffer
         handles.AO = LoadHandle(&entry.TexturesC[0]);
         handles.ORM = LoadHandle(&entry.TexturesC[2]);
         handles.Height = LoadHandle(&entry.TexturesD[0]);
+        handles.Emissive = LoadHandle(&entry.TexturesE[0]);
         return handles;
     }
 

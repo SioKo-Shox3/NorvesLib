@@ -2,6 +2,7 @@
 
 #include "Asset/AssetPath.h"
 #include "Debug/Stats.h"
+#include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
 #include "Rendering/RenderResources.h"
 #include "Resource/ModelStaging.h"
@@ -261,6 +262,10 @@ namespace NorvesLib::Core::Rendering
                     Thread::ScopedLock lock(m_AssetMutex);
                     pTextures = m_pTextures;
                     pMegaGeometry = m_pMegaGeometry;
+                }
+                if (Engine::GEngine)
+                {
+                    Engine::GEngine->NoteGpuUploadAsset(request->Plan.RequestPath.c_str());
                 }
                 ModelHandle candidate = ModelStaging::FinalizeModelStaging(
                     request->Result.Staging,

@@ -1,6 +1,8 @@
 ﻿#include "Platform/PlatformPaths.h"
 #include "Container/VariableArray.h"
+#include "Platform/PlatformString.h"
 #include <climits>
+#include <cwchar>
 #include <Windows.h>
 #include <ShlObj.h>
 
@@ -21,58 +23,14 @@ namespace NorvesLib::Core::Platform
                     return false;
                 }
             }
-            const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0);
-            if (count <= 0)
-            {
-                return false;
-            }
-            Container::VariableArray<wchar_t> buffer(count);
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), buffer.data(), count) != count)
-            {
-                return false;
-            }
-            out.clear();
-            out.append(buffer.data(), buffer.size());
-            return true;
+            return Utf8ToWide(text, out);
         }
 
         Container::String EncodePath(const wchar_t* path)
         {
-            const int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, nullptr, 0, nullptr, nullptr);
-            if (count <= 0)
-            {
-                return {};
-            }
-            Container::VariableArray<char> buffer(count);
-            if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, buffer.data(), count, nullptr, nullptr) != count)
-            {
-                return {};
-            }
             Container::String result;
-            result.append(buffer.data(), static_cast<size_t>(count - 1));
+            WideToUtf8(path, std::wcslen(path), result);
             return result;
-        }
-
-        bool IsAppNameValid(const Container::WideString& name)
-        {
-            if (name.empty() || name == L"." || name == L"..")
-            {
-                return false;
-            }
-            // Win32 が末尾を除去して別名や親ディレクトリとして扱うことを防ぐ。
-            if (name.back() == L'.' || name.back() == L' ')
-            {
-                return false;
-            }
-            for (const wchar_t value : name)
-            {
-                if (value < 32 || (value >= 127 && value <= 159) || value == L'\\' || value == L'/' ||
-                    value == L':' || value == L'*' || value == L'?' || value == L'"' || value == L'<' || value == L'>' || value == L'|')
-                {
-                    return false;
-                }
-            }
-            return true;
         }
 
         bool EnsureDirectory(const Container::WideString& path)
@@ -90,11 +48,87 @@ namespace NorvesLib::Core::Platform
         }
     }
 
+    bool IsAppNameValid(const wchar_t* name, size_t length) noexcept
+    {
+        if (!name || !length || (length == 1 && name[0] == L'.') ||
+            (length == 2 && name[0] == L'.' && name[1] == L'.'))
+        {
+            return false;
+        }
+        // Win32 が末尾を除去して別名や親ディレクトリとして扱うことを防ぐ。
+        if (name[length - 1] == L'.' || name[length - 1] == L' ')
+        {
+            return false;
+        }
+        for (size_t i = 0; i < length; ++i)
+        {
+            const wchar_t value = name[i];
+            if (value < 32 || (value >= 127 && value <= 159) || value == L'\\' || value == L'/' ||
+                value == L':' || value == L'*' || value == L'?' || value == L'"' || value == L'<' || value == L'>' || value == L'|')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool IsWindowsReservedDeviceName(const wchar_t* name, size_t length) noexcept
+    {
+        if (!name)
+        {
+            return false;
+        }
+
+        size_t stemLength = 0;
+        while (stemLength < length && name[stemLength] != L'.')
+        {
+            ++stemLength;
+        }
+        while (stemLength && name[stemLength - 1] == L' ')
+        {
+            --stemLength;
+        }
+
+        // ロケールに依存せず、ASCII の小文字だけを大文字にそろえる。
+        const auto matches = [name]<size_t N>(size_t count, const wchar_t (&device)[N]) noexcept
+        {
+            if (count != N - 1)
+            {
+                return false;
+            }
+            for (size_t i = 0; i < count; ++i)
+            {
+                wchar_t ch = name[i];
+                if (ch >= L'a' && ch <= L'z')
+                {
+                    ch = static_cast<wchar_t>(ch - L'a' + L'A');
+                }
+                if (ch != device[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        if (stemLength == 4)
+        {
+            const wchar_t digit = name[3];
+            const bool bDeviceNumber = (digit >= L'0' && digit <= L'9') ||
+                                       digit == L'¹' || digit == L'²' || digit == L'³';
+            return bDeviceNumber && (matches(3, L"COM") || matches(3, L"LPT"));
+        }
+        return matches(stemLength, L"CON") || matches(stemLength, L"PRN") ||
+               matches(stemLength, L"AUX") || matches(stemLength, L"NUL") ||
+               matches(stemLength, L"CONIN$") || matches(stemLength, L"CONOUT$");
+    }
+
     Container::String GetUserDataDirectoryUnder(const Container::String& rootDirectory, const Container::String& appName)
     {
         Container::WideString root;
         Container::WideString name;
-        if (!DecodePath(rootDirectory, root) || !DecodePath(appName, name) || !IsAppNameValid(name))
+        if (!DecodePath(rootDirectory, root) || !DecodePath(appName, name) ||
+            !IsAppNameValid(name.data(), name.size()))
         {
             return {};
         }

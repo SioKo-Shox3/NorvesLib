@@ -1,0 +1,8 @@
+{
+  "schema": "postprocess-weather.v1",
+  "blendSeconds": 4,
+  "entries": [
+    {"profile": "weather_rain", "rain": [0.05, 1], "axis": "rain", "weight": [0.5, 1]},
+    {"profile": "weather_overcast", "rain": [0, 0.05], "cloud": [0.6, 1], "axis": "cloud", "weight": [0, 0.5]}
+  ]
+}

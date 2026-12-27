@@ -4,9 +4,11 @@
 #include "Container/PointerTypes.h"
 #include "RHI/RHITypes.h"
 #include "Rendering/MegaGeometry/GeometryPageSource.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/MaterialTypes.h"
 #include <cstdint>
+#include <cstring>
 
 namespace NorvesLib::Core::Rendering::MegaGeometry
 {
@@ -74,10 +76,21 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         // このクラスタを作ったグループ（もっと細かい子のクラスタ）を持つページの番号。最も細かい段のクラスタは
         // INVALID_PAGE_ID。もっと細かい子が欲しいのにこのページが常駐していないとき、このクラスタが代わりに描かれる
         uint32_t ChildPageId;
-        uint32_t PageReserved[3];
+
+        /**
+         * @brief 拡張頂点の位置の補正値。MEGA_EXTRA_VERTEX_BIAS_NONE はこのクラスタに拡張がないことを表す。
+         *
+         * 描画時の塊内の頂点番号を n、メッシュの基点を meshVB（VertexBufferOffsetBytes / 32）とすると、
+         * 拡張頂点は塊のバッファの先頭から 16 × (n + meshVB + ExtraVertexBias) バイトの位置にある。
+         */
+        int32_t ExtraVertexBias;
+        uint32_t PageReserved[2];
     };
     static_assert(sizeof(GPUClusterData) == 112, "Common/MegaGeometryCull.glsl の GPUClusterData "
                                                  "と大きさが一致しません");
+
+    /** @brief 拡張頂点なし（0x80000000）。Common/MegaGeometryCull.glsl の同名の定数と一致させる。 */
+    constexpr int32_t MEGA_EXTRA_VERTEX_BIAS_NONE = INT32_MIN;
 
     /** @brief GPUClusterData::Flags:
      * 焼き込み済みの階層のクラスタ（親のグループの球と誤差で段を選ぶ） */
@@ -320,6 +333,70 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         }
     };
 
+    /// スプラットの層の数の上限（SPL0・SPL1 の 8 チャンネル）
+    constexpr uint32_t MegaTerrainSplatMaxLayers = 8u;
+
+    struct MegaTerrainSplatLayer
+    {
+        float TileMeters = 4.0f;   // テクスチャの 1 枚が覆う実寸（m）
+        float Wettability = 0.0f;  // 濡れやすさ（0..1。地形の濡れ度に掛ける）
+        char SurfaceName[32] = {}; // 表面の名前（終端付き。描画は読まない。足音などの消費者が引く）
+
+        bool operator==(const MegaTerrainSplatLayer& other) const
+        {
+            return TileMeters == other.TileMeters && Wettability == other.Wettability &&
+                   std::strncmp(SurfaceName, other.SurfaceName, sizeof(SurfaceName)) == 0;
+        }
+    };
+
+    struct MegaTerrainSplat
+    {
+        bool bEnabled = false;
+        uint32_t LayerCount = 0;            // 1..MegaTerrainSplatMaxLayers
+        TextureHandle AlbedoArrayTexture;   // 2D 配列（配列の層 = スプラットの層。配列の層の数は 2 以上）
+        TextureHandle NormalArrayTexture;   // 2D 配列（bNormalTwoChannel なら BC5 の XY）
+        TextureHandle ArmArrayTexture;      // 2D 配列（R=AO・G=粗さ・B=金属度・A=高さ）
+        bool bNormalTwoChannel = false;
+        TextureHandle SplatArrayTexture;    // 3 層の 2D 配列（RGBA8 線形。層 0 = SPL0 = 層 0〜3 の重み、層 1 = SPL1 = 層 4〜7、層 2 の R = PDL0 = 水たまりの凹み度）
+        float SplatMinXZ[2] = {0.0f, 0.0f}; // 地図の外縁（画素の縁）のワールドの X・Z の最小（u = 0・v = 0）
+        float SplatMaxXZ[2] = {0.0f, 0.0f}; // 同じく最大（u = 1・v = 1）
+        int32_t CliffLayer = -1;            // 崖の層（塗りでなく傾斜で重みを決め、3 方向投影で標本する。負ならなし）
+        float CliffSlopeDegrees[2] = {38.0f, 55.0f}; // 崖の層へ移る傾斜（度）の始まりと終わり
+        float HeightBlendDepth = 0.2f;      // ARM.A の高さで重みを先鋭化する深さ（0..1 の尺度。小さいほど境が鋭い）
+        float UvRotationWavelength = 23.0f; // UV を回す低周波の雑音の波長（m）
+        float UvRotationDegrees = 180.0f;   // UV を回す角度の最大（度）
+        MegaTerrainSplatLayer Layers[MegaTerrainSplatMaxLayers];
+
+        bool operator==(const MegaTerrainSplat& other) const
+        {
+            if (!bEnabled && !other.bEnabled)
+            {
+                return true;
+            }
+            if (bEnabled != other.bEnabled || LayerCount != other.LayerCount ||
+                AlbedoArrayTexture != other.AlbedoArrayTexture || NormalArrayTexture != other.NormalArrayTexture ||
+                ArmArrayTexture != other.ArmArrayTexture || bNormalTwoChannel != other.bNormalTwoChannel ||
+                SplatArrayTexture != other.SplatArrayTexture ||
+                SplatMinXZ[0] != other.SplatMinXZ[0] || SplatMinXZ[1] != other.SplatMinXZ[1] ||
+                SplatMaxXZ[0] != other.SplatMaxXZ[0] || SplatMaxXZ[1] != other.SplatMaxXZ[1] ||
+                CliffLayer != other.CliffLayer ||
+                CliffSlopeDegrees[0] != other.CliffSlopeDegrees[0] || CliffSlopeDegrees[1] != other.CliffSlopeDegrees[1] ||
+                HeightBlendDepth != other.HeightBlendDepth || UvRotationWavelength != other.UvRotationWavelength ||
+                UvRotationDegrees != other.UvRotationDegrees)
+            {
+                return false;
+            }
+            for (uint32_t layer = 0; layer < MegaTerrainSplatMaxLayers; ++layer)
+            {
+                if (!(Layers[layer] == other.Layers[layer]))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+
     /**
      * @brief 地形の 3 層（砂・乾いた土・岩肌）の混ぜ合わせ
      *
@@ -337,6 +414,9 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
      * UV はワールドの位置 ÷ TextureTileMeters（メッシュの UV は使わない）。
      * bEnabled が偽、または 2・3 層目のテクスチャがそろわないときは、従来どおり 1 層の材質として描く。
      * 混ぜ合わせが効くのは MegaGeometry の描画（ハードのラスタ・可視バッファの解決）で、影・レイトレーシングは 1 層目で扱う。
+     *
+     * スプラットの形（Splat）: 最大 8 層の配列テクスチャと塗りの重みを持つ。3 層の bEnabled が立っていれば 3 層を使う。
+     * 濡れ度はフレームごとの値で材質に持たない。スプラットを描くのはラスタ・可視バッファ・RTGI。
      */
     struct MegaTerrainBlend
     {
@@ -383,10 +463,18 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         // 傾きを落とした分を、粗さの α² に足して鏡面の広がりへ移す（0 なら粗さを変えない）
         float DetailSlopeVariance[3] = {0.0f, 0.0f, 0.0f};
 
-        /** @brief 地形の面か（混ぜ合わせの材質か、bTerrainSurface）。影の余裕・接触影・影の LOD を地形の扱いにする */
+        MegaTerrainSplat Splat;
+
+        /** @brief 3 層を使わず、スプラットの形を使うか。 */
+        bool IsSplatEnabled() const
+        {
+            return !bEnabled && Splat.bEnabled;
+        }
+
+        /** @brief 地形の面か（3 層・スプラットの材質か、bTerrainSurface）。影の余裕・接触影・影の LOD を地形の扱いにする */
         bool IsTerrainSurface() const
         {
-            return bEnabled || bTerrainSurface;
+            return bEnabled || bTerrainSurface || Splat.bEnabled;
         }
 
         /** @brief 地形の面で、太陽の影を起伏に詰めるか（bTightSunShadow）。ずらしを外し、影の LOD を細かくする */
@@ -399,6 +487,10 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         {
             if (bEnabled != other.bEnabled || bTerrainSurface != other.bTerrainSurface ||
                 bTightSunShadow != other.bTightSunShadow)
+            {
+                return false;
+            }
+            if (!(Splat == other.Splat))
             {
                 return false;
             }
@@ -454,6 +546,29 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         /** @brief GBuffer に書くシェーディングモデル。 */
         ShadingModel Shading = ShadingModel::DefaultLit;
         /**
+         * @brief GBuffer に書き込む独自プログラムの ID。MakeGBufferProgramId(名前) で指定し、既定は標準。
+         * MegaGeometry では GBufferProgramDesc の MegaFragmentShader か MegaExtraFragmentShader を使う。
+         * どちらも未指定のとき、読み込めないとき、パイプラインを作れないときは標準で描く。
+         * 影・RT・可視バッファの解決には標準の材質を使う。
+         */
+        GBufferProgramId Program = kStandardGBufferProgramId;
+        /**
+         * @brief 取り込んだglTFのalphaMode・alphaCutoff・doubleSidedの写し。
+         * MegaGeometry はアルファでは切り抜かず、Masked も不透明として描く。
+         * 両面の材質は背面カリングを外し、裏の面の法線を反転する。
+         * albedo.aを1にする扱いは描画側の責務。
+         */
+        BlendMode Blend = BlendMode::Opaque;
+        float AlphaCutoff = 0.5f;
+        bool bTwoSided = false;
+        /**
+         * @brief 視界の確保でカメラと主人公の間に入ったときにディザで抜く遮蔽物（幹・低木・廃墟の欠片）。
+         * 区間ごとにディザの変種のパイプラインで描くため早期の深度試験を失う。
+         * 印は薄い遮蔽物だけに付け、大きな遮蔽物へ広げない。影の描画には効かない。
+         * 可視バッファの ID のラスタでは不透明として描く。
+         */
+        bool bViewClearanceOccluder = false;
+        /**
          * @brief x=P0、y=P1、z=予約、w=被覆率の乗数（1=不変）。負は未指定。
          * MegaGeometryResourceStore の材質コピー時に SanitizeShadingParam で正規化する。
          */
@@ -467,9 +582,12 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         TextureHandle AOTexture;
         TextureHandle ORMTexture;           // ORMを1枚に詰めたテクスチャ（R=AO・G=粗さ・B=メタリック）。有効なら別々の枠より優先
         TextureHandle HeightTexture;
+        TextureHandle EmissiveTexture; // sRGB の発光テクスチャ。ほかのテクスチャと同じく強参照を持たない
 
         // NormalTexture が2チャンネル（BC5）のとき true。Zはシェーダーが XY から戻す
         bool bNormalTwoChannel = false;
+        // 法線マップの XY に掛ける倍率（glTF の normalTexture.scale。既定 1）
+        float NormalScale = 1.0f;
 
         // POMパラメータ
         float HeightScale = 0.0f;
@@ -521,6 +639,12 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         size_t VertexDataSize = 0;
         uint32_t VertexCount = 0;
         uint32_t VertexStride = 0;
+
+        /** @brief VertexData と同じ順に並ぶ VertexCount 個の拡張頂点。なければ nullptr と 0。
+         * CreateMegaMesh が終わるまで呼び出し側の配列を借りる。
+         */
+        const MeshVertexExtra *ExtraVertexData = nullptr;
+        uint32_t ExtraVertexCount = 0;
 
         // クラスタ化済みのインデックスデータ
         const uint32_t *IndexData = nullptr;
@@ -649,6 +773,10 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         uint64_t VertexBufferBytes = 0;
         uint64_t IndexBufferBytes = 0;
         uint64_t ClusterBufferBytes = 0;
+
+        /** @brief 常駐する拡張頂点の領域。塊のバッファの先頭からの位置と大きさをバイトで表す。なければ両方 0。 */
+        uint64_t ExtraVertexBufferOffsetBytes = 0;
+        uint64_t ExtraVertexBufferBytes = 0;
 
         /**
          * @brief クラスタのグループの BVH

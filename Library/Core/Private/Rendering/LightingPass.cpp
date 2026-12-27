@@ -2,6 +2,7 @@
 #include "Rendering/LightingPassGpuTypes.h"
 #include "Rendering/LightingPassLightPacking.h"
 #include "Rendering/DirectionalShadowLightSelection.h"
+#include "Rendering/SkySunLight.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderGraph/PassOwnedTextureBarrier.h"
 #include "Rendering/GBufferPass.h"
@@ -21,7 +22,12 @@
 #include "Rendering/VirtualShadowMapSample.h"
 #include "Rendering/RenderResources.h"
 #include "Rendering/TerrainBlendShading.h"
+#include "Rendering/Terrain/TerrainSystem.h"
 #include "Rendering/PaleFlatShading.h"
+#include "Rendering/IblGeneration.h"
+#include "PuddleSurfaceParams.h"
+#include "RayTracingAlphaClipTable.h"
+#include "ShaderReloadSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ICommandList.h"
 #include "RHI/IDescriptorSet.h"
@@ -30,6 +36,14 @@
 #include "RHI/TransientResourcePool.h"
 #include "Math/MatrixUtils.h"
 #include "Logging/LogMacros.h"
+#include "Asset/DerivedDataCache.h"
+#include "Container/PointerTypes.h"
+#include "Container/StringBuilder.h"
+#include "Debug/StartupProfile.h"
+#include "Engine/Engine.h"
+#include "Engine/NorvesEngine.h"
+#include "Platform/PlatformFile.h"
+#include "Platform/RuntimePaths.h"
 
 // HDR環境マップロード用
 #include "stb_image.h"
@@ -44,88 +58,6 @@
 
 namespace NorvesLib::Core::Rendering
 {
-    static uint32_t ReverseBits32(uint32_t value)
-    {
-        value = (value << 16u) | (value >> 16u);
-        value = ((value & 0x55555555u) << 1u) | ((value & 0xAAAAAAAAu) >> 1u);
-        value = ((value & 0x33333333u) << 2u) | ((value & 0xCCCCCCCCu) >> 2u);
-        value = ((value & 0x0F0F0F0Fu) << 4u) | ((value & 0xF0F0F0F0u) >> 4u);
-        value = ((value & 0x00FF00FFu) << 8u) | ((value & 0xFF00FF00u) >> 8u);
-        return value;
-    }
-
-    static float HalfToFloat(uint16_t value)
-    {
-        const uint32_t sign = (static_cast<uint32_t>(value) & 0x8000u) << 16u;
-        const uint32_t exponent = (static_cast<uint32_t>(value) >> 10u) & 0x1Fu;
-        const uint32_t mantissa = static_cast<uint32_t>(value) & 0x03FFu;
-        uint32_t bits = sign;
-        if (exponent == 0u)
-        {
-            if (mantissa != 0u)
-            {
-                const float significand = static_cast<float>(mantissa) / 1024.0f;
-                return std::ldexp(significand, -14) * (sign != 0u ? -1.0f : 1.0f);
-            }
-            union
-            {
-                uint32_t u;
-                float f;
-            } zero = {sign};
-            return zero.f;
-        }
-        if (exponent == 0x1Fu)
-        {
-            bits |= 0x7F800000u | (mantissa << 13u);
-        }
-        else
-        {
-            bits |= (exponent + (127u - 15u)) << 23u;
-            bits |= mantissa << 13u;
-        }
-        union
-        {
-            uint32_t u;
-            float f;
-        } result = {bits};
-        return result.f;
-    }
-
-    static bool ValidateCanonicalSource(const Container::VariableArray<float>& sourceData,
-                                        uint32_t width,
-                                        uint32_t height)
-    {
-        if (width == 0u || height == 0u ||
-            sourceData.size() < static_cast<size_t>(width) * height * 4u)
-        {
-            return false;
-        }
-        const size_t pixelCount = static_cast<size_t>(width) * height;
-        for (size_t pixel = 0u; pixel < pixelCount; ++pixel)
-        {
-            for (uint32_t channel = 0u; channel < 3u; ++channel)
-            {
-                const float value = sourceData[pixel * 4u + channel];
-                float validatedValue = 0.0f;
-                if (!TryScaleEnvironmentSourceValue(value, 1.0, validatedValue))
-                {
-                    return false;
-                }
-                const float canonical = HalfToFloat(FloatToHalfRne(validatedValue));
-                if (!std::isfinite(canonical) || canonical < 0.0f ||
-                    static_cast<double>(canonical) >= 65504.0)
-                {
-                    return false;
-                }
-            }
-            if (!std::isfinite(sourceData[pixel * 4u + 3u]))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     static bool ValidateProductionInitializationInvariants(float scale)
     {
         if (!std::isfinite(scale) || scale < 0.0f)
@@ -198,640 +130,10 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    static bool CreateIblResources(RHI::IDevice* device,
-                                   const Container::VariableArray<float>& sourceData,
-                                   uint32_t sourceWidth,
-                                   uint32_t sourceHeight,
-                                   const char* environmentName,
-                                   const char* diffuseName,
-                                   const char* prefilterName,
-                                   RHI::TexturePtr& outEnvironment,
-                                   RHI::TexturePtr& outDiffuse,
-                                   RHI::TexturePtr& outPrefilter,
-                                   float outAverageIrradiance[3])
-    {
-        constexpr uint32_t workingWidth = 256u;
-        constexpr uint32_t workingHeight = 128u;
-        constexpr uint32_t diffuseWidth = 64u;
-        constexpr uint32_t diffuseHeight = 32u;
-        constexpr uint32_t prefilterMipCount = 9u;
-        constexpr uint32_t prefilterSamples = 1024u;
-        constexpr double pi = 3.14159265358979323846;
-
-        std::fill_n(outAverageIrradiance, 3u, 0.0f);
-        outEnvironment.reset();
-        outDiffuse.reset();
-        outPrefilter.reset();
-        if (device == nullptr || !ValidateCanonicalSource(sourceData, sourceWidth, sourceHeight))
-        {
-            return false;
-        }
-
-        auto createRgbaTexture = [device](uint32_t width,
-                                          uint32_t height,
-                                          uint32_t mipLevels,
-                                          const char* debugName) -> RHI::TexturePtr
-        {
-            RHI::TextureDesc desc;
-            desc.Width = width;
-            desc.Height = height;
-            desc.MipLevels = mipLevels;
-            desc.TextureFormat = RHI::Format::R16G16B16A16_FLOAT;
-            desc.Usage = RHI::ResourceUsage::ShaderRead | RHI::ResourceUsage::TransferDst;
-            desc.DebugName = debugName;
-            return device->CreateTexture(desc);
-        };
-
-        const size_t sourcePixelCount = static_cast<size_t>(sourceWidth) * sourceHeight;
-        Container::VariableArray<uint16_t> sourceHalf(sourcePixelCount * 4u);
-        Container::VariableArray<float> canonicalSource(sourcePixelCount * 4u);
-        for (size_t index = 0u; index < sourceHalf.size(); ++index)
-        {
-            sourceHalf[index] = FloatToHalfRne(sourceData[index]);
-            canonicalSource[index] = HalfToFloat(sourceHalf[index]);
-        }
-
-        double constantSourceRgb[3] = {};
-        for (uint32_t channel = 0u; channel < 3u; ++channel)
-        {
-            constantSourceRgb[channel] = static_cast<double>(canonicalSource[channel]);
-        }
-        bool bConstantSource = true;
-        for (size_t pixel = 0u; pixel < sourcePixelCount && bConstantSource; ++pixel)
-        {
-            const size_t offset = pixel * 4u;
-            for (uint32_t channel = 0u; channel < 3u; ++channel)
-            {
-                if (static_cast<double>(canonicalSource[offset + channel]) !=
-                    constantSourceRgb[channel])
-                {
-                    bConstantSource = false;
-                    break;
-                }
-            }
-        }
-
-        auto validateGeneratedRgb =
-            [&](const Container::VariableArray<uint16_t>& halfData,
-                size_t pixelCount,
-                const double expectedRgb[3],
-                bool bCheckExpected,
-                const char* stageName) -> bool
-        {
-            if (halfData.size() < pixelCount * 4u)
-            {
-                NORVES_LOG_ERROR("LightingPass",
-                                 "IBL %s post-RNE buffer size is invalid",
-                                 stageName);
-                return false;
-            }
-            for (size_t pixel = 0u; pixel < pixelCount; ++pixel)
-            {
-                const size_t offset = pixel * 4u;
-                for (uint32_t channel = 0u; channel < 4u; ++channel)
-                {
-                    const double decoded = static_cast<double>(HalfToFloat(halfData[offset + channel]));
-                    if (!std::isfinite(decoded) || decoded < 0.0 || decoded >= 65504.0)
-                    {
-                        NORVES_LOG_ERROR("LightingPass",
-                                         "IBL %s post-RNE range check failed: pixel=%zu channel=%u value=%g",
-                                         stageName,
-                                         pixel,
-                                         channel,
-                                         decoded);
-                        return false;
-                    }
-                    if (bCheckExpected && channel < 3u)
-                    {
-                        const double expected = expectedRgb[channel];
-                        if (expected == 0.0)
-                        {
-                            if (decoded != 0.0)
-                            {
-                                NORVES_LOG_ERROR("LightingPass",
-                                                 "IBL %s constant zero check failed: pixel=%zu channel=%u value=%g",
-                                                 stageName,
-                                                 pixel,
-                                                 channel,
-                                                 decoded);
-                                return false;
-                            }
-                        }
-                        else
-                        {
-                            const double relative = std::abs(decoded - expected) /
-                                                     std::abs(expected);
-                            if (!std::isfinite(relative) || relative > 1.0e-3)
-                            {
-                                NORVES_LOG_ERROR("LightingPass",
-                                                 "IBL %s constant check failed: pixel=%zu channel=%u value=%g expected=%g relative=%g",
-                                                 stageName,
-                                                 pixel,
-                                                 channel,
-                                                 decoded,
-                                                 expected,
-                                                 relative);
-                                return false;
-                            }
-                        }
-                    }
-                }
-            }
-            return true;
-        };
-
-        const double sourceExpectedRgb[3] = {
-            constantSourceRgb[0], constantSourceRgb[1], constantSourceRgb[2]};
-        const double diffuseExpectedRgb[3] = {
-            constantSourceRgb[0] * pi,
-            constantSourceRgb[1] * pi,
-            constantSourceRgb[2] * pi};
-        if (!validateGeneratedRgb(sourceHalf,
-                                  sourcePixelCount,
-                                  sourceExpectedRgb,
-                                  false,
-                                  "source"))
-        {
-            return false;
-        }
-
-        RHI::TexturePtr environmentTexture =
-            createRgbaTexture(sourceWidth, sourceHeight, 1u, environmentName);
-        if (!environmentTexture)
-        {
-            return false;
-        }
-        const uint32_t sourceRowPitch = sourceWidth * 4u * static_cast<uint32_t>(sizeof(uint16_t));
-        environmentTexture->Update(sourceHalf.data(), sourceRowPitch,
-                                    sourceRowPitch * sourceHeight);
-
-        const size_t workingPixelCount = static_cast<size_t>(workingWidth) * workingHeight;
-        Container::VariableArray<uint16_t> workingHalf(workingPixelCount * 4u, 0u);
-        Container::VariableArray<float> workingData(workingPixelCount * 4u, 0.0f);
-        if (sourceWidth == workingWidth && sourceHeight == workingHeight)
-        {
-            for (size_t index = 0u; index < workingHalf.size(); ++index)
-            {
-                workingHalf[index] = sourceHalf[index];
-                workingData[index] = HalfToFloat(workingHalf[index]);
-            }
-        }
-        else
-        {
-            for (uint32_t y = 0u; y < workingHeight; ++y)
-            {
-                const uint32_t sourceY0 = (y * sourceHeight) / workingHeight;
-                const uint32_t sourceY1 = (std::max)(sourceY0 + 1u,
-                                                     ((y + 1u) * sourceHeight) / workingHeight);
-                for (uint32_t x = 0u; x < workingWidth; ++x)
-                {
-                    const uint32_t sourceX0 = (x * sourceWidth) / workingWidth;
-                    const uint32_t sourceX1 = (std::max)(sourceX0 + 1u,
-                                                         ((x + 1u) * sourceWidth) / workingWidth);
-                    double weighted[3] = {};
-                    double weightTotal = 0.0;
-                    for (uint32_t sourceY = sourceY0;
-                         sourceY < sourceY1 && sourceY < sourceHeight;
-                         ++sourceY)
-                    {
-                        const double theta = pi *
-                            (static_cast<double>(sourceY) + 0.5) / sourceHeight;
-                        const double weight = std::sin(theta);
-                        for (uint32_t sourceX = sourceX0; sourceX < sourceX1; ++sourceX)
-                        {
-                            const uint32_t wrappedX = sourceX % sourceWidth;
-                            const size_t sourceOffset =
-                                (static_cast<size_t>(sourceY) * sourceWidth + wrappedX) * 4u;
-                            for (uint32_t channel = 0u; channel < 3u; ++channel)
-                            {
-                                weighted[channel] +=
-                                    static_cast<double>(canonicalSource[sourceOffset + channel]) * weight;
-                            }
-                            weightTotal += weight;
-                        }
-                    }
-                    if (!std::isfinite(weightTotal) || weightTotal <= 0.0)
-                    {
-                        return false;
-                    }
-                    const size_t workingOffset =
-                        (static_cast<size_t>(y) * workingWidth + x) * 4u;
-                    for (uint32_t channel = 0u; channel < 3u; ++channel)
-                    {
-                        const double value = weighted[channel] / weightTotal;
-                        if (!std::isfinite(value) || value < 0.0 || value >= 65504.0)
-                        {
-                            return false;
-                        }
-                        workingHalf[workingOffset + channel] =
-                            FloatToHalfRne(static_cast<float>(value));
-                        workingData[workingOffset + channel] =
-                            HalfToFloat(workingHalf[workingOffset + channel]);
-                    }
-                    workingHalf[workingOffset + 3u] = FloatToHalfRne(1.0f);
-                    workingData[workingOffset + 3u] = 1.0f;
-                }
-            }
-        }
-        if (!validateGeneratedRgb(workingHalf,
-                                  workingPixelCount,
-                                  sourceExpectedRgb,
-                                  false,
-                                  "working"))
-        {
-            return false;
-        }
-
-        double averageIrradiance[3] = {};
-        if (!ComputeEquirectangularAverageIrradiance(
-                workingData.data(), workingWidth, workingHeight, averageIrradiance))
-        {
-            return false;
-        }
-        if (bConstantSource)
-        {
-            for (uint32_t channel = 0u; channel < 3u; ++channel)
-            {
-                const double value = averageIrradiance[channel];
-                const double expected = diffuseExpectedRgb[channel];
-                const double relative = expected == 0.0 ? 0.0 :
-                    std::abs(value - expected) / std::abs(expected);
-                if ((expected == 0.0 && value != 0.0) ||
-                    !std::isfinite(value) || !std::isfinite(relative) || relative > 1.0e-3)
-                {
-                    NORVES_LOG_ERROR("LightingPass",
-                                     "IBL の全球の平均照度が一定の入力の πL と一致しません: channel=%u value=%g expected=%g",
-                                     channel, value, expected);
-                    return false;
-                }
-            }
-        }
-
-        Container::VariableArray<float> workingDirections(workingPixelCount * 3u, 0.0f);
-        Container::VariableArray<double> workingSolidAngles(workingPixelCount, 0.0);
-        const double deltaU = 2.0 * pi / static_cast<double>(workingWidth);
-        const double deltaV = pi / static_cast<double>(workingHeight);
-        for (uint32_t y = 0u; y < workingHeight; ++y)
-        {
-            const double theta = pi * (static_cast<double>(y) + 0.5) / workingHeight;
-            const double sinTheta = std::sin(theta);
-            const double cosTheta = std::cos(theta);
-            for (uint32_t x = 0u; x < workingWidth; ++x)
-            {
-                const double phi = 2.0 * pi *
-                    ((static_cast<double>(x) + 0.5) / workingWidth - 0.5);
-                const size_t index = static_cast<size_t>(y) * workingWidth + x;
-                workingDirections[index * 3u + 0u] =
-                    static_cast<float>(sinTheta * std::cos(phi));
-                workingDirections[index * 3u + 1u] = static_cast<float>(cosTheta);
-                workingDirections[index * 3u + 2u] =
-                    static_cast<float>(sinTheta * std::sin(phi));
-                workingSolidAngles[index] = deltaU * deltaV * sinTheta;
-            }
-        }
-
-        RHI::TexturePtr diffuseTexture =
-            createRgbaTexture(diffuseWidth, diffuseHeight, 1u, diffuseName);
-        RHI::TexturePtr prefilterTexture =
-            createRgbaTexture(workingWidth, workingHeight, prefilterMipCount, prefilterName);
-        if (!diffuseTexture || !prefilterTexture)
-        {
-            return false;
-        }
-
-        Container::VariableArray<uint16_t> diffuseHalf(
-            static_cast<size_t>(diffuseWidth) * diffuseHeight * 4u, 0u);
-        for (uint32_t y = 0u; y < diffuseHeight; ++y)
-        {
-            const double theta = pi * (static_cast<double>(y) + 0.5) / diffuseHeight;
-            const double sinTheta = std::sin(theta);
-            const double cosTheta = std::cos(theta);
-            for (uint32_t x = 0u; x < diffuseWidth; ++x)
-            {
-                const double phi = 2.0 * pi *
-                    ((static_cast<double>(x) + 0.5) / diffuseWidth - 0.5);
-                const double normal[3] = {
-                    sinTheta * std::cos(phi), cosTheta, sinTheta * std::sin(phi)};
-                double sum[3] = {};
-                for (size_t workingIndex = 0u;
-                     workingIndex < workingPixelCount;
-                     ++workingIndex)
-                {
-                    const float* direction = &workingDirections[workingIndex * 3u];
-                    const double nDotL = (std::max)(
-                        normal[0] * direction[0] +
-                        normal[1] * direction[1] +
-                        normal[2] * direction[2], 0.0);
-                    const double weight = nDotL * workingSolidAngles[workingIndex];
-                    const size_t workingOffset = workingIndex * 4u;
-                    for (uint32_t channel = 0u; channel < 3u; ++channel)
-                    {
-                        sum[channel] +=
-                            static_cast<double>(workingData[workingOffset + channel]) * weight;
-                    }
-                }
-                const size_t offset =
-                    (static_cast<size_t>(y) * diffuseWidth + x) * 4u;
-                for (uint32_t channel = 0u; channel < 3u; ++channel)
-                {
-                    const double value = sum[channel];
-                    if (!std::isfinite(value) || value < 0.0 || value >= 65504.0)
-                    {
-                        return false;
-                    }
-                    diffuseHalf[offset + channel] =
-                        FloatToHalfRne(static_cast<float>(value));
-                }
-                diffuseHalf[offset + 3u] = FloatToHalfRne(1.0f);
-            }
-        }
-        const uint32_t diffuseRowPitch =
-            diffuseWidth * 4u * static_cast<uint32_t>(sizeof(uint16_t));
-        if (!validateGeneratedRgb(diffuseHalf,
-                                  static_cast<size_t>(diffuseWidth) * diffuseHeight,
-                                  diffuseExpectedRgb,
-                                  bConstantSource,
-                                  "diffuse"))
-        {
-            return false;
-        }
-        diffuseTexture->Update(diffuseHalf.data(), diffuseRowPitch,
-                                diffuseRowPitch * diffuseHeight);
-
-        auto sampleWorking = [&](float u, float v, float outColor[3])
-        {
-            const float wrappedU = u - std::floor(u);
-            const float clampedV = (std::max)(0.0f, (std::min)(1.0f, v));
-            const float xPosition = wrappedU * static_cast<float>(workingWidth) - 0.5f;
-            const float yPosition = clampedV * static_cast<float>(workingHeight) - 0.5f;
-            const int32_t x0 = static_cast<int32_t>(std::floor(xPosition));
-            const int32_t y0 = static_cast<int32_t>(std::floor(yPosition));
-            const int32_t x1 = x0 + 1;
-            const int32_t y1 = y0 + 1;
-            const float wx = xPosition - std::floor(xPosition);
-            const float wy = yPosition - std::floor(yPosition);
-            for (uint32_t channel = 0u; channel < 3u; ++channel)
-            {
-                auto readWorking = [&](int32_t sampleX, int32_t sampleY) -> float
-                {
-                    const int32_t wrappedX = ((sampleX % static_cast<int32_t>(workingWidth)) +
-                                              static_cast<int32_t>(workingWidth)) %
-                                             static_cast<int32_t>(workingWidth);
-                    const uint32_t clampedY = static_cast<uint32_t>((std::max)(
-                        0, (std::min)(sampleY, static_cast<int32_t>(workingHeight - 1u))));
-                    return workingData[(static_cast<size_t>(clampedY) * workingWidth +
-                                        static_cast<uint32_t>(wrappedX)) * 4u + channel];
-                };
-                const float c00 = readWorking(x0, y0);
-                const float c10 = readWorking(x1, y0);
-                const float c01 = readWorking(x0, y1);
-                const float c11 = readWorking(x1, y1);
-                const float top = c00 + (c10 - c00) * wx;
-                const float bottom = c01 + (c11 - c01) * wx;
-                outColor[channel] = top + (bottom - top) * wy;
-            }
-        };
-
-        Container::VariableArray<uint16_t> mip0Half(
-            static_cast<size_t>(workingWidth) * workingHeight * 4u, 0u);
-        for (size_t index = 0u; index < mip0Half.size(); ++index)
-        {
-            mip0Half[index] = workingHalf[index];
-        }
-        const uint32_t mip0RowPitch = workingWidth * 4u * static_cast<uint32_t>(sizeof(uint16_t));
-        if (!validateGeneratedRgb(mip0Half,
-                                  workingPixelCount,
-                                  sourceExpectedRgb,
-                                  bConstantSource,
-                                  "prefilter_mip0"))
-        {
-            return false;
-        }
-        prefilterTexture->Update(mip0Half.data(), mip0RowPitch,
-                                 mip0RowPitch * workingHeight, 0u);
-
-        for (uint32_t mip = 1u; mip < prefilterMipCount; ++mip)
-        {
-            const uint32_t mipWidth = (std::max)(1u, workingWidth >> mip);
-            const uint32_t mipHeight = (std::max)(1u, workingHeight >> mip);
-            Container::VariableArray<uint16_t> prefilteredHalf(
-                static_cast<size_t>(mipWidth) * mipHeight * 4u, 0u);
-            const float roughness = static_cast<float>(mip) / 8.0f;
-            const float alpha = roughness * roughness;
-            const float alphaSquared = alpha * alpha;
-            for (uint32_t y = 0u; y < mipHeight; ++y)
-            {
-                const float v = (static_cast<float>(y) + 0.5f) /
-                                static_cast<float>(mipHeight);
-                for (uint32_t x = 0u; x < mipWidth; ++x)
-                {
-                    const float u = (static_cast<float>(x) + 0.5f) /
-                                    static_cast<float>(mipWidth);
-                    const float theta = 3.14159265358979323846f * v;
-                    const float phi = 2.0f * 3.14159265358979323846f * (u - 0.5f);
-                    const float direction[3] = {
-                        std::sin(theta) * std::cos(phi), std::cos(theta),
-                        std::sin(theta) * std::sin(phi)};
-                    float up[3] = {0.0f, 1.0f, 0.0f};
-                    if (std::abs(direction[1]) >= 0.999f)
-                    {
-                        up[0] = 1.0f;
-                        up[1] = 0.0f;
-                        up[2] = 0.0f;
-                    }
-                    float tangent[3] = {
-                        up[1] * direction[2] - up[2] * direction[1],
-                        up[2] * direction[0] - up[0] * direction[2],
-                        up[0] * direction[1] - up[1] * direction[0]};
-                    const float tangentLength = std::sqrt(
-                        tangent[0] * tangent[0] + tangent[1] * tangent[1] +
-                        tangent[2] * tangent[2]);
-                    if (!std::isfinite(tangentLength) || tangentLength <= 0.0f)
-                    {
-                        return false;
-                    }
-                    tangent[0] /= tangentLength;
-                    tangent[1] /= tangentLength;
-                    tangent[2] /= tangentLength;
-                    const float bitangent[3] = {
-                        direction[1] * tangent[2] - direction[2] * tangent[1],
-                        direction[2] * tangent[0] - direction[0] * tangent[2],
-                        direction[0] * tangent[1] - direction[1] * tangent[0]};
-
-                    double result[3] = {};
-                    double weight = 0.0;
-                    for (uint32_t sample = 0u; sample < prefilterSamples; ++sample)
-                    {
-                        const float xi1 = static_cast<float>(sample) /
-                                          static_cast<float>(prefilterSamples);
-                        const float xi2 = static_cast<float>(ReverseBits32(sample)) *
-                                          2.3283064365386963e-10f;
-                        const float samplePhi = 2.0f * 3.14159265358979323846f * xi1;
-                        const float cosTheta = std::sqrt((std::max)(0.0f,
-                            (1.0f - xi2) / (1.0f + (alphaSquared - 1.0f) * xi2)));
-                        const float sinTheta = std::sqrt((std::max)(
-                            0.0f, 1.0f - cosTheta * cosTheta));
-                        const float half[3] = {
-                            sinTheta * std::cos(samplePhi),
-                            sinTheta * std::sin(samplePhi), cosTheta};
-                        const float worldHalf[3] = {
-                            tangent[0] * half[0] + bitangent[0] * half[1] + direction[0] * half[2],
-                            tangent[1] * half[0] + bitangent[1] * half[1] + direction[1] * half[2],
-                            tangent[2] * half[0] + bitangent[2] * half[1] + direction[2] * half[2]};
-                        const float viewDotHalf = direction[0] * worldHalf[0] +
-                                                  direction[1] * worldHalf[1] +
-                                                  direction[2] * worldHalf[2];
-                        const float light[3] = {
-                            2.0f * viewDotHalf * worldHalf[0] - direction[0],
-                            2.0f * viewDotHalf * worldHalf[1] - direction[1],
-                            2.0f * viewDotHalf * worldHalf[2] - direction[2]};
-                        const float nDotL = light[0] * direction[0] +
-                                            light[1] * direction[1] +
-                                            light[2] * direction[2];
-                        if (!(nDotL > 0.0f) || !std::isfinite(nDotL))
-                        {
-                            continue;
-                        }
-                        const float lightPhi = std::atan2(light[2], light[0]);
-                        const float lightV = std::asin((std::max)(-1.0f,
-                            (std::min)(1.0f, -light[1])));
-                        float radiance[3] = {};
-                        sampleWorking(lightPhi * 0.15915494309189535f + 0.5f,
-                                      lightV * 0.3183098861837907f + 0.5f,
-                                      radiance);
-                        for (uint32_t channel = 0u; channel < 3u; ++channel)
-                        {
-                            result[channel] += static_cast<double>(radiance[channel]) *
-                                               static_cast<double>(nDotL);
-                        }
-                        weight += static_cast<double>(nDotL);
-                    }
-                    if (!std::isfinite(weight) || weight <= 1.0e-8)
-                    {
-                        return false;
-                    }
-                    const size_t offset =
-                        (static_cast<size_t>(y) * mipWidth + x) * 4u;
-                    for (uint32_t channel = 0u; channel < 3u; ++channel)
-                    {
-                        const double value = result[channel] / weight;
-                        if (!std::isfinite(value) || value < 0.0 || value >= 65504.0)
-                        {
-                            return false;
-                        }
-                        prefilteredHalf[offset + channel] =
-                            FloatToHalfRne(static_cast<float>(value));
-                    }
-                    prefilteredHalf[offset + 3u] = FloatToHalfRne(1.0f);
-                }
-            }
-            const uint32_t rowPitch =
-                mipWidth * 4u * static_cast<uint32_t>(sizeof(uint16_t));
-            if (!validateGeneratedRgb(prefilteredHalf,
-                                      static_cast<size_t>(mipWidth) * mipHeight,
-                                      sourceExpectedRgb,
-                                      bConstantSource,
-                                      "prefilter_mip"))
-            {
-                return false;
-            }
-            prefilterTexture->Update(prefilteredHalf.data(), rowPitch,
-                                     rowPitch * mipHeight, mip);
-        }
-
-        outEnvironment = environmentTexture;
-        outDiffuse = diffuseTexture;
-        outPrefilter = prefilterTexture;
-        for (uint32_t channel = 0u; channel < 3u; ++channel)
-        {
-            outAverageIrradiance[channel] = static_cast<float>(averageIrradiance[channel]);
-        }
-        return true;
-    }
-
-    static float ClampSkyRadianceForFp16(float value)
-    {
-        constexpr float kFp16SafeMax = 65504.0f * 0.9f;
-        return std::isfinite(value) ? std::clamp(value, 0.0f, kFp16SafeMax) : 0.0f;
-    }
-
-    static Math::Vector3 SkyDirectionFromEquirectangular(uint32_t x,
-                                                         uint32_t y,
-                                                         uint32_t width,
-                                                         uint32_t height)
-    {
-        constexpr float kPi = 3.14159265358979323846f;
-        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
-        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
-        const float longitude = (u - 0.5f) * 2.0f * kPi;
-        const float latitude = (v - 0.5f) * kPi;
-        const float horizontal = std::cos(latitude);
-        return Math::Vector3(horizontal * std::cos(longitude),
-                             -std::sin(latitude),
-                             horizontal * std::sin(longitude));
-    }
-
-    // previousModel は前に作った空の model（太陽に依らない表を写す。作った model をここへ戻す）。
-    static bool BuildSkyAtmosphereRadianceSource(
-        const SkyAtmosphereParameters& parameters,
-        uint32_t width,
-        uint32_t height,
-        Container::TUniquePtr<SkyAtmosphereModel>& previousModel,
-        Container::VariableArray<float>& outSource)
-    {
-        outSource.clear();
-        if (width == 0u || height == 0u ||
-            static_cast<size_t>(width) > std::numeric_limits<size_t>::max() /
-                                      static_cast<size_t>(height))
-        {
-            return false;
-        }
-
-        const size_t pixelCount = static_cast<size_t>(width) * height;
-        if (pixelCount > std::numeric_limits<size_t>::max() / 4u)
-        {
-            return false;
-        }
-
-        const SkyAtmosphereParameters sanitized =
-            SanitizeSkyAtmosphereParameters(parameters);
-        if (!sanitized.bEnabled)
-        {
-            return false;
-        }
-
-        outSource.resize(pixelCount * 4u, 0.0f);
-        Container::TUniquePtr<SkyAtmosphereModel> created =
-            Container::MakeUnique<SkyAtmosphereModel>(sanitized, previousModel.get());
-        previousModel = std::move(created);
-        SkyAtmosphereModel& model = *previousModel;
-        model.BuildSkyViewTable();
-        for (uint32_t y = 0u; y < height; ++y)
-        {
-            for (uint32_t x = 0u; x < width; ++x)
-            {
-                // 空のradiance LUTと同じ、観測点から見た空（視線の透過率と地面を含む）。
-                const SkyRadianceSample sample = model.SampleSkyView(
-                    SkyDirectionFromEquirectangular(x, y, width, height));
-                if (!sample.bValid || !std::isfinite(sample.Radiance.x) ||
-                    !std::isfinite(sample.Radiance.y) ||
-                    !std::isfinite(sample.Radiance.z))
-                {
-                    outSource.clear();
-                    return false;
-                }
-
-                const size_t offset = (static_cast<size_t>(y) * width + x) * 4u;
-                outSource[offset + 0u] = ClampSkyRadianceForFp16(sample.Radiance.x);
-                outSource[offset + 1u] = ClampSkyRadianceForFp16(sample.Radiance.y);
-                outSource[offset + 2u] = ClampSkyRadianceForFp16(sample.Radiance.z);
-                outSource[offset + 3u] = 1.0f;
-            }
-        }
-        return true;
-    }
-
     static constexpr uint32_t LIGHTING_PARAMS_SIZE = sizeof(GPULightingParams);
+    static constexpr uint32_t LIGHTING_PUDDLE_SURFACE_BINDING = 31u;
+    static constexpr uint32_t LIGHTING_OVERHEAD_HEIGHT_MAP_BINDING = 32u;
+    static constexpr uint32_t LIGHTING_CLOUD_SHADOW_MASK_BINDING = 33u;
     // SSRPassへ渡す、SceneColorへ足した環境光の鏡面反射（露出後）と、その反射率（0〜1）の形式
     static constexpr RHI::Format LIGHTING_INDIRECT_SPECULAR_FORMAT = RHI::Format::R16G16B16A16_FLOAT;
     static constexpr RHI::Format LIGHTING_SPECULAR_REFLECTANCE_FORMAT = RHI::Format::R8G8B8A8_UNORM;
@@ -844,6 +146,7 @@ namespace NorvesLib::Core::Rendering
     static constexpr float RTGI_RAY_MINIMUM_DISTANCE = 0.001f;
     static constexpr float RTGI_RAY_MAXIMUM_DISTANCE = 10000.0f;
     static constexpr uint32_t RTGI_MAX_INSTANCE_CUSTOM_INDEX = 0x00FFFFFFu;
+    static constexpr uint32_t RTGI_ALPHA_TEXTURE_BINDING = 32u;
 
     struct RTGIComputeParameters
     {
@@ -871,6 +174,10 @@ namespace NorvesLib::Core::Rendering
         float terrainHeight[4] = {};
         /// x=株の冠の数（RTGIFoliageCrown の数。0 なら遮らない。CollectRTGIFoliageCrowns）。
         float foliageOcclusion[4] = {};
+        /// スプラット（vec4 × 12）: 地図の外縁・形と濡れ度・崖と回転・フラグ・8 層の倍率と濡れやすさ。
+        float terrainSplat[TERRAIN_SPLAT_PARAM_FLOATS] = {};
+        /// x=場面に切り抜きがあるか（1/0）。
+        uint32_t RayAlphaClip[4] = {};
     };
 
     /// RTGI の拡散の光線を遮る株の冠の数の上限と、選ぶ範囲[m]（カメラから冠の縁まで）
@@ -1014,9 +321,10 @@ namespace NorvesLib::Core::Rendering
         uint32_t CustomIndex = UINT32_MAX;
         float Transform[12] = {};
         /// x=光線に見せる形のずれの上限（世界の長さ、RayTracingSceneInstanceSnapshot::RayProxyErrorMeters）、
-        /// y=地形の 3 層の混ぜ合わせの材質（1/0。当たりの色を地形の値から決める）、z=影を落とさない不透明物体（1/0。
+        /// y=地形の混ぜ合わせの材質（1/0。当たりの色を地形の値から決める）、z=影を落とさない物体（1/0。
         /// 拡散の光線が中から出る当たりを読み飛ばす）。w は未使用
         float RayProxy[4] = {};
+        RayTracingAlphaClipGpuData AlphaClip{0u, 0.0f, 0.0f, 0u};
     };
 
     /**
@@ -1032,8 +340,8 @@ namespace NorvesLib::Core::Rendering
         uint32_t Reserved = 0u;
     };
 
-    static_assert(sizeof(RTGIComputeParameters) == 256u);
-    static_assert(sizeof(RTGIInstanceData) == 128u);
+    static_assert(sizeof(RTGIComputeParameters) == 464u);
+    static_assert(sizeof(RTGIInstanceData) == 144u);
     static_assert(sizeof(RTGIEmitterEntry) == 16u);
 
     // RTGIの静止判定に使うFNV-1a（64bit）。
@@ -1125,7 +433,7 @@ namespace NorvesLib::Core::Rendering
         float MaterialBaseColor[4] = {};
         uint64_t TextureIds[6] = {};
     };
-    static_assert(sizeof(RTGIInstanceSignatureRecord) == 192u);
+    static_assert(sizeof(RTGIInstanceSignatureRecord) == 208u);
 
     // instanceの表の2行が同じか（8バイトずつ比べる）
     static inline bool IsSameRTGIInstanceData(const RTGIInstanceData& lhs, const RTGIInstanceData& rhs)
@@ -1215,6 +523,8 @@ namespace NorvesLib::Core::Rendering
      */
     static bool TryBuildRTGIInstanceData(
         const RayTracingSceneSnapshot& scene,
+        const TextureResources* textures,
+        RayTracingAlphaTextureTable* alphaTextures,
         Container::VariableArray<RTGIInstanceData>& inOutInstances,
         Container::VariableArray<RHI::BufferPtr>& outGeometryBuffers,
         Container::VariableArray<RTGIEmitterEntry>& outEmitters,
@@ -1264,7 +574,7 @@ namespace NorvesLib::Core::Rendering
             {
                 return false;
             }
-            if ((snapshot.Instance.mask & RayTracingInstanceMaskShadowCaster) != 0u)
+            if (IsRayTracingShadowCasterMask(snapshot.Instance.mask))
             {
                 outResult.bHasShadowCaster = true;
             }
@@ -1314,7 +624,7 @@ namespace NorvesLib::Core::Rendering
             instanceData.VertexAddress = vertexBufferAddress + vertexOffsetBytes;
             instanceData.IndexAddress = indexBufferAddress + indexOffsetBytes;
             // 命中面の反射率はGBuffer・パストレーサーと同じ規則（instance色×アルベドtexture、
-            // 材質のBaseColorは使わない）で作る。RTGIはtextureを引かないので白とみなす。
+            // 材質のBaseColorは使わない）で作る。反射率のアルベドは白とみなす。
             const RayTracingHitMaterialSnapshot& material = snapshot.Material;
             bool bValidValues = true;
             for (uint32_t channel = 0u; channel < 4u; ++channel)
@@ -1341,10 +651,20 @@ namespace NorvesLib::Core::Rendering
             bValidValues = bValidValues && IsFiniteNonNegativeRTGI(snapshot.RayProxyErrorMeters);
             instanceData.RayProxy[0] = snapshot.RayProxyErrorMeters;
             instanceData.RayProxy[1] = snapshot.bTerrainBlend ? 1.0f : 0.0f;
-            instanceData.RayProxy[2] = (snapshot.Instance.mask & RayTracingInstanceMaskShadowCaster) == 0u ? 1.0f : 0.0f;
+            instanceData.RayProxy[2] = !IsRayTracingShadowCasterMask(snapshot.Instance.mask) ? 1.0f : 0.0f;
             if (!bValidValues)
             {
                 return false;
+            }
+            if (alphaTextures)
+            {
+                RHI::TexturePtr alphaAlbedo;
+                if (material.bAlphaMasked && !snapshot.bGeometryOpaque &&
+                    textures && material.AlbedoTexture.IsValid())
+                {
+                    alphaAlbedo = textures->GetRHITexturePtr(material.AlbedoTexture);
+                }
+                instanceData.AlphaClip = MakeRayTracingAlphaClipGpuData(snapshot, alphaAlbedo, *alphaTextures);
             }
             if (instanceIndex > 0u && instanceData.CustomIndex <= previousCustomIndex)
             {
@@ -1545,18 +865,41 @@ namespace NorvesLib::Core::Rendering
     /**
      * @brief 地形の当たりの色の値（RTGIComputeParameters の terrain*）と、束ねるテクスチャ（地図・砂・土・岩肌）を求める
      *
-     * 3 層のアルベドがすべて引けたときだけ有効にする。地図が引けなければ傾斜の式だけで混ぜる。
+     * 3 層はアルベドがすべて引けたときだけ有効にし、地図が無ければ傾斜の式だけで混ぜる。
+     * 3 層が無い場合、スプラットはアルベドと重みの配列がともに引けたときだけ有効にする。
      * 引けない枠は fallback を束ねる（シェーダーは無効の印で読まない）。
      */
     static void ResolveRTGITerrainBlend(const RayTracingTerrainBlendSnapshot& terrain,
                                         const TextureResources* textures,
                                         const RHI::TexturePtr& fallback,
+                                        const RHI::TexturePtr& fallbackArray,
+                                        float wetness,
                                         RTGIComputeParameters& parameters,
-                                        RHI::TexturePtr (&outTextures)[4])
+                                        RHI::TexturePtr (&outTextures)[4],
+                                        RHI::TexturePtr (&outSplatTextures)[2])
     {
         for (RHI::TexturePtr& texture : outTextures)
         {
             texture = fallback;
+        }
+        for (RHI::TexturePtr& texture : outSplatTextures)
+        {
+            texture = fallbackArray;
+        }
+        if (!terrain.bValid && terrain.bSplatValid && textures != nullptr)
+        {
+            const MegaGeometry::MegaTerrainSplat& splat = terrain.Splat;
+            const RHI::TexturePtr albedo = textures->GetRHITexturePtr(splat.AlbedoArrayTexture);
+            const RHI::TexturePtr weights = textures->GetRHITexturePtr(splat.SplatArrayTexture);
+            const uint32_t requiredLayers = std::max(2u, std::min(splat.LayerCount, MegaGeometry::MegaTerrainSplatMaxLayers));
+            if (albedo && weights && albedo->GetArraySize() >= requiredLayers && weights->GetArraySize() >= 2u)
+            {
+                outSplatTextures[0] = albedo;
+                outSplatTextures[1] = weights;
+                const uint32_t flags = IsTerrainAlbedoSrgbDecodeNeeded(albedo.get())
+                    ? TERRAIN_SPLAT_FLAG_ALBEDO_SRGB_DECODE : 0u;
+                PackTerrainSplatParams(splat, true, flags, wetness, parameters.terrainSplat);
+            }
         }
         if (!terrain.bValid || textures == nullptr)
         {
@@ -1605,7 +948,8 @@ namespace NorvesLib::Core::Rendering
         parameters.terrainHeight[2] = terrain.DirtHeightBiasDegrees * DegreesToRadians;
     }
 
-    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc()
+    static RHI::DescriptorSetDesc CreateRTGIComputeDescriptorSetDesc(bool bWithAlphaClip,
+                                                                        bool bUpdateAfterBind = false)
     {
         RHI::DescriptorSetDesc descriptorSetDesc;
         const RHI::ResourceBindType types[] = {
@@ -1648,6 +992,19 @@ namespace NorvesLib::Core::Rendering
             binding.type = types[bindingIndex];
             binding.stages = RHI::ShaderStage::Compute;
             descriptorSetDesc.bindings.push_back(binding);
+        }
+        RHI::DescriptorBinding splatBinding;
+        splatBinding.binding = TERRAIN_SPLAT_RTGI_ALBEDO_BINDING;
+        splatBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        splatBinding.stages = RHI::ShaderStage::Compute;
+        descriptorSetDesc.bindings.push_back(splatBinding);
+        splatBinding.binding = TERRAIN_SPLAT_RTGI_SPLAT_BINDING;
+        descriptorSetDesc.bindings.push_back(splatBinding);
+
+        if (bWithAlphaClip)
+        {
+            descriptorSetDesc.bindings.push_back(MakeRayTracingAlphaTextureBinding(
+                RTGI_ALPHA_TEXTURE_BINDING, RHI::ShaderStage::Compute, bUpdateAfterBind));
         }
         return descriptorSetDesc;
     }
@@ -2004,6 +1361,25 @@ namespace NorvesLib::Core::Rendering
             dsDesc.bindings.push_back(skyOcclusionBinding);
         }
 
+        // 地面の太陽の直達に掛ける雲の影。使わないフレームも既定の2D画像を束縛する。
+        RHI::DescriptorBinding cloudShadowBinding;
+        cloudShadowBinding.binding = LIGHTING_CLOUD_SHADOW_MASK_BINDING;
+        cloudShadowBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        cloudShadowBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(cloudShadowBinding);
+
+        RHI::DescriptorBinding puddleSurfaceBinding;
+        puddleSurfaceBinding.binding = LIGHTING_PUDDLE_SURFACE_BINDING;
+        puddleSurfaceBinding.type = RHI::ResourceBindType::ConstantBuffer;
+        puddleSurfaceBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(puddleSurfaceBinding);
+
+        RHI::DescriptorBinding overheadHeightMapBinding;
+        overheadHeightMapBinding.binding = LIGHTING_OVERHEAD_HEIGHT_MAP_BINDING;
+        overheadHeightMapBinding.type = RHI::ResourceBindType::CombinedImageSampler;
+        overheadHeightMapBinding.stages = RHI::ShaderStage::Pixel;
+        dsDesc.bindings.push_back(overheadHeightMapBinding);
+
         return dsDesc;
     }
 
@@ -2141,7 +1517,7 @@ namespace NorvesLib::Core::Rendering
 
         if (!context.Device)
         {
-            NORVES_LOG_ERROR("LightingPass", "Device is null");
+            NORVES_LOG_ERROR("LightingPass", "デバイスがありません");
             return false;
         }
 
@@ -2160,7 +1536,7 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!context.ShaderMgr)
         {
-            NORVES_LOG_ERROR("LightingPass", "ShaderManager is null");
+            NORVES_LOG_ERROR("LightingPass", "ShaderManager がありません");
             return false;
         }
 
@@ -2215,6 +1591,28 @@ namespace NorvesLib::Core::Rendering
         }
         const uint16_t blackPixel[4] = {0x0000u, 0x0000u, 0x0000u, 0x0000u};
         m_DefaultBlackTexture->Update(blackPixel, sizeof(blackPixel), sizeof(blackPixel));
+
+        // RTGI のスプラットを使わないときも 2D 配列のテクスチャを束ねる。
+        RHI::TextureDesc rtgiSplatFallbackDesc;
+        rtgiSplatFallbackDesc.Width = 1u;
+        rtgiSplatFallbackDesc.Height = 1u;
+        rtgiSplatFallbackDesc.ArraySize = 2u;
+        rtgiSplatFallbackDesc.MipLevels = 1u;
+        rtgiSplatFallbackDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+        rtgiSplatFallbackDesc.Usage = RHI::ResourceUsage::ShaderRead | RHI::ResourceUsage::TransferDst;
+        rtgiSplatFallbackDesc.DebugName = "RTGITerrainSplatArrayFallback";
+        m_DefaultRTGITerrainSplatArray = m_Device->CreateTexture(rtgiSplatFallbackDesc);
+        if (!m_DefaultRTGITerrainSplatArray)
+        {
+            NORVES_LOG_ERROR("LightingPass", "RTGI の地形スプラット用の代替配列を作成できません");
+            return false;
+        }
+        const uint8_t rtgiSplatFallbackPixel[4] = {};
+        for (uint32_t layer = 0u; layer < rtgiSplatFallbackDesc.ArraySize; ++layer)
+        {
+            m_DefaultRTGITerrainSplatArray->Update(rtgiSplatFallbackPixel, sizeof(rtgiSplatFallbackPixel),
+                                                   sizeof(rtgiSplatFallbackPixel), 0u, layer);
+        }
 
         RHI::TextureDesc ddgiIrradianceFallbackDesc;
         ddgiIrradianceFallbackDesc.Width = DDGI_ATLAS_TEXEL_COUNT;
@@ -2393,14 +1791,8 @@ namespace NorvesLib::Core::Rendering
         // ========================================
         if (!m_Settings.NeuralBRDFWeightPath.empty())
         {
-            Container::String resolvedPath = m_Settings.NeuralBRDFWeightPath;
-#ifdef NORVES_ASSET_DIR
-            if (resolvedPath.size() > 0 && resolvedPath[0] != '/' && resolvedPath[0] != '\\' &&
-                (resolvedPath.size() < 2 || resolvedPath[1] != ':'))
-            {
-                resolvedPath = Container::String(NORVES_ASSET_DIR) + "/" + resolvedPath;
-            }
-#endif
+            const Container::String resolvedPath =
+                GEngine.GetRuntimePaths().ResolveAssetPath(m_Settings.NeuralBRDFWeightPath);
 
             if (m_NeuralBRDFData.LoadFromFile(resolvedPath))
             {
@@ -2468,6 +1860,7 @@ namespace NorvesLib::Core::Rendering
         if (!m_bInitialized && m_Device == nullptr && !m_DefaultBlackTexture &&
             !m_DefaultShadowMapArrayTexture && !m_DefaultPointShadowCubeTexture &&
             !m_DefaultDDGIIrradianceAtlas && !m_DefaultDDGIDistanceAtlas &&
+            !m_DefaultRTGITerrainSplatArray &&
             !m_BrdfLutTexture && !m_DefaultNeuralBRDFWeightBuffer && !m_LightingDescriptorSetLayout &&
             !m_RTGIComputePipeline && !m_RTGIComputeInstanceDataBuffer &&
             !m_RTGIDenoiserPipeline &&
@@ -2494,6 +1887,8 @@ namespace NorvesLib::Core::Rendering
         // RTGIのcompute資源はレイアウト、pipeline、shaderの順で解放する。
         m_RTGIComputeDescriptorSetLayout.reset();
         m_RTGIComputePipeline.reset();
+        m_RTGIAlphaComputeDescriptorSetLayout.reset();
+        m_RTGIAlphaComputePipeline.reset();
         m_RTGIDenoiserDescriptorSetLayout.reset();
         m_RTGIDenoiserPipeline.reset();
         m_RTGIDenoisedTexture.reset();
@@ -2502,8 +1897,11 @@ namespace NorvesLib::Core::Rendering
         m_RTGIDenoisedWidth = 0u;
         m_RTGIDenoisedHeight = 0u;
         m_RTGIComputeInstanceDataBuffer.reset();
+        m_RTGIAlphaWhiteTexture.reset();
+        m_RTGIAlphaMaterialSampler.reset();
         m_RTGIGeometryBuffers.clear();
         m_RTGIInstances.clear();
+        m_bRTGIInstancesUseAlphaClip = false;
         m_bRTGIInstancesUploaded = false;
         m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
         for (RTGIHistoryTextureSet& history : m_RTGIHistoryTextures)
@@ -2545,10 +1943,6 @@ namespace NorvesLib::Core::Rendering
         m_DiffuseIrradianceTexture.reset();
         std::fill_n(m_AverageIrradiance, 3u, 0.0f);
         m_PrefilteredSpecularTexture.reset();
-        m_SkyAtmosphereDiffuseIrradianceTexture.reset();
-        std::fill_n(m_SkyAtmosphereAverageIrradiance, 3u, 0.0f);
-        m_SkyAtmospherePrefilteredSpecularTexture.reset();
-        m_SkyAtmosphereEnvironmentTexture.reset();
         m_ValidationRaw250EnvironmentTexture.reset();
         m_ValidationRaw250DiffuseIrradianceTexture.reset();
         std::fill_n(m_ValidationRaw250AverageIrradiance, 3u, 0.0f);
@@ -2564,12 +1958,8 @@ namespace NorvesLib::Core::Rendering
         m_FramePointShadowCubeTexture.reset();
         m_DefaultDDGIIrradianceAtlas.reset();
         m_DefaultDDGIDistanceAtlas.reset();
+        m_DefaultRTGITerrainSplatArray.reset();
         m_bIBLAvailable = false;
-        m_SkyAtmosphereIblParameters = SkyAtmosphereParameters{};
-        m_SkyAtmosphereIblRadianceWidth = 0u;
-        m_SkyAtmosphereIblRadianceHeight = 0u;
-        m_bSkyAtmosphereIblCacheValid = false;
-        m_bSkyAtmosphereIblAvailable = false;
 
         // Neural BRDF resources
         m_NeuralBRDFWeightBuffer.reset();
@@ -2606,10 +1996,12 @@ namespace NorvesLib::Core::Rendering
         m_DfgSampler.reset();
         m_DDGISampler.reset();
 
-        // Shaders are released after the pipeline.
+        // シェーダーはパイプラインの後に解放する。
         m_RTGIComputeShader.reset();
+        m_RTGIAlphaComputeShader.reset();
         m_LightingFragmentShader.reset();
         m_LightingVertexShader.reset();
+        m_bLightingShaderReloadPending = false;
 
         m_Device = nullptr;
         m_SceneView = nullptr;
@@ -2638,6 +2030,57 @@ namespace NorvesLib::Core::Rendering
 
         m_bInitialized = false;
         NORVES_LOG_INFO("LightingPass", "LightingPass shutdown");
+    }
+
+    void LightingPass::OnShadersReloaded(const ShaderReloadSet& shaders)
+    {
+        const bool bVertexChanged = shaders.Contains("fullscreen.vert");
+        const bool bFragmentChanged = shaders.Contains("lighting.frag");
+        if (bVertexChanged || bFragmentChanged)
+        {
+            m_LightingPipeline.reset();
+            if (bVertexChanged)
+            {
+                m_LightingVertexShader.reset();
+            }
+            if (bFragmentChanged)
+            {
+                m_LightingFragmentShader.reset();
+            }
+            m_bLightingShaderReloadPending = true;
+        }
+
+        if (shaders.Contains("RTGI/DiffuseIndirect.comp"))
+        {
+            m_RTGIComputePipeline.reset();
+            m_RTGIComputeShader.reset();
+            m_bRTGIComputeUnavailable = false;
+        }
+
+        // 切り抜き用のパイプラインは、次の描画で作り直す。
+        if (shaders.Contains("RTGI/DiffuseIndirectAlphaClip.comp") ||
+            shaders.Contains("RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp"))
+        {
+            m_RTGIAlphaComputePipeline.reset();
+            m_RTGIAlphaComputeShader.reset();
+            m_bRTGIAlphaClipUnavailable = false;
+        }
+
+        if (shaders.Contains("RTGI/CrossBilateralDenoise.comp"))
+        {
+            m_RTGIDenoiserPipeline.reset();
+            m_RTGIDenoiserShader.reset();
+            m_bRTGIDenoiserUnavailable = false;
+        }
+
+        if (shaders.Contains("RayTracing/RayTracingShadowRayGen.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowMiss.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowAnyHit.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl") ||
+            shaders.Contains("RayTracing/RayTracingShadowClosestHit.glsl"))
+        {
+            m_RayTracingShadowPass.Shutdown();
+        }
     }
 
     void LightingPass::Setup(ViewRenderContext& context)
@@ -2694,6 +2137,19 @@ namespace NorvesLib::Core::Rendering
         m_bLegacyInputFallbackActive = false;
 
         const ViewRenderContext *context = builder.GetContext();
+        if (m_bLightingShaderReloadPending && context && context->ShaderMgr)
+        {
+            // 取り直しに失敗したときも、次の差し替えまで毎フレーム読み込みを繰り返さない。
+            m_bLightingShaderReloadPending = false;
+            if (!m_LightingVertexShader)
+            {
+                m_LightingVertexShader = context->ShaderMgr->LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
+            }
+            if (!m_LightingFragmentShader)
+            {
+                m_LightingFragmentShader = context->ShaderMgr->LoadShader("lighting.frag", RHI::ShaderStage::Pixel);
+            }
+        }
 
         uint32_t width = 0;
         uint32_t height = 0;
@@ -2833,11 +2289,19 @@ namespace NorvesLib::Core::Rendering
         }
 
         // 公開されたフレームだけ、遮蔽マップの書き込みから照明への依存を作る。
+        RGTextureHandle overheadHeightMapHandle;
+        builder.TryReadTexture(RenderGraphResourceNames::OverheadHeightMap,
+                               overheadHeightMapHandle, RHI::ResourceState::ShaderResource);
         RGTextureHandle skyOcclusionHandle;
         builder.TryReadTexture(RenderGraphResourceNames::SkyOcclusionVisibility,
                                skyOcclusionHandle, RHI::ResourceState::ShaderResource);
         builder.TryReadTexture(RenderGraphResourceNames::SkyOcclusionAux,
                                skyOcclusionHandle, RHI::ResourceState::ShaderResource);
+
+        // 名前を公開したマスクのパスが Execute で bValid を立てるため、ここでは依存だけを宣言する。
+        RGTextureHandle cloudShadowHandle;
+        (void)builder.TryReadTexture(RenderGraphResourceNames::CloudShadowMask,
+                                     cloudShadowHandle, RHI::ResourceState::ShaderResource);
 
         RGTextureHandle ssaoHandle;
         if (builder.TryReadTexture(RenderGraphResourceNames::SSAOBlurred,
@@ -3635,7 +3099,7 @@ namespace NorvesLib::Core::Rendering
 
         RHI::ComputePipelineDesc pipelineDesc;
         pipelineDesc.computeShader = m_RTGIComputeShader;
-        pipelineDesc.descriptorSetLayouts.push_back(CreateRTGIComputeDescriptorSetDesc());
+        pipelineDesc.descriptorSetLayouts.push_back(CreateRTGIComputeDescriptorSetDesc(false));
         m_RTGIComputePipeline = context.Device->CreateComputePipeline(pipelineDesc);
         if (!m_RTGIComputePipeline)
         {
@@ -3646,7 +3110,7 @@ namespace NorvesLib::Core::Rendering
 
         // 定数・発光の表・記述子セットは dispatch ごとに借りる。instance の表の置き場は表の大きさが分かってから作る
         m_RTGIComputeDescriptorSetLayout =
-            context.Device->GetOrCreateDescriptorSetLayout(CreateRTGIComputeDescriptorSetDesc());
+            context.Device->GetOrCreateDescriptorSetLayout(CreateRTGIComputeDescriptorSetDesc(false));
         if (!m_RTGIComputeDescriptorSetLayout)
         {
             m_bRTGIComputeUnavailable = true;
@@ -3654,6 +3118,141 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         return true;
+    }
+
+    void LightingPass::DisableRTGIAlphaClip(const char* reason)
+    {
+        if (!m_bRTGIAlphaClipUnavailable)
+        {
+            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きを使えないため、従来構成で実行します（%s）", reason);
+            m_bRTGIAlphaClipUnavailable = true;
+        }
+    }
+
+    RHI::DescriptorSetPtr LightingPass::BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context)
+    try
+    {
+        if (m_bRTGIAlphaClipUnavailable)
+        {
+            return {};
+        }
+        const auto& capabilities = context.Device->GetCapabilities();
+        if (!capabilities.bSampledImageArrayNonUniformIndexing)
+        {
+            DisableRTGIAlphaClip("サンプル画像の配列を非一様に参照できません");
+            return {};
+        }
+
+        // 初回だけ印付きのレイアウトが上限に収まるかを調べ、以降は選んだ構成を使う。
+        const bool bTryUpdateAfterBind = m_RTGIAlphaComputePipeline
+            ? m_bRTGIAlphaUpdateAfterBind
+            : CanUseUpdateAfterBindTextureArray(capabilities, {CreateRTGIComputeDescriptorSetDesc(true, true)});
+        if (bTryUpdateAfterBind)
+        {
+            if (auto set = TryBorrowRTGIAlphaClipDescriptorSet(context, true))
+            {
+                return set;
+            }
+            NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きに印付きの記述子を用意できないため、1024 枠の構成を使います");
+        }
+        return TryBorrowRTGIAlphaClipDescriptorSet(context, false);
+    }
+    catch (...)
+    {
+        DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        return {};
+    }
+
+    RHI::DescriptorSetPtr LightingPass::TryBorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context,
+                                                                           bool bUpdateAfterBind)
+    try
+    {
+        const auto fail = [this, bUpdateAfterBind](const char* reason) -> RHI::DescriptorSetPtr
+        {
+            if (!bUpdateAfterBind)
+            {
+                DisableRTGIAlphaClip(reason);
+            }
+            return {};
+        };
+        if (!m_RTGIAlphaComputePipeline || m_bRTGIAlphaUpdateAfterBind != bUpdateAfterBind)
+        {
+            RHI::DescriptorSetDesc descriptorSetDesc = CreateRTGIComputeDescriptorSetDesc(true, bUpdateAfterBind);
+            RHI::DescriptorSetLayoutPtr layout =
+                context.Device->GetOrCreateDescriptorSetLayout(descriptorSetDesc);
+            if (!layout)
+            {
+                return fail("配列を含む記述子セットのレイアウトを作成できません");
+            }
+            const char* shaderPath = bUpdateAfterBind
+                ? "RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp"
+                : "RTGI/DiffuseIndirectAlphaClip.comp";
+            RHI::ShaderPtr shader = context.ShaderMgr->LoadShader(shaderPath, RHI::ShaderStage::Compute);
+            if (!shader)
+            {
+                return fail("切り抜きのシェーダーを読み込めません");
+            }
+            RHI::ComputePipelineDesc pipelineDesc;
+            pipelineDesc.computeShader = shader;
+            pipelineDesc.descriptorSetLayouts.push_back(descriptorSetDesc);
+            RHI::PipelinePtr pipeline = context.Device->CreateComputePipeline(pipelineDesc);
+            if (!pipeline)
+            {
+                return fail("切り抜きのパイプラインを作成できません");
+            }
+
+            RHI::SamplerDesc samplerDesc;
+            samplerDesc.filterMin = RHI::FilterMode::Linear;
+            samplerDesc.filterMag = RHI::FilterMode::Linear;
+            samplerDesc.filterMip = RHI::FilterMode::Linear;
+            samplerDesc.addressU = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressV = RHI::TextureAddressMode::Wrap;
+            samplerDesc.addressW = RHI::TextureAddressMode::Wrap;
+            RHI::SamplerPtr sampler = context.Device->CreateSampler(samplerDesc);
+            if (!sampler)
+            {
+                return fail("切り抜きのサンプラーを作成できません");
+            }
+
+            RHI::TextureDesc textureDesc;
+            textureDesc.Width = 1u;
+            textureDesc.Height = 1u;
+            textureDesc.TextureFormat = RHI::Format::R8G8B8A8_UNORM;
+            textureDesc.Usage = RHI::ResourceUsage::ShaderRead;
+            textureDesc.DebugName = "RTGI.AlphaClip.White";
+            RHI::TexturePtr whiteTexture = context.Device->CreateTexture(textureDesc);
+            if (!whiteTexture)
+            {
+                return fail("切り抜きの既定テクスチャを作成できません");
+            }
+            const uint8_t whitePixel[4] = {255u, 255u, 255u, 255u};
+            whiteTexture->Update(whitePixel, sizeof(whitePixel), sizeof(whitePixel));
+
+            m_RTGIAlphaComputeShader = std::move(shader);
+            m_RTGIAlphaComputePipeline = std::move(pipeline);
+            m_RTGIAlphaComputeDescriptorSetLayout = std::move(layout);
+            m_RTGIAlphaComputeDescriptorSetDesc = std::move(descriptorSetDesc);
+            m_bRTGIAlphaUpdateAfterBind = bUpdateAfterBind;
+            m_RTGIAlphaMaterialSampler = std::move(sampler);
+            m_RTGIAlphaWhiteTexture = std::move(whiteTexture);
+        }
+
+        // レイアウトは使い回し、セットは提出の完了までフレームの持ち主から借りる。
+        RHI::DescriptorSetPtr descriptorSet =
+            BorrowDescriptorSet(context, m_RTGIAlphaComputeDescriptorSetLayout, m_RTGIAlphaComputeDescriptorSetDesc);
+        if (!descriptorSet)
+        {
+            return fail("切り抜きの記述子セットを借りられません");
+        }
+        return descriptorSet;
+    }
+    catch (...)
+    {
+        if (!bUpdateAfterBind)
+        {
+            DisableRTGIAlphaClip("切り抜きの資源を用意できません");
+        }
+        return {};
     }
 
     bool LightingPass::EnsureRTGIDenoiserResources(ViewRenderContext& context,
@@ -4002,6 +3601,9 @@ namespace NorvesLib::Core::Rendering
         m_RTGIHistoryWidth = width;
         m_RTGIHistoryHeight = height;
         m_RTGIHistoryWriteIndex = 0u;
+        // DiffuseIndirectMain.glsl は有効な画素ごとに履歴の年齢を 0、信頼度を 0.25 に戻す。
+        // 履歴の重みは (1 - 1 / (年齢 + 1)) × 信頼度なので、寸法を変えた直後の数フレームは
+        // 現在の標本が主になり、TAA のように履歴の重みを別途抑える必要はない。
         InvalidateRTGIHistory();
         return true;
     }
@@ -4095,29 +3697,78 @@ namespace NorvesLib::Core::Rendering
             return fail();
         }
 
-        // instanceの表は前のフレームの表を書き換えて作る。BLASの欠け（IsComplete）・影を落とす物体の有無
-        // （HasShadowCasters）も同じ走査で調べる
-        Container::VariableArray<RHI::BufferPtr> geometryBuffers;
-        Container::VariableArray<RTGIEmitterEntry> emitterEntries;
-        RTGIInstanceBuildResult instanceBuild;
-        const bool bInstancesBuilt = TryBuildRTGIInstanceData(*context.SnapshotRayTracingScene,
-                                                              m_RTGIInstances,
-                                                              geometryBuffers,
-                                                              emitterEntries,
-                                                              instanceBuild);
-        if (!bInstancesBuilt || instanceBuild.bChanged)
-        {
-            m_bRTGIInstancesUploaded = false;
-            m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
-        }
-        if (!bInstancesBuilt || !instanceBuild.bHasShadowCaster)
+        if (!EnsureRTGIComputePipeline(context))
         {
             return fail();
         }
+
+        const RayTracingSceneSnapshot& scene = *context.SnapshotRayTracingScene;
+        const uint32_t sceneMaskedBits = scene.GetMaskedInstanceBits();
+        // 拡散・影・発光面への光線はすべて 0x01 を使い、設定が有効な場合に拡散の光線だけ 0x02 も使う。
+        const uint32_t passOpaqueCullMasks = RayTracingInstanceMaskShadowCaster |
+            (context.bRTGINonShadowCasterOcclusion ? RayTracingInstanceMaskNonShadowCaster : 0u);
+        RHI::DescriptorSetPtr computeDescriptorSet;
+        if (RayTracingPassNeedsAlphaClip(passOpaqueCullMasks, sceneMaskedBits))
+        {
+            computeDescriptorSet = BorrowRTGIAlphaClipDescriptorSet(context);
+        }
+        bool bUseAlphaClip = static_cast<bool>(computeDescriptorSet);
+
+        // インスタンスの表を作る走査で、BLAS と影を落とす物体の有無も調べる。
+        Container::VariableArray<RHI::BufferPtr> geometryBuffers;
+        Container::VariableArray<RTGIEmitterEntry> emitterEntries;
+        RTGIInstanceBuildResult instanceBuild;
+        const auto buildInstances = [&](RayTracingAlphaTextureTable* alphaTextures)
+        {
+            const bool bBuilt = TryBuildRTGIInstanceData(scene, context.Resources.Textures, alphaTextures,
+                                                         m_RTGIInstances, geometryBuffers, emitterEntries,
+                                                         instanceBuild);
+            // 行の比較には切り抜きテクスチャの番号も入る。構成が変わった場合も再提出する。
+            const bool bInstanceTableUsesAlphaClip = alphaTextures != nullptr;
+            if (!bBuilt || instanceBuild.bChanged ||
+                m_bRTGIInstancesUseAlphaClip != bInstanceTableUsesAlphaClip)
+            {
+                m_bRTGIInstancesUploaded = false;
+                m_RTGIInstancesPendingGeneration = FrameResourceGeneration{};
+            }
+            m_bRTGIInstancesUseAlphaClip = bInstanceTableUsesAlphaClip;
+            return bBuilt && instanceBuild.bHasShadowCaster;
+        };
+        if (bUseAlphaClip)
+        {
+            const uint32_t capacity = m_bRTGIAlphaUpdateAfterBind
+                ? RayTracingAlphaTextureUpdateAfterBindCapacity
+                : RayTracingAlphaTextureFallbackCapacity;
+            RayTracingAlphaTextureTable alphaTextures;
+            alphaTextures.Reset(m_RTGIAlphaWhiteTexture, capacity);
+            if (!buildInstances(&alphaTextures))
+            {
+                return fail();
+            }
+
+            // セットごとに束縛を持ち、行の番号に対応する今のテクスチャを使う。
+            RayTracingAlphaTextureBindings alphaBindings;
+            if (!alphaBindings.Bind(computeDescriptorSet, RTGI_ALPHA_TEXTURE_BINDING, alphaTextures,
+                                    m_RTGIAlphaMaterialSampler, capacity, m_bRTGIAlphaUpdateAfterBind))
+            {
+                DisableRTGIAlphaClip("切り抜きテクスチャの配列を束縛できません");
+                computeDescriptorSet.reset();
+                bUseAlphaClip = false;
+            }
+            else if (alphaTextures.HasOverflowed() && !m_bRTGIAlphaTextureOverflowReported)
+            {
+                NORVES_LOG_WARNING("LightingPass", "RTGI の切り抜きテクスチャ表が満杯のため、登録できない材質を当たりとして扱います");
+                m_bRTGIAlphaTextureOverflowReported = true;
+            }
+        }
+        if (!bUseAlphaClip && !buildInstances(nullptr))
+        {
+            return fail();
+        }
+
         const Container::VariableArray<RTGIInstanceData>& instanceData = m_RTGIInstances;
         const uint32_t emitterTriangleCount = instanceBuild.EmitterTriangleCount;
-        if (!EnsureRTGIComputePipeline(context) ||
-            !EnsureRTGIHistoryTextures(width, height))
+        if (!EnsureRTGIHistoryTextures(width, height))
         {
             return fail();
         }
@@ -4324,6 +3975,7 @@ namespace NorvesLib::Core::Rendering
         parameters.imageAndSceneCounts[1] = height;
         parameters.imageAndSceneCounts[2] = static_cast<uint32_t>(instanceData.size());
         parameters.imageAndSceneCounts[3] = context.PhysicalLighting.LogicalLightCount;
+        parameters.RayAlphaClip[0] = bUseAlphaClip ? sceneMaskedBits : 0u;
         parameters.rayLimits[0] = RTGI_RAY_MINIMUM_DISTANCE;
         parameters.rayLimits[1] = RTGI_RAY_MAXIMUM_DISTANCE;
         parameters.rayLimits[2] = rtgiPreExposure;
@@ -4350,8 +4002,12 @@ namespace NorvesLib::Core::Rendering
         }
         parameters.foliageOcclusion[0] = static_cast<float>(foliageCrowns.size());
         RHI::TexturePtr terrainTextures[4];
+        RHI::TexturePtr terrainSplatTextures[2];
+        const Terrain::TerrainWetnessRenderData* terrainWetness = context.FindExtension(Terrain::kTerrainWetnessRenderKey);
         ResolveRTGITerrainBlend(context.SnapshotRayTracingScene->TerrainBlend, context.Resources.Textures,
-                                m_DefaultBlackTexture, parameters, terrainTextures);
+                                m_DefaultBlackTexture, m_DefaultRTGITerrainSplatArray,
+                                terrainWetness ? terrainWetness->Wetness : 0.0f,
+                                parameters, terrainTextures, terrainSplatTextures);
         // xは0=無効、1=通常の有効履歴、2以上=カメラだけの動きで使う拡散の年齢上限（16）。
         // wは従来のままにし、動いている間も法線・材質による棄却を維持する。
         parameters.temporalState[0] = bCameraOnlyMotion ? RTGIHistoryCameraMotionMaximumAge
@@ -4460,11 +4116,14 @@ namespace NorvesLib::Core::Rendering
         {
             return fail();
         }
-        const RHI::DescriptorSetPtr computeDescriptorSet = BorrowDescriptorSet(
-            context, m_RTGIComputeDescriptorSetLayout, CreateRTGIComputeDescriptorSetDesc());
         if (!computeDescriptorSet)
         {
-            return fail();
+            computeDescriptorSet = BorrowDescriptorSet(
+                context, m_RTGIComputeDescriptorSetLayout, CreateRTGIComputeDescriptorSetDesc(false));
+            if (!computeDescriptorSet)
+            {
+                return fail();
+            }
         }
 
         // instanceの表は、GPUの置き場に届いたと確かめられていないときだけ、借りた切れ端から表全体をコピーする
@@ -4542,13 +4201,17 @@ namespace NorvesLib::Core::Rendering
             computeDescriptorSet->BindTexture(25u + index, terrainTextures[index]);
             computeDescriptorSet->BindSampler(25u + index, m_GBufferSampler);
         }
+        computeDescriptorSet->BindTexture(TERRAIN_SPLAT_RTGI_ALBEDO_BINDING, terrainSplatTextures[0]);
+        computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_ALBEDO_BINDING, m_DfgSampler);
+        computeDescriptorSet->BindTexture(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, terrainSplatTextures[1]);
+        computeDescriptorSet->BindSampler(TERRAIN_SPLAT_RTGI_SPLAT_BINDING, m_DfgSampler);
         computeDescriptorSet->Update();
 
         const uint32_t groupCountX =
             (width + RTGI_COMPUTE_WORKGROUP_SIZE - 1u) / RTGI_COMPUTE_WORKGROUP_SIZE;
         const uint32_t groupCountY =
             (height + RTGI_COMPUTE_WORKGROUP_SIZE - 1u) / RTGI_COMPUTE_WORKGROUP_SIZE;
-        context.CommandList->SetPipeline(m_RTGIComputePipeline);
+        context.CommandList->SetPipeline(bUseAlphaClip ? m_RTGIAlphaComputePipeline : m_RTGIComputePipeline);
         context.CommandList->SetDescriptorSet(computeDescriptorSet);
         context.CommandList->Dispatch(groupCountX, groupCountY, 1u);
         context.CommandList->TextureBarrier(
@@ -4748,7 +4411,13 @@ namespace NorvesLib::Core::Rendering
             NORVES_LOG_ERROR("LightingPass", "照明の光源の配列を用意できないため、照明を描きません");
             return;
         }
-        const bool bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        bool bDDGIProbeUpdateSucceeded;
+        {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            bDDGIProbeUpdateSucceeded = m_DDGIProbePass.Execute(context);
+        }
         RHI::TexturePtr ddgiIrradianceAtlas = m_DDGIProbePass.GetIrradianceAtlas(
             context.PhysicalLighting.ViewId,
             context.PhysicalLighting.ViewportId);
@@ -4823,6 +4492,29 @@ namespace NorvesLib::Core::Rendering
             ddgiParameters.info[2] = IsRTGILegacySpecularRequested() ? 1u : 0u;
         }
         lightingParams.ddgi = ddgiParameters;
+        const CloudShadowRenderResources& cloud = context.CloudShadow;
+        const LightProxy* shadowedLight = SelectShadowedDirectionalLight(context.SnapshotLightProxies);
+        const bool bUseCloudShadow = cloud.bValid && cloud.MaskTexture && cloud.Sampler &&
+            cloud.Parameters.bApplyToGroundDirect && context.SnapshotScene && shadowedLight &&
+            IsSkySunLight(*shadowedLight) &&
+            context.PhysicalLighting.CascadedShadow.LightId == SkySunLightId;
+        if (bUseCloudShadow)
+        {
+            // 霧と同じ空のスナップショットから、一様の直達の係数とその逆数を求める。
+            const SkyAtmosphereParameters sky =
+                SanitizeSkyAtmosphereParameters(context.SnapshotScene->SkyAtmosphere);
+            const float directFactor = ComputeCloudDirectFactor(sky);
+            lightingParams.CloudShadowCenterAndExtent[0] = cloud.CenterX;
+            lightingParams.CloudShadowCenterAndExtent[1] = cloud.CenterZ;
+            lightingParams.CloudShadowCenterAndExtent[2] = cloud.ExtentMeters;
+            lightingParams.CloudShadowCenterAndExtent[3] = 1.0f;
+            lightingParams.CloudShadowSunAndBottom[0] = cloud.SunDirection.x;
+            lightingParams.CloudShadowSunAndBottom[1] = cloud.SunDirection.y;
+            lightingParams.CloudShadowSunAndBottom[2] = cloud.SunDirection.z;
+            lightingParams.CloudShadowSunAndBottom[3] = cloud.BottomAltitudeMeters;
+            lightingParams.CloudShadowOutside[0] = directFactor;
+            lightingParams.CloudShadowOutside[1] = 1.0f / directFactor;
+        }
         const ExecuteUpload lightingParamsUpload = BorrowUpload(context,
                                                                 &lightingParams,
                                                                 LIGHTING_PARAMS_SIZE,
@@ -4831,6 +4523,26 @@ namespace NorvesLib::Core::Rendering
         if (!lightingParamsUpload.IsValid())
         {
             NORVES_LOG_ERROR("LightingPass", "照明の定数を借りられないため、照明を描きません");
+            TryEnqueueNativeTransitionPass(context);
+            return;
+        }
+
+        const FrameUploadAllocation puddleSurfaceConstants = AcquirePuddleSurfaceConstants(context);
+        ExecuteUpload puddleSurfaceUpload{puddleSurfaceConstants.Buffer,
+                                          puddleSurfaceConstants.Offset,
+                                          puddleSurfaceConstants.Size};
+        if (!context.FrameResources)
+        {
+            const PuddleSurfaceGpuParams puddleSurfaceParams = MakePuddleSurfaceGpuParams(context);
+            puddleSurfaceUpload = BorrowUpload(context,
+                                               &puddleSurfaceParams,
+                                               sizeof(puddleSurfaceParams),
+                                               FrameUploadUsage::Constants,
+                                               "LightingPuddleSurfaceParams.Unowned");
+        }
+        if (!puddleSurfaceUpload.IsValid())
+        {
+            NORVES_LOG_ERROR("LightingPass", "水たまりの定数を借りられないため、照明を描きません");
             TryEnqueueNativeTransitionPass(context);
             return;
         }
@@ -4881,13 +4593,14 @@ namespace NorvesLib::Core::Rendering
         const bool bValidationRaw251 = activeDebugMode == 251u;
         const bool bValidationRaw252 = activeDebugMode == 252u;
 
+        const auto& ibl = context.SkyAtmosphere.Ibl;
         const bool bSkyAtmosphereRequested = context.SkyAtmosphere.bSnapshotEnabled;
         const bool bSkyAtmosphereAvailable =
             bSkyAtmosphereRequested && context.SkyAtmosphere.bValid &&
             context.SkyAtmosphere.RadianceTexture &&
             context.SkyAtmosphere.TransmittanceTexture &&
             context.SkyAtmosphere.SunDiskTexture &&
-            context.SkyAtmosphere.Sampler && m_bSkyAtmosphereIblAvailable;
+            context.SkyAtmosphere.Sampler && context.SkyAtmosphere.Ibl.bValid;
 
         const RHI::TexturePtr& environmentTexture =
             bValidationRaw251 ? m_DefaultBlackTexture :
@@ -4911,8 +4624,8 @@ namespace NorvesLib::Core::Rendering
                 m_ValidationRaw252DiffuseIrradianceTexture :
             bValidationRaw250 && m_ValidationRaw250DiffuseIrradianceTexture ?
                 m_ValidationRaw250DiffuseIrradianceTexture :
-            bSkyAtmosphereAvailable && m_SkyAtmosphereDiffuseIrradianceTexture ?
-                m_SkyAtmosphereDiffuseIrradianceTexture :
+            bSkyAtmosphereAvailable && ibl.DiffuseIrradianceTexture ?
+                ibl.DiffuseIrradianceTexture :
             bSkyAtmosphereRequested ? m_DefaultBlackTexture :
             m_bIBLAvailable && m_DiffuseIrradianceTexture ?
                 m_DiffuseIrradianceTexture : m_DefaultBlackTexture;
@@ -4924,8 +4637,8 @@ namespace NorvesLib::Core::Rendering
             bValidationRaw252 && m_ValidationRaw252PrefilteredSpecularTexture ?
                 m_ValidationRaw252PrefilteredSpecularTexture :
             bValidationRaw250 && m_ValidationRaw250Texture ? m_ValidationRaw250Texture :
-            bSkyAtmosphereAvailable && m_SkyAtmospherePrefilteredSpecularTexture ?
-                m_SkyAtmospherePrefilteredSpecularTexture :
+            bSkyAtmosphereAvailable && ibl.PrefilteredSpecularTexture ?
+                ibl.PrefilteredSpecularTexture :
             bSkyAtmosphereRequested ? m_DefaultBlackTexture :
             m_bIBLAvailable && m_PrefilteredSpecularTexture ? m_PrefilteredSpecularTexture :
             m_DefaultBlackTexture;
@@ -5167,6 +4880,22 @@ namespace NorvesLib::Core::Rendering
         lightingDescriptorSet->BindSampler(29, skyOcclusionSampler);
         lightingDescriptorSet->BindSampler(30, skyOcclusionSampler);
 
+        lightingDescriptorSet->BindTexture(LIGHTING_CLOUD_SHADOW_MASK_BINDING,
+            bUseCloudShadow ? cloud.MaskTexture : m_DefaultBlackTexture);
+        lightingDescriptorSet->BindSampler(LIGHTING_CLOUD_SHADOW_MASK_BINDING,
+            bUseCloudShadow ? cloud.Sampler : m_GBufferSampler);
+
+        // 借りた定数と雨の遮蔽マップは Execute ごとに束ね、前のフレームの切れ端を残さない。
+        lightingDescriptorSet->BindConstantBuffer(LIGHTING_PUDDLE_SURFACE_BINDING,
+                                                  puddleSurfaceUpload.Buffer,
+                                                  puddleSurfaceUpload.GetOffset32(),
+                                                  puddleSurfaceUpload.GetSize32());
+        const bool bOverheadHeightMapUsable = IsOverheadHeightMapUsable(context);
+        lightingDescriptorSet->BindTexture(LIGHTING_OVERHEAD_HEIGHT_MAP_BINDING,
+            bOverheadHeightMapUsable ? context.OverheadHeightMap.Texture : m_DefaultBlackTexture);
+        lightingDescriptorSet->BindSampler(LIGHTING_OVERHEAD_HEIGHT_MAP_BINDING,
+            bOverheadHeightMapUsable ? context.OverheadHeightMap.Sampler : m_GBufferSampler);
+
         lightingDescriptorSet->Update();
 
         const auto observeUpload = [](const ExecuteUpload& upload) {
@@ -5324,85 +5053,6 @@ namespace NorvesLib::Core::Rendering
                         static_cast<double>(radiance.z));
     }
 
-    bool LightingPass::EnsureSkyAtmosphereIbl(const SkyAtmosphereParameters& parameters,
-                                              uint32_t radianceWidth,
-                                              uint32_t radianceHeight)
-    {
-        const SkyAtmosphereParameters sanitized =
-            SanitizeSkyAtmosphereParameters(parameters);
-        if (!m_Device || !sanitized.bEnabled || radianceWidth == 0u || radianceHeight == 0u)
-        {
-            m_SkyAtmosphereDiffuseIrradianceTexture.reset();
-            std::fill_n(m_SkyAtmosphereAverageIrradiance, 3u, 0.0f);
-            m_SkyAtmospherePrefilteredSpecularTexture.reset();
-            m_SkyAtmosphereEnvironmentTexture.reset();
-            m_bSkyAtmosphereIblCacheValid = false;
-            m_bSkyAtmosphereIblAvailable = false;
-            return false;
-        }
-
-        if (m_bSkyAtmosphereIblCacheValid &&
-            m_SkyAtmosphereIblRadianceWidth == radianceWidth &&
-            m_SkyAtmosphereIblRadianceHeight == radianceHeight &&
-            AreSkyAtmosphereParametersEqual(m_SkyAtmosphereIblParameters, sanitized))
-        {
-            return m_bSkyAtmosphereIblAvailable;
-        }
-
-        m_SkyAtmosphereIblParameters = sanitized;
-        m_SkyAtmosphereIblRadianceWidth = radianceWidth;
-        m_SkyAtmosphereIblRadianceHeight = radianceHeight;
-        m_bSkyAtmosphereIblCacheValid = true;
-        m_bSkyAtmosphereIblAvailable = false;
-        m_SkyAtmosphereDiffuseIrradianceTexture.reset();
-        std::fill_n(m_SkyAtmosphereAverageIrradiance, 3u, 0.0f);
-        m_SkyAtmospherePrefilteredSpecularTexture.reset();
-        m_SkyAtmosphereEnvironmentTexture.reset();
-
-        Container::VariableArray<float> sourceData;
-        if (!BuildSkyAtmosphereRadianceSource(sanitized,
-                                              radianceWidth,
-                                              radianceHeight,
-                                              m_SkyAtmosphereIblModel,
-                                              sourceData))
-        {
-            NORVES_LOG_WARNING("LightingPass",
-                               "Sky atmosphere radiance source generation failed; using black IBL");
-            return false;
-        }
-
-        RHI::TexturePtr generatedEnvironment;
-        RHI::TexturePtr generatedDiffuse;
-        RHI::TexturePtr generatedPrefilter;
-        float generatedAverageIrradiance[3] = {};
-        if (!CreateIblResources(m_Device,
-                                sourceData,
-                                radianceWidth,
-                                radianceHeight,
-                                "SkyAtmosphere.Environment",
-                                "SkyAtmosphere.DiffuseIrradiance",
-                                "SkyAtmosphere.PrefilteredSpecular",
-                                generatedEnvironment,
-                                generatedDiffuse,
-                                generatedPrefilter,
-                                generatedAverageIrradiance))
-        {
-            NORVES_LOG_WARNING("LightingPass",
-                               "Sky atmosphere IBL generation failed; using black IBL");
-            return false;
-        }
-
-        m_SkyAtmosphereDiffuseIrradianceTexture = generatedDiffuse;
-        std::copy_n(generatedAverageIrradiance, 3u, m_SkyAtmosphereAverageIrradiance);
-        m_SkyAtmospherePrefilteredSpecularTexture = generatedPrefilter;
-        m_SkyAtmosphereEnvironmentTexture = generatedEnvironment;
-        m_bSkyAtmosphereIblAvailable =
-            m_SkyAtmosphereDiffuseIrradianceTexture &&
-            m_SkyAtmospherePrefilteredSpecularTexture &&
-            m_SkyAtmosphereEnvironmentTexture;
-        return m_bSkyAtmosphereIblAvailable;
-    }
-
     bool LightingPass::UpdateLightBuffer(ViewRenderContext& context,
                                          bool bShadowAvailable,
                                          bool bSSAOAvailable,
@@ -5416,12 +5066,16 @@ namespace NorvesLib::Core::Rendering
         GPULightingParams params = {};
         InitializeSafeCascadedShadowParams(params);
 
-        // 係数は非有限値を既定値へ戻し、負値と割合の範囲を補正して転送する。
+        // 係数は非有限値を既定値へ戻し、強さの負値とずらし・指数・割合の範囲を補正して転送する。
         const ShadingModelLightingConstants& constants = m_Settings.ShadingModelConstants;
         const ShadingModelLightingConstants defaults{};
         const auto sanitizeNonNegative = [](float value, float fallback)
         {
             return std::isfinite(value) ? std::max(value, 0.0f) : fallback;
+        };
+        const auto sanitizeClamped = [](float value, float fallback, float minimum, float maximum)
+        {
+            return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
         };
         params.shadingModelParams[0][0] = sanitizeNonNegative(constants.FurWrap, defaults.FurWrap);
         params.shadingModelParams[0][1] =
@@ -5429,10 +5083,22 @@ namespace NorvesLib::Core::Rendering
         params.shadingModelParams[0][2] =
             sanitizeNonNegative(constants.EyeSpecularBoostPerP0, defaults.EyeSpecularBoostPerP0);
         params.shadingModelParams[0][3] = 0.0f;
-        params.shadingModelParams[1][0] = 0.0f;
-        params.shadingModelParams[1][1] = 0.0f;
-        params.shadingModelParams[1][2] = 0.0f;
-        params.shadingModelParams[1][3] = 0.0f;
+        params.shadingModelParams[1][0] =
+            sanitizeClamped(constants.FurPrimaryShift, defaults.FurPrimaryShift, -1.0f, 1.0f);
+        params.shadingModelParams[1][1] =
+            sanitizeClamped(constants.FurSecondaryShift, defaults.FurSecondaryShift, -1.0f, 1.0f);
+        params.shadingModelParams[1][2] =
+            sanitizeNonNegative(constants.FurPrimarySpecularStrength, defaults.FurPrimarySpecularStrength);
+        params.shadingModelParams[1][3] =
+            sanitizeNonNegative(constants.FurSecondarySpecularStrength, defaults.FurSecondarySpecularStrength);
+        params.furShadingParams[0] =
+            sanitizeClamped(constants.FurSecondaryExponentScale, defaults.FurSecondaryExponentScale, 0.01f, 16.0f);
+        params.furShadingParams[1] =
+            sanitizeClamped(constants.FurTransmissionPower, defaults.FurTransmissionPower, 1.0f, 256.0f);
+        params.furShadingParams[2] =
+            sanitizeNonNegative(constants.FurTransmissionStrength, defaults.FurTransmissionStrength);
+        params.furShadingParams[3] =
+            sanitizeClamped(constants.FurSsaoWeight, defaults.FurSsaoWeight, 0.0f, 1.0f);
 
         using namespace NorvesLib::Math;
 
@@ -5616,6 +5282,7 @@ namespace NorvesLib::Core::Rendering
             bValidationRaw252 && m_ValidationRaw252EnvironmentTexture &&
             m_ValidationRaw252DiffuseIrradianceTexture &&
             m_ValidationRaw252PrefilteredSpecularTexture;
+        const auto& ibl = context.SkyAtmosphere.Ibl;
         const bool bSkyAtmosphereRequested = context.SkyAtmosphere.bSnapshotEnabled;
         const bool bSkyAtmosphereTexturesAvailable =
             bSkyAtmosphereRequested && context.SkyAtmosphere.bValid &&
@@ -5626,10 +5293,9 @@ namespace NorvesLib::Core::Rendering
         bool bSkyAtmosphereIblAvailable = false;
         if (bSkyAtmosphereTexturesAvailable)
         {
-            bSkyAtmosphereIblAvailable = EnsureSkyAtmosphereIbl(
-                context.SkyAtmosphere.Parameters,
-                context.SkyAtmosphere.RadianceTexture->GetWidth(),
-                context.SkyAtmosphere.RadianceTexture->GetHeight());
+            bSkyAtmosphereIblAvailable = context.SkyAtmosphere.Ibl.bValid &&
+                ibl.EnvironmentTexture && ibl.DiffuseIrradianceTexture &&
+                ibl.PrefilteredSpecularTexture;
         }
         const bool bSkyAtmosphereAvailable =
             bSkyAtmosphereTexturesAvailable && bSkyAtmosphereIblAvailable;
@@ -5743,9 +5409,9 @@ namespace NorvesLib::Core::Rendering
             {
                 return {m_ValidationRaw250DiffuseIrradianceTexture, m_ValidationRaw250AverageIrradiance};
             }
-            if (bSkyAtmosphereAvailable && m_SkyAtmosphereDiffuseIrradianceTexture)
+            if (bSkyAtmosphereAvailable && ibl.DiffuseIrradianceTexture)
             {
-                return {m_SkyAtmosphereDiffuseIrradianceTexture, m_SkyAtmosphereAverageIrradiance};
+                return {ibl.DiffuseIrradianceTexture, ibl.AverageIrradiance};
             }
             if (bSkyAtmosphereRequested)
             {
@@ -5771,7 +5437,7 @@ namespace NorvesLib::Core::Rendering
                 m_ValidationRaw252EnvironmentTexture :
             bValidationRaw250 && m_ValidationRaw250EnvironmentTexture ?
                 m_ValidationRaw250EnvironmentTexture :
-            bSkyAtmosphereAvailable ? m_SkyAtmosphereEnvironmentTexture :
+            bSkyAtmosphereAvailable ? ibl.EnvironmentTexture :
             bSkyAtmosphereRequested ? m_DefaultBlackTexture :
             m_bIBLAvailable && m_EnvironmentTexture ? m_EnvironmentTexture : m_DefaultBlackTexture;
         const RHI::SamplerPtr& environmentRadianceSampler =
@@ -5781,8 +5447,8 @@ namespace NorvesLib::Core::Rendering
             bValidationRaw252 && m_ValidationRaw252PrefilteredSpecularTexture ?
                 m_ValidationRaw252PrefilteredSpecularTexture :
             bValidationRaw250 && m_ValidationRaw250Texture ? m_ValidationRaw250Texture :
-            bSkyAtmosphereAvailable && m_SkyAtmospherePrefilteredSpecularTexture ?
-                m_SkyAtmospherePrefilteredSpecularTexture :
+            bSkyAtmosphereAvailable && ibl.PrefilteredSpecularTexture ?
+                ibl.PrefilteredSpecularTexture :
             bSkyAtmosphereRequested ? m_DefaultBlackTexture :
             m_bIBLAvailable && m_PrefilteredSpecularTexture ? m_PrefilteredSpecularTexture :
             m_DefaultBlackTexture;
@@ -5814,40 +5480,119 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
-    // ========================================
-    // HDR環境マップロード（ミップマップ付きRGBA16_FLOAT）
-    // ========================================
+    namespace
+    {
+        Container::TUniquePtr<Asset::DerivedDataKey> MakeEnvironmentIblKey(
+            const Container::String& path, float luminanceScaleNits)
+        {
+            const auto resolvedPath = GEngine.GetRuntimePaths().ResolveAssetPath(path);
+            Container::String absolutePath;
+            if (resolvedPath.empty() || Platform::GetAbsolutePath(resolvedPath, absolutePath) != 0)
+            {
+                return nullptr;
+            }
+
+            const auto normalizedPath = Platform::NormalizePathLexically(absolutePath);
+            Platform::FileInfo info;
+            if (normalizedPath.empty() || !Platform::GetFileInfo(normalizedPath, info).bSuccess)
+            {
+                return nullptr;
+            }
+
+            Container::AnsiStringBuilder fingerprint;
+            fingerprint.Append("path=").Append(normalizedPath);
+            fingerprint.AppendFormat("|size=%llu|last_write_time=%llu|luminance_scale_nits=%08x"
+                                     "|working=%ux%u|diffuse=%ux%u|prefilter_mips=%u|prefilter_samples=%u",
+                                     info.Size, info.LastWriteTime, std::bit_cast<uint32_t>(luminanceScaleNits),
+                                     IblWorkingWidth, IblWorkingHeight, IblDiffuseWidth, IblDiffuseHeight,
+                                     IblPrefilterMipCount, IblPrefilterSampleCount);
+
+            auto key = Container::MakeUnique<Asset::DerivedDataKey>();
+            key->Kind = "ibl_env";
+            key->AlgorithmVersion = IblDerivedDataVersion;
+            key->Fingerprint = fingerprint.ToString();
+            return key;
+        }
+    }
+
     bool LightingPass::LoadEnvironmentMap(const Container::String &path)
     {
-        // ラスタとパストレーサーが同じ値の環境を使うよう、読み込みと換算は共有関数に任せる。
-        Container::VariableArray<float> sourceData;
-        uint32_t sourceWidth = 0u;
-        uint32_t sourceHeight = 0u;
-        if (!LoadEnvironmentRadianceSource(path, m_Settings.EnvironmentLuminanceScaleNits,
-                                           sourceData, sourceWidth, sourceHeight))
+        const float scale = m_Settings.EnvironmentLuminanceScaleNits;
+        auto* cache = Engine::GEngine ? &Engine::GEngine->GetDerivedDataCache() : nullptr;
+        Container::TUniquePtr<Asset::DerivedDataKey> key;
+        IblCpuData data;
+        bool bCacheHit = false;
+        // HDR の配列は計算が終わった時点で解放し、転送中は半精度の結果だけを持つ。
         {
-            return false;
+            Container::VariableArray<float> sourceData;
+            uint32_t sourceWidth = 0u;
+            uint32_t sourceHeight = 0u;
+            {
+                Debug::ScopedStartupStage decode(Debug::StartupStageNames::IblSourceDecode);
+                if (cache && cache->IsEnabled())
+                {
+                    key = MakeEnvironmentIblKey(path, scale);
+                    Container::VariableArray<uint8_t> bytes;
+                    if (key && cache->TryRead(*key, bytes))
+                    {
+                        bCacheHit = DeserializeIblCpuData(bytes, data);
+                        if (!bCacheHit)
+                        {
+                            NORVES_LOG_WARNING("LightingPass",
+                                               "保存した IBL を復元できないため、HDR から再計算します path=%s",
+                                               path.c_str());
+                        }
+                    }
+                }
+                const bool bDecoded = bCacheHit ||
+                    LoadEnvironmentRadianceSource(path, scale, sourceData, sourceWidth, sourceHeight);
+                decode.SetCacheHit(bCacheHit);
+                decode.SetSuccess(bDecoded);
+                if (!bDecoded)
+                {
+                    return false;
+                }
+            }
+
+            Debug::ScopedStartupStage derive(Debug::StartupStageNames::IblDerive);
+            const bool bComputed = bCacheHit || ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
+            derive.SetCacheHit(bCacheHit);
+            derive.SetSuccess(bComputed);
         }
 
         RHI::TexturePtr environmentTexture;
         RHI::TexturePtr diffuseTexture;
         RHI::TexturePtr prefilterTexture;
         float averageIrradiance[3] = {};
-        if (!CreateIblResources(m_Device,
-                                sourceData,
-                                sourceWidth,
-                                sourceHeight,
-                                "EnvironmentMap",
-                                "DiffuseIrradiance",
-                                "PrefilteredSpecular",
-                                environmentTexture,
-                                diffuseTexture,
-                                prefilterTexture,
-                                averageIrradiance))
         {
-            NORVES_LOG_ERROR("LightingPass",
-                             "Failed to create environment source or derived IBL resources");
-            return false;
+            Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
+            const bool bUploaded = UploadIblResources(m_Device, data,
+                                                      "EnvironmentMap", "DiffuseIrradiance", "PrefilteredSpecular",
+                                                      environmentTexture, diffuseTexture, prefilterTexture,
+                                                      averageIrradiance);
+            upload.SetCacheHit(bCacheHit);
+            upload.SetSuccess(bUploaded);
+            if (!bUploaded)
+            {
+                NORVES_LOG_ERROR("LightingPass", "環境マップまたは IBL のテクスチャを作成できませんでした");
+                return false;
+            }
+        }
+
+        if (key && !bCacheHit)
+        {
+            try
+            {
+                Container::VariableArray<uint8_t> bytes;
+                if (SerializeIblCpuData(data, bytes))
+                {
+                    cache->Store(*key, bytes);
+                }
+            }
+            catch (const std::exception&)
+            {
+                NORVES_LOG_WARNING("LightingPass", "IBL のキャッシュ保存中に例外が発生しました path=%s", path.c_str());
+            }
         }
 
         m_EnvironmentTexture = environmentTexture;
@@ -5855,7 +5600,14 @@ namespace NorvesLib::Core::Rendering
         std::copy_n(averageIrradiance, 3u, m_AverageIrradiance);
         m_PrefilteredSpecularTexture = prefilterTexture;
         m_EnvironmentMipLevels = 1u;
-        NORVES_LOG_INFO("LightingPass", "Environment source and derived IBL resources created");
+        if (bCacheHit)
+        {
+            NORVES_LOG_INFO("LightingPass", "キャッシュから静的な HDR の IBL を復元しました path=%s", path.c_str());
+        }
+        else
+        {
+            NORVES_LOG_INFO("LightingPass", "環境マップと IBL のテクスチャを作成しました");
+        }
         return true;
     }
 
@@ -6004,7 +5756,7 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        // 単発の提出を伴う転送（検証の像・空の IBL・DDGI の既定のアトラス）を、記録の前に RenderThread で済ませる。
+        // 単発の提出を伴う転送（検証の像・DDGI の既定のアトラス）を、記録の前に RenderThread で済ませる。
         // Execute は同じ入力で引き直すので、作り直さずに使う
         const uint32_t debugViewMode = static_cast<uint32_t>(context.GetActiveDebugMode());
         if (debugViewMode == 252u &&
@@ -6015,16 +5767,12 @@ namespace NorvesLib::Core::Rendering
         {
             NORVES_LOG_ERROR("LightingPass", "Failed to create lazy raw252 validation snapshots");
         }
-        // 空の公開は SkyAtmospherePass の準備段が先に済ませている
-        if (context.SkyAtmosphere.bSnapshotEnabled && context.SkyAtmosphere.bValid &&
-            context.SkyAtmosphere.RadianceTexture && context.SkyAtmosphere.TransmittanceTexture &&
-            context.SkyAtmosphere.SunDiskTexture && context.SkyAtmosphere.Sampler)
         {
-            EnsureSkyAtmosphereIbl(context.SkyAtmosphere.Parameters,
-                                   context.SkyAtmosphere.RadianceTexture->GetWidth(),
-                                   context.SkyAtmosphere.RadianceTexture->GetHeight());
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("DDGIProbePass");
+#endif
+            m_DDGIProbePass.PrepareRecord(context);
         }
-        m_DDGIProbePass.PrepareRecord(context);
     }
 
     void LightingPass::FinishParallelRecord(const ViewRenderContext& recordedContext, ViewRenderContext& context)

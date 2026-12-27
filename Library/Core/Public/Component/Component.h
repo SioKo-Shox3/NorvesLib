@@ -76,6 +76,12 @@ namespace NorvesLib::Core::Component
          * @brief 終了時に呼ばれる
          */
         virtual void EndPlay();
+        /**
+         * @brief プロパティの値を外から書き換えた後に呼ばれる（エディタ・ブリッジ・シーンの適用）
+         *
+         * ClassProperty::ApplyValueはsetterを通さないので、資産の参照などの派生の状態を持つ型はここで作り直す。
+         */
+        virtual void OnPropertyApplied(const ClassProperty& property) { (void)property; }
 
         // 毎フレームの処理は型ごとに World::RegisterComponentTick で登録する（ComponentTickRegistration）。
         // 実破棄はWorldの安全なcleanup位置で行う。
@@ -122,6 +128,27 @@ namespace NorvesLib::Core::Component
          * @brief コンポーネントを無効化
          */
         virtual void Disable();
+
+        /**
+         * @brief 持ち主か祖先の Entity の bActive が true から false に変わった直後に、同じ呼び出しの中で呼ばれる。
+         *
+         * SetActive(false)、getbActive().Set(false)、プロパティの ApplyValue や CopyValueFrom などの書き込みが対象。
+         * 有効な階層から無効な親の下へ移ったときも、接続の直後に呼ばれる。World の外では Entity::AddInner、
+         * World の中では ReparentEntity と AttachChildEntity（親を指定した AddObject、Prefab の生成など）が対象。
+         * 部分木は後順で走査し、子の Entity の Component を親より先に通知する。有効へ戻すときは呼ばれない。
+         * ECS の EcsPropagatedTransform::bEffectiveActive にはまだ伝播していないので、通知中はこの列を読まない。
+         * 削除してよい Entity は自分の持ち主の子孫に限る。後順なので、それらへの通知は済んでいる。
+         */
+        virtual void OnOwnerDeactivated() {}
+
+        /**
+         * @brief bEnabled が true から false に変わった直後に、同じ呼び出しの中で呼ばれる。
+         *
+         * Disable()、getbEnabled().Set(false)、プロパティの ApplyValue、CopyValueFrom、ApplyDefaultValue など、
+         * すべての書き込みが対象。false から true へ戻すとき、行の付け外しに伴う値の移送時、
+         * 構築中に既定値 true を書くときは呼ばれない。削除してよい Entity は自分の持ち主の子孫に限る。
+         */
+        virtual void OnDisabled() {}
 
         /**
          * @brief 有効かどうか
@@ -183,6 +210,11 @@ namespace NorvesLib::Core::Component
          */
         void SetTickEnabled(bool bEnabled) { getbTickEnabled().Set(bEnabled); }
         bool IsTickEnabled() const { return getbTickEnabled().Get(); }
+
+        /// ポーズ中にこの Component だけを更新する。持ち主の Entity にも印がある場合は各群で一度だけ呼ぶ。
+        void SetTickWhenPaused(bool bEnabled);
+        bool IsTickWhenPaused() const { return m_bTickWhenPaused; }
+
         ETickGroup GetTickGroup() const
         {
             return LoadTickConfiguration().GetGroup();
@@ -263,6 +295,14 @@ namespace NorvesLib::Core::Component
          */
         virtual void OnEcsRowDetaching() {}
 
+        /**
+         * @brief World の外の Entity の Inner から外れる直前に、Outer がまだ持ち主の間に同じ呼び出しの中で 1 回呼ばれる。
+         *
+         * World の中では OnEcsRowDetaching が同じ時点で呼ばれるため、この関数は呼ばれない。
+         * ここで削除してよい Entity は持ち主の子孫に限る。
+         */
+        virtual void OnRemovingFromOwnerOutsideWorld() {}
+
         // ========================================
         // リフレクションプロパティ
         // ========================================
@@ -283,6 +323,14 @@ namespace NorvesLib::Core::Component
 
     private:
         friend class ::NorvesLib::Core::World;
+        friend class ::NorvesLib::Core::Entity;
+
+        void InitializeEnabledProperty();
+        static void OnEnabledChanged(IUnknown* instance, const bool& previous, const bool& current);
+
+        bool m_bTickWhenPaused = false;
+        /// 持ち主が木にいる間の登録先。行を外す通知より先に解除する。
+        ::NorvesLib::Core::World* m_PausedTickWorld = nullptr;
         /// 描画の同期が必要になったことを World の変更ログへ知らせる（World が無ければ何もしない）
         void NotifyRenderStateDirty();
 

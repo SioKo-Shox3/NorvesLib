@@ -10,6 +10,8 @@
 #include "Container/VariableArray.h"
 #include "Math/Vector2.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
+#include "Rendering/RenderTypes.h"
+#include "Rendering/RenderExtension/RenderExtensionData.h"
 
 #include <cstdint>
 #include <limits>
@@ -21,6 +23,27 @@ namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Rendering::Terrain
 {
+    /// 地形全体の濡れ度を描画へ渡すフレームの値。
+    struct TerrainWetnessRenderData
+    {
+        float Wetness = 0.0f;
+    };
+
+    inline constexpr RenderExtensionDataKey<TerrainWetnessRenderData> kTerrainWetnessRenderKey{
+        Identity::Literal("TerrainWetness", sizeof("TerrainWetness") - 1)};
+
+    /// 地形のスプラット配列と地図の外縁を描画へ渡す。
+    struct TerrainPuddleRenderData
+    {
+        TextureHandle SplatArrayTexture;
+        float SplatMinXZ[2] = {};
+        float SplatMaxXZ[2] = {};
+        bool bValid = false;
+    };
+
+    inline constexpr RenderExtensionDataKey<TerrainPuddleRenderData> kTerrainPuddleRenderKey{
+        Identity::Literal("TerrainPuddle", sizeof("TerrainPuddle") - 1)};
+
     /// 地形の登録を識別する世代付きハンドル。
     struct TerrainHandle
     {
@@ -119,13 +142,24 @@ namespace NorvesLib::Core::Rendering::Terrain
         void SetAssetSystem(Container::TSharedPtr<const Asset::AssetSystem> assetSystem);
         Container::TSharedPtr<const Asset::AssetSystem> GetAssetSystem() const;
 
-        /// すべての登録を解除し、タイルの印を全常駐に戻す。資産システムの設定は保持する。
+        /// GameThread で濡れ度を設定する。0..1 へ丸め、有限でなければ 0 にする。
+        /// GR49（天候）・GR53 が来るまでの受け口。地形全体で 1 つの値。
+        void SetWetness(float wetness);
+
+        /// 登録済み地形の水たまり地図を更新し、描画用の写しを公開する。
+        void SetPuddleRenderData(TerrainHandle handle, const TerrainPuddleRenderData& data);
+
+        /// GameThread で地形全体の濡れ度を取得する。
+        float GetWetness() const;
+
+        /// すべての登録を解除し、タイルの印を全常駐、濡れ度を 0 に戻す。資産システムの設定は保持する。
         void Clear();
 
     private:
         struct TerrainSlot
         {
             Container::TSharedPtr<const TerrainHeightField> Field;
+            TerrainPuddleRenderData Puddle;
             uint32_t Generation = 1u;
             uint32_t Previous = TerrainHandle::InvalidIndex;
             uint32_t Next = TerrainHandle::InvalidIndex;
@@ -135,6 +169,7 @@ namespace NorvesLib::Core::Rendering::Terrain
         const TerrainHeightField* FindTerrainRaw(float x, float z) const;
         bool IsLiveHandle(TerrainHandle handle) const;
         void ReleaseSlot(uint32_t index);
+        void PublishPuddleRenderData() const;
 
         Container::VariableArray<TerrainSlot> m_Slots;
         uint32_t m_FirstTerrain = TerrainHandle::InvalidIndex;
@@ -143,5 +178,6 @@ namespace NorvesLib::Core::Rendering::Terrain
         uint32_t m_TerrainCount = 0u;
         Container::TSharedPtr<const Asset::AssetSystem> m_AssetSystem;
         Container::TSharedPtr<const TerrainTileResidency> m_TileResidency;
+        float m_Wetness = 0.0f;
     };
 } // namespace NorvesLib::Core::Rendering::Terrain

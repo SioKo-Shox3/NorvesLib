@@ -74,6 +74,11 @@ namespace NorvesLib::Core::Application
         {
         }
 
+        virtual ECloseRequestResponse OnCloseRequested() override
+        {
+            return ECloseRequestResponse::AllowExit;
+        }
+
         virtual void OnSuspend() override
         {
         }
