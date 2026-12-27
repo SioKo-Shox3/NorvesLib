@@ -20503,3 +20503,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: G17-GR80-SIMPLIFY の verify が、消えた `AssetCookMeshSimplifySmoke` を名指ししている。今あるターゲットの 1 行に直す（`cmake --build build --config Debug --target AssetCookMeshSimplifySmoke` は `unknown target` で必ず落ちる）。
   - 未統合の G12-GR105-MODEL-TEXTURE-COOK はモデルの cooker の版に 8 を使っている。後から入るほうが、統合ブランチの値より大きくする。
 - U7 溶接と重複の判定を元の全属性で行い、条件に合う小さな成分をすべて除く: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 4 つとも直した（463cf710c）。
+  - `dropSmallComponents` は、条件に合う成分を例外なくすべて除く。最も大きい成分を残す動きはやめた（反復 3 の Notes の「必ず残す」は、もう当てはまらない）。三角形が 1 枚も残らなければ、日本語の理由を出して cook が失敗する。
+  - 溶接と重複の判定では、作り直す法線も glTF から読んだ元の値で比べる。位置と UV が同じでも、無効な法線の値が違う頂点は溶接しない。
+  - v1 clustered（単一・複数 primitive）でも、`repair` を指定したときは接線・頂点色・UV1 を比べる。比較にだけ使い、出力の形式は変わらない。
+  - 頂点の位置・法線・UV に有限でない値があるときのエラーを日本語にした。
+  - `ImportSettings.md` と `AssetCookWorkflow.md` を今の動きに合わせた。
+- 証拠:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0（`.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter5.txt`、コードは 463cf710c）。
+  - RelWithDebInfo の AssetCook を wine で回した記録は、同じ場所の `verify-G17-GR80-REPAIR-U7.txt`。修復を頼まない 24 組は変更前の exe の出力とバイト一致。評価の例にあった 3 成分、`(0.25,0,0)` と `(0,0.25,0)` の法線、UV1・頂点色・接線だけが違う頂点は、対象の形式すべてで期待どおり。
+  - lodgraph の出力も頂点ごとの法線を読み、長さが 1±1e-3 に収まり、継ぎ目の両側が同じになることを確かめた（反復 4 の未確認の 2 点目は解消）。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
+- Notes:
+  - `repair` を指定した v1 の cook は接線・頂点色・UV1 も読むので、それらのデータが壊れている入力は失敗する（v0 と lodgraph は指定の有無によらず前から同じ）。`repair` が無ければ v1 は読まない。
+  - モデルの cooker の版は 7 のまま（統合ブランチは 6）。
+  - 統合ブランチには G16-GR95-IMPORT-SETTINGS が入り、この項目と同じ箇所を変えている。取り込むと `CookBatchReport.{h,cpp}`・`CookManagedOutputs.h`・`ImportSettingsJson.cpp`・`ImportSettings.md`・`PROGRESS.md` が衝突する見込み。どちらの変更も残す。
