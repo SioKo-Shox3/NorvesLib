@@ -17,6 +17,7 @@
 #include "Text/UnicodeText.h"
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <fstream>
 #include <exception>
 #include <utility>
@@ -28,9 +29,17 @@ namespace NorvesLib::Tools::AssetCook
         using Bytes = Core::Container::VariableArray<uint8_t>;
         using Result = TextureAssetSetCookResult;
         namespace Paths = Detail::CookOutputPaths;
+        constexpr char ErrorPrefix[] = "texture_asset_set: ";
+
+        Text WithoutErrorPrefix(const Text& reason)
+        {
+            constexpr size_t length = sizeof(ErrorPrefix) - 1;
+            return std::strncmp(reason.c_str(), ErrorPrefix, length) == 0 ? reason.substr(length) : reason;
+        }
+
         Result Fail(Text& error, const char* code)
         {
-            error = "texture_asset_set: ";
+            error = ErrorPrefix;
             error.append(code);
             return Result::Error;
         }
@@ -239,7 +248,7 @@ namespace NorvesLib::Tools::AssetCook
                 if (!ResolveEntrySource(*found, sourceRoot, input.SourcePath, reason))
                 {
                     error = "元画像のパスが不正です。材質=" + single.LogicalPath +
-                            " 参照先=" + reference.LogicalPath + " " + reason;
+                            " 参照先=" + reference.LogicalPath + " " + WithoutErrorPrefix(reason);
                     return false;
                 }
                 single.MaterialTextures.push_back(std::move(input));
@@ -249,7 +258,8 @@ namespace NorvesLib::Tools::AssetCook
 
         Result InvalidSpecField(const TextureAssetSetResult& parsed, Text& error)
         {
-            error = "texture_asset_set: invalid spec field ";
+            error = ErrorPrefix;
+            error.append("invalid spec field ");
             error.append(parsed.Field);
             if (!parsed.UnknownKeyPath.empty())
             {
@@ -458,8 +468,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (!succeeded)
                 {
-                    error = "texture_asset_set: ";
-                    error.append(runError);
+                    error = ErrorPrefix;
+                    error.append(WithoutErrorPrefix(runError));
                     return Result::Error;
                 }
                 records = std::move(ran.Records);
