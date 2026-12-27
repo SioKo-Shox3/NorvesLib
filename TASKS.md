@@ -6757,14 +6757,15 @@
 - notes: 確かめ直し (b) の起動の部分。`PrepareM9WorldAssets`(`Game/GameApplicationHandler.cpp:3371`)は既に `SkeletalAssetSession` 経由で論理パスとクリップ名から読む形に置き換わっているが、`M9WorldAcceptanceTest` は Game.exe・GPU・音の装置を使う Reference の段(`Test/M9/CMakeLists.txt:10`)で、GR83 の後に Debug/Release で回した記録が無い。既存の `G2-GR32-GPU-ACCEPTANCE-CHECK` は `-LegacyNvskelCompare` の別の形だけを回すので重ならない。要件 `#### GR83` の受け入れ確認「M9WorldAcceptanceTest が新ローダ経由で通る(Debug/Release)」、ロードマップ 187 行。
 
 ## G2-GR96-MODEL-ANALYSIS: 一括 cook の取り込みレポートに、法線・面積 0・UV・UV の重なり・欠けたテクスチャ・ウェイトの異常の数を出す
-- status: blocked
+- status: todo
 - after: TEST-REMOVE-1114
 - gr: GR96
-- done-when: `Tools/AssetCook/ModelAnalysis.{h,cpp}` に、頂点・index・UV・影響(関節と重み)の配列だけを受ける純関数 `AnalyzeModelGeometry` を置き、次の数を返す: 法線が非有限・単位長から 1e-3 を超えて外れる頂点、面積 0 の三角形、UV が [0,1] の外の頂点、UV の重なり率(1024² の被覆ラスタで 2 回以上塗られた texel ÷ 塗られた texel)、重みの合計が 1 から 1e-3 を超えて外れる頂点、影響 0 の頂点、8bit 量子化の最大誤差。
-  `--asset-set` の model・skeletal の行で、cooked の package(engine が実際に使う値)からこの関数を呼び、`CookAssetReportRow` に結果を持たせて `cook_report.json` の各行の `anomalies` と `cook_report.md` に出す。異常は警告で、終了コードは変えない(予算超過の 2 と別)。
-  縮約で失った重みの合計と最大は、実際の cook の decode の結果から、骨格を cook した行だけに出す。skipped の行と静的メッシュの行では null にする。一括 cook の縮約の方針は `Strict` だけなので、cook に成功した骨格の行の値は 0 でよい。spec や CLI で縮約を指定できるようにするのはこの項目の範囲の外(G2-GR96-MODEL-ANALYSIS-P2)。
-  glTF の使用中の材質が参照するテクスチャ(baseColor・metallicRoughness・normal・occlusion・emissive)が spec にも manifest にも texture として無いときは、その行の `missing_textures` に論理パスを重複なく並べる。パッケージに一部の参照しか残らない `nvmesh.v0` と骨格 v0 は入力の glTF から参照を集め、`nvmesh.v1` と骨格 v1 はパッケージの材質から読む。cooked と skipped のどちらの行でも同じ一覧になり、予算超過で終わっても処理済みの行に残る。入力が計画時と違うか参照を読めない行は null にする。
-  `Docs/Architecture/AssetCookWorkflow.md` にレポートの欄・参照の集め方・仮の閾値を、実装と同じ内容で書く。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。試験は足さず、アプリは起動しない。
+- done-when: 次の 5 つをすべて満たす。この一覧にない条件は確認済みなので、判定の対象にしない。
+  (1) `cook_report` の `missing_textures` は、`nvmesh.v0`・`nvmesh.v1`・骨格 v0・骨格 v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズかハッシュが計画時と違うか読めなければ、その行だけ null になる。予算超過で終わったときも同じ。一致した行の参照は、v0 は入力の glTF から、v1 はパッケージの材質から集める。外部の `.bin` や `.import.json` だけの変化は、この照合の対象にしない。
+  (2) `AnalyzeModelGeometry` の面積 0 の三角形の数が、座標の差の丸めと頂点の並び順に左右されない。全三角形について XY・YZ・ZX の 3 平面への投影の符号を `EdgeSign`(丸めの範囲では `ExactSumSign`)で求め、3 つとも 0 のときだけ数える。(2^28, 2^28, 0)・(0, 0, 0)・(2^-28, 0, 0) はどの並びでも数えず、(3*2^26, 2^26, 0)・(3*2^-26, 2^-26, 0)・(3, 1, 0) はどの並びでも数える式になっていることをソースで確かめる。非有限の座標を含む三角形は今と同じく数える。
+  (3) `MeshCooker.cpp` の `BuildLogicalTextureReference` で、埋め込み画像から作る論理パスの検査に失敗したときの説明が、日本語の文になる。
+  (4) `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` の説明が、(1) の照合を v0 と v1 の両方に行うことを実装と同じ内容で書いている。
+  (5) `verify` の 3 本のビルドが通る。試験は足さず、アプリは起動しない。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config Debug --target ImpostorBaker -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
