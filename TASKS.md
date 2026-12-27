@@ -11730,7 +11730,7 @@ TASK にした理由（判断の根拠）:
 - notes: 9664f7074 のコードを読んで確かめた（実行はしていない）。受付の `CheckPlayAdmission` が 497 行で記録を進め、ピッチの上限の検査はその後の 640 行にある。クリップが 2 本なら `SelectClipIndex` は必ず直前と違う方を返すので、失敗を 1 回挟むと 1 回目と 3 回目が必ず同じクリップになる。G8-GR72-SOUND-SYSTEM の done-when (1) の「直前と同じ clip を避ける」に反する。同じファイルの `RecordPlay` は成功の後にだけ呼ばれ、クールダウンと重複の抑制の記録を進めているので、クリップの記録もそこへ移すのが素直。足音の袋（`FootstepSystemImpl`）は自分で成功を見て進めているので変えない。試験は作らない・回さない。
 
 ## G17-GR97-COOK-INPUT-P1: 予算を超えた `--asset-set` でレポートを保存できなかったとき、無い保存先を案内せず、保存の失敗と理由を表示する
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `TextureAssetSetCookResult::BudgetExceeded` の分岐が、`report.ReportDirectory` が空のとき（レポートを保存できなかったとき）は「see adjacent .reports run directory」を出さず、予算の超過とレポートの保存の失敗の両方が分かる 1 行を stderr に出す。その行に `CookTextureAssetSetWithOutcome` が返した `error`（`budget_exceeded; report: <理由>` の形）を含める。(2) 理由の文字列が空のとき（`CookBatchReport.cpp` の `N::Direct` の失敗は理由を設定しない）も、保存に失敗したことは表示する。(3) レポートを保存できたときの表示（`cook_report_directory=<path>` と今の案内文）は変えない。どちらの場合も終了コードは 2 のままにする。予算超過以外の結果の表示と終了コードも変えない。(4) `<RuntimeRoot>.reports` が通常のファイルの場合に (1) の行が出ることを、`WriteCookBatchReport` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
