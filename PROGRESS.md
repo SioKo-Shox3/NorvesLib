@@ -21606,3 +21606,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 登録簿に、機能が既に読む JSON を正本にするグループと変更の通知を足す: 着地(直し 0 回)
 - U3 アニメーションの確認の場面のソケットの設定を JSON のファイルへ出し、姿勢の補正の二重の読み込みをなくす: 着地(直し 0 回)
 - U4 環境の時計を任意の時刻で止める開発用の口を足す: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR99-TUNING-GROUPS（run 20261227-223954 の反復 1、途中）
+- Done（U1・U3・U4）:
+  - 登録簿に、機能が既に読む JSON を正本にするグループを足した。保存は値の変わった項目のバイトだけを差し替え、壊れたファイル・無いキー・重複したキーでは書かない。値を変えたときに機能へ知らせる口も足した。
+  - アニメーションの確認の場面のソケットと保持の設定を `Assets/Gameplay/AnimationDebugSockets.json` に出した（値は埋め込みと同じ）。姿勢の補正のファイルを 2 回開くのをやめた。
+  - `EnvironmentSystem` に、時計を任意の時刻で止める開発用の口 `HoldClock`・`ReleaseClock` を足した。
+- 確かめ: 3 つとも Debug の Game が Game.exe のリンクまで終了コード 0。U4 は Release の Core も終了コード 0（`.harness/relay/G18-GR99-TUNING-GROUPS-U1-verify.txt`・`-U3-verify.txt`・`-U4-verify.txt`）。試験とアプリの起動は決まりにより回していない。
+- Next: 残りの U5〜U11 の指示書は `.harness/relay/G18-GR99-TUNING-GROUPS-U*.brief.md` に書いてある。次の反復で U5〜U10 を同時に渡し、最後に U11（画面と全体のビルド）を渡す。
+- Notes（採った判断）:
+  - 書き戻す先のファイルが無かったので、paths の外に `Assets/Gameplay/AnimationDebugSockets.json` を 1 つ作り、`Docs/Architecture/AnimationRuntime.md` に名前を 1 行足した。
+  - 専用の JSON が無い値（踏み倒しの形・毛の力・霧の歩・雲の影）と、時刻と天候の固定は `Assets/Tuning` に置く。
+  - 描画パスだけが持つ定数（草の生成の距離・踏み倒しの戻る速さ）、Entity ごとの局所霧、天候のプリセットの編集は登録しない。
