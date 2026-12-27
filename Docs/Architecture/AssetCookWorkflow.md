@@ -36,8 +36,8 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 
 `cook_report.json` の各行には `audio` 欄がある。音声以外の行や音声を解析できなかった行では `null` になる。解析できた v0・v1 の音声では、次の 6 項目を JSON と Markdown の両方に記録する。
 
-- `duration_s`（再生秒数）、`peak_dbfs`（ピーク）、`lufs`（統合ラウドネス）、`seam_diff_rms`（ループの継ぎ目の差分 RMS）は、`cooked` と `skipped` のどちらでもパッケージ内の PCM16 から求める。測れない値やループのない音の `seam_diff_rms` は `null` になる。
-- `clipped_samples`（クリップ数）と `trimmed_frames`（トリムしたフレーム数）は cook 中に数える。`skipped` の行では出力から復元できないため両方とも `null` になる。各項目の測り方は [音声のログ](#音声のログ) を参照。
+- `duration_s`（再生秒数）、`peak_dbfs`（ピーク）、`lufs`（統合ラウドネス）、`seam_diff_rms`（ループの継ぎ目の差分 RMS）は、`cooked` と `skipped` のどちらでもパッケージ内の音声から求める。Vorbis は PCM16 に復号して測る。測れない値やループのない音の `seam_diff_rms` は `null` になる。
+- `clipped_samples`（クリップ数）と `trimmed_frames`（トリムしたフレーム数）は WAV の cook 中に数える。WAV の `skipped` 行では出力から復元できないため、両方とも `null` になる。Vorbis では常に両方とも `null` になる。各項目の測り方は [音声のログ](#音声のログ) を参照。
 
 `anomalies` の各欄は次のとおり。件数は対象となる頂点・三角形または texel を数え、利用できない属性の欄は `null` になる。
 
@@ -85,22 +85,69 @@ nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み�
 
 ## 音声の cook
 
-WAV を [NVAUD](NVAUDv1.md) の PCM16 に変換する。単体の cook では `--kind audio` とともに、出力先が読む形式に合わせて次の組を指定する。
+AssetCook は WAV と Ogg Vorbis を [NVAUD](NVAUDv1.md) に格納する。単体の cook では `--kind audio` とともに、入力と出力先に合わせて次の組を指定する。
 
 | `--format` | `--entry-type` | 用途 |
 | --- | --- | --- |
 | `nvaud.v0.pcm16` | `Aud0` | 44.1 または 48 kHz のモノラル・ステレオの PCM16 をそのまま収める。ループは記録しない。 |
 | `nvaud.v1.pcm16` | `Aud1` | ビット数やサンプルレートを変換する場合や、WAV のループを残す場合に使う。 |
+| `nvaud.v1.vorbis` | `Aud1` | Ogg Vorbis を再エンコードせずに収める。 |
 
-asset-set の spec v2 では `kind` に `audio` を指定し、`format` に上表の形式名を書く。`entry_type` を省略すると `nvaud.v1.` で始まる形式には `Aud1`、それ以外には `Aud0` を使う。明示する場合も表の組に合わせる。
+単体の cook では、未対応の形式は `audio_unsupported_format`、形式とエントリ種別の不一致は `audio_entry_type_mismatch` で拒否する。
 
-入力 WAV の隣に `<入力名>.wav.import.json` を置き、[audio 節](ImportSettings.md#audio-節) に設定を書く。単体の cook では `--import-settings <file>` で別のファイルを選び、`--require-sidecar` で設定ファイルを必須にできる。`--no-sidecar` は設定を読まず、ほかの 2 引数とは併用できない。
+asset-set の spec v2 では `kind` に `audio` を指定し、`format` に上表の形式名を書く。`source_path` の拡張子が `.ogg`（大文字と小文字を区別しない）なら、`format` を省略すると `nvaud.v1.vorbis` になる。`entry_type` を省略すると `nvaud.v1.` で始まる形式には `Aud1`、それ以外には `Aud0` を使う。明示する場合も表の組に合わせる。
 
-FLAC・MP3 は外部ツールで WAV に変換してから v1 の cook に渡し、元のファイルを `audio.meta.source` に、変換手順を `audio.meta.conversion` に記録する。
+入力ファイルの隣に `<入力名>.wav.import.json` または `<入力名>.ogg.import.json` を置き、[audio 節](ImportSettings.md#audio-節) に設定を書く。単体の cook では `--import-settings <file>` で別のファイルを選び、`--require-sidecar` で設定ファイルを必須にできる。`--no-sidecar` は設定を読まず、ほかの 2 引数とは併用できない。
+
+### Vorbis の cook
+
+44.1 kHz または 48 kHz のモノラルかステレオで、音声ストリームが 1 本の Ogg Vorbis を受け付ける。AssetCook は全フレームを PCM16 に復号してフレーム数を確かめ、音量などを測る。NVAUD の payload にはコメントを含む元の Ogg ファイルをそのまま書く。
+
+次のいずれかに当たると cook に失敗し、パッケージもマニフェストも書き出さない。
+
+| エラー名 | 原因 |
+|---|---|
+| `audio_vorbis_not_ogg` | 入力の先頭に `OggS` がない |
+| `audio_vorbis_open_failed` | Ogg Vorbis を開けない。ページの破損や欠落、複数のストリーム、末尾の余分なバイト、未対応の符号化方式などがある |
+| `audio_vorbis_channels` | 開いた音声のチャンネル数が 1 でも 2 でもない |
+| `audio_vorbis_sample_rate` | 開いた音声のサンプルレートが 44100 Hz でも 48000 Hz でもない |
+| `audio_vorbis_start_offset` | 音声の開始位置が 0 でない。最初の音声ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない |
+| `audio_vorbis_page_position` | 2 ページ目以降の音声ページか最終ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない。最終ページでは、最後の音声パケットに収まる末尾の切り詰めだけを認める |
+| `audio_vorbis_packet_invalid` | 音声パケットのブロックの種類を読み取れないか、前後のパケットと食い違う |
+| `audio_vorbis_decode_failed` | 全フレームを復号できないか、復号したサンプル数が配列の上限を超える |
+| `audio_vorbis_out_of_memory` | 復号または NVAUD の作成に必要なメモリを確保できない |
+| `audio_size_overflow` | ヘッダを含む NVAUD のサイズが配列の上限を超える |
+| `audio_self_validation_failed` | 作成した NVAUD v1 を読み直した結果が書き込んだ内容と一致しない |
+
+#### 取り込み設定とループ
+
+`audio` の `category` と `gain_db` は NVAUD ヘッダに記録する。`gain_db` は波形に掛けない。`meta.source` と `meta.conversion` には元のファイルと変換手順を記録できる。
+
+波形を変更する `trim`、`normalize`、`mono_downmix: true`、正の `loop.crossfade_ms` は `audio_vorbis_waveform_settings` で拒否する。`mono_downmix` は `false`、`loop.crossfade_ms` は `0` なら指定できる。
+
+設定ファイルを読むときに [audio 節の共通の規則](ImportSettings.md#audio-節) を先に確認する。たとえば `none` と正の `crossfade_ms` の組み合わせはこの段階で `InvalidValue` になる。
+
+| `loop.mode` | ループの扱い |
+|---|---|
+| `loop` 節を省略 | Vorbis コメントの [`LOOPSTART` と `LOOPLENGTH`](NVAUDv1.md#vorbis-コメントで使うループの札) から範囲を決める。両方ともなければループしない |
+| `none` | ループの札を読まず、ループしない |
+| `manual` | 入力の `[start_frames, end_frames)` を使う。終了位置が総フレーム数を超えると `audio_loop_manual_range`、コメントの範囲と異なると `audio_vorbis_loop_conflict` で失敗する |
+| `smpl` | Ogg には WAV の `smpl` チャンクがないため `audio_loop_smpl_missing` で失敗する |
+| `auto` | Vorbis ではループを自動検出できないため `audio_vorbis_loop_auto` で失敗する |
+
+`loop` を省いた場合と `manual` の場合はコメントを検査する。コメントヘッダを読み取れないと `audio_vorbis_comment_invalid`、ループの札に重複や値の誤りがあると `audio_vorbis_loop_comment` で失敗する。ループの設定に必要なメモリを確保できない場合は `audio_vorbis_loop_memory` になる。
+
+#### ログとレポート
+
+Vorbis ではクリップ数とトリムしたフレーム数を数えず、正規化もしない。`AUDIO_COOK` の `clipped_samples`、`trimmed_frames`、`normalize_gain_db` は `none` になる。asset-set の JSON と Markdown のレポートでは `clipped_samples` と `trimmed_frames` が `cooked`、`skipped` ともに `null` になる。`normalize_gain_db` はログだけにある。
+
+### WAV の cook
+
+FLAC・MP3 は外部ツールで WAV に変換してから `nvaud.v1.pcm16` の cook に渡し、元のファイルを `audio.meta.source` に、変換手順を `audio.meta.conversion` に記録する。
 
 v0 は RIFF のサイズが正しく、`fmt ` が 16 バイトの整数 PCM（形式タグ `1`）であることを求める。ブロックの大きさや毎秒のバイト数が合わない場合も拒否する。v0 では波形を加工しない。`audio` に設定があれば `audio_settings_require_v1` で拒否する。
 
-### v1 の処理順
+#### v1 の処理順
 
 1. WAV を読み、`smpl` のループを検査する。
 2. 入力 WAV のフレーム番号で `loop.mode` の指定を反映する。
@@ -111,7 +158,7 @@ v0 は RIFF のサイズが正しく、`fmt ` が 16 バイトの整数 PCM（�
 7. `auto` ならループを探す。続いて `crossfade_ms` の指定に従ってクロスフェードを掛ける。
 8. 必要に応じてディザを加え、PCM16 に変換する。
 
-### v1 で受け付ける WAV
+#### v1 で受け付ける WAV
 
 モノラルまたはステレオの RIFF WAVE を受け付ける。サンプルレートは 0 Hz を除くすべての値に対応する。整数 PCM（タグ `1`）は 16・24・32 bit、浮動小数点（タグ `3`）は 32・64 bit に対応する。`WAVE_FORMAT_EXTENSIBLE`（タグ `0xFFFE`）では `SubFormat` の GUID でこの 2 形式を識別する。`LIST`・`cue `・`fact` などは読み飛ばす。
 
@@ -136,7 +183,7 @@ RIFF のサイズ欄の値にかかわらず、入力の末尾までチャンク
 - 毎秒のバイト数がサンプルレートとブロックの大きさの積に合わない。
 - 最後のチャンクが奇数長で、末尾に詰める 1 バイトがない。
 
-### v1 のレート変換と量子化
+#### v1 のレート変換と量子化
 
 44.1 kHz と 48 kHz ではレート変換を省く。それ以外は Kaiser 窓（β = 10.06）を使った多相 sinc フィルターで 48 kHz に変換する。入力レートを Hz で表すと、トリム前のフレーム数は `ceil(入力フレーム数 × 48000 / 入力レート)` になる。
 
@@ -144,7 +191,7 @@ RIFF のサイズ欄の値にかかわらず、入力の末尾までチャンク
 
 [AudioImporter.cpp](../../Tools/AssetCook/AudioImporter.cpp) はファイルごとに乱数のシードとストリーム番号を固定し、フィルターの積和も決まった順序で計算する。同じビルドで入力と設定が同じなら、並列数によらず同じバイト列のパッケージを出力する。
 
-### v1 のトリムと正規化
+#### v1 のトリムと正規化
 
 `trim` を指定しても、ループが有効な場合や `loop.mode` が `auto` の場合は警告を出してトリムを省く。それ以外では、いずれかのチャンネルでサンプルの絶対値が `10^(threshold_db / 20)` を超える最初と最後のフレームを探す。該当するフレームがなければ、警告を出して波形をそのまま残す。
 
@@ -158,7 +205,7 @@ RIFF のサイズ欄の値にかかわらず、入力の末尾までチャンク
 
 `gain_db` は `category` とともに [NVAUD v1 ヘッダ](NVAUDv1.md#v1-ヘッダ) に記録し、波形には掛けない。
 
-### v1 のループ
+#### v1 のループ
 
 最初の `smpl` チャンクの最初のループだけを使う。追加のチャンクやループがあれば警告する。前向き以外なら警告してループを無効にする。繰り返し回数が 0 以外なら警告して回数を無視し、無限に繰り返す。
 
@@ -182,7 +229,7 @@ WAV を検査した後、`loop` の指定に応じて範囲を決める。
 
 開始位置を決めた後、終了までに N フレーム以上残る組だけを比較する。開始と終了の前後 10 ms ずつを全チャンネルで比べ、波形が最もよく似た組を選ぶ。同点なら移動後のループが長い組を、長さも同じなら開始が早い組を優先する。
 
-### v1 のクロスフェード
+#### v1 のクロスフェード
 
 `crossfade_ms` を出力レートでフレーム数に換算し、四捨五入した長さを N とする。N が 0 なら何もしない。ループを `[S, E)` とし、`S < N` なら警告して開始位置を N に移す。移動後も含めて `E − S < N` なら `audio_loop_crossfade_too_long` で失敗する。
 
@@ -194,7 +241,7 @@ WAV を検査した後、`loop` の指定に応じて範囲を決める。
 
 標準エラーの `AssetCook wrote audio package=` で始まる成功時の行には、ループがある場合だけ `loop=[開始,終了)` を付ける。
 
-音声の cook が成功すると、標準エラーに `AUDIO_COOK` で始まる 1 行を出す。文字列は JSON の形式で引用し、値がない欄は `none` とする。再生時間、ピーク、統合ラウドネス、継ぎ目の差分 RMS はレポートと同じく、書き出した PCM16 から求める。
+音声の cook が成功すると、標準エラーに `AUDIO_COOK` で始まる 1 行を出す。文字列は JSON の形式で引用し、値がない欄は `none` とする。再生時間、ピーク、統合ラウドネス、継ぎ目の差分 RMS はレポートと同じく、WAV では書き出した PCM16、Vorbis では復号した PCM16 から求める。
 
 | 項目 | 内容 |
 |---|---|

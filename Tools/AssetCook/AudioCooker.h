@@ -27,6 +27,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t EntryType = 0;
         Core::Container::AnsiString EntryTypeText;
         uint32_t CookedVersion = 0;
+        Core::Asset::CookedAudioCodec Codec = Core::Asset::CookedAudioCodec::Pcm16;
         bool bHasLoop = false;
         uint64_t LoopStartFrame = 0;
         uint64_t LoopEndFrame = 0; // 終端はループに含めない。
@@ -48,4 +49,9 @@ namespace NorvesLib::Tools::AssetCook
                                        const Core::AssetImport::AudioImportSettings& settings,
                                        AudioCookResult& outResult,
                                        Core::Container::AnsiString& outError);
+
+    /// Ogg Vorbis を圧縮したまま NVAUD v1 に収める。全フレームを復号できた入力だけを受け付ける。
+    [[nodiscard]] bool CookOggToNvaudV1(const uint8_t* sourceData, size_t sourceSize,
+                                       const Core::AssetImport::AudioImportSettings& settings,
+                                       AudioCookResult& outResult, Core::Container::AnsiString& outError);
 } // namespace NorvesLib::Tools::AssetCook
