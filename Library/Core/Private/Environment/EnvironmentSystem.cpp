@@ -232,6 +232,13 @@ namespace NorvesLib::Core::Environment
         {
             return;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsClockHeld())
+        {
+            m_bClockHeld = false;
+            ApplyClockSun();
+        }
+#endif
         m_bEnabled = false;
         // 効果の所有者には触れず、次の UpdateRainNear でインスタンスを破棄する。
         m_bRestorePending = true;
@@ -255,6 +262,41 @@ namespace NorvesLib::Core::Environment
     {
         return ClockHoursForGameTime(m_BaseState.GameTimeSeconds);
     }
+
+#if NORVES_BUILD_DEVELOPMENT
+    bool EnvironmentSystem::HoldClock(double hours)
+    {
+        if (!IsClockActive() || !std::isfinite(hours))
+        {
+            return false;
+        }
+
+        m_HeldClockHours = ToPublicClockHours(WrapClockHours(hours));
+        m_bClockHeld = true;
+        ApplyClockSun();
+        RebuildEffective();
+        Notify(EEnvironmentChange::OverridePushed);
+        return true;
+    }
+
+    void EnvironmentSystem::ReleaseClock()
+    {
+        if (!IsClockHeld())
+        {
+            return;
+        }
+
+        m_bClockHeld = false;
+        ApplyClockSun();
+        RebuildEffective();
+        Notify(EEnvironmentChange::OverridePopped);
+    }
+
+    bool EnvironmentSystem::IsClockHeld() const
+    {
+        return m_bClockHeld;
+    }
+#endif
 
     float EnvironmentSystem::ToPublicClockHours(double wrappedHours)
     {
@@ -566,6 +608,12 @@ namespace NorvesLib::Core::Environment
             return;
         }
 
+#if NORVES_BUILD_DEVELOPMENT
+        if (IsClockHeld())
+        {
+            return;
+        }
+#endif
         const bool bClockActive = IsClockActive();
         if (bClockActive && m_ClockTransition.DurationSeconds > 0.0)
         {
@@ -1072,16 +1120,26 @@ namespace NorvesLib::Core::Environment
         return wetness;
     }
 
+    // 停止時刻の変更だけで天候の値や遷移を書き換えないよう、太陽と時刻を分けて更新する。
+    void EnvironmentSystem::ApplyClockSun()
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        m_BaseState.TimeOfDayHours = IsClockHeld() ? m_HeldClockHours : ToPublicClockHours(GetClockHours());
+#else
+        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
+#endif
+        const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
+        m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
+        m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
+    }
+
     void EnvironmentSystem::ApplyClock()
     {
         if (!IsClockActive())
         {
             return;
         }
-        m_BaseState.TimeOfDayHours = ToPublicClockHours(GetClockHours());
-        const SunAltAz sun = ComputeSunAltAz(m_BaseState.TimeOfDayHours, m_SunPath);
-        m_BaseState.SunAltitudeDegrees = sun.AltitudeDegrees;
-        m_BaseState.SunAzimuthDegrees = sun.AzimuthDegrees;
+        ApplyClockSun();
 
         EnvironmentTarget target;
         if (!EvaluateClockWeather(m_BaseState.GameTimeSeconds, target))
@@ -1102,6 +1160,9 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::ClearTransitions()
     {
+#if NORVES_BUILD_DEVELOPMENT
+        m_bClockHeld = false;
+#endif
         m_ClockTransition = {};
         for (FieldTransition& transition : m_Transitions)
         {

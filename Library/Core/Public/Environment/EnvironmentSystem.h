@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Container/VariableArray.h"
+#include "Debug/DebugConfig.h"
 #include "Delegate/MulticastDelegate.h"
 #include "Environment/EnvironmentState.h"
 #include "Environment/RainSplashBudget.h"
@@ -80,6 +81,15 @@ namespace NorvesLib::Core::Environment
         bool IsClockActive() const;
         /// 時計の時刻（時、[0, 24)）。GameTimeSeconds / 3600 を 24 時間に巻いた値。
         double GetClockHours() const;
+#if NORVES_BUILD_DEVELOPMENT
+        /// 時計と進行中の時刻遷移を止め、太陽と TimeOfDayHours を hours 時に合わせる。
+        /// 再指定しても GameTimeSeconds と天候は変わらない。Clock が無効か hours が非有限なら false。
+        bool HoldClock(double hours);
+        /// 太陽を現在のゲーム時刻に戻し、時計と時刻遷移を再開する。
+        void ReleaseClock();
+        /// HoldClock で時計を止めている間だけ true。
+        bool IsClockHeld() const;
+#endif
         /// Clock の通常の進行を止め、World の seconds 秒で次に来る指定時刻に着く。
         /// 公開の float 精度で現在と同じ時刻なら、進行中の遷移を解除し、時刻を変えずに true を返す。
         /// 異なる時刻で seconds が 0 なら SkipTo で飛ばす。Clock が無効、引数が非有限、または seconds が負なら false。
@@ -211,6 +221,7 @@ namespace NorvesLib::Core::Environment
         void RebuildWeatherTrack();
         static float ToPublicClockHours(double wrappedHours);
         void ApplyClock();
+        void ApplyClockSun();
         bool EvaluateClockWeather(double gameTimeSeconds, EnvironmentTarget& outTarget) const;
         float ScheduledRainAt(double gameTimeSeconds) const;
         float RestoreClockWetness(double windowStartSeconds, double endSeconds, float startWetness) const;
@@ -258,6 +269,10 @@ namespace NorvesLib::Core::Environment
         uint64_t m_StepCount = 0;
         FieldTransition m_Transitions[EnvironmentFieldCount] = {};
         ClockTransition m_ClockTransition;
+#if NORVES_BUILD_DEVELOPMENT
+        bool m_bClockHeld = false;
+        float m_HeldClockHours = 0.0f;
+#endif
         Container::VariableArray<OverrideEntry> m_Overrides;
         MulticastDelegate<EEnvironmentChange, const EnvironmentState&> m_OnChanged;
         MulticastDelegate<double, double> m_OnTimeSkipped;
