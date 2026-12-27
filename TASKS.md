@@ -8167,7 +8167,7 @@
 - notes: 選定課題 G16-S1(NVAUD v1 の形)を決めた: (A1) 1 本の v1 ヘッダに Codec・TotalFrames・ループ・GainDb・Category・EncoderDelay を持たせて PCM16 と Vorbis を運び、マジック `NVAUDv1`・entry type `Aud1`・format `nvaud.v1.pcm16`/`nvaud.v1.vorbis` にする。理由: 形式の別がマジック・entry type・manifest の format の 3 か所で分かり、旧パーサは BadMagic で確実に拒否し、AssetCook の entry type の検査も明示に広げられる(ロードマップ 4588 行の推奨)。v0 は今の検査(magic `CookedAudioLoader.cpp:70`、版 `:76-80`、HeaderSize 68 `CookedAudioFormat.h:25`)のまま残す。`ParseCookedAudio` を呼ぶ側(`Tools/AssetCook/CookOutputPackage.cpp:106`・`AssetCookOutput.cpp:1517`・`AudioCooker.cpp:203`)はそのまま両方を読むようになる。`AudioClipResource` の側(Codec の拒否と v1 の欄の受け取り)は、G8 の GR72 の項目が clip の読み込みの経路を作り直すので G16-GR74-SOUND-STREAM-WIRE で行う。試験を足す前に `Docs/Testing.md` の 3 点(反証する契約・ほかで気づけるか・黙って起きるか)を書く。ロードマップ 2944〜2945・2986・3000 行、要件 `#### GR95` のデータ形式・`#### GR74` の P1。危険地帯: Public な形式とアセットの読み込みなので評価者を通す。やらないこと: cook(G16-GR95-WAV-IMPORT・G16-GR74-VORBIS-COOK)、復号。
 
 ## G16-GR95-WAV-IMPORT: AssetCook に WAV の変種(24/32bit・float・EXTENSIBLE・LIST/smpl 付き)の取り込みと 48kHz へのリサンプル・固定シードのディザを足し、NVAUD v1 の PCM16 を書く
-- status: done
+- status: doing
 - after: G16-GR95-NVAUD-V1-FORMAT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR95
 - needs-gr: GR96
