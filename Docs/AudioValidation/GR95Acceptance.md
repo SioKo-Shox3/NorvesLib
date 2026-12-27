@@ -156,9 +156,12 @@ true peak は BS.1770 の附属書 2 の考え方に従う。サンプルレー�
 ### ビルドと実装の確認
 
 - Windows 向けの Debug ビルドで `AssetCook` と `Game` がともに終了コード 0 で完了した。変更したファイルの警告はビルドログになかった。
-- [AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) で WAV の読み込み、レート変換、PCM16 への量子化の順序を確認した。書き出したバイト列を `ParseCookedAudioV1` で読み直し、フレーム数、レート、チャンネル数、ループの有無と両端を照合する。
-- [SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) で、変換に失敗するとパッケージとマニフェストを書き出す前に処理を終えることを確認した。
-- v0 の入力検査、ヘッダと PCM の書き出し、読み直しの処理をソースの差分で照合し、変更がないことを確認した。実際の出力バイト列は比較していない。
+- [AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) と [AudioProcessing.cpp](../../Tools/AssetCook/AudioProcessing.cpp) を読み、v1 の処理順を確認した。書き出したデータを `ParseCookedAudioV1` で読み直し、フレーム数、レート、チャンネル数、ループの有無と両端、`GainDb`、`Category` を照合する処理がある。
+- [AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) と [CookOutputPackage.cpp](../../Tools/AssetCook/CookOutputPackage.cpp) で、ログとレポートの測定に同じ `MeasurePcm16` を使うことを確認した。
+- [SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) の `CookAudioAsset` で、取り込み設定の読み込みや WAV の変換に失敗すると、パッケージとマニフェストを書き出す前に処理を終えることを確認した。
+- [AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) の差分を照合し、音の設定がない場合の v0 の WAV 入力検査、ヘッダと PCM の書き出し、読み直しの処理に変更がないことを確認した。実際の出力バイト列は比較していない。
+
+音声の cook と出力の測定は行っていない。上表の全項目は未確認で、判定は未判定のままとする。
 
 ### フィルターの設計値
 
