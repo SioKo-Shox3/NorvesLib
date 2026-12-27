@@ -20435,3 +20435,9 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - RIFF のサイズが実際と違い、`fmt` と `data` を読み終えた後に 8 バイト未満の切れ端が残るときは、警告して読み飛ばす。それ以外の切れ端は拒否する。
   - WAV の後ろに 8 バイト以上の別のデータ（古い曲名タグなど）が付いていると、チャンクとして読んだ大きさが入力を超えれば拒否する。
   - 極端に高いレートでは係数表が大きくなり、メモリを確保できなければ失敗する（768 kHz のように 48 kHz で割り切れるレートでは小さい）。
+
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 6、統合ブランチの取り込みを終えて完了）
+- Done: 統合ブランチを取り込み、`Tools/AssetCook` の `CMakeLists.txt`・`CookCacheDecision.cpp`・`CookerRevisions.h`・`Main.cpp` の衝突を解いた。動画の cook と、G16-GR95-WAV-IMPORT が足した NVAUD v1 の cook が同じ場所に行を足していたもので、両方を残した。cooker の版は音声が 4（統合ブランチの値）、動画が 4（このブランチの値）。
+- Done: 確かめ。取り込んだ後のコードで、タスクの verify のビルド（Debug の AssetCook と Game）が終了コード 0（`.harness/runs/20261227-141236/verify-6-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。
+- Notes: 取り込んだ後のコードでは cook を実行していない。wine での cook の記録は、反復 4 と 5 の取り込み前のコードのもの。
