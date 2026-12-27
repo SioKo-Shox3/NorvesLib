@@ -20526,3 +20526,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 CookOggToNvaudV1 を足し、単体の cook で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
 - U5 asset-set の計画と出力の検査で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
 - U6 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 0 回)
+- U7 出力の検査と依存の記録の文書を Vorbis に合わせる: 着地(直し 0 回)
