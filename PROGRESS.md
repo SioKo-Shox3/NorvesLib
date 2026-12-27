@@ -20375,3 +20375,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` が出る。
 - Notes:
   - 後続の G2-GR96-MODEL-ANALYSIS-P1 は、`verify` が消した試験の `CookedMeshTest` と `ctest` を指しているので、このままでは落ちる。`done-when` が挙げる `TextureAssetSetCook.cpp` の設定の写しも、もう無い。始める前に `verify` をビルドだけにし、対象のファイルを直す必要がある。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
