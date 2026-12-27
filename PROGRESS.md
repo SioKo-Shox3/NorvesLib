@@ -21090,3 +21090,29 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
   - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
+
+- U1 manifest に残る別のアセットの package への上書きを断る: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-194913 の反復 1、完了）
+- Done: `BuildMergedManifestJson` が、manifest に残る別のアセットの package と今回の `--out` が同じファイルを指すときに、書き出す前に断るようにした。エラー文に package の名前・使っているアセットの論理パス・`--out` に別のパスを指定することを書く。この関数を呼ぶ単体の cook（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル）の全部に効く。どの呼び出し元も、package と manifest の書き出しはこの関数の後にある。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-verify-1.txt`・`-verify-2.txt`）。RelWithDebInfo の `AssetCook` を wine で動かし、同じ出力先・大文字と小文字だけ違う出力先（package を消した後も）・ハードリンク・別の variant・日本語のフォルダ・地形で、終了コード 1 になり、package と manifest の中身が変わらないことを見た。同じアセットの焼き直しと、別の出力先での行の追加は成功する（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`）。
+- Next: なし。
+- Notes: パスの正規化そのものが失敗して同じファイルか判定できないときも、上書きを見逃さないように断る。この場合の動きはコードで確かめただけで、実際には起こしていない。草の場・散布・ナビは、共通の関数の後に書き出すことをコードで確かめ、実際の cook は地形と音声だけで回した。画像を内蔵したモデルと材質は、元の検査より先にこの検査で断られるので、出るエラー文が変わる（失敗することは同じ）。
+- U2 manifest に別の名前で載る出力先（Assets/ で始まるもの）を書き出す前に断る: 着地(直し 0 回)
+- Done: 差し戻しの直し。`--out` が manifest のフォルダ直下の `Assets/` を指すと、manifest には先頭の `Assets/` を落とした名前で載り、実際に書くファイルと検査するファイルが食い違っていた。`MakeSkeletalCookedPackageManifestPath` で、manifest に別の名前で載る出力先を、書き出す前に日本語の理由を出して断る。テクスチャなどの cook に既にある決まりと同じ。この関数を呼ぶ 9 か所（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル、骨格、動画）は、どれも書き出しより前に呼んでいる。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-iter2-verify-1.txt`・`-verify-2.txt`）。wine で、`assets/sample.nvpkg` の後に別のアセットを `Assets/sample.nvpkg` へ出すと、音声でも地形でも終了コード 1 になり、package と manifest の SHA-256 が変わらないことを見た。同じアセットの焼き直し、別の出力先での行の追加、`x/Assets/` のような途中のフォルダ、日本語のフォルダへの出力は成功する（同じフォルダの `G14-GR127-VIDEO-COOK-P1-U2-verify.txt`）。
+- Next: なし。
+- Notes: 草の場・散布・ナビは、manifest のフォルダ直下の `Assets/` への出力がこれまで終了コード 0 になりえたが、manifest の行は実際のファイルと違う場所を指していた。今は失敗する。`Scripts/` の既定の設定と `Docs/Architecture/` の例に、この出し方は無い。
+
+
+
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-202334 の反復 1、完了）
+
+- Done: 判断の結果に沿って、コードは変えずに今の実装を採った。決まり: manifest のフォルダ直下の `Assets/` で始まる `--out` は、既存のアセットとの重なりの有無や焼き直しかどうかによらず、package と manifest を書き出す前に断る。manifest には先頭の `Assets/` を落とした名前で載り、実際のファイルと食い違うため。ハードリンクで同じファイルを指す場合も断る。
+- Done: 統合ブランチを取り込んだ（`cae392a0c`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`CookerRevisions.h` は統合ブランチの版のまま。取り込んだ後も、`AssetCookOutput.cpp` の変更は `f1db3a930` と `14f0005a6` を合わせた内容と同じ。
+- 確かめ:
+  - 取り込んだ後のソースで、`AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0。`AssetCookOutput.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/runs/20261227-202334/G14-GR127-VIDEO-COOK-P1-iter3-verify-1.txt`・`-verify-2.txt`）。
+  - 前の実行で wine を使って cook を動かした記録を、同じフォルダに写した（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`・`-U2-verify.txt`）。重なる出力先と `Assets/` 直下への出力は、どちらも終了コード 1 で、package と manifest の SHA-256 が変わらない。今回は cook を動かし直していない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: なし。
+- Notes: 音声・地形・草の場・散布・ナビ・材質・画像を内蔵したモデル・骨格・動画のどれでも、manifest のフォルダ直下の `Assets/` への `--out` は失敗する。手元の手順でこの出し方をしていたら、`Cooked/` などへ変える。
