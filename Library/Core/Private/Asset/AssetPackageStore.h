@@ -26,7 +26,8 @@ namespace NorvesLib::Core::Asset
         PackageIndexEntry Entry;
         AssetBlob Blob;
         uint64_t BytesRead = 0;
-        bool bPayloadHashVerified = false;
+        // パッケージの索引と検証用の表を作る時間（ミリ秒）。キャッシュの索引を使うときは 0。
+        double IndexMs = 0.0;
     };
 
     /**

@@ -15,6 +15,22 @@ namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        using LoadProfileClock = std::chrono::steady_clock;
+
+        LoadProfileClock::time_point LoadProfileNow()
+        {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+            return LoadProfileClock::now();
+#else
+            return {};
+#endif
+        }
+
+        double LoadProfileElapsedMs(LoadProfileClock::time_point startTime)
+        {
+            return std::chrono::duration<double, std::milli>(LoadProfileNow() - startTime).count();
+        }
+
         // ゲームは main のスレッドで Tick を回すため、main に入る前にその ID を記録する。
         const auto MainThreadId = Thread::Thread::GetCurrentThreadId();
         constexpr auto VerificationWaitLimit = std::chrono::milliseconds(100);
@@ -260,14 +276,13 @@ namespace NorvesLib::Core::Asset
         result.BytesRead += remaining;
         source.reset();
         auto candidate = Container::MakeShared<CachedPackage>();
+        const auto indexStartTime = LoadProfileNow();
         if (PackageIndex::Build(prefix.GetSpan(), size, candidate->Index) != PackageIndexBuildStatus::Success)
         {
+            result.IndexMs += LoadProfileElapsedMs(indexStartTime);
             result.Failure = AssetPackageOpenFailure::ParseFailed;
             return {};
         }
-        candidate->Path = path;
-        candidate->Size = size;
-        candidate->LastWriteTime = lastWriteTime;
         candidate->Verifications = Container::MakeUnique<EntryVerification[]>(candidate->Index.GetEntryCount());
         // 索引のエントリ番号を返す API はないので、検証の印にも名前と種別の索引を持つ。
         candidate->VerificationBuckets.resize(candidate->Index.GetEntryCount() * 2 + 1, 0);
@@ -280,6 +295,10 @@ namespace NorvesLib::Core::Asset
             }
             candidate->VerificationBuckets[bucket] = index + 1;
         }
+        result.IndexMs += LoadProfileElapsedMs(indexStartTime);
+        candidate->Path = path;
+        candidate->Size = size;
+        candidate->LastWriteTime = lastWriteTime;
         {
             Thread::ScopedLock lock(m_Mutex);
             // 作成中に無効化されたレコードには、完成した索引を戻さない。
@@ -306,8 +325,10 @@ namespace NorvesLib::Core::Asset
         for (uint32_t attempt = 0; attempt < 2; ++attempt)
         {
             const uint64_t bytesRead = result.BytesRead;
+            const double indexMs = result.IndexMs;
             result = AssetPackageOpenResult();
             result.BytesRead = bytesRead;
+            result.IndexMs = indexMs;
             const auto package = Acquire(resolvedPath, maxPackageBytes, result);
             if (!package)
             {
@@ -385,7 +406,6 @@ namespace NorvesLib::Core::Asset
                         return result;
                     }
                     verification.bVerified = true;
-                    result.bPayloadHashVerified = true;
                 }
             }
             return result;

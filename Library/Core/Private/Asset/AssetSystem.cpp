@@ -5,12 +5,29 @@
 #include "Asset/AssetPath.h"
 #include "FileStream/Package.h"
 
+#include <chrono>
 #include <utility>
 
 namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        using LoadProfileClock = std::chrono::steady_clock;
+
+        LoadProfileClock::time_point LoadProfileNow()
+        {
+#if defined(NORVES_BUILD_DEVELOPMENT) && NORVES_BUILD_DEVELOPMENT
+            return LoadProfileClock::now();
+#else
+            return {};
+#endif
+        }
+
+        double LoadProfileElapsedMs(LoadProfileClock::time_point startTime)
+        {
+            return std::chrono::duration<double, std::milli>(LoadProfileNow() - startTime).count();
+        }
+
         Container::AnsiString ToAnsiString(Container::AnsiStringView view)
         {
             return Container::AnsiString(view);
@@ -267,7 +284,6 @@ namespace NorvesLib::Core::Asset
         result.PackageReadStatus = opened.PackageReadStatus;
         result.PackageBytesRead = opened.PackageBytesRead;
         result.Entry = opened.Entry;
-        result.bPayloadHashVerified = opened.bPayloadHashVerified;
         if (!opened.Succeeded())
         {
             return ResolveCookedFailure(std::move(result), m_LooseFileReader, request,
@@ -317,11 +333,12 @@ namespace NorvesLib::Core::Asset
         {
             result = OpenCookedEntryWholeFile(reference, maxPackageBytes);
             result.PackageBytesRead += opened.BytesRead;
+            result.PackageParseMs += opened.IndexMs;
             return result;
         }
         result.PackageReadStatus = opened.ReadStatus;
         result.PackageBytesRead = opened.BytesRead;
-        result.bPayloadHashVerified = opened.bPayloadHashVerified;
+        result.PackageParseMs = opened.IndexMs;
         switch (opened.Failure)
         {
         case AssetPackageOpenFailure::ReadFailed:
@@ -397,7 +414,10 @@ namespace NorvesLib::Core::Asset
         }
 
         NorvesLib::FileStream::Package package;
-        if (!package.LoadFromMemory(packageRead.Blob.GetSpan()))
+        const auto parseStartTime = LoadProfileNow();
+        const bool bParsed = package.LoadFromMemory(packageRead.Blob.GetSpan());
+        result.PackageParseMs = LoadProfileElapsedMs(parseStartTime);
+        if (!bParsed)
         {
             Container::AnsiString reason("cooked package parse failed path=\"");
             reason += reference.CookedPackage;
@@ -436,7 +456,6 @@ namespace NorvesLib::Core::Asset
             return result;
         }
 
-        result.bPayloadHashVerified = true;
         if (entry.PayloadHash != reference.CookedHash)
         {
             Container::AnsiString reason("cooked entry hash mismatch package=\"");

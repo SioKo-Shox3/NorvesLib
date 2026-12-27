@@ -996,7 +996,7 @@ namespace NorvesLib::Core::Rendering
         {
             opened.Status = Asset::AssetResolveStatus::CookedPackageReadFailed;
         }
-        const double packageReadMs = LoadProfileElapsedMs(packageReadStartTime);
+        const double packageReadMs = (std::max)(0.0, LoadProfileElapsedMs(packageReadStartTime) - opened.PackageParseMs);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_prepare_package_read role=%s request_id=%u path=\"%s\" logical_path=\"%s\" package=\"%s\" bytes=%zu read_ms=%.3f status=%s success=%d",
                         profileRole,
@@ -1025,7 +1025,7 @@ namespace NorvesLib::Core::Rendering
                         workingPlan.Prepared.RequestPath.c_str(),
                         workingPlan.Prepared.LogicalPath.c_str(),
                         manifestResult.Reference.CookedPackage.c_str(),
-                        0.0,
+                        opened.PackageParseMs,
                         bPackageParsed ? 1 : 0);
 
         if (!opened.Succeeded())

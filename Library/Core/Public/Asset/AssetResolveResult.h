@@ -56,7 +56,6 @@ namespace NorvesLib::Core::Asset
         uint64_t PackageBytesRead = 0;
         ::NorvesLib::FileStream::PackageEntry Entry;
         Container::AnsiString Reason;
-        bool bPayloadHashVerified = false;
 
         [[nodiscard]] bool Succeeded() const noexcept
         {
@@ -93,7 +92,9 @@ namespace NorvesLib::Core::Asset
         ::NorvesLib::FileStream::PackageEntry Entry;
         AssetBlob Blob;
         Container::AnsiString Reason;
-        bool bPayloadHashVerified = false;
+        // パッケージの索引を作る時間（ミリ秒）。キャッシュの索引を使うときは 0。
+        // 全体を読む場合は Package::LoadFromMemory でパッケージ全体を解析する時間を含む。
+        double PackageParseMs = 0.0;
 
         [[nodiscard]] bool Succeeded() const noexcept
         {
