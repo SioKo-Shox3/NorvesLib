@@ -1,4 +1,5 @@
 ﻿#include "CookOutputPackage.h"
+#include "AudioMeasure.h"
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
 #include "Asset/CookedAudioFormat.h"
@@ -203,10 +204,16 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "audio_profile_mismatch");
                 }
                 const auto parsed = ParseCookedAudio(payload);
-                return (parsed.Succeeded() && parsed.Audio.BitsPerSample == 16 &&
-                        parsed.Audio.FormatVersion == row.CookedVersion &&
-                        (!bV1 || parsed.Audio.Codec == CookedAudioCodec::Pcm16)) ||
-                       Fail(error, "audio_payload_mismatch");
+                const auto& audio = parsed.Audio;
+                if (!parsed.Succeeded() || audio.BitsPerSample != 16 || audio.FormatVersion != row.CookedVersion ||
+                    (bV1 && audio.Codec != CookedAudioCodec::Pcm16))
+                {
+                    return Fail(error, "audio_payload_mismatch");
+                }
+                metrics.Audio.Measurement = MeasurePcm16(audio.GetPcmBytes(), audio.ChannelCount, audio.SampleRate,
+                                                         audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
+                metrics.Audio.bAnalyzed = true;
+                return true;
             }
             if ((row.Kind == AssetKind::Model && (Equal(format, "nvmesh.v0.mesh3d.pnt.u32.clustered") ||
                                                   Equal(format, "nvmesh.v1.mesh3d.pnt.u32.clustered"))))

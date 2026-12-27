@@ -434,7 +434,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             afterState.Generation = draft.StateGeneration;
-            Array<SkeletalCookDiagnostics> diagnostics;
+            Array<SingleAssetCookDiagnostics> diagnostics;
             if (!Detail::CookPreparedBatch(stages, request.Jobs, diagnostics, op.Error))
             {
                 return false;

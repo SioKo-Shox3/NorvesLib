@@ -2071,12 +2071,13 @@ namespace NorvesLib::Tools::AssetCook
         return true;
     }
     bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError,
-                         SkeletalCookDiagnostics* outSkeletal)
+                         SingleAssetCookDiagnostics* outDiagnostics)
     {
-        if (outSkeletal)
+        if (outDiagnostics)
         {
-            *outSkeletal = {};
+            *outDiagnostics = {};
         }
+        auto* outSkeletal = outDiagnostics ? &outDiagnostics->Skeletal : nullptr;
         if ((request.Kind == "model" || request.Kind == "animation") &&
             RejectFbxModelSourceFile(request.InputPath, outError))
         {
