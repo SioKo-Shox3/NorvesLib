@@ -20879,3 +20879,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 `cook_report` の行に衝突形状の指標を出す: 着地(直し 0 回)
 - U7 骨格つきの cook で bind の姿勢に衝突形状を当てはめ、出力に足す: 着地(直し 0 回)
 - U5 モデルの隣に衝突形状のパッケージを書き、manifest と増分の判定でモデルと別に扱う: 着地(直し 0 回)
+- U9 一括 cook の台本が、モデルの cook の衝突形状の行を受け入れるようにする: 着地(直し 0 回)
