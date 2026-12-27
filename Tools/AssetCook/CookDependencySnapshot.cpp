@@ -90,16 +90,17 @@ namespace NorvesLib::Tools::AssetCook
             const bool retarget = Detail::HasRigRetarget(request);
             const bool model = (Equal(request.Kind, "model") || Equal(request.Kind, "animation")) &&
                                !Detail::IsBvhRetargetSource(request);
+            const bool audio = Equal(request.Kind, "audio");
             const bool bRole = HasSkeletalRoleFileRequest(request.RoleProfile);
             if (bRole && !ValidateSkeletalRoleFileRequest(request, error)) return false;
             if (revision == 0 || request.InputPath.empty() ||
                 (!model && !Equal(request.Kind, "raw") && !Equal(request.Kind, "texture") &&
-                 !Equal(request.Kind, "audio") && !(retarget && Equal(request.Kind, "animation"))))
+                 !audio && !(retarget && Equal(request.Kind, "animation"))))
             {
                 return Fail(error, "invalid source, kind, or cooker revision");
             }
-            if (!model && (request.bNoSidecar || request.bRequireSidecar || !request.ImportSettingsOverridePath.empty()))
-                return Fail(error,"sidecar options require model kind");
+            if (!model && !audio && (request.bNoSidecar || request.bRequireSidecar || !request.ImportSettingsOverridePath.empty()))
+                return Fail(error, "sidecar の指定は model、BVH リターゲット元を除く animation、audio でのみ使えます");
             const auto source=std::filesystem::absolute(request.InputPath).lexically_normal();
             VariableArray<uint8_t> rootBytes;
             if (!Read(source, rootBytes,
@@ -131,32 +132,52 @@ namespace NorvesLib::Tools::AssetCook
             }
             hash.Integer(request.bNoSidecar);hash.Integer(request.bRequireSidecar);
             hash.Integer(!request.ImportSettingsOverridePath.empty());
-            if (model)
+            if (model || audio)
             {
                 Core::AssetImport::ImportSettingsFileOptions options;
-                options.OverridePath=request.ImportSettingsOverridePath;options.bDisabled=request.bNoSidecar;options.bRequired=request.bRequireSidecar;
-                Core::AssetImport::LoadedImportSettings loaded;
-                Core::AssetImport::SettingsFileOutcome result;
-                if (request.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || Detail::IsRigSingleFormat(request.Format))
+                options.OverridePath = request.ImportSettingsOverridePath;
+                options.bDisabled = request.bNoSidecar;
+                options.bRequired = request.bRequireSidecar;
+                const auto recordSidecar = [&](const auto& loaded)
+                {
+                    if (loaded.Path.empty()) return true;
+                    const auto locator = std::filesystem::absolute(loaded.Path).lexically_normal();
+                    if (!hash.Path(locator)) return Fail(error, "sidecar locator is not Unicode");
+                    Add(candidate, std::filesystem::weakly_canonical(locator), CookDependencyRole::Sidecar,
+                        {loaded.RawSourceBytes.data(), loaded.RawSourceBytes.size()}, loaded.bPresent);
+                    return true;
+                };
+                if (audio)
+                {
+                    Core::AssetImport::LoadedAudioImportSettings loaded;
+                    const auto result = Core::AssetImport::LoadAudioImportSettings(source, options, loaded);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                    {
+                        error = "cook_dependencies: audio sidecar: ";
+                        error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
+                        return false;
+                    }
+                    if (!recordSidecar(loaded)) return false;
+                }
+                else if (request.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || Detail::IsRigSingleFormat(request.Format))
                 {
                     Core::AssetImport::LoadedImportSettingsDocument document;
-                    result = Core::AssetImport::LoadImportSettingsDocument(source, options, document);
-                    loaded.Path = std::move(document.Path);
-                    loaded.bPresent = document.bPresent;
-                    loaded.RawSourceBytes = std::move(document.RawSourceBytes);
+                    const auto result = Core::AssetImport::LoadImportSettingsDocument(source, options, document);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                        return Fail(error, "sidecar validation/read failed");
+                    if (!recordSidecar(document)) return false;
                 }
                 else
                 {
-                    result = Core::AssetImport::LoadImportSettingsFile(source, options, loaded);
+                    Core::AssetImport::LoadedImportSettings loaded;
+                    const auto result = Core::AssetImport::LoadImportSettingsFile(source, options, loaded);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                        return Fail(error, "sidecar validation/read failed");
+                    if (!recordSidecar(loaded)) return false;
                 }
-                if (result.Result!=Core::AssetImport::SettingsFileResult::Success) return Fail(error,"sidecar validation/read failed");
-                if (!loaded.Path.empty())
-                {
-                    const auto locator=std::filesystem::absolute(loaded.Path).lexically_normal();
-                    if (!hash.Path(locator)) return Fail(error,"sidecar locator is not Unicode");
-                    Add(candidate,std::filesystem::weakly_canonical(locator),CookDependencyRole::Sidecar,
-                        {loaded.RawSourceBytes.data(),loaded.RawSourceBytes.size()},loaded.bPresent);
-                }
+            }
+            if (model)
+            {
                 const auto policy=Core::Skeletal::EncodeSkeletalImportPolicy(request.SkeletalDecode);
                 if (!policy.bValid) return Fail(error,"invalid skeletal options");
                 hash.Integer(policy.Size);
