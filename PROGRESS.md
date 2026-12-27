@@ -20403,3 +20403,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
 - U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
 - U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
+- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)

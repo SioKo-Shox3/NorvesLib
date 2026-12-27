@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "name": "FurMaterials",
+  "package_root": "Cooked/FurMaterials",
+  "default_variant": "default",
+  "assets": [
+    {
+      "kind": "texture",
+      "logical_path": "Assets/Materials/Fur/phantom_length.png",
+      "source_path": "Assets/Materials/Fur/phantom_length.png",
+      "format": "nvtex.v0.r8.linear",
+      "package_name": "phantom_length.nvpkg",
+      "entry_name": "Assets/Materials/Fur/phantom_length.nvtex"
+    },
+    {
+      "kind": "texture",
+      "logical_path": "Assets/Materials/Fur/phantom_flow.png",
+      "source_path": "Assets/Materials/Fur/phantom_flow.png",
+      "format": "nvtex.v0.rg8.linear",
+      "package_name": "phantom_flow.nvpkg",
+      "entry_name": "Assets/Materials/Fur/phantom_flow.nvtex"
+    },
+    {
+      "kind": "texture",
+      "logical_path": "Assets/Materials/Fur/phantom_density_clump.png",
+      "source_path": "Assets/Materials/Fur/phantom_density_clump.png",
+      "format": "nvtex.v0.rg8.linear",
+      "package_name": "phantom_density_clump.nvpkg",
+      "entry_name": "Assets/Materials/Fur/phantom_density_clump.nvtex"
+    },
+    {
+      "kind": "texture",
+      "logical_path": "Assets/Materials/Fur/phantom_region.png",
+      "source_path": "Assets/Materials/Fur/phantom_region.png",
+      "format": "nvtex.v0.r8.linear",
+      "package_name": "phantom_region.nvpkg",
+      "entry_name": "Assets/Materials/Fur/phantom_region.nvtex"
+    },
+    {
+      "kind": "material",
+      "logical_path": "Assets/Materials/Fur/phantom.furmat.json",
+      "source_path": "Assets/Materials/Fur/phantom.furmat.json",
+      "format": "nvmat.v0.fur",
+      "package_name": "phantom.nvpkg",
+      "entry_name": "Assets/Materials/Fur/phantom.nvmat",
+      "entry_type": "Mat0"
+    }
+  ]
+}
