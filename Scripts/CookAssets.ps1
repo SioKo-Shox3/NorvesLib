@@ -541,6 +541,12 @@ function Invoke-CookEntry {
         [bool]$IsNvtrnTerrain = $false
     )
 
+    # モデルから自動で作るパッケージと出力先が重なるのを防ぐ。
+    if ([regex]::IsMatch($CookedPackage.TrimEnd([char[]]'. '), '\.(collision|img[0-9]+)\.nvpkg$',
+            [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) {
+        throw "論理パス「$LogicalPath」のパッケージ名「$CookedPackage」は一覧の package_name には使えません。この末尾はモデルから自動で作るパッケージに使います。"
+    }
+
     $script:LastCookEntryMissingUntargeted = $false
     # 同じパッケージで、論理パス・種類・変種がエンジンと同じ序数比較で一致する親項目があれば、埋め込みの画像も含めて引き継ぐ
     if (($script:OnlyPatterns.Count -gt 0) -and (-not (Test-OnlyTarget -LogicalPath $LogicalPath))) {
@@ -703,11 +709,19 @@ function Invoke-CookEntry {
     if (($asset.logical_path -ne $LogicalPath) -or ($asset.cooked_package -ne $CookedPackage)) {
         throw "AssetCook のマニフェストが一覧と食い違います: $LogicalPath"
     }
-    # GLB に内蔵された画像は、AssetCook がモデルと同じ呼び出しでテクスチャとして焼き、2 項目目以降に並べる
-    # （logical_path が <モデル>.img<n>.png、cooked_package が <モデルのパッケージ>.img<n>.nvpkg）。
+    # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
     $embeddedAssets = @($cookedAssets | Select-Object -Skip 1)
+    $seenCollision = $false
     foreach ($embedded in $embeddedAssets) {
-        if (($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
+        # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
+        $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
+            (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")
+        if ($hasCollisionPaths -and (-not $seenCollision) -and
+            (Test-OrdinalEqual $Kind "model") -and (Test-OrdinalEqual $embedded.kind "collision")) {
+            $seenCollision = $true
+            continue
+        }
+        if ($hasCollisionPaths -or ($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
                 -or (-not $embedded.cooked_package.StartsWith("$CookedPackage."))) {
             throw "AssetCook のマニフェストに一覧に無い項目があります: $($embedded.logical_path)"
         }

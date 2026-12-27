@@ -9,6 +9,7 @@
 #include "CookOutputPaths.h"
 #include "AssetCookLegacyOptions.h"
 #include "MeshCooker.h"
+#include "ModelCookCache.h"
 #include "VideoCooker.h"
 #include "Asset/AssetPath.h"
 #include "Asset/CookedAudioFormat.h"
@@ -312,6 +313,12 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return false;
                     }
+                }
+                if (fingerprint.bHasCollision &&
+                    !AddExpected(plan, MakeModelCollisionReference(r.LogicalPath, r.Variant, fingerprint.CollisionSourceHash),
+                                 MakeModelCollisionPackagePath(r.PackagePath), error))
+                {
+                    return false;
                 }
             }
             return true;
