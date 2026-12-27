@@ -20402,3 +20402,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
 - Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
 - U1 AssetKind::Video と manifest の動画の metadata を読み書きできるようにする: 着地(直し 0 回)
+- U2 NVVID v0 の形式の定義と読み込みを Core に足す: 着地(直し 0 回)
