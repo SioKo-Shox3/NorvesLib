@@ -20523,3 +20523,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 生成元・ライセンスの記録の型を作り、マニフェストの読みで保持する: 着地(直し 0 回)
 - U2 マニフェストのすべての書き手が provenance を書き出す: 着地(直し 0 回)
 - U3 管理 store の状態に provenance を記録し、作り直さない資産の記録を戻す: 着地(直し 0 回)
+- U4 欄・上限・規則の文書を書き、仕上げの確かめを回す: 着地(直し 0 回)
