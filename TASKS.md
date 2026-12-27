@@ -11804,3 +11804,25 @@ TASK にした理由（判断の根拠）:
   - 9 つの部品を 1 つずつ直さず、原因の `AddComponent` を 1 か所直す。`Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp` など、同じ早期の戻りを持つほかの部品にも効く。
   - World から外した Entity を別の World に加え直す場合は、このタスクの範囲に入れない。
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G17-GR81-COOK-ENTRY
+- done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
+  (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
+  (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR81-RUNTIME-BUILDER
+- notes: 元のモデルのデータが、成功の表示のまま壊れる不具合。報告は G17-GR81-COOK-ENTRY のブランチの `PROGRESS.md`（run 20261227-201415 の反復 2）にある。
+  - 実際の出力で確かめたもの: NVMESH v0 で、外部のバッファの URI を `out/main.nvpkg`、`--out` を同じファイルにすると、終了コード 0 で 400 バイトのバッファが 1,048 バイトのパッケージに変わる（実行枠 NorvesLib-1 の `.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt` の 525〜534 行）。
+  - コードを読んで確かめたもの（実行はしていない）: 統合ブランチの `Tools/AssetCook/SingleAssetCook.cpp` の 922〜983 行は、画像を埋め込んでいないモデルで、取り込み設定ファイルとの重なりしか見ずに書き出す。このため `--out` が `--input` と同じときや、`--manifest` が外部のバッファと同じときも止まらない。lodgraph も同じ経路を通る。`CookSkeletalModelAsset` にも、入力と出力先を比べる処理が無い。
+  - G17-GR81-COOK-ENTRY を前提にする理由: そのブランチが同じ関数を作り替え、衝突形状を作るときだけ働く照合を入れている（`MeshCooker.cpp` の `RecordCollisionInputs`、`CollisionCookResult::ExternalInputPaths`、`SingleAssetCook.cpp` の `WriteModelPackages`）。先に直すと大きく衝突する。外部の入力の一覧を衝突形状の指定に関係なく集め、書き出しの経路が分かれる前に 1 か所で比べる形にすると、変更が小さく済む。
+  - `CaptureCookDependencySnapshot` をそのまま呼ばない。外部の画像が無いだけで失敗するので、(5) を満たせなくなる。
+  - 範囲に入れないもの: `nvmesh.v1.mesh3d.pnt.u32.clustered`・`--asset-set`・`--rig-split`・BVH とロール表を使う骨格の cook（どれも前から依存ファイルとの重なりを調べて止まる）、`--generate` の指定があるもの、モデル以外の種類、ASCII 以外の文字を含む画像の URI（glTF の読み込みが受け付けない）。
+  - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
