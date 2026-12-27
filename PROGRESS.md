@@ -20340,3 +20340,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 知っておくこと: `nvmesh.v0` の cook は、occlusion と emissive だけに使われる埋め込み画像から texture を作らない。その画像も、用意されていないものとして `missing_textures` に並ぶ。
 - U9 面積 0 の三角形を、丸めと頂点の並び順に左右されずに数える: 着地(直し 0 回)
 - U10 欠けたテクスチャの照合を v1 でも入力の確認から始め、埋め込み画像の論理パスのエラーを日本語にする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-134528 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、入力の glTF/GLB が cook の計画を立てた後に書き換わっていた行は、用意されていないテクスチャを並べる欄 `missing_textures` を `null` にする（73e2ce8）。今までこの確認をしていたのは `nvmesh.v0` と骨格 v0 だけだった。`nvmesh.v1` と骨格 v1 でも、レポートを作るときに入力のファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。予算超過で終わったときも同じ。
+  - 面積 0 の三角形の数が座標の差の丸めと頂点の並び順で変わらないようにした（10d6737）。三角形を XY・YZ・ZX の 3 平面に投影し、向きの符号が 3 つとも 0 のときだけ数える。非有限の座標を含む三角形は今までどおり数える。
+  - 埋め込み画像から作る論理パスの検査に失敗したときの説明を、日本語の文にした（73e2ce8）。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` と `zero_area_triangles` の説明を、今の動きに合わせた。
+- 証拠（73e2ce8 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-134528/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。面積 0 の判定は完了条件にある 2 組の頂点について、6 通りの並びを式で追って確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` と `zero_area_triangles` が出る。
+- Notes:
+  - 知っておくこと: 照合で比べるのは入力の glTF/GLB ファイル本体だけ。外部の `.bin` や `.import.json` だけが変わっても、`missing_textures` は `null` にならない。
