@@ -8,6 +8,9 @@
 #if defined(NORVES_GAME_AUDIO)
 #include "Audio/ISoundSystem.h"
 #include "Gameplay/Audio/GameAudioInputs.h"
+#if NORVES_BUILD_DEVELOPMENT
+#include "Gameplay/Audio/AudioSmokeScenario.h"
+#endif
 #endif
 
 #include "Core/Public/Application/ApplicationHandlerBase.h"
@@ -250,6 +253,10 @@ namespace Game
 #if defined(NORVES_GAME_AUDIO)
         NorvesLib::Modules::Audio::SoundInstanceHandle m_AudioSmokeRain;
         Game::Gameplay::Audio::GameAudioInputs m_AudioInputs;
+#if NORVES_BUILD_DEVELOPMENT
+        Game::Gameplay::Audio::AudioSmokeOptions m_AudioSmokeOptions;
+        Game::Gameplay::Audio::AudioSmokeScenarioPtr m_AudioSmokeScenario;
+#endif
 #endif
         int64_t m_AudioSmokeNextFootstepNs = 0;
         int64_t m_AudioSmokeDrainStartNs = 0;

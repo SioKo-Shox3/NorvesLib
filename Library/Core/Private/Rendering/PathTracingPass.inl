@@ -7,6 +7,7 @@
 #include "Rendering/EnvironmentMapSource.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/GrassPathTracingCards.h"
 #include "Rendering/LightingPassLightPacking.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/RenderResources.h"
@@ -69,6 +70,7 @@ namespace NorvesLib::Core::Rendering
         {
             uint64_t VertexAddress = 0u;
             uint64_t IndexAddress = 0u;
+            /** @brief 通常は材質の基本色。平均の色の面では RGB が加算する線形色、A が粗さ。 */
             float BaseColor[4] = {};
             float Emission[4] = {};
             uint32_t Geometry[4] = {};
@@ -76,8 +78,8 @@ namespace NorvesLib::Core::Rendering
             /**
              * @brief アルベド・法線・metallic・roughnessの材質texture表番号
              *
-             * 法線の番号の最上位ビットは法線が2チャンネル（BC5）の印、metallicの番号の最上位ビットは
-             * metallic・roughnessの番号がORMの1枚（R=AO・G=粗さ・B=メタリック）を指す印。
+             * bit31 は、アルベドでは平均の色の面、法線では2チャンネル（BC5）、
+             * metallic では metallic・roughness が同じ ORM（R=AO・G=粗さ・B=金属度）を指す印。
              * どの番号も bit30 は、そのtextureがsparse（VT）の印（PathTextureSparseBit）。
              */
             uint32_t Textures[4] = {};
@@ -988,6 +990,14 @@ namespace NorvesLib::Core::Rendering
             return index | sparseBit;
         };
 
+        // 表が満杯でも草の切り抜きを保てるよう、末尾にある草のテクスチャを先に登録する。
+        const auto& lastInstance = scene.Instances.back();
+        if (lastInstance.Instance.mask == GrassPathTracingInstanceMask)
+        {
+            resolveTextureIndex(lastInstance.Material.AlbedoTexture, PathDefaultAlbedoTextureIndex);
+            resolveTextureIndex(lastInstance.Material.RoughnessTexture, PathDefaultRoughnessTextureIndex);
+        }
+
         for (const RayTracingSceneInstanceSnapshot& snapshot : scene.Instances)
         {
             const uint32_t index = snapshot.Instance.customIndex;
@@ -1038,7 +1048,9 @@ namespace NorvesLib::Core::Rendering
             for (uint32_t channel = 0u; channel < 3u; ++channel)
             {
                 if (!std::isfinite(snapshot.Material.EmissiveColor[channel]) ||
-                    snapshot.Material.EmissiveColor[channel] < 0.0f)
+                    snapshot.Material.EmissiveColor[channel] < 0.0f ||
+                    !std::isfinite(snapshot.Material.AverageSurfaceOffset[channel]) ||
+                    snapshot.Material.AverageSurfaceOffset[channel] < 0.0f)
                 {
                     return false;
                 }
@@ -1059,6 +1071,11 @@ namespace NorvesLib::Core::Rendering
                 }
                 instance.ObjectColor[channel] = snapshot.Material.ObjectColor[channel];
             }
+            const float averageRoughness = snapshot.Material.AverageSurfaceRoughness;
+            if (!std::isfinite(averageRoughness))
+            {
+                return false;
+            }
             bool bAlbedoTextureOverflow = false;
             instance.Textures[0] = resolveTextureIndex(snapshot.Material.AlbedoTexture,
                                                        PathDefaultAlbedoTextureIndex,
@@ -1072,6 +1089,13 @@ namespace NorvesLib::Core::Rendering
                 instance.AlphaClip[2] =
                     std::bit_cast<uint32_t>(snapshot.Material.AlphaCoverageMultiplier);
                 instance.AlphaClip[3] = RayTracingAlphaClipFlagEnabled;
+            }
+            // 切り抜き用の番号には平均の色の面の印を含めない。
+            if (averageRoughness >= 0.0f)
+            {
+                std::copy_n(snapshot.Material.AverageSurfaceOffset, 3u, instance.BaseColor);
+                instance.BaseColor[3] = std::clamp(averageRoughness, 0.0f, 1.0f);
+                instance.Textures[0] |= PathTextureFlagBit;
             }
             instance.Textures[1] = resolveTextureIndex(snapshot.Material.NormalTexture,
                                                        PathDefaultNormalTextureIndex);
@@ -1536,6 +1560,15 @@ namespace NorvesLib::Core::Rendering
             context.SnapshotRayTracingScene->Instances.size());
         parameters.ImageState[2] = history.SampleCount;
         parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->GetMaskedInstanceBits();
+        // 草の専用マスクは実時間用の切り抜きビットに含まれない。パストレーサーの全光線で any-hit を使う。
+        for (const auto& snapshot : context.SnapshotRayTracingScene->Instances)
+        {
+            if (snapshot.Instance.mask == GrassPathTracingInstanceMask)
+            {
+                parameters.RayAlphaClip[0] |= RayTracingInstanceMaskMaskedAll;
+                break;
+            }
+        }
         if (bSkyValid)
         {
             const Math::Vector3 sunDirection = MakeSunDirectionFromAltitudeAzimuth(
