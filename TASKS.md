@@ -11684,3 +11684,14 @@ TASK にした理由（判断の根拠）:
 - paths: Library/Core/Private/Resource/SkinnedMaterialBuilder.cpp, Library/Core/Private/Resource/SkinnedMaterialBuilder.h, Docs/Architecture/SkeletalAssetRuntime.md, TASKS.md, PROGRESS.md
 - from: G12-GR105-MODEL-TEXTURE-COOK
 - notes: G12-GR105-MODEL-VT-RUNTIME は題名と done-when (2) で骨格の材質も対象にしているが、作る側として挙げているのは静的モデルの `ModelStaging.cpp` だけ。骨格の材質の画像は `SkinnedMaterialBuilder.cpp` の `FinalizeTextures` が `FinalizePreparedTextureAsset` で全常駐に作るので、そのままでは骨格モデルの 4K の画像にストリーミングと予算が効かない。着手時に G12-GR105-MODEL-VT-RUNTIME の実装を読み、骨格の材質まで済んでいれば、足りない所だけを直して完了にする。`CreateVirtualTexture` は呼ぶたびに新しい仮想テクスチャを作り、論理パスごとの使い回しをしない(`RenderResources.cpp:707` 以降)。今の builder は基本色と法線の画像を所有していないので、所有を足す必要がある。完了の通知は `FlushCompletedTextureLoads` からメインスレッドで届く。危険地帯(資産の読み込み・Resource の寿命)なので評価者を通す。試験は作らず、起動・撮影・計測もしない。人が見るときの見どころ(資産プレビューの骨格モデルで、読み込みの直後に既定のテクスチャから本来の画像へ替わること、法線の向き、粗さと金属度)は `PROGRESS.md` に書く。やらないこと: ストリーマの方式の変更、シェーダーと描画パスの変更、骨格の cook の変更。
+
+## G12-GR105-MODEL-TEXTURE-COOK-P1: `CookedMaterialV1.md` の、骨格モデルの基本色に材質の色を焼き込む説明を、BC7 で出力する今の実装に合わせる
+- status: todo
+- after: G12-GR105-MODEL-TEXTURE-COOK
+- done-when: `Docs/Architecture/CookedMaterialV1.md` の「骨格つき資産の baseColorFactor の焼き込み(暫定)」の節が、`Tools/AssetCook/RigSplitCook.cpp` の `CookRigSplitV1NativePath` と `Tools/AssetCook/MeshMaterialV1Plan.cpp` の `EmitOpaqueAlbedo` の実装と一致する。(1) 焼いた基本色の形式を `nvtex.v0.2.bc7.srgb` と書く。論理パスの末尾の `.albedo.rgba8` と `.arm.rgba8` は名前だけで、画素の形式を表さないことを添える。(2) 「alphaは変えない」を実装どおりに直す。不透明(OPAQUE)の材質は 255 にそろえ、それ以外の材質は元の画像の値を残し、アルベドの画像が無い単色は 255 にする。MATS の BaseColor のアルファを元のまま保つという記述は残す。(3) 係数が (1,1,1) のときに「焼き込み導入前とバイト一致する」という記述を、係数の焼き込みを通らないという説明に直す。その場合も、不透明の材質の基本色にアルファが 255 でない画素があれば、アルファを 255 にした `.opaque.rgba8` の画像が別に出ることを書く。(4) 画像の番号の説明に、`.opaque.rgba8` の画像が使う `2^35 + 元画像番号` を足す。(5) 同じ節のほかの記述は、実装と合っていれば変えない。コードは変えない。
+- verify: `git grep -n "nvtex.v0.2.bc7.srgb" -- Docs/Architecture/CookedMaterialV1.md`
+- paths: Docs/Architecture/CookedMaterialV1.md
+- weight: light
+- effort: medium
+- from: G12-GR105-MODEL-TEXTURE-COOK
+- notes: 食い違いは元のタスクのブランチ(`task/G12-GR105-MODEL-TEXTURE-COOK`、0a56c5f14)のソースで確かめた。`RigSplitCook.cpp:696` の `baked.Format` は `GetTextureUsageManifestFormat(TextureUsage::Albedo)` で、`TextureCooker.cpp:1852` が `nvtex.v0.2.bc7.srgb` を返す。文書の 70 行目は `nvtex.v0.rgba8.srgb` のまま。アルファは、焼き込みの画素のループが不透明の材質で 255 を書く。統合ブランチの今の実装は無圧縮のままで文書と合っているので、元のタスクが統合された後に直す。元のタスクの直しでこの文書も直っていたら、(1)〜(4) を満たすかを確かめ、足りない所だけを直す。同じ規則の説明は `Docs/Architecture/AssetImportPipeline.md` と `Docs/Architecture/GltfMaterialCookV1.md` にあるので、言い方をそろえる。文書だけの変更なので、ビルド・試験・起動はしない。
