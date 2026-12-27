@@ -47,6 +47,7 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedGrassFieldLoader.cpp
     Private/Asset/CookedFurMaterialWriter.cpp
     Private/Asset/CookedFurMaterialLoader.cpp
+    Private/Asset/FurMaterialJson.cpp
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
