@@ -9,6 +9,7 @@
 #include "CookOutputPaths.h"
 #include "AssetCookLegacyOptions.h"
 #include "MeshCooker.h"
+#include "VideoCooker.h"
 #include "Asset/AssetPath.h"
 #include "Asset/CookedAudioFormat.h"
 #include <charconv>
@@ -242,6 +243,10 @@ namespace NorvesLib::Tools::AssetCook
             else if (primary.Kind == AssetKind::Audio && r.Format == CookedAudioFormatV1::ManifestFormatPcm16)
             {
                 primary.CookedVersion = CookedAudioFormatV1::VersionMajor;
+            }
+            else if (primary.Kind == AssetKind::Video)
+            {
+                primary.SourceHash = ComputeVideoCookSourceHash(bytes.data(), bytes.size(), r.Format, r.Video);
             }
             if (!AddExpected(plan, std::move(primary), r.PackagePath, error))
             {

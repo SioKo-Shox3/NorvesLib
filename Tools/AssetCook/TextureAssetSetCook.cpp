@@ -335,6 +335,7 @@ namespace NorvesLib::Tools::AssetCook
                 single.EntryTypeText = entry.EntryType;
                 single.Format = entry.Format;
                 single.Variant = entry.Variant;
+                single.Video = entry.Video;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())
                 {
