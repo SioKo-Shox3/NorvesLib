@@ -20683,3 +20683,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
 - Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
 - U6 毛の力をスキンの部品から描画の定数まで通す(U1 の差分の当て直し): 着地(直し 0 回)
+- U7 風の応答の係数と、頂点シェーダーの風の力(U2 の差分の当て直し): 着地(直し 0 回)

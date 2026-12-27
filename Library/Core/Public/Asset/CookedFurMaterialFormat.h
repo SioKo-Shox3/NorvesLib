@@ -110,7 +110,8 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t WetThicken = 120;
             inline constexpr size_t WetClump = 124;
             inline constexpr size_t WetSag = 128;
-            inline constexpr size_t Reserved = 132;
+            inline constexpr size_t WindResponse = 132;
+            inline constexpr size_t Reserved = 136;
         }
 
         namespace LodLevelOffset
@@ -146,7 +147,7 @@ namespace NorvesLib::Core::Asset
         static_assert(MagicSize == HeaderOffset::HeaderSize);
         static_assert(HeaderOffset::Reserved1 + 8 == HeaderSize);
         static_assert(ParamsOffset::LodLevels + Rendering::FurMaxLodLevelCount * LodLevelSize == ParamsOffset::WetDarken);
-        static_assert(ParamsOffset::Reserved + 28 == ParamsSize);
+        static_assert(ParamsOffset::Reserved + 24 == ParamsSize);
         static_assert(LodLevelOffset::LayerCount + 4 == LodLevelSize);
         static_assert(RegionRecordOffset::Reserved + 12 == RegionRecordSize);
         static_assert(TextureRecordOffset::Reserved1 + 8 == TextureRecordSize);
