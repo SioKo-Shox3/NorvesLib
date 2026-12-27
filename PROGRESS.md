@@ -20468,3 +20468,14 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U12 自動ループで、開始を後ろへ移せばクロスフェードできる組も選ぶ: 着地(直し 0 回)
 - U13 取り込み設定のファイルを読めないときのエラーの説明を日本語にする: 着地(直し 0 回)
 - U14 true peak の上限と自動ループの決まりを文書に合わせ、仕上げのビルドを回す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 5、差し戻しの直し、完了）
+- Done: 評価で差し戻された 3 件を直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・観測・判定は変えていない）。
+  - `normalize` を指定した音は、統合ラウドネスを測れなくても波形全体の true peak を測り、`true_peak_db` を超えた分だけ音量を下げる。測れないときは増幅しない。下げた量は `AUDIO_COOK` の `normalize_gain_db` に出る。
+  - `loop.mode` が `auto` のとき、クロスフェードの長さより手前にある開始の候補も使う。開始をクロスフェードの長さの位置まで後ろへ移し、その位置で波形の似かたと残りの長さを比べる。48 kHz・100 ms の 1 kHz の正弦波に 40 ms のクロスフェードを指定すると、開始 1920・終了 4320 フレームになる（コードを追って求めた値で、実行した結果ではない）。
+  - 取り込み設定のファイルを読めないときのエラーの説明を日本語にした。指摘された 3 か所と、同じ形の 3 か所。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter5.txt`（取り込み後の 97cefe31c で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U14.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes:
+  - 開始を後ろへ移す `auto` の組は、移した先が零交差とは限らない。継ぎ目はクロスフェードでつなぐ。
+  - 音の cooker の版は 5 のまま。版 5 はまだ統合ブランチに入っていないので、上げ直していない。
