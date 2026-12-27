@@ -6744,7 +6744,7 @@
 ## G2-GR96-MODEL-ANALYSIS: 一括 cook の取り込みレポートに、法線・面積 0・UV・UV の重なり・欠けたテクスチャ・ウェイトの異常の数を出す
 - status: todo
 - gr: GR96
-- after: BUILD-HEALTH-1109
+- after: TEST-REMOVE-1114
 - done-when: `Tools/AssetCook/ModelAnalysis.{h,cpp}` に、頂点・index・UV・影響(関節と重み)の配列だけを受ける純関数 `AnalyzeModelGeometry` を置き、次の数を返す: 法線が非有限・単位長から 1e-3 を超えて外れる頂点、面積 0 の三角形、UV が [0,1] の外の頂点、UV の重なり率(1024² の被覆ラスタで 2 回以上塗られた texel ÷ 塗られた texel)、重みの合計が 1 から 1e-3 を超えて外れる頂点、影響 0 の頂点、8bit 量子化の最大誤差。
   `--asset-set` の model・skeletal の行で、cooked の package(engine が実際に使う値)からこの関数を呼び、`CookAssetReportRow` に結果を持たせて `cook_report.json` の各行の `anomalies` と `cook_report.md` に出す。cook のときにしか分からない数(縮約で失った重みの合計と最大。`SkeletalImportReport` の値)は cook した行だけに出し、skipped の行では null にする(0 と書かない)。glTF の材質が参照するテクスチャが spec にも manifest にも無いときは、その行の `missing_textures` に論理パスを並べる。異常は警告で、終了コードは変えない(予算超過の 2 と別)。
   `CookedMeshTest` の束に MEMBER `ModelAnalysisTest` を足し(新しい exe は作らない)、literal の配列(NaN の法線・長さ 0.5 の法線・面積 0 の三角形・[0,1] の外の UV・半分重なる 2 枚の UV・合計 0.9 の重み・影響 0・量子化で 1/510 ずれる重み)で、各数がテストに直に書いた期待値と一致することを確かめる(実装を写さない)。あわせて小さな glTF の fixture(欠けたテクスチャ 1 つと重なる UV を持つ)を `--asset-set` で cook し、`cook_report.json` の該当の数が期待値と一致し、2 回目(skipped)でも cooked の package から求める数が同じで、cook 時だけの数が null になることを `RigSplitCookTest` か `TextureManagedCliTest` の既存の混在ケースの隣に足す。`Docs/Architecture/AssetCookWorkflow.md` にレポートの欄と閾値を書く。
