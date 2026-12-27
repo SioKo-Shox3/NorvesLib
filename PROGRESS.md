@@ -20405,3 +20405,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 asset-set と cook の出力の検査が NVAUD v1 の PCM16 を受けるようにする: 着地(直し 0 回)
 - U2 WAV を読み、48kHz へ変換し、16bit にする AudioImporter を足す: 着地(直し 0 回)
 - U4 nvaud.v1.pcm16 の cook をつなぎ、文書を直してタスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 2、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16 --entry-type Aud1` で、いろいろな形の WAV を NVAUD v1 の PCM16 に変換できるようにした。
+  - `Tools/AssetCook/AudioImporter.{h,cpp}`（新規）が 16/24/32bit の PCM、32/64bit の float、EXTENSIBLE、LIST・smpl・cue・fact 付きのモノラルとステレオを読む。8bit・μ-law・A-law・ADPCM・3ch 以上・チャンクの欠落やはみ出しは理由を出して拒否する。RIFF のサイズだけが合わないときは警告で通す。
+  - 44.1/48kHz はそのまま、それ以外は 48kHz へ変換する。16bit 化は固定シードのディザを使うので、同じビルドと同じ入力なら出力も同じになる作り。smpl の最初のループは変換後のフレームへ写す。
+  - `--entry-type` は形式ごとに決まる（v0 は `Aud0`、v1 は `Aud1`）。asset-set の kind audio は、v1 の形式なら省略時に `Aud1` を使う。manifest の `cooked_version` は v1 で 1。
+  - `nvaud.v0.pcm16` の検査と書き出しのコードは変えていない。音の cooker の版は 3 から 4 へ上げた。
+  - 閾値は実装の前に `Docs/AudioValidation/GR95Acceptance.md` へ固定した。`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookOutputPackage.md` も今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook.txt`（取り込み後の cc0577dc3 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U4.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（周波数・振幅・折り返し・ループの位置・2 回の cook と `--jobs=1`/`--jobs=4` のバイト一致・v0 の出力のバイト）。`GR95Acceptance.md` の判定は「未判定」のまま。フィルターの値は同じ式の計算で求めた設計値だけがある。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioSynth.h`・`AudioImportTest`・`AssetCookAudioSmoke` の追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。その後は G16-GR95-IMPORT-SETTINGS。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。Windows で 24bit や 96kHz の WAV を上の引数で cook すると、成功の行に `sample_rate=48000` などが出て、ループ付きなら `loop=[開始,終了)` も出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で `CookOutputPackage.cpp`・`CookCacheDecision.cpp`・`Docs/Architecture/CookOutputPackage.md` を変えた。出力の検査と再利用の判定が v0 の組だけを認めていて、asset-set の v1 が必ず失敗するため。
+  - 16bit の PCM をレートを変えずに cook するときは、ディザを加えず元の値を保つ。受けるレートは 8000〜384000 Hz。
+  - 前向き以外の smpl のループは NVAUD で表せないので、警告してループなしにする。
+  - 音の cooker の版を上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
