@@ -7856,7 +7856,7 @@
 - notes: 確かめの対象は要件 GR103 の受け入れ確認の 5 行（ロードマップ 1466〜1470 行）のうち、Blender を起動するものと Game を起動するもの。盤面の決まりで `blender` を含む確かめは起動の扱い（実装の項目では回さない）。Cycles は CPU で回す（GPU を取り合わない）が、6 万三角形のベイクは CPU を長く使うので、利用者がほかのアプリを使っていない時に回す。四足の設定 `Scripts/Blender/configs/dog_trellis2_unirig.json`（入力・ドナー・関節名の対応表・しきい値）はこの項目で作る（git に入れてよいのは設定だけで、`Y:/AI` の資産と出力は入れない。Handoff.md 4 節の「生成 AI の実物はリポジトリに入れない」）。UniRig の骨格は 14 関節と粗い（ロードマップ 1346 行）ので、quadruped_v1 の必須 role に足りない分は validate の報告に出るのが正しい動き（そのときは対応表で埋められる分だけ埋め、残りを記録する）。UNCERTAIN: (4) の再生で、`Scripts/Test-M9World.ps1` には資産を差し替える引数が無い（param は 3〜12 行で Configuration・BuildDirectory・TimeoutSeconds・ContractOnly・ReviewContract・LegacyNvskelCompare・EvidenceDir だけ）。`--animation-debug` の場面か M9 の世界が読む論理パスを `Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp`・`M9WorldSkeletal.cpp` で確かめ、同じ論理パスで四足を別の manifest に cook して `--texture-asset-root`・`--texture-asset-manifest` で差し替える（`Scripts/CaptureScene.ps1 -Scene rendering3dtest -GameArgs animation-debug,...` の形）。差し替えられなければ、その事実を記録して (4) を G9 以降の四足の取り込みへ回す。要件 `#### GR103`。
 
 ## G6-GR91-FUR-MATERIAL-ASSET: ファーの材質を .furmat.json から cook 済みの資産（AssetKind::Material・Mat0・nvmat.v0.fur）にし、実行時に読んでマップ 4 枚と材質を作り、ImGui で値を調整して保存できるようにする
-- status: todo
+- status: done
 - after: G6-GR91-FUR-MATERIAL-DATA, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR91
 - needs-gr: GR96, GR78
