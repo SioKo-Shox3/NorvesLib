@@ -113,8 +113,9 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 
 ## collision 節
 
-`collision` で衝突形状を指定すると、cook 時にモデルと同じフォルダーに衝突判定用の資産を出力する。
-取り込み時の座標変換と指定した修復を済ませてから、メッシュを簡略化する前に衝突形状を当てはめる。
+モデルの cook で `collision` に形状を指定すると、モデルと同じフォルダーに[衝突形状のパッケージ](AssetCookWorkflow.md#モデルから衝突形状の資産を作る)を作る。
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめる。
+骨格つきのモデルでは `--rig-split` または `--asset-set` の skinmesh（NVSKEL v1）を使う。LOD を追加する前のバインド姿勢のメッシュに形を当てはめる。旧 NVSKEL（v0）の cook で `mode` に `none` 以外を指定するとエラーになる。
 節を省略するか、`"collision": {}` または `"collision": {"mode": "none"}` と書くと、衝突形状を作らない。
 
 `collision` にキーを書く場合は、文字列の `mode` で形状を選ぶ。表の「使える欄」はすべて省略できる。`collision` と各欄は JSON オブジェクトで書く。選んだ形状で使えない欄は空の `{}` でも指定できない。
@@ -160,8 +161,10 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 }
 ```
 
-衝突設定は衝突形状の資産の `source_hash` に含め、モデルの `source_hash` には含めない。
-静的モデルをソースから直接読む場合は衝突形状を作らない。`mode` が `none` 以外なら、読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=collision path=<設定ファイルのパス>` という警告を出す。
+衝突形状の資産の `source_hash` には衝突設定を含める。既存の `collision` 節の値だけを変えてもモデルの `source_hash` は変わらない。ただし、設定ファイルの有無も判定に使うため、静的モデルに初めて設定ファイルを追加するとモデルの `source_hash` が変わる。
+骨格つきのモデルでは、設定ファイルから中身のある `collision` 節だけを除いたバイト列を使う。`"collision": {}` は空の節として残るため、節を省いた場合とモデルの `source_hash` が異なる。
+
+実行時にソースを直接読む場合は、静的モデルも骨格つきのモデルも衝突形状を作らない。静的モデルで `mode` が `none` 以外なら、読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=collision path=<設定ファイルのパス>` という警告を出す。骨格つきのモデルでは `collision` の書式と値を検査し、正しければこの警告を出さずにモデルを読み込む。
 
 ## clip 節（GR78・GR82）
 
