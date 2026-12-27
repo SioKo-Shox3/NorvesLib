@@ -120,9 +120,20 @@ add_library(AssetCookLib STATIC
     AudioCooker.h
     AudioImporter.cpp
     AudioImporter.h
+    FurMaterialCooker.cpp
+    FurMaterialCooker.h
+    AudioMeasure.cpp
+    AudioMeasure.h
+    AudioProcessing.cpp
+    AudioProcessing.h
+    VorbisImporter.cpp
+    VorbisImporter.h
+    VorbisPageCheck.cpp
+    VorbisPageCheck.h
     VideoCooker.cpp
     VideoCooker.h
     MeshCooker.cpp
+    MeshProcessing.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
     GrassFieldCooker.cpp
@@ -170,6 +181,7 @@ add_library(AssetCookLib STATIC
     MeshMaterialV1Plan.cpp
     MeshMaterialV1Plan.h
     MeshCooker.h
+    MeshProcessing.h
     MaterialImport.cpp
     MaterialImport.h
     SkeletalImportReport.cpp
@@ -212,6 +224,7 @@ add_library(AssetCookLib STATIC
 target_link_libraries(AssetCookLib PUBLIC Core AssetCookTextureCooker AssetCookMeshOptimizer)
 target_link_libraries(AssetCookLib PRIVATE NorvesThirdParty_TinyEXR)
 target_link_libraries(AssetCookLib PRIVATE NorvesModule_AI)
+target_link_libraries(AssetCookLib PRIVATE NorvesAudioDecode)
 if(WIN32)
     target_link_libraries(AssetCookLib PRIVATE bcrypt shell32 psapi)
 endif()

@@ -12,6 +12,7 @@
 #include "VideoCooker.h"
 #include "Asset/AssetPath.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Resource/ImportSettingsFile.h"
 #include <charconv>
 #include <algorithm>
 #include <cstring>
@@ -240,8 +241,39 @@ namespace NorvesLib::Tools::AssetCook
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
             }
-            else if (primary.Kind == AssetKind::Audio && r.Format == CookedAudioFormatV1::ManifestFormatPcm16)
+            else if (primary.Kind == AssetKind::Audio &&
+                     (r.Format == CookedAudioFormatV1::ManifestFormatPcm16 ||
+                      r.Format == CookedAudioFormatV1::ManifestFormatVorbis))
             {
+                Core::AssetImport::ImportSettingsFileOptions options;
+                options.OverridePath = r.ImportSettingsOverridePath;
+                options.bDisabled = r.bNoSidecar;
+                options.bRequired = r.bRequireSidecar;
+                Core::AssetImport::LoadedAudioImportSettings loaded;
+                const auto result = Core::AssetImport::LoadAudioImportSettings(r.InputPath, options, loaded);
+                if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                {
+                    error = "cook_dependencies: 音声の設定ファイル（sidecar）を使えません: ";
+                    error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
+                    return false;
+                }
+                // 依存の採取時と同じファイルの内容から設定を反映する。
+                if (!loaded.Path.empty())
+                {
+                    const auto path = std::filesystem::weakly_canonical(loaded.Path);
+                    const auto& raw = loaded.RawSourceBytes;
+                    const auto matches = [&](const CookDependencyFile& file)
+                    {
+                        return file.Role == CookDependencyRole::Sidecar && file.Path == path &&
+                               file.bPresent == loaded.bPresent && file.Size == raw.size() &&
+                               (!loaded.bPresent || file.ContentHash == ComputeAssetPackagePayloadHash(raw.data(), raw.size()));
+                    };
+                    if (!std::any_of(dependencies.Files.begin(), dependencies.Files.end(), matches))
+                    {
+                        return Fail(error, "audio_sidecar_changed_during_inventory");
+                    }
+                }
+                primary.SourceHash = Core::AssetImport::AppendAudioImportSettingsHash(primary.SourceHash, loaded.Settings);
                 primary.CookedVersion = CookedAudioFormatV1::VersionMajor;
             }
             else if (primary.Kind == AssetKind::Video)

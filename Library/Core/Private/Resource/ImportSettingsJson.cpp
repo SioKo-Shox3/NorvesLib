@@ -1,4 +1,5 @@
 ﻿#include "Resource/ImportSettings.h"
+#include "Resource/AudioImportSettings.h"
 #include "Text/JsonDocument.h"
 #include "Resource/MaterialImportDocument.h"
 #include "Resource/MaterialImportSettingsJson.h"
@@ -228,6 +229,82 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(mesh.FindMember("flipU"), settings.bFlipU);
             return result == SettingsResult::Success ? ReadBool(mesh.FindMember("flipV"), settings.bFlipV) : result;
         }
+        SettingsResult ReadRepair(const JsonValue& repair, MeshRepairImportSettings& out)
+        {
+            if (!repair.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"weld", "removeDegenerate", "recomputeNormals", "dropSmallComponents"};
+            auto result = CheckFields(repair, fields);
+            if (result != SettingsResult::Success || repair.GetObjectSize() == 0)
+            {
+                return result;
+            }
+            out.bRequested = true;
+            result = ReadBool(repair.FindMember("weld"), out.bWeld);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            result = ReadBool(repair.FindMember("removeDegenerate"), out.bRemoveDegenerate);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            constexpr const char* modes[] = {"off", "invalid"};
+            result = ReadEnum(repair.FindMember("recomputeNormals"), modes, out.RecomputeNormals);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto drop = repair.FindMember("dropSmallComponents");
+            if (!drop.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* limits[] = {"maxTriangles", "maxAreaRatio"};
+            result = CheckFields(drop, limits);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            double triangles = 0;
+            result = ReadNumber(drop.FindMember("maxTriangles"), triangles);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            if (triangles < 1 || triangles > UINT32_MAX || std::floor(triangles) != triangles)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out.bDropSmallComponents = true;
+            out.MaxComponentTriangles = static_cast<uint32_t>(triangles);
+            return ReadNumber(drop.FindMember("maxAreaRatio"), out.MaxComponentAreaRatio);
+        }
+        SettingsResult ReadUtf8Text(const JsonValue& value, Container::AnsiString& out)
+        {
+            if (!value.IsString())
+            {
+                return SettingsResult::InvalidType;
+            }
+            const auto& text = value.AsString();
+            const Container::Span<const Container::String::value_type> source{text.data(), text.size()};
+            const auto measured = Asset::MeasureSkeletalNameEncoding(2, source);
+            if (!measured.Succeeded() || measured.ByteCount == 0 || measured.ByteCount > 4096)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            Container::VariableArray<uint8_t> bytes(measured.ByteCount);
+            if (!Asset::EncodeSkeletalWireName(2, source, {bytes.data(), bytes.size()}).Succeeded())
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out = Container::AnsiString(
+                Container::AnsiStringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            return SettingsResult::Success;
+        }
         SettingsResult ReadClip(const JsonValue& clip, ClipImportSettings& out)
         {
             ClipImportSettings candidate;
@@ -246,24 +323,11 @@ namespace NorvesLib::Core::AssetImport
             const auto rootJoint = clip.FindMember("root_joint");
             if (rootJoint.IsValid())
             {
-                if (!rootJoint.IsString())
+                result = ReadUtf8Text(rootJoint, candidate.RootJoint);
+                if (result != SettingsResult::Success)
                 {
-                    return SettingsResult::InvalidType;
+                    return result;
                 }
-                const auto& text = rootJoint.AsString();
-                const Container::Span<const Container::String::value_type> source{text.data(), text.size()};
-                const auto measured = Asset::MeasureSkeletalNameEncoding(2, source);
-                if (!measured.Succeeded() || measured.ByteCount == 0 || measured.ByteCount > 4096)
-                {
-                    return SettingsResult::InvalidValue;
-                }
-                Container::VariableArray<uint8_t> bytes(measured.ByteCount);
-                if (!Asset::EncodeSkeletalWireName(2, source, {bytes.data(), bytes.size()}).Succeeded())
-                {
-                    return SettingsResult::InvalidValue;
-                }
-                candidate.RootJoint = Container::AnsiString(
-                    Container::AnsiStringView(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
                 candidate.Keys |= ClipKeyRootJoint;
             }
             const auto loop = clip.FindMember("loop");
@@ -500,9 +564,194 @@ namespace NorvesLib::Core::AssetImport
             }
             return SettingsResult::Success;
         }
+
+        SettingsResult ReadAudioNumber(const JsonValue& value, double minimum, double maximum, double& out)
+        {
+            if (!value.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            const auto result = ReadNumber(value, out);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            return out < minimum || out > maximum ? SettingsResult::InvalidValue : SettingsResult::Success;
+        }
+
+        SettingsResult ReadAudioTrim(const JsonValue& trim, AudioTrimSettings& out)
+        {
+            constexpr const char* fields[] = {"threshold_db", "min_keep_ms", "fade_ms"};
+            auto result = CheckFields(trim, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto threshold = trim.FindMember("threshold_db");
+            if (!threshold.IsValid())
+            {
+                return SettingsResult::InvalidValue;
+            }
+            result = ReadNumber(threshold, out.ThresholdDb);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            if (out.ThresholdDb < -120 || out.ThresholdDb >= 0)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            result = ReadAudioNumber(trim.FindMember("min_keep_ms"), 0, 600000, out.MinKeepMs);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            return ReadAudioNumber(trim.FindMember("fade_ms"), 0, 10000, out.FadeMs);
+        }
+
+        SettingsResult ReadAudioNormalize(const JsonValue& normalize, AudioNormalizeSettings& out)
+        {
+            constexpr const char* fields[] = {"target_lufs", "true_peak_db"};
+            auto result = CheckFields(normalize, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto target = normalize.FindMember("target_lufs");
+            if (!target.IsValid())
+            {
+                return SettingsResult::InvalidValue;
+            }
+            result = ReadAudioNumber(target, -70, 0, out.TargetLufs);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            return ReadAudioNumber(normalize.FindMember("true_peak_db"), -60, 0, out.TruePeakDb);
+        }
+
+        SettingsResult ReadAudioFrame(const JsonValue& value, uint64_t& out)
+        {
+            if (!value.IsNumber())
+            {
+                return SettingsResult::InvalidType;
+            }
+            // 小数が double への丸めで整数になる場合も拒否する。
+            const double frame = value.AsNumber();
+            if (!value.IsIntegerLiteral() || frame < 0 || frame > 9007199254740991.0)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out = static_cast<uint64_t>(frame);
+            return SettingsResult::Success;
+        }
+
+        SettingsResult ReadAudioLoop(const JsonValue& loop, AudioLoopSettings& out)
+        {
+            constexpr const char* fields[] = {"mode", "start_frames", "end_frames", "crossfade_ms"};
+            auto result = CheckFields(loop, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto mode = loop.FindMember("mode");
+            if (!mode.IsValid())
+            {
+                return SettingsResult::InvalidValue;
+            }
+            constexpr const char* modes[] = {"none", "smpl", "manual", "auto"};
+            result = ReadEnum(mode, modes, out.Mode);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto start = loop.FindMember("start_frames");
+            const auto end = loop.FindMember("end_frames");
+            const bool bManual = out.Mode == AudioLoopMode::Manual;
+            if (start.IsValid() != bManual || end.IsValid() != bManual)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            if (bManual)
+            {
+                result = ReadAudioFrame(start, out.StartFrame);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                result = ReadAudioFrame(end, out.EndFrame);
+                if (result != SettingsResult::Success)
+                {
+                    return result;
+                }
+                if (out.StartFrame >= out.EndFrame)
+                {
+                    return SettingsResult::InvalidValue;
+                }
+            }
+            const double maximum = out.Mode == AudioLoopMode::None ? 0 : 60000;
+            return ReadAudioNumber(loop.FindMember("crossfade_ms"), 0, maximum, out.CrossfadeMs);
+        }
+
+        SettingsResult ReadAudioCategory(const JsonValue& value, AudioImportCategory& out)
+        {
+            constexpr const char* names[] = {"", "sfx", "ambience", "footstep", "music", "ui"};
+            const auto result = ReadEnum(value, names, out);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            return out == AudioImportCategory::Unspecified ? SettingsResult::InvalidValue : SettingsResult::Success;
+        }
+
+        SettingsResult ReadAudio(const JsonValue& audio, AudioImportSettings& out)
+        {
+            if (!audio.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"category", "gain_db", "mono_downmix", "trim", "normalize", "loop", "meta"};
+            auto result = CheckFields(audio, fields);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto read = [&](const JsonValue& value, AudioImportKey key, auto& target, auto parse)
+            {
+                if (result != SettingsResult::Success || !value.IsValid())
+                {
+                    return;
+                }
+                result = parse(value, target);
+                if (result == SettingsResult::Success)
+                {
+                    out.Keys |= key;
+                }
+            };
+            read(audio.FindMember("category"), AudioKeyCategory, out.Category, ReadAudioCategory);
+            read(audio.FindMember("gain_db"), AudioKeyGainDb, out.GainDb, [](const JsonValue& value, double& gain)
+            {
+                return ReadAudioNumber(value, -120, 120, gain);
+            });
+            read(audio.FindMember("mono_downmix"), AudioKeyMonoDownmix, out.bMonoDownmix, ReadBool);
+            read(audio.FindMember("trim"), AudioKeyTrim, out.Trim, ReadAudioTrim);
+            read(audio.FindMember("normalize"), AudioKeyNormalize, out.Normalize, ReadAudioNormalize);
+            read(audio.FindMember("loop"), AudioKeyLoop, out.Loop, ReadAudioLoop);
+
+            const auto meta = audio.FindMember("meta");
+            if (result != SettingsResult::Success || !meta.IsValid())
+            {
+                return result;
+            }
+            constexpr const char* metaFields[] = {"source", "conversion"};
+            result = CheckFields(meta, metaFields);
+            read(meta.FindMember("source"), AudioKeyMetaSource, out.MetaSource, ReadUtf8Text);
+            read(meta.FindMember("conversion"), AudioKeyMetaConversion, out.MetaConversion, ReadUtf8Text);
+            return result;
+        }
     } // namespace
 
-    static SettingsResult ParseGeometrySettings(const JsonValue& root, ImportSettings& outSettings, bool allowMaterial)
+    static SettingsResult CheckSettingsHeader(const JsonValue& root, bool bAllowMaterials)
     {
         if (!root.IsObject())
         {
@@ -510,7 +759,7 @@ namespace NorvesLib::Core::AssetImport
         }
         constexpr const char* fields[] = {"version", "meta", "units", "axes", "origin", "mesh",
             "repair", "lod", "material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples", "materials"};
-        auto result = CheckFields(root, fields, allowMaterial ? 15 : 14);
+        auto result = CheckFields(root, fields, bAllowMaterials ? 15 : 14);
         if (result != SettingsResult::Success)
         {
             return result;
@@ -519,6 +768,16 @@ namespace NorvesLib::Core::AssetImport
         if (!version.IsNumber() || version.AsNumber() != ImportSettingsSchemaVersion)
         {
             return SettingsResult::InvalidVersion;
+        }
+        return SettingsResult::Success;
+    }
+
+    static SettingsResult ParseGeometrySettings(const JsonValue& root, ImportSettings& outSettings, bool bDocument)
+    {
+        auto result = CheckSettingsHeader(root, bDocument);
+        if (result != SettingsResult::Success)
+        {
+            return result;
         }
         ImportSettings candidate;
         result = ReadUnits(root.FindMember("units"), candidate);
@@ -541,14 +800,32 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
+        result = ReadRepair(root.FindMember("repair"), candidate.Repair);
+        if (result != SettingsResult::Success)
+        {
+            return result;
+        }
+        const auto lod = root.FindMember("lod");
+        if (lod.IsValid())
+        {
+            if (!lod.IsObject())
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
+            candidate.bLodSectionPresent = lod.GetObjectSize() != 0;
+            if (bDocument && candidate.bLodSectionPresent)
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
+        }
         result = CheckMeta(root.FindMember("meta"));
         if (result != SettingsResult::Success)
         {
             return result;
         }
-        for (const char* name : {"repair", "lod", "material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
+        for (const char* name : {"material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
         {
-            if (allowMaterial && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
+            if (bDocument && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
                 std::strcmp(name, "skinnedLod") == 0 || std::strcmp(name, "surfaceSamples") == 0))
             {
                 continue;
@@ -621,5 +898,45 @@ namespace NorvesLib::Core::AssetImport
         }
         out = std::move(candidate);
         return SettingsResult::Success;
+    }
+
+    SettingsResult ParseAudioImportDocument(const JsonValue& root, AudioImportSettings& out)
+    {
+        auto result = CheckSettingsHeader(root, true);
+        if (result != SettingsResult::Success)
+        {
+            return result;
+        }
+        result = CheckMeta(root.FindMember("meta"));
+        if (result != SettingsResult::Success)
+        {
+            return result;
+        }
+        // 音声に適用しない節は空の場合に限って受け付ける。
+        for (size_t index = 0; index < root.GetObjectSize(); ++index)
+        {
+            const auto& name = root.GetMemberName(index);
+            if (EqualsAscii(name, "version") || EqualsAscii(name, "meta") || EqualsAscii(name, "audio"))
+            {
+                continue;
+            }
+            const auto section = root.GetMemberValue(index);
+            const bool bMaterials = EqualsAscii(name, "materials");
+            if (bMaterials ? !section.IsArray() : !section.IsObject())
+            {
+                return SettingsResult::InvalidType;
+            }
+            if ((bMaterials ? section.GetArraySize() : section.GetObjectSize()) != 0)
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
+        }
+        AudioImportSettings candidate;
+        result = ReadAudio(root.FindMember("audio"), candidate);
+        if (result == SettingsResult::Success)
+        {
+            out = std::move(candidate);
+        }
+        return result;
     }
 } // namespace NorvesLib::Core::AssetImport

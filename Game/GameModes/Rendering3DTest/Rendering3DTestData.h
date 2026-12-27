@@ -300,9 +300,10 @@ namespace Game::GameModes
         uint32_t m_StartupSkinnedProbeMaterialCount = 1u;
         bool m_bAnimationDebug = false;
         bool m_bAnimationDebugPoseModifiersOff = false;
-        /// --imgui のとき true。デバッグ用の ImGui の窓（空の太陽の編集）を出す。ランチャーのために ImGui モジュールが
-        /// 登録されていても、--imgui が無ければ出さない
+        /// --imgui または --animation-debug を指定すると true になり、空の太陽の編集画面を表示する。
         bool m_bDebugImGui = false;
+        /// --imgui を明示したときだけ true になり、ファー材質の編集画面を表示する。
+        bool m_bFurMaterialEdit = false;
         NorvesLib::Core::Container::TSharedPtr<AnimationDebugScene> m_AnimationDebug;
         NorvesLib::Core::Container::TSharedPtr<NorvesLib::Core::SkeletalAssetResource> m_StartupSkinnedProbeAsset;
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Component::SkinnedMeshComponent *> m_StartupSkinnedProbeComponents;

@@ -84,7 +84,8 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
          */
         struct TriangleAdjacency
         {
-            VariableArray<VariableArray<uint32_t>> Neighbors; // neighbors[triIdx] = {adjacent tri indices}
+            VariableArray<size_t> Offsets; // 三角形 i の隣接先は [Offsets[i], Offsets[i + 1]) に格納する
+            VariableArray<uint32_t> Neighbors;
         };
 
         /**

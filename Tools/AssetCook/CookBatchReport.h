@@ -1,5 +1,7 @@
 ﻿#pragma once
 // cook済みpackageから得る統計。予算はcook形式のハード上限とは別に扱う。
+#include "AudioMeasure.h"
+#include "MeshProcessing.h"
 #include "ModelAnalysis.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
@@ -15,10 +17,16 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<Core::Container::AnsiString> ReferencedTextures;
         bool bTextureReferencesKnown = false; // 参照が 0 件の場合と、参照を取得できなかった場合を区別する。
     };
+    struct CookAudioMetrics
+    {
+        bool bAnalyzed = false;
+        AudioMeasurement Measurement;
+    };
     struct CookAssetMetrics
     {
         uint64_t Triangles = 0, Joints = 0, TextureBytes = 0, CookedBytes = 0;
         CookModelAnomalies Anomalies;
+        CookAudioMetrics Audio;
     };
     struct CookAssetBudget
     {
@@ -36,6 +44,10 @@ namespace NorvesLib::Tools::AssetCook
         bool bMissingTexturesKnown = false; // 入力本体のサイズとハッシュが計画時と一致し、材質の参照を照合できた行だけ真。
         bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
         double LostWeightSum = 0, LostWeightMax = 0;
+        bool bHasMeshRepair = false; // cook 時だけ分かる。skipped の行と修復を頼んでいない行は不明。
+        MeshRepairReport MeshRepair;
+        bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
+        uint64_t ClippedSamples = 0, TrimmedFrames = 0;
     };
     // generator 1 つの結果。Status は "ran"・"skipped"・"failed"・"not_run"(前の generator の失敗で走らなかった)のどれか。
     struct CookGeneratorReportRow

@@ -203,6 +203,14 @@ namespace NorvesLib::Tools::AssetCook
             }
             return a.size() == b.size() ? 0 : (a.size() < b.size() ? -1 : 1);
         }
+        bool HasOggExtension(AnsiStringView path)
+        {
+            constexpr AnsiStringView extension = ".ogg";
+            if (path.size() <= extension.size()) return false;
+            const size_t dot = path.size() - extension.size();
+            return path[dot - 1] != '/' && path[dot - 1] != '\\' &&
+                CompareIgnoreAsciiCase(path.substr(dot), extension) == 0;
+        }
         Error GeneratorPaths(const JsonValue& item, const char* key,
                              Core::Container::VariableArray<AnsiString>& out, bool bRequireOutput)
         {
@@ -506,7 +514,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const char* kinds[] =
                 {
-                    "texture", "model", "skeletal", "animation", "audio", "video", "raw"
+                    "texture", "model", "skeletal", "animation", "audio", "material", "video", "raw"
                 };
                 if (!OnlyKeys(defaultBudgets, kinds, sizeof(kinds) / sizeof(kinds[0])))
                 {
@@ -598,6 +606,10 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     entry.EntryType = "Vid0";
                 }
+                else if (entry.Kind == "material")
+                {
+                    entry.EntryType = "Mat0";
+                }
                 else if (entry.Kind == "raw")
                 {
                     entry.EntryType = "Raw ";
@@ -618,6 +630,12 @@ namespace NorvesLib::Tools::AssetCook
             for (const auto& field : fields)
             {
                 error = StringField(item, field.Key, *field.Value, std::strcmp(field.Key, "variant") == 0 ? &candidate.DefaultVariant : nullptr);
+                if (error == Error::MissingField && field.Value == &entry.Format && candidate.Version == 2 &&
+                    entry.Kind == "audio" && HasOggExtension(entry.SourcePath))
+                {
+                    entry.Format = Core::Asset::CookedAudioFormatV1::ManifestFormatVorbis;
+                    continue;
+                }
                 if (error != Error::None) return {error, index, field.Key};
             }
             if (candidate.Version == 2 && (entry.Kind == "model" || entry.Kind == "skeletal") &&

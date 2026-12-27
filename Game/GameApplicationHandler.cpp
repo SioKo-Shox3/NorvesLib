@@ -730,6 +730,9 @@ namespace Game
         // デバッグ描画が最終解像度でジッタ無しに描かれることを撮影で確かめるのに使う。
         constexpr const TCHAR *kDebugDrawTestLinesOption = TEXT("--debug-draw-test-lines");
         bool s_bRendering3DTestDebugDrawTestLines = false;
+#if defined(NORVES_ENABLE_IMGUI)
+        bool s_bRendering3DTestExplicitImGui = false;
+#endif
         // --startup-skinned-probe: 検証用の骨付きのパネルを地面の上へ 1 枚置く（値を取らない。既定は置かない）。
         // ビジビリティバッファの経路でスキニングの塊が描かれることの撮影（-SkinnedProbe）に使う。
         constexpr const TCHAR *kStartupSkinnedProbeOption = TEXT("--startup-skinned-probe");
@@ -1361,6 +1364,9 @@ namespace Game
         s_Rendering3DTestRenderScale = 1.0f;
         s_VramBudgetCapMb = 0;
         s_bRendering3DTestDebugDrawTestLines = false;
+#if defined(NORVES_ENABLE_IMGUI)
+        s_bRendering3DTestExplicitImGui = false;
+#endif
         s_bRendering3DTestSkinnedProbe = false;
         s_Rendering3DTestSkinnedProbeMaterialCount = 1u;
         s_bRendering3DTestScanProps = true;
@@ -4570,6 +4576,9 @@ namespace Game
             if (ToStdString(args[i]) == std::basic_string<TCHAR>(kImGuiOption))
             {
                 bImGui = true;
+#if defined(NORVES_ENABLE_IMGUI)
+                s_bRendering3DTestExplicitImGui = true;
+#endif
             }
             else if (ToStdString(args[i]) == std::basic_string<TCHAR>(kOpenPauseMenuOption))
             {
@@ -6966,6 +6975,7 @@ namespace Game
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;
+                mode->GetData().m_bFurMaterialEdit = s_bRendering3DTestExplicitImGui;
 #endif
                 mode->GetData().m_bStartupScanProps = s_bRendering3DTestScanProps;
                 mode->GetData().m_StressMegaInstanceCount = s_Rendering3DTestStressMegaInstances;
