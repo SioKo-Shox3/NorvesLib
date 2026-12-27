@@ -159,11 +159,12 @@ namespace NorvesLib::Modules::Audio::Private
                 const char* Key;
                 uint32_t* Value;
                 uint32_t Maximum;
+                bool* PresenceFlag = nullptr;
             };
             const UIntField integers[] = {
                 {"priority", &priority, UINT8_MAX},
-                {"loop_begin_frame", &definition.LoopBeginFrame, UINT32_MAX},
-                {"loop_length_frames", &definition.LoopLengthFrames, UINT32_MAX},
+                {"loop_begin_frame", &definition.LoopBeginFrame, UINT32_MAX, &definition.bHasLoopRange},
+                {"loop_length_frames", &definition.LoopLengthFrames, UINT32_MAX, &definition.bHasLoopRange},
                 {"max_instances", &definition.MaxInstances, UINT32_MAX},
                 {"cooldown_ms", &definition.CooldownMs, UINT32_MAX},
                 {"dedupe_window_ms", &definition.DedupeWindowMs, UINT32_MAX},
@@ -184,6 +185,10 @@ namespace NorvesLib::Modules::Audio::Private
                     return false;
                 }
                 *field.Value = static_cast<uint32_t>(number);
+                if (field.PresenceFlag != nullptr)
+                {
+                    *field.PresenceFlag = true;
+                }
             }
             definition.Priority = static_cast<uint8_t>(priority);
 

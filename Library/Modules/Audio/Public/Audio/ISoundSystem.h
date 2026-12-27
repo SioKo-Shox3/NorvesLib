@@ -36,6 +36,7 @@ namespace NorvesLib::Modules::Audio
         float VolumeJitterDb = 0.0f;
         float PitchJitterSemitones = 0.0f;
         SoundLoopMode LoopMode = SoundLoopMode::FromClip;
+        bool bHasLoopRange = false; ///< 開始か長さを指定した場合は、値が 0 でも真。
         uint32_t LoopBeginFrame = 0;
         uint32_t LoopLengthFrames = 0;
         uint8_t Priority = 128; // 大きいほど残す。

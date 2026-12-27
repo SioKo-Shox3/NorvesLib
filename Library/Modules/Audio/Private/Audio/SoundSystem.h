@@ -220,7 +220,7 @@ namespace NorvesLib::Modules::Audio::Private
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
          * ストリームの場合はサービスがデコーダを再開位置まで進める。
          */
-        AudioResult StartInstanceVoice(Instance& instance, uint32_t startFrame);
+        AudioResult StartInstanceVoice(Instance& instance, uint64_t startFrame);
         AudioResult ApplyWorldVoicePause(Instance& instance);
         void TrackVoiceIfSpatial(const Instance& instance);
         void UntrackVoice(const Instance& instance);
@@ -229,7 +229,7 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] uint32_t GetPhysicalVoiceCount() const;
         [[nodiscard]] float GetInstanceFrequencyRatio(const Instance& instance) const;
         bool AdvancePlayFrame(Instance& instance, float deltaSeconds) const;
-        [[nodiscard]] uint32_t GetResumeFrame(const Instance& instance) const;
+        [[nodiscard]] uint64_t GetResumeFrame(const Instance& instance) const;
         // 上限と抑制の方針は、この入口に集約する。
         AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
                                        uint32_t forcedClipIndex, uint32_t& outStealIndex);

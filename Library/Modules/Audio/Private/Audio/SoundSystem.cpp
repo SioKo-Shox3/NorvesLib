@@ -51,26 +51,25 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioBusId::Se;
         }
 
-        bool ResolveVoiceLoop(const SoundDefinition& definition, const SoundClip& clip, AudioVoiceDesc& desc)
+        void ResolveVoiceLoop(const SoundDefinition& definition, const SoundClip& clip, AudioVoiceDesc& desc)
         {
             desc.bLoop = definition.ShouldLoop(clip);
             // ループしないときも定義の範囲を残し、IsPlayableVoiceDesc で矛盾を検出する。
-            desc.LoopBeginFrame = definition.LoopBeginFrame;
-            desc.LoopLengthFrames = definition.LoopLengthFrames;
-            if (!desc.bLoop || desc.LoopBeginFrame != 0 || desc.LoopLengthFrames != 0 || !clip.HasLoop())
+            if (!desc.bLoop || definition.bHasLoopRange)
             {
-                return true;
+                desc.LoopBeginFrame = definition.LoopBeginFrame;
+                desc.LoopLengthFrames = definition.LoopLengthFrames;
             }
-
-            const uint64_t begin = clip.GetLoopStartFrame();
-            const uint64_t end = clip.GetLoopEndFrame();
-            if (begin >= end || end > UINT32_MAX)
+            else if (clip.HasLoop())
             {
-                return false;
+                desc.LoopBeginFrame = clip.GetLoopStartFrame();
+                desc.LoopLengthFrames = clip.GetLoopEndFrame() - desc.LoopBeginFrame;
             }
-            desc.LoopBeginFrame = static_cast<uint32_t>(begin);
-            desc.LoopLengthFrames = static_cast<uint32_t>(end - begin);
-            return true;
+            else
+            {
+                desc.LoopBeginFrame = 0;
+                desc.LoopLengthFrames = 0;
+            }
         }
 
         bool IsWorldBus(AudioBusId bus)
@@ -643,10 +642,11 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::InvalidState;
         }
         // 休眠で始める場合も、ほかのボイスを奪う場合も、先に再生できるか確かめる。
-        if (!instance.Clip.IsValid() || !ResolveVoiceLoop(definition, instance.Clip, instance.VoiceDesc))
+        if (!instance.Clip.IsValid())
         {
             return AudioResult::InvalidState;
         }
+        ResolveVoiceLoop(definition, instance.Clip, instance.VoiceDesc);
         instance.bLoop = instance.VoiceDesc.bLoop;
         instance.VoiceDesc.MaxPitchSemitones =
             std::min(std::max(12.0f, pitch) + (instance.bSpatial ? 12.0f : 0.0f), kAudioMaxVoicePitchSemitones);
@@ -719,7 +719,7 @@ namespace NorvesLib::Modules::Audio::Private
         return AudioResult::Success;
     }
 
-    AudioResult SoundSystem::StartInstanceVoice(Instance& instance, uint32_t startFrame)
+    AudioResult SoundSystem::StartInstanceVoice(Instance& instance, uint64_t startFrame)
     {
         AudioVoiceDesc desc = instance.VoiceDesc;
         desc.StartFrame = startFrame;
@@ -873,7 +873,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (VoiceDesc.bLoop && VoiceDesc.LoopLengthFrames != 0)
         {
-            return static_cast<uint64_t>(VoiceDesc.LoopBeginFrame) + VoiceDesc.LoopLengthFrames;
+            return VoiceDesc.LoopBeginFrame + VoiceDesc.LoopLengthFrames;
         }
         return FrameCount;
     }
@@ -893,7 +893,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
         if (instance.VoiceDesc.bLoop)
         {
-            const double beginFrame = instance.VoiceDesc.LoopBeginFrame;
+            const double beginFrame = static_cast<double>(instance.VoiceDesc.LoopBeginFrame);
             instance.PlayFrame = beginFrame + std::fmod(instance.PlayFrame - beginFrame, endFrame - beginFrame);
             return false;
         }
@@ -901,15 +901,18 @@ namespace NorvesLib::Modules::Audio::Private
         return true;
     }
 
-    uint32_t SoundSystem::GetResumeFrame(const Instance& instance) const
+    uint64_t SoundSystem::GetResumeFrame(const Instance& instance) const
     {
         const uint64_t endFrame = instance.GetPlaybackEndFrame();
-        if (endFrame == 0)
+        if (endFrame == 0 || !std::isfinite(instance.PlayFrame) || instance.PlayFrame <= 0.0)
         {
             return 0;
         }
-        const double lastFrame = static_cast<double>(std::min<uint64_t>(endFrame - 1, UINT32_MAX));
-        return static_cast<uint32_t>(std::clamp(std::floor(instance.PlayFrame), 0.0, lastFrame));
+        if (instance.PlayFrame >= static_cast<double>(endFrame))
+        {
+            return endFrame - 1;
+        }
+        return static_cast<uint64_t>(instance.PlayFrame);
     }
 
     float SoundSystem::ResolveFadeSeconds(const SoundFade& fade, uint32_t defaultMs, bool bStopping)
@@ -1426,7 +1429,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return AudioResult::InvalidState;
         }
-        const double beginFrame = instance->VoiceDesc.LoopBeginFrame;
+        const double beginFrame = static_cast<double>(instance->VoiceDesc.LoopBeginFrame);
         const double endFrame = static_cast<double>(instance->GetPlaybackEndFrame());
         if (endFrame <= beginFrame)
         {

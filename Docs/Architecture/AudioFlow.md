@@ -67,8 +67,8 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 
 ループする場合は次の順で区間を決める。
 
-1. 定義の `loop_begin_frame` と `loop_length_frames` のどちらかが 0 以外なら、指定の開始フレームから指定の長さだけ繰り返す。長さが 0 なら末尾まで繰り返す。
-2. 両方が 0 でクリップにループ区間があれば、`loop: true` の場合もその区間を使う。終端のフレームは含めず、長さは終端から開始を引いて求める。開始または終端が `uint32_t` に収まらなければ `InvalidState` を返す。
+1. バンクの定義に `loop_begin_frame` と `loop_length_frames` の少なくとも一方があれば、値が 0 でも定義の区間を使う（`bHasLoopRange` が真）。省いた項目は 0 とする。開始が 0 なら先頭から、長さが 0 なら末尾まで繰り返す。
+2. 両方を省き、クリップにループ区間があれば、`loop: true` の場合もその区間を使う。終端のフレームは含めず、長さは終端から開始を引いて求める。
 3. どちらにも区間がなければ、クリップ全体を繰り返す。
 
 ループしない場合に定義の開始か長さが 0 以外なら、`IsPlayableVoiceDesc` の検査で再生を断り、`InvalidState` を返す。
@@ -342,7 +342,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 復帰には、物理の voice の数（`ActiveInstanceCount − VirtualVoiceCount`）が `MaxConcurrentVoices` 未満で、同じ定義の物理の voice の数も `MaxInstances` 未満であることを要する。`MaxInstances` が 0、または定義が登録解除済みなら定義ごとの制限はない。休眠中のインスタンスはどちらの上限にも数えず、定義の `StopOldest` と優先度による奪取の対象からも外す。復帰のためにほかの voice は奪わず、空きがなければ休眠のまま次の `Update` で再び試す。
 
-`StartInstanceVoice` は再開位置を `AudioVoiceDesc::StartFrame` に指定し、PCM16 なら `CreateVoice`、Vorbis なら `CreateStreamVoice` で物理の voice を作り直す。再開位置は `floor(PlayFrame)` をループなら `LoopEnd` の手前、ワンショットならクリップの末尾の手前に収めたフレームとする。下限はどちらも 0 である。ループ区間に入る前に復帰したときは、その位置から続きを鳴らしてループに入る。現在の音量と、3D では左右の利得と周波数比、2D ではピッチを送って再生を開始する。失敗時は休眠を保ち、次の `Update` で再び試す。
+`StartInstanceVoice` は再開位置を 64 ビットのフレーム番号で `AudioVoiceDesc::StartFrame` に指定し、PCM16 なら `CreateVoice`、Vorbis なら `CreateStreamVoice` で物理の voice を作り直す。再開位置は `floor(PlayFrame)` をループなら `LoopEnd` の手前、ワンショットならクリップの末尾の手前に収めたフレームとする。下限はどちらも 0 である。ループ区間に入る前に復帰したときは、その位置から続きを鳴らしてループに入る。現在の音量と、3D では左右の利得と周波数比、2D ではピッチを送って再生を開始する。失敗時は休眠を保ち、次の `Update` で再び試す。
 
 | `AudioDiagnostics` の欄 | 型 | 数え方 |
 |---|---|---|
@@ -358,7 +358,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 **作成。** `AudioStreamResource` は `AudioClipResource` とは独立した資源で、NVAUD v1 の `CookedAudioData` を圧縮のまま保持する。`Load` はコーデックが Vorbis であること、復号後の PCM16 の形式、総フレーム数、ループ指定時の範囲を検査する。さらにデコーダを一度開き、`SampleRate`・`ChannelCount`・`TotalFrames` が資産のヘッダと一致することを確かめる。`GetMemorySize()` は `sizeof(AudioStreamResource) + PayloadSize` を返す。
 
-`IAudioService::CreateStreamVoice(stream, desc, outHandle)` は PCM と同じ条件で再生指定を検査する。PCM サイズの上限はチャンク 1 本分に適用する。`CreateDecoder()` で voice 専用のデコーダを作り、`AudioStreamFeeder` が `desc.StartFrame` へシークする。共通のバックエンド作成経路に `bStreaming` と `bStreamLoop` を渡すので、XAudio2 の出力バス、リバーブへの送り、`XAUDIO2_VOICE_USEFILTER` は PCM と同じである。`Created` の間に 1 本最大 4096 フレームを復号し、12 本または音源の終端までキューを満たしてから `Submitted` に進む。
+`IAudioService::CreateStreamVoice(stream, desc, outHandle)` は PCM と同じ条件で再生指定を検査する。PCM サイズの上限はチャンク 1 本分に適用する。`CreateDecoder()` で voice 専用のデコーダを作り、`AudioStreamFeeder` が `desc.StartFrame` へシークする。バックエンドには `bStreaming` を真にして渡し、ループはフィーダーが処理する。XAudio2 の出力バス、リバーブへの送り、`XAUDIO2_VOICE_USEFILTER` は PCM と同じである。`Created` の間に 1 本最大 4096 フレームを復号し、12 本または音源の終端までキューを満たしてから `Submitted` に進む。
 
 **補充。** GameThread の `Tick` はメールボックスを消費した後、遮蔽の更新前に `PumpStreams` を呼ぶ。`GetVoiceQueuedBufferCount(handle, outCount)` で残数を読み、12 本に足りるまでチャンクを 1 本ずつ復号する。`SubmitVoiceChunk(handle, span, bEndOfStream)` を受けた XAudio2 は空きのある環状キューの次のスロットへ PCM を写して提出するので、フィーダーは同じ復号領域を再利用できる。補充の提出に失敗した voice は停止処理に移す。
 
@@ -368,7 +368,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 **アンダーラン。** 復号するデータが残り、一時停止していない `Playing` の voice のキューが空なら、`AudioDiagnostics.StreamUnderrunCount` を 1 増やす。空の間は無音で時間が進み、同じ途切れを重ねて数えない。補充が成功すると、飛ばさずに次のフレームから鳴り、次のアンダーランを数えられる。GameThread がキューの保持時間を超えて止まると、その間は音が途切れる。
 
-**ループ。** フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
+**ループ。** `CreateStreamVoice` はループの開始と終端を 64 ビットのフレーム位置でフィーダーに渡す。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
 
 **再生位置の指定。** `SoundSystem` はバンクの Vorbis を鳴らすときも、休眠から復帰するときも `IAudioService::CreateStreamVoice` を呼ぶ。`desc.StartFrame` には初回は 0、復帰時は休眠中も進めていた再生位置を渡す。サービスが新しいデコーダをそのフレームまでシークして復号を始める。
 
