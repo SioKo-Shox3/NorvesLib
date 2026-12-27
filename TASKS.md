@@ -11762,3 +11762,18 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: G2-GR96-MODEL-ANALYSIS-P2
 - notes: コードを読んで確かめた（実行はしていない）。`TextureAssetSetCli.cpp:44-49` の `reject` は、理由に必ず `texture_asset_set: ` を付ける。一方 `TextureAssetSetCook.cpp` の `Fail`（33 行）と `InvalidSpecField`（252 行）も同じ接頭辞を付けた理由を返すので、`kind` の誤りに限らず、spec の欄の誤り・JSON の構文の誤り・パスの誤りのすべてで二重になる。generators のパスの解決で `ResolveTextureCliPath` が失敗すると、`TextureAssetSetCook.cpp:461` がもう 1 回足すので三重になる。材質が参照する元画像のパスが `C:foo.png` のような形のときは、文の途中にもう 1 回出る。`Docs/Architecture/TextureAssetSetSpec.md` は接頭辞が 1 回の表示を例に書いているので、文書は直さなくてよい。この表示を読み取っているスクリプトは無い。`G17-GR97-COOK-INPUT-P1` と `G17-GR97-MANIFEST-P1` は同じファイルの別の不具合（レポートを保存できなかったときの案内）を直すタスクで、重複ではない。試験は作らない・回さない。
+
+## G17-GR81-COOK-ENTRY-P1: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<ソース>.import.json`）だけを変えたときも、そのモデルを焼き直すようにする
+- status: todo
+- done-when: (1) `Scripts/CookAssets.ps1` の models の処理で、`generate` を持たない項目について、`source_path` の全名に `.import.json` を付けたファイル（例: `Dog.glb` なら `Dog.glb.import.json`）があれば、そのパスを変更の検出に使う並び（`$stampTexts`）の最後、`extra_sources` の後ろに足す。これで取り込み設定を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでそのモデルが焼き直される。`-CheckStamps` でも `stale` と出る。
+  (2) 取り込み設定が無い項目では、空の要素も含めて何も足さない。印の元の文字列は今と同じままにし、既存のモデルを焼き直させない。`-SourceTexts` は変えず、取り込み設定が無いことを `COOK_ASSETS missing=` に数えない。
+  (3) `generate` を持つ項目（起動画面の球・地形の区画）と、textures・worlds の印は変えない。AssetCook はこれらの項目で取り込み設定を読まない。
+  (4) スクリプトの冒頭の「差分クック」の説明に、モデルの隣の取り込み設定も印に含むことを書く。
+  (5) (1)〜(3) を差分とコードを読んで確かめ、`PROGRESS.md` に書く。AssetCook の Debug のビルドが通る。確かめの台本・試しの cook は作らない・回さない。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Scripts/CookAssets.ps1, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR81-COOK-ENTRY
+- notes: コードを読んで確かめた（実行はしていない）。models の処理（927〜934 行）が印に入れるのは `source_path` と `extra_sources` だけ。`Invoke-CookEntry` は印が同じなら AssetCook を呼ばずに前回の結果を返す（642〜665 行）。一方、AssetCook は `generate` の無いモデルで、隣の `<ソース>.import.json` を自動で読む（`Library/Core/Private/Resource/ImportSettingsFile.cpp:31-36`、`Tools/AssetCook/MeshCooker.cpp:2342-2356`）。そのため、設定だけを変えると古い結果が黙って使われ、エラーも出ない。`repair`・`lod` など、どの節でも同じ。
+  今のリポジトリに `.import.json` は 1 つも無いので、この直しで焼き直しになる既存の資産は無い。ファイルの有無は `Resolve-RepoPath` で解いたパスを `Test-Path -LiteralPath … -PathType Leaf` で見ればよい。同名のフォルダやリンク切れなどの特殊な形は、完了の条件に含めない。`extra_sources` に同じファイルが既に書かれていて印に 2 回入っても問題ない。
+  G17-GR81-COOK-ENTRY のブランチも同じスクリプトを変えているが、場所が違う（702 行付近の、焼いた後のマニフェストの照合）ので、その完了は待たなくてよい。その部分には触れない。`Docs/Architecture/ImportSettings.md` と `AssetCookWorkflow.md` はそのブランチが書き換えているので、説明はスクリプトの冒頭だけに書く。ファイルは UTF-8（BOM 付き）・CRLF なので、行末を変えない。試験は作らない・回さない。
