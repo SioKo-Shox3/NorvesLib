@@ -234,13 +234,13 @@ Prepared cooked loads must not produce `gltf_image_read`, `gltf_image_decode`, o
 
 ## Cooked Model Opt-In And Four-Entry Fixture
 
-`Scripts/RunCookedModelGameProfile.ps1` turns the model-local Silver fixture into one
-runtime root. It first uses `CookTextureAssetSet.ps1` for the three texture packages,
-then invokes `AssetCook` for the glTF model and aggregates the model fragment with the
-texture manifest. Before Game starts, the runner checks schema version `1` as a
-mathematical integer, exactly four entries, unique `logical_path|kind|variant` keys,
-normalized non-traversing package paths contained under the runtime root, package
-existence, exact model fields, and the exact three glTF image URI/logical-path matches.
+`Scripts/RunCookedModelGameProfile.ps1` は Silver のモデルと付属の画像を実行時に使う 1 つのルートディレクトリにまとめる。
+まず `CookTextureAssetSet.ps1` で画像 3 枚をそれぞれパッケージに焼く。次に `AssetCook` に `--model-external-images=reference` を付けて glTF モデルを焼く。
+この指定により、モデルのマニフェストにはモデル 1 件だけが入り、材質は先に焼いた 3 枚の論理パス（`Models/Rendering3DTestSilverGltf/textures/silver_*.png`）をそのまま参照する。
+画像のマニフェストにモデルの 1 件を加えると、合計 4 件になる。
+Game の起動前に、スクリプトはスキーマのバージョンが数値として整数の `1` で、項目がちょうど 4 件あり、`logical_path|kind|variant` の組み合わせに重複がないことを確認する。
+各パッケージのパスを正規化し、`..` を含まず実行時のルート内に収まることと、ファイルが存在することを確かめる。
+モデルの各項目が所定の値と一致し、glTF の画像 URI から求めた 3 つの論理パスがマニフェストの画像の論理パスと過不足なく一致することも確認する。
 
 Cooked model loading is deliberately opt-in:
 

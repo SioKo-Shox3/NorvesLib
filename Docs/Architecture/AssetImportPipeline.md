@@ -100,8 +100,17 @@ WindowsのDebugではGltfImageSourceTestを実行し合格した（2026-11-02、
 ## GR77: モデルの材質画像
 
 どのモデル形式でも、AssetCook は既定で glTF の材質が参照する外部画像を読み込んで焼く。v0 と lodgraph で外部画像を読み込めないときは URI を示して処理を止める。
-LOD の階層を持つ `nvmesh.v1.mesh3d.pnt.u32.lodgraph` で `--model-external-images=reference` を付けたときだけ、外部画像を焼かずに元の論理パスを材質に残す。埋め込み画像はこの指定でも焼く。
+
+`--model-external-images=reference` を付けると、外部画像を焼かずに元の論理パスを材質に残す。埋め込み画像はこの指定でも焼く。
+この指定は nvmesh v0（`nvmesh.v0.mesh3d.pnt.u32.clustered`）と、LOD の階層を持つ `nvmesh.v1.mesh3d.pnt.u32.lodgraph` で使える。v1 の clustered と骨格モデルでは拒否する。
+
+モデルを焼くときも、一括 cook の計画や増分判定のために入力を照合するときも、この指定を使う。
+指定があるときは `--skip-if-unchanged` を付けてもモデルを焼き直す。
+v0 では指定があるときだけ source hash に印を加え、指定がないときの source hash は変えない。
+そのため、指定の有無を切り替えた後に `--skip-if-unchanged` を付けても、切り替え前の出力は使い回さない。
+
 `Scripts/CookAssets.ps1` は外部画像を一覧の `textures` で別に焼くため、glTF を読む lodgraph の項目にこの指定を付ける。
+`Scripts/RunCookedModelGameProfile.ps1` も外部画像を別に焼くため、Silver のモデル（nvmesh v0）にこの指定を付ける。
 
 | 画像の用途 | 既定の形式 |
 |---|---|
