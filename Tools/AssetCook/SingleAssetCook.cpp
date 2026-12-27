@@ -1031,7 +1031,8 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookSkeletalModelAsset(const CookOptions& options, std::string& error)
+        bool CookSkeletalModelAsset(const CookOptions& options, std::string& error,
+                                    SkeletalCookDiagnostics* outSkeletal)
         {
             std::filesystem::path inputPath;
             std::filesystem::path packagePath;
@@ -1250,6 +1251,10 @@ namespace NorvesLib::Tools::AssetCook
                       << " submeshes=" << skeletalResult.SubmeshCount
                       << " material_slots=" << skeletalResult.MaterialSlotCount
                       << "\n";
+            if (outSkeletal)
+            {
+                *outSkeletal = diagnostics;
+            }
             return true;
         }
 
@@ -2055,8 +2060,13 @@ namespace NorvesLib::Tools::AssetCook
         }
         return true;
     }
-    bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
+    bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError,
+                         SkeletalCookDiagnostics* outSkeletal)
     {
+        if (outSkeletal)
+        {
+            *outSkeletal = {};
+        }
         if ((request.Kind == "model" || request.Kind == "animation") &&
             RejectFbxModelSourceFile(request.InputPath, outError))
         {
@@ -2075,7 +2085,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         if (Detail::IsRigSingleFormat(request.Format))
         {
-            return Detail::CookRigSingleAsset(request, outError);
+            return Detail::CookRigSingleAsset(request, outError, outSkeletal);
         }
         if (Detail::HasRigRetarget(request))
         {
@@ -2085,7 +2095,16 @@ namespace NorvesLib::Tools::AssetCook
         if (HasSkeletalRoleFileRequest(request.RoleProfile))
         {
             SkeletalRoleFileCookResult result;
-            return CookSkeletalRoleFile(request, result, outError);
+            if (!CookSkeletalRoleFile(request, result, outError))
+            {
+                return false;
+            }
+            if (outSkeletal)
+            {
+                *outSkeletal = {.bDecodeAttempted = true, .DecodeStatus = 0,
+                                .Report = result.Value.Cooked.Cook.DecodeReport};
+            }
+            return true;
         }
         auto options=Detail::MakeLegacyCookOptions(request);
         std::string error;
@@ -2114,7 +2133,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             if (NorvesLib::Tools::AssetCook::IsSupportedSkeletalCookFormat(options.Format))
             {
-                bSucceeded = CookSkeletalModelAsset(options, error);
+                bSucceeded = CookSkeletalModelAsset(options, error, outSkeletal);
             }
             else
             {
