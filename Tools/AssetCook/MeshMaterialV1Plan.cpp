@@ -289,6 +289,7 @@ namespace NorvesLib::Tools::AssetCook
                 OpaqueAlbedo.Format = GetTextureUsageManifestFormat(TextureUsage::Albedo);
                 OpaqueAlbedo.LogicalPath = Text(LogicalPath) + ".img" + Number(image.Encoded.ImageIndex) + ".opaque.rgba8";
                 OpaqueAlbedo.SourceHash = RawImageHash("NorvesLib.NVMESH.opaque-albedo.v1", OpaqueAlbedo);
+                OpaqueAlbedo.SourceImages.push_back({MeshImageSourceRole::BaseColor, image.Mime, decoded.Width, decoded.Height});
                 path = OpaqueAlbedo.LogicalPath;
                 return true;
             }
@@ -337,7 +338,8 @@ namespace NorvesLib::Tools::AssetCook
                 path = item->Encoded.LogicalPath;
                 return true;
             }
-            bool Arm(const G::MaterialTextureReference& reference, G::MaterialTextureRole role, ArmImageView& view)
+            bool Arm(const G::MaterialTextureReference& reference, G::MaterialTextureRole role, ArmImageView& view,
+                     MeshImageSource& source)
             {
                 if (!reference.Present)
                 {
@@ -354,6 +356,9 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 view = {true, image->Decoded.Width, image->Decoded.Height, image->Decoded.Pixels};
+                source = {role == G::MaterialTextureRole::Occlusion ? MeshImageSourceRole::Occlusion
+                                                                    : MeshImageSourceRole::MetallicRoughness,
+                          image->Mime, image->Decoded.Width, image->Decoded.Height};
                 return true;
             }
         };
@@ -630,11 +635,13 @@ namespace NorvesLib::Tools::AssetCook
             return Fail(error, logicalPath, bHasMaterial, materialIndex, materialName, imageError.c_str());
         }
         ArmImageInputs arm;
-        if ((UsesImage(settings.Arm.Channels[0]) && !images.Arm(texture(G::MaterialTextureRole::Occlusion),
-                                                                G::MaterialTextureRole::Occlusion, arm.Occlusion)) ||
+        MeshImageSource occlusionSource{}, metallicRoughnessSource{};
+        if ((UsesImage(settings.Arm.Channels[0]) &&
+             !images.Arm(texture(G::MaterialTextureRole::Occlusion), G::MaterialTextureRole::Occlusion,
+                         arm.Occlusion, occlusionSource)) ||
             ((UsesImage(settings.Arm.Channels[1]) || UsesImage(settings.Arm.Channels[2])) &&
              !images.Arm(texture(G::MaterialTextureRole::MetallicRoughness), G::MaterialTextureRole::MetallicRoughness,
-                         arm.MetallicRoughness)))
+                         arm.MetallicRoughness, metallicRoughnessSource)))
         {
             return Fail(error, logicalPath, bHasMaterial, materialIndex, materialName, imageError.c_str());
         }
@@ -671,6 +678,15 @@ namespace NorvesLib::Tools::AssetCook
                                                                  : GetTextureUsageManifestFormat(TextureUsage::Orm);
             derived.LogicalPath = Text(logicalPath) + ".arm.rgba8";
             derived.SourceHash = RawImageHash("NorvesLib.NVMESH.raw-arm.v1", derived);
+            // 同じ画像を兼用しても、実際に使った役割ごとに 1 件ずつ報告する。
+            if (analyzed.TextureMask & 1)
+            {
+                derived.SourceImages.push_back(occlusionSource);
+            }
+            if (analyzed.TextureMask & (2 | 4))
+            {
+                derived.SourceImages.push_back(metallicRoughnessSource);
+            }
             plan.Textures[2] = derived.LogicalPath;
         }
         Hash settingsHash, sourceHash;

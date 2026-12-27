@@ -115,6 +115,10 @@ v0 と lodgraph では AO と `metallicRoughness`（MR）が別の画像なら�
 
 v0 と lodgraph で AO の画像だけがあるときは、R に AO、G に `roughnessFactor`、B に `metallicFactor`、A に 255 を入れる。係数は省略すると 1 になり、255 倍して四捨五入した値を使う。論理パスは `<モデル>.orm<AO の番号>_r<粗さ>_m<金属度>.rgba8`。この AO が外部画像で、`--model-external-images=reference` を指定した場合は画像も参照も出力しない。
 
+v1 の clustered と骨格モデルでは既定で AO を取り込まない。取り込み設定の `material.arm.occlusion` を `texture` にすると、AO を ORM に含める。AO と金属度・粗さの画像の寸法が違うときは、幅と高さをそれぞれ大きい方に合わせる。出力の各画素の中心に最も近い画素を元画像から選び、1 枚に詰める。
+
+骨格モデルで焼いた NVTEX の上限は 1 枚あたり 128 MiB、モデル全体で 512 MiB。展開した RGBA8 の画素は 1 枚あたり 64 MiB、派生画像を含むモデル全体で 1 GiB が上限となる。
+
 v1 の clustered と骨格モデルでは OPAQUE 材質の基本色にアルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
 
 `ModelStaging.cpp` と `SkinnedMaterialBuilder.cpp` は BC 圧縮した ORM を分けずに材質の `ORMTexture` に入れる。法線が BC5 なら `bNormalTwoChannel` を立てる。無圧縮の RGBA8 の ORM は AO・粗さ・金属度の 3 枚の R8 に分ける。
@@ -125,7 +129,9 @@ v1 の clustered と骨格モデルでは OPAQUE 材質の基本色にアルフ�
 
 v0 と lodgraph は法線、基本色、ORM の順に処理する。同じ画像を別の形式で使うときは、拡張子の前に `.albedo` や `.orm` を付けて別に出力する。法線と ORM が同じ画像を使うときは、法線を BC5 linear、ORM を BC7 linear で焼く。無圧縮なら 1 件にまとまる。sRGB と linear も別々に出力する。v1 の clustered では sRGB と linear が競合するとエラーになる。
 
-画像ごとに元の形式（`source`）と寸法（`source_size`）、焼いた画像の寸法（`size`）、形式、バイト数を 1 行で報告する。合成した ORM には元画像の用途（`source_role`）も示す。元画像が複数あれば、各項目を同じ順に `+` でつなぐ。
+静的モデルでも骨格モデルでも、画像ごとに元の形式（`source`）と寸法（`source_size`）、焼いた画像の寸法（`size`）、形式、バイト数を 1 行で報告する。合成した ORM、不透明にした基本色、色の係数を焼いた基本色には、使った元画像の役割（`source_role`）も示す。ORM に AO と金属度・粗さの両方を使った場合は、各項目をこの順に `+` でつなぐ。同じ画像を兼用しても 2 件として示す。
+
+元画像がなく、色の係数だけで単色を焼いた場合は `source=none source_size=0x0` と表示する。`size` は焼いた画像の寸法を示す。
 
 ```text
 AssetCook model texture logical="model.gltf.orm0_1.rgba8" source=png+jpeg source_size=64x64+32x32 source_role=occlusion+metallicRoughness size=64x64 format=nvtex.v0.2.bc7.linear cooked_bytes=5872

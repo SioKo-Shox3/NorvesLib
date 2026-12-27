@@ -14,10 +14,14 @@ namespace NorvesLib::Tools::AssetCook::Detail
             return mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
         };
         Core::Container::AnsiString formats, sizes, roles;
-        if (image.SourceImages.empty())
+        if (image.SourceImages.empty() && image.Payload == MeshImagePayload::RawRgba8)
         {
-            formats = image.Payload == MeshImagePayload::RawRgba8 ? "rgba8" :
-                      mimeName(Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes()));
+            formats = "none";
+            sizes = "0x0";
+        }
+        else if (image.SourceImages.empty())
+        {
+            formats = mimeName(Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes()));
             std::format_to(std::back_inserter(sizes), "{}x{}", texture.Width, texture.Height);
         }
         else

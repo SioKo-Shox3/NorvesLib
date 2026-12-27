@@ -630,6 +630,7 @@ namespace NorvesLib::Tools::AssetCook
                     const float factor[] = {plan.Material.BaseColor[0], plan.Material.BaseColor[1],
                                             plan.Material.BaseColor[2]};
                     const bool bSolid = plan.Textures[0].empty();
+                    MeshEmbeddedImage baked;
                     auto albedo = plan.Images.end();
                     const DecodedTextureRgba8* decoded = nullptr;
                     uint32_t width = 4, height = 4;
@@ -652,6 +653,7 @@ namespace NorvesLib::Tools::AssetCook
                         decoded = &sourceImage->Decoded;
                         width = decoded->Width;
                         height = decoded->Height;
+                        baked.SourceImages.push_back({MeshImageSourceRole::BaseColor, sourceImage->Mime, width, height});
                     }
                     const uint64_t byteCount = uint64_t(width) * height * 4;
                     if (!images.ReserveDerived(byteCount, width, height, error))
@@ -685,7 +687,6 @@ namespace NorvesLib::Tools::AssetCook
                         }
                         pixels[offset + 3] = decoded && !bOpaque ? decoded->Pixels[offset + 3] : 255;
                     }
-                    MeshEmbeddedImage baked;
                     if (!baked.SetRawRgba8(pixels, width, height))
                     {
                         return fail("split_albedo_bake");
