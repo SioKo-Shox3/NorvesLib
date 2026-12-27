@@ -20438,3 +20438,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
 - U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)
 - U3 統合ラウドネス・true peak・ピーク・継ぎ目を測る AudioMeasure を足す: 着地(直し 0 回)
+- U4 audio 節を解析し、音のソースの sidecar を読む入口を足す: 着地(直し 0 回)

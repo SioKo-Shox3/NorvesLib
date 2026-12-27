@@ -2,6 +2,7 @@
 
 #include "Container/String.h"
 #include "Container/VariableArray.h"
+#include "Resource/ImportSettings.h"
 #include <cstdint>
 
 namespace NorvesLib::Core::AssetImport
@@ -60,6 +61,9 @@ namespace NorvesLib::Core::AssetImport
         [[nodiscard]] bool IsPresent() const noexcept { return Keys != 0; }
         [[nodiscard]] bool Has(AudioImportKey key) const noexcept { return (Keys & key) != 0; }
     };
+
+    // 音声用の設定文書全体を検証し、成功したときだけ出力を置き換える。
+    [[nodiscard]] SettingsResult ParseAudioImportDocument(const JsonValue& root, AudioImportSettings& out);
 
     inline constexpr uint32_t AudioImportSettingsCanonicalVersion = 1;
 
