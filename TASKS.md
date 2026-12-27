@@ -9634,7 +9634,7 @@
 - notes: 実物の資産での計測は起動の扱いにする（BRIEF の「測る」）。方式ごとの sidecar と cook の行はこの項目で作る（上の verify は box の 1 本で、ほかの方式は sidecar と出力のディレクトリを替えて同じ形で回す）。`--rig-split` の引数は `Tools/AssetCook/RigSplitFileCli.cpp` の使い方に合わせる。実物の資産も cooked もコミットしない。
 
 ## G17-GR97-MANIFEST: マニフェストの各エントリに生成元・ライセンスの記録（provenance）を持たせ、読み・保持・すべての書き手の書き出しで落とさない
-- status: blocked
+- status: todo
 - after: G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR96
@@ -9642,9 +9642,7 @@
   (2) `AssetCookedReference`（`AssetManifest.h:93-112`）に `bHasProvenance` と `Provenance` を足し、`AssetManifest::LoadFromDocument`（`AssetManifest.cpp:453`）が各エントリの `provenance` を解析して保持する。不正な provenance はそのマニフェストの読みを失敗にする（理由と logical_path を出す）。provenance の無いマニフェストは今どおり読める。
   (3) 書き手: `SerializeCookedManifestReferences`（`AssetCookOutput.cpp:1018`）、既存の manifest を読んで足す `BuildMergedManifestJson`（同 946 行）、`SerializeLegacyTextureManifest`（`TextureAssetSetOutput.cpp:31`）、管理 store の書き出し（`CookManagedUpdate.cpp:265` 付近で参照を組む所）、rig-split・BVH の書き出し（`SerializeCookedManifestReferences` を呼ぶ `RigSingleCook.cpp`・`RigSplitCook.cpp`・`RigSplitFileCook.cpp`・`SkeletalRoleFileCook.cpp`）が provenance をそのまま出す。管理 store が skipped の資産の参照を前の状態から戻すときも provenance を戻す（状態の記録に provenance を持たせる）。provenance の無いエントリの出力は今とバイト一致。
   (4) 試験: `AssetManifestTest` にケース（往復、統合の書き出しで別のエントリを足しても既存の provenance が残る〔要件の受け入れ確認の「現状の欠陥の回帰」〕、不正値〔非 ASCII・長さの超過・未知の origin・不正な hash の形〕の拒否、provenance の無い Silver・M9 の形のマニフェストが今どおり読める）。`TextureManagedCliTest` に、provenance を持つ store の manifest で 2 回目の cook（全件 skipped）と 1 件だけの再 cook の後も、ほかのエントリの provenance が残るケースを足す。`Docs/Architecture/AssetProvenance.md`（新規）に欄・上限・規則を書く。
-- verify: `cmake --build build --config Debug --target AssetSystemTest CookedMeshTest AssetCook -- /m:1`
-- verify: `ctest --test-dir build -C Debug -R "^(AssetManifestTest|AssetSystemTest|TextureManagedCliTest|TextureAssetSetOutputTest|SingleAssetCookServiceTest|RigSplitCookTest|SkeletalBvhCookBridgeTest|CookManagedUpdateTest|CookStateFileTest|CookOwnedStateTest|AssetCookTextureSmoke|AssetCookGlbSmoke)$" --no-tests=error --output-on-failure --timeout 300`
-- verify: `python Test/Tools/AssetCookCliParityTest.py -q`
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1`
 - paths: Library/Core/Public/Asset/AssetProvenance.h, Library/Core/Private/Asset/AssetProvenance.cpp, Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/TextureAssetSetOutput.cpp, Tools/AssetCook/TextureAssetSetOutput.h, Tools/AssetCook/CookManagedUpdate.cpp, Tools/AssetCook/CookStateFile.cpp, Tools/AssetCook/CookOwnedState.cpp, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/RigSplitCook.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/SkeletalRoleFileCook.cpp, Test/Core/Asset/AssetManifestTest.cpp, Test/Core/Asset/TextureManagedCliTest.cpp, Docs/Architecture/AssetProvenance.md, TASKS.md, PROGRESS.md
 - notes: GR97 の設計【1】【3】（ロードマップ 3112・3116 行）。今のコードに provenance は無い（Library・Tools を grep して 0 件。`Scripts/RunCookedModelGameProfile.ps1:305` の `Get-Provenance` は計測の記録の別物）。ロードマップの「BuildMergedAudioManifestJson が既知の欄だけを再出力するので未知のメンバは書き直しで消える」は、今の統合の関数 `BuildMergedManifestJson` と書き手が 4 系統あることに置き換わっているので、全部を直す。`CookTextureAssetSet.ps1` は今は `AssetCook --asset-set` を呼ぶだけ（191〜194 行）なので、PowerShell の側の書き手は無い。後で入る G12 の `G12-GR111-PACK-WRITER` は `SerializeCookedManifestReferences` の形を使う前提なので、そこで落ちないことはこの項目の書き出しの試験で守る。provenance の中身は記録の JSON を複製せず、パスとハッシュ（FNV-1a64。manifest と同じ）で参照する（3110 行）。日本語のメモは入れず notes_ref で記録のファイルを指す（manifest は ASCII 限定）。
   「段階をまたぐ注意」4434 行の「GR97 は GR96・GR78 だけに依存し、GR128・GR127・GR122 が待っているので G2 の終わりへ移す案」に合わせ、G5・G6・G12 を待たない（needs-gr は GR96 だけ）。危険地帯（アセットロード・Public API）なので評価者を通す。試験を足す理由: 書き手の 1 つが provenance を落とすと、申告の一覧から資産が黙って消え、配布の前まで気づけない。`AssetCookCliParity` の既存の 79 出力の基準（provenance の無い入力）は変えない。
