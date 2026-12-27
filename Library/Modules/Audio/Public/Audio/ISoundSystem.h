@@ -21,6 +21,7 @@ namespace NorvesLib::Modules::Audio
     using SoundId = Core::Identity;
 
     enum class SoundSpatialMode : uint8_t { TwoD, ThreeD };
+    enum class SoundLoopMode : uint8_t { FromClip, Off, On };
     enum class SoundInstanceLimitPolicy : uint8_t { StopOldest, RejectNew };
     enum class SoundFadeCurve : uint8_t { Linear, EqualPower };
     enum class SoundCategory : uint8_t { Effect, Ambience };
@@ -34,7 +35,7 @@ namespace NorvesLib::Modules::Audio
         float VolumeDb = 0.0f;
         float VolumeJitterDb = 0.0f;
         float PitchJitterSemitones = 0.0f;
-        bool bLoop = false;
+        SoundLoopMode LoopMode = SoundLoopMode::FromClip;
         uint32_t LoopBeginFrame = 0;
         uint32_t LoopLengthFrames = 0;
         uint8_t Priority = 128; // 大きいほど残す。
@@ -53,6 +54,11 @@ namespace NorvesLib::Modules::Audio
         bool bHasBus = false; // バンクで bus を明示したときだけ真。
         AudioBusId Bus = AudioBusId::Se; // 明示した場合にボイスの送り先として最優先するバス。
         Core::Identity DuckTag; // ダッキングルールが照合するタグ。空ならタグなし。
+
+        [[nodiscard]] bool ShouldLoop(const SoundClip& clip) const noexcept
+        {
+            return LoopMode == SoundLoopMode::On || (LoopMode == SoundLoopMode::FromClip && clip.HasLoop());
+        }
 
         [[nodiscard]] bool HasStereoClip() const
         {

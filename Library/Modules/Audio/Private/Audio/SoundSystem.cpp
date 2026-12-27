@@ -51,6 +51,28 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioBusId::Se;
         }
 
+        bool ResolveVoiceLoop(const SoundDefinition& definition, const SoundClip& clip, AudioVoiceDesc& desc)
+        {
+            desc.bLoop = definition.ShouldLoop(clip);
+            // ループしないときも定義の範囲を残し、IsPlayableVoiceDesc で矛盾を検出する。
+            desc.LoopBeginFrame = definition.LoopBeginFrame;
+            desc.LoopLengthFrames = definition.LoopLengthFrames;
+            if (!desc.bLoop || desc.LoopBeginFrame != 0 || desc.LoopLengthFrames != 0 || !clip.HasLoop())
+            {
+                return true;
+            }
+
+            const uint64_t begin = clip.GetLoopStartFrame();
+            const uint64_t end = clip.GetLoopEndFrame();
+            if (begin >= end || end > UINT32_MAX)
+            {
+                return false;
+            }
+            desc.LoopBeginFrame = static_cast<uint32_t>(begin);
+            desc.LoopLengthFrames = static_cast<uint32_t>(end - begin);
+            return true;
+        }
+
         bool IsWorldBus(AudioBusId bus)
         {
             return bus == AudioBusId::Se || bus == AudioBusId::Ambient;
@@ -369,10 +391,11 @@ namespace NorvesLib::Modules::Audio::Private
         return Play(id, position, false, params, outHandle, clipIndex, true);
     }
 
-    AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex)
+    AudioResult SoundSystem::CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
+                                                uint32_t forcedClipIndex, uint32_t& outStealIndex)
     {
         outStealIndex = SoundInstanceHandle::InvalidIndex;
-        const DefinitionState& state = m_DefinitionStates.at(definition.Id);
+        DefinitionState& state = m_DefinitionStates.at(definition.Id);
         if (state.bHasPlayed &&
             (m_TimeSeconds - state.LastPlayedSeconds) * 1000.0 < definition.CooldownMs)
         {
@@ -437,7 +460,9 @@ namespace NorvesLib::Modules::Audio::Private
             m_Generator.GetFloat(-definition.VolumeJitterDb, definition.VolumeJitterDb) : 0.0f;
         const float pitchJitter = definition.PitchJitterSemitones > 0.0f ?
             m_Generator.GetFloat(-definition.PitchJitterSemitones, definition.PitchJitterSemitones) : 0.0f;
-        candidate.BaseGain = std::pow(10.0f, (definition.VolumeDb + volumeJitter) / 20.0f);
+        const uint32_t clipIndex = SelectClipIndex(static_cast<uint32_t>(definition.Clips.size()), forcedClipIndex, state.LastClipIndex);
+        candidate.Clip = definition.Clips[clipIndex];
+        candidate.BaseGain = std::pow(10.0f, (definition.VolumeDb + candidate.Clip.GetGainDb() + volumeJitter) / 20.0f);
         candidate.Params.PitchSemitones += pitchJitter;
         if (!IsValidVolume(candidate.BaseGain) || !IsValidVolume(GetVoiceVolume(candidate)) ||
             !std::isfinite(candidate.Params.PitchSemitones))
@@ -448,9 +473,8 @@ namespace NorvesLib::Modules::Audio::Private
         if (bDefinitionFull)
         {
             outStealIndex = oldestIndex;
-            return AudioResult::Success;
         }
-        if (!candidate.bVirtual && GetPhysicalVoiceCount() >= m_Config.MaxConcurrentVoices)
+        else if (!candidate.bVirtual && GetPhysicalVoiceCount() >= m_Config.MaxConcurrentVoices)
         {
             // 新規は目標音量と最も新しい通し番号で、既存と同じ順序に入れる。
             const Instance* lowest = &candidate;
@@ -471,6 +495,7 @@ namespace NorvesLib::Modules::Audio::Private
             }
             outStealIndex = lowestIndex;
         }
+        state.LastClipIndex = clipIndex;
         return AudioResult::Success;
     }
 
@@ -514,27 +539,20 @@ namespace NorvesLib::Modules::Audio::Private
         state.RecentPlayCount = std::min(state.RecentPlayCount + 1, DefinitionState::RecentPlayCapacity);
     }
 
-    SoundClip SoundSystem::SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex)
+    uint32_t SoundSystem::SelectClipIndex(uint32_t count, uint32_t forcedClipIndex, uint32_t lastClipIndex)
     {
-        DefinitionState& state = m_DefinitionStates.at(definition.Id);
-        const uint32_t count = static_cast<uint32_t>(definition.Clips.size());
-        uint32_t selected = 0;
         if (forcedClipIndex < count)
         {
-            selected = forcedClipIndex;
+            return forcedClipIndex;
         }
-        else if (count > 1)
+        if (count == 1)
         {
-            const bool bHasPrevious = state.LastClipIndex < count;
-            selected = static_cast<uint32_t>(m_Generator.GetInt(0,
-                static_cast<int32_t>(count - (bHasPrevious ? 2 : 1))));
-            if (bHasPrevious && selected >= state.LastClipIndex)
-            {
-                ++selected;
-            }
+            return 0;
         }
-        state.LastClipIndex = selected;
-        return definition.Clips[selected];
+        const bool bHasPrevious = lastClipIndex < count;
+        const uint32_t selected = static_cast<uint32_t>(m_Generator.GetInt(0,
+            static_cast<int32_t>(count - (bHasPrevious ? 2 : 1))));
+        return bHasPrevious && selected >= lastClipIndex ? selected + 1 : selected;
     }
 
     void SoundSystem::PushNoiseEvent(const SoundDefinition& definition, const Math::Vector3& position, bool bGlobal,
@@ -581,7 +599,6 @@ namespace NorvesLib::Modules::Audio::Private
         instance.OwnerKey = params.OwnerKey;
         instance.Position = position;
         instance.bGlobal = bGlobal;
-        instance.bLoop = definition.bLoop;
         instance.Category = definition.Category;
         instance.FadeOutMs = definition.FadeOutMs;
         instance.Priority = definition.Priority;
@@ -615,7 +632,7 @@ namespace NorvesLib::Modules::Audio::Private
             return AudioResult::Rejected;
         }
         uint32_t stealIndex;
-        const AudioResult admission = CheckPlayAdmission(definition, instance, stealIndex);
+        const AudioResult admission = CheckPlayAdmission(definition, instance, forcedClipIndex, stealIndex);
         if (admission != AudioResult::Success)
         {
             return admission;
@@ -625,19 +642,19 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return AudioResult::InvalidState;
         }
-        instance.VoiceDesc = {definition.bLoop, definition.LoopBeginFrame, definition.LoopLengthFrames, 0,
-            std::min(std::max(12.0f, pitch) + (instance.bSpatial ? 12.0f : 0.0f), kAudioMaxVoicePitchSemitones)};
+        // 休眠で始める場合も、ほかのボイスを奪う場合も、先に再生できるか確かめる。
+        if (!instance.Clip.IsValid() || !ResolveVoiceLoop(definition, instance.Clip, instance.VoiceDesc))
+        {
+            return AudioResult::InvalidState;
+        }
+        instance.bLoop = instance.VoiceDesc.bLoop;
+        instance.VoiceDesc.MaxPitchSemitones =
+            std::min(std::max(12.0f, pitch) + (instance.bSpatial ? 12.0f : 0.0f), kAudioMaxVoicePitchSemitones);
         // 3D の声だけリバーブへ送る。量は仮。
         instance.VoiceDesc.ReverbSendGain = instance.bSpatial ? 1.0f : 0.0f;
         if (instance.bSpatial)
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
-        }
-        // 休眠で始める場合も、ほかのボイスを奪う場合も、先に再生できるか確かめる。
-        instance.Clip = SelectClip(definition, forcedClipIndex);
-        if (!instance.Clip.IsValid())
-        {
-            return AudioResult::InvalidState;
         }
         instance.VoiceDesc.OutputBus = outputBusOverride != nullptr ? *outputBusOverride : ResolveOutputBus(definition, instance.Clip);
         instance.Format = instance.Clip.GetFormat();

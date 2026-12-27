@@ -231,11 +231,12 @@ namespace NorvesLib::Modules::Audio::Private
         bool AdvancePlayFrame(Instance& instance, float deltaSeconds) const;
         [[nodiscard]] uint32_t GetResumeFrame(const Instance& instance) const;
         // 上限と抑制の方針は、この入口に集約する。
-        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex);
+        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
+                                       uint32_t forcedClipIndex, uint32_t& outStealIndex);
         [[nodiscard]] static bool IsLowerVoiceRank(const Instance& left, const Instance& right);
         AudioResult StealInstance(uint32_t index);
         void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal);
-        SoundClip SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex = UINT32_MAX);
+        uint32_t SelectClipIndex(uint32_t count, uint32_t forcedClipIndex, uint32_t lastClipIndex);
         uint32_t AcquireSlot();
         void ReleaseSlot(uint32_t index);
         Instance* Resolve(SoundInstanceHandle handle);

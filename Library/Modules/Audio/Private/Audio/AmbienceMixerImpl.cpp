@@ -91,7 +91,9 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return {};
         }
-        return {true, definition->bLoop, definition->HasStereoClip()};
+        const bool bAllLoop = std::all_of(definition->Clips.begin(), definition->Clips.end(),
+            [definition](const SoundClip& clip) { return definition->ShouldLoop(clip); });
+        return {true, bAllLoop, definition->HasStereoClip()};
     }
 
     AudioResult AmbienceMixerImpl::Reload(Core::Container::Span<const uint8_t> jsonBytes, AmbienceReloadReport& outReport)

@@ -205,7 +205,7 @@ namespace NorvesLib::Modules::Audio::Private
                     diagnostic.Detail = TEXT("loop");
                     return false;
                 }
-                definition.bLoop = loop.AsBool();
+                definition.LoopMode = loop.AsBool() ? SoundLoopMode::On : SoundLoopMode::Off;
             }
             const auto policy = object.FindMember("limit_policy");
             if (policy.IsValid())
