@@ -21214,3 +21214,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: Blender の上での動き（焼き・書き出し・比較の描画）と、Blender の出力を AssetCook で cook する通し。Blender は起動しない決まりなので回していない。人が見るときの見どころは、すぐ上の反復 1〜3 の節に書いた。
 - Notes: `G6-GR103-BLENDER-CHECK` と `G17-GR129-BAKE-CHECK`（どちらも backlog）の `verify` も、存在しない `Test/Tools/Blender/` のスクリプトを呼んでいる。着手する前に直す必要がある。
 - Next: この項目の残りは無い。
+- U7 評価の差し戻し 3 点（参照ファイルの上書き・UV の重なり・境界ボックスの許容値）を直す: 着地(直し 0 回)

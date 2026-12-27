@@ -63,7 +63,7 @@ blender --background --factory-startup --python-exit-code 1 --python Scripts/Ble
 | `high_object` | 文字列または `null` | `null` | A から選ぶメッシュのオブジェクト名 |
 | `low_object` | 文字列または `null` | `null` | `low` から選ぶメッシュのオブジェクト名 |
 | `target_triangles` | 整数、4〜10000000 または `null` | `null` | A の複製を間引くときの目標三角形数 |
-| `bbox_tolerance` | 数値、0〜1 | `0.005` | A の境界ボックスの対角に対して許すずれ |
+| `bbox_tolerance` | 数値、0〜0.005 | `0.005` | A の境界ボックスの対角の長さに対して許すずれの割合（最大 0.5%） |
 | `unwrap` | `auto` / `always` / `never` | `auto` | UV を展開し直す条件 |
 | `max_stretch` | 正の数 | `4.0` | UV の伸びを判定する上限 |
 | `unwrap_angle_deg` | 数値、1〜89 | `66` | 自動展開で面を分ける角度（度） |
@@ -100,7 +100,11 @@ blender --background --factory-startup --python-exit-code 1 --python Scripts/Ble
 
 ### 1. メッシュをそろえて境界ボックスを比べる
 
-`bake_lowpoly.py` は `rig_core.py` の `GLTF_STATIC_EXPORT_TABLE` で Blender の版と書き出しオプションを確認し、指定した入力と出力の重複や予算 JSON を調べる。各ファイルから名前で指定したメッシュを選び、名前を省略した場合は全メッシュを結合する。親を外してもワールド座標を保ち、移動・回転・拡大縮小を適用する。
+`bake_lowpoly.py` は `rig_core.py` の `GLTF_STATIC_EXPORT_TABLE` で Blender のバージョンと書き出しオプションを確認し、予算 JSON を調べる。出力先が A、B、予算 JSON、またはモデルの参照先と同じファイルなら、書き出す前に止まる。作業用ファイルと記録も出力に含む。
+
+`bake_core.referenced_files(path)` は `.gltf` と `.glb` の JSON だけを読み、外部バッファと画像のうち実在するファイルを返す。URI の `%20` などを元に戻し、相対パスはモデルのフォルダを基準にする。埋め込みデータは除く。`.blend` は読み込み後に `bpy_stage.check_blend_paths` で外部ファイルと出力先を照合する。
+
+各ファイルから名前で指定したメッシュを選び、名前を省略した場合は全メッシュを結合する。親を外してもワールド座標を保ち、移動・回転・拡大縮小を適用する。
 
 `low` を省いた場合は変換を適用した A を複製し、三角形数が目標を超えていれば Decimate の `COLLAPSE` で間引く。複製側のカスタム法線と辺・面のシャープ指定を除く。読み込んだ場合も複製した場合も B を三角形に分ける。
 
@@ -108,7 +112,7 @@ blender --background --factory-startup --python-exit-code 1 --python Scripts/Ble
 
 ### 2. UV を決めて画像の一辺を求める
 
-B の材質を外し、全ての面を 1 つの材質にまとめる。UV は最初の層（UV0）だけを使う。`unwrap_reasons` が調べるのは次の 4 点である。
+B の材質を外し、全ての面を 1 つの材質にまとめる。UV は最初の層（UV0）だけを使う。`unwrap_reasons` は次の 5 点を調べ、該当する理由の一覧と測定値を返す。UV がなければ測定値は空になる。
 
 | 理由 | 条件 |
 |---|---|
@@ -116,8 +120,13 @@ B の材質を外し、全ての面を 1 つの材質にまとめる。UV は最
 | `stretch` | 三角形ごとの 3D 面積と UV 面積の比を全体の面積比で割った最大値が `max_stretch` を超える |
 | `outside_uv` | U または V が 0〜1 の外に `1e-6` を超えてはみ出す |
 | `zero_uv` | 3D 面積が正なのに UV 面積が 0 の三角形がある |
+| `overlap` | UV 上で三角形の内部どうしが重なる。包含や隣の面への折り返しも含む |
 
-`auto` はどれかに該当したとき、`always` は毎回展開し直す。`never` は元の UV0 を使い、UV がなければ失敗する。再展開には Blender の Smart UV Project（`smart_project`）を使い、`pack_islands` で回転と拡大縮小を許して島を配置する。展開と配置には同じ `island_margin` を渡す。問題が残ると `WARNING` を出す。焼いた色に頂点カラーが重ねて掛からないように B のカラー属性は削除する。
+UV が重なると複数の面に同じ画素の色が付く。両方の三角形の各辺に垂直な方向で食い込みの深さを測り、最小値が UV 座標で `1e-5`（2048 画素四方で約 0.02 画素）を超えると重なりと判定する。辺や頂点で接するだけの面や UV 面積が 0 の面は数えない。この判定は予算の測定や警告には使わない。
+
+`auto` はどれかに該当したとき、`always` は毎回展開し直す。`never` は元の UV0 を使い、UV がなければ失敗する。`never` で残した問題も、再展開後に残った問題も `remaining_reasons` に記録し、`WARNING` を出す。
+
+再展開には Blender の Smart UV Project（`smart_project`）を使い、`pack_islands` で回転と拡大縮小を許して島を配置する。展開と配置には同じ `island_margin` を渡す。焼いた色に頂点カラーが重ねて掛からないように B のカラー属性は削除する。
 
 `texture_size_for` は B の 3D 面積の合計を S、UV 面積の合計を U、目標密度を D として、正方形の一辺を次のように求める。S と U はともに正でなければならない。
 
@@ -363,7 +372,7 @@ AssetCook と同じく、既定シーンの根からメッシュまでの変換�
 | `seed`、`device` | 焼いたときのシードとデバイス名 |
 | `blender` | `details` を渡したときだけ残す焼きの詳細。段の `record.json` にある `blender_version` は版だけを示す |
 
-`bake` 段は `bake_core.bake` の `sources` に A と、別に読んだ場合は B のパスを渡す。これらのパスと SHA-256 も `inputs` に入る。`details` に渡す次の値は `blender` にまとめて記録する。
+`bake_core.bake` は `sources` に指定したモデルと、そのモデルが参照する外部バッファや画像のパスと SHA-256 を `inputs` に記録する。`bake` 段は A と、別に読み込んだ B を渡す。`.blend` の場合は Blender が読み込み後に列挙した外部ファイルも渡す。`details` の内容は `blender` にまとめて記録する。
 
 | 欄 | 内容 |
 |---|---|
@@ -447,7 +456,9 @@ blender --background --factory-startup --python-exit-code 1 --python Scripts/Ble
 | `samples` | 整数、1〜4096 | `64` | Cycles のサンプル数 |
 | `seed` | 整数、0〜2147483647 | `0` | 固定シード |
 
-`decimated` と `target_triangles` は併用できない。両方を省くと焼き込み済みモデルの実際の三角形数を目標に `high` を間引く。各入力の全メッシュを結合して変換を適用するため、焼くときに名前で一部だけを選んだ場合は比較する範囲に注意する。入力と各出力には互いに異なるファイルを指定する。
+`decimated` と `target_triangles` は併用できない。両方を省くと焼き込み済みモデルの実際の三角形数を目標に `high` を間引く。各入力の全メッシュを結合して変換を適用するため、焼くときに名前で一部だけを選んだ場合は比較する範囲に注意する。
+
+PNG 3 枚と `record` にはそれぞれ別の保存先を指定する。`high`、`decimated`、`baked` の本体や参照先と重なると、出力先のファイルを置き換える前に止まる。`.gltf` と `.glb` の参照先は設定の検査時に、`.blend` の参照先はモデルの読み込み直後に調べる。
 
 ### camera
 

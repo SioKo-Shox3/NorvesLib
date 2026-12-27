@@ -27,12 +27,14 @@ def validate(raw):
 
 def check_paths(inputs, outputs):
     """まだない出力同士の重複と、既存ファイルへの別名やリンクも調べる。"""
+    existing = []
     for path in inputs:
         if not path.is_file():
             raise bpy_stage.StageError(f"入力ファイルが見つかりません。{path}")
+        existing.append(path)
+        existing.extend(bake_core.referenced_files(path))
     directories = {path.parent.resolve() for path in outputs}
     seen = set()
-    existing = list(inputs)
     for path in outputs:
         resolved = path.resolve()
         if resolved in directories or (path.parent.exists() and not path.parent.is_dir()):
@@ -49,6 +51,14 @@ def check_paths(inputs, outputs):
             existing.append(path)
 
 
+def _outputs(config, output, work, spec_path, spec):
+    return [
+        work, work.with_suffix(".bin"), output.with_suffix(".bin"),
+        *(output.parent / asset["source_path"] for asset in spec["assets"]),
+        output.parent / "bake_record.json", spec_path, Path(config["record"]),
+    ]
+
+
 def preflight(config, sources, output, work, spec_path):
     settings = config["settings"]
     if output.suffix != ".gltf":
@@ -63,11 +73,7 @@ def preflight(config, sources, output, work, spec_path):
             raise bpy_stage.StageError("予算の JSON はオブジェクトで指定してください。")
         bake_core.budget_profile(profile)
 
-    check_paths(inputs, [
-        work, work.with_suffix(".bin"), output.with_suffix(".bin"),
-        *(output.parent / asset["source_path"] for asset in spec["assets"]),
-        output.parent / "bake_record.json", spec_path, Path(config["record"]),
-    ])
+    check_paths(inputs, _outputs(config, output, work, spec_path, spec))
     if settings["texture_formats"] == "bc":
         common.log_line("WARNING", {
             "message": "現在の AssetCook --asset-set は BC 形式を受け付けません。一括処理には rgba8 を指定してください。",
@@ -298,6 +304,9 @@ def run_bake(config):
     spec = preflight(config, sources, output, work, spec_path)
 
     high, low, bounds, details = prepare_meshes(config["input"], settings)
+    references = []
+    if any(Path(path).suffix.lower() == ".blend" for path in sources):
+        references = bpy_stage.check_blend_paths(_outputs(config, output, work, spec_path, spec))
     # 材質を一つにまとめても、両面を描いていた面の裏側を消さない。
     slots = low.material_slots if settings["low"] else high.material_slots
     culling = bool(slots) and all(slot.material and slot.material.use_backface_culling for slot in slots)
@@ -311,7 +320,7 @@ def run_bake(config):
     record = bake_core.bake(
         work, output.stem, output.parent, **images, profile=settings["profile"],
         delight_mode=settings["delight"], delight_strength=settings["delight_strength"],
-        seed=settings["bake_seed"], device="CPU", sources=sources, details=details,
+        seed=settings["bake_seed"], device="CPU", sources=[*sources, *references], details=details,
     )
     common.write_json(spec_path, spec)
     warnings = record["budget"]["warnings"]

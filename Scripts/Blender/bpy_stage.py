@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import sys
 import traceback
 from typing import NoReturn
@@ -77,6 +78,18 @@ def run_stage(
 
 def reset_empty_scene() -> None:
     _require_finished(bpy.ops.wm.read_factory_settings(use_empty=True), "空のシーンへの初期化")
+
+
+def check_blend_paths(outputs: Iterable[Path]) -> list[Path]:
+    """読み込んだ外部ファイルと出力先の重複を調べ、記録用に参照先を返す。"""
+    # Blender 5.2 では packed の既定値 False で梱包済みのデータを除く。
+    files = [Path(path) for path in bpy.utils.blend_paths(absolute=True) if os.path.isfile(path)]
+    for output in outputs:
+        if output.exists():
+            for source in files:
+                if output.samefile(source):
+                    raise StageError(f"出力先 {output} が参照先 {source} と同じファイルです。")
+    return files
 
 
 def open_blend(path: str) -> None:

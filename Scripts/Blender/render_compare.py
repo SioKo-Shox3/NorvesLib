@@ -11,6 +11,7 @@ from time import perf_counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
+import bake_core
 import bake_cycles
 import bpy_stage
 import common
@@ -61,20 +62,29 @@ def _outputs(config):
 def _check_paths(config):
     # 未作成の出力は絶対パスで、既存のファイルはハードリンクも含めて照合する。
     try:
-        inputs = [Path(path).resolve() for path in _inputs(config)]
+        inputs = []
+        for source in _inputs(config):
+            path = Path(source)
+            inputs.append(path.resolve())
+            if path.is_file():
+                inputs.extend(bake_core.referenced_files(path))
         directory = Path(config["output_dir"]).resolve()
         if directory in inputs or (directory.exists() and not directory.is_dir()):
             raise rig_core.SettingsError("output_dir にはフォルダを指定してください。")
         used = inputs + [directory]
         for path in [*_outputs(config).values(), Path(config["record"])]:
             dest = path.resolve()
-            if dest in used or (dest.exists() and any(p.exists() and dest.samefile(p) for p in used)):
-                raise rig_core.SettingsError(f"入力やほかの出力と重ならない保存先を指定してください（{path}）。")
-            if dest.exists() and not dest.is_file():
+            exists = dest.exists()
+            for other in used:
+                if dest == other or (exists and other.exists() and dest.samefile(other)):
+                    raise rig_core.SettingsError(f"出力先 {path} が {other} と重なっています。")
+            if exists and not dest.is_file():
                 raise rig_core.SettingsError(f"保存先にファイルを指定してください（{path}）。")
             used.append(dest)
     except rig_core.SettingsError:
         raise
+    except bake_core.BakeError as error:
+        raise rig_core.SettingsError(str(error)) from error
     except (OSError, RuntimeError, ValueError) as error:
         raise rig_core.SettingsError("入力と保存先のパスを確認してください。") from error
 
@@ -166,6 +176,8 @@ def _setup_scene(config):
 def _render(config, key, path, output, target=None):
     bpy_stage.reset_empty_scene()
     obj = bpy_stage.load_single_mesh(path, None, "比較用のメッシュ")
+    if Path(path).suffix.lower() == ".blend":
+        bpy_stage.check_blend_paths([*_outputs(config).values(), Path(config["record"])])
     bpy_stage.apply_object_transform(obj)
     if target is None:
         triangles = bpy_stage.mesh_counts(obj)["triangles"]

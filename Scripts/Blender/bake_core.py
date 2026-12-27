@@ -31,7 +31,7 @@ BAKE_FIELDS = {
     "high_object": ("str?", None),
     "low_object": ("str?", None),
     "target_triangles": ("int?", None, 4, 10000000),
-    "bbox_tolerance": ("number", 0.005, 0, 1),
+    "bbox_tolerance": ("number", 0.005, 0, 0.005),
     "unwrap": ("choice", "auto", ("auto", "always", "never")),
     "max_stretch": ("positive", 4.0),
     "unwrap_angle_deg": ("number", 66, 1, 89),
@@ -616,6 +616,48 @@ def _check_document(doc):
     return primitive
 
 
+def referenced_files(path):
+    """取り込む glTF または GLB の JSON から、実在する外部バッファと画像を列挙する。"""
+    path = Path(path)
+    extension = path.suffix.lower()
+    if extension not in (".gltf", ".glb"):
+        return []
+    try:
+        if extension == ".glb":
+            with path.open("rb") as file:
+                magic, version, size, length, kind = struct.unpack("<4sIII4s", file.read(20))
+                if (magic != b"glTF" or version != 2 or kind != b"JSON"
+                        or length > size - 20 or size != os.fstat(file.fileno()).st_size):
+                    raise BakeError(f"{path} の GLB ヘッダーか JSON の長さが不正です。")
+                doc = common._parse_json(file.read(length).decode("utf-8"))
+        else:
+            doc = common.read_json(path)
+        rig.mapping(doc, "glTF")
+        files = []
+        for key in ("buffers", "images"):
+            for item in rig.objects(doc.get(key, []), key):
+                if "uri" not in item:
+                    continue
+                uri = item["uri"]
+                if not isinstance(uri, str) or not uri:
+                    raise BakeError(f"{path} の {key} に不正な URI があります。")
+                if uri[:5].lower() == "data:":
+                    continue
+                decoded = unquote(uri)
+                if "\0" in decoded:
+                    raise BakeError(f"{path} の {key} の URI にヌル文字があります。")
+                source = path.parent / decoded
+                if source.is_file():
+                    files.append(source)
+        return list(dict.fromkeys(files))
+    except BakeError:
+        raise
+    except (rig.ReadError, common.ConfigError) as error:
+        raise BakeError(f"{path} の参照先を確認できません。{error}") from None
+    except (OSError, ValueError, RecursionError, struct.error):
+        raise BakeError(f"{path} の参照先を読めません。ファイルと JSON の形式を確認してください。") from None
+
+
 def _buffer_path(directory, buffer):
     uri = buffer.get("uri")
     if not isinstance(uri, str) or not uri:
@@ -949,8 +991,9 @@ def _prepare_gltf(path, name, out_dir, extra_inputs=(), extra_outputs=()):
                 continue
             if not dest.is_file():
                 raise BakeError(f"出力先 {dest} はファイルではありません。")
-            if any(source.exists() and dest.samefile(source) for source in inputs):
-                raise BakeError(f"出力 {dest} が入力と同じファイルです。別の名前かディレクトリを指定してください。")
+            for source in inputs:
+                if source.exists() and dest.samefile(source):
+                    raise BakeError(f"出力先 {dest} が入力 {source} と同じファイルです。")
             if any(dest.samefile(other) for other in existing):
                 raise BakeError(f"出力 {dest} が別の出力と同じファイルを指しています。")
             existing.add(dest)
@@ -1145,11 +1188,78 @@ def _measure_uv(triangles, positions, uvs):
     }, corners, valid
 
 
+def _overlap_on_axes(first, second):
+    """first の各辺に垂直な軸で、両方向に 1e-5 を超えて食い込む組を返す。"""
+    tolerance = 1e-5
+    edges = np.roll(first, -1, axis=1) - first
+    axes = np.stack((-edges[..., 1], edges[..., 0]), axis=-1)
+    axes /= np.hypot(axes[..., 0], axes[..., 1])[..., None]
+    # 各辺を原点とすると、自分の三角形の射影は 0 と対頂点の高さの間になる。
+    height = np.einsum("ijk,ijk->ij", np.roll(first, 1, axis=1) - first, axes)
+    distances = np.einsum("ijkl,ijl->ijk", second[:, None] - first[:, :, None], axes)
+    return ((distances.max(axis=2) - np.minimum(height, 0) > tolerance)
+            & (np.maximum(height, 0) - distances.min(axis=2) > tolerance)).all(axis=1)
+
+
+def _has_uv_overlap(corners):
+    """外接矩形を階層化し、矩形が交わる組だけを小分けにして分離軸で調べる。"""
+    count = len(corners)
+    if count < 2:
+        return False
+    # 全て同じ UV なら、許容幅より薄い場合も 1 組で判定が決まる。
+    if (corners == corners[0]).all():
+        return bool(_overlap_on_axes(corners[:1], corners[:1])[0])
+    # 葉の数を 2 のべき乗にそろえ、余った葉は空の矩形にする。
+    size = 1 << (count - 1).bit_length()
+    lower = np.full((size, 2), np.inf)
+    upper = np.full((size, 2), -np.inf)
+    lower[:count] = corners.min(axis=1)
+    upper[:count] = corners.max(axis=1)
+    centers = np.full((size, 2), np.inf)
+    centers[:count] = lower[:count] * 0.5 + upper[:count] * 0.5
+
+    # U と V を交互に使い、各まとまりを中心座標の中央値で二分する。
+    order = np.arange(size)
+    width, axis = size, 0
+    while width > 2:
+        groups = order.reshape(-1, width)
+        split = np.argpartition(centers[groups, axis], width // 2, axis=1)
+        order = np.take_along_axis(groups, split, axis=1).ravel()
+        width //= 2
+        axis = 1 - axis
+    levels = [(lower[order], upper[order])]
+    while len(levels[-1][0]) > 1:
+        lo, hi = levels[-1]
+        levels.append((np.minimum(lo[::2], lo[1::2]), np.maximum(hi[::2], hi[1::2])))
+
+    def intersects(level, left, right):
+        lo, hi = levels[level]
+        # 同じ枝の中も調べる。葉では自分自身を除き、どの階層でも逆順の組は調べない。
+        keep = left <= right if level else left < right
+        keep &= (lo[left] < hi[right]).all(axis=1) & (lo[right] < hi[left]).all(axis=1)
+        left, right = left[keep], right[keep]
+        if not len(left):
+            return False
+        if not level:
+            a, b = corners[order[left]], corners[order[right]]
+            return bool((_overlap_on_axes(a, b) & _overlap_on_axes(b, a)).any())
+        # 全ての矩形が重なっていても、子の組を一度に 16384 組までしか作らない。
+        for start in range(0, len(left), 4096):
+            a = left[start:start + 4096, None] * 2 + [0, 0, 1, 1]
+            b = right[start:start + 4096, None] * 2 + [0, 1, 0, 1]
+            if intersects(level - 1, a.ravel(), b.ravel()):
+                return True
+        return False
+
+    root = np.array([0])
+    return intersects(len(levels) - 1, root, root)
+
+
 def unwrap_reasons(triangles, positions, uvs, max_stretch):
     """UV を展開し直す理由のリストと測定値の辞書を返す。UV がなければ辞書は空になる。"""
     if uvs is None:
         return ["missing_uv"], {}
-    metrics, _, _ = _measure_uv(triangles, positions, uvs)
+    metrics, corners, valid = _measure_uv(triangles, positions, uvs)
     reasons = []
     if metrics["max_stretch"] > max_stretch:
         reasons.append("stretch")
@@ -1157,6 +1267,8 @@ def unwrap_reasons(triangles, positions, uvs, max_stretch):
         reasons.append("outside_uv")
     if metrics["zero_uv_triangles"]:
         reasons.append("zero_uv")
+    if _has_uv_overlap(corners[valid]):
+        reasons.append("overlap")
     return reasons, metrics
 
 
@@ -1237,7 +1349,7 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
          sources=(), details=None):
     """焼いた画像の配列または PNG のパスからモデルと画像を仕上げ、保存した記録を返す。
 
-    sources に並べた元資産のパスとハッシュは inputs に、details の辞書は blender に記録する。
+    sources の元資産とその外部参照のパスとハッシュは inputs に、details の辞書は blender に記録する。
     """
     start = previous = perf_counter()
     seconds = {}
@@ -1258,6 +1370,8 @@ def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metalli
     if details is not None and not isinstance(details, dict):
         raise BakeError("details は辞書で指定してください。")
     inputs = [Path(path) for path in sources]
+    references = [ref for path in inputs for ref in referenced_files(path)]
+    inputs = list(dict.fromkeys([*inputs, *references]))
     if isinstance(profile, (str, os.PathLike)):
         if profile == "prop":
             profile = {}
