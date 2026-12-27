@@ -140,7 +140,8 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path ImportSettingsPath;
         Core::Container::VariableArray<ModelImageFingerprint> EmbeddedImages;
     };
-    // 入力/設定のcache照合用。v0/骨格は画像decodeをしない。明示v1はARM inventoryのため画像解析をする。
+    // 入力と設定のキャッシュ照合用。v0 は外部画像も読み、AO と金属度・粗さが別画像なら合成時にデコードする。
+    // v1 は ARM の出力を決めるために画像を解析する。骨格モデルの画像はデコードしない。
     // geometry変換・cluster化・NVMESH/NVTEX出力は行わない。
     // 全metadataを所有し、失敗時outを保持する。成功はmodel自体のcook可能性を保証しない。
     [[nodiscard]] bool FingerprintModelCookSource(const uint8_t* sourceBytes, size_t sourceSize,
