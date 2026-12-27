@@ -4,6 +4,7 @@
 #include "CookReferenceValues.h"
 #include "VorbisImporter.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Asset/CookedCollisionFormat.h"
 #include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
@@ -204,6 +205,15 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "material_profile_mismatch");
                 }
                 return ParseCookedFurMaterial(payload).Succeeded() || Fail(error, "material_payload_mismatch");
+            }
+            if (row.Kind == AssetKind::Collision)
+            {
+                if (!Equal(format, CookedCollisionFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedCollisionFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "collision_profile_mismatch");
+                }
+                return ParseCookedCollision(payload.GetSpan()).Succeeded() || Fail(error, "collision_payload_mismatch");
             }
             if (row.Kind == AssetKind::Audio)
             {

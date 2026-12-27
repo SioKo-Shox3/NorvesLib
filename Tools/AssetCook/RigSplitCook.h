@@ -1,5 +1,6 @@
 ﻿#pragma once
 // 明示library入口。候補bytes/manifestを所有し、file公開や増分skipは行わない。
+#include "CollisionCook.h"
 #include "RigSplitImageInputs.h"
 #include "SkeletalImportReport.h"
 #include "SkinnedLodBuilder.h"
@@ -45,7 +46,8 @@ namespace NorvesLib::Tools::AssetCook
     };
     struct RigSplitCookResult
     {
-        RigSplitCookEntry Skeleton, Mesh, Bank;
+        RigSplitCookEntry Skeleton, Mesh, Bank, CollisionEntry;
+        CollisionCookResult Collision;
         Core::Container::AnsiString ManifestJson;
         Core::Container::VariableArray<MeshEmbeddedImage> TexturePlans;
         // baseColorFactorをアルベドへ焼いた材質。元の材質番号の昇順。

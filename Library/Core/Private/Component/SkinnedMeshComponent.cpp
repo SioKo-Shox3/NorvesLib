@@ -781,6 +781,18 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
+    bool SkinnedMeshComponent::TryGetSlotMaterialOverride(uint32_t slot, Rendering::MaterialHandle& out) const
+    {
+        const auto lease = GetMaterialBindingLease();
+        if (!lease)
+        {
+            return false;
+        }
+        const auto handle = lease->GetHandle();
+        const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+        return m_SlotMaterials.TryGetOverride(handle.Id, handle.Generation, count, slot, out.Id);
+    }
+
     void SkinnedMeshComponent::SetCastShadow(bool bCastShadow)
     {
         getbCastShadow().Set(bCastShadow);

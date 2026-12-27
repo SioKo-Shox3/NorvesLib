@@ -9442,15 +9442,16 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G17-GR81-COOK-ENTRY: 取り込み設定の collision 節で、静的と骨格つきの cook が衝突形状を当てはめて collision の資産を出し、マニフェストで引けるようにする
-- status: todo
+- status: done
 - after: G17-GR81-FIT-CORE, G17-GR80-SIMPLIFY, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR81
 - needs-gr: GR82, GR96
 - done-when: (1) 取り込み設定の `collision` 節を読む: `{mode: none|box|capsule|sphere|convex|compound|per_bone_capsules, box: {yawOnly, aabb}, capsule: {axis: up|pca, radiusPercentile}, compound: {maxParts, minVolumeRatio}, convex: {maxVertices}, perBone: {minWeight}}`。未知のキー・型違い・mode に合わない欄(box のときの capsule など)は拒否する。`per_bone_capsules` では `perBone` と `capsule.radiusPercentile` だけを受ける。既にある `collision` 節の値を変えても model の source_hash は変わらず、collision の entry の source_hash(入力＋取り込みの変換・修復の設定＋collision の設定＋当てはめの版)だけが変わる。設定ファイルの無い静的モデルに初めて設定ファイルを足すと model の source_hash が 1 度変わることと、骨格つきのモデルで空の `collision` 節と節の省略の source_hash が違うことは、前からの規則なので不合格にしない。
   (2) `AssetKind::Collision = 9`(`notes-board` の割り当て)と manifest の `kind` の文字列 `collision` を足し、解析と書き出しの両方で扱う。`Docs/Architecture/AssetFallbackPolicy.md` の kind の一覧を今の kind に合わせる。
-  (3) cook: 静的の cook と `--asset-set` の model の行は、取り込みの変換と修復の後・簡略化の前のメッシュで当てはめる。モデルの隣の別のパッケージ(静的は `<モデルのパッケージ>.collision.nvpkg`)に entry を 1 つ書き、同じ merged manifest に collision の参照を 1 件足す。論理パスは `<モデルの論理パス>.collision`。`mode: none`・空の節・節の無い入力は collision の entry を作らず、出力は変更前とバイト一致。骨格つきの cook(`--rig-split` と `--asset-set` の nvskel.v1 の skinmesh)は bind の姿勢で当てはめ、`per_bone_capsules` は関節の名前と影響を使う。旧 NVSKEL(v0)の cook での指定と、静的モデルへの `per_bone_capsules` は、理由を出して失敗する。cook のログ(`COLLISION_FIT` の 1 行: mode・形の数・各形の寸法〔凸包は頂点数と平面数〕・体積比・時間)と `cook_report` の行に結果を出す。
+  (3) cook: 静的の cook と `--asset-set` の model の行は、取り込みの変換と修復の後・簡略化の前のメッシュで当てはめる。モデルの隣の別のパッケージ(静的は `<モデルのパッケージ>.collision.nvpkg`)に entry を 1 つ書き、同じ merged manifest に collision の参照を 1 件足す。論理パスは `<モデルの論理パス>.collision`。`mode: none`・空の節・節の無い入力は collision の entry を作らず、出力は変更前とバイト一致。骨格つきの cook(`--rig-split` と `--asset-set` の nvskel.v1 の skinmesh)は bind の姿勢で当てはめ、`per_bone_capsules` は関節の名前と影響を使う。旧 NVSKEL(v0)の cook での指定と、静的モデルへの `per_bone_capsules` は、理由を出して失敗する。cook のログ(`COLLISION_FIT` の 1 行: mode・形の数・各形の寸法〔凸包は頂点数と平面数〕・体積比・時間)と `cook_report` の行に結果を出す。`Scripts/CookAssets.ps1` は、モデルの行に続く衝突形状の行を、並びの位置に関係なく 1 件だけ受け付ける。一覧の `package_name`(textures・models・worlds)の末尾が `.collision.nvpkg` か `.img<番号>.nvpkg`(大文字小文字の違いと、末尾の `.`・空白は無視する)なら、その項目を焼く前に、論理パスとパッケージ名の分かる理由を出して止まる。`collision` の設定の有無・一覧の並び・`-OnlyLogicalPath` に関わらず同じに扱う。それより前の項目を焼いた後に止まるのは、今の重複の検査と同じなのでよい。
   (4) 増分の判定: 静的モデルの単体の `--skip-if-unchanged` は、`collision` 節の値だけを変えたとき model を skip して collision だけを作り直し、節を外すと manifest から古い行を取り除く。`--asset-set` は入力の行ごとに判定するので、`collision` だけの変更でもその行のモデルを焼き直すが、モデルの中身と source_hash は変わらない。`--asset-set` で節を外した後に残ったパッケージのファイルがあると、節を書き戻したとき `new_output_requires_absence` で止まる。この 2 つは既知の限界として認め、`Docs/Architecture/AssetCookWorkflow.md` に動きと対処が書いてあればよい。
   (5) verify のビルドが通る。試験は足さず、回さない。`--asset-set` の実際の出力と `Scripts/CookAssets.ps1` の実行は、この PC では回せないのでコードとの照合でよい。
+  (6) 次は既知の限界か前からの動きなので不合格にしない: glTF の読み込みが受け付けない URI(ASCII 以外の文字を含む名前など)の画像を、出力先とハードリンクなどで結んだときの上書き。`Scripts/CookAssets.ps1` の一覧の出力先どうしを、ハードリンク・シンボリックリンク・短い名前で同じファイルにした場合。同スクリプトで印が一致してモデルのパッケージが在るとき、隣の衝突形状や画像のファイルが消えていても焼き直さないこと。`cook_report.json` で衝突形状を作らない行にも `"collision":null` が付くこと。
 - verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1`
 - paths: Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/Private/Resource/ImportSettings.h, Library/Core/Private/Resource/ImportSettings.cpp, Library/Core/Private/Resource/ImportSettingsJson.cpp, Library/Core/Private/Resource/ImportSettingsHash.cpp, Library/Core/Private/Resource/CollisionImportSettings.h, Library/Core/Private/Resource/GLTFAnalyzer.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/CollisionCook.h, Tools/AssetCook/CollisionCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/RigSplitCook.h, Tools/AssetCook/RigSplitCook.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/CookBatchReport.h, Tools/AssetCook/CookBatchReport.cpp, Tools/AssetCook/SkeletalImportReport.h, Tools/AssetCook/CookManagedOutputs.h, Tools/AssetCook/ModelCookCache.h, Tools/AssetCook/ModelCookCache.cpp, Tools/AssetCook/CookCacheDecision.cpp, Tools/AssetCook/CookOutputPlan.h, Tools/AssetCook/CookOwnedState.cpp, Tools/AssetCook/CookOutputPackage.cpp, Tools/AssetCook/CMakeLists.txt, Scripts/CookAssets.ps1, Game/Bridge/NorvesLibBridgeAdapter.cpp, Docs/Architecture/ImportSettings.md, Docs/Architecture/NVCOLv0.md, Docs/Architecture/AssetFallbackPolicy.md, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
 - notes: GR81 の手順 (2)(5)（ロードマップ 3093・3099 行）。当てはめの入力は修復の後・簡略化の前のメッシュにする（ロードマップ 3085 行の順「import transform → repair → simplify → collision fit」は工程の並びで、簡略化の設定で衝突の形が変わらないよう、形は修復の出力から求める）。同じ取り込み設定と `MeshCooker.cpp` を G17-GR80-REPAIR・SIMPLIFY が触るので、その後にした。Bridge（`Game/Bridge/NorvesLibBridgeAdapter.cpp`）は `AssetKind` を使っているので、新しい kind を受けたときの扱いを確かめて、必要なら最小の差分で直す。危険地帯（アセットの形式・Public API）なので評価者を通す。試験を足す理由: collision の entry が増分の判定で取り残される・model の再 cook を巻き込むのは、古い当たりや cook の遅さとしてしか見えず黙って起きる。
@@ -11711,7 +11712,7 @@ TASK にした理由（判断の根拠）:
 - notes: 原因: `source_hash` に入れる値は `ImportSettings.cpp:95` の `AppendDouble` が `-0` を `+0` にそろえるが、ヘッダに書く値は `AudioCooker.cpp:95` で `settings.GainDb` を float に変換するだけなので、`AudioCooker.cpp:121` で符号ビットが残る。`Docs/Architecture/ImportSettings.md:189` は `-0` を `+0` にそろえると定めている。書いた後の照合（`decoded.GainDb != gainDb`）は `-0` と `+0` を等しいとみなすため、この食い違いを見つけられない。読み込み側（`CookedAudioLoader.cpp`）は変えない。G16-GR74-VORBIS-COOK も同じ `AudioCooker.cpp` と `CookerRevisions.h` を書き換える。先に統合されていて Vorbis の書き出しも `GainDb` を書いていれば、同じ直しをそこにも当てる。試験は作らない・回さない。アセットの形式の書き手（危険地帯）なので評価者を通す。
 
 ## G6-GR91-FUR-MATERIAL-ASSET-P1: 「ファー材質の編集」の画面で、保存できない Release では「保存」のボタンを出さず、「元に戻す」でスロットの個別設定を消さない
-- status: todo
+- status: done
 - done-when: (1) `FurMaterialEditView::DrawSave` は、`NORVES_BUILD_DEVELOPMENT` が 0 の構成(Release)では「保存」のボタンを出さず、JSON への保存は開発ビルドだけで行えることを 1 行で表示する。Debug と RelWithDebInfo の保存の動きと表示は変えない。`FurMaterialAsset::SaveJson` が Release で失敗を返す動きも変えない。(2) `SkeletalMaterialBindings` と `SkinnedMeshComponent` に、指定したスロットに現在の世代の個別設定があるときだけ true とその材質を返す読み取りの関数を足す(例: `TryGetOverride` と `TryGetSlotMaterialOverride`)。個別設定が無い・世代が違う・スロットが範囲外・描画 lease が無いときは false を返す。既存の `TryGetSlotMaterial`・`GetMaterial`・`SetSlotMaterial` の結果は変えない。(3) `FurMaterialEditView::DrawSlot` は、割り当ての前の状態をこの関数で調べ、個別設定があればその材質を、無ければ無効なハンドルを `SlotEdit::Original` に入れる。材質がスロット 0 と同じかどうかでは判断しない。「元に戻す」とシーンを離れるときの復元は、`Original` をそのまま `SetMaterial(slot, …)` に渡す形にし、要らなくなった `RestoreSlot` の特別扱いは消す。(4) 次の 3 通りをコードで追って確かめ、`PROGRESS.md` に書く。スロット 0 と 1 に同じ材質を個別に設定し、1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が残り、その後 0 を変えても 1 は変わらない。個別設定の無いスロット 1 は、戻した後もスロット 0 に従う。共通材質を使っていたスロット 0 は、戻した後に個別設定が残らない。(5) `Docs/Architecture/NVMATv0.md` の「画面で調整して保存する」の節に、Release では「保存」のボタンが出ないことを書く。(6) Debug と Release の `Game` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - verify: `cmake --build build --config Release --target Game -- /m:1`
@@ -11721,7 +11722,7 @@ TASK にした理由（判断の根拠）:
 - notes: P1・P3・P5・P8 は同じ不具合。P7 は別の不具合だが、同じ画面の同じファイルを直すので 1 つにまとめた。どちらもコードを読んで確かめたもので、画面は動かしていない。保存: `NORVES_ENABLE_IMGUI` は構成に関係なく既定で ON なので、Release でも `--imgui` でこの画面が開く。`DrawSave`(`FurMaterialEditView.cpp:481-503`)は構成を見ずにボタンを出し、`SaveJson` は Release では必ず失敗を返す(`FurMaterialAsset.cpp:410-412`)。同じ cpp の `DrawLoad` が既に `#if NORVES_BUILD_DEVELOPMENT` を使っているので、その書き方に合わせる。元に戻す: `DrawSlot`(`FurMaterialEditView.cpp:320`)は、スロット 1 以降の材質がスロット 0 と同じなら個別設定が無いとみなし、無効なハンドルを覚える。このため戻すときに個別設定が外れ、`TryGetSlotMaterial`(`SkinnedMeshComponent.cpp:733-750`)がスロット 0 の材質を返すようになる。今の公開の関数は引き継いだ後の材質しか返さないので、個別設定の有無を読む関数が要る。今の Game には、2 つのスロットに同じ材質を個別に設定するコードは無い。ライブラリの利用側が設定したときに起きる。`GhostPoseComponent.cpp:66-67` も同じ見分け方をしているが、元の材質が変わるたびに写し直すので、このタスクでは変えない。`SkinnedMeshComponent.h` は公開の API なので評価者を通す。試験は足さない。アプリの起動での確かめもしない。
 
 ## G16-GR74-SOUND-STREAM-WIRE-P1: 再生に失敗した要求で「直前に鳴ったクリップ」の記録を進めず、続けて鳴る 2 回が同じクリップにならないようにする
-- status: todo
+- status: done
 - done-when: (1) `SoundSystem::Play` が `Success` を返すときだけ、選んだクリップを `DefinitionState::LastClipIndex` に記録する（例外は (2)）。今は受付を通った時点（`SoundSystem.cpp:497`）で記録するため、その後のピッチの上限（640 行）、最終の音量の検査、声の奪取、voice の作成・開始で失敗しても記録が進む。直した後は、これらの失敗で記録が変わらない。クリップが 2 本でピッチの揺らぎと再生の抑制が無い定義に、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2 回目は `InvalidState` のままで、3 回目は 1 回目と違うクリップを選ぶ。このことをコードを追って確かめ、`PROGRESS.md` に書く。(2) 選んだクリップ自体が使えない失敗（`Clip.IsValid()` が偽、3D でステレオ、`IsPlayableVoiceDesc` が偽）では、今と同じく記録を進める。進めないと、クリップが 2 本で片方が使えない定義は、もう片方が 1 回鳴った後、使えない方だけを選び続けて鳴らなくなる。この場合に、使える方が続けて鳴ることは認める。(3) 判定の順、戻り値、診断の数、音の出来事の件数、成功した再生で乱数を引く順と回数は変えない。`PlayAtClip` でクリップを指定した再生と、休眠で始まる再生も、成功したときは今までどおり記録する。(4) `Docs/Architecture/AudioFlow.md` の「受付を通ったときだけ、直前に選んだクリップの記録を更新する」（538 行あたり）と、`Docs/AudioValidation/GR72Acceptance.md` の「バリエーション」の節を、(1)(2) の規則に合わせて直す。(5) Debug の Game のビルドが通る。
 - verify: `cmake --build build --config Debug --target Game -- /m:1`
 - paths: Library/Modules/Audio/Private/Audio/SoundSystem.cpp, Library/Modules/Audio/Private/Audio/SoundSystem.h, Docs/Architecture/AudioFlow.md, Docs/AudioValidation/GR72Acceptance.md, TASKS.md, PROGRESS.md
@@ -11730,7 +11731,7 @@ TASK にした理由（判断の根拠）:
 - notes: 9664f7074 のコードを読んで確かめた（実行はしていない）。受付の `CheckPlayAdmission` が 497 行で記録を進め、ピッチの上限の検査はその後の 640 行にある。クリップが 2 本なら `SelectClipIndex` は必ず直前と違う方を返すので、失敗を 1 回挟むと 1 回目と 3 回目が必ず同じクリップになる。G8-GR72-SOUND-SYSTEM の done-when (1) の「直前と同じ clip を避ける」に反する。同じファイルの `RecordPlay` は成功の後にだけ呼ばれ、クールダウンと重複の抑制の記録を進めているので、クリップの記録もそこへ移すのが素直。足音の袋（`FootstepSystemImpl`）は自分で成功を見て進めているので変えない。試験は作らない・回さない。
 
 ## G17-GR97-COOK-INPUT-P1: 予算を超えた `--asset-set` でレポートを保存できなかったとき、無い保存先を案内せず、保存の失敗と理由を表示する
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `TextureAssetSetCookResult::BudgetExceeded` の分岐が、`report.ReportDirectory` が空のとき（レポートを保存できなかったとき）は「see adjacent .reports run directory」を出さず、予算の超過とレポートの保存の失敗の両方が分かる 1 行を stderr に出す。その行に `CookTextureAssetSetWithOutcome` が返した `error`（`budget_exceeded; report: <理由>` の形）を含める。(2) 理由の文字列が空のとき（`CookBatchReport.cpp` の `N::Direct` の失敗は理由を設定しない）も、保存に失敗したことは表示する。(3) レポートを保存できたときの表示（`cook_report_directory=<path>` と今の案内文）は変えない。どちらの場合も終了コードは 2 のままにする。予算超過以外の結果の表示と終了コードも変えない。(4) `<RuntimeRoot>.reports` が通常のファイルの場合に (1) の行が出ることを、`WriteCookBatchReport` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
@@ -11752,7 +11753,7 @@ TASK にした理由（判断の根拠）:
   `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
 
 ## G2-GR96-MODEL-ANALYSIS-P2-P1: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set:` を 1 行に 1 回だけ出す
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `reject` が、渡された理由の先頭に既に `texture_asset_set: ` があるときは接頭辞を足さず、無いときだけ足す。有効な spec v2 の 1 件目の資産の `kind` を未知の値に変えたとき、標準エラーの行が `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` の形になる。(2) `Tools/AssetCook/TextureAssetSetCook.cpp` で、接頭辞の付いた理由を別の文に入れ直す 2 か所も重ねない。generators の実行に失敗したときの `error = "texture_asset_set: "` と `runError` の連結と、`CollectMaterialTextures` の「元画像のパスが不正です」の後ろに付ける理由の 2 つ。どちらも、理由の先頭に接頭辞があればそれを除いてからつなぐ。(3) 接頭辞の重なり以外は変えない。接頭辞の無い理由（引数の誤り、`cook_managed_store: ...` など）の表示、理由の本文、終了コード、`--recover` の案内、予算超過の表示は今のまま。`cook_report.json` と `cook_report.md` のエラーも、(2) の 2 か所で重なりが消えるほかは今のまま。(4) `reject` に渡る理由の出どころ（`Fail`・`InvalidSpecField`・`ResolveTextureCliPath`・`TextureAssetSetOutput.cpp`・generators・材質の参照先）をコードで追い、どの行でも `texture_asset_set:` が 1 回だけになることを確かめ、`PROGRESS.md` に書く。(5) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
@@ -11762,7 +11763,7 @@ TASK にした理由（判断の根拠）:
 - notes: コードを読んで確かめた（実行はしていない）。`TextureAssetSetCli.cpp:44-49` の `reject` は、理由に必ず `texture_asset_set: ` を付ける。一方 `TextureAssetSetCook.cpp` の `Fail`（33 行）と `InvalidSpecField`（252 行）も同じ接頭辞を付けた理由を返すので、`kind` の誤りに限らず、spec の欄の誤り・JSON の構文の誤り・パスの誤りのすべてで二重になる。generators のパスの解決で `ResolveTextureCliPath` が失敗すると、`TextureAssetSetCook.cpp:461` がもう 1 回足すので三重になる。材質が参照する元画像のパスが `C:foo.png` のような形のときは、文の途中にもう 1 回出る。`Docs/Architecture/TextureAssetSetSpec.md` は接頭辞が 1 回の表示を例に書いているので、文書は直さなくてよい。この表示を読み取っているスクリプトは無い。`G17-GR97-COOK-INPUT-P1` と `G17-GR97-MANIFEST-P1` は同じファイルの別の不具合（レポートを保存できなかったときの案内）を直すタスクで、重複ではない。試験は作らない・回さない。
 
 ## G17-GR81-COOK-ENTRY-P1: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<ソース>.import.json`）だけを変えたときも、そのモデルを焼き直すようにする
-- status: todo
+- status: done
 - done-when: (1) `Scripts/CookAssets.ps1` の models の処理で、`generate` を持たない項目について、`source_path` の全名に `.import.json` を付けたファイル（例: `Dog.glb` なら `Dog.glb.import.json`）があれば、そのパスを変更の検出に使う並び（`$stampTexts`）の最後、`extra_sources` の後ろに足す。これで取り込み設定を足す・中身を変える・消すのどれでも印が変わり、`-Force` なしでそのモデルが焼き直される。`-CheckStamps` でも `stale` と出る。
   (2) 取り込み設定が無い項目では、空の要素も含めて何も足さない。印の元の文字列は今と同じままにし、既存のモデルを焼き直させない。`-SourceTexts` は変えず、取り込み設定が無いことを `COOK_ASSETS missing=` に数えない。
   (3) `generate` を持つ項目（起動画面の球・地形の区画）と、textures・worlds の印は変えない。AssetCook はこれらの項目で取り込み設定を読まない。
@@ -11804,3 +11805,42 @@ TASK にした理由（判断の根拠）:
   - 9 つの部品を 1 つずつ直さず、原因の `AddComponent` を 1 か所直す。`Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp` など、同じ早期の戻りを持つほかの部品にも効く。
   - World から外した Entity を別の World に加え直す場合は、このタスクの範囲に入れない。
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G17-GR81-COOK-ENTRY
+- done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
+  (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
+  (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR81-RUNTIME-BUILDER
+- notes: 元のモデルのデータが、成功の表示のまま壊れる不具合。報告は G17-GR81-COOK-ENTRY のブランチの `PROGRESS.md`（run 20261227-201415 の反復 2）にある。
+  - 実際の出力で確かめたもの: NVMESH v0 で、外部のバッファの URI を `out/main.nvpkg`、`--out` を同じファイルにすると、終了コード 0 で 400 バイトのバッファが 1,048 バイトのパッケージに変わる（実行枠 NorvesLib-1 の `.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt` の 525〜534 行）。
+  - コードを読んで確かめたもの（実行はしていない）: 統合ブランチの `Tools/AssetCook/SingleAssetCook.cpp` の 922〜983 行は、画像を埋め込んでいないモデルで、取り込み設定ファイルとの重なりしか見ずに書き出す。このため `--out` が `--input` と同じときや、`--manifest` が外部のバッファと同じときも止まらない。lodgraph も同じ経路を通る。`CookSkeletalModelAsset` にも、入力と出力先を比べる処理が無い。
+  - G17-GR81-COOK-ENTRY を前提にする理由: そのブランチが同じ関数を作り替え、衝突形状を作るときだけ働く照合を入れている（`MeshCooker.cpp` の `RecordCollisionInputs`、`CollisionCookResult::ExternalInputPaths`、`SingleAssetCook.cpp` の `WriteModelPackages`）。先に直すと大きく衝突する。外部の入力の一覧を衝突形状の指定に関係なく集め、書き出しの経路が分かれる前に 1 か所で比べる形にすると、変更が小さく済む。
+  - `CaptureCookDependencySnapshot` をそのまま呼ばない。外部の画像が無いだけで失敗するので、(5) を満たせなくなる。
+  - 範囲に入れないもの: `nvmesh.v1.mesh3d.pnt.u32.clustered`・`--asset-set`・`--rig-split`・BVH とロール表を使う骨格の cook（どれも前から依存ファイルとの重なりを調べて止まる）、`--generate` の指定があるもの、モデル以外の種類、ASCII 以外の文字を含む画像の URI（glTF の読み込みが受け付けない）。
+  - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
+
+## G6-GR91-FUR-MATERIAL-ASSET-P1-P1: 「ファー材質の編集」の画面で、外部がスロットの個別設定を解除した後は、「元に戻す」で古い材質を再設定しない
+- status: todo
+- done-when: (1) `FurMaterialEditView::DrawSlot` は、覚えている割り当て（`SlotEdit`）が今も有効かを、引き継いだ後の材質（`GetMaterial(slot)`）ではなく `SkinnedMeshComponent::TryGetSlotMaterialOverride` で調べる。個別設定が無いとき、または個別設定が `Assigned` と違うときは、覚えた割り当てを捨て、「元に戻す」を押せない状態にする。(2) `FurMaterialEditView::RestoreAndReset` も同じ条件で調べ、個別設定が `Assigned` と同じスロットだけを `Original` に戻す。(3) 画面の「割り当て中」の表示、「割り当てる」の動き、濡れ度の復元、`SkinnedMeshComponent` と `SkeletalMaterialBindings` の公開の関数は変えない。(4) 次の 4 通りをコードで追って確かめ、`PROGRESS.md` に書く。スロット 1 に材質 A を個別に設定し、画面で 0 と 1 に材質 B を割り当て、外部から `SetMaterial(1, {})` で 1 を解除すると、1 の「元に戻す」は押せず、1 は 0 に従い続ける。同じ解除の後にシーンを離れても、1 に A は再設定されない。画面でスロット 0 に B を割り当てた後、外部がスロット番号なしの `SetMaterial(B)` を呼んで 0 の個別設定が消えたときも、0 に古い個別設定は戻らない。外部が何も変えていないときは、「元に戻す」とシーンを離れるときの復元が今と同じ結果になる。(5) Debug の `Game` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameModes/Rendering3DTest/FurMaterialEditView.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G6-GR91-FUR-MATERIAL-ASSET-P1
+- notes: 元のタスクの評価で別タスクに回された不具合。コードを読んで確かめたもので、画面は動かしていない。
+  - 原因: `DrawSlot`（`FurMaterialEditView.cpp:292-298`）は `skin.GetMaterial(m_Slot)` と `Assigned` を比べて、外部の変更を見分けている。`GetMaterial(slot)` は個別設定が無いとスロット 0 の材質、それも無ければ共通材質を返す（`SkinnedMeshComponent.cpp:749-767`）。引き継いだ材質が `Assigned` と同じだと解除に気づかず、321 行の「元に戻す」が `Original` の A を個別設定として書き直す。
+  - 同じ比べ方が `RestoreAndReset`（同じ cpp の 536 行あたり）にもあるので、一緒に直す。
+  - スロット番号なしの `SetMaterial(material)` は、`ClearSlotZeroOverride` でスロット 0 の個別設定を消す（`SkinnedMeshComponent.cpp:297-307・557-568`）。
+  - 個別設定の有無を読む `TryGetSlotMaterialOverride` は元のタスクで入っているので、新しい関数は要らない。この関数は、描画に使うメッシュが無いときや世代が変わったときも false を返す。
+  - 今のリポジトリには、この画面を開いている間に外部から個別設定を解除するコードは無い。ライブラリの利用側が解除したときに起きる。
+  - 外部が解除した後に、同じ材質 B を個別に設定し直した場合は見分けられない。この場合は対象外とする。
+  - G6-GR35-WETNESS-STATE も同じ cpp の濡れ度の部分を書き換えるが、前提ではない。濡れ度の部分には触らない。
+  - 試験は足さない。アプリの起動での確かめもしない。

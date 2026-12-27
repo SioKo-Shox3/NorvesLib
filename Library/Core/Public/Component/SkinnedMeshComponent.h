@@ -132,6 +132,9 @@ namespace NorvesLib::Core::Component
         [[nodiscard]] bool SetSlotMaterial(uint32_t slot, Rendering::MaterialHandle material);
         [[nodiscard]] bool SetSlotMaterial(Container::StringView name, Rendering::MaterialHandle material);
         [[nodiscard]] bool TryGetSlotMaterial(uint32_t slot, Rendering::MaterialHandle& out) const;
+        // 描画 lease の現在の世代で、指定スロットに個別設定があるときだけ材質を返す。
+        // それ以外は false を返し、out を変更しない。
+        [[nodiscard]] bool TryGetSlotMaterialOverride(uint32_t slot, Rendering::MaterialHandle& out) const;
         void SetCastShadow(bool bCastShadow);
         bool CastsShadow() const;
 
