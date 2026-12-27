@@ -1,19 +1,26 @@
-﻿"""低ポリメッシュに焼いた画像を、numpy で AssetCook 向けに仕上げる。"""
+﻿"""低ポリメッシュと焼いた画像を AssetCook 向けに仕上げ、予算と照合する。"""
 
+import math
 from numbers import Integral, Real
 import os
+from pathlib import Path
+import re
 import struct
 import sys
+import tempfile
+from urllib.parse import unquote
 import zlib
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common
 import fur_maps_core
+import validate_rig as rig
 
 
 class BakeError(ValueError):
-    """画像や引数が不正な場合、または PNG を読み書きできない場合に送出する。"""
+    """画像・モデル・予算の検査やファイルの読み書きに失敗した場合に送出する。"""
 
 
 # 緑の向きと焼き込まれた陰影の判定には仮の閾値を使う。
@@ -425,3 +432,501 @@ def delight(albedo, ao, object_normals, coverage, *, mode="off", k=1.0, up_axis=
         "gain_min": float(gain.min()),
         "gain_max": float(gain.max()),
     }
+
+
+# glTF の材質を取り替えてもバッファや画像の解釈を変えてはいけない。
+_ENCODING_EXTENSIONS = {
+    "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression",
+    "KHR_mesh_quantization", "KHR_texture_basisu", "EXT_texture_webp", "EXT_texture_avif",
+    "MSFT_texture_dds", "EXT_texture_ktx2", "KHR_texture_ktx2", "GOOGLE_texture_basis",
+    "WEB3D_quantized_attributes", "EXT_texture_astc", "EXT_texture_jpegxl",
+}
+_REPLACED_FIELDS = {"materials", "textures", "images", "samplers"}
+_EXPORT = "圧縮を切り、外部の .bin を使う glTF Separate で書き出してください。"
+_STATIC = "変形を適用し、静的なメッシュだけを書き出してください。"
+
+
+def _check_extensions(value, path="root", replaced=False):
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_extensions(item, f"{path}[{index}]", replaced)
+    elif isinstance(value, dict):
+        if "extensions" in value:
+            names = rig.mapping(value["extensions"], f"{path}.extensions")
+            for name in names:
+                if name in _ENCODING_EXTENSIONS:
+                    raise BakeError(f"{path} に符号化を変える拡張 {name} があります。{_EXPORT}")
+                if not replaced:
+                    raise BakeError(f"{path} に拡張 {name} があります。この拡張を無効にして書き出してください。")
+        for key, item in value.items():
+            _check_extensions(item, f"{path}.{key}", replaced or (path == "root" and key in _REPLACED_FIELDS))
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise BakeError(f"{path} に有限でない値があります。値を有限の数に直して書き出してください。")
+
+
+def _check_document(doc):
+    if doc.get("extensionsRequired", []) != []:
+        raise BakeError("extensionsRequired が空の配列ではありません。必須の拡張を外して書き出してください。")
+    for name in rig.sequence(doc.get("extensionsUsed", []), "extensionsUsed"):
+        if not isinstance(name, str) or name in _ENCODING_EXTENSIONS:
+            raise BakeError(f"extensionsUsed に未対応の符号化 {name} があります。{_EXPORT}")
+    _check_extensions(doc)
+    for image in rig.objects(doc.get("images", []), "images"):
+        uri = image.get("uri", "")
+        if not isinstance(uri, str) or "\0" in uri:
+            raise BakeError("image の URI が不正です。画像を別ファイルに書き出してください。")
+        if uri.lstrip().lower().startswith("data:"):
+            raise BakeError("image が data URI です。画像を別ファイルに書き出してください。")
+    meshes = rig.objects(doc.get("meshes", []), "meshes")
+    if len(meshes) != 1:
+        raise BakeError("mesh が 1 つではありません。メッシュを 1 つにまとめて書き出してください。")
+    mesh = meshes[0]
+    primitives = rig.objects(mesh.get("primitives", []), "primitives")
+    if len(primitives) != 1:
+        raise BakeError("primitive が 1 つではありません。材質を 1 つにまとめて書き出してください。")
+    primitive = primitives[0]
+    mode = primitive.get("mode", 4)
+    if type(mode) is not int or mode != 4:
+        raise BakeError("primitive の mode が TRIANGLES ではありません。面を三角形にして書き出してください。")
+    attributes = rig.mapping(primitive.get("attributes", {}), "attributes")
+    for key in ("POSITION", "NORMAL", "TEXCOORD_0", "indices"):
+        if key not in (primitive if key == "indices" else attributes):
+            raise BakeError(f"primitive に {key} がありません。位置・法線・UV0・添字を含めて書き出してください。")
+    nodes = rig.objects(doc.get("nodes", []), "nodes")
+    if (rig.objects(doc.get("skins", []), "skins") or any("skin" in node for node in nodes)
+            or any(key.startswith(("JOINTS_", "WEIGHTS_")) for key in attributes)):
+        raise BakeError(f"skin またはスキニング用の属性があります。{_STATIC}")
+    if "targets" in primitive or "weights" in mesh or any("weights" in node for node in nodes):
+        raise BakeError(f"morph target またはその重みがあります。{_STATIC}")
+    for animation in rig.objects(doc.get("animations", []), "animations"):
+        for channel in rig.objects(animation.get("channels", []), "channels"):
+            if rig.mapping(channel.get("target", {}), "target").get("path") == "weights":
+                raise BakeError(f"morph target の重みを変えるアニメーションがあります。{_STATIC}")
+    return primitive
+
+
+def _buffer_path(directory, buffer):
+    uri = buffer.get("uri")
+    if not isinstance(uri, str) or not uri:
+        raise BakeError(f"buffer に外部ファイルの URI がありません。{_EXPORT}")
+    if uri.lstrip().lower().startswith("data:"):
+        raise BakeError(f"buffer が data URI です。{_EXPORT}")
+    if (any(not part or part.endswith(".") for part in uri.split("/"))
+            or any(c in "\\:%" or not "!" <= c <= "~" for c in uri) or not uri.lower().endswith(".bin")):
+        raise BakeError(f"buffer の URI「{uri}」が不正です。空白・%・.. を使わず / 区切りの相対パスで .bin を書き出してください。")
+    return directory / uri
+
+
+class _StaticGltf(rig.Gltf):
+    """外部ファイルを開く前に契約を調べ、必要な属性だけを Gltf で復号する。"""
+
+    def __init__(self, path):
+        if path.suffix.lower() != ".gltf":
+            raise BakeError(f"GLB など .gltf 以外の形式は扱えません。{_EXPORT}")
+        with path.open("rb") as file:
+            if file.read(4) == b"glTF":
+                raise BakeError(f"ファイルの内容が GLB です。{_EXPORT}")
+        self.doc = rig.mapping(common.read_json(path), "glTF")
+        self.primitive = _check_document(self.doc)
+        buffers = rig.objects(self.doc.get("buffers", []), "buffers")
+        if not buffers:
+            raise BakeError(f"外部の buffer がありません。{_EXPORT}")
+        self.paths = [_buffer_path(path.parent, item) for item in buffers]
+        self.buffer_data = []
+        for source, item in zip(self.paths, buffers):
+            length = rig.integer(item["byteLength"], "buffer.byteLength")
+            data = source.read_bytes()
+            if not 0 < length <= len(data):
+                raise BakeError(f"{source.name} の byteLength が不正です。{_EXPORT}")
+            # 宣言長を超える末尾のパディングも書き出し時には保存する。
+            self.buffer_data.append(memoryview(data)[:length])
+        self.bufferViews = rig.objects(self.doc["bufferViews"], "bufferViews")
+        self.views = [self.read_view(item) for item in self.bufferViews]
+        self.accessors = rig.objects(self.doc["accessors"], "accessors")
+        for item in self.accessors:
+            if "sparse" in item or "bufferView" not in item:
+                raise BakeError(f"sparse または bufferView のない accessor があります。{_EXPORT}")
+            rig.entry(self.views, item["bufferView"], "accessor.bufferView")
+            rig.integer(item.get("byteOffset", 0), "accessor.byteOffset")
+            component = rig.integer(item["componentType"], "accessor.componentType")
+            self.layout(component, item["type"])
+            if (not 0 < rig.integer(item["count"], "accessor.count") <= 0xffffffff
+                    or not isinstance(item.get("normalized", False), bool)):
+                raise BakeError(f"accessor の count または normalized が不正です。{_EXPORT}")
+
+    def attribute(self, key, index, kinds, vertex_count=None):
+        item = rig.entry(self.accessors, index, key)
+        view = self.bufferViews[item["bufferView"]]
+        component = item["componentType"]
+        normalized = item.get("normalized", False)
+        offset = item.get("byteOffset", 0)
+        size = self.layout(component, "SCALAR").size
+        if key == "indices":
+            valid = component in (5123, 5125) and not normalized and "byteStride" not in view
+            if not valid or item["count"] % 3:
+                raise BakeError("indices の型・配置または個数が不正です。16 か 32 ビットの符号なし整数で三角形ごとに 3 個ずつ並べて書き出してください。")
+        else:
+            valid = component == 5126 and not normalized
+            if key in ("COLOR_0", "TEXCOORD_1") and normalized:
+                valid = component in (5121, 5123)
+            if vertex_count is not None and item["count"] != vertex_count:
+                raise BakeError(f"{key} の個数が POSITION と異なります。頂点ごとに属性をそろえて書き出してください。")
+            if "byteStride" in view and (not 4 <= view["byteStride"] <= 252 or view["byteStride"] % 4):
+                raise BakeError(f"{key} の byteStride が不正です。4〜252 の 4 の倍数で書き出してください。")
+        if not valid or item["type"] not in kinds:
+            fmt = "符号なし整数" if key == "indices" else "32 ビット浮動小数点数"
+            raise BakeError(f"{key} の accessor の型に対応していません。{fmt}の {' または '.join(kinds)} で書き出してください。")
+        alignment = size if key == "indices" else 4
+        if offset % alignment or (view.get("byteOffset", 0) + offset) % size:
+            raise BakeError(f"{key} の byteOffset が不正です。先頭を {alignment} バイト境界にそろえて書き出してください。")
+        values = np.asarray(self.read_accessor(item))
+        if not np.isfinite(values).all():
+            raise BakeError(f"{key} に有限でない値があります。頂点の値を直して書き出してください。")
+        return values
+
+
+def _local_matrix(node):
+    def vector(key, default):
+        values = node.get(key, default)
+        if (not isinstance(values, list) or len(values) != len(default)
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in values)):
+            raise BakeError(f"node の {key} が不正です。変換を適用して書き出してください。")
+        return np.asarray(values, dtype=np.float64)
+
+    if "matrix" in node:
+        if node.keys() & {"translation", "rotation", "scale"}:
+            raise BakeError("node に matrix と個別の変換が混在しています。変換を 1 つの行列にまとめて書き出してください。")
+        return vector("matrix", [0] * 16).reshape(4, 4).T
+    rotation = vector("rotation", [0, 0, 0, 1])
+    maximum = np.abs(rotation).max()
+    if not maximum:
+        raise BakeError("node の rotation の長さが 0 です。回転を適用して書き出してください。")
+    rotation /= maximum
+    x, y, z, w = rotation / np.linalg.norm(rotation)
+    matrix = np.eye(4)
+    matrix[:3, 3] = vector("translation", [0, 0, 0])
+    matrix[:3, :3] = np.array([
+        [1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)],
+        [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)],
+        [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y)],
+    ]) * vector("scale", [1, 1, 1])
+    return matrix
+
+
+def _mesh_matrix(doc):
+    if "nodes" not in doc:
+        return np.eye(4)
+    nodes = doc["nodes"]
+    parents = [None] * len(nodes)
+    for index, node in enumerate(nodes):
+        for child in rig.sequence(node.get("children", []), "children"):
+            rig.entry(nodes, child, "children")
+            if parents[child] is not None:
+                raise BakeError("node の親子関係が重複しています。各子の親が 1 つになるように書き出してください。")
+            parents[child] = index
+
+    # 親が一意なので、すべての根からたどって届かない部分にだけ循環がある。
+    roots = {i for i, parent in enumerate(parents) if parent is None}
+    active = roots
+    if "scenes" in doc or "scene" in doc:
+        scenes = rig.objects(doc.get("scenes", []), "scenes")
+        scene = rig.entry(scenes, doc.get("scene", 0), "scene")
+        active = set()
+        for index in rig.sequence(scene.get("nodes", []), "scene.nodes"):
+            rig.entry(nodes, index, "scene.nodes")
+            if index not in roots:
+                raise BakeError("scene の直下に親のある node があります。最上位の node だけを scene に登録してください。")
+            active.add(index)
+    pending = [(index, index in active) for index in roots]
+    visited = 0
+    selected = None
+    while pending:
+        index, visible = pending.pop()
+        visited += 1
+        node = nodes[index]
+        if visible and "mesh" in node:
+            rig.entry(doc["meshes"], node["mesh"], "node.mesh")
+            if selected is not None:
+                raise BakeError("既定のシーンで同じ mesh を参照する node が複数あります。メッシュを 1 回だけ配置して書き出してください。")
+            selected = index
+        pending.extend((child, visible) for child in node.get("children", []))
+    if visited != len(nodes):
+        raise BakeError("node の親子関係が循環しています。循環を解消して書き出してください。")
+    chain = []
+    while selected is not None:
+        chain.append(nodes[selected])
+        selected = parents[selected]
+    matrix = np.eye(4)
+    for node in reversed(chain):
+        matrix = matrix @ _local_matrix(node)
+    return matrix
+
+
+def _transform(matrix, triangles, positions, normals):
+    linear = matrix[:3, :3]
+    positions = positions @ linear.T + matrix[:3, 3]
+    if not np.isfinite(matrix).all() or np.abs(positions).max() > np.finfo(np.float32).max:
+        raise BakeError("node の変換後の位置が表現範囲を超えます。位置や倍率を小さくして書き出してください。")
+    # GltfNodeTransform と同じく、余因子行列から逆転置と行列式を求める。
+    a, b, c = linear
+    cofactors = np.array([np.cross(b, c), np.cross(c, a), np.cross(a, b)])
+    determinant = np.sum(a * cofactors[0])
+    if not math.isfinite(determinant) or determinant == 0:
+        raise BakeError("node の変換に逆行列がありません。各軸の倍率を有限の 0 以外の値にして書き出してください。")
+    if not np.array_equal(linear, np.eye(3)):
+        nonzero = normals.any(axis=1)
+        normals = normals @ (cofactors / determinant).T
+        lengths = np.hypot.reduce(normals, axis=1)
+        if not np.isfinite(lengths).all() or np.any(nonzero & (lengths == 0)):
+            raise BakeError("node の変換後の法線が不正です。倍率を見直して書き出してください。")
+        np.divide(normals, lengths[:, None], out=normals, where=lengths[:, None] > 0)
+    # ExtractMesh が頂点順を反転し、負の行列式では BakeMeshNodeTransform が再度反転する。
+    if determinant > 0:
+        triangles = triangles[:, [0, 2, 1]]
+    return triangles, positions.astype(np.float32), normals.astype(np.float32)
+
+
+def _load_static(path):
+    try:
+        model = _StaticGltf(path)
+        primitive = model.primitive
+        attrs = primitive["attributes"]
+        for key, index in attrs.items():
+            rig.entry(model.accessors, index, key)
+        positions = model.attribute("POSITION", attrs["POSITION"], ("VEC3",))
+        count = len(positions)
+        normals = model.attribute("NORMAL", attrs["NORMAL"], ("VEC3",), count)
+        uvs = model.attribute("TEXCOORD_0", attrs["TEXCOORD_0"], ("VEC2",), count)
+        for key, types in (("TANGENT", ("VEC4",)), ("COLOR_0", ("VEC3", "VEC4")), ("TEXCOORD_1", ("VEC2",))):
+            if key in attrs:
+                model.attribute(key, attrs[key], types, count)
+        triangles = model.attribute("indices", primitive["indices"], ("SCALAR",)).reshape(-1, 3)
+        if triangles.max() >= count:
+            raise BakeError("indices に範囲外の頂点番号があります。頂点と添字をまとめて書き出してください。")
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            try:
+                matrix = _mesh_matrix(model.doc)
+            except rig.ReadError as error:
+                raise BakeError(f"{str(error).rstrip('。')}。シーンとノードの参照を直して書き出してください。") from None
+            triangles, positions, normals = _transform(matrix, triangles, positions, normals)
+        return model, (triangles, positions, normals, uvs)
+    except BakeError:
+        raise
+    except (rig.ReadError, common.ConfigError) as error:
+        raise BakeError(f"{str(error).rstrip('。')}。{_EXPORT}") from None
+    except OSError as error:
+        raise BakeError(f"入力ファイル {error.filename} を読めません。{_EXPORT}") from None
+    except KeyError as error:
+        raise BakeError(f"glTF に必須の {error.args[0]} がありません。{_EXPORT}") from None
+    except FloatingPointError:
+        raise BakeError("node の変換が計算できる範囲を超えました。倍率や位置を見直して書き出してください。") from None
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise BakeError(f"glTF の構造または数値が不正です。{_EXPORT}") from None
+
+
+def load_geometry(path):
+    """cook 時の頂点順で三角形の添字 (T,3)、位置・法線 (N,3)、UV0 (N,2) を返す。"""
+    return _load_static(Path(path))[1]
+
+
+def _replace_material(doc, primitive, name):
+    material = {}
+    if "material" in primitive:
+        try:
+            materials = rig.objects(doc.get("materials", []), "materials")
+            original = rig.entry(materials, primitive["material"], "material")
+        except rig.ReadError:
+            raise BakeError("primitive の材質参照が不正です。材質を割り当て直して書き出してください。") from None
+        for key, kind in (("name", str), ("doubleSided", bool)):
+            if key in original:
+                if not isinstance(original[key], kind):
+                    raise BakeError(f"材質の {key} が不正です。材質の設定を直して書き出してください。")
+                material[key] = original[key]
+    primitive.update(mode=4, material=0)
+    doc.pop("extensionsUsed", None)
+    doc.pop("extensionsRequired", None)
+    doc.pop("samplers", None)
+    doc["images"] = [{"uri": f"tex/{name}_{role}.png"} for role in ("albedo", "arm", "normal")]
+    doc["textures"] = [{"source": index} for index in range(3)]
+    material["pbrMetallicRoughness"] = {
+        "baseColorFactor": [1, 1, 1, 1], "metallicFactor": 1, "roughnessFactor": 1,
+        "baseColorTexture": {"index": 0, "texCoord": 0},
+        "metallicRoughnessTexture": {"index": 1, "texCoord": 0},
+    }
+    material["occlusionTexture"] = {"index": 1, "texCoord": 0}
+    material["normalTexture"] = {"index": 2, "texCoord": 0}
+    doc["materials"] = [material]
+
+
+def rewrite_gltf(path, name, out_dir):
+    """静的モデルと外部バッファを保存し、出力した .gltf のパスを返す。PNG は参照だけを作る。"""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+        raise BakeError("資産名が不正です。英数字か _ で始め、半角英数字と _ . - だけを使ってください。")
+    path, out_dir = Path(path), Path(out_dir)
+    model, _ = _load_static(path)
+    doc = model.doc
+    target = out_dir / f"{name}.gltf"
+    buffers = [out_dir / (f"{name}.bin" if len(model.paths) == 1 else f"{name}_{i}.bin")
+               for i in range(len(model.paths))]
+    inputs = [path, *model.paths]
+    for image in doc.get("images", []):
+        if image.get("uri"):
+            inputs.append(path.parent / unquote(image["uri"]))
+    _replace_material(doc, model.primitive, name)
+    for item, dest in zip(doc["buffers"], buffers):
+        item["uri"] = dest.name
+    try:
+        # 別名のリンクや、複数の .bin のうち後で書くものも先に調べる。
+        for dest in [target, *buffers]:
+            if dest.exists() and any(source.exists() and dest.samefile(source) for source in inputs):
+                raise BakeError(f"出力 {dest} が入力と同じファイルです。別の名前かディレクトリを指定してください。")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out_dir) as directory:
+            stage = Path(directory)
+            common.write_json(stage / target.name, doc)
+            for dest, data in zip(buffers, model.buffer_data):
+                (stage / dest.name).write_bytes(data.obj)
+            for dest in [*buffers, target]:
+                (stage / dest.name).replace(dest)
+    except BakeError:
+        raise
+    except (OSError, ValueError) as error:
+        raise BakeError(f"{target} を保存できません。出力先の空き容量と書き込み権限を確認してください。") from error
+    return target
+
+
+def texture_bytes(image_sizes):
+    """各画像の (幅, 高さ) から、全ミップを含む RGBA8 の総バイト数を求める。"""
+    total = 0
+    try:
+        for width, height in image_sizes:
+            if any(isinstance(n, bool) or not isinstance(n, Integral) or n <= 0 for n in (width, height)):
+                raise ValueError
+            width, height = int(width), int(height)
+            while True:
+                total += 4 * width * height
+                if width == height == 1:
+                    break
+                width, height = max(1, width // 2), max(1, height // 2)
+    except (TypeError, ValueError):
+        raise BakeError("各画像の大きさは正の整数の組（幅、高さ）で指定してください。") from None
+    return total
+
+
+# 実測に基づく調整前の仮の予算。
+DEFAULT_PROFILE = {
+    "name": "prop",
+    "max_triangles": None,
+    "max_texture_bytes": texture_bytes([(2048, 2048)] * 3),
+    "min_uv_coverage": 0.6,
+    "max_stretch": None,
+}
+
+
+def budget_profile(overrides=None):
+    """指定した欄だけを既定の予算に上書きし、検査済みの辞書を返す。"""
+    profile = DEFAULT_PROFILE.copy()
+    if overrides is not None:
+        if not isinstance(overrides, dict):
+            raise BakeError("予算のプロファイルは辞書で指定してください。")
+        for key, value in overrides.items():
+            if key not in profile:
+                raise BakeError(f"予算に未知の鍵 {key} があります。")
+            profile[key] = value
+    if not isinstance(profile["name"], str) or not profile["name"].strip():
+        raise BakeError("name は空白以外の文字を含む名前にしてください。")
+    for key in ("max_triangles", "max_texture_bytes"):
+        value = profile[key]
+        if value is None and key == "max_triangles":
+            continue
+        if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+            raise BakeError(f"{key} は正の整数で指定してください。")
+        profile[key] = int(value)
+    profile["min_uv_coverage"] = _unit_number(profile["min_uv_coverage"], "min_uv_coverage")
+    value = profile["max_stretch"]
+    if value is not None:
+        if (isinstance(value, bool) or not isinstance(value, Real)
+                or not 0 < value <= sys.float_info.max):
+            raise BakeError("max_stretch は正の有限の数か null で指定してください。")
+        profile["max_stretch"] = float(value)
+    return profile
+
+
+def _uv_mask(corners, resolution):
+    # 大きな三角形でも重心座標の一時配列が画像全体の大きさにならないようにする。
+    if (isinstance(resolution, bool) or not isinstance(resolution, Integral)
+            or not 1 <= resolution <= 8192):
+        raise BakeError("被覆の解像度は 1〜8192 の整数で指定してください。")
+    size = int(resolution)
+    mask = np.zeros((size, size), dtype=bool)
+    tile = min(size, 512)
+    lower = corners.min(axis=1) * size
+    upper = corners.max(axis=1) * size
+    for y in range(0, size, tile):
+        for x in range(0, size, tile):
+            selected = ((lower[:, 0] <= x + tile) & (upper[:, 0] >= x)
+                        & (lower[:, 1] <= y + tile) & (upper[:, 1] >= y))
+            if not selected.any():
+                continue
+            local = (corners[selected] * size - (x, y)) / tile
+            count = len(local)
+            # 被覆だけを使うので、補間する量は 0 チャネルとする。
+            _, _, covered = fur_maps_core.rasterize(
+                local, np.ones(count, bool), tile, np.empty((count, 3, 0)), np.zeros((count, 3), np.int64))
+            area = mask[y:y + tile, x:x + tile]
+            area[:] = covered[:area.shape[0], :area.shape[1]]
+    return mask
+
+
+def measure_budget(triangles, positions, uvs, image_sizes, resolution):
+    """三角形・位置・UV0 と画像の寸法から、予算の測定値と被覆マスクを返す。"""
+    positions = _array(positions, "位置").astype(np.float64, copy=False)
+    uvs = _array(uvs, "UV0").astype(np.float64, copy=False)
+    if positions.ndim != 2 or positions.shape[1] != 3 or uvs.shape != (len(positions), 2):
+        raise BakeError("位置は (N,3)、UV0 は (N,2) の配列で指定してください。")
+    try:
+        indices = fur_maps_core._index_array(triangles, len(positions), "三角形の添字")
+    except fur_maps_core.FurMapsError as error:
+        raise BakeError(str(error)) from None
+    byte_count = texture_bytes(image_sizes)
+    points, corners = positions[indices], uvs[indices]
+    try:
+        # 面積の比では 1/2 が消えるため、両方とも外積の大きさをそのまま使う。
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            cross = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+            area = np.hypot.reduce(cross, axis=1)
+            a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+            uv_area = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+            valid = uv_area > 0
+            stretch = 0.0
+            total_area = area.sum()
+            if valid.any() and total_area > 0:
+                stretch = float((area[valid] / uv_area[valid]).max() / (total_area / uv_area.sum()))
+            mask = _uv_mask(corners[valid], resolution)
+    except FloatingPointError:
+        raise BakeError("面積またはストレッチが計算できる範囲を超えました。位置と UV0 の値を確認してください。") from None
+    outside = ((corners < 0) | (corners > 1)).any(axis=(1, 2))
+    return {
+        "triangles": len(indices),
+        "degenerate_triangles": int((area == 0).sum()),
+        "texture_bytes": byte_count,
+        "uv_coverage": float(mask.mean()),
+        "max_stretch": stretch,
+        "uv_outside_triangles": int(outside.sum()),
+        "zero_uv_triangles": int((~valid).sum()),
+    }, mask
+
+
+def compare_budget(metrics, profile=None):
+    """予算を外れた項目と UV の問題を、項目名・測定値・限度の辞書のリストで返す。"""
+    limits = budget_profile(profile)
+    warnings = []
+    for key, limit in (("triangles", limits["max_triangles"]),
+                       ("texture_bytes", limits["max_texture_bytes"]),
+                       ("uv_coverage", limits["min_uv_coverage"]),
+                       ("max_stretch", limits["max_stretch"]),
+                       ("uv_outside_triangles", 0), ("zero_uv_triangles", 0)):
+        value = metrics[key]
+        if limit is not None and (value < limit if key == "uv_coverage" else value > limit):
+            warnings.append({"metric": key, "value": value, "limit": limit})
+    return warnings
