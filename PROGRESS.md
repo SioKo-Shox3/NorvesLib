@@ -21319,3 +21319,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 要起票: G12-GR105-MODEL-VT-RUNTIME の `paths` に、骨格の材質の画像を作る `Library/Core/Private/Resource/SkinnedMaterialBuilder.cpp` が無い。骨格の材質も仮想テクスチャにするなら足す必要がある。
   - 要起票: G12-GR105-MODEL-VT-RUNTIME の verify が名指しする試験のターゲット（`RenderResourcesDomainContractTest` など 6 つ）は撤去済みで、ビルドの行が必ず落ちる。
   - 要起票: `Docs/Architecture` の `ImportSettings.md`・`CookOutputPlan.md`・`CookCacheDecision.md` が今の実装と合わない（この項目の paths の外）。外部画像はモデルの cook の出力に入らないと書いているが、nvmesh v0 は既定で焼いて出力に加える（`MeshCooker.cpp` の `ResolveMaterialReferences`）。`ImportSettings.md` は、増分判定で画像を復号せず RGBA8 だけを照合するとも書いているが、v1 の不透明な基本色は復号し、BC の形式も照合する（`MeshMaterialV1Plan.cpp`、`ModelCookCache.cpp` の `MatchesCacheEntry`）。
+
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼き、`--skip-if-unchanged` で再処理すると、外部画像と BC 形式も照合される。`Docs/Architecture/ImportSettings.md:301–305,318–323` の説明と一致しない。
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを 255 未満にして焼くと、`RigSplitCook.cpp:627–720` で出力先が `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
