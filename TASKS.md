@@ -11827,3 +11827,20 @@ TASK にした理由（判断の根拠）:
   - `CaptureCookDependencySnapshot` をそのまま呼ばない。外部の画像が無いだけで失敗するので、(5) を満たせなくなる。
   - 範囲に入れないもの: `nvmesh.v1.mesh3d.pnt.u32.clustered`・`--asset-set`・`--rig-split`・BVH とロール表を使う骨格の cook（どれも前から依存ファイルとの重なりを調べて止まる）、`--generate` の指定があるもの、モデル以外の種類、ASCII 以外の文字を含む画像の URI（glTF の読み込みが受け付けない）。
   - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
+
+## G6-GR91-FUR-MATERIAL-ASSET-P1-P1: 「ファー材質の編集」の画面で、外部がスロットの個別設定を解除した後は、「元に戻す」で古い材質を再設定しない
+- status: todo
+- done-when: (1) `FurMaterialEditView::DrawSlot` は、覚えている割り当て（`SlotEdit`）が今も有効かを、引き継いだ後の材質（`GetMaterial(slot)`）ではなく `SkinnedMeshComponent::TryGetSlotMaterialOverride` で調べる。個別設定が無いとき、または個別設定が `Assigned` と違うときは、覚えた割り当てを捨て、「元に戻す」を押せない状態にする。(2) `FurMaterialEditView::RestoreAndReset` も同じ条件で調べ、個別設定が `Assigned` と同じスロットだけを `Original` に戻す。(3) 画面の「割り当て中」の表示、「割り当てる」の動き、濡れ度の復元、`SkinnedMeshComponent` と `SkeletalMaterialBindings` の公開の関数は変えない。(4) 次の 4 通りをコードで追って確かめ、`PROGRESS.md` に書く。スロット 1 に材質 A を個別に設定し、画面で 0 と 1 に材質 B を割り当て、外部から `SetMaterial(1, {})` で 1 を解除すると、1 の「元に戻す」は押せず、1 は 0 に従い続ける。同じ解除の後にシーンを離れても、1 に A は再設定されない。画面でスロット 0 に B を割り当てた後、外部がスロット番号なしの `SetMaterial(B)` を呼んで 0 の個別設定が消えたときも、0 に古い個別設定は戻らない。外部が何も変えていないときは、「元に戻す」とシーンを離れるときの復元が今と同じ結果になる。(5) Debug の `Game` のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
+- verify: `cmake --build build --config Debug --target Game -- /m:1`
+- paths: Game/GameModes/Rendering3DTest/FurMaterialEditView.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G6-GR91-FUR-MATERIAL-ASSET-P1
+- notes: 元のタスクの評価で別タスクに回された不具合。コードを読んで確かめたもので、画面は動かしていない。
+  - 原因: `DrawSlot`（`FurMaterialEditView.cpp:292-298`）は `skin.GetMaterial(m_Slot)` と `Assigned` を比べて、外部の変更を見分けている。`GetMaterial(slot)` は個別設定が無いとスロット 0 の材質、それも無ければ共通材質を返す（`SkinnedMeshComponent.cpp:749-767`）。引き継いだ材質が `Assigned` と同じだと解除に気づかず、321 行の「元に戻す」が `Original` の A を個別設定として書き直す。
+  - 同じ比べ方が `RestoreAndReset`（同じ cpp の 536 行あたり）にもあるので、一緒に直す。
+  - スロット番号なしの `SetMaterial(material)` は、`ClearSlotZeroOverride` でスロット 0 の個別設定を消す（`SkinnedMeshComponent.cpp:297-307・557-568`）。
+  - 個別設定の有無を読む `TryGetSlotMaterialOverride` は元のタスクで入っているので、新しい関数は要らない。この関数は、描画に使うメッシュが無いときや世代が変わったときも false を返す。
+  - 今のリポジトリには、この画面を開いている間に外部から個別設定を解除するコードは無い。ライブラリの利用側が解除したときに起きる。
+  - 外部が解除した後に、同じ材質 B を個別に設定し直した場合は見分けられない。この場合は対象外とする。
+  - G6-GR35-WETNESS-STATE も同じ cpp の濡れ度の部分を書き換えるが、前提ではない。濡れ度の部分には触らない。
+  - 試験は足さない。アプリの起動での確かめもしない。
