@@ -9800,7 +9800,7 @@
 - notes: 設計はロードマップ 3967〜3971 行（事実）・3983 行（3）・3991 行（7）、受け入れ確認 4108 行・4110〜4111 行。ロードマップの「`DeviceCapabilityOverrideTest` は `RayTracingCapabilityContractTest` の束へ」は、その束（`RHIAccelerationStructureVulkanTest`。`Test/Core/Rendering/CMakeLists.txt:111`）が GPU のラベルなので、CPU の純関数は `RenderResourcesDomainContractTest` の束へ入れた。今のコードで確かめた食い違い: ロードマップ 3969 行は「起動画面の既定は RTGI を使わない」と書くが、今は起動画面の既定が RTGI（`Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp:1679-1684`、`NORVES_STARTUP_RTGI=0` で切る。`Scripts/CaptureStartupScene.ps1` の `-Rtgi` の既定は On）。RT を切ると起動画面は IBL だけになり見た目が変わるので、その差は G19-GR124-NORT-CHECK で撮って記録する（この項目は既定の起動を変えない）。golden の Outdoor の場面が RT を使わない限り NoRt の画像は今の基準と一致する見込み。一致しなければ新しい基準の画像を作らずに止めて PROGRESS.md に書く（基準の画像の公開は人の承認が要る。`Docs/RenderingValidation/GoldenBaselines.md` の 54〜84 行）。決定: 上書きの引数は Release で読まない（AGENTS.md の絶対規則 8。ロードマップ 4212 行の「出荷版に残ると想定外の低品質で動く」の対策も兼ねる）。VRAM の上限を超えたときのミップの落とし・ロードの遅らせは GR105（G12。`G12-GR105-*`）の側で、この項目は入口だけ。二重のマスク（`DetectCapabilities` と `CreateLogicalDevice` の片方だけが切る。ロードマップ 4213 行）にならないよう、両方が同じ `ApplyCapabilityOverrides` の結果を使う。危険地帯: RHI/Vulkan と Public API なので評価者を通す。試験を足す理由: 反証する契約は「切った能力の拡張が有効にならず、使う側が全部ラスタへ落ちる」。破れると RT の無い GPU でだけ落ちるが、開発機では黙って通る。
 
 ## G17-GR129-BAKE-BLENDER: 高密度のメッシュを低ポリへ Cycles で焼く bake_lowpoly.py を作り、pipeline.py の段にして cook の spec まで出す
-- status: doing
+- status: done
 - after: G17-GR129-BAKE-CORE, G6-GR103-BLENDER-STAGES, G17-GR33-STATIC-IMPORT, G5-GR88-HDR-INPUT, G5-GR88-BC6H-QUALITY
 - gr: GR129
 - needs-gr: GR88
