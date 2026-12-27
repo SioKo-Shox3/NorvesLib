@@ -250,7 +250,7 @@ namespace NorvesLib::Tools::AssetCook
                 const auto result = Core::AssetImport::LoadAudioImportSettings(r.InputPath, options, loaded);
                 if (result.Result != Core::AssetImport::SettingsFileResult::Success)
                 {
-                    error = "cook_dependencies: audio sidecar: ";
+                    error = "cook_dependencies: 音声の設定ファイル（sidecar）を使えません: ";
                     error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
                     return false;
                 }

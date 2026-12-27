@@ -142,7 +142,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     if (loaded.Path.empty()) return true;
                     const auto locator = std::filesystem::absolute(loaded.Path).lexically_normal();
-                    if (!hash.Path(locator)) return Fail(error, "sidecar locator is not Unicode");
+                    if (!hash.Path(locator)) return Fail(error, "設定ファイル（sidecar）のパスを Unicode に変換できません。");
                     Add(candidate, std::filesystem::weakly_canonical(locator), CookDependencyRole::Sidecar,
                         {loaded.RawSourceBytes.data(), loaded.RawSourceBytes.size()}, loaded.bPresent);
                     return true;
@@ -153,7 +153,7 @@ namespace NorvesLib::Tools::AssetCook
                     const auto result = Core::AssetImport::LoadAudioImportSettings(source, options, loaded);
                     if (result.Result != Core::AssetImport::SettingsFileResult::Success)
                     {
-                        error = "cook_dependencies: audio sidecar: ";
+                        error = "cook_dependencies: 音声の設定ファイル（sidecar）を使えません: ";
                         error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
                         return false;
                     }
@@ -164,7 +164,7 @@ namespace NorvesLib::Tools::AssetCook
                     Core::AssetImport::LoadedImportSettingsDocument document;
                     const auto result = Core::AssetImport::LoadImportSettingsDocument(source, options, document);
                     if (result.Result != Core::AssetImport::SettingsFileResult::Success)
-                        return Fail(error, "sidecar validation/read failed");
+                        return Fail(error, "設定ファイル（sidecar）を読めないか、内容が不正です。");
                     if (!recordSidecar(document)) return false;
                 }
                 else
@@ -172,7 +172,7 @@ namespace NorvesLib::Tools::AssetCook
                     Core::AssetImport::LoadedImportSettings loaded;
                     const auto result = Core::AssetImport::LoadImportSettingsFile(source, options, loaded);
                     if (result.Result != Core::AssetImport::SettingsFileResult::Success)
-                        return Fail(error, "sidecar validation/read failed");
+                        return Fail(error, "設定ファイル（sidecar）を読めないか、内容が不正です。");
                     if (!recordSidecar(loaded)) return false;
                 }
             }

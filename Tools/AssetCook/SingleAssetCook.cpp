@@ -1381,7 +1381,7 @@ namespace NorvesLib::Tools::AssetCook
                     sidecar = inputPath;
                     sidecar += ".import.json";
                 }
-                error = "audio sidecar: " + ToStdString(Core::AssetImport::DescribeSettingsFileOutcome(outcome)) +
+                error = "音声の設定ファイル（sidecar）を使えません: " + ToStdString(Core::AssetImport::DescribeSettingsFileOutcome(outcome)) +
                         " (" + DescribeCookPath(sidecar) + ")";
                 return false;
             }
