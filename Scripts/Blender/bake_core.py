@@ -1,5 +1,6 @@
 ﻿"""低ポリメッシュと焼いた画像を AssetCook 向けに仕上げ、予算と照合する。"""
 
+import argparse
 import math
 from numbers import Integral, Real
 import os
@@ -8,6 +9,7 @@ import re
 import struct
 import sys
 import tempfile
+from time import perf_counter
 from urllib.parse import unquote
 import zlib
 
@@ -758,17 +760,16 @@ def _replace_material(doc, primitive, name):
     doc["materials"] = [material]
 
 
-def rewrite_gltf(path, name, out_dir):
-    """静的モデルと外部バッファを保存し、出力した .gltf のパスを返す。PNG は参照だけを作る。"""
+def _prepare_gltf(path, name, out_dir, extra_inputs=(), extra_outputs=()):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
         raise BakeError("資産名が不正です。英数字か _ で始め、半角英数字と _ . - だけを使ってください。")
     path, out_dir = Path(path), Path(out_dir)
-    model, _ = _load_static(path)
+    model, geometry = _load_static(path)
     doc = model.doc
     target = out_dir / f"{name}.gltf"
     buffers = [out_dir / (f"{name}.bin" if len(model.paths) == 1 else f"{name}_{i}.bin")
                for i in range(len(model.paths))]
-    inputs = [path, *model.paths]
+    inputs = [path, *model.paths, *extra_inputs]
     for image in doc.get("images", []):
         if image.get("uri"):
             inputs.append(path.parent / unquote(image["uri"]))
@@ -776,22 +777,45 @@ def rewrite_gltf(path, name, out_dir):
     for item, dest in zip(doc["buffers"], buffers):
         item["uri"] = dest.name
     try:
-        # 別名のリンクや、複数の .bin のうち後で書くものも先に調べる。
-        for dest in [target, *buffers]:
-            if dest.exists() and any(source.exists() and dest.samefile(source) for source in inputs):
+        # PNG を保存する前に、JSON の書き出しと、別名のリンクを含む入出力の重複を検査する。
+        common.canonical_json_bytes(doc)
+        existing = set()
+        for dest in [target, *buffers, *extra_outputs]:
+            if not dest.exists():
+                continue
+            if not dest.is_file():
+                raise BakeError(f"出力先 {dest} はファイルではありません。")
+            if any(source.exists() and dest.samefile(source) for source in inputs):
                 raise BakeError(f"出力 {dest} が入力と同じファイルです。別の名前かディレクトリを指定してください。")
+            if any(dest.samefile(other) for other in existing):
+                raise BakeError(f"出力 {dest} が別の出力と同じファイルを指しています。")
+            existing.add(dest)
+    except BakeError:
+        raise
+    except (OSError, ValueError, RecursionError) as error:
+        raise BakeError("glTF の内容と入出力のパスを確認してください。") from error
+    return model, geometry, target, buffers
+
+
+def _save_gltf(model, target, buffers):
+    out_dir = target.parent
+    try:
         out_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out_dir) as directory:
             stage = Path(directory)
-            common.write_json(stage / target.name, doc)
+            common.write_json(stage / target.name, model.doc)
             for dest, data in zip(buffers, model.buffer_data):
                 (stage / dest.name).write_bytes(data.obj)
             for dest in [*buffers, target]:
                 (stage / dest.name).replace(dest)
-    except BakeError:
-        raise
     except (OSError, ValueError) as error:
         raise BakeError(f"{target} を保存できません。出力先の空き容量と書き込み権限を確認してください。") from error
+
+
+def rewrite_gltf(path, name, out_dir):
+    """静的モデルと外部バッファを保存し、出力した .gltf のパスを返す。PNG は参照だけを作る。"""
+    model, _, target, buffers = _prepare_gltf(path, name, out_dir)
+    _save_gltf(model, target, buffers)
     return target
 
 
@@ -852,34 +876,46 @@ def budget_profile(overrides=None):
     return profile
 
 
-def _uv_mask(corners, resolution):
+def _rasterize_uv(corners, shape, corner_normals=None):
+    """画像の大きさに合わせて UV を区切り、被覆と必要な場合だけ頂点法線を補間する。"""
     # 大きな三角形でも重心座標の一時配列が画像全体の大きさにならないようにする。
-    if (isinstance(resolution, bool) or not isinstance(resolution, Integral)
-            or not 1 <= resolution <= 8192):
-        raise BakeError("被覆の解像度は 1〜8192 の整数で指定してください。")
-    size = int(resolution)
-    mask = np.zeros((size, size), dtype=bool)
-    tile = min(size, 512)
-    lower = corners.min(axis=1) * size
-    upper = corners.max(axis=1) * size
-    for y in range(0, size, tile):
-        for x in range(0, size, tile):
+    height, width = shape
+    if not (1 <= height <= 8192 and 1 <= width <= 8192):
+        raise BakeError("被覆の幅と高さは 1〜8192 にしてください。")
+    mask = np.zeros(shape, dtype=bool)
+    normals = None if corner_normals is None else np.zeros((*shape, 3), dtype=np.float32)
+    tile = min(max(shape), 512)
+    pixels = corners * (width, height)
+    lower = pixels.min(axis=1)
+    upper = pixels.max(axis=1)
+    for y in range(0, height, tile):
+        for x in range(0, width, tile):
             selected = ((lower[:, 0] <= x + tile) & (upper[:, 0] >= x)
                         & (lower[:, 1] <= y + tile) & (upper[:, 1] >= y))
             if not selected.any():
                 continue
-            local = (corners[selected] * size - (x, y)) / tile
+            local = (pixels[selected] - (x, y)) / tile
             count = len(local)
-            # 被覆だけを使うので、補間する量は 0 チャネルとする。
-            _, _, covered = fur_maps_core.rasterize(
-                local, np.ones(count, bool), tile, np.empty((count, 3, 0)), np.zeros((count, 3), np.int64))
+            smooth = np.empty((count, 3, 0)) if normals is None else corner_normals[selected]
+            values, _, covered = fur_maps_core.rasterize(
+                local, np.ones(count, bool), tile, smooth, np.zeros((count, 3), np.int64))
             area = mask[y:y + tile, x:x + tile]
-            area[:] = covered[:area.shape[0], :area.shape[1]]
-    return mask
+            h, w = area.shape
+            area[:] = covered[:h, :w]
+            if normals is not None:
+                normals[y:y + h, x:x + w] = values[:h, :w]
+    return mask, normals
 
 
 def measure_budget(triangles, positions, uvs, image_sizes, resolution):
     """三角形・位置・UV0 と画像の寸法から、予算の測定値と被覆マスクを返す。"""
+    if (isinstance(resolution, bool) or not isinstance(resolution, Integral)
+            or not 1 <= resolution <= 8192):
+        raise BakeError("被覆の解像度は 1〜8192 の整数で指定してください。")
+    return _measure_budget(triangles, positions, uvs, image_sizes, (int(resolution),) * 2)
+
+
+def _measure_budget(triangles, positions, uvs, image_sizes, shape, mask=None):
     positions = _array(positions, "位置").astype(np.float64, copy=False)
     uvs = _array(uvs, "UV0").astype(np.float64, copy=False)
     if positions.ndim != 2 or positions.shape[1] != 3 or uvs.shape != (len(positions), 2):
@@ -902,7 +938,8 @@ def measure_budget(triangles, positions, uvs, image_sizes, resolution):
             total_area = area.sum()
             if valid.any() and total_area > 0:
                 stretch = float((area[valid] / uv_area[valid]).max() / (total_area / uv_area.sum()))
-            mask = _uv_mask(corners[valid], resolution)
+            if mask is None:
+                mask, _ = _rasterize_uv(corners[valid], shape)
     except FloatingPointError:
         raise BakeError("面積またはストレッチが計算できる範囲を超えました。位置と UV0 の値を確認してください。") from None
     outside = ((corners < 0) | (corners > 1)).any(axis=(1, 2))
@@ -930,3 +967,222 @@ def compare_budget(metrics, profile=None):
         if limit is not None and (value < limit if key == "uv_coverage" else value > limit):
             warnings.append({"metric": key, "value": value, "limit": limit})
     return warnings
+
+
+def _read_map(value, role, inputs, sources):
+    """ファイルは入力一覧へ加え、直接渡された配列は形式と画素のハッシュを残す。"""
+    if isinstance(value, (str, os.PathLike)):
+        inputs.append(Path(value))
+        sources[role] = os.fspath(value)
+        image = read_png(value)
+        return image if role in ("albedo", "normal") else image[..., 0]
+    if np.isscalar(value):
+        sources[role] = _unit_number(value, role)
+        return sources[role]
+    image = _array(value, role)
+    sources[role] = {"shape": list(image.shape), "dtype": image.dtype.str,
+                     "sha256": common.sha256_bytes(np.ascontiguousarray(image))}
+    return image
+
+
+def _arm_shape(channels, default):
+    shape = None
+    for role, value in channels.items():
+        if np.isscalar(value):
+            continue
+        if value.ndim != 2 or (shape is not None and shape != value.shape):
+            raise BakeError("AO・粗さ・金属度の画像は同じ大きさの (H,W) で指定してください。")
+        if value.dtype != np.uint8:
+            _unit_image(value, role)
+        shape = value.shape
+    return shape or default
+
+
+def _ao_for_delight(ao, mask, shape):
+    if np.isscalar(ao):
+        return np.broadcast_to(ao, shape)
+    if ao.shape == shape:
+        return ao
+    # アルベドのテクセル中心に最も近い AO を使う。島の外の黒は遮蔽に含めない。
+    y, x = [((np.arange(n) + 0.5) * m / n).astype(np.intp) for n, m in zip(shape, ao.shape)]
+    index = np.ix_(y, x)
+    return np.where(mask[index] > 0, ao[index], 255 if ao.dtype == np.uint8 else 1.0)
+
+
+def bake(gltf, name, out_dir, albedo, normal, *, ao=1.0, roughness=0.85, metallic=0.0,
+         coverage=None, profile="prop", delight_mode="off", delight_strength=1.0, seed=0, device=None):
+    """焼いた画像の配列または PNG のパスからモデルと画像を仕上げ、保存した記録を返す。"""
+    start = previous = perf_counter()
+    seconds = {}
+
+    def finish(stage):
+        nonlocal previous
+        now = perf_counter()
+        seconds[stage] = now - previous
+        previous = now
+
+    if isinstance(seed, bool) or not isinstance(seed, Integral):
+        raise BakeError("シードは整数で指定してください。")
+    if device is not None and (not isinstance(device, str) or not device.strip()):
+        raise BakeError("デバイスには空でない名前を指定してください。")
+    if not isinstance(delight_mode, str) or delight_mode not in ("off", "ao", "sh"):
+        raise BakeError("デライトの方式は off・ao・sh のいずれかで指定してください。")
+    strength = _unit_number(delight_strength, "AO 補正の強さ")
+    inputs = []
+    if isinstance(profile, (str, os.PathLike)):
+        if profile == "prop":
+            profile = {}
+        else:
+            inputs.append(Path(profile))
+            profile = common.read_json(profile)
+            if not isinstance(profile, dict):
+                raise BakeError("予算の JSON はオブジェクトで指定してください。")
+    limits = budget_profile(profile)
+    sources = {}
+    albedo = _read_map(albedo, "albedo", inputs, sources)
+    normal = _read_map(normal, "normal", inputs, sources)
+    if (np.isscalar(albedo) or albedo.ndim != 3 or albedo.shape[2] not in (3, 4)
+            or albedo.dtype != np.uint8):
+        raise BakeError("アルベドは RGB または RGBA の uint8 画像で指定してください。")
+    if np.isscalar(normal) or normal.ndim != 3 or normal.shape[2] not in (3, 4):
+        raise BakeError("法線マップは RGB または RGBA で指定してください。")
+    normal = normal[..., :3]
+    if normal.dtype != np.uint8:
+        _unit_image(normal, "法線マップ")
+    channels = {role: _read_map(value, role, inputs, sources)
+                for role, value in (("ao", ao), ("roughness", roughness), ("metallic", metallic))}
+    shape = albedo.shape[:2]
+    shapes = {"albedo": shape, "arm": _arm_shape(channels, shape), "normal": normal.shape[:2]}
+    if coverage is not None:
+        coverage = _read_map(coverage, "coverage", inputs, sources)
+        if any(size != shape for size in shapes.values()):
+            raise BakeError("被覆マスクを指定するときはすべての画像の幅と高さをそろえてください。")
+        coverage = _coverage(coverage, shape)
+
+    out_dir = Path(out_dir)
+    paths = {role: out_dir / "tex" / f"{name}_{role}.png" for role in shapes}
+    record_path = out_dir / "bake_record.json"
+    model, geometry, target, buffers = _prepare_gltf(
+        gltf, name, out_dir, inputs, [*paths.values(), record_path])
+    config = {"name": name, "maps": sources, "profile": limits, "delight": delight_mode,
+              "delight_strength": strength, "seed": int(seed), "device": device}
+    version = common.blender_version() if "bpy" in sys.modules else None
+    record = common.make_record("bake", [gltf, *model.paths, *inputs], config, [], blender_version=version)
+    finish("validate")
+
+    triangles, positions, normals, uvs = geometry
+    corners = uvs[triangles].astype(np.float64)
+    uv_mask, object_normals = _rasterize_uv(corners, shape, normals[triangles])
+    masks = {shape: uv_mask if coverage is None else coverage}
+    for size in set(shapes.values()):
+        if size not in masks:
+            masks[size], _ = _rasterize_uv(corners, size)
+        _coverage(masks[size], size)
+    arm_mask = masks[shapes["arm"]]
+    finish("coverage")
+
+    occlusion = _ao_for_delight(channels["ao"], arm_mask, shape)
+    corrected, lighting = delight(albedo, occlusion, object_normals, masks[shape],
+                                  mode=delight_mode, k=strength)
+    del object_normals, occlusion
+    lighting.update(mode=delight_mode, strength=strength)
+    finish("delight")
+    images = {"albedo": dilate(corrected, masks[shape], srgb=True)}
+    for role, value in channels.items():
+        if not np.isscalar(value):
+            channels[role] = dilate(value[..., None], arm_mask)[..., 0]
+    finish("dilate")
+    images["normal"], normal_stats = normalize_normals(normal, masks[shapes["normal"]])
+    finish("normal")
+    images["arm"] = pack_arm(**channels, shape=shapes["arm"])
+    finish("pack_arm")
+    stats = {}
+    for role, size in shapes.items():
+        mask = masks[size]
+        stats[role] = {"width": size[1], "height": size[0], "coverage": float((mask > 0).mean()),
+                       **map_stats(images[role], mask)}
+    stats["normal"].update(normal_stats)
+    finish("statistics")
+
+    for role, path in paths.items():
+        write_png(path, images[role])
+    finish("png")
+    _save_gltf(model, target, buffers)
+    finish("gltf")
+    sizes = [(w, h) for h, w in shapes.values()]
+    metrics, _ = _measure_budget(triangles, positions, uvs, sizes, shape, uv_mask)
+    warnings = compare_budget(metrics, limits)
+    finish("budget")
+    record.update(outputs=[common.path_entry(path) for path in [target, *buffers, *paths.values()]],
+                  metrics=metrics, maps=stats, delight=lighting, seed=int(seed), device=device,
+                  budget={"profile": limits, "warnings": warnings}, seconds=seconds)
+    finish("record")
+    seconds["total"] = previous - start
+    common.write_record(record_path, record)
+    return record
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        raise BakeError("引数が正しくありません。--help で必須の引数と指定できる値を確認してください。")
+
+
+def _channel_arg(value):
+    try:
+        return float(value)
+    except ValueError:
+        return Path(value)
+
+
+def main(argv=None):
+    """PNG と glTF を処理し、予算超過で失敗させる場合も記録を残す。"""
+    parser = _ArgumentParser(description="焼いた画像と低ポリメッシュを AssetCook 向けに仕上げる。",
+                             add_help=False, allow_abbrev=False)
+    parser._optionals.title = "オプション"
+    parser.add_argument("-h", "--help", action="help", help="使い方を表示して終了する")
+    parser.add_argument("--gltf", required=True, help="外部バッファを使う入力 .gltf")
+    parser.add_argument("--name", required=True, help="資産名")
+    parser.add_argument("--out", required=True, metavar="DIR", help="出力先")
+    parser.add_argument("--albedo", required=True, metavar="PNG", help="アルベド")
+    parser.add_argument("--normal", required=True, metavar="PNG", help="接空間の法線")
+    parser.add_argument("--ao", type=_channel_arg, default=1.0, help="環境遮蔽の PNG または定数（既定 1）")
+    parser.add_argument("--roughness", type=_channel_arg, default=0.85, help="粗さの PNG または定数（既定 0.85）")
+    parser.add_argument("--metallic", type=_channel_arg, default=0.0, help="金属度の PNG または定数（既定 0）")
+    parser.add_argument("--coverage", metavar="PNG", help="被覆マスク（省略時は UV0 から計算）")
+    parser.add_argument("--profile", default="prop", help="prop または予算の JSON ファイル")
+    parser.add_argument("--strict-budget", action="store_true", help="予算の警告があれば終了コード 2 を返す")
+    parser.add_argument("--delight", choices=("off", "ao", "sh"), default="off", help="陰影の補正方式（既定 off）")
+    parser.add_argument("--delight-strength", type=float, default=1.0, help="AO 補正の強さ（既定 1）")
+    parser.add_argument("--seed", type=int, default=0, help="記録するシード（既定 0）")
+    parser.add_argument("--device", help="記録するデバイスの名前")
+    try:
+        args = parser.parse_args(argv)
+        if not args.out:
+            raise BakeError("出力先を指定してください。")
+        record = bake(args.gltf, args.name, args.out, args.albedo, args.normal,
+                      ao=args.ao, roughness=args.roughness, metallic=args.metallic,
+                      coverage=args.coverage, profile=args.profile, delight_mode=args.delight,
+                      delight_strength=args.delight_strength, seed=args.seed, device=args.device)
+        warnings = record["budget"]["warnings"]
+        common.log_line("BAKE_BUDGET", {"profile": record["budget"]["profile"]["name"],
+                                        **record["metrics"], "warnings": len(warnings)})
+        for warning in warnings:
+            common.log_line("BAKE_BUDGET_WARNING", warning)
+        before = record["delight"]["before"]
+        if before["flag"]:
+            common.log_line("BAKE_DELIGHT", {"mode": args.delight, **before})
+        code = 2 if args.strict_budget and warnings else 0
+        common.log_line("BAKE_RESULT", {"status": "budget_exceeded" if code else "ok",
+                                        "record": str(Path(args.out) / "bake_record.json")})
+        return code
+    except OSError as error:
+        common.log_line("BAKE_RESULT", {"status": "error", "error": f"ファイルを読み書きできません。{error}"})
+        return 1
+    except (ValueError, OverflowError, RecursionError) as error:
+        common.log_line("BAKE_RESULT", {"status": "error", "error": str(error)})
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
