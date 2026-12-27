@@ -279,6 +279,14 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const NorvesLib::Core::Container::VariableArray<uint8_t>& expectedPayload,
         std::string& error);
 
+    bool ValidateFurMaterialAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::AnsiString& error);
+
     bool ValidateVideoAssetSystemOutput(
         const Core::Container::AnsiString& manifestParent,
         const Core::Container::AnsiString& manifestPath,
