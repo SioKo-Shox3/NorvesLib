@@ -6710,7 +6710,7 @@
 - notes: 要件 `#### GR108` の受け入れ確認の「計測の記録」（ロードマップ 2666 行）。ロードマップは Release と GR109 の `perf_report.json` で測ると書くが、計測は RelWithDebInfo（AGENTS.md の絶対規則 8）で、GR109（G19）はまだ無いので、今ある撮影の metrics（SCN-MEGA-METRICS・SCN-ECS-SCOPE-METRICS の区間の名前ごとの値）で測る。`--parallel-pose`・`--parallel-cull` の引数の名前は G12-GR108-POSE-PARALLEL・G12-GR108-CULL-PARALLEL で決めた形に合わせて直してよい。メガストレスの直列の側も同じ形で `stress-serial` へ撮ってから比べる。ハイブリッドのコアで E-core に載ると遅い（ロードマップ 2790 行）。まず Windows のスレッドディレクタに任せ、親和性は設定しない。
 
 ## G12-GR111-PACKAGE-READ: パッケージの先頭だけから索引を作り、エントリを範囲読みで直接読み、資産 1 つの解決でファイルの全体の読み込み・全体のコピー・繰り返しのハッシュをしないようにする
-- status: done
+- status: blocked
 - after: TEST-REMOVE-1114
 - gr: GR111
 - done-when: (1) `AssetVerifyMode::IndexOnly` で、中身と索引の PayloadHash の不一致が分かったエントリは、同じパッケージ（パス・大きさ・更新の時刻）の索引がキャッシュにある間、2 回目から中身を読まず、ハッシュもせずに、解析の失敗（`CookedPackageParseFailed`）を返す。`ResolveAsset`・`OpenCookedEntry`・`TryResolveCookedRange` のどれでも同じで、索引とマニフェストのハッシュも食い違うときも解析の失敗を先に返す。`Full` は今までどおり開くたびに 1 回ハッシュし、`None` は中身を読むときもハッシュしない。(2) 索引を使う経路で、パッケージのファイルの情報の取得か、ファイルを開くことに失敗したとき、`ResolveAsset` の `PackageReadStatus`・`Reason`・失敗の分類が、変更前の `AssetFileReader::Read` の判定と同じになる。解決済みのパスを UTF-8 から変換できなければ `InvalidPath`、パス自体（リンクならリンクそのもの）が無ければ `FileNotFound`、リンク先だけが無いときなどそれ以外は `OpenFailed`。判定は `AssetFileReader` と `AssetPackageStore` が同じ関数を使う。(3) Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通る。この項目に含めないもの: 分割リグの解析のハッシュの重複（G12-GR111-PACKAGE-READ-P1 で直す）、MegaGeometry のページを読むたびのハッシュ、英語の `Reason` の書き換え、ファイルを開けないことと大きさの上限の超過が重なったときの状態の優先順、試験。
