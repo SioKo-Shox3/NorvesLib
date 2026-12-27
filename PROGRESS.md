@@ -21258,3 +21258,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: なし。
 - U13 一括 cook の一覧で、自動で作るパッケージと同じ末尾の名前を使えないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-210623 の反復 1、完了）
+- Done: 判断役の決定に沿って、差し戻しの 1 件（一括 cook で、一覧の別の項目が衝突形状のパッケージを上書きできる）を直した。ほかの実装は足していない。
+  - `Scripts/CookAssets.ps1`: 一覧の `package_name` が `.collision.nvpkg` か `.img<番号>.nvpkg` で終わる項目は、焼く前に、論理パスとパッケージ名を入れた理由を出して止まる（4abbf1fa4）。この 2 つは、モデルの cook が衝突形状と埋め込み画像のパッケージに自動で付ける末尾。大文字小文字の違いと、末尾の `.`・空白は無視する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「出力先とマニフェスト」に、この 2 つの末尾を一覧で使えないことを書いた。
+  - 統合ブランチを 2 回取り込んだ（248309302・a57231a23。間に G17-GR81-COOK-ENTRY-P1 が統合されたため）。`PROGRESS.md` は両方の追記を残した。`AssetCookOutput.cpp` の `MergeValidatedManifestReferences` は、置き換える行と `removeKey` の行の両方を除く条件にした。`BuildMergedManifestJson` に、`CheckRetainedManifestPackages` の呼び出しと `removeKey` の受け渡しの両方が残っていることを読んで確かめた。
+- コードを追って確かめたこと（`Scripts/CookAssets.ps1`。スクリプトは実行していない）:
+  - `a.nvpkg`（衝突形状あり）→ `a.nvpkg.collision.nvpkg` の並び: 1 件目は検査を通って焼かれ、2 件目は 545〜547 行で止まる。692 行の AssetCook の呼び出しには届かない。
+  - 逆の並び: 先頭の `a.nvpkg.collision.nvpkg` で止まる。検査は、ほかの項目・種類・`collision` 節を見ない。
+  - `-OnlyLogicalPath` で対象外の項目: 検査は対象外の判定（552 行）と引き継ぎ（564 行）より前にあるので、同じように止まる。`-CheckStamps` でも同じ。
+  - 今の一覧: 同じ条件を Python で当てると、657 項目（textures 268・models 385・worlds 4）のうち一致は 0 件。止まる名前 6 例と通る名前 6 例も期待どおり（`.harness/relay/G17-GR81-COOK-ENTRY-U13-verify.txt`）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が、4abbf1fa4 で終了コード 0、エラーと警告は 0 件（`.harness/runs/20261227-210623/verify-1-G17-GR81-COOK-ENTRY.txt`）。
+  - `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。変更したファイルは `paths` の中だけ。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/` の `G17-GR81-COOK-ENTRY-U5-verify.txt`・`…-U7-verify.txt`・`…-U10-verify.txt`・`…-U11-verify.txt`。この実行枠へ写した）。今回の取り込みの後には焼き直していない。
+- 未確認: `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）と `--asset-set` の実際の出力（この PC の wine では動かない）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes:
+  - 一覧の途中でこの検査に止められたとき、それより前の項目は焼かれている。今の重複の検査と同じ動き。
+  - 外部のバッファと `--out` が重なる件の要起票は、上の run 20261227-201415 の反復 2 の節に書いたとおり。
+  - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
