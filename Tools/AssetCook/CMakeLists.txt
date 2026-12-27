@@ -121,6 +121,7 @@ add_library(AssetCookLib STATIC
     AudioImporter.cpp
     AudioImporter.h
     MeshCooker.cpp
+    MeshProcessing.cpp
     HeightfieldImport.cpp
     HeightfieldImport.h
     GrassFieldCooker.cpp
@@ -168,6 +169,7 @@ add_library(AssetCookLib STATIC
     MeshMaterialV1Plan.cpp
     MeshMaterialV1Plan.h
     MeshCooker.h
+    MeshProcessing.h
     MaterialImport.cpp
     MaterialImport.h
     SkeletalImportReport.cpp
