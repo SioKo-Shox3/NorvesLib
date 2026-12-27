@@ -20823,3 +20823,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
 - U11 目録のスキンを置く引数と処理を取り除く: 着地(直し 0 回)
 - U12 PostPhysics で毎フレーム動く Entity 用の測り方を FurCoatComponent に足す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-183158 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（afcdaddaa）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - 目録のスキンを置く `--fur-skin` の引数・処理・説明を取り除いた（99991a16b・ae47f3eab）。`--fur-debug` の場面に置くのは、コードで作る円筒 1 つだけ。
+  - `FurCoatComponent` に設定 `bMovesPerFrameInPostPhysics` を足した（ae47f3eab）。既定の false は今までと同じ測り方。true にすると、前回と今回の PostPhysics の位置の差をすべてフレームの経過時間で割る。ソケットへ移る途中のように PostPhysics で毎フレーム動く Entity でも、等速なら加速度が 0 になる。
+  - 設定を切り替えると速度の記録を初期化する。ばねの状態は引き継ぐので、毛は急に跳ねない。
+  - どの動かし方でどちらを選ぶかの表と、対象外の組み合わせを `Docs/Architecture/FurRendering.md` に書き、`TickStages.md` の行も合わせた。
+- 証拠: `.harness/runs/20261227-183158/verify-G6-GR34-COAT-SCENE-iter1.txt`。ae47f3eab で Game を Debug でビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。このビルドは ImGui と文字の機能を切っている。
+- 加速度の値は、式を手で追って確かめた（物理 60 Hz・描画 120 Hz）。true で毎フレーム動く場合、false で固定ステップで動く場合、途中で切り替えた場合のどれも、等速なら 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes:
+  - 四足の資産を置かない理由: `Assets/AssetSets` に無く、特定の題材を見せる場面や起動引数を作らない決まりがあるため。完了条件からも外れている。後回しの G6-GR34-FUR-CHECK と G6-GR91-FUR-MAPS-CHECK は四足が場面に出る前提なので、再開するときに確かめ方の見直しが要る。
+  - 新しい設定は自動では選ばれない。PostPhysics で毎フレーム動かす Entity には、使う側が true を付ける。固定ステップの動きと PostPhysics の毎フレームの動きが同じ Entity で混ざる場合は対象外で、等速でも加速度が揺れることがある。
