@@ -241,7 +241,9 @@ namespace NorvesLib::Tools::AssetCook
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
             }
-            else if (primary.Kind == AssetKind::Audio && r.Format == CookedAudioFormatV1::ManifestFormatPcm16)
+            else if (primary.Kind == AssetKind::Audio &&
+                     (r.Format == CookedAudioFormatV1::ManifestFormatPcm16 ||
+                      r.Format == CookedAudioFormatV1::ManifestFormatVorbis))
             {
                 Core::AssetImport::ImportSettingsFileOptions options;
                 options.OverridePath = r.ImportSettingsOverridePath;

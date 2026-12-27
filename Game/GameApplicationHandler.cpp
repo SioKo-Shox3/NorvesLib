@@ -1435,7 +1435,9 @@ namespace Game
                 {
                     if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
                     {
-                        LOG_ERROR("--render-cutscene は %s と併用できません", option);
+                        const char* entry = sequenceOptions.Mode == Game::Cutscene::CutsceneSequenceMode::Legacy
+                                                ? "--render-cutscene" : "--cutscene-export";
+                        LOG_ERROR("%s は %s と併用できません", entry, option);
                         return false;
                     }
                 }
@@ -1447,10 +1449,12 @@ namespace Game
         for (const auto& argument : args)
         {
             String suffix;
-            if (TryStripPrefix(argument, TEXT("--render-cutscene"), suffix) &&
+            const bool bExport = TryStripPrefix(argument, TEXT("--cutscene-export"), suffix);
+            if ((bExport || TryStripPrefix(argument, TEXT("--render-cutscene"), suffix)) &&
                 (suffix.empty() || suffix[0] == TEXT('=') || suffix[0] == TEXT('-')))
             {
-                std::fputs("--render-cutscene は開発ビルドだけで使えます。無視します\n", stderr);
+                std::fprintf(stderr, "%s は開発ビルドだけで使えます。無視します\n",
+                             bExport ? "--cutscene-export" : "--render-cutscene");
                 break;
             }
         }

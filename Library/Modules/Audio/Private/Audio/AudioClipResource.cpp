@@ -1,5 +1,6 @@
 ﻿#include "Audio/AudioClipResource.h"
 
+#include <cmath>
 #include <utility>
 
 namespace NorvesLib::Modules::Audio
@@ -28,6 +29,22 @@ namespace NorvesLib::Modules::Audio
         Load();
     }
 
+    AudioClipResource::AudioClipResource(Core::Asset::CookedAudioData audio)
+    {
+        if (audio.Codec == Core::Asset::CookedAudioCodec::Pcm16)
+        {
+            m_PcmBlob = audio.SourceBlob.TryCreateSubBlob(audio.PayloadOffset, audio.PayloadSize);
+            m_Format = {audio.SampleRate, audio.ChannelCount, audio.BitsPerSample, audio.BlockAlignment};
+            m_FrameCount = audio.FrameCount;
+            m_bHasLoop = audio.HasLoop;
+            m_LoopStartFrame = audio.LoopStartFrame;
+            m_LoopEndFrame = audio.LoopEndFrame;
+            m_GainDb = audio.GainDb;
+            m_CookedCategory = audio.Category;
+        }
+        Load();
+    }
+
     AudioClipResource::~AudioClipResource()
     {
         Finalize();
@@ -46,10 +63,7 @@ namespace NorvesLib::Modules::Audio
 
     bool AudioClipResource::Load()
     {
-        const bool bValidPayload = m_PcmBlob.IsValid() && !m_PcmBlob.IsEmpty() &&
-                                   m_Format.IsSupported() && m_FrameCount != 0 &&
-                                   m_PcmBlob.GetSize() % m_Format.BlockAlignment == 0 &&
-                                   m_PcmBlob.GetSize() / m_Format.BlockAlignment == m_FrameCount;
+        const bool bValidPayload = HasValidPayload();
         SetResourceState(bValidPayload ? Core::ResourceState::Loaded : Core::ResourceState::Failed);
         return bValidPayload;
     }
@@ -59,14 +73,27 @@ namespace NorvesLib::Modules::Audio
         m_PcmBlob = Core::Asset::AssetBlob::Invalid();
         m_Format = {};
         m_FrameCount = 0;
+        m_bHasLoop = false;
+        m_LoopStartFrame = 0;
+        m_LoopEndFrame = 0;
+        m_GainDb = 0.0f;
         m_CookedCategory = Core::Asset::CookedAudioCategory::Unspecified;
         SetResourceState(Core::ResourceState::Unloaded);
     }
 
     bool AudioClipResource::IsValid() const
     {
-        if (!Core::Resource::IsValid() || !m_PcmBlob.IsValid() || m_PcmBlob.IsEmpty() ||
-            !m_Format.IsSupported() || m_FrameCount == 0)
+        return Core::Resource::IsValid() && HasValidPayload();
+    }
+
+    bool AudioClipResource::HasValidPayload() const noexcept
+    {
+        if (!m_PcmBlob.IsValid() || m_PcmBlob.IsEmpty() || !m_Format.IsSupported() ||
+            m_FrameCount == 0 || !std::isfinite(m_GainDb))
+        {
+            return false;
+        }
+        if (m_bHasLoop && (m_LoopStartFrame >= m_LoopEndFrame || m_LoopEndFrame > m_FrameCount))
         {
             return false;
         }
@@ -89,9 +116,24 @@ namespace NorvesLib::Modules::Audio
         return m_FrameCount;
     }
 
-    void AudioClipResource::SetCookedCategory(Core::Asset::CookedAudioCategory category) noexcept
+    bool AudioClipResource::HasLoop() const noexcept
     {
-        m_CookedCategory = category;
+        return m_bHasLoop;
+    }
+
+    uint64_t AudioClipResource::GetLoopStartFrame() const noexcept
+    {
+        return m_LoopStartFrame;
+    }
+
+    uint64_t AudioClipResource::GetLoopEndFrame() const noexcept
+    {
+        return m_LoopEndFrame;
+    }
+
+    float AudioClipResource::GetGainDb() const noexcept
+    {
+        return m_GainDb;
     }
 
     Core::Asset::CookedAudioCategory AudioClipResource::GetCookedCategory() const noexcept
