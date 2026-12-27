@@ -20682,3 +20682,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
 - Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
 - Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
+
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 2、統合ブランチの取り込み）
+- Done: 統合ブランチ（63491a91b）を取り込んだ（27749d84a）。`Tools/AssetCook/CookerRevisions.h` の衝突は、両方の変更を残して解いた。値は `Model = 7`、`Audio = 6`、`Material = 3`。`PROGRESS.md` は統合ブランチ側を採った。
+- 証拠: `.harness/runs/20261227-172217/verify-G16-GR74-VORBIS-COOK-merge-AssetCook.txt`。27749d84a で Debug の `AssetCook` をビルドし、終了コード 0、エラー 0 件。同じフォルダの `verify-G16-GR74-VORBIS-COOK-merge-record.json` に、対象のコミットと終了コードがある。
+- 回していないもの: ctest の行（試験は作らない・回さない決まり）。取り込んだ後の `Game` のビルドも回していない。統合ブランチとの差は `Tools/AssetCook` と文書と帳簿だけで、`Game` はこれを使わない。
+- Next: タスクボードによる統合。圧縮した音の再生は G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 取り込みで `Tools/AssetCook` の実装は書き足していない。
