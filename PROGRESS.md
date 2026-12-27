@@ -21187,3 +21187,27 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: なし。
 - U1 World の外で付けた部品の BeginPlay を参加時まで遅らせる: 着地(直し 1 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE-P3（run 20261227-210718 の反復 1、完了）
+- Done: `Entity::AddComponent` は、持ち主の Entity が World に入っていないとき `Initialize` だけを呼ぶ。`BeginPlay` は、World に加わるときに `World::InitializeEntitySubtreeForWorld` が呼ぶ。`Entity.h` の説明にも書いた。
+- 呼び出しの回数（コードを読んで確かめた）:
+  - World の外で付けた部品: `BeginPlay` の呼び手は `AddComponent` と `InitializeEntitySubtreeForWorld` の 2 か所だけ。前者が呼ばなくなったので、参加時の 1 回だけになる。後者は子の Entity へも順に進むので、親ごと加わる場合も同じ。
+  - World の中での `AddComponent`・`CreateComponent`・`CreateComponentOfClass` は、今までどおり `Initialize`、`BeginPlay` の順に 1 回ずつ。`SpawnPrefab` は `AddInner` で組み立てるので、この変更を通らない。
+- World に入る前に付けた 9 つの部品の、参加時の動き。どれも `bBegunPlay` が偽のまま参加するので先頭の早期の戻りに当たらず、Outer と ECS の行も `BeginPlay` より先に結ばれるので `GetWorld()` で World が取れる:
+  - `FootSplash`: `FootSplash.Emit` の Tick を登録し、Animator の購読と効果の作成へ進む。
+  - `GrassField`: クック済みの草原を読み、`RegisterGrassField` と描画への公開へ進む。地形に沿わせる設定のときは `GrassField.FollowTerrain` の Tick も登録する。
+  - `GroundContact`: `GroundContact.Update` の Tick を登録する。
+  - `LocalFogVolume`: `LocalFogVolume.Refresh` の Tick を登録し、`RenderWorld` への霧の登録へ進む。
+  - `ParticleEmitter`: 効果を作り、`ParticleEmitter.Follow` の Tick を登録する。
+  - `SkyOccluder`: `SkyOccluder.Refresh` の Tick を登録し、`RenderWorld` への遮る物の登録へ進む。
+  - `Terrain`: World と地形・描画の資源を覚え、`Terrain.PlaceTiles` の Tick を登録する。以前は World が無いので `m_bLoadFailed` が真になっていたが、その経路を通らなくなった。地形の読み込みと区画の配置は最初の Tick から。
+  - `ViewClearance`: `ViewClearance.Strength` の Tick を登録する。
+  - `WitherSource`: 枯れ度の地図へ源を登録して鍵を結び、`WitherSource.Follow` の Tick を登録する。
+  - 資産のパスや鍵が空、資産が読めないなどのときに警告を出して止まるのは、World の中で付けたときと同じ。
+- World に加わらないまま破棄した場合: `Component::Finalize` は始まっているときだけ `EndPlay` を呼ぶ。`HitboxComponent`・`HurtboxSetComponent`・`EnemyComponent` の `Finalize` だけは無条件に呼んでいたので、始まっているときだけに直した。始まっていないときは、`Initialize` などで済ませた登録・購読・借りた参照の後始末だけをする。
+- 採った判断: 上の 3 つの部品のファイル（`Library/Modules/Gameplay` の 5 件）はタスクの `paths` の外だが、直さないと done-when の (5) を満たせないので同じ変更に入れた。World に参加した部品の後始末の内容と順は変えていない。
+- 証拠: `Game` の Debug のビルドが終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-P3.verify/verify-1.txt`）。変えた 4 つの .cpp のコンパイルもこの出力にある。
+- 回していないもの: 試験と、ゲームの起動。動きは上のとおりコードを読んで確かめただけで、実行では確かめていない。
+- Next: ランナーの評価。
+- Notes:
+  - 要起票: `TerrainComponent` を持つ Entity を `SpawnPrefab` や `World::AddObject` で World に加え、区画が置かれた後に部品だけを `RemoveComponent` で外すと、置いた区画の子 Entity が残る。`BeginPlay` は新しい ObjectId の割り当て（`AssignFreshObjectIdsRecursive`）より先に走るので `m_OwnerEntityId` に古い番号が入り、`EndPlay` の `FindEntityByObjectId` が持ち主を見つけられず、子を外す処理を飛ばす。モデルだけは返される。コードを読んで見つけたもので、実行では確かめていない。`SpawnPrefab` では今回の変更の前から起きる。
