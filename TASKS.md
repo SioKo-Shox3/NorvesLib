@@ -9370,7 +9370,7 @@
 - notes: GPU の試験は利用者のほかのアプリに影響を出しうるので、実装の項目では回さず、この項目で GPU を占有して回す（G5・G12 の GPU の試験と同じ扱い）。`asset-preview` のシーンは G2-GR83-ASSET-PREVIEW-SCENE が作る。撮影の行の論理パスと manifest を渡す引数は、cook で付けた論理パスと G2-GR83-ASSET-PREVIEW-SCENE の引数に合わせて直してよい。実物の資産と cooked はコミットしない（`.harness/runs/` の下）。
 
 ## G17-GR80-REPAIR: 高密度のメッシュの cook に、溶接・縮退と孤立成分の除去・法線の作り直しの修復の段と、その指標の報告を足す
-- status: done
+- status: blocked
 - after: G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR80
 - needs-gr: GR78, GR96
