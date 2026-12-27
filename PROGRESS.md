@@ -21323,3 +21323,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼き、`--skip-if-unchanged` で再処理すると、外部画像と BC 形式も照合される。`Docs/Architecture/ImportSettings.md:301–305,318–323` の説明と一致しない。
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを 255 未満にして焼くと、`RigSplitCook.cpp:627–720` で出力先が `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
 - U25 ORM を 1 枚のまま使う判定を記録された色空間で行い、nvmesh v0 でも分割の失敗のときに元画像で代用する: 着地(直し 0 回)
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 3、差し戻しの直し）
+
+- Done（1379a3d8c）:
+  - AO・粗さ・金属度をまとめた画像（ORM）を分けずに 1 枚のまま使うかどうかを、NVTEX のファイルに記録された色空間で決めるようにした。sRGB を Linear とみなす設定（Game の既定）でも、sRGB と記録された BC7 は分割の処理へ進む。記録の値は `CookedTextureData` に足した `StoredColorSpace` に残る。
+  - nvmesh v0 のモデルでも、ORM の分割に失敗したときに `DebugAllowLooseFallback` が有効なら、元画像を読んで代用する。元画像の場所は、読み込みの準備で解決したものを使う。
+  - `AssetCookWorkflow.md` と `ImportedOpaqueRuntime.md` の、ORM の受け付けと元画像での代用の説明を、この動きに合わせた。
+- 確かめたこと: 画像の形式・読み替えの設定・代用の設定・モデルの種類の組み合わせ 8 通りを、ソースの行を追って確かめた（`.harness/relay/G12-GR105-MODEL-TEXTURE-COOK-U25-verify.txt`）。実際の読み込みは動かしていない。
+- 証拠: `.harness/runs/20261227-210758/G12-GR105-MODEL-TEXTURE-COOK-verify-iter3.txt`。先頭 1379a3d8c で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件、3 つの exe のリンクまで進んだ。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: ランナーの評価。人が見るときの見どころは、反復 2 の節と同じ。
+- Notes:
+  - v1 の clustered と骨格モデルは、設定を適用した後の色空間で ORM を判定する動きのまま変えていない。cook は ORM を必ず Linear で焼くので、焼いた資産での違いは出ない。
+  - 要起票: nvmesh v0 のモデルが参照する画像がマニフェストに無いとき、元画像があってもモデルの読み込みに失敗する。`ModelStaging.cpp` の `CreateStandardTextureFromReference` と `CreateArmTexturesFromReference` の後半が、準備で解決した元画像の場所を使わず、空のパスのまま代用の処理に渡すため（変更前からの動き。コードを読んで確認）。`Docs/Architecture/AssetFallbackPolicy.md` は、この場合に元画像を使うと書いている。
