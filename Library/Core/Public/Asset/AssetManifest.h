@@ -23,7 +23,9 @@ namespace NorvesLib::Core::Asset
         Skeleton = 5,
         Animation = 6,
         World = 7,
-        Material = 8
+        Material = 8,
+        // 9 は衝突形状に割り振り済み。
+        Video = 10
     };
 
     enum class AssetManifestParseStatus : uint8_t
@@ -91,6 +93,34 @@ namespace NorvesLib::Core::Asset
         uint32_t SubmeshCount = 0, MaterialSlotCount = 0, MaterialCount = 0;
         uint32_t ClipCount = 0, SnapshotCount = 0, ChannelCount = 0, SampleCount = 0;
     };
+
+    struct AssetVideoMetadata
+    {
+        uint32_t FrameCount = 0;
+        uint32_t FpsNumerator = 0;
+        uint32_t FpsDenominator = 0;
+
+        bool operator==(const AssetVideoMetadata &other) const = default;
+
+        [[nodiscard]] double GetFramesPerSecond() const noexcept
+        {
+            if (FpsNumerator == 0 || FpsDenominator == 0)
+            {
+                return 0.0;
+            }
+            return static_cast<double>(FpsNumerator) / FpsDenominator;
+        }
+
+        [[nodiscard]] double GetDurationSeconds() const noexcept
+        {
+            if (FpsNumerator == 0 || FpsDenominator == 0)
+            {
+                return 0.0;
+            }
+            return static_cast<double>(FrameCount) * FpsDenominator / FpsNumerator;
+        }
+    };
+
     struct AssetCookedReference
     {
         Container::AnsiString LogicalPath;
@@ -110,6 +140,8 @@ namespace NorvesLib::Core::Asset
         AssetSkeletalMetadata SkeletalMetadata;
         bool bHasRigSplitMetadata = false;
         AssetRigSplitMetadata RigSplitMetadata;
+        bool bHasVideoMetadata = false;
+        AssetVideoMetadata VideoMetadata;
     };
 
     struct AssetManifestResolveResult

@@ -25,6 +25,7 @@ set(PRIVATE_SOURCES
     Private/Asset/AssetBinding.cpp
     Private/Asset/AssetBlob.cpp
     Private/Asset/CookedAudioLoader.cpp
+    Private/Asset/CookedVideoLoader.cpp
     Private/Asset/CookedMeshLoader.cpp
     Private/Asset/CookedMeshWireValidation.cpp
     Private/Asset/CookedSkeletalLoader.cpp
@@ -733,6 +734,7 @@ set(PUBLIC_HEADERS
     Public/Asset/AssetBinding.h
     Public/Asset/AssetBlob.h
     Public/Asset/CookedAudioFormat.h
+    Public/Asset/CookedVideoFormat.h
     Public/Asset/CookedMeshFormat.h
     Public/Asset/CookedSkeletalFormat.h
     Public/Asset/CookedMaterialFormat.h

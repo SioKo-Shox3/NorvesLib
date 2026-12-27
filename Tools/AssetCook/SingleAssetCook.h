@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Container/String.h"
+#include "VideoCooker.h"
 #include "SkeletalRoleFileRequest.h"
 #include "SkeletalImportReport.h"
 #include "ClipOptimizeCliOptions.h"
@@ -43,6 +44,7 @@ namespace NorvesLib::Tools::AssetCook
         bool bSkipIfUnchanged = false;
         Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
         ClipOptimizeCookOptions ClipOptimize;
+        VideoCookSettings Video;
         SkeletalRoleFileRequest RoleProfile;
         Core::AssetImport::EmissiveScale AssetSetEmission;
         Core::Container::VariableArray<uint32_t> ClipJointNodes;

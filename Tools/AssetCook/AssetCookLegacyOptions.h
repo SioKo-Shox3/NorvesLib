@@ -32,6 +32,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         bool bSkipIfUnchanged = false;
         NorvesLib::Tools::AssetCook::SkeletalCliOptions SkeletalImport;
         ClipOptimizeCookOptions ClipOptimize;
+        VideoCookSettings Video;
         SkeletalRoleFileRequest RoleProfile;
         std::string LogicalPath;
         std::string Kind;

@@ -395,6 +395,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return Result::Error;
                 }
+                single.Video = entry.Video;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())
                 {

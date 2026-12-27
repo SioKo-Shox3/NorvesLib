@@ -20401,61 +20401,65 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
 - Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
 - Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
-- U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
-- U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
-- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
-- U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
-- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
-- U7 実行時の FurMaterialAsset: 着地(直し 0 回)
-- U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
-- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)
-- U9 使い方の文書と全体の確かめ: 着地(直し 0 回)
 
-## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 5、完了）
-
-- Done:
-  - 資産の種類に `Material = 8`（文字列 `material`）を足し、cook 済みのファー材質の形式 NVMAT v0（`nvmat.v0.fur`・`Mat0`）の読み書きと `Docs/Architecture/NVMATv0.md` を置いた。
-  - `.furmat.json` の読み書き（`FurMaterialJson`）を、cook と実行時で共通に使う。
-  - `AssetCook` の単体 cook と `--asset-set` が材質を扱う。参照するマップの形式が違うか sRGB なら失敗し、マップの `cooked_hash` を材質に埋める。
-  - 合成の材質 `Assets/Materials/Fur/phantom.furmat.json`、4×4 の一様なマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
-  - 実行時の `FurMaterialAsset` が材質とマップを読み、そろったら描画用の材質を作るか更新する。
-  - Rendering3DTest に「ファー材質の編集」の画面を足した。`--imgui` を付けたときだけ開き、値の調整・スキンへの割り当て・試験用の濡れ度・JSON への保存ができる。
-- 証拠（5a8d84b で回した）:
-  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
-  - `.harness/runs/20261227-141136/material-cook-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した単体 cook 9 通り。正常な参照・`albedo` と `normal` を含む参照・参照用の目録を省いた場合は成功した。sRGB の長さマップ・線形の `albedo`・参照先なし・範囲外の値・未定義のキーは、理由を示して失敗した。長さマップを変えて焼き直すと、材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わった。
-  - `.harness/runs/20261227-141136/build-release-objs.txt`: Release で `FurMaterialAsset.cpp`・`FurMaterialEditView.cpp`・`Rendering3DTestRoutine.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
-  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
-- 未確認:
-  - `--asset-set` で材質を焼いた結果と、マップを変えたときの自動の焼き直し。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
-  - NVMAT の読み込みがファイルの破損（magic・版・長さ・予約・ハッシュなど）を拒否する動き。コードを読んで確かめた。
-  - 実行時の読み込み、画面の操作、保存。アプリを起動しない決まりなので動かしていない。
-- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
-- Next: ランナーの評価。
-- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。
+- U1 受入れの閾値を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U3 asset-set と cook の出力の検査が NVAUD v1 の PCM16 を受けるようにする: 着地(直し 0 回)
+- U2 WAV を読み、48kHz へ変換し、16bit にする AudioImporter を足す: 着地(直し 0 回)
+- U4 nvaud.v1.pcm16 の cook をつなぎ、文書を直してタスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 2、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16 --entry-type Aud1` で、いろいろな形の WAV を NVAUD v1 の PCM16 に変換できるようにした。
+  - `Tools/AssetCook/AudioImporter.{h,cpp}`（新規）が 16/24/32bit の PCM、32/64bit の float、EXTENSIBLE、LIST・smpl・cue・fact 付きのモノラルとステレオを読む。8bit・μ-law・A-law・ADPCM・3ch 以上・チャンクの欠落やはみ出しは理由を出して拒否する。RIFF のサイズだけが合わないときは警告で通す。
+  - 44.1/48kHz はそのまま、それ以外は 48kHz へ変換する。16bit 化は固定シードのディザを使うので、同じビルドと同じ入力なら出力も同じになる作り。smpl の最初のループは変換後のフレームへ写す。
+  - `--entry-type` は形式ごとに決まる（v0 は `Aud0`、v1 は `Aud1`）。asset-set の kind audio は、v1 の形式なら省略時に `Aud1` を使う。manifest の `cooked_version` は v1 で 1。
+  - `nvaud.v0.pcm16` の検査と書き出しのコードは変えていない。音の cooker の版は 3 から 4 へ上げた。
+  - 閾値は実装の前に `Docs/AudioValidation/GR95Acceptance.md` へ固定した。`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookOutputPackage.md` も今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook.txt`（取り込み後の cc0577dc3 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U4.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（周波数・振幅・折り返し・ループの位置・2 回の cook と `--jobs=1`/`--jobs=4` のバイト一致・v0 の出力のバイト）。`GR95Acceptance.md` の判定は「未判定」のまま。フィルターの値は同じ式の計算で求めた設計値だけがある。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioSynth.h`・`AudioImportTest`・`AssetCookAudioSmoke` の追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。その後は G16-GR95-IMPORT-SETTINGS。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。Windows で 24bit や 96kHz の WAV を上の引数で cook すると、成功の行に `sample_rate=48000` などが出て、ループ付きなら `loop=[開始,終了)` も出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で `CookOutputPackage.cpp`・`CookCacheDecision.cpp`・`Docs/Architecture/CookOutputPackage.md` を変えた。出力の検査と再利用の判定が v0 の組だけを認めていて、asset-set の v1 が必ず失敗するため。
+  - 16bit の PCM をレートを変えずに cook するときは、ディザを加えず元の値を保つ。受けるレートは 8000〜384000 Hz。
+  - 前向き以外の smpl のループは NVAUD で表せないので、警告してループなしにする。
+  - 音の cooker の版を上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+- U5 RIFF の後ろのチャンクも末尾まで調べ、入力のレートの固定の範囲を外す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 3、差し戻しの直し、完了）
+- Done: 評価で差し戻された 2 件を `Tools/AssetCook/AudioImporter.cpp` で直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・判定・観測は変えていない）。
+  - RIFF のサイズが実際より小さくても、入力の末尾まで全部のチャンクを調べる。`data` の後ろの `smpl` のループを読み、入力を超えるチャンクは拒否する。
+  - 入力のレートは 0 以外を全部受ける。前の節に書いた 8000〜384000 Hz の制限は無くなった。変換後のフレーム数と係数表の大きさは個別に確かめ、収まらなければ理由を出して失敗する。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook-iter3.txt`（取り込み後の 4f969e299 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U5.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価。その後は G16-GR95-IMPORT-SETTINGS。
 - Notes:
-  - 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
-  - テクスチャの単体 cook は `--manifest` の目録を 1 行で書き直す（今回の変更より前からの動き）。材質の単体 cook は、既存の目録に行を足す。
-- U10 材質の単体 cook で、ほかの資産や入力のファイルを上書きしない: 着地(直し 0 回)
-- U11 参照したマップを 1 枚でも読めなければ材質を作らず失敗にする: 着地(直し 0 回)
-- U12 ファー材質の編集画面を --imgui を付けたときだけ登録する: 着地(直し 0 回)
+  - RIFF のサイズが実際と違い、`fmt` と `data` を読み終えた後に 8 バイト未満の切れ端が残るときは、警告して読み飛ばす。それ以外の切れ端は拒否する。
+  - WAV の後ろに 8 バイト以上の別のデータ（古い曲名タグなど）が付いていると、チャンクとして読んだ大きさが入力を超えれば拒否する。
+  - 極端に高いレートでは係数表が大きくなり、メモリを確保できなければ失敗する（768 kHz のように 48 kHz で割り切れるレートでは小さい）。
 
-## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 6、続きあり）
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 6、統合ブランチの取り込みを終えて完了）
+- Done: 統合ブランチを取り込み、`Tools/AssetCook` の `CMakeLists.txt`・`CookCacheDecision.cpp`・`CookerRevisions.h`・`Main.cpp` の衝突を解いた。動画の cook と、G16-GR95-WAV-IMPORT が足した NVAUD v1 の cook が同じ場所に行を足していたもので、両方を残した。cooker の版は音声が 4（統合ブランチの値）、動画が 4（このブランチの値）。
+- Done: 確かめ。取り込んだ後のコードで、タスクの verify のビルド（Debug の AssetCook と Game）が終了コード 0（`.harness/runs/20261227-141236/verify-6-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。
+- Notes: 取り込んだ後のコードでは cook を実行していない。wine での cook の記録は、反復 4 と 5 の取り込み前のコードのもの。
+- U1 AssetKind::Video と manifest の動画の metadata を読み書きできるようにする: 着地(直し 0 回)
+- U2 NVVID v0 の形式の定義と読み込みを Core に足す: 着地(直し 0 回)
+- U3 IVF を NVVID に詰める VideoCooker と cooker の版を足す: 着地(直し 0 回)
+- U4 AssetCook の単体の cook に --kind video を足す: 着地(直し 0 回)
+- U5 一括 cook(--asset-set)で video を扱い、タスクの verify を通す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 4、完了）
+- Done: `AssetKind::Video`（10）と manifest の動画の metadata（frame_count・fps_numerator・fps_denominator・fps・duration）、cook 済みの形式 NVVID v0（`CookedVideoFormat.h`・`CookedVideoLoader.cpp`）、IVF を詰める `VideoCooker`、`AssetCook --kind video --format nvvid.v0.av1.yuv420p10 --entry-type Vid0`（任意で `--audio-logical`・`--audio-offset-us`）、`--asset-set` の spec 版 2 の `video`（任意の欄 `audio_path`・`audio_offset_us`）を足した。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、64×64・10 枚の合成の IVF が cook でき、入力を 1 バイト変えると source_hash が変わり、途中で切れた IVF・識別子の違い・AV1 以外・0 枚などは終了コード 1 になることを確かめた（同じ場所の `wine-cook-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。範囲読みは、先頭 256 バイトを `TryGetCookedVideoIndexSize` に渡して索引までの長さを得て、`ParseCookedVideoIndex` で索引を読み、`CookedVideoInfo::TryGetFrameRange` で連続するフレームの位置と長さを得る。この経路ではペイロードのハッシュを調べないので、実際のファイルの長さと `Info.FileSize` は呼ぶ側で比べる。
+- Notes: 採った判断: 受け付けるのは一定のフレームレートの IVF だけ（それ以外は理由を出して終了コード 1）。索引の pts はコマ番号で 0 から始まる。音声の論理パスは 128 バイトまで、音声のずれはマイクロ秒で前後 1 時間まで（正で音声が遅れる）。AV1 の中身は検査せず、キーフレームの印は OBU の見出しだけから付け、先頭のフレームがキーフレームと確かめられないときは警告だけを出す（デコードの検査は G14-GR127-DAV1D）。
+- Notes: 動いて確かめていないこと: `--asset-set` での動画の cook と 2 回目に飛ばす判定は、wine では出力先の排他の段階で止まるので、コードの経路を追って確かめただけ。破損した NVVID（ハッシュの不一致・索引の範囲外・未知の版・EndianMarker の違い）を断る処理も、試験を作らない決まりなのでコードの読み合わせとビルドまで。`NvvidFormatTest`・`AssetCookVideoSmoke` は同じ決まりで作っていない。`Docs/Architecture/AssetCookWorkflow.md` は paths の外なので、動画の説明を足していない。
+- U7 先頭のフレームのキーフレームの印を、判定の結果どおりに記録する: 着地(直し 0 回)
+- U6 動画の単体の cook が、ほかのアセットの出力を上書きしないようにする: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 3 つとも直した。(1) 動画の単体の cook は、書き出す前に既存の manifest を読み、`--out` と `--manifest` が、登録済みの別のアセットの package・入力・互いのどれかと重なると、日本語の理由を出して終了コード 1 で終わる。このとき package と manifest は書き換えない。(2) 索引のキーフレームの印は、先頭も含めて AV1 の見出しで確かめられたフレームだけに付け、印の無い先頭も読み込めるようにした。出力のバイトが変わるので cooker の版 `CookerRevisions::Video` を 4 に上げた。(3) 成功の 1 行を日本語にした（`package=` などのキーは同じ）。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-5-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、出力先の重なりなど 13 場面（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt`）と、印の並び 6 通り（`wine-keyframe-G14-GR127-VIDEO-COOK-U7.txt`）が期待どおりだった。どちらも同じ場所にあり、2 つの変更を別々の作業ツリーで確かめた記録。両方を合わせた後はビルドだけを回した。
+- Next: G14-GR127-VIDEO-RUNTIME。先頭のフレームの `bKeyframe` が false の動画もあるので、再生の開始は印の有無によらず先頭のフレームから行う。
+- Notes: 動画の `--out` と `--manifest` は、ローカルドライブの ASCII のパスだけを受け付けるようになった（`nvmesh.v1` のモデルの cook と同じ検査を使うため）。
+- Notes: 要起票: 動画以外の単体の cook は、別のアセットの package を上書きしても成功する。手順: `--kind audio` で `Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・同じ `--manifest` で続けて焼くと、2 回とも終了コード 0 で、manifest の 2 行が同じ `sample.nvpkg` を指し、中身は 2 本目だけになる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13）。
 
-- Done: 評価者の指摘 3 件を直した。材質の単体 cook は、`--out` が入力・目録・ほかの資産のパッケージと同じファイルなら何も書かずに失敗する。実行時は、参照したマップを 1 枚でも読めなければ失敗とし、材質を作らず、前の材質も変えない。「ファー材質の編集」の画面は `--imgui` を付けたときだけ登録する。
-- 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
-- Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
-- Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
-- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
-
-## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 7、完了）
-
-- Done: 評価者の指摘 3 件の直し（反復 6）に合わせて `Docs/Architecture/NVMATv0.md` を更新した。`--out` に指定できないファイル、マップを 1 枚でも読めないときの失敗、編集画面が `--imgui` を付けたときだけ開くことを書いた。これで計画の単位はすべて終わり。
-- 証拠（664dc3129 で回した）:
-  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
-  - `.harness/runs/20261227-141136/build-release-objs-2.txt`: Release で `FurMaterialAsset.cpp`・`GameApplicationHandler.cpp`・`Rendering3DTestRoutine.cpp`・`FurMaterialEditView.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
-  - 指摘ごとの確かめは反復 6 の `-U10-verify.txt`・`-U11-verify.txt`・`-U12-verify.txt`。
-  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
-- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、マップを読めないときの失敗を含む実行時の動き、画面の操作と保存。どれもコードを読んで確かめた。
-- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
-- Next: ランナーの評価。
-- 人が見るときの見どころ: 反復 5 の項目に書いた手順のほか、`Game.exe --scene=rendering3dtest --animation-debug` では「ファー材質の編集」が出ないことを見る。
+- G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
+- G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
+- G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
