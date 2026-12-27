@@ -93,7 +93,7 @@ roughness' = mix(roughness, kWetRough, w)
 | `WetClump` | 0.6 | 仮 |
 | `WetSag` | 0.3 | 仮 |
 
-ファントムの材質 `Assets/Materials/Fur/phantom.furmat.json` は `G6-GR91-FUR-MATERIAL-ASSET` が書式とともに置く。そのときにこれらの値を入れる。
+ファントムの材質 `Assets/Materials/Fur/phantom.furmat.json` には、これらの値を入れてある。
 
 ## 照明
 

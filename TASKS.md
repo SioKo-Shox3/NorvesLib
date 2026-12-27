@@ -10995,7 +10995,7 @@ TASK にした理由（判断の根拠）:
 - notes: 判断の根拠は 2 つ。(a) 計画の文書 `Docs/Plans/GameFeatureRequirements.md` の GR48 の構成要素(4876 行)に「配置層（GR47）との連携（InstanceGroupDesc の LOD 鎖とインポスター参照）」があるのに、一覧のどのタスクにも入っていない。(b) G12-GR48-LAYER-SHADOW の done-when (1) は「GR47 の配置の層の個体の最後の段を `ImpostorBatch` として描く」ことを求めている。ところが `SetMegaMeshImpostor` の呼び出し元は Library・Game のどこにも無く(定義は `SceneView.cpp:645` だけ)、`ScatterSpeciesBinding` を作るのは `GrasslandScatter.cpp` の 2 か所だけで、そこにもインポスターの欄が無い。このため、ゲームの場面では層の個体が一度もインポスターにならない。NVSCT の種の記録(96 バイトの固定長)の形式は変えず、実行時の binding で結ぶ。焼いたアトラスの置き場と、種の名前・メッシュとの対応の決め方(メッシュの論理パスの隣の `.impostor.json` など)は、この paths の中で決めて記録する。実の AI の木を焼いて置く作業・距離のスイープ・撮影は G12-GR48-CHECK のまま(回さない決まり)。危険地帯(RenderThread へ渡す値・資源の寿命)に当たるので、評価者を通す。
 
 ## G6-GR35-WET-CHECK-P1: 合成のファントムの材質 `phantom.furmat.json` に、濡れの応答の出発点の値を入れる
-- status: todo
+- status: done
 - after: G6-GR91-FUR-MATERIAL-ASSET
 - weight: light
 - effort: medium
