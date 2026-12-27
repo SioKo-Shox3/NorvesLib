@@ -20468,3 +20468,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
 - U4 CameraDirector にラスタの試料の画素のずれと TAA を切る指定を足す: 着地(直し 0 回)
 - U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
+- U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)

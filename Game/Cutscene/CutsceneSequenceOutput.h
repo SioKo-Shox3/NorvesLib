@@ -20,16 +20,27 @@ namespace Game::Cutscene
                                   NorvesLib::Core::Container::VariableArray<float>& outPixels,
                                   size_t* outNonFiniteComponents = nullptr);
 
+    /// --render-cutscene は従来のファイル名と記録形式を使う。
+    enum class CutsceneSequenceMode : uint8_t
+    {
+        Legacy,
+        PathTracing,
+        Raster
+    };
+
     struct CutsceneSequenceManifest
     {
+        CutsceneSequenceMode Mode = CutsceneSequenceMode::Legacy;
         NorvesLib::Core::Container::String OutputDirectory; // 既存の出力先ディレクトリ
-        NorvesLib::Core::Container::String SceneName;       // EXR のファイル名に使う場面名
+        NorvesLib::Core::Container::String SceneName;
         NorvesLib::Core::Container::String CutsceneId;
         uint32_t Width = 0;
         uint32_t Height = 0;
         uint32_t SamplesPerPixel = 0;
         uint32_t SamplesPerFrame = 1;
         uint32_t Seed = 0;
+        uint32_t RasterSamples = 0;
+        uint32_t StepsPerFrame = 0;
         uint32_t FrameRate = 0;
         NorvesLib::Core::Container::String Shutter;
         NorvesLib::Core::Container::String Aperture;
@@ -38,13 +49,18 @@ namespace Game::Cutscene
         int64_t FirstFrame = 0;
         int64_t LastFrame = -1;
         NorvesLib::Core::Container::VariableArray<int64_t> CutFrames; // 出力範囲内のカットの境界を昇順に並べる
+
+        [[nodiscard]] const NorvesLib::Core::Container::String& GetOutputName() const
+        {
+            return Mode == CutsceneSequenceMode::Legacy ? SceneName : CutsceneId;
+        }
     };
 
-    /// <場面名>_manifest_frames<開始番号>-<終了番号>.txt を上書きし、成功時に outPath に保存先を返す。
+    /// <出力名>_manifest_frames<開始番号>-<終了番号>.txt を上書きし、成功時に outPath に保存先を返す。
     bool WriteCutsceneSequenceManifest(const CutsceneSequenceManifest& manifest,
                                        NorvesLib::Core::Container::String* outPath = nullptr);
 
-    /// <場面名>_frames.txt にフレーム番号と実際の累積試料数を 1 行追記する。ファイルがなければ作る。
+    /// <出力名>_frames.txt にフレーム番号と実際の累積試料数を 1 行追記する。ファイルがなければ作る。
     bool AppendCutsceneSequenceFrameLog(const NorvesLib::Core::Container::String& outputDirectory,
-                                        const NorvesLib::Core::Container::String& sceneName, int64_t frame, uint32_t samples);
+                                        const NorvesLib::Core::Container::String& outputName, int64_t frame, uint32_t samples);
 } // namespace Game::Cutscene

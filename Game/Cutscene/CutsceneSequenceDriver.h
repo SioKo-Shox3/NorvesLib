@@ -1,6 +1,7 @@
 ﻿// カットシーンの連番出力の起動引数と、再生・撮影・保存の進行を管理する。
 #pragma once
 
+#include "Cutscene/CutsceneSequenceOutput.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Debug/DebugConfig.h"
@@ -8,7 +9,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Cinematic/CutsceneSequencePlan.h"
-#include "Cutscene/CutsceneSequenceOutput.h"
+#include "Cinematic/RasterAccumulationPlan.h"
 #include "Debug/CaptureSettle.h"
 #endif
 
@@ -31,10 +32,16 @@ namespace Game::Cutscene
         int64_t FixedDeltaDenominator = 1;
         double FrameDurationNumerator = 0.0;
         double FrameDurationDenominator = 1.0;
+        int64_t RasterShutterNumerator = 1;
+        int64_t RasterShutterDenominator = 1;
     };
 
     struct CutsceneSequenceOptions
     {
+        CutsceneSequenceMode Mode = CutsceneSequenceMode::Legacy;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RasterSamples = 16;
         NorvesLib::Core::Container::String SceneName;
         NorvesLib::Core::Container::String CutsceneId;
         NorvesLib::Core::Container::String OutputDirectory;
@@ -85,6 +92,7 @@ namespace Game::Cutscene
 
         Phase m_Phase = Phase::Disabled;
         NorvesLib::Modules::Cinematic::CutsceneSequencePlan m_Plan;
+        NorvesLib::Modules::Cinematic::RasterAccumulationPlan m_RasterPlan;
         CutsceneSequenceManifest m_Manifest;
         CutsceneSequenceTiming m_Timing;
         Debug::CaptureSettle m_Settle;
