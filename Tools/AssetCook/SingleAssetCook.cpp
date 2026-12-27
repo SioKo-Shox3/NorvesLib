@@ -11,6 +11,7 @@
 #include "SkeletalRoleFileCook.h"
 #include "SkeletalRoleFileInput.h"
 #include "TerrainSpec.h"
+#include "FurMaterialCooker.h"
 #include "GrassFieldCooker.h"
 #include "ScatterSpec.h"
 #include "Asset/CookedGrassFieldFormat.h"
@@ -1258,6 +1259,196 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // 骨格用の分岐は共通のオプション検査を通らないため、要求を受け取った時点でも確認する。
+        bool ValidateReferenceManifestKind(const auto& options, auto& error)
+        {
+            if (!options.ReferenceManifestPaths.empty() && options.Kind != "material")
+            {
+                error = Utf8Text(u8"--reference-manifest は --kind material の場合だけ指定できます");
+                return false;
+            }
+            return true;
+        }
+
+        struct TextureManifest
+        {
+            Core::Container::AnsiString Path;
+            AssetSystem Assets;
+        };
+
+        bool LoadTextureManifests(const CookOptions& options, const std::filesystem::path& manifestPath,
+                                  Core::Container::VariableArray<TextureManifest>& manifests, auto& error)
+        {
+            using Core::Container::AnsiString;
+            const auto load = [&](const std::filesystem::path& path)
+            {
+                std::filesystem::path absolute;
+                AnsiString name, root;
+                if (!MakeAbsolutePath(path, absolute, error) || !EncodeCookPathUtf8(absolute, name) ||
+                    !EncodeCookPathUtf8(absolute.parent_path(), root))
+                {
+                    error = Utf8Text(u8"参照先の manifest のパスが不正です。");
+                    error += DescribeCookPath(path);
+                    return false;
+                }
+                Core::Container::VariableArray<uint8_t> bytes;
+                if (!ReadSkeletalBinaryFile(absolute, bytes, error) || bytes.empty())
+                {
+                    error = Utf8Text(u8"参照先の manifest を読み込めないか、ファイルが空です。");
+                    error += name.c_str();
+                    return false;
+                }
+                const Core::Container::AnsiStringView text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                auto& manifest = manifests.emplace_back(name, AssetSystem(root));
+                if (!manifest.Assets.LoadManifestFromJsonText(ToCoreString(text), name))
+                {
+                    error = Utf8Text(u8"参照先の manifest を解析できません。");
+                    error += name.c_str();
+                    return false;
+                }
+                return true;
+            };
+
+            if (options.ReferenceManifestPaths.empty())
+            {
+                std::error_code ec;
+                const bool exists = std::filesystem::exists(manifestPath, ec);
+                if (ec)
+                {
+                    error = Utf8Text(u8"参照先の manifest が存在するか確認できません。");
+                    error += DescribeCookPath(manifestPath);
+                    return false;
+                }
+                return !exists || load(manifestPath);
+            }
+
+            // 後ろの manifest が壊れていても見逃さないよう、検索前にすべて読み込む。
+            manifests.reserve(options.ReferenceManifestPaths.size());
+            for (const auto& path : options.ReferenceManifestPaths)
+            {
+                if (!load(path))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool CookFurMaterialAsset(const CookOptions& options, auto& error)
+        {
+            using Core::Container::AnsiString;
+            using Core::Container::VariableArray;
+            namespace Format = Core::Asset::CookedFurMaterialFormatV0;
+
+            std::filesystem::path inputPath, packagePath, manifestPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
+                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+            Core::Asset::AssetCookedReference reference;
+            reference.Kind = AssetKind::Material;
+            reference.Variant = options.Variant.c_str();
+            reference.Format = Format::ManifestFormat;
+            reference.EntryType = Format::PackageEntryType;
+            reference.EntryTypeText = "Mat0";
+            reference.CookedVersion = 0;
+            if (!NormalizeSkeletalManifestPath(AnsiString(options.LogicalPath.c_str()), reference.LogicalPath, error) ||
+                !NormalizeSkeletalManifestPath(AnsiString(options.EntryName.c_str()), reference.EntryName, error) ||
+                !ValidateSkeletalAsciiField(reference.Variant, error) ||
+                !MakeSkeletalCookedPackageManifestPath(packagePath, manifestPath.parent_path(), reference.CookedPackage, error))
+            {
+                return false;
+            }
+
+            VariableArray<uint8_t> inputBytes;
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            {
+                error = Utf8Text(u8"材質の JSON を読み込めません。");
+                error += DescribeCookPath(inputPath);
+                return false;
+            }
+            VariableArray<TextureManifest> manifests;
+            if (!LoadTextureManifests(options, manifestPath, manifests, error))
+            {
+                return false;
+            }
+            const FurMaterialTextureResolver resolve = [&](const AnsiString& path, FurMaterialTextureSource& source,
+                                                           AnsiString& reason)
+            {
+                for (const auto& manifest : manifests)
+                {
+                    // 未登録のときに ResolveAsset が元画像を読み込むのを避ける。
+                    if (!manifest.Assets.FindCookedVariant(path, AssetKind::Texture, reference.Variant).ShouldUseCooked())
+                    {
+                        continue;
+                    }
+                    const auto result = manifest.Assets.ResolveAsset(path, AssetKind::Texture, reference.Variant);
+                    if (result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+                    {
+                        reason = "参照先のパッケージを読み込めないか、内容が manifest と一致しません。manifest=" +
+                                 manifest.Path + " package=" + result.CookedReference.CookedPackage +
+                                 " format=" + result.CookedReference.Format;
+                        return false;
+                    }
+                    source.Format = result.CookedReference.Format;
+                    source.CookedHash = result.CookedReference.CookedHash;
+                    const auto bytes = result.Blob.GetSpan();
+                    source.NvtexBytes.assign(bytes.begin(), bytes.end());
+                    return true;
+                }
+                reason = "cook 済みのテクスチャが見つかりません。variant=" + reference.Variant;
+                if (manifests.empty())
+                {
+                    reason += "。--reference-manifest が未指定で、出力先の manifest もありません。";
+                    reason += DescribeCookPath(manifestPath).c_str();
+                }
+                for (const auto& manifest : manifests)
+                {
+                    reason += " manifest=";
+                    reason += manifest.Path;
+                }
+                return false;
+            };
+
+            FurMaterialCookResult result;
+            AnsiString cookError;
+            if (!CookFurMaterialToNvmat(inputBytes, resolve, result, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            VariableArray<uint8_t> packageBytes;
+            if (!BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, result.NvmatBytes,
+                                                  packageBytes, reference.CookedHash, error))
+            {
+                return false;
+            }
+            reference.SourceHash = result.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.CookedHashHex = FormatAssetHashHex(reference.CookedHash);
+            AnsiString manifestJson;
+            if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error) ||
+                !WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error))
+            {
+                return false;
+            }
+            if (!ValidateFurMaterialAssetSystemOutput(manifestPath, manifestJson, reference.LogicalPath,
+                                                       reference.Variant, result.NvmatBytes, cookError))
+            {
+                error.assign(cookError.data(), cookError.size());
+                return false;
+            }
+            std::cerr << Utf8Text(u8"材質を書き出しました。package=\"") << DescribeCookPath(packagePath)
+                      << "\" manifest=\"" << DescribeCookPath(manifestPath)
+                      << "\" nvmat_bytes=" << result.NvmatBytes.size()
+                      << " cooked_hash=" << reference.CookedHashHex.c_str() << "\n";
+            return true;
+        }
+
         bool CookAudioAsset(const CookOptions& options, std::string& error)
         {
             std::filesystem::path inputPath;
@@ -1693,6 +1884,7 @@ namespace NorvesLib::Tools::AssetCook
             options.InputPath = request.InputPath;
             options.PackagePath = request.PackagePath;
             options.ManifestPath = request.ManifestPath;
+            options.ReferenceManifestPaths = request.ReferenceManifestPaths;
             options.LogicalPath = ToStdString(request.LogicalPath);
             options.Kind = ToStdString(request.Kind);
             options.EntryName = ToStdString(request.EntryName);
@@ -1741,6 +1933,10 @@ namespace NorvesLib::Tools::AssetCook
                 outError = "usage_and_lodgraph_managed_cache_not_supported";
                 return false;
             }
+            if (!ValidateReferenceManifestKind(request, outError))
+            {
+                return false;
+            }
             if (IsRigSingleFormat(request.Format))
             {
                 return NormalizeRigSingleRequest(request, out, outError);
@@ -1777,6 +1973,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return finish(false);
             }
+            for (auto& path : options.ReferenceManifestPaths)
+            {
+                if (!MakeAbsolutePath(path, path, error))
+                {
+                    return finish(false);
+                }
+            }
             options.LogicalPath = std::move(logical);
             options.EntryName = std::move(entry);
             options.EntryTypeText = std::move(type);
@@ -1800,6 +2003,10 @@ namespace NorvesLib::Tools::AssetCook
         }
         bool ValidateCookOptions(const CookOptions& outOptions, std::string& error)
         {
+            if (!ValidateReferenceManifestKind(outOptions, error))
+            {
+                return false;
+            }
             const bool hasOrm = !outOptions.OrmAoPath.empty() || !outOptions.OrmRoughnessPath.empty() ||
                                 !outOptions.OrmMetallicPath.empty() || !outOptions.OrmOcclusionPath.empty();
             const bool separateOrm = outOptions.Usage == "orm" && hasOrm && outOptions.InputPath.empty();
@@ -1937,6 +2144,15 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
+            else if (outOptions.Kind == "material")
+            {
+                if (outOptions.Format != Core::Asset::CookedFurMaterialFormatV0::ManifestFormat ||
+                    outOptions.EntryTypeText != "Mat0")
+                {
+                    error = Utf8Text(u8"--kind material には --format nvmat.v0.fur と --entry-type Mat0 を指定してください");
+                    return false;
+                }
+            }
             else if (outOptions.Kind == "audio")
             {
                 if (!NorvesLib::Tools::AssetCook::IsSupportedAudioCookFormat(outOptions.Format))
@@ -1983,7 +2199,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             else
             {
-                error = "--kind must be raw, texture, model, audio, or world";
+                error = Utf8Text(u8"--kind は raw、texture、model、audio、material、world のいずれかです");
                 return false;
             }
 
@@ -2009,6 +2225,7 @@ namespace NorvesLib::Tools::AssetCook
             request.InputPath = options.InputPath;
             request.PackagePath = options.PackagePath;
             request.ManifestPath = options.ManifestPath;
+            request.ReferenceManifestPaths = options.ReferenceManifestPaths;
             const auto copy = [](const std::string& value)
             {
                 return Core::Container::AnsiString(Core::Container::AnsiStringView(value.data(), value.size()));
@@ -2083,6 +2300,10 @@ namespace NorvesLib::Tools::AssetCook
             outError = Core::Container::AnsiString(Core::Container::AnsiStringView(clipError.data(), clipError.size()));
             return false;
         }
+        if (!ValidateReferenceManifestKind(request, outError))
+        {
+            return false;
+        }
         if (Detail::IsRigSingleFormat(request.Format))
         {
             return Detail::CookRigSingleAsset(request, outError, outSkeletal);
@@ -2139,6 +2360,10 @@ namespace NorvesLib::Tools::AssetCook
             {
                 bSucceeded = CookModelAsset(options, error, bV1 ? &guardedV1 : nullptr);
             }
+        }
+        else if (options.Kind == "material")
+        {
+            bSucceeded = CookFurMaterialAsset(options, error);
         }
         else if (options.Kind == "audio")
         {

@@ -20405,3 +20405,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
 - U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
 - U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
+- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)

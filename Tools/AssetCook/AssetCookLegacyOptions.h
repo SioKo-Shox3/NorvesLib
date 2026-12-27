@@ -26,6 +26,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         std::filesystem::path InputPath;
         std::filesystem::path PackagePath;
         std::filesystem::path ManifestPath;
+        Core::Container::VariableArray<std::filesystem::path> ReferenceManifestPaths;
         NorvesLib::Core::AssetImport::ImportSettingsFileOptions ImportSettings;
         bool bSkipIfUnchanged = false;
         NorvesLib::Tools::AssetCook::SkeletalCliOptions SkeletalImport;

@@ -27,6 +27,7 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t FallbackMinTriangles = 0;
         uint32_t DagRootMaxClusters = 0;
         std::filesystem::path InputPath, PackagePath, ManifestPath;
+        Core::Container::VariableArray<std::filesystem::path> ReferenceManifestPaths;
         Core::Container::AnsiString LogicalPath, Kind, EntryName, EntryTypeText, Format, Variant;
         std::filesystem::path ImportSettingsOverridePath;
         bool bNoSidecar = false;

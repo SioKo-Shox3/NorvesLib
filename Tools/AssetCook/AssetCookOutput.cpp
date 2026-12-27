@@ -1,5 +1,6 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "NativeCookPath.h"
 
@@ -1519,6 +1520,47 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!parsed.Succeeded())
         {
             error = "self-validation failed: world cooked terrain parse failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateFurMaterialAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::AnsiString& error)
+    {
+        Core::Container::AnsiString root, sourceName;
+        if (!EncodeCookPathUtf8(manifestPath.parent_path(), root) || !EncodeCookPathUtf8(manifestPath, sourceName))
+        {
+            error = "材質の manifest のパスを UTF-8 に変換できません。";
+            return false;
+        }
+        AssetSystem system(root);
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), sourceName))
+        {
+            error = "出力した材質の manifest を読み込めません。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Material, variant);
+        if (result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "出力した材質をパッケージから読み込めません。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ材質が出力前のデータと一致しません。";
+            return false;
+        }
+        const auto parsed = Core::Asset::ParseCookedFurMaterial(result.Blob);
+        if (!parsed.Succeeded())
+        {
+            error = "パッケージ内の NVMAT を解析できません。";
+            error += Core::Asset::GetCookedFurMaterialParseStatusName(parsed.Status);
             return false;
         }
         return true;
