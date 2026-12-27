@@ -24,7 +24,7 @@ namespace NorvesLib::Core::Asset
         Animation = 6,
         World = 7,
         Material = 8,
-        // 9 は衝突形状に割り振り済み。
+        Collision = 9,
         Video = 10
     };
 

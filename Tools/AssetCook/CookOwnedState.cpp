@@ -52,7 +52,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             return kind == AssetKind::Raw || kind == AssetKind::Texture || kind == AssetKind::Audio ||
                    kind == AssetKind::Model || kind == AssetKind::Skeleton || kind == AssetKind::Animation ||
-                   kind == AssetKind::Material || kind == AssetKind::Video;
+                   kind == AssetKind::Material || kind == AssetKind::Collision || kind == AssetKind::Video;
         }
         bool Canonical(StateView text)
         {
