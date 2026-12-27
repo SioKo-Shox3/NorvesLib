@@ -20470,3 +20470,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U18 一括 cook のレポートで、焼いて出力した画像を欠けたテクスチャに並べない: 着地(直し 0 回)
 - U19 材質の画像の形式と合成の説明を、今の実装に合わせる(文書 4 つ): 着地(直し 0 回)
 - U20 焼く画像の論理パスが不正なときの説明を日本語にそろえ、取り込みの後の AssetCook を実際に回す: 着地(直し 0 回)
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-144040 の反復 1、完了）
+
+- Done:
+  - 統合ブランチを取り込んだ（03bbb3457）。`MeshCooker.cpp`・`SingleAssetCook.cpp`・`PROGRESS.md` の衝突は、両方の変更を残して解いた。
+  - `--asset-set` のレポートの `missing_textures` が、nvmesh v0 の行で、cook が焼いて出力した画像を欠落に並べないようにした（57b2a4e36）。名前ではなく、計画から渡す「出力に使った glTF の画像番号」で見分ける。発光だけに使う画像のように、どの出力にも入らないものは今までどおり並ぶ。照合で外部の `.bin` や画像は読み直さない。
+  - 材質の画像の形式、寸法の違う画像の合成、`missing_textures` の説明を、文書 5 つで今の実装に合わせた（57b2a4e36・f46851b65）。
+  - 材質画像の論理パスが不正なときの説明を、3 か所とも同じ日本語にした。
+- 判断: AO の既定は変えない。静的モデルの v1 の clustered と骨格モデルは、設定の `material.arm.occlusion` を `texture` にしたときだけ AO を取り込む。根拠は作者が 2026-10-04 に承認した決定（`Docs/Architecture/G2ImportDecisions.md:74`）と、判断役の判断（完了条件 (1) に書き足し済み）。v0 と lodgraph は設定なしで取り込む。
+- 証拠（`.harness/runs/20261227-144040/`）:
+  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: U20 を入れた先頭で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U20-verify.txt`: 取り込みの後の RelWithDebInfo の AssetCook を wine で回した。v0 と lodgraph の外部画像が、基本色 = BC7 sRGB、法線 = BC5、ORM = BC7 linear で出た。寸法の違う AO（64x64）と粗さ・金属度（32x32）は 1 枚に詰まった。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U18-verify.txt`: `missing_textures` に何が並ぶかを、7 通りの材質でソースを追って確かめた記録。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+- Notes:
+  - `--asset-set` はこの PC では動かないので、`missing_textures` の実際のレポートは出していない。ソースを読んで確かめた。
+  - 要起票: `Docs/Architecture/CookedMaterialV1.md:70` が、骨格モデルの色の係数を焼いた基本色の形式を `nvtex.v0.rgba8.srgb` と書いている。今の出力は `nvtex.v0.2.bc7.srgb`（`Tools/AssetCook/RigSplitCook.cpp` の `baked.Format`）。`paths` の外なので直していない。
+  - 前の反復の `要起票:` 2 件（G12-GR105-MODEL-VT-RUNTIME の `paths` と verify）は上の節に残っている。
