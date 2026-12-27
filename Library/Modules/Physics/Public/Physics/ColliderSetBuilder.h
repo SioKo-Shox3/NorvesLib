@@ -38,7 +38,6 @@ namespace NorvesLib::Modules::Physics
         EColliderSetStatus Status = EColliderSetStatus::AssetNotLoaded;
         EPhysicsResult PhysicsResult = EPhysicsResult::Success; // PhysicsRejected のときだけ有効。
         uint32_t ChildCount = 0;
-        uint32_t ConvexFallbackCount = 0;
 
         [[nodiscard]] bool Succeeded() const noexcept
         {

@@ -21609,3 +21609,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 高さ場と凸包の最も深い接触を求める関数を足す: 着地(直し 0 回)
 - U5 Overlap・掃引・接触の解決に凸包をつなぐ: 着地(直し 0 回)
 - U6 凸包をコライダーと Entity の無い静的なコライダーに登録できるようにする: 着地(直し 0 回)
+- U7 衝突形状の資産の凸包を、箱の代わりをやめて凸包のコライダーで載せる: 着地(直し 0 回)
