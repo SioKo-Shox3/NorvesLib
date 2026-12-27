@@ -32,11 +32,6 @@ namespace Game::GameModes
         constexpr float kRadius = 0.25f;
         constexpr float kHalfHeight = 0.45f;
 
-        NorvesLib::Math::Vector3 GetSkinPosition(const NorvesLib::Math::Vector3& cylinderPosition)
-        {
-            return {cylinderPosition.x + 1.5f, -1.0f, cylinderPosition.z};
-        }
-
         void BuildCylinder(SkinnedMeshResource& mesh)
         {
             Container::VariableArray<Skeletal::SkeletalVertex> vertices;
@@ -148,8 +143,7 @@ namespace Game::GameModes
     }
 
     bool FurDebugScene::Prepare(GameMode::GameModeContext& ctx, const AssetSystemGetter& getAssets,
-                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount,
-                                const SkeletalAssetRef& skinPath)
+                                Rendering::MaterialHandle fallback, uint32_t fixedShellCount)
     {
         if (!fallback.IsValid())
         {
@@ -184,10 +178,6 @@ namespace Game::GameModes
         {
             assets = getAssets.Invoke();
         }
-        if (!skinPath.IsEmpty())
-        {
-            PrepareSkin(ctx, assets, skinPath, fallback);
-        }
 #if NORVES_BUILD_DEVELOPMENT
         // 目録がないときは資産フォルダーの JSON を読む。
         if (!assets)
@@ -206,94 +196,6 @@ namespace Game::GameModes
         wind.bEnabled = true;
         m_RenderWorld->SetWindParameters(wind);
         return true;
-    }
-
-    void FurDebugScene::PrepareSkin(GameMode::GameModeContext& ctx,
-                                    const Container::TSharedPtr<const Asset::AssetSystem>& assets,
-                                    const SkeletalAssetRef& skinPath, Rendering::MaterialHandle fallback)
-    {
-        const auto path = skinPath.GetLogicalPath();
-        if (!assets)
-        {
-            LOG_WARNING("FUR_DEBUG 資産の目録がないためスキンを読み込めません path=%.*s",
-                        static_cast<int>(path.size()), path.data());
-            return;
-        }
-        auto& session = NorvesLib::Core::GEngine.GetSkeletalAssetSession();
-        // 骨格とメッシュをまとめた資産は、目録ではモデルとして登録される。
-        bool canLoad = assets->FindCookedVariant(path, Asset::AssetKind::Model).ShouldUseCooked();
-#if NORVES_BUILD_DEVELOPMENT
-        canLoad = canLoad || session.IsLooseSkeletalAllowed();
-#endif
-        if (!canLoad)
-        {
-            LOG_WARNING("FUR_DEBUG 指定したスキンが目録にありません path=%.*s",
-                        static_cast<int>(path.size()), path.data());
-            return;
-        }
-        const auto bound = session.BindSnapshot(assets);
-        if (bound != SkeletalRuntimeStatus::Success && bound != SkeletalRuntimeStatus::Unchanged)
-        {
-            LOG_WARNING("FUR_DEBUG 骨格の読み込みに目録を設定できません path=%.*s status=%u",
-                        static_cast<int>(path.size()), path.data(), static_cast<uint32_t>(bound));
-            return;
-        }
-
-        auto* entity = ctx.ScopeRef.SpawnObject<Entity>();
-        auto* skin = entity ? ctx.WorldRef.CreateComponent<Component::SkinnedMeshComponent>(entity) : nullptr;
-        if (!skin || !ctx.WorldRef.CreateComponent<Component::FurCoatComponent>(entity))
-        {
-            LOG_WARNING("FUR_DEBUG スキンの表示に必要なオブジェクトを作成できません path=%.*s",
-                        static_cast<int>(path.size()), path.data());
-            return;
-        }
-        entity->SetPosition(GetSkinPosition(GetCenter()));
-        m_SkinId = entity->GetObjectId();
-        skin->SetMaterial(fallback);
-        skin->SetCastShadow(true);
-        skin->SetVisible(true);
-        m_SkinBinding.RequestSkeletal(skinPath);
-        UpdateSkin(*skin);
-    }
-
-    Component::SkinnedMeshComponent* FurDebugScene::FindSkin() const
-    {
-        auto* entity = m_World && m_SkinId != 0 ? m_World->FindEntityByObjectId(m_SkinId) : nullptr;
-        return entity ? entity->GetComponent<Component::SkinnedMeshComponent>() : nullptr;
-    }
-
-    void FurDebugScene::UpdateSkin(Component::SkinnedMeshComponent& skin)
-    {
-        const auto status = m_SkinBinding.GetStatus();
-        if (status == Asset::AssetBindingStatus::Failed)
-        {
-            [[maybe_unused]] const auto path = m_SkinBinding.GetLogicalPath();
-            LOG_WARNING("FUR_DEBUG スキンの読み込みに失敗しました path=%.*s",
-                        static_cast<int>(path.size()), path.data());
-            StopSkin();
-            return;
-        }
-        if (status != Asset::AssetBindingStatus::Ready)
-        {
-            return;
-        }
-        Container::TSharedPtr<SkeletalAssetResource> asset;
-        if (m_SkinBinding.TakeReadySkeletal(asset))
-        {
-            skin.SetSkeletalAsset(asset);
-            m_SkinBinding.Reset();
-        }
-    }
-
-    void FurDebugScene::StopSkin()
-    {
-        if (auto* skin = FindSkin())
-        {
-            skin->SetSkeletalAsset({});
-            skin->SetMaterial(Rendering::MaterialHandle::Invalid());
-        }
-        m_SkinBinding.Reset();
-        m_SkinId = 0;
     }
 
     void FurDebugScene::UpdateMaterial(Component::SkinnedMeshComponent& skin)
@@ -329,12 +231,6 @@ namespace Game::GameModes
         if (!skin.SetMaterial(0u, m_Material.GetMaterial()))
         {
             LOG_ERROR("FUR_DEBUG ファー材質を円筒に割り当てられないため石畳を使います");
-            return;
-        }
-        if (auto* extraSkin = FindSkin())
-        {
-            // 共通材質は骨格の読み込み後も残り、すべてのスロットに適用される。
-            extraSkin->SetMaterial(m_Material.GetMaterial());
         }
     }
 
@@ -360,18 +256,6 @@ namespace Game::GameModes
         auto position = GetCenter();
         position.x += 0.15f * static_cast<float>(std::sin(NorvesLib::Math::Constants::TWO_PI * m_Seconds));
         cylinder->SetPosition(position);
-        if (m_SkinId != 0)
-        {
-            auto* entity = m_World->FindEntityByObjectId(m_SkinId);
-            auto* skin = entity ? entity->GetComponent<Component::SkinnedMeshComponent>() : nullptr;
-            if (!skin)
-            {
-                StopSkin();
-                return;
-            }
-            entity->SetPosition(GetSkinPosition(position));
-            UpdateSkin(*skin);
-        }
     }
 
     void FurDebugScene::Stop()
@@ -381,7 +265,6 @@ namespace Game::GameModes
             m_RenderWorld->SetWindParameters(m_PreviousWind);
             m_RenderWorld = nullptr;
         }
-        StopSkin();
         // 円筒はモードのスコープが破棄する。材質の解放前にスキンから資産と割り当てを外す。
         if (m_World)
         {
