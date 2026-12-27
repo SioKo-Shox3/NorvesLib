@@ -9459,7 +9459,7 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G17-GR81-RUNTIME-BUILDER: collision の資産を読み、Entity にコライダー（根と子の複合）として載せる組み立てを作る
-- status: todo
+- status: done
 - after: G17-GR81-COOK-ENTRY
 - gr: GR81
 - done-when: (1) Core: `CollisionAssetResource`（CPU だけの Resource。形の一覧と骨ごとの形）と、論理パスから kind `Collision` を解決して package の entry を読み `ParseCookedCollision` に通す `LoadCollisionAsset`（同期。`ResourceRegistry` のパスの鍵で重複を除き、`CollectGarbage` で外れる。失敗したら部分の Resource を残さない）を足す。
