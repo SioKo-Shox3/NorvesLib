@@ -20463,3 +20463,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
 - G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
 - G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 8、統合ブランチの取り込みを終えて完了）
+
+- Done: ファーの材質を cook 済みの資産として扱えるようにした。
+  - `AssetKind::Material = 8` と、cook 済みの形式 NVMAT v0（`Docs/Architecture/NVMATv0.md`）、ソースの `.furmat.json` の読み書きを足した。
+  - `AssetCook` の単体 cook と asset-set で `--kind material` を扱う。参照するマップの形式と色空間を確かめ、マップのハッシュを材質に埋める。合成のファントムの材質とマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、動画の cook との衝突 10 ファイルを解いた。材質と動画の両方の処理を残し、材質の版は 3、動画と音声の版は統合ブランチの 4 のまま。`AssetKind` は Material = 8・Video = 10 で、9 は衝突形状のために空けてある。
+- 証拠（取り込みのコミット c878c64bb で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`。exit=0、エラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check-merge.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込み、画面の操作と保存。どれもコードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
+- Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
