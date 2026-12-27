@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Resource/AudioImportSettings.h"
 #include "Resource/ImportSettings.h"
 #include "Resource/MaterialImportDocument.h"
 #include <filesystem>
@@ -29,6 +30,14 @@ namespace NorvesLib::Core::AssetImport
         // 検証した同じreadの生byte。増分判定用であり、runtime SourceHashは従来通り設定値を使う。
         Container::VariableArray<uint8_t> RawSourceBytes;
     };
+    struct LoadedAudioImportSettings
+    {
+        AudioImportSettings Settings;
+        std::filesystem::path Path;
+        bool bPresent = false;
+        // 依存の変更を検出するため、検証に使ったファイルの全バイトを保持する。
+        Container::VariableArray<uint8_t> RawSourceBytes;
+    };
     enum class SettingsFileResult : uint8_t
     {
         Success, InvalidOptions, Missing, StatusFailed, NotRegularFile, InvalidSize,
@@ -54,4 +63,9 @@ namespace NorvesLib::Core::AssetImport
     // 新document用。旧LoadImportSettingsFileは幾何-onlyの拒否互換を保つ。
     [[nodiscard]] SettingsFileOutcome LoadImportSettingsDocument(const std::filesystem::path& source,
         const ImportSettingsFileOptions& options, LoadedImportSettingsDocument& outSettings);
+    [[nodiscard]] SettingsFileOutcome LoadAudioImportSettings(const std::filesystem::path& source,
+        const ImportSettingsFileOptions& options, LoadedAudioImportSettings& outSettings);
+
+    // 読み込み結果の列挙子名を返す。設定が不正なら検証結果の名前も付ける。
+    [[nodiscard]] Container::AnsiString DescribeSettingsFileOutcome(const SettingsFileOutcome& outcome);
 } // namespace NorvesLib::Core::AssetImport

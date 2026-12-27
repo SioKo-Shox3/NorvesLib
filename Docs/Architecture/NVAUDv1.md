@@ -51,7 +51,11 @@ AssetCook は WAV から v0 または v1 の PCM16 を書き出す。入力条�
 
 `CookedAudioFormatV1::HeaderSize = 104`。
 
-[AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) は `Codec = 0`（PCM16）とし、`GainDb`・`Category`・`EncoderDelay` をすべて 0 にする。ループがある場合だけ `Flags` の bit0 を立て、変換後の開始と終了を `LoopStartFrame` と `LoopEndFrame` に書く。ループがない場合はフラグと両端を 0 にする。
+[AudioCooker.cpp](../../Tools/AssetCook/AudioCooker.cpp) は `Codec = 0`（PCM16）、`EncoderDelay = 0` とし、[取り込み設定](ImportSettings.md#audio-節) の `audio.gain_db` を `GainDb` に、`audio.category` に対応する番号を `Category` に書く。省略時はそれぞれ 0 dB と 0（未指定）になる。
+
+`audio.normalize` によるラウドネスの補正は PCM の波形に反映する。`gain_db` はヘッダに残し、cook 時に波形には掛けない。
+
+ループがある場合だけ `Flags` の bit0 を立て、レート変換とクロスフェードによる位置の調整を終えた範囲を `LoopStartFrame` と `LoopEndFrame` に書く。ループがない場合はフラグと両端を 0 にする。
 
 | オフセット | 大きさ | 型 | 欄 | 値の決まり |
 | ---: | ---: | --- | --- | --- |
@@ -241,6 +245,6 @@ v0 に存在しない v1 の欄には、次の互換値を設定する。
 
 音声の欄（サンプルレート・チャンネル数・フレーム数・ループ・ゲイン・カテゴリ・エンコーダ遅延など）は manifest の `metadata` に出さず、NVAUD ヘッダを正本にする。正本を 1 か所にまとめ、manifest とヘッダの食い違いを作らないためである。
 
-[SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) は PCM16 の 2 通りの組を使い、manifest の `cooked_version` に v0 では `0`、v1 では `1` を書く。`SourceHash` は入力 WAV 全体から計算する。
+[SingleAssetCook.cpp](../../Tools/AssetCook/SingleAssetCook.cpp) は PCM16 の 2 通りの組を使い、manifest の `cooked_version` に v0 では `0`、v1 では `1` を書く。`SourceHash` は入力 WAV 全体から計算し、v1 で音の設定がある場合は [audio 節の正規化 bytes](ImportSettings.md#audio-節の正規化-bytes) の長さと本体も連結する。
 
 [CookOutputPackage.cpp](../../Tools/AssetCook/CookOutputPackage.cpp) は `format` と `entry_type` の組を照合し、`ParseCookedAudio` で読み取った `FormatVersion` が `cooked_version` と一致すること、`BitsPerSample == 16` であることを確認する。v1 では `Codec` が PCM16 であることも確認する。

@@ -6,6 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace NorvesLib::Core::AssetImport
+{
+    struct AudioImportSettings;
+}
+
 namespace NorvesLib::Tools::AssetCook
 {
     struct ImportedAudio
@@ -19,13 +24,22 @@ namespace NorvesLib::Tools::AssetCook
         uint64_t LoopStartFrame = 0;
         uint64_t LoopEndFrame = 0; // この位置はループに含めない。
         Core::Container::VariableArray<Core::Container::AnsiString> Warnings;
+        uint64_t ClippedSamples = 0; // 量子化の直前に振幅の絶対値が 1.0 を超えたサンプル数。
     };
 
     [[nodiscard]] bool ImportWave(const uint8_t* sourceData, size_t sourceSize,
                                   ImportedAudio& outAudio, Core::Container::AnsiString& outError);
 
+    /// WAV の読み取り後、レート変換の前に入力のフレーム位置でループを設定する。
+    [[nodiscard]] bool ApplyAudioLoopSettings(ImportedAudio& audio, const Core::AssetImport::AudioImportSettings& settings,
+                                              Core::Container::AnsiString& outError);
+
     /// 44.1 kHz と 48 kHz はそのまま保持し、それ以外はループ位置とともに 48 kHz に変換する。
     [[nodiscard]] bool ResampleImportedAudio(ImportedAudio& audio, Core::Container::AnsiString& outError);
+
+    /// ラウドネスの正規化後、指定に応じてループの範囲を自動で決め、末尾にクロスフェードを掛ける。
+    [[nodiscard]] bool FinalizeAudioLoop(ImportedAudio& audio, const Core::AssetImport::AudioImportSettings& settings,
+                                         Core::Container::AnsiString& outError);
 
     /// フレームごとに各チャンネルの PCM16 をリトルエンディアンで並べる。
     [[nodiscard]] bool QuantizeImportedAudioToPcm16(ImportedAudio& audio,

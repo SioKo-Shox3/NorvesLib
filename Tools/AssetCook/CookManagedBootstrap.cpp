@@ -326,7 +326,7 @@ namespace NorvesLib::Tools::AssetCook
                 state.Generators = *request.Generators;
             }
             Array<Core::Asset::AssetCookedReference> references;
-            Array<SkeletalCookDiagnostics> diagnostics;
+            Array<SingleAssetCookDiagnostics> diagnostics;
             if (!Detail::CookPreparedBatch(stages, request.Jobs, diagnostics, op.Error))
             {
                 return false;
