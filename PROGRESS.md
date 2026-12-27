@@ -20687,3 +20687,20 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U8 毛の力の計算の純関数(U3 の差分の当て直し): 着地(直し 0 回)
 - U4 毛の力を毎 Tick 作る FurCoatComponent: 着地(直し 0 回)
 - U5 毛の確認用の場面と起動引数: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 3、完了）
+- Done:
+  - 毛の力: `FurCoatComponent` が PostPhysics（優先度 60）で、持ち主の世界位置から求めた加速度を 2 次のばねで平滑し、重力の垂れと合成して、大きさを 0〜0.6 に制限した世界空間の力を同じ Entity の `SkinnedMeshComponent` へ渡す。計算は `Rendering/FurCoatDynamics.{h,cpp}` の純関数で、NaN と負の dt は拒否して状態を変えない。設定の値は PROPERTY で保存する。
+  - 受け渡し: 力は proxy の `FurSlots` から描画コマンドを経て GBuffer と撮影用 ID の定数へ入る。構成の revision（`HashSkinnedMeshProxyRevision`）には入れていない。
+  - 風: 材質に `windResponse`（0〜1、既定 0）を足し、殻の頂点シェーダーが頂点の世界位置で `WindVelocity` を引いて力に足す。風が無効か係数が 0 なら 0。`phantom.furmat.json` は 0.15。
+  - 場面: `--fur-debug` のときだけ、Rendering3DTest の (0, -0.5, 8) に骨 1 本のスキンの円筒を置き、左右に 0.15 m・周期 1 秒で振る。視点は `overview`・`fur-near`（1 m）・`fur-mid`（3 m）・`fur-far`（10 m）。`--fur-shell-count=<1〜64>` で殻数を固定する。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 0e0154423）:
+  - Game の Debug ビルドは終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter3.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、変更した Game の 4 ファイル（`FurMaterialEditView.cpp`・`FurDebugScene.cpp`・`Rendering3DTestRoutine.cpp`・`GameApplicationHandler.cpp`）だけをコンパイルし、終了コード 0（`imgui-compile-G6-GR34-COAT-SCENE-iter3.txt`）。リンクまでは回していない。
+  - 毛のシェーダー 3 本（`skinned_fur_gbuffer.vert`・`.frag`・`object_id_skinned_fur.vert`）は、逆 Z と標準 Z の両方で `glslangValidator` が終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。振ったときに毛が遅れてなびくか、左右の端で止まったときに垂れるか、風でそよぐか、距離で殻数が変わるときにちらつかないか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産を場面に置く処理は入れていない（特定の題材を持ち込まない決まり。円筒だけで場面は成り立つ）。
+  - 固定ステップで動く Entity の加速度は、そのフレームに進んだ固定ステップの時間で求める。描画のフレームの時間で割ると値が激しく振れるため。
+  - 視点 `fur-*` は `--fur-debug` 用の定義にだけ置き、ふだんの視点の一覧には足していない（`-Views` を省いた撮影の枚数を増やさないため）。
