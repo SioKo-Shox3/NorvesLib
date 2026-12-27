@@ -152,7 +152,7 @@ namespace NorvesLib::Tools::AssetCook
 
         // 属性の番号には、同じ範囲で全属性が一致する最初の入力頂点の番号を使う。
         void AssignAttributes(const MeshRepairInput& input, Span<const uint32_t> positions,
-                              bool bRebuild, Span<uint32_t> attributes)
+                              Span<uint32_t> attributes)
         {
             const auto compare = [&](uint32_t a, uint32_t b)
             {
@@ -162,9 +162,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const auto& x = input.Vertices[a];
                 const auto& y = input.Vertices[b];
-                const float zero[3] = {};
-                const int normal = CompareBits(bRebuild && IsRepairableNormal(x.Normal) ? zero : x.Normal,
-                                               bRebuild && IsRepairableNormal(y.Normal) ? zero : y.Normal, 3);
+                const int normal = CompareBits(x.Normal, y.Normal, 3);
                 if (normal != 0)
                 {
                     return normal;
@@ -344,16 +342,6 @@ namespace NorvesLib::Tools::AssetCook
                     totalArea += area;
                 }
             }
-            // 入力順に調べ、面積が同じなら最初の三角形を含む成分を残す。
-            uint32_t largest = UINT32_MAX;
-            for (uint32_t t = 0; t < removed.size(); ++t)
-            {
-                const uint32_t root = components[t].Parent;
-                if (!removed[t] && (largest == UINT32_MAX || components[root].Area > components[largest].Area))
-                {
-                    largest = root;
-                }
-            }
             const double limit = totalArea * options.MaxComponentAreaRatio;
             for (uint32_t t = 0; t < removed.size(); ++t)
             {
@@ -363,8 +351,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 const uint32_t root = components[t].Parent;
                 const auto& component = components[root];
-                if (root != largest && component.Count <= options.MaxComponentTriangles &&
-                    component.Area <= limit)
+                if (component.Count <= options.MaxComponentTriangles && component.Area <= limit)
                 {
                     removed[t] = 1;
                     if (t == root)
@@ -540,7 +527,7 @@ namespace NorvesLib::Tools::AssetCook
             if (options.bWeld || options.bRemoveDegenerate)
             {
                 attributes.resize(mesh.Vertices.size());
-                AssignAttributes(mesh, positions, options.bRebuildInvalidNormals, attributes);
+                AssignAttributes(mesh, positions, attributes);
             }
             VariableArray<uint8_t> removed(result.Report.Input.TriangleCount, 0);
             if (options.bRemoveDegenerate)

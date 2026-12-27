@@ -37,7 +37,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::Span<const MeshRepairVertex> Vertices;
         Core::Container::Span<const uint32_t> Indices;
         Core::Container::Span<const MeshRepairGroup> Groups; // 空なら全体を一つの範囲として扱う。
-        // 属性の一致判定にだけ使う。頂点ごとに ExtraAttributeStride 個ずつ並べる。
+        // 溶接と重複判定では Normal を渡された値のまま比べる。変換で失われる元の値は ExtraAttributes で渡せる。
+        // 比較用の属性を頂点ごとに ExtraAttributeStride 個ずつ並べる。
         Core::Container::Span<const float> ExtraAttributes;
         uint32_t ExtraAttributeStride = 0;
     };

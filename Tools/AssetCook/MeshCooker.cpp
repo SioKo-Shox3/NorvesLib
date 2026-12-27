@@ -899,29 +899,42 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        // ノード変換で正規化される前の判定を、各 primitive の頂点をつなぐ順に記録する。
-        struct SourceNormalFlags
+        // 各 primitive の頂点順に変換前の法線を保存し、作り直す法線だけを比較用に残す。
+        struct SourceNormals
         {
-            VariableArray<uint8_t> Repairable;
+            VariableArray<float> Values;
             bool bHasNonFinite = false;
 
             bool Prepare(VariableArray<MeshVertexPnt>& vertices, const AssetImport::MeshRepairImportSettings& repair,
-                         AnsiString& error) const
+                         AnsiString& error)
             {
+                bool bRebuild = false;
                 if (repair.bRequested && repair.RecomputeNormals == AssetImport::NormalRepairMode::Invalid)
                 {
-                    for (size_t i = 0; i < Repairable.size(); ++i)
+                    for (size_t i = 0; i < vertices.size(); ++i)
                     {
-                        if (Repairable[i])
+                        float* source = Values.data() + i * 3;
+                        float normal[3];
+                        std::copy_n(source, 3, normal);
+                        if (IsRepairableNormal(normal))
                         {
                             std::fill_n(vertices[i].Normal, 3, 0.0f);
+                            bRebuild = true;
+                        }
+                        else
+                        {
+                            std::fill_n(source, 3, 0.0f);
                         }
                     }
                 }
                 else if (bHasNonFinite)
                 {
-                    error = "NORMAL contains a non-finite float";
+                    error = "NORMAL に有限でない値があります。";
                     return false;
+                }
+                if (!bRebuild)
+                {
+                    Values.clear();
                 }
                 return true;
             }
@@ -930,7 +943,7 @@ namespace NorvesLib::Tools::AssetCook
         bool ExtractMesh(const VariableArray<AccessorInfo>& accessors, const VariableArray<BufferViewInfo>& bufferViews,
                          const Gltf::BufferSet& buffers, const PrimitiveInfo& primitive,
                          VariableArray<MeshVertexPnt>& outVertices, VariableArray<uint32_t>& outIndices,
-                         AnsiString& error, SourceNormalFlags* normalFlags = nullptr)
+                         AnsiString& error, SourceNormals* sourceNormals = nullptr)
         {
             if (primitive.PositionAccessor >= accessors.size() || primitive.NormalAccessor >= accessors.size() ||
                 primitive.TexCoordAccessor >= accessors.size() || primitive.IndexAccessor >= accessors.size())
@@ -985,10 +998,10 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             outVertices.resize(positions.Count);
-            const size_t flagStart = normalFlags ? normalFlags->Repairable.size() : 0;
-            if (normalFlags)
+            const size_t normalStart = sourceNormals ? sourceNormals->Values.size() : 0;
+            if (sourceNormals)
             {
-                normalFlags->Repairable.resize(flagStart + positions.Count);
+                sourceNormals->Values.resize(normalStart + size_t{positions.Count} * 3);
             }
             for (uint32_t vertexIndex = 0; vertexIndex < positions.Count; ++vertexIndex)
             {
@@ -1010,24 +1023,24 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     if (!std::isfinite(value))
                     {
-                        error = "POSITION contains a non-finite float";
+                        error = "POSITION に有限でない値があります。";
                         return false;
                     }
                 }
-                if (normalFlags)
+                if (sourceNormals)
                 {
-                    normalFlags->Repairable[flagStart + vertexIndex] = IsRepairableNormal(vertex.Normal);
+                    std::copy_n(vertex.Normal, 3, sourceNormals->Values.data() + normalStart + size_t{vertexIndex} * 3);
                 }
                 for (const float value : vertex.Normal)
                 {
                     if (!std::isfinite(value))
                     {
-                        if (!normalFlags)
+                        if (!sourceNormals)
                         {
-                            error = "NORMAL contains a non-finite float";
+                            error = "NORMAL に有限でない値があります。";
                             return false;
                         }
-                        normalFlags->bHasNonFinite = true;
+                        sourceNormals->bHasNonFinite = true;
                         std::fill_n(vertex.Normal, 3, 0.0f);
                         break;
                     }
@@ -1036,7 +1049,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     if (!std::isfinite(value))
                     {
-                        error = "TEXCOORD_0 contains a non-finite float";
+                        error = "TEXCOORD_0 に有限でない値があります。";
                         return false;
                     }
                 }
@@ -1073,11 +1086,21 @@ namespace NorvesLib::Tools::AssetCook
         bool ExtractVertexExtraAttribute(const VariableArray<AccessorInfo>& accessors,
                                          const VariableArray<BufferViewInfo>& bufferViews,
                                          const Gltf::BufferSet& buffers, uint32_t accessorIndex, uint32_t vertexCount,
-                                         VertexExtraAttribute attribute, VariableArray<float>& outValues,
-                                         AnsiString& error)
+                                         VertexExtraAttribute attribute, bool bPresent, size_t vertexStart,
+                                         VariableArray<float>& outValues, AnsiString& error)
         {
             const bool bTangent = attribute == VertexExtraAttribute::Tangent;
             const bool bColor = attribute == VertexExtraAttribute::Color0;
+            const size_t outputComponentCount = bTangent || bColor ? 4 : 2;
+            // 属性を持たない primitive の分は 0 で埋める。初めて属性が現れるまでは空にしておく。
+            if (!bPresent)
+            {
+                if (!outValues.empty())
+                {
+                    outValues.resize((vertexStart + vertexCount) * outputComponentCount, 0.0f);
+                }
+                return true;
+            }
             const char* label = bTangent ? "TANGENT" : (bColor ? "COLOR_0" : "TEXCOORD_1");
             if (accessorIndex >= accessors.size())
             {
@@ -1094,7 +1117,6 @@ namespace NorvesLib::Tools::AssetCook
 
             const AnsiStringView type(accessor.Type);
             const bool bColorVec3 = bColor && type == AnsiStringView("VEC3");
-            const size_t outputComponentCount = bTangent || bColor ? 4 : 2;
             const size_t componentCount = bColorVec3 ? 3 : outputComponentCount;
             const AnsiStringView requiredType = bColorVec3 ? "VEC3" : (outputComponentCount == 4 ? "VEC4" : "VEC2");
             const bool bFloat = accessor.ComponentType == GltfFloatComponent && !accessor.bNormalized;
@@ -1115,17 +1137,17 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             size_t outputSize = 0;
-            if (!CheckedMultiply(vertexCount, outputComponentCount * sizeof(float), outputSize))
+            if (!CheckedMultiply(vertexStart + vertexCount, outputComponentCount * sizeof(float), outputSize))
             {
                 error = AnsiString(label) + " の展開後の属性サイズが上限を超える";
                 return false;
             }
-            outValues.resize(outputSize / sizeof(float));
+            outValues.resize(outputSize / sizeof(float), 0.0f);
             static_assert(std::endian::native == std::endian::little);
             for (size_t vertexIndex = 0; vertexIndex < vertexCount; ++vertexIndex)
             {
                 const uint8_t* source = layout.pData + vertexIndex * layout.Stride;
-                float* destination = outValues.data() + vertexIndex * outputComponentCount;
+                float* destination = outValues.data() + (vertexStart + vertexIndex) * outputComponentCount;
                 if (bFloat)
                 {
                     std::memcpy(destination, source, componentCount * sizeof(float));
@@ -1152,6 +1174,28 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             return true;
+        }
+
+        struct VertexExtraAttributes
+        {
+            VariableArray<float> Tangents, Colors, TexCoords1;
+        };
+
+        bool ExtractVertexExtraAttributes(const VariableArray<AccessorInfo>& accessors,
+                                          const VariableArray<BufferViewInfo>& bufferViews,
+                                          const Gltf::BufferSet& buffers, const PrimitiveInfo& primitive,
+                                          size_t vertexStart, VertexExtraAttributes& out, AnsiString& error)
+        {
+            const uint32_t count = accessors[primitive.PositionAccessor].Count;
+            return ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TangentAccessor, count,
+                                               VertexExtraAttribute::Tangent, primitive.bHasTangent, vertexStart,
+                                               out.Tangents, error) &&
+                   ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.ColorAccessor, count,
+                                               VertexExtraAttribute::Color0, primitive.bHasColor, vertexStart,
+                                               out.Colors, error) &&
+                   ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TexCoord1Accessor, count,
+                                               VertexExtraAttribute::TexCoord1, primitive.bHasTexCoord1, vertexStart,
+                                               out.TexCoords1, error);
         }
 
         bool BuildEmbeddedTextureReference(AnsiStringView logicalModelPath, uint32_t imageIndex,
@@ -2333,7 +2377,7 @@ namespace NorvesLib::Tools::AssetCook
         bool RepairCookMesh(VariableArray<MeshVertexPnt>& vertices, VariableArray<uint32_t>& indices,
                             const AssetImport::MeshRepairImportSettings& repair, AnsiStringView logicalPath,
                             MeshCookResult& result, AnsiString& error,
-                            Core::Container::Span<const RepairAttribute> attributes = {},
+                            VertexExtraAttributes& extras, VariableArray<float>& sourceNormals,
                             VariableArray<MeshRepairGroup>* groups = nullptr)
         {
             static_assert(offsetof(MeshVertexPnt, Position) == offsetof(MeshRepairVertex, Position) &&
@@ -2353,6 +2397,8 @@ namespace NorvesLib::Tools::AssetCook
                 input.Groups = *groups;
             }
             // 属性の継ぎ目を残すため、存在する属性だけを頂点ごとに並べて比較する。
+            const RepairAttribute attributes[] = {
+                {extras.Tangents, 4}, {extras.Colors, 4}, {extras.TexCoords1, 2}, {sourceNormals, 3}};
             for (const auto& attribute : attributes)
             {
                 if (!attribute.Values.empty())
@@ -2459,7 +2505,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             const auto& repair = materials.Import.Settings.Geometry.Repair;
             VariableArray<MeshRepairGroup> ranges;
-            SourceNormalFlags normalFlags;
+            SourceNormals sourceNormals;
+            VertexExtraAttributes extras;
             VariableArray<MeshVertexPnt> vertices;
             VariableArray<uint32_t> indices;
             for (const auto& primitive : primitives)
@@ -2467,7 +2514,7 @@ namespace NorvesLib::Tools::AssetCook
                 VariableArray<MeshVertexPnt> localVertices;
                 VariableArray<uint32_t> localIndices;
                 if (!ExtractMesh(accessors, bufferViews, buffers, primitive, localVertices, localIndices, error,
-                                 repair.bRequested ? &normalFlags : nullptr))
+                                 repair.bRequested ? &sourceNormals : nullptr))
                 {
                     return false;
                 }
@@ -2480,6 +2527,11 @@ namespace NorvesLib::Tools::AssetCook
                 MeshRepairGroup range{static_cast<uint32_t>(vertices.size()),
                                       static_cast<uint32_t>(localVertices.size()), static_cast<uint32_t>(indices.size()),
                                       static_cast<uint32_t>(localIndices.size())};
+                if (repair.bRequested && !ExtractVertexExtraAttributes(accessors, bufferViews, buffers, primitive,
+                                                                       range.VertexStart, extras, error))
+                {
+                    return false;
+                }
                 vertices.insert(vertices.end(), localVertices.begin(), localVertices.end());
                 for (uint32_t index : localIndices)
                 {
@@ -2504,7 +2556,7 @@ namespace NorvesLib::Tools::AssetCook
                 error = AnsiString("glTF node transform rejected: ") + Gltf::NodeTransformResultName(nodeResult);
                 return false;
             }
-            if (!normalFlags.Prepare(vertices, repair, error))
+            if (!sourceNormals.Prepare(vertices, repair, error))
             {
                 return false;
             }
@@ -2520,7 +2572,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             MeshCookResult result;
-            if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error, {}, &ranges))
+            if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error,
+                                                      extras, sourceNormals.Values, &ranges))
             {
                 return false;
             }
@@ -3059,9 +3112,10 @@ namespace NorvesLib::Tools::AssetCook
 
             VariableArray<MeshVertexPnt> vertices;
             VariableArray<uint32_t> indices;
-            SourceNormalFlags normalFlags;
+            SourceNormals sourceNormals;
+            VertexExtraAttributes extras;
             if (!ExtractMesh(accessors, bufferViews, buffers, primitive, vertices, indices, error,
-                             repair.bRequested ? &normalFlags : nullptr))
+                             repair.bRequested ? &sourceNormals : nullptr))
             {
                 return false;
             }
@@ -3082,7 +3136,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            if (!normalFlags.Prepare(vertices, repair, error))
+            if (!sourceNormals.Prepare(vertices, repair, error))
             {
                 return false;
             }
@@ -3099,35 +3153,21 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             MeshCookResult result;
+            if ((!bV1 || repair.bRequested) &&
+                !ExtractVertexExtraAttributes(accessors, bufferViews, buffers, primitive, 0, extras, error))
+            {
+                return false;
+            }
+            if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error,
+                                                      extras, sourceNormals.Values))
+            {
+                return false;
+            }
+
             VariableArray<Core::Rendering::MeshVertexExtra> vertexExtras;
             if (!bV1)
             {
-                VariableArray<float> tangents;
-                VariableArray<float> colors;
-                VariableArray<float> texCoords1;
-                const uint32_t vertexCount = accessors[primitive.PositionAccessor].Count;
-                if ((primitive.bHasTangent &&
-                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TangentAccessor,
-                                                  vertexCount, VertexExtraAttribute::Tangent, tangents, error)) ||
-                    (primitive.bHasColor &&
-                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.ColorAccessor,
-                                                  vertexCount, VertexExtraAttribute::Color0, colors, error)) ||
-                    (primitive.bHasTexCoord1 &&
-                     !ExtractVertexExtraAttribute(accessors, bufferViews, buffers, primitive.TexCoord1Accessor,
-                                                  vertexCount, VertexExtraAttribute::TexCoord1, texCoords1, error)))
-                {
-                    return false;
-                }
-
-                if (repair.bRequested)
-                {
-                    const RepairAttribute attributes[] = {{tangents, 4}, {colors, 4}, {texCoords1, 2}};
-                    if (!RepairCookMesh(vertices, indices, repair, logicalPath, result, error, attributes))
-                    {
-                        return false;
-                    }
-                }
-
+                const auto& [tangents, colors, texCoords1] = extras;
                 AssetImport::VertexExtraInput input;
                 input.VertexCount = vertices.size();
                 input.Tangents = tangents;
@@ -3180,10 +3220,6 @@ namespace NorvesLib::Tools::AssetCook
             MaterialReferences materialReferences;
             if (bV1)
             {
-                if (repair.bRequested && !RepairCookMesh(vertices, indices, repair, logicalPath, result, error))
-                {
-                    return false;
-                }
                 materialReferences = {materialV1.Textures[0], materialV1.Textures[1], materialV1.Textures[2]};
                 result.EmbeddedImages = std::move(materialV1.Images);
                 result.VersionMajor = 1;
