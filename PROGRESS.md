@@ -20441,3 +20441,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 静的の cook の 3 形式に修復の段を通し、MESH_REPAIR の行を出す: 着地(直し 0 回)
 - U5 cook_report の model の行に修復の指標を出す: 着地(直し 0 回)
 - U6 使い方の文書を足し、修復なしの出力が変わらないことと修復の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 3、実装は終わり、verify の欄の直し待ち）
+- Done: 高密度の静的メッシュを、取り込み設定の `repair` 節で直してから焼けるようにした。
+  - `Tools/AssetCook/MeshProcessing.{h,cpp}`（新規）の `RepairMesh` が、縮退と重複の三角形の除去、小さな成分の除去（指定したときだけ）、全属性が一致する頂点の溶接、無効な法線の作り直しをする。UV と法線の継ぎ目は残り、作り直した法線は継ぎ目の両側で同じになる。
+  - v0 clustered・v1 clustered・lodgraph の 3 形式で、取り込みの変換の後、クラスタ化や LOD の階層の焼き込みの前に通す。結果は `MESH_REPAIR` の 1 行と、`cook_report.json/.md` の `repair` の欄に出る。
+  - glTF を直接読む経路（loose）は修復せず、`IMPORT_SETTINGS_COOK_ONLY` を警告して読む。骨格のモデルに書いた `repair` は、今までと同じくエラーにする。
+  - `MeshClusterizer` の隣接の表を、ソートした連続の配列に替えた。クラスタと並びは変わらない。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。モデルの cooker の版は 6 から 7 へ上げた。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-U6.txt`（コードは 0d93101b7。その後の変更は文書だけ）。
+  - Debug の `AssetCook` と `Game` のビルドが終了コード 0、警告なし。
+  - 修復を頼まない cook は、4 モデル × 3 形式 × 設定なし・拡大だけの設定の 24 組が、変更前の exe の出力とバイト一致。
+  - 縮退 3 枚・重複 1 枚・離れた塊 1 つ・長さ 0 の法線 3 つを入れた約 2 千三角形の球で、3 形式とも報告の数が一致した。v0 と v1 では、全頂点の法線の長さが 1±1e-3 に収まり、継ぎ目の両側が同じ法線になり、残った三角形の位置と UV が元と一致した。2 回の cook もバイト一致。
+- 残り: タスクの verify のビルド行が、もう無いターゲット `AssetCookMeshSimplifySmoke` を名指ししていて `ninja: error: unknown target` で落ちる（`.harness/relay/G17-GR80-REPAIR.verify/verify-1.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR80-REPAIR.md` に案を書いて止めた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない）。lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshRepairTest`・`MeshClusterizerAdjacencyTest`・`AssetCookRepairSmoke` と `Docs/Testing.md` の記入もしていない。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+- Notes（任された範囲で決めたこと）:
+  - paths の外で `ImportTransform.cpp`（骨格での拒否と、修復で直す長さ 0 の法線の受け入れ）、`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`（指標の受け渡し）、`CookerRevisions.h`（notes が求める版の更新）を変えた。
+  - 面積のある面が接していない頂点の法線は向きを決められないので、`(0, 1, 0)` を入れて `unresolved_normals` に数える。
+  - 小さな成分の除去では、最も大きい成分を必ず残す。
+  - 版を上げたので、asset-set の既存の静的モデルは次の cook で一度だけ作り直される。
