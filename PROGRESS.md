@@ -20973,3 +20973,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
   - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
   - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
+- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)

@@ -164,8 +164,8 @@ Debug と RelWithDebInfo に限って統計を集計し、値が変わったと�
 
 ### 連番のパストレーサーの草
 
-主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外のときだけ、`packet.GrassField` にある草を RT のシーンに加える。
-`RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::AppendGrassPathTracingCards` は各フレームで最初に描くパケットの主カメラ位置を基準にする。視界を確保する範囲（`ViewClearance`）、風、ゲーム時刻も同じパケットから取る。
+主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外のときだけ、草の板を RT のシーンに加える。
+`RenderingCoordinator.cpp` の `RayTracingSceneSubsystem::AppendGrassPathTracingCards` は番号ごとに `packet.GrassField` が null でない最初のパケットで板を作る。草の場が遅れて届いた場合も、そのパケットの主カメラ位置を基準にし、視界を確保する範囲（`ViewClearance`）、風、ゲーム時刻を同じパケットから取る。
 
 `GrassPathTracingCards.h` と `GrassPathTracingCards.cpp` の `BuildGrassPathTracingCards` は、根元が基準位置から半径 30 m 以内にある株を選び、1 株につき板 1 枚（三角形 2 枚）を作る。合計が 20 万三角形を超える分は遠い株から除く。
 `BuildGrassPathTracingAtlas` は種ごとの色と葉の輪郭を 1 枚の画像にまとめ、粗さも同じ配置で別の画像にまとめる。板の UV はこの 2 枚のアトラスの同じ区画を指す。
@@ -176,8 +176,8 @@ RenderThread は MegaGeometry の選別と並べ替えを終えてから、全�
 `PathTracingPass.inl` は草があるときに `RayAlphaClip[0]` に切り抜きビットを加える。any-hit シェーダーは色のアトラスのアルファが 0.5 未満の部分に光線を通す。
 
 `BuildAccelerationStructures` は、各フレームの最初のサンプルから草を描けるよう、未構築の BLAS のうち草を先に作る。提出を取り消した場合は、記録だけの BLAS を次の回に作り直す。
-`SequenceFrame`、草の場の参照先、`ContentRevision` が同じ間は頂点と索引のバッファを使い回す。株がない場合や作成に失敗した場合も、この 3 つのいずれかが変わるまで再試行しない。
-草の場の参照先と `ContentRevision` が同じなら、連番が進んでもアトラスを使い回す。
+板を作った後は `SequenceFrame` が変わるまで、頂点バッファ、索引バッファ、アトラスを使い回す。草の場の参照先や `ContentRevision` が変わっても、`packet.GrassField` が null になっても、同じ板を加える。株がない場合や板の作成に失敗した場合も、その番号では再試行しない。
+番号が変わったとき、草の場の参照先と `ContentRevision` がどちらも板を作ったときと同じなら、アトラスを使い回して板だけを作り直す。どちらかが異なるか、`packet.GrassField` が null なら、アトラスを手放してキャッシュを空にする。
 
 ### 連番のパストレーサーの毛
 

@@ -2080,9 +2080,13 @@ namespace NorvesLib::Core::Rendering
     {
         const auto& camera = packet.Scene.MainCamera;
         const auto& field = packet.GrassField;
-        const bool bActive = bPathTracing && packet.bHasMainCamera && camera.SequenceFrame != 0 && field;
+        const bool bActive = bPathTracing && IsSequenceFrame(packet);
         auto& cache = m_GrassCards;
-        if (cache.Field && (!bActive || cache.Field.get() != field.get() || cache.ContentRevision != field->ContentRevision))
+        // 累積の途中で BLAS と材質を変えないよう、草の場の差し替えは番号が変わったときだけ確認する。
+        const bool bNewSequenceFrame = cache.SequenceFrame != camera.SequenceFrame;
+        if (cache.Field && (!bActive ||
+                            (bNewSequenceFrame && (!field || cache.Field.get() != field.get() ||
+                                                   cache.ContentRevision != field->ContentRevision))))
         {
             // アトラスは場とその版ごとに共有する。管理元はこの呼び出しの間だけ借りる。
             textures.ReleaseTexture(cache.Instance.Material.AlbedoTexture);
@@ -2095,7 +2099,7 @@ namespace NorvesLib::Core::Rendering
         }
 
         auto& instance = cache.Instance;
-        if (cache.SequenceFrame != camera.SequenceFrame)
+        if (field && bNewSequenceFrame)
         {
             // 空や失敗もこの番号の結果とする。前のバッファは飛行中の描画が使うので上書きしない。
             cache.Field = field;

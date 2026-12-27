@@ -153,7 +153,7 @@ namespace NorvesLib::Core::Rendering
 
         /**
          * @brief RenderThread でインスタンスの選別と並べ替えを終えた後、連番のパストレーサー用の草を足す。
-         * 主ビューがパストレーサーでないときも呼び、草のバッファとアトラスを手放す。
+         * 連番が終わったときや主ビューがパストレーサーでなくなったときも呼び、草のバッファとアトラスを手放す。
          */
         void AppendGrassPathTracingCards(RHI::IDevice& device, TextureResources& textures,
                                          FramePacket& packet, bool bPathTracing);
@@ -207,7 +207,8 @@ namespace NorvesLib::Core::Rendering
         void Shutdown();
 
     private:
-        // RenderThread で連番の最初のパケットから作る。頂点が無ければ空または作成失敗。
+        // RenderThread は SequenceFrame ごとに、草の場を含む最初のパケットから板を作る。
+        // 同じ番号の間は、板が空の場合や作成に失敗した場合も結果を保つ。
         struct GrassPathTracingCache
         {
             Container::TSharedPtr<const GrassFieldRenderData> Field;
