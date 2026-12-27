@@ -21101,3 +21101,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
 - Notes: 採った判断・既知の限界・要起票は、上の run 20261227-185709 の節に書いたとおり。人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
 - U10 一括 cook の台本が、衝突形状の行を並びの位置に関係なく受け入れるようにする: 着地(直し 0 回)
+- U12 資産の種類の一覧の段落を日本語にする: 着地(直し 0 回)

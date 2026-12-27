@@ -31,7 +31,7 @@ The manifest is a JSON object:
 
 ## Fields
 
-`kind` accepts `texture`, `model`, `raw`, `audio`, `skeleton`, `animation`, `world`, `material`, `collision`, and `video`. Unknown kinds are rejected in manifest parsing.
+`kind` には `texture`、`model`、`raw`、`audio`、`skeleton`、`animation`、`world`、`material`、`collision`、`video` のいずれかを指定できます。これら以外の種類は manifest の解析時に拒否されます。
 
 `source_hash` and `cooked_hash` are FNV-1a64 values encoded as exactly 16 lowercase hex characters. Uppercase hex and non-hex characters are rejected.
 
