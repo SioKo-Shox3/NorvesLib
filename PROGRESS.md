@@ -20413,3 +20413,10 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 動いて確かめていないこと: `--asset-set` での動画の cook と 2 回目に飛ばす判定は、wine では出力先の排他の段階で止まるので、コードの経路を追って確かめただけ。破損した NVVID（ハッシュの不一致・索引の範囲外・未知の版・EndianMarker の違い）を断る処理も、試験を作らない決まりなのでコードの読み合わせとビルドまで。`NvvidFormatTest`・`AssetCookVideoSmoke` は同じ決まりで作っていない。`Docs/Architecture/AssetCookWorkflow.md` は paths の外なので、動画の説明を足していない。
 - U7 先頭のフレームのキーフレームの印を、判定の結果どおりに記録する: 着地(直し 0 回)
 - U6 動画の単体の cook が、ほかのアセットの出力を上書きしないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 3 つとも直した。(1) 動画の単体の cook は、書き出す前に既存の manifest を読み、`--out` と `--manifest` が、登録済みの別のアセットの package・入力・互いのどれかと重なると、日本語の理由を出して終了コード 1 で終わる。このとき package と manifest は書き換えない。(2) 索引のキーフレームの印は、先頭も含めて AV1 の見出しで確かめられたフレームだけに付け、印の無い先頭も読み込めるようにした。出力のバイトが変わるので cooker の版 `CookerRevisions::Video` を 4 に上げた。(3) 成功の 1 行を日本語にした（`package=` などのキーは同じ）。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-5-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、出力先の重なりなど 13 場面（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt`）と、印の並び 6 通り（`wine-keyframe-G14-GR127-VIDEO-COOK-U7.txt`）が期待どおりだった。どちらも同じ場所にあり、2 つの変更を別々の作業ツリーで確かめた記録。両方を合わせた後はビルドだけを回した。
+- Next: G14-GR127-VIDEO-RUNTIME。先頭のフレームの `bKeyframe` が false の動画もあるので、再生の開始は印の有無によらず先頭のフレームから行う。
+- Notes: 動画の `--out` と `--manifest` は、ローカルドライブの ASCII のパスだけを受け付けるようになった（`nvmesh.v1` のモデルの cook と同じ検査を使うため）。
+- Notes: 要起票: 動画以外の単体の cook は、別のアセットの package を上書きしても成功する。手順: `--kind audio` で `Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・同じ `--manifest` で続けて焼くと、2 回とも終了コード 0 で、manifest の 2 行が同じ `sample.nvpkg` を指し、中身は 2 本目だけになる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13）。
