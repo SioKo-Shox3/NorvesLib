@@ -1107,6 +1107,27 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
                 outJson += "},";
             }
+            if (reference.bHasVideoMetadata)
+            {
+                const auto appendDouble = [&outJson](double value)
+                {
+                    char digits[64];
+                    const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
+                    outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
+                };
+                const auto& video = reference.VideoMetadata;
+                outJson += "\"metadata\":{\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "frame_count", video.FrameCount, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_numerator", video.FpsNumerator, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_denominator", video.FpsDenominator, true);
+                outJson += "\n        \"fps\":";
+                appendDouble(video.GetFramesPerSecond());
+                outJson += ",\n        \"duration\":";
+                appendDouble(video.GetDurationSeconds());
+                outJson += "\n      },\n      ";
+            }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
             outJson += index + 1 < references.size() ? ",\n" : "\n";

@@ -51,7 +51,8 @@ namespace NorvesLib::Tools::AssetCook
         bool KeyKind(AssetKind kind)
         {
             return kind == AssetKind::Raw || kind == AssetKind::Texture || kind == AssetKind::Audio ||
-                   kind == AssetKind::Model || kind == AssetKind::Skeleton || kind == AssetKind::Animation;
+                   kind == AssetKind::Model || kind == AssetKind::Skeleton || kind == AssetKind::Animation ||
+                   kind == AssetKind::Video;
         }
         bool Canonical(StateView text)
         {
@@ -192,6 +193,19 @@ namespace NorvesLib::Tools::AssetCook
                     if (!Core::Asset::TryParseAssetPackageFourCCText(typeText, parsed) || parsed != row.EntryType)
                     {
                         return Fail(error, "invalid_entry_type");
+                    }
+                    const auto& video = row.VideoMetadata;
+                    if (row.Kind == AssetKind::Video)
+                    {
+                        if (!row.bHasVideoMetadata || !video.FrameCount || !video.FpsNumerator || !video.FpsDenominator ||
+                            row.bHasSkeletalMetadata || row.bHasRigSplitMetadata)
+                        {
+                            return Fail(error, "invalid_video_metadata");
+                        }
+                    }
+                    else if (row.bHasVideoMetadata || video != Core::Asset::AssetVideoMetadata{})
+                    {
+                        return Fail(error, "unexpected_video_metadata");
                     }
                     const auto& m = row.SkeletalMetadata;
                     if (row.bHasSkeletalMetadata)
@@ -363,10 +377,17 @@ namespace NorvesLib::Tools::AssetCook
         bool ReadOutput(const JsonValue& value, CookRecordedOutput& out)
         {
             const bool bRig = value.HasMember("rig");
-            if (!(bRig ? Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
-                                       "cooked_version", "package_size", "package_hash", "skeletal", "rig"})
-                       : Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
-                                       "cooked_version", "package_size", "package_hash", "skeletal"})))
+            const bool bVideo = value.HasMember("video");
+            if (bRig && bVideo)
+            {
+                return false;
+            }
+            const bool bValidShape = (bRig || bVideo)
+                ? Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
+                                "cooked_version", "package_size", "package_hash", "skeletal", bRig ? "rig" : "video"})
+                : Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
+                                "cooked_version", "package_size", "package_hash", "skeletal"});
+            if (!bValidShape)
             {
                 return false;
             }
@@ -412,6 +433,19 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 row.bHasRigSplitMetadata = true;
+            }
+            else if (bVideo)
+            {
+                const auto video = value.FindMember("video");
+                auto& m = row.VideoMetadata;
+                if (!Shape(video, {"frames", "fps_numerator", "fps_denominator"}) ||
+                    !Number(video.FindMember("frames"), m.FrameCount) ||
+                    !Number(video.FindMember("fps_numerator"), m.FpsNumerator) ||
+                    !Number(video.FindMember("fps_denominator"), m.FpsDenominator))
+                {
+                    return false;
+                }
+                row.bHasVideoMetadata = true;
             }
             const auto metadata = value.FindMember("skeletal");
             if (metadata.IsNull())
@@ -635,6 +669,17 @@ namespace NorvesLib::Tools::AssetCook
                     NumberValue(m.ChannelCount);
                     Add(",\"samples\":");
                     NumberValue(m.SampleCount);
+                    Add("}");
+                }
+                else if (r.bHasVideoMetadata)
+                {
+                    const auto& video = r.VideoMetadata;
+                    Add(",\"video\":{\"frames\":");
+                    NumberValue(video.FrameCount);
+                    Add(",\"fps_numerator\":");
+                    NumberValue(video.FpsNumerator);
+                    Add(",\"fps_denominator\":");
+                    NumberValue(video.FpsDenominator);
                     Add("}");
                 }
                 Add("}");
