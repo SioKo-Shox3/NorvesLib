@@ -33,7 +33,7 @@ namespace NorvesLib::Tools::AssetCook
         CookAssetMetrics Metrics;
         CookAssetBudget Budget;
         Core::Container::VariableArray<Core::Container::AnsiString> MissingTextures;
-        bool bMissingTexturesKnown = false; // 材質の参照を照合できた行だけ真。骨格 v0 は入力から参照を読む。
+        bool bMissingTexturesKnown = false; // 材質の参照を照合できた行だけ真。nvmesh v0 と骨格 v0 は入力から参照を読む。
         bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
         double LostWeightSum = 0, LostWeightMax = 0;
     };

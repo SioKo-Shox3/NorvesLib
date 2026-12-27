@@ -1140,7 +1140,7 @@ namespace NorvesLib::Tools::AssetCook
             return ValidateRelativePath(outReference, "material texture reference", error);
         }
 
-        // 骨格 v0 では画像への参照だけをたどる。UV や拡張の制限は nvmesh の cook 側で検査する。
+        // nvmesh v0 と骨格 v0 のレポートでは画像への参照だけをたどる。UV や拡張の制限は nvmesh の cook 側で検査する。
         bool ResolveTextureImage(const JsonValue& root, const JsonValue& textureInfo, const char* label,
                                  const Gltf::BufferSet& buffers, uint32_t& imageIndex, Gltf::ImageSource& image,
                                  AnsiString& error)
@@ -1150,7 +1150,7 @@ namespace NorvesLib::Tools::AssetCook
             if (!TryReadRequiredUInt32(textureInfo, "index", textureIndex) || !textures.IsArray() ||
                 textureIndex >= textures.GetArraySize())
             {
-                error = AnsiString(label) + " texture index is invalid";
+                error = AnsiString(label) + " のテクスチャの番号が不正です。";
                 return false;
             }
 
@@ -1159,14 +1159,14 @@ namespace NorvesLib::Tools::AssetCook
             if (!texture.IsObject() || !TryReadRequiredUInt32(texture, "source", imageIndex) || !images.IsArray() ||
                 imageIndex >= images.GetArraySize())
             {
-                error = AnsiString(label) + " texture source is invalid";
+                error = AnsiString(label) + " のテクスチャが参照する画像の番号が不正です。";
                 return false;
             }
 
             const auto imageResult = Gltf::ImageSource::Resolve(root, imageIndex, buffers, image);
             if (imageResult != Gltf::ImageSourceResult::Success)
             {
-                error = AnsiString(label) + " image source is invalid";
+                error = AnsiString(label) + " の画像の取得元が不正です。";
                 return false;
             }
             return true;
@@ -4959,9 +4959,9 @@ namespace NorvesLib::Tools::AssetCook
         return InspectGltfModelInternal(sourceBytes, sourceSize, sourcePath, outInspection, error);
     }
 
-    bool CollectSkeletalV0TextureReferences(Core::Container::Span<const uint8_t> source,
-                                            const std::filesystem::path& sourcePath, AnsiStringView logicalPath,
-                                            VariableArray<AnsiString>& out, AnsiString& error)
+    bool CollectModelV0TextureReferences(Core::Container::Span<const uint8_t> source,
+                                         const std::filesystem::path& sourcePath, AnsiStringView logicalPath,
+                                         VariableArray<AnsiString>& out, AnsiString& error)
     {
         Gltf::ContainerView container;
         const auto parsed = Gltf::ParseContainer(source, container);

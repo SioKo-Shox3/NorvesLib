@@ -46,7 +46,9 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 
 各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
-nvmesh と骨格 v1 ではパッケージの材質から参照を読み取る。骨格 v0 では入力の glTF を読み直し、メッシュの primitive が使う材質の参照を調べる。入力のサイズまたはハッシュが計画時と異なる場合は、その行だけ `null` になる。
+nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも入力の glTF を読み直し、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。入力のサイズまたはハッシュが計画時と異なる場合や、参照を読めない場合は、その行だけ `null` になる。
+
+nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み画像から texture を作らない。骨格 v0 の cook はどの埋め込み画像からも texture を作らない。これらの画像も、同じ論理パスの texture が spec にも公開済みの manifest にもなければ、欠落として並ぶ。
 
 予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
 

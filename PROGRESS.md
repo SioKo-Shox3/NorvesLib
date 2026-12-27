@@ -20319,3 +20319,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - `paths` の外で変えたファイル: `Tools/AssetCook/MeshCooker.h` と `MeshCooker.cpp`。骨格 v0 の入力から参照を集める関数を足し、テクスチャの論理パスの付け方を nvmesh の cook と共有した。nvmesh の cook の結果とエラーの文は変えていない。
   - 知っておくこと: 骨格 v0 の入力が cook の計画を立てた後に書き換わっていたら、その行の `missing_textures` だけが `null` になる。公開済みの manifest があるのに読めないときは、全部の行が `null` になる。どちらも cook の結果と終了コードは変えない。
+- U8 nvmesh v0 の欠けたテクスチャも入力の glTF から集める: 着地(直し 0 回)

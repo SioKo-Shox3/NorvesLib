@@ -106,8 +106,9 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
-        bool CollectSkeletalReportTextures(const std::filesystem::path& path, const CookReportSource& source,
-                                           CookAssetReportRow& row)
+        // nvmesh v0 と骨格 v0 は、入力のサイズとハッシュが計画時の値と一致した場合だけ参照を集める。
+        bool CollectModelV0ReportTextures(const std::filesystem::path& path, const CookReportSource& source,
+                                          CookAssetReportRow& row)
         {
             Bytes bytes;
             if (!ReadBytes(path, bytes, source.Size) || bytes.size() != source.Size ||
@@ -116,8 +117,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             Text error;
-            return CollectSkeletalV0TextureReferences(bytes, path, row.LogicalPath,
-                                                      row.Metrics.Anomalies.ReferencedTextures, error);
+            return CollectModelV0TextureReferences(bytes, path, row.LogicalPath,
+                                                   row.Metrics.Anomalies.ReferencedTextures, error);
         }
 
         void PopulateMissingTextures(CookReportContext& context, CookBatchReport& report)
@@ -163,10 +164,11 @@ namespace NorvesLib::Tools::AssetCook
                 try
                 {
                     const auto& asset = context.Assets[i];
-                    if (IsSupportedSkeletalCookFormat(asset.Format))
+                    if (asset.Format == "nvmesh.v0.mesh3d.pnt.u32.clustered" ||
+                        IsSupportedSkeletalCookFormat(asset.Format))
                     {
                         anomalies.bTextureReferencesKnown =
-                            CollectSkeletalReportTextures(asset.InputPath, context.Sources[i], row);
+                            CollectModelV0ReportTextures(asset.InputPath, context.Sources[i], row);
                     }
                     if (!anomalies.bTextureReferencesKnown)
                     {
