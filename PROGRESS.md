@@ -20832,7 +20832,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` に無い `CookManagedTransactionController.cpp`・`CookManagedTransactionIntent.cpp`・`SingleAssetCook.cpp`・`CookedTerrainQuery.cpp` も変えた。先の 3 つは評価の指摘が名指しした場所で、最後の 1 つは同じ形で理由を捨てていた読みのため。変えたのはマニフェストの読みと、その失敗の伝え方だけ。
   - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、この回では変えなかった。埋め込み画像の無いモデルと通常の骨格モデルで不正な記録が上書きされていたので、次の回（run 20261227-181811）で直した。
 - Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
-- Notes: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
+- Notes: 対応済み（run 20261227-183730 で、生成処理の起動前にも検査するように直した）: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
 - U6 --skip-if-unchanged の判定で不正な記録を見つけたら、書き込む前に理由を出して中止する: 着地(直し 0 回)
 
 ## 2026-12-27 G17-GR97-MANIFEST（run 20261227-181811 の反復 1、評価の差し戻しの直し）
@@ -20857,3 +20857,26 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `--skip-if-unchanged` を付けない単体の cook のうち、既存のマニフェストを読まないもの（埋め込み画像の無いモデルなど）は、今までどおり全体を作り直し、前の記録も残さない。クリップ最適化のレポートを指定したときも同じ。
   - 画像を埋め込んだモデルは、JSON が壊れていると省略の判定の後で統合の読み込みに進み、そこで中止する。この動きは前から同じ。
 - U7 不正な記録をほかの欄の誤りより先に見つけ、生成処理の起動前にも止め、診断を消さない: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-183730 の反復 1、評価の差し戻しの直し）
+- Done: 評価で指摘された 3 件を、判断役の決定に沿って直した（作業単位 U7）。
+  - マニフェストの読み込みで、全エントリの生成元の記録（`provenance`）をほかの欄より先に検査する。`source_hash` などにも誤りがあるときや、前のエントリに別の誤りがあるときも、記録の不正として中止し、理由と `logical_path` を出す。`logical_path` が読めないときは `assets[0]` のように番号を出す。
+  - 管理 store の更新に `--run-generators` を付けたとき、生成処理を起動する前にも既存のマニフェストを検査する。不正な記録があれば、生成処理を 1 つも起動せずに中止する。更新時の検査も残した。
+  - cook の失敗に続いてレポートの保存も失敗したとき、元の理由を残し、その後ろに保存の失敗を足す。保存の途中で例外が出たときも同じ。戻り値は変えていない。
+  - 文書 `Docs/Architecture/AssetProvenance.md` と `Docs/Architecture/ManagedTextureAssetSetCli.md` を、今の動きに合わせた。
+  - 統合ブランチを取り込んだ（207cce1a5）。変わったのは `TASKS.md` だけで、衝突は無い。
+- 証拠（`.harness/runs/20261227-183730/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の c9a9335d1 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。警告は freetype の CMake の非推奨の 1 件だけ。
+  - `G17-GR97-MANIFEST-U7-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。`sphere.gltf` と骨格モデルで 9 件ずつ、`--skip-if-unchanged` を付けて確かめた。
+    - 中止（exit=1、マニフェストとパッケージの中身も更新時刻も変わらない）: `source_hash` と `origin` が同じエントリで不正、前のエントリの `source_hash` と後のエントリの `origin` が不正、`logical_path` が無く `origin` が不正。
+    - 作り直し（exit=0、最初の cook とバイト単位で同じ）: `source_hash` だけが不正（記録なし・正しい記録つき）、JSON の破損、`version` が 2。
+    - 省略（exit=0、ファイルは変わらない）: 正しい記録だけ、記録なし。
+    - 記録の無い最初の cook の出力は、この項目の変更が入る前の版とバイト単位で同じ。
+  - 統合ブランチとの差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: `--asset-set` はこの PC の wine では動かないので、生成処理の起動前の検査と、レポートの保存に失敗したときの文は、コードとの照合だけ。管理 store・旧形式のテクスチャ一式、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力も同じ。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。その `verify` は消えた試験を呼んでいるので、先に直さないと落ちる。
+- Notes:
+  - 不正な記録で中止したときも、spec v2 の `--asset-set` は `<RuntimeRoot>.reports` に失敗のレポートを書く（判断役の決定。完了条件に明記されている）。
+  - 状態のファイルは、ほかの欄の誤りが先に見つかると、記録の理由を出さずに失敗する（`CookOwnedState.cpp:406–491`）。更新は止まり、ファイルは変わらない。完了条件が求めるのはマニフェストの検査なので、変えていない。
+  - 要起票: 予算を超えた `--asset-set` で、`<RuntimeRoot>.reports` が通常のファイルなどでレポートを保存できないとき、`TextureAssetSetCli.cpp:252–255` は「see adjacent .reports run directory」とだけ表示し、保存に失敗したことを出さない（コードから確認）。
