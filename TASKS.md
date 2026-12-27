@@ -9634,7 +9634,7 @@
 - notes: 実物の資産での計測は起動の扱いにする（BRIEF の「測る」）。方式ごとの sidecar と cook の行はこの項目で作る（上の verify は box の 1 本で、ほかの方式は sidecar と出力のディレクトリを替えて同じ形で回す）。`--rig-split` の引数は `Tools/AssetCook/RigSplitFileCli.cpp` の使い方に合わせる。実物の資産も cooked もコミットしない。
 
 ## G17-GR97-MANIFEST: マニフェストの各エントリに生成元・ライセンスの記録（provenance）を持たせ、読み・保持・すべての書き手の書き出しで落とさない
-- status: done
+- status: blocked
 - after: G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR97
 - needs-gr: GR96
