@@ -734,11 +734,7 @@ namespace NorvesLib::Core::Rendering
 
         result.Source = TextureLoadSource::CookedNvtex;
         auto parseStartTime = LoadProfileNow();
-        const Asset::AssetVerifyMode textureVerifyMode =
-            plan.AssetSystem->GetVerifyMode() == Asset::AssetVerifyMode::Full && !resolveResult.bPayloadHashVerified
-                ? Asset::AssetVerifyMode::Full
-                : Asset::AssetVerifyMode::None;
-        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(resolveResult.Blob, true, textureVerifyMode);
+        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(resolveResult.Blob);
         const double parseMs = LoadProfileElapsedMs(parseStartTime);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_cooked_parse role=caller source=cooked_nvtex path=\"%s\" logical_path=\"%s\" file_bytes=%zu parse_ms=%.3f status=%s success=%d",
@@ -833,11 +829,7 @@ namespace NorvesLib::Core::Rendering
         result.Source = TextureLoadSource::CookedNvtex;
         const size_t fileBytes = resolveResult.Blob.GetSize();
         auto parseStartTime = LoadProfileNow();
-        const Asset::AssetVerifyMode textureVerifyMode =
-            plan.AssetSystem->GetVerifyMode() == Asset::AssetVerifyMode::Full && !resolveResult.bPayloadHashVerified
-                ? Asset::AssetVerifyMode::Full
-                : Asset::AssetVerifyMode::None;
-        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(resolveResult.Blob, true, textureVerifyMode);
+        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(resolveResult.Blob);
         const double parseMs = LoadProfileElapsedMs(parseStartTime);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_cooked_parse role=worker source=cooked_nvtex request_id=%u path=\"%s\" logical_path=\"%s\" file_bytes=%zu parse_ms=%.3f status=%s success=%d",
@@ -1065,11 +1057,7 @@ namespace NorvesLib::Core::Rendering
 
         const size_t cookedBlobBytes = opened.Blob.GetSize();
         auto parseStartTime = LoadProfileNow();
-        const Asset::AssetVerifyMode textureVerifyMode =
-            workingPlan.AssetSystem->GetVerifyMode() == Asset::AssetVerifyMode::Full && !opened.bPayloadHashVerified
-                ? Asset::AssetVerifyMode::Full
-                : Asset::AssetVerifyMode::None;
-        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(std::move(opened.Blob), true, textureVerifyMode);
+        Asset::CookedTextureParseResult parseResult = Asset::ParseCookedTexture(std::move(opened.Blob));
         const double parseMs = LoadProfileElapsedMs(parseStartTime);
         NORVES_LOG_INFO("AssetLoadProfile",
                         "stage=texture_prepare_cooked_parse role=%s source=cooked_nvtex request_id=%u path=\"%s\" logical_path=\"%s\" file_bytes=%zu parse_ms=%.3f status=%s success=%d",

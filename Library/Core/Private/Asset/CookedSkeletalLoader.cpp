@@ -378,15 +378,18 @@ namespace NorvesLib::Core::Asset
         }
 
         const uint64_t expectedHash = ReadLe64(data, HeaderOffset::PayloadHash);
-        uint64_t actualHash = 0;
-        if (TryComputeCookedSkeletalWireHash(Format::VersionMajor, versionMinor, profile.HeaderSize,
-                {data, declaredFileSize}, actualHash) != CookedSkeletalWireStatus::Success)
+        if (!blob.IsPackageVerified())
         {
-            return Fail(CookedSkeletalParseStatus::InvalidHeader);
-        }
-        if (expectedHash != actualHash)
-        {
-            return Fail(CookedSkeletalParseStatus::PayloadHashMismatch);
+            uint64_t actualHash = 0;
+            if (TryComputeCookedSkeletalWireHash(Format::VersionMajor, versionMinor, profile.HeaderSize,
+                    {data, declaredFileSize}, actualHash) != CookedSkeletalWireStatus::Success)
+            {
+                return Fail(CookedSkeletalParseStatus::InvalidHeader);
+            }
+            if (expectedHash != actualHash)
+            {
+                return Fail(CookedSkeletalParseStatus::PayloadHashMismatch);
+            }
         }
 
         Skeletal::SkeletalGltfData skeletal;

@@ -115,7 +115,12 @@ namespace NorvesLib::Core::Asset
             data = m_Data + offset;
         }
 
-        return CreateWithOwner(m_LifetimeOwner, data, size, StorageKind::OwnedRange, m_SourcePath);
+        AssetBlob sub = CreateWithOwner(m_LifetimeOwner, data, size, StorageKind::OwnedRange, m_SourcePath);
+        if (m_bPackageVerified)
+        {
+            sub.MarkPackageVerified();
+        }
+        return sub;
     }
 
     AssetBlob AssetBlob::CreateWithOwner(Container::TSharedPtr<const void> owner,

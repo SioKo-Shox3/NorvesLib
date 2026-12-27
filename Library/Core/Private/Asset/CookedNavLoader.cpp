@@ -219,7 +219,7 @@ namespace NorvesLib::Core::Asset
 
         CookedNavData nav;
         nav.PayloadHash = ReadLe<uint64_t>(data + H::PayloadHash);
-        if (ComputeCookedNavFileHash(bytes) != nav.PayloadHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeCookedNavFileHash(bytes) != nav.PayloadHash)
         {
             return {ParseStatus::PayloadHashMismatch};
         }

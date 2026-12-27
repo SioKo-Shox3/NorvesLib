@@ -518,8 +518,8 @@ namespace NorvesLib::Core::Asset
      *
      * v0.2 は bMaterializeRowMajor が true のとき各段を行優先へ展開し、GetMipBytes が v0.0 と同じに使える。
      * 1 タイルずつ読むストリーマは false にして、FindTile と範囲読みだけを使う。
-     * payload のハッシュは verifyMode が Full のときだけ検証する。
-     * パッケージの層で検証済みの呼び出し側は None を渡す。
+     * verifyMode が Full のときだけペイロードのハッシュを検証する。
+     * パッケージ側で検証済みの印がある Blob では、Full でも自動的に省く。
      */
     [[nodiscard]] CookedTextureParseResult ParseCookedTexture(AssetBlob sourceBlob,
                                                            bool bMaterializeRowMajor = true,

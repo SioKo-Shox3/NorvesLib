@@ -433,7 +433,7 @@ namespace NorvesLib::Core::Asset
             return Fail(CookedTerrainParseStatus::ReservedFieldNonZero);
         }
         const uint64_t fileHash = ReadLe64(data, HeaderOffset::PayloadHash);
-        if (ComputeCookedTerrainFileHash(bytes) != fileHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeCookedTerrainFileHash(bytes) != fileHash)
         {
             return Fail(CookedTerrainParseStatus::PayloadHashMismatch);
         }
@@ -833,19 +833,22 @@ namespace NorvesLib::Core::Asset
                 return Fail(CookedTerrainParseStatus::HeightSizeMismatch);
             }
         }
-        for (const auto& range : terrain.LayerRanges)
+        if (!sourceBlob.IsPackageVerified())
         {
-            if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+            for (const auto& range : terrain.LayerRanges)
             {
-                return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+                {
+                    return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                }
             }
-        }
-        for (const auto& tile : terrain.OuterTiles)
-        {
-            const auto& range = tile.Height;
-            if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+            for (const auto& tile : terrain.OuterTiles)
             {
-                return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                const auto& range = tile.Height;
+                if (ComputeCookedTexturePayloadHash(data + static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize)) != range.DataHash)
+                {
+                    return Fail(CookedTerrainParseStatus::LayerHashMismatch);
+                }
             }
         }
         for (uint64_t tileIndex = 0; tileIndex < tileCount; ++tileIndex)
@@ -854,7 +857,7 @@ namespace NorvesLib::Core::Asset
             {
                 const auto& range = terrain.LayerRanges[static_cast<size_t>(tileIndex * layerCount + layerIndex)];
                 const AssetBlob sub = sourceBlob.TryCreateSubBlob(static_cast<size_t>(range.DataOffset), static_cast<size_t>(range.DataSize));
-                const auto parsed = ParseCookedTexture(sub, false);
+                const auto parsed = ParseCookedTexture(sub, false, AssetVerifyMode::None);
                 const auto& layer = terrain.Layers[layerIndex];
                 if (!parsed.Succeeded() || parsed.Texture.PixelFormat != layer.PixelFormat || parsed.Texture.ColorSpace != layer.ColorSpace)
                 {

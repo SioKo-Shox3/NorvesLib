@@ -357,6 +357,10 @@ namespace NorvesLib::Core::Asset
             result.Entry.UncompressedSize = static_cast<size_t>(opened.Entry.UncompressedSize);
             result.Entry.PayloadHash = opened.Entry.PayloadHash;
             result.Blob = opened.Blob;
+            if (bReadPayload)
+            {
+                result.Blob.MarkPackageVerified();
+            }
             return result;
         default:
             return result;
@@ -449,6 +453,7 @@ namespace NorvesLib::Core::Asset
         result.Status = AssetResolveStatus::SuccessCooked;
         result.Entry = entry;
         result.Blob = cookedBlob;
+        result.Blob.MarkPackageVerified();
         result.Reason = {};
         return result;
     }

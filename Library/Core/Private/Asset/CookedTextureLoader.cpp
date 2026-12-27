@@ -868,7 +868,8 @@ namespace NorvesLib::Core::Asset
         }
 
         const Container::Span<const uint8_t> bytes = sourceBlob.GetSpan();
-        CookedTextureParseResult result = ParseInternal(bytes, static_cast<uint64_t>(bytes.size()), true, bMaterializeRowMajor, verifyMode);
+        const AssetVerifyMode mode = sourceBlob.IsPackageVerified() ? AssetVerifyMode::None : verifyMode;
+        CookedTextureParseResult result = ParseInternal(bytes, static_cast<uint64_t>(bytes.size()), true, bMaterializeRowMajor, mode);
         if (result.Succeeded())
         {
             result.Texture.SourceBlob = std::move(sourceBlob);

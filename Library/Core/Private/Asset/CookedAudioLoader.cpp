@@ -152,7 +152,7 @@ namespace NorvesLib::Core::Asset
         const size_t payloadOffset = static_cast<size_t>(payloadOffset64);
         const size_t payloadSize = static_cast<size_t>(payloadSize64);
         const uint64_t payloadHash = ReadLe64(data, HeaderOffset::PayloadHash);
-        if (payloadHash != ComputeCookedAudioPayloadHash(data + payloadOffset, payloadSize))
+        if (!sourceBlob.IsPackageVerified() && payloadHash != ComputeCookedAudioPayloadHash(data + payloadOffset, payloadSize))
         {
             return Fail(CookedAudioParseStatus::PayloadHashMismatch);
         }
@@ -298,7 +298,7 @@ namespace NorvesLib::Core::Asset
         const size_t payloadOffset = static_cast<size_t>(payloadOffset64);
         const size_t payloadSize = static_cast<size_t>(payloadSize64);
         const uint64_t payloadHash = ReadLe64(data, HeaderOffset::PayloadHash);
-        if (payloadHash != ComputeCookedAudioPayloadHash(data + payloadOffset, payloadSize))
+        if (!sourceBlob.IsPackageVerified() && payloadHash != ComputeCookedAudioPayloadHash(data + payloadOffset, payloadSize))
         {
             return Fail(CookedAudioParseStatus::PayloadHashMismatch);
         }

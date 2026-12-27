@@ -475,7 +475,7 @@ namespace NorvesLib::Core::Asset
 
         const size_t payloadOffset = static_cast<size_t>(sections[0].Offset);
         const size_t payloadSize = static_cast<size_t>(indexSection.End - sections[0].Offset);
-        if (ComputeCookedMeshPayloadHash(data + payloadOffset, payloadSize) != payloadHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeCookedMeshPayloadHash(data + payloadOffset, payloadSize) != payloadHash)
         {
             return Fail(CookedMeshParseStatus::PayloadHashMismatch);
         }
@@ -1379,7 +1379,7 @@ namespace NorvesLib::Core::Asset
                                             const SectionRange& regionSection, uint32_t lodLevelCount,
                                             uint32_t groupCount, uint32_t clusterCount, uint32_t vertexCount,
                                             uint32_t indexCount, uint32_t fallbackIndexOffset,
-                                            uint32_t fallbackIndexCount, bool bExtras,
+                                            uint32_t fallbackIndexCount, bool bExtras, bool bPackageVerified,
                                             Container::VariableArray<CookedMeshCluster>& outClusters,
                                             Container::VariableArray<CookedMeshVertex>& outVertices,
                                             Container::VariableArray<Rendering::MeshVertexExtra>& outVertexExtras,
@@ -1453,7 +1453,7 @@ namespace NorvesLib::Core::Asset
                 }
 
                 const Container::Span<const uint8_t> pageBytes(data + static_cast<size_t>(page.FileOffset), page.Size);
-                if (ComputeCookedMeshPayloadHash(pageBytes) != page.Hash)
+                if (!bPackageVerified && ComputeCookedMeshPayloadHash(pageBytes) != page.Hash)
                 {
                     return CookedMeshParseStatus::PageHashMismatch;
                 }
@@ -1788,7 +1788,7 @@ namespace NorvesLib::Core::Asset
 
         const size_t payloadOffset = static_cast<size_t>(sections[0].Offset);
         const size_t payloadSize = static_cast<size_t>(sections[6].End - sections[0].Offset);
-        if (ComputeCookedMeshPayloadHash(data + payloadOffset, payloadSize) != payloadHash)
+        if (!sourceBlob.IsPackageVerified() && ComputeCookedMeshPayloadHash(data + payloadOffset, payloadSize) != payloadHash)
         {
             return Fail(CookedMeshParseStatus::PayloadHashMismatch);
         }
@@ -1926,8 +1926,8 @@ namespace NorvesLib::Core::Asset
             // v1.1: ページの表のとおりに各ページを読み、v1.0 と同じ形の全体の配列へ組み直す
             const CookedMeshParseStatus pageStatus =
                 DecodeV1Pages(data, sections[2], sections[5], lodLevelCount, groupCount, clusterCount, vertexCount,
-                              indexCount, fallbackIndexOffset, fallbackIndexCount, bExtras, clusters, vertices,
-                              vertexExtras, indices, pages);
+                              indexCount, fallbackIndexOffset, fallbackIndexCount, bExtras, sourceBlob.IsPackageVerified(),
+                              clusters, vertices, vertexExtras, indices, pages);
             if (pageStatus != CookedMeshParseStatus::Success)
             {
                 return Fail(pageStatus);

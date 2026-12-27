@@ -51,6 +51,22 @@ namespace NorvesLib::Core::Asset
         [[nodiscard]] StorageKind GetStorageKind() const noexcept { return m_StorageKind; }
         [[nodiscard]] const Container::AnsiString &GetSourcePath() const noexcept { return m_SourcePath; }
 
+        /**
+         * @brief パッケージを開いた側が AssetVerifyMode に従って検証を終えた印を付ける。
+         * None の場合は索引とマニフェストのハッシュの比較だけで検証を終える。
+         * 無効な Blob には印を付けない。
+         */
+        void MarkPackageVerified() noexcept
+        {
+            if (m_bValid)
+            {
+                m_bPackageVerified = true;
+            }
+        }
+
+        /** @brief 検証済みの印があれば、解析側は中身のハッシュを再計算しない。 */
+        [[nodiscard]] bool IsPackageVerified() const noexcept { return m_bPackageVerified; }
+
         [[nodiscard]] AssetBlob TryCreateSubBlob(size_t offset, size_t size) const;
 
     private:
@@ -65,6 +81,7 @@ namespace NorvesLib::Core::Asset
         size_t m_Size = 0;
         StorageKind m_StorageKind = StorageKind::Invalid;
         bool m_bValid = false;
+        bool m_bPackageVerified = false;
         Container::AnsiString m_SourcePath;
     };
 }
