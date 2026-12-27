@@ -31,6 +31,8 @@ namespace NorvesLib::Core::Component
         PROPERTY(float, MaxForce)
         PROPERTY(Math::Vector3, Gravity)
         PROPERTY(float, TeleportDistance)
+        /// PostPhysics の優先度 60 より前に持ち主が毎フレーム動く場合は true にする。
+        PROPERTY(bool, bMovesPerFrameInPostPhysics)
 
     protected:
         void OnEcsRowDetaching() override;
@@ -44,6 +46,7 @@ namespace NorvesLib::Core::Component
             Math::Vector3 FixedAcceleration;
             Math::Vector3 PreviousPosition;
             uint64_t PreviousTickSerial = 0;
+            bool bMovesPerFrameInPostPhysics = false;
         };
 
         void SetDefaults();

@@ -1,4 +1,4 @@
-﻿// 固定ステップ前後の移動量から加速度を求め、ばねで平滑にして毛の力に反映する。
+﻿// 固定ステップの前後またはフレーム全体の移動から加速度を求め、ばねで平滑にして毛の力に反映する。
 #include "Component/FurCoatComponent.h"
 
 #include "Component/SkinnedMeshComponent.h"
@@ -67,6 +67,7 @@ namespace NorvesLib::Core::Component
         getMaxForce() = defaults.MaxForce;
         getGravity() = Math::Vector3(0.0f, -9.81f, 0.0f);
         getTeleportDistance() = 3.0f;
+        bMovesPerFrameInPostPhysics = false;
         SetTickGroup(ETickGroup::PostPhysics);
         SetTickGroupMask(kFurCoatTickGroups);
         SetTickPriority(kTickPriority);
@@ -118,9 +119,11 @@ namespace NorvesLib::Core::Component
         const uint64_t tickSerial = world ? world->GetTickSerial() : 0;
         const Math::Vector3 position = owner.EvaluateWorldTransform().position;
         const float limit = TeleportDistance.Get();
-        // 更新が途中で有効になったときは、欠けた区間をまたいで移動量を測らない。
+        const bool bPerFrame = bMovesPerFrameInPostPhysics.Get();
+        // 記録が途切れたときや測り方が変わったときは、今回の位置から測り直す。
         if (m_Motion.PreviousTickSerial == 0 || m_Motion.PreviousTickSerial + 1 != tickSerial ||
-            m_PreStepTickSerial != tickSerial)
+            m_Motion.bMovesPerFrameInPostPhysics != bPerFrame ||
+            (!bPerFrame && m_PreStepTickSerial != tickSerial))
         {
             if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
                 !std::isfinite(limit) || limit < 0.0f)
@@ -128,10 +131,21 @@ namespace NorvesLib::Core::Component
                 return false;
             }
             next = {};
+            next.bMovesPerFrameInPostPhysics = bPerFrame;
             next.PreviousPosition = position;
             next.PreviousTickSerial = tickSerial;
             outAcceleration = Math::Vector3::Zero;
             return true;
+        }
+
+        next = m_Motion;
+        next.PreviousPosition = position;
+        next.PreviousTickSerial = tickSerial;
+        if (bPerFrame)
+        {
+            next.FixedAcceleration = Math::Vector3::Zero;
+            return Rendering::SampleFurCoatAcceleration(position - m_Motion.PreviousPosition, dt, limit,
+                                                         next.FrameMotion, outAcceleration);
         }
 
         // 固定ステップの回数はフレームごとに変わる。等速の移動を加速と誤認しないよう、
@@ -147,7 +161,6 @@ namespace NorvesLib::Core::Component
             fixedDisplacement = Math::Vector3::Zero;
         }
 
-        next = m_Motion;
         Math::Vector3 frameAcceleration;
         Math::Vector3 fixedAcceleration;
         if (!Rendering::SampleFurCoatAcceleration(frameDisplacement, dt, limit, next.FrameMotion, frameAcceleration) ||
@@ -163,8 +176,6 @@ namespace NorvesLib::Core::Component
         {
             next.FixedAcceleration = fixedAcceleration;
         }
-        next.PreviousPosition = position;
-        next.PreviousTickSerial = tickSerial;
         outAcceleration = frameAcceleration + next.FixedAcceleration;
         return true;
     }
