@@ -116,10 +116,8 @@ namespace NorvesLib::Core::Rendering
 
         struct MaterialTextureRequest
         {
-            // 準備済みの画像を渡したときは Path と ColorEncoding を使わない。
             Container::String Path;
             TextureColorEncoding ColorEncoding = TextureColorEncoding::Default;
-            PreparedTextureAsset Prepared;
             bool bPreferVirtualTexture = true;
             NorvesLib::Core::Delegate<bool> IsCancelled;
         };
@@ -131,13 +129,15 @@ namespace NorvesLib::Core::Rendering
             bool bOwnedVirtualTexture = false;
         };
 
-        // GameThread で呼ぶ。呼び出し中か FlushCompletedTextureLoads で 1 回通知する。
+        // GameThread で論理パスを指定する。呼び出し中か FlushCompletedTextureLoads で 1 回通知する。
+        // VT の常駐待ちが時間切れになったら、その時点の目録で全常駐の画像を読み直す。
         // 取消時は全常駐の読み直しを始めず無効なハンドルを渡す。資源の一括消去と終了時は待ちを破棄する。
         void LoadMaterialTextureAsync(MaterialTextureRequest request,
                                       NorvesLib::Core::Delegate<void, const MaterialTextureResult &> callback);
 
         // GameThread で同じ画像と世代の所有者を共有する。outOwner はハンドルを使う間保持する（空ならキャッシュが所有）。
-        // VT のミップテイルの常駐待ちは画像の取得が null になり、全常駐へ戻ってもハンドルの番号は変わらない。
+        // VT の常駐待ちは画像の取得が null になる。時間切れならハンドルの番号を保って全常駐へ切り替える。
+        // 待つ間に世代が替わった場合は、準備済みの画像をキャッシュに入れず、固定ハンドルの登録が所有する。
         bool CreateMaterialTexture(const PreparedTextureAsset &prepared, TextureHandle &outHandle,
                                    Container::TSharedPtr<const void> &outOwner, const char *role, uint32_t requestId);
 
@@ -222,6 +222,7 @@ namespace NorvesLib::Core::Rendering
         // ミップテイルは次の UpdateVirtualTextureStreaming で結ぶので、IsVirtualTextureReady が true になるまで
         // 材質でサンプルしてはいけない。sparse に対応しないデバイス・v0.2 でないテクスチャ・マニフェストに無いパスは
         // 無効なハンドルを返す。フィードバックを有効にできないときも、VT を解放して無効なハンドルを返す。
+        // 作成中の例外では登録を解く。装置を喪失した場合は例外を投げ直す。
         // pOutVirtualTextureIndex には VT の表の添字（フィードバックの要求が指す番号）を返す。
         // colorEncoding が Srgb なら、クック済みの sRGB を sRGB の形式のまま作る。
         TextureHandle CreateVirtualTexture(const Container::String &path, uint32_t *pOutVirtualTextureIndex = nullptr,
@@ -267,7 +268,8 @@ namespace NorvesLib::Core::Rendering
 
         explicit TextureResources(RenderResources *pOwner);
 
-        TextureHandle SelectMaterialVirtualTexture(const MaterialTextureRequest &request, bool bTailTimedOut = false);
+        TextureHandle SelectMaterialVirtualTexture(const Container::String &path, TextureColorEncoding colorEncoding,
+                                                   const char *preparedLogicalPath = nullptr, bool bTailTimedOut = false);
         void ReleaseTextureStorage(TextureHandle handle);
 
         RenderResources *m_pOwner = nullptr;

@@ -449,31 +449,15 @@ namespace NorvesLib::Core::Rendering
         return m_TextureAssetResolver && m_TextureAssetResolver->IsGenerationCurrent(prepared.Generation);
     }
 
-    TextureHandle TextureAssetRuntime::FinalizePreparedTextureAsset(
+    TextureHandle TextureAssetRuntime::UploadPreparedTextureUncached(
         const PreparedTextureAsset &prepared,
         const char *role,
         uint32_t requestId)
     {
         const char *profileRole = NormalizeProfileRole(role, "main_render");
-        if (prepared.Status != PreparedTextureAssetStatus::CookedReady || !prepared.Payload || !IsBound())
+        if (!prepared.HasCookedPayload() || !IsBound())
         {
             return TextureHandle::Invalid();
-        }
-
-        {
-            Thread::ScopedLock assetLock(m_TextureAssetMutex);
-            if (!GetTextureAssetResolverLocked().IsGenerationCurrent(prepared.Generation))
-            {
-                return TextureHandle::Invalid();
-            }
-
-            const TextureHandle cachedHandle = m_TextureHandleCache
-                                                   ? m_TextureHandleCache->Find(prepared.CacheKey)
-                                                   : TextureHandle::Invalid();
-            if (cachedHandle.IsValid())
-            {
-                return cachedHandle;
-            }
         }
 
         auto payload = prepared.Payload;
@@ -507,12 +491,37 @@ namespace NorvesLib::Core::Rendering
             return TextureHandle::Invalid();
         }
 
-        if (!IsPreparedTextureAssetCurrent(prepared))
+        return RegisterUploadedTexture(std::move(uploadResult.Texture), uploadResult.CreateInfo);
+    }
+
+    TextureHandle TextureAssetRuntime::FinalizePreparedTextureAsset(
+        const PreparedTextureAsset &prepared,
+        const char *role,
+        uint32_t requestId)
+    {
+        const char *profileRole = NormalizeProfileRole(role, "main_render");
+        if (!prepared.HasCookedPayload() || !IsBound())
         {
             return TextureHandle::Invalid();
         }
 
-        TextureHandle handle = RegisterUploadedTexture(std::move(uploadResult.Texture), uploadResult.CreateInfo);
+        {
+            Thread::ScopedLock assetLock(m_TextureAssetMutex);
+            if (!GetTextureAssetResolverLocked().IsGenerationCurrent(prepared.Generation))
+            {
+                return TextureHandle::Invalid();
+            }
+
+            const TextureHandle cachedHandle = m_TextureHandleCache
+                                                   ? m_TextureHandleCache->Find(prepared.CacheKey)
+                                                   : TextureHandle::Invalid();
+            if (cachedHandle.IsValid())
+            {
+                return cachedHandle;
+            }
+        }
+
+        const TextureHandle handle = UploadPreparedTextureUncached(prepared, profileRole, requestId);
         if (!handle.IsValid())
         {
             return TextureHandle::Invalid();
