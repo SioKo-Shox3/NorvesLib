@@ -20306,8 +20306,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 採った判断: ワーカーへ渡すのはメインスレッドから開いたときだけ。描画や通信の専用スレッドから開いたときは、そのスレッドで計算する。ジョブシステムに「今のスレッドはワーカーか」を聞く口が無く、足すとこの項目の `paths:` の外の変更になるため。
   - Release の道具（`AssetCook` の問い合わせなど）が `AssetSystem` 経由で読むときも、中身のハッシュは確かめない。壊れたパックはクックの時の全検証で見つける前提。
-  - 要起票: リグを骨格・メッシュ・クリップに分けた形式の読み込み（`RigSplitAssetLoader.cpp`）は、`AssetSystem` が検証した後に `RigSplitWire.cpp:189` で中身をもう一度ハッシュする。解析が Blob でなくバイト列だけを受け取るので印が届かない。直すには `Library/Core/Private/Resource` の変更が要る。
+  - 起票済み（G12-GR111-PACKAGE-READ-P1）: リグを骨格・メッシュ・クリップに分けた形式の読み込み（`RigSplitAssetLoader.cpp`）は、`AssetSystem` が検証した後に `RigSplitWire.cpp:189` で中身をもう一度ハッシュする。解析が Blob でなくバイト列だけを受け取るので印が届かない。直すには `Library/Core/Private/Resource` の変更が要る。
 
-- G12-GR111-PACKAGE-READ 要起票: パック内の分割リグ資産を `LoadRigSplitForWorker`（`Library/Core/Private/Resource/RigSplitAssetLoader.cpp`）から `AssetSystem::ResolveAsset` 経由で読み込むと、解析側がバイト列スパンしか受け取らないため `AssetBlob::IsPackageVerified()` が伝わらず `Library/Core/Private/Asset/RigSplitWire.cpp:189` で `RigBytesHash` によるペイロードの再ハッシュが毎回走る（Release でも 0 回にならない）。
+- G12-GR111-PACKAGE-READ 起票済み（G12-GR111-PACKAGE-READ-P1）: パック内の分割リグ資産を `LoadRigSplitForWorker`（`Library/Core/Private/Resource/RigSplitAssetLoader.cpp`）から `AssetSystem::ResolveAsset` 経由で読み込むと、解析側がバイト列スパンしか受け取らないため `AssetBlob::IsPackageVerified()` が伝わらず `Library/Core/Private/Asset/RigSplitWire.cpp:189` で `RigBytesHash` によるペイロードの再ハッシュが毎回走る（Release でも 0 回にならない）。
 - U11 地形に埋め込んだテクスチャの中身の検証を、単独のファイルで元どおりに行う: 着地(直し 0 回)
 - U12 位置だけを返す解決でも検証の方針に従い、ハッシュを呼び出したスレッドで計算する: 着地(直し 0 回)
+- 反復 3（評価の 2 回目の差し戻しと、判断役の判断に沿った直し）:
+  - 単独の地形ファイル: 地形に埋め込んだテクスチャ（NVTEX）の中身のハッシュを、元どおり確かめる。検証を省くかどうかは Blob の「検証済み」の印だけで決まり、使い手の無くなった `ParseCookedTexture` の `verifyMode` の引数は消した。
+  - 位置だけを返す `AssetSystem::TryResolveCookedRange`（仮想テクスチャが使う）: 検証の方針に従うようにした。Release の既定（None）は中身を読まない。開発構成の既定（IndexOnly）は未検証のエントリの初回だけ、Full は毎回、中身を読んで検証し、壊れていれば失敗を返す。検証済みの印は `OpenCookedEntry` と共有する。
+  - ハッシュは、読み込みを呼んだスレッドで計算する。反復 2 で足した、メインスレッドからワーカーへ渡して最大 100 ms 待つ処理は消した（反復 2 の「指摘 2」と、その Notes の「ワーカーへ渡すのはメインスレッドから開いたときだけ」は、今は当てはまらない）。
+- Done: 完了条件 (1)〜(8) を実装した。Debug の Game・AssetCook・ImpostorBaker と Release の Game のビルドが通った。
+- 証拠（`.harness/runs/20261227-131602/`。コミット ce836f5b7 のソース）:
+  - `verify3-debug-G12-GR111-PACKAGE-READ.txt`: verify の 1 行目。exit=0、エラー・警告 0。`AssetCook.exe`・`ImpostorBaker.exe`・`Game.exe` のリンクの行がある。
+  - `verify3-release-G12-GR111-PACKAGE-READ.txt`: verify の 2 行目。exit=0、エラー・警告 0。`Game.exe` のリンクの行がある。
+  - 統合ブランチとの差の 2 通りの numstat は一致。分割リグのファイルと `CookedMeshPageSource.cpp` は変えていない。
+- 回していないもの: 試験、撮影・計測（回さない決まり）。壊れた中身を見つける動きと、2 回目に読み直さないことは、コードを読んで確かめただけで、動かしてはいない。
+- Next: ランナーの評価。続きは G12-GR111-PACKAGE-READ-P1（分割リグのハッシュの重複）と G12-GR111-MANIFEST-INDEX。人が見るときの見どころ: Rendering3DTest と、クック済みのテクスチャ・仮想テクスチャ・地形を使うシーンで、テクスチャの欠けや色の変化が無いこと。
+- Notes:
+  - 開発構成で同期の読み込みをすると、初めて開くエントリのハッシュは呼び出したスレッド（メインスレッドを含む）で計算される。仮想テクスチャを初めて開くときは、検証のためにエントリ全体を 1 回読む。
+  - 開発構成で、未検証の同じエントリを複数のスレッドが同時に初めて開くと、読み込みは重なることがある。先に終わった検証が成功していれば、ハッシュは計算し直さない。
