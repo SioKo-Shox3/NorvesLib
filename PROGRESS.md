@@ -20480,3 +20480,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
 - Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
 - Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
