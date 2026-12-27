@@ -373,6 +373,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
+    Private/Rendering/GrassPathTracingCards.h
+    Private/Rendering/GrassPathTracingCards.cpp
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
