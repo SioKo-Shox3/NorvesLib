@@ -9443,7 +9443,7 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G17-GR81-COOK-ENTRY: 取り込み設定の collision 節で、静的と骨格つきの cook が衝突形状を当てはめて collision の資産を出し、マニフェストで引けるようにする
-- status: done
+- status: doing
 - after: G17-GR81-FIT-CORE, G17-GR80-SIMPLIFY, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR81
 - needs-gr: GR82, GR96
