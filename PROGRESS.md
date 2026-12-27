@@ -21088,3 +21088,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
 - Next: ランナーの評価。
 - Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。
+
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-201415 の反復 1、完了）
+- Done: 判断役の決定（確かめをビルド 1 行にする・衝突形状は隣の別のパッケージに書く）に沿って、統合ブランチを取り込み、新しい verify を通した。実装は足していない。
+  - 取り込みで衝突したのは `PROGRESS.md` の末尾の追記どうしだけで、両方を残した。`AssetCookWorkflow.md` と `Library/Core/CMakeLists.txt` は、両方のブランチの変更が残っていることを差分で確かめた。行末の書き換えは無い。
+  - 統合ブランチで入った `settings.skin.influences`（頂点の影響を 4 本に減らす設定）は、骨格つきの衝突形状の `source_hash` に入る（`RigSplitCook.cpp` を読んで確認）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-1.txt`、コードは 734d99430）。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt` と `…-U7-verify.txt`。この実行枠に残っている）。取り込みの後には焼き直していない。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes: 採った判断・既知の限界・要起票は、上の run 20261227-185709 の節に書いたとおり。人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
