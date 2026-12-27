@@ -20471,3 +20471,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
 - U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
 - U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
+- U9 符号化の契約と工程を VideoPipeline.md に書き、タスクの確かめを回す: 着地(直し 0 回)
