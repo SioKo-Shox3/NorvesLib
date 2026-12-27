@@ -183,7 +183,7 @@ namespace NorvesLib::Modules::Audio::Private
                 const uint64_t totalFrames = stream->GetFrameCount();
                 const AudioPcmFormat& format = stream->GetFormat();
                 // ストリームはチャンク単位で提出するので、PCM のサイズ上限はチャンク 1 本分で検査する。
-                if (!IsPlayableVoiceDesc(totalFrames, static_cast<uint64_t>(kAudioStreamChunkFrames) * format.BlockAlignment, desc))
+                if (!IsPlayableVoiceDesc(totalFrames, GetStreamChunkBytes(format), desc))
                 {
                     return AudioResult::InvalidState;
                 }

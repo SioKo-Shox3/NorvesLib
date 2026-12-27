@@ -4,6 +4,7 @@
 #include "Audio/AudioClipLoader.h"
 #include "Audio/AudioDomain.h"
 #include "Audio/AudioMixerDomain.h"
+#include "Audio/AudioStreamResource.h"
 #include "Asset/AssetSystem.h"
 #include "Logging/LogMacros.h"
 
@@ -26,7 +27,7 @@ namespace NorvesLib::Modules::Audio::Private
 
         // バンクの bus、cook 済みクリップのカテゴリの順に送り先を決め、どちらもなければ Se を使う。
         // 定義の category は送り先の判定に使わない。
-        AudioBusId ResolveOutputBus(const SoundDefinition& definition, const AudioClipResource& clip)
+        AudioBusId ResolveOutputBus(const SoundDefinition& definition, const SoundClip& clip)
         {
             if (definition.bHasBus)
             {
@@ -177,14 +178,9 @@ namespace NorvesLib::Modules::Audio::Private
             outReport.Diagnostics.push_back(std::move(diagnostic));
             return AudioResult::InvalidState;
         }
-        const SoundBankClipResolver resolveClip([&assets](const Core::Container::String& path)
+        const SoundBankClipResolver resolveClip([&assets](const Core::Container::String& path, SoundClip& outClip)
         {
-            Core::Container::TSharedPtr<AudioClipResource> clip;
-            if (LoadAudioClip(assets, Core::Container::AnsiStringView(path.data(), path.size()), clip) != AudioClipLoadResult::Success)
-            {
-                return Core::Container::TSharedPtr<AudioClipResource>{};
-            }
-            return clip;
+            return LoadAudioClip(assets, Core::Container::AnsiStringView(path.data(), path.size()), outClip);
         });
         // raw のエントリは入力そのもので、パッケージの見出しは解決時に除かれている。
         return LoadBankFromText(bankLogicalPath, resolved.Blob.GetSpan(), resolveClip, outReport);
@@ -283,6 +279,13 @@ namespace NorvesLib::Modules::Audio::Private
             definition.DedupeRadius < 0.0f || definition.Clips.size() > INT32_MAX)
         {
             return AudioResult::Rejected;
+        }
+        for (const SoundClip& clip : definition.Clips)
+        {
+            if (clip.IsStream() != definition.bStream)
+            {
+                return AudioResult::Rejected;
+            }
         }
         const SoundId id = definition.Id;
         m_Definitions.emplace(id, std::move(definition));
@@ -511,7 +514,7 @@ namespace NorvesLib::Modules::Audio::Private
         state.RecentPlayCount = std::min(state.RecentPlayCount + 1, DefinitionState::RecentPlayCapacity);
     }
 
-    Core::Container::TSharedPtr<AudioClipResource> SoundSystem::SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex)
+    SoundClip SoundSystem::SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex)
     {
         DefinitionState& state = m_DefinitionStates.at(definition.Id);
         const uint32_t count = static_cast<uint32_t>(definition.Clips.size());
@@ -630,19 +633,33 @@ namespace NorvesLib::Modules::Audio::Private
         {
             instance.MaxFrequencyRatio = std::exp2(instance.VoiceDesc.MaxPitchSemitones / 12.0f);
         }
-        if (instance.bSpatial || bStartDormant)
+        // 休眠で始める場合も、ほかのボイスを奪う場合も、先に再生できるか確かめる。
+        instance.Clip = SelectClip(definition, forcedClipIndex);
+        if (!instance.Clip.IsValid())
         {
-            // 3D 音源は奪取の前に、休眠で始める音源は物理ボイスの作成を待たずに検査する。
-            instance.Clip = SelectClip(definition, forcedClipIndex);
-            if (!instance.Clip || !instance.Clip->IsValid() ||
-                !IsPlayableVoiceDesc(instance.Clip->GetFrameCount(), instance.Clip->GetPcmBlob().GetSize(), instance.VoiceDesc))
-            {
-                return AudioResult::InvalidState;
-            }
-            if (instance.bSpatial && instance.Clip->GetFormat().ChannelCount == 2)
-            {
-                return AudioResult::Rejected;
-            }
+            return AudioResult::InvalidState;
+        }
+        instance.VoiceDesc.OutputBus = outputBusOverride != nullptr ? *outputBusOverride : ResolveOutputBus(definition, instance.Clip);
+        instance.Format = instance.Clip.GetFormat();
+        instance.FrameCount = instance.Clip.GetFrameCount();
+        uint64_t pcmBytes;
+        if (instance.Clip.IsStream())
+        {
+            instance.StreamAudio = instance.Clip.GetStream()->GetCookedAudio();
+            pcmBytes = GetStreamChunkBytes(instance.Format);
+        }
+        else
+        {
+            instance.PcmBlob = instance.Clip.GetPayloadBlob();
+            pcmBytes = instance.PcmBlob.GetSize();
+        }
+        if (!IsPlayableVoiceDesc(instance.FrameCount, pcmBytes, instance.VoiceDesc))
+        {
+            return AudioResult::InvalidState;
+        }
+        if (instance.bSpatial && instance.Format.ChannelCount == 2)
+        {
+            return AudioResult::Rejected;
         }
         instance.FadeSeconds = ResolveFadeSeconds(params.FadeIn, definition.FadeInMs, false);
         instance.Gain = instance.FadeSeconds > 0.0f ? 0.0f : 1.0f;
@@ -661,17 +678,6 @@ namespace NorvesLib::Modules::Audio::Private
             }
         }
 
-        if (!instance.Clip)
-        {
-            instance.Clip = SelectClip(definition, forcedClipIndex);
-        }
-        if (instance.Clip)
-        {
-            instance.VoiceDesc.OutputBus = outputBusOverride != nullptr ? *outputBusOverride : ResolveOutputBus(definition, *instance.Clip);
-            instance.PcmBlob = instance.Clip->GetPcmBlob();
-            instance.Format = instance.Clip->GetFormat();
-            instance.FrameCount = instance.Clip->GetFrameCount();
-        }
         if (!instance.bVirtual)
         {
             const AudioResult result = StartInstanceVoice(instance, 0);
@@ -701,7 +707,9 @@ namespace NorvesLib::Modules::Audio::Private
         AudioVoiceDesc desc = instance.VoiceDesc;
         desc.StartFrame = startFrame;
         const float volume = GetVoiceVolume(instance);
-        AudioResult result = m_Service.CreateVoice(instance.Clip, desc, instance.Voice);
+        AudioResult result = instance.Clip.IsStream()
+            ? m_Service.CreateStreamVoice(instance.Clip.GetStream(), desc, instance.Voice)
+            : m_Service.CreateVoice(instance.Clip.GetPcmClip(), desc, instance.Voice);
         if (result == AudioResult::Success)
         {
             result = m_Service.SetVoiceVolume(instance.Voice, volume);
@@ -816,9 +824,11 @@ namespace NorvesLib::Modules::Audio::Private
                 }
             }
         }
-        if (!instance.Clip || !instance.Clip->IsValid() || instance.Clip->GetFrameCount() != instance.FrameCount)
+        if (!instance.Clip.IsValid() || instance.Clip.GetFrameCount() != instance.FrameCount)
         {
-            instance.Clip = Core::Container::MakeShared<AudioClipResource>(instance.PcmBlob, instance.Format, instance.FrameCount);
+            instance.Clip = instance.Clip.IsStream()
+                ? SoundClip(Core::Container::MakeShared<AudioStreamResource>(instance.StreamAudio))
+                : SoundClip(Core::Container::MakeShared<AudioClipResource>(instance.PcmBlob, instance.Format, instance.FrameCount));
         }
         if (StartInstanceVoice(instance, GetResumeFrame(instance)) == AudioResult::Success)
         {

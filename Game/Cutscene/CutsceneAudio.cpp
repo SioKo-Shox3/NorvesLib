@@ -1,5 +1,5 @@
 ﻿// カットシーンの再生ごとに音の所有キーを割り当て、終了理由に応じて音を放すか止める。
-// 開発ビルドでは requires.audio の資産と、再生を試みる音声キューの定義から長い音声を検出する。
+// 開発ビルドでは requires.audio の資産と、再生を試みる音声キューの定義から長い PCM16 音声を検出する。
 #include "CutsceneAudio.h"
 
 #include "Core/Public/Logging/LogMacros.h"
@@ -13,7 +13,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #if defined(NORVES_GAME_AUDIO)
-#include "Audio/AudioClipResource.h"
+#include "Audio/SoundClip.h"
 #include <algorithm>
 #endif
 #include "Core/Public/Asset/AssetSystem.h"
@@ -46,15 +46,15 @@ namespace Game::Cutscene
                 return 0.0;
             }
 
-            // クック済み音声と WAV のどちらも、バンクが読み込んだクリップから長さを求める。
+            // バンクが全体をメモリに読み込む PCM16 のクリップだけを調べる。
             double longestSeconds = 0.0;
             for (const auto& clip : definition->Clips)
             {
-                if (!clip || clip->GetFormat().SampleRate == 0)
+                if (clip.IsStream() || !clip.IsValid() || clip.GetFormat().SampleRate == 0)
                 {
                     continue;
                 }
-                const double seconds = static_cast<double>(clip->GetFrameCount()) / clip->GetFormat().SampleRate;
+                const double seconds = static_cast<double>(clip.GetFrameCount()) / clip.GetFormat().SampleRate;
                 longestSeconds = (std::max)(longestSeconds, seconds);
             }
             return longestSeconds;
@@ -91,7 +91,7 @@ namespace Game::Cutscene
             if (longestSeconds > CutsceneAudioFullReadLimitSeconds && m_WarnedSounds.emplace(soundId).second)
             {
                 NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=audio_long sound=%s seconds=%.1f limit=%.1f "
-                                   "ストリーミングに対応するまでは PCM16 の音声をすべて読み込むため、長い音声は避けてください。",
+                                   "PCM16 の音声はすべてメモリに読み込みます。長い音声は Vorbis で cook するとストリーム再生できます。",
                                    soundId.ToString().c_str(), longestSeconds, CutsceneAudioFullReadLimitSeconds);
             }
 #endif
@@ -177,7 +177,7 @@ namespace Game::Cutscene
                 continue;
             }
             const auto parsed = Asset::ParseCookedAudio(result.Blob);
-            if (!parsed.Succeeded() || parsed.Audio.SampleRate == 0)
+            if (!parsed.Succeeded() || parsed.Audio.Codec != Asset::CookedAudioCodec::Pcm16 || parsed.Audio.SampleRate == 0)
             {
                 continue;
             }
@@ -186,7 +186,7 @@ namespace Game::Cutscene
             if (seconds > CutsceneAudioFullReadLimitSeconds)
             {
                 NORVES_LOG_WARNING("Cutscene", "CUTSCENE_HOST stage=audio_long asset=%s seconds=%.1f limit=%.1f "
-                                   "ストリーミングに対応するまでは PCM16 の音声をすべて読み込むため、長い音声は避けてください。",
+                                   "PCM16 の音声はすべてメモリに読み込みます。長い音声は Vorbis で cook するとストリーム再生できます。",
                                    id.c_str(), seconds, CutsceneAudioFullReadLimitSeconds);
             }
         }

@@ -26,7 +26,8 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 | `IAudioService` | voice の生成・再生・停止・破棄、世代付きハンドル、PCM の保持とイベントを管理し、ストリームの voice の補充を行う。 |
 | `ISoundSystem` / `SoundSystem` | 音の定義とバンク、フェード、同時発音の制限と奪取、cooldown・dedupe、持ち主のキーを扱う。 |
 | `SoundBank` | JSON のバンクを解析し、音の定義とクリップの参照を検証する。 |
-| `AudioClipLoader` | 解決された cook 済みの nvaud を読み、cook 資産を使わない解決が成功した場合はばらの PCM16 WAV を読む。 |
+| `SoundClip` | 音の定義と再生中のインスタンスが使うクリップ。PCM とストリームのどちらか一方の資源を共有する。 |
+| `AudioClipLoader` | `ParseCookedAudio` が返す `Codec` に従い、NVAUD v0・v1 の PCM16 は `AudioClipResource`、v1 の Vorbis は `AudioStreamResource` として読み込む。 |
 | `AudioStreamResource` | NVAUD v1 の Vorbis ペイロードを圧縮のまま保持し、voice ごとに独立したデコーダを作る。 |
 | `NullAudioBackend` | 音を出さずに voice を扱う。PCM はワンショットの開始時とループの停止時に終端を通知する。ストリームは開始後、一時停止していない間だけ、`GetVoiceQueuedBufferCount` の問い合わせごとに提出済みのチャンクを 1 本消費する。自然終了の `Drained` は終端の印が付いたチャンクを消費したときだけ通知する。 |
 | `AudioComponent` | Entity に属する音の再生と持ち主の寿命を結び付ける。 |
@@ -34,8 +35,23 @@ IAudioBackend → XAudio2Backend または NullAudioBackend
 | `NorvesAudioBackend_XAudio2` | XAudio2 を使って voice を実出力するプラットフォーム側のアダプタ。 |
 | `NorvesModule_Audio` | XAudio2 バックエンドとドメインをつなぎ、音声モジュールを登録する。 |
 
-ばらの WAV を正常に読んだときは `AUDIO_COOKED_MISSING` を出す。
-PCM16 の対応形式は 44.1 / 48 kHz、モノラル / ステレオ。
+## バンクのクリップと再生方式
+
+バンクの各定義は `clips` に音声のパスを並べる。cook 済みの音声がなく、ばらのファイルが見つかった場合は PCM16 の WAV だけを読み、成功すると `AUDIO_COOKED_MISSING` を出す。
+ばらの `.ogg` は読み込めない。Vorbis で再生するには `.ogg` を NVAUD v1 に cook しておく。どちらの方式も 44.1 kHz と 48 kHz のモノラルとステレオに対応する。
+
+定義ごとに `stream` を真偽値で指定できる。省略すると先頭のクリップから再生方式を決める。Vorbis なら `true`、PCM16 なら `false` になる。定義内のクリップはすべて同じ方式で再生できる必要がある。
+
+| 拒否する条件 | 診断の理由 | `Detail` |
+|---|---|---|
+| `stream` が真偽値ではない | `InvalidValue` | `stream` |
+| `stream` が `true` で PCM16 を含む、`false` で Vorbis を含む、または省略時に両方を含む | `StreamMismatch` | 食い違いの内容と該当するクリップのパス |
+| NVAUD のコーデックが未対応 | `UnsupportedCodec` | クリップのパス |
+| `spatial` が `3d` でステレオを含む | `SpatialStereoClip` | クリップのパス |
+
+バンクは該当する定義だけを拒否し、ほかの定義を読み続ける。コードから直接 `RegisterDefinition` を呼ぶ場合も、`bStream` と `IsStream()` が一致しないクリップがあれば `Rejected` を返す。
+
+`SoundSystem` は PCM とストリームを同じ `Instance` で管理する。フェード、優先度、奪取、バスの選択、休眠、3D の処理、持ち主ごとの停止は共通である。
 
 ## Game の既定の組み立て
 
@@ -278,10 +294,11 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 ### 休眠(virtual voice)
 
-1 voice に渡せる PCM は 2 GiB（`kAudioMaxVoicePcmBytes`、XAudio2 の単一バッファの上限）までとする。上限を超えると `IsPlayableVoiceDesc` の検査により開始時の距離にかかわらず `InvalidState` を返し、休眠のハンドルも発行しない。
+1 回に送る PCM の上限は 2 GiB（`kAudioMaxVoicePcmBytes`、XAudio2 の単一バッファの上限）である。`IsPlayableVoiceDesc` は PCM16 ではクリップ全体、ストリームでは復号した 1 チャンク分のバイト数を調べる。上限を超えると開始時の距離にかかわらず `InvalidState` を返し、休眠のハンドルも発行しない。
 開始時の距離が `MaxDistance` × 1.05 を超える 3D の要求は、足音が使う `PlayAtClip` ではインスタンスとハンドルを作らずに `Rejected` で断り、ほかの再生の口では距離による休眠からの開始を許す。
-休眠中も論理インスタンスと `SoundInstanceHandle` は有効である。`SoundSystem::Instance` は定義から写した値、選んだ clip（`TSharedPtr<AudioClipResource> Clip`）、音量・ピッチ・位置を保持する。物理の voice は手放し、`Voice` は無効の値になる。
-再生開始時に PCM の所有権を共有し、形式とフレーム数を控える。元の clip が `Unload()` された後も、この控えで再生位置を進め、復帰時には同じ PCM から clip を作り直す。
+休眠中も論理インスタンスと `SoundInstanceHandle` は有効である。`SoundSystem::Instance` は定義から写した値、選んだ `SoundClip`、音量・ピッチ・位置を保持する。物理の voice は手放し、`Voice` は無効の値になる。
+
+再生開始時に形式とフレーム数を控える。PCM16 では PCM 本体を共有し、ストリームでは `CookedAudioData` をコピーして圧縮したバイト列を共有する。再生中や休眠中に元の資源が `Unload()` されても、控えた形式とフレーム数から再生位置を計算できる。復帰時には共有している PCM から `AudioClipResource` を、または `CookedAudioData` の写しから `AudioStreamResource` を作り直す。
 
 | `SoundSystem::Instance` の欄 | 意味と更新条件 |
 |---|---|
@@ -301,7 +318,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 復帰には、物理の voice の数（`ActiveInstanceCount − VirtualVoiceCount`）が `MaxConcurrentVoices` 未満で、同じ定義の物理の voice の数も `MaxInstances` 未満であることを要する。`MaxInstances` が 0、または定義が登録解除済みなら定義ごとの制限はない。休眠中のインスタンスはどちらの上限にも数えず、定義の `StopOldest` と優先度による奪取の対象からも外す。復帰のためにほかの voice は奪わず、空きがなければ休眠のまま次の `Update` で再び試す。
 
-`StartInstanceVoice(instance, 再開の位置)` は、位置を渡して物理の voice を作り直す口である。再開の位置は `floor(PlayFrame)` をループなら `LoopEnd` の手前、ワンショットなら clip の末尾の手前に収めたフレームとする。これを `AudioVoiceDesc::StartFrame` に指定して voice を作り、現在の音量と、3D では左右の利得と周波数比、2D ではピッチを送って再生を開始する。失敗時は休眠を保ち、次の `Update` で再び試す。`SoundSystem` はバンクから読み込んだクリップを `IAudioService::CreateVoice` に渡す。
+`StartInstanceVoice` は再開位置を `AudioVoiceDesc::StartFrame` に指定し、PCM16 なら `CreateVoice`、Vorbis なら `CreateStreamVoice` で物理の voice を作り直す。再開位置は `floor(PlayFrame)` をループなら `LoopEnd` の手前、ワンショットならクリップの末尾の手前に収めたフレームとする。現在の音量と、3D では左右の利得と周波数比、2D ではピッチを送って再生を開始する。失敗時は休眠を保ち、次の `Update` で再び試す。
 
 | `AudioDiagnostics` の欄 | 型 | 数え方 |
 |---|---|---|
@@ -329,7 +346,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 **ループ。** フィーダーは区間の終端を含めずに復号し、終端で `LoopBeginFrame` にシークして同じチャンクの残りを埋める。`LoopLengthFrames` が 0 なら音源の末尾を終端とする。区間長が 4096 の倍数でなくても、終端直前と先頭のフレームは隙間なく並ぶ。
 
-**再生位置の指定。** `IAudioService::CreateStreamVoice` に再開位置を `desc.StartFrame` で渡すと、新しいデコーダがそのフレームから復号する。`SoundSystem` のバンク再生と休眠からの復帰には `CreateVoice` を使う。
+**再生位置の指定。** `SoundSystem` はバンクの Vorbis を鳴らすときも、休眠から復帰するときも `IAudioService::CreateStreamVoice` を呼ぶ。`desc.StartFrame` には初回は 0、復帰時は休眠中も進めていた再生位置を渡す。サービスが新しいデコーダをそのフレームまでシークして復号を始める。
 
 **寿命。** `ActiveVoiceRecord` は `DestroyVoice`・`AbortVoice`・`Shutdown` で voice を回収するまで、資源の参照、圧縮ペイロードを含む `AssetBlob` の写し、フィーダーを保持する。写しは圧縮バイト列を複製せずに所有権を共有するため、再生中に資源が `Unload` されてもデコーダはバイト列を読める。解放時にはフィーダーを先に、写しと資源の参照を後に手放す。常駐量の式と聴感の確認項目は [GR74 ストリームの voice の受入れ記録](../AudioValidation/GR74Acceptance.md)を参照。
 
@@ -349,7 +366,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 1. アニメーションの接地の印 `Foot.<脚>.Down`、または `FootfallPhaseAccumulator` が返した足の番号をもとに、呼び出し側が `FootfallEvent` を組み立てる。`SubmitFootfall` は有効な定義を使い、その場で接地を解決する。
 2. `SetSurfaceQuery` で借りた `ISurfaceQuery` の `Query(event.Position)` で足元を調べる。供給がなければ地表名は `default`、`Wetness` と `PuddleDepth` は 0 とする。空の地表名も `default` とする。
 3. `footstep.<歩様>.<地表>` の地表名を、照会で得た名前、`SetSurfaceFallback` で登録した `IFootstepSurfaceFallback` が返す名前、`default` の順に試す。代わりの名前からは空の名前、重複、`default` を除き、先頭から最大 8 件を使う。指定の歩様で見つからなければ、歩様を `default` にして同じ順で探す。最初に見つかった項目を使う。`silent: true` は明示の無音である。最後まで見つからなければ鳴らさず、最初のキーを `LastUnresolvedKey` に記録して `Rejected` を返す。登録と検索には同じ FNV-1a ハッシュ関数を使い、キーの長さに制限はない。
-4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。同じ資源を指すクリップ、または形式・フレーム数・PCM の内容がすべて等しいクリップは一つの候補にまとめる。
+4. 各項目の `dry` と `wet`、水しぶきの `splash` の層ごとに、有効なクリップを `(SoundId, クリップの添字)` の組で集める。定義を引けない音と、有効なステレオクリップを一つでも含む音は丸ごと外し、`FOOTSTEP_SOUND_EXCLUDED` で警告する。無効なクリップは飛ばす。再生方式、復号後の形式、フレーム数、ヘッダを除いた音声データがすべて等しいクリップは一つの候補にまとめる。Vorbis は圧縮したまま比べる。PCM が同じで `GainDb` だけが異なるクリップも同じ音として扱う。
 5. `Intensity` を [0, 1] に収め、曲線から音量と半音単位のピッチを求める。濡れに応じて乾いた層から濡れた層へ等パワーで移り、補間係数 t が 1 なら乾いた層、0 なら濡れた層の利得は 0 になる。濡れた層がなければ乾いた層の利得は 1 である。水しぶきは水深に応じて重ね、水深が `begin_depth` 以下なら利得は 0 である。音を指定した層で利得と音量がともに正なら再生の対象となる。候補が空なら、その層を鳴らさずに `PlayFailedCount` を増やす。
 6. `no_repeat` が true なら層ごとの袋の読み位置にある候補を取り出し、false なら毎回独立に一様に選ぶ。選んだクリップを `SoundSystem::PlayAtClip` で指定し、`World3D` で接地時の足のワールド位置に鳴らす。`Volume` は音量 × 層の利得、`PitchSemitones` は曲線で求めた値とする。
 7. 袋の読み位置は取り出した時点で保ち、再生に成功したときだけ直前の候補を更新して一つ進める。クールダウン、重複の抑止、発音数の上限などで失敗した層は `PlayFailedCount` に数え、その接地では別の候補を試さずに見送る。聞こえる距離の外で休眠から始まるために `PlayAtClip` が `Rejected` で断った層も同様に扱う。同じ読み位置で失敗が `kRefusalLimit`（3）回続くと、読み位置を保ったまま候補を入れ替える。交換先からは直前に鳴った候補を除き、同じ読み位置でまだ試していない候補を優先する。まずその巡の残りを探し、なければ読み位置より前を探す。直前以外の候補を全部試したら、今拒否された候補の印だけを残し、同じ順でもう一巡する。再生に成功したときと候補を作り直したときは、すべての印を消す。交換先がなければ同じ候補を次の接地で試す。候補が二つ以上なら、袋を混ぜ直すときも先頭を直前に鳴った候補と異なるものにする。
@@ -362,7 +379,7 @@ XAudio2 は出力サンプルレートを fs として、遮断周波数 f を f
 
 `SoundSystem` は `RegisterDefinition` で登録したとき、`UnregisterDefinition` で登録を外したとき、`Shutdown` で定義を消去したときに、`GetDefinitionVersion` が返す版を増やす。`LoadBank`・`UnloadBank` による登録・解除もこの版に反映される。足音は `Update` と各接地の再生前に版を比べ、変わっていれば全層の候補と袋を作り直す。`SetSoundSystem` で結び直した後も、次の更新または再生前に作り直す。
 
-各層は直前に再生に成功したクリップの PCM・形式・フレーム数の写しを持ち、候補を作り直すときにその中身を候補のクリップと比べる。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem`、地表の照会先、代わりの名前の登録を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
+各層は直前に再生したクリップの再生方式・形式・フレーム数を控え、音声データを共有する。候補を作り直すときはこの控えと各候補を照合する。元のクリップが `Unload` された後に同じ中身のクリップが登録し直されても、直前に鳴ったものとみなす。足音の定義を切り替えるときは、同じキーの項目の `dry` と `wet` がそれぞれの写しを引き継ぎ、水しぶきの写しは共通の `splash` が引き継ぐ。`no_repeat` が true で異なる候補が二つ以上あれば、候補や袋を作り直した後の最初の再生でも、そのクリップが続かない。音声モジュールの `Shutdown` は `FootstepSystemImpl::Shutdown` を呼び、`SoundSystem`、地表の照会先、代わりの名前の登録を外し、各層の候補と直前のクリップの写しを手放す。足音の定義と診断は保つ。`Initialize` の中で `SoundSystem` を作り直すときは `SetSoundSystem` で結び直し、各層の直前のクリップの写しを引き継ぐ。
 
 Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-の実の入力)、定義の例と受入れ条件は [GR75 足音の受入れ記録](../AudioValidation/GR75Acceptance.md)を参照。
 
@@ -494,7 +511,7 @@ Game が接地と地表を調べる方法は[「GR75 の実の入力」](#gr75-�
 | `Game/Gameplay/Audio/NoiseSinkBridge.h` / `.cpp` | `NoiseSinkBridge` が列を読み、振幅を可聴半径に換算して AI の `INoiseSink` に渡す。 |
 
 1. ゲームの更新中に `PlayGlobal`、`PlayAt`、`PlayAtClip` が要求されると、`Play` が音の定義を引き、音量・ピッチの有限性・フェード・位置と、3D の場合は音源設定を検査する。ここを通過し、定義の `noise_radius > 0` なら、`PushNoiseEvent` がその場で出来事を 1 件渡す。振幅は倍精度で計算し、`Volume` が 0 なら 0、それ以外は `float` の最大有限値で頭打ちにして列に渡す。列は位置・半径・振幅が有限で、半径が正、振幅が 0 以上のものを受け取る。有効な再生引数なら振幅のあふれで出来事を落とさない。
-2. 物理 voice を必要とする `PlayAtClip` が休眠で始まる場合は、出来事を積んだ後で再生を拒否する。続く受付判定ではクールダウン・重複抑制・同時発音数を調べ、必要なら奪取の候補を決める。受付後にピッチの上限を調べ、3D ではクリップを選ぶ。選択の失敗、無効なクリップ、再生できない voice 設定、ステレオクリップはいずれもここで再生を断る。次に voice の音量を検査し、候補があれば奪取する。3D 以外はこの後でクリップを選び、休眠しない音は voice を作成して開始する。どの段階で再生に失敗しても、音が鳴らなくても、積んだ出来事は 1 件残る。デバイスの有無や `NullAudioBackend` の使用もこの件数を変えない。
+2. 物理 voice を必要とする `PlayAtClip` が休眠で始まる場合は、出来事を積んだ後で再生を拒否する。続く受付判定ではクールダウン・重複抑制・同時発音数を調べ、必要なら奪取の候補を決める。受付後にピッチの上限を調べ、クリップを選ぶ。クリップや voice の設定が無効ならここで再生を断る。3D ではステレオのクリップも断る。次に voice の音量を検査し、候補があれば奪取する。休眠しない音は voice を作成して開始する。どの段階で再生に失敗しても、音が鳴らなくても、積んだ出来事は 1 件残る。デバイスの有無や `NullAudioBackend` の使用もこの件数を変えない。
 3. `GameApplicationHandler::OnLateUpdate` の末尾で `GameAudioInputs::Tick` が `NoiseSinkBridge::Tick` を呼ぶ。`NoiseSinkBridge` は `CreateCursor()` で作った専用のカーソルを保持し、毎フレーム `Read` で未読の出来事を古い順に 32 件ずつ読み、AI に送る。作成後に積まれた未失効の出来事だけが対象で、AI が拒否したものも再送しない。他の読み手のカーソルは進めない。
 4. 続いて音声モジュールの `Tick` が `Advance(deltaSeconds)` で列のフレーム番号を 1 増やし、経過秒数で列の時刻を進める。出来事は追加から 1 秒で失効する。満杯のリングでは最も古い出来事を上書きし、それが未失効のときだけ `GetDroppedNoiseEventCount()` の値を 1 増やす。`Shutdown` は列の全件を捨てる。
 5. AI は次の固定ステップの `AIModule::PreFixedTick` で `m_Perception.Step(dt)` を呼び、受け取った音を知覚の処理に使う。`NoiseSinkBridge` が読み終えた後に追加された出来事は、次の読み取りまで列に残っていれば、そのときに AI に届く。

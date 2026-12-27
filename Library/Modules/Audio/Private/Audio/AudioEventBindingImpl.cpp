@@ -1,11 +1,9 @@
 ﻿// 名前付きの音のイベントを定義から引き、指定された位置または全体で一度だけ鳴らす。
 #include "Audio/AudioEventBindingImpl.h"
 
-#include "Audio/AudioClipResource.h"
 #include "Audio/SoundSystem.h"
 #include "Logging/LogMacros.h"
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -40,10 +38,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return {};
         }
-        const bool hasStereoClip = std::any_of(definition->Clips.begin(), definition->Clips.end(), [](const auto& clip) {
-            return clip && clip->IsValid() && clip->GetFormat().ChannelCount == 2;
-        });
-        return {true, hasStereoClip};
+        return {true, definition->HasStereoClip()};
     }
 
     AudioResult AudioEventBindingImpl::Reload(Core::Container::Span<const uint8_t> jsonBytes, AudioEventReloadReport& outReport)

@@ -1,7 +1,6 @@
 ﻿#pragma once
 
-#include "Audio/AudioClipResource.h"
-#include "Container/PointerTypes.h"
+#include "Audio/SoundClip.h"
 #include "Container/StringView.h"
 
 namespace NorvesLib::Core::Asset
@@ -22,8 +21,8 @@ namespace NorvesLib::Modules::Audio::Private
     };
 
     // cook 済みを優先し、無ければばらの PCM16 WAV を読む。
-    // 失敗時は outClip を空にする。成功した clip が PCM の寿命を保持する。
+    // 失敗時は outClip を空にする。成功時は PCM または圧縮した音声をクリップが保持する。
     [[nodiscard]] AudioClipLoadResult LoadAudioClip(const Core::Asset::AssetSystem& assets,
                                                     Core::Container::AnsiStringView logicalPath,
-                                                    Core::Container::TSharedPtr<AudioClipResource>& outClip);
+                                                    SoundClip& outClip);
 } // namespace NorvesLib::Modules::Audio::Private

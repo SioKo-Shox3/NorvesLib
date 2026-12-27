@@ -18,6 +18,8 @@ namespace NorvesLib::Modules::Audio
         MissingClip,
         SpatialStereoClip,
         BankNotFound,
+        StreamMismatch,
+        UnsupportedCodec,
     };
 
     struct SoundBankDiagnostic

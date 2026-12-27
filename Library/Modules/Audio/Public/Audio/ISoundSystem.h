@@ -3,6 +3,7 @@
 #include "Audio/AudioSpatial.h"
 #include "Audio/IAudioService.h"
 #include "Audio/SoundBankTypes.h"
+#include "Audio/SoundClip.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
@@ -28,7 +29,8 @@ namespace NorvesLib::Modules::Audio
     struct SoundDefinition
     {
         SoundId Id;
-        Core::Container::VariableArray<Core::Container::TSharedPtr<AudioClipResource>> Clips;
+        Core::Container::VariableArray<SoundClip> Clips;
+        bool bStream = false; ///< すべてのクリップがストリームなら真。
         float VolumeDb = 0.0f;
         float VolumeJitterDb = 0.0f;
         float PitchJitterSemitones = 0.0f;
@@ -51,6 +53,18 @@ namespace NorvesLib::Modules::Audio
         bool bHasBus = false; // バンクで bus を明示したときだけ真。
         AudioBusId Bus = AudioBusId::Se; // 明示した場合にボイスの送り先として最優先するバス。
         Core::Identity DuckTag; // ダッキングルールが照合するタグ。空ならタグなし。
+
+        [[nodiscard]] bool HasStereoClip() const
+        {
+            for (const SoundClip& clip : Clips)
+            {
+                if (clip.IsValid() && clip.GetFormat().ChannelCount == 2)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
 
     struct SoundInstanceHandle

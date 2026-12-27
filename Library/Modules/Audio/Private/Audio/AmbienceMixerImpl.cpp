@@ -1,7 +1,6 @@
 ﻿// 環境音の定義を切り替え、各層のゲイン・休眠とリバーブを更新する。
 #include "Audio/AmbienceMixerImpl.h"
 
-#include "Audio/AudioClipResource.h"
 #include "Audio/SoundSystem.h"
 #include "Logging/LogMacros.h"
 
@@ -92,10 +91,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return {};
         }
-        const bool hasStereo = std::any_of(definition->Clips.begin(), definition->Clips.end(), [](const auto& clip) {
-            return clip && clip->IsValid() && clip->GetFormat().ChannelCount == 2;
-        });
-        return {true, definition->bLoop, hasStereo};
+        return {true, definition->bLoop, definition->HasStereoClip()};
     }
 
     AudioResult AmbienceMixerImpl::Reload(Core::Container::Span<const uint8_t> jsonBytes, AmbienceReloadReport& outReport)
