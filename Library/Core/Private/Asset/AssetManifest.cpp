@@ -1,6 +1,7 @@
 ﻿#include "Asset/AssetManifest.h"
 
 #include "Asset/AssetPath.h"
+#include "Logging/LogMacros.h"
 #include "Text/JsonDocument.h"
 #include "Resource/SkeletalLimits.h"
 
@@ -604,6 +605,36 @@ namespace NorvesLib::Core::Asset
                     reference.SkeletalMetadata.bHasSubmeshCounts = true;
                 }
                 reference.bHasSkeletalMetadata = true;
+            }
+
+            JsonValue provenance;
+            Container::AnsiString reason;
+            for (size_t i = 0; i < assetValue.GetObjectSize(); ++i)
+            {
+                if (assetValue.GetMemberName(i) == "provenance")
+                {
+                    if (provenance.IsValid())
+                    {
+                        reason = "provenance: キーが重複しています";
+                        break;
+                    }
+                    provenance = assetValue.GetMemberValue(i);
+                }
+            }
+            if (provenance.IsValid())
+            {
+                if (!reason.empty() || !TryParseAssetProvenance(provenance, reference.Provenance, reason))
+                {
+                    Container::AnsiString message("provenance が不正です logical_path=");
+                    message += logicalPath;
+                    message += " reason=";
+                    message += reason;
+                    SetParseFailure(AssetManifestParseStatus::InvalidField, message);
+                    NORVES_LOG_ERROR("AssetManifest", "MANIFEST_PROVENANCE_INVALID logical=%s reason=%s",
+                                     logicalPath.c_str(), reason.c_str());
+                    return false;
+                }
+                reference.bHasProvenance = true;
             }
 
             reference.SourceHashHex = sourceHashText;

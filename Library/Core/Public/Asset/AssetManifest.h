@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Asset/AssetPackageFormat.h"
+#include "Asset/AssetProvenance.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
@@ -141,6 +142,8 @@ namespace NorvesLib::Core::Asset
         AssetRigSplitMetadata RigSplitMetadata;
         bool bHasVideoMetadata = false;
         AssetVideoMetadata VideoMetadata;
+        bool bHasProvenance = false;
+        AssetProvenance Provenance;
     };
 
     struct AssetManifestResolveResult
