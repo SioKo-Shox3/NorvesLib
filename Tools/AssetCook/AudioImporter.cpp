@@ -679,7 +679,7 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "ループの終了位置が音声の末尾を超えています。");
             }
 
-            // 末尾は丸め誤差を避けて直接コピーする。読み取り元を上書きしないよう後ろから混ぜる。
+            // 末尾は丸め誤差を避けて直接コピーする。
             for (auto& channel : audio.Channels)
             {
                 channel[end - 1] = channel[start - 1];

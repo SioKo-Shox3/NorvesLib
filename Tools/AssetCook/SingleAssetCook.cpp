@@ -6,6 +6,7 @@
 #include "CookOutputSetGuard.h"
 #include "MeshMaterialV1Plan.h"
 #include "NativeCookPath.h"
+#include "Resource/ImportSettingsFile.h"
 #include "RigRetargetCook.h"
 #include "RigSingleCook.h"
 #include "SkeletalRoleFileCook.h"
@@ -14,6 +15,7 @@
 #include "GrassFieldCooker.h"
 #include "ScatterSpec.h"
 #include "Asset/CookedGrassFieldFormat.h"
+#include "Text/JsonWriter.h"
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -438,13 +440,13 @@ namespace NorvesLib::Tools::AssetCook
             const auto canonicalOutput = std::filesystem::weakly_canonical(output, outputError);
             if (sidecar.empty() || sidecarError || outputError)
             {
-                error = "failed to canonicalize import settings/output";
+                error = "取り込み設定ファイルまたは出力先のパスを正規化できません。";
                 return false;
             }
             const bool bSameFile = std::filesystem::equivalent(output, sidecar, equivalentError);
             if (SameCookOutputPath(canonicalOutput, canonicalSidecar) || (!equivalentError && bSameFile))
             {
-                error = "model/texture output must not alias import settings";
+                error = "取り込み設定ファイルと同じファイルを出力先に指定できません。";
                 return false;
             }
             return true;
@@ -1258,7 +1260,106 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookAudioAsset(const CookOptions& options, std::string& error)
+        const char* AudioCategoryName(Core::Asset::CookedAudioCategory category)
+        {
+            using enum Core::Asset::CookedAudioCategory;
+            switch (category)
+            {
+            case Sfx: return "sfx";
+            case Ambience: return "ambience";
+            case Footstep: return "footstep";
+            case Music: return "music";
+            case Ui: return "ui";
+            case Unspecified: return "";
+            }
+            return "";
+        }
+
+        void LogAudioCook(const Core::Container::AnsiString& logicalPath, const AudioCookResult& result,
+                          const Core::AssetImport::LoadedAudioImportSettings& loaded, size_t sourceSize,
+                          const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath)
+        {
+            using Core::Container::AnsiString;
+            AnsiString log;
+            const auto text = [&](const char* prefix, const AnsiString& value)
+            {
+                log += prefix;
+                if (value.empty())
+                {
+                    log += "none";
+                    return;
+                }
+                Core::JsonWriter writer;
+                writer.WriteStringElement(value);
+                log += writer.ToString();
+            };
+            const auto number = [&](const char* prefix, auto value, bool available = true)
+            {
+                log += prefix;
+                if (!available)
+                {
+                    log += "none";
+                    return;
+                }
+                char buffer[64];
+                const auto converted = std::to_chars(buffer, buffer + sizeof(buffer), value);
+                if (converted.ec == std::errc{})
+                {
+                    log.append(buffer, static_cast<size_t>(converted.ptr - buffer));
+                }
+                else
+                {
+                    log += "none";
+                }
+            };
+            const auto loop = [&]()
+            {
+                number(" loop=[", result.LoopStartFrame);
+                number(",", result.LoopEndFrame);
+                log += ')';
+            };
+
+            // 並列で処理する別の音声のログが行の途中に入らないよう、2 行をまとめて書く。
+            text("AssetCook wrote audio package=", DescribeCookPath(packagePath).c_str());
+            text(" manifest=", DescribeCookPath(manifestPath).c_str());
+            number(" source_bytes=", sourceSize);
+            number(" nvaud_bytes=", result.NvaudBytes.size());
+            number(" sample_rate=", result.SampleRate);
+            number(" channels=", result.ChannelCount);
+            number(" frames=", result.FrameCount);
+            if (result.bHasLoop)
+            {
+                loop();
+            }
+            log += '\n';
+
+            const auto& measured = result.Measurement;
+            text("AUDIO_COOK path=", logicalPath);
+            number(" duration_s=", measured.DurationSeconds);
+            number(" peak_dbfs=", measured.PeakDbfs, measured.bHasPeak);
+            number(" lufs=", measured.IntegratedLufs, measured.bHasLoudness);
+            number(" clipped_samples=", result.ClippedSamples);
+            number(" trimmed_frames=", result.TrimmedFrames);
+            number(" seam_diff_rms=", measured.SeamDifferenceRms, measured.bHasSeam);
+            number(" normalize_gain_db=", result.NormalizeGainDb, result.bNormalized);
+            number(" gain_db=", result.GainDb, result.CookedVersion == Core::Asset::CookedAudioFormatV1::VersionMajor);
+            text(" category=", AudioCategoryName(result.Category));
+            if (result.bHasLoop)
+            {
+                loop();
+            }
+            else
+            {
+                log += " loop=none";
+            }
+            text(" sidecar=", loaded.bPresent ? DescribeCookPath(loaded.Path).c_str() : "");
+            text(" meta_source=", loaded.Settings.MetaSource);
+            text(" meta_conversion=", loaded.Settings.MetaConversion);
+            log += '\n';
+            std::cerr.write(log.data(), static_cast<std::streamsize>(log.size()));
+        }
+
+        bool CookAudioAsset(const CookOptions& options, std::string& error, AudioCookDiagnostics* outAudio)
         {
             std::filesystem::path inputPath;
             std::filesystem::path packagePath;
@@ -1266,6 +1367,26 @@ namespace NorvesLib::Tools::AssetCook
             if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
                 !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
                 !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+
+            Core::AssetImport::LoadedAudioImportSettings loaded;
+            const auto outcome = Core::AssetImport::LoadAudioImportSettings(inputPath, options.ImportSettings, loaded);
+            if (outcome.Result != Core::AssetImport::SettingsFileResult::Success)
+            {
+                auto sidecar = options.ImportSettings.OverridePath;
+                if (sidecar.empty())
+                {
+                    sidecar = inputPath;
+                    sidecar += ".import.json";
+                }
+                error = "audio sidecar: " + ToStdString(Core::AssetImport::DescribeSettingsFileOutcome(outcome)) +
+                        " (" + DescribeCookPath(sidecar) + ")";
+                return false;
+            }
+            if (loaded.bPresent && (!GuardImportSettingsOutput(packagePath, loaded.Path, error) ||
+                                    !GuardImportSettingsOutput(manifestPath, loaded.Path, error)))
             {
                 return false;
             }
@@ -1293,7 +1414,7 @@ namespace NorvesLib::Tools::AssetCook
             NorvesLib::Tools::AssetCook::AudioCookResult audioResult;
             NorvesLib::Core::Container::AnsiString audioError;
             if (!NorvesLib::Tools::AssetCook::CookWaveToNvaud(
-                    inputBytes.data(), inputBytes.size(), format, audioResult, audioError))
+                    inputBytes.data(), inputBytes.size(), format, loaded.Settings, audioResult, audioError))
             {
                 error.assign(audioError.data(), audioError.size());
                 return false;
@@ -1355,18 +1476,13 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            std::cerr << "AssetCook wrote audio package=\"" << packagePath.generic_string()
-                      << "\" manifest=\"" << manifestPath.generic_string()
-                      << "\" source_bytes=" << inputBytes.size()
-                      << " nvaud_bytes=" << audioResult.NvaudBytes.size()
-                      << " sample_rate=" << audioResult.SampleRate
-                      << " channels=" << audioResult.ChannelCount
-                      << " frames=" << audioResult.FrameCount;
-            if (audioResult.bHasLoop)
+            if (outAudio)
             {
-                std::cerr << " loop=[" << audioResult.LoopStartFrame << "," << audioResult.LoopEndFrame << ")";
+                outAudio->bAvailable = true;
+                outAudio->ClippedSamples = audioResult.ClippedSamples;
+                outAudio->TrimmedFrames = audioResult.TrimmedFrames;
             }
-            std::cerr << "\n";
+            LogAudioCook(logicalPath, audioResult, loaded, inputBytes.size(), packagePath, manifestPath);
             return true;
         }
         // 地形の警告はコンパイル時の実行文字コードなので、標準エラー用に UTF-8 へ揃える。
@@ -1894,9 +2010,14 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            if (outOptions.Kind != "model" && (outOptions.bSkipIfUnchanged || NorvesLib::Tools::AssetCook::HasImportArguments(outOptions.ImportSettings)))
+            if (outOptions.Kind != "model" && outOptions.bSkipIfUnchanged)
             {
-                error = "import settings options require --kind model";
+                error = "--skip-if-unchanged は --kind model の場合だけ指定できます。";
+                return false;
+            }
+            if (outOptions.Kind != "model" && outOptions.Kind != "audio" && HasImportArguments(outOptions.ImportSettings))
+            {
+                error = "--import-settings・--no-sidecar・--require-sidecar は --kind model または --kind audio の場合だけ指定できます。";
                 return false;
             }
 
@@ -2153,7 +2274,7 @@ namespace NorvesLib::Tools::AssetCook
         }
         else if (options.Kind == "audio")
         {
-            bSucceeded = CookAudioAsset(options, error);
+            bSucceeded = CookAudioAsset(options, error, outDiagnostics ? &outDiagnostics->Audio : nullptr);
         }
         else if (options.Kind == "world")
         {
