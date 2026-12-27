@@ -82,7 +82,7 @@ namespace NorvesLib::Core::Asset
             inline constexpr size_t Pts = 0;     // 表示時刻を表すコマ番号。
             inline constexpr size_t Offset = 8;  // ファイル先頭からのバイト位置。
             inline constexpr size_t Size = 16;   // 符号化したフレームのバイト数。
-            inline constexpr size_t Flags = 20;  // ビット 0 がキーフレームを示し、残りは 0。
+            inline constexpr size_t Flags = 20;  // AV1 のヘッダでキーフレームと確認できた場合だけビット 0 を立てる。残りは 0。
         } // namespace FrameRecordOffset
 
         static_assert(HeaderOffset::Magic + MagicSize == HeaderOffset::HeaderSize);
@@ -126,7 +126,7 @@ namespace NorvesLib::Core::Asset
         uint64_t Pts = 0;       // 先頭は 0。1 増えると FpsDenominator / FpsNumerator 秒進む。
         uint64_t Offset = 0;    // NVVID 先頭からのバイト位置。
         uint32_t Size = 0;      // フレームのバイト数。
-        bool bKeyframe = false; // このフレームから復号を始められるか。
+        bool bKeyframe = false; // AV1 のヘッダで復号を開始できると確認できたか。先頭でも未確認なら false。
     };
 
     /// ペイロードを読み込まずに取得できる動画情報。

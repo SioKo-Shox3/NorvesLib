@@ -24,8 +24,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t FpsNumerator = 0;
         uint32_t FpsDenominator = 0;
         uint32_t FrameCount = 0;
-        uint32_t KeyframeCount = 0; // 必ず印を付ける先頭フレームを含む。
-        bool bFirstFrameKeyConfirmed = false; // 先頭の印を AV1 のヘッダでも確認できたか。
+        uint32_t KeyframeCount = 0; // AV1 のヘッダで確認できたキーフレームの数。先頭も未確認なら数えない。
+        bool bFirstFrameKeyConfirmed = false; // 先頭がキーフレームだと AV1 のヘッダで確認できたか。
     };
 
     [[nodiscard]] bool IsSupportedVideoCookFormat(Core::Container::AnsiStringView format);

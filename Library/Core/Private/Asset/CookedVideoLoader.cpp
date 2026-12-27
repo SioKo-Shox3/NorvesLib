@@ -203,7 +203,7 @@ namespace NorvesLib::Core::Asset
                 const uint32_t flags = ReadLe32(record, FrameRecordOffset::Flags);
                 frame.bKeyframe = (flags & FrameFlagKeyframe) != 0;
                 if ((flags & ~FrameFlagKeyframe) != 0 ||
-                    (i == 0 && (frame.Pts != 0 || !frame.bKeyframe)) ||
+                    (i == 0 && frame.Pts != 0) ||
                     (i != 0 && frame.Pts <= info.Frames.back().Pts))
                 {
                     return false;

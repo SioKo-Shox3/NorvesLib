@@ -310,12 +310,11 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const uint32_t size = ReadLe32(source, cursor);
                 cursor += IvfFrameHeaderSize;
-                const bool bConfirmed = IsKeyframe(ByteSpan(source + cursor, size));
+                const bool bKeyframe = IsKeyframe(ByteSpan(source + cursor, size));
                 if (i == 0)
                 {
-                    result.bFirstFrameKeyConfirmed = bConfirmed;
+                    result.bFirstFrameKeyConfirmed = bKeyframe;
                 }
-                const bool bKeyframe = i == 0 || bConfirmed;
                 if (bKeyframe)
                 {
                     ++result.KeyframeCount;

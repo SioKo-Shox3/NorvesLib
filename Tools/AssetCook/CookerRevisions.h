@@ -13,7 +13,7 @@ namespace NorvesLib::Tools::AssetCook::CookerRevisions
     inline constexpr uint64_t Skeletal = 4;
     inline constexpr uint64_t Animation = 3;
     inline constexpr uint64_t Audio = 3;
-    inline constexpr uint64_t Video = 3;
+    inline constexpr uint64_t Video = 4;
     inline constexpr uint64_t Raw = 3;
 
     static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Video > 2 && Raw > 2,
