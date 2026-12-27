@@ -1192,15 +1192,9 @@ namespace NorvesLib::Tools::AssetCook
 
         // 計画時に全画像の範囲と形式を検査し、照合で glTF/GLB 本体が計画時と同じことを確認済み。
         // bufferView の範囲は再検査せず、画像番号と MIME 型から論理パスを作る。
-        bool ResolveReportTextureReference(const JsonValue& root, const JsonValue& textureInfo,
-                                           AnsiStringView logicalPath, AnsiString& outReference, AnsiString& error)
+        bool ResolveReportTextureReference(const JsonValue& root, uint32_t imageIndex, AnsiStringView logicalPath,
+                                           AnsiString& outReference, AnsiString& error)
         {
-            uint32_t imageIndex = 0;
-            if (!ResolveTextureImageIndex(root, textureInfo, "material", imageIndex, error))
-            {
-                return false;
-            }
-
             const auto descriptor = root.FindMember("images").GetArrayElement(imageIndex);
             if (descriptor.FindMember("uri").IsValid())
             {
@@ -1342,6 +1336,16 @@ namespace NorvesLib::Tools::AssetCook
         // 11 は AO のみ（粗さ << 40 | 金属度 << 32 | AO 番号）。係数は各 8 ビット。
         constexpr uint64_t AlternateFormatBit = uint64_t{1} << 62;
         constexpr uint64_t PackedOrmBit = uint64_t{1} << 63;
+
+        void AppendCookedImageIndices(uint64_t imageIndex, VariableArray<uint32_t>& cookedImages)
+        {
+            cookedImages.push_back(static_cast<uint32_t>(imageIndex));
+            constexpr uint64_t kindMask = PackedOrmBit | AlternateFormatBit;
+            if ((imageIndex & kindMask) == PackedOrmBit)
+            {
+                cookedImages.push_back(static_cast<uint32_t>((imageIndex & ~kindMask) >> 32));
+            }
+        }
 
         bool ResolveTextureReference(const JsonValue& root, const JsonValue& textureInfo, const char* label,
                                      MeshImageRole role, const MaterialTextureContext& textures,
@@ -2859,6 +2863,7 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 for (auto& image : images)
                 {
+                    AppendCookedImageIndices(image.ImageIndex, result.CookedImages);
                     ModelImageFingerprint metadata;
                     metadata.ImageIndex=image.ImageIndex;
                     metadata.LogicalPath=std::move(image.LogicalPath);
@@ -2866,6 +2871,9 @@ namespace NorvesLib::Tools::AssetCook
                     metadata.SourceHash=image.SourceHash;
                     result.EmbeddedImages.push_back(std::move(metadata));
                 }
+                auto& cookedImages = result.CookedImages;
+                std::sort(cookedImages.begin(), cookedImages.end());
+                cookedImages.erase(std::unique(cookedImages.begin(), cookedImages.end()), cookedImages.end());
                 std::sort(result.EmbeddedImages.begin(),result.EmbeddedImages.end(),[](const auto& a,const auto& b)
                 {
                     return a.ImageIndex<b.ImageIndex;
@@ -5236,6 +5244,7 @@ namespace NorvesLib::Tools::AssetCook
     }
 
     bool CollectModelV0TextureReferences(Core::Container::Span<const uint8_t> source, AnsiStringView logicalPath,
+                                         Core::Container::Span<const uint32_t> cookedImages,
                                          VariableArray<AnsiString>& out, AnsiString& error)
     {
         Gltf::ContainerView container;
@@ -5290,8 +5299,17 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     continue;
                 }
+                uint32_t imageIndex = 0;
+                if (!ResolveTextureImageIndex(root, info, "material", imageIndex, error))
+                {
+                    return false;
+                }
+                if (std::binary_search(cookedImages.begin(), cookedImages.end(), imageIndex))
+                {
+                    continue;
+                }
                 AnsiString reference;
-                if (!ResolveReportTextureReference(root, info, logicalPath, reference, error))
+                if (!ResolveReportTextureReference(root, imageIndex, logicalPath, reference, error))
                 {
                     return false;
                 }

@@ -71,6 +71,7 @@ namespace NorvesLib::Tools::AssetCook
             CookDecisionContext Context;
             VariableArray<AssetCookedReference> Expected;
             VariableArray<std::filesystem::path> Packages;
+            VariableArray<uint32_t> CookedImages;
         };
         bool NoNul(const std::filesystem::path& path)
         {
@@ -237,6 +238,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
+                plan.CookedImages = std::move(fingerprint.CookedImages);
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
             }
@@ -622,6 +624,7 @@ namespace NorvesLib::Tools::AssetCook
             CookPreparedPlan out;
             out.Context = current.Context;
             out.Context.Reason = CookDecisionReason::Forced;
+            out.CookedImages = current.CookedImages;
             out.Outputs.reserve(current.Expected.size());
             for (size_t i = 0; i < current.Expected.size(); ++i)
             {

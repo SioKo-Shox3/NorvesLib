@@ -61,6 +61,7 @@ namespace NorvesLib::Tools::AssetCook
         struct CookReportSource
         {
             uint64_t Size = 0, ContentHash = 0;
+            Core::Container::VariableArray<uint32_t> CookedImages;
         };
         struct CookReportContext
         {
@@ -89,7 +90,7 @@ namespace NorvesLib::Tools::AssetCook
                     const auto& files = plans[i].Context.Dependencies.Files;
                     if (!files.empty() && files[0].Role == CookDependencyRole::Source && files[0].bPresent)
                     {
-                        context.Sources[i] = {files[0].Size, files[0].ContentHash};
+                        context.Sources[i] = {files[0].Size, files[0].ContentHash, plans[i].CookedImages};
                     }
                     for (const auto& output : plans[i].Outputs)
                     {
@@ -164,7 +165,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         Text error;
                         anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
-                            bytes, row.LogicalPath, anomalies.ReferencedTextures, error);
+                            bytes, row.LogicalPath, context.Sources[i].CookedImages, anomalies.ReferencedTextures, error);
                     }
                     if (!anomalies.bTextureReferencesKnown)
                     {

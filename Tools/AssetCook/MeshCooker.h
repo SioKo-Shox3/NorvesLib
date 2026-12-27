@@ -160,6 +160,8 @@ namespace NorvesLib::Tools::AssetCook
         bool bHasImportSettings = false;
         std::filesystem::path ImportSettingsPath;
         Core::Container::VariableArray<ModelImageFingerprint> EmbeddedImages;
+        // レポート用。nvmesh v0 の出力に使う glTF の画像番号を昇順で重複なく保持する。
+        Core::Container::VariableArray<uint32_t> CookedImages;
     };
     // 入力と設定のキャッシュ照合用。v0 は外部画像も読み、AO と金属度・粗さが別画像なら合成時にデコードする。
     // v1 は ARM の出力を決めるために画像を解析する。骨格モデルの画像はデコードしない。
@@ -321,10 +323,12 @@ namespace NorvesLib::Tools::AssetCook
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
         const ClipOptimizeCookOptions* clipOptimize = nullptr);
-    // nvmesh v0 と骨格 v0 の入力で primitive が使う材質から、テクスチャの論理パスを重複なく辞書順に集める。
+    // v0 の primitive が使う材質から、テクスチャの論理パスを重複なく辞書順に集める。
+    // nvmesh v0 では cookedImages（出力に使った glTF の画像番号、昇順）にある画像を除く。骨格 v0 では空の一覧を渡す。
     // 照合済みの glTF/GLB 本体のバイト列だけを使い、外部ファイルは読み込まない。
     [[nodiscard]] bool CollectModelV0TextureReferences(
         Core::Container::Span<const uint8_t> source, Core::Container::AnsiStringView logicalPath,
+        Core::Container::Span<const uint32_t> cookedImages,
         Core::Container::VariableArray<Core::Container::AnsiString>& out, Core::Container::AnsiString& error);
     [[nodiscard]] bool CookGltfToNvmeshNativePath(
         const uint8_t *sourceBytes, size_t sourceSize, Core::Container::AnsiStringView format,
