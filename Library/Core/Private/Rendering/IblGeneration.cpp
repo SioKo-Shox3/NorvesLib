@@ -10,11 +10,14 @@
 #include "RHI/IDescriptorSet.h"
 #include "RHI/IDevice.h"
 #include "RHI/ITexture.h"
+#include "Debug/StartupProfile.h"
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <utility>
@@ -104,6 +107,76 @@ namespace
             float f;
         } result = {bits};
         return result.f;
+    }
+
+    // ヘッダはそのままコピーするため、数値の表現とパディングがないことを確認する。
+    struct IblDataHeader
+    {
+        uint32_t EnvironmentWidth;
+        uint32_t EnvironmentHeight;
+        uint32_t DiffuseWidth = IblDiffuseWidth;
+        uint32_t DiffuseHeight = IblDiffuseHeight;
+        uint32_t WorkingWidth = IblWorkingWidth;
+        uint32_t WorkingHeight = IblWorkingHeight;
+        uint32_t MipCount = IblPrefilterMipCount;
+        float AverageIrradiance[3] = {};
+    };
+    static_assert(std::endian::native == std::endian::little && sizeof(size_t) == 8u);
+    static_assert(sizeof(float) == 4u && std::numeric_limits<float>::is_iec559);
+    static_assert(sizeof(IblDataHeader) == 40u);
+
+    struct IblDataLayout
+    {
+        size_t TotalBytes;
+        size_t EnvironmentElements;
+        size_t DiffuseElements;
+        size_t MipElements[IblPrefilterMipCount];
+    };
+
+    bool GetIblDataLayout(const IblDataHeader& header, IblDataLayout& layout)
+    {
+        if (header.DiffuseWidth != IblDiffuseWidth || header.DiffuseHeight != IblDiffuseHeight ||
+            header.WorkingWidth != IblWorkingWidth || header.WorkingHeight != IblWorkingHeight ||
+            header.MipCount != IblPrefilterMipCount)
+        {
+            return false;
+        }
+        for (float value : header.AverageIrradiance)
+        {
+            if (!std::isfinite(value) || value < 0.0f)
+            {
+                return false;
+            }
+        }
+
+        // 32 ビットの寸法同士の積は 64 ビットに収まる。RGBA16F に換算する前に残りの容量と比べる。
+        layout.TotalBytes = sizeof(IblDataHeader);
+        const auto addImage = [&layout](uint32_t width, uint32_t height, size_t& elements)
+        {
+            const size_t pixels = static_cast<size_t>(width) * height;
+            const size_t remaining = (std::numeric_limits<size_t>::max)() - layout.TotalBytes;
+            if (pixels == 0u || pixels > remaining / (4u * sizeof(uint16_t)))
+            {
+                return false;
+            }
+            elements = pixels * 4u;
+            layout.TotalBytes += elements * sizeof(uint16_t);
+            return true;
+        };
+        if (!addImage(header.EnvironmentWidth, header.EnvironmentHeight, layout.EnvironmentElements) ||
+            !addImage(IblDiffuseWidth, IblDiffuseHeight, layout.DiffuseElements))
+        {
+            return false;
+        }
+        for (uint32_t mip = 0u; mip < IblPrefilterMipCount; ++mip)
+        {
+            if (!addImage((std::max)(1u, IblWorkingWidth >> mip), (std::max)(1u, IblWorkingHeight >> mip),
+                          layout.MipElements[mip]))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     static bool ValidateCanonicalSource(const Container::VariableArray<float>& sourceData,
@@ -416,7 +489,6 @@ namespace
             constexpr uint32_t diffuseWidth = IblDiffuseWidth;
             constexpr uint32_t diffuseHeight = IblDiffuseHeight;
             constexpr uint32_t prefilterMipCount = IblPrefilterMipCount;
-            constexpr uint32_t prefilterSamples = 1024u;
             constexpr double pi = 3.14159265358979323846;
 
             if (!ValidateCanonicalSource(sourceData, sourceWidth, sourceHeight))
@@ -817,10 +889,10 @@ namespace
 
                         double result[3] = {};
                         double weight = 0.0;
-                        for (uint32_t sample = 0u; sample < prefilterSamples; ++sample)
+                        for (uint32_t sample = 0u; sample < IblPrefilterSampleCount; ++sample)
                         {
                             const float xi1 = static_cast<float>(sample) /
-                                              static_cast<float>(prefilterSamples);
+                                              static_cast<float>(IblPrefilterSampleCount);
                             const float xi2 = static_cast<float>(ReverseBits32(sample)) *
                                               2.3283064365386963e-10f;
                             const float samplePhi = 2.0f * 3.14159265358979323846f * xi1;
@@ -911,6 +983,98 @@ namespace
             outData = {};
             return false;
         }
+    }
+
+    bool SerializeIblCpuData(const IblCpuData& data, Container::VariableArray<uint8_t>& outBytes)
+    {
+        outBytes.clear();
+        if (!data.bValid)
+        {
+            return false;
+        }
+        IblDataHeader header{data.EnvironmentWidth, data.EnvironmentHeight};
+        std::memcpy(header.AverageIrradiance, data.AverageIrradiance, sizeof(header.AverageIrradiance));
+        IblDataLayout layout;
+        if (!GetIblDataLayout(header, layout) || data.Environment.size() != layout.EnvironmentElements ||
+            data.Diffuse.size() != layout.DiffuseElements)
+        {
+            return false;
+        }
+        for (uint32_t mip = 0u; mip < IblPrefilterMipCount; ++mip)
+        {
+            if (data.PrefilterMips[mip].size() != layout.MipElements[mip])
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            outBytes.resize(layout.TotalBytes);
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+        std::memcpy(outBytes.data(), &header, sizeof(header));
+        uint8_t* cursor = outBytes.data() + sizeof(header);
+        const auto writeImage = [&cursor](const Container::VariableArray<uint16_t>& image)
+        {
+            const size_t bytes = image.size() * sizeof(uint16_t);
+            std::memcpy(cursor, image.data(), bytes);
+            cursor += bytes;
+        };
+        writeImage(data.Environment);
+        writeImage(data.Diffuse);
+        for (const auto& mip : data.PrefilterMips)
+        {
+            writeImage(mip);
+        }
+        return true;
+    }
+
+    bool DeserializeIblCpuData(Container::Span<const uint8_t> bytes, IblCpuData& outData)
+    {
+        outData = {};
+        if (!bytes.data() || bytes.size() < sizeof(IblDataHeader))
+        {
+            return false;
+        }
+        IblDataHeader header;
+        std::memcpy(&header, bytes.data(), sizeof(header));
+        IblDataLayout layout;
+        if (!GetIblDataLayout(header, layout) || bytes.size() != layout.TotalBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            const uint8_t* cursor = bytes.data() + sizeof(header);
+            const auto readImage = [&cursor](Container::VariableArray<uint16_t>& image, size_t elements)
+            {
+                image.resize(elements);
+                const size_t size = elements * sizeof(uint16_t);
+                std::memcpy(image.data(), cursor, size);
+                cursor += size;
+            };
+            readImage(outData.Environment, layout.EnvironmentElements);
+            readImage(outData.Diffuse, layout.DiffuseElements);
+            for (uint32_t mip = 0u; mip < IblPrefilterMipCount; ++mip)
+            {
+                readImage(outData.PrefilterMips[mip], layout.MipElements[mip]);
+            }
+        }
+        catch (const std::exception&)
+        {
+            outData = {};
+            return false;
+        }
+        outData.EnvironmentWidth = header.EnvironmentWidth;
+        outData.EnvironmentHeight = header.EnvironmentHeight;
+        std::memcpy(outData.AverageIrradiance, header.AverageIrradiance, sizeof(header.AverageIrradiance));
+        outData.bValid = true;
+        return true;
     }
 
     bool UploadIblResources(RHI::IDevice* device,
@@ -1028,9 +1192,16 @@ namespace
                                    float outAverageIrradiance[3])
     {
         IblCpuData data;
-        ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
-        return UploadIblResources(device, data, environmentName, diffuseName, prefilterName,
-                                  outEnvironment, outDiffuse, outPrefilter, outAverageIrradiance);
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::IblDerive);
+            const bool bComputed = ComputeIblCpuData(sourceData, sourceWidth, sourceHeight, data);
+            stage.SetSuccess(bComputed);
+        }
+        Debug::ScopedStartupStage upload(Debug::StartupStageNames::IblUpload);
+        const bool bUploaded = UploadIblResources(device, data, environmentName, diffuseName, prefilterName,
+                                                  outEnvironment, outDiffuse, outPrefilter, outAverageIrradiance);
+        upload.SetSuccess(bUploaded);
+        return bUploaded;
     }
 
 }

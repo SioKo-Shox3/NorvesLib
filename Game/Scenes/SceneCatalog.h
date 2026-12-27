@@ -7,6 +7,7 @@
 // （Scripts/CaptureScene.ps1）が、ここの定義を共通の参照元にする。
 // シーンを足すときは kSceneCatalog に1件足し、GameModeIds.h に GameMode の ID を、
 // GameApplicationHandler の CreateGameModeStateMachine に GameMode の登録を足す。
+// カードに出さない検証用シーンは kSceneCatalog の外に定義し、FindScene で一覧の検索後に照合する。
 // 文字列は UTF-8 の固定の文字列で、実行中に書き換えない。
 // ---------------------------------------------------------------------------
 
@@ -507,6 +508,32 @@ namespace Game::Scenes
 
     inline constexpr std::size_t kSceneCatalogCount = sizeof(kSceneCatalog) / sizeof(kSceneCatalog[0]);
 
+#if NORVES_BUILD_DEVELOPMENT
+    // UI の確認には起動時に Canvas が必要なため、ランチャーのカードには載せない。
+    using NorvesLib::Core::literals::operator""_id;
+    inline constexpr const char* kUiGallerySceneId = "ui-gallery";
+    inline constexpr NorvesLib::Core::GameMode::GameModeId kUiGalleryModeId = "UiGallery"_id;
+
+    inline constexpr SceneViewDescriptor kUiGalleryViews[] = {
+        {"screen", SceneViewKind::SceneDefault, 0.0f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}},
+    };
+
+    inline constexpr SceneDescriptor kUiGalleryScene = {
+        kUiGallerySceneId,
+        "UI ギャラリー",
+        "起動引数で画面と倍率を指定して、UI の配置を確認する。",
+        nullptr,
+        nullptr,
+        kUiGalleryModeId,
+        kUiGalleryViews,
+        sizeof(kUiGalleryViews) / sizeof(kUiGalleryViews[0]),
+        nullptr,
+        0,
+        nullptr,
+        nullptr,
+    };
+#endif
+
     /// --scene=<id> で直接入る、カードの無い「シーン」の id。ランチャーそのもの（引数なしの起動で入る）
     inline constexpr const char *kLauncherSceneId = "launcher";
 
@@ -538,8 +565,30 @@ namespace Game::Scenes
                 return &kSceneCatalog[index];
             }
         }
+#if NORVES_BUILD_DEVELOPMENT
+        if (SceneTextEquals(kUiGalleryScene.Id, id))
+        {
+            return &kUiGalleryScene;
+        }
+#endif
         return nullptr;
     }
+
+    // --fur-debug のときだけ、起動と撮影に使う視点を差し替える。
+    inline constexpr SceneViewDescriptor kRendering3DTestFurDebugViews[] = {
+        {"overview", SceneViewKind::SceneDefault, 0.0f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-near", SceneViewKind::SpringArm, 0.0f, 5.0f, 1.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-mid", SceneViewKind::SpringArm, 0.0f, 5.0f, 3.0f, {0.0f, 0.0f, 0.0f}},
+        {"fur-far", SceneViewKind::SpringArm, 0.0f, 5.0f, 10.0f, {0.0f, 0.0f, 0.0f}},
+    };
+
+    inline constexpr SceneDescriptor kRendering3DTestFurDebugScene = []()
+    {
+        auto scene = *FindScene("rendering3dtest");
+        scene.Views = kRendering3DTestFurDebugViews;
+        scene.ViewCount = sizeof(kRendering3DTestFurDebugViews) / sizeof(kRendering3DTestFurDebugViews[0]);
+        return scene;
+    }();
 
     /// シーンの名前付き視点を探す。無ければ nullptr。
     /// "default" は先頭の視点（起動時の既定）の別名として受け付ける

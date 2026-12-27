@@ -10,6 +10,7 @@
 #include "Rendering/RTGIContract.h"
 #include "Rendering/SkyAtmosphere.h"
 #include "Rendering/VirtualShadowMapSample.h"
+#include "RHI/IDescriptorSet.h"
 #include "RHI/RHITypes.h"
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
@@ -223,6 +224,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -390,6 +393,9 @@ namespace NorvesLib::Core::Rendering
                                const RHI::TexturePtr& rtgiDiffuseIndirectTexture,
                                bool bRegisterLegacyOutputs);
         bool EnsureRTGIComputePipeline(ViewRenderContext& context);
+        RHI::DescriptorSetPtr BorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context);
+        RHI::DescriptorSetPtr TryBorrowRTGIAlphaClipDescriptorSet(ViewRenderContext& context, bool bUpdateAfterBind);
+        void DisableRTGIAlphaClip(const char* reason);
         bool EnsureRTGIDenoiserResources(ViewRenderContext& context,
                                           uint32_t width,
                                           uint32_t height);
@@ -476,10 +482,20 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_LightingPipeline;
         RHI::ShaderPtr m_LightingVertexShader;
         RHI::ShaderPtr m_LightingFragmentShader;
+        bool m_bLightingShaderReloadPending = false;
         RHI::ShaderPtr m_RTGIComputeShader;
         RHI::PipelinePtr m_RTGIComputePipeline;
         /** @brief RTGI の記述子セットの共有のレイアウト（セットは Execute ごとに借りる） */
         RHI::DescriptorSetLayoutPtr m_RTGIComputeDescriptorSetLayout;
+        RHI::ShaderPtr m_RTGIAlphaComputeShader;
+        RHI::PipelinePtr m_RTGIAlphaComputePipeline;
+        RHI::DescriptorSetLayoutPtr m_RTGIAlphaComputeDescriptorSetLayout;
+        RHI::DescriptorSetDesc m_RTGIAlphaComputeDescriptorSetDesc;
+        bool m_bRTGIAlphaUpdateAfterBind = false;
+        bool m_bRTGIAlphaClipUnavailable = false;
+        RHI::TexturePtr m_RTGIAlphaWhiteTexture;
+        RHI::SamplerPtr m_RTGIAlphaMaterialSampler;
+        bool m_bRTGIAlphaTextureOverflowReported = false;
         RHI::ShaderPtr m_RTGIDenoiserShader;
         RHI::PipelinePtr m_RTGIDenoiserPipeline;
         RHI::DescriptorSetLayoutPtr m_RTGIDenoiserDescriptorSetLayout;
@@ -492,6 +508,7 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<RHI::BufferPtr> m_RTGIGeometryBuffers;
         /** @brief RTGIのinstanceの表。フレームをまたいで持ち、行ごとに比べて変わった行だけ書き換える */
         Container::VariableArray<RTGIInstanceData> m_RTGIInstances;
+        bool m_bRTGIInstancesUseAlphaClip = false;
         /**
          * @brief m_RTGIInstances の今の中身がGPUの置き場に届いたと確かめられたか
          *

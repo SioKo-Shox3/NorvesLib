@@ -15702,3 +15702,5721 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: 画面に出る変更は無い。`--fixed-frame-dt=` で起動して再生の口を使ったとき、描画の時間で動くもの（雲・粒子など）が再生中も止まらずに動き続け、再生の後に巻き戻らない。
 - Next: 前の反復の Next のとおり（`G18-GR99-INPUT-REPLAY` が記録と再生の UI を持つ。正当な取りこぼしとの区別は G19 の GR118）。
 - Notes: 統計の競合を直すため `Library/Core/Private/Debug/Stats.cpp`（paths の外）を 2 か所だけ変えた（`SetFixedStepDroppedStepsTotal` の定義と、`UpdateRenderingStats` の累計の退避と復元）。実測（Live）の間の再生では、描画の時刻は今までどおり壁時計のまま（シミュレーションだけが列に従う）。
+
+## G18-GR101-CHANGE-DETECT(書き込みの落ち着きを待つファイル変更の監視と、シェーダーの include の依存から再コンパイルの対象を求める部品)
+
+- U3 書き込みの落ち着きを待つファイル変更の監視 FileChangeWatcher と、TextAssetReloadTracker との判定の共有(U1 の切り直し): 着地(直し 0 回)
+- U2 シェーダーの include の依存から再コンパイルの対象を求める ShaderReloadSet と、ShaderManager の世代番号・ReloadAll のコンパイラの選び方: 着地(直し 0 回)
+- Done(run 20261213-111843): `FileChangeWatcher`(`Library/Core/Public/Asset/FileChangeWatcher.h`・`Private/Asset/FileChangeWatcher.cpp`)を足した。ファイル、またはディレクトリと拡張子の絞り込みを 0.25 秒ごとに見て、大きさと内容のハッシュが連続 2 回のポーリングで変わらないときだけ 1 回通知する。普段は大きさ・更新時刻で篩い、変わったときと落ち着きを待つ間だけハッシュを取る。同じ内容の touch は通知しない。監視は `NORVES_ENABLE_STATS` のビルドだけ有効。内容のハッシュとポーリングの間隔の判定は共有の部品にし、`TextAssetReloadTracker` は公開の API と振る舞いを変えずにそれを使う。
+- Done(run 20261213-111843): include 1 行の解析と BOM を外す読み込みを `ShaderManager.cpp` から `Library/Core/Private/Rendering/ShaderReloadSet.{h,cpp}` へ同じ規則のまま移して両方で使う。GPU の要らない依存の収集(`CollectShaderDependencies`)と、変更されたファイルの集合から再コンパイルの対象を求める `ShaderReloadSet` を作った。`ShaderManager` に世代番号(`GetGeneration`)・`BuildReloadSet`・`ReloadShaders(const ShaderReloadSet&)` を足し、`ReloadAll` を `ReloadShader` と同じ `GetCompilerForFile` に直した。パイプラインの作り直しはしていない(`G18-GR101-SHADER-PASSES` で行う)。
+- 証拠(run 20261213-111843): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。新しいファイル 4 本は UTF-8 BOM + CRLF。
+- Notes: 試験は作らない決まりにより、書き込みの途中で通知しないこと・rename の検出と同じ内容の touch の無視・`Common/*.glsl` の依存の取りこぼしが無いことは、機械では確かめていない(ビルドとコードを読むことで確かめた)。`ReloadAll`・`ReloadShaders` と `FileChangeWatcher` の呼び出し元はまだ無く、画面に出る変化は無い。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- U4 差し戻しの直し: 同じ大きさ・更新時刻での rename の置き換えと、書き込み中の読み取りを FileChangeWatcher で見逃さない: 着地(直し 0 回)
+- U5 差し戻しの直し: 依存の収集に失敗したシェーダーを、関係のない変更で再コンパイルの対象に入れない: 着地(直し 0 回)
+- Done(run 20261213-111843・反復 3): 評価の差し戻しの 3 件と英語のコメントを直した。`FileChangeWatcher` の観測にファイル ID(ボリュームのシリアル番号とファイル番号)と変更時刻(ChangeTime)を足して篩いでも比べ、同じ大きさ・更新時刻のファイルへの rename の置き換えでも内容を読み直す(通知するかどうかは今までどおり内容で決める)。ハッシュは書き込みの共有を許さずに開き、ほかのプロセスが書き込みで開いている間(共有違反)は通知を保留する。ハッシュに使った大きさ・ID はそのハンドルから取り、読んだ後のパスの観測と一致したときだけ採る。`ShaderManager` のキャッシュに前回正常に集めた依存を持たせ(読み込みと再コンパイルの試みで収集に成功したら更新)、`ShaderReloadSet::Build` は今回判明した依存と前回の依存のどちらかが変更ファイルに当たるシェーダーだけを対象にする。依存の収集の失敗は `GetDependencyErrors` に記録するだけで、それだけでは対象に入れない。
+- 証拠(run 20261213-111843・反復 3): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`FileChangeWatcher.cpp`・`ShaderManager.cpp`・`ShaderReloadSet.cpp` がコンパイルされ、エラーなし、触ったファイルに警告なし(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。
+- Notes: 既知の限界。ほかのプロセスが書き込みのアクセスで開いたままにしているファイルは、閉じるまで通知されない。ハッシュを読む短い間は、そのファイルを書き込みで開こうとしたエディタが共有違反になりうる。ファイル番号は 64 ビットの `nFileIndex` なので、ReFS のように 64 ビットで一意にならない環境では ID の比較が効かないことがある(大きさ・更新時刻・変更時刻の比較は効く)。試験は作らない決まりにより、これらの振る舞いはビルドとコードを読むことで確かめた。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Done(run 20261213-101502): 作業単位はすべて着地済み。統合ブランチ `feature/scene-launcher`(clang-cl でビルドするための修正を含む)を取り込んだ上で、仕上げの確かめを回し直した。
+- 証拠(run 20261213-101502): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク(clang-cl 22・Ninja)。`TextAssetReloadTracker.cpp`・`FileChangeWatcher.cpp`・`ShaderReloadSet.cpp`・`ShaderManager.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: 画面に出る変化は無い(`FileChangeWatcher`・`ReloadShaders` の呼び出し元はまだ無い)。撮影・計測の確かめは回さない決まり。
+- U6 差し戻しの直し: .slang の include の依存と、ASCII 以外の大文字小文字の違いを再コンパイルの対象の照合で取りこぼさない: 着地(直し 0 回)
+- Done(run 20261213-101502・反復 2): 評価の差し戻しの 2 件を直した。`CollectShaderDependencies` は `.slang` でも GLSL と同じ規則で `#include` を再帰でたどる(Slang の `import` は扱わない。今の規則で読めない `#include` は依存のエラーとして記録するだけ)。再コンパイルの対象の照合に使うパスのキーは、Windows では UTF-8 を UTF-16 に変えてから絶対パス化・正規化し、`CharUpperBuffW` で大文字にそろえる(`FileChangeWatcher` と同じ方法。ASCII 以外の大文字小文字の違いも同じファイルとして扱い、日本語などを含むパスもコードページの変換を通さない)。UTF-8 として不正なパスだけは従来の ASCII の折り畳みに戻す。
+- 証拠(run 20261213-101502・反復 2): `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク。`ShaderReloadSet.cpp` がコンパイルされ、エラーの行 0(`.harness/relay/G18-GR101-CHANGE-DETECT.verify/verify-1.txt`)。`ShaderReloadSet.cpp` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(44 行追加・8 行削除)、BOM は保持。
+- Next: なし(この項目は完了)。後ろの `G18-GR101-SHADER-PASSES`・`G18-GR98-COROUTINES`・`G18-GR99-TUNING` がこの部品を使う。
+- Notes: `.slang` の `#include` は依存の収集では `shaderDirectory` からの相対パスとしてたどるが、コンパイルは今までどおり Slang に本体だけを渡すので、Slang 側の include の解決とは一致しない場合がある(今ある `.slang` は `neural_material_decode.slang` だけで、`#include` を含まない)。試験は作らない決まりにより、照合の振る舞いはビルドとコードを読むことで確かめた。
+
+- U1 修飾キー（Ctrl・Shift・Alt）の状態を ImGuiMod_* で ImGui へ送る: 着地(直し 0 回)
+## G14-GR67-EDITOR-CHECK-P1（2026-12-13、run 20261213-104752 の反復 1）
+- Done: `ImGuiModule.cpp` の `OnKey` が、左右の Ctrl・Shift・Alt の押下と解放のたびに、左右のどちらかが押されているかを `io.AddKeyEvent(ImGuiMod_Ctrl / ImGuiMod_Shift / ImGuiMod_Alt, down)` で ImGui へ送るようにした（左右の押下状態はモジュールのメンバ `m_Modifiers` に持ち、片方を離してももう片方が押されていれば押されたまま）。`OnInputReset` と `OnInputFocusChanged(false)` でこの状態を消す。`ToImGuiKey` の説明と `OnKey` のコメントの「修飾キーの集約は ImGui が行う」という誤った記述を直した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`ImGuiModule.cpp` を再コンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G14-GR67-EDITOR-CHECK-P1.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: ImGui を使う画面（ランチャーやデバッグの窓）で、入力欄の Ctrl+C・Ctrl+V・Ctrl+A、Shift+矢印での範囲選択、Ctrl+クリックでの数値の直接入力が効くようになる。片方の Ctrl を押したままもう片方を離しても押されたままになること、ウィンドウのフォーカスを外して戻したときに修飾キーが押されたまま残らないことを見る。
+- Notes: 実際のキー操作は起動しない決まりにより未確認。
+
+- G14-GR67-EDITOR-CHECK-P1 要起票: Windows で左右の Ctrl を同時に押して片方だけ離すと、もう片方も解放扱いになる可能性がある。`WindowsWindow.cpp:160,177` が左右を判別せず、`WindowsKeyMap.h:59–64` が `VK_CONTROL`・`VK_SHIFT`・`VK_MENU` をすべて左側へ変換する既存の問題がある。
+
+- U1 Windows のキーメッセージで左右の Ctrl・Shift・Alt を見分け、Shift の取りこぼした解放を補う: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 1）
+- Done: `WindowsKeyMap.h` に `ResolveWindowsSidedVirtualKey` を足した。`VK_CONTROL`・`VK_MENU` は `lParam` の拡張キーのビット（24 ビット目）で左右に分け、`VK_SHIFT` はスキャンコードを `MapVirtualKeyW(..., MAPVK_VSC_TO_VK_EX)` に通して `VK_LSHIFT`/`VK_RSHIFT` に分ける。`WindowsWindow.cpp` の `WM_KEYDOWN`/`WM_SYSKEYDOWN`・`WM_KEYUP`/`WM_SYSKEYUP`・`ShouldTranslateKeyMessage` は、左右を決めた仮想キーを `TranslateWindowsKeyCode` と `m_KeyRepeatGate` の両方に渡す。右側のキーは `RightCtrl`・`RightShift`・`RightAlt` として届き、左右は別々に押下と解放を記録する。Shift の解放を受けたときは、もう片方の Shift を `GetKeyState` で見て、離されていて押下扱いのまま残っていれば解放として送る（押下扱いでなければ送らないので解放は二重にならない）。「左右区別なし→Left」のコメントは日本語で直した。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通り、エラーと警告の行は 0（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らず回していない。
+- 人が見るときの見どころ: ランチャーや ImGui のデバッグの窓で、右の Ctrl・Shift・Alt でも Ctrl+C・Shift+矢印などが効くこと。左右の Ctrl（または Shift）を同時に押して片方だけ離しても押されたままになり、両方を離すとどちらも残らないこと。
+- Notes: 既知の限界。AltGr が送る偽の左 Ctrl は区別していない。左右の Shift を同時に押して先に片方を離したとき、Windows がその `WM_KEYUP` を送らなければ、もう片方を離すまでその側は押下扱いのまま残る（両方を離した時点で両方解放する）。片方の修飾キーを押したままもう片方を押したときに、Windows がその初回の `WM_KEYDOWN` に前の状態のビット（30 ビット目）を立てて送ると、繰り返し扱いになって押下を取りこぼす。これが実機で起きるかは確かめていない（起動しない決まり）。
+- Next: なし（この項目は完了）。
+- U2 左右の修飾キーの 2 つ目の押下を取りこぼさず、Shift の解放は左右とも GetKeyState で決める: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1（2026-12-13、run 20261213-134643 の反復 2）
+- Done: 評価の差し戻し 2 件を直した。`WindowsWindow.cpp` に修飾キーのリピート判定の補助関数を足し、`VK_CONTROL`・`VK_SHIFT`・`VK_MENU` の押下で今回の側が未押下かつ反対側だけが押下中なら、`lParam` の 30 ビット目が立っていても初回押下として扱う。`WM_KEYDOWN`/`WM_SYSKEYDOWN` と `ShouldTranslateKeyMessage` の両方で使うので、片方を押したまま反対側を押しても取りこぼさない。Shift の解放は、通知の前に `GetKeyState(VK_LSHIFT)` と `GetKeyState(VK_RSHIFT)` を両方読み、離れている側だけを解放する（両方とも押下と読めたときだけスキャンコードで決めた側を解放する）。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らず回していない。
+- 人が見るときの見どころ: 反復 1 と同じ。加えて、左 Ctrl を押したまま右 Ctrl を押し、左だけ離しても Ctrl が押されたままになること。
+- Notes: フォーカスを得る前から片方の修飾キーを押していて、得た後に反対側を押した場合は、反対側の初回押下もリピート扱いで弾かれる（前から押していたキーと区別できないため）。反復 1 の Notes にある取りこぼしの限界はこの反復で解消した。実機の挙動は起動しない決まりで確かめていない。
+- Next: なし（この項目は完了）。
+
+- G14-GR67-EDITOR-CHECK-P1-P1 要起票: 右 Ctrl を押したままウィンドウにフォーカスを戻し、左 Ctrl を押す。左の初回入力が `WM_KEYDOWN(VK_CONTROL, 0x401D0001)` で届くと、左右とも押下記録がないため左 Ctrl の押下が破棄される。
+
+## G13-GR24-PERCEPTION-SERVICE 知覚の処理・ヒント・知覚のスモーク（2026-12-12、run 20261212-162549 の反復 1、完了）
+- Done: `PerceiverComponent`（目の高さ・FOV・視聴嗅の感度・更新の周期）と `StimulusEmitterComponent`（可視点の高さの並び・匂いの強さ・動きの騒音の係数）を足し、動きの騒音は速さと `GroundContactState` の表面の `noiseLevelDb` から `NoiseEvent` にして `INoiseSink::Submit` へ出す。`PerceptionService`（AIModule が所有）は PreFixedTick で知覚者を個体番号でずらした 5〜10 Hz に間引き、レイ・草の標本の予算を `PerceptionScheduler` のラウンドロビンで配る。近傍は `UniformGridHash`、固体の遮蔽は `LineOfSightQuery` が `SceneQuery::ExecuteBatch` の `RaycastClosest` を自分と対象のコライダーを除いて撃ち、物理が NotReady の間は見える扱いでログに出す。結果は知覚者ごとの `PerceptionMemory` に書く。`PlayerHintSink` は同じ評価の関数で上位 3 つの `HintSample` を平滑・量子化して返す。開発ビルドに「見えるのに衝突の形が無い」物の一覧（祖先の Entity の形状を含めて判定）と、視線・可聴の範囲・風向の `DebugDrawQueue` の描画を足し、`Game/GameModes/AISmoke/` に `--ai-perception-smoke` を足した。評価者の残り 2 件（聞き手の交代を配り役の歩の前に見つけて旧世代の組を外す・探索半径を倍精度で求めて上界が有限でなければ全件走査する）も直した。調整値は `Assets/AI/PerceptionTuning.json`、文書は `Docs/Architecture/AIModule.md` と `TickStages.md` の割当表。
+- 確かめ: 統合ブランチ（3942a55c4）を取り込み、AI・Game・文書に衝突の印が無いことを `git grep` で確かめた。`cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\build\Game\Debug\Game.exe` までリンク（警告は既存の LNK4099 だけ）。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり（スモークの起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+- 人が見るときの見どころ: `--ai-perception-smoke` の合成の草場（伏せた四足の代役が 8 m で未検知・立つと検知、風下 20 m で嗅覚の検知・風上で未検知、ログの `AI_SMOKE mode=perception result=pass`）。開発ビルドで F9 を押すと、見えるのに衝突の形が無い描画物の数と名前がログに出る。
+- Next: ランナーの評価者の反証（新しい Public API）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 要起票: ヒントの聞き手を替えた直後の 1 回だけ、平滑に渡す経過時間に替える前の聞き手の時間が入る（`Library/Modules/AI/Private/AI/Perception/PerceptionScheduler.cpp:201` の `perceiver.bHasCompleted ? perceiver.ElapsedSeconds : perceiver.PeriodSeconds`。評価者の軽微な所見）。
+- U26 ヒントの方位を最短の角度差で補間し、配り役の待ち行列の削除を確かめてから行う: 着地(直し 0 回)
+- U27 知覚のスモークの名前から題材を外し、入場で知覚の描画を有効にする: 着地(直し 0 回)
+- U25 聴覚の採用下限を設け、聴覚の探索半径を感度込みの倍精度の上界にする: 着地(直し 1 回)
+- U28 知覚の文書を聴覚の採用下限・ヒントの方位の補間・スモークの描画に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-162549 の反復 2、完了）
+- Done: 聴覚に採用の下限 `stimulus.minHearingStrength`（既定 0.05、仮）を足し、`EvaluateHearingStimulus` は感度を掛けた強さが下限未満なら 0 にする。`ComputeHearingSearchRadius` は、聞き手の聴覚の感度と下限から、遮蔽・マスキング無し・風の係数が最大の聴覚量の上界が下限に届く水平距離を、距離の利得 `g(d)` を逆に解いて倍精度で求める（単精度の丸めの余裕つき。上界が有限にならないか 2000 m 以上なら全件走査）。知覚者とヒントの両方で、外部の騒音・動きの騒音の個別の判定と近傍の格子の半径にこれを使う。既定の調整値・感度 1 の格子の半径は約 447 m（可聴半径 80 m の約 5.6 倍。前は 128 m）。
+- Done: プレイヤー向けのヒントの水平方向を、線形補間から方位角の最短の差の補間に替えた（ちょうど反対なら X 軸から Z 軸へ回る）。180 度反転で前の方位に固まらない。`PerceptionScheduler::RemoveQueuedWork` は見つかったときだけ消す。
+- Done: `--ai-perception-smoke` の識別子から題材の動物の名前を外し（`VisibleSubjectId`・`ScentSubjectId`・`SpawnSubject`）、入場で `SetPerceptionDebugDrawEnabled(true)`、退場で `false` に戻す。AIModule.md を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を全単位を含む先頭（bfd7a5c）から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-162549/verify-Game-Debug-iter2.txt`）。触ったファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: `--ai-perception-smoke` に入ると知覚の描画が出る（視線の赤=固体で遮蔽・黄=物理が判定できず見える扱い・緑=見える、視野の両端の白線、風向の青線）。原点の観測者から +X 8 m の伏せた対象への視線と、x=180〜220 m の嗅覚の組の風向を見る。
+- Next: ランナーの評価者の反証（2 周目）。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 聴覚の下限 0.05 は嗅覚・ヒントの下限にそろえた仮の値。前の候補の絞り込み（可聴半径 × 1.6）より聴覚の組が遠くまで増えるので、多数の音源がある場面では予算の内で知覚者の更新の間隔が延びうる（未計測）。
+- U29 聴覚の採用下限を既定で無効にし、有限で正の入力から聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 1、完了）
+- Done: 聴覚の採用下限 `stimulus.minHearingStrength` の既定を 0 にし、0 を「無効」と定めた（JSON の読み込みは 0 以上 1 以下）。`EvaluateHearingStimulus` は下限が無効なら clamp(Intensity × 感度) をそのまま強さにし、下限を正にしたときだけ下限未満を 0 にする。
+- Done: `ComputeHearingSearchRadius` は音の大きさ・感度・風の係数がどれも有限で正なら 0 を返さない。下限が無効のとき、または丸めの余裕を引いた下限より感度が小さいときは全件走査の印（2000 m）を返し、採るかどうかは個別の評価で決める。下限が有効で上界が求まるときだけ、前の式で探索を絞る。知覚者とヒントの両経路（`AddHearingPair`・`QueryNearbySources`）がこの関数を通ることを読んで確かめた。嗅覚の探索半径と採用下限は変えていない。`StimulusEvaluation.h` の説明と AIModule.md の聴覚の記述を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）を PowerShell から回し、終了コード 0、`error C`・`error LNK` 0 件、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/runs/20261212-205001/verify-Game-Debug-U29.txt`）。触った 6 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。聴覚の候補探索は既定で全件走査になったので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- Notes: 単位の作業ツリーでの初回のビルドは、古い `AIPerceptionSmokeRoutine.obj` が残っていて `Enter`・`Tick`・`Leave` の LNK2019 で落ちた。ソースには定義があり、そのファイルを作り直した後のビルドは通った（ソースの不具合ではない）。
+- Notes: 要起票: 動きの騒音は発生した時の位置を寿命のあいだ持ち続けるが、近傍の格子は刺激源の今の位置で引くので、騒音の位置と格子の位置がずれる（`PerceptionService.cpp` の `QueryNearbySources` と `MovementNoise`。今の既定の下限 0.2 m/s・寿命 0.25 s ではずれは 0.05 m 以下だが、調整値を大きくすると探索の余裕を超えうる）。
+- Notes: 要起票: 視線の判定 `LineOfSightQuery` が自分と対象から除くのは所有 Entity の先頭の `ColliderComponent` だけなので、子の Entity に体の形状を置く構成では自分や対象の形状で視線が遮られる。
+## G13-GR24-PERCEPTION-SERVICE 再検証のビルドの失敗への対応（2026-12-12、run 20261212-205001 の反復 2、完了）
+- Done: ランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）が `AIPerceptionSmokeRoutine` の `Enter`・`Tick`・`Leave` の LNK2019 で落ちた件を調べた。原因は、実行枠のビルドの置き場に残っていた 11 月 29 日の古い `build/Game/Game.dir/Debug/AIPerceptionSmokeRoutine.obj`（今の `AIPerceptionSmokeData` を含まない）。再検証のビルドは Game のほかのソースを作り直したのに、このファイルだけ作り直さずに古いものをリンクしていた。ソースには定義があり、変えていない。古いオブジェクトファイルを消して同じコマンドを回し、`AIPerceptionSmokeRoutine.cpp` のコンパイル・`Game.exe` の生成・終了コード 0 を確かめた（`.harness/runs/20261212-205001/verify-Game-Debug-iter2.txt` の 26・263・264 行。error は 0 件）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。撮影・計測・起動の確かめは回さない決まりなので、起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ。
+- Next: ランナーの評価者の反証。
+- Notes: 要起票: 使い回した作業ツリーのビルドの置き場に同じ名前の古いオブジェクトファイルが残っていると、MSBuild がそのソースを作り直さずにリンクし、定義のある関数が LNK2019 で落ちる（この項目で単位の作業ツリーと実行枠の 2 回起きた。再現: 11 月 29 日の `AIPerceptionSmokeRoutine.obj` が残る置き場で上のビルド。`.harness/runs/20261212-205001/recheck-G13-GR24-PERCEPTION-SERVICE-1-1.txt` の 689〜692 行。そのオブジェクトファイルを消すと通る）。
+- U30 源の強さと感度が有限で正なら、嗅覚・聴覚の探索半径 0 を返さない: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価の差し戻しへの対応（2026-12-12、run 20261212-205001 の反復 3、完了）
+- Done: 嗅覚の探索半径 `ComputeSmellSearchRadius` が 0 を返すのを、源の強さか感度が正の有限値でないときだけにした。匂いが弱くて距離 0 でも採用下限に届かないとき（上界の半径が 0。例: 匂いの強さ 0.001・感度 1・既定の調整値）は全件走査の印（2000 m）を返し、採るかどうかは `EvaluateSmellStimulus` の個別の評価で決める。嗅覚の調整値・検知濃度・採用下限が使えないときも印を返す（このとき個別の評価の強さは 0）。嗅覚の採用下限と採否は変えていない。
+- Done: 聴覚の `ComputeHearingSearchRadius` も同じ決まりにそろえた。0 を返すのは音の大きさか感度が正の有限値でないときだけで、風の係数の最大値が使えないときは全件走査の印を返す（このとき聴覚モデルの強さは 0）。`StimulusEvaluation.h` の説明と AIModule.md の知覚の手順 6 番を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`StimulusEvaluation.cpp`・`PerceptionService.cpp` のコンパイル、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK` 0 件（`.harness/runs/20261212-205001/verify-Game-Debug-iter3.txt`。警告は既存の LNK4006 だけ）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol` は一致。試験・Game の起動・撮影は回していない（決まり）。
+- 人が見るときの見どころ: 前回と同じく `--ai-perception-smoke`。匂いの弱い刺激源しか無い場面では嗅覚の候補探索が全件走査になるので、刺激源が多い場面で知覚の更新が遅れないかを見る（未計測）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U1 知覚の公開の型と、予算・騒音・ヒントの調整値: 着地(直し 0 回)
+- U3 予算つきの知覚者の更新の配り役（ずらし・ラウンドロビン）: 着地(直し 0 回)
+- U2 固体の遮蔽の視線の問い合わせ（バッチ）: 着地(直し 1 回)
+- U4 刺激の強さの共通関数（知覚とヒントで共用）: 着地(直し 0 回)
+- U5 知覚者・刺激の Component と知覚のサービスの骨組み: 着地(直し 0 回)
+- U12 「見えるのに隠れられない」の一覧（開発ビルドの関数）: 着地(直し 0 回)
+- U6 固定ステップの知覚の処理（聴覚・嗅覚・記憶・気づき）: 着地(直し 0 回)
+- U7 視覚の組（草・地形・固体の遮蔽）とデバッグ用の読み出し: 着地(直し 0 回)
+- U10 知覚のスモークの場面 `--ai-perception-smoke`: 着地(直し 0 回)
+- U8 プレイヤー向けのヒント: 着地(直し 0 回)
+- U9 知覚のデバッグ描画: 着地(直し 0 回)
+- U11 知覚の文書と仕上げのビルド: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 知覚の処理の仕上げ（2026-11-29、run 20261129-095221・反復 4）
+- Done: 知覚者と刺激の Component（`PerceiverComponent`: 目の高さ・視野・視聴嗅の感度・更新の周波数、`StimulusEmitterComponent`: 立つ／伏せの可視点の高さ・匂いの強さ・動きの騒音の係数）、`INoiseSink::Submit(NoiseEvent)` と速さと接地面の `NoiseLevelDb` から出す動きの騒音、`AIModule` が所有して `IAIModule::GetPerception()` で貸す `PerceptionService`（`PreFixedTick` の最後に `Step`。`UniformGridHash` の近傍、5〜10 Hz を個体番号でずらし、レイ 64・草の標本 4096 の予算で先入れ先出しに配る）、`LineOfSightQuery`（`SceneQuery::ExecuteBatch` の `RaycastClosest` に自分と対象のコライダーを `IgnoreColliders` で渡し、当たれば透過 0、物理が判定できない間は見える扱いで変わり目にログ）、知覚者ごとの `PerceptionMemory`（Entity へは書かない）、`PlayerHintSink`（四足を聞き手・嗅ぎ手に同じ評価関数を当て、上位 3 つを平滑・方位 16 分割・強さ 8 段で `HintSample` に）、開発ビルドだけの `IAIModule::LogVisibleWithoutCollision` と `SetPerceptionDebugDrawEnabled`、`--ai-perception-smoke`、`Docs/Architecture/AIModule.md` の「知覚の処理」と `TickStages.md` の割り当て表の 2 行。
+- 証拠: `.harness/runs/20261129-095221/verify-G13-GR24-PERCEPTION-SERVICE-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `PerceptionSolidOcclusionTest`・`PerceptionBudgetTest`・`PerceptionHintTest` と `Scripts/Test-AIPerception.ps1`（ゲームを起動する確かめ）は作っていない。`Test/Modules/Physics/CMakeLists.txt`・`Docs/Testing.md` は触っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-perception-smoke` のログの `AI_SMOKE mode=perception result=pass|fail` の行（伏せた四足の代役が 8 m 先で 4 秒間 `Unaware`、立ってから 6 秒以内に `Suspicious` 以上、風下 20 m は 8 秒以内に嗅覚で気づき風上 20 m は `Unaware` のまま）。入場時に「見えるのに隠れられない」の一覧がログに出る。`IAIModule::SetPerceptionDebugDrawEnabled(true)` で視線（赤=固体で遮蔽・黄=物理が判定できず見える扱い・緑=見える・灰=通るが強さ 0）、可聴の範囲の水色の円、視野の端の白線、風向の青線をカメラから 60 m 以内に描く。ヒントの画面表示はまだ無い（`HintSample` まで）。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断: `--ai-perception-smoke` の引数の印は `Game/GameApplicationHandler.h` に 1 行足した（paths の外、`m_bAINavSmoke` と同じ形）。モードの ID は AISmoke のヘッダに置いた。「開発ビルドのコマンド」はコンソールの仕組みが無いので `IAIModule::LogVisibleWithoutCollision(float)`（`NORVES_ENABLE_DEBUG_OUTPUT` の外では何もしない）にし、スモークの入場で 1 回呼ぶ。単発版の固体の照会は作っていない（バッチ版との一致の試験のためだけのもの）。ヒントは聞き手 1 人なので知覚者の予算の外で `MaxUpdateHz` ごとに評価する（可聴の範囲の騒音 N 件で音響の評価は最大 10N 回/秒、1 回で静的形状のレイ最大 1・地形のレイ最大 48）。ヒントの方位は座標系の手の向きに依らないよう、カメラの前方と右の両方を受け取って求める。予算・周期・騒音・ヒントの値はすべて仮で未計測。
+- U13 知覚者の更新を順番に回す（未完の知覚者を列の末尾へ戻す）: 着地(直し 0 回)
+- U14 「見えるのに隠れられない」の判定を自分の固体形状で行い、全シーンから呼べる入口を足す: 着地(直し 0 回)
+- U15 組の費用を実際の照会数で見積もり、1 組が予算を超えないことを保証し、嗅覚の探索半径を分ける: 着地(直し 0 回)
+- U16 視覚の可視点ごとに固体の遮蔽を判定し、最大を強さにする: 着地(直し 0 回)
+- U18 U17 の差分を当て直し、ヒントの更新の開始の死んだ分岐を消す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直し（2026-11-29、run 20261129-145218・反復 1）
+- Done: 知覚者の更新を 1 回の番で最大 `PairsPerTurn`（既定 8、仮）組まで残りの予算の内で配り、未完の知覚者を評価位置を保って列の末尾へ戻す。組の費用を実際の照会数で見積もる（聴覚 = 静的形状 1 本 + 地形の往復 2n 本・草 n 標本、n は音響評価器の区間数で最大 24。視覚 = 距離内の可視点ごとに地形と固体の 2 本・草は各点の見積もりの和。嗅覚 0）。読み込みで 1 組が 1 歩の予算を超える調整値を拒否し、コードから直接渡された調整値はサービスが予算を引き上げて警告する。視覚は可視度が正の可視点すべてへ固体のレイを撃ち、可視度 × 透過率 × 感度の最大を強さ、その点を最後に見た位置にする。嗅覚は `stimulus.minSmellStrength`（既定 0.05、仮）と嗅覚モデルの上界から探索半径を求め（強さと感度が 1 で約 212 m、上限 2000 m）、近傍を視覚・聴覚・嗅覚の最大の半径で引く。プレイヤー向けのヒントは配り役の番号 0 の参加者として知覚者と同じ予算と周期（`MaxUpdateHz`）で評価し、更新の完了で公開する（途中で貸し先が変わった更新は打ち切る）。ヒントの追跡は（種類, `PerceptionTargetId`）で突き合わせ、公開の `SourceId` は Entity の無い源で最上位ビットを立てて Entity の `ObjectId` と分ける。「見えるのに隠れられない」の一覧は自分と子孫の `ColliderComponent` の有効なハンドルが描画の境界球の重なりの照会に現れるかで判定し、開発ビルドではどのシーンでも F9 で現在のワールドを調べて `VISIBLE_WITHOUT_COLLISION count=<件数>` をログに出す。`Docs/Architecture/AIModule.md` の知覚の処理の節を今の仕組みに直した。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U18-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` は 1 回目がコンパイラのヒープ不足 `C1060` で落ち、`_CL_=/MP1` で同じコマンドを回し直して終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも開発ビルドで F9 を押し、ログの `VISIBLE_WITHOUT_COLLISION count=` と一覧（形を持たない大きな描画物）を見る。`Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail` の行は前の反復と同じ見どころ。腰の高さの箱の陰に立つ対象は、上の可視点が見えていれば気づかれる。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 上の反復 4 の Notes の「ヒントは知覚者の予算の外で評価する」は、この反復で予算の内へ移したので古い。ヒントの公開は更新の完了ごと（最大 10 Hz）になり、貸し先を変えた直後の 1 更新は公開しない。コライダー由来の源（ObjectId 0）は乱数の種の値が変わる（知覚者とヒントで同じ種になることは保つ）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U19 視覚の草の標本数の見積もりを草場の積分と同じ単精度の計算にし、1 組の上限を実際の数の上界にする: 着地(直し 0 回)
+- U20 匂いの探索半径が上限に達したら登録済みの刺激源を全件走査し、ヒントの聞き手の解除・交代で評価途中の更新を捨てる: 着地(直し 0 回)
+- U21 「見えるのに隠れられない」の判定に祖先の Entity が直接持つコライダーを含める: 着地(直し 0 回)
+- U22 知覚の文書を草の標本数・匂いの全件走査・聞き手の世代に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻しの直しの仕上げ（2026-11-29、run 20261129-145218・反復 3）
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U22-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が 1 回目で終了コード 0、`error C`・`error LNK` 0 件、`Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の 3 本と `Scripts/Test-AIPerception.ps1` は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 匂いの全件走査は、源の強さか感度が大きく探索半径が 2000 m に届く設定でだけ起き、そのときの費用は登録済みの刺激源の数に比例する（嗅覚の組はレイ・草の予算を使わない）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U23 ヒントの聞き手の交代を配り役の歩の前に見つけて旧世代の組を外し、探索半径を倍精度で求めて上界が有限でなければ全件走査する: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 1）
+- Done: サービスは `Step` で配り役を進める前に、借りている `PlayerHintSink` の差し替えと聞き手の世代の変化（登録・解除・交代）を照合し、変化があれば旧世代の更新の候補・追跡・風の平滑化を捨て、配り役の `RestartPerceiverUpdate` で番号 0 の仕事を待ち行列から外す。旧世代の組には予算を割り当てず、番号 0 はその歩の期限の判定で末尾に並ぶので、新しい聞き手の更新を同じ歩の配りから始められる。取り消しで更新の開始時刻を動かさず、新しい聞き手の初回の更新から風を取り込む。匂いの探索半径は強さ × 感度を乗算の前から倍精度で求め（`ComputeSmellSearchRadius` の入出力を double に）、聴覚の半径も倍精度で求める。嗅覚の半径が 2000 m 以上、視覚・聴覚の半径が非有限、または合わせた半径が float で表せないときは全件走査へ回し、格子へ渡す半径は float への丸めで小さくならないよう 1 つ上げる。`VisibleWithoutCollisionAudit.h` の説明を祖先の Entity が直接持つ形状を含む今の判定に直し、`Docs/Architecture/AIModule.md` の嗅覚の探索とヒントの聞き手の段落を今の仕組みに合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U23-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionScheduler.cpp`・`PerceptionService.cpp`・`StimulusEvaluation.cpp`・`VisibleWithoutCollisionAudit.cpp`・`AIModule.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作して聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えの直後から近くの足音・匂いのヒントが出ること。強さ・感度を大きくした匂いの源が遠くからでも候補に入ること。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 聞き手の世代が変わると、ヒントの更新はその歩で即座に始め直す（世代が変わらない耳の位置・感度の更新では始め直さない）。sink の差し替えでは、新しい sink の公開中のヒントも照合の歩で消す。合わせた半径が負になる調整値の欠けは格子の半径 0 のまま（読み込みの検査で弾かれる値）。予算・周期・`PairsPerTurn`・`minSmellStrength` はすべて仮で未計測。
+- U24 貸し先が変わったら今の貸し先のヒントを必ず消し、匂いの探索半径に単精度の丸めの余裕を含める: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 評価者の残り 2 件の直し（2026-11-29、run 20261129-195220・反復 2）
+- Done: ヒントの貸し先の照合で、貸し先か聞き手の世代が変わったら今の貸し先があれば必ず公開中のヒントを消す（A→B→A と戻した場合や、世代の番号が以前と同じ別の貸し先でも、以前に公開した期限切れの音が残らない）。古い貸し先は借用なので触らない。匂いの探索半径 `ComputeSmellSearchRadius` は源の強さと感度を別々に受け、採用の判定で濃さと強さが単精度へ丸められて下限に届く分（正規化数の相対 2^-23・非正規化数の絶対 2^-149・倍精度の乗除と `exp`・`hypot`・`lerp` の誤差）を引いた濃さの下限から求め、下限が正にならなければ全件走査へ回す。半径には `1 + 2^-40` の余裕を掛ける。源の強さ・感度・検知の濃さ・採用下限が各 1、風下長 1e10 の設定では半径が約 2384 m となり全件走査に入るので、風下 200 m（濃さ 0.99999998 が単精度で 1 になり採用される）の源も候補に入る。既定値（源の強さ・感度 1）の嗅覚の半径は 211.9327 m のまま。`Docs/Architecture/AIModule.md` の嗅覚の探索半径とヒントの貸し先の照合の説明を合わせた。
+- 証拠: `.harness/relay/G13-GR24-PERCEPTION-SERVICE-U24-verify.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、`error C`・`error LNK` 0 件、`PerceptionService.cpp`・`PerceptionTuning.cpp`・`StimulusEvaluation.cpp` をコンパイルして `Game.exe` を生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致）。ctest の行は回していない（試験を回さない決まり）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 四足を操作してヒントの貸し先や聞き手を切り替える場面（`Game.exe --ai-perception-smoke` など）で、切り替えて戻した直後に消えたはずの足音・匂いのヒントが再び出ないこと。`AI_SMOKE mode=perception result=pass|fail` と F9 の `VISIBLE_WITHOUT_COLLISION count=` は前の反復と同じ見どころ。
+- Next: ランナーの評価者の反証（新しい Public API の危険地帯）。`--ai-perception-smoke` の起動の確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 非正規化数の領域の検知の濃さ・採用下限（余裕を引いた濃さの下限が正にならない設定）では、嗅覚は常に全件走査になる（費用は登録済みの刺激源の数に比例）。配り役の再開で `ElapsedSeconds` を戻さないため、聞き手を替えた直後の最初の更新の平滑化の時間に旧聞き手の経過が含まれる（追跡は消しているので、0 から立ち上がる速さだけに効く）。
+## G13-GR24-PERCEPTION-SERVICE 仕上げの確かめ（2026-12-13、run 20261213-003017 の反復 1、完了）
+- Done: 作業単位 U1〜U30 はすべて着地済みで、残りの直しは無い。聴覚の採用下限の既定は無効（0）、有限で正の入力から聴覚・嗅覚の探索半径 0 を返さない形になっていることを、`PerceptionTuning.h`・`PerceptionTuning.cpp`・`Assets/AI/PerceptionTuning.json`・`StimulusEvaluation.cpp` で読んで確かめた。この反復でコードは変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0。`PerceptionService.cpp`・`StimulusEvaluation.cpp` をコンパイルし、`NorvesModule_AI.lib` と `Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク、`error C`・`error LNK`・`fatal error` は 0 件（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-perception-smoke` の `AI_SMOKE mode=perception result=pass|fail`（起動の確かめは G13-GR22-AI-SMOKE-CHECK と人が受け持つ）。聴覚の候補探索は既定で全件走査なので、騒音や動物が多い場面で知覚の更新が遅れないかを見る（未計測）。重ければ `Assets/AI/PerceptionTuning.json` の `stimulus.minHearingStrength` を正にすると探索が絞られる。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U31 知覚者の記憶を ObjectId が決まった固定歩で作り、動きの騒音を発生位置で探す: 着地(直し 0 回)
+- U32 「衝突の形が無い描画物」の一覧から、描画されない物を外す: 着地(直し 0 回)
+- U33 知覚の文書を、記憶の作成の時期・動きの騒音の探し方・一覧の対象に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE 差し戻し 3 件の直しと仕上げ（2026-12-13、run 20261213-013030 の反復 1〜2、完了）
+- Done: (U31) プレハブから作った知覚者でも落ちないよう、記憶と更新順の登録を `ObjectId` が決まった最初の固定歩へ遅らせた。動きの騒音は格子を使わず、全刺激源の寿命の残った騒音を発生位置で絞る（知覚者とヒントの両方）。(U32) 衝突の形が無い描画物の一覧から、無効・破棄待ちの部分木と描画用のデータを作れないメッシュを外し、`MegaGeometryComponent` は専用の描画データで判定する。(U33) `Docs/Architecture/AIModule.md` を上の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1`（verify の行）が終了コード 0、`Game.vcxproj -> ...\Game\Debug\Game.exe` までリンク（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・Game の起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 知覚者を持つプレハブを置いた場面で最初の固定歩に落ちないこと。走って離れた動物の足音が、寿命のあいだ発生した場所で聞こえること。F9 の `VISIBLE_WITHOUT_COLLISION` の一覧に、無効にした親の下のメッシュが出ないこと。
+- Notes: 動きの騒音の候補探しは刺激源の全件走査なので、刺激源が多い場面での負荷は未計測。
+- Notes: 要起票: 視線の判定（`LineOfSightQuery`）が自分と対象から除くのは各 Entity の先頭のコライダーだけなので、体の形状を子の Entity に置く構成では、自分か対象の体でレイが遮られて「見えない」になる（`PerceptionService.cpp` 28 行付近が `owner.GetComponent<Physics::ColliderComponent>()` で 1 つだけ取る）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+- U34 自分と対象の体のコライダーを子 Entity の分まで集め、視線の遮りと騒音の持ち主の判定から外す: 着地(直し 0 回)
+- U35 アーキタイプの目の高さを知覚者の初期値に反映し、文書を合わせて仕上げのビルドを通す: 着地(直し 0 回)
+- Done: G13-GR24-PERCEPTION-SERVICE（評価者の残り 2 件）。(1) 知覚者と刺激源の体のコライダーを所有 Entity と子孫の Entity から集め（別の知覚者・刺激源を持つ子孫は別の体）、視線のレイは自分の体を無視し、対象の体に当たれば見える扱いにした。騒音の `SourceCollider` は体のどのコライダーでも持ち主を引け、自分の体から出た音は聞かない。上の「要起票: 視線の判定が先頭のコライダーだけ」はこれで解消。(2) アーキタイプの JSON に任意の `perception.eyeHeight` を足し、`PerceiverComponent::ArchetypePath` を指定すると、記憶を作る最初の固定歩とパスが変わった歩に `EyeHeight` へ反映する。無ければ既定の 0.7 m。仕上げの `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験と起動は決まりどおり回していない。
+- Notes: 採った判断と限界。知覚者の `ArchetypePath` は操舵の Component とは別に指定する（知覚の側から操舵を読まない）。既存の `Assets/AI/Archetypes` のデータには目の高さを足していない（paths の外）。自分の体のコライダーが 4 個を超えると一部は撃ち直しで外し、撃ち直しは 4 回まで（それでも自分に当たれば見える扱い）。撃ち直しのレイは歩の予算の見積もりに入らない。人が見るときの見どころ: `--ai-perception-smoke` で、伏せ 8 m は未検知・立つと検知、風下 20 m は嗅覚で検知・風上は未検知（起動の確かめは G13-GR22-AI-SMOKE-CHECK）。
+- Next: ランナーの評価者の反証。ヒントの表示（GR68、G15）と騒音の列のアダプタ（GR75、G16）は後の段階。
+
+
+
+
+- U36 固体の遮蔽を可視点 1 つにつき 1 本の照会にし、撃ち直しをやめて文書を合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G13-GR24-PERCEPTION-SERVICE（2026-12-13、run 20261213-184024 の反復 1: 差し戻しの修正）
+- Done: 固体の遮蔽（`LineOfSightQuery`）を可視点 1 つにつき物理の照会 1 本にした。自分と対象のコライダーが除外枠 4 個に収まるときは `RaycastClosest` 1 本、収まらないときは `RaycastAll` 1 本（`MaxHits` = 除外枠からあふれた数 + 1）で撃つ。返った当たりの中に自分と対象以外の固体が 1 つでもあれば `Blocked`、無ければ `Clear`。撃ち直しと、`kMaxSelfHitRetries` の打ち切りで `Clear` を返す処理は消した。これで、目を囲む自分のコライダーが 5 個以上あっても壁を見落とさず、1 ステップに撃つレイは見積もり（1 点につき地形 1 本 + 固体 1 本）と一致して配り役の予算（64 本）に収まる。`GetLastRayCount` は実際に物理へ渡した本数を返す。`Docs/Architecture/AIModule.md` の「固体の遮蔽」を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`LineOfSightQuery.cpp` を再コンパイルし Game.exe まで。エラーの行 0。`.harness/relay/G13-GR24-PERCEPTION-SERVICE.verify/verify-1.txt`）。試験は作らず回していない。Game も起動していない（決まり）。
+- 人が見るときの見どころ: 知覚のスモークの場面（`--ai-perception-smoke`）で知覚の描画を出し、知覚者と対象の間に壁があるとき視線の線が「遮られた」色になること。体のコライダーを子 Entity に 5 個以上持つ知覚者でも同じになること。
+- Notes: 対象の体が除外枠に入らず壁より手前にある場合も、壁がレイの届く範囲（可視点の少し手前まで）にあれば `Blocked` になる（前は対象に先に当たれば `Clear`）。1 つの組だけで予算を超える場合に警告つきで単独で評価する既存の例外はそのまま。
+
+- U1 フォーカス前から押していた修飾キーの側を記録し、リピート判定に使う: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-CHECK-P1-P1-P1（2026-12-13、run 20261213-144039 の反復 1）
+- Done: フォーカスを得たときに押されていた左右の Ctrl・Shift・Alt を「フォーカス前から押していた側」として `WindowsKeyRepeatGate` に記録し、その側の解放とフォーカス喪失で消すようにした。修飾キーで 30 ビット目が立つ押下は、その側に押下記録かフォーカス前の記録があるときだけリピートとし、どちらも無ければ初回の押下として `Pressed` を届ける。`ShouldTranslateKeyMessage` も同じ `IsWindowsKeyRepeat` を使う。フォーカス前から押していた側の自動リピートは今までどおり捨てる。
+- 証拠: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`WindowsWindow.cpp` を再コンパイルして `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保持。試験は作らず回していない。
+- 人が見るときの見どころ: 任意のシーンで、右 Ctrl（または右 Shift・右 Alt）を押したまま別のウィンドウからフォーカスを戻し、左側を押すと左の押下が入力として届くこと。押したままの右側の自動リピートは入力にならないこと。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- 再確認（run 20261213-192201 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の差分を読み直し、verify を回し直した。終了コード 0 で `Game.exe` のリンクまで通った。Notes: 追加の変更なし。
+- 再確認（run 20261213-234028 の反復 1）: 状態が doing に戻っていたため、取り込み済みの U1 の実装が HEAD にあることを確かめ、verify を回し直した。終了コード 0 で `WindowsWindow.cpp` を再コンパイルし `Game.exe` のリンクまで通った（`.harness/relay/G14-GR67-EDITOR-CHECK-P1-P1-P1.verify/verify-1.txt`）。追加の変更なし。
+
+- U15 ShaderSourceExpander の読み込み・include の解析・展開を ShaderReloadSet の実装と共有し、写しを消す: 着地(直し 0 回)
+
+- G19-GR106-SHADER-BUNDLE 要起票: ソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースから変換します。通常の描画経路では設定済みの ShaderManager を使います（`GrassPass.cpp:33–41,119–132,331–344,562–563`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`--check-recorded` がその絶対パスを不正として拒否します（`ShaderManager.h:88–89`、`ShaderManager.cpp:347–351`、`ShaderBakeCli.cpp:145–153,197–206`）。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースのみを配置し `--shader-bundle-required` を指定した状態で `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)`（`Library/Core/Private/Rendering/GrassPass.cpp:33-42,119-133,331-345`）を直接呼び出すと、ローカルに生成した `ShaderManager` に `SetLoadOptions` が渡されず必須指定やマニフェスト記録が効かずにソースからのコンパイルへ進む（通常の `GrassPass::Initialize` 経路では設定済みの `context.ShaderMgr` を使用）。
+
+- U1 シェーダーの読み込み・include の展開・深度の定義を ShaderSourceExpander へ出す: 着地(直し 0 回)
+- U2 シェーダーコンパイラの指紋(IShaderCompiler::GetFingerprint と VulkanShaderCompiler の実装): 着地(直し 0 回)
+- U3 シェーダーの一覧 Assets/Shaders/shaders.manifest.json: 着地(直し 0 回)
+- U4 NVSPV v0 の形式の定数 ShaderBundleFormat.h: 着地(直し 0 回)
+- U5 鍵・FNV・ステージの名前・ディスクのキャッシュ・バンドルの書き手と読み手(ShaderBinaryCache): 着地(直し 1 回)
+- U7 AssetCook --bake-shaders(焼く・網羅の確かめ・記録の確かめ): 着地(直し 0 回)
+- U6 ShaderManager がバンドル → ディスク → 変換の順に引き、SHADER_LOAD のログと記録を出す: 着地(直し 0 回)
+- Done: G19-GR106-SHADER-BUNDLE。include の展開を `ShaderSourceExpander` へ出してランタイムと AssetCook で共有し、`ShaderCacheKey`(128 bit)・コンパイラの指紋(`IShaderCompiler::GetFingerprint`)・`<exeDir>/ShaderCache/<キー>.spv` のディスクのキャッシュ・NVSPV v0(`ShaderBundleFormat.h`)・一覧 `Assets/Shaders/shaders.manifest.json`(177 件・除外 17 本)を足した。`LoadShader` はメモリ → バンドル(`GetShaderRoot()/shaders.nvspv`)→ ディスク → 変換の順に引き、`--shader-bundle-required` では未収録を失敗にする。開発ビルドは `SHADER_LOAD` を 1 行出し、`--record-shader-manifest=<path>` で読んだシェーダーを JSON に書く。AssetCook に `--bake-shaders`・`--check-coverage`・`--check-recorded` を足した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0(`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`)。1f80f8668 でビルドした AssetCook で、`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u8a/shaders.nvspv` と `--out build/ShaderBundle/u8b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE entries=176 skipped=1 bytes=4070384` exit 0、`fc /b` で `shaders.nvspv`・`shaders.nvspv.json` とも差なし。CPU だけで、Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: `neural_material_decode.slang` は Slang SDK の無い環境なので警告して飛ばした(焼いた 176 件 + 飛ばした 1 件 = 一覧の 177 件)。バンドルはソースを読まないので、開発中に `shaders.nvspv` をシェーダーのディレクトリへ置くと、シェーダーを書き換えても古い SPIR-V のまま描かれる(配布の組み立てでだけ置く)。焼いたときの深度の向き・定義がランタイムと違うバンドルは使わず、変換へ落ちる。`ShaderManager` に排他は無く、`LightingPass` の並列の経路から同時に呼ばれうるかは前からの未確認のまま(このタスクで排他は足していない)。
+- 人が見るとき: 見た目は変わらない見込み。Game の Debug 起動のログで、ランチャーと Rendering3DTest に入ったときの `SHADER_LOAD stage=...` が、1 回目は `shader_compile`、2 回目以降は `shader_cache_hit` になること。焼いたバンドルを `GetShaderRoot()` の下に置いた起動では `shader_bundle_hit` になること。
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-101507 の反復 1: 統合ブランチの取り込み後の確かめ）
+- Done: 単位はすべて着地済み（U1〜U7。U8 は確かめだけで変更なし）。統合ブランチ feature/scene-launcher を取り込んだ後の先頭 5d2706ab2 で、タスクの verify を回し直した。
+- 確かめ: `cmake --build build --config Debug --target AssetCook Game -- /m:1` exit 0（clang-cl で構成からやり直し、AssetCook.exe・Game.exe までリンク。エラー 0・警告 0。`ShaderSourceExpander.cpp`・`ShaderBinaryCache.cpp`・`ShaderManager.cpp`・`ShaderBakeCli.cpp` のコンパイルを含む。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。一覧の焼き・網羅・2 回焼いての一致は、上の 1f80f8668 での結果のまま（この環境では回し直していない）。Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- U10 AssetCook の ShaderBakeCli.cpp の std::set・std::map・std::string_view を独自型にする: 着地(直し 0 回)
+- U11 1 つのバンドルに定義の 8 通りの変体を入れ、実行時の変体で引く。版の下位の番号も照合する: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-134025 の反復 1: 差し戻しの修正の後の仕上げ）
+- Done: 評価者の差し戻し 4 件と英語の情報ログを直した（U10・U11）。(1) バンドルの索引の各項目が変体（`NORVES_SPARSE_RESIDENCY_SHADING`・`NORVES_VT_FEEDBACK`・`NORVES_VSM_STATS` の 8 通り）の指紋を持ち、(変体, 名前) の順に並ぶ。同じ SPIR-V の本体は共有する。`ShaderManager` は実行時の変体の指紋で項目を引くので、デバイスの機能で定義が足されても同じバンドルを使える。AssetCook は既定で 8 通りを全部焼く（深度の規約はバンドルに 1 つのまま）。(2) `--record-shader-manifest=<path>` は書く前に親のディレクトリを作る。(3) 形式の版を v0.1 にし、読み手は上位・下位の両方を照合する。(4) `ShaderBakeCli.cpp` の `std::set`・`std::map`・`std::string_view` を独自型（`Container::Set`・`Map`・`AnsiStringView`）にした。失敗のログ以外の `ShaderManager` の情報ログを日本語にした（失敗のログの文は変えていない）。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 31f3c6ad8（作業ツリーはきれい）で exit 0（`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`。AssetCook.exe・Game.exe は最新）。U11 の作業ツリーで、ビルドした AssetCook（RelWithDebInfo、wine）で `--check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u11a/shaders.nvspv` と `--out build/ShaderBundle/u11b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。焼いたバンドルを `GetShaderRoot()` の下に置き、`fragmentStoresAndAtomics` のある GPU で起動しても、ランチャーと Rendering3DTest のログが `SHADER_LOAD stage=shader_bundle_hit` になること。`--shader-bundle-required` でも初期化に失敗しないこと。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルは 8 通りを持つので約 9.4 MB になった（定義の無い 1 通りだけのときは約 4.1 MB）。`neural_material_decode.slang` は Slang SDK の無い環境なので今も飛ばしている（Slang での変換は未確認）。`GrassPass.cpp` の自前の ShaderManager 2 つは `SetLoadOptions` を呼ばないので、記録と `--shader-bundle-required` が効かない（バンドルとディスクのキャッシュは既定で使う）。変体の選び方と記録先のディレクトリの作成は、Game を起動して確かめてはいない。
+- U13 SetShaderDirectory でバンドルとメモリのキャッシュを替え、記録先は拡張子 .json だけを受ける: 着地(直し 0 回)
+- U14 --check-recorded は直下の .json を大小を問わず読み、vulkan_sdk に版の番号を書く。AssetCook で焼きと照合を確かめる: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-141640 の反復 1: 2 回目の差し戻しの修正と仕上げ）
+- Done: 評価者の差し戻し 3 件を直した（U13・U14）。(1) `ShaderManager::SetShaderDirectory` は末尾の区切りを `Initialize` と同じ規則でそろえ、初期化済みならメモリのキャッシュを消し、`BundlePath` を明示していなければ前のバンドルを手放して新しいディレクトリの `shaders.nvspv` を探し直す（必須の指定で見つからなければ初期化と同じエラーログ）。前のディレクトリのバンドルの SPIR-V を返さない。(2) `--record-shader-manifest=<path>` は拡張子が `.json`（大文字と小文字は区別しない）のときだけ受け、それ以外は警告して無視する（`SetLoadOptions` でも同じ検査）。`AssetCook --check-recorded <dir>` は直下の拡張子 `.json`（大小を問わない）のファイルを全部読む。(3) `shaders.nvspv.json` の `vulkan_sdk` は、`VULKAN_SDK` の末尾のディレクトリ名が数字とドットだけならその値、そうでなければビルド時の Vulkan ヘッダの版（`VK_HEADER_VERSION_COMPLETE` の major.minor.patch）。英語の失敗のログは完了条件どおり変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 9ef38c928 で exit 0（AssetCook.exe・Game.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。U14 の作業ツリーで RelWithDebInfo の AssetCook をビルドし（exit 0）、wine で次を回した。`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u14a/shaders.nvspv` と `--out build/ShaderBundle/u14b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。`shaders.nvspv.json` の `"vulkan_sdk": "1.4.309"`（この環境の `VULKAN_SDK` の末尾は `vulkan` なのでヘッダの版）。`build/ShaderBundle/u14rec` に一覧と一致する `default.json` と一覧に無い項目を持つ `rt.JSON` を置いて `--check-recorded build/ShaderBundle/u14rec` → `RECORDED_MISSING file=u14_not_listed.rgen stage=raygen entry=main source=rt.JSON`・`SHADER_RECORDED files=2 entries=2 missing=1` exit 1。`rt.JSON` を消すと `SHADER_RECORDED files=1 entries=1 missing=0` exit 0。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。`SetShaderDirectory` を呼ぶ箇所は今のエンジンに無いので、起動の流れは変わらない。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: `vulkan_sdk` の値は、SDK の導入先のディレクトリ名が版の番号でない環境ではヘッダの版（patch まで）になり、SDK の 4 つ目の番号は入らない。
+
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-185741 の反復 1: 利用枠で止まった後の仕上げ）
+- Done: 前回の反復（run 20261213-141640）は評価者 2 者とも合格の後、利用枠の上限で統合ブランチの取り込みの前に止まり、`status` が `doing` に戻っていた。作業単位はすべて着地か取り下げ済みで、コードは変えていない。仕上げの確かめを回し直して `status` を `done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が 9d24ce1fd で exit 0（Game.exe・AssetCook.exe までリンク、エラー 0。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。AssetCook の焼き・網羅・2 回焼いての一致・`vulkan_sdk`・`--check-recorded` は上の run 20261213-141640 の結果のまま（コードに変更が無いので回し直していない）。Game は起動していない。試験は作らず回していない。
+- Next: G19-GR106-PIPELINE-CACHE。
+
+## G19-GR106-SHADER-BUNDLE（2026-12-13、run 20261213-234008 の反復 1: 抜けた記録の戻しと仕上げ）
+- Done: 作業単位はすべて着地か取り下げ済み（U15 で、`ShaderSourceExpander` の読み込み・include の解析・展開を G18-GR101-CHANGE-DETECT の `ShaderReloadSet` の実装と共有し、写しを消した）。この反復ではコードを変えていない。統合ブランチの取り込み（89d98d428）で、このタスクの進捗の記録（上の各反復の Done・確かめ・Notes と U1〜U14 の着地の行）が抜けていたので、元の文のまま上に戻した（同じ内容の要起票の行は既に下にあるので戻していない）。仕上げの確かめを回して `status` を `done` にした。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が f1c849e65 で exit 0（AssetCook.exe・Game.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE.verify/verify-1.txt`）。U15 の作業ツリーで、RelWithDebInfo の AssetCook（exit 0）を wine で回した結果は次のとおり（`.harness/relay/G19-GR106-SHADER-BUNDLE-U15-verify.txt`）。`AssetCook --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage` → `SHADER_COVERAGE files=279 listed=177 excluded=17 include_only=85 missing=0` exit 0。`--out build/ShaderBundle/u15a/shaders.nvspv` と `--out build/ShaderBundle/u15b/shaders.nvspv` の 2 回 → どちらも `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1 bytes=9358412` exit 0、`cmp` で `shaders.nvspv`・`shaders.nvspv.json` とも一致。共有の前に焼いた `build/ShaderBundle/u15before/shaders.nvspv` とも `cmp` で一致（展開の結果は変わっていない）。`shaders.nvspv.json` の `"vulkan_sdk": "1.4.309"`。`build/ShaderBundle/u15rec` に一覧と一致する `default.json` と一覧に無い項目を持つ `rt.JSON` を置いて `--check-recorded build/ShaderBundle/u15rec` → `RECORDED_MISSING file=u15_not_listed.rgen stage=raygen entry=main source=rt.JSON`・`SHADER_RECORDED files=2 entries=2 missing=1` exit 1。CPU だけで、Game は起動していない。試験は作らず回していない。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動のログで、ランチャーと Rendering3DTest に入ったときの `SHADER_LOAD stage=...` が、1 回目は `shader_compile`、2 回目以降は `shader_cache_hit` になること。焼いたバンドルを `GetShaderRoot()` の下に置いた起動では `shader_bundle_hit` になること。
+- Next: G19-GR106-PIPELINE-CACHE。草の GPU 補助を単独で初期化したときの必須指定の件は G19-GR106-SHADER-BUNDLE-P1 で直す。
+- Notes: 下の要起票のうち、シェーダーのルートの中のファイルを絶対パスで `LoadShader` に渡したときの記録の件は、まだ一覧のどのタスクにも無い。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのソースだけを置き、`--shader-bundle-required` を指定して `GrassGenerateGpu::Initialize(device)` または `GrassDrawGpu::Initialize(device)` を直接呼ぶと、専用の ShaderManager に必須指定が届かず、ソースからの変換に進みます（`GrassPass.cpp:33–41,119–132,331–344`）。通常の描画経路では設定済みの ShaderManager を渡しています（同562–563行）。
+
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダールート内の `fullscreen.vert` を絶対パスで `LoadShader` に渡して記録すると、`ShaderManager.cpp:352–364` が絶対パスを保持し、`ShaderBakeCli.cpp:145–153,197–206` の相対パス検査で `--check-recorded` が拒否する。
+- G19-GR106-SHADER-BUNDLE 要起票: シェーダーのルート内のファイルを絶対パスで `ShaderManager::LoadShader` に渡し `--record-shader-manifest` で JSON へ記録したあと `AssetCook --bake-shaders --check-recorded` を実行すると、`ShaderBakeCli.cpp` の `ReadManifest`（`IsRelativeFile`）が絶対パスを不正として失敗する（`ShaderManager.h:91`・`ShaderManager.cpp:360-365`・`ShaderBakeCli.cpp:145-154,200`）。
+
+## G17-GR33-RASTER-STREAM 通常のメッシュとスキンのラスタの描画が拡張の頂点を第 2 の頂点ストリームで読む（2026-12-13、run 20261213-134023 の反復 3）
+- Done: (1) `MeshCreateInfo::ExtraVertexData`（`MeshVertexExtra` の配列。空か頂点数と同じ。違えば `MeshResource::CreateFromInfo`・`MeshResources::Register(handle, info)` が拒否）を足し、`ProceduralMeshGPUData::ExtraVertexBuffer` を頂点と同じ寿命で持たせた。(2) スキンは `SkinnedMeshAssetLease` が拡張を持ち、`SkinnedMeshGpuStore::FindOrUpload` が `ExtraVertexBuffer` を作って `SkinnedMeshPreparedDraw` に渡す。`SceneRenderer` はバッファがある描画でだけ slot 1 を束縛する。(3) `GBufferPipelineKey::bVertexExtra`（標準のプログラムで拡張を持つ描画だけ真）で ext のシェーダー（`gbuffer_ext.vert`・`skinned_gbuffer_ext.vert`・`gbuffer_ext.frag`・`gbuffer_alphaclip_ext.frag`・`gbuffer_crossfade_ext.frag`。共有部は `Common/VertexExtra.glsl`）を選び、頂点入力は `VertexLayout::CreateMeshVertexExtraStream()`（binding 1・16B・location 3〜5）で書く。パイプラインを作れないときは拡張を外す段で後退する。断片シェーダーは接線があれば T = normalize(t.xyz)・B = cross(N, T)·t.w、w = 0 なら `CalculateCotangentFrame` で TBN を作り、POM と 1 回だけ作って共用する。(4) 計算スキニングは拡張を持つスキンの dispatch だけ `skinning_compute_ext.comp`（binding 6 が入力、7 が出力）で回した接線・色・UV1 を `Skinning.ExtraVertices` に書き、`SkinningComputeInstance::bHasVertexExtra`・`ExtraVertexAddress` に位置を持たせる（読むのは G17-GR33-VISBUFFER-MEGA）。拡張のないフレームは資源を宣言しない。(5) `GBufferProgramDesc::bDisplacesVertices` を宣言したプログラムの材質かつ拡張を持つ不透明の描画だけ、方向光の影で `shadow_ext.vert`・`skinned_shadow_ext.vert` を使う。影の ext の VS は接線をワールド空間へ回す（スキンはパレットで。w はそのまま）。登録済みのプログラムは宣言しないので今の影は変わらない。`Docs/Architecture/RenderingFlow.md` に第 2 頂点ストリームの節と、ファイルごとの varying の location の表（既存 0〜12、ext 13〜15）を足した。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Core.lib・Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。GLSL のコンパイラが機械に無いので、シェーダーは include を展開した結果を読んで確かめた（ext でない入口の展開結果は変更前と同じ）。試験（`VertexExtraStreamTest`・`MeshVertexAttributeVulkanTest`）は作らない決まりで作っていない。
+- 人が見るときの見どころ: 今のシーンの資産は拡張を持たないので見た目は変わらない。接線・頂点色・UV1 を持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で、法線マップの凹凸の向きが拡張の無い資産（余接フレーム）と同じ向きであること、ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張を読む）、G17-GR33-GPU-CHECK。危険地帯（GBuffer・RHI・RenderThread・Public API）なのでランナーの評価者の反証を通す。
+- Notes: 読み込んだ静的モデルは `ModelStaging.cpp` から MegaGeometry（`CreateMegaMesh`）へ載り、`MeshCreateInfo` を通らない。`ModelStagingData::VertexExtras` を GPU へ写すのは G17-GR33-VISBUFFER-MEGA の範囲として残した（この項目の `MeshCreateInfo` の口はゲーム側が手で作るメッシュ用）。影の ext の VS は拡張の値を変位の処理の範囲に置くだけで、位置の計算にはまだ使わない（GR46 の風が使う口）。
+- U1 通常のメッシュの拡張の頂点のデータと GPU のバッファ: 着地(直し 0 回)
+- U2 スキンの拡張の頂点を描画の資産と GPU のバッファへ渡す: 着地(直し 0 回)
+- U3 拡張の頂点を読む GBuffer の頂点・断片シェーダー: 着地(直し 0 回)
+- U8 GBuffer の鍵・頂点入力・slot 1 の束縛をつなぐ（U4 の差分を当て直す）: 着地(直し 0 回)
+- U9 計算スキニングが拡張を持つスキンの接線・色・UV1 を別の出力へ書く（U5 の差分を当て直す）: 着地(直し 0 回)
+- U6 頂点を動かすと宣言したプログラムの影だけが拡張の頂点を読む口: 着地(直し 0 回)
+- U7 頂点の拡張のストリームと varying の表を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+- U10 影の ext の VS が接線をワールド空間へ回す（スキンはパレットで）: 着地(直し 0 回)
+- U11 断片シェーダーの TBN を 1 回だけ作り、接線の向き・符号・長さを余接フレームにそろえる: 着地(直し 0 回)
+- U12 独自プログラムでも拡張の頂点を鍵に保ち、拡張用の VS を選べるようにする: 着地(直し 0 回)
+- Notes（評価の差し戻しへの直し）: 頂点の接線の従法線は B = −cross(N, T)·sign(w) とした。保存の w は glTF・NVMESH の約束（cross(N, T)·w が v の減る向き）、エンジンの接空間は余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v なので、取り込みの約束と既存の見た目を変えずにシェーダーで符号を合わせた。完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆だが、(4) の「接線あり・なしで法線が一致」を優先した。裏面は余接フレームと同じく N だけを反転する。可視バッファの解決（G17-GR33-VISBUFFER-MEGA）も同じ約束に従う。
+- U13 文書の拡張の節を直しに合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-184004 の反復 2: 差し戻しの修正）
+- Done: 評価者の差し戻し 5 件を直した。(1) 独自プログラムでも `GBufferPipelineKey::bVertexExtra` を保ち、`GBufferProgramDesc::ExtraVertexShader`・`SkinnedExtraVertexShader` を宣言したプログラムだけ、その VS と binding 1 の入力で作る（宣言が無ければ今の VS で binding 1 を読まない）。独自から標準へ戻るときも拡張を保つ。(2) GBuffer と影の ext の VS は、ワールド空間へ回した接線を正規化してから渡す（正規化できなければ 4 成分とも 0）。小さな縮尺でも接線が消えない。(3) 断片シェーダーは `QueryCotangentDerivatives` で画面微分を分岐の前に 1 回だけ取り、接線があれば `BuildVertexTangentFrame`、無ければ `BuildCotangentFrame` のどちらか一方だけを組む。(4) 裏面は余接フレームと同じく N だけを反転する。(5) 頂点の接線の従法線は B = −cross(N, T)·sign(w) とし、余接フレーム・POM・可視バッファの解決と同じ B = +∂P/∂v にそろえた。`Docs/Architecture/RenderingFlow.md` の GBuffer と影の節を実装に合わせた。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外した形 `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G17-GR33-RASTER-STREAM.verify/verify-1.txt`）。ctest の 2 行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 前の反復と同じ。接線を持つ glTF を cook して `--visibility-buffer=off` で、両面の材質の裏面と表面の両方で法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じであること。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK。危険地帯なのでランナーの評価者の反証を通す。
+- Notes: 完了条件 (3) の式 B = cross(N, T)·t.w とは符号が逆（前の反復の Notes のとおり、取り込みの w の約束と既存の余接フレームの向きを両方保つため）。
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-192458 の反復 1: 判断役の判断で再開）
+- Done: 判断役の判断に従い、従法線は B = −cross(N, T)·sign(t.w)（= +∂P/∂v。余接フレーム・POM・可視バッファの解決と同じ向き）のまま変えず、完了条件 (3) をこの式に直した版で閉じた。`MeshVertexExtra.h`・`NVMESHv0.md` の cross(N, T)·w は保存の約束なので触っていない。統合ブランチ `feature/scene-launcher` を取り込み（衝突は `PROGRESS.md` の追記だけで、両側を残した）、全単位（U1〜U3・U6〜U13）は前の反復までに取り込み済み。
+- 確かめ: 取り込み後の HEAD（0f8c0a7c5）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: (a) 今のシーン（Rendering3DTest の天球・地面・球・岩、荒野の模型、起動画面のスキャンの岩）の見た目は変わらないこと。読み込んだ静的モデルは MegaGeometry へ載り、拡張の頂点を GPU へ写すのは G17-GR33-VISBUFFER-MEGA なので、この項目ではまだ頂点の接線を使わない。(b) 接線と法線マップを持つスキンの glTF を `--rig-split` で cook して置き、`--visibility-buffer=off` で見ると、法線マップの凹凸と POM のずれの向きが、拡張の無い資産（余接フレーム）と同じ向きに出ること。両面の材質の裏面も同じ。ログに `GBufferPipelineCreated ... ext=1` が出ること。
+- Next: G17-GR33-VISBUFFER-MEGA（可視バッファの解決と MegaGeometry が拡張の頂点を読む。従法線は同じ B = −cross(N, T)·sign(t.w) に従う）、G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、元の完了条件の試験（VertexExtraStreamTest・MeshVertexAttributeVulkanTest）は作っていない。撮影・GPU の計測・Game の起動による確かめは回さない決まりなので、見た目の確かめは上の見どころで人が行う。
+
+- G17-GR33-RASTER-STREAM 要起票: `Library/Core/Private/Resource/MeshResource.cpp:1279` で、`MeshResource::CreateFromInfo` に `IndexType = UInt16`、`IndexCount = 3`、`IndexDataSize = 6` のインデックス配列を渡すと、12 バイトをコピーするため配列の末尾を 6 バイト越えて読み取ります。基準版にもある不具合です。
+
+
+
+## G17-GR33-RASTER-STREAM（2026-12-13、run 20261213-235015 の反復 1: 再確認）
+- Done: 前の反復（run 20261213-192458）で完了し評価者 2 者とも合格だったが、統合の前に状態が doing に戻っていたため、統合ブランチ `feature/scene-launcher` の新しい 13 件（Windows のキー入力 2 ファイルと帳簿）を取り込み直した。衝突は `PROGRESS.md` の追記だけで、両側を残した。実装の差分は前の反復から変えていない（従法線は B = −cross(N, T)·sign(t.w) のまま）。
+- 確かめ: 取り込み後の HEAD（5cbbeb85f）でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。出力で `Linking CXX static library Library/Core/Debug/Core.lib` と `Linking CXX executable Game/Debug/Game.exe` を確認し、エラーの行は 0。
+- 人が見るときの見どころ: 前の節の (a)(b) と同じ（既存のシーンの見た目が変わらないこと。接線と法線マップを持つスキンの glTF を `--visibility-buffer=off` で見て、凹凸と POM のずれが拡張の無い資産と同じ向きに出ること）。
+- Next: G17-GR33-VISBUFFER-MEGA、G17-GR33-GPU-CHECK、G17-GR33-RASTER-STREAM-P1（16 ビットのインデックスの読み越し）。
+
+- G17-GR33-RASTER-STREAM 要起票: `MeshResource.cpp:1279` の `CreateFromInfo` に `UInt16` のインデックスを3個（6バイト）渡すと、12バイトをコピーして末尾を6バイト越えて読みます。基準版にもあり、`G17-GR33-RASTER-STREAM-P1` で起票済みです。
+
+- G17-GR33-RASTER-STREAM-P1: 統合ブランチ feature/scene-launcher を取り込み、MeshResource::CreateFromInfo の衝突を解いた(拡張頂点数の検査とインデックスの大きさの検査を両方残した)。Debug の Game のビルドは exit=0。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+- U1 CreateFromInfo のインデックスの写しを IndexType と IndexDataSize に従わせる: 着地(直し 0 回)
+## G17-GR33-RASTER-STREAM-P1（2026-12-14、run 20261213-235441 の反復 1）
+- Done: `MeshResource::CreateFromInfo` のインデックスの写しを `IndexType` に従わせた（UInt16 は 2 バイトずつ読んで uint32_t へ広げる。UInt32 は従来どおり）。`IndexDataSize` が `IndexCount` × 要素の大きさに満たないときは読まずに `NORVES_LOG_ERROR` を出して nullptr を返す。頂点の写し方とほかの欄は変えていない。
+- 証拠: verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（既定の構成。FreeType のサブモジュールを取得して構成し直した上で）。
+- Notes: `CreateFromInfo` の呼び出し元は今のところ無いので、起動して見た目を確かめる箇所は無い。
+
+- U1 草の専用 ShaderManager にバンドル必須の指定だけを渡す: 着地(直し 0 回)
+
+## G19-GR106-SHADER-BUNDLE-P1（2026-12-14）
+- Done: `GrassPass.cpp` の `InitializeGrassShaderManager` が、`--shader-bundle-required` の指定だけを起動引数から読んで専用の ShaderManager に渡すようにした。記録先（`RecordManifestPath`）は渡さないので、本体の記録 JSON は上書きされない。`ShaderManager*` を受け取る通常の経路は変えていない。Debug の Game のビルドが通った。
+- Next: G19-GR106-PIPELINE-CACHE。
+- Notes: バンドルに無い草のシェーダーで初期化が失敗する動きは、起動しての確かめを回さない決まりのため未確認。人が見るなら、`--shader-bundle-required` を付けて草のあるシーンを起動し、草が描かれることとログにソースからの変換が出ないことを見る。
+
+- U10 実行の見張りの部品を共有ヘッダへ移し、後続の新規ファイルを空の形で登録する（U1 の差分を当て直す）: 着地(直し 0 回)
+- U11 ScriptSourceTracker の読み出し・ハッシュ・ポーリングを FileChangeWatcher へ寄せる（U5 の差分を当て直す）: 着地(直し 0 回)
+- G18-GR98-COROUTINES Notes: 前の実行枠（NorvesLib-4）で作った U1・U5 の差分は、実行枠の移動で道具から特定できなくなったため、読み済みの差分を U10・U11 として当て直して着地した（中身は同じ）。ソースの監視が有効なビルド（Debug・RelWithDebInfo の Windows）では、FileChangeWatcher が同じ内容を 2 回続けて観測してから通知するので、保存から検出まで 0.25〜0.5 秒かかる。done-when (5) の「0.5 秒以内にログの値が変わる」は、G18-GR98-CHECK で台本を回すときにこの遅れを見込んで判定する。
+- U4 リロードで名前と型が一致する数値のメンバを写す ScriptReloadState: 着地(直し 0 回)
+- U3 同じスクリプトの内容のモジュールを共有する ScriptModuleCache: 着地(直し 0 回)
+- U2 コルーチンの予定表 ScriptCoroutineScheduler とスクリプトの API: 着地(直し 0 回)
+- U6 コルーチンを ScriptRuntime につなぐ（Tick の直後の再開・固定ステップの再開・解放の前の Abort）: 着地(直し 0 回)
+- U7 モジュールの共有を ScriptRuntime につなぐ（束縛・リロード・解放）: 着地(直し 0 回)
+- U8 リロードで数値の状態を新しい object へ引き継ぐ: 着地(直し 0 回)
+- U9 Scripting.md に新しい仕組みを書き、タスクの仕上げのビルドを確かめる: 着地(直し 1 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: `ScriptCoroutine.{h,cpp}` に自作の `ScriptCoroutineScheduler` を足し、`funcdef void CoroutineFn()`・`StartCoroutine`・`wait`・`waitReal`・`waitFrames`・`waitFixed`・`yield`・`waitUntil`・`join`・`Stop` をスクリプトへ公開した（コルーチンの外から待つと例外、コンテキストの上限 256、例外はコルーチンごとに止めて行番号と関数名をログに出す）。再開は ScriptComponent の Tick の直後、`waitFixed` は固定ステップの中。EndPlay・Unbind・リロードでは object の解放の前にそのコルーチンを Abort する（解放の順 EndPlay → Abort → object → context → module は保った）。リロードでは名前と型が一致する float・int・bool・string・Vector3・Quaternion のメンバを BeginPlay の前に新しい object へ写す（`ScriptReloadState`）。`ScriptModuleCache` で（論理パス, 内容のハッシュ）ごとにモジュールを共有し、リロードはソースごとに 1 回のビルドにした。`ScriptSourceTracker` の読み出し・ハッシュ・ポーリングを `FileChangeWatcher` へ寄せた（0.25 秒の周期は同じ）。実行時間の見張りは `ScriptExecutionWatch.{h,cpp}` へ移した。`Docs/Architecture/Scripting.md` に仕組みを書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい Scripting の 6 ファイルを含めてコンパイルし Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: Stats の区間 `ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`・`ScriptRuntime::BuildModule` を足した。1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の前後の値は、起動・計測をしない決まりにより取っていない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトの数値のメンバを書き換えて保存すると値を保ったまま新しい版に切り替わり、コルーチンの待ちが BeginPlay からやり直されること。同じスクリプトを多数の Entity に付けたときに読み込みが 1 回のビルドで済むこと（ログの `SCRIPT_RELOAD_STATE` の行も見る）。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめをする。
+- Notes: done-when (4) の試験と (5) の `Scripts/Test-M6AngelScriptHotReload.ps1` の `-CoroutineProbe` は、試験を作らない決まりにより作っていない（台本のファイル自体がこの作業ツリーに無い）。モジュールの共有により、同じスクリプトの束縛どうしでスクリプトの大域変数が共有になる（Scripting.md に記載）。
+- U12 持ち主が再開できない状態ならコルーチンを進めない（差し戻し 1）: 着地(直し 0 回)
+- U13 入れ子の束縛が同じ鍵を先に公開したら、そのモジュールへ乗り換える（差し戻し 2）: 着地(直し 0 回)
+- U14 ソースの監視でパスを毎周期解決し直し、リンク先の変更に追従する（差し戻し 3）: 着地(直し 0 回)
+- U15 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-184005 の反復 2）
+- Done: 差し戻しの 3 点を直した。(1) コルーチンを 1 つずつ再開する前と `waitUntil` の条件を調べた後に、ScriptComponent と持ち主の Entity の状態（破棄予約なし・階層で有効・Tick 可、束縛が fault でない）を確かめ、進められなければその回の再開をやめて待ちの残りも減らさない。条件が成立した後に止めたコルーチンは、次に進められるフレームで条件を調べ直さずに再開する（固定ステップの `waitFixed` も同じ確かめをする）。(2) 大域変数の初期化中に同じスクリプトを束縛して内側が先にモジュールを公開した場合、外側はビルドの後に公開済みのモジュールへ参照を移して自分のモジュールを捨てる（同じ論理パスと内容のモジュールは常に 1 つ）。(3) ソースの監視が有効なビルドでも、スクリプトのパスを 0.25 秒の周期ごとに解決し直し、リンク先が変わったら新しい実体を監視に足して読み比べる（解決に失敗した周期は直接読む）。`Docs/Architecture/Scripting.md` を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 1c53b5d で終了コード 0（ScriptModuleCache・ScriptCoroutine・ScriptRuntime・ScriptSourceTracker を組み直し Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測（差し戻し 4）: 1000 個のコルーチンの Tick の費用と 200 体のビルドの時間の共有の前後の値は、撮影・計測の確かめは回さない決まり（アプリを起動しない）により取っていない。人が測るときは Debug か RelWithDebInfo の Game で、Stats の `Scripting` カテゴリの `ScriptCoroutine::ResumeFrame`（毎フレームの再開）・`ScriptCoroutine::ResumeFixed`（固定ステップの再開）・`ScriptRuntime::BuildModule`（モジュールのビルド）を見る。共有の効き目は `ScriptRuntime` の `GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` でも分かる。値のまとめは `G18-GR98-CHECK` の done-when に入っている。
+- 人が見るときの見どころ: AngelScript を使うシーンで、`yield()` で待つコルーチンを持つスクリプトの `Tick` から自分の Entity を破棄または無効にすると、その後にコルーチンの続き（ログなど）が出ないこと。資産フォルダ内のリンクを経由して束縛したスクリプトで、リンク先を内容の違うファイルに替えると 0.5 秒前後で再読込が走ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと計測の値のまとめをする（起動しない決まりで今は止まっている）。
+- Notes: 入れ子の束縛での乗り換えでは、外側のモジュールの大域変数の初期化も 1 回走ってから捨てられる（同じ鍵のモジュールを 1 つにすることを優先し、入れ子の束縛は失敗にしなかった）。FileChangeWatcher には監視を外す口が無いので、リンク先を替えた後の古い監視先は残る（読み比べには影響しない）。
+- U16 同じ鍵のモジュールをビルド中なら入れ子の束縛を失敗にし、公開時の乗り換えを消す（判断役の指示 a）: 着地(直し 0 回)
+- U17 監視側の確定の内容と照らし合わせて、読み比べを省くかを決める（判断役の指示 b・c）: 着地(直し 0 回)
+- U18 文書を今の振る舞いに合わせ、タスクの仕上げのビルドを確かめる（判断役の指示 d）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-13、run 20261213-234009 の反復 2）
+- Done: 判断役の指示どおり 2 点を直し、文書を合わせた。(1) 大域変数の初期化中に、ビルド中のモジュールと論理パス・内容のハッシュが同じスクリプトを束縛しようとすると、2 回目のビルドも大域変数の初期化もせずにその束縛を `BindFailed` にし、理由を警告のログに出す（外側のビルドと束縛は続く。別のスクリプトや内容が違う場合の入れ子の束縛は今までどおり）。`ScriptModuleCache::Publish` で公開済みのモジュールへ参照を移す処理は消し、同じ組がもう公開されていればエラーのログを出して失敗にする。(2) `FileChangeWatcher::QuerySettledContent` を足し、`ScriptSourceTracker` は束縛と論理パスが変わっておらず、監視側が内容を確定済みでファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと等しいときだけ読み比べを省く。落ち着き待ちの間は読まずに待ち、それ以外は通知の有無に関わらず直接読み比べる。再束縛の直後にファイルを元の内容へ戻した場合も、確定した内容と使用中の内容が違うので検出する。(3) `Docs/Architecture/Scripting.md` の「ソースの監視」と「モジュールの共有」を今の振る舞いに合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 3a96d77 で終了コード 0（Core を組み直して Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 計測: コルーチンの再開（`ScriptCoroutine::ResumeFrame`・`ScriptCoroutine::ResumeFixed`）とモジュールのビルド（`ScriptRuntime::BuildModule`）の Stats の区間と、`GetModuleBuildCount()`・`GetModuleShareHitCount()`・`GetSharedModuleCount()` の口は置いた。値の測定と記録は起動を伴うので、判断役の判断で `G18-GR98-CHECK` に回した。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトを保存して変更が 0.25〜0.5 秒で反映されること、保存した直後に元の内容へ戻しても元の版に戻ること。大域変数の初期化から同じスクリプトを持つ Entity を作ると、その束縛だけが失敗し警告のログが出ること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: 反復 2 の Notes にある「入れ子の束縛での乗り換え」は今回の変更で無くなった。`G18-GR98-CHECK` の done-when は「`G18-GR98-COROUTINES` が記録した値をまとめる」となっているが、値は記録していないので「測って記録する」に読み替える必要がある。同じ項目の verify が指す `Scripts/Test-M6AngelScriptHotReload.ps1` は今のリポジトリに無い。
+- U19 落ち着き待ちの確認を束縛の変更より先に行い、基準を取る前の読み取り失敗も落ち着き待ちにする（反復 2 の差し戻し 1・2）: 着地(直し 0 回)
+## G18-GR98-COROUTINES（2026-12-14、run 20261214-000720 の反復 1）
+- Done: 差し戻しの 2 点を直した。(1) `ScriptSourceTracker` は監視先を解決できた束縛について、最初に `FileChangeWatcher` へ書き込みが落ち着いたかを問い、落ち着き待ちなら束縛・パス・クラス名が変わっていても読まずに待つ。束縛と論理パスの一致は、読み比べを省く条件（確定済み・存在する・確定した内容のハッシュが使用中のソースと等しい）にだけ使う。(2) `FileChangeWatcher::QuerySettledContent` は基準の有無より先に落ち着き待ちを見て、登録後の最初の観測でファイルを読めなかった場合も落ち着き待ちを返す（まだ一度も観測していないときだけ不明）。`Docs/Architecture/Scripting.md` の「ソースの監視」を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が HEAD 44bf2c3 で終了コード 0（新しく構成して FileChangeWatcher・ScriptSourceTracker・ScriptCoroutine・ScriptModuleCache・ScriptRuntime・ScriptReloadState を含めてコンパイルし、Core.lib と Game.exe のリンクまで。エラーの行 0。`.harness/relay/G18-GR98-COROUTINES.verify/verify-1.txt`）。試験は作らず回していない。
+- 人が見るときの見どころ: AngelScript を使うシーンで、スクリプトにクラスを足して保存し、すぐに ScriptComponent のクラス名をそのクラスへ替えたとき、書きかけの内容で読み込まずに保存が落ち着いてから切り替わること。
+- Next: `G18-GR98-CHECK` で実行中の Game の確かめと、コルーチンの Tick の費用・200 体のビルドの時間の測定と記録をする（起動しない決まりで今は止まっている）。
+- Notes: ファイルのロックや書き込みが続いて内容が確定しない間は、ソースの読み直しも再束縛も待ち続ける（待ちに期限は置いていない）。この実行枠では FreeType のサブモジュールが未取得だったので、本体のリポジトリにある同じ版のコミットから取得してから構成した（追跡しているファイルは変えていない）。
+
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラで +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` をそのまま再提出し、`Commit` すると +2 EV が残ります。`RenderingCoordinator.cpp:7425` で付いた登録 ID を `CameraDirector.cpp:40` が入力元とみなし、元の 0 と一致しないためです。
+## G14-GR61-LAYERS 統合ブランチの取り込み後の読み直しと仕上げ(2026-12-14、run 20261214-001218 の反復 1、完了)
+- Done: この反復ではコードを変えていない。前の実行(run 20261213-184025)は、反復 1 で `PushShot`・`UpdateShot` を直してタスクのブランチに入れた。反復 2 では統合ブランチ `feature/scene-launcher` を取り込み、`Game/GameApplicationHandler.cpp`・`CameraDirector.cpp`・`CameraDirector.h` の衝突を解いてビルドを通したが、記録を書く前に利用枠が切れて止まった。この反復では取り込んだ後のコードを読み、完了条件を満たしていることを確かめて、仕上げのビルドを通した。
+- 取り込んだ後のコードの状態: 統合ブランチから入ったのは、パストレーサーの連番の書き出し(`CameraDirector::SetSequenceFrame`)と、書き出し中にカットシーンの再生を外から進める設定(`CutsceneGameModeConfig::DrivePlayer`)。このタスクの変更は残っている。主カメラが Director の最後に書いた値のまま出し直されたかの判定(据え置きの判定)と、控えた入力へ戻す処理は、private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとまっている。`SubmitGameCamera`・`PushShot`・`UpdateShot` は、受け取ったカメラを保存する前にこの関数を呼ぶ。即時の提出 `SubmitGameCameraImmediate` は `SubmitGameCamera` を呼ぶ。カットシーンのモードは `MakeCutsceneGameModeCreator` で作り、場所の基盤のレイヤーを置く `WrapGameModeCreatorWithPostProcessLocation` を通して登録する。
+- 完了条件 (1) の手順を、取り込んだ後の `CameraDirector.cpp` でたどった結果(値は露出補正。主カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空。連番を使わない再生では `m_SequenceFrame` が 0 なので、取り込みで入った連番の分岐は通らない):
+  - 時間 0 の `PushShot` と `Commit`: Director はまだ何も書いていないので据え置きとは判定されず、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2 になる。`WriteCamera` は `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が同じ 11 で値が `m_AppliedPost` と等しいので、据え置きと判定して保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、主カメラは +2。
+  - 1 秒の線形の `ReleaseShot`: カメラの補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点も目標も −2 なので補間の結果は −2 で、`m_InputPost` も −2 のまま。レイヤーの結果は線形の半分の +1 で、これを主カメラに書く(`m_AppliedPost` も +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間もショットのレイヤーの解除も経過 1.0 秒で終わり、レイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にして、−2 のカメラをそのまま主カメラに書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`CameraDirector.cpp`・`PostProcessLayers.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` までリンクした。エラーの行は 0 件。試験は作らず回していない。Game も起動していない(どちらも決まり)。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャーから各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: ランナーが回す評価(危険地帯: カメラの確定の順)。カットシーンのショットの post は GR66。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 取り込みの衝突で `PROGRESS.md` は統合ブランチ側を採ったので、このタスクの前の記録(2026-11-29 から 2026-12-13 までの仕上げと差し戻しの直し)はこのファイルから外れている。内容は `git show 071f169ae:PROGRESS.md` で読める。既知の限界は 4 つ。`SourceCameraId` と `CameraId` がともに 0 のカメラは、描画側が `CameraId` に付けた登録 ID が入力元とみなされて控えと一致せず、据え置きと判定されない(上の `要起票` の行)。同じ `SourceCameraId` のカメラを、Director が最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。場所の表・天候の表の値は仮。
+- U5 U1 で書いてレビュー済みのレイヤーの束を、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U6 U2 で書いてレビュー済みの天候の表の部品と仮のデータを、この実行枠へ写して着地できる形にする: 着地(直し 0 回)
+- U3 天候の表をレイヤーの束へつなぎ、Cinematic のモジュールに持たせ、Director の確定で最終のカメラへ書く: 着地(直し 0 回)
+- U4 Game で環境の状態を毎フレームの確定の前に渡し、開発ビルドの起動引数 --postprocess-profile を足す: 着地(直し 0 回)
+## G14-GR61-LAYERS の仕上げ(2026-11-29、run 20261129-145221)
+- Done: ポストプロセスの重ね合わせを毎フレームのカメラの確定に入れた。Cinematic のモジュールが `PostProcessLayers`(中に `PostProcessProfileMixer` を 1 つ)を持ち、`ICinematicModule::GetPostProcessLayers()` で返す。`CameraDirector::Commit` は先頭で Unscaled の dt(有限で正のときだけ。ほかは 0)で束を進め(目標も遷移も無い早期 return のフレームでも進む)、`Commit` と `SubmitGameCameraImmediate` が描画へ渡す proxy にだけ、束の出力が bValid のときに `PostProcess` を書く。どのレイヤーも空なら入力の `PostProcess` のまま(既定は bValid=false で今の見た目)。次のブレンドの起点(`m_LastOutput`)には重ね合わせを掛けない。ショット: `CameraShotState` に `bOverridePost`・`Post` を足し、最上段が替わる `PushShot`(blendIn の時間と曲線)・最上段の `ReleaseShot`(blendOut)・最上段の `UpdateShot`(時間 0)でショットのレイヤー(最上段)を合わせる。場所: `SetBaseProfile(name, seconds)`(`Assets/PostProcess/<name>.ppprofile.json`)。天候: `Assets/PostProcess/weather.ppmap.json`(postprocess-weather.v1。雨量・雲量・霧の区間ごとのプロファイル名と重み。値は仮。仮のプロファイル `weather_rain`・`weather_overcast`)を、Game の `OnLateUpdate` が `EnvironmentSystem` の解決の後・`Commit` の前に渡す `SetWeatherInputs(MakePostProcessWeatherInputs(GetState()))`(環境が無効なら nullptr)で評価し、`Advance` の中で `SetWeatherProfile`/`ClearWeather` する。霧・空との色合わせは `SetWeatherTint` の口まで(空の評価はしない)。プロファイルと表は `TextAssetReloadTracker` でホットリロードし、壊れた表は前の値を保つ。開発ビルドの起動引数 `--postprocess-profile=<name>`(指定時だけ基盤のレイヤーを時間 0 で置く。名前が空・読めないときは起動引数の誤りとして起動を止める)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、変えたファイルの警告・エラー 0 件(出力は `.harness/runs/20261129-145221/verify-G14-GR61-LAYERS-U4-game-build.txt`)。`NorvesModule_Cinematic` の単独のビルドも終了コード 0。ctest の行は回していない(試験は作らない・回さない決まり)。
+- 人が見るときの見どころ: 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目が前と変わらないこと(どのレイヤーも空なので書かない)。`--postprocess-profile=weather_rain` のように `Assets/PostProcess` のプロファイル名を付けて起動すると、そのグレーディングが基盤のレイヤーとして全体に掛かる。`--rain=1` など環境を有効にする起動引数で入ると、表の `weather_rain` が表の `BlendSeconds` かけて効いてくる。起動中に `weather.ppmap.json` かプロファイルを書き換えると、次の確定から替わる。
+- Next: GameMode ごとの場所のプロファイル(各 GameMode の Enter で `SetBaseProfile`)と、カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない(既存の試験・ctest も回していない)。採った判断: `SetWeatherInputs` が一度も呼ばれていない間は天候のレイヤーを触らない(手で置いた `SetWeatherProfile` を保つ)。Game は毎フレーム呼ぶので、環境が無効なら天候のレイヤーは外れる。読めなかった天候のプロファイルの名前は、表を読み替えるか表の選ぶ名前が変わるまで読み直さない(毎フレームのファイルの読み込みと警告を避ける)。そのため、表が名指ししたプロファイルのファイルを起動中に後から置いても、表を書き換えるまで効かない。`UpdateShot` は上書きの有無か中身が変わったときだけ時間 0 で合わせ(同じ中身なら遷移を切らない)、`ClearShotOverride` の時間 0 はフェードアウトの途中でも即時に外す(カット・`Reset`)。Release では `--postprocess-profile` を読まない。
+- U7 天候の表が読めない名前を指しても今の天候を保って追い続け、明示のカットでショットのレイヤーを即時に確定する: 着地(直し 0 回)
+- U9 GameMode の場所の指定で基盤のレイヤーを置き、その場所を離れたら外す: 着地(直し 0 回)
+- U8 直接書き・据え置きの主カメラにもレイヤーを重ね、最後の解除を描画側へ届ける: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-11-29、run 20261129-145221)
+- Done: 評価の差し戻し 4 件を直した。(1) 直接書き・据え置きの主カメラ: `CameraDirector::Commit` の素通し(ショットもカメラの提出も遷移も無いフレーム)でも、その時点の主カメラ(ランチャー・`FreeCameraRig`・Grassland などが `RenderWorld::SetMainCamera` に直接書いた値、誰も書かなければ据え置きの値 = 合成前の proxy)を `GetRenderingCoordinator().GetMainCamera()` で読み、束の出力が有効なら `PostProcess` に載せて書き戻す(同じ値なら書かない)。書き戻すときは `CameraId` を 0 にして `SourceCameraId`・`CutSerial` を読んだ値のまま保ち、TAA の履歴を切らない。出力が空になったら、Director が最後に載せた値(`m_AppliedPost`。`WriteCamera` と素通しの書き戻しが覚え、`Reset` でも引き継ぐ)がまだ載っているときだけ既定(bValid=false)に戻す。直接書きが別の値で上書きしていれば触らない。どのレイヤーも空で前に載せていなければ一切書かない(`SetMainCamera` の回数も今のまま)。(2) 場所: モード名 → 場所のプロファイル名・秒数(既定 2 秒)の表 `Assets/PostProcess/locations.pplocations.json`(postprocess-locations.v1。同梱の表は空)と、`IGameMode` の包み `PostProcessLocationGameMode`(内側の Enter が成功してから `SetBaseProfile`、Suspend では保ち Resume で置き直し、内側の Leave の後に、置けていた基盤を同じ秒数で `ClearBaseProfile`)を足し、Game の `registerMode` で表に載ったモードだけを包む。開発ビルドで `--postprocess-profile` を指定したときは包まない(引数が勝ち、モードを離れても引数の基盤は残る)。(3) 天候の表が読めないプロファイルを指したとき: 読めなかった候補も `TextAssetReloadTracker` で追い続け、読めない間は今の天候のレイヤーと重みを保ち、同じ名前のファイルが置かれて読めた周期から表の `BlendSeconds` で切り替える(前の記録の「表を書き換えるまで読み直さない」はやめた)。(4) ショットの明示のカット: `PushShot`・`ReleaseShot` では目標が同じプロファイルでもショットのレイヤーの残りの補間を即時に確定する(同値の省略は毎フレームの `UpdateShot` だけ)。
+- 確かめ: タスクの verify のビルドの行(試験のターゲットを外した形)`cmake --build build --config Debug --target Game -- /m:1` が `Exit code: 0`。`CameraDirector.cpp`・`PostProcessLocationGameMode.cpp`・`CinematicModule.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、変えたファイルの警告・エラー 0 件(ビルドした単位の作業ツリーのソースは項目の先頭と同じ)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は回していない(試験は作らない・回さない決まり)。Game の起動・撮影はしていない(決まり)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 採った判断: 素通しの書き戻しで外すときは、元の値でなく既定(bValid=false)に戻す(Game・モジュールに主カメラの `PostProcess` を自分で書くシーンが無いため)。場所の表は起動時に一度だけ読む(ホットリロードしない。表が名指しするプロファイルは束がホットリロードする)。既知の限界: Director を通さずに主カメラを書くシーンでは、レイヤーの重ね合わせが直接書きの後の同じフレームの `Commit` で 1 回余分に `SetMainCamera` する(レイヤーが有効な間だけ)。前の記録の既知の限界のうち「読めなかった天候のプロファイルは表を書き換えるまで効かない」は無くなった。done-when (4) の `PostProcessLayerWiringTest` は絶対規則 11 に従って作っていない。
+- U10 プロファイルの読み込み元に、即時に読み直す口と最新の読み込み・解析が成功しているかを返す口を足す: 着地(直し 0 回)
+- U12 据え置きの主カメラから最後のレイヤーが外れたら、上書きする前の入力の PostProcess へ戻す: 着地(直し 0 回)
+- U11 一度読めなかった・壊れた名前のプロファイルを、明示の再指定と天候の表の再選択で読み直し、読めたときだけ切り替える: 着地(直し 0 回)
+## G14-GR61-LAYERS の再開の直し(2026-11-29、run 20261129-203842)
+- Done: 評価の差し戻し(反復 4)の 3 件を直した。(1) 据え置きの主カメラ: `CameraDirector` が上書きする前の入力の `PostProcess` を `m_InputPost` に控え(`WriteCamera` と、呼び手が書き直した主カメラを読む `ApplyLayersToMainCamera`)、最後のレイヤーが外れたときに主カメラが Director の書いた値のままなら控えた入力を書き戻す。`PostProcessSettings{}` は書かない(既定のカメラは bValid=false、固有の設定を持つカメラはその設定へ戻る)。`Reset` でも引き継ぐ。(2) 一度読めなかった名前: `PostProcessProfileSource` に `Reload()`(追跡器を Reset して即時に読み直す)と `IsCurrentValid()`(最新の読み込みと解析が成功しているときだけ true。解析の失敗は同じ内容の間保つ)を足した。`SetBaseProfile`・`SetWeatherProfile` の明示の再指定は、既存の読み込み元が不正か、どのレイヤーにも割り当てられていない(Poll されず古い)なら読み直してから判定し、読めたときだけ適用する。(3) 天候の表の再選択: 今と違う候補へ移り始めた最初のフレームだけ読み直し、以後は毎フレームの Poll で追い、最新が正常なフレームで切り替える。未配置・壊れている間は、以前に読めたことがあっても今の天候のプロファイルと重みを保つ。`Advance` は割り当て中の目標の `Original` と読み込み元の最後の正常値を比べて取り込むので、別の経路の読み直しで変更を取りこぼさない。同じ読み込み元を 1 フレームに 2 回 Poll しない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`、`build\Game\Debug\Game.exe` を生成。`CameraDirector.cpp`・`PostProcessLayers.cpp` に警告・エラー 0 件(範囲外の `MSB8065` 1 件と `LNK4099` は前から)。`Core` と `NorvesModule_Cinematic` の単体のビルドも終了コード 0(1 回目は同時に走ったビルドのヒープ不足 C1060 で落ち、`_CL_=/MP1` で再実行して通った)。試験は作らず・回さず、Game は起動していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 基盤・初回の失敗のあと再指定: 場所の表に載った名前のファイルが無い状態で入場し、ファイルを置いて入り直すと適用される(`SetNamedProfile` の読み直しの分岐)。`--postprocess-profile` も同じ道。
+  - 基盤・以前は読めたファイルが壊れたあと再指定: 壊れている間は今の基盤を保ち、直した後の次の入場で適用される。
+  - 基盤・壊れたファイルを直す(ホットリロード): 壊れている間は前の値、直した後は 0.25 秒以内の次の `Advance` から新しい値へ(遷移中なら残り時間で)。
+  - 天候・初回の失敗のあと再選択: 表が選んだ候補を覚えて毎フレーム追い、ファイルを置いたフレームで候補とその行の重みへ切り替わる。いったん離れて再選択すれば即時に読み直す。
+  - 天候・以前は読めたファイルが壊れたあと再選択(B→A→B): B が壊れている間は A とその重みのまま。B を直すと B とその行の重みへ移る。
+  - 天候・壊れたファイルを直す: 基盤と同じく前の値を保ち、直した後の `Advance` から反映。表が今と同じ名前を選ぶ間は重みだけを更新する。
+  - ショット・上の 3 つのファイルの分岐: ショットの post は `CameraShotState` の値で渡り、ファイルを読まないので当てはまらない。
+  - 固有の設定を持つカメラに重ね、外す(基盤・天候・ショット共通。Director の書き込みの口は同じ): `bValid=true` の固有の設定の主カメラを 1 回だけ直接書いて据え置き、レイヤーを重ねてから外すと元の設定に戻る。既定の主カメラは bValid=false に戻る。毎フレーム直接書く呼び手(ランチャー)では、外した後は呼び手の値のままで Director は書き足さない。ゲームカメラの提出が途切れて素通しに移ったフレームで外れても、最後に提出された入力の値へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「外すときは既定(bValid=false)に戻す」は、上書き前の入力へ戻す形に替えた。採った判断: 天候の候補のファイルが壊れている間は、候補が前に読めた値を使わず今の天候を保つ。明示の再指定で、ほかのレイヤーに割り当て中で正常な読み込み元は読み直さない(毎フレームの Poll で新しい)。既知の限界: 呼び手が Director の直前の書き込みとまったく同じ `PostProcess` を直接書くと Director の書いた値と見分けられず、外したときに前に控えた入力へ戻る。done-when (4) の試験は外した欄に従って作っていない。場所の表と天候の表の値は仮のまま。
+- U13 控えた入力と書いた値を主カメラの SourceCameraId と組で持ち、別のカメラへ前の値を書き戻さない。据え置きの判定を毎フレーム続ける: 着地(直し 1 回)
+## G14-GR61-LAYERS の仕上げ(2026-12-12、run 20261212-162556)
+- Done: 評価の差し戻し(2026-11-29 の反復 1)と、判断役が書き足した done-when (1) の「据え置き」の決まりを入れた。`CameraDirector` は控えた入力(`m_InputPost`)と書いた値(`m_AppliedPost`)を、描画側が解決した主カメラの `SourceCameraId` と組で持つ(`WriteCamera` の書き込みの後と、`ApplyLayersToMainCamera` が入力を取り直すときに記録し、`Reset` でも引き継ぐ)。据え置きは「記録と同じ `SourceCameraId` で、`PostProcess` が Director の最後に書いた値と等しいこと」と判定し、別の `SourceCameraId` へ替わったら控えを捨てて新しいカメラの値を入力として取り直す。前のカメラの値を別のカメラへ書き戻さない。あわせて、Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった先頭の早期終了を、主カメラが一度も設定されていない(両方の ID が 0 で記録とも一致しない)ときだけに直した。書き込みの世代は持たず、`RenderingCoordinator` は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `EXIT=0`、`CameraDirector.cpp` を作り直して `NorvesModule_Cinematic.lib`・`Game.exe` まで、エラー 0 件(警告は範囲外の `LNK4099` など前からのもの)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 別のカメラへの切り替え: 既定のカメラ A にレイヤーを重ねたあと、同じ値を固有の設定に持つカメラ B を直接書いてからレイヤーを外すと、B は自分の設定のまま(A の控えを書き戻さない)。
+  - 据え置きのカメラ: 一度だけ書いて据え置いたカメラにレイヤーを重ねると、遷移の続きが毎フレーム届き、外すと元の値(既定なら bValid=false、固有の設定ならその設定)へ戻る。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 既知の限界: 同じ `SourceCameraId` のカメラを、呼び手がたまたま Director の最後に書いた値とまったく同じ `PostProcess` で出し直すと据え置きとみなし、外したときに控えた入力へ戻る(done-when (1) の決まりどおり)。done-when (4) の試験は絶対規則 11 に従って作っていない。場所の表と天候の表の値は仮のまま。撮影・計測の確かめは回さない決まり。
+- U14 場所の表をレイヤーの束に持たせてホットリロードし、入場中のモードの対応を取り直す。同名の再指定で失敗中の読み込み元を読み直す: 着地(直し 0 回)
+- U15 場所の包みを入退場の通知だけにして全モード(カットシーンを含む)を包み、起動時の一度きりの表の読み込みをやめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-12、run 20261212-162556 の反復 3)
+- Done: 評価の差し戻し(反復 1)の 3 件を直した。(1) 場所の表のホットリロード: 場所の表 `Assets/PostProcess/locations.pplocations.json` は `PostProcessLayers` が `TextAssetReloadTracker` で追い、`Advance` と入退場の通知のたびに読み直す。正常な新しい表を採ったら、入場中のモードの並びを上から調べて最上段の「表に載ったモード」の行で基盤を置き直し(行が無くなれば、場所が置いた基盤だけを記録した秒数で外す)、壊れた・消えた表は前の表を保つ。包み `PostProcessLocationGameMode` は行の写しを持たず、モードの ID で `EnterLocation`(内側の Enter が成功したとき)・`LeaveLocation`(内側の Leave の後)・`ResumeLocation`(内側の Resume の後)を伝えるだけにし、表に載っているかに関係なく全モードを包む(起動後に行を足したモードにも効く)。起動時の一度きりの読み込み `LoadPostProcessLocationTable` は消した。表に無いモードを上に積んだときは、その下の場所の基盤を引き継ぐ。(2) 同名の明示の再指定: `SetBaseProfile`・`SetWeatherProfile` の同名の早期終了を、その読み込み元の最新の読み込みと解析が正常なときだけにし、失敗中なら即時に読み直して、読めれば適用する。(3) カットシーン: `MakeCutsceneGameModeCreator` を足し、Game は `CutsceneMode` を環境・音の包みを通さず、場所の包みだけを通して登録する(`RegisterCutsceneGameMode` は同じ生成関数を使い、振る舞いは同じ)。開発ビルドで `--postprocess-profile` を指定したときは、カットシーンを含む全モードを場所の包みで包まない(引数が勝つ)。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が `exit_code=0`。`CutsceneGameMode.cpp`・`PostProcessLocationGameMode.cpp`・`GameApplicationHandler.cpp` を作り直して `NorvesModule_Cinematic.lib`・`build\Game\Debug\Game.exe` まで、エラー 0 件(警告は前からの `LNK4099` だけ)。`rg -n "LoadPostProcessLocationTable|PostProcessLocationTable locations" Game Library` は該当なし。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず・回さず、Game は起動していない(決まり)。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - カットシーン: 表に `CutsceneMode` の行を足してカットシーンを Push すると、その基盤が掛かり、終わって下のモードへ戻ると下のモードの行(無ければ基盤なし)へ戻る。下のモードの環境設定は前と同じく触らない。
+  - 同名の再指定: 場所の基盤のファイルを壊してから直し、同じ場所へ入り直すと、0.25 秒の周期を待たずに直した値が掛かる。
+  - 引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(同梱の場所の表は空で、どのレイヤーも空なので主カメラへ書かない)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の「場所の表は起動時に一度だけ読む」と「表に載ったモードだけを包む」は、この直しで束のホットリロードと全モードの包みに替えた。前の記録(2026-12-12 の仕上げ)の「Director が `CameraId=0` で書き戻した据え置きのカメラに 2 フレーム目から遷移も解除も届かなかった」は理由の説明が誤り(描画側が主カメラの `CameraId` を自分の登録した ID で上書きする)で、直した後のコードの振る舞いは done-when (1) の決まりどおり。既知の限界: 開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の主カメラを値ごと写して自分の `SourceCameraId` で書くので、一度だけ書いて据え置いたシーンのカメラでこれらを入れて切ると、Director の書いた値が新しい入力として控えられ、後でレイヤーを外しても元の値へ戻らない。場所の表と天候の表の値は仮のまま。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U16 据え置きの判定をゲームカメラの提出(通常・即時)・ショット・直接書きへの重ねの全経路で共通にし、据え置きの提出では控えた入力を上書きしない: 着地(直し 0 回)
+- U17 場所の基盤を置いたモードを控え、そのモードが積みから外れたら下のモードの基盤が読めなくても外す: 着地(直し 0 回)
+  - 場所の表のホットリロード: Rendering3DTest などに入った状態で `locations.pplocations.json` にそのモードの行(`mode`・`profile`・`blendSeconds`)を足すと、0.25 秒以内の次の確定から行の秒数で基盤が掛かる。行を消すと同じ秒数で外れ、別のプロファイル名へ書き換えると切り替わる。表を壊すと前の表のまま。
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261212-225651 の反復 1)
+- Done: 評価の差し戻し(反復 3)の 2 件を直した。(1) 据え置きの判定: 主カメラが Director の書いた値のまま据え置かれているか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた値と等しい)の判定を 1 つの関数にまとめ、ゲームカメラの通常・即時の提出、ショット、直接書きの主カメラへの重ねのどの経路も同じ判定を通す。据え置きの提出では控えた入力の PostProcess を上書きせず、再提出と最後のレイヤーの解除が同じフレームに重なっても控えた入力へ戻す。即時提出が据え置きだったときは、同じフレームの Commit が Director の書いた値を入力と取り違えないよう、提出の控えの PostProcess を控えた入力に置き換える。(2) 場所の基盤: 基盤を置いたモードを控え、そのモードが積みから外れた(または表から行が消えた)ときは、下のモードのプロファイルが読めなくても、控えた秒数で基盤を外して警告(`POSTPROCESS_LOCATION cleared_on_failure=1`)を出す。基盤を置いたモードが積みと表に残っていて、切り替え先が読めないだけなら前の値を保つ。同じ名前を下のモードが引き継ぐときは、基盤を置き直さず控えのモードだけを移す。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が U16・U17 のそれぞれの作業ツリーで `exit_code=0`、`build\Game\Debug\Game.exe` まで生成し、変えたファイルのエラー・警告は 0 件(`.harness/relay/G14-GR61-LAYERS-U16-verify.txt`・`G14-GR61-LAYERS-U17-verify.txt`)。U17 の初回は、使い回しのビルドフォルダに残った古いプロジェクトが今は無い `Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp` を参照して `exit_code=1` になり、CMake が作り直した後の同じコマンドで通った。2 つの変更は触るファイルが重ならず、互いの関数も使わない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ(分岐はコードで追った):
+  - 据え置きの再提出: レイヤーが掛かった状態で、主カメラを読んで同じまま提出し直すシーンでも、最後のレイヤーを外すと元の見た目(既定のカメラなら bValid=false、固有の設定を持つカメラはその設定)へ戻る。
+  - 場所の基盤の外し: 場所の表で下のモードに置いていないプロファイル、上のモードに読めるプロファイルを指定し、上のモードを Push してから Pop すると、Pop の時点で上のモードの基盤が外れ、警告が出る。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 前の記録の場所の表の欄名を、実際の解析処理の `mode`・`profile`・`blendSeconds` に直した。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。done-when (4) の試験は絶対規則 11 に従って作っていない。撮影・計測の確かめは回さない決まり。
+- U18 ゲームカメラの据え置きの再提出は、カメラの補間の前に控えた入力の PostProcess へ戻す: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-090546 の反復 1)
+- Done: 人の判断に従い、評価の指摘 1 件だけを直した。ショットの終わりのブレンド中に、ゲームが主カメラを読んでそのまま出し直すと、カメラの補間が PostProcess を Director の書いた値との間で混ぜ、その途中の値を新しい入力と見て、戻す先の露出などが上書きされていた。`SubmitGameCamera` で提出を受けた時点で据え置きか(描画側と同じ規則で解決した SourceCameraId が控えと同じで、PostProcess が Director の最後に書いた有効な値と等しいか)を確かめ、据え置きなら控えた入力の PostProcess に置き換えてから補間に使う。判定は `CaptureInputPost` と同じ式を状態を変えない関数 `IsHeldPost` に切り出して共有した。補間の目標・遷移の起点・次の起点(`m_LastOutput`)に Director の書いた値が入らない。即時の提出も同じ入口を通るので、ブレンド中・ショット中の即時の提出も同じく直る。前の評価で確かめた `WriteCamera`・`ApplyLayersToMainCamera`・即時の提出の後処理は変えていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は単位の作業ツリーと仕上げの両方で終了コード 0。`CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `build\Game\Debug\Game.exe` まで生成し、エラー 0 件、変えたファイルの警告なし(`.harness/relay/G14-GR61-LAYERS-U18-verify.txt`・`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作っていない・回していない。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、ショットを時間をかけて外す間もゲームが主カメラを読んで出し直すシーンで、ブレンドが終わると元のカメラの設定に戻ること。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。既知の限界は前の記録のまま(開発用の `DebugCameraOverride`・`MultiViewCapture`、場所の表・天候の表の値は仮)。
+- U19 ショットの PushShot・UpdateShot でも、受け取ったカメラを保存する前に据え置きの判定を通し、判定と戻しを 1 つの関数にまとめる: 着地(直し 0 回)
+## G14-GR61-LAYERS の差し戻しの直し(2026-12-13、run 20261213-184025 の反復 1)
+- Done: 評価の指摘 1 件を直した。カットシーンなどが主カメラを読んで、そのままショットのカメラとして渡すと、渡された `PostProcess` は Director 自身が書いた重ね合わせの結果になっている。`PushShot` と `UpdateShot` はこれをそのまま保存していたので、その値が次のカメラの補間の起点(`m_LastOutput`)に残り、ショットを時間をかけて外す途中の値が「戻す先の入力」(`m_InputPost`)を上書きして、最後に元の設定へ戻らなかった。直した後は、`PushShot` と `UpdateShot` が受け取ったカメラを保存する前に、`SubmitGameCamera` と同じ判定(`IsHeldPost(ResolveSourceCameraId(camera), camera.PostProcess)`)を行い、Director の書いた値のままなら `PostProcess` を `m_InputPost` に戻す。判定と戻しは private の `CameraDirector::RestoreHeldInputPost` の 1 つにまとめ、`SubmitGameCamera`(即時の提出 `SubmitGameCameraImmediate` はこれを呼ぶ)・`PushShot`・`UpdateShot` の 3 つが、受け取った値の写しをこの関数に通してから保存する。即時の提出の後にあった同じ結果になる重複した戻しは消した。変えたのは `CameraDirector.h` と `CameraDirector.cpp` だけ。
+- 止まった記録の手順をコードでたどった結果(露出補正の値。カメラは `SourceCameraId=11`・`bValid=true`・−2 EV、ショットの上書きは +2 EV、ほかのレイヤーは空):
+  - 時間 0 の `PushShot` と `Commit`: まだ Director は何も書いていないので据え置きではなく、ショットのカメラは −2 のまま保存される。`m_LastOutput` は −2、`WriteCamera` が `m_InputPost` に −2 を控え、主カメラに +2 を書く(`m_AppliedPost` は +2)。
+  - 主カメラ(+2)を写したカメラで `UpdateShot` と `Commit`: 入力元が 11 で値が `m_AppliedPost` と同じなので据え置きと判定し、保存の前に −2 へ戻す。`m_LastOutput` は −2 のまま、`m_InputPost` は −2、主カメラは +2。直す前はここで `m_LastOutput` に +2 が入っていた。
+  - 1 秒の線形の `ReleaseShot`: 補間の起点 `m_Transition.From` は `m_LastOutput` の −2。ショットのレイヤーは 1 秒かけて外れ始める。
+  - 主カメラ(+2)を `SubmitGameCamera` で出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。起点 −2 と目標 −2 の補間は −2(同じ値どうしの補間は `BlendLinear` などが元の値をそのまま返す)。`m_InputPost` は −2 のまま。レイヤーの結果は +2 と中立の 0 の中間の +1 で、主カメラに +1 を書く(`m_AppliedPost` は +1)。
+  - 主カメラ(+1)を出し直して `Commit(0.5)`: 提出は据え置きなので −2 に戻る。カメラの補間は経過 1.0 秒で終わり、ミキサーの遷移も終わってレイヤーの結果は無効になる。`WriteCamera` は `m_AppliedPost` を無効にし、主カメラに −2 を書く。最後の主カメラの `PostProcess` は元の −2 EV。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は、単位の作業ツリー(`.harness/relay/G14-GR61-LAYERS-U19-verify.txt`)と仕上げ(`.harness/relay/G14-GR61-LAYERS.verify/verify-1.txt`)の両方で終了コード 0。どちらも `CameraDirector.cpp` を作り直し、`NorvesModule_Cinematic.lib` と `Game/Debug/Game.exe` まで生成した。エラーは 0 件で、警告は FreeType の CMake の互換の 1 件だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは BOM 付きの CRLF のまま。
+- 人が見るときの見どころ: 露出などの固有の設定を持つカメラにショットの上書きを掛け、カットシーンが主カメラを読んでショットのカメラとして渡し続ける場面で、ショットを時間をかけて外した後に元のカメラの設定へ戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は前と変わらない(どのレイヤーも空なら Director の書いた値が無く、据え置きと判定されないので、カメラは受け取ったまま保存される)。
+- Next: カットシーンのショットの post(GR66)。起動画面の輝度・彩度の指標は GR100 の指標が前提。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定と戻しの関数は、受け取った値の写しに掛けてから保存する形にそろえた(保存の前に判定する、という条件に文字どおり合わせるため)。即時の提出は今までどおり受け取ったままのカメラを `WriteCamera` に渡す(書き込みの側の判定 `CaptureInputPost` が同じ述語を見るので、結果は変わらない)。既知の限界は前の記録のまま: ショットのカメラが主カメラと別の `PostProcess` を持つ場合は、ショットの間はそのカメラの値が入力として控えられる(レイヤーが無いときに主カメラへ出る値と同じ)。同じ `SourceCameraId` のカメラを、たまたま Director の最後に書いた値とまったく同じ `PostProcess` で出すと据え置きとみなす。開発用の `DebugCameraOverride`・`MultiViewCapture` は Director が書いた後の値を新しい入力として控える。
+
+- G14-GR61-LAYERS 要起票: `SourceCameraId` と `CameraId` がともに 0 の −2 EV のカメラに +2 EV のショットを即時適用し、`Commit` 後に即時解除して `GetMainCamera()` を再提出すると、描画側が付けた登録 ID により据え置き判定が外れ、+2 EV が残ります（`CameraDirector.cpp:40`、`RenderingCoordinator.cpp:7425`）。
+
+- U1 置き場の中を指す絶対パスを置き場からの相対の名前に直して LoadShader と ReloadShader で使う: 着地(直し 0 回)
+
+### G19-GR106-SHADER-BUNDLE-P2(2026-12-14)
+- Done: `LoadShader` と `ReloadShader` の入口で、シェーダーの置き場の中を指す絶対パスを置き場からの相対の名前に直す(区切りを `/` にそろえ、英字の大文字・小文字とドライブ文字の違いは同じとみなす)。直した名前をバンドルの項目名・メモリのキャッシュの鍵・`--record-shader-manifest` の記録・ソースの読み込みに使う。置き場の外の絶対パスと相対パスの扱いは変えていない。Debug で AssetCook と Game のビルドが通った(exit=0)。
+- Next: なし。
+- Notes: 上の要起票 2 件(置き場の中の絶対パスが記録に残り `--check-recorded` が拒否する)はこの項目で直した。撮影・計測の確かめは回さない決まり。
+- U2 置き場の比較の前にパスを字面で整理し、相対の置き場を絶対化する: 着地(直し 0 回)
+- 差し戻し 1 回目の対応: 比べる前に絶対パスと置き場の両方を字面で整理し(重なった区切り・`.`・`..` を除く)、相対で設定された置き場は作業ディレクトリから絶対化してから比べる。`C:/Shaders//fullscreen.vert` も、置き場 `Assets/Shaders` に対する `<作業ディレクトリ>/Assets/Shaders/fullscreen.vert` も `fullscreen.vert` になる。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` が exit 0(Game.exe・AssetCook.exe までリンク。`.harness/relay/G19-GR106-SHADER-BUNDLE-P2.verify/verify-1.txt`)。試験は作らず回していない。
+
+- U1 新しい UI の入力・画面・部品のヘッダの宣言と CMake の列挙: 着地(直し 0 回)
+- U2 フォーカスの移動(方向のコーン・明示のリンク・並びの順・当たり判定): 着地(直し 0 回)
+- U3 画面と画面の積み・ポーズの集約・ホストへの通知: 着地(直し 0 回)
+- U4 部品の操作の状態と Button・Slider・Toggle・ScrollList: 着地(直し 0 回)
+- U5 UI の入力の取り込み(consume・押しっぱなし・束縛の表・パッドのリピート): 着地(直し 1 回)
+- U6 UiSystem への組み込みと Engine での結線: 着地(直し 0 回)
+- U7 入力の規約と UI の更新の順の文書・仕上げの確かめ: 着地(直し 1 回)
+## G15-GR68-UI-INTERACT UI の操作の部品・フォーカスの移動・UI の入力の取り込み・画面の積みとポーズの要求（2026-11-29、run 20261129-195222・反復 2、完了）
+- Done: `Library/Core/Public/UI/` に操作の部品（`UiControls`: Button・Slider・Toggle・CPU のクリップの ScrollList）と操作の状態（`UiInteraction`）、フォーカスの移動（`UiFocusNavigator`: 方向のコーンの中で中心の距離 + 直交のずれ × 重みが最小、明示のリンクを優先、Tab/Shift+Tab は登録順、無効の部品は飛ばす）、UI の入力の取り込み（`UiInputController`: `InputRouter::PriorityUI` に登録し、consume は前のフレームのモーダルと操作できる矩形で決め、UI が受けた Pressed の Released だけを止める。パッドの方向は自前のリピート。Menu の文脈から写す口は `UiInputBindings::LoadFromContext`）、画面の積み（`UiScreen`・`UiScreenStack`・`IUiHost`。ポーズする画面が 1 つ以上ある間だけ `SimulationPauseState` の Menu を 1 回積む）を置いた。`UiSystem::Tick` が入力の反映 → 積みの反映 → 各画面の `OnTick` を回し、`AppendBoardProxies` が部品の登録を確定して consume の状態を更新する。Engine の構築と破棄で Router とポーズの状態を結び、外す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」と `Docs/Architecture/TickStages.md`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク）。試験は作らない・回さない決まりなので、done-when (4) の `UiFocusNavigationTest`・`UiInputRoutingTest`・`UiPauseGateTest` は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。モーダルの画面が無い間は UI の入力の受け手がキーもマウスも止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW（Game が `IUiHost` を実装し、`OnInputContextChanged(true)` で `InputMapper::PushContext(MenuContext)` と `InputSystem::ReleaseAll` を呼び、`UiInputBindings::LoadFromContext` で Menu の文脈の Confirm・Cancel を写す）。
+- Notes: パッドのリピート（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値。`UiSystem::Tick` はシミュレーションの後に回るので、ポーズの画面を開いたフレームは進み、次のフレームから止まる。モーダルの間にフォーカスが操作できる部品に無ければ最初の有効な部品へ置く（キーとパッドで開いた直後から操作できる）。Engine の結線は `Library/Core/Private/Engine/Engine.cpp`（paths の外）に 4 行だけ足した。
+- U13 方向のコーンの外の候補へ移らず、ごく近い前方の候補を落とさない: 着地(直し 1 回)
+- U14 UI の入力の受け手の配送先を押下から解放まで保ち、押しっぱなしを新しい操作にしない: 着地(直し 1 回)
+- U15 Slider の押下と位置を部品の更新まで保ち、ホイールを最前面のリストへ渡し、OnTick の中の画面の取り外しで更新を飛ばさない: 着地(直し 1 回)
+- U11 マウスとパッドの束縛を引き当て、ポインタの有効を UiSystem から入れる: 着地(直し 2 回)
+- U12 入力の規約の文書を直しの内容にそろえ、仕上げのビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 2、完了）
+- Done: フォーカスの移動は、明示のリンクが無いとき方向の距離が正でコーンの中（境界を含む）の候補だけを「中心の距離 + 直交のずれ × 重み」で比べ、無ければその場に留まる（前方の半平面への代わりと近い候補の足切りを消した）。UI の入力の取り込みは「モーダル、またはポインタが有効（`UiScreenStack::IsCursorRequested` を `UiSystem` が毎フレーム `SetPointerActive` へ入れる）で前フレームの操作できる矩形の上」で決め、ポインタの条件はマウスのボタン・ホイールと UI の操作に束縛されたキー・パッドのボタンの押下だけに効く（非モーダルで hover した部品を Enter で決定でき、束縛の無いキーはゲームへ通る）。Repeat・Released・ドラッグは押下の配送先に従い、修飾が途中で変わっても押下時の操作を使う。パッドは切断で印を消さず、`ReleaseAll`・Background の後に押したままのボタンの Pressed を UI の操作にしない。倒れたままのスティックは中立に戻るまで方向にせず、十字とスティックのリピートはスロットごとに持つ。束縛は `FindMouseAction`・`FindGamepadAction(slot, button, modifiers)` でマウスとパッドも引き当て、パッドはスロットの一致、修飾は全種類で照合する（既定のパッドの束縛は全スロット。左ボタンの Confirm はクリックの決定と二重にしない）。Slider は押した部品の ID と最後の操作の位置を次の入力のフレームまで保って値を決め、ホイールは入力のスコープの下限以上で最前面の ScrollList（ID で登録）だけが受ける。`UiSystem::Tick` は画面の写しを取ってから `OnTick` を回す。規約は `Docs/Architecture/InputFoundation.md` の「製品の UI の入力（GR68）」に合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U12.txt`）。試験は作らない・回さない決まりなので、done-when (4) の試験は作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。カーソルを出す画面もモーダルの画面も無い間は UI の入力の受け手が何も止めないので、既存のポーズのメニュー（Esc）の開閉とカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: パッドのリピートの値（初回 0.4 秒・以後 0.1 秒・スティック 0.5）とフォーカスのコーン（半角 45 度・直交の重み 2）は根拠のない仮の値のまま。
+- U17 ホイールでスクロールした後はフォーカスへの追従を止める: 着地(直し 0 回)
+- U16 パッドの押し直しの配送先・左ボタンの束縛の押下時の判定・非モーダルのポインタの条件: 着地(直し 0 回)
+- U18 入力の規約の文書を直しにそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-12、run 20261212-162611 の反復 3、完了）
+- Done: パッドは `ReleaseAll`・`Background` の後も押したままのボタンの配送先を残し、押し直しの `Pressed` で配送先を変えず UI の操作も始めない（モーダルの間は `Pressed` だけ取り込む）。モーダルを開く前からゲームで押していたボタンの `Released` はゲームへ届き、`Released` が届かずに離れたボタンの印はサンプルで消す。左ボタンの束縛の操作はポインタの押下に載せ、有効な部品の上なら部品の操作だけ、部品の外なら束縛の操作だけを送る（部品の外の `Confirm` は画面の `OnAction` へだけ渡す）。hover とフォーカスの移動はモーダルかポインタが有効な間だけにし、非モーダルのマウスの移動は UI が押下を取ったボタンを押している間だけ取り込む。ホイールが ScrollList に届いたらフォーカスへの追従を止め、ポインタ以外でフォーカスを置くと再開する。`InputFoundation.md` の製品の UI の入力の節を合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（error C・error LNK・error MSB 0 件、`Game.exe` までリンク。`.harness/runs/20261212-162611/verify-G15-GR68-UI-INTERACT-U18.txt`）。試験は作らない・回さない決まりなので作っていない。
+- 人が見るときの見どころ: Game の `IUiHost` の実装と製品の UI の画面はまだ無い（G15-GR119-GAME-FLOW）ので、ゲームの見た目と操作は変わらない。既存のポーズのメニュー（Esc）の開閉と、パッド・マウスでのカメラの操作が今までどおり動くこと。
+- Next: G15-GR119-GAME-FLOW。
+- Notes: 部品の外の左クリックに束縛した `Confirm` は、フォーカスの部品を決定せず画面へだけ渡す形を採った。ホイールで止めた追従は、方向キーで移る先が無くてもフォーカスを置き直すので再開する。
+## G15-GR68-UI-INTERACT 人の判断による再開（2026-12-13、run 20261212-234305・反復 1、完了）
+- Done: 判断役の判断に従い、統合ブランチ feature/scene-launcher を取り込んだうえで 2 点を直した。(1) 部品 A の上で左ボタンを押し、部品 B の上で離した後の `Enter` で A が決定されていた。`UiSystem::ApplyInputEvent` の `PointerUp` で、同じ部品の上で押して離したときだけ決定する判定の後、押下を解いて、離した位置の有効な部品へ hover とフォーカス（ポインタ由来）をそろえる。部品の無い位置で離したときはフォーカスを動かさない。(2) 非モーダルでポインタが有効なとき、部品の無いスクロールの表示領域の上でも決定などのキーとパッドのボタンを UI が取り込んでいた。`UiSystem::AppendBoardProxies` が部品の当たり矩形とスクロールの表示領域を別々に `UiInputController::SetInteractiveRects` へ渡し、束縛したキー・パッドのボタンの `Pressed` と十字キーのリピートは部品の当たり矩形の上だけで取り込む。マウスのボタンとホイールは両方の上で取り込む（従来どおり）。
+- 確定した規則: マウスのポインタで UI の部品を操作できるのは、カーソルを出す画面（`UiScreen::bShowsCursor`）が積まれている間か、モーダル（`bBlocksInput`）の画面が開いている間だけ。ポインタで操作する画面は `bShowsCursor` を立てる。立てない画面（HUD など）の部品は方向キー・パッド・`Tab` で操作し、OS のカーソルが見えていても hover・フォーカスの移動・取り込みをしない（`Game/Input/CursorPolicy.cpp` がパッドの操作中やゲームの操作中にカーソルを隠す・固定するため）。`UiScreen.h` のコメントと `Docs/Architecture/InputFoundation.md` の GR68 の節に書いた。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Game.exe` をリンク、`error C`/`error LNK`/`error MSB` 0 件（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。試験は決まりにより作らない・回さない。
+- 合否に含めない端の場合（done-when の (5)）: より優先度の高い入力の受け手（リバインドの取り込み・デバッグ表示）がパッドのサンプルやボタンを先に消したときに `m_PhysicalPadButtons` が古いまま残ること。ScrollList の表示の外の部品の登録を呼び出し側が省いたときに、モーダル中のフォーカスの置き直しでスクロールの追従が再開しうること。パッドの状態が Live から Background へ移ったときに UI が取り込んだ印が残ること（次の Pressed で上書きされる）。
+- 人がゲームで確かめるときの見どころ: カーソルを出す画面で部品 A の上で押して部品 B の上で離し、そのまま `Enter` を押すと B が決定される。カーソルを出さない画面の部品にカーソルを重ねてから `Enter` を押すと、UI は取り込まずゲームへ届く。いまは製品の UI の画面がゲームに無いので、タイトルとポーズの流れを作る G15-GR119-GAME-FLOW が入ってから確かめる。
+- Next: G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- U19 離した位置の部品へ hover とフォーカスをそろえ、取り込みの矩形を部品と表示領域に分ける: 着地(直し 0 回)
+- U20 ポインタの有効の規則を UiScreen.h と入力の文書に書き、仕上げの Game のビルドを回す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 判断役の判断による仕上げ（2026-12-13、run 20261213-031800・反復 1、完了）
+- Done: 判断役の判断に従い、コードの動きは変えずに注釈と文書を直した。カーソルを出さない非モーダルの画面（HUD など）は表示だけで、キー・パッドのボタン・左スティック・OS のカーソルの位置のどれでも UI の入力を取り込まず、ゲームへ通す。方向キー・パッド・`Tab` で部品を操作する画面はモーダル（`bBlocksInput`）にする。この規則を `UiScreen.h` の `bShowsCursor`、`UiInputController.h` のクラスの注釈、`Docs/Architecture/InputFoundation.md` の GR68 の節に書き、「印を立てない画面の部品は方向キー・パッド・`Tab` で操作する」という前の記述を取り下げた。
+- Done: 統合ブランチ feature/scene-launcher を取り込んだ（5544f4d2f）。`UiSystem.h`・`UiSystem.cpp`・`PROGRESS.md` の競合は両方の変更を残して解いた。`UiSystem::Tick` では、文字の焼き直し（`UiFontService::Tick`）を入力と画面の更新より先に呼ぶ。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0、`error C`/`error LNK`/`error MSB` 0 件、`build\Game\Debug\Game.exe` までリンク（`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`）。触った 3 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面と `GameUiHost` は G15-GR119-GAME-FLOW が作るので、今は新しい UI の入力の取り込みが起きる場面は無い。画面ができたら、HUD だけを出している間に方向キー・十字キー・`Enter` がゲームへ届くこと、メニュー（モーダル）を開くと方向キー・パッド・`Tab` でフォーカスが移り、ゲームの操作が止まることを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost`（`IUiHost` の Game 側の実装）と画面を作る。
+- Notes: 遊びながら HUD の上の項目をキーで選ぶ画面が後で要るようになったら、そのときに専用の印を足す（判断役の判断）。
+- U21 カーソルを出さない非モーダルの画面は入力を取り込まない規則に注釈と文書をそろえ、仕上げの Game のビルドを回す: 着地(直し 0 回)
+
+
+- U22 表示だけの画面の部品をフォーカスの候補・当たり判定・ホイールの受け先・OnAction から外す: 着地(直し 0 回)
+## G15-GR68-UI-INTERACT 差し戻しの直し（2026-12-14、run 20261214-044011・反復 1、完了）
+- Done: 表示だけの画面（`bBlocksInput` も `bShowsCursor` も立てない非モーダルの画面。HUD など）の部品を、ほかの画面がカーソルを出していても入力の対象から外した。入力を受けるかは画面ごとに積んだ時点の `bBlocksInput || bShowsCursor` で決める（`UiScreenStack::AcceptsInputAt`）。表示だけの画面の `OnTick` の中では `UiInteraction::SetScopeAcceptsInput(false)` の間に登録するので、部品はフォーカスの候補・当たり矩形・ホイールの受け先に載らない（描画は続く）。`UiScreenStack::DispatchAction` も表示だけの画面の `OnAction` を飛ばす。画面の外（スコープ 0）で登録する部品の扱いは変えていない。`UiScreen.h` の `bShowsCursor` の注釈と `Docs/Architecture/InputFoundation.md` の GR68 の節に同じ規則を 1 文ずつ足した。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`UiInteraction.cpp`・`UiScreenStack.cpp`・`UiSystem.cpp` を再コンパイルし、`Game/Debug/Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT.verify/verify-1.txt`、HEAD fb6d2fc5c）。触った 7 本のソースは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 試験は作らない・回さない決まりにより、done-when の試験は作っておらず、ctest も回していない。アプリの起動・撮影はしていない。
+- 人がゲームで確かめるときの見どころ: Game 側の画面は G15-GR119-GAME-FLOW が作るので、今は起きる場面が無い。画面ができたら、HUD を出したままカーソルを出す別の画面を開き、HUD の部品の上にカーソルを置いても HUD の部品が hover せず、`Enter` がゲームへ届くことを見る。
+- Next: ランナーの評価者の反証（危険地帯: 入力の配送の Public API）。G15-GR119-GAME-FLOW が `GameUiHost` と画面を作る。
+- Notes: 表示だけの画面の判定は積んだ時点の印で固定する（積んでいる間に `bBlocksInput`・`bShowsCursor` を替えても数え直さない既存の決まりに合わせた）。
+
+- G15-GR68-UI-INTERACT 要起票: 背面の表示専用 HUD と前面の画面に同じ非ゼロ ID の `ScrollList` を置き、前面でホイールを下に回すと、先に更新する HUD がスクロール量を使い切り、前面が動きません（`UiControls.cpp:197`、`UiInteraction.cpp:128–136`）。
+- G15-GR68-UI-INTERACT 要起票: 非モーダル画面の `ScrollList` で全項目を毎フレーム登録し、A にカーソルを合わせます。マウスを動かさずホイールで B が同じ位置に来るまで送り、表示更新後に `Enter` を押すと、A にフォーカスが残って A が決定されます（`UiSystem.cpp:206–210,236–258,368–398`）。
+
+- U1 IWindow と WindowsWindow に最小化の状態・通知と閉じる要求を足す: 着地(直し 0 回)
+- U2 IApplicationHandler に閉じる要求の問い合わせ OnCloseRequested を足す: 着地(直し 0 回)
+- U3 音のモジュールがポーズの理由を受けて、全体か世界の音だけを一時停止する: 着地(直し 1 回)
+- U4 ApplicationProcessor で窓の出来事をポーズの理由と終了へつなぎ、偽の出来事の起動引数を足す: 着地(直し 0 回)
+## G15-GR119-WINDOW-EVENTS 仕上げ（2026-11-29、run 20261129-060456・反復 2。上の U1〜U4 はこの項目の単位）
+- Done: (1) `IWindow` に `IsMinimized()`・`OnMinimizedChanged()`・`ConsumeCloseRequest()`。`WindowsWindow` は WM_SIZE の SIZE_MINIMIZED/SIZE_RESTORED/SIZE_MAXIMIZED で最小化の変化を通知し、WM_CLOSE では `DestroyWindow` せずに要求を立てて 0 を返す（WM_QUERYENDSESSION は既定の処理のまま）。(2) `IApplicationHandler::OnCloseRequested()`（`ECloseRequestResponse { AllowExit, Defer }`、既定 AllowExit。`ApplicationHandlerBase` にも既定）。`ApplicationProcessor::ProcessPlatformMessages` が要求を読んで handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら続け、最初の Defer から `BootConfig::CloseRequestForceExitSeconds`（既定 10 秒、根拠のない仮）の内の 2 回目の要求で確認を待たずに終える。WM_QUIT と `--exit-after-frames` などの自動の終了は今のまま。(3) フォーカスの喪失で FocusLost（`BootConfig::bPauseOnFocusLoss`、既定 true）、最小化で Minimized を 1 回だけ積み、復帰・復元で外す。Menu の理由は触らない。入力の解除は G1 の経路のまま。(4) 音のモジュールが `OnPauseStateChanged` を受け、FocusLost か Minimized なら全ボイスを一時停止、それ以外の理由だけなら SE・環境のバスの音だけを止めて UI と音楽は鳴らす。(5) 開発ビルドだけ `--simulate-focus-loss-at-frame=<n>`・`--simulate-minimize-at-frame=<n>`・`--simulate-close-request-at-frame=<n>`（本物と同じ経路へ入れる。喪失と最小化は n+60 フレームで戻す）。ログのキーは `WINDOW_PAUSE`・`WINDOW_CLOSE_REQUEST`・`WINDOW_EVENT`。（この節の `ConsumeCloseRequest()` の名前と、最初の Defer からの時間の数え方は、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-060456/verify-G15-GR119-WINDOW-EVENTS-U4.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で `Core.lib`・`Game.exe` まで生成。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致）。
+- 試験: 試験は作らず回していない（人の決まり）。done-when (6) の `WindowPausePipelineTest`・`AudioPauseRoutingTest` は作っていない。（その後の完了条件の書き換えで、試験の (6) は完了条件から外れた。）
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で別の窓へ移るとゲームの時間が止まって音が消え、戻ると動き出す。最小化と復元でも同じ。× ボタン・Alt+F4 では今までどおりすぐ終わる（Game の handler は既定の AllowExit）。ログに `WINDOW_PAUSE reason=FocusLost op=push` などが出る。
+- Next: ランナーの評価者の反証（IWindow・IApplicationHandler は Public API）。Defer を返す終了の確認の画面と、偽の出来事を使う確かめは G15-GR119-FLOW-CHECK など後続の項目。
+- Notes: 採った判断: 接続の後に一度もフォーカスを得ていない窓の喪失（`--window-background` での起動）ではポーズしない。閉じる要求の上限が 0 のときは時間に関係なく 2 回目で終え、上限を過ぎた後の要求は新しい最初の要求として handler に聞き直す。偽のフォーカスの喪失は、今フォーカスが無ければ先に獲得を入れてから喪失を入れる。窓の接続の切り替え・終了では、その接続が積んだ FocusLost・Minimized だけを外す。既知の限界: 偽の出来事の復帰までの 60 フレームは仮の値。偽のフォーカスの獲得は本物の窓の状態と食い違ってよい（開発用）。
+- U7 停止中に要求された音を、停止の理由が外れるまでバックエンドで開始しない（保存した差分を当てる）: 着地(直し 0 回)
+- U8 閉じる要求を受信時刻つきで全ての登録窓から順に消費し、偽の窓の出来事を実際の状態と分けて持つ（保存した差分を当てる）: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-111533・反復 1。上の U7・U8 はこの項目の単位）
+- Done: 評価の差し戻し 4 点を直した。(1) 1 回のメッセージ処理で `WM_CLOSE` が 2 件届いても 2 件目を失わない: 窓が要求を受信時刻（steady_clock のナノ秒）つきで列に積み、`IApplication::ConsumeCloseRequest` が全ての登録窓から受信の早い順に返し、`ProcessPlatformMessages` が同じフレームの要求を全部順に判定する。上限の起点は保留にした要求の受信時刻。(2) メイン以外の登録窓の × も同じ経路でハンドラに届く。(3) 偽のフォーカスの喪失・最小化を実際の状態と別に持ち、偽の期間の終わりは実際の状態に戻す（偽の最小化の間に実際にも最小化していれば `Minimized` は残る）。(4) 全体停止中・世界の音の停止中に要求された音は、停止の理由がすべて外れるまでバックエンドで開始しない（Null バックエンドの単発の SE が復帰前に回収されない）。UI の音と音楽はその場で始まる。（(1)・(2) の受信時刻の列と `ConsumeCloseRequest` は、後の「閉じる要求の経路の作り直し」の節で、窓ごとの回数とフレームごとの時刻に作り直した。）
+- 証拠: `.harness/runs/20261129-111533/verify-G15-GR119-WINDOW-EVENTS-U8.txt`（U7 を入れた先頭 659e9ad の上で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 11 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、鳴っている音があるときに Alt+Tab で離れて戻ると音が止まってから鳴り直し、離れている間に要求された単発の音は戻ったときに鳴る。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 659e9ad・615e1ad）。
+- Notes: `Library/Core/Public/Application/IApplication.h`（paths の外。Application の同じ公開の型の並び）に、全ての登録窓の閉じる要求を集める純粋仮想の `ConsumeCloseRequest` を足した（実装は WindowsApplication だけ）。既知の限界: 背面で起動した直後、最初の配送の前に未フォーカスと最初のフォーカスの獲得が続けて届くと、配送の中で `FocusLost` が一度積まれてすぐ外れる（配送の後の状態は正しい）。前の反復の単位の作業ツリーが別のタスクに使い回されたので、レビュー済みの差分を当て直した（適用後の中身のハッシュが元と一致）。（`ConsumeCloseRequest` は後の節で `ConsumeCloseRequests` に作り直した。）
+- U9 偽のフォーカスの喪失で獲得を挟まず、閉じる要求を公開の口で全ての窓から失わずに集める: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 1。上の U9 はこの項目の単位）
+- Done: 評価の差し戻し 3 点を直した。(1) 実際にフォーカスを失っている間に `--simulate-focus-loss-at-frame` の偽の喪失が来ても、獲得の通知を挟まず実効の状態（実際のフォーカス && !偽の喪失）だけを送るので、`FocusLost` の理由が一度も外れず、止めている音が開始されない。偽の復帰・最小化・復元も同じ実効の状態の形にそろえた（前回の既知の限界「背面での起動時に偽の喪失が先に獲得を入れる」もこれで無くなった）。(2) `WindowsApplication::ConsumeCloseRequest` は具象型で絞らず、登録された全ての `IWindow` から公開の `ConsumeCloseRequest` で要求を出し切ってアプリ側の受信時刻の昇順の列へ移し、先頭から返す（独自の `IWindow` の × もハンドラに届く。列を伸ばせないときも取り出した要求を失わない）。(3) `WindowsWindow` の閉じる要求の列を 8 件固定から伸びる列（構築時に 8 件分を予約）にし、1 回のメッセージ処理で 9 件以上届いても期限内の再要求を捨てない（伸ばせないときは最後の要素を最新の受信時刻で上書きする）。（(2)・(3) の受信時刻の列と確保の失敗の扱いは、後の「閉じる要求の経路の作り直し」の節で作り直した。）
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U9.txt`（`cmake --build build --config Debug --target Game -- /m:1`。1 回目は実行枠の古いビルドの GLOB が今の木に無い `AIPerceptionSmokeRoutine.cpp` を指して EXIT=1、CMake の再生成の後の 2 回目が EXIT=0・エラー 0 で `Core.lib`・`Game.exe` まで生成。`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` は 1 回目でエラーなくコンパイル済み）。2 通りの numstat は 5 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab で離れている間は音が止まったままで、戻ると鳴り直す。× を続けて 2 回押しても 1 回目で終わる（Game の handler は AllowExit）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: 1 回目のビルドの失敗は実行枠のビルドのフォルダに残っていた古いプロジェクトの参照で、この項目の変更とは関係ない（再生成で消えた）。
+
+## G15-GR119-WINDOW-EVENTS 再検証の失敗の確かめ（2026-11-29、run 20261129-145219・反復 2）
+- Done: 反復 1 の後のランナーの再検証（`cmake --build build --config Debug --target Game -- /m:1`）は、`Core` の並列コンパイル中に `error C1060`（コンパイラのヒープ切れ）で EXIT=1 だった。落ちた翻訳単位は `World.cpp`（この項目で触っていない。再ビルドで再コンパイルされたのはこの 1 本だけで、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` の .obj は再検証の中でエラーなく生成済み）。ほかの実行枠のコンパイルと重なった空きメモリの不足で、コードの変更は要らない。
+- 証拠: `.harness/runs/20261129-145219/aux-G15-GR119-WINDOW-EVENTS-rebuild-after-C1060.txt`（同じ実行枠で同じコマンドを回し直し EXIT=0・エラー 0・コンパイラの警告 0。`Core.lib`・`NorvesAudioDomain.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成）。verify の ctest の行は試験を回さない決まりで回していない（Test のフォルダは既に無く、`IApplication`・`IWindow` を継承する試験の偽物も無い）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 f8a4e8d）。
+- Notes: なし。
+- U10 偽のフォーカスの喪失中は窓の入口で OS の入力を止め、閉じる要求の時刻を確保の失敗でも期限判定に要る分だけ残す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 差し戻しの直し（2026-11-29、run 20261129-145219・反復 3。上の U10 はこの項目の単位）
+- Done: 評価の差し戻し 2 点を直した。(1) `--simulate-focus-loss-at-frame` の偽の喪失の間は、実際の窓にフォーカスがあっても OS の入力（キー・文字・マウスのボタン・移動・ホイール・raw mouse）を窓の入口で入力系へ渡さない: `IWindow::SetInputSuppressed()`（既定は何もしない）を足し、`WindowsWindow` は抑止中の入力の分岐と WM_CHAR を作る前の判定（`ShouldTranslateKeyMessage`）を止める。抑止の切り替えではキーの repeat と raw mouse の履歴を消し、抑止の前から押し続けたキーの repeat だけで操作を再開させない。`ApplicationProcessor` は偽の喪失の開始・終了と窓の接続を切るときに切り替える。(2) 閉じる要求の期限判定がメモリの確保の失敗で誤らない: `WindowsWindow` は WM_CLOSE の列を伸ばせないとき、先頭（前の保留との間隔に使う）・新しい時刻・最も短い隣の間隔の両端を残して途中の 1 件を外し、空いた枠へ入れる（期限の判定は隣どうしの間隔のどれかが上限の内かで決まるので、判定は変わらない）。`WindowsApplication` は集約の列をやめ、登録時に窓ごとの先頭 1 件の枠を用意して、回収では確保せずに各窓の先頭の最小（同じ時刻なら登録の早い窓）を返す。
+- 証拠: `.harness/runs/20261129-145219/verify-G15-GR119-WINDOW-EVENTS-U10.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0・コンパイラの警告 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`WindowsApplication.cpp` をコンパイルして `Game.exe` を生成）。2 通りの numstat は 6 ファイルすべてで一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、`--simulate-focus-loss-at-frame=<n>` で起動すると、n フレームから 60 フレームの間はキー・マウスを押してもカメラや操作が動かず、戻った後は押し直すと動く。× を続けて押したときの動きは前のまま（Game の handler は AllowExit なので 1 回目で終わる）。
+- Next: ランナーの評価者の反証（前回の指摘への対応差分 d299fcf）。
+- Notes: 既知の限界: 窓のカーソルの適用（固定・非表示）の判定は実際のフォーカスのままで、抑止では変えていない。（閉じる要求の時刻の扱いは下の節で作り直した。）
+- U11 閉じる要求を窓ごとの回数だけにし、時刻はメッセージを回したフレームで 1 回だけ測る: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求の経路の作り直し（2026-11-29、run 20261129-204505・反復 1。上の U11 はこの項目の単位）
+- Done: 閉じる要求の経路を、メモリを確保しない形に作り直した。`IWindow`・`IApplication` の口を `uint32_t ConsumeCloseRequests() noexcept`（前回の取り出しから届いた回数を返して 0 に戻す。`IWindow` の既定は 0）にした。`WindowsWindow` は `WM_CLOSE` で `DestroyWindow` せずに回数を 1 足して（`UINT32_MAX` で飽和）0 を返し、`WM_NCDESTROY` の後片付けで 0 に戻す。`WindowsApplication` は登録された窓の回数を足し合わせるだけにした（窓ごとの先頭の枠と、登録時のその巻き戻しを消した）。`ApplicationProcessor::ProcessPlatformMessages` は `PumpMessages` の後に回数を 1 回取り、steady_clock の時刻を 1 回だけ測って、回数の分だけ同じ時刻で `HandleCloseRequest` を呼ぶ。判定は前のまま（保留中で前の保留から `CloseRequestForceExitSeconds` の内なら確認を待たずに `RequestExit(0)`、それ以外は handler に聞き、AllowExit なら `RequestExit(0)`、Defer なら保留の時刻を記録してループを続ける）。偽の閉じる要求は、実の要求を配り終えた後に同じ時刻で配る。受信時刻の列・間引き・配送の列・確保の失敗の分岐（try/catch）は無くなった。(1) の最小化と (3)〜(5) は変えていない。
+- 証拠: `.harness/runs/20261129-204505/verify-G15-GR119-WINDOW-EVENTS-U11.txt`（`cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 で `Core.lib` と `Game.exe` まで生成。警告は変えていないファイルの既存のものと shaderc の LNK4099 だけ。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 7 ファイルで一致。旧い `ConsumeCloseRequest`・`CloseRequestHead`・`m_CloseRequestTimes`・`RecordCloseRequest`・`hasUnbufferedRequest` の残りは 0 件）。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わる（既定の handler は AllowExit）。`--simulate-close-request-at-frame=<n>` で起動すると n フレームで閉じる要求が入り、同じく終わる。
+- Next: ランナーの評価者の反証（IWindow・IApplication の Public API が変わったので危険地帯）。
+- Notes: 既知の限界: 閉じる要求の時刻は要求ごとには測らず、メッセージを回した後にフレームごとに 1 回測った値でまとめて扱う。WM_CLOSE はスレッドがメッセージを回して DefWindowProc が SC_CLOSE を処理したときにしか届かないので、1 回の回しの中の要求どうしの差は ms の単位で、上限（既定 10 秒）よりずっと短い。そのため同じフレームに 2 件届いて 1 件目が Defer なら、2 件目は上限の内として確認を待たずに終える。回数は `WM_CLOSE` を受けた窓の後片付け（`WM_NCDESTROY`）で 0 に戻すので、登録を外す前に破棄した窓の取り出していない要求は捨てる。
+- U12 Game の起動シーンの判定で未定義の option を使うログ 2 行を直し、Debug の Game のビルドを通す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 完了条件の写しと仕上げ（2026-12-13、run 20261213-020957・反復 1。上の U12 はこの項目の単位）
+- Done: 作業ブランチの `TASKS.md` の本項目の done-when・verify・paths を、統合ブランチの文面（判断役の書き換えの後）にそろえた。今のコードを新しい (1)〜(5) と照らし合わせ、ずれが無いことを確かめた（`ConsumeCloseRequests()` は引数なしで回数を返して 0 に戻す。時刻は `PumpMessages` の後にフレームで 1 回だけ取り、上限の内かどうかはそのフレームの時刻と保留を記録したフレームの時刻の差で決める。上限 0 以下は 0 に丸めて、保留中の次の要求で時間に関わらず `RequestExit(0)`。閉じる要求の経路にメモリの確保と try/catch は無い）。前の節の古い記述（`ConsumeCloseRequest`・受信時刻の列・確保の失敗の扱い・試験 (6)）には、後の節で作り直したことを書き添えた。仕上げのビルドで、分岐元（df615a0d4）から `GameApplicationHandler::ResolveStartupScene` の `--ai-nav-smoke` の分岐のログ 2 行が未定義の `option` を参照し、Debug の Game が C2065 で落ちていたので、引数を `"--ai-nav-smoke"` に直した（統合ブランチでは後の変更でこの分岐が書き直されて直っている）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で `Core.lib`・`NorvesModule_Audio.lib`・`Game.exe` まで生成。警告は shaderc の LNK4099 と変えていないファイルの既存のものだけ）。U12 を当てる前の同じコマンドは `GameApplicationHandler.cpp` の C2065 が 2 件で落ちた。2 通りの numstat は `TASKS.md`・`PROGRESS.md`・`GameApplicationHandler.cpp` で一致。verify の ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。× ボタンではすぐ終わる（Game の handler は既定の AllowExit）。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。統合ブランチの取り込み直しはタスクボードに任せる（`ApplicationProcessor.cpp`・`IApplicationHandler.h`・`AudioDomain.cpp`・`PROGRESS.md` に加えて `GameApplicationHandler.cpp` の 2 行も衝突する。後者は統合ブランチ側の書き直しを採ればよい）。
+- Notes: 既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない）。上限 0 以下のときは、保留中の次の要求で時間に関わらず確認を待たずに終える。
+- U13 閉じる要求の配送からログを外し、配り終えた後に応答ごとの回数を 1 行だけ出す: 着地(直し 0 回)
+
+## G15-GR119-WINDOW-EVENTS 閉じる要求のログの移しと仕上げ（2026-12-14、run 20261214-044746・反復 1。上の U13 はこの項目の単位）
+- Done: 閉じる要求のログは、配り終えた後に 1 フレーム 1 行で出す。`HandleCloseRequest` からログを外し、応答の種類（`ECloseRequestOutcome` の Forced・Allowed・Deferred・Ignored）を返す形にした。`ProcessPlatformMessages` は実と偽の要求の応答をローカルの整数で数え、最後の return の直前に、回数が 1 以上のときだけ `WINDOW_CLOSE_REQUEST forced=… allowed=… deferred=… ignored=… simulated=…` を 1 行出す。偽の閉じる要求では `ConsumeSimulatedWindowEvent` の `WINDOW_EVENT` のログを出さない（フォーカスの喪失・復帰・最小化・復元の偽の出来事のログは今のまま）。閉じる要求の経路（`WM_CLOSE` での加算・`ConsumeCloseRequests`・配送のループ・`HandleCloseRequest`・偽の要求）に `LOG_`・`String`・コンテナの操作が無いことを grep で確かめた。あわせて統合ブランチ `feature/scene-launcher` を取り込んだ（この PC の clang-cl のビルドに要る `MatrixUtils.h` などの直しが統合ブランチにしか無く、作業ブランチのままでは触っていない Math のヘッダで落ちるため）。衝突は双方の追加を両方残して解き、`WindowsWindow::ShouldTranslateKeyMessage` は統合ブランチの左右の修飾キーの判定に、偽のフォーカスの喪失の抑止（`AcceptsInput()`）を合わせた。`Game/GameApplicationHandler.cpp` は統合ブランチの版をそのまま採った（U12 の 2 行の直しは統合ブランチ側で別の形で済んでいる）。
+- 証拠: `.harness/relay/G15-GR119-WINDOW-EVENTS.verify/verify-1.txt`（取り込みの後の先頭で `cmake --build build --config Debug --target Game -- /m:1` が exit=0・エラー 0 で、`ApplicationProcessor.cpp`・`WindowsWindow.cpp`・`AudioDomain.cpp`・`SoundSystem.cpp`・`AudioServiceModule.cpp` をコンパイルし `Game.exe` までリンク）。取り込みの後の差分は、統合ブランチと比べてこの項目の 18 ファイルだけで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 試験: 試験は作らず回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも（例: Rendering3DTest）、窓の × で終わり、ログに `WINDOW_CLOSE_REQUEST` が 1 行だけ出る。`--simulate-close-request-at-frame=<n>` では n フレームで同じ 1 行（`simulated=1`）が出る。Alt+Tab・最小化でゲームの時間と音が止まり、戻ると動き出す。
+- Next: ランナーの評価者の反証（IWindow・IApplication・IApplicationHandler の Public API）。×・Alt+Tab・最小化の振る舞いは G15-GR119-FLOW-CHECK で人が触って確かめる。
+- Notes: 窓を閉じようとしたときのログは、要求 1 件ごとの行から、そのフレームの要求を配り終えた後の 1 行に変わった。既知の限界は前の節のとおり（閉じる要求の時刻はフレームごとに 1 回測った値でまとめて扱い、要求ごとの受信の間隔は測らず保証もしない。上限 0 以下では保留中の次の要求で時間に関わらず終える）。この実行枠では FreeType のサブモジュールが未取得だったので、共有の控えから取得してからビルドした。
+
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+- U16 U2 の差分を当て直す: 着地(直し 0 回)
+- U15 U1 の差分を当て直し、キャッシュの排他をリロードと集合作りに広げる: 着地(直し 0 回)
+- U3 View と PostProcessStack がパスの初期化をシェーダーの持ち主の範囲で包む: 着地(直し 0 回)
+- U4 RenderingCoordinator がリロードの要求を FramePacket で受け、フレームの境界でアイドルを待って再コンパイルとパスへの通知とログを行う: 着地(直し 0 回)
+- U6 GBufferPass のシェーダーのリロード: 着地(直し 0 回)
+- U5 RenderingCoordinator がシェーダーのディレクトリを FileChangeWatcher で監視する: 着地(直し 0 回)
+- U7 VisibilityRasterPass のシェーダーのリロード: 着地(直し 0 回)
+- U8 VisibilityResolvePass のシェーダーのリロード: 着地(直し 0 回)
+- U17 U9・U10・U11 の差分を当て直す: 着地(直し 0 回)
+- U12 Game の入力 ReloadShaders(F9)と、開発ビルドでのシェーダーの監視の有効化: 着地(直し 0 回)
+- U13 EngineStatsImGuiView にシェーダーの再読み込みのボタンと結果の表示を足す: 着地(直し 0 回)
+- U14 RenderingFlow.md にシェーダーのリロードの決まりを書き、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 実行中にシェーダーを直すと、主な描画のパスが新しいシェーダーで描くようにした。`ShaderManager` は再コンパイルの結果（差し替え・変化なし・失敗とエラー文）を返し、失敗したシェーダーは前のものを残す。SPIR-V が前と同じなら差し替えない。`IViewPass` に `SupportsShaderReload()`・`OnShadersReloaded(const ShaderReloadSet&)` を足し、`GBufferPass`・`VisibilityRasterPass`・`VisibilityResolvePass`・`LightingPass`・`SkyAtmospherePass`・`VolumetricsPass`・`ToneMappingPass`・`BloomPass` が該当するシェーダーとパイプラインを手放し、`LoadShader` から取り直して作り直す。`RenderingCoordinator` は要求を `FramePacket` で受け、RenderThread のフレームの境界で `WaitIdle` の後に再コンパイルとパスへの通知を行い、`SHADER_RELOAD generation=<n> changed=<k> rebuilt=<m> failed=<f>`・`SHADER_RELOAD_FAILED`・`SHADER_RELOAD_RESTART_REQUIRED pass=<名前>` をログに出す。きっかけは Debug の文脈のアクション `ReloadShaders`（F9）、ImGui の「Engine Statistics」の「シェーダー」の欄のボタン、シェーダーのディレクトリの監視（開発ビルドだけ）。新しいパスが守る決まりを `Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」に書いた。
+- 確かめ: タスクの verify から試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行と `ShaderHotReloadVulkanTest`・`Docs/Testing.md` の 3 点は、試験を作らない・回さない決まりにより作っていない・回していない。
+- 人が見るときの見どころ: 開発ビルドの Game で、どのシーンでもよい（Rendering3DTest が分かりやすい）。`tonemapping.frag` や `lighting.frag` の定数を書き換えて保存するか F9 を押すと、再起動せずに画面が変わる。わざと壊して保存すると、画面は前のまま描き続け、「Engine Statistics」の「シェーダー」の欄にファイル名とエラー文が出る。リロードしないかぎり見た目は今と同じ。撮影・計測の確かめは回さない決まり。
+- Notes: 対応していないパス（`DDGIProbePass` の `DDGI/*.comp`、`AtmosphereProbePass`、`volumetrics_probe.frag` を読むフォグのプローブなど）のシェーダーが差し替わると、`SHADER_RELOAD_RESTART_REQUIRED` を出して再起動まで前のシェーダーで描く。`sky_atmosphere.frag` は空のパスが読むがパイプラインには使っていない。U9〜U11 は前の実行枠の作業ツリーを道具が取り込めなかったため、読み終えた差分を U17 でそのまま当て直した。`Game/GameApplicationHandler.h:186` のコメントは道具を 3 つと書いたまま（範囲外のため触っていない）。
+- U18 可視バッファの 2 パスの作り直しを、通知の中からフレームの組み立て(Compile の前)へ遅らせる: 着地(直し 0 回)
+- U19 シェーダーの持ち主の名前の記録の漏れと、英語のエラー文を直す: 着地(直し 0 回)
+- U20 RenderingFlow.md のシェーダーの再読み込みの節を今のコードに合わせ、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES 差し戻しの修正（2026-12-13、run 20261213-234008 の反復 1）
+- Done: 評価の差し戻し 3 点を直した。(1) `VisibilityRasterPass`・`VisibilityResolvePass` は通知の中ではシェーダーとパイプラインを手放して印を立てるだけにし、`IViewPass` に足した既定で何もしない `PrepareReloadedShaders(ViewRenderContext&)` で、`View` が開発ビルドで有効なパスにだけグラフの Compile の前に取り直して作り直す（無効なパスでは作り直さない）。(2) シェーダーの持ち主の名前の漏れを直した: `LightingPass` が並列の記録の準備で呼ぶ `DDGIProbePass` の読み込み、ImGui のオーバーレイのパスと描画の拡張の `Initialize` を、それぞれの名前の範囲で包む。これで `DDGI/*.comp` や `mesh2d.frag` が差し替わると `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` などの正しい名前が出る。(3) 触ったブロックの英語のエラー文を日本語にした。`Docs/Architecture/RenderingFlow.md` の「シェーダーの再読み込み」の節を今の動きに合わせた。
+- 確かめ: 試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` までリンク（`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、開発ビルドの Game で `visbuffer.frag` か `visbuffer_resolve.comp` を書き換えて保存すると、次のフレームから可視バッファの経路の絵が変わる。`DDGI/ProbeRadiance.comp` を書き換えるとログに `SHADER_RELOAD_RESTART_REQUIRED pass=DDGIProbePass` が出て、「Engine Statistics」の「シェーダー」の欄に未対応のパスとして出る。撮影・計測の確かめは回さない決まり。
+- Notes: `DDGIProbePass` のシェーダーは自動では作り直さず、再起動を促す（段階の導入）。
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261213-235851 の反復 1: 統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（シェーダーのディスクキャッシュとバンドル読み込み）を取り込み、`ShaderManager.{h,cpp}` の衝突を解いた。キャッシュの鍵は統合側の「ファイル名・ステージ・エントリーポイント」を採り、こちらのロック（`m_CacheMutex`）・読み込んだパスの記録・中身が同じかの判定・失敗時のエラー文を、統合側の `LoadFromSource` の上に載せ直した（`LoadFromSource` にエラー文の受け取り口を足した）。`BuildReloadSetForShaders`・`GetShaderOwners` はファイル名で全項目を照合し、`ReloadShadersDetailed` の一覧と件数は同じファイルを 1 件に数える。開発用の読み込みの記録（`m_RecordedShaders`）も同じロックで守る。
+- 確かめ: `cmake --build build --config Debug --target Game -- -m:1` が exit=0（Game.exe までリンク、エラー・警告なし。`.harness/runs/20261213-235851/merge-build-game.txt`）。試験は回さない決まり。
+- 人が見るときの見どころ: 見た目は変わらない見込み。Game の Debug 起動中に F9 か ImGui のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。
+- U21 GBufferPass が独自材質のシェーダー名を正規化してからリロードの対象と照合する: 着地(直し 0 回)
+- U22 リロードの失敗を同じファイルで 1 件にまとめるとき、異なるエラー文を連結して残す: 着地(直し 0 回)
+- U23 シェーダーの再読み込みの既定キーを F9 から F11 に移す: 着地(直し 0 回)
+- U25 U24 の差分を当て直し、タスクの確かめを回す: 着地(直し 0 回)
+## G18-GR101-SHADER-PASSES（2026-12-14、run 20261214-044010 の反復 1: 評価の差し戻し 4 件の修正と仕上げ）
+- Done: 評価者の差し戻し 4 件を直した。(1) `GBufferPass` は独自材質の 3 つのシェーダー名を `NormalizeShaderFileName` に通してからリロードの対象と照合する（`Custom\surface.frag` の形で登録しても作り直す）。(2) 同じファイルを別のステージで読み込んで再コンパイルがそれぞれ失敗したとき、失敗の件数はファイル単位のまま、異なるエラー文を改行で連結して ImGui まで届ける。(3) `ReloadShaders` の既定キーを衝突形状の確認と重なる F9 から F11 に移し、ImGui のボタンの表示と `RenderingFlow.md` を合わせた。(4) シェーダーの持ち主の記録（`t_ShaderLoadOwner`・`RecordShaderOwner`・`CachedShader::Owners`・`GetShaderOwners`）と `ShaderLoadOwnerScope` の働きを `NORVES_BUILD_DEVELOPMENT` の中だけにし、`View.cpp` の 2 か所・`PostProcessStack.cpp`・`GBufferPass::PrepareProgramOverlay` の呼び所を開発ビルドの塊で包んだ。Release の `ShaderLoadOwnerScope` は何もしない。
+- 確かめ: タスクの verify のビルドの行（試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`）が 9ac238e63 で exit=0（Game.exe までリンク、エラー 0。`.harness/relay/G18-GR101-SHADER-PASSES.verify/verify-1.txt`）。(4) の作業ツリーで、Release の `ShaderManager.cpp`・`View.cpp`・`PostProcessStack.cpp`・`GBufferPass.cpp` のオブジェクトのコンパイルが exit=0。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: リロードしないかぎり見た目は変わらない見込み。Game の Debug 起動中に F11 か ImGui の「Engine Statistics」の「シェーダー」欄のボタンでリロードすると、ログに `SHADER_RELOAD generation=... changed=... rebuilt=... failed=...` が 1 行出ること。F9 は衝突形状の確認だけが動くこと。
+- Next: なし（この項目は完了）。`ShaderHotReloadVulkanTest` は試験を作らない決まりで作っていない。
+- Notes: U24 は前の作業枠（NorvesLib-4-u1）で返り、道具が取り込めなかったので、読み終えた差分をそのまま U25 で当て直した。
+
+- G18-GR101-SHADER-PASSES 要起票: `Game/Debug/EngineStatsImGuiView.cpp:234–244` で、ファイル変更による再読み込みの処理中に ImGui のボタンを押し、先の要求の結果だけが届いた時点で表示を更新すると、ボタンからの要求が完了する前に「再読み込みを待っています」が消えます。
+
+- U8 Store の SDK の include の検査を、パス全体の各段を見る形に直す(評価の差し戻し): 着地(直し 0 回)
+## G19-GR122-STORE-MODULE 差し戻しの直し（2026-12-13、run 20261213-045545 の反復 5）
+- Done: 頒布先に依らないストアの抽象を `Library/Modules/Store` に置いた（反復 2〜3 で着地。統合ブランチの取り込みで進捗の記録が落ちたので、ここにまとめ直す）。`IStoreService`（実績の解除・統計・統計の保存・オーバーレイの状態と開閉の通知・言語）、`StoreDomain`（同じ実績の 2 回目の解除を後ろへ渡さない・同じ Tick の `StoreStats` を 1 回にまとめる・未初期化は InvalidState）、何もしない `NullStoreBackend`、静的ライブラリ `NorvesStoreDomain`（Core にだけリンク）と `NorvesModule_Store`。実績の対応表 `Assets/Data/Store/achievements.json`（最初は空）を読み、重複の ID・空の名前を拒否してログに出す。`BootConfig::PreflightCheck` を足し、`AppLauncher::RunApplication` が `InitializePlatform` の後・`processor.Initialize` の前に呼ぶ（Fail は致命的エラーの窓を出して終了コード 1、ExitSuccess は 0、どちらも初期化へ進まない）。方針は純関数 `Store::DecidePreflight`（`--no-store` は Debug・RelWithDebInfo だけ効く）。Game は `GameBoot.cpp` で確かめを結線し、`GameApplicationHandler.cpp` で Store のモジュールを登録する（`NORVES_GAME_STORE`）。オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
+- Done: `NorvesStoreDomain` がストアの SDK に依存したら構成の時点で `message(FATAL_ERROR)` で止める検査（`Library/Modules/Store/CMakeLists.txt` の `norves_store_check_domain_dependencies`。`cmake_language(DEFER ...)` で構成の最後に回す）。リンク先は `Core` だけを許し、リンクのオプション・ディレクトリと、自分の `Public`・`Private` 以外の include ディレクトリを止める（反復 3）。この反復で、ソースの include の検査を、すべての include 行からパス全体を取り出し、`\` を `/` にそろえて段に分け、途中のディレクトリ名と末尾のヘッダー名のどれかに `steam`・`galaxy` を含むか、`eos`・`eos_`・`eossdk` で始まる段があれば止める形に直した（評価の差し戻し: `#include "ThirdParty/Steamworks/public/steam/steam_api.h"` のように前にディレクトリ名を付けるとすり抜けていた）。マクロでの include（`#include STORE_SDK_HEADER`）も止め、自分の `Public`・`Private` にあるヘッダーへの include はたどって同じく検査する（`SOURCES` に載っていないヘッダー経由の抜け道を塞ぐ）。`#pragma comment(lib` の検査はたどったヘッダーにも当てる。
+- 確かめ: 単位の作業ツリーで `StoreDomain.cpp` の末尾に一時的に `#include "ThirdParty/Steamworks/public/steam/steam_api.h"`・`#include "ThirdParty\Steamworks\sdk\public\Steam\isteamuser.h"`・`#include "Store/StoreTempProbe.h"`・`#include STORE_SDK_HEADER` を足し、`SOURCES` に載せない `Private/Store/StoreTempProbe.h`（中身 `#include <EOS/eos_sdk.h>`）を置くと、`cmake -S . -B build` が終了コード 1 で止まり、4 件（`thirdparty/steamworks/public/steam/steam_api.h`・`thirdparty/steamworks/sdk/public/steam/isteamuser.h`・`#include store_sdk_header`・`StoreTempProbe.h` の `eos/eos_sdk.h`）が並んだ。戻した後は差分なしで構成が終了コード 0。仕上げの `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（構成が新しい検査ごと回り直り、`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、`CMakeLists.txt` の BOM と CRLF は保った。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue`（`--no-store` を付けると Debug・RelWithDebInfo では `STORE_PREFLIGHT skipped=1 source=no-store`）と `STORE_MODULE register=ok`・`STORE_MODULE init=ok backend=null achievements=0` が出る。起動の流れ（ランチャー → 各シーン）は変わらない。
+- Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。そのバックエンドは `NorvesStoreDomain` の外の別のライブラリに置く（ドメインの検査は SDK の名前を含む include を止める）。実績の中身は企画で決めて `achievements.json` に書く。
+- Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた（done-when の (5) の試験は、試験を作らない決まりにより外した）。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。include の検査は行の頭の `#include` を見るので、ブロックコメントの中の include 行も違反として並ぶ。別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。
+- U9 include のたどり方を done-when (1) の探し方にそろえる(評価の差し戻し): 着地(直し 0 回)
+
+## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-13、run 20261213-101458 の反復 1）
+- Done: 評価の差し戻し（反復 5: 同じディレクトリのヘッダーを経由した SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` の include のたどり方を done-when (1) の探し方にそろえ、引用符の include は読み込み元のファイルのディレクトリ → `Public` → `Private` の順、山括弧の include は `Public` → `Private` の順に探し、最初に見つかったヘッダーだけを検査の列に積む（同じヘッダーは二度読まない）。統合ブランチ `feature/scene-launcher` を取り込んだ。
+- 確かめ: 単位の作業ツリーで、`Private/Store/StoreDomain.cpp` から同じディレクトリの一時ヘッダーをディレクトリ名なしの引用符で include し、その中に `#include <EOS/eos_sdk.h>` を置くと構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。統合ブランチを取り込んだ後のタスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。エラーの行 0。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。前の反復の記録のとおり、Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。
+- Next: 前の反復の Next のとおり（頒布先が決まったら `IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ）。
+- Notes: 検査の範囲は done-when (1) の (a)〜(d) に限る。Store の外のヘッダー、コンパイルオプション（`/I`・`/FI` など）、全体のフラグ、ジェネレータ式による迂回は見ない。
+- U10 include のパスを元の大文字と小文字のまま取り出し・探し・照合する(評価の差し戻し): 着地(直し 0 回)
+## G19-GR122-STORE-MODULE 差し戻しの直しと仕上げ（2026-12-14、run 20261214-094132 の反復 1）
+- Done: 評価の差し戻し（反復 1: 大文字と小文字を区別するファイルシステムで、ヘッダー経由の SDK の include を見逃す）を直した。`norves_store_check_domain_dependencies` は include のパスの取り出し・ヘッダーの探索・検査済みのパスの照合を元の大文字と小文字のまま行い、小文字にした写しは SDK の名前（steam・eos・galaxy）の判定と `#pragma comment(lib)` の判定にだけ使う。マクロで書いた include は大文字の識別子でも検出する。タスクの status を done にした。
+- 確かめ: 単位の作業ツリー（Linux）で、大文字を含む一時ヘッダー経由の `#include <EOS/eos_sdk.h>`・`#pragma comment(lib)`・大文字のマクロの include の 3 件で構成が `message(FATAL_ERROR)` で止まり、戻すと構成が通った。仕上げの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面に出る変更は無い。Game を起動するとログに `STORE_PREFLIGHT backend=null result=continue` と `STORE_MODULE init=ok backend=null achievements=0` が出て、起動の流れ（ランチャー → 各シーン）は変わらない。撮影・計測の確かめは回さない決まり。
+- Next: 頒布先が決まって人が SDK を入れたら、`IStoreService` の背後に `NorvesStoreDomain` の外のライブラリでバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
+- Notes: 検査の範囲は done-when (1) に限る（Store の外のヘッダー、コンパイルオプション、全体のフラグ、ジェネレータ式による迂回は見ない）。
+- U5 BootConfig に起動の前の確かめの口を足し、AppLauncher で初期化の前に呼ぶ(U1 の切り直し): 着地(直し 0 回)
+- U6 Store の中身(NorvesStoreDomain)と実績の対応表、何もしないバックエンド(U2 の切り直し): 着地(直し 0 回)
+- U3 Store のモジュール(NorvesModule_Store)・起動の前の確かめの方針・オーバーレイのポーズ: 着地(直し 1 回)
+- U4 Game へ Store のモジュールと起動の前の確かめを組み込み、タスクのビルドを通す: 着地(直し 0 回)
+## G19-GR122-STORE-MODULE 仕上げ（2026-12-13、run 20261213-045545 の反復 2）
+- Done: 頒布先に依らないストアの抽象を `Library/Modules/Store` に置いた。`IStoreService`（実績の解除・統計・統計の保存・オーバーレイの状態と開閉の通知・言語）、`StoreDomain`（同じ実績の 2 回目の解除を後ろへ渡さない・同じ Tick の `StoreStats` を 1 回にまとめる・未初期化は InvalidState）、何もしない `NullStoreBackend`、静的ライブラリ `NorvesStoreDomain`（Core にだけリンク）と `NorvesModule_Store`。`NorvesStoreDomain` がストアの SDK にリンク・include したら構成の時点で `message(FATAL_ERROR)` で止まる。実績の対応表 `Assets/Data/Store/achievements.json`（最初は空）を読み、重複の ID・空の名前を拒否してログに出す。`BootConfig::PreflightCheck` を足し、`AppLauncher::RunApplication` が `InitializePlatform` の後・`processor.Initialize` の前に呼ぶ（Fail は致命的エラーの窓を出して終了コード 1、ExitSuccess は 0、どちらも初期化へ進まない）。方針は純関数 `Store::DecidePreflight`。Game は `GameBoot.cpp` で確かめを結線し、`GameApplicationHandler.cpp` で Store のモジュールを登録する（`NORVES_GAME_STORE`）。オーバーレイが開いている間は `SimulationPauseState` に Dialog の理由を積み、閉じたら外す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が成功（`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`。`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力、エラー 0）。試験は作らない・回さない決まりなので ctest は回していない。
+- Next: 頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。実績の中身は企画で決めて `achievements.json` に書く。
+- Notes: Null のバックエンドが副作用なしで成功すること、起動の前の確かめが Fail のとき初期化へ進まないことは、試験ではなくビルドとコードを読むことで確かめた。初期化の時点で既にオーバーレイが開いていても開いた通知は出さない（Null では起きない。実際のストアをつなぐときに見る）。Fail の経路は窓を出した後に `ShutdownPlatform` する。
+- U7 Store の SDK 依存の検査を「Core 以外は全部拒否」の形に直す(評価の差し戻し): 着地(直し 0 回)
+## G19-GR122-STORE-MODULE 差し戻しの直し（2026-12-13、run 20261213-045545 の反復 3）
+- Done: 評価の差し戻し（ストアの SDK への依存の検査がリンク先の名前を「拒否する名前の列」の正規表現で見ていて、列に無い名前、例えば `EOSSDK-Win64-Shipping` がすり抜ける）を直した。`Library/Modules/Store/CMakeLists.txt` の検査を関数 `norves_store_check_domain_dependencies` にまとめ、`cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} ...)` で構成の最後に回す（別のディレクトリから後で足したリンクも拾う）。`NorvesStoreDomain` の `LINK_LIBRARIES`・`INTERFACE_LINK_LIBRARIES` は各要素が `Core` と完全に一致しなければ止める。`LINK_OPTIONS`・`LINK_DIRECTORIES`（と `INTERFACE_` の側）は空でなければ止め、include ディレクトリは自分の `Public`・`Private` 以外を止める。ソースは SDK の include の正規表現に加えて `#pragma comment(lib` も止める。違反は全部並べて 1 回の `FATAL_ERROR` で出す。
+- 確かめ: 単位の作業ツリーで `Library/CMakeLists.txt` に一時的に `target_link_libraries(NorvesStoreDomain PRIVATE EOSSDK-Win64-Shipping)` と偽の include ディレクトリを足すと、構成が終了コード 1 で止まり、`LINK_LIBRARIES=EOSSDK-Win64-Shipping`・`INTERFACE_LINK_LIBRARIES=$<LINK_ONLY:EOSSDK-Win64-Shipping>`・`INCLUDE_DIRECTORIES=C:/FakeStoreSdk/include` が並んだ（戻した後は差分なし）。仕上げの `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（構成が新しい検査ごと回り直り、`NorvesStoreDomain.lib`・`NorvesModule_Store.lib`・`Game.exe` を出力。`.harness/relay/G19-GR122-STORE-MODULE.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりなので ctest は回していない。
+- 人が見るときの見どころ: 画面とログの変化は無い（前の反復のとおり）。
+- Next: 前の反復と同じ。頒布先が決まって人がストアの SDK を入れたら、`IStoreService` の背後にバックエンドを 1 つ足し、`RunStorePreflight` に再起動の要求と初期化の結果をつなぐ。
+- Notes: 別のディレクトリから `NorvesStoreDomain` へ `target_link_libraries` すると、CMake が付ける目印（`::@(...)`・`::@`）も違反として並ぶ。別のディレクトリからのリンクそのものを止めたいので、そのままにした。
+
+- U1 主カメラに付いた登録 ID で出し直したカメラも同じ入力元と判定する: 着地(直し 0 回)
+## G14-GR61-LAYERS-P1 入力元の ID が 0 のカメラの出し直し(2026-12-14、run 20261214-094006 の反復 1)
+- Done: `SourceCameraId` と `CameraId` がともに 0 のカメラでも、Director が書いた主カメラ(`GetMainCamera()`)をそのまま出し直したときに、ショットの露出を新しい入力として持ち越さないようにした。`RenderingCoordinator::SetMainCamera` は主カメラの `CameraId` に登録 ID を付けるので、出し直したカメラの入力元はその登録 ID と解かれ、控えの 0 と一致していなかった。`CameraDirector` に、Director が書いた後の主カメラを `ResolveSourceCameraId` で解いた ID の控え `m_PostMainCameraId` を足した。`WriteCamera` と `ApplyLayersToMainCamera` は `SetMainCamera` の直後にこの控えを更新し、`CaptureInputPost` は入力元を控え直すときに同じ ID で初期化する(前の主カメラの ID を残さない)。`Reset` でも引き継ぐ。据え置きの判定は `IsHeldPost` の 1 か所のままで、入力元が `m_PostSourceCameraId` か `m_PostMainCameraId` のどちらかと一致すれば同じ入力元とみなす。`SubmitGameCamera`(即時の提出を含む)・`PushShot`・`UpdateShot`・`ApplyLayersToMainCamera` はすべてこの判定を通る。
+- 手順をコードで追った結果(カメラは `SourceCameraId=0`・`CameraId=0`・−2 EV、ショットの上書きは +2 EV): 即時の `PushShot` と `Commit` で入力 −2・入力元 0 を控え、主カメラに +2 を書き、書いた後の主カメラの登録 ID R を `m_PostMainCameraId` に控える。即時の `ReleaseShot` の後、`GetMainCamera()`(`SourceCameraId=0`・`CameraId=R`・+2)を `SubmitGameCamera` すると、入力元は R と解かれて控えと一致し、値も最後に書いた +2 と同じなので据え置きと判定され、−2 に戻る。続く `Commit` ではレイヤーの結果が無効なので、主カメラに −2 を書く。`SourceCameraId=11` の手順では書いた後の主カメラも 11 と解かれるので、結果は前と同じ。入力元の違うカメラは、どちらの ID にも一致しないので据え置きと判定しない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は、単位の作業ツリー(`.harness/relay/G14-GR61-LAYERS-P1-U1-verify.txt`)と仕上げ(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)の両方で終了コード 0。どちらも `CameraDirector.cpp` を作り直して `Game/Debug/Game.exe` までリンクし、エラーは 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- 人が見るときの見どころ: 入力元の ID を持たないカメラに露出の上書きを持つショットを即時に掛けて外し、ゲームが主カメラを読んで出し直す場面で、元のカメラの露出に戻ること。引数なしの起動(ランチャー → 各シーン)と Rendering3DTest の見た目は変わらない。
+- Next: カットシーンのショットの post(GR66)。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: 別のカメラでも、解いた ID が 2 つの控えのどちらかと同じで、`PostProcess` も Director の最後に書いた値とまったく同じなら、出し直しと区別できない(前の限界と同じ種類)。
+- 反復 2(2026-12-14): ランナーの再実行の verify はディスクの空き不足(`No space left on device`)で `Core.lib` の書き出しに失敗していた。コードは変えずに verify を回し直し、終了コード 0 で `Core.lib` と `Game/Debug/Game.exe` までリンクした(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)。ディスクの空きは 400 MB 前後しかなく、次の Debug ビルドも同じ理由で落ちうる。
+- U2 登録 ID での一致を、入力元の ID が 0 の出し直しに限る(差し戻しの修正): 着地(直し 0 回)
+- 反復 3(2026-12-14): 評価者の差し戻し(登録 ID とコンポーネントの ID は別々に 1 から採番されるので、主カメラの登録 ID R と同じ `SourceCameraId=R`・`CameraId=R` の別のカメラを据え置きと誤判定する)を直した。`IsHeldPost` と `CaptureInputPost` は提出時の `SourceCameraId` と `CameraId` をそのまま受け取り、登録 ID との一致を使うのは「控えた入力元の ID が 0」かつ「提出の `SourceCameraId` が 0」かつ「`CameraId` が主カメラの登録 ID」のときだけにした。`m_PostMainCameraId` は主カメラの登録 ID(`GetMainCamera().CameraId`)を控え、入力を控え直すときは 0 にする。`ApplyLayersToMainCamera` は解決済みの `current.SourceCameraId` だけを渡し、控える入力元を前と同じに保つ。コードで追った結果: 両 ID 0 のカメラで `GetMainCamera()` を出し直すと −2 EV に戻り、評価者の手順(`SourceCameraId=R`・`CameraId=R` の別のカメラ)では +2 EV を保ち、`SourceCameraId=11` の手順は前と同じ。仕上げの verify は終了コード 0 で `Game/Debug/Game.exe` までリンクした(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)。
+- Notes(反復 3): 既知の限界: 入力元の ID が 0 のとき、`SourceCameraId=0` で `CameraId` が偶然主カメラの登録 ID と同じ別のカメラが、Director の最後に書いた `PostProcess` とまったく同じ値で来ると、出し直しと区別できない。また、両 ID 0 のカメラの出し直しを一度新しい入力として控えた後(露出が変わったとき)は、控える入力元が R になるので、次のショットでは `SourceCameraId=R` の別のカメラとも区別できない(G14-GR61-LAYERS の時点からある振る舞い)。
+- U3 据え置きで戻したコピーの CameraId も 0 に戻し、即時の提出は戻した後のコピーを書く(判断役の指示): 着地(直し 0 回)
+- 判断役の指示での再開(2026-12-14、run 20261214-144021 の反復 1): 評価者の差し戻し(据え置きと判定して戻したコピーに主カメラの登録 ID R が `CameraId` として残り、`UpdateShot` などで保存したそのコピーを次の `Commit` が書くと、控える入力元が 0 から R に変わる)を直した。`RestoreHeldInputPost` は据え置きと判定し、控えた入力元の ID が 0 なら、`PostProcess` に加えて `CameraId` も 0 に戻す。`SubmitGameCameraImmediate` は、戻す前の `proxy` ではなく `SubmitGameCamera` が戻した後の `m_GameCamera` に `SequenceFrame` を付けて書く(`ConsumeInputCutSerial(proxy.CutSerial)` は前と同じ)。`IsHeldPost` の判定式と `m_PostMainCameraId` の扱いは変えていない。
+- コードで追った結果(両 ID 0・−2 EV のカメラに +2 EV のショットを即時に当てて `Commit`。主カメラの登録 ID を R とする。主カメラは `SourceCameraId / CameraId / 露出`): (A) 即時に `ReleaseShot` し `GetMainCamera()` を `SubmitGameCamera` して `Commit` → 戻したコピーは 0 / 0 / −2 で、主カメラは 0 / R / −2。`SubmitGameCameraImmediate` でも同じで、主カメラの `SourceCameraId` は R にならず 0 のまま。(B) `SourceCameraId=11` の手順 → 控えた入力元が 11 なので `CameraId` は変えず、0.5 秒後 +1 EV、1 秒後 11 / R / −2 と前と同じ。(C) 即時に `ReleaseShot` し、PostProcess だけを写した別のカメラ(`SourceCameraId=R`・`CameraId=R`)を出す → 据え置きと判定せず R / R / +2。(D) `state.Camera = GetMainCamera()` で `UpdateShot` して `Commit` → 保存したショットのカメラは 0 / 0 / −2 で、控える入力元は 0 のまま。その後に (C) を行うと R / R / +2。`PushShot` で同じカメラを重ねても同じ。ショットも提出も無いフレームの `ApplyLayersToMainCamera` は `RestoreHeldInputPost` を通らないので変わらない。
+- 確かめ: 単位の verify(`.harness/relay/G14-GR61-LAYERS-P1-U3-verify.txt`)と仕上げの verify(`.harness/relay/G14-GR61-LAYERS-P1.verify/verify-1.txt`)の `cmake --build build --config Debug --target Game -- /m:1` は、どちらも終了コード 0 で `CameraDirector.cpp` を作り直して `Game/Debug/Game.exe` までリンクし、エラーは 0 件。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。
+- Next: カットシーンのショットの post(GR66)。
+- Notes(判断役の指示での再開): 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界: `GetMainCamera()` から作って PostProcess を変えたカメラは据え置きと判定されないので、今までどおり登録 ID R を入力元として控える(登録 ID とコンポーネントの ID を同じ 1 からの番号で採っている G14-GR61-LAYERS からの設計)。
+
+- G14-GR61-LAYERS-P1 要起票: 手順（D）で `GetMainCamera()` を写した直後に `state.Camera.PostProcess.Grade.ExposureBias` だけを −1 EV に変更し、ショットの上書きを +2 EV に保って `UpdateShot`、`Commit` の順に呼びます。続けて（C）を行うと、登録 ID の R が入力元として記録されているため、別のカメラの露出が +2 EV から −1 EV に変わります（`CameraDirector.cpp:80–108`、変更前からの挙動）。
+
+- U1 再読み込みの要求の番号を返し、ImGui の待ち表示をその番号で消す: 着地(直し 0 回)
+
+## G18-GR101-SHADER-PASSES-P1（2026-12-15）
+
+- Done: `RenderingCoordinator::RequestShaderReload()` がこの呼び出しで決めた要求の番号（`uint64_t`、Release は 0）を返す。ImGui の統計画面の「シェーダー」節は、ボタンで受け取った番号を覚え、`report.Serial` がその番号以上になったときだけ「再読み込みを待っています」を消す。ファイルの変更で先に送られていた要求の結果では消えない。F11 の入力のアクションは戻り値を使わないまま。Game の Debug ビルドは通った（`cmake --build build --config Debug --target Game -- /m:1` exit=0）。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。人が見るときの見どころ: Debug の Game で統計画面（ImGui）の「シェーダー」節を開き、シェーダーのファイルを保存した直後にボタンを押して、ボタンの要求の結果が出るまで「再読み込みを待っています」が残ること。
+
+- U1 ホイールの量を受け先に選んだ画面のスコープでだけ受け取らせる: 着地(直し 0 回)
+- U2 ホイールを受け付けたフレームの登録後にポインタの下で hover とフォーカスを引き直す: 着地(直し 1 回)
+## G15-GR68-UI-INTERACT-P1 ホイールの受け先とホイール後の hover（2026-12-15、run 20261215-030216 の反復 1）
+- Done: `UiInteraction::AddScroll` が受け先を選んだときにその画面のスコープを控え、`ConsumeScroll` は ID に加えて「呼んだ画面が入力を受ける」「今のスコープが控えたスコープと同じ」を満たすときだけ量を渡す（合わなければ 0 を返して量を残す）。背面のカーソルを出さない HUD に同じ ID の `ScrollList` があっても、前面のリストだけが動く。ホイールの量を受け付けたら、そのフレームと次のフレーム（`ScrollList` は登録の後にオフセットを更新するので、新しい配置が登録されるフレームまで）の部品の登録後に、今のポインタの位置で当たりを引き直す。ポインタが有効（モーダルが開いているか `IsPointerActive`）で押していないときだけ hover とフォーカスをその部品に合わせ、部品が無ければ hover だけ外す。部品 A に合わせたままホイールで B を同じ位置へ送って `Enter` を押すと B が決定される。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT-P1.verify/verify-1.txt`）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: カーソルを出す画面の `ScrollList`（ランチャーの一覧など）で、項目にカーソルを合わせたままホイールで送り、`Enter` でポインタの下の項目が決まること。HUD と前面の画面に同じ ID のリストがあるとき、前面だけが動くこと。
+- Next: なし。
+- Notes: 引き直しはホイールを受け付けたフレームから 2 フレーム続ける（オフセットの反映が 1 フレーム遅れるため）。その間にキー・パッド・Tab でフォーカスを移したときは、hover だけを引き直し、フォーカスは移した先のまま残す（反復 2 で直した）。
+- U3 ホイールの後に方向キー・パッド・Tab で移したフォーカスを引き直しで上書きしない: 着地(直し 0 回)
+
+## G15-GR68-UI-INTERACT-P1 ホイール後のキー操作のフォーカス（2026-12-15、run 20261215-030216 の反復 2）
+- Done: 評価の差し戻し（ホイール直後に方向キー・パッド・Tab で移したフォーカスが、引き直しでポインタの下の部品へ戻され、画面外の項目が決定される）を直した。`UiSystem` にフォーカスの付け替えを許す印 `m_bRefocusAfterScroll` を足し、ホイールを受け付けたときに立て、`ApplyAction` で方向・順送りのフォーカス移動を試みたときに消す。引き直しの間、hover はポインタの下に合わせ続け、フォーカスは印が立っているときだけ付け替える。引き直しのフレームが尽きたら印も消す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`Game.exe` までリンク。`.harness/relay/G15-GR68-UI-INTERACT-P1.verify/verify-1.txt`）。試験は作らない・回さない決まり。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: カーソルを出す画面の `ScrollList` で、項目にポインタを置いたままホイールで 1 行送り、すぐ ↑ を押して `Enter` を押すと、↑ で選んだ項目が決まること。
+- Next: なし。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-14、run 20261214-144022・反復 1、完了）
+
+- U1 通知の口と、サービスの作り直し・音なしでの継続: 着地(直し 0 回)
+- U2 XAudio2 の致命エラーと既定の装置の変更を通知する: 着地(直し 0 回)
+- U3 モジュールがミキサーを戻し、SoundSystem がループの再生を作り直す: 着地(直し 0 回)
+- Done: 音の出力の装置を失ったとき（XAudio2 の `OnCriticalError`）と、既定の出力の装置が替わったとき（`IMMNotificationClient::OnDefaultDeviceChanged` の eRender・eConsole）に、バックエンドが `IAudioBackendEventSink::OnBackendDeviceLost(epoch)` で知らせる。`AudioService::Tick` は最初の通知から 0.5 秒の間に来た通知を 1 回にまとめ、私有の `ReinitializeBackend()`（全部の Voice を Drained の扱い → QuiesceCallbacks → Voice の破棄 → Shutdown → ShutdownEpoch を進める → Initialize）で作り直す。失敗したら音なしで続け（`CreateVoice` などは InvalidState を返す）、次の通知で再び試す。モジュールは作り直しの回数の変化を見てバスと音量を戻し、`SoundSystem::OnBackendDeviceLost()` がループの再生を休眠にして、次の `Update` で仮想の再生位置から鳴らし直す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（3 つの変更が全部入った版。`.harness/runs/20261214-144022/verify-G19-GR118-AUDIO-DEVICE-build.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は変更ごとに一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): done-when の (4) `FakeAudioBackend` の拡張、(5) `AudioDeviceLostTest`、`Docs/Testing.md` は作っていない（`Test/` は TEST-REMOVE-1114 で消えている。試験は作らない・回さない）。
+- Notes(G19-GR118-AUDIO-DEVICE): 判断: 0.5 秒のまとめは根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceLostCoalesceSeconds`）。既定の装置の変更の通知の登録は XAudio2 の作成に失敗した後も残し、外すのは `Shutdown` だけ（音なしの間も次の通知で再び試すため）。COM は GameThread で `CoInitializeEx(COINIT_MULTITHREADED)` し、同じスレッドの `Shutdown` で解除する（別の形で初期化済みなら、そのまま使って解除しない）。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 作り直しで、再生していた音は失われる。鳴り直すのはループの再生（停止の要求の無いもの）だけ。作り直しの `Shutdown` から `Initialize` までの間に来た装置の通知は拾えない。
+- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころ（G19-GR118-RUNTIME-CHECK）: 環境音などのループが鳴るシーンで、ヘッドホンを抜くか Windows の既定の出力を切り替えると、約 0.5 秒後に Game.log に `AUDIO_DEVICE reinit=ok` が出て、ループの音が新しい装置で鳴り直す。出力の装置を全部無効にすると `AUDIO_DEVICE reinit=failed` が出て音なしで続き、有効に戻すと鳴る。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-030215・反復 1、差し戻しへの対応、完了）
+
+- U4 作り直しの後にバスと音量を戻せなければ音なしにする: 着地(直し 0 回)
+- U5 通知の登録が外れていたらゲームスレッドで間を空けて登録し直す: 着地(直し 0 回)
+- Done: 評価者の差し戻し 2 件を直した。(1) 作り直しの後にバスと音量を戻せなかったら、サービスを音なしにして次の装置の通知を待つ（`EnterAudioServiceSilentMode`。全部の声を Drained の扱いにしてバックエンドの声を破棄する。バックエンドの `Shutdown` と `QuiesceCallbacks` は呼ばず、装置の通知の受け口を残す）。欠けたバスの声が Master へ回ってミュートが外れることは無くなった。作り直しそのものに失敗したときはミキサーを呼ばない。(2) 既定の装置の変更の通知の登録が外れていたら、ゲームスレッドで 2 秒ごとに登録し直す（`IAudioBackend::IsDeviceChangeNotificationActive`・`RetryDeviceChangeNotification`。Null のバックエンドは既定の実装で再試行しない）。音なしの間に登録できたら、同じ Tick で今の出力で作り直しを試す。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（U1〜U5 が全部入った版。`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`）。編集したファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): 判断: 登録し直しの間隔 2 秒は根拠の無い仮の値（`AudioDomain.cpp` の `kDeviceNotifyRetrySeconds`）。再試行の失敗は記録せず、登録できたときだけ `AUDIO_DEVICE notify=restored` を出す。音が出ている間に登録が戻っても作り直しはしない（今の出力は動いているため）。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: バスの戻しに失敗したときは、同じ世代で `AUDIO_DEVICE reinit=ok` の後に `AUDIO_DEVICE mixer_reapply=failed` と `AUDIO_DEVICE reinit=failed reason=mixer` が続く。音が出ている間に登録が外れていた間の既定の装置の変更は追えない（装置を失えば XAudio2 の致命エラーで作り直す）。
+- Notes(G19-GR118-AUDIO-DEVICE): 人が見るときの見どころは前の反復のまま（G19-GR118-RUNTIME-CHECK）。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-030215・反復 2、統合ブランチの取り込みの後の確かめ、完了）
+
+- Done: 統合ブランチ `feature/scene-launcher` の取り込みの後に落ちた verify を回し直して通した。落ちた理由はディスクの空きが尽きたこと（`ninja: build stopped: Error writing to deps log: No space left on device.`）だけで、コードの誤りではないのでコードは変えていない。取り込みは `Library/Modules/Audio`・`Test/Modules/Audio`・`Docs/Testing.md` を変えていない。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `Game.exe` を生成（`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`。途中で切れたビルドの記録を ninja が読み直す警告 `premature end of file; recovering` が 1 行出る）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): ルートのボリュームの空きは確かめの後で 2.4G（233G 中 220G 使用）。並列ワーカーのビルドでまた尽きうる。空けるために何を消すかは人が決める。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。
+- U6 ボイスのエラーを受けた声を作り直しの予約まで Drained にしない: 着地(直し 0 回)
+
+## G19-GR118-AUDIO-DEVICE（2026-12-15、run 20261215-080020・反復 1、差し戻しへの対応、完了）
+
+- Done: ボイスのエラー（`OnVoiceError`）を受けた声を、すぐに Drained にせず Stopping のまま 0.5 秒保つようにした。その間に装置の喪失の通知（`OnCriticalError`）で作り直しが予約されたら、作り直しが全部の声を Drained にするまで保ち続ける。予約が無いまま期限を過ぎたら Drained にする。ループの音を鳴らしている間に両方のエラーが続けて届いても、`SoundSystem` がループの再生を解放しなくなり、作り直しの後の `OnBackendDeviceLost` が休眠から鳴らし直す。保留中の声は、ストリームのキューの残数でも Drained にしない（`AudioDomain.cpp`）。
+- 証拠: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で `AudioDomain.cpp` を再コンパイルし `Game.exe` をリンク（`.harness/relay/G19-GR118-AUDIO-DEVICE.verify/verify-1.txt`）。verify の ctest の行は試験を回さない決まりにより回していない。
+- Notes(G19-GR118-AUDIO-DEVICE): 既知の限界: 声だけのエラー（致命的なエラーが続かないもの）は、今までより 0.5 秒遅れて Drained になる。ループの音でも鳴らし直さず、今までどおり終わる。0.5 秒は作り直しのまとめの間と同じ仮の値（`kDeviceLostCoalesceSeconds`）で、両方のエラーがその間に届く前提。
+- Notes(G19-GR118-AUDIO-DEVICE): 08:07 UTC にルートのボリュームの空きが 0 になり、この反復の単位の作業が途中で落ちた（コードは書き終えてコンパイルも通っていた。落ちたのは Game.exe のリンク）。仕上げの確かめは空き 428M のときに回し直して通した。確かめの後の空きは 420M（233G 中 222G 使用）。同じ時刻にほかのタスクのランナーが 4 本落ちた。空けるために何を消すかは人が決める。
+- Next: G19-GR118-RUNTIME-CHECK（実機での抜き差しの確かめ）。人が見るときの見どころは前の反復のまま。撮影・計測の確かめは回さない決まり。
+
+- U4 退避した U1 の差分(調整値の登録簿)を当て直してビルドする: 着地(直し 0 回)
+- U2 登録簿からグループごとの操作欄を自動で作る ImGui のビューを足す: 着地(直し 0 回)
+- G18-GR99-TUNING Notes: 調整値の画面の持ち主として `Game/GameApplicationHandler.h` に include とメンバの 3 行を足した(タスクの paths の外。DebugVisImGuiView と同じ開発ビルドの囲い)。
+- U3 Rendering3DTest の太陽と露出を登録簿へ登録する: 着地(直し 0 回)
+
+## G18-GR99-TUNING 調整値の登録簿と、太陽・露出の登録（2026-12-13、run 20261213-134032 の反復 3、完了）
+- Done: `NorvesLib::Debug::TuningRegistry`（`Library/Core/Public/Debug/TuningRegistry.h`・`Private/Debug/TuningRegistry.cpp`）を足し、`Engine` のメンバに置いた。`group.Float`・`Int`・`Bool`・`Vector3`・`Color` で借用のポインタを登録し、範囲の外の値は丸めてログに出す。登録したときに `Assets/Tuning/<group>.tuning.json` があれば読み、保存は一時ファイルから置き換える。知らないキーは残し、version が違えば警告して読める値だけ読む。開発ビルドでは `FileChangeWatcher` で手書きの変更を反映する。シーンの保存には載せない。
+- Done: `Game/Debug/TuningImGuiView`（`NORVES_ENABLE_IMGUI` で囲む）が登録簿のグループごとに操作欄を自動で作り、既定へ戻す・保存・再読込のボタンを持つ。
+- Done: Rendering3DTest の `DirectionalLightEditSubRoutine` が group `sun`（`altitude`・`azimuth`）と `exposure`（`ev100`・`auto`）を登録する。調整の画面かファイルの再読込で値が変わったときだけ太陽の向きへ写し、矢印キーと既存のスライダーの操作は残す。`Assets/Tuning/` に JSON が無いので起動画面の値は変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験（`TuningRegistryTest`）は作らない・回さない決まりにより足していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で起動 → ランチャーから Rendering3DTest（天球・地面・球・岩）に入り、ImGui の調整値の画面で `sun` の仰角・方位と `exposure` の EV100・自動露出を動かす。保存で `Assets/Tuning/sun.tuning.json`・`exposure.tuning.json` ができ、次の起動で同じ値に戻ること、手で JSON を書き換えると 0.5 秒以内に反映されること、矢印キーで動かした太陽の角度が調整値の画面にも出ることを見る。
+- Next: 歩様・草・天候などほかの調整値の登録と、移動とカメラの JSON を登録簿へ寄せるかは `G18-GR99-TUNING-GROUPS` で決める。
+- Notes: 太陽と露出の登録は ImGui 有効のビルドで ImGui を使って起動したときだけ働く（この SubRoutine を積む条件が `Rendering3DTestRoutine.cpp` にあり、範囲の外なので変えていない）。Release では JSON の値も読まれない。
+- Notes: `--exposure-ev100` に 6〜17 の外を指定して起動したときは、JSON が無ければ指定の値を保つが、調整値の画面の「既定へ戻す」は範囲に丸めた値へ戻す。`LightController` は仰角 90 度を 89 度に丸めるので、90 を保存しても次のフレームから 89 として扱われる。
+- U5 登録簿の保存・監視を直し、表示名と保存時の範囲の丸めを足す: 着地(直し 0 回)
+- U6 太陽と露出の登録を ImGui の有無に関係なくシーンの間ずっと有効にする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-134032 の反復 4、完了）
+- Done: 保存の直前にディスク上の JSON を読み、知らないキーはそこから写す（ファイルが在るのに読めない・解析できないときは保存を中止する）。保存に成功したらその場で `FileChangeWatcher` の比較の基準を取り直し、保存の直後にファイルを元へ戻しても反映されるようにした。
+- Done: 保存するときは Float・Int・Vector3・Color を登録の範囲に丸めて書き、丸めたら警告を出す（今の値は変えない）。ImGui の色の直接入力も範囲に収める。グループと項目に日本語の表示名を付けられるようにし（`SetLabel`・各登録関数の末尾の `label`）、画面には表示名を出す。JSON のキーは英語のまま。
+- Done: `DirectionalLightEditSubRoutine` を ImGui の有無と起動指定に関係なく Rendering3DTest に積み、`sun`・`exposure` の登録・同期・解除を常に行う。「空の太陽」ウィンドウの登録だけを `NORVES_ENABLE_IMGUI` とデバッグ用 ImGui の起動指定の内側に残した。仰角の登録の上限を `LightController` と同じ 89 度にし、表示名を「太陽」「露出」「仰角」「方位」「手動露出 EV100」「自動露出」にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。ImGui の無いビルド（Release）はここでは回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」「露出」で値を変えて保存する。次に `--imgui` なしで `--scene=rendering3dtest` で起動し、保存した太陽の角度と露出が効いていることを見る。`Assets/Tuning/` に JSON が無いときの起動画面は今までと同じ。
+- Notes: 上の反復 3 の Notes のうち「ImGui を使って起動したときだけ働く」「Release では JSON の値も読まれない」「90 を保存しても 89 として扱われる」は、この反復で直した。
+- Notes: 差し戻しの 1 番目を直すため、paths の外の `Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` を、SubRoutine を積む箇所とその include の数行だけ書き換えた。
+- U8 退避した U7 の差分を当て直してビルドする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-13、run 20261213-234009 の反復 1、完了）
+- Done: `TuningGroup::Reload()` で読み込みに成功したら（`values` の形が不正でも文書を読み替えたら）`FileChangeWatcher` の比較の基準を取り直す。再読込の直後に手でファイルを元へ戻しても 0.5 秒以内に反映される。読む・書く経路（登録・監視・再読込・保存・解除・既定へ戻す）を並べ、同じ形の取り逃がしがほかに無いことを確かめた。
+- Done: 登録簿の丸めの関数を `TuningGroup::ClampInput` で公開し、調整値の画面の全部の入力（Float・Int・Vector3・Color。広い範囲の倍精度・64 ビットの欄を含む）を一時変数で受けてから、この関数で丸めてログに出して借用先へ書く。スライダーから `ImGuiSliderFlags_AlwaysClamp` を外し、画面側の黙った丸めを消した。保存時の丸めも同じ関数を通す。
+- Done: 太陽の仰角・方位の単位を「度」で出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで、エラー 0 件）。試験は作らない・回さない決まりにより回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面の「太陽」の仰角を Ctrl+クリックで 100 と入力すると 89 に丸まり、ログに「sun.altitude の値 100 を範囲内の 89 に丸めました」が出る。`sun.tuning.json` を書き換えて「再読込」を押した直後に元へ戻すと、0.5 秒以内に元の値へ戻る。
+- Notes: 色の欄は HDR の入力欄にしていない。`Color` の範囲は常に 0〜1 で ImGui のドラッグの範囲と同じであり、同梱の ImGui 1.92.8 は `ClampOnInput` の印が無ければ Ctrl+クリックの数値入力を丸めないので、範囲の外の数値入力は登録簿の丸めの関数に届く。
+- Notes: 数値を入力している途中でも、打った文字の時点で範囲の外になれば警告が出る（打鍵ごとに値が反映されるため）。
+- U9 「空の太陽」画面のスライダーを登録簿の丸めに通し、色の欄を RGB の数値入力だけにする: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-14、run 20261213-235659 の反復 1、完了）
+- Done: 既存の「空の太陽」画面の仰角・方位・手動露出 EV100 のスライダーを一時変数で受け、`sun`・`exposure` のグループの項目の `ClampInput` を通してから反映する（範囲外なら丸めてログに出す）。スライダーの範囲は登録と同じ定数を共有し、仰角の上限は 89 度。`AlwaysClamp`・`ClampOnInput` は付けない。グループが無いときは丸めずに今までどおり反映する。そのため `TuningGroup::FindItem` を公開した。
+- Done: 調整値の画面の色の欄を `Float | DisplayRGB | InputRGB | NoOptions | NoPicker | NoDragDrop` にし、RGB の各成分の数値入力とドラッグだけにした。HSV・Hex の入力、ピッカー、右クリックの形式の切り替え、ドラッグ＆ドロップは出ない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（全 947 段、Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。撮影・計測・アプリの起動による確かめは回さない決まり。
+- 登録した値を書く箇所の洗い出し（`Game/` を grep）: ImGui の入力は「空の太陽」画面の仰角・方位・手動露出 EV100 のスライダーと自動露出のチェック（真偽値で範囲なし）、「調整値」画面の全項目だけで、完了条件の一覧と一致する。ほかの書き込みは ImGui の外の経路で、丸めの対象外: 起動時の露出と方向の設定（`Rendering3DTestRoutine.cpp` の起動指定と M9 の受入れ）、`NORVES_STARTUP_SUN_STEP` の太陽の段差、太陽を -20 度より下げない制限、シャッター速度の反映に失敗したときの露出の巻き戻し、JSON が無いときの起動指定の値の復元、矢印キーの操作（LightController のピッチの制限）。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、自動露出を切って「空の太陽」の「手動露出 EV100」を Ctrl+クリックで 18 と入力すると 17 に丸まり、ログに「exposure.ev100 の値 18 を範囲内の 17 に丸めました」が出る。仰角に 100 を入れると 89 に丸まる。調整値の画面の色の欄は右クリックしても形式のメニューが出ず、色の見本を押してもピッカーが開かない。
+- Notes: 「空の太陽」画面の仰角スライダーの上限は 90 度から 89 度に下がった（LightController が元から 89 度で止めているので、実際の動きは変わらない）。
+- Notes: この実行枠では FreeType のサブモジュールが未取得で構成が止まったため、本体のリポジトリの手元の複製から取得した（共有の設定は変えていない）。
+- U10 調整値の画面の色の欄に HDR の印を足し、範囲外の成分を登録簿の丸めに通す: 着地(直し 0 回)
+
+## G18-GR99-TUNING 評価の差し戻しの直し（2026-12-15、run 20261215-080803 の反復 1、完了）
+- Done: 調整値の画面の色の欄（`TuningType::Color` の `ImGui::ColorEdit3`）に `ImGuiColorEditFlags_HDR` を足した。ドラッグでも Ctrl+クリックの数値入力でも、0〜1 の外へ出た成分を ImGui が先に丸めず、登録簿の `group.ClampInput` で丸めて警告してから登録した値へ反映する。`Float`・`DisplayRGB`・`InputRGB`・`NoOptions`・`NoPicker`・`NoDragDrop` は保った。HDR を避ける理由を書いていたコメントは、HDR を付ける理由に書き直した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`TuningImGuiView.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりにより回していない。
+- 人が見るときの見どころ: Debug で `--imgui` 付きで Rendering3DTest に入り、調整値の画面で色の項目の R をドラッグで 1 を超えて動かす、または Ctrl+クリックで 2 や -1 と入力すると、値は 0〜1 に丸まり、ログに丸めの警告が出る。
+- Notes: 前回の Notes の「色の欄は HDR の入力欄にしていない」は今回の変更で当てはまらなくなった。範囲の外へドラッグし続けている間は、毎フレーム丸めの警告が出る（間引きは足していない）。
+
+- G18-GR99-TUNING 要起票: `PROGRESS.md:15789` の手順で Rendering3DTest の「調整値」を開いても、操作対象の R 欄がありません。`DirectionalLightEditSubRoutine.cpp:135–175` が登録するのは仰角・方位・手動露出・自動露出だけです。
+
+## G18-GR99-INPUT-REPLAY 統合ブランチの取り込み（2026-12-15、run 20261215-130514 の反復 2、完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突した 4 ファイルは次のように解いた。`ApplicationProcessor.h` は両側の宣言（`IsInputWindowConnected` と、実際のウィンドウのフォーカス・最小化を受ける `OnRealWindowInputFocusChanged`・`OnRealWindowMinimizedChanged`）を両方残した。`ScriptRuntime.cpp` は両側の include（`Engine/TimeSystem.h`・`Input/InputSystem.h`）を両方残した。`Docs/Architecture/InputFoundation.md` は「入力の記録と再生時の遮断」と「製品の UI の入力（GR68）」の 2 節を両方残した。`TASKS.md`・`PROGRESS.md` は統合ブランチ側を採った。
+- 自動で合わさった `ApplicationProcessor.cpp` では、実際のウィンドウのフォーカスと模擬のフォーカス喪失を合わせた値が `OnWindowInputFocusChanged` に届き、そこから「入力の評価に使うフォーカス（再生中は上書き）」と「入力機器へ渡す実際のフォーカス」に分かれる。両側の意図どおりの形になっている。フォーカスを失ったときのポーズは評価に使うフォーカスで決まるので、再生中は掛からない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` をマージ後の HEAD baa8a01a4 で回し、終了コード 0（`ScriptRuntime.cpp`・`ApplicationProcessor.cpp` も再コンパイルして Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。試験と Game の起動は決まりにより回していない。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。再生中に別のウィンドウへ移ってもゲームが止まらず、ゲームパッドの振動は止まること。
+- Next: G18-GR99-CHECK（台本を起動して CSV の一致を確かめる）。
+- Notes: ルートのボリューム（233G）の空きは 850M ほどで、ビルドは通ったが余裕がない。何を消すかは人が決める。
+- U1 InputSystem に注入の観測者とライブの入力を止める口を足す: 着地(直し 0 回)
+- U2 .nvinput の行の形式の読み書きと、追記だけのテキストファイルを足す: 着地(直し 0 回)
+- U11 再生の間はスクリプトの再読込を止める（U5 の差分を当て直す）: 着地(直し 0 回)
+- U4 注入の記録係と再生係を足す: 着地(直し 0 回)
+- U8 見本の記録と、再走行の比較・撮影の台本を書く: 着地(直し 0 回)
+- U10 指定の Entity の位置・回転を CSV に書く StateTraceWriter を足す（U3 の差分を当て直す）: 着地(直し 0 回)
+- U12 入力の基盤と決定論の文書に記録と再生を書く（U9 の差分を当て直し、関数名を直す）: 着地(直し 0 回)
+- U6 記録・再生・状態の記録をまとめる InputReplaySession を足す: 着地(直し 0 回)
+- U7 ApplicationProcessor に起動引数と 3 か所のフックをつなぐ: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY（2026-12-13、run 20261213-134027 の反復 3）
+- Done: 入力を注入の層で記録・再生し、指定した Entity の状態を毎フレーム CSV に出せるようにした。`InputSystem` に注入の観測者 `IInputInjectionObserver`（各 `Inject*` と `ReleaseAll` の先頭で呼ぶ）と、ライブの入力を止める口を足した（再生中はウィンドウと XInput の機器から来る注入を捨て、Esc だけ通して再生を止める。正本 → Delegate → Router の順は変えていない）。`Library/Core/Private/Input/` に、`.nvinput`（1 行 1 件のテキスト。版・固定の刻み・MasterSeed・ビルドの識別・起動引数のヘッダ、{frame, 種類, 引数} の行、可変の刻みの `dt` 行、`end` 行）の読み書き、記録係 `InputRecorder`、再生係 `InputReplayPlayer`、CSV を書く `StateTraceWriter`、それらをまとめる `InputReplaySession` を置いた。`ApplicationProcessor` は `--input-record=`・`--input-replay=`・`--state-trace=`・`--state-trace-entities=` を読み、再生のヘッダの MasterSeed と固定の刻みを使い、`BeginInputFrame` の直後・固定ステップの後・ループの後の 3 か所でセッションを呼ぶ。可変の刻みの記録は `BeginFrameDeltaReplay` で再生する。再生の間はスクリプトの再読込を止める。見本 `Scripts/InputReplays/sandbox-walk.nvinput`（600 フレーム）、`Scripts/Test-InputReplay.ps1`、`Scripts/CaptureScene.ps1` の `-InputReplay`・`-CaptureFrames` を足し、`Docs/Architecture/InputFoundation.md`・`Determinism.md` に契約と形式を書いた。
+- 確かめ: タスクの verify のビルドの行を、試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: `Scripts/Test-InputReplay.ps1`（Debug か RelWithDebInfo）で sandbox を `--fixed-frame-dt=1/60 --input-replay=Scripts/InputReplays/sandbox-walk.nvinput --state-trace=<csv> --state-trace-entities=@active-camera` で 2 回走らせ、600 フレームの CSV が一致して result=pass になるか。再生中は前進と旋回をし、キーボードとマウスは効かず、Esc を押すと再生が止まって操作が戻る。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 試験は作らない・回さない決まりにより、done-when (5) の `InputReplayRoundTripTest` と、試験を足す前に書く `Docs/Testing.md` の 3 点は作っていない。ビルドの識別は実行ファイルの大きさと最終更新時刻の仮のもので、違っても警告（`INPUT_REPLAY_BUILD_MISMATCH`）を出すだけで再生する。手で書いたファイルの固定の刻みが 1 秒を超えるか分母が 10 億を超えると `FixedFrameClock` が受け付けず、刻みを固定しないまま再生する（記録係が書いたファイルでは起きない）。可変の刻みの記録を `--fixed-frame-dt=` 付きで再生したときにどちらを優先するかは決めていない。`Test-InputReplay.ps1` と `CaptureScene.ps1` は pwsh の無い環境で書いたので、構文は目で確かめただけ。Release を選ぶと sandbox と再生の開始のログが無いため比べられない。
+- U19 保全した U13・U14・U15 の差分を当て直す（差し戻し 1・2・3・6）: 着地(直し 0 回)
+- U16 撮影の台本の -CaptureFrames をカンマ区切りの文字列で受ける（差し戻し 4）: 着地(直し 0 回)
+- U17 再走行の比較で再生したフレーム数と対象の見つかりを確かめる（差し戻し 5）: 着地(直し 0 回)
+- U18 文書を直しに合わせ、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 3）の直し（2026-12-13、run 20261213-184005 の反復 1）
+- Done: 評価者の指摘 6 件を直した。(1) 終了時に最後のフレームの Tick を終えていれば、そのフレームの入力と可変の刻みの `dt` も記録し、`end` と `INPUT_SESSION_END frames=` は Tick を終えたフレームの数にした（`--exit-after-frames=600` で `end 600`）。(2) 記録の先頭が `0 release_all` なら、再生の開始で別の `ReleaseAll` を足さない。(3) 再生中は `ApplicationProcessor` が入力のフォーカスがあるものとして `InputMapper`・`InputSystem`・Router のコントローラー・アプリに渡し（`SetInputReplayFocusOverride`。実際のウィンドウのフォーカスは別に持つ）、`--window-background` の再生でもアクションを評価する。再生を終えると実際のフォーカスに戻す。(4) `CaptureScene.ps1` の `-CaptureFrames` を文字列で受けてカンマで分け、1〜2147483647 を検査する（`powershell -File` でも `120,300` で渡せる）。(5) `Test-InputReplay.ps1` は両回の最後の `INPUT_REPLAY_END played=` が比べるフレーム数以上で、比べる行の `found` が全部 1 のときだけ合格にする。(6) `.nvinput` の `fixed_dt` は `FixedFrameClock::SetStep` に通らない値を読み込みで拒否し、`--fixed-frame-dt=` の `SetStep` の失敗はログに出す。`Determinism.md`・`InputFoundation.md` を合わせて直した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドの行を試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1` で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。ctest の行は試験を回さない決まりにより回していない。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、背景のウィンドウで再生しても前進と旋回が効くこと、`--input-record=<file> --exit-after-frames=600` で書いたファイルの末尾が `end 600` になること。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 前の反復の Notes の「固定の刻みが 1 秒を超える手書きのファイルは刻みを固定しないまま再生する」は (6) で読み込みの拒否に変わった。ウィンドウにフォーカスが無いまま再生を始めると、0 番の入力より前に `InputMapper` の取消が 1 回増える（両回とも背景で走る比較では同じ）。終了時に上書きを外したときの `OnFocusLost` は、メッセージ処理を抜けた後なのでアプリに届かない。前の実行枠（NorvesLib-4）で走った U13〜U15 は差分を保全して U19 で当て直した。`.ps1` の 2 本は pwsh の無い環境で直したので、構文は目で確かめただけ。
+- U24 保全した U20・U21・U22 の差分を当て直す（差し戻し 1・2・3・完了条件 5(a)(b)(c)）: 着地(直し 0 回)
+- U23 例外で抜けたときも再生と記録を閉じ、文書を直して Game をビルドで確かめる（差し戻し 4・完了条件 5(c)(d)）: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-13、run 20261213-234010 の反復 2）
+- Done: 判断役の再開の判断に従い、評価者の指摘 4 件（完了条件 (5)(a)〜(d)）を直した。(a) 再生中のフォーカスの上書きは入力の評価（`InputMapper`・`InputSystem`・Router のコントローラー・アプリ）だけに効かせ、入力機器（振動の停止・ゲームパッドの基準の取り直し）には実際のウィンドウのフォーカスを渡す（`Engine::SetInputDevicesFocused` に機器と評価のフォーカスを別に渡す）。遮断を解いた後、各スロットに機器から最初に届く値は基準として扱い、押し続けていたボタンを新しい押下にしない。(b) 遮断で捨てた `InjectGamepadState`・`InjectMouseScrollAxes`・`InjectRawMouseDelta` は true を返し、XInput が配送の失敗とみなさない（未接続のスロットを 1 秒おきに調べる間隔を保ち、未回復の警告を出さない。振動の停止の再試行は続く）。(c) 固定の刻みの記録もヘッダの刻みから経過時間の列を作って `BeginFrameDeltaReplay` に渡し、`--capture-deterministic` を併せてもフレームごとの固定ステップの数が通常の再生と同じになる。このときの「--fixed-frame-dt を無視する」の警告は、刻みが起動引数から来たときだけ出す。(d) `Run` の後始末で入力機器を止める前に再生と記録を閉じ、`InputReplayPlayer::Stop` と `InputReplaySession::Finish` は途中で例外が出ても遮断・観測者・再生の時計・フォーカスの上書きを戻す（後始末の `DeferReleaseAll` が効く）。`Determinism.md`・`InputFoundation.md` を合わせて直した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、ゲームパッドをつないで再生中に別のウィンドウへ移ると振動が止まり、戻って再生を終えても押し続けたボタンが新しい押下にならないこと、`CaptureScene.ps1 -InputReplay` で固定の刻みの記録を撮っても固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 撮影と固定の刻みの記録を併せたとき、記録のフレーム数を過ぎた後は撮影の 1/60 秒の刻みに戻る。終了の後始末で例外が出たときは、エラーをログに出してセッションを捨て、入力機器の停止を続ける。前の実行枠（NorvesLib-5）で走った U20〜U22 は差分を保全して U24 で当て直した。
+- U25 ウィンドウから来るマウスの基準の取り直しを再生中は捨て、記録では行として残す（差し戻し 1・完了条件 5(a)）: 着地(直し 0 回)
+- U26 記録と再生を始めるフレームで固定ステップの累積の余りを 0 にする（差し戻し 2・完了条件 5(c)）: 着地(直し 0 回)
+- U28 保全した U27 の文書の差分を当て直し、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 2）の直し（2026-12-14、run 20261214-044010 の反復 1、完了）
+- Done: 評価者の指摘 2 件（完了条件 (5)(a)(c)）を直した。(a) カーソルのモードやクリップ範囲の変更でウィンドウから来るマウスの絶対位置の基準の取り直し（`InputSystem::ResetAbsoluteMouseTracking`）を、再生中の遮断の間は捨てる。記録中は `mouse_reset` の行に残し、再生ではその行を `ScopedReplayInjection` の中で取り直す。再生の開始では遮断の前に 1 回、遮断を解くときにも 1 回取り直す。(c) 記録と再生を始めるフレームで、固定ステップを進める前に `FixedStepScheduler` の累積の余りだけを 0 にし、読み込み待ちの間の刻みの違いを再生の 0 番へ持ち越さない（状態だけを記録するときは 0 にしない）。`Determinism.md`・`InputFoundation.md` をこの扱いに合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。
+- 人が見るときの見どころ: 前の反復と同じく `Scripts/Test-InputReplay.ps1` で sandbox を 2 回再生し result=pass になるか。加えて、カーソルを閉じ込めた状態でマウスの移動を含む記録を再生中に別のウィンドウへ移っても、再生した視点の旋回が欠けないこと、`CaptureScene.ps1 -InputReplay` で読み込み待ちの長さが違っても再生の 0 番の固定ステップの数が通常の再生と同じなこと。起動と撮影の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 前の実行枠（NorvesLib-5）で書いた文書の差分は保全し、`Determinism.md` の追加行の行末を CRLF に直して U28 で当て直した。
+- U31 保全した U29 の撮影台本の差分を当て直す（判断役の指示 1・完了条件 1）: 着地(直し 0 回)
+- U32 保全した U30 の差分を当て直し、Game をビルドで確かめる（判断役の指示 2・3・完了条件 2・3）: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-080804 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の指摘 2 件を直した。(1) `Scripts/CaptureScene.ps1 -InputReplay` は `-Views` を省いても複数視点を 1 回の起動で撮る形を選ばず、視点ごとに Game を起動する。atmosphere-dump・cloud-dump・撮影の段取りを含むカメラの台本と併せると起動前に `reason=replay_requires_per_view` で、Release では再生の開始をログで確かめられないので `reason=replay_without_log` で失敗にする。各起動のログに `INPUT_SESSION_START replay=1` が無い撮影は失敗にする。(2) 入力の記録・再生を始めるフレームで、固定ステップの累積の余りと一緒に固定の時計（`FixedFrameClock::ResetCarry`）の端数も 0 にする。刻み・有効かどうか・描画に使う累積の時刻は変えない。60 Hz の固定更新と `--fixed-frame-dt=1/30` では、読み込み待ちの長さによらず記録の各フレームの固定ステップ数が再生と同じ 2・2・2 になる。`Determinism.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD a860b73 で回し、終了コード 0（Game.exe までリンク。`.harness/runs/20261215-080804/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput` を Debug で回し、視点ごとに Game が起動して `capture_mode` が `per_view` になり、各起動の Game.log に `INPUT_SESSION_START replay=1` が出ること。`--fixed-frame-dt=1/30` で読み込み待ちが長いシーンを記録・再生し、`Scripts/Test-InputReplay.ps1` の比較が pass になること。
+- Notes: 前の実行枠（NorvesLib-8）で返ったまま取り込めなかった U29・U30 の差分を保全し、同じ中身を U31・U32 で当て直した（結果のハッシュも前と同じ）。
+- U34 -GameArgs の --capture-views も入力の再生では起動前に拒む（U33 の渡し直し・完了条件 1）、Game をビルドで確かめる: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY 差し戻し（反復 1）の直し（2026-12-15、run 20261215-130514 の反復 1、完了）
+- Done: 判断役の再開の判断に従い、評価者の残り 1 件を直した。`Scripts/CaptureScene.ps1 -InputReplay` で、`-GameArgs` から `--capture-views`（`capture-views=<値>`、または値なしの `capture-views`）を渡したときも、Game を起動する前に `CAPTURE_SCENE result=fail reason=replay_requires_per_view` で失敗にする（複数視点の撮影を拒む既存の条件に、Game へ足す引数が `^--capture-views(=|$)` と一致する場合を加えた）。`-InputReplay` を指定しない撮影の動きは変えていない。冒頭の説明と失敗の説明文にも `-GameArgs` の capture-views を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target Game -- /m:1` を HEAD 0d4c32f で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR99-INPUT-REPLAY.verify/verify-1.txt`）。撮影の台本は PowerShell がこの機械に無いので、差分と行末・BOM の確かめだけ（numstat 2 通りとも 3/3、BOM あり、足した行はすべて CRLF）。
+- 人が見るときの見どころ: `Scripts/CaptureScene.ps1 -Scene sandbox -OutDir build/replay -InputReplay Scripts/InputReplays/sandbox-walk.nvinput -GameArgs capture-views=all` が Game を起動せずに `reason=replay_requires_per_view` で終わること。`-GameArgs` に capture-views を含めない `-InputReplay` の撮影と、`-InputReplay` なしで `-GameArgs capture-views=all` を渡す撮影は、これまでどおり動くこと。撮影・計測の確かめは回さない決まりなので回していない（起動しての実行は G18-GR99-CHECK）。
+- Notes: 最初の受け渡し（U33）はこの PC のディスクが満杯になり、Codex が何も変えずに終わったので、同じ中身を U34 で渡し直した。U34 の作業ツリーでの変更後のビルドもディスクの満杯（空き 75M）で落ちたが、変更は Game のビルドに入らない `.ps1` だけで、仕上げの verify は空きが 896M のときに通った。ルートのボリューム（233G）の空きは 1G を切ったまま動いており、何を消すかは人が決める。
+
+- G18-GR99-INPUT-REPLAY 要起票: `--input-replay` と `--state-trace` に同じ書き込み可能なファイルを指定し、`--state-trace-entities=@active-camera` を併用すると、読み込み済みの入力記録を削除して CSV で上書きします（`InputReplaySession.cpp:180–182`、`StateTraceWriter.cpp:141–145`、`InputReplayFile.cpp:671–680`）。
+- G18-GR99-INPUT-REPLAY 要起票: `--input-replay` に存在しないファイル、`--input-record` に既存の記録ファイルを指定すると、再生の読み込み失敗後に既存の記録が上書きされます。`InputReplaySession.cpp:150–174` の分岐が、両方を指定した場合は記録しないとする `Determinism.md:83` の仕様と一致しません。
+
+- U1 MegaMesh の拡張の頂点を常駐の区画へ置き、クラスタに拡張の位置の偏りを書く: 着地(直し 0 回)
+- U3 カリングと散らしがコマンドごとの拡張の偏りを並列のバッファへ書く: 着地(直し 0 回)
+- U4 記録の番号で引く拡張のアドレスの並列の表（CPU の記録と GPU の表）: 着地(直し 0 回)
+- U2 ストリーミングのページの拡張を同じページの区画へ載せ外しする: 着地(直し 0 回)
+- U10 U5 の差分を当て直す（MegaGeometry の記録を書く計算が並列の表へ拡張のアドレスを書く）: 着地(直し 0 回)
+- U11 U6 の差分を当て直す（拡張の取り出しと接線の基底のシェーダーの共通関数）: 着地(直し 0 回)
+- U7 可視バッファの解決が拡張の接線で法線マップの基底を作る: 着地(直し 0 回)
+- U8 MegaGeometry の GBuffer のラスタに拡張を読む版を足し、区間の変種の鍵で選ぶ: 着地(直し 0 回)
+- U9 拡張の頂点の MegaGeometry と可視バッファの経路を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA(2026-12-15、run 20261215-030214 の反復 1)
+- Done: 拡張の頂点(接線・頂点色・UV1 の 16 バイト)を MegaGeometry と可視バッファの解決が読むようにした。(1) `MegaMeshCreateInfo` に `ExtraVertexData` を足し、cooked のアダプターと読み込んだ静的モデルから渡す。`CreateMegaMesh` は拡張があるときだけ常駐の区画の末尾に 16 バイト整列の拡張の小区画を置き、ストリーミングのページも同じページの区画の末尾に拡張を載せ、頂点と同じ寿命で外す。クラスタの記録 `GPUClusterData::ExtraVertexBias`(予約の 1 語を使い、112 バイトは不変。`MEGA_EXTRA_VERTEX_BIAS_NONE` は拡張なし)をページを置くたびに `PatchClusterRecords` で書き換える。拡張の無いメッシュの区画の大きさ・読み込みは前と同じ。実行時に LOD の階層を作る経路では拡張を捨てて警告する。(2) カリングと散らしが `drawInfos` と同じ添字でコマンドごとの語 `drawExtras`(set 0 binding 27)を書く。可視バッファの記録 64 バイトは変えず、記録の番号で引く 8 バイトの表 `VisBuffer_ExtraVertexAddresses` を足し、通常のメッシュとスキン(計算スキニングの拡張の出力)は CPU が、MegaGeometry は `visbuffer_records.comp`(binding 9・10)が書く。解決(`Common/VisibilityResolve.glsl`、binding 42)はアドレスがあり補間した接線が有効なときだけ `BuildVertexTangentFrame` で基底を作り、それ以外は前と同じ `VisCotangentFrame`。(3) MegaGeometry の GBuffer のラスタに拡張版(`megageometry_ext.vert`・`megageometry_ext.frag`・`megageometry_crossfade_ext.frag`)を足し、拡張を持つメッシュを含む描画区間だけで選ぶ。仕組みは `Docs/Architecture/RenderingFlow.md` の「MegaGeometry と可視バッファの拡張の頂点」と `NVMESHv1LodGraph.md` に書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で、CMake の作り直しから `Game/Debug/Game.exe` のリンクまで通り、エラー 0 件(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。各単位でも同じビルドと、変えたシェーダーの glslang のコンパイルが終了コード 0、拡張を使わない既存のシェーダーの SPIR-V が前と一致することを確かめた。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は各単位で一致。ctest の 2 行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 法線マップを持ち接線を焼いた取り込みの静的モデル(MegaGeometry で描かれるもの)とスキンのキャラクターで、法線マップの陰影の向きがラスタの GBuffer と可視バッファの解決とで揃うこと。接線を持たないモデルと Rendering3DTest(天球・地面・球・岩)の見た目は前と変わらないこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 試験は作らない決まりなので、done-when (4) の `MegaGeometryResourcesTest`・`VisibilityResolveVulkanTest` のケースは足していない。撮影・計測の確かめは回さない決まりで、拡張の無い画素の解決がビット一致することは GPU では確かめておらず、基底の差し替えが接線の有効なときの分岐の中だけにあり、拡張の無い画素は前と同じ計算を通ることを差分で確かめた。採った判断: 可視バッファの ID のラスタ(`visbuffer_mega.vert`)は位置だけを読んで記録の番号を書くので拡張版を足さず、拡張は解決の段で並列の表から読む。可視バッファの解決が拡張から使うのは接線だけで、頂点色・UV1 を使う材質は MegaGeometry の拡張版のラスタで描く。RT の BLAS とパストレーサーは第 1 ストリームのまま。視界確保の区間とデバッグ表示は拡張なしのパイプラインのまま。
+- U12 MegaGeometry の断片シェーダーの共通部を、独自プログラムが宣言だけ取り込めるようにする: 着地(直し 0 回)
+- U13 MegaMesh の材質にプログラムを持たせ、GBuffer のラスタが鍵で独自プログラムのパイプラインを選ぶ: 着地(直し 0 回)
+- U14 可視バッファ on で独自プログラムの区間を MegaGeometry のラスタで描き、ID のラスタから外す: 着地(直し 0 回)
+- U15 独自プログラムの MegaGeometry の経路を文書に書き、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA の差し戻しの直し(2026-12-15、run 20261215-130019 の反復 1)
+- Done: MegaGeometry で独自の GBuffer プログラムを使えるようにした。`MegaMeshMaterial::Program` に `MakeGBufferProgramId` の ID を指定すると描画区間がプログラムで分かれ、`GBufferProgramDesc` の `MegaFragmentShader`(`megageometry.vert` と結ぶ)か `MegaExtraFragmentShader`(`megageometry_ext.vert` と結び、location 13〜15 で接線・頂点色・UV1 を受ける)のパイプラインを `GBufferPipelineKey{Program, Cull, bVertexExtra}` の表で準備段に作って描く。作れなければ標準で描く。断片シェーダーは `Common/MegaGeometryFragment.glsl` を `MEGAGEOMETRY_FRAGMENT_NO_MAIN` で取り込み、自分の `main` を書く。可視バッファ on では、前のフレームに独自プログラムの区間があれば MegaGeometry が全区間を GBuffer のラスタで描き、その区間を `VisibilityDrawPlan::Section::bRasterOnly` で ID のラスタから外す(解決は ID の無い画素を書かないので、プログラムの出力が残る)。ID のラスタ(`visbuffer_mega.vert`)は位置しか読まず、標準の材質が拡張から使う接線は解決が並列の表から読むので、拡張版は足していない。仕組みは `Docs/Architecture/RenderingFlow.md` に書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0 で `Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。ディスクの空きが 1G 前後しかなく、途中 3 回は `No space left on device` だけで落ちた(コードは変えず、続きから回し直した)。各単位で、既存の MegaGeometry のシェーダーの SPIR-V が前と一致すること、仮の断片シェーダーが拡張版の頂点シェーダーと glslang でリンクできることを確かめた。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で同じ見た目になること。独自プログラムの区間が現れた最初の 1 フレームだけは標準の材質で描かれる。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 採った判断: 可視バッファ on で独自プログラムの区間があるフレームは、MegaGeometry の記録を ID のラスタへ移さず、ソフトのラスタを使わない(ログの理由 `gbuffer_program`)。2 パスの遮蔽の HZB はそのフレームだけ MegaGeometry の 1 パス目の深度から作る。独自プログラムの区間では LOD 遷移と視界確保のディザ・デバッグ表示はかからない。この PC はディスクの空きが 1G 前後(233G 中 221G 使用)で、Debug の全体ビルドが空き不足で落ちやすい。
+- U16 独自プログラムを持つ MegaMesh の数を登録と解放で数え、Declare が今のフレームの数で描き方を決める: 着地(直し 0 回)
+- U17 RenderingFlow.md の描き方の判定の段落を実装に合わせ、全体をビルドで確かめる: 着地(直し 0 回)
+## G17-GR33-VISBUFFER-MEGA の判断役の指示の直し(2026-12-16、run 20261216-112150 の反復 1)
+- Done: 可視バッファの解決が有効な通常表示で、MegaGeometry の全区間を GBuffer へ先にラスタで描くかを、`MegaGeometryPass::Declare` が今のフレームの情報で決めるようにした。ストア(`MegaGeometryResourceStore`)が、材質が独自の GBuffer プログラム(`MegaMeshMaterial::Program` が標準以外)を指定した登録中のメッシュの数を、登録・解放・全消去のときに増減させて持ち、`MegaGeometryResources::GetGBufferProgramMeshCount` で読める。`Declare` はこの数が 1 以上なら全区間を先に描く。独自プログラムの区間が初めて現れたフレームから、そのプログラムで描かれて ID の描画から外れる。前のフレームの結果を持ち越していたメンバは消した。ログは `MEGA_PROGRAM_RASTER active=%u meshes=%u`。可視バッファの ID の描画(`visbuffer_mega.vert`)は位置だけを読むまま、拡張版は作っていない。`Docs/Architecture/RenderingFlow.md` の該当の段落を実装に合わせ、1 フレーム遅れるという記述を消して、ID の描画に拡張版が要らない理由を書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は HEAD 9f88185 のきれいな作業ツリーで終了コード 0、`[964/965] Linking CXX executable Game/Debug/Game.exe` まで通り、エラー 0 件(`.harness/relay/G17-GR33-VISBUFFER-MEGA.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 独自プログラムを指定した MegaGeometry の材質を置いたとき、可視バッファ on と off(`--visibility-buffer=off`)で、現れた最初のフレームから同じ見た目になること。独自プログラムを使わないシーン(Rendering3DTest など)の見た目は前と同じこと。
+- Next: GPU の試験の実行は G17-GR33-GPU-CHECK。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: 判定に使う数は登録中のメッシュを数えるので、描いていないメッシュがあっても全区間を先に描く経路に入る(多めの見積もり。重くなるだけで見た目は変わらない)。材質は登録の後に変わらないので、登録と解放だけで数が保てる。パスからストアへ届く窓口が `MegaGeometryResources` だけなので、タスクの paths の外の `RenderResources.h`・`RenderResources.cpp` に読み取りの関数を 1 つ足した。
+
+- U1 行ベクトルのワールド行列を R(q)・S の向きに変え、関節の行列は数値を変えない: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 反復 1: ワールド行列の回転の向きを変え、残りの作業を単位に分けた(2026-12-13、run 20261213-134032 の反復 1、続きあり)
+- Done: `MatrixUtils::CreateWorldRowVector` の上 3x3 を、行 i が `s_i・(R(q)・e_i)` の形に変えた(`p * M = R(q)・(s∘p) + t`。`Quaternion::operator*(Vector3)`・`Transform::TransformPoint`・`EcsComposeTransform` と同じ向き)。`Transform::ToMatrix` は同じ行ベクトルの行列を返す(`CreateWorldRowVector` に委ねる)。関節の局所行列の合成(`ComposeSkeletalLocalRowTransform`)は内部の四元数の共役と拡縮を渡す形にし、行列の全要素は変更前と同じ値(関節のモデル行列・スキンのパレット・cook 済みの資産は変わらない)。
+- 確かめ: U1 の `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Game.exe のリンクまで。`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-U1-verify.txt`)。試験は作らず回していない。
+- 決めたこと: (1) 見た目のために値で置いている回転(岩・小物・散布の個体・山の個体・装着プロファイル)は共役にして、変更前と同じ絵に保つ。(2) 進む向きや前方から論理で作っている回転(AnimationDebug の四足のヨー、Grassland の主人公の箱、AISmoke の追跡の箱と操舵の体、Grassland の散布の傾き × ヨー)は値を変えない。コライダー・操舵・カメラが同じ回転を読むので、変更後は描画がその向きに一致する(変更前は逆向きに描かれていた)。ここは見た目が変わる。(3) 関節とソケットのワールド変換は、Entity の親子と同じ規則(回転は四元数の積、位置は行列の積)で作る。新しい規約では、所有者の拡縮が非一様で関節が回っていると行列にせん断が入り、行列からは回転を取り出せないため。
+- Next: 次の反復で U2〜U10(関節のワールド変換・ソケット・姿勢のモディファイア・当たり判定・表面への取り付け・Rendering3DTest・MegaBananas・MegaStress・Wasteland)を同時に渡し、その次の反復で U11(AnimationDebug の装着プロファイル、範囲内の残りの点検、全体のビルド)。計画は `.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.md`、指示書は同じ場所の `-U<n>.brief.md`(全単位ぶん書いてある)。
+- Notes: この時点のブランチは、呼び出し側とシーンの値が古い規約のままなので、回した物の見た目が逆向きになる(U2〜U11 がそろってから完了にする)。範囲の外で直しが要る候補(最後の反復で起票の印を付ける。この項目が統合された後に入れること): `Library/Core/Private/Particle/VfxEffectSystem.cpp` の `AlignToVelocity` の軸(今の (vy, −vx, 0) を (−vy, vx, 0) に。使っている資産は今は無い)、`Assets/Shaders/impostor_gbuffer.vert` の回転の取り出し(行ではなく列の正規化に。効くのは非一様の拡縮と回転を併せた個体だけ)、`Assets/Cutscenes/showcase_basic.cutscene.json`・`showcase_outdoor.cutscene.json` のメッシュの回転のキー 3 件(hero の終点 (0,1,0,0) → (0,−1,0,0)、crate (0,0.258819,0,0.965926) → y を負に、beacon (0,0.382683,0,0.92388) → y を負に)、`Docs/Architecture` の規約の説明。試験の期待値は古い規約のまま(試験は直さない決まり)。
+- U2 関節のワールド変換(TRS)の取り出しを新しい規約に合わせる: 着地(直し 0 回)
+- U3 ソケットと装着物の姿勢の合成を新しい規約に合わせる: 着地(直し 0 回)
+- U4 姿勢のモディファイアと FootIK の、所有者のワールド行列から回転を取り出す所を新しい規約に合わせる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 反復 2: 関節・ソケット・BodyLean の回転の取り出しを新しい向きに合わせた(2026-12-13、run 20261213-134032 の反復 2、続きあり)
+- Done: U2〜U4 を取り込んだ。`SkinnedMeshComponent::TryGetJointWorldTransform` は、関節のモデル行列を行ごとに分解し(行の長さ = 拡縮、回転 = `FromRotationMatrix` の共役)、所有者のワールド変換と Entity の親子と同じ規則(回転は四元数の積、拡縮は成分ごとの積、位置は行列の積)で合成して返す。`BuildSocketWorldTransform` の回転は 所有者 × 関節 × offset、`ComposeSocketAttachment` の回転は socket × profile × 共役(grip) の四元数の積にした(位置は行列の積のまま)。`BodyLeanModifier` は所有者のワールド行列も行の長さで割る(列で割る分岐を消した)。FootIK・LookAt・AngleDistribution・SpineWave・FollowThrough・SpringBone・`SocketAttachmentComponent` は、所有者の行列を点の変換と逆行列に使うだけか、関節どうしの差分の回転なので変えていない。
+- 確かめ: U2〜U4 それぞれ `cmake --build build --config Debug --target Game -- /m:1` が exit=0(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-U<n>-verify.txt`)。試験は作らず回していない。
+- 点検して変えないと決めたもの: `Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き(`Z(Bank) × X(−Pitch) × 元の回転`)。BodyLean が関節へ掛ける式(前方まわり +bank、右まわり −pitch)と同じで、新しい向きではその式どおりに描かれる。この傾きを使うシーンは今は無い(`SetVisualRoots` の呼び出しが無い)。
+- Next: 次の反復で U5〜U10 を渡す(道具が同時に渡すのは 3 単位まで。U5〜U7、その次に U8〜U10、最後に U11)。U5〜U10 の指示書は、この反復で実コードと式を突き合わせて確かめてある(直す所は無かった)。
+- Notes: U8 を入れると、ログ `MEGA_BANANAS_ORIENTATION` の `thickness_axis_y` は 1.000 から −1.000 に変わる見込み(検算の式を実際の配置の回転にそろえるため。このログを読む道具は無い)。範囲の外で直しが要る候補に 1 件追加: `Library/Core/Public/Component/SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明(「CreateWorldRowVector で再構成できる TRS だけを返す。shear は false」)。所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになったので、説明が実装と合わない。
+- U8 MegaBananas の個体の回転と配置の計算・検算を移し替える: 着地(直し 0 回)
+- U9 MegaStress の個体のヨーを移し替える: 着地(直し 0 回)
+- U10 Wasteland の配置・夜の灯り・崖錐・崖の塊・書き出しの回転を移し替える: 着地(直し 1 回)
+- U12 関節に束縛しない当たり判定の姿勢を Entity の回転そのままにする(U5 の入れ直し): 着地(直し 0 回)
+- U13 表面への取り付けで Entity へ戻す回転を新しい規約に合わせる(U6 の入れ直し): 着地(直し 0 回)
+- U14 Rendering3DTest の岩・散布・自転する球の回転の値を移し替える(U7 の入れ直し): 着地(直し 0 回)
+- U11 AnimationDebug の装着プロファイルの回転を移し替え、範囲内の残りを点検して全体をビルドする: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 各シーンの回転の値を移し替えて全体のビルドを確かめた(2026-12-13、run 20261213-234010 の反復 1)
+- Done: 残っていた作業単位(当たり判定、表面への取り付け、Rendering3DTest、MegaBananas、MegaStress、Wasteland、AnimationDebug)は前の実行で取り込んである。この反復では取り込んだ差分を完了条件と突き合わせ、仕上げのビルドを通した。反復 1 と反復 2 に書いた変更(ワールド行列、関節、ソケット、BodyLean)のほかに、次を変えた。
+  - 当たり判定: `MakeCombatTransformFromRowVectorBasis` を、共役(同じ軸で逆に回す四元数)を取らない `MakeCombatTransform` に変えた。共役を取るのは、関節の行列から回転を取り出す側(`CombatJointBinding.cpp`)だけにした。関節に束縛しない当たり判定(`CombatRuntime.cpp` の 2 か所)は Entity のワールド回転をそのまま渡す。
+  - 表面への取り付け: `SurfaceAttachComponent.cpp` が「相対回転 × 表面の基底」の行列から Entity の回転を作る所を、`FromRotationMatrix` の共役にした。
+  - 各シーンの回転の値: 下の一覧のとおりに移し替えた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで進んだ(エラーの行 0。`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`)。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+- 移し替えた箇所と値: 左が変更前、右が変更後。Y(a) は Y 軸まわりに角度 a だけ回す四元数、× は四元数の積を指す。どれも変更前と同じ絵になるように、置く回転を共役にした。
+  - Rendering3DTest(`Rendering3DTestRoutine.cpp`)
+    - 起動時に置くスキャン岩 3 つの Y 軸の角度(596 行の `kStartupScanProps`): `coast_land_rocks_03` は 25° → −25°、`coast_rocks_05` は −30° → 30°、`sand_rocks_small_01` は 70° → −70°
+    - 散布した個体(1020 行)と並べた個体(1072 行)のヨー: Y(yaw) → Y(−yaw)。乱数の列は変えていない
+    - 自転する球の角度(4254 行): 秒 × 速度 → −(秒 × 速度)
+  - AnimationDebug(`AnimationDebugScene.cpp` 477 行)
+    - 装着プロファイル `Side` の回転: (0, 0, 0.7071067811865475, 0.7071067811865475) → (0, 0, −0.7071067811865475, 0.7071067811865475)。Z 軸の 90° が −90° になる
+  - MegaStress(`MegaStressRoutine.cpp`)
+    - 動かない Entity(747 行)、動く個体(781〜782 行)、散布の個体(1011 行)の回転: Y(yaw) → Y(−yaw)。保存している yaw、乱数の列、`FacingYaw` の式は変えていない
+  - MegaBananas(`BananaLayout.cpp`、`BananaLayout.h`、`MegaBananasRoutine.cpp`)
+    - 個体の回転 `MakeBananaRotation`: Z(π/2) × Y(yaw) → Y(−yaw) × Z(−π/2)
+    - 配置の計算 `OrientBasis`: 回転の共役を軸に掛ける → 回転をそのまま掛ける(結果の値は同じ)
+    - 向きの検算: Y(0.7) × Z(π/2) → `MakeBananaRotation(0.7)`(配置と同じ式)
+  - Wasteland
+    - 建物などの小物(`WastelandRoutine.cpp` 1917 行)と夜の灯りの発光メッシュ(`WastelandNightLights.cpp` 286 行): Y(Yaw) → Y(−Yaw)。配置表の Yaw は変えていない
+    - 崖錐の岩(`WastelandTalus.cpp` 430 行): 接地の計算に使った回転の共役 → その回転そのもの
+    - 崖の塊(`WastelandCliffScan.cpp` 204 行): 配置表の四元数をそのまま持つ → 読み込むときに共役にして持つ(配置表のファイルは変えていない)。接地の検算(`WastelandRoutine.cpp` 1817 行)は、共役を標本に掛ける → 持っている回転をそのまま掛ける
+    - 書き出し(`WastelandPlacementExport.cpp` の物の行、`WastelandPropExport.cpp` の CSV): 持っている回転をそのまま書く → 書くときに共役にする。ファイルに出る数値は変更前と同じ。ログ `WASTELAND_CLIFF_SCAN_PLACEMENT` の四元数も配置表の値のまま出す
+- 点検して値を変えなかった所
+  - InteriorLight の家具: 回転は Y 軸の 0° と 180° だけで、180° は逆に回しても同じ向きになる
+  - 各シーンのカメラとライト: カメラは所有者の四元数から前・上・右を直接作り、ライトは別に持つ方向の値を使う。どちらも描画のワールド行列を通らない
+  - AnimationDebug の斜面: 当たり判定の箱の Entity と、頂点へ直接回転を掛けた床のメッシュが同じ値を使う
+  - AnimationDebug の関節の標本、CinematicShowcase のカメラ、CinematicShowcase で箱の頂点へ直接掛けている回転
+  - Wasteland の草と小石: シェーダーが Yaw を直接使い、ワールド行列を通らない
+  - Cinematic の `CameraBlend`: カメラの方向どうしの差分の回転で、描画の行列と関係しない
+  - `SocketAttachmentComponent`: 自分で共役を取るのは前回との差分(角速度)の計算だけで、姿勢には直した `SocketTypes.cpp` の結果を使う
+  - FootIK、LookAt、AngleDistribution、SpineWave、FollowThrough、SpringBone: 所有者の行列を点の変換と逆行列に使うだけ
+- 見た目が変わる所: 進む向きや地形から計算で作っている回転は値を変えていない。変更前は逆回りに描かれていたので、次の所は描かれる向きが変わる。
+  - AnimationDebug の四足: 曲がる区間で、進む向き(経路の接線)を向く
+  - Grassland の主人公の箱: カメラの前方を向く
+  - Grassland の散布の岩と木(メッシュの個体): 当たり判定とナビに使うのと同じ回転で描かれ、岩は斜面に沿って傾く。変更前と比べると個体ごとのヨーが逆回りになり、岩の傾きも逆になる。この回転を作るのは範囲の外の `Library/Core/Private/Scatter/ScatterSystem.cpp`(105〜118 行)
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 進む向きを向く
+- 人が見るときの見どころ
+  - Rendering3DTest: 岩 3 つの向きと、球の模様が回る向きが変更前と同じか
+  - Wasteland: 建物、小物、夜の灯り、崖錐の岩、崖の塊の向きと接地が変更前と同じか
+  - MegaStress と MegaBananas: 個体の向きが変更前と同じか。バナナが床に食い込まずに横たわっているか
+  - AnimationDebug: 四足が曲がる区間で進む向きを向くか。装着物の `Side` の向きが変更前と同じか。足が斜面に付くか
+  - Grassland: 主人公視点の箱がカメラの前方を向くか。岩が斜面に沿って傾くか
+  - CinematicShowcase: 箱の回る向き。下の要起票の 1 件目が入るまで、crate の最後の向き(Y 軸の 30°)と hero の回る向きが変更前と逆回りに描かれる
+- Next: なし(この項目は完了)。
+- Notes: ログ `MEGA_BANANAS_ORIENTATION` の `thickness_axis_y` は、計算では 1.000 から −1.000 に変わる(検算を実際の配置の回転にそろえたため。このログを読む道具は無い)。15113 行の要起票(`ExtractScale` は行の長さを拡縮とみなすのに、`CreateWorldRowVector` は列に拡縮を掛けていた食い違い)は、行に拡縮が掛かるようになって解消した。Grassland の散布を変更前の絵に戻すなら、`ScatterSystem.cpp` 387 行で描画へ渡す回転だけを共役にすることになる。そうすると当たり判定やナビと再び食い違うので、今のままにすることを勧める。
+- 要起票: CinematicShowcase のメッシュの回転のキー 3 件を新しい向きへ移し替える(資産はこのタスクの範囲の外)。`Assets/Cutscenes/showcase_basic.cutscene.json` の hero の終点 (0, 1, 0, 0) を (0, −1, 0, 0) に、crate の (0, 0.258819, 0, 0.965926) を (0, −0.258819, 0, 0.965926) に、`Assets/Cutscenes/showcase_outdoor.cutscene.json` の beacon の (0, 0.382683, 0, 0.92388) を (0, −0.382683, 0, 0.92388) にする。カメラのキーは変えない。直すまで、crate の最後の向きと hero の回る向きが変更前と逆回りに描かれる。
+- 要起票: メッシュの粒子を速度の向きへ合わせる回転が逆になった。`Library/Core/Private/Particle/VfxEffectSystem.cpp` 1465 行の回転軸 (vy, −vx, 0) を (−vy, vx, 0) に直す。今のままだと、粒の局所 +Z の水平の成分が速度と逆を向く(`AlignToVelocity` を使う資産は今は無い)。
+- 要起票: `Assets/Shaders/impostor_gbuffer.vert` の `ExtractWorldToObjectRotation`(44 行)は、ワールド行列の行に拡縮が掛かる前提(36 行の説明)のまま。新しい行列は GLSL では列に拡縮が掛かるので、列を正規化してから転置する形に直す。ずれるのは、非一様の拡縮と回転を併せ持つインポスターの個体のセルの選択と法線。
+- 要起票: 回転の向きの説明を見直す。実装と合わなくなった説明は、`Library/Core/Public/Component/SkinnedMeshComponent.h` 159 行の `TryGetJointWorldTransform` の説明(所有者の拡縮が非一様で関節が回っているときも、親子の合成の規則で値を返すようになった)と、`Scripts/VerifyBananaPile.py` 101 行の説明(描画は回転の共役を点に掛けるという記述)。見直しの候補は、`Docs/Architecture/AnimationRuntime.md`(MeshToWorld、ソケットの合成、表面のアンカーで共役を取る境界の記述)と `Docs/Architecture/TickStages.md`。
+- U15 ワールド行列の回転の対角項を、単位長でない四元数でも四元数の積と同じ値にする: 着地(直し 0 回)
+- U16 装着物のグリップの位置を、描画と同じ拡縮の順序で求める: 着地(直し 0 回)
+- U19 関節のワールド変換を、合成後のワールド行列の分解で求める(U17 の入れ直し): 着地(直し 0 回)
+- U20 向きを計算で置いている Entity の描画の向きを変更前と同じに保つ(U18 の入れ直し): 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 差し戻しの 8 件のうち範囲内の 4 件を直し、範囲外の 4 件の扱いを判断役に回した(2026-12-14、run 20261214-044010 の反復 1、判断待ち)
+- Done: 評価者の指摘 8 件のうち、このタスクの範囲(`paths`)の中で直せる 4 件を直した。
+  - 指摘 6(長さが 1 でない四元数): `CreateWorldRowVector` の回転の対角項を `ww + xx − yy − zz` の形にした。長さが 1 でない四元数でも `p*M` が `rotation * (scale∘p) + translation` と同じ値になる。長さが 1 の四元数では値は変わらない(`MatrixUtils.h`。`Transform::ToMatrix` は同じ関数に委ねている)。
+  - 指摘 4(装着物のグリップ): `ComposeSocketAttachment` の位置を `socket.TransformPoint(profile.position) − q * (socket.scale ∘ grip.position)` で求める形にした。ソケットの拡縮が軸ごとに違っても、描かれる装着物のグリップの点がソケットの点に重なる(`SocketTypes.cpp`)。
+  - 指摘 5(関節のワールド変換): `SkinnedMeshComponent::TryGetJointWorldTransform` を、所有者のワールドを含む関節のワールド行列を行ごとに分解する形にした(行の長さが拡縮、回転は `FromRotationMatrix` の共役)。返す位置・回転・拡縮から `CreateWorldRowVector` で作り直した行列が元の行列と合わないとき(せん断・反転・退化)は false を返し、出力を変えない。`SkinnedMeshComponent.h` 159〜161 行の説明どおりの動きに戻った。反復 2 に書いた「Entity の親子と同じ規則で合成して返す」形はやめた。
+  - 指摘 2(計算で置く回転): 進む向き・カメラの前方・経路の接線から計算して置いている回転のうち、描画にしか使われないものを共役(同じ軸で逆に回す四元数)にして、変更前と同じ向きで描くようにした。移動・カメラ・AI・当たり判定の計算は変えていない。
+- 確かめ: 4 件それぞれで `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 になり、`Game.exe` のリンクまで進んだ(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-U15-verify.txt`、`-U16-verify.txt`、`-U19-verify.txt`、`-U20-verify.txt`)。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。4 件を合わせた状態の仕上げのビルドは、判断が出た後の反復で回す。
+- 移し替えた箇所と値(15771〜15788 行の一覧への追加): 左が変更前、右が変更後。
+  - AnimationDebug の四足(`AnimationDebugScene.cpp` 693 行): Y(Yaw) → Y(−Yaw)。経路の位置・傾き・アニメーターへ渡す値は変えていない
+  - Grassland の主人公視点の箱(`GrasslandRoutine.cpp` 611 行): `LookRotation(前方, 上)` → その共役。前方・位置・カメラの腕のヨーは変えていない(カメラの腕は箱の位置だけを読む)
+  - AISmoke の追跡の箱(`AIScentSmokeRoutine.cpp` 78 行): `LookRotation(経路の接線, 上)` → その共役
+- 前の記録の訂正
+  - 15798〜15802 行の「見た目が変わる所」のうち、AnimationDebug の四足と Grassland の主人公の箱は、変更前と同じ向きで描くように戻した。15807・15808 行の見どころも、この 2 つは「変更前と同じ向きか」に読み替える。
+  - 15744 行の決めたこと (2)(計算で作っている回転は値を変えない)は、描画にしか使われない回転については取り消した。
+  - 15756 行と 15815 行にある、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明が実装と合わないという記述は、指摘 5 を直して解消した(実装を説明に合わせた)。
+  - 15811 行の「Grassland の散布は今のままにすることを勧める」は取り下げる。評価者の指摘 1 に従い、描画へ渡す回転を共役にして変更前の絵に戻す(当たり判定とナビへ渡す回転は変えない)。直すファイルは範囲の外なので、下の判断待ちに入れた。
+- 変更前の絵を再現できない所
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 箱の拡縮が軸ごとに違う(体は (0.64, 0.9, 0.92)、追跡は (0.55, 0.7, 1.15))。変更前は回した後にワールドの軸で拡縮した形で描かれていて、位置・回転・拡縮の組では同じ形を作れない。追跡の箱は回る向きだけを変更前に合わせた。体の箱は剛体・カプセル・操舵が同じ回転を読むので値を変えておらず、進む向きに沿った箱で描かれる。AISmoke は起動引数 `--ai-nav-smoke`・`--ai-scent-smoke` で入る確かめ用のモードで、ランチャーには載っていない。
+  - `QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き: 物理の親が回るので、子だけを共役にしても変更前の絵に戻らない。使っているシーンは無い。
+- 判断待ち(`blocked/G8-GR17-ENEMY-COMPONENT-P2.md`): 残りの指摘 4 件は範囲の外のファイルを書き換えないと直せない。範囲を広げてこのタスクで直すか、後続のタスクに任せるかを判断役に回した。推奨は範囲を広げてこのタスクで直す案。
+  - 指摘 1(Grassland の散布の向き): `Library/Core/Private/Scatter/ScatterSystem.cpp` 387 行。持ち主のタスクが無い
+  - 指摘 3(CinematicShowcase の回転のキー 3 件)と指摘 7(粒子の回転軸): 仕分け役が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 にした
+  - 指摘 8(インポスターの頂点シェーダー): 仕分け役が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P2 にした
+- 人が見るときの見どころ(15803〜15809 行への追加)
+  - AnimationDebug: 四足が曲がる区間で、変更前と同じ向きを向くか
+  - Grassland: 主人公視点の箱が変更前と同じ向きか
+- Next: 判断役が範囲を広げたら、広がったファイルごとに作業単位を足して直し、タスクの verify を回して完了にする。範囲を広げない判断なら、タスクの verify だけを回して完了にする。
+- Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件のうち、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を「合成して返す実装」に合わせて書き換える部分は、指摘 5 を直したことで前提が無くなった。そのまま実行すると、実装と合っている説明を古い実装の説明に書き換えてしまうので、外すよう判断役に頼んだ。この反復の初めに、前の実行で返っていた作業単位 2 つ(関節のワールド変換、計算で置く回転)が、実行枠の入れ替わりで取り込めなくなっていた。同じ差分を今の先頭へ入れ直してビルドし直した(差分は前回とバイト単位で同じ)。Grassland に散らした個体は、指摘 1 を直すと、描かれる向きと当たり判定の向きが変更前と同じく逆回りになる。この食い違いには指摘 1 を直した反復で起票の印を付ける。
+- 要起票: AnimationDebug の四足と Grassland の主人公視点の箱が、進む向き・カメラの前方を左右に鏡写しにした向き(X 成分だけ反転)で描かれる。変更前からの絵で、四足は開始時にヨー 270° で −X へ進みながら +X を向く。`AnimationDebugScene.cpp` 693 行と `GrasslandRoutine.cpp` 611 行で置いている共役を外すと進む向きを向く。見た目が変わるので、直すかどうかは人が決める。
+- U22 CinematicShowcase のメッシュの回転のキー 3 件を移し替える: 着地(直し 0 回)
+- U23 メッシュの粒子を速度の向きへ合わせる回転を、新しい行列の向きに合わせる: 着地(直し 0 回)
+- U21 散布のメッシュの個体を、変更前と同じ向きで描く: 着地(直し 1 回)
+- U24 インポスターの頂点シェーダーの回転の取り出しを、列に拡縮が掛かる行列の形に合わせ、全体をビルドする: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 範囲を広げた 4 件を直し、差し戻しの 8 件をすべて直した(2026-12-14、run 20261214-094006 の反復 1 と run 20261214-144021 の反復 1)
+- Done: 判断役の決定(範囲を広げてこのタスクで直す案。`blocked/resolved/G8-GR17-ENEMY-COMPONENT-P2.md`)に従って `paths` に 5 ファイルを足し、残っていた評価者の指摘 4 件を直した。前の反復で直した 4 件(指摘 2・4・5・6)と合わせて、指摘 8 件をすべて直した。
+  - 指摘 1(Grassland の散布): `ScatterSystem.cpp` 390 行で、描画の個体へ置く回転だけを `InstanceRotation(...)` の共役(同じ軸で逆に回す四元数)にした。当たり判定へ渡す回転(939 行)は変えていない。散布の持ち主の Entity は親が無く、位置・回転・拡縮を置いていないので、共役にするだけで変更前と同じ向きで描かれる。コミットは 555efb245。
+  - 指摘 3(CinematicShowcase): メッシュ 3 つ(hero・crate・beacon)の回転のキーで、Y 成分の符号を反転した。コミットは 8c4ec8dae。
+  - 指摘 7(メッシュの粒子): `VfxEffectSystem.cpp` 1465 行で、粒を速度の向きへ合わせる回転の軸を逆向きにし、その上の説明を新しい向き(`p*M = R(q)・(s∘p) + t`)に合わせた。コミットは 82240ecbb。
+  - 指摘 8(インポスター。遠くの物を板で代わりに描く仕組み): `impostor_gbuffer.vert` の `ExtractWorldToObjectRotation` を、列を正規化してから転置する形にした。拡縮が 0 の軸の補い方と負の拡縮の符号の残し方は、行の規則から列の規則へ移した。説明も、列に拡縮が掛かる行列の形に書き直した。コミットは 0fb9d4d74。
+- 確かめ: 4 件を全部入れた状態(HEAD は 0fb9d4d74)で次の 3 つを回し、どれも出力を開いて終了コードと最後の段を確かめた。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+  - タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`Linking CXX executable Game/Debug/Game.exe` まで進み、エラーの行は無い(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`)。
+  - `cmake --build build --config Debug --target AssetCook -- /m:1` は終了コード 0。`Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで進んだ(`.harness/runs/20261214-144021/aux-assetcook-build.txt`)。
+  - シェーダーの変換 `AssetCook --bake-shaders` は終了コード 0。出力は `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1`(`.harness/runs/20261214-144021/shader-bake.txt`)。飛ばした 1 本は Slang の SDK が要る `neural_material_decode.slang` で、重ねる前の変換でも同じく飛ばしている。このブランチには `--bake-shaders` の機能とシェーダーの一覧(`shaders.manifest.json`)がまだ無い。そこで、統合ブランチ(23f11e586)のシェーダー一式にこのブランチの `impostor_gbuffer.vert` を重ね、統合ブランチの系統でビルド済みの RelWithDebInfo の AssetCook で変換した。統合ブランチは分岐の後にこの頂点シェーダーを変えていないので、重ねた一式は取り込み後の中身と同じになる。重ねた頂点シェーダーの末尾に GLSL でない行を足すと変換は終了コード 1 で失敗したので、このシェーダーは実際に変換されている。
+- 移し替えた箇所と値(15771〜15788 行と 15829〜15831 行の一覧への追加): 左が変更前、右が変更後。位置のキー、t=0 のキー、カメラのキーは変えていない。
+  - Grassland の散布の岩と木(`ScatterSystem.cpp` 390 行)。描画の個体へ置く回転: `InstanceRotation(...)`(地面の傾き × Y(yaw)) → その共役。個体の拡縮は一様なので、変更前と同じ絵になる
+  - CinematicShowcase の hero(`showcase_basic.cutscene.json` 187 行)。`hero_move` の t=192000 の回転: (0, 1, 0, 0) → (0, −1, 0, 0)
+  - CinematicShowcase の crate(同じファイルの 267 行)。`crate_move` の t=192000 の回転: (0, 0.258819, 0, 0.965926) → (0, −0.258819, 0, 0.965926)
+  - CinematicShowcase の beacon(`showcase_outdoor.cutscene.json` 209 行)。`beacon_turn` の t=192000 の回転: (0, 0.382683, 0, 0.92388) → (0, −0.382683, 0, 0.92388)
+  - メッシュの粒子(`VfxEffectSystem.cpp` 1465 行)。速度の向きへ合わせる回転の軸: (y/h, −x/h, 0) → (−y/h, x/h, 0)。x・y は粒の速度の成分、h は `hypot(x, y)` で、角度は変えていない
+  - インポスターの頂点シェーダー(`impostor_gbuffer.vert`)。ワールド行列から回転を取り出す順: 転置してから軸ごとに正規化 → 列ごとに正規化してから転置。一様な拡縮の個体では、返す回転は変わらない
+- 後続タスクとの関係: タスクボードが次の 2 つを閉じるときの材料として書く。
+  - G8-GR17-ENEMY-COMPONENT-P2-P1 の完了条件(カットシーンの回転のキー 3 件と、粒子の回転軸とその説明)は、コミット 8c4ec8dae と 82240ecbb で満たした。
+  - G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件(インポスターの頂点シェーダー)は、コミット 0fb9d4d74 で満たした。ビルドと変換は上のとおり確かめた。
+  - 指摘 1 のための後続タスクは足していない。
+- 前の記録の訂正
+  - 15801 行の「見た目が変わる所」に挙げた Grassland の散布の岩と木は、変更前と同じ向きで描くように戻した。
+  - 15808 行の見どころの「岩が斜面に沿って傾くか」は「散らした岩と木が変更前と同じ向きか」に、15809 行の CinematicShowcase は「メッシュの回る向きと最後の向きが変更前と同じか」に読み替える。
+  - 15812〜15814 行の要起票 3 件(カットシーンのキー、粒子の回転軸、インポスター)は、このタスクの中で直した。
+  - 15815 行の要起票のうち、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` を挙げた部分は取り下げる。指摘 5 を直したときに実装を説明に合わせたので、今は説明と実装が合っている。
+- 変更前の絵を再現できない所: 15837〜15839 行から変わらない。AISmoke の 2 つの箱(ランチャーに載っていない確かめ用のモード)と、使っているシーンの無い `QuadrupedLocomotionComponent` の見た目用の子の傾き。
+- 人が見るときの見どころ(15803〜15809 行と 15845・15846 行への追加)
+  - Grassland: 散らした岩と木の向きが変更前と同じか
+  - CinematicShowcase: hero・crate・beacon の回る向きと最後の向きが変更前と同じか
+  - Grassland と Rendering3DTest: インポスターで描かれる個体が変更前と同じに見えるか。一様な拡縮の個体では、頂点シェーダーが取り出す回転は変わらない
+- Next: なし(この項目は完了)。
+- Notes: 前の反復(run 20261214-094006)は 4 件を取り込んだ所で利用枠の上限に達して止まった。この反復(run 20261214-144021)では、取り込み済みの差分を通読して 8 件の指摘と突き合わせ、最後にビルドと変換を確かめて記録を書いた。コードは変えていない。このタスクが変えた 33 ファイルを、統合ブランチ(23f11e586)は分岐の後に変えていない。両方が変えているのは `TASKS.md` と `PROGRESS.md` だけ。分岐の後に統合ブランチへ入った変更を `SetRotation`・`LookRotation`・`CreateWorldRowVector`・`mat3(world)` などの語で探した。Entity に回転を置く新しいコードは `Game/GameModes/AISmoke/AIPerceptionSmokeRoutine.cpp`(`--ai-perception-smoke` で入る確かめ用のモード。ランチャーには載っていない)の 1 か所だった。回転(Y 軸の 90°)を置く個体に付く箱は X と Z の倍率が同じなので、取り込んだ後も形は変わらない。シェーダーの新しい変更はワールド行列を接線と法線の変換に使うだけで、回転と拡縮には分けていない。wine(Windows の実行ファイルを Linux で動かす道具)にはデバッグ用の実行時ライブラリ(MSVCP140D.dll など)が無く、Debug の AssetCook.exe を起動できなかった。P2-P2 の verify の 2 行目は Debug の AssetCook.exe で始まる。この PC(Linux)では、verify の道具(`verify.mjs`)が exe で始まる行を回さずに「未確認」として扱う。この 2 行目に当たる確かめは上のシェーダーの変換で済ませた。この PC のルートのボリュームは空きが 2.3G(233G の 99% を使用)まで減っている。
+- 要起票: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件から、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明を書き換える部分と、`Docs/Architecture/TickStages.md` 178 行を書き換える部分を外す。統合ブランチ(23f11e586)の `TASKS.md` ではまだ外れていない。今の実装は位置・回転・拡縮から元の行列を作り直せるときだけ値を返し、せん断・反転・退化では false を返す。これはヘッダの今の説明と合っている。今の完了条件のまま実行すると、実装と合っている説明を、もう無い実装の説明に書き換えてしまう。`Docs/Architecture/AnimationRuntime.md` と `Scripts/VerifyBananaPile.py` の部分はそのまま残す。
+- 要起票: Grassland に散らした岩と木は、描かれる向きと当たり判定の向きが互いに逆回りになっている(変更前から)。`ScatterSystem.cpp` の 390 行は `InstanceRotation(...)` の共役を描画へ渡し、939 行は `InstanceRotation(...)` をそのまま当たり判定へ渡す。地面が平らでヨーが 30° の個体では、局所 +Z の X 成分が描画で −0.5、当たり判定で +0.5 になる。そろえると見た目か当たり判定のどちらかが変わるので、どちらに合わせるかは人が決める。
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 評価が成立せず戻されたので仕上げの確認をやり直した(2026-12-15、run 20261215-030216 の反復 1)
+- Done: コードは変えていない。前の反復(run 20261214-144021)でこの項目を完了にしたが、評価が成立しなかった。合格の判定が 1 つ出た後、もう 1 つ必要な評価が利用枠の上限で始まらず、ランナー(反復を回す道具)がこの項目を doing に戻した。この反復は別の実行枠(タスクボードが並列の作業に割り当てる作業ツリー)の NorvesLib-6 で再開したので、このブランチに取り込み済みの差分(33 ファイル)を完了条件と突き合わせて読み直し、仕上げの確認をやり直した。直す所は見つからなかった。作業単位は 24 個とも done か dropped で、残りは無い。
+  - `CreateWorldRowVector`(`MatrixUtils.h` 843 行)は、行 i が s_i・(R(q)・e_i)、並進が行 3 のワールド行列を返す。`Transform::ToMatrix` は同じ関数を呼ぶ。点 p にこの行列を掛けた結果は `Transform::TransformPoint`(位置 + 回転 * (拡縮∘p))と同じ式になる。`ToMatrix` を呼ぶコードはほかに無い。
+  - 完了条件の例にある Y 軸 90° の親の子の局所位置 (1,0,0) は、`EcsComposeTransform`(`EcsTransformSystem.h` 38 行)でも、親のメッシュの同じ局所点の描画でも (0,0,−1) になる。メッシュ・板・スキンメッシュ・散布の個体の描画はどれも `CreateWorldRowVector` で行列を作る。
+  - 関節の行列を作る `ComposeSkeletalLocalRowTransform` は回転の共役(同じ軸で逆に回す四元数)を渡すので、行列の全要素が変更前と同じ値になる。
+  - 試験のコードを除くと、`CreateWorldRowVector` を呼ぶコードのうち範囲(`paths`)の外にあるのは `Game/Debug/SocketDebugView.cpp` の 1 か所だけ。ここは行列の行をソケットの軸として線で描くだけで、新しい向きではソケットの回転で回した軸がそのまま出る。直す所は無い。
+  - 四元数から回転行列を手書きで作る式(`1.0f - 2.0f * (yy + zz)` の形)を Library・Game・Tools・シェーダーで探した。`MatrixUtils.h` のほかに見つかったのは、局所フォグの軸を作る `VolumetricFog.cpp` の `BuildLocalFogInverseAxes` だけだった。この関数は変更前から四元数の回転(R(q))の向きで軸を作っていて、局所フォグを置くシーンは無い。
+- 仕上げに確認した結果は次のとおり。試験は作らず回していない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+  - タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`Linking CXX executable Game/Debug/Game.exe` まで進み、エラーの行は無い(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`)。
+  - シェーダーの変換 `AssetCook --bake-shaders` は終了コード 0。出力は `SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1`(`.harness/runs/20261215-030216/shader-bake.txt`)。やり方は前の反復と同じで、統合ブランチ(5b7d5d771)のシェーダー一式にこのブランチの `impostor_gbuffer.vert` を重ね、RelWithDebInfo の AssetCook を wine(Windows の実行ファイルを Linux で動かす道具)で回した。重ねた頂点シェーダーの末尾に GLSL でない行を足すと、変換は終了コード 1 で失敗した。変換の出力のハッシュは前の反復と同じだった。
+  - AssetCook の Debug ビルドはこの反復では回し直していない。前の反復が HEAD 0fb9d4d74 で取った出力(終了コード 0、`Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで)の写しを `.harness/runs/20261215-030216/aux-assetcook-build.prev.txt` に置いた。0fb9d4d74 から今の HEAD までに変わったのは `TASKS.md` と `PROGRESS.md` だけで、コードは同じ。回し直さなかったのは、ルートのボリュームの空きが 1.0〜1.9G しか無く、このビルドが約 300M を新しく使うため。
+- 前の記録の 15863・15864 行が挙げた証拠の `.harness/runs/20261214-144021/aux-assetcook-build.txt` と `shader-bake.txt` は前の実行枠(NorvesLib-5)にある。この実行枠では上の `aux-assetcook-build.prev.txt` と `shader-bake.txt` を見る。
+- 移し替えた箇所と値、変更前の絵を再現できない所、人が見るときの見どころは変わらない。移し替えた箇所と値は 15771〜15788 行、15829〜15831 行、15866〜15871 行にある。再現できない所は 15837〜15839 行、見どころは 15803〜15809 行、15845・15846 行、15883〜15885 行にある。
+- 統合ブランチ(5b7d5d771)は、このタスクが変えた 33 ファイルを分岐の後に変えていない。両方が変えているのは `TASKS.md` と `PROGRESS.md` だけ。前の反復が調べた 23f11e586 の後に入った 15 コミットで変わったコードは `Library/Modules/Cinematic` の `CameraDirector.cpp` と `CameraDirector.h` だけで、回転を置く行やワールド行列を使う行は足されていない。
+- Next: なし(この項目は完了)。
+- Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 と G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件は、このタスクのコミット(8c4ec8dae・82240ecbb・0fb9d4d74)で満たしてある(15873・15874 行)。15888 行に書いた G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件の修正は、統合ブランチ(5b7d5d771)の `TASKS.md` にまだ入っていない。この後続タスクの完了条件は今も、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を、もう無い実装(所有者のワールド変換と合成して返す形)に合わせて書き換えるよう求めている。今の実装はヘッダの今の説明と合っているので、この後続タスクを始める前にこの 2 つの部分を完了条件から外す必要がある。15889 行に書いた Grassland の散布の向きの食い違いは、仕分け役(進捗の記録から後続タスクを作る、タスクボードの役)が後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3-P1 にした(2026-12-15)。ルートのボリュームは 233G のうち 220G ほどを使っていて、この反復の間の空きは 1.0〜1.9G だった。
+
+## G8-GR17-ENEMY-COMPONENT-P2 完了: 評価が成立しないまま戻されたので仕上げの確認をやり直した(2026-12-16、run 20261216-112527 の反復 1)
+- Done: コードは変えていない。実装は 2026-12-14 のコミット 0fb9d4d74 から同じで、その後のコミットが変えたのは `TASKS.md` と `PROGRESS.md` だけ。前の完了の記録(2026-12-15、run 20261215-030216)の後、評価の途中でランナー(反復を回す道具)が止まり、次に起動したランナーがこの項目を doing に戻した。同じ日の 08:00・08:36・13:00(UTC)の再開でも、ディスクの空きが無くなってランナーが止まり、その反復の記録は残っていない。2026-12-16 の 11:21(UTC)にタスクボードがディスクを片付けたので、この反復で仕上げの確認をやり直した。作業単位は 24 個とも done か dropped で、残りは無い。
+  - このブランチに取り込み済みの差分(33 ファイル。足した行 248、消した行 309)を通読し、完了条件と評価者の指摘 8 件に突き合わせた。直す所は見つからなかった。
+  - `CreateWorldRowVector`(`MatrixUtils.h` 843 行)が返す行列は、行 i が s_i・(R(q)・e_i) で、並進は行 3 にある。Y 軸 90° の四元数では行 0 が (0, 0, −1) になり、完了条件の例と合う。`Transform::ToMatrix`(`Transform.h` 90 行)はこの関数を呼ぶだけで、`ToMatrix` を呼ぶコードは無い。
+  - `CreateWorldRowVector` を呼ぶ所は `ToMatrix` のほかに 16 か所ある。描画に渡すワールド行列を作るのは、メッシュ(`MeshComponent.cpp` 829 行)、板(`BoardComponent.cpp` 747 行)、スキンメッシュ(`SkinnedMeshComponent.cpp` 845 行)、散布の個体(`MegaGeometryScatterComponent.cpp` 1067 行)、メッシュの粒子(`VfxEffectSystem.cpp` 1478 行)の 5 か所。範囲(`paths`)の外にあるのは `Game/Debug/SocketDebugView.cpp` 48 行だけで、ここは行列の行をソケットの軸として線で描くだけ。
+  - Game で Entity に回転を置く呼び出し(`SetRotation`・`SetLocalRotation`・`SetWorldTransform`)は 32 か所ある。下の一覧で移し替えた 12 か所のほかは、次のどれかに当たる。
+    - カメラとライトの Entity(10 か所)。カメラは Entity の四元数から前・上・右を直接作り(`CameraComponent.cpp` 344〜346 行)、ライトは別に持つ方向の値を使う(`LightComponent.cpp` 136 行)。どちらも描画のワールド行列を通らない
+    - 描かれない Entity(2 か所)。Grassland の走る体(`GrasslandRoutine.cpp` 132 行)は草を押す形だけを持つ。形の位置は `Transform::TransformPoint` で求める(`WorldFieldInteractorComponent.cpp` 346 行)ので、変更の前後で同じ値になる。AnimationDebug の斜面の箱(`AnimationDebugScene.cpp` 557 行)は当たり判定だけを持つ
+    - InteriorLight の家具(`InteriorLightRoutine.cpp` 632 行)。回転は Y 軸の 0° と 180° だけで、180° は逆に回しても同じ向きになる
+    - データや保存した値をそのまま置く所(4 か所)。カットシーンのキーを置く所(`GameCutsceneHost.cpp` 333・335 行)、カットシーンの後で元の回転へ戻す所(同 350 行)、シーン文書を読み込む所(`BridgeSceneDocumentService.cpp` 120 行)。カットシーンのメッシュのキー 3 件は下の一覧のとおり移し替えた。資産にあるシーン文書 `Assets/Levels/Sample/Region_Main.scene.json` の回転は 4 件とも (0, 0, 0, 1) で、移し替える値は無い
+    - 自転する球の回転を、球を置き換える Entity へ写す所(`Rendering3DTestRoutine.cpp` 1280 行)。写す元の角度は下の一覧のとおり移し替えた
+    - 下の「変更前の絵を再現できない所」の 2 か所(`AINavSmokeRoutine.cpp` 106 行、`QuadrupedLocomotionComponent.cpp` 519 行)
+  - 範囲の外でワールド行列から拡縮を取り出す所は 3 か所ある(`SceneView.cpp` 164 行、`LayerImpostor.h` 182 行、`SceneProxy.h` 192 行)。どれも行の長さを境界の大きさの計算に使うだけで、回転は取り出さない。新しい行列では、行の長さが軸ごとの拡縮と同じ値になる。
+  - ここまでの調べに使ったコマンドの出力は `.harness/runs/20261216-112527/aux-rotation-sites.txt` に保存した。
+- 確かめ: 次の 2 つのビルドをこの反復で回し、出力を開いて終了コードとリンクの行を確かめた。試験は作っておらず、回してもいない。撮影と計測は回さない決まりなので、見た目は確かめていない。
+  - タスクの verify `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。ディスクの片付けで `build` が消えていたので、構成からやり直した。出力は `[944/945] Linking CXX executable Game/Debug/Game.exe` の行まで進み、`FAILED` と `error` の行は無い(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2.verify/verify-1.txt`。同じフォルダの `record.json` に HEAD 8a97455b4 と終了コードの記録がある)。
+  - `cmake --build build --config Debug --target AssetCook -- /m:1` は終了コード 0。`[107/108] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで進み、`FAILED` と `error` の行は無い(`.harness/runs/20261216-112527/aux-assetcook-build.txt`)。
+  - シェーダーの変換 `AssetCook --bake-shaders` はこの反復では回し直していない。片付けでビルド結果が消え、この機能を持つ AssetCook の実行ファイルがこの PC に無くなったため。この機能は統合ブランチにだけあり、作り直すには統合ブランチの一式を RelWithDebInfo でビルドする必要がある。2026-12-15 の反復が取った出力(終了コード 0、`SHADER_BAKE shaders=176 variants=8 entries=1408 compiles=221 skipped=1`)の写しを `.harness/runs/20261216-112527/shader-bake.prev.txt` に置いた。このブランチの `impostor_gbuffer.vert` はそのとき変換したものと同じ中身のまま(git が中身に付ける番号は 9a540b4a5)。統合ブランチ(f2f1dec1f)はそのとき使った 5b7d5d771 の後に `Assets/Shaders` を変えていない。
+- 移し替えた箇所と値: これまでの記録に分かれていた一覧を、今のコードの行番号で 1 つにまとめた。左が変更前、右が変更後。Y(a) は Y 軸まわりに角度 a だけ回す四元数(Z(a) は Z 軸まわり)、× は四元数の積、共役は同じ軸で逆に回す四元数を指す。シーンと散布の値は、変更前と同じ絵になるように、置く回転を共役にした。最後の 2 つ(粒子とシェーダー)は、新しい行列の向きに式を合わせた。
+  - Rendering3DTest(`Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp`)
+    - 起動時に置くスキャン岩 3 つの Y 軸の角度(597〜599 行の `kStartupScanProps`。941 行で Entity に置く): `coast_land_rocks_03` は 25° → −25°、`coast_rocks_05` は −30° → 30°、`sand_rocks_small_01` は 70° → −70°
+    - 散布した個体(1020 行)と並べた個体(1072 行)のヨー: Y(yaw) → Y(−yaw)。乱数の列は変えていない
+    - 自転する球の角度(4254 行): 秒 × 速度 → −(秒 × 速度)
+  - AnimationDebug(`Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp`)
+    - 装着プロファイル `Side` の回転(477 行): (0, 0, 0.7071067811865475, 0.7071067811865475) → (0, 0, −0.7071067811865475, 0.7071067811865475)。Z 軸の 90° が −90° になる
+    - 四足(693 行): Y(Yaw) → Y(−Yaw)。経路の位置・傾き・アニメーターへ渡す値は変えていない
+  - MegaStress(`Game/GameModes/MegaStress/MegaStressRoutine.cpp`)
+    - 動かない Entity(747 行)、動く個体(781〜782 行)、散布の個体(1011 行)の回転: Y(yaw) → Y(−yaw)。保存している yaw、乱数の列、`FacingYaw` の式は変えていない
+  - MegaBananas(`Game/GameModes/MegaBananas/` の `BananaLayout.cpp`・`BananaLayout.h`・`MegaBananasRoutine.cpp`)
+    - 個体の回転 `MakeBananaRotation`(`BananaLayout.cpp` 1229 行): Z(π/2) × Y(yaw) → Y(−yaw) × Z(−π/2)
+    - 配置の計算 `OrientBasis`(`BananaLayout.cpp` 130 行): 回転の共役を軸に掛ける → 回転をそのまま掛ける(結果の値は同じ)
+    - 向きの検算(`MegaBananasRoutine.cpp` 687 行): Y(0.7) × Z(π/2) → `MakeBananaRotation(0.7)`(配置と同じ式)
+  - Wasteland(`Game/GameModes/Wasteland/`)
+    - 建物などの小物(`WastelandRoutine.cpp` 1917 行)と夜の灯りの発光メッシュ(`WastelandNightLights.cpp` 286 行): Y(Yaw) → Y(−Yaw)。配置表の Yaw は変えていない
+    - 崖錐の岩(`WastelandTalus.cpp` 430 行): 接地の計算に使った回転の共役 → その回転そのもの
+    - 崖の塊(`WastelandCliffScan.cpp` 204 行): 配置表の四元数をそのまま持つ → 読み込むときに共役にして持つ(配置表のファイルは変えていない)。接地の検算(`WastelandRoutine.cpp` 1817 行)は、共役を標本に掛ける → 持っている回転をそのまま掛ける
+    - 書き出し(`WastelandPlacementExport.cpp` 205 行の `AppendRockObject`、`WastelandPropExport.cpp` 239 行): 持っている回転をそのまま書く → 書くときに共役にする。ファイルに出る数値は変更前と同じ。ログ `WASTELAND_CLIFF_SCAN_PLACEMENT`(`WastelandRoutine.cpp` 1833 行)の四元数も配置表の値のまま出す
+  - Grassland
+    - 主人公視点の箱(`Game/GameModes/Grassland/GrasslandRoutine.cpp` 611 行): `LookRotation(前方, 上)` → その共役。前方・位置・カメラの腕のヨーは変えていない
+    - 散布の岩と木(`Library/Core/Private/Scatter/ScatterSystem.cpp` 390 行)。描画の個体へ置く回転: `InstanceRotation(...)`(地面の傾き × Y(yaw)) → その共役。当たり判定へ渡す回転(939 行)は変えていない
+  - CinematicShowcase
+    - hero(`Assets/Cutscenes/showcase_basic.cutscene.json` 187 行)。`hero_move` の t=192000 の回転: (0, 1, 0, 0) → (0, −1, 0, 0)
+    - crate(同じファイルの 267 行)。`crate_move` の t=192000 の回転: (0, 0.258819, 0, 0.965926) → (0, −0.258819, 0, 0.965926)
+    - beacon(`Assets/Cutscenes/showcase_outdoor.cutscene.json` 209 行)。`beacon_turn` の t=192000 の回転: (0, 0.382683, 0, 0.92388) → (0, −0.382683, 0, 0.92388)
+    - 位置のキー、t=0 のキー、カメラのキーは変えていない
+  - AISmoke の追跡の箱(`Game/GameModes/AISmoke/AIScentSmokeRoutine.cpp` 78 行): `LookRotation(経路の接線, 上)` → その共役
+  - メッシュの粒子(`Library/Core/Private/Particle/VfxEffectSystem.cpp` 1465 行)。速度の向きへ合わせる回転の軸: (y/h, −x/h, 0) → (−y/h, x/h, 0)。x・y は粒の速度の成分、h は `hypot(x, y)` で、角度は変えていない
+  - インポスター(遠くの物を板で代わりに描く仕組み)の頂点シェーダー(`Assets/Shaders/impostor_gbuffer.vert` 47 行の `ExtractWorldToObjectRotation`)。ワールド行列から回転を取り出す順: 転置してから軸ごとに正規化 → 列ごとに正規化してから転置。一様な拡縮の個体では、返す回転は変わらない
+- 描画の向きに合わせて共役や転置を取っていた所: 完了条件が挙げた所ごとに、今の形を書く。
+  - `CombatJointBinding` の `MakeCombatTransformFromRowVectorBasis`: 共役を取らない `MakeCombatTransform`(`CombatJointBinding.cpp` 61 行)に変えた。共役を取るのは、関節の行列から回転を取り出す側(同 119 行)だけ。関節に束縛しない当たり判定(`CombatRuntime.cpp` 471・540 行)は Entity のワールド回転をそのまま渡す
+  - ソケットと装着物(`SocketTypes.cpp`): `BuildSocketWorldTransform`(345 行)は回転を「所有者 × 関節 × オフセット」の四元数の積で作る。`ComposeSocketAttachment`(290 行)は回転を「ソケット × プロファイル × グリップの共役」で作り、位置を `socket.TransformPoint(profile.position) − q * (scale∘grip.position)` で求める。`SocketAttachmentComponent` が自分で共役を取るのは前回との差分(角速度)の計算だけで、変えていない
+  - 関節のワールド変換 `SkinnedMeshComponent::TryGetJointWorldTransform`(`SkinnedMeshComponent.cpp` 1069 行): 所有者のワールドを含む行列を行ごとに分解する。作り直した行列が元と合わないとき(せん断・反転・退化)は false を返す
+  - 関節の行列 `ComposeSkeletalLocalRowTransform`(`SkeletalBindRowMath.h` 63 行): 回転の共役を `CreateWorldRowVector` に渡す。長さ 1 の四元数では、行列の全要素が変更前と同じ値になる
+  - 手続きのモディファイア: `BodyLeanModifier.cpp` の `TryRotation`(183 行)を、行の長さで正規化する形にそろえた。FootIK・LookAt・AngleDistribution・SpineWave・FollowThrough・SpringBone は所有者の行列を点の変換と逆行列に使うだけで、変えていない
+  - 表面への取り付け(`SurfaceAttachComponent.cpp` 432 行): 行列から作る回転を `FromRotationMatrix` の共役にした
+  - Cinematic の `CameraBlend`(`CameraBlend.cpp` 69 行): カメラの向きどうしの差分の回転を四元数で求めるだけで、描画の行列を使わない。変えていない
+  - バナナの山の配置の検算: 上の一覧の MegaBananas のとおり
+- 変更前の絵を再現できない所
+  - AISmoke の体の箱(`AINavSmokeRoutine.cpp`)と追跡の箱(`AIScentSmokeRoutine.cpp`): 箱の拡縮が軸ごとに違う。変更前は回した後にワールドの軸で拡縮した形で描かれていて、位置・回転・拡縮の組では同じ形を作れない。追跡の箱は回る向きだけを変更前に合わせた。体の箱は移動の計算が同じ回転を読むので、値を変えていない。AISmoke は起動引数 `--ai-nav-smoke`・`--ai-scent-smoke` で入る確かめ用のモードで、ランチャーには載っていない
+  - `QuadrupedLocomotionComponent.cpp` の見た目用の子の傾き: 物理の親が回るので、子だけを共役にしても変更前の絵に戻らない。使っているシーンは無い
+- 人が見るときの見どころ: どれも「変更前と同じに見えるか」を見る。
+  - Rendering3DTest: 岩 3 つの向き、球の模様が回る向き、インポスターで描かれる個体
+  - Wasteland: 建物、小物、夜の灯り、崖錐の岩、崖の塊の向きと接地
+  - MegaStress と MegaBananas: 個体の向き。バナナが床に食い込まずに横たわっているか
+  - AnimationDebug: 四足が曲がる区間での向き、装着物の `Side` の向き、足が斜面に付くか
+  - Grassland: 主人公視点の箱の向き、散らした岩と木の向き、インポスターで描かれる個体
+  - CinematicShowcase: hero・crate・beacon の回る向きと最後の向き
+- 統合ブランチとの関係: 統合ブランチ `feature/scene-launcher` の f2f1dec1f と比べた。取り込みはしていない(出力は `.harness/runs/20261216-112527/aux-integration-check.txt`)。
+  - 分岐の後に両方が変えたファイルは `TASKS.md`・`PROGRESS.md`・`Game/GameModes/Rendering3DTest/Rendering3DTestRoutine.cpp` の 3 つ。
+  - `Rendering3DTestRoutine.cpp` は、統合ブランチのコミット d4e04c3ec が 56〜61 行と 2971 行からの 16 行(`DirectionalLightEditSubRoutine` の include と登録)を変えた。このブランチが変えたのは 597〜599・1019・1070・4251 行(どれも分岐点の行番号)で、離れている。`git merge-tree` で試すと、衝突するのは両方が末尾に追記した `PROGRESS.md` の 1 か所だけで、このファイルは衝突しない。
+  - 前の反復が調べた 5b7d5d771 の後に統合ブランチへ入った 115 コミットは、`TASKS.md` と `PROGRESS.md` のほかに 55 ファイルを変えた。足された行のうち回転や行列の語を含むのは `Library/Core/Private/Input/StateTraceWriter.cpp` だけで、Entity のワールド回転の値をそのまま CSV に書く。この CSV は同じ入力を 2 回再生した結果どうしを比べる確かめ(`Scripts/Test-InputReplay.ps1`)に使う。保存した期待値とは比べないので、回転の値を移し替えても結果は変わらない。
+- Next: なし(この項目は完了)。
+- Notes: 後続タスク G8-GR17-ENEMY-COMPONENT-P2-P1 と G8-GR17-ENEMY-COMPONENT-P2-P2 の完了条件は、このタスクのコミット(8c4ec8dae・82240ecbb・0fb9d4d74)で満たしてある。統合ブランチ(f2f1dec1f)の `TASKS.md` では 2 つとも todo のまま。後続タスク G8-GR17-ENEMY-COMPONENT-P2-P3 の完了条件は今も、`SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` 178 行を、もう無い実装(所有者のワールド変換と合成して返す形)に合わせて書き換えるよう求めている。今の実装はヘッダの今の説明と合っているので、この後続タスクを始める前に、この 2 つの部分を完了条件から外す必要がある。`MatrixUtils.h` の `CreateFromQuaternion`(526 行)と `CreateTRS`(560 行)は、行ベクトルの行列として使うと `CreateWorldRowVector` と逆回りになる式のまま残っている。呼び出すコードは無く、完了条件にも入っていないので変えていない。この項目の仕上げの確認は最初の完了(2026-12-14)の後、今回で 5 回目のやり直しになる(2026-12-15 の 03:02・08:00・08:36・13:00 と今回)。ルートのボリュームは片付けの後、233G のうち 105G を使っていて、空きは 118G ある(2026-12-16 11:47 UTC)。
+
+- G8-GR17-ENEMY-COMPONENT-P2 要起票: Grassland の `forest_rock` を法線が +X 側に傾いた斜面にヨー0°で置くと、局所点 `(0,0.7,0)` は描画で −X 側、当たり判定の球の中心は +X 側にずれます。`ScatterSystem.cpp:390,939` の変更前からの挙動です。
+- G8-GR17-ENEMY-COMPONENT-P2 要起票: AnimationDebug の開始時、四足は −X に進みながら +X を向きます。`AnimationDebugScene.cpp:145–175,693` で変更前の見た目を維持した結果です。
+
+- U1 再生の指定があれば記録しない・状態の CSV が入力のファイルと同じなら開かない: 着地(直し 0 回)
+## G18-GR99-INPUT-REPLAY-P1(2026-12-16、run 20261216-121048 の反復 1)
+- Done: `InputReplaySession::Configure` が、記録を始めるかを `--input-replay` の指定の有無で決めるようにした。再生を指定して読み込みに失敗したときは `InputRecorder::Begin` を呼ばず、`--input-record` があれば記録しないことを警告する。`--state-trace` の出力先が `--input-replay` か `--input-record` と同じファイルなら `StateTraceWriter::Open` を呼ばずに警告し、状態の CSV を書かない。同じかどうかは `Platform::ToNativePath` で絶対化したパスを `CompareStringOrdinal` で大文字・小文字を区別せずに比べる。`Docs/Architecture/Determinism.md` の起動引数の節に 2 つの扱いを書いた。
+- 確かめ: 仕上げの `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G18-GR99-INPUT-REPLAY-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: `--input-replay` に存在しないファイルと `--input-record` に既存の記録を指定して起動しても、既存の記録が残ること。`--state-trace` に再生ファイルと同じパスを指定しても再生ファイルが残り、警告ログが出ること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。採った判断: パスの絶対化に失敗したときは字面が完全一致するときだけ同じとみなす。シンボリックリンクや短い名前(8.3 形式)で別の表記になる同じファイルは見分けない。
+
+- G18-GR99-INPUT-REPLAY-P1 要起票: 書き込み可能な再生ファイル `a.nvinput` を指すシンボリックリンク `link.nvinput` があるとき、`--input-replay=link.nvinput --state-trace=a.nvinput --state-trace-entities=@active-camera` を指定すると、正規化後もパスが異なるため、元の `a.nvinput` が CSV で上書きされます。
+
+## G8-GR17-ENEMY-COMPONENT-P2-P1(2026-12-16、run 20261216-122812 の反復 1)
+- Done: 完了条件の値は親タスクのコミット(8c4ec8dae・82240ecbb)で入っていた。`showcase_basic` の `hero_move`(0,-1,0,0)と `crate_move`(0,-0.258819,0,0.965926)、`showcase_outdoor` の `beacon_turn`(0,-0.382683,0,0.92388)、`VfxEffectSystem.cpp` の速度の向きへの回転軸(-vy,vx,0)/水平の長さ と説明の行(`p*M = R(q)·(s∘p) + t`)を、読んで確かめた。コードは足していない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0、`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: CinematicShowcase の hero・crate・beacon の最後の向きと、速度の向きに揃えた粒子(メッシュ)の向き。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。
+
+## G8-GR17-ENEMY-COMPONENT-P2-P2(2026-12-16、run 20261216-123615 の反復 1)
+- Done: 完了条件の変更は親タスクのコミット 0fb9d4d74 で `Assets/Shaders/impostor_gbuffer.vert` に入っていた。`ExtractWorldToObjectRotation` は世界行列の左上 3×3 を R·S とみなして各列を正規化し、転置を返す。拡縮 0 の列が 1〜3 本のときの補い方と負の拡縮の符号の扱いは列に移してある。36 行からの説明も R·S の形に書き直してある。読んで確かめ、コードは足していない。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1083/1092] Linking CXX executable Game/Debug/Game.exe` と `[1091/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P2.verify/verify-1.txt`)。`AssetCook --bake-shaders` はこの PC では回せないため未確認で、Windows での確かめが要る。
+- 人が見るときの見どころ: Grassland でインポスターで描かれる個体(遠くの木や岩)の向きと陰影が、近くのメッシュ描画に切り替わる前後で揃っていること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 のうち、`Docs/Architecture/AnimationRuntime.md` のソケットの合成の説明(位置は行列の積、回転は四元数の積。保持物の姿勢は ComposeSocketAttachment の式)と、`Scripts/VerifyBananaPile.py` の回転の説明(`MakeBananaRotation(yaw)` との関係)を今の実装に合わせた。計算の値は変えていない。検算: スクリプトの共役の回転は `MakeBananaRotation` と一致する(yaw=0.7 で確認)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0。
+- Notes: 完了条件のうち `SkinnedMeshComponent.h` の `TryGetJointWorldTransform` の説明と `Docs/Architecture/TickStages.md` の同じ契約の記述は書き換えていない。今の実装(`SkinnedMeshComponent.cpp` 1069 行)は、所有者のワールドを含む行列を行ごとに分解し、`CreateWorldRowVector` で作り直した行列が元と合わないとき(せん断・反転・退化)に false を返す。現状の説明はこれと合っている。完了条件の「四元数の積で合成する」実装は無いので、そのまま書き換えると説明が実装と食い違う。`AnimationRuntime.md` の MeshToWorld(95 行付近)と共役の境界(5 行付近)は新しい向きと合っているので変えていない。撮影・起動の確かめは回さない決まり。
+- U1 AnimationRuntime.md 冒頭の共役の境界の説明を、二度の共役で元の q が CreateWorldRowVector に渡る今の実装に合わせる: 着地(直し 0 回)
+- Notes: G8-GR17-ENEMY-COMPONENT-P2-P3 は、`TryGetJointWorldTransform` の説明を消せという完了条件が今の実装(合成後の行列を分解し、組み直せなければ false)と食い違うため、判断役に回した(blocked/G8-GR17-ENEMY-COMPONENT-P2-P3.md)。
+- Done: G8-GR17-ENEMY-COMPONENT-P2-P3 は、AnimationRuntime.md の共役の境界・ソケットの合成順と VerifyBananaPile.py の説明を今の実装に合わせて完了(`TryGetJointWorldTransform` の説明は実装と合っているので変更なし)。Debug の Game のビルドが exit=0。撮影・計測の確かめは回さない決まり。
+
+- U1 四足の頭を進む向きにそろえ、旋回の傾きの符号を合わせる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P4(2026-12-16、run 20261216-155231 の反復 1)
+- Done: `AnimationDebugScene::TickQuadruped` の四足の回転を `M::Quaternion(M::Vector3::UnitY, sample.Yaw)` にし、頭(局所 +Z)を進む向きにそろえた。Y 軸まわり θ の回転は局所 +Z を (sin θ, 0, cos θ) へ写すので、開始時の下側半円の中央(Yaw 3π/2、−X へ進む)、上側半円の中央(π/2、+X)、2 本の直線(0 で +Z、π で −Z)の 4 点で向きが進む向きと一致する。向きを直すと曲がる中心が局所 +X 側になるため、`bank` を `-std::atan(...)` にして、胴の上が今と同じく中心の側へ倒れるようにした(上側半円の中央で局所 +X は世界の −Z = `kQuadrupedCenter` の側)。鏡写しのコメントは新しい扱いの日本語の説明に直した。経路・速さ・位置・地面・ピッチ・視線の目標は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`AnimationDebugScene.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P4.verify/verify-1.txt`)。
+- 人が見るときの見どころ: AnimationDebug の四足が、頭を進む向きに向けて周回し、半円では胴の上が周回の内側(中心の側)へ倒れること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+
+- U1 散布の当たり判定とナビの足跡の回転を描画と同じ共役にそろえる: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 1)
+- Done: 散布した岩・木の当たり判定(`ScatterSystem.cpp` の当たり判定の個体)とナビの足跡(`NavStaticFootprints.cpp`)に渡す回転を、描画と同じ `QuaternionUtils::Conjugate(InstanceRotation(...))` にした。描画の回転は変えていないので見た目は変わらない。
+- コードを追った確かめ: (1) 平らな地面でヨー 30° の個体は、傾きが単位回転になり、3 か所とも Y 軸まわり −30° の回転になる。局所の +Z を回した X 成分は sin(−30°) = −0.5 で描画と一致する。(2) `slope_follow` が 0 でない岩でも、3 か所とも同じ式 `Conjugate(tilt * yaw)` を使う(ナビ側の `InstanceRotation` は ScatterSystem と同じ中身)ので同じ回転になる。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1090/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[1091/1092] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 岩・木を散布したシーンで、ヨーの付いた細長い岩や木の幹に当たったときの当たり判定と、敵の経路が岩を避ける向きが、見えている形と合っていること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- Notes: 単位の作業ツリーでは FreeType のサブモジュールが未展開で、最初の構成が失敗した(コードとは無関係)。
+- U2 共役を Mega の経路の種だけに限り、foliage の種は従来の回転に戻す: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1(2026-12-16、run 20261216-155227 の反復 2)
+- Done: 差し戻しを直した。当たり判定とナビの足跡で共役を使うのを、種の描画の経路(`RenderPath`)が Mega のときだけに限った。Foliage の種の描画(`FoliagePlacement.glsl` の `FoliageRotateYaw`、x' = c·x + s·z)は `InstanceRotation` と同じ向きに回すので、Foliage の種では当たり判定と足跡に `InstanceRotation` をそのまま渡す(反復 1 より前と同じ)。
+- コードを追った確かめ: 平らな地面でヨー 30° のとき、局所の +Z を回した X 成分は、Mega の種で描画・当たり判定・足跡とも −0.5、Foliage の種で 3 か所とも +0.5。`slope_follow` が 0 でない Mega の種(岩)は 3 か所とも `Conjugate(InstanceRotation(value, SlopeFollow))` で同じ回転。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[7/9] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[8/9] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 岩を散布したシーンで、ヨーの付いた細長い岩の当たり判定と敵の経路の避け方が見えている形と合うこと。Foliage の種に衝突形状を付けた場合は、向きが反復 1 より前と同じであること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+- Notes: Foliage の描画はヨーだけで傾けないので、`slope_follow` が 0 でない Foliage の種では、当たり判定と足跡にだけ傾きが付く(反復 1 より前からの挙動で、このタスクでは変えていない)。
+
+- G8-GR17-ENEMY-COMPONENT-P2-P3-P1 要起票: `height_mode=terrain`、`render_path=foliage`、`slope_follow=1` で、衝突球の中心を局所座標 `[0, 1, 0]` に置いた個体を斜面に配置すると、描画は直立したまま、当たり判定とナビの足跡の中心が地表の法線に沿って横にずれます。変更前からの挙動です。
+
+- U1 同じファイルの判定にファイルの実体の比較を足し、文書に書き足す: 着地(直し 0 回)
+
+### G18-GR99-INPUT-REPLAY-P1-P1(完了)
+- Done: `InputReplaySession.cpp` の `IsSameFilePath` は、正規化したパスの比較で一致しないとき、両方を `CreateFileW`(`FILE_READ_ATTRIBUTES`・全共有・`FILE_FLAG_BACKUP_SEMANTICS`・リンクをたどる)で開き、`FILE_ID_INFO` のボリュームの通し番号とファイルの番号(取れなければ `BY_HANDLE_FILE_INFORMATION`)で実体を比べる。開けない・取れないときはパスの比較だけで決める。`--input-record` との比較も同じ関数を使う。`Determinism.md` の説明に、リンク・短い名前で同じファイルを指す場合も見分けることを足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G18-GR99-INPUT-REPLAY-P1-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: `--input-replay=<リンク>` と `--state-trace=<リンク先>` を併せて指定すると、警告が出て再生ファイルが残ること。
+- Next: なし。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。権限が無くて開けないファイルはパスの比較だけになる。
+
+- U1 Change の失敗で下に残ったモードへ Resume を送る: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P1(2026-12-16、run 20261216-161420 の反復 1)
+- Done: `GameModeStateMachine::ApplyTransition` の `Change` で、今のトップを Leave して取り除いた後に新しいモードの生成(`m_Registry.Create` が null)か `Enter` に失敗したとき、スタックにモードが残っていれば、そのトップへ `Resume` を 1 回送るようにした(`Push` の失敗と同じ形)。成功したときと、取り除いてスタックが空になったときは何も呼ばない。`GameModeStateMachine.h` のスタックモデルの説明に、Change の失敗時は下のモードを Resume することを書き足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。`[984/985] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G14-GR66-TRACKS-P1.verify/verify-1.txt`)。試験は作らない・回さない決まり。
+- 人が見るときの見どころ: カットシーンなど Suspend で再生と入力を止めるモードの上に別のモードを Push し、そのモードを登録の無い id へ Change したとき、下のモードの再生と入力が戻ること。撮影・計測の確かめは回さない決まり。
+- Next: なし。
+
+- U1 Foliage の種の当たり判定と足跡の回転から傾きを外す: 着地(直し 0 回)
+
+## G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1(2026-12-16、run 20261216-161923 の反復 1)
+- Done: 当たり判定の個体の変換(`ScatterSystem.cpp`)とナビの足跡の変換(`NavStaticFootprints.cpp` の `AppendNavScatterFootprints`)で、Foliage の種は `InstanceRotation(value, 0.0f)`(傾きのないヨー回転だけ)を使うようにした。Mega の種は従来どおり `Conjugate(InstanceRotation(value, species.SlopeFollow))`。描画に渡す回転は Foliage・Mega とも変えていない。
+- コードを追った確かめ: (a) Foliage・`slope_follow=1`・法線 30° 傾き・ヨー 0・倍率 s の個体では、`InstanceRotation(value, 0.0f)` は傾きの角度 0 とヨー 0 で単位回転になるので、局所 `[0, 1, 0]` の衝突球の中心は当たり判定でも足跡でも位置 + `(0, s, 0)`。(b) `slope_follow` が 0 でない Mega の種(`forest_rock` など)は、描画・当たり判定・足跡とも `species.SlopeFollow` を使った回転の共役のままで変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game AssetCook -- /m:1` は終了コード 0。`[1090/1092] Linking CXX executable Tools/AssetCook/Debug/AssetCook.exe` と `[1091/1092] Linking CXX executable Game/Debug/Game.exe` まで通った(`.harness/relay/G8-GR17-ENEMY-COMPONENT-P2-P3-P1-P1.verify/verify-1.txt`)。
+- 人が見るときの見どころ: 斜面に置いた Foliage の種に衝突形状を付けたとき、当たり判定と敵の経路の避け方が、直立して描かれた形と合うこと。撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。
+- Next: なし。
+
+- U2 環境音の入力の供給元 AmbienceEnvironmentSource と、地形の地表の照会 TerrainSurfaceQuery: 着地(直し 0 回)
+- U3 四足の足音を駆動する QuadrupedFootstepComponent: 着地(直し 0 回)
+- U1 仮の合成音を足し、既定のバンク・環境音・足音・音のイベントの定義を置く: 着地(直し 0 回)
+- U4 入力の持ち主 GameAudioInputs と、Game の起動・終了への結線: 着地(直し 0 回)
+- U5 実の入力の構成と聴くときの見どころを文書に書く: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-134021 の反復 1）
+- Done: 環境音と足音の入力を実物につないだ。`Game/Gameplay/Audio/` に 4 つを足した。`AmbienceEnvironmentSource` は気象の雨量・濡れ・霧・時刻、メインカメラの位置で `EvaluateWind` を引いた風速と突風、草の標本の Entity の足元で草の場から引いた密度を環境音に渡す（樹冠は 0。雲量は標本に欄が無いので渡さない）。`TerrainSurfaceQuery` は `ISurfaceQuery` の実装で、草の密度が 0.35 以上なら grass、それ以外は `SampleGround` の SurfaceId → 層名 → 仮の表面名を小文字にして返す（濡れは `ComputeGroundWetness01`、水深は 0）。`QuadrupedFootstepComponent`（done-when の `DogFootstepDriver` に当たる）は `AnimatorComponent::OnEvent` の `Foot.<LF|RF|LH|RH>.Down` を `FootfallEvent` にし、印が 1 秒来ない間は移動距離と `QuadrupedLocomotionParams` の `StrideLength` で `FootfallPhaseAccumulator` を回す（GaitId は Animator の `GaitId`）。`GameAudioInputs` は定義の読み込みと入力の登録・解除、四足を出す側が呼ぶ `AttachQuadruped` を持つ。`GameApplicationHandler` は既定のバンクの読み込みの成功後に Install、`OnLateUpdate` の末尾で Tick、`OnPreShutdown` の冒頭で Uninstall する（`--audio-smoke` と M9 では入らない）。既定のデータ `Assets/Audio/Footsteps.json`（9 項目）・`Assets/Audio/Ambience/Default.ambience.json`（4 層）・`Assets/Audio/Events.json`（5 件）と、`Scripts/GenerateProvisionalAudio.py` で作った仮の合成音（環境音 4・足音と水しぶき 9・打音 2。source_ref は「仮・合成」）を既定のバンクに足した。`Docs/Architecture/AudioFlow.md` に「GR75 の実の入力」、`Docs/AudioValidation/GR75Acceptance.md` に「実の入力」の節を足した。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（新しい 4 ファイルと `GameApplicationHandler.cpp` を再コンパイルし Game.exe のリンクまで。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: Debug の通常起動のログで `AUDIO_BANK load=ok` の後に `AUDIO_DATA load=ok` が 3 行（footsteps 9・ambience 4・events 5）。`--scene=grassland --wind=0,3,0.6 --rain=0.25` で風と弱い雨、風の速さを 12 にしたときの風の音量と突風による音の高さ。`--scene=rendering3dtest --rain=0.5`（弱い雨と強い雨の両方）・`--rain=0.9`（強い雨だけ）・`--rain=0`（雨音が消える）。詳しくは `Docs/AudioValidation/GR75Acceptance.md` の「実の入力」の末尾。四足の足音と草擦れは、四足を出す GameMode が `AttachQuadruped` を呼ぶまで鳴らない。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 試験は作らない・回さない決まりにより、done-when (3) の `AudioGameDriverTest` は作らず、`Docs/Testing.md` も変えていない。done-when の名前 `DogFootstepDriver` は、特定の動物の名を持ち込まないため `QuadrupedFootstepComponent` にした。歩幅と接地の強さに使う最高速度は `QuadrupedLocomotionParams` の既定の表から取り、移動側の設定の差し替えには追従しない（`SetStrideLengths` で個別に指定できる）。地表名は層名から仮の表で決め、地形の層の表（`LayerTablePath`）の表面名は使わない。水たまり（GR59）と樹冠（GR56）は無いので 0。風の時刻は Install からの World の経過秒の積算で、描画の累積と始点がずれることがある。新しい WAV と JSON は既定のバンクと同じく cook に未登録（同じ論理パスで読む）。
+- U6 環境音の入力に雲量を足し、解決したリスナーの位置で風を引く: 着地(直し 0 回)
+- U7 地表の名前を地形の材質の表の表面名から引く: 着地(直し 0 回)
+- U8 四足の足音を、再生中のクリップの印の有無と移動の設定・足場に対する速さに追従させる: 着地(直し 0 回)
+- U9 登録済みの入力の持ち主を GameMode の生成側へ渡せる口を公開する: 着地(直し 0 回)
+- U10 差し戻しの直しを文書に反映し、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-134021 の反復 3）
+- Done: 評価者の差し戻し 7 件を直した。(1)(2) `QuadrupedFootstepComponent` は Animator のグラフで最も重いクリップの節に `Foot.*.Down` の印があるかを毎 Tick 調べ、印が無ければ最初の移動から位相を積む（待ち時間なし）。印があっても 0.2 m/s 以上で 1.0 秒印が来なければ位相へ移る。持ち主か祖先に `QuadrupedLocomotionComponent` があれば歩幅と最高速度をその設定（足した `GetParams()`）から、速さを `GetOutput().Speed`（足場に対する速さ。接地していない間は 0）から取る。(3) `AudioEnvironmentSample` の末尾に `CloudCover` を足し、曲線の入力名 `cloud_cover` で使えるようにし、気象の雲量を渡す。(4) `IAudioModule::TryGetResolvedListener`（既定は false）を足し、音声モジュールが Tick で解決したリスナーの位置で風を引く（取れなければメインカメラ）。(5) `TerrainSurfaceQuery` は `SampleGround` で地面を確かめた後、`TerrainSurfaceProvider::SampleSurface` の主の表面を `SurfaceRegistry::GetName` で名前にして小文字で返す（層の表の表面名が効く。返らないときだけ仮の表）。(6) `GameApplicationHandler::GetAudioInputs()` を公開し、四足を出す GameMode が生成関数で受け取って `AttachQuadruped` を呼べるようにした（音声の無いビルドでは nullptr）。(7) 名前空間の終わりのコメントを日本語にした。`Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR75Acceptance.md` を今の実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`AmbienceDefinition.cpp`・`AudioServiceModule.cpp`・Game の音声の 4 ファイル・`GameApplicationHandler.cpp`・`QuadrupedLocomotionComponent.cpp` などを再コンパイルし Game.exe のリンクまで。`error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 人が聴くときの見どころ: 前の反復のとおり（`--scene=grassland --wind=0,3,0.6 --rain=0.25`、`--scene=rendering3dtest --rain=0.5`）。加えて、`AudioListenerComponent` の `Mode` を `Entity`・`Hybrid` にしてリスナーをカメラから離したとき、風の音量と高さがリスナーの位置で変わること。既定の `Default.ambience.json` は `cloud_cover` を使っていない。四足の足音は、四足を出す GameMode が `GetAudioInputs()` から `AttachQuadruped` を呼ぶまで鳴らない（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 差し戻しを直すため paths の外を追加だけで変えた: `Library/Modules/Audio/Public/Audio/AmbienceMixer.h`（`CloudCover` を末尾に）・`Library/Modules/Audio/Private/Audio/AmbienceDefinition.cpp`（入力名）・`Library/Modules/Audio/Public/Audio/IAudioModule.h` と `Library/Modules/Audio/Private/Audio/AudioServiceModule.cpp`（`TryGetResolvedListener`。Public API）・`Game/Gameplay/Locomotion/QuadrupedLocomotionComponent.h`（`GetParams()`）・`Game/GameApplicationHandler.h`（`GetAudioInputs()`）。樹冠（GR56）と水たまり（GR59）は無いので 0 のまま。試験は作らない決まりにより `AudioGameDriverTest` は作っていない。
+## G16-GR75-REAL-INPUTS（2026-12-13、run 20261213-184004 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（反復 3）の 4 件を直した。(1) `TerrainSurfaceProvider::TryGetLayerSurface`（公開の const 関数。高さ場と層の番号から、結んだ表の表面か仮の材質記述の表面を返し、範囲外は false）を足し、`TerrainSurfaceQuery` は `SampleGround` の `SurfaceId`（最も近い頂点の層）と `FindTerrain(x,z)` の高さ場から表面名を引く。範囲外のときだけ仮の対応表を使う。`SampleSurface` の双線形補間の主の表面は使わない。(2) `AmbienceEnvironmentSource` と `BuildAmbienceEnvironmentSample` は、雨量・濡れ・雲量・霧・時刻を気象が有効なときだけ渡す。風は、気象が有効なら解決した風、無効なら `RenderingCoordinator::GetWindParameters()` の場面の風を無害化してリスナーの位置で評価する。草の密度は気象の有無に依らず渡す。(3)(4) `QuadrupedFootstepComponent` は節ごとに `Foot.*.Down` の最低重み（印は 0.3）を覚え、グラフの差し替えかクリップの `GetMetadataRevision()` の変化で作り直す。重みが正で最低重み以上の節が 1 つでもある間は位相を止めてリセットし、1 つも無い間だけ位相を進める。印の途切れの時間切れ（PROPERTY `MarkerTimeoutSeconds`）は消した。位相に入り直すときは最後に送った脚の次の脚から始める。`Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR75Acceptance.md` を今の実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が先頭 b35a409 で終了コード 0（`TerrainSurfaceProvider.cpp`・`TerrainSurfaceQuery.cpp`・`AmbienceEnvironmentSource.cpp`・`QuadrupedFootstepComponent.cpp` を再コンパイルし Game.exe のリンクまで。` error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: `--scene=grassland` だけ（気象は無効）でも、場面の風（基本風速 3.5 m/s）で風の音が新しく鳴る。`--wind`・`--rain` を付けると気象の値に切り替わる。四足の足音は、四足を出す GameMode が `GetAudioInputs()` から `AttachQuadruped` を呼ぶまで鳴らない（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外した版で進めた。地表は最も近い頂点の層で決める（境界では層の補間と結果が違う）。`TerrainSurfaceProvider` の公開 API に関数を 1 つ足した（追加だけ）。印を送れるクリップがある間は、クリップの再生が止まって印が来なくても位相の足音は出ない（完了条件の文どおり。時間切れの切り替えは同じ脚の二重送りの原因になるので消した）。
+- U11 地表の名前を SampleGround の層の番号から直接引く: 着地(直し 0 回)
+- U12 気象が無効でも場面の風と草の密度を環境音に渡す: 着地(直し 0 回)
+- U13 足音の位相は印を送れるクリップが 1 本も無い間だけ進め、印の有無をメタデータの版でも判定し直す: 着地(直し 0 回)
+- U14 直しを文書に反映し、仕上げのビルドを回す: 着地(直し 0 回)
+- U15 同じ更新で同じ脚に重なって届いた接地の印を 1 件にまとめる: 着地(直し 0 回)
+- U16 環境音の入力元と地表の照会先を四足の取り付けで作り、その GameMode の後始末で外す: 着地(直し 0 回)
+- U17 入力を作る時機と接地の印のまとめ方を文書に書き、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-14、run 20261213-234008 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（run 20261213-184004 の反復 1）の 2 件を直した。(1) `QuadrupedFootstepComponent` は脚ごとに最後に送った接地の印の `Batch` と `OffsetSeconds` を覚え、同じ脚・同じ `Batch`・差 1e-4 秒以下の印は送らない（同期グループの無い 2 本のクリップから同じ時刻の `Foot.LH.Down` が届いても 1 件）。記録は `ResetFootfalls`・新しい購読・購読の解除と、届いた `Batch` が前より小さく戻ったとき（Animator の出来事の列の作り直し）に消す。(2) `GameAudioInputs::Install` は 3 つの定義を読み、風の時計（`AmbienceEnvironmentSource` から切り出した `AmbienceWindClock`）を作るだけにした。環境音の入力元と地表の照会先は `AttachQuadruped(world, scope, animatorEntity)` の最初の取り付けで作って登録し、渡された `GameModeScope` に `BeforeEntities` の後始末を 1 回だけ積む。取り付けた scope が全部後始末されたら、登録を null に戻してから破棄する（後始末は共有の印を持ち、持ち主が先に消えた後や入力を作り直した後は何もしない）。`OnPreShutdown` の `Uninstall` は外し忘れの保険として残した。`GameApplicationHandler.h` の `GetAudioInputs()` の説明と、`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR75Acceptance.md` を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 b2c1957（作業ツリーはきれい）で終了コード 0（`QuadrupedFootstepComponent.cpp`・`GameAudioInputs.cpp`・`AmbienceEnvironmentSource.cpp`・`GameApplicationHandler.cpp` を再コンパイルし Game.exe のリンクまで。`error` を含む行 0。`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 b2c1957）:
+  - (1) Game の側の 3 つ: `Game/Gameplay/Audio/AmbienceEnvironmentSource.h/.cpp`・`TerrainSurfaceQuery.h/.cpp`・`QuadrupedFootstepComponent.h/.cpp`。
+  - 四足のいる GameMode が `AttachQuadruped` を呼んだときに初めて作って登録する: `GameAudioInputs.cpp` の `AttachQuadruped`（146 行）→ `CreateInputs`（188 行。`SetSurfaceQuery` 195 行・`SetEnvironmentSource` 200 行）。
+  - その GameMode の `GameModeScope` の後始末（`BeforeEntities`）で外して破棄する: `AddCleanup`（173 行）→ `DetachScope`（206 行）→ `ReleaseInputs`（220 行。231・235 行で null に戻してから破棄）。
+  - ランチャーと `AttachQuadruped` を呼ばない GameMode では作らない: `Install`（106 行）は定義の読み込みと風の時計だけで、入力を作るのは `CreateInputs` だけ。
+  - 定義は既定のバンクの読み込みの後に読む: `GameApplicationHandler::OnPostInitialize` の `m_AudioInputs.Install` → `Install` の `ReloadDefinition`。
+  - 気象が有効なときだけ雨量・濡れ・雲量・霧・時刻を渡す: `AmbienceEnvironmentSource.cpp` 33〜40 行。
+  - 風は `EvaluateWind` をリスナーの位置で評価する: 同 54 行（位置は `TryGetResolvedListener`、取れなければメインカメラ）。
+  - 気象が有効なら解決した風、無効なら `GetWindParameters()` の場面の風: 同 41・171 行と 154〜156 行。
+  - 草の密度は足元で `Sample(x,z)`、気象の有無に依らない: 同 67 行（標本の Entity は最後に取り付けた四足。`GameAudioInputs.cpp` 184・217 行）。
+  - 樹冠の密度は 0・水たまりは無し: `CanopyDensity` は既定の 0 のまま、`TerrainSurfaceQuery.cpp` 47 行の `PuddleDepth = 0`。
+  - 草の密度が閾値以上なら grass: `TerrainSurfaceQuery.cpp` 52 行（閾値 0.35）。
+  - それ以外は `SampleGround` の `SurfaceId` の層を表の表面名へ写す: 同 60・67 行（`TerrainSurfaceProvider::TryGetLayerSurface`）。
+  - 結んでいない高さ場では仮の対応表: `TryGetLayerSurface` が層名から作った仮の材質記述の表面名を返し、範囲外は同 76 行の `GetProvisionalSurfaceName`。
+  - 濡れは `EnvironmentState` から取る: 同 45 行の `ComputeGroundWetness01(GetEnvironment(), …)`。
+  - `Foot.<脚>.Down` を `FootfallEvent` にする: `QuadrupedFootstepComponent.cpp` の `OnAnimationEvent`（270 行）→ `SubmitFootfall`（468 行）。
+  - 同じ `Batch`・差 1e-4 秒以下の同じ脚の印は 1 件だけ送る: 同 39 行・293〜299 行。
+  - 送れるクリップが 1 本も無い間だけ位相を進め、同じ脚を二重に送らない: 同 `CanSendFootDownEvent`（332 行）と `Tick` の 414 行、位相は 429・446 行。
+  - 印の有無をグラフの差し替えとメタデータの版で判定し直す: 同 343・361 行。
+  - GaitId は Animator のパラメータ `GaitId` から取る: 同 75〜78 行。
+  - (2) 既定のデータ: `Assets/Audio/Ambience/Default.ambience.json`（rain_light・rain_heavy・wind・grass_rustle）、`Assets/Audio/Footsteps.json`（9 項目）、`Assets/Audio/Events.json`（5 件）。
+  - 仮の音: `Scripts/GenerateProvisionalAudio.py` で作った `Assets/Audio/Provisional/` のモノラルの WAV。`Banks/default.soundbank.json` の source_ref に「仮・合成」（17 件）。cook は既定のバンクと同じ経路（同じ論理パスで読む）。
+  - Debug の Game のビルドが通る: 上の確かめ。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、ランチャー・`--scene=grassland`・`--scene=rendering3dtest` を含むどのシーンでも、`--wind` や `--rain` を付けても、雨・風・草擦れの環境音と四足の足音は鳴らない。前の反復までの見どころにある「grassland で場面の風の音が鳴る」「rendering3dtest で雨が鳴る」は当てはまらなくなった。今確かめられるのは、Debug の通常起動のログで `AUDIO_BANK load=ok` の後に `AUDIO_DATA load=ok` が 3 行（footsteps 9・ambience 4・events 5）出ることまで。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、その中で風・雨・地表・濡れの変化と、同じ脚の足音が二重に鳴らないことを聴き、その GameMode からランチャーへ戻ると環境音が消えていくことを聴く（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」）。
+- Next: G16-AUDIO-SMOKE-MODES（ambience モードは四足のいない場面で雨を 0→1→0 に回すので、そこで環境音の入力を作る口か手動の標本を使う）→ G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 入力元の作成を四足の取り付けへ移したので、風の時刻の積算を `AmbienceWindClock` として入力元から切り出し、`Install` から毎フレーム積む（描画と起点をそろえるため）。GameMode が積み重なって複数の scope が取り付けたときは、最後の scope の後始末で外し、それまでは草の標本を残った scope のうち最後に取り付けた Entity に戻す。同じ脚の印の記録は、Animator の出来事の列が作り直された後、最初に届いた印の `Batch` が前の記録とちょうど同じ番号になった場合だけ作り直しを見分けられない（さらに同じ脚・差 1e-4 秒以内が重なったときだけ 1 件落ちうる）。`Game/GameApplicationHandler.cpp` は変えていない。
+- U18 接地の重複判定の記録に Animator の世代を持たせ、世代が変わったら記録を消す: 着地(直し 0 回)
+- U19 アプリの終了では、足音を取り付けた GameMode の後始末まで入力を残し、最後の後始末で外して入力・風の時計の順に片付ける: 着地(直し 0 回)
+- U20 終了時の入力の寿命と接地の記録の世代を文書に書き、仕上げのビルドを回す: 着地(直し 0 回)
+## G16-GR75-REAL-INPUTS（2026-12-14、run 20261214-094007 の反復 1。判断役の判断で再開）
+- Done: 評価者の差し戻し（run 20261213-234008 の反復 1）の 2 件は、前の実行で 3 つの作業単位（U18〜U20）に分けて直し、タスクのブランチへ取り込んである。この反復では実装を読み直して完了条件と突き合わせ、仕上げのビルドを通して `status: done` にした。直した内容は次の 2 件。(1) `QuadrupedFootstepComponent` は接地の印（アニメーションが脚の接地の時刻に送る出来事 `Foot.<脚>.Down`）を受けるたびに、その時点の Animator の世代（`GetRootMotionFrame().SourceGeneration`）を読み、脚ごとの記録に世代を残す。前に受けた印と世代が違えば、全脚の記録を消してから重複を判定する。重複として送らないのは、同じ脚・同じ世代・同じ `Batch` で `OffsetSeconds` の差が 1e-4 秒以下のときだけ。(2) `GameAudioInputs::Uninstall` は、足音を取り付けた `GameModeScope` が残っていれば、片付け待ちのフラグ（`m_bUninstallPending`）を立てて戻る。入力（`AmbienceEnvironmentSource`・`TerrainSurfaceQuery`）、後始末の `Owner`、風の時計、`Engine` への参照は残す。最後の `GameModeScope` の後始末（`BeforeEntities`）で登録を `nullptr` に戻して入力を破棄し、続けて風の時計を破棄して `Engine` への参照を外す。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 aa926ab（作業ツリーはきれい）で終了コード 0。434 段を回し、`GameApplicationHandler.cpp`・`GameAudioInputs.cpp`・`QuadrupedFootstepComponent.cpp`・`AmbienceEnvironmentSource.cpp`・`TerrainSurfaceQuery.cpp` のコンパイルと `Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED` を含む行は 0 で、`warning` を含む行は CMake の非推奨の知らせ（freetype の `cmake_minimum_required`）1 件だけ（`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。再開後の差分（3cf4480 から aa926ab）は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 aa926ab）:
+  - (1) 重複判定の記録に SourceGeneration を持たせる: `QuadrupedFootstepComponent.h` 49〜55 行の `MarkerRecord::SourceGeneration` と 77 行の `m_LastMarkerGeneration`。
+  - 世代が変わったら記録を消す: `QuadrupedFootstepComponent.cpp` 294〜298 行。印を受けた時点の世代を読み、前に受けた印と違えば `ClearMarkerRecords`（190〜195 行）で全脚の記録を消す。
+  - 世代が変わった後の `Foot.<脚>.Down` は、前の記録と `Batch`・`OffsetSeconds` が同じでも `FootfallEvent` にする: 同 302〜312 行。重複とみなす条件に世代の一致があり、当てはまらない印は `SubmitFootfall` へ進む。
+  - グラフの差し替えと Detach で世代が進む: `AnimatorComponent.cpp` 67 行（`Detach`）と 149 行（`SetGraph`）の `InvalidateRootMotionFrame(true)`（522〜525 行）。出来事の列を作り直して `Batch` を数え直すのも、この 2 つの関数の中だけ（75 行の `m_Instance.Reset()` と 138 行のインスタンスの入れ替え）。
+  - (2) `OnPreShutdown` では入力と後始末の `Owner` を破棄しない: `GameApplicationHandler.cpp` 5734 行の `m_AudioInputs.Uninstall()` → `GameAudioInputs.cpp` 132〜140 行。`GameModeScope` が残っていれば `m_bUninstallPending` を立てて戻る。
+  - 最後の有効な `GameModeScope` の `BeforeEntities` が登録を外して入力を破棄する: 同 185〜192 行で積んだ後始末 → `DetachScope`（218〜237 行）→ `Teardown`（142〜148 行）→ `ReleaseInputs`（239〜260 行）。250 行が `SetSurfaceQuery(nullptr)`、254 行が `SetEnvironmentSource(nullptr)`、258 行が `Owner` の無効化、259 行が入力の破棄。
+  - `AmbienceWindClock` は入力より後に片付ける: `Teardown` の 144 行（入力）→ 145 行（風の時計）→ 146 行（`Engine` への参照）。
+  - 終了の順: `Library/Core/Private/Engine/ApplicationProcessor.cpp` は 2768 行で `OnPreShutdown` を呼び、その後の 2782 行で `GameModeStateMachine::Shutdown` を呼ぶ。`GameModeStateMachine.cpp` 324〜343 行はスタックの上から順に `Leave` と `Scope->Cleanup()` を呼ぶ。音のモジュールが止まるのは `ApplicationProcessor.cpp` 2819 行の `RenderWorld::Shutdown` の中で、GameMode の後始末より後。
+  - (3) Debug の Game のビルドが通る: 上の「確かめ」の項を参照。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも環境音と四足の足音は鳴らず、今回の 2 件も今のシーンでは確かめられない。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、その中で次の 2 点を確かめる。四足が歩いている途中でアニメーションのグラフを差し替え、差し替えた直後の最初の接地でも足音が鳴るかを聴く。四足のいる GameMode のままウィンドウを閉じ、ログにエラーや警告が増えずにアプリが終了するかを確かめる（`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」の足音の 6 と環境音の 7）。
+- Next: ランナーが回す評価者の判定を待つ。その後は G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE（`ISurfaceQuery` の型は変えていない）。
+- Notes: 記録は、世代が変わった時点では消さず、その後で最初の印が届いたときに消す。記録を読むのは印を受けるときだけなので、足音の出方は同じになる。Animator の一時停止の切り替え（`SetFrozen`）でも世代が進む。印の配送の途中で受け手が一時停止を切り替えた場合に限り、同じ更新で同じ脚の接地を 2 回送ることがある（今 `SetFrozen` を呼ぶのは `Game/Debug/AnimatorDebugView.cpp` だけで、配送の途中には呼ばない。`GR75Acceptance.md` の既知の限界に書いてある）。片付けを待っている間に同じ `Engine` で `Install` を呼び直すと、片付けの待ちを取り消す。`GameAudioInputs` のデストラクタと、別の `Engine` を渡した `Install` は、`GameModeScope` の後始末を待たずにその場で全部を片付ける。再開後の `Game/GameApplicationHandler.cpp` の変更は `OnPreShutdown` のコメント 1 行だけ。
+
+- G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップで同時刻に同じ脚の接地を発生させ、足音の購読者が最初の印を受け取った後に別の購読者が `SetFrozen(true)` を呼ぶと、世代が進んで重複判定の記録が消え、同じ接地を2回送ります。現在の呼び出し元では配送中に切り替えません。
+
+## G16-GR75-REAL-INPUTS（2026-12-14、run 20261214-094007 の反復 2。統合ブランチの取り込み後の確かめ直し）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ後（3f9d988）にタスクの verify が終了コード 1 で落ちた原因を調べた。原因はディスクの空き容量の不足で、コードの誤りではなかった。空きが戻ってから verify を回し直して通し、`status: done` に戻した。この反復ではコードを変えておらず、ファイルも消していない。
+- 落ちた原因: 取り込みの後の verify の記録（`.harness/runs/20261214-094007/sync-G16-GR75-REAL-INPUTS-1.txt`）で失敗した段は 9 つあり、どれもコンパイラが出力の `.obj` を開けなかったエラー（`No space left on device`）だった。それ以外のエラーの行は無い。この反復の初めに `df` で見たルートのボリューム（容量 233 GB）の空きは 12 MB だった。
+- 確かめ: 空きが 1.3 GB あった時点で、タスクの verify `cmake --build build --config Debug --target Game -- /m:1` を回し直した。先頭 eac4fab（作業ツリーはきれい）で終了コード 0。前に失敗した 9 ファイル（`CinematicShowcaseOutdoorScene.cpp`・`GrasslandScatter.cpp`・`GrasslandRoutine.cpp`・`LauncherRoutine.cpp`・`MegaStressRoutine.cpp`・`AnimationDebugScene.cpp`・`AmbienceEnvironmentSource.cpp`・`StartupSkinnedProbe.cpp`・`Rendering3DTestRoutine.cpp`）のコンパイルの行と、`Core.lib` と `Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED`・`warning` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 取り込みの影響: 取り込み（3f9d988 とその第 1 親の差。161 ファイル）は、完了条件の実装と、その実装が頼る終了の順のコードを変えていない。変わっていないのは `Game/Gameplay/Audio`、`Library/Modules/Audio`、`Game/Gameplay/Locomotion` と、`AnimatorComponent`・`AnimationEvents`・`GameModeScope`・`GameModeStateMachine`・`ApplicationProcessor` の `.h` と `.cpp`。`Game/GameApplicationHandler.cpp`（+150 −6）と `Game/GameApplicationHandler.h`（+14）にはほかのタスクの追加が入った。`OnPreShutdown` の中に足されたのは、開発ビルドで入力の受け手 `m_CollisionAuditInput` の登録を外す処理だけで、`m_AudioInputs.Uninstall()` は `OnPreShutdown` の先頭に残っている。`GameApplicationHandler.cpp` の行番号は取り込みでずれ、`m_AudioInputs.Install` が 4877 行、`m_AudioInputs.Tick` が 5605 行、`m_AudioInputs.Uninstall` が 5834 行になった（反復 1 の記録では `Uninstall` が 5734 行）。ほかのファイルの行番号は反復 1 の記録のまま。
+- Next: ランナーが回す評価者の判定を待つ。その後の順（G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK）と人が聴くときの見どころは、反復 1 の記録から変わらない。
+- Notes: 人が後で見ること。ディスクの空きがほぼ無い。調べている間、空きは 12 MB から 2.0 GB の間で増減した。verify の後に `ps` で見ると、ほかの実行枠（タスクボードが並列ワーカーに割り当てる作業ツリー）の `NorvesLib-1-u1` と `NorvesLib-2-u1` でビルドが動いていた。使用量が大きいのは実行枠の置き場 `/home/kawamon/.slots` で、作業ツリー 45 個の合計が約 115 GB。測った 4 個（`NorvesLib-7`・`NorvesLib-7-u1`・`NorvesLib-7-u2`・`NorvesLib-7-u3`）は 1 個あたり 2.4〜2.8 GB で、`NorvesLib-7` ではそのうち `build` が 2.1 GB を占める。空きが足りない間は、どの実行枠のビルドも同じエラーで落ちうる。この反復の最初のコマンドでも、シェルの `pwd` の書き込みが同じエラーで失敗した。空きを作るために何を消すかは人が決めることなので、この反復では何も消していない。
+
+## G16-GR75-REAL-INPUTS（2026-12-15、run 20261215-031621 の反復 1。評価が終わらずに止まった後の再開）
+- Done: この反復ではコードを変えていない。作業単位 U1〜U20 はすべてタスクのブランチへ取り込み済みで、回す単位は残っていなかった。前の実行（run 20261214-094007 の反復 2）では、仕上げのビルドが通り、評価者の Astra が合格とした後、評価者の Opus が利用枠の上限で判定を返せず、`status` が `doing` に戻っていた（評価者の Neon も利用枠の上限で判定を返していない）。差し戻しは出ていない。今回は完了条件 (1)(2) に当たる実装を読み直して条件の文と突き合わせ、仕上げのビルドを回し直して `status: done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 3ec9572（作業ツリーはきれい）で終了コード 0。実行枠（タスクボードが並列ワーカーに割り当てる作業ツリー）が前の実行の `NorvesLib-7` から `NorvesLib-8` に替わり、この実行枠の `build` で 287 ファイルのコンパイルと 12 件のリンクを回した。`TerrainSurfaceProvider.cpp`・`AmbienceDefinition.cpp`・`AudioServiceModule.cpp`・`GameApplicationHandler.cpp`・`AmbienceEnvironmentSource.cpp`・`QuadrupedFootstepComponent.cpp`・`GameAudioInputs.cpp`・`TerrainSurfaceQuery.cpp` のコンパイルの行と、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED`・`No space left` を含む行は 0 で、`warning` を含む行は CMake の非推奨の知らせ（freetype の `cmake_minimum_required`）1 件だけ（`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 3ec9572。今回読み直した箇所）:
+  - (1) 重複判定の記録に SourceGeneration を持たせる: `QuadrupedFootstepComponent.h` 49〜55 行の `MarkerRecord::SourceGeneration` と 77 行の `m_LastMarkerGeneration`。
+  - 世代が変わったら記録を消す: `QuadrupedFootstepComponent.cpp` 294〜298 行。`Foot.<脚>.Down`（アニメーションが脚の接地の時刻に送る出来事）を受けた時点の世代を読み、前に受けたときの世代と違えば `ClearMarkerRecords`（190〜195 行）で全脚の記録を消す。
+  - 世代が変わった後の `Foot.<脚>.Down` は、前の記録と `Batch`・`OffsetSeconds` が同じでも `FootfallEvent` にする: 同 302〜312 行。重複として送らないのは、同じ脚・同じ世代・同じ `Batch` で `OffsetSeconds` の差が 1e-4 秒以下のときだけで、当てはまらないものは `SubmitFootfall` へ進む。
+  - グラフの差し替えと Detach で世代が進む: `AnimatorComponent.cpp` 67 行（`Detach`）と 149 行（`SetGraph`）の `InvalidateRootMotionFrame(true)`（522〜525 行）。
+  - (2) `OnPreShutdown` では入力と後始末の `Owner` を破棄しない: `GameApplicationHandler.cpp` 5834 行の `m_AudioInputs.Uninstall()` → `GameAudioInputs.cpp` 132〜140 行。足音を取り付けた `GameModeScope` が残っていれば `m_bUninstallPending` を立てて戻る。
+  - 最後の有効な `GameModeScope` の `BeforeEntities` が登録を外して入力を破棄する: 同 185〜192 行で積んだ後始末 → `DetachScope`（218〜237 行）→ `Teardown`（142〜148 行）→ `ReleaseInputs`（239〜260 行）。250 行が `SetSurfaceQuery(nullptr)`、254 行が `SetEnvironmentSource(nullptr)`、258 行が `Owner` の無効化、259 行が入力の破棄。
+  - `AmbienceWindClock` は入力より後に片付ける: `Teardown` の 144 行（入力）→ 145 行（風の時計）→ 146 行（`Engine` への参照）。
+  - 終了の順: `ApplicationProcessor.cpp` は 2768 行で `OnPreShutdown` を呼び、2782 行で `GameModeStateMachine::Shutdown` を呼ぶ。`GameModeStateMachine.cpp` 324〜343 行はスタックの上から順に `Leave`（337 行）と `Scope->Cleanup()`（338 行）を呼ぶ。音のモジュールが止まるのは `ApplicationProcessor.cpp` 2819 行の `RenderWorld::Shutdown` の中で、GameMode の後始末より後。
+  - (3) Debug の Game のビルドが通る: 上の「確かめ」の項を参照。
+- 人が聴くときの見どころ: run 20261214-094007 の反復 1 の記録から変わらない。今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも環境音と四足の足音は鳴らず、完了条件 (1)(2) の動きも今のシーンでは確かめられない。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、`Docs/AudioValidation/GR75Acceptance.md` の「作者が聴くときの見どころ」の 2 点を確かめる。足音の 6 では、四足が歩いている途中でアニメーションのグラフを差し替え、差し替えた直後の最初の接地でも足音が鳴るかを聴く。環境音の 7 では四足のいる GameMode のままウィンドウを閉じ、ログにエラーや警告が増えずにアプリが終了するかを確かめる。
+- Next: ランナー（反復を順に回す道具）が回す評価者の判定を待つ。その後は G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE。
+- Notes: 統合ブランチ `feature/scene-launcher` には分岐点（4cd17b1）の後のコミットが 128 ある。取り込みの指示が無いので、この反復では取り込んでいない。作業ツリーを変えない `git merge-tree` で調べると、このブランチと統合ブランチの両方が変えたファイルは `Game/GameApplicationHandler.cpp`・`AudioServiceModule.cpp`・`PROGRESS.md`・`TASKS.md` の 4 つで、衝突するのは `PROGRESS.md` の末尾の追記の 1 か所だけだった。統合ブランチの側の `ApplicationProcessor.cpp` でも終了の順は同じで、行番号だけが 63 行後ろへずれる（`OnPreShutdown` が 2831 行、`GameModeStateMachine::Shutdown` が 2845 行、`RenderWorld::Shutdown` が 2882 行、`OnShutdown` が 2908 行）。ディスクの空きは verify の前が 1.8 GB、後が 2.0 GB で、空き不足のエラーは出なかった。何も消していない。前の実行で評価が終わらなかったことの記録（評価者ごとの判定と止まった理由）は、実行枠 `NorvesLib-7` の `.harness/runs/20261214-094007/state.json` にある。その写しを `.harness/runs/20261215-031621/prev-run-20261214-094007-state.json` に置いた。
+
+## G16-GR75-REAL-INPUTS（2026-12-15、run 20261215-130020 の反復 1。評価が終わらずに止まった後の再開）
+- Done: この反復ではコードを変えていない。作業単位 U1〜U20 はすべてタスクのブランチへ取り込み済みで、回す単位は残っていなかった。run 20261215-031621 の反復 1 で仕上げのビルドを通した後、ランナー（反復を順に回す道具）がディスクの空き不足（03:34 と 08:07）と利用枠の上限（08:49）で止まり、評価が終わらないまま `status` が `doing` に戻っていた。差し戻しは出ていない。今回は仕上げのビルドを回し直して `status: done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 2edb15a（作業ツリーはきれい）で終了コード 0。376 段を回し、`GameApplicationHandler.cpp`・`TerrainSurfaceQuery.cpp`・`AmbienceEnvironmentSource.cpp`・`GameAudioInputs.cpp`・`QuadrupedFootstepComponent.cpp` のコンパイルの行と、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED`・`No space left` を含む行は 0 で、`warning` を含む行は CMake の非推奨の知らせ（freetype の `cmake_minimum_required`）1 件だけ（`.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt`）。完了条件と実装を突き合わせた先頭 3ec9572 からの差分は `PROGRESS.md` の追記だけで（`git diff --stat 3ec9572 HEAD`）、完了条件の文と実装の対は run 20261215-031621 の反復 1 の記録のまま変わらない。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: run 20261214-094007 の反復 1 の記録から変わらない。今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも環境音と四足の足音は鳴らない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。
+- Notes: 人が後で見ること。ルートのボリューム（容量 233 GB）の空きは、この反復の初めが 390 MB、verify の後が 360 MB だった。同じ時刻に 8 個の実行枠（タスクボードが並列ワーカーに割り当てる作業ツリー）が起動されている。空きが無くなるとランナーが落ち、評価がまた終わらない。空きを作るために何を消すかは人が決めることなので、何も消していない。
+
+## G16-GR75-REAL-INPUTS（2026-12-16、run 20261216-205225 の反復 1。評価が終わらずに止まった後の再開）
+- Done: この反復ではコードを変えていない。作業単位 U1〜U20 はすべてタスクのブランチへ取り込み済みで、回す単位は残っていなかった。run 20261215-130020 の反復 1 で仕上げのビルドを通した後、ランナー（反復を順に回す道具）が 12-15 13:07 に異常終了し、12-16 16:31 には利用枠の上限で止まって、評価が終わらないまま `status` が `doing` に戻っていた。差し戻しは出ていない。今回は完了条件 (1)(2) に当たる実装を読み直して条件の文と突き合わせ、仕上げのビルドを回し直して `status: done` に戻した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 1280205（作業ツリーはきれい）で終了コード 0。今回の実行枠（タスクボードが並列ワーカーに割り当てる作業ツリー）`NorvesLib-4` には `build` フォルダが無かったので、ビルドの構成から始めて 974 段を回した。`TerrainSurfaceProvider.cpp`・`AmbienceDefinition.cpp`・`AudioServiceModule.cpp`・`GameApplicationHandler.cpp`・`QuadrupedFootstepComponent.cpp`・`AmbienceEnvironmentSource.cpp`・`GameAudioInputs.cpp`・`TerrainSurfaceQuery.cpp` のコンパイルの行と、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。出力に `error`・`FAILED`・`No space left` を含む行は 0 で、`warning` を含む行は CMake の非推奨の知らせ（freetype の `cmake_minimum_required`）1 件だけ。出力は `.harness/relay/G16-GR75-REAL-INPUTS.verify/verify-1.txt` にあり、verify を回した道具が残した記録は同じフォルダの `record.json`（`status` が 0、`clean` が true、`head` が 1280205）。完了条件と実装を前に突き合わせた先頭 3ec9572 からの差分は `PROGRESS.md` の追記だけ（`git diff --stat 3ec9572 HEAD`）。試験は作らない・回さない決まりにより回していない。
+- 完了条件の文と実装の対（行番号は先頭 1280205。今回読み直した箇所で、行番号は run 20261215-031621 の反復 1 の記録と同じ）:
+  - (1) 重複判定の記録に SourceGeneration を持たせる: `QuadrupedFootstepComponent.h` 49〜55 行の `MarkerRecord::SourceGeneration` と 77 行の `m_LastMarkerGeneration`。
+  - 世代が変わったら記録を消す: `QuadrupedFootstepComponent.cpp` 294〜298 行。`Foot.<脚>.Down`（アニメーションが脚の接地の時刻に送る出来事）を受けた時点の世代を読み、前に受けたときの世代と違えば `ClearMarkerRecords`（190〜195 行）で全脚の記録を消す。
+  - 世代が変わった後の `Foot.<脚>.Down` は、前の記録と `Batch`・`OffsetSeconds` が同じでも `FootfallEvent` にする: 同 302〜312 行。重複として送らないのは、同じ脚・同じ世代・同じ `Batch` で `OffsetSeconds` の差が 1e-4 秒以下のときだけで、当てはまらないものは `SubmitFootfall` へ進む。
+  - グラフの差し替えと Detach で世代が進む: `AnimatorComponent.cpp` 67 行（`Detach`）と 149 行（`SetGraph`）の `InvalidateRootMotionFrame(true)`（522〜525 行）。`Batch` を 1 から数え直すのは 2 か所だけで、どちらもこの 2 つの関数の中にある。1 つは `Detach` の 75 行の `m_Instance.Reset()` で、その中の `AnimGraphInstance.cpp` 117 行が `AnimationEventQueue::Reset`（`AnimationEvents.cpp` 95 行）を呼ぶ。もう 1 つは `SetGraph` の 138 行で、新しく作ったインスタンスに入れ替える。
+  - (2) `OnPreShutdown` では入力と後始末の `Owner` を破棄しない: `GameApplicationHandler.cpp` 5834 行の `m_AudioInputs.Uninstall()` → `GameAudioInputs.cpp` 132〜140 行。足音を取り付けた `GameModeScope` が残っていれば `m_bUninstallPending` を立てて戻る。
+  - 最後の有効な `GameModeScope` の `BeforeEntities` が登録を外して入力を破棄する: 同 185〜192 行で積んだ後始末 → `DetachScope`（218〜237 行）→ `Teardown`（142〜148 行）→ `ReleaseInputs`（239〜260 行）。250 行が `SetSurfaceQuery(nullptr)`、254 行が `SetEnvironmentSource(nullptr)`、258 行が `Owner` の無効化、259 行が入力の破棄。
+  - `AmbienceWindClock` は入力より後に片付ける: `Teardown` の 144 行（入力）→ 145 行（風の時計）→ 146 行（`Engine` への参照）。
+  - 終了の順: `ApplicationProcessor.cpp` は 2768 行で `OnPreShutdown` を呼び、2782 行で `GameModeStateMachine::Shutdown` を呼ぶ。`GameModeStateMachine.cpp` 324〜343 行はスタックの上から順に `Leave`（337 行）と `Scope->Cleanup()`（338 行）を呼ぶ。音のモジュールが止まるのは `ApplicationProcessor.cpp` 2819 行の `RenderWorld::Shutdown` の中で、GameMode の後始末より後。
+  - (3) Debug の Game のビルドが通る: 上の「確かめ」の項を参照。
+- 人が聴くときの見どころ: run 20261214-094007 の反復 1 の記録から変わらない。今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも環境音と四足の足音は鳴らず、完了条件 (1)(2) の動きも今のシーンでは確かめられない。四足を出して `AttachQuadruped` を呼ぶ GameMode ができたら、`Docs/AudioValidation/GR75Acceptance.md` の「実の入力」の「作者が聴くときの見どころ」のうち 2 点を確かめる。足音の 6 では、四足が歩いている途中でアニメーションのグラフを差し替え、差し替えた直後の最初の接地でも足音が鳴るかを聴く。環境音の 7 では四足のいる GameMode のままウィンドウを閉じ、ログにエラーや警告が増えずにアプリが終了するかを確かめる。
+- Next: ランナーが回す評価者の判定を待つ。その後は G16-AUDIO-SMOKE-MODES → G16-GR75-AMBIENCE-CHECK（人が聴く確かめ）。GR115 の表面の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE。
+- Notes: 人が後で見ること。12-14 10:44 に評価者の Opus の判定が利用枠の上限で成立しなかった後、このタスクが起動し直されたのは今回で 7 回目になる（`~/.agent-workflow/board/events.log` の「起動:」の行）。前の 6 回は、ランナーの異常終了が 3 回、利用枠の上限が 2 回、完了に対応する合格を確認できなかったための終了が 1 回で、どれも評価が終わる前に止まった。異常終了のうち 12-15 03:34 と 08:07 の 2 回は、同じ時刻の行にディスクの空き不足のエラーがある。前の記録で知らせたディスクの空き不足は解消していて、ルートのボリューム（容量 233 GB）の空きはこの反復の初めが 119 GB、verify の後が 118 GB だった。統合ブランチ `feature/scene-launcher` は分岐点（4cd17b1）から 368 コミット進んでいる。取り込みの指示が無いので、この反復では取り込んでいない。作業ツリーを変えない `git merge-tree` で調べると、このブランチと統合ブランチの両方が変えたファイルは `Game/GameApplicationHandler.cpp`・`Game/GameApplicationHandler.h`・`AudioServiceModule.cpp`・`PROGRESS.md`・`TASKS.md` の 5 つで、衝突するのは `PROGRESS.md` の 1 か所だけだった。統合ブランチの側でも終了の順は同じで、`ApplicationProcessor.cpp` の行番号だけが後ろへずれる（`OnPreShutdown` が 2942 行、`GameModeStateMachine::Shutdown` が 2956 行、`RenderWorld::Shutdown` が 2993 行）。`GameModeStateMachine::Shutdown` の中身は統合ブランチの側でも同じだった。
+
+- G16-GR75-REAL-INPUTS 要起票: 同期グループのない2本のクリップから同時刻に同じ脚の接地を送り、足音の処理後に別の購読者が最初の通知で `SetFrozen(true)` を呼ぶと、世代が進み同じ接地が2回送信される。
+
+## G13-GR22-BEHAVIOR-AFFINITY 動物の行動と好感・追従のスモークの場面(2026-12-14、run 20261214-144019 の反復 1、完了)
+- U1 行動の共通の型と黒板を作る: 着地(直し 0 回)
+- U2 行動のデータの JSON を検査する補助を作る: 着地(直し 0 回)
+- U7 階層状態機械の定義を JSON から読む: 着地(直し 0 回)
+- U6 視線の保持とそらし、姿勢の縮退、Animator への受け渡しを作る: 着地(直し 0 回)
+- U17 行動の登録表と組み込みの 6 行動を置く(捨てた U4 の切り直し): 着地(直し 0 回)
+- U8 TStateMachine を土台にした 2 段の状態機械を動かす: 着地(直し 0 回)
+- U18 好感の状態と写しの表を置く(捨てた U5 の切り直し): 着地(直し 0 回)
+- U9 動物のアーキタイプの JSON を読み、キャッシュする: 着地(直し 0 回)
+- U19 脳の状態と系を置き、再読込で最高速度の倍率が重ならないようにする(捨てた U10 の切り直し): 着地(直し 0 回)
+- U20 四足とオオカミのアーキタイプ・追従の行動の JSON を置く(捨てた U13 の切り直し): 着地(直し 0 回)
+- U11 AnimalBrainComponent を作り、AIModule に結線する: 着地(直し 0 回)
+- U12 判断の 1 歩(知覚 → 黒板・好感・状態機械・操舵・表情)と間引きを作る: 着地(直し 0 回)
+- U14 追従のスモークの場面を作る: 着地(直し 1 回)
+- U15 起動引数 --ai-follow-smoke と Test-AIFollow.ps1 を足す: 着地(直し 0 回)
+- U16 AI モジュールの文書に行動と好感を書き、仕上げのビルドをする: 着地(直し 0 回)
+- Done: AI モジュールに動物の行動の層を足した。黒板(`Blackboard`・`BBValue`)、`TStateMachine` を土台にした親と子の 2 段の状態機械(状態は C++、遷移は JSON の述語。未知のキーは偽、型の不一致は 1 回だけ警告して偽)、`BehaviorFactoryRegistry` と組み込みの 6 行動(Follow・KeepDistance・Flee・Wait・Wander・Investigate)、好感の状態(Trust・Fear・Curiosity・Familiarity。出来事で更新し半減期で基準値へ戻る)と写しの表(Trust の区分線形・Fear が閾値から上書き)、視線の保持とそらし(個体番号から決めた固定シードの乱数)・姿勢のクリップの縮退・Animator への受け渡し、`AnimalBrainComponent`(PROPERTY `ArchetypeName`)、アーキタイプと行動の JSON の読み込み・拒否・再読込(`IAIModule::ReloadAnimalArchetypes`。状態を名前で保ち、消えたら初期状態)。判断は個体ごとに 10 Hz で個体番号でずらし、1 固定ステップの上限は 32 体。データは `Assets/AI/Archetypes/Quadruped.json`・`Wolf.json`(歩幅の倍率などだけが違う仮の値)・`Assets/AI/Behaviors/Follower.json`・`Assets/AI/Locomotion/Quadruped.json`。追従のスモークの場面 `Game.exe --ai-follow-smoke`(`Game/GameModes/AISmoke/AIFollowSmoke*`)と `Scripts/Test-AIFollow.ps1`、文書 `Docs/Architecture/AIModule.md` の「動物の行動と好感」の節。
+- 確かめ: タスクの verify(試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`)が終了コード 0 で、`AIFollowSmokeRoutine.cpp`・`GameApplicationHandler.cpp` を含めて作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通った(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験(`AIBehaviorMachineTest`・`AIAffinityMapTest` と ctest の行)は作らず回していない(人の決まり)。そのため `Docs/Testing.md` は変えていない。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)で、四足の代役 2 体が直線・半円・障害物の間の折れ線を進む対象を追い、信頼の低い個体は 10〜16 m、高い個体は 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。見つめ続けず、ときどき視線を左右へそらすこと。判定の数値は要件の案の仮の値。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。行動からの遷移の要求は最後の 1 件だけを残し、次の判断の安全点で適用する。操舵への要求は種類・対象・目的地(0.5 m)・距離帯(0.1 m)が変わったときだけ出し直す。再読込では操舵の最高速度を基準へ戻してから倍率を掛け直す。オオカミのアーキタイプと好感の表の値はすべて仮で、実機で調整する。`body` の寸法は設定に持つだけで物理の形は変えない。
+- U21 状態機械の連続した再読込で名前を保ち、判断中の作り直しで解放済みの領域に触らない(差し戻し 5・1): 着地(直し 0 回)
+- U22 アーキタイプの群れの重みと運動プロファイルを検証し、操舵と運動の部品へ渡す(差し戻し 3・8): 着地(直し 0 回)
+- U23 接近速度を知覚の更新の間隔で求め、姿勢を Animator にある候補から選び、前の優先度の視線を消す(差し戻し 4・7・6 の視線): 着地(直し 0 回)
+- U24 判断中の再読込を判断の後へ回し、採番後の個体番号を使い、終了時に視線と操舵の要求を片付ける(差し戻し 1・2・6): 着地(直し 1 回)
+- U25 AI モジュールの文書に差し戻しの直しを書く: 着地(直し 1 回)
+- Done(差し戻しの直し、run 20261215-130018 の反復 1): 評価者の指摘 8 件を直した。(1) 行動の Update の中から呼ばれた再読込(全体・個体)は判断の後に回して適用し、判断中に状態機械が止められても動いている状態は判断の終わりまで残す。(2) 採番の前に登録された個体は、固定ステップで持ち主の今の番号を読み直し、判断の時刻と乱数を決め直す。(3) アーキタイプの `steering.flock` で群れの重み(分離・整列・結合・半径・高さの幅)を読み、操舵の部品へ上書きとして渡す(再読込でも反映)。(4) 接近の速さは、知覚の `UpdateCount` が変わった新しい観測だけを使い、観測の時刻差で割って求める。(5) 続けて再読込しても、戻す予定の親と子の状態の名前を葉の状態に入るまで保つ。(6) 視線の優先度が変わったら前の優先度の視線を消し、名前を空にしたとき・部品を外したとき・読み込みに失敗したときは、脳が最後に出した操舵の要求がまだ有効なら待機に切り替える。(7) 姿勢は Animator のグラフにある候補から順に選び、選んだ姿勢を `StanceId` に入れる。(8) 運動プロファイルは差し替えの前に `ParseQuadrupedLocomotionJson` で検証し、失敗したらパスとキーを示して前の設定を保ち、成功したら解析した値を運動の部品へ渡す。文書 `Docs/Architecture/AIModule.md` にも書き足した。
+- 確かめ: タスクの verify(試験のターゲットを外した `cmake --build build --config Debug --target Game -- /m:1`)が終了コード 0 で、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通り、エラーは 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験(`AIBehaviorMachineTest`・`AIAffinityMapTest` と ctest の行)は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。信頼の低い個体が 10〜16 m、高い個体が 2〜4 m を保ち、対象が止まると 3 秒以内に止まって `AI_SMOKE mode=follow result=pass` が出ること。静止した個体に近づいても、知覚の周期のずれで怖がりすぎないこと。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 行動の中から再読込を呼ぶと、適用は判断の後(その判断の後の適用中に呼んだものは次の固定ステップ)になる。採番の前の個体は番号が付くまで読み込みを待つ。
+- Notes(run 20261215-130018 の反復 3、16:06 UTC): 仕上げの確かめ(Game のビルド)がディスクの空き不足だけで 3 回続けて落ちた(13:04・13:07・16:05。どれも `Core.lib` の書き出しで `No space left on device`)。コードは直しを終えた `0dc16044e` から変わっていない。この反復の開始時の空きは 634M、ビルドの後は 228M。ccache は上限 5.0G に対して 7.4G を使っている。空きを作るには削除が要り、何を消すかは人が決めるので、判断役に回した(`blocked/G13-GR22-BEHAVIOR-AFFINITY.md`)。この実行枠の `build/Library/Core/Debug/Core.lib`(664M)は書きかけで、次のビルドで作り直される。
+- Done(run 20261216-120220 の反復 1、12:09 UTC): 判断役の判断に従い、コードは変えず仕上げの確かめだけを回し直した。開始時の空きは 117G(`df -h /`)。統合ブランチの取り込みは無く、コードは直しを終えた時点から変わっていない。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`Game.exe` のリンクまで通り(12:09:04 UTC に書き出し)、エラーと警告は 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `e3ca679cd`)。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- U26 接近速度を観測時点の自分の位置から求める(2 回目の差し戻し 3): 着地(直し 0 回)
+- U27 行動の呼び出し中に外された脳の状態を呼び出しが戻るまで保ち、名前の同期は予約にし、再読込の後も操舵の要求の記録を保つ(2 回目の差し戻し 1・2・4): 着地(直し 0 回)
+- U28 AI モジュールの文書に 2 回目の差し戻しの直しを書く: 着地(直し 0 回)
+- Done(2 回目の差し戻しの直し、run 20261216-122206 の反復 1): 評価者の指摘 4 件を直した。(1) 行動の `Enter`・`Update`・`Exit` から自分や他の個体の `AnimalBrainComponent` を外しても、その個体の判断の状態は、一番外の行動の呼び出しが戻るまで `BrainSystem` が持ち続ける(状態を部品と `BrainSystem` の共有にした)。外れた後の出力は捨てる。(2) `ArchetypeName` へ直接代入した名前は、固定ステップの初めに再読込の予約として拾うだけにし、適用は登録の増減に耐える走査で、登録が残っている個体にだけ行う。(3) 知覚の記憶 `PerceptionMemory` に更新を終えた時点の観測者の位置を足し、接近速度は観測時点の自分の位置と対象の位置の水平距離の差を観測の時刻差で割って求める(動きながら近づいても、知覚と判断の周期のずれで大きくならない)。(4) 再読込では脳が最後に出した操舵の要求の記録を消さず、再読込の直後に名前を空にして行動を終えても、要求がまだ有効なら待機に切り替える。文書 `Docs/Architecture/AIModule.md` にも書き足した。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。`BrainStep.cpp`・`BrainSystem.cpp`・`PerceptionService.cpp` を作り直し、`NorvesModule_AI.lib`・`Game.exe` のリンクまで通り、エラーは 0 件(`.harness/relay/G13-GR22-BEHAVIOR-AFFINITY.verify/verify-1.txt`、head `0c95c29d0`)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らず回していない(人の決まり)。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 前回と同じく `Game.exe --ai-follow-smoke`(または `Scripts/Test-AIFollow.ps1`)。追う個体が動きながら対象に近づく場面で、怖がって離れすぎないこと(接近速度の見積もりが実際の速さと合うこと)。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは G13-GR22-AI-SMOKE-CHECK。
+- Notes: 採った判断と限界。`BrainSystem` の公開の口は `Register`・`Unregister` が部品を受け取る形になり、固定ステップの入口は `FixedTick`(名前の同期の予約 → 判断)になった。知覚の処理が複数の固定ステップにまたがるとき、観測者の位置は処理の開始時、観測の時刻は完了時の値なので、接近速度にその分の誤差が残る。
+- U32 接近速度を観測を始めた時点どうしの時間差で求め、操舵の要求の版が変わっていたら送り直す(捨てた U29 の入れ直し): 着地(直し 0 回)
+- U33 脳が所有者から外れたらその場で登録を外し、所有者の後片付けを Exit の前に済ませる(捨てた U30 の入れ直し): 着地(直し 0 回)
+- U31 AI モジュールの文書に 3 回目の差し戻しの直しを書き、仕上げのビルドをする: 着地(直し 0 回)
+- Done(G13-GR22-BEHAVIOR-AFFINITY・3 回目の差し戻しの 4 件): 脳が所有者から外れた時点(`RemoveComponent`・所有者の削除。`ObjectHeap` が持つ脳も回収を待たない)で登録を外し、操舵の要求の終了・群れの上書きの解除・最高速の復元・視線の解除を行動の `Exit` の前に済ませる。再読込の `Exit` の後は保存したハンドルで所有者を引き直す。接近速度は観測を始めた時点どうしの時間差(`PerceptionMemory::SinceObservationSeconds`)で割る。操舵の部品が持つ要求の `Revision` が変わっていれば同じ中身でも送り直す。`Docs/Architecture/AIModule.md` を合わせた。verify(Debug の Game のビルド)は exit 0・Game.exe のリンクまで通った。
+- Next: ランナーの評価者の反証(新しい Public API の危険地帯)。起動しての確かめは回さない決まり。人が見るときは追従のスモークの場面(`--ai-follow-smoke`)で、動物が距離を保ってついてくること、設定の再読込の後も追従が続くことを見る。
+- Notes: 試験は足していない。前のメモにある「観測の時刻は完了時の値」という限界は、観測の開始からの秒数を記憶に足したことで無くなった。
+
+- G13-GR22-BEHAVIOR-AFFINITY 要起票: 視界内の対象から唯一のコライダーを外し、刺激源の部品を残したまま対象を移動すると、次の観測で `Visible` が真でも `LastKnownPos` に取り外し前の位置が残ります。`BrainStep.cpp:55–82` が同じ `ObjectId` の古い記憶を先に選ぶためです。
+
+- U1 重複の判定の規則を文書に書き直す: 着地(直し 0 回)
+- U2 足音の部品の重複の判定を更新の通し番号で行う: 着地(直し 0 回)
+
+## G16-GR75-REAL-INPUTS-P1（2026-12-16、run 20261216-211025 の反復 1）
+- Done: 足音の部品（`QuadrupedFootstepComponent`）の重複の判定を、Animator の世代（`SourceGeneration`）ではなく Animator の更新の通し番号（`GetRootMotionFrame().UpdateSerial`）で行うようにした。脚ごとに通し番号・`Batch`・`OffsetSeconds` を記録し、通し番号と `Batch` が同じで時刻の差が 1e-4 秒以内の印は送らない。世代の変化や `Batch` の減少で全脚の記録を消す処理と、そのための `m_LastMarkerGeneration`・`m_LastMarkerBatch` は除いた。`Docs/Architecture/AudioFlow.md` の重複の判定の節を新しい規則に書き直し、`Docs/AudioValidation/GR75Acceptance.md` の既知の限界から配送中の `SetFrozen` で 2 回送る項目を消した。
+- 完了条件との対: (1) 通し番号は `UpdateAnimation` の先頭でだけ進み、接地の印は `AnimationEventQueue::Update`（グラフを進める処理）の中でだけ積まれるので、1 回の配送の途中で `SetFrozen` を切り替えても通し番号は変わらず、同じ配送で後から届く同じ脚の印は捨てる。(2) `SetGraph` は配送の途中では断られ、差し替えや取り外しの後の印は次の `UpdateAnimation` で積まれるので、前の記録より大きい通し番号で届き、`Batch`・`OffsetSeconds` が同じでも送る。(3) 上の文書の変更。(4) 下の確かめ。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 9355617 で終了コード 0。`QuadrupedFootstepComponent.cpp` のコンパイル、`Core.lib`・`Game.exe` のリンクの行を出力で確かめた。`error`・`FAILED` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS-P1.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでも四足の足音は鳴らず、この変更の動きも今のシーンでは確かめられない。四足を出す GameMode ができたら、歩いている途中でデバッグ表示から一時停止を切り替えたときと、グラフを差し替えた直後の最初の接地で、足音が 1 回ずつ鳴るかを聴く。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 重複の判定に使う通し番号は Animator の根の移動の記録（`AnimatorRootMotionFrame`）の欄を借りている。Animator 側で通し番号の進め方を変えるときは、この判定も見直す。
+
+- G16-GR75-REAL-INPUTS-P1 要起票: 同じ脚の同時刻の印を2件配送し、最初の印を足音の部品が処理した後に別の購読者が `UpdateAnimation(0)` を呼ぶと、配送中の更新が拒否される前に `AnimatorComponent.cpp:555` で通し番号が進み、2件目も送信される。
+
+- U1 同じ ObjectId の記憶のうち最も新しいものから位置を読む: 着地(直し 0 回)
+
+### G13-GR22-BEHAVIOR-AFFINITY-P1(2026-12-16)
+- Done: `BrainStep.cpp` の `ReadTargetMemory` は、同じ ObjectId の記憶をすべて見て、SinceSeconds が最も小さい記憶から位置・SinceSeconds を取り、Awareness は最大値を使う。SinceSeconds が等しいときは位置を持つ記憶、次に並び順で先の記憶を選ぶので、記憶が 1 件の対象では以前と同じ値になる。コライダーを外した直後は新しい id の記憶だけが SinceSeconds 0 になる(`AwarenessIntegrator.cpp` 104〜111 行)ので、視界内の対象では取り外し後の新しい位置を読む。Debug の Game のビルドが通った(exit=0)。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 人が見るときは、視界内の対象から唯一のコライダーを外して動かし、追跡する個体が古い位置ではなく新しい位置へ向かうかを見る。
+
+- U1 配送中の UpdateAnimation を通し番号の加算より前に断る: 着地(直し 0 回)
+- U2 AudioFlow.md の重複の判定の節を配送中の規則に直す: 着地(直し 0 回)
+
+### G16-GR75-REAL-INPUTS-P2（2026-12-16、run 20261216-213057 の反復 1）
+- Done: `AnimatorComponent::UpdateAnimation` の先頭で、Animator が出来事を配送している間（`m_Instance.Events().IsDispatching()`）なら、`InvalidateRootMotionFrame` と通し番号（`m_RootMotionFrame.UpdateSerial`）の加算より前に `false` を返すようにした。`m_RootMotionFrame` と `m_Step` は書き換えない。配送中に別の購読者が `UpdateAnimation(0)` を呼んでも通し番号が変わらないので、足音の部品は同じ脚・同じ `Batch`・同じ `OffsetSeconds` の 2 件目の印を重複として捨て、`FootfallEvent` を 1 回だけ送る。`Docs/Architecture/AudioFlow.md` の重複の判定の節を、配送中の `UpdateAnimation` は断られて通し番号が変わらない規則に書き直した。
+- 完了条件との対: (1) 上の早期の `return false`（`AnimatorComponent.cpp` の `UpdateAnimation` の先頭）。(2) 配送していないときの分岐（資源の欠け・不正な dt で断るときの通し番号の加算を含む）と `SetFrozen`・`SetGraph`・`Detach` は変えていない。(3) 上の文書の変更。(4) 下の確かめ。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が先頭 6c6510d で終了コード 0。`AnimatorComponent.cpp` のコンパイルと `Game.exe` のリンクの行を出力で確かめた。`error`・`FAILED` を含む行は 0（`.harness/relay/G16-GR75-REAL-INPUTS-P2.verify/verify-1.txt`）。試験は作らない・回さない決まりにより回していない。
+- 人が聴くときの見どころ: 今はどの GameMode も `AttachQuadruped` を呼ばないので、どのシーンでもこの変更の動きは確かめられない。四足を出す GameMode ができたら、接地の印の配送中に Animator を更新する処理があっても、足音が接地ごとに 1 回だけ鳴るかを聴く。
+- Next: ランナーが回す評価者の判定を待つ。
+- Notes: 配送中に呼ばれた `UpdateAnimation` は溜めた時間を進めず断られるので、その呼び出しで渡した dt は捨てられる（`AdvanceTime` のように後へ持ち越さない）。
+
+- U1 GPU の要らない純関数（骨格の線の組・数の集計・制約の違反・チャンネルの行列・調整値の group の選別）: 着地(直し 0 回)
+- U2 起動引数 --asset-preview-turntable と --asset-preview-skeleton-lines: 着地(直し 0 回)
+- U3 board2d.frag にチャンネルの行列を足す（既定の 0 では今と同じ）: 着地(直し 0 回)
+- U4 静的モデルの読み込みの ms を AssetLoadProfile のログから受け取る受け口: 着地(直し 0 回)
+- U5 骨格つき資産を親の下に付けられるようにし、クリップの切り替えと bind の姿勢へ戻す処理を出す: 着地(直し 0 回)
+- U7 資産の数と材質のテクスチャをエンジンから集める: 着地(直し 0 回)
+- U6 資産ごとの回転台と骨格の線（ImGui 無しで効く部分）: 着地(直し 0 回)
+- U8 テクスチャのチャンネルを見せる画面用の板: 着地(直し 0 回)
+- U9 ImGui の view（AssetPreviewView）: 着地(直し 0 回)
+- U10 view をモードにつなぎ、Canvas の確保と ImGui の指定を Handler から渡し、文書を足す（仕上げ）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-155219 の反復 1、完了）
+- Done: 確認用のシーン asset-preview を確認ビューアに広げた。資産ごとに回転の中心の親 Entity を挟んで置き、回転台（`--asset-preview-turntable=<度/秒>`）と骨格の線（`--asset-preview-skeleton-lines`。姿勢の評価の後に `DebugDrawQueue::AddLine` で親子を結び、撮影の起動でも出す）は ImGui 無しでも効く。`--imgui` では窓「資産プレビュー」（`AssetPreviewView`。`NORVES_ENABLE_IMGUI` と開発ビルドで囲み、明示の Attach / Detach）で、資産の選択・回転台・表示モード（通常・ワイヤ・G バッファの基本色・法線・材質・深度。退場で元に戻す）・骨格の線・クリップ（名前の一覧・bind の姿勢・再生と停止・速さ・ループ・時刻）・テクスチャの R・G・B・A（画面用の板に貼り、`board2d.frag` は板の ShaderParams が 0 でなければチャンネルの行列で取り出す。0 のときは従来の式）・資産の数（三角形・頂点・サブメッシュ・材質のスロット・関節・影響の本数・クリップ名・テクスチャの大きさと推定 VRAM・静的モデルの読み込みの ms）・制約の違反（関節 128・影響 4・材質のスロット 8・サブメッシュ 8。上限ちょうどは違反にしない）・名前に fur・wet を含む調整値の group を出す。GPU の要らない計算は `AssetViewerModel.h/.cpp` の純関数に分けた。`Docs/Architecture/SkeletalAssetRuntime.md` に引数と窓の操作を書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target Game -- /m:1`）で回し、終了コード 0（Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。ctest の行と試験の追加（done-when (3) の `AssetViewerModelTest`・`Docs/Testing.md` の 3 点）は、試験を作らない・回さない決まりなので行っていない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-skeletal=Models/M9Skinned/ValidU8Float.gltf --allow-loose-skeletal --asset-preview-model=Models/Rendering3DTestSilverGltf/Rendering3DTestSilverGltf.gltf --asset-preview-turntable=30 --asset-preview-skeleton-lines` で、資産が床の上で回り、骨格の資産に水色の線が出ること。窓でワイヤと G バッファの表示が切り替わり、ランチャーへ戻ると通常の表示に戻ること。テクスチャのチャンネルで画面右下の板に R・G・B・A がグレーで出ること。クリップの切り替え・時刻のスライダー・bind の姿勢が効くこと。引数なしの asset-preview・既定の起動画面・ほかのシーンの見た目が変わっていないこと。撮影・計測の確かめは回さない決まりなので回していない（起動しての確かめは G18-GR101-CHECK）。
+- Notes: 採った判断: テクスチャの表示は Canvas の経路の画面用の板にした（`world_board.frag` は露出と霧がかかり値を読めない）。Canvas は既定の asset-preview には無いので、`--scene=asset-preview --imgui` で直接入り、撮影・自動実行でない起動のときだけ Handler が最初の描画の前に作り、シーンの外では無効にしておく。ランチャーから入った場合はテクスチャのチャンネルを出せない（窓にそう出る）。ファーと濡れの group の名前は未定なので名前に fur・wet を含む group を読み取り専用で出す（編集は「調整値」窓）。既知の限界: 骨格つき資産の読み込みの ms は AssetLoadProfile のログが無いので「記録なし」。窓から骨格の線を有効にしても、撮影の起動で線が抑止されている間は出ない（引数で指定したときだけ抑止を外す）。asset-preview に直接入る起動で Canvas を作った後、ランチャーから Rendering3DTest へ移ると、Canvas があるときの画面用の板の見本を作るが、Canvas は無効なので描かれない。
+- U15 読み込みで拒否された骨格資産の制約を違反一覧に出す（U11 の当て直し）: 着地(直し 0 回)
+- U16 ランチャーから入る場合も --imgui と資産の引数があれば Canvas を作る（U12 の当て直し）: 着地(直し 0 回)
+- U17 テクスチャの用途の表示名を日本語にする（U14 の当て直し）: 着地(直し 0 回)
+- U13 テクスチャの板を毎フレームの一時的な板にし、画面の大きさに合わせる（仕上げ）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-205221 の反復 1、差し戻しの直し、完了）
+- Done: 評価の差し戻し 4 件を直した。(1) 骨格の読み込みが上限の超過で拒否した資産は、元の glTF を `GLTFAnalyzer::AnalyzeSkeletal` で調べ直し、超えた制約（関節の数・1 頂点に影響する関節数・サブメッシュの数・材質スロットの数）を資産のパスと上限と一緒に「制約の違反」に出す。配置できた資産が 0 件でも「制約の違反」と新しい見出し「読み込めなかったもの」（資産のパスと理由）を出す。(2) `--imgui` と `--asset-preview-*` を付けたランチャーの起動でも、最初の描画の前に Canvas を作る（撮影・自動実行・シーンを巡る確かめでは作らない）。(3) テクスチャのチャンネルの板は BoardComponent をやめ、描画の直前（Handler の `OnPreRender`）にその時の Canvas の幅と高さから右下の位置と大きさを求めた一時的な `BoardProxy` を 1 枚足す。ウィンドウの大きさを変えても右下に付いてくる。(4) テクスチャの用途の表示名を日本語にした（基本色・法線・金属度・粗さ・環境遮蔽・遮蔽・粗さ・金属度・高さ・発光）。`Docs/Architecture/SkeletalAssetRuntime.md` の asset-preview の節も今の振る舞いに合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target Game -- /m:1`）で回し、HEAD df34c07 の変更のない作業ツリーで終了コード 0（構成からやり直して Game.exe までリンク、エラー 0 件。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。ctest の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: (a) `--imgui --asset-preview-model=<テクスチャ付きモデルの論理パス>` で起動してランチャーの「資産の確認」に入り、窓の「テクスチャのチャンネル」で選んだテクスチャが画面右下の板に出ること、ウィンドウを縮めても板が右下に付いてくること。(b) 正常な資産と関節 129 本の骨格つきの資産を一緒に指定し、「制約の違反」に後者のパスと「関節の数 が上限 128 を超えるため読み込みで拒否」が赤で出ること、「読み込めなかったもの」に同じ資産が理由と一緒に出ること。
+- Notes: 前の実行枠で作って確かめ済みだった U11・U12・U14 は、実行枠の入れ替わりで取り込めなかったので、同じ差分を U15〜U17 として当て直した（前の差分とバイト単位で同じ）。当て直しの単位の作業ツリーには FreeType のサブモジュールが無く、その場のビルドは構成で止まったが、同じ差分は前の実行枠で Game のビルドが通っており、上の仕上げの確かめでも通った。採った判断: 制約の超過の種類はエンジンの読み込みが捨てるので、拒否された骨格つきの資産だけ GameThread で同期に元の glTF を解読し直す。材質スロットが 9 個の資産は、エンジンがサブメッシュの数を先に調べるため、サブメッシュの超過として出ることがある。
+- U18 クリップの一覧と選択を添字で行い、同じ名前と名前の無いクリップも選べるようにする（差し戻し 2 周目の直し）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-16、run 20261216-211655 の反復 1、差し戻し 2 周目の直し、完了）
+- Done: 確認ビューアのクリップの一覧と選択を、名前ではなく資産の中の添字で行うようにした。全クリップを元の添字の順に `#<添字> <名前>`（添字は 0 から、名前が空なら `#<添字> （名前なし）`）で一覧に出し、選んだ行の `SkeletalAssetResource::GetClip(index)` を `SetAnimationClip` に渡す。選ばれている行とコンボの見出しは、今のクリップの資源との一致で決める。資産の数のクリップの一覧も同じ表示名で全件出すので、全クリップが名前なしでも「クリップなし」と出ない。起動の引数 `--asset-preview-clip` の名前引きは変えていない（同じ名前が複数あるクリップと名前の無いクリップは引数では選べず、バインド姿勢になる）。画面・ログ・文書の「bind の姿勢」を「バインド姿勢」にそろえた。`Docs/Architecture/SkeletalAssetRuntime.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 同じ名前のクリップを 2 本と名前の無いクリップを 1 本持つ骨格つき資産を `--scene=asset-preview --imgui --asset-preview-skeletal=<論理パス>` で開き、窓の「クリップ」の「クリップ名」に 3 本とも `#0 walk`・`#1 walk`・`#2 （名前なし）` のように出て、どれを選んでも再生が切り替わること。「資産の数」にも同じ 3 行が出ること。
+- Notes: 採った判断: 表示の添字は `GetClip(index)` に渡す値そのまま（0 から）にした。
+- U19 資産ごとの読み込みの ms を、要求の直前から完了の通知までの経過時間で測って出す（差し戻し 3 周目の直し）: 着地(直し 0 回)
+## G18-GR101-ASSET-VIEWER（2026-12-17、run 20261217-015214 の反復 1、差し戻し 3 周目の直し、完了）
+- Done: 確認ビューアの「読み込み」の時間を、資産ごとに読み込みの要求を出す直前から完了の通知までの経過時間（ms）で測るようにした。静的モデルは `LoadModelAsync` の直前から完了のコールバックまで、骨格つき資産は `LoadAsync` の直前から完了の通知まで（成功したときだけ）を測り、選んだ資産の見出しと「資産の数」の両方に出す。記録が無いとき（負の値）だけ「記録なし」と出す。静的モデルの「読み込みの最終処理」（ログの `model_finalize_total`）は別の行として残した。`Docs/Architecture/SkeletalAssetRuntime.md` も合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game` を回し、終了コード 0（構成からやり直して `[990/991] Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G18-GR101-ASSET-VIEWER.verify/verify-1.txt`）。試験は作らず回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<論理パス> --asset-preview-skeletal=<論理パス>` で開き、窓の「資産」でそれぞれを選んで、見出しの下と「資産の数」の「選んだ資産」に「読み込み  <数値> ms」が出ること（骨格つき資産でも「記録なし」にならないこと）。静的モデルではその下に「読み込みの最終処理」の行も出ること。
+- Notes: 採った判断: 時計は開発ビルドだけのこのシーンに限り `std::chrono::steady_clock` を使う（判断役の指示どおり）。同じ資産が既に読み込まれていてすぐ通知が返るときは 0 ms に近い値をそのまま出す。
+
+- U9 プレイヤーに編集の結果を差し替える口を足す: 着地(直し 0 回)
+- U10 編集モデルに道具が使う読み出しと一括の編集を足す: 着地(直し 0 回)
+- U3 編集の道具の骨組み(共有のモデル・窓とツールバー・各パネルの空の実装・アクターの論理名の一覧): 着地(直し 0 回)
+- U11 編集の道具のサブルーチン(読み込み・原子的な保存・ホットリロード・再生ヘッド・Seek・閉じたらアクターを戻す): 着地(直し 0 回)
+- U5 タイムラインのパネル(トラックの木・ルーラー・レーン・再生ヘッドのスクラブ・ズームとパン): 着地(直し 0 回)
+- U6 インスペクタと event・診断の一覧、アニメのクリップの編集: 着地(直し 0 回)
+- U4 起動引数 --cutscene-edit と CinematicShowcase からの積み込み: 着地(直し 0 回)
+- U12 タイムラインのキー(ひし形・選択・ドラッグの移動・Delete): 着地(直し 0 回)
+- U7 自由なカメラと「カメラ越しに見る」、カメラとアクターのキーの取り込み、入力の止め: 着地(直し 1 回)
+- U8 手動の確かめの表と、タスクの verify(ImGui の ON と OFF の構成の Game のビルド): 着地(直し 1 回)
+## G14-GR67-EDITOR-UI カットシーンの編集の道具（2026-12-13、run 20261213-035448 の反復 2、完了）
+- Done: ImGui のカットシーンの編集の道具を足した（cb80b15b1〜74cb92a73）。`Game/Cutscene/CutsceneEditor*.{h,cpp}`（Config・State・View・SubRoutine・TimelinePanel・InspectorPanel・Viewport）は `NORVES_CUTSCENE_EDITOR`（`NORVES_ENABLE_IMGUI` かつ開発ビルド）で囲み、OFF では空の TU。`--cutscene-edit=<path>`（`--imgui` と併用）で CinematicShowcase の場面に編集のサブルーチンを `RequestPushSubRoutine` する。ツールバー（再生・一時停止・±1 フレーム・ループの範囲・フレーム／秒／tick の入力・スナップ・保存・再読込・カメラ越しに見る）、トラックの木（有効・ロック・ソロ）、`ImDrawList` のルーラー・レーン・ひし形のキー（選択・ドラッグの移動・Delete・スクラブ・Ctrl+ホイールのズーム・中ボタンのパン）、インスペクタ（値・補間・イージング・Bezier のハンドル・クリップの clipStart／clipEnd／rate）、event と診断の一覧。スクラブは OnImGui が共有の State に書き、SubRoutine の Tick が `CutscenePlayer::Seek` で反映する。カメラのキーは Director の一番上に積んだ自由な視点から位置・姿勢・焦点距離・絞り・ピント・EV100 を、アクターのキーは `GetWorldTransform` から書く。保存は `WriteFileAtomic`（`.bak` 1 世代）で canonical の JSON、外部の編集は `TextAssetReloadTracker` で検知し未保存なら取り込まない。閉じたら Abort でアクターを開始前に戻す。ImGui が入力を取っている間はカメラの操作を止める。Library 側は `CutscenePlayer::ReplaceTimeline` と `TimelineEditModel` の読み出し・一括のキーの追加を足した。手動の確かめの表は `Docs/Cinematic/CutsceneEditorChecklist.md`。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。Debug の Game は `build\Game\Debug\Game.exe`、`NORVES_ENABLE_IMGUI=OFF` の構成（`build-noimgui`）の Game は `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも `error` の行 0 件。merge-base（a50e2be47）からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: アクターの選択はピッキングでなく、ホストの論理名の一覧から選ぶ（`PickingController` に選択を読み出す口が無い）。
+- 既知の限界: トラックの有効・ロック・ソロは道具の中だけの状態で、保存しない。スクラブの反映は 1 フレーム遅れる。
+- 既知の限界: 編集でアクターの一覧か requires が変わると、差し替えではなく Abort → Play で借り直す（その瞬間アクターが一度開始前の姿勢へ戻る）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json`（CinematicShowcase の basic）。始める前に元の JSON を控える。表の順に、スクラブでアクターとカメラが追従するか、取り込んだカメラのキーを再生して同じ絵になるか、外部の編集で未保存の内容が上書きされないか、閉じた後にアクターが戻るか、日本語のラベルが化けないか、ImGui の操作中にカメラが動かないかを見る。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却・入力の二重の反応）。評価の差分の起点は a50e2be47。
+- U13 差し替えのときに借りたアクターを借用前の値へ戻してから反映する: 着地(直し 0 回)
+- U14 編集モデルにショットの追跡を外してキーを書く操作を足す: 着地(直し 0 回)
+- U15 保存の前に外部の変更を照合し、保存の後に監視をそろえる: 着地(直し 0 回)
+- U16 カメラとアクターの取り込みの直し(時刻の決め方・ショットの選び方・追跡の確認・ロック・生成するアクター): 着地(直し 0 回)
+- U17 Ctrl の判定を左右のキーで行い、ロックしたらそのトラックの選択を外す: 着地(直し 0 回)
+- U18 インスペクタのロックとクリップの長さと補間の名前を直す: 着地(直し 0 回)
+- U19 手動の確かめの表を直し、ON の Game のビルドを確かめる: 着地(直し 0 回)
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-13、run 20261213-035448 の反復 3、完了）
+- Done: 評価者の指摘 8 件と軽微 2 件を直した（df54b837a〜30cbd1546）。
+- Done: 有効・ソロを外したトラックや、最後のキーを消したチャンネルの効果が残らないよう、`CutscenePlayer::ReplaceTimeline` が反映の前に、借りているアクターの位置・回転・表示を借用前の値へ戻す（`ActorBinding::RestoreBorrowed`）。
+- Done: Ctrl + クリック・Ctrl + ホイール・Ctrl + Z / Y は道具の側で左右の Ctrl を見る（`Game/Cutscene/CutsceneEditorImGuiInput.h`）。Ctrl + ホイールの間はホイールの持ち主を取り、表を縦にスクロールさせない。
+- Done: ロックを入れたらそのトラックのキーの選択を外し、インスペクタの値・補間・削除・クリップの欄と、カメラ・アクターの取り込みも止める。
+- Done: カメラの取り込みは、書く時刻を先にスナップで決め、再生と同じ閉区間でショットを選ぶ（終端の 192000 tick でも書ける）。注視先かピントの追跡があるショットでは確認の小窓を出し、「追跡を外して書く」は追跡の解除とキーを 1 回の編集にする（`TimelineEditModel::AddShotKeysReleasingTracking`）。
+- Done: 保存は、文書が基にしているファイルの中身を覚え、保存の直前に読み直して違えば（読めなくても）止める。保存の後は監視を今の中身にそろえる。64 KiB を超えるファイルは自前の読み直しで同じ照合をする。
+- Done: カットシーンが生成するアクター（`source: spawn`）は「カメラとアクター」で「 (生成)」と出し、置き直しもキーの取り込みもさせない。インスペクタのクリップの長さはレーンと同じ終端（`clip.End`）から出し、素材の再生時間は別の行にした。補間の名前を日本語にした。
+- Done: 手動の確かめの表の 21 を確かめられる内容に替え、22〜26（ロック・ショットの終端・追跡の確認・保存の止まり方・Ctrl）と既知の制限 2 行を足した。
+- 確かめ: `units.mjs verify` で verify 4 本がすべて exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜4.txt`）。ImGui を有効にした Debug の `build\Game\Debug\Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui\Game\Debug\Game.exe` までリンクし、どちらも ` error ` の行 0 件。180868bfd からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 既知の限界: 確認の小窓を開いている間に再生ヘッドが別のショットへ動くと、書かずに「書き込み先が変わりました」と出る。
+- 既知の限界: トラックを足すと、道具の中だけの有効・ロック・ソロの状態が全トラックで初期値に戻る（`BuildPreview` がトラックの数の違いで作り直す）。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 7（0 tick で `hero_visible` の「有効」を外すと表示が戻る）、8・9・26（Ctrl）、22〜25。
+- Next: ランナーの評価者の反証（危険地帯: アクターの借用と返却）。評価の差分の起点は 180868bfd。
+- Notes: 要起票: ImGui のモジュール（`Library/Modules/ImGui/Private/ImGuiModule/ImGuiModule.cpp` のキーの受け口）が左右の修飾キーしか送らず `ImGuiMod_Ctrl`・`ImGuiMod_Shift`・`ImGuiMod_Alt` を送らないので、同梱の ImGui 1.92.8 では `io.KeyCtrl`・`io.KeyShift`・`io.KeyAlt` が常に false になる（`imgui.cpp` の 10764〜10795 行）。ImGui を使うほかの画面でも Ctrl のショートカットや Ctrl + ホイールが効かない。
+- U20 編集中の印と外部更新の取り込みの保留、トラックの設定の保持: 着地(直し 0 回)
+- U23 「キー: 現在のカメラ」の書き込み先を再生と同じ順で探す: 着地(直し 0 回)
+- U21 インスペクタの編集中の印・ベジェのハンドルの出し分け・クリップの終端: 着地(直し 0 回)
+- U22 タイムラインのキーを押している間の印とクリップの帯の終端: 着地(直し 0 回)
+- U24 手動の確かめの表に今回の 5 件を足し、タスクの verify を回す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し 2 回目（2026-12-14、run 20261214-094007 の反復 1、完了）
+- Done: インスペクタの値・ベジェのハンドル・クリップの範囲をドラッグか直接入力している間と、タイムラインのキーを押してから離すまでの間は、共有の状態の `bEditInProgress` を立てる。その間はファイルの監視を止め、確定か取り消しの後の最初の Tick で監視を `Reset` して、間隔を待たずにディスクの内容と照合し直す。確定していれば未保存の編集として残って外部の変更の警告が出て、取り消していれば外部の内容を読み込む。
+- Done: ベジェのハンドルの「入り」は同じチャンネルの直前のキーの補間がベジェのとき、「出」は選んだキーの補間がベジェのときだけ出す（区間の評価と同じ組。左のキーの `TangentOut` と右のキーの `TangentIn`）。
+- Done: 「キー: 現在のカメラ」は、カメラのトラックを明示して選んでいないとき、文書のトラックを先頭からたどり、プレビューに含まれる（無効・ソロで外れたものを除く）カメラのトラックのうち再生ヘッドの tick にショットを持つ最初のものへ書く。番号は文書のトラックの番号。プレビューに含めるかの判定は `IsCutsceneEditorTrackPreviewed`（`CutsceneEditorState.h`）にまとめ、`BuildPreview` と共有する。
+- Done: アニメのクリップの帯とインスペクタの「終端」「配置の長さ」は `clip.End` をそのまま使う（明示した `end: 0` は 0 tick の配置）。
+- Done: トラックの数が変わっても `TrackFlags` を全部初期化せず、長さだけを合わせる（再読込でも保つ）。前の節の既知の限界「トラックを足すと有効・ロック・ソロが全トラックで初期値に戻る」は解消した。
+- Done: 手動の確かめの表に 27〜32（ドラッグ中・直接入力中の外部保存、ハンドルの出し分け、カメラのトラックが 2 本、ロックが残る、明示した end の 0）を足した。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe` と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe` までリンクし、どちらも `error:` の行 0 件。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認で、同じ中身を `test -f` で確かめて exit=0。a987254fe からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、変更はすべて paths の内側。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: この PC はディスクの空きが約 1 GB まで減っていたため、全単位の着地の後、このタスクの単位の作業ツリー（`.slots/NorvesLib-9-u1`〜`-u3`）のビルドの生成物（`build/`）を消して、ImGui を切った構成の全体のビルドの場所を空けた。`build-noimgui/` はリポジトリのローカルの除外設定（`.git/info/exclude`）に足した（コミットされない）。
+
+## G14-GR67-EDITOR-UI 評価が成立しなかった完了の取り直し（2026-12-15、run 20261215-080021 の反復 1、完了）
+- Done: 実装は足していない。前の実行（run 20261214-094007）は全単位の着地と verify の後に Claude の利用枠の上限（429）で終わり、評価が行われなかったため、ランナーが `status` を `doing` に戻していた。前の verify の時点（8ab2c7ecd）から HEAD（d57294684）までの差分は `TASKS.md` と `PROGRESS.md` だけで、コードは同じ。
+- 確かめ: この実行枠で `units.mjs verify` を回し直し、verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head d5729468・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（350 段）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（初回の全体ビルド 936 段）までリンクし、どちらも `error:` の行 0 件。OFF の構成の `CMakeCache.txt` は `NORVES_ENABLE_IMGUI:BOOL=OFF`。verify 4（PowerShell のファイルの有無）はこの PC で回せず未確認。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: 前の節と同じ（`Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、チェック表の 27〜31。32 はアニメのクリップを含む JSON で見る）。
+- Next: ランナーの評価者の反証。評価の差分の起点は a987254fe。
+- Notes: 統合ブランチ（21fd2c835）は分岐の後に `Game/CMakeLists.txt`・`Game/GameApplicationHandler.cpp`・`.h` と `Library/Modules/Cinematic` の 12 ファイルを変えている。このタスクと両方で変えたコードのファイルは `GameApplicationHandler.cpp`・`.h` の 2 つで、`git merge-tree` の試しの合わせでは衝突しない（衝突は `PROGRESS.md` の末尾の追記だけ）。verify の後のディスクの空きは約 460 MB（`build-noimgui/` の全体ビルドで約 1.7 GB を使った）。
+- U28 「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める(U25 の入れ直し): 着地(直し 0 回)
+- U29 文書を置き換えたとき TrackFlags を種別と名前で新しいトラックへ移す(U26 の入れ直し): 着地(直し 0 回)
+- U30 手動の確かめの表に今回の 2 件を足す(U27 の入れ直し): 着地(直し 0 回)
+- Done: G14-GR67-EDITOR-UI を閉じた。差し戻しの 2 件(「キー: 現在のカメラ」の書き込み先のトラックをスナップ前の tick で決める・文書を置き換えたときにトラックの有効/ロック/ソロを種別と名前で移す)を U28・U29 で直し、手動の確かめの表に 33・34 を足した(U30)。verify の 3 本(ImGui ありの Debug の Game のビルド・ImGui なしの構成・ImGui なしの Game のビルド)は exit 0 で、両方とも `Game.exe` のリンクまで通った。
+- Next: G14-GR67-EDITOR-CHECK(人が道具を起動して手動の確かめの表を実施する)。
+- Notes: 起動しての確かめは回さない決まりなので、していない。人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 30・33(第 2 ショットを別のカメラのトラックへ移し、スナップをオンにして 96001 tick で取り込むと 2 本目に書かれる)と 34(`crate_move` をロックし、外部で `story_events` を消して保存しても、取り込んだ後にロックが残る)。
+- U31 文書を置き換えたとき、選んでいるトラックの番号を TrackFlags と同じ対応で移す: 着地(直し 0 回)
+- U32 「キー: 現在のカメラ」で、ショットが無いことをロックより先に判定する: 着地(直し 0 回)
+- U33 手動の確かめの表に今回の 2 件を足す: 着地(直し 0 回)
+
+## G14-GR67-EDITOR-UI 評価の指摘の直し（2026-12-17、run 20261217-015219 の反復 1、完了）
+- Done: 文書を置き換えたとき（外部の変更の取り込みで `ReloadFrom` が Reloaded を返したときと、再読込の `LoadDocument` が読み込めたとき）、選んでいるトラックの番号 `SelectedTrack` を、有効・ロック・ソロの設定と同じ対応（種別と名前。同じものが複数あれば出てくる順）で新しい添字へ移す。対応先が無ければ選択なし（-1）にする。`CutsceneEditorSubRoutine.cpp` の `RestoreTrackFlagsAndSelection` が、設定の割り当てと同じループで選択の移し先を決める（U31）。
+- Done: `CutsceneEditorViewport::WriteCameraKey` は、ショットが無いこと（`shot < 0`）をロックより先に判定する。書き込み先のトラックが決まっても、スナップ後の tick を含むショットがそのトラックに無ければ、ロック中かどうかに関わらず「再生ヘッドの位置にショットがありません」を出して何も書かない。ショットがあるときのロックの判定と文言は変えていない（U32）。
+- Done: 手動の確かめの表に 35（外部の変更を取り込んだ後も選択が同じトラックに残り、選んでいないカメラへキーが書かれない）と 36（スナップ先にショットが無いときは、ロック中でも「ショットがありません」と出る）を足した（U33）。
+- 確かめ: `units.mjs verify` で verify 1〜3 が exit=0（`.harness/relay/G14-GR67-EDITOR-UI.verify/verify-1〜3.txt`。記録 `record.json` は head 3f7e2f22・clean true）。ImGui を有効にした Debug の `build/Game/Debug/Game.exe`（948 段。`CutsceneEditorSubRoutine.cpp` と `CutsceneEditorViewport.cpp` をコンパイル）と、`NORVES_ENABLE_IMGUI=OFF` の `build-noimgui/Game/Debug/Game.exe`（936 段）までリンクし、どちらも `error:`・`FAILED` の行は 0 件。`CMakeCache.txt` の `NORVES_ENABLE_IMGUI` は `build` が ON、`build-noimgui` が OFF。
+- 未実施: 起動しての確かめ（チェック表の実施）は回さない決まりで、G14-GR67-EDITOR-CHECK に残る。試験は作っていない。
+- 人が見るときの見どころ: `Game.exe --imgui --cutscene-edit=Cutscenes/showcase_basic.cutscene.json` で、`Docs/Cinematic/CutsceneEditorChecklist.md` の 35（`hero_move` を選んだまま、別のエディタで `main_camera` の直後に `second_camera` を足して保存する。行の強調が `hero_move` に残り、95999 tick の取り込みは 1 本目のカメラに書かれる）と 36（2 本目のカメラのショットの開始を 96001 tick にしてロックし、96001 tick で取り込むと「再生ヘッドの位置にショットがありません」と出る）。
+- Next: ランナーの評価者の反証。その後は G14-GR67-EDITOR-CHECK（人が道具を起動して手動の確かめの表を実施する）。
+- Notes: U32 の単位の作業ツリー（`.slots/NorvesLib-4-u2`）には FreeType のサブモジュールが無く、構成が `Library/CMakeLists.txt:12` で落ちたため、単位ではビルドを確かめられなかった。判定の順を入れ替えるだけの差分なので着地させ、着地の後の verify 1（タスクの作業ツリー・ImGui あり）でコンパイルとリンクを確かめた。U31 は単位の作業ツリーでも ImGui ありの Game のビルドが exit 0。U33 は文書だけでコードに依らないので、U31・U32 と同時に回した。
+
+- G14-GR67-EDITOR-UI 要起票: 手動チェック表の手順28で、インスペクタの「位置」を Ctrl＋クリックしても数値の直接入力に切り替わりません。同じ原因は `G14-GR67-EDITOR-CHECK-P1` に登録済みです。
+
+- U1 遮蔽の追跡を Evaluator の声に限り、再生と音の出来事に発生元の Entity を足す: 着地(直し 0 回)
+- U2 背後の高域の損失を遮蔽の高域損失に合成し、声ごとに 1 回だけ当てる: 着地(直し 0 回)
+- U6 足音の地表の照会を SceneQuery の QueryGround と QuerySurface を包む実装へ差し替える: 着地(直し 0 回)
+- U3 リスナーの Entity を遮蔽の照会から外す口を Audio に足す: 着地(直し 0 回)
+- U5 音の出来事を AI の INoiseSink へ流す NoiseSinkBridge: 着地(直し 0 回)
+- U8 U4 の差分を当て直す(リスナーの Entity と子の体・コライダーを集めて登録する): 着地(直し 0 回)
+- U7 文書を実装に合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 1）
+- Done: 3D の声とリスナーを遮蔽の評価へつなぎ、音の出来事を AI へ流し、足音の地表を表面の照会へ差し替えた。(1) `SoundSystem` は `OcclusionMode::Evaluator` の 3D の声だけを `TrackVoiceAcoustics` で追跡する(休眠・破棄・停止で外す道は前のまま)。`AudioOcclusionUpdater` は `GetSpatialVoices` の背後の係数 F を −20·log10(F) dB の高域損失にし、平滑化した遮蔽の高域損失に足してから遮断周波数へ 1 回だけ写す。追跡しない 3D の声には背後の分だけのローパスを当てる。どの声も 1 回の Tick で `SetVoiceAcoustics` は最大 1 回。リスナーの解決を `IAudioService::Tick()` の前へ移し、同じ Tick の位置と照会条件(`IgnoreEntity` にリスナーの Entity)で評価する。Game の `ListenerOcclusionFilter` が `IAudioModule::SetListenerQueryFilterSource` から、リスナーの Entity と子孫の剛体・コライダーを `IgnoreBodies`・`IgnoreColliders`(各 4 件)へ書く。(2) `SoundPlayParams`・`AudioNoiseEvent` に発生元の `SourceEntity` を足し、`AudioComponent`・足音・衝突音で埋める。Game の `NoiseSinkBridge` がカーソルで毎フレーム列を読み、`INoiseSink::Submit(NoiseEvent{Position, Loudness, Kind, SourceCollider, Lifetime})` へ写す。Loudness[m] は `ComputeAcousticDistanceGainDb` で `T(R') = T(R) − 20·log10(A)` を満たす R' を二分探索で求める。(3) `TerrainSurfaceQuery` を `SceneQuery::QueryGround`(静的・トリガー除外)+`QuerySurface` を包む実装へ差し替えた。名前は Primary の表面の `Audio.FootstepSet`(空なら親へ、なお空なら登録名の小文字)、濡れは `Wetness01`、水たまりは `PuddleDepthM`。`ISurfaceQuery` の型は変えていない。(4) 評価器・聴覚・定位・`NoiseSinkBridge` が `AcousticDistance.h` の関数を通ることを確かめた。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を実装に合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認(スクリプトは c9226a9b で消えている)。試験は作らない決まりにより、done-when (5) の `AudioOcclusionPhysicsTest`・`AudioNoiseBridgeTest`、`AudioGameDriverTest`・`AudioSpatialTest` への追加は作らず、`Docs/Testing.md` も変えていない。
+- 人が聴くときの見どころ: `AudioComponent` の `Spatialization` を `World3D`、`OcclusionMode` を `Evaluator` にした音源とリスナーの間に静的な壁のコライダーを置くと、音量が下がり高域も弱まる。`Entity`・`Hybrid` のリスナーでは、リスナー自身の体だけでは下がらない。足音は地形の外の岩・床のコライダーの上でもその表面の音になる(表面の指定を持つ静的なコライダーを置いたシーンで聴く)。
+- Next: G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするかと 1 フレームのコスト)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断: 遮蔽は `OcclusionMode::Evaluator` の声だけ。既定の `None` は変えていないので、今は `AudioComponent` で `Evaluator` を選んだ声だけが遮蔽される。既定で有効にするかは G13-GR116-AUDIO-CHECK の範囲。
+- Notes: 判断: 背後の係数 F は高域の振幅の係数とみなし、損失は −20·log10(F) dB(真後ろで約 6 dB)。既定の `hfLossToCutoff`(0〜30 dB → 20,000〜800 Hz)では遮断周波数は約 10.5 kHz。XAudio2 は 48 kHz 出力で約 8 kHz 以上を素通しにするので、背後だけでは高域の変化はほぼ聞こえない(値の調整は `Assets/Data/Acoustics.json` の `hfLossToCutoff`)。
+- Notes: 判断: 音の出来事の寿命は既定 1 秒(列の TTL と同じ)。同梱のバンクに `noise_radius` を持つ音はまだ無いので、今は AI へ何も届かない。足音の地表の名前は `FootstepSet` を使うので、`Surfaces.json` の concrete・metal・water・wood は `Footsteps.json` に音が無く default の音になる。
+- Notes: リスナーの除外の Game の側(`ListenerOcclusionFilter`・`GameAudioInputs` の登録)は前の実行枠で仕上がったまま取り込めなかったため、同じ差分を当て直して取り込んだ(差分は同一、ビルドを取り直した)。
+- Notes: 要起票: AI の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` の `ComputeHearingSearchRadius` は、候補を探す半径のために `InverseClamped` の式とその逆算を直に持ち、`AcousticDistance.h` の関数を通らない(done-when (4) の「別の式が残っていれば同じ関数を呼ぶ形へ直す」に当たるが、AI のファイルはこのタスクの paths の外)。
+- U9 AI の聴覚の候補探索の半径と音の出来事の換算を、共通の距離の関数と逆算で求める: 着地(直し 0 回)
+- U10 追跡を外した声のバックエンドに触れず、遮蔽を評価して当てた値だけを返す: 着地(直し 0 回)
+- U11 足音の地表名を Primary の登録名にし、FootstepSet と親への切り替えを足音の選択でする: 着地(直し 0 回)
+- U12 文書を直しに合わせ、仕上げのビルドを通す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-015214 の反復 3）
+- Done: 評価の差し戻し 4 点を直した。(1) AI の `ComputeHearingSearchRadius` は閾値の利得を `ComputeAcousticDistanceGainDb`、距離を新しい `ComputeAcousticDistanceForGainDb`(`Library/Core/Public/Scene/AcousticTransmission.h`。利得が目標以上になる最も遠い距離を対数の二分探索で求める)で求める。`NoiseSinkBridge` の Loudness の換算も同じ関数を使う。(2) 足音の地表名は `QuerySurface` の Primary の登録名の小文字。草の密度による `grass` の上書きは外した。足音の定義に名前が無ければ、`IFootstepSystem::SetSurfaceFallback` で登録した `TerrainSurfaceQuery` が表面から親へたどった `Audio.FootstepSet` を最大 8 件試し、最後に `default` を使う(歩様を先に固定して地表名を順に試し、無ければ歩様を `default` にして同じ順)。(3) `UntrackVoice` の後は、再登録か再生の終わり(`Drained`・`Destroyed`・`Quarantined`・無効なハンドル)まで背後のローパスも送らない。(4) `TryGetVoiceAcoustics` は評価した遮蔽を含む値の送信に成功するまで false、以後は最後に成功した値を返す。`Docs/Architecture/AudioFlow.md`・`Docs/AudioValidation/GR73Acceptance.md` を今のコードに合わせた。
+- 確かめ: タスクの verify のビルド `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Game/Debug/Game.exe` のリンクまで。`.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。ctest の行は試験を回さない決まりで回していない。`Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せず未確認。
+- 人が聴くときの見どころ: 反復 1 の記録に加えて、`Dirt_Mud` の表面を指定した静的なコライダーの上では泥(`mud`)の足音、`Concrete` の上では岩(`rock`)の足音、`Metal`・`Wood`・`Water_Shallow` の上では既定の足音になる。草の層の地形でも、Primary が `Grass_Tall` でなければ草の音にならない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 反復 1 の Notes の「足音の地表の名前は `FootstepSet` を使う」は、上の (2) の形(登録名を返し、`FootstepSet` は足音の選択で代わりの名前として試す)に置き換わった。
+- Notes: 判断: 完了条件 (4) の対応として、`paths` の外の `Library/Modules/AI/Private/AI/Perception/StimulusEvaluation.cpp` を直した。反復 1 の Notes の「要起票: … `ComputeHearingSearchRadius` …」は解消済みで、起票は不要。
+- U13 遮蔽を初めて評価した後は値が同じでも 1 回送り、成功してから適用値を返す: 着地(直し 0 回)
+## G16-GR73-ACOUSTICS-AI-WIRE（2026-12-17、run 20261217-065219 の反復 1・判断役の判断で再開）
+- Done: 評価の差し戻し(背後の分だけを先に送った声が、遮蔽の初回評価で値が変わらないと `TryGetVoiceAcoustics` が false のままになる)を直した。`AudioOcclusionUpdater.cpp` の送信を省く条件に `(!bEvaluated || state.bAppliedWithOcclusion)` を足し、遮蔽を評価した後は同じ値でも 1 回送り、成功したときだけ遮蔽を含む値として扱う。1 声につき 1 フレーム最大 1 回の送信は変わらない。`Docs/Architecture/AudioFlow.md` の説明を合わせた。
+- 確かめ: タスクの verify `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[990/991] Linking CXX executable Game/Debug/Game.exe`。エラー 0 件。出力は `.harness/relay/G16-GR73-ACOUSTICS-AI-WIRE.verify/verify-1.txt`)。試験・M9 の台本・アプリの起動は決まりにより回していない。
+- Next: ランナーが回す評価者の判定を待つ。その後は G13-GR116-AUDIO-CHECK(遮蔽を既定で有効にするか・1 フレームの費用)、G16-GR73-SPATIAL-CHECK(人が聴く確かめ)。
+- Notes: 判断役の判断どおり、done-when から試験と M9 の契約を外し、`paths` に AI の `StimulusEvaluation.cpp` を足した形で完了とした。人が聴くときの見どころは前の反復の記録のとおり。
+
+## G19-GR118-DISPLAY-WINDOW 反復 2(2026-12-17): 統合ブランチの取り込み
+- Done: `feature/scene-launcher` を取り込み、`Game/Boot/GameBoot.cpp` の include の衝突を両方残す形で解いた(表示設定の読み込みと、ストアの起動前の確かめの両方が残る)。取り込み後に Game の Debug ビルドが通った(`exit=0`、`Linking CXX executable Game/Debug/Game.exe`。`.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`)。
+- Next: ランナーが回す評価者の判定を待つ。実機での確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 実装は足していない。`PROGRESS.md` の衝突は統合ブランチ側を採った。試験とアプリの起動は決まりにより回していない。
+- U1 表示の設定の型・純関数と IWindow の口を足す: 着地(直し 0 回)
+- U7 動かない SetFullscreen と関連の値を Screen と RenderWorld から消す: 着地(直し 0 回)
+- U2 WindowsWindow にモニターの列挙・移動、DPI 倍率、クライアントの大きさの変更を実装する: 着地(直し 0 回)
+- U4 Engine に表示の設定の適用口を足す: 着地(直し 0 回)
+- U3 WindowsWindow にボーダレスの切り替え・起動の設定つきの Create・関連のメッセージを実装する: 着地(直し 1 回)
+- U5 起動の設定を DisplaySettings にまとめ、保存の値を読んで窓の作成へ反映する: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 表示の設定の型と窓の切り替えの口（2026-12-15、run 20261215-030215・反復 1。上の U1〜U5・U7 はこの項目の単位）
+- Done: `Engine::DisplaySettings`（ウィンドウ・ボーダレスのモード、クライアントの大きさ（物理 px）、モニターの名前、VSync、フレームの上限、RenderScale、フォーカスを失ったときのポーズとミュート、背面の上限）と `Sanitize` を `Library/Core/Public/Engine/DisplaySettings.h` に置き、作業領域への丸め・ボーダレスの矩形・DPI の換算・解像度の候補の純関数を `DisplaySettingsPolicy.h` に置いた。`IWindow` に `SetWindowMode`・`GetClientSize`/`SetClientSize`・`EnumerateMonitors`・`MoveToMonitor`・`GetDpiScale`・設定つきの `Create` を既定の実装つきで足し、`WindowsWindow` で実装した（ボーダレスは `WS_POPUP` とモニターの矩形、戻すときは保存した `WINDOWPLACEMENT` とスタイル。最大化の印は外して戻す。`WM_GETMINMAXINFO`・`WM_DISPLAYCHANGE`・`WM_SYSCOMMAND`・ボーダレスの間の `WM_DPICHANGED` を処理）。`Engine::ApplyDisplaySettings`（GameThread から呼ぶ）を足し、VSync・フレームの上限・RenderScale は値を保持するだけにした。`BootConfig` の窓の欄を `Display` へまとめ（`bPauseOnFocusLoss` もここへ移した）、Game は settings.json の解像度とフルスクリーン（→ ボーダレス）を主窓の作成前に読む。`--window-size` と撮影の起動はウィンドウ・指定どおりの大きさに固定する。呼び手の無い `Screen::SetFullscreen`・`RenderWorld::SetFullscreen` を消した。
+- 証拠: `.harness/relay/G19-GR118-DISPLAY-WINDOW.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0 で `Core.lib` と `Game.exe` までリンク）。
+- 試験: `DisplaySettingsPolicyTest` は作らず、既存の試験も回していない（人の決まり）。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 保存の値が無いときは今と同じ 1280×720 のウィンドウでランチャーが出る。ユーザーデータの settings.json で `display.fullscreen` を true にして起動すると、主モニター全体を覆う枠なしの窓になる（Rendering3DTest などどのシーンでも）。最大化した窓からボーダレスへ切り替えて戻すと、最大化に戻る。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。描画への VSync・フレームの上限・RenderScale の反映と設定の画面の解像度の行は G19-GR118-PRESENT-PACING、ボーダレスの切り替えとモニターの移動の実機の確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 既知の限界: 既定の起動の窓は主モニターの作業領域の中央に置き、作業領域より大きいときは収まるまで縮める（前は画面全体の中央に指定どおりの大きさ）。1280×720 が収まるモニターでは大きさは変わらない。Engine が持つ起動時のクライアントの大きさは要求の値で、縮めた後の実寸ではない（描画の初期の大きさは窓の実寸を使う）。
+- U8 Engine の適用口で要求の値と窓へ当て終えた値を分ける: 着地(直し 0 回)
+- U9 最小化中のボーダレスで起きた画面の変更を、戻したときに反映する: 着地(直し 0 回)
+- U10 BootConfig に bFullscreen を戻し、主窓を作る前にボーダレスへ置き換える: 着地(直し 0 回)
+- U12 窓の操作が失敗したら、次の適用で値の差が無くても移動と表示方式をやり直す: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 1 回目の直し（2026-12-15、run 20261215-081510・反復 1）
+- Done: 評価の指摘 1〜4 を直した。ボーダレスから表示方式だけを戻すときは保存した配置を使い、大きさを当て直さない（最大化を保つ）。窓へ当て終えた大きさ・モニターを要求の値と分け、窓の操作が 1 つでも失敗したら次の ApplyDisplaySettings で、値の差が無くてもモニターへの移動とボーダレスの当て直しをやり直す（大きさの失敗は当て終えた大きさを無効にして大きさもやり直す）。最小化中のボーダレスで起きた解像度・DPI の変更は、元の大きさに戻したときにモニターの矩形を引き直す。BootConfig::bFullscreen を戻し、真なら主窓を作る前に表示方式をボーダレスにする。
+- 証拠: `.harness/runs/20261215-081510/G19-GR118-DISPLAY-WINDOW-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`。HEAD 68ad59e65）。試験は作らない・回さない決まりなので ctest は回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: どのシーンでも、最大化した窓を ApplyDisplaySettings でボーダレスにして戻すと最大化のまま戻る。ボーダレスで最小化して画面の解像度を変え、元に戻すと新しい解像度の全体を覆う。起動の設定で bFullscreen を真にすると主モニター全体を覆う枠なしの窓で始まる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 前の実行枠で回した U11 は作業ツリーが別のタスクに使い回されたので捨て、再試行の印をモニター名の配列に隠さず Engine.h の欄に持つ形（U12）で入れ直した。
+- U13 保存の表示モードを使う条件を絞り、それ以外は起動設定の表示モードを保つ: 着地(直し 0 回)
+- U14 ウィンドウ表示で大きさを実際に当てたモニターと大きさを、移動先の記録と別に持つ: 着地(直し 0 回)
+## G19-GR118-DISPLAY-WINDOW 差し戻し 2 回目の直し（2026-12-15、run 20261215-130512・反復 1）
+- Done: 評価の指摘 2 件を直した。(1) `Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` は、保存の表示モードを fullscreen が真のとき、または解像度（幅と高さが正）と組で保存されているときだけ使い、それ以外は起動設定の表示モード（`BootConfig::bFullscreen` を反映した値）を保つ。(2) `Engine` は「ウィンドウ表示でクライアントの大きさを実際に当てたモニターと大きさ」を、窓が今いるモニターの記録と別に持つ。ウィンドウ表示で起動したときは窓から読んだ実寸を記録し、ボーダレスで起動したとき・ボーダレスで別のモニターへ移したとき・大きさの設定に失敗したときは未適用にする。`SetClientSize` を省くのは要求がこの記録と一致するときだけ。
+- 証拠: `.harness/runs/20261215-130512/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`）。試験は作っていない・回していない。Game は起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: どのシーンでも、ボーダレスで起動して別のモニターへ移し、ウィンドウ表示へ戻すと指定の大きさになる。最大化した窓を同じモニターでボーダレスにして戻すと最大化のまま戻る。settings.json に表示の値が無いとき、`BootConfig::bFullscreen = true` の起動はボーダレスになる。
+- Next: ランナーの評価者の反証（IWindow・BootConfig・Engine の Public API）。
+- Notes: 起動時に主窓から大きさを読めない窓（`GetClientSize` が false を返す偽の窓）は記録が未適用になり、最初のウィンドウ表示の適用で `SetClientSize` を 1 回呼ぶ。この反復の間、ルートのボリュームの空きが 1M〜800M まで減り、単位の作業ツリーの用意が 1 回失敗して約 1 時間待った（`df -h /` で 233G 中 221G 使用）。何も消していない。空ける対象は人が決める。
+- U15 保存の寸法を上限で丸めてから符号付きの整数へ直す: 着地(直し 0 回)
+- U16 大きさを当てた記録を「モニター・要求の大きさ・作業領域・DPI」にし、モニターの名前は主モニターの実名に直して比べる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261216-112158)
+- Done: 評価の指摘 3 件を直した。(1) `Engine` の「大きさを当てた記録」を、モニター・要求の大きさ(Sanitize の後)・そのモニターの作業領域・DPI の組にした。ウィンドウ表示で 4 つがすべて今の値と同じときだけ `SetClientSize` を省く。窓が作業領域に合わせて縮んだ後に解像度が上がると、同じ要求でも当て直す。起動時は窓の実寸ではなく要求の大きさを記録する。(2) モニターの記録・比較・移動には、空の名前をその時点の主モニターのデバイスの名前に直した値を使う(`DisplaySettingsPolicy.h` の `ResolveMonitorDeviceName`)。持っている設定の値は空のまま。(3) `Game/Boot/GameBoot.cpp` は、保存の解像度と表示モードを使うかどうかを幅と高さが 0 より大きいかだけで決め、寸法は上限(7680×4320)で丸めてから符号付きの整数へ直す。
+- 証拠: `.harness/runs/20261216-112158/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、主モニターで最大化した窓を、モニターの名前を明示してボーダレスにして戻すと最大化のまま戻る。モニターより大きい解像度を指定して窓が縮んだ後、モニターの解像度を上げて同じ設定を当て直すと指定の大きさになる。
+- Next: ランナーの評価者の反証(IWindow・BootConfig・Engine の Public API)。
+- Notes: モニターの一覧が取れない窓(`EnumerateMonitors` が空を返す偽の窓)では、作業領域を空の矩形・DPI を 0 として記録と比較の両方に使う。利用者がドラッグで窓を別のモニターへ動かした場合は記録に反映しない(今までと同じ)。最大化した窓のモニターの作業領域や DPI が変わった後に同じ設定を当て直すと、大きさを当て直すので最大化は外れる(完了条件の「解像度が上がったら当て直す」を優先した)。
+- U18 U17 と同じ差分（最大化を保って戻り先の大きさを直す口・大きさを当てる前のモニターへの移動）を当て直して確かめる: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-021105)
+- Done: 評価の指摘 2 件を直した。(1) `IWindow` に `SetClientSizeKeepMaximized` を足した。最大化している間は `SW_RESTORE` せず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`。主モニターの作業領域の左上を原点とする座標)だけを、今の作業領域に合わせた要求の大きさに直す。`Engine::ApplyDisplaySettings` は、記録と同じモニター・同じ要求の大きさで作業領域か DPI だけが違うときにこの口を使い、記録の作業領域と DPI を今の値に更新する。(2) ウィンドウ表示で大きさを当てる前に必ず `MoveToMonitor` を呼ぶ。窓が実際にあるモニターが指定と違えば指定のモニターへ移してから大きさを当て、記録にはそのモニターの名前・作業領域・DPI が入る。移動に失敗したら大きさは当てず、記録を無効にして次の適用でやり直す。
+- 証拠: `.harness/runs/20261217-021105/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、窓を最大化したままモニターの解像度か拡大率を変え、同じ表示の設定を当て直すと最大化のまま残り、最大化を解くと新しい作業領域に収まる大きさで戻る。モニターが 2 枚あるとき、A で開いた窓を B へドラッグしてから表示先 A のまま別の解像度を当てると、窓が A へ戻ってその大きさになる。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回の単位 U17 は実行枠が入れ替わって取り込めなかったので、読み終えた同じ差分を U18 として当て直した(差分のハッシュは同じ)。記録と要求が 4 つとも同じときは、窓が手で別のモニターへ動かされていても窓を動かさない(次に大きさを当てるときに指定のモニターへ戻す)。タスクバーを上か左に置いたときと、DPI の違うモニターの間での戻り先の位置は、実機では確かめていない(G19-GR118-RUNTIME-CHECK で見る)。
+- U19 最大化した窓を最大化のまま指定のモニターへ移し、戻り先の矩形は大きさを収めるモニターと同じモニターの差で座標を直す: 着地(直し 0 回)
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-024429)
+- Done: 評価の指摘 2 件を直した。(1) ウィンドウ表示で最大化している窓の `MoveToMonitor` は `SW_RESTORE` を呼ばず、最大化を解いたときに戻る位置と大きさ(`WINDOWPLACEMENT.rcNormalPosition`)を移動先のモニターに作り直して、最大化のまま移す。前回の記録が表示先 A・1280×720 の窓を B で最大化してから同じ設定を当て直すと、窓は A へ移って最大化のまま残り、最大化を解くと A の作業領域の中に 1280×720 のクライアントで戻る。記録は A の名前・作業領域・DPI になる。(2) `rcNormalPosition` を作る所を `WindowsWindow::BuildNormalPosition` の 1 か所にまとめた。枠の大きさ・作業領域・座標の補正(`WorkRect` と `MonitorRect` の左上の差)はすべて同じ 1 つのモニターの値を使い、主モニターの差は使わない。
+- 証拠: `.harness/runs/20261217-024429/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: モニターが 2 枚あるとき、どのシーンでも、A で開いた窓を B へドラッグして最大化し、A の作業領域を変えて(タスクバーの位置や大きさを変える)から表示先 A の同じ設定を当て直すと、窓が A で最大化したまま現れる。最大化を解くと A の作業領域の中に指定の大きさで戻る。副モニターの上端にだけツールバーを置いたときも、最大化を解いた窓の下端が作業領域からはみ出さない。
+- Next: ランナーの評価者の反証(IWindow の Public API)。
+- Notes: 最大化した窓の移動は `SetWindowPlacement`(`SW_SHOWMAXIMIZED`)で行い、それで窓が移動先へ移らなかったときは、移動先の作業領域を枠の分だけ広げた矩形へ直接動かす。どちらでも移らなければ失敗を返し、次の適用でやり直す。最小化している窓の移動は今までどおり先に元へ戻す。実機での移動の確かめは G19-GR118-RUNTIME-CHECK。
+### G19-GR118-DISPLAY-WINDOW 反復 1(run-id: 20261217-065232)
+- Done: 実装は足していない。前の回(run-id: 20261217-024429)で入れた直し(最大化した窓を `SW_RESTORE` を呼ばずに指定のモニターへ移す。最大化を解いたときに戻る矩形は、大きさを収めるモニターと同じモニターの作業領域・DPI・`WorkRect` と `MonitorRect` の左上の差で作る)がそのまま残っていることを確かめ、ビルドを取り直した。
+- 証拠: `.harness/runs/20261217-065232/verify-G19-GR118-DISPLAY-WINDOW.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: 前の回の記録と同じ(モニターが 2 枚あるとき、A で開いた窓を B で最大化し、A の作業領域を変えてから表示先 A の同じ設定を当て直す。B の上端だけにツールバーを置いた場合の戻り先も見る)。
+- Next: ランナーの評価者の反証(IWindow・Engine の Public API)。
+- Notes: 前の回は完了にした後で評価が成立せず `doing` に戻っていた。作業単位は U19 まですべて取り込み済みで、残りは無い。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-120223 の反復 1）
+- Done: 開発ビルド（`NORVES_ENABLE_STATS`）の CPU の区間を、スレッドごとのロックの無いリング（16384 件。項目ごとの seqlock）へ積む `Debug/FrameTimeline` と、その切り出しを Chrome trace の JSON へ書く `Debug/ChromeTraceWriter` を足した。既存の `NORVES_STAT_SCOPE` 系（`ScopedStat`）と `RecordScope`・`RecordGPUScope` がタイムラインへも同じ区間を書く（`--trace` の CSV の書式と DurationMs の µs の切り捨ては今のまま）。GameThread は `ApplicationProcessor::Tick` の入口でフレームの境目を付ける。`Thread::SetName` が OS のスレッドの名前（`SetThreadDescription`）も付けるので、JobSystem のワーカーの名前が trace に出る。起動引数 `--perf-trace=<path>[:秒数]`（既定 `NorvesLib.perf.json`・10 秒）で終了時に直近の範囲を書き、`--perf-timeline=off` で書き込みを止める。統計の窓（Engine Statistics）の見出し「タイムライン」に、直近 240 フレームを `PerfTrace/NorvesLib-<時刻>.perf.json` へ書くボタンと、捨てた区間の総数を出した。`Scripts/ConvertTraceToChrome.py` で今の `--trace` の CSV（過去の撮影の CSV を含む）を Chrome trace へ変えられる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。変更したファイルに警告なし）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。作業ツリーに残さない一時の小さな CSV で、入れ子の区間の ts・dur とカウンタが手計算と一致した。編集した既存ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:5` を付けて起動し、どれかのシーンで数秒動かして終えると、ログに「Chrome trace を書き出しました」が出る。その JSON を Perfetto（ui.perfetto.dev）で開き、GameThread・RenderThread・JobSystem Worker n のトラックに区間が入れ子で並ぶこと、Frame n の印が出ることを見る。統計の窓の「タイムライン」を開いてボタンを押すと、実行のフォルダの `PerfTrace/` に JSON ができ、結果の 1 行が出る。`--perf-timeline=off` ではボタンが押せず、終了時の書き出しは警告 1 行で飛ばす。GPU のトラック（pid 2。長さは正確、位置は再構成）は、今は `--trace` を併用したときだけ出る（GPU の計測が CSV の有効なときだけ回るため）。
+- Next: GPU の計測を購読者がいれば回す形・履歴・ヒッチの書き出しは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。起動しての確かめ（`--perf-trace` の書き出し・ボタン・Perfetto で開けること・`--perf-timeline=off` の効き）は G19-GR109-CHECK。
+- Notes: 試験は作らない・回さない決まりにより、`FrameTimelineTest`・`ChromeTraceWriterTest` と、台本の `--expect` と入力の CSV・基準の JSON は作っていない。「4 スレッドで同時に書いても壊れた区間が出ない」「出力が Chrome trace として読める」「tid ごとに ts が単調」はコードを読んで照合しただけで実行していない。リングは 1 スレッド約 1.6 MiB（16384 × 104 バイト）で、区間を書いたスレッドの数だけ確保する（開発ビルドだけ）。終わったスレッドのリングは中身を残して 64 本まで持つ。統計の窓のボタンは押したフレームの中で JSON を組むので、そのフレームが長くなる。Release の構成はビルドしていない（Stats.h の Release の枝のマクロは変えていない）。
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-120223 の反復 2）
+- Done: 反復 1 の再検証が `--expect` の行で落ちた原因は、判断役が書き換えた done-when・verify・paths が統合ブランチだけに入り、このタスクのブランチの `TASKS.md` が書き換え前（試験と `--expect` を求める版）のままだったこと。自分の項目を統合ブランチの版にそろえた（差は status の行だけ）。実装は反復 1 のまま変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。
+- 人が見るときの見どころ: 反復 1 の記録のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:5` を付けて起動し、終了後の JSON を Perfetto で開く。統計の窓の書き出しのボタン。GPU のトラックは今は `--trace` を併用したときだけ出る。撮影・計測・起動の確かめは回さない決まり。
+- U6 評価の差し戻し 6 件の直しを確かめて仕上げ、Debug の Game のビルドと verify を通す: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-170219 の反復 1。評価の差し戻しの直し）
+- Done: 評価の差し戻し 6 件を直した。(1) リングの項目の中身を 8 バイトずつの atomic の語に持ち、書き手の上書きと読み手の写しが重なってもデータ競合にしない（読み手は Seq の変化で写しを捨てる）。(2) 描画パケットの送信の直前に、そのフレーム番号と時刻を送信の印として残し、GPU の区間を同じ番号の送信の後ろ（その印の後に終わった RT.Submit の終わりと前の GPU フレームの終わりの遅い方）に置く。切り出しは範囲内に送信の印があるフレームの標本だけを持つ。(3) `Scripts/ConvertTraceToChrome.py` の ts を CSV の時刻のまま（Scope は TimestampUs − DurationMs × 1000、カウンタは TimestampUs）にした。(4) `Thread::SetName` の `SetThreadDescription` と、`RecordScopeTicks`・`RecordTraceScope` を `NORVES_ENABLE_STATS` の中へ移した。(5) 終わったスレッドのリングの回収の列が上限を超えたら、直近 240 フレームより古いリングから解放し、窓の中の区間を残したリングを解放するときはその数も捨てた数へ足す（metadata の `dropped_events_released_threads`・`dropped_events_total`、統計の窓の総数）。(6) RenderThread を作った直後に名前を付け、書き出しはカテゴリからの推定をやめた。Perfetto に出る名前（GPU のフレーム・GPU のパス・スレッド <番号>）も日本語にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe まで。変えたファイルからの警告 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が EXIT=0。一回きりの CSV 変換で TimestampUs=10000・DurationMs=2 の Scope が ts=8000・dur=2000、TimestampUs=11000 の Frame のカウンタが ts=11000、カテゴリ GameThread のスレッドの名前が GameThread。
+- 判断: GPU の区間をフレーム番号で照合するため、paths の外の `Library/Core/Private/Rendering/RenderingCoordinator.cpp`（送信の直前に `WriteGPUSubmit` を 1 か所）と `Library/Core/Private/Rendering/RenderThread.cpp`（作った直後の `SetName` を 1 か所）に、`NORVES_ENABLE_STATS` の中だけの数行を足した。描画とスレッドの動きは変えていない。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--trace --perf-trace=PerfTrace/run.json:5` で起動してどれかのシーンを数秒動かし、終えてから JSON を Perfetto で開く。GPU のフレームの区間が、同じフレームの RT.Submit の後ろから始まること（1 フレーム後ろへずれていないこと）、RenderThread のトラックに名前が付いていること。撮影・計測の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: `RenderGraph.cpp` の足し込みの値（RG.SegmentBegin など。`--trace` のときだけ記録）は長さだけの区間として終わりを今に置くので、同じスレッドの本当の区間と入れ子がずれて見えることがある（`--trace` を付けたときだけ）。
+- U7 評価の差し戻し 3 件(破棄数と写しの食い違い・保持範囲内の区間が黙って消える・スレッド番号の再利用で名前が混ざる)を直す: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-170219 の反復 2。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 切り出しは各リングの Head を 1 回だけ読み、写す範囲と捨てた数を同じ Head から決め、写す間に上書きで読み飛ばした数も捨てた数へ足す（書き出した区間と `dropped_events` が食い違わない）。(2) 終わったスレッドのリングの使い回しと、回収の列の上限での解放を、「直近 240 フレーム」と「保持の秒数（既定 10 秒。`--perf-trace` の秒数で上書き）」の両方の窓で判定する。どちらかの窓に入る区間を残すリングは使い回さず、上限で解放するときはその区間の数を捨てた数へ足す。回収のときにリングに残る区間のフレーム番号と終わりの時刻の最大を覚え、登録のたびに全件を読み直さない。(3) 書き出しは OS のスレッドの番号でスレッドをまとめず、登録 1 回を 1 トラックにする。切り出しの中で番号が重なったときだけ、生きている方（無ければ最も新しい方）が OS の番号を持ち、ほかには重ならない tid を当てて名前に OS の番号を添える。範囲に区間の無いスレッドは今までどおり書かない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0（Game.exe まで。変えたファイルからの warning・error 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が EXIT=0。編集したファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:20` で起動し、20 秒より長く動かしてから終えて JSON を Perfetto で開く。metadata の `dropped_events_total` と、各スレッドのトラックの区間の欠けが合うこと。JobSystem Worker n・RenderThread・GameThread の名前がトラックごとに正しく付くこと。撮影・計測の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 保持の秒数は登録・回収のときの今の時刻から数えるので、終了時の書き出しの範囲（最後の区間の終わりから数える）より少し広く残す側に倒れる。
+- U8 秒数の書き出し範囲の終わりを鍵の中の今の時刻 1 回にそろえ、使い回し・上限での解放と同じ式の窓で切る: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-01、run 20261201-220216 の反復 2。評価の差し戻しの直し）
+- Done: 秒数で書き出す範囲の終わりを、`FrameTimeline::Snapshot` がリングの登録・回収を守る鍵（`m_Mutex`）の中で 1 回だけ取った `NowTicks()` にした（区間が 1 件も無いときも同じ値）。秒数は保持の秒数（`m_RetentionSeconds`）で切り、窓の始まりはリングの使い回し・回収の列の上限での解放と同じ関数（`ComputeRetentionWindowBeginTicks`）で求め、CPU の区間・フレームの境目・GPU の送信の印に同じ上下限を当てる。フレーム数の範囲は 1〜240 に切る。登録のときに期限切れとして使い回したリングの区間が、その後の書き出しの範囲に入ることはなくなった（保持の秒数を後から広げない限り）。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。1 回目は変えていない `VulkanSwapChain.cpp` のコンパイラのヒープ不足 C1060 で落ち、コンパイルの並列を 1 に絞った再試行で通った。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（powershell の 1 行）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。CPU の区間・Frame n の印・GPU のフレームが同じ 10 秒の範囲で切れていること、metadata の `dropped_events_total` と区間の欠けが合うこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（直さずに残す）: `--perf-trace=foo.json:abc` のように最後の `:` の後ろが数でない値は全体をパスとして扱い、Windows では NTFS の代替データストリームへ書かれて目に見えるファイルができない。
+- Notes: 既知の限界: `ResolveSubmitTicks` は RT.Submit を OS のスレッドの番号で引くので、RenderThread を作り直すと前の RenderThread の送信と混ざりうる（今の起動の流れでは起きない）。
+- Notes: 既知の限界: `Scripts/ConvertTraceToChrome.py` は BOM がシバンの行より前にあり、Unix で直に実行するとシバンが効かない。Release の構成はビルドしていない。
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-030222 の反復 1。統合ブランチの取り込みの仕上げ）
+- Done: 統合ブランチ `feature/scene-launcher`（f62c3f621 まで）の取り込みを仕上げ、項目を完了にした。取り込みで `PROGRESS.md` が統合側に寄り、この項目の記録（上の 5 節）が落ちていたので戻した。`Stats.h`・`Stats.cpp` の衝突は、統合側のトレースの CSV を UTF-8 のパスで `std::FILE*` に開く形（18ba0f67e）と、この項目の `StatsManager` の `FrameTimeline` のメンバ・`ScopedStat` からタイムラインへの書き込みの両方を残す形で解いてある。Release（`#else`）の枝のマクロは統合側と同じ。
+- 確かめ: 取り込み後の `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。エラー 0。`Stats.cpp`・`AppLauncher.cpp`・`RenderThread.cpp`・`EngineStatsImGuiView.cpp` を再コンパイル。その後ソースの変更なし）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・新しい 4 ファイルと `Stats`・`perf-trace` の配線の確かめが終了コード 0。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。GameThread・RenderThread・JobSystem Worker n のトラックに区間が並ぶ。`--trace` を足すと GPU のトラックも出る。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- U9 捨てた数を書き出す範囲の中の区間だけにし、次のフレームの区間を範囲から外す: 着地(直し 1 回)
+- U10 複数のインスタンスでもスレッドの終了ですべてのリングを回収する: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-030222 の反復 2〜3。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 書き出しの捨てた数を、書き出す範囲（直近 240 フレーム、または秒数の範囲）の中の区間だけで数える。書き手がリングごとにフレーム番号と終わりの時刻（4 ms の刻み）の目印の表を付け、写した後に決まる「ここより前は捨てた」境と、範囲の最初の区間の番号との差を捨てた数にする。上限で解放するリングは目印の表だけを残し、範囲の中の数を後から引けるようにした。(2) 直近のフレームの切り出しは CPU の区間も `[firstFrame, currentFrame]` で選び、切り出しの間に書かれた次のフレームの区間を外す。(3) スレッドごとの記録と、生きているインスタンスの登録簿を伸びる列にした（固定の 4 枠の追い出しと 64 の上限をやめた）。スレッドの終了で、そのスレッドが登録したすべてのインスタンスのリングを回収する。自分の記録に無いのに同じ OS のスレッドの番号の生きたリングがあれば、前の持ち主のリングとして回収の列へ移してから新しいリングを当てる（番号の再利用で前のスレッドのリングと名前を引き継がない）。鍵の順序は登録簿の鍵 → `m_Mutex` だけにした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0 になる。ImGui の統計の窓のボタンで書いた直近 240 フレームの JSON では、CPU の区間の `args.frame` が `last_frame` を超えない。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 写しの間の上書きなどで「ここより前は捨てた」境を決められないリングは、そのリングの欠落を全部数える（このときだけ範囲の外の欠落も入りうる）。
+- U12 レビュー済みの U11 のパッチを当て、Debug の Game のビルドとタスクの verify を通す: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-080234 の反復 1。判断役の判断による直し）
+- Done: `FrameTimeline` の秒数の範囲・切り出しの順・上限での解放の累計を直した。(1) 秒数の範囲の始まりを、書き出しの時刻から秒数を引いた実際の QPC にした（4 ms の刻みへ切り上げない）。CPU の区間・フレームの境目・GPU の送信の印はこの時刻で選び、目印の表は始まりを含む刻みから引く。リングの使い回し・回収の列の上限での解放・解放したリングの目印の刈り取りは、始まりを含む刻みより前だけを窓の外とみなす。始まりが書き出しの時刻を追い越して全部を飛ばす分岐は消した。(2) `Snapshot` はリングの登録・回収を守る鍵の中で、まず時刻とフレーム番号を取り、その後に各リングの `Head` を読む。(3) 回収の列の上限で、窓の中の区間を持つリングの記憶を手放すとき、溢れていた区間に加えてまだ残っていた区間も、捨てた区間の累計（統計の窓の「捨てた区間の総数」）へ 1 回だけ足す。ヘッダーの説明を今の動きに合わせ、競合で許す誤差 3 種を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` からの警告・エラー 0。リンクの LNK4099 は前からの shaderc の PDB の欠け）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`・ファイルと配線の確かめ（PowerShell）が終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、2 つのファイルは UTF-8 BOM・CRLF のまま。
+- 人が見るときの見どころ: Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。区間・Frame n の印・GPU のフレームが、書き出しの 10 秒前から欠けずに始まること（先頭の数 ms が抜けないこと）。短いスレッドを多く作って終えるシーンの後では、統計の窓の「捨てた区間の総数」が JSON の `dropped_events_released_threads` を下回らないこと。撮影・計測・起動の確かめは回さない決まり。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（読み手と書き手が重なったときだけ許す誤差。done-when (1) の (a)〜(c)）: (a) 読み取りの間に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側）。(b) 書き出しの時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、それより前に終わっていても入れず、捨てた数にも数えない。(c) 秒数の範囲の始まりを含む 4 ms の刻みの中で捨てた区間は、範囲の外でも数えることがある（多く数える側）。
+- Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。`Scripts/ConvertTraceToChrome.py --help` に argparse の既定の英語の見出しが残る。
+- Notes: このタスクのブランチの `TASKS.md` の自分の項目が、判断役が書き換えた done-when（統合ブランチの版）になっていなかったので、統合ブランチの版にそろえた（差は status の行だけ）。
+- U13 秒数の範囲の境の刻みで捨てた数を終了時刻で絞り、上限解放の累計と秒数の範囲の始まりを直す: 着地(直し 0 回)
+- U14 変換の台本の --help の見出しと説明を日本語にする: 着地(直し 0 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-02、run 20261202-080234 の反復 2。評価の差し戻しの直し）
+- Done: 評価の差し戻し 3 件を直した。(1) 秒数の範囲の捨てた数を、範囲の両端の 4 ms の刻みで終了時刻により絞る。リングごとに「最後に上書きで捨てた区間の終了時刻」を、時刻の目印ごとに「その刻みの最初の区間の終了時刻」を持たせた（書き手の手間は上書きのときの読み 1 回と書き 1 回）。捨てた区間がすべて範囲の始まりより前なら 0 件、始まりの刻みの最初の区間が始まりより前なら、その区間を数えない。時刻より後に終わった区間まで捨てた競合では、終わりの刻みで終了時刻を確かめられる区間だけを数える。上限で解放したリングも同じ数え方にした（解放の時に最後の区間の終了時刻を残す）。(2) 回収の列の上限での解放は、窓の外のリングでも残っていた区間を統計の窓の捨てた区間の総数へ足す。(3) 秒数の切り出しの `RangeBeginTicks` を常に窓の始まりにした。あわせて `Scripts/ConvertTraceToChrome.py --help` の見出しと説明を日本語にした。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（Game.exe まで。`FrameTimeline.cpp` を再コンパイルし、警告・エラー 0。リンクの LNK4099 は前からの shaderc の PDB の欠け）。着地後の版で `python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`（日本語の見出し）が終了コード 0、ファイルと配線の確かめも終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりで、アプリは起動していない。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。溢れの無い短い起動では metadata の `dropped_events_total` が 0。統計の窓（ImGui）の「捨てた区間の総数」と書き出しのボタンも見る。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（捨てた数の誤差。ヘッダーの `FrameTimeline` の説明と同じ）: 読み書きが重ならなければ、次の (c) を除き範囲内の欠落と一致する。(a) 読み取り中に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側。捨てた区間がすべて始まりより前と分かるときは 0 件）。(b) 時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、入れず数えない。時刻を取った後にリングが一周するほど書かれたときは、時刻を含む 4 ms の刻みで捨てた区間のうち 2 件目以降を数えない（少なく数える側。競合のときだけ）。(c) 秒数の範囲の始まりを含む 4 ms の刻みで、始まりより前に終わって捨てた区間が 2 件以上あり、始まり以降に終わって捨てた区間もあるときだけ、範囲の外の区間も数える（多く数える側）。(c) は読み書きが重ならなくても起こる。任意の始まりで正確に数えるには捨てた区間すべての終了時刻を持つ必要があり、確保をスレッドの登録の時だけに限る固定の記憶ではできないため。
+- Notes: 既知の限界（直さずに残す）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。スレッドの記録が破棄された後に、同じスレッドの後の thread_local や静的オブジェクトの破棄の中から区間を書くと、そのリングは回収されずに残る（プロセスの終了間際だけ）。台本の引数の誤りの文（argparse の `error:` の行）は英語のまま。
+- U15 ヘッダーの捨てた数の誤差の説明を done-when の (a)〜(d) にそろえる: 着地(直し 1 回)
+## G19-GR109-TIMELINE-TRACE（2026-12-15、run 20261215-080801 の反復 1。判断役の判断による仕上げ）
+- Done: 判断役の判断（2026-12-12）に従い、捨てた数の式とリングの記憶は変えず、`FrameTimeline.h` の誤差の説明を done-when (1) の (a)〜(d) にそろえた。前の (b) の補足（時刻を取った後にリングが一周したとき）を (d) として分け、(c) は読み書きの重なりに関わらず起こることと、多く数えるのはその刻みで捨てた区間の数までであることを書いた。`RenderThread.cpp`（スレッドの名前付け）と `RenderingCoordinator.cpp`（GPU の送信の印）に前の反復で入った数行が `#if NORVES_ENABLE_STATS` の中にあることを確かめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（814 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`Stats.cpp` を再コンパイルし、最後の段で `Game.exe` をリンク。警告 0）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help` が終了コード 0。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身（4 つのファイルの有無・`FrameTimeline` と `perf-trace` の配線）を bash で確かめて終了コード 0。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、`FrameTimeline.h` は UTF-8 BOM・全行 CRLF のまま。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: 前の節のとおり。Debug か RelWithDebInfo の Game を `--perf-trace=PerfTrace/run.json:10` で起動し、10 秒より長く動かしてから終えて JSON を Perfetto で開く。区間・Frame n の印・GPU のフレームが書き出しの 10 秒前から欠けずに並ぶこと、溢れの無い短い起動で metadata の `dropped_events_total` が 0 であること、統計の窓（ImGui）の書き出しのボタン。
+- Next: GPU の計測の常時化・履歴・ヒッチは G19-GR109-GPU-HISTORY、予算と統計の窓の表は G19-GR109-BUDGET-VIEW。
+- Notes: 既知の限界（捨てた数の誤差。done-when (1) の (a)〜(d)。ヘッダーの `FrameTimeline` の説明と同じ。これより正確に数えるためにリングごとの目印の表は増やさない）: 読み書きが重ならなければ、(c) を除き範囲内の欠落と一致する。(a)・(b)・(d) は読み書きが重なったときだけ起こる。(a) 読み取り中に目印の表が書き換わり範囲の境を決められないリングは、範囲の外で捨てた区間も数える（多く数える側）。(b) 書き出しの時刻とフレーム番号を取った後に公開され、読んだ `Head` に入らなかった区間は、それより前に終わっていても入れず、捨てた数にも数えない。(c) 秒数の範囲の始まりを含む 4 ms の刻みで捨てた区間は、範囲の外でも数えることがある（多く数える側。多いのはその刻みで捨てた区間の数まで）。読み書きが重ならないときは、その刻みで始まりより前に終わって捨てた区間が 2 件以上あり、始まり以降に終わって捨てた区間もあるときだけ起こる。読み書きが重なり、読み終わるまでに書き手がさらに上書きを進め、読んだ終了時刻が実際に最後に捨てた区間の終了時刻より後になったときは、始まり以降に捨てた区間が無くても起こる。任意の始まりで正確に数えるには捨てた区間すべての終了時刻が要り、確保をスレッドの登録の時だけに限る固定の記憶ではできない。(d) 時刻とフレーム番号を取った後の書き込みでリングが一周し、その時刻を含む 4 ms の刻みの区間まで上書きされたときは、その刻みで捨てた区間のうち 2 件目以降を数えないことがある（少なく数える側）。
+- Notes: 既知の限界（直さずに残す。前の節と同じ）: 上限で解放したリングは時刻の目印の表（約 256 KB）を窓から出るまで持ち続ける。`--perf-timeline=off` でも GameThread の名前付けでそのリング（約 1.7 MB）を確保する。終了間際の thread_local の破棄の順番によっては、リングが回収されずに残る。
+- Notes: この PC のルートのボリュームは空きが 400 MB 前後しか無かった（233G 中 222G 使用）。ビルドは ccache に書き足さない設定（`CCACHE_READONLY=1`）で回し、終了コード 0 で終わった。何を消すかは人が決める。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-15、run 20261215-130021 の反復 1。評価が始まらず作業中に戻された完了の再開）
+- Done: 前の反復（run 20261215-080801）の完了の後、評価の前にランナーが利用枠の上限（429）で止まり、`status:` が作業中に戻された。実装は足さず、仕上げの確かめを回し直して完了に戻した。コードは前の完了（4f22c379a）から変わっていない（`git diff --stat 4f22c379a HEAD` は `TASKS.md` の 1 行だけ）。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD fe7613158、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（814 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`Stats.cpp` を再コンパイルし、`Game/Debug/Game.exe` をリンク。出力に error は無い）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0（日本語の見出しの使い方を表示）。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身を bash で見て、4 つのファイルがあり、`Stats.h`・`Stats.cpp` に `FrameTimeline`、`AppLauncher.cpp` に `perf-trace` がある。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ・既知の限界: 前の節のとおり。
+- Notes: この PC のルートのボリュームの空きは 390 MB（233G 中 222G 使用）。ビルドは ccache に書き足さない設定（`CCACHE_READONLY=1`）で回した。何を消すかは人が決める。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-021158 の反復 1。評価が終わらず作業中に戻された完了の再開）
+- Done: 前の反復（run 20261215-130021）の完了の後、評価が終わる前にランナーが止まり（終了コード 1）、`status:` が作業中に戻された。実装は足さず、仕上げの確かめを回し直して完了に戻した。コードは前の完了（6a01606a2）から変わっていない（`git diff --stat 6a01606a2 HEAD` は `TASKS.md` の `status:` の 1 行だけ）。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD fc80776fa、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（898 段。`Stats.cpp`・`ChromeTraceWriter.cpp`・`FrameTimeline.cpp` をコンパイルし、897 段目で `Game/Debug/Game.exe` をリンク。出力に error・FAILED は 0 件で、変えたファイルからの警告も 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0（日本語の見出しの使い方を表示）。ファイルと配線の確かめ（PowerShell の行）はこの PC（Ubuntu）では回せず未確認。同じ中身を bash で見て、4 つのファイルがあり、`Stats.h`・`Stats.cpp` に `FrameTimeline`、`AppLauncher.cpp` に `perf-trace` がある。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ・既知の限界: 2026-12-15 の節（run 20261215-080801）のとおり。
+- Notes: 統合ブランチ `feature/scene-launcher` は、分岐点（733fb014b）の後に、このタスクが変えたファイルのうち 8 つを変えている。`git merge-tree` で数えると、`Game/Debug/EngineStatsImGuiView.cpp`（3 か所）・`Game/Debug/EngineStatsImGuiView.h`（1）・`Library/Core/CMakeLists.txt`（2）・`Library/Core/Private/Boot/AppLauncher.cpp`（1）・`PROGRESS.md`（1）が両方で書き換わっていて、取り込むときに衝突する（相手は統計の窓のシェーダーの再読み込みの欄・起動前チェックの追加など）。
+- U16 上書きを始める Seq を release・読み直しを acquire にし、上書きを見つけた読み手も最後に捨てた区間の終了時刻で数える: 着地(直し 0 回)
+- U17 Perfetto に出るプロセスの名前と metadata の source を日本語にする: 着地(直し 0 回)
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-065741 の反復 1。判断役の判断による直し）
+- Done: 書き手が上書きを始めるときの `Seq`（項目の番号）の書き込みを release に、読み手の `Seq` の読み直しを acquire にした。上書きで区間を読み飛ばした読み手も最後に捨てた区間の終了時刻（`DroppedEndTicks`）を読めるので、`CopyRingEvents` は終わりの境をいつもその時刻で決める（`bDroppedEndKnown` を真にする）。`CountDroppedInSecondsRange` の式と目印の表は変えていない。Perfetto に出るプロセスの名前（台本）を「NorvesLib（--trace の CSV から変換）」、metadata の `source` を台本では「--trace の CSV」、`ChromeTraceWriter.cpp` では「NorvesLib のフレームのタイムライン」にした。
+- 評価者の例を式に当てた結果: 同じ 4 ms の刻みに 16,386 件（番号 0〜16385）を書き、2 件（番号 0・1）が上書きされた後に書き出しの時刻を取る。読み手が `Head = 16386` を読んだ後、書き手が 3 件目（番号 2）を上書きして `Seq` を変えた直後、`Head` を進める前に止まる。読み手は番号 2 で `Seq` の食い違いを見つけて飛ばし、番号 3〜16385 の 16,383 件を写す。読み直した `Head` は 16386 のままなので `retainedBegin = 2`、`cutoff = 3`。直す前は `bDroppedEndKnown = (3 <= 2)` が偽で、終わりの刻みでは最初の 1 件だけを数え、捨てた数は 1 だった。直した後は、番号 2 の `Seq` を acquire で読むので、書き手がその前に書いた `DroppedEndTicks`（番号 2 の終了時刻で、書き出しの時刻以前）が見える。`bDroppedEndKnown` は真で `DroppedEndTicks <= snapshotTicks` なので上の端を絞らない。範囲の最初の番号は 0（窓の始まりは 10 秒前で、この刻みとは別）なので、捨てた数は 3 − 0 = 3 になり、欠けた 3 件と一致する。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（HEAD 67cc10db5、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（898 段。`ChromeTraceWriter.cpp`・`FrameTimeline.cpp` をコンパイルし、897 段目で `Game/Debug/Game.exe` をリンク。error・FAILED は 0 件、変えたファイルからの警告も 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py` と `python Scripts/ConvertTraceToChrome.py --help` が終了コード 0。変えた 4 つのファイルは BOM 付き・CRLF のままで、`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験は作らない・回さない決まりで、アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- Next: 人が見るときは、`--perf-trace=<path>` か統計の窓のボタンで書き出した JSON を Perfetto で開き、プロセスの名前と metadata の `source` が日本語で出ることを見る。
+- Notes: 既知の限界の (c) の文を直した（ヘッダーの `FrameTimeline` の説明と、上の 2026-12-15 の節）。「重なって最後に捨てた区間の終了時刻を確かめられないとき」はもう起こらない。多く数えるのは、重なって読み終わるまでに書き手がさらに上書きを進め、読んだ終了時刻が実際に最後に捨てた区間の終了時刻より後になったときに限られる。(a)・(b)・(d) は変わらない。
+
+## G19-GR109-TIMELINE-TRACE（2026-12-17、run 20261217-065741 の反復 2。統合ブランチの取り込み）
+- Done: 統合ブランチ `feature/scene-launcher`（24a65d74d まで）を取り込んだ。衝突は 4 ファイル。`Library/Core/CMakeLists.txt` はこの項目の `FrameTimeline`・`ChromeTraceWriter` と統合側の `TuningRegistry` を両方並べ、`AppLauncher.cpp` は `Debug/ChromeTraceWriter.h` と `Diagnostics/BuildInfo.h` の include を両方残した。`EngineStatsImGuiView.h`・`.cpp` は、統合側のシェーダーの再読み込みの欄（`NORVES_BUILD_DEVELOPMENT`）とデバッグ表示の欄（`NORVES_ENABLE_STATS`）を残し、同じ `NORVES_ENABLE_STATS` の中にこの項目のタイムラインの欄と書き出しを並べた（表示の順はシェーダー・タイムライン・デバッグ表示）。取り込みで `PROGRESS.md` が統合側に寄り、この項目の記録（上の節）が落ちたので末尾へ戻した。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-TIMELINE-TRACE.verify/`（取り込みのコミット 02fc0eed8、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（935 段。`FrameTimeline.cpp`・`ChromeTraceWriter.cpp`・`AppLauncher.cpp`・`EngineStatsImGuiView.cpp` をコンパイルし、932 段目で `Game/Debug/Game.exe` をリンク。出力に error は 0 件）。`python -m py_compile Scripts/ConvertTraceToChrome.py`・`python Scripts/ConvertTraceToChrome.py --help`（日本語の見出し）が終了コード 0。解いた 4 ファイルは `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。
+- 人が見るときの見どころ: 統計の窓（ImGui）で「シェーダー」「タイムライン」「デバッグ表示」の 3 つの欄がそろって出ること。ほかは 2026-12-15 の節のとおり。撮影・計測・起動の確かめは回さない決まり。
+
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:120` を指定すると、書き出し範囲の上限は60秒ですが、成功ログには「直近 120.000 秒」と出ます（`FrameTimeline.cpp:773,1013–1016`、`AppLauncher.cpp:170–171`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、タイムラインは無効のままですが、警告には「有効のままにします」と出ます（`AppLauncher.cpp:126–137,417`）。
+- G19-GR109-TIMELINE-TRACE 要起票: 統計画面で同じ秒に2回書き出すと、ファイル名が重なり、2回目の JSON が1回目を上書きします（`EngineStatsImGuiView.cpp:326–332`、`ChromeTraceWriter.cpp:534`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-trace=run.json:90` で書き出すと、対象は最大60秒ですが、成功ログには「直近 90.000 秒」と出ます（`AppLauncher.cpp:174–175`、`FrameTimeline.cpp:768–774,1013–1016`）。
+- G19-GR109-TIMELINE-TRACE 要起票: `--perf-timeline=off --perf-timeline=invalid` の順に指定すると、警告には「有効のまま」と出ますが、実際には無効のままです（`AppLauncher.cpp:130–141,548`）。
+
+- U1 スワップチェーンに VSync の切り替え口を足し、present mode の選び方を Vulkan に依らない純関数へ出す: 着地(直し 0 回)
+- U2 表示設定の VSync と倍率を RenderWorld へ渡し、起動時の VSync の直書きをやめる: 着地(直し 0 回)
+- U3 Screen と RenderingCoordinator に、大きさ・VSync・倍率の変更を 1 回の作り直しで反映する口を作る: 着地(直し 0 回)
+- U4 RenderWorld の VSync と倍率を保留にし、BeginFrame の静止点でまとめて反映する: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 1(run-id: 20261217-070721)
+- Done: VSync と内部解像度の倍率を実行中に替えられるようにした。(1) `ISwapChain::SetVSync(bool)`(既定は何もしない)を足した。`VulkanSwapChain::SetVSync` は値が変わったときだけ、Resize と同じ手順で作り直して presentation の dirty を立てる。最小化中は値だけを持ち、次の Resize で使う。present mode の選び方は `RHI/PresentModeSelection.h` の純関数 `Detail::SelectPresentMode` に出した(on は FIFO、off は Mailbox → Immediate → FIFO)。(2) `RenderWorld::SetVSync`・`SetRenderScale` は GameThread で値を atomic に保留する。最後に頼んだ値と同じなら何もしない。`BeginFrame` は保留中の大きさ・VSync・倍率のうち反映済みの値と違うものだけを 1 つの要求にまとめる。残れば `WaitForRender` を 1 回してから `RenderingCoordinator::ApplyDisplayChanges` を 1 回呼ぶ(GPU の待ち・パケットの破棄・Screen への反映・表示の資源の作り直し・View の Resize を 1 回)。`RenderingCoordinator::Resize`・`SetRenderScale`・`SetVSync` もこの口を通る。`Screen::SetVSync` はスワップチェーンへ渡す。`Screen::Resize` は、スワップチェーンが既に要求の大きさなら作り直さない(大きさと VSync が同じフレームに来ても作り直しは 1 回)。(3) 起動時の `renderSettings.bVSync = true` の直書きをやめ、起動設定の表示設定(保存した設定を重ねて補正した値)の `bVSync` と `RenderScale` を使う(Game の既定は VSync on・倍率 1.0 のまま)。`Engine::ApplyDisplaySettings` は補正後の VSync と倍率を RenderWorld へ渡す。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない(PresentModeSelectionTest・DisplayChangeQueueTest・RenderingSwapChainRuntimeChangeVulkanTest・Docs/Testing.md は作らない決まりで省いた)。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、`Engine::ApplyDisplaySettings` で VSync を off にすると次のフレームから present mode が Mailbox か Immediate になり(フレーム時間が表示の周期に縛られなくなる)、on に戻すと FIFO に戻る。RenderScale を 0.5〜1.0 で替えると次のフレームから内部解像度が変わる。同じ値を当て直しても画面は止まらない。Rendering3DTest の `--render-scale` と荒野の `--wasteland-render-scale` は、シーンに入った次のフレームから効く。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: `Engine::ApplyDisplaySettings` は呼ばれるたびに設定の倍率を RenderWorld へ渡すので、シーンが自分で倍率を替えた後に表示の設定を当て直すと設定の倍率に戻る(今の Game は ApplyDisplaySettings を呼んでいない)。`DisplaySettings.h` の `bVSync`・`RenderScale` の「現在は値の保持のみ」のコメントは paths の外なので直していない。VSync だけを替えたとき、スワップチェーンは窓の今の大きさで作り直され、Coordinator の大きさとの違いは次のフレームの present の確かめで拾う。
+- U5 表示設定の適用で窓を動かした後のクライアントの実寸を、同じフレームの RenderWorld へ渡す: 着地(直し 0 回)
+- U6 倍率の保留を最後の値で上書きし、同じ値かどうかは BeginFrame で反映済みの値とだけ比べる: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE 反復 2(run-id: 20261217-070721)
+- Done: 評価の指摘 2 件を直した。(1) `Engine::ApplyDisplaySettings` は、窓の操作の後に `GetClientSize` でクライアントの実寸を取り、同じフレームの `RenderWorld::Resize` に渡す。窓の大きさ・VSync・倍率を一緒に替えても、同じフレームの `BeginFrame` で 1 つの要求にまとまり、作り直しは 1 回で、最初のフレームから新しい大きさに倍率を掛けた内部解像度になる(1280×720 から 640×360・倍率 0.5 なら 320×180)。(2) 初期化後の `RenderWorld::SetRenderScale` は、最後に頼んだ値との比較をやめ、保留を毎回最後の値で上書きする。同じ値かどうかは `BeginFrame` で反映済みの値との差(0.0001 未満)だけで決めるので、反映済みの値に戻す最後の要求が捨てられず、同じ値なら描画の完了を待たない。
+- 証拠: `.harness/runs/20261217-070721/verify-G19-GR118-VSYNC-SCALE-iter2.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`)。試験は作っていない・回していない。Game は起動していない(撮影・計測の確かめは回さない決まり)。
+- 人が見るときの見どころ: どのシーンでも、ウィンドウ表示で `Engine::ApplyDisplaySettings` に窓の大きさ・VSync・RenderScale を一度に替えた設定を渡すと、次のフレームから新しい大きさで描かれ、ぼやけ方(内部解像度)が最初のフレームから最後まで変わらない。RenderScale を元の値のごく近くへ二度続けて替えても、画面は一瞬も止まらない。
+- Next: ランナーの評価者の反証(RHI/Vulkan・RenderThread・Public API)。実機での切り替えの確かめは G19-GR118-RUNTIME-CHECK。
+- Notes: 窓の操作に失敗したときも、その時点の実寸を描画へ渡す(次のフレームのメッセージ処理でも同じ値を拾うので、二重には反映しない)。
+
+- G19-GR118-VSYNC-SCALE 要起票: 主窓を最小化し、`OnUpdate` で VSync を切り替えると、復帰前の `BeginFrame` でスワップチェーンの再作成が始まります。`WindowsWindow.cpp:243–253` が最小化前の寸法を保持するため、`VulkanSwapChain.cpp:241–246` の寸法判定では最小化を検出できません。
+
+- U1 perf-trace の秒数の切り詰めをログと警告に出し、perf-timeline の不明値の警告に実際の状態を出す: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P1 Done: `--perf-trace` の成功ログの秒数を 60 秒の上限で切り詰めた値にし、60 秒を超える指定には起動時に切り詰めの警告を 1 回出す。`--perf-timeline` の値が分からないときの警告に、その時点の有効・無効を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P1 Notes: ログの文面はアプリを起動して見ていない(起動の確かめは回さない決まり)。人が見るなら `--perf-trace=run.json:90` と `--perf-timeline=off --perf-timeline=invalid` で起動し、ログの Trace の行を見る。
+
+- U1 書き出し先の名前が既にあれば -2・-3 の番号を付けて別の名前にする: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done: 統計の画面の Chrome trace の書き出しで、`PerfTrace/NorvesLib-<秒までの時刻>.perf.json` が既にあれば `-2`・`-3` … と番号を付けた名前にする。画面とログには実際に書いた名前を出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: アプリを起動しての確かめは回さない決まり。人が見るなら統計の画面の「Chrome trace に書き出す」を同じ秒に 2 回押し、PerfTrace に 2 つ目が `-2` 付きで残ることと表示の名前を見る。
+- U2 空きの名前が見つからないときや存在の確認に失敗したときは書き出さない: 着地(直し 0 回)
+- G19-GR109-TIMELINE-TRACE-P2 Done(差し戻しの直し): 候補の番号なしと `-2`〜`-1000` を最後まで存在を確かめ、空きの名前が無いときやファイルの有無を確かめられないときは書き出さず、理由を画面と警告ログに出す。Game の Debug ビルドは終了コード 0。
+- G19-GR109-TIMELINE-TRACE-P2 Next: なし。
+- G19-GR109-TIMELINE-TRACE-P2 Notes: 空きが無い場合の確かめはアプリの起動が要るため回していない。
+
+- U2 前の実行枠で確かめた U1 の差分を当て直す: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done: `UpdateAnimation` が通し番号を進めた直後に `AnimationEventQueue::MarkUpdateWithoutTime` を呼び、配送中でなければ前の更新の dt を 0 にする。失敗した更新の後の中断の End は、前の更新の dt を持ち越さない。成功した更新の後の値(dt と同じ回の出来事の位置の大きい方)と配送中の断りは今のまま。Game の Debug ビルドは終了コード 0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 前の更新の出来事が未配送で残っているときは、End が Begin より先に届かないよう、その位置を End の位置の候補に残す(このときだけ 0 にならない)。実行時の値の確かめはアプリの起動が要るため回していない。
+- U3 時間を進めずに終わった更新で、出来事の回(Batch)も進める: 着地(直し 0 回)
+- G14-GR66-TRACKS-P3 Done(反復 2): 評価の差し戻しを直した。`MarkUpdateWithoutTime` が配送中でなければ出来事の回(`m_Batch`)も進めるので、前の成功した更新の出来事が未配送で残っていても、失敗した更新の後の中断の End の位置は 0 になる。配る順は回の順なので、前の回の Begin が先に届き、End は後に届く。Debug の Game のビルドは exit=0。
+- G14-GR66-TRACKS-P3 Next: なし。
+- G14-GR66-TRACKS-P3 Notes: 成功した更新では回の番号が 1 つ飛ぶ。`Batch` の利用側(`FootIKModifier.cpp`)は大小と一致だけを見るので影響しない。試験と Game の起動による確かめは回さない決まりで回していない。
+
+- G14-GR66-TRACKS-P3 要起票: `SetGraph` 直後の最初の `UpdateAnimation` が成功してイベントが発生すると、`AnimationEvents.cpp:114,133` で `m_Batch` が2回進み、最初のイベントの `Batch` は2になります。`Docs/Architecture/AudioFlow.md:627` の「1 から数え直す」と食い違います。既存の利用側は番号の大小と一致だけを比較するため、今回の合否には影響しません。
+
+- U1 RHI の提示の型を HDR へ広げ、面と形式の組の判定と符号化の定数の作り方を 1 つにして呼び手を直す: 着地(直し 0 回)
+- U2 VK_EXT_swapchain_colorspace と VK_EXT_hdr_metadata を在るときだけ有効にし、使えるかをスワップチェーンへ渡す: 着地(直し 0 回)
+- U6 U3 と同じ差分（PQ・scRGB の式と blit の HDR の経路）を当て直す: 着地(直し 0 回)
+- U7 U4 と同じ差分（HdrMode と提示面を選ぶ純関数）を当て直す: 着地(直し 0 回)
+- U5 VulkanSwapChain の形式の選択を純関数へ移し、提示面の記述と HDR10 のメタデータを返す・設定する: 着地(直し 0 回)
+### G19-GR125-HDR-PRESENT 反復 1(run-id: 20261217-115219)
+- Done: スワップチェーンで scRGB と HDR10 を選べるようにし、最後の blit でそれぞれの形に符号化する(既定は今の SDR のまま)。(1) `RHITypes.h` に `PresentationColorSpace::Rec2020D65`、`PresentationTransfer::Linear`・`PQ`、`PresentationSurfaceDesc` の `bHdr`・`ReferenceWhiteNits`、`PresentationEncodePath::ScRgbLinear`・`Hdr10Pq` を足した。`GetPresentationEncodePath` を(面, 形式)の引数にし、対応する組かの判定 `IsSupportedPresentationSurface` と定数を作る `MakePresentationEncodeParams` を置いて、`RenderingCoordinator.cpp` の Rec709 ＋ sRGB 以外を拒む検査と `PresentationPass.cpp` をこれに置き換えた。`PresentationEncodeParams` は 32 バイト(経路・ペーパーホワイト 203 nit・ピーク 1000 nit・予約)で static_assert で固定した。(2) `SwapChainDesc::hdrMode`(既定 Off)と、`RHI/PresentationSurfaceSelection.h` の `HdrMode`・`Detail::ChoosePresentationSurface` を足した。Off は SDR、Auto は scRGB → HDR10 → SDR の順、ScRGB・HDR10 は無ければ SDR へ落ち、SDR の候補も無いときだけ「選べない」を返して呼び手が今どおり失敗する。`VulkanSwapChain::ChooseSurfaceFormat` はこの関数で選び、`GetPresentationSurfaceDesc` は色空間と形式から返す。`FromVkFormat` は形式の表の逆引きに替え、R16G16B16A16_FLOAT と R10G10B10A2_UNORM も引ける。`VK_EXT_swapchain_colorspace` と `VK_EXT_hdr_metadata` は在るときだけ有効にし、HDR の色空間は拡張が有効なときだけ候補にする。HDR10 のときは作り直しのたびに `vkSetHdrMetadataEXT`(Rec.2020 の原色・D65・最大輝度と MaxCLL は 1000 nit)を呼ぶ。(3) `Assets/Shaders/Common/ColorSpace.glsl` と `Library/Core/Public/Rendering/ColorSpaceMath.h`(どちらも新規)に同じ Rec.709 → Rec.2020 の行列・PQ の係数・式を置き、`blit.frag` に経路 2(scRGB: rgb × ペーパーホワイト / 80)と 3(HDR10: Rec.2020 へ変換、× ペーパーホワイト / 10000、負は 0、ピークで頭打ち、PQ)を足した。経路 0・1 の計算とディザは変えていない。
+- 証拠: `.harness/runs/20261217-115219/verify-G19-GR125-HDR-PRESENT.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`Linking CXX executable Game/Debug/Game.exe`、`error:` は 0 件。記録は同じ場所の `verify-G19-GR125-HDR-PRESENT.record.json`、head f7664070、clean)。ctest の 2 行は試験を回さない決まりで回していない。done-when の (4) の試験は作らない決まりで作っていない。
+- 人が見るときの見どころ: HdrMode の既定は Off なので、ランチャーと各シーン(Rendering3DTest の天球・地面・球・岩を含む)の見た目は変わらないはず。HDR の表示は、HdrMode を実行時に選ぶ口ができる G19-GR125-HDR-DISPLAY から見られる。
+- Next: ランナーの評価者の反証(RHI/Vulkan・提示の経路・Public API)。HdrMode を選ぶ口(設定・OS の HDR の検出・`--hdr`)と撮影の HDR 対応は G19-GR125-HDR-DISPLAY。
+- Notes: HDR のスワップチェーンを選ぶと、撮影の読み戻し(`FrameCaptureReadbackHelper`)は 10bit の形式に対応しておらず、サムネイルも 8bit の SDR の形式だけを前提にしている。どちらも G19-GR125-HDR-DISPLAY の範囲。ImGui は blit の前に RGBA16F の PresentationColor へ重ねるので、UI の白はペーパーホワイトに乗る。
+
+- Done: G14-GR66-TRACKS-P3-P1 AudioFlow.md の Batch の数え方を実装に合わせた(Reset で 0、UpdateAnimation の MarkUpdateWithoutTime と Update で各 1 進み、差し替え直後の最初の印は 2。値は大小と一致だけで比べる)。コードは変更なし。
+
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339 反復 2、統合ブランチの取り込み・完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`RenderingCoordinator.cpp` の衝突 2 か所を解いた。撮影情報の記録の前のコメントは統合ブランチ側の文を採った。提出の直前は、統合ブランチ側のタイムラインへの送信の記録(`WriteGPUSubmit`)を残し、その後の提出はこのタスクの `SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress)`(ウォームアップのフレームは画面に出さない提出)にした。統合ブランチ側のスワップチェーンの変更(HDR の提示面の選択・VSync の切り替え・提示モードの選択)は作成と形式の選択の部分で、画面に出さないフレーム(`BeginOffscreenFrame`/`EndOffscreenFrame`)とは重ならない。
+- Done(前回までの要点): `ProceduralMeshGpuStore::RegisterMesh` は成功ログを表への挿入より前に出し、挿入(`insert_or_assign`)の後は `return true` だけにした。成功ログで例外が出ても新しい行は表に入らず、既にある行が残る。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(取り込みのコミット 48ca6e5。`RenderingCoordinator.cpp`・`VulkanSwapChain.cpp`・`ProceduralMeshGpuStore.cpp` を再コンパイルし、`Core.lib` と `Game/Debug/Game.exe` のリンクまで。FAILED は 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。取り込みの差分の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験と Game の起動による確かめは回さない決まりで回していない。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)。
+- Notes: 取り込みで `PROGRESS.md` は統合ブランチ側を採ったため、このタスクの前回までの単位ごとの記録はこのブランチの履歴(057efc0 まで)にだけ残る。ウォームアップのフレームでも統合ブランチ側の `WriteGPUSubmit` は呼ばれる(ウォームアップのパケットのフレーム番号で記録される。統計を有効にした版だけ)。
+- U1 VulkanDevice のパイプラインキャッシュ(作成・検査つき読み込み・保存・破棄)と作成の数え、3 か所の作成へ渡す: 着地(直し 0 回)
+- U2 VulkanCommandList の使われていない PipelineStateCache 一式を消す: 着地(直し 0 回)
+- U3 RenderingCoordinator::RunWarmupFrames(n) — 小さな場面を画面に出さずに n フレーム描く: 着地(直し 0 回)
+- U4 起動の配線(パスの決定・--pipeline-cache=off・--no-warmup・ウォームアップの呼び出しと保存・5 分ごとの保存・終了時の数えのログ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-02、run 20261202-142552)
+- Done: `RHIDeviceDesc::PipelineCachePath`(文字列だけ)を `VulkanInitParams` へ渡し、`VulkanDevice` が論理デバイスの後に `VkPipelineCache` を作る。ディスクの初期データは自前の 56 バイトのヘッダ(マジック `NVPC`・版・vendorID・deviceID・pipelineCacheUUID・driverVersion・大きさ・FNV-1a 64)と、データの頭の `VkPipelineCacheHeaderVersionOne` の両方が今の GPU とドライバに一致したときだけ使い、不一致・破損は捨てて空で始める。
+- Done: graphics・compute・RT のパイプラインの作成の 3 か所へキャッシュを渡し、`vkCreate*Pipelines` の呼び出しを開発ビルドだけ種類別に数える(`IDevice::GetPipelineCreationCounts()`。Release は 0)。
+- Done: `IDevice::SavePipelineCache()`(既定は何もしない)。Vulkan は前回の保存より大きくなったときだけ `Platform::WriteFileAtomic` で書く。呼ぶのはウォームアップの終わり・`ApplicationProcessor::Tick` の 5 分ごと・`~VulkanDevice` の待機の直後(`m_device.destroy()` の前)。
+- Done: `VulkanCommandList` の使われていない `PipelineStateCache`・`GetOrCreate*Pipeline`・`Save/LoadPipelineCache` を消した。
+- Done: `RenderingCoordinator::RunWarmupFrames(n)`: 1 m の箱 1 個・影つきの方向光・影つきの点光源を一時的に入れ、主ビューを最終の解像度で TAA・RTGI(対応デバイス)・自動露出・DOF つきで n フレーム描く(合成を省いて裏のバッファは黒)。終わりに GPU を待って一時資源を外し、カメラ・時間・フレーム番号を戻し、次の本物のフレームで時間的な履歴を捨てる。ティアの切り替え(G19-GR107-QUALITY-TIERS)からも呼べる。
+- Done: 起動の配線: 置き場は `<ユーザーデータ>/PipelineCache/pipeline_cache.bin`(`PIPELINE_CACHE path="..."` をログへ)。`--pipeline-cache=off` で使わない(`PIPELINE_CACHE disabled reason=argument`)。`--no-warmup` でウォームアップを切る。ウォームアップは初期化の終わり(`SetRunning(true)` の前)で 4 フレーム(仮の値)。終了時に開発ビルドで `PIPELINE_CREATE_AFTER_WARMUP count=<N> graphics=<n> compute=<n> rt=<n>` を出す。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(エラー 0 件。`ApplicationProcessor.cpp`・`RenderingCoordinator.cpp` を再コンパイル、変えたファイルの警告 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE path=` と `PIPELINE_CACHE_LOAD`(2 回目は `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。起動直後に数フレーム黒い画面が出てからランチャーが出ること。`--no-warmup`・`--pipeline-cache=off` で起動が前と同じに動くこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: done-when (7) の `PipelineCacheVulkanTest` と verify の ctest は、試験を作らない・回さない決まりにより作っていない・回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ウォームアップの 4 フレームと保存の間隔 5 分は根拠のない仮の値(`ApplicationProcessor.cpp` の `kStartupWarmupFrameCount`・`kPipelineCacheSaveInterval`)。
+- Notes: このタスクは危険地帯(RHI/Vulkan・デバイスの寿命)。
+- U5 保存先が空(--pipeline-cache=off・ユーザーデータの場所なし)なら VkPipelineCache を作らない: 着地(直し 0 回)
+- U6 ウォームアップは n フレーム描き切ったときだけ成功にし、作成の数えの基準を最初の可視フレームの提示の後にする: 着地(直し 0 回)
+- U8 スワップチェーンに画面に出さないフレーム(BeginOffscreenFrame / EndOffscreenFrame)を足す: 着地(直し 0 回)
+- U7 ウォームアップのパケットを主ビューの差分・写しから切り離し、箱 1 個と 2 灯だけを描く: 着地(直し 0 回)
+- U9 ウォームアップの RenderFrame を画面に出さないフレームで回し、バックバッファ・提示用のフレームバッファ・黒クリアに触らない: 着地(直し 0 回)
+- Done(差し戻しへの対応): ウォームアップは提示しない。スワップチェーンに画面に出さないフレーム(`ISwapChain::BeginOffscreenFrame`/`EndOffscreenFrame`。画像を取らず提示せず、通し番号・フェンス・slot は通常のフレームと同じに進む)を足し、ウォームアップの `RenderFrame` はこれで回す。バックバッファ・提示用のフレームバッファ・黒クリアには触らない(上の「裏のバッファは黒」「起動直後に数フレーム黒い画面」はもう当たらない)。
+- Done(差し戻しへの対応): ウォームアップのパケットは主ビューの差分・写しから切り離し、箱 1 個と影つきの 2 灯だけを全量で運ぶ(表示中のシーンの物体・光源は入れない)。要求した n フレームを全部描けたときだけ成功を返す。`--pipeline-cache=off`(保存先が空)では `VkPipelineCache` を作らずキャッシュなしでパイプラインを作る。作成の数えの基準は最初の可視フレームの提示の後に取る。
+- 確かめ(差し戻しへの対応): `cmake --build build --config Debug --target Game -- /m:1` は EXIT=0(`RenderingCoordinator.cpp` を再コンパイルし `Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。verify の ctest の行は選ぶ試験がすべて外れるので回していない。
+- 人が見るときの見どころ(改め): 起動のロード中に黒い画面が挟まらず、そのままランチャーが出ること。ログの `PIPELINE_CACHE_LOAD`(2 回目の起動で `result=accepted`)と、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: 画面に出さないフレームの口のため `ISwapChain.h`・`VulkanSwapChain.*` を paths に足した(判断役の決定)。
+- 確かめ(再検証の失敗への対応): 反復 5 の再検証の失敗はコードの誤りではなく、同じ機械で並列ワーカーの Game のビルドが 5 本同時に走り、物理メモリが尽きて出た C1060(ヒープの領域を使い果たしました)と、それに続く C2471(Core.pdb を更新できません)だった。U9 の着地の後に変わったのは `PROGRESS.md`・`TASKS.md` だけ。`cmake --build build --config Debug --target Game -- -m:1 -p:CL_MPCount=2` で実行枠のビルドを最新にし、EXIT=0(`Core.lib`・`Game.exe` まで生成、コンパイル・リンクのエラー 0)。
+- U10 フレームの終わりの結果に「提示できたか」を足し、最初の可視フレームの数えの基準を提示できたフレームでだけ取る: 着地(直し 0 回)
+- U12 起動のときにパイプラインキャッシュの保存先の書きかけの一時ファイルを片付ける: 着地(直し 0 回)
+- U11 ウォームアップの記録・提出の失敗を後始末の後に投げ直して起動を致命エラーで止め、箱には空きのハンドルを使い、英語のエラー文を日本語にする: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 1、反復 6 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの記録・提出の失敗(フェンスをリセットした後の `vkQueueSubmit` の失敗など)は、パケットの解放・GPU の待機・自分が登録した箱の解除・設定の復元の後に `RunWarmupFrames` が投げ直し、`ApplicationProcessor::Initialize` が通常のフレームと同じく `GEngine->ReportFatalError` へ渡して初期化を失敗で返す(次のフレームが未通知のフェンスを待ち続けない。致命の後はキャッシュを保存しない)。描画を見送っただけのときは今までどおり false で、起動は警告を出して続ける。
+- Done(差し戻しへの対応): `SwapChainEndFrameResult::bPresented` を足した。Vulkan は `presentKHR` が `VK_SUCCESS`・`VK_SUBOPTIMAL_KHR` のときだけ真(OutOfDate・画面に出さないフレームは偽)。最初の可視フレームの作成数の基準は、提示が受け付けられた最初の通常フレームでだけ取る。
+- Done(差し戻しへの対応): 箱のメッシュは基準値 `0xFFFF'FFFF'FFFF'FF00` から下へ最大 256 個、未登録のハンドルを探して使い、登録に成功したときだけ解除する(既存の登録を消さない)。空きが無ければ何も登録せず false。
+- Done: 起動時に保存先のディレクトリの書きかけの一時ファイル(`*.tmp-*`)を `Platform::CleanupAtomicWriteTemporaries` で片付ける(消したら `PIPELINE_CACHE_CLEANUP removed=<n>`。例外は警告にして続ける)。`RenderFrame` の英語のエラー文を日本語にした。
+- 確かめ: U10・U12 を着地させた先頭(b84dc89)に U11 を足した木で `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Game.exe` まで生成)。3 単位とも `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 開発の構成で Game を 2 回起動し、ログの `PIPELINE_CACHE_LOAD`(2 回目で `result=accepted`)、終了時の `PIPELINE_CREATE_AFTER_WARMUP` の数、ロード中に黒い画面が挟まらずランチャーが出ること。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は上の見どころに書いた。5 分ごとの保存は GameThread の上で書く(読み戻しの検証つき)。
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 2、再検証の失敗への対応・完了)
+- Done(差し戻しへの対応): 反復 1 の再検証の失敗は Debug の Core の再コンパイル中の C1060(ヒープ不足)15 件だけで、コードのエラーは無かった。盤面のほかの枠の cl.exe が 13 本並走し、物理メモリの空きは 2 GB だった。この枠のビルドのディレクトリを、コンパイラの並列数を絞って(環境変数 `MultiProcMaxCount=2`、残りを `=1`)通して最新にした。コードは変えていない。
+- 確かめ: その後、verify の原文 `cmake --build build --config Debug --target Game -- /m:1` をこの枠で回して EXIT=0。エラーは 0 件で、`Core.lib` と `Game.exe` まで出来た。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから `RunWarmupFrames` を呼ぶ)。
+- Notes: C++ モジュールの走査があるため、MSBuild はコンパイラを複数の cl.exe で並列に回す(vcxproj に `/MP` は無い)。並列数は環境変数 `MultiProcMaxCount` で絞れる。
+- U13 ウォームアップの失敗の扱いの残り 4 点(主ビューの記録の失敗・待機でのデバイス喪失・登録の途中の例外・Ready のパケット): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-03、run 20261202-230229 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップで主ビューを描こうとして出力が無い(描画グラフのコンパイル・記録の失敗。`View::Render` は失敗をログにして普通に戻る)ときは、`RenderFrame` が提出の前に投げる。記録したリストの中止と加速構造の記録の取り消しはスコープの後始末が行い、`RunWarmupFrames` が後始末の後に投げ直して、起動は致命エラーで止まる。主ビューを描こうとしなかったときは今までどおり見送り(false)。
+- Done(差し戻しへの対応): 後始末の `WaitIdle` の後に `TryGetFatalResultKind`・`IsDeviceLost` を見て、デバイスの致命的なエラーがあれば例外を作って投げ直す(最後の提出の後にデバイスを失ったときに true を返さない)。
+- Done(差し戻しへの対応): 箱の登録を試みたら、後始末で登録の成否か表に残っているか(`GetGPUData`)を見て解除する(表へ入れた後の変更の通知で例外になっても箱を残さない)。
+- Done(差し戻しへの対応): 入口で Ready のパケットがあれば始めない(通常のパケットを消さない)。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは描画スレッドの待機の後、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U14 MeshResources::Register は変更の通知で例外が出たら自分の入れた行を外してから投げ直す: 着地(直し 0 回)
+- U15 View に直近の Render の記録の失敗を返す口を足し、RenderFrameExecutor が失敗したビューポートの数を数える: 着地(直し 0 回)
+- U16 ウォームアップで記録に失敗したビューポートがあれば提出の前に投げ、箱は Register が true のときだけ解除する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341、再開後の直し・完了)
+- Done: `MeshResources::Register` は、表へ入れた後の変更の通知で例外が出たら、入れた行を外してから投げ直す。false を返すときも例外で抜けるときも、表に何も残さない。
+- Done: `View::HasLastRenderRecordFailed()` を足した(`Render` の入口で下ろし、描画グラフのコンパイル・実行の失敗の分岐で立てる)。`RenderFrameExecutor` は、記録に失敗したビューポートの数を `RenderFrameExecutionResult::RecordFailedViewportCount` に数える(ビューポートのループ・主ビューのフォールバック・合成の経路のすべて)。
+- Done: ウォームアップのフレームでは、記録に失敗したビューポートが 1 つ以上あるか主ビューの出力が無ければ、提出の前に投げる。`RunWarmupFrames` が後始末の後に投げ直し、起動は致命エラーで止まる。通常のフレームは今までどおりログを出して続ける。
+- Done: 箱のメッシュは `Register` が true を返したときだけ解除する(`GetGPUData` で表を覗いて解除を決めない)。空きの確認と登録はストアの中で一体にしない。ウォームアップは GameThread が走り出す前に主スレッドで同期に回り、手続きメッシュを同時に登録する者がいないため。この前提を空きのハンドルの探索のそばと `RunWarmupFrames` の doc コメントに書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は、この節の差分の全体で一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS(ティアの切り替えから呼ぶときは GameThread と描画スレッドを止め、Ready のパケットを描き切ってから `RunWarmupFrames` を呼び、例外は致命エラーとして扱う)。
+- Notes: 5 分ごとの保存は GameThread の上で書く。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=` が 0 になる。Release は未ビルド(verify は Debug だけ)。どれも今回は変えていない。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U17 ウォームアップの提出前の致命の判定を記録の失敗だけにし、パスの初期化の失敗とグラフ無しも記録の失敗に数える: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-105341 の反復 3、反復 2 の差し戻しの直し・完了)
+- Done(差し戻しへの対応): ウォームアップの提出前の致命の判定を `RecordFailedViewportCount != 0` だけにした。有効なパスが 0 件で描くものが無く、主ビューの出力が空なだけのフレームは致命にしない。描いたフレームに数えないので、`RunWarmupFrames` は後始末の後に false を返し、起動は続く。
+- Done(差し戻しへの対応): `View::Render` の、記録の失敗の旗を立てずに抜けていた 4 つの分岐(ネイティブのパス・後段スタック・ネイティブの後段パスの `Initialize` の失敗、パスがあるのに描画グラフが渡されない)でも旗を立てる。ウォームアップではこれらも致命として扱う。英語のログ文 3 つを日本語にした。通常のフレームの振る舞いはログ文のほかは変わらない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Build exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: 前の節と同じ(G19-GR106-CHECK、G19-GR107-QUALITY-TIERS)。
+- Notes: パスの初期化の失敗は、通常のフレームでは今までどおりログを出して続けるが、起動のウォームアップで起きると致命エラーで起動が止まる。`CanvasView` の独自の描画グラフの失敗は記録の失敗に数えない(ウォームアップのパケットは主ビューだけを描く)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U18 旧形式のパスを包むアダプターの初期化の失敗を保持し、View::Render が記録の失敗へ反映する: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306、判断役の判断で再開した直し・完了)
+- Done(差し戻しへの対応): `LegacyViewPassAdapter` が包む旧形式のパスと後段スタックの `Initialize` の失敗を保持する(`HasInitializeFailed()`)。`View::Render` は描画グラフの実行の後に、成否に関係なくアダプターを見て、1 つでも失敗していれば記録の失敗の旗を立てる。通常のフレームの出力と続行は変えていない(致命になるのはウォームアップの判定だけ)。
+- Done: アダプターの 2 つのログと、`RenderingCoordinator.cpp` のスワップチェーンのフレームバッファの添え字が範囲外のログを日本語にした。
+- 記録の失敗として数えるのは次の 4 つで閉じた: 描画グラフが渡されない、描画グラフのコンパイル・実行の失敗、`View::Render` が自分で初期化するパスの `Initialize` の失敗、アダプターが包むパスの `Initialize` の失敗。`CanvasView` 独自の描画グラフの失敗と、パスの `Execute` の中でログだけ出して続ける失敗は数えない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が Exit code 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes(既知の限界): 5 分ごとの保存は GameThread の上で書く(間隔の 5 分は根拠の無い仮の値)。ログは有効で統計は無効の構成では `PIPELINE_WARMUP ms=0` になる。Release のビルドは確かめていない(verify は Debug だけ)。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まりにより、done-when のうち起動して確かめる部分は見どころに書いた。
+- U19 無効な後段パスの初期化の失敗を後段スタックの失敗に数えず、ビューの記録の失敗の旗を描画の前に下ろす: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-04、run 20261204-171306 の反復 2、差し戻しへの対応・完了)
+- Done(差し戻しへの対応): `PostProcessStack::Initialize` を何度呼んでもよい形にした。最初の初期化では今までどおり無効なパスも初期化するが、無効なパスの初期化の失敗は警告にして続け、有効なパスの失敗だけを false で返す。初期化の後は、無効な未初期化のパスは有効にされたフレームで初期化する。これで、描くものが無効なパスだけのとき(例: 無効な FXAA だけの後段スタックで `fxaa.frag` を読めない)に、ウォームアップが致命にならず描画の見送り(false)になる。
+- Done: `LegacyViewPassAdapter` の後段スタックの分岐は毎フレーム `Initialize` を呼び、後から有効にした旧形式のパスの初期化とその失敗を拾う。`View` に `ResetLastRenderRecordFailed()` を足し、`RenderFrameExecutor::RenderViewForCurrentViewport` が `Render` の前に呼ぶ(`SceneView::Render` が未初期化で `View::Render` を通らずに戻っても、前のフレームの記録の失敗が残らない)。
+- 成功のときの振る舞いは変えていない: 最初のフレームで全パスを初期化する時期と描画の結果は同じ。変わるのは、無効なパスの初期化に失敗したときに後段スタック全体を飛ばさなくなることだけ。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(エラー 0 件、`Core.lib`・`Game.exe` まで生成)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は 5 ファイルで一致。
+- 人が見るときの見どころ: 前の節と同じ(開発の構成のログの `PIPELINE_CACHE_LOAD`・`PIPELINE_WARMUP`・終了時の `PIPELINE_CREATE_AFTER_WARMUP`、ロード中に黒い画面が挟まらずランチャーが出ること)。TAA を選んだカメラと FXAA のカメラを切り替えても後段の効果が消えないこと。
+- Next: G19-GR106-CHECK(実機で 3 つのモードを確かめ、漏れたパスをウォームアップへ足す)、G19-GR107-QUALITY-TIERS。
+- Notes: 差し戻しの直しは `paths:` の外の `PostProcessStack.cpp`/`.h` を触った(同じ Rendering の中で、done-when (5) の「描画の見送りは false」を満たすため。呼び出し元は `View.cpp` とアダプターの 2 か所だけ)。既知の限界は前の節のとおり(5 分ごとの保存は GameThread の上、統計なしの構成で `PIPELINE_WARMUP ms=0`、Release は未ビルド)。
+- U21 U20 と同じ変更を写して入れ直す(後段スタックの例外のコメントとゲームの時間の退避・復元。最後の確かめ): 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-15、run 20261215-080805、判断役の判断で再開した直し・完了)
+- Done: 判断役の決定(パスの Initialize の例外は見送りに数えず致命の経路へ伝える)を PostProcessStack::Initialize のコメントに書いた。統合ブランチで BeginFrame に入ったゲームの時間(m_GameTime・m_PendingGameDeltaTime)を、RunWarmupFrames が m_TotalTime と同じ所で退避・復元する。
+- 検証: cmake --build build --config Debug --target Game -- /m:1 は exit=0(Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。試験は作らない・回さない決まり。
+- Next: G19-GR106-CHECK で、3 つのモード(既定・--pipeline-cache=off・--no-warmup)の起動と PIPELINE_CREATE_AFTER_WARMUP の値を人が見る。撮影・計測・起動の確かめは回さない決まり。
+- Notes: ディスクの空きが約 400M(使用率 100%)でビルドした。何を消すかは人が決める。
+- U23 ウォームアップの最後のフレームを既定の設定で描き、転送の遅延をスコープで戻し、大きさの判定を 5 分ごとの保存だけにする: 着地(直し 0 回)
+- U22 拡張の頂点を受ける MeshResources::Register も、登録と通知の例外で自分の行を外してから投げ直す: 着地(直し 1 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-022833、判断役の判断で再開した直し・完了)
+- Done: 評価者の 4 点を直した。(1) ウォームアップの TAA の強制を最後のフレームより前だけにし、最後のフレームは元の設定(既定のカメラなら FXAA)で描く。1 フレームなら強制しない。(2) `RenderFrame` で提示の転送を遅らせる設定を、スコープを抜けるときに必ず戻す(例外のときも)。(3) 拡張の頂点を受ける `MeshResources::Register` も登録と通知を try で囲み、例外のときは自分が入れた行を外してから投げ直す。拡張の頂点があるときは登録先が置き換え前の行を残す作りなので、表へ入れた後(true が返った後)だけ外す。(4) `IDevice::SavePipelineCache` に引数 `PipelineCacheSavePolicy`(Always / OnlyIfGrown)を足した。大きさの判定は 5 分ごとの保存(OnlyIfGrown)だけで、ウォームアップの終わりと `~VulkanDevice` は Always で毎回書く。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD a6200b9。変えた 4 つのソースを再コンパイルし、Core.lib と Game.exe のリンクまで。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: 開発の構成で起動し、ログの `PIPELINE_WARMUP ... taa=1` の後、ランチャー(FXAA)から各シーンへ入って終了したときの `PIPELINE_CREATE_AFTER_WARMUP` の値が前より減っているか。ウォームアップの後と終了時に `PIPELINE_CACHE_SAVE result=written` が出るか。
+- Notes: 拡張の頂点がある登録で、登録先が表へ入れてから true を返すまでの間(ログの出力)に例外が出ると、新しい行が残りうる(登録先の作りのまま。範囲の外)。ウォームアップの前から TAA を強制していれば、最後のフレームも TAA のままで FXAA のパイプラインは前もって作られない。
+- U24 RegisterMesh の成功ログを表への挿入より前に出し、挿入の後から return true までに例外を出しうる処理を置かない: 着地(直し 0 回)
+## G19-GR106-PIPELINE-CACHE(2026-12-17、run 20261217-122339、判断役の判断で再開した直し・完了)
+- Done: `ProceduralMeshGpuStore::RegisterMesh` の成功ログを、表(`m_Meshes`)への挿入より前に出すようにした(文言は日本語にした)。挿入は `insert_or_assign` にし、新しい行は値の構築が済んでから表に入る。挿入の後は `return true` だけで、例外を出しうる処理は無い。これで拡張の頂点つきの登録でログが例外を出しても新しい行は表に入らず、既にある行はそのまま残る。呼び出し元の `MeshResources::Register` から見て、例外が投げ直された後に `GetGPUData(handle)` が新しい行を返さない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(HEAD c2fc059。ProceduralMeshGpuStore.cpp を再コンパイルし、Core.lib と Game.exe のリンクまで。エラー 0 件。.harness/relay/G19-GR106-PIPELINE-CACHE.verify/verify-1.txt)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まり。撮影・計測・起動の確かめは回さない決まり。
+- Notes: 前回の Notes の「拡張の頂点がある登録で、表へ入れてから true を返すまでの間に例外が出ると新しい行が残りうる」は今回で解消した。
+
+- G19-GR106-PIPELINE-CACHE 要起票: 512 MiB を超える `pipeline_cache.bin` を配置すると、`VulkanDevice.cpp:1690–1713` はサイズ上限を判定する前にファイル全体を読み込みます。`WindowsPlatformFile.cpp:166` でファイルサイズ分のメモリを確保するため、上限を超えるキャッシュでも起動時に大量のメモリを消費します。
+
+- U1 最小化中のスワップチェーンの作り直しを保留にし、0 の大きさで作らない: 着地(直し 0 回)
+- G19-GR118-VSYNC-SCALE-P1 Done: `VulkanSwapChain` の作り直しの 4 経路(`Resize`・`SetVSync`・取得の OutOfDate・表示の OutOfDate/Suboptimal)は、作り直す前にサーフェスの `currentExtent` を読み、幅か高さが 0 なら破棄も作成もせずに保留する。保留中の `BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` を返し、大きさが戻った最初の `BeginFrame` で 1 回だけ作り直して `OutOfDate` を返す。VSync の値は `m_desc.vsync` に残り、作り直しで present mode を選び直す。`CreateSwapChain` は大きさ 0 では `createSwapchainKHR` を呼ばない(構築時に最小化されていても保留にする)。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは、どのシーンでも窓を最小化してから戻すこと、最小化中に表示の設定で VSync を切り替えてから戻すこと(落ちずに戻り、VSync の新しい値が効いていればよい)。
+- U2 保留中は要求の保存だけにし、作られた画像の寸法と要求された寸法を分けて持つ（差し戻しの直し）: 着地(直し 1 回)
+- G19-GR118-VSYNC-SCALE-P1 Done(差し戻しの直し): 作成済みの画像の寸法(`m_width`/`m_height`)と、最後に要求された寸法を分けて持つ。保留中の `Resize`・`SetVSync` と、取得・表示の OutOfDate は要求を残すだけで、作り直しと保留の解除は復帰後の最初の `BeginFrame` でだけ行う(そのフレームは `OutOfDate` を返す)。保留中の `GetWidth`/`GetHeight` は今ある画像の寸法のまま。幅か高さが 0 の `Resize` は寸法を上書きせず、サーフェスの実寸が 0 なら保留にする。Game の Debug ビルドは終了コード 0。
+- G19-GR118-VSYNC-SCALE-P1 Next: なし。
+- G19-GR118-VSYNC-SCALE-P1 Notes: アプリの起動の確かめは回さない決まり。人が見るなら、窓を最小化したまま表示の設定で VSync と窓の大きさを替え、戻したときに落ちず、新しい大きさと VSync で描かれることを見る。
+- U3 VSync の変更で必ず作り直しを要求し、寸法 0 で作ったときは作成した寸法を要求の寸法にする（2 周目の差し戻しの直し）: 着地(直し 0 回)
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-122933)
+- Done(差し戻し 2 周目の直し): 統合ブランチ feature/scene-launcher(HDR の提示の変更を含む)を取り込み、衝突は 2 ファイルの中で解いた。HDR の側(コンストラクタの引数・`ChooseSurfaceFormat`・`MakeSurfaceCandidate`・`GetPresentationSurfaceDesc`・作成直後の HDR のメタデータの設定)は残し、前に動かした `m_format` の代入は `FromVkFormatFromTable(m_vkFormat)` にした。HDR のメタデータの設定は、寸法 0 で `false` を返す分岐より後にある。`SetVSync` から要求寸法が 0 なら戻る判定を消し、VSync の値が変わったら必ず `RequestRecreate()` を呼ぶ。`CreateSwapChain` が成功したとき、要求寸法が 0 なら作成した寸法で埋める。
+- 証拠: `.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`(`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- 4 つの経路を 3 つの状態で読み通した結果(作り直し = `WaitIdle` → `CleanupSwapChain` → `CreateSwapChain` → `CreateImageViews` → `CreateRenderFinishedSemaphores` → `m_bPresentationDirty` を立てる、の 1 回。最小化していない列の回数と順序は統合ブランチの変更前のコードと同じ):
+
+| 経路 | 最小化していない | 最小化中(`currentExtent` が 0×0) | `desc` の寸法を 0 のまま作成(`currentExtent` は 1280×720) |
+|---|---|---|---|
+| 作成(コンストラクタ) | 作成 1 回。保留なし | `createSwapchainKHR` を呼ばずに保留。`BeginFrame` は `NotReady` | 1280×720 で作成 1 回。要求寸法も 1280×720 で埋める。保留なし |
+| `Resize(w, h)`(w・h とも 0 でない) | 要求寸法を保存し作り直し 1 回。保留なし。次の `BeginFrame` は通常どおり | 要求寸法を保存するだけで作り直し 0 回。保留に入る。`BeginFrame` はフェンス待ちと画像の取得の前に `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `Resize(0, 0)` | 寸法を上書きせず作り直し 0 回。サーフェスが 0 でないので保留なし | 寸法を上書きせず作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 0 回) |
+| `SetVSync`(値が変わったとき) | `m_desc.vsync` を書き、作り直し 1 回(present mode を選び直す)。保留なし | `m_desc.vsync` を書くだけで作り直し 0 回。保留に入る。`BeginFrame` は `NotReady` | 作り直し 1 回(差し戻しで指摘された 0 回の退行を直した)。最小化中なら保留に入り `NotReady` |
+| `BeginFrame` の画像の取得が OutOfDate | 作り直し 1 回。そのフレームは `OutOfDate` を返す | 作り直し 0 回で保留に入る。そのフレームは `OutOfDate`、次から `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| `EndFrame` の表示が OutOfDate か Suboptimal | 作り直し 1 回 | 作り直し 0 回で保留に入る。次の `BeginFrame` は `NotReady` | 最小化していない列と同じ(作り直し 1 回) |
+| 復帰後の最初の `BeginFrame`(保留中) | (保留しないので該当なし) | 作り直し 1 回。present mode は保留中に書いた VSync の値から `Detail::SelectPresentMode` で選ぶ。`m_bPresentationDirty` を立てて `OutOfDate` を返し、表示の資源と View の大きさは `RenderingCoordinator` の OutOfDate の経路で合わせる | 最小化中の列と同じ |
+
+- Next: なし。
+- Notes: アプリの起動の確かめは回さない決まり。人が見るなら、どのシーンでも、窓を最小化したまま表示の設定で VSync を替え、戻したときに落ちずに描画が戻り、VSync の値が反映されていることを見る。最小化しない状態で VSync を替えたときにも、表示が 1 回作り直されて反映されることを見る。
+### G19-GR118-VSYNC-SCALE-P1 反復 1(run-id: 20261217-124351、統合ブランチの取り込み)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。統合ブランチでは表示の処理が `SubmitFrame` から `EndFrame` へ移り、フェンス待ちが `WaitForFrameSlot` に分かれ、画面に出さないフレーム(`BeginOffscreenFrame`・`EndOffscreenFrame`)が足された。衝突は `VulkanSwapChain.cpp` の 1 か所で、統合ブランチ側を採った上で、`EndFrame` の表示の OutOfDate/Suboptimal を `Resize(m_width, m_height)` から `RequestRecreate()` に替えた。自動で `WaitForFrameSlot` に入った保留の判定は `BeginFrame` の先頭(`WaitForFrameSlot` の呼び出しの前)へ戻した。画面に出さないフレームはスワップチェーンの画像を使わないので、保留の解除は通常の `BeginFrame` でだけ行う。`PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に足し直した。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR118-VSYNC-SCALE-P1.verify/verify-1.txt`。`VulkanSwapChain.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころは上の表と同じ(どのシーンでも、窓を最小化したまま表示の設定で VSync を切り替えてから戻し、落ちずに新しい値で描かれること)。
+
+- U1 上限つきの ReadFileBytes を足し、パイプラインキャッシュの読み込みで使う: 着地(直し 0 回)
+
+### G19-GR106-PIPELINE-CACHE-P1: 上限を超えるパイプラインキャッシュのファイルを、確保と読み込みの前に退ける
+- Done: `Platform::ReadFileBytes` に読み込む大きさの上限を受け取る形を足した。Windows の実装はファイルの大きさが上限を超えると配列を確保せず ReadFile も呼ばずに失敗を返し、出力を変えない。上限の無い既存の形と `IFileOperations::ReadAll` の振る舞いは同じ。`VulkanDevice::TryLoadPipelineCache` は `MaxPipelineCacheFileSize`(512 MiB)で呼び、超えたファイルは `PIPELINE_CACHE_LOAD result=rejected reason=file_size` を出して空のキャッシュを作る経路へ進む。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR106-PIPELINE-CACHE-P1.verify/verify-1.txt`。`WindowsPlatformFile.cpp.obj`・`VulkanDevice.cpp.obj` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` の行あり)。
+- Next: なし。
+- Notes: 試験は作らず回していない。アプリの起動の確かめは回さない決まり。人が見るときは、パイプラインキャッシュのファイルを 512 MiB より大きくして起動し、ログに reason=file_size が出て落ちずに起動すること。
+
+- G14-GR66-TRACKS 要起票: 実数の `x=1` と真偽値の `y=false` から始め、時刻0で `x=-0.0`、1で `y` が真なら5へ分岐、2で `x=0.0`、3で `y=true`、4で0へ戻る台本を用意します。全書き込みを `onSkip=run` にすると、通常再生後の `x` は `-0.0`、冒頭からスキップした後は `+0.0` になります。
+- G14-GR66-TRACKS 要起票: カットシーンの上に別のモードを積み、下の再生に `Skip()` を要求してから、上のモードを `RequestChange` で未登録のIDに切り替えると、下のモードに `Resume` が届かず、スキップが保留されたままになります。
+- G14-GR66-TRACKS 要起票: カットシーンのモード生成関数が `nullptr` を返す状態で `PlayCutscene` を呼ぶと、再生要求が開始待ちのまま残ります。64回繰り返すと全枠が埋まり、生成関数を戻しても次の要求が失敗します。
+
+## G14-GR66-TRACKS(2026-12-17、run 20261217-165226 の反復 1、統合ブランチの取り込みの記録・完了)
+- Done: この反復では実装を足していない。前の実行(run 20261217-122209)は反復 1 で評価に合格した後、反復 2 で統合ブランチ `feature/scene-launcher` を取り込んで衝突を解いた。ビルドも通したが、記録を書く前に利用枠の上限で止まった。今回は取り込み後の先頭でビルドを回し直し、取り込みの中身を読み直して、この記録を書いた。
+  - 取り込みのコミットは 4db122c39 と 602b1d61f の 2 つ。後のほうは 1 つ目の後に統合ブランチが進んだ分(`TASKS.md` だけ)を取り込んだ。衝突したのはソース 4 つと `PROGRESS.md`。
+  - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: 統合ブランチが足した `CollectActorNames` と、このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` が同じ場所に並んでいた。両方を残した。
+  - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: 統合ブランチが足した `ReplaceTimeline`(再生中のタイムラインを差し替える関数)を残し、`Skip()` の説明はこのタスクの文にした。
+  - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: 統合ブランチはキーを足す処理を、複数のキーをまとめて書く形(`AddKeysImpl`)に書き直していた。その形を残し、中の `WriteKeyValue` の呼び出しを、このタスクが変えた引数(`TimelineKeyRef`)に合わせた。編集画面から足す環境のキーも、既定の補間が段(キーの時刻で値が切り替わる補間)になる。
+  - `PROGRESS.md`: 統合ブランチの側を採った。このタスクの前の反復の記録はこのファイルから外れたので、読むときは `git show bab0bd53d:PROGRESS.md` を使う(16185 行目より後にある G14-GR66-TRACKS の節)。今も当てはまる決めごと・見どころ・既知の限界は、下の Notes に写した。
+  - 衝突の印は出なかったが、取り込んだ後にだけ起きる食い違いが 1 つあった。統合ブランチで入ったカットシーンの編集画面(`--cutscene-edit`)には、このタスクが足した環境の 3 チャンネル(時刻・雨量・雲量)の行と名前が無かった。取り込みのコミットで、タイムラインの行の表(`Game/Cutscene/CutsceneEditorTimelinePanel.cpp`)と、選んだキーの名前を返す関数(`Game/Cutscene/CutsceneEditorInspectorPanel.cpp`)に 3 行ずつ足した。
+- 確かめ: 取り込み後の HEAD 77b37a40e(未コミットの変更なし)で、`cmake --build build --config Debug --target Game -- /m:1` が exit=0。ビルドのフォルダが無い状態から構成し直し、1029 段を回して `Game/Debug/Game.exe` のリンク(出力の 1049 行目)まで通った。`FAILED` と `error:` は 0 件。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-165226/verify-1.txt`。ほかに確かめたことは次のとおりで、一覧は `.harness/runs/20261217-165226/iter-1-check.txt` にある。
+  - 完了条件の (1): 停止中(カットシーンが敵の停止を求めている間)でも、攻撃の区間(攻撃判定が当たりを評価する期間)の終わりの合図が届くと、停止していないときと同じく `EndAttack()` を呼ぶ(`HitboxComponent.cpp:344-348`)。消すと決めた名前(`EDeferredEnd`・`m_WindowPausedSeconds`・`m_LastAnimatorUpdateSerial`・`m_LastPausedTickSeconds`・`m_DeferredEndRemainingSeconds`・`GetAnimatorUpdateSerial`)は、取り込み後の `Library`・`Game`・`Tools`・`Test`・`Scripts` を検索して一致が 0 件。
+  - 完了条件の (2) と (3): 停止中の `BeginAttack` は開いている区間に触る前に false を返す(`HitboxComponent.cpp:212`)。`CombatRuntime::Evaluate` は停止中の区間を閉じず、当たりの評価から外し、区間を開いた時刻と命中の時刻を経過した分だけ後ろへずらす(`CombatRuntime.cpp:438-450`)。残り時間を引いて区間を閉じる処理は無い。
+  - 前の実行で評価に合格した先頭(3f2a28143)から今の先頭までに、完了条件に関わるファイル(`HitboxComponent`・`CombatRuntime`・`GameplayModule`・`IGameplayModule`・`EnemyComponent`・`CutsceneEnemyPause`)へ入った差分は、`CombatRuntime.cpp` の 2 行だけ。統合ブランチによる関数名の変更(`MakeCombatTransform`)で、停止を扱う枝は変わっていない。
+  - 両方のブランチが変えて自動で混ざったソースは 7 つ(`GameApplicationHandler.cpp`・`SkinnedMeshComponent.cpp`・`SoundSystem.h`・`ISoundSystem.h`・`TimelineEditModel.h`・`TimelineEditModel.cpp`・`CombatRuntime.cpp`)。両側の差分を読み比べ、互いに関わらない変更だと確かめた。
+  - 取り込みで手を入れた 6 つのソースは、どれも全行が CRLF で BOM があり、衝突の印は残っていない。
+  - 完了条件の動きはコードを読んでたどった。動かしては確かめていない。試験は作っていない・回していない。アプリの起動と撮影はしていない(回さない決まり)。
+- Next: なし。後続のタスクは 3 つある。`TASKS.md` の G14-GR66-TRACKS-P2 は、複数のカットシーンが同じアクターを重ねて借りたときの位置・表示・剛体の種別の戻し方を受け持つ。G14-GR66-TRACKS-P4(スキップの後に残るゼロの符号)と G14-GR66-TRACKS-P5(カットシーンのモードが作られずに終わった再生の要求の枠)は、すぐ上の「要起票」の 3 行のうち 2 行から、統合ブランチの `TASKS.md` に足された(このブランチにはまだ無い)。残りの 1 行は見送りになった(2026-12-17 16:55 のタスクボードの記録)。
+- Notes: 採った判断。編集画面に足した 6 行は、前の実行の指揮役(作業を分けて渡し、結果を取り込む役)が取り込みのコミットの中で書いた。足さないと、環境のトラックの時刻・雨量・雲量のキーが編集画面に行として出ず、選ぶことも直すこともできない。行の名前は「時刻」「雨量」「雲量」、選んだキーの名前は「時刻 (時)」「雨量」「雲量」にした。
+- Notes: 決めごと(判断役が 2026-12-17 に決めた。判断役は止まったタスクの進め方を決めるタスクボードの役)。カットシーンは再生の間、敵の停止の要求を出す(`PushEnemyPause` で出して `PopEnemyPause` で取り下げる)。この要求が出ている間に、攻撃の区間の終わりの合図が Animator から届いたら、停止していないときと同じく、その場で区間を閉じる。閉じた区間の続きは、停止が解けた後も評価しない。停止の前に開き、停止中に終わりの合図が届かなかった区間は、停止が解けた後も、同じ攻撃の識別子と命中の履歴のまま評価を続ける。
+- Notes: 要起票: カットシーンの編集画面で、アニメーションのトラックの「有効」のチェックを外すか、ほかのトラックだけを「ソロ」にすると、そのアクターがカットシーンの姿勢のまま残る(コードを読んで見つけた。動かして確かめてはいない)。手順は `--cutscene-edit=<台本> --imgui` でアニメーションのトラックを持つ台本を開き、再生位置をクリップのある時刻へ動かしてから、そのトラックの「有効」を外す。位置・回転・表示は `CutscenePlayer::ReplaceTimeline` が借りる前の値へ戻すが、姿勢は戻らず、Animator も止まったままになる。姿勢が戻らないのは、トラックを外したプレビューでは `EvaluatedActor::bHasAnimation` が false になり、`Game/Cutscene/CutsceneAnimation.cpp` の `Apply`(64 行目)が何もせずに返るから。編集画面を閉じるか、アクターを借り直すと戻る。編集画面とアニメーションの適用は別々のタスクで入り、この取り込みで初めて重なった。
+- Notes: 人が見るときの見どころ。
+  - 見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無く、敵もいない。ランチャーに載ったシーンの見た目と動きは変わらない。
+  - トラックを足した台本を CinematicShowcase で再生する。アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わりとスキップの後に元へ戻る。
+  - 編集画面(`--cutscene-edit=<台本> --imgui`)で環境のトラックを開く。「太陽の高度」「太陽の方位」「霧」の下に「時刻」「雨量」「雲量」の行が出る。
+  - 敵の停止は敵のいるシーンで 2 つの場面を見る。1 つは、攻撃の区間をアニメーションの合図で開閉する敵(攻撃のプロファイルに `WindowEventName` を指定した敵)が攻撃している最中にカットシーンを始め、カットシーンの間に振りが終わる場面。その振りはカットシーンの後も当たらず、次の振りはいつもどおり当たる。もう 1 つは、敵の基底(`EnemyComponent`)が攻撃のパターンの段で区間を開いている最中にカットシーンを始める場面。カットシーンの間は当たらず、後に同じ区間の続きが当たり、前に当たった相手の命中の履歴も残る。
+- Notes: 残っている既知の限界。
+  - 敵の停止中に Animator が攻撃の区間の終わりの合図を配ると、区間はその場で閉じ、カットシーンの後に続きは当たらない。カットシーンの後も同じ振りの続きを当てたいときは、カットシーンの間その敵のアニメーションを止める(カットシーンのアニメーションのトラックで借りる)。停止中に届いた開始の合図は断るので、停止中に始まった振りの区間は後でも開かない。
+  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットシーンの一時停止中も音は進む。
+  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は警告して無視する。
+  - スキップの後に残るゼロの符号が通常の再生と違うことがある点と、モードの生成に失敗した再生の要求が待ちのまま残る点は、上の G14-GR66-TRACKS-P4 と G14-GR66-TRACKS-P5 が受け持つ。
+- Notes: 統合ブランチは 2026-12-17 16:58 の時点で 673607cd4 まで進んでいる(まだ取り込んでいないコミットが 6 つ)。その分がこのタスクの変更と重なるのは `TASKS.md` と `PROGRESS.md` だけで、ソースの重なりは無い。
+- U1 タイムラインと評価器に環境の時刻・雨・雲量のチャンネルと状態の set の名前を足し、評価したクリップに名前を持たせる: 着地(直し 0 回)
+- U7 PostProcessLayers に名前でプロファイルを引く口を足し、Game の post の適用器でショットのレイヤーへ露出補正とプロファイルを載せる: 着地(直し 0 回)
+- U8 Game の音の適用器（cue を論理のサウンドの層で鳴らし、スキップ・中断でフェードで止め、長い音声を警告する）: 着地(直し 0 回)
+- U12 スクリプトから再生を追う世代つきの再生の表 CutscenePlaybackRegistry: 着地(直し 0 回)
+- U4 クリップ列を時刻の純関数として標本・ブレンドし、ルートの移動を除いた姿勢を作る CutscenePoseSampler: 着地(直し 0 回)
+- U11 スキップの経路で Run の event と音を経路の順に配送し、後の branch が set の結果を読めるようにする: 着地(直し 0 回)
+- U2 環境の新しいチャンネルの JSON の読み書き・既定の段の補間と、lint の連続の変化の警告・state.set の検査: 着地(直し 0 回)
+- U3 編集モデルに環境の新しいチャンネルを足し、env のキーの既定の補間を段にする: 着地(直し 0 回)
+- U5 Game のアクターごとのアニメーションの適用器（Animator を止めて外から姿勢を渡し、返すときに戻す）: 着地(直し 0 回)
+- U6 Game の環境の適用器（EnvironmentSystem の上書きの層へ書き、終わりで外す）: 着地(直し 0 回)
+- U9 Game の状態の event の適用器（state.set を GameStateStore へ書く）: 着地(直し 0 回)
+- U10 World のアクターの列挙・配置の安定した名前の検索と、敵の思考と攻撃の停止の適用器: 着地(直し 0 回)
+- U13 CutsceneMode の Enter・Leave と生成関数を再生の表へ結び、Cinematic のモジュールが表を持つ: 着地(直し 0 回)
+- U14 AngelScript に CutsceneHandle と PlayCutscene・IsFinished・IsPlaying・Skip を登録する: 着地(直し 0 回)
+- U15 Game の host に各適用器を結線し、配置の名前の引き当てと全ての終わりの経路での戻しをまとめ、タスクの verify を回す: 着地(直し 0 回)
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 1)
+- Done: カットシーンのトラックを Game の適用先へ結線した。animation はクリップ列を時刻の純関数として標本・ブレンドし(`CutscenePoseSampler`。ルートの移動は姿勢から除き、アクターを動かすのは transform のトラックだけ)、借りている間は Animator を止めて `SubmitLocalPose` で渡し、返すときに戻す(`Game/Cutscene/CutsceneAnimation`)。env は時刻・雨量・雲量のチャンネルを足し、`EnvironmentSystem` のカットシーン用の上書きの層(scope 'CUTS')へ書いて終わりで外す。env のキーの既定の補間は段で、lint は太陽・時刻・雲量の段でない変化を警告する。post はショットのレイヤーへ露出補正とプロファイルを載せる。audio は cue を論理のサウンドの層で鳴らし、スキップ・中断ではフェードで止める(開発ビルドで PCM16 の全読みの長さの上限を超える音声を警告)。event は `state.set`(引数 `key`・`value`)を `GameStateStore` へ書き、スキップの経路では Run の event と音を経路の順に 1 回ずつ配送するので、後の branch が set の結果を読める。カットの間は全 `EnemyComponent` の Tick と同じ Entity の攻撃判定を止め、終わりで止めたものだけ戻す。アクターの論理名は手動の登録の次に配置データの `LevelMarkerComponent` の Key から引く。スクリプトには `CutsceneHandle`(枠と世代の値型)・`PlayCutscene(uint64 id)`・`PlayCutscene(const string &in)`・`IsPlaying()`・`IsFinished()`・`Skip()` を登録し、再生の表 `CutscenePlaybackRegistry` を CutsceneMode の Enter・Leave が進める。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験は作らない・回さない決まりなので、done-when の (9) の試験は作っていない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 今の見本の台本(`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`)には animation・env・post・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。トラックを足した台本を CinematicShowcase で再生したときに、アクターの姿勢・空と霧・露出・音が台本どおりに変わり、終わり・スキップの後に元へ戻ることを見る。
+- Next: 字幕(GR69)、長い音声のストリーミング(GR74)、スクリプトのコルーチン(GR98 の待ち)、ポーズ(GR119)は後の段階。
+- Notes: 採った判断と既知の限界。
+  - ScriptRuntime には GR98 のモジュールの登録の口(`IModule::RegisterScriptBindings`)が既にあったので、Core の `ScriptRuntime.h/.cpp` は変えず、Cinematic のモジュールが登録する。`RequestPush` は `IGameModeController` に在るので、状態機械をそこへ dynamic_cast して呼ぶ。
+  - CutsceneMode は音の持ち主の包み(`WrapGameModeCreatorWithAudioOwner`)に通さない。音の適用器が自分の持ち主キーで鳴らし、終わりで `StopOwner`・`ReleaseOwner` する。
+  - `ISoundSystem` に再生位置を保つ一時停止が無いので、カットの一時停止中も音は進む。
+  - カットの途中で生まれた敵は止めない。開始時に開いていた攻撃の区間と命中の履歴は戻らない(攻撃は開始で打ち切られる)。
+  - 時刻だけを上書きしても太陽の位置と天候の予定表は動かない(`EnvironmentSystem` の仕様)。post のトラックはショットがあるフレームだけ効く。
+  - スクリプトの再生の要求は、モードの生成そのものに失敗すると待ちのまま残る(Enter の失敗・Leave では終わりになる)。
+  - Spawn のアクターのモデルの読み込み、字幕、寿命の操作は今も警告して無視する。
+## G14-GR66-TRACKS(2026-12-15、run 20261215-030214 の反復 2)
+- Done: 反復 1 の後の verify のやり直しが、空き容量の不足で Game.exe のリンクの途中で止まっていた(`No space left on device`)。コードは変えず、空きが約 600M に戻ったところで verify を回し直して通した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0(Core.lib と Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、HEAD c4fefe277 のきれいな作業ツリーで記録)。試験の行は試験を回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- Notes: ルートのボリューム(233G)の空きが 44M〜1G の間で動いている。並列ワーカーのビルドがリンクで落ちることがあるので、消すものを人が決める必要がある。
+- U16 スキップは経路を集めるだけにし、終端の状態を書いてから onSkip=run の event と音を送る（分岐は一時の上書きの表で途中の set を読む）: 着地(直し 0 回)
+- U18 評価器がクリップの隙間で直前のクリップの終端の姿勢を保ち、アクターがアニメーションの対象かを出す: 着地(直し 0 回)
+- U19 スクリプトの再生要求の枠と世代をモードへ渡し、Enter はその要求とだけ結ぶ: 着地(直し 0 回)
+- U17 Game の host が state.set の結果を状態を変えずに求め、状態キーの文字列の形式を 1 か所にまとめる: 着地(直し 0 回)
+- U25 カットシーンの音の所有キーを再生ごとに分け、鳴らす cue の定義のクリップで長い音声を警告する（U21 の差分を当て直す）: 着地(直し 0 回)
+- U26 カットシーンの環境の上書きの層の識別子を再生ごとに分ける（U22 の差分を当て直す）: 着地(直し 0 回)
+- U20 アニメーションの対象を借りた時点で Animator を止め、最初のクリップの前は借りたときの姿勢を出し、返すときに姿勢を出し直す: 着地(直し 0 回)
+- U27 起動時に台本のフォルダの名前を Identity に登録し、ハッシュだけで初回の再生を始められるようにする（U23 の差分を当て直す）: 着地(直し 0 回)
+- U24 カット中に現れた敵も毎フレーム止め、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+## G14-GR66-TRACKS(2026-12-16、run 20261216-112139 の反復 1)
+- Done: 評価で差し戻された 8 点を直した。(1) スキップは経路を集めるだけにし、届かなければ何も送らず中断、届いたら終端の状態を書いてから onSkip=run の event と音を 1 回ずつ送る。途中の `state.set` の値は host の `TryPreviewStateEvent` で状態を変えずに求め、後の branch が読む(`CutsceneAdvance.cpp`・`CutsceneStateEvent`)。(2) クリップの隙間は直前のクリップの終端の姿勢を保ち、最初のクリップより前は借りたときの姿勢を出す。借りた時点で Animator を止める(`TimelineEvaluator` の `bHasAnimation`・`CutsceneAnimation`)。(3) 外部駆動のメッシュを返すときは、時刻を戻した後に借りたときの姿勢を出し直す。(4) 起動時に `Assets/Cutscenes/*.cutscene.json` の名前を Identity に登録し、ハッシュだけの `PlayCutscene` が初回から通る(`RegisterGameCutsceneNames`)。(5) スクリプトの再生の要求ごとに枠と世代を `GameModeParams` でモードへ渡し、Enter はその要求とだけ結ぶ。(6) 音の所有キーと環境の上書きの識別子を再生ごとに分け、終わりでは自分の分だけを外す。(7) `ICutsceneHost::OnFrameEnd` を足し、再生中は毎フレーム World の更新より前に、カット中に現れた敵の思考と攻撃判定も止める。(8) cue を鳴らすとき、音の定義のクリップのフレーム数とサンプルレートから長さを求め、60 秒を超えたら警告する(`ISoundSystem::FindDefinition` を公開)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、FreeType を含む通常の構成で Game.exe のリンクまで。`.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`)。試験の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: 見本の台本(`showcase_basic`・`showcase_outdoor`)には animation・env・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。
+- Notes: 既知の限界。
+  - カットシーンのモードの後に動く別の処理が同じフレームに敵を生成すると、その敵は 1 回だけ更新されることがある。止める前に開いた攻撃判定は、そのフレームの LateTick で評価されることがある。
+  - 元が外部駆動のメッシュで、姿勢を渡していたのがそのメッシュの Animator でない場合は、借りたときの姿勢を写せないので出し直さない。
+  - 単位の作業ツリーには FreeType のサブモジュールが無いので、単位のコンパイルは ImGui と Core の文字描画を切った構成で回した。仕上げの verify はタスクの作業ツリーの通常の構成で回した。
+- U28 一時停止している再生へのスクリプトからの Skip を保留し、再開のときに渡す: 着地(直し 0 回)
+- U29 アニメーションの借用で Animator の Tick も止め、外部駆動のメッシュの姿勢をメッシュ自身から保存し、重ねた借用を数えて最後の返却で戻す: 着地(直し 0 回)
+- U30 敵の停止の印を Gameplay モジュールに置き、敵の基底が更新の頭で読む: 着地(直し 0 回)
+- U31 長い音声の判定を cue ごとにその時点の定義で行い、警告した ID だけを覚える: 着地(直し 0 回)
+- U32 スキップの仮の値を直前の仮の値と比べ、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+### G14-GR66-TRACKS 評価の 3 周目の差し戻しを直した（2026-12-16）
+- Done: 評価の指摘 6 件を直した。(1) 上に別のモードが積まれて止まっている再生へのスクリプトの Skip は、再生の表が覚えて Resume で 1 回だけ渡す。(2) アニメーションの借用で Animator の Tick も止め、返却で凍結・評価・Tick を戻す。外部駆動のメッシュは Animator の有無に関わらず、メッシュが持つ姿勢を保存し、クリップの無い区間と返却で出し直す。同じメッシュを重ねて借りたときは GameCutsceneBridge が借り手を数え、最後の返却で最初に借りる前の状態へ戻す。(3) 敵の停止は IGameplayModule の停止の要求（PushEnemyPause・PopEnemyPause・IsEnemyPaused）に変え、EnemyComponent::TickEnemy が頭で読む。開いている攻撃判定を閉じて戻す処理は残した。(4) 長い音声の判定は cue ごとにその時点の定義で行い、警告した ID だけを覚える。(5) スキップの仮の値は、同じキーの直前の仮の値と比べる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。出力は `.harness/runs/20261216-121611/verify-1.txt`）。試験は作っていない・回していない。アプリの起動・撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: 採った判断 — 重ねた借用で最後の返却が時刻と姿勢を戻すかは、最後に返した借り手の指定に従う。外部駆動のメッシュの今の姿勢を局所の姿勢に戻せないときは、上書きせず借用を見送って警告を 1 回出す。止まっている再生への Skip は受け付けた意味で true を返す。
+- Notes: 人が見るときの見どころ — ランチャーの CinematicShowcase で、カットの再生中にスキップしたとき、終わった後にキャラクターのアニメーションが元どおり動き出すこと。敵のいるシーンでカットを再生したとき、途中で現れた敵がカットの間は動かず、終わった後に動き出すこと。
+- Notes: 要起票: 上のモードを Change で置き換えるときに生成か Enter が失敗すると、下のモードに Resume が届かない（`Library/Core/Private/GameMode/GameModeStateMachine.cpp` の 113 行の周り。コードを読んで見つけた）。止まっているカットへの Skip の保留が残り、入力も戻らない。
+- U33 評価器がクリップの無い区間でクリップ列を空で返す（直前のクリップの終端を保たない）: 着地(直し 0 回)
+- U34 アニメーションの最後の返却で外部駆動のメッシュの姿勢を onEnd に関わらず出し直し、時刻は restore の借り手が 1 つでもいたら戻す: 着地(直し 0 回)
+- U35 敵の停止の印を攻撃判定にも効かせる（新しく開かず当たりも評価せず、開いていた区間と命中の履歴は保つ）: 着地(直し 0 回)
+### G14-GR66-TRACKS 評価の 4 周目の差し戻しの直し（途中、2026-12-16、run 20261216-160451 の反復 1）
+- Done: 判断役の指示の 6 点のうち 3 点を入れた。(1) 評価器は、クリップの無い区間（最初のクリップの前・クリップの間・最後のクリップの後）でクリップ列を空で返す（直前のクリップの終端を保たない）。(2) アニメーションの最後の返却で、外部駆動のメッシュは返し方に関わらず借りる前の姿勢へ戻す。時刻は、借り手のうち 1 つでも時刻を戻す返し方なら戻す。(3) 敵の停止の印が立っている間、敵の攻撃判定は新しく開かず、当たりも評価しない。開いていた区間と命中の履歴は保ち、印が下りたら続きから評価する。
+- Next: 残りの単位（U36 再生の表の終わりの記録と IsValid、U37 環境の上書きの識別子、U38 理由のコメント、U39 Game 側の敵の停止の整理と仕上げのビルド）。指示書は `.harness/relay/G14-GR66-TRACKS-U36.brief.md` から `U39.brief.md` に書いてある。U39 が終わったら verify を回して完了にする。
+- Notes: 採った判断。
+  - 「敵の攻撃判定」は、生きている EnemyComponent と同じ Entity にある HitboxComponent とした（敵の基底が開け閉めする範囲と同じ。子の Entity はたどらない）。
+  - 印が立っている間も、区間の持ち主による明示の終了（EndAttack・アニメーションの終了イベント・Disable・EndPlay）は区間を閉じる。印そのものは区間を閉じず、最長の時間と再ヒットの間隔は止まっていた分だけ先へ延びる。
+  - 外部駆動のメッシュが借りる前に有効な姿勢を持っていなかったときは、最後の返却でカットの姿勢を消して、元の姿勢なしの状態に戻す。
+  - U33 の単位の作業ツリーには FreeType が無く、変えたオブジェクトのコンパイルだけで確かめた（U34・U35 は Game のリンクまで exit=0）。全体のリンクは U39 と仕上げの verify で確かめる。
+- U36 プレイヤーが終わった時点で再生の表を終わりにし、ハンドルの IsValid を現在の世代と照合する: 着地(直し 0 回)
+- U37 カットシーンの環境の上書きの識別子を、使用中のものと重ならないように割り当てる: 着地(直し 0 回)
+- U38 霧と雨量を lint の連続の変化の警告から外している理由と、通常の終わりでループしない音を鳴らし切る理由をコメントに書く: 着地(直し 0 回)
+- U39 Game の敵の停止を印の上げ下ろしだけにし、使い手のいなくなった毎フレームの口を消して、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- U40 停止中に Animator から届いた攻撃の区間の終わりで区間を消さず、印が下りた後に残りを評価してから閉じる: 着地(直し 0 回)
+### G14-GR66-TRACKS 3 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-015213 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が指示した 6 点をすべて入れた。前半の 3 点は上の「評価の 4 周目の差し戻しの直し（途中）」に書いたとおりで、その後に入れたものは次の 5 つ。
+  - スクリプトの再生の表は、プレイヤーが再生を終えた時点で、モードの Pop を待たずに `IsPlaying` で false、`IsFinished` で true を返す。Pop の後も、その枠（再生の要求 1 件の記録）を次の要求が使い回すまでは `IsFinished` が true を返す。`IsValid` はハンドルの世代（枠を使い回すときと `Reset` のときに進む番号）を枠の今の世代と比べて答える。枠の使い回しか `Reset` の後は、古いハンドルの `IsValid`・`IsPlaying`・`IsFinished`・`Skip` がすべて false を返す。
+  - 環境の上書きの識別子は、使用中のものを `GameCutsceneBridge` が覚え、新しい再生には空いている識別子を割り当てる。再生が終わると、上書きの層を外してから識別子を返す。
+  - 敵の停止では、Game の側は停止の要求（完了条件の「停止の印」。`PushEnemyPause` で出して `PopEnemyPause` で取り下げ、出した回数だけ取り下げると解ける）を 1 回出して 1 回取り下げるだけにした。攻撃判定を `Disable`・`Enable` で止める処理と、毎フレーム呼ばれる関数 `ICutsceneHost::OnFrameEnd` と、そこで敵を列挙していた処理は消した。攻撃判定は Gameplay の側が同じ要求を見て止める。
+  - 停止中に Animator から攻撃の区間の終わりの合図が届いても、区間を閉じない。停止が解けた後に、停止の始まりから合図が届くまでの長さだけ当たりを評価してから閉じる。
+  - 霧と雨量を台本の検査（lint）の連続の変化の警告から外している理由と、通常の終わりでループしない音を最後まで鳴らす理由を、コードのコメントに書いた。動作は変えていない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。ビルドのフォルダが無い状態から構成し直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD cf34da914、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-015213/verify-1.txt`。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。位置・表示・剛体の種別を複数のカットの間で共有する直しは、統合ブランチの `TASKS.md` にある G14-GR66-TRACKS-P2 が受け持つ。
+- Notes: 判断役が完了条件を変えた 4 点（人が後で見る点）。
+  - 霧と雨量の連続の変化は lint で警告しない。警告の目的は空の LUT の作り直しを避けることで、霧と雨量は LUT を作り直さない。
+  - 通常の終わりではループする音だけをフェードで止め、ループしない音は最後まで鳴らす。スキップと中断ではその再生の音をすべてフェードで止める。
+  - モードの Pop の後も、枠を使い回すまでは古いハンドルの `IsFinished` が true を返す。スクリプトは Tick のたびに問い合わせて終わりを知るので、Pop の時点で false にすると終わりを取りこぼす。`IsPlaying` と `Skip` は Pop の後は false を返す。
+  - 位置・表示・剛体の種別を複数のカットの間で共有する直しは、このタスクから外した。
+- Notes: 採った判断（上の「途中」の記録の続き）。
+  - 再生の表は問い合わせのたびにプレイヤーの状態を見て、終わったかを答える。モードが終わりを記録する前に問い合わせても、答えは同じになる。終わりの理由（通常・スキップ・中断）もプレイヤーの状態から求める。
+  - 環境の上書きの識別子は 65,536 個ある。全部が使用中のときは、その再生の環境のトラックを適用せず、警告を 1 回出す。
+  - 停止してから時間が進む前に区間の終わりの合図が届いたときは、評価する残りが無いので、停止が解けた後の最初の評価で区間を閉じる。
+- Notes: 前の記録に書いた既知の限界のうち、次の 3 つは無くなった。
+  - カットの途中で加わった敵も最初の更新から思考と攻撃が止まる。敵の基底と攻撃判定が、更新のたびに停止の要求が出ているかを見る。
+  - カットの開始時に開いていた攻撃の区間と命中の履歴は、カットの後も残る。
+  - 外部駆動のメッシュ（外から渡された姿勢を表示するメッシュ）は、姿勢を渡していたのが Animator でなくても、借りる前の姿勢に戻る。
+  - カットシーンのモードの生成そのものに失敗すると、スクリプトの再生の要求は開始待ちのまま残る。
+  - カットの一時停止中も音は進む（`ISoundSystem` に再生位置を保つ一時停止が無い）。
+- Notes: 人が見るときの見どころ。見本の台本（`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`）には animation・env・audio のトラックが無いので、ランチャーに載ったシーンの見た目は変わらない。トラックを足した台本をランチャーの CinematicShowcase で再生して、次の 2 つを見る。
+  - クリップの無い区間で、アクターがカットの前の姿勢に戻ること。カットの終わりとスキップの後に、アクターのアニメーションが元どおり動き出すこと。
+  - 敵が攻撃している最中にカットを始めたとき、カットの間は攻撃が当たらず、カットの後に同じ攻撃の続きが当たること。
+- Notes: 統合ブランチとの重なり。分岐の後に統合ブランチも変えたソースは `Game/GameApplicationHandler.cpp` と `Library/Modules/Gameplay/Private/Gameplay/Combat/CombatRuntime.cpp` の 2 つで、どちらも `git merge-tree` の結果に衝突は無い。衝突するのは `PROGRESS.md` の末尾の追記だけ。
+- U41 敵の攻撃判定の停止を ActorId が指す敵にも効かせ、停止中に届いた区間の終わりの残りを終了の位置まで含めて覚える: 着地(直し 0 回)
+- U42 スキップの経路で状態の書き込みを通るたびに仮の値を更新し、イベントを最後に通った順で 1 回ずつ並べる: 着地(直し 0 回)
+- U43 SkinnedMeshComponent が、最後に適用できた外部のローカル姿勢の写しを持ち、const で返す: 着地(直し 1 回)
+- U44 カットの借用で、メッシュが持つ外部姿勢の写しを保存と復元に使い、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+- U45 停止中に届いた区間の終わりが、もう数えたフレームのものかを Animator の更新の通し番号で見分ける: 着地(直し 0 回)
+### G14-GR66-TRACKS 4 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-065227 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が絞った完了条件の (1) から (4) を入れた。(5) のビルドは下の「確かめ」に書いた。上の U41〜U45 の行はそれぞれの変更を取り込んだときの記録。
+  - 敵の攻撃判定を止めるかどうかを、関数 `GameplayModule::IsEnemyAttackPaused` の 1 か所で決める。敵の停止の要求（`PushEnemyPause` で出して `PopEnemyPause` で取り下げる）が出ている間、攻撃判定を持つ Entity か、`HitboxComponent::GetActorId()` が指す Entity に、生きた `EnemyComponent` があれば止める。止めている間は `BeginAttack` が false を返し、開いていた攻撃の区間（攻撃判定が当たりを評価する期間）は当たりを評価しない。攻撃の開始（`BeginAttack`）、区間の終わりを Animator が知らせる合図の処理、毎フレームの当たりの評価（`CombatRuntime::Evaluate`）の 3 か所がこの関数を呼ぶ。
+  - 停止中に区間の終わりの合図が届いたら、停止が始まってから区間の終わりの位置までの長さを、残りとして覚える。停止が解けた後は、残りを使い切るまで同じ区間と同じ命中の履歴のまま当たりを評価する。残りが 0 のときだけ、停止が解けた後の最初の評価で区間を閉じる。
+  - 合図が届いたフレームの時間をもう残りに数えたかは、Animator の更新の通し番号（`UpdateAnimation` のたびに 1 進む）を、直前の評価で記録した番号と比べて見分ける。U41 では World の Tick の番号で見分けていた。その見分け方では、グラフの差し替えのような中断で合図が届くときに、同じフレームの時間を二重に数える場合と、停止の前のフレームの時間を数える場合があったので、U45 で替えた。
+  - スキップでは、今の時刻から終端まで分岐と戻りをたどって、通るイベントを先に決める。その間、`onSkip=run`（スキップでも実行する指定）の状態の書き込みを通るたびに、分岐が読む仮の値を求め直す。スキップの終わりに、`onSkip=run` のイベントを最後に通った順で 1 回ずつ送る。
+  - `SkinnedMeshComponent` は最後に適用した外部の姿勢（外から渡された関節ごとのローカル姿勢）の写しを持ち、`GetLastAppliedLocalPose()` で返す。カットがアクターのアニメーションを借りるときは、モデル行列を分解せずにこの写しを保存し、返すときに同じ姿勢を出し直す。ルートのスケールが (-1,1,1) の姿勢でも、Animator を止める処理とクリップの適用を見送らない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。CMake の構成からやり直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD 81bb8afe9、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-065227/verify-1.txt`。変更ごとの出力は同じフォルダの `unit-U41-verify.txt` から `unit-U45-verify.txt` まで。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: U41〜U44 は前の実行（run 20261217-022620）で取り込んだ。その実行は、取り込んだ後に同じビルドが exit=0 で通った後、この記録を書く前に利用枠の上限で止まった。今回の実行で U45 を足し、ビルドを確かめ直した。
+- Notes: 採った判断。
+  - 停止が解けた後は、残りをちょうど使い切るフレームまで当たりを評価する。残りより長いフレームでは当たりを評価せずに区間を閉じる。通常の再生でも、区間の終わりが途中に来たフレームでは当たりを評価しない。
+  - 完了条件の例（残り 12 ms で停止し、停止中の最初のフレームが 16 ms、停止が解けた後の最初のフレームが 4 ms）では、覚える残りは 12 ms になる。4 ms のフレームは同じ区間のまま評価し、残りは 8 ms になる。
+  - 停止中に同じ区間の終わりの合図がもう一度届いても、最初に覚えた残りを変えない。
+- Notes: 残っている既知の限界。前の記録に書いた 3 つは変わらない。今回わかった 2 つは、下の「要起票」の 2 行に書いた。
+- Notes: 要起票: 敵の停止中に、攻撃の区間が開いている敵の Animator で `UpdateAnimation` がイベントのキューを進める前に失敗し、同じフレームの当たりの評価より前に `SetGraph` で区間が中断されると、攻撃判定が前のフレームの時間を残りに余分に足し、停止が解けた後に当たりを評価する時間がその分だけ延びる（`Library/Core/Private/Component/AnimatorComponent.cpp` の `UpdateAnimation`。コードを読んで見つけた。動かして確かめてはいない）。`UpdateAnimation` は失敗しても更新の通し番号を進めるが、キューが覚える経過時間（中断の合図に入る時間）は前のフレームの値のまま残る。再現するには、その Animator の `UpdateAnimation` へ負の dt を渡してから、当たりの評価の前に `SetGraph` を呼ぶ。直すには Animator の側の変更が要り、このタスクの paths の外。
+- Notes: 要起票: 戻りのある台本が、実数で登録したキーに `-0` と `+0` を書くと、スキップの後に残る 0 の符号が通常の再生と違うことがある（コードを読んで見つけた。動かして確かめてはいない）。例は、実数のキー `x` の初めの値が 1 で、時刻 0 に `x=-0`、時刻 1 に「`y` が真なら 5 へ」、時刻 2 に `x=0`、時刻 3 に `y=true`、時刻 4 に「0 へ戻る」を置いた台本。通常の再生では `x` は `-0` で終わり、スキップでは時刻 2、3、0 のイベントの順に送るので `+0` になる。状態のストアが等しい値を書き換えないので、完了条件が決めた「最後に通った順で 1 回ずつ」の送り方ではこうなる。数値としては等しく、分岐が読む仮の値は通常の再生と同じ。直すなら、スキップの終わりに書く値を、最後に通ったときの仮の値に替える方法がある。
+- Notes: 人が見るときの見どころ。見本の台本（`Assets/Cutscenes/showcase_basic`・`showcase_outdoor`）にはアニメーションのトラックも分岐も戻りもなく、ランチャーの CinematicShowcase のシーンには敵がいないので、CinematicShowcase では今回の変更で動きが変わる場面は出ない。今回の変更を見るときは次の 3 つの場面を用意する。
+  - 敵のいるシーンで、敵が攻撃している最中にカットを始める。カットの間は攻撃が当たらず、カットの後に同じ攻撃の続きが当たること。攻撃判定が敵とは別の Entity に付いていて `ActorId` で敵を指す場合も同じ。
+  - 状態の書き込みと分岐と戻りのある台本をスキップする。スキップの後の状態の値と分岐の先が、スキップせずに最後まで再生したときと同じこと。
+  - ルートのスケールが (-1,1,1) のアクターにアニメーションのトラックを当てる。クリップの無い区間とカットの終わりに、アクターがカットの前の姿勢に戻ること。
+- Notes: 統合ブランチとの重なり（統合ブランチの先頭は 24a65d74d）。分岐の後に統合ブランチも変えたファイルは 13 個で、`git merge-tree` の結果に衝突が出るのは、次のソース 4 つと `PROGRESS.md` の末尾の追記。前の記録の時点では、ソースの衝突は無かった。
+  - `Game/Cutscene/GameCutsceneBridge.h` と `GameCutsceneBridge.cpp`: このタスクが足した `GetAnimationBorrows`・`GetEnvironmentScopes` と、統合ブランチが足した `CollectActorNames` が同じ場所に並ぶ。両方を残す。
+  - `Library/Modules/Cinematic/Public/Cinematic/CutscenePlayer.h`: このタスクが `Skip()` の説明を書き換え、統合ブランチがその隣に `ReplaceTimeline` を足した。`ReplaceTimeline` を残し、`Skip()` の説明はこのタスクの文にする。
+  - `Library/Modules/Cinematic/Private/Cinematic/TimelineEditModelKeys.cpp`: このタスクが `WriteKeyValue` の引数を時刻から `TimelineKeyRef` に変え、統合ブランチが同じ呼び出しを複数のキーを書く形に書き直した。統合ブランチの形を残し、呼び出しの引数を `TimelineKeyRef` に合わせる。
+- U46 停止中に届いた攻撃の区間の終わりでも、その場で区間を閉じる形に戻し、残り時間を数える記録を消して、全体の Game のビルドで仕上げを確かめる: 着地(直し 0 回)
+### G14-GR66-TRACKS 5 回目の差し戻しへの対応（完了、2026-12-17、run 20261217-122209 の反復 1）
+- Done: 判断役（止まったタスクの進め方を決めるタスクボードの役）が書き直した完了条件の (1) から (3) に合わせて実装を直した。(4) のビルドは下の「確かめ」に書いた。上の U46 の行はこの変更を取り込んだときの記録。
+  - カットシーンは再生の間、敵の停止の要求を出す（`PushEnemyPause` で出して `PopEnemyPause` で取り下げる）。この要求が出ている間に、攻撃の区間（攻撃判定が当たりを評価する期間）の終わりを知らせる合図が Animator から届いたら、停止していないときと同じくその場で区間を閉じる。グラフの差し替えのような中断で届く合図も同じように扱う。閉じた区間の続きは停止が解けた後も評価しない。この扱いは判断役が決めた。
+  - これまでの実装は、停止中に合図が届いても区間を閉じず、停止が始まってから区間の終わりまでの時間を残りとして覚え、停止が解けた後にその時間だけ当たりを評価していた。この作りをやめた。残りを覚えるための記録（`EDeferredEnd`・`m_DeferredEnd`・`m_WindowPausedSeconds`・`m_LastAnimatorUpdateSerial`・`m_LastPausedTickSeconds`・`m_DeferredEndRemainingSeconds`・`GetAnimatorUpdateSerial`）を消し、`CombatRuntime::Evaluate` でその記録を書く所と、残りが尽きたら区間を閉じる分岐も消した。
+  - やめた理由は 2 つある。停止中も Animator は進み、攻撃判定の姿勢も更新されるので、攻撃の振りが終わった後に残りを評価すると、振り終えた後の姿勢で当たりを取ることになる。また、停止していないときも、合図が届いたフレームでは先に区間を閉じてから当たりを評価するので、フレームの頭から区間の終わりまでの当たりはもともと取っていない。
+  - 停止中の次の動きは変えていない。`BeginAttack` は開いている区間と命中の履歴を変えずに false を返す。開いている区間の当たりは評価しない。区間の寿命（`MaxDurationSeconds`）と再ヒットまでの時間は進まない。停止の前に開き、停止中に終わりの合図が届かなかった区間では、停止が解けた後も同じ攻撃の識別子と命中の履歴のまま当たりの評価を続ける。
+  - `HitboxComponent.cpp` は基準（このタスクを始める前のコミット d3510f33d）との差が `BeginAttack` の 1 か所だけになった。`CombatRuntime.cpp` の基準との差は当たりの評価の最初のループで停止を扱う所だけになった。
+  - 説明のコメントを新しい動きに合わせた。直したのは `HitboxComponent.h` の `BeginAttack`・`GetWindowOpenedAt`・`BindAnimator`、`IGameplayModule.h` の `PushEnemyPause`、`Game/Cutscene/CutsceneEnemyPause.h` のクラスと `End`。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0。CMake の構成からやり直し、995 段を回して `Game/Debug/Game.exe` のリンクまで通った（HEAD f3663c1c1、未コミットの変更なし）。出力は `.harness/relay/G14-GR66-TRACKS.verify/verify-1.txt`、写しは `.harness/runs/20261217-122209/verify-1.txt`。U46 を確かめたときの出力は写しと同じフォルダの `unit-U46-verify.txt` で、消した名前を検索して一致が無かったこと、基準との差分、行末を比べた結果を含む。完了条件の (1) から (3) の動きはコードを読んでたどった。動かしては確かめていない。試験は作っていない・回していない。アプリの起動と撮影はしていない（回さない決まり）。
+- Next: なし（評価待ち）。
+- Notes: 採った判断。判断役は `ResolveBoundAnimator`（購読中の Animator が生きているかを確かめる関数）を残してよいとしていた。`GetAnimatorUpdateSerial` を消すと呼び出し元が `DetachAnimator` だけになるので、`ResolveBoundAnimator` も消して `DetachAnimator` を基準の形に戻した。動きは変わらない。
+- Notes: 前の記録（4 回目の差し戻しへの対応）のうち、今回の変更で当てはまらなくなったものは次の 4 つ。「要起票」の 2 行目（`-0` と `+0` の符号）は変わらず残る。
+  - Done の 1 つ目のうち「3 か所がこの関数を呼ぶ」。区間の終わりの合図の処理は停止中かどうかを見なくなった。`GameplayModule::IsEnemyAttackPaused` を呼ぶのは `BeginAttack` と `CombatRuntime::Evaluate` の 2 か所になった。
+  - Done の 2 つ目と 3 つ目（残りを覚えることと、Animator の更新の通し番号で見分けること）と、「採った判断」の 3 つ。残りを数える作りを消した。
+  - 「要起票」の 1 行目（`UpdateAnimation` が失敗した直後の中断で、前のフレームの時間を残りに余分に足す）。残りを数えなくなったので起きない。起票は要らない。
+  - 「人が見るときの見どころ」の 1 つ目（カットシーンの後に同じ攻撃の続きが当たる）。下の見どころの 2 つの場面に置き換える。
+  - 敵の停止中に Animator が攻撃の区間の終わりの合図を配ると、その区間はその場で閉じ、カットシーンの後に続きは当たらない。カットシーンの後も同じ振りの続きを当てたいときは、カットシーンの間その敵のアニメーションを止める（カットシーンのアニメーションのトラックで借りる）。そうすると、終わりの合図は Animator が動き出した後に届き、区間はそのまま続く。
+  - 停止中に Animator から届いた開始の合図は断る。停止中に始まった振りの区間は、停止が解けた後も開かない。
+  - 前の記録に書いた 3 つ（モードの生成に失敗したときの再生の要求、一時停止中の音、Spawn のアクターのモデルの読み込み・字幕・寿命の操作）は変わらない。
+- Notes: 人が見るときの見どころ。敵の停止の要求を出すのはカットシーンだけなので、カットシーンを再生しないシーンの動きは変わらない。見本の台本とランチャーの CinematicShowcase のシーンには敵がいないので、CinematicShowcase でも動きが変わる場面は出ない。今回の変更を見るときは、敵のいるシーンで次の 2 つの場面を用意する。
+  - 攻撃の区間をアニメーションの合図で開閉する敵（攻撃のプロファイルに `WindowEventName` を指定した敵）が攻撃している最中にカットシーンを始め、カットシーンの間に振りのアニメーションが終わる場面。その振りはカットシーンの間もカットシーンの後も当たらない。カットシーンの後に始まる次の振りはいつもどおり当たる。
+  - 敵の基底（`EnemyComponent`）が、攻撃のパターンの段（`bHitWindow` を指定した段）で区間を開いている最中にカットシーンを始める場面。停止中は段の時間も進まないので、カットシーンの間は当たらず、カットシーンの後に同じ区間の続きが当たる。カットシーンの前に当たった相手の命中の履歴は残り、再ヒットの決まり（同じ相手には 1 回だけ、など）はカットシーンの後もその履歴を使って判定される。
+- Notes: 統合ブランチとの重なり（統合ブランチの先頭は 9771a8495）。`git merge-tree` の結果に衝突が出るのは、前の記録と同じソース 4 つと `PROGRESS.md` の末尾の追記。今回変えた 5 つのファイルに衝突は無い。
+
+- G14-GR66-TRACKS 要起票: Animator が付いたアクターにクリップの姿勢を適用し、アクターと必要な資産を変えずに `ReplaceTimeline()` でそのアクターのアニメーショントラックをすべて外すと、直前の姿勢が残り、Animator も停止したままになります（`ActorBinding.cpp:97`、`CutsceneAnimation.cpp:64–67`）。
+
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-065223 の反復 2、完了）
+- U1 子のプロセスを起動して見張る口（PlatformProcess）と Windows の実装: 着地(直し 0 回)
+- U2 再読み込みの判断の純関数（版・畳み込み・引き継ぐ状態・出力の末尾）: 着地(直し 0 回)
+- U3 元のファイルの特定と AssetCook の段の組み立て: 着地(直し 0 回)
+- U6 資産の記録が骨格の読み込みの結果を自分で持つ: 着地(直し 0 回)
+- U5 ビューア専用の骨格の runtime で試行のマニフェストから読む: 着地(直し 0 回)
+- U4 試行のマニフェストから静的モデルを同期に読む: 着地(直し 0 回)
+- U8 資産 1 本を新しい版に差し替え、状態を引き継ぐ: 着地(直し 0 回)
+- U7 確認ビューアの資産の数と GPU の資源の数をログに出す: 着地(直し 0 回)
+- U13 再読み込みの進行（U9 と同じ差分を今の実行枠で当て直す）: 着地(直し 0 回)
+- U10 モードへの組み込みと ImGui の表示: 着地(直し 0 回)
+- U11 撮影の台本 Scripts/CaptureAssetViewer.ps1（書くだけ）: 着地(直し 0 回)
+- U12 文書と仕上げの確かめ: 着地(直し 0 回)
+- Done: 確認ビューア（asset-preview）で、表示中の資産の元のファイル（glTF/GLB・`<元>.import.json`・外部のバッファと画像）を `FileChangeWatcher` で見張り、落ち着いたら AssetCook を子のプロセス（`PlatformProcess.h` に足した `SpawnProcess`・`PollProcess`・`TerminateProcess`。Windows は CreateProcessW で窓を出さない）で焼き、`.harness/viewer-assets/<セッション>/<名前>/a<試行>/` の専用のマニフェストから `viewer/<名前>#<版>` を読んで親と子の Entity を作り直すようにした。回転台の角度・クリップ・再生の時刻を引き継ぎ（カメラはリグを作り直さないので動かない）、`ASSET_VIEWER_RELOAD path=… version=… cook_ms=…` を出す。失敗では前の版を残し、`ASSET_VIEWER_RELOAD_FAILED` と AssetCook の出力の末尾をログと ImGui の窓に出す。焼き・読み込みの最中の変更は 1 回にまとめる。初回の配置と差し替えのたびに `ASSET_VIEWER_ASSET`・`ASSET_VIEWER_RESOURCES` を出す。撮影の台本 `Scripts/CaptureAssetViewer.ps1`（書いただけで実行していない）と、`Docs/Architecture/SkeletalAssetRuntime.md` の「元のファイルの変更で焼き直す」を足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。ctest の行は試験を作らない・回さない決まりで回していない。`PlatformProcessSpawnTest`・`AssetViewerReloadPlanTest` も同じ決まりで作っていない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --asset-preview-model=<メッシュ 1 つ・プリミティブ 1 つの .gltf の論理パス>` で入り、`Assets/` の元の .gltf を保存し直すと「資産プレビュー」窓の「版」が 1 増え、Game.log に `ASSET_VIEWER_RELOAD` が出る。元の .gltf を壊して保存すると「最後の失敗」と AssetCook の出力の末尾が出て、前の版が表示されたままになる。台本の実行（`-ReloadCount 10` での GPU の資源の増え方を含む）は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み込みは試行ごとの専用の AssetSystem で行い、共有のマニフェスト・キャッシュ・骨格の session は変えない。静的モデルは NVMESH v0 で焼いて GameThread で同期に読む（大きな資産では一時的に止まる）。骨格つきはビューア専用の SkeletalAssetRuntime で読む。試行の出力は自動では消さない。旧版の GPU の資源はシーンを出るまで解放しない。台本の構文は pwsh の無い環境なので機械では検査しておらず、読んで確かめた。
+- 済み（差し戻しへの対応）: BVH から足したクリップを持つ資産の焼き直しは、元のファイルの隣のビューア専用の設定 `<元>.preview.json`（BVH 1 本とクリップ 1 件の組）で扱うようにした。
+- 要起票: 静的モデルの焼き直しを NVMESH v1 にし、材質の画像を専用のマニフェストから読む口（v0 はメッシュ 1 つ・プリミティブ 1 つで、材質は先頭の 1 つだけ）。
+- U14 BVH を足すビューア専用の設定の読み取り: 着地(直し 0 回)
+- U15 骨格の材質スロットと glTF の画像の対応: 着地(直し 0 回)
+- U16 試行のマニフェストを 1 つにまとめる: 着地(直し 0 回)
+- U17 焼いた画像の画素の取り出しを共有の関数へ移す: 着地(直し 0 回)
+- U18 見張りの基準を取り終えた合図をログに出す: 着地(直し 0 回)
+- U20 元の特定と焼きの段に BVH・骨格の画像・段ごとのマニフェストを足す: 着地(直し 0 回)
+- U19 試行で焼いた画像から骨格の材質を作る: 着地(直し 0 回)
+- U21 撮影の台本の直し（読み込みの許可・拒否の記録・合図の待ち・安全な書き換え・GLB）: 着地(直し 1 回)
+- U22 再読み込みの進行に併合・BVH の失敗・クリップの欠落の警告・骨格の材質を組み込む: 着地(直し 0 回)
+- U24 文書の差し戻し対応分を当て直す（U23 の差分を今の実行枠へ）: 着地(直し 0 回)
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-115223 の反復 1、差し戻し 1 回目への対応を完了）
+- Done: 評価の差し戻し 7 件に対応した。(1) BVH: 骨格つき資産の隣のビューア専用の設定 `<元>.preview.json`（`version: 1` と `bvh` の `file`・`role_profile`・`operation`（add/replace）・`clip_name`）を見張り、BVH と役割の対応表も見張って、モデルの焼きに `--bvh --role-profile --clip-operation --clip-name` を足す。設定が壊れていれば焼かずに失敗にし、見張りの開始時にも `ASSET_VIEWER_RELOAD_WARNING reason=bvh_settings_invalid:…` を出す。前の版にあったクリップ名が新しい版に無ければ `reason=clips_missing` の警告をログと ImGui に出す。(6) 骨格つき資産の外部画像: 材質スロットが使う基本色・法線・金属度粗さの画像を見張って試行で焼き、スロットごとに材質を作って新しい Entity に付ける（版 0 は今までどおり既定の材質）。画像の段は別のマニフェストに書き、全段の成功後に Game で `manifest.json` へまとめてから読む（静的モデルで画像の段がモデルの項目を消していた不具合も直った）。(4) 見張りの基準を取り終えたら資産ごとに `ASSET_VIEWER_WATCH_READY path=… source=…` を出す。(2)(3)(5)(7) 台本 `Scripts/CaptureAssetViewer.ps1`: `--allow-loose-skeletal` を付け、既定のマニフェストが無いときは `-OutDir` の下に空のマニフェストを作る。`ASSET_PREVIEW_LIMIT_REJECTED` を版 0 の資産と `failures` に記録する。`ASSET_VIEWER_WATCH_READY` を待ってから書き換える。書き換えと戻しは直前に自分が書いた中身と一致するときだけ行う。`.glb` は先頭の JSON チャンクの末尾に空白を足してチャンクとファイルの長さを直す。`Docs/Architecture/SkeletalAssetRuntime.md` にこれらを書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify のビルドを試験のターゲットを外した形（`cmake --build build --config Debug --target AssetCook Game -- /m:1`、ImGui ありの構成を構成し直して 1129 段）で回し、終了コード 0（AssetCook.exe と Game.exe までリンク、`FAILED`・`error:` は 0 件。`.harness/runs/20261217-115223/verify-build.txt`、記録は `verify-record.json`）。ctest の行は試験を作らない・回さない決まりで回していない。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<外部画像を使う骨格つきの .gltf の論理パス>` で入り、材質が参照する画像を保存し直すと「資産プレビュー」窓の「版」が 1 増え、版 1 から画像の付いた材質で表示される（版 0 は既定の材質）。同じ資産の隣に `<元>.preview.json` を置くと最初の再読み込みから BVH のクリップがクリップの一覧に加わる。台本の実行は G18-GR101-CHECK で行う。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: BVH の設定は資産 1 つにつき 1 組（AssetCook が 1 回に 1 組しか受けないため）で、版 0 には適用しない。骨格つき資産の埋め込み画像は対象外。単位 U23（文書）は前の実行枠で止まって取り込めなかったので、同じ差分を U24 で当て直した（差分は同一）。
+- U26 画像の無い材質の枠に既定の材質を明示する: 着地(直し 0 回)
+- U27 名前がちょうど none のクリップを %6Eone と書く: 着地(直し 0 回)
+- U25 試行で足した監視先の基準が確定するまで焼きを待つ: 着地(直し 1 回)
+- U28 文書に待ちと材質と none の扱いを書き、仕上げのビルドを確かめる: 着地(直し 0 回)
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-120712 の反復 1、判断役の再開後に差し戻し 2 周目の 3 点を直して完了）
+- Done: (a) 試行の開始時に元を解決し直して監視先を足したときや、監視先の内容がまだ確定していないときは、全部の監視先が `QuerySettledContent` で `Settled` になるまで AssetCook を起動せず、版・試行の数・開始のログも進めない。待つ間は確定を待つパスの一覧だけを調べ、元の glTF は読み直さない。確定したら元を解決し直し（BVH の有無も確かめ直し）てから起動する。列にほかの資産がいれば待つ資産を末尾へ回す。(b) 骨格つきの差し替えで試行の材質が 1 つでもあれば、画像の無い枠にも `data.m_FallbackMaterial` を明示して slot 0 の材質が出ないようにした。(c) `ASSET_VIEWER_ASSET` の `clips=` で名前がちょうど `none` のクリップを `%6Eone` と書く。文書 `SkeletalAssetRuntime.md` にも 3 点を書いた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まりで、起動しての確かめは G18-GR101-CHECK で行う。
+- 人が見るときの見どころ: `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、(1) 隣の `.preview.json` に未作成の BVH を指定して `bvh_file_missing` を出した直後に BVH を置くと、次の試行で BVH のクリップが入る。(2) slot 0 だけ外部画像を使い slot 1 の画像参照を外して保存すると、slot 1 は既定の材質で表示される。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 読み取りが失敗し続ける監視先がある資産は確定するまで焼き直さない（ほかの資産は先に回す）。待ちの上限は設けていない。
+- U29 確定を待つ間に今の監視先が変わったら待つ一覧を捨てて解決し直す: 着地(直し 0 回)
+- U30 台本でカンマを含む値を部分ごとに引用し、仕上げのビルドを確かめる: 着地(直し 0 回)
+
+## G18-GR101-ASSET-RELOAD（2026-12-17、run 20261217-124056 の反復 1、判断役の再開後に差し戻し 3 周目の 2 点を直して完了）
+- Done: (a) 監視先の確定を待っている間に、その資産の今の監視先（元のモデル・`.preview.json`・`.import.json`・外部参照）の変更が確定して通知が届いたら、待つパスの一覧を捨てる。次の試行の開始で元を解決し直し、解決し直した監視先だけが `Settled` になるのを待つ。参照から外れたパス（別のプロセスが開いたままの BVH、glTF から外した画像やバッファ）が読めないままでも、参照先を直せば AssetCook が起動する。版と試行の数は、今の監視先がすべて `Settled` になってから進める順序のまま（`AssetPreviewReload.cpp` の `PollChanges`）。(b) `Scripts/CaptureAssetViewer.ps1` の `Format-ViewerArgument` で、値にカンマがあるときはカンマで分けた部分ごとに引用し、空白なしでカンマでつなぐ（`walk,run,idle` → `"walk","run","idle"`）。`CaptureScene.ps1` の「カンマ + 英字」での分割に掛からない。カンマの無い値は今のまま。`SkeletalAssetRuntime.md` の監視の節と台本の節に 1 文ずつ足した。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` でタスクの verify `cmake --build build --config Debug --target AssetCook Game -- /m:1` を回し exit=0（HEAD 18208a3、AssetCook.exe・Game.exe のリンクまで。`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。`pwsh` が無いため台本の構文の検査はしていない（差分を読んで確認）。試験は決まりにより作らず回していない。撮影・起動の確かめは回さない決まり。
+- 人が見るときの見どころ: (1) `--scene=asset-preview --imgui --allow-loose-skeletal --asset-preview-skeletal=<骨格つきの .gltf>` で入り、隣の `.preview.json` が指す BVH を別のプロセスが書き込み用に開いたまま設定を保存する。その後 `.preview.json` を読める別の BVH に書き換えると、焼き直しが始まり新しいクリップが入る。(2) `Scripts/CaptureAssetViewer.ps1 -Clip 'walk,run,idle'` のようにカンマを含む値で、クリップの選択が 1 つの値として Game に届くか（隣り合う引用の部分を 1 つの引数につなぐ Windows の引数の読み方に頼る）。起動しての確かめは G18-GR101-CHECK で行う。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 待つ一覧を捨てるのは、その資産の監視先の変更が確定して通知が届いたとき（列にいるか・段階を問わない）。参照先が変わらないまま読めないファイルがある間は、今までどおり確定するまで焼き直さない（待ちの上限は設けていない）。
+- U31 根のファイルが確定するまで元を解決せず、確定内容が変わったら待つ一覧を捨てる: 着地(直し 0 回)
+
+## G18-GR101-ASSET-RELOAD（反復 6・4 周目の差し戻しの直し）
+- Done: 確認ビューアの再読み込みで、元のモデル・`.import.json`・骨格つきの `.preview.json` が見張りですべて確定するまで、元を調べ直さずに待つようにした（`AssetPreviewReload.cpp` の `BeginAttempt`）。元のモデルが無いという失敗（`source_missing`）は、削除が確定したときだけ記録する。待つ一覧を作るときにこの 3 つの確定した内容（有無とハッシュ）を残し、今の内容と違えば通知が無くても一覧を捨てて調べ直す。`cmake --build build --config Debug --target AssetCook Game -- /m:1` は exit=0（`.harness/relay/G18-GR101-ASSET-RELOAD.verify/verify-1.txt`）。
+- Next: G18-GR101-CHECK
+- Notes: 採った判断: 調べ直しが実際に読んだモデルと `.preview.json` の内容（ハッシュ）が、見張りの確定した内容と違うときは、その結果を使わずに待つ処理も足した（保存の途中の内容から待つ一覧を作らないため）。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: asset-preview のシーンで骨格つきの資産を表示し、元の glTF や `.preview.json` を保存し直す・一時的に別名にして戻す操作をして、焼き直しが止まらず `ASSET_VIEWER_RELOAD` が出ること、元を本当に消したときだけ `source_missing` が出ること。
+
+- U1 state.set が double に書くゼロを +0.0 にそろえる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P4
+- Done: `state.set` が double のキーへ書く値がゼロのときは +0.0 にそろえ、ゲームの状態への書き込み(`TryApply`)とスキップ中に分岐が読む仮の値(`TryPreview`)の両方に同じ値を使うようにした(`CutsceneStateEvent.cpp` の `HandleStateSet`)。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P4.verify/verify-1.txt`)。
+- Next: なし
+- Notes: 採った判断: `TryPreview` の分岐 `current == value ? current : value` は残し、コメントだけ直した。state.set が書くゼロは常に +0.0 なので仮の値は "0" になるが、ほかの経路で元から -0.0 が入っていればストアは等しい値を書き換えずにその符号を残すため、仮の値もそれに合わせる。試験と撮影・計測の確かめは回さない決まり。人が見るときの見どころ: double の状態キーへ -0.0 と 0.0 を書くカットシーンを、通常の再生とスキップの両方で終えたとき、分岐の結果と状態の値が同じになること。
+- U2 保管庫の double のゼロを +0.0 にそろえ、TryPreview の符号を残す分岐をやめる: 着地(直し 0 回)
+
+### G14-GR66-TRACKS-P4 完了(2026-12-17)
+- Done: state.set が double のキーへ書くゼロと、保管庫(GameStateStore)の SetDouble・キー一覧の既定値のゼロを +0.0 にそろえた。TryPreview は元の符号を残す分岐をやめ、そろえた値をそのまま仮の値にする。判断役の案 1 に従い paths に GameStateStore.cpp を足した。
+- 検証: cmake --build build --config Debug --target Game(Ninja のため /m:1 は付けない)が Game.exe のリンクまで成功(exit=0)。
+- Notes: 表から見える違いは、double のゼロを文字列にしたとき "-0" が "0" になることだけ。見どころはカットシーンの state.set で x=-0.0 → x=0.0 と書く台本をスキップした場合と通常に再生した場合で、x の表示がどちらも "0" になること。
+
+- U1 アクターの位置・表示・剛体の種別の借用をブリッジの共有記録にする: 着地(直し 0 回)
+## G14-GR66-TRACKS-P2（反復 1）
+- Done: 借りる前の位置・回転・拡縮(ローカル)、Component ごとの表示、剛体の種別を、Entity の ObjectId ごとの共有の記録(借り手の数つき)として `GameCutsceneBridge` の `CutsceneActorBorrows` に置いた。後から借りたカットにも最初に借りる前の値を返す。返却(restore・keep・hide・destroy・中断)では項目ごとの申し出だけを記録し、カットの後片付け(`ReleaseBorrowed`)で数を 1 減らす。最後の借り手のときだけ、項目ごとに「戻す申し出があれば借りる前の値、無くて非表示の申し出があれば非表示、どちらも無ければ今の値」を当てる。アクターが消えていれば記録を捨て、ホストが壊れるときも残りを中断として片付ける。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
+- Next: なし
+- Notes: 採った判断: 返却かどうかは、復元のマスクに Body が含まれるかで見分ける(返却のマスクはすべて Body を含み、再生中のタイムライン差し替えの復元は含まない)。数を減らして結果を当てるのは、返却の呼び出しのその場ではなく、同じ終了処理の中で続く `OnCutsceneEnded` の後片付けにした。hide の非表示は返却の後で別に呼ばれるので、それを受けてから結果を決めるため。ほかのホストが記録を捨てた後(アクターを見失ったとき)に届いた返却は、何も当てない。撮影・計測の確かめは回さない決まり。人が見るときの見どころ: 同じアクターを動かす 2 つのカットシーンを重ねて再生し、先に始めたほうと後に始めたほうのどちらを先に終えても(スキップ・中断を含む)、最後にアクターが最初の位置・表示・剛体の種別に戻ること。
+- U2 借用中のアクターを見失ったら共有記録を捨てる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P2（反復 2）
+- Done: 評価の差し戻しを直した。借用中のアクターが破棄された・見つからなくなったと分かった時点(`FindLiveActor` が見失う全経路。`IsActorAlive` を含む)で、ObjectId と通し番号が合う共有の記録を借り手の数に関係なく捨てる。後から届く返却は何も当てず、後で同じ名前を借りたときは今の値で記録を作り直す。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P2.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 見た目の確かめは回さない決まり。人が見るときは、同じアクターを借りる 2 つのカットシーンを重ねて再生し、先に始めたカットを先に終えた場合・後に終えた場合・スキップした場合のどれでも、アクターが借りる前の位置・表示に戻ることを見る。
+
+- U1 アニメーショントラックが無くなったアクターの借用を Apply の中で返す: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P6（反復 1）
+- Done: 再生中のタイムライン差し替えでアクターのフレームからアニメーションが無くなったとき(トラックの「有効」を外す・別のトラックだけ「ソロ」にする・トラックを消す)、`CutsceneAnimation::Apply` はこのホストがそのアクターを借りていれば借用を返す。最後の借り手なら、外部駆動の印・再生の倍率・ループ・時刻・姿勢・再生中の印と Animator の停止・評価・Tick を、時刻を戻す返却と同じく借りる前の値へ戻す。ほかのカットもまだ借りていれば借り手の数を 1 減らすだけで、時刻を戻す印は変えない。トラックがまた有効になると次の `Apply` でそのときの状態から借り直す。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P6.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 採った判断: 返却の本体を private の `Release` に切り出し、`Restore` は時刻を戻す印を記録してから返す、トラックが無くなったときは印を記録せずに返す、の違いだけにした。試験と撮影・計測の確かめは回さない決まり。人が見るときの見どころ: カットシーンの編集画面でアニメーションのクリップを当てているアクターを再生し、そのトラックの「有効」を外す・別のトラックだけを「ソロ」にする・トラックを消したときに、アクターが借りる前の姿勢と通常のアニメーションに戻ること。トラックを戻すとクリップの姿勢がまた当たること。
+- U2 全アクターの書き込みの後の合図で、アニメーションの届かなかったアクターだけ借用を返す: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P6（反復 3）
+- Done: 評価の差し戻し(同じ実体を別の名前で 2 回登録し、片方だけにアニメーショントラックがあると、もう片方の「アニメーションの無い」フレームでクリップの姿勢と止めた Animator を戻してしまう)を直した。`ICutsceneHost` に既定で何もしない `OnActorFramesWritten()` を足し、`CutsceneFrameWriter::Write` が全アクターの `ApplyActorFrame` の後・`ApplyEnv` の前に必ず 1 回呼ぶ。`CutsceneAnimation::Apply` はアニメーションの有無を記録するだけにし、合図を受けた `ReleaseActorsWithoutAnimation` が、その回にアニメーションの無いフレームだけが届いたアクターの借用を返す(返し方は反復 1 の `Release` のまま)。`GameCutsceneHost` が override して `FindLiveActor` で引いた Entity を渡す。`cmake --build build --config Debug --target Game -- /m:1` は終了コード 0。
+- Next: なし(評価待ち)。
+- Notes: 判断役の判断(選択肢 1)に従い、paths を 6 ファイルに広げた。公開の受け口 `ICutsceneHost` に仮想関数を 1 つ足したので危険地帯の扱い。フレームが 1 度も届かなかったアクターと、メッシュが見つからないアニメーションのフレームの扱いは今までと同じ。見た目の確かめは回さない決まり。人が見るときは、カットシーン編集画面で再生中にアニメーショントラックの「有効」を外す・別のトラックだけ「ソロ」にする・トラックを消すと、そのアクターが借りる前の姿勢と通常の再生に戻ること、また同じアクターを 2 つの名前で登録して片方にだけアニメーションを付けたカットで、クリップの姿勢が保たれることを見る。
+
+- Notes: 済み（G18-GR104-MASKED-ANYHIT で対応）: `FrameResourceWriteTracker::OnDescriptorWrite`(`FrameResourceWriteTracker.h`)が、update-after-bind の印付きのセットへの束縛後の書き込み(と書き込み 0 件の `Update()`)を `DescriptorBoundSameFrame`・`PreviousFrame` と誤って報告する(`NORVES_FRAME_RESOURCE_WRITE_TRACKING` が有効なビルドで、セットを束縛した同じフレームに `Update()` すると `ReportLocked` の警告が出る。コードを読んでたどったもの)。G18-GR104-MASKED-ANYHIT で使い始める前に、印付き binding への書き込みを見張りから外す。
+## G18-GR104-MASKED-ANYHIT（2026-12-03、run 20261202-230235 の反復 3、完了）
+- Done: 切り抜きの材質（Masked。葉・穴あき板）を、RT の影・RTGI・DDGI・パストレーサーの光線でもアルファで抜くようにした。(1) 切り抜きの物は光線用の instance mask を不透明の 0x01・0x02・0x04 から 0x08・0x10・0x20 へ移し（`FramePacket.h`・`Common/RayTracingInstanceMask.glsl`）、材質のカットオフと被覆率の乗数を写しに持たせ、切り抜きのテクスチャの表と判定（`RayTracingAlphaClipTable.h`・`Common/AlphaClip.glsl` の `RayAlphaClipShouldIgnore`。GR27 のラスタと同じ判定）を足した。(2) RTGI の拡散・影・発光面と、DDGI の探査・影・前の照度の再利用・発光面の rayQuery は、場面に切り抜きがあるときだけ mask に対応する切り抜きの bit を足して `gl_RayFlagsOpaqueEXT` を外し、候補のループで UV を引いて LOD 0 のアルファを判定して通れば確定する。(3) RT の影とパストレーサーのパイプラインは hit group に any-hit（`RayTracingShadowAnyHit.glsl`・`PathTracingAnyHit.glsl`）を足し、切り抜いた所で `ignoreIntersectionEXT` する。パストレーサーのインスタンスの表は 144 → 160 byte（切り抜きの記録: アルベドの番号・カットオフ・乗数・印）、定数は 304 → 320 byte（場面に切り抜きがあるか）。場面に切り抜きが無いときは、全部の光線が今までの mask・不透明の flag の速い経路のまま。
+- 確かめ: 全部の単位が入った木で `cmake --build build --config Debug --target Game -- /m:1` が exit_code=0・エラー 0 件、光線のシェーダー 11 本（RT の影・パストレーサーの rgen/rchit/rmiss/rahit、RTGI・DDGI の comp）を通常と sparse の 2 構成で glslc にかけて `SHADER_CHECK checked=22 failures=0`、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致（`.harness/runs/20261202-230235/G18-GR104-MASKED-ANYHIT-final-verify.txt`）。`gl_RayFlagsOpaqueEXT` の残り 12 か所は全部「切り抜きが無い場面か mask に切り抜きの bit が無いときだけ付く」形で、それ以外はパスが読まない試し用の `ProbeRayQuery.comp`・`RayTracingVisibilityRayGen.glsl` だけ。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest の天球・地面・球・岩、荒野、ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI・パストレーサーの見た目と時間は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI と DDGI の照り返し・パストレーサーの画で、穴の所から光が抜け、板の部分だけが影を落とすこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たり、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 判断: パストレーサーは mask を 0xff のまま（切り抜きの bit を既に含む）で、場面に切り抜きがあるときだけ不透明の flag を外す。切り抜きのテクスチャはパストレーサーでは今の材質のテクスチャの表のアルベドの番号をそのまま使い、アルベドが既定の白に落ちた物は印を立てない（当たりとして数える）。
+- Notes: 判断: 切り抜きの写しと mask の定数のため、`paths:` の外の `MaterialTypes.h`・`FramePacket.h`・新しい `RayTracingAlphaClipTable.h` と、パスのヘッダ（`LightingPass.h`・`DDGIProbePass.h`・`RayTracingShadowPass.h`）を変えた。どれも切り抜きの記録・バッファの持ち物の追加だけ。
+- Notes: 既知の限界: パストレーサーの発光面の標本化は切り抜きを見ないので、発光する切り抜きの材質では穴の位置を光源の点に選ぶことがある。GPU の上で正しく動くかは未確認（G18-GR104-CHECK）。
+- Notes: 完了条件 (3) の試験（`RHIRayTracingShaderStageCompileTest` のケース・`MaskedRayQueryVulkanTest`）と `Docs/Testing.md` の 3 点は、試験を作らない・回さない決まり（絶対規則 11）により作っていない。ctest は回していない。撮影・計測の確かめは回さない決まり。
+- U7 U1 の差分（パッチ）を当てる: 着地(直し 0 回)
+- U2 RTGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U3 DDGI の光線を切り抜きで抜く: 着地(直し 0 回)
+- U4 RT の影のパイプラインに any-hit を足す: 着地(直し 0 回)
+- U5 パストレーサーの hit group に any-hit を足す: 着地(直し 0 回)
+- U6 instance mask の注釈を実際の光線にそろえ、全体を確かめる: 着地(直し 1 回)
+- U8 インスタンスの被覆率の乗数を光線の材質の写しへ渡す: 着地(直し 0 回)
+- U9 場面の切り抜きの bit・光線の mask と flag の関数・4096 枠の表と差分の束縛を足す: 着地(直し 0 回)
+- U10 RT の影を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U11 RTGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U12 DDGI を従来構成と切り抜きの構成に分ける: 着地(直し 0 回)
+- U16 パストレーサーで白のアルファにも乗数とカットオフを掛けるパッチを当てる: 着地(直し 0 回)
+- U17 切り抜きのテクスチャの表の容量を 1024 にするパッチを当てる: 着地(直し 0 回)
+- U14 古い関数を消して注釈をそろえ、全体を確かめる: 着地(直し 1 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 2、差し戻しの直し・完了）
+- Done: 評価の差し戻しの 4 点を直した。
+  - (1) RT の影・RTGI・DDGI は、場面に実在する切り抜きの bit（`GetMaskedInstanceBits`）がパスの光線の mask に掛かるフレームだけ、any-hit・切り抜きの配列を持つ構成で撃つ（`RayTracingPassNeedsAlphaClip`）。
+    ほかのフレームは、追加の能力・記述子を求めない従来の構成で撃つ。不透明の flag も、光線ごとの mask が場面の切り抜きの bit に掛かるときだけ外す（`RayTracingRayFlagsForMasked`）。
+  - (2) 光線の材質の写しの被覆率の乗数を、GBuffer と同じ優先で解決する。静的メッシュはインスタンスの `ShadingParams[3]`、スキンは描画コマンドの同じ値を使う。
+  - (3) パストレーサーは、アルベド未指定の切り抜きの材質にも、既定の白のアルファへ乗数とカットオフを掛ける。
+  - (4) 切り抜きのテクスチャの表の容量を 64 から 1024 にした（RHI が 1 binding の配列に受ける上限）。
+  - あわせて、呼び手の無くなった古い mask の関数（`RayTracingCullMaskWithMasked`・`RayTracingCullMaskHasMasked`・`HasMaskedInstances`）を消し、mask の定数の注釈を今の決まりにそろえた。
+- 確かめ: 全部の単位が入った木で次の 2 つを確かめた（記録は実行枠 u1 の `.harness/unit-verify.txt`）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0・エラー 0 行。触ったファイルからの警告は 0 件。
+  - 光線のシェーダー 14 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=28 failures=0`。14 本は RT の影・パストレーサーの rgen/rchit/rmiss/rahit と、RTGI・DDGI の従来・切り抜きの入口の comp。
+  - 従来構成の RTGI・DDGI の SPIR-V に、NonUniform の能力が無いこと。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わない。RT の影・RTGI・DDGI は従来の構成で撃つので、見た目も、足りない能力で止まる条件も前と同じ想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面では、次を見る。
+  - RT の影・RTGI・DDGI・パストレーサーの画で、穴から光が抜け、板の部分だけが影を落とすこと。
+  - インスタンスの被覆率の指定を 0 にした板が、光線でも抜けること。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの rayQuery・any-hit の当たりと、穴あき板の golden の差の再承認）。
+- Notes: 既知の限界: 1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を超えると、超えた分の材質は当たりとして数え、各パスが 1 回だけログを出す。超えた分を抜くには、配列の束縛の上限（RHI の `MaxDescriptorBindingArrayCount`）か、テクスチャの持ち方を変える必要があり、`paths:` の外になる。
+- Notes: DiffuseIndirect.comp は本体を `RTGI/DiffuseIndirectMain.glsl` へ移し、従来と切り抜きの 2 つの入口（`DiffuseIndirect.comp`・`DiffuseIndirectAlphaClip.comp`）から読む形にした。元から行末が混在していたので、3 行の入口の行末は LF にそろえた。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、完了条件 (3) の試験は作っていない。ctest も回していない。撮影・計測の確かめも回さない決まり。
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 3、判断待ち）
+- Notes: 評価者の反復 2 の差し戻しの残り 2 点（切り抜きのテクスチャの表が 1024 枠・パストレーサーが 256 枠であふれると穴が塞がる件と、デバイスの段ごとのサンプラーの上限が 1024 だと切り抜きの構成ごと作れない件）は、RHI の記述子の配列（1 binding 1024 要素まで・update-after-bind と partially bound が無い）を変えないと直らず、`paths:` の外（RHI/Vulkan）になるので止めた。選択肢と推奨（RHI に update-after-bind・partially bound の配列を足して 2 つの表を載せる）は `blocked/G18-GR104-MASKED-ANYHIT.md`。
+## G18-GR104-MASKED-ANYHIT（2026-12-04、run 20261204-062502 の反復 4、前提の項目の起票待ち）
+- Notes: 判断役は (A) を採った。RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足し、切り抜きの表（1024 枠）とパストレーサーの材質の表（256 枠）をそれに載せる。RHI の変更は前提の項目 `G18-GR104-RHI-UAB-ARRAY` に分け、この項目の `after:` に置く。その項目は TASKS.md（このブランチ・統合ブランチとも）にまだ無い。一覧に無い id を `after:` に書くとランナーが一覧の不整合として回さなくなるので、前提の項目ができるまで止める。前提の項目ができたら `after:` に足して `todo` に戻す。
+- Notes: 済み（起票され、2026-12-05 に完了）: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
+- U18 切り抜きの表に印付きの容量・部分の束縛・能力の判定を足す: 着地(直し 0 回)
+- U19 見張りが印付きのセットの束縛後の書き込みと書き込み 0 件の Update を報告しないようにする: 着地(直し 0 回)
+- U21 RTGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
+- U22 DDGI の切り抜きの表を印付きの binding に載せる: 着地(直し 0 回)
+- U20 RT の影の切り抜きの表を印付きの binding に載せる: 着地(直し 1 回)
+- U23 パストレーサーの材質のテクスチャの表を印付きの binding に載せる: 着地(直し 0 回)
+- U24 移行用の古い名前を消し、全体を確かめる: 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-13、run 20261213-112441、判断で再開・完了）
+- Done: 判断役の判断 (A) の続きとして、2 つのテクスチャの表を `DescriptorBinding::bUpdateAfterBind` の印付きの binding に載せた。
+  - RT の影・RTGI・DDGI が共有する切り抜きの表（`RayTracingAlphaClipTable.h`）は、容量を印付き 16384・印なし 1024 の 2 つにした。どちらを使うかは、同じレイアウトのほかの記述子も含めて装置の update-after-bind の上限（`DeviceCapabilities::DescriptorUpdateAfterBind`）に収まるか（`CanUseUpdateAfterBindTextureArray`）で決める。
+  - シェーダーは本体を共通にし、従来（1024）と印付き（16384）の 2 つの入口を持たせた。RT の影は `RayTracingShadowAnyHitUpdateAfterBind.glsl`、RTGI は `DiffuseIndirectAlphaClipUpdateAfterBind.comp`、DDGI は `ProbeRadianceAlphaClipUpdateAfterBind.comp`・`ProbeIrradianceUpdateAlphaClipUpdateAfterBind.comp`。
+  - パストレーサーの材質のテクスチャの表は、印付き 16384・印なし 256 にした。closest-hit・any-hit の本体を `*Main.glsl` へ移し、従来と印付きの入口から読む。表の重複の検索は連想配列にした。
+  - 印付きの構成では、記述子セットを毎フレーム、フレームの持ち主から借り、表にある要素だけを書く（部分束縛。毎フレーム全部の要素は書き直さない）。印なしの構成は、従来どおり表の外を 0 番の白で埋める。
+  - 開発ビルドの見張り `FrameResourceWriteTracker` は、印付きのセットの `Update()` を書いた後に知らせ、書いた数が 0 件なら知らせない。書いた記述子が全部印付きの binding なら、同じフレームの束縛後の書き込みとして報告しない。印なしのセットの見張りの呼び方と順番は変えていない。
+  - 移行のために残した古い名前（`RayTracingAlphaTextureCapacity`・4 引数の `RayTracingAlphaTextureBindings::Bind`）を消した。呼び手は 0 件。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で、`Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。
+  - 光線のシェーダー 20 本を通常と sparse の 2 構成で glslc にかけ、`SHADER_CHECK checked=40 failures=0`。20 本は RT の影の rgen・rchit・rmiss・rahit（従来・印付き）、パストレーサーの rgen・rmiss・rchit（従来・印付き）・rahit（従来・印付き）、RTGI の comp 3 本（従来・切り抜き・印付きの切り抜き）、DDGI の comp 6 本（探査と照度の更新の、それぞれ従来・切り抜き・印付きの切り抜き）。
+  - spirv-dis で配列の長さを見た（30 通り合格）。印付きの入口 6 本は 16384、印なしの切り抜きは 1024、パストレーサーは 256。従来の構成の `DiffuseIndirect.comp`・`ProbeRadiance.comp`・`ProbeIrradianceUpdate.comp` には NonUniform の能力が無い。
+  - 各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- 人が見るときの見どころ: 既定のシーン（Rendering3DTest・荒野・ランチャーの各シーン）は切り抜きの材質を使わないので、RT の影・RTGI・DDGI は従来の構成で撃ち、見た目は変わらない想定。glTF の alphaMode MASK の葉や穴あき板を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの画で穴から光が抜けること。update-after-bind に対応する装置では、異なる切り抜きのテクスチャが 1024 枚を超える場面でも穴が塞がらないこと。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あき板の影・間接光の golden の差の再承認）。
+- Notes: 既知の限界: `DescriptorUpdateAfterBind.bSupported` が偽の装置、上限に収まらない装置、印付きの構成の作成に失敗したときは、印の無い従来の構成（切り抜き 1024 枠・パストレーサー 256 枠）へ戻る。そのときは、1 フレームで異なる切り抜きのテクスチャが 1024 枚（白を除いて 1023 枚）を、パストレーサーの材質のテクスチャが 256 枠を超えると、超えた分の材質は当たりとして数える（穴が塞がる）。印付きの構成でも、16384 枠を超えた分は同じ扱い。
+- Notes: パストレーサーは、初期化の後に印付きのセットを借りられなかったフレームでは、1 回だけ警告してそのフレームの描画を省き、次のフレームでまた借りる。
+- Notes: DDGI のインスタンスの行は、基準では C++ が 112 byte、シェーダーが 128 byte で食い違っていた（2 本目以降のインスタンスを読み違える、前からの不具合）。この項目で 144 byte にそろえたので、切り抜きの無い場面でも DDGI の結果は変わる。G18-GR104-CHECK で見るときの前提。
+- Notes: 試験は作らない・回さない決まり（絶対規則 11）により、試験は作らず ctest も回していない。撮影・GPU の計測の確かめも回さない決まりなので、G18-GR104-CHECK に回す。
+
+
+
+
+
+## G18-GR104-MASKED-ANYHIT（2026-12-15、run 20261215-130734 の反復 2、統合ブランチの取り込み・完了）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。`LightingPass.cpp` の衝突は include の 2 行（`RayTracingAlphaClipTable.h` と `ShaderReloadSet.h`）を両方残して解いた。`PROGRESS.md` の衝突は統合ブランチ側を採ったため、この項目の直前の 2 節（run 20261213-101511 の反復 1・run 20261215-130734 の反復 1）が消えた。完了条件 (3) の 2 点と前の反復の要点を、この節に書き直す。
+- 前の反復までにしたこと（要点）: 印付きの構成が装置の update-after-bind の上限に収まるかの判定（`RayTracingAlphaClipTable.h` の `CanUseUpdateAfterBindTextureArray`）を、各パスが作る印付きのレイアウトの記述子の記述から、`VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じ規則（種類ごと・段ごとと、レイアウト全体）で数える形にした。RT の影・RTGI・DDGI（光線の探査と照度の更新）・パストレーサーの 4 か所がこの判定を使う。表の容量（16384）と印なしの容量（切り抜き 1024・パストレーサー 256）は変えていない。RT の影は、フレームの持ち主の無い文脈（`ViewRenderContext::FrameResources == nullptr`）でも、定数・インスタンスの表・印付きの記述子セットをパスが専用に作って `TraceRays` まで撃ち、`Shutdown` まで持つ。持ち主がいるときは今までどおり借りる。印付きのセットを用意できないときは、4 経路とも同じフレームで印なしの構成へ切り替える。
+- 確かめ: 取り込んだ木で `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で `Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。取り込みで変わった `LightingPass.cpp` は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らず、回していない。
+- 人が見るときの見どころ: Rendering3DTest など RT の影が効くシーンで、不透明な物の影が今までどおり出ること。切り抜きの材質（穴あきの板・葉）を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの光線が穴を通ること。撮影・計測の確かめは回さない決まり。
+- Next: G18-GR104-CHECK（GPU の上での切り抜きの当たりと、穴あきの板の影・間接光の golden の差の再承認）。
+- Notes: パストレーサーの材質のテクスチャの表を 16384 枠にしたため、切り抜きの無い場面でも、既定の 4 枠のほかに 252 枚を超える材質のテクスチャを、既定のテクスチャでなく本来のテクスチャで描くようになった（以前の完了条件 (6) の例外）。
+- Notes: 既知の限界: 印付きの 16384 枠も印なしの 1024 枠も装置の上限に収まらない装置では、RT の影・RTGI・DDGI の切り抜きが働かない（穴あきの板も光を遮る物として扱う）。
+- Notes: フレームの持ち主の無い文脈では、RT の影が毎フレーム作る定数・インスタンスの表・記述子セットを、パスを手放すまで持ち続ける（DDGI と同じ。提出の完了を知る手段が無いため）。
+
+- G18-GR104-MASKED-ANYHIT 直したので起票しない（U33）: Debug で同じフレーム、同じビューとビューポートの不透明な影を同じ `RayTracingShadowPass` で提出前に 2 回記録すると、基準版から使い回している印なしの記述子セットを 2 回目に上書きし、`descriptor_bound_same_frame` の警告対象になります（`RayTracingShadowPass.cpp:507–537,703–724`、`FrameResourceWriteTracker.h:380–384`）。
+- U34 シェーダーの一覧に、切り抜きで足したシェーダーの入口 11 本を登録する: 着地(直し 0 回)
+- U33 RT の影で、どの構成の記述子セットも持ち主がいれば借り、いなければ呼び出しごとに作る: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の差し戻し 2 点を直した。(1) RT の影は、不透明・印なしの切り抜き・印付きの切り抜きの 3 つの構成とも、フレームの持ち主がいれば記述子セットを借り、いなければ呼び出しごとに作ってパスを手放すまで持つ。パスが持って使い回すセットは無くなり、同じフレーム・ビュー・ビューポートで 2 回記録しても前のセットを上書きしない。(2) シェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、切り抜きで足した入口 11 本（any-hit 4・closest-hit 1・計算 6）を登録した。バンドルだけで動かす構成（`--shader-bundle-required`）でも、パストレーサーが初期化でき、RT の影・RTGI・DDGI の切り抜きのシェーダーを読める。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（Game.exe のリンクまで）。試験は作らない・回さない決まり。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。撮影・計測は回さない決まり。
+- Notes: シェーダーの一覧はこの項目の paths の外だが、この項目で足したシェーダーを登録する 11 行の追加だけなので、この項目で直した。
+- U35 シェーダーの再読み込みで、RTGI の切り抜き用パイプラインと RT の影の any-hit を作り直す: 着地(直し 0 回)
+- Done: G18-GR104-MASKED-ANYHIT の評価（Astra）の反復 3 の差し戻しを直した。`LightingPass::OnShadersReloaded` で、再読み込みの集合に `RTGI/DiffuseIndirectAlphaClip.comp` か `RTGI/DiffuseIndirectAlphaClipUpdateAfterBind.comp` が入っていれば、切り抜き用のパイプラインとシェーダーを手放し、切り抜きの利用不可の印を戻す。次の切り抜きの描画で新しいシェーダーからパイプラインを作り直す。RT の影を作り直す判定に any-hit の 2 本（`RayTracing/RayTracingShadowAnyHit.glsl`・`RayTracing/RayTracingShadowAnyHitUpdateAfterBind.glsl`）を足した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は exit 0（`LightingPass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。アプリの起動・撮影は回さない決まり。
+- 人が見るときの見どころ: 切り抜きの材質（葉・穴あき板）のある場面を RTGI・RT の影を有効にして描き、`Common/PbrMaterialEvaluation.glsl` か `RayTracing/RayTracingShadowAnyHit*.glsl` を書き換えて F11 で再読み込みし、間接光・影に変更が反映されるか。
+- Next: G18-GR104-CHECK（穴あきの板の影・間接光を人が見る確かめ）。
+- Notes: DDGI とパストレーサーはもともとシェーダーの再読み込みを受け付けていない（`OnShadersReloaded` が無い）ので、今回は変えていない。
+- Notes: 要起票: G18-GR104-RHI-UAB-ARRAY — RHI に update-after-bind・partially bound の CombinedImageSampler 配列を足す（G18-GR104-MASKED-ANYHIT の前提。判断役の判断 (A)）。done-when: (1) `DescriptorBinding` に印を足し、印の付いた binding だけ layout の binding flags に `UPDATE_AFTER_BIND | PARTIALLY_BOUND`、set layout に `UPDATE_AFTER_BIND_POOL` を付け、プール 2 か所（通常の作成と `VulkanFrameDescriptorAllocator`）を `UPDATE_AFTER_BIND` で作り、`VulkanPipeline.cpp` の set layout にも同じ印を通す。(2) 印の付いた binding は 1024 要素の上限を外し、`IsWithinDescriptorArrayLimits` で `maxPerStageDescriptorUpdateAfterBind*`・`maxDescriptorSetUpdateAfterBind*` の上限で数える（印の無いセットの数え方は変えない）。(3) `VulkanDevice.cpp` で `descriptorBindingSampledImageUpdateAfterBind`・`descriptorBindingPartiallyBound` を問い合わせて対応していれば有効にし、`DeviceCapabilities.h` に可否と要素数の上限を出す。対応していない装置では印の付いた作成を失敗にし、呼び手は従来の構成へ戻る。(4) 動的な uniform・storage buffer を同じセットに置けない VUID を守る（必要なら表を独立したセットに分けられる形にする）。(5) 印の無い binding の作り方は変えない。verify: `cmake --build build --config Debug --target RHIRayTracingApiContractTest Game -- /m:1`。paths: `Library/Core/Public/RHI/IDescriptorSet.h`・`Library/Core/Public/RHI/DeviceCapabilities.h`・`Library/Core/Private/RHI/Vulkan/VulkanDevice.cpp`（必要なら `.h` も）・`VulkanDescriptorSet.h`・`VulkanDescriptorSet.cpp`・`VulkanPipeline.cpp`・`TASKS.md`・`PROGRESS.md`。危険地帯なので評価者を通す。`G5-GR28-DRAW-INDIRECT-P1`（todo）と `DeviceCapabilities.h`・`VulkanDevice.cpp` が重なるので同時に走らせない。
+- U25 RT の影で印付きのセットを借りられないとき、同じフレームで印なしの構成へ切り替える: 着地(直し 0 回)
+- U26 DDGI で印付きのセットを借りられないとき、同じフレームで印なしの変種へ切り替える: 着地(直し 0 回)
+- U27 パストレーサーで印付きのセットを用意できないとき、同じフレームで印なしの構成へ切り替える: 着地(直し 0 回)
+- U28 RTGI の英語の注釈を直し、4 経路の扱いをそろえて確かめ、全体を確かめる: 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-13、run 20261213-101511 の反復 1、差し戻しの直し・完了）
+- Done: 印付きの記述子セットを用意できないときに、同じフレームで印なしの構成へ切り替えるようにした（完了条件 (4)）。
+  - RT の影: セットを借りられないと、印なしの any-hit とパイプラインを作り直して印付きのレイアウトを手放し、今の枠の印なしのセット（1024 枠）を作って、そのフレームを切り抜きありで描く。
+  - DDGI: 3 つのセットを先に借りる。どれかを借りられないと、印なし（1024 枠）の変種を作り直して借り直す。切り抜きの表はその後に、変種の容量で作って番号を振る。
+  - パストレーサー: 準備（持ち主の無い文脈でセットを作れない）と記録（セットを借りられない）のどちらでも、印なし（256 枠）のパイプラインへ作り直す。全部の履歴の古いセットを手放し、材質のテクスチャの番号を 256 枠で振り直して、同じフレームを描く。振り直しで番号が変わり、累積があれば累積を捨てる。
+  - RTGI は前から同じ形（`TryBorrowRTGIAlphaClipDescriptorSet` で印なしのセットを借り直す）。
+  - 4 つとも、一度切り替えたら以後も印なしのまま。切り替えたときに警告を 1 回出す。印なしの構成も作れないときだけ、RT の影・RTGI・DDGI は切り抜きを無効にして（切り抜きの材質を不透明として）描き、パストレーサーはそのフレームを描かない。
+  - `Assets/Shaders/RTGI/DiffuseIndirectMain.glsl` のインスタンスの表の英語の注釈を日本語にした。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit 0・エラー 0 件で、`Game.exe` までリンクした（Ubuntu の clang-cl のビルド。`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。
+  - この反復で変えたシェーダーは注釈の 1 行だけ。前の節で glslc の 2 構成に通した版（`fe47deb8e`、`SHADER_CHECK checked=40 failures=0`）からのシェーダーの差分は `DiffuseIndirectMain.glsl` の注釈 1 行で、`//` より前は同じ。BOM・UTF-8・CRLF も保っている。この機械には glslc が無いので、glslc は回し直していない。
+- 人が見るときの見どころ: 前の節と同じ。加えて、印付きの記述子セットを用意できない装置では「…1024 枠の構成に切り替えます」（パストレーサーは 256 枠）の警告が 1 回出て、そのあとも切り抜きの穴から光が抜けること。
+- Notes: 前の節の「パストレーサーは、初期化の後に印付きのセットを借りられなかったフレームでは、1 回だけ警告してそのフレームの描画を省き」は当てはまらなくなった。今は同じフレームで 256 枠の構成へ切り替えて描く。
+- Notes: 既知の限界: 印なしの構成の記述子の数え方は変えていない（完了条件 (6)）。段ごとのサンプラーの上限が印なしの構成の数（RT の影なら表の 1024 に深度・法線を足した 1026 など）より小さく、印付きも使えない装置では、印なしの構成も作れない。そのとき RT の影・RTGI・DDGI は切り抜きを無効にし、パストレーサーは描けない（前からの動き）。印付きのセットを確保した後に、テクスチャの束縛そのものが失敗したときも、印なしへは切り替えず切り抜きを無効にする。
+- U32 U29 の差分を当て直し、RT の影をフレームの持ち主の無い文脈でも撃つ(U30 の切り直し): 着地(直し 0 回)
+## G18-GR104-MASKED-ANYHIT（2026-12-15、run 20261215-130734 の反復 1、差し戻しの直し・完了）
+- Done: 評価者（Astra）の前回の差し戻し 2 点を直した。
+  - 印付きの構成が装置の update-after-bind の上限に収まるかの判定（`RayTracingAlphaClipTable.h` の `CanUseUpdateAfterBindTextureArray`）を、各パスが作る印付きのレイアウトの記述子の記述から数える形に変えた。数え方は `VulkanDevice.cpp` の `IsWithinDescriptorArrayLimits` と同じで、記述子の種類ごと・段ごとと、レイアウト全体の両方を見る。RT の影・RTGI・DDGI（光線の探査と照度の更新の 2 つのレイアウト）・パストレーサーの 4 か所がこの判定を使う。表の容量（16384）と印なしの容量（切り抜き 1024・パストレーサー 256）は変えていない。
+  - RT の影のパスが、フレームの持ち主の無い文脈（`ViewRenderContext::FrameResources == nullptr`）でも、統合ブランチと同じく `TraceRays` まで撃つようにした。持ち主が無いときだけ、定数・インスタンスの表・印付きの記述子セットをパスが専用に作り、`Shutdown` まで持つ（DDGI と同じ形）。持ち主がいるときは今までどおり借りる。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit 0 で `Game.exe` までリンクした（`.harness/relay/G18-GR104-MASKED-ANYHIT.verify/verify-1.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。試験は作らず、回していない。
+- 人が見るときの見どころ: Rendering3DTest など RT の影が効くシーンで、不透明な物の影が今までどおり出ること。切り抜きの材質（穴あきの板・葉）を置いた場面で、RT の影・RTGI・DDGI・パストレーサーの光線が穴を通ること。
+
+- U1 遷移の待ち行列が空になっても開始待ちのままの再生要求を Aborted で終える: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 1）
+- Done: カットシーンのモードが作られないまま遷移が終わった再生要求を Aborted で終えるようにした。CinematicModule の毎フレームの Tick(遷移の適用より後の PostUpdate 段)で、GameModeStateMachine の `HasPendingTransitions` が false のときだけ、再生表の開始待ちの枠を世代を変えずに Aborted で終える(`CutscenePlaybackRegistry::AbortPendingRequests`)。Enter で再生中になった要求・Enter の失敗で Cancel される要求・まだ待ち行列にある要求の扱いは変えていない。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 見た目・起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で `PlayCutscene` を 65 回以上(フレームをまたいで)呼び、次のフレームからハンドルの `IsFinished` が true・`IsPlaying` が false になり、`request_full` の警告が出ないことを見る。既知の限界: 毎フレーム PostUpdate の時点で遷移の待ち行列に要求が残り続ける場合は終える時期が遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
+- U2 遷移の処理を経ても開始待ちのままの要求を、待ち行列が空にならなくても LateTick で Aborted にする: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 2）
+- Done: 評価の差し戻しを直した。毎フレーム `PlayCutscene` を呼ぶと PostUpdate の時点で遷移の待ち行列が空にならず、生成に失敗した枠が残っていた。PostUpdate の Tick で待ち行列が残っていれば、その時点の開始待ちの枠に印を付け(`MarkPendingRequests`)、モジュールの LateTick で印が付いたまま開始待ちの枠だけを世代を変えずに Aborted で終える(`AbortMarkedPendingRequests`)。LateTick はワールドが進むフレームだけ走り、そのフレームでは先に PreSimulation 段で遷移の待ち行列がすべて処理されているので、まだ待ち行列にある要求を早く終えることはない。待ち行列が空のときの一括処理は残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: 起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、スクリプトの Tick から毎フレーム `PlayCutscene` を呼び、65 件目以降も `request_full` の警告が出ず、各ハンドルが次のワールドが進むフレームから `IsFinished` が true・`IsPlaying` が false になることを見る。既知の限界: ワールドが止まっている間(ポーズ中)に毎フレーム要求し続けると、待ち行列が空にならない限り終える時期は再開まで遅れる。同じフレームに 65 回以上呼ぶと、そのフレームでは枠が足りない。
+- U3 再生を要求した時点で待ち行列が空なら、最後に確保した 1 件を除く開始待ちの枠を Aborted で閉じる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 3）
+- Done: 評価の 2 回目の差し戻しを、判断役の採った案で直した。`PlayCutscene` が枠を確保する前に、遷移の待ち行列が空(`HasPendingTransitions` が false)なら、最後に確保した 1 件を除く開始待ちの枠を世代を変えずに Aborted で終える(`CutscenePlaybackRegistry::AbortPendingRequestsExceptLatest`。最後に確保した要求のハンドルは `Request` の成功時に記録し、`Reset` で消す)。CinematicModule の Tick と LateTick での回収はそのまま残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`、HEAD 2bfba2c)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。(a) ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム 1 件: PreSimulation 段で前のフレームの Push の生成が失敗し、続くスクリプトの要求の時点で待ち行列は空なので、前のフレームの 1 件を残して、それより古い開始待ちを閉じる。開始待ちは常に 2 件以下。残した 1 件は次の要求の時点か、要求が止まれば Tick(待ち行列が空)で閉じる。(b) ワールドが進む連続 2 フレームで 33 件と 32 件: 2 フレーム目の最初の要求の時点で待ち行列は空なので、1 フレーム目の 32 件を閉じる。開始待ちは最大 1 + 32 = 33 件で、残した 1 件はそのフレームの LateTick で閉じる。(c) 一般に、遷移を処理してから次に処理するまでの要求が 63 件以下なら、最初の要求の時点で残るのは最後の 1 件だけなので、63 件目を確保する前の開始待ちは 63 件以下で、64 枠に空きがある。(d) 遷移の処理の途中(下のモードの `Suspend`、`CutsceneRoutine::Enter` の `BeginPlayback` より前)からの呼び出し: `Request` の直後には必ず `RequestPush` が続き(`Request` を呼ぶのは `RequestPlayback` だけ)、待ち行列は先入れ先出しなので、待ち行列が空のときに処理中の要求は最後に確保した要求に限られる。これは閉じないので `BeginPlayback` に届く。同じ処理の中の 2 件目からは、1 件目の Push が積まれていて待ち行列が空でないので何も閉じない。(e) 待ち行列に残っている要求(デバッグのポーズ中・Bridge の停止中を含む): 待ち行列が空のときしか閉じないので触らない。既知の限界: ワールドが進むフレームで、遷移を処理した後、最初の再生要求より前に別の遷移が毎フレーム積まれると、要求の時点では回収されず、スクリプトより後の LateTick まで閉じない。この状態で連続する 2 フレームの要求が合わせて 64 件を超えると `request_full` になりうる。`GameModeStateMachine` を変えない条件の下では、遷移を処理したかを問う口が無いため。起動の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム `PlayCutscene` を呼び、65 件目以降も `request_full` の警告が出ず、古いハンドルの `IsFinished` が true・`IsPlaying` が false になることを見る。
+- U4 スクリプトの再生要求を転送の生成関数に通し、生成の失敗をその場で Aborted にする: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 4）
+- Done: 評価の 3 回目の差し戻しを、判断役の採った案で直した。待ち行列とフレームの順序から生成の失敗を推し量る仕組みをやめた。`PlayCutscene` は、元のモード ID の名前に `.ScriptCutscenePush` を付けた転送のモード ID を `GameModeStateMachine::Registry()` に未登録のときだけ 1 回登録し、その ID で `RequestPush` する。転送の生成関数は `Registry().Create(元の ID, params)` を返し、nullptr のときは、モジュールの登録簿からその都度引いた再生表で、引数の枠番号と世代の要求だけを `Cancel` する(Aborted)。状態機械が `GameModeStateMachine` でないときは元の ID で Push する。要求の時点の回収(`AbortPendingRequestsExceptLatest`)、Tick の印付け、LateTick の回収は消した。Tick の「待ち行列が空なら開始待ちをすべて Aborted」は、Shutdown で Push が捨てられたときの受け口として残した。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Game/Debug/Game.exe` までリンク)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。遷移の待ち行列は PreSimulation 段で空になるまで先入れ先出しで処理され、この段はゲーム内ポーズ中も走り、スクリプトより先に走る(`ApplicationProcessor.cpp` 4297〜4304 行)。(a) ワールドが進むフレームに毎フレーム 1 件: 次のフレームの処理でその Push の生成が失敗した時点で、その枠が Aborted になる。(b) ゲーム内ポーズ中に `SetTickWhenPaused(true)` のスクリプトから毎フレーム 1 件: (a) と同じ。前に別の遷移が積まれていても、同じ処理の中で Push まで取り出されるので閉じる。(c) 連続する 2 フレームで 33 件と 32 件: 2 フレーム目の処理で 33 件がすべて Aborted になってからスクリプトが走るので、新しい 31 枠と閉じた枠の使い回しで足りる。2 フレーム目に `RequestPopSubRoutine` が先に積まれても、それは処理の後に積まれるので回収に関係しない。(d) 遷移の処理の途中(下のモードの `Suspend`・`CutsceneRoutine::Enter`)からの要求: Push は同じ処理の後ろに積まれる。閉じるのは生成に失敗したその要求だけで、処理中の要求には触らない。(e) 待ち行列に残る要求(デバッグのポーズ中・Bridge の停止中): 生成関数が呼ばれず、Tick も待ち行列が空のときしか閉じないので触らない。(f) 生成関数が有効なモードを返すとき: 元のモード ID の `Create` を通るので、Game が重ねた包み(`WrapGameModeCreatorWithPostProcessLocation` など)も今と同じく通る。GameMode の登録簿には、Cinematic の内部用の転送のモード ID が元の ID ごとに 1 つ増える。起動・撮影の確かめは回さない決まり。人が見るときは、カットシーンのモードの生成関数が nullptr を返す状態で、ゲーム内ポーズ中も含めてスクリプトから毎フレーム `PlayCutscene` を呼ぶ。65 件目以降も `request_full` の警告が出ないことと、閉じた要求のハンドルの `IsFinished` が true、`IsPlaying` が false になることを見る。
+- U5 転送用のモード ID を Cinematic が登録したものに限り、登録簿と元の ID ごとに記録する: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5（反復 5）
+- Done: 評価の 4 回目の差し戻しを直した。`PlayCutscene` が `RequestPush` に渡す転送用のモード ID を、Cinematic が自分で登録した ID に限った。`CutsceneScriptBindingState` に「登録簿・元のモード ID・転送用 ID」の記録を持たせ、記録が無いか、記録した ID が登録簿に無いときだけ選び直す。候補 `<元の ID>.ScriptCutscenePush` が登録簿に無ければその名前、あれば `.1`・`.2` と番号を付けて最初に空いている名前に転送の生成関数を登録して記録する。既にある登録は上書きしない。転送の生成関数の中身(元の ID の `Create` が nullptr ならその要求だけを `Cancel`)と、Tick の受け口は変えていない。`cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Game/Debug/Game.exe` までリンク。`.harness/relay/G14-GR66-TRACKS-P5.verify/verify-1.txt`)。
+- Next: なし(評価待ち)。
+- Notes: コードを読んで追った結果(試験は作らない決まり)。別の生成関数が先に `CutsceneMode.ScriptCutscenePush` を登録していても、`PlayCutscene` は `CutsceneMode.ScriptCutscenePush.1` に自分の転送の生成関数を登録して使うので、元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr のときはその要求の枠が Aborted になる。既知の限界: 登録した後に別の処理が同じ転送用 ID を `Register` で上書きした場合は、`Contains` だけでは見分けられない(`GameModeRegistry` を変えない条件のため)。記録はモジュールの `Shutdown` で消えるので、同じ登録簿でモジュールを作り直すと、前の転送用 ID は残り、番号を 1 つ進めた名前が新しく登録される。起動・撮影の確かめは回さない決まり。人が見るときは、`CutsceneMode.ScriptCutscenePush` に nullptr を返す生成関数を先に登録し、カットシーンのモードの生成関数も nullptr を返す状態で、スクリプトから毎フレーム `PlayCutscene` を呼ぶ。65 件目以降も `request_full` の警告が出ないことを見る。
+
+- G14-GR66-TRACKS-P5 要起票: Cinematic が登録した転送用 ID を後から `Register` で `nullptr` を返す別の生成関数に上書きし、毎フレーム1件ずつ再生を要求すると、元の生成関数も `Cancel` も呼ばれず、上書き後の65件目で `request_full` になります（`CutsceneScriptBindings.cpp:112–118`）。
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 1)
+- Done: `--game-flow` で起動するとタイトルから始まるゲームの流れを作った。既定の起動(引数なし)はランチャーのまま。
+  - モード(`Game/GameModes/Flow/`、ID は `GameModeIds.h`): Title(「はじめから」で `RequestChange(InGame)`、「つづきから」は `SaveService::Load` が成功したときだけ、「終了」で `RequestExit(0)`)、InGame(`Assets/Config/game_flow.json` の `inGameScene` の場面の GameMode を中に持って進める。Esc とパッドの Start で `RequestPush(PauseMenu)`)、PauseMenu(再開は `RequestPop`。タイトルへ・終了は ConfirmQuit を積む。開発ビルドだけ「ランチャーへ戻る」)、ConfirmQuit(「はい」で `RequestExit(0)` か `RequestReset(Title)`、「いいえ」で `RequestPop`)、Ending(「タイトルへ」で `RequestReset(Title)`)。各モードは段階を `GAME_FLOW stage=<名前>` でログに出す。
+  - `Game/Session/GameSession`(ハンドラが持つ): 今の段階・スロット・Continue の可否(SaveService の書き込みを待ってから調べる)・確認の種類・NewGame の初期化の口。NewGame は進行の保存データを既定に戻し、状態のストアの Session の範囲も空にする。
+  - 画面(`Game/UI/Screens/`): Title・Pause・ConfirmQuit・Ending の UiScreen。文字はすべて `Assets/Text/ja.strings.json` のキー。`Game/UI/GameUiHost` が `IUiHost` を実装し、モーダルの画面の間は入力の文脈 Menu を積んで押下中の入力を離し、カーソルの要求に答える。
+  - `GameApplicationHandler`: 5 つのモードの登録、`OnCloseRequested`(プレイ中と PauseMenu の間は ConfirmQuit を積んで Defer、Title・確認の画面・Ending では AllowExit)、UI のホストの付け外し、カーソルの判定に UI の要求を足した。フローのモードの間は開発用の ImGui のポーズを `SetEnabled(false)` にする(ランチャーと各シーンでは今のまま)。
+  - カットシーン: フローの間はカットシーンのモードに一時停止の切り替えを持たせず、`CutscenePause`(P とパッドの Start)で PauseMenu を積む。カットシーンのモードは上に積まれると Suspend で入力の受け手を外し、再生を止める(`CutsceneGameMode.cpp` の `CutsceneRoutine::Suspend`)ので、ポーズの画面の入力を奪わない。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`FAILED`・`error:` は 0 件。FreeType を含む通常の構成で、フローの 7 ファイル・`GameSession.cpp`・`GameUiHost.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 完了条件のうち作っていないもの: (6) `Scripts/Test-GameFlow.ps1` と `--flow-smoke`、(7) `GameFlowTest` は、試験を作らない決まりで作っていない。(3) の `OnPreShutdown` でのセーブの書き込みの完了待ちは、既にある `saveService.FlushAndWait()` のまま。
+- 人が見るときの見どころ: `Game --game-flow` でタイトルが出る。「はじめから」で Rendering3DTest の場面に入り、Esc かパッドの Start でポーズの画面が開いて世界が止まる。プレイ中にウィンドウを閉じると終了の確認が出て、「はい」で終わる。タイトルの画面で閉じるとそのまま終わる。開発ビルドのポーズの画面には「ランチャーへ戻る」が出る。引数なしの起動はランチャーのままで、Esc で開発用の ImGui のポーズが開く。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest`(既定の起動の場面)。タスクが挙げる G8 の戦闘の確認用の場面は作られておらず、場面の一覧に無い。
+  - フローのモードはレジストリへ直接登録した(環境・音・ポスト処理の包みは、InGame が中で作る場面のモードに既に付いている)。
+  - `--game-flow` を `--scene`・`--scene-view`・`--scene-cycle-smoke`・`--cinematic-showcase`・AI の確認用の引数と一緒に渡すと、エラーを出して起動しない。`--load-scene` は内部で sandbox の場面を指定するので、`--scene` との併用として報告される。
+  - カットシーンの間の Esc はポーズを開かない(`CutscenePause` の割り当ては P とパッドの Start)。ポーズの間に止まる音はカットシーンの再生とポーズの画面が止める分だけで、ほかの音をまとめて止める処理は入れていない。
+  - 前の実行枠から取り込めなかった結線の単位(U7)は捨て、同じ差分を U8 で当て直した(写しとの `cmp` が一致、結果のハッシュも同じ)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U2 Title・Pause・ConfirmQuit・Ending の UiScreen と共通の縦並びのボタンの描き方、文字のキー: 着地(直し 0 回)
+- U3 GameUiHost（IUiHost の実装。モーダルで Menu の文脈を積み、カーソルの要求を覚える）: 着地(直し 1 回)
+- U1 フローの GameModeId と GameSession（段階・スロット・Continue の可否・要求）と game_flow.json の読み込み: 着地(直し 1 回)
+- U4 Title と Ending の GameMode: 着地(直し 0 回)
+- U5 PauseMenu と ConfirmQuit の GameMode: 着地(直し 0 回)
+- U6 InGame の GameMode（設定の場面の GameMode を中に持って進め、Esc とパッドの Start で PauseMenu を積む）: 着地(直し 0 回)
+- U8 U7 の結線の差分を当て直してビルドで確かめる（前の作業ツリーから取り込めなかったため）: 着地(直し 0 回)
+- U9 GameSession にセーブの適用の成否とエンディングの入口（状態のキー）を足す: 着地(直し 0 回)
+- U10 InGame で Gameplay の入力の文脈を積み、エンディングの入口を見張り、確認を積む途中はポーズを積まない: 着地(直し 0 回)
+- U11 ハンドラでセーブの適用の成否と終了の状態のキーを Session へ渡し、確認を積む途中はカットシーンのポーズを積まない: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-215209 の反復 2: 差し戻しの対応)
+- Done: 前回の差し戻し 5 件のうち 4 件をコードで直した。
+  - プレイ中の入力の文脈: InGame が Enter で中の場面より先に `Gameplay` を積み、Leave で中の場面の Leave の後に `RemoveContext` で外す(場面の生成・開始の失敗でも外す)。ポーズの画面の `Menu` とカットシーンの `Cutscene` はその上に積まれ、閉じると `Gameplay` に戻る。
+  - エンディングへの入口: `Assets/Config/game_flow.json` の `endingStateKey` に状態のストア(GameStateStore)の bool のキーを書くと、プレイ中にその値が false から true に変わったときにエンディングへ進む(InGame の Enter で今の値を覚え、毎フレームの更新で変化を見る)。ゲームの処理・タイムラインの `state.set` のイベントのどちらからでも使える。コードからは `GameSession::RequestEnding()` を呼ぶ。既定は空(使わない)。
+  - 「つづきから」: ハンドラの `ConsumeSavePayload` が適用の成否を `GameSession::NotifySavePayloadApplied` で知らせ、読み込めても適用できなかったときは再開せず、タイトルの「つづきから」を無効にする。タイトルで「つづきから」を出すかは、スロットの中身を進行データとして読めるか(`Game::Save::FromJson`。適用はしない)まで見て決める。
+  - 閉じる要求で終了の確認を積む途中は、カットシーンのポーズ(`CutscenePause`)と InGame のポーズの入力でポーズの画面を積まない(終了の確認が一番上に残る)。
+- 確かめ: タスクの verify のビルドを試験のターゲットを外して回した(`cmake --build build --config Debug --target Game -- /m:1`、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認。`.harness/runs/20261217-215209/verify-build-Game-iter2.txt`)。ctest の行は試験を作らない・回さない決まりで回していない。撮影・計測の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` で「はじめから」から Rendering3DTest の場面に入った後、ポーズの画面を開いて閉じても操作が戻ること。カットシーン中にウィンドウを閉じる操作と P(パッドの Start)を同時にしたとき、終了の確認が一番上に出て「はい」「いいえ」を選べること。セーブの中身が壊れているときにタイトルの「つづきから」が出ないこと。
+- Notes: 採った判断と既知の限界。
+  - 遊びの場面の既定は `rendering3dtest` のまま。タスクが挙げる G8 の戦闘の確認用の場面は場面の一覧(`Game/Scenes/SceneCatalog.h`)に無く、特定のゲームの題材の場面は作らない決まりなので、既にある場面を使う。
+  - エンディングのキーは状態のストアの台帳(`Assets/Data/state_keys.json`。今は空)に載っている必要がある。台帳はこの項目の範囲の外なので足していない。キーが台帳に無いときは InGame に入るたびに 1 回だけ警告を出す。
+  - セーブから読み込んだ時点で既にキーが true のときは、エンディングへ進まない(プレイ中の変化だけを見る)。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U12 再開の事前検査（一時的な ProgressionState）・再開でエンディングの保留を消す・閉じる要求で確認の種類を先に QuitGame にする: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-223018: 判断による再開と差し戻しの対応)
+- Done: 前回の差し戻し 3 件を直し、判断役が書き換えた完了条件(既定のプレイ場面は `rendering3dtest`、エンディングのキーの既定は空)の形で仕上げた。
+  - 「つづきから」の事前検査: `Game::Session::CanApplyProgressSaveData` が、セーブの撃破状態を一時的な `ProgressionState` に適用できるかを調べる。タイトルはこれが通るときだけ「つづきから」を出す。`ConsumeSavePayload` は `m_ProgressSaveData` を書き換える前に同じ検査をし、通らなければ状態のストア・枯れ度・進行・保持している進行データのどれも変えずに失敗を返す(タイトルに留まる)。
+  - 再開(つづきから)に成功したときも、新規開始と同じく、前のプレイで保留したエンディングの要求と到達済みの印を消す。
+  - プレイ中に窓を閉じる要求が来たら、終了の確認を積む途中でも先に確認の種類を QuitGame に替える。重ねて積まない条件は `RequestPush` にだけ掛ける。「タイトルに戻る」の確認を積む途中に閉じても、「はい」でゲームが終わる。
+  - `GameFlowConfig::EndingStateKey` の説明に、既定が空のときはプレイからエンディングへ進まないこと、何をもってプレイの完了とするかは使う側がこのキーで決めることを書いた。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を FreeType を含む通常の構成(ImGui・文字描画あり)で回し、exit=0。`GameSession.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・アプリの起動の確かめも回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブのスロットの撃破状態が壊れている(同じ ID が 2 回ある)ときは「つづきから」が出ないこと。ポーズで「タイトルに戻る」を選んだ直後に窓を閉じると終了の確認が出て、「はい」でゲームが終わること。
+- Notes: 採った判断と既知の限界。
+  - 既定の設定(`endingStateKey` が空)では、プレイからエンディングへは進まない。エンディングまでの流れを見るには、`Assets/Data/state_keys.json` に bool のキーを足して `game_flow.json` の `endingStateKey` に書き、プレイ中にそのキーを true にする(または `GameSession::RequestEnding()` を呼ぶ)。後回しにした G15-GR119-FLOW-CHECK を始めるときに、その手段を決める。
+  - 完了条件から試験の (6)・(7)(`Scripts/Test-GameFlow.ps1`・`GameFlowTest`)は外れた。
+  - 撃破状態を適用できないセーブでは、`ProgressionState` も自分のエラーをログに出すので、タイトルを開くたびにエラーが 1 行出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U13 再開の前に保存値のキーと型を台帳と照らし、エンディングのキーの変化を OnValueChanged の購読で受ける: 着地(直し 0 回)
+- U14 再開できないときはタイトルのボタンの一覧から「つづきから」を除く: 着地(直し 0 回)
+
+## G15-GR119-GAME-FLOW(2026-12-17、run 20261217-231402: 3 周目の差し戻しの対応)
+- Done: 評価者の差し戻し 3 件を直した。
+  - タイトルの「つづきから」: 再開できないとき(セーブが無い・読めない・撃破状態や保存値を適用できない)は、ボタンの一覧から除く。無効のボタンとしても残さない。一覧と選んだ結果の対応は同じ並びから作る。画面を出したまま再開に失敗して一覧が縮んだときは、フォーカスを先頭に戻す。
+  - 再開の前の検査: `Game::Session::CanApplyProgressSaveData` が、撃破状態に加えて、セーブの保存値(flags・ints・reals)のすべてのキーが状態のストアの台帳に保存対象として同じ型で載っているかを調べる(ストアは変えない)。タイトルの「つづきから」の可否と、`ConsumeSavePayload` の最初(状態のストア・枯れ度・進行・保持している進行データのどれかを変える前)で使う。通らなければどれも変えずにタイトルに留まる。
+  - エンディングのキー: 更新のたびに値を見比べる形をやめ、InGame の Enter から Leave までの間 `GameStateStore::OnValueChanged()` を購読する。false から true への変化を要求として保持するので、更新の合間に true にしてから false に戻しても、次の InGame の更新でエンディングへ進む。ポーズの間も購読を保ち、Leave とキーの差し替えで外す。
+- 確かめ: タスクの verify(`cmake --build build --config Debug --target Game -- /m:1`)を、着地した全体で FreeType を含む通常の構成で回し、exit=0、`error:`・`FAILED` は 0 件。`GameSession.cpp`・`InGameMode.cpp`・`TitleMode.cpp`・`TitleScreen.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを確認した。試験は作らない・回さない決まりで回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: `Game --game-flow` のタイトル。セーブが無いとき、ボタンが「はじめから」「おわる」の 2 個だけで、方向キーとパッドで行き来できること。セーブがあるときは 3 個並ぶこと。
+- Notes: 採った判断と既知の限界。
+  - 保存値のキーが台帳に 1 つでも無い(または型が違う)セーブは、再開できないものとして扱う。台帳からキーを消す・型を変えると、それより前のセーブは「つづきから」に出なくなる。古いセーブを読み続けたいときは、セーブの形式の移行(`SaveMigration`)で保存値を直す。
+  - エンディングのキーの購読は InGame の間だけなので、タイトルでの新規開始の初期化と再開の読み込みによる値の変化では進まない(プレイ中の変化だけを見る)。
+  - アプリの終了では、状態機械が積まれたモードを上から順に Leave するので、ポーズ中に終わっても InGame の Leave で購読が外れる。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。地図の画面の結線は G15-GR70-MAP-SCREEN、旅行は G15-GR71-TRAVEL-WIRE。
+- U15 流れの画面のボタンの ID を選択肢ごとの固定の値にする: 着地(直し 0 回)
+- Done: G15-GR119-GAME-FLOW の差し戻し（ボタンの ID）を直した。流れの 4 画面（Title・Pause・ConfirmQuit・Ending）のボタンの ID を、表示順ではなく選択肢ごとの固定の値（画面の先頭 + 選択肢の番号）にした。上下移動の行き先と初めのフォーカスも同じ ID で決める。「つづきから」の再開に失敗してボタンが一覧から外れた直後に、その ID に入った決定が残っていても、どのボタンにも当たらず捨てられ、タイトルに留まる。確かめは `cmake --build build --config Debug --target Game -- /m:1` が exit 0（5 つの画面のソースのコンパイルと Game のリンクを出力で確認）。試験・アプリの起動・撮影は回さない決まりなので回していない。
+- Notes: 人が見るときの見どころ（`--game-flow` で起動したタイトル画面）: 再開できるセーブがあるときは「はじめから・つづきから・ゲームを終了」の 3 つ、無いときは 2 つが並び、上下でフォーカスが隣へ移る。終了の確認の画面は「いいえ」に初めのフォーカスが載る。ポーズの画面は開発ビルドだけ 4 つ目に「ランチャーへ戻る」が出る。
+- Next: ランナーの評価者の反証(危険地帯: GameMode と Object の寿命)。
+
+- U1 公開の口のヘッダ 5 本と空の実装・CMake の登録: 着地(直し 0 回)
+- U2 ログの静的なリングと LogRingSink、AppLauncher への登録: 着地(直し 0 回)
+- U3 CrashBreadcrumbs の実装: 着地(直し 0 回)
+- U4 Windows のクラッシュ用のプラットフォームの関数とダンプの専用スレッド: 着地(直し 1 回)
+- U5 CrashReporter(報告のフォルダ・report.txt・log_tail.txt・GPU の書き手の呼び出し・crash.dmp): 着地(直し 1 回)
+## G19-GR112-CRASH-WRITER 落ちたときの報告の書き手とログの末尾のリング(2026-12-02、run 20261202-115352 の反復 2、完了)
+- Done: `Diagnostics/DiagnosticLogRing`(256 B × 2048 の静的なスロット、発番 + stamp の前後の確かめ、書式の呼ぶ所ごとの 1 秒 30 件の制限と「省略 N 件」の 1 行)、`LogRingSink`(Info 以上。`NORVES_ENABLE_LOGGING` のビルドで `InitializeLogging` の直後に AddSink、`ShutdownLogging` の前に RemoveSink)、`CrashBreadcrumbs`(ゲーム・描画のフレーム番号と段の名前、パスの履歴 256 件 × 64 B、スレッドの名前)、`Platform/PlatformCrash.h` と `WindowsPlatformCrash.cpp`(固定のバッファでの CreateFileW・WriteFile、OS・メモリ・コマンドライン、例外の module+RVA、起動時に作る専用のスレッドでの MiniDumpWriteDump と CommentStreamA)、`CrashReporter`(`ConfigureStorage`・`PublishCrashGpuInfo`・`SetCrashGpuFaultWriter`・`ReportFatal`。①フォルダ `Reports/<yyyyMMdd-HHmmss>-<ビルドID>/` ②report.txt(`schema=norves_crash_report_v1`、利用者名・PC 名・`%USERPROFILE%` を `<user>`・`<pc>` へ置き換え) ③log_tail.txt ④GPU の書き手 ⑤crash.dmp の順)。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(コンパイラのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した)。Diagnostics・PlatformCrash・AppLauncher に由来する warning・error は 0 件。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST(`SetCrashGpuFaultWriter` で gpu_fault.txt・.bin を書く)。VulkanDevice の作成のときに `PublishCrashGpuInfo` を呼ぶ所の配置も、呼ぶ側の項目で行う。
+- 人が見るときの見どころ: 今は呼ぶ所が無いので、ゲームの動きと見た目は変わらない(開発ビルドではログの写しがリングへ入るだけ)。報告のフォルダが実際に出るのは G19-GR112-CRASH-HANDLERS の後。
+- Notes: 試験(done-when (7) の `DiagnosticLogRingTest`・`CrashReportWriterTest`)は試験を作らない決まりにより作っていない。ctest の verify の行は回していない。
+- Notes: 規約 3(シングルトン禁止)の例外として、診断の状態は名前空間 `NorvesLib::Core::Diagnostics` の自由関数 + 翻訳単位の中の静的な POD にした(`Get()` を持つクラスは作っていない)。GEngine より前から要り OS のコールバックから参照されるため。作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- Notes: 絶対規則 8 に従い Release のログの層は作っていないので、Release の報告の log_tail.txt は「Release ではログを持たない」旨の 1 行だけになる。
+- U7 書式のポインタを LogEntry まで渡し、sink の洪水のキーにする: 着地(直し 0 回)
+- U9 Windows の下回りからローダーロックと呼び手の同期のダンプを除く: 着地(直し 0 回)
+- U11 ログのリングの本文の原子化と洪水の表の作り直し(U6 のレビュー済みの差分を当てる): 着地(直し 0 回)
+- U10 報告の書き手の個人情報の置き換え・GPU の ID・パスの長さを直す: 着地(直し 0 回)
+- U8 sink の登録をスコープガードにし、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-03、run 20261202-230231 の反復 1、完了)
+- Done: 反復 3 の差し戻しの 8 点を直した。①ログのリングのスロットの本文(時刻・スレッド・レベル・フラグ・行・カテゴリ・本文)を `Thread::Atomic` の語にし、周回した書き手と読み手が重なっても競合しない(256 B のまま) ②洪水の制限のキーを書式の文字列のポインタにした(`LogEntry` に既定 nullptr の欄を足し、`Logger::Log` から渡す。無いときだけファイル名 + 行のハッシュ)。表は 64 枠を全部探し、空きが無ければ窓の最も古い枠を追い出し(省略があれば先にその 1 行を積む)、窓の秒と件数を 1 つの原子の値で更新して巻き戻さない ③`LaunchApplication` の sink の登録を RAII のガードにし、例外で抜けても外れ、通常の終了でも `ShutdownLogging` の前に外れる ④報告のときにローダーロックを取る API を呼ばない(OS の版・%TEMP%・`NtQueryVirtualMemory` は起動時に写し、例外のモジュールは `VirtualQuery` と `NtQueryVirtualMemory` で引く) ⑤ダンプは専用のスレッドが受けられないとき即座に失敗を返し、受けるときは例外のレコードと CONTEXT を静的な領域へ写してから渡す ⑥`kind`・`build_id`・`config`・`git_hash`・`gpu_name` は置き換えずに書き、1〜2 バイトの利用者名・PC 名も前後が語の文字でないときに伏せる ⑦GPU の vendorId・deviceId を 32 ビットのまま書く ⑧報告のフォルダの長さの確かめに最長の `gpu_fault.txt` を使い、`schema` の行を最初に積む。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(Release は Core から作り直し、AppLauncher・DiagnosticLogRing・LogRingSink・CrashBreadcrumbs・CrashReporter・WindowsPlatformCrash・Logger をコンパイル。これらに由来する warning・error は Debug・Release とも 0 件)。並走するビルドのメモリ不足 C1060 を避けるため `CL_MPCount=1` で回した。出力は `.harness/runs/20261202-230231/verify-G19-GR112-CRASH-WRITER-U8-debug-release.txt`。
+- Next: G19-GR112-CRASH-HANDLERS(未処理の例外・terminate・abort から `ReportFatal` を呼び、起動時に `ConfigureStorage` で保存先を決める)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界: 8.3 の短い名前(`C:\Users\LONGUS~1\…`)の `%USERPROFILE%` は伏せない。ダンプの専用のスレッドの中の `MiniDumpWriteDump` 自体はローダーロックを取りうる(呼び手の待ちは 30 秒で切れる)。`CreateDirectoryW`・`CreateFileW` は OS の中でヒープを使いうる。crash.dmp のコメントの `last_pass` はエンジンのパスの名前なので置き換えをかけていない。
+- Notes: Logging の 3 ファイル(`LogTypes.h`・`Logger.h`・`Logger.cpp`)は、書式のポインタを sink まで渡すために触った(再開のときに paths へ足されたもの)。既存の `Logger::Log` の呼び出しは既定の引数で変えていない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- U12 洪水の制限の表を短い排他の中で作り直す: 着地(直し 0 回)
+- U13 Windows の下回りで報告のときに環境を読まず、大文字・小文字を区別しない比べの口を足す: 着地(直し 0 回)
+- U14 報告の書き手の伏せ字・保存先の初期化・GPU 名を直し、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 1〜2、完了)
+- Done: 反復 1 の差し戻しの 4 点を直した。①洪水の制限の表(64 枠 + 共有のあふれ枠 1 つ)を `Thread::Atomic` の短い排他で守り、排他の中で時刻を取り、自分のキー・空き・窓の過ぎた枠を全枠から探す。今の秒の枠は追い出さず、満杯の間はあふれ枠で数える。窓の過ぎた枠の省略は排他の中で控えて 0 にし、排他を出てから「省略 N 件」の行を書く(同じ秒に同じ書式が 30 件を超えて通らず、省略の件数も失わない) ②報告のときに環境変数と %TEMP% を読まない。伏せ字の情報と %TEMP% は起動時(`InitializeCrashReporter`)の写しだけを使い、写しが無ければ伏せ字の欄を `<redacted>` にし、`report.txt` の schema の次に `redaction=applied` か `redaction=unavailable` の行、`log_tail.txt` の先頭に伏せた旨の 1 行を書く ③`ConfigureStorage` は保存先の指定(nullptr・空を含む)に依らず `InitializeCrashReporter` を呼んでその成否を返す(保存先が長すぎれば保存先を変えずに false) ④`gpu_name` も伏せ字に通し、利用者名・PC 名・`%USERPROFILE%` の照合を UTF-8 のコード点ごとの比べにした(ASCII は表で、BMP の非 ASCII は `CompareStringOrdinal` の大文字の表で同一視する)。あわせて `AppLauncher.cpp` の英語のログ文 3 つを日本語にした。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。`CL_MPCount=1`、回し直し 0 回)。CrashReporter・AppLauncher・DiagnosticLogRing・WindowsPlatformCrash・LogRingSink・CrashBreadcrumbs に由来する warning・error は Debug・Release とも 0 件。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U14-debug-release.txt`。ctest の verify の行は試験を作らない・回さない決まりにより回していない。
+- Next: G19-GR112-CRASH-HANDLERS(起動時に `ConfigureStorage` を呼んで伏せ字の情報・%TEMP%・ダンプの専用のスレッドを用意し、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ)、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。開発ビルドのログのうち、トレースを開けなかったときの警告とアプリケーションの開始・終了の 2 行が日本語になる。
+- Notes: 洪水の表の排他は、組み込みでは Logger が sink を直列に呼ぶので取り合わない。既知の限界: 1 秒に 94 を超える別々の書式が出る瞬間だけ、その先が省略になる。`InitializeCrashReporter`(`ConfigureStorage`)を呼ぶ前に報告すると伏せ字の欄は `<redacted>` になり、%TEMP% への退避と crash.dmp は使えない。8.3 の短い名前の `%USERPROFILE%` と、BMP の外の文字の大文字・小文字の違いは伏せない。
+- Notes: 規約 3(シングルトン禁止)の例外として診断の状態を自由関数 + 翻訳単位の中の静的な POD にしたことは、引き続き作者の確認が要る(UNCERTAIN、ロードマップ A10)。
+- U15 洪水の表で窓が変わったときに全枠の省略を出し、表の排他で休まず待ちきれなければ数えずに書く: 着地(直し 0 回)
+- U16 補助平面の文字の大文字・小文字を対応の表で同一視する: 着地(直し 0 回)
+- U17 伏せ字の語を 3 つとも完全に取れたときだけ伏せ字を使えるとし、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 評価の差し戻しの直し(2026-12-04、run 20261204-062456 の反復 3、完了)
+- Done: 反復 2 の差し戻しの 3 点を直した。①ログのリングの頻度制限は、窓が変わった後の最初の書き込みで、窓の過ぎた全枠(64 枠 + あふれ枠)の省略を一度に控えて 1 枠 1 行で書く(控えの 8 件の上限を除いた)。②頻度表の排他は CPU の pause だけを挟む最大 1024 回の空回りで取り、休まない。取れなければ数えずに本文を書く(捨てない)。待ちきれの省略の仕組みは除いた。③伏せ字の語(USERPROFILE・USERNAME・COMPUTERNAME)は 3 つとも完全に取れたときだけ使い、1 つでも取れなければ report.txt は `redaction=unavailable`、値の欄は `<redacted>` になる。語の写しは 1024 文字と、その UTF-8 が必ず収まる大きさにした。補助平面の文字の大文字・小文字は Unicode 16.0 の単純な対応の表(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)で同一視する。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-062456/verify-G19-GR112-CRASH-WRITER-U17-debug-release.txt`。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと: 同じ秒に 64 を超える別々の書式が出たとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す。表に入らない書式を制限せずに通すと、1 つの書式の洪水でリングの 2048 枠が流れ、落ちる前の手がかりが消えるため、リングを守る方を採った。その秒だけ、30 件に達していない書式の行も省略の 1 行に畳まれることがある(既知の限界)。
+- Notes: 既知の限界: 省略の行は、窓が過ぎた後に次の書き込みがあったときに書く。洪水が止まった後に何も書かれずに落ちると、最後の秒の省略の件数は log_tail.txt に出ない。表の排他を取れずに数えずに書いた行は頻度制限を通らない(組み込みの経路は Logger が sink を直列に呼ぶので取り合わない)。8.3 の短い名前の %USERPROFILE% は置き換えない。crash.dmp の CommentStreamA の last_pass は伏せ字を通さない。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認が要るまま(UNCERTAIN、ロードマップ A10)。
+## G19-GR112-CRASH-WRITER 判断役が決めた端の扱いに合わせた直し(2026-12-04、run 20261204-161637 の反復 1、完了)
+- U18 頻度表の排他を取れなかった書き込みを取り合いの枠で 1 秒 30 件までにする: 着地(直し 0 回)
+- U19 大小文字の照合の頭で 6 点を畳み、タスクの verify を通す: 着地(直し 0 回)
+- Done: ①ログのリングで頻度表の排他を取れなかった書き込みは、表とは別の取り合いの枠(窓の秒と件数を 1 つの原子の値に詰めて CAS で更新し、古い秒で巻き戻さない)で 1 秒 30 件まで通し、超えた分は省略として数える。取り合いの枠の省略は、窓が過ぎた後に「省略 N 件(頻度制限の表の排他を取れなかった書き込みが 1 秒に 30 件を超えた分)」の 1 行で書く。これでどの書き込みも通過か省略のどちらかに数える。②伏せ字の語の照合は、U+017F・U+212A・U+212B・U+2126・U+1E9E・U+03F4 の 6 点を両側で畳んでから比べ、ASCII の表は両方が ASCII のときだけ使う(ſ と S、ケルビン記号と k などが一致する)。片方でも ASCII でない BMP の対は CompareStringOrdinal(大小同一視)、補助平面は 8 範囲の表のまま。
+- 確かめ: 最後の単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも Game.exe のリンクまで。Release は今回変えた DiagnosticLogRing.cpp・WindowsPlatformCrash.cpp を再コンパイル。変えたファイルに由来する warning・error は 0 件)。出力は `.harness/runs/20261204-161637/verify-G19-GR112-CRASH-WRITER-U19-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、BOM と CRLF を保った。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- Notes: 決めたこと(盤面の判断役が done-when に書き足した端の扱い): (a) 64 枠に空きも前の秒の枠も無いとき、表に入らない書式はあふれ枠でまとめて 1 秒 30 件まで通す(その秒は、30 件に達していない書式も省略されうる)。(b) 頻度表の排他を取れなかった書き込みは取り合いの枠で 1 秒 30 件まで通す。取り合いのあった秒は、1 つの書式が表と取り合いの枠を合わせて最大 60 件通りうる。取り合いは Logger を通さずに WriteDiagnosticLog を直接呼ぶときだけ起きる(Logger は sink を直列に呼ぶ)。前の節の「表の排他を取れずに数えずに書いた行は頻度制限を通らない」は、この直しで当たらなくなった。
+- Notes: 伏せ字の照合の範囲: 6 点の固定の畳み → 両方が ASCII なら ASCII の表 → 片方でも ASCII でない BMP の対は OS の CompareStringOrdinal → 補助平面は Unicode 16.0 の CaseFolding の 8 範囲(Deseret・Osage・Vithkuqi・Old Hungarian・Garay・Warang Citi・Medefaidrin・Adlam)。既知の限界(対象外): これ以外の OS の比べと Unicode の単純ケースフォールドの違い、OS の表に無い文字、T(İ・ı)、F(ß と ss など)、正規化(NFC と NFD)の違い、8.3 の短い名前、crash.dmp の CommentStreamA(last_pass は伏せ字を通さない)。
+- Notes: 既知の限界: 取り合いの枠の窓の更新と省略の数の回収は別々の原子の操作なので、窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまることがある(件数は失われない)。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
+- U20 取り合いの枠を窓と受けた件数の 1 語にし、キー 0 の書き込みでも省略を控える: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 取り合いの枠の窓の回収とキー 0 の省略の直し(2026-12-04、run 20261204-161637 の反復 2、完了)
+- Done: ログのリングの取り合いの枠を「上位 32 ビット = 窓の秒、下位 32 ビット = その窓で受けた件数(通した分 + 省略した分)」の 1 つの原子の値にし、別の省略の数を消した。窓を進める CAS に成功した 1 回の呼び出し(書き込み側の CountContendedWrite か、排他の中の CollectContendedDrops)だけが、更新前の値から前の窓の省略(受けた件数 − 30)を取り出す。CAS の後の省略は新しい窓に入るので、今の秒の省略を前の秒として取らず、二重にも取らない。キー 0 の書き込み(書式もファイル名も行も無い Logger::Log)も排他を取って窓の過ぎた枠(表の 64 枠・あふれ枠・取り合いの枠)の省略を控えて 1 行ずつ書き、本文は数えずに書く(排他を取れなければ取り合いの枠の省略だけ回収する)。
+- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。変えたファイルに由来する警告・エラーは 0 件)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりのため ctest は回していない。
+- Next: 評価(ランナー)。
+- Notes: 前の節の既知の限界「取り合いの枠の窓の切り替わりに書き込みが重なると、隣り合う窓の省略が同じ 1 行にまとまる」は、この直しで当たらなくなった。
+- U21 洪水の制限のコメントを省略の行の 3 つの保証に揃え、タスクの verify を通す: 着地(直し 0 回)
+## G19-GR112-CRASH-WRITER 省略の行の約束を判断役の (1)(c) に揃えて閉じる(2026-12-04、run 20261204-204821 の反復 1、完了)
+- Done: 盤面の判断役が done-when (1) に足した (c) に合わせて閉じた(判断の記録は `blocked/resolved/G19-GR112-CRASH-WRITER-20261204-204821.md`)。実装は書き直していない。今の実装が (c) を満たすことを読んで確かめた: 頻度表の排他を取れなかった書き込みは `CollectContendedDrops`・`CountContendedWrite` で取り合いの枠の省略だけを控え、表の 64 枠とあふれ枠の `Dropped` は枠に残る。次に表の排他を取った書き込みの `CountFloodWrite` が、枠の窓を進める前に全枠を走って窓の過ぎた枠の省略を控えて 0 に戻すので、省略の数は失われず、2 回書かれず、別の窓の分として書かれない。`DiagnosticLogRing.h` の `WriteDiagnosticLog` の doc と `.cpp` の取り合いの経路・`CountFloodWrite` の上のコメントを、「窓が変わった後に表の排他を最初に取った書き込みが控える」「排他を取れなかった書き込みは取り合いの枠の省略だけを控える」「省略の行の 3 つの保証」の言い方に揃えた(コードの行は変えていない)。
+- 確かめ: 単位の作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が EXIT=0、`cmake --build build --config Release --target Game -- /m:1` が EXIT=0(どちらも DiagnosticLogRing.cpp を再コンパイルして Game.exe のリンクまで。Diagnostics・CrashReporter・WindowsPlatformCrash・AppLauncher に由来する warning・error は 0 件)。出力は `.harness/runs/20261204-204821/verify-G19-GR112-CRASH-WRITER-U21-debug-release.txt`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致(8/2 と 15/8)、2 ファイルとも BOM 付きで全行 CRLF。ctest は試験を回さない決まりで回していない。
+- Next: G19-GR112-CRASH-HANDLERS、G19-GR112-GPU-LOST。
+- 人が見るときの見どころ: 呼ぶ所がまだ無いので、ゲームの動きと見た目は変わらない。
+- Notes: 既知の限界(done-when (1)(c)): 秒の境で頻度表の排他を取り合うと、表の 64 枠とあふれ枠の「省略 N 件」の行は、取り合った書き込みの本文より後に出る(次に表の排他を取った書き込みが書く)。その間に落ちると、省略の数は枠に残ったまま log_tail.txt に行として出ない。
+- Notes: 排他の取り合いは、`WriteDiagnosticLog` を Logger を通さずに複数のスレッドから同時に直接呼ぶときだけ起きる。今のビルドで呼ぶのは `LogRingSink` の 1 か所だけで、Logger は sink を `m_sinkMutex` の下で直列に呼ぶので、取り合いは起きない。
+- Notes: G19-GR112-CRASH-HANDLERS が落ちた経路から `WriteDiagnosticLog` を Logger を通さずに直接呼ぶなら、上の行の遅れが実際の報告に現れうる。
+- Notes: 追跡している `TASKS.md` の done-when の文は書き換える前のまま。端の扱い (a)(b)(c) と照合の範囲の正は判断役の記録(`blocked/resolved/`)とこの節の Notes。
+- Notes: 規約 3(シングルトン禁止)の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は、作者の確認待ちのまま(UNCERTAIN、ロードマップ A10)。
+
+
+
+
+
+
+
+
+## G19-GR112-CRASH-WRITER 統合ブランチの取り込みと閉じ(2026-12-17、run 20261217-222841 の反復 1、完了)
+- Done: 判断役の指示どおり実装は変えずに閉じた。統合ブランチ `feature/scene-launcher` を取り込み、衝突した 2 ファイルを解いた。`AppLauncher.cpp` は、統合側が足したフレームの時系列の設定(`--perf-trace` の保持の秒数・`SetEnabled`)と終了時の `WritePerfTraceOnExit` を、ログのリングの sink の登録を管理するスコープガードの内側に置いた(`InitializeLogging` の直後に登録し、`ShutdownLogging` の前と例外で抜けたときに外れる位置のまま)。トレースのファイルを開けなかったときの警告は日本語の文のまま残した。`PROGRESS.md` は両側の記録を残した。`TASKS.md` と `CMakeLists.txt` は自動で合わさり、自分の項目の done-when は (a)(b)(c) を書き足した版、verify は Game の Debug・Release のビルドの 2 行になっている。取り込みで変わった自分の範囲のファイルは `AppLauncher.cpp` と `CMakeLists.txt` だけ。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を取り込み後の HEAD df8e54b20 で回し、どちらも終了コード 0(Game.exe のリンクまで通り、エラー 0 件。Diagnostics の 4 本・`WindowsPlatformCrash.cpp`・`AppLauncher.cpp` を両方の構成でコンパイルし、それらからの警告は 0 件)。行末は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致した。
+- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
+- Notes: 撮影・計測の確かめは回さない決まり。試験は作らない・回さない決まり。既知の限界(省略の行が本文より遅れて出ること・伏せ字の照合の対象外・Release の log_tail.txt が 1 行だけになること)は前の節の Notes のとおり。規約 3 の例外(診断の状態を名前空間の自由関数と TU の静的な POD に置く)は作者の確認待ちのまま。
+- U22 省略の行を書けるまで別の枠に書き直し、排他を取れなかったキー 0 も取り合いの枠で数える: 着地(直し 0 回)
+- U23 伏せ字の語の UTF-16 を検査し、報告に書けなかった省略の件数を出し、タスクの verify を通す: 着地(直し 0 回)
+
+## G19-GR112-CRASH-WRITER 評価の 3 点の直し(2026-12-17、run 20261217-232448 の反復 1、完了)
+- Done: 判断役が絞った done-when の 3 点を直した。(1) `WriteSuppressedSummary` は `WriteLogRecord` が失敗すると、同じ件数・見出しの種類・発生元・時刻のまま新しい番号で別の枠に書き直す(最初の 1 回と書き直し 2048 回まで)。それでも書けなかった分と文を作れなかった分は静的な原子の数 `g_suppressedUnwritten` に足し、`GetDiagnosticLogSuppressedUnwritten()` で読み、`report.txt` の `log_suppressed_total` の次の行に `log_suppressed_unwritten=<件数>` として書く。表の 64 枠・あふれ枠・取り合いの枠の省略の行はどれもこの関数を通る。(2) 表の排他を取れなかった書き込みは、キー 0 も含めて `CountContendedWrite` で数え、取り合いの枠で 1 秒 30 件まで通す。表の排他を取れたときのキー 0 の扱いは変えていない。`DiagnosticLogRing.h` の説明を合わせた。(3) `ReadRedactionTerms` は環境変数を読んだ直後、UTF-8 へ変える前に UTF-16 を検査し、対になっていないサロゲートが 1 つでもあれば false を返す(`redaction=unavailable` と値の欄の `<redacted>` になる)。`WideToUtf8ForCrash` の置き換えの動きは変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` を回し、どちらも終了コード 0。`CrashReporter.cpp` と `DiagnosticLogRing.cpp` を再コンパイルし、`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで通った。試験は作らず回していない。
+- 既知の限界: `log_suppressed_unwritten` は、頻度制限で省略した件数のうち、省略の行を作れなかったか、別の枠への書き直しを 2048 回試しても書けなかった件数の累計(普段は 0。0 でなければ log_tail.txt に省略の行が欠けている)。
+- Next: G19-GR112-CRASH-HANDLERS(起動時の `ConfigureStorage` と、未処理の例外・terminate・abort から `ReportFatal` を呼ぶ口)。
+- Notes: 撮影・計測の確かめは回さない決まり。規約 3(シングルトン禁止)の例外は作者の確認待ちのまま(ロードマップ A10)。複数のスレッドからの同時の書き込みは試験で確かめておらず、コードを読んで確かめた。
+
+- G19-GR112-CRASH-WRITER 要起票: `CrashBreadcrumbs.cpp:247–252, 277–299` で同じスレッドIDに対して、Aが `AAAA` の先頭2文字を書いたところで停止し、Bが `BBBB` を登録してからAが残りを書き終えると、`FindCrashThreadName` がどちらも登録していない `BBAA` を返します。
+
+- U1 転送用のモード ID の上書きを生成関数の中身で見分け、登録し直して、届かなくなった要求を Aborted で閉じる: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 1、完了)
+- Done: Cinematic が登録した転送用のモード ID が、後から別の生成関数で `Register` に上書きされたことを見分けるようにした。`GameModeRegistry` には、登録中の生成関数を返す照会 `FindCreator` だけを足した(`Register`・`Create`・`Contains` は変えていない)。転送の生成関数を名前付きの関数オブジェクト `ScriptPushCreator` にして持ち主と登録ごとの番号を持たせ、`std::function::target` で型・持ち主・番号・登録簿・元の ID が記録と一致するかを照合する。`PlayCutscene`(枠を確保する前)と `CinematicModule::Tick` で一致しない記録を見つけたら、次の 3 つをする。(1) その転送用 ID へ Push して開始待ちのままの要求を Aborted で閉じる。(2) 上書きした側の登録には触らず、今の番号付けの規則で空いている別の名前へ転送の生成関数を登録し直し、記録を更新する。(3) 警告 `CUTSCENE_SCRIPT stage=push_mode_overwritten` を 1 行出す。転送の生成関数は、既に閉じた要求(世代が変わった要求を含む)にはモードを作らない。上書きした生成関数が nullptr を返すか別のモードを返すかに関係なく、同じに扱う。`GameModeStateMachine` は変えていない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` と `CinematicModule.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致した。試験は作らず、回していない。
+- コードを読んで追った結果: (a) 上書きの後に毎フレーム 1 件ずつ要求したとき: 次の `PlayCutscene` で上書きを見つけ、新しい名前の転送の生成関数へ Push する。元の `CutsceneMode` の生成関数と Game が重ねた包みを通り、nullptr ならその要求を Aborted で閉じる。(b) 上書きした時点で、古い ID への Push が待ち行列に残っていたとき: 見つけた時点でその要求を Aborted で閉じる。後で上書きした側の包みから転送の生成関数が呼ばれても、閉じた要求にはモードを作らない。(c) 新しい名前もまた上書きされたとき: そのたびに同じ処理をするので、開始待ちで残るのは上書きの間に積んだ分だけになり、毎フレーム要求しても 65 件目で `request_full` にならない。(d) スクリプトの要求が止まった後: `Tick` が毎フレーム照合するので、上書きされた ID へ積んだ要求は次の Tick で閉じる。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界: 上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える(上書きした側の登録を消さない決まりのため)。古い ID への Push 自体は待ち行列に残るので、上書きした側の生成関数がそのとき別のモードを作ることはある(Cinematic の再生の枠は閉じている)。起動・撮影の確かめは回さない決まり。人が見るときは、スクリプトで `PlayCutscene` を 1 回呼んだ後に、`CutsceneMode.ScriptCutscenePush` を nullptr を返す生成関数で `Register` し直し、続けて毎フレーム `PlayCutscene` を呼ぶ。警告 `push_mode_overwritten` が 1 回出て、65 件目以降も `request_full` が出ないことを見る。
+- U2 転送の生成関数を複製したら登録番号を無効にし、複製を登録し直しても上書きとして見つける: 着地(直し 0 回)
+
+## G14-GR66-TRACKS-P5-P1(2026-12-18、run 20261218-025225 の反復 2、完了)
+- Done: 評価者の差し戻しを直した。転送の生成関数の登録番号を、複製すると 0 になり移動では引き継ぐ型(`ScriptPushToken`)に包んだ。登録簿から `FindCreator` で複製した生成関数を、一時的な上書きの後に `Register` で戻しても、番号が 0 なので照合で上書きと見なされる。その ID に積んだ開始待ちの要求は Aborted で閉じ、転送の生成関数は空いている別の名前へ登録し直す。通常の登録(`std::function` への格納と `m_Creators[id] = std::move(creator)`)は移動だけなので、番号は保たれる。登録簿は `std::unordered_map` を継いだノード型なので、再ハッシュで生成関数が複製されることはない。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を回し、終了コード 0。`CutsceneScriptBindings.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで通った(`.harness/relay/G14-GR66-TRACKS-P5-P1.verify/verify-1.txt`)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 既知の限界は反復 1 と同じ(上書きを見つけるたびに、登録簿の転送用の ID が 1 つ増える)。複製して戻すたびに上書きとして扱うので、その都度 ID が 1 つ増える。
+
+- U1 スレッド名の登録を版番号の比較交換で1人の書き手に限る: 着地(直し 0 回)
+
+### G19-GR112-CRASH-WRITER-P1(反復 1)
+- Done: `RegisterCrashThreadName` で、版番号を書き込み中へ進める比較交換に成功した書き手だけが名前を書くようにした。版番号は 1 = ID を取った直後で名前なし、3 以上の奇数 = 書き込み中、2 以上の偶数 = 確定。名前なしの 1 からは 3 へ、確定の偶数 v からは v+1 へ進め、書き終えたら +1 する。確定後の版番号は登録のたびに必ず大きくなるので、読み手の版番号の再確認が途中の読みを見逃さない。ほかの書き手が書き込み中なら yield して待ち、後から書き終えた名前が丸ごと残る。`FindCrashThreadName` は変えていない。ヘッダの説明に同時登録の扱いを書いた。
+- 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 書き込み中の書き手が止まったままだと、同じ ID への次の登録は待ち続ける(登録は起動時の呼び出しで、クラッシュ処理からは呼ばれない前提)。
+- U2 版番号が一周したときに確定値が 0 にならないようにする: 着地(直し 0 回)
+### G19-GR112-CRASH-WRITER-P1(反復 2)
+- Done: 評価の差し戻しを直した。32 ビットの版番号が一周して書き込み中の値が UINT32_MAX になったとき、確定値が 0 に戻り、次の書き込みで名前なしを表す 1 が現れて 2 人が同時に書けてしまっていた。確定値が 0 になる場合は 2 にし、初期化後に 0 と 1 が現れないようにした。読み手は変えていない。
+- 確かめ: `units.mjs verify` で Debug・Release の Game をビルドし、どちらも終了コード 0(Game.exe のリンクまで)。2 通りの numstat は一致。試験は作らず、回していない。
+- Next: なし(評価待ち)。
+- Notes: 一周の前後で同じ確定値 2 が再び現れるが、その間に 2^31 回の登録が要るため、読み手の 1 回の読みの間に起きることは考えない。
+
+- G19-GR112-CRASH-WRITER-P1 要起票: `FindCrashThreadName` が `AAAA` の先頭2文字を読んだところで停止し、同じIDに `BBBB` を2,147,483,647回登録してから読み取りを再開すると、版番号が一周して元の確定値に戻り、`AABB` を返せます。今回の2人の同時登録とは別に、1回の読み取り中に版番号が一周する場合の制約が残ります。
+
+- U1 新しい画面の文字列・見出しの文字集合・HUD の既定をデータに足す: 着地(直し 0 回)
+- U2 新しい画面に共通の枠（見出し・中身の窓・戻るボタン・確認の小窓）を作る: 着地(直し 0 回)
+- U3 設定の値（音量 3 種・言語・UI の倍率）の読み書きをまとめる: 着地(直し 0 回)
+- U4 操作の割り当ての変更（候補の一覧・捕まえ始め・取り消し・適用と保存）をまとめる: 着地(直し 0 回)
+- U6 手動のセーブのスロットの要約を読み取りだけで集める: 着地(直し 1 回)
+- U9 クレジットの画面を作る: 着地(直し 1 回)
+- U5 設定の画面を作る: 着地(直し 0 回)
+- U7 手動のセーブの要求と完了の受け取り、選んだスロットのロードをまとめる: 着地(直し 0 回)
+- U10 ui-gallery のシーンの定義と起動引数の読み取りを足す: 着地(直し 0 回)
+- U8 セーブとロードの画面を作る: 着地(直し 0 回)
+- U11 ui-gallery の GameMode（背景・指定の画面を開く・倍率・準備完了）を作る: 着地(直し 0 回)
+- U12 ハンドラに ui-gallery の引数の読み取りと GameMode の登録をつなぐ: 着地(直し 0 回)
+
+## G15-GR68-GAME-SCREENS（2026-12-18、run 20261218-025213・反復 1）
+- Done: 設定・セーブとロード・クレジットの画面を `Game/UI/Screens/` に作った（SettingsScreen・SaveLoadScreen・CreditsScreen と、共通の枠 MenuScreenLayout、値を扱う SettingsModel・RebindController・SaveLoadController・SaveSlotSummary）。画面の文字はすべて `Assets/Text/ja.strings.json` のキー（足したキーは 24 件）。開発ビルドだけの検証のシーン `ui-gallery` を足した（`--scene=ui-gallery --ui-screen=<title|pause|settings|save|credits|confirm-quit|ending|map> --ui-scale=<0.5〜2.5>`。ランチャーのカードには出さない）。HUD の既定 `Assets/UI/ui_hud_policy.json` は、操作のプロンプト・暗転・顎のゲージ（GR20 の握りのゲージ）の 3 項目を `interaction_prompt`・`fade`・`grip_gauge` の名前で、どれも `visible: false` で並べた。
+- 証拠: `.harness/relay/G15-GR68-GAME-SCREENS.verify/verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。新しい画面・ギャラリー・`GameApplicationHandler.cpp` をコンパイルして `Game.exe` までリンクし、警告は 0 件）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致し、新しいソース 20 本は UTF-8 + BOM + CRLF。試験（GameUiScreensTest を含む）は作らない・回さない決まりなので作っていない・回していない。アプリの起動と撮影はしていない。
+- 人が見るときの見どころ: `Game.exe --scene=ui-gallery --ui-screen=settings`（音量 3 つ・UI の倍率・無効の解像度とフルスクリーン・言語・操作の割り当て・無効のアクセシビリティの行、スクロールと戻る）、`--ui-screen=save`（セーブとロードの切り替え・スロット 3 つ・上書きの確認）、`--ui-screen=credits`（フォントの OFL の表記 2 件。ホイールと上下のキー・パッドで送る）を、`--ui-scale=0.5` と `2.5`、720p と 2160p で見る。撮影は `Scripts/CaptureScene.ps1 -Scene ui-gallery -GameArgs capture-ui,ui-screen=settings` の形で、準備完了の印は `SCENE_READY scene=ui-gallery`。
+- 決めたこと:
+  - ui-gallery は SceneCatalog.h の一覧（ランチャーのカード）の外に置き、`FindScene` が最後に照合する（ランチャーから入ると Canvas が作られず UI を描けないため）。GameMode の ID も SceneCatalog.h に置き（GameModeIds.h は範囲の外）、起動引数はハンドラの .cpp の中の変数に持った（ヘッダは範囲の外）。
+  - 手動のセーブのスロットは 0〜2 の 3 つ（`SaveLoadScreenConfig` の既定）。一覧は保存のファイルを読むだけで作り（改名も進行の適用もしない）、空き・使用中・読めない・新しい版を出す。状態の決め方は `SaveSlotStore::LoadSlot` と同じ順にした。ロードは今の GameSession に `SetCurrentSlot` してから `BeginContinue` する。
+  - 操作の割り当ては Gameplay の文脈のボタンの動作だけを並べ、キーボード・マウスの最初の割り当てを替えて保存する（Move・Look の 2 軸と Menu の文脈は扱わない）。動作の名前のキーは `input.action.<小文字の動作名>`。
+  - 言語の行は対応する言語の表（今は ja だけ）を回す。UI の倍率は UserSettings に欄が無いので保存しない。
+  - アクセシビリティは `SettingsScreen::SetAccessibilityRows` で外から行を足す口だけにし、行が無ければ無効の行を出す（G15-GR120 が使う）。
+  - ギャラリーの `map` は地図の画面がまだ無いので背景だけを出し、`UI_GALLERY_SCREEN_UNAVAILABLE screen=map` の警告を出す（G15-GR70-MAP-SCREEN が画面を作ったら UiGalleryMode に足す）。
+- Next: ランナーの評価。ui-gallery の撮影の確かめは G15-GR68-UI-CHECK と G15-GR69-TEXT-CHECK がする。
+- Notes:
+  - 既知の限界: 操作の割り当ての行は入力源のグリフ ID（例 `kb.Space`）をそのまま出す。グリフの表示は G15-GR121 が替える。キーで割り当ての捕まえを始めたとき、その決定のキーが新しい割り当てに入らないかは人が触って確かめる。
+  - 既知の限界: メニューの画面は Screen の層に描く。同じ層の中では文字が面より後に描かれる（`UiDrawList` の `MakeUiOrderInLayer` が種類を通し番号より先に比べる）ので、Pause の上に重ねると Pause の文字が透ける。ギャラリーは背景を Hud の層に描くので起きない。
+  - 実行枠 u1 には `Library/ThirdParty/freetype` のサブモジュールが無く、U4 の確かめは ImGui と文字描画を切った設定で通っていた。後の単位で既定の設定に戻してビルドし、仕上げのビルドも既定の設定で通った。
+  - 要起票: Title・Pause のメニューから設定・セーブとロード・クレジットの画面を開く接続（Game/GameModes の Flow のモードの変更と、Pause からロードした後のシーンの作り直しが要る。今は ui-gallery からだけ開ける）。
+  - 要起票: 保存した言語（UserSettings の Language）を Game が起動時に選び直す処理が無い（保存はするが次の起動で使われない）。
+
+- G15-GR68-GAME-SCREENS 要起票: ユーザーデータ保存先が無い状態（`SettingsModel::HasStore() == false`）で [SettingsScreen.cpp](file:///home/kawamon/.slots/NorvesLib-1/Game/UI/Screens/SettingsScreen.cpp#L89-L100) の `SettingsScreen::Back()` を呼ぶと、未変更（`m_bDirty == false`）でも `SettingsModel::SaveIfDirty()` が `false` を返し、保存失敗の警告と `settings.save_failed` が表示される（`OnLeave()` の `!m_Model.SaveIfDirty() && m_Model.IsDirty()` と判定が食い違っている）。
+- U13 地図の画面の枠を作り、ui-gallery で地図を開いて準備完了を画面の有無で決める: 着地(直し 0 回)
+- U14 入力の名前・修飾キー・ホイールの向きの表示の文字列を足す: 着地(直し 0 回)
+- U16 セーブの一覧の候補の選び方を実際のロードとそろえる: 着地(直し 0 回)
+- U15 操作の割り当ての表示を文字列の表から組み立てる: 着地(直し 0 回)
+
+### G15-GR68-GAME-SCREENS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - ui-gallery の `--ui-screen=map` で地図の画面の枠（`Game/UI/Map/MapScreen`。見出し・未発見の表示・戻る）を積み、選んだ画面が積まれたときだけ `SCENE_READY scene=ui-gallery` を出すようにした。地図の板・霧・マーカー・パンとズームは G15-GR70-MAP-SCREEN が同じ `MapScreen` に足す。
+  - 設定の画面の操作の割り当てを、`ja.strings.json` の `input.key.*`・`input.mouse.*`・`input.wheel.*`・`input.modifier.*`・`input.combo` から組み立てて表示する（例: `Ctrl+Space`、ホイールの上下左右）。言語を替えると次のフレームから新しい言語で出る。
+  - セーブの一覧で、主ファイルとバックアップを実際のロード（`SaveSlotStore::LoadSlot`）と同じ規則（版の移行の結果と書き込み番号）で選び、選んだ中身が読めなければ「読み込めないセーブデータ」と出すようにした。
+  - 保存先が無いときに、何も変えずに設定の画面を戻ると保存の失敗が出ていた不具合を直した（前の要起票の件）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` の操作の割り当ての行（既定のジャンプが「Space」、Ctrl を押しながら割り当てると「Ctrl+Space」）、`--ui-screen=map`（見出し「地図」と「未発見」と戻る）、`--ui-screen=save`（壊れた主ファイルのスロット）。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 地図の画面は後のタスクを待たず、同じ名前・場所（`Game/UI/Map/MapScreen`）の枠だけを先に作った（G15-GR70-MAP-SCREEN の done-when の置き場所に合わせた）。
+  - 範囲外で見つけたこと: `Library/Core/Private/Component/InputPromptComponent.cpp:212` に、入力のグリフの内部 ID をそのまま表示し得る処理がある（G15-GR121 のグリフの表が入れば置き換わる見込み。直していない）。
+
+- G15-GR68-GAME-SCREENS 要起票: `progress.flags` に保存対象として未登録のキーを含む正常なセーブを一覧で選ぶと、`SaveSlotSummary.cpp:107–112` はロードを有効にしますが、`GameApplicationHandler.cpp:4850–4855` は適用を拒否します。同じデータでは `GameSession.cpp:220–224` の「つづきから」も無効になります。
+
+- U1 UI の Label が文中の {icon:Action} を入力のグリフの板で描く(ライブラリ側): 着地(直し 0 回)
+- U2 Game の UI ホストを入力の割当と装置に結び、--force-input-device を足す: 着地(直し 0 回)
+- U3 近づいたときの操作のプロンプトを HUD に出す: 着地(直し 0 回)
+
+## G15-GR121-INLINE-PROMPT
+- Done:
+  - UI の Label が文中の `{icon:Action}` を、今の入力の文脈・装置・割当で解決し、文字の基準線と高さに合わせたグリフの板で描く。画像の無いもの(未割当など)は代わりの文字に置き換える。装置・割当・入力の文脈が変わると組み直す。
+  - Game の UI ホストが UiSystem のグリフの解決器を GameInputSettings の割当に結び、リバインドの確定を通知で受ける。
+  - 開発ビルドの起動引数 `--force-input-device=<keyboard|gamepad>` で、UI(文中と HUD)のグリフの装置を固定する(`Docs/Testing.md` に記載)。
+  - HUD の操作のプロンプト: `InteractionService::OnPromptChanged` を購読し、`hud.interaction_prompt`(`{icon:Interact} {0}`)に PromptTextKey の訳を入れて、`interaction_prompt` のチャンネルが表示のときだけ画面の下中央に描く。`ui_hud_policy.json` の既定は `visible: false` のまま。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(構成から Game.exe のリンクまで)。試験は作らない・回さない決まりなので、done-when の試験(TextLayoutInlineIconTest・InteractionPromptHudTest)は作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: `Assets/UI/ui_hud_policy.json` の `interaction_prompt` を `{"visible": true}` にし、操作の対象を置いたシーンで近づくと、画面の下中央に「[ボタンのグリフ] 調べる」が出て、離れると消える。`--force-input-device=gamepad` と `keyboard` でグリフが替わる。設定の画面でリバインドすると、文中のグリフがすぐ替わる。
+- Notes:
+  - 判断: HUD は `IUiHost` に足した `OnDrawHud` から毎フレーム描く(UiSystem::Tick の HUD のチャンネルの更新の後、HUD の層)。方針が登録されていないときも出さない。
+  - 判断: `--force-input-device` は UI のグリフだけを固定し、ワールドの InputPromptComponent とカーソルの方針は実際の装置に従う。
+- U4 文中のアイコンを今の入力の文脈と操作名の全体で解決する(評価の差し戻し): 着地(直し 0 回)
+- G15-GR121-INLINE-PROMPT(反復 3、評価の差し戻しの直し):
+  - Done: 文中の `{icon:...}` を、`.` で文脈を分けずに今の InputMapper の文脈と操作名の全体で解決する(`UiSystem::ResolveInlineIcon`)。操作名に `.` を含む割当(例: `Gameplay` の `Menu.Confirm`)も今の文脈の割当で描く。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころは前の反復の記載と同じ(HUD の方針で `interaction_prompt` を有効にし、操作の対象に近づく。キーボードとパッドを替えて文中のグリフが替わるかを見る)。
+
+- U1 描画のアクセシビリティの設定の型と、RenderThread への値の受け渡しを足す: 着地(直し 0 回)
+- U2 設定のストアにアクセシビリティの欄を足す: 着地(直し 0 回)
+- U3 遊びのカメラに利用者の視野角・揺れ・速度の演出の倍率を掛ける: 着地(直し 0 回)
+- U9 前の実行枠で仕上がった U4・U5・U6 の差分を当て直す: 着地(直し 0 回)
+- U8 起動の時と設定の変更でアクセシビリティの設定を適用し、撮影用の起動の引数を足す: 着地(直し 0 回)
+- U7 設定の画面にアクセシビリティの行を足し、UI の倍率を保存する: 着地(直し 1 回)
+
+### G15-GR120-POST-MULTIPLIERS 反復 1
+- Done:
+  - 描画のアクセシビリティの設定 `AccessibilityRenderSettings`（動きぼけ・グレイン・ブルーム・ビネットの倍率、閃光の抑え、コントラストの倍率、輪郭の欄）を作り、`RenderWorld::SetAccessibilityRenderSettings` → `RenderingCoordinator` → `SnapshotSceneParameters` で `SceneProxy::Accessibility` へ値で写すようにした。SceneRevision のハッシュには入れていない（TAA・RTGI の履歴を捨てない）。`SceneProxy::Clear` で既定へ戻る。
+  - 描画のパスで倍率を掛ける: トーンマップ（`GPUToneMappingParams` の末尾に filmGrainScale・contrastGain を足して 208 バイト。コントラストは Grade の log2 のコントラストと従来の式の既存の調整点に掛ける）、ビネット（トーンマップ側とビネットのパス側の両方）、ブルームの強さ、動きぼけのシャッターの割合（0 でパスが働かない）、自動露出の順応の速さ（× (1 − 0.8 × 閃光の抑え)）。既定の値では 1.0 を掛けるだけで、式の並びは変えていない。
+  - ゲーム側: `Game/Settings/AccessibilitySettings`（値・範囲の補正・JSON の読み書き・保存の欄 `UserSettings::AccessibilityJson`）、遊びのカメラ（`FollowCameraComponent::SetAccessibility`。BaseFov・ShakeStrength・SpeedEffectsStrength に掛ける。カットシーンのカメラには掛けない）、`Game/Settings/AccessibilityController`（起動の時と `SettingsStore` の変更の通知で描画・UI の利用者の倍率・遊びのカメラへ当てる）。
+  - 設定の画面にアクセシビリティの 9 行（動きのぼかし・画面のざらつき・光のにじみ・画面の四隅の暗さ・急な明るさの変化を抑える・コントラスト・視野の広さ・カメラの揺れ・速さの演出）を足し、UI の倍率も保存するようにした（同じ JSON の `uiScale`）。
+  - 撮影用の起動の引数 `--accessibility=<json のパス>`（保存の値の代わりにファイルの値を起動の時に 1 回当てる。保存はしない）と見本 `Assets/Config/accessibility_{off,subtle,strong}.example.json`。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` 相当（タスクの verify から試験のターゲットを外した形）exit=0、文字描画と ImGui を有効にした既定の構成で Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-1-game-build.txt`。試験は作らない・回さない決まりなので、done-when の試験（AccessibilityRenderSettingsTest など 5 本）は作っていない。
+- Next: 人が見るときの見どころ: 既定（設定が未保存）では Rendering3DTest とランチャーの各シーンの見た目が今と同じであること。`--scene=rendering3dtest --accessibility=Assets/Config/accessibility_strong.example.json` でグレイン・ビネット・動きぼけが消え、ブルームが弱まり、コントラストが少し強くなること。`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの行と、倍率を変えて戻った後の settings.json の `"accessibility"`。撮影・計測の確かめは回さない決まり。GPU の試験と撮影での確かめは G15-GR120-A11Y-CHECK。
+- Notes:
+  - 判断: UI の拡大は Canvas の Ortho を変えず、UiScaleModel の利用者の倍率で行った（タスクの notes の決定どおり）。
+  - 判断: 操作の案内の配色（PromptTheme）は値と保存だけにして、設定の画面に行を出していない（使う側がまだ無く、効かない行になるため）。輪郭の欄の行も出していない（G15-GR120-HIGHLIGHT が足す）。
+  - 判断: 適用は状態を持たない自由関数で作り、`GameApplicationHandler.h` は変えていない。`--accessibility` は開発ビルドに限らず全構成で受け付ける。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/AutoExposurePass.h`（私的な関数の引数を 1 つ足しただけ）、`Library/Core/Public/Save/SettingsStore.*`（保存の欄）、`Assets/Text/ja.strings.json`（9 キー）。
+  - 既知の限界: 遊びのカメラへの倍率は、起動の時と設定の変更の時に World の root Entity にある追従カメラへ当てる。今のゲームには追従カメラを作る箇所が無いが、後から作るカメラには次に設定が変わるまで当たらない。
+  - 既知の限界: `--accessibility` を付けたときは保存の変更に追従しない。その間に設定の画面で変えた値は保存されるが、画面の UI の倍率のほかはその起動では効かない。
+  - 要起票: 操作の案内の高コントラストの配色（`AccessibilitySettings::PromptTheme`）を案内の表示に効かせ、設定の画面に行を出す。どのタスクにも無い。
+  - 要起票: 追従カメラを作る側（今後の GameMode）が、作った時点で利用者の倍率を受け取る口（`Game::Settings` から今の値を引けるようにする等）。
+- U10 動きぼけの倍率をシャッター角の上限の前に掛ける: 着地(直し 0 回)
+- U11 アクセシビリティの適用で今の値を持ち、保存の変更は変わった項目だけを当てる: 着地(直し 0 回)
+- U12 追従カメラの視野角を 150 度に収め、作った時に今の倍率を受け取る: 着地(直し 0 回)
+- U13 設定の画面は今当てている値を出し、変えた項目だけを保存する: 着地(直し 0 回)
+
+### G15-GR120-POST-MULTIPLIERS 反復 2（評価の差し戻し 1 回目を直した）
+- Done:
+  - 動きぼけの倍率を、シャッター角の方式では角度に掛けてから上限（MotionBlurMaxStretch）を効かせるようにした。明示のシャッター時間の方式では従来の割合に掛ける。既定の 1.0 では値は前と同じ。
+  - アクセシビリティの適用（`Game/Settings/AccessibilityController`）が、今当てている値と最後に読んだ保存の値を持つようにした。設定の変更の通知では、保存の値が変わった項目だけを当てる（音量などの変更では何もしない。UI の倍率は保存の uiScale が変わったときだけ当てる）。`--accessibility` のときも通知を受け、利用者が変えた項目だけを反映する。
+  - 追従カメラは作った時に今の倍率を受け取る（`FollowCameraComponent::Initialize`）。倍率を掛けた基準の視野角と、速度の加算を含めた目標の視野角を、プロファイルと同じ上限 150 度に収めた。
+  - 設定の画面は今当てている値（`--accessibility` のファイルの値を含む）を出し、操作した項目だけを当てて保存する。UI の倍率はスライダーを動かしたときだけ保存する。
+  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261218-075217/verify-2-game-build.txt`）。試験は作らない・回さない決まりなので回していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings --ui-scale=1.5` で音量だけを変えて戻り、settings.json の `"accessibility"` の `uiScale` が変わらないこと。`--accessibility=Assets/Config/accessibility_strong.example.json` で設定の画面に強い設定の値が出て、光のにじみを動かすとその起動で効くこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 今当てている値は `AccessibilityController.cpp` の無名名前空間に持ち、関数（`GetAppliedAccessibilitySettings`・`CommitAccessibilitySettings`）でだけ触る（`GameApplicationHandler.cpp` の `s_AccessibilityOverridePath` と同じ形）。設定の画面と追従カメラはこの関数を使う。
+  - 反復 1 の Notes の既知の限界 2 件（後から作る追従カメラに倍率が当たらない・`--accessibility` のとき設定の変更が効かない）と要起票（追従カメラが作った時点で倍率を受け取る口）は、この反復で直した。
+
+### G15-GR70-MAP-SCREEN 統合ブランチの取り込み
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、衝突を解いた。`Assets/UI/ui_hud_policy.json` は両側の項目（操作のプロンプト・暗転・顎のゲージ・小地図。どれも既定で非表示）を全部残した。
+  - `Game/UI/Map/MapScreen` は、統合ブランチ側の地図の枠（G15-GR68-GAME-SCREENS が ui-gallery 用に先に作ったもの）とこのタスクの地図の画面を 1 つにまとめた。地図が渡されたときは地図を描き、渡されていないとき（ui-gallery の `--ui-screen=map`）は枠と同じ見出し「地図」・「未発見」・戻るボタンを出す。ui-gallery が使う `ConsumeChoice()`（閉じる要求を `Back` で返す）を足した。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（Game.exe のリンクまで）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=map` が取り込みの前と同じ枠（見出し・未発見・戻る）のまま出ること。地図そのものの見え方は G15-GR70-MAP-CHECK で見る。
+- U22 小地図を HUD の方針に登録が無いときは描かず、そのための位置も取らない: 着地(直し 0 回)
+- G15-GR70-MAP-SCREEN(反復 3、評価の差し戻しの直し):
+  - Done: HUD の表示方針(`Assets/UI/ui_hud_policy.json`)に小地図のチャンネル `minimap` の登録が無いときは、小地図を描かず、小地図のためのプレイヤーの位置も取らない(`MiniMapWidget::GetVisibleAlpha`)。方針ファイルが無いときや、`minimap` の項目が無い古い方針でも、小地図は既定で出ない。登録があるときのフェードと表示の切り替えは今までどおり。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(Game.exe のリンクまで。ImGui と文字描画を入れた構成)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - Next: 人が見るときの見どころ: 今の方針(`minimap` は `"visible": false`)では、どのシーンでも小地図が出ないこと。方針の `minimap` を `"visible": true` にすると、草原(`--scene=grassland`)の画面の右上に円形の小地図が出る。地図の画面そのものの見え方は G15-GR70-MAP-CHECK で見る。
+- U1 地図を開く入力のアクション Map を足す: 着地(直し 0 回)
+- U2 地図の板と霧の板を作る関数を足す: 着地(直し 0 回)
+- U3 マーカーの板とラベルの置き場所を作る関数を足す: 着地(直し 0 回)
+- U4 地図の画面の入力を 1 フレーム分の命令にまとめる部品を足す: 着地(直し 0 回)
+- U5 地図の世界からの供給元(プレイヤーと敵)を足す: 着地(直し 0 回)
+- U6 地図の画像が無いシーンのダミーの地図を作る部品を足す: 着地(直し 0 回)
+- U7 MapScreen(地図の全画面のモーダル)を足す: 着地(直し 0 回)
+- U8 HUD の小地図 MiniMapWidget を足す: 着地(直し 0 回)
+- U9 地図の実行時の持ち主 MapRuntime を足す: 着地(直し 0 回)
+- U10 GameApplicationHandler に地図をつなぎ、--map-smoke を足して verify を通す: 着地(直し 0 回)
+## G15-GR70-MAP-SCREEN 地図の全画面・小地図・プレイヤーと敵の表示(2026-12-18、run 20261218-025217 の反復 1、完了)
+- Done: 地図の全画面 `MapScreen`(UI の画面の積みに載せる全画面のモーダル)・HUD の小地図 `MiniMapWidget`・それらを持つ `MapRuntime` を `Game/UI/Map` に足し、`GameApplicationHandler` が値で持って起動後に用意し、毎フレーム更新し、終了前に片付ける。全画面は 1 つの UI の層に、地図の板 → 霧 → マーカー → ラベルの順で描く。霧は地図の全体を 0.35 倍の暗さで 1 枚描き、発見済みのセルの行のランを同じテクスチャの UV のまま通常の明るさで重ねる(同じテクスチャ・サンプラー LinearMipClamp・同じ合成なので 1 つのバッチになる)。表示域の外のランとマーカーは出さない。操作はパン(ドラッグ・矢印・左スティック)、ズーム(ホイール・トリガー・+/-)、マーカーの巡回(Q/E・肩のボタン)、決定、閉じる(Esc・B)。開いている間にシミュレーションを止めるかは設定(既定 true)。目的地の選択のモード(`BeginDestinationSelect` と絞り込み `IMapDestinationFilter`。既定の `MapReachedDestinationFilter` は到達済みの ID だけを選ばせ、選べないときは理由のキー `map.travel.*` を画面に出す)を持つ。入力のアクション `Map`(Gameplay の文脈。M キーとパッドの Back)で開く。小地図は同じ地図のテクスチャをプレイヤーの周りだけ UVRect で切り、円のマスクで HUD に出す(HUD のチャンネル `minimap`、方針の既定は非表示)。プレイヤーは追従カメラの pivot の Entity の位置と向き、敵は `EnemyComponent` の位置で、撃破済みは出さない。発見済みの格子はプレイヤーの位置で 0.5 秒ごとに発見する。地図の画像が無いシーンは単色 + 格子のダミーの地図(原点中心の ±256 m、512×512、ミップ付き)を作る。`--scene=<id> --map-smoke` で、シーンの準備の後に地図を開き、地図の対角線を発見済みにして `MAP_SMOKE=PASS` を出して終わる(`--capture-png` があれば撮影の終了に任せる)。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 1bcb96d の作業ツリー(変更なし)で回し、終了コード 0(Game.exe のリンクまで。`Game/UI/Map` の新しい 9 本と `GameApplicationHandler.cpp` をコンパイルし、エラー 0 件)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-build.txt`。U10 の作業ツリーで Release の Game のビルドも終了コード 0。変えた既存のファイル(`GameInputActions.h`・`DefaultInputBindings.json`・`ui_hud_policy.json`・`README.md`・`GameApplicationHandler.cpp/.h`)は `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ: `--game-flow` でタイトルから入り、プレイ中に M(パッドは Back)で地図が全画面で開く。今はどのシーンもダミーの地図(緑灰の地に格子)で、歩いた周りだけ明るくなる。マウスのドラッグ・ホイール、矢印・+/-、Q/E で動かし、Esc で閉じる。小地図は既定で出ない(`minimap` のチャンネルを表示にすると右上に円の小窓が出る)。`--scene=<id> --map-smoke --capture-png=<path> --capture-ui` で、対角線を発見済みにした地図を撮れる(撮影は回していない)。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- Notes: 試験は作らない決まりなので、done-when (5) の `MapBoardOutputTest`・`MapScreenVulkanTest` は足していない(`Test/`・`Docs/Testing.md` は変えていない)。撮影・GPU の確かめは回さない決まり。
+- Notes: ハンドラが地図を値で持つため、`paths:` の外の `Game/GameApplicationHandler.h` に include 1 行とメンバ 1 つを足した。
+- Notes: 地図の地域とシーンの対応はまだ無く、全シーンでダミーの地図を使う(`MapRuntime::Attach` の地域が空)。地域を渡すと `Maps/<地域>/map_transform.json` と `Assets/Maps/<地域>/Map.png` を読む口はあるが、その経路は画像が無く通していない。発見の半径 40 m は仮の値。小地図には霧を重ねていない(未発見の範囲も見える)。暗い地図の板は丸める前の見える UV、ランは丸めた後の px から戻した UV を使うので、両者は 0.5 px 以内でずれうる。
+- Notes: 文字のキー `map.travel.unreached`・`map.travel.not_destination`・`map.travel.no_focus` は `Assets/Text` に無い(このタスクの範囲外。開発ビルドではキーがそのまま出る)。目的地の選択を使う G15-GR71-TRAVEL-WIRE の範囲で足す想定。
+- Notes: 地図はプレイ中(入力の文脈が Gameplay)だけ M で開く。`--scene=<id>` で直接入るシーンが Gameplay の文脈を積まない場合は M で開かない(`--map-smoke` は直接開く)。
+- 要起票: 発見済みの格子とマーカーの印を、実際の保存と読み込み(`Game/UI/Map/MapProgressSave.h` の `WriteMapProgress`・`ReadMapProgress` を進行データの保存の流れから呼ぶ)へつなぐ作業が、一覧のどのタスクにも無い。今は再起動すると地図の発見が消える。
+- U11 プレイヤーの向きを +Z 前方にそろえ、敵のマーカー ID を個体ごとに固定する: 着地(直し 0 回)
+- U12 地図の画面の矢印の角度を +Z 前方にそろえ、収まらない矢印を出さない: 着地(直し 0 回)
+- U13 小地図のプレイヤーの矢印を小窓の内側に収める: 着地(直し 0 回)
+- U15 霧の下地の板と発見済みの板で、同じ画素の UV をそろえる: 着地(直し 0 回)
+- U14 地図の画面のマーカーとラベルを表示域で切り、描いた板の数を外から読めるようにする: 着地(直し 1 回)
+- U16 シーンの地図の画像を使い(取れなければ格子の地図へ)、--map-smoke を UI の描画まで確かめる形にして verify を通す: 着地(直し 0 回)
+- Done(反復 2・評価の 6 点の直し): (1) プレイヤーの向きを、エンジンの前方(+Z)に合わせた。`MapWorldSources` は前方を `rotation * UnitZ` で求めて `atan2(x, z)`(0 = +Z、90 = +X。`QuadrupedLocomotionComponent` の Yaw と同じ)を返し、`WorldYawToScreenRadians` は前方を (sin, cos) として画面の角度に変える。全画面と小地図の矢印が進む向きを指す。(2) 開発ビルドでは `--map-smoke` でも Canvas を作り(`Game/Boot/GameBoot.cpp` の条件に 1 つ足した)、シーンの準備ができた時に UI が初期化されていなければ `MAP_SMOKE=FAIL reason=ui_uninitialized`、地図の画面が霧とマーカーの板を 1 枚も積めていなければ `reason=not_drawn` で終える。`MAP_SMOKE=PASS` の行に `boards=<数>` を足した。(3) シーンの ID から地図の地域を決める表(`ResolveMapRegionForScene`。grassland → `Maps/Grassland`)を足し、ゲームの流れなら InGame のシーン、`--scene=<id>` ならそのシーンの地域を `MapRuntime::Attach` に渡す。座標変換は読めて画像が取れないとき(要求が通らない・無効なハンドルが返る)は、地図を外さずに格子の地図へ切り替える(ログ `MAP_RUNTIME fallback=dummy`)。(4) 全画面の地図は、霧・マーカー・ラベルを積む間だけ表示域を整数 px に内側へ丸めた矩形で切る(見出し・閉じる案内・選べない理由はその外)。回転したプレイヤーの矢印は外接円が表示域に収まるときだけ出し、小地図の矢印は外接円が円(四角)の内側に収まる位置まで寄せる。(5) 敵のマーカー ID を個体(World の中で使い回されない `ObjectId`)ごとに一度だけ割り当て、撃破済みの判定より先に採番し、番号を使い回さない。先頭の個体を撃破しても 2 体目は `#2` のまま。(6) 霧の下地の板の矩形を表示域の内側へ整数 px に丸め、その角を `WindowToUV` で戻した UV を貼る。発見済みのランの板も同じ対応で UV を求めるので、同じ画素は同じ UV を引く(正方形の地図・801×600 px・倍率 1 で左端の U はどちらも 1/1200)。
+- 確かめ(反復 2): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 83ad501 で回し、終了コード 0(`MapRuntime.cpp`・`MapScreen.cpp`・`GameApplicationHandler.cpp` を再コンパイルし、`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261218-025217/verify-G15-GR70-MAP-SCREEN-iter2-build.txt`。U16 の作業ツリーで Release の Game のビルドも終了コード 0。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。ctest の行は試験を回さない決まりで回していない。
+- 人が見るときの見どころ(反復 2): `--game-flow` のプレイ中に M で地図を開き、歩く向きと矢印の向きが合うか。地図を端までパンしたとき、マーカーのアイコン・概略の円・ラベルが地図の枠の外にはみ出さないか。小地図のチャンネル `minimap` を表示にし、地図の四隅の近くで矢印が円の内側に留まるか。`Assets/Maps/Grassland/`(G12 が焼く地図の画像と座標変換)を置いて `--scene=grassland --map-smoke` を起動すると、ログの `MAP_RUNTIME attached source=asset` と `MAP_SMOKE=PASS ... texture=asset` で実際の画像を使ったことが分かる(撮影・起動の確かめは回していない)。
+- Notes(反復 2): `paths:` の外の `Game/Boot/GameBoot.cpp` に、開発ビルドの `--map-smoke` で Canvas を作る条件を 1 つ足した。地図の地域はゲームの流れと `--scene=<id>` の起動で決まり、ランチャーから後で入ったシーンは今までどおり格子の地図を使う。敵のマーカー ID は World の中で個体に固定するが、ランチャーを経て同じシーンに入り直すと個体の ObjectId が変わるので、前に入った時の敵の発見の印は引き継がない(起動し直した場合は走査の順が同じなら同じ ID)。この作業ツリーには `Assets/Maps/Grassland/` が無く、画像を使う経路は通していない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U17 地図の座標変換を設定済みの AssetSystem から読み、発見の判定の直前に敵の位置を更新する: 着地(直し 0 回)
+- U18 地図の用意(MapRuntime::Attach)をアセットの設定の後へ移す: 着地(直し 0 回)
+- U20 U19 の差分を当て直し、準備の後に地図の確認が止まり続けないよう上限をかけて、タスクの verify を通す: 着地(直し 0 回)
+- Done(判断で再開した後・評価の 4 点の直し): (a) `m_MapRuntime.Attach` を、`OnPostInitialize` のアセットの設定(`ReloadConfiguredAssetManifest` と `InstallCookedManifestUnavailableAssetSystem`)の直後へ移した。UI の Host の設定は元の場所のまま。(b) 地図の座標変換は設定済みの `AssetSystem`(地形の系が持つもの。ハンドラの `m_AssetSystemSnapshot` と同時に設定される)から `Assets/<地域>/map_transform.json` を `AssetKind::Raw` で解決し、BOM を除いて `MapProjection::LoadFromJsonText` に渡す。`AssetSystem` が無いときと解決できないときだけ、展開済みのファイルを読む。どの経路で読んだかはログの `MAP_RUNTIME transform=cooked|loose|file` で分かる。(c) `--map-smoke` は開発ビルドの `registerMode` がランチャー以外のモードを作るときに立てる印(`MapRuntime::NotifySceneModeEntered`)の後から数える。地図が最前面に来るまで毎フレーム `IsSceneReady()` を見て、準備が済む前は地図を開かない。準備を待つ上限は 36000 フレーム(理由 `scene_not_ready`)、準備が済んでからの上限は今までどおり 1800 フレーム(理由 `timeout`)。準備が済んだ後、地図が最前面に来る前に準備の印が偽へ戻ったときも、1800 フレームで `timeout` として終える(地図を開くとシミュレーションが止まるので、印が偽のまま戻らず確認が終わらなくなるのを防ぐ)。(d) `MapRuntime::Tick` で、発見の判定(`UpdateDiscovery`)の直前に敵の位置を更新し、同じ時点のプレイヤーと敵の位置で判定する。同じフレームの定期の敵の更新は重ねない。
+- 確かめ(判断で再開した後): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 2cf0070(作業ツリーは変更なし)で回し、終了コード 0。構成は通常のもの(ImGui と文字描画あり)で、構成から 1067 段をビルドし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告とエラーは 0 件。出力は `.harness/relay/G15-GR70-MAP-SCREEN.verify/verify-1.txt`、写しは `.harness/runs/20261218-075213/verify-G15-GR70-MAP-SCREEN-build.txt`。`registerMode` の変更は前の実行枠で Release の Game のビルドも通っている(`.harness/runs/20261218-075213/U19-prev-unit-verify.txt`)。
+- 人が見るときの見どころ(判断で再開した後): `--scene=grassland --map-smoke` を起動し、ログで `SCENE_READY scene=grassland` の後に地図が開き、`MAP_SMOKE=PASS` で終わるかを見る。`Assets/Maps/Grassland/` を置かず、G12 の `map_transform.nvpkg` と地図の画像をマニフェストにだけ入れた構成では、ログの `MAP_RUNTIME transform=` が `cooked`、`MAP_SMOKE=PASS` の `texture=` が `asset` になるかを見る(Game の起動と撮影はしていない)。
+- Notes(判断で再開した後): 前の実行枠(NorvesLib-4)は `--map-smoke` を直す U19 の差分を作ったところで止まった。作業ツリーが移って取り込めなかったので、同じ差分を U20 で当て直し、準備の後に偽へ戻ったときの上限を足した。`registerMode` を通らないモード(ゲームの流れのタイトル・ポーズ・終わりの画面と、カットシーン)は印を立てない。`--game-flow` では、InGame が作るシーンのモードで印が立つ。`--scene=launcher --map-smoke` では、ランチャーからシーンに入るまで数え始めない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+- U21 地図の確認をシーンへの入場の成否で進め、失敗なら撮影の有無に関わらず終了コード 1 で終え、タスクの verify を通す: 着地(直し 1 回)
+- Done(判断で再開した後 2 回目・評価の 2 点の直し): (1) 地図の確認(`--map-smoke`)を、シーンへの入場の成否で進めるようにした。新しい `MapSceneEntryGameMode`(`Game/UI/Map`)がランチャー以外のモードを包み、`Enter` が `Succeeded` を返したときだけ `MapRuntime::NotifySceneModeEntered` を呼ぶ。`Failed` を返したときとモードを作れなかったときは `NotifySceneModeEnterFailed` を呼び、地図を開かずに `MAP_SMOKE=FAIL reason=scene_enter_failed` を出して終了コード 1 で終える。`registerMode` にあった「モードを作る前に知らせる包み」はこれに置き換えた。(2) `MapRuntime::FinishSmoke` は 2 回目以降は何もしない。失敗は撮影の指定に関わらず `RequestExit(1)`、成功は撮影と併用していないときだけ `RequestExit(0)`(併用したときは終了を撮影に任せる。`--capture-session` も撮影に含めた)。(3) 地図の確認の結果が出るまで撮影を待たせる。結果が出るまで `HasPendingAssetConsumers()` が真を返し、`--capture-png` の撮影と終了が止まる(`--capture-png` は必ず読み込みが落ち着くのを待つ撮り方になる)。`--capture-views` の撮影も同じ間待つ。撮影が先に終了コード 0 で終えることはない。(4) 地図の確認が結果を出さずに残る経路を塞いだ。`MapRuntime::Attach` が失敗したら `attach_failed` で終了コード 1。`--scene=launcher` と `--map-smoke` の組、自分で終了を頼む `--map-capture`・`--camera-path-capture-time` と `--map-smoke` の併用は、引数の確かめで拒む。
+- 確かめ(判断で再開した後 2 回目): `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 8b6e800(作業ツリーは変更なし)で回し、終了コード 0。通常の構成(ImGui と文字描画あり)で構成から 1068 段、`MapSceneEntryGameMode.cpp`・`MapRuntime.cpp`・`GameApplicationHandler.cpp` をコンパイルし、`Game/Debug/Game.exe` のリンクまで通った。コンパイラの警告は 0 件。
+- 読んで確かめたこと(判断で再開した後 2 回目): 撮影の指定があるときも、`scene_not_ready`・`timeout`・`ui_uninitialized`・`closed`・`not_drawn`・`unrevealed`(`TickSmoke` → `FinishSmoke`)、`scene_enter_failed`(モードの包み → `NotifySceneModeEnterFailed` → `FinishSmoke`)、`attach_failed`(`Attach` → `FinishSmoke`)のどれも `RequestExit(1)` に届く。`Engine::RequestExit` は最初の要求だけが効く。撮影は結果が出るまで待つので、失敗したときの終了コードは 1 になる。
+- 人が見るときの見どころ(判断で再開した後 2 回目): `--scene=grassland --map-smoke --capture-ui --capture-png=<path>` を起動し、ログが `SCENE_READY` → `MAP_OPEN ok` → `MAP_SMOKE=PASS` → 撮影の `capture_png saved` の順に出て、終了コード 0 で終わるか。撮った PNG に、開いた地図(霧と発見済みの経路)が写るか。評価で挙がった入場に失敗する条件(`--grassland-streaming --no-cooked-textures`)では、`MAP_SMOKE=FAIL reason=scene_enter_failed` が出て終了コード 1 で終わるか。起動と撮影は回さない決まりなので、G15-GR70-MAP-CHECK で見る。
+- Notes(判断で再開した後 2 回目): `--exit-after-frames` と、`--capture-png` も `--wait-for-asset-settle` も付けない `--exit-after-rendered-frames` は、指定のフレームで終了コード 0 を頼み、地図の確認の結果を待たない。どちらも終わる時期を利用者がじかに決める指定なので、待たせていない。
+- Next: G15-GR71-TRAVEL-WIRE(目的地の選択のモードを使う)、G15-GR70-MAP-PYRAMID、G15-GR70-MAP-CHECK。
+
+### G19-GR118-FRAME-PACING（統合ブランチを取り込んで完了）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、`Game/UI/Screens/SettingsScreen.{h,cpp}` の衝突を解いた。設定の画面には、表示の行（フルスクリーン・表示するモニター・解像度・垂直同期・フレームレートの上限）と、統合ブランチで入ったアクセシビリティの 9 行の両方が並ぶ。どちらの変更も、画面を閉じるときの 1 回の保存で書き出す。両方が有効になって使う所の無くなった行の種類 `ERow::Unavailable` は消した。
+  - フレームの上限（`FramePacer`）、背面での間引き（既定 30 fps）、最小化の間の描画の省略と最大 100 ms の待ち、最小化からの復元と窓の移動・大きさの変更の後の時計の合わせ直しは、取り込みの前から変えていない。`BootConfig::TargetFrameRate` と `m_TargetFrameTime` は無くなっている。
+  - 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` を HEAD 43d9d02fa で回し、終了コード 0。`SettingsStore.cpp`・`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`GameBoot.cpp`・`SettingsModel.cpp`・`DisplaySettingsModel.cpp`・`SettingsScreen.cpp` を作り直し、`Game/Debug/Game.exe` のリンクまで通った。試験は作らない・回さない決まりなので回していない。
+- Next: 実機の確かめは G19-GR118-RUNTIME-CHECK。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で、グラフィックの段の 5 行とアクセシビリティの 9 行が並び、両方を変えて戻り、起動し直しても残ること。設定の画面を開いたまま窓の枠をドラッグすると、解像度の行の数字が窓の大きさに合うこと。最小化から戻した直後と、窓の枠を短くつかんで離した直後に動きが飛ばないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 表示の 3 欄（`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit`）を足したが、設定の版（`SettingsFormatVersion`）は上げていない。欄の無い古いファイルは、主モニター・垂直同期オン・無制限として読む。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540 から 7680×4320 までの 16:9 の 9 種）と、既定の寸法を作業領域に収めた寸法にした。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる。窓の外枠の大きさを OS から取れないときは、収まらない候補が出ることがある。
+- U1 フレームの上限の待ちの部品と OS の待ちの関数を足す: 着地(直し 0 回)
+- U2 設定の画面の表示の行の値を持つモデルを Game に足す: 着地(直し 0 回)
+- U3 ApplicationProcessor に上限の待ち・背面の間引き・最小化の待ち・時計の合わせ直しをつなぐ: 着地(直し 0 回)
+- U4 設定の画面の表示の行を有効にする: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 2（完了）
+  - `Library/Core/Private/Engine/FramePacer.{h,cpp}` を作った。次のフレームの開始の予定を整数ナノ秒で持ち（1 秒を上限で割った端数を持ち越すので丸めの誤差が積もらない）、純関数 `Detail::ComputeSleepNanoseconds`・`Detail::SelectBackgroundFramePolicy` を持つ。`Platform::PreciseSleepUntil`（待機できる高精度タイマーで眠り、最後の 0.5 ms をスピン）と `Platform::WaitForPlatformMessages`（`MsgWaitForMultipleObjectsEx`）を足した。
+  - Tick の末尾で `DisplaySettings::FrameRateLimit`（既定 0 = 待たない）の予定の時刻まで待つ。窓が前に無い間は `BackgroundFrameRateLimit`（既定 30）で間引く。最小化の間は Tick を回し続けたまま描画のブロックを飛ばし、メッセージを最長 `MinimizedWaitMilliseconds`（既定 100 ms）待つ。撮影の間は間引かず、描画も飛ばさない。
+  - `ApplicationProcessor::ResetFrameClock()` を足した。最小化からの復元（明示に 1 回 Resize する）と、`PumpMessages` が 50 ms 以上戻らなかった後（窓の移動・大きさの変更のモーダルのループ）に呼び、ログに `FRAME_CLOCK_RESET reason=restore` / `reason=modal_loop` を出す。
+  - 使われていなかった `m_TargetFrameTime` と `BootConfig::TargetFrameRate` を消した（`Game/Boot/GameBoot.cpp` の設定の行も）。
+  - Game の設定の画面で、無効だった解像度とフルスクリーンの行を、フルスクリーン（ボーダレス）・表示するモニター・解像度・垂直同期・フレームレートの上限（無制限・30・60・120・144）の行に置き換えて有効にした。変更は 0.3 秒のデバウンスでまとめて `Engine::ApplyDisplaySettings` に反映し、画面を閉じる・戻るときに待っている変更を反映して `SettingsStore` に保存する（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、Game.exe のリンクまで。エラー 0 件）。試験は作らない・回さない決まりなので、done-when の試験（FramePacerPolicyTest・BackgroundFramePolicyTest・GameUiScreensTest のケース）は作っていない。`Test/` はこの作業ツリーに無いので `ScriptApplicationLifecycleContractTest.cpp` も直していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の 5 行（解像度はウィンドウ表示で候補が 2 つ以上のときだけ押せる）。上限を 30 fps にすると動きの細かさが落ちること、別の窓を前にすると 30 fps に落ちること、最小化して数十秒後に戻したときと窓の枠をつかんで動かした後に動きが飛ばないこと。実機での確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 窓の移動・大きさの変更のモーダルのループは、`PumpMessages` が 50 ms（`Detail::ModalPumpClockResetNanoseconds`。仮の値）以上戻らなかったことで見分ける。`WM_ENTERSIZEMOVE` を受ける窓の側は paths の外なので触っていない。
+  - 判断: 最小化の間は、描画の経路でしか空にならないデバッグの線（`DebugDrawQueue`）を描画の代わりに消す。資産の読み込みの GPU への反映も描画のブロックの中にあるので、最小化の間は進まず、戻してから続く。
+  - 判断: 設定の画面の文言 4 つ（`settings.monitor`・`settings.vsync`・`settings.frame_limit`・`settings.frame_limit.unlimited`）を `Assets/Text/ja.strings.json` に足した（タスクの paths の外だが、画面の行の名前に要る）。
+  - 既知の限界: `SettingsStore` の `UserSettings` には解像度とフルスクリーンの欄しか無いので、保存して次の起動で使われるのは解像度とボーダレスだけ。垂直同期・フレームレートの上限・表示するモニターは実行中に反映されるが、次の起動では既定に戻る。
+  - 要起票: `UserSettings`（`Library/Core/Public/Save/SettingsStore.h`）に垂直同期・フレームレートの上限・表示するモニターの欄を足して保存し、`Game/Boot/GameBoot.cpp` の `LoadDisplaySettings` で起動時に読む。
+  - 既定の値（背面の上限 30・最小化の待ち 100 ms・デバウンス 0.3 秒・上限の選択肢）は根拠の無い仮の値で、`DisplaySettings` と `DisplaySettingsModel.h` の定数で作者が替えられる。
+- U5 窓のモーダルのループが終わった回数を窓の側で数える: 着地(直し 0 回)
+- U7 設定の保存先にモニター・垂直同期・フレームレートの上限の欄を足し、起動時に読む: 着地(直し 0 回)
+- U6 時計の合わせ直しを窓の通知に替え、上限を変えた最初のフレームの余分な待ちと復元の二重の Resize を直す: 着地(直し 0 回)
+- U8 設定の画面で 3 つの欄を保存し、最小化の間は反映を待たせ、保存を 1 回にまとめる: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 3（評価の差し戻し 6 件を直して完了）
+  - 窓の移動・大きさの変更の後の時計の合わせ直しを、メッセージの処理にかかった時間（50 ms 以上）からの推測をやめ、OS の通知に替えた。窓が `WM_EXITSIZEMOVE`・`WM_EXITMENULOOP` を数え（`IWindow::ConsumeModalLoopExits()`）、`ApplicationProcessor` がメッセージの処理の後に毎フレーム取り出して、1 回以上なら `ResetFrameClock()` を呼ぶ。短い移動でも固定ステップがまとめて進まず、ふつうの重い処理では経過時間を捨てない。
+  - 上限の待ちの予定が無いとき（初回・`Reset` の後・上限の変更の後）は、そのフレームの `Tick` の開始の実測時刻から数え、目標を過ぎていれば待たないようにした（`FramePacer::AdvanceTarget(frameStart, now)`）。
+  - 最小化からの復元のフレームでは毎フレームの寸法の受け渡しを飛ばし、時計を合わせ直した後の `Resize` 1 回にまとめた。
+  - 設定の保存先（`Save::UserSettings`）に表示するモニター・垂直同期・フレームレートの上限の欄を足し、`settings.json` の `display` の `monitor`・`vsync`・`frameRateLimit` として読み書きする（欄が無い古いファイルは主モニター・オン・無制限）。Game の起動時の読み込み（`GameBoot.cpp` の `LoadDisplaySettings`）でこれらを表示設定へ移す。
+  - 設定の画面は、主窓が最小化の間は表示設定を反映せず保留し、復元の後に反映する。反映に失敗した値は保存しない。
+  - 音量と表示の両方を変えて戻ったときに保存先を 2 回保存して控え（`settings.json.bak`）まで上書きしていたので、画面が保存を 1 回だけにした（各モデルは `MarkSaved()` で印を消す。`SaveIfDirty` は無くした）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`WindowsWindow.cpp`・`ApplicationProcessor.cpp`・`SettingsStore.cpp`・`SettingsScreen.cpp` などを作り直して Game.exe のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` で垂直同期・上限・モニターを替えて戻り、起動し直しても残ること。上限を 60 にした直後に引っかかりが出ないこと。窓の枠を短くつかんで離した直後と、最小化から戻した直後に動きが飛ばないこと。ボーダレスを選んですぐ最小化し、戻すとボーダレスになること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 差し戻しの直しに要るので、タスクの paths の外の `Library/Core/Public/Application/IWindow.h`・`Library/Core/Private/Platform/Windows/WindowsWindow.{h,cpp}`（モーダルのループの終わりの通知）と `Library/Core/Public/Save/SettingsStore.h`・`Library/Core/Private/Save/SettingsStore.cpp`（表示の 3 欄）を変えた。どちらも欄と仮想関数を足しただけで、既存の振る舞いは変えていない。設定の版（`SettingsFormatVersion`）は上げていない。
+  - 判断: システムメニューのモーダルのループ（`WM_EXITMENULOOP`）の後も時計を合わせ直す（移動・大きさの変更と同じくフレームが止まるため）。
+  - 既知の限界: 設定の画面を最小化の間に閉じると、まだ反映していない表示の変更は捨てる（反映も保存もしない）。
+  - 反復 2 の要起票（`UserSettings` に 3 欄を足す件）はこの反復で済んだ。
+- U9 1 回のメッセージ処理で最小化と復元を続けて受けたときも時計を合わせ直す: 着地(直し 0 回)
+- U10 解像度の候補を窓の側で窓枠を含めて作り、設定の画面のモデルが使う: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 4（評価の差し戻し 2 件を直して完了）
+  - 1 回のメッセージ処理の中で最小化と復元を続けて受け、最後が通常表示だった場合にも、フレームの時計を合わせ直すようにした。`ProcessPlatformMessages` が、メッセージ処理の直後と最小化の通知を配る直前に、このフレームで最小化の通知（`m_PendingMinimized` の true か、通知を保存できなかった印）を受けたかを確かめる。受けていれば毎フレームの寸法の受け渡しを飛ばし、復元の処理で `ResetFrameClock()` と `Resize` を 1 回ずつ呼ぶ。同じフレームで `Resize` を 2 回呼ばない。
+  - 解像度の候補を、窓の側が窓枠を含めて作るようにした。`IWindow::GetResolutionCandidates(表示方式, モニター名, 寸法)` を足し、`WindowsWindow` はウィンドウ表示の外枠（今ボーダレスなら保存してあるウィンドウ表示のスタイル）で `Detail::BuildResolutionCandidates` を呼び、寸法を作業領域に収めた補正後の値に直して返す。定型の寸法は `Engine::ResolutionPresets`（`DisplaySettings.h`）に移した。
+  - 設定の画面のモデル（`DisplaySettingsModel`）は、Game の固定の一覧と作業領域だけで絞る判定をやめ、窓が返す候補と補正後の現在値を使う。補正後の現在値は表示と候補の巡回にだけ使い、画面を開いただけでは保留にも保存の対象にもしない。反映の後は、補正後の現在値が一覧にあれば一覧を残す（狭い画面で 960×540 を選んだ後も元の大きさへ戻せる）。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（作り直しの設定から 1073 段、`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。作業領域の狭い画面（例: 1280×720 の表示でタスクバーあり）でも 960×540 などの候補が並び、出る寸法が実際の窓の大きさと合うこと。最小化してすぐ戻したときに動きが飛ばないこと。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度の候補はエンジンの定型の一覧（960×540・1280×720・1600×900・1920×1080・2560×1440・3200×1800・3840×2160・5120×2880・7680×4320。すべて 16:9）に一本化した。Game にあった 1280×800・1366×768・1920×1200・2560×1600・3440×1440 は候補から消えた。16:10 や横長の候補を戻すかは作者が決める。
+  - 既知の限界: 窓の外枠の大きさを OS から取れないときは外枠を 0 として候補を作るので、収まらない候補が出ることがある。
+- U11 解像度の候補に既定の寸法を常に含め、ウィンドウ表示では窓の実寸を表示する: 着地(直し 0 回)
+### G19-GR118-FRAME-PACING 反復 5（評価の差し戻し 2 件を直して完了）
+  - ウィンドウ表示の解像度の候補に、既定の寸法（1280×720）を窓枠込みで作業領域に収めた寸法を常に含めるようにした（`Detail::BuildResolutionCandidates`）。作業領域が 1280×680 の画面では、初回・960×540 を保存して起動し直した後・ボーダレスからウィンドウ表示に戻した後のどれでも、960×540 と、既定の寸法を収めた寸法の 2 つが並び、行を変えられる。
+  - ウィンドウ表示で変更を保留していない間は、解像度の行に窓の実寸（`IWindow::GetClientSize`）を出すようにした。設定の画面を開いたまま窓の大きさを変えると、次のフレームで表示と候補が実寸に合う。最小化の間は変えない。手で変えた寸法は保存せず、保存するのは利用者が選んだ寸法のまま（`Game/UI/Screens/DisplaySettingsModel`）。
+  - 手で変えた窓を、前回選んだ寸法に選び直したときも窓が変わるようにした。`Engine::ApplyDisplaySettings` は前回と同じ要求の寸法の適用を省くので、解像度を選んだときだけモデルが `IWindow::SetClientSize` で窓に渡す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0（`Game/Debug/Game.exe` のリンクまで）。試験は作らない・回さない決まりなので回していない。
+- Next: ランナーの評価。人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のグラフィックの段の解像度の行。画面を開いたまま窓の枠をドラッグすると数字が窓の大きさに合うこと。その後に垂直同期を変えても窓の大きさが保たれること。1280×720 を選び直すと窓が 1280×720 に戻ること。最大化した窓で行を押すと、最大化が解けて選んだ寸法になること。実機の確かめは G19-GR118-RUNTIME-CHECK。撮影・計測の確かめは回さない決まり。
+  - 判断: 解像度を選び直したときの窓への反映は、paths の外の `Engine.cpp` を変えず、設定の画面のモデルの側で行った。垂直同期などほかの行だけを変えたときは、今までどおり手で変えた大きさが保たれる。
+  - 既知の限界: 最大化した窓の実寸は、窓枠込みで作業領域に収まる寸法より大きいことがある。その実寸は行に表示するが候補には入れず、窓枠込みで収めた寸法を候補に入れる。
+
+- G19-GR118-FRAME-PACING 要起票: 設定画面でフレームレートの上限を変更してから 0.3 秒以内に最小化し、そのままタスクバーから終了すると、変更が保存されません。`DisplaySettingsModel.cpp:87–92,281–284` で最小化中の保留を画面終了時に破棄します。
+
+- U1 合成でズームの段ごとのタイルと目録を書く: 着地(直し 0 回)
+- U3 タイルの目録を読み、段と見えるタイルを選ぶ: 着地(直し 0 回)
+- U2 地図の cook にタイルと目録を足す: 着地(直し 0 回)
+- U4 地図のタイルの要求と保持の上限を管理する: 着地(直し 0 回)
+- U5 地図の画面に読み込み済みのタイルを霧つきで重ねる: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 広い地図のズームの段ごとのタイル(2026-12-18、run 20261218-092648 の反復 1、完了)
+
+- Done:
+  - 合成(`Scripts/Map/compose_map.py`・新しい `Scripts/Map/map_pyramid.py`): 必須の引数 `--region` と合成設定の `tile_size`(既定 512、仮)を足した。原寸を z0 とし、縦横を半分(端数は切り上げ、端の画素を複製して 2×2 の整数平均)にした段のうち長辺が 2048 を超える段を、512px のタイル(端は複製で埋める)にして `tiles/z<n>/<x>_<y>.png` に書く。目録 `map_tiles.json`(段・タイルの数・各タイルの地図全体の UV・有効な画素の幅と高さ・論理パス `Assets/Maps/<地域>/z<n>/<x>_<y>.png`・縮小版の寸法)は段が 0 個でも書く。合成の報告に目録のハッシュ・タイルの枚数・タイル全体のハッシュを載せた。
+  - cook(`Scripts/Map/BuildMap.ps1`・`Assets/AssetSets/GrasslandMap.json`・`Scripts/Map/README.md`): 資産集合に、タイルを BC7 sRGB(`albedo`)で 1 枚 1 パッケージ(`z{z}/{x}_{y}.nvpkg`)に cook する雛形 `tile_textures` と、目録を Raw で cook する項目を足した。`BuildMap.ps1` は `--region` を渡し、合成の照合に目録とタイルを含め、合成後の目録からタイルの cook の項目を展開する(論理パスが目録と違えば止まる)。
+  - 地図の画面(`Game/UI/Map/MapTilePyramid`・`MapTileCache`・`MapScreen`・`MapFogBoards`・`MapRuntime`): `MapRuntime` が地図の座標変換と同じやり方で `map_tiles.json` を読み、段があるときだけ画面へ渡す。画面は 1 px あたりのテクスチャの px が 1 以上になる最も粗い段(縮小版で足りれば使わない)を選び、見えるタイルを窓の中心に近い順に `LoadTextureAsync`(sRGB)で要求し(1 回の更新で 8 件まで)、縮小版の霧の板の上に、読み込み済みのタイルを同じ霧の板の形で重ねる。読み込み中の場所は縮小版が見える。持つ記録(要求中 + 読み込み済み)は `MapScreenSettings::Tiles.MaxResidentTiles`(既定 64、仮)まで、超えたら見えていないものを遠い順・古い順に手放す。地図の付け替え・ダミー・`Detach` で記録を捨て、寿命の札と取り消し・消去の番号で古い完了を捨てる。2048² 以下の地図(今の草原)は目録の段が 0 個なので従来の 1 枚の描画のまま。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `Game/Debug/Game.exe` のリンクまで、エラー 0 件)。出力は `.harness/relay/G15-GR70-MAP-PYRAMID.verify/verify-1.txt`。`python3 -m py_compile` で両方の Python が通り、`map_pyramid.py` の純粋な関数を 5000×3000・1500×900・4097×2049 の合成の画像で確かめた(各段のタイルが隙間なく覆う・貼り直すと段の画像と一致・2 回で同じバイト)。この機械には OpenCV と PowerShell が無いので、合成全体と `BuildMap.ps1` は動かしていない。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない決まりで `MapTilePyramidTest`・`test_map_pyramid.py` は作らず、ctest と `python -m unittest discover -s Scripts/Map/tests` の行は回していない(後者は `Scripts/Map/tests` が無いので ImportError で終わる)。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を `BuildMap.ps1` で作って cook し、そのシーンで地図を開いて(M キー)寄ると、ぼやけた縮小版の上に細かいタイルが順に重なる。霧の暗い範囲と発見済みの範囲の境目がタイルの継ぎ目でずれないことと、寄り引きを繰り返しても穴が出ないことを見る。今の草原の地図は 2048 以下なのでこの経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+- Notes:
+  - 判断: エンジンのテクスチャのキャッシュから 1 枚だけ外す API が無いので、上限での「解放」は画面が記録とハンドルを手放して描画に使わなくなることにした。`ReleaseTexture` は呼ばない(呼ぶとキャッシュが消えたハンドルを返し続ける)。GPU のメモリは資源の消去までエンジンのキャッシュに残る。
+  - 判断: 段は z0 = 原寸から粗い順。長辺 2048 以下の段は作らず、常駐の縮小版 `Map.png` が最も粗い段の代わりをする。小地図(`MiniMapWidget`)は縮小版 1 枚のまま。
+  - 実行時に地図のタイルを読むには、地図の cook の出力(`build/CookedMaps/<地域>`)がゲームの資産一覧に入っている必要がある(地図の画像・座標変換と同じ)。入っていなければ目録が見つからず縮小版だけで描く。
+  - 要起票: Core の `TextureResources` に、キャッシュから 1 枚だけ外して GPU のメモリを返す API を足す(地図のタイルの上限を GPU のメモリにも効かせるため。今は読んだタイルが資源の消去までキャッシュに残る)。
+## G15-GR70-MAP-PYRAMID 差し戻しの扱い（2026-12-18、run 20261218-092648・反復 2）
+- Notes(G15-GR70-MAP-PYRAMID): 反復 1 の差し戻しは verify の `python -m unittest discover -s Scripts/Map/tests -v` だけ（exit=1、`Start directory is not importable`）。`Scripts/Map/tests` は試験を消したコミット 3ea128daa で消えていて、試験を作らずには通らない。ビルドの行は exit=0、ctest の行は回していない。この行の扱いの判断を `blocked/G15-GR70-MAP-PYRAMID.md` に書いた（推奨: G13-GR21-NVNAV-COOK と同じくこの verify の行を項目から外して done にする）。実装は U1〜U5 で着地済み。
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-042921・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの verify 2 本を今の実行枠で回して done にした。実装は U1〜U5 で着地済み（上の「広い地図のズームの段ごとのタイル」の節）。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` を構成からやり直して exit=0・エラー 0 件。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` をコンパイルし `build/Game/Debug/Game.exe` まで生成）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- Notes(G15-GR70-MAP-PYRAMID): 試験（MapTilePyramidTest・test_map_pyramid.py・test_compose_map.py）は決まりどおり作らず、回していない。この機械に OpenCV と PowerShell が無いため、地図の合成全体と `BuildMap.ps1` は動かしていない。Game も起動していない。
+- 人が見るときの見どころ: 長辺が 2048 を超える地図を作って cook したシーンで地図の画面を開き、ズームを動かしたときに、縮小版の上へ細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK。
+
+- G15-GR70-MAP-PYRAMID 起票済み(G15-GR70-MAP-CHECK-P1): 長辺が 2048 px を超える地図の `MapScreen` でズーム・パンを続けて 64 枚超のタイルを読み込むと、`MapTileCache` 側は記録を手放すが `Core` の `TextureResources`（`TextureHandleCache`）に単一キャッシュ項目を外して解放する API が無いため GPU 上のタイルテクスチャが資源一括消去まで常駐し続ける。
+- U6 合成で入力を消さないようにし、地域名なしの従来の呼び方を戻す: 着地(直し 0 回)
+- U7 見えるタイルが上限を超えるときも枚数の上限を守る: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID 差し戻しの直し（2026-12-26、run 20261226-042921・反復 2）
+- Done: 評価の指摘 2〜4 を直した。
+  - 指摘 2（U7）: `MapTileCache` は、中心に近い順に上限の枚数までを残す対象にし、超えた分は見えていないもの（遠い順・古い順）、見えているが対象の外のもの（遠い方から）の順に手放す。設定を下げたときも、近さの順が変わったときも、要求中と読み込み済みの合計は上限以下になる。
+  - 指摘 3（U6）: `compose_map.py` は出力先の `tiles` を丸ごと消さない。消すのは前回の `map_tiles.json` の段・列・行の番号から組んだ PNG だけ。撮影目録・撮影タイル・`--terrain`・`--options` のファイルがタイルか目録の出力先と重なるときは、何かを書く前にエラーで断る。
+  - 指摘 4（U6）: `compose()` の第 4 引数を `options` に戻し、`--region` を任意にした。省略するとタイルと目録を書かない従来の合成になる。
+- 指摘 1（上限を超えて外したタイルの GPU メモリが返らない）はこの項目では直していない。画面側は記録を手放すが、GPU のテクスチャはエンジンのキャッシュが資源の一括消去まで持ち続ける。直すにはキャッシュから 1 件を外す API が `Library/Core` に要り、この項目の `paths:` の外。統合ブランチの `G15-GR70-MAP-CHECK-P1`（この項目が `after`）が、その API と `MapTileCache` からの呼び出しを受け持つので、上の「要起票」は起票済み。
+- 証拠: `.harness/runs/20261226-042921/` の `G15-GR70-MAP-PYRAMID-r2-verify-1.txt`（Debug の Game のビルドが exit=0。`MapTileCache.cpp` のコンパイルと `Game.exe` のリンクまで）、`G15-GR70-MAP-PYRAMID-r2-verify-2.txt`（`py_compile` が exit=0。出力は空）、`G15-GR70-MAP-PYRAMID-r2-verify-record.json`（終了コード）、`G15-GR70-MAP-PYRAMID-r2-U6.txt`（合成を動かした確かめ）。
+- Notes(G15-GR70-MAP-PYRAMID): 合成の確かめは、OpenCV が無いので Pillow と NumPy の代わりの `cv2` を一時フォルダに置いて動かした。本物の OpenCV と `BuildMap.ps1` では動かしていない。タイルの上限の動きはコードを追って確かめただけで、Game は起動していない。試験は決まりどおり作らず回していない。
+- 採った判断: 地域名を省略したときに前回の `map_tiles.json` が残っていれば、消さずに注意を表示して報告に書く。
+- Next: G15-GR70-MAP-CHECK-P1。
+
+## G15-GR70-MAP-PYRAMID 完了（2026-12-26、run 20261226-045415・反復 1）
+- Done: 判断役の判断どおり実装は足さず、書き換え済みの完了条件に対して verify 2 本を今の実行枠で回し、done にした。実装は U1〜U7 で着地済み（上の 3 つの節）。
+- 証拠: `.harness/runs/20261226-045415/` の `G15-GR70-MAP-PYRAMID-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapTilePyramid.cpp`・`MapTileCache.cpp`・`MapScreen.cpp`・`MapFogBoards.cpp`・`MapRuntime.cpp` のコンパイルと `Linking CXX executable Game/Debug/Game.exe` まで）、`G15-GR70-MAP-PYRAMID-verify-2.txt`（`python -m py_compile Scripts/Map/compose_map.py Scripts/Map/map_pyramid.py` が exit=0。出力は空）、終了コードの記録は `G15-GR70-MAP-PYRAMID-verify-record.json`。
+- 外したタイルの GPU メモリを返すことは、この項目の完了条件から外れた。`Library/Core` に足す API と、上限を超えて外した読み込み済みのタイルは `G15-GR70-MAP-CHECK-P1` が、読み込みの途中で外したタイルと上限 0 のときに捨てるタイルは続きの `G15-GR70-MAP-PYRAMID-P1` が受け持つ。どちらも統合ブランチの `TASKS.md` に起票済み。
+- Notes(G15-GR70-MAP-PYRAMID): 上の 2 つが終わるまでは、外したタイルの GPU メモリが資源の一括消去まで残る。既定の上限（64 枚）で問題が出るのは 4096² を超える地図だけ。本物の OpenCV での地図の合成全体と `BuildMap.ps1` は、この機械に OpenCV と PowerShell が無いので動かしていない。Game は起動しておらず、試験は決まりどおり作らず回していない。
+- 人が見るときの見どころ: 長辺が 2048 px を超える地図のシーンで地図の画面を開いてズームとパンを動かし、縮小版の上に細かいタイルが穴なく重なることと、霧の境目がタイルの継ぎ目でずれないことを見る。今の草原の地図は 2048² 以下なので、この経路を通らない。
+- Next: G15-GR70-MAP-CHECK-P1、その後に G15-GR70-MAP-PYRAMID-P1。
+
+- U1 輪郭のタグの型を足し、描画の写しと DrawCommand へ運ぶ: 着地(直し 0 回)
+- U2 輪郭のパス(マスクの境を明度で足す)を作り、後処理の束へ入れる: 着地(直し 0 回)
+- U3 設定の画面に輪郭の行を足す: 着地(直し 0 回)
+- U4 マスクのパス(タグの付いた物を R8 へ描く)を作り、SceneView に入れる: 着地(直し 0 回)
+- U5 輪郭のタグの Component を足し、メッシュと skinned の写しへ渡す(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 1（輪郭のタグ・マスクのパス・輪郭のパス・設定の行を足した）
+- Done:
+  - 輪郭のタグ `HighlightTag`（None / Interact / Target / Landmark。`Rendering/HighlightTag.h`）を MeshProxy・SkinnedMeshProxy・DrawCommand・skinned の DrawCommand に持たせた。タグの付いた proxy は別の表で束ね、タグの無い束のキーと順・proxy のハッシュは前と同じ。
+  - Entity の側に `HighlightComponent`（PROPERTY の Tag をシーンに保存する）を足した。値の変更・付け外しで同じ Entity の MeshComponent・SkinnedMeshComponent の描画を更新させ、両者は proxy を作る時に持ち主のタグを読む。型は Engine のコンストラクタで登録し、`Docs/Architecture/TickStages.md` の Component の表に足した。
+  - `HighlightMaskPass`: タグの付いた DrawCommand だけを R8 のマスク（値はタグ）へ、TAA のジッタを外した投影で描く。SceneDepth は読むだけで深度を比べ、隠れた所も見せる設定では比べない。skinned は HeroSilhouettePass と同じ準備を使い、GBuffer・Lighting・`megageometry.frag` には触れていない。
+  - `HighlightOutlinePass`: マスクの境を Sobel で取り、トーンマップの後・ビネットの前（FXAA の前）に明度で足す。局所の平均の輝度で明るい背景は暗く、暗い背景は明るくし、距離で弱める。資源の名前 `HighlightMask` は `RenderGraphResourceNames.h` に置いた。
+  - 表示の方法が Off・強さ 0・タグの付いた物 0 件（深度が無いときを含む）では、どちらのパスも何も宣言しない。
+  - 設定の画面のアクセシビリティの節に、輪郭の 4 行（表示しない / 弱い / 強い・強さ・太さ・隠れた所も見せるか）を足した。今当てている値から出し、変えたら `CommitAccessibilitySettings` で反映して保存する。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本（`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag`）は単位の確かめで検査済み。試験（`HighlightTagTest`・`HighlightOutlineVulkanTest`）は試験を作らない・回さない決まりなので作っていない。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 設定の画面で輪郭を「弱い」「強い」にし、`HighlightComponent` を付けたメッシュ（通常と skinned）の周りに輪郭が出ること。明るい空を背にすると暗い縁、暗い地面を背にすると明るい縁になること。「隠れた所も見せる」を切ると手前の遮蔽物の後ろに出ないこと。既定の Off ではランチャーと各シーンの見た目が前と同じこと。
+- Notes:
+  - 判断: 輪郭の既定は Off（タスクの notes の決定どおり）。Subtle を既定にするかは G15-GR120-A11Y-CHECK の撮影で作者が決める。
+  - 判断: skinned の位置だけの頂点の処理は、影のビューの UBO に依る `ShadowMapPass` からは流用せず、HeroSilhouettePass と同じ準備の専用の頂点シェーダー（`highlight_mask_skinned.vert`）を足した。
+  - 判断: マスクのパスは SceneView で MotionBlurPass の直後に置いた。宣言したフレームは描く物が 0 件でもマスクを 0 で消す。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/HighlightTag.h`（タグの型）、`SceneProxyHash.h`・`SkinnedMeshTypes.h`・`DrawCommand.cpp`・`SkinnedDrawCommands.cpp`（タグを運ぶ数行）、`Engine.cpp`（型の登録 2 行）、`Assets/Shaders/highlight_mask_skinned.vert`、`Assets/Text/ja.strings.json`（7 キー）。
+  - 既知の限界: 輪郭のパスは入力（マスク・深度）が欠けた異常な経路では出力が未定義になる（通常の経路では両方そろったときだけ宣言する）。
+- U6 輪郭のシェーダー 4 本を配布用の一覧に載せ、幅 1 の輪郭を 1 画素にする: 着地(直し 0 回)
+- U7 マスクのパスで半透明のメッシュと風で動くメッシュも正しい位置に描く: 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 2（評価の差し戻し 4 点を直した）
+- Done:
+  - 配布用のシェーダーの一覧 `Assets/Shaders/shaders.manifest.json` に、輪郭のシェーダー 4 本（`highlight_mask.frag`・`highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_outline.frag`）を足した。無いままだと、この一覧から作ったまとまりを `--shader-bundle-required` で使うとき、輪郭が Off でも後処理の初期化が失敗していた。
+  - `HighlightMaskPass` は宣言でも描画でも、不透明と半透明をつないだ全部の描画から、タグの付いたメッシュと skinned を選ぶ。半透明のメッシュだけにタグを付けても輪郭が出る。
+  - 風で動く材質（草・樹木）の通常のメッシュは、GBuffer と同じ `ApplyVertexAnimation` で動かした位置をマスクに描く。記述子は、タグ・材質の値・試験の揺れの許可が全部同じ描画どうしだけで共有する。
+  - 輪郭の太さは、設定の 1〜8 がそのまま画素数になる（前は 1 と 2 がどちらも 2 画素だった）。
+  - 確かめ: 試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/relay/G15-GR120-HIGHLIGHT.verify/verify-1.txt`）。シェーダー 4 本の検査 exit=0、マスクの定数の並びが C++ と 3 本のシェーダーで一致。撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: 輪郭を「強い」にし、`HighlightComponent` を付けた半透明のメッシュの周りにも輪郭が出ること。風のある場面で、草か樹木の動きを付けた材質のメッシュの輪郭が、揺れる形に付いて動くこと。太さを 1 にすると 2 より細くなること。
+- Notes:
+  - 判断: 半透明のメッシュには、材質に風の設定があってもマスクで風を掛けない。半透明の描画（`forward_transparent.vert`）が頂点を動かさないので、マスクだけ動かすと輪郭がずれるため。
+  - 判断: 太さ 1 は境の右隣・下隣の画素との差で取るので、輪郭は物の左と上では外側、右と下では内側の 1 画素に出る。
+  - paths の外で変えたファイル: `Assets/Shaders/shaders.manifest.json`（4 行）、`Assets/Shaders/highlight_mask_skinned.vert`（定数の並びだけ）。
+  - 既知の限界: マスクは位置だけで描くので、透け抜き（Masked）の材質でも抜けた所を含む面の形に輪郭が付く。
+  - 要起票: `*_ext` のシェーダー 11 本（`gbuffer_ext.vert`・`gbuffer_ext.frag`・`shadow_ext.vert`・`skinning_compute_ext.comp` など）も `shaders.manifest.json` の一覧に無く、除外の一覧にも無い。`AssetCook --bake-shaders --check-coverage` の照合で漏れとして出る（一覧とフォルダを突き合わせて確かめた）。`--shader-bundle-required` では拡張の頂点を使う描画のシェーダーを読めない見込み（起動はしていない）。
+- U8 輪郭のマスクに専用の深度を持たせ、斜面でも消えず、対象までの距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 3（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 資源の名前 `HighlightDepth` を足し、`HighlightMaskPass` はマスクと一緒に専用の深度画像（D32_FLOAT）へ描く。深度テストと書き込みを有効にしたので、タグの付いた物どうしが重なると、描く順によらず最も手前のタグと深度が残る。
+  - `SceneDepth` は読むだけにした。「隠れた所も見せる」がオフのとき、`highlight_mask.frag` が自分の画素と、TAA のジッタの向きに隣り合う画素（最大 4 画素）の最も奥の深度を取り、自分の深度を許容の分だけ手前へ寄せて比べる（許容の式は反復 4 で絞った。今の式は反復 4 の項）。固定の深度バイアスは外した。
+  - `HighlightOutlinePass` は `SceneDepth` を読まず、輪郭の周囲 8 画素と中央のうち、タグのある最も手前の画素の `HighlightDepth` から距離を求めて弱める。半透明の物と隠れた物でも、対象までの距離で弱まる。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-044816/shader-check.txt`）。
+  - 斜面の計算は、許容の式を替えた反復 4 の項に書き直した。
+  - 距離の計算: 空を背にした半透明の物の倍率は、10 m で 1.0、85 m で 0.7、150 m で 0.4（近方面 0.1 m・遠方面 1000 m で深度へ直してから戻した値。逆 Z と標準 Z で同じ）。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-044816/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」にし、`HighlightComponent` を付けた物の斜めの面で輪郭がちらつかないこと。半透明の物と、「隠れた所も見せる」で見える物の輪郭が、遠いほど弱くなること。手前の遮蔽物の横で、輪郭の揺れ（2 画素以内）が気になるか。
+- Notes:
+  - G15-GR120-HIGHLIGHT-MEGA は、R8 のマスクと一緒に `HighlightDepth` にも深度を書く必要がある。書かないと、輪郭のパスがその物までの距離を求められず、重なりの前後も決まらない。`SceneDepth` との比較も `highlight_mask.frag` と同じやり方にそろえる。
+  - 判断: 輪郭のシェーダーで周囲の色を読む座標は、頂点から渡された UV をやめて画素の座標から求める形にした。全画面の三角形では同じ値になる。
+  - 既知の限界: `SceneDepth` がフレームごとに半画素以内でずれるので、手前の遮蔽物の縁では輪郭が 2 画素以内で揺れることがある。透け抜き（Masked）の材質では、抜けた所を含む面の形に輪郭が付く。どちらも完了の条件で認めた範囲。
+- U9 隠れた面を見分ける許容を絞り、深度範囲を変えても輪郭が距離で弱まるようにする(仕上げの確かめ): 着地(直し 0 回)
+
+### G15-GR120-HIGHLIGHT 反復 4（評価の差し戻し 2 点を、判断役の決めたやり方で直した）
+- Done:
+  - 隠れた面を見分ける許容を絞った。`highlight_mask.frag` は、1 画素分の深度の傾きと、周り 3×3 画素の `SceneDepth` の最大と最小の差の、小さい方に、丸め誤差の分（保存された深度の 2 の -21 乗倍）を足した値を許容にする。前の固定の項（`1e-4`）は、正射影では約 10 cm に当たり、壁の 5 cm 後ろに隠れた面の輪郭が出ていた。
+  - ビューポートの深度範囲を変えても、輪郭が距離で弱まる。`HighlightOutlinePass` はマスクを描くときと同じビューポートの深度範囲をシェーダーへ渡し、`highlight_outline.frag` は深度を元に戻してから距離を求める。
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面の行の種類（`ERow`）は統合ブランチの並びに `OutlineMode`・`OutlineOccluded` を足して解いた。
+  - シェーダーの検査: `highlight_mask.vert`・`highlight_mask_skinned.vert`・`highlight_mask.frag`・`highlight_outline.frag` を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で通した（8 回とも exit=0。出力は `.harness/runs/20261226-050957/shader-check.txt`）。`OutlineParams` の 11 欄の位置は C++ と一致した（`depthRange` は 112 バイト目、C++ の大きさは 128 バイト）。
+  - 正射影の遮蔽の計算（近 0.1 m・遠 1000 m・逆 Z）: 10 m の遮蔽物の深度は 0.9900990、10.05 m の面は 0.9900490。どちらも正対していて傾きは 0 なので、許容は丸め誤差の分の 0.00000047 だけになる。許容を足しても 0.9900495 で遮蔽物より奥なので、タグは残らない。
+  - 斜面の計算: 逆 Z、深度 0.25、1 画素に 0.001 の傾き、横のジッタ −0.4375 画素のとき、比べる 2 画素の `SceneDepth` は 0.2504375 と 0.2494375 で、最も奥は 0.2494375。3×3 画素の差は 0.002 なので許容は傾きの 0.001 に丸め誤差の分を足した 0.0010001 になり、自分の深度は 0.2510001 へ寄る。最も奥より手前なのでタグが残る。
+  - 平面と 2 つの面の折れ目を、ジッタの 8 標本・逆 Z と標準 Z で計算し、画面の内側でタグが欠けた例は 0 件だった（傾きを決めた 151,312 通りと、傾きを乱数で振った 2,560 万通り。後者の出力は `.harness/runs/20261226-050957/depth-calc.txt`）。
+  - 深度範囲 0.2〜0.8 での距離の計算（透視投影・近 0.1 m・遠 1000 m）: 10・85・150 m の保存される深度は、逆 Z で 0.2059406・0.2006460・0.2003400、標準 Z で 0.7940594・0.7993541・0.7996600。元に戻すとどちらも 10.0・85.0・150.0 m になり、倍率は 1.0・0.7・0.4。
+  - 確かめ: Game の Debug ビルド exit=0（Game.exe のリンクまで、エラー 0 件。出力は `.harness/runs/20261226-050957/verify-1.txt`）。試験は作らない・回さない決まり、撮影・計測の確かめは回さない決まり。
+- Next: 人が見るときの見どころ: TAA を有効にして輪郭を「強い」、「隠れた所も見せる」をオフにし、壁のすぐ後ろに隠れた物の輪郭が出ないこと。`HighlightComponent` を付けた物の斜めの面と角で、輪郭が欠けたりちらついたりしないこと。壁の縁の近く（2 画素以内）と画面の端の揺れが気になるか。
+- Notes:
+  - 判断: 深度範囲は 0 ≤ 最小 < 最大 ≤ 1 を前提にし、最小と最大が同じときの備えは入れていない（完了の条件の範囲の外）。
+  - 既知の限界: 標準 Z では遠いほど深度の刻みが粗く、近い前後を見分けられない（100 m 先で約 5 cm、500 m 先で約 1.2 m）。既定の逆 Z では 500 m 先でも 1 mm 未満。
+  - 既知の限界: 「隠れた所も見せる」がオフのとき、マスクの 1 画素ごとに `SceneDepth` を読む回数が最大 4 回から 13 回に増えた。読むのはタグの付いた物が覆う画素だけ。描画の時間は測っていない。
+
+- U1 地図の格子とマーカーの印を進行データの保存・読み込み・新規開始・取り外しにつなぐ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 地図の発見状況の保存と読み込み（2026-12-26、run 20261226-051113・反復 1）
+- Done: 地図の発見済みの格子とマーカーの印（発見・噂）を、進行データの `Progress.MapMask` につないだ（U1）。
+  - 保存: `ProvideSaveSnapshot` が `WriteMapProgress` で書く。保存する格子が無いときは、手元の `MapMask` をそのまま保存する。書けなければ警告を出し、ほかの保存は続ける。
+  - 読み込みと新規開始: `ApplyProgressSaveData` が、撃破状態の反映より先に `ReadMapProgress` で戻す。読めなければ警告だけを出し、戻り値には影響させない。`MapRuntime` の取り付けが終わった直後にも、手元の進行データから同じように戻す。
+  - 取り外し: `MapRuntime` は、`Detach` の始めと、地図の画像を読めずダミーの地図へ切り替える直前に、今の格子と印を `m_ProgressSaveData` へ書き戻す。
+- 証拠: `.harness/runs/20261226-051113/` の `G15-GR71-TRAVEL-WIRE-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`MapProgressSave.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）、終了コードの記録は `G15-GR71-TRAVEL-WIRE-P1-verify-record.json`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、保存と読み込みの動きはコードを追って確かめた。
+- 採った判断: ランチャーと地図の無いシーンでも、`MapRuntime` はダミーの地図で格子を初期化する。寸法が地域の地図と同じ 128×128 で見分けられず、保存すると地域の地図の `MapMask` を上書きするので、ダミーの地図は「格子が未初期化」と同じ扱いにして `MapMask` を読み書きしない（`MapRuntime::HasSavableProgress`）。新規開始と読み込みのときは、ダミーの地図の発見を消すだけにする。
+- 既知の限界: `MapMask` に地域の名前は入っていない。地図のある地域は今は草原だけなので混ざらないが、地域を増やすときは地域ごとに分ける必要がある。`MapMask` を読めなかったときは今の格子が残り、次の保存でその格子が書かれる。
+- 人が見るときの見どころ: 草原の地図を cook したうえで `--scene=grassland` で起動し、歩いて霧を晴らして保存する。さらに歩いてから読み込むと、霧とマーカーが保存した時点に戻る。新規開始では全体が霧に戻る。
+- Notes(G15-GR71-TRAVEL-WIRE-P1): 起票不要（この項目の反復 2 で直す）: ランチャーから草原のシーンに入ると、地図は起動時に取り付けたダミーのままで、発見状況が保存されない（`GameApplicationHandler::OnPostInitialize` の 1 か所だけが `MapRuntime::Attach` を呼び、ランチャー起動では地域を空で渡すため）。シーンに入るときに地域の地図を取り付け、出るときに外す作業が要る。取り付け直しと取り外しでの書き戻しは、この項目の仕組みがそのまま働く。
+- Next: 反復 2 で、シーンの切り替えに合わせた地図の取り付け直しを入れる。
+
+- G15-GR71-TRAVEL-WIRE-P1 起票不要（この項目の反復 2 で直す）: 引数なしのランチャー起動から草原シーン（`grassland`）へ入っても、`GameApplicationHandler::OnPostInitialize` で起動時に空地域で取り付けたダミー地図のまま `MapRuntime::Attach` し直されず、草原の地図表示と発見状況の保存・復元が働かない。また、草原シーンからポーズメニューでランチャーへ戻っても `MapRuntime::Detach` が呼ばれない。
+- U2 シーンの切り替えに合わせて地図を取り付け直し、発見状況を書き戻して復元する: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P1 シーンの切り替えに合わせた地図の取り付け直し（2026-12-26、run 20261226-051113・反復 2）
+
+- Done: 差し戻しの指摘（ランチャーと草原の間で地図が切り替わらない）を直した。これで、ランチャーから草原へ入ったときに保存済みの発見状況が戻り、草原からランチャーへ戻ったときに発見状況が `m_ProgressSaveData` へ書き戻される。
+  - `CreateGameModeStateMachine` でランチャーと各シーンのモードを登録するとき、モードを作った時点でそのシーンの地図の地域を控えるようにした（`ResolveMapRegionForGameMode`）。Release でも働く。
+  - 次の `OnUpdate` の始めに、取り付け済みの地域と違えば `MapRuntime::Attach` で取り付け直し、`ApplyMapProgress` で復元する。`Attach` は先頭で `Detach` を呼ぶので、出たシーンの格子と印は取り外しの前に書き戻される。
+- 証拠: `.harness/runs/20261226-051113/G15-GR71-TRAVEL-WIRE-P1-iter2-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`MapRuntime.cpp`・`GameApplicationHandler.cpp` のコンパイルと `Game.exe` のリンクまで）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、動きはコードを追って確かめた。
+- 採った判断: 取り付け直しは切り替えのその場ではなく次の更新で行う。同じフレームで積んだミニマップの描画が、手放すテクスチャを使うため。その間に保存が来ても、残っている格子から書くので発見は消えない。一時停止・カットシーン・タイトルとエンディングでは取り付け直さず、保存は付いたままの地図から書く。地域の無いシーンどうしの行き来でも取り付け直さない。
+- 人が見るときの見どころ: 引数なしで起動し、ランチャーから草原へ入って歩き、ポーズメニューでランチャーへ戻ってもう一度草原へ入る。晴らした霧とマーカーがそのまま残る。
+- Next: なし。
+
+- U1 色覚のモードと強さの欄、補正の行列の計算を足す: 着地(直し 0 回)
+- U3 閃光の検査の CPU の道具 FlashRiskAnalyzer を作る: 着地(直し 1 回)
+- U2 トーンマップの UBO とシェーダーで色覚の補正の行列を掛ける: 着地(直し 0 回)
+- U4 撮った PNG の連番に同じ規則を掛ける check_flash_risk.py を作る: 着地(直し 0 回)
+- U5 設定の保存・適用・設定の画面に色覚の補正の行を足す: 着地(直し 1 回)
+- U6 アクセシビリティの文書を書き、タスクのビルドを確かめる: 着地(直し 0 回)
+### G15-GR120-COLOR-FLASH 反復 2
+  - 色覚の補正: `AccessibilityRenderSettings` に `ColorVisionMode`（None / Protan / Deutan / Tritan）と `ColorVisionStrength`（0〜1、既定 1）を足した。Machado ら（2009）の重症度 1.0 の模擬の行列（行の和で正規化）と daltonize の補正 M = I + s × E × (I − S) を CPU で作り、トーンマップの UBO（256 バイト。`colorVisionEnabled`・`colorVisionRow0..2`）で渡す。`tonemapping.frag` は LUT・グレーディングの後、ビネットの前で、有効なときだけ掛ける。None と強さ 0 では分岐に入らないので、今と画素一致。
+  - 設定: アクセシビリティの JSON に `colorVision`（`mode`・`strength`）を足し、変わった項目だけを当てる仕組みに 2 項目を足した。設定の画面のアクセシビリティに、モードを切り替える行と強さのスライダー（0〜1・0.1 刻み）を足した。
+  - 閃光の検査: `Library/Core/Public/Rendering/FlashRiskAnalyzer.h`（CPU。一般の閃光と赤の閃光を WCAG 2.2 の 2.3.1 の定義の値で数える）と、撮った PNG の連番に同じ規則を掛ける `Scripts/Accessibility/check_flash_risk.py`（塊ごとの方式と `--whole-frame`。終了コードは 0 合格・1 違反・2 入力の誤り）を足した。実行時の絵は変えない。
+  - 文書: `Docs/Architecture/Accessibility.md`（式・行列の値・出典・掛ける位置・閾値の既定と出典・規則・使い方・限界）を足した。`GpuLayoutRegistry.md` にトーンマップの UBO を登録し、`RenderingFlow.md` から参照した。
+  - 確かめ: タスクの verify から試験のターゲットを外した Game の Debug ビルド exit=0（Game.exe のリンクまで。`.harness/relay/G15-GR120-COLOR-FLASH.verify/verify-1.txt`）。`check_flash_risk.py` は合成の連番（黒と白の切り替えが 1 秒に 12 回 / 2 回）で終了コード 1 / 0 を確かめた。試験は作らない・回さない決まりなので、`ColorVisionMatrixTest`・`FlashRiskAnalyzerTest`・`ColorVisionVulkanTest`・`test_check_flash_risk.py` は作っておらず、verify の ctest の行も回していない。verify の `python -m unittest discover -s Scripts/Accessibility/tests` は試験のフォルダが無いので exit=1（試験を作らない決まりによる）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティで「色覚の補正」を押すと、なし → 赤 → 緑 → 青 → なし の順に変わり、その下に強さのスライダーがあること。どのシーンでも「なし」か強さ 0 なら見た目が前と同じで、モードを選ぶと色が変わること。撮影・計測の確かめは回さない決まり。
+  - 判断: Tritan の誤差の振り分けの係数（E）は出典が無いので、このエンジンで決めた値（青の誤差を赤と緑へ 0.7）にし、文書に書いた。
+  - 既知の限界: トーンマップの後に描く UI・オーバーレイには色覚の補正が掛からない。PNG の連番の検査の塊ごとの方式は、1 秒の区間に上限を超えた塊の割合を見るので、同時に光った面積とは一致しない場合がある。番号の無いファイル名の並びは視点の混在として止まる。
+  - 単位の確かめでは、実行枠に FreeType のサブモジュールが無いため ImGui と文字描画を OFF で構成した。タスクの verify は全部の構成で通った。
+- Notes(G15-GR120-COLOR-FLASH): 反復 3(run 20261218-085535): ランナーの再確認でビルドの行は exit=0、`python -m unittest discover -s Scripts/Accessibility/tests -v` だけが試験のフォルダが無いため exit=1(`ImportError: Start directory is not importable`)。試験を作らない決まりで、ランナーが外すのは ctest の行だけ。この行の扱いを `blocked/G15-GR120-COLOR-FLASH.md` に書いた(推奨: G13-GR21-NVNAV-COOK と同じく、この verify の行を項目から外して done にする)。
+## G15-GR120-COLOR-FLASH 完了（2026-12-18、run 20261218-085535・反復 4）
+- Done: 判断役の判断（案 A）どおり、TASKS.md のこの項目の verify から `python -m unittest discover -s Scripts/Accessibility/tests -v` の行を外し、notes に「試験と python の verify の行は 2026-11-14 のユーザー決定により無いものとして扱う」を足して done にした。done-when の文は変えていない。実装は反復 2 で入れた 6 つの単位のまま。
+- 証拠: `.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。`.harness/runs/20261218-085535/G15-GR120-COLOR-FLASH-iter4-pyparse.txt`（`Scripts/Accessibility/check_flash_risk.py` が構文として読めて exit=0）。ctest の行と試験は決まりどおり回していない。
+- Next: 人が見るときの見どころは反復 2 の Next のとおり（`--scene=ui-gallery --ui-screen=settings` のアクセシビリティの色覚の補正の行。どのシーンでも「なし」か強さ 0 なら前と同じ見た目）。撮影・計測の確かめは回さない決まり。
+- Notes(G15-GR120-COLOR-FLASH): ランナーが python の試験の行を ctest の行と同じく外すようにする変更は、このタスクの範囲の外。残る同じ形の行（G12-GR93-VALIDATE・G12-GR94-MAP-COMPOSE-COOK・G15-GR70-MAP-PYRAMID）は 13654 行の `要起票:` のまま。
+- U7 色覚の補正をトーンマップの出力の直前へ移す: 着地(直し 0 回)
+- U8 FlashRiskAnalyzer が赤の閃光と暗い赤を見逃さないようにする: 着地(直し 0 回)
+- U9 check_flash_risk.py の赤の変化の見逃しと、同時でない面積の足し合わせを直す: 着地(直し 0 回)
+- U10 アクセシビリティの文書を直した実装に合わせ、タスクのビルドを確かめる: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 評価の指摘 4 件の直し 完了（2026-12-26、run 20261226-042923・反復 2）
+  - 赤の閃光の見逃し: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` は、飽和した赤のフレームとそうでないフレームの色度差で赤の変化を見つけるようにした。始まりの候補は、直前に数えた変化より後で、今から 1 秒以内の全フレーム。使わなくなった `RedRatioSwing` は消した。
+  - 暗い赤: 色を持たない扱いを、既定では線形 RGB の合計が 0 の完全な黒だけにした（`NeutralRgbSum` の既定を 0.01 から 0 へ）。
+  - 同時に光っていない面積の足し合わせ: `check_flash_risk.py` の塊ごとの方式は、10 度の視野の位置ごとに、光っている面積の増減と、同じフレームで入れ替わった面積をそれぞれ求め、視野の 25% を超えた変化だけを 1 秒ごとに数えるようにした。JSON の `MaxFieldCoverage` は無くなり、`MaxTransitionsInOneSecond` が両方の方式で出る。
+  - 色覚の補正の位置: `tonemapping.frag` で、ビネット・フィルムグレイン・ディザの後、`outColor` へ書く直前に移した。`Accessibility.md`・`GpuLayoutRegistry.md`・`RenderingFlow.md` の説明もそろえた。
+- 証拠: `.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-build.txt`（Game の Debug ビルドが exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。`.harness/runs/20261226-042923/G15-GR120-COLOR-FLASH-iter2-flash-table.txt`（指摘 1〜3 の列を含む合成の連番 8 種を `check_flash_risk.py` に掛け、判定と終了コードがすべて期待どおり）。試験は作らない・回さない決まりなので、ctest の行は回していない。
+- Next: 人が見るときの見どころは、この項目の前の節（2026-12-18 の反復 2）の Next のとおり。撮影・計測の確かめは回さない決まり。
+  - 前の節の「塊ごとの方式は、同時に光った面積とは一致しない場合がある」という限界は、この直しで無くなった。
+  - 既知の限界: ほぼ黒の領域では、8 ビットの RGB 値が 1 段階揺れただけでも赤の閃光と数えることがある。C++ の道具は 1 つの領域の列だけを受け取り、画面の中の面積の足し合わせはしない（`Accessibility.md` の「検査の限界」）。
+- Done:
+- Notes:
+
+- Done:
+- Notes:
+- U11 閃光の検査の「忘れる規則」と「同時に光る面積」の数え方を done-when の規則に置き換える: 着地(直し 0 回)
+## G15-GR120-COLOR-FLASH 閃光の検査の数え方の置き換え 完了（2026-12-26、run 20261226-053737・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込み、設定の画面（`SettingsModel.{h,cpp}`・`SettingsScreen.{h,cpp}`）と `PROGRESS.md` の衝突を両側の行を残して解いた。設定の画面のアクセシビリティには、色覚の補正の行と輪郭の行の両方が並ぶ。
+  - 前の変化を 1 秒で忘れる: `FlashRiskAnalyzer.cpp` と `check_flash_risk.py` の両方で、一般は最後に向きが決まるか変化を数えてから、赤は最後に変化を数えてから、1 秒以上たったら前の向きを忘れるようにした。
+  - 同時に光る面積: `check_flash_risk.py` の塊ごとの方式を、直近 0.05 秒以内に変化した塊だけで数える 2 通り（明るくなる側と暗くなる側の広い方の入れ替わり・同じ塊のくり返しの回数）に置き換えた。0.05 秒は `FlashRiskSettings.SimultaneousSeconds`（Python だけ）。
+  - 文書: `Docs/Architecture/Accessibility.md` の設定の表・判定の規則・塊ごとの方式・「検査の限界」を実装に合わせた。
+- 道具に掛けた結果（`.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-flash-table.txt`。192×108 画素・60 fps。回数は 1 秒の最大の変化の回数）:
+  - 中央の 4×12 画素だけが別に光る 18×36 画素の長方形: 一般 8 回、違反（終了コード 1）。
+  - 時刻のずれた 10×36 画素の 2 領域: 一般 0 回、違反なし（終了コード 0）。
+  - (0,0,255)、(220,100,0)、(150,115,0) の後に (255,0,0) と (150,115,0) が交互になる全画面: 赤 7 回、違反（終了コード 1）。
+  - 相対輝度 0、0.2 の後に 0.9 と 0.2 が交互になる全画面: 一般 7 回、違反（終了コード 1）。
+  - 半径 40 画素の円が 1 秒に 2 回広がって縮む列（フレーム 0 は黒、フレーム 1〜4 で半径 10・20・30・40、5〜8 で 30・20・10・0、30 フレームごとにくり返す 180 枚）: 一般 4 回、違反なし（終了コード 0）。
+- 証拠: `.harness/runs/20261226-053737/G15-GR120-COLOR-FLASH-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）、`G15-GR120-COLOR-FLASH-iter1-help.txt`（`--help` が exit=0）、`G15-GR120-COLOR-FLASH-iter1-U11-verify.txt`（上の列を含む 13 列と、C++ の単独の実行）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` のアクセシビリティに、色覚の補正（モードと強さ）と輪郭（表示方法・強さ・太さ・隠れた所）の行がそろって出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 明るくなる側と暗くなる側が同じ広さのときは、明るくなる側（赤は飽和した赤になる側）を広い方とした。規則に決まりが無いのでこの反復で決め、文書に書いた。
+  - 既知の限界: 円の列を半径 10 の円が見えている状態から始めると、最初の円が変化に数えられず数える時点がずれ、最大 5 回になる（違反なしは同じ）。
+
+- U1 セーブの一覧の判定に、ロードと同じ「今のゲームに適用できるか」の確認を足す: 着地(直し 0 回)
+## G15-GR68-GAME-SCREENS-P1 セーブの一覧の判定をロードとそろえる 完了（2026-12-26、run 20261226-064822・反復 1）
+- Done:
+  - `ReadSaveSlotSummaries` が状態のストアを受け取り、選んだ進行データを `FromJson` で読んだ後、ロードと「つづきから」が使う `Session::CanApplyProgressSaveData` で確かめるようにした。台帳の保存対象に無いキー・型の違う値・適用できない撃破状態を含むスロットは `Unreadable` になり、「読み込めないセーブデータ」と出て、ロードの行は選べない。
+  - ストアは `SaveLoadController::ReadSummaries` から、`GameApplicationHandler::ConsumeSavePayload` と同じ `GEngine.GetGameStateStore()` を渡す。
+- 証拠: `.harness/runs/20261226-064822/G15-GR68-GAME-SCREENS-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 2 つの .cpp のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 台帳（`Assets/Data/state_keys.json`）に無いキーを含むセーブがあるとき、ロードの一覧でその行が「読み込めないセーブデータ」と出て選べないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 適用できないセーブには新しい状態や文言を足さず、既存の `Unreadable` を使った。セーブの一覧では、これまでの読めないスロットと同じく、確認のうえ上書きできる。
+  - 既知の限界: 手動のスロットに有効な主ファイルもバックアップも無いとき、「つづきから」は自動保存に切り替えて再開できるが、一覧は手動のセーブだけを見るので空きか読み込めないと出る（以前からの方針のまま）。
+
+- U1 保存した言語を Game の起動時に選び直す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 保存した言語を起動時に選び直す 完了（2026-12-26、run 20261226-064638・反復 1）
+
+- Done: `GameApplicationHandler::OnInitialize` で設定ファイルを読んだ後に `Game::UI::ApplySavedLanguage`（`SettingsModel.cpp`）を呼び、保存した言語が今の言語と違えば選び直すようにした。対応する言語の一覧（`kLanguages`）と、読み込んで切り替える処理は、設定画面の `CycleLanguage` と共用する。
+  - 走る順: UI の初期化（既定の `ja` を読む）が先、言語の選び直しが後。切り替えると `StringTable::OnLanguageChanged` が飛び、文字の atlas の焼き直しは `UiFontService` が受け取って走らせる。
+  - 対応していないコードや読めないコードなら、今の言語のままにして警告を出す。保存してある値は書き換えない。
+  - 決まった言語と出どころを `UI_LANGUAGE language=ja source=saved`（または `default`）の 1 行で出す。設定ファイルや保存先が無いときに増えるのは、このログの 1 行だけ。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ: 今の言語は `ja` だけなので見た目は変わらない。起動のログに `UI_LANGUAGE` の行が 1 行出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 保存した言語が今の言語と同じだったときも、出どころは `saved` と出す。
+  - 既知の限界: 言語の資産を読めないときは、`StringTable` が理由を書くエラーの行も警告の前に出る。2 つ目の言語が無いので、別の言語への切り替えと焼き直しは動かして確かめていない。
+- U2 保存した言語を使えないときに既定の言語を選び、警告を1行に収める: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P2 差し戻しの 2 件を直した 完了（2026-12-26、run 20261226-064638・反復 2）
+
+- Done: `Game/UI/Screens/SettingsModel.cpp` の `ApplySavedLanguage` を 2 点直した。
+  - 保存した言語を使えず、今の言語が空のときは、`UiSystemInitDesc::DefaultLanguage`（`ja`）を読み込んで選ぶ。通常の起動とランチャーでは Canvas を作らず、UI の初期化が走らないので、反復 1 では警告の後も言語が空のままだった。
+  - 対応していない言語の警告に、保存値を出さないようにした。保存値に改行があっても警告は 1 行に収まる。
+- 証拠: `.harness/runs/20261226-064638/G15-GR69-TEXT-CHECK-P2-iter2-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで）。言語の決まり方はコードを追って確かめた。Game は起動していない。
+- Next: 人が見るときの見どころ: ユーザーデータの設定ファイルの `language` を `en` にして引数なしで起動すると、「保存した言語には対応していません。」の警告が 1 行と、`UI_LANGUAGE language=ja source=default` が出ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 訂正: 反復 1 の「UI の初期化が先、言語の選び直しが後」は、Canvas を作る起動（`--game-flow`・`--scene=ui-gallery`・`--capture-ui`・`--map-smoke`）だけの話。それ以外の起動では UI の初期化は走らない。
+  - 保存値が空のときと保存先が無いときは、Canvas を作らない起動では言語を読み込まず、`UI_LANGUAGE language=none source=default` になる。完了条件 (4) の「今と同じ動き」に合わせた。
+
+- U1 MegaGeometry のタグを proxy から描画パスまで運び、輪郭用の描画の写しを作る: 着地(直し 0 回)
+- U2 輪郭のマスクに、MegaGeometry のタグ付きのクラスタを選ぶ計算と描く頂点のシェーダーを足す: 着地(直し 0 回)
+- U3 散布（MegaGeometryScatterComponent）の持ち主のタグを、束の全部のインスタンスへ届ける: 着地(直し 0 回)
+- U4 HighlightMaskPass で MegaGeometry のタグ付きのクラスタを選んで描く: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-MEGA MegaGeometry で描く物の輪郭（2026-12-26、run 20261226-054630・反復 3）
+- Done: `HighlightComponent` を付けた MegaGeometry の物と、散布（`MegaGeometryScatterComponent`）で置いた物が、輪郭のマスク（`HighlightMask` と `HighlightDepth`）へ描かれるようにした（U1〜U4）。
+  - タグは `MegaGeometryProxy` → `MegaGeometryMirror` → `MegaGeometryPass` と CPU の側だけで運ぶ。既存の GPU の表（インスタンス・メッシュ・区間）には書かないので、タグの有無で中身は変わらない。
+  - `HighlightMaskPass` は、`MegaGeometryPass` のカリングが残した描画コマンドから、`highlight_mask_mega.comp` でタグの付いたクラスタだけを選び、Mesh・Skinned と同じレンダーパスの中で間接描画する。カリングはやり直さない。HZB の 2 パスの両方と、ソフトのラスタへ回したクラスタを含む。GBuffer へ直に描く経路でもビジビリティバッファの経路でも、同じ写しを使う。
+  - タグの付いた MegaGeometry が無いビューでは、写し・バッファ・計算・描画・バリアを 1 つも足さない。
+- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。全体のビルドから `Game.exe` のリンクまで、エラー 0 件）と `shader-check.txt`（輪郭のシェーダー 5 本を `glslangValidator` で、`NORVES_DEPTH_STANDARD` の無し・有りの両方で検査し 10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、GPU での描画と同期はコードを追って確かめた。
+- 採った判断:
+  - 可視のバッファの ID からタグを引くやり方は採らず、どの経路でも同じコマンドの写しからマスクを描く。経路ごとに処理を分けずに同じマスクになるため。
+  - LOD の切り替え中のディザは輪郭に掛けない。穴ごとに輪郭が出るのを防ぐため。
+  - 面の向きは材質に合わせ、片面の材質は裏を描かない。
+  - タスクの `paths` に無い `SceneView.cpp`（`MegaGeometryPass` を渡す 3 行）、`SceneProxy.h`・`SceneProxyHash.h`・`MegaGeometryMirror.h`・`MegaGeometryComponent.cpp`・`MegaGeometryScatterComponent`（タグの受け渡し）も変えた。これが無いとタグが描画まで届かない。
+- 既知の限界:
+  - 1 つのビューでタグの付いたクラスタの上限の合計が 1,048,576 件を超えると、区間ごとに比例して減らすので、輪郭の一部が欠けることがある。警告を 1 回だけ出す。
+  - 地形の区画は、親の Entity のタグを継がない。区画の Entity に付ければ届く。
+  - 透け抜きの材質では、抜けた所を含む面の形に輪郭が付く（Mesh と同じ）。
+- 人が見るときの見どころ: 輪郭を「強い」にし、MegaGeometry の岩などに `HighlightComponent` を付けて、同じ大きさの Mesh の物と輪郭の幅がそろうこと。`-VisibilityBuffer`・`-SwRaster` を切り替えても輪郭が変わらないこと。物陰から出入りするときや LOD が切り替わるときに、輪郭が欠けたりちらついたりしないこと。
+- Next: なし。
+- U5 輪郭の対象が 1 回分の上限を超えたら、捨てずに何回かに分けて描く: 着地(直し 0 回)
+- U6 散布の範囲ごとに、行を書いたときの輪郭のタグを覚える: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-MEGA 評価の差し戻し 2 件の直し（2026-12-26、run 20261226-054630・反復 4〜5）
+- Done:
+  - 輪郭の対象が多いときも、見えている物の輪郭が欠けないようにした（U5）。タグの付いたクラスタの上限の合計が 1,048,576 件を超えたら、区間ごとの枠を縮めずに区間を組に分け、組ごとに「選ぶ計算 → 描画」を繰り返す。2 組目からは前の組の色と深度を引き継ぐ。1 組で足りるときの記録は前と同じ。
+  - 散布（`MegaGeometryScatterComponent`）で、書き直しを待つ範囲の 1 本だけを再表示しても、同じ範囲に新旧のタグが混ざらないようにした（U6）。範囲（64 行）ごとに行を書いたときのタグを覚え、公開はそのタグで行う。毎フレームの照合（MASS_RANGES）もタグを比べる。
+- 証拠: `.harness/runs/20261226-054630/` の `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1`。`HighlightMaskPass.cpp` と `MegaGeometryScatterComponent.cpp` のコンパイルと `Game.exe` のリンクまで、エラー 0 件。終了コード 0 は `G15-GR120-HIGHLIGHT-MEGA-iter5-verify-record.json`）と `shader-check-iter5.txt`（輪郭のシェーダー 5 本を深度の向き 2 通りで検査し、10 回とも exit=0）。2 通りの numstat は一致。試験は決まりどおり作らず回していない。Game は起動しておらず、組に分けた描画の同期とタグの移り変わりはコードを追って確かめた。
+- 既知の限界: 反復 3 に書いた「1,048,576 件を超えると輪郭の一部が欠けることがある」は無くなった。代わりに、超えたビューでは組の数だけ計算と描画が増える。輪郭用のバッファやパイプラインを用意できなかったときは、警告を出して MegaGeometry の輪郭を飛ばす。地形の区画と透け抜きの材質の限界は反復 3 のまま。
+- 人が見るときの見どころ: 反復 3 の見どころに加えて、散布で置いた岩や木に輪郭を付け外ししたとき、まとまり（64 本）ごとに切り替わり、その中で 1 本だけ違う見た目にならないこと。
+- Next: なし。
+
+- U1 操作の案内の配色を HUD に効かせ、設定の画面に行を出す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P1 操作の案内の高コントラストの配色 完了（2026-12-26、run 20261226-070242・反復 1）
+
+- Done:
+  - `Game/UI/InteractionPromptHud.cpp` の `Draw` が、描くたびに今当てている `PromptTheme` を読む。標準のときは今までと同じ値で描く。高コントラストのときは、黒の板（不透明度 95%）に白の文字を載せ、板の外側に白の縁取り（2dp、最低 1px）を付ける。設定を変えると次に描くフレームから効く。
+  - 設定の画面のアクセシビリティの節の最後に「操作の案内の配色」の行（標準 / 高コントラスト）を足した。押すと切り替わり、`CommitAccessibilitySettings` で反映と保存をする。
+- 証拠: `.harness/runs/20261226-070242/G15-GR120-HIGHLIGHT-P1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0）。Game は起動していない。
+- Next: 人が見るときの見どころ: 設定の画面のアクセシビリティの節の最後の行で高コントラストに切り替え、操作できる物に近づいたときに画面の下に出る案内が、暗い板・白の文字・白の縁取りになること。標準に戻すと元の見た目に戻ること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 縁取りは板の外側に描くので、高コントラストのときは案内の板が上下左右に 2dp ずつ大きく見える。フェード中に縁だけ濃くならないよう、板と縁は重ねていない。
+  - 既知の限界: `SetAccessibilityRows` で外から行を渡したときは、ほかの組み込みの行と同じく、この行も出ない。
+
+- U1 タイトルとポーズのメニューから、セーブとロード・設定・クレジットの画面を開く: 着地(直し 1 回)
+## G15-GR69-TEXT-CHECK-P1 タイトルとポーズから設定・セーブとロード・クレジットを開く 完了（2026-12-26、run 20261226-061254・反復 1）
+  - タイトルに「ロード」「設定」「クレジット」、ポーズに「セーブ」「ロード」「設定」の行を足した。ボタンの ID は選択肢ごとの固定の値（今までの値は変えず、後ろに足した）。「戻る」で閉じると、開いた行にフォーカスが戻る。
+  - 3 つの画面を持ち、積む・閉じる・ロードの成功を受け取る処理は `Game/GameModes/Flow/FlowMenuScreens.{h,cpp}`（新規）にまとめ、`TitleMode` と `PauseMenuMode` が使う。
+  - ポーズでロードに成功すると `RequestReset(InGame)` で全部のモードを後始末してから入り直し、タイトルでは `RequestChange(InGame)` で入る。失敗すると画面は閉じず、ロードの画面に `save.load_failed` が出る。
+  - ポーズの「セーブ」の行とセーブの画面は、同じ `SaveLoadScreenConfig::bManualSaveAllowed`（`FlowMenuServices::SaveLoad`。既定 true）を見る。タイトルではまだプレイしていないので常に false にし、ロードだけを出す。
+- 証拠: `.harness/runs/20261226-061254/G15-GR69-TEXT-CHECK-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで。ImGui と文字描画を含む構成）。試験は作らない・回さない決まりなので足していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動）:
+  - タイトルで「設定」「クレジット」「ロード」を開いて戻ると、開いた行が選ばれていること。開いている間、タイトルの文字が上の画面に重ならないこと。
+  - ポーズで「セーブ」した後に「ロード」すると、シーンが入り直して再開すること。
+  - 設定で UI の倍率を 2.5 にしても、タイトルとポーズの全部の行が画面に収まること。
+  - 判断: 同じ層では文字が必ず面の上に描かれるので、設定などを開いている間、下のタイトルとポーズは描かないようにした。
+  - 判断: ポーズの上に画面を開いたまま窓を閉じる操作をすると、その画面を閉じてから終了の確認を出す（確認の小窓の文字が重なるのと、キーの割り当ての入力待ちが操作を取るのを防ぐ）。「いいえ」でポーズに戻る。
+  - paths の外で変えたファイル: `Game/UI/Screens/FlowScreenLayout.cpp`。行が増え、UI の倍率が 2 を超えると上下の行が画面の外に出るため、高さが足りないときだけ行の高さと間隔を縮める。足りるときの配置は変わらない。
+  - 解決済み（反復 2 の U2）: 敵の撃破が完了する前（`DefeatGate` に保留が残っている間）にポーズからロードすると、捨てたプレイの撃破が読み込んだ進行に混ざる不具合。起票は要らない。
+- G15-GR69-TEXT-CHECK-P1 の評価で挙がった、保留中の撃破が読み込んだ進行に混ざる不具合は、反復 2 の U2 で解決済み。起票は要らない。
+- U2 ロードした進行を、前のプレイの後始末が済んでから適用し直す: 着地(直し 1 回)
+## G15-GR69-TEXT-CHECK-P1 差し戻しの直し（ロードした進行に前のプレイの結果を混ぜない） 完了（2026-12-26、run 20261226-061254・反復 2）
+- Done:
+  - 差し戻しの 2 件を直した。ロードは進行をその場で適用するが、前のシーンが片付くのは 2 フレーム後で、その間に前のシーンの位置で地図が発見済みになり、後始末の後に保留中の撃破が完了して進行に加わっていた。
+  - `GameApplicationHandler` が読み込んだ進行の写しを持ち、InGame を作るとき（前のモードの後始末の後、新しいシーンに入る前）に `RestoreLoadedProgress` で適用し直す。地図の発見・撃破・状態の値・枯れ度の全部が、読み込んだ内容に戻る。
+  - 適用し直す前に、`DefeatGate` に残っている保留中の撃破を全部片付け、遭遇領域の撃破済みの記録も消す。同じ ID の敵は、新しいプレイで倒せばまた数えられる。
+  - 「はじめから」を選ぶと写しを捨てるので、ロードした後にタイトルへ戻って新しく始めても、読み込んだ進行は出てこない。
+- 証拠: `.harness/runs/20261226-061254/G15-GR69-TEXT-CHECK-P1-iter2-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、Game.exe のリンクまで、警告 0）。試験は作らない・回さない決まりなので足していない。Game は起動していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動し、`Assets/Config/game_flow.json` の `inGameScene` を `grassland` にする）: セーブした後に未発見の場所まで歩き、ポーズからロードして地図を開くと、その場所が未発見に戻っていること。
+  - 判断: `DefeatGate` に撃破を捨てる関数は足さず、公開済みの `Update` に「持ち主は誰も生きていない」と答えて撃破を完了させ、その結果を読み込んだ進行で上書きする形にした。`Library/` を変えずに済む。このとき `OnProgressionDefeatCompleted`・`OnDefeatCompleted`・`OnFinalUnlocked` の通知は出る（今、Game 側にこれらを受け取る処理は無い）。
+  - 要起票: 遭遇領域の撃破済みの記録（`EncounterService` の `ClearedIds`）が、タイトルへ戻って「はじめから」を選んでも残る。`EncounterService::Reset` を呼ぶのは `GameplayModule::Shutdown` とロードの後の `RestoreLoadedProgress` だけで、`ResetProgressForNewGame` は呼ばない。前のプレイで撃破した領域は、新しいプレイで最初から撃破済みになる。コードを読んで確かめた（今の Game のシーンに遭遇領域を置くものは無いので、まだ起きない）。
+- Done:
+- Notes:
+
+
+- Notes:
+- U3 プレイを作り直すたびに敵の地図の番号を振り直し、ロードの後に前のプレイの発見と一時的な値を残さない: 着地(直し 0 回)
+## G15-GR69-TEXT-CHECK-P1 差し戻しの直し（ロードの後も、発見した敵の印が地図に残るようにする） 完了（2026-12-26、run 20261226-070115・反復 1）
+- Done:
+  - 統合ブランチを取り込んだ（衝突は `PROGRESS.md` の追記だけ。両方を残した）。
+  - 敵の地図のマーカーの番号を、`InGame` のモードを作るたびに 1 から振り直すようにした（`MapRuntime::ResetEnemyMarkerIds`）。はじめから・つづきから・ロードのどれでも走る。前は同じ地域で作り直すと番号が続き、保存した印の `enemy:a` に対して、作り直した敵が `enemy:a#2` になって未発見に戻っていた。
+  - ロードした進行を適用し直す前に、地図の発見済みの格子とマーカーの印を消すようにした。セーブの地図のデータを読めないときは、前のプレイの発見を残さず、未発見から始まる。
+  - 同じ所で、プレイ中だけの状態の値（`GameStateScope::Session`）も既定へ戻すようにした。
+- 証拠: `.harness/runs/20261226-070115/G15-GR69-TEXT-CHECK-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、変えた 3 つの .cpp のコンパイルと Game.exe のリンクまで。変えたファイルの警告は 0）。試験は作らない・回さない決まりなので足していない。Game は起動していない。
+- Next: 人が見るときの見どころ（`--game-flow` で起動し、`Assets/Config/game_flow.json` の `inGameScene` を `grassland` にする）: セーブした後に未発見の場所まで歩き、ポーズからロードして地図を開くと、その場所が未発見に戻っていること。敵の印は、今のシーンに対象の敵がいないので画面では確かめられない。
+- Notes:
+  - 既知の限界: 1 回のプレイの途中で敵が作り直されたときの番号は、この項目では扱わない（番号は続きから付く）。
+  - 既知の限界: この変更より前に、同じ起動の中で 2 回目以降のプレイから保存したセーブには `enemy:a#2` のような印が残っていることがある。その印は、ロードしても元の敵には付かない。
+
+- U1 シルエットの深度の比較とバイアスを深度の規約に合わせる: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P3 遮蔽物に隠れた主人公のシルエットを、逆 Z でも描けるようにする 完了（2026-12-26、run 20261226-071301・反復 1）
+- Done: `HeroSilhouettePass.cpp` の `PrepareTargets` が `DepthConvention::IsReversed()` を見て、パイプラインの深度の設定を選ぶようにした。逆 Z は `Less`・定数 `+4.0`・傾き `+0.125`、標準 Z は今までと同じ `Greater`・`-4.0`・`-0.125`。コメントも両方の規約に合わせた。シルエットの既定（無効）・色・不透明度・描く対象・シェーダー・ほかのパスは変えていない。
+- 手計算（近方面 0.1 m・遠方面 1000 m、主人公 10 m、遮蔽物 5 m。バイアスは定数の分だけ。傾きの分も同じ向きに足されるので、遮蔽物の無い所の結果は変わらない）:
+
+  | 規約 | 主人公の深度 | バイアスの後 | 遮蔽物の深度 | 遮蔽物の後ろ | 遮蔽物なし（自分の深度と比べる） |
+  |---|---|---|---|---|---|
+  | 逆 Z | 0.00990099 | 主人公の深度 + 3.7e-9 | 0.01990199 | 主人公 < 遮蔽物なので `Less` を通る（描く） | 自分より大きいので `Less` を通らない（描かない） |
+  | 標準 Z | 0.99009901 | 主人公の深度 − 2.4e-7 | 0.98009801 | 主人公 > 遮蔽物なので `Greater` を通る（描く） | 自分より小さいので `Greater` を通らない（描かない） |
+
+- 証拠: `.harness/runs/20261226-071301/G15-GR120-HIGHLIGHT-P3-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`HeroSilhouettePass.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での見え方は未確認。
+- Next: 人が見るときの見どころ: 草原（grassland）で `ViewClearanceComponent` の `bEnabled` と `bHeroSilhouette` を有効にし、主人公が木や岩の後ろに入ったときだけ、隠れた部分に薄い単色が重なること。遮蔽物の無い所では何も重ならないこと。
+- Notes: 遮蔽物が主人公のすぐ手前（バイアスの幅の内側）にあるときは描かれない。前からの性質で、幅の大きさは変えていない。
+
+- U1 拡張の頂点を読むシェーダー 11 本を焼く一覧に足す: 着地(直し 0 回)
+
+## G15-GR120-HIGHLIGHT-P2 拡張の頂点を読むシェーダー 11 本を、配布用の一括ファイルに焼く一覧へ追加 完了（2026-12-26、run 20261226-071141・反復 1）
+- Done:
+  - `Assets/Shaders/shaders.manifest.json` の `shaders` に 11 本を名前順で足した（194 件から 205 件）。`exclude`・シェーダー・C++ は変えていない。BOM と CRLF は保った。
+- 確かめ:
+  - `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1` が exit=0。
+  - `WINEDEBUG=-all wine build/Tools/AssetCook/RelWithDebInfo/AssetCook.exe --bake-shaders --manifest Assets/Shaders/shaders.manifest.json --shader-dir Assets/Shaders --check-coverage --out build/shader-bake-check/shaders.nvspv` が exit=0。出力は次の 3 行。
+    - `警告: Slang SDK が無いので飛ばす: neural_material_decode.slang|compute|main`
+    - `SHADER_COVERAGE files=319 listed=205 excluded=17 include_only=97 missing=0`
+    - `SHADER_BAKE shaders=204 variants=8 entries=1632 compiles=278 skipped=1 bytes=13887392 out=build/shader-bake-check/shaders.nvspv`
+  - 足した 11 本は、それぞれ 8 通りの変換結果が一括ファイルに入ったことを確かめた。
+- 証拠: `.harness/runs/20261226-071141/` の `G15-GR120-HIGHLIGHT-P2-build.txt` と `G15-GR120-HIGHLIGHT-P2-bake.txt`、`.harness/relay/G15-GR120-HIGHLIGHT-P2-U1-verify.txt`（本数の確認を含む）。
+- Notes:
+  - 変えたのは一覧のデータだけで、CMake は読み込んでいないため、Game のビルドは回していない。Game も起動していない。
+  - この PC には Slang SDK が無いため、`neural_material_decode.slang` の 1 本は今回の変換に含まれていない。
+
+- U1 最小化の間に設定の画面が閉じるとき、反映を待っている表示の設定を保存先に渡す: 着地(直し 0 回)
+
+## G19-GR118-FRAME-PACING-P1 設定の画面で変えた表示の設定を、反映の前に最小化してそのまま終了しても保存する 完了（2026-12-26、run 20261226-073543・反復 1）
+- Done:
+  - 主窓が最小化の間に設定の画面が閉じるとき（終了処理で閉じる場合を含む）、窓への反映を待っている変更を保存先に渡すようにした（`DisplaySettingsModel::Flush` の最小化の分岐）。表示方式・モニター・解像度・垂直同期・フレームレートの上限の 5 つが対象。`IsDirty()` が真になるので、`SettingsScreen::SaveSettings` の今ある 1 回の `Save()` が `settings.json` に書き出す。
+  - 最小化の間は窓を動かさない。画面が開いたまま復元されたら、残しておいた変更を `Tick` が窓に反映する。最小化していないときの動きと、反映を待つ変更が無いときの動きは変えていない。
+  - `Detach`・`Flush` の説明を新しい動きに合わせた。
+  - G19-GR118-FRAME-PACING の反復 5 に「既知の限界」「要起票」として書いた、変えてから 0.3 秒以内に最小化してそのまま終了すると変更が保存されない件は、これで解消した。
+- 証拠: `.harness/runs/20261226-073543/G19-GR118-FRAME-PACING-P1-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`DisplaySettingsModel.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、実際に `settings.json` に残るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: `--scene=ui-gallery --ui-screen=settings` でフレームレートの上限を変えてすぐ（0.3 秒以内に）最小化し、タスクバーから閉じて起動し直すと、変えた値が残っていること。最小化した後に閉じずに戻すと、変えた値が窓に反映されること。
+- Notes: 最小化したまま終了したときは、窓に反映できるかを確かめる前の値を保存する。選べる値は窓が返した候補なので、次の起動で `Engine` が窓に合わせて補正する。
+
+- U1 「はじめから」でも、ロードの後と同じ関数で前のプレイの撃破の保留と遭遇領域の記録を消す: 着地(直し 0 回)
+
+## G15-GR69-TEXT-CHECK-P1-P1 「はじめから」を選んだとき、前のプレイで撃破した遭遇領域の記録を消す 完了（2026-12-26、run 20261226-074346・反復 1）
+- Done:
+  - 撃破の保留を解く → `EncounterService::Evaluate`（経過 0 秒）→ `EncounterService::Reset` の手順を `GameApplicationHandler::ClearEncounterRuntime` にまとめ、`ResetProgressForNewGame` の先頭と `RestoreLoadedProgress` の両方から呼ぶようにした。「はじめから」でも、確定済みと確定待ちの撃破の記録（`ClearedIds`・`PendingClearedIds`）が、空の進行データを当てる前に消える。
+  - 「つづきから」とポーズからのロードは、今までと同じ時点で 1 回だけ消す。「はじめから」の後に `InGame` を作るときは、待っているロードのデータが無いので `RestoreLoadedProgress` はすぐ戻り、二重に消さない。
+  - Gameplay モジュールが無い構成では `ClearEncounterRuntime` は何もせず、ほかの進行の初期化は今までどおり進む。
+- 証拠: `.harness/runs/20261226-074346/G15-GR69-TEXT-CHECK-P1-P1-iter1-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`GameApplicationHandler.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、新しいプレイで進入の通知が出るところは未確認（コードの流れを追って確かめた）。
+- Next: 人が見るときの見どころ: 今の Game のシーンには遭遇領域を置くものが無いため、画面で見られる場所はまだ無い。遭遇領域のあるシーンができたら、領域の敵を倒してタイトルに戻り、「はじめから」で同じ領域に入ると敵が動き出すこと。
+
+- U1 地図の現在地に、使用中の追従カメラの対象を選ぶ: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P2 地図の現在地と発見の判定に、今使っている追従カメラの対象を使う 完了（2026-12-26、run 20261226-074730・反復 1）
+- Done:
+  - `FindMapPlayerPose`（`Game/UI/Map/MapWorldSources.cpp`）が、最初に見つけた `SpringArmComponent`（カメラを対象から一定の距離に保つ部品。以下「腕」）で探索を打ち切らず、全部を見てから 1 つ選ぶようにした。無効な腕、破棄予約された腕、有効でない Entity の腕、対象を解決できない腕は候補から外す。
+  - 使用中のカメラの腕を先に選ぶ。複数あれば `FollowCameraComponent`、カメラの描画順が小さいもの、走査の順で先のもの、の順に優先する。使用中が無ければ、候補のうち走査の順で最初のものを使う。
+  - `MapWorldSources.h` の説明を新しい選び方に合わせた。走査の関数と `MapEnemySource`（敵のマーカーの集め方と番号の付け方）は変えていない。
+- コードを追って確かめたこと:
+  - 使われていないカメラの腕が追従カメラより先にある場合: 先の腕は `firstPivot`（使用中が無いときの控え）に入るだけで、走査は続く。後から見つかった使用中の追従カメラの対象が `activePivot` に入り、こちらが選ばれる。
+  - `MapRuntime::Tick` は `FindMapPlayerPose` の結果 1 つを、現在地の印と向き（`SetPlayer`）、`DiscoveredGrid::Reveal`、`UpdateDiscovery` に渡している。このため、どれも追従カメラの対象の位置を使う。
+  - 草原で主人公の視点から自由飛行へ戻した場合: `SetHeroView` は主人公のカメラを `SetActiveCamera(false)` にするが、腕と持ち主の Entity は有効なまま残す。使用中の腕は無くなり、控えの主人公の腕が選ばれるので、主人公の位置が引き続き地図に出る。
+  - 候補が無いか、選んだ対象の位置が非有限なら、`out` に書く前に false を返す。
+- 証拠: `.harness/runs/20261226-074730/G15-GR71-TRAVEL-WIRE-P2-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、`MapWorldSources.cpp` のコンパイルと Game.exe のリンクまで）。試験は作らない・回さない決まり。Game は起動していないので、画面での動きは未確認。
+- Next: 人が見るときの見どころ: `--scene=grassland` で主人公の視点に入って地図を開き、自由飛行に戻してからもう一度開くと、どちらでも主人公の位置に印が出ること。
+- Notes: 今の Game のシーンは腕を 1 つずつしか置かないので、使われていない腕が先にある場合は画面では確かめられない。
+
+- U1 追従カメラに、目的地の向きへ一度に切る口を足す: 着地(直し 0 回)
+- U2 RestPointComponent から行き先の表を作る部品と、地図の画面の小さな口を足す: 着地(直し 0 回)
+- U3 移動の確認・寝床の選択・旅行中の入力止めの 3 つの画面と文言を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U1〜U3 を入れた。残りは U4・U5 → U6・U7 → U8 → U9 の順で、U4〜U9 のブリーフは `.harness/relay/G15-GR71-TRAVEL-WIRE-U<n>.brief.md` に書いてある。
+  - 作らないもの: `--fast-travel-smoke`、`Scripts/Test-FastTravel.ps1`、`FadeOverlayVulkanTest`、`FastTravelHostTest`(試験と確認用の台本を足さない決まりのため)。確かめは Game の Debug ビルド。
+  - 採った判断: `PointId` が空の休憩点は行き先にしない。地図はどこで開いても行き先を選べる。「眠る」は同じ寝床へ移動する形にして、暗転・時刻・保存を移動と同じ手順で行う。寝床の `InteractableComponent` の ActionId は `rest` とする。しがみつき中の禁止は、問い合わせの口だけを置く。
+  - 既知の限界: 今は `FollowCameraComponent` を置く GameMode が無いので、カメラを一度に切る処理が実際に動くシーンはまだ無い。
+- U4 プレイヤーを探す関数と、ファストトラベルの禁止の既定の条件を足す: 着地(直し 0 回)
+- U5 GameMode の入場と退場を知らせる包みを足す: 着地(直し 0 回)
+- U7 地図と寝床から行き先を選んで旅行を始める画面の流れを足す: 着地(直し 1 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U4・U5・U7 を入れた(プレイヤーを探す関数と禁止の条件、シーンの入場と退場の通知、地図と寝床から移動を始める画面の流れ)。次は U6(ホストの実装)→ U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
+  - 確かめ: 3 つとも単位の作業ツリーで Game の Debug ビルドが exit=0。U4・U7 は ImGui と文字描画を無効にした構成、U5 は有効の構成。全部を合わせた既定の構成のビルドは、最後に仕上げの確かめで通す。
+- U6 IFastTravelHost の実装（エンジンへの橋渡し）を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U6(暗転・ポーズ・スナップロード・テレポート・カメラのカット・時刻・保存を実物につなぐホスト)を入れた。次は U8(持ち主)→ U9(handler へのつなぎと Game のビルド)。
+  - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelHost.cpp` のコンパイルと `Game.exe` のリンクまで)。
+  - 既知の限界: 先読みのヒントには持ち主の区別が無い。ほかの処理が後から上書きしたヒントも、旅行の側の解除で消える。
+- U8 ファストトラベルの持ち主（FastTravelRuntime）を足す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): U8(ホスト・行き先の表・禁止の条件・画面の流れをまとめ、シーンの入退場・近づいたときの解放・寝床の操作・先読み・到達の記録を受け持つ `FastTravelRuntime`)を入れた。残りは U9(`GameApplicationHandler` へのつなぎと、仕上げの Game のビルド)だけ。
+  - 確かめ: 単位の作業ツリーで Game の Debug ビルドが exit=0(`FastTravelRuntime.cpp` のコンパイルと `Game.exe` のリンクまで)。
+  - 採った判断: 最小化・フォーカス外れ・メニューで止まっている間は、暗転の時間と時間切れを進めない。旅行の途中でシーンを離れたら旅行を打ち切り、ポーズ・暗転・読み込み・画面を外す。
+- U9 GameApplicationHandler にファストトラベルをつなぎ、verify を通す: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): U9 で `GameApplicationHandler` に `FastTravelRuntime` をつないだ(起動後の用意・毎フレームの更新・カメラを決める前の処理・終了前の片付け・到達の記録の保存と読み込み・シーンとカットシーンの入退場の通知)。これでファストトラベルの部品がすべてゲームから動く。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(既定の構成で 1094 段。`Game/World/FastTravel` の全ファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+  - 採った判断: 旅行中に来た終了の要求は覚えておき、旅行が終わってから終了の確認を出す。旅行の間にプレイを離れていたら、そのまま終了する。
+  - 既知の限界: 閉じる操作を先送りしてから既定の 10 秒以内にもう一度閉じると、エンジンの今までの決まりで確認なしに終了する(旅行中も同じ)。
+  - 既知の限界: `RestPointComponent` を置いたレベルが `Assets` にまだ無いので、今あるシーンでは行き先が 1 つも出ない。`FollowCameraComponent` を置く GameMode も無いので、カメラを一度に切る処理が動くシーンも無い。
+- Next: ランナーの評価者の反証(危険地帯: Object の寿命とアセットの読み込み)。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ: 地図のあるシーンのレベルに、`PointId` と `NameKey` を入れ `bFastTravel` を有効にした `RestPointComponent` を 2 つ以上置き、片方に ActionId が `rest` の `InteractableComponent` を付けて動かす。(1) 近づいた点だけが地図で選べるようになり、選ぶと確認の小窓が出る。(2) 「移動する」で暗転し、明けたときに目的地の地面に立ち、`ArrivalYaw` の向きを向き、前の場所の残像が残らない。(3) 寝床を操作すると「眠る / 移動する / やめる」が出て、`bAdvancesTime` の寝床で眠ると時刻が進む。(4) カットシーン中と戦闘中は移動できず、理由が画面に出る。(5) 今あるシーンとランチャーの見た目と動きは変わらない。
+  - G15-GR71-TRAVEL-CHECK の verify が使う `Scripts/Test-FastTravel.ps1` と `FadeOverlayVulkanTest` は、試験と確認用の台本を足さない決まりのため作っていない。
+- U10 物理のステップで反映される前にテレポートを「適用済み」としない: 着地(直し 0 回)
+- U11 有効なカメラが追う対象だけをプレイヤーとして選ぶ: 着地(直し 0 回)
+- U12 移動先から外した休憩点を行き先の表から外す: 着地(直し 0 回)
+- G15-GR71-TRAVEL-WIRE(作業中): 評価の差し戻し 5 件のうち、U10〜U12 で 3 件を直した。残りは U13(`FastTravelRuntime`)で、サブルーチンで再生するカットシーン中の移動の禁止と、解放した地点を地図に出す処理を足し、仕上げの Game のビルドを通す。ブリーフは `.harness/relay/G15-GR71-TRAVEL-WIRE-U13.brief.md` に書いてある。
+  - U10: 目的地から 1 cm 以内で移動や休息を始めたときは、物理のステップで反映されるまで到着とせず、カメラも切らない。
+  - U11: 有効なカメラが追う対象だけをプレイヤーとして選ぶ。無効なカメラが追う対象は、動かすことも交戦状態を調べることもない。
+  - U12: 休憩点の `bFastTravel` を偽に変えると行き先から外れる。到達の記録は残り、真に戻すと到達済みに戻る。
+  - 確かめ: 3 単位とも、それぞれの作業ツリーで Game の Debug ビルドが exit=0(`Game.exe` のリンクまで)。3 つを合わせたビルドは U13 で回す。
+  - 採った判断: 有効な追従カメラが無いとき(草原のシーンの自由カメラなど)は、「移動の対象がいない」理由で移動を禁止する。
+- 要起票: 地図の現在地(`Game/UI/Map/MapWorldSources.cpp` の `FindMapPlayerPose`)は、カメラが有効かを見ずに最初の `SpringArmComponent` の対象を使う。無効なカメラの腕を追従カメラより先に置くと、地図の現在地と発見の判定が別の対象の位置になる。
+- U13 サブルーチンのカットシーン中の禁止と、解放した地点の地図への反映をつなぎ、verify を通す: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): 評価の差し戻し 5 件をすべて直した(U10〜U13)。
+  - 目的地から 1 cm 以内で移動や休息を始めたときも、物理のステップで反映されるまで到着とせず、カメラも切らない。
+  - 有効なカメラが追う対象だけをプレイヤーとして選ぶ。
+  - カットシーンの再生中は、専用のモードで再生しても、元のモードのまま(`CutsceneSubRoutine`)再生しても移動と休息を禁止する。どちらの再生でもカットシーンの側が出す敵の停止の要求(`IGameplayModule::IsEnemyPaused`)を見て判断する。
+  - 到達した行き先は、寝床の発見の半径(20 m)の外にいても地図に出る。セーブから戻した到達の記録も地図に反映する。
+  - `bFastTravel` を偽にした点は行き先から、休めなくなった寝床は「眠る」の対象から外れる。到達の記録は残る。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(`Game/World/FastTravel` の変更したファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。試験は作らない・回さない決まりなので回していない。撮影・計測の確かめは回さない決まり。
+- Next: ランナーの評価。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ(前に書いた (1)〜(5) に足す分): (6) 寝床の上に立ち、`ArrivalYaw` と違う向きで「眠る」を選ぶと、明けたときに `ArrivalYaw` の向きを向く。(7) 元のモードのまま再生するカットシーンの間に地図で行き先を選ぶと、移動できない理由が出る。(8) `EnterRadius` を 30 m にした点に 25 m まで近づくと、その点が地図に出て選べる。
+  - 既知の限界: 敵の停止の要求を今出すのはカットシーンだけ。ほかの機能が同じ要求を使うようになると、その間も「カットシーン中」の理由で移動を禁止する。
+- G15-GR71-TRAVEL-WIRE 要起票: 無効なカメラに付いた `SpringArmComponent` をプレイヤーの追従カメラより先にワールドへ配置すると、`Game/UI/Map/MapWorldSources.cpp:74-86` の `FindMapPlayerPose` がカメラや腕の有効状態を確認せず最初の腕の支点を使うため、地図の現在地と発見半径の判定が別の対象の位置になる。
+- U14 到着を物理のステップの成功で確定し、選んだ有効なカメラだけにカットの印を付ける: 着地(直し 0 回)
+- U15 読み込みを解除した区画にある到達済みの地点を地図に残す: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): 統合ブランチを取り込み、2 回目の評価の差し戻し 4 件をすべて直した(U14・U15)。
+  - 取り込み: 地図の保存と地域の差し替え(`SetProgressWriteBack`・`AttachSceneMap`・`UpdateSceneMap`・`ApplyMapProgress`)を残した。`m_FastTravel.Attach` は `AttachSceneMap()` の後、`m_FastTravel.ReadReached` は `ApplyMapProgress()` の後に呼ぶ。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(1100 工程。変えたファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-065649/G15-GR71-TRAVEL-WIRE-verify-1.txt`。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+  - 以下はコードを追った結果で、Game は起動していない。
+  - 向きが反映されない到着(カプセルの中心が横に 0.1 m ずれた場合): 位置だけが移っても物理のステップの番号(`StepSerial`)が進まないので到着にならない。20 秒の時間切れで保留の移動と回転を取り消し、移動は失敗として終わる。時刻は進まず、保存もしない。位置は目的地に移っているので、カメラのカットとセンサーの印だけは付ける。
+  - 移動の計算が失敗した場合: 保留が消えるので、同じフレームの `OnLateUpdate` で要求し直す。次のステップが成功すれば到着、失敗が続けば同じ時間切れになる。
+  - 更新を止めた腕: 同じ描画順の追従カメラが 2 組あり、先頭の腕の更新が止まっていれば、2 組目が追う対象をプレイヤーに選ぶ。移動も交戦の判定も同じ対象を見る。
+  - カットの印: 同じ Entity に無効なカメラと有効なカメラが並んでいても、選んだ有効なカメラの `CutSerial` だけが、到着を確定したフレームで 1 進む。`MarkCameraCut()` を呼ぶのは Game ではホストの 1 か所だけ。
+  - 読み込みを解除した区画の地点: 到達済みの地点は登録した名前・座標・向きから印を補うので、地図に残り、行き先に選べる。区画が戻るとワールドの配置を使い、補う印は足さない(重複しない)。
+  - 進行データを読み込んだ直後: `ApplyMapProgress()` が印を保存値で置き換えた後に `ReadReached` が付け直すので、登録済みの到達済みの地点の印は残る。
+- Next: ランナーの評価。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ(前に書いた (1)〜(8) に足す分): (9) 別々に読み込む区画に寝床を 1 つずつ置き、両方に近づいた後で片方から離れて区画の読み込みが解除されても、地図にその寝床が残り、行き先に選べる。(10) 移動が明けた直後の画面に、移動前の景色の残像が出ない。
+  - 既知の限界: 物理のステップが失敗し続けるキャラクターで移動すると、最長 20 秒暗転してから移動の失敗として戻る。
+  - 既知の限界: 行き先になる `RestPointComponent` を置いたレベルと、`FollowCameraComponent` を置く GameMode がまだ無いので、見た目はそれらを置いてから確かめることになる。
+  - 既知の限界: 起動し直してセーブを読み込んだ後、まだ一度も読み込んでいない区画の到達済みの地点は、名前と座標が分からないので地図に出ない。判断役が別のタスクに回した。
+- U16 向きとカメラの姿勢がそろったときだけ到着を確定し、要求時に選んだカメラへカットの印を付ける: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): 統合ブランチを取り込み、3 回目の評価の差し戻し 4 件をすべて直した(U16)。
+  - 取り込み: `GameApplicationHandler.cpp` の include は両方残し、`m_FastTravel.ReadReached` は `ApplyMapProgress()` の後のまま。`FlowScreenLayout.cpp` は画面に収まらないときの縮小を残し、見出しと本文は渡された文を優先する。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(変えたファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-073020/G15-GR71-TRAVEL-WIRE-verify-1.txt`。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+  - 以下はコードを追った結果で、Game は起動していない。
+  - 向きが要求と違う場合: 向き 0 度で 90 度を要求し、最初の `BeforeSimulation` で -90 度が足されると、ステップは成功しても向きの差が 0.5 度を超えるので到着にならない。同じフレームの `OnLateUpdate` で移動と向きを要求し直し、次のステップで 90 度になれば到着する。毎ステップ足され続けると 20 秒の時間切れで保留を取り消し、失敗として終わる。
+  - 要求時のカメラ: 要求したときのカメラの持ち主・腕・カメラの ID を覚え、到着時に `CameraLateUpdateState::Resolve` で引き直す。描画順が変わって別の対象のカメラが先になっても、要求時のカメラに印が付く。要求時のカメラが無効になっていれば、同じ対象を追う別の有効なカメラに付ける。それも無ければ印を付けずに到着とする。
+  - 移動の失敗: 位置だけが移って時間切れになった場合は、センサーの印だけを付ける。`CutSerial` は進まない。
+  - カメラの姿勢: `CutToHeading` が false を返す間は到着とせず、次の `OnLateUpdate` でやり直す。`CharacterBodyComponent` が無い対象も同じ。求められないまま時間切れになれば失敗として終わる。
+  - カメラの始点が障害物と重なり続ける場合: 腕の長さ 0 で、対象の位置から目的地の向きを見る姿勢で切り、同じフレームで到着とカットを 1 回だけ確定する。重なりが解けると、通常の更新で腕が長さ 0 から徐々に伸びる。
+- Next: ランナーの評価。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころ(前に書いた (1)〜(10) に足す分): (11) 低い天井や壁のすぐそばに行き先を置いて移動すると、明けたときにカメラがプレイヤーの位置から目的地の向きを見ていて、離れるとカメラが徐々に後ろへ下がる。
+  - 採った判断: 到着時に要求時のカメラが使えないときは、ほかの対象を追うカメラの方が優先度が高くても、同じ対象を追うカメラを選ぶ(`FindFastTravelPlayer` に対象を絞る引数を足した)。
+  - 既知の限界: 物理のステップが失敗し続けるか、障害物との重なり以外の理由でカメラの姿勢を求められないと、最長 20 秒暗転してから移動の失敗として戻る。位置だけは目的地に移っていることがある。
+
+- U17 瞬間移動を適用したステップを物理の側で記録し、その成功だけで到着を確定する: 着地(直し 0 回)
+- Done: G15-GR71-TRAVEL-WIRE(完了): 統合ブランチを取り込み、4 回目の評価の差し戻し 2 件を直した(U17)。
+  - 物理: `CharacterBodyComponent` に、瞬間移動で位置を移したステップの世代(`GetTeleportMovedGeneration`)と、瞬間移動を適用して成功したステップの世代(`GetTeleportSucceededGeneration`)の記録を足した。キャラクターの動きの計算は変えていない。
+  - 到着の判定: 成功したステップの世代が今の要求と一致し、向きの差が 0.5 度以内のときだけ到着を確定する。位置の近さからの推測は消した。確定した到着は、後からプレイヤーを検索せずに true を返す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` exit=0(1101 工程。変えたファイルのコンパイルと `Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-074956/G15-GR71-TRAVEL-WIRE-verify-1.txt`。試験は作らない・回さない決まり。撮影・計測の確かめは回さない決まり。
+  - 以下はコードを追った結果で、Game は起動していない。
+  - (a) 5 mm 先・同じ向きの要求が `SetMovementMode(External)` で取り消された場合: 瞬間移動の要求が消えたままステップが成功するので、成功した世代は要求と一致しない。到着にもカットにもならず、同じフレームの `OnLateUpdate` で位置と向きを要求し直す。
+  - (b) カプセルの中心がずれて位置だけ移り、次のフレームで出発位置へ戻された場合: 位置を移した記録だけが残り、成功した世代は一致しない。残った回転が後のステップで適用されても到着にならず、要求し直す。
+  - (c) (b) の失敗と次のステップの成功が同じフレームで起きた場合: 2 ステップ目の先頭で「瞬間移動を適用したステップ」の印が消えるので、成功した世代は書かれない。到着にならず、要求し直す。
+  - (d) 到着の直後にプレイヤーが破棄予約され、`Shutdown()` か時間切れになった場合: `ResolveTeleport()` は確定済みの印を先に見て true を返し、結果は `Arrived` のまま。
+- Next: ランナーの評価。
+- Notes: G15-GR71-TRAVEL-WIRE の人が見るときの見どころは、前に書いた (1)〜(11) のまま。
+  - 既知の限界: 位置だけ移った後、物理のステップが一度も成功しないまま 20 秒たつと、移動の失敗として戻る。位置は目的地に移っていることがある。
+
+- G15-GR71-TRAVEL-WIRE 要起票: 使用していないカメラの腕を別の対象に向けて追従カメラより先に置くと、地図の現在地と発見判定に別の対象の位置が使われます（G15-GR71-TRAVEL-WIRE-P2 で起票済み）。
+- G15-GR71-TRAVEL-WIRE 要起票: 到達済みの地点を保存して別の区画で再開すると、その地点の区画を読み込むまで地図に印が出ず、行き先に選べません（G15-GR71-TRAVEL-WIRE-P3 で起票済み）。
+
+- U1 Windows の HDR の状態・パネルの輝度・OS の SDR の白を照会する: 着地(直し 0 回)
+- U2 表示の設定に HDR の 3 欄を足して保存し、使う方式と輝度を決める純関数を作る: 着地(直し 0 回)
+- U3 スワップチェーンに候補の照会と、寸法・VSync・HDR をまとめて替える口を足す: 着地(直し 0 回)
+- U4 HDR の BackBuffer の撮影を読み戻し、線形の EXR で保存する共通の関数を作る: 着地(直し 0 回)
+- U5 提示の資源の作り直しに失敗したときに未準備のままにし、古い提示の要求を解除する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 1（途中。11 単位のうち 5 単位を取り込んだ）
+  - 入った部品: OS の HDR とパネルの輝度・SDR の白の照会（`Platform::QueryDisplayHdrInfo`）、表示の設定の 3 欄と保存・方式と輝度を決める純関数（`DisplaySettingsPolicy.h`）、スワップチェーンの候補の照会と一括の反映（`ISwapChain::ApplyDisplaySettings`）、HDR の BackBuffer の撮影を線形の EXR で書く関数（`WriteCapturedFrameExr`）、提示の資源の作り直しに失敗したときの再試行。まだどこからも HDR を選ばないので、画は変わらない。
+  - 確かめ: 各単位で `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。5 単位を合わせたビルドは、次の単位のビルドで確かめる。
+- Next: U6〜U9（窓の通知・描画の側の反映・2 か所の撮影の保存）を同時に渡し、その後に U10（Engine と起動の引数）、U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
+  - 判断: HDR の撮影の EXR は線形の Rec.709、1.0 = 80 nit にそろえる（HDR10 は PQ を戻して Rec.709 へ変換する）。Rec.709 の外の色は負の値のまま残す。
+  - 判断: 設定で選べるペーパーホワイトは 80〜500 nit、ピークは 80〜10000 nit。範囲は根拠の無い仮の値で、`DisplaySettings.h` の定数で替えられる。
+  - 判断: 必要な変更先に、タスクの paths に無いファイル（RHI のスワップチェーン・`SettingsStore`・`Screen`・`PresentationPass`・窓・`Game/Debug` の撮影など）が含まれる。
+- U6 主窓の表示の環境が変わったことを窓の側で数える: 着地(直し 0 回)
+- U7 描画の側で HDR の方式・ペーパーホワイト・ピークを寸法や VSync と一緒に 1 回で反映する: 着地(直し 0 回)
+- U8 ApplicationProcessor の単発の撮影を、HDR なら EXR、SDR なら PNG で保存する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 2（途中。11 単位のうち 8 単位を取り込んだ）
+  - 入った部品: 画面構成の変更とモニターの移動を数える窓の口（`IWindow::ConsumeDisplayEnvironmentChanges`）、HDR の方式・ペーパーホワイト・ピークを寸法や垂直同期とまとめて次の `BeginFrame` で反映する口（`RenderWorld::SetHdrPresentation`）と提示面の候補の照会（`RenderWorld::QueryPresentationSurfaces`）、`--capture-png` の撮影を HDR なら EXR で保存する処理。輝度だけの変更ではスワップチェーンを作り直さない。まだどこからも HDR を選ばないので、既定の画は変わらない。
+  - 確かめ: 3 単位それぞれで `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。3 単位を合わせたビルドは、次の単位のビルドで確かめる。試験は作らない・回さない決まりなので回していない。
+- Next: U9（Game の側の撮影の保存。同時に回す上限で今回は渡せなかった）、その後に U10（Engine と起動の引数）、U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
+- U9 Game の撮影の保存を、HDR なら EXR、SDR なら PNG で保存する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 3（途中。11 単位のうち 9 単位を取り込んだ）
+  - 入った部品: Game の側の撮影（連番・名前付きの視点・カメラの台本・カメラ経路・撮影セッション・地図・AI の確認用の撮影）を、画面が HDR なら EXR、SDR なら今までどおり PNG で保存する処理（`Game::Debug::SaveCapturedFrameImage`）。撮影セッションの一覧と地図の一覧には、実際に書いたファイルの名前が載る。まだどこからも HDR を選ばないので、既定の画と撮影の保存は変わらない。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U6〜U8 を合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
+- Next: U10（Engine と起動の引数 `--hdr=`。U9 と同じファイルを触るので同時に渡せなかった）、その後に U11（設定の画面とタスクの verify）。指示書は `.harness/relay/` に用意済み。
+- U10 Engine と ApplicationProcessor で HDR の状態を照会・判断し、起動・設定・OS の切り替えで反映する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 4（途中。11 単位のうち 10 単位を取り込んだ）
+  - 入った部品: Engine が OS の HDR の状態と設定から使う方式・ペーパーホワイト・ピークを決め、前と違うときだけ描画の側へ渡す処理（`Engine::RefreshDisplayHdr`・`GetDisplayHdrStatus`）。照会し直すのは、起動・設定の反映・画面構成の変更とモニターの移動・最小化からの復元・窓が前面に戻ったとき。最小化の間は待たせ、復元の後に 1 回だけ行う。
+  - 起動の引数 `--hdr=off|auto|on` は設定より優先し、保存はしない。`--imgui` か `--animation-debug` の間は SDR に固定し、設定が Off 以外なら理由のログ（`DISPLAY_HDR`）を起動につき 1 回出す。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで。U9 までを合わせたビルドの確かめも兼ねる）。試験は作らない・回さない決まりなので回していない。
+- Next: U11（設定の画面の HDR とペーパーホワイトの行）、その後にタスクの verify。指示書は `.harness/relay/` に用意済み。
+  - 判断: ランチャーと一時停止のメニューのために ImGui を登録しただけでは SDR に固定しない。今の ImGui は画面へ出す前の中間画像（PresentationColor）に描くので、画面の形式が HDR に変わっても同じ変換を通る。
+- U11 設定の画面に HDR とペーパーホワイトの行を足す: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 5（完了。11 単位のすべてを取り込んだ）
+- Done: 設定の画面のグラフィックの段に「HDR」（オフ・自動・オン）と「HDR での白の明るさ」（自動、80〜500 nit を 20 nit 刻み）の行を足した。HDR の形式が無いときとデバッグ表示の間は 2 行とも無効にして理由を出し、保存済みの値は書き換えない。自動で Windows の HDR がオフのときは、行を有効のままにしてその旨を出す。`--hdr=` の上書きは設定の値にも保存先にも入らない。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（全 11 単位を合わせた状態で Game.exe のリンクまで）。出力は `.harness/relay/G19-GR125-HDR-DISPLAY.verify/verify-1.txt`。RelWithDebInfo と Release はビルドしていない。試験は作らない・回さない決まり、アプリの起動・撮影は回さない決まりなので、どちらも行っていない。
+  - 人が見るときの見どころ:
+    - 既定（HDR はオフ）: ランチャーと各シーンの見た目が変わらないこと。
+    - 設定の画面のグラフィックの段: HDR の無い環境で 2 行が無効になり、理由の文が行の中に 2 行で収まること。
+    - HDR のモニター: HDR を「自動」にして Windows の HDR を入れ切りする、または窓を別のモニターへ移すと、画面を開いたまま表示と理由が変わること。「オン」で白の明るさを変えると、メニューの文字の明るさが変わること。
+    - HDR で表示中の `--capture-png=<path>`: PNG ではなく EXR が保存されること。
+- Next: ランナーの評価者の反証（スワップチェーンの作り直し・提示の経路・Public API）。1.0 を超える明るさを出す LUT とピークの調整の画面は G19-GR125-HDR-LUT。
+- Notes: 実機で未確認の点は、DXGI と DisplayConfig から取れる値、HDR の形式がこのモニターで列挙されるか、HDR の形式での撮影の読み戻し。読み戻しの条件（TransferSrc）は、SDR と同じくサーフェスが対応していれば付け、対応していなければ撮影が失敗の結果を返すことをコードで確かめた。
+  - 既知の限界: 白の明るさを変えてから 0.3 秒以内に HDR をオフにすると、変えた明るさはその起動の間だけ有効で、保存されない。HDR を次にオンにして反映したときに保存される。
+- U12 設定の画面で変えた HDR の項目を、反映の時点の操作可否にかかわらず保存する: 着地(直し 0 回)
+- U13 窓の大きさの変更だけで表示先のモニターが替わったときも、表示の環境の変化として数える: 着地(直し 0 回)
+- U14 提示面の形式を選べなかった表示の変更を、スワップチェーンが保留して次のフレームで再試行する: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 6（途中。評価の差し戻し 4 件のうち 3 件を直した）
+  - 設定の画面で変えた HDR の方式と白の明るさは、反映の時点で行が無効になっていても保存する。反復 5 の Notes に書いた既知の限界（白の明るさを変えて 0.3 秒以内に HDR をオフにすると保存されない）は解消した。
+  - 窓の大きさの変更だけで表示先のモニターが替わったときも、HDR の判定をやり直す。
+  - 提示面の形式を選べなかった表示の変更（寸法・垂直同期・HDR・ピーク）は、スワップチェーンが保持し、選べるまで今の画像で描きながら次のフレームで選び直す。方式を名指しした HDR の要求で SDR しか選べなかったときも同じ。
+  - 確かめ: 3 単位それぞれの作業ツリーで `cmake --build build --config Debug --target Game -- /m:1` が exit=0。3 単位を合わせたビルドはまだ回していない。試験とアプリの起動は回さない決まりなので行っていない。
+- Next: U15（HDR がオフのときの白の明るさの自動値の表示と、候補の照会に失敗したときの照会し直し）。渡した後にタスクの verify。指示書は `.harness/relay/` に用意済み。
+  - 判断: 反映できなかった要求は上の層へ返さず、スワップチェーンが持ち続ける形にした。上の層の記録は「要求した値」のままで、送り直しは要らない。
+- U15 白の明るさの自動値を表示の状態とは別に求め、候補の照会に失敗したときは次のフレームで照会し直す: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 7（完了。評価の差し戻し 4 件をすべて直した）
+  - 設定の画面の「HDR での白の明るさ」が自動のとき、画面が SDR で表示中でも、HDR にしたときに使う値（Windows の SDR の白。取れなければ 80 nit）を出す。以前は描画用の既定値 203 nit が出ていた。手動の値から自動へ変えた直後も同じ値を出す。描画に渡す値は変えていない。
+  - 画面の形式の候補を照会できなかったときは「HDR の形式が無い」と決めつけず、次のフレームで照会し直す。HDR を使うかを決められない間は前の表示を保ち、オフなど SDR と決まる場合はすぐ SDR にする。最小化の間は復元まで待つ。
+  - 確かめ: 差し戻しの直し 4 単位を合わせた状態で `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。出力は `.harness/relay/G19-GR125-HDR-DISPLAY.verify/verify-1.txt`。RelWithDebInfo と Release はビルドしていない。試験は作らない・回さない決まり、アプリの起動・撮影は回さない決まりなので、どちらも行っていない。
+  - 人が見るときの見どころ（反復 5 の分に加えて）: 設定の画面のグラフィックの段で、HDR の形式がある環境で HDR をオフにしたまま、白の明るさの行の「自動」の数字が Windows の SDR の白の明るさに合うこと。白の明るさを変えてすぐ HDR をオフにし、起動し直しても変えた値が残ること。SDR と HDR のモニターにまたがる窓の右端を伸ばして表示先が替わると、表示が切り替わること。
+- Next: ランナーの評価。HDR の LUT とピークの調整の画面は G19-GR125-HDR-LUT。
+  - 判断: 候補の照会に失敗した後の照会し直しは毎フレーム行うが、成功するまでは Windows への照会とログを繰り返さない。
+  - 実機で未確認の点は反復 5 の Notes のまま。照会に失敗した後の復帰も、実機では起こしていない。
+- U16 作り直しは画像を捨てる前に必ず形式を選び、要求した HDR の形式を使えないときは Engine が判定し直す: 着地(直し 0 回)
+### G19-GR125-HDR-DISPLAY 反復 8（完了。評価の差し戻しの残り 2 件を直した）
+  - 統合ブランチを取り込んだ。設定の画面は、統合ブランチの色覚の補正・輪郭の行と、このタスクの HDR・白の明るさの行を両方残した。
+  - スワップチェーンの作り直しは、理由にかかわらず、今の画像を捨てる前に画面の形式を選ぶ。選べなければ今の画像を残し、次のフレームで選び直す。以前は、最小化からの復帰や、画像の取得・提示の失敗による作り直しで形式を選べないと、描画が止まった。
+  - 要求した HDR の形式を使えていないことをスワップチェーンが知らせ（`ISwapChain::IsRequestedSurfacePending`）、Engine が窓の通知を待たずに次のフレームで判定し直す。別の HDR の形式があればそれに、無ければ SDR に替わり、設定の画面に渡す状態と理由も同じ判定で変わる。
+  - コードで追った 3 つの流れ（実機では起こしていない）:
+    1. 最小化の間に HDR を変え、復帰時に形式の列挙が失敗する: 要求はスワップチェーンが保持する（`VulkanSwapChain::ApplyDisplaySettings`）。復帰した `BeginFrame` の作り直しは、画像を捨てる前に保留へ戻る（`RecreateSwapChain`）。以前の画像が残っているので描画は続き、列挙が成功したフレームで作り直して `OutOfDate` を返し、提示用の資源も作り直す。
+    2. Engine の照会の後に scRGB が消え、HDR10 と SDR が残る: スワップチェーンはいったん SDR を選び、使えていない印を立てる（`OnSurfaceSelected`）。Engine が次のフレームで HDR10 を選び、反映すると印が下りる。設定の画面へ渡す状態は「HDR を使用中」のまま。
+    3. 同じく、HDR の形式がすべて消える: Engine が SDR を選び、状態は「使用中でない」、理由は「HDR の形式が無い」（`NoHdrSurface`）になる。要求が SDR に変わるので印も下りる。
+  - 確かめ: 統合ブランチを取り込んだ状態で `cmake --build build --config Debug --target Game -- /m:1` が exit=0（Game.exe のリンクまで）。出力は `.harness/runs/20261226-070642/verify-G19-GR125-HDR-DISPLAY-1.txt`。RelWithDebInfo と Release はビルドしていない。試験は作らない・回さない決まり、アプリの起動・撮影は回さない決まりなので、どちらも行っていない。
+  - 人が見るときの見どころ（反復 5・7 の分に加えて）: HDR のモニターで、窓を最小化してから Windows の HDR を入れ切りし、窓を戻したときに、画面が止まらず、表示と設定の画面の理由が合うこと。
+- Next: ランナーの評価。HDR の LUT とピークの調整の画面は G19-GR125-HDR-LUT。
+  - 判断: 別の HDR の形式へ替えるのは Engine だけにし、スワップチェーンは使えていないことを知らせるだけにした。画像の取得に失敗して作り直しも保留になったフレームは、提示用の資源を作り直さずに飛ばす。
+  - 既知の限界: 使える形式が反映の直前に変わると、替わるまでの数フレームは SDR で表示される。HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、画面構成の変更・モニターの移動・最小化からの復帰・窓が前面に戻る・設定の変更のどれかが起きるまで SDR のままになる。
+  - サーフェスの情報の取得とスワップチェーンの作成そのものの失敗は、これまでどおり致命的なエラーとして扱う。
+- Notes:
+- Notes:
+- Notes:
+- U17 形式の列挙の失敗を Debug でも止まらずに扱い、作り直しの保留中も Engine に判定し直させる: 着地(直し 1 回)
+### G19-GR125-HDR-DISPLAY 反復 9（完了。評価の差し戻し 2 件を直した。2026-12-26、run 20261226-074307・反復 1）
+- Done:
+  - 統合ブランチを取り込んだ。設定の画面の行は、HDR・ペーパーホワイトと、統合ブランチで足された操作の案内の配色（`PromptTheme`）をどちらも残した。
+  - 提示面の形式の列挙に失敗しても、Debug で assert にならずに空の候補を返すようにした（`VulkanSwapChain.cpp:1033-1070`）。件数と配列を渡して `vk::Result` を直接見る。`eIncomplete` なら件数から取り直す。
+  - 形式を選べずに作り直しを保留したとき、Engine に判定し直しを求める印（`m_bSurfaceSelectionPending`）も立てるようにした（同 285-290 行）。scRGB を使っている間に HDR10 だけが使えるようになっても、次のフレームで HDR10 に替わる。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`VulkanSwapChain.cpp` のコンパイルと Game.exe のリンクを含む全体のビルド。エラーと警告は 0 件）。
+  - 作り直しのきっかけと列挙の結果の組み合わせをコードで追い、穴は見つからなかった。行番号だけのものは `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp`。
+  | きっかけ | 形式を選べないときに前の画像が残る理由 |
+  |---|---|
+  | 画像の取得の失敗（525） | 258 → 279。画像を捨てる 294 より前の 285-290 で戻る。このフレームは描かず、次の `BeginFrame` の 473-493 で選び直す |
+  | 提示の失敗（587） | 同じ。次の `BeginFrame` で選び直し、選べなければ残った画像の取得を試みる |
+  | 最小化からの復帰 | 保留の印は 247・267 で立つ。寸法が 0 の間は 475 で待ち、戻ったら 479 で選ぶ。選べなければ 285-290 で戻る |
+  | 寸法・VSync・HDR の変更 | 要求を 321-343 で保存し、360-371 で選べなければ画像に触れずに戻る。直接の `Resize`・`SetVSync`（255・318）は 279 に入る |
+  | 列挙の結果 | Engine の判定し直しと、印が下りるところ | 設定の画面に渡す状態 |
+  |---|---|---|
+  | 失敗してから回復する | 印（288・370）を `ApplicationProcessor.cpp:4311-4317` が毎フレーム見る。候補が 0 件の間は `Engine.cpp:202-205` で戻り、次のフレームも照会する。回復したら 479 か 490 で選び直し、380 か 916 → 409 で印が下りる | 失敗の間は前の画像のままなので、前の状態と理由を保つ |
+  | 別の HDR の形式だけがある | `Engine.cpp:217-225` が使える方式を選んで渡す。保留中でも 337-343 で方式を保存し、479 で作り直して 916 → 409 で印が下りる | HDR で表示中・理由なし（`Engine.cpp:245-247`） |
+  | SDR だけがある | その場で SDR を選んで作り直し、HDR の方式を指定していたので 409 で印を残す。Engine が HDR なしと判定して渡し、380 → 409 で印が下りる | SDR で表示中・理由は「HDR の形式が無い」 |
+- 証拠: `.harness/runs/20261226-074307/` の `G19-GR125-HDR-DISPLAY-verify-1.txt`（仕上げのビルド）と `G19-GR125-HDR-DISPLAY-U17-verify.txt`（単位のビルドと行末の比較）。
+- 人が見るときの見どころ: HDR のモニターで、設定の画面の HDR を切り替えたとき、Windows の HDR の有効・無効を切り替えたとき、最小化から戻したときに、止まらずに表示が替わること。
+- Next: ランナーの評価。HDR のモニターでの実際の切り替えは G19-GR125-HDR-CHECK に残る。
+- Notes:
+  - 起動時の最初の作成で形式を選べないとき、サーフェスの情報と提示方式の取得の失敗、スワップチェーンの作成そのものの失敗は、これまでどおり致命的なエラーとして扱う。
+  - 形式を選んだ直後に最小化されて寸法が 0 になると、画像を捨てた後に作成を保留する。復帰するまでは描かず、復帰後の `BeginFrame` で作り直す（前からの動作）。
+  - 既知の限界: HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、画面構成の変更・モニターの移動・最小化からの復帰・窓が前面に戻る・設定の変更のどれかが起きるまで SDR のままになる。
+  - 撮影・計測・アプリの起動・試験は回していない（回さない決まり）。
+- Done:
+- Done:
+
+
+- Done:
+- U18 使える形式が無い間は HDR の判定を次のフレームでやり直し、最小化のまま起動しても初期化を終える: 着地(直し 0 回)
+
+### G19-GR125-HDR-DISPLAY 反復 10（完了。評価の差し戻し 2 件を直した。2026-12-26、run 20261226-080404・反復 1）
+- Done:
+  - 統合ブランチを取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。`DisplaySettingsModel.cpp` は、最小化中の `Flush` が `UpdateStore` を呼ぶ変更と、HDR・ペーパーホワイトを保存する変更が両方残っている。
+  - 使える形式が 1 件も無い間は HDR の判定を次のフレームでやり直すようにした（`Engine.cpp:202-203`）。候補が 0 件の場合と、未対応の形式だけの場合の両方が当てはまる。
+  - 最小化のまま起動して画像の作成を保留しているときは、提示用の資源を作らずに初期化を終え、状態を `Pending` にするようにした（`RenderingCoordinator.cpp:3226-3231`、`3542-3544`）。画像があるときの作成の失敗は、今までどおり初期化の失敗になる。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`Engine.cpp`・`RenderingCoordinator.cpp`・`VulkanSwapChain.cpp` のコンパイルと Game.exe のリンクを含む全体のビルド）。
+  - 次の 2 つの流れをコードで追い、途切れる所は見つからなかった。ファイル名の無い行番号は、直前に書いたファイルのもの。
+  - (ア) scRGB を使用中に画像の取得が `OutOfDate` になり、未対応の形式だけが列挙された後で、HDR10 と SDR が使えるようになる場合:
+    1. `VulkanSwapChain.cpp:525` → 271 → 279。形式を選べないので、画像を捨てる前の 287-288 で、作り直しの保留と判定し直しの印を立てて戻る。
+    2. 次のフレームで `ApplicationProcessor.cpp:4311-4317` が印を見て `Engine.cpp:192` を呼ぶ。使える形式が無いので 202 で再試行を予約し、204 で戻る。窓の通知と重なって OS の状態を取り直すフレームでも、HDR を求めている間は 212 で戻る。どちらも、描画に渡した値と設定の画面に渡す状態・理由は変わらない。
+    3. HDR10 と SDR が列挙されると、202 の予約が解け、HDR10 に決まって 226 で描画に渡し、246-248 で状態と理由を更新する。
+    4. `RenderingCoordinator.cpp:8731` → 8741 → `VulkanSwapChain.cpp:338`。保留中なので方式だけを保存する。`BeginFrame` の 479 が HDR10 で作り直し、409 で印を下ろし、482 で `OutOfDate` を返す。提示用の資源は `RenderingCoordinator.cpp:7020` が作り直す。
+    5. Engine が決め直すより先に 479 が動いた場合は、いったん SDR で作り直す。scRGB の指定が満たされていないので 409 の印は立ったままで、次のフレームの Engine の判定で HDR10 に替わる。
+  - (イ) 最小化のまま起動し、復帰して最初の描画をする場合:
+    1. `VulkanSwapChain.cpp:168` の作成は、形式と提示方式を選んだ後、846 で寸法 0 と分かって false を返し、175 で保留にする。形式の選択・サーフェスの情報・提示方式の取得・作成そのものの失敗は、例外のまま変わらない。
+    2. `RenderingCoordinator.cpp:3227` で画像が 0 枚と分かり、提示用の資源を作らずに進み、3542 で `Pending` にして初期化を終える。
+    3. 起動時のウォームアップは画像が無いので描かれず、`ApplicationProcessor.cpp:2788` の警告を出して起動を続ける。
+    4. 最小化の間は `RenderingCoordinator.cpp:6977` を通り、`VulkanSwapChain.cpp:475` が寸法 0 を見て待つ。
+    5. 復帰後は 479 で画像を作って 482 で `OutOfDate` を返し、`RenderingCoordinator.cpp:7020` が提示用の資源を作って 9171 で `Ready` にする。その次のフレームから描く。
+- 証拠: `.harness/runs/20261226-080404/G19-GR125-HDR-DISPLAY-build.txt`。撮影・計測・アプリの起動・試験は回さない決まりなので、していない。
+- Next: 人が見るときの見どころ: (1) 最小化のまま Game を起動し、窓を戻すとランチャーが出ること。(2) HDR のモニターで設定の画面の HDR をオンにし、Windows の HDR を切り替えても表示が続き、設定の画面の状態が実際の表示と合うこと。
+- Notes:
+  - (ア)(イ) とも実機では確かめていない。
+  - HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、次の窓の通知か設定の変更まで SDR のままになる（完了条件で許した動作）。
+
+
+
+- U19 HDR の判定を保留して戻るときは、設定の画面に渡す白の明るさの自動値も書き換えない: 着地(直し 0 回)
+
+### G19-GR125-HDR-DISPLAY 反復 11（完了。評価の差し戻し 1 件を直した。2026-12-26、run 20261226-082952・反復 1）
+- Done:
+  - 統合ブランチを取り込んだ。衝突は `PROGRESS.md` だけで、両方の記録を残した。`Assets/Text/ja.strings.json` と `Game/GameApplicationHandler.cpp` には、ファストトラベルの変更と HDR の変更が両方残っている。
+  - 設定の画面に渡す白の明るさの自動値（`AutoPaperWhiteNits`）を、HDR の判定を保留して戻るときには書き換えないようにした。代入を `Engine::RefreshDisplayHdrInternal` の末尾（`Engine.cpp:249`）へ移した。値の求め方は変えていない。
+- コードを追って確かめたこと（ファイル名の無い行番号は `Engine.cpp`）:
+  - 途中で戻る 3 か所（196・206・214）より前に、`m_DisplayHdrStatus` への代入は無い。代入は 245〜250 だけにある。
+  - 白の明るさが自動の 160 nit で HDR を表示中に、使える形式が無く OS の白が 80 nit のモニターへ窓を移した場合:
+    1. `ApplicationProcessor.cpp:4223-4225` が窓の通知を受け、4311-4317 が判定を呼ぶ。
+    2. 使える形式が無いので 202 で再試行を予約する。209 で OS の白の 80 nit を取るが、HDR を求めているので 214 で戻る。描画に渡した値も、設定の画面に渡す状態も 160 nit のまま変わらない。`SettingsScreen.cpp:399-401` は「自動（160 nit）」を出し続ける。
+    3. 形式が無い間は、次のフレームからも `ApplicationProcessor.cpp:4311` が再試行し、206 で戻る。
+    4. 形式が使えるようになると 202 の予約が解け、209 で OS の白を取り直す。225 で描画に 80 nit を渡し、同じ呼び出しの 248-249 で設定の画面の値も 80 nit に替わる。
+  - HDR を求めていない場合（設定がオフ、自動で Windows の HDR がオフ、ImGui の表示中）は、窓の通知や設定の変更による判定なら、使える形式が無くても 211 で戻らずに末尾まで進み、249 で自動値を更新する。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が exit=0（`Engine.cpp` のコンパイルと Game.exe のリンクを含む全体のビルド）。試験・アプリの起動・撮影・計測は回さない決まりなので、していない。
+- 証拠: `.harness/runs/20261226-082952/G19-GR125-HDR-DISPLAY-build.txt`。
+- Next: 人が見るときの見どころ: HDR のモニターで設定の画面の HDR をオン、白の明るさを自動にし、窓を別のモニターへ移す。「自動」の nit が、実際の表示と一緒に切り替わること。
+- Notes:
+  - 上の流れは実機では確かめていない。
+  - HDR の形式がすべて消えて SDR に替わった後は、形式が戻っても、次の窓の通知か設定の変更まで SDR のままになる（前の判断で許した動作。今回も変えていない）。
+
+## G19-GR109-GPU-HISTORY 統合ブランチの取り込みで出た衝突を解く 完了（2026-12-26、run 20261226-092217・反復 2）
+- Done: 統合ブランチ `feature/scene-launcher`（HDR の表示の変更を含む）を取り込み、衝突した 2 か所を解いた。どちらも、同じ場所に両方が別々の行を足しただけの衝突だったので、両方の行を残した。実装は足していない。
+  - `ApplicationProcessor.cpp`（RenderWorld の初期化の直後）: このタスクの起動引数の読み取り（`--no-gpu-timing`・`--perf-trace`・`--hitch-dump-dir=`）と `ConfigureFrameDiagnostics` の呼び出しを残し、その後ろに統合ブランチ側の `GEngine->RefreshDisplayHdr()` を置いた。
+  - `RenderWorld.cpp`（`Initialize` の終わり）: このタスクのヒッチの検出の初期化（`m_HitchDetector.Configure`・`ResetFrameStats`）を残し、その後ろに統合ブランチ側の `m_bHdrPresentationPending = false` を置いた。
+  - `PROGRESS.md` の衝突は統合ブランチ側を採った。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも exit=0。出力を開き、`ApplicationProcessor.cpp`・`RenderWorld.cpp`・`RenderingCoordinator.cpp` のコンパイルと Game.exe のリンクまで進んだことを確かめた。試験・アプリの起動・撮影・計測は回さない決まりなので、していない。
+- 証拠: `.harness/runs/20261226-092217/verify-G19-GR109-GPU-HISTORY-1.txt`（Debug）、`.harness/runs/20261226-092217/verify-G19-GR109-GPU-HISTORY-2.txt`（Release）。
+- Next: 人が見るときの見どころ: 開発ビルドの Game を `--trace` 無しで起動し、統計の窓に GPU のパスごとの時間が出ること。`--hitch-dump-dir=<dir>` を付けて長いフレームを起こし、そのフォルダに JSON が書かれること。
+- Notes:
+  - 統合ブランチ側が `RenderWorld`・`RenderingCoordinator`・`ApplicationProcessor` に入れた変更は HDR の表示とスワップチェーンの設定で、GPU の計測・履歴・ヒッチの検出の行には触れていない（差分を読んで確かめた）。
+- U3 直近 300 フレームの履歴と分位を持つ FrameStatsHistory を新しく作る: 着地(直し 0 回)
+- U1 GPU の計測の購読の数と --no-gpu-timing を足し、GPU の計測の条件を「--trace か購読」に変え、上限に達したフレームを警告する: 着地(直し 1 回)
+- U4 ヒッチの判定と perf_budget.json の読み込みを持つ HitchDetector を新しく作る: 着地(直し 0 回)
+- U8 U5 の差分（ヒッチのログと Chrome trace の書き手）を当て直す: 着地(直し 0 回)
+- U6 U2 の差分を当て直し、RenderWorld に履歴を持たせ、Mailbox の消費を GameThread の 1 か所にし、GetFrameStatsSnapshot を公開する: 着地(直し 0 回)
+- U7 ヒッチの検出と購読と起動の引数をつなぎ、Tick の入口と終わりから履歴を更新する: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-115223 の反復 1）
+- Done: GPU のパスごとの時間を、`--trace` が無くても購読者がいれば取るようにした。購読は `RenderingCoordinator` の数（atomic）で数え、`--no-gpu-timing` で購読による計測を切れる（`--trace` の計測と CSV の GPU の行は今のまま。`VulkanCommandList.cpp` の `NORVES_ENABLE_STATS` の囲みは変えていない）。開発ビルドではヒッチの検出器が常に購読し、`--perf-trace` も購読する。
+- Done: RenderThread の 1 フレームの時間（`RenderFrame` の入口から出口まで。パケットの返却は含まない）と draw calls を、GPU の時間と同じ形の Mailbox で GameThread へ渡す。2 つの Mailbox を回収するのは `RenderWorld::CollectCompletedFrameTimings` だけで、既存の `RenderWorld::TryConsumeCompletedGPUTimings`（MegaBananas の表示が使う）は回収済みの結果の未読分を返す。
+- Done: `FrameStatsHistory`（`Library/Core/Public/Debug/FrameStatsHistory.h`）に直近 300 フレームの dt・GT・RT・GPU・パスごとの GPU・draw calls・VRAM の使用量と p50・p95・p99 を持ち、`RenderWorld::GetFrameStatsSnapshot()` で GameThread から読める。区間は `ApplicationProcessor::Tick` の入口から次の入口まで。分位は抑止の印（起動の直後・ロード中・書き出し・使い手の印）の付いたフレームを除く。
+- Done: `HitchDetector`（`Library/Core/Public/Debug/HitchDetector.h`）が、直近 60 フレームの中央値を基準に frame > max(2 × 中央値, 予算 × 1.5, 20 ms) を検出する。値は `Config/perf_budget.json` で変えられ、無ければ既定。RT と GPU が届いてから（最大 30 フレーム待つ）、フレーム番号・GT・RT・GPU・上位 5 区間と支配的な区間・最も長い GPU のパス・原因のラベルを警告のログに 1 回出し、`--hitch-dump-dir=<dir>` があれば直近 3 フレームの Chrome trace を専用のスレッドで `<dir>/hitch_frame<番号>.json` に書く。起動の直後の 120 フレームと、シーンの組み立て中（`IsSceneReady()` が偽）・書き出しを切り出したフレーム・`RenderWorld::AddFrameStatsFlags` で印を付けたフレームは数えない。
+- Done: 1 フレームの GPU の区間が上限（128）に達したコマンドリストがあるフレームで、警告を 1 回出す。
+- 確かめ: `units.mjs verify` の記録は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`（HEAD ad57e65e9、clean）。`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（1020 段目で `Game/Debug/Game.exe` をリンク。出力に error と警告は 0 件）。ctest の行は試験を作らない・回さない決まりで回していない。done-when (6) の試験（`HitchDetectorTest` とケースの追加）は作っていない。Release のビルドは回していない（足した処理はすべて `NORVES_ENABLE_STATS` の中）。アプリは起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: Game を起動すると、ログに「ヒッチの閾値は最大値（…）」の 1 行が出る。`--trace` 無しでも MegaBananas の情報表示に MegaGeometry の GPU 時間が出る。`--hitch-dump-dir=<dir>` を付けてシーンを切り替えると、組み立て中のフレームはヒッチとして出ず、その後の単発の長いフレームだけが「ヒッチを検出しました」の警告と `hitch_frame<番号>.json` になる。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: ヒッチの閾値の値（2 倍・1.5 倍・20 ms・60 フレーム・120 フレーム）はロードマップの案で、実測の根拠は無い。ロードマップの P3（Release でも GPU を測る）は絶対規則 8 と食い違うので作っていない。Tick の途中で戻ったフレームは GT の時間を持たない。
+- Notes: 要起票: done-when (5) の「GPU の区間の上限（128）を超えて捨てた数」は RHI（`ICommandList.h`・`VulkanCommandList.*`）が数を返さないので数えていない。今は上限に達したフレームを警告するだけで、正確な数には RHI に数を返す口が要る。
+- U9 Tick の入口で読み込み中なら、その記録にロード中の除外の印を付ける: 着地(直し 0 回)
+- U10 判定から報告の時間だけを引き、件数の分位を足し、保留のヒッチの切り出しをそろえ、既存の GPU 時間の API を履歴から読む: 着地(直し 0 回)
+- Notes: G19-GR109-GPU-HISTORY の反復 2 で、評価の指摘のうち 5 点（終了時と保留が 8 件のときのヒッチの切り出し・ロードが終わったフレームの除外・報告の時間だけを判定から引く・draw calls と VRAM の分位・既存の GPU 時間の API が履歴から読む）を直した。残る (5) の「上限を超えて捨てた区間の数」は RHI を変えてよい範囲に足すかの判断待ち（`blocked/G19-GR109-GPU-HISTORY.md`）。
+- U12 U11 の差分（上限で断った GPU の計測区間を数えて返し、捨てたフレームでだけ警告する）を当て直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-165214 の反復 1）
+- Done: 1 フレームの GPU の計測区間の上限（128）のために断った区間を、Vulkan の記録でフレームごとに、ほかの不正な操作と分けて数える（`NORVES_ENABLE_STATS` の中だけ）。数はフレーム番号と組にして、`ICommandList::ConsumeCompletedGPUTimestampResults` の 2 引数の版（既定は数を返さない）から完了した結果と一緒に返す。`RenderingCoordinator` はリストをまたいで同じフレームの数を足し、1 件以上捨てたフレームでだけ、フレーム番号と捨てた数を入れた警告を 1 回出す。ちょうど 128 件で何も捨てていないフレームでは警告しない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。
+- 人が見るときの見どころ: 1 フレームの GPU の計測区間が 128 を超えるシーンでだけ、ログに「フレーム N で GPU 計測の区間数の上限（128）を超えた M 件の区間を記録しませんでした」が出る。撮影・計測の確かめは回さない決まり。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の記録の「要起票: done-when (5) …」は、判断役の判断で RHI の 4 ファイルを範囲に足し、このタスクの中で済ませた。
+- U15 U13 と U14 の差分（確定したフレームだけの 300 件・終了時の書き出し・断った区間の数の返し方）を当て直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-17、run 20261217-215213 の反復 1）
+- Done: 評価の指摘 4 件を直した。(a) `FrameStatsHistory` は進行中のフレームの記録を 300 件の外に 1 件だけ持ち、`GetFrameStatsSnapshot()` の記録と分位は、次の `Tick` の入口で時間が確定したフレームだけで作る。進行中の記録が確定した最古のフレームを押し出さない。(b) `HitchDumpWriter::Enqueue` に、書き出しの待ち行列に空きができるまで待つ指定を足し、`RenderWorld::Shutdown` の吐き出しだけで使う。保留のヒッチ（最大 8 件）を全部渡してから書き出しのスレッドを止め、スレッドは止まる前に待ち行列を空にする。実行中に待ち行列が上限（4 件）に達したときは、今までどおり捨てて警告する。(c) 上限（128）のために断った GPU の計測区間の数は、`ICommandList::GetLastDroppedGPUTimestampScopeCount()`（既定は 0。Vulkan は `NORVES_ENABLE_STATS` の中だけ）が、記録を終えた時点の値を返す。`RenderingCoordinator` は RenderThread で、提出に成功した後（提出番号が 0 でないとき）に、そのフレームで提出した全リストの数を足し、1 件以上ならフレーム番号と数を入れた警告を 1 回出す。(d) 完了した結果と一緒に数を返す 2 引数の `ConsumeCompletedGPUTimestampResults`・数の配列・`GPUTimestampDroppedScopeCount`・遅れて届いた数を扱う分岐は消した。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`）。評価者の再現手順 4 件は、直した後のコードを読んでたどった（16 ms が 297 回と 24 ms が 3 回なら確定した 300 件の p99 は 16 ms。保留 8 件のまま終了しても 8 件とも待ち行列に入る。最後のフレームと、リストごとに回収の時期がずれる場合も、数は提出の直後に足すので合う）。試験は作らず、アプリも起動していない（撮影・計測の確かめは回さない決まり）。
+- 人が見るときの見どころ: `--hitch-dump-dir=<dir>` を付けて長いフレームを続けて起こし、すぐ終了すると、保留していたヒッチの `hitch_frame<N>.json` が全件残る。1 フレームの GPU の計測区間が 128 を超えるシーンでは、そのフレームごとに警告が 1 回出る（終了の直前のフレームでも出る）。
+- Next: G19-GR109-BUDGET-VIEW（予算の検査・統計の窓・`--perf-report` が履歴を読む）。
+- Notes: 前の回に作った差分（U13・U14）は、実行枠が入れ替わって取り込めなかったので、全文を読んで確かめたうえで同じ中身を U15 として当て直した。G19-GR109-GPU-HISTORY-P1 は (c)(d) と同じ範囲で、その (2)「完了の時点で返す」と (3)「遅れて届いた数」は今の作りと合わない（済んだものとして閉じるか、仕分け役が見直す）。終了時に書き出しのスレッドがファイルの書き込みで止まっていると、`Shutdown` も空きを待って止まる（待ちに時間切れは無い）。
+- U16 同じフレームの GPU の計測結果を、提出した全リストの分がそろってから 1 回だけ合わせて、フレームの番号の順に出す: 着地(直し 0 回)
+- U17 履歴に入った GPU の区間を、届いた順に関わらず 1 回ずつ返し、後から届いた分で値を上書きしない: 着地(直し 0 回)
+- Done: G19-GR109-GPU-HISTORY の 3 回目の評価の指摘 2 件を直した。(1) `RenderingCoordinator` は提出の成功時に、そのフレームで GPU の区間を記録したリストを覚え、全リストの結果がそろったフレームだけを番号の順に 1 回合わせて、統計・`--trace`・GameThread への受け渡しへ出す。8 フレーム待ってもそろわないフレームは出さずに、捨てたフレームとして数える。リストの作り直し・初期化・終了で保留を捨てる。(2) `RenderWorld::TryConsumeCompletedGPUTimings()` は、記録ごとの未読の印で GPU の区間を 1 回ずつ返す。GPU の値を受け取った記録には、後の回で届いた同じフレームの値を入れない。確かめ: Debug と Release の Game のビルドが exit=0（`.harness/runs/20261217-222702/verify-1.txt`・`verify-2.txt`）。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 待つフレーム数の 8 は、フレームスロットの数より大きい値として選んだ（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`。実測の根拠は無い）。計測を始めていないフレームの結果（古い入口 `BeginGPUTimestamp` だけで測った分）は出さなくなった。`Library/Core` にこれを使う所は無い。アプリの起動・撮影・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かし、CSV の GPU の行が 1 フレームに 1 組ずつ、番号の順に出ること。
+- U18 計測を始めたフレームの全リストを保留に登録し、記録できなかったリストがあるフレームと期限を過ぎたフレームを公開せずに数える: 着地(直し 0 回)
+- U19 取り出し口が返す未読の GPU の区間を、300 フレームの履歴とは別に持つ: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-035709 の反復 1）
+- Done: 4 回目の評価の指摘 4 件を直した。(1) GPU の計測を始めたフレームでは、`RenderingCoordinator` が提出した全リストを保留に登録する。区間を 1 件も記録しなかったリストが 1 本でもあれば、そのフレームは公開せず、捨てたフレームとして 1 回数える。計測を始めていないフレーム（スワップチェーンの枠の番号が範囲外で、空のまま提出する経路を含む）は登録も数えもしない。(2) 結果を取り込む前に、8 フレームを過ぎてもそろっていないフレームを保留から外して数える。外したフレームの結果が後から届いても、受け取る先が無いので公開しない。(3) `RenderWorld` は回収した GPU の区間を、300 フレームの履歴とは別の未読の列（上限 4096 区間）に積み、`TryConsumeCompletedGPUTimings()` はそこから 1 回ずつ返す。上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレームの数に 1 を足す。履歴の記録の側で未読かどうかを持つのはやめた。(4) 未読の列には、履歴に対応する記録が無い区間も積む。そのため `BeginFrameStats` を呼ばずに `BeginFrame → Render → EndFrame` を繰り返す使い方でも、回収した区間が返る。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-035709/`）。ビルドしたコミットは 0fb1b56e2 で、未コミットの変更は無かった。評価者の再現手順 4 件は直した後のコードを読んでたどった。2 本を提出してリスト 1 が区間を記録できなければ、そのフレームは捨てたフレームとして 1 回数えられ、リスト 0 の結果が届いても公開されない。N の一部が届かないまま N+9 で回収すると、取り込みの前に N が外れて数えられ、残りが届いても公開されない。1 フレームだけ計測して 301 フレーム進めてから初めて取得しても、その区間が返る。`BeginFrameStats` を呼ばない使い方でも区間が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 開発ビルドで `--trace` を付けて任意のシーンを動かすと、CSV の GPU の行は 1 フレームに 1 組だけ出る。GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）は、長く閉じた後に開いても、直近の最大 4096 区間と、その間に捨てたフレームの数を受け取る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めた値と規則は 3 つで、どれも実測の根拠は無い（人が後で直してよい）。リストが 1 本でも計測を始められなかったフレームは、フレームごと捨てる。そろうのを待つのは 8 フレーム（`RenderGPUTimingTypes.h` の `MaximumWaitFrames`）。未読の区間の上限は 4096（`MaximumPublishedGPUTimingSamples`。RenderThread から GameThread へ渡す側の上限と同じ値）。
+- Notes: 既知の限界。未読の列は届いた順の先頭のフレームを最も古いフレームとして外す（RenderThread がフレームの番号の順に出すので、番号の最も小さいフレームと同じになる）。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の列が 4096 区間で頭打ちになり、捨てたフレームの数だけが増える。
+- Notes: 前の実行（20261217-232849）は、U18・U19 を取り込んだ後、記録を書く前に利用枠の上限で止まった。この回は実装を足さず、ビルドを回し直して記録した。統合ブランチは分岐の後にこのタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。統合のときに衝突を解く作業が要るかもしれない。
+- U20 0 番のリストが計測を始めなかったフレームでは、追加のリストにも計測を始めさせない: 着地(直し 0 回)
+- U21 Mailbox が上限で外したフレームを RenderWorld へ伝え、それ以前の未読の区間を先に外して数える: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY（2026-12-18、run 20261218-043901 の反復 1）
+- Done: 5 回目の評価の指摘 2 件を直した。(1) 並列の記録に渡す追加のリストは、0 番のリスト（`m_CommandList`）が GPU の計測を始めたフレームでだけ計測を始める。0 番が計測用のクエリプールを作れなかったフレームと、0 番が計測の開始を断られたフレームでは、追加のリストも計測を始めない。そのために `ICommandList` に、計測を始めてまだ終えていないかを返す `IsGPUTimestampFrameActive()` を足した（既定は偽。Vulkan の実装が真を返しうるのは統計が有効なビルドだけ）。保留への登録の条件と捨てたフレームの数え方は変えていない。(2) `GPUTimingMailbox` は上限（4096 区間）のために外したフレームの数と、そのうち最も新しいフレームの番号を、期限切れなどの破棄と分けて持ち、取り出しのときに返す。`RenderWorld` は新しい区間を未読に足す前に、その番号以前の未読の区間をフレーム単位で外し、外したフレームを捨てたフレームの数に足す。`RenderWorld::TryConsumeCompletedGPUTimings()` の引数と型は変えていない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で `Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261218-043901/`）。ビルドしたコミットは 259149dc8 で、未コミットの変更は無かった。評価者の例 2 件は直した後のコードを読んでたどった。0 番だけがクエリプールを作れない状態で購読して並列に記録しても、追加のリストは計測を始めない。追加のリストだけが計測して保留に登録されないフレームはできない。フレーム 0 の 8 区間が未読のまま、フレーム 1〜205 の結果が各 20 区間届いてから初めて取得すると、4080 区間と、捨てたフレーム 2 件が返る。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 見た目は変わらない。開発ビルドで GPU のパスごとの時間を読む画面（今は `Game/GameModes/MegaBananas/MegaBananasRoutine.cpp` の表示だけ）を長く閉じてから開くと、受け取る区間は直近の最大 4096 区間で、それより古いフレームの区間は残らない。捨てたフレームの数には外した古いフレームも入る。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めたこと。0 番が `SupportsGPUTimestamps()` でも計測の開始を断られたフレーム（同じフレームの枠の前の結果をまだ読み出せていないときなど）は「0 番が計測を始めなかったフレーム」として扱い、追加のリストに計測を始めさせない。このフレームは今までと同じく全リストを登録し、捨てたフレームとして 1 回数える。
+- Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている（RenderThread がその順に出す）。引数が 2 つの `RenderingCoordinator::TryConsumeCompletedGPUTimings` は残してあり、Release（統計を切った側）が使う。
+## G19-GR109-GPU-HISTORY（2026-12-26、run 20261226-075559 の反復 1）
+- Done: 実装は足していない。前の実行（run 20261218-043901）は完了を返したが、評価が利用枠の上限で始まらず、`status` が doing に戻されていた。この回は verify を回し直して結果を記録した。直した中身は上の 2026-12-18 の記録（5 回目の評価の指摘 2 件）のとおり。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-075559/verify-1.txt`・`verify-2.txt`。元は `.harness/relay/G19-GR109-GPU-HISTORY.verify/`）。どちらも 1021 段を最初から回し、出力に `FAILED` と `error` の行は無い。ビルドしたコミットは 6a0081e21 で、未コミットの変更は無かった。前の記録のコミット edb2b409b からの差分は `TASKS.md` の `status:` の 1 行だけで、コードは変わっていない。
+- 確かめ（完了条件の読み直し）: (1) 追加のリストが計測を始める条件は「0 番が計測を始め、その計測がまだ開いている」こと（`RenderingCoordinator.cpp` の 6970 行）。0 番の計測の開始は 6892 行、終了は 7415 行なので、条件を読む時点で 0 番の計測は開いている。0 番がクエリプールを作れないフレームでは条件が偽になり、追加のリストは計測を始めない。(2) 完了条件の例をたどった。Mailbox はフレーム 1 を外し、4080 区間と「外した数 1・最も新しい番号 1」を返す。`RenderWorld` は未読のフレーム 0 を先に外してから 4080 区間を足す（`RenderWorld.cpp` の 1008〜1012 行）。返るのは 4080 区間と、捨てたフレーム 2 件（未読から外した 1 件と Mailbox が外した 1 件）。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 2026-12-18 の記録と同じで、見た目は変わらない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 統合ブランチ（`feature/scene-launcher`）は分岐の後に、このタスクの範囲のファイルを 8 つ変えている（`RenderingCoordinator.cpp`・`RenderingCoordinator.h`・`RenderWorld.cpp`・`RenderWorld.h`・`VulkanCommandList.cpp`・`VulkanCommandList.h`・`ApplicationProcessor.cpp`・`Library/Core/CMakeLists.txt`）。この回は統合ブランチを取り込んでいない。統合のときに衝突を解く作業が要るかもしれない。
+## G19-GR109-GPU-HISTORY（2026-12-26、run 20261226-092217 の反復 1）
+- Done: 実装は足していない。前の実行（run 20261226-075559）は評価に合格した後、統合ブランチ（`feature/scene-launcher` の c0240a546）を取り込んで衝突を解き、取り込みのコミット（0d10b60c5）を積んだ。その後 verify を通したが、記録を書く前に利用枠の上限で止まった。この回は取り込みの結果を読み直し、verify を回し直して記録した。
+- Done（取り込みで解いた衝突）: 衝突したのは `RenderWorld.cpp` の 1 か所と `RenderingCoordinator.cpp` の 3 か所で、どれも両方の変更を残してある。統合ブランチは起動時に画面へ出さずに描くウォームアップのフレーム（`RunWarmupFrames`）を足していた。それに合わせて、このタスクの側の条件を 3 つ変えてある。(a) ウォームアップのフレームでは GPU の時間を取らない。このフレームの番号は後の通常のフレームと重なるためで、統合ブランチが `--trace` の計測を止めたのと同じ扱い。(b) ウォームアップのフレームを「計測を止めたフレーム」として扱わない。扱うと、番号が重なる通常のフレームの結果が現在の GPU 時間に使われなくなる。(c) ウォームアップのフレームの RenderThread の時間と draw calls は GameThread へ渡さない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261226-092217/units-verify-1.txt`・`units-verify-2.txt`）。この実行枠にビルドのフォルダが無かったので、構成から 1103 段を回した。出力に `FAILED` と `error` の行は無い。ビルドしたコミットは 0d10b60c5 で、未コミットの変更は無かった。
+- 確かめ（取り込みの読み直し）: このタスクの範囲の 15 ファイルについて、取り込み前のタスクの差分（0d68c96c7 から f5d0f0fb7 まで）と、取り込み後に統合ブランチと比べた差分（c0240a546 から 0d10b60c5 まで）を、足した行と消した行の集合で比べた。14 ファイルは同じだった。違うのは `RenderingCoordinator.cpp` だけで、上の (a)(b)(c) の条件 3 行と説明のコメント 1 行。ウォームアップは起動時に 1 回だけ、通常のフレームより前に呼ばれる（`ApplicationProcessor.cpp` の 2756 行）ので、そのとき保留中の計測結果は無い。
+- 確かめ（完了条件の読み直し）: (1) 追加のリストが計測を始める条件は「0 番が計測を始め、その計測がまだ開いている」ことのまま（`RenderingCoordinator.cpp` の 7419 行。0 番の開始は 7341 行、終了は 7893 行）。0 番が計測を始めたフレームでは、提出した全リストを保留に登録する（7944 行から呼ぶ `RegisterSubmittedGPUTimestamps`）。(2) `RenderWorld` は新しい区間を未読に足す前に、Mailbox が上限で外した番号以前の未読の区間を外して数える（`RenderWorld.cpp` の 1044〜1053 行）。完了条件の例で返るのは、4080 区間と、捨てたフレーム 2 件のまま。(3) は上のビルド。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 人が見るときの見どころ: 見た目は変わらない。開発ビルドで Game を起動すると、ログに「ヒッチの閾値は最大値（…）」の 1 行が出る。`--trace` を付けなくても、MegaBananas の情報表示に MegaGeometry の GPU 時間が出る。`--trace` を付けると、CSV の GPU の行は 1 フレームに 1 組だけ、番号の順に出る。`--hitch-dump-dir=<dir>` を付けてシーンを切り替えると、組み立て中のフレームはヒッチとして出ない。その後の単発の長いフレームだけが警告と `hitch_frame<番号>.json` になる。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 決めた値と規則。どれも実測の根拠は無く、人が後で直してよい。ヒッチの閾値は 2 倍・1.5 倍・20 ms・60 フレーム・120 フレーム。リストが 1 本でも区間を記録できなかったフレームは、フレームごと捨てて 1 回数える。全リストの結果がそろうのを待つのは 8 フレーム。未読の区間の上限は 4096。0 番が計測の開始を断られたフレームでは、追加のリストにも計測を始めさせない。ロードマップの P3（Release でも GPU を測る）は絶対規則 8 と食い違うので作っていない。
+- Notes: 既知の限界。未読の区間を外す処理は、同じフレームの区間が続けて届き、フレームの番号の順に並ぶことを前提にしている。`TryConsumeCompletedGPUTimings()` を誰も呼ばない間は、未読の区間が 4096 で頭打ちになり、捨てたフレームの数だけが増える。終了時に書き出しのスレッドがファイルの書き込みで止まっていると、`Shutdown` も空きを待って止まる。G19-GR109-GPU-HISTORY-P1 の完了条件 (2)(3) は、今の作り（上限で断った区間の数を提出の直後に足す）と合わない。
+- Notes: 前の実行が `PROGRESS.md` の衝突を統合ブランチの側で解いたので、このタスクの 2026-12-17 から 12-26 までの記録はこのファイルから消えている。全文は `git show f5d0f0fb7:PROGRESS.md` の 17547 行から読める。
+- Notes: 統合ブランチはこの取り込みの後に 53 コミット進み、このタスクの範囲のファイルを 6 つ変えた。今の統合ブランチと合わせると、`ApplicationProcessor.cpp` と `RenderWorld.cpp` が 1 か所ずつ衝突する（`git merge-tree` で確認）。この回は取り込みの指示が無いので取り込んでいない。
+
+- G19-GR109-GPU-HISTORY 要起票: `FrameStatsHistory.h:142` は上限超過による破棄数と説明していますが、計測結果が 8 フレーム以内にそろわず期限切れになると、上限超過がなくても `RenderWorld.cpp:1075` 経由で `DroppedGPUTimingFrameCount` が増えます。
+- G19-GR109-GPU-HISTORY 要起票: 開発ビルドの Game をシーンの準備が終わって 120 フレーム以上動かしてから窓を最小化すると、ヒッチの警告が約 30 フレーム続けて出る(`--hitch-dump-dir` 指定時は JSON も書き出す)。最小化中の最長 100 ms の待ち(`ApplicationProcessor.cpp:3767-3773`)が `FrameMs` に入り、除外の印も付かないため。60 fps を超えて動いているときにフォーカスを外した場合も、背面の上限 30 fps の待ちで同じことが起きる。
+
+- U1 キャッシュから 1 件を外して GPU のテクスチャを手放す公開 API を足す: 着地(直し 0 回)
+- U2 地図のタイルを外すときに API を呼んで GPU のテクスチャを手放す: 着地(直し 0 回)
+
+## G15-GR70-MAP-CHECK-P1 上限を超えて外した地図のタイルの GPU のテクスチャを手放す 完了（2026-12-26、run 20261226-070957・反復 1）
+
+- Done:
+  - `TextureResources::ReleaseCachedTexture(path, colorEncoding)` を足した。`LoadTexture`・`LoadTextureAsync` で読んだテクスチャを、エンジンのキャッシュから 1 件外して手放す。キャッシュの鍵は `LoadTextureAsync` と同じ関数で作る（sRGB は別の鍵）。GPU のメモリは `ReleaseTexture` と同じ経路で、提出が完了してから返す。外した後の `LoadTextureAsync` は新しく読み込み直す。
+  - 同じパスの読み込みが途中なら、届いた結果を GPU にもキャッシュにも残さず、待っていたコールバックには無効なハンドルを渡す。その間に出した新しい要求は、外した読み込みに相乗りせず別の要求になる。
+  - 参照数は数えない。同じテクスチャのただ 1 人の利用者だけが呼べる、という約束を宣言のコメントに書いた。
+  - `MapTileCache` は、上限を超えて外した読み込み済みのタイルをこの API で手放す。`Reset` とデストラクタも、持っている読み込み済みのタイルを手放す。パスは要求したときのものを記録して使うので、目録が先に消えていても別のタイルを手放さない。登録が消えたタイル（記録した消去番号が今と違うもの）には呼ばない。
+- 証拠: `.harness/runs/20261226-070957/G15-GR70-MAP-CHECK-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、エラー 0 件。変えたファイルのコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は既定どおり有効）。81ebcdb8e からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動していない。
+- Next: G15-GR70-MAP-PYRAMID-P1（要求中に外したタイルと、上限 0 のときのタイル）。人が見るときの見どころ: 長辺が 2048 px を超える地図を開き、拡大・縮小と移動を続けたとき、画面の端や段の切り替わりでタイルが白く光らないこと、前に見た場所へ戻るとタイルがもう一度表示されること。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: `TrimTo` は、外したタイルをその場では手放さず、描画済みのフレームが 5 枚進んでから API を呼ぶ。直前のフレームで描いたタイルをすぐ手放すと、描画待ちのフレームでそのタイルが白く描かれるため（文字の atlas の差し替えと同じ待ち方で、`UiFontService::kRetireDelayFrames` を使う）。待っている間に同じタイルがまた見えたら、読み直さずにそのまま使う。
+  - 判断: 途中の読み込みを捨てるため、`paths:` の外の非公開の補助クラス `Library/Core/Private/Rendering/TextureAsyncLoadQueue.{h,cpp}` と `TextureHandleCache.{h,cpp}` に、小さな関数を合わせて 3 つ足した。今ある関数は変えていない。
+  - 既知の限界: `Reset` は描画を待たずに手放すので、地図を開いたまま地域が切り替わると、最後の 1 フレームでタイルが白く描かれることがある。待っているタイルは地図の更新のときに手放すので、地図を閉じると、次に開くか地域が切り替わるまで残る。
+  - 要求中に外したタイルと `Update` の上限 0 の分岐は変えていない。起票済みの G15-GR70-MAP-PYRAMID-P1 が受け持つ。
+- U3 描画待ちの保持をエンジンへ移し、同じ画像を使うタイルが残る間は手放さない: 着地(直し 0 回)
+
+## G15-GR70-MAP-CHECK-P1 差し戻しの 2 件を直した 完了（2026-12-26、run 20261226-070957・反復 2）
+
+- Done:
+  - 地図を閉じても、外したタイルの GPU のテクスチャが手放されるようにした。描画が終わるのを待つ仕事を `MapTileCache` からエンジンへ移した。`TextureResources::ReleaseCachedTexture` は、その場でキャッシュから外し、すでに描画に渡したフレームが使い終わってからハンドルの登録を外す。GPU のメモリは、今までどおり提出が完了してから返る。待ちは描画スレッドが 1 枚描き始めるたびに進むので、地図の更新が止まっても終わる。
+  - 同じ画像を使うタイルがほかに残っている間は手放さないようにした。`MapTileCache` は、残る記録（要求中のものを含む）と論理パス・ハンドルを比べ、最後の 1 枚を外したときだけ API を呼ぶ。
+  - `MapTileCache` の待ちの列と、描画済みフレーム数の参照は消した。
+- 証拠: `.harness/runs/20261226-070957/G15-GR70-MAP-CHECK-P1-verify-2.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、エラー 0 件。`RenderResources.cpp`・`TextureAssetRuntime.cpp`・`MapTileCache.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は有効）。変えた 6 ファイルの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動していない。
+- Next: G15-GR70-MAP-PYRAMID-P1（要求中に外したタイルと、上限 0 のときのタイル）。外した記録を `MapTileCache::ReleaseTile` に通せば、同じ画像を使うタイルの判定も一緒に効く。人が見るときの見どころ: 長辺が 2048 px を超える地図で拡大・縮小と移動を続けたとき、地図を開いたまま地域が切り替わったときに、タイルが白く光らないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 反復 1 の Notes のうち、「`TrimTo` が 5 枚待ってから API を呼ぶ」「`Reset` は描画を待たずに手放す」「地図を閉じると待っているタイルが残る」は、この反復で当てはまらなくなった。
+  - 判断: 待つのは、描画スレッドが描き始めた回数で 5 回（パケットの枚数 3 + 2）。頼んだ時点で残るパケットと、その後に届き得る 1 枚を描き終えるまでの回数。
+  - 判断: 外した直後に同じタイルがまた見えたときは、読み込み直す（反復 1 では待っている間のものを使い回していた）。読めるまでは下に敷いた縮小版が見える。
+  - 既知の限界: 最小化などで描画が進まない間は、外したテクスチャも残る。描画が再開するか、資源の一括消去・終了のときに手放される。
+- U4 読み込み済みのハンドルを渡して手放せるようにし、縮小版と同じハンドルのタイルは手放さない: 着地(直し 0 回)
+
+## G15-GR70-MAP-CHECK-P1 残っていた差し戻しの 2 件を直した 完了（2026-12-26、run 20261226-081837・反復 1）
+
+- Done:
+  - アセット目録を読み直した後に外したタイルも、GPU のテクスチャが手放されるようにした。`TextureResources::ReleaseCachedTexture` に、読み込みで受け取ったハンドルを渡す引数を足した。ハンドルを渡すと、キャッシュの登録が同じハンドルのときだけ登録を外す。登録が消えていても別のハンドルに替わっていても、渡したハンドルは手放す。別のハンドルの登録と、同じ鍵の読み込み中の要求は変えない。
+  - ハンドルを渡さない呼び方は今までどおり。今の登録を外して手放し、読み込み中の要求も取り消す。続きの G15-GR70-MAP-PYRAMID-P1 が、読み込み中のタイルを外すのに使う。
+  - タイルが縮小版と同じ画像を使っているとき、そのタイルを外しても縮小版と小地図のテクスチャが消えないようにした。`MapScreen::SetSources` が縮小版のハンドルを `MapTileCache::Bind` に渡し、同じハンドルのタイルは手放さない。
+  - タイルどうしの共有も、論理パスではなくハンドルだけで比べるようにした。
+- 証拠: `.harness/runs/20261226-081837/G15-GR70-MAP-CHECK-P1-verify-3.txt`（`cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、エラー 0 件。変えた cpp 5 本のコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は有効。終了コードは `.harness/relay/G15-GR70-MAP-CHECK-P1.verify/record.json` の `status: 0`）。81ebcdb8e からの `Library`・`Game` の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動していない。
+- Next: G15-GR70-MAP-PYRAMID-P1（読み込み中に外したタイルと、上限 0 のときのタイル）。人が見るときの見どころ: 長辺が 2048 px を超える地図で拡大・縮小と移動を続けたとき、タイル・縮小版・小地図が白く光ったり消えたりしないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 反復 2 の Done のうち「論理パス・ハンドルを比べ」は、ハンドルだけの比較に変わった。パスでも比べると、目録を読み直した後に同じパスのタイルが残っているとき、古いハンドルを手放せないため。
+  - 判断: 地図の参照先が変わるときは、古い縮小版のハンドルのままタイルを全部外し、その後で新しい縮小版に替える。
+  - 既知の限界: 共有を調べる相手は、残っているタイルと縮小版だけ。ほかの利用者が同じ画像を読む場合は、唯一の利用者だけが呼べるという API の約束で禁じるだけで、調べる処理は無い。
+- U5 参照先を切り替えるとき、新しい縮小版が使うハンドルのタイルも手放さない: 着地(直し 0 回)
+
+## G15-GR70-MAP-CHECK-P1 地図の切り替えで新しい縮小版のテクスチャが消える不具合を直した 完了（2026-12-26、run 20261226-094222・反復 1）
+
+- Done:
+  - `MapScreen::SetSources` でタイルの目録か読み込み先が替わるとき、外すタイルが新しい縮小版と同じテクスチャを使っていたら、そのテクスチャを手放さないようにした。直したのは `MapTileCache::Bind`。切り替え前の縮小版のテクスチャは、これまでどおり手放さない。
+  - 新しい読み込み先が null のときも同じ扱いにした。地図の画面は、読み込み先が無くても縮小版を描くため。別の `TextureResources` に替わるときは、ハンドルの値が同じでも別のテクスチャなので比べない。
+- 証拠: `.harness/runs/20261226-094222/G15-GR70-MAP-CHECK-P1-verify-4.txt`（`cmake --build build --config Debug --target Game -- /m:1`。終了コード 0、エラー 0 件。このタスクで変えた cpp 6 本のコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は有効）。終了コードは同じ場所の `G15-GR70-MAP-CHECK-P1-verify-4.record.json` の `status: 0`。81ebcdb8e からの `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動していない。
+- Next: G15-GR70-MAP-PYRAMID-P1（読み込み中に外したタイルと、上限 0 のときのタイル）。人が見るときの見どころ: 長辺が 2048 px を超える地図で拡大・縮小と移動を続けたときと、地図を開いたまま地域が切り替わったときに、タイル・縮小版・小地図が白く光ったり消えたりしないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - G15-GR70-MAP-PYRAMID-P1 への注意: 論理パスが同じタイル 2 枚をどちらも読み込んでいる間に、片方を外してハンドル無しで `ReleaseCachedTexture` を呼ぶと、もう片方にも無効なハンドルが届き、読み込みに失敗したタイルとして扱われる（`m_Failed` に入る）。読み込み中のタイルどうしの共有は、ハンドルではなく論理パスで調べる必要がある。
+  - 今の `MapRuntime` は、地図を外すときに先に空の参照先を渡すので、この不具合は起きていなかった。`SetSources` に別の目録と縮小版を直接渡したときに起きる。
+  - 既知の限界: 縮小版のために残したテクスチャは、後で縮小版が替わっても手放さない。資源の一括消去か終了まで残る。
+
+## G19-GR109-GPU-HISTORY-P1（2026-12-26、run 20261226-095819 の反復 1）
+
+- 状態: BLOCKED（判断役に回した）。コードは変えていない。
+- 分かったこと: 上限を超えて捨てた区間の数を入れた警告は、G19-GR109-GPU-HISTORY で統合済み。完了条件の (2) と (3) の一部は、判断役が 2026-12-17 に廃止した「GPU の完了の時点で数を返す」方式を求めていて、今の作り（記録を終えた時点の数を、提出の直後に足す）と合わない。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` は `c598e7a9f` で終了コード 0。警告の条件はコードを読んで確かめた。アプリは起動していない。
+- Next: 判断役が、済んだものとして閉じるか、完了条件どおりに作り替えるかを決める。推奨は、コードを変えずに閉じること。
+
+## G19-GR109-GPU-HISTORY-P1（2026-12-26、run 20261226-100245 の反復 1）
+
+- Done: 書き直した完了条件を今のコードと照らし、すべて満たすことを確かめた。コードは変えていない。判断役の指示に従い、統合ブランチ（3165d5f87）を取り込んだ。取り込みで変わったのは `TASKS.md` だけ。
+- 確かめ（1）数える所: `Detail::TryBeginGPUTimestampScope` は、区間が 128 件に達した後に断ったものだけを `GPUTimestampFrameBatch::DroppedScopeCount` に足し、`DroppedAtLimit` を返す。状態の誤りは `Invalid` を返す。呼び出し元の `VulkanCommandList::BeginGPUTimestampScope` は `Invalid` と、記録していない・フレームが始まっていない場合だけを `m_InvalidGPUTimestampOperationCount` に数える。呼び出し元の処理は `NORVES_ENABLE_STATS` の囲みの中にある。
+- 確かめ（2）返す所: `ICommandList::GetLastDroppedGPUTimestampScopeCount` の既定は 0。Vulkan の実装は、`EndGPUTimestampFrame` が記録を終えた時点で写した数を返し、GPU の完了を待たない。次の記録の開始（`PrepareGPUTimestampSlotForRecording`）と、提出前の中止（`AbortGPUTimestampFrame`）で 0 に戻る。計測しなかったフレームも、記録の開始で 0 に戻ったままになる。完了の時点で数を返す口と、フレーム番号と数の組の型は無い。
+- 確かめ（3）警告: `RenderingCoordinator::RegisterSubmittedGPUTimestamps` は、今回の提出番号を持つリストの数だけを足し、1 件以上のときに、フレーム番号・上限・捨てた数を入れた警告を 1 回出す。呼び出し元の 2 か所は、どちらも提出番号が 0 でない（提出に成功した）ときだけ、提出の直後に呼ぶ。ちょうど 128 件なら数は 0 なので警告しない。
+- 確かめ（4）ビルド: `cmake --build build --config Debug --target Game -- /m:1` は b578a6e3d で終了コード 0。`Game/Debug/Game.exe` ができ、出力に `FAILED` と `error` の行は無い（`.harness/runs/20261226-100245/units-verify-1.txt`）。
+- 人が見るときの見どころ: 見た目は変わらない。警告が実際にログに出る所は、アプリを起動しない決まりのため確かめていない。開発ビルドで GPU の計測が動いていて、1 本のコマンドリストの区間が 128 件を超えたフレームでだけ出る。
+- Next: G19-GR109-GPU-HISTORY-P2。
+
+- U1 進行データの到達済みの地点に、行き先の定義を任意の欄として持たせる: 着地(直し 0 回)
+- U3 登録表の変更(U2 と同じ差分)を今の実行枠で当て直してビルドする: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P3 まだ読み込んでいない区画の到達済みの地点を、地図に出して行き先に選べるようにする 完了（2026-12-26、run 20261226-092209・反復 1）
+- Done:
+  - セーブの `progress.unlockedWaypoints` の各項目に、行き先の定義 `destination`（地図の地域名・座標・到着の向き・名前のキー・到着時に自動保存するか・進める時間）を任意の欄として足した。`formatVersion` と `Player.Waypoint` の読み書きは変えていない。定義の型や値が不正なら `SAVE_WAYPOINT_DESTINATION_SKIPPED` の警告を出して定義だけを捨て、識別子と種類は残す。
+  - 到達済みの地点を管理する `FastTravelRegistry` が、地点の配置が読み込まれているかに関係なく、到達記録を定義と地域名ごと 1 つの列（`m_Reached`）に持つようにした。場面を出るときは行き先の表だけを空にし、この列は残す。行き先の追加・置き換え・削除は表を直接書き換えるので、進行データを経由した作り直しは無くなった。
+  - 場面に入ったときと、場面の中で進行データを読んだときに、今の地域の定義から、配置がまだ無い地点を到達済みの行き先として表に足す。地域名が空の場面では、定義を記録せず、行き先も足さない。
+  - 配置が見つかったら、配置の値で行き先と定義を置き換える。`bFastTravel` が偽なら行き先から外し、定義も捨てて次の読み込みで戻らないようにする。
+- コードを追って確かめた流れ（Game は起動していない）:
+  - (a) 寝床 A・B に到達して B の近くで保存し、起動し直して読み込み、A の区画を読み込む前に A を選ぶ: 到達時に `RecordReached` が A・B の定義を `Maps/Grassland` などの地域名と一緒に記録し、`WriteReached` と `ToJson` がセーブへ書く。読み込みでは `ReadReached` が記録を戻す。場面の外で読み込んだ場合は次の `BeginScene`、場面の中なら `ReadReached` の中で、A が保存した座標の行き先になる。`UpdateReachedMarkers` が A の印を地図に渡し、`CanFastTravelTo` は「表にある」「到達済み」の両方を満たすので選べる。`Confirm` は保存した座標と向きを写し、区画の先読みと移動はその座標だけで進む。A の区画が読み込まれると `SetNode` が配置の値に置き換える。配置から集めた印と補った印は同じ ID なので、1 つにまとまる。
+  - (b) 同じ起動の中でランチャーへ戻り、同じ場面に入り直して A を選ぶ: 退場の通知で `EndScene` が表・地域名を空にするが、記録と定義は残る。ランチャーは行き先を扱わない。入り直しの `BeginScene` が同じ地域の定義から A を戻し、後は (a) と同じ。途中で保存しても、別の地域の定義を含めて全部書かれる。
+  - (c) 定義の無い旧いセーブを読む: `destination` が無い項目は識別子と種類だけの記録になり、警告も失敗も出ない。A の配置が読み込まれるまでは今までどおり行き先に出ない。読み込まれると、同じ識別子と種類で到達済みになり、その時点の配置から定義を記録するので、次の保存からは (a) の流れになる。
+  - (d) 「はじめから」: `ResetProgressForNewGame` が空の進行データで `ReadReached` を呼び、記録と定義、定義から足した行き先がすべて消える。
+- 証拠: `.harness/runs/20261226-092209/G15-GR71-TRAVEL-WIRE-P3-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0、1101 工程。変えた .cpp のコンパイルと Game.exe のリンクまで）。変えたファイルの 2 通りの numstat は一致。試験は作らない・回さない決まり。
+- Next: ランナーの評価。人が見るときの見どころ: `RestPointComponent` を置いたレベルがまだ無いので、画面で見られる場所はまだ無い。草原（`--scene=grassland`）に休憩点が置かれたら、離れた 2 か所に到達して片方の近くで保存し、起動し直して読み込んだ直後の地図に、もう片方の印が出て移動できること。
+- Notes:
+  - 既知の限界: 保存の後にレベルから消された地点は、保存した座標のまま行き先に残る。
+  - 既知の限界: 旧いセーブの記録と、`bFastTravel` が偽で外した地点の記録は、地域が分からない。別の地域に識別子と種類が同じ地点があると、そこも到達済みとして扱う（識別子と種類だけで照合していた今までと同じ動き）。
+  - 地図の地域名を持つ場面は、今は草原だけ（`ResolveMapRegionForScene`）。ほかの場面の動きは変わらない。
+- U4 到達記録を地域ごとに照合し、移動できない地点と壊れた定義の扱いを直す: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P3 差し戻しの直し 完了（2026-12-26、run 20261226-092209・反復 2）
+- Done（反復 1 の記録のうち、`bFastTravel` が偽の地点の扱いと定義の保存の形は、ここに書いた動きに置き換わった）:
+  - 到達記録の照合を 1 つの関数（`IsSameReachedRecord`）にそろえた。定義があるものは ID と地域、無いものは ID と種類で比べる。`WriteReached` は、保存先にある別の地域の同じ ID の記録を消さない。
+  - `ReadReached` は、同じ地域の同じ ID の定義が 2 件あれば 2 件目を読み飛ばす。地域の無い記録には変えないので、別の地域の同じ ID は到達済みにならない。
+  - `bFastTravel` が偽の配置を確認した地点は、定義を消さずに「移動先にしない」印（定義の `fastTravel` が偽）を付けて残す。到達した地域が分かるので、別の地域の同じ ID は到達済みにならない。配置が移動できる設定に戻れば、到達済みの行き先に戻る。
+  - 移動先にできないと確認した ID は、場面を出るまで覚えておく（`m_DisabledNodeIds`）。区画が解放された後に、同じ場面で古い定義を含むセーブを読んでも、行き先には戻らない。
+  - 地域名は、`Maps/` の後ろに名前が続くものだけを受け入れる。それ以外は警告を出して定義だけを捨てる。
+  - 定義 `destination` は、JSON を入れた文字列として保存する。中の座標が `1e309` のように `double` の範囲外でも、警告を出して定義だけを捨て、ID と種類の記録とセーブのほかの欄は読める。
+- コードを追って確かめた流れ（Game は起動していない）:
+  - (a) A・B に到達して保存し、起動し直して A の区画を読み込む前に A を選ぶ: 定義は文字列の欄を通って往復し、`fastTravel` は真のまま読まれる。`RestoreNodes` が A を行き先に足し、地図の印・選択・移動は反復 1 の記録と同じに進む。
+  - (b) ランチャーへ戻って同じ場面に入り直す: `EndScene` は行き先の表と確認した ID だけを空にし、記録は残す。移動先にしない印の付いた地点は、入り直しても行き先に出ない。
+  - (c) 定義の無い旧いセーブを読む: ID と種類の記録として読まれ、配置が読み込まれた時点で到達済みになって定義が付く。
+  - (d) 差し戻しの 5 件の手順も同じように追い、どれも起きないことを確かめた。
+- 証拠: `.harness/runs/20261226-092209/G15-GR71-TRAVEL-WIRE-P3-iter2-build.txt`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`FastTravelRegistry.cpp` と `ProgressSaveData.cpp` のコンパイルと Game.exe のリンクまで）。変えたファイルの 2 通りの numstat は一致。試験は作らない・回さない決まり。
+- Next: ランナーの評価。人が見るときの見どころは反復 1 の記録と同じ。
+- Notes:
+  - 採った判断: 範囲外の数値への対応は、共通の JSON の読み込み（`Library/Core`）を変えず、定義を文字列に分ける形にした。`SaveMigration.h` にも、JSON の数値で表せない大きな整数は文字列で保存する決まりがある。文字列の外にある範囲外の数値は、今までどおりセーブ全体の破損として扱う。
+  - 既知の限界: 保存の後にレベルから消された地点は、保存した座標のまま行き先に残る。
+  - 既知の限界: 定義の無い旧いセーブの記録と、壊れた定義を捨てた記録は、地域が分からない。別の地域に ID と種類が同じ地点があると、そこも到達済みとして扱う（今までと同じ動き）。
+- U5 保存先の古い記録・地域名の検査・移動不可になった地点の定義を直す: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P3 残った差し戻しの直し 完了（2026-12-26、run 20261226-094557・反復 1）
+- Done（前の 2 回の記録のうち、`WriteReached` が残す記録・地域名の検査・移動不可になった地点の定義は、ここに書いた動きに置き換わった）:
+  - `WriteReached` は、登録表の到達記録と重なる記録に加えて、行き先の表にある地点の古い記録も保存先から除く。定義のある記録は今の場面の地域と ID が、定義の無い記録は ID と種類が、表の地点と一致するときに除く。別の地域の定義、種類の違う定義の無い記録、表に無い地点の記録は残す。
+  - 定義の地域名は、`Maps/` の後ろに 1 文字以上の半角英数字・`_`・`-` だけが続くものを受け入れる。`Maps//` や `Maps/A/B` は警告を出して定義だけを捨て、ID と種類の記録は残す。形の正しい知らない地域名は、別の地域の定義として残す。
+  - `RemoveNode` は ID でなく配置の値を受け取る。今の地域に到達済みの定義があれば、種類・座標・向き・名前のキー・自動保存・進める時間を配置の値に更新してから、移動先にしない印を付ける。定義が無ければ到達記録は作らない。同じ配置で呼び直して変化が無いときは偽を返す。
+- コードを追って確かめた流れ（Game は起動していない）:
+  - (a) 寝床 A・B に到達して B の近くで保存し、起動し直して読み込み、A の区画を読み込む前に地図から A を選ぶ: `RecordReached` が A・B の定義を地域名と一緒に記録し、`ProvideSaveSnapshot` の `WriteReached` と `ToJson` がセーブへ書く。読み込むと `ReadReached` が記録を戻し、場面に入るときの `BeginScene`（場面の中なら `ReadReached`）の `RestoreNodes` が A を行き先の表に足す。`UpdateReachedMarkers` が地図の印を付け、`CanFastTravelTo` は表にあって到達済みなので許し、`Confirm` は保存した座標と向きを使う。
+  - (b) 同じ起動の中でランチャーへ戻って同じ場面に入り直し、A を選ぶ: `EndScene` は行き先の表・確認した移動不可の ID・地域名だけを空にし、到達記録と定義は残す。入り直しの `BeginScene` が A を表に戻し、後は (a) と同じ。
+  - (c) 定義の無い旧いセーブを読む: ID と種類の記録として読まれ、警告も失敗も出ない。配置が読み込まれると到達済みになり、`SetNode` がその配置から定義を記録する。
+  - (d) 地域名が空の場面で未訪問の寝床 X を登録し、定義の無い X の記録を含むデータへ `WriteReached` してから `ReadReached` する: 表に ID と種類が同じ X があるので、`IsRecordOfCurrentNode` が真になり、古い記録は除かれる。登録表の到達記録にも X は無いので、読み直しても `IsReached("X")` は偽のまま。
+  - (e) 到達済みの X の座標と名前を変え、`bFastTravel` を偽にした配置を読み込む: `MergeFastTravelNodes` が `RemoveNode` に配置の値を渡し、定義が新しい座標・名前と `fastTravel` 偽に変わる。`WriteReached` は保存先の古い定義を同じ ID・地域として除き、新しい定義を足す。次の保存は新しい値になり、行き先からは外れる。
+  - (f) 前の差し戻しの 5 件: 別の地域の同じ ID の定義は `WriteReached` の後も残る。同じ地域の同じ ID の定義が 2 件あれば 2 件目は読み飛ばす。移動不可と確認した ID は `m_DisabledNodeIds` が場面を出るまで覚えているので、区画の解放後に古いセーブを読んでも行き先に戻らない。`Maps/` だけの地域名と、定義の文字列の中の範囲外の数値は、定義だけを捨てる。
+  - (g) 「はじめから」: `ResetProgressForNewGame` が空の進行データで `ReadReached` を呼び、到達記録・定義・定義から足した行き先がすべて消える。
+- 証拠: `.harness/runs/20261226-094557/G15-GR71-TRAVEL-WIRE-P3-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`FastTravelRegistry.cpp`・`FastTravelNodeSource.cpp`・`ProgressSaveData.cpp` のコンパイルと Game.exe のリンクまで）。変えたファイルの 2 通りの numstat は一致。試験は作らない・回さない決まり。
+- Next: ランナーの評価。人が見るときの見どころ: `RestPointComponent` を置いたレベルがまだ無いので、画面で見られる場所はまだ無い。草原（`--scene=grassland`）に休憩点が置かれたら、離れた 2 か所に到達して片方の近くで保存し、起動し直して読み込んだ直後の地図に、もう片方の印が出て移動できること。
+- Notes:
+  - 決まったこと: 定義の文字列の外側に `double` の範囲を超える数値があるセーブは、今までどおり全体を破損として扱う（共通の JSON の読み込みは変えない）。
+  - 採った判断: 保存先のデータの中に同じ記録が重なっていれば、`WriteReached` は先頭の 1 件にまとめる（前からの動き。`ReadReached` も先頭の 1 件だけを読む）。
+  - 既知の限界: 保存の後にレベルから消された地点は、保存した座標のまま行き先に残る。
+  - 既知の限界: 定義の無い記録（旧いセーブと、壊れた定義を捨てた記録）は地域が分からないので、どの地域でも ID と種類で照合する。別の地域に ID と種類が同じ地点があると、そこも到達済みとして扱う。
+  - 既知の限界: 地域名が空の場面は、定義のある記録も ID と種類だけで照合する。別の地域で到達した地点と ID と種類が同じ地点があると、そこも到達済みとして扱う。
+- U6 保存先の記録どうしを比べず、重なっていてもそのまま残す: 着地(直し 0 回)
+
+## G15-GR71-TRAVEL-WIRE-P3 保存先の記録の重なりの直し 完了（2026-12-26、run 20261226-100740・反復 1）
+- Done（前の節の「`WriteReached` は先頭の 1 件にまとめる」という判断は、ここに書いた動きに置き換わった）:
+  - `WriteReached` は、保存先のデータにある記録どうしを比べない。重なっていても、まとめずにそのまま残す。除くのは、登録表の到達記録と重なる記録と、行き先の表にある地点の古い記録だけ。
+  - `ReadReached` の動きは変えていない。同じ ID・地域の定義（定義の無い記録は同じ ID・種類）が 2 件あれば、先頭の 1 件だけを登録表に入れる。
+  - 重なりは保存のたびに増えない。登録表に入った記録と一致する保存先の記録は、`WriteReached` が全部除いてから登録表の 1 件を足す。
+- コードを追って確かめた流れ（Game は起動していない）:
+  - (a) 寝床 A・B に到達して B の近くで保存し、起動し直して読み込み、A の区画を読み込む前に地図から A を選ぶ: 到達時に `RecordReached` が A・B の定義を地域名と一緒に記録し、`WriteReached` がそれを保存先へ足す。読み込むと `ReadReached` が記録を戻し、`BeginScene`（場面の中なら `ReadReached`）の `RestoreNodes` が A を保存した座標の行き先として表に足す。A は到達済みなので、地図に印が出て選べる。
+  - (b) 同じ起動の中でランチャーへ戻って同じ場面に入り直し、A を選ぶ: `EndScene` は行き先の表・移動先にできないと確認した ID・地域名だけを空にし、到達記録と定義は残す。入り直しの `BeginScene` が A を表に戻し、後は (a) と同じ。
+  - (c) 定義の無い旧いセーブを読む: ID と種類だけの記録になる。配置が読み込まれると `HasReachedRecord` が ID と種類で一致し、`SetNode` がその配置から定義を記録する。
+  - (d) 地域名が空の場面で未訪問の寝床 X を登録し、定義の無い X の記録を含むデータへ `WriteReached` してから `ReadReached` する: 表に ID と種類が同じ X があるので `IsRecordOfCurrentNode` が真になり、古い記録は除かれる。X は未訪問のまま。
+  - (e) 到達済みの X の座標と名前を変え、`bFastTravel` を偽にした配置を読み込む: `RemoveNode` が今の地域の定義を配置の値に更新し、移動先にしない印を付ける。`WriteReached` は保存先の古い定義を除いて新しい定義を足すので、次の保存は新しい値になる。
+  - (f) 登録表に到達記録が無い `Maps/A` の場面で、`Maps/B` の同じ ID の X を持つ寝床と目印の定義を座標違いで含むデータへ `WriteReached` する: どちらも地域が今の場面と違うので `IsRecordOfCurrentNode` は偽で、登録表とも一致しない。両方が残る。行き先の表に X があっても同じ。
+  - (g) 「はじめから」: `ResetProgressForNewGame` が空の進行データで `ReadReached` を呼び、到達記録・定義・定義から足した行き先がすべて消える。
+- 証拠: `.harness/runs/20261226-100740/G15-GR71-TRAVEL-WIRE-P3-iter1-build.txt` と同名の `.json`（`cmake --build build --config Debug --target Game -- /m:1` が exit=0。`FastTravelRegistry.cpp` のコンパイルと Game.exe のリンクまで）。変えたファイルの 2 通りの numstat は一致。試験は作らない・回さない決まり。
+- Next: ランナーの評価。人が見るときの見どころは前の節と同じ（`RestPointComponent` を置いたレベルがまだ無いので、画面で見られる場所はまだ無い）。
+- Notes:
+  - 決まったこと: 同じ ID・地域の定義が 2 件あるセーブは、読み込みで先頭の 1 件だけを使う。
+  - 既知の限界: 地域名が空の場面は、定義のある記録も ID と種類だけで照合する。別の地域で到達した地点と ID と種類が同じ地点があると、そこも到達済みとして扱う。
+  - 既知の限界: 定義の無い記録は地域が分からないので、どの地域でも ID と種類で照合する。
+  - 既知の限界: 保存の後にレベルから消された地点は、保存した座標のまま行き先に残る。
+
+- U1 要求中のタイルと上限 0 のときのタイルも、外すときにエンジンのキャッシュから手放す: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID-P1 要求中のタイルと上限 0 のときのタイルも GPU から手放すようにした 完了（2026-12-26、run 20261226-100409・反復 1）
+
+- Done（変えたのは `Game/UI/Map/MapTileCache.h` と `.cpp`）:
+  - 読み込みの途中のタイルを外すときも `ReleaseCachedTexture` を呼び、その読み込みを取り消すようにした。取り消した読み込みが後で終わっても、テクスチャはキャッシュにも GPU にも残らない。`TrimTo`、`Reset`（`Bind` での参照先の差し替えとデストラクタを含む）のどちらで外したときも同じ。
+  - `Update` の上限が 0 のときも、全部のタイルを手放してから記録を消すようにした。手放す処理は `ReleaseTile` の 1 か所にまとめた。
+  - 資源の一括消去や取り消しで無効になったタイルには API を呼ばない。渡すパスは要求したときに記録したもので、手放す処理は目録を見ない。
+  - 外したタイルが読み込みの終わる前にまた見えたときは、新しい要求になる。前の要求の通知は番号が違うので無視し、`m_Failed` にも入らない。
+- 証拠: `.harness/runs/20261226-100409/G15-GR70-MAP-PYRAMID-P1-verify-1.txt`（`cmake --build build --config Debug --target Game -- /m:1`。`MapTileCache.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを含む。文字描画と ImGui は有効）。終了コードは同じ場所の `G15-GR70-MAP-PYRAMID-P1-verify-1.record.json` の `status: 0`。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。Game は起動しておらず、手放す動きはコードを読んで確かめた。
+- Next: このタスクの残りは無い。人が見るときの見どころ: 長辺が 2048 px を超える地図で、読み込みが終わる前に素早く移動・拡大・縮小して元の場所へ戻ったとき、タイルが欠けたままにならないこと。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 同じ論理パスのタイル 2 枚がどちらも読み込み中のとき、片方を外しても取り消さず、最後の 1 枚を外すときに取り消す。先に取り消すと、残ったタイルが読み込みに失敗した扱いになるため。
+  - 既知の限界: このキャッシュの外の利用者が、同じ画像を同じ形式で読み込んでいる途中だと、その読み込みも取り消される。唯一の利用者だけが呼べるという API の約束によるもの。今の `MapRuntime` は縮小版の読み込みが済んでからタイルを要求し、タイルと縮小版のパスも違うので、起きない。
+- U2 要求中のタイルの共有を、パスの文字列ではなく要求 ID で判定する: 着地(直し 0 回)
+
+## G15-GR70-MAP-PYRAMID-P1 読み込み中のタイルの共有を要求 ID で見分けるようにした 完了（2026-12-26、run 20261226-100409・反復 2）
+
+- Done（変えたのは `Game/UI/Map/MapTileCache.h` と `.cpp`）:
+  - 読み込み中のタイルを外すとき、残るタイルが同じ読み込みを使っているかを、パスの文字列ではなく `LoadTextureAsync` が返す要求 ID で判定するようにした。`Assets/Maps/…` と `Maps/…` のように表記の違うパスが同じ画像を指すときも、残るタイルの読み込みを取り消さず、`m_Failed` にも入らない。
+  - 手放すときに渡すパス（要求時に記録したもの）と、読み込み済みのタイルの判定（ハンドルの比較）は変えていない。
+- 証拠: `.harness/runs/20261226-100409/G15-GR70-MAP-PYRAMID-P1-verify-2.txt`（`cmake --build build --config Debug --target Game -- /m:1`。`MapTileCache.cpp` のコンパイルと `Game/Debug/Game.exe` のリンクを含む）。終了コードは同じ場所の `G15-GR70-MAP-PYRAMID-P1-verify-2.record.json` の `status: 0`。Game は起動しておらず、動きはコードを読んで確かめた。
+- Next: このタスクの残りは無い。人が見るときの見どころは反復 1 の記録と同じ。撮影・計測の確かめは回さない決まり。
+- Notes:
+  - 判断: 要求 ID は資源の消去の後に 1 から数え直されることがあるので、`CancelSerial` が同じことも合わせて確かめる。読み込み中は目録やアセットの場所の変更をエンジンが断るので、この 2 つが同じなら同じ読み込みを指す。
+  - 反復 1 の Notes の「同じ論理パスのタイル 2 枚」は「同じ読み込みを使うタイル 2 枚」に読み替える。
+
+- U1 意図した待ちのフレームに除外の印を付け、捨てた GPU 計測の説明を直す: 着地(直し 0 回)
+## G19-GR109-GPU-HISTORY-P2（2026-12-26、run 20261226-100118 の反復 1）
+- Done: (1) `ApplicationProcessor::Tick()` で、最小化で描画を飛ばしたフレーム（`pacing.bSkipRender` が真。待ちの設定が 0 でも同じ）と、背面の上限が効いているフレーム（`pacing.FrameRateLimit` が `display.FrameRateLimit` と違う）の記録に `SuppressExplicit` を付けた。`EndFrameStats` を呼ぶ直前で、`NORVES_ENABLE_STATS` の中にある。待ちはその後、次の Tick の前に入るので、待ちの時間が `FrameMs` に入るのと同じ記録に印が付く。(2) `FrameStatsHistory.h` の `DroppedGPUTimingFrameCount` の説明を、実際に数えている 3 つ（Mailbox の上限を超えて外したフレーム、8 フレーム以内に全リストの結果がそろわず期限切れになったフレーム、区間を記録できなかったリストを含むため公開しなかったフレーム）に合わせた。数え方のコードは変えていない。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/relay/G19-GR109-GPU-HISTORY-P2.verify/verify-1.txt`・`verify-2.txt`。写しは `.harness/runs/20261226-100118/units-verify-1.txt`・`units-verify-2.txt`）。ビルドしたコミットは 7096c8c1a で、未コミットの変更は無かった。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない（どちらもしない決まり）。
+- 確かめ（コードの読み取り）: `HitchDetector::Evaluate`（`HitchDetector.cpp` の 206〜211 行）は、`SuppressLoading` か `SuppressExplicit` の付いたフレームを、閾値の判定と中央値の窓への追加の両方より前に返す。そのため意図した待ちでは警告も JSON も出ず、前面に戻った直後の閾値も上がらない。`BuildSnapshot` は `SuppressMask` の印が付いた記録を分位の計算から除くので、今回の印の付いたフレームも除かれる（印を付ける所のコメントに書いた）。
+- 確かめ（印を付けないフレーム）: 撮影中は前面かつ最小化でない扱いになり、上限は `display.FrameRateLimit` のまま。前面のフレーム、背面の上限が 0 のとき、背面の上限が前面の上限以上のときも上限が変わらないので、印は付かない。前面で `FrameRateLimit` により待つフレームの扱いは変えていない。
+- 人が見るときの見どころ: 開発ビルドの Game を `--hitch-dump-dir=<dir>` 付きで起動し、シーンの準備が終わってから 120 フレーム以上動かす。窓を最小化しても、60 fps を超えて動いているときにフォーカスを外しても、ヒッチの警告と JSON が出ない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 既知の限界。背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されない。`display` は設定への参照なので、方針を決めた後の `OnPostRender` で表示設定を書き換えると、そのフレームだけ印の有無が変わりうる。今のコードにその経路は無い。
+- U2 除外の印を、フレームの方針を決めた直後に付ける: 着地(直し 0 回)
+
+## G19-GR109-GPU-HISTORY-P2（2026-12-26、run 20261226-100118 の反復 2）
+
+- Done: 評価の指摘を直した。`ApplicationProcessor::Tick()` の `SuppressExplicit` の判定を、`EndFrameStats` の直前から `pacing` を決めた直後へ移した。判定の後に `OnPostRender` などから `ApplyDisplaySettings()` で上限が変わっても、方針を決めた時の値で印が付く。条件の中身は同じ。`pacing` を決めた後に `display` を読む箇所は、この判定のほかに無い。反復 1 の Notes に書いた `display` の参照による限界は、これで無くなった。
+- 確かめ: verify の Debug と Release の Game のビルドがどちらも exit=0 で、`Game/Debug/Game.exe` と `Game/Release/Game.exe` までリンクした（`.harness/runs/20261226-100118/units-verify-r2-1.txt`・`units-verify-r2-2.txt`。全体のビルドの記録は `units-verify-r2-U2.txt`）。ビルドしたコミットは de7853eb0。試験は作らず、回していない。アプリの起動・撮影・GPU の計測もしていない。
+- Next: G19-GR109-BUDGET-VIEW ほか、履歴を読む側のタスク。
+- Notes: 残る限界は、背面の上限が効いている間と最小化の間は、本物の長いフレームもヒッチとして報告されないこと。人が見るときの見どころは反復 1 と同じ。
+
+## G19-GR107-QUALITY-TIERS 統合ブランチの取り込み 完了（2026-12-26、run 20261226-092217・反復 2）
+- Done: 統合ブランチ `feature/scene-launcher` を取り込み、衝突した 3 つのファイルを解いた。`RenderWorld.h` と `RenderingCoordinator.h` の初期化の設定には、起動時のティアの設定（`InitialQualitySettings`）と HDR の表示の設定（`HdrPresentation`）の両方を残した。`ApplicationProcessor.cpp` は RenderWorld の初期化の後で、QualityManager を渡す処理と `RefreshDisplayHdr` の両方を呼ぶ。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[618/621] Linking CXX executable Game/Debug/Game.exe`）。
+- Next: 人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。既定（high）は今の描画と同じ見た目のはず。HDR の表示の切り替えとティアの切り替えを続けて行っても止まらないこと。
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。
+  - 帳簿（`TASKS.md`・`PROGRESS.md`）の衝突は統合ブランチの側を採った。
+- U23 主の SceneView の代替描画が起きるかを、ほかの View が実際に描くか(通常描画と同じ条件)で決め、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS(反復 3。差し戻しの直し)
+  - 品質のティアを切り替えるとき、主の SceneView に描けるビューポートが無い場合に「主の SceneView が代わりに描かれるか」を、通常の描画と同じ数え方で決めるようにした。ほかの View は、描画パスを持つか、そのビューポートに描画命令ができるときだけ「描く」と数える。空の SceneView にビューポートがあるだけなら、主の SceneView が代わりに描かれるので、資源の作り直しが要る切り替えではウォームアップを行う。
+  - 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`Linking CXX executable Game/Debug/Game.exe`)。出力は `.harness/runs/20261226-092217/verify-1.txt`。
+- Next:
+  - なし(評価はランナーが回す)。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。
+  - 撮影・計測の確かめは回さない決まりなので、取り込み後の見た目は確かめていない。人が見るときは、Rendering3DTest を `--quality-tier=high`・`medium`・`low` で起動し、影・Bloom・AO の差と、High が今までと同じ見た目であることを見る。
+  - 採った判断(2026-12-26 に書き直し): 主の SceneView に描けるビューポートが無いときは、ほかの View が描くかを調べず、ティアの切り替えを必ず軽い扱いにする(`ApplyQualityTier` は偽を返し、前もって資源を作る描画は回さない)。代わりの描画が起きるかの予測と、そのための描画命令の準備は消した。
+  - 既知の限界: 主の SceneView のビューポートがすべて無効で、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで各パスが資源を作るので、一瞬引っ掛かることがある。通常の起動と各シーンでは主のビューポートが有効なので、動きは変わらない。
+  - 既知の限界: 主の SceneView が無効の間に切り替えたときも同じで、再び有効にした最初の描画で資源を作る。
+- Done:
+- Notes:
+
+
+- Notes:
+- U24 主の SceneView に描けるビューポートが無いときは必ず軽い切り替えにし、代わりの描画の予測を消す。Initialize の再呼び出しで品質の設定を変えない。タスクの verify を回す: 着地(直し 0 回)
+
+## G19-GR107-QUALITY-TIERS 描けるビューポートが無いときの切り替えと Initialize の再呼び出し 完了（2026-12-26、run 20261226-102612・反復 1）
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。`ApplicationProcessor.cpp`（RenderWorld の初期化の直後）は `SetQualityManager` の側と `ConfigureFrameDiagnostics` の側を両方残し、`PROGRESS.md` も両方の節を残した。
+  - 主の SceneView に、有効で描ける寸法のあるビューポートが 1 つも無いとき、`RenderingCoordinator::ApplyQualityTier` は必ず偽を返す。CanvasView やほかの View は調べない。ティアの値は今どおり各パスへ写す。足りない資源は、最初の描画で各パスが作る。
+  - `ApplyQualityTier` から、通常の描画が主の SceneView を代わりに描くかの予測（`usesFallbackView`）と、そのための描画命令の準備を消した。使わなくなった `HasSkinnedDrawCommands` も消した。
+  - `QualityTierEnablesUncreatedPasses`（`SceneView.cpp`）から、描けるビューポートが無いときに内部解像度全体で動きぼけの資源を調べる判定を消した（呼ばれなくなったため）。
+  - 初期化済みの `RenderingCoordinator` の `Initialize` をもう一度呼んでも、品質の設定と実効の RTGI・DDGI の設定を書き換えないようにした（設定の写しを、初期化済みの早い戻りの後へ移した）。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1103/1104] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-102612/verify-1.txt`。
+- Next: なし。ティアごとの実測は G19-GR107-CHECK、動的解像度は G19-GR107-DYNAMIC-RES。人が見るときの見どころ: `--quality-tier=medium` と `--quality-tier=low` で起動し、Rendering3DTest の影・AO・Bloom が切り替わること。`--quality-tier=high`（既定）は今までの見た目と同じこと。
+- Notes:
+  - 撮影・計測の確かめは回さない決まりなので、見た目は確かめていない。試験は足していない。
+  - 採った判断: 主の SceneView に描けるビューポートが無いときは、前もって資源を作る描画を必ず省く。そのため、通常の描画が主の SceneView を代わりに描く場合、重い段の切り替えの直後の 1 フレームで一瞬引っ掛かることがある。
+  - この節より前にあった、このタスクの「要起票」2 行（代わりの描画の予測の食い違い・`Initialize` の再呼び出し）は、今回の変更で片付いたので消した。`TASKS.md` の G19-GR107-QUALITY-TIERS-P1（`Initialize` の再呼び出し）は、この変更で中身が済んでいる。
+- U9 U2・U3 の差分(レビュー済み)を当て直す: 着地(直し 0 回)
+- U4 ティアの型(U1 の差分)を当て直し、quality_tiers.json と表の読み手を足す: 着地(直し 0 回)
+- U5 SceneView でティアの値をパスへ写す: 着地(直し 0 回)
+- U7 QualityManager の本体を足し、GEngine のメンバにする: 着地(直し 0 回)
+- U6 RenderingCoordinator と RenderWorld にティアの適用を足す: 着地(直し 0 回)
+- U8 --quality-tier の起動引数と起動時のティアをつなぐ: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 4(run-id: 20261217-165222)
+- Done: 描画品質のティア(High・Medium・Low)を表のデータで持ち、フレームの境目でパスへ適用する仕組みを入れた。`QualitySettings.h` に `QualityTierSettings`(描画倍率の範囲・動的解像度の欄・影・GI・AO・SSR・Bloom・DOF・MotionBlur・TAA・`ExtraKnobs`)、`Assets/Config/quality_tiers.json` に 3 段の表(High は今の直書きの値。目標の fps・解像度・最低の仕様は null)、`QualityManager`(GEngine のメンバ。表の読み込み、`SetTier` の保留の印、`ExtraKnobs` の登録と未登録のキーの警告)、パスの setter(SSAO の有効・無効、SSR の歩数、Bloom の段数、影の解像度・点光源の影の解像度・シーンの影の距離の上限)、`ApplyQualityTierToSceneView`、`RenderWorld::BeginFrame` での保留の適用(WaitForRender の後。影の解像度・DDGI の作り直しを伴う重い切り替えのときだけ `RunWarmupFrames`)、起動引数 `--quality-tier=high|medium|low`(既定 high。不正な値は起動のエラー)。
+- 方針: RTGI・DDGI・点光源の影の灯数・TAA はティアの「許可」としてパケットを作るときに掛け、シーンが決めた値は書き換えない(High は全部許可で今と同じ)。影の `max_distance` はシーンが距離を指定しないときの距離(CSM・VSM 共通、High 80 m)、シーンが指定した距離には `scene_max_distance_limit` を上限として掛ける(0 は上限なし。High は 0)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`Linking CXX executable Game/Debug/Game.exe` の行あり)。試験(QualityTierTableTest を含む)は作らない・回さない決まりで、verify の ctest の行は回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度。表の `render_scale_range`・`dynamic_resolution` はデータだけ入れてある)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で RT を切った見た目(RTGI → DDGI → IBL の順で IBL + SSAO へ落ちる見込み。Low の見た目の成立は GR124 の領域)が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- Notes: ロードマップのリスクにある「`RenderingRoadmap.md` の非ゴール(スケーラビリティと低スペック対応)の解除の記録」は `Docs/Plans/` が管理外なのでここに残す: 2026-12-17、GR107 の着手で、描画品質のティアの切り替えの仕組みを非ゴールから外して実装した。
+- 要起票: `AO.Samples`・`Volumetrics.Steps`(シェーダーの定数)と `LodBias`(`MegaGeometryPass` に setter が無い)は、このタスクの書き換え範囲の外なので表に入れていない。入れるにはシェーダーの定数を押し定数か UBO へ移し、`MegaGeometryPass` に setter を足す項目が要る。
+- 表の読み手: 型の違う値は拒否して既定のまま、範囲外はクランプ、欠けたキーは既定、知らないキーと未対応の `schema` は警告、ティアの間の単調性(High ≥ Medium ≥ Low)が崩れたら警告。表を読めないときは組み込みの既定の表(High は今の値、Medium・Low はそれぞれの既定値)で続ける。
+- U10 ティアの項目(AO の標本数・霧の歩数・LOD の倍率)を足し、影の距離を上限に一本化し、要求と適用済みのティアを分ける: 着地(直し 0 回)
+- U11 AO の標本数・霧の歩数・LOD の倍率をパスとシェーダーへ渡す口を足す: 着地(直し 0 回)
+- U12 影の距離の上限を既定とシーン指定の両方に掛け、点光源の影の失敗理由を日本語にする: 着地(直し 0 回)
+- U13 GI をシーンの要求とティアの合成にし、取得関数は合成した値を返す: 着地(直し 0 回)
+- U14 SceneView・RenderWorld・起動の処理を新しい口へつなぎ、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 2(run-id: 20261217-215217、反復 4 の差し戻しの直し)
+- Done: 評価者の指摘 7 件を直した。(1) ティアの表に `AO.Samples`(GTAO の片側の段数)・`Volumetrics.Steps`(空気遠近の歩数。霧だけは 3/4、局所霧は 1/2)・`LodBias`(MegaGeometry の誤差の閾値に掛ける倍率)を足し、`SSAOPass::SetSampleCount`・`VolumetricsPass::SetStepCount`・`MegaGeometryPass::SetLODBiasScale` からシェーダーの UBO の未使用の欄へ渡す(0 か既定なら今の定数)。(2) `QualityManager` は要求のティアと適用済みのティアを分け、`RenderWorld::BeginFrame` が描画スレッドと GPU の完了を待ってから `ConsumePendingTier` で取り出し、その時点で適用済みにする(`GetTier`・`GetCurrentSettings`・`GetExtraKnob` は適用済みを返す)。(3) 起動の終わり(アプリ側の初期化の後)に `ReportUnregisteredExtraKnobs` で全ティアの未登録の追加設定をキーごとに 1 回だけ警告する。(4) `RenderingCoordinator` はシーンが要求した RTGI・DDGI を別に持ち、ティアの許可とプローブ数の倍率を掛けた値を有効な値として持つ。`IsRTGIEnabled`・`GetDDGIVolumeParameters` は有効な値を、`IsRTGIRequested`・`GetRequestedDDGIVolumeParameters` は要求を返し、パケットは有効な値をそのまま使う。退避して戻す 3 か所(ウォームアップ・ランチャー・荒野の共通光)は要求を退避する。(5) `Shadow.MaxDistance` を太陽の影の到達距離の上限にし(0 は上限なし。High 0・Medium 200 m・Low 60 m)、シーンが距離を指定したときも指定しないとき(パスの既定 80 m)も CSM と VSM の両方に掛ける。`scene_max_distance_limit` は消した。(6) 点光源の影の失敗理由と起動引数のログの説明を日本語にした。
+- 訂正: 反復 4 の記録の「表を読めないときは組み込みの既定の表(High は今の値…)」の Medium・Low は、`MakeDefaultQualityTierTable` がそれぞれ別の既定値(`quality_tiers.json` と同じ値)を持つ。全段が High になるわけではない。
+- High で今の描画が変わらない理由: 影の上限 0 は掛けない、AO の段数 4・霧の歩数 32・LOD の倍率 1 はシェーダーとパスの今の定数と同じ、RTGI・DDGI は許可で倍率 1、パスの既定の影の距離 80 m は表で上書きしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`、`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。変更したシェーダー(gtao.frag・volumetrics.frag・volumetrics_probe.frag)は glslangValidator で exit=0。試験(QualityTierTableTest を含む)は作らない・回さない決まりで、verify の ctest の行は回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 値を渡すのに要る最小の変更として、タスクの書き換え範囲の外の `Assets/Shaders/gtao.frag`・`Assets/Shaders/Common/VolumetricsCommon.glsl`・`MegaGeometryPass.h/.cpp`・`Game/GameModes/Launcher/LauncherRoutine.cpp`・`Game/GameModes/Wasteland/WastelandCommonLight.cpp`(後の 2 つは各 1 行)を変えた。反復 4 の「要起票: AO.Samples・Volumetrics.Steps・LodBias」はこの反復で入れたので不要になった。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 引数なしと `--quality-tier=high` で Rendering3DTest(天球・地面・球・岩)とランチャーの各シーンが今と同じに見えること。`--quality-tier=low` で、荒野のように影の距離を指定するシーンの太陽の影が 60 m で切れ、RTGI・DDGI が切れて IBL + SSAO(2 段)へ落ちた見た目が崩れずに出ること。Medium・Low の数値は仮で、目標が決まったら人が `quality_tiers.json` を直す。
+- U15 追加設定の単調性を、値の無い段を登録時の既定値で補った 3 段で確かめる: 着地(直し 0 回)
+- U16 重い切り替えの判定からパスの有効化を外し、初めて資源を作るときだけパスの状態で重いとする: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 1(run-id: 20261217-225844、判断役の再開。反復 2 の差し戻しの直し)
+- Done: 評価者の指摘 2 件を直した。(1) 追加設定(ExtraKnobs)の並びを、登録済みのキーごとに値の無い段を登録時の既定値で補った 3 段の実効値で比べ、High ≥ Medium ≥ Low が崩れていれば警告する。`RegisterExtraKnob` の時点(そのキー)と `LoadTable` の後(登録済みの全キー)で確かめる(例: 既定値 0.5・High 0.25・Medium なし・Low 1.0 で high<medium と medium<low の 2 件)。表を読むときの「両方の段に値があるときの比較」は残した。ログの構成だけで動く。(2) `RequiresQualityResourceRebuild` を、値だけで資源の確保かパイプラインの作成が決まる 6 条件(影の解像度・点光源の影の解像度・RTGI・DDGI・プローブ数の倍率・Bloom の段数)に絞り、SSR・AO・DOF・MotionBlur・TAA の「無効から有効へ」を外した。一度も使っていないパスを有効にしたときだけ初めて資源を作る AO・DOF・MotionBlur・TAA は、パスの状態を見る `QualityTierEnablesUncreatedPasses` で判定し、`RenderingCoordinator::ApplyQualityTier` は両方の論理和で重い切り替えを決める。
+- 外した条件ごとの根拠(資源を作るか):
+  - SSR: `SSRPass::SetEnabled`(`SSRPass.h:95`)は `m_Settings.bEnabled` を書くだけで、`SSRPass.cpp:709` でシェーダーのフラグ `params.bEnabled` になるだけ。資源もパイプラインも作らないので常に軽い。
+  - AO: `SSAOPass::SetAOEnabled`(`SSAOPass.cpp:111-122`)はレンダーパスを捨て、次のフレームでレンダーパスとフレームバッファだけを作り直す(GPU のメモリの確保もパイプラインの作成も無いので軽い扱い)。パイプラインは `EnsureSSAOPipeline`・`EnsureBlurPipeline`(`SSAOPass.cpp:517,532,625-628,749-752`)が作り、既にあれば作らない。AO を無効で起動したときだけ未作成なので、`HasAOPipelines()` が偽のときだけ重い。
+  - DOF・MotionBlur: `IViewPass::SetEnabled` で切り替える。`View.cpp:215` は無効なパスを飛ばし、`View.cpp:223-229` で初めて有効になったフレームに `Initialize` を呼ぶ(DOF は `DepthOfFieldPass.inl:153` 以降でパイプラインとレンダーパスを作る。MotionBlur は `MotionBlurPass.inl:211` 以降で初期化し、`PrepareResources`(同 464 行以降)で画像とパイプラインを作る)。一度初期化した後は無効にしても資源は残るので、`IsInitialized()` が偽のときだけ重い。
+  - TAA: `TemporalAAPass` は後処理の積み重ねの初期化で必ず初期化される(`PostProcessStack.cpp:43`)。履歴の画像とパイプラインは最初に TAA を掛けたフレームの `PrepareResources`(`TemporalAAPass.inl:609-640`)で作り、寸法が変わるか `Shutdown` まで持つ。`HasHistoryResources()` が偽のときだけ重い。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`。構成からやり直したビルドで `[1019/1020] Linking CXX executable Game/Debug/Game.exe`。QualityManager.cpp・SceneView.cpp・RenderingCoordinator.cpp をコンパイルした行あり)。各単位で `git diff --numstat` と `--ignore-cr-at-eol --numstat` が一致。試験は作らない・回さない決まりで回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 問い合わせのために、タスクの書き換え範囲の外の `TemporalAAPass.h` に読むだけの関数 `HasHistoryResources()` を 1 つ足した。TAA を使わないカメラだけのシーンでも、履歴の資源が未作成のうちに TAA を許すティアへ戻すと重い切り替えになる(安全側。TAA を使うかはカメラが決めるので、切り替えの時点では分からない)。
+- Notes: 既定の表の High と Low の往復は、影の解像度・GI・Bloom の段数が変わるので今もウォームアップが回る。撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころは反復 2 の節と同じ。
+- U17 重い切り替えの判定を、GI は実効の状態の前後の差で、TAA・MotionBlur は今の描画先に合う資源の有無で決め、タスクの verify を回す: 着地(直し 0 回)
+### G19-GR107-QUALITY-TIERS 反復 1(run-id: 20261217-233557、判断役の再開。重い切り替えの判定の直し)
+- Done: 評価者の指摘 2 件を直した。(1) GI が重い切り替えかどうかは、ティアの欄の差でなく、シーンの要求を反映した実効の状態の前後で決める。`RenderingCoordinator::ApplyQualityTier` が `RefreshEffectiveGISettings` の前後で、パケットへ出るのと同じ RTGI の有効(`m_bRTGIEnabled && !m_bRayTracingForcedOff`)、DDGI の有効、前後とも DDGI が有効なときのプローブ数(X・Y・Z)を比べる。前後とも DDGI が無効なら `ddgi_probe_scale` の差では重くならず、シーンが RTGI を要求していなければ `rtgi` の差でも重くならない。`RequiresQualityResourceRebuild` は影の解像度・点光源の影の解像度・Bloom の段数だけになり、GI の欄は入っていない。(2) TAA と MotionBlur を有効に戻すときは、次のフレームの描画先(SceneColor)の寸法と形式に合う画像とパイプラインがそろっているかを `TemporalAAPass::HasResourcesFor`・`MotionBlurPass::HasResourcesFor` で調べ、そろっていなければ重い切り替えにする。両パスの `PrepareResources` の作り直しの判定も同じ関数を使う。寸法は `RenderingCoordinator` の内部解像度から描画時と同じ `Viewport::GetPixelRect` で出し、形式は SSR の出力(無ければ Lighting の出力)の形式を使う。寸法か形式が分からないときは直前のフレームの SceneColor で調べ、それも無ければ重い扱いにする。`TemporalAAPass::HasHistoryResources` は使う所が無くなったので消した。`MotionBlurPass` の作成の失敗のログ 2 件を日本語にした。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` は exit=0(`.harness/relay/G19-GR107-QUALITY-TIERS.verify/verify-1.txt`、`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。試験は作らない・回さない決まりで回していない。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- Notes: 安全側に倒れて余分にウォームアップが走る場合が残る。開発用の `NORVES_RT_GI=0` では、パケットを作るときに DDGI が切られるので、実効の DDGI の差で重い扱いになっても資源は作られない。TAA・MotionBlur を使わないカメラだけのシーンでも、合う資源が無ければ重い扱いになる(使うかはカメラが決めるので、切り替えの時点では分からない)。大きさの違うビューポートが複数あるときも重い扱いになる。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: DDGI を使わないシーンでティアを切り替えても画面が一瞬止まらないこと、TAA を切ったティアの間に描画の倍率を変えてから戻しても絵が乱れないこと。ほかは反復 2 の節と同じ。
+- U18 影のパスと Bloom のパスに「この値に合う資源がそろっているか」の関数を足し、資源を作る判定と共有する: 着地(直し 0 回)
+- U19 パケットへ渡す GI の実効の状態を 1 つの関数で求め、パケットの組み立てがそれを使う: 着地(直し 0 回)
+- U20 重い切り替えの判定を、今の描画経路にあって有効なパスが次のフレームで資源を作るかで決め、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS。重い切り替え(ウォームアップあり)の判定を、今の描画経路にあって有効なパスが切り替え後に資源を作るかで決める形にした。値だけを比べる `RequiresQualityResourceRebuild` は消した。太陽の影は `ShadowMapPass::HasShadowMapTargetsFor`、点光源の影は切り替え後の `Shadow.MaxPointLights` を掛けて影を落とす点光源が残るときだけ `HasPointShadowResourcesFor`、Bloom は有効なときだけ `HasMipChainFor`、GI は `ResolveEffectiveGIState` の前後の差(LightingPass が有効なときだけ)で見る。`--renderer=path-tracing` のときは重くしない。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`[1019/1020] Linking CXX executable Game/Debug/Game.exe`)。
+- Notes: 点光源の影は方式が Cube でも Vsm でも `ShadowMapPass::Declare` がキューブ配列を用意するので、どちらの方式も同じ関数で判定する。VSM のページ表は最大灯数分を初期化時に確保し、ティアでは作り直さない。点光源の数は `SceneView::GetLightProxies()` とメインカメラから、パケットと同じ `BuildPointShadowSnapshot`・`LimitPointShadowLights` で数える。
+- Notes: 既知の限界。判定から次のパケットまでの間に影を落とす点光源が 0 灯から増えると初回の資源の作成を見逃す(逆に 0 灯になると余分にウォームアップする)。Bloom の各段をまだ一度も作っていないうちに切り替えると重いと判定する。GI を切るだけの切り替えも、実効の状態が変われば重いと判定する。
+- Notes: 撮影・アプリの起動・GPU の計測の確かめは回さない決まり。人が見るときの見どころ: 影を落とす点光源のあるシーンで `--quality-tier=medium` から High へ切り替えたときの点光源の影の出方と、ログの「資源の作り直し: あり/なし」。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- U21 有効に戻すパスの判定を、有効な SceneView・有効な SSAOPass・TAA を掛けるビューポートだけに絞り、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS の差し戻し 3 件を直した(U21)。主の SceneView が無効のあいだはティアを切り替えてもウォームアップを呼ばず値だけ写す。SSAOPass 自体が無効なら AO のパイプラインの有無を見ない。TAA の資源は、切り替え後に TAA を掛けるビューポート(有効で描ける寸法がある・表示モードが Normal・カメラが TemporalAA を選ぶか TAA の強制指定がある)の寸法だけで調べる。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: Rendering3DTest を `--quality-tier=low` で起動し、実行中に High へ切り替えたとき、FXAA のカメラだけなら画面が止まらずに切り替わること。TAA のカメラなら切り替えの直後に数フレームの準備が入り、ログに「ウォームアップを完了できませんでした」が出ないこと。
+- Notes: 既知の限界。内部解像度が 0 のまま TAA を掛けるカメラがあるときは、寸法 0 で調べるので重い切り替えになる(初期化後は起きない)。主の SceneView が画面の一覧に無いときは、主カメラと内部解像度で TAA の対象を決める。
+- Next: G19-GR107-DYNAMIC-RES(動的解像度)、G19-GR107-CHECK(ティアごとの実測)。
+- U22 TAA の資源は最初に TAA を掛けるビューポートの寸法だけで調べ、主の SceneView が描かれないときは重い切り替えにしない。タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-QUALITY-TIERS(直し)。ティアの切り替えで、TAA の資源は主の SceneView のビューポートを番号順に見て最初に TAA の条件を満たした 1 つの寸法だけで調べる。主の SceneView に描けるビューポートが無いときは、有効な CanvasView が無く、ほかの有効な View にも描けるビューポートが無い場合だけ内部解像度で調べ、それ以外はどの欄の差でもウォームアップを呼ばない。ティアの値はどの場合も各パスへ写す。確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。
+- Notes: 撮影・アプリの起動の確かめは回さない決まり。人が見るときの見どころ: CanvasView を有効にして主画面のビューポートを無効にした状態でティアを切り替えても、画面が止まらないこと。
+
+- U3 FXAA と拡大とビネットを 1.0 を超える値に対応させる: 着地(直し 0 回)
+- U1 HDR の LUT を焼く台本と検査、LUT 本体、記録文書を足す: 着地(直し 1 回)
+- U5 表示設定のモデルに HDR の白とピークの試しの変更・確定・取り消しを足す: 着地(直し 1 回)
+- U2 トーンマップに HDR の LUT の演算子を足し、HDR の表示のときだけ使う: 着地(直し 0 回)
+- U4 既知の nit の矩形を描く試験の模様をトーンマップの段に足す: 着地(直し 0 回)
+- U6 HDR の調整の画面を足し、設定の画面から開けるようにする: 着地(直し 0 回)
+
+### G19-GR125-HDR-LUT 反復 1（完了。2026-12-26、run 20261226-092213）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` に `--list-views` と `--hdr-peak <nits>` を足し、Rec.2020・PQ・1000 nit の view から `Aces20HdrRec2020Peak1000.lut3d` を焼いた。view の一覧・閾値（10 ビットで 8 段）・白の扱いを比べた数は `Docs/RenderingValidation/R125HdrOutput.md` にある。
+  - トーンマップに `Aces20HdrLut` と、`OutputPeakNits`・`PaperWhiteNits` を足した。HDR で表示しているときだけ HDR の LUT を使う。白の明るさは LUT の前の露出で合わせる（LUT の後で掛けると、白が 203 nit のとき明部の 3 段が 1000 nit でつぶれるため）。ピークが 1000 nit より低いパネルでは、最後に BT.2390 の式で滑らかに抑える。
+  - HDR の LUT を読めないときは SDR の LUT、それも読めないときは ACES Filmic を使う。
+  - フィルムグレインとディザは、HDR では 1.0 を超える成分と負の成分を変えない。FXAA の輝度は、HDR では 1.0 を超える分だけ縮める。拡大は、HDR では中心の 4 画素の範囲に収め、余分な負の値を作らない。ビネットは負の倍率を掛けない。
+  - 決めた明るさ（nit）の矩形を描く受け口 `HdrTestPattern` を足した。設定の画面に「HDR の調整」を足し、白の明るさと画面の明るさの上限を目で合わせられるようにした。HDR で表示していないときは開けず、理由を出す。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0。焼き直しはバイト一致、チャートの誤差は最大 1.062 段。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（6 つの単位を合わせた全体のビルド）。
+  - 触ったシェーダー（`tonemapping.frag`・`fxaa.frag`・`upscale.frag`）と `blit.frag` の文法の確かめが exit=0。
+  - 調整の画面の配置を 7 つの窓の大きさ × UI の倍率 0.5・2.5 で計算し、重なりとはみ出しは無かった。10000 nit の矩形は最大で画面の 4.5%。
+  - 決定・取り消し・自動に戻す・画面を閉じる・HDR が切れる、の 5 つの流れをコードで追った。終わるときは必ず模様が消え、決定以外は元の値に戻る。
+  - 完了条件 (6) の試験は、試験を作らない決まりなので作っていない。撮影・計測・アプリの起動もしていない。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify.txt`・`-build.txt`・`-shader-check.txt`。
+- Next: 人が HDR のモニターで見るときの見どころ:
+  - 設定の「HDR」をオンにして「HDR の調整」を開く。灰と白の四角、二重の四角が出ること。画面の明るさの上限を上げると、内側の四角が見えなくなること。
+  - `--hdr=on --tone-map=aces20-lut` で起動し、明るい所が白を超えて光ること。
+- Notes:
+  - HDR の LUT を使うのは、View の演算子が ACES 2.0（`Aces20Lut`・`Aces20HdrLut`）のときだけにした。既定の ACES Filmic の場面は、見た目を勝手に変えない決まり（絶対規則 7）のため、HDR で表示しても 1.0 を超えない。
+  - 純青に近い色では OCIO の変換の結果が急に変わるため、白が 160 nit と 203 nit の参考の計算で、補間の誤差が閾値を超える画素がある（最大 32.8 段）。詳細は `R125HdrOutput.md` の「既知の制限」。
+  - 引数なし（SDR）の `BakeAcesOutputLut.py --verify` は、この PC では変更前から落ちる。焼き直した結果が置いてある LUT とバイト一致せず、比べる基準のファイルも無い。変更の前後で出力は同じ。
+  - この PC に OCIO が無かったので、opencolorio 2.5.2 を `~/.local/lib/python3.10/site-packages/` に入れた（`PyOpenColorIO/` と `opencolorio-2.5.2.dist-info/` の追加だけ。消せば元に戻る）。
+  - `paths` の外で変えたファイル: `upscale.frag`・`UpscalePass.h`（負の値を防ぐため）、`HdrTestPattern.h`（受け口の新設）、`FrameCaptureTypes.h`（演算子の番号の説明だけ）、`Scripts/Terrain/DisplayTransform.py`（知らない演算子を別の式で計算せずエラーにする）、`Assets/Text/ja.strings.json`（画面の文言）。
+  - 調整の画面では、UI と別に描かれる粒子や、縁をぼかす処理・拡大の影響が模様の縁に重なることがある。窓の幅が 410 px 未満か高さが 240 px 未満だと、文字の一部が欠けることがある。
+  - フレームごとの定数を使えない予備の提示の経路では、模様もパネルのピークで切られる。
+- U7 トーンマップの出力の上限と、白の明るさを上書きしたときの換算を直す: 着地(直し 0 回)
+- U8 HDR の調整の画面で、ピークが白を下回らないようにする: 着地(直し 1 回)
+- U9 補間の誤差を合否に使う範囲と、直した出力の決まりを文書と台本に書く: 着地(直し 1 回)
+
+### G19-GR125-HDR-LUT 反復 2（差し戻しの直し。完了。2026-12-26、run 20261226-092213）
+- Done:
+  - 色覚の補正を掛けても、HDR の出力が 1000 nit とパネルのピークの低いほうを超えないようにした（上限の処理を、HDR の LUT を使うときはいつも最後に掛ける）。
+  - `ToneMappingSettings.PaperWhiteNits` で白を上書きしたとき、効くのは LUT の前の露出だけにした。出力の 1.0 は、提示の段が掛け戻す表示の設定の白にいつもそろう。`OutputPeakNits` の上書きも、表示のピークを超えないようにした。
+  - HDR の調整の画面で、ピークのスライダーの下限を今試している白にした。内側の矩形・数字・つまみ・確定で保存する値は、実際に使われるピーク（白以上）でそろう。白を下げ直すと、確定するまでは選んだピークに戻る。
+  - 補間の誤差の合否は「元のチャートを LUT にそのまま入れたとき、10 ビットで 8 段以内」だけで決めると、`R8ColorManagement.md`・`R125HdrOutput.md`・検査の出力に明記した。
+  - `BakeAcesOutputLut.py` の英語のエラーの説明を日本語にした。
+- 確かめ:
+  - `python Scripts/BakeAcesOutputLut.py --hdr-peak 1000 --verify` が exit=0（LUT は前と同じバイト。チャートの誤差は最大 1.062 段）。
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0。触ったシェーダーと `blit.frag` などの文法の確かめも exit=0。
+  - 式を写した計算: 指摘の色（格子点 (52, 0, 52)、Protan の補正 1.0）は 1226 nit だったものが 1000 nit に収まる。表示の白 200・上書き 100 で、1000 nit の白は 1000 nit、中間の灰は約 10 nit。上書きも補正も無いときの出力は、直す前と float の丸めの範囲で同じ。
+  - 調整の画面は 6 つの操作の流れをコードで追い、矩形・数字・保存する値がそろうことを確かめた。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-092213/` の `G19-GR125-HDR-LUT-bake-verify-2.txt`・`-build-2.txt`・`-shader-check-2.txt`・`-nits-check.txt`。
+- Next: ランナーの評価。人が HDR のモニターで見るときは、反復 1 の見どころに加えて、HDR の調整で白を 500 nit まで上げるとピークの数字と内側の四角も 500 nit 以上になること、白を下げると元のピークに戻ることを見る。
+- Notes:
+  - 露出を掛けた後の誤差を合否に入れない理由: 青の強い色で OCIO の変換の結果が急に変わり、65³ の格子の配置を 99 通り試しても、白 80〜500 nit の全部で 8 段以内になるものは無かった（最も小さいもので 51.1 段）。今の LUT では、白が 150・160・190〜250 nit のとき、青の強い一部の色が最大 56.9 段ずれる。
+
+- G19-GR125-HDR-LUT 要起票: 新規チェックアウトで `python Scripts/BakeAcesOutputLut.py --verify` を実行すると、SDR 用の処理が削除済みの `Test/Core/Rendering/Baselines/RenderingValidation/` 配下の3ファイルを照合して失敗します。変更前からの問題です。
+
+## G19-GR107-QUALITY-TIERS-P1 初期化済みの RenderingCoordinator の Initialize の再呼び出し 完了（2026-12-26、run 20261226-120341・反復 1）
+- Done: コードの変更なし。完了条件の中身は、前のタスク G19-GR107-QUALITY-TIERS のコミット f059990be で済んでいた。コードを読んで次を確かめた。
+  - 初期化済みの `RenderingCoordinator::Initialize` は、設定に触る前に真を返す（`RenderingCoordinator.cpp` 3122〜3125 行）。`m_QualitySettings`・`m_bRTGIEnabled`・`m_DDGIVolume` は変わらない。
+  - 最初の `Initialize` と `Shutdown` の後の `Initialize` は、`InitialQualitySettings` を写して GI の有効な設定を作り直し（3126〜3127 行）、SceneView の各パスへ写す（3645 行）。前もって `SetRTGIEnabled`・`SetDDGIVolumeParameters` で渡した値は別のメンバに残り、作り直しで使われる。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0（`[1104/1105] Linking CXX executable Game/Debug/Game.exe`）。出力は `.harness/runs/20261226-120341/verify-1.txt`。試験は作らない・回さない決まりで回していない。
+- Next: なし。
+- Notes: 見た目の変化は無いので、人が見る所は無い。アプリの起動はしていない。
+
+- U1 AO の標本数・霧の歩数・LOD のバイアスを定数バッファと設定の口から渡し、品質の表にそろえる: 着地(直し 1 回)
+
+### G19-GR107-DYNAMIC-RES-P1（完了。2026-12-26、run 20261226-115722・反復 1）
+- Done:
+  - GTAO のスライスの数と片側の段数を、`gtao.frag` の定数でなく定数バッファ（`GTAOParams.sampleParams`）から読むようにした。`SSAOPass::SetSampleCount(スライス, 段)` で変える。既定は 2 と 4。
+  - 霧の歩数を `VolumetricsPass::SetStepCount(空気遠近, 霧だけ)` で変え、定数バッファで渡すようにした。既定は 32 と 24。局所霧は、ティアに関わらずいつも 16 歩にした。参照用の 256 歩と遠方の 8 歩は変えていない。
+  - `MegaGeometryPass::SetLODBias` を足した。0 以下と有限でない値は警告を出して拒否し、前の値を保つ。環境変数 `NORVES_MEGA_LOD_ERROR_PX` に正しい値があるときは、いつもその値を使う（前は環境変数の値にティアの倍率が掛かっていた）。
+  - 品質の表に `ao.slices` と `volumetrics.fog_only_steps` を足した。範囲外の値のクランプ、欠けたキーの既定、ティア間の並びの警告も、ほかの項目と同じように働く。表の読み込みとフレームの境目での適用は G19-GR107-QUALITY-TIERS で入ったものを使っている。
+- 確かめ:
+  - `cmake --build build --config Debug --target Game -- /m:1` が exit=0（ImGui と文字描画を有効にした既定の構成）。
+  - 触ったシェーダー（`gtao.frag`・`volumetrics.frag`・`volumetrics_probe.frag`）と、`CloudLayerCommon.glsl` を使う雲の 3 本の文法の確かめが exit=0（逆 Z と標準 Z の両方）。
+  - 試験は作っていない・回していない。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 証拠: `.harness/runs/20261226-115722/` の `G19-GR107-DYNAMIC-RES-P1-build.txt`・`-shader-check.txt`・`-U1-verify.txt`。
+- Next: ランナーの評価。人が見るときの見どころ: `--quality-tier=high` の荒野と Rendering3DTest が前と同じに見えること。`--quality-tier=low` で、岩の接地部の陰（AO）、遠景の霞の縞、離れた岩の形の粗さが許せる範囲か。
+- Notes:
+  - High の描画に使う値は前と同じ（GTAO 2・4、霧 32・24・局所霧 16、LOD 1.0）。
+  - Medium と Low は局所霧の歩数だけ変わる（前はそれぞれ 12 歩と 8 歩、今は 16 歩）。完了条件の「局所霧の 16 歩は変えない」に合わせた。スライスの数は 3 つのティアとも 2、霧だけの歩数は Medium 18・Low 12 で、前の描画と同じ値。
+  - 大気の書き出し（`--atmosphere-dump`）は、記録する歩数とずれないよう、ティアに関わらず 32 歩と 24 歩で評価する。
+  - `paths` の外で変えたファイル: `SceneView.cpp`（ティアの値を各パスへ写す 3 行）、`FrameCaptureTypes.h`・`CloudLayerCommon.glsl`・`Scripts/Terrain/CloudDumpCheck.py`（なくした定数の名前を指していたコメントだけ）。
+
+- U1 LUT の照合を段数の差で決め、削除済みの 3 ファイルの処理を外す: 着地(直し 0 回)
+
+## G19-GR125-HDR-LUT-P1 LUT の照合の決まりの直しと、削除済みの 3 ファイルの処理の削除 完了（2026-12-26、run 20261226-121119・反復 1）
+- Done:
+  - `Scripts/BakeAcesOutputLut.py` は、引数なしなら SDR の LUT だけを書き出す。`Test/` の 3 ファイルの照合と書き出しは消した。
+  - `--verify` の照合を SDR と HDR で共通にした。ファイルの有無・大きさ・見出しを確かめ、本体は half で表せる隣どうしの値の 4 段以内の差なら合格とする。有限でない値があれば不合格。
+  - 補間の誤差と白の明るさは、置いてある LUT ファイルの値で調べる。閾値は変えていない。
+  - `R8ColorManagement.md` と `R125HdrOutput.md` の説明を合わせた。LUT の 2 ファイルは変えていない。
+- 検証: SDR と HDR の `--verify` がどちらも `RESULT=PASS`・exit=0。SDR は 121 成分が違い、最大 2 段。HDR はバイト一致。`git diff --exit-code b855fa425 -- Assets/ColorManagement` も exit=0。4 段は合格、5 段・ファイル無し・大きさ違い・見出し違い・有限でない値は不合格になることも、一時フォルダの写しで確かめた。
+- 証拠: `.harness/runs/20261226-121119/` の `verify-1.txt`〜`verify-3.txt`・`unit-verify.txt`。
+- Next: ランナーの評価。
+- Notes: 有限でない値は、バイト一致していても不合格にした。C++ とシェーダーは変えていないので Game はビルドしていない。試験は作っていない・回していない。見た目の変化は無い。
+
+- U3 起動の設定から報告の保存先・退避先の名前・窓の抑止を決める: 着地(直し 0 回)
+- U1 Thread に開始と命名のフックを足す: 着地(直し 1 回)
+- U2 Windows のクラッシュのハンドラを設置する関数を Platform に足す: 着地(直し 2 回)
+- U4 致命の窓に報告の保存先とフォルダを開く口を足す: 着地(直し 0 回)
+- U5 前回の異常終了の印(Reports/.session)の読み書きを作る: 着地(直し 0 回)
+- U7 Vulkan の GPU の情報と候補を報告へ公開し、デバイスの作成の後に UEF を設定し直す: 着地(直し 0 回)
+- U13 dbghelp のライブラリの名前を小文字にそろえる: 着地(直し 0 回)
+- U6 Diagnostics のハンドラの設置と、描画の致命・起動の失敗・窓の入口を作る: 着地(直し 0 回)
+- U8 WinMain の順序を変え、印の開始と終了をつなぐ: 着地(直し 0 回)
+- U9 描画の致命と起動の失敗を報告と窓へつなぐ: 着地(直し 0 回)
+- U10 開発ビルドだけの故意のクラッシュ(--debug-crash)を作る: 着地(直し 0 回)
+- U11 クラッシュの報告の文書を書く: 着地(直し 0 回)
+- U14 故意のクラッシュの報告を検査する台本 Test-CrashReport.ps1 を書く: 着地(直し 0 回)
+- U12 ApplicationProcessor の起動の失敗の理由と故意のクラッシュをつなぎ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS クラッシュのハンドラと前回の異常終了の印(2026-12-18、run 20261218-025221 の反復 3、完了)
+- Done: `WinMain` を「引数の解析 → `Diagnostics::InstallHandlers()` → `CreateApplicationBootConfig()` → `ConfigureStorage(config)` → `BeginCrashSession`」の順にし、`LaunchApplication` の後で `EndCrashSession`・`ShutdownCrashReporter` を呼ぶ。`InstallHandlers` は UEF・`_set_abort_behavior`・purecall・不正な引数のハンドラをプロセスに、`std::set_terminate`・`signal(SIGABRT)`・`SetThreadStackGuarantee`(64 KiB)を呼んだスレッドに設置し、`Thread` の開始と命名のフック(関数ポインタ)で RenderThread と JobSystem のワーカーにも同じ設定とスレッドの名前の登録をする。Vulkan のデバイスの作成の後に UEF を設定し直す。保存先は `--user-data-dir` > `NORVES_USER_DATA_DIR` > `%LOCALAPPDATA%/NorvesLib/<UserDataFolderName>/` > `%TEMP%/NorvesLib/<名前>/`。描画の致命は `Engine::ReportFatalError` の最初の 1 件から `ReportRenderFatal`(GpuDeviceLost は kind=GpuLost)、起動中は起動の失敗の理由として保留する。起動の失敗は `ApplicationProcessor::Initialize` の 23 か所の失敗・`Run` の -1・`InitializePlatform` の失敗で理由を覚え、`AppLauncher` が kind=StartupFailure の報告を書く(GPU の名前・API の版・候補と足りない拡張と機能が入る)。窓は既存の `ShowFatalErrorDialog` に報告のフォルダを添えて別のスレッドから出し、はい/いいえでフォルダを開く。抑止は既存の `--no-dialog`・`NORVES_NO_DIALOG`。`Reports/.session` に state=running・build・pid を書き、報告の後は reported、正常の終了で clean。次の起動で running なら `Reports/<時刻>-unknown-exit/` に前回の .session と(開発ビルドは)Game.log を写し、`BUILD_INFO` の次に `PREVIOUS_SESSION_UNKNOWN_EXIT` を 1 行出す。開発ビルドだけ `--debug-crash=<kind>[@frame=N]`(8 種)を足した。`Scripts/Test-CrashReport.ps1` と `Docs/Architecture/CrashReporting.md` を書いた。`Dbghelp.lib` の綴りを小文字にした(大文字と小文字を区別する環境の Release のリンクの失敗)。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。撮影・計測・アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Game を `--no-dialog` なしで `--debug-crash=av-game@frame=60` などで起動し、落ちた後の窓に保存先が出て「はい」でフォルダが開くこと。`--debug-crash=startup-fail` で起動の失敗の窓が出ること。強制終了の次の起動で Game.log に `PREVIOUS_SESSION_UNKNOWN_EXIT` が出ること。種別ごとの報告は `Scripts/Test-CrashReport.ps1 -Configuration RelWithDebInfo` で見る(G19-GR112-CRASH-CHECK)。
+- 採った判断: デバッガが付いていてハンドラを設置しないときは `.session` を書かない(デバッガで止めた起動を次の起動で異常終了と取り違えないため)。致命の情報の無い起動の失敗にも窓「起動に失敗したため終了します。」を出す(終了コードは今の -1 のまま)。`@frame` を省いたときは 1。描画側の故意のクラッシュは開発専用の overlay のパスで発火し、パケットが飛んでも 1 回に絞る。
+- 既知の限界: abort・terminate・purecall・不正な引数で落ちたときの終了コードは CRT の abort と同じ 3 で、適合する GPU が無いときの終了コード 3 と同じ値になる(この変更の前から abort は 3)。`Test-CrashReport.ps1` の `taskkill ... 2>$null` は Windows PowerShell 5.1 で `$ErrorActionPreference='Stop'` のとき、プロセスが先に終わる競合で失敗として止まりうる(実機の確かめで見る)。report.txt の `game_frame`・`game_stage`・`render_*`・`pass_history` はまだ記録されず 0 か空(G19-GR112-GPU-LOST が段とパスの記録を受け持つ)。MSVC の terminate・SIGABRT のスレッド単位の性質と Release の abort が UEF を通らない件は実機で確かめる。
+- Next: G19-GR112-GPU-LOST、G19-GR112-CRASH-CHECK(実機の起動の確かめ。今は回さない決まりで保留)。
+- Notes: 危険地帯(`Thread::Start`・`Thread.h`・`BootConfig.h`・RHI/Vulkan・Public API)を含むので評価者を通す。
+- U18 描画の致命のログで例外が出ても報告し、起動の失敗のログを日本語にする: 着地(直し 0 回)
+- U15 スレッドの名前を本処理の前に OS と報告の表へ登録する(全構成): 着地(直し 0 回)
+- U16 報告の保存先に書けなければ一時フォルダへ退避し、窓の抑止を先に設定できるようにする: 着地(直し 0 回)
+- U17 起動の入口で窓の抑止とデバッガの扱いをそろえ、前回のログの場所を .session に残す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し(2026-12-18、run 20261218-075221 の反復 1、完了)
+- Done: スレッドは開始時、本処理の前に名前を OS(`SetThreadDescription`)と報告の表へ登録する(`Thread::Start` が開始時点の名前の写しを使う。開始前の `SetName` も効く)。RenderThread は Release でも名前を付けてから開始する。報告の保存先は、起動時に `Reports` に試しのファイルを作れなければ一時フォルダへ切り替え、報告の時に設定先で報告のフォルダか `report.txt` を作れなければ一時フォルダで 1 回だけやり直す。`WinMain` は引数の解析の直後に窓の抑止(`--no-dialog`・`NORVES_NO_DIALOG`)を決め、起動設定を作る途中の異常にも効かせる。デバッガが付いていてハンドラを設置しないときは、保存先の初期化も、起動の失敗と描画の致命の報告もしない。`.session` の running に今回のログの絶対パス `log=` を書き、次の起動では記録した場所のログを写す(`log=` の無い古い `.session` だけ今の作業ディレクトリのログ名を使う)。描画の致命のログの整形で例外が出ても報告を書く。起動の失敗のログの説明文を日本語にした。`Docs/Architecture/CrashReporting.md` を合わせた。
+- 確かめ: `node ~/.agent-workflow/units.mjs verify` で Debug と Release の Game のビルドがどちらも終了コード 0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。ctest の行は試験を回さない決まりで回していない。`Test-CrashReport.ps1` の構文の検査はこの PC に PowerShell が無いので未確認。アプリの起動の確かめは回さない決まり。
+- 人が見るときの見どころ: Release の Game で `--debug-crash` は使えないので、RelWithDebInfo で `--debug-crash=av-render@frame=60 --no-dialog` を渡して落とし、report.txt の `thread_name` が `RenderThread` になること。`--user-data-dir` に書き込み禁止のフォルダを渡すと報告が `%TEMP%/NorvesLib/Game/Reports/` に出ること。作業ディレクトリを変えて強制終了と再起動をすると、unknown-exit に前回の場所の Game.log が写ること。
+- 採った判断: Game の `UserDataFolderName` は `Game` のままにした。タスクの決めごと(1)の「保存先は G8-S11 の決定と同じ場所」を優先し、セーブ・設定・パイプラインのキャッシュの場所(`%LOCALAPPDATA%/NorvesLib/Game/`)を動かさないため。`NorvesGame` へ移すなら、既存のデータの移し替えと `Game/GameApplicationHandler.cpp` のセーブの上書き先の固定の名前 `Game`(4779 行)を同じ変更で直す。描画スレッドの名前のため `Library/Core/Private/Rendering/RenderThread.cpp`(paths の外)のスレッドを作る 3 行を変えた。
+- Notes: 危険地帯(`Thread::Start`・`Thread.h`・RenderThread)を含むので評価者を通す。
+- U19 ジョブシステムのワーカーと監視スレッドを、名前を付けてから開始する: 着地(直し 0 回)
+- U20 スレッド名の表をワーカーの上限に合わせて広げ、起動の失敗のログを日本語にする: 着地(直し 0 回)
+- U21 前回の異常終了の印を、書けなければ一時フォルダで 1 回だけやり直し、ログの無い構成でも空の log= を書く: 着地(直し 1 回)
+- U22 文書を今の振る舞いに合わせ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 2 回目(2026-12-18、run 20261218-084916 の反復 1、完了)
+- Done: JobSystem のワーカーと監視スレッドを「作る → `SetName` → `Start`」の順にし、開始直後に落ちても名前が報告に残る。報告用のスレッド名の表を 512 件にした(`--job-workers` の上限 256 本 + ほかのスレッドの余裕を `static_assert` で示す)。`Initialize` の `catch (...)` のログを日本語にした。
+- Done: `.session` の running には常に `log=` を書く(Release やパスを残せないときは空)。起動時の試しに `Reports` の子フォルダの作成と既存の `.session` の置き換えを加えた。退避先・`session.txt`・ログの写し・`.session` のどれかを書けなければ、ログを開く前に一時フォルダで 1 回だけやり直す。一時フォルダに `.session` が無いときだけ元の `Reports/.session` を読み、退避後に読んだ側の `.session` を消す。`WinMain` は `BeginCrashSession` の失敗を受け、開発ビルドで前回のログを写せていなければ今回のログを `<名前>-<プロセスID>.log` で開く。記録できなかったときは開発ビルドのログに `CRASH_SESSION_NOT_RECORDED` が出る。
+- Done: `Docs/Architecture/CrashReporting.md` に、Game の既定の名前が `Game` で、変えるときはセーブと設定の移行と `GameApplicationHandler.cpp` の固定名の変更が要ることと、上の振る舞いを書いた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。
+- 採った判断: 判断役の決定どおり Game の既定のフォルダ名は `Game` のまま。前回のログを保存先にも一時フォルダにも写せなかったときは、前回のログの名前ではなく今回のログの名前を替える(前回のログの場所を動かさないため)。64 MiB を超えて写さないログは今までどおり名前を替えない。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<一時フォルダ> --no-dialog` を付けて起動し、taskkill の後にもう一度起動すると `Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入る。`--job-workers=256 --debug-crash=av-render@frame=60` で `report.txt` の `thread_name` が `RenderThread` になる。実機での確かめは G19-GR112-CRASH-CHECK。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(`Thread::Start` まわり・JobSystem・Public API)を含むので評価者を通す。元の `Reports/.session` が消せず、一時フォルダに古い `.session` が残っている状態で元の場所に新しい running が残ると見つけられない(一時フォルダに `.session` があると元の場所を読まないため)。
+- U25 U23・U24 の差分を当て直し、文書を前回の決め方とログの別名と窓の扱いに合わせる: 着地(直し 1 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 3 回目(2026-12-26、run 20261226-044146 の反復 1、完了)
+- Done: 起動時に、指定先の `Reports/.session` と一時フォルダの `%TEMP%/NorvesLib/<名前>/Reports/.session` の両方を読み、`start=`(その起動の開始時刻。1601 年 1 月 1 日 0 時 UTC からの 100 ns 単位の整数)の新しい方を前回とする。`start=` の無い古い形式は最も古い扱い、同じ値なら `running`、両方 `running` なら指定先。`running`・`clean`・`reported` のどれにも同じ `start=` を書く。「一時フォルダに無いときだけ元を読む」と「読んだ側の `.session` を消す」はやめた。
+- Done: 前回が `running` のときは、前回のログの退避を先に済ませ、その結果で今回のログの名前を決めてから `running` を書く。前回のログが今回のログと同じファイルで、写せなかった(読めない・64 MiB を超える・書けない・退避先を作れない)か、今回の `.session` をどこにも書けなかったときは、今回のログを `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたときは `log=` にその絶対パスを書く。`BeginCrashSession` は、記録できたか・前回のログを写せたか・別名を使うかを別々に返す。
+- Done: 補助のスレッドを作れない・動かせないときは、落ちた後だけでなく起動の失敗と描画の致命の失敗でも窓を出さない(呼び出し元のスレッドで窓の関数を呼ばない)。
+- Done: `Docs/Architecture/CrashReporting.md` の「前回の異常終了の印」と「エラーを知らせる窓」を上の振る舞いに合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラーと警告 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`。`Scripts/Test-CrashReport.ps1` の構文検査はこの PC では回せず未確認。アプリの起動と試験は回していない(回さない決まり)。
+- 採った判断: (a) 前回の決め方・ログの別名・窓の扱いは判断役の決定(2026-12-18)のとおりにした。(b) 別名の絶対パスを `log=` に書けない(取得できない・改行を含む・長すぎる)ときも、今回のログは別名で開き、`log=` は空にする(前回のログを上書きしないことを優先した)。(c) 起動の前に行う確認(`PreflightCheck`。別のタスクで入った経路で、報告を書かず終了コード 1 で終える)の窓は、起動の失敗の報告の経路ではないので変えていない(呼び出し元のスレッドで出る)。
+- 既知の限界: 別名になった回は、`Game.log` だけを読むスクリプトが今回のログを見つけられない。`start=` は OS の時計の値なので、時計を戻すと前回を取り違えることがある。読んだ印は消さないので、一時フォルダに `running` が残ったまま `--user-data-dir` を起動のたびに新しいフォルダにすると、その `running` を毎回前回として退避する(指定先を変えなければ 1 回で済む)。`STARTUP_FAILURE_EXIT`・`FATAL_ERROR_EXIT` の `dialog=shown` は窓を出す前に書くので、補助のスレッドを使えず窓が出なかったときも `shown` のまま残る。
+- 人が見るときの見どころ: RelWithDebInfo で `--user-data-dir=<フォルダ> --no-dialog` を付けて起動し、taskkill の後に同じ引数でもう一度起動すると、`Reports/<時刻>-unknown-exit/` に前回の `Game.log` と `session.txt` が入り、`Reports/.session` に `start=` の行がある。taskkill の後に前回の `Game.log` を読み取り禁止にしてから起動し直すと、今回のログが `Game-<プロセスID>.log` になり、`.session` の `log=` がそのパスになる。実機では G19-GR112-CRASH-CHECK で確かめる。
+- Next: G19-GR112-CRASH-CHECK(台本 `Scripts/Test-CrashReport.ps1` を Windows で回す)。
+- Notes: 危険地帯(Public API の `CrashSession.h`・`PlatformCrash.h` と `WinMain`)を含むので評価者を通す。前の節の Notes に書いた限界(一時フォルダに `.session` があると元の場所を読まない)は、両方を読む決め方にしたので無くなった。
+- U27 クラッシュの報告が記憶する一時フォルダを TEMP、TMP、GetTempPathW の順で決める: 着地(直し 0 回)
+- U26 前回を判定できないときは今回のログを別名で開き、切り替えた先にも退避し、WinMain が記録の成否を受け取る: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 1、途中)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(判断役の指示)。衝突は 3 か所。`Engine.cpp` の include は両方を残した。`CrashBreadcrumbs.h` の `RegisterCrashThreadName` の説明は、統合ブランチ側の「同じ ID への登録は 1 人ずつ」を残し、「64 件の表」という古い記述を消した(表の大きさは 512 のまま)。`PROGRESS.md` は統合ブランチの内容の後ろにこのタスクの記録を置いた。取り込みの直後に通常の構成で Debug と Release の Game をビルドし、どちらも exit=0(`.harness/runs/20261226-104537/postmerge-verify-1.txt`・`postmerge-verify-2.txt`)。
+- Done(指摘 1): 前回の `.session` の読み取りを「無い・読めた・読めない」に分けた。指定先か一時フォルダの `.session` を読めない(ファイルが無い場合は除く)、有効な印が 1 つも無いのに空か `state` の分からない `.session` がある、判定の途中で例外が出た、のどれかに当たる起動では、開発ビルドは今回のログを必ず `<名前>-<プロセスID>.<拡張子>` で開き、`.session` を書けたら `log=` にその絶対パスを書く。読めた側に有効な印があれば、それを前回として今までどおり退避する。この保護はその起動だけに効く。
+- Done(指摘 2): クラッシュの報告が起動時に覚える一時フォルダを、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらも使えないときだけ `GetTempPathW` の順で決める。環境変数の値は `GetFullPathNameW` で絶対パスにする。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使う。
+- Done(指摘 3): 保存先を一時フォルダへ切り替えたとき、前回が `running` なら、元の保存先で退避が済んでいても、切り替えた先の `Reports` に `<時刻>-unknown-exit/` を作ってから今回の `.session` を書く。読み込み済みの中身を使い回し、元の保存先の退避フォルダは消さない。
+- Done(指摘 4): `BeginCrashSession` に `[[nodiscard]]` を付けた。`WinMain` はどの構成でも結果を受け取り、`bRecorded` が true のときだけ終了時に `EndCrashSession` を呼ぶ。Release にログは足していない。
+- 指摘ごとの再現条件を防ぐ行: (1) 指定先の `.session` を別のプロセスが排他で開いている場合は、`CrashSession.cpp:167` の `ReadSession` が「読めない」を返し、`:212` で「判定できない」になり、`:404` の判定と `:460` で今回のログが別名になる。判定の途中の例外は `:424`(判定が済んだ印)に届かないので、`:402` の初期値「判定できない」のまま別名になる。(2) `TEMP` と `TMP` が別の場所を指す場合は、`WindowsPlatformCrash.cpp:152`〜`:173` が `TEMP` を先に選ぶ。(3) `.session` の置き換えだけに失敗した場合は、`CrashSession.cpp:344` が保存先ごとに退避するので、`:450` のやり直しで一時フォルダにも `unknown-exit` ができる。(4) Release で記録に失敗した場合は、`WindowsEntryPoint.cpp:245`〜`:253` が `bRecorded` を受け取り、`EndCrashSession` を呼ばない。
+- 確かめ: 単位ごとのビルド(文字描画と ImGui を切った構成)は、指摘 1・3・4 の変更が Debug と Release の Game で EXIT=0、指摘 2 の変更が Debug の Game で EXIT=0(`.harness/relay/G19-GR112-CRASH-HANDLERS-U26-verify.txt`・`G19-GR112-CRASH-HANDLERS-U27-verify.txt`)。通常の構成での確かめは、文書を直した後に回す。アプリの起動と試験は回していない(回さない決まり)。
+- 採った判断: (a) 有効な印 1 つと、空か `state` の分からない `.session` 1 つの組は、判定できたものとして扱う(完了条件のとおり)。(b) `TEMP` に値があっても使えない(1023 文字を超える・絶対パスにできない)ときは `TMP`、それも使えなければ `GetTempPathW` へ進む。フォルダがあるか・書けるかは決めるときに確かめない。(c) 保存先は決まっているのに `.session` のパスを作れなかった場合は「読めない」に入れ、今回のログを別名にする。
+- Next: 残りは単位 U28(`Docs/Architecture/CrashReporting.md` を上の振る舞いに合わせ、タスクの verify を回す)。指示書は `.harness/relay/G19-GR112-CRASH-HANDLERS-U28.brief.md`。
+- Notes: 要起票: 保存先の名前に ASCII の英数字と `-`・`_`・`.` 以外の文字(空白など)があるか 64 文字を超えると、ユーザーデータの保存先が使う `%TEMP%/NorvesLib/<名前>/` と、クラッシュの報告が前回の印を探す `%TEMP%/NorvesLib/<置き換えた名前>/` が別のフォルダになり、既定の保存先を作れなかった起動が `%TEMP%` 側に残した `running` を、既定の保存先が使えるようになった次の起動が読まない(`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` と `CrashReporter.cpp` の `SetCrashFallbackFolderName`。Game の既定の名前 `Game` では起きない)。
+- U28 文書を判定できない場合・一時フォルダの決め方・切り替えた先への退避に合わせ、タスクの確かめを通す: 着地(直し 0 回)
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 4 回目(2026-12-26、run 20261226-104537 の反復 2、完了)
+- Done(文書): `Docs/Architecture/CrashReporting.md` を今の振る舞いに合わせた。(a) クラッシュの報告が使う一時フォルダは起動時に 1 回だけ決め、環境変数 `TEMP`、空か取得できなければ `TMP`、どちらからも絶対パスを得られないときだけ `GetTempPathW` の順であること。前回の `.session` を探す場所と、保存に失敗したときのやり直し先の両方がこのフォルダを使うこと。(b) 前回を判定できない場合(`.session` を読めない・有効な印が無いのに空か `state` の分からない `.session` がある・判定の途中で例外が出た)と、そのとき開発ビルドが今回のログを必ず別名で開くこと、この保護がその起動だけに効くこと。(c) 保存先を一時フォルダへ切り替えたとき、元の保存先で退避が済んでいても切り替えた先に `unknown-exit` を作ること、`PREVIOUS_SESSION_UNKNOWN_EXIT` の `copy` が最後に退避できたフォルダを指すこと。(d) 今回の `.session` を書けなかった起動は、どの構成でも終了時に `clean` を書かないこと。「`GetTempPathW` で取得した一時フォルダ」「退避が済んでいれば今回の `.session` だけを書き直す」という古い記述は消した。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(通常の構成。`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-104537/verify-iter2-1.txt`・`verify-iter2-2.txt`。文書の単位の確かめは `.harness/relay/G19-GR112-CRASH-HANDLERS-U28-verify.txt`(BOM なし・CRLF のまま、`git diff --numstat` と `--ignore-cr-at-eol --numstat` が同じ 49/18)。文書の記述は `CrashSession.cpp` の `ReadPreviousSession`・`SaveUnknownExit`・`PrepareSessionDirectory`・`BeginCrashSession`、`WindowsPlatformCrash.cpp` の `ReadTempDirectory`、`WindowsEntryPoint.cpp` の `WinMain` と突き合わせた。アプリの起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 人が実機で見るときの見どころ。(1) 指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを起動すると、ログが `Game-<プロセスID>.log` にでき、元の `Game.log` が残る。(2) `TEMP` と `TMP` を別のフォルダにして既定の保存先を作れない状態で落とし、次に既定の保存先を使える状態で起動すると、`TEMP` 側の `running` が前回として退避される。(3) 指定先で `.session` の置き換えだけを拒んだ状態で起動すると、一時フォルダ側の `Reports` にも `<時刻>-unknown-exit/` ができる。片方の `.session` がずっと読めない環境では、起動のたびに別名のログが増える(文書に書いた既知の限界)。
+- G19-GR112-CRASH-HANDLERS 要起票: `BootConfig::UserDataFolderName` に空白・非 ASCII 文字など（ASCII 英数字と `-`・`_`・`.` 以外）を含むか 64 文字を超える名前を設定し、既定のローカルアプリデータフォルダを作れない状態で起動して強制終了した後、既定の保存先が復旧した状態で再起動すると、`WindowsPlatformPaths.cpp` の `GetUserDataDirectoryUnder` が使った `%TEMP%/NorvesLib/<名前>/` と `CrashReporter.cpp` の `SetCrashFallbackFolderName` が作る `%TEMP%/NorvesLib/<置換後の名前>/` が一致せず、一時フォルダ側の `running` 印を見落とす（既定の `Game` では発生しない）。
+
+
+
+
+
+
+
+- U29 別名のログに起動時刻を足し、前回の判定の例外を場所ごとに受け、log= の長さの上限を .session の 16 KiB だけにする: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS 評価の差し戻しの直し 5 回目(2026-12-26、run 20261226-122130 の反復 1、完了)
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ(衝突は `PROGRESS.md` の 1 か所で、両方の節を残した)。そのうえで評価の指摘 3 件を直した。(a) 別名で開くログの名前を `<名前>-<プロセスID>-<起動時刻>.<拡張子>` にした(`WindowsEntryPoint.cpp`。起動時刻は `Platform::GetCrashUtcFileTime()` の値の 10 進)。プロセス ID が前回と同じでも、前回の別名のログと名前が重ならない。(b) 前回の判定の例外を、場所ごとに受けるようにした(`CrashSession.cpp`)。`.session` の読み取りで例外が出た候補だけを読めなかったものとし、もう片方で前回を選ぶ。前回のログの確認と読み取りで例外が出たらログは写さず、`session.txt` の退避と今回の `.session` の書き込みを続ける。退避と書き込みの例外は、書けなかったときと同じく一時フォルダでやり直す。(c) `PreviousSessionInfo::LogPath` を `.session` の上限と同じ 16 KiB にし、書く側は `.session` の全体が 16 KiB 以下かだけで判定する。(d) `CrashSession.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-122130/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 人が実機で見るときの見どころ。指定先の `Reports/.session` を別のプロセスで排他で開いたまま開発ビルドを 2 回起動すると、ログが `Game-<プロセスID>-<起動時刻>.log` の名前で起動ごとに別のファイルにでき、元の `Game.log` も残る。例外が出たときの動き(メモリが足りないときなど)と、長いパスの `log=` は実機で起こしにくいので、コードを読んで確かめた。採った判断: 2 つの `.session` が同じファイルかの比較で例外が出た起動も、前回を判定できないもの(今回のログは別名)にした。前回のログの確認や読み取りで例外が出たときは、ログを写す必要が無いとは確かめられないので `bPreviousLogSaved` を false にした。既知の限界: プロセス ID と起動時刻が両方一致する別名のログは上書きする。ログのパスを書くと `.session` が 16 KiB を超えるときは `log=` が空になり、次の起動でそのログを退避できない。
+
+- G19-GR112-CRASH-HANDLERS 要起票: アプリ名を `My Game` にしてローカルアプリデータに保存できない状態で起動し、強制終了後に保存できる状態で再起動すると、`My Game` と `My_Game` の違いで前回の異常終了を見落とします。`G19-GR112-CRASH-HANDLERS-P1` で起票済みです。
+
+- U1 マウスの選択の座標を内部解像度の画素に換算する: 着地(直し 0 回)
+
+## G19-GR107-DYNAMIC-RES-P2 マウスの選択を内部解像度に合わせる(2026-12-26、run 20261226-130618 の反復 1、完了)
+- Done: `Game/Input/PickingController.cpp` に、窓の画素の座標を内部解像度の画素の座標へ直す `ConvertToRenderPixels` を足し、クリック・Shift ドラッグの矩形・Ctrl ドラッグの球(途中の表示を含む)の 3 つで判定の前に使う。横と縦は別々に「`ResolvePrimarySceneViewport` が返す描画解像度 ÷ `GetScreen()` の大きさ」を掛ける。大きさが 0 か取れないときは、カメラが無効なときと同じく選択を空にする。`CameraPicking.h` は座標の単位の説明だけを直した。クリックとドラッグを見分けるしきい値と `LevelEditView.cpp` は変えていない。
+- 確かめ: `units.mjs verify` で Debug の Game のビルドが exit=0(`Game/Debug/Game.exe` のリンクまで)。出力は `.harness/runs/20261226-130618/verify-1.txt`。Game の起動と試験は回していない(回さない決まり)。
+- Next: このタスクの残りは無い。
+- Notes: 人が見るときの見どころ。Rendering3DTest で内部解像度の倍率を 0.5 にし、画面の中央と右下にある物をクリック・Shift ドラッグ・Ctrl ドラッグで選ぶと、見えている位置の物が選ばれ、選択の枠が付く。倍率 1.0 では今までと同じ位置で選べる。
+
+- U3 撮影の計測の検査に予算との比較を足す: 着地(直し 0 回)
+- U1 性能の予算の JSON・読み込み・超過の判定: 着地(直し 0 回)
+- U2 ビデオメモリの内訳の写し: 着地(直し 0 回)
+- U5 履歴の計測値を予算の判定へ流す: 着地(直し 0 回)
+- U6 性能の報告の集計と JSON の書き出し: 着地(直し 0 回)
+- U4 統計の窓の F3 での開閉と、時間の分位・パスごとの GPU の表: 着地(直し 0 回)
+- U7 `--perf-report` の接続と、統計の窓の違反・ヒッチ・ビデオメモリ: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 性能の予算・報告・統計の窓 完了（2026-12-26、run 20261226-102131・反復 2）
+- Done:
+  - `Assets/Config/perf_budget.json`: 値があるのは `frame_ms = 16.6` だけ。GPU・GameThread・RenderThread・パス・ビデオメモリ・ヒッチの項目は null（人が決める）。
+  - `PerfBudgetChecker`: 項目ごとに直近 60 フレームの p95 を予算と比べる（入り・抜けの条件は下の反復 3 の項）。予算の無い項目・null・除外の印のあるフレーム（起動直後・ロード中）は見ない。違反はログに出し、統計の窓で赤字にする。
+  - ビデオメモリの内訳（`RenderWorld::GetVideoMemoryBreakdown`）: ヒープの使用量と予算、3 つのプールの目標、固定のプール、プール以外、一時テクスチャとバッファのプール、数えていない分。予算の 90% を超えたら警告する（85% を下回ると解除）。
+  - `--perf-report=<json>`: 終了時に、構成・解像度・フレーム数・frame/GT/RT/GPU の p50・p95・p99、パスごとの p50・p95・max、ヒッチ、予算の違反、ビデオメモリの内訳を 1 つの JSON に書く。
+  - 統計の窓（`--imgui`）: F3 で開閉。時間の分位の表、パスごとの GPU の表（上位 8 件と全件の切り替え）、予算の列と「超過」の赤字、ヒッチの数と違反の累計、ビデオメモリの節。
+  - `Scripts/CheckCaptureMetrics.py`: `--budget <json>` と `--no-stale-check`。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter2-verify-debug-game.txt`: 全部を取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。
+  - `G19-GR109-BUDGET-VIEW-iter2-U7-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。Release では今回の機能が消える。
+  - `G19-GR109-BUDGET-VIEW-iter2-U3-budget-check.txt`: `--budget` は予算に入る組で 0、超える組で 1。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験（作らない・回さない決まり。`PerfBudgetCheckerTest` と試験用の `Fixtures/PerfBudget/` は作っていない）。撮影・計測の確かめは回さない決まり。PowerShell の verify はこの PC では未確認。
+- 人が見るときの見どころ（開発ビルドを `--imgui` で起動。荒野などの重いシーンが分かりやすい）:
+  - F3 で「Engine Statistics」の窓が閉じ、もう一度押すと開く。Rendering3DTest でも、この間はワイヤーフレームに切り替わらない。
+  - 「直近のフレームの時間」のフレーム間隔の予算が 16.600 と出て、重い状態が続くと行が赤字の「超過」になる。
+  - 「パスごとの GPU 時間」の「全件を表示」と、「ビデオメモリ」の各行。
+  - `--perf-report=out/perf.json` を付けて終了すると、JSON ができる。
+- Next: ランナーの評価。予算の残りの値は人が決めて `perf_budget.json` に書く。
+- Notes:
+  - 垂直同期の間だけ予算を 1.1 倍にして比べる扱いは、反復 3 でやめた。
+  - 採った判断: 判定の窓の長さと入り・抜けの割合は実測の根拠がない仮の値。
+  - 採った判断: `paths` の外の `RenderGPUTimingTypes.h` と `RenderingCoordinator.cpp` に計 5 行を足した。一時テクスチャとバッファのプールの使用量を RenderThread から受け取る道が無く、done-when (5) を満たせないため。
+  - 採った判断: `--imgui` の間、F3 は統計の窓が先に受け取る。`--imgui` が無いときの F3 は今までどおり。
+  - 既知の限界: 終了時に待つ処理を足していないので、最後の 1 フレームの間隔と、まだ届いていない GPU の結果は報告に入らない。
+  - 既知の限界: 報告のシーンの名前は起動引数 `--scene=` の値。ランチャーから選んだシーンは null になる。
+  - 既知の限界: ビデオメモリの上限が取れない環境では、プールの目標が統計の窓で「未計測」と出る（報告の JSON は `limited: false`）。
+- U8 予算の判定の窓をフレーム番号で数え、予算をそのままの値で比べる: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 評価の差し戻し 2 件の直し 完了（2026-12-26、run 20261226-102131・反復 3）
+- Done:
+  - 予算の判定の窓を、計測できた標本の数でなくフレーム番号で数えるようにした。パスが走らなかったフレーム、除外の印のあるフレーム、結果が捨てられたフレームでも窓が進み、直近 60 フレームから外れた標本と判定は数えない。全項目とパスで同じ規則。
+  - 違反に入る条件: 窓の中で計測できた標本が 20 個以上あり、今回の p95 が予算を超え、かつ p95 が予算を超えた判定がその 3/4 以上（「今回の p95 が予算を超え」は、下の run 20261226-123126 で足した）。抜ける条件: 1/4 以下。標本が来なくなったときも抜ける。毎フレーム計測できる項目では、窓が埋まった後は前と同じ 45 回・15 回になる。
+  - 垂直同期の間だけフレームの予算を 1.1 倍にして比べる扱いを消した。判定・画面・報告のどれも `perf_budget.json` の値をそのまま使う。
+  - ビデオメモリの予算の判定も、除外の印のあるフレームを数えないようにした。90% の警告は前と同じ。
+- 証拠（`.harness/runs/20261226-102131/`）:
+  - `G19-GR109-BUDGET-VIEW-iter3-verify-debug-game.txt`: 取り込んだ後の `cmake --build build --config Debug --target Game -- /m:1` が exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-iter3-U8-debug-release.txt`: 同じコードの Debug と Release の Game のビルドがどちらも exit=0。
+  - 評価で示された並び（1〜56 が 0.5 ms、57〜60 が 2 ms、61〜119 は走らない、120〜163 が 0.5 ms、予算 1 ms）を新しい規則で追うと、超過の判定は 59・60 の 2 回だけで違反にならない（コードを読んだ手計算。動かしてはいない）。
+  - 変えたファイルの 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。PowerShell の verify はこの PC では未確認。
+- Next: ランナーの評価。
+- Notes:
+  - 人が知っておくこと: 60 Hz の画面で垂直同期を有効にすると、フレーム間隔は約 16.67 ms にそろうので、予算の 16.6 ms を超えて違反が出続ける。これを出したくなければ `perf_budget.json` の `frame_ms` を 16.7 にするか、垂直同期を切って見る。
+  - 既知の限界: 直近 60 フレームのうち計測が 20 フレーム未満のパスは、標本が少なく p95 が最大値と同じになるので、新しい違反には入らない。違反中の解除は 20 フレーム未満でも判定する。
+  - 統計の窓のタイトル「Engine Statistics」は変えていない。前からの名前で、`Docs/Architecture/RenderingFlow.md`（`paths` の外）がこの名前で案内しているため。
+- U9 今回の p95 が予算内のフレームでは違反に入らないようにする: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 走らない間を挟んで再開したパスが、予算内なのに違反になる不具合を直した 完了（2026-12-26、run 20261226-123126・反復 1）
+- Done:
+  - `PerfBudgetChecker` が違反に入る条件に「今回の p95 が予算を超えていること」を足した（`PerfBudget.cpp` の `Evaluate`）。前は窓の中の過去の判定の割合だけを見ていた。解除の条件・窓の長さ・割合は変えていない。`PerfBudget.h` の割合の定数の説明も合わせた。
+  - 違反に入る所はこの 1 か所だけで、同じ見落としはほかに無い。
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ。ぶつかったのは `PROGRESS.md` だけで、両方の記述を残した。
+- 評価で示された並び（予算 1 ms。1〜60 が 0.5 ms、61〜64 が 2 ms、65〜83 が 0.5 ms、84〜123 は実行なし、124 が 0.5 ms）をコードで追った結果:
+  - 124 フレーム目の窓は 65〜124 で、計測できた標本は 20 個。p95 は 0.5 ms なので、今回は超過ではない。過去の超過の判定は 65〜83 の 19 個が残り、割合は 19/20 で 3/4 を超える。
+  - 前はここで違反に入った。今は「今回の p95 が予算を超えていること」を満たさないので入らない。続けて 0.5 ms が来る間も入らない。
+  - 同じ判定を Python に写して流しても同じ結果になった。毎フレーム 2 ms（64 で開始）、200 まで 0.5 ms・300 まで 2 ms・その後 0.5 ms（248 で開始、401 で解除）などの例は、直す前と変わらない。C++ のプログラムとしては動かしていない。
+- 証拠（`.harness/runs/20261226-123126/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）がどちらも exit=0。`PerfBudget.cpp`・`RenderWorld.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2 の項と同じ。
+- Notes: 人が決めることは前と同じで、`perf_budget.json` の `frame_ms` 以外の予算の値。決めるまで、その項目は判定しない。
+- U10 計測が 20 件未満のときの超過も、違反の解除の判定に数える: 着地(直し 0 回)
+
+## G19-GR109-BUDGET-VIEW 予算を超えたまま一時止まって再開したパスの違反が、解除されて二重に記録される不具合を直した 完了（2026-12-26、run 20261226-130454・反復 1）
+- Done:
+  - `PerfBudgetChecker` が、計測値のあるフレームでは窓の中の件数に関わらず p95 を求め、違反の解除の判定に数えるようにした（`PerfBudget.cpp` の `Evaluate`）。前は計測が 20 件未満だと「超過でない」として数えていた。
+  - 違反に入る条件は変えていない（計測が 20 件以上・今回の p95 が予算超過・20 件以上で超過と判定したフレームが 3/4 以上）。
+  - 解除は、超過のフレームが計測できたフレームの 1/4 以下で、かつ窓に予算以下の計測値が残っているとき。計測が 0 件になったときも解除する。
+  - 記録の最後のフレームは、計測値のあるフレームごとに更新する。最大の p95 は 20 件以上のときだけ更新する。`MinSamplesForP95` は `MinSamplesForEntry` に改名し、`PerfBudget.h` の説明を規則に合わせた。
+- 判定の規則を Python に写して流した結果（予算 1 ms。C++ のプログラムとしては動かしていない）:
+  - 評価で示された並び（1〜64 が 2 ms、65〜105 は実行なし、106 以降が 2 ms）: 64 で入り、400 まで解除しない。106 以降が 0.5 ms なら 168 で解除する。
+  - 前回と前々回の評価の並び、1 と 25 だけ 2 ms の並び: 違反に入らない。
+  - 毎フレーム 2 ms は 64、1 つおきに走って 2 ms は 83 で入る。100 まで 2 ms で停止すると 160 で解除。201〜300 だけ 2 ms なら 248 で入り 401 で解除。
+- 証拠（`.harness/runs/20261226-130454/`）:
+  - `G19-GR109-BUDGET-VIEW-verify-1.txt`・`-verify-2.txt`: 取り込んだ後の Debug と Release の Game のビルド（verify の 2 行）。どちらも exit=0（終了コードと対象のコミットは `-verify-record.json`）。`PerfBudget.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR109-BUDGET-VIEW-U10-debug-release.txt`: 取り込む前の同じ差分のビルド。どちらも exit=0。
+  - `sim.py`・`sim.txt`: 上の並びを流した台本と結果。
+- 回していないもの: 試験と、撮影・計測の確かめ（どちらも回さない決まり）。
+- Next: ランナーの評価。人が見るときの見どころは反復 2（run 20261226-102131）の項と同じ。
+- Notes:
+  - 採った判断: 「1/4 以下なら解除」の式だけだと、違反中に短く予算内へ戻って止まり、1 フレームだけ超過して走ったときに、窓に残る計測値が超過だけなのに解除された（乱数の並び 4000 本中 6 本）。完了条件 (2) の「残る計測値がすべて予算を超えている間は解除しない」に合わせ、この場合は解除しないようにした（同じ 4000 本で 0 本）。
+  - 人が知っておくこと: 予算を超えたまま一時止まって再開したパスは、窓に残る計測がすべて超過している間は赤のまま残る。60 フレーム以上止まると一度解除され、再開後の超過は新しい違反として数える。
+  - 窓の 60 フレーム・最少の 20 件・3/4 と 1/4 の割合は、実測の根拠が無い仮の値のまま。`perf_budget.json` の `frame_ms` 以外の予算の値も人が決めるまで判定しない。
+
+- U1 使える名前ならクラッシュの報告の一時フォルダにもそのままの名前を使う: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-130604 の反復 1、完了)
+- Done: アプリの名前がフォルダ名に使えるものなら、空白や日本語があっても 64 文字を超えていても、クラッシュの報告が使う一時フォルダの名前にそのまま使うようにした。ユーザーデータの保存先の `<一時フォルダ>/NorvesLib/<名前>/` と同じフォルダになる。(a) 名前を使えるかの規則は `Platform::IsAppNameValid`(`WindowsPlatformPaths.cpp`)の 1 か所に置き、判定の中身は変えずに公開した。ユーザーデータの側とクラッシュの報告の両方が呼ぶ。(b) `SetCrashFallbackFolderName` は、そのままの名前(使えて 255 文字以下のときだけ)と、今までと同じ作り方の置き換えた名前の両方を覚える。(c) どちらを使うかは、パスを組み立てる `BuildFallbackReportsPath` が名前と一時フォルダのパスの長さだけで決める。足したのは計算と比較だけで、ヒープと CRT のロックは使わない。前回の `.session` を探す場所と保存のやり直し先は、どちらもこの関数を通る。(d) `CrashReporter.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで、エラー 0)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/verify-1.txt`・`verify-2.txt`、写しは `.harness/runs/20261226-130604/`。Game の起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 採った判断。長さの上限は Windows の標準の値(フォルダ 247 文字、ファイル 259 文字)で判定し、ビルド ID は一律 32 文字と見込む。長いパスを使えるかの OS の設定や実際のビルド ID の長さで決めると、起動やビルドごとに別のフォルダになりうるため。一時フォルダのパスが `\\?\` で始まるときは 1,024 文字まで。既知の限界: (1) 報告のパスだけが上限を超える長い名前では置き換えた名前を使う(完了条件のとおり)ので、ユーザーデータの保存先とは別のフォルダになり、一時フォルダの側に残った前回の印を見落とすことがある。(2) `COM¹` のように規則は通るが Windows が予約している非 ASCII の名前では、一時フォルダに報告を作れないことがある(以前は `COM_` に置き換わっていた)。人が実機で見るときの見どころ: `UserDataFolderName` を `My Game` にし、ローカルアプリデータにフォルダを作れない状態で起動して強制終了した後、作れる状態で起動すると、`%LOCALAPPDATA%/NorvesLib/My Game/Reports/` に `<時刻>-unknown-exit/` ができる。
+- U2 長いパスと予約名では拡張パスを使い、元の名前のフォルダに報告を書く: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-130604 の反復 2、完了)
+- Done: 評価で差し戻された 2 点を直した。(a) 報告のパスが Windows の標準の上限(フォルダ 247 文字、ファイル 259 文字)を超えるときは、名前を置き換えず、`\\?\` で始まる書き方で同じフォルダに書く。ビルド ID を一律 32 文字と見込む計算はやめた。(b) 報告フォルダの名前に入れるビルド ID は先頭の 96 文字までにした(`report.txt` には全部残る)。どのフォルダにするかはこの 96 文字で数えるので、ビルドが変わっても同じになる。(c) `COM¹` などの Windows の予約名も `\\?\` で始まる書き方で、元の名前のフォルダに書く。予約名の判定は `Platform::IsWindowsReservedDeviceName` に置き、書き方を選ぶためだけに使う。`IsAppNameValid` とユーザーデータの保存先は変えていない。(d) `CrashReporter.h`・`PlatformPaths.h`・`Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-130604/G19-GR112-CRASH-HANDLERS-P1-iter2-verify-1.txt`・`-2.txt`。パスの文字数は例を手でたどって確かめた。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 反復 1 の Notes にある「ビルド ID は一律 32 文字と見込む」と既知の限界 (1)(2) は、この変更で当てはまらなくなった。採った判断: 予約名を `COM_` のような名前に置き換える案は採らなかった。ユーザーデータの側が元の名前のフォルダを作れる環境では、2 つのフォルダが分かれるため。既知の限界: 長いパスや予約名のフォルダは、エラーの窓の「報告のフォルダを開く」やエクスプローラーで開けないことがある(窓に出る保存先のパスは正しい)。`\\?\` を付けても 1,024 文字に収まらないほど一時フォルダのパスが長いときだけ、置き換えた名前を使う。
+- U3 元の名前を使うかをビルド ID 0 文字で決め、フォルダ名のビルド ID を残りの文字数に合わせて短くする: 着地(直し 0 回)
+
+## G19-GR112-CRASH-HANDLERS-P1(2026-12-26、run 20261226-134110 の反復 1、完了)
+- Done: 評価で差し戻された 1 点を、判断役の決めた方法で直した。(a) アプリの元の名前を使うかは、ビルド ID を 0 文字と数えて、最も長い報告ファイルのパスが 1,024 文字に収まるかで決める(`CrashReporter.cpp` の `AppendFallbackFolder`)。(b) 報告フォルダを作るとき、フォルダ名に入れるビルド ID を、96 文字と 1,024 文字までの残りの小さい方までに短くする(`CreateReportDirectory`)。設定した保存先でも同じ。`report.txt` の `build_id` には全体が残る。(c) 連番と最も長いファイル名の文字数は、(a) と (b) で同じ定数を使う。(d) `CrashReporter.h` と `Docs/Architecture/CrashReporting.md` の説明を合わせた。
+- 確かめ: `units.mjs verify` で Debug と Release の Game のビルドがどちらも exit=0(`Game/Debug/Game.exe`・`Game/Release/Game.exe` のリンクまで)。出力は `.harness/relay/G19-GR112-CRASH-HANDLERS-P1.verify/`、写しは `.harness/runs/20261226-134110/verify-1.txt`・`verify-2.txt`。差し戻しの例(一時フォルダが末尾の区切りまでで 887 文字、名前 `My Game`、ビルド ID `0.1.0+bb583aa73` の 15 文字)を手で計算した: `887 + NorvesLib 9 + \My Game 8 + \Reports\yyyyMMdd-HHmmss- 25 = 929` 文字。連番 2・`\gpu_fault.txt` 14・終端 1 を足すと 946 文字で 1,024 文字に収まるので、`My Game` が選ばれる。残りは 78 文字なので ID の 15 文字は全部残り、全体は 961 文字になる。Game の起動と試験は回していない(回さない決まり)ので、`\\?\` で始まるパスへの実際の書き込みは確かめていない。
+- Next: G19-GR112-CRASH-CHECK(実機で `Scripts/Test-CrashReport.ps1` を回す)。
+- Notes: 反復 2 の Notes にある「ビルド ID を 96 文字で数えて決める」は、この変更で当てはまらなくなった。既知の限界: ビルド ID を 0 文字にしても 1,024 文字に収まらないほど一時フォルダのパスが長いとき(`My Game` なら末尾の区切りまでで 966 文字以上)は、置き換えた名前を使う。置き換えても文字数が減らない名前では、連番の付いた報告を作れないことがある。
+
+- U1 表の段を値の並びにし、CPU だけの DynamicResolutionController を足す: 着地(直し 0 回)
+- U2 一時資源のプールの所有権を共有にし、使わない資源を放す関数を足す: 着地(直し 0 回)
+- U3 大きさの変更で TAA の履歴を捨てた直後の数フレーム、履歴の混ぜを抑える: 着地(直し 0 回)
+- U4 RenderingCoordinator に軽い倍率の変更(SetDynamicRenderScale)を足し、パケットの値で描く: 着地(直し 0 回)
+- U6 ForwardPass が寸法だけの変更でパイプラインと予備の画像を作り直さないようにする: 着地(直し 0 回)
+- U5 QualityManager と起動引数・毎フレームの処理をつなぎ、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(動的解像度)。GPU の時間に合わせて、シーンの内部解像度を段ごとに変えるようにした。既定は切で、起動引数 `--dynamic-resolution-target-ms=<ms>`(0 より大きく 1000 以下)か、`quality_tiers.json` の `dynamic_resolution.target_gpu_ms` に値があるときだけ動く。`RenderingCoordinator::SetDynamicRenderScale` は設定の画面の倍率に掛ける段だけを変え、GPU を待たず、スワップチェーンと UI の解像度に触らない。設定の倍率が変わったら段は 1.0 に戻り、数え直す。寸法はパケットが値で持ち、RenderThread はパケットの値だけを読む。寸法の変更で TAA の履歴を捨てた直後は、履歴の混ぜを 1/2、1/3 … と進めてちらつきを抑える。寸法が変わった後だけ、120 フレーム使われない一時資源を放す。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[1104/1105] Linking CXX executable Game/Debug/Game.exe`)。Release では `RenderingCoordinator.cpp`・`RenderWorld.cpp`・`QualityManager.cpp`・`ApplicationProcessor.cpp` のコンパイルだけを確かめ、リンクはしていない。試験は作らない・回さない決まり、撮影・アプリの起動・GPU の計測の確かめも回さない決まりなので、段が目標に収まることと、GPU の待ちが増えないことは、コードを読んで確かめただけで実機では見ていない。
+- Notes: 採った判断。段は「計算した倍率以下で最も大きい段」に丸める(上げた直後に目標を超えて往復しないため)。表の `dynamic_resolution` は `enabled` を消し、`steps` を段の数から倍率の並びに変えた。RTGI は画素ごとの履歴の年齢で混ぜが元から抑えられているので変えていない。決定的な撮影・`--capture-png`・パストレーサー・`--no-gpu-timing` のときは動かさず、目標があれば理由を 1 回警告する。背面でフレームレートを落としている間は段を保つ。
+- Notes: タスクの `paths` の外で変えたファイル: `QualitySettings.h`・`quality_tiers.json`(段の並び)、`IGPUResourceAllocator.h`・`VulkanGPUResourceAllocator.cpp`・`RenderGraph.cpp`(一時資源の所有権の共有)、`FramePacket.h`(描画の寸法)、`RenderWorld.h/.cpp`(GPU 時間の受け渡し)、`TemporalAAPass.h`、`ForwardPass.h/.cpp`(寸法だけの変更でパイプラインと予備の画像を作り直し、キューの完了を待っていたのを、フレームバッファの差し替えだけにした)。
+- Notes: 既知の限界。既定のティア High は `render_scale_range` が 1.0〜1.0 なので、目標を渡しても段は変わらず警告が出る。使うには `--quality-tier=medium`(1.0・0.9・0.8)か `low`(1.0〜0.6)にするか、表の範囲を広げる。Release は GPU の時間が取れないので動かない。階調確認用の画像(既定は切)を有効にしていると、段の変更のフレームでキューの完了を 1 回待つ(`ToneMappingPass.cpp:1095-1148`)。
+- Notes: 人が見るときの見どころ: 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<今の GPU 時間より小さい値>` を付けて Rendering3DTest と荒野を動かし、ログに「動的解像度の倍率 1 → 0.9」のような行が 60 フレーム以上の間隔で出ること、切り替えの瞬間に画面が止まらず、輪郭や細い物のちらつきが目立たないこと、UI の文字がぼけないこと。引数なしの起動は今までと同じに見えること。
+- G19-GR107-DYNAMIC-RES 要起票: 内部解像度の倍率が 1 未満のとき、マウスでの物の選択がずれる。`Game/Input/PickingController.cpp` は窓の座標をそのまま渡すが、`BuildPickingRay`(`CameraPicking.cpp:50-72`)は内部解像度のカメラの矩形の中の座標として扱うため。例: 倍率 0.5 では画面の中央のクリックが右下の端として扱われ、それより右・下は選べない。設定の画面の倍率でも前から起きる(コードを読んで確かめた。実行はしていない)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U7 GPU の時間に余裕が続いたら、少なくとも 1 段は倍率を上げる: 着地(直し 0 回)
+- U9 内部解像度が変わったら、すべてのシーンビューの全画面カメラの寸法を合わせる: 着地(直し 0 回)
+- U8 ティアや設定の倍率を切り替えた最初のフレームから、新しい範囲の倍率で描く: 着地(直し 1 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。(1) GPU の時間に余裕が続いて上げる条件を満たしたら、必ず 1 段以上あげる。計算した倍率以下の段が今より上に無ければ、すぐ上の 1 段へ上げる。(2) ティアや表示の設定を切り替えた最初のフレームから、新しい範囲で選び直した倍率で描く(`RenderWorld::BeginFrame` で、切り替えの適用の後、資源の確認とパケットの確保の前に選び直す)。(3) 内部解像度が変わったら、`CreateSceneView` で足したものを含むすべてのシーンビューの全画面カメラの寸法を合わせる。UI のキャンバスは画面の解像度のまま。(4) 使える段が 1 つだけのときは、その段を固定の倍率にする(範囲が 0.8〜0.8 なら 0.8)。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0、警告 0 件(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`、`[71/72] Linking CXX executable Game/Debug/Game.exe`)。Release では変えた `.cpp` のコンパイルだけを確かめ、リンクはしていない。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 採った判断。上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない(上げた先の見込みが目標以下になるまで待つ)。画面が周期的に揺れるのを防ぐため。元の段の GPU 時間が上げる前の 1.1 倍を超えたら、負荷が変わったとみなしてこの制限を解く。前に書いた「段は計算した倍率以下で最も大きい段に丸める」は、下げるときと、上げるときに該当する段がある場合だけの決まりになった。
+- Notes: 人が見るときの見どころ(追加): `quality_tiers.json` の Low に目標を入れるか `--dynamic-resolution-target-ms` を付けて段が下がった状態で、ティアを High へ切り替えた瞬間に、ぼけたフレームが 1 枚も挟まらないこと。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U10 倍率の上げ直しを止める制限を消し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間に余裕が 90 フレーム続いたら、前に上げて戻った後でも、必ず 1 段以上倍率を上げるようにした。上げ直しを止めていた制限(`RaiseHistory`・`RetryLimitMs`・`LoadChangeRatio`)を `DynamicResolutionController` から消した。代わりの制限は足していない。最大の段では何もしない。
+- 検証: `cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0 で、`Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。Release のリンクを確かめたのは、このタスクでは初めて。試験・アプリの起動・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 前に書いた「上げた先で一度も目標 × 1.05 以下に収まらずに元の段へ戻ったときは、同じ重さのうちは上げ直さない」という判断は取り消した。完了条件の「目標 × 0.80 未満が 90 フレーム続いたら上げる」に反し、余裕があるのに低い倍率のまま止まる場合があったため。
+- Notes: 既知の限界。負荷が一定でも、隣の段との間で上げ下げを繰り返す場合がある。段の選び方の式で計算すると、起きるのはティア Low の 0.6 と 0.7 の間だけで、GPU の時間が画素の数に完全に比例し、倍率 1.0 での時間が目標の約 2.14〜2.22 倍のとき。画素の数に依らない時間が 5 % あると約 2.04 倍の前後だけになり、1 割あれば起きない。Medium では起きない。変更の間隔は 60 フレーム以上空く。気になるときは、上げる基準の 0.80 を下げるか、Low の 0.6 と 0.7 の間隔を詰める。動的解像度は既定で切なので、普段の起動には影響しない。
+- Notes: 人が見るときの見どころ(追加): 開発ビルドで `--quality-tier=low --dynamic-resolution-target-ms=<ms>` を付けて重い場所から軽い場所へ移り、しばらく待つと倍率が 1.0 へ向けて上がっていくこと。同じ場所に立ち止まったまま、倍率が 0.6 と 0.7 の間で変わり続けて画面が揺れないか。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+- U11 段と計算値を比べるときに丸めの差を許し、タスクの verify を回す: 着地(直し 0 回)
+- Done: G19-GR107-DYNAMIC-RES(直し)。GPU の時間から計算した倍率が段とちょうど同じになるとき、その段を選ぶようにした。段は `float`、計算値は `double` なので、0.8 の段が計算値の 0.8 をわずかに上回ると判定され、0.7 まで下がっていた。`DynamicResolutionController.cpp` の比較 1 か所に 0.000001 の許容差(`IdealScaleTolerance`)を足した。ほかの条件としきい値は変えていない。
+- Done: 統合ブランチ `feature/scene-launcher` を取り込んだ。衝突は 2 か所で、どちらも両方の行を残した。`RenderWorld.cpp` の終了処理では、性能の報告を書いて GPU 時間の購読を外した後に、動的解像度の GPU 時間の受け取りを止める。もう 1 か所は `PROGRESS.md` の末尾。
+- 検証: 取り込みと直しの後で、`cmake --build build --config Debug --target Game -- /m:1` と `cmake --build build --config Release --target Game -- /m:1` がどちらも終了コード 0。`[1109/1110] Linking CXX executable Game/Debug/Game.exe` と `Game/Release/Game.exe` のリンクまで通った(`.harness/relay/G19-GR107-DYNAMIC-RES.verify/verify-1.txt`・`verify-2.txt`)。段の選び方の式を Python に写し、計算値が段と同じになる 72020 通り(目標 4〜40 ms)で計算すると、許容差なしでは 14404 件が 1 段ずれ、許容差ありでは 0 件。計算値が段より 0.00001 小さい 0.79999 では、今までどおり 0.7 を選ぶ。試験・アプリの起動・撮影・GPU の計測は回さない決まりなので、実機での動きは見ていない。
+- Notes: 人が見るときの見どころは、このタスクの上の項と同じ(`--quality-tier=low --dynamic-resolution-target-ms=<ms>` で Rendering3DTest と荒野を動かす)。
+- Next: G19-GR107-CHECK(ティアごとの実測。人の判断で保留中)。
+
+- U1 GPU の故障の記録の型と置き場所を足し、パスの履歴を広げる: 着地(直し 0 回)
+- U2 コマンドリストに GPU のチェックポイントを記録する口を足す: 着地(直し 0 回)
+- U3 ゲームと描画のフレームの段階をクラッシュの報告へ記録する: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 1、途中)
+- Done(U1): GPU の故障の記録 `GpuFaultSnapshot`(固定長。プロセスで最初の 1 回だけ採る)と、報告を書く側が採取の終わりを上限つきで待って読む関数を足した。GPU が最後に着いたパスは、チェックポイントの番号からパスの履歴を引き、(グラフの番号, グラフの中の順) で比べて決める。パスの履歴は 256 件から 1024 件に広げた。
+- Done(U2): 対応しているデバイスだけ `VK_NV_device_diagnostic_checkpoints` を有効にし、`ICommandList::SetCheckpoint` を足した。まだ呼ぶ所は無い。
+- Done(U3): `report.txt` の `game_frame`・`game_stage`・`render_frame`・`render_stage` に値が入るよう、`Tick` と `RenderFrame` の段階を記録した。例外で抜けたときは、落ちた段階を残す。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U1-verify.txt`・`-U2-verify.txt`・`-U3-verify.txt`)。Game のリンクは最後の単位で確かめる。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U4(検知の口へ場所と結果を渡し、故障の情報を採る)・U5(`gpu_fault.txt` と `gpu_fault.bin` を書く)・U6(描画グラフのパスごとの番号)を同時に渡し、その後に U7(開発ビルドの故障の注入・文書・タスクの確かめ)。計画と指示書は `.harness/relay/G19-GR112-GPU-LOST*.md` に書いてある。
+- Notes: 採った判断。(a) 環境変数の注入(`NORVESLIB_FORCE_DEVICE_LOST`)ではデバイスが実際には失われていないので、ドライバへの故障の問い合わせを呼ばず、きっかけと場所と CPU の履歴だけを残す。(b) 画面の出力先が失われただけの `SurfaceLost` では `gpu_fault.txt` を作らない。(c) 使い手の無い `SetCrashGpuFaultWriter` は U5 で消す。(d) `paths` に無い `RenderGraph.h`(private のメンバ 1 つ)と `Docs/Architecture/CrashReporting.md`(この変更で事実と食い違う記述)も直す。
+- U4 device lost を検知した口で、1 回だけ故障の情報とチェックポイントを採る: 着地(直し 0 回)
+- U5 クラッシュの報告に gpu_fault.txt と gpu_fault.bin を書く: 着地(直し 0 回)
+- U6 描画グラフのパスごとに、CPU の履歴と GPU のチェックポイントへ同じ番号を記録する: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 2、途中)
+- Done(U4): device lost を検知するすべての所(提出・待ち・取得・提示・sparse の結び付け・`WaitIdle`)が、`VulkanDevice::MarkDeviceLost` へ場所の名前と結果を渡すようにした。最初の 1 回だけ、`VulkanDeviceDiagnostics.cpp` が故障の情報(アドレス・ベンダーの情報・128 KiB までのベンダーのバイナリ)とチェックポイントを採る。`DEVICE_LOST` のログに `result`・`site`・`injected` を足した。
+- Done(U5): 採った記録があるとき、報告のフォルダに `gpu_fault.txt` と `gpu_fault.bin`(ドライバがバイナリを返したときだけ)を書く。採取が 2 秒で終わらないときは、採取の始めに決まる欄(きっかけ・場所・CPU が最後に記録したパス)だけを書く。使い手の無い `SetCrashGpuFaultWriter` は消した。
+- Done(U6): 描画グラフのパスごとに、バリアの前で番号を 1 つ取り、CPU の履歴と GPU のチェックポイントへ同じ番号を残す。直列と並列のどちらの記録でも 1 回だけ記録する。
+- 確かめ: 変えた .cpp のオブジェクトを Debug と Release でビルドし、どれも exit=0(`.harness/relay/G19-GR112-GPU-LOST-U4-verify.txt`・`-U5-verify.txt`・`-U6-verify.txt`)。Game のリンクはまだ確かめていない(U7 で行う)。アプリの起動と試験は回していない(回さない決まり)。
+- Next: U7(開発ビルドで指定のパスの後ろに GPU の故障を差し込む引数・`CrashReporting.md`・Debug と Release の Game のビルド)。指示書は `.harness/relay/G19-GR112-GPU-LOST-U7.brief.md`。
+- Notes: スワップチェーンの作り直し(`createSwapchainKHR`)の失敗は検知の口を通らない。作り直しの前の `WaitIdle` が device lost を拾うので、そのままにした。
+- U7 開発ビルドで指定のパスの後ろに GPU の故障を差し込み、文書を合わせ、タスクの確かめを通す: 着地(直し 0 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 3、完了)
+- Done(U7): 開発ビルドだけで使える引数 `--debug-crash=gpu-fault@pass=<パス名>`(`@frame=N` も付けられる)を足した。名前が一致した最初のパスの直後に、無効なアドレスへ書く計算(`debug_gpu_fault.comp`)を 1 回だけ GPU に渡す。シェーダーの一覧 `shaders.manifest.json` では、配布のまとまりに入れない開発用として載せた。
+- Done(U7): `Docs/Architecture/CrashReporting.md` に、`gpu_fault.txt` の欄の意味、処理の段階とパスの履歴の読み方、故障を起こす引数の使い方を書いた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。コンパイルとリンクの警告・エラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。シェーダーは glslangValidator の `--target-env vulkan1.2` で文法を通した。アプリの起動はしていない(回さない決まり)。
+- 試験: 人の決まりにより、`CrashReportWriterTest` のケースは足さず、既存の試験も回していない。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。
+- 人が見るときの見どころ: NVIDIA の GPU の PC で、開発ビルドの `Game.exe --scene=rendering3dtest --debug-crash=gpu-fault@pass=<report.txt の pass_history にある名前>@frame=120 --no-dialog` を起動する。GPU のドライバのやり直しが起きてほかのアプリにも影響しうるので、作業中のものを保存してから行う。報告のフォルダの `gpu_fault.txt` に、`trigger=VK_ERROR_DEVICE_LOST`・`injected=0`・`address[0].type`・`gpu_last_pass=DebugGpuFault@<パス名>`(39 バイトまで)が出るかを見る。
+- Notes: 採った判断。(a) パスの履歴とチェックポイントは、落ちたときの報告のためのもので計測ではないと読み、Release でも有効にした。外すと決めたら `NORVES_BUILD_DEVELOPMENT` の中へ閉じる。(b) 指定するパスの名前は 39 バイトまで。長い名前は不正な指定として警告を出し、故障を起こさない。(c) `--shader-bundle-required` を付けると確認用のシェーダーを読めないので、故障を起こせない(警告を出して描画を続ける)。
+- Notes: 既知の限界。実機で device lost を起こす確かめはしていない。NVIDIA のチェックポイントの段階ごとの印の細かな意味と、ドライバが返す故障の情報の中身は、上の手順で確かめるまで分からない。NVIDIA 以外の GPU ではチェックポイントが空になり、故障の情報と CPU の側のパスだけが残る。
+- U9 GPU の故障の注入の指示を FramePacket に写し、そのパケットの描画だけで発火させる: 着地(直し 0 回)
+- U8 故障の記録の持ち主を決めてから、デバイスの喪失をほかのスレッドに知らせる: 着地(直し 1 回)
+
+## G19-GR112-GPU-LOST GPU の device lost の情報をクラッシュの報告へ残す(2026-12-26、run 20261226-130600 の反復 4、評価の指摘 2 件を直して完了)
+- Done(U8): 複数のスレッドが同時に device lost を検知したとき、報告に `gpu_fault.txt` が付かないことがある不具合を直した。`VulkanDevice::MarkDeviceLost` は、故障の情報を採るスレッドを決めてから、喪失をほかのスレッドに知らせる。先に報告を書き始めたスレッドも、採取の終わりを待つ(上限は 2 秒)。役目の重なっていた `m_bDeviceFaultReported` は消した。
+- Done(U9): 開発用の故障の注入が、指定より前のフレームに入ることがある不具合を直した。対象のパス名と注入の許可を、ゲーム側が `BeginFrame` で `FramePacket` に写し、描画側はそのパケットの値だけで判断する。`@frame=N` の条件を満たす前に作ったパケットでは、描画中でも故障を起こさない。Release にはこの欄も処理も入らない。`Docs/Architecture/CrashReporting.md` の説明も合わせた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` と `--config Release` の同じコマンドがどちらも exit=0 で、`Game.exe` のリンクまで通った。警告とエラーは 0 件(`.harness/relay/G19-GR112-GPU-LOST.verify/verify-1.txt`・`verify-2.txt`)。直した 2 件はスレッドの順番の不具合なので、コードの実行順を読んで確かめた。アプリの起動と試験は回していない(回さない決まり)。
+- Next: G19-GR112-GPU-FAULT-CHECK(実機で GPU の故障を起こす確かめ。人が PC を使ってよいと言ったときに行うため保留中)。見どころは反復 3 の記録のとおり。
+- Notes: 注入の指示を `FramePacket` で渡すため、`paths` に無い `FramePacket.h` と `ViewRenderContext.h` に開発ビルドだけの欄を 1 つずつ足した。
+- Notes: 既知の限界。故障の情報を採るスレッドが 2 秒を超えて止まったときは、`gpu_fault.txt` が開始時の欄だけになるか、付かない。
+
+- U1 起動の段の記録器と JSON の書き出し: 着地(直し 0 回)
+- U3 集計と予算の判定の台本・空の予算・説明の文書: 着地(直し 1 回)
+- U2 起動の処理に段を差し込み、`--startup-profile=` で書き出す: 着地(直し 1 回)
+
+## G19-GR117-STARTUP-PROFILE 起動の段ごとの時間を JSON に書き出し、予算と比べる台本を作った 完了（2026-12-26、run 20261226-133150・反復 1）
+- Done:
+  - `StartupProfile`（`Library/Core/{Public,Private}/Debug/StartupProfile.{h,cpp}`）を `Engine::Engine` のメンバとして足した。起動の 12 段の開始・所要・成否・スレッド・親の段を、固定の容量（256 件）に記録する。Debug と RelWithDebInfo だけで動き（`NORVES_ENABLE_STARTUP_PROFILE`）、Release では空の実装になる。ログの有無には依らない。
+  - Game の起動引数 `--startup-profile=<path>` で、終了のときに JSON を書く。デバイスの作成に失敗した起動でも、そこまでの段が残る。ログには `AssetLoadProfile` と同じ形の行（`role=startup`）を出す。
+  - 台本 `Scripts/SummarizeStartupProfile.ps1`（段ごとの中央値）と `Scripts/RunStartupBudget.ps1`（起動して測り、予算を超えた段の名前を出す。超過なし 0・超過あり 1・測れなかったとき 2）、空の予算 `Docs/Baselines/Startup/StartupBudget.json`、説明 `Docs/Performance/StartupBudget.md` を足した。
+- 証拠（`.harness/runs/20261226-133150/`）:
+  - `G19-GR117-STARTUP-PROFILE-verify-1.txt`: Debug の Game のビルド（verify の 1 行目）が exit=0。`StartupProfile.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-STARTUP-PROFILE-U2-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
+  - `fixture-check.py`・`fixture-check.txt`: 台本の集計と判定の規則を Python に写し、合成の記録 3 本に当てた結果。中央値と、超過する段（shader_compile と first_frame_presented）が `-SelfTest` に書いた期待値と合う。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）と、2 本の台本の PowerShell での実行。この PC に PowerShell が無い。実際の Game での JSON の書き出しも、アプリを起動しない決まりなので見ていない。
+- 回していないもの: 試験（作らない・回さない決まり。`StartupProfileTest` も作っていない）、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときは、Windows で `powershell -File .\Scripts\RunStartupBudget.ps1 -SelfTest` が終了コード 0 で終わることと、Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` の JSON に段が並ぶことを見る。起動の流れと各シーンの見た目は変えていない。
+- Notes:
+  - `paths` の外で変えたファイル: `RenderWorld.cpp` に 3 行。`asset_flush` の範囲（読み込みの終わった資産を GPU の資源にする所）がここにしか無いため。
+  - 採った判断: `first_frame_submitted` は「プロセスの開始から、最初の通常のフレームの提出を呼ぶ直前まで」。提出と表示は 1 つの呼び出しの中で続けて行われ、間の時刻は `VulkanSwapChain.cpp`（`paths` の外）を変えないと取れない。
+  - 採った判断: 最初の表示が受け付けられた後に始まった処理は記録しない（シーンの切り替えなどを混ぜないため）。空の IBL は晴れの分を `sky_lut` に含め、`ibl_derive`・`ibl_upload` は静的な HDR・曇り・一様な環境の分だけにした。先読みのジョブの分はどこにも入れない。
+  - 知っておくこと: コードを追った限り、ランチャーからのふつうの起動では最初の表示より前に非同期の資産待ちが無いので、`asset_flush` は出ない（集計では 0 ms）。`-Cache Off` でも実行ファイルの隣の `ShaderCache` は消さないので、2 回目からの起動では `shader_compile` が小さく出る。JSON の `cache` の欄に、キャッシュに当たった数を残す。
+  - 予算の数値は空のまま。実測の後に G19-GR117-STARTUP-CHECK が埋める。
+- U4 最初のフレームの時刻を提出・表示の直後に取り、シェーダーの集計のログを終了までに必ず出す: 着地(直し 0 回)
+
+## G19-GR117-STARTUP-PROFILE 評価の指摘 2 件を直した 完了（2026-12-26、run 20261226-133150・反復 2）
+- Done:
+  - `first_frame_submitted` の時刻を、キューへの提出が成功した直後に取るようにした。キューのロック待ち・フェンスのリセット・提出の時間が入る。`first_frame_presented` は、表示の要求が受け付けられた直後に取る。受付の後に走りうるスワップチェーンの作り直しの時間は混ざらない。
+  - 提出の後にデバイスロストなどの例外が飛んでも、`first_frame_submitted` は残る。
+  - 最初の表示の前に起動が失敗したときも、終了処理で `shader_compile` の集計のログを 1 回出す。`--startup-profile=` が無くても出す。
+  - 同じ形の箇所として、`sky_lut` に生成の後のログ出力の時間が入っていたのも直した（段の終わりの時刻を `SetSuccess` で決める）。
+  - `Docs/Performance/StartupBudget.md` の測る範囲の説明を、実装に合わせて直した。
+- 証拠（`.harness/runs/20261226-133150/`）:
+  - `G19-GR117-STARTUP-PROFILE-verify-1-iter2.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目）が exit=0。変えた 3 つの .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-STARTUP-PROFILE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug（Game・AssetCook・ImpostorBaker）・RelWithDebInfo（Game）・Release（Game）のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: `Scripts/RunStartupBudget.ps1 -SelfTest`（verify の 3 行目）。この PC に PowerShell が無い。実際の Game での時刻と、失敗したときのログも、アプリを起動しない決まりなので見ていない。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1 と同じ。
+- Notes:
+  - `paths` の外で変えたファイル: `Library/Core/Private/RHI/Vulkan/VulkanSwapChain.cpp` に 9 行。提出と表示は 1 つの呼び出しの中で続くので、その間の時刻はここでしか取れない。`RenderingCoordinator.cpp` の提出の前後に足していた計測は消した。反復 1 の Notes の「提出を呼ぶ直前まで」という判断は、これで取り消した。
+  - 採った判断: フレームバッファの添え字の異常で空のまま提出・表示するフレーム（エラーのログが出る経路）も、画面に出すフレームなので最初のフレームに数える。
+
+- U1 焼いた DFG LUT を読む実行時の経路と、焼く AssetCook のモードと、焼いたファイルを入れる: 着地(直し 0 回)
+
+## G19-GR117-DFG-BAKE DFG LUT(鏡面反射を補正する表)を焼いたファイルから読むようにした 完了(2026-12-26、run 20261226-152337・反復 1)
+- Done:
+  - 起動のときに CPU で積分していた DFG LUT を、`Assets/Lighting/DfgLutGgxSmith256.bin`(形式 NDFG0001、262168 バイト)から読む。ファイルが無い・読めない・長さか見出しが違うときだけ、今までと同じ積分で作り、理由とパスを書いた警告を 1 回出す。積分の式と定数は変えていない。
+  - `Library/Core/Private/Rendering/DfgLut.h` の `Detail` に、積分の `BuildDfgLutHalfData`、読み込みの `TryReadBakedDfgLut`、ファイルの見出しの定義を出した。書く側と読む側が同じ定義を使う。
+  - AssetCook に `--bake-dfg-lut --out <path>` を足した。一時ファイルから置き換えて書き、実行時と同じ関数で読み戻して照合する。
+  - 起動の段 `dfg_lut` は、読み込みと、読めないときの積分の全体を測る。`Docs/Performance/StartupBudget.md` の説明も合わせた。
+- 証拠(`.harness/runs/20261226-152337/`):
+  - `G19-GR117-DFG-BAKE-verify-1.txt`: Debug の Game と AssetCook のビルドが exit=0。`DfgLut.cpp`・`DfgLutBakeCli.cpp` のコンパイルと 2 つの exe のリンクの行がある。
+  - `G19-GR117-DFG-BAKE-U1-verify.txt`: 取り込む前の同じ差分で、RelWithDebInfo の AssetCook のビルドと Release の `DfgLut.cpp` のコンパイルが exit=0。焼いたファイルと、同じ exe で焼き直したファイルが `cmp` で一致。引数の誤りは終了コード 2。
+  - `dfg-crt-probe.txt`: 同じ積分を、最適化の有無と、Windows SDK の数学関数・wine の数学関数を組み合わせた 4 通りで回した結果。どれもコミットしたファイルの値の部分と SHA-256 が一致。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 実際の Game での読み込みと所要時間、読めないときの警告(アプリを起動しない決まり)。Windows の実機での焼き直し。
+- 回していないもの: 試験。`AssetCookDfgLutBakeSmoke` と `DfgLutBakedAssetTest` は、試験を作らない決まりにより作っていない。
+- Next: ランナーの評価。人が見るときは、どのシーンでもよいので入り、金属や磨いた面の映り込みの明るさが前と同じことと、ログに「焼いた DFG LUT」の警告が出ないことを見る。`--startup-profile=` の JSON では `dfg_lut` が短くなっているはず。
+- Notes:
+  - 採った判断: タスクは Debug の AssetCook で焼くとしていたが、この PC では Debug の exe を起動できないので RelWithDebInfo で焼いた。上の 4 通りの一致から、Debug で焼いても同じになると判断した。
+  - 知っておくこと: 積分の式や定数を変えたら、`DfgLutGeneratorVersion` を上げて焼き直す。上げ忘れを自動で見つける仕組みは無い(版が同じなら、古い値のファイルをそのまま読む)。
+  - `paths` の外で変えたファイル: `Docs/Performance/StartupBudget.md` の 1 行(`dfg_lut` の測る範囲の説明)。
+
+- U1 派生データのディスクキャッシュを作り、エンジンに持たせる: 着地(直し 0 回)
+- U2 IBL の計算結果をバイト列と相互に変換し、段の記録にキャッシュのヒットを載せられるようにする: 着地(直し 0 回)
+- U3 静的な HDR の IBL でキャッシュを使い、当たったら読み込みと計算を飛ばす: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 静的な HDR から作る間接光のデータをディスクに保存し、2 回目からの起動で読み込みと計算を省くようにした 完了（2026-12-26、run 20261226-152341・反復 1〜2）
+- Done:
+  - `Asset::DerivedDataCache`（`Library/Core/{Public,Private}/Asset/DerivedDataCache.{h,cpp}`）を `Engine::Engine` のメンバとして足した。鍵は種別・入力の指紋・アルゴリズムの版・ビルドの構成。マジック・鍵の全文・長さ・FNV-1a64 のハッシュを読むたびに調べ、合わないファイルは警告して捨てる。書き込みは `WriteFileAtomic`。同じ種別は新しい順に 4 件まで残す（4 は根拠のない仮の値で、`DerivedDataCacheSettings` で変えられる）。
+  - 保存先は実行ファイルの隣の `DerivedData`。環境変数 `NORVES_DDC_DIR` で替えられる。Release では読みも書きもしない。
+  - `LightingPass::LoadEnvironmentMap` は、保存したデータが使えれば HDR の読み込み・half への丸め・検証・縮小・拡散・プリフィルタを飛ばし、half の配列をそのままテクスチャへ上げる。使えなければ今までどおり計算し、転送が成功した後に保存する。保存の失敗は起動の失敗にしない。
+  - 起動の記録の `ibl_source_decode`・`ibl_derive`・`ibl_upload` に、静的な HDR の分だけ `cache_hit` が付く。ログの行にも `cache_hit=0` か `cache_hit=1` が出る。
+  - `PlatformFile.h` に `GetFileInfo`（大きさと最終更新時刻）と `EnumerateFiles`（直下のファイルの一覧。古い世代を消すのに使う）を足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）が exit=0。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U3-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 実際の Game での保存と読み戻し、短くなる時間、計算した結果と読み戻した結果の bit 一致。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり。done-when (3) の `IblDerivedCacheTest` も作っていない）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときは、Windows で Debug の `Game.exe --exit-after-rendered-frames=3 --startup-profile=<絶対パス>` を 2 回起動する。2 回目の JSON で上の 3 段の `cache_hit` が `true` になり、`ibl_derive` がほぼ 0 ms になる。`build/Game/Debug/DerivedData/` に `ibl_env-*.ddc` が 1 つできる。静的な HDR を使う場面（Rendering3DTest など）の明るさと映り込みが 1 回目と 2 回目で同じことも見る。
+- Notes:
+  - `paths` の外で変えたファイル: `StartupProfile.{h,cpp}`（段の記録に `cache_hit` を載せるため）と `Docs/Performance/StartupBudget.md`（`NORVES_DDC_DIR` を参照しないという説明が事実でなくなったため）。
+  - 採った判断: キャッシュするのは `LoadEnvironmentMap` だけ。`GenerateValidationSnapshots` の 2 つはプログラムで作る入力で、ファイルの大きさと時刻が無く、検証のときしか走らないので対象にしていない。空由来と一様な環境の IBL も対象外。
+  - 知っておくこと: 内容のハッシュは取らないので、大きさと更新時刻を変えずに HDR の中身だけを差し替えると、前の結果が使われる。HDR の読み込み・IBL の計算・保存の並びを変えたら、`IblGeneration.h` の `IblDerivedDataVersion` を上げる。
+- U4 評価の指摘 3 件（無関係なファイルの削除・巨大な破損ファイルでの例外・パストレーサーの読み込みの計測の抜け）を直す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE 評価の指摘 3 件を直した 完了（2026-12-26、run 20261226-152341・反復 3）
+- Done:
+  - 保存のときに、保存先のフォルダ全体の一時ファイルを消す処理をやめた。`DerivedDataCache` が消すのは、鍵から決まる自分のファイルと、同じ種別の古い世代だけ。今回の書き込みの一時ファイルは `WriteFileAtomic` が片付ける。
+  - 読み込むファイルに 2 GiB の上限を付けた。超えたファイルは、メモリを確保する前に警告して捨て、計算し直して上書きする。上限を超えるデータは保存もしない。
+  - 読み込みと保存の途中の例外（メモリ確保の失敗など）は、警告を出して「使えるデータが無い」と同じに扱う。起動は続き、計算し直す。
+  - パストレーサーの初期化で HDR を読む時間を、起動の記録の `ibl_source_decode` に戻した。ラスタ側の計測とは呼び出し元で分かれているので、二重には記録されない。
+  - `Docs/Performance/StartupBudget.md` に、パストレーサーの読み込みも測ることと、その記録には `cache_hit` が付かないことを足した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter3.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。変えた .cpp のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U4-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 変更前との差の 2 通りの numstat は一致。
+- 未確認: 巨大なファイルやメモリ不足での実際の動きと、パストレーサーの起動の記録。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜2 と同じ。加えて、対応する GPU で `--renderer=path-tracing --startup-profile=<絶対パス>` を付けて起動すると、JSON の `ibl_source_decode` にパストレーサーの読み込みの時間が載る。
+- Notes:
+  - `paths` の外で変えたファイル: `PathTracingPass.inl` と `SceneView.cpp`（include 1 行）。抜けた計測は呼び出し元でしか戻せないため。
+  - 採った判断: 上限は 2 GiB。HDR の読み込みに使う stb_image が扱える画像は、保存する形（half）で約 1 GiB までなので、正しいデータは上限に当たらない。
+  - 知っておくこと: 保存の途中でプロセスが強制終了されると、`ibl_env-*.ddc.tmp-数字-数字` が保存先に残ることがある。自動では消さないので、残っていたら人が消してよい。
+
+## G19-GR117-IBL-CACHE 統合ブランチを取り込んだ 完了（2026-12-26、run 20261226-152341・反復 4）
+- Done:
+  - `feature/scene-launcher` を取り込んだ。`Docs/Performance/StartupBudget.md` の衝突は段の表の 3 行だけ。`dfg_lut` は統合ブランチ側（焼いたファイルから読む）、`ibl_source_decode` と `ibl_derive` はこのタスク側（キャッシュが使えたときの説明）を残した。
+  - `PROGRESS.md` は統合ブランチ側を採り、このタスクの記録を末尾に付け直した。ソースコードの衝突は無く、手で変えたコードも無い。
+- 証拠（`.harness/runs/20261226-152341/`）: `G19-GR117-IBL-CACHE-verify-1-iter4.txt` は、取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DfgLut.cpp`・`IblGeneration.cpp`・`LightingPass.cpp`・`SceneView.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。取り込んだ後の Release と RelWithDebInfo のビルドも回していない。
+- Next: タスクボードの統合。人が見るときの見どころは反復 1〜3 と同じ。
+- U5 ファイル情報の取得で、シンボリックリンクならリンク先の大きさと更新時刻を返す: 着地(直し 0 回)
+
+## G19-GR117-IBL-CACHE シンボリックリンクの HDR でも、リンク先が変わったら計算し直すようにした 完了（2026-12-26、run 20261226-152341・反復 5）
+- Done:
+  - `Platform::GetFileInfo` は、パスがシンボリックリンクなどのとき、リンク自体ではなくリンク先のファイルの大きさと更新時刻を返す。リンク先の HDR を差し替えて大きさか更新時刻が変わると、保存した IBL は使われず、計算し直す。通常のファイルの扱いは変えていない。
+  - リンク先を開けない・情報を取れない・リンク先がディレクトリのときは失敗を返す。このときはキャッシュを使わず、HDR を普通に読み込む。
+  - `PlatformFile.h` の説明に、`GetFileInfo` はリンク先、`EnumerateFiles` はリンク自体の情報を返すことを書いた。`EnumerateFiles` はキャッシュの古いファイルを選んで消すためだけに使うので、動きは変えていない。
+  - このタスクで足した英語の行末コメント 4 か所を消した。
+- 証拠（`.harness/runs/20261226-152341/`）:
+  - `G19-GR117-IBL-CACHE-verify-1-iter5.txt`: 取り込んだ後の Debug の Game のビルド（verify の 1 行目から試験のターゲットを外した形）。exit=0 は `units.mjs verify` の表示で確認した。`DerivedDataCache.cpp`・`WindowsPlatformFile.cpp`・`LightingPass.cpp` のコンパイルと `Game.exe` のリンクの行がある。
+  - `G19-GR117-IBL-CACHE-U5-three-configs.txt`: 取り込む前の同じ差分で、Debug・Release・RelWithDebInfo の Game のビルドが exit=0。
+  - 統合ブランチとの差の 2 通りの numstat は一致。
+- 未確認: シンボリックリンクを使った実際の動き。アプリを起動せず試験も回さない決まりなので、コードを読んで確かめただけ。
+- 回していないもの: 試験（作らない・回さない決まり）、verify の 2・3 行目、撮影・計測の確かめ。
+- Next: ランナーの評価。人が見るときの見どころは反復 1〜3 と同じ。
+- Notes:
+  - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
+  - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 1、完了）
+
+- Done:
+  - 一括 cook の `cook_report.json` と `cook_report.md` に、資産ごとの異常の数（`anomalies`）と欠けたテクスチャ（`missing_textures`）を出す実装は、11 月 5 日のコミットのまま変えていない。
+  - 統合ブランチを取り込んだ（2e4eb0b30）。取り込む前は、この PC の clang で Core の 4 ファイルがコンパイルできなかった。どれもこのタスクの差分の外で、取り込んだ後は通った。
+  - 試験を作らない決まりに合わせ、このタスクが足した試験を消した（`ModelAnalysisTest.cpp`、`ModelAnalysisFixture`、`TextureManagedCliTest.cpp` の `ModelAnalysisBatch`、CMake の登録、`Docs/Testing.md` の説明）。
+- 証拠（`.harness/runs/20261227-122349/`）:
+  - `verify-assetcook-debug.txt`: Debug の `AssetCook` のビルド。exit=0。`verify-record.json` に取り込み後の HEAD で回した記録がある。
+  - `build-game-debug.txt`: Debug の `Game` のビルド。exit=0。
+  - `build-assetcook-rwdi.txt`: RelWithDebInfo の `AssetCook` のビルド。exit=0。
+- 未確認: 取り込んだ後の `--asset-set` の実際の出力。この PC の wine では `cook_destination_lock: canonical_volume_failed` で cook の前に止まる（`asset-set-manual-check.txt`）。取り込む前の実装は、11 月 12 日に Windows で当時の ctest 9 本が通っている。取り込みで変わった `--asset-set` の管理の部分（外部コマンドの実行と、種別ごとの cooker の版）は、コードを読んで、異常の数を求める経路が残っていることを確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: 閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値。企画で決まったら `Tools/AssetCook/ModelAnalysis.h` の定数と `Docs/Architecture/AssetCookWorkflow.md` を直す。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を同じ入力で 2 回回し、`<RuntimeRoot>.reports/` の 2 つのレポートを比べる。2 回目の行は `skipped` になり、`lost_weight_sum` と `lost_weight_max` が `null`、ほかの数は 1 回目と同じになる。
+- Notes: 分割 cook の profile と関節の上限をレポートの側にも写している件は、後続の G2-GR96-MODEL-ANALYSIS-P1 が受け持つ。
+- U5 影響 0 の頂点も重みの合計の異常として数える: 着地(直し 0 回)
+- U6 縮約で失った重みを、実際の cook の decode の結果から行に入れる: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS 評価の差し戻しを直している（run 20261227-122349 の反復 2、続きあり）
+
+- Done:
+  - 重みが全部 0 の頂点を、影響 0 の数（`zero_influence`）と重みの合計の異常の数（`weight_sum_off`）の両方に数えるようにした（58a2ad689）。
+  - 縮約で失った重み（`lost_weight_sum`・`lost_weight_max`）を、実際の cook の decode の結果から行に入れるようにした（4a68975d4）。cook の後に入力を読み直して decode し直す処理は消した。予算の判定より前に入れるので、コードの上では、予算超過で終わっても cook した行に値が残る。
+- 証拠: `.harness/relay/G2-GR96-MODEL-ANALYSIS-U5-verify.txt` と `G2-GR96-MODEL-ANALYSIS-U6-verify.txt`。どちらも単位ごとの作業ツリーでの Debug の `AssetCook` のビルドで、exit=0。2 つを合わせた後のビルドはまだ回していない。
+- Next: 作業単位 U7（欠けたテクスチャを、骨格付きモデルと予算超過の実行でも正しく出す。文書も合わせる）。ブリーフは書いてある。その後に仕上げのビルド（`AssetCook` と、同じライブラリを使う `ImpostorBaker`）を回す。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/` の `SingleAssetCook`・`RigSingleCook`・`CookBatchWorkers`（各 `.h` と `.cpp`）、`CookManagedOutputs.h`、`CookManagedBootstrap.cpp`、`CookManagedUpdate.cpp`。cook の結果をレポートの行まで渡すには、間の関数に引数を足すしかないため。U7 では `MeshCooker.h` と `MeshCooker.cpp` も変える（テクスチャの論理パスの付け方を cook と 1 か所で共有するため）。
+  - 採った判断: asset-set の spec に、縮約の方針を指定する欄は足さない。spec の形を変える別の仕事なので、このタスクには入れない。今は 5 本目以降の影響を持つ入力は拒否されるので、cook した骨格の行の失った重みは 0 になる。
+  - asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない件は、G2-GR96-MODEL-ANALYSIS-P2 として起票済み。
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
+- U7 欠けたテクスチャを骨格付きモデルと予算超過の実行でも正しく出す: 着地(直し 1 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-122349 の反復 3、完了）
+
+- Done:
+  - 評価で差し戻された残りの 3 件を直した（eb60bf12b）。どれも、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の誤り。
+    - 骨格付きモデルの行にも出す。骨格 v1 は cook したパッケージの材質から、骨格 v0 は入力の glTF の材質から参照を読む。
+    - 照合の相手を、今回の実行が作る texture と、公開済みの manifest にある texture だけにした。同じ論理パスが `raw` など別の種別でだけ登録されているときも、欠けているものとして並べる。
+    - 予算超過（終了コード 2）で終わっても、処理し終えた行には結果を残す。
+  - `Docs/Architecture/AssetCookWorkflow.md` のレポートの節を、反復 2 と 3 の動きに合わせた。
+- 証拠（eb60bf12b で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/verify-1.txt`: タスクの verify のビルド（Debug の `AssetCook`）。
+  - `.harness/runs/20261227-122349/` の `final-ImpostorBaker-Debug.txt`、`final-Game-Debug.txt`、`final-AssetCook-RelWithDebInfo.txt`。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるので、cooked と skipped、成功と予算超過、nvmesh と骨格 v0・v1 の組み合わせは、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり。verify の 2 行目の ctest を含む）、撮影・計測の確かめ。
+- Next: ランナーの評価。閾値（法線の長さ 1e-3、重みの合計 1e-3、UV の 1024²）は仮の値のまま。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、外部画像を参照する骨格付きの glTF を、画像を spec に入れずに `AssetCook --asset-set` で cook する。`<RuntimeRoot>.reports/` のレポートの `missing_textures` に、その画像の論理パスが出る。その資産の予算の `max_triangles` を実際より小さくして終了コード 2 で終わらせても、同じ値が残る。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/MeshCooker.h` と `MeshCooker.cpp`。骨格 v0 の入力から参照を集める関数を足し、テクスチャの論理パスの付け方を nvmesh の cook と共有した。nvmesh の cook の結果とエラーの文は変えていない。
+  - 知っておくこと: 骨格 v0 の入力が cook の計画を立てた後に書き換わっていたら、その行の `missing_textures` だけが `null` になる。公開済みの manifest があるのに読めないときは、全部の行が `null` になる。どちらも cook の結果と終了コードは変えない。
+- U8 nvmesh v0 の欠けたテクスチャも入力の glTF から集める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-132730 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の漏れを直した（67e6847b2）。`nvmesh.v0` のパッケージは occlusion と emissive の参照を持たないため、この 2 つの画像が欠けていても出ていなかった。骨格 v0 と同じ関数で、入力の glTF から 5 種類の参照（baseColor・metallicRoughness・normal・occlusion・emissive）を集める。`nvmesh.v1` と骨格 v1 は、今までどおりパッケージから読む。
+  - 参照を集める関数の名前を、静的メッシュにも使う形（`CollectModelV0TextureReferences`）に改めた。テクスチャの参照をたどれないときのエラーの文 3 つを日本語にした。
+  - `Docs/Architecture/AssetCookWorkflow.md` の、参照の集め方と埋め込み画像の扱いを今の動きに合わせた。
+- 証拠（67e6847b2 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-132730/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。骨格の影響の縮約を spec で指定する機能は G2-GR96-MODEL-ANALYSIS-P2 が受け持つ。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、`emissiveTexture` の画像を spec に入れない `nvmesh.v0` の glTF を `AssetCook --asset-set` で 2 回 cook する。`<RuntimeRoot>.reports/` の 2 つのレポートの両方で、`missing_textures` にその画像の論理パスが出る。
+- Notes:
+  - 知っておくこと: `lost_weight_sum` と `lost_weight_max` は、P2 が入るまで骨格を cook した行で必ず 0 になる。一括 cook は 5 本目以降の影響を持つ入力を拒否するため。
+  - 知っておくこと: `nvmesh.v0` の cook は、occlusion と emissive だけに使われる埋め込み画像から texture を作らない。その画像も、用意されていないものとして `missing_textures` に並ぶ。
+- U9 面積 0 の三角形を、丸めと頂点の並び順に左右されずに数える: 着地(直し 0 回)
+- U10 欠けたテクスチャの照合を v1 でも入力の確認から始め、埋め込み画像の論理パスのエラーを日本語にする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-134528 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、入力の glTF/GLB が cook の計画を立てた後に書き換わっていた行は、用意されていないテクスチャを並べる欄 `missing_textures` を `null` にする（73e2ce8）。今までこの確認をしていたのは `nvmesh.v0` と骨格 v0 だけだった。`nvmesh.v1` と骨格 v1 でも、レポートを作るときに入力のファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。予算超過で終わったときも同じ。
+  - 面積 0 の三角形の数が座標の差の丸めと頂点の並び順で変わらないようにした（10d6737）。三角形を XY・YZ・ZX の 3 平面に投影し、向きの符号が 3 つとも 0 のときだけ数える。非有限の座標を含む三角形は今までどおり数える。
+  - 埋め込み画像から作る論理パスの検査に失敗したときの説明を、日本語の文にした（73e2ce8）。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` と `zero_area_triangles` の説明を、今の動きに合わせた。
+- 証拠（73e2ce8 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-134528/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。面積 0 の判定は完了条件にある 2 組の頂点について、6 通りの並びを式で追って確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` と `zero_area_triangles` が出る。
+- Notes:
+  - 知っておくこと: 照合で比べるのは入力の glTF/GLB ファイル本体だけ。外部の `.bin` や `.import.json` だけが変わっても、`missing_textures` は `null` にならない。
+- U11 v0 のテクスチャの参照を、照合で読んだ glTF/GLB 本体だけから求める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-135948 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、用意されていないテクスチャを並べる欄 `missing_textures` を作るとき、`nvmesh.v0` と骨格 v0 の行では外部の `.bin` を読み直さないようにした（6c6be39）。今までは参照を集める前に `.bin` を読んでいたので、cook の計画を立てた後に `.bin` だけが短くなったり消えたりすると、その行が `null` になっていた。今は、計画時と同じことを確かめた glTF/GLB 本体だけから参照を求める。
+  - 論理パスの形と、cook 側の結果・エラー文は変えていない。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` の説明に、`.bin` を読み直さないことを足した。
+- 証拠（6c6be39 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。アプリを起動しない決まりなので、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` が出る。
+- Notes:
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 は、`verify` が消した試験の `CookedMeshTest` と `ctest` を指しているので、このままでは落ちる。`done-when` が挙げる `TextureAssetSetCook.cpp` の設定の写しも、もう無い。始める前に `verify` をビルドだけにし、対象のファイルを直す必要がある。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
+- U1 純関数 AnalyzeModelGeometry と ModelAnalysisTest: 着地(直し 0 回)
+- U2 cooked package から解析して報告の行に載せる: 着地(直し 0 回)
+- U3 asset-set の後処理で欠けたテクスチャと cook 時だけの重み損失を埋める: 着地(直し 1 回)
+- U4 fixture の一括 cook 試験・文書・タスクの verify: 着地(直し 1 回)
+## G2-GR96-MODEL-ANALYSIS（2026-11-05）
+- Done: `--asset-set`（spec v2）の `cook_report.json` の各行に `anomalies`（法線の異常・面積 0・UV の範囲外・UV の被覆と重なり率・重みの合計の異常・影響 0・8bit 量子化の最大誤差・縮約で失った重みの合計と最大）と `missing_textures` を出す。数は cooked の package から純関数 `AnalyzeModelGeometry`（`Tools/AssetCook/ModelAnalysis.{h,cpp}`）で求めるので、cooked と skipped の行で同じになる。縮約で失った重みは cook した skeletal の行だけ（Strict は定義上 0、skipped は null）。異常は警告で終了コードは変えない。試験は `ModelAnalysisTest`（literal の配列）と `TextureManagedCliTest` の `ModelAnalysisBatch`（小さな glTF を 2 回 cook）。verify の build と 9 本の ctest は通過（`.harness/runs/20261105-205859/verify-G2-GR96-MODEL-ANALYSIS-U4.txt`）。
+- Next: 閾値（法線 1e-3・重み 1e-3・UV 1024²）は仮の値。企画で決まったら `ModelAnalysis.h` の定数と `AssetCookWorkflow.md` を直す。
+- Notes: `missing_textures` は nvmesh の行だけ（skeletal の材質の枠はテクスチャの論理パスを持たないので null）。外部画像のファイルそのものが無いときは依存の収集で cook が失敗するので、出るのは「source にはあるが spec で cook されず manifest にも無い」画像。rig split の skinmesh の再 parse と lost weight の再 decode は `RigSingleCook.cpp` の profile・limits（StaticRootFrame256・256 関節）を写しており、共有の関数は無い。cook した skeletal の行は報告のために decode をもう 1 回行う（Strict の行は結果が 0 と決まっているので省ける）。
+- Notes: 要起票: rig split の profile と limits を cook と報告で共有する関数にする（今は `TextureAssetSetCook.cpp`・`CookOutputPackage.cpp` に値を写している）。
+## 2026-11-12 G2-GR96-MODEL-ANALYSIS（run 20261112-075910 の反復 1、完了）
+- Done: 実装は 11 月 5 日のコミット（cc1afdf6〜1a21d2fb）のまま。枠の再検証で verify の build（CookedMeshTest・AssetCook、終了コード 0）と ctest 9 本（全部 Passed、終了コード 0）が通った（`.harness/runs/20261112-075910/verify-build.txt`・`verify-ctest.txt`）。
+- Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
+- Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
+
+- U1 受入れの閾値を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U3 asset-set と cook の出力の検査が NVAUD v1 の PCM16 を受けるようにする: 着地(直し 0 回)
+- U2 WAV を読み、48kHz へ変換し、16bit にする AudioImporter を足す: 着地(直し 0 回)
+- U4 nvaud.v1.pcm16 の cook をつなぎ、文書を直してタスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 2、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16 --entry-type Aud1` で、いろいろな形の WAV を NVAUD v1 の PCM16 に変換できるようにした。
+  - `Tools/AssetCook/AudioImporter.{h,cpp}`（新規）が 16/24/32bit の PCM、32/64bit の float、EXTENSIBLE、LIST・smpl・cue・fact 付きのモノラルとステレオを読む。8bit・μ-law・A-law・ADPCM・3ch 以上・チャンクの欠落やはみ出しは理由を出して拒否する。RIFF のサイズだけが合わないときは警告で通す。
+  - 44.1/48kHz はそのまま、それ以外は 48kHz へ変換する。16bit 化は固定シードのディザを使うので、同じビルドと同じ入力なら出力も同じになる作り。smpl の最初のループは変換後のフレームへ写す。
+  - `--entry-type` は形式ごとに決まる（v0 は `Aud0`、v1 は `Aud1`）。asset-set の kind audio は、v1 の形式なら省略時に `Aud1` を使う。manifest の `cooked_version` は v1 で 1。
+  - `nvaud.v0.pcm16` の検査と書き出しのコードは変えていない。音の cooker の版は 3 から 4 へ上げた。
+  - 閾値は実装の前に `Docs/AudioValidation/GR95Acceptance.md` へ固定した。`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookOutputPackage.md` も今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook.txt`（取り込み後の cc0577dc3 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U4.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（周波数・振幅・折り返し・ループの位置・2 回の cook と `--jobs=1`/`--jobs=4` のバイト一致・v0 の出力のバイト）。`GR95Acceptance.md` の判定は「未判定」のまま。フィルターの値は同じ式の計算で求めた設計値だけがある。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioSynth.h`・`AudioImportTest`・`AssetCookAudioSmoke` の追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。その後は G16-GR95-IMPORT-SETTINGS。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。Windows で 24bit や 96kHz の WAV を上の引数で cook すると、成功の行に `sample_rate=48000` などが出て、ループ付きなら `loop=[開始,終了)` も出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で `CookOutputPackage.cpp`・`CookCacheDecision.cpp`・`Docs/Architecture/CookOutputPackage.md` を変えた。出力の検査と再利用の判定が v0 の組だけを認めていて、asset-set の v1 が必ず失敗するため。
+  - 16bit の PCM をレートを変えずに cook するときは、ディザを加えず元の値を保つ。受けるレートは 8000〜384000 Hz。
+  - 前向き以外の smpl のループは NVAUD で表せないので、警告してループなしにする。
+  - 音の cooker の版を上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+- U5 RIFF の後ろのチャンクも末尾まで調べ、入力のレートの固定の範囲を外す: 着地(直し 0 回)
+## 2026-12-27 G16-GR95-WAV-IMPORT（run 20261227-141141 の反復 3、差し戻しの直し、完了）
+- Done: 評価で差し戻された 2 件を `Tools/AssetCook/AudioImporter.cpp` で直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・判定・観測は変えていない）。
+  - RIFF のサイズが実際より小さくても、入力の末尾まで全部のチャンクを調べる。`data` の後ろの `smpl` のループを読み、入力を超えるチャンクは拒否する。
+  - 入力のレートは 0 以外を全部受ける。前の節に書いた 8000〜384000 Hz の制限は無くなった。変換後のフレーム数と係数表の大きさは個別に確かめ、収まらなければ理由を出して失敗する。
+- 証拠: `.harness/runs/20261227-141141/verify-G16-GR95-WAV-IMPORT-AssetCook-iter3.txt`（取り込み後の 4f969e299 で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-WAV-IMPORT-U5.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価。その後は G16-GR95-IMPORT-SETTINGS。
+- Notes:
+  - RIFF のサイズが実際と違い、`fmt` と `data` を読み終えた後に 8 バイト未満の切れ端が残るときは、警告して読み飛ばす。それ以外の切れ端は拒否する。
+  - WAV の後ろに 8 バイト以上の別のデータ（古い曲名タグなど）が付いていると、チャンクとして読んだ大きさが入力を超えれば拒否する。
+  - 極端に高いレートでは係数表が大きくなり、メモリを確保できなければ失敗する（768 kHz のように 48 kHz で割り切れるレートでは小さい）。
+
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 6、統合ブランチの取り込みを終えて完了）
+- Done: 統合ブランチを取り込み、`Tools/AssetCook` の `CMakeLists.txt`・`CookCacheDecision.cpp`・`CookerRevisions.h`・`Main.cpp` の衝突を解いた。動画の cook と、G16-GR95-WAV-IMPORT が足した NVAUD v1 の cook が同じ場所に行を足していたもので、両方を残した。cooker の版は音声が 4（統合ブランチの値）、動画が 4（このブランチの値）。
+- Done: 確かめ。取り込んだ後のコードで、タスクの verify のビルド（Debug の AssetCook と Game）が終了コード 0（`.harness/runs/20261227-141236/verify-6-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。
+- Notes: 取り込んだ後のコードでは cook を実行していない。wine での cook の記録は、反復 4 と 5 の取り込み前のコードのもの。
+- U1 AssetKind::Video と manifest の動画の metadata を読み書きできるようにする: 着地(直し 0 回)
+- U2 NVVID v0 の形式の定義と読み込みを Core に足す: 着地(直し 0 回)
+- U3 IVF を NVVID に詰める VideoCooker と cooker の版を足す: 着地(直し 0 回)
+- U4 AssetCook の単体の cook に --kind video を足す: 着地(直し 0 回)
+- U5 一括 cook(--asset-set)で video を扱い、タスクの verify を通す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 4、完了）
+- Done: `AssetKind::Video`（10）と manifest の動画の metadata（frame_count・fps_numerator・fps_denominator・fps・duration）、cook 済みの形式 NVVID v0（`CookedVideoFormat.h`・`CookedVideoLoader.cpp`）、IVF を詰める `VideoCooker`、`AssetCook --kind video --format nvvid.v0.av1.yuv420p10 --entry-type Vid0`（任意で `--audio-logical`・`--audio-offset-us`）、`--asset-set` の spec 版 2 の `video`（任意の欄 `audio_path`・`audio_offset_us`）を足した。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、64×64・10 枚の合成の IVF が cook でき、入力を 1 バイト変えると source_hash が変わり、途中で切れた IVF・識別子の違い・AV1 以外・0 枚などは終了コード 1 になることを確かめた（同じ場所の `wine-cook-G14-GR127-VIDEO-COOK.txt`）。
+- Next: G14-GR127-VIDEO-RUNTIME。範囲読みは、先頭 256 バイトを `TryGetCookedVideoIndexSize` に渡して索引までの長さを得て、`ParseCookedVideoIndex` で索引を読み、`CookedVideoInfo::TryGetFrameRange` で連続するフレームの位置と長さを得る。この経路ではペイロードのハッシュを調べないので、実際のファイルの長さと `Info.FileSize` は呼ぶ側で比べる。
+- Notes: 採った判断: 受け付けるのは一定のフレームレートの IVF だけ（それ以外は理由を出して終了コード 1）。索引の pts はコマ番号で 0 から始まる。音声の論理パスは 128 バイトまで、音声のずれはマイクロ秒で前後 1 時間まで（正で音声が遅れる）。AV1 の中身は検査せず、キーフレームの印は OBU の見出しだけから付け、先頭のフレームがキーフレームと確かめられないときは警告だけを出す（デコードの検査は G14-GR127-DAV1D）。
+- Notes: 動いて確かめていないこと: `--asset-set` での動画の cook と 2 回目に飛ばす判定は、wine では出力先の排他の段階で止まるので、コードの経路を追って確かめただけ。破損した NVVID（ハッシュの不一致・索引の範囲外・未知の版・EndianMarker の違い）を断る処理も、試験を作らない決まりなのでコードの読み合わせとビルドまで。`NvvidFormatTest`・`AssetCookVideoSmoke` は同じ決まりで作っていない。`Docs/Architecture/AssetCookWorkflow.md` は paths の外なので、動画の説明を足していない。
+- U7 先頭のフレームのキーフレームの印を、判定の結果どおりに記録する: 着地(直し 0 回)
+- U6 動画の単体の cook が、ほかのアセットの出力を上書きしないようにする: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK（run 20261227-141236 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 3 つとも直した。(1) 動画の単体の cook は、書き出す前に既存の manifest を読み、`--out` と `--manifest` が、登録済みの別のアセットの package・入力・互いのどれかと重なると、日本語の理由を出して終了コード 1 で終わる。このとき package と manifest は書き換えない。(2) 索引のキーフレームの印は、先頭も含めて AV1 の見出しで確かめられたフレームだけに付け、印の無い先頭も読み込めるようにした。出力のバイトが変わるので cooker の版 `CookerRevisions::Video` を 4 に上げた。(3) 成功の 1 行を日本語にした（`package=` などのキーは同じ）。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook と Game）は終了コード 0（`.harness/runs/20261227-141236/verify-5-G14-GR127-VIDEO-COOK.txt`）。RelWithDebInfo の AssetCook を wine で回し、出力先の重なりなど 13 場面（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt`）と、印の並び 6 通り（`wine-keyframe-G14-GR127-VIDEO-COOK-U7.txt`）が期待どおりだった。どちらも同じ場所にあり、2 つの変更を別々の作業ツリーで確かめた記録。両方を合わせた後はビルドだけを回した。
+- Next: G14-GR127-VIDEO-RUNTIME。先頭のフレームの `bKeyframe` が false の動画もあるので、再生の開始は印の有無によらず先頭のフレームから行う。
+- Notes: 動画の `--out` と `--manifest` は、ローカルドライブの ASCII のパスだけを受け付けるようになった（`nvmesh.v1` のモデルの cook と同じ検査を使うため）。
+- Notes: 要起票: 動画以外の単体の cook は、別のアセットの package を上書きしても成功する。手順: `--kind audio` で `Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・同じ `--manifest` で続けて焼くと、2 回とも終了コード 0 で、manifest の 2 行が同じ `sample.nvpkg` を指し、中身は 2 本目だけになる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13）。
+
+- G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
+- G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
+- G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 4、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16` が、WAV の隣の `<ソース>.import.json` の `audio` 節を読み、指定した加工を掛けるようにした。
+  - 指定できるもの: 分類、`gain_db`、モノラル化、無音のトリム、ラウドネスの正規化、ループ（none・smpl・manual・auto）とクロスフェード、元のファイルと変換手順の記録（`meta`）。既定は全部無効。未知のキー・型違い・範囲外は `UnknownField`・`InvalidType`・`InvalidValue` で拒否する。
+  - 処理の順は、読み → ループの指定の反映 → レート変換 → モノラル化 → トリム → 正規化 → 自動のループ探しとクロスフェード → ディザと 16bit 化。正規化の補正は波形に掛け、`gain_db` と分類はヘッダの欄にだけ書く。
+  - 設定は `source_hash` に入り、音の設定ファイルを置く・変える・消すと、その音が再 cook の対象になる。節が無いか空なら `source_hash` は WAV だけから求める。
+  - cook が成功すると標準エラーに `AUDIO_COOK` の 1 行（時間・ピーク・LUFS・クリップ数・トリムしたフレーム数・継ぎ目の差分 RMS など）を出す。`cook_report.json` と `cook_report.md` の音の行にも同じ測り方の値を入れる。
+  - 使い方と決まりは `ImportSettings.md`・`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookDependencySnapshot.md`、受入れの閾値は `GR95Acceptance.md` に書いた。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook.txt`（取り込み後の fa5c2e6fe で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U10.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（ラウドネスの ±0.1 LU、トリムのフレーム数、ループの位置、継ぎ目の差分 RMS、設定なしのときのバイトの一致、再 cook の範囲）。`GR95Acceptance.md` の判定は「未判定」のまま。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioImportProcessingTest` などの追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。WAV の隣に `{"version": 1, "audio": {"category": "sfx", "normalize": {"target_lufs": -23}}}` を置いて cook すると、`AUDIO_COOK` の行の `lufs` が -23 の近くになり、`category="sfx"` が出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で変えたもの: 設定の型と読み込み（`AudioImportSettings.h`・`ImportSettingsFile.{h,cpp}`・`Library/Core/CMakeLists.txt`）、測定と加工（`AudioMeasure.{h,cpp}`・`AudioProcessing.{h,cpp}`・`Tools/AssetCook/CMakeLists.txt`）、`source_hash` の計画とレポートへの受け渡し（`CookCacheDecision.cpp`・`CookOutputPackage.cpp`・`CookBatchWorkers.{h,cpp}`・`CookManagedBootstrap.cpp`・`CookManagedUpdate.cpp`・`CookManagedOutputs.h`・`SingleAssetCook.h`・`Main.cpp`）、文書 2 つ（`AssetCookWorkflow.md`・`CookDependencySnapshot.md`）。
+  - `true_peak_db` を省くと 0 dBTP を上限にする。400 ms より短い音は全体を 1 ブロックとしてラウドネスを測る。`loop` を省くと今までどおり WAV の `smpl` を使う。
+  - `nvaud.v0.pcm16` では空でない `audio` 節を `audio_settings_require_v1` で拒否する。音の設定ファイルにモデル用の節の中身があるときも拒否する。
+  - レポートの `skipped` の行では、クリップ数とトリムしたフレーム数は出力から復元できないので null にする。
+  - 正規化の後にクロスフェードを掛ける順なので、継ぎ目の付近で振幅が最大で約 3 dB 上がり、`true_peak_db` を超えることがある。1.0 を超えた数はクリップ数に出る。
+  - 音の cooker の版を 4 から 5 へ上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 5、差し戻しの直し、完了）
+- Done: 評価で差し戻された 3 件を直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・観測・判定は変えていない）。
+  - `normalize` を指定した音は、統合ラウドネスを測れなくても波形全体の true peak を測り、`true_peak_db` を超えた分だけ音量を下げる。測れないときは増幅しない。下げた量は `AUDIO_COOK` の `normalize_gain_db` に出る。
+  - `loop.mode` が `auto` のとき、クロスフェードの長さより手前にある開始の候補も使う。開始をクロスフェードの長さの位置まで後ろへ移し、その位置で波形の似かたと残りの長さを比べる。48 kHz・100 ms の 1 kHz の正弦波に 40 ms のクロスフェードを指定すると、開始 1920・終了 4320 フレームになる（コードを追って求めた値で、実行した結果ではない）。
+  - 取り込み設定のファイルを読めないときのエラーの説明を日本語にした。指摘された 3 か所と、同じ形の 3 か所。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter5.txt`（取り込み後の 97cefe31c で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U14.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes:
+  - 開始を後ろへ移す `auto` の組は、移した先が零交差とは限らない。継ぎ目はクロスフェードでつなぐ。
+  - 音の cooker の版は 5 のまま。版 5 はまだ統合ブランチに入っていないので、上げ直していない。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 6、統合ブランチの取り込み、完了）
+- Done: 統合ブランチ `feature/scene-launcher`（動画の cook が入った版）を取り込み、`Tools/AssetCook` の 4 ファイルの衝突を解いた。どれも音と動画の追加が隣り合っていただけなので、両方を残した。
+  - `CookerRevisions.h`: 音の版は 5、動画の版は 4。
+  - `CookDependencySnapshot.cpp`: 音は設定ファイルを依存に取り、動画は音声の論理パスとずれを指紋に入れる。
+  - `SingleAssetCook.cpp`・`CMakeLists.txt`: 音の診断の受け渡しと、動画の引数の検査・ソースの登録を両方残した。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter6.txt`（取り込み後の 18e4aa61a で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-Game-iter6.txt`（同じコードで Debug の `Game`、exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV・動画を cook した結果（試験は作らない・回さない決まり）。
+- Next: タスクボードの統合。
+- Notes: `PROGRESS.md` の衝突は統合ブランチ側を採り、このタスクの反復 4・5 の節を上に戻した。
+- U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)
+- U3 統合ラウドネス・true peak・ピーク・継ぎ目を測る AudioMeasure を足す: 着地(直し 0 回)
+- U4 audio 節を解析し、音のソースの sidecar を読む入口を足す: 着地(直し 0 回)
+- U5 モノ化・無音のトリム・ラウドネスの正規化を行う AudioProcessing を足す: 着地(直し 0 回)
+- U6 ループの指定の反映・auto のループ探し・クロスフェードを AudioImporter に足す: 着地(直し 0 回)
+- U7 取り込みレポートに音の欄を足し、cook の診断を音でも返せる口にする: 着地(直し 0 回)
+- U9 音の sidecar を依存に取り、計画の source_hash を cook とそろえる: 着地(直し 0 回)
+- U8 v1 の cook に設定の読み込み・加工・AUDIO_COOK のログをつなぐ: 着地(直し 0 回)
+- U10 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 1 回)
+- U11 ラウドネスを測れない波形にも true peak の上限を掛ける: 着地(直し 0 回)
+- U12 自動ループで、開始を後ろへ移せばクロスフェードできる組も選ぶ: 着地(直し 0 回)
+- U13 取り込み設定のファイルを読めないときのエラーの説明を日本語にする: 着地(直し 0 回)
+- U14 true peak の上限と自動ループの決まりを文書に合わせ、仕上げのビルドを回す: 着地(直し 0 回)
+
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV を `audio.gain_db` が `0.0` と `-0.0` の設定でそれぞれ v1 に変換すると、`source_hash` は同じですが、ヘッダの `GainDb` の符号ビットと `cooked_hash` が変わります（`ImportSettings.cpp:95,166`、`AudioCooker.cpp:95,121`）。
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV で `gain_db` を `0` と `-0` に変えて cook すると、`source_hash` は同じでも、NVAUD の `GainDb` の符号ビットが異なり、出力のバイト列が変わる（`ImportSettings.cpp:95`、`AudioCooker.cpp:95,121`）。
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 10、統合ブランチの 2 回目の取り込みを終えて完了）
+
+- Done: ファーの材質を cook 済みの資産として扱えるようにした。
+  - `AssetKind::Material = 8` と、cook 済みの形式 NVMAT v0（`Docs/Architecture/NVMATv0.md`）、ソースの `.furmat.json` の読み書きを足した。
+  - `AssetCook` の単体 cook と asset-set で `--kind material` を扱う。参照するマップの形式と色空間を確かめ、マップのハッシュを材質に埋める。合成のファントムの材質とマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 材質の単体 cook は、入力・目録・ほかの資産のパッケージを `--out` に指定すると、何も書かずに失敗する。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。マップを 1 枚でも読めないとき、`albedo` 以外が sRGB のときは `Failed` になる。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、音声の取り込み設定（G16-GR95-IMPORT-SETTINGS）との衝突 4 ファイルを解いた。材質と音声の両方の処理を残した。版は材質が 3、音声が統合ブランチの 5、動画が 4。
+- 証拠（取り込みのコミット a719801f3 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`。exit=0、エラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check-merge2.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge2.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込みと失敗の扱い、画面の操作と保存。どれもコードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
+- 採った判断: 実行時に目録の登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録では、画面に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の文の直しと、`--asset-set` の確かめ。
+- Notes: 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を読み込むと「保存」のボタンが出るが、押すと「開発ビルドでのみ保存できます」と表示されて必ず失敗する（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
+- U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
+- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
+- U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
+- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
+- U7 実行時の FurMaterialAsset: 着地(直し 0 回)
+- U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
+- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)
+- U9 使い方の文書と全体の確かめ: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 5、完了）
+  - 資産の種類に `Material = 8`（文字列 `material`）を足し、cook 済みのファー材質の形式 NVMAT v0（`nvmat.v0.fur`・`Mat0`）の読み書きと `Docs/Architecture/NVMATv0.md` を置いた。
+  - `.furmat.json` の読み書き（`FurMaterialJson`）を、cook と実行時で共通に使う。
+  - `AssetCook` の単体 cook と `--asset-set` が材質を扱う。参照するマップの形式が違うか sRGB なら失敗し、マップの `cooked_hash` を材質に埋める。
+  - 合成の材質 `Assets/Materials/Fur/phantom.furmat.json`、4×4 の一様なマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、そろったら描画用の材質を作るか更新する。
+  - Rendering3DTest に「ファー材質の編集」の画面を足した。`--imgui` を付けたときだけ開き、値の調整・スキンへの割り当て・試験用の濡れ度・JSON への保存ができる。
+- 証拠（5a8d84b で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した単体 cook 9 通り。正常な参照・`albedo` と `normal` を含む参照・参照用の目録を省いた場合は成功した。sRGB の長さマップ・線形の `albedo`・参照先なし・範囲外の値・未定義のキーは、理由を示して失敗した。長さマップを変えて焼き直すと、材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わった。
+  - `.harness/runs/20261227-141136/build-release-objs.txt`: Release で `FurMaterialAsset.cpp`・`FurMaterialEditView.cpp`・`Rendering3DTestRoutine.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+- 未確認:
+  - `--asset-set` で材質を焼いた結果と、マップを変えたときの自動の焼き直し。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+  - NVMAT の読み込みがファイルの破損（magic・版・長さ・予約・ハッシュなど）を拒否する動き。コードを読んで確かめた。
+  - 実行時の読み込み、画面の操作、保存。アプリを起動しない決まりなので動かしていない。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。
+  - 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+  - テクスチャの単体 cook は `--manifest` の目録を 1 行で書き直す（今回の変更より前からの動き）。材質の単体 cook は、既存の目録に行を足す。
+- U10 材質の単体 cook で、ほかの資産や入力のファイルを上書きしない: 着地(直し 0 回)
+- U11 参照したマップを 1 枚でも読めなければ材質を作らず失敗にする: 着地(直し 0 回)
+- U12 ファー材質の編集画面を --imgui を付けたときだけ登録する: 着地(直し 0 回)
+- Done: 評価者の指摘 3 件を直した。材質の単体 cook は、`--out` が入力・目録・ほかの資産のパッケージと同じファイルなら何も書かずに失敗する。実行時は、参照したマップを 1 枚でも読めなければ失敗とし、材質を作らず、前の材質も変えない。「ファー材質の編集」の画面は `--imgui` を付けたときだけ登録する。
+- 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
+- Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
+- Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 6、続きあり）
+- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 7、完了）
+- Done: 評価者の指摘 3 件の直し（反復 6）に合わせて `Docs/Architecture/NVMATv0.md` を更新した。`--out` に指定できないファイル、マップを 1 枚でも読めないときの失敗、編集画面が `--imgui` を付けたときだけ開くことを書いた。これで計画の単位はすべて終わり。
+- 証拠（664dc3129 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/build-release-objs-2.txt`: Release で `FurMaterialAsset.cpp`・`GameApplicationHandler.cpp`・`Rendering3DTestRoutine.cpp`・`FurMaterialEditView.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+  - 指摘ごとの確かめは反復 6 の `-U10-verify.txt`・`-U11-verify.txt`・`-U12-verify.txt`。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、マップを読めないときの失敗を含む実行時の動き、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 反復 5 の項目に書いた手順のほか、`Game.exe --scene=rendering3dtest --animation-debug` では「ファー材質の編集」が出ないことを見る。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 8、統合ブランチの取り込みを終えて完了）
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、動画の cook との衝突 10 ファイルを解いた。材質と動画の両方の処理を残し、材質の版は 3、動画と音声の版は統合ブランチの 4 のまま。`AssetKind` は Material = 8・Video = 10 で、9 は衝突形状のために空けてある。
+- 証拠（取り込みのコミット c878c64bb で回した）:
+  - `.harness/runs/20261227-141136/material-cook-check-merge.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込み、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
+- Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
+- U14 実行時に sRGB のマップを受け付けず、材質の読み込みを失敗にする: 着地(直し 1 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 9、sRGB のマップの差し戻しを直して完了）
+- Done: 実行時の `FurMaterialAsset` が、`albedo` 以外の枠（normal・length・flow・densityClump・region）に sRGB のテクスチャを受け付けなくなった。目録の登録形式はマップの読み込みを頼む前に、実際の形式は届いた後に調べ、sRGB なら材質を作る前・更新する前に `Failed` にする。理由には枠の名前・論理パス・線形の形式で焼き直すことが出る。`Docs/Architecture/NVMATv0.md` の実行時の節も合わせた。
+- 確かめ: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`（Debug の `AssetCook` と `Game`。exit=0、警告とエラーは 0 件）。Release は `FurMaterialAsset.cpp` のコンパイルだけを確かめた（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U14-verify.txt`。exit=0）。ctest は回さない決まり。実行時に拒否する動きはコードを追って確かめただけで、動かしてはいない。
+- 採った判断: 登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。ミップは焼くときに線形光で平均されているので、長さや向きの値がずれる。
+- 採った判断: `} // namespace ...` の終端コメントは `Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 人が見るときの見どころ: 反復 8 の見どころに加えて、`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録で材質を読み込むと、「ファー材質の編集」に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し（評価待ち）。
+
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、変換済みの材質を読み込むと「保存」が表示されますが、押すと必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out one/a.nvpkg --manifest one/m.json` へ順に変換すると、目録に 2 件が残ったまま最初の音声が上書きされます（`iter-6.out.txt:205`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: スロット 0 と 1 に同じ材質を個別に設定し、編集画面で 1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が消えます。その後 0 を変更すると 1 も変わります（`FurMaterialEditView.cpp:320,337`、`SkinnedMeshComponent.cpp:744–745`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定して cook 済みの材質を読むと、「保存」を押せますが必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+
+- U1 MeshClusterizer の隣接グラフをソートした配列の CSR にする(出力の並びは変えない): 着地(直し 0 回)
+- U2 取り込み設定の repair 節を読み、loose では repair・lod を cook 専用として警告する: 着地(直し 1 回)
+- U3 メッシュの修復の純関数 RepairMesh と指標を足す: 着地(直し 1 回)
+- U4 静的の cook の 3 形式に修復の段を通し、MESH_REPAIR の行を出す: 着地(直し 0 回)
+- U5 cook_report の model の行に修復の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、修復なしの出力が変わらないことと修復の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 3、実装は終わり、verify の欄の直し待ち）
+- Done: 高密度の静的メッシュを、取り込み設定の `repair` 節で直してから焼けるようにした。
+  - `Tools/AssetCook/MeshProcessing.{h,cpp}`（新規）の `RepairMesh` が、縮退と重複の三角形の除去、小さな成分の除去（指定したときだけ）、全属性が一致する頂点の溶接、無効な法線の作り直しをする。UV と法線の継ぎ目は残り、作り直した法線は継ぎ目の両側で同じになる。
+  - v0 clustered・v1 clustered・lodgraph の 3 形式で、取り込みの変換の後、クラスタ化や LOD の階層の焼き込みの前に通す。結果は `MESH_REPAIR` の 1 行と、`cook_report.json/.md` の `repair` の欄に出る。
+  - glTF を直接読む経路（loose）は修復せず、`IMPORT_SETTINGS_COOK_ONLY` を警告して読む。骨格のモデルに書いた `repair` は、今までと同じくエラーにする。
+  - `MeshClusterizer` の隣接の表を、ソートした連続の配列に替えた。クラスタと並びは変わらない。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。モデルの cooker の版は 6 から 7 へ上げた。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-U6.txt`（コードは 0d93101b7。その後の変更は文書だけ）。
+  - Debug の `AssetCook` と `Game` のビルドが終了コード 0、警告なし。
+  - 修復を頼まない cook は、4 モデル × 3 形式 × 設定なし・拡大だけの設定の 24 組が、変更前の exe の出力とバイト一致。
+  - 縮退 3 枚・重複 1 枚・離れた塊 1 つ・長さ 0 の法線 3 つを入れた約 2 千三角形の球で、3 形式とも報告の数が一致した。v0 と v1 では、全頂点の法線の長さが 1±1e-3 に収まり、継ぎ目の両側が同じ法線になり、残った三角形の位置と UV が元と一致した。2 回の cook もバイト一致。
+- 残り: タスクの verify のビルド行が、もう無いターゲット `AssetCookMeshSimplifySmoke` を名指ししていて `ninja: error: unknown target` で落ちる（`.harness/relay/G17-GR80-REPAIR.verify/verify-1.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR80-REPAIR.md` に案を書いて止めた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない）。lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshRepairTest`・`MeshClusterizerAdjacencyTest`・`AssetCookRepairSmoke` と `Docs/Testing.md` の記入もしていない。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+  - paths の外で `ImportTransform.cpp`（骨格での拒否と、修復で直す長さ 0 の法線の受け入れ）、`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`（指標の受け渡し）、`CookerRevisions.h`（notes が求める版の更新）を変えた。
+  - 面積のある面が接していない頂点の法線は向きを決められないので、`(0, 1, 0)` を入れて `unresolved_normals` に数える。
+  - 小さな成分の除去では、最も大きい成分を必ず残す。
+  - 版を上げたので、asset-set の既存の静的モデルは次の cook で一度だけ作り直される。
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 4、完了）
+- Done: 統合ブランチ（615b0cb87）を取り込み、取り込んだ後のコードで verify を通した。コードの追加の変更は無い。実装の中身は、この上の反復 3 の節に書いた。
+  - 試験用のターゲットが消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。同じ決定で、この機能に要った 6 ファイルを `paths` に足した。
+  - モデルの cooker の版は 7。取り込んだ統合ブランチの値は 6 なので、そのままでよい。
+  - done-when の (1)〜(4) を統合ブランチからの差分と突き合わせ、足りない点は無かった。(5) は試験だけの条件なので、無いものとして扱った。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter4.txt`（bf0177f68 で Debug の `AssetCook`・`ImpostorBaker`・`Game` をビルド、終了コード 0、エラー 0 件）。修復の結果の数とバイト一致の比較は、反復 3 の `verify-G17-GR80-REPAIR-U6.txt`（取り込みの前の 0d93101b7）。
+  - `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+  - lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
+  - 要起票: G17-GR80-SIMPLIFY の verify が、消えた `AssetCookMeshSimplifySmoke` を名指ししている。今あるターゲットの 1 行に直す（`cmake --build build --config Debug --target AssetCookMeshSimplifySmoke` は `unknown target` で必ず落ちる）。
+  - 未統合の G12-GR105-MODEL-TEXTURE-COOK はモデルの cooker の版に 8 を使っている。後から入るほうが、統合ブランチの値より大きくする。
+- U7 溶接と重複の判定を元の全属性で行い、条件に合う小さな成分をすべて除く: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 4 つとも直した（463cf710c）。
+  - `dropSmallComponents` は、条件に合う成分を例外なくすべて除く。最も大きい成分を残す動きはやめた（反復 3 の Notes の「必ず残す」は、もう当てはまらない）。三角形が 1 枚も残らなければ、日本語の理由を出して cook が失敗する。
+  - 溶接と重複の判定では、作り直す法線も glTF から読んだ元の値で比べる。位置と UV が同じでも、無効な法線の値が違う頂点は溶接しない。
+  - v1 clustered（単一・複数 primitive）でも、`repair` を指定したときは接線・頂点色・UV1 を比べる。比較にだけ使い、出力の形式は変わらない。
+  - 頂点の位置・法線・UV に有限でない値があるときのエラーを日本語にした。
+  - `ImportSettings.md` と `AssetCookWorkflow.md` を今の動きに合わせた。
+- 証拠:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0（`.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter5.txt`、コードは 463cf710c）。
+  - RelWithDebInfo の AssetCook を wine で回した記録は、同じ場所の `verify-G17-GR80-REPAIR-U7.txt`。修復を頼まない 24 組は変更前の exe の出力とバイト一致。評価の例にあった 3 成分、`(0.25,0,0)` と `(0,0.25,0)` の法線、UV1・頂点色・接線だけが違う頂点は、対象の形式すべてで期待どおり。
+  - lodgraph の出力も頂点ごとの法線を読み、長さが 1±1e-3 に収まり、継ぎ目の両側が同じになることを確かめた（反復 4 の未確認の 2 点目は解消）。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
+- Notes:
+  - `repair` を指定した v1 の cook は接線・頂点色・UV1 も読むので、それらのデータが壊れている入力は失敗する（v0 と lodgraph は指定の有無によらず前から同じ）。`repair` が無ければ v1 は読まない。
+  - モデルの cooker の版は 7 のまま（統合ブランチは 6）。
+  - 統合ブランチには G16-GR95-IMPORT-SETTINGS が入り、この項目と同じ箇所を変えている。取り込むと `CookBatchReport.{h,cpp}`・`CookManagedOutputs.h`・`ImportSettingsJson.cpp`・`ImportSettings.md`・`PROGRESS.md` が衝突する見込み。どちらの変更も残す。
+- Notes（任された範囲で決めたこと）:
+- Notes:
+- 未確認:
+- U8 小さな成分の面積比を「成分の面積 ÷ 総面積」で求めて上限と比べる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-162110 の反復 1、差し戻しの直しと統合ブランチの取り込みを終えて完了）
+- Done:
+  - `dropSmallComponents` の面積の条件を、成分の面積を全体の面積で割った倍精度の値と `maxAreaRatio` の比較に直した（da1e821a5）。上限とちょうど等しい成分も除かれる。全体の面積が 0 のときの割合は 0 とする。
+  - `ImportSettings.md` に、割合の求め方、上限と等しい成分も除くこと、面積の足し算の丸めの分だけ境目がずれうることを書いた。
+  - 統合ブランチ（f5172d406）を取り込んだ（c3ed8e238）。音声の取り込み設定と指標（G16-GR95-IMPORT-SETTINGS）と、`repair` の設定と指標は両方残っている。`CookerRevisions.h` は `Model = 7`、`Audio = 5`（統合ブランチの `Model` は 6）。
+- 証拠（`.harness/runs/20261227-162110/`、コードは da1e821a5）:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0、エラー 0 件（`verify-G17-GR80-REPAIR-iter1.txt`）。
+  - RelWithDebInfo の AssetCook を wine で動かした（`verify-G17-GR80-REPAIR-U8.txt`）。面積 3 と 9997 の離れた三角形に `maxTriangles=1` を指定し、`maxAreaRatio=0.0003` では 1 成分（面積 3）が除かれ、`0.0002` では 0 成分だった。v0 clustered・v1 clustered・lodgraph の 3 形式とも同じ。
+  - 修復を頼まない 12 組（2 モデル × 3 形式 × 設定なし・拡大だけの設定）は、この項目の変更を入れる前の exe の出力と、package・manifest ともバイト一致。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。取り込んだ後のコードとは照合した）。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
+- Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
+
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 2、統合ブランチの取り込み）
+- Done: 統合ブランチ（63491a91b）を取り込んだ（27749d84a）。`Tools/AssetCook/CookerRevisions.h` の衝突は、両方の変更を残して解いた。値は `Model = 7`、`Audio = 6`、`Material = 3`。`PROGRESS.md` は統合ブランチ側を採った。
+- 証拠: `.harness/runs/20261227-172217/verify-G16-GR74-VORBIS-COOK-merge-AssetCook.txt`。27749d84a で Debug の `AssetCook` をビルドし、終了コード 0、エラー 0 件。同じフォルダの `verify-G16-GR74-VORBIS-COOK-merge-record.json` に、対象のコミットと終了コードがある。
+- 回していないもの: ctest の行（試験は作らない・回さない決まり）。取り込んだ後の `Game` のビルドも回していない。統合ブランチとの差は `Tools/AssetCook` と文書と帳簿だけで、`Game` はこれを使わない。
+- Next: タスクボードによる統合。圧縮した音の再生は G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 取り込みで `Tools/AssetCook` の実装は書き足していない。
+- U1 Ogg Vorbis の全フレームを復号して検証する VorbisImporter を足す: 着地(直し 0 回)
+- U3 Vorbis のコメントと audio 節からループの範囲を決める関数を足す: 着地(直し 0 回)
+- U2 asset-set の音で source が .ogg なら format の既定を nvaud.v1.vorbis にし、使い方の表示に Vorbis を足す: 着地(直し 1 回)
+- U4 CookOggToNvaudV1 を足し、単体の cook で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U5 asset-set の計画と出力の検査で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U6 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 0 回)
+- U7 出力の検査と依存の記録の文書を Vorbis に合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-155807 の反復 1〜3、完了）
+- Done: AssetCook が `.ogg` を再エンコードせずに NVAUD v1 の Vorbis（`nvaud.v1.vorbis`・`Aud1`）として格納する。
+  - 格納の前に全フレームを復号して確かめる。復号の失敗、3 チャンネル以上、44.1 kHz と 48 kHz 以外、音声の開始位置が 0 でないファイルは、理由を出して失敗する。パッケージもマニフェストも書かない。
+  - ループは `audio` 節の `loop.mode: manual` か、Vorbis コメントの `LOOPSTART`・`LOOPLENGTH` から決める。両方あって範囲が違えば失敗する。`trim`・`normalize`・`mono_downmix: true`・正の `crossfade_ms` も失敗する。
+  - asset-set の音で `source_path` が `.ogg` なら、`format` を省くと `nvaud.v1.vorbis` になる。出力の検査とレポートも Vorbis に対応した。音の cooker の版は 6。
+  - 文書: `NVAUDv1.md`・`AssetCookWorkflow.md`・`ImportSettings.md`・`CookOutputPackage.md`・`CookDependencySnapshot.md`。
+- 証拠: `.harness/runs/20261227-155807/verify-G16-GR74-VORBIS-COOK-AssetCook-iter3.txt`（4437d51e8 で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`（532a8391d と同じコードで Debug の `AssetCook` と `Game`、どちらも exit=0。その後の変更は文書だけ）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に `.ogg` を cook した結果。同じ入力でバイト列が一致すること、壊れたファイルを拒否することも、コードを読んで確かめただけである（試験は作らない・回さない決まり。done-when (3) の試験も作っていない）。
+  - `EncoderDelay` は 0 を書く。復号した最初のフレームがそのまま再生の先頭になるため。
+  - `LOOPSTART` だけのコメントは終了位置が決まらないので失敗にした。`LOOPLENGTH` だけなら先頭から繰り返す。
+  - 音声ページが実質 1 枚しかない短い `.ogg` では、開始位置のずれを末尾の切り詰めと見分けられないので、開始位置の検査を省く。
+  - done-when (2) に要るため、`paths` に無い `CookOutputPackage.cpp`・`CookCacheDecision.cpp` と新しい `VorbisImporter.{h,cpp}`、文書 3 つも変えた。
+  - G16-GR95-IMPORT-SETTINGS の要起票 2 件（`gain_db` の `0` と `-0` で出力が変わる）は、v1 の書き出しで `-0` を `0` にそろえたので解消した。起票は不要。
+- U8 全ページの終了位置を、パケットの長さから数えたフレーム数と照合する: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 1、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 3 件を直した（437677290）。
+  - `.ogg` の全ページについて、書かれている終了位置を、そこまでの音声パケットの長さから数えたフレーム数と照合する（新しい `Tools/AssetCook/VorbisPageCheck.{h,cpp}`）。終了位置が途中で戻るファイルは `audio_vorbis_page_position` で失敗する。
+  - 先頭のフレームを捨てる必要があるファイルは `audio_vorbis_start_offset` で失敗する。受け付けたファイルは復号した最初のフレームが再生の先頭になるため、`EncoderDelay` には 0 を書く（区別できない場合は下の Notes）。
+  - `VorbisImporter.{h,cpp}` の英語の閉じコメントを消し、`NVAUDv1.md` と `AssetCookWorkflow.md` のエラーの説明を合わせた。
+- 証拠（`.harness/runs/20261227-172217/`）:
+  - `verify-G16-GR74-VORBIS-COOK-AssetCook.txt`: 437677290 で Debug の `AssetCook` をビルドし、終了コード 0。ctest の行は回していない（試験は作らない・回さない決まり）。
+  - `manual-G16-GR74-VORBIS-COOK-U8-vorbis-check.txt`: 復号と検査の関数だけを小さくビルドして呼んだ記録。libvorbis で作った 84 本は全フレームを復号でき、ページやパケットを加工した 17 本も期待どおりの結果だった。差し戻しで挙がった 2 つの入力（最終ページの終了位置が 1、先頭の 448 フレームを捨てる）はどちらも失敗になる。
+  - `verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`: 532a8391d と同じコードで Debug の `Game` をビルドし、終了コード 0。その後のコードの変更は `Tools/AssetCook` だけで、`Game` はこれを使わない。
+- 未確認: `AssetCook.exe` で `.ogg` をパッケージまで書き出した結果と、2 回の cook でバイト列が一致すること。コードを読んで確かめただけである。
+- Notes: 開始位置の検査は、上の run 20261227-155807 の Notes から変わった。最初の音声ページが最終ページでもある短い `.ogg` だけは、開始位置のずれと末尾の切り詰めを区別できない。最後の音声パケットに収まる差は、末尾の切り詰めとして受け付ける。
+
+- U1 RasterAccumulationPlan(刻み・時刻・ジッタ・平均の純関数)を Cinematic に足す: 着地(直し 0 回)
+- U3 EXR の読み込みと ACES の LUT・区分的 sRGB の変換を Core に戻す: 着地(直し 0 回)
+- U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
+- U4 CameraDirector にラスタの試料の画素のずれと TAA を切る指定を足す: 着地(直し 0 回)
+- U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
+- U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
+- U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
+- U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
+- U9 符号化の契約と工程を VideoPipeline.md に書き、タスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-153011 の反復 4、完了）
+- Done: カットシーンを EXR の連番に書き出し、表示用の色に変えて AV1 10bit の動画とパッケージにする工程を足した。Game の `--cutscene-export=<ID>` と `--cutscene-export-renderer=pt|raster`（ラスタは時刻と画素の位置をずらした K 枚の SceneColor を平均する）、EXR を rgb48le に変える道具 `Tools/ExrToDisplay`、全体を通す台本 `Scripts/EncodeCutsceneVideo.ps1`、色の契約と使い方の文書 `Docs/Architecture/VideoPipeline.md`。EXR の読み込みと ACES の LUT の変換は `Library/Core/Public/Rendering/AcesOutputLut.h` に置いた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-153011/verify-4-1-G14-GR127-VIDEO-EXPORT.txt`）。ExrToDisplay の画素の計算は、別に書いた Python の計算と誤差 0（`.harness/relay/G14-GR127-VIDEO-EXPORT-U5-verify.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは `.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Preview -SkipCook` で小さい動画を作り、`build/CutsceneVideo/showcase_basic-preview/showcase_basic.ivf` を開く。見どころは、カットの直後のフレームに前のカットの画が混ざらないこと、動く物のぶれが 1 フレームの半分の長さになること、明るさと色がゲームの画面と大きく違わないこと。`showcase_outdoor` と `-Renderer pt` でも同じ所を見る。
+- Notes: 動いて確かめていないこと: Game の起動、EXR の連番の書き出し、ffmpeg での符号化、中断と再開。撮影・計測の確かめは回さない決まり。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、`RasterAccumulationPlanTest` は作らず、verify の ctest も回していない。移す元の `R8ExrSequenceValidation` は前に消えていたので、履歴にある版から戻した。
+- Notes: 採った判断: シャッターの区間はフレームの時刻で終わる過去側で、パストレーサーと同じ。撮影の結果は次の描画で届くので、1 枚の刻みはシャッターの区間に K の 2 倍を置き、1 つおきに撮る。書き出し中は動きぼけと TAA を切る。EXR はブルームより前の画なので、ブルーム・グレーディング・ビネット・画面のフェード・レターボックスは動画に入らない。
+- Notes: タスクの notes の「パストレーサーにはスキンと MegaGeometry が写らない」は、今のコードでは当てはまらない。不透明なスキンと、選ばれた MegaGeometry は対象に入る。草と遠景の雨は入らないので、これらが要る場面はラスタで書き出す。
+- U11 確認済みの U10 の差分を当て、ビルドを取り直す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-172221 の反復 1、差し戻しの直しを終えて完了）
+- Done: 書き出しを途中で止めたときの再開を直した。(1) 描画条件の記録（`<Shot>_manifest_frames<開始>-<終了>.txt`）を、最初の EXR を保存する直前に一時ファイル経由で確定する。PT・ラスタ・従来の `--render-cutscene` のどれも同じ順で、最初の EXR だけが残って再開できなくなることが無い。(2) ラスタの再開では、保存済みのフレームは再生と描画だけを行い、欠けたフレームだけを撮って保存する。Game に `--cutscene-export-existing=keep|overwrite`（ラスタ専用、既定は `overwrite`）を足し、台本は `keep` を渡す。0〜118 番が保存済みなら 0〜119 番を再生し、119 番だけを保存する。
+- Done: 台本は、書きかけで残った manifest の一時ファイルも片付ける。`<Shot>-summary.jsonl` には保存した枚数 `rendered_frames` と、再生だけの枚数 `replayed_frames` を分けて残す。`Docs/Architecture/VideoPipeline.md` の再開の説明と引数の表も合わせた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-172221/units-verify-1.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
+- Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
+- Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
+
+- U1 PCM の資源に v1 のループ・音量・分類を持たせ、PCM とストリームのどちらかを持つ値 SoundClip を足す: 着地(直し 0 回)
+- U2 Vorbis の clip をバンクから読み、SoundSystem が PCM と同じ経路でストリームの voice を鳴らす: 着地(直し 0 回)
+- U3 定義に指定が無ければ clip の v1 のループを使い、clip の GainDb を音量に足す: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 2、全単位まで完了）
+- Done: cook 済みの Vorbis をバンクの音の定義から鳴らせるようにし、NVAUD v1 のヘッダにあるループの範囲・音量・分類を再生に使うようにした（bff4828e1・9b567d668・20ed39db4）。
+  - `AudioClipLoader` は Codec を見て、PCM16（v0 と v1）を `AudioClipResource`、Vorbis を `AudioStreamResource` として読む。音の定義はどちらか一方を持つ値 `SoundClip` を並べる。`AudioClipResource` は PCM16 でないデータを拒否する。
+  - バンクの定義に `stream` を足した。省くと Vorbis なら真、PCM16 なら偽になる。指定と clip が食い違う定義、PCM16 と Vorbis が混ざった定義は `StreamMismatch`、未対応の Codec は `UnsupportedCodec` で、その定義だけを拒否して診断に出す。
+  - `SoundSystem` は voice を作るときに `CreateStreamVoice` と `CreateVoice` を選び分ける。フェード・優先度・奪取・バス・休眠・3D・持ち主ごとの停止は PCM と同じコードを通る。
+  - ループするかどうかは、定義の `loop` の指定、無ければ clip の v1 のループで決める。範囲は定義の範囲、clip の範囲、clip 全体の順に選ぶ。clip の GainDb は `volume_db` に足し、奪取の順位にも効く。分類は `bus` の指定が無いときの送り先になる。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-Game-AssetCook.txt`（20ed39db4 で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。Vorbis の再生・ループの継ぎ目・フェード・奪取・休眠からの復帰は、コードを読んで確かめただけである。done-when (4) の試験とバンクの fixture は、試験を作らない・回さない決まりなので作っていない。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes:
+  - `paths` に無い `Game/Cutscene/CutsceneAudio.cpp` も変えた。音の定義の clip を直接読んでいて、型の変更でビルドできなくなるため。長い音の警告は、全部をメモリに読む PCM16 だけに出す。
+  - AI に渡す音の大きさには clip の GainDb を足さない。clip を選ぶ前に記録するためで、文書にも書いた。
+  - 再生できない clip の検査は、2D の音でもほかの声を奪う前に行うようにした。これまで 2D の音は奪った後に失敗することがあった。
+  - 環境音の層に使えるのは、どの clip を選んでもループする定義だけである。
+  - cook していないばらの `.ogg` は読めない。
+- U4 バンクに書いたループ区間を 0 でも優先し、32 ビットを超えるフレーム位置のループと復帰を通す: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 3、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 2 件と、同じ原因の箇所を直した（8314f157d）。
+  - バンクの定義に `loop_begin_frame` か `loop_length_frames` のどちらかが書いてあれば、値が 0 でもその区間を使う。書いたかどうかは `SoundDefinition::bHasLoopRange` に持つ。クリップの v1 の区間を使うのは、両方を省いたときだけである。
+  - `AudioVoiceDesc` のループの開始・長さと再生の開始位置を `uint64_t` にした。`UINT32_MAX` を超える位置にループがある Vorbis も鳴る。休眠からの復帰でも、位置を `UINT32_MAX` に切り詰めない。
+  - `IsPlayableVoiceDesc` は、開始 + 長さが桁あふれしても誤って通さない比べ方にした。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-U4-Game-AssetCook.txt`（8314f157d で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。直した 2 つの例はコードを読んで確かめただけである。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。試験は作らない・回さない決まり。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
+
+- G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
+
+- U1 焼いた画像の後処理（膨張・ARM・法線・デライト）を bake_core.py に作る: 着地(直し 0 回)
+- U2 glTF の契約への書き直しと予算の計算を足す: 着地(直し 0 回)
+- U3 記録・コマンドの入口を足し、AssetCook で cook できることを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 2 で完了）
+- Done: `Scripts/Blender/bake_core.py` に、低ポリのメッシュへ焼いた画像を AssetCook 向けに仕上げる処理を作った。Blender を使わず、numpy と標準ライブラリだけで動く。UV の島の外を島の色で埋める処理、AO・粗さ・金属度を 1 枚に詰める処理、法線の正規化と統計、アルベドに焼き込まれた陰影の検出と補正（既定は補正なし）、glTF の書き直しと契約に合わない入力の拒否、予算の計算、`bake_record.json` の保存までを、1 つのコマンドか関数 `bake()` で通せる。使い方と式は `Docs/Architecture/BakeLowPoly.md`。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。合成の低ポリを通した出力を、RelWithDebInfo の AssetCook を wine で動かして cook し、モデル 1 件とテクスチャ 3 件が終了コード 0。モデルの材質が指す 3 枚の論理パスは、テクスチャのマニフェストの論理パスと一致した。島の縁の色と島の色の差（8 ビット、上位 4 段のミップの最大）は、埋めない場合の 167 に対して 0。同じ入力の 2 回で PNG 3 枚・.gltf・.bin のハッシュが一致。予算の超過は `--strict-budget` で終了コード 2、GLB・引数の誤りは 1 で出力なし（`.harness/relay/G17-GR129-BAKE-CORE-U3-verify.txt`）。
+- Next: G17-GR129-BAKE-BLENDER。Blender の台本は `bake_core.bake()` を import して呼ぶ。
+- Notes: 試験を作らない・回さない決まりなので、`BakeCoreTest.py` と `RenderingPerceptualDiffTest` の `--compare-png` は作らず、`Docs/Testing.md` も変えていない。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。G17-GR129-BAKE-CHECK の `--compare-png` による比較は、この口が無いので使えない。
+- Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
+- Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
+- U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
+- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
+- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
+- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
+- Next: G17-GR129-BAKE-BLENDER。
+- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
+
+- U1 分割 cook の profile と関節の上限を CookRigPayload.h の関数から引く: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P1（run 20261227-183904 の反復 1。完了）
+- Done: 骨格を分割して cook するときの profile と関節の上限を、`Tools/AssetCook/CookRigPayload.h` の 2 つの関数から引くようにした。`GetAssetSetRigSplitSettings()` は asset-set の骨格を分割して cook するときの設定（`StaticRootFrame256` と、それに合う `RigV1Limits`）を返す。`RigLimitsForProfile()` は profile の値から `RigV1Limits` を求める。
+- Done: 値の写しを関数の呼び出しに替えた。`RigSingleCook.cpp` の `BuildRigSingleOutputs`、`CookRigPayload.cpp` の `InspectCookedRigPayload`、`CookOutputPackage.cpp` の `Profile()` の 3 か所。`BuildRigSingleOutputs` が検査に渡していた profile の直書き `3` の 2 か所も、同じ設定から引く。
+- Done: `TextureAssetSetCook.cpp` にあった写しは、元のタスクで読み直しの処理と一緒に消えていた。変えるものは無い。
+- 確かめ:
+  - タスクの verify のビルド（Debug の `AssetCook`）が終了コード 0。空の `build` から始め、変えた 3 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1.verify/verify-1.txt`）。verify の `CookedMeshTest` と `ctest` は、試験を回さない決まりなので外れている。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1-U1-verify.txt`）。
+  - 完了条件の `git grep`（`MaxJoints *=|StaticRootFrame256`、対象は 4 ファイル）は 1 件も当たらない。「同じ設定を使う」の注記も `Tools/AssetCook` に無い。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。cook の出力・`cook_report.json`・manifest が変わらないことは、コードを読んで確かめた。関節の上限は、profile が 3 なら 256、それ以外はどの値でも 128 で、変更の前と同じ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- Notes: 関数の本体は `CookRigPayload.h` に置いた。`.cpp` に置くと、完了条件の `git grep` に定義の行が当たるため。`RigRetargetCook.cpp` と `RigSplitFileCli.cpp` に残る同じ値は、範囲の外なので変えていない。
+
+- U1 設計文書の「置くときに値を入れる」を入れ済みの書き方に直す: 着地(直し 0 回)
+
+## G6-GR35-WET-CHECK-P1: ファントムの毛の材質の濡れの値（2026-12-27）
+
+- Done: `phantom.furmat.json` の濡れの 8 欄には、表どおりの値が 2c481d33a（G6-GR91-FUR-MATERIAL-ASSET）の時点で入っていた。今回は `Docs/Architecture/FurRendering.md` の 96 行を、入れ済みの書き方に直しただけ。
+- 確かめ: 8 つのキー名は `FurMaterialJson.cpp` と一致し、値は `FurTypes.h` の範囲検査に収まる（コードを読んで照合）。`FurParams` の濡れの既定は 0 のまま。`AssetCook` と `Game` の Debug ビルドは exit=0。
+- 未確認: `AssetCook.exe --asset-set Assets/AssetSets/FurMaterials.json` はこの PC では回せないため、実行していない。
+- 人が見る見どころ: `--fur-debug` のファントムで濡れ度を動かし、毛が暗くなる・つやが出る・束になる・垂れることを見る。
+- Next: ランナーの評価。
+
+- U1 取り込み設定の lod 節を読み、検証し、正規化 bytes に足す: 着地(直し 0 回)
+- U2 2 つのメッシュの面のずれ(法線の角・UV)を測る純関数を足す: 着地(直し 0 回)
+- U3 メッシュの簡略化の純関数 SimplifyMesh と指標を足す: 着地(直し 0 回)
+- U4 静的の cook の 3 形式に簡略化の段を通し、MESH_SIMPLIFY の行を出す: 着地(直し 0 回)
+- U5 cook_report の model の行に簡略化の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、lod なしの出力が変わらないことと簡略化の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 3、完了）
+- Done: 高密度の静的メッシュを、取り込み設定の `lod` 節で目標の三角形数まで減らしてから焼けるようにした。
+  - 目標は `targetTriangles`（枚数）か `targetRatio`（割合）のどちらか 1 つ。順は、取り込みの変換 → 修復 → 簡略化 → クラスタ化か LOD の階層の焼き込み。v0 clustered・v1 clustered・lodgraph の 3 形式で効く。
+  - 開いた縁は既定で固定する。法線と UV は重みを付けて誤差に入れる。接線・頂点色・UV1 も同じ並べ替えで持ち回る。目標に届かないときは、届いた枚数と誤差を報告して成功にする。
+  - 結果は標準エラー出力の `MESH_SIMPLIFY` の 1 行と、`cook_report.json/.md` の `simplify` の欄に出る。境界辺が増えたら `MESH_SIMPLIFY_CRACK` を警告する。
+  - 骨格のモデルに書いた `lod` はエラーにする。glTF を直接読む経路（loose）は警告して簡略化しない。
+  - 使い方と、高密度のメッシュを lodgraph で焼く運用を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。
+- 証拠（焼いた結果の比較）: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書と帳簿だけ）。
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0。
+  - `lod` が無い cook は、4 モデル × 3 形式 × 4 通りの設定の 48 組が、変更前の exe の出力とバイト一致。
+  - 10% への簡略化: UV の継ぎ目のある球は 25344 → 2534 枚、上下の開いた円柱は 25088 → 2508 枚。境界辺は球が 0 → 0、円柱が 256 → 256。境界ボックスのずれは対角の 0.05% 以内。法線の角と UV のずれは、Python で総当たりした値とログが一致した。2 回の cook もバイト一致。
+  - 約 70 万三角形の球（`targetRatio` 0.15、修復つき）は 105080 枚になり、lodgraph のフォールバックの段は 6416 枚（上限 150000）。簡略化は 3.5 秒、cook 全体は 7.7 秒。確保したメモリの量は測っていない。
+- 確かめ: 試験用のターゲット `AssetCookMeshSimplifySmoke` が消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。統合ブランチを取り込んだ後のコードでこの行を回し、終了コード 0、エラー 0 件（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final-build.txt`）。続けてもう一度ビルドしても作り直すものは無かった（同じ場所の `verify-G17-GR80-SIMPLIFY-final-recheck.txt`）。done-when の (1)〜(4) は、統合ブランチからの差分と突き合わせて満たしていることを確かめた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
+- 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。実物の高密度のメッシュで時間とメモリの量を測る G17-GR80-REAL-CHECK は、撮影・計測の確かめを回さない決まりで止めてある。
+  - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
+  - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
+  - `error_absolute` は法線と UV の分も含む meshoptimizer の尺度で、面までの最大の距離ではない（球では誤差 0.0034 に対して最大の距離 0.0059）。
+  - 判断役の決定で、この機能に要る 9 ファイルを `paths` に足した: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`・`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp`。
+- U7 三角形が全部消える目標と、極小・極大の座標でも、簡略化が誤差の上限を守って成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 4、差し戻しの直しを終えて完了）
+- Done: 評価で見つかった不具合 2 件を直した。
+  - 目標がごく小さいと三角形が 1 枚も残らず、cook が失敗していた（同じ 3 頂点を逆向きに使う 2 面に `targetTriangles: 1` など）。今は三角形が残るまで目標の枚数を倍にしてやり直し、届いた枚数と誤差を報告して成功する。この例では 2 枚・誤差 0・`reached=0` になる。
+  - 座標が極端に小さい・大きいメッシュでは単精度の計算が桁あふれし、`maxError` の上限が効かなかった。今は座標に 2 の累乗を掛けて大きさをそろえてから meshoptimizer へ渡す。
+  - `AssetCookWorkflow.md` に、三角形がすべて消えるときのやり直しの説明を足した。`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp` の英語のコメントを消した。
+- Done: 確かめ。verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final2-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U7.txt`。
+  - 向かい合う 2 面は、修正前の exe で失敗を再現し、修正後は 3 形式とも成功した。閉じた四面体と 25344 枚の球も、目標 1 枚で 2 枚まで減って成功し、境界辺は 0 本のまま。
+  - 同じ格子を 2 の 0・−80・−130・+60・+64 乗倍にした 5 つは、枚数と相対誤差（0.0096、上限 0.01）が一致した。修正前は 2 の −80 乗倍で 0.0248 まで上限を超えていた。
+  - ふつうの大きさのメッシュの簡略化は 11 組が修正前と、`lod` の無い cook は 12 組がこの機能を足す前と、どちらもバイト一致。
+- Next: ランナーの評価。
+- Notes: 座標を 2 の 100 乗倍にした格子は、簡略化の後のクラスタ化で失敗する。`lod` が無くても同じ文で失敗するので、簡略化とは別の、前からある限界として残した。反復 3 に書いた未確認の点と既知の限界は変わらない。
+- Notes:
+- U8 平らな軸の座標を 0 にして、原点から離れた極小のメッシュでも簡略化が成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-184743 の反復 1、差し戻しの直しを終えて完了）
+- Done: 平らで極小のメッシュが原点から離れていると、簡略化の計算が桁あふれして cook が失敗していた不具合を直した。全頂点で座標が同じ軸は、簡略化へ渡す値だけを 0 にする。出力の頂点は元の座標のまま。
+- Done: `ImportSettings.md` に、`maxError` の上限を保証する範囲を書いた。簡略化直前の境界ボックスの対角が 1e-6 以上 1e6 以下で、座標の絶対値が 1e6 以下のメッシュ。範囲の数値は仮の値。
+- Done: 確かめ。統合ブランチを取り込んだ後のコードで verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-final-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-U8.txt`。
+  - 完了条件の 2 例は、修正前の exe で失敗を再現し、修正後はクラスタ化まで含めて cook が成功した。一辺 2 の −120 乗で Z がすべて 1024 の正方形に `targetTriangles: 1` を指定すると、2 枚・誤差 0・`reached=0`。一辺 2 の −126 乗で Z がすべて 8 の正方形に `targetRatio: 1.0` を指定すると、2 枚・誤差 0。X か Y が平らな正方形でも成功した。出力の頂点は元の座標と一致した。
+  - Z がすべて 3.7 の平らな格子（2048 枚、縁の固定あり・なし）と球（25344 枚）の 10% への簡略化は、3 形式の 9 組とも修正前とバイト一致。
+  - `lod` の無い球の cook は、3 形式 × 修復あり・なしの 6 組とも、この機能を足す前の exe の出力とバイト一致。
+- Next: ランナーの評価。
+- Notes: 人が見るときの見どころは無い。今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。未確認の点（`--asset-set` の `cook_report` と `MESH_SIMPLIFY_CRACK` の行の実際の出力、メモリの量）と、約 70 万三角形の球で非多様体辺が 18 本に増える限界は、run 20261227-173446 の反復 3 に書いたまま変わらない。
+
+- U6 毛の力をスキンの部品から描画の定数まで通す(U1 の差分の当て直し): 着地(直し 0 回)
+- U7 風の応答の係数と、頂点シェーダーの風の力(U2 の差分の当て直し): 着地(直し 0 回)
+- U8 毛の力の計算の純関数(U3 の差分の当て直し): 着地(直し 0 回)
+- U4 毛の力を毎 Tick 作る FurCoatComponent: 着地(直し 0 回)
+- U5 毛の確認用の場面と起動引数: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 3、完了）
+- Done:
+  - 毛の力: `FurCoatComponent` が PostPhysics（優先度 60）で、持ち主の世界位置から求めた加速度を 2 次のばねで平滑し、重力の垂れと合成して、大きさを 0〜0.6 に制限した世界空間の力を同じ Entity の `SkinnedMeshComponent` へ渡す。計算は `Rendering/FurCoatDynamics.{h,cpp}` の純関数で、NaN と負の dt は拒否して状態を変えない。設定の値は PROPERTY で保存する。
+  - 受け渡し: 力は proxy の `FurSlots` から描画コマンドを経て GBuffer と撮影用 ID の定数へ入る。構成の revision（`HashSkinnedMeshProxyRevision`）には入れていない。
+  - 風: 材質に `windResponse`（0〜1、既定 0）を足し、殻の頂点シェーダーが頂点の世界位置で `WindVelocity` を引いて力に足す。風が無効か係数が 0 なら 0。`phantom.furmat.json` は 0.15。
+  - 場面: `--fur-debug` のときだけ、Rendering3DTest の (0, -0.5, 8) に骨 1 本のスキンの円筒を置き、左右に 0.15 m・周期 1 秒で振る。視点は `overview`・`fur-near`（1 m）・`fur-mid`（3 m）・`fur-far`（10 m）。`--fur-shell-count=<1〜64>` で殻数を固定する。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 0e0154423）:
+  - Game の Debug ビルドは終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter3.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、変更した Game の 4 ファイル（`FurMaterialEditView.cpp`・`FurDebugScene.cpp`・`Rendering3DTestRoutine.cpp`・`GameApplicationHandler.cpp`）だけをコンパイルし、終了コード 0（`imgui-compile-G6-GR34-COAT-SCENE-iter3.txt`）。リンクまでは回していない。
+  - 毛のシェーダー 3 本（`skinned_fur_gbuffer.vert`・`.frag`・`object_id_skinned_fur.vert`）は、逆 Z と標準 Z の両方で `glslangValidator` が終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。振ったときに毛が遅れてなびくか、左右の端で止まったときに垂れるか、風でそよぐか、距離で殻数が変わるときにちらつかないか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産を場面に置く処理は入れていない（特定の題材を持ち込まない決まり。円筒だけで場面は成り立つ）。
+  - 固定ステップで動く Entity の加速度は、そのフレームに進んだ固定ステップの時間で求める。描画のフレームの時間で割ると値が激しく振れるため。
+  - 視点 `fur-*` は `--fur-debug` 用の定義にだけ置き、ふだんの視点の一覧には足していない（`-Views` を省いた撮影の枚数を増やさないため）。
+- U9 加速度の求め方と、部品を外したときの力の戻しを直す: 着地(直し 0 回)
+- U10 目録の任意のスキンの資産を毛の場面に置く: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 4、差し戻しの 4 点を直して完了）
+- Done:
+  - 固定ステップの移動: 1 フレームの移動を、固定ステップの前（PoseFinalize まで）と後（PostPhysics まで）に分けて測る。前はフレームの時間、後は進んだ固定ステップの時間で加速度を求めて足す。描画の補間の有無では判断しないので、補間を使わない固定駆動のキャラクターでも、等速なら加速度は 0 になる（173a66ea2）。
+  - 不ぞろいなフレーム間隔: 前後の区間の平均速度の差を、2 つの区間の長さの平均で割る。`x=0.5t²` を 0・0.03・0.04 秒で与えると 1 m/s² になる（173a66ea2）。
+  - 部品だけを外したとき: `FurCoatComponent` が持ち主から外れる前に、スキンの毛の力を 0 に戻す。World の中でも外でも同じ（173a66ea2）。
+  - 目録のスキン資産: `--fur-debug --fur-skin=<論理パス>` で、クック済みの目録にある任意のスキンの資産を円筒の横（X が +1.5 m）に置き、同じファーの材質と `FurCoatComponent` を付けて振る。目録に無いか読み込めないときは警告を出し、円筒だけを表示する（86974c722）。
+  - `FurCoatDynamics.{h,cpp}` の英語の終端コメントを消した。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 86974c722）:
+  - タスクの verify（Game の Debug ビルド）は終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter4.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、`FurDebugScene` を使う Game の 4 ファイルをコンパイルし、終了コード 0、警告 0 件（`imgui-compile-G6-GR34-COAT-SCENE-iter4.txt`）。リンクまでは回していない。
+  - 加速度の値は、式を手で追って確かめた。等速の 3 通り（物理 60 Hz・描画 120 Hz の固定駆動、毎フレーム動かす Entity、物理 60 Hz・描画 50 Hz の固定駆動）はどれも 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。`--fur-skin` で実際の資産を置いた表示は未確認。
+- 人が見るときの見どころ: 反復 3 の見どころに加えて、`Game.exe --fur-debug --fur-skin=<論理パス> --scene-view=fur-far` で、円筒の横に資産が出て毛が同じようになびくか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産は、名前や既定のパスをコードに書かず、起動引数で論理パスを渡して置く形にした（特定の題材を持ち込まない決まりと、完了条件の「目録にあればそれも置く」を両立させるため）。今の目録に四足の資産は無い。
+  - `--fur-skin` を付けると、骨格の読み込みが起動時の目録に固定され、実行中に資産の目録を読み直せなくなる（asset-preview と同じ制約）。付けない起動には影響しない。
+  - 既知の限界: PostPhysics の群の中で毎フレーム自分の動きを足す Entity では、描画と物理の刻みの差の分だけ加速度が揺れる（`FurRendering.md` に書いた）。固定ステップで動く物に付いて動くだけの Entity では揺れない。
+- U11 目録のスキンを置く引数と処理を取り除く: 着地(直し 0 回)
+- U12 PostPhysics で毎フレーム動く Entity 用の測り方を FurCoatComponent に足す: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-183158 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（afcdaddaa）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - 目録のスキンを置く `--fur-skin` の引数・処理・説明を取り除いた（99991a16b・ae47f3eab）。`--fur-debug` の場面に置くのは、コードで作る円筒 1 つだけ。
+  - `FurCoatComponent` に設定 `bMovesPerFrameInPostPhysics` を足した（ae47f3eab）。既定の false は今までと同じ測り方。true にすると、前回と今回の PostPhysics の位置の差をすべてフレームの経過時間で割る。ソケットへ移る途中のように PostPhysics で毎フレーム動く Entity でも、等速なら加速度が 0 になる。
+  - 設定を切り替えると速度の記録を初期化する。ばねの状態は引き継ぐので、毛は急に跳ねない。
+  - どの動かし方でどちらを選ぶかの表と、対象外の組み合わせを `Docs/Architecture/FurRendering.md` に書き、`TickStages.md` の行も合わせた。
+- 証拠: `.harness/runs/20261227-183158/verify-G6-GR34-COAT-SCENE-iter1.txt`。ae47f3eab で Game を Debug でビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。このビルドは ImGui と文字の機能を切っている。
+- 加速度の値は、式を手で追って確かめた（物理 60 Hz・描画 120 Hz）。true で毎フレーム動く場合、false で固定ステップで動く場合、途中で切り替えた場合のどれも、等速なら 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes:
+  - 四足の資産を置かない理由: `Assets/AssetSets` に無く、特定の題材を見せる場面や起動引数を作らない決まりがあるため。完了条件からも外れている。後回しの G6-GR34-FUR-CHECK と G6-GR91-FUR-MAPS-CHECK は四足が場面に出る前提なので、再開するときに確かめ方の見直しが要る。
+  - 新しい設定は自動では選ばれない。PostPhysics で毎フレーム動かす Entity には、使う側が true を付ける。固定ステップの動きと PostPhysics の毎フレームの動きが同じ Entity で混ざる場合は対象外で、等速でも加速度が揺れることがある。
+
+
+- U13 毛の計算を PoseFinalize と PostPhysics の各群の最後へ移す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-185428 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（02ed2198b）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - `FurCoatComponent` の優先度を 60 から 32767（`int16_t` の最大値）に上げた（0a2ae4080）。`PoseFinalize` と `PostPhysics` の各群の最後に位置を読むので、同じ群で後に動く処理の移動が測定から漏れない。加速度の式と、設定 `bMovesPerFrameInPostPhysics` を切り替えたときの動きは変えていない。
+  - `Docs/Architecture/FurRendering.md` に、位置を読む時点・設定の選び方・対象外の 4 つをまとめて書いた。`TickStages.md` の表と優先度の説明も 32767 に合わせた。
+  - `Docs/Architecture`・`Library`・`Game` に、毛の処理の優先度を 60 とする記述と `--fur-skin` は残っていない（検索で 0 件）。
+- 証拠: `.harness/runs/20261227-185428/verify-G6-GR34-COAT-SCENE-iter1.txt`。0a2ae4080 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。等速で加速度が 0 になることは、呼ばれる順と式を読んで確かめただけである。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes: 対象外と決めた 4 つは、設定の自動判別、固定ステップの動きと `PostPhysics` の毎フレームの動きが同じ Entity で混ざる場合、`PostPhysics` で位置を読んだ後の移動（`Camera` 群以降と、同じ優先度 32767 で後に呼ばれるもの）、使う側が `FurCoatComponent` の優先度を変えた場合。これらでは、等速でも毛がわずかに揺れることがある。
+
+- U1 音のモジュールの診断に、ストリームの復号にかかった時間の累計と、足音が解決した項目のキーを足す: 着地(直し 0 回)
+- U2 `--audio-smoke=<mode>` の土台(引数・場面の共通の口・GameApplicationHandler の結線)と定位のモードを作る: 着地(直し 1 回)
+- U3 ストリームのモード(3 本のループ・ヒッチ・途切れの数・復号の時間)を作る: 着地(直し 0 回)
+- U4 環境音のモード(雨 0→1→0 と 3 種の地表の足音)を作る: 着地(直し 0 回)
+- U5 起動・時間切れ・行の検査・終了コードを持つ台本 Scripts/Test-AudioSmoke.ps1 を作る: 着地(直し 0 回)
+- U6 作者が聴いて書き込む表と、音の設計文書のモードの説明を書く: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 4、完了）
+- Done: Game の `--audio-smoke` に `spatial`・`stream`・`ambience` の 3 つのモードを足し、起動から合否の判定までを行う台本 `Scripts/Test-AudioSmoke.ps1` を作った。
+  - `spatial`（約 47 秒）: 雨音が半径 5 m を 8 秒で 1 周し、これを 2 周する。続けて 25 m まで離れて戻り、打音に合わせて雨音を下げ、最後に残響の強さを 0 から 1 へ変える。
+  - `stream`（既定 10 分）: 圧縮した音 3 本を繰り返し鳴らし、途中でゲームスレッドを 300 ms 止める。音が途切れた回数と、1 フレームの復号の時間を行に出す。
+  - `ambience`（既定 40 秒）: 雨を 0→1→0 と変えながら、草・土・岩の上の足音を鳴らす。足音ごとに、調べたキーと実際に選んだキーを行に出す。
+  - 引数は `--audio-smoke-minutes`・`--audio-smoke-hitch-at`・`--audio-smoke-hitch-ms`・`--audio-smoke-rain-seconds`。知らないモードや範囲外の値では起動を止める。値なしの `--audio-smoke` の動きは変わらない。
+  - 台本は時間切れなら自分が起動したプロセスだけを止め、ログの行の順番と値を調べ、成功なら 0、失敗なら 1 を返す。
+  - 文書: `Docs/AudioValidation/GR73Acceptance.md`・`GR74Acceptance.md`・`GR75Acceptance.md` に、聴いて書き込む表（判定は空欄）を足した。使い方と行の形は `Docs/Architecture/AudioFlow.md` の「起動しての音の確かめ」にある。
+- 証拠（`.harness/runs/20261227-182912/`）: `verify-G16-AUDIO-SMOKE-MODES-Game.txt`（62eadb2a4 で Debug の `Game` をビルドし、`Game.exe` のリンクまで終了コード 0）。Release は `verify-G16-AUDIO-SMOKE-MODES-U2.txt` で `Game` のリンクまで、その後に中身を足した `AudioSmokeStream.cpp` と `AudioSmokeAmbience.cpp` は `-U3.txt`・`-U4.txt` でコンパイルまで通っている。
+- 未確認: 実際に鳴らした音と、台本の実行。起動の確かめは回さない決まりで、この PC には PowerShell も無い。台本は、ログの書式との照合とかっこ・引用符の対応だけを確かめた。Windows PowerShell 5.1 では一度も動かしていない。
+- 人が聴くときの見どころ: 台本を `-Mode spatial`・`-Mode stream`・`-Mode ambience` で動かし、上の 3 つの文書の表に沿って聴く。シーンには左右されない。`stream` には Vorbis の `.ogg` か、libvorbis に対応した `ffmpeg.exe` が要る。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes:
+  - `paths` に無い `Library/Modules/Audio` の 4 ファイルに診断の値を足した（`StreamDecodeNanoseconds`、`LastRequestedKey`・`LastResolvedKey`）。復号の時間と選んだキーは、モジュールの外からは取れないためである。鳴り方は変えていない。Release では 0 か空になる。
+  - `Scripts/Test-AudioSmoke.ps1` は試験の片付け（3ea128daa）で消えていたので、作り直した。verify にある `Scripts/Test-M9World.ps1` も今は無く、回せない。
+  - 試験は決まりにより作っておらず、回してもいない。
+- U7 台本が変換した素材を全部 1 つの目録にまとめて Game に渡し、足音の行を新しい並びで読む: 着地(直し 0 回)
+- U8 ストリームのモードで、終了の直前に指定したヒッチも必ず入れてから終える: 着地(直し 0 回)
+- U9 足音の行を `key=… resolved=…` で始まる並びにし、文書も合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 5、差し戻しの直し）
+- Done: 評価者が挙げた 3 件を直した。
+  - 台本 `Scripts/Test-AudioSmoke.ps1` から起動すると、どのモードも `reason=bank` で終わる不具合を直した。素材の変換のたびに一覧ファイル `manifest.json` が上書きされ、最後の 1 件しか残っていなかった。変換ごとに別の一覧へ出し、全件をまとめてから Game に渡す。
+  - `stream` で、再生の終わりの直前に指定した停止（ゲームスレッドを眠らせる処理）が抜けて失敗する不具合を直した。先に停止し、次の更新で復号の時間と途切れの回数を数えてから終わる。
+  - 足音の行を `AUDIO_SMOKE stage=footstep key=… resolved=…` で始まる並びにし、台本の読み取りと `Docs/Architecture/AudioFlow.md` も同じ順にした。
+- 証拠（`.harness/runs/20261227-182912/`）:
+  - `verify-G16-AUDIO-SMOKE-MODES-Game-iter5.txt`: a605c8fa0 で Debug の `Game` をビルドし、`Game.exe` のリンクまで警告 0 件・終了コード 0。
+  - `aux-G16-AUDIO-SMOKE-MODES-iter5-manifest.txt`: 台本と同じ引数で AssetCook（RelWithDebInfo）を回し、WAV 36 件と JSON 4 件が 1 件ずつ別の一覧に出て、まとめると 40 件そろう。Game が出す行の書式 24 種類は、台本の正規表現 24 個と 1 対 1 で合う。
+- 未確認: 台本そのものの実行と、実際に鳴らした音（起動の確かめは回さない決まりで、この PC には PowerShell も無い）。`stream` で使う `.ogg` の変換も、手元に素材が無く動かしていない。verify の `Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- 人が聴くときの見どころ: 反復 4 の記録から変わらない。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes: 試験は決まりにより作っておらず、回してもいない。
+
+- U1 spec v2 の assets[].settings.skin を読み、骨格の縮約の指定を資産ごとの cook に渡す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 1。完了）
+- Done: asset-set の spec v2 で、資産ごとに `settings.skin` を書けるようにした。`influences`（`"strict"` か `"reduce"`）、`warn_dropped_weight`、`fail_dropped_weight` の 3 欄で、5 本以上の影響を 4 本へ縮約する指定と、警告・拒否の割合を決める。受けるのは `nvskel.` の形式の `skeletal`・`model` と、`animation` だけ。
+- Done: 読んだ値を資産ごとの `SingleAssetCookRequest::SkeletalDecode` に入れた。値の検査は `IsValidSkeletalGltfDecodeOptions` だけを使い、範囲や大小の規則は写していない。
+- Done: 不正な指定は cook の前に拒否し、エラー文に欄の名前と資産の添字（` index=<添字>`）を出す。添字は、ほかの欄の失敗にも付くようになった。
+- Done: `Docs/Architecture/TextureAssetSetSpec.md` に欄・既定値・JSON の例・拒否の条件を足し、`Docs/Architecture/AssetCookWorkflow.md` の「常に `Strict`」の説明を今の動きに直した。
+- 確かめ:
+  - タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/` の `verify-1.txt` と `verify-2.txt`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U1-verify.txt`）。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。`settings` を書かない資産の出力・鍵・manifest が変わらないこと、割合だけの変更でも cook し直しになること、縮約した行に失った重みが出ることは、コードを読んで確かめた。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Notes: 採った判断: 空の `settings` と空の `skin` は、対象の種別なら指定なしと同じに扱う。対象外の種別では空でも拒否する。片方の割合だけを書いて既定値と大小が逆転した場合も、単体 cook と同じく拒否する。
+- Notes: 限界: `1e999` のように `double` に入らない数は、共通の JSON の読み取りが `invalid_spec_json` で先に拒否するので、欄の名前と添字が付かない。通常のクリップの cook は頂点を読まないので、`JOINTS_1` があっても割合の検査は起きず、`animation` の行の `anomalies` は `null` のまま。リターゲットで寸法合わせなどの取り込み設定があるときは頂点も読み、割合を検査する。
+- U2 桁あふれの割合と未知のキーの拒否に、資産の添字と欄の名前を出す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 2。判断待ち）
+- Done: 評価の差し戻し 4 件のうち 2 件を直した（`f773589a0`）。
+  - `settings.skin` の割合に `1e999` のような `double` に入らない数を書くと、欄の名前と資産の添字を付けて拒否する。
+  - `settings` と `skin` の未知のキーは、`settings.skin.influence` のようにキーの名前まで出して拒否する。
+- 確かめ: 取り込んだ後のタスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。`ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U2-verify.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。エラー文の中身はコードを読んで確かめた。試験とアプリの起動はしていない。
+- Next: 残る 2 件は判断待ち。`animation` にも、割合による拒否と失った重みの記録を求めるかを決める。求めるなら `paths` の外のファイルを変える必要がある。推奨は、骨格 v0・v1 のモデルだけに求めること（`blocked/G2-GR96-MODEL-ANALYSIS-P2.md`）。
+- Notes: 反復 1 の Notes に書いた「`1e999` には欄の名前と添字が付かない」は、今回の直しで当てはまらなくなった。`settings` 以外の欄に書いた場合は、これまでどおり `invalid_spec_json` だけを出す。
+- Next: ランナーの評価。
+
+
+
+
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-193348 の反復 1。完了）
+
+- Done: 判断の結果（割合による拒否と失った重みの記録は、骨格 v0・v1 の `skeletal`・`model` だけに求める）に沿って、`TextureAssetSetSpec.md` と `AssetCookWorkflow.md` を読み直した。書き換え後の完了条件 (3)(5)(6) と食い違う文は無く、コードも文書も足していない。
+- Done: 統合ブランチを取り込んだ（`f2e02d540`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ:
+  - 取り込んだ後のソースで、タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0。`Game` はこのライブラリを使わないので、ビルドしていない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。縮約した cook の実際の出力とレポートの値は、コードとビルドで確かめただけで、cook を実行しての確認はしていない。
+- Next: ランナーの評価。
+- Notes: 限界: `animation` だけを cook したときは、元のモデルで失った重みが割合を超えていても止まらないことがあり、レポートにも出ない。同じモデルを骨格として cook すれば分かる。
+
+- G2-GR96-MODEL-ANALYSIS-P2 要起票: 有効な spec v2 の資産で `kind` を未知の値に変えて `AssetCook --asset-set` に渡すと、`TextureAssetSetCli.cpp:46` と `TextureAssetSetCook.cpp:252` がそれぞれ接頭辞を付けるため、標準エラーに `texture_asset_set:` が二重に表示されます。
+
+- U1 NVAUD v1 の文書に GainDb の正負のゼロの扱いを書く: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 1、完了）
+- Done: `Docs/Architecture/NVAUDv1.md` に、`gain_db` を float に変換した結果が 0（`-0` を含む）なら `GainDb` に `+0`（`0x00000000`）を書くことを足した。
+- コードは変えていない。`-0` を `+0` にそろえる処理は、着手の時点で e4b062759（G16-GR74-VORBIS-COOK）に入っていた。done-when (1) はコードを追って確かめた:
+  - WAV の `CookWaveToNvaudV1` と Vorbis の `CookOggToNvaudV1` は、どちらも `AudioCooker.cpp` の `WriteNvaudV1` でヘッダを書く。ここで `gainDb == 0.0f ? 0.0f : gainDb` のビット列を `GainDb` に書くので、`0`・`0.0`・`-0`・`-0.0` はどれも `0x00000000` になる。
+  - `gain_db` を使うのはヘッダへの書き込みと設定のハッシュだけで、波形の処理は使わない。そのため、ほかの欄と PCM も同じになり、NVAUD の全バイトが一致する。`cooked_hash` は NVAUD のバイト列から求めるので同じになる。
+  - `source_hash` は `ImportSettings.cpp` の `AppendDouble` が `-0` を `+0` にそろえるので同じになる。
+  - `AUDIO_COOK` の行の `gain_db` は、書いたヘッダを読み直した値（`result.GainDb = decoded.GainDb`）なので、どれも `0` と表示する。
+- done-when (2): 0 以外の値は float に変換したビット列をそのまま書き、省いたときは既定の 0 を書く。`source_hash` の計算も変えていない。
+- done-when (3): 反復 1 では `CookerRevisions.h` の `Audio` を 6 のままにしていたが、条件を満たさないと差し戻された。反復 2 で着手時の値 6 から 7 に上げた。
+- 証拠: `.harness/runs/20261227-200442/verify-G16-GR95-IMPORT-SETTINGS-P1-AssetCook.txt`（751a11912 で Debug の `AssetCook`、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、実際の cook でのバイト列の比較（この PC では Debug の `AssetCook.exe` を起動できない）。変更は文書だけなので `Game` はビルドしていない。
+- Next: ランナーの評価。
+- U2 音の cooker の版を 1 上げる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 2、完了）
+- Done: 差し戻しを直した。`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手時の値 6 から 7 に上げた（aaf6acab6）。書き出しのコードと文書は反復 1 のまま。
+- 証拠: 取り込んだ後の Debug の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-200442/verify-2-AssetCook.txt`）。同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（同じ場所の `build-2-ImpostorBaker.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。
+
+- U1 草の場から基準のカメラの周りの株を板の三角形にする CPU の関数: 着地(直し 0 回)
+- U2 パストレーサーに「平均の色の面」の材質を足す: 着地(直し 0 回)
+- U3 連番のパストレーサーの RT のシーンに草の板を足す: 着地(直し 0 回)
+- U4 連番のパストレーサーでファーの体の材質を置き換える: 着地(直し 0 回)
+- U5 材質テクスチャの表が満杯でも草の切り抜きが切れないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 2、完了）
+- Done:
+  - 連番のパストレーサー（主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外）のときだけ、草を加速構造に入れるようにした（5e8196233・8f3dd314b）。基準のカメラから半径 30 m 以内の株を、草の生成の CPU の写し（`RunGrassGenerateReference`）で選び、1 株を板 1 枚（三角形 2 枚）にする。20 万三角形を超える分は遠い株から落とし、数をログ `GRASS_PT_CARDS` に出す。
+  - 草の板は `SequenceFrame`・草の場・その版のどれかが変わったときに 1 回だけ作り、BLAS は記録の経路で作る。未構築の BLAS のうち草を先頭に回すので、累積の最初から草が写る。葉の形は any-hit がアルファで抜く。
+  - 草の mask は `0x40` にした。実時間の RT 影・RTGI・DDGI の光線はこのビットを調べないので、草に当たらない。
+  - 材質テクスチャの表（少ない機器では 256 枠）が満杯でも草の切り抜きが切れないよう、草があるときは草の 2 枚を先に表へ入れる（4f126a913）。
+  - `ShadingModel::Fur` の物は、連番のパストレーサーでは殻を入れず、体を毛の平均の色と粗さ 0.8 で描く（1d793b4b3・6382dc7f9）。`MaterialCreateData` の `Roughness`（0 以上）と `BaseColor`（白以外）で値を差し替えられる。
+  - `Docs/Architecture/RenderingFlow.md` に、草と毛の節を足した。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter2.txt`。4f126a913 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- コードを読んで確かめたこと: 連番でないパストレーサーとラスタでは、RT のシーンの写し・BLAS を作る順・材質の写しが変わらない。Fur でない材質は連番でも変わらない。
+- 回していないもの: 試験（作らない・回さない決まり。`GrassPathTracingCardsTest`・`FurPathTracingMaterialTest` と `Docs/Testing.md` への記載も作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。見た目と累積の動きは実機で確かめていない。
+- 人が見るときの見どころ: `Scripts/RenderCutscene.ps1` のパストレーサーの連番で、草の場のある場面を撮ったとき。カメラの周り 30 m の草が細い葉の形に抜けているか（四角い板に見えないか）、地面に草の影が落ちるか、30 m の境目が目立たないか。毛のある物は、殻の無い体が毛の平均の色に見えるか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。見た目の確かめは `G18-GR104-CHECK`（今は止めてある）。
+- Notes:
+  - 仮の値: 半径 30 m、上限 20 万三角形、毛の粗さ 0.8。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/MaterialTypes.h`。材質の写し（`RayTracingHitMaterialSnapshot`）に、平均の色に足す色と粗さの欄を加えただけ。パストレーサーへ値を渡す道がほかに無かった。
+  - 草に入らないもの: 世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増し、濡れ、動きぼけ。葉の曲がりは、根元と先端を結ぶ平らな板になる。
+  - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
+  - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
+  - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
+- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 3、完了）
+- Done:
+  - 評価で見つかった不具合を直した（172dc118f）。連番の番号（`SequenceFrame`）が同じ間は、草の場が差し替わっても取り下げられても、その番号で最初に作った板・索引・アトラスを使い続ける。BLAS と材質が途中で変わらないので、草が原因で累積が最初からになることは無い。
+  - 草の場の差し替えは、番号が変わったときに反映する。反復 2 の Done にある「`SequenceFrame`・草の場・その版のどれかが変わったときに作る」は、この動きに置き換わった。
+  - `Docs/Architecture/RenderingFlow.md` の草の節を、今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter3.txt`。172dc118f で Game を Debug でビルドし（前のビルドからの差分）、終了コード 0、警告とエラーは無し。同じ変更を別の作業ツリーで空のフォルダからビルドした記録（`.harness/relay/G18-GR104-FOLIAGE-FUR-PT-U6-verify.txt`）も終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。同じ番号の間に作り直さないことは、コードを読んで確かめただけである。
+- 人が見るときの見どころ: 反復 2 に書いたものと同じ。ログの `GRASS_PT_CARDS` が、連番の番号ごとに 1 行だけ出るか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。
+- Notes:
+  - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
+  - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
+
+- U1 manifest に残る別のアセットの package への上書きを断る: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-194913 の反復 1、完了）
+- Done: `BuildMergedManifestJson` が、manifest に残る別のアセットの package と今回の `--out` が同じファイルを指すときに、書き出す前に断るようにした。エラー文に package の名前・使っているアセットの論理パス・`--out` に別のパスを指定することを書く。この関数を呼ぶ単体の cook（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル）の全部に効く。どの呼び出し元も、package と manifest の書き出しはこの関数の後にある。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-verify-1.txt`・`-verify-2.txt`）。RelWithDebInfo の `AssetCook` を wine で動かし、同じ出力先・大文字と小文字だけ違う出力先（package を消した後も）・ハードリンク・別の variant・日本語のフォルダ・地形で、終了コード 1 になり、package と manifest の中身が変わらないことを見た。同じアセットの焼き直しと、別の出力先での行の追加は成功する（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`）。
+- Next: なし。
+- Notes: パスの正規化そのものが失敗して同じファイルか判定できないときも、上書きを見逃さないように断る。この場合の動きはコードで確かめただけで、実際には起こしていない。草の場・散布・ナビは、共通の関数の後に書き出すことをコードで確かめ、実際の cook は地形と音声だけで回した。画像を内蔵したモデルと材質は、元の検査より先にこの検査で断られるので、出るエラー文が変わる（失敗することは同じ）。
+- U2 manifest に別の名前で載る出力先（Assets/ で始まるもの）を書き出す前に断る: 着地(直し 0 回)
+- Done: 差し戻しの直し。`--out` が manifest のフォルダ直下の `Assets/` を指すと、manifest には先頭の `Assets/` を落とした名前で載り、実際に書くファイルと検査するファイルが食い違っていた。`MakeSkeletalCookedPackageManifestPath` で、manifest に別の名前で載る出力先を、書き出す前に日本語の理由を出して断る。テクスチャなどの cook に既にある決まりと同じ。この関数を呼ぶ 9 か所（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル、骨格、動画）は、どれも書き出しより前に呼んでいる。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-iter2-verify-1.txt`・`-verify-2.txt`）。wine で、`assets/sample.nvpkg` の後に別のアセットを `Assets/sample.nvpkg` へ出すと、音声でも地形でも終了コード 1 になり、package と manifest の SHA-256 が変わらないことを見た。同じアセットの焼き直し、別の出力先での行の追加、`x/Assets/` のような途中のフォルダ、日本語のフォルダへの出力は成功する（同じフォルダの `G14-GR127-VIDEO-COOK-P1-U2-verify.txt`）。
+- Next: なし。
+- Notes: 草の場・散布・ナビは、manifest のフォルダ直下の `Assets/` への出力がこれまで終了コード 0 になりえたが、manifest の行は実際のファイルと違う場所を指していた。今は失敗する。`Scripts/` の既定の設定と `Docs/Architecture/` の例に、この出し方は無い。
+
+
+
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-202334 の反復 1、完了）
+
+- Done: 判断の結果に沿って、コードは変えずに今の実装を採った。決まり: manifest のフォルダ直下の `Assets/` で始まる `--out` は、既存のアセットとの重なりの有無や焼き直しかどうかによらず、package と manifest を書き出す前に断る。manifest には先頭の `Assets/` を落とした名前で載り、実際のファイルと食い違うため。ハードリンクで同じファイルを指す場合も断る。
+- Done: 統合ブランチを取り込んだ（`cae392a0c`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`CookerRevisions.h` は統合ブランチの版のまま。取り込んだ後も、`AssetCookOutput.cpp` の変更は `f1db3a930` と `14f0005a6` を合わせた内容と同じ。
+- 確かめ:
+  - 取り込んだ後のソースで、`AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0。`AssetCookOutput.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/runs/20261227-202334/G14-GR127-VIDEO-COOK-P1-iter3-verify-1.txt`・`-verify-2.txt`）。
+  - 前の実行で wine を使って cook を動かした記録を、同じフォルダに写した（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`・`-U2-verify.txt`）。重なる出力先と `Assets/` 直下への出力は、どちらも終了コード 1 で、package と manifest の SHA-256 が変わらない。今回は cook を動かし直していない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: なし。
+- Notes: 音声・地形・草の場・散布・ナビ・材質・画像を内蔵したモデル・骨格・動画のどれでも、manifest のフォルダ直下の `Assets/` への `--out` は失敗する。手元の手順でこの出し方をしていたら、`Cooked/` などへ変える。
+
+- U1 直前に鳴ったクリップの記録を再生の成功後へ移し、文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE-P1（run 20261227-202724 の反復 1、完了）
+- Done:
+  - `SoundSystem` が覚える「直前に鳴ったクリップ」（`LastClipIndex`）を、再生が成功したときに更新するようにした（32f78168a）。`PlayAtClip` でクリップを指定した再生と、休眠で始まる再生も、成功すれば記録する。
+  - 選んだクリップ自体が使えない失敗（無効なクリップ、再生できない voice の設定、3D でステレオ）では、これまでどおり記録を進める。2 本のうち片方が使えない定義で、使えない方だけを選び続けないようにするため。クールダウンと重複の抑制の記録は、この失敗では進めない。
+  - `Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR72Acceptance.md` の説明を、この規則に合わせた。
+- コードを追って確かめたこと: クリップが 2 本でピッチの揺らぎと再生の抑制が無い定義に、`PlayGlobal` を `PitchSemitones` 0、121、0 の順で呼ぶ。両方のクリップが使え、1 回目に番号 0 を選んだ場合は次のとおり。番号 1 を選んだ場合は番号が逆になる。
+
+  | 回 | ピッチ | 選ぶ番号 | 戻り値 | 呼んだ後の記録 |
+  |---|---|---|---|---|
+  | 1 | 0 | 0 | `Success` | 0 |
+  | 2 | 121 | 1 | `InvalidState`（上限 120 を超える） | 0（変わらない） |
+  | 3 | 0 | 1（1 回目と違う） | `Success` | 1 |
+
+- 証拠: `.harness/runs/20261227-202724/verify-G16-GR74-SOUND-STREAM-WIRE-P1.txt`。32f78168a で Game を Debug でビルドし、終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動（しない決まり）。
+- Next: ランナーの評価。
+- Notes:
+  - voice の作成・開始の失敗では記録を進めない（完了条件のとおり）。特定のクリップだけが voice の作成でいつも失敗する定義では、クリップが 2 本だと、もう片方が鳴った後にそのクリップを選び続ける。
+
+- U1 予算超過でレポートを保存できなかったとき、保存の失敗と理由を表示する: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-COOK-INPUT-P1（run 20261227-204324 の反復 1、完了）
+- Done: 予算を超えた `--asset-set` でレポートを保存できなかったとき、存在しない保存先を案内せず、次の 1 行を stderr に出すようにした（4cf6bba6f）。`%s` には `CookTextureAssetSetWithOutcome` が返した `error` が入る。
+  - `AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: %s`
+  - レポートを保存できたときの表示、終了コード 2、予算超過以外の結果の表示と終了コードは変えていない。
+- コードを追って確かめたこと（`<RuntimeRoot>.reports` が通常のファイルの場合。実行はしていない）:
+  1. `WriteCookBatchReport`（`CookBatchReport.cpp`）は `.reports` があると見て `N::Directory` を呼ぶ。開いた相手がフォルダではないので `ObserveHandle`（`CookManagedStoreNative.h`）が失敗し、理由は `cook_managed_store: type_reparse_or_identity` になる。`ReportDirectory` への代入は関数の最後にしか無いので、空のまま戻る。
+  2. `CookTextureAssetSetWithOutcome`（`TextureAssetSetCook.cpp`）は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。
+  3. `TextureAssetSetCli.cpp` は `ReportDirectory` が空なので `cook_report_directory=` を出さず、`AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: budget_exceeded; report: cook_managed_store: type_reparse_or_identity` を出して終了コード 2 にする。
+  - `N::Direct` の失敗のように理由が空のときは、末尾が `report: ` で終わる。保存に失敗したことは文に残る。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-204324/verify-1.txt`・`verify-2.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 エラー表示の接頭辞 texture_asset_set: を 1 行に 1 回だけにする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2-P1（run 20261227-205806 の反復 1、完了）
+
+- Done: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set: ` が 1 行に 1 回だけ出るようにした。
+  - `TextureAssetSetCli.cpp` の `reject` は、理由の先頭に接頭辞があれば足さず、無いときだけ足す。
+  - `TextureAssetSetCook.cpp` は、generators の失敗と「元画像のパスが不正です」の 2 か所で、理由の先頭の接頭辞を除いてからつなぐ。
+- `reject` に渡る理由の出どころをコードで追った結果（実行はしていない）。どれも接頭辞は 1 回になる:
+  - `Fail`・`InvalidSpecField`: 先頭に 1 回付けて返す。`reject` は足さない。`kind` の誤りは `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` になる。
+  - `ResolveTextureCliPath`: `Fail` を通る理由は先頭に 1 回付き、`NormalizeCookGuardLocator` の理由には付かない。付かないものには `reject` が 1 回足す。
+  - `TextureAssetSetOutput.cpp`: 5 つの理由はどれも先頭に 1 回付く。`CookManagedOutputs.h` は別の文に入れ直さずに返す。
+  - generators: パスの解決の失敗だけ接頭辞付きで返る。`CookImpl` が除いてから 1 回付け、`reject` は足さない。
+  - 材質の参照先: 文の途中の理由から接頭辞を除く。文の先頭には無いので、`reject` が 1 回足す。
+  - 引数の誤り・例外の文・`cook_managed_store: ` などほかの理由: 接頭辞を含まないので、今までどおり `reject` が 1 回足す。
+- 理由の本文、終了コード、`--recover` の案内、予算超過の表示は変えていない。`cook_report.json` と `cook_report.md` に入る文も、上の 2 か所で重なりが消えるほかは同じ。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-205806/verify-1.txt`・`verify-2.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 モデルの隣の取り込み設定を変更の検出に含める: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY-P1（run 20261227-210135 の反復 1、完了）
+- Done: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<source_path>.import.json`）だけを変えたときも、そのモデルを焼き直すようにした（81dfb81b7）。`generate` の無いモデルで、このファイルが在るときだけ、変更の検出に使う並び `$stampTexts` の最後に足す。冒頭の「差分クック」の説明にも書いた。
+- コードを読んで確かめたこと（スクリプトは実行していない）:
+  - 設定が在るとき: `Invoke-CookEntry` が、並びの各ファイルのパスと中身のハッシュを印の元に入れる。設定を足す・変える・消すのどれでも印が変わり、`-Force` なしで焼き直しに進む。`-CheckStamps` は、焼いた結果と状態ファイルが在って読めれば `stale` を出す。
+  - 設定が無いとき: 並びに何も足さないので、印の元の文字列は前と同じ。`-SourceTexts` は変えていないので、`COOK_ASSETS missing=` にも数えない。追跡中の `.import.json` は 0 件で、この直しで焼き直しになる追跡中の資産は無い。
+  - `generate` を持つモデルと、textures・worlds の印を作る処理は変えていない。`SingleAssetCook.cpp` の `generate` の分岐は、取り込み設定を受け取らない関数だけを呼ぶ。
+- 証拠: `AssetCook` の Debug のビルドが終了コード 0（`.harness/runs/20261227-210135/verify-1.txt`）。
+- 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 スロットの個別設定を読む関数を足し、「元に戻す」で個別設定を保つ: 着地(直し 0 回)
+- U2 Release では「保存」のボタンを出さず、文書にも書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET-P1（run 20261227-201915 の反復 1、完了）
+- Done: 「ファー材質の編集」画面の 2 つの不具合を直した。
+  - 個別設定の読み取り（c558d8107）: `SkeletalMaterialBindings::TryGetOverride` と `SkinnedMeshComponent::TryGetSlotMaterialOverride` を足した。現在の世代の個別設定があるときだけ true と材質を返す。既存の関数の結果は変えていない。
+  - 元に戻す（c558d8107）: `DrawSlot` は割り当ての前の個別設定をこの関数で調べ、無ければ無効なハンドルを覚える。「元に戻す」とシーンを離れるときの復元は、覚えた値をそのまま `SetMaterial(slot, …)` に渡す。`RestoreSlot` は消した。
+  - 保存（577a03276）: Release では「保存」のボタンを出さず、「JSON に保存できるのは開発ビルドだけです。」と表示する。`NVMATv0.md` にも書いた。
+- done-when (4) の 3 通りを、コードを追って確かめた:
+  - スロット 0 と 1 に同じ材質を個別に設定していた場合: `TryGetSlotMaterialOverride(1)` がその材質を返すので、`Original` に入る。戻すと 1 の個別設定として書き直される。`TryGet` は 1 の個別設定を先に使うので、その後 0 を変えても 1 は変わらない。
+  - 個別設定の無いスロット 1 の場合: 関数が false を返し、`Original` は無効なハンドルのまま。戻すと個別設定の値が 0 になり、`TryGetSlotMaterial` はスロット 0 の材質を返す。
+  - 共通材質を使っていたスロット 0 の場合: 同じく `Original` は無効なハンドル。戻すと個別設定の値が 0 になり、共通材質を返す。
+- 証拠: `.harness/runs/20261227-201915/` の `verify-G6-GR91-FUR-MATERIAL-ASSET-P1-Debug.txt` と `-Release.txt`（`Game` のビルド。どちらも終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- 人が見るときの見どころ: `Game.exe --scene=rendering3dtest --imgui` の「ファー材質の編集」。Release では「保存」のボタンの代わりに上の 1 行が出る。
+- Next: ランナーの評価。
+- Notes: 変更は 2 つの作業単位に分け、どちらも直し 0 回で取り込んだ。
+
+- G6-GR91-FUR-MATERIAL-ASSET-P1 要起票: `FurMaterialEditView.cpp:292–298,321` で、スロット1に材質Aを個別設定し、編集画面で0と1に材質Bを割り当てる。外部から `SetMaterial(1, {})` で1の設定を解除しても、0から引き継ぐBと割り当てたBが同じため、解除を検出できない。1で「元に戻す」を押すとAが再設定され、0に従わなくなる。変更前からある不具合。
+
+- U2 資産の種類 collision(番号 9)を足し、manifest と管理 cook の検証で扱う: 着地(直し 0 回)
+- U1 取り込み設定の collision 節を読み、検証し、正規化 bytes とハッシュの関数を足す: 着地(直し 0 回)
+- U3 衝突形状の資産を作る共通部分と、結果を運ぶ構造体の欄を足す: 着地(直し 0 回)
+- U4 静的の cook で修復の後・簡略化の前のメッシュに衝突形状を当てはめる: 着地(直し 0 回)
+- U6 `cook_report` の行に衝突形状の指標を出す: 着地(直し 0 回)
+- U7 骨格つきの cook で bind の姿勢に衝突形状を当てはめ、出力に足す: 着地(直し 0 回)
+- U5 モデルの隣に衝突形状のパッケージを書き、manifest と増分の判定でモデルと別に扱う: 着地(直し 0 回)
+- U9 一括 cook の台本が、モデルの cook の衝突形状の行を受け入れるようにする: 着地(直し 0 回)
+- U8 cook の手順の文書を直し、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-185709 の反復 1、実装は終わり、verify の欄の直し待ち）
+- Done: 取り込み設定の `collision` 節で、モデルを cook するときに衝突形状の資産も作り、マニフェストから引けるようにした。
+  - 形は箱・カプセル・球・凸包・複数の凸包・骨ごとのカプセルの 6 種類。知らないキー、型の違い、選んだ形で使えない欄は拒否する。
+  - 静的モデルは取り込みの変換と修復の後・簡略化の前のメッシュ、骨格つきのモデルはバインド姿勢のメッシュに当てはめる。
+  - 資産の種類 `AssetKind::Collision`（番号 9、マニフェストの `kind` は `collision`）を足した。論理パスは `<モデルの論理パス>.collision`。
+  - 結果は `COLLISION_FIT` の 1 行と、`cook_report.json/.md` の `collision` の欄に出る。
+  - 単体の `--skip-if-unchanged` は、衝突の設定だけを変えると衝突形状だけを作り直し、設定を外すとマニフェストの古い行を取り除く。
+  - `Scripts/CookAssets.ps1` は、モデルの出力の末尾に衝突形状の 1 行が続くのを受け付ける。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md`、置き場を `NVCOLv0.md`、種類の一覧を `AssetFallbackPolicy.md` に書いた。
+- 証拠:
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0、警告 0 件（`.harness/runs/20261227-185709/build-G17-GR81-COOK-ENTRY.txt`、コードは a71d29918）。
+  - 静的の単体の cook は RelWithDebInfo の AssetCook を wine で動かした。衝突を頼まない 35 組 85 ファイルが変更前の exe とバイト一致。箱を頼んだ 6 組は、モデルの行とパッケージが頼まない場合と一致し、一辺 1 の立方体の半寸法が (0.5, 0.5, 0.5)。作り直しの判定は、2 形式 × 画像あり・なしの 4 条件で、無変更・衝突だけ・モデルの変更・節の削除・ファイルの破損を確かめた（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt`）。
+  - 骨格つきの cook は、衝突を頼まない 48 ファイルが変更前とバイト一致。骨ごとのカプセルに関節の名前が付く（`.harness/relay/G17-GR81-COOK-ENTRY-U7-verify.txt`）。
+- 残り: タスクの verify の 3 行目が、消えた試験のスクリプト `Test/Tools/AssetCookCliParityTest.py` を呼んでいて終了コード 2 で落ちる（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-3.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR81-COOK-ENTRY.md` に案を書いて止めた。done-when の (3) と違うパッケージの分け方も、同じファイルで確認を頼んだ。
+- Next: 判断役が verify の欄を直した後、統合ブランチを取り込み、新しい verify を回して完了にする。追加の実装は要らない見込み。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。どちらもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when の (4) の試験も足していない。
+- 人が見るときの見どころ: 今の資産には `collision` 節が無いので、ゲームの見た目も動きも変わらない。
+  - 衝突形状は、モデルと同じパッケージではなく、隣の別のパッケージ（静的は `<モデルのパッケージ>.collision.nvpkg`）に書く。一括の cook が、出力 1 件にパッケージ 1 個・中身 1 個を前提にしているため。
+  - `collision` に中身があるときは `mode` が必須。空の節と `none` は「作らない」。骨ごとのカプセルでは `capsule.radiusPercentile` だけを併せて書ける。各欄の既定値は仮の値。
+  - 衝突形状の `source_hash` は、入力・変換と修復の設定・衝突の設定・当てはめの版から作り、簡略化の設定は入れない。骨格つきのモデルの `source_hash` は、設定ファイルから中身のある `collision` 節を除いたバイト列で作る。
+  - モデルの cooker の版は上げていない。衝突を頼まない出力が変わらないため。
+  - 旧 NVSKEL の cook は `collision` を拒否する。実行時に元のモデルを直接読むときは衝突形状を作らず、静的モデルでは警告を出す。
+  - 既知の限界: `--asset-set` は行ごとに判定するので、衝突の設定だけの変更でもモデルを焼き直す（中身とハッシュは変わらない）。節を外して残ったパッケージのファイルがあると、節を書き戻したときに `new_output_requires_absence` で止まる。残ったファイルを消してから cook し直す。
+  - 既知の限界: 設定ファイルの無い静的モデルに初めて設定ファイルを足すと、モデルの `source_hash` が 1 度変わる（前からの規則）。
+  - paths の外で変えたファイルは `blocked/G17-GR81-COOK-ENTRY.md` に並べた。
+  - 要起票: `Scripts/CookAssets.ps1` の作り直しの印に、モデルの隣の取り込み設定（`<ソース>.import.json`）が入っていない。取り込み設定だけを変えて回すと、モデルが skip されて変更が反映されない（コードを読んで確認。前からの問題で、`repair`・`lod`・`collision` のどれでも起きる）。
+  - 要起票: G17-GR97-COOK-INPUT の verify が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んでいて必ず落ちる。`cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行に直す。
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-201415 の反復 1、完了）
+- Done: 判断役の決定（確かめをビルド 1 行にする・衝突形状は隣の別のパッケージに書く）に沿って、統合ブランチを取り込み、新しい verify を通した。実装は足していない。
+  - 取り込みで衝突したのは `PROGRESS.md` の末尾の追記どうしだけで、両方を残した。`AssetCookWorkflow.md` と `Library/Core/CMakeLists.txt` は、両方のブランチの変更が残っていることを差分で確かめた。行末の書き換えは無い。
+  - 統合ブランチで入った `settings.skin.influences`（頂点の影響を 4 本に減らす設定）は、骨格つきの衝突形状の `source_hash` に入る（`RigSplitCook.cpp` を読んで確認）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-1.txt`、コードは 734d99430）。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt` と `…-U7-verify.txt`。この実行枠に残っている）。取り込みの後には焼き直していない。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes: 採った判断・既知の限界・要起票は、上の run 20261227-185709 の節に書いたとおり。人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+- U10 一括 cook の台本が、衝突形状の行を並びの位置に関係なく受け入れるようにする: 着地(直し 0 回)
+- U12 資産の種類の一覧の段落を日本語にする: 着地(直し 0 回)
+- U11 静的モデルの単体 cook が、モデルの参照する外部ファイルを出力で上書きしないようにする: 着地(直し 1 回)
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-201415 の反復 2、完了）
+- Done: 差し戻しの 2 件と、合否に影響しない指摘のうち英語の文を直した。
+  - `Scripts/CookAssets.ps1`: 衝突形状の行を、並びの位置に関係なく 1 件だけ受け付ける。マニフェストは論理パス順に並ぶので、画像を埋め込んだモデルでは衝突形状が画像より前に来て、一括の cook が例外で止まっていた（8006a5d96）。
+  - 静的モデルの単体の cook: 衝突形状を作るときは、モデルが参照する外部のバッファと画像を、書く前にすべての出力先（モデル・画像・衝突形状のパッケージとマニフェスト）と照合し、重なれば何も書かずに失敗する。NVMESH v0 と lodgraph で、衝突形状のパッケージが外部のバッファを上書きして壊していた。v1 clustered・`--asset-set`・骨格つきは、前から別の検査で止まる（7b9b8bf2d）。
+  - `AssetFallbackPolicy.md` の `kind` の段落と、`SingleAssetCook.cpp` のモデルと衝突形状の出力文 4 か所を日本語にした（1e0202954・7b9b8bf2d）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が、直しを全部入れたコードで終了コード 0（`.harness/runs/20261227-201415/verify-2-G17-GR81-COOK-ENTRY.txt`）。
+  - RelWithDebInfo の AssetCook を wine で動かした。出力先が外部ファイルと重なる指定 19 件（大文字小文字だけの違い・ハードリンク・シンボリックリンク・衝突形状だけの作り直しを含む）は、すべて書く前に止まり、入力の中身と更新時刻は変わらない。衝突形状を頼まない 6 組 15 ファイルは、変更前の exe とバイト一致。外部のバッファが別の場所にある 3 形式と、外部の画像ファイルが無い v0 は、前と同じく成功する（`.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt`）。
+- 未確認: `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。13 通りの並びをコードで追った表が `.harness/relay/G17-GR81-COOK-ENTRY-U10-verify.txt` にある。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+  - 既知の限界: ファイル名に ASCII 以外の文字を含む画像は、上の照合の対象にならない。glTF の読み込みが、バッファでも画像でもそういう URI を受け付けないため（`GltfBufferSet.cpp` の `IsValidRelativeBufferUri`）。出力先をその画像へハードリンクでつないだときだけ、画像が上書きされる。
+  - `cook_report.json` は、衝突形状を作らない行にも `"collision":null` が付くので変更前と異なる。`simplify` などのほかの欄と同じ形にそろえてあり、そのままにした。
+  - 要起票: 静的モデルの単体の cook（NVMESH v0）で、`--out` を glTF の外部のバッファと同じパスにすると、`collision` 節が無いときは止まらずにバッファを上書きする（終了コード 0 で、400 バイトのバッファが 1,048 バイトのパッケージに変わる。変更前の exe でも同じ）。
+  - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+- Notes:
+- Notes:
+
+
+
+- U13 一括 cook の一覧で、自動で作るパッケージと同じ末尾の名前を使えないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-210623 の反復 1、完了）
+- Done: 判断役の決定に沿って、差し戻しの 1 件（一括 cook で、一覧の別の項目が衝突形状のパッケージを上書きできる）を直した。ほかの実装は足していない。
+  - `Scripts/CookAssets.ps1`: 一覧の `package_name` が `.collision.nvpkg` か `.img<番号>.nvpkg` で終わる項目は、焼く前に、論理パスとパッケージ名を入れた理由を出して止まる（4abbf1fa4）。この 2 つは、モデルの cook が衝突形状と埋め込み画像のパッケージに自動で付ける末尾。大文字小文字の違いと、末尾の `.`・空白は無視する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「出力先とマニフェスト」に、この 2 つの末尾を一覧で使えないことを書いた。
+  - 統合ブランチを 2 回取り込んだ（248309302・a57231a23。間に G17-GR81-COOK-ENTRY-P1 が統合されたため）。`PROGRESS.md` は両方の追記を残した。`AssetCookOutput.cpp` の `MergeValidatedManifestReferences` は、置き換える行と `removeKey` の行の両方を除く条件にした。`BuildMergedManifestJson` に、`CheckRetainedManifestPackages` の呼び出しと `removeKey` の受け渡しの両方が残っていることを読んで確かめた。
+- コードを追って確かめたこと（`Scripts/CookAssets.ps1`。スクリプトは実行していない）:
+  - `a.nvpkg`（衝突形状あり）→ `a.nvpkg.collision.nvpkg` の並び: 1 件目は検査を通って焼かれ、2 件目は 545〜547 行で止まる。692 行の AssetCook の呼び出しには届かない。
+  - 逆の並び: 先頭の `a.nvpkg.collision.nvpkg` で止まる。検査は、ほかの項目・種類・`collision` 節を見ない。
+  - `-OnlyLogicalPath` で対象外の項目: 検査は対象外の判定（552 行）と引き継ぎ（564 行）より前にあるので、同じように止まる。`-CheckStamps` でも同じ。
+  - 今の一覧: 同じ条件を Python で当てると、657 項目（textures 268・models 385・worlds 4）のうち一致は 0 件。止まる名前 6 例と通る名前 6 例も期待どおり（`.harness/relay/G17-GR81-COOK-ENTRY-U13-verify.txt`）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が、4abbf1fa4 で終了コード 0、エラーと警告は 0 件（`.harness/runs/20261227-210623/verify-1-G17-GR81-COOK-ENTRY.txt`）。
+  - `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。変更したファイルは `paths` の中だけ。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/` の `G17-GR81-COOK-ENTRY-U5-verify.txt`・`…-U7-verify.txt`・`…-U10-verify.txt`・`…-U11-verify.txt`。この実行枠へ写した）。今回の取り込みの後には焼き直していない。
+- 未確認: `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）と `--asset-set` の実際の出力（この PC の wine では動かない）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes:
+  - 一覧の途中でこの検査に止められたとき、それより前の項目は焼かれている。今の重複の検査と同じ動き。
+  - 外部のバッファと `--out` が重なる件の要起票は、上の run 20261227-201415 の反復 2 の節に書いたとおり。
+  - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+
+- G17-GR81-COOK-ENTRY 要起票: 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` の2モデルを全件 cook し、後者だけを `-OnlyLogicalPath` で再処理すると、前者の引き継ぎ処理も後者を拾います。集約マニフェストで後者の行が重複し、読み込みが `DuplicateAsset` で失敗します（変更前からある `Scripts/CookAssets.ps1:553–564、1004、1228` の処理をコードで確認）。
+
+- U1 World の外で付けた部品の BeginPlay を参加時まで遅らせる: 着地(直し 1 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE-P3（run 20261227-210718 の反復 1、完了）
+- Done: `Entity::AddComponent` は、持ち主の Entity が World に入っていないとき `Initialize` だけを呼ぶ。`BeginPlay` は、World に加わるときに `World::InitializeEntitySubtreeForWorld` が呼ぶ。`Entity.h` の説明にも書いた。
+- 呼び出しの回数（コードを読んで確かめた）:
+  - World の外で付けた部品: `BeginPlay` の呼び手は `AddComponent` と `InitializeEntitySubtreeForWorld` の 2 か所だけ。前者が呼ばなくなったので、参加時の 1 回だけになる。後者は子の Entity へも順に進むので、親ごと加わる場合も同じ。
+  - World の中での `AddComponent`・`CreateComponent`・`CreateComponentOfClass` は、今までどおり `Initialize`、`BeginPlay` の順に 1 回ずつ。`SpawnPrefab` は `AddInner` で組み立てるので、この変更を通らない。
+- World に入る前に付けた 9 つの部品の、参加時の動き。どれも `bBegunPlay` が偽のまま参加するので先頭の早期の戻りに当たらず、Outer と ECS の行も `BeginPlay` より先に結ばれるので `GetWorld()` で World が取れる:
+  - `FootSplash`: `FootSplash.Emit` の Tick を登録し、Animator の購読と効果の作成へ進む。
+  - `GrassField`: クック済みの草原を読み、`RegisterGrassField` と描画への公開へ進む。地形に沿わせる設定のときは `GrassField.FollowTerrain` の Tick も登録する。
+  - `GroundContact`: `GroundContact.Update` の Tick を登録する。
+  - `LocalFogVolume`: `LocalFogVolume.Refresh` の Tick を登録し、`RenderWorld` への霧の登録へ進む。
+  - `ParticleEmitter`: 効果を作り、`ParticleEmitter.Follow` の Tick を登録する。
+  - `SkyOccluder`: `SkyOccluder.Refresh` の Tick を登録し、`RenderWorld` への遮る物の登録へ進む。
+  - `Terrain`: World と地形・描画の資源を覚え、`Terrain.PlaceTiles` の Tick を登録する。以前は World が無いので `m_bLoadFailed` が真になっていたが、その経路を通らなくなった。地形の読み込みと区画の配置は最初の Tick から。
+  - `ViewClearance`: `ViewClearance.Strength` の Tick を登録する。
+  - `WitherSource`: 枯れ度の地図へ源を登録して鍵を結び、`WitherSource.Follow` の Tick を登録する。
+  - 資産のパスや鍵が空、資産が読めないなどのときに警告を出して止まるのは、World の中で付けたときと同じ。
+- World に加わらないまま破棄した場合: `Component::Finalize` は始まっているときだけ `EndPlay` を呼ぶ。`HitboxComponent`・`HurtboxSetComponent`・`EnemyComponent` の `Finalize` だけは無条件に呼んでいたので、始まっているときだけに直した。始まっていないときは、`Initialize` などで済ませた登録・購読・借りた参照の後始末だけをする。
+- 採った判断: 上の 3 つの部品のファイル（`Library/Modules/Gameplay` の 5 件）はタスクの `paths` の外だが、直さないと done-when の (5) を満たせないので同じ変更に入れた。World に参加した部品の後始末の内容と順は変えていない。
+- 証拠: `Game` の Debug のビルドが終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-P3.verify/verify-1.txt`）。変えた 4 つの .cpp のコンパイルもこの出力にある。
+- 回していないもの: 試験と、ゲームの起動。動きは上のとおりコードを読んで確かめただけで、実行では確かめていない。
+- Next: ランナーの評価。
+- Notes:
+  - 要起票: `TerrainComponent` を持つ Entity を `SpawnPrefab` や `World::AddObject` で World に加え、区画が置かれた後に部品だけを `RemoveComponent` で外すと、置いた区画の子 Entity が残る。`BeginPlay` は新しい ObjectId の割り当て（`AssignFreshObjectIdsRecursive`）より先に走るので `m_OwnerEntityId` に古い番号が入り、`EndPlay` の `FindEntityByObjectId` が持ち主を見つけられず、子を外す処理を飛ばす。モデルだけは返される。コードを読んで見つけたもので、実行では確かめていない。`SpawnPrefab` では今回の変更の前から起きる。
+
+- G6-GR35-WETNESS-STATE-P3 要起票: `TerrainComponent` 付きの Entity を `SpawnPrefab` または `World::AddObject` で加え、地形の配置後に部品だけを外すと、所有者の ID を割り当て前に記録しているため、区画の子 Entity が残ります。
+- G6-GR35-WETNESS-STATE-P3 要起票: World 参加前の Entity に `AnimatorComponent` を付け、`HitboxComponent` の追加と削除を繰り返すと、無効な購読が残り、`AnimatorComponent` の `OnEvent.GetSize()` が毎回1件増えます。
+
+- U1 毛の濡れ度を厳密解で進める純関数を足す: 着地(直し 0 回)
+- U2 スキンにファーの濡れ度の口を足し、Fur の描画の P0 へ渡す。インスタンスの値を構成の番号から外す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 1、途中）
+- Done: 毛の濡れ度を雨量と当たり方から進める純関数 `AdvanceCoatWetness`（U1）と、濡れ度をスキンから Fur の描画へ渡す口 `SkinnedMeshComponent::SetFurWetness`（U2）を入れた。どちらも Core の Debug ビルドが終了コード 0。
+- 確かめ: 1 × 10 秒と 100 × 0.1 秒の差は 1e-15 以下。NaN と負の時間では失敗を返し、状態は変わらない（リポジトリの外の確認用プログラムの出力）。
+- Next: U3（`FurCoatComponent` に状態と雨の入力）→ U4（雨宿りの体積）→ U5（毛の確認の場面・`--fur-wetness`・Game のビルド）。指示書は `.harness/relay/` に 3 つとも書いてある。
+  - 採った判断: 濡れ度は `SetShadingParams` の P0 に直接書かず、`SetFurForce` と同じ道で渡して、Fur の材質の描画命令だけ P0 を濡れ度にする。直接書くとスキンの全 slot に入り、目の鏡面の強さ、Fur でない面の濡れへの感度、消える効果の閾値を壊すため。
+  - `paths` の外で変えたファイル: `SkinnedMeshComponent.{h,cpp}`・`SkinnedMeshTypes.h`・`SkinnedDrawCommands.cpp`（上の道を通すため）、`GhostPoseComponent.cpp`（残像に今の濡れ度を写す 1 行）。U3 以降で `GameApplicationHandler.{h,cpp}`（引数）と `Docs/Architecture/FurRendering.md` も変える。
+  - スキンのインスタンスの値を構成の番号から外したので、濡れ度やディゾルブの閾値が急に変わると、間接光（RTGI）の追従が遅れることがある。
+  - 要起票: 環境の状態の雨量（`EnvironmentState::RainIntensity`）を `FurCoatComponent::SetRainRate` へ渡す処理が、一覧のどのタスクにも無い。
+- U3 FurCoatComponent に濡れ度の状態と雨の入力を持たせ、毎 Tick 進めてスキンへ書く: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 2、途中）
+- Done: `FurCoatComponent` に雨量・雨の当たり方・濡れ度・濡れ度の固定の口を足し、`PostPhysics` で毎 Tick 濡れ度を進めてスキンへ書くようにした（U3、7c4acec25）。スキンが無いときや毛の力を計算できないときも濡れ度は進む。
+- 確かめ: Core の Debug ビルドが終了コード 0 で、変えた箇所に警告は無い（`.harness/relay/G6-GR35-WETNESS-STATE-U3-verify.txt`）。実行時の動きは見ていない。
+- Next: U4（雨宿りの体積）と U5（`--fur-wetness`、雨量と濡れ度の操作）を同時に渡す → U6（体積を場面に置く、文書、Game のビルド）。指示書は `.harness/relay/` に 3 つとも書いてある。
+  - 採った判断: 無効化・持ち主の停止・取り外しでは濡れ度を保ち、`EndPlay` で 0 に戻す。止まっていた時間は加えない。取り外しと `EndPlay` では雨の当たり方を 1 に戻す。
+  - 前の U5 を 2 つに分けた。体積を使わない部分は U4 とファイルが重ならず、同時に進められるため。
+- U4 雨宿りの体積 RainShelterVolume を足す: 着地(直し 0 回)
+- U5 毛の確認の場面に --fur-wetness と雨量・濡れ度の操作を足す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 3、途中）
+- Done: 雨宿りの体積 `RainShelterVolume`（U4、7046c2ec7）と、`--fur-wetness=<0〜1>`・雨量のスライダー・濡れ度の固定の操作（U5、07e784b2b）を入れた。
+- 確かめ: 単位ごとに Game の Debug ビルドが終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-U4-verify.txt`・`-U5-verify.txt`）。U5 は ImGui を有効にしたビルドも通した。2 つを合わせたビルドは U6 で行う。Game は起動していない。
+- Next: U6（体積を毛の確認の場面に置く、使い方と見どころを文書に書く、Game のビルド）。指示書は `.harness/relay/G6-GR35-WETNESS-STATE-U6.brief.md`。
+  - 採った判断: 雨の当たり方は、重なりの数を増減させず「有効な体積のどれかがその Entity を持っているか」で決める。終了の通知が届かない場合にも数がずれないため。
+  - 既知の限界: 体積の Entity を停止し、物理の固定ステップを挟まずに再開すると、相手が一度出て入り直すまで雨を防がない。
+- U6 毛の確認の場面に雨宿りの体積を置き、使い方と見どころを文書に書く: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 4、完了）
+- Done: 毛の確認の場面（`--fur-debug`）に雨宿りの体積を 1 つ置き、円筒に重ねるかを ImGui で切り替えられるようにした（U6、4c3d89146）。使い方と見どころは `Docs/Architecture/FurRendering.md` に書いた。これで U1〜U6 がすべて入った。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE.verify/verify-1.txt`）。変えたファイルに警告は無い。
+- 回していないもの: 試験（作らない・回さない決まり。`done-when` の試験の部分は作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。濡れ方と乾き方は画面では見ていない。
+- 人が見るときの見どころ:
+  - `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=0`（`0.5`・`1` も）。濡れ度を固定した毛の見た目を見比べる。
+  - `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」にある「円筒の毛」。雨量を 1 に上げると濡れ度が上がるか、「雨宿りの体積を円筒に重ねる」にチェックを入れると上がらずに乾き始めるか、外すと再び上がるか。雨宿りの箱は画面に出ない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。続きは `G6-GR35-WETNESS-STATE-P1`（屋根・樹冠の判定と小さい方を取る）と `G11-GR36-WETNESS-DYNAMICS`（環境で変わる乾き方と身震い）。
+  - 採った判断: 円筒と体積には剛体を付けない。トリガーの重なりは剛体が無くても通知される。重ねる操作は体積の停止・再開ではなく位置の移動で行う（反復 3 に書いた限界に当たらない）。
+  - 反復 1 の「要起票」（環境の雨量を `SetRainRate` へ渡す処理）は残っている。
+- U7 評価の差し戻し 2 件を直す（体積の停止と再開のあとの重なり、World に入る前に付けた毛の部品の Tick）: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 5、評価の差し戻しの直し。完了）
+- Done: 差し戻しの 2 件を直した（U7、e29748ec0）。
+  - 雨宿りの体積を停止してすぐ再開しても、重なっている毛に雨が当たらない状態へ戻る。物理に「直前の固定ステップで重なっていた Entity の一覧」を返す `ColliderComponent::GetOverlappingEntities` を足し、`RainShelterVolume` は開始・終了の通知のときと毎 Tick に、記録をこの一覧へ合わせる。コライダーだけを無効にして戻した場合と、重なった後から体積の部品を付けた場合も同じ処理で直る。
+  - World に入る前に `Entity::AddComponent` で `FurCoatComponent` を付けても、World に加わったときに Tick が登録され、濡れ度の更新とスキンへの受け渡しが動く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE.verify/verify-1.txt`）。変えたファイルに警告は無い。停止と再開などの動きはコードを追って確かめ、実行はしていない。試験は回していない（作らない・回さない決まり）。
+- Notes:
+  - 反復 3 に書いた「停止して再開すると、相手が入り直すまで雨を防がない」という限界は無くなった。停止中に固定ステップが進んだ場合は、再開後の最初の固定ステップで重なりが見つかってから効く。
+  - 採った判断: 物理の組の作り方と通知の出し方は変えず、読み取り専用の口だけを足した（`paths` の外の `Library/Modules/Physics` の 4 ファイル）。コライダーの形を外から読む口が無く、既存の照会では重なりを取り直せないため。
+  - 要起票: World に入る前の Entity に `Entity::AddComponent` で付けてから World に加えると、`BeginPlay` が初期化済みですぐ戻り、World への登録が行われない部品がほかに 9 つある（`FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component`。コードを追って確かめた。実行はしていない）。
+- U8 毛の編集画面の濡れ度のスライダーを、選択したスキンに確実に届くように直す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-203857 の反復 1、評価の差し戻しの直し。完了）
+- Done: 「ファー材質の編集」の「濡れ度（試験用）」スライダーが、選んだスキンに必ず届くようにした（U8、f8e8c3c0e）。
+  - 有効な `FurCoatComponent` が選んだスキンに濡れ度を渡しているとき（部品が有効、持ち主が階層で有効、選んだスキンが持ち主の最初のスキン）だけ、部品の濡れ度を変える。その場でスキンにも書くので、ポーズ中でも描画に届く。
+  - それ以外（2 つ目以降のスキン、部品が無効、持ち主か親が停止中）は、以前と同じく選んだスキンの `P0` を直接変える。「材質の値に戻す」も使える。
+  - 画面を外すと、部品の濡れ度と固定の設定、スキンの `P0` がそれぞれ元に戻る。
+  - 統合ブランチを取り込んだ。衝突は `PROGRESS.md` の末尾だけで、両方の記録を残した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている（`.harness/runs/20261227-203857/G6-GR35-WETNESS-STATE-verify-1.txt`）。スライダーと復元の動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」で材質を読み込み、円筒のスキンを選ぶ。
+  - 「濡れ度（試験用）」を動かすと、ポーズ中でも毛の見た目が変わるか。
+  - 雨量を上げると濡れ、「雨宿りの体積を円筒に重ねる」にチェックを入れると乾き始めるか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
+- Notes:
+  - 環境の雨量を `SetRainRate` へ渡す処理はまだ無い（反復 1 の「要起票」のまま）。ゲームの天候を雨にしても毛は濡れず、今は編集画面の雨量だけが効く。
+- Notes:
+- Next: ランナーの評価。
+
+
+- Notes:
+- Notes:
+
+
+
+
+- Notes:
+
+- U9 編集画面を外したときにスキンの濡れ度も最初の値へ戻し、毛の部品は 1 つの Entity に 1 つという前提を書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-212701 の反復 1、評価の差し戻しの直し。完了）
+- Done: 「ファー材質の編集」画面を外したとき、スキンの濡れ度も最初に変える直前の値へ戻るようにした（U9、1748586cb）。
+  - 最初に濡れ度を変える直前に、部品の濡れ度と固定の設定に加えて、選んだスキンの ID と `GetFurWetness()` も控える。画面を外したとき、部品が同じスキンを動かしていれば、未指定（−1）も含めてその値を戻す。別のスキンに替わっていれば部品の濡れ度を書き、動かしているスキンが無ければ書かない。
+  - `FurCoatComponent` は 1 つの Entity に 1 つだけ付ける前提で、複数付けたときの動作は定めていないことを、`FurCoatComponent.h` と `Docs/Architecture/FurRendering.md` に書いた。
+  - `Docs/Architecture/TickStages.md` の表の `FurCoatComponent` の行に濡れ度の更新を書き足し、`RainShelterVolume` の行を足した。
+  - 統合ブランチを取り込んだ（e11125873）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`FurMaterialEditView.cpp` に統合ブランチ側の変更（`RestoreSlot` の削除、`TryGetSlotMaterialOverride` の使用）が残っていることを差分で確かめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が 1748586cb で終了コード 0。ImGui を有効にした構成で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている。変えたファイルに警告は無い（`.harness/runs/20261227-212701/verify-G6-GR35-WETNESS-STATE-1.txt`）。値が戻る動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」で材質を読み込み、円筒のスキンを選ぶ。
+  - 「濡れ度（試験用）」を動かすと、ポーズ中でも毛の見た目が変わるか。
+  - 雨量を上げると濡れ、「雨宿りの体積を円筒に重ねる」にチェックを入れると乾き始めるか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
+- Notes:
+  - 毛の部品を 1 つの Entity に 2 つ以上付ける使い方は対象外（判断役の決定）。体の部位ごとに濡れ方を分けるなら、部品を増やすのではなく別の設計が要る。

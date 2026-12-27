@@ -4,6 +4,11 @@
 #include "Container/Span.h"
 #include "Math/Transform.h"
 
+namespace NorvesLib::Core
+{
+    class Entity;
+}
+
 namespace NorvesLib::Core::Engine
 {
     class Engine;
@@ -35,12 +40,16 @@ namespace NorvesLib::Modules::Audio
             AudioListenerState Resolve(const IAudioListenerSource& cameraSource,
                                        Core::Container::Span<AudioListenerComponent* const> listeners,
                                        float deltaSeconds);
+            /** 位置を取得した Entity を同じ Tick の間だけ借りる。カメラ位置と退避時は nullptr。 */
+            [[nodiscard]] const Core::Entity* GetResolvedEntity() const noexcept { return m_ResolvedEntity; }
+            void ClearResolvedEntity() noexcept { m_ResolvedEntity = nullptr; }
             /** 直近の Resolve が入力の欠けで既定の姿勢へ退避したかを返す。 */
             [[nodiscard]] bool IsUsingFallback() const noexcept { return m_bPreviousWasFallback; }
             [[nodiscard]] uint32_t GetFallbackLogCount() const noexcept;
             void Reset() noexcept;
 
         private:
+            const Core::Entity* m_ResolvedEntity = nullptr;
             Math::Vector3 m_PreviousPosition;
             const AudioListenerComponent* m_PreviousSelection = nullptr;
             bool m_bHasPreviousPosition = false;

@@ -37,10 +37,8 @@ layout(std430, set = 0, binding = 8) readonly buffer VsmPoolBuffer
 #include "Common/VirtualShadowMap.glsl"
 #endif
 
-// 空気遠近の高度ごとの表の段数と、霧・空気遠近・参照の視線の歩数
+// 空気遠近の高度ごとの表の段数と、局所霧・遠方・参照用の固定歩数
 const uint kAerialProfileSize = 128u;
-const int kAtmosphereSteps = 32;
-const int kFogOnlySteps = 24;
 const int kLocalFogSteps = 16;
 const int kAtmosphereFarSteps = 8;
 const int kReferenceSteps = 256;
@@ -65,7 +63,7 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     vec4 aerialScattering; // x=高度 0 の Mie の散乱係数(1/m), y=高度ごとの表のいちばん上の段の高度(m), z=惑星の半径(m)
     // 高度ごとの表: [i] = 太陽の照度 × 透過率(lux), [kAerialProfileSize + i] = 太陽の照度 × 多重散乱の表 Ψ_ms(cd/m²)
     vec4 aerialProfile[2u * kAerialProfileSize];
-    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, zw=未使用
+    vec4 fogRange; // x=霧の距離の上限(m、0 で視線全体), y=周りの光の倍率, z=空気遠近の歩数, w=霧だけの歩数
     vec4 fogTintAndSkyBlend;    // rgb=霧の色味, w=空への寄せ（0..1）
     vec4 fogReferenceElevation; // x=基準の仰角の正弦, y=余弦, zw=未使用
     vec4 fogSteps;  // x=歩の配置（0=等間隔、1=指数）, y=指数の比, z=影つきの散乱を歩で積む距離の上限(m、0で上限なし), w=参照の256歩なら1
@@ -75,6 +73,16 @@ layout(std140, set = 0, binding = 2) uniform VolumetricsParams
     vec4 cloudShadowOutside; // x=マスクの外の透過率, yzw=未使用
     LocalFogParams localFog; // 局所霧（C++ の GPULocalFogParams）
 } params;
+
+int AtmosphereStepCount()
+{
+    return max(int(params.fogRange.z), 1);
+}
+
+int FogOnlyStepCount()
+{
+    return max(int(params.fogRange.w), 1);
+}
 
 bool IsFiniteFloat(float value)
 {
@@ -321,7 +329,7 @@ vec3 IntegrateDirectionalSingleScattering(vec3 rayDirection, float rayDistance, 
     const float phase = (1.0 - anisotropy * anisotropy) /
                         (12.5663706 * pow(phaseDenominator, 1.5));
     bool bReference = params.fogSteps.w > 0.5;
-    int stepCount = bReference ? kReferenceSteps : kFogOnlySteps;
+    int stepCount = bReference ? kReferenceSteps : FogOnlyStepCount();
     float span = !bReference && params.fogSteps.z > 0.0 ? min(rayDistance, params.fogSteps.z) : rayDistance;
     bool bExponential = !bReference && params.fogSteps.x > 0.5;
     float ratio = bReference ? 1.0 : params.fogSteps.y;
@@ -575,7 +583,7 @@ void MarchFogAndAerial(vec3 rayDirection, float rayDistance, float fogDistance, 
         clamp(dot(params.directionalLightDirectionAndAnisotropy.xyz, -rayDirection), -1.0, 1.0), fogAnisotropy);
 
     bool bReference = params.fogSteps.w > 0.5;
-    int stepCount = bReference ? kReferenceSteps : kAtmosphereSteps;
+    int stepCount = bReference ? kReferenceSteps : AtmosphereStepCount();
     bool bExponential = !bReference && params.fogSteps.x > 0.5;
     float ratio = bReference ? 1.0 : params.fogSteps.y;
     float cutoff = bReference ? 0.0 : params.fogSteps.z;

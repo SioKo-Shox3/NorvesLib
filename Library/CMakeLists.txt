@@ -42,6 +42,7 @@ add_subdirectory(Modules/Gameplay)
 add_subdirectory(Modules/AI)
 add_subdirectory(Modules/Audio)
 add_subdirectory(Modules/Cinematic)
+add_subdirectory(Modules/Store)
 
 # ImGui モジュール本体(第2段 B-i)。NORVES_ENABLE_IMGUI ON 時のみ構築する
 # (imgui core lib NorvesThirdParty_ImGui に PRIVATE 依存)。OFF 時は構築せず

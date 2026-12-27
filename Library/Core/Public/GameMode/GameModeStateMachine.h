@@ -23,7 +23,8 @@ namespace NorvesLib::Core::GameMode
      *
      * スタックモデル:
      * - スタック最上段（back()）がアクティブモードで、毎フレーム Tick される。
-     * - Change はトップを Leave→pop して新モードを push する（深さ不変）。
+     * - Change はトップを Leave→pop して新モードを push する。
+     *   新モードの生成か Enter に失敗したときは、下にモードが残っていれば Resume する。
      * - Push は現トップを Suspend してスタックへ残し、新モードを積む（深さ+1）。
      * - Pop はトップを Leave→pop し、下のモードがあれば Resume する（深さ-1）。
      * - ResetStack は全モードを上から Leave→pop し、新モードを 1 段積む。

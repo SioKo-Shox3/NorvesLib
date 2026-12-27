@@ -34,9 +34,8 @@ namespace NorvesLib::Core::Rendering
         Exposure,
 
         /**
-         * ACES 2.0 SDR 100 nit Rec.709 のベイク3D LUT（display-linear へ変換）
+         * ACES 2.0 の 3D LUT。表示に合わせて SDR と HDR を切り替える。
          *
-         * `Assets/ColorManagement/Aces20SdrRec709.lut3d` を log2 shaper で引く。
          * 表示変換そのものなので、既定のカラーグレーディングは掛けない。
          */
         Aces20Lut,
@@ -47,13 +46,18 @@ namespace NorvesLib::Core::Rendering
          * 参照実装の足元（暗部を2次で縮める差し引き）は使わず、最大の成分が 0.8 未満の色は入力の比のまま返す
          * ので、ACES Filmic のように影の中を縮めない。カメラの CameraToneMapCurve::NeutralLinear でも選べる。
          */
-        NeutralLinear
+        NeutralLinear,
+
+        /** ACES 2.0 HDR 1000 nit Rec.2020 の 3D LUT。SDR 表示では SDR の LUT を使う。 */
+        Aces20HdrLut = 6
     };
 
     /**
      * @brief ACES 2.0 SDR LUT の既定のアセットパス（`Assets/` 相対）
      */
     inline constexpr const char* Aces20SdrLutAssetPath = "ColorManagement/Aces20SdrRec709.lut3d";
+
+    inline constexpr const char* Aces20HdrLutAssetPath = "ColorManagement/Aces20HdrRec2020Peak1000.lut3d";
 
     /**
      * @brief トーンマッピングパス設定
@@ -103,6 +107,18 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief フィルムグレインの模様のseed（フレーム番号と合わせてフレームごとの模様を決める） */
         uint32_t FilmGrainSeed = 0u;
+
+        /**
+         * @brief HDR LUT の出力上限（nit）。0 なら表示のピークを使う。
+         * 出力は常に表示のピークと 1000 nit のうち低い方を超えないようにする。
+         */
+        float OutputPeakNits = 0.0f;
+
+        /**
+         * @brief HDR LUT の前で 3D 映像の露出を決める基準白（nit）。0 なら表示の設定に従う。
+         * UI の白と出力の 1.0 には常に表示の基準白を使う。
+         */
+        float PaperWhiteNits = 0.0f;
     };
 
     /**
@@ -126,14 +142,14 @@ namespace NorvesLib::Core::Rendering
      * - ACES Filmic: 映画品質、最もバランスが良い（デフォルト）
      * - Uncharted2: ゲームで広く使用
      * - Exposure: 露出ベースの単純なクランプ
-     * - Aces20Lut: ACES 2.0 SDR のベイク3D LUT（カラーグレーディングなし）
+     * - Aces20Lut・Aces20HdrLut: 表示に合わせて選ぶ ACES 2.0 の 3D LUT
      * - NeutralLinear: 中間調まで線形（Khronos PBR Neutral の明部の圧縮）
      *
      * カメラが見た目の3D LUT（CameraProxy::LookLut）を指定していれば、グレーディングの後・ビネットの前に掛ける
-     * （Aces20Lut の演算子には掛けない）。
+     * （ACES 2.0 の両演算子には掛けない）。
      * CameraProxy::PostProcess.bValid が真のときは、プロファイルの値で見た目を決める。
      * 全演算子でトーンマップ前に Grade を掛け、変換後に Look の LUT A・B を混ぜる。
-     * 最後にビネット、グレイン、ディザの順で掛ける。
+     * ビネット、グレイン、ディザ、色覚補正の順に掛け、HDR の LUT では最後に表示のピークに合わせる。
      */
     class ToneMappingPass : public IViewPass, public IRenderGraphPass
     {
@@ -157,6 +173,8 @@ namespace NorvesLib::Core::Rendering
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet &shaders) override;
         void Setup(ViewRenderContext& context) override;
         void Execute(ViewRenderContext& context) override;
 
@@ -253,6 +271,7 @@ namespace NorvesLib::Core::Rendering
                                                                  uint32_t height,
                                                                  const RHI::TexturePtr& outputTexture,
                                                                  bool bUseRenderGraphInitialState) const;
+        void ReloadPendingShaders(const ViewRenderContext &context);
         bool PrepareResources(uint32_t width,
                               uint32_t height,
                               const RHI::TexturePtr& outputTexture,
@@ -268,13 +287,12 @@ namespace NorvesLib::Core::Rendering
          * @brief binding 2 に結ぶ3D LUTを用意する
          *
          * LUT演算子のときはアセットのLUTを一度だけ読み込み、それ以外は 1×1×1 の代替を結ぶ。
-         * 読み込みに失敗したLUT演算子は ACES Filmic へ退避する。
+         * HDR の LUT を読めなければ SDR の LUT を使い、SDR の LUT も読めなければ ACES Filmic を使う。
          * @return シェーダへ渡す演算子の番号
          */
-        uint32_t PrepareColorLut();
-        RHI::TexturePtr LoadAces20SdrLut() const;
-        // カメラの曲線の差し替え（NeutralLinear）を反映した演算子の番号
-        static uint32_t ResolveOperatorType(const CameraProxy* camera, uint32_t viewOperatorType);
+        uint32_t PrepareColorLut(const CameraProxy* camera, bool bHdr);
+        RHI::TexturePtr LoadAces20Lut(bool bHdr);
+        float ComputeHdrLutExposure(float paperWhiteNits) const;
 
         struct LookLutSlot
         {
@@ -304,6 +322,7 @@ namespace NorvesLib::Core::Rendering
         RGResourceHandle m_InputSceneColorHandle;
 
         // パイプラインリソース
+        bool m_bShaderReloadPending = false;
         RHI::RenderPassPtr m_ToneMappingRenderPass;
         RHI::FramebufferPtr m_ToneMappingFramebuffer;
         RHI::PipelinePtr m_ToneMappingPipeline;
@@ -319,16 +338,20 @@ namespace NorvesLib::Core::Rendering
 
         // 表示変換の3D LUT（binding 2）。LUT演算子以外では 1×1×1 の代替を結ぶ
         RHI::TexturePtr m_ColorLutTexture;
+        RHI::TexturePtr m_HdrColorLutTexture;
+        static constexpr uint32_t HdrLutSize = 65u;
+        float m_HdrGrayNits[HdrLutSize] = {};
         RHI::TexturePtr m_ColorLutFallbackTexture;
         RHI::SamplerPtr m_ColorLutSampler;
         bool m_bColorLutLoadFailed = false;
+        bool m_bHdrColorLutLoadFailed = false;
 
         // 見た目の3D LUT（binding 3・4）。掛けない側には 1×1×1 の代替を結ぶ
         LookLutSlot m_LookLutA;
         LookLutSlot m_LookLutB;
 
         // PrepareParallelRecord が直列で用意した、そのフレームの演算子と見た目の LUT（次の Execute が 1 回だけ使う）
-        uint32_t m_PreparedViewOperatorType = 0;
+        uint32_t m_PreparedOperatorType = 0;
         RHI::TexturePtr m_PreparedLookLut;
         RHI::TexturePtr m_PreparedLookLutB;
         bool m_bLutsPreparedForRecord = false;

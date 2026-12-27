@@ -48,6 +48,12 @@ namespace NorvesLib::Core::Scene
         bool SetLayerSurfaceNames(const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& field,
             const Rendering::Terrain::TerrainMaterialDesc& desc);
 
+        /// 高さ場の層の番号に結んだ表面を返す。TerrainComponent が表を結んだ高さ場は表の表面名、
+        /// 結んでいない高さ場は層名から組み立てる仮の材質記述の名前を登録簿で引く。登録簿に無い名前は Default になる。
+        /// 高さ場が無い、または層の番号が範囲外なら false を返し、outSurface は Default にする。GameThread 専用。
+        bool TryGetLayerSurface(const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& field,
+            uint32_t layer, SurfaceId& outSurface) const;
+
     private:
         static constexpr size_t kMaxLayers = 8;
         using LayerIds = Container::FixedArray<SurfaceId, kMaxLayers>;

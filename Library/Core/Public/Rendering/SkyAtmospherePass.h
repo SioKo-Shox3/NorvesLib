@@ -80,6 +80,8 @@ namespace NorvesLib::Core::Rendering
         ~SkyAtmospherePass() override;
 
         const char* GetName() const override { return "SkyAtmospherePass"; }
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -120,6 +122,7 @@ namespace NorvesLib::Core::Rendering
     private:
         const SkyAtmosphereParameters& ResolveSnapshot(const ViewRenderContext& context) const;
         float ResolvePreExposure(const ViewRenderContext& context) const;
+        void InitializeCloudBlend(const ViewRenderContext& context);
         bool EnsureResources();
         bool GenerateLutResources(const SkyAtmosphereParameters& parameters,
                                   float preExposure,
@@ -147,6 +150,8 @@ namespace NorvesLib::Core::Rendering
         SkyAtmospherePassSettings m_Settings;
         RHI::IDevice* m_Device = nullptr;
         RHI::ShaderPtr m_FragmentShader;
+        bool m_bFragmentShaderReloadPending = false;
+        bool m_bCloudBlendReloadPending = false;
         RHI::SamplerPtr m_Sampler;
         RHI::TexturePtr m_TransmittanceTexture;
         // 今の選択で重みの大きい晴天キーの放射輝度 LUT への共有参照。

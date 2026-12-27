@@ -56,6 +56,17 @@ namespace NorvesLib::Modules::Physics
         {
             return m_MotionGeneration;
         }
+        // 次の2つの世代は同じ要求の直後に取得した GetMotionGeneration() と比べる。記録がなければ 0。
+        // 最後に瞬間移動で位置を移したステップの世代。成否は問わない。
+        uint64_t GetTeleportMovedGeneration() const
+        {
+            return m_TeleportMovedGeneration;
+        }
+        // 瞬間移動を適用したステップのうち、最後に成功したステップの世代。
+        uint64_t GetTeleportSucceededGeneration() const
+        {
+            return m_TeleportSucceededGeneration;
+        }
         // 可変の更新の本体。物理モジュールが World の順序付きの系へ Movement・PoseFinalize の群として登録する。
         // Movement: root motion を Animation の後へ移さないフレームはここで要求を出す
         void TickMovementGroup(float dt);
@@ -77,6 +88,8 @@ namespace NorvesLib::Modules::Physics
         bool m_bBeforeSimulationActive = false;
         bool m_bVariableAfterAnimation = false, m_bFrameAfterAnimation = false;
         uint64_t m_MotionGeneration = 1;
+        uint64_t m_TeleportMovedGeneration = 0;
+        uint64_t m_TeleportSucceededGeneration = 0;
         bool m_bLaunch = false;
         CharacterMovementMode m_Mode = CharacterMovementMode::Walking;
         Math::Vector3 m_DesiredVelocity;

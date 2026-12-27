@@ -174,7 +174,7 @@ RT と影（VSM までのつなぎの CSM）は、階層を選ばずに **1 つ�
 ## MegaGeometry への受け渡し
 
 `Rendering/MegaGeometry/CookedMeshMegaMeshAdapter.h` の `BuildMegaMeshCreateInfoFromCookedMesh` が、
-`CookedMeshData` から `MegaMeshCreateInfo` を作る（頂点・インデックスは `CookedMeshData` の配列を指すので、
+`CookedMeshData` から `MegaMeshCreateInfo` を作る（頂点・インデックス・拡張の頂点は `CookedMeshData` の配列を指すので、
 `CreateMegaMesh` が終わるまで生かしておく）。
 
 - v0: 従来どおり（`bBakedLODHierarchy=false`、フォールバック無し、`bBuildLODHierarchy=false`）。
@@ -182,6 +182,15 @@ RT と影（VSM までのつなぎの CSM）は、階層を選ばずに **1 つ�
   `BakedLODLevelCount`、`FallbackIndexOffset`/`FallbackIndexCount`/`FallbackError` を渡し、`bBakedLODHierarchy=true`。
   クラスタの `SourceGroupId`（作ったグループの番号）も渡す。
   `IndexData` はクラスタのインデックスにフォールバックのインデックスが続く並びのまま。
+
+拡張の頂点がある場合、`CreateMegaMesh` は常駐する頂点とその拡張を同じ区画に置く。
+ストリーミングするページの読み込み結果（`GeometryPageReadResult::Data`）には、頂点・インデックス・拡張の頂点が
+この順に隙間なく並ぶ。ページの区画には頂点とその拡張を一緒に載せ、ページを外すときに両方を解放する。
+まだ読み込んでいないページのクラスタでは、拡張の位置を示す `ExtraVertexBias` を `MEGA_EXTRA_VERTEX_BIAS_NONE` で初期化する。
+ページを置くたびに `PatchClusterRecords` がその区画に合わせて各クラスタの `ExtraVertexBias` を書き換える。
+
+実行時に LOD 階層を構築してその結果を使う場合は、元の頂点との対応が変わる。
+このとき入力に拡張の頂点があれば、`CreateMegaMesh` は警告を出して拡張の頂点を破棄する。
 
 GPU のカリングで階層を選ぶ処理と、影・RT でのフォールバックの使用は、それぞれ後続の項目
 （`VTG4-DAG-SELECT-GPU`・`VTG4-FALLBACK-LEVEL`）で行う。

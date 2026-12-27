@@ -547,6 +547,10 @@ namespace NorvesLib::Core::Rendering
 
         // 頂点・インデックスバッファ設定
         commandList->SetVertexBuffer(gpuData->VertexBuffer, 0, 0);
+        if (gpuData->ExtraVertexBuffer)
+        {
+            commandList->SetVertexBuffer(gpuData->ExtraVertexBuffer, 0, 1);
+        }
         commandList->SetIndexBuffer(gpuData->IndexBuffer, 0);
 
         const bool bHasRange = command.Draw.IndexCount > 0;
@@ -645,6 +649,10 @@ namespace NorvesLib::Core::Rendering
 
         commandList->SetDescriptorSet(descriptorSet, descriptorSetSlot);
         commandList->SetVertexBuffer(command.Skinned.Prepared.VertexBuffer, 0, 0);
+        if (command.Skinned.Prepared.ExtraVertexBuffer)
+        {
+            commandList->SetVertexBuffer(command.Skinned.Prepared.ExtraVertexBuffer, 0, 1);
+        }
         commandList->SetIndexBuffer(command.Skinned.Prepared.IndexBuffer, 0, RHI::IndexType::Uint32);
         const bool bGBuffer = command.Skinned.PassKind == SkinnedMeshPassKind::GBuffer;
         const uint32_t drawnShellCount = bGBuffer ? command.Skinned.ShellCount : 1u;

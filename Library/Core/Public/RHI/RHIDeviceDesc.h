@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Container/String.h"
 #include "DeviceCapabilities.h"
 #include "Debug/DebugConfig.h"
 
@@ -65,6 +66,9 @@ namespace NorvesLib::RHI
          * true でも離散 GPU があれば離散を選ぶ。false なら離散 GPU だけを候補にする。
          */
         bool bAllowIntegrated = true;
+
+        /** @brief キャッシュの保存先。空なら VkPipelineCache を作成せず、ディスクの入出力も行いません。 */
+        Core::Container::String PipelineCachePath;
 
         /**
          * @brief GPU の能力の上書き

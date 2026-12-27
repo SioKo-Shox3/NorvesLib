@@ -508,6 +508,7 @@ namespace NorvesLib::Core::Rendering
         Container::UnorderedMap<Identity, RGTextureHandle, Identity::Hasher> m_TextureExports;
         RenderGraphExecutionResult m_LastExecutionResult;
         uint32_t m_HandleGeneration = 1;
+        uint32_t m_CrashGraphOrdinal = 0;
         uint32_t m_LastExecutedPassCount = 0;
         uint64_t m_FrameIndex = 0;
         RGDumpOptions m_DebugDumpOptions;

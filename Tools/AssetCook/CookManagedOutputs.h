@@ -2,6 +2,7 @@
 // v1の書式を保ちつつ、v2の複数packageを同じtransactionへ集約する。
 #include "CookManagedTransactionController.h"
 #include "CookOutputPlan.h"
+#include "SingleAssetCook.h"
 #include "TextureAssetSetOutput.h"
 #include "AssetCookOutput.h"
 namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
@@ -55,18 +56,51 @@ namespace NorvesLib::Tools::AssetCook::Detail::ManagedTransaction
         return true;
     }
     inline bool AddCookReportOutputs(const CookManagedBootstrapRequest& request, size_t index,
-                                     Core::Container::Span<const CookRecordedOutput> outputs, Text& error)
+                                     Core::Container::Span<const CookRecordedOutput> outputs,
+                                     const SingleAssetCookDiagnostics& diagnostics, Text& error)
     {
         if (!request.Report)
         {
             return true;
         }
-        if (index >= request.Report->Assets.size())
+        if (index >= request.Report->Assets.size() || index >= request.Assets.size())
         {
             return Fail(error, "report_index");
         }
-        request.Report->Assets[index].bProcessed = true;
-        auto& metrics = request.Report->Assets[index].Metrics;
+        auto& row = request.Report->Assets[index];
+        row.bProcessed = true;
+        row.bHasMeshRepair = diagnostics.Skeletal.bMeshRepaired;
+        row.MeshRepair = diagnostics.Skeletal.MeshRepair;
+        row.bHasMeshSimplify = diagnostics.Skeletal.bMeshSimplified;
+        row.MeshSimplify = diagnostics.Skeletal.MeshSimplify;
+        row.bHasCollision = diagnostics.Skeletal.bHasCollision;
+        row.Collision = diagnostics.Skeletal.Collision;
+        if (diagnostics.Skeletal.bDecodeAttempted)
+        {
+            const auto policy = request.Assets[index].SkeletalDecode.InfluencePolicy;
+            const auto& decoded = diagnostics.Skeletal.Report;
+            if (policy == Core::Skeletal::SkeletalInfluencePolicy::Strict)
+            {
+                // Strict で成功した入力には縮約が必要な頂点がない。
+                row.LostWeightSum = 0;
+                row.LostWeightMax = 0;
+                row.bHasLostWeights = true;
+            }
+            else if (policy == Core::Skeletal::SkeletalInfluencePolicy::ReduceToFour && decoded.bInfluenceScanComplete)
+            {
+                // 平均の分母には縮約しなかった頂点も含まれる。
+                row.LostWeightSum = decoded.MeanDroppedWeight * static_cast<double>(decoded.ProcessedVertexCount);
+                row.LostWeightMax = decoded.MaximumDroppedWeight;
+                row.bHasLostWeights = true;
+            }
+        }
+        if (diagnostics.Audio.bAvailable)
+        {
+            row.bHasAudioDiagnostics = true;
+            row.ClippedSamples = diagnostics.Audio.ClippedSamples;
+            row.TrimmedFrames = diagnostics.Audio.TrimmedFrames;
+        }
+        auto& metrics = row.Metrics;
         metrics = {};
         for (const auto& output : outputs)
         {

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "events": {
+    "impact.light": { "sound": "Impact.Light", "3d": true },
+    "impact.heavy": { "sound": "Impact.Heavy", "3d": true },
+    "combat.hit": { "sound": "Impact.Heavy", "3d": true },
+    "combat.block": { "sound": "Impact.Light", "3d": true },
+    "combat.swing": { "sound": "Impact.Light", "3d": true, "volume_db": -4, "pitch": 2 }
+  }
+}

@@ -293,44 +293,6 @@ namespace NorvesLib::RHI::Vulkan
     }
 
     //===========================================================================================
-    // PipelineStateCacheの実装
-    //===========================================================================================
-
-    bool PipelineStateCache::GraphicsPipelineCacheKey::operator==(const GraphicsPipelineCacheKey &other) const
-    {
-        return renderPass == other.renderPass &&
-               topology == other.topology &&
-               cullMode == other.cullMode &&
-               frontFace == other.frontFace &&
-               polygonMode == other.polygonMode &&
-               bDepthTestEnable == other.bDepthTestEnable &&
-               bDepthWriteEnable == other.bDepthWriteEnable &&
-               depthCompareOp == other.depthCompareOp &&
-               bBlendEnable == other.bBlendEnable;
-    }
-
-    std::size_t PipelineStateCache::GraphicsPipelineCacheKeyHash::operator()(const GraphicsPipelineCacheKey &key) const
-    {
-        std::size_t h = 0;
-        h ^= std::hash<VkRenderPass>()(static_cast<VkRenderPass>(key.renderPass)) << 1;
-        h ^= std::hash<int>()(static_cast<int>(key.topology)) << 2;
-        h ^= std::hash<VkCullModeFlags>()(static_cast<VkCullModeFlags>(key.cullMode)) << 3;
-        h ^= std::hash<bool>()(key.bDepthTestEnable) << 4;
-        h ^= std::hash<bool>()(key.bBlendEnable) << 5;
-        return h;
-    }
-
-    bool PipelineStateCache::ComputePipelineCacheKey::operator==(const ComputePipelineCacheKey &other) const
-    {
-        return computeShader == other.computeShader;
-    }
-
-    std::size_t PipelineStateCache::ComputePipelineCacheKeyHash::operator()(const ComputePipelineCacheKey &key) const
-    {
-        return std::hash<VkShaderModule>()(static_cast<VkShaderModule>(key.computeShader));
-    }
-
-    //===========================================================================================
     // VulkanCommandListの実装
     //===========================================================================================
 
@@ -381,6 +343,12 @@ namespace NorvesLib::RHI::Vulkan
         m_pfnEndDebugUtilsLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
             vkGetDeviceProcAddr(vkDevice, "vkCmdEndDebugUtilsLabelEXT"));
 
+        if (m_device->IsDiagnosticCheckpointsEnabled())
+        {
+            m_pfnSetCheckpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(
+                vkGetDeviceProcAddr(vkDevice, "vkCmdSetCheckpointNV"));
+        }
+
 #if NORVES_ENABLE_STATS
         CreateTimestampQueryPool();
 #endif
@@ -430,7 +398,7 @@ namespace NorvesLib::RHI::Vulkan
             1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(waitResult, "コマンドフェンスの待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::Begin.WaitFence", "コマンドフェンスの待機に失敗しました");
             throw std::runtime_error("コマンドフェンスの待機に失敗しました");
         }
 
@@ -568,11 +536,12 @@ namespace NorvesLib::RHI::Vulkan
         }
 
         Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
-        if (!Detail::TryBeginGPUTimestampScope(
-                batch,
-                m_currentFrameIndex,
-                scopeName,
-                handle))
+        const auto status = Detail::TryBeginGPUTimestampScope(batch, m_currentFrameIndex, scopeName, handle);
+        if (status == Detail::GPUTimestampScopeBeginStatus::DroppedAtLimit)
+        {
+            return {};
+        }
+        if (status == Detail::GPUTimestampScopeBeginStatus::Invalid)
         {
             ++m_InvalidGPUTimestampOperationCount;
             return {};
@@ -623,13 +592,25 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        if (!Detail::TryEndGPUTimestampFrame(m_TimestampFrameBatches[m_currentFrameIndex]))
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[m_currentFrameIndex];
+        if (!Detail::TryEndGPUTimestampFrame(batch))
         {
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
+        m_LastRecordedGPUTimestampScopeCount = batch.ScopeCount;
+        m_LastDroppedGPUTimestampScopeCount = batch.DroppedScopeCount;
         m_bTimestampFrameActive = false;
         m_bLegacyPrivateTimestampFrame = false;
+#endif
+    }
+
+    bool VulkanCommandList::IsGPUTimestampFrameActive() const
+    {
+#if NORVES_ENABLE_STATS
+        return m_bTimestampFrameActive;
+#else
+        return false;
 #endif
     }
 
@@ -672,13 +653,20 @@ namespace NorvesLib::RHI::Vulkan
             ++m_InvalidGPUTimestampOperationCount;
             return;
         }
-        Detail::AbortGPUTimestampFrameBatch(m_TimestampFrameBatches[frameSlotIndex]);
+        Detail::GPUTimestampFrameBatch& batch = m_TimestampFrameBatches[frameSlotIndex];
         if (frameSlotIndex == m_currentFrameIndex)
         {
+            // 提出後にも中止の処理が呼ばれるので、記録済みで未提出のときだけ件数を消す。
+            if (batch.State == Detail::GPUTimestampFrameState::Recorded)
+            {
+                m_LastRecordedGPUTimestampScopeCount = 0u;
+                m_LastDroppedGPUTimestampScopeCount = 0u;
+            }
             m_bTimestampFrameActive = false;
             m_bLegacyPrivateTimestampFrame = false;
             m_LegacyGPUTimestampScope = {};
         }
+        Detail::AbortGPUTimestampFrameBatch(batch);
 #else
         (void)frameSlotIndex;
 #endif
@@ -697,8 +685,7 @@ namespace NorvesLib::RHI::Vulkan
         (void)Detail::TryNotifyGPUTimestampFrameCompleted(
             m_TimestampFrameBatches[frameSlotIndex],
             completedSubmissionSerial);
-        // 完了した slot はその場で読み出す（束の全リストの結果が、同じフレームの頭で揃う）。
-        // まだ読めない分は次の通知か、その slot の記録の開始で読み直す
+        // このリストでまだ読めない分は、次の通知か同じスロットの記録開始時に読み直す。
         ResolveGPUTimestampResultsForSlot(frameSlotIndex);
 #else
         (void)frameSlotIndex;
@@ -800,6 +787,20 @@ namespace NorvesLib::RHI::Vulkan
         m_pfnEndDebugUtilsLabel(static_cast<VkCommandBuffer>(m_commandBuffer));
     }
 
+    void VulkanCommandList::SetCheckpoint(uint64_t marker)
+    {
+        if (!m_bIsRecording ||
+            m_pfnSetCheckpoint == nullptr ||
+            marker == 0)
+        {
+            return;
+        }
+
+        static_assert(sizeof(void*) == sizeof(uint64_t));
+        // GPU はポインタの参照先を読まず値だけを返すので、通し番号をそのまま渡す。
+        m_pfnSetCheckpoint(static_cast<VkCommandBuffer>(m_commandBuffer), reinterpret_cast<const void*>(marker));
+    }
+
     void VulkanCommandList::Submit(bool bWaitForCompletion)
     {
         // 中止したリスト（コマンドバッファを初期状態へ戻した）と、束で提出して完了待ちのリストは提出しない
@@ -884,12 +885,12 @@ namespace NorvesLib::RHI::Vulkan
         }
         if (submissionStatus == Detail::GPUTimestampSubmissionSequenceStatus::FenceResetFailed)
         {
-            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::Submit.ResetFence", "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
-            m_device->ThrowIfFatalResult(submitResult, "コマンドの送信に失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
 
@@ -899,13 +900,13 @@ namespace NorvesLib::RHI::Vulkan
         const vk::Result resetResult = m_device->GetVkDevice().resetFences(1, &m_fence);
         if (resetResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(resetResult, "コマンドフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::Submit.ResetFence", "コマンドフェンスのリセットに失敗しました");
             throw std::runtime_error("コマンドフェンスのリセットに失敗しました");
         }
         const vk::Result result = queue.submit(1, &submitInfo, m_fence);
         if (result != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(result, "コマンドの送信に失敗しました");
+            m_device->ThrowIfFatalResult(result, "VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました");
             throw std::runtime_error("コマンドの送信に失敗しました");
         }
         submitScope.Commit();
@@ -921,7 +922,7 @@ namespace NorvesLib::RHI::Vulkan
                 1, &m_fence, vk::True, UINT64_MAX);
             if (waitResult != vk::Result::eSuccess)
             {
-                m_device->ThrowIfFatalResult(waitResult, "コマンド送信完了の待機に失敗しました");
+                m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::Submit.WaitFence", "コマンド送信完了の待機に失敗しました");
                 throw std::runtime_error("コマンド送信完了の待機に失敗しました");
             }
 #if NORVES_ENABLE_STATS
@@ -932,7 +933,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowForcedDeviceLost("コマンドの送信に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanCommandList::Submit.QueueSubmit", "コマンドの送信に失敗しました（注入）");
         }
 #endif
     }
@@ -1056,7 +1057,7 @@ namespace NorvesLib::RHI::Vulkan
         if (previousWaitResult != vk::Result::eSuccess)
         {
             AbortSubmissionBatch(commandLists, commandListCount);
-            m_device->ThrowIfFatalResult(previousWaitResult, "束の提出の前の待機に失敗しました");
+            m_device->ThrowIfFatalResult(previousWaitResult, "VulkanCommandList::SubmitBatchAndWait.WaitPrevious", "束の提出の前の待機に失敗しました");
             return 0u;
         }
 
@@ -1126,8 +1127,8 @@ namespace NorvesLib::RHI::Vulkan
                 submittedSerial);
         if (submissionStatus != Detail::GPUTimestampSubmissionSequenceStatus::Success)
         {
-            m_device->ThrowIfFatalResult(resetResult, "束の提出の前のフェンスのリセットに失敗しました");
-            m_device->ThrowIfFatalResult(submitResult, "束の提出に失敗しました");
+            m_device->ThrowIfFatalResult(resetResult, "VulkanCommandList::SubmitBatchAndWait.ResetFence", "束の提出の前のフェンスのリセットに失敗しました");
+            m_device->ThrowIfFatalResult(submitResult, "VulkanCommandList::SubmitBatchAndWait.QueueSubmit", "束の提出に失敗しました");
             return 0u;
         }
         m_BatchNextSubmissionSerial = submittedSerial;
@@ -1135,7 +1136,7 @@ namespace NorvesLib::RHI::Vulkan
         const vk::Result waitResult = m_device->GetVkDevice().waitForFences(1, &m_fence, vk::True, UINT64_MAX);
         if (waitResult != vk::Result::eSuccess)
         {
-            m_device->ThrowIfFatalResult(waitResult, "束の提出の完了の待機に失敗しました");
+            m_device->ThrowIfFatalResult(waitResult, "VulkanCommandList::SubmitBatchAndWait.WaitFence", "束の提出の完了の待機に失敗しました");
             throw std::runtime_error("束の提出の完了の待機に失敗しました");
         }
         for (VulkanCommandList *list : batchLists)
@@ -1150,7 +1151,7 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         if (m_device->ConsumeForcedDeviceLost(ForcedDeviceLostPoint::Submit))
         {
-            m_device->ThrowForcedDeviceLost("束の提出に失敗しました（注入）");
+            m_device->ThrowForcedDeviceLost("VulkanCommandList::SubmitBatchAndWait.QueueSubmit", "束の提出に失敗しました（注入）");
         }
 #endif
         return submittedSerial;
@@ -2790,42 +2791,6 @@ namespace NorvesLib::RHI::Vulkan
         WriteSharedTextureLayout(*texture, barrier.newLayout);
     }
 
-    vk::Pipeline VulkanCommandList::GetOrCreateGraphicsPipeline(const PipelineStateCache::GraphicsPipelineCacheKey &key)
-    {
-        auto it = m_pipelineStateCache.graphicsPipelines.find(key);
-        if (it != m_pipelineStateCache.graphicsPipelines.end())
-        {
-            return it->second;
-        }
-
-        // パイプラインキャッシュにない場合は作成が必要
-        // 現時点では未実装
-        return nullptr;
-    }
-
-    vk::Pipeline VulkanCommandList::GetOrCreateComputePipeline(const PipelineStateCache::ComputePipelineCacheKey &key)
-    {
-        auto it = m_pipelineStateCache.computePipelines.find(key);
-        if (it != m_pipelineStateCache.computePipelines.end())
-        {
-            return it->second;
-        }
-
-        // パイプラインキャッシュにない場合は作成が必要
-        // 現時点では未実装
-        return nullptr;
-    }
-
-    void VulkanCommandList::SavePipelineCache(const NorvesLib::Core::Container::String & /*filePath*/)
-    {
-        // 実装予定
-    }
-
-    void VulkanCommandList::LoadPipelineCache(const NorvesLib::Core::Container::String & /*filePath*/)
-    {
-        // 実装予定
-    }
-
     void VulkanCommandList::ResetResourceBarriers()
     {
         m_barrierTracker.bufferStates.clear();
@@ -2994,6 +2959,8 @@ namespace NorvesLib::RHI::Vulkan
 
     void VulkanCommandList::PrepareGPUTimestampSlotForRecording()
     {
+        m_LastRecordedGPUTimestampScopeCount = 0u;
+        m_LastDroppedGPUTimestampScopeCount = 0u;
         if (!m_bTimestampSupported)
         {
             return;

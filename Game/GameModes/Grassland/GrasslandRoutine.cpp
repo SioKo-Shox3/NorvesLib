@@ -607,7 +607,9 @@ namespace Game::GameModes
             }
             position.y += 0.275f;
             data.m_pHero->SetPosition(position);
-            data.m_pHero->SetRotation(Math::QuaternionUtils::LookRotation(forward, Math::Vector3::Up));
+            // 従来の描画の向きを保つため、箱の局所 +Z をカメラの水平前方の鏡写し（X 成分だけ反転）にする。
+            data.m_pHero->SetRotation(Math::QuaternionUtils::Conjugate(
+                Math::QuaternionUtils::LookRotation(forward, Math::Vector3::Up)));
             // 自由飛行のヨーは前方の角度、アームのヨーは支点からカメラへの角度なので変換する。
             data.m_pHeroSpringArm->SetYaw(180.0f - controller.GetYaw());
             ctx.WorldRef.UpdateWorldTransforms();

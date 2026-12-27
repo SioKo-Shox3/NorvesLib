@@ -21,6 +21,11 @@
 #include "Thread/Mutex.h"
 #include "Thread/Thread.h"
 
+namespace NorvesLib::Core::Diagnostics
+{
+    struct GpuFaultSnapshot;
+}
+
 namespace NorvesLib::RHI::Vulkan
 {
     // 明示的なusing宣言（グローバル名前空間から参照）
@@ -89,6 +94,9 @@ namespace NorvesLib::RHI::Vulkan
 
         /** @brief 統合 GPU・APU も候補にするか。true でも離散 GPU があれば離散を選ぶ */
         bool bAllowIntegrated = true;
+
+        /** @brief キャッシュの保存先。空なら VkPipelineCache を使いません。 */
+        Core::Container::String PipelineCachePath;
 
         /** @brief 選んだ GPU に適用する能力の上書き */
         RHI::CapabilityOverrides Overrides;
@@ -208,12 +216,12 @@ namespace NorvesLib::RHI::Vulkan
         void WaitIdle() override;
         bool IsDeviceLost() const override;
         bool TryGetFatalResultKind(RHI::DeviceLostKind& outKind) const override;
-        void MarkDeviceLost(RHI::DeviceLostKind kind) noexcept;
+        void MarkDeviceLost(RHI::DeviceLostKind kind, vk::Result result, const char* site, bool bInjected = false) noexcept;
         bool ConsumeForcedDeviceLost(ForcedDeviceLostPoint point) noexcept;
 #if NORVES_BUILD_DEVELOPMENT
-        [[noreturn]] void ThrowForcedDeviceLost(const char* message);
+        [[noreturn]] void ThrowForcedDeviceLost(const char* site, const char* message);
 #endif
-        void ThrowIfFatalResult(vk::Result result, const char* message);
+        void ThrowIfFatalResult(vk::Result result, const char* site, const char* message);
         API GetAPI() const override { return API::Vulkan; }
         bool IsFormatSupported(Format format, FormatUsage usage) const override;
         const DeviceCapabilities &GetCapabilities() const override { return m_Capabilities; }
@@ -221,11 +229,29 @@ namespace NorvesLib::RHI::Vulkan
         void SetCapabilitiesForTesting(const DeviceCapabilities& capabilities) { m_Capabilities = capabilities; }
         // VK_EXT_memory_budget が有効なときだけ DeviceLocal ヒープの予算と使用量を返す。
         VideoMemoryBudget GetVideoMemoryBudget() const override;
+        void SavePipelineCache(PipelineCacheSavePolicy policy) override;
+        PipelineCreationCounts GetPipelineCreationCounts() const override;
         Math::Matrix4x4 AdjustProjectionForClipSpace(
             const Math::Matrix4x4 &projection, bool bApplyYFlip = true) const override;
 
         // Vulkan固有のメソッド (vulkan.hpp型)
         vk::Device GetVkDevice() const { return m_device; }
+        bool IsDiagnosticCheckpointsEnabled() const { return m_bDiagnosticCheckpointsEnabled; }
+        /** @brief キャッシュが無効または未作成なら VK_NULL_HANDLE を返します。 */
+        vk::PipelineCache GetVkPipelineCache() const { return m_pipelineCache; }
+
+        enum class PipelineKind : uint8_t
+        {
+            Graphics,
+            Compute,
+            RayTracing
+        };
+#if NORVES_BUILD_DEVELOPMENT
+        void NotePipelineCreateCall(PipelineKind kind) noexcept;
+#else
+        void NotePipelineCreateCall(PipelineKind) noexcept {}
+#endif
+
         vk::PhysicalDevice GetVkPhysicalDevice() const { return m_physicalDevice; }
         uint32_t GetMaxDrawIndirectCount() const { return m_deviceProperties.limits.maxDrawIndirectCount; }
         vk::Instance GetVkInstance() const { return m_instance; }
@@ -378,6 +404,15 @@ namespace NorvesLib::RHI::Vulkan
         vk::PhysicalDevice m_physicalDevice;
         vk::Device m_device;
         vk::PhysicalDeviceProperties m_deviceProperties{};
+        vk::PipelineCache m_pipelineCache{};
+        Core::Container::String m_pipelineCachePath;
+        size_t m_lastSavedPipelineCacheSize = 0;
+        Thread::Mutex m_pipelineCacheSaveMutex;
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::Atomic<uint64_t> m_graphicsPipelineCreationCount{0};
+        Thread::Atomic<uint64_t> m_computePipelineCreationCount{0};
+        Thread::Atomic<uint64_t> m_rayTracingPipelineCreationCount{0};
+#endif
         vk::PhysicalDeviceFeatures m_deviceFeatures{};
         vk::PhysicalDeviceFeatures m_enabledDeviceFeatures{};
         vk::PhysicalDeviceMemoryProperties m_memoryProperties{};
@@ -387,6 +422,9 @@ namespace NorvesLib::RHI::Vulkan
 
         // VK_EXT_memory_budget を論理デバイスで有効にしたか（任意拡張）
         bool m_bMemoryBudgetExtensionEnabled = false;
+
+        // VK_NV_device_diagnostic_checkpoints を論理デバイスで有効にしたか（任意拡張）
+        bool m_bDiagnosticCheckpointsEnabled = false;
 
         // Cooperative Vector 機能構造体（Features2チェーン用）
         vk::PhysicalDeviceCooperativeVectorFeaturesNV m_cooperativeVectorFeatures{};
@@ -403,7 +441,6 @@ namespace NorvesLib::RHI::Vulkan
 #if NORVES_BUILD_DEVELOPMENT
         Thread::Atomic<ForcedDeviceLostPoint> m_forcedDeviceLostPoint{ForcedDeviceLostPoint::None};
 #endif
-        Thread::Atomic<bool> m_bDeviceFaultReported{false};
 
 #if defined(VK_EXT_device_address_binding_report)
         // Address Binding Report 機能構造体（Features2チェーン用）
@@ -580,6 +617,8 @@ namespace NorvesLib::RHI::Vulkan
         void SetupDebugMessenger();
         void PickPhysicalDevice();
         void CreateLogicalDevice();
+        void CreatePipelineCache();
+        bool TryLoadPipelineCache();
         void InitFormatMaps();
         void DetectCapabilities();
         void DetectSparseFormatProperties();
@@ -601,7 +640,7 @@ namespace NorvesLib::RHI::Vulkan
         static RHI::PhysicalDeviceCandidate DescribePhysicalDeviceCandidate(vk::PhysicalDevice device,
                                                                             const VulkanQueueFamilyIndices &queues);
         void RecordFatalResultKind(RHI::DeviceLostKind kind) noexcept;
-        void ReportDeviceFaultOnce() noexcept;
+        void CaptureDeviceFault(Core::Diagnostics::GpuFaultSnapshot& snapshot) noexcept;
         VkResult WaitIdleInternal() noexcept;
 
 #if defined(VK_EXT_device_address_binding_report)

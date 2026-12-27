@@ -2,6 +2,7 @@
 #include "ImpactSoundBinding.h"
 
 #include "Delegate/Delegate.h"
+#include "Object/Entity.h"
 #include "Physics/ColliderComponent.h"
 
 #include <utility>
@@ -91,6 +92,10 @@ namespace Game::Gameplay::Audio
         AudioModule::SoundPlayParams params;
         params.Volume = impact.Volume;
         params.OwnerKey = m_OwnerKey;
+        if (const auto* owner = m_Collider->GetOwner())
+        {
+            params.SourceEntity = owner->GetEntityHandle();
+        }
         params.Spatialization = AudioModule::AudioSpatialization::World3D;
         params.Spatial = m_Spatial;
 

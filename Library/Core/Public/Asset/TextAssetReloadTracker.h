@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Asset/AssetFileReader.h"
+#include "Asset/FileChangeWatcher.h"
 namespace NorvesLib::Core::Asset
 {
     enum class TextAssetPollResult : uint8_t
@@ -37,8 +38,8 @@ namespace NorvesLib::Core::Asset
         Container::AnsiString m_Path;
         uint64_t m_LastHash = 0;
         size_t m_LastSize = 0;
-        double m_Elapsed = 0;
-        bool m_bFirst = true, m_bObserved = false;
+        PollIntervalTimer m_Timer;
+        bool m_bObserved = false;
         AssetReadStatus m_LastReadStatus = AssetReadStatus::InvalidRequest;
     };
 } // namespace NorvesLib::Core::Asset

@@ -12,9 +12,10 @@
 //   assets:     [{ id, mesh, albedo, normal, orm }]  素材の id とクック済みのメッシュ・テクスチャの論理パス
 //   placements: [{ name, asset, position, rotation_xyzw, scale }]
 //     position      エンジンのワールドの位置[m]（+X 東・+Y 上・+Z 南）
-//     rotation_xyzw Entity::SetRotation へそのまま渡す四元数。Entity の行ベクトルのワールド行列は、ローカルの向きを
-//                   この四元数の標準の（列ベクトルの）回転の逆で写す（Y 軸まわりの角 a の四元数は、ローカルの (x, z) を
-//                   (x cos a − z sin a, z cos a + x sin a) へ写す。WastelandLayout.cpp の建物と同じ）
+//     rotation_xyzw Scripts/Terrain/BlenderCliffScan.py が塊を描く回転の共役を四元数で書く。
+//                   Y 軸まわりの角 a の四元数なら、塊のローカルの (x, z) はワールドの
+//                   (x cos a − z sin a, z cos a + x sin a) へ写る（WastelandLayout.cpp の建物の Yaw と同じ向き）。
+//                   読み込み時に正規化してから共役を取り、Entity に置く回転（塊を描く回転そのもの）を Placement::Rotation に保持する。
 //     scale         一様な拡大率
 // ---------------------------------------------------------------------------
 

@@ -58,6 +58,11 @@ namespace Game::Gameplay
         {
             return m_Output;
         }
+        // 現在の移動に使っている設定を返す。
+        const NorvesLib::Core::Locomotion::QuadrupedLocomotionParams& GetParams() const
+        {
+            return m_Params;
+        }
         const NorvesLib::Core::Container::String& GetProfileError() const
         {
             return m_ProfileError;

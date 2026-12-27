@@ -417,6 +417,7 @@ namespace NorvesLib::Core::Rendering
         m_LastError.clear();
         m_bHasProfile = false;
         m_bReadFailed = false;
+        m_bParseFailed = false;
         auto tracker = Container::MakeUnique<Asset::TextAssetReloadTracker>(assetRoot);
         if (!tracker->SetPath(path))
         {
@@ -439,7 +440,8 @@ namespace NorvesLib::Core::Rendering
         {
             m_bReadFailed = false;
             PostProcessProfile profile;
-            if (!ParsePostProcessProfileJson(blob.GetSpan(), profile, m_LastError))
+            m_bParseFailed = !ParsePostProcessProfileJson(blob.GetSpan(), profile, m_LastError);
+            if (m_bParseFailed)
             {
                 NORVES_LOG_WARNING_F("PostProcess", "ポストプロセスのプロファイルが不正なため以前の値を保持します: %s %s",
                     m_Tracker->GetPath().c_str(), m_LastError.c_str());
@@ -469,6 +471,22 @@ namespace NorvesLib::Core::Rendering
             m_bReadFailed = false;
         }
         return false;
+    }
+
+    bool PostProcessProfileSource::Reload()
+    {
+        if (!m_Tracker)
+        {
+            return false;
+        }
+        m_Tracker->Reset();
+        Poll(0.0);
+        return IsCurrentValid();
+    }
+
+    bool PostProcessProfileSource::IsCurrentValid() const
+    {
+        return m_bHasProfile && !m_bReadFailed && !m_bParseFailed;
     }
 
     bool PostProcessProfileSource::HasProfile() const

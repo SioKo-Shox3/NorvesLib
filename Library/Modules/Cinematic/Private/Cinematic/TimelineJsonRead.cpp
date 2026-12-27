@@ -147,18 +147,19 @@ namespace NorvesLib::Modules::Cinematic
             VariableArray<size_t>& InputTrackIndices;
             const TimelineJsonLineMap& Lines;
             uint32_t Node;
+            bool bEnvTrack = false;
 
             Reader Member(size_t index) const
             {
                 return {Value.GetMemberValue(index), MemberPath(Path, Value.GetMemberName(index)),
-                        Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index)};
+                        Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index), bEnvTrack};
             }
 
             Reader Element(size_t index) const
             {
                 char suffix[32];
                 std::snprintf(suffix, sizeof(suffix), "[%zu]", index);
-                return {Value.GetArrayElement(index), Path + suffix, Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index)};
+                return {Value.GetArrayElement(index), Path + suffix, Diagnostics, InputTrackIndices, Lines, Lines.GetChild(Node, index), bEnvTrack};
             }
 
             void Error(const String& path, const String& message) const
@@ -396,6 +397,8 @@ namespace NorvesLib::Modules::Cinematic
             template <typename T>
             void Read(TimelineKey<T>& key) const
             {
+                if (bEnvTrack)
+                    key.Interp = TimelineInterp::Step;
                 Object(Required("t", key.Tick), Required("v", key.Value), Optional("interp", key.Interp),
                        Optional("ease", key.Ease), Optional("tin", key.TangentIn), Optional("tout", key.TangentOut));
             }
@@ -547,7 +550,7 @@ namespace NorvesLib::Modules::Cinematic
                 Object(Required("t", key.Tick), Required("action", key.Action), Required("actor", key.Actor));
             }
 
-            void ReadTrack(VariableArray<TimelineTrack>& tracks, size_t inputIndex) const
+            void ReadTrack(VariableArray<TimelineTrack>& tracks, size_t inputIndex)
             {
                 String kindName;
                 size_t kindIndex;
@@ -568,6 +571,7 @@ namespace NorvesLib::Modules::Cinematic
                 auto& track = tracks.emplace_back();
                 InputTrackIndices.push_back(inputIndex);
                 track.Kind = kind;
+                bEnvTrack = kind == TimelineTrackKind::Env;
                 auto fields = [&](auto... specific)
                 {
                     ReadMembers("kind", Required("name", track.Name), specific...);
@@ -589,7 +593,8 @@ namespace NorvesLib::Modules::Cinematic
                     break;
                 case TimelineTrackKind::Env:
                     fields(Optional("sunAltitude", track.Env.SunAltitudeDegrees), Optional("sunAzimuth", track.Env.SunAzimuthDegrees),
-                           Optional("fog", track.Env.Fog));
+                           Optional("fog", track.Env.Fog), Optional("timeOfDay", track.Env.TimeOfDayHours),
+                           Optional("rain", track.Env.RainIntensity), Optional("cloudCover", track.Env.CloudCover));
                     break;
                 case TimelineTrackKind::Post:
                     fields(Optional("exposureCompensation", track.Post.ExposureCompensation), Optional("profile", track.Post.Profile));

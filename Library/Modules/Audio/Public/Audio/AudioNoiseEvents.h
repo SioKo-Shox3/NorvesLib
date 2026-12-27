@@ -3,6 +3,7 @@
 
 #include "Container/Span.h"
 #include "Math/Vector3.h"
+#include "Object/EntityHandle.h"
 #include "Scene/AcousticTransmission.h"
 
 #include <cstdint>
@@ -18,6 +19,8 @@ namespace NorvesLib::Modules::Audio
         Core::Scene::ESoundClass Category = Core::Scene::ESoundClass::Ambient; ///< 定義の sound_class。
         uint64_t SourceObjectId = 0; ///< 再生の持ち主のキー（SoundPlayParams::OwnerKey）。0 は持ち主なし。
         uint64_t Frame = 0; ///< 出来事を積んだときの列のフレーム番号。
+        /// 発生元の Entity。無効なら発生元なし。AI に音の出来事を渡すときに、発生元のコライダーを引くために使う。
+        Core::EntityHandle SourceEntity;
     };
 
     /// 各読み手が保持する、次の読み位置。

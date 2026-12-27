@@ -1,0 +1,145 @@
+{
+  "schema": "ai.animal-archetype.v1",
+  "name": "Wolf",
+  "body": {
+    "radius": 0.35,
+    "height": 0.8
+  },
+  "motion": {
+    "locomotion": "AI/Locomotion/Wolf.json",
+    "strideScale": 1.15
+  },
+  "steering": {
+    "maxSpeed": 7.5,
+    "maxAcceleration": 9.0,
+    "turnRateBySpeed": [6, 4.5, 3.2, 2.4],
+    "navProfile": "Medium"
+  },
+  "senses": {
+    "eyeHeight": 0.7,
+    "fieldOfViewDegrees": 240,
+    "vision": 1.0,
+    "hearing": 1.0,
+    "smell": 1.0,
+    "updateHz": 8
+  },
+  "affinity": {
+    "baseline": {
+      "trust": 0.1,
+      "fear": 0.2,
+      "curiosity": 0.3,
+      "familiarity": 0.0
+    },
+    "halfLifeSeconds": {
+      "trust": 90,
+      "fear": 6,
+      "curiosity": 20,
+      "familiarity": 600
+    },
+    "events": {
+      "approachSpeedThreshold": 2.5,
+      "approachFearGain": 0.15,
+      "approachTrustLoss": 0.05,
+      "dwellTrustGain": 0.002,
+      "dwellFamiliarityGain": 0.002,
+      "closeFearGain": 0.05,
+      "noiseFearGain": 0.2,
+      "noiseCuriosityGain": 0.1
+    },
+    "map": [
+      {
+        "trust": 0.0,
+        "distance": [10, 16],
+        "approachScale": 0.6,
+        "gazeWeight": 0.3,
+        "gazeHold": [1.2, 1.4],
+        "gazeAvert": [4.0, 5.5],
+        "bodyAngle": 1.2,
+        "tail": -0.6,
+        "ear": -0.5,
+        "headLowering": 0.4
+      },
+      {
+        "trust": 0.25,
+        "distance": [8, 13],
+        "approachScale": 0.7,
+        "gazeWeight": 0.4,
+        "gazeHold": [1.2, 1.5],
+        "gazeAvert": [3.6, 4.8],
+        "bodyAngle": 1.0,
+        "tail": -0.3,
+        "ear": -0.3,
+        "headLowering": 0.3
+      },
+      {
+        "trust": 0.5,
+        "distance": [5.5, 9.5],
+        "approachScale": 0.8,
+        "gazeWeight": 0.55,
+        "gazeHold": [1.5, 1.9],
+        "gazeAvert": [1.8, 2.4],
+        "bodyAngle": 0.7,
+        "tail": 0.0,
+        "ear": 0.0,
+        "headLowering": 0.15
+      },
+      {
+        "trust": 0.75,
+        "distance": [3.2, 6.0],
+        "approachScale": 0.9,
+        "gazeWeight": 0.7,
+        "gazeHold": [1.9, 2.4],
+        "gazeAvert": [0.9, 1.4],
+        "bodyAngle": 0.35,
+        "tail": 0.4,
+        "ear": 0.2,
+        "headLowering": 0.05
+      },
+      {
+        "trust": 1.0,
+        "distance": [2, 4],
+        "approachScale": 1.0,
+        "gazeWeight": 0.8,
+        "gazeHold": [2.1, 2.5],
+        "gazeAvert": [0.5, 0.8],
+        "bodyAngle": 0.1,
+        "tail": 0.7,
+        "ear": 0.4,
+        "headLowering": 0.0
+      }
+    ],
+    "fear": {
+      "threshold": 0.55,
+      "full": 0.85,
+      "row": {
+        "distance": [14, 22],
+        "approachScale": 1.0,
+        "gazeWeight": 0.6,
+        "gazeHold": [1.2, 1.6],
+        "gazeAvert": [0.5, 1.0],
+        "bodyAngle": 1.4,
+        "tail": -1.0,
+        "ear": -1.0,
+        "headLowering": 0.7
+      }
+    }
+  },
+  "expression": {
+    "lookPriority": 10,
+    "stances": {
+      "machine": "Stance",
+      "blendSeconds": 0.25,
+      "clips": {
+        "stand": "Stand",
+        "alert": "Alert",
+        "sit": "Sit",
+        "lie": null,
+        "cower": null
+      }
+    }
+  },
+  "behavior": {
+    "machine": "AI/Behaviors/Follower.json",
+    "affinitySubject": "Leader"
+  }
+}

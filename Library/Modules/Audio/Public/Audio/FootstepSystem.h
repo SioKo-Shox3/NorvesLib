@@ -4,6 +4,7 @@
 #include "Audio/ISoundSystem.h"
 #include "Container/Span.h"
 #include "Container/String.h"
+#include "Container/StringView.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
 #include "Object/EntityHandle.h"
@@ -39,6 +40,16 @@ namespace NorvesLib::Modules::Audio
         virtual ~ISurfaceQuery() = default;
         /// 指定したワールド座標での地表の状態を返す。
         [[nodiscard]] virtual SurfaceQueryResult Query(const Math::Vector3& position) const = 0;
+    };
+
+    /// 地表の名前に足音の定義が無いときに、代わりに試す名前を供給する。
+    class IFootstepSurfaceFallback
+    {
+    public:
+        virtual ~IFootstepSurfaceFallback() = default;
+        /// surface（小文字）の代わりに試す名前を、試す順に小文字で outNames の末尾へ足す。
+        virtual void AppendFallbackNames(Core::Container::StringView surface,
+                                         Core::Container::VariableArray<Core::Container::String>& outNames) const = 0;
     };
 
     /// 足音の定義を受理できなかった理由。
@@ -85,6 +96,10 @@ namespace NorvesLib::Modules::Audio
         uint32_t AppliedReloadCount = 0;       ///< 再読込した定義を適用した回数。
         uint32_t RejectedReloadCount = 0;      ///< 定義の再読込を拒否した回数。
         Core::Container::String LastUnresolvedKey; ///< 最後に解決できなかった接地で最初に調べたキー。
+        /// 最後の接地で最初に調べたキー（footstep.<歩様>.<地表>）。検索しなかった場合と Release では空。
+        Core::Container::String LastRequestedKey;
+        /// 最後の接地で選んだ項目のキー。無音の項目も含む。解決できなかった場合と Release では空。
+        Core::Container::String LastResolvedKey;
     };
 
     /// 接地から足音を解決して再生する。すべての操作は GameThread 専用。
@@ -98,6 +113,8 @@ namespace NorvesLib::Modules::Audio
         virtual AudioResult Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport) = 0;
         /// 地表の照会元を借用する。nullptr の場合は地表を default、濡れと水深を 0 とする。
         virtual void SetSurfaceQuery(ISurfaceQuery* query) = 0;
+        /// 地表の代わりの名前を供給するオブジェクトを借用する。nullptr で外す。
+        virtual void SetSurfaceFallback(IFootstepSurfaceFallback* fallback) = 0;
         /// 接地を有効な定義でその場で解決して再生する。定義がなければ InvalidState を返す。
         virtual AudioResult SubmitFootfall(const FootfallEvent& event) = 0;
         /// 接地に使える有効な定義があるかを返す。

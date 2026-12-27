@@ -12,10 +12,12 @@
 #include "RenderExtension/RenderExtensionData.h"
 #include "ViewRenderContext.h"
 #include "Rendering/DDGIVolume.h"
+#include "Rendering/QualitySettings.h"
 #include "Rendering/AutoExposure.h"
 #include "Rendering/VolumetricFog.h"
 #include "Rendering/CloudShadow.h"
 #include "Rendering/PaleFlatShading.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/Wind.h"
 #include "Rendering/RainModel.h"
 #include "Rendering/EnvironmentParameters.h"
@@ -31,6 +33,7 @@
 #include "Rendering/PresentationPass.h"
 #include "Rendering/RenderGraph/RenderGraph.h"
 #include "ShaderManager.h"
+#include "ShaderReloadReport.h"
 #include "Rendering/RenderResourcesFwd.h"
 #include "Platform/NativeWindowHandle.h"
 #include "RHI/TransientResourcePool.h"
@@ -40,6 +43,10 @@
 #include "Thread/Mutex.h"
 #include "Debug/Stats.h"
 #include <cstdint>
+#if NORVES_BUILD_DEVELOPMENT
+#include "Asset/FileChangeWatcher.h"
+#include <chrono>
+#endif
 
 // 前方宣言
 namespace NorvesLib::RHI
@@ -140,6 +147,23 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
+        HdrPresentationSettings HdrPresentation;
+    };
+
+    /// 描画の静止点でまとめて反映する画面の変更。bHas* が偽の項目は変えない。
+    struct DisplayChangeRequest
+    {
+        bool bHasSize = false;        // 画面の大きさを指定する
+        uint32_t Width = 0;           // 画面の幅（ピクセル）
+        uint32_t Height = 0;          // 画面の高さ（ピクセル）
+        bool bHasVSync = false;       // 垂直同期を指定する
+        bool bVSync = true;           // 垂直同期を有効にする
+        bool bHasRenderScale = false; // 内部解像度の倍率を指定する
+        float RenderScale = 1.0f;     // 画面の大きさに対する倍率
+        bool bHasHdrPresentation = false;
+        HdrPresentationSettings HdrPresentation;
     };
 
     struct RenderingCoordinatorStatsSnapshot
@@ -288,6 +312,41 @@ namespace NorvesLib::Core::Rendering
         FramePacket* EndFrame();
 
         /**
+         * @brief パイプラインを先に作らせるため、小さな場面を画面に出さずに描く。
+         * @details GameThread と描画スレッドが止まっていて、手続きメッシュの同時登録がない間に呼ぶ。
+         *          起動時は SetRunning(true) より前に主スレッドから呼ぶ。描画はその場で行う。
+         *          通常のパケット（Ready を含む）が残っているときは始めない。
+         *          箱のメッシュには既存の登録と重ならない空きのハンドルを使う。
+         *          描画の記録・提出や GPU の待機で発生した例外は、パケットの解放、
+         *          自分で登録したメッシュの解除、設定の復元を行ってから投げ直す。
+         *          どのビューポートでも記録に失敗した場合（パスの初期化失敗やグラフの欠落を含む）や、
+         *          最後の GPU の待機でデバイスの致命的なエラーを検出した場合も、
+         *          同じ後始末を行ってから例外を投げ直す。
+         *          呼び出し側は通常のフレームと同じく致命エラーとして扱うこと。
+         * @param frameCount 描画を試みるフレーム数
+         * @return 要求したフレームをすべて描き、後始末に成功したら true。
+         *         有効なパスが無く主ビューの出力が空になるなど、描画を見送った場合は残りを回さず false。
+         *         箱を用意できない場合なども false。
+         */
+        bool RunWarmupFrames(uint32_t frameCount);
+
+        /**
+         * @brief 描画品質のティアの設定を適用する（GameThread。描画スレッドと GPU の完了を待った後のフレームの境目で呼ぶ）
+         * @return 資源の作り直しを伴う重い切り替えなら true。呼び出し側はその後に RunWarmupFrames を回す。
+         *         主の SceneView に描けるビューポートがないときは、ほかの View が描くかを調べず、必ず false を返す。
+         *         その場合もティアの値は各パスへ写す。足りない資源は各パスが最初の描画で作る。
+         */
+        bool ApplyQualityTier(const QualityTierSettings& settings);
+        const QualityTierSettings& GetQualitySettings() const { return m_QualitySettings; }
+
+        /**
+         * @brief 最初の可視フレームの提出と提示が成功した直後のパイプライン作成呼び出し数を取得する。
+         * @param outCounts 記録した作成呼び出し数の出力先
+         * @return 記録を取得できた場合は true。未記録または開発ビルド以外では false。
+         */
+        bool TryGetPipelineCreationCountsAtFirstVisibleFrame(RHI::PipelineCreationCounts& outCounts) const;
+
+        /**
          * @brief 次フレームの overlay パス集合を書き込み中パケットへ載せる（GameThread）
          *
          * BeginFrame で確保した書き込み中パケット(m_CurrentPacket)の OverlayPasses へ
@@ -326,13 +385,76 @@ namespace NorvesLib::Core::Rendering
         }
 #endif
 
+        /**
+         * @brief 開発ビルドでキャッシュ内の全シェーダーの再読み込みを要求する（GameThread）。
+         * @return この呼び出しで割り当てた要求番号。Release では 0 を返す。
+         * @details ShaderReloadReport::Serial がこの番号以上になると、この要求は完了している。
+         */
+        uint64_t RequestShaderReload();
+
+        /** @brief 開発ビルドで変更ファイルのフルパスを指定し、依存するシェーダーの再読み込みを要求する（GameThread）。 */
+        void RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles);
+
+        /** @brief 開発ビルドでシェーダーのファイル監視と変更時の自動再読み込みを切り替える（GameThread）。既定は無効。 */
+        void SetShaderFileWatchEnabled(bool bEnabled);
+
+        /** @brief 直近の結果を写す（GameThread）。結果がない場合と Release では false を返す。 */
+        bool GetLastShaderReloadReport(ShaderReloadReport& outReport) const;
+
         FrameCaptureRequestResult RequestFrameCapture();
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
+
+#if NORVES_ENABLE_STATS
+        /**
+         * @brief GameThread から呼び、完了した GPU 計測区間と捨てたフレームの情報をまとめて回収する。
+         * @param outTimings 前回の回収後に届いた区間のうち、Mailbox に残っているもの。
+         * @param outDroppedFrameCount 前回の回収後に捨てたフレームの総数。
+         * @param outOverflowDrop Mailbox が区間数の上限を超えて外したフレームの数と、そのうち最も新しい番号。
+         *                        この数は outDroppedFrameCount に含まれる。
+         * @return 回収する区間も捨てたフレームもない場合は false を返す。
+         */
+        bool TryConsumeCompletedGPUTimings(
+            Container::VariableArray<RenderPassGPUTiming>& outTimings,
+            uint64_t& outDroppedFrameCount,
+            GPUTimingOverflowDrop& outOverflowDrop)
+        {
+            return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount, outOverflowDrop);
+        }
+#endif
+
+        /**
+         * @brief GameThread から呼び、描画が完了したフレームの記録をまとめて回収する。
+         * @param outTimings 未回収のフレーム番号、CPU 時間、描画呼び出し回数を描画順に格納する。
+         * @param outDroppedCount 前回の回収以降に容量を超えて破棄したフレーム数。
+         * @return 回収する値がない場合は false を返す。
+         */
+        bool TryConsumeCompletedRenderFrameCPUTimings(
+            Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+            uint64_t& outDroppedCount);
+
         bool SupportsGPUTimings() const;
+
+        /** @brief どのスレッドからでも GPU 時間の購読者を 1 つ追加する。 */
+        void AddGPUTimingSubscriber();
+
+        /** @brief どのスレッドからでも購読者を 1 つ外す。すでに 0 なら数を変えず、開発ビルドで一度だけ警告する。 */
+        void RemoveGPUTimingSubscriber();
+
+        /** @brief GPU 時間の購読者数を返す。 */
+        uint32_t GetGPUTimingSubscriberCount() const;
+
+        /** @brief --no-gpu-timing による購読時の計測停止を設定する。--trace の計測は続ける。 */
+        void SetGPUTimingSubscriptionsDisabled(bool bDisabled);
+
+        /** @brief 購読による GPU 計測が無効かどうかを返す。 */
+        bool AreGPUTimingSubscriptionsDisabled() const;
+
+        /** @brief トレースまたは購読による GPU 計測の要求を返す。統計が無効なビルドでは常に false。 */
+        bool IsGPUTimingRequested() const;
 
         // ========================================
         // レンダリング実行（RenderThread）
@@ -415,14 +537,20 @@ namespace NorvesLib::Core::Rendering
         void SetSkyAtmosphere(const SkyAtmosphereParameters& parameters);
 
         /**
-         * @brief DDGIプローブボリュームを次のFramePacketへ公開する
+         * @brief シーンが要求する DDGI プローブボリュームを設定する。
          */
         void SetDDGIVolumeParameters(const DDGIVolumeParameters& parameters);
+        /** @brief シーンの要求に描画品質のティアの許可とプローブ数の倍率を適用した値を返す。 */
         DDGIVolumeParameters GetDDGIVolumeParameters() const { return m_DDGIVolume; }
+        /** @brief シーンが要求した値を返す。退避して後で SetDDGIVolumeParameters で戻すときはこちらを使う。 */
+        DDGIVolumeParameters GetRequestedDDGIVolumeParameters() const { return m_RequestedDDGIVolume; }
 
-        /** @brief RTGIを次のFramePacketへ明示的に有効化または無効化する。 */
+        /** @brief シーンが RTGI を要求するかどうかを設定する。 */
         void SetRTGIEnabled(bool bEnabled);
+        /** @brief シーンの要求に描画品質のティアの許可を適用した値を返す。 */
         bool IsRTGIEnabled() const { return m_bRTGIEnabled; }
+        /** @brief シーンが要求した値を返す。退避して後で SetRTGIEnabled で戻すときはこちらを使う。 */
+        bool IsRTGIRequested() const { return m_bRTGIRequested; }
 
 #if NORVES_BUILD_DEVELOPMENT
         /**
@@ -432,7 +560,10 @@ namespace NorvesLib::Core::Rendering
         bool TryGetRenderedRayTracingState(RenderedRayTracingState& outState) const;
 
         /** @brief 次に確保するフレームパケットの番号を取得する（GameThread）。 */
-        uint64_t GetNextFramePacketNumber() const { return m_PacketManager.GetCurrentFrameNumber(); }
+        uint64_t GetNextFramePacketNumber() const
+        {
+            return m_PacketManager.GetCurrentFrameNumber() - m_WarmupPacketCount;
+        }
 #endif
 
         /**
@@ -452,6 +583,9 @@ namespace NorvesLib::Core::Rendering
 
         /** @brief PaleFlat の設定を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetPaleFlatParameters(const PaleFlatParameters& parameters);
+
+        /** @brief GameThread で利用者の描画設定を有効範囲に収め、次の FramePacket へ値で渡す。 */
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings);
 
         /** @brief 世界共通の風を GameThread で保持し、次の FramePacket へ値で渡す。 */
         void SetWindParameters(const WindParameters& parameters);
@@ -541,6 +675,9 @@ namespace NorvesLib::Core::Rendering
         const SkyAtmosphereParameters& GetSkyAtmosphere() const { return m_SkyAtmosphere; }
         const VolumetricFogParameters& GetVolumetricFogParameters() const { return m_VolumetricFog; }
         const WindParameters& GetWindParameters() const { return m_Wind; }
+
+        /// GameThread で保持している利用者の描画設定を返す。
+        const AccessibilityRenderSettings& GetAccessibilityRenderSettings() const { return m_Accessibility; }
 
         /**
          * @brief 草・低木の株の束と風を設定する（GameThread）
@@ -688,26 +825,55 @@ namespace NorvesLib::Core::Rendering
         RHI::IRenderPass *GetOverlayLoadRenderPass() const { return m_PresentationLoadRenderPass.get(); }
 
         // ========================================
-        // 解像度変更
+        // 画面設定の変更
         // ========================================
 
         /**
+         * @brief 画面の大きさ、垂直同期、HDR、内部解像度の倍率をまとめて反映する。
+         * @note RenderWorld::BeginFrame で WaitForRender を終え、RenderThread と GPU が止まっている間だけ呼ぶ。
+         */
+        void ApplyDisplayChanges(const DisplayChangeRequest &request);
+
+        /**
          * @brief 解像度を変更
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
          * @param width 新しい幅
          * @param height 新しい高さ
          */
         void Resize(uint32_t width, uint32_t height);
 
         /**
+         * @brief 垂直同期を設定する。
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
+         */
+        void SetVSync(bool bEnabled);
+
+        /// 垂直同期が有効かどうかを返す。
+        bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /// 反映済みの HDR 設定を返す。
+        const HdrPresentationSettings &GetHdrPresentation() const { return m_HdrPresentation; }
+
+        /**
          * @brief 内部描画スケールを設定
+         * @note RenderThread と GPU が止まっている間だけ呼ぶ。
          * @param renderScale 0.5〜1.0 の描画スケール
          */
         void SetRenderScale(float renderScale);
 
         /**
-         * @brief 内部描画スケールを取得
+         * @brief 設定の倍率に掛ける動的な倍率だけを変更する。画面と UI の解像度は変えない。
+         * @note GameThread で BeginFrame の前に呼ぶ。RenderThread と GPU は動作中でもよい。
          */
+        void SetDynamicRenderScale(float dynamicScale);
+
+        /** @brief 設定の倍率と動的な倍率を掛け、0.5～1.0 に収めた実効倍率を返す。 */
         float GetRenderScale() const { return m_RenderScale; }
+        float GetDisplayRenderScale() const { return m_DisplayRenderScale; }
+        float GetDynamicRenderScale() const { return m_DynamicRenderScale; }
+
+        /** @brief 次のパケットに書く番号を返す。GameThread で BeginFrame の前に読む。 */
+        uint64_t GetNextFrameNumber() const { return m_GameThreadStats.FrameNumber; }
 
         // ========================================
         // 統計
@@ -734,6 +900,18 @@ namespace NorvesLib::Core::Rendering
         friend struct FramePacketWorldFieldSnapshotContractTestAccess;
         friend struct SkyOcclusionSnapshotContractTestAccess;
 
+        /** @brief 要求とティアから有効な RTGI・DDGI を作り直す（GameThread）。 */
+        void RefreshEffectiveGISettings();
+
+        struct EffectiveGIState
+        {
+            bool bPacketRTGIEnabled = false;
+            bool bRTGIActive = false;
+            DDGIVolumeParameters DDGIVolume;
+        };
+
+        EffectiveGIState ResolveEffectiveGIState(const RHI::DeviceCapabilities& capabilities) const;
+
         // CPUのpacket生成は実capability値を受け取る。GPU操作は行わない。
         void GenerateDrawCommands(const RHI::DeviceCapabilities& capabilities);
         void SnapshotSceneParameters(FramePacket& packet,
@@ -758,6 +936,11 @@ namespace NorvesLib::Core::Rendering
          * @return 成功時true
          */
         bool CreateSwapChainFramebuffers();
+        bool CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface);
+        void InvalidateSwapChainPresentationResources();
+        template <typename... Args>
+        bool FailPresentationResources(const char* message, Args... args);
 
         /**
          * @brief スワップチェーン依存の描画リソースを再生成
@@ -794,7 +977,13 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_PresentationLoadFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationClearFramebuffers;
         Container::VariableArray<Container::TSharedPtr<RHI::IFramebuffer>> m_GraphPresentationLoadFramebuffers;
-        bool m_bSwapChainFramebuffersReady = false;
+        enum class PresentationResourceState : uint8_t
+        {
+            Pending,
+            Ready,
+            Failed
+        };
+        PresentationResourceState m_PresentationResourceState = PresentationResourceState::Pending;
         RHI::Format m_SwapChainFormat = RHI::Format::UNKNOWN;
 
         // テスト三角形用リソース（将来的にマテリアルシステムに移行）
@@ -809,6 +998,7 @@ namespace NorvesLib::Core::Rendering
         // Blit と表示の合成の記述子は毎フレーム束ね直すので、飛行中のスロットごとに 1 組持ち、ViewRenderContext::FrameIndex で引く
         // （前のフレームの GPU が読む組を書き換えない）
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_BlitDescriptorSets;
+        RHI::BufferPtr m_PresentationParamsBuffer;
         Container::TSharedPtr<RHI::ISampler> m_BlitSampler;
         Container::TSharedPtr<RHI::IShader> m_CompositeAlphaOverFragmentShader;
         Container::VariableArray<Container::TSharedPtr<RHI::IDescriptorSet>> m_CompositeAlphaOverDescriptorSets;
@@ -820,9 +1010,13 @@ namespace NorvesLib::Core::Rendering
         CameraProxy m_MainCamera;
         CameraProxy m_PreviousMainCamera;
         SkyAtmosphereParameters m_SkyAtmosphere;
+        // シーンが要求した DDGI プローブボリュームを整えた値。
+        DDGIVolumeParameters m_RequestedDDGIVolume;
+        // シーンの要求と描画品質のティアを合成した DDGI の有効な値。
         DDGIVolumeParameters m_DDGIVolume;
         VolumetricFogParameters m_VolumetricFog;
         PaleFlatParameters m_PaleFlat = MakeDefaultPaleFlatParameters();
+        AccessibilityRenderSettings m_Accessibility = MakeDefaultAccessibilityRenderSettings();
         WindParameters m_Wind = MakeDefaultWindParameters();
         /** @brief 次の FramePacket へポインタだけを写す、不変の雨の調整の値。既定値で初期化する。 */
         Container::TSharedPtr<const RainTuning> m_RainTuning = Container::MakeShared<RainTuning>(MakeDefaultRainTuning());
@@ -866,10 +1060,16 @@ namespace NorvesLib::Core::Rendering
         GpuParticleScene m_GpuParticles;
         RenderExtensionDataStore m_ExtensionData;
         DistortionScene m_Distortions;
+        // シーンが RTGI を要求しているかどうか。
+        bool m_bRTGIRequested = true;
+        // シーンの要求と描画品質のティアを合成した RTGI の有効な値。
         bool m_bRTGIEnabled = true;
         // 初期化時に確定し、描画スレッドの開始後は変更しない。
         bool m_bRayTracingForcedOff = false;
 #if NORVES_BUILD_DEVELOPMENT
+        RHI::PipelineCreationCounts m_PipelineCreationCountsAtFirstVisibleFrame;
+        Thread::Atomic<bool> m_bFirstVisibleFrameCountsCaptured{false};
+
         // 奇数は更新中、0 は未提出。連番で前後を挟んで同じパケットの値を読む。
         Thread::Atomic<uint64_t> m_RenderedRayTracingSequence{0};
         Thread::Atomic<uint64_t> m_RenderedRayTracingFrameNumber{0};
@@ -940,6 +1140,10 @@ namespace NorvesLib::Core::Rendering
 
         // フレーム内一時リソースプール
         RHI::TransientResourcePool m_TransientPool;
+        // RenderThread で直前に描いたパケットの寸法と、一時資源の整理を続けるフレーム数。
+        uint32_t m_LastPacketRenderWidth = 0;
+        uint32_t m_LastPacketRenderHeight = 0;
+        uint32_t m_TrimFramesRemaining = 0;
 
         // Viewパスチェーン用RenderGraph
         RenderGraph m_RenderGraph;
@@ -964,6 +1168,32 @@ namespace NorvesLib::Core::Rendering
         // シェーダーマネージャー（ランタイムコンパイル管理）
         ShaderManager m_ShaderManager;
 
+#if NORVES_BUILD_DEVELOPMENT
+        // 監視と経過時間の計測は GameThread だけで行う。
+        Asset::FileChangeWatcher m_ShaderFileWatcher;
+        std::chrono::steady_clock::time_point m_LastShaderFilePoll{};
+        bool m_bShaderFileWatchEnabled = false;
+        bool m_bShaderFileWatchUnavailableLogged = false;
+        void PollShaderFileChanges();
+
+        // GameThread は結果が届くまで要求を保持し、番号は保留を消した後も進める。
+        uint64_t m_ShaderReloadRequestSerial = 0;
+        ShaderReloadRequest m_PendingShaderReload;
+        void ClearCompletedShaderReload();
+
+        // RenderThread は同じ要求を含むパケットが続いても一度だけ処理する。
+        uint64_t m_ProcessedShaderReloadSerial = 0;
+        void ProcessShaderReload(const ShaderReloadRequest& request);
+        void NotifyShaderReload(Container::Span<const Container::String> rebuilt, ShaderReloadReport& report);
+
+        // 両スレッドで共有するのは公開済みの結果だけ。
+        mutable Thread::Mutex m_ShaderReloadReportMutex;
+        ShaderReloadReport m_LastShaderReloadReport;
+#endif
+
+        // 描画品質の設定は GameThread だけが読み書きする。
+        QualityTierSettings m_QualitySettings;
+
         // View管理
         Container::TSharedPtr<SceneView> m_MainSceneView;
         RenderingMainViewRenderer m_MainViewRenderer = RenderingMainViewRenderer::Raster;
@@ -979,6 +1209,12 @@ namespace NorvesLib::Core::Rendering
         // FramePacket管理
         FramePacketManager m_PacketManager;
         FramePacket *m_CurrentPacket = nullptr;
+        uint64_t m_WarmupPacketCount = 0;
+        uint32_t m_WarmupFramesDrawn = 0;
+        bool m_bWarmupFrameInProgress = false;
+        // 静止中に設定し、GT は最初のパケットに印を付け、RT は描画の見送りをまたいで合図を保持する。
+        bool m_bWarmupEpochPending = false;
+        bool m_bWarmupHistoryResetPending = false;
 
         // MegaGeometry の差分の同期。送り手と作業用の配列は GameThread、写しは RenderThread が触る。
         // 写しのない（--mega-scene-full-sync・手で組んだ）パケットは、Scene.MegaGeometryProxies を全量として読む
@@ -1038,14 +1274,30 @@ namespace NorvesLib::Core::Rendering
         // 同期
         Thread::Mutex m_Mutex;
         Detail::GPUTimingMailbox m_GPUTimingMailbox;
+        Detail::RenderFrameCPUTimingMailbox m_RenderFrameCPUTimingMailbox;
+        Thread::Atomic<uint32_t> m_GPUTimingSubscriberCount{0u};
+        Thread::Atomic<bool> m_bGPUTimingSubscriptionsDisabled{false};
+#if NORVES_ENABLE_STATS
+        Thread::Atomic<bool> m_bGPUTimingUnderflowWarned{false};
+#endif
 
         // 設定
+        // 提示面の幅と高さを一組で受け渡す。以下の画面寸法と内部解像度は GameThread 専用。
+        struct PresentationSize
+        {
+            uint32_t Width;
+            uint32_t Height;
+        };
+        Thread::Atomic<PresentationSize> m_PresentationSize{PresentationSize{1280, 720}};
         uint32_t m_Width = 1280;
         uint32_t m_Height = 720;
         uint32_t m_RenderWidth = 1280;
         uint32_t m_RenderHeight = 720;
+        float m_DisplayRenderScale = 1.0f;
+        float m_DynamicRenderScale = 1.0f;
         float m_RenderScale = 1.0f;
         bool m_bVSyncEnabled = true;
+        HdrPresentationSettings m_HdrPresentation;
         bool m_bMultiThreadedRendering = true;
         bool m_bMegaGeometryPassEnabled = false;
         bool m_bBoardInstanceBatchingEnabled = true;
@@ -1060,6 +1312,10 @@ namespace NorvesLib::Core::Rendering
         float m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         float m_LatestCompletedGPUTimeMs = 0.0f;
         bool m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        uint64_t m_MinimumGPUTimeFrameNumber = 0u;
+        Detail::PendingGPUTimestampFrames m_PendingGPUTimestampFrames;
+#endif
         // RenderThread専用。SceneView の自動露出のパスから最後に取れた測定。
         AutoExposureMeasurement m_LatestAutoExposure;
 
@@ -1087,14 +1343,18 @@ namespace NorvesLib::Core::Rendering
         bool m_bInitialized = false;
         bool m_bFrameSubmissionStarted = false;
 
-        void UpdateRenderResolution(uint32_t screenWidth, uint32_t screenHeight);
+        void SyncPresentationSize();
+        void UpdateRenderResolution();
         // キャンバス（UI）の描画先・正射影の大きさ。内部解像度（SetRenderScale）に依らず画面解像度。
         uint32_t GetCanvasWidth() const { return m_Width > 0 ? m_Width : 1u; }
         uint32_t GetCanvasHeight() const { return m_Height > 0 ? m_Height : 1u; }
         void RequestCanvasCameraSync();
         void ConsumePendingCanvasCameraSync();
         void UpdateCanvasCameraForRenderResolution();
-        void PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        void RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial, bool bGPUTimingStarted);
+        void PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber);
+#endif
     };
 
 } // namespace NorvesLib::Core::Rendering

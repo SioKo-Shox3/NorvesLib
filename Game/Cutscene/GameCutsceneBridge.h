@@ -1,7 +1,10 @@
 ﻿// Game が管理するカットシーンのアクター登録と通知の窓口を宣言する。
 #pragma once
 
+#include "CutsceneAnimation.h"
+#include "CutsceneEnvironment.h"
 #include "Cinematic/ICutsceneHost.h"
+#include "Core/Public/Container/Map.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Debug/DebugConfig.h"
@@ -12,8 +15,52 @@
 #include "CutsceneSequenceDriver.h"
 #endif
 
+namespace NorvesLib::Core
+{
+    class Entity;
+}
+
 namespace Game::Cutscene
 {
+    /// 同じ Bridge を使うホスト間で、最初に借りる前の状態と返却時の指定をアクターごとに共有する。
+    class CutsceneActorBorrows final
+    {
+    public:
+        CutsceneActorBorrows() = default;
+        CutsceneActorBorrows(const CutsceneActorBorrows&) = delete;
+        CutsceneActorBorrows& operator=(const CutsceneActorBorrows&) = delete;
+
+    private:
+        friend class GameCutsceneHost;
+
+        struct SavedVisibility
+        {
+            uint64_t ComponentId;
+            bool bVisible;
+        };
+
+        struct State
+        {
+            uint32_t BorrowerCount = 0;
+            uint64_t Serial = 0;
+            NorvesLib::Modules::Cinematic::CutsceneActorState Saved;
+            NorvesLib::Core::Container::VariableArray<SavedVisibility> SavedVisibilities;
+            bool bRestoreTransformRequested = false;
+            bool bRestoreVisibilityRequested = false;
+            bool bRestoreBodyRequested = false;
+            bool bHideRequested = false;
+
+            void Capture(const NorvesLib::Core::Entity& entity);
+            void RestoreVisibility(const NorvesLib::Core::Entity& entity) const;
+            void ApplyReturn(NorvesLib::Core::Entity& entity) const;
+        };
+
+        [[nodiscard]] State* Find(uint64_t objectId, uint64_t serial);
+
+        NorvesLib::Core::Container::Map<uint64_t, State> m_Entries;
+        uint64_t m_LastSerial = 0;
+    };
+
     /// カットシーンのアクターの論理名と、ゲーム側の受け手をまとめる。GameApplicationHandler が所有する。GameThread 専用。
     class GameCutsceneBridge
     {
@@ -31,6 +78,18 @@ namespace Game::Cutscene
         void ClearActors();
         /// 論理名に結んだ ObjectId を返す。無ければ false を返す。
         [[nodiscard]] bool TryFindActor(const NorvesLib::Core::Container::String& logicalName, uint64_t& outObjectId) const;
+
+        /// outNames を空にしてから、アクターの論理名を登録順に入れる。
+        void CollectActorNames(NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Container::String>& outNames) const;
+
+        /// アクターの位置・表示・剛体の種別をホスト間で共有する借用表を返す。
+        [[nodiscard]] CutsceneActorBorrows& GetActorBorrows();
+
+        /// ホストが終了するまで GameApplicationHandler が保持するアニメーションの借用表を返す。
+        [[nodiscard]] CutsceneAnimationBorrows& GetAnimationBorrows();
+
+        /// 環境の上書きに使う識別子をホスト間で管理する表を返す。
+        [[nodiscard]] CutsceneEnvironmentScopes& GetEnvironmentScopes();
 
         /// event の受け手を差し替える。未束縛の Delegate で解除する。
         void SetEventHandler(EventHandler handler);
@@ -67,6 +126,9 @@ namespace Game::Cutscene
         };
 
         NorvesLib::Core::Container::VariableArray<ActorRegistration> m_Actors;
+        CutsceneActorBorrows m_ActorBorrows;
+        CutsceneAnimationBorrows m_AnimationBorrows;
+        CutsceneEnvironmentScopes m_EnvironmentScopes;
         EventHandler m_EventHandler;
         EndHandler m_EndHandler;
         PauseHandler m_PauseHandler;

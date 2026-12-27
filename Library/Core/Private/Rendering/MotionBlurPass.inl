@@ -1,5 +1,6 @@
 ﻿// ラスタの動きぼけ（MotionBlurPass）の実装。Coreの登録済みのSceneView.cppから取り込む。
 #include "Rendering/MotionBlurPass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/CameraViewConstants.h"
 #include "Rendering/FrameResourceOwner.h"
 #include "Rendering/RenderGraph/RenderGraphBuilder.h"
@@ -135,12 +136,38 @@ namespace NorvesLib::Core::Rendering
             return (pixels + MotionBlurTileSize - 1u) / MotionBlurTileSize;
         }
 
+        // シャッター角を使う場合は角度に倍率を掛けてから上限を適用する。
+        // シャッター時間を明示した場合は従来の割合に倍率を掛ける。
+        float ComputeScaledShutterFraction(const ViewRenderContext& context, const MotionBlurSettings& settings)
+        {
+            const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+                context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+            const float scale = accessibility.MotionBlurScale;
+            if (std::isfinite(settings.ShutterDuration) && settings.ShutterDuration > 0.0f)
+            {
+                return ComputeMotionBlurShutterFraction(settings) * scale;
+            }
+
+            const CameraProxy* camera = context.GetActiveCamera();
+            if (!camera)
+            {
+                return ComputeMotionBlurShutterFraction(settings, nullptr, context.SnapshotDeltaTime);
+            }
+
+            CameraProxy copy = *camera;
+            float& angle = copy.Cinematic.Shutter.ShutterAngleDegrees;
+            if (std::isfinite(angle) && angle > 0.0f)
+            {
+                angle *= scale;
+            }
+            return ComputeMotionBlurShutterFraction(settings, &copy, context.SnapshotDeltaTime);
+        }
+
         // 動きぼけを掛けられるカメラと表示か（前のカメラが無い、検証表示中、シャッター0では働かない）。
-        bool IsMotionBlurActive(const ViewRenderContext& context, const MotionBlurSettings& settings)
+        bool IsMotionBlurActive(const ViewRenderContext& context, float shutterFraction)
         {
             return context.GetActiveCamera() != nullptr && context.GetPreviousCamera() != nullptr &&
-                   context.GetActiveDebugMode() == DebugViewMode::Normal &&
-                   ComputeMotionBlurShutterFraction(settings, context.GetActiveCamera(), context.SnapshotDeltaTime) > 0.0f;
+                   context.GetActiveDebugMode() == DebugViewMode::Normal && shutterFraction > 0.0f;
         }
 
         // 記述子セットをフレームの持ち主から借りる。持ち主の無い文脈（RenderingCoordinator を通さない検査）では
@@ -289,7 +316,12 @@ namespace NorvesLib::Core::Rendering
         m_SceneDepthHandle = {};
         m_VelocityHandle = {};
         const ViewRenderContext* context = builder.GetContext();
-        if (!m_bEnabled || !context || !MotionBlurPassDetail::IsMotionBlurActive(*context, m_Settings))
+        if (!m_bEnabled || !context)
+        {
+            return;
+        }
+        const float shutterFraction = MotionBlurPassDetail::ComputeScaledShutterFraction(*context, m_Settings);
+        if (!MotionBlurPassDetail::IsMotionBlurActive(*context, shutterFraction))
         {
             return;
         }
@@ -360,14 +392,14 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
         const CameraProxy* camera = context.GetActiveCamera();
-        const float shutterFraction = ComputeMotionBlurShutterFraction(m_Settings, camera, context.SnapshotDeltaTime);
+        const float shutterFraction = ComputeScaledShutterFraction(context, m_Settings);
         const CameraProxy* previousCamera = context.GetPreviousCamera();
         const auto sameSize = [&](const RHI::TexturePtr& texture)
         {
             return texture && texture->GetWidth() == sceneColor->GetWidth() &&
                    texture->GetHeight() == sceneColor->GetHeight();
         };
-        if (!m_bInitialized || !IsMotionBlurActive(context, m_Settings) || !camera || !previousCamera ||
+        if (!m_bInitialized || !IsMotionBlurActive(context, shutterFraction) || !camera || !previousCamera ||
             !sameSize(sceneDepth) || !sameSize(velocity) || !PrepareResources(sceneColor))
         {
             context.EnqueueTextureBarrier(sceneColor, RHI::ResourceState::RenderTarget,
@@ -471,8 +503,7 @@ namespace NorvesLib::Core::Rendering
         {
             return false;
         }
-        const bool bSizeChanged = !m_GatherTexture || m_CurrentWidth != width ||
-                                  m_CurrentHeight != height || m_CurrentFormat != format;
+        const bool bSizeChanged = !HasResourcesFor(width, height, format);
         if (bSizeChanged)
         {
             m_TileMaxPipeline.reset();
@@ -523,7 +554,7 @@ namespace NorvesLib::Core::Rendering
                                     : RHI::PipelinePtr{};
             if (!m_TileMaxPipeline || !m_GatherPipeline || !m_ResolvePipeline)
             {
-                NORVES_LOG_ERROR("MotionBlurPass", "Failed to create textures, framebuffers or pipelines");
+                NORVES_LOG_ERROR("MotionBlurPass", "テクスチャ・フレームバッファ・パイプラインの作成に失敗しました");
                 m_TileMaxPipeline.reset();
                 m_TileMaxFramebuffer.reset();
                 m_TileMaxRenderPass.reset();
@@ -546,7 +577,7 @@ namespace NorvesLib::Core::Rendering
             m_FramebufferSceneColorTexture = m_ResolveFramebuffer ? sceneColor.get() : nullptr;
             if (!m_ResolveFramebuffer)
             {
-                NORVES_LOG_ERROR("MotionBlurPass", "Failed to create scene color framebuffer");
+                NORVES_LOG_ERROR("MotionBlurPass", "SceneColor のフレームバッファの作成に失敗しました");
                 return false;
             }
         }

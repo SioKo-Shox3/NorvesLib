@@ -23,6 +23,12 @@ layout(set = 0, binding = 0) uniform MVPData
     vec4 terrainParams[10];
     vec4 shadingParams;
     vec4 vertexAnimTime;
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+#ifndef OBJECT_ID_PASS
+    vec4 extraPadding[5]; // 鏡面の AA と視界確保の定数（560〜639 バイト）
+    uvec4 extraParams;    // xy は塊の先頭アドレスの下位・上位。0 なら拡張を読まない。
+#endif
+#endif
 } mvp;
 
 #include "Common/VertexAnimation.glsl"
@@ -53,6 +59,24 @@ layout(location = 6) flat out uint fragDebugPayload;
 layout(location = 7) out vec4 fragCurrentClip;
 layout(location = 8) out vec4 fragPreviousClip;
 layout(location = 9) flat out float fragLodCrossfade;
+
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+#define NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY
+#include "Common/VertexExtra.glsl"
+#undef NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer MegaVertexExtraArray
+{
+    uvec4 extras[];
+};
+layout(std430, set = 0, binding = 29) readonly buffer DrawExtraBuffer
+{
+    uint drawExtras[];
+};
+layout(location = 13) out vec4 fragWorldTangent;
+layout(location = 14) out vec4 fragColor0;
+layout(location = 15) out vec2 fragTexCoord1;
+#endif
 #endif
 
 void main()
@@ -81,6 +105,22 @@ void main()
     fragTexCoord = inTexCoord;
     fragViewDir = normalize(mvp.cameraPosition.xyz - worldPos.xyz);
     fragDebugPayload = drawInfo.y;
+
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+    // 同じ区間でも拡張の有無と位置はコマンドごとに違う。頂点番号は既に塊の先頭から数えている。
+    uint extraOffset = drawExtras[gl_InstanceIndex];
+    vec4 tangent = vec4(0.0);
+    fragColor0 = vec4(1.0);
+    fragTexCoord1 = vec2(0.0);
+    if (extraOffset != 0xFFFFFFFFu && any(notEqual(mvp.extraParams.xy, uvec2(0u))))
+    {
+        uvec4 raw = MegaVertexExtraArray(mvp.extraParams.xy).extras[uint(gl_VertexIndex) + extraOffset];
+        tangent = vec4(unpackHalf2x16(raw.x), unpackHalf2x16(raw.y));
+        fragColor0 = unpackUnorm4x8(raw.z);
+        fragTexCoord1 = unpackHalf2x16(raw.w);
+    }
+    fragWorldTangent = TransformVertexTangent(mat3(world), tangent.xyz, tangent);
+#endif
 
 #endif
     gl_Position = mvp.projection * mvp.view * worldPos;

@@ -839,9 +839,13 @@ namespace NorvesLib::Core
             return false;
         }
 
-        // ライフサイクル
+        const bool bWasInWorld = GetWorld() != nullptr;
         component->Initialize();
-        component->BeginPlay();
+        // World に未参加なら、参加時に World::InitializeEntitySubtreeForWorld が BeginPlay を呼ぶ。
+        if (bWasInWorld)
+        {
+            component->BeginPlay();
+        }
         return true;
     }
 

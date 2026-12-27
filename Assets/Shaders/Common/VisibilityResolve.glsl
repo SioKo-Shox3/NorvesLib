@@ -26,8 +26,8 @@
 //        スキニングの塊: 計算シェーダーが変形したワールド空間の頂点で、変換を掛けない。
 //   3. 画素の中心を通るカメラの光線と三角形の交点から、透視の補正つきの重心座標を求める（ハードウェアの補間と同じ値）。
 //      隣の画素（x+1、y+1）の光線でも同じ三角形の平面と交わらせ、位置・UV の解析的な微分（前進差分）を得る。
-//   4. 法線（補間して正規化）・接線の基底（三角形の辺と UV。ラスタの CalculateCotangentFrame と同じ向きの規約）・
-//      速度（前のフレームの頂点から求めた前のクリップ座標）を求め、GBuffer へ書く。
+//   4. 法線（補間して正規化）・接線の基底・速度（前のフレームの頂点から求めた前のクリップ座標）を求め、GBuffer へ書く。
+//      拡張頂点の接線が補間後も有効ならラスタと同じ基底を作り、それ以外は三角形の辺と UV から作る余接フレームを使う。
 //      隣の画素の重心座標と法線マップの追加の標本から法線の画素あたりの変化を求め、鏡面の AA で粗さを広げる。
 //   5. （材質ごとの形だけ）材質のテクスチャを、画面微分の代わりに三角形から求めた解析的な微分（textureGrad）で標本する。
 //      視差オクルージョンマッピング（POM）は三角形の接線の基底と解析的な UV の微分で行い、法線マップは POM の後の UV で標本して
@@ -41,7 +41,7 @@
 //
 // 規約:
 //   - 光線はカメラ相対（原点がカメラの位置）で交わらせる。大きなワールド座標でも交点の精度が落ちない。
-//   - 微分の y 方向は、画素の y が増える向き（Vulkan の dFdy と同じ向き）の差分。接線の基底は CalculateCotangentFrame と
+//   - 微分の y 方向は、画素の y が増える向き（Vulkan の dFdy と同じ向き）の差分。余接フレームは CalculateCotangentFrame と
 //     同じく、位置と UV の dFdy を反転して作る。
 //   - GBuffer の形式・意味（Albedo.a、法線の格納、Velocity の式）はラスタの経路と同じ。
 //     Albedo = インスタンスの色 × アルベドのテクスチャ（α = テクスチャの α）、Normal = 法線マップを適用したワールド法線、
@@ -69,10 +69,14 @@
 #define VIS_RECORD_TABLE_BINDING 1
 #define VIS_VERTEX_ANIM_PARAMS_TABLE_SET 0
 #define VIS_VERTEX_ANIM_PARAMS_TABLE_BINDING 32
+#define VIS_EXTRA_ADDRESS_TABLE_SET 0
+#define VIS_EXTRA_ADDRESS_TABLE_BINDING 42
 #include "Common/GBufferEncoding.glsl"
 #include "Common/VelocityEncoding.glsl"
 #include "Common/VisibilityBuffer.glsl"
 #include "Common/VisibilityTriangleFetch.glsl"
+#define NORVES_VERTEX_EXTRA_FUNCTIONS_ONLY
+#include "Common/VertexExtra.glsl"
 #include "Common/VertexAnimation.glsl"
 #include "Common/PbrMaterialEvaluation.glsl"
 #include "Common/SpecularAntiAliasing.glsl"
@@ -287,6 +291,8 @@ struct VisTriangle
     vec3 previous[3];  // 前のフレームのワールド位置
     vec3 normal[3];    // 頂点ごとに変換して正規化したワールド法線（ラスタの頂点シェーダーと同じ。補間は正規化しない）
     vec2 uv[3];
+    vec4 tangent[3];   // ワールド空間の接線と B の符号。接線が無ければ 0
+    bool bHasTangent;  // 拡張頂点を読んだ場合に真。接線の有効性は補間後に判定する
 };
 
 // 頂点の法線の正規化（ラスタの頂点シェーダーが、変換した頂点の法線を補間の前に正規化するのと同じ。退化した法線は 0）
@@ -296,7 +302,7 @@ vec3 VisNormalizeVertexNormal(vec3 normal)
 }
 
 // 記録から三角形 triangleIndex の 3 頂点を読む。アドレスが無い（BufferDeviceAddress が無い）・インスタンスが表の外なら false
-bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTriangle triangle)
+bool VisLoadTriangle(VisibilityDrawRecord record, uvec2 extraAddress, uint triangleIndex, out VisTriangle triangle)
 {
     triangle.position[0] = vec3(0.0);
     triangle.position[1] = vec3(0.0);
@@ -310,6 +316,10 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
     triangle.uv[0] = vec2(0.0);
     triangle.uv[1] = vec2(0.0);
     triangle.uv[2] = vec2(0.0);
+    triangle.tangent[0] = vec4(0.0);
+    triangle.tangent[1] = vec4(0.0);
+    triangle.tangent[2] = vec4(0.0);
+    triangle.bHasTangent = false;
 
     if (!VisRecordHasAddresses(record))
     {
@@ -354,6 +364,8 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
         const VisVertex vertex = vertices.vertices[vertexIndex];
         const vec3 local = vec3(vertex.px, vertex.py, vertex.pz);
         const vec3 localNormal = vec3(vertex.nx, vertex.ny, vertex.nz);
+        // スキニングの接線は既にワールド空間にある。
+        mat3 tangentWorld = mat3(1.0);
 
         if (kind == VIS_KIND_MEGA_CLUSTER)
         {
@@ -362,6 +374,7 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
             triangle.position[k] = (instance.world * vec4(local, 1.0)).xyz;
             triangle.previous[k] = (instance.previousWorld * vec4(local, 1.0)).xyz;
             triangle.normal[k] = VisNormalizeVertexNormal(mat3(instance.world) * localNormal);
+            tangentWorld = mat3(instance.world);
         }
         else if (kind == VIS_KIND_PROCEDURAL_CHUNK)
         {
@@ -374,6 +387,7 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
             triangle.previous[k] = bHasPreviousTransform
                                        ? (drawInstances[previousTransformIndex].previousWorld * vec4(local, 1.0)).xyz
                                        : triangle.position[k];
+            tangentWorld = mat3(instance.world);
         }
         else
         {
@@ -389,6 +403,13 @@ bool VisLoadTriangle(VisibilityDrawRecord record, uint triangleIndex, out VisTri
             {
                 triangle.previous[k] = local;
             }
+        }
+        if ((extraAddress.x | extraAddress.y) != 0u)
+        {
+            const uvec4 raw = VisVertexExtraArray(extraAddress).extras[vertexIndex];
+            const vec4 t = VisUnpackExtraTangent(raw);
+            triangle.tangent[k] = TransformVertexTangent(tangentWorld, t.xyz, t);
+            triangle.bHasTangent = true;
         }
         // 前の履歴が無い場合も、動かす前の今の位置を前の時刻で評価する。
         // 恒等では従来の計算結果をそのまま保つ。法線の変形は GR46 が扱う。
@@ -556,6 +577,7 @@ VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter, bool
             }
         }
     }
+    const vec3 frontNormal = interpolatedNormal;
     interpolatedNormal *= normalSign;
     result.normal = normalize(interpolatedNormal);
     const vec3 interpolatedNormalX =
@@ -569,6 +591,16 @@ VisResolvedPixel VisResolveTriangle(VisTriangle triangle, vec2 pixelCenter, bool
     result.normalDy = bValidNormal && dot(interpolatedNormalY, interpolatedNormalY) > 1.0e-12
                           ? normalize(interpolatedNormalY) - result.normal : vec3(0.0);
     result.tangentFrame = VisCotangentFrame(interpolatedNormal, result.dposdx, result.dposdy, result.duvdx, result.duvdy);
+    if (triangle.bHasTangent)
+    {
+        const vec4 worldTangent = triangle.tangent[0] * baryCenter.x +
+                                  triangle.tangent[1] * baryCenter.y +
+                                  triangle.tangent[2] * baryCenter.z;
+        if (HasVertexTangent(worldTangent))
+        {
+            result.tangentFrame = BuildVertexTangentFrame(frontNormal, worldTangent, normalSign > 0.0);
+        }
+    }
 
     const vec3 previousPosition =
         VisInterpolate(triangle.previous[0], triangle.previous[1], triangle.previous[2], baryCenter);
@@ -969,7 +1001,7 @@ void main()
 #endif
 
     VisTriangle triangle;
-    if (!VisLoadTriangle(record, triangleIndex, triangle))
+    if (!VisLoadTriangle(record, VisLoadRecordExtraAddress(VisRecordNumber(id)), triangleIndex, triangle))
     {
         return;
     }

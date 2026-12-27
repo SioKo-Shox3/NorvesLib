@@ -4,6 +4,7 @@
 #include "Core/Public/Engine/NorvesEngine.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Math/QuaternionUtils.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
@@ -200,6 +201,16 @@ namespace Game::GameModes::WastelandPlacementExport
             rows.insert(rows.end(), values, values + kObjectColumns);
         }
 
+        /// 崖錐の岩と崖の塊は、散布に使った回転の共役をファイルに書く。
+        void AppendRockObject(VariableArray<float> &rows, uint32_t meshIndex, const Component::MegaScatterInstance &instance)
+        {
+            const auto rotation = NorvesLib::Math::QuaternionUtils::Conjugate(instance.Rotation);
+            const float values[kObjectColumns] = {static_cast<float>(meshIndex), instance.Position.x, instance.Position.y,
+                                                  instance.Position.z, rotation.x, rotation.y, rotation.z, rotation.w,
+                                                  instance.Scale.x, instance.Scale.y, instance.Scale.z, instance.Position.y};
+            AppendRow(rows, values);
+        }
+
         /// 草と石の物 1 つの行
         void AppendScatterObject(VariableArray<float> &rows, uint32_t meshIndex, const FoliageInstance &instance, float rootY)
         {
@@ -328,11 +339,7 @@ namespace Game::GameModes::WastelandPlacementExport
         for (const Component::MegaScatterInstance &instance : talus.Instances)
         {
             const uint32_t meshIndex = instance.MeshIndex < WastelandTalus::kTalusMeshCount ? instance.MeshIndex : 0u;
-            const float values[kObjectColumns] = {static_cast<float>(meshIndex), instance.Position.x, instance.Position.y,
-                                                  instance.Position.z, instance.Rotation.x, instance.Rotation.y,
-                                                  instance.Rotation.z, instance.Rotation.w, instance.Scale.x,
-                                                  instance.Scale.y, instance.Scale.z, instance.Position.y};
-            AppendRow(rows, values);
+            AppendRockObject(rows, meshIndex, instance);
         }
 
         // 草と低木: DEM の格子に掛かる全部の区画
@@ -469,12 +476,7 @@ namespace Game::GameModes::WastelandPlacementExport
         // 崖の塊: 既存の物の行の後ろに、置いた全部を足す
         for (const Component::MegaScatterInstance &instance : blocks.Instances)
         {
-            const float values[kObjectColumns] = {static_cast<float>(cliffBlockBase + instance.MeshIndex),
-                                                  instance.Position.x, instance.Position.y, instance.Position.z,
-                                                  instance.Rotation.x, instance.Rotation.y, instance.Rotation.z,
-                                                  instance.Rotation.w, instance.Scale.x, instance.Scale.y, instance.Scale.z,
-                                                  instance.Position.y};
-            AppendRow(rows, values);
+            AppendRockObject(rows, cliffBlockBase + instance.MeshIndex, instance);
         }
 
         if (bGravelGroundError)

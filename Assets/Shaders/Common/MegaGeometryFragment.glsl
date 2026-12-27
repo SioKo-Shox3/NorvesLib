@@ -17,11 +17,22 @@ layout(location = 9) flat in float fragLodCrossfade;
 #include "Common/LodCrossfade.glsl"
 #endif
 
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+#define NORVES_VERTEX_EXTRA_FRAGMENT
+#include "Common/VertexExtra.glsl"
+#undef NORVES_VERTEX_EXTRA_FRAGMENT
+#endif
+
 #include "Common/ViewClearance.glsl"
 
 // UBOからPOMパラメータを参照（材質の区間ごとの定数。頂点シェーダーの MVPData と先頭が一致する。
 // ワールド変換はインスタンスの表にあり、頂点シェーダーが引く）
+#ifdef MEGAGEOMETRY_FRAGMENT_NO_MAIN
+// 頂点側の MVPData とは末尾のメンバーが異なるため、両段を一緒にリンクするときに名前が衝突しないようにする。
+layout(set = 0, binding = 0) uniform MegaFragmentMVPData
+#else
 layout(set = 0, binding = 0) uniform MVPData
+#endif
 {
     mat4 view;
     mat4 projection;
@@ -142,6 +153,13 @@ void WriteDebugGBuffer(vec3 albedo, vec3 geometricNormal)
     outVelocity = ComputeVelocity();
 }
 
+// 独自の MegaGeometry 用断片シェーダーでは、#define MEGAGEOMETRY_FRAGMENT_NO_MAIN 1 を
+// 指定してからこのファイルを取り込み、自分の main を書く。
+// 拡張版（MegaExtraFragmentShader）では取り込み前に #define MEGAGEOMETRY_VERTEX_EXTRA 1 も指定する。
+// これで接線 fragWorldTangent（location 13）、頂点色 fragColor0（14）、第 2 UV fragTexCoord1（15）を読める。
+// Common/GBufferEncoding.glsl に従って GBuffer の 5 枚に出力する。
+// LOD 遷移と視界確保のディザは自動では適用されない。必要なら独自の main で処理する。
+#ifndef MEGAGEOMETRY_FRAGMENT_NO_MAIN
 void main()
 {
     // 両面の材質は cull None で描くので裏の面の法線を反転する。
@@ -171,6 +189,12 @@ void main()
 
     // 余接フレームは元のUVから一度だけ作り、POMと法線マップの両方に使う。
     mat3 TBN = CalculateCotangentFrame(geometricNormal, fragWorldPos, fragTexCoord);
+#ifdef MEGAGEOMETRY_VERTEX_EXTRA
+    if (HasVertexTangent(fragWorldTangent))
+    {
+        TBN = BuildVertexTangentFrame(fragNormal, fragWorldTangent, gl_FrontFacing);
+    }
+#endif
 
     // POM適用: ハイトマップがある場合のみUVオフセット
     vec2 texCoord = fragTexCoord;
@@ -320,3 +344,4 @@ void main()
                                        id == GBUFFER_SHADING_MODEL_DEFAULT_LIT ? puddleCoverage : params.y);
     outVelocity = ComputeVelocity();
 }
+#endif

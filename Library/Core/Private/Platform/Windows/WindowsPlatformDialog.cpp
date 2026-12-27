@@ -3,6 +3,8 @@
 #include "Container/VariableArray.h"
 
 #include <Windows.h>
+#include <shellapi.h>
+#pragma comment(lib, "Shell32.lib")
 
 namespace NorvesLib::Core::Platform
 {
@@ -30,11 +32,24 @@ namespace NorvesLib::Core::Platform
         }
     }
 
-    void ShowFatalErrorDialog(const char* titleUtf8, const char* messageUtf8)
+    void ShowFatalErrorDialog(const char* titleUtf8, const char* messageUtf8, const char* reportDirectoryUtf8)
     {
         const Container::WideString title = DecodeUtf8(titleUtf8, 0);
-        const Container::WideString message = DecodeUtf8(messageUtf8, 0);
-        MessageBoxW(nullptr, message.c_str(), title.c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        Container::WideString message = DecodeUtf8(messageUtf8, 0);
+        const Container::WideString reportDirectory = DecodeUtf8(reportDirectoryUtf8, 0);
+        if (reportDirectory.empty())
+        {
+            MessageBoxW(nullptr, message.c_str(), title.c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            return;
+        }
+
+        message += L"\n\n報告の保存先: ";
+        message += reportDirectory;
+        message += L"\n報告のフォルダを開きますか?";
+        if (MessageBoxW(nullptr, message.c_str(), title.c_str(), MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND) == IDYES)
+        {
+            ShellExecuteW(nullptr, L"open", reportDirectory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
     }
 
     bool IsDialogSuppressedByEnvironment()

@@ -163,7 +163,7 @@ namespace NorvesLib::Core::Logging
     }
 
     void Logger::Log(LogLevel level, const String &category, const String &message,
-                     const char *filename, const char *function, int32_t lineNumber)
+                     const char *filename, const char *function, int32_t lineNumber, const char *format)
     {
 #if !NORVES_ENABLE_LOGGING
         (void)level;
@@ -172,6 +172,7 @@ namespace NorvesLib::Core::Logging
         (void)filename;
         (void)function;
         (void)lineNumber;
+        (void)format;
         return;
 #else
         if (!IsLevelActive(level) || m_bShutdown.Load())
@@ -188,6 +189,7 @@ namespace NorvesLib::Core::Logging
         entry.lineNumber = lineNumber;
         entry.timestamp = std::chrono::system_clock::now();
         entry.threadId = GetCurrentThreadId();
+        entry.format = format;
         if (m_config.bAsyncLogging && m_bInitialized.Load())
         {
             // 非同期処理でキューに追加

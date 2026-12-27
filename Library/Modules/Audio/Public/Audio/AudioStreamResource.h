@@ -34,7 +34,10 @@ namespace NorvesLib::Modules::Audio
         [[nodiscard]] uint64_t GetLoopStartFrame() const noexcept;
         /// ループ範囲に含まれない最初のフレーム番号を返す。
         [[nodiscard]] uint64_t GetLoopEndFrame() const noexcept;
+        [[nodiscard]] float GetGainDb() const noexcept;
         [[nodiscard]] Core::Asset::CookedAudioCategory GetCookedCategory() const noexcept;
+        /// Unload 後に同じ音を作り直す場合は、事前に戻り値をコピーしておく。
+        [[nodiscard]] const Core::Asset::CookedAudioData& GetCookedAudio() const noexcept;
         /// 圧縮ペイロードを含む元の AssetBlob を返す。写しはバイト列の所有権を共有する。
         [[nodiscard]] const Core::Asset::AssetBlob& GetSourceBlob() const noexcept;
         [[nodiscard]] Core::Container::Span<const uint8_t> GetEncodedBytes() const noexcept;

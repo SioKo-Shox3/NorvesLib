@@ -180,6 +180,9 @@ namespace NorvesLib::RHI
          */
         ITexture* AcquireTexture(const TextureDesc& desc);
 
+        /** @brief テクスチャの所有権を共有する。アロケーターが所有権を渡さない場合は借用のみ。 */
+        TexturePtr AcquireTextureShared(const TextureDesc& desc);
+
         /**
          * @brief レンダーターゲットを取得します（プールから再利用 or 新規作成）
          * @param width 幅
@@ -215,6 +218,9 @@ namespace NorvesLib::RHI
          */
         IBuffer* AcquireBuffer(uint64_t size, ResourceUsage usage, const char* debugName = nullptr);
 
+        /** @brief バッファの所有権を共有する。アロケーターが所有権を渡さない場合は借用のみ。 */
+        BufferPtr AcquireBufferShared(uint64_t size, ResourceUsage usage, const char* debugName = nullptr);
+
         // ========================================
         // メモリ管理
         // ========================================
@@ -229,6 +235,17 @@ namespace NorvesLib::RHI
          * @brief 余剰リソースを解放します
          */
         void Trim();
+
+        /**
+         * @brief 描画の寸法を段階的に変えた後、使わなくなった大きさの資源をプールから解放する。
+         *
+         * Trim は容量の上限（既定 256 MB）を超えた分を現在のスロットから解放するため、
+         * 毎フレーム使う資源まで解放と再作成を繰り返すことがある。寸法の変更後は TrimUnused を使う。
+         * @param unusedFrameCount 最後に使ってからの BeginFrame の最小回数。飛行中のフレームを
+         *                         保護するため、スロット数に 1 を足した値を下限とする。
+         * @return プールから解放したテクスチャとバッファの合計数
+         */
+        size_t TrimUnused(uint64_t unusedFrameCount);
 
         /**
          * @brief すべてのリソースを解放します
@@ -258,6 +275,9 @@ namespace NorvesLib::RHI
         size_t GetPoolMemoryUsage() const;
 
     private:
+        const TextureAllocation* AcquireTextureAllocation(const TextureDesc& desc);
+        const BufferAllocation* AcquireBufferAllocation(uint64_t size, ResourceUsage usage, const char* debugName);
+
         /**
          * @brief プール内リソース情報
          */

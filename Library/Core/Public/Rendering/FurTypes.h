@@ -45,6 +45,7 @@ namespace NorvesLib::Core::Rendering
         float WetThicken = 0.0f; ///< 濡れ切ったときの半径の増し分（有限・0〜4、半径に 1+値 を掛け、既定の 0 は不変）。
         float WetClump = 0.0f; ///< 濡れ切ったときに束の強さへ足す量（0〜1、既定の 0 は不変）。
         float WetSag = 0.0f; ///< 濡れ切ったときの重力による垂れ（0〜1、既定の 0 は不変）。
+        float WindResponse = 0.0f; ///< 風の応答の係数（0〜1、既定の 0 では風で動かない）。
     };
 
     /** @brief 領域マップの ID に対応する値。 */
@@ -114,6 +115,7 @@ namespace NorvesLib::Core::Rendering
             !isInRange(params.WetThicken, 0.0f, 4.0f) ||
             !isInRange(params.WetClump, 0.0f, 1.0f) ||
             !isInRange(params.WetSag, 0.0f, 1.0f) ||
+            !isInRange(params.WindResponse, 0.0f, 1.0f) ||
             data.RegionCount > FurMaxRegionCount)
         {
             return false;
@@ -197,7 +199,7 @@ namespace NorvesLib::Core::Rendering
         float Growth[4]; ///< x: 毛の最大長×長さの倍率（m）、y: 密度、z: 束の幅、w: 束の強さ。
         float Strand[4]; ///< x: 根元の半径、y: 毛先の半径、z: 細りの指数、w: 毛の傾き。
         float Undercoat[4]; ///< rgb: 下毛の線形色、a: アルベドとの混合量。
-        float Occlusion[4]; ///< x: 根元の遮蔽の明るさ、y: 遮蔽の指数、zw: 空き（0）。
+        float Occlusion[4]; ///< x: 根元の遮蔽の明るさ、y: 遮蔽の指数、z: 風の応答の係数、w: 空き（0）。
         float WetGeometry[4]; ///< x: 長さの縮み、y: 半径の増し分、z: 束の強さ、w: 垂れ。各値は濡れ度を乗算済み。
         float WetShading[4]; ///< x: 暗化、y: 彩度低下、z: 粗さの減少、w: 鏡面の強まり。各値は濡れ度を乗算済み。
         FurMaterialGpuRegion Regions[FurMaxRegionCount]; ///< 使用領域と未使用枠の既定値。

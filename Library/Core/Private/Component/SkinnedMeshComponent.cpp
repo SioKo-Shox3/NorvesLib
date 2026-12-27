@@ -1,4 +1,5 @@
 ﻿#include "Component/SkinnedMeshComponent.h"
+#include "Component/HighlightComponent.h"
 
 #include "Engine/Engine.h"
 #include "Logging/LogMacros.h"
@@ -76,6 +77,7 @@ namespace NorvesLib::Core::Component
         m_SkeletalBinding.Reset();
         m_MaterialTextureBinding.Reset();
         m_Pose.Clear();
+        m_LastAppliedLocalPose = Animation::LocalPose{};
         m_PoseContext = {};
         m_PoseScratch = {};
         m_SkeletalAsset.reset();
@@ -167,6 +169,7 @@ namespace NorvesLib::Core::Component
         m_SelectedClip.reset();
         m_bMeshNodeTransformOverridden = false;
         m_Pose.Clear();
+        m_LastAppliedLocalPose.clear();
         m_MeshNodeGlobalTransform = asset && asset->GetMesh()
             ? LoadMeshNodeGlobalTransform(asset->GetMesh()->GetMeshNodeGlobalTransform())
             : Math::Matrix4x4::Identity;
@@ -631,6 +634,37 @@ namespace NorvesLib::Core::Component
         return m_Opacity;
     }
 
+    void SkinnedMeshComponent::SetFurForce(const Math::Vector3& force)
+    {
+        const bool bFinite = std::isfinite(force.x) && std::isfinite(force.y) && std::isfinite(force.z);
+        const Math::Vector3 sanitized = bFinite ? force : Math::Vector3{};
+        if (m_FurForce != sanitized)
+        {
+            m_FurForce = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    const Math::Vector3& SkinnedMeshComponent::GetFurForce() const
+    {
+        return m_FurForce;
+    }
+
+    void SkinnedMeshComponent::SetFurWetness(float wetness)
+    {
+        const float sanitized = Rendering::SanitizeShadingParam(wetness);
+        if (m_FurWetness != sanitized)
+        {
+            m_FurWetness = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    float SkinnedMeshComponent::GetFurWetness() const
+    {
+        return m_FurWetness;
+    }
+
     Container::TSharedPtr<const Rendering::SkinnedMeshAssetLease> SkinnedMeshComponent::GetMaterialBindingLease() const
     {
         if (!m_SkeletalAsset || !m_SkeletalAsset->GetMesh() || !m_SkeletalAsset->GetMesh()->IsLoaded())
@@ -747,6 +781,18 @@ namespace NorvesLib::Core::Component
         return true;
     }
 
+    bool SkinnedMeshComponent::TryGetSlotMaterialOverride(uint32_t slot, Rendering::MaterialHandle& out) const
+    {
+        const auto lease = GetMaterialBindingLease();
+        if (!lease)
+        {
+            return false;
+        }
+        const auto handle = lease->GetHandle();
+        const uint32_t count = lease->GetMaterialSlotNames().empty() ? 1u : static_cast<uint32_t>(lease->GetMaterialSlotNames().size());
+        return m_SlotMaterials.TryGetOverride(handle.Id, handle.Generation, count, slot, out.Id);
+    }
+
     void SkinnedMeshComponent::SetCastShadow(bool bCastShadow)
     {
         getbCastShadow().Set(bCastShadow);
@@ -832,7 +878,8 @@ namespace NorvesLib::Core::Component
                 const Rendering::MaterialResourceData* data = materials->GetData(handle);
                 if (data != nullptr && data->Shading == Rendering::ShadingModel::Fur)
                 {
-                    outProxy.FurSlots.push_back(Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur});
+                    outProxy.FurSlots.push_back(
+                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce, m_FurWetness});
                 }
             }
         }
@@ -848,6 +895,7 @@ namespace NorvesLib::Core::Component
         outProxy.AnimatedBounds = m_Pose.AnimatedBounds;
         outProxy.PartBounds = m_Pose.PartBounds;
         outProxy.bCastShadow = getbCastShadow().Get();
+        outProxy.Highlight = HighlightComponent::ResolveOwnerHighlightTag(GetOwner());
         outProxy.MinLod = m_MinLod;
         outProxy.ForcedLod = m_ForcedLod;
         outProxy.bHasAnimatedBounds = m_Pose.bHasAnimatedBounds;
@@ -861,6 +909,7 @@ namespace NorvesLib::Core::Component
         m_bExternalAnimationDriven=enabled;
         m_bPoseDirty=true;
         m_Pose.Clear();
+        m_LastAppliedLocalPose.clear();
         MarkRenderStateDirty();
     }
     bool SkinnedMeshComponent::SubmitLocalPose(const Animation::LocalPose& pose)
@@ -894,9 +943,12 @@ namespace NorvesLib::Core::Component
         if (!Animation::SkeletalPoseBuilder::IsPreparedFor(m_PoseContext, skeleton, clip, mesh, m_MeshNodeGlobalTransform) &&
             !Animation::SkeletalPoseBuilder::Prepare(skeleton, clip, mesh, m_MeshNodeGlobalTransform, m_PoseContext, m_PoseBoundsSettings))
         {
+            m_LastAppliedLocalPose.clear();
             return false;
         }
-        ReservePoseEvaluationBuffers(skeleton.GetPoseRuntime().Parents.size());
+        const size_t jointCount = skeleton.GetPoseRuntime().Parents.size();
+        ReservePoseEvaluationBuffers(jointCount);
+        m_LastAppliedLocalPose.reserve(jointCount);
         m_PendingLocalPose = &pose;
         return true;
     }
@@ -980,6 +1032,10 @@ namespace NorvesLib::Core::Component
         {
             m_bPoseEvaluationSucceeded = Animation::SkeletalPoseBuilder::BuildPose(
                 m_PoseContext, *m_PendingLocalPose, m_PoseScratch, m_Pose);
+            if (m_bPoseEvaluationSucceeded && m_PendingLocalPose != &m_LastAppliedLocalPose)
+            {
+                m_LastAppliedLocalPose = *m_PendingLocalPose;
+            }
         }
         else if (m_PendingClip)
         {
@@ -1006,6 +1062,11 @@ namespace NorvesLib::Core::Component
             }
             ++m_PoseSerial;
             StorePoseVersion();
+        }
+        else if (m_PendingLocalPose)
+        {
+            // 計算に失敗した場合も、Run が呼ばれなかった場合も、前の姿勢はすでに消えている。
+            m_LastAppliedLocalPose.clear();
         }
         m_PendingClip = nullptr;
         m_PendingLocalPose = nullptr;
@@ -1068,35 +1129,63 @@ namespace NorvesLib::Core::Component
 
     bool SkinnedMeshComponent::TryGetJointWorldTransform(uint32_t index, Math::Transform& outTransform) const
     {
-        Math::Matrix4x4 matrix;
-        if (!TryGetJointWorldMatrix(index, matrix)) return false;
-        // EngineのCreateWorldRowVectorは列ごとのscale。Sampler局所行列の行scaleと区別する。
-        Math::Matrix4x4 rotation = Math::Matrix4x4::Identity;
-        float scales[3]{};
-        for (size_t column = 0; column < 3; ++column)
+        Math::Matrix4x4 world;
+        if (!TryGetJointWorldMatrix(index, world))
         {
-            const double x = matrix.m[0][column], y = matrix.m[1][column], z = matrix.m[2][column];
-            scales[column] = static_cast<float>(std::sqrt(x*x + y*y + z*z));
-            if (!std::isfinite(scales[column]) || scales[column] <= Math::Constants::EPSILON) return false;
-            for (size_t row = 0; row < 3; ++row) rotation.m[row][column] = matrix.m[row][column] / scales[column];
+            return false;
         }
-        const float determinant = rotation.m00 * (rotation.m11*rotation.m22 - rotation.m12*rotation.m21) -
-            rotation.m01 * (rotation.m10*rotation.m22 - rotation.m12*rotation.m20) +
-            rotation.m02 * (rotation.m10*rotation.m21 - rotation.m11*rotation.m20);
-        if (std::fabs(determinant - 1.0f) > 1e-4f) return false;
-        Math::Quaternion quaternion = Math::QuaternionUtils::FromRotationMatrix(rotation);
-        const float length = std::sqrt(quaternion.x*quaternion.x + quaternion.y*quaternion.y +
-            quaternion.z*quaternion.z + quaternion.w*quaternion.w);
-        if (!std::isfinite(length) || length <= Math::Constants::EPSILON) return false;
-        quaternion = Math::Quaternion(quaternion.x/length, quaternion.y/length, quaternion.z/length, quaternion.w/length);
-        const Math::Transform result(matrix.GetTranslationRow(), quaternion,
-            Math::Vector3(scales[0], scales[1], scales[2]));
-        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(result.position, result.rotation, result.scale);
-        for (size_t row = 0; row < 4; ++row)
-            for (size_t column = 0; column < 4; ++column)
-                if (std::fabs(reconstructed.m[row][column] - matrix.m[row][column]) >
-                    1e-5f * std::fmax(1.0f, std::fabs(matrix.m[row][column]))) return false;
-        outTransform = result;
+
+        // 所有者の非一様な拡縮は関節の向きによって各軸に異なる割合でかかる。
+        // 合成後の各行の長さを拡縮とし、長さで割った行を回転の基底とする。
+        Container::FixedArray<float, 3> rowLengths;
+        auto basis = Math::Matrix4x4::Identity;
+        for (size_t row = 0; row < 3; ++row)
+        {
+            const double x = world.m[row][0], y = world.m[row][1], z = world.m[row][2];
+            const double length = std::sqrt(x * x + y * y + z * z);
+            rowLengths[row] = static_cast<float>(length);
+            if (!std::isfinite(rowLengths[row]) || rowLengths[row] <= Math::Constants::EPSILON)
+            {
+                return false;
+            }
+            for (size_t column = 0; column < 3; ++column)
+            {
+                basis.m[row][column] = static_cast<float>(world.m[row][column] / length);
+            }
+        }
+        const float determinant = Math::MatrixUtils::Determinant(basis);
+        if (!std::isfinite(determinant) || std::fabs(determinant - 1.0f) > 1e-4f)
+        {
+            return false;
+        }
+
+        // 行ベクトル用の基底は回転行列の転置なので、四元数の共役を取って関節の向きに戻す。
+        const auto q = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(basis));
+        const double rotationLength =
+            std::sqrt(double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w);
+        if (!std::isfinite(rotationLength) || rotationLength <= Math::Constants::EPSILON)
+        {
+            return false;
+        }
+        const Math::Quaternion rotation(
+            float(q.x / rotationLength), float(q.y / rotationLength),
+            float(q.z / rotationLength), float(q.w / rotationLength));
+        const Math::Vector3 scale(rowLengths[0], rowLengths[1], rowLengths[2]);
+        const Math::Vector3 position = world.GetTranslationRow();
+
+        // 行列式だけでは判別できないせん断も、ワールド行列の全要素を再構成して検出する。
+        const auto reconstructed = Math::MatrixUtils::CreateWorldRowVector(position, rotation, scale);
+        for (size_t i = 0; i < 16; ++i)
+        {
+            const float value = world.values[i];
+            const float error = std::fabs(reconstructed.values[i] - value);
+            if (!std::isfinite(error) || error > 1e-5f * std::fmax(1.0f, std::fabs(value)))
+            {
+                return false;
+            }
+        }
+
+        outTransform = Math::Transform(position, rotation, scale);
         return true;
     }
 

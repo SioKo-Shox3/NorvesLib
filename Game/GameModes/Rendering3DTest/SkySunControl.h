@@ -13,6 +13,13 @@
 namespace Game::GameModes
 {
 
+    // 調整値の登録簿とライトの操作で共有する太陽の角度。
+    struct SkySunTuning
+    {
+        float AltitudeDegrees = 0.0f;
+        float AzimuthDegrees = 0.0f;
+    };
+
     inline constexpr float kSkySunDegreesToRadians = 3.14159265358979323846f / 180.0f;
 
     /**

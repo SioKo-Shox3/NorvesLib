@@ -45,6 +45,63 @@ error と warning は警告、info は情報のログとして出す。GameThrea
 `GetRecentDiagnostic(indexFromNewest, out)`(0 が最新)で読む。輪は Shutdown の後も中身を残す。
 コンパイルに失敗した再読込は候補を捨て、前の版の束縛を動かし続ける。
 
+## ソースの監視
+
+`ScriptSourceTracker` は `BeginFrameMaintenance` で 0.25 秒ごとに束縛中のスクリプトの変更を調べる。
+Windows の開発ビルド（Debug・RelWithDebInfo）では、`FileChangeWatcher` がファイルを監視する。
+保存後に同じ内容を 2 回続けて確認してから内容を確定するため、検出までの目安は 0.25〜0.5 秒になる。
+
+監視中は周期ごとに指定されたパスを解決し直し、リンク先が変わったら新しいファイルを監視に加える。
+監視先への書き込みが落ち着くのを待っている間は、パスやクラス名が変わっても `ScriptSourceTracker` はソースを読まない。
+登録後の最初の観測でファイルを読めなかった場合も、読めるようになって内容が確定するまで待つ。
+
+束縛と論理パスが変わっておらず、ファイルが存在し、確定した内容のハッシュが使用中のソースのハッシュと一致すれば、ソースを読み直さない。
+ハッシュが異なる場合やファイルがない場合、まだ一度も観測していない場合は、変更通知の有無にかかわらずファイルを直接読んで使用中のソースと比べる。
+初回やパス・クラス名が変わったときも、書き込みが落ち着いていれば通知を待たずに読み比べる。
+再束縛の直後にファイルを元の内容に戻すと、確定した内容と使用中のソースが異なるため、通知がなくても次の周期以降に読み直して変更を検出する。
+
+それ以外のビルドでは毎周期すべての束縛のソースを読む。どちらの場合も、同じパスの読み取り結果はその周期内で共有する。
+
+## モジュールの共有
+
+**同じスクリプトの同じ版を使う束縛は大域変数を共有する。**
+ある束縛で大域変数を書き換えると、ほかの束縛からもその値が見える。束縛ごとに持つ状態はクラスのメンバに置く。
+
+`ScriptModuleCache` は論理パスとソースの内容のハッシュが両方とも一致するモジュールを再利用する。
+再読込では変更のあったパスごとにモジュールを取得し、ビルドが必要な場合も 1 パスにつき 1 回で済む。
+各束縛はモジュールへの参照を 1 つずつ持ち、最後の参照が返るとキャッシュがモジュールを破棄する。
+
+大域変数の初期化中に論理パスと内容のハッシュが同じスクリプトをもう一度束縛しようとすると、内側の束縛だけが失敗する（`BindFailed`）。
+`ScriptRuntime` は理由を警告としてログに出し、モジュールのビルドも大域変数の初期化も 2 回目は行わない。
+外側のビルドと束縛はそのまま続く。
+同じ論理パスでも内容が違う場合や、別のスクリプトを束縛する場合は、通常どおり必要に応じてモジュールをビルドして束縛する。
+
+たとえば、大域変数の初期化中に同じスクリプトを持つ Entity を作ると、その Entity への束縛が失敗する。
+こうした Entity は大域変数の初期化が終わってから `BeginPlay` などで作る。
+
+| `ScriptRuntime` のメソッド | 取得する件数 |
+| --- | --- |
+| `GetSharedModuleCount()` | キャッシュが現在保持するモジュール数 |
+| `GetModuleBuildCount()` | 初期化以降にモジュールの作成を試みた回数。ビルドの失敗も含む |
+| `GetModuleShareHitCount()` | 初期化以降に公開済みのモジュールをキャッシュから取得できた回数 |
+
+Stats の `Scripting` カテゴリでモジュールのビルドを計測する区間は `ScriptRuntime::BuildModule`。
+コルーチンの再開は毎フレームの `ScriptCoroutine::ResumeFrame` と固定ステップの `ScriptCoroutine::ResumeFixed` に分けて計測する。
+
+## リロード時の状態の引き継ぎ（v2-lite）
+
+再読込では新しいオブジェクトを構築し、旧版の `EndPlay` を呼ぶ。その後、新しいオブジェクトの `BeginPlay` を呼ぶ前に
+名前と型がともに一致する `float`・`int`・`bool`・`string`・`Vector3`・`Quaternion` のメンバだけを写す。
+型を変えたメンバや追加したメンバには、新しいオブジェクトの初期値が残る。
+
+コルーチンの実行位置や待ち時間は引き継がない。再読込後も必要なコルーチンは `BeginPlay` で開始し直す。
+コンパイルに失敗した場合は旧版の束縛とそのコルーチンが動き続ける。
+
+ログ `SCRIPT_RELOAD_STATE` の `copied` は写したメンバの数、`type_mismatch` は新しい側が対象の型で、
+旧版の同名のメンバと型が違った数を示す。
+
+操作感を変える数値はメンバの初期値を変えても再読込で元に戻るため、使うたびに設定から読み出す調整値にするとよい。
+
 ## FixedTick
 
 スクリプトのクラスは `void Tick(EntityRef, float)` を必ず持ち、`void BeginPlay(EntityRef)`・`void EndPlay(EntityRef)`・
@@ -56,7 +113,7 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 必要なときに失敗すると初期化を中断する。系は `ScriptRuntime::DispatchFixedTick` を呼び、`DispatchFixedTick` は
 対象の束縛を slot の番号順に `FixedTickComponent` で呼ぶ。対象は、BeginPlay 済みで有効かつ Tick が有効な Component の
 束縛に限る。持ち主は同じ World に属し、階層上で有効かつ Tick が有効である必要がある。Component または持ち主が
-破棄予約済みの場合や、FixedTick を持たない束縛、fault の束縛、この歩の途中で束ねた束縛は飛ばす。
+破棄予約済みの場合や、FixedTick も `waitFixed` で待つコルーチンも持たない束縛、fault の束縛、この歩の途中で束ねた束縛は飛ばす。
 この歩の途中で `BeginPlay` などから入れ子に束ねた束縛も、呼び出し条件を満たせば次の歩から呼ぶ。
 失敗した束縛があっても残りの呼び出しを続け、歩の結果は `ExecutionFailed` にする。呼び出しがなかった歩は
 最後の結果を変えずに `Success` を返す。
@@ -79,6 +136,73 @@ World の段 `FixedTick` に GameThreadOnly の系 `Script.FixedTick` を登録�
 固定ステップ中の `Input::Pressed` は `InputMapper::ConsumeFixedPress` で蓄積した押下を取り出す。
 フレームごとの押下の読み方を FixedTick で使うと、1 フレームに 0 歩や複数歩が入ったときに押下を
 取りこぼしたり重ねて数えたりする。
+
+## コルーチン
+
+コルーチンは処理の途中で時間の経過や条件の成立を待ち、その続きから実行できる。
+次の例ではクラスのメソッド `Run` を `CoroutineFn(this.Run)` で `StartCoroutine` に渡す。
+`Run` はゲーム内で 0.5 秒待ってからログを出す。
+
+```angelscript
+class DelayedLog
+{
+    void BeginPlay(EntityRef owner)
+    {
+        StartCoroutine(CoroutineFn(this.Run));
+    }
+
+    void Tick(EntityRef owner, float dt) {}
+
+    void Run()
+    {
+        wait(0.5);
+        Log::Info("0.5 秒経過");
+    }
+}
+```
+
+| 型・宣言 | 使い方 |
+| --- | --- |
+| `funcdef void CoroutineFn()` | コルーチンの本体となる関数の型。引数も戻り値もない。 |
+| `funcdef bool Predicate()` | `waitUntil` に渡す、引数を取らず真偽値を返す関数の型。 |
+| `Coroutine` | コルーチンを指す値型のハンドル。`bool IsRunning() const` で開始待ち・実行中・待機中かを調べる。 |
+| `Coroutine StartCoroutine(CoroutineFn@ fn)` | 呼び出した束縛にコルーチンを登録し、ハンドルを返す。 |
+| `void wait(float seconds)` | `Tick` に渡されたゲームの dt で秒数を数える。 |
+| `void waitReal(float seconds)` | 時間倍率の影響を受けない実時間の dt（`Unscaled`）で秒数を数える。`TimeSystem` がない場合は `Tick` の dt を使う。 |
+| `void waitFrames(int frames)` | 指定したフレーム数だけ待つ。 |
+| `void waitFixed(int steps)` | 固定ステップを指定した歩数だけ待つ。 |
+| `void yield()` | `waitFrames(1)` と同じく次のフレームまで待つ。 |
+| `void waitUntil(Predicate@ condition)` | 次のフレームから毎フレーム条件を調べ、`true` になったら再開する。 |
+| `void join(const Coroutine &in other)` | 相手の終了か停止を待つ。すでに終了していればすぐ戻る。自分自身を指定すると例外になる。 |
+| `bool Stop(const Coroutine &in other)` | 指定したコルーチンを停止すると `true`、すでに終了しているかハンドルが無効なら `false` を返す。 |
+
+各 `ScriptComponent` の `Tick` が成功した直後に、`ResumeFrame` がその束縛のコルーチンを開始順に調べて再開する。
+`StartCoroutine` を呼んだ時点では本体を実行しない。その束縛で次に `ResumeFrame` が走るときに初めて実行する。
+`Tick` の中で登録するとその `Tick` の直後に、`ResumeFrame` の途中で登録すると次のフレームに実行を始める。
+
+World は Tick の群と優先度が同じなら Entity を深さ優先でたどる。呼び出しの時点で Entity が階層上で無効か
+破棄予約済みなら `Tick` を呼ばず、`waitReal` を含めて待ちも進まない。
+
+各コルーチンの待ちを調べる前と `waitUntil` の条件が成立した直後に、`ScriptComponent` と持ち主の Entity の状態を確かめる。
+`FixedTick` と同じく、両方が有効で `Tick` を実行でき、どちらにも破棄予約がなく、束縛が fault 状態にない場合にだけ処理を進める。
+`Tick` や先に実行したコルーチンの中でどちらかを無効にしたり、破棄を予約したりすると、
+その回は同じ束縛の残りのコルーチンを進めず、待ちの残りも減らさない。
+`waitUntil` の条件が成立した直後に再開を見送った場合は、次に再開できるフレームで条件を調べ直さずに続きを実行する。
+
+`waitFixed` だけは固定ステップの中で、束縛の slot 番号順に進む。`FixedTick` があれば成功した直後に再開する。
+`waitFixed` でも残りの歩数を減らす前に同じ条件を確かめる。
+`FixedTick` を持たない束縛でも、`waitFixed` で待つコルーチンがあれば固定ステップの対象になる。
+
+`wait` と `waitReal` は待ち始めた次のフレームから残り秒数を減らす。`wait(0.5)` で毎回 dt が 0.1 秒なら
+5 フレーム目に再開する。秒数が 0 以下なら 1 フレーム待つ。`waitFrames` と `waitFixed` は 1 未満の指定を 1 として扱う。
+
+コルーチンの本体以外で待ちの関数（`yield`・`join` を含む）を呼ぶと例外になる。
+本体や `waitUntil` の条件を調べる関数で例外が起きると、`SCRIPT_COROUTINE_EXCEPTION` に関数名と行番号を記録し、
+そのコルーチンだけを停止する。束縛とほかのコルーチンは動き続ける。
+
+`EndPlay` に伴う解放、束縛の解除、再読込での差し替えでは、オブジェクトを解放する前にその束縛のコルーチンを
+すべて中止する（`Abort`）。待機中を含む同時実行数の上限は `ScriptRuntime` 全体で既定 256（仮の値）。
+`ScriptRuntime::SetMaxCoroutines` で変更できる。上限に達すると `StartCoroutine` は例外を出す。
 
 ## 実行の上限
 

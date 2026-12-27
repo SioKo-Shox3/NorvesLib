@@ -1,6 +1,8 @@
 ﻿#include "Rendering/VignettePass.h"
+#include "Rendering/AccessibilityRenderSettings.h"
 #include "Rendering/VignettePassGpuTypes.h"
 #include "Rendering/FrameResourceOwner.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/ToneMappingPass.h"
@@ -471,6 +473,14 @@ namespace NorvesLib::Core::Rendering
                     params.softness = grading.VignetteSoftness;
                 }
             }
+            const AccessibilityRenderSettings accessibility = SanitizeAccessibilityRenderSettings(
+                context.SnapshotScene ? context.SnapshotScene->Accessibility : MakeDefaultAccessibilityRenderSettings());
+            params.intensity *= accessibility.VignetteScale;
+            if (context.PresentationSurface.bHdr)
+            {
+                // 強さが 1 を超えると、画面の端で減光係数が負になる。
+                params.intensity = std::isfinite(params.intensity) ? std::clamp(params.intensity, 0.0f, 1.0f) : 0.0f;
+            }
             if (activeCamera != nullptr)
             {
                 chromaticAberrationPixels = activeCamera->LensEffects.ChromaticAberrationPixels;
@@ -478,10 +488,10 @@ namespace NorvesLib::Core::Rendering
         }
         params.chromaticAberrationPixels =
             std::isfinite(chromaticAberrationPixels) ? std::clamp(chromaticAberrationPixels, 0.0f, 16.0f) : 0.0f;
-        const bool bDebugPostProcessBypass =
-            IsDebugPostProcessBypassMode(context.GetActiveDebugMode());
-        params.bEnabled = bDebugPostProcessBypass ? 0u : (m_Settings.bEnabled ? 1u : 0u);
-        if (bDebugPostProcessBypass)
+        const bool bBypass = IsDebugPostProcessBypassMode(context.GetActiveDebugMode()) ||
+                             FindActiveHdrTestPattern(context) != nullptr;
+        params.bEnabled = bBypass ? 0u : (m_Settings.bEnabled ? 1u : 0u);
+        if (bBypass)
         {
             params.chromaticAberrationPixels = 0.0f;
         }

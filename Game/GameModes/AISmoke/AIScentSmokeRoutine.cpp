@@ -74,7 +74,9 @@ namespace Game::GameModes
         void PlaceTracker(Entity& tracker, const M::PolylinePath& path, float distance)
         {
             tracker.SetPosition(path.Evaluate(distance) + M::Vector3(0, TrackerHeight * .5f, 0));
-            tracker.SetRotation(M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY));
+            // 従来の描画のヨーを保つため、箱の局所 +Z を経路の接線の鏡写し（X 成分だけ反転）にする。
+            tracker.SetRotation(M::QuaternionUtils::Conjugate(
+                M::QuaternionUtils::LookRotation(path.GetTangent(distance), M::Vector3::UnitY)));
         }
 
         bool CreateCourse(GameModeContext& ctx, const M::PolylinePath& path, AIScentSmokeData& data)
@@ -240,11 +242,12 @@ namespace Game::GameModes
             if (!ProjectSample(view.ViewProjectionMatrix, data.BandPoint, frame.Width, frame.Height, band) ||
                 !ProjectSample(view.ViewProjectionMatrix, data.ReferencePoint, frame.Width, frame.Height, reference))
                 return "capture_point_offscreen";
-            if (!Game::Debug::SaveCapturedFramePng(frame, data.CapturePath))
+            Container::String writtenPath;
+            if (!Game::Debug::SaveCapturedFrameImage(frame, data.CapturePath, &writtenPath))
                 return "capture";
             data.CaptureSaved = true;
             NORVES_LOG_INFO("AIScentSmoke", "AI_SMOKE mode=scent stage=capture path=%s band=%u,%u reference=%u,%u size=%ux%u band_s=%.3f game_time=%.3f dash=%.3f",
-                            data.CapturePath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height,
+                            writtenPath.c_str(), band.X, band.Y, reference.X, reference.Y, frame.Width, frame.Height,
                             sBand, frame.GameTotalTime, dash);
             return nullptr;
         }

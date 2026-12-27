@@ -143,6 +143,44 @@ namespace NorvesLib::Core::Rendering
         void SetMaxShadowDistance(float distance) { m_Settings.MaxShadowDistance = distance; }
         float GetMaxShadowDistance() const { return m_Settings.MaxShadowDistance; }
 
+        /**
+         * @brief CSM の各層の一辺を 256～8192 ピクセルの範囲に収めて設定します。
+         * @note GameThread と描画スレッドが止まっているフレームの境目に呼びます。
+         */
+        void SetResolution(uint32_t resolution);
+
+        /** @brief CSM の各層に設定した一辺のピクセル数を返します。 */
+        uint32_t GetResolution() const { return m_Settings.Resolution; }
+
+        /// 指定した解像度で CSM の深度配列と各層のフレームバッファを再利用できるかを返します。
+        /// 品質を切り替えるときは、フレームの境目で描画スレッドと GPU の完了を待ってから呼びます。
+        bool HasShadowMapTargetsFor(uint32_t resolution) const;
+
+        /**
+         * @brief 点光源の影のキューブの各面の一辺を 64～4096 ピクセルの範囲に収めて設定します。
+         * @note GameThread と描画スレッドが止まっているフレームの境目に呼びます。
+         */
+        void SetPointShadowResolution(uint32_t resolution);
+
+        /** @brief 点光源の影のキューブの各面に設定した一辺のピクセル数を返します。 */
+        uint32_t GetPointShadowResolution() const { return m_Settings.PointShadowResolution; }
+
+        /// 指定した解像度のキューブ配列と各面のフレームバッファに加え、不透明用とスキニング用のパイプラインがあるかを返します。
+        /// 品質を切り替えるときは、フレームの境目で描画スレッドと GPU の完了を待ってから呼びます。
+        bool HasPointShadowResourcesFor(uint32_t resolution) const;
+
+        /**
+         * @brief 太陽の影の到達距離の上限（m）を設定します。
+         * シーンが距離を指定したときはその距離に、指定しないときはパスの既定の距離（SetMaxShadowDistance）に掛けます。
+         * CSM と VSM の両方に同じ距離を使います。
+         * @param limit 0 以下または非有限なら上限を解除します。
+         * @note GameThread と描画スレッドが止まっているフレームの境目に呼びます。
+         */
+        void SetMaxDistanceLimit(float limit);
+
+        /** @brief 太陽の影の到達距離の上限（m）を返します。0 は上限なしです。 */
+        float GetMaxDistanceLimit() const { return m_MaxDistanceLimit; }
+
         /** @brief 太陽の影の方式。Vsm のとき、CSM の行列と同じ場所で太陽のクリップマップを毎フレーム作って公開する（描画は CSM のまま） */
         void SetShadowMethod(ShadowMethod method) { m_ShadowMethod = method; }
         ShadowMethod GetShadowMethod() const { return m_ShadowMethod; }
@@ -167,7 +205,16 @@ namespace NorvesLib::Core::Rendering
                                       const DrawCommand& source,
                                       DrawCommand& outCommand) const;
 
-        /** @brief キューブシャドウの資源を初めて要るときに作ります（失敗したら以後は点光源の影を描かない） */
+        /** @brief 初期化時と解像度の変更後に CSM の深度配列と各層のフレームバッファを作ります。 */
+        bool EnsureShadowMapTargets();
+
+        /** @brief 点光源の影のキューブ配列と各面のフレームバッファが指定の解像度でそろっているかを返します。 */
+        bool HasPointShadowTargetsFor(uint32_t resolution) const;
+
+        /** @brief 解像度を変えても使い回せる不透明とスキニング用のパイプラインが両方あるかを返します。 */
+        bool HasPointShadowPipelines() const;
+
+        /** @brief 点光源の影が必要なときにキューブ配列と各面のフレームバッファを用意します。 */
         bool EnsurePointShadowResources(const ViewRenderContext& context);
 
         /** @brief 点光源のマスク用資源だけを解放します */
@@ -189,6 +236,7 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         ShadowMapPassSettings m_Settings;
+        float m_MaxDistanceLimit = 0.0f;
 
         // SceneView参照（外部所有）
         SceneView *m_SceneView = nullptr;
@@ -202,6 +250,7 @@ namespace NorvesLib::Core::Rendering
         // レンダーパス・フレームバッファ
         RHI::RenderPassPtr m_ShadowRenderPass;
         Container::VariableArray<RHI::FramebufferPtr> m_ShadowFramebuffers;
+        bool m_bShadowMapTargetsFailed = false;
 
         RHI::PipelinePtr m_SkinnedShadowPipeline;
         // パイプライン・シェーダー
@@ -209,6 +258,10 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_ShadowPipeline;
         RHI::ShaderPtr m_ShadowVertexShader;
         RHI::ShaderPtr m_ShadowFragmentShader;
+        RHI::PipelinePtr m_ShadowExtraPipeline;
+        RHI::PipelinePtr m_SkinnedShadowExtraPipeline;
+        RHI::ShaderPtr m_ShadowExtraVertexShader;
+        RHI::ShaderPtr m_SkinnedShadowExtraVertexShader;
         RHI::PipelinePtr m_AlphaClipPipeline;
         RHI::PipelinePtr m_SkinnedAlphaClipPipeline;
         RHI::ShaderPtr m_AlphaClipVertexShader;
@@ -279,7 +332,6 @@ namespace NorvesLib::Core::Rendering
         RHI::PipelinePtr m_SkinnedPointShadowAlphaClipPipeline;
         DynamicUniformAllocator m_PointShadowAlphaClipUniformAllocator;
         bool m_bLoggedPointShadowAlphaClipFailure = false;
-        bool m_bPointShadowResourcesReady = false;
         bool m_bPointShadowResourcesFailed = false;
         // 最後に記録したキューブシャドウの灯の数。変わったときだけ記録する。
         uint32_t m_LoggedPointShadowLightCount = 0;

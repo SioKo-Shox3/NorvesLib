@@ -684,6 +684,20 @@ namespace NorvesLib::Core::Rendering
         TextureHandle ORMTexture;
         /** @brief NormalTextureが2チャンネル（BC5）で、Zを戻す必要がある。 */
         bool bNormalTwoChannel = false;
+
+        /** @brief 光線でアルベドの被覆率を閾値と比較するための材質値。 */
+        bool bAlphaMasked = false;
+        float AlphaCutoff = 0.5f;
+        float AlphaCoverageMultiplier = 1.0f;
+
+        /**
+         * @brief パストレーサーだけが読む、平均の色の面に加える線形色と粗さ。
+         *
+         * AverageSurfaceRoughness が 0 以上なら、アルベドの最も粗いミップ × ObjectColor
+         * + AverageSurfaceOffset を面の色とし、金属度を 0 にする。負なら通常の材質を使う。
+         */
+        float AverageSurfaceOffset[3] = {0.0f, 0.0f, 0.0f};
+        float AverageSurfaceRoughness = -1.0f;
     };
 
     inline RayTracingHitMaterialSnapshot MakeRayTracingHitMaterialSnapshot(
@@ -710,6 +724,13 @@ namespace NorvesLib::Core::Rendering
         snapshot.RoughnessTexture = materialData->RoughnessTexture;
         snapshot.ORMTexture = materialData->ORMTexture;
         snapshot.bNormalTwoChannel = materialData->bNormalTwoChannel;
+        if (materialData->Blend == BlendMode::Masked)
+        {
+            snapshot.bAlphaMasked = true;
+            snapshot.AlphaCutoff = materialData->AlphaCutoff;
+            const float coverage = materialData->ShadingParams[ShadingParamCoverageScale];
+            snapshot.AlphaCoverageMultiplier = coverage >= 0.0f ? coverage : 1.0f;
+        }
         return snapshot;
     }
 

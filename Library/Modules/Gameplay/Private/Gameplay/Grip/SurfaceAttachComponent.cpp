@@ -427,7 +427,9 @@ namespace NorvesLib::Modules::Gameplay::Grip
             return;
         }
         const auto rotationMatrix = m_RotationOffset * frameMatrix;
-        const auto rotation = Math::QuaternionUtils::Normalize(Math::QuaternionUtils::FromRotationMatrix(rotationMatrix));
+        // 行ベクトル用の行列の左上 3×3 は回転行列の転置なので、四元数の共役を取って Entity の回転に戻す。
+        const auto rotation = Math::QuaternionUtils::Normalize(
+            Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(rotationMatrix)));
         owner->SetWorldTransform({position, rotation, m_PropScale});
 
         if (IsPulling() && progress >= 1.0f)

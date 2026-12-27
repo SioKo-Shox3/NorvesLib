@@ -326,7 +326,8 @@ namespace NorvesLib::Tools::AssetCook
                 state.Generators = *request.Generators;
             }
             Array<Core::Asset::AssetCookedReference> references;
-            if (!Detail::CookPreparedBatch(stages, request.Jobs, op.Error))
+            Array<SingleAssetCookDiagnostics> diagnostics;
+            if (!Detail::CookPreparedBatch(stages, request.Jobs, diagnostics, op.Error))
             {
                 return false;
             }
@@ -352,7 +353,7 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     return false;
                 }
-                if (!AddCookReportOutputs(request, i, record.Outputs, op.Error))
+                if (!AddCookReportOutputs(request, i, record.Outputs, diagnostics[i], op.Error))
                 {
                     return false;
                 }

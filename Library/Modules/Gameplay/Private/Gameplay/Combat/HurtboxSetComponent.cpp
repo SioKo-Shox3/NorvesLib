@@ -57,9 +57,14 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             return;
         }
+        ReleaseCombatState();
+        Super::EndPlay();
+    }
+
+    void HurtboxSetComponent::ReleaseCombatState()
+    {
         Unregister();
         m_bCombatReady = false;
-        Super::EndPlay();
     }
 
     void HurtboxSetComponent::Finalize()
@@ -68,7 +73,14 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             return;
         }
-        EndPlay();
+        if (bBegunPlay)
+        {
+            EndPlay();
+        }
+        else
+        {
+            ReleaseCombatState();
+        }
         Super::Finalize();
     }
 

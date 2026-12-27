@@ -70,11 +70,14 @@ struct GPUClusterData
     vec4 parentSphere;    // 焼き込み済みの階層: 親のグループの境界球 center.xyz + radius
     uvec4 bakedInfo;      // flags, parentError(asfloat), groupId, pageId
     uvec4 pageInfo;       // x = このクラスタを作ったグループ（もっと細かい子）のページ。最も細かい段は INVALID_PAGE_ID
+                          // y = ExtraVertexBias（int として読む。MEGA_EXTRA_VERTEX_BIAS_NONE は拡張なし）
 };
 
 const uint CLUSTER_FLAG_BAKED_LOD = 1u;
 const uint INVALID_GROUP_ID = 0xFFFFFFFFu;
 const uint INVALID_PAGE_ID = 0xFFFFFFFFu;
+const uint MEGA_EXTRA_VERTEX_BIAS_NONE = 0x80000000u;
+const uint MEGA_DRAW_EXTRA_NONE = 0xFFFFFFFFu;
 // ページの表の区画の値: 常駐していない（GeometryPageTable.h の PAGE_NON_RESIDENT と同じ）
 const uint PAGE_NON_RESIDENT = 0xFFFFFFFFu;
 
@@ -255,6 +258,13 @@ layout(std430, set = 0, binding = 7) readonly buffer SectionBuffer
 layout(std430, set = 0, binding = 8) MEGA_DRAW_OUTPUT_ACCESS buffer DrawInfoBuffer
 {
     uvec2 drawInfos[];
+};
+
+// drawInfos と同じ添字 c で引く。塊の頂点番号 n の拡張は、塊の先頭から 16 × (n + drawExtras[c]) バイト。
+// MEGA_DRAW_EXTRA_NONE は拡張なし。
+layout(std430, set = 0, binding = 27) MEGA_DRAW_OUTPUT_ACCESS buffer DrawExtraBuffer
+{
+    uint drawExtras[];
 };
 
 // set 0, binding 9: BVH のたどりの列（x = インスタンスの番号, y = 節の番号）。容量は固定で、節の列 2 本（段ごとに
@@ -927,6 +937,15 @@ bool AppendSwRasterList(uint commandIndex)
     return true;
 }
 
+uint ComputeDrawExtraWord(MegaInstance instance, GPUClusterData cluster)
+{
+    if (cluster.pageInfo.y == MEGA_EXTRA_VERTEX_BIAS_NONE)
+    {
+        return MEGA_DRAW_EXTRA_NONE;
+    }
+    return uint(int(instance.drawInfo.y) + int(cluster.pageInfo.y));
+}
+
 /**
  * @brief 描画するクラスタのIndirectDrawコマンドを、そのインスタンスの材質の区間へ1つ積む
  *
@@ -969,6 +988,7 @@ void EmitDrawCommand(uint instanceIndex, MegaInstance instance, uint clusterInde
         drawCommands[commandIndex].vertexOffset = int(instance.drawInfo.y) + int(cluster.indexInfo.z); // VertexOffset（塊の先頭から）
         drawCommands[commandIndex].firstInstance = commandIndex;
         drawInfos[commandIndex] = uvec2(instanceIndex, ComputeDebugPayload(clusterIndex, cluster));
+        drawExtras[commandIndex] = ComputeDrawExtraWord(instance, cluster);
 
         if (cullData.swRasterEnabled != 0u)
         {

@@ -78,8 +78,12 @@ namespace NorvesLib::Core
         // ========================================
 
         /**
-         * @brief コンポーネントを追加
+         * @brief コンポーネントを追加し、その場で Initialize を呼びます。
+         * Entity がすでに World に参加していれば、続けて BeginPlay を呼びます。
+         * 未参加の場合は、Entity が World に加わるときに BeginPlay を 1 回だけ呼びます。
+         * World に加わらないまま破棄した場合は、BeginPlay も EndPlay も呼びません。
          * @param component 追加するコンポーネント
+         * @return 追加に成功した場合は true、それ以外は false
          */
         bool AddComponent(Component::Component *component);
 

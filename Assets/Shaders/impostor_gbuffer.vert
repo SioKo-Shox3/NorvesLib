@@ -33,36 +33,36 @@ layout(location = 9) flat out float fragCellResolution;
 layout(location = 10) flat out vec3 fragTint;
 layout(location = 11) flat out float fragLodCrossfade;
 
-// CreateWorldRowVector が作る世界行列は GLSL では S·Q となり、各行に拡縮が掛かる。
-// 行の成分の絶対値の最大が 1e-30 未満の行だけを拡縮 0 とみなす。
-// 極小の拡縮でも行の向きは保たれるので、それ以外の行はこの最大で割ってから正規化する。
-// 拡縮 0 が 1 行なら、残る 2 行の外積で補う。
-// 残る片方の拡縮だけが負の場合（例: 回転なしで (0, -1, 1)）、
-// 拡縮 0 の軸まわりに 180° 回った行列と区別できないため、外積の向きを採る。
-// 2 行なら元の座標軸を残る軸に対して直交化して補い、軸にそろった個体では元の座標軸に戻す。3 行なら単位行列を使う。
+// CreateWorldRowVector が作るワールド行列の左上 3×3 は GLSL では R·S となり、各列に拡縮が掛かる。
+// 各列の成分の絶対値の最大値を m とし、m が 1e-30 未満の列だけを拡縮 0 とみなす。
+// それ以外の列は m で割ってから正規化し、極小の拡縮でも列の向きを保つ。
 // 負の拡縮は正規化後も符号を残し、鏡映した形に合うセルと法線を得る。
+// 拡縮 0 の列が 1 本なら、残る 2 列の外積で補う。
+// 残る片方の拡縮だけが負の場合（回転なしで (0, -1, 1) など）は、
+// 拡縮 0 の軸まわりの 180° 回転と区別できないため、外積の向きを採る。
+// 拡縮 0 の列が 2 本なら、元の座標軸を残った軸に対して直交化して補う。
+// 軸にそろった個体では、補った 2 列が元の座標軸に戻る。
+// 3 本とも拡縮 0 なら単位行列を使う。
+// こうして得た物体からワールドへの回転を転置し、ワールドから物体への回転を返す。
 mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
 {
-    mat3 rotation = mat3(
-        vec3(objectAxes[0][0], objectAxes[1][0], objectAxes[2][0]),
-        vec3(objectAxes[0][1], objectAxes[1][1], objectAxes[2][1]),
-        vec3(objectAxes[0][2], objectAxes[1][2], objectAxes[2][2]));
+    mat3 rotation = objectAxes;
 
     int validCount = 0;
-    int validRow = 0;
-    int degenerateRow = 0;
+    int validColumn = 0;
+    int degenerateColumn = 0;
     for (int i = 0; i < 3; ++i)
     {
-        vec3 absRow = abs(rotation[i]);
-        float m = max(max(absRow.x, absRow.y), absRow.z);
+        vec3 absColumn = abs(rotation[i]);
+        float m = max(max(absColumn.x, absColumn.y), absColumn.z);
         if (m < 1e-30)
         {
-            degenerateRow = i;
+            degenerateColumn = i;
         }
         else
         {
             rotation[i] = normalize(rotation[i] / m);
-            validRow = i;
+            validColumn = i;
             ++validCount;
         }
     }
@@ -73,9 +73,9 @@ mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
     }
     if (validCount == 1)
     {
-        int a = (validRow + 1) % 3;
-        int b = (validRow + 2) % 3;
-        vec3 axis = rotation[validRow];
+        int a = (validColumn + 1) % 3;
+        int b = (validColumn + 2) % 3;
+        vec3 axis = rotation[validColumn];
         vec3 ea = vec3(0.0);
         ea[a] = 1.0;
         vec3 first = ea - dot(ea, axis) * axis;
@@ -96,10 +96,10 @@ mat3 ExtractWorldToObjectRotation(mat3 objectAxes)
     }
     else if (validCount == 2)
     {
-        rotation[degenerateRow] = cross(rotation[(degenerateRow + 1) % 3],
-                                        rotation[(degenerateRow + 2) % 3]);
+        rotation[degenerateColumn] = cross(rotation[(degenerateColumn + 1) % 3],
+                                           rotation[(degenerateColumn + 2) % 3]);
     }
-    return rotation;
+    return transpose(rotation);
 }
 
 void main()

@@ -81,6 +81,8 @@ namespace NorvesLib::Core::Rendering
 
         uint32_t TryAppendDuplicate(const Container::String &cacheKey, Callback &callback);
         EnqueueResult EnqueueOrAppendDuplicateAndSubmit(const RequestPtr &request);
+        void DetachPending(const Container::String &cacheKey);
+        [[nodiscard]] bool IsRegistered(const RequestPtr &request) const;
 
         CompletedBatch DetachCompletedRequests();
         CallbackList TakeCallbacksAndRelease(const RequestPtr &request);

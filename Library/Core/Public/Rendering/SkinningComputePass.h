@@ -156,6 +156,10 @@ namespace NorvesLib::Core::Rendering
         uint32_t OutputVertexBase = 0;
         /** @brief dispatch の 1 次元目のグループ数の上限（実機では SKINNING_MAX_GROUP_COUNT。小さくして 2 次元目へ広げる動きを試せる） */
         uint32_t GroupCountXLimit = SKINNING_MAX_GROUP_COUNT;
+        /** @brief 入力の拡張頂点（MeshVertexExtra の列）。入出力がそろったときだけ使う */
+        RHI::BufferPtr SourceExtras;
+        /** @brief 今のフレームの拡張頂点の書き込み先。先頭の頂点番号は CurrentVertices と同じ */
+        RHI::BufferPtr ExtraVertices;
     };
 
     /**
@@ -177,10 +181,11 @@ namespace NorvesLib::Core::Rendering
         SkinningCompute(const SkinningCompute&) = delete;
         SkinningCompute& operator=(const SkinningCompute&) = delete;
 
-        /** @brief シェーダーとパイプラインを作る。失敗したら false（以降の Record は何もしない） */
+        /** @brief 通常のパイプラインを作れなければ false。拡張用だけ作れなければ通常の変形を続ける */
         bool Initialize(RHI::IDevice* device, ShaderManager* shaderManager);
         void Shutdown();
         bool IsReady() const { return m_Pipeline != nullptr; }
+        bool IsExtraReady() const { return m_ExtraPipeline != nullptr; }
 
         /**
          * @brief 飛行中のフレームの番号の枠を選ぶ。フレームの通し番号が前回と違えば、その枠の使用済みの位置を戻す
@@ -217,6 +222,9 @@ namespace NorvesLib::Core::Rendering
         RHI::ShaderPtr m_Shader;
         RHI::PipelinePtr m_Pipeline;
         FrameUseRing<Use> m_Uses;
+        RHI::ShaderPtr m_ExtraShader;
+        RHI::PipelinePtr m_ExtraPipeline;
+        FrameUseRing<Use> m_ExtraUses;
     };
 
     /** @brief 計算シェーダーでスキニングした描画 1 つぶんの結果（後のパスが読む） */
@@ -273,13 +281,19 @@ namespace NorvesLib::Core::Rendering
         uint64_t PreviousVertexAddress = 0;
         /** @brief 入力の SkinnedMeshVertex の先頭アドレス（BDA が無いときは 0） */
         uint64_t SourceVertexAddress = 0;
+        /** @brief 今のフレームに拡張頂点を出力したか。16B/頂点、接線はワールド空間の half4、色・UV1 は入力のまま */
+        bool bHasVertexExtra = false;
+        /** @brief このインスタンスの先頭頂点の拡張出力アドレス（拡張出力または BDA が無いときは 0） */
+        uint64_t ExtraVertexAddress = 0;
     };
 
     /**
      * @brief スキニングのコンポーネントごとに、今と前のフレームの頂点を計算シェーダーで作る RenderGraph のパス
      *
      * 主カメラに見えるスキニング描画と、影の出力を読むときは影を落とす描画を集め、頂点を詰めた 2 本の
-     * フレームごとのバッファ（今・前。storage・BDA）を RenderGraph の資源として宣言して書く。後のビジビリティバッファの
+     * フレームごとのバッファ（今・前。storage・BDA）を RenderGraph の資源として宣言して書く。
+     * 拡張頂点を持つコンポーネントがあり、拡張用のパイプラインが使えるときは、今のフレームの拡張頂点も
+     * 同じ頂点番号で SkinningExtraVertices に書く。後のビジビリティバッファの
      * ラスタと材質の解決は、名前付きの資源（SkinningCurrentVertices・SkinningPreviousVertices）を Read して
      * GetInstances() の範囲を読む。今の GBuffer の経路は頂点シェーダーのスキニングのままで、このパスには依存しない。
      *
@@ -371,7 +385,8 @@ namespace NorvesLib::Core::Rendering
     private:
         void RecordInstances(ViewRenderContext& context,
                              const RHI::BufferPtr& currentVertices,
-                             const RHI::BufferPtr& previousVertices);
+                             const RHI::BufferPtr& previousVertices,
+                             const RHI::BufferPtr& extraVertices);
         SkinningCompute m_Compute;
         const VisibilityResolvePass* m_ResolvePass = nullptr;
         bool m_bShadowCasterOutput = false;
@@ -382,6 +397,7 @@ namespace NorvesLib::Core::Rendering
         bool m_bLoggedDrop = false;
         RGBufferHandle m_CurrentHandle;
         RGBufferHandle m_PreviousHandle;
+        RGBufferHandle m_ExtraHandle;
         Container::VariableArray<SkinningComputePlanDraw> m_PlanDraws;
         SkinningComputePlan m_Plan;
         Container::VariableArray<SkinningComputeInstance> m_Instances;

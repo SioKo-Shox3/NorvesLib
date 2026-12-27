@@ -51,6 +51,7 @@ namespace NorvesLib::RHI::Vulkan
             uint32_t FrameSlotIndex = UINT32_MAX;
             uint32_t ScopeCount = 0u;
             uint32_t ClosedScopeCount = 0u;
+            uint32_t DroppedScopeCount = 0u;
             bool bQueriesReset = false;
             FixedArray<GPUTimestampScopeRecord, MaximumGPUTimestampScopesPerFrame> Scopes;
         };
@@ -63,6 +64,7 @@ namespace NorvesLib::RHI::Vulkan
             batch.FrameSlotIndex = UINT32_MAX;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.bQueriesReset = false;
             for (GPUTimestampScopeRecord& scope : batch.Scopes)
             {
@@ -84,35 +86,44 @@ namespace NorvesLib::RHI::Vulkan
             batch.SubmissionSerial = 0u;
             batch.ScopeCount = 0u;
             batch.ClosedScopeCount = 0u;
+            batch.DroppedScopeCount = 0u;
             batch.FrameSlotIndex = UINT32_MAX;
             batch.bQueriesReset = true;
             batch.State = GPUTimestampFrameState::Recording;
             return true;
         }
 
-        inline bool TryBeginGPUTimestampScope(GPUTimestampFrameBatch& batch,
-                                              uint32_t frameSlotIndex,
-                                              const char* scopeName,
-                                              GPUTimestampScopeHandle& outHandle)
+        enum class GPUTimestampScopeBeginStatus : uint8_t
+        {
+            Begun,
+            DroppedAtLimit,
+            Invalid
+        };
+
+        inline GPUTimestampScopeBeginStatus TryBeginGPUTimestampScope(
+            GPUTimestampFrameBatch& batch,
+            uint32_t frameSlotIndex,
+            const char* scopeName,
+            GPUTimestampScopeHandle& outHandle)
         {
             outHandle = {};
             if (batch.State != GPUTimestampFrameState::Recording ||
                 !batch.bQueriesReset ||
-                batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+                (batch.FrameSlotIndex != UINT32_MAX && batch.FrameSlotIndex != frameSlotIndex))
             {
-                return false;
+                return GPUTimestampScopeBeginStatus::Invalid;
+            }
+            if (batch.ScopeCount >= MaximumGPUTimestampScopesPerFrame)
+            {
+                if (batch.DroppedScopeCount < UINT32_MAX)
+                {
+                    ++batch.DroppedScopeCount;
+                }
+                return GPUTimestampScopeBeginStatus::DroppedAtLimit;
             }
 
+            batch.FrameSlotIndex = frameSlotIndex;
             const uint32_t scopeIndex = batch.ScopeCount++;
-            if (batch.FrameSlotIndex == UINT32_MAX)
-            {
-                batch.FrameSlotIndex = frameSlotIndex;
-            }
-            if (batch.FrameSlotIndex != frameSlotIndex)
-            {
-                --batch.ScopeCount;
-                return false;
-            }
             GPUTimestampScopeRecord& scope = batch.Scopes[scopeIndex];
             scope.Name = scopeName ? scopeName : "GPU Scope";
             scope.bClosed = false;
@@ -120,7 +131,7 @@ namespace NorvesLib::RHI::Vulkan
             outHandle.FrameSlotIndex = frameSlotIndex;
             outHandle.ScopeIndex = scopeIndex;
             outHandle.FrameNumber = batch.FrameNumber;
-            return true;
+            return GPUTimestampScopeBeginStatus::Begun;
         }
 
         inline bool TryEndGPUTimestampScope(GPUTimestampFrameBatch& batch,
@@ -357,64 +368,6 @@ namespace NorvesLib::RHI::Vulkan
     };
 
     /**
-     * @brief パイプラインステートキャッシュ
-     */
-    struct PipelineStateCache
-    {
-        // グラフィックスパイプラインのキーと生成済みパイプラインのマッピング
-        struct GraphicsPipelineCacheKey
-        {
-            vk::RenderPass renderPass;
-            VariableArray<vk::ShaderModule> shaderModules;
-            VariableArray<vk::VertexInputBindingDescription> vertexBindings;
-            VariableArray<vk::VertexInputAttributeDescription> vertexAttributes;
-            vk::PrimitiveTopology topology;
-            vk::CullModeFlags cullMode;
-            vk::FrontFace frontFace;
-            vk::PolygonMode polygonMode;
-            bool bDepthTestEnable;
-            bool bDepthWriteEnable;
-            vk::CompareOp depthCompareOp;
-            bool bBlendEnable;
-            vk::BlendFactor srcColorBlendFactor;
-            vk::BlendFactor dstColorBlendFactor;
-            vk::BlendOp colorBlendOp;
-            vk::BlendFactor srcAlphaBlendFactor;
-            vk::BlendFactor dstAlphaBlendFactor;
-            vk::BlendOp alphaBlendOp;
-
-            // ハッシュ計算用関数
-            bool operator==(const GraphicsPipelineCacheKey &other) const;
-        };
-
-        struct GraphicsPipelineCacheKeyHash
-        {
-            std::size_t operator()(const GraphicsPipelineCacheKey &key) const;
-        };
-
-        // コンピュートパイプラインのキーと生成済みパイプラインのマッピング
-        struct ComputePipelineCacheKey
-        {
-            vk::ShaderModule computeShader;
-
-            // ハッシュ計算用関数
-            bool operator==(const ComputePipelineCacheKey &other) const;
-        };
-
-        struct ComputePipelineCacheKeyHash
-        {
-            std::size_t operator()(const ComputePipelineCacheKey &key) const;
-        };
-
-        // パイプラインキャッシュ
-        UnorderedMap<GraphicsPipelineCacheKey, vk::Pipeline, GraphicsPipelineCacheKeyHash> graphicsPipelines;
-        UnorderedMap<ComputePipelineCacheKey, vk::Pipeline, ComputePipelineCacheKeyHash> computePipelines;
-
-        // Vulkanパイプラインキャッシュオブジェクト
-        vk::PipelineCache pipelineCache;
-    };
-
-    /**
      * @brief シェーダーバインディングキー（ディスクリプタリソース管理用）
      */
     struct ShaderBindingKey
@@ -493,6 +446,7 @@ namespace NorvesLib::RHI::Vulkan
         GPUTimestampScopeHandle BeginGPUTimestampScope(const char* scopeName) override;
         void EndGPUTimestampScope(GPUTimestampScopeHandle handle) override;
         void EndGPUTimestampFrame() override;
+        bool IsGPUTimestampFrameActive() const override;
         void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                           uint64_t submissionSerial) override;
         void AbortGPUTimestampFrame(uint32_t frameSlotIndex) noexcept override;
@@ -501,11 +455,16 @@ namespace NorvesLib::RHI::Vulkan
             uint64_t completedSubmissionSerial) override;
         void ConsumeCompletedGPUTimestampResults(
             VariableArray<GPUTimestampResult>& outResults) override;
+#if NORVES_ENABLE_STATS
+        uint32_t GetLastRecordedGPUTimestampScopeCount() const override { return m_LastRecordedGPUTimestampScopeCount; }
+        uint32_t GetLastDroppedGPUTimestampScopeCount() const override { return m_LastDroppedGPUTimestampScopeCount; }
+#endif
         void BeginGPUTimestamp(const char* markerName = nullptr) override;
         void EndGPUTimestamp() override;
         float GetLastGPUTimestampDurationMs() const override;
         void BeginDebugMarker(const char* name) override;
         void EndDebugMarker() override;
+        void SetCheckpoint(uint64_t marker) override;
         void Submit(bool bWaitForCompletion = false) override;
 
         void BeginRenderPass(RenderPassPtr renderPass, FramebufferPtr framebuffer) override;
@@ -611,32 +570,6 @@ namespace NorvesLib::RHI::Vulkan
          * @param subresourceRange サブリソース範囲
          */
         void OptimizedTextureBarrier(VulkanTexture *texture, ResourceState newState, const vk::ImageSubresourceRange &subresourceRange);
-
-        /**
-         * @brief グラフィックスパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateGraphicsPipeline(const PipelineStateCache::GraphicsPipelineCacheKey &key);
-
-        /**
-         * @brief コンピュートパイプラインのキャッシュ取得/作成
-         * @param key パイプラインキャッシュキー
-         * @return キャッシュされたパイプライン、または新しく作成されたパイプライン
-         */
-        vk::Pipeline GetOrCreateComputePipeline(const PipelineStateCache::ComputePipelineCacheKey &key);
-
-        /**
-         * @brief パイプラインキャッシュの保存
-         * @param filePath 保存先ファイルパス
-         */
-        void SavePipelineCache(const String &filePath);
-
-        /**
-         * @brief パイプラインキャッシュの読み込み
-         * @param filePath 読み込み元ファイルパス
-         */
-        void LoadPipelineCache(const String &filePath);
 
         /**
          * @brief リソースバリア追跡のリセット
@@ -788,9 +721,6 @@ namespace NorvesLib::RHI::Vulkan
         // リソースバリア追跡
         ResourceBarrierTracker m_barrierTracker;
 
-        // パイプラインステートキャッシュ
-        PipelineStateCache m_pipelineStateCache;
-
         // フレームスロットのGPU処理が完了するまで一時リソースを保持する
         FixedArray<FrameResourceLease, MAX_COMMAND_BUFFERS> m_frameResourceLeases = {};
         // 加速構造の一時作業領域の整列（0 は未取得）
@@ -841,12 +771,15 @@ namespace NorvesLib::RHI::Vulkan
 
         PFN_vkCmdBeginDebugUtilsLabelEXT m_pfnBeginDebugUtilsLabel = nullptr;
         PFN_vkCmdEndDebugUtilsLabelEXT m_pfnEndDebugUtilsLabel = nullptr;
+        PFN_vkCmdSetCheckpointNV m_pfnSetCheckpoint = nullptr;
 
 #if NORVES_ENABLE_STATS
         vk::QueryPool m_timestampQueryPool;
         bool m_bTimestampSupported = false;
         FixedArray<Detail::GPUTimestampFrameBatch, MAX_COMMAND_BUFFERS> m_TimestampFrameBatches;
         VariableArray<GPUTimestampResult> m_CompletedGPUTimestampResults;
+        uint32_t m_LastRecordedGPUTimestampScopeCount = 0u;
+        uint32_t m_LastDroppedGPUTimestampScopeCount = 0u;
         GPUTimestampScopeHandle m_LegacyGPUTimestampScope;
         FixedArray<uint64_t, MAX_COMMAND_BUFFERS> m_DirectFrameSlotSubmissionSerials = {};
         uint64_t m_DirectNextSubmissionSerial = 0u;

@@ -40,6 +40,7 @@ namespace NorvesLib::Core::Asset
 
 namespace NorvesLib::Core::Rendering
 {
+    struct MeshCreateInfo;
     struct SubMesh;
     struct DrawCommand;
     struct SkinnedLodView;
@@ -112,6 +113,24 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+        /// LoadTexture または LoadTextureAsync で読んだテクスチャを手放す。
+        /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
+        /// 読み込み済みの有効な handle を渡すと、キャッシュの登録がそのハンドルと一致するときだけ登録を外す。
+        /// 目録の読み直しなどで登録が消えたり別のハンドルに替わったりしても、渡したハンドルは手放す。
+        /// 別のハンドルの登録と、同じキーで読み込み中の要求はそのまま残す。
+        /// handle を省略するか無効な値を渡すと、現在の登録を外して手放し、読み込み中の要求も取り消す。
+        /// その際、登録も読み込み中の要求もなければ何もしない。
+        /// 取り消した要求の結果は GPU にもキャッシュにも残さず、待っていたコールバックに無効なハンドルを渡す。
+        /// 登録を外すと次の LoadTextureAsync は画像を読み込み直す。別の登録が残っていれば、そのハンドルをコールバックに渡す。
+        /// 同じ登録を使う全員がハンドルを共有する。参照数は数えないため、唯一の利用者だけが呼べる。
+        /// 描画に渡したフレームが使い終わるまで、エンジンがハンドルとテクスチャを保持する。
+        /// 呼び出し側は描画完了を待たなくてよい。呼び出し後に新しく積む描画にはこのハンドルを使わないこと。
+        /// その後は ReleaseTexture と同じ経路で、GPU への提出が完了してからメモリを返す。
+        /// 描画が進まない環境では ClearAllResources か Shutdown まで残る。
+        /// FlushCompletedTextureLoads と同じ GameThread から呼ぶ。読み込みのコールバックの中から呼んでもよい。
+        void ReleaseCachedTexture(const Container::String &path,
+                                  TextureColorEncoding colorEncoding = TextureColorEncoding::Default,
+                                  TextureHandle handle = TextureHandle::Invalid());
         /// CPU の画素からテクスチャを作る要求を積む。GameThread がアセットの GPU の窓の外で作成するのを防ぐ。
         /// 非圧縮の色形式の 2D（TextureType::Texture2D）で、レンダーターゲットや深度ステンシルには使わない。
         /// 部分常駐を使わず、ミップ 0 の画素だけを渡す。幅・高さは 1 以上、深さと配列の要素数は 1 とする。
@@ -258,6 +277,8 @@ namespace NorvesLib::Core::Rendering
                       uint32_t indexCount,
                       const SubMesh* subMeshes,
                       uint32_t subMeshCount);
+        /** @brief 32 ビットのインデックスと任意の第 2 頂点ストリームを含むメッシュを登録する。 */
+        bool Register(MeshDataHandle handle, const MeshCreateInfo& info);
         const MeshGPUData *GetGPUData(MeshDataHandle handle) const;
         bool TryGetSubMeshRanges(MeshDataHandle handle,
                                  Container::FixedArray<SubMeshRange, MAX_MATERIAL_SLOTS>& out,
@@ -421,6 +442,8 @@ namespace NorvesLib::Core::Rendering
         void ReleaseModel(ModelHandle handle);
         // 登録中の Model の数（観測用）
         size_t GetModelCount() const;
+        // 材質が独自の GBuffer プログラムを指定している登録中のメッシュの数
+        uint32_t GetGBufferProgramMeshCount() const;
 
         // MegaGeometry の遮蔽カリング（2パス）を使うか。既定は有効。起動引数 --mega-occlusion=off で無効にすると、
         // 遮蔽の判定なしの従来の1回の判定で描く。起動時（最初のフレームの前）に設定する。
@@ -468,7 +491,8 @@ namespace NorvesLib::Core::Rendering
 
         // GPU が使い終わるまで RHI 資源の破棄を待つ仕組み（ReleaseTexture・ReleaseBuffer が使う）。
         // RenderThread が、フレームの記録の開始（完了済みの提出 serial を渡す）・提出・中止の
-        // それぞれで呼ぶ。呼ばれない環境（ヘッドレスのテスト等）では、解放は即座に破棄される。
+        // それぞれで呼ぶ。BeginRetireFrame は、キャッシュから外したハンドルも描画待ちが済んだ分から手放す。
+        // 一度も記録を開始しない環境では、ReleaseTexture・ReleaseBuffer に渡した資源は即座に破棄される。
         void BeginRetireFrame(uint64_t completedSubmissionSerial);
         void CommitRetireFrame(uint64_t submissionSerial);
         void AbortRetireFrame();

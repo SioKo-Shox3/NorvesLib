@@ -58,17 +58,15 @@ namespace NorvesLib::Modules::Gameplay::Combat
         }
     }
 
-    bool MakeCombatTransformFromRowVectorBasis(const Math::Vector3& translation,
-                                              const Math::Quaternion& rowVectorBasis,
-                                              Math::Transform& out)
+    bool MakeCombatTransform(const Math::Vector3& translation, const Math::Quaternion& rotation,
+                             Math::Transform& out)
     {
-        const auto quaternion = Math::QuaternionUtils::Conjugate(rowVectorBasis);
-        const float length = Math::QuaternionUtils::Length(quaternion);
+        const float length = Math::QuaternionUtils::Length(rotation);
         if (!std::isfinite(length) || length <= Math::Constants::EPSILON)
         {
             return false;
         }
-        out = Math::Transform(translation, Math::QuaternionUtils::Normalize(quaternion));
+        out = Math::Transform(translation, Math::QuaternionUtils::Normalize(rotation));
         return true;
     }
 
@@ -116,8 +114,9 @@ namespace NorvesLib::Modules::Gameplay::Combat
         {
             return false;
         }
-        const auto rotation = Math::MatrixUtils::ExtractRotationRowVector(matrix, scale);
-        const auto basis = Math::QuaternionUtils::FromRotationMatrix(rotation);
-        return MakeCombatTransformFromRowVectorBasis(matrix.GetTranslationRow(), basis, out);
+        // 行ベクトル用の基底は回転行列の転置なので、四元数の共役を取って点を回す向きに戻す。
+        const auto rowBasis = Math::MatrixUtils::ExtractRotationRowVector(matrix, scale);
+        const auto rotation = Math::QuaternionUtils::Conjugate(Math::QuaternionUtils::FromRotationMatrix(rowBasis));
+        return MakeCombatTransform(matrix.GetTranslationRow(), rotation, out);
     }
 } // namespace NorvesLib::Modules::Gameplay::Combat

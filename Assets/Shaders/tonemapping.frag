@@ -1,5 +1,8 @@
 ﻿#version 450
 
+#extension GL_GOOGLE_include_directive : require
+#include "Common/ColorSpace.glsl"
+
 layout(location = 0) in vec2 fragUV;
 
 // シーンカラー（HDR）
@@ -8,7 +11,7 @@ layout(set = 0, binding = 0) uniform sampler2D sceneColor;
 // トーンマッピングパラメータ
 layout(std140, set = 0, binding = 1) uniform ToneMappingParams
 {
-    uint operatorType;  // 0:Reinhard, 1:ACES, 2:Uncharted2, 3:Exposure, 4:ACES 2.0 SDR LUT, 5:中間調まで線形（Khronos PBR Neutral の明部の圧縮）
+    uint operatorType;  // 0:Reinhard, 1:ACES, 2:Uncharted2, 3:Exposure, 4:ACES 2.0 SDR LUT, 5:NeutralLinear, 6:ACES 2.0 HDR LUT
     uint bBypass;
     uint filmGrainSeed;       // フィルムグレインのフレームごとのseed
     // Vignette パラメータ
@@ -25,8 +28,8 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float temperature;        // 色温度シフト (-1..+1, 0=neutral)
     float contrastPivot;      // カメラの差し替えの式のコントラストの軸（表示のリニア値）
     float lookLutIntensity;   // 見た目の3D LUTの混ぜ具合（0で掛けない）
-    float _pad4;
-    float _pad5;
+    float paperWhiteNits;                 // 出力の 1.0 と UI の白に対応する表示の基準白（nit）
+    float outputPeakNits;                 // 表示のピーク以下の出力上限（nit）。HDR LUT では 1000 nit も超えない
     float gradeExposureScale;             // 露出倍率（2^ExposureBias）
     float gradeContrast;                  // log2 空間のコントラスト（1 で変えない）
     float gradeContrastPivot;             // 露出後のシーンリニアの支点（既定 0.18）
@@ -44,11 +47,21 @@ layout(std140, set = 0, binding = 1) uniform ToneMappingParams
     float lookLutWeightB;                 // binding 4 の LUT の重み
     float ditherStrength;                 // sRGB の符号化値でのディザの振幅（0 で無効）
     uint ditherSeed;                      // フレームごとのディザのシード
-    float _pad6;                          // 末尾の詰め物（未使用）
-    float _pad7;                          // 末尾の詰め物（未使用）
+    float hdrLutExposure;                 // 3D 映像の基準白に合わせて HDR LUT の入力に掛ける露出倍率
+    uint bHdr;
+    float filmGrainScale;                 // フィルムグレインの強さに掛ける利用者の倍率
+    float contrastGain;                   // コントラストに掛ける利用者の倍率
+    float colorVisionEnabled;             // 色覚の補正を掛けるとき 1.0、ほかは 0.0
+    uint patternRectCount;
+    // 色覚の補正行列。各行の xyz は入力 RGB に掛ける係数、w は 0。
+    vec4 colorVisionRow0;
+    vec4 colorVisionRow1;
+    vec4 colorVisionRow2;
+    vec4 patternRects[4];
+    vec4 patternNits;
 } params;
 
-// ACES 2.0 SDR 100 nit Rec.709 のベイク3D LUT（display-linear。x=R, y=G, z=B）
+// ACES 2.0 の 3D LUT（SDR は線形 Rec.709、HDR は線形 Rec.2020。x=R, y=G, z=B）
 layout(set = 0, binding = 2) uniform sampler3D colorLut;
 
 // グレーディング用の見た目の3D LUT（sRGBの符号化値で引き、格子点の座標からの符号化値の差分を返す。x=R, y=G, z=B）
@@ -60,15 +73,18 @@ layout(set = 0, binding = 4) uniform sampler3D lookLutB;
 layout(location = 0) out vec4 outColor;
 
 // LUTの shaper（Scripts/BakeAcesOutputLut.py と同じ固定値）
-// u = log2(x / 2^-8 + 1) / log2(2^8 / 2^-8 + 1)、x は [0, 256] へ飽和
+// 入力の上限は SDR が 256、HDR が 1024。
 const uint ACES20_LUT_OPERATOR = 4u;
 const uint NEUTRAL_LINEAR_OPERATOR = 5u;
+const uint ACES20_HDR_LUT_OPERATOR = 6u;
 const uint GRADING_MODE_PROFILE = 2u;
 const float GRADE_INPUT_MAX = 65504.0;
 const float GRADE_COUPLED_MAX = 1e30;
 const float GRADE_DISPLAY_INPUT_MAX = 1e18;
 const float ACES20_LUT_SHAPER_OFFSET = 0.00390625;
 const float ACES20_LUT_SHAPER_MAX = 256.0;
+const float ACES20_HDR_LUT_SHAPER_MAX = 1024.0;
+const float ACES20_HDR_LUT_SHAPER_SPAN = log2(ACES20_HDR_LUT_SHAPER_MAX / ACES20_LUT_SHAPER_OFFSET + 1.0);
 const float ACES20_LUT_SHAPER_SPAN = log2(ACES20_LUT_SHAPER_MAX / ACES20_LUT_SHAPER_OFFSET + 1.0);
 
 // ========================================
@@ -149,6 +165,17 @@ vec3 TonemapAces20Lut(vec3 color)
     float lutSize = float(textureSize(colorLut, 0).x);
     vec3 lutCoord = (shaped * (lutSize - 1.0) + 0.5) / lutSize;
     return textureLod(colorLut, lutCoord, 0.0).rgb;
+}
+
+// LUT の 1.0 は 100 nit。出力は表示の基準白を 1.0 とする線形 Rec.709。
+vec3 TonemapAces20HdrLut(vec3 color)
+{
+    vec3 clamped = clamp(color * params.hdrLutExposure, vec3(0.0), vec3(ACES20_HDR_LUT_SHAPER_MAX));
+    vec3 shaped = clamp(log2(clamped / ACES20_LUT_SHAPER_OFFSET + 1.0) / ACES20_HDR_LUT_SHAPER_SPAN, 0.0, 1.0);
+    float lutSize = float(textureSize(colorLut, 0).x);
+    vec3 lutCoord = (shaped * (lutSize - 1.0) + 0.5) / lutSize;
+    vec3 rec2020 = textureLod(colorLut, lutCoord, 0.0).rgb;
+    return Rec2020ToRec709(rec2020 * (100.0 / params.paperWhiteNits));
 }
 
 // ========================================
@@ -277,7 +304,7 @@ vec3 ApplyGrade(vec3 c)
     }
 
     float pivot = max(params.gradeContrastPivot, 1e-4);
-    float contrast = params.gradeContrast;
+    float contrast = params.gradeContrast * params.contrastGain;
     if (contrast != 1.0)
     {
         c = vec3(GradeContrastChannel(c.r, pivot, contrast),
@@ -417,6 +444,21 @@ vec3 ApplyDither(vec3 displayLinear, uvec2 pixel, uint seed, float strength)
 
 void main()
 {
+    if (params.patternRectCount != 0u)
+    {
+        float nits = 0.0;
+        for (uint i = 0u; i < params.patternRectCount; ++i)
+        {
+            vec4 rect = params.patternRects[i];
+            if (all(greaterThanEqual(fragUV, rect.xy)) && all(lessThan(fragUV, rect.zw)))
+            {
+                nits = params.patternNits[i];
+            }
+        }
+        outColor = vec4(vec3(nits / params.paperWhiteNits), 1.0);
+        return;
+    }
+
     if (params.bBypass != 0u)
     {
         outColor = texture(sceneColor, fragUV);
@@ -448,6 +490,10 @@ void main()
     {
         mapped = TonemapAces20Lut(hdrColor);
     }
+    else if (params.operatorType == ACES20_HDR_LUT_OPERATOR)
+    {
+        mapped = TonemapAces20HdrLut(hdrColor);
+    }
     else if (params.operatorType == NEUTRAL_LINEAR_OPERATOR)
     {
         mapped = TonemapNeutralLinear(hdrColor);
@@ -462,8 +508,8 @@ void main()
 
     // ========================================
     // カラーグレーディング（表示リニアの Rec.709 空間で適用）
-    // gradingMode 2 の Look LUT A・B は ACES 2.0 SDR LUT を含む全演算子の出力に適用できる。
-    // gradingMode 0・1 の従来のグレーディングは ACES 2.0 SDR LUT のときに省く。
+    // gradingMode 2 の Look LUT A・B は ACES 2.0 の両 LUT を含む全演算子の出力に適用できる。
+    // gradingMode 0・1 の従来のグレーディングは ACES 2.0 の両 LUT で省く。
     // ========================================
     if (params.gradingMode == GRADING_MODE_PROFILE)
     {
@@ -472,7 +518,7 @@ void main()
             result = ApplyLookLutBlend(result, params.lookLutIntensity, params.lookLutWeightA, params.lookLutWeightB);
         }
     }
-    else if (params.operatorType != ACES20_LUT_OPERATOR)
+    else if (params.operatorType != ACES20_LUT_OPERATOR && params.operatorType != ACES20_HDR_LUT_OPERATOR)
     {
         // カラーフィルター
         result *= params.colorFilter.rgb * params.colorFilter.w;
@@ -483,14 +529,14 @@ void main()
         if (params.gradingMode == 1u)
         {
             // カメラの差し替え: 知覚的なS字のコントラスト、彩度、輝度を保つ色温度
-            result = ApplyContrastPerceptual(result, params.contrast, params.contrastPivot);
+            result = ApplyContrastPerceptual(result, params.contrast * params.contrastGain, params.contrastPivot);
             result = ApplySaturation(result, params.saturation);
             result = ApplyWhiteBalance(result, params.temperature);
         }
         else
         {
             // コントラスト
-            result = ApplyContrast(result, params.contrast);
+            result = ApplyContrast(result, params.contrast * params.contrastGain);
 
             // 彩度
             result = ApplySaturation(result, params.saturation);
@@ -515,9 +561,11 @@ void main()
     // ========================================
     // フィルムグレイン（出力変換の後、display空間。既定はオフ）
     // ========================================
-    if (params.filmGrainStrength > 0.0)
+    vec3 beforeNoise = result;
+    float grainStrength = params.filmGrainStrength * params.filmGrainScale;
+    if (grainStrength > 0.0)
     {
-        result = ApplyFilmGrain(result, uvec2(gl_FragCoord.xy), params.filmGrainSeed, params.filmGrainStrength);
+        result = ApplyFilmGrain(result, uvec2(gl_FragCoord.xy), params.filmGrainSeed, grainStrength);
     }
 
     if (params.ditherStrength > 0.0)
@@ -525,5 +573,31 @@ void main()
         result = ApplyDither(result, uvec2(gl_FragCoord.xy), params.ditherSeed, params.ditherStrength);
     }
 
+    // sRGB の雑音処理で切り落とされた成分だけ、両方の雑音を掛ける前の値に戻す。
+    if (params.bHdr != 0u && (grainStrength > 0.0 || params.ditherStrength > 0.0))
+    {
+        result = mix(result, beforeNoise, lessThan(beforeNoise, vec3(0.0)));
+        result = mix(result, beforeNoise, greaterThan(beforeNoise, vec3(1.0)));
+    }
+
+    // 色覚の補正後も HDR では Rec.709 の色域外を表す負の成分を保つ。
+    if (params.colorVisionEnabled != 0.0 && params.bHdr != 0u)
+    {
+        result = vec3(dot(params.colorVisionRow0.xyz, result),
+                      dot(params.colorVisionRow1.xyz, result),
+                      dot(params.colorVisionRow2.xyz, result));
+    }
+    else if (params.colorVisionEnabled != 0.0)
+    {
+        result = max(vec3(dot(params.colorVisionRow0.xyz, result),
+                          dot(params.colorVisionRow1.xyz, result),
+                          dot(params.colorVisionRow2.xyz, result)), vec3(0.0));
+    }
+
+    // 見た目の LUT や色覚の補正で HDR LUT のピークを超えることがある。
+    if (params.operatorType == ACES20_HDR_LUT_OPERATOR)
+    {
+        result = ApplyHdrEetf(result, params.paperWhiteNits, min(params.outputPeakNits, 1000.0));
+    }
     outColor = vec4(result, 1.0);
 }

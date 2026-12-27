@@ -38,6 +38,7 @@ namespace NorvesLib::Core
             if (sourceMesh)
             {
                 m_VertexData = sourceMesh->m_VertexData;
+                m_ExtraVertexData = sourceMesh->m_ExtraVertexData;
                 m_IndexData = sourceMesh->m_IndexData;
                 m_VertexLayout = sourceMesh->m_VertexLayout;
                 m_VertexCount = sourceMesh->m_VertexCount;
@@ -87,6 +88,8 @@ namespace NorvesLib::Core
     {
         m_VertexData.clear();
         m_VertexData.shrink_to_fit();
+        m_ExtraVertexData.clear();
+        m_ExtraVertexData.shrink_to_fit();
         m_IndexData.clear();
         m_IndexData.shrink_to_fit();
         m_SubMeshes.clear();
@@ -99,6 +102,7 @@ namespace NorvesLib::Core
     {
         size_t size = 0;
         size += m_VertexData.size();
+        size += m_ExtraVertexData.size() * sizeof(Rendering::MeshVertexExtra);
         size += m_IndexData.size() * sizeof(uint32_t);
         size += m_SubMeshes.size() * sizeof(Rendering::SubMesh);
         size += m_MaterialSlots.size() * sizeof(Rendering::MaterialSlot);
@@ -1243,6 +1247,24 @@ namespace NorvesLib::Core
     Container::TSharedPtr<MeshResource> MeshResource::CreateFromInfo(
         const Rendering::MeshCreateInfo &createInfo)
     {
+        if (!createInfo.ExtraVertexData.empty() && createInfo.ExtraVertexData.size() != createInfo.VertexCount)
+        {
+            NORVES_LOG_WARNING("MeshResource", "拡張の頂点数が一致しないためメッシュを作成できません。vertexCount=%u extraCount=%zu",
+                               createInfo.VertexCount, createInfo.ExtraVertexData.size());
+            return nullptr;
+        }
+
+        const bool isUInt16 = createInfo.IndexType == Rendering::IndexFormat::UInt16;
+        const size_t indexSize = isUInt16 ? sizeof(uint16_t) : sizeof(uint32_t);
+        const size_t indexCount = createInfo.IndexCount;
+        // 必要なバイト数の乗算であふれないよう、読み取れる要素数と比較する。
+        if (indexCount > createInfo.IndexDataSize / indexSize)
+        {
+            NORVES_LOG_ERROR("MeshResource", "index_data_too_small count=%zu type_size=%zu data_size=%zu",
+                             indexCount, indexSize, createInfo.IndexDataSize);
+            return nullptr;
+        }
+
         auto mesh = Container::MakeShared<MeshResource>();
         if (!mesh)
         {
@@ -1259,12 +1281,27 @@ namespace NorvesLib::Core
             mesh->SetVertexData(std::move(vertexData));
             mesh->m_VertexCount = createInfo.VertexCount;
         }
+        mesh->m_ExtraVertexData = createInfo.ExtraVertexData;
 
         // インデックスデータをコピー
-        if (createInfo.IndexData && createInfo.IndexCount > 0)
+        if (createInfo.IndexData && indexCount > 0)
         {
-            Container::VariableArray<uint32_t> indexData(createInfo.IndexCount);
-            std::memcpy(indexData.data(), createInfo.IndexData, createInfo.IndexCount * sizeof(uint32_t));
+            Container::VariableArray<uint32_t> indexData(indexCount);
+            if (isUInt16)
+            {
+                // 入力のアラインメントに依存せず、16ビット値を32ビットに広げる。
+                const auto *bytes = static_cast<const uint8_t *>(createInfo.IndexData);
+                for (size_t i = 0; i < indexCount; ++i)
+                {
+                    uint16_t index;
+                    std::memcpy(&index, bytes + i * indexSize, sizeof(index));
+                    indexData[i] = index;
+                }
+            }
+            else
+            {
+                std::memcpy(indexData.data(), createInfo.IndexData, indexCount * indexSize);
+            }
             mesh->SetIndexData(std::move(indexData));
         }
 

@@ -121,9 +121,7 @@ namespace NorvesLib::Core::Rendering
         void SetGBufferPass(const GBufferPass* gbufferPass) { m_GBufferPass = gbufferPass; }
 
     private:
-        bool CreateTransparentResources(uint32_t width,
-                                        uint32_t height,
-                                        bool bUseRenderGraphInitialStates = false);
+        bool CreateTransparentFramebuffer(uint32_t width, uint32_t height);
         bool PrepareTransparentResources(uint32_t width,
                                          uint32_t height,
                                          const RHI::TexturePtr& sceneColorTexture,
@@ -223,10 +221,11 @@ namespace NorvesLib::Core::Rendering
             bool bValid = false;
         };
 
-        bool AttachmentSignatureEquals(const AttachmentSignature& lhs,
-                                       const AttachmentSignature& rhs) const;
-        bool RenderPassSignatureEquals(const RenderPassSignature& lhs,
-                                       const RenderPassSignature& rhs) const;
+        bool CreateTransparentResources(const RenderPassSignature& signature);
+        bool AttachmentPassSettingsEqual(const AttachmentSignature& lhs,
+                                         const AttachmentSignature& rhs) const;
+        bool AttachmentTargetsEqual(const AttachmentSignature& lhs,
+                                    const AttachmentSignature& rhs) const;
         RenderPassSignature CreateTransparentRenderPassSignature(uint32_t width,
                                                                  uint32_t height,
                                                                  bool bUseRenderGraphInitialStates) const;

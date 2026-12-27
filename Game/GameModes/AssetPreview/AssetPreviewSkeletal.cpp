@@ -8,14 +8,17 @@
 #include "Core/Public/Animation/SkeletalAssetRuntime.h"
 #include "Core/Public/Animation/PoseTypes.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
+#include "Core/Public/Container/StringBuilder.h"
 #include "Core/Public/GameMode/GameModeContext.h"
 #include "Core/Public/GameMode/GameModeScope.h"
 #include "Core/Public/Logging/LogMacros.h"
 #include "Core/Public/Math/MatrixUtils.h"
 #include "Core/Public/Object/Entity.h"
 #include "Core/Public/Object/World.h"
+#include "Core/Public/Resource/GLTFAnalyzer.h"
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -216,7 +219,7 @@ namespace Game::GameModes
             }
             // 外部姿勢の準備にも有効なクリップが必要。失敗時は先頭別名の時刻 0 に戻す。
             component.SetExternalAnimationDriven(false);
-            LOG_WARNING_F("ASSET_PREVIEW_BIND_POSE_UNAVAILABLE path=%s bind の姿勢を設定できないため先頭のクリップの時刻 0 で止めます（有効なクリップが無い場合は描画できません）",
+            LOG_WARNING_F("ASSET_PREVIEW_BIND_POSE_UNAVAILABLE path=%s バインド姿勢を設定できないため、先頭のクリップの時刻 0 で止めます（有効なクリップが無い場合は描画できません）",
                           result.Path.c_str());
         }
 
@@ -276,11 +279,41 @@ namespace Game::GameModes
         }
     } // namespace
 
+    bool DiagnoseAssetPreviewSkeletalLimit(const C::String& path, AssetViewerLimitKind& outKind)
+    {
+        using Core::Skeletal::SkeletalGltfDecodeStatus;
+        try
+        {
+            switch (Core::ResourceIO::GLTFAnalyzer::AnalyzeSkeletal(path).Status)
+            {
+            case SkeletalGltfDecodeStatus::JointLimitExceeded:
+                outKind = AssetViewerLimitKind::Joints;
+                return true;
+            case SkeletalGltfDecodeStatus::InfluenceLimitExceeded:
+                outKind = AssetViewerLimitKind::Influences;
+                return true;
+            case SkeletalGltfDecodeStatus::SubmeshLimitExceeded:
+                outKind = AssetViewerLimitKind::Submeshes;
+                return true;
+            case SkeletalGltfDecodeStatus::MaterialSlotLimitExceeded:
+                outKind = AssetViewerLimitKind::MaterialSlots;
+                return true;
+            default:
+                return false;
+            }
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     struct AssetPreviewSkeletalLoads::State
     {
         struct Request
         {
             uint64_t Id = 0;
+            std::chrono::steady_clock::time_point RequestedAt{};
             bool bPending = false;
         };
         Core::SkeletalAssetRuntime* Runtime = nullptr;
@@ -315,9 +348,11 @@ namespace Game::GameModes
             Core::SkeletalAdmissionResult admission;
             try
             {
+                state->Requests[i].RequestedAt = std::chrono::steady_clock::now();
                 admission = runtime.LoadAsync(C::AnsiStringView(paths[i].c_str(), paths[i].size()),
                     [weak, i](const Core::SkeletalAssetCompletion& completion)
                     {
+                        const auto completedAt = std::chrono::steady_clock::now();
                         auto current = weak.lock();
                         if (!current || !current->bAlive || !current->Requests[i].bPending ||
                             current->Requests[i].Id != completion.RequestId)
@@ -327,6 +362,7 @@ namespace Game::GameModes
                         auto& result = current->Results[i];
                         if (completion.Failure != Core::SkeletalRuntimeFailure::None)
                         {
+                            result.bParseRejected = completion.Failure == Core::SkeletalRuntimeFailure::ParseRejected;
                             result.MissingReason = C::String("skeletal_") + FailureName(completion.Failure);
                         }
                         else if (!completion.Asset)
@@ -336,6 +372,8 @@ namespace Game::GameModes
                         else
                         {
                             result.Asset = completion.Asset;
+                            result.LoadMilliseconds = std::chrono::duration<double, std::milli>(
+                                completedAt - current->Requests[i].RequestedAt).count();
                             result.BindBounds = ComputeBindBounds(*result.Asset);
                             if (!current->ClipName.empty())
                             {
@@ -417,19 +455,26 @@ namespace Game::GameModes
     Core::Component::SkinnedMeshComponent* AttachAssetPreviewSkeletal(
         Core::GameMode::GameModeContext& ctx, Materials::SkinnedMaterialBuilder& builder,
         const AssetPreviewSkeletalResult& result, Core::Rendering::MaterialHandle fallbackMaterial,
-        const Math::Vector3& position, float timeSeconds)
+        const Math::Vector3& position, float timeSeconds, Core::Entity* parent)
     {
         if (!result.Asset)
         {
             return nullptr;
         }
-        auto* entity = ctx.ScopeRef.SpawnObject<Core::Entity>();
+        auto* entity = ctx.ScopeRef.SpawnObject<Core::Entity>(parent);
         if (!entity)
         {
             LOG_ERROR_F("ASSET_PREVIEW_SKELETAL path=%s Entity を生成できませんでした", result.Path.c_str());
             return nullptr;
         }
-        entity->SetPosition(position);
+        if (parent)
+        {
+            entity->SetLocalPosition(position);
+        }
+        else
+        {
+            entity->SetPosition(position);
+        }
         auto* component = ctx.WorldRef.CreateComponent<Core::Component::SkinnedMeshComponent>(entity);
         if (!component)
         {
@@ -449,12 +494,140 @@ namespace Game::GameModes
         {
             if (result.Clip)
             {
-                LOG_WARNING_F("ASSET_PREVIEW_SKELETAL path=%s クリップを設定できなかったため bind の姿勢にします",
+                LOG_WARNING_F("ASSET_PREVIEW_SKELETAL path=%s クリップを設定できなかったため、バインド姿勢にします",
                               result.Path.c_str());
             }
             SetBindPose(*component, result);
         }
         return component;
+    }
+
+    bool SelectAssetPreviewClip(Core::Component::SkinnedMeshComponent& component,
+                                const Core::SkeletalAssetResource& asset, size_t clipIndex,
+                                bool bPlaying, float timeSeconds)
+    {
+        // 外部姿勢を解除すると姿勢が消えるため、先にクリップの所属と読み込み状態を確認する。
+        const auto clip = asset.GetClip(clipIndex);
+        if (!clip || component.GetSkeletalAsset().get() != &asset || !asset.IsLoaded() || !asset.IsValid() ||
+            !clip->IsLoaded() || !clip->IsValid())
+        {
+            return false;
+        }
+
+        const bool bWasExternal = component.IsExternalAnimationDriven();
+        component.SetExternalAnimationDriven(false);
+        if (!component.SetAnimationClip(clip))
+        {
+            if (bWasExternal)
+            {
+                // ビューアの外部姿勢はバインド姿勢。フラグを戻すだけでは復元できない。
+                AssetPreviewSkeletalResult result;
+                result.Asset = component.GetSkeletalAsset();
+                result.Path = asset.GetResourcePath();
+                SetBindPose(component, result);
+            }
+            return false;
+        }
+
+        component.SetLooping(true);
+        component.SetPlaying(bPlaying);
+        component.SetAnimationTimeSeconds(timeSeconds >= 0.0f ? timeSeconds : 0.0f);
+        return true;
+    }
+
+    AssetViewerPlaybackState CaptureAssetPreviewPlayback(const Core::Component::SkinnedMeshComponent& component,
+                                                         const Core::SkeletalAssetResource& asset)
+    {
+        AssetViewerPlaybackState state;
+        state.TimeSeconds = component.GetAnimationTimeSeconds();
+        state.bPlaying = component.IsPlaying();
+        state.bLooping = component.IsLooping();
+        state.PlaybackRate = component.GetPlaybackRate();
+
+        // バインド姿勢でも計算用のクリップが残るので、選択中のものとして扱わない。
+        const auto clip = component.GetAnimationClip();
+        if (!clip || component.IsExternalAnimationDriven())
+        {
+            return state;
+        }
+        for (size_t i = 0; i < asset.GetClipCount(); ++i)
+        {
+            if (asset.GetClip(i).get() == clip.get())
+            {
+                state.bHasClip = true;
+                state.ClipIndex = i;
+                state.ClipName = clip->GetClip().Name;
+                break;
+            }
+        }
+        return state;
+    }
+
+    bool RestoreAssetPreviewPlayback(Core::Component::SkinnedMeshComponent& component,
+                                     const Core::SkeletalAssetResource& asset, const AssetViewerPlaybackState& state)
+    {
+        C::VariableArray<C::String> names(asset.GetClipCount());
+        for (size_t i = 0; i < names.size(); ++i)
+        {
+            if (const auto clip = asset.GetClip(i))
+            {
+                names[i] = clip->GetClip().Name;
+            }
+        }
+
+        size_t index = 0;
+        if (ResolveAssetViewerCarriedClip(state, names, index))
+        {
+            if (const auto clip = asset.GetClip(index))
+            {
+                const float time = ClampAssetViewerCarriedTime(state.TimeSeconds, clip->GetClip().DurationSeconds,
+                                                                state.bLooping);
+                if (SelectAssetPreviewClip(component, asset, index, state.bPlaying, time))
+                {
+                    // クリップを選ぶとループが有効になるので、選択後に元の設定を戻す。
+                    component.SetLooping(state.bLooping);
+                    component.SetPlaybackRate(state.PlaybackRate);
+                    return true;
+                }
+            }
+        }
+
+        AssetPreviewSkeletalResult result;
+        result.Asset = component.GetSkeletalAsset();
+        result.Path = asset.GetResourcePath();
+        ResetAssetPreviewBindPose(component, result);
+        return false;
+    }
+
+    void ResetAssetPreviewBindPose(Core::Component::SkinnedMeshComponent& component,
+                                   const AssetPreviewSkeletalResult& result)
+    {
+        if (result.Asset && result.Asset == component.GetSkeletalAsset())
+        {
+            SetBindPose(component, result);
+        }
+    }
+
+    C::String MakeAssetPreviewClipLabel(size_t index, const C::String& name)
+    {
+        C::StringBuilder label;
+        label.AppendFormat("#%zu %s", index, name.empty() ? "（名前なし）" : name.c_str());
+        return label.ToString();
+    }
+
+    C::VariableArray<AssetPreviewClipEntry> CollectAssetPreviewClips(const Core::SkeletalAssetResource& asset)
+    {
+        C::VariableArray<AssetPreviewClipEntry> entries;
+        const size_t count = asset.GetClipCount();
+        entries.reserve(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (const auto clip = asset.GetClip(i))
+            {
+                entries.push_back({i, MakeAssetPreviewClipLabel(i, clip->GetClip().Name)});
+            }
+        }
+        return entries;
     }
 } // namespace Game::GameModes
 

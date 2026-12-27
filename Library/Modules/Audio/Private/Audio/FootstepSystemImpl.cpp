@@ -1,8 +1,8 @@
 ﻿// 接地した地表と歩様から足音を引き、濡れと水深に応じた層をワールド座標で鳴らす。
 #include "Audio/FootstepSystemImpl.h"
 
-#include "Audio/AudioClipResource.h"
 #include "Audio/SoundSystem.h"
+#include "Debug/DebugConfig.h"
 #include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 
@@ -19,13 +19,18 @@ namespace NorvesLib::Modules::Audio::Private
     namespace
     {
         constexpr StringView DefaultName("default");
+        constexpr size_t kMaxFallbackNames = 8;
         constexpr uint32_t kRefusalLimit = 3;
 
-        bool HasStereoClip(const SoundDefinition& definition)
+        void WriteFootstepKey(Core::Container::String& key, StringView gait, StringView surface)
         {
-            return std::any_of(definition.Clips.begin(), definition.Clips.end(), [](const auto& clip) {
-                return clip && clip->IsValid() && clip->GetFormat().ChannelCount == 2;
-            });
+            constexpr StringView prefix("footstep.");
+            key.clear();
+            key.reserve(prefix.size() + gait.size() + 1 + surface.size());
+            key.append(prefix.data(), prefix.size());
+            key.append(gait.data(), gait.size());
+            key += '.';
+            key.append(surface.data(), surface.size());
         }
 
         size_t RandomIndex(Random::Generator& generator, size_t last)
@@ -48,35 +53,26 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return std::clamp((value - begin) / (end - begin), 0.0f, 1.0f);
         }
+    } // 無名名前空間
 
-        bool HasSameClipContent(const AudioPcmFormat& a, uint64_t leftFrames, Core::Container::Span<const uint8_t> leftBytes,
-                                const AudioPcmFormat& b, uint64_t rightFrames, Core::Container::Span<const uint8_t> rightBytes)
-        {
-            if (a.SampleRate != b.SampleRate || a.ChannelCount != b.ChannelCount ||
-                a.BitsPerSample != b.BitsPerSample || a.BlockAlignment != b.BlockAlignment ||
-                leftFrames != rightFrames)
-            {
-                return false;
-            }
-            return leftBytes.size() == rightBytes.size() &&
-                   (leftBytes.data() == rightBytes.data() ||
-                    std::memcmp(leftBytes.data(), rightBytes.data(), leftBytes.size()) == 0);
-        }
+    FootstepSystemImpl::PlayedClip FootstepSystemImpl::PlayedClip::FromClip(const SoundClip& clip)
+    {
+        return {clip.GetPayloadBlob(), clip.GetFormat(), clip.GetFrameCount(), clip.IsStream()};
+    }
 
-        bool IsSameClip(const AudioClipResource* left, const AudioClipResource* right)
+    bool FootstepSystemImpl::PlayedClip::HasSameContent(const PlayedClip& other) const
+    {
+        // 音量などのヘッダ情報は比べず、ストリームは圧縮したまま照合する。
+        if (bStream != other.bStream || FrameCount != other.FrameCount ||
+            Format.SampleRate != other.Format.SampleRate || Format.ChannelCount != other.Format.ChannelCount ||
+            Format.BitsPerSample != other.Format.BitsPerSample || Format.BlockAlignment != other.Format.BlockAlignment ||
+            Payload.IsEmpty() || Payload.GetSize() != other.Payload.GetSize())
         {
-            if (left == right)
-            {
-                return true;
-            }
-            if (!left || !right || !left->IsValid() || !right->IsValid())
-            {
-                return false;
-            }
-            return HasSameClipContent(left->GetFormat(), left->GetFrameCount(), left->GetPcmBytes(),
-                                      right->GetFormat(), right->GetFrameCount(), right->GetPcmBytes());
+            return false;
         }
-    } // namespace
+        return Payload.GetData() == other.Payload.GetData() ||
+               std::memcmp(Payload.GetData(), other.Payload.GetData(), Payload.GetSize()) == 0;
+    }
 
     FootstepSystemImpl::FootstepSystemImpl(Random::Generator generator)
         : m_Generator(std::move(generator))
@@ -94,10 +90,17 @@ namespace NorvesLib::Modules::Audio::Private
         m_SurfaceQuery = query;
     }
 
+    void FootstepSystemImpl::SetSurfaceFallback(IFootstepSurfaceFallback* fallback)
+    {
+        m_SurfaceFallback = fallback;
+    }
+
     void FootstepSystemImpl::Shutdown()
     {
         m_SoundSystem = nullptr;
         m_SurfaceQuery = nullptr;
+        m_SurfaceFallback = nullptr;
+        m_FallbackNames.clear();
         for (auto& layers : m_EntryLayers)
         {
             layers.Dry = Layer{};
@@ -114,7 +117,7 @@ namespace NorvesLib::Modules::Audio::Private
         {
             return {};
         }
-        return {true, HasStereoClip(*definition)};
+        return {true, definition->HasStereoClip()};
     }
 
     AudioResult FootstepSystemImpl::Reload(Core::Container::Span<const uint8_t> jsonBytes, FootstepReloadReport& outReport)
@@ -217,12 +220,12 @@ namespace NorvesLib::Modules::Audio::Private
                                                             PlayedClip lastPlayed) const
     {
         Layer layer;
-        Core::Container::VariableArray<const AudioClipResource*> uniqueClips;
+        Core::Container::VariableArray<PlayedClip> uniqueClips;
         size_t last = SIZE_MAX;
         for (SoundId id : sounds)
         {
             const auto* definition = m_SoundSystem->FindDefinition(id);
-            if (!definition || HasStereoClip(*definition))
+            if (!definition || definition->HasStereoClip())
             {
                 LOG_WARNING_F("FOOTSTEP_SOUND_EXCLUDED sound=%s reason=%s 足音の候補から音を外しました",
                               id.ToString().c_str(), definition ? "stereo" : "missing");
@@ -230,21 +233,20 @@ namespace NorvesLib::Modules::Audio::Private
             }
             for (uint32_t i = 0; i < definition->Clips.size(); ++i)
             {
-                const auto* clip = definition->Clips[i].get();
-                if (!clip || !clip->IsValid())
+                const SoundClip& clip = definition->Clips[i];
+                if (!clip.IsValid())
                 {
                     continue;
                 }
+                auto content = PlayedClip::FromClip(clip);
                 if (std::none_of(uniqueClips.begin(), uniqueClips.end(),
-                                 [clip](const auto* seen) { return IsSameClip(clip, seen); }))
+                                 [&content](const PlayedClip& seen) { return content.HasSameContent(seen); }))
                 {
-                    if (lastPlayed.Pcm.IsValid() && !lastPlayed.Pcm.IsEmpty() &&
-                        HasSameClipContent(clip->GetFormat(), clip->GetFrameCount(), clip->GetPcmBytes(),
-                                           lastPlayed.Format, lastPlayed.FrameCount, lastPlayed.Pcm.GetSpan()))
+                    if (content.HasSameContent(lastPlayed))
                     {
                         last = layer.Candidates.size();
                     }
-                    uniqueClips.push_back(clip);
+                    uniqueClips.push_back(std::move(content));
                     layer.Candidates.push_back({id, i});
                 }
             }
@@ -313,18 +315,16 @@ namespace NorvesLib::Modules::Audio::Private
         m_bCandidatesDirty = false;
     }
 
-    uint32_t FootstepSystemImpl::ResolveEntry(StringView gait, StringView surface) const
+    uint32_t FootstepSystemImpl::ResolveEntry(StringView gait, Core::Container::Span<const StringView> surfaces) const
     {
         const StringView gaits[] = {gait, DefaultName};
-        const StringView surfaces[] = {surface, DefaultName};
         const int gaitCount = gait == DefaultName ? 1 : 2;
-        const int surfaceCount = surface == DefaultName ? 1 : 2;
         for (int g = 0; g < gaitCount; ++g)
         {
-            for (int s = 0; s < surfaceCount; ++s)
+            for (const StringView surface : surfaces)
             {
                 uint64_t hash;
-                if (ComputeFootstepKeyHash(gaits[g], surfaces[s], hash))
+                if (ComputeFootstepKeyHash(gaits[g], surface, hash))
                 {
                     const auto found = m_Active.EntryIndexByHash.find(hash);
                     if (found != m_Active.EntryIndexByHash.end())
@@ -341,10 +341,7 @@ namespace NorvesLib::Modules::Audio::Private
     {
         ++m_Diagnostics.UnresolvedCount;
         auto& key = m_Diagnostics.LastUnresolvedKey;
-        key = "footstep.";
-        key.append(gait.data(), gait.size());
-        key += '.';
-        key.append(surface.data(), surface.size());
+        WriteFootstepKey(key, gait, surface);
         if (m_WarnedKeys.insert(Core::IdentityHash(key.data(), key.size())).second)
         {
             LOG_WARNING_F("FOOTSTEP_UNRESOLVED key=%s 地表と歩様に対応する足音がありません", key.c_str());
@@ -354,6 +351,10 @@ namespace NorvesLib::Modules::Audio::Private
     AudioResult FootstepSystemImpl::SubmitFootfall(const FootfallEvent& event)
     {
         ++m_Diagnostics.SubmittedCount;
+#if NORVES_ENABLE_STATS
+        m_Diagnostics.LastRequestedKey.clear();
+        m_Diagnostics.LastResolvedKey.clear();
+#endif
         if (!m_bHasActive)
         {
             ++m_Diagnostics.DroppedNoDefinitionCount;
@@ -376,7 +377,38 @@ namespace NorvesLib::Modules::Audio::Private
         }
         const StringView surface = ground.SurfaceName.empty() ? DefaultName : StringView(ground.SurfaceName);
         const StringView gait = event.GaitId < m_Active.GaitNames.size() ? StringView(m_Active.GaitNames[event.GaitId]) : DefaultName;
-        const uint32_t index = ResolveEntry(gait, surface);
+        StringView surfaces[kMaxFallbackNames + 2] = {surface};
+        size_t surfaceCount = 1;
+        if (m_SurfaceFallback && !ground.SurfaceName.empty())
+        {
+            m_FallbackNames.clear();
+            m_SurfaceFallback->AppendFallbackNames(surface, m_FallbackNames);
+            for (const StringView name : m_FallbackNames)
+            {
+                if (name.empty() || name == DefaultName ||
+                    std::find(surfaces, surfaces + surfaceCount, name) != surfaces + surfaceCount)
+                {
+                    continue;
+                }
+                surfaces[surfaceCount++] = name;
+                if (surfaceCount == 1 + kMaxFallbackNames)
+                {
+                    break;
+                }
+            }
+        }
+        if (surface != DefaultName)
+        {
+            surfaces[surfaceCount++] = DefaultName;
+        }
+        const uint32_t index = ResolveEntry(gait, {surfaces, surfaceCount});
+#if NORVES_ENABLE_STATS
+        WriteFootstepKey(m_Diagnostics.LastRequestedKey, gait, surface);
+        if (index != UINT32_MAX)
+        {
+            m_Diagnostics.LastResolvedKey = m_Active.Entries[index].Key;
+        }
+#endif
         if (index == UINT32_MAX)
         {
             RecordUnresolved(gait, surface);
@@ -402,6 +434,7 @@ namespace NorvesLib::Modules::Audio::Private
         params.Spatialization = AudioSpatialization::World3D;
         params.Spatial = {};
         params.OwnerKey = 0;
+        params.SourceEntity = event.Entity;
 
         bool played = false;
         AudioResult result = AudioResult::Success;
@@ -429,7 +462,7 @@ namespace NorvesLib::Modules::Audio::Private
                     layer.Draws.Commit();
                 }
                 const auto& clip = m_SoundSystem->FindDefinition(candidate.Sound)->Clips[candidate.ClipIndex];
-                layer.LastPlayed = {clip->GetPcmBlob(), clip->GetFormat(), clip->GetFrameCount()};
+                layer.LastPlayed = PlayedClip::FromClip(clip);
             }
             else
             {

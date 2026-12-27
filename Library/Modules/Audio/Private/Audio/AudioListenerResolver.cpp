@@ -87,6 +87,7 @@ namespace NorvesLib::Modules::Audio::Private
                                                       Core::Container::Span<AudioListenerComponent* const> listeners,
                                                       float deltaSeconds)
     {
+        ClearResolvedEntity();
         const auto* selected = SelectAudioListener(listeners);
         const bool implicitCamera = selected == nullptr;
         const AudioListenerMode mode = implicitCamera ? AudioListenerMode::MainCamera : *selected->getMode();
@@ -98,18 +99,18 @@ namespace NorvesLib::Modules::Audio::Private
         }
         else if (mode != AudioListenerMode::MainCamera)
         {
-            const auto* owner = selected->GetOwner();
-            if (!owner)
+            m_ResolvedEntity = selected->GetOwner();
+            if (!m_ResolvedEntity)
             {
                 reason = "entity_missing";
             }
             else if (mode == AudioListenerMode::Hybrid)
             {
-                pose.Position = owner->GetWorldTransform().position;
+                pose.Position = m_ResolvedEntity->GetWorldTransform().position;
             }
             else
             {
-                pose = MakeAudioListenerPose(owner->GetWorldTransform());
+                pose = MakeAudioListenerPose(m_ResolvedEntity->GetWorldTransform());
             }
         }
         const bool fallback = reason != nullptr;
@@ -154,6 +155,7 @@ namespace NorvesLib::Modules::Audio::Private
 
     void AudioListenerResolver::Reset() noexcept
     {
+        ClearResolvedEntity();
         m_PreviousPosition = Math::Vector3::Zero;
         m_PreviousSelection = nullptr;
         m_bHasPreviousPosition = false;

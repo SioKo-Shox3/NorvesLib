@@ -17,6 +17,7 @@
 #include "Rendering/RenderThread.h"
 #include "Rendering/DebugDrawQueue.h"
 #include "Rendering/RayTracingSceneSubsystem.h"
+#include "Rendering/QualityManager.h"
 
 namespace NorvesLib::Core
 {
@@ -176,6 +177,12 @@ namespace NorvesLib::Core
         Rendering::RayTracingSceneSubsystem& GetRayTracingSceneSubsystem() { return m_RayTracingSceneSubsystem; }
         const Rendering::RayTracingSceneSubsystem& GetRayTracingSceneSubsystem() const { return m_RayTracingSceneSubsystem; }
 
+        /// @brief 描画品質のティアを管理するオブジェクトへの参照を返す。
+        Rendering::QualityManager& GetQualityManager() { return m_QualityManager; }
+
+        /// @brief 描画品質のティアを管理するオブジェクトへの const 参照を返す。
+        const Rendering::QualityManager& GetQualityManager() const { return m_QualityManager; }
+
         SkeletalAssetSession& GetSkeletalAssetSession()
         {
             return m_SkeletalAssetSession;
@@ -222,6 +229,7 @@ namespace NorvesLib::Core
         Rendering::RenderThread m_RenderThread;                 ///< レンダースレッド
         Rendering::DebugDrawQueue m_DebugDraw;                  ///< デバッグ描画キュー
         Rendering::RayTracingSceneSubsystem m_RayTracingSceneSubsystem; ///< レイトレーシングシーン管理
+        Rendering::QualityManager m_QualityManager;             ///< 描画品質のティア
     };
 
     /**

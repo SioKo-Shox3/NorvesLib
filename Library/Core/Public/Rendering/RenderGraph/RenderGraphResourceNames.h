@@ -37,6 +37,9 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
         Identity::Literal("Skinning.CurrentVertices", sizeof("Skinning.CurrentVertices") - 1);
     inline constexpr Identity SkinningPreviousVertices =
         Identity::Literal("Skinning.PreviousVertices", sizeof("Skinning.PreviousVertices") - 1);
+    // 今のフレームの拡張頂点（ワールド空間の接線・色・UV1。1 頂点 16 バイト）
+    inline constexpr Identity SkinningExtraVertices =
+        Identity::Literal("Skinning.ExtraVertices", sizeof("Skinning.ExtraVertices") - 1);
     // ビジビリティバッファ: 画素ごとの ID（R32_UINT。深度は GBuffer.Depth を共有）と、フレームごとの描画の記録の表
     inline constexpr Identity VisBufferId = Identity::Literal("VisBuffer.Id", sizeof("VisBuffer.Id") - 1);
     inline constexpr Identity VisBufferDrawRecords =
@@ -92,6 +95,11 @@ namespace NorvesLib::Core::Rendering::RenderGraphResourceNames
     inline constexpr Identity SceneDepth = Identity::Literal("Scene.Depth", sizeof("Scene.Depth") - 1);
     // TAA の前に描く半透明・粒子の被覆率(R8_UNORM)。書き手が積み、TemporalAAPass が現在の色の割合を 1 へ寄せる
     inline constexpr Identity SceneReactive = Identity::Literal("Scene.Reactive", sizeof("Scene.Reactive") - 1);
+    // 重要な物の輪郭のマスク(R8_UNORM。画素の値 = HighlightTag ÷ 255)。HighlightMaskPass が書き、HighlightOutlinePass が読む
+    inline constexpr Identity HighlightMask = Identity::Literal("Highlight.Mask", sizeof("Highlight.Mask") - 1);
+    // 輪郭のマスクと同じ画素に、タグを書いた物の深度（D32_FLOAT、ジッタを外した投影）を持つ。
+    // HighlightMaskPass が書き、HighlightOutlinePass が読む。
+    inline constexpr Identity HighlightDepth = Identity::Literal("Highlight.Depth", sizeof("Highlight.Depth") - 1);
     inline constexpr Identity LightingIndirectSpecular =
         Identity::Literal("Lighting.IndirectSpecular", sizeof("Lighting.IndirectSpecular") - 1);
     inline constexpr Identity LightingSpecularReflectance =

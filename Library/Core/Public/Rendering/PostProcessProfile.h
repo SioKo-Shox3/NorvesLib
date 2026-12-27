@@ -39,18 +39,24 @@ namespace NorvesLib::Core::Rendering
     {
         float Temperature = 0.0f; // -1～1。正で暖色。
         float Tint = 0.0f;        // -1～1。正で緑からマゼンタ方向。
+
+        bool operator==(const PostProcessWhiteBalance&) const = default;
     };
 
     struct PostProcessShadowLift
     {
         float Amount = 0.0f;  // 0～1。
         float RangeEV = 2.0f; // 0.25～8。支点から何 EV 下までを持ち上げるか。
+
+        bool operator==(const PostProcessShadowLift&) const = default;
     };
 
     struct PostProcessHighlightRolloff
     {
         float Start = 1.0f;    // 0.05～64。シーンリニアの輝度。
         float Strength = 0.0f; // 0～1。0 で無効。
+
+        bool operator==(const PostProcessHighlightRolloff&) const = default;
     };
 
     struct PostProcessProtectedHue
@@ -59,6 +65,8 @@ namespace NorvesLib::Core::Rendering
         float CenterDeg = 210.0f; // 0 以上 360 未満。
         float WidthDeg = 40.0f;   // 0～180。
         float Keep = 1.0f;        // 0～1。
+
+        bool operator==(const PostProcessProtectedHue&) const = default;
     };
 
     struct PostProcessGrade
@@ -73,6 +81,8 @@ namespace NorvesLib::Core::Rendering
         float ShadowTint[3] = {1.0f, 1.0f, 1.0f}; // 各 0～4。線形 RGB の乗算。
         float HighlightTint[3] = {1.0f, 1.0f, 1.0f}; // 各 0～4。線形 RGB の乗算。
         PostProcessProtectedHue ProtectedHue;
+
+        bool operator==(const PostProcessGrade&) const = default;
     };
 
     struct PostProcessVignette
@@ -80,6 +90,8 @@ namespace NorvesLib::Core::Rendering
         float Intensity = 0.0f; // 0～1。
         float Radius = 0.8f;    // 0～2。
         float Softness = 0.5f;  // 0.001～2。
+
+        bool operator==(const PostProcessVignette&) const = default;
     };
 
     struct PostProcessLens
@@ -88,6 +100,8 @@ namespace NorvesLib::Core::Rendering
         float Grain = 0.0f;                     // 0～1。
         float ChromaticAberrationPixels = 0.0f; // 0～16 ピクセル。
         float LensDirtIntensity = 0.0f;         // 0～4。
+
+        bool operator==(const PostProcessLens&) const = default;
     };
 
     struct PostProcessLook
@@ -98,6 +112,9 @@ namespace NorvesLib::Core::Rendering
         const char* LutB = nullptr;
         float Blend = 0.0f;     // 0～1。0 で LutA、1 で LutB。
         float Intensity = 1.0f; // 0～1。元の値に対する LUT の適用率。
+
+        // LUT は借りた文字列のポインタで比べる。
+        bool operator==(const PostProcessLook&) const = default;
     };
 
     /** @brief カメラごとにコピーできる、中立値を既定としたポストプロセス設定。 */
@@ -115,6 +132,8 @@ namespace NorvesLib::Core::Rendering
         static PostProcessSettings Lerp(const PostProcessSettings& a, const PostProcessSettings& b, float t);
         /** @brief 指定した欄の組だけを補間する。bValid は a のまま保持する。 */
         static PostProcessSettings LerpMasked(const PostProcessSettings& a, const PostProcessSettings& b, float t, uint32_t mask);
+
+        bool operator==(const PostProcessSettings&) const = default;
     };
 
     struct PostProcessProfile
@@ -122,6 +141,8 @@ namespace NorvesLib::Core::Rendering
         Identity Name;
         PostProcessSettings Settings;
         uint32_t OverrideMask = PostProcessFields::All;
+
+        bool operator==(const PostProcessProfile&) const = default;
     };
 
     /** @brief postprocess.v1 を読み、成功したときだけ出力を更新する。未知のキーは警告して捨てる。 */
@@ -145,6 +166,10 @@ namespace NorvesLib::Core::Rendering
         bool SetSource(const Container::AnsiString& assetRoot, Container::AnsiStringView path);
         /** @brief 前フレームからの秒数で変更を調べ、新しい正常値を採ったときだけ true を返す。 */
         bool Poll(double deltaSeconds);
+        /** @brief 追跡中のファイルを即座に読み直し、最新の内容が有効なら true を返す。 */
+        bool Reload();
+        /** @brief プロファイルを保持し、最新の読み込みと解析がともに成功していれば true を返す。 */
+        bool IsCurrentValid() const;
         bool HasProfile() const;
         const PostProcessProfile& GetProfile() const;
         const Container::String& GetLastError() const;
@@ -155,6 +180,7 @@ namespace NorvesLib::Core::Rendering
         Container::String m_LastError;
         bool m_bHasProfile = false;
         bool m_bReadFailed = false;
+        bool m_bParseFailed = false;
     };
 
     enum class PostProcessLayer : uint8_t

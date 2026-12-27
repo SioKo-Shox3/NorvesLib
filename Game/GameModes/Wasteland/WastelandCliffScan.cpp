@@ -2,6 +2,7 @@
 
 #include "Core/Public/Container/Span.h"
 #include "Core/Public/Engine/NorvesEngine.h"
+#include "Core/Public/Math/QuaternionUtils.h"
 #include "Core/Public/Platform/PlatformFile.h"
 #include "Core/Public/Platform/RuntimePaths.h"
 #include "Core/Public/Text/JsonDocument.h"
@@ -197,9 +198,10 @@ namespace Game::GameModes::WastelandCliffScan
             }
             placement.Position = NorvesLib::Math::Vector3(static_cast<float>(position[0]), static_cast<float>(position[1]),
                                                           static_cast<float>(position[2]));
-            placement.Rotation =
-                NorvesLib::Math::Quaternion(static_cast<float>(rotation[0] / length), static_cast<float>(rotation[1] / length),
-                                            static_cast<float>(rotation[2] / length), static_cast<float>(rotation[3] / length));
+            const NorvesLib::Math::Quaternion tableRotation(
+                static_cast<float>(rotation[0] / length), static_cast<float>(rotation[1] / length),
+                static_cast<float>(rotation[2] / length), static_cast<float>(rotation[3] / length));
+            placement.Rotation = NorvesLib::Math::QuaternionUtils::Conjugate(tableRotation);
             placement.Scale = static_cast<float>(scale);
             table.Placements.push_back(placement);
         }

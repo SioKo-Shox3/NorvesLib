@@ -1,4 +1,4 @@
-﻿// 操舵アーキタイプの JSON を検証し、論理パスごとの設定を保持する。
+﻿// アーキタイプの JSON を検証し、操舵と知覚の設定を論理パスごとに保持する。
 #include "AI/Archetype/SteeringArchetype.h"
 
 #include "Asset/AssetFileReader.h"
@@ -293,6 +293,13 @@ namespace NorvesLib::Modules::AI
             }
             if (name == "perches")
                 return ReadPerches(value, parsed, error);
+            if (name == "perception")
+            {
+                if (!ReadSettings(value, key, {{"eyeHeight", &parsed.EyeHeight}}, error))
+                    return false;
+                parsed.bHasEyeHeight = value.HasMember("eyeHeight");
+                return true;
+            }
             return Fail(error, key, "は未知のキーです");
         }))
             return false;

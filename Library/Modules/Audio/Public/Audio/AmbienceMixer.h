@@ -25,14 +25,15 @@ namespace NorvesLib::Modules::Audio
         float CanopyDensity = 0.0f;  ///< 樹冠の密度（0～1）。
         float GrassDensity = 0.0f;   ///< 草擦れの層が使う足元の草の密度（0～1）。
         float Wetness = 0.0f;        ///< 濡れ（0～1）。
+        float CloudCover = 0.0f;     ///< 雲量（0～1）。
     };
 
     /// 曲線が参照する入力の欄。JSON では小文字のスネークケースで指定する。
     enum class AudioEnvironmentInput : uint8_t
     {
-        Rain, WindSpeed, WindGust, Fog, TimeOfDayHours, Indoor, CanopyDensity, GrassDensity, Wetness
+        Rain, WindSpeed, WindGust, Fog, TimeOfDayHours, Indoor, CanopyDensity, GrassDensity, Wetness, CloudCover
     };
-    inline constexpr uint32_t kAudioEnvironmentInputCount = 9;
+    inline constexpr uint32_t kAudioEnvironmentInputCount = 10;
 
     /// JSON で使う入力名を返す。範囲外なら空文字列を返す。
     [[nodiscard]] const char* GetAudioEnvironmentInputName(AudioEnvironmentInput input) noexcept;

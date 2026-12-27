@@ -434,7 +434,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
             afterState.Generation = draft.StateGeneration;
-            if (!Detail::CookPreparedBatch(stages, request.Jobs, op.Error))
+            Array<SingleAssetCookDiagnostics> diagnostics;
+            if (!Detail::CookPreparedBatch(stages, request.Jobs, diagnostics, op.Error))
             {
                 return false;
             }
@@ -452,7 +453,7 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return Fail(op.Error, "update_staged_capture");
                 }
-                if (!AddCookReportOutputs(request, assetIndex, record.Outputs, op.Error))
+                if (!AddCookReportOutputs(request, assetIndex, record.Outputs, diagnostics[i], op.Error))
                 {
                     return false;
                 }

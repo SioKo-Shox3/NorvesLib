@@ -4,6 +4,11 @@
 #
 # 使い方: python Scripts/CheckCaptureMetrics.py <撮影の出力ディレクトリ> [--views horizon,overview]
 #         [--timing] [--configuration RelWithDebInfo] [--min-frames N]
+#         [--budget <json>] [--no-stale-check]
+# --budget は --timing の有無にかかわらず、選んだ各視点の p95 を予算と比べる。省略または null の予算は無視する。
+# metrics.json にフレーム間隔の p95 がないため、frame_ms には cpu_frame_ms_p95 と gpu_frame_ms_p95 の大きい方を使う。
+# どちらかが欠ければ frame_ms の検査は失敗する。passes は名前が完全に一致する全件を調べる。vram_mb と hitch は検査しない。
+# --no-stale-check は metrics.json と Game.exe の更新日時の比較だけを省く。
 # --timing では、シーンの組み立ての完了（scene_ready と scene_ready_frame）が記録されていることも見る。
 # --min-frames N は、計測の有効な標本（gpu_timing.valid_samples。シーンの初期配置と公開の完了の後の描画フレームから
 # ウォームアップと末尾を件数で除いた窓の件数）が N 件以上で、計測の開始のフレーム（timing_start_frame）が記録され、
@@ -17,6 +22,7 @@
 import argparse
 import fnmatch
 import json
+import math
 import os
 import sys
 
@@ -44,11 +50,76 @@ def match_entries(entries, key, pattern):
             if entry.get(key) == pattern or ("*" in pattern and fnmatch.fnmatchcase(entry.get(key, ""), pattern))]
 
 
+BUDGET_FIELDS = {
+    "frame_ms": ("cpu_frame_ms_p95", "gpu_frame_ms_p95"),
+    "gpu_ms": ("gpu_frame_ms_p95",),
+    "gt_ms": ("game_thread_ms_p95",),
+    "rt_ms": ("render_thread_ms_p95",),
+}
+
+
+def is_finite_number(value):
+    # JSON の真偽値は Python では整数の一種なので除く。
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def load_budget(path):
+    try:
+        with open(path, encoding="utf-8-sig") as stream:
+            budget = json.load(stream)
+    except OSError as error:
+        raise ValueError("budget_unreadable") from error
+    except (ValueError, RecursionError) as error:
+        raise ValueError("budget_json") from error
+    if not isinstance(budget, dict):
+        raise ValueError("budget_root")
+    scene = budget.get("scene")
+    if scene is not None and not isinstance(scene, str):
+        raise ValueError("budget_scene")
+    passes = budget.get("passes")
+    if passes is not None and not isinstance(passes, dict):
+        raise ValueError("budget_passes")
+
+    limits = {key: budget[key] for key in BUDGET_FIELDS if budget.get(key) is not None}
+    pass_limits = {key: value for key, value in (passes or {}).items() if value is not None}
+    for value in (*limits.values(), *pass_limits.values()):
+        if not is_finite_number(value) or value <= 0:
+            raise ValueError("budget_limit")
+    return scene, limits, pass_limits
+
+
+def check_budget(name, timing, passes, limits, pass_limits, failures):
+    for key, limit in limits.items():
+        values = [timing.get(field) for field in BUDGET_FIELDS[key]]
+        if not all(is_finite_number(value) for value in values):
+            failures.append("budget.%s_missing=%s" % (key, name))
+            continue
+        value = max(values)
+        if value > limit:
+            failures.append("budget.%s=%s:%.3f>%.3f" % (key, name, value, limit))
+
+    for pass_name, limit in pass_limits.items():
+        matched = [entry for entry in passes if entry.get("pass") == pass_name]
+        if not matched:
+            failures.append("budget.passes_missing=%s:%s" % (name, pass_name))
+        for entry in matched:
+            value = entry.get("p95_ms")
+            if not is_finite_number(value):
+                failures.append("budget.passes_missing=%s:%s:p95_ms" % (name, pass_name))
+            elif value > limit:
+                failures.append("budget.passes=%s:%s:%.3f>%.3f" % (name, pass_name, value, limit))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory")
     parser.add_argument("--views", default="")
     parser.add_argument("--timing", action="store_true")
+    parser.add_argument("--budget")
+    parser.add_argument("--no-stale-check", action="store_true")
     parser.add_argument("--configuration", default="RelWithDebInfo")
     # 合否の閾値（節目の計測で使う）。指定したものだけを見る。単位は ms
     limits = (
@@ -78,6 +149,19 @@ def main():
     with open(metrics_path, encoding="utf-8-sig") as stream:
         metrics = json.load(stream)
 
+    budget_limits = {}
+    pass_limits = {}
+    if args.budget is not None:
+        try:
+            scene, budget_limits, pass_limits = load_budget(args.budget)
+        except ValueError as error:
+            print("CHECK_CAPTURE_METRICS result=fail reason=%s path=%s" % (error, args.budget))
+            return 1
+        if scene is not None and scene != metrics.get("scene"):
+            failures.append("budget.scene=%s!=%s" % (metrics.get("scene"), scene))
+            budget_limits = {}
+            pass_limits = {}
+
     if metrics.get("failures"):
         failures.append("capture_failures=%d" % len(metrics["failures"]))
     if metrics.get("configuration") != args.configuration:
@@ -85,11 +169,14 @@ def main():
 
     # 撮影がいまの Game.exe より後であること（ビルドし直した後に撮り直していない結果を通さない）
     game_exe = os.path.join("build", "Game", args.configuration, "Game.exe")
-    if os.path.isfile(game_exe) and os.path.getmtime(metrics_path) < os.path.getmtime(game_exe):
+    if (not args.no_stale_check and os.path.isfile(game_exe)
+            and os.path.getmtime(metrics_path) < os.path.getmtime(game_exe)):
         failures.append("stale=metrics_older_than_game_exe")
 
     views = {view.get("view"): view for view in metrics.get("views", [])}
     wanted = [name for name in args.views.split(",") if name] or list(views)
+    if not wanted and (budget_limits or pass_limits):
+        failures.append("budget.views_missing")
     for name in wanted:
         view = views.get(name)
         if view is None:
@@ -139,6 +226,8 @@ def main():
             "cpu_scope": as_list(timing.get("cpu_scope_ms")) + as_list(timing.get("cpu_scope_group_ms")),
             "gpu_pass": as_list(timing.get("gpu_pass_ms")),
         }
+        if budget_limits or pass_limits:
+            check_budget(name, timing, tables["gpu_pass"], budget_limits, pass_limits, failures)
         keys = {"cpu_scope": "scope", "gpu_pass": "pass"}
         for table, required in (("cpu_scope", args.require_scope), ("gpu_pass", args.require_pass)):
             for pattern in required:

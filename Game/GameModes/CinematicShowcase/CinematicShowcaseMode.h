@@ -17,6 +17,8 @@ namespace Game::GameModes
         /// Handler が所有する通知窓口を借りる。
         Cutscene::GameCutsceneBridge* m_pBridge = nullptr;
         NorvesLib::Core::Container::String m_SceneName = TEXT("basic");
+        /// 編集するカットシーンの JSON のパス。空なら通常どおり再生する。
+        NorvesLib::Core::Container::String m_CutsceneEditPath;
         const CinematicShowcaseSceneEntry* m_pScene = nullptr;
         NorvesLib::Core::Container::VariableArray<uint64_t> m_ActorIds;
         NorvesLib::Core::Rendering::CameraProxy m_GameCamera;
@@ -50,7 +52,8 @@ namespace Game::GameModes
     {
     public:
         CinematicShowcaseMode(Cutscene::GameCutsceneBridge& bridge,
-                              const NorvesLib::Core::Container::String& sceneName);
+                              const NorvesLib::Core::Container::String& sceneName,
+                              const NorvesLib::Core::Container::String& cutsceneEditPath = {});
         void Suspend(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
         void Resume(NorvesLib::Core::GameMode::GameModeContext& ctx) override;
     };

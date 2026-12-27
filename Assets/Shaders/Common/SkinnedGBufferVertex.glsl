@@ -2,6 +2,9 @@
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
+#ifdef GBUFFER_VERTEX_EXTRA
+#include "Common/VertexExtra.glsl"
+#endif
 
 layout(set = 0, binding = 0) uniform MVPData
 {
@@ -78,6 +81,9 @@ void main()
     fragWorldPos = worldPos.xyz;
     vec3 worldNormal = mat3(skinning.worldNormal) * skinned.normal;
     fragNormal = dot(worldNormal, worldNormal) > 0.000001 ? normalize(worldNormal) : vec3(0.0);
+#ifdef GBUFFER_VERTEX_EXTRA
+    WriteVertexExtra(mat3(skinning.world), skinned.tangent);
+#endif
     fragObjectColor = vec3(1.0);
     fragInstanceShadingParams = vec4(-1.0);
     fragEmissiveChromaticityAndLuminanceNits = mvp.emissiveChromaticityAndLuminanceNits;

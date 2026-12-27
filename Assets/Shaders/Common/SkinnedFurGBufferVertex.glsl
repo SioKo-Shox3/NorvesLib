@@ -6,6 +6,12 @@ layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
 
+layout(set = 0, binding = 12) uniform VertexAnimationWindFrame
+{
+    vec4 windA;
+    vec4 windB;
+} vertexAnimWind;
+
 #include "Common/FurStrand.glsl"
 #include "Common/VertexAnimation.glsl"
 
@@ -28,6 +34,26 @@ layout(location = 11) flat out uint fragShellCount;
 
 #include "Common/SkinnedVertex.glsl"
 
+// 同じ頂点のすべての殻に、押し出す前の世界位置で求めた風の力を使う。
+vec3 FurWindForce(vec3 worldPos)
+{
+    if (vertexAnimWind.windB.w <= 0.5 || mvp.fur.occlusion.z <= 0.0)
+    {
+        return vec3(0.0);
+    }
+
+    vec4 windA = vertexAnimWind.windA;
+    vec4 windB = vertexAnimWind.windB;
+    vec3 force = WindVelocity(worldPos, mvp.vertexAnimTime.x, windA.xy, windA.z, windA.w,
+                              windB.x, windB.y, windB.z) / VertexAnimationWindReferenceSpeed;
+    float strength = length(force);
+    if (strength > VertexAnimationMaxWindStrength)
+    {
+        force *= VertexAnimationMaxWindStrength / strength;
+    }
+    return force * mvp.fur.occlusion.z;
+}
+
 void main()
 {
     SkinnedVertex skinned = SkinVertex();
@@ -42,6 +68,7 @@ void main()
     float shellHeight = FurShellHeight(shellIndex, shellCount);
     // 濡れによる垂れを重力の向き（Y が上）に加える。wetGeometry.w は kSag に濡れ度 W を掛けた値。
     vec3 furForce = mvp.furDrawForce.xyz + vec3(0.0, -1.0, 0.0) * mvp.fur.wetGeometry.w;
+    furForce += FurWindForce(worldPos.xyz);
     vec3 shellDirection = baseNormal + furForce * shellHeight;
     shellDirection = dot(shellDirection, shellDirection) > 0.000001 ? normalize(shellDirection) : baseNormal;
     vec3 shellOffset = shellDirection * (mvp.fur.growth.x * shellHeight);

@@ -72,6 +72,76 @@ namespace NorvesLib::Core::Platform
             return result;
         }
 
+        struct NativeReadResult
+        {
+            uint32_t Error;
+            bool bLimitExceeded = false;
+        };
+
+        NativeReadResult ReadAllBytes(const Container::WideString& path, Container::VariableArray<uint8_t>& outBytes, size_t maxBytes)
+        {
+            const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return {GetLastError()};
+            }
+            struct ReadHandle
+            {
+                HANDLE Value;
+                ~ReadHandle()
+                {
+                    CloseHandle(Value);
+                }
+            } owned{handle};
+            if (GetFileType(handle) != FILE_TYPE_DISK)
+            {
+                return {ERROR_INVALID_DATA};
+            }
+            LARGE_INTEGER size{};
+            if (!GetFileSizeEx(handle, &size))
+            {
+                return {GetLastError()};
+            }
+            if (size.QuadPart < 0)
+            {
+                return {ERROR_FILE_TOO_LARGE};
+            }
+            if (static_cast<uint64_t>(size.QuadPart) > maxBytes)
+            {
+                return {.Error = ERROR_FILE_TOO_LARGE, .bLimitExceeded = true};
+            }
+            Container::VariableArray<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
+            size_t offset = 0;
+            while (offset < bytes.size())
+            {
+                const size_t remaining = bytes.size() - offset;
+                const DWORD requested = static_cast<DWORD>(remaining > MAXDWORD ? MAXDWORD : remaining);
+                DWORD read = 0;
+                if (!ReadFile(handle, bytes.data() + offset, requested, &read, nullptr))
+                {
+                    return {GetLastError()};
+                }
+                if (read == 0)
+                {
+                    return {ERROR_HANDLE_EOF};
+                }
+                offset += read;
+            }
+            uint8_t extra = 0;
+            DWORD read = 0;
+            if (!ReadFile(handle, &extra, 1, &read, nullptr))
+            {
+                return {GetLastError()};
+            }
+            if (read != 0)
+            {
+                return {ERROR_INVALID_DATA};
+            }
+            outBytes.swap(bytes);
+            return {ERROR_SUCCESS};
+        }
+
         class WindowsFileOperations final : public IFileOperations
         {
         public:
@@ -136,62 +206,7 @@ namespace NorvesLib::Core::Platform
 
             uint32_t ReadAll(const Container::WideString& path, Container::VariableArray<uint8_t>& outBytes) override
             {
-                const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (handle == INVALID_HANDLE_VALUE)
-                {
-                    return GetLastError();
-                }
-                struct ReadHandle
-                {
-                    HANDLE Value;
-                    ~ReadHandle()
-                    {
-                        CloseHandle(Value);
-                    }
-                } owned{handle};
-                if (GetFileType(handle) != FILE_TYPE_DISK)
-                {
-                    return ERROR_INVALID_DATA;
-                }
-                LARGE_INTEGER size{};
-                if (!GetFileSizeEx(handle, &size))
-                {
-                    return GetLastError();
-                }
-                if (size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > (std::numeric_limits<size_t>::max)())
-                {
-                    return ERROR_FILE_TOO_LARGE;
-                }
-                Container::VariableArray<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
-                size_t offset = 0;
-                while (offset < bytes.size())
-                {
-                    const size_t remaining = bytes.size() - offset;
-                    const DWORD requested = static_cast<DWORD>(remaining > MAXDWORD ? MAXDWORD : remaining);
-                    DWORD read = 0;
-                    if (!ReadFile(handle, bytes.data() + offset, requested, &read, nullptr))
-                    {
-                        return GetLastError();
-                    }
-                    if (read == 0)
-                    {
-                        return ERROR_HANDLE_EOF;
-                    }
-                    offset += read;
-                }
-                uint8_t extra = 0;
-                DWORD read = 0;
-                if (!ReadFile(handle, &extra, 1, &read, nullptr))
-                {
-                    return GetLastError();
-                }
-                if (read != 0)
-                {
-                    return ERROR_INVALID_DATA;
-                }
-                outBytes.swap(bytes);
-                return ERROR_SUCCESS;
+                return ReadAllBytes(path, outBytes, (std::numeric_limits<size_t>::max)()).Error;
             }
 
             void Sleep(uint32_t milliseconds) override
@@ -503,6 +518,14 @@ namespace NorvesLib::Core::Platform
             return ERROR_SUCCESS;
         }
 
+        FileInfo MakeFileInfo(DWORD sizeHigh, DWORD sizeLow, FILETIME lastWrite)
+        {
+            return {
+                (static_cast<uint64_t>(sizeHigh) << 32) | sizeLow,
+                (static_cast<uint64_t>(lastWrite.dwHighDateTime) << 32) | lastWrite.dwLowDateTime
+            };
+        }
+
         bool IsTemporaryName(const wchar_t* name)
         {
             const Container::WideString text(name);
@@ -660,6 +683,133 @@ namespace NorvesLib::Core::Platform
             return Failure(error, "ファイルを読み込めません");
         }
         outBytes.swap(bytes);
+        return Success();
+    }
+
+    FileOperationResult ReadFileBytes(const Container::String& path, Container::VariableArray<uint8_t>& outBytes, size_t maxBytes)
+    {
+        Container::WideString wide;
+        const uint32_t error = ToNativePath(path, wide);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "読み込み先のパスが無効です");
+        }
+        const NativeReadResult read = ReadAllBytes(wide, outBytes, maxBytes);
+        if (read.bLimitExceeded)
+        {
+            FileOperationResult result = Failure(read.Error, "ファイルの大きさが読み込みの上限を超えています");
+            result.Kind = FileErrorKind::TooLarge;
+            return result;
+        }
+        return read.Error == ERROR_SUCCESS ? Success() : Failure(read.Error, "ファイルを読み込めません");
+    }
+
+    FileOperationResult GetFileInfo(const Container::String& path, FileInfo& outInfo)
+    {
+        Container::WideString wide;
+        const uint32_t error = ToNativePath(path, wide);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "ファイル情報の取得先のパスが無効です");
+        }
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data))
+        {
+            return Failure(GetLastError(), "ファイル情報を取得できません");
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            return Failure(ERROR_DIRECTORY, "ファイルの代わりにディレクトリが指定されました");
+        }
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        {
+            // リンク先のファイルを開き、読み込むデータの大きさと更新時刻を取得する。
+            const HANDLE handle = CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                return Failure(GetLastError(), "リンク先のファイルを開けません");
+            }
+            struct InfoHandle
+            {
+                HANDLE Value;
+                ~InfoHandle()
+                {
+                    CloseHandle(Value);
+                }
+            } owned{handle};
+
+            BY_HANDLE_FILE_INFORMATION target{};
+            if (!GetFileInformationByHandle(handle, &target))
+            {
+                const DWORD infoError = GetLastError();
+                return Failure(infoError, "リンク先のファイル情報を取得できません");
+            }
+            if (target.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                return Failure(ERROR_DIRECTORY, "リンク先がディレクトリです");
+            }
+            outInfo = MakeFileInfo(target.nFileSizeHigh, target.nFileSizeLow, target.ftLastWriteTime);
+            return Success();
+        }
+        outInfo = MakeFileInfo(data.nFileSizeHigh, data.nFileSizeLow, data.ftLastWriteTime);
+        return Success();
+    }
+
+    FileOperationResult EnumerateFiles(const Container::String& directory, Container::VariableArray<DirectoryFile>& outFiles)
+    {
+        Container::WideString pattern;
+        const uint32_t error = ToNativePath(directory, pattern);
+        if (error != ERROR_SUCCESS)
+        {
+            return Failure(error, "列挙するディレクトリのパスが無効です");
+        }
+        if (pattern.back() != L'\\' && pattern.back() != L'/')
+        {
+            pattern.push_back(L'\\');
+        }
+        pattern.push_back(L'*');
+        WIN32_FIND_DATAW entry{};
+        const HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
+        if (search == INVALID_HANDLE_VALUE)
+        {
+            const DWORD findError = GetLastError();
+            if (findError == ERROR_FILE_NOT_FOUND && DirectoryExists(directory))
+            {
+                outFiles.clear();
+                return Success();
+            }
+            return Failure(findError, "ディレクトリ内のファイルを列挙できません");
+        }
+        struct FindHandle
+        {
+            HANDLE Value;
+            ~FindHandle()
+            {
+                FindClose(Value);
+            }
+        } owned{search};
+
+        Container::VariableArray<DirectoryFile> files;
+        do
+        {
+            if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                continue;
+            }
+            auto& file = files.emplace_back();
+            if (!WideToUtf8(entry.cFileName, std::wcslen(entry.cFileName), file.Name))
+            {
+                return Failure(ERROR_NO_UNICODE_TRANSLATION, "ファイル名を UTF-8 に変換できません");
+            }
+            file.Info = MakeFileInfo(entry.nFileSizeHigh, entry.nFileSizeLow, entry.ftLastWriteTime);
+        } while (FindNextFileW(search, &entry));
+        const DWORD endError = GetLastError();
+        if (endError != ERROR_NO_MORE_FILES)
+        {
+            return Failure(endError, "ディレクトリ内のファイルの列挙が中断されました");
+        }
+        outFiles.swap(files);
         return Success();
     }
 

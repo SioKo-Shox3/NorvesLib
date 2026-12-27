@@ -161,8 +161,10 @@ namespace NorvesLib::Core::Scripting
         static ScriptBindingContext* FromActiveContext();
         static ScriptBindingContext* FromPointer(void* context);
 
-    private:
+        /// 今実行中のスクリプトの束縛を返す。束縛の外・入れ子の呼び出し・VM が借りたコンテキストでは無効なハンドル
         ScriptBindingHandle GetCurrentBinding() const;
+
+    private:
         static uint64_t MakeSubscriptionId(uint32_t index, uint32_t generation);
 
         struct EntityHandleEntry

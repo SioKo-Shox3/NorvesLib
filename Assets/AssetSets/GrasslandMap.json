@@ -34,11 +34,25 @@
       "entry_name": "Assets/Maps/Grassland/road_r8.nvtex"
     }
   ],
+  "tile_textures": {
+    "manifest_source_path": "build/Map/Grassland/compose/map_tiles.json",
+    "source_path": "build/Map/Grassland/compose/tiles/z{z}/{x}_{y}.png",
+    "logical_path": "Assets/Maps/Grassland/z{z}/{x}_{y}.png",
+    "cook_usage": "albedo",
+    "package_name": "z{z}/{x}_{y}.nvpkg",
+    "entry_name": "Assets/Maps/Grassland/z{z}/{x}_{y}.nvtex"
+  },
   "raws": [
     {
       "logical_path": "Assets/Maps/Grassland/map_transform.json",
       "source_path": "build/Map/Grassland/compose/map_transform.json",
       "package_name": "map_transform.nvpkg",
+      "entry_name": "__raw__"
+    },
+    {
+      "logical_path": "Assets/Maps/Grassland/map_tiles.json",
+      "source_path": "build/Map/Grassland/compose/map_tiles.json",
+      "package_name": "map_tiles.nvpkg",
       "entry_name": "__raw__"
     }
   ]

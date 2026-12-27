@@ -1573,6 +1573,36 @@ namespace NorvesLib::Modules::Physics
             : EPhysicsResult::NotRegistered;
     }
 
+    EPhysicsResult PhysicsModule::GetOverlappingEntities(const ColliderComponent& component,
+        Core::Container::VariableArray<Core::EntityHandle>& outEntities) const
+    {
+        const EPhysicsResult result = ValidateCollider(component);
+        if (result != EPhysicsResult::Success)
+        {
+            return result;
+        }
+
+        const auto self = component.m_ColliderHandle;
+        for (const TriggerPairState& pair : m_PreviousTriggerPairs)
+        {
+            if (pair.First != self && pair.Second != self)
+            {
+                continue;
+            }
+            const ColliderSlot* other = FindColliderSlot(pair.First == self ? pair.Second : pair.First);
+            if (!other || other->bDetached || !other->Owner)
+            {
+                continue;
+            }
+            const auto entity = other->Owner->GetEntityHandle();
+            if (entity.IsValid())
+            {
+                outEntities.push_back(entity);
+            }
+        }
+        return EPhysicsResult::Success;
+    }
+
     EPhysicsResult PhysicsModule::ValidateRigidBody(const RigidBodyComponent& component) const
     {
         if (!IsOwnerThread())

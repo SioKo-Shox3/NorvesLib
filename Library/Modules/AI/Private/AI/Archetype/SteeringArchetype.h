@@ -1,4 +1,4 @@
-﻿// 飛行・群れの設定と止まり木の候補を論理パスから取得する。
+﻿// 飛行・群れの設定、止まり木の候補、知覚者の目の高さを論理パスから取得する。
 #pragma once
 
 #include "AI/Flight/FlightController.h"
@@ -18,6 +18,8 @@ namespace NorvesLib::Modules::AI
         bool bHasFlock = false;
         Steering::FlockSettings Flock;
         Core::Container::VariableArray<Math::Vector3> Perches; // ワールド座標での掃引球の中心
+        bool bHasEyeHeight = false;
+        float EyeHeight = 0.0f; // 所有 Entity の原点からの目の高さ（m）
     };
 
     /// 失敗時は out を既定値に戻し、error に不正な箇所と理由を返す。

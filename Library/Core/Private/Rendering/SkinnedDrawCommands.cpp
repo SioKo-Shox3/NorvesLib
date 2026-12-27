@@ -55,6 +55,10 @@ namespace NorvesLib::Core::Rendering
                 command.Draw.VertexOffset = 0;
                 command.Draw.MaterialIndex = submesh.MaterialSlot;
                 command.Draw.MaterialHandle = material;
+                for (uint32_t i = 0; i < ShadingParamCount; ++i)
+                {
+                    command.Draw.ShadingParams[i] = proxy.ShadingParams[i];
+                }
                 for (size_t slotIndex = 0; slotIndex < proxy.FurSlots.size(); ++slotIndex)
                 {
                     const SkinnedMeshFurSlot& slot = proxy.FurSlots[slotIndex];
@@ -65,6 +69,11 @@ namespace NorvesLib::Core::Rendering
                             furCopies[slotIndex] = Container::MakeShared<const FurMaterialData>(slot.Fur);
                         }
                         command.Skinned.Fur = furCopies[slotIndex];
+                        command.Skinned.FurForce = slot.Force;
+                        if (command.Skinned.Fur && slot.Wetness >= 0.0f)
+                        {
+                            command.Draw.ShadingParams[ShadingParamP0] = slot.Wetness;
+                        }
                         break;
                     }
                 }
@@ -72,15 +81,12 @@ namespace NorvesLib::Core::Rendering
                 command.Draw.ObjectId = proxy.ObjectId;
                 command.Draw.SourceMeshComponentId = proxy.ComponentId;
                 command.Draw.WorldMatrix = proxy.WorldTransform;
-                for (uint32_t i = 0; i < ShadingParamCount; ++i)
-                {
-                    command.Draw.ShadingParams[i] = proxy.ShadingParams[i];
-                }
                 command.Skinned.Opacity = proxy.Opacity;
                 command.Draw.InstanceCount = 1;
                 command.Draw.FirstInstance = 0;
                 command.Draw.bInstanced = false;
                 command.Draw.bCastShadow = proxy.bCastShadow && !submesh.bNoShadow && !IsSkinnedGhostOpacity(proxy.Opacity);
+                command.Draw.Highlight = SanitizeHighlightTag(proxy.Highlight);
                 command.Skinned.FrameLeaseIndex = frameIndex;
                 command.Skinned.BonePalette = proxy.BonePalette;
                 command.Skinned.LocalBounds = proxy.AnimatedBounds;

@@ -1,4 +1,5 @@
-﻿#include "AI/Steering/SteeringSystem.h"
+﻿// 固定ステップごとに個体の移動要求と周囲の状況から操舵速度を決める。
+#include "AI/Steering/SteeringSystem.h"
 
 #include "AI/Archetype/SteeringArchetype.h"
 #include "AI/Flight/FlightPerchComponent.h"
@@ -366,7 +367,12 @@ namespace NorvesLib::Modules::AI
                                     ? record.FlightCenterVelocity : agent->GetSteeringVelocity());
             m_Dimensions.push_back(dimension);
             const auto* archetype = m_Archetypes.Find(agent->ArchetypePath.Get());
-            m_Flocks.push_back(SanitizeFlockSettings(archetype && archetype->bHasFlock ? archetype->Flock : FlockSettings{}));
+            const auto* flock = agent->GetFlockOverride();
+            if (!flock && archetype && archetype->bHasFlock)
+            {
+                flock = &archetype->Flock;
+            }
+            m_Flocks.push_back(SanitizeFlockSettings(flock ? *flock : FlockSettings{}));
             if (dimension == ESteeringDimension::Flight)
             {
                 input.FlightParams = ResolveFlightParams(*agent, archetype);

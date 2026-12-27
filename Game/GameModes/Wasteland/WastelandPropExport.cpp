@@ -3,6 +3,7 @@
 #include "Core/Public/Asset/CookedMeshFormat.h"
 #include "Core/Public/FileStream/FileStream.h"
 #include "Core/Public/Logging/LogMacros.h"
+#include "Core/Public/Math/QuaternionUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -235,11 +236,12 @@ namespace Game::GameModes::WastelandPropExport
         AppendText(csv, "mesh,x,y,z,qx,qy,qz,qw,sx,sy,sz,cast_shadow\n");
         for (const PlacementRecord &placement : state.Placements)
         {
+            const auto rotation = NorvesLib::Math::QuaternionUtils::Conjugate(placement.Rotation);
             std::snprintf(line, sizeof(line), "%s,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d\n",
                           placement.Mesh.c_str(), static_cast<double>(placement.Position[0]),
                           static_cast<double>(placement.Position[1]), static_cast<double>(placement.Position[2]),
-                          static_cast<double>(placement.Rotation[0]), static_cast<double>(placement.Rotation[1]),
-                          static_cast<double>(placement.Rotation[2]), static_cast<double>(placement.Rotation[3]),
+                          static_cast<double>(rotation.x), static_cast<double>(rotation.y),
+                          static_cast<double>(rotation.z), static_cast<double>(rotation.w),
                           static_cast<double>(placement.Scale[0]), static_cast<double>(placement.Scale[1]),
                           static_cast<double>(placement.Scale[2]), placement.bCastShadow ? 1 : 0);
             AppendText(csv, line);

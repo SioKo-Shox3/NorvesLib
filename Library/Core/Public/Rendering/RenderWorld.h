@@ -5,11 +5,13 @@
 #include "FrameCaptureTypes.h"
 #include "FoliageTypes.h"
 #include "DDGIVolume.h"
+#include "QualitySettings.h"
 #include "SkyAtmosphere.h"
 #include "CloudShadow.h"
 #include "SunShadowParameters.h"
 #include "VolumetricFog.h"
 #include "PaleFlatShading.h"
+#include "AccessibilityRenderSettings.h"
 #include "Wind.h"
 #include "RainModel.h"
 #include "RenderingCoordinator.h"
@@ -23,6 +25,11 @@
 #include "Container/Containers.h"
 #include "Container/PointerTypes.h"
 #include "Debug/DebugConfig.h"
+#if NORVES_ENABLE_STATS
+#include "Debug/FrameStatsHistory.h"
+#include "Debug/HitchDetector.h"
+#include "Debug/PerfBudget.h"
+#endif
 #include "Thread/Atomic.h"
 #include <cstdint>
 
@@ -34,6 +41,8 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    class QualityManager;
+
 #if NORVES_ENABLE_STATS
     struct AovObjectNameSnapshot;
 #endif
@@ -61,7 +70,6 @@ namespace NorvesLib::Core::Rendering
         // フレームバッファ設定
         uint32_t BackBufferCount = 2;
         bool bVSync = true;
-        bool bFullscreen = false;
 
         // レンダリング設定
         bool bEnableMultiThreadedRendering = true;
@@ -95,7 +103,37 @@ namespace NorvesLib::Core::Rendering
         PointShadowMethod PointLightShadowMethod = PointShadowMethod::Cube;
         /** @brief VSM の物理ページのプールのページの数（--vsm-pool-pages。0 は既定の 5120。--shadow-method=vsm のときだけ使う） */
         uint32_t VsmPoolPages = 0;
+        /** @brief 起動時の描画品質のティアの設定（既定は High = 今の描画） */
+        QualityTierSettings InitialQualitySettings;
+        HdrPresentationSettings HdrPresentation;
     };
+
+#if NORVES_ENABLE_STATS
+    /** @brief 描画パケットの番号と、フレーム全体の GPU 時間。 */
+    struct FrameGPUTime
+    {
+        uint64_t FrameNumber = 0;
+        float GpuMs = 0.0f;
+    };
+
+    /** @brief 起動時に指定する GPU 計測とヒッチ検出の設定。 */
+    struct FrameDiagnosticsSettings
+    {
+        /** @brief --no-gpu-timing で購読による GPU 計測を止める。 */
+        bool bDisableGPUTimingSubscriptions = false;
+        /** @brief --perf-trace の指定により GPU 計測を購読する。 */
+        bool bPerfTraceRequested = false;
+        /** @brief --hitch-dump-dir で指定した出力先。空なら書き出さない。 */
+        Container::String HitchDumpDirectory;
+        /**
+         * @brief --perf-report で指定した JSON の出力先。空なら記録しない。
+         * 終了時に追加の計測結果は待たず、間隔が未確定の最終フレームと未公開の GPU 時間は集計から除く。
+         */
+        Container::String PerfReportPath;
+        /** @brief 起動引数 --scene の指定値。指定がなければ空。 */
+        Container::String Scene;
+    };
+#endif
 
     // ========================================
     // RenderWorld
@@ -150,6 +188,12 @@ namespace NorvesLib::Core::Rendering
          * @brief 初期化済みかどうか
          */
         bool IsInitialized() const { return m_bInitialized; }
+
+        /**
+         * @brief ティアの切り替えの保留を取り出す管理役をつなぐ（持たない参照。nullptr で外す）
+         * @details 主スレッドから、ゲームのループが走る前につなぎ、終了の前に外す。
+         */
+        void SetQualityManager(QualityManager* manager);
 
         // ========================================
         // フレーム処理
@@ -209,6 +253,9 @@ namespace NorvesLib::Core::Rendering
          * @param parameters GameThread側で保持し、FramePacketへ値コピーする設定
          */
         void SetVolumetricFogParameters(const VolumetricFogParameters& parameters);
+
+        /** @brief GameThread から呼び出し、利用者の描画設定を次の FramePacket から反映する。 */
+        void SetAccessibilityRenderSettings(const AccessibilityRenderSettings& settings);
 
         /**
          * @brief PaleFlat のシェーディングモデルの画素の見え方を設定する（GameThread）。
@@ -430,6 +477,47 @@ namespace NorvesLib::Core::Rendering
          */
         void EndFrame();
 
+#if NORVES_ENABLE_STATS
+        /** @brief Initialize の成功後に GameThread から一度呼び、計測、ヒッチ検出、予算判定を設定する。初期化前は何もしない。 */
+        void ConfigureFrameDiagnostics(const FrameDiagnosticsSettings& settings);
+
+        /** @brief GameThread でフレーム全体の GPU 時間の収集を切り替える。切り替え時に未取得分を消す。 */
+        void SetFrameGPUTimeCollectionEnabled(bool bEnabled);
+        /** @brief GameThread で回収済みの GPU 時間を古い順に取り出す。最大 256 件。 */
+        void ConsumeCompletedFrameGPUTimes(Container::VariableArray<FrameGPUTime>& outTimes);
+
+        /**
+         * @brief Tick の入口で前フレームの時間を確定し、新しい記録を開く（GameThread 専用）。
+         * @param frameNumber GameThread のフレーム番号。
+         * @param nowTicks Tick の入口で取得した NorvesLib::Debug::FrameTimeline::NowTicks() の値。
+         */
+        void BeginFrameStats(uint64_t frameNumber, int64_t nowTicks);
+
+        /** @brief GameThread で開いている記録に NorvesLib::Debug::FrameStatsFlags の除外の印やラベルを追加する。 */
+        void AddFrameStatsFlags(uint32_t flags);
+
+        /**
+         * @brief Tick の終わりに GameThread の処理時間をミリ秒で記録する（GameThread 専用）。
+         * @param flags NorvesLib::Debug::FrameStatsFlags の除外の印と原因のラベル。
+         */
+        void EndFrameStats(float gameThreadMs, uint32_t flags);
+
+        /** @brief 時間が確定した直近 300 フレームの記録と計測値の分位点を返す（GameThread 専用）。 */
+        NorvesLib::Debug::FrameStatsHistorySnapshot GetFrameStatsSnapshot() const;
+
+        /** @brief ビデオメモリの使用量と予算の最新の内訳を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::VideoMemoryBreakdown& GetVideoMemoryBreakdown() const;
+
+        /** @brief 初期化後にプールの配分と確保量を取得したか（GameThread 専用）。 */
+        bool HasVideoMemoryPoolStats() const { return m_bHasVideoMemoryPoolStats; }
+
+        /** @brief 性能の予算と違反の記録を参照する判定器を返す（GameThread 専用）。 */
+        const NorvesLib::Debug::PerfBudgetChecker& GetPerfBudgetChecker() const;
+
+        /** @brief 検出したヒッチの累計を返す（GameThread 専用）。 */
+        uint64_t GetHitchCount() const;
+#endif
+
         /**
          * @brief フレームの描画完了を待機
          */
@@ -460,6 +548,14 @@ namespace NorvesLib::Core::Rendering
         FrameCaptureRequestResult RequestFrameCapture(const FrameCaptureRequest& request);
         /// 撮影結果を受け取り、対応するパケットの確定時点の名前を AOV に反映する。
         bool TryConsumeCapturedFrame(CapturedFrame& outFrame);
+        /**
+         * @brief 未読の GPU 計測区間を届いた順に 1 回ずつ返す。GameThread から呼ぶ。
+         * 統計が有効なときは履歴とは別に最大 4096 区間を保持し、無効な区間も同名の区間もそのまま返す。
+         * 上限を超えたら最も古いフレームの区間をまとめて外し、捨てたフレーム数に 1 を加える。
+         * Mailbox が上限を超えてフレームを外したときは、そのフレーム以前の未読区間も外し、
+         * 外した未読フレームの数を捨てたフレーム数に加える。
+         * outDroppedFrameCount には前回の取得後に捨てたフレーム数を Mailbox での破棄分も含めて返す。
+         */
         bool TryConsumeCompletedGPUTimings(
             Container::VariableArray<RenderPassGPUTiming>& outTimings,
             uint64_t& outDroppedFrameCount);
@@ -582,13 +678,16 @@ namespace NorvesLib::Core::Rendering
         }
 
         /**
-         * @brief 内部描画スケールを設定
-         * @param renderScale 0.5〜1.0 の描画スケール
+         * @brief 内部解像度の倍率を設定する。GameThread だけから呼ぶ。
+         * @param renderScale 0.5〜1.0 に丸める。有限でない値は 1.0 とする。
+         * @note 初期化後は同じフレームに何度呼んでも最後の値だけを保留する。
+         *       次の BeginFrame で反映済みの値との差が 0.0001 未満なら、同じ値とみなし、描画の完了を待たずに何もしない。
+         *       倍率を変更するときは RenderThread と GPU が止まった後に反映する。
          */
         void SetRenderScale(float renderScale);
 
         /**
-         * @brief 内部描画スケールを取得
+         * @brief 内部解像度の倍率として最後に頼んだ値（丸めた後）を返す。
          */
         float GetRenderScale() const { return m_RenderScale; }
 
@@ -597,16 +696,25 @@ namespace NorvesLib::Core::Rendering
         // ========================================
 
         /**
-         * @brief VSync設定
+         * @brief 垂直同期を設定する。GameThread だけから呼ぶ。
+         * @note 初期化後は値を保留し、次の BeginFrame で RenderThread と GPU が止まった後に反映する。
+         *       最後に頼んだ値と同じなら何もしない。
          */
         void SetVSync(bool bEnabled);
-        bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
 
         /**
-         * @brief フルスクリーン設定
+         * @brief 垂直同期の設定として最後に頼んだ値を返す。
          */
-        void SetFullscreen(bool bEnabled);
-        bool IsFullscreen() const { return m_bFullscreen; }
+        bool IsVSyncEnabled() const { return m_bVSyncEnabled; }
+
+        /// ゲームスレッドで HDR 設定を予約する。最後の指定を初期化時か次の BeginFrame で反映する。
+        void SetHdrPresentation(const HdrPresentationSettings &settings);
+
+        /// 描画中もゲームスレッドから提示面の候補を取得できる。初期化前は空を返す。
+        Container::VariableArray<RHI::PresentationSurfaceCandidate> QueryPresentationSurfaces() const;
+
+        /// 描画中もゲームスレッドから表示形式の保留を確認できる。初期化前やスワップチェーンがない場合は false を返す。
+        bool IsRequestedSurfacePending() const;
 
         // ========================================
         // 統計
@@ -660,6 +768,28 @@ namespace NorvesLib::Core::Rendering
         bool IsShowBoundingBoxes() const { return m_bShowBoundingBoxes; }
 
     private:
+#if NORVES_ENABLE_STATS
+        /** @brief 描画スレッドと GPU の計測結果を待っているヒッチ。 */
+        struct PendingHitch
+        {
+            uint64_t FrameNumber;
+            float FrameMs;
+            float ThresholdMs;
+            float BaselineMedianMs;
+            uint32_t WaitedFrames = 0u;
+        };
+
+        /** @brief ヒッチの 2 フレーム前から最新のフレームまでを切り出す件数を、タイムラインの上限内で求める。 */
+        static uint32_t ComputeHitchSnapshotFrames(uint64_t latestFrameNumber, uint64_t hitchFrameNumber);
+        /** @brief ヒッチを報告する。タイムラインが有効なら直近 snapshotFrames フレームから上位区間を集計する。 */
+        void ReportHitch(const PendingHitch& hitch, const NorvesLib::Debug::FrameStatsRecord* record,
+                         uint32_t snapshotFrames, bool bWaitForDumpSpace = false);
+        void ResetFrameStats();
+        void CollectCompletedFrameTimings();
+        void ProcessFrameBudgetSamples();
+        void UpdateUnaccountedVideoMemory();
+#endif
+
         // 非同期の読み込み（テクスチャ・モデル・glTF）が残っているか。ジオメトリの GPU への書き込みは含めない
         [[nodiscard]] bool HasPendingAssetLoads() const;
 
@@ -674,6 +804,9 @@ namespace NorvesLib::Core::Rendering
         // RHIデバイス（Engine層から受け取り）
         Container::TSharedPtr<RHI::IDevice> m_Device;
 
+        // GEngine が所有する描画品質の管理役。RenderWorld は所有しない。
+        QualityManager* m_QualityManager = nullptr;
+
         // レンダリングコーディネーター（描画フロー管理）
         RenderingCoordinator m_RenderingCoordinator;
 #if NORVES_BUILD_DEVELOPMENT
@@ -681,6 +814,29 @@ namespace NorvesLib::Core::Rendering
 #endif
 
 #if NORVES_ENABLE_STATS
+        NorvesLib::Debug::FrameStatsHistory m_FrameStatsHistory;
+        NorvesLib::Debug::PerfBudgetChecker m_PerfBudgetChecker;
+        NorvesLib::Debug::PerfReportRecorder m_PerfReportRecorder;
+        Container::String m_PerfReportScene;
+        NorvesLib::Debug::VideoMemoryBreakdown m_VideoMemoryBreakdown;
+        int64_t m_PoolBudgetValidFromTicks = 0;
+        bool m_bHasVideoMemoryPoolStats = false;
+        Container::Deque<RenderPassGPUTiming> m_UnreadGPUTimings;
+        Container::Deque<FrameGPUTime> m_CompletedFrameGPUTimes;
+        bool m_bFrameGPUTimeCollectionEnabled = false;
+        uint64_t m_UnreadDroppedGPUFrameCount = 0u;
+        int64_t m_PreviousFrameStartTicks = 0;
+        bool m_bFrameStatsOpen = false;
+        uint64_t m_RecordedFrameCount = 0u;
+        uint32_t m_StartupSuppressionFrameCount = 120u;
+
+        NorvesLib::Debug::HitchDetector m_HitchDetector;
+        NorvesLib::Debug::HitchDumpWriter m_HitchDumpWriter;
+        Container::VariableArray<PendingHitch> m_PendingHitches;
+        bool m_bHitchTimingSubscribed = false;
+        bool m_bPerfTraceTimingSubscribed = false;
+        bool m_bPerfReportTimingSubscribed = false;
+
         struct AovObjectNamesForFrame
         {
             uint64_t RequestId;
@@ -705,7 +861,6 @@ namespace NorvesLib::Core::Rendering
 
         // 設定
         bool m_bVSyncEnabled = true;
-        bool m_bFullscreen = false;
         float m_RenderScale = 1.0f;
         bool m_bMultiThreadedRendering = true;
 
@@ -724,13 +879,21 @@ namespace NorvesLib::Core::Rendering
         bool m_bAsyncAssetProducersQuiesced = false;
 
         // ========================================
-        // リサイズ保留
+        // 画面の大きさ・垂直同期・HDR・内部解像度の倍率の保留
         // ========================================
 
-        // Render中にResizeが呼ばれた場合はBeginFrame冒頭で安全に適用する
+        // 各項目の最後の値を次の BeginFrame でまとめて反映する。
         Thread::Atomic<bool> m_bResizePending{false};
         Thread::Atomic<uint32_t> m_PendingWidth{0};
         Thread::Atomic<uint32_t> m_PendingHeight{0};
+        Thread::Atomic<bool> m_bVSyncPending{false};
+        Thread::Atomic<bool> m_bPendingVSync{true};
+        Thread::Atomic<bool> m_bRenderScalePending{false};
+        Thread::Atomic<float> m_PendingRenderScale{1.0f};
+
+        // 予約と取り出しはゲームスレッドだけで行い、方式と輝度を一組で扱う。
+        HdrPresentationSettings m_PendingHdrPresentation;
+        bool m_bHdrPresentationPending = false;
 
         // ========================================
         // pre-device-teardown フック（device 解放直前・RenderThread 停止後に1回）

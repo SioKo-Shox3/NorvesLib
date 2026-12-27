@@ -17,6 +17,13 @@ namespace NorvesLib::Modules::Audio::Private
 {
     class AudioMixerDomain;
 
+    enum class SoundPauseScope : uint8_t
+    {
+        None,
+        World,
+        All
+    };
+
     struct SoundSystemConfig
     {
         uint32_t MaxConcurrentVoices = 32;
@@ -31,18 +38,25 @@ namespace NorvesLib::Modules::Audio::Private
         SoundSystem(const SoundSystem&) = delete;
         SoundSystem& operator=(const SoundSystem&) = delete;
 
+        void SetPauseScope(SoundPauseScope scope);
         void BindMixer(AudioMixerDomain* mixer);
+        /**
+         * 音の出力を作り直した後にモジュールが呼ぶ。GameThread 専用。
+         * 物理ボイスを持つループ再生のうち、停止要求のないものを休眠させる。
+         * 次の Update で仮想の再生位置からボイスを作り直す。ループしない再生は Update が Drained を見て終了する。
+         */
+        void OnBackendDeviceLost();
         void Update(float deltaSeconds);
         /** モジュールが Update の前に渡すリスナー状態。非有限の成分があれば前の状態を保つ。 */
         void SetListener(const AudioListenerState& listener);
-        /** 3D の声の遮蔽の追跡先を借用する。nullptr で外す。寿命はモジュールが持つ。 */
+        /** 遮蔽モードが Evaluator の 3D の声を追跡する更新器を借用する。nullptr で外す。寿命はモジュールが持つ。 */
         void SetAudioOcclusion(IAudioOcclusion* occlusion);
         /** モジュールが所有する音の出来事の列を借用する。nullptr で外す。 */
         void SetNoiseQueue(AudioNoiseQueue* queue);
         AudioResult Shutdown();
         AudioResult RegisterDefinition(SoundDefinition definition);
         /** 登録済みの定義を引く。無ければ nullptr。GameThread 専用。 */
-        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const;
+        [[nodiscard]] const SoundDefinition* FindDefinition(SoundId id) const override;
         /** 登録済みの定義の集合が変わるたびに増える版。足音が候補を作り直す時期を知るのに使う。GameThread 専用。 */
         [[nodiscard]] uint64_t GetDefinitionVersion() const;
         AudioResult UnregisterDefinition(SoundId id);
@@ -117,6 +131,7 @@ namespace NorvesLib::Modules::Audio::Private
             uint32_t Generation = 1;
             bool bActive = false;
             bool bStopRequested = false;
+            bool bPausedByScope = false; ///< ポーズ範囲の変更で止めた物理ボイスだけを再開する。
             bool bStopVoiceIssued = false;
             bool bVirtual = false; ///< 物理ボイスを手放して休眠している。
             bool bVirtualByDistance = false; ///< 距離による休眠条件が成立している。
@@ -125,8 +140,9 @@ namespace NorvesLib::Modules::Audio::Private
             bool bGlobal = true;
             bool bLoop = false;
             VoiceHandle Voice;
-            Core::Container::TSharedPtr<AudioClipResource> Clip; ///< ボイスの再作成に使う、選択済みのクリップ。
+            SoundClip Clip; ///< ボイスの再作成に使う、選択済みのクリップ。
             Core::Asset::AssetBlob PcmBlob; ///< 休眠からボイスを作り直せるよう、開始時の PCM を共有する。
+            Core::Asset::CookedAudioData StreamAudio; ///< 開始時のヘッダ情報を控え、圧縮した音声を共有する。
             AudioPcmFormat Format; ///< 再生位置の更新とボイスの再作成に使う開始時の形式。
             uint64_t FrameCount = 0; ///< 再生区間の終端を求めるために控えた開始時のフレーム数。
             AudioVoiceDesc VoiceDesc; ///< 作成時のループ区間とピッチ上限を保持し、開始フレームは作成のたびに指定する。
@@ -164,6 +180,10 @@ namespace NorvesLib::Modules::Audio::Private
 
             /** 再生区間の終端（含まない）を返す。クリップが空なら 0 を返す。 */
             [[nodiscard]] uint64_t GetPlaybackEndFrame() const;
+            [[nodiscard]] bool UsesOcclusionEvaluator() const
+            {
+                return bSpatial && SpatialSettings.OcclusionMode == AudioOcclusionMode::Evaluator;
+            }
             /** 現在位置での係数を求め、音量とピッチの変更にも使う値を保持する。 */
             AudioSpatialResult ComputeSpatial(const AudioListenerState& listener);
         };
@@ -198,9 +218,10 @@ namespace NorvesLib::Modules::Audio::Private
                             const SoundPlayParams& params);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
-         * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
+         * ストリームの場合はサービスがデコーダを再開位置まで進める。
          */
-        AudioResult StartInstanceVoice(Instance& instance, uint32_t startFrame);
+        AudioResult StartInstanceVoice(Instance& instance, uint64_t startFrame);
+        AudioResult ApplyWorldVoicePause(Instance& instance);
         void TrackVoiceIfSpatial(const Instance& instance);
         void UntrackVoice(const Instance& instance);
         void VirtualizeInstance(Instance& instance);
@@ -208,13 +229,14 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] uint32_t GetPhysicalVoiceCount() const;
         [[nodiscard]] float GetInstanceFrequencyRatio(const Instance& instance) const;
         bool AdvancePlayFrame(Instance& instance, float deltaSeconds) const;
-        [[nodiscard]] uint32_t GetResumeFrame(const Instance& instance) const;
+        [[nodiscard]] uint64_t GetResumeFrame(const Instance& instance) const;
         // 上限と抑制の方針は、この入口に集約する。
-        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex);
+        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
+                                       uint32_t forcedClipIndex, uint32_t& outStealIndex, uint32_t& outClipIndex);
         [[nodiscard]] static bool IsLowerVoiceRank(const Instance& left, const Instance& right);
         AudioResult StealInstance(uint32_t index);
-        void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal);
-        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex = UINT32_MAX);
+        void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal, uint32_t clipIndex);
+        uint32_t SelectClipIndex(uint32_t count, uint32_t forcedClipIndex, uint32_t lastClipIndex);
         uint32_t AcquireSlot();
         void ReleaseSlot(uint32_t index);
         Instance* Resolve(SoundInstanceHandle handle);
@@ -248,6 +270,7 @@ namespace NorvesLib::Modules::Audio::Private
         double m_TimeSeconds = 0.0;
         uint64_t m_Frame = 0;
         uint64_t m_PlaySequence = 0;
+        SoundPauseScope m_PauseScope = SoundPauseScope::None;
         bool m_bShutdown = false;
 #if NORVES_BUILD_DEBUG
         Thread::Thread::ThreadId m_OwnerThreadId;

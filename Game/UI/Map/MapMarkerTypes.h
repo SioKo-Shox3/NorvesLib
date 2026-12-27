@@ -19,7 +19,7 @@ namespace Game::UI::Map
         inline constexpr const char* Bed = "Bed";
         inline constexpr const char* Landmark = "Landmark";
         inline constexpr const char* Destination = "Destination";
-    }
+    } // namespace MapMarkerCategory
 
     struct MapMarkerDesc
     {
@@ -31,6 +31,8 @@ namespace Game::UI::Map
         Container::String Icon;     // 空ならカテゴリのアイコンを使う。
         Container::String LabelKey;
         double DiscoverRadiusMeters = -1.0; // 負ならカテゴリの半径を使う。
+
+        bool operator==(const MapMarkerDesc&) const = default;
     };
 
     // 概略表示の座標は円の中心。ID の固定ハッシュから方向と半径の 0.25～0.5 倍の
@@ -57,4 +59,4 @@ namespace Game::UI::Map
         // この供給元のマーカーを表示したい順に末尾へ足す。
         virtual void CollectMarkers(Container::VariableArray<MapMarkerDesc>& out) const = 0;
     };
-}
+} // namespace Game::UI::Map

@@ -2,6 +2,9 @@
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
+#ifdef GBUFFER_VERTEX_EXTRA
+#include "Common/VertexExtra.glsl"
+#endif
 
 layout(set = 0, binding = 0) uniform MVPData
 {
@@ -85,6 +88,9 @@ void main()
                   instances[gl_InstanceIndex].normalRows[1].xyz * inNormal.y +
                   instances[gl_InstanceIndex].normalRows[2].xyz * inNormal.z;
     fragNormal = normalize(normal);
+#ifdef GBUFFER_VERTEX_EXTRA
+    WriteVertexExtra(mat3(instances[gl_InstanceIndex].world), inTangent.xyz);
+#endif
 
     fragObjectColor = instances[gl_InstanceIndex].objectColor.rgb;
     fragInstanceShadingParams = instances[gl_InstanceIndex].shadingParams;

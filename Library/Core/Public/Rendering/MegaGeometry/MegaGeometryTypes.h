@@ -4,6 +4,7 @@
 #include "Container/PointerTypes.h"
 #include "RHI/RHITypes.h"
 #include "Rendering/MegaGeometry/GeometryPageSource.h"
+#include "Rendering/MeshVertexExtra.h"
 #include "Rendering/RenderTypes.h"
 #include "Rendering/MaterialTypes.h"
 #include <cstdint>
@@ -75,10 +76,21 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         // このクラスタを作ったグループ（もっと細かい子のクラスタ）を持つページの番号。最も細かい段のクラスタは
         // INVALID_PAGE_ID。もっと細かい子が欲しいのにこのページが常駐していないとき、このクラスタが代わりに描かれる
         uint32_t ChildPageId;
-        uint32_t PageReserved[3];
+
+        /**
+         * @brief 拡張頂点の位置の補正値。MEGA_EXTRA_VERTEX_BIAS_NONE はこのクラスタに拡張がないことを表す。
+         *
+         * 描画時の塊内の頂点番号を n、メッシュの基点を meshVB（VertexBufferOffsetBytes / 32）とすると、
+         * 拡張頂点は塊のバッファの先頭から 16 × (n + meshVB + ExtraVertexBias) バイトの位置にある。
+         */
+        int32_t ExtraVertexBias;
+        uint32_t PageReserved[2];
     };
     static_assert(sizeof(GPUClusterData) == 112, "Common/MegaGeometryCull.glsl の GPUClusterData "
                                                  "と大きさが一致しません");
+
+    /** @brief 拡張頂点なし（0x80000000）。Common/MegaGeometryCull.glsl の同名の定数と一致させる。 */
+    constexpr int32_t MEGA_EXTRA_VERTEX_BIAS_NONE = INT32_MIN;
 
     /** @brief GPUClusterData::Flags:
      * 焼き込み済みの階層のクラスタ（親のグループの球と誤差で段を選ぶ） */
@@ -534,6 +546,13 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         /** @brief GBuffer に書くシェーディングモデル。 */
         ShadingModel Shading = ShadingModel::DefaultLit;
         /**
+         * @brief GBuffer に書き込む独自プログラムの ID。MakeGBufferProgramId(名前) で指定し、既定は標準。
+         * MegaGeometry では GBufferProgramDesc の MegaFragmentShader か MegaExtraFragmentShader を使う。
+         * どちらも未指定のとき、読み込めないとき、パイプラインを作れないときは標準で描く。
+         * 影・RT・可視バッファの解決には標準の材質を使う。
+         */
+        GBufferProgramId Program = kStandardGBufferProgramId;
+        /**
          * @brief 取り込んだglTFのalphaMode・alphaCutoff・doubleSidedの写し。
          * MegaGeometry はアルファでは切り抜かず、Masked も不透明として描く。
          * 両面の材質は背面カリングを外し、裏の面の法線を反転する。
@@ -620,6 +639,12 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         size_t VertexDataSize = 0;
         uint32_t VertexCount = 0;
         uint32_t VertexStride = 0;
+
+        /** @brief VertexData と同じ順に並ぶ VertexCount 個の拡張頂点。なければ nullptr と 0。
+         * CreateMegaMesh が終わるまで呼び出し側の配列を借りる。
+         */
+        const MeshVertexExtra *ExtraVertexData = nullptr;
+        uint32_t ExtraVertexCount = 0;
 
         // クラスタ化済みのインデックスデータ
         const uint32_t *IndexData = nullptr;
@@ -748,6 +773,10 @@ namespace NorvesLib::Core::Rendering::MegaGeometry
         uint64_t VertexBufferBytes = 0;
         uint64_t IndexBufferBytes = 0;
         uint64_t ClusterBufferBytes = 0;
+
+        /** @brief 常駐する拡張頂点の領域。塊のバッファの先頭からの位置と大きさをバイトで表す。なければ両方 0。 */
+        uint64_t ExtraVertexBufferOffsetBytes = 0;
+        uint64_t ExtraVertexBufferBytes = 0;
 
         /**
          * @brief クラスタのグループの BVH

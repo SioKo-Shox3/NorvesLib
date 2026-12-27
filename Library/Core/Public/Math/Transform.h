@@ -6,6 +6,7 @@
 #include "Vector3.h"
 #include "Quaternion.h"
 #include "Matrix4x4.h"
+#include "MatrixUtils.h"
 
 namespace NorvesLib::Math 
 {
@@ -85,50 +86,10 @@ public:
         return result;
     }
 
-    // 行列への変換
+    // 局所軸での拡縮、回転、並進の順に点を変換する行ベクトル用の行列を返す。並進は行 3 に置く。
     Matrix4x4 ToMatrix() const
     {
-        // スケーリング行列の要素
-        float sx = scale.x;
-        float sy = scale.y;
-        float sz = scale.z;
-
-        // 回転行列の要素（クォータニオンから計算）
-        float xx = rotation.x * rotation.x;
-        float xy = rotation.x * rotation.y;
-        float xz = rotation.x * rotation.z;
-        float xw = rotation.x * rotation.w;
-        float yy = rotation.y * rotation.y;
-        float yz = rotation.y * rotation.z;
-        float yw = rotation.y * rotation.w;
-        float zz = rotation.z * rotation.z;
-        float zw = rotation.z * rotation.w;
-
-        // クォータニオンからの回転行列要素
-        float r00 = 1.0f - 2.0f * (yy + zz);
-        float r01 = 2.0f * (xy - zw);
-        float r02 = 2.0f * (xz + yw);
-
-        float r10 = 2.0f * (xy + zw);
-        float r11 = 1.0f - 2.0f * (xx + zz);
-        float r12 = 2.0f * (yz - xw);
-
-        float r20 = 2.0f * (xz - yw);
-        float r21 = 2.0f * (yz + xw);
-        float r22 = 1.0f - 2.0f * (xx + yy);
-
-        // スケール適用
-        r00 *= sx; r01 *= sy; r02 *= sz;
-        r10 *= sx; r11 *= sy; r12 *= sz;
-        r20 *= sx; r21 *= sy; r22 *= sz;
-
-        // 変換行列の構築
-        return Matrix4x4(
-            r00, r01, r02, position.x,
-            r10, r11, r12, position.y,
-            r20, r21, r22, position.z,
-            0.0f, 0.0f, 0.0f, 1.0f
-        );
+        return MatrixUtils::CreateWorldRowVector(position, rotation, scale);
     }
 
     // ローカル空間のベクトルをワールド空間に変換

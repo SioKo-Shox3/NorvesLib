@@ -20,6 +20,7 @@
 
 namespace NorvesLib::Core::Rendering
 {
+    class ShaderManager;
     class SkinningComputePass;
     class VisibilityResolvePass;
     struct CameraProxy;
@@ -134,6 +135,9 @@ namespace NorvesLib::Core::Rendering
         ~VisibilityRasterPass() override;
 
         const char* GetName() const override { return "VisibilityRasterPass"; }
+        bool SupportsShaderReload() const override { return true; }
+        void OnShadersReloaded(const ShaderReloadSet& shaders) override;
+        void PrepareReloadedShaders(ViewRenderContext& context) override;
 
         bool Initialize(ViewRenderContext& context) override;
         void Shutdown() override;
@@ -227,6 +231,11 @@ namespace NorvesLib::Core::Rendering
         }
         /** @brief 記録の表の、使っている範囲のバイト数 */
         uint64_t GetRecordTableBytes() const { return m_LastRecordTableBytes; }
+
+        /** @brief 最後の Execute の記録番号で引く拡張頂点のアドレスの表（記録の表が無いときは null） */
+        const RHI::BufferPtr& GetExtraVertexAddressTable() const { return m_LastExtraVertexAddressTable; }
+        /** @brief 拡張頂点のアドレスの表の、使っている範囲のバイト数 */
+        uint64_t GetExtraVertexAddressTableBytes() const { return m_LastExtraVertexAddressTableBytes; }
 
         /** @brief スキンの生の ShadingParams の表。スキンの記録が無いフレームは null */
         const RHI::BufferPtr& GetSkinnedVertexAnimParamsTable() const { return m_LastSkinnedVertexAnimParamsTable; }
@@ -334,12 +343,13 @@ namespace NorvesLib::Core::Rendering
         /**
          * @brief 1回の Execute が使う資源の組（GPU
          * が前のフレームで読んでいるかもしれないため、Execute のたびに FrameUseRing
-         * から別の組を受け取る）。記録の表は GPU だけが書くので組に入れず、パスが 1 つ持つ（m_RecordTable）
+         * から別の組を受け取る）。記録と拡張頂点のアドレスの表は GPU だけが書くので、パスが 1 組持つ
          */
         struct FrameSlot
         {
             RHI::BufferPtr RecordUpload; // ホストが書く記録（手続き・スキニング）の置き場。host-visible で、コピーの元になる
-            uint32_t RecordUploadCapacity = 0; // 要素数
+            RHI::BufferPtr ExtraVertexAddressUpload; // 記録と同じ順で転送する拡張頂点のアドレス
+            uint32_t RecordUploadCapacity = 0; // 両方の転送元に共通の枠数
             RHI::BufferPtr SkinnedVertexAnimParamsTable; // スキンの生の値（描画ごとに vec4）
             uint32_t SkinnedVertexAnimParamsCapacity = 0; // 要素数
             RHI::BufferPtr FrameUniform;                 // view・projection・頂点アニメの時刻
@@ -360,7 +370,9 @@ namespace NorvesLib::Core::Rendering
             Container::TWeakPtr<RHI::IBuffer> MegaDrawInfoBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordIndirectBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordDrawInfoBinding;
+            Container::TWeakPtr<RHI::IBuffer> RecordDrawExtraBinding;
             Container::TWeakPtr<RHI::IBuffer> RecordTableBinding;
+            Container::TWeakPtr<RHI::IBuffer> RecordExtraAddressBinding;
             Container::TWeakPtr<RHI::IBuffer> MeshRecordTableBinding;
             Container::TWeakPtr<RHI::IBuffer> SkinnedRecordTableBinding;
             RHI::BufferPtr RecordArgs;                   // 記録を書く計算の間接 dispatch の引数と、区間ごとのグループの先頭の番号
@@ -391,10 +403,8 @@ namespace NorvesLib::Core::Rendering
             RHI::BufferPtr SkinnedVertices;
             FrameSlot* Slot = nullptr;
             uint64_t TableBytes = 0;
-            /** @brief RecordUpload から記録の表へコピーするバイト数（0
-             * ならコピーしない）と、表の中の書き込み先の位置 */
-            uint64_t UploadBytes = 0;
-            uint64_t UploadDstOffset = 0;
+            /** @brief 記録と拡張頂点のアドレスを転送する先頭の枠番号 */
+            uint32_t UploadRecordBase = 0;
             bool bHasMegaDraw = false;
             bool bDrawMesh = false;
             bool bDrawSkinned = false;
@@ -405,6 +415,7 @@ namespace NorvesLib::Core::Rendering
             RHI::PipelinePtr MeshPipeline;
             RHI::PipelinePtr SkinnedPipeline;
             Container::VariableArray<VisibilityBuffer::DrawRecord> CpuRecords;
+            Container::VariableArray<uint64_t> CpuExtraVertexAddresses;
             Container::VariableArray<ChunkDraw> MeshDraws;
             Container::VariableArray<ChunkDraw> SkinnedDraws;
             uint32_t SkinnedRecordedDrawCount = 0;
@@ -437,8 +448,10 @@ namespace NorvesLib::Core::Rendering
         /** @brief GPU が読み終えた組から、置き換え前のバッファを結んだセットを手放す */
         void ReleaseStaleFrameSlotDescriptors(FrameSlot& slot, const MegaGeometryPass::VisibilityDrawPlan* plan);
 
+        bool InitializePipelines();
+        void ReleaseShadersAndPipelines();
         bool CreateRenderPass();
-        bool CreatePipelines(ViewRenderContext& context);
+        bool CreatePipelines();
 
         /**
          * @brief
@@ -449,16 +462,15 @@ namespace NorvesLib::Core::Rendering
         /** @brief ID を空で消すだけの render
          * pass（描くものが無い・準備できなかったフレーム） */
         void RecordClearOnlyRenderPass();
+        /** @brief 記録の表と拡張頂点のアドレスの表を同じ状態へ遷移させる */
+        void TransitionRecordTables(RHI::ResourceState state);
         /**
          * @brief
-         * ホストが書いた記録（手続き・スキニング）を、記録の表へコピーして読める状態にする（render
-         * pass の外で呼ぶ）
-         * @return コピーを記録して GenericRead
-         * まで進めたか（コピーが無いときは何もせず false）
+         * ホストが書いた記録と拡張頂点のアドレスをそれぞれの表へコピーする（render pass の外で呼ぶ）
+         * @return 両方の表をコピーして GenericRead にしたら true。コピーが無いときは false
          */
         bool RecordCpuRecordUpload();
-        /** @brief MegaGeometry のコマンド・カウンタを読める状態にし、記録を書く計算を
-         * dispatch する */
+        /** @brief MegaGeometry のコマンド・カウンタを読める状態にし、記録と拡張頂点のアドレスを書く計算を実行する */
         void RecordMegaRecords(const MegaGeometryPass::VisibilityDrawPlan &plan,
                                const char *timestampName = "VisRasterRecords");
         /** @brief MegaGeometry のクラスタを、パスの番号 firstPass から endPass
@@ -517,15 +529,18 @@ namespace NorvesLib::Core::Rendering
         void CollectProceduralChunks(ViewRenderContext &context, uint32_t recordBase,
                                      VisibilityBuffer::MaterialTable &materials,
                                      Container::VariableArray<VisibilityBuffer::DrawRecord> &records,
+                                     Container::VariableArray<uint64_t> &extraVertexAddresses,
                                      Container::VariableArray<ChunkDraw> &draws);
         /** @brief SkinningComputePass
          * の変形結果からスキニングの塊の記録と描画を集める */
         void CollectSkinnedChunks(ViewRenderContext &context, uint32_t recordBase,
                                   VisibilityBuffer::MaterialTable &materials,
                                   Container::VariableArray<VisibilityBuffer::DrawRecord> &records,
+                                  Container::VariableArray<uint64_t> &extraVertexAddresses,
                                   Container::VariableArray<ChunkDraw> &draws);
 
         RHI::IDevice* m_Device = nullptr;
+        ShaderManager* m_ShaderManager = nullptr; // RenderingCoordinator から借りる
         MegaGeometryPass* m_MegaGeometryPass = nullptr;
         const SkinningComputePass* m_SkinningComputePass = nullptr;
         const VisibilityResolvePass* m_ResolvePass = nullptr;
@@ -539,6 +554,10 @@ namespace NorvesLib::Core::Rendering
         RHI::ITexture* m_FramebufferId = nullptr;
         RHI::ITexture* m_FramebufferDepth = nullptr;
         FrameWork m_Work;
+
+        bool m_bRasterReloadPending = false;
+        bool m_bMergeReloadPending = false;
+        bool m_bSwRasterReloadPending = false;
 
         RHI::ShaderPtr m_MegaVertexShader;
         RHI::ShaderPtr m_MeshVertexShader;
@@ -597,10 +616,14 @@ namespace NorvesLib::Core::Rendering
          * 飛行中のフレームの数だけ VRAM が増える。伸ばすときの古い表は参照を落とし、GPU の完了までの保持は RHI の遅延破棄が受け持つ
          */
         RHI::BufferPtr m_RecordTable;
-        uint32_t m_RecordCapacity = 0; // 要素数
+        RHI::BufferPtr m_ExtraVertexAddressTable;
+        uint32_t m_RecordCapacity = 0; // 両方の表に共通の枠数
         RHI::ResourceState m_RecordState = RHI::ResourceState::Common;
+        RHI::ResourceState m_ExtraVertexAddressState = RHI::ResourceState::Common;
         RHI::BufferPtr m_LastRecordTable;
         uint64_t m_LastRecordTableBytes = 0;
+        RHI::BufferPtr m_LastExtraVertexAddressTable;
+        uint64_t m_LastExtraVertexAddressTableBytes = 0;
         RHI::BufferPtr m_LastSkinnedVertexAnimParamsTable;
         uint64_t m_LastSkinnedVertexAnimParamsTableBytes = 0;
         RHI::BufferPtr m_LastMaterialTable;

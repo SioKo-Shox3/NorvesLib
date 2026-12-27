@@ -20,7 +20,8 @@ namespace NorvesLib::Core::Engine
      * @brief GameThread でフレームごとの経過時間を再生、固定刻み、実測の優先順で選ぶ。
      *
      * 時間源を切り替えても FixedStepScheduler の累積の余りと FixedFrameClock の端数は保つ。
-     * 再生中は固定時計を進めず、切り替え時にどちらもリセットしない。
+     * ただし、入力の記録・再生を始めるフレームでは ApplicationProcessor::ResetFixedStepRemainder が両方を 0 にする。
+     * 刻みと累積時刻は保ち、再生中は固定時計を進めない。
      * 固定刻みでの描画には、固定時計の累積に固定刻みが有効な間の再生時間を足した時刻を渡す。
      */
     class FrameClock

@@ -3,9 +3,11 @@
 #include "Audio/AudioSpatial.h"
 #include "Audio/IAudioService.h"
 #include "Audio/SoundBankTypes.h"
+#include "Audio/SoundClip.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
 #include "Math/Vector3.h"
+#include "Object/EntityHandle.h"
 #include "Scene/AcousticTransmission.h"
 #include "Text/IdentityPool.h"
 
@@ -19,6 +21,7 @@ namespace NorvesLib::Modules::Audio
     using SoundId = Core::Identity;
 
     enum class SoundSpatialMode : uint8_t { TwoD, ThreeD };
+    enum class SoundLoopMode : uint8_t { FromClip, Off, On };
     enum class SoundInstanceLimitPolicy : uint8_t { StopOldest, RejectNew };
     enum class SoundFadeCurve : uint8_t { Linear, EqualPower };
     enum class SoundCategory : uint8_t { Effect, Ambience };
@@ -27,11 +30,13 @@ namespace NorvesLib::Modules::Audio
     struct SoundDefinition
     {
         SoundId Id;
-        Core::Container::VariableArray<Core::Container::TSharedPtr<AudioClipResource>> Clips;
+        Core::Container::VariableArray<SoundClip> Clips;
+        bool bStream = false; ///< すべてのクリップがストリームなら真。
         float VolumeDb = 0.0f;
         float VolumeJitterDb = 0.0f;
         float PitchJitterSemitones = 0.0f;
-        bool bLoop = false;
+        SoundLoopMode LoopMode = SoundLoopMode::FromClip;
+        bool bHasLoopRange = false; ///< 開始か長さを指定した場合は、値が 0 でも真。
         uint32_t LoopBeginFrame = 0;
         uint32_t LoopLengthFrames = 0;
         uint8_t Priority = 128; // 大きいほど残す。
@@ -50,6 +55,23 @@ namespace NorvesLib::Modules::Audio
         bool bHasBus = false; // バンクで bus を明示したときだけ真。
         AudioBusId Bus = AudioBusId::Se; // 明示した場合にボイスの送り先として最優先するバス。
         Core::Identity DuckTag; // ダッキングルールが照合するタグ。空ならタグなし。
+
+        [[nodiscard]] bool ShouldLoop(const SoundClip& clip) const noexcept
+        {
+            return LoopMode == SoundLoopMode::On || (LoopMode == SoundLoopMode::FromClip && clip.HasLoop());
+        }
+
+        [[nodiscard]] bool HasStereoClip() const
+        {
+            for (const SoundClip& clip : Clips)
+            {
+                if (clip.IsValid() && clip.GetFormat().ChannelCount == 2)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
 
     struct SoundInstanceHandle
@@ -97,6 +119,8 @@ namespace NorvesLib::Modules::Audio
         AudioSpatialization Spatialization = AudioSpatialization::None; ///< World3D なら PlayAt を 3D で鳴らす。
         AudioEmitterSpatialSettings Spatial; ///< World3D を指定したときの音源設定。
         Core::Identity DuckTag; ///< 空でなければ、定義の duck_tag の代わりにこのタグでダッキングの規則を照合する。
+        /// 発生元の Entity。無効なら発生元なし。AI に音の出来事を渡すときに、発生元のコライダーを引くために使う。
+        Core::EntityHandle SourceEntity;
     };
 
     struct SoundSystemDiagnostics
@@ -122,6 +146,11 @@ namespace NorvesLib::Modules::Audio
                                      Core::Container::AnsiStringView bankLogicalPath, SoundBankLoadReport& outReport) = 0;
         /** @brief GameThread でバンクの定義を外し、そのインスタンスを最短フェードで止める。 */
         virtual AudioResult UnloadBank(Core::Container::AnsiStringView bankLogicalPath) = 0;
+        /**
+         * @brief GameThread 専用。登録済みの定義を返す。見つからなければ nullptr を返す。
+         * @details 指し先は、次に定義を登録・解除するか、バンクを読み込むか外すまで有効。
+         */
+        [[nodiscard]] virtual const SoundDefinition* FindDefinition(SoundId id) const = 0;
         virtual AudioResult PlayGlobal(SoundId id, const SoundPlayParams& params, SoundInstanceHandle& outHandle) = 0;
         virtual AudioResult PlayAt(SoundId id, const Math::Vector3& position, const SoundPlayParams& params, SoundInstanceHandle& outHandle) = 0;
         virtual AudioResult Stop(SoundInstanceHandle handle, const SoundFade& fade) = 0;

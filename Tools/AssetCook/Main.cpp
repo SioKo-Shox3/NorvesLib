@@ -11,6 +11,8 @@
 #include "TextureAssetSetCook.h"
 #include "TextureCooker.h"
 #include "VfxEffectCookCli.h"
+#include "ShaderBakeCli.h"
+#include "DfgLutBakeCli.h"
 #include "TerrainCliffDetail.h"
 #include "Rendering/Terrain/TerrainHeightField.h"
 #include <charconv>
@@ -154,6 +156,7 @@ namespace
             return false;
         }
 
+        bool bAudioOffsetGiven = false;
         for (int index = 1; index < argc; ++index)
         {
             const char* importError = nullptr;
@@ -248,6 +251,15 @@ namespace
                 }
                 outOptions.ManifestPath = value;
             }
+            else if (argument == "--reference-manifest")
+            {
+                if (!readValue() || value.empty())
+                {
+                    error = reinterpret_cast<const char*>(u8"--reference-manifest にファイルのパスを指定してください");
+                    return false;
+                }
+                outOptions.ReferenceManifestPaths.emplace_back(value);
+            }
             else if (argument == "--logical")
             {
                 if (!readValue())
@@ -262,6 +274,31 @@ namespace
                     return false;
                 }
                 outOptions.LogicalPath = value;
+            }
+            else if (argument == "--audio-logical")
+            {
+                if (!readValue() || value.empty() || ContainsNonAsciiByte(value))
+                {
+                    error = "--audio-logical には ASCII 文字だけで音声の論理パスを指定してください。";
+                    return false;
+                }
+                outOptions.Video.AudioLogicalPath = value.c_str();
+            }
+            else if (argument == "--audio-offset-us")
+            {
+                if (!readValue())
+                {
+                    error = "--audio-offset-us に音声のずれを指定してください。";
+                    return false;
+                }
+                const char* end = value.data() + value.size();
+                const auto result = std::from_chars(value.data(), end, outOptions.Video.AudioOffsetMicroseconds);
+                if (result.ec != std::errc{} || result.ptr != end)
+                {
+                    error = "--audio-offset-us には符号付き整数を指定してください。";
+                    return false;
+                }
+                bAudioOffsetGiven = true;
             }
             else if (argument == "--kind")
             {
@@ -445,6 +482,13 @@ namespace
                 error = "unknown argument: " + argument;
                 return false;
             }
+        }
+
+        // ずれが 0 の明示指定は、設定値だけでは省略と区別できない。
+        if (bAudioOffsetGiven && outOptions.Kind != "video")
+        {
+            error = "--audio-offset-us は --kind video のときだけ指定できます。";
+            return false;
         }
 
         if (outOptions.ClipOptimize.bQuantize)
@@ -643,6 +687,7 @@ namespace
             << "Usage: AssetCook --inspect <model.gltf|model.glb>\n"
             << "       AssetCook --asset-set <spec.json> --runtime-root <new-or-managed-directory> [--source-root <directory>] [--manifest <file>]\n"
             << "       AssetCook --recover --runtime-root <directory>  (recover fixed pending in parent workspace, including siblings)\n"
+            << "       AssetCook --bake-dfg-lut --out <DfgLutGgxSmith256.bin>\n"
             << "       AssetCook --sample-terrain-grid <x>,<z> [<x>,<z> ...]\n"
             << "       AssetCook --check-terrain-dem-seam <ax>,<az> <bx>,<bz>\n"
             << "       AssetCook --check-grass-field --package <pkg> --entry <名前> --source <配置.json>  (草の場を元の入力と照合)\n"
@@ -665,9 +710,24 @@ namespace
             << "--logical <path> --kind model --entry <entry.nvskel> --entry-type Skl0 "
             << "--format nvskel.v0.skinned.pnujiw.u32 "
             << "--variant default\n"
+            << "       AssetCook --input <file.furmat.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind material --entry <entry.nvmat> --entry-type Mat0 "
+            << "--format nvmat.v0.fur --variant default [--reference-manifest <path>]...\n"
             << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud0 "
             << "--format nvaud.v0.pcm16 --variant default\n"
+            << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud1 "
+            << "--format nvaud.v1.pcm16 --variant default\n"
+            << "       AssetCook --input <audio.ogg> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud1 "
+            << "--format nvaud.v1.vorbis --variant default\n"
+            << "       AssetCook --input <video.ivf> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind video --entry <entry.nvvid> --entry-type Vid0 "
+            << "--format nvvid.v0.av1.yuv420p10 --variant default [--audio-logical <path> [--audio-offset-us <integer>]]\n"
+            << "         --audio-logical には映像と一緒に再生する音声の論理パスを ASCII で指定します。\n"
+            << "         --audio-offset-us は映像に対する音声のずれをマイクロ秒で指定します。"
+            << "正なら音声の開始を遅らせ、負なら音声の先頭をその分だけ飛ばします。\n"
             << "       AssetCook --input <terrain_spec.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvtrn> --entry-type Trn0 "
             << "--format nvtrn.v0.height16\n"
@@ -680,7 +740,8 @@ namespace
             << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
             << "高さの範囲: [--height-range <min>,<max>]（height16 のみ。有限の min < max）\n"
             << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
-            << "Model import: [--import-settings <file>] [--require-sidecar] OR [--no-sidecar] [--skip-if-unchanged]\n"
+            << "model・audio の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
+            << "model のみ: [--skip-if-unchanged]\n"
             << "Skeletal import: [--skin-influences strict|reduce] [--skin-warn-dropped-weight 0..1] [--skin-fail-dropped-weight 0..1]\n"
             << "Cubic bake: [--cubicspline reject|bake] [--cubic-translation-tolerance meters] [--cubic-rotation-tolerance-deg degrees] [--cubic-scale-tolerance value]\n"
             << "Bake budgets: [--cubic-max-depth 0..24] [--cubic-max-channel-samples 2..1048576] [--cubic-max-asset-samples 2..4194304]\n"
@@ -791,6 +852,16 @@ int main(int argc, char **argv)
     if (NorvesLib::Tools::AssetCook::RunVfxEffectCookCommand(argc, argv, vfxExitCode))
     {
         return vfxExitCode;
+    }
+    int shaderExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunShaderBakeCommand(argc, argv, shaderExitCode))
+    {
+        return shaderExitCode;
+    }
+    int dfgExitCode = 0;
+    if (NorvesLib::Tools::AssetCook::RunDfgLutBakeCommand(argc, argv, dfgExitCode))
+    {
+        return dfgExitCode;
     }
     int rigExitCode = 0;
     if (NorvesLib::Tools::AssetCook::Detail::RunRigRetargetCommand(argc, argv, rigExitCode))

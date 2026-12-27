@@ -1,7 +1,9 @@
 ﻿#include "Rendering/RenderingCoordinator.h"
 #include "Debug/DebugConfig.h"
 #include "Debug/EngineChecks.h"
+#include "Debug/StartupProfile.h"
 #include "Debug/Stats.h"
+#include "Diagnostics/CrashBreadcrumbs.h"
 #include "Ecs/EcsGpuSceneSlots.h"
 #include "Ecs/EcsWorld.h"
 #include "Engine/Engine.h"
@@ -28,11 +30,15 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/FurPathTracingMaterial.h"
+#include "Rendering/GrassPathTracingCards.h"
+#include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
 #include "Rendering/InstanceBufferRing.h"
 #include "Rendering/MegaGeometry/GeometryPageLayout.h"
 #include "Rendering/PathTracingCamera.h"
 #include "Rendering/PathTracingPass.h"
+#include "Rendering/PostProcessStack.h"
 #include "Rendering/PresentationComposer.h"
 #include "Rendering/PresentationPass.h"
 #include "Rendering/ProceduralMeshGenerator.h"
@@ -47,6 +53,7 @@
 #include "Rendering/Screen.h"
 #include "Rendering/SequentialStatScope.h"
 #include "Rendering/ShaderManager.h"
+#include "ShaderReloadSet.h"
 #include "Rendering/SharedResourceRegistry.h"
 #include "Rendering/SkinnedDrawCommands.h"
 #include "SkinnedRtStore.h"
@@ -56,6 +63,7 @@
 #include "Rendering/ViewRenderContext.h"
 #include "Rendering/VisibilityRasterPass.h"
 #include "Rendering/Viewport.h"
+#include "Resource/MeshResource.h"
 #include "Thread/Atomic.h"
 #include <algorithm>
 #include <cassert>
@@ -63,6 +71,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -115,6 +124,57 @@ namespace NorvesLib::Core::Rendering
                 WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Ddgi);
             }
             return volume;
+        }
+
+        DDGIVolumeParameters ScaleDDGIProbeDensity(const DDGIVolumeParameters& volume, float scale)
+        {
+            if (scale >= 1.0f)
+            {
+                return volume;
+            }
+
+            // 格子の両端を保ち、プローブを減らした軸だけ間隔を広げる。
+            const auto scaleAxis = [scale](uint32_t& count, float& spacing)
+            {
+                if (count < 2u)
+                {
+                    return;
+                }
+                const uint32_t newCount = std::max(2u, static_cast<uint32_t>(count * scale + 0.5f));
+                if (newCount < count)
+                {
+                    spacing = spacing * (count - 1u) / (newCount - 1u);
+                    count = newCount;
+                }
+            };
+
+            DDGIVolumeParameters scaled = volume;
+            scaleAxis(scaled.ProbeCountX, scaled.ProbeSpacing.x);
+            scaleAxis(scaled.ProbeCountY, scaled.ProbeSpacing.y);
+            scaleAxis(scaled.ProbeCountZ, scaled.ProbeSpacing.z);
+            return scaled;
+        }
+
+        void LimitPointShadowLights(PointShadowSnapshot& snapshot, uint32_t maxLights)
+        {
+            maxLights = std::min(maxLights, PointShadowMaxLights);
+            if (snapshot.LightCount > maxLights)
+            {
+                // カメラに近い順に並んでいるので、先頭から上限までを残す。
+                snapshot.LightCount = maxLights;
+                for (uint32_t i = maxLights; i < PointShadowMaxLights; ++i)
+                {
+                    snapshot.Lights[i] = PointShadowLightSnapshot{};
+                }
+            }
+        }
+
+        void ApplyTemporalAAPermission(CameraProxy& camera, bool bAllowed)
+        {
+            if (!bAllowed && camera.AntiAliasing == CameraAntiAliasingMode::TemporalAA)
+            {
+                camera.AntiAliasing = CameraAntiAliasingMode::FXAA;
+            }
         }
 
         constexpr uint64_t RevisionHashOffset = 1469598103934665603ull;
@@ -246,7 +306,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t HashSkinnedMeshProxyRevision(const SkinnedMeshProxy& proxy)
         {
             uint64_t hash = RevisionHashOffset ^ SkinnedMeshProxyRevisionTag;
-            hash = HashRevisionFloatArray(hash, proxy.ShadingParams, 4u);
+            // 濡れ度やディゾルブの閾値は毎フレーム変わり得る。全画面の履歴をそのたびに捨てないよう、ShadingParams は含めない。
             hash = HashRevisionValue(hash, proxy.Opacity);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Id);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Generation);
@@ -588,6 +648,27 @@ namespace NorvesLib::Core::Rendering
             const JobCommandLists& m_CommandLists;
         };
 
+        // 描画の途中で例外が出ても、画面への転送を遅らせる設定を残さない。
+        class ScopedPresentationDeferBlitReset
+        {
+        public:
+            explicit ScopedPresentationDeferBlitReset(PresentationPass& presentationPass)
+                : m_PresentationPass(presentationPass)
+            {
+            }
+
+            ~ScopedPresentationDeferBlitReset()
+            {
+                m_PresentationPass.SetDeferBlit(false);
+            }
+
+            ScopedPresentationDeferBlitReset(const ScopedPresentationDeferBlitReset&) = delete;
+            ScopedPresentationDeferBlitReset& operator=(const ScopedPresentationDeferBlitReset&) = delete;
+
+        private:
+            PresentationPass& m_PresentationPass;
+        };
+
         // 提出まで届かなかったフレーム（例外など）の、加速構造の記録（記録して作った BLAS・スロットの TLAS）を取り消す。
         // 提出できたフレームは先に CommitRecordedFrame で確定するので、抜けるときの取り消しは何も変えない。
         class ScopedRayTracingRecordAbort
@@ -635,7 +716,8 @@ namespace NorvesLib::Core::Rendering
         // このフレームで記録を終えたリストを、仕事の番号の順に 1 回で提出する（同じ提出番号・完了の通知・中止を全リストへ配る）。
         // 0 番（m_CommandList）は必ず含める。
         RHI::SwapChainEndFrameResult SubmitJobCommandLists(RHI::ISwapChain& swapChain,
-                                                           const JobCommandLists& commandLists)
+                                                           const JobCommandLists& commandLists,
+                                                           bool bOffscreen)
         {
             Container::VariableArray<RHI::CommandListPtr> frameCommandLists;
             frameCommandLists.reserve(commandLists.size());
@@ -647,7 +729,9 @@ namespace NorvesLib::Core::Rendering
                     frameCommandLists.push_back(commandLists[jobIndex]);
                 }
             }
-            return swapChain.EndFrame(frameCommandLists.data(), static_cast<uint32_t>(frameCommandLists.size()));
+            const uint32_t commandListCount = static_cast<uint32_t>(frameCommandLists.size());
+            return bOffscreen ? swapChain.EndOffscreenFrame(frameCommandLists.data(), commandListCount)
+                              : swapChain.EndFrame(frameCommandLists.data(), commandListCount);
         }
 
         // 1 フレームで区間ごとの記録に渡すリストの上限（0 番を除く）。超えた分のパスは最後のリストへ Serial で記録される
@@ -887,6 +971,20 @@ namespace NorvesLib::Core::Rendering
             plan.bHasCamera = camera.IsValid();
         }
 
+        bool ResizeFullCameraViewport(CameraProxy& camera, uint32_t oldWidth, uint32_t oldHeight,
+                                      uint32_t width, uint32_t height)
+        {
+            auto& rect = camera.Viewport;
+            if (rect.X != 0.0f || rect.Y != 0.0f ||
+                rect.Width != static_cast<float>(oldWidth) || rect.Height != static_cast<float>(oldHeight))
+            {
+                return false;
+            }
+            rect.Width = static_cast<float>(width);
+            rect.Height = static_cast<float>(height);
+            return true;
+        }
+
         template<typename CameraResolver>
         ViewportRenderPlan BuildViewportRenderPlan(const Viewport &viewport,
                                                    uint32_t viewId,
@@ -1093,6 +1191,92 @@ namespace NorvesLib::Core::Rendering
             addressable->Update(sourceData, source->GetSize());
             source->Unmap();
             return addressable;
+        }
+
+        RHI::BufferPtr CreateGrassCardBuffer(RHI::IDevice& device, const void* data, uint64_t size,
+                                             RHI::ResourceUsage usage, const char* name)
+        {
+            // 頂点・索引にデバイスアドレスを付けると、RHI が加速構造の構築入力にも使えるようにする。
+            RHI::BufferDesc desc(size, usage | RHI::ResourceUsage::BufferDeviceAddress |
+                                          RHI::ResourceUsage::StorageBuffer, true, name);
+            RHI::BufferPtr buffer = device.CreateBuffer(desc);
+            if (!buffer || buffer->GetDeviceAddress() == 0)
+            {
+                return {};
+            }
+            buffer->Update(data, size);
+            return buffer;
+        }
+
+        bool UploadGrassCards(RHI::IDevice& device, TextureResources& textures, const GrassFieldRenderData& field,
+                              const GrassPathTracingCards& cards, RayTracingSceneInstanceSnapshot& instance)
+        {
+            static_assert(sizeof(Mesh3DVertex) == 32);
+            auto vertices = CreateGrassCardBuffer(device, cards.Vertices.data(), cards.Vertices.size() * sizeof(Mesh3DVertex),
+                                                  RHI::ResourceUsage::VertexBuffer, "GrassPathTracing.Vertices");
+            auto indices = CreateGrassCardBuffer(device, cards.Indices.data(), cards.Indices.size() * sizeof(uint32_t),
+                                                 RHI::ResourceUsage::IndexBuffer, "GrassPathTracing.Indices");
+            if (!vertices || !indices)
+            {
+                return false;
+            }
+
+            auto& material = instance.Material;
+            if (!material.AlbedoTexture.IsValid())
+            {
+                GrassPathTracingAtlas atlas;
+                if (!BuildGrassPathTracingAtlas(field.Species, atlas))
+                {
+                    return false;
+                }
+                const auto registerAtlas = [&](const Container::VariableArray<uint8_t>& pixels,
+                                               RHI::Format format, const char* name) -> TextureHandle
+                {
+                    RHI::TextureDesc desc;
+                    desc.Width = atlas.Width;
+                    desc.Height = atlas.Height;
+                    desc.MipLevels = 1;
+                    desc.TextureFormat = format;
+                    desc.Usage = RHI::ResourceUsage::ShaderRead;
+                    desc.DebugName = name;
+                    auto texture = device.CreateTexture(desc);
+                    if (!texture)
+                    {
+                        return {};
+                    }
+                    texture->Update(pixels.data(), atlas.Width * 4u, atlas.Width * atlas.Height * 4u);
+                    return textures.RegisterExternalTexture(std::move(texture), name);
+                };
+                material.AlbedoTexture = registerAtlas(atlas.AlbedoPixels, RHI::Format::R8G8B8A8_SRGB,
+                                                       "GrassPathTracing.Albedo");
+                if (!material.AlbedoTexture.IsValid())
+                {
+                    return false;
+                }
+                material.RoughnessTexture = registerAtlas(atlas.RoughnessPixels, RHI::Format::R8G8B8A8_UNORM,
+                                                          "GrassPathTracing.Roughness");
+                if (!material.RoughnessTexture.IsValid())
+                {
+                    return false;
+                }
+            }
+
+            // 物体の通し番号、散布の鍵（ビット 62）、物体が不明なときの鍵（ビット 63）と区別する。
+            constexpr uint64_t grassObjectId = 1ull << 61;
+            instance.ObjectId = grassObjectId;
+            instance.SourceVertexBuffer = std::move(vertices);
+            instance.SourceIndexBuffer = std::move(indices);
+            instance.VertexCount = static_cast<uint32_t>(cards.Vertices.size());
+            instance.IndexCount = static_cast<uint32_t>(cards.Indices.size());
+            instance.VertexStride = sizeof(Mesh3DVertex);
+            // 頂点はワールド空間。変換は単位行列、面のカリングはメッシュと同じ既定値、物体色は白。
+            instance.bHasPreviousTransform = false;
+            instance.bGeometryOpaque = false;
+            instance.Instance.mask = GrassPathTracingInstanceMask;
+            material.bAlphaMasked = true;
+            material.AlphaCutoff = 0.5f;
+            material.AlphaCoverageMultiplier = 1.0f;
+            return true;
         }
 
         bool IsFiniteRayTracingTransform(const Math::Matrix4x4& transform)
@@ -1352,10 +1536,16 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
+        bool IsSequenceFrame(const FramePacket& packet)
+        {
+            return packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        }
+
         /** @brief 主ビューの不透明描画の範囲から、スキンの RT インスタンスをコンポーネントのサブメッシュごとに一度ずつ足す */
         void AppendRayTracingSkinnedInstances(FramePacket& packet,
                                               const DrawCommandView& opaqueCommands,
-                                              const MaterialResources* materialResources)
+                                              const MaterialResources* materialResources,
+                                              bool bPathTracingSequence)
         {
             if (packet.SkinnedMeshFrameLeases.empty())
             {
@@ -1428,9 +1618,23 @@ namespace NorvesLib::Core::Rendering
                 const MaterialResourceData* materialData =
                     materialResources ? materialResources->GetData(draw.MaterialHandle) : nullptr;
                 instance.Material = MakeRayTracingHitMaterialSnapshot(materialData);
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
                 instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
                 instance.Instance.mask = draw.bCastShadow
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
+                if (instance.Material.bAlphaMasked)
+                {
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        draw.ShadingParams[ShadingParamCoverageScale],
+                        materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
+                    instance.bGeometryOpaque = false;
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 // 変形済みの頂点はワールド空間にあるため、現在・前回のインスタンス変換は既定の単位のままにする。
                 instance.bHasPreviousTransform = true;
 
@@ -1514,6 +1718,8 @@ namespace NorvesLib::Core::Rendering
         m_MegaSlotGeneration = 0;
         m_bMegaSlotsValid = false;
         m_RenderThreadSequenceCarry.Reset();
+        // RenderWorld は先に RenderResources の登録を全て消す。ここでは管理元に触れず参照だけを手放す。
+        m_GrassCards = {};
     }
 
     bool RayTracingSceneSubsystem::BuildFrameSnapshot(const MeshResources* meshResources,
@@ -1521,15 +1727,16 @@ namespace NorvesLib::Core::Rendering
                                                        const MaterialResources* materialResources,
                                                        const MegaGeometryResources* megaGeometryResources,
                                                        const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies,
-                                                       const Container::VariableArray<MeshProxy>* meshProxies)
+                                                       const Container::VariableArray<MeshProxy>* meshProxies,
+                                                       bool bPathTracing)
     {
         const bool bSkyOcclusionEnabled = packet.Scene.SkyOcclusion.bEnabled;
         packet.RayTracingScene.Clear();
 
         const DrawCommandView opaqueCommands =
             DrawCommandView::FromRange(packet.DrawCommands, packet.OpaqueCommandRange);
-        const bool bResolveInstanceObjectIds =
-            packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        const bool bSequenceFrame = IsSequenceFrame(packet);
+        const bool bPathTracingSequence = bPathTracing && bSequenceFrame;
         for (const DrawCommand& command : opaqueCommands)
         {
             const DrawParams& draw = command.Draw;
@@ -1592,7 +1799,7 @@ namespace NorvesLib::Core::Rendering
             // 連番の1フレームでは前の値を物体ごとに固定するため、インスタンシング描画の各instanceの
             // 元の物体IDをMeshProxyとの照合で求める。連番でなければ従来どおり描画の値を使う。
             Container::VariableArray<uint64_t> instanceObjectIds;
-            if (bResolveInstanceObjectIds && draw.bInstanced)
+            if (bSequenceFrame && draw.bInstanced)
             {
                 ResolveInstancedDrawObjectIds(meshProxies ? *meshProxies : packet.Scene.MeshProxies,
                                               packet, draw, instanceObjectIds);
@@ -1666,11 +1873,29 @@ namespace NorvesLib::Core::Rendering
                                 packet.InstanceData[dataIndex].ObjectColor,
                                 sizeof(instance.Material.ObjectColor));
                 }
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
+                if (instance.Material.bAlphaMasked)
+                {
+                    const float instanceCoverage = bHasInstanceData
+                        ? packet.InstanceData[dataIndex].ShadingParams[ShadingParamCoverageScale]
+                        : draw.ShadingParams[ShadingParamCoverageScale];
+                    // GBuffer の ResolveShadingParams と同じ優先で解決する。
+                    instance.Material.AlphaCoverageMultiplier = ResolveShadingParam(
+                        instanceCoverage, materialData->ShadingParams[ShadingParamCoverageScale],
+                        ShadingParamCoverageScale);
+                }
                 instance.Instance.customIndex =
                     static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
                 instance.Instance.mask = !draw.bCastShadow ? RayTracingInstanceMaskNonShadowCaster
                     : (bSkyOcclusionEnabled && draw.bSkyMapProxy
                            ? RayTracingInstanceMaskSkyMapProxy : RayTracingInstanceMaskShadowCaster);
+                if (instance.Material.bAlphaMasked && !instance.bGeometryOpaque)
+                {
+                    instance.Instance.mask = RayTracingInstanceMaskToMasked(instance.Instance.mask);
+                }
                 CopyRayTracingInstanceTransform(worldTransform, instance.Instance.transform);
                 if (IsFiniteRayTracingTransform(previousWorldTransform))
                 {
@@ -1682,13 +1907,13 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources);
+        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources, bPathTracingSequence);
         if (megaGeometryResources)
         {
             AppendMegaGeometryInstances(meshResources,
                                         megaGeometryResources,
                                         megaGeometryProxies ? *megaGeometryProxies : packet.Scene.MegaGeometryProxies,
-                                        packet);
+                                        packet, bPathTracing);
         }
 
         return true;
@@ -1698,7 +1923,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const Container::VariableArray<MegaGeometryProxy>& megaProxies,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         if (!megaGeometryResources)
         {
@@ -1747,7 +1973,7 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             MakeMegaSlotEntry(&proxy, meshBounds.Find(proxy.MegaMeshHandle), entry);
-            AppendMegaInstance(*gpuData, entry, packet);
+            AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
         stats.MegaInstances = stats.Instances - stats.MeshInstances;
@@ -1758,7 +1984,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const MegaGeometryMirror& mirror,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         SelectionStats stats;
         stats.PatchedSlots = SyncMegaSlots(mirror, megaGeometryResources, stats.bRebuilt);
@@ -1836,7 +2063,7 @@ namespace NorvesLib::Core::Rendering
                     ++stats.NotReady;
                     continue;
                 }
-                AppendMegaInstance(*gpuData, entry, packet);
+                AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
             }
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
@@ -1846,6 +2073,80 @@ namespace NorvesLib::Core::Rendering
         // 連番のパストレーシング: 選んだ後のインスタンスで前の値を持ち越す（描くパケットごと）。
         // 連番の1フレームの中ではどのパケットも同じ状態なので、描いたパケットの状態を前の値にしてよい。連番でなければ状態を捨てる
         ApplyPathTracingSequenceCarry(packet, m_RenderThreadSequenceCarry);
+    }
+
+    void RayTracingSceneSubsystem::AppendGrassPathTracingCards(RHI::IDevice& device, TextureResources& textures,
+                                                               FramePacket& packet, bool bPathTracing)
+    {
+        const auto& camera = packet.Scene.MainCamera;
+        const auto& field = packet.GrassField;
+        const bool bActive = bPathTracing && IsSequenceFrame(packet);
+        auto& cache = m_GrassCards;
+        // 累積の途中で BLAS と材質を変えないよう、草の場の差し替えは番号が変わったときだけ確認する。
+        const bool bNewSequenceFrame = cache.SequenceFrame != camera.SequenceFrame;
+        if (cache.Field && (!bActive ||
+                            (bNewSequenceFrame && (!field || cache.Field.get() != field.get() ||
+                                                   cache.ContentRevision != field->ContentRevision))))
+        {
+            // アトラスは場とその版ごとに共有する。管理元はこの呼び出しの間だけ借りる。
+            textures.ReleaseTexture(cache.Instance.Material.AlbedoTexture);
+            textures.ReleaseTexture(cache.Instance.Material.RoughnessTexture);
+            cache = {};
+        }
+        if (!bActive)
+        {
+            return;
+        }
+
+        auto& instance = cache.Instance;
+        if (field && bNewSequenceFrame)
+        {
+            // 空や失敗もこの番号の結果とする。前のバッファは飛行中の描画が使うので上書きしない。
+            cache.Field = field;
+            cache.ContentRevision = field->ContentRevision;
+            cache.SequenceFrame = camera.SequenceFrame;
+            instance.SourceVertexBuffer.reset();
+            instance.SourceIndexBuffer.reset();
+            GrassPathTracingCardInput input;
+            input.Field = field.get();
+            input.CameraPosition = Math::Vector3(camera.PositionX, camera.PositionY, camera.PositionZ);
+            input.ViewClearance = camera.ViewClearance;
+            input.Wind = packet.Scene.Wind;
+            input.GameTotalTime = packet.GameTime;
+
+            GrassPathTracingCards cards;
+            bool bSuccess = false;
+            try
+            {
+                bSuccess = BuildGrassPathTracingCards(input, {}, cards) &&
+                           (cards.BladeCount == 0 || UploadGrassCards(device, textures, *field, cards, instance));
+            }
+            catch (const std::exception&)
+            {
+                // RHI が確保や転送の失敗を例外で返した場合も、この番号は草を外して描く。
+                bSuccess = false;
+            }
+            if (!bSuccess && instance.Material.AlbedoTexture.IsValid() && !instance.Material.RoughnessTexture.IsValid())
+            {
+                textures.ReleaseTexture(instance.Material.AlbedoTexture);
+                instance.Material.AlbedoTexture = {};
+            }
+#if NORVES_ENABLE_STATS
+            NORVES_LOG_INFO("RayTracingSceneSubsystem",
+                            "GRASS_PT_CARDS sequence=%llu blades=%u dropped=%u overflow=%u triangles=%u %s",
+                            static_cast<unsigned long long>(cache.SequenceFrame), cards.BladeCount,
+                            cards.DroppedBladeCount, cards.OverflowBladeCount,
+                            static_cast<uint32_t>(cards.Indices.size() / 3u),
+                            bSuccess ? "連番の草の板を生成しました" : "草の板を用意できませんでした");
+#endif
+        }
+
+        auto& instances = packet.RayTracingScene.Instances;
+        if (instance.SourceVertexBuffer && instances.size() <= 0x00FFFFFFu)
+        {
+            instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
+            instances.push_back(instance);
+        }
     }
 
     uint32_t RayTracingSceneSubsystem::SyncMegaSlots(const MegaGeometryMirror& mirror,
@@ -1934,7 +2235,8 @@ namespace NorvesLib::Core::Rendering
 
     void RayTracingSceneSubsystem::AppendMegaInstance(const MegaGeometry::MegaMeshGPUData& gpuData,
                                                       const MegaSlotEntry& entry,
-                                                      FramePacket& packet)
+                                                      FramePacket& packet,
+                                                      bool bPathTracing)
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
         // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
@@ -1983,6 +2285,10 @@ namespace NorvesLib::Core::Rendering
             instance.Material.EmissiveColor[channel] = material.EmissiveColor[channel];
         }
         instance.Material.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
+        if (bPathTracing && IsSequenceFrame(packet))
+        {
+            ApplyFurPathTracingMaterial(material, instance.Material);
+        }
         // 地形の混ぜ合わせ: RTGI が当たりの点の重みと層の平均の色から当たりの色を決める（値はシーンで 1 組）
         const MegaGeometry::MegaTerrainBlend& terrain = material.TerrainBlend;
         if (terrain.bEnabled)
@@ -2403,7 +2709,7 @@ namespace NorvesLib::Core::Rendering
         // 段 1: 入力を検査し、表にある幾何に印を付ける。まだ BLAS の無い幾何は、出てきた順に鍵ごとに 1 つだけ集める
         // （同じ幾何の多数のインスタンスは、鍵で引いた 1 つの BLAS を共有する）
         Container::VariableArray<BottomLevelCacheEntry*> instanceBottomLevels(instances.size(), nullptr);
-        Container::UnorderedMap<BottomLevelGeometryKey, uint32_t, BottomLevelGeometryKeyHash> missingIndexByKey;
+        Container::UnorderedSet<BottomLevelGeometryKey, BottomLevelGeometryKeyHash> missingGeometry;
         Container::VariableArray<BottomLevelGeometryKey> missingKeys;
         Container::VariableArray<uint32_t> missingInstanceIndices;
         Container::VariableArray<uint64_t> missingTriangleCounts;
@@ -2435,11 +2741,21 @@ namespace NorvesLib::Core::Rendering
                 cached->second.LastUsedSerial = useSerial;
                 instanceBottomLevels[index] = &cached->second;
             }
-            else if (missingIndexByKey.emplace(geometryKey, static_cast<uint32_t>(missingKeys.size())).second)
+            else if (missingGeometry.insert(geometryKey).second)
             {
-                missingKeys.push_back(geometryKey);
-                missingInstanceIndices.push_back(static_cast<uint32_t>(index));
-                missingTriangleCounts.push_back(instance.IndexCount / 3u);
+                // 予算で必ず選ばれる先頭に草を入れ、累積の最初から同じ板を見せる。インスタンスの順は保つ。
+                if (instance.Instance.mask == GrassPathTracingInstanceMask)
+                {
+                    missingKeys.insert(missingKeys.begin(), geometryKey);
+                    missingInstanceIndices.insert(missingInstanceIndices.begin(), static_cast<uint32_t>(index));
+                    missingTriangleCounts.insert(missingTriangleCounts.begin(), instance.IndexCount / 3u);
+                }
+                else
+                {
+                    missingKeys.push_back(geometryKey);
+                    missingInstanceIndices.push_back(static_cast<uint32_t>(index));
+                    missingTriangleCounts.push_back(instance.IndexCount / 3u);
+                }
             }
         }
 
@@ -2870,26 +3186,104 @@ namespace NorvesLib::Core::Rendering
         return m_GPUTimingMailbox.Consume(outTimings, outDroppedFrameCount);
     }
 
+    bool RenderingCoordinator::TryConsumeCompletedRenderFrameCPUTimings(
+        Container::VariableArray<RenderFrameCPUTiming>& outTimings,
+        uint64_t& outDroppedCount)
+    {
+        return m_RenderFrameCPUTimingMailbox.Consume(outTimings, outDroppedCount);
+    }
+
     bool RenderingCoordinator::SupportsGPUTimings() const
     {
         return m_CommandList && m_CommandList->SupportsGPUTimestamps();
     }
 
-    void RenderingCoordinator::PublishCompletedGPUTimestampResults()
+    void RenderingCoordinator::AddGPUTimingSubscriber()
     {
-        if (!m_CommandList)
-        {
-            return;
-        }
+        m_GPUTimingSubscriberCount.FetchAdd(1u);
+    }
 
-        // 仕事の番号の順（提出の順）にリストごとの結果を集め、同じフレームの同じ区間の名前で合わせる。
-        // FrameGPU は先頭のリストの開始から末尾のリストの終了まで、パスの区間は記録したリストの値になる
+    void RenderingCoordinator::RemoveGPUTimingSubscriber()
+    {
+        uint32_t count = m_GPUTimingSubscriberCount.Load();
+        while (count > 0u)
+        {
+            if (m_GPUTimingSubscriberCount.CompareExchangeWeak(count, count - 1u))
+            {
+                return;
+            }
+        }
+#if NORVES_ENABLE_STATS
+        if (!m_bGPUTimingUnderflowWarned.Exchange(true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "GPU 時間の購読者が 0 のため、購読を解除できません");
+        }
+#endif
+    }
+
+    uint32_t RenderingCoordinator::GetGPUTimingSubscriberCount() const
+    {
+        return m_GPUTimingSubscriberCount.Load();
+    }
+
+    void RenderingCoordinator::SetGPUTimingSubscriptionsDisabled(bool bDisabled)
+    {
+        m_bGPUTimingSubscriptionsDisabled.Store(bDisabled);
+    }
+
+    bool RenderingCoordinator::AreGPUTimingSubscriptionsDisabled() const
+    {
+        return m_bGPUTimingSubscriptionsDisabled.Load();
+    }
+
+    bool RenderingCoordinator::IsGPUTimingRequested() const
+    {
+#if NORVES_ENABLE_STATS
+        return NorvesLib::Debug::StatsManager::Get().IsTraceActive() ||
+               (!AreGPUTimingSubscriptionsDisabled() && GetGPUTimingSubscriberCount() > 0u);
+#else
+        return false;
+#endif
+    }
+
+#if NORVES_ENABLE_STATS
+    void RenderingCoordinator::RegisterSubmittedGPUTimestamps(uint64_t frameNumber, uint64_t submissionSerial,
+                                                              bool bGPUTimingStarted)
+    {
+        uint64_t droppedScopeCount = 0u;
+        const uint32_t listCount = m_JobCommandLists.empty() ? 1u : static_cast<uint32_t>(m_JobCommandLists.size());
+        for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
+        {
+            const auto& commandList = m_JobCommandLists.empty() ? m_CommandList : m_JobCommandLists[listIndex];
+            // 前のフレームで使ったリストも残るので、今回提出したリストだけを調べる。
+            if (!m_JobCommandLists.empty() && commandList->GetLastSubmissionSerial() != submissionSerial)
+            {
+                continue;
+            }
+            droppedScopeCount += commandList->GetLastDroppedGPUTimestampScopeCount();
+            if (bGPUTimingStarted)
+            {
+                const bool bRecordedScopes = commandList->GetLastRecordedGPUTimestampScopeCount() > 0u;
+                m_PendingGPUTimestampFrames.RegisterList(frameNumber, listIndex, bRecordedScopes);
+            }
+        }
+        if (droppedScopeCount > 0u)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "フレーム %llu で GPU 計測の区間数の上限（%u）を超えた %llu 件の区間を記録しませんでした",
+                               static_cast<unsigned long long>(frameNumber), RHI::MaximumGPUTimestampScopesPerFrame,
+                               static_cast<unsigned long long>(droppedScopeCount));
+        }
+    }
+
+    void RenderingCoordinator::PublishCompletedGPUTimestampResults(uint64_t currentFrameNumber)
+    {
+        // 回収を飛ばした間に期限を過ぎたフレームへ、遅れて届いた結果を取り込まない。
+        uint64_t droppedFrameCount = m_PendingGPUTimestampFrames.DropExpired(currentFrameNumber);
         const uint32_t listCount = m_JobCommandLists.empty()
                                        ? 1u
                                        : static_cast<uint32_t>(m_JobCommandLists.size());
-        Container::VariableArray<Container::VariableArray<RHI::GPUTimestampResult>> perListResults;
-        perListResults.resize(listCount);
-        bool bAnyResult = false;
+        Container::VariableArray<RHI::GPUTimestampResult> results;
         for (uint32_t listIndex = 0u; listIndex < listCount; ++listIndex)
         {
             RHI::ICommandList* commandList = m_JobCommandLists.empty()
@@ -2897,59 +3291,43 @@ namespace NorvesLib::Core::Rendering
                                                  : m_JobCommandLists[listIndex].get();
             if (commandList)
             {
-                commandList->ConsumeCompletedGPUTimestampResults(perListResults[listIndex]);
-                bAnyResult = bAnyResult || !perListResults[listIndex].empty();
+                commandList->ConsumeCompletedGPUTimestampResults(results);
+                if (!results.empty())
+                {
+                    m_PendingGPUTimestampFrames.Collect(listIndex, results);
+                }
             }
         }
-        if (!bAnyResult)
-        {
-            return;
-        }
-        Container::VariableArray<RHI::GPUTimestampResult> results;
-        RHI::MergeGPUTimestampResultsAcrossCommandLists(perListResults.data(), listCount, results);
 
         Container::VariableArray<RenderPassGPUTiming> timings;
-        timings.reserve(results.size());
-#if NORVES_ENABLE_STATS
-        NorvesLib::Debug::StatsManager& statsManager = NorvesLib::Debug::StatsManager::Get();
-        const bool bTraceActive = statsManager.IsTraceActive();
-        uint64_t latestFrameGPUFrameNumber = 0u;
-        bool bLatestFrameGPUFound = false;
-#endif
-        for (const RHI::GPUTimestampResult& result : results)
+        while (m_PendingGPUTimestampFrames.TryPopCompleted(results, droppedFrameCount))
         {
-#if NORVES_ENABLE_STATS
-            // 完了した最も新しいフレームの FrameGPU（全リストに合わせた値）を、フレームの GPU 時間の統計に使う
-            if (bTraceActive && result.bValid && result.DurationMs > 0.0f &&
-                result.ScopeName == FrameGPUScopeName &&
-                (!bLatestFrameGPUFound || result.FrameNumber >= latestFrameGPUFrameNumber))
+            timings.reserve(timings.size() + results.size());
+            auto& statsManager = NorvesLib::Debug::StatsManager::Get();
+            for (const auto& result : results)
             {
-                latestFrameGPUFrameNumber = result.FrameNumber;
-                bLatestFrameGPUFound = true;
-                m_LatestCompletedGPUTimeMs = result.DurationMs;
-                m_bLatestCompletedGPUTimeValid = true;
+                if (result.bValid && result.DurationMs > 0.0f && result.ScopeName == FrameGPUScopeName)
+                {
+                    m_LatestCompletedGPUTimeMs = result.DurationMs;
+                    m_bLatestCompletedGPUTimeValid = result.FrameNumber >= m_MinimumGPUTimeFrameNumber;
+                    if (m_bLatestCompletedGPUTimeValid)
+                    {
+                        statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+                    }
+                }
+                if (result.bValid)
+                {
+                    statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
+                }
+                timings.push_back({result.FrameNumber, result.ScopeName, result.DurationMs, result.bValid});
             }
-            // 完了したフレームの区間（FrameGPU・加速構造の更新・RenderGraph のパス）をトレースの行へ書く。
-            if (bTraceActive && result.bValid)
-            {
-                statsManager.RecordGPUScope(result.FrameNumber, result.ScopeName.c_str(), result.DurationMs);
-            }
-#endif
-            RenderPassGPUTiming timing;
-            timing.FrameNumber = result.FrameNumber;
-            timing.PassName = result.ScopeName;
-            timing.DurationMs = result.DurationMs;
-            timing.bValid = result.bValid;
-            timings.push_back(timing);
         }
-#if NORVES_ENABLE_STATS
-        if (bLatestFrameGPUFound)
+        if (!timings.empty() || droppedFrameCount > 0u)
         {
-            statsManager.SetGPUFrameTimeMs(m_LatestCompletedGPUTimeMs);
+            m_GPUTimingMailbox.Append(timings, droppedFrameCount);
         }
-#endif
-        m_GPUTimingMailbox.Append(timings);
     }
+#endif
 
     bool RenderingCoordinator::Initialize(const RenderingCoordinatorSettings &settings)
     {
@@ -2957,16 +3335,22 @@ namespace NorvesLib::Core::Rendering
         {
             return true;
         }
+        m_QualitySettings = settings.InitialQualitySettings;
+        RefreshEffectiveGISettings();
 
         m_bRayTracingForcedOff = !ResolveRayTracingEnabled();
 #if NORVES_BUILD_DEVELOPMENT
         m_RenderedRayTracingSequence.Store(0);
+        m_bFirstVisibleFrameCountsCaptured.Store(false);
 #endif
         LOG_INFO("RenderingCoordinator::Initialize() - Starting initialization");
 
         m_PreviousCompletedTotalFrameTimeMs = 0.0f;
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
+#if NORVES_ENABLE_STATS
+        m_MinimumGPUTimeFrameNumber = 0u;
+#endif
         m_LatestAutoExposure = AutoExposureMeasurement{};
         m_SceneRevision = 1u;
         m_LightRevision = 1u;
@@ -2975,7 +3359,11 @@ namespace NorvesLib::Core::Rendering
         m_bSceneRevisionHashValid = false;
         m_bLightRevisionHashValid = false;
         m_LightRevisionIntensities.clear();
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -2984,9 +3372,12 @@ namespace NorvesLib::Core::Rendering
 
         m_Width = settings.Width;
         m_Height = settings.Height;
-        m_RenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
-        UpdateRenderResolution(m_Width, m_Height);
+        m_PresentationSize.Store({m_Width, m_Height});
+        m_DisplayRenderScale = std::clamp(settings.RenderScale, 0.5f, 1.0f);
+        m_DynamicRenderScale = 1.0f;
+        UpdateRenderResolution();
         m_bVSyncEnabled = settings.bVSync;
+        m_HdrPresentation = settings.HdrPresentation;
         m_bMultiThreadedRendering = settings.bEnableMultiThreadedRendering;
         m_MaxDrawCallsPerFrame = settings.MaxDrawCallsPerFrame;
         m_RenderGraph.SetDebugDumpOptions(settings.RenderGraphDumpOptions);
@@ -2998,12 +3389,13 @@ namespace NorvesLib::Core::Rendering
         m_Device = settings.Device;
         if (!m_Device)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "RHI Device is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "RHI デバイスがありません");
             return false;
         }
 
         const RHI::DeviceCapabilities& capabilities = m_Device->GetCapabilities();
-        m_DDGIVolume = SanitizeRequestedDDGIVolume(m_DDGIVolume, capabilities.RayTracing);
+        m_RequestedDDGIVolume = SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, capabilities.RayTracing);
+        RefreshEffectiveGISettings();
         if (m_bRTGIEnabled && !m_bRayTracingForcedOff &&
             !MakeRTGIRayQueryCapability(capabilities).IsUsable())
         {
@@ -3018,9 +3410,16 @@ namespace NorvesLib::Core::Rendering
         screenSettings.Height = settings.Height;
         screenSettings.WindowHandle = settings.WindowHandle;
         screenSettings.bVSync = settings.bVSync;
+        screenSettings.HdrPresentation = m_HdrPresentation;
         screenSettings.BackBufferCount = settings.BackBufferCount;
 
-        if (!m_Screen.Initialize(m_Device, screenSettings))
+        bool bScreenInitialized;
+        {
+            Debug::ScopedStartupStage stage(Debug::StartupStageNames::SwapchainCreate);
+            bScreenInitialized = m_Screen.Initialize(m_Device, screenSettings);
+            stage.SetSuccess(bScreenInitialized);
+        }
+        if (!bScreenInitialized)
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "Failed to initialize Screen");
             return false;
@@ -3036,6 +3435,9 @@ namespace NorvesLib::Core::Rendering
             m_Screen.Shutdown();
             return false;
         }
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_JobCommandLists.push_back(m_CommandList);
 
@@ -3045,31 +3447,28 @@ namespace NorvesLib::Core::Rendering
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Screen SwapChain is null");
+            NORVES_LOG_ERROR("RenderingCoordinator", "画面のスワップチェーンがありません");
             return false;
         }
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        const RHI::Format presentationFormat = swapChain->GetFormat();
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, presentationFormat))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface: format=%u colorSpace=%u transfer=%u",
-                             static_cast<unsigned int>(swapChain->GetFormat()),
+                             "提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                             static_cast<unsigned int>(presentationFormat),
                              static_cast<unsigned int>(presentationSurface.ColorSpace),
                              static_cast<unsigned int>(presentationSurface.Transfer));
             return false;
         }
 
         RHI::AttachmentDesc colorAttachment;
-        colorAttachment.format = swapChain->GetFormat();
+        colorAttachment.format = presentationFormat;
         colorAttachment.isDepthStencil = false;
         colorAttachment.clear = true;
-        // Cornflower blue clear color
+        // クリア色はコーンフラワーブルー
         colorAttachment.clearColor[0] = 0.392f;
         colorAttachment.clearColor[1] = 0.584f;
         colorAttachment.clearColor[2] = 0.929f;
@@ -3165,14 +3564,16 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
-        m_SwapChainFormat = swapChain->GetFormat();
+        m_SwapChainFormat = presentationFormat;
 
         // ========================================
         // 5. Framebuffers（スワップチェーンイメージごと）
         // ========================================
-        if (!CreateSwapChainFramebuffers())
+        InvalidateSwapChainPresentationResources();
+        // 最小化したまま起動して画像がない場合は、復帰後のフレームで提示用の資源を作る。
+        const bool bHasSwapChainImages = swapChain->GetBufferCount() != 0;
+        if (bHasSwapChainImages && !CreateSwapChainFramebuffers())
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffers");
             return false;
         }
 
@@ -3186,6 +3587,7 @@ namespace NorvesLib::Core::Rendering
                              "シェーダーのルートが決まりません。--shader-root か実行ファイルの隣の Shaders が要ります");
             return false;
         }
+        m_ShaderManager.SetLoadOptions(ShaderManager::ReadLoadOptionsFromProcessCommandLine());
         if (!m_ShaderManager.Initialize(m_Device.get(), shaderRoot))
         {
             NORVES_LOG_ERROR("RenderingCoordinator", "ShaderManager を初期化できません");
@@ -3211,6 +3613,9 @@ namespace NorvesLib::Core::Rendering
         // 7. Blitシェーダーの作成（ToneMappedColor → SwapChain合成用）
         // ========================================
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             // Blit用頂点シェーダー（フルスクリーン三角形）
             m_BlitVertexShader = m_ShaderManager.LoadShader("fullscreen.vert", RHI::ShaderStage::Vertex);
             if (!m_BlitVertexShader)
@@ -3275,26 +3680,10 @@ namespace NorvesLib::Core::Rendering
                 m_BlitDescriptorSets.push_back(std::move(blitDescriptorSet));
             }
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation encode buffer");
+                NORVES_LOG_ERROR("RenderingCoordinator", "提示用の符号化定数バッファを作成できません");
                 return false;
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
             }
 
             // Blitパイプライン
@@ -3328,6 +3717,9 @@ namespace NorvesLib::Core::Rendering
 
         // 旧三角形シェーダー・パイプラインも残す（フォールバック用）
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             m_TriangleVertexShader = m_ShaderManager.LoadShader("triangle.vert", RHI::ShaderStage::Vertex);
             m_TriangleFragmentShader = m_ShaderManager.LoadShader("triangle.frag", RHI::ShaderStage::Pixel);
 
@@ -3470,6 +3862,7 @@ namespace NorvesLib::Core::Rendering
             m_MainSceneView->SetVsmPoolPages(settings.VsmPoolPages);
             m_MainSceneView->SetupDeferredPipeline(&m_SceneRenderer, settings.RasterDirectBrdfMode, settings.VisibilityBuffer,
                                                       settings.SwRaster, settings.SwRasterMaxPixels);
+            ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
             NORVES_LOG_INFO("RenderingCoordinator", "Deferred pipeline configured on MainSceneView");
         }
 
@@ -3481,6 +3874,9 @@ namespace NorvesLib::Core::Rendering
         // 14. FramePacketManagerの初期化
         // ========================================
         m_PacketManager.Initialize();
+        m_WarmupPacketCount = 0;
+        m_bWarmupEpochPending = false;
+        m_bWarmupHistoryResetPending = false;
 
         m_FrameCaptureReadbackHelper = Container::MakeUnique<FrameCaptureReadbackHelper>();
         if (!m_FrameCaptureReadbackHelper ||
@@ -3491,6 +3887,9 @@ namespace NorvesLib::Core::Rendering
             return false;
         }
 
+        m_PresentationResourceState = bHasSwapChainImages
+            ? PresentationResourceState::Ready
+            : PresentationResourceState::Pending;
         m_bInitialized = true;
         LOG_INFO("RenderingCoordinator::Initialize() - Initialization completed successfully");
         return true;
@@ -4806,7 +5205,11 @@ namespace NorvesLib::Core::Rendering
         m_LatestCompletedGPUTimeMs = 0.0f;
         m_bLatestCompletedGPUTimeValid = false;
         m_LatestAutoExposure = AutoExposureMeasurement{};
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_GPUTimingMailbox.Clear();
+        m_RenderFrameCPUTimingMailbox.Clear();
 
         if (m_Diagnostics)
         {
@@ -4820,6 +5223,9 @@ namespace NorvesLib::Core::Rendering
 
         LOG_INFO("RenderingCoordinator::Shutdown() - Starting shutdown");
 
+#if NORVES_BUILD_DEVELOPMENT
+        SetShaderFileWatchEnabled(false);
+#endif
         ReleaseInitializedResources();
 
         m_bInitialized = false;
@@ -4908,6 +5314,12 @@ namespace NorvesLib::Core::Rendering
         m_CanvasCameraId = 0;
         m_NextCameraId = 1;
         m_bCanvasCameraSyncPending.Store(false);
+        m_CurrentPacket = nullptr;
+        m_DynamicRenderScale = 1.0f;
+        UpdateRenderResolution();
+        m_LastPacketRenderWidth = 0;
+        m_LastPacketRenderHeight = 0;
+        m_TrimFramesRemaining = 0;
         m_PreviousMainCamera = CameraProxy{};
         m_bPreviousMainCameraValid = false;
         m_PreviousMegaGeometryWorlds.clear();
@@ -4980,6 +5392,7 @@ namespace NorvesLib::Core::Rendering
         // 3Dメッシュリソースの解放 → Blitリソースの解放
         m_BlitPipeline.reset();
         m_BlitDescriptorSets.clear();
+        m_PresentationParamsBuffer.reset();
         m_CompositeAlphaOverDescriptorSets.clear();
         m_BlitSampler.reset();
         m_CompositeAlphaOverFragmentShader.reset();
@@ -4992,13 +5405,16 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
-        m_bSwapChainFramebuffersReady = false;
+        m_PresentationResourceState = PresentationResourceState::Pending;
         m_RenderPass.reset();
         m_PresentationLoadRenderPass.reset();
         m_GraphPresentationClearRenderPass.reset();
         m_GraphPresentationLoadRenderPass.reset();
 
         // コマンドリストの解放
+#if NORVES_ENABLE_STATS
+        m_PendingGPUTimestampFrames.Clear();
+#endif
         m_JobCommandLists.clear();
         m_CommandList.reset();
 
@@ -5036,6 +5452,9 @@ namespace NorvesLib::Core::Rendering
 
         if (!m_CompositeAlphaOverFragmentShader)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            ShaderLoadOwnerScope ownerScope("RenderingCoordinator");
+#endif
             m_CompositeAlphaOverFragmentShader =
                 m_ShaderManager.LoadShader("composite_alpha_over.frag", RHI::ShaderStage::Pixel);
             if (!m_CompositeAlphaOverFragmentShader)
@@ -5085,6 +5504,424 @@ namespace NorvesLib::Core::Rendering
         return true;
     }
 
+    bool RenderingCoordinator::ApplyQualityTier(const QualityTierSettings& settings)
+    {
+        const bool bApplyToSceneView = m_bInitialized && m_MainSceneView && m_MainViewRenderer != RenderingMainViewRenderer::PathTracing;
+        Container::VariableArray<TemporalAATargetExtent> taaTargets;
+        bool bDrawMainSceneView = bApplyToSceneView && m_MainSceneView->IsEnabled();
+        if (bDrawMainSceneView)
+        {
+            // BeginFrame より前に、次の描画先と同じ寸法で資源の有無を調べる。
+            SyncPresentationSize();
+            const bool bEnablingTAA = !m_QualitySettings.TAA.bEnabled && settings.TAA.bEnabled;
+            const auto resolveCamera = [this](uint64_t cameraId) { return FindCamera(cameraId); };
+            const CameraProxy* fallbackCamera = m_bCameraSet ? &m_MainCamera : nullptr;
+            CameraProxy mainCamera = m_MainCamera;
+            ApplyTemporalAAPermission(mainCamera, settings.TAA.bEnabled);
+            const CameraProxy* activeMainCamera = m_bCameraSet ? &mainCamera : nullptr;
+            const auto usesTemporalAA = [bForced = m_MainSceneView->IsTemporalAAForced()](const CameraProxy* camera)
+            {
+                return camera && (bForced || camera->AntiAliasing == CameraAntiAliasingMode::TemporalAA);
+            };
+
+            const auto& views = m_Screen.GetViews();
+            const auto mainView = std::find(views.begin(), views.end(), m_MainSceneView);
+            const uint32_t viewIndex = static_cast<uint32_t>(mainView - views.begin());
+            const uint32_t viewportCount = mainView != views.end() ? m_MainSceneView->GetViewportCount() : 0u;
+            bool bHasDrawableViewport = false;
+            for (uint32_t viewportIndex = 0u; viewportIndex < viewportCount; ++viewportIndex)
+            {
+                const auto viewport = m_MainSceneView->GetViewport(viewportIndex);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto plan = BuildViewportRenderPlan(*viewport, viewIndex, viewportIndex, m_RenderWidth, m_RenderHeight,
+                                                    resolveCamera, fallbackCamera);
+                ApplyTemporalAAPermission(plan.Camera, settings.TAA.bEnabled);
+                if (!plan.HasDrawableExtent())
+                {
+                    continue;
+                }
+                bHasDrawableViewport = true;
+                if (!bEnablingTAA)
+                {
+                    break;
+                }
+
+                // 描画時と同じく、計画にカメラがなければパケットの主カメラを使う。
+                const CameraProxy* camera = plan.bHasCamera ? &plan.Camera : activeMainCamera;
+                if (plan.DebugMode == DebugViewMode::Normal && usesTemporalAA(camera))
+                {
+                    taaTargets.push_back({static_cast<uint32_t>(plan.PixelRect.Width),
+                                          static_cast<uint32_t>(plan.PixelRect.Height)});
+                    // 同じフレームで TAA の履歴を使えるのは最初の対象だけ。
+                    break;
+                }
+            }
+
+            if (!bHasDrawableViewport)
+            {
+                // 描けるビューポートがなければ、足りない資源は各パスが最初の描画で作る。
+                bDrawMainSceneView = false;
+            }
+        }
+
+        // 有効に戻すパスの判定には切り替え前の設定も使う。
+        const bool bEnablesUncreatedPasses = bDrawMainSceneView && QualityTierEnablesUncreatedPasses(
+            *m_MainSceneView, m_QualitySettings, settings, m_RenderWidth, m_RenderHeight, taaTargets);
+
+        const RHI::DeviceCapabilities noDeviceCapabilities{};
+        const RHI::DeviceCapabilities& capabilities = m_Device ? m_Device->GetCapabilities() : noDeviceCapabilities;
+        const EffectiveGIState previousGI = ResolveEffectiveGIState(capabilities);
+        m_QualitySettings = settings;
+        RefreshEffectiveGISettings();
+
+        // パストレーシングにはラスタの影・照明・Bloom が無い。設定は保持し、ウォームアップは省く。
+        if (!bApplyToSceneView)
+        {
+            return false;
+        }
+
+        const EffectiveGIState currentGI = ResolveEffectiveGIState(capabilities);
+        const DDGIVolumeParameters& previousDDGI = previousGI.DDGIVolume;
+        const DDGIVolumeParameters& currentDDGI = currentGI.DDGIVolume;
+        const bool bProbeCountChanged = previousDDGI.bEnabled && currentDDGI.bEnabled &&
+                                        (previousDDGI.ProbeCountX != currentDDGI.ProbeCountX ||
+                                         previousDDGI.ProbeCountY != currentDDGI.ProbeCountY ||
+                                         previousDDGI.ProbeCountZ != currentDDGI.ProbeCountZ);
+        const bool bGIChanged = previousGI.bRTGIActive != currentGI.bRTGIActive ||
+                                previousDDGI.bEnabled != currentDDGI.bEnabled || bProbeCountChanged;
+
+        // 次のパケットの元になる光源表から、同じ選び方で点光源を数える。
+        // UpdatePacketLights がこの表に加える空の方向光は、点光源の選択に影響しない。
+        PointShadowSnapshot pointShadows;
+        BuildPointShadowSnapshot(m_MainSceneView->GetLightProxies(), m_bCameraSet ? &m_MainCamera : nullptr, pointShadows);
+        LimitPointShadowLights(pointShadows, m_QualitySettings.Shadow.MaxPointLights);
+
+        const bool bRebuild = bEnablesUncreatedPasses || (bDrawMainSceneView && QualityTierRequiresActivePassResources(
+            *m_MainSceneView, m_QualitySettings, pointShadows.LightCount, bGIChanged));
+        ApplyQualityTierToSceneView(*m_MainSceneView, m_QualitySettings);
+        return bRebuild;
+    }
+
+    bool RenderingCoordinator::RunWarmupFrames(uint32_t frameCount)
+    {
+        if (frameCount == 0 || !m_bInitialized || !m_MainSceneView || !m_MainSceneView->IsEnabled() ||
+            !m_Device || !m_RenderResources || m_bWarmupFrameInProgress || m_CurrentPacket ||
+            m_PacketManager.HasInflightPackets() || m_PacketManager.GetReadyPacketCount() != 0)
+        {
+            return false;
+        }
+
+#if NORVES_ENABLE_LOGGING
+        float elapsedMs = 0.0f;
+        AccumulatingStatTimer timer(elapsedMs, true);
+        bool bWarmupTAA = false;
+#endif
+        // World の ID を使わず、登録カメラの表も書き換えない。
+        constexpr uint64_t kWarmupIdBase = 0xFFFF'FFFF'FFFF'FF00ull;
+        constexpr uint64_t directionalLightId = kWarmupIdBase + 1u;
+        constexpr uint64_t pointLightId = kWarmupIdBase + 2u;
+        constexpr uint64_t cameraId = kWarmupIdBase + 3u;
+        constexpr uint32_t kMaxMeshHandleCandidates = 256u;
+        auto& meshes = m_RenderResources->Meshes();
+        MeshDataHandle meshHandle = MeshDataHandle::Invalid();
+        // 起動時は SetRunning(true) より前に主スレッドで同期実行する。
+        // 手続きメッシュの同時登録がないため、空きの確認と Register はストア内で一体化しない。
+        // ティアの切り替えなどから呼ぶ場合も、GameThread と描画スレッドが止まっている間に呼ぶ。
+        for (uint32_t offset = 0; offset < kMaxMeshHandleCandidates; ++offset)
+        {
+            const MeshDataHandle candidate{kWarmupIdBase - offset};
+            if (meshes.GetGPUData(candidate) == nullptr)
+            {
+                meshHandle = candidate;
+                break;
+            }
+        }
+        if (!meshHandle)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator",
+                               "ウォームアップ用の箱に使える空きメッシュハンドルが見つかりませんでした");
+            return false;
+        }
+
+        const auto mainViewport = m_MainSceneView->GetMainViewport();
+        const uint32_t savedWidth = m_RenderWidth;
+        const uint32_t savedHeight = m_RenderHeight;
+        CameraProxy savedViewportCamera = mainViewport ? mainViewport->GetCamera() : CameraProxy{};
+        const uint64_t savedViewportCameraId = mainViewport ? mainViewport->GetCameraId() : 0u;
+        const CameraProxy savedCamera = m_MainCamera;
+        const bool bSavedCameraSet = m_bCameraSet;
+        const CameraProxy savedPreviousCamera = m_PreviousMainCamera;
+        const uint64_t savedPreviousCameraFrame = m_PreviousMainCameraFrameNumber;
+        const bool bSavedPreviousCameraValid = m_bPreviousMainCameraValid;
+        const bool bSavedRTGI = IsRTGIRequested();
+        const bool bSavedTAA = m_MainSceneView->IsTemporalAAForced();
+        const double savedLastFrameTime = m_LastFrameTime;
+        const double savedTotalTime = m_TotalTime;
+        // ウォームアップ中の BeginFrame がゲームの時間を上書きし、保留中の差分を消すため、両方を退避する。
+        const double savedGameTime = m_GameTime;
+        const float savedPendingGameDeltaTime = m_PendingGameDeltaTime;
+        const bool bSavedFixedTimePending = m_bFixedFrameTimePending;
+        const auto savedStats = m_GameThreadStats;
+
+        bool bSucceeded = true;
+        bool bMeshRegistered = false;
+        bool bAttemptedRendering = false;
+        bool bWarmupRTGI = false;
+        FramePacket* packet = nullptr;
+        std::exception_ptr warmupError;
+        m_WarmupFramesDrawn = 0;
+        m_bWarmupFrameInProgress = true;
+
+        try
+        {
+            auto box = MeshResource::CreateBox(1.0f, 1.0f, 1.0f);
+            if (box)
+            {
+                // この登録経路の頂点・インデックスは CPU 可視バッファへその場で書き込まれる。
+                bMeshRegistered = meshes.Register(meshHandle,
+                                                  box->GetVertexData().data(), box->GetVertexData().size(),
+                                                  box->GetIndexData().data(), box->GetIndexCount(),
+                                                  box->GetSubMeshes().data(), box->GetSubMeshCount());
+            }
+            bSucceeded = bMeshRegistered;
+            if (bMeshRegistered)
+            {
+                MeshProxy mesh;
+                mesh.ObjectId = meshHandle.Id;
+                mesh.ComponentId = meshHandle.Id;
+                mesh.MeshHandle = meshHandle;
+                mesh.WorldTransform = Math::Matrix4x4::Identity;
+                mesh.PreviousWorldTransform = mesh.WorldTransform;
+                mesh.WorldBounds = box->GetBoundingSphere();
+                mesh.SetMaterial(0u, MaterialHandle::Invalid());
+                meshes.TryGetSubMeshRanges(meshHandle, mesh.SubMeshes, mesh.SubMeshCount);
+
+                LightProxy directional;
+                directional.LightId = directionalLightId;
+                directional.Type = LightType::Directional;
+                directional.DirectionY = -0.8f;
+                directional.DirectionZ = -0.6f;
+                directional.CanonicalIntensity = 10000.0f;
+                directional.bCastShadows = true;
+
+                LightProxy point;
+                point.LightId = pointLightId;
+                point.Type = LightType::Point;
+                point.PositionY = 1.5f;
+                point.PositionZ = 1.5f;
+                point.CanonicalIntensity = 100.0f;
+                point.bCastShadows = true;
+
+                CameraProxy camera;
+                camera.SourceCameraId = cameraId;
+                camera.PositionZ = 3.0f;
+                camera.Viewport.Width = static_cast<float>(m_RenderWidth);
+                camera.Viewport.Height = static_cast<float>(m_RenderHeight);
+                camera.ExposureMode = CameraExposureMode::Auto;
+                camera.FocusDistance = 2.0f;
+                camera.Aperture = 2.8f;
+                camera.Cinematic.Shutter.ShutterAngleDegrees = 180.0f;
+                m_MainCamera = camera;
+                m_bCameraSet = true;
+                m_bPreviousMainCameraValid = false;
+                if (mainViewport)
+                {
+                    mainViewport->SetCamera(camera);
+                }
+
+                bWarmupRTGI = !m_bRayTracingForcedOff &&
+                              MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable();
+                SetRTGIEnabled(bWarmupRTGI);
+                bWarmupRTGI = IsRTGIEnabled();
+                m_TotalTime = 0.0;
+                m_bFixedFrameTimePending = false;
+
+                for (uint32_t frame = 0; frame < frameCount; ++frame)
+                {
+                    // 最後のフレームは既定の設定で描き、FXAA など既定のアンチエイリアスのパイプラインも作る。
+                    if (frame + 1 < frameCount)
+                    {
+                        m_MainSceneView->SetTemporalAAForced(true);
+#if NORVES_ENABLE_LOGGING
+                        bWarmupTAA = true;
+#endif
+                    }
+                    else
+                    {
+                        m_MainSceneView->SetTemporalAAForced(bSavedTAA);
+                    }
+                    BeginFrame();
+                    packet = m_CurrentPacket;
+                    if (!packet)
+                    {
+                        break;
+                    }
+                    // 再利用時に初期化されたパケットへ、箱と専用の光源を全量で入れる。
+                    packet->Scene.MeshProxies.push_back(mesh);
+                    packet->Scene.LightProxies.push_back(directional);
+                    packet->Scene.LightProxies.push_back(point);
+                    GenerateDrawCommands();
+                    FramePacket* finishedPacket = EndFrame();
+                    if (!finishedPacket)
+                    {
+                        break;
+                    }
+                    packet = finishedPacket;
+                    bAttemptedRendering = true;
+                    const uint32_t framesDrawnBefore = m_WarmupFramesDrawn;
+                    RenderFrame(packet);
+                    if (m_WarmupFramesDrawn == framesDrawnBefore)
+                    {
+                        break;
+                    }
+                    ReleasePacket(packet);
+                    packet = nullptr;
+                }
+            }
+        }
+        catch (...)
+        {
+            bSucceeded = false;
+            warmupError = std::current_exception();
+        }
+
+        // 回収の一つが失敗しても、残りの回収と設定の復元を続ける。
+        const auto cleanup = [&bSucceeded](auto&& action)
+        {
+            try
+            {
+                action();
+            }
+            catch (...)
+            {
+                bSucceeded = false;
+            }
+        };
+        if (!packet)
+        {
+            packet = m_CurrentPacket;
+        }
+        if (packet)
+        {
+            cleanup([&]()
+            {
+                if (packet->GetState() == FramePacketState::Reading)
+                {
+                    ReleasePacket(packet);
+                }
+                else if (packet->GetState() != FramePacketState::Empty)
+                {
+                    m_PacketManager.CancelWrite(packet);
+                }
+            });
+            m_CurrentPacket = nullptr;
+        }
+        if (bAttemptedRendering)
+        {
+            try
+            {
+                m_Device->WaitIdle();
+            }
+            catch (...)
+            {
+                bSucceeded = false;
+                if (!warmupError)
+                {
+                    warmupError = std::current_exception();
+                }
+            }
+
+            // WaitIdle はデバイスの喪失を記録して戻るため、待機後に確かめる。
+            RHI::DeviceLostKind lostKind{};
+            if (!warmupError && (m_Device->TryGetFatalResultKind(lostKind) || m_Device->IsDeviceLost()))
+            {
+                bSucceeded = false;
+                warmupError = std::make_exception_ptr(
+                    std::runtime_error("ウォームアップの後の GPU の待機で、デバイスの致命的なエラーを検出しました"));
+            }
+        }
+        // 登録中に例外が出た場合は Register 自身が表への挿入を取り消す。
+        if (bMeshRegistered)
+        {
+            cleanup([&]()
+            {
+                meshes.Unregister(meshHandle);
+            });
+        }
+
+        m_MainCamera = savedCamera;
+        // ウォームアップ中に提示面が変わった場合は、退避していたカメラにも新しい寸法を反映する。
+        if (savedWidth != m_RenderWidth || savedHeight != m_RenderHeight)
+        {
+            ResizeFullCameraViewport(m_MainCamera, savedWidth, savedHeight, m_RenderWidth, m_RenderHeight);
+            ResizeFullCameraViewport(savedViewportCamera, savedWidth, savedHeight, m_RenderWidth, m_RenderHeight);
+        }
+        m_bCameraSet = bSavedCameraSet;
+        if (mainViewport)
+        {
+            cleanup([&]()
+            {
+                mainViewport->SetCamera(savedViewportCamera);
+                mainViewport->SetCameraId(savedViewportCameraId);
+            });
+        }
+        m_PreviousMainCamera = savedPreviousCamera;
+        m_PreviousMainCameraFrameNumber = savedPreviousCameraFrame;
+        m_bPreviousMainCameraValid = bSavedPreviousCameraValid;
+        SetRTGIEnabled(bSavedRTGI);
+        m_MainSceneView->SetTemporalAAForced(bSavedTAA);
+        m_LastFrameTime = savedLastFrameTime;
+        m_TotalTime = savedTotalTime;
+        m_GameTime = savedGameTime;
+        m_PendingGameDeltaTime = savedPendingGameDeltaTime;
+        m_bFixedFrameTimePending = bSavedFixedTimePending;
+        m_GameThreadStats = savedStats;
+        m_bWarmupFrameInProgress = false;
+
+        const uint32_t framesDrawn = m_WarmupFramesDrawn;
+        m_WarmupFramesDrawn = 0;
+#if NORVES_ENABLE_LOGGING
+        timer.Stop();
+        cleanup([&]()
+        {
+            NORVES_LOG_INFO("RenderingCoordinator",
+                            "PIPELINE_WARMUP frames=%u requested=%u ms=%.1f rtgi=%d taa=%d パイプラインのウォームアップを終了しました",
+                            framesDrawn, frameCount, elapsedMs, bWarmupRTGI ? 1 : 0, bWarmupTAA ? 1 : 0);
+        });
+#endif
+        if (warmupError)
+        {
+            cleanup([]()
+            {
+                NORVES_LOG_ERROR("RenderingCoordinator",
+                                 "PIPELINE_WARMUP result=fatal 描画の記録か提出に失敗したため、後始末の後に例外を呼び出し側へ伝えます");
+            });
+            std::rethrow_exception(warmupError);
+        }
+        if (m_Device)
+        {
+            cleanup([&]() { m_Device->SavePipelineCache(RHI::PipelineCacheSavePolicy::Always); });
+        }
+        return bSucceeded && framesDrawn == frameCount;
+    }
+
+    bool RenderingCoordinator::TryGetPipelineCreationCountsAtFirstVisibleFrame(RHI::PipelineCreationCounts& outCounts) const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_bFirstVisibleFrameCountsCaptured.Load(std::memory_order_acquire))
+        {
+            outCounts = m_PipelineCreationCountsAtFirstVisibleFrame;
+            return true;
+        }
+#else
+        (void)outCounts;
+#endif
+        return false;
+    }
+
     void RenderingCoordinator::SetFixedFrameTime(float deltaSeconds, double totalSeconds)
     {
         m_FixedFrameDeltaSeconds = deltaSeconds;
@@ -5113,8 +5950,12 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        ConsumePendingCanvasCameraSync();
-        m_bFrameSubmissionStarted = true;
+        SyncPresentationSize();
+        if (!m_bWarmupFrameInProgress)
+        {
+            ConsumePendingCanvasCameraSync();
+            m_bFrameSubmissionStarted = true;
+        }
 
         // 現在時刻を取得
         auto now = std::chrono::high_resolution_clock::now();
@@ -5126,7 +5967,12 @@ namespace NorvesLib::Core::Rendering
 
         // 決定的な撮影: 壁時計を使わず 1/60 秒の固定刻みにし、エポックの 0 番のフレームから数え直す。
         bool bTemporalEpochStart = false;
-        if (m_bDeterministicCapture)
+        if (m_bWarmupFrameInProgress)
+        {
+            // 撮影用のエポックと固定刻みの保留を進めず、ウォームアップ内の時間だけを進める。
+            deltaTime = 1.0f / 60.0f;
+        }
+        else if (m_bDeterministicCapture)
         {
             deltaTime = 1.0f / 60.0f;
             if (m_bDeterministicEpochPending)
@@ -5178,17 +6024,34 @@ namespace NorvesLib::Core::Rendering
         }
         if (m_CurrentPacket)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            if (!m_bWarmupFrameInProgress)
+            {
+                m_CurrentPacket->DebugGpuFault = Diagnostics::GetDebugGpuFaultRequest();
+            }
+#endif
             m_CurrentPacket->FrameNumber = m_GameThreadStats.FrameNumber;
+            m_CurrentPacket->RenderWidth = m_RenderWidth;
+            m_CurrentPacket->RenderHeight = m_RenderHeight;
             m_CurrentPacket->DeltaTime = deltaTime;
             m_CurrentPacket->TotalTime = m_TotalTime;
             m_CurrentPacket->GameTime = m_GameTime;
             m_CurrentPacket->GameDeltaTime = gameDeltaTime;
-            m_CurrentPacket->bDeterministicCapture = m_bDeterministicCapture;
+            m_CurrentPacket->bDeterministicCapture = !m_bWarmupFrameInProgress && m_bDeterministicCapture;
             m_CurrentPacket->bTemporalEpochStart = bTemporalEpochStart;
-            m_CurrentPacket->EpochFrameIndex = m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
+            m_CurrentPacket->EpochFrameIndex =
+                !m_bWarmupFrameInProgress && m_bDeterministicEpochActive ? m_DeterministicEpochFrames : 0u;
+            if (m_bWarmupFrameInProgress)
+            {
+                // パケット管理器の内部番号は進め、外から見える取得数には数えない。
+                ++m_WarmupPacketCount;
+            }
 #if NORVES_ENABLE_STATS
-            m_CurrentPacket->DebugOverlay = m_DebugOverlaySelection;
-            m_CurrentPacket->bDebugOverlayCollectNames = m_bDebugOverlayTextureNamesRequested;
+            else
+            {
+                m_CurrentPacket->DebugOverlay = m_DebugOverlaySelection;
+                m_CurrentPacket->bDebugOverlayCollectNames = m_bDebugOverlayTextureNamesRequested;
+            }
 #endif
         }
 
@@ -5233,23 +6096,35 @@ namespace NorvesLib::Core::Rendering
     {
         // 空の太陽は、パケットへ運ぶ光源表（UpdatePacketLights）が SceneView の光源の後に加える。
         packet.Scene.SkyAtmosphere = m_SkyAtmosphere;
-        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
-        if (m_bRayTracingForcedOff)
-        {
-            ddgiVolume.bEnabled = false;
-        }
-        packet.Scene.SetDDGIVolumeParameters(
-            SanitizeDDGIVolumeParametersForRHI(
-                ddgiVolume,
-                capabilities.RayTracing.bAccelerationStructure,
-                capabilities.RayTracing.bRayQuery));
+        const EffectiveGIState gi = ResolveEffectiveGIState(capabilities);
+        packet.Scene.SetDDGIVolumeParameters(gi.DDGIVolume);
         packet.Scene.SetVolumetricFogParameters(m_VolumetricFog);
         packet.Scene.SetPaleFlatParameters(m_PaleFlat);
+        packet.Scene.SetAccessibilityRenderSettings(m_Accessibility);
         packet.Scene.SetWindParameters(m_Wind);
         packet.Scene.RainTuningSnapshot = m_RainTuning;
         packet.Scene.SetEnvironmentParameters(m_Environment);
         packet.bVertexAnimationTestDisplacement = m_bVertexAnimationTestDisplacement;
         packet.Scene.SetSkyOcclusionParameters(m_SkyOcclusion);
+        packet.Scene.StaticEnvironmentIntensityScale = m_StaticEnvironmentIntensityScale;
+        packet.Scene.StaticEnvironmentMaxRadiance = m_StaticEnvironmentMaxRadiance;
+        packet.Scene.bStaticEnvironmentUniform = m_bStaticEnvironmentUniform;
+        packet.Scene.StaticEnvironmentUniformRadiance = m_StaticEnvironmentUniformRadiance;
+        packet.Scene.SunShadow = m_SunShadowParameters;
+        packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
+        packet.Scene.AerialPerspective = m_AerialPerspective;
+        packet.Scene.CloudLayer = m_CloudLayer;
+        packet.Scene.CloudShadow = m_CloudShadow;
+        packet.bRTGIEnabled = gi.bPacketRTGIEnabled;
+        packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
+
+        // ウォームアップでもパス用の設定値は渡す。シーンに登録された入力は通常フレームで写す。
+        if (m_bWarmupFrameInProgress)
+        {
+            packet.Scene.Foliage.Wind = m_Foliage.Wind;
+            return;
+        }
+
         // 容量を保ったまま、登録順に値を写す。
         packet.Scene.SkyOccluders.clear();
         packet.Scene.SkyOccluders.reserve(m_SkyOccluders.size());
@@ -5286,15 +6161,6 @@ namespace NorvesLib::Core::Rendering
             m_bLocalFogVolumeOverflowWarned = true;
         }
         packet.Scene.SkyOcclusionRevision = m_SkyOcclusionRevision;
-        packet.Scene.StaticEnvironmentIntensityScale = m_StaticEnvironmentIntensityScale;
-        packet.Scene.StaticEnvironmentMaxRadiance = m_StaticEnvironmentMaxRadiance;
-        packet.Scene.bStaticEnvironmentUniform = m_bStaticEnvironmentUniform;
-        packet.Scene.StaticEnvironmentUniformRadiance = m_StaticEnvironmentUniformRadiance;
-        packet.Scene.SunShadow = m_SunShadowParameters;
-        packet.Scene.bSkinnedViewCulling = m_bSkinnedViewCulling;
-        packet.Scene.AerialPerspective = m_AerialPerspective;
-        packet.Scene.CloudLayer = m_CloudLayer;
-        packet.Scene.CloudShadow = m_CloudShadow;
         packet.Scene.Foliage = m_Foliage;
         packet.GrassField = m_GrassField;
         packet.WorldFieldInteractors.clear();
@@ -5319,8 +6185,6 @@ namespace NorvesLib::Core::Rendering
         m_GpuParticles.Clear();
         m_ExtensionData.SnapshotTo(packet.Scene.Extensions);
         packet.Scene.Distortions = m_Distortions;
-        packet.bRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
-        packet.bRTGINonShadowCasterOcclusion = m_bRTGINonShadowCasterOcclusion;
     }
 
     void RenderingCoordinator::BuildSceneProxyDeltas(FramePacket& packet)
@@ -5568,52 +6432,59 @@ namespace NorvesLib::Core::Rendering
                                          ? static_cast<float>(m_RenderWidth) / static_cast<float>(m_RenderHeight)
                                          : mainCamera.AspectRatio;
                 ResolveCameraLens(mainCamera, aspect);
+                ApplyTemporalAAPermission(mainCamera, m_QualitySettings.TAA.bEnabled);
                 m_CurrentPacket->Scene.MainCamera = mainCamera;
                 m_CurrentPacket->bHasMainCamera = true;
             }
 
-            m_CurrentPacket->SceneGeneration = m_PacketManager.ResolveSceneGeneration(
-                m_MainSceneView.get(), m_MainSceneView ? m_MainSceneView->GetSceneGeneration() : 0u);
-            m_CurrentPacket->MegaDelta.Clear();
-            m_bMegaDeltaPending = false;
-            // Mesh・Skinned・Light は差分で運ぶ（基準のパケットだけが Scene の配列に全量を持つ）。消費者は RenderThread の写しを読む
-            BuildSceneProxyDeltas(*m_CurrentPacket);
-            if (m_MainSceneView)
+            // ウォームアップでは初期化済みの差分を無効のままにし、主ビューの同期状態を保持する。
+            if (!m_bWarmupFrameInProgress)
             {
-                if (m_MainSceneView->IsMegaFullSync())
+                m_CurrentPacket->SceneGeneration = m_PacketManager.ResolveSceneGeneration(
+                    m_MainSceneView.get(), m_MainSceneView ? m_MainSceneView->GetSceneGeneration() : 0u);
+                m_CurrentPacket->MegaDelta.Clear();
+                m_bMegaDeltaPending = false;
+                // Mesh・Skinned・Light は差分で運ぶ（基準のパケットだけが Scene の配列に全量を持つ）。消費者は RenderThread の写しを読む
+                BuildSceneProxyDeltas(*m_CurrentPacket);
+                if (m_MainSceneView)
                 {
-                    // 全量の同期（--mega-scene-full-sync）: 配列を毎フレーム全量で写す
-                    m_CurrentPacket->Scene.MegaGeometryProxies = m_MainSceneView->GetMegaGeometryProxies();
-                }
-                else
-                {
-                    // 差分の同期: 変わった位置と、確認されていない送信の変化だけをパケットへ積む。
-                    // 消費者は RenderThread の写し（MegaGeometryMirror）を読む
-                    m_CurrentPacket->Scene.MegaGeometryProxies.clear();
-                    m_MainSceneView->TakeMegaGeometryChangedIndices(m_MegaChangedScratch);
-                    // 書く側は 世代 → 番号 の順に公開するので、読む側は逆の順に読む
-                    const uint64_t confirmedSerial = m_PacketManager.GetConfirmation().GetConfirmedSerial();
-                    const uint64_t confirmedGeneration = m_PacketManager.GetConfirmation().GetConfirmedGeneration();
-                    MegaSceneDelta& megaDelta = m_CurrentPacket->MegaDelta;
-                    m_MegaSender.Build(m_MainSceneView->GetMegaGeometryProxies(), m_MegaChangedScratch, confirmedSerial,
-                                       confirmedGeneration, m_CurrentPacket->SceneGeneration, megaDelta);
-                    m_bMegaDeltaPending = true;
-                    m_MegaDeltaPendingGeneration = m_CurrentPacket->SceneGeneration;
-                    m_MegaDeltaEntryTotal += megaDelta.Indices.size();
-                    if (Engine::GEngine != nullptr && Engine::GEngine->GetEngineChecks().IsEnabled("MEGA_SCENE_DELTA"))
+                    if (m_MainSceneView->IsMegaFullSync())
                     {
-                        megaDelta.bVerify = true;
-                        megaDelta.VerifyHash = HashMegaGeometryContent(m_MainSceneView->GetMegaGeometryProxies());
+                        // 全量の同期（--mega-scene-full-sync）: 配列を毎フレーム全量で写す
+                        m_CurrentPacket->Scene.MegaGeometryProxies = m_MainSceneView->GetMegaGeometryProxies();
+                    }
+                    else
+                    {
+                        // 差分の同期: 変わった位置と、確認されていない送信の変化だけをパケットへ積む。
+                        // 消費者は RenderThread の写し（MegaGeometryMirror）を読む
+                        m_CurrentPacket->Scene.MegaGeometryProxies.clear();
+                        m_MainSceneView->TakeMegaGeometryChangedIndices(m_MegaChangedScratch);
+                        // 書く側は 世代 → 番号 の順に公開するので、読む側は逆の順に読む
+                        const uint64_t confirmedSerial = m_PacketManager.GetConfirmation().GetConfirmedSerial();
+                        const uint64_t confirmedGeneration = m_PacketManager.GetConfirmation().GetConfirmedGeneration();
+                        MegaSceneDelta& megaDelta = m_CurrentPacket->MegaDelta;
+                        m_MegaSender.Build(m_MainSceneView->GetMegaGeometryProxies(), m_MegaChangedScratch, confirmedSerial,
+                                           confirmedGeneration, m_CurrentPacket->SceneGeneration, megaDelta);
+                        m_bMegaDeltaPending = true;
+                        m_MegaDeltaPendingGeneration = m_CurrentPacket->SceneGeneration;
+                        m_MegaDeltaEntryTotal += megaDelta.Indices.size();
+                        if (Engine::GEngine != nullptr && Engine::GEngine->GetEngineChecks().IsEnabled("MEGA_SCENE_DELTA"))
+                        {
+                            megaDelta.bVerify = true;
+                            megaDelta.VerifyHash = HashMegaGeometryContent(m_MainSceneView->GetMegaGeometryProxies());
+                        }
                     }
                 }
             }
             SnapshotSceneParameters(*m_CurrentPacket, capabilities);
-            // 影を落とす点光源の選択と6面の行列は、空の太陽を加えた後の光源表とメインカメラから作る。
-            BuildPointShadowSnapshot(m_PacketLights,
+            // 影を落とす点光源の選択と6面の行列は、このパケットの光源表とメインカメラから作る。
+            const auto& lights = m_bWarmupFrameInProgress ? m_CurrentPacket->Scene.LightProxies : m_PacketLights;
+            BuildPointShadowSnapshot(lights,
                                      m_CurrentPacket->bHasMainCamera
                                          ? &m_CurrentPacket->Scene.MainCamera
                                          : nullptr,
                                      m_CurrentPacket->PointShadows);
+            LimitPointShadowLights(m_CurrentPacket->PointShadows, m_QualitySettings.Shadow.MaxPointLights);
 
             m_CurrentPacket->DrawCommands.clear();
             m_CurrentPacket->DrawCommands.reserve(m_MaxDrawCallsPerFrame);
@@ -5633,27 +6504,42 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->Stats = FrameStatsSnapshot{};
             m_CurrentPacket->GeneratedDrawCommandCount = 0;
 
-            auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
-            m_CurrentPacket->DebugLineVertices.clear();
-            const auto &debugLineVertices = debugDraw.GetVertices();
-            if (!debugLineVertices.empty())
+            if (m_bWarmupFrameInProgress)
             {
-                m_CurrentPacket->DebugLineVertices.insert(m_CurrentPacket->DebugLineVertices.end(),
-                                                          debugLineVertices.begin(),
-                                                          debugLineVertices.end());
+                // 箱の不透明コマンドとインスタンスデータを作り、全ビューポートで同じ範囲を使う。
+                MeshBatcher batcher;
+                batcher.BeginBatching();
+                batcher.AddMeshProxy(m_CurrentPacket->Scene.MeshProxies.front());
+                batcher.EndBatching();
+                batcher.GenerateDrawCommands(m_CurrentPacket->DrawCommands, m_CurrentPacket->InstanceData, false, 1u);
+                m_CurrentPacket->OpaqueCommandRange = {
+                    0u, static_cast<uint32_t>(m_CurrentPacket->DrawCommands.size())};
+                m_CurrentPacket->DrawCommandRange = m_CurrentPacket->OpaqueCommandRange;
             }
+            else
+            {
+                auto& debugDraw = NorvesLib::Core::GEngine.GetDebugDraw();
+                m_CurrentPacket->DebugLineVertices.clear();
+                const auto &debugLineVertices = debugDraw.GetVertices();
+                if (!debugLineVertices.empty())
+                {
+                    m_CurrentPacket->DebugLineVertices.insert(m_CurrentPacket->DebugLineVertices.end(),
+                                                              debugLineVertices.begin(),
+                                                              debugLineVertices.end());
+                }
 #if NORVES_BUILD_DEVELOPMENT
-            m_CurrentPacket->DebugOverlayLineVertices.clear();
-            // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
-            const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
-            if (!debugOverlayLineVertices.empty())
-            {
-                m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
-                                                                 debugOverlayLineVertices.begin(),
-                                                                 debugOverlayLineVertices.end());
-            }
+                m_CurrentPacket->DebugOverlayLineVertices.clear();
+                // 深度を無視して重ねる線も同じく値で写す（開発ビルドだけ。Release の列は常に空）
+                const auto &debugOverlayLineVertices = debugDraw.GetOverlayVertices();
+                if (!debugOverlayLineVertices.empty())
+                {
+                    m_CurrentPacket->DebugOverlayLineVertices.insert(m_CurrentPacket->DebugOverlayLineVertices.end(),
+                                                                     debugOverlayLineVertices.begin(),
+                                                                     debugOverlayLineVertices.end());
+                }
 #endif
-            debugDraw.Clear();
+                debugDraw.Clear();
+            }
         }
 
         bool bLegacyCommandsSet = false;
@@ -5661,7 +6547,7 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t viewIndex = 0; viewIndex < screenViews.size(); ++viewIndex)
         {
             const auto &view = screenViews[viewIndex];
-            if (!view)
+            if (!view || (m_bWarmupFrameInProgress && view != m_MainSceneView))
             {
                 continue;
             }
@@ -5677,7 +6563,7 @@ namespace NorvesLib::Core::Rendering
             const bool bIsMainSceneView = sceneView && sceneView == m_MainSceneView;
             const uint32_t viewportCount = view->GetViewportCount();
 
-            if (sceneView && viewportCount == 0 && view->IsEnabled())
+            if (!m_bWarmupFrameInProgress && sceneView && viewportCount == 0 && view->IsEnabled())
             {
                 // Viewport未作成時の互換フォールバック。
                 sceneView->PrepareDrawCommands();
@@ -5737,7 +6623,7 @@ namespace NorvesLib::Core::Rendering
                     (bIsMainSceneView && m_bCameraSet) ? &m_MainCamera : nullptr;
                 auto resolveCamera = [this](uint64_t cameraId) -> const CameraProxy*
                 {
-                    return FindCamera(cameraId);
+                    return m_bWarmupFrameInProgress ? &m_MainCamera : FindCamera(cameraId);
                 };
                 // キャンバス（UI）は内部解像度で描かず、画面解像度でそのまま描く。
                 ViewportRenderPlan viewportPlan = BuildViewportRenderPlan(*viewport,
@@ -5747,8 +6633,20 @@ namespace NorvesLib::Core::Rendering
                                                                           canvasView ? GetCanvasHeight() : m_RenderHeight,
                                                                           resolveCamera,
                                                                           fallbackCamera);
-
-                if (sceneView && view->IsEnabled() && viewportPlan.HasDrawableExtent())
+                if (!m_bWarmupFrameInProgress)
+                {
+                    ApplyTemporalAAPermission(viewportPlan.Camera, m_QualitySettings.TAA.bEnabled);
+                }
+                if (m_bWarmupFrameInProgress)
+                {
+                    viewportPlan.DebugMode = DebugViewMode::Normal;
+                    if (m_CurrentPacket && view->IsEnabled() && viewportPlan.HasDrawableExtent())
+                    {
+                        viewportPlan.DrawCommandRange = m_CurrentPacket->DrawCommandRange;
+                        viewportPlan.OpaqueCommandRange = m_CurrentPacket->OpaqueCommandRange;
+                    }
+                }
+                else if (sceneView && view->IsEnabled() && viewportPlan.HasDrawableExtent())
                 {
                     if (m_CurrentPacket)
                     {
@@ -5828,7 +6726,10 @@ namespace NorvesLib::Core::Rendering
         {
             m_CurrentPacket->GeneratedDrawCommandCount =
                 static_cast<uint32_t>(m_CurrentPacket->DrawCommands.size());
-            ApplyPreviousObjectStates(*m_CurrentPacket);
+            if (!m_bWarmupFrameInProgress)
+            {
+                ApplyPreviousObjectStates(*m_CurrentPacket);
+            }
 
             if (m_bRayTracingForcedOff)
             {
@@ -5845,24 +6746,28 @@ namespace NorvesLib::Core::Rendering
                     m_RenderResources ? &m_RenderResources->MegaGeometry() : nullptr;
                 // 差分の同期では、MegaGeometry のレイトレーシングのインスタンスは RenderThread が写しの席ごとの配列から選んで足す
                 // （連番のパストレーシングも同じ。前の値の持ち越しは RenderThread が MegaGeometry を足した後に当てる）
-                const bool bDeferMegaRayTracing = m_CurrentPacket->MegaDelta.bActive;
+                const bool bIncludeMegaRayTracing = !m_bWarmupFrameInProgress && !m_CurrentPacket->MegaDelta.bActive;
                 if (!NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().BuildFrameSnapshot(
                         meshResources,
                         *m_CurrentPacket,
                         materialResources,
-                        bDeferMegaRayTracing ? nullptr : megaGeometryResources,
+                        bIncludeMegaRayTracing ? megaGeometryResources : nullptr,
                         nullptr,
                         m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
                             ? &m_MainSceneView->GetMeshProxies()
-                            : nullptr))
+                            : nullptr,
+                        m_MainViewRenderer == RenderingMainViewRenderer::PathTracing))
                 {
                     NORVES_LOG_WARNING("RayTracingSceneSubsystem", "FramePacketのレイトレーシングscene "
                                                                    "snapshotを構築できませんでした");
                 }
             }
             // 連番の1フレームの間は、どのパケットにも同じ前のカメラ・instance変換を書く。
-            ApplyPathTracingSequenceCarry(*m_CurrentPacket, m_PacketManager.GetSequenceCarry());
-            UpdateFrameRevisions(*m_CurrentPacket);
+            if (!m_bWarmupFrameInProgress)
+            {
+                ApplyPathTracingSequenceCarry(*m_CurrentPacket, m_PacketManager.GetSequenceCarry());
+                UpdateFrameRevisions(*m_CurrentPacket);
+            }
         }
 
         NORVES_STAT_TIME_END(cmdGen, m_GameThreadStats.CommandGenerationTimeMs);
@@ -5918,9 +6823,12 @@ namespace NorvesLib::Core::Rendering
             return nullptr;
         }
 
-        // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
-        m_RibbonTrails.Clear();
-        m_WorldFieldInteractors.clear();
+        if (!m_bWarmupFrameInProgress)
+        {
+            // パケットを確保できなかったフレームの入力も翌フレームへ持ち越さない。
+            m_RibbonTrails.Clear();
+            m_WorldFieldInteractors.clear();
+        }
 
         // 書き込み完了をマーク（Writing→Ready）
         // Screen.EndFrame（submit/present）はRenderFrame内で実行するため、ここでは行わない。
@@ -5933,6 +6841,13 @@ namespace NorvesLib::Core::Rendering
             finishedCamera = m_CurrentPacket->Scene.MainCamera;
             finishedFrameNumber = m_CurrentPacket->FrameNumber;
         }
+#if NORVES_BUILD_DEVELOPMENT
+        // パケットがないフレームでも変更を拾い、次に送れるまで要求を保留する。
+        if (m_bShaderFileWatchEnabled)
+        {
+            PollShaderFileChanges();
+        }
+#endif
         if (m_CurrentPacket)
         {
             m_CurrentPacket->Stats.GameThreadStats = m_GameThreadStats;
@@ -5940,14 +6855,27 @@ namespace NorvesLib::Core::Rendering
             m_CurrentPacket->Stats.bGameThreadTimingsAvailable =
                 NorvesLib::Debug::StatsManager::Get().IsTraceActive();
 #endif
-            if (m_FrameCaptureReadbackHelper)
+            if (!m_bWarmupFrameInProgress)
             {
-                m_FrameCaptureReadbackHelper->TrySnapshotPendingRequest(
-                    m_CurrentPacket->CaptureRequest);
+                m_CurrentPacket->bTemporalEpochStart |= m_bWarmupEpochPending;
+                m_bWarmupEpochPending = false;
+                if (m_FrameCaptureReadbackHelper)
+                {
+                    m_FrameCaptureReadbackHelper->TrySnapshotPendingRequest(
+                        m_CurrentPacket->CaptureRequest);
+                }
             }
+#if NORVES_BUILD_DEVELOPMENT
+            // 描画前にパケットが捨てられても、結果が届くまで同じ要求を送り直す。
+            ClearCompletedShaderReload();
+            if (m_PendingShaderReload.Serial != 0)
+            {
+                m_CurrentPacket->ShaderReload = m_PendingShaderReload;
+            }
+#endif
             m_PacketManager.FinishWrite(m_CurrentPacket);
             m_CurrentPacket = nullptr;
-            if (m_bMegaDeltaPending)
+            if (!m_bWarmupFrameInProgress && m_bMegaDeltaPending)
             {
                 // 送り終えた番号で、運んだ変化を台帳へ記録する（確認されるまで次のパケットが積み直す）
                 m_MegaSender.NoteSent(m_PacketManager.GetLastSentSerial(), m_MegaDeltaPendingGeneration);
@@ -5966,7 +6894,7 @@ namespace NorvesLib::Core::Rendering
                 RunMegaDeltaCheck(m_MegaMirror, m_MegaDeltaSentCount, m_MegaVerifyReportedChecked,
                                   m_MegaVerifyReportedMismatched);
             }
-            if (m_bProxyDeltaPending)
+            if (!m_bWarmupFrameInProgress && m_bProxyDeltaPending)
             {
                 // 送り終えた番号で、運んだ変化を台帳へ記録する（確認されるまで次のパケットが積み直す）
                 const uint64_t sentSerial = m_PacketManager.GetLastSentSerial();
@@ -5996,9 +6924,12 @@ namespace NorvesLib::Core::Rendering
                 RunPacketDeltaCheck(m_ProxyDeltaSentCount, checked, mismatched, m_ProxyDeltaReportedChecked,
                                     m_ProxyDeltaReportedMismatched);
             }
-            RunPacketConfirmCheck(m_PacketManager);
-            PublishSceneSlotGate(m_MainSceneView.get(), m_PacketManager);
-            RunGpuSceneSlotRulesCheck(m_PacketManager.GetLastSentSerial());
+            if (!m_bWarmupFrameInProgress)
+            {
+                RunPacketConfirmCheck(m_PacketManager);
+                PublishSceneSlotGate(m_MainSceneView.get(), m_PacketManager);
+                RunGpuSceneSlotRulesCheck(m_PacketManager.GetLastSentSerial());
+            }
         }
 
         if (bFinishedCameraValid)
@@ -6099,8 +7030,274 @@ namespace NorvesLib::Core::Rendering
         return m_FrameCaptureReadbackHelper->TryConsumeCapturedFrame(outFrame);
     }
 
+    uint64_t RenderingCoordinator::RequestShaderReload()
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        ClearCompletedShaderReload();
+        m_PendingShaderReload.Serial = ++m_ShaderReloadRequestSerial;
+        m_PendingShaderReload.bAllShaders = true;
+        return m_PendingShaderReload.Serial;
+#else
+        return 0;
+#endif
+    }
+
+    void RenderingCoordinator::RequestShaderReloadForFiles(Container::Span<const Container::String> changedFiles)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (changedFiles.empty())
+        {
+            return;
+        }
+
+        ClearCompletedShaderReload();
+        m_PendingShaderReload.Serial = ++m_ShaderReloadRequestSerial;
+        auto& files = m_PendingShaderReload.ChangedFiles;
+        for (const auto& file : changedFiles)
+        {
+            if (std::find(files.begin(), files.end(), file) == files.end())
+            {
+                files.push_back(file);
+            }
+        }
+#else
+        (void)changedFiles;
+#endif
+    }
+
+    void RenderingCoordinator::SetShaderFileWatchEnabled(bool bEnabled)
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        if (bEnabled == m_bShaderFileWatchEnabled)
+        {
+            return;
+        }
+        if (!bEnabled)
+        {
+            m_ShaderFileWatcher.Clear();
+            m_bShaderFileWatchEnabled = false;
+            return;
+        }
+        if (!Asset::FileChangeWatcher::IsEnabled())
+        {
+            if (!m_bShaderFileWatchUnavailableLogged)
+            {
+                NORVES_LOG_INFO("RenderingCoordinator", "この環境ではシェーダーファイルを監視できません");
+                m_bShaderFileWatchUnavailableLogged = true;
+            }
+            return;
+        }
+
+        constexpr Container::AnsiStringView extensions[] = {".vert", ".frag", ".comp", ".glsl", ".slang"};
+        const auto& directory = m_ShaderManager.GetShaderDirectory();
+        m_ShaderFileWatcher.Clear();
+        if (!m_ShaderFileWatcher.AddDirectory(directory, extensions, true))
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "シェーダーの監視先を登録できません directory=%s",
+                               directory.c_str());
+            return;
+        }
+
+        m_LastShaderFilePoll = std::chrono::steady_clock::now();
+        m_bShaderFileWatchEnabled = true;
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH directory=%s", directory.c_str());
+#else
+        (void)bEnabled;
+#endif
+    }
+
+    bool RenderingCoordinator::GetLastShaderReloadReport(ShaderReloadReport& outReport) const
+    {
+#if NORVES_BUILD_DEVELOPMENT
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        if (m_LastShaderReloadReport.Serial == 0)
+        {
+            return false;
+        }
+        outReport = m_LastShaderReloadReport;
+        return true;
+#else
+        (void)outReport;
+        return false;
+#endif
+    }
+
+#if NORVES_BUILD_DEVELOPMENT
+    void RenderingCoordinator::PollShaderFileChanges()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsedSeconds = std::chrono::duration<double>(now - m_LastShaderFilePoll).count();
+        m_LastShaderFilePoll = now;
+
+        Container::VariableArray<Asset::FileChangeEvent> events;
+        if (m_ShaderFileWatcher.Poll(elapsedSeconds, events) == 0)
+        {
+            return;
+        }
+
+        Container::VariableArray<Container::String> changedFiles;
+        changedFiles.reserve(events.size());
+        for (const auto& event : events)
+        {
+            changedFiles.push_back(event.Path);
+        }
+        RequestShaderReloadForFiles(changedFiles);
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_FILE_WATCH changed=%zu first=%s",
+                        changedFiles.size(), changedFiles.front().c_str());
+    }
+
+    void RenderingCoordinator::ClearCompletedShaderReload()
+    {
+        if (m_PendingShaderReload.Serial == 0)
+        {
+            return;
+        }
+
+        // 次の要求をまとめる前にも確認し、処理済みの全件指定やファイルを持ち越さない。
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        if (m_LastShaderReloadReport.Serial >= m_PendingShaderReload.Serial)
+        {
+            m_PendingShaderReload = {};
+        }
+    }
+
+    void RenderingCoordinator::ProcessShaderReload(const ShaderReloadRequest& request)
+    {
+        m_Device->WaitIdle();
+        ShaderReloadSet targets;
+        if (request.bAllShaders)
+        {
+            m_ShaderManager.BuildFullReloadSet(targets);
+        }
+        else
+        {
+            m_ShaderManager.BuildReloadSet(request.ChangedFiles, targets);
+        }
+
+        ShaderReloadOutcome outcome;
+        m_ShaderManager.ReloadShadersDetailed(targets, outcome);
+        ShaderReloadReport report;
+        report.Serial = request.Serial;
+        report.Generation = outcome.Generation;
+        report.ChangedCount = request.bAllShaders ? outcome.TargetCount
+                                                  : static_cast<uint32_t>(request.ChangedFiles.size());
+        report.RebuiltCount = static_cast<uint32_t>(outcome.Rebuilt.size());
+        report.FailedCount = static_cast<uint32_t>(outcome.Failed.size());
+        if (!outcome.Rebuilt.empty())
+        {
+            NotifyShaderReload(outcome.Rebuilt, report);
+        }
+
+        report.Failures.reserve(outcome.Failed.size());
+        for (auto& failure : outcome.Failed)
+        {
+            NORVES_LOG_ERROR("RenderingCoordinator", "SHADER_RELOAD_FAILED file=%s", failure.Filename.c_str());
+            NORVES_LOG_ERROR("RenderingCoordinator", "%s", failure.ErrorMessage.c_str());
+            report.Failures.push_back({std::move(failure.Filename), std::move(failure.ErrorMessage)});
+        }
+        NORVES_LOG_INFO("RenderingCoordinator", "SHADER_RELOAD generation=%llu changed=%u rebuilt=%u failed=%u",
+                        static_cast<unsigned long long>(report.Generation), report.ChangedCount,
+                        report.RebuiltCount, report.FailedCount);
+
+        Thread::ScopedLock lock(m_ShaderReloadReportMutex);
+        m_LastShaderReloadReport = std::move(report);
+    }
+
+    void RenderingCoordinator::NotifyShaderReload(Container::Span<const Container::String> rebuilt,
+                                                   ShaderReloadReport& report)
+    {
+        ShaderReloadSet shaders;
+        m_ShaderManager.BuildReloadSetForShaders(rebuilt, shaders);
+        Container::Set<String> supportedPasses;
+        const auto notify = [&](IViewPass* pass)
+        {
+            if (!pass)
+            {
+                return;
+            }
+            if (pass->SupportsShaderReload())
+            {
+                supportedPasses.emplace(pass->GetName());
+            }
+            // 無効なパスも次に有効になったときに古いシェーダーを使わないようにする。
+            if (pass->IsInitialized())
+            {
+                ShaderLoadOwnerScope ownerScope(pass->GetName());
+                pass->OnShadersReloaded(shaders);
+            }
+        };
+
+        for (const auto& view : m_Views)
+        {
+            if (!view)
+            {
+                continue;
+            }
+            for (uint32_t i = 0; i < view->GetPassCount(); ++i)
+            {
+                notify(view->GetPassAt(i));
+            }
+            if (const auto* stack = view->GetPostProcessStack())
+            {
+                for (const auto& pass : stack->GetPasses())
+                {
+                    notify(pass.get());
+                }
+            }
+        }
+
+        // 同じシェーダーを複数のパスが使う場合は、対応していない持ち主ごとにまとめる。
+        Container::Map<String, String> restartFiles;
+        VariableArray<String> owners;
+        for (const auto& filename : rebuilt)
+        {
+            m_ShaderManager.GetShaderOwners(filename, owners);
+            const bool bOwnerKnown = !owners.empty();
+            if (!bOwnerKnown)
+            {
+                owners.emplace_back("unknown");
+            }
+            for (const auto& owner : owners)
+            {
+                if (bOwnerKnown && supportedPasses.contains(owner))
+                {
+                    continue;
+                }
+                auto& files = restartFiles[owner];
+                if (!files.empty())
+                {
+                    files += ',';
+                }
+                files += filename;
+            }
+        }
+        for (const auto& [owner, files] : restartFiles)
+        {
+            NORVES_LOG_WARNING("RenderingCoordinator", "SHADER_RELOAD_RESTART_REQUIRED pass=%s files=%s",
+                               owner.c_str(), files.c_str());
+            report.RestartRequiredPasses.push_back(owner);
+        }
+    }
+#endif
+
     void RenderingCoordinator::RenderFrame(FramePacket *packet)
     {
+        struct CrashStageScope
+        {
+            const int ExceptionCount = std::uncaught_exceptions();
+            ~CrashStageScope()
+            {
+                // 例外を受けた側が報告を書くまで、巻き戻し中は失敗した段階を残す。
+                if (std::uncaught_exceptions() == ExceptionCount)
+                {
+                    Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Idle");
+                }
+            }
+        } crashStageScope;
+
+#if NORVES_ENABLE_STATS
+        const auto renderThreadStartTime = std::chrono::high_resolution_clock::now();
+#endif
         if (!m_bInitialized || !packet)
         {
             return;
@@ -6110,7 +7307,9 @@ namespace NorvesLib::Core::Rendering
 
 #if NORVES_ENABLE_STATS
         auto &statsManager = NorvesLib::Debug::StatsManager::Get();
-        const bool bTraceActive = statsManager.IsTraceActive();
+        const bool bTraceActive = !m_bWarmupFrameInProgress && statsManager.IsTraceActive();
+        // 提示しないウォームアップのフレームは通常のフレームと番号が重なるので、GPU の時間も取らない
+        const bool bGPUTimingActive = !m_bWarmupFrameInProgress && IsGPUTimingRequested();
         std::chrono::high_resolution_clock::time_point renderFrameStartTime;
         if (bTraceActive)
         {
@@ -6137,8 +7336,10 @@ namespace NorvesLib::Core::Rendering
         // 適用の確認。マルチ・シングルのどちらの経路もここを通る共通の場所で、適用済みより古いパケットは描かずに捨て、
         // 適用したパケットは、描画を見送っても（スワップチェーンが使えないなど）確認する
         PacketConfirmation& packetConfirmation = m_PacketManager.GetConfirmation();
-        const PacketApplyResult applyResult =
-            packetConfirmation.TryApply(packet->SendSerial, packet->SceneGeneration);
+        // ウォームアップの全量はパケットから読み、写しと適用の確認を進めない。
+        const PacketApplyResult applyResult = m_bWarmupFrameInProgress
+            ? PacketApplyResult::Unnumbered
+            : packetConfirmation.TryApply(packet->SendSerial, packet->SceneGeneration);
         if (applyResult == PacketApplyResult::StaleSerial || applyResult == PacketApplyResult::StaleGeneration)
         {
             NORVES_LOG_WARNING("RenderingCoordinator",
@@ -6148,6 +7349,16 @@ namespace NorvesLib::Core::Rendering
                                static_cast<unsigned long long>(packetConfirmation.GetConfirmedSerial()));
             return;
         }
+        Diagnostics::SetCrashThreadFrame(Diagnostics::CrashThreadRole::Render, packet->FrameNumber);
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Prepare");
+#if NORVES_ENABLE_STATS
+        if (!m_bWarmupFrameInProgress && !bGPUTimingActive)
+        {
+            // 計測を再開した後に届く、停止前の結果も現在の GPU 時間には使わない。
+            m_bLatestCompletedGPUTimeValid = false;
+            m_MinimumGPUTimeFrameNumber = packet->FrameNumber + 1u;
+        }
+#endif
         struct AppliedPacketScope
         {
             PacketConfirmation& Confirmation;
@@ -6185,15 +7396,25 @@ namespace NorvesLib::Core::Rendering
             ApplyProxyArrayDelta(m_LightMirror, packet->LightDelta, *packet, packet->Scene.LightProxies, "Light");
         }
 
-        FrameCaptureRequestSnapshot claimedCaptureRequest;
-        if (m_FrameCaptureReadbackHelper)
+#if NORVES_BUILD_DEVELOPMENT
+        if (packet->ShaderReload.Serial > m_ProcessedShaderReloadSerial)
         {
-            m_FrameCaptureReadbackHelper->TryClaimPendingRequest(
+            ProcessShaderReload(packet->ShaderReload);
+            m_ProcessedShaderReloadSerial = packet->ShaderReload.Serial;
+        }
+#endif
+
+        FrameCaptureReadbackHelper* const captureHelper =
+            m_bWarmupFrameInProgress ? nullptr : m_FrameCaptureReadbackHelper.get();
+        FrameCaptureRequestSnapshot claimedCaptureRequest;
+        if (captureHelper)
+        {
+            captureHelper->TryClaimPendingRequest(
                 packet->CaptureRequest,
                 claimedCaptureRequest);
         }
         FrameCaptureAssignmentGuard captureAssignment(
-            m_FrameCaptureReadbackHelper.get(),
+            captureHelper,
             claimedCaptureRequest,
             packet->FrameNumber);
         FrameCaptureRecordStatus captureRecordStatus = FrameCaptureRecordStatus::NoRequest;
@@ -6209,7 +7430,7 @@ namespace NorvesLib::Core::Rendering
 
         RenderGraphDebugDumpRequestClaim debugDumpClaim;
         RenderGraphDebugCapture debugDumpCapture;
-        if (m_Diagnostics)
+        if (!m_bWarmupFrameInProgress && m_Diagnostics)
         {
             debugDumpClaim = m_Diagnostics->TryClaimRenderGraphDebugDumpRequest();
             const ViewportRenderPlan *primarySceneViewport =
@@ -6228,7 +7449,7 @@ namespace NorvesLib::Core::Rendering
 
         auto publishIncompleteStats = [this, packet, &renderStats, bGameThreadTimingsAvailable]()
         {
-            if (!m_Diagnostics)
+            if (m_bWarmupFrameInProgress || !m_Diagnostics)
             {
                 return;
             }
@@ -6250,26 +7471,40 @@ namespace NorvesLib::Core::Rendering
             return;
         }
 
-        const uint32_t presentationBufferCount = swapChain->GetBufferCount();
-        const bool bPresentationResourcesMatchSwapChain =
-            m_bSwapChainFramebuffersReady &&
-            m_SwapChainFramebuffers.size() == presentationBufferCount &&
-            m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
-            m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
-            m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
-        if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+        if (!m_bWarmupFrameInProgress)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Swapchain presentation resources are not ready before acquire");
-            publishIncompleteStats();
-            return;
+            const uint32_t presentationBufferCount = swapChain->GetBufferCount();
+            const bool bPresentationResourcesMatchSwapChain =
+                m_PresentationResourceState == PresentationResourceState::Ready &&
+                m_SwapChainFramebuffers.size() == presentationBufferCount &&
+                m_PresentationLoadFramebuffers.size() == presentationBufferCount &&
+                m_GraphPresentationClearFramebuffers.size() == presentationBufferCount &&
+                m_GraphPresentationLoadFramebuffers.size() == presentationBufferCount;
+            // 最小化で画像がなくなった場合は、BeginFrame が画像を取得せずに復帰を待つ。
+            if (presentationBufferCount == 0)
+            {
+                InvalidateSwapChainPresentationResources();
+            }
+            else if (!bPresentationResourcesMatchSwapChain && !RecreateSwapChainPresentationResources())
+            {
+                publishIncompleteStats();
+                return;
+            }
         }
 
-        // swapchain acquire（旧BeginFrame経路から移動）
+        // ウォームアップは描画用スロットだけを待ち、提示用の画像は取得しない。
         // RenderThreadまたはSTインライン経路でここを呼ぶ。
         // 前のフレームの完了待ちと画像の取得は、スワップチェーンが RT.WaitFrameFence・RT.AcquireImage として取る。
         frameScopes.End();
-        const RHI::SwapChainBeginFrameStatus beginFrameStatus = m_Screen.BeginFrame();
+        if (m_bWarmupFrameInProgress)
+        {
+            // Screen::BeginFrame と同じく、描画前にビュー間の共有リソースを更新する。
+            m_Screen.GetSharedResourceRegistry().BeginFrame();
+        }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Acquire");
+        const RHI::SwapChainBeginFrameStatus beginFrameStatus = m_bWarmupFrameInProgress
+            ? swapChain->BeginOffscreenFrame()
+            : m_Screen.BeginFrame();
         frameScopes.Begin("RT.PrepareFrame");
         if (beginFrameStatus == RHI::SwapChainBeginFrameStatus::Fatal)
         {
@@ -6285,16 +7520,10 @@ namespace NorvesLib::Core::Rendering
             const uint32_t swapChainWidth = swapChain->GetWidth();
             const uint32_t swapChainHeight = swapChain->GetHeight();
 
-            m_Width = swapChainWidth;
-            m_Height = swapChainHeight;
-            UpdateRenderResolution(swapChainWidth, swapChainHeight);
+            m_PresentationSize.Store({swapChainWidth, swapChainHeight});
             RequestCanvasCameraSync();
 
-            if (!RecreateSwapChainPresentationResources())
-            {
-                NORVES_LOG_ERROR("RenderingCoordinator",
-                                 "Failed to recreate swapchain presentation resources after acquire failure");
-            }
+            RecreateSwapChainPresentationResources();
 
             for (auto &view : m_Views)
             {
@@ -6307,6 +7536,7 @@ namespace NorvesLib::Core::Rendering
             publishIncompleteStats();
             return;
         }
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Record");
         const uint32_t frameIndex = ResolveFrameIndex(*swapChain);
         AdvanceCompletedRenderFrameSerial(swapChain->GetCompletedSubmissionSerial());
         if (!m_FrameResourceOwners.IsUploadConfigured())
@@ -6336,30 +7566,46 @@ namespace NorvesLib::Core::Rendering
             m_RenderResources->BeginRetireFrame(swapChain->GetCompletedSubmissionSerial());
             m_SceneRenderer.SetSkinnedMeshResources(&m_RenderResources->SkinnedMeshes());
         }
-        if (m_FrameCaptureReadbackHelper)
+        if (captureHelper)
         {
-            m_FrameCaptureReadbackHelper->PublishCompletedFrameSlot(frameIndex);
+            captureHelper->PublishCompletedFrameSlot(frameIndex);
         }
-        uint32_t imageIndex = swapChain->GetCurrentBackBufferIndex();
+        // 画像を取得した通常のフレームでだけ、この添え字を使う。
+        const uint32_t imageIndex = m_bWarmupFrameInProgress ? UINT32_MAX : swapChain->GetCurrentBackBufferIndex();
 
-        if (imageIndex >= m_SwapChainFramebuffers.size() ||
-            imageIndex >= m_PresentationLoadFramebuffers.size() ||
-            imageIndex >= m_GraphPresentationClearFramebuffers.size() ||
-            imageIndex >= m_GraphPresentationLoadFramebuffers.size())
+        if (!m_bWarmupFrameInProgress &&
+            (imageIndex >= m_SwapChainFramebuffers.size() ||
+             imageIndex >= m_PresentationLoadFramebuffers.size() ||
+             imageIndex >= m_GraphPresentationClearFramebuffers.size() ||
+             imageIndex >= m_GraphPresentationLoadFramebuffers.size()))
         {
             NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Swapchain framebuffer index out of range: image=%u framebufferCount=%zu loadFramebufferCount=%zu graphClearFramebufferCount=%zu graphLoadFramebufferCount=%zu",
+                             "スワップチェーンのフレームバッファの添え字が範囲外です: image=%u framebufferCount=%zu loadFramebufferCount=%zu graphClearFramebufferCount=%zu graphLoadFramebufferCount=%zu",
                              imageIndex,
                              m_SwapChainFramebuffers.size(),
                              m_PresentationLoadFramebuffers.size(),
-                              m_GraphPresentationClearFramebuffers.size(),
-                              m_GraphPresentationLoadFramebuffers.size());
+                             m_GraphPresentationClearFramebuffers.size(),
+                             m_GraphPresentationLoadFramebuffers.size());
             PrepareJobCommandLists(*m_Device, m_JobCommandLists, 1u, frameIndex);
             m_CommandList->BeginRecording();
             ScopedJobCommandListsAbort jobCommandListsAbort(m_JobCommandLists);
-            PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+            PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
             m_CommandList->End();
-            const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Submit");
+            const RHI::SwapChainEndFrameResult endFrameResult =
+                SubmitJobCommandLists(*swapChain, m_JobCommandLists, false);
+#if NORVES_ENABLE_STATS
+            if (endFrameResult.SubmissionSerial != 0u)
+            {
+                RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, false);
+            }
+#endif
+            if (!endFrameResult.HasError())
+            {
+                Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Finish");
+            }
             // 提出できたら通し番号を持ち主に結び付け、できなければ中止として次の開始で回収する
             m_FrameResourceOwners.CommitSubmitted(endFrameResult.SubmissionSerial);
             if (m_RenderResources)
@@ -6376,7 +7622,7 @@ namespace NorvesLib::Core::Rendering
                     m_RenderResources->AbortRetireFrame();
                 }
             }
-            if (endFrameResult.SubmissionSerial != 0)
+            if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
             {
                 packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
             }
@@ -6389,6 +7635,21 @@ namespace NorvesLib::Core::Rendering
         }
 
         m_TransientPool.BeginFrame(frameIndex);
+        // 段の変更は最短 60 フレーム間隔。120 フレームなら隣の段にすぐ戻っても再利用でき、
+        // 最大 5 段を順に移っても同時に残す寸法の数を抑えられる。
+        constexpr uint32_t unusedFrameCount = 120;
+        if (m_LastPacketRenderWidth != 0 &&
+            (packet->RenderWidth != m_LastPacketRenderWidth || packet->RenderHeight != m_LastPacketRenderHeight))
+        {
+            m_TrimFramesRemaining = unusedFrameCount + m_TransientPool.GetSlotCount();
+        }
+        m_LastPacketRenderWidth = packet->RenderWidth;
+        m_LastPacketRenderHeight = packet->RenderHeight;
+        if (m_TrimFramesRemaining > 0)
+        {
+            m_TransientPool.TrimUnused(unusedFrameCount);
+            --m_TrimFramesRemaining;
+        }
         m_RenderGraph.BeginFrame(frameIndex);
         // TAA の履歴は最後に描いたフレームで書くので、描画がゲームのフレームを飛ばしたときは、velocity の基準
         // （物体の前の変換）もそのフレームのものへ付け替える。TAA を選んだカメラのときだけで、それ以外の
@@ -6400,10 +7661,12 @@ namespace NorvesLib::Core::Rendering
         // 最後に描いたフレームの直後でないパケット（パケットの破棄・描画の見送りを挟んだ）か
         const bool bRenderedFrameGap = m_RenderedObjectHistory.IsValid() &&
                                        packet->FrameNumber > m_RenderedObjectHistory.GetFrameNumber() + 1u;
-        const RenderedObjectHistoryResult renderedObjectHistory = m_RenderedObjectHistory.Apply(
-            *packet,
-            packet->MeshDelta.bActive ? m_MeshMirror.GetProxies() : packet->Scene.MeshProxies,
-            bTemporalAARequested);
+        const RenderedObjectHistoryResult renderedObjectHistory = m_bWarmupFrameInProgress
+            ? RenderedObjectHistoryResult{}
+            : m_RenderedObjectHistory.Apply(
+                *packet,
+                packet->MeshDelta.bActive ? m_MeshMirror.GetProxies() : packet->Scene.MeshProxies,
+                bTemporalAARequested);
         if (renderedObjectHistory.bRebased)
         {
             ++m_RenderedObjectRebasedFrameCount;
@@ -6411,7 +7674,7 @@ namespace NorvesLib::Core::Rendering
         }
         // MegaGeometry の写しも同じ規約: 前の変換は RenderThread が覚えた最後に描いたフレームの変換にする
         // （TAA の有無に関わらない。動いて止まった物体の前の変換も、描いた基準で 1 回だけ揃える）
-        if (packet->MegaDelta.bActive)
+        if (!m_bWarmupFrameInProgress && packet->MegaDelta.bActive)
         {
 #if NORVES_BUILD_DEVELOPMENT
             // 検査 MEGA_HISTORY: 差分で保った前の変換を、全量で数え直した値と照合する。全量の写しの費用を抑えるため、
@@ -6480,7 +7743,9 @@ namespace NorvesLib::Core::Rendering
         {
             m_RenderResources->RecordTileUploads(*m_CommandList);
         }
-        PublishCompletedGPUTimestampResults();
+#if NORVES_ENABLE_STATS
+        PublishCompletedGPUTimestampResults(packet->FrameNumber);
+#endif
         ScopedGPUTimestampFrameRecording gpuTimestampFrameGuard(
             m_CommandList.get(),
             frameIndex);
@@ -6488,7 +7753,8 @@ namespace NorvesLib::Core::Rendering
         // フレームのGPUの区間（FrameGPU）は加速構造の更新の記録より前に開き、更新の費用も含める。
         // タイムスタンプの書き込みは同じコマンドバッファへ足すだけで、記録の順序や同期は変えない。
 #if NORVES_ENABLE_STATS
-        if (bTraceActive)
+        bool bGPUTimingStarted = false;
+        if (bGPUTimingActive)
         {
             // 最新の FrameGPU は PublishCompletedGPUTimestampResults が全リストの結果を合わせて求める
             if (m_bLatestCompletedGPUTimeValid)
@@ -6498,6 +7764,7 @@ namespace NorvesLib::Core::Rendering
 
             if (m_CommandList->SupportsGPUTimestamps())
             {
+                bGPUTimingStarted = true;
                 m_CommandList->BeginGPUTimestampFrame(packet->FrameNumber);
                 m_CommandList->BeginGPUTimestamp(FrameGPUScopeName);
             }
@@ -6507,9 +7774,9 @@ namespace NorvesLib::Core::Rendering
         frameScopes.Begin("RT.BuildAccelerationStructures");
         {
 #if NORVES_ENABLE_STATS
-            // 加速構造の更新は別の区間としても取り、トレースのGPUの行に出す。
+            // 加速構造の更新は独立した区間としても計測する。
             RHI::GPUTimestampScopeHandle accelerationStructureTimestamp;
-            if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+            if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
             {
                 accelerationStructureTimestamp =
                     m_CommandList->BeginGPUTimestampScope("AccelerationStructureBuild");
@@ -6526,7 +7793,13 @@ namespace NorvesLib::Core::Rendering
                         &m_RenderResources->Meshes(),
                         &m_RenderResources->MegaGeometry(),
                         m_MegaMirror,
-                        *packet);
+                        *packet, m_MainViewRenderer == RenderingMainViewRenderer::PathTracing);
+                }
+                if (m_RenderResources && m_Device && m_Device->GetCapabilities().RayTracing.bAccelerationStructure)
+                {
+                    NorvesLib::Core::GEngine.GetRayTracingSceneSubsystem().AppendGrassPathTracingCards(
+                        *m_Device, m_RenderResources->Textures(), *packet,
+                        m_MainViewRenderer == RenderingMainViewRenderer::PathTracing);
                 }
                 const RayTracingSkinnedBuildContext skinned{
                     m_RenderResources ? &m_RenderResources->SkinnedMeshes() : nullptr,
@@ -6575,7 +7848,8 @@ namespace NorvesLib::Core::Rendering
         }
         bool bRecordListTimestamps = false;
 #if NORVES_ENABLE_STATS
-        bRecordListTimestamps = bTraceActive;
+        // 0 番が計測の開始を断られた場合も提出後に登録するが、追加のリストでは計測しない。
+        bRecordListTimestamps = bGPUTimingStarted && m_CommandList->IsGPUTimestampFrameActive();
 #endif
         JobRecordListSource recordListSource(*m_Device,
                                              m_JobCommandLists,
@@ -6588,7 +7862,13 @@ namespace NorvesLib::Core::Rendering
         viewContext.TransientPool = &m_TransientPool;
         viewContext.SharedResources = &m_Screen.GetSharedResourceRegistry();
         viewContext.CurrentRenderPass = m_RenderPass.get();
-        viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
+        viewContext.PresentationSurface = swapChain->GetPresentationSurfaceDesc();
+        viewContext.PaperWhiteNits = m_HdrPresentation.PaperWhiteNits;
+        viewContext.PeakNits = m_HdrPresentation.PeakNits;
+        if (!m_bWarmupFrameInProgress)
+        {
+            viewContext.CurrentFramebuffer = m_SwapChainFramebuffers[imageIndex].get();
+        }
         viewContext.bRenderPassActive = false; // Deferredパスは独自のレンダーパスを使用
         viewContext.FrameIndex = frameIndex;
         viewContext.FrameNumber = packet->FrameNumber;
@@ -6602,12 +7882,13 @@ namespace NorvesLib::Core::Rendering
         }
         viewContext.ScreenWidth = swapChain->GetWidth();
         viewContext.ScreenHeight = swapChain->GetHeight();
-        viewContext.RenderWidth = m_RenderWidth;
-        viewContext.RenderHeight = m_RenderHeight;
+        viewContext.RenderWidth = packet->RenderWidth;
+        viewContext.RenderHeight = packet->RenderHeight;
         viewContext.DeltaTime = m_PreviousCompletedTotalFrameTimeMs * 0.001f;
         viewContext.TotalTime = packet->TotalTime;
         viewContext.bDeterministicCapture = packet->bDeterministicCapture;
-        viewContext.bTemporalEpochStart = packet->bTemporalEpochStart;
+        const bool bResetWarmupHistory = !m_bWarmupFrameInProgress && m_bWarmupHistoryResetPending;
+        viewContext.bTemporalEpochStart = packet->bTemporalEpochStart || bResetWarmupHistory;
         viewContext.TemporalFrameIndex = packet->bDeterministicCapture ? packet->EpochFrameIndex : packet->FrameNumber;
         if (packet->bDeterministicCapture)
         {
@@ -6642,6 +7923,11 @@ namespace NorvesLib::Core::Rendering
                                              ? &packet->PreviousMainCamera
                                              : nullptr;
         viewContext.SnapshotScene = &packet->Scene;
+        if (FindActiveHdrTestPattern(viewContext))
+        {
+            // HDR10 の符号化で矩形を切り詰めないよう、このフレームの提示上限だけを変える。
+            viewContext.PeakNits = HdrTestPattern::MaxNits;
+        }
         viewContext.ExtensionFrame = RenderExtensionFrameInfo{
             packet->FrameNumber, packet->GameTime, packet->GameDeltaTime,
             renderedObjectHistory.PreviousRenderedTotalTime,
@@ -6667,6 +7953,7 @@ namespace NorvesLib::Core::Rendering
         viewContext.DebugOverlayResults = &m_DebugOverlayProblemLog;
 #endif
 #if NORVES_BUILD_DEVELOPMENT
+        viewContext.DebugGpuFault = &packet->DebugGpuFault;
         viewContext.SnapshotDebugOverlayLineVertices = &packet->DebugOverlayLineVertices;
 #endif
         viewContext.SnapshotFoliage = &packet->Scene.Foliage;
@@ -6724,8 +8011,11 @@ namespace NorvesLib::Core::Rendering
         presentationRequest.CommandList = m_CommandList.get();
         presentationRequest.ClearRenderPass = m_RenderPass;
         presentationRequest.LoadRenderPass = m_PresentationLoadRenderPass;
-        presentationRequest.ClearFramebuffer = m_SwapChainFramebuffers[imageIndex];
-        presentationRequest.LoadFramebuffer = m_PresentationLoadFramebuffers[imageIndex];
+        if (!m_bWarmupFrameInProgress)
+        {
+            presentationRequest.ClearFramebuffer = m_SwapChainFramebuffers[imageIndex];
+            presentationRequest.LoadFramebuffer = m_PresentationLoadFramebuffers[imageIndex];
+        }
         presentationRequest.BlitPipeline = m_BlitPipeline;
         presentationRequest.BlitDescriptorSet = SelectFrameDescriptorSet(m_BlitDescriptorSets, frameIndex);
         presentationRequest.BlitSampler = m_BlitSampler;
@@ -6740,14 +8030,17 @@ namespace NorvesLib::Core::Rendering
         deferredLegacyRequest.BlitSampler.reset();
 
         PresentationPassRequest graphPresentationRequest;
-        graphPresentationRequest.BackBufferTexture = swapChain->GetBackBuffer(imageIndex);
-        graphPresentationRequest.ClearRenderPass = m_GraphPresentationClearRenderPass;
-        graphPresentationRequest.LoadRenderPass = m_GraphPresentationLoadRenderPass;
-        graphPresentationRequest.ClearFramebuffer = m_GraphPresentationClearFramebuffers[imageIndex];
-        graphPresentationRequest.LoadFramebuffer = m_GraphPresentationLoadFramebuffers[imageIndex];
-        graphPresentationRequest.BlitPipeline = m_BlitPipeline;
-        graphPresentationRequest.BlitDescriptorSet = presentationRequest.BlitDescriptorSet;
-        graphPresentationRequest.BlitSampler = m_BlitSampler;
+        if (!m_bWarmupFrameInProgress)
+        {
+            graphPresentationRequest.BackBufferTexture = swapChain->GetBackBuffer(imageIndex);
+            graphPresentationRequest.ClearRenderPass = m_GraphPresentationClearRenderPass;
+            graphPresentationRequest.LoadRenderPass = m_GraphPresentationLoadRenderPass;
+            graphPresentationRequest.ClearFramebuffer = m_GraphPresentationClearFramebuffers[imageIndex];
+            graphPresentationRequest.LoadFramebuffer = m_GraphPresentationLoadFramebuffers[imageIndex];
+            graphPresentationRequest.BlitPipeline = m_BlitPipeline;
+            graphPresentationRequest.BlitDescriptorSet = presentationRequest.BlitDescriptorSet;
+            graphPresentationRequest.BlitSampler = m_BlitSampler;
+        }
 
         CompositePassRequest graphCompositeRequest;
         graphCompositeRequest.VertexShader = m_BlitVertexShader;
@@ -6763,9 +8056,10 @@ namespace NorvesLib::Core::Rendering
         executionRequest.Renderer = &m_SceneRenderer;
         executionRequest.CommandList = m_CommandList.get();
         executionRequest.PendingFrameCommands = &pendingFrameCommands;
+        // 提示グラフがないときも主ビューを描くため、合成器は渡す。
         executionRequest.Presentation = &presentationComposer;
         executionRequest.PresentationRequest = deferredLegacyRequest;
-        executionRequest.PresentationGraphPass = &m_PresentationPass;
+        executionRequest.PresentationGraphPass = m_bWarmupFrameInProgress ? nullptr : &m_PresentationPass;
         executionRequest.GraphPresentationRequest = graphPresentationRequest;
         executionRequest.CompositeGraphPass = &m_CompositePass;
         executionRequest.GraphCompositeRequest = graphCompositeRequest;
@@ -6774,9 +8068,26 @@ namespace NorvesLib::Core::Rendering
                                               ? &debugDumpCapture
                                               : nullptr;
 
+        if (m_bWarmupFrameInProgress)
+        {
+            // 描画が途中で失敗しても、書きかけの履歴は次の本物のフレームで捨てる。
+            m_bWarmupEpochPending = true;
+            m_bWarmupHistoryResetPending = true;
+        }
         m_PresentationPass.SetDeferBlit(true);
+        ScopedPresentationDeferBlitReset deferBlitReset(m_PresentationPass);
         RenderFrameExecutor frameExecutor;
         RenderFrameExecutionResult executionResult = frameExecutor.Execute(executionRequest);
+        // ウォームアップでは、グラフのコンパイル・実行、パスの初期化、グラフの欠落による
+        // 記録失敗がどのビューポートで起きても提出前に例外を投げる。
+        // 描画を見送って出力が空のフレームは描いた数に入らず、RunWarmupFrames が false を返す。
+        // 通常のフレームはログを出して描画を続ける。
+        if (m_bWarmupFrameInProgress && executionResult.RecordFailedViewportCount != 0)
+        {
+            // コマンドリストの中止と加速構造の記録の取り消しはスコープの後始末に任せる。
+            m_PresentationPass.SetDeferBlit(false);
+            throw std::runtime_error("ウォームアップのフレームで描画を記録できませんでした");
+        }
 #if NORVES_ENABLE_STATS
         m_DebugOverlayProblemLog.FinishFrame();
 #endif
@@ -6868,6 +8179,9 @@ namespace NorvesLib::Core::Rendering
 
                     if (!overlayPass->IsInitialized())
                     {
+#if NORVES_BUILD_DEVELOPMENT
+                        ShaderLoadOwnerScope ownerScope(overlayPass->GetName());
+#endif
                         if (!overlayPass->Initialize(viewContext))
                         {
                             overlayPass->SetEnabled(false);
@@ -6883,11 +8197,12 @@ namespace NorvesLib::Core::Rendering
         }
 
         bool bPresentationBlitRecorded = false;
+        if (!m_bWarmupFrameInProgress)
         {
             RHI::FrameResourceWriteScope presentationWriteScope("PresentationPass");
             bPresentationBlitRecorded = m_PresentationPass.RecordDeferredBlit(viewContext);
         }
-        if (!bPresentationBlitRecorded &&
+        if (!m_bWarmupFrameInProgress && !bPresentationBlitRecorded &&
             finalPresentationTexture &&
             presentationRequest.ClearRenderPass &&
             presentationRequest.ClearFramebuffer &&
@@ -6924,11 +8239,11 @@ namespace NorvesLib::Core::Rendering
             pendingFrameCommands.clear();
         }
 
-        // Presentation surfaceのtransfer責務をcapture metadataへ記録する。
+        // 提示面の色空間、伝達関数と sRGB の符号化経路を撮影情報に記録する。
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
         const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(swapChain->GetFormat());
+            RHI::GetPresentationEncodePath(presentationSurface, swapChain->GetFormat());
         if (bPresentationBlitRecorded &&
             claimedCaptureRequest.SourceKind == FrameCaptureSourceKind::PresentationColor)
         {
@@ -6991,9 +8306,9 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        if (m_FrameCaptureReadbackHelper)
+        if (captureHelper)
         {
-            captureRecordStatus = m_FrameCaptureReadbackHelper->TryRecordCopy(
+            captureRecordStatus = captureHelper->TryRecordCopy(
                 frameIndex,
                 frameTailCommandList,
                 claimedCaptureRequest,
@@ -7014,7 +8329,7 @@ namespace NorvesLib::Core::Rendering
 
         // コマンド録画終了（0 番と、区間ごとの記録に渡したリスト。FrameGPU は合わせる側が先頭の開始から末尾の終了にする）
 #if NORVES_ENABLE_STATS
-        if (bTraceActive && m_CommandList->SupportsGPUTimestamps())
+        if (bGPUTimingActive && m_CommandList->SupportsGPUTimestamps())
         {
             m_CommandList->EndGPUTimestamp();
             m_CommandList->EndGPUTimestampFrame();
@@ -7057,14 +8372,30 @@ namespace NorvesLib::Core::Rendering
         renderStats.DrawCalls = rendererStats.DrawCallCount;
         renderStats.TrianglesRendered = rendererStats.TriangleCount;
 
-        // 仕事の番号ごとのリストを 1 回でサブミット＆Present（スワップチェーンが RT.Submit・RT.Present として取る）
+        // 仕事の番号ごとのリストを 1 回で提出し、通常のフレームだけ提示する。
         frameScopes.End();
-        const RHI::SwapChainEndFrameResult endFrameResult = SubmitJobCommandLists(*swapChain, m_JobCommandLists);
+#if NORVES_ENABLE_STATS
+        // 送信の直前に描画パケットのフレーム番号を残す（タイムラインの書き出しが、同じ番号の GPU の区間をこの送信の後ろに置く）
+        NorvesLib::Debug::StatsManager::Get().GetFrameTimeline().WriteGPUSubmit(packet->FrameNumber);
+#endif
+        Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Submit");
+        const RHI::SwapChainEndFrameResult endFrameResult =
+            SubmitJobCommandLists(*swapChain, m_JobCommandLists, m_bWarmupFrameInProgress);
+#if NORVES_ENABLE_STATS
+        if (endFrameResult.SubmissionSerial != 0u)
+        {
+            RegisterSubmittedGPUTimestamps(packet->FrameNumber, endFrameResult.SubmissionSerial, bGPUTimingStarted);
+        }
+#endif
+        if (!endFrameResult.HasError())
+        {
+            Diagnostics::SetCrashThreadStage(Diagnostics::CrashThreadRole::Render, "Finish");
+        }
         frameScopes.Begin("RT.FinishFrame");
         if (captureRecordStatus == FrameCaptureRecordStatus::Recorded &&
             endFrameResult.SubmissionSerial != 0 &&
-            m_FrameCaptureReadbackHelper &&
-            m_FrameCaptureReadbackHelper->CommitRecordedCopy(claimedCaptureRequest))
+            captureHelper &&
+            captureHelper->CommitRecordedCopy(claimedCaptureRequest))
         {
             captureAssignment.MarkResolved();
         }
@@ -7096,7 +8427,10 @@ namespace NorvesLib::Core::Rendering
         if (endFrameResult.SubmissionSerial != 0)
         {
             m_SubmittedRenderFrames.push_back({viewContext.RenderFrameSerial, endFrameResult.SubmissionSerial});
-            packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
+            if (!m_bWarmupFrameInProgress)
+            {
+                packetConfirmation.NoteSubmitted(packet->SendSerial, endFrameResult.SubmissionSerial);
+            }
         }
         if (endFrameResult.HasError())
         {
@@ -7104,7 +8438,31 @@ namespace NorvesLib::Core::Rendering
         }
 
 #if NORVES_BUILD_DEVELOPMENT
-        if (endFrameResult.SubmissionSerial != 0)
+        if (!m_bWarmupFrameInProgress && endFrameResult.bPresented &&
+            !m_bFirstVisibleFrameCountsCaptured.Load(std::memory_order_relaxed))
+        {
+            // 提示が受け付けられた最初の通常フレームで、描画を担当するスレッドが一度だけ値を書き、終了処理へ公開する。
+            m_PipelineCreationCountsAtFirstVisibleFrame = m_Device->GetPipelineCreationCounts();
+            m_bFirstVisibleFrameCountsCaptured.Store(true, std::memory_order_release);
+        }
+#endif
+
+        if ((m_bWarmupFrameInProgress || bResetWarmupHistory) &&
+            endFrameResult.SubmissionSerial != 0 &&
+            m_MainSceneView && m_MainSceneView->GetFrameOutputTexture())
+        {
+            if (m_bWarmupFrameInProgress)
+            {
+                ++m_WarmupFramesDrawn;
+            }
+            else if (bResetWarmupHistory)
+            {
+                m_bWarmupHistoryResetPending = false;
+            }
+        }
+
+#if NORVES_BUILD_DEVELOPMENT
+        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
         {
             // 加速構造の確定後、提出できたパケットだけを一組の値として公開する。
             m_RenderedRayTracingSequence.FetchAdd(1);
@@ -7161,23 +8519,18 @@ namespace NorvesLib::Core::Rendering
         const uint32_t presentHeight = swapChain->GetHeight();
         const uint32_t presentBackBufferCount = swapChain->GetBufferCount();
         const RHI::Format presentFormat = swapChain->GetFormat();
+        const auto presentationSize = m_PresentationSize.Load();
         if (bPresentationDirty ||
-            presentWidth != m_Width ||
-            presentHeight != m_Height ||
+            presentWidth != presentationSize.Width ||
+            presentHeight != presentationSize.Height ||
             presentFormat != m_SwapChainFormat ||
             presentBackBufferCount != m_SwapChainFramebuffers.size())
         {
-            m_Width = presentWidth;
-            m_Height = presentHeight;
+            m_PresentationSize.Store({presentWidth, presentHeight});
             m_SwapChainFormat = presentFormat;
-            m_bSwapChainFramebuffersReady = false;
-            m_SwapChainFramebuffers.clear();
-            m_PresentationLoadFramebuffers.clear();
-            m_GraphPresentationClearFramebuffers.clear();
-            m_GraphPresentationLoadFramebuffers.clear();
-            m_DepthTexture.reset();
+            // 読み取った変更は、次の画像取得前に作り直せるまで未準備の状態で保持する。
+            InvalidateSwapChainPresentationResources();
 
-            UpdateRenderResolution(presentWidth, presentHeight);
             RequestCanvasCameraSync();
             for (auto &view : m_Views)
             {
@@ -7193,14 +8546,14 @@ namespace NorvesLib::Core::Rendering
         {
             const auto *sceneView = dynamic_cast<const SceneView *>(view.get());
             AutoExposureMeasurement measurement;
-            if (sceneView && sceneView->TryGetAutoExposureMeasurement(measurement))
+            if (!m_bWarmupFrameInProgress && sceneView && sceneView->TryGetAutoExposureMeasurement(measurement))
             {
                 m_LatestAutoExposure = measurement;
                 break;
             }
         }
 
-        if (m_Diagnostics)
+        if (!m_bWarmupFrameInProgress && m_Diagnostics)
         {
             RenderingCoordinatorStatsSnapshot statsSnapshot;
             statsSnapshot.SkinnedGBufferRecordedDraws = packet->Stats.SkinnedGBufferRecordedDraws;
@@ -7212,7 +8565,7 @@ namespace NorvesLib::Core::Rendering
             statsSnapshot.bGameThreadTimingsAvailable = bGameThreadTimingsAvailable;
 #if NORVES_ENABLE_STATS
             statsSnapshot.bRenderFrameTimingAvailable = bTraceActive;
-            statsSnapshot.bGPUTimeAvailable = bTraceActive && m_bLatestCompletedGPUTimeValid;
+            statsSnapshot.bGPUTimeAvailable = bGPUTimingActive && m_bLatestCompletedGPUTimeValid;
             statsSnapshot.bTotalFrameTimeAvailable = bTraceActive;
 #endif
             m_Diagnostics->PublishStatsSnapshot(statsSnapshot);
@@ -7222,6 +8575,14 @@ namespace NorvesLib::Core::Rendering
         if (bTraceActive)
         {
             m_PreviousCompletedTotalFrameTimeMs = renderStats.TotalFrameTimeMs;
+        }
+
+        if (!m_bWarmupFrameInProgress && endFrameResult.SubmissionSerial != 0)
+        {
+            const float renderThreadMs = std::chrono::duration<float, std::milli>(
+                std::chrono::high_resolution_clock::now() - renderThreadStartTime).count();
+            const uint64_t transientPoolBytes = m_TransientPool.GetPoolMemoryUsage();
+            m_RenderFrameCPUTimingMailbox.Append({packet->FrameNumber, renderThreadMs, renderStats.DrawCalls, transientPoolBytes});
         }
 #endif
     }
@@ -7441,21 +8802,57 @@ namespace NorvesLib::Core::Rendering
         m_SkyAtmosphere = parameters;
     }
 
+    void RenderingCoordinator::RefreshEffectiveGISettings()
+    {
+        m_bRTGIEnabled = m_bRTGIRequested && m_QualitySettings.GI.bRTGI;
+        m_DDGIVolume = m_RequestedDDGIVolume;
+        if (!m_QualitySettings.GI.bDDGI)
+        {
+            m_DDGIVolume.bEnabled = false;
+        }
+        else if (m_DDGIVolume.bEnabled)
+        {
+            m_DDGIVolume = ScaleDDGIProbeDensity(m_DDGIVolume, m_QualitySettings.GI.DDGIProbeScale);
+        }
+    }
+
+    // パケットの組み立てと、品質ティアの切り替え時にウォームアップが必要かどうかの判定に使う。
+    RenderingCoordinator::EffectiveGIState RenderingCoordinator::ResolveEffectiveGIState(
+        const RHI::DeviceCapabilities& capabilities) const
+    {
+        EffectiveGIState state;
+        state.bPacketRTGIEnabled = m_bRTGIEnabled && !m_bRayTracingForcedOff;
+        state.bRTGIActive = state.bPacketRTGIEnabled && MakeRTGIRayQueryCapability(capabilities).IsUsable();
+
+        DDGIVolumeParameters ddgiVolume = m_DDGIVolume;
+        if (m_bRayTracingForcedOff)
+        {
+            ddgiVolume.bEnabled = false;
+        }
+        state.DDGIVolume = SanitizeDDGIVolumeParametersForRHI(
+            ddgiVolume,
+            capabilities.RayTracing.bAccelerationStructure,
+            capabilities.RayTracing.bRayQuery);
+        return state;
+    }
+
     void RenderingCoordinator::SetDDGIVolumeParameters(
         const DDGIVolumeParameters& parameters)
     {
-        m_DDGIVolume = SanitizeDDGIVolumeParameters(parameters);
+        m_RequestedDDGIVolume = SanitizeDDGIVolumeParameters(parameters);
         if (m_Device)
         {
-            m_DDGIVolume =
-                SanitizeRequestedDDGIVolume(m_DDGIVolume, m_Device->GetCapabilities().RayTracing);
+            m_RequestedDDGIVolume =
+                SanitizeRequestedDDGIVolume(m_RequestedDDGIVolume, m_Device->GetCapabilities().RayTracing);
         }
+        RefreshEffectiveGISettings();
     }
 
     void RenderingCoordinator::SetRTGIEnabled(bool bEnabled)
     {
-        m_bRTGIEnabled = bEnabled;
-        if (bEnabled && !m_bRayTracingForcedOff && m_Device &&
+        m_bRTGIRequested = bEnabled;
+        RefreshEffectiveGISettings();
+        if (m_bRTGIEnabled && !m_bRayTracingForcedOff && m_Device &&
             !MakeRTGIRayQueryCapability(m_Device->GetCapabilities()).IsUsable())
         {
             WarnRayTracingFallbackOnce(RayTracingFallbackFeature::Rtgi);
@@ -7501,6 +8898,12 @@ namespace NorvesLib::Core::Rendering
     void RenderingCoordinator::SetPaleFlatParameters(const PaleFlatParameters& parameters)
     {
         m_PaleFlat = SanitizePaleFlatParameters(parameters);
+    }
+
+    void RenderingCoordinator::SetAccessibilityRenderSettings(
+        const AccessibilityRenderSettings& settings)
+    {
+        m_Accessibility = SanitizeAccessibilityRenderSettings(settings);
     }
 
     void RenderingCoordinator::SetWindParameters(const WindParameters& parameters)
@@ -7832,73 +9235,227 @@ namespace NorvesLib::Core::Rendering
 
     void RenderingCoordinator::Resize(uint32_t width, uint32_t height)
     {
-        if (!m_bInitialized)
-        {
-            return;
-        }
+        DisplayChangeRequest request;
+        request.bHasSize = true;
+        request.Width = width;
+        request.Height = height;
+        ApplyDisplayChanges(request);
+    }
 
-        LOG_INFO("RenderingCoordinator::Resize(%u, %u)", width, height);
-
-        // GPU処理の完了を待機
-        if (m_Device)
-        {
-            m_Device->WaitIdle();
-        }
-        m_PresentationPass.InvalidateOverlayResources();
-
-        // リサイズ前にWriting中のパケットをキャンセル
-        // （新しいフレームバッファが確保されるまでGTの書き込みを止める）
-        m_PacketManager.CancelInflightWrites();
-
-        // Readyな未消費パケットも解放（リサイズ後はフレームデータが無効になるため）
-        m_PacketManager.DrainUnconsumedPackets();
-
-        m_Width = width;
-        m_Height = height;
-        UpdateRenderResolution(width, height);
-        m_bCanvasCameraSyncPending.Store(false);
-        UpdateCanvasCameraForRenderResolution();
-
-        // Screenのリサイズ（SwapChainリサイズを含む）
-        m_Screen.Resize(width, height);
-
-        // フレームバッファの再作成（デプスバッファも含む）
-        if (!RecreateSwapChainPresentationResources())
-        {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain presentation resources during resize");
-        }
-
-        // 各Viewのリサイズ
-        for (auto &view : m_Views)
-        {
-            if (view)
-            {
-                view->Resize(width, height);
-            }
-        }
+    void RenderingCoordinator::SetVSync(bool bEnabled)
+    {
+        DisplayChangeRequest request;
+        request.bHasVSync = true;
+        request.bVSync = bEnabled;
+        ApplyDisplayChanges(request);
     }
 
     void RenderingCoordinator::SetRenderScale(float renderScale)
     {
-        float clampedRenderScale = std::clamp(renderScale, 0.5f, 1.0f);
-        if (std::abs(m_RenderScale - clampedRenderScale) < 0.0001f)
+        DisplayChangeRequest request;
+        request.bHasRenderScale = true;
+        request.RenderScale = renderScale;
+        ApplyDisplayChanges(request);
+    }
+
+    void RenderingCoordinator::SetDynamicRenderScale(float dynamicScale)
+    {
+        if (!m_bInitialized || m_CurrentPacket || m_bWarmupFrameInProgress || !std::isfinite(dynamicScale))
+        {
+            return;
+        }
+        dynamicScale = std::min(dynamicScale, 1.0f);
+        if (dynamicScale == m_DynamicRenderScale)
+        {
+            return;
+        }
+        m_DynamicRenderScale = dynamicScale;
+        UpdateRenderResolution();
+    }
+
+    void RenderingCoordinator::ApplyDisplayChanges(const DisplayChangeRequest &request)
+    {
+        const float renderScale = std::clamp(request.RenderScale, 0.5f, 1.0f);
+        if (!m_bInitialized)
+        {
+            if (request.bHasRenderScale && m_DisplayRenderScale != renderScale)
+            {
+                m_DisplayRenderScale = renderScale;
+                m_DynamicRenderScale = 1.0f;
+                UpdateRenderResolution();
+            }
+            if (request.bHasHdrPresentation)
+            {
+                m_HdrPresentation = request.HdrPresentation;
+            }
+            if (request.bHasVSync)
+            {
+                m_bVSyncEnabled = request.bVSync;
+            }
+            return;
+        }
+
+        // Resize は同じ大きさでも表示資源を作り直す。幅か高さが 0 のときは大きさの指定だけを無視する。
+        const bool bResize = request.bHasSize && request.Width != 0 && request.Height != 0;
+        const bool bChangeVSync = request.bHasVSync && request.bVSync != m_bVSyncEnabled;
+        const bool bChangeRenderScale = request.bHasRenderScale && std::abs(m_DisplayRenderScale - renderScale) >= 0.0001f;
+        const bool bChangeHdr = request.bHasHdrPresentation && request.HdrPresentation != m_HdrPresentation;
+        const bool bResizeViews = bResize || bChangeVSync || bChangeRenderScale;
+        if (!bResizeViews && !bChangeHdr)
         {
             return;
         }
 
-        m_RenderScale = clampedRenderScale;
-        UpdateRenderResolution(m_Width, m_Height);
-
-        if (m_bInitialized)
+        if (!bResize && bResizeViews)
         {
-            Resize(m_Width, m_Height);
+            // 通知済みの提示面の寸法を、下の View のリサイズで古い値に戻さない。
+            SyncPresentationSize();
+        }
+        if (bResize && !bChangeVSync && !bChangeRenderScale)
+        {
+            LOG_INFO("RenderingCoordinator::Resize(%u, %u)", request.Width, request.Height);
+        }
+        else if (bResizeViews)
+        {
+            LOG_INFO("RenderingCoordinator::ApplyDisplayChanges(resize=%d, size=%ux%u, vsync=%d->%d, renderScale=%.4f->%.4f)",
+                     bResize, bResize ? request.Width : m_Width, bResize ? request.Height : m_Height,
+                     m_bVSyncEnabled, bChangeVSync ? request.bVSync : m_bVSyncEnabled,
+                     m_DisplayRenderScale, bChangeRenderScale ? renderScale : m_DisplayRenderScale);
+        }
+
+        if (m_Device)
+        {
+            m_Device->WaitIdle();
+        }
+        if (bResizeViews)
+        {
+            m_PresentationPass.InvalidateOverlayResources();
+
+            // 変更前の描画データを使わないよう、書き込み中と未消費のパケットを破棄する。
+            m_PacketManager.CancelInflightWrites();
+            m_PacketManager.DrainUnconsumedPackets();
+
+            if (bResize)
+            {
+                m_Width = request.Width;
+                m_Height = request.Height;
+                m_PresentationSize.Store({m_Width, m_Height});
+            }
+            if (bChangeRenderScale)
+            {
+                m_DisplayRenderScale = renderScale;
+                m_DynamicRenderScale = 1.0f;
+            }
+            UpdateRenderResolution();
+            m_bCanvasCameraSyncPending.Store(false);
+            UpdateCanvasCameraForRenderResolution();
+        }
+
+        if (bChangeVSync)
+        {
+            m_bVSyncEnabled = request.bVSync;
+        }
+        if (bChangeHdr)
+        {
+            m_HdrPresentation = request.HdrPresentation;
+        }
+        if (bResize || bChangeVSync || bChangeHdr)
+        {
+            RHI::SwapChainDisplaySettings settings;
+            settings.Width = bResize ? m_Width : 0;
+            settings.Height = bResize ? m_Height : 0;
+            settings.bVSync = m_bVSyncEnabled;
+            settings.Hdr = m_HdrPresentation.Mode;
+            settings.PeakNits = m_HdrPresentation.PeakNits;
+            m_Screen.ApplyDisplaySettings(settings);
+        }
+
+        // HDR だけの変更では、実際に提示面が変わったときだけ提示用の資源を作り直す。
+        // 輝度の更新や同じ面への方式の切り替えでは、描画パケットとビューの履歴を保つ。
+        if (!bResizeViews)
+        {
+            const auto swapChain = m_Screen.GetSwapChain();
+            if (swapChain->ConsumePresentationDirty())
+            {
+                m_PresentationPass.InvalidateOverlayResources();
+                RecreateSwapChainPresentationResources();
+            }
+            else if (m_PresentationResourceState == PresentationResourceState::Ready)
+            {
+                UpdatePresentationParamsBuffer(swapChain->GetPresentationSurfaceDesc());
+            }
+            return;
+        }
+
+        RecreateSwapChainPresentationResources();
+
+        for (auto &view : m_Views)
+        {
+            if (view)
+            {
+                view->Resize(m_Width, m_Height);
+            }
         }
     }
 
-    void RenderingCoordinator::UpdateRenderResolution(uint32_t screenWidth, uint32_t screenHeight)
+    void RenderingCoordinator::SyncPresentationSize()
     {
-        m_RenderWidth = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(screenWidth) * static_cast<double>(m_RenderScale))));
-        m_RenderHeight = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(screenHeight) * static_cast<double>(m_RenderScale))));
+        // キャンバスの同期要求が途中で消えても、提示面と前回反映した寸法の差は残る。
+        const auto size = m_PresentationSize.Load();
+        if (m_Width != size.Width || m_Height != size.Height)
+        {
+            m_Width = size.Width;
+            m_Height = size.Height;
+            UpdateRenderResolution();
+            RequestCanvasCameraSync();
+        }
+    }
+
+    void RenderingCoordinator::UpdateRenderResolution()
+    {
+        m_RenderScale = m_DynamicRenderScale == 1.0f
+            ? m_DisplayRenderScale
+            : std::clamp(m_DisplayRenderScale * m_DynamicRenderScale, 0.5f, 1.0f);
+        const uint32_t oldWidth = m_RenderWidth;
+        const uint32_t oldHeight = m_RenderHeight;
+        m_RenderWidth = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(m_Width) * m_RenderScale)));
+        m_RenderHeight = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(m_Height) * m_RenderScale)));
+        if (oldWidth == m_RenderWidth && oldHeight == m_RenderHeight)
+        {
+            return;
+        }
+
+        ResizeFullCameraViewport(m_MainCamera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight);
+        for (auto& [id, camera] : m_Cameras)
+        {
+            if (id != m_CanvasCameraId)
+            {
+                ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight);
+            }
+        }
+        for (const auto &view : m_Views)
+        {
+            if (!view || view->GetViewType() != ViewType::Scene)
+            {
+                continue;
+            }
+            for (uint32_t i = 0; i < view->GetViewportCount(); ++i)
+            {
+                const auto viewport = view->GetViewport(i);
+                if (!viewport)
+                {
+                    continue;
+                }
+                auto camera = viewport->GetCamera();
+                if (ResizeFullCameraViewport(camera, oldWidth, oldHeight, m_RenderWidth, m_RenderHeight))
+                {
+                    // SetCamera は参照先の ID も書き換えるので、個別に指定された ID を保つ。
+                    const auto cameraId = viewport->GetCameraId();
+                    viewport->SetCamera(camera);
+                    viewport->SetCameraId(cameraId);
+                }
+            }
+        }
     }
 
     void RenderingCoordinator::RequestCanvasCameraSync()
@@ -7956,15 +9513,36 @@ namespace NorvesLib::Core::Rendering
         }
     }
 
-    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    void RenderingCoordinator::InvalidateSwapChainPresentationResources()
     {
-        m_bSwapChainFramebuffersReady = false;
+        if (m_PresentationResourceState == PresentationResourceState::Ready)
+        {
+            m_PresentationResourceState = PresentationResourceState::Pending;
+        }
+
+        // 記録の開始前か提出後に、直前の要求と結果が持つバックバッファなどの参照を手放す。
+        m_PresentationPass.SetRequest(PresentationPassRequest{});
         m_SwapChainFramebuffers.clear();
         m_PresentationLoadFramebuffers.clear();
         m_GraphPresentationClearFramebuffers.clear();
         m_GraphPresentationLoadFramebuffers.clear();
         m_DepthTexture.reset();
+    }
 
+    template <typename... Args>
+    bool RenderingCoordinator::FailPresentationResources(const char* message, Args... args)
+    {
+        // 作り直しが成功するまで、再試行のたびに同じ失敗を記録しない。
+        if (m_PresentationResourceState != PresentationResourceState::Failed)
+        {
+            m_PresentationResourceState = PresentationResourceState::Failed;
+            NORVES_LOG_ERROR("RenderingCoordinator", message, args...);
+        }
+        return false;
+    }
+
+    bool RenderingCoordinator::CreateSwapChainFramebuffers()
+    {
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain ||
             !m_RenderPass ||
@@ -7972,21 +9550,25 @@ namespace NorvesLib::Core::Rendering
             !m_GraphPresentationClearRenderPass ||
             !m_GraphPresentationLoadRenderPass)
         {
-            return false;
+            return FailPresentationResources("提示用のスワップチェーンかレンダーパスがありません");
         }
 
-        // デプステクスチャの作成
+        const uint32_t imageCount = swapChain->GetBufferCount();
+        if (imageCount == 0)
+        {
+            return FailPresentationResources("提示用の画像がありません");
+        }
+
+        // 深度テクスチャの作成
         RHI::TextureDesc depthDesc = RHI::TextureDesc::DepthStencil(
             swapChain->GetWidth(), swapChain->GetHeight(),
             RHI::Format::D32_FLOAT, "DepthBuffer");
         m_DepthTexture = m_Device->CreateTexture(depthDesc);
         if (!m_DepthTexture)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create depth texture");
-            return false;
+            return FailPresentationResources("提示用の深度テクスチャを作成できません");
         }
 
-        uint32_t imageCount = swapChain->GetBufferCount();
         m_SwapChainFramebuffers.reserve(imageCount);
         m_PresentationLoadFramebuffers.reserve(imageCount);
         m_GraphPresentationClearFramebuffers.reserve(imageCount);
@@ -7995,7 +9577,12 @@ namespace NorvesLib::Core::Rendering
         for (uint32_t i = 0; i < imageCount; ++i)
         {
             RHI::FramebufferDesc fbDesc;
-            fbDesc.colorTargets.push_back(swapChain->GetBackBuffer(i));
+            const auto backBuffer = swapChain->GetBackBuffer(i);
+            if (!backBuffer)
+            {
+                return FailPresentationResources("提示用の画像を取得できません（image=%u）", i);
+            }
+            fbDesc.colorTargets.push_back(backBuffer);
             fbDesc.depthStencilTarget = m_DepthTexture;
             fbDesc.renderPass = m_RenderPass;
             fbDesc.width = swapChain->GetWidth();
@@ -8004,8 +9591,7 @@ namespace NorvesLib::Core::Rendering
             auto framebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!framebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_SwapChainFramebuffers.push_back(framebuffer);
@@ -8014,8 +9600,7 @@ namespace NorvesLib::Core::Rendering
             auto loadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!loadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("提示用のフレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_PresentationLoadFramebuffers.push_back(loadFramebuffer);
@@ -8024,8 +9609,7 @@ namespace NorvesLib::Core::Rendering
             auto graphClearFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphClearFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation clear framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Clear image=%u）", i);
             }
 
             m_GraphPresentationClearFramebuffers.push_back(graphClearFramebuffer);
@@ -8034,24 +9618,56 @@ namespace NorvesLib::Core::Rendering
             auto graphLoadFramebuffer = m_Device->CreateFramebuffer(fbDesc);
             if (!graphLoadFramebuffer)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to create graph presentation load framebuffer for swapchain image %u", i);
-                return false;
+                return FailPresentationResources("描画グラフの提示用フレームバッファを作成できません（loadOp=Load image=%u）", i);
             }
 
             m_GraphPresentationLoadFramebuffers.push_back(graphLoadFramebuffer);
         }
 
-        LOG_INFO("Created %u swapchain framebuffers with depth buffer", imageCount);
-        m_bSwapChainFramebuffersReady = true;
+        LOG_INFO("深度バッファ付きのフレームバッファを %u 個作成しました", imageCount);
         return true;
+    }
+
+    bool RenderingCoordinator::CreatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        RHI::BufferDesc desc(sizeof(RHI::PresentationEncodeParams), RHI::ResourceUsage::ConstantBuffer,
+                             true, "PresentationEncodeParams");
+        m_PresentationParamsBuffer = m_Device->CreateBuffer(desc);
+        if (!m_PresentationParamsBuffer)
+        {
+            return false;
+        }
+        UpdatePresentationParamsBuffer(surface);
+        for (const auto &descriptorSet : m_BlitDescriptorSets)
+        {
+            descriptorSet->BindConstantBuffer(1, m_PresentationParamsBuffer, 0, sizeof(RHI::PresentationEncodeParams));
+        }
+        return true;
+    }
+
+    void RenderingCoordinator::UpdatePresentationParamsBuffer(const RHI::PresentationSurfaceDesc &surface)
+    {
+        // フレームの持ち主がいない場合の定数は、新規作成時か GPU の停止中にだけ書く。
+        const auto params = RHI::MakePresentationEncodeParams(
+            surface, m_SwapChainFormat, m_HdrPresentation.PaperWhiteNits, m_HdrPresentation.PeakNits);
+        m_PresentationParamsBuffer->Update(&params, sizeof(params));
     }
 
     bool RenderingCoordinator::RecreateSwapChainPresentationResources()
     {
+        InvalidateSwapChainPresentationResources();
         auto swapChain = m_Screen.GetSwapChain();
         if (!swapChain || !m_Device)
         {
+            return FailPresentationResources("スワップチェーンか描画デバイスがありません");
+        }
+        if (swapChain->GetBufferCount() == 0)
+        {
             return false;
+        }
+        if (!m_BlitVertexShader || !m_BlitFragmentShader || !m_BlitSampler || m_BlitDescriptorSets.empty())
+        {
+            return FailPresentationResources("提示用の Blit に必要な資源がありません");
         }
 
         RHI::AttachmentDesc colorAttachment;
@@ -8086,8 +9702,7 @@ namespace NorvesLib::Core::Rendering
         m_RenderPass = m_Device->CreateRenderPass(renderPassDesc);
         if (!m_RenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate swapchain render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::AttachmentDesc loadColorAttachment = colorAttachment;
@@ -8108,8 +9723,7 @@ namespace NorvesLib::Core::Rendering
         m_PresentationLoadRenderPass = m_Device->CreateRenderPass(loadRenderPassDesc);
         if (!m_PresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation load render pass");
-            return false;
+            return FailPresentationResources("提示用のレンダーパスを再作成できません（loadOp=Load）");
         }
 
         RHI::AttachmentDesc graphClearColorAttachment = colorAttachment;
@@ -8135,8 +9749,7 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationClearRenderPass = m_Device->CreateRenderPass(graphClearRenderPassDesc);
         if (!m_GraphPresentationClearRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation clear render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Clear）");
         }
 
         RHI::RenderPassDesc graphLoadRenderPassDesc;
@@ -8147,28 +9760,21 @@ namespace NorvesLib::Core::Rendering
         m_GraphPresentationLoadRenderPass = m_Device->CreateRenderPass(graphLoadRenderPassDesc);
         if (!m_GraphPresentationLoadRenderPass)
         {
-            NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate graph presentation load render pass");
-            return false;
+            return FailPresentationResources("描画グラフの提示用レンダーパスを再作成できません（loadOp=Load）");
         }
         m_SwapChainFormat = swapChain->GetFormat();
 
         const RHI::PresentationSurfaceDesc presentationSurface =
             swapChain->GetPresentationSurfaceDesc();
-        const RHI::PresentationEncodePath presentationEncodePath =
-            RHI::GetPresentationEncodePath(m_SwapChainFormat);
-        if (presentationSurface.ColorSpace != RHI::PresentationColorSpace::Rec709D65 ||
-            presentationSurface.Transfer != RHI::PresentationTransfer::SRGB ||
-            presentationEncodePath == RHI::PresentationEncodePath::Unsupported)
+        if (!RHI::IsSupportedPresentationSurface(presentationSurface, m_SwapChainFormat))
         {
-            NORVES_LOG_ERROR("RenderingCoordinator",
-                             "Unsupported presentation surface after recreation: format=%u colorSpace=%u transfer=%u",
-                             static_cast<unsigned int>(m_SwapChainFormat),
-                             static_cast<unsigned int>(presentationSurface.ColorSpace),
-                             static_cast<unsigned int>(presentationSurface.Transfer));
-            return false;
+            return FailPresentationResources(
+                "再作成した提示面と形式の組み合わせに対応していません（format=%u colorSpace=%u transfer=%u）",
+                static_cast<unsigned int>(m_SwapChainFormat),
+                static_cast<unsigned int>(presentationSurface.ColorSpace),
+                static_cast<unsigned int>(presentationSurface.Transfer));
         }
 
-        if (m_BlitVertexShader && m_BlitFragmentShader && !m_BlitDescriptorSets.empty())
         {
             RHI::DescriptorSetDesc blitDsDesc;
             RHI::DescriptorBinding texBinding;
@@ -8183,26 +9789,9 @@ namespace NorvesLib::Core::Rendering
             encodeBinding.stages = RHI::ShaderStage::Pixel;
             blitDsDesc.bindings.push_back(encodeBinding);
 
-            RHI::PresentationEncodeParams presentationParams;
-            presentationParams.EncodePath =
-                presentationEncodePath == RHI::PresentationEncodePath::ShaderOETF ? 1u : 0u;
-            RHI::BufferDesc presentationParamsDesc(sizeof(RHI::PresentationEncodeParams),
-                                                    RHI::ResourceUsage::ConstantBuffer,
-                                                    true,
-                                                    "PresentationEncodeParams");
-            RHI::BufferPtr presentationParamsBuffer = m_Device->CreateBuffer(presentationParamsDesc);
-            if (!presentationParamsBuffer)
+            if (!CreatePresentationParamsBuffer(presentationSurface))
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate presentation encode buffer");
-                return false;
-            }
-            presentationParamsBuffer->Update(&presentationParams, sizeof(presentationParams));
-            for (const RHI::DescriptorSetPtr& blitDescriptorSet : m_BlitDescriptorSets)
-            {
-                blitDescriptorSet->BindConstantBuffer(1,
-                                                      presentationParamsBuffer,
-                                                      0,
-                                                      sizeof(presentationParams));
+                return FailPresentationResources("提示用の符号化定数バッファを再作成できません");
             }
 
             RHI::GraphicsPipelineDesc blitPipelineDesc;
@@ -8226,8 +9815,7 @@ namespace NorvesLib::Core::Rendering
             m_BlitPipeline = m_Device->CreateGraphicsPipeline(blitPipelineDesc);
             if (!m_BlitPipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate blit pipeline");
-                return false;
+                return FailPresentationResources("提示用の Blit パイプラインを再作成できません");
             }
         }
 
@@ -8253,17 +9841,18 @@ namespace NorvesLib::Core::Rendering
             m_TrianglePipeline = m_Device->CreateGraphicsPipeline(triPipelineDesc);
             if (!m_TrianglePipeline)
             {
-                NORVES_LOG_ERROR("RenderingCoordinator", "Failed to recreate triangle pipeline");
-                return false;
+                return FailPresentationResources("三角形の描画パイプラインを再作成できません");
             }
         }
 
-        const bool bCreated = CreateSwapChainFramebuffers();
-        if (bCreated)
+        if (!CreateSwapChainFramebuffers())
         {
-            swapChain->ConsumePresentationDirty();
+            return false;
         }
-        return bCreated;
+
+        swapChain->ConsumePresentationDirty();
+        m_PresentationResourceState = PresentationResourceState::Ready;
+        return true;
     }
 
 } // namespace NorvesLib::Core::Rendering

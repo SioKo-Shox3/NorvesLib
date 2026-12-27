@@ -981,6 +981,11 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
         createInfo.VertexDataSize = staging.Vertices.size() * sizeof(Rendering::Mesh3DVertex);
         createInfo.VertexCount = static_cast<uint32_t>(staging.Vertices.size());
         createInfo.VertexStride = sizeof(Rendering::Mesh3DVertex);
+        if (!staging.VertexExtras.empty() && staging.VertexExtras.size() == staging.Vertices.size())
+        {
+            createInfo.ExtraVertexData = staging.VertexExtras.data();
+            createInfo.ExtraVertexCount = createInfo.VertexCount;
+        }
         createInfo.IndexData = staging.ClusterizedIndices.data();
         createInfo.IndexCount = static_cast<uint32_t>(staging.ClusterizedIndices.size());
         createInfo.Clusters = staging.Clusters;

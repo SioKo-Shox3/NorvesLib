@@ -1,7 +1,6 @@
 # 取り込み設定 v1
 
-GR78のソース隣設定は <source>.import.json（例: Dog.glb.import.json）を正本とし、cook/looseで共用する。
-値・JSON解析・設定file選択/読込・正規化hash・下記のgeometry変換を共有し、静的glTF/GLBのAssetCookとlooseロードへ接続する。骨格には下記の一様scale/fitを適用する。CLIの明示指定/require/disabledを共有loaderへ接続し、skipはcook前照合へ接続し、inspectは下記の無変換診断modeへ接続する。
+取り込み設定は入力ファイルの隣に `<source>.import.json` として置く。この設定ファイルを sidecar と呼ぶ。モデルでは cook と直接読み込み（loose）で設定を共有する。静的な glTF/GLB には下記の geometry 変換を、骨格には一様な scale または fit を適用する。音声の cook では WAV または Ogg Vorbis のファイルごとに [audio 節](#audio-節) を読む。
 
 ## 共通の配置と責務
 
@@ -27,9 +26,11 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
   - offsetは有限number3要素、既定[0,0,0]
   - custom以外の非ゼロoffsetは拒否する
 - mesh: windingはkeep/flip/auto、既定keep。flipU/flipVはbool、既定false
-- meta: generator/noteはstring、seedは0〜2^53−1の整数。すべて任意、hashへ含めない
+- ルートの `meta` では `generator` と `note` は文字列、`seed` は 0〜2^53−1 の整数。いずれも省略でき、設定の正規化には含めない。音の `audio.meta` は別に扱う。
 
-`<source>.import.json` に取り込み設定として置いてよいのは、値を変えると再 cook が必要になる取り込み時の変換だけとする。`version` は必須の形式情報、`meta` は任意の付随情報である。
+`<source>.import.json` に取り込み設定として置くのは、値を変えると再 cook が必要になるものだけとする。音声では波形の加工に加え、分類・音量・変換元の情報も `audio` 節の値として `source_hash` に含める。
+
+モデルと音声に共通の `version` は必須の形式情報、ルートの `meta` は任意の付随情報である。取り込みの対象に応じて次の節を使う。
 
 - `units`・`axes`・`origin`・`mesh`: 上記の geometry の変換。
 - `material`・`materials`: 元の材質の取り込み設定。実装済みで、詳細は [MaterialImportDocument.md](MaterialImportDocument.md) を参照する。
@@ -37,15 +38,133 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 - `clip`: クリップの取り込み時の補正。詳細は「clip 節（GR78・GR82）」を参照する。
 - `skinnedLod`: スキンメッシュの LOD の取り込み設定。詳細は「skinnedLod 節（GR63）」を参照する。
 - `surfaceSamples`: スキンメッシュの表面の標本の取り込み設定。詳細は「surfaceSamples 節（GR60）」を参照する。
-- `audio`: 音の取り込み設定（G16 の GR95）のための予約。現状は省略または空 object だけを受理し、非空または他の型は `UnsupportedFeature` で拒否する。
-- `repair`・`lod`・`collision`: 予約。省略または空 object だけを受理し、非空または他の型は `UnsupportedFeature` で拒否する。実装する GR で許すキーと既定値を決め、黙って無視しない。
+- `audio` で NVAUD v1 の音声の加工、分類、音量、変換元の情報を指定する。
+- `repair` は静的メッシュの cook 専用の修復設定。詳細は「repair 節」を参照する。
+- `lod` は静的メッシュの cook 専用の簡略化設定。詳細は「lod 節」を参照する。
+- `collision` でモデルの cook 時に当てはめる衝突形状の種類と調整値を指定する。詳細は「collision 節」を参照する。
 
-イベント・ソケット・IK・モディファイア・ループの範囲・ルート移動の正本は取り込み設定に置かず、`*.animmeta.json` などの実行時 sidecar（GR11）を正本とする。実行時に調整する値を import.json に置くと、調整のたびに再 cook が必要になり、cook 時と実行時に正本が二つできるためである。`clip` の `loop`・`analysis` は cook 時の自動判定の下書きであり、ループの範囲・ルート移動の正本ではない。
+アニメーションのイベント・ソケット・IK・モディファイア・ループの範囲・ルート移動は `*.animmeta.json` などの実行時 sidecar で管理する。取り込み設定にも書くと、調整のたびに再 cook が必要になり、設定の管理場所が二つに分かれる。`clip` の `loop`・`analysis` は cook 時の自動判定に使う。判定結果は下書きであり、実行時のループ範囲やルート移動は実行時 sidecar で決める。
 
 旧 `ParseSettings` の経路（`LoadImportSettingsFile` を使う NVMESH v0 の cook・実行時の glTF 読み込み・旧 NVSKEL decoder の自動探索）は `clip` を実装しておらず、非空の `clip` を `UnsupportedFeature` で拒否する。
 
 typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固定する。
 正の極端な有限値の読み込みは許すが、geometry変換時の表現可能性は後続の変換層が検証する。
+
+## repair 節
+
+`repair` は静的メッシュの cook で使う。節を省略するか `"repair": {}` と書くと修復しない。
+キーを 1 つでも書くと修復を指定したことになり、省略したキーには既定値を使う。すべて既定値で修復するには `"repair": {"weld": true}` と書く。
+
+| キー | 型 | 範囲 | 省略時 |
+|---|---|---|---|
+| `weld` | bool | `true` / `false` | `true` |
+| `removeDegenerate` | bool | `true` / `false` | `true` |
+| `recomputeNormals` | string | `"invalid"` / `"off"` | `"invalid"` |
+| `dropSmallComponents` | object | 以下の 2 キーが両方必須 | 成分を除去しない |
+| `dropSmallComponents.maxTriangles` | 整数 | 1〜4294967295 | 省略不可 |
+| `dropSmallComponents.maxAreaRatio` | 数値 | 0 より大きく 1 未満の有限値 | 省略不可 |
+
+- `weld` が `true` なら、同じ primitive 内で全属性が一致する頂点を溶接する。位置・法線・UV0 に加え、入力にある接線・頂点色・UV1 も比べる。作り直す法線は変換前の値で比べる。v1 clustered では接線・頂点色・UV1 を比較にだけ使い、出力には書き込まない。
+- `removeDegenerate` が `true` なら縮退した三角形と重複した三角形を除去する。重複の判定でも溶接と同じ属性を比べる。
+- `recomputeNormals` が `"invalid"` なら長さが 0.5 未満の法線と非有限の法線を作り直す。`"off"` なら作り直さない。
+- `dropSmallComponents` を指定すると、三角形数が `maxTriangles` 以下で、面積の割合が `maxAreaRatio` 以下の成分をすべて除去する。上限と等しい場合も除去する。割合は成分の面積を全体の面積で割った倍精度の値で、全体の面積が 0 なら 0 とする。面積は三角形ごとの値を足して求めるため、加算の丸め誤差の分だけ判定の境目がずれることがある。三角形が 1 枚も残らなければ cook は失敗する。
+
+骨格の cook と実行時の骨格読み込みでは中身のある `repair` を拒否する。
+静的メッシュの cook では、`repair` にキーがあり、`recomputeNormals` が `"invalid"`（既定）なら、ノード変換や取り込み変換の前の値で法線を判定する。非有限の法線と長さが 0.5 未満の法線を変換後に作り直す。修復を指定しない場合や `"recomputeNormals": "off"` の場合は、非有限の法線を拒否する。
+静的モデルをソースから直接読む場合（loose）は修復しない。取り込み変換では非有限の法線を拒否する。`repair` で法線の作り直しを指定しても、長さ 0 の法線は 0 のまま残る。
+中身のある `repair` に対して読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` を警告として出す。
+
+## lod 節
+
+`lod` は静的メッシュの cook で三角形数を減らすときに使う。節を省略するか `"lod": {}` と書くと簡略化しない。
+キーを書く場合は `targetTriangles` と `targetRatio` のどちらか 1 つだけを指定する。`targetRatio` を使うと、簡略化直前の三角形数（修復する場合は修復後の数）に指定した比率を掛け、小数点以下を四捨五入して目標を決める。四捨五入して 0 枚になる場合は 1 枚を目標にする。
+
+| キー | 型と範囲 | 省略時 |
+|---|---|---|
+| `targetTriangles` | 1〜4294967295 の整数 | `targetRatio` が必須 |
+| `targetRatio` | 0 より大きく 1 以下の有限数 | `targetTriangles` が必須 |
+| `maxError` | 正の有限数 | `0.01`（仮） |
+| `attributeWeights` | object。空でもよく、片方の重みだけでも指定できる | 両方の既定値を使う |
+| `attributeWeights.normal` | 0 以上の有限数。法線の重み | `0.2`（仮） |
+| `attributeWeights.uv` | 0 以上の有限数。UV の重み | `0.1`（仮） |
+| `lockBoundary` | bool | `true` |
+| `permissive` | bool | `false` |
+
+`lod` と `attributeWeights` は object とする。未知のキーは `UnknownField`、重複は `DuplicateField`、型違いは `InvalidType`、値の範囲や目標の指定に誤りがあれば `InvalidValue` になる。
+
+`maxError` は誤差の上限を境界ボックスの対角の長さに対する比で指定する。上限に達すると簡略化を終え、三角形数が目標まで減っていなくても cook は成功する。この上限を保証するのは、簡略化直前のメッシュで境界ボックスの対角の長さが 1e-6 以上 1e6 以下、座標の絶対値が 1e6 以下の場合に限る（範囲は仮の値）。
+`lockBoundary` が `true` なら、開いた縁の頂点を動かさない。`permissive` が `true` なら、UV などの継ぎ目をまたぐ頂点の統合を許す。
+
+骨格の cook と実行時の骨格読み込みでは中身のある `lod` を拒否する。
+静的モデルを直接読む場合（loose）は簡略化しない。中身のある `lod` に対して読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=lod path=<設定ファイルのパス>` を警告として出す。
+
+次の例では修復後の三角形数の半分を目標にする。法線の重みは既定のまま、UV の重みを 0.25 にする。
+
+```json
+{
+  "version": 1,
+  "repair": {"weld": true},
+  "lod": {
+    "targetRatio": 0.5,
+    "attributeWeights": {"uv": 0.25}
+  }
+}
+```
+
+## collision 節
+
+モデルの cook で `collision` に形状を指定すると、モデルと同じフォルダーに[衝突形状のパッケージ](AssetCookWorkflow.md#モデルから衝突形状の資産を作る)を作る。
+静的モデルでは取り込み時の座標変換と指定した修復を済ませ、簡略化する前のメッシュに形を当てはめる。
+骨格つきのモデルでは `--rig-split` または `--asset-set` の skinmesh（NVSKEL v1）を使う。LOD を追加する前のバインド姿勢のメッシュに形を当てはめる。旧 NVSKEL（v0）の cook で `mode` に `none` 以外を指定するとエラーになる。
+節を省略するか、`"collision": {}` または `"collision": {"mode": "none"}` と書くと、衝突形状を作らない。
+
+`collision` にキーを書く場合は、文字列の `mode` で形状を選ぶ。表の「使える欄」はすべて省略できる。`collision` と各欄は JSON オブジェクトで書く。選んだ形状で使えない欄は空の `{}` でも指定できない。
+
+| `mode` | 形状 | 使える欄 |
+|---|---|---|
+| `none` | 作らない | なし |
+| `box` | 箱 | `box` |
+| `capsule` | カプセル | `capsule` |
+| `sphere` | 球 | なし |
+| `convex` | 凸包 | `convex` |
+| `compound` | 複数の形状の組み合わせ | `compound` |
+| `per_bone_capsules` | 骨ごとのカプセル。骨格付きのモデル専用 | `perBone` と `capsule`（`radiusPercentile` のみ） |
+
+次の表の既定値は仮の値。使える欄やその中のキーを省くと、該当する既定値を使う。
+
+| キー | 型と範囲 | 既定値 | 意味 |
+|---|---|---|---|
+| `mode` | 上の表の文字列 | 節を省くか空にした場合は `none` | 衝突形状の種類 |
+| `box.yawOnly` | 真偽値 | `false` | 箱を上下方向の軸の周りでだけ回転させる |
+| `box.aabb` | 真偽値 | `false` | 箱の辺を座標軸に平行にする |
+| `capsule.axis` | 文字列 `up` または `pca` | `up` | 軸を上方向に向けるか、点の広がりが最大になる方向（主軸）に向ける |
+| `capsule.radiusPercentile` | 0 より大きく 1 以下の数 | `0.9` | 軸からの距離を小さい順に並べたとき、半径に使う値の位置を割合で指定する |
+| `compound.maxParts` | 1〜32 の整数 | `8` | 分割後の形状の数の上限 |
+| `compound.minVolumeRatio` | 0 より大きく 1 以下の数 | `0.8` | 形状の体積に対して中身が占める割合がこの値を下回ると、分割の候補になる |
+| `convex.maxVertices` | 4〜256 の整数 | `64` | 凸包の頂点数の上限 |
+| `perBone.minWeight` | 0 以上 1 未満の数 | `0.3` | その骨の重みがこの値を超える頂点を使う |
+
+`box.yawOnly` と `box.aabb` を同時に `true` にはできない。`per_bone_capsules` では骨ごとに主軸を求めるので、`capsule.axis` は指定できない。割合と重みは単精度に変換した後も表の範囲に収まる必要がある。
+
+未知のキーは `UnknownField`、同じキーの重複は `DuplicateField`、型の誤りは `InvalidType` になる。`mode` の指定漏れ、範囲外の値、使えない欄や組み合わせは `InvalidValue` になる。
+
+次の例では骨ごとにカプセルを当てはめる。骨の重みが 0.4 を超える頂点を使い、軸からの距離を小さい順に並べて 95% の位置にある値を半径にする。
+
+```json
+{
+  "version": 1,
+  "collision": {
+    "mode": "per_bone_capsules",
+    "capsule": {"radiusPercentile": 0.95},
+    "perBone": {"minWeight": 0.4}
+  }
+}
+```
+
+衝突形状の資産の `source_hash` には衝突設定を含める。既存の `collision` 節の値だけを変えてもモデルの `source_hash` は変わらない。ただし、設定ファイルの有無も判定に使うため、静的モデルに初めて設定ファイルを追加するとモデルの `source_hash` が変わる。
+骨格つきのモデルでは、設定ファイルから中身のある `collision` 節だけを除いたバイト列を使う。`"collision": {}` は空の節として残るため、節を省いた場合とモデルの `source_hash` が異なる。
+
+実行時にソースを直接読む場合は、静的モデルも骨格つきのモデルも衝突形状を作らない。静的モデルで `mode` が `none` 以外なら、読み込みごとに 1 回 `IMPORT_SETTINGS_COOK_ONLY section=collision path=<設定ファイルのパス>` という警告を出す。骨格つきのモデルでは `collision` の書式と値を検査し、正しければこの警告を出さずにモデルを読み込む。
 
 ## clip 節（GR78・GR82）
 
@@ -72,6 +191,39 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 - リターゲット（`--retarget-clip`、asset-set の animation の `skeleton_path`/`role_profile`）は非空の `clip` を `retarget_clip_settings` で拒否する。補正は Role Profile の `output_fps`・`loop_mode` が持つ。
 - 静的モデル（NVMESH v1 の clustered cook）は非空の `clip` を拒否し、材質の計画の読み込みで `static_model_clip_settings` を返す。旧経路は上記のとおり `UnsupportedFeature` で拒否する。
 
+## audio 節
+
+たとえば `sample.wav` の分類だけを指定する場合は、`sample.wav.import.json` に次のように書く。
+
+```json
+{"version": 1, "audio": {"category": "sfx"}}
+```
+
+`audio` とその中の `trim`・`normalize`・`loop`・`meta` はいずれも省略できる JSON オブジェクトである。表のドットは入れ子を表す。数値は有限とし、`〜` で示した範囲は両端を含む。
+
+`nvaud.v1.vorbis` では `trim`、`normalize`、`mono_downmix: true`、正の `loop.crossfade_ms` を指定できない。`loop` を指定する場合、`mode` は `none` または `manual` に限る。コメントとの照合やエラー名は [Vorbis の cook](AssetCookWorkflow.md#vorbis-の-cook) を参照。
+
+| `audio` 内のキー | 型と範囲 | 必須の組み合わせと省略時の動作 |
+|---|---|---|
+| `category` | 文字列 `sfx`・`ambience`・`footstep`・`music`・`ui` | 未指定 |
+| `gain_db` | 数値 −120〜120 dB | 0。ヘッダに記録し、波形には掛けない |
+| `mono_downmix` | 真偽値 | `false`。`true` ならステレオをモノラルにする |
+| `trim.threshold_db` | 数値 −120 以上 0 未満（dBFS） | `trim` があれば必須。節を省くと切り取らない |
+| `trim.min_keep_ms` | 数値 0〜600000 ms | 0 |
+| `trim.fade_ms` | 数値 0〜10000 ms | 0 |
+| `normalize.target_lufs` | 数値 −70〜0 LUFS | `normalize` があれば必須。節を省くと正規化しない |
+| `normalize.true_peak_db` | 数値 −60〜0 dBTP | 0。正規化時の true peak の上限 |
+| `loop.mode` | 文字列 `none`・`smpl`・`manual`・`auto` | `loop` があれば必須。節を省くと WAV では `smpl`、Vorbis ではコメントからループを読み取る。入力にループがなければ繰り返さない |
+| `loop.start_frames`・`loop.end_frames` | 入力音声のフレーム番号を小数点や指数のない整数で指定。`0 ≤ start_frames < end_frames ≤ 2^53−1`。終端は含まない | `manual` では両方必須。他のモードではどちらも指定できない |
+| `loop.crossfade_ms` | 数値 0〜60000 ms | 0。`none` では正の値を指定できない |
+| `meta.source`・`meta.conversion` | それぞれ空でない文字列。UTF-8 で各 4096 バイト以下 | どちらも任意。元のファイルと変換手順を記録する |
+
+`audio` 内で未知のキーは `UnknownField`、重複は `DuplicateField`、型違い（オブジェクトが必要な箇所も含む）は `InvalidType` で拒否する。範囲外の値、必須キーの欠落、組み合わせの違反は `InvalidValue` になる。設定ファイルの診断には `InvalidSettings:InvalidValue` のように理由が付く。
+
+モデル用の sidecar では `audio` を省くか `{}` にする。それ以外は `UnsupportedFeature` になる。音声用の sidecar では、`units`・`axes`・`origin`・`mesh`・`material`・`clip`・`skinnedLod`・`surfaceSamples`・`repair`・`lod`・`collision` は空のオブジェクト、`materials` は空の配列だけを許す。これらの節に中身があれば `UnsupportedFeature`、型が違えば `InvalidType` になる。
+
+`audio` を省くか `{}` にすると、出力のバイト列と `source_hash` はどちらも設定ファイルがない場合と同じになる。`nvaud.v0.pcm16` で音の設定を指定すると `audio_settings_require_v1` で拒否する。WAV の内容に応じたループのエラーと加工の順序は [音声の cook](AssetCookWorkflow.md#音声の-cook) を参照。
+
 ## skinnedLod 節（GR63）
 
 `skinnedLod` はスキンメッシュの LOD の取り込み設定を指定する。読むのは `--rig-split` と asset-set の skeletal（`kind: model`、`RigSplitCook`）だけである。
@@ -91,7 +243,7 @@ object 以外は `InvalidType`、未知のキーは `UnknownField`、重複は `
 LOD を焼くと stderr に `skinned_lod_report=` に続く JSON を 1 行出す。`parts` は部位数、`zero_weight_vertices` は重みの合計が 0 の頂点数、`degenerate_triangles` と `duplicate_triangles` は除去した退化三角形数と重複三角形数である。`lods` は LOD 順の配列で、各要素の `triangles`・`target_triangles` は実際と目標の三角形数、`max_error` は `position_error`（位置誤差）と `skin_error`（スキン誤差）の大きい方を表す。
 
 節が無い cook の出力と `source_hash` は従来と同じである。節を変えると sidecar の bytes が `source_hash` に入っているため再 cook になる。節があるときは算法の印 `norves.skinned-lod.v1` に続けて `MinParts`・`MaxParts`・`Targets` の数・各 `Targets`・`ThetaRef` をこの順で `source_hash` に連結する。印は長さ付き文字列、数と各値の bit 列は 64 bit little endian で、`Targets` と `ThetaRef` は IEEE 754 binary64 を使う。
-`skinnedLod` は geometry の正規化 bytes（下記の 52 byte）には入れず、hash は sidecar の bytes と cook が足す算法の印で決まる。
+`skinnedLod` は geometry の正規化 bytes には入れず、hash は sidecar の bytes と cook が足す算法の印で決まる。
 
 ## surfaceSamples 節（GR60）
 
@@ -114,7 +266,9 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 
 ## 正規化bytes
 
-現在の固定長は52byte。structのメモリ表現やpaddingを直接hashしない。
+モデルの geometry の設定は基本部分の 52 byte に続けて、`repair`（20 byte）、`lod`（42 byte）の順に書く。省略した節と空の object は書かない。
+全体の長さは指定がなければ 52 byte、`repair` だけなら 72 byte、`lod` だけなら 94 byte、両方なら 114 byte になる。
+構造体のメモリ表現やパディングを直接ハッシュしない。
 整数はlittle endian、doubleはIEEE754 binary64のbit列をlittle endianにする。全ての-0を+0へ正規化する。
 
 | offset | 内容 | byte |
@@ -132,9 +286,50 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 | 50 | flipU 0/1 | 1 |
 | 51 | flipV 0/1 | 1 |
 
+`repair` にキーがある場合は次の 20 byte を加える。
+
+| offset | 内容 | byte |
+|---:|---|---:|
+| 52 | 修復設定のバージョン（`ImportSettingsRepairVersion`）u32 = 1 | 4 |
+| 56 | weld u8 0/1 | 1 |
+| 57 | removeDegenerate u8 0/1 | 1 |
+| 58 | recomputeNormals u8（off = 0 / invalid = 1） | 1 |
+| 59 | dropSmallComponents u8（省略 = 0 / 指定 = 1） | 1 |
+| 60 | maxTriangles u32（dropSmallComponents 省略時は 0） | 4 |
+| 64 | maxAreaRatio binary64（dropSmallComponents 省略時は 0） | 8 |
+
+次の表の offset は `lod` 節の先頭からの位置を示す。節の先頭は `repair` の指定がなければ全体の offset 52、あれば offset 72 になる。
+
+| 節内の offset | 内容 | byte |
+|---:|---|---:|
+| 0 | 簡略化設定のバージョン（`ImportSettingsLodVersion`）u32 = 1 | 4 |
+| 4 | targetTriangles u32（省略時は 0） | 4 |
+| 8 | targetRatio binary64（省略時は 0） | 8 |
+| 16 | maxError binary64 | 8 |
+| 24 | attributeWeights.normal binary64 | 8 |
+| 32 | attributeWeights.uv binary64 | 8 |
+| 40 | lockBoundary u8 0/1 | 1 |
+| 41 | permissive u8 0/1 | 1 |
+
 無効なtyped値は正規化結果Size=0。JSONの空白・キー順・meta変更はbytesへ影響しない。
 sidecar無しと明示的な恒等設定は呼出側で区別する。無しなら従来source_hashへ何も連結しない。
 cook algorithm versionと長さ前置きのhash連結は後続の接続層で行う。
+
+### collision 節の正規化 bytes
+
+`EncodeCanonicalCollisionSettings` はモデルとは別に衝突設定のバイト列を作る。`none`（節の省略と空のオブジェクトを含む）なら空の列を返す。
+それ以外は版番号（u32、値は 1）、`mode`（u8）、下表の値の順に並べる。省略したキーには既定値を使う。
+
+| `mode` | u8 の値 | 続けて書く値（左から順に） |
+|---|---:|---|
+| `box` | 1 | `yawOnly`、`aabb`（各 u8、偽は 0、真は 1） |
+| `capsule` | 2 | `axis`（u8、`up` は 0、`pca` は 1）、`radiusPercentile`（binary64） |
+| `sphere` | 3 | なし |
+| `convex` | 4 | `maxVertices`（u32） |
+| `compound` | 5 | `maxParts`（u32）、`minVolumeRatio`（binary64） |
+| `per_bone_capsules` | 6 | `radiusPercentile`（binary64）、`minWeight`（binary64） |
+
+`AppendCollisionImportSettingsHash` は FNV-1a 64 の計算に、列の長さ（u64、リトルエンディアン）と列の本体を順に加える。空の列なら長さも加えず、入力のハッシュをそのまま返す。
 
 ### clip 節の正規化 bytes
 
@@ -152,6 +347,25 @@ geometry の bytes とは別の列とする。`clip` 節が無い場合と空 ob
 
 `AppendClipImportSettingsHash`（公開ヘッダ `Library/Core/Public/Resource/ClipImportSettings.h`）は、非空の節があるときだけ、u64 LE の byte 長と上記 bytes を FNV-1a 64 で連結する。`--rig-split`・asset-set の model は解析の設定の後に、asset-set の animation は依存の指紋（sidecar の bytes を含む）の後に連結する。節を変えると `source_hash` が変わり、再 cook になる。空の節が clip 用の追加連結を生じさせないことと、animation の依存指紋に含まれる sidecar の bytes の変更が別に影響することは区別する。
 
+### audio 節の正規化 bytes
+
+`EncodeCanonicalAudioSettings` は、版（u32 の 1）、指定したキーを示す `Keys`（u32）、次の表でビットが立っている行の値を上から順に並べる。既定値と同じ値を明示してもビットは立つ。複数バイトの数はリトルエンディアンで、浮動小数点数は IEEE 754 binary64 とし、`-0` は `+0` にそろえる。
+
+| ビット | キー | 書き込む値と順序 |
+|---:|---|---|
+| 0 | `category` | u8。`sfx` = 1、`ambience` = 2、`footstep` = 3、`music` = 4、`ui` = 5 |
+| 1 | `gain_db` | binary64 |
+| 2 | `mono_downmix` | u8。`false` = 0、`true` = 1 |
+| 3 | `trim` | `threshold_db`、`min_keep_ms`、`fade_ms` の順に各 binary64 |
+| 4 | `normalize` | `target_lufs`、`true_peak_db` の順に各 binary64 |
+| 5 | `loop` | `mode` は u8（`none` = 0、`smpl` = 1、`manual` = 2、`auto` = 3）。続いて `start_frames` と `end_frames` を各 u64、`crossfade_ms` を binary64 |
+| 6 | `meta.source` | UTF-8 のバイト数（u32）、文字列のバイト列 |
+| 7 | `meta.conversion` | UTF-8 のバイト数（u32）、文字列のバイト列 |
+
+`trim`・`normalize`・`loop` の中で省いた値には 0 を書く。`Keys` が 0 なら版も含めて 0 バイトとなる。`audio` の省略、`"audio": {}`、`"audio": {"meta": {}}` がこれに当たる。
+
+v1 の `source_hash` は入力の WAV または Ogg ファイル全体から FNV-1a 64 で求める。`AppendAudioImportSettingsHash` はその計算に、正規化した設定のバイト列の長さ（u64、リトルエンディアン）とバイト列本体を順に加える。バイト列が空なら長さも加えない。`audio.meta.source` と `audio.meta.conversion` の変更はハッシュに反映する。ルートの `meta`、JSON の空白やキーの順序は反映しない。[依存の判定](CookDependencySnapshot.md) では設定ファイル全体を使う。
+
 ## 共有geometry変換（GR78）
 
 ImportTransformはinterleaved頂点の位置float3・法線float3・UV float2とuint32 indexを受けるprivateな無確保処理。
@@ -162,7 +376,7 @@ strideとfield offsetでlayoutを渡し、他のfieldやpaddingは変更しな�
 - bounds_centerはbounds中心、bounds_bottom_centerはXZ中心とminYを原点へ移す。surface_centroidは面積重みの重心を原点へ移す（方式は「表面重心の精度」を参照）。総面積0はDegenerateSurfaceで失敗する
 - custom.offsetは軸/scale適用後に加える平行移動量。ソース内のpivot指定ではない
 - 演算はdouble。P' = (R×P − Pivot) × Scale + Offset と評価し、巨大な中間平行移動行列を作らない。floatへは最後に一度だけ変換する
-- 法線は正の一様scaleで逆転置のscale成分が正規化時に消えるため、直交rotation/mirrorを適用して単位化する。ゼロ/非有限法線は拒否
+- 法線は正の一様scaleで逆転置のscale成分が正規化時に消えるため、直交rotation/mirrorを適用して単位化する。3 成分がすべて 0 の法線は、`repair` で法線の作り直しを指定したときだけ (0, 0, 0) のまま通し、それ以外は拒否する。非有限の法線は常に拒否する。
 - UVはflipU/flipVに応じ1−u / 1−v。windingは既存glTF→engineの反転後を基準とし、keepは追加反転なし、flipは常に追加、autoはmirrorX時だけ追加する
 - 全layout/index/位置/変換後のfloat表現可能性を検証してから書込passへ進む。失敗時は頂点もindexも非変更。位置の非ゼロ値が乗算またはfloat変換で0へunderflowする場合も拒否する
 - 非整列byte storageはmemcpyで読み書きする
@@ -205,7 +419,7 @@ bDisabledは読込をせず恒等設定へ戻すが、required/overrideと同時
 symlink先の通常fileは許すが、競合書換えに対するatomic snapshotやfilesystem sandboxではない。
 読み込んだPath/bPresentを返すので、接続層が採用設定をログへ示せる。
 
-AppendImportSettingsHashは既存FNV-1a64のstateへ、u64LEの長さ52、正規化52byte、u32LEのImportCookAlgorithmVersion（現在1）を連結する。
+`AppendImportSettingsHash` は既存の FNV-1a 64 の状態に、正規化 bytes の長さ（u64 LE、52、72、94、114 のいずれか）、その長さの正規化 bytes、`ImportCookAlgorithmVersion`（u32 LE、値は 1）を順に連結する。
 既存hash値自体をもう一度byte化してhashし直す処理ではない。
 sidecar無しでは設定やalgorithm versionに依らず既存hashをそのまま返す。
 有りの不正typed設定は失敗する。将来algorithmの意味が変わるときはversionを更新する。
@@ -233,7 +447,7 @@ geometryだけの設定では埋込み画像bytesとtexture source_hashは変え
 NVMESH形式と既存材質は変更しない。失敗時はcandidateを公開しない。
 設定適用後に既存float演算でbounds/coneが非有限になる場合も、looseは公開前に拒否する。
 
-glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。cookとlooseで設定適用後の頂点・index・boundsを揃え、
+glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。修復も簡略化も指定しない場合は cook と loose で設定適用後の頂点・index・bounds を揃える。
 metaや書式だけの変更ではhashを変えない。不正scale・fit退化・巨大scaleの拒否時は既存出力を保持する。
 
 自己完結GLB/data URIのcook APIはsource locatorが空でも従来どおり使用できる。
@@ -242,9 +456,8 @@ metaや書式だけの変更ではhashを変えない。不正scale・fit退化�
 
 ## 設定正本の上書き防止
 
-静的モデルcookは、採用したsidecarとmodel package/manifest/派生texture packageが同じfileを指す出力を拒否する。
-書込開始前にweakly_canonicalによるpath一致、Windowsの通常case比較、filesystem::equivalentによるhardlink一致を検査する。
-安定したfilesystem上の誤指定防止であり、競合したpath差替えを完全に防ぐsandboxではない。
+音声とモデルの cook では、読み込んだ sidecar と同じファイルをパッケージやマニフェストの出力先に指定できない。自動で見つけたファイルも `--import-settings` で指定したファイルも保護する。静的モデルでは派生テクスチャのパッケージも検査する。
+書き込む前に `weakly_canonical` で正規化したパスを比較する。Windows では大文字と小文字を区別しない。ハードリンクで同じファイルを指す場合も `filesystem::equivalent` で検出する。検査と書き込みの間に別の処理がパスを差し替えた場合は、上書きを防げないことがある。
 
 ## 静的モデルの最小設定例
 
@@ -290,11 +503,15 @@ fitではmesh-node scaleを考慮し、対象外のfieldと拒否時の既存出
 
 ## CLIの設定選択
 
-- model cookの `--import-settings <file>` / `--import-settings=<file>` は、source隣の自動探索より優先する。相対pathはCLIの作業directory基準。
-- `--require-sidecar` は採用設定の存在を必須にする。明示overrideとの併用は可能。
-- `--no-sidecar` は設定fileを一切読まず、従来のbytes/hashを使用する。override/requireとは相互排他。
-- 重複指定、空path、値付きboolean flag、model以外のkindでは拒否する。static/skeletalとも同じ共有loaderへ渡す。
-- 明示overrideもpackage/manifest/派生textureの出力alias保護対象。`--skip-if-unchanged` は下記のcook前照合を使用する。`--inspect <file>` は独立した無書込診断modeで、cook用引数とは混在させない。
+単体の cook では `--kind model` と `--kind audio` で次の 3 引数を使える。ほかの種別での指定、同じ引数の重複、空のパス、フラグへの値の指定は拒否する。
+
+- `--import-settings <file>` または `--import-settings=<file>` で自動探索に代えて読むファイルを指定する。相対パスは作業ディレクトリを基準とし、指定したファイルがなければ失敗する。
+- `--require-sidecar` を付けると自動探索でも設定ファイルが必須になる。`--import-settings` と併用できる。
+- `--no-sidecar` は設定ファイルを読まない。ほかの 2 引数とは併用できない。
+
+静的モデル・骨格・音声の cook は、この 3 引数で指定した条件を共通の設定ファイル読み込み処理に渡す。
+
+`--skip-if-unchanged` は `--kind model` 専用で、下記の cook 前の入力照合を使う。`--inspect <file>` は書き込みを伴わない診断専用の指定で、cook 用の引数とは併用できない。
 
 ## cook前の入力照合
 

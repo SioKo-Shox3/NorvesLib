@@ -269,6 +269,16 @@ namespace NorvesLib::RHI
         {
         }
 
+        /**
+         * @brief このリストで GPU タイムスタンプの計測フレームが開いているかを返す。
+         * BeginGPUTimestampFrame が受け付けられてから、EndGPUTimestampFrame で記録を終えるか、
+         * 計測を中止するまでの間だけ真を返す。未対応の実装と統計を無効にしたビルドでは偽を返す。
+         */
+        virtual bool IsGPUTimestampFrameActive() const
+        {
+            return false;
+        }
+
         virtual void CommitGPUTimestampSubmission(uint32_t frameSlotIndex,
                                                   uint64_t submissionSerial)
         {
@@ -293,6 +303,24 @@ namespace NorvesLib::RHI
             Core::Container::VariableArray<GPUTimestampResult>& outResults)
         {
             outResults.clear();
+        }
+
+        /**
+         * @brief 最後に記録を終えたフレームで、実際に記録した GPU 計測の区間数を返す。
+         * 次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
+         */
+        virtual uint32_t GetLastRecordedGPUTimestampScopeCount() const
+        {
+            return 0u;
+        }
+
+        /**
+         * @brief 最後に記録を終えたフレームで、上限を超えて記録できなかった GPU 計測の区間数を返す。
+         * GPU の完了を待たずに取得できる。次の記録を始めたときや、計測しなかった場合、記録を中止した場合は 0 を返す。
+         */
+        virtual uint32_t GetLastDroppedGPUTimestampScopeCount() const
+        {
+            return 0u;
         }
 
         /**
@@ -332,6 +360,16 @@ namespace NorvesLib::RHI
          */
         virtual void EndDebugMarker()
         {
+        }
+
+        /**
+         * @brief GPU がこの位置に到達したことを示すチェックポイントを記録します。
+         * レンダーパスの内外で呼び出せます。対応していないデバイスでは何もしません。
+         * @param marker Diagnostics::RecordCrashPass が返す通し番号
+         */
+        virtual void SetCheckpoint(uint64_t marker)
+        {
+            (void)marker;
         }
 
         /**

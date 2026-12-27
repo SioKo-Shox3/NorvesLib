@@ -455,7 +455,7 @@ namespace Game::FastTravel
             {
                 if (m_Result.Outcome == EFastTravelOutcome::Arrived && m_bAutoSaveOnArrival)
                 {
-                    m_Host.RequestAutosave("fast_travel");
+                    m_Host.RequestAutosave(m_Settings.AutosaveReason.empty() ? "fast_travel" : m_Settings.AutosaveReason);
                 }
                 m_LastResult = m_Result;
                 EnterIdle();

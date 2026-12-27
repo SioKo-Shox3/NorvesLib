@@ -71,11 +71,23 @@ namespace NorvesLib::Core::Rendering
     SkinnedMeshAssetLease::SkinnedMeshAssetLease(SkinnedMeshHandle handle,
         Container::VariableArray<SkinnedMeshVertex>&& vertices, Container::VariableArray<uint32_t>&& indices,
         Container::VariableArray<Skeletal::SkeletalSubMesh>&& submeshes, Container::VariableArray<Container::String>&& slotNames,
-        Container::VariableArray<Skeletal::SurfaceSampleRecord>&& surfaceSamples, Skeletal::SkinLodTablesV1&& lodTables)
+        Container::VariableArray<Skeletal::SurfaceSampleRecord>&& surfaceSamples, Skeletal::SkinLodTablesV1&& lodTables,
+        Container::VariableArray<MeshVertexExtra>&& vertexExtras)
         : m_Handle(handle), m_Vertices(std::move(vertices)), m_Indices(std::move(indices)),
           m_SubMeshes(std::move(submeshes)), m_MaterialSlotNames(std::move(slotNames)),
           m_SurfaceSamples(std::move(surfaceSamples)), m_LodTables(std::move(lodTables))
     {
+        if (!vertexExtras.empty() && vertexExtras.size() != m_Vertices.size())
+        {
+            NORVES_LOG_WARNING("SkinnedMeshAssetLease",
+                               "拡張データの個数が頂点数と一致しないため、拡張なしで描画します。vertices=%zu extras=%zu",
+                               m_Vertices.size(), vertexExtras.size());
+        }
+        else
+        {
+            m_VertexExtras = std::move(vertexExtras);
+        }
+
         size_t lod0IndexCount = m_Indices.size();
         if (!m_LodTables.IsEmpty())
         {

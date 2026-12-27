@@ -1,6 +1,8 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
+#include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
 
 namespace NorvesLib::Tools::AssetCook::Detail
@@ -754,8 +756,19 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
 
         outPath = NorvesLib::Core::Container::AnsiString(relativePath.generic_string().c_str());
-        if (!NormalizeSkeletalManifestPath(outPath, outPath, error))
+        Core::Container::AnsiString normalizedCookedPackage;
+        if (!NormalizeSkeletalManifestPath(outPath, normalizedCookedPackage, error))
         {
+            return false;
+        }
+
+        if (normalizedCookedPackage != outPath)
+        {
+            error = Utf8Text(u8"--out に指定した相対パス「");
+            error += outPath.c_str();
+            error += Utf8Text(u8"」は、マニフェストには「");
+            error += normalizedCookedPackage.c_str();
+            error += Utf8Text(u8"」として記録されます。マニフェストのフォルダ直下の Assets/ を避けて、--out に別のパスを指定してください。");
             return false;
         }
 
@@ -943,15 +956,146 @@ namespace NorvesLib::Tools::AssetCook::Detail
                left.Variant == right.Variant;
     }
 
+    bool LoadExistingManifest(
+        const std::filesystem::path& manifestPath,
+        Core::Asset::AssetManifest& manifest,
+        std::string& error)
+    {
+        std::error_code existsError;
+        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
+        if (existsError)
+        {
+            error = Utf8Text(u8"既存のマニフェストがあるか確認できませんでした。");
+            return false;
+        }
+        if (!bManifestExists)
+        {
+            manifest.Reset();
+            return true;
+        }
+
+        Core::Container::VariableArray<uint8_t> manifestBytes;
+        if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
+        {
+            error = Utf8Text(u8"既存のマニフェストを読み込めませんでした。");
+            return false;
+        }
+        Core::Container::AnsiString manifestText;
+        manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
+        const Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
+        if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
+        {
+            error = Utf8Text(u8"既存のマニフェストを解析できませんでした。JSON の内容を確認してください。 ");
+            error += ToStdString(manifest.GetParseError());
+            return false;
+        }
+        return true;
+    }
+
+    namespace
+    {
+        bool IsReplacedManifestReference(
+            const Core::Asset::AssetCookedReference& reference,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming)
+        {
+            return std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
+            {
+                return HasSameManifestKey(reference, replacement);
+            });
+        }
+
+        bool SameManifestPackageFile(const std::filesystem::path& left, const std::filesystem::path& right)
+        {
+#if defined(_WIN32)
+            const bool bSamePath = CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+            const bool bSamePath = left == right;
+#endif
+            if (bSamePath)
+            {
+                return true;
+            }
+
+            // パスが違ってもハードリンクなら同じファイル。未作成などで比較できない場合は除く。
+            std::error_code ec;
+            return std::filesystem::equivalent(left, right, ec) && !ec;
+        }
+
+        bool CheckRetainedManifestPackages(
+            const std::filesystem::path& parent,
+            const Core::Asset::AssetManifest& manifest,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+            std::string& error)
+        {
+            if (manifest.GetReferenceCount() == 0)
+            {
+                return true;
+            }
+
+            const auto resolve = [&](const Core::Container::AnsiString& package, std::filesystem::path& canonical)
+            {
+                // マニフェスト内の相対パスは ASCII。親フォルダは OS のパスのまま扱う。
+                const auto path = parent / std::filesystem::path(package.begin(), package.end());
+                std::error_code ec;
+                canonical = std::filesystem::weakly_canonical(path, ec);
+                if (ec)
+                {
+                    error = Utf8Text(u8"パッケージ「");
+                    error += package.c_str();
+                    error += Utf8Text(u8"」のパスを確認できませんでした。");
+                    return false;
+                }
+                return true;
+            };
+
+            Core::Container::VariableArray<std::filesystem::path> outputs(incoming.size());
+            for (size_t index = 0; index < incoming.size(); ++index)
+            {
+                if (!resolve(incoming[index].CookedPackage, outputs[index]))
+                {
+                    return false;
+                }
+            }
+
+            for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
+            {
+                const auto& retained = manifest.GetReference(index);
+                if (IsReplacedManifestReference(retained, incoming))
+                {
+                    continue;
+                }
+                std::filesystem::path retainedPath;
+                if (!resolve(retained.CookedPackage, retainedPath))
+                {
+                    return false;
+                }
+                for (const auto& output : outputs)
+                {
+                    if (SameManifestPackageFile(output, retainedPath))
+                    {
+                        error = Utf8Text(u8"パッケージ「");
+                        error += retained.CookedPackage.c_str();
+                        error += Utf8Text(u8"」は既存のアセット「");
+                        error += retained.LogicalPath.c_str();
+                        error += Utf8Text(u8"」が使っています。--out に別のパスを指定してください。");
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
-        if (incoming.empty() || incoming.data() == nullptr)
+        if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
-            error = "manifest update requires asset references";
+            error = "マニフェストの更新には追加する資産か削除するキーが必要です。";
             return false;
         }
         for (size_t index = 0; index < incoming.size(); ++index)
@@ -965,30 +1109,25 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
             }
         }
-        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
-        std::error_code existsError;
-        const bool bManifestExists = std::filesystem::exists(manifestPath, existsError);
-        if (existsError)
+        Core::Asset::AssetManifest manifest;
+        if (!LoadExistingManifest(manifestPath, manifest, error) ||
+            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, error))
         {
-            error = "failed to inspect existing manifest";
             return false;
         }
-        if (bManifestExists)
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
+    }
+
+    bool MergeValidatedManifestReferences(
+        const Core::Asset::AssetManifest& manifest,
+        Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+        Core::Container::AnsiString& outJson,
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
+    {
+        NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
+        if (manifest.IsLoaded())
         {
-            NorvesLib::Core::Container::VariableArray<uint8_t> manifestBytes;
-            if (!ReadSkeletalBinaryFile(manifestPath, manifestBytes, error))
-            {
-                return false;
-            }
-            NorvesLib::Core::Container::AnsiString manifestText;
-            manifestText.append(reinterpret_cast<const char*>(manifestBytes.data()), manifestBytes.size());
-            NorvesLib::Core::Asset::AssetManifest manifest;
-            const NorvesLib::Core::Container::AnsiString sourceName(manifestPath.generic_string().c_str());
-            if (!manifest.LoadFromJsonText(ToCoreString(manifestText), sourceName))
-            {
-                error = "existing manifest is invalid: " + ToStdString(manifest.GetParseError());
-                return false;
-            }
             if (incoming.size() > std::numeric_limits<size_t>::max() - manifest.GetReferenceCount())
             {
                 error = "manifest reference count overflow";
@@ -998,11 +1137,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
             {
                 const auto& reference = manifest.GetReference(index);
-                const bool bReplaced = std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
-                {
-                    return HasSameManifestKey(reference, replacement);
-                });
-                if (!bReplaced)
+                if (!IsReplacedManifestReference(reference, incoming) &&
+                    !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
                 }
@@ -1106,6 +1242,27 @@ namespace NorvesLib::Tools::AssetCook::Detail
                     AppendSkeletalJsonUInt32Field(outJson, "sample_count", m.SampleCount, false);
                 }
                 outJson += "},";
+            }
+            if (reference.bHasVideoMetadata)
+            {
+                const auto appendDouble = [&outJson](double value)
+                {
+                    char digits[64];
+                    const auto conversion = std::to_chars(digits, digits + sizeof(digits), value);
+                    outJson.append(digits, static_cast<size_t>(conversion.ptr - digits));
+                };
+                const auto& video = reference.VideoMetadata;
+                outJson += "\"metadata\":{\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "frame_count", video.FrameCount, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_numerator", video.FpsNumerator, true);
+                outJson += "\n        ";
+                AppendSkeletalJsonUInt32Field(outJson, "fps_denominator", video.FpsDenominator, true);
+                outJson += "\n        \"fps\":";
+                appendDouble(video.GetFramesPerSecond());
+                outJson += ",\n        \"duration\":";
+                appendDouble(video.GetDurationSeconds());
+                outJson += "\n      },\n      ";
             }
             AppendSkeletalJsonUInt32Field(outJson, "cooked_version", reference.CookedVersion, false);
             outJson += "\n    }";
@@ -1519,6 +1676,81 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!parsed.Succeeded())
         {
             error = "self-validation failed: world cooked terrain parse failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateFurMaterialAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::AnsiString& error)
+    {
+        Core::Container::AnsiString root, sourceName;
+        if (!EncodeCookPathUtf8(manifestPath.parent_path(), root) || !EncodeCookPathUtf8(manifestPath, sourceName))
+        {
+            error = "材質の manifest のパスを UTF-8 に変換できません。";
+            return false;
+        }
+        AssetSystem system(root);
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), sourceName))
+        {
+            error = "出力した材質の manifest を読み込めません。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Material, variant);
+        if (result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "出力した材質をパッケージから読み込めません。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ材質が出力前のデータと一致しません。";
+            return false;
+        }
+        const auto parsed = Core::Asset::ParseCookedFurMaterial(result.Blob);
+        if (!parsed.Succeeded())
+        {
+            error = "パッケージ内の NVMAT を解析できません。";
+            error += Core::Asset::GetCookedFurMaterialParseStatusName(parsed.Status);
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateVideoAssetSystemOutput(
+        const Core::Container::AnsiString& manifestParent,
+        const Core::Container::AnsiString& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        std::string& error)
+    {
+        AssetSystem system{manifestParent};
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), manifestPath))
+        {
+            error = "動画の出力確認でマニフェストを読み込めませんでした。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Video, variant);
+        if (!result.Succeeded() || result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "マニフェストから変換済みの動画を読み込めませんでした。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ動画が変換結果と一致しません。";
+            return false;
+        }
+        if (!Core::Asset::ParseCookedVideo(result.Blob).Succeeded())
+        {
+            error = "パッケージから読み込んだ動画を NVVID として解析できませんでした。";
             return false;
         }
         return true;

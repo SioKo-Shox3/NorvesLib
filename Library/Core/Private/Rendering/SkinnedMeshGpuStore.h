@@ -91,6 +91,7 @@ namespace NorvesLib::Core::Rendering
         {
             SkinnedMeshHandle Handle;
             RHI::BufferPtr VertexBuffer;
+            RHI::BufferPtr ExtraVertexBuffer;
             RHI::BufferPtr IndexBuffer;
             RHI::BufferPtr SurfaceSampleBuffer;
             uint32_t IndexCount = 0;
@@ -103,6 +104,11 @@ namespace NorvesLib::Core::Rendering
             Container::VariableArray<Container::TWeakPtr<const SkinnedMeshFrameLease>> FrameLeases;
             Container::VariableArray<Container::TSharedPtr<PaletteUse>> PaletteUses;
             uint64_t LastSubmittedSerial = 0;
+
+            [[nodiscard]] bool MatchesAsset(const SkinnedMeshAssetLease& asset) const
+            {
+                return AssetLease.lock().get() == &asset && bool(ExtraVertexBuffer) == asset.HasVertexExtras();
+            }
         };
 
         struct PendingUse

@@ -25,6 +25,7 @@ set(PRIVATE_SOURCES
     Private/Asset/AssetBinding.cpp
     Private/Asset/AssetBlob.cpp
     Private/Asset/CookedAudioLoader.cpp
+    Private/Asset/CookedVideoLoader.cpp
     Private/Asset/CookedMeshLoader.cpp
     Private/Asset/CookedMeshWireValidation.cpp
     Private/Asset/CookedSkeletalLoader.cpp
@@ -45,12 +46,17 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedTerrainLoader.cpp
     Private/Asset/CookedGrassFieldWriter.cpp
     Private/Asset/CookedGrassFieldLoader.cpp
+    Private/Asset/CookedFurMaterialWriter.cpp
+    Private/Asset/CookedFurMaterialLoader.cpp
+    Private/Asset/FurMaterialJson.cpp
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
     Private/Asset/CookedCollisionLoader.cpp
+    Private/Asset/DerivedDataCache.cpp
     Private/Asset/AssetFileReader.cpp
     Private/Asset/TextAssetReloadTracker.cpp
+    Private/Asset/FileChangeWatcher.cpp
     Private/Asset/AssetManifest.cpp
     Private/Asset/AssetPath.cpp
     Private/Asset/AssetSystem.cpp
@@ -101,6 +107,11 @@ set(PRIVATE_SOURCES
     Private/UI/UiHudChannel.cpp
     Private/UI/UiWidgets.cpp
     Private/UI/UiSystem.cpp
+    Private/UI/UiFocusNavigator.cpp
+    Private/UI/UiScreenStack.cpp
+    Private/UI/UiInteraction.cpp
+    Private/UI/UiControls.cpp
+    Private/UI/UiInputController.cpp
     # Animation
     Private/Animation/AnimationClipResource.cpp
     Private/Animation/SkeletalJointIndex.h
@@ -223,12 +234,27 @@ set(PRIVATE_SOURCES
     Private/Text/FontAtlasTextMetrics.cpp
     Private/Logging/Logger.cpp
     Private/Logging/LogTypes.cpp
+    Private/Diagnostics/DiagnosticLogRing.cpp
+    Private/Diagnostics/LogRingSink.cpp
+    Private/Diagnostics/CrashBreadcrumbs.cpp
+    Private/Diagnostics/GpuFaultSnapshot.cpp
+    Private/Diagnostics/CrashReporter.cpp
+    Private/Diagnostics/CrashSession.cpp
+    Private/Diagnostics/CrashHandlers.cpp
+    Private/Diagnostics/DebugCrash.cpp
     Private/Debug/DebugLabelQueue.cpp
     Private/Debug/DebugOutput.cpp
     Private/Debug/DebugVisDraw.cpp
     Private/Debug/DebugVisFlags.cpp
     Private/Debug/EngineChecks.cpp
     Private/Debug/Stats.cpp
+    Private/Debug/FrameTimeline.cpp
+    Private/Debug/ChromeTraceWriter.cpp
+    Private/Debug/FrameStatsHistory.cpp
+    Private/Debug/HitchDetector.cpp
+    Private/Debug/PerfBudget.cpp
+    Private/Debug/StartupProfile.cpp
+    Private/Debug/TuningRegistry.cpp
     Private/Ecs/EcsCommandBuffer.cpp
     Private/Ecs/EcsScheduler.cpp
     Private/Ecs/EcsTypes.cpp
@@ -251,6 +277,7 @@ set(PRIVATE_SOURCES
     Private/Platform/Windows/WindowsPlatformFile.cpp
     Private/Platform/Windows/WindowsPlatformString.cpp
     Private/Platform/Windows/WindowsPlatformConsole.cpp
+    Private/Platform/Windows/WindowsPlatformCrash.cpp
     Private/Platform/Windows/WindowsPlatformGraphics.cpp
     Private/Platform/Windows/WindowsPlatformDialog.cpp
     Private/Boot/AppLauncher.cpp
@@ -258,8 +285,11 @@ set(PRIVATE_SOURCES
     Private/Engine/NorvesEngine.cpp
     Private/Engine/SkeletalAssetSession.cpp
     Private/Engine/FixedStepScheduler.cpp
+    Private/Engine/FramePacer.cpp
+    Private/Engine/FramePacer.h
     Private/Engine/TimeScaleMath.cpp
     Private/Engine/TimeScaleMath.h
+    Private/Engine/DisplaySettingsPolicy.h
     Private/Engine/TimeScaleFadeMath.cpp
     Private/Engine/TimeScaleFadeMath.h
     Private/Engine/TimeSystem.cpp
@@ -273,6 +303,14 @@ set(PRIVATE_SOURCES
     Private/Scripting/AngelScriptEngineOwner.cpp
     Private/Scripting/ScriptSourceTracker.h
     Private/Scripting/ScriptSourceTracker.cpp
+    Private/Scripting/ScriptExecutionWatch.h
+    Private/Scripting/ScriptExecutionWatch.cpp
+    Private/Scripting/ScriptCoroutine.h
+    Private/Scripting/ScriptCoroutine.cpp
+    Private/Scripting/ScriptModuleCache.h
+    Private/Scripting/ScriptModuleCache.cpp
+    Private/Scripting/ScriptReloadState.h
+    Private/Scripting/ScriptReloadState.cpp
     Private/Scripting/ScriptRuntime.cpp
     Private/Scripting/Bindings/ScriptMathTypes.h
     Private/Scripting/Bindings/ScriptBindingContext.h
@@ -335,13 +373,18 @@ set(PRIVATE_SOURCES
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
+    Private/Rendering/GrassPathTracingCards.h
+    Private/Rendering/GrassPathTracingCards.cpp
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
+    Private/Rendering/ShaderSourceExpander.h
+    Private/Rendering/ShaderBinaryCache.h
     Private/Rendering/FrameCaptureReadbackHelper.cpp
     Private/Rendering/FrameCaptureHdrWriter.cpp
     Private/Rendering/AovExport.cpp
     Private/Rendering/CaptureSession.cpp
+    Private/Rendering/FlashRiskAnalyzer.cpp
     Private/Rendering/FrameCaptureThumbnailEncoder.cpp
     Private/Rendering/RenderGraph/RenderGraph.cpp
     Private/Rendering/RenderGraph/RenderGraphBuilder.cpp
@@ -375,6 +418,11 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurGBufferEncoding.h
     Private/Rendering/FurGBufferEncoding.cpp
     Private/Rendering/FurMaterialGpu.cpp
+    Private/Rendering/FurMaterialAsset.cpp
+    Private/Rendering/FurPathTracingMaterial.h
+    Private/Rendering/FurPathTracingMaterial.cpp
+    Private/Rendering/FurCoatDynamics.cpp
+    Private/Rendering/CoatWetness.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -387,6 +435,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/PostProcessStack.cpp
     Private/Rendering/GBufferPass.cpp
     Private/Rendering/HeroSilhouettePass.cpp
+    Private/Rendering/HighlightMaskPass.cpp
+    Private/Rendering/HighlightOutlinePass.cpp
     Private/Rendering/GBufferProgramOverlayPass.cpp
     Private/Rendering/GBufferProgramRegistry.cpp
     Private/Rendering/SkyAtmosphere.cpp
@@ -441,17 +491,24 @@ set(PRIVATE_SOURCES
     Private/Rendering/RayTracingBlasBudget.h
     Private/Rendering/RayTracingBlasBudget.cpp
     Private/Rendering/ToneMappingPass.cpp
+    Private/Rendering/AcesOutputLut.cpp
     Private/Rendering/VignettePass.cpp
     Private/Rendering/LetterboxPass.cpp
     Private/Rendering/LetterboxPassGpuTypes.h
     Private/Rendering/BloomPass.cpp
     Private/Rendering/SSAOPass.cpp
+    Private/Rendering/QualityManager.cpp
+    Private/Rendering/DynamicResolutionController.cpp
     Private/Rendering/FXAAPass.cpp
     Private/Rendering/UpscalePass.cpp
     Private/Rendering/SSRPass.cpp
     Private/Rendering/ForwardPass.cpp
     Private/Rendering/RibbonTrailRenderer.cpp
     Private/Rendering/ShaderManager.cpp
+    Private/Rendering/ShaderSourceExpander.cpp
+    Private/Rendering/ShaderBinaryCache.cpp
+    Private/Rendering/ShaderReloadSet.h
+    Private/Rendering/ShaderReloadSet.cpp
     Private/Rendering/NeuralMaterialResource.cpp
     Private/Rendering/NeuralMaterialDecoder.cpp
     Private/Rendering/NeuralMaterialDecodePass.cpp
@@ -523,6 +580,8 @@ set(PRIVATE_SOURCES
     Private/Resource/ImportSettingsFile.cpp
     Private/Resource/ImportSettingsHash.h
     Private/Resource/ImportSettingsHash.cpp
+    Private/Resource/AudioImportSettings.h
+    Private/Resource/CollisionImportSettings.h
     Private/Resource/ImportSettings.h
     Private/Resource/ImportSettings.cpp
     Private/Resource/ImportSettingsJson.cpp
@@ -573,6 +632,7 @@ set(PRIVATE_SOURCES
     Private/Component/ViewClearanceComponent.cpp
     Private/Component/GhostPoseComponent.cpp
     Private/Component/SkyOccluderComponent.cpp
+    Private/Component/HighlightComponent.cpp
     Private/Component/LocalFogVolumeComponent.cpp
     Private/Component/TextComponent.cpp
     Private/Component/InputPromptComponent.cpp
@@ -586,6 +646,7 @@ set(PRIVATE_SOURCES
     Private/Component/WitherSourceComponent.cpp
     Private/Component/FootSplashComponent.cpp
     Private/Component/GroundContactComponent.cpp
+    Private/Component/FurCoatComponent.cpp
     Private/Component/ParticleEmitterComponent.cpp
     Private/Component/MegaGeometryScatterComponent.cpp
     Private/Component/LightComponent.cpp
@@ -611,6 +672,7 @@ set(PRIVATE_SOURCES
     Private/RHI/Vulkan/VulkanCommandList.cpp
     Private/RHI/Vulkan/VulkanDescriptorSet.cpp
     Private/RHI/Vulkan/VulkanDevice.cpp
+    Private/RHI/Vulkan/VulkanDeviceDiagnostics.cpp
     Private/RHI/Vulkan/VulkanFormatTable.h
     Private/RHI/Vulkan/VulkanFramebuffer.cpp
     Private/RHI/Vulkan/VulkanGPUResourceAllocator.cpp
@@ -634,6 +696,11 @@ set(PRIVATE_SOURCES
     Private/Input/InputBindingSet.cpp
     Private/Input/InputBindingJson.cpp
     Private/Input/InputBindingPersistence.cpp
+    Private/Input/InputReplayFile.cpp
+    Private/Input/InputRecorder.cpp
+    Private/Input/InputReplayPlayer.cpp
+    Private/Input/StateTraceWriter.cpp
+    Private/Input/InputReplaySession.cpp
     Private/Input/WorkingDirectoryInputBindingStore.cpp
     Private/Input/SettingsInputBindingStore.cpp
     Private/Input/InputMapper.cpp
@@ -677,17 +744,22 @@ set(PUBLIC_HEADERS
     Public/Asset/AssetBinding.h
     Public/Asset/AssetBlob.h
     Public/Asset/CookedAudioFormat.h
+    Public/Asset/CookedVideoFormat.h
     Public/Asset/CookedMeshFormat.h
     Public/Asset/CookedSkeletalFormat.h
     Public/Asset/CookedMaterialFormat.h
     Public/Asset/CookedSkeletalWireFormat.h
     Public/Asset/CookedTextureFormat.h
+    Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
+    Public/Asset/CookedFurMaterialFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
+    Public/Asset/DerivedDataCache.h
     Public/Asset/AssetFileReader.h
     Public/Asset/TextAssetReloadTracker.h
+    Public/Asset/FileChangeWatcher.h
     Public/Asset/AssetManifest.h
     Public/Asset/AssetPackageFormat.h
     Public/Asset/AssetReadRequest.h
@@ -721,6 +793,14 @@ set(PUBLIC_HEADERS
     Public/Logging/LoggingModule.h
     Public/Logging/Logger.h
     Public/Logging/LogMacros.h
+    Public/Diagnostics/DiagnosticLogRing.h
+    Public/Diagnostics/LogRingSink.h
+    Public/Diagnostics/CrashBreadcrumbs.h
+    Public/Diagnostics/GpuFaultSnapshot.h
+    Public/Diagnostics/CrashReporter.h
+    Public/Diagnostics/CrashSession.h
+    Public/Diagnostics/CrashHandlers.h
+    Public/Diagnostics/DebugCrash.h
     Public/Debug/DebugConfig.h
     Public/Debug/DebugLabelQueue.h
     Public/Debug/DebugOutput.h
@@ -728,6 +808,13 @@ set(PUBLIC_HEADERS
     Public/Debug/DebugVisFlags.h
     Public/Debug/EngineChecks.h
     Public/Debug/Stats.h
+    Public/Debug/FrameTimeline.h
+    Public/Debug/ChromeTraceWriter.h
+    Public/Debug/FrameStatsHistory.h
+    Public/Debug/HitchDetector.h
+    Public/Debug/PerfBudget.h
+    Public/Debug/StartupProfile.h
+    Public/Debug/TuningRegistry.h
     Public/Ecs/EcsCommandBuffer.h
     Public/Ecs/EcsScheduler.h
     Public/Ecs/EcsTypes.h
@@ -743,6 +830,7 @@ set(PUBLIC_HEADERS
     Public/Platform/PlatformFile.h
     Public/Platform/PlatformString.h
     Public/Platform/PlatformConsole.h
+    Public/Platform/PlatformCrash.h
     Public/Platform/PlatformDialog.h
     Public/Boot/AppLauncher.h
     Public/Boot/BootConfig.h
@@ -751,6 +839,7 @@ set(PUBLIC_HEADERS
     Public/Application/CursorMode.h
     Public/Application/ApplicationHandlerBase.h
     Public/Engine/Engine.h
+    Public/Engine/DisplaySettings.h
     Public/Engine/FatalErrorInfo.h
     Public/Particle/ParticleSystem.h
     Public/Streaming/StreamingTypes.h
@@ -795,6 +884,14 @@ set(PUBLIC_HEADERS
     Public/UI/UiHudChannel.h
     Public/UI/UiWidgets.h
     Public/UI/UiSystem.h
+    Public/UI/UiInputTypes.h
+    Public/UI/UiFocusNavigator.h
+    Public/UI/IUiHost.h
+    Public/UI/UiScreen.h
+    Public/UI/UiScreenStack.h
+    Public/UI/UiInteraction.h
+    Public/UI/UiControls.h
+    Public/UI/UiInputController.h
     Public/Engine/ApplicationProcessor.h
     Public/Engine/FixedStepSettings.h
     # Animation
@@ -883,6 +980,9 @@ set(PUBLIC_HEADERS
     Public/Rendering/MeshVertexExtra.h
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
+    Public/Rendering/FurMaterialAsset.h
+    Public/Rendering/FurCoatDynamics.h
+    Public/Rendering/CoatWetness.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h
@@ -891,8 +991,12 @@ set(PUBLIC_HEADERS
     Public/Rendering/SkyAtmosphere.h
     Public/Rendering/ViewClearance.h
     Public/Rendering/HeroSilhouettePass.h
+    Public/Rendering/HighlightMaskPass.h
+    Public/Rendering/HighlightOutlinePass.h
+    Public/Rendering/HighlightTag.h
     Public/Rendering/SkySunLight.h
     Public/Rendering/VolumetricFog.h
+    Public/Rendering/AccessibilityRenderSettings.h
     Public/Rendering/CloudShadow.h
     Public/Rendering/HeightFogGpuParams.h
     Public/Rendering/Wind.h
@@ -915,6 +1019,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/FrameCaptureHdrWriter.h
     Public/Rendering/AovExport.h
     Public/Rendering/CaptureSession.h
+    Public/Rendering/FlashRiskAnalyzer.h
     Public/Rendering/FrameCaptureThumbnailEncoder.h
     Public/Rendering/RenderResourcesFwd.h
     Public/Rendering/RenderResourceContexts.h
@@ -973,6 +1078,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/RenderGraph/LegacyViewPassAdapter.h
     Public/Rendering/RenderFrameExecutor.h
     Public/Rendering/CompositePass.h
+    Public/Rendering/ColorSpaceMath.h
     Public/Rendering/PresentationPass.h
     Public/Rendering/PresentationComposer.h
     Public/Rendering/PersistentResourceCache.h
@@ -989,12 +1095,16 @@ set(PUBLIC_HEADERS
     Public/Rendering/LightingPass.h
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
+    Public/Rendering/AcesOutputLut.h
     Public/Rendering/VignettePass.h
     Public/Rendering/ScentTrailRenderData.h
     Public/Rendering/ScentTrailPass.h
     Public/Rendering/LetterboxPass.h
     Public/Rendering/BloomPass.h
     Public/Rendering/SSAOPass.h
+    Public/Rendering/QualitySettings.h
+    Public/Rendering/QualityManager.h
+    Public/Rendering/DynamicResolutionController.h
     Public/Rendering/FXAAPass.h
     Public/Rendering/UpscalePass.h
     Public/Rendering/SSRPass.h
@@ -1056,6 +1166,7 @@ set(PUBLIC_HEADERS
     Public/Component/ViewClearanceComponent.h
     Public/Component/GhostPoseComponent.h
     Public/Component/SkyOccluderComponent.h
+    Public/Component/HighlightComponent.h
     Public/Component/LocalFogVolumeComponent.h
     Public/Component/SpringArmTypes.h
     # Engine
@@ -1095,6 +1206,7 @@ set(PUBLIC_HEADERS
     Public/Component/WitherSourceComponent.h
     Public/Component/FootSplashComponent.h
     Public/Component/GroundContactComponent.h
+    Public/Component/FurCoatComponent.h
     Public/Component/ParticleEmitterComponent.h
     Public/Component/MegaGeometryScatterComponent.h
     Public/Component/LightComponent.h
@@ -1153,6 +1265,8 @@ set(PUBLIC_HEADERS
     Public/RHI/ICommandList.h
     Public/RHI/IndirectCommands.h
     Public/RHI/ISwapChain.h
+    Public/RHI/PresentModeSelection.h
+    Public/RHI/PresentationSurfaceSelection.h
     Public/RHI/IRenderPass.h
     Public/RHI/IFramebuffer.h
     Public/RHI/IPipeline.h
@@ -1274,6 +1388,7 @@ target_compile_definitions(${MODULE_NAME}
         NORVES_ENABLE_STATS=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
         NORVES_ENABLE_RENDERGRAPH_DUMP=$<IF:$<CONFIG:Debug>,1,0>
         NORVES_ENABLE_PROFILING=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
+        NORVES_ENABLE_STARTUP_PROFILE=$<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,1,0>
         NORVES_ENABLE_CORE_TEXT=$<BOOL:${NORVES_ENABLE_CORE_TEXT}>
 )
 
@@ -1387,7 +1502,7 @@ target_compile_features(${MODULE_NAME} PUBLIC cxx_std_23)
 
 # Windows固有の設定
 if(WIN32)
-    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32)
+    target_link_libraries(${MODULE_NAME} PRIVATE Xinput shell32 ole32 shcore dxgi)
     target_compile_definitions(${MODULE_NAME} PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN
@@ -1406,6 +1521,7 @@ source_group("RHI/Private" FILES
     Private/RHI/Vulkan/VulkanCommandList.cpp
     Private/RHI/Vulkan/VulkanDescriptorSet.cpp
     Private/RHI/Vulkan/VulkanDevice.cpp
+    Private/RHI/Vulkan/VulkanDeviceDiagnostics.cpp
     Private/RHI/Vulkan/VulkanFramebuffer.cpp
     Private/RHI/Vulkan/VulkanGPUResourceAllocator.cpp
     Private/RHI/Vulkan/VulkanPipeline.cpp

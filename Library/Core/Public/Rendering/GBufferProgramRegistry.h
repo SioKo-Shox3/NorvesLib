@@ -16,7 +16,10 @@ namespace NorvesLib::Core::Rendering
      * 各シェーダーには ShaderManager に渡すファイル名を指定する。エンジンの
      * シェーダー置き場からの相対パスまたは絶対パスを使う。VertexShader と
      * SkinnedVertexShader が空なら、それぞれ gbuffer.vert と skinned_gbuffer.vert を使う。
+     * VertexShader と SkinnedVertexShader には binding 1 を読まない頂点シェーダーを指定する。
+     * 第 2 頂点ストリームがない描画には拡張用の頂点シェーダーを使わない。
      * FragmentShader は必須。
+     * MegaGeometry の GBuffer 描画には MegaFragmentShader と MegaExtraFragmentShader を使う。
      *
      * フラグメントシェーダーは Assets/Shaders/Common/GBufferEncoding.glsl の
      * GBufferEncodeNormal などの書き込み関数に従い、Albedo・Normal・Material・
@@ -32,6 +35,46 @@ namespace NorvesLib::Core::Rendering
         Container::String VertexShader;
         Container::String FragmentShader;
         Container::String SkinnedVertexShader;
+
+        /**
+         * @brief 頂点シェーダーが頂点を動かす場合に真にする。
+         * 方向光の影では、拡張頂点を持つ不透明なメッシュに拡張入力付きの頂点シェーダーを使う。
+         * 切り抜き描画、点光源の影、拡張の影の描き手、MegaGeometry、インポスターは対象外。
+         */
+        bool bDisplacesVertices = false;
+
+        /**
+         * @brief 第 2 頂点ストリームを持つ通常の描画に使う頂点シェーダー。
+         * Common/VertexExtra.glsl に従い、binding 1 の MeshVertexExtra を location 3〜5 で読む。
+         * 標準の拡張用シェーダーを使う場合は gbuffer_ext.vert を指定する。
+         * 空なら拡張を読まず、拡張がない描画と同じく VertexShader を使う。
+         */
+        Container::String ExtraVertexShader;
+
+        /**
+         * @brief 第 2 頂点ストリームを持つスキン描画に使う頂点シェーダー。
+         * ExtraVertexShader と同じ配置で拡張を読む。標準の拡張用シェーダーは skinned_gbuffer_ext.vert。
+         * 空なら拡張を読まず、拡張がない描画と同じく SkinnedVertexShader を使う。
+         */
+        Container::String SkinnedExtraVertexShader;
+
+        /**
+         * @brief MegaGeometry の GBuffer 描画で megageometry.vert と組み合わせる断片シェーダー。
+         * MEGAGEOMETRY_FRAGMENT_NO_MAIN を定義して Common/MegaGeometryFragment.glsl を取り込み、
+         * 標準と同じ記述子の配置と location 0〜9 の入力を使って GBuffer の 5 枚に書く。
+         * こちらと MegaExtraFragmentShader が両方とも空なら標準で描く。
+         * 独自プログラムでは LOD 遷移と視界確保のディザを断片シェーダーに任せる。デバッグ表示には標準を使う。
+         */
+        Container::String MegaFragmentShader;
+
+        /**
+         * @brief 拡張の頂点を持つメッシュを含む区間で megageometry_ext.vert と組み合わせる断片シェーダー。
+         * 上記に加えて MEGAGEOMETRY_VERTEX_EXTRA を定義し、location 13〜15 から
+         * ワールド空間の接線と符号、頂点色、UV1 を読む。
+         * MegaFragmentShader が空なら拡張のない区間でも使う。ExtraParams のアドレスが 0 か
+         * drawExtras が拡張なしを示すとき、頂点シェーダーは接線に 0、頂点色に白、UV1 に 0 を渡す。
+         */
+        Container::String MegaExtraFragmentShader;
     };
 
     struct GBufferPipelineKey
@@ -42,6 +85,11 @@ namespace NorvesLib::Core::Rendering
         RHI::PolygonMode Polygon = RHI::PolygonMode::Fill;
         bool bSkinned = false;
         bool bLodCrossfade = false; ///< 段の遷移のディザの変種（gbuffer_crossfade.frag）。
+        /**
+         * @brief 描画が第 2 頂点ストリームを持つ。
+         * 標準は拡張用の VS・FS を使い、独自プログラムは拡張用の VS を宣言したときだけ binding 1 を読む。
+         */
+        bool bVertexExtra = false;
 
         bool operator==(const GBufferPipelineKey& other) const = default;
 
@@ -56,7 +104,9 @@ namespace NorvesLib::Core::Rendering
                 hash = (hash ^ static_cast<uint32_t>(key.bAlphaClip)) * prime;
                 hash = (hash ^ static_cast<uint32_t>(key.Polygon)) * prime;
                 hash = (hash ^ static_cast<uint32_t>(key.bSkinned)) * prime;
-                hash = (hash ^ static_cast<uint32_t>(key.bLodCrossfade)) * prime;
+                const uint32_t flags = static_cast<uint32_t>(key.bLodCrossfade) |
+                                       (static_cast<uint32_t>(key.bVertexExtra) << 1);
+                hash = (hash ^ flags) * prime;
                 return static_cast<size_t>(hash);
             }
         };
@@ -91,8 +141,12 @@ namespace NorvesLib::Core::Rendering
      */
     bool RequiresGBufferOverlay(const MaterialResourceData* material, float opacity = 1.0f);
 
-    /** @brief 材質と描画の種類から鍵を作る。不透明度が 1 未満なら残像として Hash で切り抜くパイプラインを選ぶ。 */
-    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe, float opacity = 1.0f);
+    /**
+     * @brief 材質と描画の種類から鍵を作る。プログラムにかかわらず、第 2 頂点ストリームの有無を鍵に残す。
+     * 不透明度が 1 未満なら残像として Hash で切り抜くパイプラインを選ぶ。
+     */
+    GBufferPipelineKey MakeGBufferPipelineKey(const MaterialResourceData* material, bool bSkinned, bool bWireframe,
+                                             float opacity = 1.0f, bool bVertexExtra = false);
 
     /** @brief 描画スレッド専用のパイプライン表。失敗も Clear まで記憶し、ロックは行わない。 */
     template <typename Pipeline>

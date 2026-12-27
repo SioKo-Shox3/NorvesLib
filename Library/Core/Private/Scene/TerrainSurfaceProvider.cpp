@@ -87,6 +87,29 @@ namespace NorvesLib::Core::Scene
         return true;
     }
 
+    bool TerrainSurfaceProvider::TryGetLayerSurface(
+        const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& field,
+        uint32_t layer, SurfaceId& outSurface) const
+    {
+        outSurface = SurfaceId::Default();
+        if (!field || layer >= field->GetSplatLayerCount() || layer >= kMaxLayers)
+        {
+            return false;
+        }
+
+        const auto binding = std::find_if(m_Bindings.begin(), m_Bindings.end(), [&](const LayerSurfaceBinding& entry)
+        {
+            return entry.Raw == field.get() && !entry.Field.expired();
+        });
+        if (binding != m_Bindings.end() && layer >= binding->LayerCount)
+        {
+            return false;
+        }
+
+        outSurface = GetLayerIds(field)[layer];
+        return true;
+    }
+
     const TerrainSurfaceProvider::LayerIds& TerrainSurfaceProvider::GetLayerIds(
         const Container::TSharedPtr<const Rendering::Terrain::TerrainHeightField>& field) const
     {
