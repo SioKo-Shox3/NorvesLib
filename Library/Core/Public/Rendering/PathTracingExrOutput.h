@@ -1,4 +1,4 @@
-﻿// パストレーサーの連番画像と HDR の画面を線形 RGB の EXR で保存する。
+﻿// 連番画像と HDR の画面を線形 RGB の EXR で保存する。
 #pragma once
 
 #include "Container/String.h"
@@ -31,4 +31,15 @@ namespace NorvesLib::Core::Rendering
                                   const float* linearRgbaPixels,
                                   size_t floatCount,
                                   Container::String* writtenPath = nullptr);
+
+    /// 既存のフォルダに <sequenceName>_frame%06u.exr の形式で連番画像を保存する。
+    /// 名前には半角英数字と「_」「-」を使える。成功時だけ writtenPath に保存先を返す。
+    bool WriteSequenceExrFrame(const char* outputDirectory,
+                               const char* sequenceName,
+                               uint32_t frameIndex,
+                               uint32_t width,
+                               uint32_t height,
+                               const float* linearRgbaPixels,
+                               size_t floatCount,
+                               Container::String* writtenPath = nullptr);
 }

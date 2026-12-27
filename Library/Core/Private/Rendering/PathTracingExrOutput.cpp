@@ -1,4 +1,4 @@
-﻿// パストレーサーの連番画像と HDR の画面を線形 RGB の EXR で保存する。
+﻿// 連番画像と HDR の画面を線形 RGB の EXR で保存する。
 #include "Rendering/PathTracingExrOutput.h"
 
 #include "Logging/LogMacros.h"
@@ -17,7 +17,7 @@ namespace NorvesLib::Core::Rendering
 {
     namespace
     {
-        bool IsSafeSceneName(const char* name)
+        bool IsSafeSequenceName(const char* name)
         {
             if (!name || !name[0])
             {
@@ -46,6 +46,46 @@ namespace NorvesLib::Core::Rendering
                 {"G", ExrPixelType::Float32, pixels + 1, pixelStride},
                 {"R", ExrPixelType::Float32, pixels, pixelStride}};
             return WriteExrImage(path, width, height, channels, 3u);
+        }
+
+        constexpr const char* kInvalidExrOutput = "EXRの出力条件が無効です";
+
+        // 呼び出し元の関数名でログを残せるよう、失敗時は理由を、成功時は nullptr を返す。
+        const char* WriteExrFrame(const char* outputDirectory, const char* sequenceName, const char* finalSuffix,
+                                  uint32_t width, uint32_t height, const float* linearRgbaPixels,
+                                  size_t floatCount, Container::String* writtenPath)
+        {
+            if (!outputDirectory || !outputDirectory[0] ||
+                !IsSafeSequenceName(sequenceName) || !linearRgbaPixels ||
+                width == 0u || height == 0u || width > INT32_MAX || height > INT32_MAX)
+            {
+                return kInvalidExrOutput;
+            }
+            const uint64_t requiredCount = static_cast<uint64_t>(width) * height * 4u;
+            if (requiredCount != floatCount ||
+                requiredCount > std::numeric_limits<size_t>::max())
+            {
+                return "RGBA画素数が寸法と一致しません";
+            }
+            for (size_t index = 0u; index < floatCount; ++index)
+            {
+                if (!std::isfinite(linearRgbaPixels[index]))
+                {
+                    return "非有限のRGBA画素を拒否しました";
+                }
+            }
+
+            // 出力先と完成パスは UTF-8 で扱う。
+            const Container::String finalPath = Container::String(outputDirectory) + "/" + sequenceName + finalSuffix;
+            if (!WriteLinearRgbExr(finalPath, width, height, linearRgbaPixels, 4u))
+            {
+                return "EXRの保存に失敗しました";
+            }
+            if (writtenPath)
+            {
+                *writtenPath = finalPath;
+            }
+            return nullptr;
         }
 
         Math::Vector3 DecodeScRgb(const uint8_t* pixel)
@@ -160,44 +200,42 @@ namespace NorvesLib::Core::Rendering
                                   size_t floatCount,
                                   Container::String* writtenPath)
     {
-        if (!outputDirectory || !outputDirectory[0] ||
-            !IsSafeSceneName(sceneName) || !linearRgbaPixels ||
-            samplesPerPixel == 0u || width == 0u || height == 0u ||
-            width > INT32_MAX || height > INT32_MAX)
+        if (samplesPerPixel == 0u)
         {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの出力条件が無効です");
+            NORVES_LOG_ERROR("PathTracingExrOutput", kInvalidExrOutput);
             return false;
-        }
-        const uint64_t requiredCount = static_cast<uint64_t>(width) * height * 4u;
-        if (requiredCount != floatCount ||
-            requiredCount > std::numeric_limits<size_t>::max())
-        {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "RGBA画素数が寸法と一致しません");
-            return false;
-        }
-        for (size_t index = 0u; index < floatCount; ++index)
-        {
-            if (!std::isfinite(linearRgbaPixels[index]))
-            {
-                NORVES_LOG_ERROR("PathTracingExrOutput", "非有限のRGBA画素を拒否しました");
-                return false;
-            }
         }
 
-        // 出力先と完成パスは UTF-8 で扱う。
         char finalSuffix[64];
         std::snprintf(finalSuffix, sizeof(finalSuffix), "_seed%08x_spp%06u_frame%06u.exr",
                       seed, samplesPerPixel, frameIndex);
-        const Container::String finalPath = Container::String(outputDirectory) + "/" + sceneName + finalSuffix;
-
-        if (!WriteLinearRgbExr(finalPath, width, height, linearRgbaPixels, 4u))
+        const char* error = WriteExrFrame(outputDirectory, sceneName, finalSuffix, width, height,
+                                          linearRgbaPixels, floatCount, writtenPath);
+        if (error)
         {
-            NORVES_LOG_ERROR("PathTracingExrOutput", "EXRの保存に失敗しました");
+            NORVES_LOG_ERROR("PathTracingExrOutput", error);
             return false;
         }
-        if (writtenPath)
+        return true;
+    }
+
+    bool WriteSequenceExrFrame(const char* outputDirectory,
+                               const char* sequenceName,
+                               uint32_t frameIndex,
+                               uint32_t width,
+                               uint32_t height,
+                               const float* linearRgbaPixels,
+                               size_t floatCount,
+                               Container::String* writtenPath)
+    {
+        char finalSuffix[32];
+        std::snprintf(finalSuffix, sizeof(finalSuffix), "_frame%06u.exr", frameIndex);
+        const char* error = WriteExrFrame(outputDirectory, sequenceName, finalSuffix, width, height,
+                                          linearRgbaPixels, floatCount, writtenPath);
+        if (error)
         {
-            *writtenPath = finalPath;
+            NORVES_LOG_ERROR("SequenceExrOutput", error);
+            return false;
         }
         return true;
     }

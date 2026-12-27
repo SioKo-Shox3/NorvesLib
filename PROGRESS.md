@@ -20465,3 +20465,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
 - U1 RasterAccumulationPlan(刻み・時刻・ジッタ・平均の純関数)を Cinematic に足す: 着地(直し 0 回)
 - U3 EXR の読み込みと ACES の LUT・区分的 sRGB の変換を Core に戻す: 着地(直し 0 回)
+- U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
