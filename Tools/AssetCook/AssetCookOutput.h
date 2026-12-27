@@ -78,6 +78,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
         uint32_t MaterialSlotCount = 0;
     };
 
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture);
+
     // 診断専用。filesystem I/Oへはこの文字列を戻さずnative pathを使う。
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators = true);
 

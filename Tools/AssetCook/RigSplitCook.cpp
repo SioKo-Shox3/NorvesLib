@@ -688,7 +688,7 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     baked.ImageIndex = key == UINT64_MAX ? (uint64_t{3} << 33) : (uint64_t{1} << 34) + key;
                     baked.Roles = static_cast<uint8_t>(MeshImageRole::Albedo);
-                    baked.Format = "nvtex.v0.rgba8.srgb";
+                    baked.Format = GetTextureUsageManifestFormat(TextureUsage::Albedo);
                     baked.LogicalPath = request.MeshPath + (key == UINT64_MAX ? Text(".matdefault.albedo.rgba8")
                                                                                : Text(".mat") + Number(key) + ".albedo.rgba8");
                     Hash raw;
@@ -713,7 +713,7 @@ namespace NorvesLib::Tools::AssetCook
                         plan.Material.BaseColor[channel] = 1.0f;
                     }
                     plan.Images.push_back(std::move(baked));
-                    hash.String("NorvesLib.RigSplit.base-color-bake.v1");
+                    hash.String("NorvesLib.RigSplit.base-color-bake.v2");
                     for (float value : factor)
                     {
                         hash.Number(std::bit_cast<uint32_t>(value));

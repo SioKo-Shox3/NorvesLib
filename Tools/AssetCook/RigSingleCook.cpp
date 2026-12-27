@@ -477,6 +477,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 {
                     return false;
                 }
+                PrintModelTextureReport(image, texture);
                 entry.Payload = std::move(texture.NvtexBytes);
                 if (!BuildSingleSkeletalEntryPackage(r.EntryName, r.EntryType, entry.Payload, entry.Package,
                                                      r.CookedHash, codecError))

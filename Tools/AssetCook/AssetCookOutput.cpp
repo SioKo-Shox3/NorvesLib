@@ -2,9 +2,29 @@
 #include "AssetCookOutput.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "NativeCookPath.h"
+#include <format>
+#include <iterator>
 
 namespace NorvesLib::Tools::AssetCook::Detail
 {
+    void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture)
+    {
+        const char* sourceFormat = "rgba8";
+        if (image.Payload != MeshImagePayload::RawRgba8)
+        {
+            const auto mime = Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes());
+            sourceFormat = mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
+        }
+
+        // 並列処理で報告が混ざらないように、改行を含めて一度に書き出す。
+        Core::Container::AnsiString line;
+        std::format_to(std::back_inserter(line),
+                       "AssetCook model texture logical=\"{}\" source={} source_size={}x{} format={} cooked_bytes={}\n",
+                       image.LogicalPath.c_str(), sourceFormat, texture.Width, texture.Height,
+                       image.Format.c_str(), texture.NvtexBytes.size());
+        std::cout.write(line.data(), static_cast<std::streamsize>(line.size()));
+    }
+
     std::string DescribeCookPath(const std::filesystem::path& path, bool bGenericSeparators)
     {
         NorvesLib::Core::Container::AnsiString text;

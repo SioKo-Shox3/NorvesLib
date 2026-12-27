@@ -20268,3 +20268,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 採った判断: リンク先を開くのは、リンクなどの印（`FILE_ATTRIBUTE_REPARSE_POINT`）が付いたファイルだけ。通常のファイルは今までどおり `GetFileAttributesExW` の 1 回で済む。
   - 知っておくこと: 大きさと更新時刻がどちらも同じファイルへの差し替えは、リンク先でも見分けられない（内容のハッシュを取らない決まりのため）。
+- U9 骨格モデルの cook の材質画像も、役割ごとの BC の形式と報告の行にそろえる: 着地(直し 0 回)
