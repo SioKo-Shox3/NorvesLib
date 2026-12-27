@@ -20,8 +20,9 @@ hitAttributeEXT vec2 hitBarycentrics;
 // Mesh3DVertexの並び（位置3・法線3・UV2の32 byte）。これより短い頂点は位置だけを持つ。
 const uint MESH3D_VERTEX_BYTES = 32u;
 
-// 番号の bit30 は、その texture が sparse（VT）である印（PathTracingPass が立てる）。残りが texture 配列番号。
-// bit31 の印（法線が2チャンネル・ORM の1枚）は呼び出し側が先に外す。
+// bit31 はアルベドでは平均の色の面、法線では2チャンネル、金属度では ORM の印。
+// bit30 は sparse（VT）の印。下位30ビットがテクスチャ配列番号。
+const uint TEXTURE_FLAG_BIT = 0x80000000u;
 const uint TEXTURE_SPARSE_BIT = 0x40000000u;
 const uint TEXTURE_INDEX_MASK = 0x3FFFFFFFu;
 
@@ -38,6 +39,19 @@ vec4 SampleMaterialTexture(uint textureIndex, vec2 uv)
     }
 #endif
     return textureLod(materialTextures[nonuniformEXT(index)], uv, 0.0);
+}
+
+vec4 SampleAverageAlbedo(uint textureIndex, vec2 uv)
+{
+    uint index = textureIndex & TEXTURE_INDEX_MASK;
+    float lod = float(textureQueryLevels(materialTextures[nonuniformEXT(index)]) - 1);
+#ifdef NORVES_SPARSE_RESIDENCY_SHADING
+    if ((textureIndex & TEXTURE_SPARSE_BIT) != 0u)
+    {
+        NORVES_RETURN_SPARSE_RESIDENT_LOD(materialTextures[nonuniformEXT(index)], uv, lod);
+    }
+#endif
+    return textureLod(materialTextures[nonuniformEXT(index)], uv, lod);
 }
 
 void main()
@@ -137,29 +151,39 @@ void main()
         }
     }
 
-    // 番号の最上位ビットは印（法線が2チャンネル、z・wがORMの1枚）。残りがtexture配列番号。
-    const uint TEXTURE_FLAG_BIT = 0x80000000u;
+    bool bAverageSurface = (instance.textures.x & TEXTURE_FLAG_BIT) != 0u;
     bool bNormalTwoChannel = (instance.textures.y & TEXTURE_FLAG_BIT) != 0u;
-    bool bHasORM = (instance.textures.z & TEXTURE_FLAG_BIT) != 0u;
-    vec3 materialSample;
-    if (bHasORM)
+    PbrMaterialTextureSamples samples;
+    if (bAverageSurface)
     {
-        materialSample = DecodePbrOrmSample(
-            SampleMaterialTexture(instance.textures.z & ~TEXTURE_FLAG_BIT, uv));
+        samples = DecodePbrMaterialTextureSamples(
+            SampleAverageAlbedo(instance.textures.x, uv),
+            SampleMaterialTexture(instance.textures.y & ~TEXTURE_FLAG_BIT, uv),
+            0.0, instance.baseColor.a, 1.0, bNormalTwoChannel);
     }
     else
     {
-        materialSample = vec3(SampleMaterialTexture(instance.textures.z, uv).r,
-                              SampleMaterialTexture(instance.textures.w, uv).r,
-                              1.0);
+        bool bHasORM = (instance.textures.z & TEXTURE_FLAG_BIT) != 0u;
+        vec3 materialSample;
+        if (bHasORM)
+        {
+            materialSample = DecodePbrOrmSample(
+                SampleMaterialTexture(instance.textures.z & ~TEXTURE_FLAG_BIT, uv));
+        }
+        else
+        {
+            materialSample = vec3(SampleMaterialTexture(instance.textures.z, uv).r,
+                                  SampleMaterialTexture(instance.textures.w, uv).r,
+                                  1.0);
+        }
+        samples = DecodePbrMaterialTextureSamples(
+            SampleMaterialTexture(instance.textures.x, uv),
+            SampleMaterialTexture(instance.textures.y & ~TEXTURE_FLAG_BIT, uv),
+            materialSample.x,
+            materialSample.y,
+            materialSample.z,
+            bNormalTwoChannel);
     }
-    PbrMaterialTextureSamples samples = DecodePbrMaterialTextureSamples(
-        SampleMaterialTexture(instance.textures.x, uv),
-        SampleMaterialTexture(instance.textures.y & ~TEXTURE_FLAG_BIT, uv),
-        materialSample.x,
-        materialSample.y,
-        materialSample.z,
-        bNormalTwoChannel);
     if (bHasAttributes)
     {
         shadingNormal = ApplyTangentSpaceNormal(tangentBasis, samples.TangentNormal);
@@ -174,6 +198,10 @@ void main()
     payload.GeometricNormal = geometricNormal;
     payload.ShadingNormal = shadingNormal;
     payload.Albedo = ComposePbrSurfaceAlbedo(instance.objectColor.rgb, samples);
+    if (bAverageSurface)
+    {
+        payload.Albedo = clamp(payload.Albedo + instance.baseColor.rgb, 0.0, 1.0);
+    }
     payload.Metallic = clamp(samples.Material.x, 0.0, 1.0);
     payload.Roughness = clamp(samples.Material.y, 0.0, 1.0);
     payload.Emission = instance.emission.rgb * instance.emission.a;
