@@ -20573,3 +20573,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `CookedMaterialV1.md` は G12-GR105-MODEL-TEXTURE-COOK-P1 の完了条件 (1)〜(4) も満たすように直した。P1 は、統合の後に文面を確かめるだけで済む見込み。
 - U23 1 枚のまま使えない圧縮した ORM を、変更前と同じ分割と元画像の読み込みの処理へ渡す: 着地(直し 0 回)
 - U24 参照を残す指定・無圧縮の焼き方・圧縮した ORM の扱いの説明を、実装に合わせる(文書 3 つ): 着地(直し 1 回)
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 1、差し戻しの直しを終えて完了）
+
+- Done:
+  - 圧縮した ORM のうち、1 枚のまま `ORMTexture` に入れるのを 1 層の BC7 Linear だけにした（615b809c6、`ModelStaging.cpp` の `CreateArmTexturesFromReference`）。ほかの圧縮画像は変更前と同じ分割の処理へ進む。`DebugAllowLooseFallback` が有効なら元画像を読み、無効なら理由をログに出して失敗する。
+  - 文書 3 つ（`AssetImportPipeline.md`・`AssetCookWorkflow.md`・`ImportedOpaqueRuntime.md`）を実装に合わせた（ae5dc6c32）。増分判定の範囲、アルファを 255 にそろえる条件、RGBA8 の ORM の分け方、圧縮した ORM の受け付けと元画像での代用を直した。
+- 判断: `--model-external-images=reference` と `--skip-if-unchanged` の併用は nvmesh v0 に限る。lodgraph は変更前から `--skip-if-unchanged` を受け付けず、`Scripts` にも一括 cook にも lodgraph でこの指定を使う所が無いので、コードは変えずに文書へ明記した。
+- 証拠（`.harness/runs/20261227-210758/`）:
+  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: 先頭 ae5dc6c32 で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U23-verify.txt`: 変更前の関数との差が `outORMTexture` の引数と BC7 Linear の分岐だけであることと、画像の形式ごとに通る行。冒頭の exit_code=1 は FreeType のサブモジュールが未取得だったための構成エラーで、取得した後のビルドは exit_code=0。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+- Notes:
+  - 元画像で代用する動きは、ソースを追って確かめた。アプリは起動していない。
+  - 元画像のルートを指定した設定（Game の既定）では、読み込み時に sRGB を Linear に読み替える。このとき 1 層の BC7 sRGB の ORM は BC7 Linear として 1 枚のまま使われる。画素の値は元画像と同じ読み方になる。文書にも書いた。
+  - nvmesh v0 は元画像のパスを持たないので、代用が有効でも、使えない圧縮形式の ORM では読み込みに失敗する。変更前と同じ動き。
+  - 要起票: `Docs/Architecture/ImportSettings.md` の「cook前の入力照合」と「未変更モデルの再cook省略」が今の実装と合わない（この項目の paths の外）。「画像 decode は行わない」とあるが、v1 の OPAQUE の基本色は指紋の計算でも復号する（`MeshMaterialV1Plan.cpp:308-319`）。「外部画像は model cook の生成対象ではない」「NVTEX の RGBA8 を確認する」とあるが、外部画像も既定で焼き、BC の形式も照合する（`MeshCooker.cpp:2874-2889`、`ModelCookCache.cpp:118-134`）。
