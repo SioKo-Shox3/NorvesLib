@@ -1,6 +1,8 @@
 ﻿#include "TextureAssetSetSpec.h"
 #include "Text/JsonDocument.h"
 #include "Text/UnicodeText.h"
+#include "Asset/AssetManifest.h"
+#include "Asset/CookedAudioFormat.h"
 #include "Asset/CookedSkeletalNameCodec.h"
 #include <algorithm>
 #include <cmath>
@@ -582,7 +584,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 else if (entry.Kind == "audio")
                 {
-                    entry.EntryType = "Aud0";
+                    entry.EntryType = Core::Asset::FormatAssetPackageFourCCText(
+                        Core::Asset::CookedAudioFormatV0::EntryType);
                 }
                 else if (entry.Kind == "raw")
                 {
@@ -610,6 +613,12 @@ namespace NorvesLib::Tools::AssetCook
                 !item.HasMember("entry_type") && entry.Format.find("nvskel.") == 0)
             {
                 entry.EntryType = entry.Format == "nvskel.v1.skinmesh.pnujiw.u32" ? "Skm1" : "Skl0";
+            }
+            if (candidate.Version == 2 && entry.Kind == "audio" &&
+                !item.HasMember("entry_type") && entry.Format.find("nvaud.v1.") == 0)
+            {
+                entry.EntryType = Core::Asset::FormatAssetPackageFourCCText(
+                    Core::Asset::CookedAudioFormatV1::EntryType);
             }
             if (candidate.Version == 2)
             {

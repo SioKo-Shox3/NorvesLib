@@ -1298,6 +1298,10 @@ namespace NorvesLib::Tools::AssetCook
                 error.assign(audioError.data(), audioError.size());
                 return false;
             }
+            for (const auto& warning : audioResult.Warnings)
+            {
+                std::cerr << "警告: " << warning.c_str() << "\n";
+            }
 
             const std::filesystem::path manifestParent = manifestPath.parent_path();
             NorvesLib::Core::Container::AnsiString cookedPackagePath;
@@ -1310,7 +1314,7 @@ namespace NorvesLib::Tools::AssetCook
             NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
             if (!BuildSingleSkeletalEntryPackage(
                     entryName,
-                    NorvesLib::Core::Asset::CookedAudioFormatV0::EntryType,
+                    audioResult.EntryType,
                     audioResult.NvaudBytes,
                     packageBytes,
                     cookedHash,
@@ -1328,11 +1332,11 @@ namespace NorvesLib::Tools::AssetCook
             reference.Format = format;
             reference.CookedPackage = cookedPackagePath;
             reference.EntryName = entryName;
-            reference.EntryType = NorvesLib::Core::Asset::CookedAudioFormatV0::EntryType;
-            reference.EntryTypeText = "Aud0";
+            reference.EntryType = audioResult.EntryType;
+            reference.EntryTypeText = audioResult.EntryTypeText;
             reference.CookedHash = cookedHash;
             reference.CookedHashHex = FormatAssetHashHex(cookedHash);
-            reference.CookedVersion = 0;
+            reference.CookedVersion = audioResult.CookedVersion;
 
             NorvesLib::Core::Container::AnsiString manifestJson;
             if (!BuildMergedManifestJson(manifestPath, {&reference, 1}, manifestJson, error))
@@ -1357,8 +1361,12 @@ namespace NorvesLib::Tools::AssetCook
                       << " nvaud_bytes=" << audioResult.NvaudBytes.size()
                       << " sample_rate=" << audioResult.SampleRate
                       << " channels=" << audioResult.ChannelCount
-                      << " frames=" << audioResult.FrameCount
-                      << "\n";
+                      << " frames=" << audioResult.FrameCount;
+            if (audioResult.bHasLoop)
+            {
+                std::cerr << " loop=[" << audioResult.LoopStartFrame << "," << audioResult.LoopEndFrame << ")";
+            }
+            std::cerr << "\n";
             return true;
         }
         // 地形の警告はコンパイル時の実行文字コードなので、標準エラー用に UTF-8 へ揃える。
@@ -1944,9 +1952,11 @@ namespace NorvesLib::Tools::AssetCook
                     error = "unsupported audio --format";
                     return false;
                 }
-                if (outOptions.EntryTypeText != "Aud0")
+                const bool bV1 = outOptions.Format == Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16;
+                if (outOptions.EntryTypeText != (bV1 ? "Aud1" : "Aud0"))
                 {
-                    error = "--kind audio requires --entry-type Aud0";
+                    error = bV1 ? "--format nvaud.v1.pcm16 には --entry-type Aud1 を指定してください"
+                                : "--format nvaud.v0.pcm16 には --entry-type Aud0 を指定してください";
                     return false;
                 }
             }
