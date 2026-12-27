@@ -22,7 +22,7 @@ namespace NorvesLib::Modules::Audio::Private
         /** 保留の足音定義を適用し、音の定義に変更があれば候補を作り直す。 */
         void Update(float deltaSeconds);
         /**
-         * 音声モジュールの終了時に、借りている SoundSystem、地表の照会元、代替名の供給元を外し、各層の候補と直前のクリップの写し（PCM の共有参照）を手放す。
+         * 音声モジュールの終了時に、借りている SoundSystem、地表の照会元、代替名の供給元を外し、各層の候補と直前のクリップの音声データへの参照を手放す。
          * 足音の定義と診断は保持する。
          */
         void Shutdown();
@@ -58,9 +58,13 @@ namespace NorvesLib::Modules::Audio::Private
         /** 再生に成功した時点のクリップの写し。元のクリップが Unload されても候補との照合に使える。 */
         struct PlayedClip
         {
-            Core::Asset::AssetBlob Pcm;
+            Core::Asset::AssetBlob Payload;
             AudioPcmFormat Format;
             uint64_t FrameCount = 0;
+            bool bStream = false;
+
+            [[nodiscard]] static PlayedClip FromClip(const SoundClip& clip);
+            [[nodiscard]] bool HasSameContent(const PlayedClip& other) const;
         };
 
         struct Layer

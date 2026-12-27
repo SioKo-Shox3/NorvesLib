@@ -2,6 +2,8 @@
 
 #include "Asset/AssetSystem.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Audio/AudioClipResource.h"
+#include "Audio/AudioStreamResource.h"
 #include "Logging/LogMacros.h"
 
 #include <cstring>
@@ -27,7 +29,7 @@ namespace NorvesLib::Modules::Audio::Private
         }
 
         AudioClipLoadResult LoadLooseWave(const Core::Asset::AssetBlob& blob,
-                                          Core::Container::TSharedPtr<AudioClipResource>& outClip)
+                                          SoundClip& outClip)
         {
             const auto* bytes = blob.GetData();
             const size_t size = blob.GetSize();
@@ -130,16 +132,16 @@ namespace NorvesLib::Modules::Audio::Private
             {
                 return AudioClipLoadResult::InvalidPayload;
             }
-            outClip = std::move(clip);
+            outClip = SoundClip(std::move(clip));
             return AudioClipLoadResult::Success;
         }
     } // 無名名前空間
 
     AudioClipLoadResult LoadAudioClip(const Core::Asset::AssetSystem& assets,
                                       Core::Container::AnsiStringView logicalPath,
-                                      Core::Container::TSharedPtr<AudioClipResource>& outClip)
+                                      SoundClip& outClip)
     {
-        outClip.reset();
+        outClip = {};
         const auto resolved = assets.ResolveAsset(logicalPath, Core::Asset::AssetKind::Audio);
         if (!resolved.UsedCooked())
         {
@@ -155,28 +157,31 @@ namespace NorvesLib::Modules::Audio::Private
             }
             return result;
         }
-        const auto parsed = Core::Asset::ParseCookedAudio(resolved.Blob);
+        auto parsed = Core::Asset::ParseCookedAudio(resolved.Blob);
+        if (parsed.Status == Core::Asset::CookedAudioParseStatus::UnsupportedCodec)
+        {
+            return AudioClipLoadResult::UnsupportedCodec;
+        }
         if (!parsed.Succeeded())
         {
             return AudioClipLoadResult::ParseFailed;
         }
-        const AudioPcmFormat format{parsed.Audio.SampleRate, parsed.Audio.ChannelCount,
-                                    parsed.Audio.BitsPerSample, parsed.Audio.BlockAlignment};
-        if (!format.IsSupported())
+        SoundClip clip;
+        switch (parsed.Audio.Codec)
         {
-            return AudioClipLoadResult::UnsupportedFormat;
+        case Core::Asset::CookedAudioCodec::Pcm16:
+            clip = SoundClip(Core::Container::MakeShared<AudioClipResource>(std::move(parsed.Audio)));
+            break;
+        case Core::Asset::CookedAudioCodec::Vorbis:
+            clip = SoundClip(Core::Container::MakeShared<AudioStreamResource>(std::move(parsed.Audio)));
+            break;
+        default:
+            return AudioClipLoadResult::UnsupportedCodec;
         }
-        const auto pcm = parsed.Audio.SourceBlob.TryCreateSubBlob(parsed.Audio.PayloadOffset, parsed.Audio.PayloadSize);
-        if (!pcm.IsValid() || pcm.IsEmpty())
+        if (!clip.IsValid())
         {
             return AudioClipLoadResult::InvalidPayload;
         }
-        auto clip = Core::Container::MakeShared<AudioClipResource>(pcm, format, parsed.Audio.FrameCount);
-        if (!clip || !clip->IsValid())
-        {
-            return AudioClipLoadResult::InvalidPayload;
-        }
-        clip->SetCookedCategory(parsed.Audio.Category);
         outClip = std::move(clip);
         return AudioClipLoadResult::Success;
     }

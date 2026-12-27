@@ -8651,7 +8651,7 @@
 - notes: ロードマップ 2957〜2960・3001〜3004 行、要件 `#### GR74` の P4。別のクラスにする理由: `AudioClipResource` は PCM のサイズ == FrameCount × BlockAlignment を不変条件にする(`AudioClipResource.cpp:50-52,73`。ロードマップの `:130-136` は古い)。今の `OnBufferEnd` と `OnStreamEnd` はどちらも Drained を出し(`XAudio2Backend.cpp:257-265`)、mailbox は同じ voice の出来事を 1 件に合流する(`AudioBackend.h:66-69`)ので、消費の通知を mailbox に流すと終わりの Drained を飲み込む。専用のスレッドは `m_Voices` の再配置(`XAudio2Backend.cpp:87-90`)と DestroyVoice の競合が破綻点なので作らない(1 秒を超えるヒッチで途切れるのは受け入れる)。`AssetSystem::ResolveAsset`(`AssetSystem.cpp:211`)はパッケージを全部読むので、ファイルの範囲読みは使わない(G12 の GR111 の後の任意の拡張)。`CreateVoice` の記述(バス・リバーブの送り)が固まってから入れるため G16-GR73-REVERB-OCCLUSION の後にした(ロードマップ 3032 行の「先に入った側へ合わせる」を直列にした)。XAudio2 の部分はビルドの確かめまでで、実機は G16-GR74-STREAM-CHECK。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: ストリームの voice の寿命と Public API なので評価者を通す。
 
 ## G16-GR74-SOUND-STREAM-WIRE: v1 の音(PCM16 のループ・音量・分類と Vorbis のストリーム)をバンクの読み込みから SoundSystem まで通し、ストリームも PCM と同じ SoundInstance として鳴らす
-- status: todo
+- status: done
 - after: G16-GR74-STREAM-VOICE, G16-GR74-VORBIS-COOK, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR74, GR95
 - needs-gr: GR72

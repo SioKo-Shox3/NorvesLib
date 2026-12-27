@@ -112,9 +112,9 @@ namespace NorvesLib::Modules::Audio
     struct AudioVoiceDesc
     {
         bool bLoop = false;
-        uint32_t LoopBeginFrame = 0;
-        uint32_t LoopLengthFrames = 0;   // 0 はループ開始から末尾まで。
-        uint32_t StartFrame = 0;
+        uint64_t LoopBeginFrame = 0;
+        uint64_t LoopLengthFrames = 0;   // 0 はループ開始から末尾まで。
+        uint64_t StartFrame = 0;
         float MaxPitchSemitones = 12.0f; // 上げられるピッチの上限。12 半音は周波数比 2.0。
         AudioBusId OutputBus = AudioBusId::Se; ///< 作成時の送り先のバス。
         float ReverbSendGain = 0.0f; ///< リバーブの submix への送りの線形倍率 [0, 1]。0 なら送らない。作成時だけ使う。
