@@ -22,7 +22,8 @@ namespace NorvesLib::Core::Asset
         Audio = 4,
         Skeleton = 5,
         Animation = 6,
-        World = 7
+        World = 7,
+        Material = 8
     };
 
     enum class AssetManifestParseStatus : uint8_t
