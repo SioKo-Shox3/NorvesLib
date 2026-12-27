@@ -69,6 +69,17 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 | `removed_components` | 除去した小さな成分の数 |
 | `removed_component_triangles`、`removed_component_area` | 除去した成分に含まれる三角形の総数と合計面積 |
 
+`cook_report.json` の各行の `simplify` 欄には今回の cook で静的メッシュを[簡略化した結果](#静的メッシュを簡略化してから焼く)を記録する。`skipped` の行、簡略化を行わなかった行、モデル以外の行では `null` になる。
+
+| `simplify` 直下の項目 | 意味 |
+|---|---|
+| `input`、`output` | 簡略化の前後の値。各項目は上の `repair` の `input` と `output` の表を参照 |
+| `target_triangles`、`reached_target` | 目標の三角形数と、`output.triangles` が目標以下になったかどうか |
+| `error_absolute`、`error_relative` | 頂点座標と同じ単位で表した簡略化の誤差と、入力の境界ボックスの対角の長さに対する比 |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `crack` | 同じ位置の頂点を溶接して数えた境界辺が増えたかどうか |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
 各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
@@ -483,7 +494,7 @@ AssetCook は次の順で処理します。
 3. `dropSmallComponents` を指定した場合は条件に合う成分をすべて除きます。三角形が 1 枚も残らなければ cook は失敗します。
 4. `weld` が `true` なら、全属性が一致する頂点を溶接します。作り直す法線も元の値で比べます。その後、残った三角形が使う頂点だけを詰め直します。
 5. 無効な法線を作り直します。継ぎ目の両側で同じ位置の法線を作り直すときは、両側の面を使って向きを求めます。
-6. `clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
+6. `lod` で目標を指定した場合は簡略化します。その後、`clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
 
 静的モデルをソースから直接読み込む場合（loose）は修復しません。`repair` にキーがあると、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` と 1 回警告します。骨格モデルの cook では中身のある `repair` を指定するとエラーになります。
 
@@ -495,3 +506,39 @@ AssetCook は次の順で処理します。
 - `removed_components` は除去した小さな成分の数です。その成分に含まれる三角形の総数が `removed_component_triangles`、合計面積が `removed_component_area` です。
 
 [一括 cook のレポート](#一括-cook-のレポート)では修復前後の値を `input` と `output` に分け、`removed_degenerate` と `removed_duplicate` の末尾に `_triangles` を付けます。
+
+### 静的メッシュを簡略化してから焼く
+
+モデルの隣に `<source>.import.json` を置き、次のように書くと、簡略化前の三角形数の 15% を目標にします。
+
+```json
+{"version":1,"lod":{"targetRatio":0.15}}
+```
+
+枚数で指定する場合は `targetRatio` の代わりに `targetTriangles` を使います。`lod` を省略するか `"lod": {}` と書くと簡略化しません。各キーの範囲と既定値は [ImportSettings.md の「lod 節」](ImportSettings.md#lod-節) を参照してください。
+
+AssetCook は取り込み時の変換を適用し、`repair` の指定があれば修復してから簡略化します。この場合、`targetRatio` の基準は修復後の三角形数です。`clustered` では簡略化したメッシュをクラスタに分けます。`lodgraph` では簡略化したメッシュを最も細かい段として LOD の階層を焼き込みます。
+
+数十万枚の三角形を持つ高密度のメッシュには `--format nvmesh.v1.mesh3d.pnt.u32.lodgraph` を使います。読み込み時に、焼き込んだ階層のうち常駐するフォールバックの段を最も粗い段として追加します。影とレイトレーシングにはこの段の索引範囲を使うので、影専用のメッシュを別に用意する必要はありません。
+
+中身のある `lod` を指定すると、骨格モデルの cook と実行時の読み込みはエラーになります。静的モデルをソースから直接読み込む場合（loose）は、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=lod path=<設定ファイルのパス>` と 1 回警告し、簡略化しません。
+
+誤差の上限などで三角形数が目標まで減らなくても cook は成功します。標準エラー出力の `MESH_SIMPLIFY` の行で、実際に残った三角形数と誤差を確認できます。項目名が `_in` で終わる値は簡略化前、`_out` で終わる値は簡略化後のものです。
+
+| 項目 | 意味 |
+|---|---|
+| `asset` | モデルの論理パス |
+| `target`、`reached` | 目標の三角形数。`triangles_out` が目標以下なら `reached=1`、超えていれば `reached=0` |
+| `triangles_in`、`triangles_out` | 三角形数 |
+| `vertices_in`、`vertices_out` | 頂点数 |
+| `components_in`、`components_out` | 頂点を共有してつながる成分の数 |
+| `boundary_edges_in`、`boundary_edges_out` | 三角形が 1 枚だけ接する境界辺の数 |
+| `non_manifold_edges_in`、`non_manifold_edges_out` | 三角形が 3 枚以上接する非多様体辺の数 |
+| `error_absolute` | meshoptimizer が返す誤差。法線や UV の重みを反映し、頂点座標と同じ単位で表す。元の頂点から簡略化後の面までの最大距離とは異なる |
+| `error_relative` | `error_absolute` を境界ボックスの対角の長さで割った値。簡略化前の三角形が使う頂点から境界ボックスを求め、対角の長さが 0 なら 0 とする |
+| `max_normal_angle_degrees`、`max_uv_distance` | 法線の最大変化角（度）と UV0 の最大のずれ |
+| `milliseconds` | 簡略化とずれの計測にかかった時間（ミリ秒） |
+
+簡略化前の三角形が使う各頂点から簡略化後の各面への最近点を求め、最短距離との差が `error_absolute` ＋ 対角の長さ × `1e-6` 以内の面で、最近点の法線と UV0 を重心座標で補間します。頂点ごとに元の法線との角度と元の UV0 からの距離を別々に最小化し、それぞれ全頂点での最大値を報告します（元の法線がゼロなら角度の集計から除き、補間後の法線がゼロなら 180 度とします）。
+
+成分と辺を数えるときは、UV の継ぎ目でも同じ位置の頂点を溶接して扱います。境界辺が増えると、亀裂が生じた可能性を示す警告 `MESH_SIMPLIFY_CRACK` に `asset`、`boundary_edges_in`、`boundary_edges_out` が出ます。この警告だけで cook が失敗することはありません。
