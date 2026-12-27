@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "textures": {
+    "albedo": null,
+    "normal": null,
+    "length": "Assets/Materials/Fur/phantom_length.png",
+    "flow": "Assets/Materials/Fur/phantom_flow.png",
+    "densityClump": "Assets/Materials/Fur/phantom_density_clump.png",
+    "region": "Assets/Materials/Fur/phantom_region.png"
+  },
+  "fur": {
+    "layerCount": 32,
+    "maxLengthMeters": 0.02,
+    "lengthScale": 1,
+    "strandDensity": 1024,
+    "clumpSize": 0.01,
+    "clumpStrength": 0.5,
+    "rootRadius": 0.5,
+    "tipRadius": 0.1,
+    "thicknessExponent": 1,
+    "undercoatColor": [
+      0.05,
+      0.04,
+      0.03
+    ],
+    "undercoatAlbedoMix": 0.5,
+    "aoRoot": 0.5,
+    "aoExponent": 1,
+    "tilt": 0.3,
+    "lodLevels": [],
+    "wetDarken": 0.38,
+    "wetDesaturate": 0.3,
+    "wetRoughness": 0.3,
+    "wetGloss": 1.0,
+    "wetLengthCollapse": 0.3,
+    "wetThicken": 0.5,
+    "wetClump": 0.6,
+    "wetSag": 0.3
+  },
+  "regions": [
+    {
+      "rootDarkness": 0,
+      "tipBrightness": 0,
+      "lengthScale": 1,
+      "thicknessScale": 1,
+      "wetSusceptibility": 1,
+      "primaryShift": -0.1,
+      "secondaryShift": 0.1,
+      "primaryExponent": 80,
+      "secondaryExponent": 20
+    }
+  ]
+}

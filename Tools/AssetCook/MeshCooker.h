@@ -6,6 +6,7 @@
 #include "Container/Span.h"
 #include "Resource/SkeletalImportOptions.h"
 #include "SkeletalImportReport.h"
+#include "MeshProcessing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -105,6 +106,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t RootPageMinLODLevel = 0;
         uint32_t MaxPageBytes = 0;
         uint32_t LargestGroupBytes = 0;
+        bool bRepaired = false;
+        MeshRepairReport Repair;
     };
 
     struct SkeletalCookResult

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "Container/Span.h"
+#include "MeshProcessing.h"
 #include "Resource/SkeletalImportOptions.h"
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,9 @@ namespace NorvesLib::Tools::AssetCook
         bool bDecodeAttempted = false;
         uint32_t DecodeStatus = 0;
         Core::Skeletal::SkeletalGltfDecodeReport Report;
+        // 静的メッシュの修復前後の指標。出力まで成功したときだけ記録する。
+        bool bMeshRepaired = false;
+        MeshRepairReport MeshRepair;
     };
     enum class SkeletalImportOutcome { Failed, PayloadReady, CacheHit };
     // cookでbaseColorFactorをアルベドへ焼いた材質の記録。スキン描画が材質の色を読まない間の暫定。

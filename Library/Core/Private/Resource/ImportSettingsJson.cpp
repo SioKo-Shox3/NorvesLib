@@ -229,6 +229,60 @@ namespace NorvesLib::Core::AssetImport
             result = ReadBool(mesh.FindMember("flipU"), settings.bFlipU);
             return result == SettingsResult::Success ? ReadBool(mesh.FindMember("flipV"), settings.bFlipV) : result;
         }
+        SettingsResult ReadRepair(const JsonValue& repair, MeshRepairImportSettings& out)
+        {
+            if (!repair.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* fields[] = {"weld", "removeDegenerate", "recomputeNormals", "dropSmallComponents"};
+            auto result = CheckFields(repair, fields);
+            if (result != SettingsResult::Success || repair.GetObjectSize() == 0)
+            {
+                return result;
+            }
+            out.bRequested = true;
+            result = ReadBool(repair.FindMember("weld"), out.bWeld);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            result = ReadBool(repair.FindMember("removeDegenerate"), out.bRemoveDegenerate);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            constexpr const char* modes[] = {"off", "invalid"};
+            result = ReadEnum(repair.FindMember("recomputeNormals"), modes, out.RecomputeNormals);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            const auto drop = repair.FindMember("dropSmallComponents");
+            if (!drop.IsValid())
+            {
+                return SettingsResult::Success;
+            }
+            constexpr const char* limits[] = {"maxTriangles", "maxAreaRatio"};
+            result = CheckFields(drop, limits);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            double triangles = 0;
+            result = ReadNumber(drop.FindMember("maxTriangles"), triangles);
+            if (result != SettingsResult::Success)
+            {
+                return result;
+            }
+            if (triangles < 1 || triangles > UINT32_MAX || std::floor(triangles) != triangles)
+            {
+                return SettingsResult::InvalidValue;
+            }
+            out.bDropSmallComponents = true;
+            out.MaxComponentTriangles = static_cast<uint32_t>(triangles);
+            return ReadNumber(drop.FindMember("maxAreaRatio"), out.MaxComponentAreaRatio);
+        }
         SettingsResult ReadUtf8Text(const JsonValue& value, Container::AnsiString& out)
         {
             if (!value.IsString())
@@ -718,9 +772,9 @@ namespace NorvesLib::Core::AssetImport
         return SettingsResult::Success;
     }
 
-    static SettingsResult ParseGeometrySettings(const JsonValue& root, ImportSettings& outSettings, bool allowMaterial)
+    static SettingsResult ParseGeometrySettings(const JsonValue& root, ImportSettings& outSettings, bool bDocument)
     {
-        auto result = CheckSettingsHeader(root, allowMaterial);
+        auto result = CheckSettingsHeader(root, bDocument);
         if (result != SettingsResult::Success)
         {
             return result;
@@ -746,14 +800,32 @@ namespace NorvesLib::Core::AssetImport
         {
             return result;
         }
+        result = ReadRepair(root.FindMember("repair"), candidate.Repair);
+        if (result != SettingsResult::Success)
+        {
+            return result;
+        }
+        const auto lod = root.FindMember("lod");
+        if (lod.IsValid())
+        {
+            if (!lod.IsObject())
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
+            candidate.bLodSectionPresent = lod.GetObjectSize() != 0;
+            if (bDocument && candidate.bLodSectionPresent)
+            {
+                return SettingsResult::UnsupportedFeature;
+            }
+        }
         result = CheckMeta(root.FindMember("meta"));
         if (result != SettingsResult::Success)
         {
             return result;
         }
-        for (const char* name : {"repair", "lod", "material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
+        for (const char* name : {"material", "collision", "clip", "audio", "skinnedLod", "surfaceSamples"})
         {
-            if (allowMaterial && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
+            if (bDocument && (std::strcmp(name, "material") == 0 || std::strcmp(name, "clip") == 0 ||
                 std::strcmp(name, "skinnedLod") == 0 || std::strcmp(name, "surfaceSamples") == 0))
             {
                 continue;
