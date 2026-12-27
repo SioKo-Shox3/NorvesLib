@@ -358,8 +358,14 @@ namespace Game::GameModes
             }
             UpdateMaterial(*skin);
         }
-        m_Seconds = capture.IsEnabled() ? capture.GetEpochSeconds() : m_Seconds + worldDeltaSeconds;
+        const bool bAtOrBeforeEpoch = capture.IsEnabled() && capture.GetEpochFrames() == 0;
+        m_Seconds = bAtOrBeforeEpoch ? 0.0 : m_Seconds + worldDeltaSeconds;
 #if NORVES_BUILD_DEVELOPMENT
+        if (bAtOrBeforeEpoch && capture.IsEpochActive())
+        {
+            // 次の Tick で基準フレームの終わりの濡れ度を 0 秒として記録する。
+            m_NextWetnessLogSeconds = 0.0;
+        }
         if (coat && m_ShakeAtSeconds >= 0.0f && m_Seconds >= m_ShakeAtSeconds &&
             (!capture.IsEnabled() || capture.IsEpochActive()))
         {
