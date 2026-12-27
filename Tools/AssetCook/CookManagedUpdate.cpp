@@ -221,6 +221,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 Text parseError;
                 snap.bManifestParsed = LoadManifest(snap.Manifest.Value.Data, snap.ParsedManifest, parseError);
+                if (!snap.bManifestParsed &&
+                    snap.ParsedManifest.GetParseStatus() == Core::Asset::AssetManifestParseStatus::InvalidProvenance)
+                {
+                    op.Error = std::move(parseError);
+                    return false;
+                }
             }
             for (size_t i = 0; i < request.Assets.size(); ++i)
             {
@@ -464,7 +470,16 @@ namespace NorvesLib::Tools::AssetCook
                     !CaptureStagedCookOutputRecord(snap.Plans[assetIndex], stages[i], fragment, record, op.Error) ||
                     record.Outputs.empty() || (request.bLegacyTextureManifest && record.Outputs.size() != 1))
                 {
-                    return Fail(op.Error, "update_staged_capture");
+                    const auto detail = op.Error;
+                    Fail(op.Error, "update_staged_capture");
+                    op.Error += ": ";
+                    op.Error += snap.Plans[assetIndex].Context.Request.LogicalPath;
+                    if (!detail.empty())
+                    {
+                        op.Error += ": ";
+                        op.Error += detail;
+                    }
+                    return false;
                 }
                 if (!AddCookReportOutputs(request, assetIndex, record.Outputs, diagnostics[i], op.Error))
                 {

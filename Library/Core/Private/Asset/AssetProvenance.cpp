@@ -227,11 +227,17 @@ namespace NorvesLib::Core::Asset
             return CheckText(field.AsString(), path, error);
         }
 
-        bool ReadField(const JsonValue& field, AnsiString& text, const FieldPath& path, AnsiString& error, TextRule)
+        constexpr const char* HashError = "ハッシュは 0〜9 と a〜f を使って 16 桁で指定してください";
+
+        bool ReadField(const JsonValue& field, AnsiString& text, const FieldPath& path, AnsiString& error, TextRule rule)
         {
             if (!CheckJsonText(field, path, error))
             {
                 return false;
+            }
+            if ((rule == TextRule::OptionalHash || rule == TextRule::RequiredHash) && field.AsString().empty())
+            {
+                return Fail(error, path, HashError);
             }
             text = field.AsString();
             return true;
@@ -359,7 +365,7 @@ namespace NorvesLib::Core::Asset
                 uint64_t hash = 0;
                 if (!TryParseAssetHashHex(text, hash))
                 {
-                    return Fail(error, path, "ハッシュは 0〜9 と a〜f を使って 16 桁で指定してください");
+                    return Fail(error, path, HashError);
                 }
             }
             return true;

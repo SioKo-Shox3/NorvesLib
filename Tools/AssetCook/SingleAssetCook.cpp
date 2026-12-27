@@ -1373,14 +1373,17 @@ namespace NorvesLib::Tools::AssetCook
                     error += name.c_str();
                     return false;
                 }
-                const Core::Container::AnsiStringView text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                auto& manifest = manifests.emplace_back(name, AssetSystem(root));
-                if (!manifest.Assets.LoadManifestFromJsonText(ToCoreString(text), name))
+                Core::Asset::AssetManifest parsed;
+                if (!parsed.LoadFromJsonUtf8({bytes.data(), bytes.size()}, name))
                 {
                     error = Utf8Text(u8"参照先の manifest を解析できません。");
                     error += name.c_str();
+                    error += ": ";
+                    error += parsed.GetParseError().c_str();
                     return false;
                 }
+                auto& manifest = manifests.emplace_back(name, AssetSystem(root));
+                manifest.Assets.SetManifest(parsed);
                 // 出力目録と同じファイルなら、統合後に残る行だけを検査する。
                 std::error_code ec;
                 const bool sameManifest = SameMaterialFile(manifestPath, absolute, ec);

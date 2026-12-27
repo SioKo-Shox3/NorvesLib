@@ -54,11 +54,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return Fail(error, "manifest_read");
             }
-            C::String text;
-            if (!DecodeSkeletalRoleUtf8Text({reinterpret_cast<const char*>(bytes.data()), bytes.size()}, text) ||
-                !manifest.LoadFromJsonText(text))
+            if (!manifest.LoadFromJsonUtf8({bytes.data(), bytes.size()}))
             {
-                return Fail(error, "existing_manifest_invalid");
+                Fail(error, "existing_manifest_invalid");
+                error += ": ";
+                error += manifest.GetParseError();
+                return false;
             }
             return true;
         }

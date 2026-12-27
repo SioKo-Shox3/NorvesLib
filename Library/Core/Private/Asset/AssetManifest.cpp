@@ -373,25 +373,14 @@ namespace NorvesLib::Core::Asset
 
     bool AssetManifest::LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName)
     {
-        Reset();
-        m_bLoadAttempted = true;
-
         JsonDocument document;
-        Container::String parseError;
-        if (!JsonDocument::TryParse(jsonText, document, &parseError))
-        {
-            Container::AnsiString message("JSON parse failed");
-            if (!sourceName.empty())
-            {
-                message += " in ";
-                message += ToAnsiString(sourceName);
-            }
+        return LoadFromDocument(JsonDocument::TryParse(jsonText, document) ? &document : nullptr, sourceName);
+    }
 
-            SetParseFailure(AssetManifestParseStatus::ParseError, message);
-            return false;
-        }
-
-        return LoadFromDocument(document);
+    bool AssetManifest::LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName)
+    {
+        JsonDocument document;
+        return LoadFromDocument(JsonDocument::TryParseUtf8(bytes, document) ? &document : nullptr, sourceName);
     }
 
     AssetManifestResolveResult AssetManifest::Resolve(Container::AnsiStringView logicalPath,
@@ -466,9 +455,24 @@ namespace NorvesLib::Core::Asset
         return decision;
     }
 
-    bool AssetManifest::LoadFromDocument(const JsonDocument &document)
+    bool AssetManifest::LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName)
     {
-        const JsonValue root = document.GetRoot();
+        Reset();
+        m_bLoadAttempted = true;
+        if (!document)
+        {
+            Container::AnsiString message("JSON parse failed");
+            if (!sourceName.empty())
+            {
+                message += " in ";
+                message += ToAnsiString(sourceName);
+            }
+
+            SetParseFailure(AssetManifestParseStatus::ParseError, message);
+            return false;
+        }
+
+        const JsonValue root = document->GetRoot();
         if (!root.IsObject())
         {
             SetParseFailure(AssetManifestParseStatus::RootNotObject, Container::AnsiStringView("manifest root must be an object"));
@@ -636,7 +640,7 @@ namespace NorvesLib::Core::Asset
                     message += logicalPath;
                     message += " reason=";
                     message += reason;
-                    SetParseFailure(AssetManifestParseStatus::InvalidField, message);
+                    SetParseFailure(AssetManifestParseStatus::InvalidProvenance, message);
                     NORVES_LOG_ERROR("AssetManifest", "MANIFEST_PROVENANCE_INVALID logical=%s reason=%s",
                                      logicalPath.c_str(), reason.c_str());
                     return false;

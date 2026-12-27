@@ -2,6 +2,7 @@
 
 #include "Asset/AssetPackageFormat.h"
 #include "Asset/AssetProvenance.h"
+#include "Container/Span.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
@@ -38,7 +39,8 @@ namespace NorvesLib::Core::Asset
         AssetsNotArray,
         RequiredFieldMissing,
         InvalidField,
-        DuplicateAsset
+        DuplicateAsset,
+        InvalidProvenance
     };
 
     enum class AssetManifestResolveStatus : uint8_t
@@ -197,6 +199,7 @@ namespace NorvesLib::Core::Asset
         void Reset();
 
         [[nodiscard]] bool LoadFromJsonText(const Container::String &jsonText, Container::AnsiStringView sourceName = {});
+        [[nodiscard]] bool LoadFromJsonUtf8(Container::Span<const uint8_t> bytes, Container::AnsiStringView sourceName = {});
         [[nodiscard]] AssetManifestParseStatus GetParseStatus() const noexcept { return m_ParseStatus; }
         [[nodiscard]] const Container::AnsiString &GetParseError() const noexcept { return m_ParseError; }
         [[nodiscard]] bool IsLoaded() const noexcept { return m_bLoaded; }
@@ -217,7 +220,7 @@ namespace NorvesLib::Core::Asset
                                                                                Container::AnsiStringView reason = {});
 
     private:
-        bool LoadFromDocument(const JsonDocument &document);
+        bool LoadFromDocument(const JsonDocument *document, Container::AnsiStringView sourceName);
         bool AddReference(const AssetCookedReference &reference);
         void SetParseFailure(AssetManifestParseStatus status, Container::AnsiStringView message);
 

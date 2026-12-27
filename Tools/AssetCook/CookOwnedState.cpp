@@ -34,6 +34,15 @@ namespace NorvesLib::Tools::AssetCook
             error.append(code);
             return false;
         }
+        bool FailProvenance(StateText& error, const StateText& logicalPath, const StateText& detail)
+        {
+            Fail(error, "invalid_record_fields");
+            error += " provenance が不正です logical_path=";
+            error += logicalPath;
+            error += " reason=";
+            error += detail;
+            return false;
+        }
         bool TextValid(StateView text, bool bAllowEmpty = false)
         {
             if ((!bAllowEmpty && text.empty()) || text.size() > MaximumCookStateStringBytes)
@@ -197,9 +206,10 @@ namespace NorvesLib::Tools::AssetCook
                     }
                     if (row.bHasProvenance)
                     {
-                        if (!Core::Asset::ValidateAssetProvenance(row.Provenance, error))
+                        StateText detail;
+                        if (!Core::Asset::ValidateAssetProvenance(row.Provenance, detail))
                         {
-                            return false;
+                            return FailProvenance(error, row.LogicalPath, detail);
                         }
                     }
                     else if (row.Provenance != Core::Asset::AssetProvenance{})
@@ -388,11 +398,27 @@ namespace NorvesLib::Tools::AssetCook
                    ReadText(value.FindMember("logical"), key.LogicalPath) && ReadText(value.FindMember("kind"), kind) &&
                    Core::Asset::TryParseAssetKind(kind, key.Kind) && ReadText(value.FindMember("variant"), key.Variant);
         }
-        bool ReadOutput(const JsonValue& value, CookRecordedOutput& out)
+        bool ReadOutput(const JsonValue& value, CookRecordedOutput& out, StateText& error)
         {
             const bool bRig = value.HasMember("rig");
             const bool bVideo = value.HasMember("video");
-            const bool bProvenance = value.HasMember("provenance");
+            CookStateKey key;
+            if (!ReadKey(value.FindMember("key"), key))
+            {
+                return false;
+            }
+            bool bProvenance = false;
+            for (size_t i = 0; i < value.GetObjectSize(); ++i)
+            {
+                if (KeyName(value.GetMemberName(i), "provenance"))
+                {
+                    if (bProvenance)
+                    {
+                        return FailProvenance(error, key.LogicalPath, "provenance: キーが重複しています");
+                    }
+                    bProvenance = true;
+                }
+            }
             if ((bRig && bVideo) ||
                 !Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
                                "cooked_version", "package_size", "package_hash", "skeletal", bRig ? "rig" : nullptr,
@@ -400,10 +426,9 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            CookStateKey key;
             auto& row = out.Reference;
             uint64_t type = 0;
-            if (!ReadKey(value.FindMember("key"), key) || !Hex(value.FindMember("source_hash"), row.SourceHash) ||
+            if (!Hex(value.FindMember("source_hash"), row.SourceHash) ||
                 !ReadText(value.FindMember("format"), row.Format) ||
                 !ReadText(value.FindMember("package"), row.CookedPackage) ||
                 !ReadText(value.FindMember("entry"), row.EntryName) || !Hex(value.FindMember("entry_type"), type) ||
@@ -461,7 +486,7 @@ namespace NorvesLib::Tools::AssetCook
                 StateText detail;
                 if (!Core::Asset::TryParseAssetProvenance(value.FindMember("provenance"), row.Provenance, detail))
                 {
-                    return false;
+                    return FailProvenance(error, row.LogicalPath, detail);
                 }
                 row.bHasProvenance = true;
             }
@@ -484,7 +509,7 @@ namespace NorvesLib::Tools::AssetCook
                    Number(metadata.FindMember("submeshes"), m.SubmeshCount) &&
                    Number(metadata.FindMember("slots"), m.MaterialSlotCount);
         }
-        bool ReadRecord(const JsonValue& value, CookOwnedRecord& out, size_t& total)
+        bool ReadRecord(const JsonValue& value, CookOwnedRecord& out, size_t& total, StateText& error)
         {
             auto& r = out.Record;
             if (!Shape(value, {"primary", "schema", "dependency_schema", "revision", "dependency_hash", "outputs"}) ||
@@ -506,7 +531,7 @@ namespace NorvesLib::Tools::AssetCook
             for (size_t i = 0; i < outputs.GetArraySize(); ++i)
             {
                 CookRecordedOutput output;
-                if (!ReadOutput(outputs.GetArrayElement(i), output))
+                if (!ReadOutput(outputs.GetArrayElement(i), output, error))
                 {
                     return false;
                 }
@@ -758,9 +783,13 @@ namespace NorvesLib::Tools::AssetCook
         for (size_t i = 0; i < records.GetArraySize(); ++i)
         {
             CookOwnedRecord record;
-            if (!ReadRecord(records.GetArrayElement(i), record, total))
+            if (!ReadRecord(records.GetArrayElement(i), record, total, error))
             {
-                return Fail(error, "invalid_record_fields");
+                if (error.empty())
+                {
+                    return Fail(error, "invalid_record_fields");
+                }
+                return false;
             }
             candidate.Records.push_back(std::move(record));
         }
