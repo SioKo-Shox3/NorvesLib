@@ -419,6 +419,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurGBufferEncoding.cpp
     Private/Rendering/FurMaterialGpu.cpp
     Private/Rendering/FurMaterialAsset.cpp
+    Private/Rendering/FurPathTracingMaterial.h
+    Private/Rendering/FurPathTracingMaterial.cpp
     Private/Rendering/FurCoatDynamics.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp

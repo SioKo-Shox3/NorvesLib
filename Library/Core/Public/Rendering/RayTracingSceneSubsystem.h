@@ -103,6 +103,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryProxies MegaGeometry の proxy の配列。nullなら packet.Scene.MegaGeometryProxies を読む
          * @param meshProxies インスタンシング描画の物体IDの照合に使う MeshProxy の配列。nullなら packet.Scene.MeshProxies を読む
          *        （差分の同期ではパケットが全量を持たないので、GameThread の SceneView の配列を渡す）
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          * @return 有効なスナップショットを構築できた場合true
          */
         bool BuildFrameSnapshot(const MeshResources* meshResources,
@@ -110,7 +111,8 @@ namespace NorvesLib::Core::Rendering
                                 const MaterialResources* materialResources = nullptr,
                                 const MegaGeometryResources* megaGeometryResources = nullptr,
                                 const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies = nullptr,
-                                const Container::VariableArray<MeshProxy>* meshProxies = nullptr);
+                                const Container::VariableArray<MeshProxy>* meshProxies = nullptr,
+                                bool bPathTracing = false);
 
         /**
          * @brief MegaGeometry（岩・小屋など）のインスタンスを、パケットのレイトレーシングシーンの末尾へ足す（全量の同期）
@@ -118,6 +120,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryResources LOD0 を解決するリソース。nullなら何もしない
          * @param megaProxies 足す proxy の配列（全量）
          * @param packet 足し先のフレームスナップショット
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          *
          * 全量の配列を毎回読む経路（--mega-scene-full-sync）。すでにあるメッシュのインスタンスと MegaGeometry を合わせて、
          * AppendMegaGeometryInstancesFromMirror と同じ規則で選ぶ（外れたメッシュのインスタンスはパケットから除く）。
@@ -125,7 +128,8 @@ namespace NorvesLib::Core::Rendering
         void AppendMegaGeometryInstances(const MeshResources* meshResources,
                                          const MegaGeometryResources* megaGeometryResources,
                                          const Container::VariableArray<MegaGeometryProxy>& megaProxies,
-                                         FramePacket& packet);
+                                         FramePacket& packet,
+                                         bool bPathTracing = false);
 
         /**
          * @brief 差分の同期の MegaGeometry のインスタンスを、席ごとの配列から選んでパケットの末尾へ足す（RenderThread）
@@ -133,6 +137,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryResources LOD0 を解決するリソース。nullなら MegaGeometry は足さない（メッシュには規則を当てる）
          * @param mirror RenderThread の写し。NoteDrawn の後（前の変換が決まった後）に渡す
          * @param packet 足し先のフレームスナップショット（描くパケット）
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          *
          * 席（SceneSlot）ごとの配列は、TLAS のインスタンスの入力（境界・変換・前の変換・マスク・物体 ID・メッシュ）を持ち、
          * 写しが前に見た版から数えた変わった席だけを直す（直せないときは作り直す）。変わらない席は写しを読まない。
@@ -143,7 +148,8 @@ namespace NorvesLib::Core::Rendering
         void AppendMegaGeometryInstancesFromMirror(const MeshResources* meshResources,
                                                    const MegaGeometryResources* megaGeometryResources,
                                                    const MegaGeometryMirror& mirror,
-                                                   FramePacket& packet);
+                                                   FramePacket& packet,
+                                                   bool bPathTracing = false);
 
         /**
          * @brief RenderThread でインスタンスの選別と並べ替えを終えた後、連番のパストレーサー用の草を足す。
@@ -407,7 +413,8 @@ namespace NorvesLib::Core::Rendering
         /** @brief 席の入力とメッシュの GPU データから、インスタンスをパケットの末尾へ足す */
         static void AppendMegaInstance(const MegaGeometry::MegaMeshGPUData& gpuData,
                                        const MegaSlotEntry& entry,
-                                       FramePacket& packet);
+                                       FramePacket& packet,
+                                       bool bPathTracing);
 
         /** @brief 写しの変わった席で席ごとの配列を直す（直せないときは作り直す）。直した席の数を返す */
         uint32_t SyncMegaSlots(const MegaGeometryMirror& mirror,

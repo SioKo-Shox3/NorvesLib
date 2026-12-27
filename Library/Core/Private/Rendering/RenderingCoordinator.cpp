@@ -30,6 +30,7 @@
 #include "Rendering/FrameCaptureReadbackHelper.h"
 #include "Rendering/FramePacket.h"
 #include "Rendering/FrameUseRing.h"
+#include "Rendering/FurPathTracingMaterial.h"
 #include "Rendering/GrassPathTracingCards.h"
 #include "Rendering/HdrTestPattern.h"
 #include "Rendering/IViewPass.h"
@@ -1535,10 +1536,16 @@ namespace NorvesLib::Core::Rendering
             return hash;
         }
 
+        bool IsSequenceFrame(const FramePacket& packet)
+        {
+            return packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        }
+
         /** @brief 主ビューの不透明描画の範囲から、スキンの RT インスタンスをコンポーネントのサブメッシュごとに一度ずつ足す */
         void AppendRayTracingSkinnedInstances(FramePacket& packet,
                                               const DrawCommandView& opaqueCommands,
-                                              const MaterialResources* materialResources)
+                                              const MaterialResources* materialResources,
+                                              bool bPathTracingSequence)
         {
             if (packet.SkinnedMeshFrameLeases.empty())
             {
@@ -1611,6 +1618,10 @@ namespace NorvesLib::Core::Rendering
                 const MaterialResourceData* materialData =
                     materialResources ? materialResources->GetData(draw.MaterialHandle) : nullptr;
                 instance.Material = MakeRayTracingHitMaterialSnapshot(materialData);
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
                 instance.Instance.customIndex = static_cast<uint32_t>(instances.size());
                 instance.Instance.mask = draw.bCastShadow
                     ? RayTracingInstanceMaskShadowCaster : RayTracingInstanceMaskNonShadowCaster;
@@ -1716,15 +1727,16 @@ namespace NorvesLib::Core::Rendering
                                                        const MaterialResources* materialResources,
                                                        const MegaGeometryResources* megaGeometryResources,
                                                        const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies,
-                                                       const Container::VariableArray<MeshProxy>* meshProxies)
+                                                       const Container::VariableArray<MeshProxy>* meshProxies,
+                                                       bool bPathTracing)
     {
         const bool bSkyOcclusionEnabled = packet.Scene.SkyOcclusion.bEnabled;
         packet.RayTracingScene.Clear();
 
         const DrawCommandView opaqueCommands =
             DrawCommandView::FromRange(packet.DrawCommands, packet.OpaqueCommandRange);
-        const bool bResolveInstanceObjectIds =
-            packet.bHasMainCamera && packet.Scene.MainCamera.SequenceFrame != 0;
+        const bool bSequenceFrame = IsSequenceFrame(packet);
+        const bool bPathTracingSequence = bPathTracing && bSequenceFrame;
         for (const DrawCommand& command : opaqueCommands)
         {
             const DrawParams& draw = command.Draw;
@@ -1787,7 +1799,7 @@ namespace NorvesLib::Core::Rendering
             // 連番の1フレームでは前の値を物体ごとに固定するため、インスタンシング描画の各instanceの
             // 元の物体IDをMeshProxyとの照合で求める。連番でなければ従来どおり描画の値を使う。
             Container::VariableArray<uint64_t> instanceObjectIds;
-            if (bResolveInstanceObjectIds && draw.bInstanced)
+            if (bSequenceFrame && draw.bInstanced)
             {
                 ResolveInstancedDrawObjectIds(meshProxies ? *meshProxies : packet.Scene.MeshProxies,
                                               packet, draw, instanceObjectIds);
@@ -1861,6 +1873,10 @@ namespace NorvesLib::Core::Rendering
                                 packet.InstanceData[dataIndex].ObjectColor,
                                 sizeof(instance.Material.ObjectColor));
                 }
+                if (bPathTracingSequence)
+                {
+                    ApplyFurPathTracingMaterial(materialData, instance.Material);
+                }
                 if (instance.Material.bAlphaMasked)
                 {
                     const float instanceCoverage = bHasInstanceData
@@ -1891,13 +1907,13 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
-        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources);
+        AppendRayTracingSkinnedInstances(packet, opaqueCommands, materialResources, bPathTracingSequence);
         if (megaGeometryResources)
         {
             AppendMegaGeometryInstances(meshResources,
                                         megaGeometryResources,
                                         megaGeometryProxies ? *megaGeometryProxies : packet.Scene.MegaGeometryProxies,
-                                        packet);
+                                        packet, bPathTracing);
         }
 
         return true;
@@ -1907,7 +1923,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const Container::VariableArray<MegaGeometryProxy>& megaProxies,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         if (!megaGeometryResources)
         {
@@ -1956,7 +1973,7 @@ namespace NorvesLib::Core::Rendering
                 continue;
             }
             MakeMegaSlotEntry(&proxy, meshBounds.Find(proxy.MegaMeshHandle), entry);
-            AppendMegaInstance(*gpuData, entry, packet);
+            AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
         stats.MegaInstances = stats.Instances - stats.MeshInstances;
@@ -1967,7 +1984,8 @@ namespace NorvesLib::Core::Rendering
         const MeshResources* meshResources,
         const MegaGeometryResources* megaGeometryResources,
         const MegaGeometryMirror& mirror,
-        FramePacket& packet)
+        FramePacket& packet,
+        bool bPathTracing)
     {
         SelectionStats stats;
         stats.PatchedSlots = SyncMegaSlots(mirror, megaGeometryResources, stats.bRebuilt);
@@ -2045,7 +2063,7 @@ namespace NorvesLib::Core::Rendering
                     ++stats.NotReady;
                     continue;
                 }
-                AppendMegaInstance(*gpuData, entry, packet);
+                AppendMegaInstance(*gpuData, entry, packet, bPathTracing);
             }
         }
         stats.Instances = static_cast<uint32_t>(packet.RayTracingScene.Instances.size());
@@ -2213,7 +2231,8 @@ namespace NorvesLib::Core::Rendering
 
     void RayTracingSceneSubsystem::AppendMegaInstance(const MegaGeometry::MegaMeshGPUData& gpuData,
                                                       const MegaSlotEntry& entry,
-                                                      FramePacket& packet)
+                                                      FramePacket& packet,
+                                                      bool bPathTracing)
     {
         // GBuffer ではクラスタ単位で GPU が選ぶが、光線には影に使う段（既定は LOD0）をそのまま見せる（点光源の影と同じ範囲）。
         // 表面色は MegaGeometryPass の GBuffer と同じく材質の BaseColor を instance 色とし、texture は白とみなす。
@@ -2262,6 +2281,10 @@ namespace NorvesLib::Core::Rendering
             instance.Material.EmissiveColor[channel] = material.EmissiveColor[channel];
         }
         instance.Material.EmissiveLuminanceNits = material.EmissiveLuminanceNits;
+        if (bPathTracing && IsSequenceFrame(packet))
+        {
+            ApplyFurPathTracingMaterial(material, instance.Material);
+        }
         // 地形の混ぜ合わせ: RTGI が当たりの点の重みと層の平均の色から当たりの色を決める（値はシーンで 1 組）
         const MegaGeometry::MegaTerrainBlend& terrain = material.TerrainBlend;
         if (terrain.bEnabled)
@@ -6728,7 +6751,8 @@ namespace NorvesLib::Core::Rendering
                         nullptr,
                         m_CurrentPacket->MeshDelta.bActive && m_MainSceneView
                             ? &m_MainSceneView->GetMeshProxies()
-                            : nullptr))
+                            : nullptr,
+                        m_MainViewRenderer == RenderingMainViewRenderer::PathTracing))
                 {
                     NORVES_LOG_WARNING("RayTracingSceneSubsystem", "FramePacketのレイトレーシングscene "
                                                                    "snapshotを構築できませんでした");
@@ -7765,7 +7789,7 @@ namespace NorvesLib::Core::Rendering
                         &m_RenderResources->Meshes(),
                         &m_RenderResources->MegaGeometry(),
                         m_MegaMirror,
-                        *packet);
+                        *packet, m_MainViewRenderer == RenderingMainViewRenderer::PathTracing);
                 }
                 if (m_RenderResources && m_Device && m_Device->GetCapabilities().RayTracing.bAccelerationStructure)
                 {
