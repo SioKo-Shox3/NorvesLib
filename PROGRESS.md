@@ -20540,3 +20540,72 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: 無し。
 - Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の文の直しと、`--asset-set` の確かめ。
 - Notes: 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を読み込むと「保存」のボタンが出るが、押すと「開発ビルドでのみ保存できます」と表示されて必ず失敗する（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
+- U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
+- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
+- U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
+- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
+- U7 実行時の FurMaterialAsset: 着地(直し 0 回)
+- U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
+- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)
+- U9 使い方の文書と全体の確かめ: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 5、完了）
+  - 資産の種類に `Material = 8`（文字列 `material`）を足し、cook 済みのファー材質の形式 NVMAT v0（`nvmat.v0.fur`・`Mat0`）の読み書きと `Docs/Architecture/NVMATv0.md` を置いた。
+  - `.furmat.json` の読み書き（`FurMaterialJson`）を、cook と実行時で共通に使う。
+  - `AssetCook` の単体 cook と `--asset-set` が材質を扱う。参照するマップの形式が違うか sRGB なら失敗し、マップの `cooked_hash` を材質に埋める。
+  - 合成の材質 `Assets/Materials/Fur/phantom.furmat.json`、4×4 の一様なマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、そろったら描画用の材質を作るか更新する。
+  - Rendering3DTest に「ファー材質の編集」の画面を足した。`--imgui` を付けたときだけ開き、値の調整・スキンへの割り当て・試験用の濡れ度・JSON への保存ができる。
+- 証拠（5a8d84b で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した単体 cook 9 通り。正常な参照・`albedo` と `normal` を含む参照・参照用の目録を省いた場合は成功した。sRGB の長さマップ・線形の `albedo`・参照先なし・範囲外の値・未定義のキーは、理由を示して失敗した。長さマップを変えて焼き直すと、材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わった。
+  - `.harness/runs/20261227-141136/build-release-objs.txt`: Release で `FurMaterialAsset.cpp`・`FurMaterialEditView.cpp`・`Rendering3DTestRoutine.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+- 未確認:
+  - `--asset-set` で材質を焼いた結果と、マップを変えたときの自動の焼き直し。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+  - NVMAT の読み込みがファイルの破損（magic・版・長さ・予約・ハッシュなど）を拒否する動き。コードを読んで確かめた。
+  - 実行時の読み込み、画面の操作、保存。アプリを起動しない決まりなので動かしていない。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。
+  - 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+  - テクスチャの単体 cook は `--manifest` の目録を 1 行で書き直す（今回の変更より前からの動き）。材質の単体 cook は、既存の目録に行を足す。
+- U10 材質の単体 cook で、ほかの資産や入力のファイルを上書きしない: 着地(直し 0 回)
+- U11 参照したマップを 1 枚でも読めなければ材質を作らず失敗にする: 着地(直し 0 回)
+- U12 ファー材質の編集画面を --imgui を付けたときだけ登録する: 着地(直し 0 回)
+- Done: 評価者の指摘 3 件を直した。材質の単体 cook は、`--out` が入力・目録・ほかの資産のパッケージと同じファイルなら何も書かずに失敗する。実行時は、参照したマップを 1 枚でも読めなければ失敗とし、材質を作らず、前の材質も変えない。「ファー材質の編集」の画面は `--imgui` を付けたときだけ登録する。
+- 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
+- Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
+- Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 6、続きあり）
+- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 7、完了）
+- Done: 評価者の指摘 3 件の直し（反復 6）に合わせて `Docs/Architecture/NVMATv0.md` を更新した。`--out` に指定できないファイル、マップを 1 枚でも読めないときの失敗、編集画面が `--imgui` を付けたときだけ開くことを書いた。これで計画の単位はすべて終わり。
+- 証拠（664dc3129 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/build-release-objs-2.txt`: Release で `FurMaterialAsset.cpp`・`GameApplicationHandler.cpp`・`Rendering3DTestRoutine.cpp`・`FurMaterialEditView.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+  - 指摘ごとの確かめは反復 6 の `-U10-verify.txt`・`-U11-verify.txt`・`-U12-verify.txt`。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、マップを読めないときの失敗を含む実行時の動き、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 反復 5 の項目に書いた手順のほか、`Game.exe --scene=rendering3dtest --animation-debug` では「ファー材質の編集」が出ないことを見る。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 8、統合ブランチの取り込みを終えて完了）
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、動画の cook との衝突 10 ファイルを解いた。材質と動画の両方の処理を残し、材質の版は 3、動画と音声の版は統合ブランチの 4 のまま。`AssetKind` は Material = 8・Video = 10 で、9 は衝突形状のために空けてある。
+- 証拠（取り込みのコミット c878c64bb で回した）:
+  - `.harness/runs/20261227-141136/material-cook-check-merge.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込み、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
+- Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
+- U14 実行時に sRGB のマップを受け付けず、材質の読み込みを失敗にする: 着地(直し 1 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 9、sRGB のマップの差し戻しを直して完了）
+- Done: 実行時の `FurMaterialAsset` が、`albedo` 以外の枠（normal・length・flow・densityClump・region）に sRGB のテクスチャを受け付けなくなった。目録の登録形式はマップの読み込みを頼む前に、実際の形式は届いた後に調べ、sRGB なら材質を作る前・更新する前に `Failed` にする。理由には枠の名前・論理パス・線形の形式で焼き直すことが出る。`Docs/Architecture/NVMATv0.md` の実行時の節も合わせた。
+- 確かめ: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`（Debug の `AssetCook` と `Game`。exit=0、警告とエラーは 0 件）。Release は `FurMaterialAsset.cpp` のコンパイルだけを確かめた（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U14-verify.txt`。exit=0）。ctest は回さない決まり。実行時に拒否する動きはコードを追って確かめただけで、動かしてはいない。
+- 採った判断: 登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。ミップは焼くときに線形光で平均されているので、長さや向きの値がずれる。
+- 採った判断: `} // namespace ...` の終端コメントは `Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 人が見るときの見どころ: 反復 8 の見どころに加えて、`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録で材質を読み込むと、「ファー材質の編集」に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し（評価待ち）。
+
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、変換済みの材質を読み込むと「保存」が表示されますが、押すと必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out one/a.nvpkg --manifest one/m.json` へ順に変換すると、目録に 2 件が残ったまま最初の音声が上書きされます（`iter-6.out.txt:205`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: スロット 0 と 1 に同じ材質を個別に設定し、編集画面で 1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が消えます。その後 0 を変更すると 1 も変わります（`FurMaterialEditView.cpp:320,337`、`SkinnedMeshComponent.cpp:744–745`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定して cook 済みの材質を読むと、「保存」を押せますが必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
