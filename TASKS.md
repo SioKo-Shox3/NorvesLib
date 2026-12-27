@@ -6616,7 +6616,7 @@
 - notes: 要件 `#### GR94` の受け入れ確認（ロードマップ 2645〜2651 行）。撮影の役が `CaptureScene.ps1` の終了の待ち方と合わないときは、`CaptureScene.ps1` に地図の撮影の引数を足すか、`BuildMap.ps1` から Game を直接起動してよい（引数の名前は G12-GR94-MAP-CAPTURE・G12-GR94-MAP-COMPOSE-COOK で決めた形に合わせる）。合成のシーン（地面と立方体 4 個）は G12-GR92-PREFAB-FILE の `--load-scene` のシーンで置いてよい。高密度のメッシュが多いと撮影の負荷が高い（ロードマップ 2766 行）。撮影を開いて目で確かめる。違ったら G12-GR94-MAP-CAPTURE・G12-GR94-MAP-COMPOSE-COOK の paths の範囲で直す。
 
 ## G12-GR105-MODEL-TEXTURE-COOK: モデル（glTF・GLB）の cook が材質のテクスチャを役割ごとの BC とタイル配置（NVTEX v0.2）で焼き、AI 生成の 4K の材質を仮想テクスチャで読める形にする
-- status: doing
+- status: blocked
 - after: TEST-REMOVE-1114
 - gr: GR105
 - needs-gr: GR29, GR88
