@@ -20544,3 +20544,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - done-when (2) に要るため、`paths` に無い `CookOutputPackage.cpp`・`CookCacheDecision.cpp` と新しい `VorbisImporter.{h,cpp}`、文書 3 つも変えた。
   - G16-GR95-IMPORT-SETTINGS の要起票 2 件（`gain_db` の `0` と `-0` で出力が変わる）は、v1 の書き出しで `-0` を `0` にそろえたので解消した。起票は不要。
 - U8 全ページの終了位置を、パケットの長さから数えたフレーム数と照合する: 着地(直し 1 回)
+
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 1、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 3 件を直した（437677290）。
+  - `.ogg` の全ページについて、書かれている終了位置を、そこまでの音声パケットの長さから数えたフレーム数と照合する（新しい `Tools/AssetCook/VorbisPageCheck.{h,cpp}`）。終了位置が途中で戻るファイルは `audio_vorbis_page_position` で失敗する。
+  - 先頭のフレームを捨てる必要があるファイルは `audio_vorbis_start_offset` で失敗する。受け付けたファイルは復号した最初のフレームが再生の先頭になるため、`EncoderDelay` には 0 を書く（区別できない場合は下の Notes）。
+  - `VorbisImporter.{h,cpp}` の英語の閉じコメントを消し、`NVAUDv1.md` と `AssetCookWorkflow.md` のエラーの説明を合わせた。
+- 証拠（`.harness/runs/20261227-172217/`）:
+  - `verify-G16-GR74-VORBIS-COOK-AssetCook.txt`: 437677290 で Debug の `AssetCook` をビルドし、終了コード 0。ctest の行は回していない（試験は作らない・回さない決まり）。
+  - `manual-G16-GR74-VORBIS-COOK-U8-vorbis-check.txt`: 復号と検査の関数だけを小さくビルドして呼んだ記録。libvorbis で作った 84 本は全フレームを復号でき、ページやパケットを加工した 17 本も期待どおりの結果だった。差し戻しで挙がった 2 つの入力（最終ページの終了位置が 1、先頭の 448 フレームを捨てる）はどちらも失敗になる。
+  - `verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`: 532a8391d と同じコードで Debug の `Game` をビルドし、終了コード 0。その後のコードの変更は `Tools/AssetCook` だけで、`Game` はこれを使わない。
+- 未確認: `AssetCook.exe` で `.ogg` をパッケージまで書き出した結果と、2 回の cook でバイト列が一致すること。コードを読んで確かめただけである。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes: 開始位置の検査は、上の run 20261227-155807 の Notes から変わった。最初の音声ページが最終ページでもある短い `.ogg` だけは、開始位置のずれと末尾の切り詰めを区別できない。最後の音声パケットに収まる差は、末尾の切り詰めとして受け付ける。
