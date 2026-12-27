@@ -702,15 +702,16 @@ function Invoke-CookEntry {
     if (($asset.logical_path -ne $LogicalPath) -or ($asset.cooked_package -ne $CookedPackage)) {
         throw "AssetCook のマニフェストが一覧と食い違います: $LogicalPath"
     }
-    # モデルの後には GLB の埋め込み画像が並び、衝突形状がある場合は末尾に 1 件だけ続く。
+    # モデルに続く行は論理パス順なので、衝突形状は埋め込み画像の前後どちらにも現れる。
     $embeddedAssets = @($cookedAssets | Select-Object -Skip 1)
-    for ($index = 0; $index -lt $embeddedAssets.Count; $index++) {
-        $embedded = $embeddedAssets[$index]
+    $seenCollision = $false
+    foreach ($embedded in $embeddedAssets) {
         # 衝突形状のパスは画像の接頭辞にも一致するため、両方のパスが一致したら衝突形状としてだけ扱う。
         $hasCollisionPaths = (Test-OrdinalEqual $embedded.logical_path "$LogicalPath.collision") -and
             (Test-OrdinalEqual $embedded.cooked_package "$CookedPackage.collision.nvpkg")
-        if ($hasCollisionPaths -and ($index -eq ($embeddedAssets.Count - 1)) -and
+        if ($hasCollisionPaths -and (-not $seenCollision) -and
             (Test-OrdinalEqual $Kind "model") -and (Test-OrdinalEqual $embedded.kind "collision")) {
+            $seenCollision = $true
             continue
         }
         if ($hasCollisionPaths -or ($embedded.kind -ne "texture") -or (-not $embedded.logical_path.StartsWith("$LogicalPath.")) `
