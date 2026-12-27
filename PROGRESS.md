@@ -21137,3 +21137,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes:
   - voice の作成・開始の失敗では記録を進めない（完了条件のとおり）。特定のクリップだけが voice の作成でいつも失敗する定義では、クリップが 2 本だと、もう片方が鳴った後にそのクリップを選び続ける。
+
+- U1 予算超過でレポートを保存できなかったとき、保存の失敗と理由を表示する: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-COOK-INPUT-P1（run 20261227-204324 の反復 1、完了）
+- Done: 予算を超えた `--asset-set` でレポートを保存できなかったとき、存在しない保存先を案内せず、次の 1 行を stderr に出すようにした（4cf6bba6f）。`%s` には `CookTextureAssetSetWithOutcome` が返した `error` が入る。
+  - `AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: %s`
+  - レポートを保存できたときの表示、終了コード 2、予算超過以外の結果の表示と終了コードは変えていない。
+- コードを追って確かめたこと（`<RuntimeRoot>.reports` が通常のファイルの場合。実行はしていない）:
+  1. `WriteCookBatchReport`（`CookBatchReport.cpp`）は `.reports` があると見て `N::Directory` を呼ぶ。開いた相手がフォルダではないので `ObserveHandle`（`CookManagedStoreNative.h`）が失敗し、理由は `cook_managed_store: type_reparse_or_identity` になる。`ReportDirectory` への代入は関数の最後にしか無いので、空のまま戻る。
+  2. `CookTextureAssetSetWithOutcome`（`TextureAssetSetCook.cpp`）は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。
+  3. `TextureAssetSetCli.cpp` は `ReportDirectory` が空なので `cook_report_directory=` を出さず、`AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: budget_exceeded; report: cook_managed_store: type_reparse_or_identity` を出して終了コード 2 にする。
+  - `N::Direct` の失敗のように理由が空のときは、末尾が `report: ` で終わる。保存に失敗したことは文に残る。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-204324/verify-1.txt`・`verify-2.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
