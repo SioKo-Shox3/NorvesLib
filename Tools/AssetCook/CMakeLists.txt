@@ -174,6 +174,7 @@ add_library(AssetCookLib STATIC
     ModelCookCache.cpp
     ModelCookCache.h
     GeometryInspection.cpp
+    ModelAnalysis.cpp
     GeometryInspection.h
     ImageInspection.cpp
     ImageInspection.h

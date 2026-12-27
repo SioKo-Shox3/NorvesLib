@@ -13,6 +13,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
     [[nodiscard]] bool BuildRigSingleOutputs(const SingleAssetCookRequest&, Core::Container::Span<const uint8_t>,
                                              bool bInventoryOnly,
                                              Core::Container::VariableArray<RigSplitCookEntry>& out,
-                                             Core::Container::AnsiString& error);
-    [[nodiscard]] bool CookRigSingleAsset(const SingleAssetCookRequest&, Core::Container::AnsiString& error);
+                                             Core::Container::AnsiString& error,
+                                             SkeletalCookDiagnostics* outSkeletal = nullptr);
+    [[nodiscard]] bool CookRigSingleAsset(const SingleAssetCookRequest&, Core::Container::AnsiString& error,
+                                          SkeletalCookDiagnostics* outSkeletal);
 } // namespace NorvesLib::Tools::AssetCook::Detail

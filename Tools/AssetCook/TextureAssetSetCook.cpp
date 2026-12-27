@@ -9,7 +9,11 @@
 #include "CookOutputSetGuard.h"
 #include "CookOutputPaths.h"
 #include "CookPathIdentity.h"
+#include "MeshCooker.h"
+#include "Asset/AssetManifest.h"
+#include "Asset/AssetPackageFormat.h"
 #include "Text/JsonDocument.h"
+#include <algorithm>
 #include <fstream>
 #include <exception>
 #include <utility>
@@ -27,11 +31,11 @@ namespace NorvesLib::Tools::AssetCook
             error.append(code);
             return Result::Error;
         }
-        bool ReadSpecBytes(const std::filesystem::path& path, Bytes& bytes)
+        bool ReadBytes(const std::filesystem::path& path, Bytes& bytes, uint64_t maxSize)
         {
             std::ifstream file(path, std::ios::binary | std::ios::ate);
             const auto size = file.tellg();
-            if (!file || size <= 0 || static_cast<uintmax_t>(size) > MaximumCookStateBytes)
+            if (!file || size <= 0 || static_cast<uintmax_t>(size) > maxSize)
             {
                 return false;
             }
@@ -54,11 +58,143 @@ namespace NorvesLib::Tools::AssetCook
                 return Result::Error;
             }
         }
-        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error)
+        struct CookReportSource
+        {
+            uint64_t Size = 0, ContentHash = 0;
+        };
+        struct CookReportContext
+        {
+            std::filesystem::path Manifest;
+            Core::Container::VariableArray<SingleAssetCookRequest> Assets;
+            Core::Container::VariableArray<CookReportSource> Sources;
+            Core::Container::VariableArray<Text> AvailableTextures;
+
+            void AddTexture(const Core::Asset::AssetCookedReference& reference)
+            {
+                if (reference.Kind == Core::Asset::AssetKind::Texture)
+                {
+                    AvailableTextures.push_back(reference.LogicalPath);
+                }
+            }
+        };
+
+        void PrepareTextureReport(CookReportContext& context, const std::filesystem::path& manifest,
+                                  Core::Container::Span<const CookPreparedPlan> plans)
+        {
+            try
+            {
+                context.Sources.resize(plans.size());
+                for (size_t i = 0; i < plans.size(); ++i)
+                {
+                    const auto& files = plans[i].Context.Dependencies.Files;
+                    if (!files.empty() && files[0].Role == CookDependencyRole::Source && files[0].bPresent)
+                    {
+                        context.Sources[i] = {files[0].Size, files[0].ContentHash};
+                    }
+                    for (const auto& output : plans[i].Outputs)
+                    {
+                        context.AddTexture(output.ExpectedIdentity);
+                    }
+                }
+                context.Manifest = manifest;
+            }
+            catch (...)
+            {
+                // 計画の一部しか読めなかった場合は照合しない。
+                context.Manifest.clear();
+            }
+        }
+
+        bool ReadVerifiedReportSource(const std::filesystem::path& path, const CookReportSource& source, Bytes& bytes)
+        {
+            return ReadBytes(path, bytes, source.Size) && bytes.size() == source.Size &&
+                   Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size()) == source.ContentHash;
+        }
+
+        void PopulateMissingTextures(CookReportContext& context, CookBatchReport& report)
+        {
+            auto& available = context.AvailableTextures;
+            try
+            {
+                if (context.Manifest.empty())
+                {
+                    return;
+                }
+                // 初回の予算超過では runtime ごと未作成なので、計画の出力だけで照合する。
+                if (std::filesystem::exists(context.Manifest))
+                {
+                    Bytes bytes;
+                    Core::Asset::AssetManifest manifest;
+                    Text error;
+                    if (!ReadBytes(context.Manifest, bytes, MaximumCookStateBytes) ||
+                        !Detail::ManagedTransaction::LoadManifest({bytes.data(), bytes.size()}, manifest, error))
+                    {
+                        return;
+                    }
+                    for (size_t i = 0; i < manifest.GetReferenceCount(); ++i)
+                    {
+                        context.AddTexture(manifest.GetReference(i));
+                    }
+                }
+                std::sort(available.begin(), available.end());
+            }
+            catch (...)
+            {
+                // 公開済みの manifest を確認できなければ全行を不明のままにする。
+                return;
+            }
+            for (size_t i = 0; i < report.Assets.size(); ++i)
+            {
+                auto& row = report.Assets[i];
+                auto& anomalies = row.Metrics.Anomalies;
+                if (!anomalies.bAnalyzed)
+                {
+                    continue;
+                }
+                try
+                {
+                    const auto& asset = context.Assets[i];
+                    Bytes bytes;
+                    if (!ReadVerifiedReportSource(asset.InputPath, context.Sources[i], bytes))
+                    {
+                        continue;
+                    }
+                    if (asset.Format == "nvmesh.v0.mesh3d.pnt.u32.clustered" ||
+                        IsSupportedSkeletalCookFormat(asset.Format))
+                    {
+                        Text error;
+                        anomalies.bTextureReferencesKnown = CollectModelV0TextureReferences(
+                            bytes, row.LogicalPath, anomalies.ReferencedTextures, error);
+                    }
+                    if (!anomalies.bTextureReferencesKnown)
+                    {
+                        continue;
+                    }
+                    Core::Container::VariableArray<Text> missing;
+                    for (const auto& texture : anomalies.ReferencedTextures)
+                    {
+                        if (!std::binary_search(available.begin(), available.end(), texture))
+                        {
+                            missing.push_back(texture);
+                        }
+                    }
+                    row.MissingTextures = std::move(missing);
+                    row.bMissingTexturesKnown = true;
+                }
+                catch (...)
+                {
+                    // この行だけを不明のままにして、ほかの行の照合を続ける。
+                }
+            }
+        }
+
+        Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error,
+                        CookReportContext& reportContext)
         {
 #if !defined(_WIN32)
             (void)request;
             (void)out;
+            (void)reportContext;
             return Fail(error, "windows_required");
 #else
             if (request.SpecPath.empty() || request.RuntimeRoot.empty())
@@ -96,7 +232,7 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "source_root_missing_or_reparse");
             }
             Bytes bytes;
-            if (!ReadSpecBytes(specPath, bytes))
+            if (!ReadBytes(specPath, bytes, MaximumCookStateBytes))
             {
                 return Fail(error, "spec_read_or_size");
             }
@@ -166,7 +302,8 @@ namespace NorvesLib::Tools::AssetCook
                 records = std::move(ran.Records);
             }
             Core::Container::VariableArray<CookAssetBudget> budgets;
-            Core::Container::VariableArray<SingleAssetCookRequest> assets;
+            // managed が借りる配列を、結果にかかわらずレポートの照合まで保持する。
+            auto& assets = reportContext.Assets;
             Core::Container::VariableArray<uint64_t> revisions;
             Core::Container::VariableArray<CookPreparedPlan> plans;
             for (const auto& entry : spec.Textures)
@@ -264,21 +401,25 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (spec.Version == 2)
             {
+                PrepareTextureReport(reportContext, manifest, plans);
                 managed.Budgets = budgets;
                 managed.TotalBudget = spec.TotalBudget;
                 managed.Report = request.Report;
             }
             CookManagedBootstrapOutcome candidate;
+            const auto finish = [&](Result result)
+            {
+                out = std::move(candidate);
+                return result;
+            };
             if (observation.Owner.bFinalRuntimeRootPresent && observation.bRuntimeRootClaimed)
             {
                 switch (UpdateCookManagedAssetSet(managed, candidate, error))
                 {
                 case CookManagedUpdateResult::NoChange:
-                    out = std::move(candidate);
-                    return Result::NoChange;
+                    return finish(Result::NoChange);
                 case CookManagedUpdateResult::Updated:
-                    out = std::move(candidate);
-                    return Result::Updated;
+                    return finish(Result::Updated);
                 case CookManagedUpdateResult::NeedsRecovery:
                     return Result::NeedsRecovery;
                 case CookManagedUpdateResult::CommittedButError:
@@ -298,8 +439,7 @@ namespace NorvesLib::Tools::AssetCook
             switch (BootstrapCookManagedAssetSet(managed, candidate, error))
             {
             case CookManagedBootstrapResult::Created:
-                out = std::move(candidate);
-                return Result::Created;
+                return finish(Result::Created);
             case CookManagedBootstrapResult::NeedsRecovery:
                 return Result::NeedsRecovery;
             case CookManagedBootstrapResult::CommittedButError:
@@ -381,9 +521,14 @@ namespace NorvesLib::Tools::AssetCook
             auto selected = request;
             selected.Report = request.Report ? request.Report : &local;
             *selected.Report = {};
-            auto result = CookImpl(selected, out, error);
+            CookReportContext reportContext;
+            auto result = CookImpl(selected, out, error, reportContext);
             auto& report = *selected.Report;
             const bool succeeded = result == Result::Created || result == Result::Updated || result == Result::NoChange;
+            if (report.bEnabled && reportContext.Assets.size() == report.Assets.size())
+            {
+                PopulateMissingTextures(reportContext, report);
+            }
             report.bFailed = !succeeded;
             report.Error = error;
             if (!succeeded && report.BudgetErrors && !report.bWarnBudget)

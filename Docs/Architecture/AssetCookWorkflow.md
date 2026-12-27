@@ -30,6 +30,34 @@ The final manifest defaults to:
 
 未所有の既存runtime rootは拒否する。新しいrootの初期化時には、その親に管理情報の `.norves-assetcook` が作られる。同じ入力での再実行は `unchanged` となり、runtimeのbytesと更新時刻を変えない。包みはnativeの標準出力を転送しないため、結果表示は直接呼び出して確認する。復旧が必要な場合は `AssetCook --recover --runtime-root <root>` を実行し、その親workspaceにある保留中の処理を復旧する。
 
+## 一括 cook のレポート
+
+spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算・異常を `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に記録する。`cooked` と `skipped` のどちらでも、nvmesh v0/v1、骨格 v0（nvskel v0）、骨格 v1（nvskel v1 の skinmesh）のパッケージを解析する。対象外の種別や解析できなかった行の `anomalies` は `null` になる。
+
+`anomalies` の各欄は次のとおり。件数は対象となる頂点・三角形または texel を数え、利用できない属性の欄は `null` になる。
+
+- `invalid_normals`: 長さが 1 から外れた、または非有限の法線を持つ頂点数。
+- `zero_area_triangles`: 面積が 0、または非有限の座標を含む三角形数。面積 0 の判定は、座標の差の丸めと頂点の並び順に左右されない。
+- `uv_out_of_range`: UV が `[0,1]` の範囲外または非有限である頂点数。UV がないときは `null`。
+- `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
+- `weight_sum_off` は重みの合計と 1 の差が許容差を超える頂点と、非有限の重みを含む頂点を数える。`zero_influence` は正の重みがない頂点を数える。両者は独立に判定するため、正の重みがない頂点は両方に含まれる。影響データがないときは両方 `null`。
+- `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
+- `lost_weight_sum` と `lost_weight_max` は影響の縮約で失った重みの合計と、1 頂点あたりの最大値を示す。骨格 v0・v1 の `cooked` の行には、実際の cook で入力をデコードした結果を記録する。予算超過で終わっても値は残る。asset-set の spec には縮約の方針を指定する欄がなく、現在は常に `Strict` で 5 本目以降の影響を持つ入力を拒否する。このため、骨格を cook した行では両方とも 0 になる。`skipped` の行や nvmesh の行では両方 `null`。
+
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+
+nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
+
+計画時と一致した行では、材質の参照を集める。nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも照合で読んだ入力の glTF から、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。どちらの v0 でも、参照は照合で読んだ glTF/GLB 本体だけから求め、外部の `.bin` は読み直さない。そのため、cook の計画を立てた後に `.bin` だけが短くなったり、なくなったり、中身が変わったりしても、一覧は `.bin` が変わらないときと同じになる。参照を読めない場合も、その行だけ `null` になる。
+
+nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み画像から texture を作らない。骨格 v0 の cook はどの埋め込み画像からも texture を作らない。これらの画像も、同じ論理パスの texture が spec にも公開済みの manifest にもなければ、欠落として並ぶ。
+
+予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
+
+外部画像の source ファイル自体がない場合は依存関係の収集で cook が失敗し、その画像は `missing_textures` に報告されない。
+
+法線の長さと重みの合計の許容差はそれぞれ `1e-3`、UV ラスタは `1024×1024`、重みの量子化は 8 bit。これらは要件の設計案における**仮の値**である。異常の検出は警告として扱い、終了コードを変えない。予算超過時の終了コード `2` とは別である。
+
 ## Current Silver Texture Formats
 
 The direct Rendering3DTest Silver asset set cooks these five textures from

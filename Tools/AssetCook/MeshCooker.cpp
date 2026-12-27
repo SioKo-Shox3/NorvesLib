@@ -1111,9 +1111,31 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool BuildLogicalTextureReference(AnsiStringView logicalModelPath, AnsiStringView imageUri, const char* label,
-                                          AnsiString& outReference, AnsiString& error)
+        bool BuildEmbeddedTextureReference(AnsiStringView logicalModelPath, uint32_t imageIndex,
+                                           Gltf::DataUriMime mime, AnsiString& outReference, AnsiString& error)
         {
+            outReference = AnsiString(logicalModelPath) + ".img" + FormatInteger(imageIndex) +
+                (mime == Gltf::DataUriMime::Png ? ".png" : ".jpg");
+            if (!ValidateRelativePath(outReference, "埋め込み画像の論理パス", error))
+            {
+                error = "埋め込み画像の論理パスが不正です。モデルの論理パスには、印字できる ASCII 文字だけを使い、"
+                        "空の区間や . と .. を含まない、/ 区切りの相対パスを指定してください。";
+                return false;
+            }
+            return true;
+        }
+
+        bool BuildLogicalTextureReference(AnsiStringView logicalModelPath, const Gltf::ImageSource& image,
+                                          uint32_t imageIndex, const char* label, AnsiString& outReference,
+                                          AnsiString& error)
+        {
+            if (image.GetKind() != Gltf::ImageSourceKind::ExternalFile)
+            {
+                return BuildEmbeddedTextureReference(logicalModelPath, imageIndex, image.GetMime(), outReference, error);
+            }
+
+            const auto uri = image.GetExternalUri();
+            const AnsiStringView imageUri(reinterpret_cast<const char*>(uri.data()), uri.size());
             if (!ValidateRelativePath(logicalModelPath, "model logical path", error) ||
                 !ValidateRelativePath(imageUri, label, error))
             {
@@ -1128,6 +1150,81 @@ namespace NorvesLib::Tools::AssetCook
             }
             outReference.append(imageUri.data(), imageUri.size());
             return ValidateRelativePath(outReference, "material texture reference", error);
+        }
+
+        // cook とレポートで共通の画像番号の検査。UV や拡張の制限は nvmesh の cook 側で検査する。
+        bool ResolveTextureImageIndex(const JsonValue& root, const JsonValue& textureInfo, const char* label,
+                                      uint32_t& imageIndex, AnsiString& error)
+        {
+            uint32_t textureIndex = 0;
+            const JsonValue textures = root.FindMember("textures");
+            if (!TryReadRequiredUInt32(textureInfo, "index", textureIndex) || !textures.IsArray() ||
+                textureIndex >= textures.GetArraySize())
+            {
+                error = AnsiString(label) + " のテクスチャの番号が不正です。";
+                return false;
+            }
+
+            const JsonValue texture = textures.GetArrayElement(textureIndex);
+            const JsonValue images = root.FindMember("images");
+            if (!texture.IsObject() || !TryReadRequiredUInt32(texture, "source", imageIndex) || !images.IsArray() ||
+                imageIndex >= images.GetArraySize())
+            {
+                error = AnsiString(label) + " のテクスチャが参照する画像の番号が不正です。";
+                return false;
+            }
+            return true;
+        }
+
+        bool ResolveTextureImage(const JsonValue& root, uint32_t imageIndex, const char* label,
+                                 const Gltf::BufferSet& buffers, Gltf::ImageSource& image, AnsiString& error)
+        {
+            const auto imageResult = Gltf::ImageSource::Resolve(root, imageIndex, buffers, image);
+            if (imageResult != Gltf::ImageSourceResult::Success)
+            {
+                error = AnsiString(label) + " の画像の取得元が不正です。";
+                return false;
+            }
+            return true;
+        }
+
+        // 計画時に全画像の範囲と形式を検査し、照合で glTF/GLB 本体が計画時と同じことを確認済み。
+        // bufferView の範囲は再検査せず、画像番号と MIME 型から論理パスを作る。
+        bool ResolveReportTextureReference(const JsonValue& root, const JsonValue& textureInfo,
+                                           AnsiStringView logicalPath, AnsiString& outReference, AnsiString& error)
+        {
+            uint32_t imageIndex = 0;
+            if (!ResolveTextureImageIndex(root, textureInfo, "material", imageIndex, error))
+            {
+                return false;
+            }
+
+            const auto descriptor = root.FindMember("images").GetArrayElement(imageIndex);
+            if (descriptor.FindMember("uri").IsValid())
+            {
+                const Gltf::BufferSet emptyBuffers;
+                Gltf::ImageSource image;
+                if (!ResolveTextureImage(root, imageIndex, "material", emptyBuffers, image, error))
+                {
+                    return false;
+                }
+                return BuildLogicalTextureReference(logicalPath, image, imageIndex, "material", outReference, error);
+            }
+            if (!descriptor.FindMember("bufferView").IsValid())
+            {
+                error = "glTF の画像に uri も bufferView も指定されていません。";
+                return false;
+            }
+
+            AnsiString mimeType;
+            if (!TryConvertAsciiString(descriptor.FindMember("mimeType"), mimeType) ||
+                (mimeType != "image/png" && mimeType != "image/jpeg"))
+            {
+                error = "bufferView を使う画像の mimeType には image/png または image/jpeg を指定してください。";
+                return false;
+            }
+            const auto mime = mimeType == "image/png" ? Gltf::DataUriMime::Png : Gltf::DataUriMime::Jpeg;
+            return BuildEmbeddedTextureReference(logicalPath, imageIndex, mime, outReference, error);
         }
 
         bool ResolveTextureReference(const JsonValue& root, const JsonValue& textureInfo, AnsiStringView logicalPath,
@@ -1166,37 +1263,16 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            uint32_t textureIndex = 0;
-            const JsonValue textures = root.FindMember("textures");
-            if (!TryReadRequiredUInt32(textureInfo, "index", textureIndex) || !textures.IsArray() ||
-                textureIndex >= textures.GetArraySize())
-            {
-                error = AnsiString(label) + " texture index is invalid";
-                return false;
-            }
-
-            const JsonValue texture = textures.GetArrayElement(textureIndex);
             uint32_t imageIndex = 0;
-            const JsonValue images = root.FindMember("images");
-            if (!texture.IsObject() || !TryReadRequiredUInt32(texture, "source", imageIndex) || !images.IsArray() ||
-                imageIndex >= images.GetArraySize())
-            {
-                error = AnsiString(label) + " texture source is invalid";
-                return false;
-            }
-
             Gltf::ImageSource image;
-            const auto imageResult = Gltf::ImageSource::Resolve(root, imageIndex, buffers, image);
-            if (imageResult != Gltf::ImageSourceResult::Success)
+            if (!ResolveTextureImageIndex(root, textureInfo, label, imageIndex, error) ||
+                !ResolveTextureImage(root, imageIndex, label, buffers, image, error))
             {
-                error = AnsiString(label) + " image source is invalid";
                 return false;
             }
             if (image.GetKind() == Gltf::ImageSourceKind::ExternalFile)
             {
-                const auto uri = image.GetExternalUri();
-                return BuildLogicalTextureReference(logicalPath,
-                    AnsiStringView(reinterpret_cast<const char*>(uri.data()), uri.size()), label, outReference, error);
+                return BuildLogicalTextureReference(logicalPath, image, imageIndex, label, outReference, error);
             }
 
             const AnsiStringView textureFormat = role == MeshImageRole::Albedo
@@ -1219,9 +1295,7 @@ namespace NorvesLib::Tools::AssetCook
             entry.ImageIndex = imageIndex;
             entry.Roles = static_cast<uint8_t>(role);
             entry.Format = AnsiString(textureFormat);
-            entry.LogicalPath = AnsiString(logicalPath) + ".img" + FormatInteger(imageIndex) +
-                (image.GetMime() == Gltf::DataUriMime::Png ? ".png" : ".jpg");
-            if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
+            if (!BuildLogicalTextureReference(logicalPath, image, imageIndex, label, entry.LogicalPath, error))
             {
                 return false;
             }
@@ -4939,6 +5013,75 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         return InspectGltfModelInternal(sourceBytes, sourceSize, sourcePath, outInspection, error);
+    }
+
+    bool CollectModelV0TextureReferences(Core::Container::Span<const uint8_t> source, AnsiStringView logicalPath,
+                                         VariableArray<AnsiString>& out, AnsiString& error)
+    {
+        Gltf::ContainerView container;
+        const auto parsed = Gltf::ParseContainer(source, container);
+        JsonDocument document;
+        if ((parsed != Gltf::ContainerParseResult::Success && parsed != Gltf::ContainerParseResult::NotGlb) ||
+            !JsonDocument::TryParseUtf8(container.Json, document))
+        {
+            error = "glTF の文書を解析できません。";
+            return false;
+        }
+        const auto root = document.GetRoot();
+        const auto meshes = root.FindMember("meshes");
+        const auto primitives = meshes.GetArrayElement(0).FindMember("primitives");
+        if (meshes.GetArraySize() != 1 || primitives.GetArraySize() == 0)
+        {
+            error = "glTF のメッシュは 1 つだけで、プリミティブを 1 つ以上含む必要があります。";
+            return false;
+        }
+        const auto materials = root.FindMember("materials");
+        VariableArray<uint8_t> visited(materials.GetArraySize(), 0);
+        VariableArray<AnsiString> references;
+        for (size_t i = 0; i < primitives.GetArraySize(); ++i)
+        {
+            const auto primitive = primitives.GetArrayElement(i);
+            uint32_t index = 0;
+            bool hasMaterial = false;
+            if (!primitive.IsObject() || !TryReadOptionalUInt32(primitive, "material", 0, index, &hasMaterial) ||
+                (hasMaterial && index >= materials.GetArraySize()))
+            {
+                error = "glTF のプリミティブが指定する材質の番号が不正です。";
+                return false;
+            }
+            if (!hasMaterial || visited[index])
+            {
+                continue;
+            }
+            visited[index] = 1;
+            const auto material = materials.GetArrayElement(index);
+            const auto pbr = material.FindMember("pbrMetallicRoughness");
+            if (!material.IsObject() || (pbr.IsValid() && !pbr.IsObject()))
+            {
+                error = "glTF の材質の記述が不正です。";
+                return false;
+            }
+            const JsonValue infos[] = {pbr.FindMember("baseColorTexture"), pbr.FindMember("metallicRoughnessTexture"),
+                                       material.FindMember("normalTexture"), material.FindMember("occlusionTexture"),
+                                       material.FindMember("emissiveTexture")};
+            for (const auto& info : infos)
+            {
+                if (!info.IsValid())
+                {
+                    continue;
+                }
+                AnsiString reference;
+                if (!ResolveReportTextureReference(root, info, logicalPath, reference, error))
+                {
+                    return false;
+                }
+                references.push_back(std::move(reference));
+            }
+        }
+        std::sort(references.begin(), references.end());
+        references.erase(std::unique(references.begin(), references.end()), references.end());
+        out = std::move(references);
+        return true;
     }
 
     bool FingerprintModelCookSourceNativePath(const uint8_t* sourceBytes, size_t sourceSize,
