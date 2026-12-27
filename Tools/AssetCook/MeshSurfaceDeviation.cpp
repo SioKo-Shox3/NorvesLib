@@ -282,7 +282,7 @@ namespace NorvesLib::Tools::AssetCook
             result.MaxNormalAngleDegrees = std::max(result.MaxNormalAngleDegrees, angle);
             result.MaxTexCoordDistance = std::max(result.MaxTexCoordDistance, uvDistance);
         }
-    } // namespace
+    }
 
     bool MeasureMeshSurfaceDeviation(const MeshSurface& source, const MeshSurface& simplified,
                                      double distanceTolerance, MeshSurfaceDeviation& out, AnsiString& error)
@@ -322,4 +322,4 @@ namespace NorvesLib::Tools::AssetCook
         error.clear();
         return true;
     }
-} // namespace NorvesLib::Tools::AssetCook
+}

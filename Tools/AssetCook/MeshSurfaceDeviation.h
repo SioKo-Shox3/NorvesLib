@@ -24,4 +24,4 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] bool MeasureMeshSurfaceDeviation(const MeshSurface& source, const MeshSurface& simplified,
                                                    double distanceTolerance, MeshSurfaceDeviation& out,
                                                    Core::Container::AnsiString& error);
-} // namespace NorvesLib::Tools::AssetCook
+}

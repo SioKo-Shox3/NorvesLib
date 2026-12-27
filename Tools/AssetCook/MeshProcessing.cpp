@@ -616,10 +616,16 @@ namespace NorvesLib::Tools::AssetCook
             report.TargetTriangleCount = options.TargetTriangles != 0 ? options.TargetTriangles :
                 std::max(1u, static_cast<uint32_t>(std::round(count * options.TargetRatio)));
 
+            // 対角が 0.5 以上 1 未満になるように 2 の累乗で座標と誤差をそろえ、単精度での二乗に備える。
+            int exponent = 0;
+            const double mantissa = std::frexp(diagonal, &exponent);
+            const size_t vertexCount = mesh.Vertices.size();
+            VariableArray<float> xyz;
+            xyz.reserve(vertexCount * 3);
+
             constexpr double maxFloat = std::numeric_limits<float>::max();
             CookSimplifyParams params;
-            params.TargetIndexCount = std::min(count, report.TargetTriangleCount) * 3;
-            params.TargetErrorRelative = static_cast<float>(std::min(maxFloat, diagonal * options.MaxError));
+            params.TargetErrorRelative = static_cast<float>(std::min(maxFloat, mantissa * options.MaxError));
             params.bErrorAbsolute = true;
             params.bClampAttributeError = true;
             params.bPermissive = options.bPermissive;
@@ -627,19 +633,21 @@ namespace NorvesLib::Tools::AssetCook
             const float uv = static_cast<float>(std::min(maxFloat, options.TexCoordWeight));
             params.AttributeWeights = {normal, normal, normal, uv, uv};
             params.AttributeCount = params.AttributeWeights.size();
-            params.Attributes.reserve(mesh.Vertices.size() * params.AttributeCount);
+            params.Attributes.reserve(vertexCount * params.AttributeCount);
             for (const auto& vertex : mesh.Vertices)
             {
+                for (double coordinate : vertex.Position)
+                {
+                    xyz.push_back(static_cast<float>(std::ldexp(coordinate, -exponent)));
+                }
                 params.Attributes.insert(params.Attributes.end(), vertex.Normal, vertex.Normal + 3);
                 params.Attributes.insert(params.Attributes.end(), vertex.TexCoord, vertex.TexCoord + 2);
             }
 
-            const float* xyz = mesh.Vertices.front().Position;
-            const size_t vertexCount = mesh.Vertices.size();
             const auto& indices = mesh.Indices;
             if (options.bLockBoundary)
             {
-                params.VertexLock = FindBoundaryVertices(xyz, vertexCount, sizeof(MeshRepairVertex),
+                params.VertexLock = FindBoundaryVertices(xyz.data(), vertexCount, 3 * sizeof(float),
                                                          indices.data(), indices.size());
             }
             if (options.bPermissive && mesh.Groups.size() > 1)
@@ -648,23 +656,30 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             // 全範囲をまとめて簡略化し、材質の境で両側の頂点を一緒に動かす。
-            if (!SimplifyMeshTriangles(xyz, vertexCount, sizeof(MeshRepairVertex), indices.data(), indices.size(),
-                                       params, simplified, error))
+            uint32_t target = std::min(count, report.TargetTriangleCount);
+            for (;;)
             {
-                return false;
-            }
-            if (simplified.Indices.empty())
-            {
-                error = "簡略化後のメッシュに三角形が残りません。";
-                return false;
+                params.TargetIndexCount = target * 3;
+                if (!SimplifyMeshTriangles(xyz.data(), vertexCount, 3 * sizeof(float), indices.data(), indices.size(),
+                                           params, simplified, error))
+                {
+                    return false;
+                }
+                if (!simplified.Indices.empty())
+                {
+                    break;
+                }
+                // 辺の統合で全ての面が消えたら、入力の枚数を上限に目標を増やしてやり直す。
+                target = std::min(count, target * 2);
             }
             if (!std::isfinite(simplified.ErrorAbsolute))
             {
                 error = "簡略化の誤差が有限の値ではありません。";
                 return false;
             }
-            report.ErrorAbsolute = simplified.ErrorAbsolute;
-            report.ErrorRelative = diagonal > 0 ? report.ErrorAbsolute / diagonal : 0;
+            const double scaledError = simplified.ErrorAbsolute;
+            report.ErrorAbsolute = std::ldexp(scaledError, exponent);
+            report.ErrorRelative = mantissa > 0 ? scaledError / mantissa : 0;
             return true;
         }
 
