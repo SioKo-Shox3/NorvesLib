@@ -20572,3 +20572,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `RunCookedModelGameProfile.ps1` は Game の起動を伴い、この PC に PowerShell も無いので、通しでは回していない。
   - `CookedMaterialV1.md` は G12-GR105-MODEL-TEXTURE-COOK-P1 の完了条件 (1)〜(4) も満たすように直した。P1 は、統合の後に文面を確かめるだけで済む見込み。
 - U23 1 枚のまま使えない圧縮した ORM を、変更前と同じ分割と元画像の読み込みの処理へ渡す: 着地(直し 0 回)
+- U24 参照を残す指定・無圧縮の焼き方・圧縮した ORM の扱いの説明を、実装に合わせる(文書 3 つ): 着地(直し 1 回)

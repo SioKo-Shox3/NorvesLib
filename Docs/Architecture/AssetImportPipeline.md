@@ -104,10 +104,12 @@ WindowsのDebugではGltfImageSourceTestを実行し合格した（2026-11-02、
 `--model-external-images=reference` を付けると、外部画像を焼かずに元の論理パスを材質に残す。埋め込み画像はこの指定でも焼く。
 この指定は nvmesh v0（`nvmesh.v0.mesh3d.pnt.u32.clustered`）と、LOD の階層を持つ `nvmesh.v1.mesh3d.pnt.u32.lodgraph` で使える。v1 の clustered と骨格モデルでは拒否する。
 
-モデルを焼くときも、一括 cook の計画や増分判定のために入力を照合するときも、この指定を使う。
-指定があるときは `--skip-if-unchanged` を付けてもモデルを焼き直す。
-v0 では指定があるときだけ source hash に印を加え、指定がないときの source hash は変えない。
+nvmesh v0 では `--model-external-images=reference` と `--skip-if-unchanged` を併用できる。ただし、両方を付けると必ず焼き直す。
+増分判定に使う指紋を計算するときも、外部画像の参照を残す指定に従って材質の画像を解決する。
+参照を残す指定があるときだけ source hash に印を加え、指定がないときの値は変えない。
 そのため、指定の有無を切り替えた後に `--skip-if-unchanged` を付けても、切り替え前の出力は使い回さない。
+
+lodgraph では `--skip-if-unchanged` を付けると、`--model-external-images=reference` の有無にかかわらず引数の検査でエラーになる。
 
 `Scripts/CookAssets.ps1` は外部画像を一覧の `textures` で別に焼くため、glTF を読む lodgraph の項目にこの指定を付ける。
 `Scripts/RunCookedModelGameProfile.ps1` も外部画像を別に焼くため、Silver のモデル（nvmesh v0）にこの指定を付ける。
@@ -128,9 +130,14 @@ v1 の clustered と骨格モデルでは既定で AO を取り込まない。�
 
 骨格モデルで焼いた NVTEX の上限は 1 枚あたり 128 MiB、モデル全体で 512 MiB。展開した RGBA8 の画素は 1 枚あたり 64 MiB、派生画像を含むモデル全体で 1 GiB が上限となる。
 
-v1 の clustered と骨格モデルでは OPAQUE 材質の基本色にアルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
+v1 の clustered と骨格モデルで OPAQUE 材質の基本色を BC7 で焼くとき、アルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。
+v1 の clustered に `--model-textures=rgba8` を付けると、元の画素のまま出力する。この場合、OPAQUE 材質の基本色にアルファが 255 でない画素があると、読み込み時に画像を拒否する（`opaque_albedo_alpha_requires_shader_support`）。
+骨格モデルは `--model-textures=rgba8` を受け付けず、基本色を常に BC7 で焼く。
+MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
 
-`ModelStaging.cpp` と `SkinnedMaterialBuilder.cpp` は BC 圧縮した ORM を分けずに材質の `ORMTexture` に入れる。法線が BC5 なら `bNormalTwoChannel` を立てる。無圧縮の RGBA8 の ORM は AO・粗さ・金属度の 3 枚の R8 に分ける。
+nvmesh v0、v1 の clustered、骨格モデルでは、1 層の BC7 Linear の ORM を分けずに 1 枚のまま材質の `ORMTexture` に入れる。glTF を直接読む場合も同じ扱いになる。
+nvmesh v0 を読む場合と glTF を直接読む場合は、1 層の RGBA8 Linear の ORM を AO・粗さ・金属度の 3 枚の R8 に分ける。v1 の clustered と骨格モデルでは材質が使う成分だけを R8 に分ける。
+法線が BC5 なら `bNormalTwoChannel` を立てる。
 
 ### 静的モデルの画像と論理パス
 

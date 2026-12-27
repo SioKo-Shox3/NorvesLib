@@ -18,7 +18,16 @@ v1はcook済みの1層の画像を受理する。基本色と発光はRGBA8かBC
 静的とスキンの両方で、法線のRHI形式が `BC5_UNORM` なら `bNormalTwoChannel` を立てる。
 現shaderはalbedo画像のalphaをGBufferへ流すため、Opaque albedoがRGBA8のときは読み込み時に全mipの全画素でalphaが255かを調べる。BC7は画素を直接読めないため、v1のclusteredと骨格モデルのcookで圧縮前にalphaを255に揃える。これはglTFの制限ではなく、現在の背景判定への漏れを避ける保守的profileである。
 
-mask=0ならARMを読み込まない。BC7ならAO・粗さ・金属度をまとめた1枚を材質の `ORMTexture` に入れる。RGBA8ならmaskで指定した成分だけを分ける。使用channelのcook済み全mipをR8 textureへ直接uploadし、使用しないchannel・alpha配列を作らない。mip0からの再生成に依存しない。v0もBC7は1枚のまま使い、RGBA8はmip0の3成分をR8に分ける。v0のfallback・再生成経路は変えない。
+ORM（ARM）はどの読み込み経路でも、設定を適用した後の色空間で判定する。画素を変えずに sRGB を Linear に読み替える設定（Game の既定）が有効なら、1 層の BC7 sRGB は BC7 Linear として 1 枚のまま使い、1 層の RGBA8 sRGB は Linear として分割できる。
+
+v1 の clustered と骨格モデルは ARM として 1 層の RGBA8 Linear か BC7 Linear だけを受け付ける。それ以外は `texture_profile` で読み込みに失敗し、元画像で代用しない。
+mask=0ならARMを読み込まない。BC7ならAO・粗さ・金属度をまとめた1枚を材質の `ORMTexture` に入れる。RGBA8ならmaskで指定した成分だけを分ける。使用channelのcook済み全mipをR8 textureへ直接uploadし、使用しないchannel・alpha配列を作らない。mip0からの再生成に依存しない。
+
+nvmesh v0 を読む場合と glTF を直接読む場合は、1 層の BC7 Linear だけを 1 枚のまま材質の `ORMTexture` に入れる。1 層の RGBA8 Linear は mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。
+1 層の BC7 Linear 以外の圧縮画像は分割処理に渡り、必ず失敗する。BC3 は設定にかかわらず、1 層の BC7 sRGB は読み替えが無効なときにこの処理に渡る。
+glTF を直接読む場合は、元画像での代用（`DebugAllowLooseFallback`）が有効なら元画像を読み、3 枚の R8 に分ける。nvmesh v0 は画像の論理パスしか持たないため、代用が有効でもモデルの読み込みに失敗する。
+代用が無効なら、どちらの場合も分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+
 分けたR8は静的モデルでは材質が、スキンではSkinnedMaterialBuilderが所有する。モデル解放・途中失敗で匿名handleを蓄積しない。未対応値と全画像をCPUで検査してからuploadを始める。device側の失敗時にモデルを成功扱いしないが、標準RHI Update(void)のdriver内部エラー検出やGPU実行の保証を新たに与えるものではない。
 
 ## Scalar binding
