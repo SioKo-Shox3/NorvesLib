@@ -31,6 +31,7 @@ namespace NorvesLib::Modules::Physics
             Math::Sphere Sphere;
             Math::OBB Box;
             Math::Capsule Capsule;
+            Core::Container::TSharedPtr<const Math::ConvexHull> Convex;
             Math::AABB Bounds;
 
             bool operator==(const ProxySignature& other) const
@@ -51,6 +52,8 @@ namespace NorvesLib::Modules::Physics
                 case EPhysicsProxyShape::Capsule:
                     return Capsule.PointA == other.Capsule.PointA && Capsule.PointB == other.Capsule.PointB
                         && Capsule.Radius == other.Capsule.Radius;
+                case EPhysicsProxyShape::Convex:
+                    return Convex == other.Convex;
                 case EPhysicsProxyShape::HeightField:
                     return false;
                 }
@@ -188,6 +191,8 @@ namespace NorvesLib::Modules::Physics
                 proxy.HeightField->OverlapSphere(local, contacts, proxy.TileResidency.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         }
@@ -223,6 +228,8 @@ namespace NorvesLib::Modules::Physics
                 proxy.HeightField->OverlapBox(local, contacts, proxy.TileResidency.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         }
@@ -249,6 +256,8 @@ namespace NorvesLib::Modules::Physics
                 proxy.HeightField->OverlapCapsule(local, contacts, proxy.TileResidency.get());
                 return StoreHeightFieldContact(proxy, contacts, outContact);
             }
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         }
@@ -449,7 +458,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         bool RaycastProxy(const Math::Ray& ray, float maxDistance, const PhysicsShapeProxy& proxy,
-            double& outDistance, Core::Rendering::Terrain::TerrainRayHit& outTerrainHit)
+            double& outDistance, Math::Vector3& outTerrainPoint, Math::Vector3& outSurfaceNormal)
         {
             switch (proxy.Shape)
             {
@@ -462,13 +471,18 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::HeightField:
             {
                 const Math::Ray local(ray.Origin - proxy.HeightFieldOrigin, ray.Direction);
-                if (!proxy.HeightField->Raycast(local, maxDistance, outTerrainHit, 0u, proxy.TileResidency.get()))
+                Core::Rendering::Terrain::TerrainRayHit terrainHit;
+                if (!proxy.HeightField->Raycast(local, maxDistance, terrainHit, 0u, proxy.TileResidency.get()))
                 {
                     return false;
                 }
-                outDistance = outTerrainHit.Distance;
+                outDistance = terrainHit.Distance;
+                outTerrainPoint = terrainHit.Point;
+                outSurfaceNormal = terrainHit.Normal;
                 return true;
             }
+            case EPhysicsProxyShape::Convex:
+                return Math::RayIntersectsConvexHull(ray, *proxy.Convex, outDistance, outSurfaceNormal);
             }
             return false;
         }
@@ -481,6 +495,7 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::Sphere:
             case EPhysicsProxyShape::Box:
             case EPhysicsProxyShape::Capsule:
+            case EPhysicsProxyShape::Convex:
                 return RayPoint(ray, distance, outPoint);
             case EPhysicsProxyShape::HeightField:
                 outPoint = terrainPoint + proxy.HeightFieldOrigin;
@@ -490,7 +505,7 @@ namespace NorvesLib::Modules::Physics
         }
 
         Math::Vector3 CalculateRayNormal(const Math::Ray& ray, const PhysicsShapeProxy& proxy, double distance,
-            const Math::Vector3& terrainNormal)
+            const Math::Vector3& surfaceNormal)
         {
             if (distance == 0.0f)
             {
@@ -528,7 +543,8 @@ namespace NorvesLib::Modules::Physics
                 return RayNormal(RayDouble(proxy.Box.Axes[normalAxis])*(local[normalAxis] < 0 ? -1.0 : 1.0));
             }
             case EPhysicsProxyShape::HeightField:
-                return terrainNormal;
+            case EPhysicsProxyShape::Convex:
+                return surfaceNormal;
             }
             return Math::Vector3();
         }
@@ -595,6 +611,8 @@ namespace NorvesLib::Modules::Physics
                 return IsValidQueryShape(proxy.Box);
             case EPhysicsProxyShape::Capsule:
                 return IsValidQueryShape(proxy.Capsule);
+            case EPhysicsProxyShape::Convex:
+                return Core::Container::IsValid(proxy.Convex) && proxy.Convex->IsValid();
             case EPhysicsProxyShape::HeightField:
             {
                 Math::AABB bounds;
@@ -679,6 +697,7 @@ namespace NorvesLib::Modules::Physics
             {
             case EPhysicsProxyShape::Sphere:
             case EPhysicsProxyShape::Capsule:
+            case EPhysicsProxyShape::Convex:
             case EPhysicsProxyShape::HeightField:
                 return bounds;
             case EPhysicsProxyShape::Box:
@@ -923,6 +942,10 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::Capsule:
                 includeCapsule(proxy.Capsule);
                 return isRepresentable();
+            case EPhysicsProxyShape::Convex:
+                includePoint(proxy.Convex->GetCenter());
+                scale = std::fmax(scale, proxy.Convex->GetMaxExtent());
+                return isRepresentable();
             case EPhysicsProxyShape::HeightField:
                 // 境界の大きさは高さ場自身の照会が扱うため、平行移動の原点だけを含める。
                 includePoint(proxy.HeightFieldOrigin);
@@ -967,6 +990,7 @@ namespace NorvesLib::Modules::Physics
             {
             case EPhysicsProxyShape::Sphere:
             case EPhysicsProxyShape::Capsule:
+            case EPhysicsProxyShape::Convex:
             case EPhysicsProxyShape::HeightField:
                 return Result::Success;
             case EPhysicsProxyShape::Box:
@@ -1071,6 +1095,8 @@ namespace NorvesLib::Modules::Physics
                 hit.Point += proxy.HeightFieldOrigin;
                 return hit;
             }
+            case EPhysicsProxyShape::Convex:
+                break;
             }
             Math::GeometrySweepHit result;
             result.Result = Math::EGeometrySweepResult::InvalidArgument;
@@ -1142,6 +1168,7 @@ namespace NorvesLib::Modules::Physics
             case EPhysicsProxyShape::Sphere:
             case EPhysicsProxyShape::Box:
             case EPhysicsProxyShape::Capsule:
+            case EPhysicsProxyShape::Convex:
                 return proxy.SurfaceId;
             case EPhysicsProxyShape::HeightField:
                 return proxy.HeightField->SampleSurface(point.x - proxy.HeightFieldOrigin.x,
@@ -1175,18 +1202,18 @@ namespace NorvesLib::Modules::Physics
             {
                 const Math::Ray ray(query.Ray.Origin, QueryUnit(query.Ray.Direction));
                 double preciseDistance = 0;
-                Core::Rendering::Terrain::TerrainRayHit terrainHit;
-                if (!RaycastProxy(ray, query.MaxDistance, proxy, preciseDistance, terrainHit)
+                Math::Vector3 terrainPoint, surfaceNormal;
+                if (!RaycastProxy(ray, query.MaxDistance, proxy, preciseDistance, terrainPoint, surfaceNormal)
                     || !StoreRayDistance(preciseDistance,hit.Distance)
                     || hit.Distance > query.MaxDistance)
                 {
                     return Result::NoHit;
                 }
-                if (!CalculateRayPoint(ray, proxy, preciseDistance, terrainHit.Point, hit.Point))
+                if (!CalculateRayPoint(ray, proxy, preciseDistance, terrainPoint, hit.Point))
                 {
                     return Result::InvalidArgument;
                 }
-                hit.Normal = CalculateRayNormal(ray,proxy,preciseDistance,terrainHit.Normal);
+                hit.Normal = CalculateRayNormal(ray, proxy, preciseDistance, surfaceNormal);
             }
             else if (query.Kind == Kind::SweepSphere || query.Kind == Kind::SweepCapsule)
             {
@@ -1536,7 +1563,8 @@ namespace NorvesLib::Modules::Physics
             for (size_t item = first; item < end; ++item)
             {
                 const PhysicsShapeProxy& proxy = m_Proxies[m_TreeProxyIndices[item]];
-                signatures.push_back({proxy.Collider, proxy.Shape, proxy.Sphere, proxy.Box, proxy.Capsule, proxy.Bounds});
+                signatures.push_back({proxy.Collider, proxy.Shape, proxy.Sphere, proxy.Box, proxy.Capsule,
+                    proxy.Convex, proxy.Bounds});
             }
 
             if (m_StaticTree)
@@ -1590,8 +1618,14 @@ namespace NorvesLib::Modules::Physics
                 {
                     group->QueryBounds.Merge(conservativeBounds);
                 }
+                if (proxy.Shape == EPhysicsProxyShape::Convex)
+                {
+                    // 凸包の局所原点が頂点の範囲外でも、木全体の尺度検査に中心を含める。
+                    group->QueryBounds.Expand(proxy.Convex->GetCenter());
+                }
                 const float shapeSize = proxy.Shape == EPhysicsProxyShape::Sphere ? proxy.Sphere.Radius
                     : proxy.Shape == EPhysicsProxyShape::Capsule ? proxy.Capsule.Radius
+                    : proxy.Shape == EPhysicsProxyShape::Convex ? proxy.Convex->GetMaxExtent()
                     : std::fmax(proxy.Box.HalfExtents.x,std::fmax(proxy.Box.HalfExtents.y,proxy.Box.HalfExtents.z));
                 group->MaxShapeSize = std::fmax(group->MaxShapeSize,shapeSize);
                 group->bHasInvalidSweepBox = group->bHasInvalidSweepBox
@@ -1909,6 +1943,8 @@ namespace NorvesLib::Modules::Physics
                     + std::fabs(proxy.Box.Axes[2].z) * proxy.Box.HalfExtents.z);
             return Math::AABB::FromCenterExtents(proxy.Box.Center, extents);
         }
+        case EPhysicsProxyShape::Convex:
+            return IsValidProxyGeometry(proxy) ? proxy.Convex->GetBounds() : Math::AABB();
         case EPhysicsProxyShape::HeightField:
         {
             Math::AABB bounds;
@@ -1952,6 +1988,8 @@ namespace NorvesLib::Modules::Physics
                 return true;
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Sphere, second, outContact);
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         case EPhysicsProxyShape::Box:
@@ -1975,6 +2013,8 @@ namespace NorvesLib::Modules::Physics
                 return true;
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Box, second, outContact);
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         case EPhysicsProxyShape::Capsule:
@@ -1988,6 +2028,8 @@ namespace NorvesLib::Modules::Physics
                 return Math::ComputeContact(first.Capsule, second.Capsule, outContact);
             case EPhysicsProxyShape::HeightField:
                 return ComputeOverlap(first.Capsule, second, outContact);
+            case EPhysicsProxyShape::Convex:
+                return false;
             }
             return false;
         case EPhysicsProxyShape::HeightField:
@@ -2019,8 +2061,11 @@ namespace NorvesLib::Modules::Physics
                 return StoreHeightFieldContact(first, contacts, outContact, false);
             }
             case EPhysicsProxyShape::HeightField:
+            case EPhysicsProxyShape::Convex:
                 return false;
             }
+            return false;
+        case EPhysicsProxyShape::Convex:
             return false;
         }
         return false;

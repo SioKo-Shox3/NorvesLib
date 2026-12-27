@@ -21605,3 +21605,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
 - U1 凸包の値型(作る・変換する・境界・レイ)を足す: 着地(直し 0 回)
 - U2 凸包の距離・侵入・接触・分離・掃引を足す: 着地(直し 0 回)
+- U3 物理の写しに凸包の形を足し、境界・検査・レイを通す: 着地(直し 0 回)
