@@ -346,7 +346,7 @@ def apply_joint_map(names, joint_map, known_joints=None) -> JointMapResult:
     )
 
 
-STAGE_NAMES = ("rebuild", "weights", "export")
+STAGE_NAMES = ("rebuild", "weights", "export", "bake")
 _REQUIRED = object()
 
 # 項目は公開する鍵の順に並べる。数の範囲は両端を含み、正値だけは別の型で表す。
@@ -475,21 +475,32 @@ def _setting_value(key, value, field, base_dir):
     return value
 
 
-def validate_stage_settings(stage, settings, base_dir=None) -> dict:
-    """段の設定を検査し、既定値と絶対パスを補った新しい辞書を返す。"""
-    if not isinstance(stage, str) or stage not in STAGE_NAMES:
-        raise SettingsError(f"未知の段です: {stage}")
+def validate_fields(label, settings, fields, base_dir=None) -> dict:
+    """項目表に従って設定を検査し、既定値と絶対パスを補った新しい辞書を返す。"""
     if not isinstance(settings, dict):
-        raise SettingsError(f"{stage} の settings はオブジェクトにしてください。")
-    fields = _STAGE_FIELDS[stage]
-    _reject_unknown(settings, fields, stage)
+        raise SettingsError(f"{label} の settings はオブジェクトにしてください。")
+    _reject_unknown(settings, fields, label)
     base_dir = os.getcwd() if base_dir is None else base_dir
     result = {}
     for key, field in fields.items():
         value = settings.get(key, field[1])
         if value is _REQUIRED:
-            raise SettingsError(f"{stage}.{key} は必須です。")
+            raise SettingsError(f"{label}.{key} は必須です。")
         result[key] = _setting_value(key, value, field, base_dir)
+    return result
+
+
+def validate_stage_settings(stage, settings, base_dir=None) -> dict:
+    """段の設定を検査し、既定値と絶対パスを補った新しい辞書を返す。"""
+    if not isinstance(stage, str) or stage not in STAGE_NAMES:
+        raise SettingsError(f"未知の段です: {stage}")
+    if stage == "bake":
+        # ほかの段では numpy を必要としない。
+        import bake_core
+
+        return bake_core.validate_bake_settings(settings, base_dir)
+    fields = _STAGE_FIELDS[stage]
+    result = validate_fields(stage, settings, fields, base_dir)
     if stage == "rebuild" and result["landmarks"] is not None:
         if any(value != 0 for value in result["source_rotation_deg"]):
             raise SettingsError("landmarks と非ゼロの source_rotation_deg は同時に指定できません。")
@@ -558,6 +569,27 @@ GLTF_EXPORT_TABLE: dict[tuple[int, int], dict] = {
 }
 
 
+GLTF_STATIC_EXPORT_TABLE: dict[tuple[int, int], dict] = {
+    (5, 2): {
+        "use_selection": True,
+        "export_apply": False,
+        "export_yup": True,
+        "export_texcoords": True,
+        "export_normals": True,
+        "export_tangents": True,
+        "export_materials": "EXPORT",
+        "export_cameras": False,
+        "export_lights": False,
+        "export_extras": False,
+        "export_skins": False,
+        "export_morph": False,
+        "export_animations": False,
+        "export_format": "GLTF_SEPARATE",
+        "export_image_format": "NONE",
+    },
+}
+
+
 def gltf_table_key(version) -> tuple[int, int]:
     """Blender の整数 3 要素の版から、対応する表の鍵を返す。"""
     if (
@@ -583,6 +615,12 @@ def gltf_export_kwargs(version, settings, filepath) -> dict:
     return result
 
 
-def gltf_export_option_names(version) -> tuple[str, ...]:
+def gltf_static_export_kwargs(version, filepath) -> dict:
+    """静的メッシュを接線付きの glTF に書き出す演算子の引数を返す。"""
+    return {**GLTF_STATIC_EXPORT_TABLE[gltf_table_key(version)], "filepath": filepath}
+
+
+def gltf_export_option_names(version, static=False) -> tuple[str, ...]:
     """filepath を除く書き出しオプションの名前を名前順に返す。"""
-    return tuple(sorted(GLTF_EXPORT_TABLE[gltf_table_key(version)]))
+    table = GLTF_STATIC_EXPORT_TABLE if static else GLTF_EXPORT_TABLE
+    return tuple(sorted(table[gltf_table_key(version)]))
