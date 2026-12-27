@@ -644,11 +644,11 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                         return false;
                     }
 
-                    // 1 層の BC7 Linear だけを ORM 画像 1 枚のまま使う。
+                    // NVTEX に Linear と記録された 1 層の BC7 だけを ORM 画像 1 枚のまま使う。
                     // ほかは分割を試し、分割できなければ設定に従って元画像で代用するか失敗を返す。
                     if (prepared.Payload && prepared.Payload->Texture.LayerCount == 1 &&
                         prepared.Payload->Texture.PixelFormat == Asset::CookedTexturePixelFormat::BC7 &&
-                        prepared.Payload->Texture.ColorSpace == Asset::CookedTextureColorSpace::Linear)
+                        prepared.Payload->Texture.StoredColorSpace == Asset::CookedTextureColorSpace::Linear)
                     {
                         outORMTexture = textures.FinalizePreparedTextureAsset(prepared, role, requestId);
                         return outORMTexture.IsValid();
@@ -665,8 +665,14 @@ namespace NorvesLib::Core::ResourceIO::ModelStaging
                     {
                         if (prepared.FallbackMode == Rendering::TextureAssetFallbackMode::DebugAllowLooseFallback)
                         {
+                            TextureReference fallbackReference = textureReference;
+                            // nvmesh v0 は論理パスしか持たないため、準備時に解決した元画像のパスを使う。
+                            if (fallbackReference.ResolvedFallbackPath.empty())
+                            {
+                                fallbackReference.ResolvedFallbackPath = prepared.ResolvedFallbackPath;
+                            }
                             if (!DecodeArmTextureFallback(
-                                    textureReference,
+                                    fallbackReference,
                                     debugNamePrefix,
                                     aoStaging,
                                     roughnessStaging,

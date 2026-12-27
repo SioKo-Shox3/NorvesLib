@@ -21322,3 +21322,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼き、`--skip-if-unchanged` で再処理すると、外部画像と BC 形式も照合される。`Docs/Architecture/ImportSettings.md:301–305,318–323` の説明と一致しない。
 - G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを 255 未満にして焼くと、`RigSplitCook.cpp:627–720` で出力先が `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
+- U25 ORM を 1 枚のまま使う判定を記録された色空間で行い、nvmesh v0 でも分割の失敗のときに元画像で代用する: 着地(直し 0 回)

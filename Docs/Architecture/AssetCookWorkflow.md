@@ -319,12 +319,12 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
 - 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
-- ORM（ARM）はどの読み込み経路でも、設定を適用した後の色空間で判定する。画素を変えずに sRGB を Linear に読み替える設定（Game の既定）が有効なら、1 層の BC7 sRGB は BC7 Linear として 1 枚のまま使い、1 層の RGBA8 sRGB は Linear として分割できる。
-- glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は 1 層の RGBA8 Linear のときだけ通す。1 層の BC は理由（`unsupported pixel format`）を返して失敗する。
-- nvmesh v0 を読む場合と glTF を直接読む場合は、1 層の BC7 Linear の ORM だけを分割せずに 1 枚のまま材質の `ORMTexture` に入れる。それ以外の圧縮画像は分割処理に渡り、必ず失敗する。BC3 は設定にかかわらず、1 層の BC7 sRGB は読み替えが無効なときにこの処理に渡る。
-  glTF を直接読む場合は、元画像での代用（`DebugAllowLooseFallback`）が有効なら元画像を読み、AO・粗さ・金属度の 3 枚の R8 に分ける。nvmesh v0 は画像の論理パスしか持たないため、代用が有効でもモデルの読み込みに失敗する。
-  代用が無効なら、どちらの場合も分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
-- v1 の clustered と骨格モデルは元画像で代用しない。ARM として受け付けるのは 1 層の RGBA8 Linear か BC7 Linear だけで、それ以外は `texture_profile` で読み込みに失敗する。
+- nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
+  BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
+  1 層の RGBA8 は設定を適用した後の色空間が Linear なら、mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。読み替えが有効なら RGBA8 sRGB も分割できる。
+- 分割に失敗したときに `DebugAllowLooseFallback` が有効なら、どちらの経路でも元画像を読み、3 枚の R8 に分ける。nvmesh v0 は論理パスしか持たないため、ばらのファイルのルートを基準に元画像の場所を決める。
+  元画像がないか、読めないときはモデルの読み込みに失敗する。代用が無効なら分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+- v1 の clustered と骨格モデルは設定を適用した後の色空間で判定し、1 層の RGBA8 Linear か BC7 Linear だけを ORM として受け付ける。読み替えが有効なら BC7 sRGB も受け付ける。条件に合わない場合は `texture_profile` で読み込みに失敗し、元画像で代用しない。
 
 ## NVTEX v0.2（タイル配置）
 
