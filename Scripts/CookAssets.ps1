@@ -895,7 +895,8 @@ foreach ($specFile in $specFiles) {
         }
     }
 
-    # モデル（glTF）。LOD の階層を持つ NVMESH v1 へ焼く。glTF が参照する画像は焼かない（textures に別に並べる）。
+    # モデル（glTF）。既定では LOD の階層を持つ NVMESH v1 へ焼く。
+    # lodgraph の外部画像は textures で別に焼くので、--model-external-images=reference で参照を残す。
     $models = @()
     if (Test-PropertyExists -Object $spec -Name "models") {
         if ($spec.models -isnot [System.Array]) {
@@ -995,6 +996,9 @@ foreach ($specFile in $specFiles) {
             $isNvtrnTerrain = $generate -match '^terrain-tile:nvtrn:(outer:)?\d+,\d+$'
             $isPlacementTerrain = ($generate -match '^terrain-tile:dem:\d+,\d+$') -and
                 ($logicalPath -match '^Models/WastelandTerrain/WastelandDem_\d+_\d+\.generated$')
+        }
+        elseif ($format -eq "nvmesh.v1.mesh3d.pnt.u32.lodgraph") {
+            $cookArguments += @("--model-external-images=reference")
         }
         $asset = Invoke-CookEntry -SetName $setName -PackageRootName $packageRoot -Variant $variant -Kind "model" `
             -LogicalPath $logicalPath -CookedPackage $cookedPackage -EntryName $entryName -Item $model `

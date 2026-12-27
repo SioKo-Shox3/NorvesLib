@@ -80,7 +80,7 @@ ParseBufferByteLengthの実pure関数は通常/O2-NDEBUG/ASan・UBSanで確認�
 CookGltfToNvmeshは共有containerでJSONとBINを分離し、JSON部分だけのNUL検査とJsonDocument解析を行う。ResolveJsonBuffers/BufferSetで外部・data URI・GLB BINを解決し、既存のaccessor範囲/整列検証とmesh抽出へ宣言長のviewを渡す。GLB BINはCook呼出の元sourceを借用し、複製しない。完成NVMESHは従来どおり自身のbytesを所有する。
 
 - source hashは元source全量をBOM込み・LE64長prefix付きでhashし、外部bufferだけをJSON順に全実bytesと長prefixで追記する。外部bufferの宣言長を超える余剰も保持する。GLB/data URIは元sourceに既に含まれるため二重に加えない。GLBに追加の外部bufferがある場合はその外部bytesを追記する
-- 従来の一mesh/一primitive・mesh-local頂点・cluster・material path・既定値・NVMESH形式を保持する。外部imageは参照pathを作るだけで、この段階で画像ファイルを新たに読まない。embedded imageのpackage生成、looseとskeletalの接続はまだ含まない
+- 頂点、クラスタ、材質の既定値と NVMESH の形式は変えない。外部画像を焼く条件は「モデルの材質画像」を参照。
 - data URI bufferは対応application MIMEの正規Base64を受理する。重複field・非正整数・危険な外部pathなど共有resolverの拒否規則が適用される
 
 Linuxでの実cookerと新試験のcompileは既存String.hのWindows.h依存で停止した。WindowsのVisual Studio構成ではDebugで静的glTF buffer・メッシュcook・GLB cookの検証を実行し合格した（2026-11-02、GR77: native受入れ）。GLB containerとbuffer意味helperの通常/O2-NDEBUG/ASan・UBSan（LeakSanitizer除外）/MEMBER回帰は実行成功。fixture JSON/既知binaryの文法・整合性照合と、skeletal/material/cluster部のsource不変確認は統合実行と区別する。
@@ -97,20 +97,71 @@ GltfImageSourceは画像記述の解決とbytesの所在を扱い、stbでの画
 
 WindowsのDebugではGltfImageSourceTestを実行し合格した（2026-11-02、GR77: native受入れ）。Linuxの実JsonDocument/所有配列の統合実行はWindows.h依存で当時未検証だった。cooker/stagingへの画像接続やtexture package出力はこの部品には含まない。
 
-## GR77: 静的cookerの埋込み画像結果
+## GR77: モデルの材質画像
 
-MeshCookResult.EmbeddedImagesは参照された埋込み画像をimageIndex順に返す。論理pathはモデルの論理path全体に.img<imageIndex>.png（JPEGは.jpg）を付け、同じpathをNVMESH材質へ格納する。Albedoはnvtex.v0.rgba8.srgb、Normal/ARMはnvtex.v0.rgba8.linear。同じimageIndexと互換formatは1件へ集約してRolesを合成し、sRGB/linearの衝突は明示エラーにする。画像bytesのsource hashは元画像bytesのFNV-1a64。既存の色空間・material既定・頂点/cluster/wire形式は変えない。
+どのモデル形式でも、AssetCook は既定で glTF の材質が参照する外部画像を読み込んで焼く。v0 と lodgraph で外部画像を読み込めないときは URI を示して処理を止める。
 
-- 元GLBのBIN内画像だけはsourceBytesへ借用する。呼出側はEmbeddedImagesを利用する間、元GLBの寿命とアドレスを維持する。成功時の結果置換が借用元を解放しないよう、GLB入力はoutResult自身の所有storageに置かない。外部buffer/data URI由来の画像は、cookerローカルBufferSet/ImageSourceが破棄されても有効なよう画像部分だけを結果へ所有コピーする
-- MeshEmbeddedImageの所有copyは独立bytes、借用copyは同じ元GLBへの参照。copy代入は候補copy→swap。SetBytesは空/nullや所有storageを解放して自己借用する操作を拒否し、所有切替時の確保失敗では既存bytesを維持する
-- 外部画像URIは従来どおり材質pathだけを保存し、画像fileの実読込やEmbeddedImagesへの追加はしない。occlusion/emissive等の新しい材質処理は追加しない
-- 画像bytesの変更はmodel source hashへ反映し、画像内容のdecodeは後続texture cookerへ委ねる
+`--model-external-images=reference` を付けると、外部画像を焼かずに元の論理パスを材質に残す。埋め込み画像はこの指定でも焼く。
+この指定は nvmesh v0（`nvmesh.v0.mesh3d.pnt.u32.clustered`）と、LOD の階層を持つ `nvmesh.v1.mesh3d.pnt.u32.lodgraph` で使える。v1 の clustered と骨格モデルでは拒否する。
+
+nvmesh v0 では `--model-external-images=reference` と `--skip-if-unchanged` を併用できる。ただし、両方を付けると必ず焼き直す。
+増分判定に使う指紋を計算するときも、外部画像の参照を残す指定に従って材質の画像を解決する。
+参照を残す指定があるときだけ source hash に印を加え、指定がないときの値は変えない。
+そのため、指定の有無を切り替えた後に `--skip-if-unchanged` を付けても、切り替え前の出力は使い回さない。
+
+lodgraph では `--skip-if-unchanged` を付けると、`--model-external-images=reference` の有無にかかわらず引数の検査でエラーになる。
+
+`Scripts/CookAssets.ps1` は外部画像を一覧の `textures` で別に焼くため、glTF を読む lodgraph の項目にこの指定を付ける。
+`Scripts/RunCookedModelGameProfile.ps1` も外部画像を別に焼くため、Silver のモデル（nvmesh v0）にこの指定を付ける。
+
+| 画像の用途 | 既定の形式 |
+|---|---|
+| 基本色・発光 | `nvtex.v0.2.bc7.srgb` |
+| 法線 | `nvtex.v0.2.bc5.linear` |
+| ORM（R に AO、G に粗さ、B に金属度を詰めた 1 枚） | `nvtex.v0.2.bc7.linear` |
+
+静的モデルで `--model-textures=rgba8` を付けたときだけ、無圧縮の `nvtex.v0.rgba8.srgb`（基本色・発光）と `nvtex.v0.rgba8.linear`（法線・ORM）を使う。
+
+v0 と lodgraph では AO と `metallicRoughness`（MR）が別の画像なら、1 枚の `<モデル>.orm<AO の番号>_<MR の番号>.rgba8` にまとめて焼く。外部画像の参照を残す指定でどちらかが外部画像なら、MR の参照だけを使う。
+
+v0 と lodgraph で AO の画像だけがあるときは、R に AO、G に `roughnessFactor`、B に `metallicFactor`、A に 255 を入れる。係数は省略すると 1 になり、255 倍して四捨五入した値を使う。論理パスは `<モデル>.orm<AO の番号>_r<粗さ>_m<金属度>.rgba8`。この AO が外部画像で、`--model-external-images=reference` を指定した場合は画像も参照も出力しない。
+
+v1 の clustered と骨格モデルでは既定で AO を取り込まない。取り込み設定の `material.arm.occlusion` を `texture` にすると、AO を ORM に含める。AO と金属度・粗さの画像の寸法が違うときは、幅と高さをそれぞれ大きい方に合わせる。出力の各画素の中心に最も近い画素を元画像から選び、1 枚に詰める。
+
+骨格モデルで焼いた NVTEX の上限は 1 枚あたり 128 MiB、モデル全体で 512 MiB。展開した RGBA8 の画素は 1 枚あたり 64 MiB、派生画像を含むモデル全体で 1 GiB が上限となる。
+
+v1 の clustered と骨格モデルで OPAQUE 材質の基本色を BC7 で焼くとき、アルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。
+v1 の clustered に `--model-textures=rgba8` を付けると、元の画素のまま出力する。この場合、OPAQUE 材質の基本色にアルファが 255 でない画素があると、読み込み時に画像を拒否する（`opaque_albedo_alpha_requires_shader_support`）。
+骨格モデルは `--model-textures=rgba8` を受け付けず、基本色を常に BC7 で焼く。
+MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
+
+nvmesh v0、v1 の clustered、骨格モデルでは、1 層の BC7 Linear の ORM を分けずに 1 枚のまま材質の `ORMTexture` に入れる。glTF を直接読む場合も同じ扱いになる。
+nvmesh v0 を読む場合と glTF を直接読む場合は、1 層の RGBA8 Linear の ORM を AO・粗さ・金属度の 3 枚の R8 に分ける。v1 の clustered と骨格モデルでは材質が使う成分だけを R8 に分ける。
+法線が BC5 なら `bNormalTwoChannel` を立てる。
+
+### 静的モデルの画像と論理パス
+
+`MeshCookResult.EmbeddedImages` は焼く画像を画像番号順に返す。`<モデル>` は拡張子を含むモデルの論理パスを指す。元の画像には `<モデル>.img<番号>.png`（JPEG は `.jpg`）を使い、同じパスを材質に書く。同じ画像番号で形式が合うものは 1 件にまとめ、用途を `Roles` に記録する。
+
+v0 と lodgraph は法線、基本色、ORM の順に処理する。同じ画像を別の形式で使うときは、拡張子の前に `.albedo` や `.orm` を付けて別に出力する。法線と ORM が同じ画像を使うときは、法線を BC5 linear、ORM を BC7 linear で焼く。無圧縮なら 1 件にまとまる。sRGB と linear も別々に出力する。v1 の clustered では sRGB と linear が競合するとエラーになる。
+
+静的モデルでも骨格モデルでも、画像ごとに元の形式（`source`）と寸法（`source_size`）、焼いた画像の寸法（`size`）、形式、バイト数を 1 行で報告する。合成した ORM、不透明にした基本色、色の係数を焼いた基本色には、使った元画像の役割（`source_role`）も示す。ORM に AO と金属度・粗さの両方を使った場合は、各項目をこの順に `+` でつなぐ。同じ画像を兼用しても 2 件として示す。
+
+元画像がなく、色の係数だけで単色を焼いた場合は `source=none source_size=0x0` と表示する。`size` は焼いた画像の寸法を示す。
+
+```text
+AssetCook model texture logical="model.gltf.orm0_1.rgba8" source=png+jpeg source_size=64x64+32x32 source_role=occlusion+metallicRoughness size=64x64 format=nvtex.v0.2.bc7.linear cooked_bytes=5872
+```
+
+- 元の GLB の BIN 内にある画像だけは `sourceBytes` を参照する。`EmbeddedImages` を使い終えるまで元の GLB の寿命とアドレスを保ち、入力を `outResult` 自身の記憶領域に置かない。外部ファイル、外部バッファ、data URI の画像は結果が画像データを所有する。
+- `MeshEmbeddedImage` をコピーすると、所有するデータは複製し、借用するデータは同じ GLB を参照する。コピー代入では複製に成功してから入れ替える。`SetBytes` は空の入力、null、自身が所有する領域からの借用を拒む。メモリの確保に失敗しても元のデータを保つ。
+- 元の画像のハッシュは画像データの FNV-1a64 で求める。v0 と lodgraph で合成する ORM のハッシュは合成方法のバージョンと両方の画像のハッシュから求める。MR がない場合は MR のハッシュの代わりに 8 ビットの粗さと金属度を使う。
 
 Mainのmodel単独出力ガードは、後述のmodel+N texture一括出力へ置き換えた。WindowsのDebugで静的glTF buffer・GLB cookの検証を実行し合格した（2026-11-02、GR77: native受入れ）。Linuxの実cooker/新画像fixtureはWindows.h依存でcompile/実行未検証。実物の画像decodeとpackage出力はnative受入れ節に記す。
 
 ## GR77: modelとtextureの一括package出力
 
-MainはEmbeddedImagesがあるときだけ専用の一括経路を使う。全画像をPNG/JPEGのheaderで制限して既存TextureCookerへ渡し、model1件と参照画像ごとの単一entry NVPKGを準備する。modelは指定--out、textureはその同じdirectoryに<model package filename>.img<N>.nvpkgを作る。NVPKG多entry形式は導入しない。材質はpathだけを持つため、textureのvariantはTextureAssetResolverが使うdefaultに固定する。同じlogical modelの複数variantもこの画像pathを共有するため、variantごとに異なる画像を独立保持する仕様ではない。別の画像を独立させる場合は別logical model pathを使う。外部画像だけの従来モデル経路はそのまま維持する。
+静的モデルと一緒に焼く画像がある場合、AssetCook は PNG・JPEG または合成済みの RGBA8 を `TextureCooker` に渡す。モデルと各画像をそれぞれ 1 件ずつ NVPKG に保存する。モデルの出力先は `--out`、画像は同じディレクトリの `<モデルのパッケージ名>.img<番号>.nvpkg` となる。材質は論理パスだけを持ち、`TextureAssetResolver` は画像の `default` バリアントを読む。モデルのバリアントごとに画像を変える場合は、モデルの論理パスを分ける。
 
 - 変換が全て成功してからpackageをメモリ上で解析し、entry/type/hash/全payloadとParseCookedMesh/ParseCookedTextureを検証する。画像変換失敗ではpackage/manifestを書かない
 - 元source/manifestと出力群のaliasをcanonical path、既存fileのequivalent、Windowsでは大文字小文字を区別しないordinal比較で拒否する。安定したローカルfilesystemを前提とし、競合するsymlink差替えに対するOS sandboxではない
@@ -197,7 +248,7 @@ WindowsのDebugでGltfLooseSourceTestを実行し合格した（2026-11-02、GR7
 MeshCookerの結果生成前とloose画像解決はMatchesEmbeddedImageMimeの同じ判定を通す。
 PNG/JPEGの宣言と実signatureが逆の場合は拒否し、拡張子だけ誤った画像資産を作らない。
 未知signatureのCLI診断は従来値を維持し、宣言とsignatureの矛盾は別の明示エラーにする。
-外部画像は従来どおり参照を保持し、そのdecoder対応形式を狭めない。
+loose で glTF を直接読むときは外部画像の参照を保ち、画像デコーダーが対応する形式をそのまま使える。
 signature一致は画像全体の完全性の証明ではなく、最後のdecode検証はstbが担当する。
 
 コミットc364f4761時点の記録では、純粋判定を通常・最適化・ASan/UBSan（LeakSanitizer除外）で実行し、コンパイルも確認した。

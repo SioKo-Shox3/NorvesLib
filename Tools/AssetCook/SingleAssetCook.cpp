@@ -114,6 +114,28 @@ namespace NorvesLib::Tools::AssetCook
     namespace
     {
         using namespace Detail;
+        constexpr char ModelTexturesSkeletalError[] =
+            "--model-textures=rgba8 は静的モデル（nvmesh）の cook だけで使えます";
+        constexpr char ExternalImagesFormatError[] =
+            "--model-external-images=reference は nvmesh v0 と lodgraph の静的モデルだけで使えます";
+        constexpr char MeshV0Format[] = "nvmesh.v0.mesh3d.pnt.u32.clustered";
+        constexpr char LodGraphFormat[] = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+
+        bool CanReferenceExternalModelImages(Core::Container::AnsiStringView format,
+                                             const SkeletalRoleFileRequest& role)
+        {
+            return (format == Core::Container::AnsiStringView(MeshV0Format) ||
+                    format == Core::Container::AnsiStringView(LodGraphFormat)) &&
+                   !HasSkeletalRoleFileRequest(role);
+        }
+
+        bool HasUnsupportedModelTextureTarget(Core::Container::AnsiStringView format,
+                                              const SkeletalRoleFileRequest& role)
+        {
+            return IsSupportedSkeletalCookFormat(format) || IsRigSingleFormat(format) ||
+                   HasSkeletalRoleFileRequest(role);
+        }
+
         bool CookRawAsset(const CookOptions &options, std::string &error)
         {
             std::filesystem::path inputPath;
@@ -512,6 +534,7 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                Detail::PrintModelTextureReport(image, texture);
                 ModelPackage item;
                 char indexText[32] = {};
                 const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
@@ -774,7 +797,9 @@ namespace NorvesLib::Tools::AssetCook
         {
             bSkipped=false;
             // レポートは省略された測定値を復元できないため、指定時は必ず再調理する。
-            if (!options.bSkipIfUnchanged || (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
+            // マニフェストの照合では材質の参照先を比べないため、外部画像の参照指定時は必ず焼き直す。
+            if (!options.bSkipIfUnchanged || options.ImportSettings.bReferenceExternalModelImages ||
+                (options.ClipOptimize.bEnabled && !options.ClipOptimize.ReportPath.empty()))
             {
                 return true;
             }
@@ -2417,6 +2442,8 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.bDisabled = request.bNoSidecar;
             options.ImportSettings.AssetSetEmission = request.AssetSetEmission;
             options.ImportSettings.bRequired = request.bRequireSidecar;
+            options.ImportSettings.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            options.ImportSettings.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.ClipOptimize = request.ClipOptimize;
@@ -2427,6 +2454,18 @@ namespace NorvesLib::Tools::AssetCook
         bool NormalizeCacheCookRequest(const SingleAssetCookRequest& request, SingleAssetCookRequest& out,
                                        Core::Container::AnsiString& outError)
         {
+            if (request.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+            {
+                outError = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (request.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+            {
+                outError = ExternalImagesFormatError;
+                return false;
+            }
             if ((request.Kind == "model" || request.Kind == "animation") &&
                 RejectFbxModelSourceFile(request.InputPath, outError))
             {
@@ -2451,7 +2490,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!request.Usage.empty() || !request.Generate.empty() || request.FallbackMinTriangles != 0 ||
                 request.DagRootMaxClusters != 0 ||
-                request.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
+                request.Format == LodGraphFormat)
             {
                 outError = "usage_and_lodgraph_managed_cache_not_supported";
                 return false;
@@ -2528,6 +2567,8 @@ namespace NorvesLib::Tools::AssetCook
             }
             out = MakeSingleCookRequest(options);
             out.AssetSetEmission = request.AssetSetEmission;
+            out.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            out.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             out.ClipJointNodes = request.ClipJointNodes;
             return finish(true);
         }
@@ -2581,7 +2622,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
-            const bool lodGraph = outOptions.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+            const bool lodGraph = outOptions.Format == LodGraphFormat;
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
             TerrainTileSource terrainSource = TerrainTileSource::Procedural;
@@ -2631,6 +2672,19 @@ namespace NorvesLib::Tools::AssetCook
             if (outOptions.Kind != "model" && outOptions.Kind != "audio" && HasImportArguments(outOptions.ImportSettings))
             {
                 error = "--import-settings・--no-sidecar・--require-sidecar は --kind model または --kind audio の場合だけ指定できます。";
+                return false;
+            }
+
+            if (outOptions.ImportSettings.bUncompressedModelTextures &&
+                HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (outOptions.ImportSettings.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ExternalImagesFormatError;
                 return false;
             }
 
@@ -2799,6 +2853,8 @@ namespace NorvesLib::Tools::AssetCook
             request.bNoSidecar = options.ImportSettings.bDisabled;
             request.AssetSetEmission = options.ImportSettings.AssetSetEmission;
             request.bRequireSidecar = options.ImportSettings.bRequired;
+            request.bUncompressedModelTextures = options.ImportSettings.bUncompressedModelTextures;
+            request.bReferenceExternalModelImages = options.ImportSettings.bReferenceExternalModelImages;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.ClipOptimize = options.ClipOptimize;
@@ -2843,6 +2899,18 @@ namespace NorvesLib::Tools::AssetCook
         if (outDiagnostics)
         {
             *outDiagnostics = {};
+        }
+        if (request.bUncompressedModelTextures &&
+            HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+        {
+            outError = ModelTexturesSkeletalError;
+            return false;
+        }
+        if (request.bReferenceExternalModelImages &&
+            !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+        {
+            outError = ExternalImagesFormatError;
+            return false;
         }
         auto* outSkeletal = outDiagnostics ? &outDiagnostics->Skeletal : nullptr;
         if (request.Kind != "video" &&

@@ -90,13 +90,15 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 
 `cook_report.md` でも形状の種類、数、寸法、凸包の頂点数と平面数、体積、比率、処理時間を確認できる。骨ごとの形に付いた関節名は JSON の `shapes` で確認する。
 
-各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの cook で出力する texture（埋め込み画像や外部画像から作るもの、合成した ORM を含む）、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
 
 計画時と一致した行では、材質の参照を集める。nvmesh v1 と骨格 v1 ではパッケージの材質から参照を読み取る。nvmesh v0 のパッケージには参照の一部しか残らず、骨格 v0 のパッケージにはテクスチャの参照が残らない。そのため、どちらの v0 でも照合で読んだ入力の glTF から、メッシュの primitive が使う材質の baseColor・metallicRoughness・normal・occlusion・emissive を調べる。どちらの v0 でも、参照は照合で読んだ glTF/GLB 本体だけから求め、外部の `.bin` は読み直さない。そのため、cook の計画を立てた後に `.bin` だけが短くなったり、なくなったり、中身が変わったりしても、一覧は `.bin` が変わらないときと同じになる。参照を読めない場合も、その行だけ `null` になる。
 
-nvmesh v0 の cook は occlusion と emissive だけに使われる埋め込み画像から texture を作らない。骨格 v0 の cook はどの埋め込み画像からも texture を作らない。これらの画像も、同じ論理パスの texture が spec にも公開済みの manifest にもなければ、欠落として並ぶ。
+nvmesh v0 では出力に使った画像を glTF の画像番号で判別し、欠落に数えない。外部画像、1 枚の ORM にまとめた AO と金属度・粗さの画像、用途ごとに名前を分けて出力した画像も含む。
+
+nvmesh v0 の cook は発光（emissive）だけに使う埋め込み画像や外部画像からは texture を作らない。骨格 v0 ではどの画像からも texture を作らない。出力に使わなかった画像は論理パスで照合する。外部画像はモデルの論理パスのフォルダに URI をつなぎ、埋め込み画像はモデルの論理パスに `.img<画像番号>.png` または `.img<画像番号>.jpg` を付ける。一致する texture がなければ欠落として並ぶ。
 
 予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
 
@@ -317,7 +319,12 @@ The direct Rendering3DTest Silver asset set cooks these five textures from
   1x1 や 2x2 のミップも最小 1 ブロック分を持つ。ミップの幅・高さのレコードは画素単位のまま（`max(1, base >> mip)`）。
 - 実行時は `MapCookedTextureFormat`（`CookedTextureUpload.cpp`）が RHI の形式（`BC1_UNORM`/`BC1_SRGB`/`BC4_UNORM`/`BC5_UNORM`/`BC7_UNORM`/`BC7_SRGB`/`R16_UNORM`/`R16G16B16A16_FLOAT`（RGBA16F）/`R16G16_UNORM`（RG16UNorm））へ写し、
   ミップごとにブロック単位の行ピッチ・スライスピッチでアップロードする。BC 形式は `textureCompressionBC` に対応しないデバイスで `TextureCreationFailed` になる。
-- glTF の ARM の分割（`TrySplitPreparedCookedTextureMip0RGBA8UNormLinear`）は RGBA8 のときだけ通す。BC は理由（`unsupported pixel format`）を返して失敗する。
+- nvmesh v0 を読む場合と glTF を直接読む場合は、NVTEX に Linear と記録された 1 層の BC7 だけを ORM（ARM）として 1 枚のまま材質の `ORMTexture` に入れる。
+  BC7 sRGB や BC3 など、それ以外の圧縮画像は sRGB を Linear に読み替える設定（Game の既定）にかかわらず分割処理に渡り、必ず失敗する。1 層なら失敗の理由は `unsupported pixel format` となる。
+  1 層の RGBA8 は設定を適用した後の色空間が Linear なら、mip0 を AO・粗さ・金属度の 3 枚の R8 に分ける。読み替えが有効なら RGBA8 sRGB も分割できる。
+- 分割に失敗したときに `DebugAllowLooseFallback` が有効なら、どちらの経路でも元画像を読み、3 枚の R8 に分ける。nvmesh v0 は論理パスしか持たないため、ばらのファイルのルートを基準に元画像の場所を決める。
+  元画像がないか、読めないときはモデルの読み込みに失敗する。代用が無効なら分割に失敗した理由をログに出し、モデルの読み込みに失敗する。
+- v1 の clustered と骨格モデルは設定を適用した後の色空間で判定し、1 層の RGBA8 Linear か BC7 Linear だけを ORM として受け付ける。読み替えが有効なら BC7 sRGB も受け付ける。条件に合わない場合は `texture_profile` で読み込みに失敗し、元画像で代用しない。
 
 ## NVTEX v0.2（タイル配置）
 
@@ -400,13 +407,13 @@ Prepared cooked loads must not produce `gltf_image_read`, `gltf_image_decode`, o
 
 ## Cooked Model Opt-In And Four-Entry Fixture
 
-`Scripts/RunCookedModelGameProfile.ps1` turns the model-local Silver fixture into one
-runtime root. It first uses `CookTextureAssetSet.ps1` for the three texture packages,
-then invokes `AssetCook` for the glTF model and aggregates the model fragment with the
-texture manifest. Before Game starts, the runner checks schema version `1` as a
-mathematical integer, exactly four entries, unique `logical_path|kind|variant` keys,
-normalized non-traversing package paths contained under the runtime root, package
-existence, exact model fields, and the exact three glTF image URI/logical-path matches.
+`Scripts/RunCookedModelGameProfile.ps1` は Silver のモデルと付属の画像を実行時に使う 1 つのルートディレクトリにまとめる。
+まず `CookTextureAssetSet.ps1` で画像 3 枚をそれぞれパッケージに焼く。次に `AssetCook` に `--model-external-images=reference` を付けて glTF モデルを焼く。
+この指定により、モデルのマニフェストにはモデル 1 件だけが入り、材質は先に焼いた 3 枚の論理パス（`Models/Rendering3DTestSilverGltf/textures/silver_*.png`）をそのまま参照する。
+画像のマニフェストにモデルの 1 件を加えると、合計 4 件になる。
+Game の起動前に、スクリプトはスキーマのバージョンが数値として整数の `1` で、項目がちょうど 4 件あり、`logical_path|kind|variant` の組み合わせに重複がないことを確認する。
+各パッケージのパスを正規化し、`..` を含まず実行時のルート内に収まることと、ファイルが存在することを確かめる。
+モデルの各項目が所定の値と一致し、glTF の画像 URI から求めた 3 つの論理パスがマニフェストの画像の論理パスと過不足なく一致することも確認する。
 
 Cooked model loading is deliberately opt-in:
 

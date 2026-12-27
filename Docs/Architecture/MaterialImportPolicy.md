@@ -85,8 +85,8 @@ AO画像のR、metallicRoughness画像のG/Bからhistogramを作り、前述の
 存在する画像は密なwidth×height×4 bytesが必要。省略されたtextureはglTFの白sampleで代え、HasSourceImage=falseで実測と区別する。
 texture modeでも元textureが無いchannelはスカラーにする。全channelが定数ならByteCount=0でARM画像を出さない。
 
-textureとして残るAO/MR画像だけ同じ寸法が必要。不一致を勝手にリサイズせず拒否する。
-定数化した画像の寸法が異なっても、残るtextureと混ぜる必要がないため許可する。
+textureとして残るAO画像と金属度・粗さ（MR）の画像の寸法が異なる場合は、幅と高さをそれぞれ大きい方に合わせる。
+出力画素の中心に最も近い画素を各画像から選んで合成する。定数化した画像は出力の寸法に影響しない。
 残すchannelにはAOの1+strength×(sample−1)、G/Bのfactor×sampleを焼き、定数channelには判定済みスカラーのUNORM8値を詰める。
 ARMで使わないalphaはactiveなMR画像、MRを使わなければactiveなAO画像の元値を保持する。
 同じRGBAをAO/MRとして使うtexture mode・factor1では、alphaを含む全byteが一致する。

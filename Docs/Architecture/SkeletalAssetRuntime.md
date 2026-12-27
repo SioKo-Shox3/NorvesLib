@@ -48,15 +48,18 @@ worker/handlerがSubmit返答より前に完了しても、受理確定後の公
 
 `Build` は slot ごとに、record と 4 つの論理パスを受ける skin 用の `BuildImportedMaterialStaging` の多重定義を使い、静的と同じ `ValidateImportedOpaqueMaterial` で検査する。続いてスキンで表せない Mask・両面・AO texture を使う場合の恒等でない `occlusionStrength` を拒否する。
 
-次に cooked の texture を解決して検査する。アルベドは sRGB で全 mip の alpha が不透明、normal と ARM は linear を要求し、単層 RGBA8 と完全な mip 列も検査する。ARM は使う channel だけを R8 に分ける。全 CPU 検査と texture の世代の再確認を終えてから GPU の texture を作り、`MaterialCreateData` に handle と材質値を揃えて `Materials().Create` に渡す。正の nits の発光画像は検査で拒否し、0 nits の発光画像は読み込まない。
+次に cooked の texture を解決して検査する。基本色と発光は RGBA8 か BC7 を受け付ける。設定によって sRGB を Linear に読み替えるため、どちらの色空間も通す。法線は Linear の RGBA8 か BC5、ARM は Linear の RGBA8 か BC7 に限る。いずれも 1 層で、1×1 までの mip が揃い、各 mip の寸法とブロック単位で求めたバイト数が合うことを確かめる。
+不透明な材質の基本色は RGBA8 のときだけ全 mip の全画素で alpha が 255 かを調べる。BC7 では cook 時に圧縮前の alpha を 255 に揃える。骨格モデルの cook は基本色と発光に BC7 sRGB、法線に BC5 Linear、ARM に BC7 Linear を使う。静的モデル用の `--model-textures=rgba8` は指定できない。
+
+ARM が RGBA8 なら使う成分だけを R8 に分ける。BC7 なら定数の成分も焼き込んだ 1 枚をそのまま `ORMTexture` に入れる。全 CPU 検査と texture の世代の再確認を終えてから GPU の texture を作り、`MaterialCreateData` に handle と材質値を揃えて `Materials().Create` に渡す。法線の RHI 形式が `BC5_UNORM` なら `bNormalTwoChannel` を立てる。発光画像は nits が正でパスがあるときに読み込み、handle を `EmissiveTexture` に入れる。0 nits では読み込まない。
 
 失敗はその slot の状態と理由で返し、ほかの slot の作成を続ける。slot の状態は `Created`・`InvalidMaterial`・`Unsupported`・`TextureFailed`・`CreateFailed` で、1 つでも失敗すれば全体は `PartialFailure` になる。slot 0 の既定の材質には落とさない。
 
-理由は `imported_opaque: ` に名前を続ける。静的と共通の材質検査には `layout`・`shading_model`・`invalid_material_values`・`logical_path`・`alphaMode_blend_unsupported`・`normalScale_requires_shader_support`・`emissiveTexture_requires_shader_support` がある。texture の解決・検査には `cooked_texture_required role=albedo|normal|arm`、`texture_profile`・`texture_mip_count`・`texture_mip_dimensions`・`texture_mip_bytes`・`texture_incomplete_mip_chain`・`opaque_albedo_alpha_requires_shader_support` などがあり、texture 検査の理由には ` role=albedo|normal|arm` が付く（`|` は候補の区切り）。
+理由は `imported_opaque: ` に名前を続ける。静的と共通の材質検査には `layout`・`shading_model`・`invalid_material_values`・`logical_path`・`alphaMode_blend_unsupported` がある。texture の解決・検査には `cooked_texture_required`、`texture_profile`・`texture_mip_count`・`texture_mip_dimensions`・`texture_mip_bytes`・`texture_incomplete_mip_chain`・`opaque_albedo_alpha_requires_shader_support` などがあり、理由には ` role=albedo|normal|arm|emissive` が付く（`|` は候補の区切り）。
 
-スキン側で追加する理由は `alphaMode_mask_unsupported`・`doubleSided_unsupported`・`occlusionStrength_requires_shader_support`・`texture_exception`・`material_create`。texture の作成時には `texture_generation_changed`・`texture_finalize role=albedo|normal`・`arm_channel_finalize`・`arm_channel_owner`・`arm_channel_pointer` も返す。
+スキン側で追加する理由は `alphaMode_mask_unsupported`・`doubleSided_unsupported`・`occlusionStrength_requires_shader_support`・`texture_exception`・`material_create`。texture の作成時には `texture_generation_changed`・`texture_finalize role=albedo|normal|arm|emissive` も返す。`texture_finalize` の `arm` は BC7 の場合に限る。RGBA8 の ARM を R8 に分けて作るときだけ `arm_channel_finalize`・`arm_channel_owner`・`arm_channel_pointer` を返す。
 
-builder の項目は mesh の弱参照と世代、作った材質と ARM の R8 texture の所有を持つ。同じ mesh・同じ世代の 2 回目の `Build` は以前の結果を返し、作り直さない。アルベドと normal は texture のキャッシュの handle であり、builder は所有しない。
+builder の項目は mesh の弱参照と世代を保持し、作った材質と RGBA8 の ARM から分けた R8 texture を所有する。同じ mesh・同じ世代の 2 回目の `Build` は以前の結果を返し、作り直さない。基本色・法線・発光と BC7 の ORM は texture のキャッシュの handle を使い、builder は所有しない。
 
 `Collect` は mesh が破棄された・読み込み済みでない・世代が変わった項目を離す。項目は材質を先に解放してから texture の所有を離す。`Clear` と builder の破棄では全項目を離す。
 
@@ -196,7 +199,7 @@ AssetCook の単体処理には各段で `--input <入力> --out <出力> --mani
 
 | 入力 | 出力名 | 論理パス | 種類と形式の引数 |
 | --- | --- | --- | --- |
-| 静的モデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvmesh --entry-type Msh0 --format nvmesh.v0.mesh3d.pnt.u32.clustered` |
+| 静的モデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvmesh --entry-type Msh0 --format nvmesh.v0.mesh3d.pnt.u32.clustered --model-textures=rgba8` |
 | 骨格つきのモデル | `model.nvpkg` | `viewer/<名前>#<版>` | `--kind model --entry model.nvskel --entry-type Skl0 --format nvskel.v0.skinned.pnujiw.u32` |
 | 静的モデルと骨格つきのモデルの外部画像 | `image<k>.nvpkg` | `viewer/<画像の相対パス>` | `--kind texture --entry image.nvtex --entry-type Tex0` に、基本色なら `--format nvtex.v0.rgba8.srgb`、法線や金属度・粗さなら `--format nvtex.v0.rgba8.linear` を付ける。兼用なら基本色を優先する。 |
 

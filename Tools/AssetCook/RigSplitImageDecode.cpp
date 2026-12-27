@@ -137,37 +137,6 @@ namespace NorvesLib::Tools::AssetCook
                v.MaxTotalOutputBytes <= hard.MaxTotalOutputBytes && v.MaxDimension &&
                v.MaxDimension <= hard.MaxDimension && v.MaxSourceImages && v.MaxSourceImages <= hard.MaxSourceImages;
     }
-    bool MeasureRigSplitTextureBytes(uint32_t width, uint32_t height, const RigSplitImageLimits& limits,
-                                     uint64_t& out) noexcept
-    {
-        if (!IsValidRigSplitImageLimits(limits) || !width || !height || width > limits.MaxDimension ||
-            height > limits.MaxDimension)
-        {
-            return false;
-        }
-        if (uint64_t(width) * height * 4 > limits.MaxDecodedBytes)
-        {
-            return false;
-        }
-        uint64_t bytes = 112;
-        while (true)
-        {
-            // NVTEX v0のheader/tableと全RGBA8 mip。計算だけ行いpixelを確保しない。
-            bytes += 32 + uint64_t(width) * height * 4;
-            if (bytes > limits.MaxOutputBytes)
-            {
-                return false;
-            }
-            if (width == 1 && height == 1)
-            {
-                break;
-            }
-            width = std::max<uint32_t>(1, width / 2);
-            height = std::max<uint32_t>(1, height / 2);
-        }
-        out = bytes;
-        return true;
-    }
     bool DecodeRigSplitImage(Core::Container::Span<const uint8_t> encoded, const RigSplitImageLimits& limits,
                              DecodedTextureRgba8& out, Core::Container::AnsiString& error)
     {
@@ -186,12 +155,6 @@ namespace NorvesLib::Tools::AssetCook
             error = heap.Heap.bExceeded ? "split_image_workspace_limit" : "split_image_dimensions";
             return false;
         }
-        uint64_t outputBytes = 0;
-        if (!MeasureRigSplitTextureBytes(uint32_t(width), uint32_t(height), limits, outputBytes))
-        {
-            error = "split_image_output_limit";
-            return false;
-        }
         const int expectedWidth = width, expectedHeight = height;
         Core::Skeletal::Detail::ObserveSplitAllocation("image_pixels");
         stbi_uc* pixels = stbi_load_from_memory(encoded.data(), int(encoded.size()), &width, &height, &channels, 4);
@@ -207,8 +170,7 @@ namespace NorvesLib::Tools::AssetCook
             error = "split_image_dimensions";
             return false;
         }
-        if (width != expectedWidth || height != expectedHeight ||
-            !MeasureRigSplitTextureBytes(uint32_t(width), uint32_t(height), limits, outputBytes))
+        if (width != expectedWidth || height != expectedHeight)
         {
             error = "split_image_dimensions_changed";
             return false;
