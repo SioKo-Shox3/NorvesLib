@@ -1,11 +1,14 @@
 ﻿"""Blender の資産を段階的に処理し、入出力のハッシュを記録する。
 
-使い方:
+使い方
     python -B Scripts/Blender/pipeline.py --out DIR [--config PATH]
         [--input PATH] [--logical STEM] [--stages NAMES] [--spec PATH]
-        [--blender PATH] [--assetcook PATH] [--python PATH] [--settings PATH] [--dry-run]
+        [--blender PATH] [--assetcook PATH] [--python PATH] [--settings PATH]
+        [--texture-formats rgba8|bc] [--dry-run]
 
-段は rebuild、weights、export、validate、cook の順に実行する。
+段を省略すると rebuild、weights、export、validate、cook の順に実行する。
+静的モデルを低ポリに焼くには、--stages bake または設定の "stages": ["bake"] で
+bake だけを指定する。--texture-formats を指定すると settings.bake.texture_formats を上書きする。
 終了コードは、0 が成功、1 が実行前の確認または処理の失敗、2 が引数の誤り。
 """
 
@@ -38,6 +41,7 @@ STAGES = (
     Stage("export", "blender", "export_gltf.py", "export/{stem}{extension}", True),
     Stage("validate", "python", "validate_rig.py", "validate/report.json", False),
     Stage("cook", "assetcook", None, "cooked", False),
+    Stage("bake", "blender", "bake_lowpoly.py", "bake/{stem}.gltf", True),
 )
 
 
@@ -71,6 +75,7 @@ def parse_arguments():
     parser.add_argument("--out")
     parser.add_argument("--logical")
     parser.add_argument("--stages")
+    parser.add_argument("--texture-formats", choices=("rgba8", "bc"))
     parser.add_argument("--spec")
     parser.add_argument("--blender", default=common.DEFAULT_BLENDER)
     parser.add_argument(
@@ -218,6 +223,11 @@ def preflight(args, invocations: list[Invocation], settings: dict) -> list[str]:
                 donor = settings["weights"]["donor"]
                 if not os.path.isfile(donor):
                     errors.append(f"weights 段の転送元ファイルがありません: {donor}")
+            if stage.name == "bake":
+                for key in ("low", "profile"):
+                    path = settings["bake"][key]
+                    if path is not None and not os.path.isfile(path):
+                        errors.append(f"bake.{key} のファイルがありません: {path}")
         elif stage.kind == "python":
             script = absolute_path(os.path.join(common.SCRIPT_DIR, stage.script))
             if not os.path.isfile(script):
@@ -379,7 +389,7 @@ def main() -> int:
 
     names = {stage.name for stage in STAGES}
     selected = (
-        config.get("stages", [stage.name for stage in STAGES])
+        config.get("stages", [stage.name for stage in STAGES if stage.name != "bake"])
         if args.stages is None
         else args.stages.split(",")
     )
@@ -388,15 +398,30 @@ def main() -> int:
         return argument_error(f"不明な段があります: {', '.join(unknown)}")
     if len(set(selected)) != len(selected):
         return argument_error("同じ段を複数回指定できません。")
+    if "bake" in selected and len(selected) != 1:
+        return argument_error(
+            "bake は単独で指定してください。テクスチャと材質を作り直し、骨格とアニメーションを"
+            "出力しないため、骨格用の検査や cook には渡せません。"
+        )
+    if args.texture_formats is not None and "bake" not in selected:
+        return argument_error("--texture-formats は bake を選んだときだけ指定できます。")
     stages = tuple(stage for stage in STAGES if stage.name in selected)
 
     for name in ("input", "out", "spec", "blender", "assetcook", "python"):
         setattr(args, name, absolute_path(getattr(args, name)))
     try:
         settings = dict(settings)
+        if args.texture_formats is not None:
+            settings["bake"] = {**settings.get("bake", {}), "texture_formats": args.texture_formats}
         for name in rig_core.STAGE_NAMES:
+            if name == "bake" and name not in selected:
+                continue
             if name in settings or name in selected:
                 settings[name] = rig_core.validate_stage_settings(name, settings.get(name, {}), base_dir)
+    except ImportError as error:
+        if error.name != "numpy":
+            raise
+        return argument_error("bake の設定を検査するには、pipeline.py を実行する Python に numpy が必要です。")
     except ValueError as error:
         return argument_error(str(error))
 
