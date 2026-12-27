@@ -20286,3 +20286,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes: 分割 cook の profile と関節の上限をレポートの側にも写している件は、後続の G2-GR96-MODEL-ANALYSIS-P1 が受け持つ。
 - U5 影響 0 の頂点も重みの合計の異常として数える: 着地(直し 0 回)
 - U6 縮約で失った重みを、実際の cook の decode の結果から行に入れる: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS 評価の差し戻しを直している（run 20261227-122349 の反復 2、続きあり）
+
+- Done:
+  - 重みが全部 0 の頂点を、影響 0 の数（`zero_influence`）と重みの合計の異常の数（`weight_sum_off`）の両方に数えるようにした（58a2ad689）。
+  - 縮約で失った重み（`lost_weight_sum`・`lost_weight_max`）を、実際の cook の decode の結果から行に入れるようにした（4a68975d4）。cook の後に入力を読み直して decode し直す処理は消した。予算の判定より前に入れるので、コードの上では、予算超過で終わっても cook した行に値が残る。
+- 証拠: `.harness/relay/G2-GR96-MODEL-ANALYSIS-U5-verify.txt` と `G2-GR96-MODEL-ANALYSIS-U6-verify.txt`。どちらも単位ごとの作業ツリーでの Debug の `AssetCook` のビルドで、exit=0。2 つを合わせた後のビルドはまだ回していない。
+- Next: 作業単位 U7（欠けたテクスチャを、骨格付きモデルと予算超過の実行でも正しく出す。文書も合わせる）。ブリーフは書いてある。その後に仕上げのビルド（`AssetCook` と、同じライブラリを使う `ImpostorBaker`）を回す。
+- Notes:
+  - `paths` の外で変えたファイル: `Tools/AssetCook/` の `SingleAssetCook`・`RigSingleCook`・`CookBatchWorkers`（各 `.h` と `.cpp`）、`CookManagedOutputs.h`、`CookManagedBootstrap.cpp`、`CookManagedUpdate.cpp`。cook の結果をレポートの行まで渡すには、間の関数に引数を足すしかないため。U7 では `MeshCooker.h` と `MeshCooker.cpp` も変える（テクスチャの論理パスの付け方を cook と 1 か所で共有するため）。
+  - 採った判断: asset-set の spec に、縮約の方針を指定する欄は足さない。spec の形を変える別の仕事なので、このタスクには入れない。今は 5 本目以降の影響を持つ入力は拒否されるので、cook した骨格の行の失った重みは 0 になる。
+  - 要起票: asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない。GR96 の設計案の種別ごとの `settings` に当たり、一覧に担当のタスクが無い。
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
