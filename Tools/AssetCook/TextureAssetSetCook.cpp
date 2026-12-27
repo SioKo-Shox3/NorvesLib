@@ -340,6 +340,20 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return Result::Error;
                     }
+                    // 生成処理がファイルを書き出す前に、更新時と同じマニフェストの記録を検査する。
+                    const auto manifestPath = stateScope.RuntimeRoot /
+                        Detail::ManagedTransaction::Leaf(stateScope.ExpectedBinding.ManifestName);
+                    Bytes manifestBytes;
+                    Core::Asset::AssetManifest existing;
+                    Text parseError;
+                    if (ReadBytes(manifestPath, manifestBytes, MaximumCookStateBytes) &&
+                        !Detail::ManagedTransaction::LoadManifest({manifestBytes.data(), manifestBytes.size()},
+                                                                  existing, parseError) &&
+                        existing.GetParseStatus() == Core::Asset::AssetManifestParseStatus::InvalidProvenance)
+                    {
+                        error = std::move(parseError);
+                        return Result::Error;
+                    }
                     previous = std::move(state.Generators);
                 }
                 TextureAssetSetGeneratorRunResult ran;
@@ -576,6 +590,9 @@ namespace NorvesLib::Tools::AssetCook
                                                              CookManagedBootstrapOutcome& out, Text& error)
     {
         error.clear();
+        Result result = Result::Error;
+        bool cookFailed = false;
+        Text reportError;
         try
         {
             CookBatchReport local;
@@ -583,36 +600,39 @@ namespace NorvesLib::Tools::AssetCook
             selected.Report = request.Report ? request.Report : &local;
             *selected.Report = {};
             CookReportContext reportContext;
-            auto result = CookImpl(selected, out, error, reportContext);
+            result = CookImpl(selected, out, error, reportContext);
             auto& report = *selected.Report;
-            const bool succeeded = result == Result::Created || result == Result::Updated || result == Result::NoChange;
+            cookFailed = result != Result::Created && result != Result::Updated && result != Result::NoChange;
+            if (cookFailed && report.BudgetErrors && !report.bWarnBudget)
+            {
+                result = Result::BudgetExceeded;
+            }
             if (report.bEnabled && reportContext.Assets.size() == report.Assets.size())
             {
                 PopulateMissingTextures(reportContext, report);
             }
-            report.bFailed = !succeeded;
+            report.bFailed = cookFailed;
             report.Error = error;
-            if (!succeeded && report.BudgetErrors && !report.bWarnBudget)
+            if (WriteCookBatchReport(report, reportError))
             {
-                result = Result::BudgetExceeded;
+                return result;
             }
-            Text reportError;
-            if (!WriteCookBatchReport(report, reportError))
+            if (!cookFailed)
             {
-                if (result == Result::BudgetExceeded)
-                {
-                    error += "; report: " + reportError;
-                    return result;
-                }
                 error = reportError;
-                return succeeded ? Result::CommittedButError : Result::Error;
+                return Result::CommittedButError;
             }
-            return result;
         }
         catch (const std::exception&)
         {
-            return Fail(error, "adapter_exception");
+            if (!cookFailed)
+            {
+                return Fail(error, "adapter_exception");
+            }
+            Fail(reportError, "adapter_exception");
         }
+        error += "; report: " + reportError;
+        return result == Result::BudgetExceeded ? Result::BudgetExceeded : Result::Error;
     }
     bool CookTextureAssetSet(const TextureAssetSetCookRequest& request, Text& error)
     {

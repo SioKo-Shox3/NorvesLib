@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace NorvesLib::Core::Asset
 {
@@ -188,6 +189,38 @@ namespace NorvesLib::Core::Asset
             m.Role = role;
             reference.bHasRigSplitMetadata = true;
             return true;
+        }
+
+        struct IndexedProvenance
+        {
+            size_t Index;
+            AssetProvenance Value;
+        };
+
+        bool ReadEntryProvenance(const JsonValue &asset, size_t index,
+                                 Container::VariableArray<IndexedProvenance> &records, Container::AnsiString &reason)
+        {
+            JsonValue provenance;
+            for (size_t i = 0; i < asset.GetObjectSize(); ++i)
+            {
+                if (asset.GetMemberName(i) == "provenance")
+                {
+                    if (provenance.IsValid())
+                    {
+                        reason = "provenance: キーが重複しています";
+                        return false;
+                    }
+                    provenance = asset.GetMemberValue(i);
+                }
+            }
+            if (!provenance.IsValid())
+            {
+                return true;
+            }
+
+            auto &record = records.emplace_back();
+            record.Index = index;
+            return TryParseAssetProvenance(provenance, record.Value, reason);
         }
 
         bool IsValidLogicalManifestPath(Container::AnsiStringView input, Container::AnsiString &outNormalized)
@@ -493,6 +526,39 @@ namespace NorvesLib::Core::Asset
             return false;
         }
 
+        // ほかの欄の誤りで後続の不正な記録を見落とさないよう、記録だけを先に読む。
+        Container::VariableArray<IndexedProvenance> records;
+        Container::AnsiString reason;
+        for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
+        {
+            const JsonValue asset = assetsValue.GetArrayElement(index);
+            if (!asset.IsObject() || ReadEntryProvenance(asset, index, records, reason))
+            {
+                continue;
+            }
+
+            Container::AnsiString location = asset.FindMember("logical_path").AsString();
+            Container::AnsiString message("provenance が不正です ");
+            if (location.empty())
+            {
+                char label[32] = {};
+                std::snprintf(label, sizeof(label), "assets[%zu]", index);
+                location = label;
+            }
+            else
+            {
+                message += "logical_path=";
+            }
+            message += location;
+            message += " reason=";
+            message += reason;
+            SetParseFailure(AssetManifestParseStatus::InvalidProvenance, message);
+            NORVES_LOG_ERROR("AssetManifest", "MANIFEST_PROVENANCE_INVALID logical=%s reason=%s",
+                             location.c_str(), reason.c_str());
+            return false;
+        }
+
+        size_t nextRecord = 0;
         for (size_t index = 0; index < assetsValue.GetArraySize(); ++index)
         {
             const JsonValue assetValue = assetsValue.GetArrayElement(index);
@@ -618,34 +684,11 @@ namespace NorvesLib::Core::Asset
                 reference.bHasSkeletalMetadata = true;
             }
 
-            JsonValue provenance;
-            Container::AnsiString reason;
-            for (size_t i = 0; i < assetValue.GetObjectSize(); ++i)
+            if (nextRecord < records.size() && records[nextRecord].Index == index)
             {
-                if (assetValue.GetMemberName(i) == "provenance")
-                {
-                    if (provenance.IsValid())
-                    {
-                        reason = "provenance: キーが重複しています";
-                        break;
-                    }
-                    provenance = assetValue.GetMemberValue(i);
-                }
-            }
-            if (provenance.IsValid())
-            {
-                if (!reason.empty() || !TryParseAssetProvenance(provenance, reference.Provenance, reason))
-                {
-                    Container::AnsiString message("provenance が不正です logical_path=");
-                    message += logicalPath;
-                    message += " reason=";
-                    message += reason;
-                    SetParseFailure(AssetManifestParseStatus::InvalidProvenance, message);
-                    NORVES_LOG_ERROR("AssetManifest", "MANIFEST_PROVENANCE_INVALID logical=%s reason=%s",
-                                     logicalPath.c_str(), reason.c_str());
-                    return false;
-                }
+                reference.Provenance = std::move(records[nextRecord].Value);
                 reference.bHasProvenance = true;
+                ++nextRecord;
             }
 
             reference.SourceHashHex = sourceHashText;
