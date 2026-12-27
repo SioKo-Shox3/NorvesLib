@@ -2976,7 +2976,7 @@ namespace Game::GameModes
                                                           &data.m_bTemporalAA, &data.m_bLensEffects,
                                                           &data.m_bLookLut, data.m_bDebugImGui));
 #if defined(NORVES_ENABLE_IMGUI)
-            if (data.m_bDebugImGui)
+            if (data.m_bFurMaterialEdit)
             {
                 ctx.ControllerRef.RequestPushSubRoutine(MakeUnique<FurMaterialEditSubRoutine>(ctx, data));
             }
