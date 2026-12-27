@@ -37,13 +37,13 @@ namespace NorvesLib::Tools::AssetCook
             bool& option = bModelTextures ? options.bUncompressedModelTextures : options.bReferenceExternalModelImages;
             if (option)
             {
-                return reject(bModelTextures ? "duplicate import option: --model-textures"
+                return reject(bModelTextures ? "--model-textures が重複しています"
                                              : "--model-external-images が重複しています");
             }
             const char* value = equals ? equals+1 : (index+1<argc ? argv[index+1] : nullptr);
             if (!value || std::strcmp(value, bModelTextures ? "rgba8" : "reference") != 0)
             {
-                return reject(bModelTextures ? "--model-textures requires rgba8"
+                return reject(bModelTextures ? "--model-textures には rgba8 を指定してください"
                                              : "--model-external-images には reference を指定してください");
             }
             option = true;

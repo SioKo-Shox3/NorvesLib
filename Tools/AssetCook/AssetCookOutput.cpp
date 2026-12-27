@@ -9,18 +9,40 @@ namespace NorvesLib::Tools::AssetCook::Detail
 {
     void PrintModelTextureReport(const MeshEmbeddedImage& image, const TextureCookResult& texture)
     {
-        const char* sourceFormat = "rgba8";
-        if (image.Payload != MeshImagePayload::RawRgba8)
+        const auto mimeName = [](Core::Gltf::DataUriMime mime)
         {
-            const auto mime = Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes());
-            sourceFormat = mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
+            return mime == Core::Gltf::DataUriMime::Png ? "png" : "jpeg";
+        };
+        Core::Container::AnsiString formats, sizes, roles;
+        if (image.SourceImages.empty())
+        {
+            formats = image.Payload == MeshImagePayload::RawRgba8 ? "rgba8" :
+                      mimeName(Core::Gltf::ProbeEmbeddedImageMime(image.GetBytes()));
+            std::format_to(std::back_inserter(sizes), "{}x{}", texture.Width, texture.Height);
+        }
+        else
+        {
+            roles = " source_role=";
+            for (const auto& source : image.SourceImages)
+            {
+                if (!formats.empty())
+                {
+                    formats += "+";
+                    sizes += "+";
+                    roles += "+";
+                }
+                formats += mimeName(source.Mime);
+                std::format_to(std::back_inserter(sizes), "{}x{}", source.Width, source.Height);
+                roles += source.Role == MeshImageSourceRole::BaseColor ? "baseColor" :
+                         source.Role == MeshImageSourceRole::Occlusion ? "occlusion" : "metallicRoughness";
+            }
         }
 
         // 並列処理で報告が混ざらないように、改行を含めて一度に書き出す。
         Core::Container::AnsiString line;
         std::format_to(std::back_inserter(line),
-                       "AssetCook model texture logical=\"{}\" source={} source_size={}x{} format={} cooked_bytes={}\n",
-                       image.LogicalPath.c_str(), sourceFormat, texture.Width, texture.Height,
+                       "AssetCook model texture logical=\"{}\" source={} source_size={}{} size={}x{} format={} cooked_bytes={}\n",
+                       image.LogicalPath.c_str(), formats.c_str(), sizes.c_str(), roles.c_str(), texture.Width, texture.Height,
                        image.Format.c_str(), texture.NvtexBytes.size());
         std::cout.write(line.data(), static_cast<std::streamsize>(line.size()));
     }

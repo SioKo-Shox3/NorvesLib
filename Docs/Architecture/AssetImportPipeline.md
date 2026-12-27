@@ -111,7 +111,9 @@ LOD の階層を持つ `nvmesh.v1.mesh3d.pnt.u32.lodgraph` で `--model-external
 
 静的モデルで `--model-textures=rgba8` を付けたときだけ、無圧縮の `nvtex.v0.rgba8.srgb`（基本色・発光）と `nvtex.v0.rgba8.linear`（法線・ORM）を使う。
 
-v0 と lodgraph では AO と `metallicRoughness`（MR）が別の画像なら、1 枚の `<モデル>.orm<AO の番号>_<MR の番号>.rgba8` にまとめて焼く。参照を残す指定でどちらかが外部画像なら、合成せずに MR の参照を使う。法線と ARM（ORM）が同じ画像を使う場合は、3 成分を保てる BC7 linear で圧縮する。
+v0 と lodgraph では AO と `metallicRoughness`（MR）が別の画像なら、1 枚の `<モデル>.orm<AO の番号>_<MR の番号>.rgba8` にまとめて焼く。外部画像の参照を残す指定でどちらかが外部画像なら、MR の参照だけを使う。
+
+v0 と lodgraph で AO の画像だけがあるときは、R に AO、G に `roughnessFactor`、B に `metallicFactor`、A に 255 を入れる。係数は省略すると 1 になり、255 倍して四捨五入した値を使う。論理パスは `<モデル>.orm<AO の番号>_r<粗さ>_m<金属度>.rgba8`。この AO が外部画像で、`--model-external-images=reference` を指定した場合は画像も参照も出力しない。
 
 v1 の clustered と骨格モデルでは OPAQUE 材質の基本色にアルファが 255 でない画素があれば、アルファをすべて 255 にした `<モデル>.img<番号>.opaque.rgba8` を焼く。MASK 材質には元の画像を使う。v0 と lodgraph では基本色の画素を変えない。
 
@@ -119,11 +121,19 @@ v1 の clustered と骨格モデルでは OPAQUE 材質の基本色にアルフ�
 
 ### 静的モデルの画像と論理パス
 
-`MeshCookResult.EmbeddedImages` は焼く画像を画像番号順に返す。`<モデル>` は拡張子を含むモデルの論理パスを指す。元の画像には `<モデル>.img<番号>.png`（JPEG は `.jpg`）を使い、同じパスを材質に書く。同じ画像番号で形式が合うものは 1 件にまとめ、用途を `Roles` に記録する。sRGB と linear が競合するとエラーになる。
+`MeshCookResult.EmbeddedImages` は焼く画像を画像番号順に返す。`<モデル>` は拡張子を含むモデルの論理パスを指す。元の画像には `<モデル>.img<番号>.png`（JPEG は `.jpg`）を使い、同じパスを材質に書く。同じ画像番号で形式が合うものは 1 件にまとめ、用途を `Roles` に記録する。
+
+v0 と lodgraph は法線、基本色、ORM の順に処理する。同じ画像を別の形式で使うときは、拡張子の前に `.albedo` や `.orm` を付けて別に出力する。法線と ORM が同じ画像を使うときは、法線を BC5 linear、ORM を BC7 linear で焼く。無圧縮なら 1 件にまとまる。sRGB と linear も別々に出力する。v1 の clustered では sRGB と linear が競合するとエラーになる。
+
+画像ごとに元の形式（`source`）と寸法（`source_size`）、焼いた画像の寸法（`size`）、形式、バイト数を 1 行で報告する。合成した ORM には元画像の用途（`source_role`）も示す。元画像が複数あれば、各項目を同じ順に `+` でつなぐ。
+
+```text
+AssetCook model texture logical="model.gltf.orm0_1.rgba8" source=png+jpeg source_size=64x64+32x32 source_role=occlusion+metallicRoughness size=64x64 format=nvtex.v0.2.bc7.linear cooked_bytes=5872
+```
 
 - 元の GLB の BIN 内にある画像だけは `sourceBytes` を参照する。`EmbeddedImages` を使い終えるまで元の GLB の寿命とアドレスを保ち、入力を `outResult` 自身の記憶領域に置かない。外部ファイル、外部バッファ、data URI の画像は結果が画像データを所有する。
 - `MeshEmbeddedImage` をコピーすると、所有するデータは複製し、借用するデータは同じ GLB を参照する。コピー代入では複製に成功してから入れ替える。`SetBytes` は空の入力、null、自身が所有する領域からの借用を拒む。メモリの確保に失敗しても元のデータを保つ。
-- 元の画像のハッシュは画像データの FNV-1a64 で求める。v0 と lodgraph で合成する ORM のハッシュは、合成方法のバージョンと両方の画像のハッシュから求める。
+- 元の画像のハッシュは画像データの FNV-1a64 で求める。v0 と lodgraph で合成する ORM のハッシュは合成方法のバージョンと両方の画像のハッシュから求める。MR がない場合は MR のハッシュの代わりに 8 ビットの粗さと金属度を使う。
 
 Mainのmodel単独出力ガードは、後述のmodel+N texture一括出力へ置き換えた。WindowsのDebugで静的glTF buffer・GLB cookの検証を実行し合格した（2026-11-02、GR77: native受入れ）。Linuxの実cooker/新画像fixtureはWindows.h依存でcompile/実行未検証。実物の画像decodeとpackage出力はnative受入れ節に記す。
 

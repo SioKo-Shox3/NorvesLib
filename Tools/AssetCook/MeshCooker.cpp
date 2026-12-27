@@ -1259,6 +1259,12 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // ImageIndex の上位 2 ビットで出力を区別する。00 は元の画像番号。
+        // 01 は別形式（役割 << 32 | 元の番号）、10 は合成（AO 番号 << 32 | MR 番号）。
+        // 11 は AO のみ（粗さ << 40 | 金属度 << 32 | AO 番号）。係数は各 8 ビット。
+        constexpr uint64_t AlternateFormatBit = uint64_t{1} << 62;
+        constexpr uint64_t PackedOrmBit = uint64_t{1} << 63;
+
         bool ResolveTextureReference(const JsonValue& root, const JsonValue& textureInfo, const char* label,
                                      MeshImageRole role, const MaterialTextureContext& textures,
                                      VariableArray<MeshEmbeddedImage>& embeddedImages,
@@ -1283,44 +1289,42 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             const AnsiStringView textureFormat = ModelTextureFormat(role, textures.bUncompressed);
+            const MeshEmbeddedImage* original = nullptr;
             for (auto& existing : embeddedImages)
             {
-                if (existing.ImageIndex == imageIndex)
+                if (existing.Payload != MeshImagePayload::Encoded ||
+                    static_cast<uint32_t>(existing.ImageIndex) != imageIndex)
                 {
-                    if (AnsiStringView(existing.Format) != textureFormat)
-                    {
-                        const bool bNormalAndArm =
-                            (role == MeshImageRole::Arm && (existing.Roles & static_cast<uint8_t>(MeshImageRole::Normal))) ||
-                            (role == MeshImageRole::Normal && (existing.Roles & static_cast<uint8_t>(MeshImageRole::Arm)));
-                        const bool bBcLinearPair =
-                            (AnsiStringView(existing.Format) == AnsiStringView("nvtex.v0.2.bc5.linear") &&
-                             textureFormat == AnsiStringView("nvtex.v0.2.bc7.linear")) ||
-                            (AnsiStringView(existing.Format) == AnsiStringView("nvtex.v0.2.bc7.linear") &&
-                             textureFormat == AnsiStringView("nvtex.v0.2.bc5.linear"));
-                        if (!bNormalAndArm || !bBcLinearPair)
-                        {
-                            error = "embedded image roles require conflicting texture formats";
-                            return false;
-                        }
-                        // BC5 は R・G しか持たないため、ARM と共有するときは 4 チャンネルを保つ BC7 linear にする。
-                        existing.Format = "nvtex.v0.2.bc7.linear";
-                    }
+                    continue;
+                }
+                if (AnsiStringView(existing.Format) == textureFormat)
+                {
                     existing.Roles |= static_cast<uint8_t>(role);
                     outReference = existing.LogicalPath;
                     return true;
                 }
+                original = &existing;
             }
+
             MaterialImageBytes source;
-            if (!ReadMaterialImage(image, label, textures, source, error))
-            {
-                return false;
-            }
             MeshEmbeddedImage entry;
             entry.ImageIndex = imageIndex;
             entry.Roles = static_cast<uint8_t>(role);
             entry.Format = AnsiString(textureFormat);
-            entry.LogicalPath = AnsiString(textures.LogicalPath) + ".img" + FormatInteger(imageIndex) +
-                (source.Mime == Gltf::DataUriMime::Png ? ".png" : ".jpg");
+            entry.LogicalPath = AnsiString(textures.LogicalPath) + ".img" + FormatInteger(imageIndex);
+            if (original)
+            {
+                source.Bytes = original->GetBytes();
+                source.Mime = Gltf::ProbeEmbeddedImageMime(source.Bytes);
+                entry.ImageIndex |= AlternateFormatBit | (uint64_t{entry.Roles} << 32);
+                entry.LogicalPath += role == MeshImageRole::Normal ? ".normal" :
+                                     role == MeshImageRole::Albedo ? ".albedo" : ".orm";
+            }
+            else if (!ReadMaterialImage(image, label, textures, source, error))
+            {
+                return false;
+            }
+            entry.LogicalPath += source.Mime == Gltf::DataUriMime::Png ? ".png" : ".jpg";
             if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
             {
                 return false;
@@ -1330,88 +1334,119 @@ namespace NorvesLib::Tools::AssetCook
                 textures.Buffers.GetSourceKind(image.GetBufferIndex()) == Gltf::BufferStorageKind::GlbBin;
             if (!entry.SetBytes(bytes, bBorrowGlb))
             {
-                error = "embedded image bytes are empty or invalid";
+                error = "材質画像のデータが空か不正です";
                 return false;
             }
-            entry.SourceHash = Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size());
+            entry.SourceHash = original ? original->SourceHash :
+                Core::Asset::ComputeAssetPackagePayloadHash(bytes.data(), bytes.size());
             outReference = entry.LogicalPath;
             embeddedImages.push_back(std::move(entry));
             return true;
         }
 
-        bool ResolveOrmTextureReference(const JsonValue& root, const JsonValue& mrInfo, const JsonValue& aoInfo,
+        bool ReadOrmFactor(const JsonValue& pbr, const char* key, uint8_t& out, AnsiString& error)
+        {
+            const JsonValue value = pbr.FindMember(key);
+            const double factor = value.IsValid() ? value.AsNumber(-1.0) : 1.0;
+            if (!std::isfinite(factor) || factor < 0.0 || factor > 1.0)
+            {
+                error = AnsiString(key) + " には 0 以上 1 以下の数値を指定してください";
+                return false;
+            }
+            out = static_cast<uint8_t>(std::round(factor * 255.0));
+            return true;
+        }
+
+        bool ResolveOrmTextureReference(const JsonValue& root, const JsonValue& pbr, const JsonValue& aoInfo,
                                         const MaterialTextureContext& textures,
                                         VariableArray<MeshEmbeddedImage>& embeddedImages,
                                         AnsiString& outReference, AnsiString& error)
         {
-            if (!mrInfo.IsValid() || !aoInfo.IsValid())
+            const JsonValue mrInfo = pbr.FindMember("metallicRoughnessTexture");
+            if (!aoInfo.IsValid())
             {
                 return ResolveTextureReference(root, mrInfo, "ARM", MeshImageRole::Arm, textures,
                                                embeddedImages, outReference, error);
             }
+            const bool bHasMr = mrInfo.IsValid();
             uint32_t aoIndex = 0, mrIndex = 0;
             Gltf::ImageSource aoImage, mrImage;
             if (!ResolveTextureImage(root, aoInfo, "occlusion", textures.Buffers, aoIndex, aoImage, error) ||
-                !ResolveTextureImage(root, mrInfo, "ARM", textures.Buffers, mrIndex, mrImage, error))
+                (bHasMr && !ResolveTextureImage(root, mrInfo, "ARM", textures.Buffers, mrIndex, mrImage, error)))
             {
                 return false;
             }
-            // 参照を残す指定でどちらかが外部画像なら、合成せずに metallicRoughness の参照を使う。
+            // 外部画像の参照を残す場合は MR だけを使う。AO しかなければ参照も出力しない。
             const bool bHasExternal = aoImage.GetKind() == Gltf::ImageSourceKind::ExternalFile ||
-                                      mrImage.GetKind() == Gltf::ImageSourceKind::ExternalFile;
-            if (aoIndex == mrIndex || (!textures.bCookExternalImages && bHasExternal))
+                                      (bHasMr && mrImage.GetKind() == Gltf::ImageSourceKind::ExternalFile);
+            if ((bHasMr && aoIndex == mrIndex) || (!textures.bCookExternalImages && bHasExternal))
             {
                 return ResolveTextureReference(root, mrInfo, "ARM", MeshImageRole::Arm, textures,
                                                embeddedImages, outReference, error);
             }
-            if (aoIndex >= 0x80000000u)
+            if (bHasMr && aoIndex >= (1u << 30))
             {
                 error = "ORM の画像番号が合成番号の範囲を超えています";
                 return false;
             }
-            // 元画像の 32 ビット番号と重ならない領域に、順序付きの画像番号の組を格納する。
-            const uint64_t syntheticIndex = (uint64_t{1} << 63) | (uint64_t{aoIndex} << 32) | mrIndex;
-            const AnsiStringView textureFormat = ModelTextureFormat(MeshImageRole::Arm, textures.bUncompressed);
-            for (const auto& existing : embeddedImages)
-            {
-                if (existing.ImageIndex == syntheticIndex)
-                {
-                    if (AnsiStringView(existing.Format) != textureFormat)
-                    {
-                        error = "embedded image roles require conflicting texture formats";
-                        return false;
-                    }
-                    outReference = existing.LogicalPath;
-                    return true;
-                }
-            }
-            MaterialImageBytes aoSource, mrSource;
-            if (!ReadMaterialImage(aoImage, "occlusion", textures, aoSource, error) ||
-                !ReadMaterialImage(mrImage, "metallicRoughness", textures, mrSource, error))
+
+            uint8_t roughness = 255, metallic = 255;
+            if (!bHasMr && (!ReadOrmFactor(pbr, "roughnessFactor", roughness, error) ||
+                            !ReadOrmFactor(pbr, "metallicFactor", metallic, error)))
             {
                 return false;
             }
-            const auto aoBytes = aoSource.Bytes;
-            const auto mrBytes = mrSource.Bytes;
+            MaterialImageBytes aoSource, mrSource;
             DecodedTextureRgba8 ao, mr;
-            if (!DecodeTextureRgba8(aoBytes, ao, error) || !DecodeTextureRgba8(mrBytes, mr, error))
+            if (!ReadMaterialImage(aoImage, "occlusion", textures, aoSource, error) ||
+                !DecodeTextureRgba8(aoSource.Bytes, ao, error))
+            {
+                return false;
+            }
+
+            MeshEmbeddedImage entry;
+            entry.Roles = static_cast<uint8_t>(MeshImageRole::Arm);
+            entry.Format = AnsiString(ModelTextureFormat(MeshImageRole::Arm, textures.bUncompressed));
+            entry.LogicalPath = AnsiString(textures.LogicalPath) + ".orm" + FormatInteger(aoIndex);
+            entry.SourceImages.push_back({MeshImageSourceRole::Occlusion, aoSource.Mime, ao.Width, ao.Height});
+
+            const AnsiStringView packVersion = bHasMr ? "NorvesLib.NVMESH.v0.orm.v1" : "NorvesLib.NVMESH.v0.ormFactors.v1";
+            uint64_t hash = Fnv1a64Update(Format::Fnv1a64OffsetBasis,
+                                          reinterpret_cast<const uint8_t*>(packVersion.data()), packVersion.size());
+            hash = Fnv1a64UpdateLe64(hash,
+                Core::Asset::ComputeAssetPackagePayloadHash(aoSource.Bytes.data(), aoSource.Bytes.size()));
+
+            const uint8_t factorPixel[] = {255, roughness, metallic, 255};
+            ArmImageView mrView{true, 1, 1, factorPixel};
+            if (bHasMr)
+            {
+                if (!ReadMaterialImage(mrImage, "metallicRoughness", textures, mrSource, error) ||
+                    !DecodeTextureRgba8(mrSource.Bytes, mr, error))
+                {
+                    return false;
+                }
+                mrView = {true, mr.Width, mr.Height, mr.Pixels};
+                entry.SourceImages.push_back({MeshImageSourceRole::MetallicRoughness, mrSource.Mime, mr.Width, mr.Height});
+                entry.ImageIndex = PackedOrmBit | (uint64_t{aoIndex} << 32) | mrIndex;
+                entry.LogicalPath += "_" + FormatInteger(mrIndex);
+                entry.SourceHash = Fnv1a64UpdateLe64(hash,
+                    Core::Asset::ComputeAssetPackagePayloadHash(mrSource.Bytes.data(), mrSource.Bytes.size()));
+            }
+            else
+            {
+                entry.ImageIndex = PackedOrmBit | AlternateFormatBit | (uint64_t{roughness} << 40) |
+                                   (uint64_t{metallic} << 32) | aoIndex;
+                entry.LogicalPath += "_r" + FormatInteger(roughness) + "_m" + FormatInteger(metallic);
+                entry.SourceHash = Fnv1a64UpdateLe64(Fnv1a64UpdateLe64(hash, roughness), metallic);
+            }
+            entry.LogicalPath += ".rgba8";
+            if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
             {
                 return false;
             }
             VariableArray<uint8_t> pixels;
             uint32_t width = 0, height = 0;
-            if (!PackGltfOrmRgba8({true, ao.Width, ao.Height, ao.Pixels},
-                                  {true, mr.Width, mr.Height, mr.Pixels}, pixels, width, height, error))
-            {
-                return false;
-            }
-            MeshEmbeddedImage entry;
-            entry.ImageIndex = syntheticIndex;
-            entry.Roles = static_cast<uint8_t>(MeshImageRole::Arm);
-            entry.Format = AnsiString(textureFormat);
-            entry.LogicalPath = AnsiString(textures.LogicalPath) + ".orm" + FormatInteger(aoIndex) + "_" +
-                FormatInteger(mrIndex) + ".rgba8";
-            if (!ValidateRelativePath(entry.LogicalPath, "embedded image logical path", error))
+            if (!PackGltfOrmRgba8({true, ao.Width, ao.Height, ao.Pixels}, mrView, pixels, width, height, error))
             {
                 return false;
             }
@@ -1420,12 +1455,6 @@ namespace NorvesLib::Tools::AssetCook
                 error = "ORM の画素を保存できません";
                 return false;
             }
-            constexpr char packVersion[] = "NorvesLib.NVMESH.v0.orm.v1";
-            uint64_t hash = Fnv1a64Update(Format::Fnv1a64OffsetBasis,
-                                          reinterpret_cast<const uint8_t*>(packVersion), sizeof(packVersion) - 1);
-            hash = Fnv1a64UpdateLe64(hash, Core::Asset::ComputeAssetPackagePayloadHash(aoBytes.data(), aoBytes.size()));
-            entry.SourceHash = Fnv1a64UpdateLe64(hash,
-                Core::Asset::ComputeAssetPackagePayloadHash(mrBytes.data(), mrBytes.size()));
             outReference = entry.LogicalPath;
             embeddedImages.push_back(std::move(entry));
             return true;
@@ -1466,20 +1495,16 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             const JsonValue pbr = material.FindMember("pbrMetallicRoughness");
-            if (!pbr.IsValid())
+            if (pbr.IsValid() && !pbr.IsObject())
             {
-                return true;
-            }
-            if (!pbr.IsObject())
-            {
-                error = "pbrMetallicRoughness must be an object";
+                error = "pbrMetallicRoughness にはオブジェクトを指定してください";
                 return false;
             }
 
             return ResolveTextureReference(root, pbr.FindMember("baseColorTexture"), "albedo", MeshImageRole::Albedo,
                                            textures, embeddedImages, outReferences.Albedo, error) &&
-                   ResolveOrmTextureReference(root, pbr.FindMember("metallicRoughnessTexture"),
-                                              material.FindMember("occlusionTexture"), textures, embeddedImages,
+                   ResolveOrmTextureReference(root, pbr, material.FindMember("occlusionTexture"),
+                                              textures, embeddedImages,
                                               outReferences.Arm, error);
         }
 
@@ -5062,6 +5087,7 @@ namespace NorvesLib::Tools::AssetCook
         std::swap(LogicalPath, other.LogicalPath);
         std::swap(Format, other.Format);
         std::swap(SourceHash, other.SourceHash);
+        SourceImages.swap(other.SourceImages);
         m_OwnedBytes.swap(other.m_OwnedBytes);
         std::swap(m_BorrowedBytes, other.m_BorrowedBytes);
     }

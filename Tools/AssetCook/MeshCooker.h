@@ -16,6 +16,11 @@ namespace NorvesLib::Core::Asset
     struct CookedTerrainData;
 }
 
+namespace NorvesLib::Core::Gltf
+{
+    enum class DataUriMime : uint8_t;
+}
+
 namespace NorvesLib::Core::AssetImport
 {
     struct ImportSettingsFileOptions;
@@ -47,6 +52,20 @@ namespace NorvesLib::Tools::AssetCook
         RawRgba8
     };
 
+    enum class MeshImageSourceRole : uint8_t
+    {
+        BaseColor,
+        Occlusion,
+        MetallicRoughness
+    };
+
+    struct MeshImageSource
+    {
+        MeshImageSourceRole Role;
+        Core::Gltf::DataUriMime Mime;
+        uint32_t Width, Height;
+    };
+
     class MeshEmbeddedImage
     {
     public:
@@ -70,6 +89,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::AnsiString LogicalPath;
         Core::Container::AnsiString Format;
         uint64_t SourceHash = 0;
+        // 合成や焼き込みに使った元画像。報告専用で、ハッシュの計算やキャッシュの照合には使わない。
+        Core::Container::VariableArray<MeshImageSource> SourceImages;
     private:
         Core::Container::VariableArray<uint8_t> m_OwnedBytes;
         Core::Container::Span<const uint8_t> m_BorrowedBytes;
