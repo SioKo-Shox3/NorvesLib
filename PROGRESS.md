@@ -20489,3 +20489,16 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 面積のある面が接していない頂点の法線は向きを決められないので、`(0, 1, 0)` を入れて `unresolved_normals` に数える。
   - 小さな成分の除去では、最も大きい成分を必ず残す。
   - 版を上げたので、asset-set の既存の静的モデルは次の cook で一度だけ作り直される。
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 4、完了）
+- Done: 統合ブランチ（615b0cb87）を取り込み、取り込んだ後のコードで verify を通した。コードの追加の変更は無い。実装の中身は、この上の反復 3 の節に書いた。
+  - 試験用のターゲットが消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。同じ決定で、この機能に要った 6 ファイルを `paths` に足した。
+  - モデルの cooker の版は 7。取り込んだ統合ブランチの値は 6 なので、そのままでよい。
+  - done-when の (1)〜(4) を統合ブランチからの差分と突き合わせ、足りない点は無かった。(5) は試験だけの条件なので、無いものとして扱った。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter4.txt`（bf0177f68 で Debug の `AssetCook`・`ImpostorBaker`・`Game` をビルド、終了コード 0、エラー 0 件）。修復の結果の数とバイト一致の比較は、反復 3 の `verify-G17-GR80-REPAIR-U6.txt`（取り込みの前の 0d93101b7）。
+- 未確認:
+  - `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+  - lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
+- Notes:
+  - 要起票: G17-GR80-SIMPLIFY の verify が、消えた `AssetCookMeshSimplifySmoke` を名指ししている。今あるターゲットの 1 行に直す（`cmake --build build --config Debug --target AssetCookMeshSimplifySmoke` は `unknown target` で必ず落ちる）。
+  - 未統合の G12-GR105-MODEL-TEXTURE-COOK はモデルの cooker の版に 8 を使っている。後から入るほうが、統合ブランチの値より大きくする。
