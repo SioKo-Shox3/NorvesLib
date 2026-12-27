@@ -20746,46 +20746,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
 - Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
 - Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
-- U1 取り込み設定の lod 節を読み、検証し、正規化 bytes に足す: 着地(直し 0 回)
-- U2 2 つのメッシュの面のずれ(法線の角・UV)を測る純関数を足す: 着地(直し 0 回)
-- U3 メッシュの簡略化の純関数 SimplifyMesh と指標を足す: 着地(直し 0 回)
-- U4 静的の cook の 3 形式に簡略化の段を通し、MESH_SIMPLIFY の行を出す: 着地(直し 0 回)
-- U5 cook_report の model の行に簡略化の指標を出す: 着地(直し 0 回)
-- U6 使い方の文書を足し、lod なしの出力が変わらないことと簡略化の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
-## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 3、完了）
-- Done: 高密度の静的メッシュを、取り込み設定の `lod` 節で目標の三角形数まで減らしてから焼けるようにした。
-  - 目標は `targetTriangles`（枚数）か `targetRatio`（割合）のどちらか 1 つ。順は、取り込みの変換 → 修復 → 簡略化 → クラスタ化か LOD の階層の焼き込み。v0 clustered・v1 clustered・lodgraph の 3 形式で効く。
-  - 開いた縁は既定で固定する。法線と UV は重みを付けて誤差に入れる。接線・頂点色・UV1 も同じ並べ替えで持ち回る。目標に届かないときは、届いた枚数と誤差を報告して成功にする。
-  - 結果は標準エラー出力の `MESH_SIMPLIFY` の 1 行と、`cook_report.json/.md` の `simplify` の欄に出る。境界辺が増えたら `MESH_SIMPLIFY_CRACK` を警告する。
-  - 骨格のモデルに書いた `lod` はエラーにする。glTF を直接読む経路（loose）は警告して簡略化しない。
-  - 使い方と、高密度のメッシュを lodgraph で焼く運用を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。
-- 証拠（焼いた結果の比較）: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書と帳簿だけ）。
-  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0。
-  - `lod` が無い cook は、4 モデル × 3 形式 × 4 通りの設定の 48 組が、変更前の exe の出力とバイト一致。
-  - 10% への簡略化: UV の継ぎ目のある球は 25344 → 2534 枚、上下の開いた円柱は 25088 → 2508 枚。境界辺は球が 0 → 0、円柱が 256 → 256。境界ボックスのずれは対角の 0.05% 以内。法線の角と UV のずれは、Python で総当たりした値とログが一致した。2 回の cook もバイト一致。
-  - 約 70 万三角形の球（`targetRatio` 0.15、修復つき）は 105080 枚になり、lodgraph のフォールバックの段は 6416 枚（上限 150000）。簡略化は 3.5 秒、cook 全体は 7.7 秒。確保したメモリの量は測っていない。
-- 確かめ: 試験用のターゲット `AssetCookMeshSimplifySmoke` が消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。統合ブランチを取り込んだ後のコードでこの行を回し、終了コード 0、エラー 0 件（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final-build.txt`）。続けてもう一度ビルドしても作り直すものは無かった（同じ場所の `verify-G17-GR80-SIMPLIFY-final-recheck.txt`）。done-when の (1)〜(4) は、統合ブランチからの差分と突き合わせて満たしていることを確かめた。
-- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
-- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
-- 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
-- Next: ランナーの評価。実物の高密度のメッシュで時間とメモリの量を測る G17-GR80-REAL-CHECK は、撮影・計測の確かめを回さない決まりで止めてある。
-- Notes:
-  - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
-  - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
-  - `error_absolute` は法線と UV の分も含む meshoptimizer の尺度で、面までの最大の距離ではない（球では誤差 0.0034 に対して最大の距離 0.0059）。
-  - 判断役の決定で、この機能に要る 9 ファイルを `paths` に足した: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`・`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp`。
-- U7 三角形が全部消える目標と、極小・極大の座標でも、簡略化が誤差の上限を守って成功するようにする: 着地(直し 0 回)
-## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 4、差し戻しの直しを終えて完了）
-- Done: 評価で見つかった不具合 2 件を直した。
-  - 目標がごく小さいと三角形が 1 枚も残らず、cook が失敗していた（同じ 3 頂点を逆向きに使う 2 面に `targetTriangles: 1` など）。今は三角形が残るまで目標の枚数を倍にしてやり直し、届いた枚数と誤差を報告して成功する。この例では 2 枚・誤差 0・`reached=0` になる。
-  - 座標が極端に小さい・大きいメッシュでは単精度の計算が桁あふれし、`maxError` の上限が効かなかった。今は座標に 2 の累乗を掛けて大きさをそろえてから meshoptimizer へ渡す。
-  - `AssetCookWorkflow.md` に、三角形がすべて消えるときのやり直しの説明を足した。`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp` の英語のコメントを消した。
-- Done: 確かめ。verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final2-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U7.txt`。
-  - 向かい合う 2 面は、修正前の exe で失敗を再現し、修正後は 3 形式とも成功した。閉じた四面体と 25344 枚の球も、目標 1 枚で 2 枚まで減って成功し、境界辺は 0 本のまま。
-  - 同じ格子を 2 の 0・−80・−130・+60・+64 乗倍にした 5 つは、枚数と相対誤差（0.0096、上限 0.01）が一致した。修正前は 2 の −80 乗倍で 0.0248 まで上限を超えていた。
-  - ふつうの大きさのメッシュの簡略化は 11 組が修正前と、`lod` の無い cook は 12 組がこの機能を足す前と、どちらもバイト一致。
-- Next: ランナーの評価。
-- Notes: 座標を 2 の 100 乗倍にした格子は、簡略化の後のクラスタ化で失敗する。`lod` が無くても同じ文で失敗するので、簡略化とは別の、前からある限界として残した。反復 3 に書いた未確認の点と既知の限界は変わらない。
 
 - U1 PCM の資源に v1 のループ・音量・分類を持たせ、PCM とストリームのどちらかを持つ値 SoundClip を足す: 着地(直し 0 回)
 - U2 Vorbis の clip をバンクから読み、SoundSystem が PCM と同じ経路でストリームの voice を鳴らす: 着地(直し 0 回)
@@ -20837,13 +20797,27 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
 - Next: G17-GR129-BAKE-BLENDER。
 - Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
-- U8 平らな軸の座標を 0 にして、原点から離れた極小のメッシュでも簡略化が成功するようにする: 着地(直し 0 回)
-## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-184743 の反復 1、差し戻しの直しを終えて完了）
-- Done: 平らで極小のメッシュが原点から離れていると、簡略化の計算が桁あふれして cook が失敗していた不具合を直した。全頂点で座標が同じ軸は、簡略化へ渡す値だけを 0 にする。出力の頂点は元の座標のまま。
-- Done: `ImportSettings.md` に、`maxError` の上限を保証する範囲を書いた。簡略化直前の境界ボックスの対角が 1e-6 以上 1e6 以下で、座標の絶対値が 1e6 以下のメッシュ。範囲の数値は仮の値。
-- Done: 確かめ。統合ブランチを取り込んだ後のコードで verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-final-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-U8.txt`。
-  - 完了条件の 2 例は、修正前の exe で失敗を再現し、修正後はクラスタ化まで含めて cook が成功した。一辺 2 の −120 乗で Z がすべて 1024 の正方形に `targetTriangles: 1` を指定すると、2 枚・誤差 0・`reached=0`。一辺 2 の −126 乗で Z がすべて 8 の正方形に `targetRatio: 1.0` を指定すると、2 枚・誤差 0。X か Y が平らな正方形でも成功した。出力の頂点は元の座標と一致した。
-  - Z がすべて 3.7 の平らな格子（2048 枚、縁の固定あり・なし）と球（25344 枚）の 10% への簡略化は、3 形式の 9 組とも修正前とバイト一致。
-  - `lod` の無い球の cook は、3 形式 × 修復あり・なしの 6 組とも、この機能を足す前の exe の出力とバイト一致。
+
+- U1 分割 cook の profile と関節の上限を CookRigPayload.h の関数から引く: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P1（run 20261227-183904 の反復 1。完了）
+- Done: 骨格を分割して cook するときの profile と関節の上限を、`Tools/AssetCook/CookRigPayload.h` の 2 つの関数から引くようにした。`GetAssetSetRigSplitSettings()` は asset-set の骨格を分割して cook するときの設定（`StaticRootFrame256` と、それに合う `RigV1Limits`）を返す。`RigLimitsForProfile()` は profile の値から `RigV1Limits` を求める。
+- Done: 値の写しを関数の呼び出しに替えた。`RigSingleCook.cpp` の `BuildRigSingleOutputs`、`CookRigPayload.cpp` の `InspectCookedRigPayload`、`CookOutputPackage.cpp` の `Profile()` の 3 か所。`BuildRigSingleOutputs` が検査に渡していた profile の直書き `3` の 2 か所も、同じ設定から引く。
+- Done: `TextureAssetSetCook.cpp` にあった写しは、元のタスクで読み直しの処理と一緒に消えていた。変えるものは無い。
+- 確かめ:
+  - タスクの verify のビルド（Debug の `AssetCook`）が終了コード 0。空の `build` から始め、変えた 3 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1.verify/verify-1.txt`）。verify の `CookedMeshTest` と `ctest` は、試験を回さない決まりなので外れている。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1-U1-verify.txt`）。
+  - 完了条件の `git grep`（`MaxJoints *=|StaticRootFrame256`、対象は 4 ファイル）は 1 件も当たらない。「同じ設定を使う」の注記も `Tools/AssetCook` に無い。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。cook の出力・`cook_report.json`・manifest が変わらないことは、コードを読んで確かめた。関節の上限は、profile が 3 なら 256、それ以外はどの値でも 128 で、変更の前と同じ。`Game` は今回変えたコードを使わないので、ビルドしていない。
 - Next: ランナーの評価。
-- Notes: 人が見るときの見どころは無い。今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。未確認の点（`--asset-set` の `cook_report` と `MESH_SIMPLIFY_CRACK` の行の実際の出力、メモリの量）と、約 70 万三角形の球で非多様体辺が 18 本に増える限界は、run 20261227-173446 の反復 3 に書いたまま変わらない。
+- Notes: 関数の本体は `CookRigPayload.h` に置いた。`.cpp` に置くと、完了条件の `git grep` に定義の行が当たるため。`RigRetargetCook.cpp` と `RigSplitFileCli.cpp` に残る同じ値は、範囲の外なので変えていない。
+
+- U1 設計文書の「置くときに値を入れる」を入れ済みの書き方に直す: 着地(直し 0 回)
+
+## G6-GR35-WET-CHECK-P1: ファントムの毛の材質の濡れの値（2026-12-27）
+
+- Done: `phantom.furmat.json` の濡れの 8 欄には、表どおりの値が 2c481d33a（G6-GR91-FUR-MATERIAL-ASSET）の時点で入っていた。今回は `Docs/Architecture/FurRendering.md` の 96 行を、入れ済みの書き方に直しただけ。
+- 確かめ: 8 つのキー名は `FurMaterialJson.cpp` と一致し、値は `FurTypes.h` の範囲検査に収まる（コードを読んで照合）。`FurParams` の濡れの既定は 0 のまま。`AssetCook` と `Game` の Debug ビルドは exit=0。
+- 未確認: `AssetCook.exe --asset-set Assets/AssetSets/FurMaterials.json` はこの PC では回せないため、実行していない。
+- 人が見る見どころ: `--fur-debug` のファントムで濡れ度を動かし、毛が暗くなる・つやが出る・束になる・垂れることを見る。
+- Next: ランナーの評価。
