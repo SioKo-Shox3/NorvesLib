@@ -8177,7 +8177,7 @@
 - notes: ロードマップ 2940〜2942・2981〜2983 行、要件 `#### GR95` の段階 A の 1〜3・8。今のコード: `CookWaveToNvaud`(`AudioCooker.cpp:60`)、RIFF の一致(`:79-83`)、16 バイトの fmt(`:111-117`)。ロードマップが書く `Main.cpp` の行(`:1679-1690`・`:2193`・`:2264`)は古い。今の `Main.cpp` は 713 行で、音の cook は `SingleAssetCook.cpp:1145-1182`、entry type の検査は `:1446`、asset-set の既定は `TextureAssetSetSpec.cpp:349`。ロードマップ 2941 行が「着手時に決める」とした入口の緩めは、v1 の経路だけで緩め v0 は今のままと決めた(v0 の出力と既存の試験を動かさないため)。8bit は拒否に揃える(2941 行)。`CookerRevisions.h` は G2-GR96-COOKER-REVISION が作るファイルで、名前が違えばそちらに合わせる。`TextureManagedCliTest` は cook のロックの待ちの環境変数を持つ(`Test/Core/Asset/CMakeLists.txt:346-355`)ので、asset-set を回すケースはその試験か同じ環境を付けた試験に入れる。共有の `CMakeLists.txt` は差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: アセットの形式の書き手なので評価者を通す。やらないこと: モノ化・トリム・ラウドネス・ループの設定(G16-GR95-IMPORT-SETTINGS)、FLAC・MP3・OGG の入力。
 
 ## G16-GR95-IMPORT-SETTINGS: 取り込み設定(`<ソース>.import.json` の audio 節)でモノ化・無音のトリム・ラウドネスの正規化・ループ点とクロスフェード・音量と分類を指定でき、cook のログとレポートに測った値を出す
-- status: done
+- status: doing
 - after: G16-GR95-WAV-IMPORT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR95
 - needs-gr: GR78, GR96
