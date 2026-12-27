@@ -156,6 +156,7 @@ namespace
             return false;
         }
 
+        bool bAudioOffsetGiven = false;
         for (int index = 1; index < argc; ++index)
         {
             const char* importError = nullptr;
@@ -264,6 +265,31 @@ namespace
                     return false;
                 }
                 outOptions.LogicalPath = value;
+            }
+            else if (argument == "--audio-logical")
+            {
+                if (!readValue() || value.empty() || ContainsNonAsciiByte(value))
+                {
+                    error = "--audio-logical には ASCII 文字だけで音声の論理パスを指定してください。";
+                    return false;
+                }
+                outOptions.Video.AudioLogicalPath = value.c_str();
+            }
+            else if (argument == "--audio-offset-us")
+            {
+                if (!readValue())
+                {
+                    error = "--audio-offset-us に音声のずれを指定してください。";
+                    return false;
+                }
+                const char* end = value.data() + value.size();
+                const auto result = std::from_chars(value.data(), end, outOptions.Video.AudioOffsetMicroseconds);
+                if (result.ec != std::errc{} || result.ptr != end)
+                {
+                    error = "--audio-offset-us には符号付き整数を指定してください。";
+                    return false;
+                }
+                bAudioOffsetGiven = true;
             }
             else if (argument == "--kind")
             {
@@ -447,6 +473,13 @@ namespace
                 error = "unknown argument: " + argument;
                 return false;
             }
+        }
+
+        // ずれが 0 の明示指定は、設定値だけでは省略と区別できない。
+        if (bAudioOffsetGiven && outOptions.Kind != "video")
+        {
+            error = "--audio-offset-us は --kind video のときだけ指定できます。";
+            return false;
         }
 
         if (outOptions.ClipOptimize.bQuantize)
@@ -671,6 +704,12 @@ namespace
             << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud0 "
             << "--format nvaud.v0.pcm16 --variant default\n"
+            << "       AssetCook --input <video.ivf> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind video --entry <entry.nvvid> --entry-type Vid0 "
+            << "--format nvvid.v0.av1.yuv420p10 --variant default [--audio-logical <path> [--audio-offset-us <integer>]]\n"
+            << "         --audio-logical には映像と一緒に再生する音声の論理パスを ASCII で指定します。\n"
+            << "         --audio-offset-us は映像に対する音声のずれをマイクロ秒で指定します。"
+            << "正なら音声の開始を遅らせ、負なら音声の先頭をその分だけ飛ばします。\n"
             << "       AssetCook --input <terrain_spec.json> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind world --entry <entry.nvtrn> --entry-type Trn0 "
             << "--format nvtrn.v0.height16\n"

@@ -1,6 +1,7 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
 #include "Asset/CookedTerrainFormat.h"
+#include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
 
 namespace NorvesLib::Tools::AssetCook::Detail
@@ -1540,6 +1541,40 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!parsed.Succeeded())
         {
             error = "self-validation failed: world cooked terrain parse failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateVideoAssetSystemOutput(
+        const Core::Container::AnsiString& manifestParent,
+        const Core::Container::AnsiString& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        std::string& error)
+    {
+        AssetSystem system{manifestParent};
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), manifestPath))
+        {
+            error = "動画の出力確認でマニフェストを読み込めませんでした。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Video, variant);
+        if (!result.Succeeded() || result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "マニフェストから変換済みの動画を読み込めませんでした。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ動画が変換結果と一致しません。";
+            return false;
+        }
+        if (!Core::Asset::ParseCookedVideo(result.Blob).Succeeded())
+        {
+            error = "パッケージから読み込んだ動画を NVVID として解析できませんでした。";
             return false;
         }
         return true;
