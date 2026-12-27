@@ -20440,3 +20440,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U3 メッシュの修復の純関数 RepairMesh と指標を足す: 着地(直し 1 回)
 - U4 静的の cook の 3 形式に修復の段を通し、MESH_REPAIR の行を出す: 着地(直し 0 回)
 - U5 cook_report の model の行に修復の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、修復なしの出力が変わらないことと修復の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
