@@ -32,6 +32,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<float> Attributes;
         Core::Container::VariableArray<float> AttributeWeights;
         size_t AttributeCount = 0;
+        // bPermissive でも継ぎ目を越えた統合を防ぐ頂点に印を付ける。空なら保護しない。
+        Core::Container::VariableArray<uint8_t> VertexProtect;
     };
 
     struct CookSimplifyResult
@@ -56,6 +58,12 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] bool OptimizeVertexCacheTriangles(Core::Container::VariableArray<uint32_t>& indices,
                                                     size_t vertexCount,
                                                     Core::Container::AnsiString& error);
+
+    // 索引を読み出し順に振り直し、新しい頂点番号から元の番号を引く表を返す。未使用の頂点は除く。
+    [[nodiscard]] bool OptimizeVertexFetchRemap(Core::Container::VariableArray<uint32_t>& indices,
+                                                size_t vertexCount,
+                                                Core::Container::VariableArray<uint32_t>& vertexSources,
+                                                Core::Container::AnsiString& error);
 
     // 三角形の辺のうち、位置が同じ頂点をひとつに数えたうえで 1 枚の三角形にしか属さないものの両端を 1 にした
     // フラグ(頂点数と同じ大きさ)を返す。開いたメッシュの縁を簡略化で動かさないための固定に使う。

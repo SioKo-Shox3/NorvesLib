@@ -251,6 +251,15 @@ namespace
                 }
                 outOptions.ManifestPath = value;
             }
+            else if (argument == "--reference-manifest")
+            {
+                if (!readValue() || value.empty())
+                {
+                    error = reinterpret_cast<const char*>(u8"--reference-manifest にファイルのパスを指定してください");
+                    return false;
+                }
+                outOptions.ReferenceManifestPaths.emplace_back(value);
+            }
             else if (argument == "--logical")
             {
                 if (!readValue())
@@ -701,12 +710,18 @@ namespace
             << "--logical <path> --kind model --entry <entry.nvskel> --entry-type Skl0 "
             << "--format nvskel.v0.skinned.pnujiw.u32 "
             << "--variant default\n"
+            << "       AssetCook --input <file.furmat.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind material --entry <entry.nvmat> --entry-type Mat0 "
+            << "--format nvmat.v0.fur --variant default [--reference-manifest <path>]...\n"
             << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud0 "
             << "--format nvaud.v0.pcm16 --variant default\n"
             << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud1 "
             << "--format nvaud.v1.pcm16 --variant default\n"
+            << "       AssetCook --input <audio.ogg> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud1 "
+            << "--format nvaud.v1.vorbis --variant default\n"
             << "       AssetCook --input <video.ivf> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind video --entry <entry.nvvid> --entry-type Vid0 "
             << "--format nvvid.v0.av1.yuv420p10 --variant default [--audio-logical <path> [--audio-offset-us <integer>]]\n"
@@ -725,7 +740,8 @@ namespace
             << "用途の設定: [--quality fast|normal|best] [--flip-normal-y（normal のみ）]\n"
             << "高さの範囲: [--height-range <min>,<max>]（height16 のみ。有限の min < max）\n"
             << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
-            << "Model import: [--import-settings <file>] [--require-sidecar] OR [--no-sidecar] [--skip-if-unchanged]\n"
+            << "model・audio の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
+            << "model のみ: [--skip-if-unchanged]\n"
             << "  --model-textures=rgba8  モデルの材質画像を無圧縮の RGBA8 で出力\n"
             << "  --model-external-images=reference  外部画像を焼かずに元の論理パスを材質に残す（nvmesh v0 と lodgraph）\n"
             << "Skeletal import: [--skin-influences strict|reduce] [--skin-warn-dropped-weight 0..1] [--skin-fail-dropped-weight 0..1]\n"

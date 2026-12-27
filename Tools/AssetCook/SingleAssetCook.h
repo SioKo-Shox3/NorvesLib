@@ -11,6 +11,13 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    // 同じ asset-set と variant に属する、材質が参照するテクスチャの入力。
+    struct MaterialTextureInput
+    {
+        Core::Container::AnsiString LogicalPath, Format;
+        std::filesystem::path SourcePath;
+    };
+
     // argvに依存しない単体cook要求。CLIの明示指定有無はCLI解析側で検査する。
     struct SingleAssetCookRequest
     {
@@ -28,6 +35,8 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t FallbackMinTriangles = 0;
         uint32_t DagRootMaxClusters = 0;
         std::filesystem::path InputPath, PackagePath, ManifestPath;
+        Core::Container::VariableArray<std::filesystem::path> ReferenceManifestPaths;
+        Core::Container::VariableArray<MaterialTextureInput> MaterialTextures;
         Core::Container::AnsiString LogicalPath, Kind, EntryName, EntryTypeText, Format, Variant;
         std::filesystem::path ImportSettingsOverridePath;
         bool bNoSidecar = false;
@@ -48,9 +57,17 @@ namespace NorvesLib::Tools::AssetCook
         std::filesystem::path RetargetReportPath;
         Core::Container::AnsiString RetargetSourceClip, RetargetClipName;
     };
-    // 従来の単体cook・manifest・出力検証を再利用する。batch集約や新しい増分判定は追加しない。
-    // errorは呼出結果で置換する。診断streamの出力規則は従来通り。
-    // outSkeletal は骨格モデルをデコードして cook に成功したときだけ診断を返す。
+    struct AudioCookDiagnostics
+    {
+        bool bAvailable = false;
+        uint64_t ClippedSamples = 0, TrimmedFrames = 0;
+    };
+    struct SingleAssetCookDiagnostics
+    {
+        SkeletalCookDiagnostics Skeletal;
+        AudioCookDiagnostics Audio;
+    };
+    // 単体の cook と出力の検証を行う。診断は呼び出しごとに初期化する。
     [[nodiscard]] bool CookSingleAsset(const SingleAssetCookRequest& request, Core::Container::AnsiString& error,
-                                       SkeletalCookDiagnostics* outSkeletal = nullptr);
+                                       SingleAssetCookDiagnostics* outDiagnostics = nullptr);
 }

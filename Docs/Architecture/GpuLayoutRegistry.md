@@ -135,12 +135,14 @@ GLSL の `Assets/Shaders/gbuffer.vert` と `Assets/Shaders/skinned_gbuffer.vert`
 | 544 | `dissolveParams: float[4]` | `dissolveParams: vec4` | 有効の印（1/0）/ `NoiseScale` / 縁の幅（`EdgeWidth`）/ ディザの幅（TAA 適用時は 0） |
 | 560 | `dissolveProtectBones: uint32_t[4]` | `dissolveProtectBones: uvec4` | 保護する骨のビット集合 |
 
+GBuffer の描画と撮影用 ID の再描画では、殻の頂点シェーダーが set 0 / binding 12 の `VertexAnimationWindFrame`（32 バイト）から共通の風の設定を読む。`windA` と `windB` の内訳は 1 節に示す。
+
 ファーの殻だけは先頭の `PerObjectUBO` 576 バイトに次の欄を続け、合計 **1104 バイト**とする。標準の材質は 576 バイトのまま。C++ の合成は `GBufferPass.cpp::GBufferPass::RecordGBufferDraws` 内の `FurPerObjectUBO`、確保は同ファイルの `m_FurUniformAllocator`。`FurShellDrawGpuParams` は `Library/Core/Public/Rendering/FurShellLod.h`、GLSL の全宣言は `Assets/Shaders/Common/FurStrand.glsl::MVPData` にあり、頂点・断片シェーダーが共通で使う。
 
 | オフセット | 大きさ | C++ フィールド / 型 | GLSL フィールド / 型 | 意味 |
 |---|---|---|---|---|
 | 576 | 496 | `Material: FurMaterialGpuParams` | `fur: FurMaterialParams` | 材質の値。内訳は 11 節 |
-| 1072 | 16 | `Draw.Force: float[4]` | `furDrawForce: vec4` | xyz = 世界空間の毛の力、w = 0。現状は xyz も 0 |
+| 1072 | 16 | `Draw.Force: float[4]` | `furDrawForce: vec4` | xyz = スキンの部品に設定した世界空間の毛の力（未設定は 0）、w = 0 |
 | 1088 | 16 | `Draw.Shell: float[4]` | `furShellParams: vec4` | x = 殻数、y = 最後の殻を残す割合、z = 連続の殻数、w = 皮膚と毛の粗さ |
 
 両経路の `specularAAParams.z` は印を足し合わせた float で、1 は発光テクスチャ、2 は `NormalScale` の適用を表し、シェーダーは `uint(z + 0.5)` で戻す。発光テクスチャが有効かつ nits が正なら 1、`NormalScale != 1` なら 2 を立てる。印が 0 のときは y も 0 のままにし、既定の演算を保つ。
@@ -636,7 +638,7 @@ C++ は `Library/Core/Public/Rendering/FurTypes.h::FurMaterialGpuParams`、GLSL 
 | 16 | `Growth: float[4]` | `vec4 growth` | `MaxLengthMeters × LengthScale`（m）/ `StrandDensity` / `ClumpSize` / `ClumpStrength` |
 | 32 | `Strand: float[4]` | `vec4 strand` | `RootRadius` / `TipRadius` / `ThicknessExponent` / `Tilt` |
 | 48 | `Undercoat: float[4]` | `vec4 undercoat` | rgb = 下毛の線形色、a = `UndercoatAlbedoMix` |
-| 64 | `Occlusion: float[4]` | `vec4 occlusion` | x = `AoRoot`、y = `AoExponent`、zw = 空き（0） |
+| 64 | `Occlusion: float[4]` | `vec4 occlusion` | x = `AoRoot`、y = `AoExponent`、z = 風の応答の係数 `WindResponse`、w = 空き（0） |
 | 80 | `WetGeometry: float[4]` | `vec4 wetGeometry` | `WetLengthCollapse` / `WetThicken` / `WetClump` / `WetSag`。各応答 × `W`。毛の FS は xyz に領域の濡れやすさ `s` を掛けて使い、垂れの w は頂点で `W` のまま使う |
 | 96 | `WetShading: float[4]` | `vec4 wetShading` | `WetDarken` / `WetDesaturate` / `WetRoughness` / `WetGloss`。各応答 × `W`。毛の FS は各成分に領域の濡れやすさ `s` を掛けて使う。`WetGloss × W` は `s` を掛けて `g = kGloss × w` とし、`Albedo.a` に符号化して照明へ渡す |
 | 112 + 48 i（i = 0〜7） | `Regions[i]: FurMaterialGpuRegion` | `FurMaterialRegion regions[FUR_MAX_REGION_COUNT]`（8 要素） | 領域 i |

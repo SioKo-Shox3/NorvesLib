@@ -5,6 +5,14 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
+    [[nodiscard]] std::filesystem::path MakeModelCollisionPackagePath(std::filesystem::path modelPackage);
+    [[nodiscard]] Core::Asset::AssetCookedReference MakeModelCollisionReference(
+        Core::Container::AnsiStringView logicalPath, Core::Container::AnsiStringView variant, uint64_t sourceHash);
+
+    // 衝突が不要な場合は、同じキーの行が残っていなければ最新とする。
+    [[nodiscard]] bool IsModelCollisionCacheCurrent(const std::filesystem::path& manifestPath,
+        const std::filesystem::path& modelPackage, const Core::Asset::AssetCookedReference& collision, bool bRequested);
+
     // 不在/不整合/読込失敗はいずれもmiss。書込やcookは行わない。
     [[nodiscard]] bool IsModelCookCacheCurrent(const std::filesystem::path& manifestPath,
         const std::filesystem::path& packagePath, Core::Container::AnsiStringView logicalPath,

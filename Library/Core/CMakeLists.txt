@@ -46,6 +46,9 @@ set(PRIVATE_SOURCES
     Private/Asset/CookedTerrainLoader.cpp
     Private/Asset/CookedGrassFieldWriter.cpp
     Private/Asset/CookedGrassFieldLoader.cpp
+    Private/Asset/CookedFurMaterialWriter.cpp
+    Private/Asset/CookedFurMaterialLoader.cpp
+    Private/Asset/FurMaterialJson.cpp
     Private/Asset/CookedScatterWriter.cpp
     Private/Asset/CookedScatterLoader.cpp
     Private/Asset/CookedNavLoader.cpp
@@ -370,6 +373,8 @@ set(PRIVATE_SOURCES
     Private/Rendering/GrassGenerateReference.cpp
     Private/Rendering/GrassFieldGpuWindow.cpp
     Private/Rendering/GrassTileSelector.cpp
+    Private/Rendering/GrassPathTracingCards.h
+    Private/Rendering/GrassPathTracingCards.cpp
     Private/Rendering/RenderingCoordinator.cpp
     Private/Rendering/RenderingCoordinatorDiagnostics.cpp
     Private/Rendering/FrameCaptureReadbackHelper.h
@@ -413,6 +418,10 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurGBufferEncoding.h
     Private/Rendering/FurGBufferEncoding.cpp
     Private/Rendering/FurMaterialGpu.cpp
+    Private/Rendering/FurMaterialAsset.cpp
+    Private/Rendering/FurPathTracingMaterial.h
+    Private/Rendering/FurPathTracingMaterial.cpp
+    Private/Rendering/FurCoatDynamics.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -481,6 +490,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/RayTracingBlasBudget.h
     Private/Rendering/RayTracingBlasBudget.cpp
     Private/Rendering/ToneMappingPass.cpp
+    Private/Rendering/AcesOutputLut.cpp
     Private/Rendering/VignettePass.cpp
     Private/Rendering/LetterboxPass.cpp
     Private/Rendering/LetterboxPassGpuTypes.h
@@ -569,6 +579,8 @@ set(PRIVATE_SOURCES
     Private/Resource/ImportSettingsFile.cpp
     Private/Resource/ImportSettingsHash.h
     Private/Resource/ImportSettingsHash.cpp
+    Private/Resource/AudioImportSettings.h
+    Private/Resource/CollisionImportSettings.h
     Private/Resource/ImportSettings.h
     Private/Resource/ImportSettings.cpp
     Private/Resource/ImportSettingsJson.cpp
@@ -633,6 +645,7 @@ set(PRIVATE_SOURCES
     Private/Component/WitherSourceComponent.cpp
     Private/Component/FootSplashComponent.cpp
     Private/Component/GroundContactComponent.cpp
+    Private/Component/FurCoatComponent.cpp
     Private/Component/ParticleEmitterComponent.cpp
     Private/Component/MegaGeometryScatterComponent.cpp
     Private/Component/LightComponent.cpp
@@ -739,6 +752,7 @@ set(PUBLIC_HEADERS
     Public/Asset/ShaderBundleFormat.h
     Public/Asset/CookedTerrainFormat.h
     Public/Asset/CookedGrassFieldFormat.h
+    Public/Asset/CookedFurMaterialFormat.h
     Public/Asset/CookedScatterFormat.h
     Public/Asset/CookedCollisionFormat.h
     Public/Asset/DerivedDataCache.h
@@ -965,6 +979,8 @@ set(PUBLIC_HEADERS
     Public/Rendering/MeshVertexExtra.h
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
+    Public/Rendering/FurMaterialAsset.h
+    Public/Rendering/FurCoatDynamics.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h
@@ -1077,6 +1093,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/LightingPass.h
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
+    Public/Rendering/AcesOutputLut.h
     Public/Rendering/VignettePass.h
     Public/Rendering/ScentTrailRenderData.h
     Public/Rendering/ScentTrailPass.h
@@ -1187,6 +1204,7 @@ set(PUBLIC_HEADERS
     Public/Component/WitherSourceComponent.h
     Public/Component/FootSplashComponent.h
     Public/Component/GroundContactComponent.h
+    Public/Component/FurCoatComponent.h
     Public/Component/ParticleEmitterComponent.h
     Public/Component/MegaGeometryScatterComponent.h
     Public/Component/LightComponent.h

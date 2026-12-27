@@ -20402,95 +20402,6 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: なし（閾値の仮の値の扱いは上の節の Next のとおり）。
 - Notes: 前回の再検証の失敗は CMake の再構成の途中で外から終了された（0x40010004）もので、コードの誤りではなかった。
 
-## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-122340 の反復 1〜5）
-
-- U9 骨格モデルの cook の材質画像も、役割ごとの BC の形式と報告の行にそろえる: 着地(直し 0 回)
-- Done(G12-GR105-MODEL-TEXTURE-COOK、run 20261227-122340 の反復 1): 統合ブランチを取り込み（de2a26594）、骨格モデルの cook に残っていた 2 つの抜けを直した（09660ddde）。
-  - 材質の色の係数を焼いた基本色の画像が無圧縮の `nvtex.v0.rgba8.srgb` のままだったので、ほかの基本色と同じ `nvtex.v0.2.bc7.srgb` にした。
-  - テクスチャごとの報告の行 `AssetCook model texture logical=… source=… source_size=WxH format=… cooked_bytes=…` を、骨格モデルの 2 つの経路（`RigSingleCook.cpp`・`RigSplitFileCook.cpp`）でも出すようにした。
-  - 取り込みの衝突は、`TextureCooker.cpp`・`TextureCooker.h`・`SingleAssetCook.cpp` では両方の変更を残した。統合ブランチで消えている試験 6 件（`CookedTextureTest.cpp`・`GltfMaterialCookV1Test.cpp`・`RigSplitCookTest.cpp`・`StaticGltfBufferCookTest.cpp`・`AssetCookGlbSmoke.cmake.in`・`AssetCookImportSmoke.cmake.in`）と、この項目が足した試験用のデータ 2 件（`embedded_orm_split.glb`・`MakeEmbeddedOrmSplitGlb.py`）は消した。
-- 証拠(G12-GR105-MODEL-TEXTURE-COOK): `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`。取り込みと直しの後の先頭 09660ddde で、Debug の AssetCook と Game のビルドが exit_code=0、エラー 0 件。
-- Next(G12-GR105-MODEL-TEXTURE-COOK): 残りは verify の行の扱いだけ。1 行目が、統合ブランチで消えた試験用のターゲット `AssetCookBlockCompressSmoke` を名指ししていて、`ninja: error: unknown target` で必ず落ちる。verify の欄は並列ワーカーが書き換えられないので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。
-- Notes(G12-GR105-MODEL-TEXTURE-COOK): 前の反復の「ModelResourcesAssetCookSmoke の直しを待つ」は、試験が消えたので要らなくなった。取り込んだ後の試験は回していない（回さない決まり）。AssetCook.exe はこの PC で起動できないので、骨格モデルの報告の行と BC の出力はビルドとコードの確かめだけ。
-  - 人が見るときの見どころ: 骨格モデルを `--rig-split` で cook したときの標準出力に、テクスチャごとの報告の行が出て、材質の色の係数が 1 でない材質の基本色が `format=nvtex.v0.2.bc7.srgb` になっていること。
-- U10 静的モデルの cook に残る「無圧縮のまま・焼かれないまま」の画像をなくす: 着地(直し 0 回)
-- Done(G12-GR105-MODEL-TEXTURE-COOK、run 20261227-122340 の反復 2): 完了条件 (1)(2) を差分と突き合わせ、足りなかった 2 つを直した（cf41ea6f6）。
-  - 旧形式（nvmesh.v0）: glTF の外部の画像を読まず、元の画像の論理パスを材質に書くだけだった。v1 の経路と同じく読み込み、役割ごとの BC で焼く。AO と metallicRoughness が別の画像でも 1 枚の ORM に詰める。読めない画像・PNG でも JPEG でもない画像は、URI を添えた日本語のエラーで cook を止める。
-  - LOD の階層つきの形式（lodgraph。`CookAssets.ps1` の既定）: GLB の埋め込みの画像が必ず無圧縮の RGBA8 で出ていた。役割ごとの BC にし、無圧縮は `--model-textures=rgba8` を付けたときだけにした。
-  - v1 の経路（`MeshMaterialV1Plan.cpp`）は、外部の画像も読み込んで役割ごとの BC で焼き、ORM を 1 枚に詰めていることを確かめた。(3) は試験だけの条件なので、無いものとして扱った。
-- 判断(G12-GR105-MODEL-TEXTURE-COOK): 試験用のターゲットが消えたため、判断役の決定で verify を AssetCook と Game のビルド 1 行にした。
-- 証拠(G12-GR105-MODEL-TEXTURE-COOK): verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter2.txt`（先頭 cf41ea6f6、exit=0、エラー 0 件）。RelWithDebInfo の AssetCook を wine で 7 通り回した出力は `G12-GR105-MODEL-TEXTURE-COOK-U10-verify.txt`。v0 と lodgraph の GLB、v0 の外部の画像で、基本色 = BC7 sRGB・法線 = BC5・ORM = BC7 linear になり、報告の行に元の寸法・形式・バイト数が出た（4096x4096 の基本色は無圧縮の 89,479,012 バイトから 22,381,136 バイト）。
-- Next(G12-GR105-MODEL-TEXTURE-COOK): モデルを丸ごと読む共通の処理が BC の画像を受け付けず、焼き直したモデルが資産プレビューと `LoadModelAsync` で読めない。直す所が paths の外なので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。
-- Notes(G12-GR105-MODEL-TEXTURE-COOK):
-  - 受け付けない所: `ImportedOpaqueRuntime.cpp:90`（静的 v1 と骨格の材質）、`TextureAssetLoader.cpp:1148`（v0 の ARM）、`AssetPreviewReloadTexture.cpp:52`。法線の `bNormalTwoChannel` も付かない。コードを読んで確かめたもので、アプリは起動していない。ランチャーの荒野・夜の集落・室内・バナナ・メガストレスは、BC5 の法線を見分ける別の読み方なので影響しない。
-  - 採った判断: lodgraph の glTF の外部の画像は焼かず、元の参照を残した。`CookAssets.ps1` が `textures` に別に並べ、法線の反転などを付けて同じ BC の形式で焼いているため。
-  - 訂正: 前の反復の「AssetCook.exe はこの PC で起動できない」は Debug の話で、RelWithDebInfo の exe は wine で動く。
-  - 実際の出力を確かめていないもの: 骨格モデルの cook、v1 の経路、外部と埋め込みの画像を混ぜた ORM、JPEG。ビルドとコードの確かめだけ。
-  - G17-GR80-REPAIR・G17-GR80-SIMPLIFY の verify の件は、この文書の `要起票:` に残っていることを確かめた。
-- U11 圧縮して焼いたモデルの画像を、モデルを読み込む側で読めるようにする: 着地(直し 0 回)
-- U12 不透明の材質の基本色は、アルファを 255 にしてから BC7 で焼く: 着地(直し 0 回)
-- U13 LOD の階層つきの形式でも外部の画像を焼き、「焼かずに参照を残す」指定を足す: 着地(直し 0 回)
-- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 3): 焼いた BC の材質画像を、モデルを読む側(静的の v0・v1 と骨格)が受け付けるようにした。ORM は分けずに 1 枚で `ORMTexture` に入れ、法線が BC5 なら `bNormalTwoChannel` を立てる。無圧縮の RGBA8 の経路は変えていない。
-- 判断(G12-GR105-MODEL-TEXTURE-COOK): 判断役の決定で `paths` に 7 つ(`ModelStaging.cpp`・`ImportedOpaqueRuntime.cpp/.h`・`SkinnedMaterialBuilder.cpp`・`Game/GameModes/AssetPreview`・`AssetImportPipeline.md`・`CookAssets.ps1`)を足した。
-- 証拠(G12-GR105-MODEL-TEXTURE-COOK): 先頭 4747eaee5 で、verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter3.txt`(exit=0、エラー 0 件)。RelWithDebInfo の AssetCook を wine で 12 通り回した出力は同じ場所の `-wine-iter3.txt`(静的 v1・骨格・lodgraph・v0 の形式と論理パス、基本色のアルファ。参照を残す指定を v0 に付けた 1 件だけ、狙いどおり日本語のエラーで exit 1)。
-- Next(G12-GR105-MODEL-TEXTURE-COOK): 残りなし。モデルの材質を仮想テクスチャにするのは G12-GR105-MODEL-VT-RUNTIME。
-- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 3):
-  - 不透明(OPAQUE)の材質の基本色に 255 でないアルファがあるとき、v1 と骨格の cook は 255 で埋めた `<モデル>.img<番号>.opaque.rgba8` を焼く。MASK の材質が同じ画像を使うときは元の画像も別に出る。v0 と lodgraph の画素は変えていない。
-  - lodgraph の glTF の外部の画像も既定で焼く(前の反復の「参照を残す」を改めた)。`--model-external-images=reference` を付けたときだけ参照を残し、`CookAssets.ps1` は glTF を読む lodgraph のモデルにこれを付ける。この指定はキャッシュの照合にも入る。
-  - 採った判断: 基本色と発光は sRGB と Linear のどちらでも受け付ける。Game の既定の設定(`GameApplicationHandler.cpp:5452`)では、読み込みの途中で sRGB の画像が Linear に読み替えられるため、sRGB だけを求めると正しい画像でも読めない。
-  - 採った判断: 資産プレビューの静的モデルの焼き直しは `--model-textures=rgba8` を付ける。v0 の cook が外部の画像も焼くようになったので、プレビューが外部の画像を 1 枚ずつ焼く段は静的モデルでは使われないが、残した。
-  - cooker の版は model を 7、skeletal を 5 に上げた。焼き直しが 1 回走る。
-  - 確かめていないもの: 読む側と資産プレビューはビルドとコードの読みだけで、Game は起動していない。`CookAssets.ps1` はこの PC に PowerShell が無く、差分を読んだだけ。
-  - 人が見るときの見どころ: 資産プレビューで焼き直した静的モデルと骨格モデルの、法線の凹凸の向きと、粗さ・金属度(AO・粗さ・金属度が入れ替わって見えないか)。不透明の材質に空の色の穴が開いていないか。
-  - `Docs/Architecture/SkeletalAssetRuntime.md:51`(材質の画像は単層 RGBA8 だけ)と `GltfMaterialCookV1.md` の画像の説明は古い。`paths` の外なので直していない。
-  - 要起票: G12-GR105-MODEL-VT-RUNTIME の `paths` に、骨格の材質の画像を作る `Library/Core/Private/Resource/SkinnedMaterialBuilder.cpp` が無い。骨格の材質も仮想テクスチャにするなら足す必要がある。
-  - 要起票: G12-GR105-MODEL-VT-RUNTIME の verify が名指しする試験のターゲット(`RenderResourcesDomainContractTest` など 6 つ)は撤去済みで、ビルドの行が必ず落ちる。
-- U15 v1 と骨格の ORM の合成で、寸法の違う AO と金属度・粗さの画像を受け付ける: 着地(直し 0 回)
-- U14 v0 と lodgraph の材質画像で、AO だけの材質・法線と ORM の共有・合成の報告を直す: 着地(直し 0 回)
-- U16 骨格モデルの画像の予算を、実際に出力する形式から計算する: 着地(直し 0 回)
-- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 4): 反復 3 の差し戻し 7 件のうち、1・3・4・5・7 と、6 の v0・lodgraph の分を直した。
-  - 骨格モデルの画像の上限を、焼いた後の BC とタイル配置のバイト数で数えるようにした。4096x4096 の画像 3 枚の骨格モデルは、前は `split_image_output_limit` で失敗し、今は焼ける(4c49a8522)。
-  - v1 と骨格で、AO と金属度・粗さの寸法が違っても、大きい方に合わせて 1 枚の ORM に詰める(9eed823f5)。
-  - v0 と lodgraph で、AO だけの材質も ORM を出す(粗さ・金属度は材質の係数)。法線と ORM が同じ画像を使うときは BC5 と BC7 linear の 2 件に分ける。合成した画像の報告に、元画像ごとの形式と寸法を出す。残っていた英語のエラー文を日本語にした(abd2e6841)。
-- 証拠(G12-GR105-MODEL-TEXTURE-COOK、反復 4): 単位ごとの Debug・RelWithDebInfo の AssetCook のビルド(exit=0)と wine での実出力が `.harness/relay/G12-GR105-MODEL-TEXTURE-COOK-U14-verify.txt`・`-U15-verify.txt`・`-U16-verify.txt`。3 つを合わせた後のタスクの verify はまだ回していない(U17 で回す)。
-- Next(G12-GR105-MODEL-TEXTURE-COOK): U17(v1 と骨格の合成画像の報告、文書、タスクの verify)。その後、差し戻しの 2(v1 と骨格が AO を既定で取り込まない)を判断役に回す。
-- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 4):
-  - 差し戻しの 2 は直していない。「AO は既定で取り込まない」は作者が 2026-10-04 に承認した決定(`Docs/Architecture/G2ImportDecisions.md:74`)で、完了条件 (1) の読み方と食い違うため、反復の中では変えない。
-  - 採った判断: AO だけの材質で係数が省略されているときは、glTF の既定値の 1 を使う(金属度も 1)。
-  - 採った判断: 骨格モデルの上限は、展開した画素の合計を 1 GiB、焼いた後の合計を 512 MiB にした。4K の画像 5 枚と派生 3 枚の材質が入る大きさ。
-  - 静的モデルの cooker の版を 8 に上げた。焼き直しが 1 回走る。`Assets` にある 57 モデルには、AO だけ・AO と粗さが別画像・法線と共有の材質が無いので、出力の画像は変わらない見込み(glTF の記述を調べただけで、焼き直しての比較はしていない)。
-  - 骨格の単体の cook(`--asset-set` の経路)は wine で動かず、実出力は未確認。同じ処理を呼ぶことをコードで確かめた。
-- U17 v1 と骨格の合成画像の報告にも元画像ごとの寸法・形式を出し、タスクの verify を通す: 着地(直し 0 回)
-- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 5): 差し戻しの 6 の残りを直した。静的の v1 と骨格モデルでも、合成した ORM・不透明にした基本色・色の係数を焼いた基本色の報告の行に、元画像ごとの形式・寸法・役割を出す。元画像の無い単色は `source=none source_size=0x0` と出す。取り込みの文書に、寸法の違う画像の合成・AO の設定・骨格モデルの画像の上限を足した(ef5ff2593)。
-- 証拠(G12-GR105-MODEL-TEXTURE-COOK、反復 5): 先頭 ef5ff2593 で、verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter5.txt`(exit=0、エラー 0 件、`Game.exe` と `AssetCook.exe` のリンクまで)。RelWithDebInfo の AssetCook を wine で回した出力は同じ場所の `-U17-verify.txt`。変える前の exe と比べて、焼いた 47 ファイルがすべて同じバイト列。
-- Next(G12-GR105-MODEL-TEXTURE-COOK): 差し戻しの 2(静的の v1 と骨格モデルが、AO の画像を設定なしでは取り込まない)だけが残る。作者が承認した決定(`Docs/Architecture/G2ImportDecisions.md:74`)と完了条件 (1) の読み方が食い違うので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。作業単位は残っていない。
-- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 5):
-  - 今の動きと違う文書が 2 つある。`Docs/Architecture/MaterialImportPolicy.md:88`(寸法の違う AO と粗さ・金属度の画像を拒むと書いてある)と `SkeletalAssetRuntime.md:51`(骨格の材質の画像は無圧縮だけと書いてある)。`paths` の外なので直さず、同じ判断に含めた。
-  - 確かめていないもの: JPEG と PNG を混ぜた合成の実出力。Game の起動はしていない。
-- U18 一括 cook のレポートで、焼いて出力した画像を欠けたテクスチャに並べない: 着地(直し 0 回)
-- U19 材質の画像の形式と合成の説明を、今の実装に合わせる(文書 4 つ): 着地(直し 0 回)
-- U20 焼く画像の論理パスが不正なときの説明を日本語にそろえ、取り込みの後の AssetCook を実際に回す: 着地(直し 0 回)
-
-## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-144040 の反復 1、完了）
-
-- Done:
-  - 統合ブランチを取り込んだ（03bbb3457）。`MeshCooker.cpp`・`SingleAssetCook.cpp`・`PROGRESS.md` の衝突は、両方の変更を残して解いた。
-  - `--asset-set` のレポートの `missing_textures` が、nvmesh v0 の行で、cook が焼いて出力した画像を欠落に並べないようにした（57b2a4e36）。名前ではなく、計画から渡す「出力に使った glTF の画像番号」で見分ける。発光だけに使う画像のように、どの出力にも入らないものは今までどおり並ぶ。照合で外部の `.bin` や画像は読み直さない。
-  - 材質の画像の形式、寸法の違う画像の合成、`missing_textures` の説明を、文書 5 つで今の実装に合わせた（57b2a4e36・f46851b65）。
-  - 材質画像の論理パスが不正なときの説明を、3 か所とも同じ日本語にした。
-- 判断: AO の既定は変えない。静的モデルの v1 の clustered と骨格モデルは、設定の `material.arm.occlusion` を `texture` にしたときだけ AO を取り込む。根拠は作者が 2026-10-04 に承認した決定（`Docs/Architecture/G2ImportDecisions.md:74`）と、判断役の判断（完了条件 (1) に書き足し済み）。v0 と lodgraph は設定なしで取り込む。
-- 証拠（`.harness/runs/20261227-144040/`）:
-  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: U20 を入れた先頭で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
-  - `G12-GR105-MODEL-TEXTURE-COOK-U20-verify.txt`: 取り込みの後の RelWithDebInfo の AssetCook を wine で回した。v0 と lodgraph の外部画像が、基本色 = BC7 sRGB、法線 = BC5、ORM = BC7 linear で出た。寸法の違う AO（64x64）と粗さ・金属度（32x32）は 1 枚に詰まった。
-  - `G12-GR105-MODEL-TEXTURE-COOK-U18-verify.txt`: `missing_textures` に何が並ぶかを、7 通りの材質でソースを追って確かめた記録。
-- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
-- Notes:
-  - `--asset-set` はこの PC では動かないので、`missing_textures` の実際のレポートは出していない。ソースを読んで確かめた。
-  - 要起票: `Docs/Architecture/CookedMaterialV1.md:70` が、骨格モデルの色の係数を焼いた基本色の形式を `nvtex.v0.rgba8.srgb` と書いている。今の出力は `nvtex.v0.2.bc7.srgb`（`Tools/AssetCook/RigSplitCook.cpp` の `baked.Format`）。`paths` の外なので直していない。 → 解消（5ca77aa48 で文書を直した）。
-  - 前の反復の `要起票:` 2 件（G12-GR105-MODEL-VT-RUNTIME の `paths` と verify）は上の節に残っている。
-
-- G12-GR105-MODEL-TEXTURE-COOK 要起票: [CookedMaterialV1.md](file:///home/kawamon/.slots/NorvesLib-2/Docs/Architecture/CookedMaterialV1.md#L66-L70) の骨格資産の `baseColorFactor` 焼き込み仕様が `format` を `nvtex.v0.rgba8.srgb`・`alphaは変えない` と記載しているが、実装の [RigSplitCook.cpp](file:///home/kawamon/.slots/NorvesLib-2/Tools/AssetCook/RigSplitCook.cpp#L680-L696) は `nvtex.v0.2.bc7.srgb` で出力し、不透明材質のアルファを 255 に揃えているため文書と実装が食い違っている。 → 解消（5ca77aa48 で文書を直した）。
-
 - U1 受入れの閾値を GR95Acceptance.md に固定する: 着地(直し 0 回)
 - U3 asset-set と cook の出力の検査が NVAUD v1 の PCM16 を受けるようにする: 着地(直し 0 回)
 - U2 WAV を読み、48kHz へ変換し、16bit にする AudioImporter を足す: 着地(直し 0 回)
@@ -20552,40 +20463,843 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G14-GR127-VIDEO-COOK 要起票: `--kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out`・`--manifest`・`--entry` で順に変換すると、両方とも成功します。マニフェストに2件が残り、パッケージには2件目の音声しか残りません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505–2586`）。
 - G14-GR127-VIDEO-COOK 要起票: `AssetCook --kind audio` 等の動画以外の単体変換で、別の論理パス（例: `Audio/Test/sample.wav` と `Audio/Test/other.wav`）に対して同じ `--out` と `--manifest` を続けて指定すると、終了コード 0 で成功して既存のパッケージファイルが上書きされ、マニフェスト上の 2 件が同一パッケージを指す状態になる（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13 で再現）。
 - G14-GR127-VIDEO-COOK 要起票: 異なる WAV 2本を `--kind audio` で順に変換し、`--logical` を変えて `--out`、`--manifest`、`--entry` を共通にすると、両方とも成功しますが、2本目が1本目を上書きします。マニフェストに残る1本目のハッシュが実データと一致しません（`wine-guard-G14-GR127-VIDEO-COOK-U6.txt:2505-2586`）。
-- U21 nvmesh v0 でも外部の画像の参照を残せるようにし、計測のスクリプトから指定する: 着地(直し 0 回)
-- U22 参照を残す指定と、骨格モデルの基本色の焼き込みの説明を直す(文書 3 つ): 着地(直し 0 回)
 
-## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-151516 の反復 1、差し戻しの直しを終えて完了）
-
-- Done:
-  - 統合ブランチを取り込んだ（4819fc7e5）。`PROGRESS.md`・`AssetCookOutput.h`・`CookerRevisions.h`・`SingleAssetCook.cpp` の衝突は、両方の変更を残して解いた。
-  - 外部の画像を焼かずに元の論理パスを材質に残す `--model-external-images=reference` を、nvmesh v0 でも使えるようにした（e67fb705c）。cook の本体と、計画・増分判定の照合の両方に効く。骨格モデルと v1 の clustered は今までどおり拒む。
-  - この指定があるときは、`--skip-if-unchanged` を付けても必ず焼き直す。
-  - `Scripts/RunCookedModelGameProfile.ps1` のモデルの cook にこの指定を付けた。件数と論理パスの検査は変えていない。
-  - 文書 3 つ（`AssetImportPipeline.md`・`AssetCookWorkflow.md`・`CookedMaterialV1.md`）を今の実装に合わせた（5ca77aa48）。
-- 判断: 埋め込みと外部の画像が混ざった v0 のモデルでは、参照を残して焼いた後もマニフェストに前の画像の行が残る。次に既定の設定と `--skip-if-unchanged` で焼くと、参照だけのモデルを使い回してしまうので、参照を残す指定のときだけ v0 の source hash に印を足した。指定が無いときの出力は変わらないので、cooker の版は上げていない。
-- 証拠（`.harness/runs/20261227-151516/`）:
-  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: 先頭 5ca77aa48 で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
-  - `G12-GR105-MODEL-TEXTURE-COOK-U21-verify.txt`: RelWithDebInfo の AssetCook を wine で回した。Silver の glTF をスクリプトと同じ引数で焼くと、マニフェストはモデル 1 件だけ、材質の参照は `Models/Rendering3DTestSilverGltf/textures/silver_*.png` の 3 つになる。指定なしの v0 と、指定ありの lodgraph の出力は、変更前の exe と全ファイルが同じバイト列。指定の有無を切り替えた後の増分の判定も、両方の順で古い出力を使い回さない。
-- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 4、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16` が、WAV の隣の `<ソース>.import.json` の `audio` 節を読み、指定した加工を掛けるようにした。
+  - 指定できるもの: 分類、`gain_db`、モノラル化、無音のトリム、ラウドネスの正規化、ループ（none・smpl・manual・auto）とクロスフェード、元のファイルと変換手順の記録（`meta`）。既定は全部無効。未知のキー・型違い・範囲外は `UnknownField`・`InvalidType`・`InvalidValue` で拒否する。
+  - 処理の順は、読み → ループの指定の反映 → レート変換 → モノラル化 → トリム → 正規化 → 自動のループ探しとクロスフェード → ディザと 16bit 化。正規化の補正は波形に掛け、`gain_db` と分類はヘッダの欄にだけ書く。
+  - 設定は `source_hash` に入り、音の設定ファイルを置く・変える・消すと、その音が再 cook の対象になる。節が無いか空なら `source_hash` は WAV だけから求める。
+  - cook が成功すると標準エラーに `AUDIO_COOK` の 1 行（時間・ピーク・LUFS・クリップ数・トリムしたフレーム数・継ぎ目の差分 RMS など）を出す。`cook_report.json` と `cook_report.md` の音の行にも同じ測り方の値を入れる。
+  - 使い方と決まりは `ImportSettings.md`・`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookDependencySnapshot.md`、受入れの閾値は `GR95Acceptance.md` に書いた。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook.txt`（取り込み後の fa5c2e6fe で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U10.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（ラウドネスの ±0.1 LU、トリムのフレーム数、ループの位置、継ぎ目の差分 RMS、設定なしのときのバイトの一致、再 cook の範囲）。`GR95Acceptance.md` の判定は「未判定」のまま。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioImportProcessingTest` などの追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。WAV の隣に `{"version": 1, "audio": {"category": "sfx", "normalize": {"target_lufs": -23}}}` を置いて cook すると、`AUDIO_COOK` の行の `lufs` が -23 の近くになり、`category="sfx"` が出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で変えたもの: 設定の型と読み込み（`AudioImportSettings.h`・`ImportSettingsFile.{h,cpp}`・`Library/Core/CMakeLists.txt`）、測定と加工（`AudioMeasure.{h,cpp}`・`AudioProcessing.{h,cpp}`・`Tools/AssetCook/CMakeLists.txt`）、`source_hash` の計画とレポートへの受け渡し（`CookCacheDecision.cpp`・`CookOutputPackage.cpp`・`CookBatchWorkers.{h,cpp}`・`CookManagedBootstrap.cpp`・`CookManagedUpdate.cpp`・`CookManagedOutputs.h`・`SingleAssetCook.h`・`Main.cpp`）、文書 2 つ（`AssetCookWorkflow.md`・`CookDependencySnapshot.md`）。
+  - `true_peak_db` を省くと 0 dBTP を上限にする。400 ms より短い音は全体を 1 ブロックとしてラウドネスを測る。`loop` を省くと今までどおり WAV の `smpl` を使う。
+  - `nvaud.v0.pcm16` では空でない `audio` 節を `audio_settings_require_v1` で拒否する。音の設定ファイルにモデル用の節の中身があるときも拒否する。
+  - レポートの `skipped` の行では、クリップ数とトリムしたフレーム数は出力から復元できないので null にする。
+  - 正規化の後にクロスフェードを掛ける順なので、継ぎ目の付近で振幅が最大で約 3 dB 上がり、`true_peak_db` を超えることがある。1.0 を超えた数はクリップ数に出る。
+  - 音の cooker の版を 4 から 5 へ上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 5、差し戻しの直し、完了）
+- Done: 評価で差し戻された 3 件を直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・観測・判定は変えていない）。
+  - `normalize` を指定した音は、統合ラウドネスを測れなくても波形全体の true peak を測り、`true_peak_db` を超えた分だけ音量を下げる。測れないときは増幅しない。下げた量は `AUDIO_COOK` の `normalize_gain_db` に出る。
+  - `loop.mode` が `auto` のとき、クロスフェードの長さより手前にある開始の候補も使う。開始をクロスフェードの長さの位置まで後ろへ移し、その位置で波形の似かたと残りの長さを比べる。48 kHz・100 ms の 1 kHz の正弦波に 40 ms のクロスフェードを指定すると、開始 1920・終了 4320 フレームになる（コードを追って求めた値で、実行した結果ではない）。
+  - 取り込み設定のファイルを読めないときのエラーの説明を日本語にした。指摘された 3 か所と、同じ形の 3 か所。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter5.txt`（取り込み後の 97cefe31c で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U14.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
 - Notes:
-  - `RunCookedModelGameProfile.ps1` は Game の起動を伴い、この PC に PowerShell も無いので、通しでは回していない。
-  - `CookedMaterialV1.md` は G12-GR105-MODEL-TEXTURE-COOK-P1 の完了条件 (1)〜(4) も満たすように直した。P1 は、統合の後に文面を確かめるだけで済む見込み。
-- U23 1 枚のまま使えない圧縮した ORM を、変更前と同じ分割と元画像の読み込みの処理へ渡す: 着地(直し 0 回)
-- U24 参照を残す指定・無圧縮の焼き方・圧縮した ORM の扱いの説明を、実装に合わせる(文書 3 つ): 着地(直し 1 回)
+  - 開始を後ろへ移す `auto` の組は、移した先が零交差とは限らない。継ぎ目はクロスフェードでつなぐ。
+  - 音の cooker の版は 5 のまま。版 5 はまだ統合ブランチに入っていないので、上げ直していない。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 6、統合ブランチの取り込み、完了）
+- Done: 統合ブランチ `feature/scene-launcher`（動画の cook が入った版）を取り込み、`Tools/AssetCook` の 4 ファイルの衝突を解いた。どれも音と動画の追加が隣り合っていただけなので、両方を残した。
+  - `CookerRevisions.h`: 音の版は 5、動画の版は 4。
+  - `CookDependencySnapshot.cpp`: 音は設定ファイルを依存に取り、動画は音声の論理パスとずれを指紋に入れる。
+  - `SingleAssetCook.cpp`・`CMakeLists.txt`: 音の診断の受け渡しと、動画の引数の検査・ソースの登録を両方残した。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter6.txt`（取り込み後の 18e4aa61a で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-Game-iter6.txt`（同じコードで Debug の `Game`、exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV・動画を cook した結果（試験は作らない・回さない決まり）。
+- Next: タスクボードの統合。
+- Notes: `PROGRESS.md` の衝突は統合ブランチ側を採り、このタスクの反復 4・5 の節を上に戻した。
+- U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)
+- U3 統合ラウドネス・true peak・ピーク・継ぎ目を測る AudioMeasure を足す: 着地(直し 0 回)
+- U4 audio 節を解析し、音のソースの sidecar を読む入口を足す: 着地(直し 0 回)
+- U5 モノ化・無音のトリム・ラウドネスの正規化を行う AudioProcessing を足す: 着地(直し 0 回)
+- U6 ループの指定の反映・auto のループ探し・クロスフェードを AudioImporter に足す: 着地(直し 0 回)
+- U7 取り込みレポートに音の欄を足し、cook の診断を音でも返せる口にする: 着地(直し 0 回)
+- U9 音の sidecar を依存に取り、計画の source_hash を cook とそろえる: 着地(直し 0 回)
+- U8 v1 の cook に設定の読み込み・加工・AUDIO_COOK のログをつなぐ: 着地(直し 0 回)
+- U10 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 1 回)
+- U11 ラウドネスを測れない波形にも true peak の上限を掛ける: 着地(直し 0 回)
+- U12 自動ループで、開始を後ろへ移せばクロスフェードできる組も選ぶ: 着地(直し 0 回)
+- U13 取り込み設定のファイルを読めないときのエラーの説明を日本語にする: 着地(直し 0 回)
+- U14 true peak の上限と自動ループの決まりを文書に合わせ、仕上げのビルドを回す: 着地(直し 0 回)
 
-## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 1、差し戻しの直しを終えて完了）
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV を `audio.gain_db` が `0.0` と `-0.0` の設定でそれぞれ v1 に変換すると、`source_hash` は同じですが、ヘッダの `GainDb` の符号ビットと `cooked_hash` が変わります（`ImportSettings.cpp:95,166`、`AudioCooker.cpp:95,121`）。
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV で `gain_db` を `0` と `-0` に変えて cook すると、`source_hash` は同じでも、NVAUD の `GainDb` の符号ビットが異なり、出力のバイト列が変わる（`ImportSettings.cpp:95`、`AudioCooker.cpp:95,121`）。
 
-- Done:
-  - 圧縮した ORM のうち、1 枚のまま `ORMTexture` に入れるのを 1 層の BC7 Linear だけにした（615b809c6、`ModelStaging.cpp` の `CreateArmTexturesFromReference`）。ほかの圧縮画像は変更前と同じ分割の処理へ進む。`DebugAllowLooseFallback` が有効なら元画像を読み、無効なら理由をログに出して失敗する。
-  - 文書 3 つ（`AssetImportPipeline.md`・`AssetCookWorkflow.md`・`ImportedOpaqueRuntime.md`）を実装に合わせた（ae5dc6c32）。増分判定の範囲、アルファを 255 にそろえる条件、RGBA8 の ORM の分け方、圧縮した ORM の受け付けと元画像での代用を直した。
-- 判断: `--model-external-images=reference` と `--skip-if-unchanged` の併用は nvmesh v0 に限る。lodgraph は変更前から `--skip-if-unchanged` を受け付けず、`Scripts` にも一括 cook にも lodgraph でこの指定を使う所が無いので、コードは変えずに文書へ明記した。
-- 証拠（`.harness/runs/20261227-210758/`）:
-  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: 先頭 ae5dc6c32 で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
-  - `G12-GR105-MODEL-TEXTURE-COOK-U23-verify.txt`: 変更前の関数との差が `outORMTexture` の引数と BC7 Linear の分岐だけであることと、画像の形式ごとに通る行。冒頭の exit_code=1 は FreeType のサブモジュールが未取得だったための構成エラーで、取得した後のビルドは exit_code=0。
-- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 10、統合ブランチの 2 回目の取り込みを終えて完了）
+
+- Done: ファーの材質を cook 済みの資産として扱えるようにした。
+  - `AssetKind::Material = 8` と、cook 済みの形式 NVMAT v0（`Docs/Architecture/NVMATv0.md`）、ソースの `.furmat.json` の読み書きを足した。
+  - `AssetCook` の単体 cook と asset-set で `--kind material` を扱う。参照するマップの形式と色空間を確かめ、マップのハッシュを材質に埋める。合成のファントムの材質とマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 材質の単体 cook は、入力・目録・ほかの資産のパッケージを `--out` に指定すると、何も書かずに失敗する。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。マップを 1 枚でも読めないとき、`albedo` 以外が sRGB のときは `Failed` になる。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、音声の取り込み設定（G16-GR95-IMPORT-SETTINGS）との衝突 4 ファイルを解いた。材質と音声の両方の処理を残した。版は材質が 3、音声が統合ブランチの 5、動画が 4。
+- 証拠（取り込みのコミット a719801f3 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`。exit=0、エラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check-merge2.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge2.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込みと失敗の扱い、画面の操作と保存。どれもコードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
+- 採った判断: 実行時に目録の登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録では、画面に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の文の直しと、`--asset-set` の確かめ。
+- Notes: 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を読み込むと「保存」のボタンが出るが、押すと「開発ビルドでのみ保存できます」と表示されて必ず失敗する（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
+- U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
+- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
+- U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
+- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
+- U7 実行時の FurMaterialAsset: 着地(直し 0 回)
+- U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
+- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)
+- U9 使い方の文書と全体の確かめ: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 5、完了）
+  - 資産の種類に `Material = 8`（文字列 `material`）を足し、cook 済みのファー材質の形式 NVMAT v0（`nvmat.v0.fur`・`Mat0`）の読み書きと `Docs/Architecture/NVMATv0.md` を置いた。
+  - `.furmat.json` の読み書き（`FurMaterialJson`）を、cook と実行時で共通に使う。
+  - `AssetCook` の単体 cook と `--asset-set` が材質を扱う。参照するマップの形式が違うか sRGB なら失敗し、マップの `cooked_hash` を材質に埋める。
+  - 合成の材質 `Assets/Materials/Fur/phantom.furmat.json`、4×4 の一様なマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、そろったら描画用の材質を作るか更新する。
+  - Rendering3DTest に「ファー材質の編集」の画面を足した。`--imgui` を付けたときだけ開き、値の調整・スキンへの割り当て・試験用の濡れ度・JSON への保存ができる。
+- 証拠（5a8d84b で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した単体 cook 9 通り。正常な参照・`albedo` と `normal` を含む参照・参照用の目録を省いた場合は成功した。sRGB の長さマップ・線形の `albedo`・参照先なし・範囲外の値・未定義のキーは、理由を示して失敗した。長さマップを変えて焼き直すと、材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わった。
+  - `.harness/runs/20261227-141136/build-release-objs.txt`: Release で `FurMaterialAsset.cpp`・`FurMaterialEditView.cpp`・`Rendering3DTestRoutine.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+- 未確認:
+  - `--asset-set` で材質を焼いた結果と、マップを変えたときの自動の焼き直し。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+  - NVMAT の読み込みがファイルの破損（magic・版・長さ・予約・ハッシュなど）を拒否する動き。コードを読んで確かめた。
+  - 実行時の読み込み、画面の操作、保存。アプリを起動しない決まりなので動かしていない。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。
+  - 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+  - テクスチャの単体 cook は `--manifest` の目録を 1 行で書き直す（今回の変更より前からの動き）。材質の単体 cook は、既存の目録に行を足す。
+- U10 材質の単体 cook で、ほかの資産や入力のファイルを上書きしない: 着地(直し 0 回)
+- U11 参照したマップを 1 枚でも読めなければ材質を作らず失敗にする: 着地(直し 0 回)
+- U12 ファー材質の編集画面を --imgui を付けたときだけ登録する: 着地(直し 0 回)
+- Done: 評価者の指摘 3 件を直した。材質の単体 cook は、`--out` が入力・目録・ほかの資産のパッケージと同じファイルなら何も書かずに失敗する。実行時は、参照したマップを 1 枚でも読めなければ失敗とし、材質を作らず、前の材質も変えない。「ファー材質の編集」の画面は `--imgui` を付けたときだけ登録する。
+- 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
+- Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
+- Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 6、続きあり）
+- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 7、完了）
+- Done: 評価者の指摘 3 件の直し（反復 6）に合わせて `Docs/Architecture/NVMATv0.md` を更新した。`--out` に指定できないファイル、マップを 1 枚でも読めないときの失敗、編集画面が `--imgui` を付けたときだけ開くことを書いた。これで計画の単位はすべて終わり。
+- 証拠（664dc3129 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/build-release-objs-2.txt`: Release で `FurMaterialAsset.cpp`・`GameApplicationHandler.cpp`・`Rendering3DTestRoutine.cpp`・`FurMaterialEditView.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+  - 指摘ごとの確かめは反復 6 の `-U10-verify.txt`・`-U11-verify.txt`・`-U12-verify.txt`。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、マップを読めないときの失敗を含む実行時の動き、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 反復 5 の項目に書いた手順のほか、`Game.exe --scene=rendering3dtest --animation-debug` では「ファー材質の編集」が出ないことを見る。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 8、統合ブランチの取り込みを終えて完了）
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、動画の cook との衝突 10 ファイルを解いた。材質と動画の両方の処理を残し、材質の版は 3、動画と音声の版は統合ブランチの 4 のまま。`AssetKind` は Material = 8・Video = 10 で、9 は衝突形状のために空けてある。
+- 証拠（取り込みのコミット c878c64bb で回した）:
+  - `.harness/runs/20261227-141136/material-cook-check-merge.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込み、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
+- Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
+- U14 実行時に sRGB のマップを受け付けず、材質の読み込みを失敗にする: 着地(直し 1 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 9、sRGB のマップの差し戻しを直して完了）
+- Done: 実行時の `FurMaterialAsset` が、`albedo` 以外の枠（normal・length・flow・densityClump・region）に sRGB のテクスチャを受け付けなくなった。目録の登録形式はマップの読み込みを頼む前に、実際の形式は届いた後に調べ、sRGB なら材質を作る前・更新する前に `Failed` にする。理由には枠の名前・論理パス・線形の形式で焼き直すことが出る。`Docs/Architecture/NVMATv0.md` の実行時の節も合わせた。
+- 確かめ: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`（Debug の `AssetCook` と `Game`。exit=0、警告とエラーは 0 件）。Release は `FurMaterialAsset.cpp` のコンパイルだけを確かめた（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U14-verify.txt`。exit=0）。ctest は回さない決まり。実行時に拒否する動きはコードを追って確かめただけで、動かしてはいない。
+- 採った判断: 登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。ミップは焼くときに線形光で平均されているので、長さや向きの値がずれる。
+- 採った判断: `} // namespace ...` の終端コメントは `Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 人が見るときの見どころ: 反復 8 の見どころに加えて、`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録で材質を読み込むと、「ファー材質の編集」に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し（評価待ち）。
+
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、変換済みの材質を読み込むと「保存」が表示されますが、押すと必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out one/a.nvpkg --manifest one/m.json` へ順に変換すると、目録に 2 件が残ったまま最初の音声が上書きされます（`iter-6.out.txt:205`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: スロット 0 と 1 に同じ材質を個別に設定し、編集画面で 1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が消えます。その後 0 を変更すると 1 も変わります（`FurMaterialEditView.cpp:320,337`、`SkinnedMeshComponent.cpp:744–745`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定して cook 済みの材質を読むと、「保存」を押せますが必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+
+- U1 MeshClusterizer の隣接グラフをソートした配列の CSR にする(出力の並びは変えない): 着地(直し 0 回)
+- U2 取り込み設定の repair 節を読み、loose では repair・lod を cook 専用として警告する: 着地(直し 1 回)
+- U3 メッシュの修復の純関数 RepairMesh と指標を足す: 着地(直し 1 回)
+- U4 静的の cook の 3 形式に修復の段を通し、MESH_REPAIR の行を出す: 着地(直し 0 回)
+- U5 cook_report の model の行に修復の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、修復なしの出力が変わらないことと修復の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 3、実装は終わり、verify の欄の直し待ち）
+- Done: 高密度の静的メッシュを、取り込み設定の `repair` 節で直してから焼けるようにした。
+  - `Tools/AssetCook/MeshProcessing.{h,cpp}`（新規）の `RepairMesh` が、縮退と重複の三角形の除去、小さな成分の除去（指定したときだけ）、全属性が一致する頂点の溶接、無効な法線の作り直しをする。UV と法線の継ぎ目は残り、作り直した法線は継ぎ目の両側で同じになる。
+  - v0 clustered・v1 clustered・lodgraph の 3 形式で、取り込みの変換の後、クラスタ化や LOD の階層の焼き込みの前に通す。結果は `MESH_REPAIR` の 1 行と、`cook_report.json/.md` の `repair` の欄に出る。
+  - glTF を直接読む経路（loose）は修復せず、`IMPORT_SETTINGS_COOK_ONLY` を警告して読む。骨格のモデルに書いた `repair` は、今までと同じくエラーにする。
+  - `MeshClusterizer` の隣接の表を、ソートした連続の配列に替えた。クラスタと並びは変わらない。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。モデルの cooker の版は 6 から 7 へ上げた。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-U6.txt`（コードは 0d93101b7。その後の変更は文書だけ）。
+  - Debug の `AssetCook` と `Game` のビルドが終了コード 0、警告なし。
+  - 修復を頼まない cook は、4 モデル × 3 形式 × 設定なし・拡大だけの設定の 24 組が、変更前の exe の出力とバイト一致。
+  - 縮退 3 枚・重複 1 枚・離れた塊 1 つ・長さ 0 の法線 3 つを入れた約 2 千三角形の球で、3 形式とも報告の数が一致した。v0 と v1 では、全頂点の法線の長さが 1±1e-3 に収まり、継ぎ目の両側が同じ法線になり、残った三角形の位置と UV が元と一致した。2 回の cook もバイト一致。
+- 残り: タスクの verify のビルド行が、もう無いターゲット `AssetCookMeshSimplifySmoke` を名指ししていて `ninja: error: unknown target` で落ちる（`.harness/relay/G17-GR80-REPAIR.verify/verify-1.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR80-REPAIR.md` に案を書いて止めた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない）。lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshRepairTest`・`MeshClusterizerAdjacencyTest`・`AssetCookRepairSmoke` と `Docs/Testing.md` の記入もしていない。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+  - paths の外で `ImportTransform.cpp`（骨格での拒否と、修復で直す長さ 0 の法線の受け入れ）、`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`（指標の受け渡し）、`CookerRevisions.h`（notes が求める版の更新）を変えた。
+  - 面積のある面が接していない頂点の法線は向きを決められないので、`(0, 1, 0)` を入れて `unresolved_normals` に数える。
+  - 小さな成分の除去では、最も大きい成分を必ず残す。
+  - 版を上げたので、asset-set の既存の静的モデルは次の cook で一度だけ作り直される。
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 4、完了）
+- Done: 統合ブランチ（615b0cb87）を取り込み、取り込んだ後のコードで verify を通した。コードの追加の変更は無い。実装の中身は、この上の反復 3 の節に書いた。
+  - 試験用のターゲットが消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。同じ決定で、この機能に要った 6 ファイルを `paths` に足した。
+  - モデルの cooker の版は 7。取り込んだ統合ブランチの値は 6 なので、そのままでよい。
+  - done-when の (1)〜(4) を統合ブランチからの差分と突き合わせ、足りない点は無かった。(5) は試験だけの条件なので、無いものとして扱った。
+- 証拠: `.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter4.txt`（bf0177f68 で Debug の `AssetCook`・`ImpostorBaker`・`Game` をビルド、終了コード 0、エラー 0 件）。修復の結果の数とバイト一致の比較は、反復 3 の `verify-G17-GR80-REPAIR-U6.txt`（取り込みの前の 0d93101b7）。
+  - `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+  - lodgraph の出力の頂点ごとの法線（報告の数と 2 回の一致だけを見た）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
+  - 要起票: G17-GR80-SIMPLIFY の verify が、消えた `AssetCookMeshSimplifySmoke` を名指ししている。今あるターゲットの 1 行に直す（`cmake --build build --config Debug --target AssetCookMeshSimplifySmoke` は `unknown target` で必ず落ちる）。
+  - 未統合の G12-GR105-MODEL-TEXTURE-COOK はモデルの cooker の版に 8 を使っている。後から入るほうが、統合ブランチの値より大きくする。
+- U7 溶接と重複の判定を元の全属性で行い、条件に合う小さな成分をすべて除く: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-150313 の反復 5、差し戻しの直しを終えて完了）
+- Done: 反復 4 の評価の指摘を 4 つとも直した（463cf710c）。
+  - `dropSmallComponents` は、条件に合う成分を例外なくすべて除く。最も大きい成分を残す動きはやめた（反復 3 の Notes の「必ず残す」は、もう当てはまらない）。三角形が 1 枚も残らなければ、日本語の理由を出して cook が失敗する。
+  - 溶接と重複の判定では、作り直す法線も glTF から読んだ元の値で比べる。位置と UV が同じでも、無効な法線の値が違う頂点は溶接しない。
+  - v1 clustered（単一・複数 primitive）でも、`repair` を指定したときは接線・頂点色・UV1 を比べる。比較にだけ使い、出力の形式は変わらない。
+  - 頂点の位置・法線・UV に有限でない値があるときのエラーを日本語にした。
+  - `ImportSettings.md` と `AssetCookWorkflow.md` を今の動きに合わせた。
+- 証拠:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0（`.harness/runs/20261227-150313/verify-G17-GR80-REPAIR-iter5.txt`、コードは 463cf710c）。
+  - RelWithDebInfo の AssetCook を wine で回した記録は、同じ場所の `verify-G17-GR80-REPAIR-U7.txt`。修復を頼まない 24 組は変更前の exe の出力とバイト一致。評価の例にあった 3 成分、`(0.25,0,0)` と `(0,0.25,0)` の法線、UV1・頂点色・接線だけが違う頂点は、対象の形式すべてで期待どおり。
+  - lodgraph の出力も頂点ごとの法線を読み、長さが 1±1e-3 に収まり、継ぎ目の両側が同じになることを確かめた（反復 4 の未確認の 2 点目は解消）。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。コードとは照合した）。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY。
 - Notes:
-  - 元画像で代用する動きは、ソースを追って確かめた。アプリは起動していない。
-  - 元画像のルートを指定した設定（Game の既定）では、読み込み時に sRGB を Linear に読み替える。このとき 1 層の BC7 sRGB の ORM は BC7 Linear として 1 枚のまま使われる。画素の値は元画像と同じ読み方になる。文書にも書いた。
-  - nvmesh v0 は元画像のパスを持たないので、代用が有効でも、使えない圧縮形式の ORM では読み込みに失敗する。変更前と同じ動き。
-  - 要起票: `Docs/Architecture/ImportSettings.md` の「cook前の入力照合」と「未変更モデルの再cook省略」が今の実装と合わない（この項目の paths の外）。「画像 decode は行わない」とあるが、v1 の OPAQUE の基本色は指紋の計算でも復号する（`MeshMaterialV1Plan.cpp:308-319`）。「外部画像は model cook の生成対象ではない」「NVTEX の RGBA8 を確認する」とあるが、外部画像も既定で焼き、BC の形式も照合する（`MeshCooker.cpp:2874-2889`、`ModelCookCache.cpp:118-134`）。
+  - `repair` を指定した v1 の cook は接線・頂点色・UV1 も読むので、それらのデータが壊れている入力は失敗する（v0 と lodgraph は指定の有無によらず前から同じ）。`repair` が無ければ v1 は読まない。
+  - モデルの cooker の版は 7 のまま（統合ブランチは 6）。
+  - 統合ブランチには G16-GR95-IMPORT-SETTINGS が入り、この項目と同じ箇所を変えている。取り込むと `CookBatchReport.{h,cpp}`・`CookManagedOutputs.h`・`ImportSettingsJson.cpp`・`ImportSettings.md`・`PROGRESS.md` が衝突する見込み。どちらの変更も残す。
+- Notes（任された範囲で決めたこと）:
+- Notes:
+- 未確認:
+- U8 小さな成分の面積比を「成分の面積 ÷ 総面積」で求めて上限と比べる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-162110 の反復 1、差し戻しの直しと統合ブランチの取り込みを終えて完了）
+- Done:
+  - `dropSmallComponents` の面積の条件を、成分の面積を全体の面積で割った倍精度の値と `maxAreaRatio` の比較に直した（da1e821a5）。上限とちょうど等しい成分も除かれる。全体の面積が 0 のときの割合は 0 とする。
+  - `ImportSettings.md` に、割合の求め方、上限と等しい成分も除くこと、面積の足し算の丸めの分だけ境目がずれうることを書いた。
+  - 統合ブランチ（f5172d406）を取り込んだ（c3ed8e238）。音声の取り込み設定と指標（G16-GR95-IMPORT-SETTINGS）と、`repair` の設定と指標は両方残っている。`CookerRevisions.h` は `Model = 7`、`Audio = 5`（統合ブランチの `Model` は 6）。
+- 証拠（`.harness/runs/20261227-162110/`、コードは da1e821a5）:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0、エラー 0 件（`verify-G17-GR80-REPAIR-iter1.txt`）。
+  - RelWithDebInfo の AssetCook を wine で動かした（`verify-G17-GR80-REPAIR-U8.txt`）。面積 3 と 9997 の離れた三角形に `maxTriangles=1` を指定し、`maxAreaRatio=0.0003` では 1 成分（面積 3）が除かれ、`0.0002` では 0 成分だった。v0 clustered・v1 clustered・lodgraph の 3 形式とも同じ。
+  - 修復を頼まない 12 組（2 モデル × 3 形式 × 設定なし・拡大だけの設定）は、この項目の変更を入れる前の exe の出力と、package・manifest ともバイト一致。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。取り込んだ後のコードとは照合した）。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
+- Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
+
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 2、統合ブランチの取り込み）
+- Done: 統合ブランチ（63491a91b）を取り込んだ（27749d84a）。`Tools/AssetCook/CookerRevisions.h` の衝突は、両方の変更を残して解いた。値は `Model = 7`、`Audio = 6`、`Material = 3`。`PROGRESS.md` は統合ブランチ側を採った。
+- 証拠: `.harness/runs/20261227-172217/verify-G16-GR74-VORBIS-COOK-merge-AssetCook.txt`。27749d84a で Debug の `AssetCook` をビルドし、終了コード 0、エラー 0 件。同じフォルダの `verify-G16-GR74-VORBIS-COOK-merge-record.json` に、対象のコミットと終了コードがある。
+- 回していないもの: ctest の行（試験は作らない・回さない決まり）。取り込んだ後の `Game` のビルドも回していない。統合ブランチとの差は `Tools/AssetCook` と文書と帳簿だけで、`Game` はこれを使わない。
+- Next: タスクボードによる統合。圧縮した音の再生は G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 取り込みで `Tools/AssetCook` の実装は書き足していない。
+- U1 Ogg Vorbis の全フレームを復号して検証する VorbisImporter を足す: 着地(直し 0 回)
+- U3 Vorbis のコメントと audio 節からループの範囲を決める関数を足す: 着地(直し 0 回)
+- U2 asset-set の音で source が .ogg なら format の既定を nvaud.v1.vorbis にし、使い方の表示に Vorbis を足す: 着地(直し 1 回)
+- U4 CookOggToNvaudV1 を足し、単体の cook で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U5 asset-set の計画と出力の検査で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U6 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 0 回)
+- U7 出力の検査と依存の記録の文書を Vorbis に合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-155807 の反復 1〜3、完了）
+- Done: AssetCook が `.ogg` を再エンコードせずに NVAUD v1 の Vorbis（`nvaud.v1.vorbis`・`Aud1`）として格納する。
+  - 格納の前に全フレームを復号して確かめる。復号の失敗、3 チャンネル以上、44.1 kHz と 48 kHz 以外、音声の開始位置が 0 でないファイルは、理由を出して失敗する。パッケージもマニフェストも書かない。
+  - ループは `audio` 節の `loop.mode: manual` か、Vorbis コメントの `LOOPSTART`・`LOOPLENGTH` から決める。両方あって範囲が違えば失敗する。`trim`・`normalize`・`mono_downmix: true`・正の `crossfade_ms` も失敗する。
+  - asset-set の音で `source_path` が `.ogg` なら、`format` を省くと `nvaud.v1.vorbis` になる。出力の検査とレポートも Vorbis に対応した。音の cooker の版は 6。
+  - 文書: `NVAUDv1.md`・`AssetCookWorkflow.md`・`ImportSettings.md`・`CookOutputPackage.md`・`CookDependencySnapshot.md`。
+- 証拠: `.harness/runs/20261227-155807/verify-G16-GR74-VORBIS-COOK-AssetCook-iter3.txt`（4437d51e8 で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`（532a8391d と同じコードで Debug の `AssetCook` と `Game`、どちらも exit=0。その後の変更は文書だけ）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に `.ogg` を cook した結果。同じ入力でバイト列が一致すること、壊れたファイルを拒否することも、コードを読んで確かめただけである（試験は作らない・回さない決まり。done-when (3) の試験も作っていない）。
+  - `EncoderDelay` は 0 を書く。復号した最初のフレームがそのまま再生の先頭になるため。
+  - `LOOPSTART` だけのコメントは終了位置が決まらないので失敗にした。`LOOPLENGTH` だけなら先頭から繰り返す。
+  - 音声ページが実質 1 枚しかない短い `.ogg` では、開始位置のずれを末尾の切り詰めと見分けられないので、開始位置の検査を省く。
+  - done-when (2) に要るため、`paths` に無い `CookOutputPackage.cpp`・`CookCacheDecision.cpp` と新しい `VorbisImporter.{h,cpp}`、文書 3 つも変えた。
+  - G16-GR95-IMPORT-SETTINGS の要起票 2 件（`gain_db` の `0` と `-0` で出力が変わる）は、v1 の書き出しで `-0` を `0` にそろえたので解消した。起票は不要。
+- U8 全ページの終了位置を、パケットの長さから数えたフレーム数と照合する: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 1、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 3 件を直した（437677290）。
+  - `.ogg` の全ページについて、書かれている終了位置を、そこまでの音声パケットの長さから数えたフレーム数と照合する（新しい `Tools/AssetCook/VorbisPageCheck.{h,cpp}`）。終了位置が途中で戻るファイルは `audio_vorbis_page_position` で失敗する。
+  - 先頭のフレームを捨てる必要があるファイルは `audio_vorbis_start_offset` で失敗する。受け付けたファイルは復号した最初のフレームが再生の先頭になるため、`EncoderDelay` には 0 を書く（区別できない場合は下の Notes）。
+  - `VorbisImporter.{h,cpp}` の英語の閉じコメントを消し、`NVAUDv1.md` と `AssetCookWorkflow.md` のエラーの説明を合わせた。
+- 証拠（`.harness/runs/20261227-172217/`）:
+  - `verify-G16-GR74-VORBIS-COOK-AssetCook.txt`: 437677290 で Debug の `AssetCook` をビルドし、終了コード 0。ctest の行は回していない（試験は作らない・回さない決まり）。
+  - `manual-G16-GR74-VORBIS-COOK-U8-vorbis-check.txt`: 復号と検査の関数だけを小さくビルドして呼んだ記録。libvorbis で作った 84 本は全フレームを復号でき、ページやパケットを加工した 17 本も期待どおりの結果だった。差し戻しで挙がった 2 つの入力（最終ページの終了位置が 1、先頭の 448 フレームを捨てる）はどちらも失敗になる。
+  - `verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`: 532a8391d と同じコードで Debug の `Game` をビルドし、終了コード 0。その後のコードの変更は `Tools/AssetCook` だけで、`Game` はこれを使わない。
+- 未確認: `AssetCook.exe` で `.ogg` をパッケージまで書き出した結果と、2 回の cook でバイト列が一致すること。コードを読んで確かめただけである。
+- Notes: 開始位置の検査は、上の run 20261227-155807 の Notes から変わった。最初の音声ページが最終ページでもある短い `.ogg` だけは、開始位置のずれと末尾の切り詰めを区別できない。最後の音声パケットに収まる差は、末尾の切り詰めとして受け付ける。
+
+- U1 RasterAccumulationPlan(刻み・時刻・ジッタ・平均の純関数)を Cinematic に足す: 着地(直し 0 回)
+- U3 EXR の読み込みと ACES の LUT・区分的 sRGB の変換を Core に戻す: 着地(直し 0 回)
+- U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
+- U4 CameraDirector にラスタの試料の画素のずれと TAA を切る指定を足す: 着地(直し 0 回)
+- U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
+- U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
+- U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
+- U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
+- U9 符号化の契約と工程を VideoPipeline.md に書き、タスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-153011 の反復 4、完了）
+- Done: カットシーンを EXR の連番に書き出し、表示用の色に変えて AV1 10bit の動画とパッケージにする工程を足した。Game の `--cutscene-export=<ID>` と `--cutscene-export-renderer=pt|raster`（ラスタは時刻と画素の位置をずらした K 枚の SceneColor を平均する）、EXR を rgb48le に変える道具 `Tools/ExrToDisplay`、全体を通す台本 `Scripts/EncodeCutsceneVideo.ps1`、色の契約と使い方の文書 `Docs/Architecture/VideoPipeline.md`。EXR の読み込みと ACES の LUT の変換は `Library/Core/Public/Rendering/AcesOutputLut.h` に置いた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-153011/verify-4-1-G14-GR127-VIDEO-EXPORT.txt`）。ExrToDisplay の画素の計算は、別に書いた Python の計算と誤差 0（`.harness/relay/G14-GR127-VIDEO-EXPORT-U5-verify.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは `.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Preview -SkipCook` で小さい動画を作り、`build/CutsceneVideo/showcase_basic-preview/showcase_basic.ivf` を開く。見どころは、カットの直後のフレームに前のカットの画が混ざらないこと、動く物のぶれが 1 フレームの半分の長さになること、明るさと色がゲームの画面と大きく違わないこと。`showcase_outdoor` と `-Renderer pt` でも同じ所を見る。
+- Notes: 動いて確かめていないこと: Game の起動、EXR の連番の書き出し、ffmpeg での符号化、中断と再開。撮影・計測の確かめは回さない決まり。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、`RasterAccumulationPlanTest` は作らず、verify の ctest も回していない。移す元の `R8ExrSequenceValidation` は前に消えていたので、履歴にある版から戻した。
+- Notes: 採った判断: シャッターの区間はフレームの時刻で終わる過去側で、パストレーサーと同じ。撮影の結果は次の描画で届くので、1 枚の刻みはシャッターの区間に K の 2 倍を置き、1 つおきに撮る。書き出し中は動きぼけと TAA を切る。EXR はブルームより前の画なので、ブルーム・グレーディング・ビネット・画面のフェード・レターボックスは動画に入らない。
+- Notes: タスクの notes の「パストレーサーにはスキンと MegaGeometry が写らない」は、今のコードでは当てはまらない。不透明なスキンと、選ばれた MegaGeometry は対象に入る。草と遠景の雨は入らないので、これらが要る場面はラスタで書き出す。
+- U11 確認済みの U10 の差分を当て、ビルドを取り直す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-172221 の反復 1、差し戻しの直しを終えて完了）
+- Done: 書き出しを途中で止めたときの再開を直した。(1) 描画条件の記録（`<Shot>_manifest_frames<開始>-<終了>.txt`）を、最初の EXR を保存する直前に一時ファイル経由で確定する。PT・ラスタ・従来の `--render-cutscene` のどれも同じ順で、最初の EXR だけが残って再開できなくなることが無い。(2) ラスタの再開では、保存済みのフレームは再生と描画だけを行い、欠けたフレームだけを撮って保存する。Game に `--cutscene-export-existing=keep|overwrite`（ラスタ専用、既定は `overwrite`）を足し、台本は `keep` を渡す。0〜118 番が保存済みなら 0〜119 番を再生し、119 番だけを保存する。
+- Done: 台本は、書きかけで残った manifest の一時ファイルも片付ける。`<Shot>-summary.jsonl` には保存した枚数 `rendered_frames` と、再生だけの枚数 `replayed_frames` を分けて残す。`Docs/Architecture/VideoPipeline.md` の再開の説明と引数の表も合わせた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-172221/units-verify-1.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
+- Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
+- Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
+
+- U1 PCM の資源に v1 のループ・音量・分類を持たせ、PCM とストリームのどちらかを持つ値 SoundClip を足す: 着地(直し 0 回)
+- U2 Vorbis の clip をバンクから読み、SoundSystem が PCM と同じ経路でストリームの voice を鳴らす: 着地(直し 0 回)
+- U3 定義に指定が無ければ clip の v1 のループを使い、clip の GainDb を音量に足す: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 2、全単位まで完了）
+- Done: cook 済みの Vorbis をバンクの音の定義から鳴らせるようにし、NVAUD v1 のヘッダにあるループの範囲・音量・分類を再生に使うようにした（bff4828e1・9b567d668・20ed39db4）。
+  - `AudioClipLoader` は Codec を見て、PCM16（v0 と v1）を `AudioClipResource`、Vorbis を `AudioStreamResource` として読む。音の定義はどちらか一方を持つ値 `SoundClip` を並べる。`AudioClipResource` は PCM16 でないデータを拒否する。
+  - バンクの定義に `stream` を足した。省くと Vorbis なら真、PCM16 なら偽になる。指定と clip が食い違う定義、PCM16 と Vorbis が混ざった定義は `StreamMismatch`、未対応の Codec は `UnsupportedCodec` で、その定義だけを拒否して診断に出す。
+  - `SoundSystem` は voice を作るときに `CreateStreamVoice` と `CreateVoice` を選び分ける。フェード・優先度・奪取・バス・休眠・3D・持ち主ごとの停止は PCM と同じコードを通る。
+  - ループするかどうかは、定義の `loop` の指定、無ければ clip の v1 のループで決める。範囲は定義の範囲、clip の範囲、clip 全体の順に選ぶ。clip の GainDb は `volume_db` に足し、奪取の順位にも効く。分類は `bus` の指定が無いときの送り先になる。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-Game-AssetCook.txt`（20ed39db4 で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。Vorbis の再生・ループの継ぎ目・フェード・奪取・休眠からの復帰は、コードを読んで確かめただけである。done-when (4) の試験とバンクの fixture は、試験を作らない・回さない決まりなので作っていない。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes:
+  - `paths` に無い `Game/Cutscene/CutsceneAudio.cpp` も変えた。音の定義の clip を直接読んでいて、型の変更でビルドできなくなるため。長い音の警告は、全部をメモリに読む PCM16 だけに出す。
+  - AI に渡す音の大きさには clip の GainDb を足さない。clip を選ぶ前に記録するためで、文書にも書いた。
+  - 再生できない clip の検査は、2D の音でもほかの声を奪う前に行うようにした。これまで 2D の音は奪った後に失敗することがあった。
+  - 環境音の層に使えるのは、どの clip を選んでもループする定義だけである。
+  - cook していないばらの `.ogg` は読めない。
+- U4 バンクに書いたループ区間を 0 でも優先し、32 ビットを超えるフレーム位置のループと復帰を通す: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 3、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 2 件と、同じ原因の箇所を直した（8314f157d）。
+  - バンクの定義に `loop_begin_frame` か `loop_length_frames` のどちらかが書いてあれば、値が 0 でもその区間を使う。書いたかどうかは `SoundDefinition::bHasLoopRange` に持つ。クリップの v1 の区間を使うのは、両方を省いたときだけである。
+  - `AudioVoiceDesc` のループの開始・長さと再生の開始位置を `uint64_t` にした。`UINT32_MAX` を超える位置にループがある Vorbis も鳴る。休眠からの復帰でも、位置を `UINT32_MAX` に切り詰めない。
+  - `IsPlayableVoiceDesc` は、開始 + 長さが桁あふれしても誤って通さない比べ方にした。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-U4-Game-AssetCook.txt`（8314f157d で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。直した 2 つの例はコードを読んで確かめただけである。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。試験は作らない・回さない決まり。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
+
+- G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
+
+- U1 焼いた画像の後処理（膨張・ARM・法線・デライト）を bake_core.py に作る: 着地(直し 0 回)
+- U2 glTF の契約への書き直しと予算の計算を足す: 着地(直し 0 回)
+- U3 記録・コマンドの入口を足し、AssetCook で cook できることを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 2 で完了）
+- Done: `Scripts/Blender/bake_core.py` に、低ポリのメッシュへ焼いた画像を AssetCook 向けに仕上げる処理を作った。Blender を使わず、numpy と標準ライブラリだけで動く。UV の島の外を島の色で埋める処理、AO・粗さ・金属度を 1 枚に詰める処理、法線の正規化と統計、アルベドに焼き込まれた陰影の検出と補正（既定は補正なし）、glTF の書き直しと契約に合わない入力の拒否、予算の計算、`bake_record.json` の保存までを、1 つのコマンドか関数 `bake()` で通せる。使い方と式は `Docs/Architecture/BakeLowPoly.md`。
+- Done: 確かめ。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。合成の低ポリを通した出力を、RelWithDebInfo の AssetCook を wine で動かして cook し、モデル 1 件とテクスチャ 3 件が終了コード 0。モデルの材質が指す 3 枚の論理パスは、テクスチャのマニフェストの論理パスと一致した。島の縁の色と島の色の差（8 ビット、上位 4 段のミップの最大）は、埋めない場合の 167 に対して 0。同じ入力の 2 回で PNG 3 枚・.gltf・.bin のハッシュが一致。予算の超過は `--strict-budget` で終了コード 2、GLB・引数の誤りは 1 で出力なし（`.harness/relay/G17-GR129-BAKE-CORE-U3-verify.txt`）。
+- Next: G17-GR129-BAKE-BLENDER。Blender の台本は `bake_core.bake()` を import して呼ぶ。
+- Notes: 試験を作らない・回さない決まりなので、`BakeCoreTest.py` と `RenderingPerceptualDiffTest` の `--compare-png` は作らず、`Docs/Testing.md` も変えていない。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。G17-GR129-BAKE-CHECK の `--compare-png` による比較は、この口が無いので使えない。
+- Notes: 動いて確かめていないこと: `AssetCook --asset-set` での 4 件まとめての cook（wine では動かないので 1 件ずつで代えた）、Blender が実際に書き出した .gltf と焼いた画像での通し（Blender の実行はしない決まり）。
+- Notes: 採った判断と限界: 被覆 60%・2048² が 3 枚・相関 0.3 の閾値は根拠のない仮の値。陰影の検出は、素材の色がたまたま面の向きや AO と相関する場合にも旗を立てる。陰影が焼き込まれていないアルベドに `ao` の補正を掛けると、かえって明暗のむらが付くので、資産ごとに選んで使う。緑の向きが DirectX 規約と判定されても、記録に残すだけで反転も停止もしない。60,000 三角形で 2048² の予算の計算には 11 秒ほど掛かる。
+- U4 評価の差し戻し（AO 補正の式と、法線の平均ベクトルの長さ）を直す: 着地(直し 1 回)
+## 2026-12-27 G17-GR129-BAKE-CORE（run 20261227-174426 の反復 3。評価の差し戻し 2 件を直して完了）
+- Done: AO による明るさの補正（`--delight ao`）を、完了条件の式「アルベド / lerp(1, AO, k)」のとおりにした。分母を 0.1 以上に止めていた制限を外した。AO が 0 で k が 1 のときだけは式で値が決まらないので、入力の色を残す。RGB=(32,32,32)・AO=13/255・k=1 の結果は (145,145,145)。
+- Done: 法線の統計に、被覆部分の平均ベクトルの長さ `mean_vector_length` を足した。`bake_record.json` の `maps.normal` に入る。今までの `length_mean`（各ベクトルの長さの平均）も残した。法線 (0.8,0,0.6) と (-0.8,0,0.6) を半分ずつ置くと、0.6 と 1.0 になる。
+- Done: 確かめ。AO の 0〜255 の全部・k の 3 通り・6 色で式と一致し、AO が 1 なら補正なしの結果と同じ。同じ入力の 2 回で PNG 3 枚のハッシュが一致（`.harness/relay/G17-GR129-BAKE-CORE-U4-verify.txt`）。タスクの verify のビルド（Debug の AssetCook）が終了コード 0（`.harness/relay/G17-GR129-BAKE-CORE.verify/verify-1.txt`）。verify の `python -B Test/…` の行はこの PC では未確認の扱いで、ctest の行は回していない。
+- Next: G17-GR129-BAKE-BLENDER。
+- Notes: AO がごく小さい所では利得が大きくなり、8 ビットの誤差も広がって白く飛ぶことがある。気になる資産では `--delight-strength` を下げて使う。
+
+- U1 分割 cook の profile と関節の上限を CookRigPayload.h の関数から引く: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P1（run 20261227-183904 の反復 1。完了）
+- Done: 骨格を分割して cook するときの profile と関節の上限を、`Tools/AssetCook/CookRigPayload.h` の 2 つの関数から引くようにした。`GetAssetSetRigSplitSettings()` は asset-set の骨格を分割して cook するときの設定（`StaticRootFrame256` と、それに合う `RigV1Limits`）を返す。`RigLimitsForProfile()` は profile の値から `RigV1Limits` を求める。
+- Done: 値の写しを関数の呼び出しに替えた。`RigSingleCook.cpp` の `BuildRigSingleOutputs`、`CookRigPayload.cpp` の `InspectCookedRigPayload`、`CookOutputPackage.cpp` の `Profile()` の 3 か所。`BuildRigSingleOutputs` が検査に渡していた profile の直書き `3` の 2 か所も、同じ設定から引く。
+- Done: `TextureAssetSetCook.cpp` にあった写しは、元のタスクで読み直しの処理と一緒に消えていた。変えるものは無い。
+- 確かめ:
+  - タスクの verify のビルド（Debug の `AssetCook`）が終了コード 0。空の `build` から始め、変えた 3 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1.verify/verify-1.txt`）。verify の `CookedMeshTest` と `ctest` は、試験を回さない決まりなので外れている。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P1-U1-verify.txt`）。
+  - 完了条件の `git grep`（`MaxJoints *=|StaticRootFrame256`、対象は 4 ファイル）は 1 件も当たらない。「同じ設定を使う」の注記も `Tools/AssetCook` に無い。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。cook の出力・`cook_report.json`・manifest が変わらないことは、コードを読んで確かめた。関節の上限は、profile が 3 なら 256、それ以外はどの値でも 128 で、変更の前と同じ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- Notes: 関数の本体は `CookRigPayload.h` に置いた。`.cpp` に置くと、完了条件の `git grep` に定義の行が当たるため。`RigRetargetCook.cpp` と `RigSplitFileCli.cpp` に残る同じ値は、範囲の外なので変えていない。
+
+- U1 設計文書の「置くときに値を入れる」を入れ済みの書き方に直す: 着地(直し 0 回)
+
+## G6-GR35-WET-CHECK-P1: ファントムの毛の材質の濡れの値（2026-12-27）
+
+- Done: `phantom.furmat.json` の濡れの 8 欄には、表どおりの値が 2c481d33a（G6-GR91-FUR-MATERIAL-ASSET）の時点で入っていた。今回は `Docs/Architecture/FurRendering.md` の 96 行を、入れ済みの書き方に直しただけ。
+- 確かめ: 8 つのキー名は `FurMaterialJson.cpp` と一致し、値は `FurTypes.h` の範囲検査に収まる（コードを読んで照合）。`FurParams` の濡れの既定は 0 のまま。`AssetCook` と `Game` の Debug ビルドは exit=0。
+- 未確認: `AssetCook.exe --asset-set Assets/AssetSets/FurMaterials.json` はこの PC では回せないため、実行していない。
+- 人が見る見どころ: `--fur-debug` のファントムで濡れ度を動かし、毛が暗くなる・つやが出る・束になる・垂れることを見る。
+- Next: ランナーの評価。
+
+- U1 取り込み設定の lod 節を読み、検証し、正規化 bytes に足す: 着地(直し 0 回)
+- U2 2 つのメッシュの面のずれ(法線の角・UV)を測る純関数を足す: 着地(直し 0 回)
+- U3 メッシュの簡略化の純関数 SimplifyMesh と指標を足す: 着地(直し 0 回)
+- U4 静的の cook の 3 形式に簡略化の段を通し、MESH_SIMPLIFY の行を出す: 着地(直し 0 回)
+- U5 cook_report の model の行に簡略化の指標を出す: 着地(直し 0 回)
+- U6 使い方の文書を足し、lod なしの出力が変わらないことと簡略化の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 3、完了）
+- Done: 高密度の静的メッシュを、取り込み設定の `lod` 節で目標の三角形数まで減らしてから焼けるようにした。
+  - 目標は `targetTriangles`（枚数）か `targetRatio`（割合）のどちらか 1 つ。順は、取り込みの変換 → 修復 → 簡略化 → クラスタ化か LOD の階層の焼き込み。v0 clustered・v1 clustered・lodgraph の 3 形式で効く。
+  - 開いた縁は既定で固定する。法線と UV は重みを付けて誤差に入れる。接線・頂点色・UV1 も同じ並べ替えで持ち回る。目標に届かないときは、届いた枚数と誤差を報告して成功にする。
+  - 結果は標準エラー出力の `MESH_SIMPLIFY` の 1 行と、`cook_report.json/.md` の `simplify` の欄に出る。境界辺が増えたら `MESH_SIMPLIFY_CRACK` を警告する。
+  - 骨格のモデルに書いた `lod` はエラーにする。glTF を直接読む経路（loose）は警告して簡略化しない。
+  - 使い方と、高密度のメッシュを lodgraph で焼く運用を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。
+- 証拠（焼いた結果の比較）: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書と帳簿だけ）。
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0。
+  - `lod` が無い cook は、4 モデル × 3 形式 × 4 通りの設定の 48 組が、変更前の exe の出力とバイト一致。
+  - 10% への簡略化: UV の継ぎ目のある球は 25344 → 2534 枚、上下の開いた円柱は 25088 → 2508 枚。境界辺は球が 0 → 0、円柱が 256 → 256。境界ボックスのずれは対角の 0.05% 以内。法線の角と UV のずれは、Python で総当たりした値とログが一致した。2 回の cook もバイト一致。
+  - 約 70 万三角形の球（`targetRatio` 0.15、修復つき）は 105080 枚になり、lodgraph のフォールバックの段は 6416 枚（上限 150000）。簡略化は 3.5 秒、cook 全体は 7.7 秒。確保したメモリの量は測っていない。
+- 確かめ: 試験用のターゲット `AssetCookMeshSimplifySmoke` が消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。統合ブランチを取り込んだ後のコードでこの行を回し、終了コード 0、エラー 0 件（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final-build.txt`）。続けてもう一度ビルドしても作り直すものは無かった（同じ場所の `verify-G17-GR80-SIMPLIFY-final-recheck.txt`）。done-when の (1)〜(4) は、統合ブランチからの差分と突き合わせて満たしていることを確かめた。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
+- 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。実物の高密度のメッシュで時間とメモリの量を測る G17-GR80-REAL-CHECK は、撮影・計測の確かめを回さない決まりで止めてある。
+  - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
+  - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
+  - `error_absolute` は法線と UV の分も含む meshoptimizer の尺度で、面までの最大の距離ではない（球では誤差 0.0034 に対して最大の距離 0.0059）。
+  - 判断役の決定で、この機能に要る 9 ファイルを `paths` に足した: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`・`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp`。
+- U7 三角形が全部消える目標と、極小・極大の座標でも、簡略化が誤差の上限を守って成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 4、差し戻しの直しを終えて完了）
+- Done: 評価で見つかった不具合 2 件を直した。
+  - 目標がごく小さいと三角形が 1 枚も残らず、cook が失敗していた（同じ 3 頂点を逆向きに使う 2 面に `targetTriangles: 1` など）。今は三角形が残るまで目標の枚数を倍にしてやり直し、届いた枚数と誤差を報告して成功する。この例では 2 枚・誤差 0・`reached=0` になる。
+  - 座標が極端に小さい・大きいメッシュでは単精度の計算が桁あふれし、`maxError` の上限が効かなかった。今は座標に 2 の累乗を掛けて大きさをそろえてから meshoptimizer へ渡す。
+  - `AssetCookWorkflow.md` に、三角形がすべて消えるときのやり直しの説明を足した。`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp` の英語のコメントを消した。
+- Done: 確かめ。verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final2-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U7.txt`。
+  - 向かい合う 2 面は、修正前の exe で失敗を再現し、修正後は 3 形式とも成功した。閉じた四面体と 25344 枚の球も、目標 1 枚で 2 枚まで減って成功し、境界辺は 0 本のまま。
+  - 同じ格子を 2 の 0・−80・−130・+60・+64 乗倍にした 5 つは、枚数と相対誤差（0.0096、上限 0.01）が一致した。修正前は 2 の −80 乗倍で 0.0248 まで上限を超えていた。
+  - ふつうの大きさのメッシュの簡略化は 11 組が修正前と、`lod` の無い cook は 12 組がこの機能を足す前と、どちらもバイト一致。
+- Next: ランナーの評価。
+- Notes: 座標を 2 の 100 乗倍にした格子は、簡略化の後のクラスタ化で失敗する。`lod` が無くても同じ文で失敗するので、簡略化とは別の、前からある限界として残した。反復 3 に書いた未確認の点と既知の限界は変わらない。
+- Notes:
+- U8 平らな軸の座標を 0 にして、原点から離れた極小のメッシュでも簡略化が成功するようにする: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-184743 の反復 1、差し戻しの直しを終えて完了）
+- Done: 平らで極小のメッシュが原点から離れていると、簡略化の計算が桁あふれして cook が失敗していた不具合を直した。全頂点で座標が同じ軸は、簡略化へ渡す値だけを 0 にする。出力の頂点は元の座標のまま。
+- Done: `ImportSettings.md` に、`maxError` の上限を保証する範囲を書いた。簡略化直前の境界ボックスの対角が 1e-6 以上 1e6 以下で、座標の絶対値が 1e6 以下のメッシュ。範囲の数値は仮の値。
+- Done: 確かめ。統合ブランチを取り込んだ後のコードで verify のビルド（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0（`.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-final-build.txt`）。RelWithDebInfo の AssetCook を wine で動かした結果は `.harness/runs/20261227-184743/verify-G17-GR80-SIMPLIFY-U8.txt`。
+  - 完了条件の 2 例は、修正前の exe で失敗を再現し、修正後はクラスタ化まで含めて cook が成功した。一辺 2 の −120 乗で Z がすべて 1024 の正方形に `targetTriangles: 1` を指定すると、2 枚・誤差 0・`reached=0`。一辺 2 の −126 乗で Z がすべて 8 の正方形に `targetRatio: 1.0` を指定すると、2 枚・誤差 0。X か Y が平らな正方形でも成功した。出力の頂点は元の座標と一致した。
+  - Z がすべて 3.7 の平らな格子（2048 枚、縁の固定あり・なし）と球（25344 枚）の 10% への簡略化は、3 形式の 9 組とも修正前とバイト一致。
+  - `lod` の無い球の cook は、3 形式 × 修復あり・なしの 6 組とも、この機能を足す前の exe の出力とバイト一致。
+- Next: ランナーの評価。
+- Notes: 人が見るときの見どころは無い。今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。未確認の点（`--asset-set` の `cook_report` と `MESH_SIMPLIFY_CRACK` の行の実際の出力、メモリの量）と、約 70 万三角形の球で非多様体辺が 18 本に増える限界は、run 20261227-173446 の反復 3 に書いたまま変わらない。
+
+- U6 毛の力をスキンの部品から描画の定数まで通す(U1 の差分の当て直し): 着地(直し 0 回)
+- U7 風の応答の係数と、頂点シェーダーの風の力(U2 の差分の当て直し): 着地(直し 0 回)
+- U8 毛の力の計算の純関数(U3 の差分の当て直し): 着地(直し 0 回)
+- U4 毛の力を毎 Tick 作る FurCoatComponent: 着地(直し 0 回)
+- U5 毛の確認用の場面と起動引数: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 3、完了）
+- Done:
+  - 毛の力: `FurCoatComponent` が PostPhysics（優先度 60）で、持ち主の世界位置から求めた加速度を 2 次のばねで平滑し、重力の垂れと合成して、大きさを 0〜0.6 に制限した世界空間の力を同じ Entity の `SkinnedMeshComponent` へ渡す。計算は `Rendering/FurCoatDynamics.{h,cpp}` の純関数で、NaN と負の dt は拒否して状態を変えない。設定の値は PROPERTY で保存する。
+  - 受け渡し: 力は proxy の `FurSlots` から描画コマンドを経て GBuffer と撮影用 ID の定数へ入る。構成の revision（`HashSkinnedMeshProxyRevision`）には入れていない。
+  - 風: 材質に `windResponse`（0〜1、既定 0）を足し、殻の頂点シェーダーが頂点の世界位置で `WindVelocity` を引いて力に足す。風が無効か係数が 0 なら 0。`phantom.furmat.json` は 0.15。
+  - 場面: `--fur-debug` のときだけ、Rendering3DTest の (0, -0.5, 8) に骨 1 本のスキンの円筒を置き、左右に 0.15 m・周期 1 秒で振る。視点は `overview`・`fur-near`（1 m）・`fur-mid`（3 m）・`fur-far`（10 m）。`--fur-shell-count=<1〜64>` で殻数を固定する。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 0e0154423）:
+  - Game の Debug ビルドは終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter3.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、変更した Game の 4 ファイル（`FurMaterialEditView.cpp`・`FurDebugScene.cpp`・`Rendering3DTestRoutine.cpp`・`GameApplicationHandler.cpp`）だけをコンパイルし、終了コード 0（`imgui-compile-G6-GR34-COAT-SCENE-iter3.txt`）。リンクまでは回していない。
+  - 毛のシェーダー 3 本（`skinned_fur_gbuffer.vert`・`.frag`・`object_id_skinned_fur.vert`）は、逆 Z と標準 Z の両方で `glslangValidator` が終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。振ったときに毛が遅れてなびくか、左右の端で止まったときに垂れるか、風でそよぐか、距離で殻数が変わるときにちらつかないか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産を場面に置く処理は入れていない（特定の題材を持ち込まない決まり。円筒だけで場面は成り立つ）。
+  - 固定ステップで動く Entity の加速度は、そのフレームに進んだ固定ステップの時間で求める。描画のフレームの時間で割ると値が激しく振れるため。
+  - 視点 `fur-*` は `--fur-debug` 用の定義にだけ置き、ふだんの視点の一覧には足していない（`-Views` を省いた撮影の枚数を増やさないため）。
+- U9 加速度の求め方と、部品を外したときの力の戻しを直す: 着地(直し 0 回)
+- U10 目録の任意のスキンの資産を毛の場面に置く: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-172226 の反復 4、差し戻しの 4 点を直して完了）
+- Done:
+  - 固定ステップの移動: 1 フレームの移動を、固定ステップの前（PoseFinalize まで）と後（PostPhysics まで）に分けて測る。前はフレームの時間、後は進んだ固定ステップの時間で加速度を求めて足す。描画の補間の有無では判断しないので、補間を使わない固定駆動のキャラクターでも、等速なら加速度は 0 になる（173a66ea2）。
+  - 不ぞろいなフレーム間隔: 前後の区間の平均速度の差を、2 つの区間の長さの平均で割る。`x=0.5t²` を 0・0.03・0.04 秒で与えると 1 m/s² になる（173a66ea2）。
+  - 部品だけを外したとき: `FurCoatComponent` が持ち主から外れる前に、スキンの毛の力を 0 に戻す。World の中でも外でも同じ（173a66ea2）。
+  - 目録のスキン資産: `--fur-debug --fur-skin=<論理パス>` で、クック済みの目録にある任意のスキンの資産を円筒の横（X が +1.5 m）に置き、同じファーの材質と `FurCoatComponent` を付けて振る。目録に無いか読み込めないときは警告を出し、円筒だけを表示する（86974c722）。
+  - `FurCoatDynamics.{h,cpp}` の英語の終端コメントを消した。
+- 証拠（`.harness/runs/20261227-172226/`、コードは 86974c722）:
+  - タスクの verify（Game の Debug ビルド）は終了コード 0、エラー・警告 0 件で、`Game.exe` のリンクまで通った（`verify-G6-GR34-COAT-SCENE-iter4.txt`）。このビルドは ImGui と文字の機能を切っている。
+  - ImGui を有効にした構成で、`FurDebugScene` を使う Game の 4 ファイルをコンパイルし、終了コード 0、警告 0 件（`imgui-compile-G6-GR34-COAT-SCENE-iter4.txt`）。リンクまでは回していない。
+  - 加速度の値は、式を手で追って確かめた。等速の 3 通り（物理 60 Hz・描画 120 Hz の固定駆動、毎フレーム動かす Entity、物理 60 Hz・描画 50 Hz の固定駆動）はどれも 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。`--fur-skin` で実際の資産を置いた表示は未確認。
+- 人が見るときの見どころ: 反復 3 の見どころに加えて、`Game.exe --fur-debug --fur-skin=<論理パス> --scene-view=fur-far` で、円筒の横に資産が出て毛が同じようになびくか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。その後は G6-GR34-FUR-CHECK。
+- Notes（任された範囲で決めたこと）:
+  - 四足の資産は、名前や既定のパスをコードに書かず、起動引数で論理パスを渡して置く形にした（特定の題材を持ち込まない決まりと、完了条件の「目録にあればそれも置く」を両立させるため）。今の目録に四足の資産は無い。
+  - `--fur-skin` を付けると、骨格の読み込みが起動時の目録に固定され、実行中に資産の目録を読み直せなくなる（asset-preview と同じ制約）。付けない起動には影響しない。
+  - 既知の限界: PostPhysics の群の中で毎フレーム自分の動きを足す Entity では、描画と物理の刻みの差の分だけ加速度が揺れる（`FurRendering.md` に書いた）。固定ステップで動く物に付いて動くだけの Entity では揺れない。
+- U11 目録のスキンを置く引数と処理を取り除く: 着地(直し 0 回)
+- U12 PostPhysics で毎フレーム動く Entity 用の測り方を FurCoatComponent に足す: 着地(直し 0 回)
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-183158 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（afcdaddaa）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - 目録のスキンを置く `--fur-skin` の引数・処理・説明を取り除いた（99991a16b・ae47f3eab）。`--fur-debug` の場面に置くのは、コードで作る円筒 1 つだけ。
+  - `FurCoatComponent` に設定 `bMovesPerFrameInPostPhysics` を足した（ae47f3eab）。既定の false は今までと同じ測り方。true にすると、前回と今回の PostPhysics の位置の差をすべてフレームの経過時間で割る。ソケットへ移る途中のように PostPhysics で毎フレーム動く Entity でも、等速なら加速度が 0 になる。
+  - 設定を切り替えると速度の記録を初期化する。ばねの状態は引き継ぐので、毛は急に跳ねない。
+  - どの動かし方でどちらを選ぶかの表と、対象外の組み合わせを `Docs/Architecture/FurRendering.md` に書き、`TickStages.md` の行も合わせた。
+- 証拠: `.harness/runs/20261227-183158/verify-G6-GR34-COAT-SCENE-iter1.txt`。ae47f3eab で Game を Debug でビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。このビルドは ImGui と文字の機能を切っている。
+- 加速度の値は、式を手で追って確かめた（物理 60 Hz・描画 120 Hz）。true で毎フレーム動く場合、false で固定ステップで動く場合、途中で切り替えた場合のどれも、等速なら 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。引数なしの起動とほかのシーンの見た目は変わらない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes:
+  - 四足の資産を置かない理由: `Assets/AssetSets` に無く、特定の題材を見せる場面や起動引数を作らない決まりがあるため。完了条件からも外れている。後回しの G6-GR34-FUR-CHECK と G6-GR91-FUR-MAPS-CHECK は四足が場面に出る前提なので、再開するときに確かめ方の見直しが要る。
+  - 新しい設定は自動では選ばれない。PostPhysics で毎フレーム動かす Entity には、使う側が true を付ける。固定ステップの動きと PostPhysics の毎フレームの動きが同じ Entity で混ざる場合は対象外で、等速でも加速度が揺れることがある。
+
+
+- U13 毛の計算を PoseFinalize と PostPhysics の各群の最後へ移す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR34-COAT-SCENE（run 20261227-185428 の反復 1、判断役の決定に沿って完了）
+- Done:
+  - 統合ブランチを取り込んだ（02ed2198b）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+  - `FurCoatComponent` の優先度を 60 から 32767（`int16_t` の最大値）に上げた（0a2ae4080）。`PoseFinalize` と `PostPhysics` の各群の最後に位置を読むので、同じ群で後に動く処理の移動が測定から漏れない。加速度の式と、設定 `bMovesPerFrameInPostPhysics` を切り替えたときの動きは変えていない。
+  - `Docs/Architecture/FurRendering.md` に、位置を読む時点・設定の選び方・対象外の 4 つをまとめて書いた。`TickStages.md` の表と優先度の説明も 32767 に合わせた。
+  - `Docs/Architecture`・`Library`・`Game` に、毛の処理の優先度を 60 とする記述と `--fur-skin` は残っていない（検索で 0 件）。
+- 証拠: `.harness/runs/20261227-185428/verify-G6-GR34-COAT-SCENE-iter1.txt`。0a2ae4080 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。等速で加速度が 0 になることは、呼ばれる順と式を読んで確かめただけである。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
+- Notes: 対象外と決めた 4 つは、設定の自動判別、固定ステップの動きと `PostPhysics` の毎フレームの動きが同じ Entity で混ざる場合、`PostPhysics` で位置を読んだ後の移動（`Camera` 群以降と、同じ優先度 32767 で後に呼ばれるもの）、使う側が `FurCoatComponent` の優先度を変えた場合。これらでは、等速でも毛がわずかに揺れることがある。
+
+- U1 音のモジュールの診断に、ストリームの復号にかかった時間の累計と、足音が解決した項目のキーを足す: 着地(直し 0 回)
+- U2 `--audio-smoke=<mode>` の土台(引数・場面の共通の口・GameApplicationHandler の結線)と定位のモードを作る: 着地(直し 1 回)
+- U3 ストリームのモード(3 本のループ・ヒッチ・途切れの数・復号の時間)を作る: 着地(直し 0 回)
+- U4 環境音のモード(雨 0→1→0 と 3 種の地表の足音)を作る: 着地(直し 0 回)
+- U5 起動・時間切れ・行の検査・終了コードを持つ台本 Scripts/Test-AudioSmoke.ps1 を作る: 着地(直し 0 回)
+- U6 作者が聴いて書き込む表と、音の設計文書のモードの説明を書く: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 4、完了）
+- Done: Game の `--audio-smoke` に `spatial`・`stream`・`ambience` の 3 つのモードを足し、起動から合否の判定までを行う台本 `Scripts/Test-AudioSmoke.ps1` を作った。
+  - `spatial`（約 47 秒）: 雨音が半径 5 m を 8 秒で 1 周し、これを 2 周する。続けて 25 m まで離れて戻り、打音に合わせて雨音を下げ、最後に残響の強さを 0 から 1 へ変える。
+  - `stream`（既定 10 分）: 圧縮した音 3 本を繰り返し鳴らし、途中でゲームスレッドを 300 ms 止める。音が途切れた回数と、1 フレームの復号の時間を行に出す。
+  - `ambience`（既定 40 秒）: 雨を 0→1→0 と変えながら、草・土・岩の上の足音を鳴らす。足音ごとに、調べたキーと実際に選んだキーを行に出す。
+  - 引数は `--audio-smoke-minutes`・`--audio-smoke-hitch-at`・`--audio-smoke-hitch-ms`・`--audio-smoke-rain-seconds`。知らないモードや範囲外の値では起動を止める。値なしの `--audio-smoke` の動きは変わらない。
+  - 台本は時間切れなら自分が起動したプロセスだけを止め、ログの行の順番と値を調べ、成功なら 0、失敗なら 1 を返す。
+  - 文書: `Docs/AudioValidation/GR73Acceptance.md`・`GR74Acceptance.md`・`GR75Acceptance.md` に、聴いて書き込む表（判定は空欄）を足した。使い方と行の形は `Docs/Architecture/AudioFlow.md` の「起動しての音の確かめ」にある。
+- 証拠（`.harness/runs/20261227-182912/`）: `verify-G16-AUDIO-SMOKE-MODES-Game.txt`（62eadb2a4 で Debug の `Game` をビルドし、`Game.exe` のリンクまで終了コード 0）。Release は `verify-G16-AUDIO-SMOKE-MODES-U2.txt` で `Game` のリンクまで、その後に中身を足した `AudioSmokeStream.cpp` と `AudioSmokeAmbience.cpp` は `-U3.txt`・`-U4.txt` でコンパイルまで通っている。
+- 未確認: 実際に鳴らした音と、台本の実行。起動の確かめは回さない決まりで、この PC には PowerShell も無い。台本は、ログの書式との照合とかっこ・引用符の対応だけを確かめた。Windows PowerShell 5.1 では一度も動かしていない。
+- 人が聴くときの見どころ: 台本を `-Mode spatial`・`-Mode stream`・`-Mode ambience` で動かし、上の 3 つの文書の表に沿って聴く。シーンには左右されない。`stream` には Vorbis の `.ogg` か、libvorbis に対応した `ffmpeg.exe` が要る。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes:
+  - `paths` に無い `Library/Modules/Audio` の 4 ファイルに診断の値を足した（`StreamDecodeNanoseconds`、`LastRequestedKey`・`LastResolvedKey`）。復号の時間と選んだキーは、モジュールの外からは取れないためである。鳴り方は変えていない。Release では 0 か空になる。
+  - `Scripts/Test-AudioSmoke.ps1` は試験の片付け（3ea128daa）で消えていたので、作り直した。verify にある `Scripts/Test-M9World.ps1` も今は無く、回せない。
+  - 試験は決まりにより作っておらず、回してもいない。
+- U7 台本が変換した素材を全部 1 つの目録にまとめて Game に渡し、足音の行を新しい並びで読む: 着地(直し 0 回)
+- U8 ストリームのモードで、終了の直前に指定したヒッチも必ず入れてから終える: 着地(直し 0 回)
+- U9 足音の行を `key=… resolved=…` で始まる並びにし、文書も合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 5、差し戻しの直し）
+- Done: 評価者が挙げた 3 件を直した。
+  - 台本 `Scripts/Test-AudioSmoke.ps1` から起動すると、どのモードも `reason=bank` で終わる不具合を直した。素材の変換のたびに一覧ファイル `manifest.json` が上書きされ、最後の 1 件しか残っていなかった。変換ごとに別の一覧へ出し、全件をまとめてから Game に渡す。
+  - `stream` で、再生の終わりの直前に指定した停止（ゲームスレッドを眠らせる処理）が抜けて失敗する不具合を直した。先に停止し、次の更新で復号の時間と途切れの回数を数えてから終わる。
+  - 足音の行を `AUDIO_SMOKE stage=footstep key=… resolved=…` で始まる並びにし、台本の読み取りと `Docs/Architecture/AudioFlow.md` も同じ順にした。
+- 証拠（`.harness/runs/20261227-182912/`）:
+  - `verify-G16-AUDIO-SMOKE-MODES-Game-iter5.txt`: a605c8fa0 で Debug の `Game` をビルドし、`Game.exe` のリンクまで警告 0 件・終了コード 0。
+  - `aux-G16-AUDIO-SMOKE-MODES-iter5-manifest.txt`: 台本と同じ引数で AssetCook（RelWithDebInfo）を回し、WAV 36 件と JSON 4 件が 1 件ずつ別の一覧に出て、まとめると 40 件そろう。Game が出す行の書式 24 種類は、台本の正規表現 24 個と 1 対 1 で合う。
+- 未確認: 台本そのものの実行と、実際に鳴らした音（起動の確かめは回さない決まりで、この PC には PowerShell も無い）。`stream` で使う `.ogg` の変換も、手元に素材が無く動かしていない。verify の `Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- 人が聴くときの見どころ: 反復 4 の記録から変わらない。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes: 試験は決まりにより作っておらず、回してもいない。
+
+- U1 spec v2 の assets[].settings.skin を読み、骨格の縮約の指定を資産ごとの cook に渡す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 1。完了）
+- Done: asset-set の spec v2 で、資産ごとに `settings.skin` を書けるようにした。`influences`（`"strict"` か `"reduce"`）、`warn_dropped_weight`、`fail_dropped_weight` の 3 欄で、5 本以上の影響を 4 本へ縮約する指定と、警告・拒否の割合を決める。受けるのは `nvskel.` の形式の `skeletal`・`model` と、`animation` だけ。
+- Done: 読んだ値を資産ごとの `SingleAssetCookRequest::SkeletalDecode` に入れた。値の検査は `IsValidSkeletalGltfDecodeOptions` だけを使い、範囲や大小の規則は写していない。
+- Done: 不正な指定は cook の前に拒否し、エラー文に欄の名前と資産の添字（` index=<添字>`）を出す。添字は、ほかの欄の失敗にも付くようになった。
+- Done: `Docs/Architecture/TextureAssetSetSpec.md` に欄・既定値・JSON の例・拒否の条件を足し、`Docs/Architecture/AssetCookWorkflow.md` の「常に `Strict`」の説明を今の動きに直した。
+- 確かめ:
+  - タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/` の `verify-1.txt` と `verify-2.txt`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U1-verify.txt`）。
+  - `git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。`settings` を書かない資産の出力・鍵・manifest が変わらないこと、割合だけの変更でも cook し直しになること、縮約した行に失った重みが出ることは、コードを読んで確かめた。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Notes: 採った判断: 空の `settings` と空の `skin` は、対象の種別なら指定なしと同じに扱う。対象外の種別では空でも拒否する。片方の割合だけを書いて既定値と大小が逆転した場合も、単体 cook と同じく拒否する。
+- Notes: 限界: `1e999` のように `double` に入らない数は、共通の JSON の読み取りが `invalid_spec_json` で先に拒否するので、欄の名前と添字が付かない。通常のクリップの cook は頂点を読まないので、`JOINTS_1` があっても割合の検査は起きず、`animation` の行の `anomalies` は `null` のまま。リターゲットで寸法合わせなどの取り込み設定があるときは頂点も読み、割合を検査する。
+- U2 桁あふれの割合と未知のキーの拒否に、資産の添字と欄の名前を出す: 着地(直し 0 回)
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-185432 の反復 2。判断待ち）
+- Done: 評価の差し戻し 4 件のうち 2 件を直した（`f773589a0`）。
+  - `settings.skin` の割合に `1e999` のような `double` に入らない数を書くと、欄の名前と資産の添字を付けて拒否する。
+  - `settings` と `skin` の未知のキーは、`settings.skin.influence` のようにキーの名前まで出して拒否する。
+- 確かめ: 取り込んだ後のタスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。`ImpostorBaker` の Debug のビルドも終了コード 0（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2-U2-verify.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致した。エラー文の中身はコードを読んで確かめた。試験とアプリの起動はしていない。
+- Next: 残る 2 件は判断待ち。`animation` にも、割合による拒否と失った重みの記録を求めるかを決める。求めるなら `paths` の外のファイルを変える必要がある。推奨は、骨格 v0・v1 のモデルだけに求めること（`blocked/G2-GR96-MODEL-ANALYSIS-P2.md`）。
+- Notes: 反復 1 の Notes に書いた「`1e999` には欄の名前と添字が付かない」は、今回の直しで当てはまらなくなった。`settings` 以外の欄に書いた場合は、これまでどおり `invalid_spec_json` だけを出す。
+- Next: ランナーの評価。
+
+
+
+
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2（run 20261227-193348 の反復 1。完了）
+
+- Done: 判断の結果（割合による拒否と失った重みの記録は、骨格 v0・v1 の `skeletal`・`model` だけに求める）に沿って、`TextureAssetSetSpec.md` と `AssetCookWorkflow.md` を読み直した。書き換え後の完了条件 (3)(5)(6) と食い違う文は無く、コードも文書も足していない。
+- Done: 統合ブランチを取り込んだ（`f2e02d540`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。
+- 確かめ:
+  - 取り込んだ後のソースで、タスクの verify の 2 つ（Debug と RelWithDebInfo の `AssetCook`）が終了コード 0。変えた 2 つの `.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/relay/G2-GR96-MODEL-ANALYSIS-P2.verify/`）。
+  - 同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0。`Game` はこのライブラリを使わないので、ビルドしていない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。縮約した cook の実際の出力とレポートの値は、コードとビルドで確かめただけで、cook を実行しての確認はしていない。
+- Next: ランナーの評価。
+- Notes: 限界: `animation` だけを cook したときは、元のモデルで失った重みが割合を超えていても止まらないことがあり、レポートにも出ない。同じモデルを骨格として cook すれば分かる。
+
+- G2-GR96-MODEL-ANALYSIS-P2 要起票: 有効な spec v2 の資産で `kind` を未知の値に変えて `AssetCook --asset-set` に渡すと、`TextureAssetSetCli.cpp:46` と `TextureAssetSetCook.cpp:252` がそれぞれ接頭辞を付けるため、標準エラーに `texture_asset_set:` が二重に表示されます。
+
+- U1 NVAUD v1 の文書に GainDb の正負のゼロの扱いを書く: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 1、完了）
+- Done: `Docs/Architecture/NVAUDv1.md` に、`gain_db` を float に変換した結果が 0（`-0` を含む）なら `GainDb` に `+0`（`0x00000000`）を書くことを足した。
+- コードは変えていない。`-0` を `+0` にそろえる処理は、着手の時点で e4b062759（G16-GR74-VORBIS-COOK）に入っていた。done-when (1) はコードを追って確かめた:
+  - WAV の `CookWaveToNvaudV1` と Vorbis の `CookOggToNvaudV1` は、どちらも `AudioCooker.cpp` の `WriteNvaudV1` でヘッダを書く。ここで `gainDb == 0.0f ? 0.0f : gainDb` のビット列を `GainDb` に書くので、`0`・`0.0`・`-0`・`-0.0` はどれも `0x00000000` になる。
+  - `gain_db` を使うのはヘッダへの書き込みと設定のハッシュだけで、波形の処理は使わない。そのため、ほかの欄と PCM も同じになり、NVAUD の全バイトが一致する。`cooked_hash` は NVAUD のバイト列から求めるので同じになる。
+  - `source_hash` は `ImportSettings.cpp` の `AppendDouble` が `-0` を `+0` にそろえるので同じになる。
+  - `AUDIO_COOK` の行の `gain_db` は、書いたヘッダを読み直した値（`result.GainDb = decoded.GainDb`）なので、どれも `0` と表示する。
+- done-when (2): 0 以外の値は float に変換したビット列をそのまま書き、省いたときは既定の 0 を書く。`source_hash` の計算も変えていない。
+- done-when (3): 反復 1 では `CookerRevisions.h` の `Audio` を 6 のままにしていたが、条件を満たさないと差し戻された。反復 2 で着手時の値 6 から 7 に上げた。
+- 証拠: `.harness/runs/20261227-200442/verify-G16-GR95-IMPORT-SETTINGS-P1-AssetCook.txt`（751a11912 で Debug の `AssetCook`、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、実際の cook でのバイト列の比較（この PC では Debug の `AssetCook.exe` を起動できない）。変更は文書だけなので `Game` はビルドしていない。
+- Next: ランナーの評価。
+- U2 音の cooker の版を 1 上げる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS-P1（run 20261227-200442 の反復 2、完了）
+- Done: 差し戻しを直した。`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手時の値 6 から 7 に上げた（aaf6acab6）。書き出しのコードと文書は反復 1 のまま。
+- 証拠: 取り込んだ後の Debug の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-200442/verify-2-AssetCook.txt`）。同じライブラリを使う `ImpostorBaker` の Debug のビルドも終了コード 0（同じ場所の `build-2-ImpostorBaker.txt`）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。
+
+- U1 草の場から基準のカメラの周りの株を板の三角形にする CPU の関数: 着地(直し 0 回)
+- U2 パストレーサーに「平均の色の面」の材質を足す: 着地(直し 0 回)
+- U3 連番のパストレーサーの RT のシーンに草の板を足す: 着地(直し 0 回)
+- U4 連番のパストレーサーでファーの体の材質を置き換える: 着地(直し 0 回)
+- U5 材質テクスチャの表が満杯でも草の切り抜きが切れないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 2、完了）
+- Done:
+  - 連番のパストレーサー（主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外）のときだけ、草を加速構造に入れるようにした（5e8196233・8f3dd314b）。基準のカメラから半径 30 m 以内の株を、草の生成の CPU の写し（`RunGrassGenerateReference`）で選び、1 株を板 1 枚（三角形 2 枚）にする。20 万三角形を超える分は遠い株から落とし、数をログ `GRASS_PT_CARDS` に出す。
+  - 草の板は `SequenceFrame`・草の場・その版のどれかが変わったときに 1 回だけ作り、BLAS は記録の経路で作る。未構築の BLAS のうち草を先頭に回すので、累積の最初から草が写る。葉の形は any-hit がアルファで抜く。
+  - 草の mask は `0x40` にした。実時間の RT 影・RTGI・DDGI の光線はこのビットを調べないので、草に当たらない。
+  - 材質テクスチャの表（少ない機器では 256 枠）が満杯でも草の切り抜きが切れないよう、草があるときは草の 2 枚を先に表へ入れる（4f126a913）。
+  - `ShadingModel::Fur` の物は、連番のパストレーサーでは殻を入れず、体を毛の平均の色と粗さ 0.8 で描く（1d793b4b3・6382dc7f9）。`MaterialCreateData` の `Roughness`（0 以上）と `BaseColor`（白以外）で値を差し替えられる。
+  - `Docs/Architecture/RenderingFlow.md` に、草と毛の節を足した。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter2.txt`。4f126a913 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- コードを読んで確かめたこと: 連番でないパストレーサーとラスタでは、RT のシーンの写し・BLAS を作る順・材質の写しが変わらない。Fur でない材質は連番でも変わらない。
+- 回していないもの: 試験（作らない・回さない決まり。`GrassPathTracingCardsTest`・`FurPathTracingMaterialTest` と `Docs/Testing.md` への記載も作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。見た目と累積の動きは実機で確かめていない。
+- 人が見るときの見どころ: `Scripts/RenderCutscene.ps1` のパストレーサーの連番で、草の場のある場面を撮ったとき。カメラの周り 30 m の草が細い葉の形に抜けているか（四角い板に見えないか）、地面に草の影が落ちるか、30 m の境目が目立たないか。毛のある物は、殻の無い体が毛の平均の色に見えるか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。見た目の確かめは `G18-GR104-CHECK`（今は止めてある）。
+- Notes:
+  - 仮の値: 半径 30 m、上限 20 万三角形、毛の粗さ 0.8。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/MaterialTypes.h`。材質の写し（`RayTracingHitMaterialSnapshot`）に、平均の色に足す色と粗さの欄を加えただけ。パストレーサーへ値を渡す道がほかに無かった。
+  - 草に入らないもの: 世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増し、濡れ、動きぼけ。葉の曲がりは、根元と先端を結ぶ平らな板になる。
+  - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
+  - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
+  - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
+- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 3、完了）
+- Done:
+  - 評価で見つかった不具合を直した（172dc118f）。連番の番号（`SequenceFrame`）が同じ間は、草の場が差し替わっても取り下げられても、その番号で最初に作った板・索引・アトラスを使い続ける。BLAS と材質が途中で変わらないので、草が原因で累積が最初からになることは無い。
+  - 草の場の差し替えは、番号が変わったときに反映する。反復 2 の Done にある「`SequenceFrame`・草の場・その版のどれかが変わったときに作る」は、この動きに置き換わった。
+  - `Docs/Architecture/RenderingFlow.md` の草の節を、今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter3.txt`。172dc118f で Game を Debug でビルドし（前のビルドからの差分）、終了コード 0、警告とエラーは無し。同じ変更を別の作業ツリーで空のフォルダからビルドした記録（`.harness/relay/G18-GR104-FOLIAGE-FUR-PT-U6-verify.txt`）も終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。同じ番号の間に作り直さないことは、コードを読んで確かめただけである。
+- 人が見るときの見どころ: 反復 2 に書いたものと同じ。ログの `GRASS_PT_CARDS` が、連番の番号ごとに 1 行だけ出るか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。
+- Notes:
+  - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
+  - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
+
+- U1 manifest に残る別のアセットの package への上書きを断る: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-194913 の反復 1、完了）
+- Done: `BuildMergedManifestJson` が、manifest に残る別のアセットの package と今回の `--out` が同じファイルを指すときに、書き出す前に断るようにした。エラー文に package の名前・使っているアセットの論理パス・`--out` に別のパスを指定することを書く。この関数を呼ぶ単体の cook（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル）の全部に効く。どの呼び出し元も、package と manifest の書き出しはこの関数の後にある。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-verify-1.txt`・`-verify-2.txt`）。RelWithDebInfo の `AssetCook` を wine で動かし、同じ出力先・大文字と小文字だけ違う出力先（package を消した後も）・ハードリンク・別の variant・日本語のフォルダ・地形で、終了コード 1 になり、package と manifest の中身が変わらないことを見た。同じアセットの焼き直しと、別の出力先での行の追加は成功する（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`）。
+- Next: なし。
+- Notes: パスの正規化そのものが失敗して同じファイルか判定できないときも、上書きを見逃さないように断る。この場合の動きはコードで確かめただけで、実際には起こしていない。草の場・散布・ナビは、共通の関数の後に書き出すことをコードで確かめ、実際の cook は地形と音声だけで回した。画像を内蔵したモデルと材質は、元の検査より先にこの検査で断られるので、出るエラー文が変わる（失敗することは同じ）。
+- U2 manifest に別の名前で載る出力先（Assets/ で始まるもの）を書き出す前に断る: 着地(直し 0 回)
+- Done: 差し戻しの直し。`--out` が manifest のフォルダ直下の `Assets/` を指すと、manifest には先頭の `Assets/` を落とした名前で載り、実際に書くファイルと検査するファイルが食い違っていた。`MakeSkeletalCookedPackageManifestPath` で、manifest に別の名前で載る出力先を、書き出す前に日本語の理由を出して断る。テクスチャなどの cook に既にある決まりと同じ。この関数を呼ぶ 9 か所（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル、骨格、動画）は、どれも書き出しより前に呼んでいる。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-iter2-verify-1.txt`・`-verify-2.txt`）。wine で、`assets/sample.nvpkg` の後に別のアセットを `Assets/sample.nvpkg` へ出すと、音声でも地形でも終了コード 1 になり、package と manifest の SHA-256 が変わらないことを見た。同じアセットの焼き直し、別の出力先での行の追加、`x/Assets/` のような途中のフォルダ、日本語のフォルダへの出力は成功する（同じフォルダの `G14-GR127-VIDEO-COOK-P1-U2-verify.txt`）。
+- Next: なし。
+- Notes: 草の場・散布・ナビは、manifest のフォルダ直下の `Assets/` への出力がこれまで終了コード 0 になりえたが、manifest の行は実際のファイルと違う場所を指していた。今は失敗する。`Scripts/` の既定の設定と `Docs/Architecture/` の例に、この出し方は無い。
+
+
+
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-202334 の反復 1、完了）
+
+- Done: 判断の結果に沿って、コードは変えずに今の実装を採った。決まり: manifest のフォルダ直下の `Assets/` で始まる `--out` は、既存のアセットとの重なりの有無や焼き直しかどうかによらず、package と manifest を書き出す前に断る。manifest には先頭の `Assets/` を落とした名前で載り、実際のファイルと食い違うため。ハードリンクで同じファイルを指す場合も断る。
+- Done: 統合ブランチを取り込んだ（`cae392a0c`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`CookerRevisions.h` は統合ブランチの版のまま。取り込んだ後も、`AssetCookOutput.cpp` の変更は `f1db3a930` と `14f0005a6` を合わせた内容と同じ。
+- 確かめ:
+  - 取り込んだ後のソースで、`AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0。`AssetCookOutput.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/runs/20261227-202334/G14-GR127-VIDEO-COOK-P1-iter3-verify-1.txt`・`-verify-2.txt`）。
+  - 前の実行で wine を使って cook を動かした記録を、同じフォルダに写した（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`・`-U2-verify.txt`）。重なる出力先と `Assets/` 直下への出力は、どちらも終了コード 1 で、package と manifest の SHA-256 が変わらない。今回は cook を動かし直していない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: なし。
+- Notes: 音声・地形・草の場・散布・ナビ・材質・画像を内蔵したモデル・骨格・動画のどれでも、manifest のフォルダ直下の `Assets/` への `--out` は失敗する。手元の手順でこの出し方をしていたら、`Cooked/` などへ変える。
+
+- U1 直前に鳴ったクリップの記録を再生の成功後へ移し、文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE-P1（run 20261227-202724 の反復 1、完了）
+- Done:
+  - `SoundSystem` が覚える「直前に鳴ったクリップ」（`LastClipIndex`）を、再生が成功したときに更新するようにした（32f78168a）。`PlayAtClip` でクリップを指定した再生と、休眠で始まる再生も、成功すれば記録する。
+  - 選んだクリップ自体が使えない失敗（無効なクリップ、再生できない voice の設定、3D でステレオ）では、これまでどおり記録を進める。2 本のうち片方が使えない定義で、使えない方だけを選び続けないようにするため。クールダウンと重複の抑制の記録は、この失敗では進めない。
+  - `Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR72Acceptance.md` の説明を、この規則に合わせた。
+- コードを追って確かめたこと: クリップが 2 本でピッチの揺らぎと再生の抑制が無い定義に、`PlayGlobal` を `PitchSemitones` 0、121、0 の順で呼ぶ。両方のクリップが使え、1 回目に番号 0 を選んだ場合は次のとおり。番号 1 を選んだ場合は番号が逆になる。
+
+  | 回 | ピッチ | 選ぶ番号 | 戻り値 | 呼んだ後の記録 |
+  |---|---|---|---|---|
+  | 1 | 0 | 0 | `Success` | 0 |
+  | 2 | 121 | 1 | `InvalidState`（上限 120 を超える） | 0（変わらない） |
+  | 3 | 0 | 1（1 回目と違う） | `Success` | 1 |
+
+- 証拠: `.harness/runs/20261227-202724/verify-G16-GR74-SOUND-STREAM-WIRE-P1.txt`。32f78168a で Game を Debug でビルドし、終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動（しない決まり）。
+- Next: ランナーの評価。
+- Notes:
+  - voice の作成・開始の失敗では記録を進めない（完了条件のとおり）。特定のクリップだけが voice の作成でいつも失敗する定義では、クリップが 2 本だと、もう片方が鳴った後にそのクリップを選び続ける。
+
+- U1 予算超過でレポートを保存できなかったとき、保存の失敗と理由を表示する: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-COOK-INPUT-P1（run 20261227-204324 の反復 1、完了）
+- Done: 予算を超えた `--asset-set` でレポートを保存できなかったとき、存在しない保存先を案内せず、次の 1 行を stderr に出すようにした（4cf6bba6f）。`%s` には `CookTextureAssetSetWithOutcome` が返した `error` が入る。
+  - `AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: %s`
+  - レポートを保存できたときの表示、終了コード 2、予算超過以外の結果の表示と終了コードは変えていない。
+- コードを追って確かめたこと（`<RuntimeRoot>.reports` が通常のファイルの場合。実行はしていない）:
+  1. `WriteCookBatchReport`（`CookBatchReport.cpp`）は `.reports` があると見て `N::Directory` を呼ぶ。開いた相手がフォルダではないので `ObserveHandle`（`CookManagedStoreNative.h`）が失敗し、理由は `cook_managed_store: type_reparse_or_identity` になる。`ReportDirectory` への代入は関数の最後にしか無いので、空のまま戻る。
+  2. `CookTextureAssetSetWithOutcome`（`TextureAssetSetCook.cpp`）は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。
+  3. `TextureAssetSetCli.cpp` は `ReportDirectory` が空なので `cook_report_directory=` を出さず、`AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: budget_exceeded; report: cook_managed_store: type_reparse_or_identity` を出して終了コード 2 にする。
+  - `N::Direct` の失敗のように理由が空のときは、末尾が `report: ` で終わる。保存に失敗したことは文に残る。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-204324/verify-1.txt`・`verify-2.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 エラー表示の接頭辞 texture_asset_set: を 1 行に 1 回だけにする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2-P1（run 20261227-205806 の反復 1、完了）
+
+- Done: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set: ` が 1 行に 1 回だけ出るようにした。
+  - `TextureAssetSetCli.cpp` の `reject` は、理由の先頭に接頭辞があれば足さず、無いときだけ足す。
+  - `TextureAssetSetCook.cpp` は、generators の失敗と「元画像のパスが不正です」の 2 か所で、理由の先頭の接頭辞を除いてからつなぐ。
+- `reject` に渡る理由の出どころをコードで追った結果（実行はしていない）。どれも接頭辞は 1 回になる:
+  - `Fail`・`InvalidSpecField`: 先頭に 1 回付けて返す。`reject` は足さない。`kind` の誤りは `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` になる。
+  - `ResolveTextureCliPath`: `Fail` を通る理由は先頭に 1 回付き、`NormalizeCookGuardLocator` の理由には付かない。付かないものには `reject` が 1 回足す。
+  - `TextureAssetSetOutput.cpp`: 5 つの理由はどれも先頭に 1 回付く。`CookManagedOutputs.h` は別の文に入れ直さずに返す。
+  - generators: パスの解決の失敗だけ接頭辞付きで返る。`CookImpl` が除いてから 1 回付け、`reject` は足さない。
+  - 材質の参照先: 文の途中の理由から接頭辞を除く。文の先頭には無いので、`reject` が 1 回足す。
+  - 引数の誤り・例外の文・`cook_managed_store: ` などほかの理由: 接頭辞を含まないので、今までどおり `reject` が 1 回足す。
+- 理由の本文、終了コード、`--recover` の案内、予算超過の表示は変えていない。`cook_report.json` と `cook_report.md` に入る文も、上の 2 か所で重なりが消えるほかは同じ。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-205806/verify-1.txt`・`verify-2.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 モデルの隣の取り込み設定を変更の検出に含める: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY-P1（run 20261227-210135 の反復 1、完了）
+- Done: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<source_path>.import.json`）だけを変えたときも、そのモデルを焼き直すようにした（81dfb81b7）。`generate` の無いモデルで、このファイルが在るときだけ、変更の検出に使う並び `$stampTexts` の最後に足す。冒頭の「差分クック」の説明にも書いた。
+- コードを読んで確かめたこと（スクリプトは実行していない）:
+  - 設定が在るとき: `Invoke-CookEntry` が、並びの各ファイルのパスと中身のハッシュを印の元に入れる。設定を足す・変える・消すのどれでも印が変わり、`-Force` なしで焼き直しに進む。`-CheckStamps` は、焼いた結果と状態ファイルが在って読めれば `stale` を出す。
+  - 設定が無いとき: 並びに何も足さないので、印の元の文字列は前と同じ。`-SourceTexts` は変えていないので、`COOK_ASSETS missing=` にも数えない。追跡中の `.import.json` は 0 件で、この直しで焼き直しになる追跡中の資産は無い。
+  - `generate` を持つモデルと、textures・worlds の印を作る処理は変えていない。`SingleAssetCook.cpp` の `generate` の分岐は、取り込み設定を受け取らない関数だけを呼ぶ。
+- 証拠: `AssetCook` の Debug のビルドが終了コード 0（`.harness/runs/20261227-210135/verify-1.txt`）。
+- 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。
+
+- U1 スロットの個別設定を読む関数を足し、「元に戻す」で個別設定を保つ: 着地(直し 0 回)
+- U2 Release では「保存」のボタンを出さず、文書にも書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET-P1（run 20261227-201915 の反復 1、完了）
+- Done: 「ファー材質の編集」画面の 2 つの不具合を直した。
+  - 個別設定の読み取り（c558d8107）: `SkeletalMaterialBindings::TryGetOverride` と `SkinnedMeshComponent::TryGetSlotMaterialOverride` を足した。現在の世代の個別設定があるときだけ true と材質を返す。既存の関数の結果は変えていない。
+  - 元に戻す（c558d8107）: `DrawSlot` は割り当ての前の個別設定をこの関数で調べ、無ければ無効なハンドルを覚える。「元に戻す」とシーンを離れるときの復元は、覚えた値をそのまま `SetMaterial(slot, …)` に渡す。`RestoreSlot` は消した。
+  - 保存（577a03276）: Release では「保存」のボタンを出さず、「JSON に保存できるのは開発ビルドだけです。」と表示する。`NVMATv0.md` にも書いた。
+- done-when (4) の 3 通りを、コードを追って確かめた:
+  - スロット 0 と 1 に同じ材質を個別に設定していた場合: `TryGetSlotMaterialOverride(1)` がその材質を返すので、`Original` に入る。戻すと 1 の個別設定として書き直される。`TryGet` は 1 の個別設定を先に使うので、その後 0 を変えても 1 は変わらない。
+  - 個別設定の無いスロット 1 の場合: 関数が false を返し、`Original` は無効なハンドルのまま。戻すと個別設定の値が 0 になり、`TryGetSlotMaterial` はスロット 0 の材質を返す。
+  - 共通材質を使っていたスロット 0 の場合: 同じく `Original` は無効なハンドル。戻すと個別設定の値が 0 になり、共通材質を返す。
+- 証拠: `.harness/runs/20261227-201915/` の `verify-G6-GR91-FUR-MATERIAL-ASSET-P1-Debug.txt` と `-Release.txt`（`Game` のビルド。どちらも終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- 人が見るときの見どころ: `Game.exe --scene=rendering3dtest --imgui` の「ファー材質の編集」。Release では「保存」のボタンの代わりに上の 1 行が出る。
+- Next: ランナーの評価。
+- Notes: 変更は 2 つの作業単位に分け、どちらも直し 0 回で取り込んだ。
+
+- G6-GR91-FUR-MATERIAL-ASSET-P1 要起票: `FurMaterialEditView.cpp:292–298,321` で、スロット1に材質Aを個別設定し、編集画面で0と1に材質Bを割り当てる。外部から `SetMaterial(1, {})` で1の設定を解除しても、0から引き継ぐBと割り当てたBが同じため、解除を検出できない。1で「元に戻す」を押すとAが再設定され、0に従わなくなる。変更前からある不具合。
+
+- U2 資産の種類 collision(番号 9)を足し、manifest と管理 cook の検証で扱う: 着地(直し 0 回)
+- U1 取り込み設定の collision 節を読み、検証し、正規化 bytes とハッシュの関数を足す: 着地(直し 0 回)
+- U3 衝突形状の資産を作る共通部分と、結果を運ぶ構造体の欄を足す: 着地(直し 0 回)
+- U4 静的の cook で修復の後・簡略化の前のメッシュに衝突形状を当てはめる: 着地(直し 0 回)
+- U6 `cook_report` の行に衝突形状の指標を出す: 着地(直し 0 回)
+- U7 骨格つきの cook で bind の姿勢に衝突形状を当てはめ、出力に足す: 着地(直し 0 回)
+- U5 モデルの隣に衝突形状のパッケージを書き、manifest と増分の判定でモデルと別に扱う: 着地(直し 0 回)
+- U9 一括 cook の台本が、モデルの cook の衝突形状の行を受け入れるようにする: 着地(直し 0 回)
+- U8 cook の手順の文書を直し、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-185709 の反復 1、実装は終わり、verify の欄の直し待ち）
+- Done: 取り込み設定の `collision` 節で、モデルを cook するときに衝突形状の資産も作り、マニフェストから引けるようにした。
+  - 形は箱・カプセル・球・凸包・複数の凸包・骨ごとのカプセルの 6 種類。知らないキー、型の違い、選んだ形で使えない欄は拒否する。
+  - 静的モデルは取り込みの変換と修復の後・簡略化の前のメッシュ、骨格つきのモデルはバインド姿勢のメッシュに当てはめる。
+  - 資産の種類 `AssetKind::Collision`（番号 9、マニフェストの `kind` は `collision`）を足した。論理パスは `<モデルの論理パス>.collision`。
+  - 結果は `COLLISION_FIT` の 1 行と、`cook_report.json/.md` の `collision` の欄に出る。
+  - 単体の `--skip-if-unchanged` は、衝突の設定だけを変えると衝突形状だけを作り直し、設定を外すとマニフェストの古い行を取り除く。
+  - `Scripts/CookAssets.ps1` は、モデルの出力の末尾に衝突形状の 1 行が続くのを受け付ける。
+  - 使い方を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md`、置き場を `NVCOLv0.md`、種類の一覧を `AssetFallbackPolicy.md` に書いた。
+- 証拠:
+  - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0、警告 0 件（`.harness/runs/20261227-185709/build-G17-GR81-COOK-ENTRY.txt`、コードは a71d29918）。
+  - 静的の単体の cook は RelWithDebInfo の AssetCook を wine で動かした。衝突を頼まない 35 組 85 ファイルが変更前の exe とバイト一致。箱を頼んだ 6 組は、モデルの行とパッケージが頼まない場合と一致し、一辺 1 の立方体の半寸法が (0.5, 0.5, 0.5)。作り直しの判定は、2 形式 × 画像あり・なしの 4 条件で、無変更・衝突だけ・モデルの変更・節の削除・ファイルの破損を確かめた（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt`）。
+  - 骨格つきの cook は、衝突を頼まない 48 ファイルが変更前とバイト一致。骨ごとのカプセルに関節の名前が付く（`.harness/relay/G17-GR81-COOK-ENTRY-U7-verify.txt`）。
+- 残り: タスクの verify の 3 行目が、消えた試験のスクリプト `Test/Tools/AssetCookCliParityTest.py` を呼んでいて終了コード 2 で落ちる（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-3.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR81-COOK-ENTRY.md` に案を書いて止めた。done-when の (3) と違うパッケージの分け方も、同じファイルで確認を頼んだ。
+- Next: 判断役が verify の欄を直した後、統合ブランチを取り込み、新しい verify を回して完了にする。追加の実装は要らない見込み。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。どちらもコードとの照合だけ。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when の (4) の試験も足していない。
+- 人が見るときの見どころ: 今の資産には `collision` 節が無いので、ゲームの見た目も動きも変わらない。
+  - 衝突形状は、モデルと同じパッケージではなく、隣の別のパッケージ（静的は `<モデルのパッケージ>.collision.nvpkg`）に書く。一括の cook が、出力 1 件にパッケージ 1 個・中身 1 個を前提にしているため。
+  - `collision` に中身があるときは `mode` が必須。空の節と `none` は「作らない」。骨ごとのカプセルでは `capsule.radiusPercentile` だけを併せて書ける。各欄の既定値は仮の値。
+  - 衝突形状の `source_hash` は、入力・変換と修復の設定・衝突の設定・当てはめの版から作り、簡略化の設定は入れない。骨格つきのモデルの `source_hash` は、設定ファイルから中身のある `collision` 節を除いたバイト列で作る。
+  - モデルの cooker の版は上げていない。衝突を頼まない出力が変わらないため。
+  - 旧 NVSKEL の cook は `collision` を拒否する。実行時に元のモデルを直接読むときは衝突形状を作らず、静的モデルでは警告を出す。
+  - 既知の限界: `--asset-set` は行ごとに判定するので、衝突の設定だけの変更でもモデルを焼き直す（中身とハッシュは変わらない）。節を外して残ったパッケージのファイルがあると、節を書き戻したときに `new_output_requires_absence` で止まる。残ったファイルを消してから cook し直す。
+  - 既知の限界: 設定ファイルの無い静的モデルに初めて設定ファイルを足すと、モデルの `source_hash` が 1 度変わる（前からの規則）。
+  - paths の外で変えたファイルは `blocked/G17-GR81-COOK-ENTRY.md` に並べた。
+  - 要起票: `Scripts/CookAssets.ps1` の作り直しの印に、モデルの隣の取り込み設定（`<ソース>.import.json`）が入っていない。取り込み設定だけを変えて回すと、モデルが skip されて変更が反映されない（コードを読んで確認。前からの問題で、`repair`・`lod`・`collision` のどれでも起きる）。
+  - 要起票: G17-GR97-COOK-INPUT の verify が、消えた `Test/Tools/AssetCookCliParityTest.py` を呼んでいて必ず落ちる。`cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1` の 1 行に直す。
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-201415 の反復 1、完了）
+- Done: 判断役の決定（確かめをビルド 1 行にする・衝突形状は隣の別のパッケージに書く）に沿って、統合ブランチを取り込み、新しい verify を通した。実装は足していない。
+  - 取り込みで衝突したのは `PROGRESS.md` の末尾の追記どうしだけで、両方を残した。`AssetCookWorkflow.md` と `Library/Core/CMakeLists.txt` は、両方のブランチの変更が残っていることを差分で確かめた。行末の書き換えは無い。
+  - 統合ブランチで入った `settings.skin.influences`（頂点の影響を 4 本に減らす設定）は、骨格つきの衝突形状の `source_hash` に入る（`RigSplitCook.cpp` を読んで確認）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が終了コード 0、コンパイラのエラーと警告は 0 件（`.harness/relay/G17-GR81-COOK-ENTRY.verify/verify-1.txt`、コードは 734d99430）。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/G17-GR81-COOK-ENTRY-U5-verify.txt` と `…-U7-verify.txt`。この実行枠に残っている）。取り込みの後には焼き直していない。
+- 未確認: `--asset-set` の実際の出力（この PC の wine では動かない）と `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes: 採った判断・既知の限界・要起票は、上の run 20261227-185709 の節に書いたとおり。人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+- U10 一括 cook の台本が、衝突形状の行を並びの位置に関係なく受け入れるようにする: 着地(直し 0 回)
+- U12 資産の種類の一覧の段落を日本語にする: 着地(直し 0 回)
+- U11 静的モデルの単体 cook が、モデルの参照する外部ファイルを出力で上書きしないようにする: 着地(直し 1 回)
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-201415 の反復 2、完了）
+- Done: 差し戻しの 2 件と、合否に影響しない指摘のうち英語の文を直した。
+  - `Scripts/CookAssets.ps1`: 衝突形状の行を、並びの位置に関係なく 1 件だけ受け付ける。マニフェストは論理パス順に並ぶので、画像を埋め込んだモデルでは衝突形状が画像より前に来て、一括の cook が例外で止まっていた（8006a5d96）。
+  - 静的モデルの単体の cook: 衝突形状を作るときは、モデルが参照する外部のバッファと画像を、書く前にすべての出力先（モデル・画像・衝突形状のパッケージとマニフェスト）と照合し、重なれば何も書かずに失敗する。NVMESH v0 と lodgraph で、衝突形状のパッケージが外部のバッファを上書きして壊していた。v1 clustered・`--asset-set`・骨格つきは、前から別の検査で止まる（7b9b8bf2d）。
+  - `AssetFallbackPolicy.md` の `kind` の段落と、`SingleAssetCook.cpp` のモデルと衝突形状の出力文 4 か所を日本語にした（1e0202954・7b9b8bf2d）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が、直しを全部入れたコードで終了コード 0（`.harness/runs/20261227-201415/verify-2-G17-GR81-COOK-ENTRY.txt`）。
+  - RelWithDebInfo の AssetCook を wine で動かした。出力先が外部ファイルと重なる指定 19 件（大文字小文字だけの違い・ハードリンク・シンボリックリンク・衝突形状だけの作り直しを含む）は、すべて書く前に止まり、入力の中身と更新時刻は変わらない。衝突形状を頼まない 6 組 15 ファイルは、変更前の exe とバイト一致。外部のバッファが別の場所にある 3 形式と、外部の画像ファイルが無い v0 は、前と同じく成功する（`.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt`）。
+- 未確認: `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）。13 通りの並びをコードで追った表が `.harness/relay/G17-GR81-COOK-ENTRY-U10-verify.txt` にある。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+  - 既知の限界: ファイル名に ASCII 以外の文字を含む画像は、上の照合の対象にならない。glTF の読み込みが、バッファでも画像でもそういう URI を受け付けないため（`GltfBufferSet.cpp` の `IsValidRelativeBufferUri`）。出力先をその画像へハードリンクでつないだときだけ、画像が上書きされる。
+  - `cook_report.json` は、衝突形状を作らない行にも `"collision":null` が付くので変更前と異なる。`simplify` などのほかの欄と同じ形にそろえてあり、そのままにした。
+  - 要起票: 静的モデルの単体の cook（NVMESH v0）で、`--out` を glTF の外部のバッファと同じパスにすると、`collision` 節が無いときは止まらずにバッファを上書きする（終了コード 0 で、400 バイトのバッファが 1,048 バイトのパッケージに変わる。変更前の exe でも同じ）。
+  - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+- Notes:
+- Notes:
+
+
+
+- U13 一括 cook の一覧で、自動で作るパッケージと同じ末尾の名前を使えないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR81-COOK-ENTRY（run 20261227-210623 の反復 1、完了）
+- Done: 判断役の決定に沿って、差し戻しの 1 件（一括 cook で、一覧の別の項目が衝突形状のパッケージを上書きできる）を直した。ほかの実装は足していない。
+  - `Scripts/CookAssets.ps1`: 一覧の `package_name` が `.collision.nvpkg` か `.img<番号>.nvpkg` で終わる項目は、焼く前に、論理パスとパッケージ名を入れた理由を出して止まる（4abbf1fa4）。この 2 つは、モデルの cook が衝突形状と埋め込み画像のパッケージに自動で付ける末尾。大文字小文字の違いと、末尾の `.`・空白は無視する。
+  - `Docs/Architecture/AssetCookWorkflow.md` の「出力先とマニフェスト」に、この 2 つの末尾を一覧で使えないことを書いた。
+  - 統合ブランチを 2 回取り込んだ（248309302・a57231a23。間に G17-GR81-COOK-ENTRY-P1 が統合されたため）。`PROGRESS.md` は両方の追記を残した。`AssetCookOutput.cpp` の `MergeValidatedManifestReferences` は、置き換える行と `removeKey` の行の両方を除く条件にした。`BuildMergedManifestJson` に、`CheckRetainedManifestPackages` の呼び出しと `removeKey` の受け渡しの両方が残っていることを読んで確かめた。
+- コードを追って確かめたこと（`Scripts/CookAssets.ps1`。スクリプトは実行していない）:
+  - `a.nvpkg`（衝突形状あり）→ `a.nvpkg.collision.nvpkg` の並び: 1 件目は検査を通って焼かれ、2 件目は 545〜547 行で止まる。692 行の AssetCook の呼び出しには届かない。
+  - 逆の並び: 先頭の `a.nvpkg.collision.nvpkg` で止まる。検査は、ほかの項目・種類・`collision` 節を見ない。
+  - `-OnlyLogicalPath` で対象外の項目: 検査は対象外の判定（552 行）と引き継ぎ（564 行）より前にあるので、同じように止まる。`-CheckStamps` でも同じ。
+  - 今の一覧: 同じ条件を Python で当てると、657 項目（textures 268・models 385・worlds 4）のうち一致は 0 件。止まる名前 6 例と通る名前 6 例も期待どおり（`.harness/relay/G17-GR81-COOK-ENTRY-U13-verify.txt`）。
+- 証拠:
+  - verify の 1 行（Debug の `AssetCook`・`ImpostorBaker`・`Game`）が、4abbf1fa4 で終了コード 0、エラーと警告は 0 件（`.harness/runs/20261227-210623/verify-1-G17-GR81-COOK-ENTRY.txt`）。
+  - `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。変更したファイルは `paths` の中だけ。
+  - 焼いた結果の比較は前の反復のもの（`.harness/relay/` の `G17-GR81-COOK-ENTRY-U5-verify.txt`・`…-U7-verify.txt`・`…-U10-verify.txt`・`…-U11-verify.txt`。この実行枠へ写した）。今回の取り込みの後には焼き直していない。
+- 未確認: `Scripts/CookAssets.ps1` の実行（この PC に PowerShell が無い）と `--asset-set` の実際の出力（この PC の wine では動かない）。Windows で一度回すとよい。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: ランナーの評価。後続は G17-GR81-RUNTIME-BUILDER。
+- Notes:
+  - 一覧の途中でこの検査に止められたとき、それより前の項目は焼かれている。今の重複の検査と同じ動き。
+  - 外部のバッファと `--out` が重なる件の要起票は、上の run 20261227-201415 の反復 2 の節に書いたとおり。
+  - 人が見るときの見どころは無い（今の資産には `collision` 節が無く、ゲームの見た目も動きも変わらない）。
+
+- G17-GR81-COOK-ENTRY 要起票: 同じ出力先に `a.nvpkg` と `a.nvpkg.extra.nvpkg` の2モデルを全件 cook し、後者だけを `-OnlyLogicalPath` で再処理すると、前者の引き継ぎ処理も後者を拾います。集約マニフェストで後者の行が重複し、読み込みが `DuplicateAsset` で失敗します（変更前からある `Scripts/CookAssets.ps1:553–564、1004、1228` の処理をコードで確認）。

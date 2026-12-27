@@ -1,6 +1,7 @@
 ﻿// カットシーンの連番出力の起動引数と、再生・撮影・保存の進行を管理する。
 #pragma once
 
+#include "Cutscene/CutsceneSequenceOutput.h"
 #include "Core/Public/Container/String.h"
 #include "Core/Public/Container/VariableArray.h"
 #include "Core/Public/Debug/DebugConfig.h"
@@ -8,7 +9,7 @@
 
 #if NORVES_BUILD_DEVELOPMENT
 #include "Cinematic/CutsceneSequencePlan.h"
-#include "Cutscene/CutsceneSequenceOutput.h"
+#include "Cutscene/CutsceneRasterSequence.h"
 #include "Debug/CaptureSettle.h"
 #endif
 
@@ -31,10 +32,17 @@ namespace Game::Cutscene
         int64_t FixedDeltaDenominator = 1;
         double FrameDurationNumerator = 0.0;
         double FrameDurationDenominator = 1.0;
+        int64_t RasterShutterNumerator = 1;
+        int64_t RasterShutterDenominator = 1;
     };
 
     struct CutsceneSequenceOptions
     {
+        CutsceneSequenceMode Mode = CutsceneSequenceMode::Legacy;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RasterSamples = 16;
+        bool bKeepExistingFrames = false;
         NorvesLib::Core::Container::String SceneName;
         NorvesLib::Core::Container::String CutsceneId;
         NorvesLib::Core::Container::String OutputDirectory;
@@ -69,26 +77,32 @@ namespace Game::Cutscene
 
         /// CutsceneMode の DrivePlayer から毎フレーム呼び、準備と再生を進める。
         void DrivePlayer(NorvesLib::Modules::Cinematic::CutscenePlayer& player, float deltaTime);
-        /// 描画前に読み込みの状態を確認する。
+        /// 描画前に読み込みの状態を確認し、ラスタの試料を撮る刻みでは撮影を要求する。
         void OnPreRender(NorvesLib::Core::Rendering::RenderWorld& renderWorld);
-        /// 描画後に撮影の要求と結果の受け取り、保存、終了の要求を行う。
+        /// 描画後に撮影結果を受け取り、保存と終了の判定を行う。
         void OnPostRender(NorvesLib::Core::Rendering::RenderWorld& renderWorld);
 
 #if NORVES_BUILD_DEVELOPMENT
     private:
-        enum class Phase : uint8_t { Disabled, Start, Preparing, Settling, Preroll, Advance, Capturing, Done, Failed };
+        friend class CutsceneRasterSequence;
+        enum class Phase : uint8_t { Disabled, Start, Preparing, Settling, Raster, Preroll, Advance, Capturing, Done, Failed };
 
         void Start(const NorvesLib::Modules::Cinematic::CutscenePlayer& player);
         void RequestCapture(NorvesLib::Core::Rendering::RenderWorld& renderWorld, uint32_t minimumSamples);
         bool WriteFrame(const NorvesLib::Core::Rendering::CapturedFrame& frame);
+        bool SaveFrame(const NorvesLib::Core::Container::VariableArray<float>& pixels, uint32_t samples);
         void Fail(const char* reason, const char* message);
 
         Phase m_Phase = Phase::Disabled;
         NorvesLib::Modules::Cinematic::CutsceneSequencePlan m_Plan;
+        NorvesLib::Modules::Cinematic::RasterAccumulationPlan m_RasterPlan;
+        CutsceneRasterSequence m_Raster;
         CutsceneSequenceManifest m_Manifest;
         CutsceneSequenceTiming m_Timing;
         Debug::CaptureSettle m_Settle;
         bool m_bHasFrameRange = false;
+        bool m_bKeepExistingFrames = false;
+        bool m_bManifestSaved = false;
         bool m_bSettled = false;
         float m_FrameDuration = 0.0f;
         int64_t m_Frame = 0;

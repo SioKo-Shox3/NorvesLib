@@ -197,13 +197,15 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error);
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey = nullptr);
 
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error);
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey = nullptr);
 
     bool CompareSkeletalBytes(
         const uint8_t* actualData,
@@ -273,6 +275,14 @@ namespace NorvesLib::Tools::AssetCook::Detail
         const NorvesLib::Core::Container::AnsiString& variant,
         const NorvesLib::Core::Container::VariableArray<uint8_t>& expectedPayload,
         std::string& error);
+
+    bool ValidateFurMaterialAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::AnsiString& error);
 
     bool ValidateVideoAssetSystemOutput(
         const Core::Container::AnsiString& manifestParent,

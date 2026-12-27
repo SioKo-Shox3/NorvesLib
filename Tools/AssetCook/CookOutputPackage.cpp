@@ -1,7 +1,11 @@
 ﻿#include "CookOutputPackage.h"
+#include "AudioMeasure.h"
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
+#include "VorbisImporter.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Asset/CookedCollisionFormat.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
 #include "Asset/CookedTextureFormat.h"
@@ -134,8 +138,7 @@ namespace NorvesLib::Tools::AssetCook
                     namespace S = Core::Skeletal;
                     S::SkinMeshV1 mesh;
                     S::RigV1Report parseReport;
-                    S::RigV1Limits limits;
-                    limits.MaxJoints = actual.Profile == 3 ? 256 : 128;
+                    const auto limits = Detail::RigLimitsForProfile(actual.Profile);
                     if (S::ParseSkinMeshV1({payload.GetData(), payload.GetSize()}, mesh, parseReport, limits,
                                           S::RigImportProfile(actual.Profile)))
                     {
@@ -215,20 +218,61 @@ namespace NorvesLib::Tools::AssetCook
                         parsed.Texture.ColorSpace == color) ||
                        Fail(error, "texture_payload_mismatch");
             }
+            if (row.Kind == AssetKind::Material)
+            {
+                if (!Equal(format, CookedFurMaterialFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedFurMaterialFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "material_profile_mismatch");
+                }
+                return ParseCookedFurMaterial(payload).Succeeded() || Fail(error, "material_payload_mismatch");
+            }
+            if (row.Kind == AssetKind::Collision)
+            {
+                if (!Equal(format, CookedCollisionFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedCollisionFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "collision_profile_mismatch");
+                }
+                return ParseCookedCollision(payload.GetSpan()).Succeeded() || Fail(error, "collision_payload_mismatch");
+            }
             if (row.Kind == AssetKind::Audio)
             {
                 const bool bV0 = Equal(format, "nvaud.v0.pcm16") && row.EntryType == CookedAudioFormatV0::EntryType;
-                const bool bV1 = Equal(format, CookedAudioFormatV1::ManifestFormatPcm16) &&
-                                 row.EntryType == CookedAudioFormatV1::EntryType;
-                if (!bV0 && !bV1)
+                const bool bV1Pcm16 = Equal(format, CookedAudioFormatV1::ManifestFormatPcm16) &&
+                                      row.EntryType == CookedAudioFormatV1::EntryType;
+                const bool bVorbis = Equal(format, CookedAudioFormatV1::ManifestFormatVorbis) &&
+                                     row.EntryType == CookedAudioFormatV1::EntryType;
+                if (!bV0 && !bV1Pcm16 && !bVorbis)
                 {
                     return Fail(error, "audio_profile_mismatch");
                 }
                 const auto parsed = ParseCookedAudio(payload);
-                return (parsed.Succeeded() && parsed.Audio.BitsPerSample == 16 &&
-                        parsed.Audio.FormatVersion == row.CookedVersion &&
-                        (!bV1 || parsed.Audio.Codec == CookedAudioCodec::Pcm16)) ||
-                       Fail(error, "audio_payload_mismatch");
+                const auto& audio = parsed.Audio;
+                if (!parsed.Succeeded() || audio.FormatVersion != row.CookedVersion)
+                {
+                    return Fail(error, "audio_payload_mismatch");
+                }
+                DecodedVorbis decoded;
+                if (bVorbis)
+                {
+                    if (audio.Codec != CookedAudioCodec::Vorbis ||
+                        !DecodeVorbisPcm16(audio.GetEncodedBytes(), decoded, error) ||
+                        decoded.FrameCount != audio.TotalFrames || decoded.SampleRate != audio.SampleRate ||
+                        decoded.ChannelCount != audio.ChannelCount)
+                    {
+                        return Fail(error, "audio_payload_mismatch");
+                    }
+                }
+                else if (audio.BitsPerSample != 16 || (bV1Pcm16 && audio.Codec != CookedAudioCodec::Pcm16))
+                {
+                    return Fail(error, "audio_payload_mismatch");
+                }
+                const auto pcm = bVorbis ? decoded.GetPcmBytes() : audio.GetPcmBytes();
+                metrics.Audio.Measurement = MeasurePcm16(pcm, audio.ChannelCount, audio.SampleRate,
+                                                         audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
+                metrics.Audio.bAnalyzed = true;
+                return true;
             }
             if (row.Kind == AssetKind::Video)
             {
@@ -302,7 +346,8 @@ namespace NorvesLib::Tools::AssetCook
             const uint32_t version =
                 (expected.Kind == AssetKind::Model && Equal(expected.Format, "nvmesh.v1.mesh3d.pnt.u32.clustered")) ||
                         (expected.Kind == AssetKind::Audio &&
-                         Equal(expected.Format, CookedAudioFormatV1::ManifestFormatPcm16)) ||
+                         (Equal(expected.Format, CookedAudioFormatV1::ManifestFormatPcm16) ||
+                          Equal(expected.Format, CookedAudioFormatV1::ManifestFormatVorbis))) ||
                         Equal(expected.Format, "nvskel.v1.skeleton") ||
                         Equal(expected.Format, "nvskel.v1.skinmesh.pnujiw.u32") ||
                         Equal(expected.Format, "nvskel.v1.clips")

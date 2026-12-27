@@ -1,4 +1,5 @@
 ﻿#include "CookDependencySnapshot.h"
+#include "CookerRevisions.h"
 #include "RigSingleCook.h"
 #include "RigRetargetCook.h"
 #include <bit>
@@ -11,6 +12,7 @@
 #include "Resource/ImportSettingsFile.h"
 #include "Resource/SkeletalImportPolicy.h"
 #include "Text/JsonDocument.h"
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -87,21 +89,24 @@ namespace NorvesLib::Tools::AssetCook
         }
         bool Capture(const SingleAssetCookRequest& request,uint64_t revision,CookDependencySnapshot& out,AnsiString& error)
         {
+            const bool material = Equal(request.Kind, "material");
             const bool retarget = Detail::HasRigRetarget(request);
             const bool video = Equal(request.Kind, "video");
             const bool model = (Equal(request.Kind, "model") || Equal(request.Kind, "animation")) &&
                                !Detail::IsBvhRetargetSource(request);
+            const bool audio = Equal(request.Kind, "audio");
             const bool bRole = HasSkeletalRoleFileRequest(request.RoleProfile);
             if (bRole && !ValidateSkeletalRoleFileRequest(request, error)) return false;
             if (revision == 0 || request.InputPath.empty() ||
-                (!model && !Equal(request.Kind, "raw") && !Equal(request.Kind, "texture") &&
-                 !Equal(request.Kind, "audio") && !video && !(retarget && Equal(request.Kind, "animation"))))
+                (!model && !material && !Equal(request.Kind, "raw") && !Equal(request.Kind, "texture") &&
+                 !audio && !video && !(retarget && Equal(request.Kind, "animation"))))
             {
                 return Fail(error, "invalid source, kind, or cooker revision");
             }
-            if (!model && (request.bNoSidecar || request.bRequireSidecar || request.bUncompressedModelTextures ||
-                           request.bReferenceExternalModelImages || !request.ImportSettingsOverridePath.empty()))
-                return Fail(error,"sidecar options require model kind");
+            if (!model && !audio && (request.bNoSidecar || request.bRequireSidecar || !request.ImportSettingsOverridePath.empty()))
+                return Fail(error, "sidecar の指定は model、BVH リターゲット元を除く animation、audio でのみ使えます");
+            if (!model && (request.bUncompressedModelTextures || request.bReferenceExternalModelImages))
+                return Fail(error, "材質画像の指定は model でのみ使えます");
             const auto source=std::filesystem::absolute(request.InputPath).lexically_normal();
             VariableArray<uint8_t> rootBytes;
             if (!Read(source, rootBytes,
@@ -147,34 +152,86 @@ namespace NorvesLib::Tools::AssetCook
                 hash.Text("model_external_images=reference");
             }
             hash.Integer(!request.ImportSettingsOverridePath.empty());
-            if (model)
+            if (material)
+            {
+                hash.Integer(CookerRevisions::Texture);
+                hash.Integer(request.MaterialTextures.size());
+                for (const auto& texture : request.MaterialTextures)
+                {
+                    const auto path = std::filesystem::absolute(texture.SourcePath).lexically_normal();
+                    hash.Text(texture.LogicalPath);
+                    hash.Text(texture.Format);
+                    if (!hash.Path(path))
+                    {
+                        return Fail(error, "材質が参照する元画像のパスが不正です。");
+                    }
+                    // 参照ごとに形式とパスを記録し、共有する画像の内容は一度だけ記録する。
+                    const auto canonical = std::filesystem::weakly_canonical(path);
+                    if (std::any_of(candidate.Files.begin(), candidate.Files.end(), [&](const CookDependencyFile& file)
+                    {
+                        return file.Role == CookDependencyRole::ExternalImage && file.Path == canonical;
+                    }))
+                    {
+                        continue;
+                    }
+                    VariableArray<uint8_t> bytes;
+                    if (!Read(path, bytes))
+                    {
+                        error = "材質が参照する元画像を読み込めません。材質=" + request.LogicalPath +
+                                " 参照先=" + texture.LogicalPath;
+                        return false;
+                    }
+                    Add(candidate, canonical, CookDependencyRole::ExternalImage, bytes);
+                }
+            }
+            if (model || audio)
             {
                 Core::AssetImport::ImportSettingsFileOptions options;
-                options.OverridePath=request.ImportSettingsOverridePath;options.bDisabled=request.bNoSidecar;options.bRequired=request.bRequireSidecar;
-                options.bUncompressedModelTextures=request.bUncompressedModelTextures;
-                options.bReferenceExternalModelImages=request.bReferenceExternalModelImages;
-                Core::AssetImport::LoadedImportSettings loaded;
-                Core::AssetImport::SettingsFileOutcome result;
-                if (request.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || Detail::IsRigSingleFormat(request.Format))
+                options.OverridePath = request.ImportSettingsOverridePath;
+                options.bDisabled = request.bNoSidecar;
+                options.bRequired = request.bRequireSidecar;
+                options.bUncompressedModelTextures = request.bUncompressedModelTextures;
+                options.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
+                const auto recordSidecar = [&](const auto& loaded)
+                {
+                    if (loaded.Path.empty()) return true;
+                    const auto locator = std::filesystem::absolute(loaded.Path).lexically_normal();
+                    if (!hash.Path(locator)) return Fail(error, "設定ファイル（sidecar）のパスを Unicode に変換できません。");
+                    Add(candidate, std::filesystem::weakly_canonical(locator), CookDependencyRole::Sidecar,
+                        {loaded.RawSourceBytes.data(), loaded.RawSourceBytes.size()}, loaded.bPresent);
+                    return true;
+                };
+                if (audio)
+                {
+                    Core::AssetImport::LoadedAudioImportSettings loaded;
+                    const auto result = Core::AssetImport::LoadAudioImportSettings(source, options, loaded);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                    {
+                        error = "cook_dependencies: 音声の設定ファイル（sidecar）を使えません: ";
+                        error.append(Core::AssetImport::DescribeSettingsFileOutcome(result));
+                        return false;
+                    }
+                    if (!recordSidecar(loaded)) return false;
+                }
+                else if (request.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || Detail::IsRigSingleFormat(request.Format))
                 {
                     Core::AssetImport::LoadedImportSettingsDocument document;
-                    result = Core::AssetImport::LoadImportSettingsDocument(source, options, document);
-                    loaded.Path = std::move(document.Path);
-                    loaded.bPresent = document.bPresent;
-                    loaded.RawSourceBytes = std::move(document.RawSourceBytes);
+                    const auto result = Core::AssetImport::LoadImportSettingsDocument(source, options, document);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                        return Fail(error, "設定ファイル（sidecar）を読めないか、内容が不正です。");
+                    if (!recordSidecar(document)) return false;
                 }
                 else
                 {
-                    result = Core::AssetImport::LoadImportSettingsFile(source, options, loaded);
+                    Core::AssetImport::LoadedImportSettings loaded;
+                    const auto result = Core::AssetImport::LoadImportSettingsFile(source, options, loaded);
+                    if (result.Result != Core::AssetImport::SettingsFileResult::Success)
+                        return Fail(error, "設定ファイル（sidecar）を読めないか、内容が不正です。");
+                    if (!recordSidecar(loaded)) return false;
                 }
-                if (result.Result!=Core::AssetImport::SettingsFileResult::Success) return Fail(error,"sidecar validation/read failed");
-                if (!loaded.Path.empty())
-                {
-                    const auto locator=std::filesystem::absolute(loaded.Path).lexically_normal();
-                    if (!hash.Path(locator)) return Fail(error,"sidecar locator is not Unicode");
-                    Add(candidate,std::filesystem::weakly_canonical(locator),CookDependencyRole::Sidecar,
-                        {loaded.RawSourceBytes.data(),loaded.RawSourceBytes.size()},loaded.bPresent);
-                }
+            }
+            if (model)
+            {
                 const auto policy=Core::Skeletal::EncodeSkeletalImportPolicy(request.SkeletalDecode);
                 if (!policy.bValid) return Fail(error,"invalid skeletal options");
                 hash.Integer(policy.Size);

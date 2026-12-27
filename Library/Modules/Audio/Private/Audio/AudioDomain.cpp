@@ -6,6 +6,7 @@
 #include "Audio/AudioStreamResource.h"
 #include "Audio/ISoundSystem.h"
 #include "Container/VariableArray.h"
+#include "Debug/FrameTimeline.h"
 #include "Logging/LogMacros.h"
 #include "Math/MathTypes.h"
 #include "Thread/Atomic.h"
@@ -36,10 +37,11 @@ namespace NorvesLib::Modules::Audio
         {
             return desc.LoopBeginFrame == 0 && desc.LoopLengthFrames == 0;
         }
-        const uint64_t loopEndFrame = desc.LoopLengthFrames == 0
-            ? frameCount
-            : static_cast<uint64_t>(desc.LoopBeginFrame) + desc.LoopLengthFrames;
-        return desc.LoopBeginFrame < frameCount && loopEndFrame <= frameCount && loopEndFrame > desc.StartFrame;
+        if (desc.LoopBeginFrame >= frameCount || desc.LoopLengthFrames > frameCount - desc.LoopBeginFrame)
+        {
+            return false;
+        }
+        return desc.LoopLengthFrames == 0 || desc.StartFrame < desc.LoopBeginFrame + desc.LoopLengthFrames;
     }
 }
 
@@ -165,7 +167,13 @@ namespace NorvesLib::Modules::Audio::Private
                     return AudioResult::BackendFailure;
                 }
 
-                const AudioBufferDesc bufferDesc{desc.bLoop, desc.LoopBeginFrame, desc.LoopLengthFrames, desc.StartFrame};
+                // PCM 全体が 2 GiB 以下で、再生位置と区間もその範囲内なので 32 ビットに収まる。
+                const AudioBufferDesc bufferDesc{
+                    .bLoop = desc.bLoop,
+                    .LoopBeginFrame = static_cast<uint32_t>(desc.LoopBeginFrame),
+                    .LoopLengthFrames = static_cast<uint32_t>(desc.LoopLengthFrames),
+                    .StartFrame = static_cast<uint32_t>(desc.StartFrame),
+                };
                 const AudioResult result = m_Backend->SubmitVoice(handle, record.PcmPayload.GetSpan(), bufferDesc);
                 return FinishVoiceSubmission(handle, result, outHandle);
             }
@@ -183,7 +191,7 @@ namespace NorvesLib::Modules::Audio::Private
                 const uint64_t totalFrames = stream->GetFrameCount();
                 const AudioPcmFormat& format = stream->GetFormat();
                 // ストリームはチャンク単位で提出するので、PCM のサイズ上限はチャンク 1 本分で検査する。
-                if (!IsPlayableVoiceDesc(totalFrames, static_cast<uint64_t>(kAudioStreamChunkFrames) * format.BlockAlignment, desc))
+                if (!IsPlayableVoiceDesc(totalFrames, GetStreamChunkBytes(format), desc))
                 {
                     return AudioResult::InvalidState;
                 }
@@ -201,7 +209,7 @@ namespace NorvesLib::Modules::Audio::Private
                     .LoopBeginFrame = desc.LoopBeginFrame,
                     .LoopEndFrame = desc.LoopLengthFrames == 0
                         ? totalFrames
-                        : static_cast<uint64_t>(desc.LoopBeginFrame) + desc.LoopLengthFrames,
+                        : desc.LoopBeginFrame + desc.LoopLengthFrames,
                     .ChunkFrames = kAudioStreamChunkFrames,
                 };
                 if (!record.StreamFeeder.Initialize(stream->CreateDecoder(), feederDesc))
@@ -851,6 +859,15 @@ namespace NorvesLib::Modules::Audio::Private
                 diagnostics.QuarantinedVoiceCount = m_QuarantinedVoiceCount;
                 diagnostics.PendingEventCount = GetPendingEventCount();
                 diagnostics.StreamUnderrunCount = m_StreamUnderrunCount;
+#if NORVES_ENABLE_STATS
+                constexpr uint64_t kNanosecondsPerSecond = 1'000'000'000;
+                const uint64_t ticksPerSecond = static_cast<uint64_t>(Debug::FrameTimeline::TicksPerSecond());
+                // 累計に直接倍率を掛けると桁があふれるため、秒と 1 秒未満の端数に分ける。
+                const uint64_t seconds = m_StreamDecodeTicks / ticksPerSecond;
+                const uint64_t remainder = m_StreamDecodeTicks % ticksPerSecond;
+                diagnostics.StreamDecodeNanoseconds = seconds * kNanosecondsPerSecond +
+                    remainder * kNanosecondsPerSecond / ticksPerSecond;
+#endif
                 return diagnostics;
             }
 
@@ -1141,7 +1158,13 @@ namespace NorvesLib::Modules::Audio::Private
                 ActiveVoiceRecord& record = m_Voices[handle.Index];
                 while (queued < kAudioStreamQueueDepth && !record.StreamFeeder.IsFinished())
                 {
+#if NORVES_ENABLE_STATS
+                    const int64_t beginTicks = Debug::FrameTimeline::NowTicks();
+#endif
                     const AudioStreamChunk chunk = record.StreamFeeder.ProduceChunk();
+#if NORVES_ENABLE_STATS
+                    m_StreamDecodeTicks += static_cast<uint64_t>(Debug::FrameTimeline::NowTicks() - beginTicks);
+#endif
                     if (m_Backend->SubmitVoiceChunk(handle, chunk.Bytes, chunk.bEndOfStream) != AudioResult::Success)
                     {
                         return AudioResult::BackendFailure;
@@ -1336,6 +1359,9 @@ namespace NorvesLib::Modules::Audio::Private
             Thread::Atomic<uint64_t> m_StaleEventCount{0};
             uint32_t m_ActiveVoiceCount = 0;
             uint64_t m_StreamUnderrunCount = 0;
+#if NORVES_ENABLE_STATS
+            uint64_t m_StreamDecodeTicks = 0;
+#endif
             uint32_t m_QuarantinedVoiceCount = 0;
             size_t m_MailboxAllocationCount = 0;
             bool m_bInitialized = false;

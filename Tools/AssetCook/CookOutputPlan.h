@@ -11,7 +11,7 @@ namespace NorvesLib::Tools::AssetCook
     struct CookPreparedPlan
     {
         CookDecisionContext Context;
-        // nvmesh はモデルを先頭に、外部画像も含めて出力するテクスチャを ImageIndex 順に並べる。
+        // nvmesh は本体、外部画像も含めて出力するテクスチャ（ImageIndex 順）、衝突形状の順に並べる。
         Core::Container::VariableArray<CookPreparedOutput> Outputs;
         // nvmesh v0 の出力に使う glTF の画像番号。レポートの照合にだけ使う。
         Core::Container::VariableArray<uint32_t> CookedImages;

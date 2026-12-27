@@ -24,6 +24,7 @@
 #include "Core/Public/Rendering/PostProcessStack.h"
 #include "Core/Public/Rendering/RenderResources.h"
 #include "Core/Public/Rendering/FrameCaptureTypes.h"
+#include "Core/Public/Rendering/FurTypes.h"
 #include "Core/Public/Rendering/RenderWorld.h"
 #include "Debug/CapturedFramePng.h"
 #include "Core/Public/Rendering/ToneMappingPass.h"
@@ -179,7 +180,9 @@ namespace Game
         // --sky-occluder-demo: Rendering3DTest に空の遮蔽物を配置する。
         constexpr const TCHAR *kSkyOccluderDemoOption = TEXT("--sky-occluder-demo");
         constexpr const TCHAR* kM9WorldSmokeOption = TEXT("--m9-world-smoke");
+#if !defined(NORVES_GAME_AUDIO) || !NORVES_BUILD_DEVELOPMENT
         constexpr const TCHAR* kAudioSmokeOption = TEXT("--audio-smoke");
+#endif
         constexpr const TCHAR* kBridgePortOption = TEXT("--bridge-port");
         // 値を取らない bare フラグ(--enable-canvas-view と同類)。指定時のみ描画ダミー
         // モジュールを登録する不変条件ゲート。
@@ -730,6 +733,9 @@ namespace Game
         // デバッグ描画が最終解像度でジッタ無しに描かれることを撮影で確かめるのに使う。
         constexpr const TCHAR *kDebugDrawTestLinesOption = TEXT("--debug-draw-test-lines");
         bool s_bRendering3DTestDebugDrawTestLines = false;
+#if defined(NORVES_ENABLE_IMGUI)
+        bool s_bRendering3DTestExplicitImGui = false;
+#endif
         // --startup-skinned-probe: 検証用の骨付きのパネルを地面の上へ 1 枚置く（値を取らない。既定は置かない）。
         // ビジビリティバッファの経路でスキニングの塊が描かれることの撮影（-SkinnedProbe）に使う。
         constexpr const TCHAR *kStartupSkinnedProbeOption = TEXT("--startup-skinned-probe");
@@ -1217,6 +1223,8 @@ namespace Game
 
         m_bHasTextureAssetRuntimeConfig = false;
         m_bAnimationDebugRequested = false;
+        m_bFurDebugRequested = false;
+        m_FurDebugShellCount = 0;
         m_bPoseModifiersOffRequested = false;
         m_bAINavSmoke = false;
         m_bAIPerceptionSmoke = false;
@@ -1361,6 +1369,9 @@ namespace Game
         s_Rendering3DTestRenderScale = 1.0f;
         s_VramBudgetCapMb = 0;
         s_bRendering3DTestDebugDrawTestLines = false;
+#if defined(NORVES_ENABLE_IMGUI)
+        s_bRendering3DTestExplicitImGui = false;
+#endif
         s_bRendering3DTestSkinnedProbe = false;
         s_Rendering3DTestSkinnedProbeMaterialCount = 1u;
         s_bRendering3DTestScanProps = true;
@@ -1425,7 +1436,9 @@ namespace Game
                 {
                     if (TryStripPrefix(argument, option, suffix) && (suffix.empty() || suffix[0] == TEXT('=')))
                     {
-                        LOG_ERROR("--render-cutscene は %s と併用できません", option);
+                        const char* entry = sequenceOptions.Mode == Game::Cutscene::CutsceneSequenceMode::Legacy
+                                                ? "--render-cutscene" : "--cutscene-export";
+                        LOG_ERROR("%s は %s と併用できません", entry, option);
                         return false;
                     }
                 }
@@ -1437,10 +1450,12 @@ namespace Game
         for (const auto& argument : args)
         {
             String suffix;
-            if (TryStripPrefix(argument, TEXT("--render-cutscene"), suffix) &&
+            const bool bExport = TryStripPrefix(argument, TEXT("--cutscene-export"), suffix);
+            if ((bExport || TryStripPrefix(argument, TEXT("--render-cutscene"), suffix)) &&
                 (suffix.empty() || suffix[0] == TEXT('=') || suffix[0] == TEXT('-')))
             {
-                std::fputs("--render-cutscene は開発ビルドだけで使えます。無視します\n", stderr);
+                std::fprintf(stderr, "%s は開発ビルドだけで使えます。無視します\n",
+                             bExport ? "--cutscene-export" : "--render-cutscene");
                 break;
             }
         }
@@ -3227,6 +3242,23 @@ namespace Game
                 m_bAnimationDebugRequested = true;
                 continue;
             }
+            if (args[i] == TEXT("--fur-debug"))
+            {
+                m_bFurDebugRequested = true;
+                continue;
+            }
+            const bool bMissingFurShellCount = args[i] == TEXT("--fur-shell-count");
+            if (bMissingFurShellCount || TryStripPrefix(args[i], TEXT("--fur-shell-count="), sceneValue))
+            {
+                using namespace NorvesLib::Core::Rendering;
+                if (bMissingFurShellCount || !TryParseUInt32(sceneValue, m_FurDebugShellCount) ||
+                    m_FurDebugShellCount < FurMinLayerCount || m_FurDebugShellCount > FurMaxLayerCount)
+                {
+                    LOG_ERROR("--fur-shell-count は %u から %u までの整数で指定してください", FurMinLayerCount, FurMaxLayerCount);
+                    return false;
+                }
+                continue;
+            }
             if (args[i] == TEXT("--pose-modifiers-off"))
             {
                 m_bPoseModifiersOffRequested = true;
@@ -3855,6 +3887,15 @@ namespace Game
             }
         }
 #endif
+#if defined(NORVES_GAME_AUDIO) && NORVES_BUILD_DEVELOPMENT
+        String audioSmokeError;
+        if (!Game::Gameplay::Audio::ParseAudioSmokeArguments(args, m_AudioSmokeOptions, audioSmokeError))
+        {
+            LOG_ERROR("%s", audioSmokeError.c_str());
+            return false;
+        }
+        m_bAudioSmoke = m_AudioSmokeOptions.bRequested;
+#else
         for (const auto& arg : args)
         {
             if (arg == kAudioSmokeOption)
@@ -3862,6 +3903,7 @@ namespace Game
                 m_bAudioSmoke = true;
             }
         }
+#endif
         bool bM9WorldSmoke = false;
         for (size_t i = 0; i < args.size(); ++i)
         {
@@ -4350,6 +4392,11 @@ namespace Game
                 return false;
             }
         }
+        if (m_FurDebugShellCount != 0 && !m_bFurDebugRequested)
+        {
+            LOG_ERROR("--fur-shell-count には --fur-debug が必要です");
+            return false;
+        }
         if (!ResolveStartupScene())
         {
             return false;
@@ -4566,6 +4613,9 @@ namespace Game
             if (ToStdString(args[i]) == std::basic_string<TCHAR>(kImGuiOption))
             {
                 bImGui = true;
+#if defined(NORVES_ENABLE_IMGUI)
+                s_bRendering3DTestExplicitImGui = true;
+#endif
             }
             else if (ToStdString(args[i]) == std::basic_string<TCHAR>(kOpenPauseMenuOption))
             {
@@ -5258,6 +5308,25 @@ namespace Game
                     if (m_bAudioSmoke)
                     {
                         LOG_INFO("AUDIO_SMOKE stage=bank_loaded sounds=%u", report.LoadedDefinitionCount);
+#if NORVES_BUILD_DEVELOPMENT
+                        if (m_AudioSmokeOptions.Mode != Game::Gameplay::Audio::EAudioSmokeMode::Basic)
+                        {
+                            m_AudioSmokeScenario = Game::Gameplay::Audio::CreateAudioSmokeScenario(m_AudioSmokeOptions);
+                            if (!m_AudioSmokeScenario)
+                            {
+                                FailAudioSmoke("unsupported_mode");
+                                return;
+                            }
+                            const char* failure = "scenario_start";
+                            if (!m_AudioSmokeScenario->Start(*audio, *bankAssets, failure))
+                            {
+                                m_AudioSmokeScenario->Stop(*audio);
+                                FailAudioSmoke(failure);
+                                m_AudioSmokeScenario.reset();
+                                return;
+                            }
+                        }
+#endif
                         m_AudioSmokeStage = AudioSmokeStage::Ready;
                     }
                 }
@@ -5681,6 +5750,28 @@ namespace Game
         const int64_t now = NorvesLib::Core::Engine::GEngine->GetTimeSystem().GetElapsedNanoseconds();
         constexpr int64_t footstepIntervalNs = 50'000'000;
         constexpr int64_t drainTimeoutNs = 15'000'000'000;
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_AudioSmokeStage == AudioSmokeStage::Ready && m_AudioSmokeScenario)
+        {
+            using Game::Gameplay::Audio::EAudioSmokeProgress;
+            const char* failure = "scenario_update";
+            const auto progress = m_AudioSmokeScenario->Update(*audio, now, failure);
+            if (progress == EAudioSmokeProgress::Running)
+            {
+                return;
+            }
+            m_AudioSmokeScenario->Stop(*audio);
+            if (progress == EAudioSmokeProgress::Failed)
+            {
+                FailAudioSmoke(failure);
+                m_AudioSmokeScenario.reset();
+                return;
+            }
+            m_AudioSmokeScenario.reset();
+            m_AudioSmokeDrainStartNs = now;
+            m_AudioSmokeStage = AudioSmokeStage::Draining;
+        }
+#endif
         if (m_AudioSmokeStage == AudioSmokeStage::Ready)
         {
             if (sounds.PlayGlobal(Identity("Ambience.RainLoop"), {}, m_AudioSmokeRain) != AudioResult::Success)
@@ -6261,6 +6352,16 @@ namespace Game
     void GameApplicationHandler::OnPreShutdown()
     {
 #if defined(NORVES_GAME_AUDIO)
+#if NORVES_BUILD_DEVELOPMENT
+        if (m_AudioSmokeScenario)
+        {
+            if (auto* audio = NorvesLib::Modules::Audio::FindAudioModule(NorvesLib::Core::Module::GetModuleRegistry()))
+            {
+                m_AudioSmokeScenario->Stop(*audio);
+            }
+            m_AudioSmokeScenario.reset();
+        }
+#endif
         // 足音を取り付けた GameMode が残っていれば、この後の GameModeStateMachine::Shutdown でその GameMode の後始末が入力の登録を外して破棄する。
         m_AudioInputs.Uninstall();
         if (auto* settings = m_InputSettings.GetUserSettings())
@@ -6528,14 +6629,24 @@ namespace Game
         String sceneReport;
 
         // ランチャーから始める: --scene=launcher、--scene を省いた起動、--scene-cycle-smoke（ランチャーと行き来する）。
-        // --animation-debug は Rendering3DTest の機能なので、--scene を省いても既定のシーンへ入る。
+        // --animation-debug と --fur-debug は --scene を省いても既定のシーンへ入る。
         const bool bExplicitLauncher = Scenes::SceneTextEquals(m_StartupSceneId.c_str(), Scenes::kLauncherSceneId);
-        const bool bImplicitLauncher = m_StartupSceneId.empty() && !m_bAnimationDebugRequested;
+        const bool bImplicitLauncher = m_StartupSceneId.empty() && !m_bAnimationDebugRequested && !m_bFurDebugRequested;
         m_bLauncherStartup = !m_bGameFlow && (bExplicitLauncher || bImplicitLauncher || m_SceneCycle.IsEnabled());
+        const auto ignoreFurDebug = [this](const char* sceneId)
+        {
+            if (m_bFurDebugRequested)
+            {
+                LOG_WARNING_F("FUR_DEBUG_ARGS_IGNORED scene=%s --fur-debug と --fur-shell-count は rendering3dtest だけで使います", sceneId);
+                m_bFurDebugRequested = false;
+                m_FurDebugShellCount = 0;
+            }
+        };
         // タイトルとランチャーでは既定の視点だけを扱い、起動画面をレポートに残す。
         if (m_bGameFlow || m_bLauncherStartup)
         {
             const char* screenId = m_bGameFlow ? m_StartupSceneId.c_str() : Scenes::kLauncherSceneId;
+            ignoreFurDebug(screenId);
             if (!m_StartupSceneView.empty())
             {
                 LOG_ERROR_F("SCENE_VIEW_UNKNOWN scene=%s view=\"%s\" ランチャーに名前付き視点はありません",
@@ -6584,6 +6695,17 @@ namespace Game
         {
             LOG_ERROR_F("SCENE_CATALOG_INVALID 既定のシーン（%s）が一覧に無い", Scenes::kDefaultSceneId);
             return false;
+        }
+        if (m_bFurDebugRequested)
+        {
+            if (Scenes::SceneTextEquals(scene->Id, Scenes::kRendering3DTestFurDebugScene.Id))
+            {
+                scene = &Scenes::kRendering3DTestFurDebugScene;
+            }
+            else
+            {
+                ignoreFurDebug(scene->Id);
+            }
         }
         m_StartupSceneId = String(scene->Id);
         if (m_AssetPreviewArguments.HasAny() && !Scenes::SceneTextEquals(scene->Id, Scenes::kAssetPreviewSceneId))
@@ -6959,9 +7081,12 @@ namespace Game
                     s_Rendering3DTestSkinnedProbeMaterialCount == 2u;
                 mode->GetData().m_StartupSkinnedProbeMaterialCount = s_Rendering3DTestSkinnedProbeMaterialCount;
                 mode->GetData().m_bAnimationDebug = m_bAnimationDebugRequested;
+                mode->GetData().m_bFurDebug = m_bFurDebugRequested;
+                mode->GetData().m_FurDebugShellCount = m_FurDebugShellCount;
                 mode->GetData().m_bAnimationDebugPoseModifiersOff = m_bPoseModifiersOffRequested;
 #if defined(NORVES_ENABLE_IMGUI)
                 mode->GetData().m_bDebugImGui = m_bImGuiRequested;
+                mode->GetData().m_bFurMaterialEdit = s_bRendering3DTestExplicitImGui;
 #endif
                 mode->GetData().m_bStartupScanProps = s_bRendering3DTestScanProps;
                 mode->GetData().m_StressMegaInstanceCount = s_Rendering3DTestStressMegaInstances;

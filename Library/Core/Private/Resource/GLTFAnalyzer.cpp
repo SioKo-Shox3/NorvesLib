@@ -1027,9 +1027,27 @@ namespace NorvesLib::Core::ResourceIO
                     static_cast<unsigned int>(settingsResult.Result), static_cast<unsigned int>(settingsResult.Validation));
                 return false;
             }
+            String sidecarPath;
+            (void)Gltf::NativeSourcePathToUtf8(loadedImport.Path, sidecarPath);
+            std::replace(sidecarPath.begin(), sidecarPath.end(), '\\', '/');
             uint64_t settingsHash = 0;
             if (loadedImport.bPresent)
             {
+                if (loadedImport.Settings.Repair.bRequested)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
+                        "repair", sidecarPath.c_str());
+                }
+                if (loadedImport.Settings.Lod.bRequested)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
+                        "lod", sidecarPath.c_str());
+                }
+                if (loadedImport.Settings.Collision.Mode != AssetImport::CollisionImportMode::None)
+                {
+                    NORVES_LOG_WARNING("GLTFAnalyzer", "IMPORT_SETTINGS_COOK_ONLY section=%s path=%s",
+                        "collision", sidecarPath.c_str());
+                }
                 const auto transformed = AssetImport::ApplyImportTransform(
                     {reinterpret_cast<uint8_t*>(vertices.data()), vertices.size() * sizeof(Rendering::Mesh3DVertex)},
                     vertices.size(), layout, indices, loadedImport.Settings);
@@ -1042,9 +1060,6 @@ namespace NorvesLib::Core::ResourceIO
                 settingsHash = AssetImport::AppendImportSettingsHash(
                     Asset::AssetPackageFormatV1::Fnv1a64OffsetBasis, true, loadedImport.Settings).Value;
             }
-            String sidecarPath;
-            (void)Gltf::NativeSourcePathToUtf8(loadedImport.Path, sidecarPath);
-            std::replace(sidecarPath.begin(), sidecarPath.end(), '\\', '/');
             NORVES_LOG_INFO("AssetLoadProfile",
                 "stage=gltf_import_settings role=%s request_id=%u sidecar=\"%s\" present=%d settings_hash=%llu",
                 role, static_cast<unsigned int>(requestId), sidecarPath.c_str(),

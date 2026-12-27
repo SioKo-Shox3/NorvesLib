@@ -15,12 +15,18 @@ namespace NorvesLib::Modules::Audio
     // 1 voice に渡せる PCM のバイト数の上限。全バックエンドで共通とし、XAudio2 の単一バッファの上限以下に保つ。
     inline constexpr uint64_t kAudioMaxVoicePcmBytes = 0x80000000ull;
 
-    // サービスの CreateVoice と SoundSystem の 3D 再生開始時に、PCM のバイト数、ピッチの上限、開始フレーム、ループ区間、リバーブの送りの量を検査する。
+    // サービスと SoundSystem が再生前に、1 回に送る PCM のバイト数と再生の指定を検査する。
     [[nodiscard]] bool IsPlayableVoiceDesc(uint64_t frameCount, uint64_t pcmBytes, const AudioVoiceDesc& desc) noexcept;
 }
 
 namespace NorvesLib::Modules::Audio::Private
 {
+    // ストリームは復号した PCM をチャンク単位で送る。
+    [[nodiscard]] constexpr uint64_t GetStreamChunkBytes(const AudioPcmFormat& format) noexcept
+    {
+        return static_cast<uint64_t>(kAudioStreamChunkFrames) * format.BlockAlignment;
+    }
+
     class AudioOcclusionUpdater;
 
     // モジュールがサービスの遮蔽更新器を借りるための内部の口。

@@ -1,5 +1,6 @@
 ﻿// 単体cookのpackage/manifest/IO/自己検証。bodyのbyte生成規則は従来通り。
 #include "AssetCookOutput.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedTerrainFormat.h"
 #include "Asset/CookedVideoFormat.h"
 #include "NativeCookPath.h"
@@ -801,8 +802,19 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
 
         outPath = NorvesLib::Core::Container::AnsiString(relativePath.generic_string().c_str());
-        if (!NormalizeSkeletalManifestPath(outPath, outPath, error))
+        Core::Container::AnsiString normalizedCookedPackage;
+        if (!NormalizeSkeletalManifestPath(outPath, normalizedCookedPackage, error))
         {
+            return false;
+        }
+
+        if (normalizedCookedPackage != outPath)
+        {
+            error = Utf8Text(u8"--out に指定した相対パス「");
+            error += outPath.c_str();
+            error += Utf8Text(u8"」は、マニフェストには「");
+            error += normalizedCookedPackage.c_str();
+            error += Utf8Text(u8"」として記録されます。マニフェストのフォルダ直下の Assets/ を避けて、--out に別のパスを指定してください。");
             return false;
         }
 
@@ -1026,15 +1038,110 @@ namespace NorvesLib::Tools::AssetCook::Detail
         return true;
     }
 
+    namespace
+    {
+        bool IsReplacedManifestReference(
+            const Core::Asset::AssetCookedReference& reference,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming)
+        {
+            return std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
+            {
+                return HasSameManifestKey(reference, replacement);
+            });
+        }
+
+        bool SameManifestPackageFile(const std::filesystem::path& left, const std::filesystem::path& right)
+        {
+#if defined(_WIN32)
+            const bool bSamePath = CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+            const bool bSamePath = left == right;
+#endif
+            if (bSamePath)
+            {
+                return true;
+            }
+
+            // パスが違ってもハードリンクなら同じファイル。未作成などで比較できない場合は除く。
+            std::error_code ec;
+            return std::filesystem::equivalent(left, right, ec) && !ec;
+        }
+
+        bool CheckRetainedManifestPackages(
+            const std::filesystem::path& parent,
+            const Core::Asset::AssetManifest& manifest,
+            Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
+            std::string& error)
+        {
+            if (manifest.GetReferenceCount() == 0)
+            {
+                return true;
+            }
+
+            const auto resolve = [&](const Core::Container::AnsiString& package, std::filesystem::path& canonical)
+            {
+                // マニフェスト内の相対パスは ASCII。親フォルダは OS のパスのまま扱う。
+                const auto path = parent / std::filesystem::path(package.begin(), package.end());
+                std::error_code ec;
+                canonical = std::filesystem::weakly_canonical(path, ec);
+                if (ec)
+                {
+                    error = Utf8Text(u8"パッケージ「");
+                    error += package.c_str();
+                    error += Utf8Text(u8"」のパスを確認できませんでした。");
+                    return false;
+                }
+                return true;
+            };
+
+            Core::Container::VariableArray<std::filesystem::path> outputs(incoming.size());
+            for (size_t index = 0; index < incoming.size(); ++index)
+            {
+                if (!resolve(incoming[index].CookedPackage, outputs[index]))
+                {
+                    return false;
+                }
+            }
+
+            for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
+            {
+                const auto& retained = manifest.GetReference(index);
+                if (IsReplacedManifestReference(retained, incoming))
+                {
+                    continue;
+                }
+                std::filesystem::path retainedPath;
+                if (!resolve(retained.CookedPackage, retainedPath))
+                {
+                    return false;
+                }
+                for (const auto& output : outputs)
+                {
+                    if (SameManifestPackageFile(output, retainedPath))
+                    {
+                        error = Utf8Text(u8"パッケージ「");
+                        error += retained.CookedPackage.c_str();
+                        error += Utf8Text(u8"」は既存のアセット「");
+                        error += retained.LogicalPath.c_str();
+                        error += Utf8Text(u8"」が使っています。--out に別のパスを指定してください。");
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     bool BuildMergedManifestJson(
         const std::filesystem::path& manifestPath,
         NorvesLib::Core::Container::Span<const NorvesLib::Core::Asset::AssetCookedReference> incoming,
         NorvesLib::Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
-        if (incoming.empty() || incoming.data() == nullptr)
+        if (incoming.empty() ? !removeKey : incoming.data() == nullptr)
         {
-            error = "manifest update requires asset references";
+            error = "マニフェストの更新には追加する資産か削除するキーが必要です。";
             return false;
         }
         for (size_t index = 0; index < incoming.size(); ++index)
@@ -1049,18 +1156,20 @@ namespace NorvesLib::Tools::AssetCook::Detail
             }
         }
         Core::Asset::AssetManifest manifest;
-        if (!LoadExistingManifest(manifestPath, manifest, error))
+        if (!LoadExistingManifest(manifestPath, manifest, error) ||
+            !CheckRetainedManifestPackages(manifestPath.parent_path(), manifest, incoming, error))
         {
             return false;
         }
-        return MergeValidatedManifestReferences(manifest, incoming, outJson, error);
+        return MergeValidatedManifestReferences(manifest, incoming, outJson, error, removeKey);
     }
 
     bool MergeValidatedManifestReferences(
         const Core::Asset::AssetManifest& manifest,
         Core::Container::Span<const Core::Asset::AssetCookedReference> incoming,
         Core::Container::AnsiString& outJson,
-        std::string& error)
+        std::string& error,
+        const Core::Asset::AssetCookedReference* removeKey)
     {
         NorvesLib::Core::Container::VariableArray<NorvesLib::Core::Asset::AssetCookedReference> references;
         if (manifest.IsLoaded())
@@ -1074,11 +1183,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
             for (size_t index = 0; index < manifest.GetReferenceCount(); ++index)
             {
                 const auto& reference = manifest.GetReference(index);
-                const bool bReplaced = std::any_of(incoming.begin(), incoming.end(), [&](const auto& replacement)
-                {
-                    return HasSameManifestKey(reference, replacement);
-                });
-                if (!bReplaced)
+                if (!IsReplacedManifestReference(reference, incoming) &&
+                    !(removeKey && HasSameManifestKey(reference, *removeKey)))
                 {
                     references.push_back(reference);
                 }
@@ -1616,6 +1722,47 @@ namespace NorvesLib::Tools::AssetCook::Detail
         if (!parsed.Succeeded())
         {
             error = "self-validation failed: world cooked terrain parse failed";
+            return false;
+        }
+        return true;
+    }
+
+    bool ValidateFurMaterialAssetSystemOutput(
+        const std::filesystem::path& manifestPath,
+        const Core::Container::AnsiString& manifestJson,
+        const Core::Container::AnsiString& logicalPath,
+        const Core::Container::AnsiString& variant,
+        const Core::Container::VariableArray<uint8_t>& expectedPayload,
+        Core::Container::AnsiString& error)
+    {
+        Core::Container::AnsiString root, sourceName;
+        if (!EncodeCookPathUtf8(manifestPath.parent_path(), root) || !EncodeCookPathUtf8(manifestPath, sourceName))
+        {
+            error = "材質の manifest のパスを UTF-8 に変換できません。";
+            return false;
+        }
+        AssetSystem system(root);
+        if (!system.LoadManifestFromJsonText(ToCoreString(manifestJson), sourceName))
+        {
+            error = "出力した材質の manifest を読み込めません。";
+            return false;
+        }
+        const auto result = system.ResolveAsset(logicalPath, AssetKind::Material, variant);
+        if (result.Status != AssetResolveStatus::SuccessCooked || !result.UsedCooked())
+        {
+            error = "出力した材質をパッケージから読み込めません。";
+            return false;
+        }
+        if (!CompareSkeletalBytes(result.Blob.GetData(), result.Blob.GetSize(), expectedPayload))
+        {
+            error = "パッケージから読み込んだ材質が出力前のデータと一致しません。";
+            return false;
+        }
+        const auto parsed = Core::Asset::ParseCookedFurMaterial(result.Blob);
+        if (!parsed.Succeeded())
+        {
+            error = "パッケージ内の NVMAT を解析できません。";
+            error += Core::Asset::GetCookedFurMaterialParseStatusName(parsed.Status);
             return false;
         }
         return true;

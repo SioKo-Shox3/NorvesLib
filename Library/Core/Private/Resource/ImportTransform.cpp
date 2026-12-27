@@ -168,6 +168,7 @@ namespace NorvesLib::Core::AssetImport
             double Offset[3] = {};
             bool bFlipU = false;
             bool bFlipV = false;
+            bool bPreserveZeroNormals = false;
         };
         bool Intersects(size_t left, size_t leftSize, size_t right, size_t rightSize)
         {
@@ -276,18 +277,25 @@ namespace NorvesLib::Core::AssetImport
             {
                 return TransformResult::InvalidVertex;
             }
-            Rotate(plan, normal, rotatedNormal);
-            const double length = std::hypot(rotatedNormal[0], rotatedNormal[1], rotatedNormal[2]);
-            if (!std::isfinite(length) || length == 0.0)
+            if (plan.bPreserveZeroNormals && normal[0] == 0.0 && normal[1] == 0.0 && normal[2] == 0.0)
             {
-                return TransformResult::InvalidVertex;
+                output[3] = output[4] = output[5] = 0.0f;
             }
-            // 一様な正scaleでは逆転置のscale成分が正規化で消え、直交rotation/mirrorだけ残る。
-            for (size_t axis = 0; axis < 3; ++axis)
+            else
             {
-                if (!AsFloat(rotatedNormal[axis] / length, output[3 + axis]))
+                Rotate(plan, normal, rotatedNormal);
+                const double length = std::hypot(rotatedNormal[0], rotatedNormal[1], rotatedNormal[2]);
+                if (!std::isfinite(length) || length == 0.0)
                 {
-                    return TransformResult::Unrepresentable;
+                    return TransformResult::InvalidVertex;
+                }
+                // 一様な正scaleでは逆転置のscale成分が正規化で消え、直交rotation/mirrorだけ残る。
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    if (!AsFloat(rotatedNormal[axis] / length, output[3 + axis]))
+                    {
+                        return TransformResult::Unrepresentable;
+                    }
                 }
             }
             float uv[2];
@@ -306,7 +314,8 @@ namespace NorvesLib::Core::AssetImport
         return ValidateSettings(settings) == SettingsResult::Success &&
             settings.Up == SignedAxis::PositiveY && settings.Forward == SignedAxis::PositiveZ &&
             !settings.bMirrorX && settings.Origin == OriginMode::Keep &&
-            settings.Winding == WindingMode::Keep && !settings.bFlipU && !settings.bFlipV;
+            settings.Winding == WindingMode::Keep && !settings.bFlipU && !settings.bFlipV &&
+            !settings.Repair.bRequested && !settings.Lod.bRequested;
     }
 
     UniformImportScale ResolveUniformImportScale(const ImportSettings& settings,
@@ -412,6 +421,8 @@ namespace NorvesLib::Core::AssetImport
         BuildRotation(settings, plan);
         plan.bFlipU = settings.bFlipU;
         plan.bFlipV = settings.bFlipV;
+        plan.bPreserveZeroNormals = settings.Repair.bRequested &&
+            settings.Repair.RecomputeNormals == NormalRepairMode::Invalid;
         double minimum[3], maximum[3];
         ReadRotatedPosition(vertices.data(), layout.PositionOffset, plan, minimum);
         if (!Finite3(minimum))

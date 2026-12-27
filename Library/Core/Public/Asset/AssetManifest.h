@@ -23,7 +23,8 @@ namespace NorvesLib::Core::Asset
         Skeleton = 5,
         Animation = 6,
         World = 7,
-        // 8 と 9 は材質と衝突形状に割り振り済み。
+        Material = 8,
+        Collision = 9,
         Video = 10
     };
 

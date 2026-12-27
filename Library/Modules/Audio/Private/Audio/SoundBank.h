@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Audio/AudioClipLoader.h"
 #include "Audio/ISoundSystem.h"
 #include "Audio/SoundBankTypes.h"
 #include "Container/Span.h"
@@ -7,9 +8,8 @@
 
 namespace NorvesLib::Modules::Audio::Private
 {
-    // パスは呼び出し中だけ借用する。解決できない場合は空の共有ポインタを返す。
-    using SoundBankClipResolver = Core::Delegate<Core::Container::TSharedPtr<AudioClipResource>,
-                                                 const Core::Container::String&>;
+    // パスは呼び出し中だけ借りる。戻り値で読み込みの成否と失敗の理由を伝える。
+    using SoundBankClipResolver = Core::Delegate<AudioClipLoadResult, const Core::Container::String&, SoundClip&>;
 
     struct SoundBankParseResult
     {

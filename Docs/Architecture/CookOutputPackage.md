@@ -8,7 +8,7 @@ ValidateCookOutputPackageは、callerが用意した期待AssetCookedReference�
 - entryに記録されたhashとmanifestの数値CookedHash、および実payloadの再計算hash
 - raw.v0は空payloadと任意のprintable FourCCを許容
 - texture v0のRGBA8 sRGB/linear、RG8 linear、R8 linearを実parserのpixel/colorspaceで区別
-- audio は PCM16 のみを受け付ける。`nvaud.v0.pcm16` のエントリ種別は `Aud0`、`nvaud.v1.pcm16` は `Aud1` とする。`CookedVersion` と音声ヘッダの `FormatVersion` は v0 ではともに 0、v1 ではともに 1 とする。static meshはversion major 0、skeletalはversion minor 2
+- audio のエントリ種別は `nvaud.v0.pcm16` では `Aud0`、`nvaud.v1.pcm16` と `nvaud.v1.vorbis` では `Aud1` とする。`CookedVersion` と音声ヘッダの `FormatVersion` は v0 ではともに 0、v1 ではともに 1 とする。Vorbis では payload の全フレームを復号し、フレーム数・サンプルレート・チャンネル数を音声ヘッダの値と照合する。詳しくは [NVAUD の「manifest とパッケージ」](NVAUDv1.md#manifest-とパッケージ)を参照。static meshはversion major 0、skeletalはversion minor 2
 - skeletalのvertex/index/joint/clip/submesh/material slotの6数量を実parse結果と照合。metadata省略・旧4数量だけの参照は受理しない
 
 全package hashにはheader/table/name/paddingも含む。paddingだけが異なる正常packageは検証に成功し、hashが異なる。過去recordとの比較は呼出側で行う。FNVは増分用で暗号学的な改ざん保証ではない。

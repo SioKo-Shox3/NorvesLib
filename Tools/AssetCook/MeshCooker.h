@@ -4,8 +4,10 @@
 #include "Container/StringView.h"
 #include "Container/VariableArray.h"
 #include "Container/Span.h"
+#include "CollisionCook.h"
 #include "Resource/SkeletalImportOptions.h"
 #include "SkeletalImportReport.h"
+#include "MeshProcessing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -126,6 +128,11 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t RootPageMinLODLevel = 0;
         uint32_t MaxPageBytes = 0;
         uint32_t LargestGroupBytes = 0;
+        bool bRepaired = false;
+        MeshRepairReport Repair;
+        bool bSimplified = false;
+        MeshSimplifyReport Simplify;
+        CollisionCookResult Collision;
     };
 
     struct SkeletalCookResult
@@ -162,6 +169,8 @@ namespace NorvesLib::Tools::AssetCook
         Core::Container::VariableArray<ModelImageFingerprint> EmbeddedImages;
         // レポート用。nvmesh v0 の出力に使う glTF の画像番号を昇順で重複なく保持する。
         Core::Container::VariableArray<uint32_t> CookedImages;
+        bool bHasCollision = false;
+        uint64_t CollisionSourceHash = 0;
     };
     // 入力と設定のキャッシュ照合用。v0 は外部画像も読み、AO と金属度・粗さが別画像なら合成時にデコードする。
     // v1 は ARM の出力を決めるために画像を解析する。骨格モデルの画像はデコードしない。
@@ -335,6 +344,11 @@ namespace NorvesLib::Tools::AssetCook
         const std::filesystem::path &sourcePath, Core::Container::AnsiStringView logicalPath, MeshCookResult &outResult,
         Core::Container::AnsiString &error, const Core::AssetImport::ImportSettingsFileOptions *importOptions = nullptr,
         uint32_t fallbackMinTriangles = 0, uint32_t dagRootMaxClusters = 0);
+    // 静的メッシュの修復後、簡略化の前に衝突形状だけを作る。
+    [[nodiscard]] bool CookGltfCollisionNativePath(const uint8_t* sourceBytes, size_t sourceSize,
+        Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
+        Core::Container::AnsiStringView logicalPath, CollisionCookResult& outResult,
+        Core::Container::AnsiString& error, const Core::AssetImport::ImportSettingsFileOptions* importOptions);
     [[nodiscard]] bool CookGltfToNvskelNativePath(const uint8_t* sourceBytes, size_t sourceSize,
         Core::Container::AnsiStringView format, const std::filesystem::path& sourcePath,
         SkeletalCookResult& outResult, Core::Container::AnsiString& error,

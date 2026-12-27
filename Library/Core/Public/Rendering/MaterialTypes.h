@@ -689,6 +689,15 @@ namespace NorvesLib::Core::Rendering
         bool bAlphaMasked = false;
         float AlphaCutoff = 0.5f;
         float AlphaCoverageMultiplier = 1.0f;
+
+        /**
+         * @brief パストレーサーだけが読む、平均の色の面に加える線形色と粗さ。
+         *
+         * AverageSurfaceRoughness が 0 以上なら、アルベドの最も粗いミップ × ObjectColor
+         * + AverageSurfaceOffset を面の色とし、金属度を 0 にする。負なら通常の材質を使う。
+         */
+        float AverageSurfaceOffset[3] = {0.0f, 0.0f, 0.0f};
+        float AverageSurfaceRoughness = -1.0f;
     };
 
     inline RayTracingHitMaterialSnapshot MakeRayTracingHitMaterialSnapshot(
