@@ -4,6 +4,7 @@
 #include "FurMaterialEditView.h"
 #include "Rendering3DTestData.h"
 #include "Core/Public/Asset/AssetSystem.h"
+#include "Core/Public/Component/FurCoatComponent.h"
 #include "Core/Public/Component/SkinnedMeshComponent.h"
 #include "Core/Public/Debug/DebugConfig.h"
 #include "Core/Public/Logging/LogMacros.h"
@@ -56,6 +57,18 @@ namespace Game::GameModes
             return skins;
         }
 
+        // TickFurCoat が濡れ度を渡すのは、持ち主の最初のスキンだけ。
+        Component::FurCoatComponent* FindActiveCoatForSkin(const Skin& skin)
+        {
+            const auto* owner = skin.GetOwner();
+            if (!owner || !owner->IsActiveInHierarchy() || skin.IsPendingDestroy() || owner->GetComponent<Skin>() != &skin)
+            {
+                return nullptr;
+            }
+            auto* coat = owner->GetComponent<Component::FurCoatComponent>();
+            return coat && !coat->IsPendingDestroy() && coat->IsEnabled() ? coat : nullptr;
+        }
+
         AnsiString SkinLabel(const Skin& skin)
         {
             char id[48];
@@ -97,6 +110,28 @@ namespace Game::GameModes
 
         constexpr float kPositiveMin = 0.0001f;
         constexpr auto kLog = ImGuiSliderFlags_Logarithmic;
+
+        void DrawCylinderRain(FurDebugScene& scene, Component::FurCoatComponent& coat)
+        {
+            ImGui::SeparatorText("円筒の毛");
+            float rainRate = coat.GetRainRate();
+            if (ImGui::SliderFloat("雨量", &rainRate, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+            {
+                coat.SetRainRate(rainRate);
+            }
+            bool bOverCylinder = scene.IsRainShelterOverCylinder();
+            if (ImGui::Checkbox("雨宿りの体積を円筒に重ねる", &bOverCylinder))
+            {
+                scene.SetRainShelterOverCylinder(bOverCylinder);
+            }
+            bool bFrozen = coat.IsWetnessFrozen();
+            if (ImGui::Checkbox("濡れ度を固定する", &bFrozen))
+            {
+                coat.SetWetnessFrozen(bFrozen);
+            }
+            ImGui::Text("雨の当たり方  %.3f    濡れ度  %.3f", coat.GetRainExposure(), coat.GetWetness());
+            ImGui::Separator();
+        }
 
         void DrawShape(Sliders& edit, FurParams& p)
         {
@@ -380,6 +415,35 @@ namespace Game::GameModes
         }
 
         DrawSlot(*selected, material);
+        if (auto* coat = FindActiveCoatForSkin(*selected))
+        {
+            const auto rememberWetness = [this, coat, selected]()
+            {
+                m_OriginalCoatWetness.try_emplace(coat->GetComponentId(),
+                    CoatWetness{
+                        .OwnerId = coat->GetOwnerId(),
+                        .SkinId = selected->GetComponentId(),
+                        .Wetness = coat->GetWetness(),
+                        .SkinWetness = selected->GetFurWetness(),
+                        .bFrozen = coat->IsWetnessFrozen()});
+            };
+            float wetness = coat->GetWetness();
+            if (ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+            {
+                rememberWetness();
+                coat->SetWetness(wetness);
+                coat->SetWetnessFrozen(true);
+                // ポーズ中は TickFurCoat が動かないので、ここでスキンにも渡す。
+                selected->SetFurWetness(coat->GetWetness());
+            }
+            if (ImGui::Button("時間で変える"))
+            {
+                rememberWetness();
+                coat->SetWetnessFrozen(false);
+            }
+            return;
+        }
+
         const float previous = selected->GetShadingParams(0);
         float wetness = std::clamp(previous, 0.0f, 1.0f);
         bool changed = ImGui::SliderFloat("濡れ度（試験用）", &wetness, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
@@ -502,6 +566,13 @@ namespace Game::GameModes
             return;
         }
 
+        if (m_Data.m_FurDebug)
+        {
+            if (auto* coat = m_Data.m_FurDebug->GetCylinderCoat())
+            {
+                DrawCylinderRain(*m_Data.m_FurDebug, *coat);
+            }
+        }
         DrawLoad();
         if (m_Selected)
         {
@@ -547,8 +618,25 @@ namespace Game::GameModes
                 skin->SetShadingParams(0, wet->second);
             }
         }
+        for (const auto& [id, original] : m_OriginalCoatWetness)
+        {
+            auto* owner = m_World.FindEntityByObjectId(original.OwnerId);
+            auto* coat = owner ? owner->GetComponent<Component::FurCoatComponent>() : nullptr;
+            if (coat && !coat->IsPendingDestroy() && coat->GetComponentId() == id)
+            {
+                coat->SetWetness(original.Wetness);
+                coat->SetWetnessFrozen(original.bFrozen);
+                if (auto* skin = owner->GetComponent<Skin>(); skin && FindActiveCoatForSkin(*skin) == coat)
+                {
+                    // 部品を有効に戻した直後は、次の Tick までスキンの濡れ度が未指定のことがある。
+                    skin->SetFurWetness(skin->GetComponentId() == original.SkinId
+                        ? original.SkinWetness : coat->GetWetness());
+                }
+            }
+        }
         m_Slots.clear();
         m_OriginalWetness.clear();
+        m_OriginalCoatWetness.clear();
         m_Selected = nullptr;
         for (auto& [key, asset] : m_Assets)
         {

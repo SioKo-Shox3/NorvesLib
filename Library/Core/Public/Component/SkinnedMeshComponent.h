@@ -118,6 +118,15 @@ namespace NorvesLib::Core::Component
         /** @brief 世界空間の毛の力を取得する。未設定なら全成分が 0。 */
         const Math::Vector3& GetFurForce() const;
 
+        /**
+         * @brief Fur の材質を付けたスロットだけに毛の濡れ度を設定する。1 を超える値は 1 に収める。
+         * 指定すると、そのスロットでは SetShadingParams の P0 と材質の P0 より優先する。
+         * 負の値と NaN は未指定とし、従来どおり SetShadingParams の P0、材質の P0 の順に使う。
+         */
+        void SetFurWetness(float wetness);
+        /** @brief 毛の濡れ度を取得する。未指定なら -1 を返す。 */
+        float GetFurWetness() const;
+
         uint32_t GetMaterialSlotCount() const;
         int32_t FindMaterialSlot(Container::StringView name) const;
         [[nodiscard]] bool SetSlotMaterial(uint32_t slot, Rendering::MaterialHandle material);
@@ -247,6 +256,7 @@ namespace NorvesLib::Core::Component
         float m_ShadingParams[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
         float m_Opacity = 1.0f;
         Math::Vector3 m_FurForce{};
+        float m_FurWetness = -1.0f;
         uint32_t m_MinLod = 0;
         int32_t m_ForcedLod = -1;
         Skeletal::SkeletalMaterialBindings m_SlotMaterials;

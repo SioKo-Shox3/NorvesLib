@@ -4,8 +4,10 @@
 #include "Container/PointerTypes.h"
 #include "Container/String.h"
 #include "Container/StringView.h"
+#include "Container/VariableArray.h"
 #include "Delegate/Delegate.h"
 #include "Math/Transform.h"
+#include "Object/EntityHandle.h"
 #include "Physics/PhysicsTypes.h"
 #include "Scene/SurfaceTypes.h"
 
@@ -54,6 +56,10 @@ namespace NorvesLib::Modules::Physics
         Core::Scene::PhysicsCollisionMask GetCollisionMask() const { return m_CollisionMask; }
         uint64_t GetUserData() const { return m_UserData; }
         Core::Scene::ColliderHandle GetColliderHandle() const;
+        /// GameThread 専用。直前の固定ステップで、どちらかがトリガーの組として重なった相手のうち、
+        /// 今も登録されていて有効な EntityHandle を持つ相手を返す。通知の配送中はそのステップの組を参照する。
+        /// outEntities は呼び出しの最初に空にし、失敗した場合は空のまま返す。
+        EPhysicsResult GetOverlappingEntities(Core::Container::VariableArray<Core::EntityHandle>& outEntities) const;
         EPhysicsResult AddOnOverlapBegin(Core::Delegate<void, const PhysicsContactEvent&> callback, PhysicsCallbackHandle& outHandle);
         EPhysicsResult RemoveOnOverlapBegin(PhysicsCallbackHandle handle);
         EPhysicsResult AddOnOverlapEnd(Core::Delegate<void, const PhysicsContactEvent&> callback, PhysicsCallbackHandle& outHandle);

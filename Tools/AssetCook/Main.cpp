@@ -742,6 +742,8 @@ namespace
             << "入力の精度: [--require-16bit]（height16・rg16 の 8bit 入力を拒否）\n"
             << "model・audio の取り込み設定: [--import-settings <file>] [--require-sidecar] または [--no-sidecar]\n"
             << "model のみ: [--skip-if-unchanged]\n"
+            << "  --model-textures=rgba8  モデルの材質画像を無圧縮の RGBA8 で出力\n"
+            << "  --model-external-images=reference  外部画像を焼かずに元の論理パスを材質に残す（nvmesh v0 と lodgraph）\n"
             << "Skeletal import: [--skin-influences strict|reduce] [--skin-warn-dropped-weight 0..1] [--skin-fail-dropped-weight 0..1]\n"
             << "Cubic bake: [--cubicspline reject|bake] [--cubic-translation-tolerance meters] [--cubic-rotation-tolerance-deg degrees] [--cubic-scale-tolerance value]\n"
             << "Bake budgets: [--cubic-max-depth 0..24] [--cubic-max-channel-samples 2..1048576] [--cubic-max-asset-samples 2..4194304]\n"

@@ -59,11 +59,11 @@ namespace NorvesLib::Core::ResourceIO
                     reason += roles[i];
                     return false;
                 }
-                if (!ModelStaging::ValidateImportedTexture(prepared[i].Payload->Texture,
-                                                          (i == 0 || i == 3) ? Asset::CookedTextureColorSpace::SRGB
-                                                                             : Asset::CookedTextureColorSpace::Linear,
-                                                          i == 0 && source.Alpha == ModelStaging::ImportedAlphaMode::Opaque,
-                                                          reason))
+                const auto textureRole = static_cast<ModelStaging::ImportedTextureRole>(i);
+                const bool bRequireOpaqueAlpha = textureRole == ModelStaging::ImportedTextureRole::Albedo &&
+                                                 source.Alpha == ModelStaging::ImportedAlphaMode::Opaque;
+                if (!ModelStaging::ValidateImportedTexture(prepared[i].Payload->Texture, textureRole,
+                                                           bRequireOpaqueAlpha, reason))
                 {
                     reason += " role=";
                     reason += roles[i];
@@ -72,6 +72,7 @@ namespace NorvesLib::Core::ResourceIO
             }
 
             ModelStaging::ImportedArmChannels arm;
+            bool bCompressedArm = false;
             if (source.ArmMask != 0)
             {
                 if (!prepared[2].Payload)
@@ -79,7 +80,9 @@ namespace NorvesLib::Core::ResourceIO
                     reason = "imported_opaque: cooked_texture_required role=arm";
                     return false;
                 }
-                if (!ModelStaging::SplitImportedArmChannels(prepared[2].Payload->Texture, source.ArmMask, arm, reason))
+                const auto& texture = prepared[2].Payload->Texture;
+                bCompressedArm = Asset::IsCookedTextureBlockCompressed(texture.PixelFormat);
+                if (!bCompressedArm && !ModelStaging::SplitImportedArmChannels(texture, source.ArmMask, arm, reason))
                 {
                     return false;
                 }
@@ -96,10 +99,11 @@ namespace NorvesLib::Core::ResourceIO
             }
 
             Rendering::ScopedTextureCreateUploadProfileRole profileRole(TextureRole);
-            Rendering::TextureHandle* standard[] = {&data.AlbedoTexture, &data.NormalTexture};
-            for (size_t i = 0; i < 2; ++i)
+            Rendering::TextureHandle* standard[] = {&data.AlbedoTexture, &data.NormalTexture,
+                                                    &data.ORMTexture, &data.EmissiveTexture};
+            for (size_t i = 0; i < 4; ++i)
             {
-                if (!prepared[i].Payload)
+                if (!prepared[i].Payload || (i == 2 && !bCompressedArm))
                 {
                     continue;
                 }
@@ -112,15 +116,16 @@ namespace NorvesLib::Core::ResourceIO
                 }
             }
 
-            if (prepared[3].Payload)
+            if (data.NormalTexture.IsValid())
             {
-                data.EmissiveTexture =
-                    textures.FinalizePreparedTextureAsset(prepared[3], TextureRole, TextureRequestId);
-                if (!data.EmissiveTexture.IsValid())
-                {
-                    reason = "imported_opaque: texture_finalize role=emissive";
-                    return false;
-                }
+                const auto normal = textures.GetRHITexturePtr(data.NormalTexture);
+                data.bNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
+            }
+
+            // 圧縮した ORM は、マスクにない成分の定数も焼き込んであるので 1 枚で使う。
+            if (bCompressedArm)
+            {
+                return true;
             }
 
             Rendering::TextureHandle* channels[] = {&data.AOTexture, &data.RoughnessTexture, &data.MetallicTexture};

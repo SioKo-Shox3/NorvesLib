@@ -14,7 +14,8 @@ namespace NorvesLib::Tools::AssetCook
     {
         bool bAnalyzed = false; // model・skeletal の payload を解析した。
         ModelAnalysisResult Geometry;
-        // 材質が参照するテクスチャの論理パス。重複なし・辞書順。
+        // 材質が参照するテクスチャのうち、欠落を調べるものの論理パス（重複なし・辞書順）。
+        // nvmesh v0 では出力に使った画像を除く。
         Core::Container::VariableArray<Core::Container::AnsiString> ReferencedTextures;
         bool bTextureReferencesKnown = false; // 参照が 0 件の場合と、参照を取得できなかった場合を区別する。
     };

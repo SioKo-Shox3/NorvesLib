@@ -50,7 +50,14 @@ namespace NorvesLib::Tools::AssetCook
     [[nodiscard]] const char *GetTextureUsageName(TextureUsage usage) noexcept;
     // マニフェストの format 欄に書く名前(例: nvtex.v0.2.bc7.srgb)。
     [[nodiscard]] const char *GetTextureUsageManifestFormat(TextureUsage usage) noexcept;
+    // マニフェストの形式名に対応する用途を返す。未対応なら outUsage は変更しない。
+    [[nodiscard]] bool TryGetTextureUsageFromManifestFormat(Core::Container::AnsiStringView format,
+                                                            TextureUsage& outUsage) noexcept;
     [[nodiscard]] const char *GetTextureUsageManifestFormat(TextureUsage usage, TextureFormatOverride format) noexcept;
+
+    // 骨格モデル用の BC7・BC5 の形式名と寸法から、画素を作らずに NVTEX v0.2 全体のバイト数を求める。
+    [[nodiscard]] bool MeasureNvtexBytes(Core::Container::AnsiStringView format, uint32_t width, uint32_t height,
+                                         uint64_t &outBytes) noexcept;
 
     struct TextureSourceImage
     {
@@ -96,6 +103,11 @@ namespace NorvesLib::Tools::AssetCook
                                            const TextureUsageCookParams &params,
                                            TextureCookResult &outResult,
                                            ErrorString &error);
+
+    // 詰めた RGBA8 を用途に応じて NVTEX v0.2 に焼く。Orm は詰め済み、Height16 は受け付けない。
+    [[nodiscard]] bool CookRgba8ForUsage(Core::Container::Span<const uint8_t> pixels, uint32_t width, uint32_t height,
+                                         const TextureUsageCookParams& params, TextureCookResult& out,
+                                         Core::Container::AnsiString& error);
 
     struct DecodedTextureRgba8
     {
