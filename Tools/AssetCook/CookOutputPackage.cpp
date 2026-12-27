@@ -60,7 +60,20 @@ namespace NorvesLib::Tools::AssetCook
             // 異常の集計不能は package の検証結果を変えない。
             out.bAnalyzed = AnalyzeModelGeometry(input, out.Geometry, analysisError);
         }
-        void CollectTextures(const CookedMeshData& mesh, CookModelAnomalies& out)
+        void AppendTextures(const Core::Skeletal::SkinMeshV1Data& mesh, CookModelAnomalies& out)
+        {
+            for (const auto& material : mesh.Materials)
+            {
+                for (const auto& texture : material.Textures)
+                {
+                    if (!texture.empty())
+                    {
+                        out.ReferencedTextures.push_back(texture);
+                    }
+                }
+            }
+        }
+        void AppendTextures(const CookedMeshData& mesh, CookModelAnomalies& out)
         {
             for (const auto& material : mesh.Materials)
             {
@@ -74,9 +87,24 @@ namespace NorvesLib::Tools::AssetCook
                     }
                 }
             }
+        }
+        template <typename Mesh>
+        void CollectTextures(const Mesh& mesh, CookModelAnomalies& out)
+        {
             auto& textures = out.ReferencedTextures;
-            std::sort(textures.begin(), textures.end());
-            textures.erase(std::unique(textures.begin(), textures.end()), textures.end());
+            try
+            {
+                AppendTextures(mesh, out);
+                std::sort(textures.begin(), textures.end());
+                textures.erase(std::unique(textures.begin(), textures.end()), textures.end());
+                out.bTextureReferencesKnown = true;
+            }
+            catch (...)
+            {
+                // 材質の集計に失敗しても、パッケージの検証結果と頂点の解析結果は保持する。
+                textures.clear();
+                out.bTextureReferencesKnown = false;
+            }
         }
         bool Profile(const AssetCookedReference& row, const AssetBlob& payload, CookAssetMetrics& metrics,
                      AnsiString& error)
@@ -112,6 +140,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         const auto& data = *mesh.GetData();
                         AnalyzeVertices<true>(data.Vertices, data.Indices, metrics.Anomalies);
+                        CollectTextures(data, metrics.Anomalies);
                     }
                 }
                 return true;

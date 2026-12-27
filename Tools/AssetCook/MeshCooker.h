@@ -299,6 +299,11 @@ namespace NorvesLib::Tools::AssetCook
         const Core::AssetImport::ImportSettingsFileOptions* importOptions = nullptr,
         const Core::Skeletal::SkeletalGltfDecodeOptions* decodeOptions = nullptr,
         const ClipOptimizeCookOptions* clipOptimize = nullptr);
+    // 骨格 v0 の入力で実際に使う材質から、テクスチャの論理パスを重複なく辞書順に集める。
+    [[nodiscard]] bool CollectSkeletalV0TextureReferences(
+        Core::Container::Span<const uint8_t> source, const std::filesystem::path& sourcePath,
+        Core::Container::AnsiStringView logicalPath, Core::Container::VariableArray<Core::Container::AnsiString>& out,
+        Core::Container::AnsiString& error);
     [[nodiscard]] bool CookGltfToNvmeshNativePath(
         const uint8_t *sourceBytes, size_t sourceSize, Core::Container::AnsiStringView format,
         const std::filesystem::path &sourcePath, Core::Container::AnsiStringView logicalPath, MeshCookResult &outResult,

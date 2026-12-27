@@ -13,6 +13,7 @@ namespace NorvesLib::Tools::AssetCook
         ModelAnalysisResult Geometry;
         // 材質が参照するテクスチャの論理パス。重複なし・辞書順。
         Core::Container::VariableArray<Core::Container::AnsiString> ReferencedTextures;
+        bool bTextureReferencesKnown = false; // 参照が 0 件の場合と、参照を取得できなかった場合を区別する。
     };
     struct CookAssetMetrics
     {
@@ -32,7 +33,7 @@ namespace NorvesLib::Tools::AssetCook
         CookAssetMetrics Metrics;
         CookAssetBudget Budget;
         Core::Container::VariableArray<Core::Container::AnsiString> MissingTextures;
-        bool bMissingTexturesKnown = false; // テクスチャの論理パスを持たない形式は不明。
+        bool bMissingTexturesKnown = false; // 材質の参照を照合できた行だけ真。骨格 v0 は入力から参照を読む。
         bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
         double LostWeightSum = 0, LostWeightMax = 0;
     };

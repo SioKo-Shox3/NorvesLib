@@ -20299,3 +20299,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: asset-set の spec に、縮約の方針を指定する欄は足さない。spec の形を変える別の仕事なので、このタスクには入れない。今は 5 本目以降の影響を持つ入力は拒否されるので、cook した骨格の行の失った重みは 0 になる。
   - 要起票: asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない。GR96 の設計案の種別ごとの `settings` に当たり、一覧に担当のタスクが無い。
   - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
+- U7 欠けたテクスチャを骨格付きモデルと予算超過の実行でも正しく出す: 着地(直し 1 回)

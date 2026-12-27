@@ -32,7 +32,7 @@ The final manifest defaults to:
 
 ## 一括 cook のレポート
 
-spec v2 の `--asset-set` は、各実行の `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に、資産ごとの状態・統計・予算・異常を記録する。`cooked` と `skipped` はいずれも cooked package を解析するため、package から求める異常値を記録する。解析対象は nvmesh v0/v1、nvskel v0、rig split の skinmesh で、それ以外の kind や解析できなかった行の `anomalies` は `null`。
+spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算・異常を `<RuntimeRoot>.reports/<実行識別子>/cook_report.json` と `cook_report.md` に記録する。`cooked` と `skipped` のどちらでも、nvmesh v0/v1、骨格 v0（nvskel v0）、骨格 v1（nvskel v1 の skinmesh）のパッケージを解析する。対象外の種別や解析できなかった行の `anomalies` は `null` になる。
 
 `anomalies` の各欄は次のとおり。件数は対象となる頂点・三角形または texel を数え、利用できない属性の欄は `null` になる。
 
@@ -40,11 +40,16 @@ spec v2 の `--asset-set` は、各実行の `<RuntimeRoot>.reports/<実行識�
 - `zero_area_triangles`: 面積が 0 または非有限の三角形数。
 - `uv_out_of_range`: UV が `[0,1]` の範囲外または非有限である頂点数。UV がないときは `null`。
 - `uv_covered_texels`: UV 三角形が覆う texel 数。`uv_overlapped_texels` は 2 枚以上に覆われた texel 数で、`uv_overlap_ratio` は覆われた texel に対する重複 texel の比率（被覆が 0 のときは 0）。UV がないときは 3 欄とも `null`。texel 中心と top-left 規則でラスタ化し、`[0,1]²` の外は数えない。
-- `weight_sum_off`: 正の影響を持ち、重みの合計が 1 から外れた、または非有限の重みを含む頂点数。`zero_influence` は正の重みがない頂点数。影響データがないときは両方 `null`。
+- `weight_sum_off` は重みの合計と 1 の差が許容差を超える頂点と、非有限の重みを含む頂点を数える。`zero_influence` は正の重みがない頂点を数える。両者は独立に判定するため、正の重みがない頂点は両方に含まれる。影響データがないときは両方 `null`。
 - `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
-- `lost_weight_sum`・`lost_weight_max`: cook の重み削減で失った重みの合計と、1 頂点あたりの最大値。これらは入力の cook 時だけに得られ、対象の skeletal を `cooked` した行で記録する。Strict で cook した場合は 0、`skipped` や対象外、取得できなかった場合は `null`。
+- `lost_weight_sum` と `lost_weight_max` は影響の縮約で失った重みの合計と、1 頂点あたりの最大値を示す。骨格 v0・v1 の `cooked` の行には、実際の cook で入力をデコードした結果を記録する。予算超過で終わっても値は残る。asset-set の spec には縮約の方針を指定する欄がなく、現在は常に `Strict` で 5 本目以降の影響を持つ入力を拒否する。このため、骨格を cook した行では両方とも 0 になる。`skipped` の行や nvmesh の行では両方 `null`。
 
-各行の `missing_textures` は、解析した model の nvmesh の材質参照から、spec のどの entry の論理パスにも、manifest の texture にも存在しない論理パスだけを列挙する。たとえば source に画像があっても、対応する texture を cook せず、これらの論理パスにも存在しなければ列挙される。欠落がなければ空配列。skeletal の材質枠はテクスチャの論理パスを持たないため `null`、対象外や判定できなかった行も `null` になる。
+各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
+
+nvmesh と骨格 v1 ではパッケージの材質から参照を読み取る。骨格 v0 では入力の glTF を読み直し、メッシュの primitive が使う材質の参照を調べる。入力のサイズまたはハッシュが計画時と異なる場合は、その行だけ `null` になる。
+
+予算超過で終わっても、処理済みの `cooked` と `skipped` の行には照合結果が残る。初回で manifest がなければ今回の出力計画だけで照合する。欠落がなければ `[]`、対象外の種別や解析・照合ができなかった行は `null` になる。既存の manifest を読み取れない場合や解析できない場合は全行の `missing_textures` が `null` になる。
+
 外部画像の source ファイル自体がない場合は依存関係の収集で cook が失敗し、その画像は `missing_textures` に報告されない。
 
 法線の長さと重みの合計の許容差はそれぞれ `1e-3`、UV ラスタは `1024×1024`、重みの量子化は 8 bit。これらは要件の設計案における**仮の値**である。異常の検出は警告として扱い、終了コードを変えない。予算超過時の終了コード `2` とは別である。
