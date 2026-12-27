@@ -21153,15 +21153,23 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
 - Next: ランナーの評価。
 - Notes: なし。
-- U1 モデルの隣の取り込み設定を変更の検出に含める: 着地(直し 0 回)
 
-## 2026-12-27 G17-GR81-COOK-ENTRY-P1（run 20261227-210135 の反復 1、完了）
-- Done: `Scripts/CookAssets.ps1` が、モデルの隣の取り込み設定（`<source_path>.import.json`）だけを変えたときも、そのモデルを焼き直すようにした（81dfb81b7）。`generate` の無いモデルで、このファイルが在るときだけ、変更の検出に使う並び `$stampTexts` の最後に足す。冒頭の「差分クック」の説明にも書いた。
-- コードを読んで確かめたこと（スクリプトは実行していない）:
-  - 設定が在るとき: `Invoke-CookEntry` が、並びの各ファイルのパスと中身のハッシュを印の元に入れる。設定を足す・変える・消すのどれでも印が変わり、`-Force` なしで焼き直しに進む。`-CheckStamps` は、焼いた結果と状態ファイルが在って読めれば `stale` を出す。
-  - 設定が無いとき: 並びに何も足さないので、印の元の文字列は前と同じ。`-SourceTexts` は変えていないので、`COOK_ASSETS missing=` にも数えない。追跡中の `.import.json` は 0 件で、この直しで焼き直しになる追跡中の資産は無い。
-  - `generate` を持つモデルと、textures・worlds の印を作る処理は変えていない。`SingleAssetCook.cpp` の `generate` の分岐は、取り込み設定を受け取らない関数だけを呼ぶ。
-- 証拠: `AssetCook` の Debug のビルドが終了コード 0（`.harness/runs/20261227-210135/verify-1.txt`）。
-- 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
+- U1 エラー表示の接頭辞 texture_asset_set: を 1 行に 1 回だけにする: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS-P2-P1（run 20261227-205806 の反復 1、完了）
+
+- Done: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set: ` が 1 行に 1 回だけ出るようにした。
+  - `TextureAssetSetCli.cpp` の `reject` は、理由の先頭に接頭辞があれば足さず、無いときだけ足す。
+  - `TextureAssetSetCook.cpp` は、generators の失敗と「元画像のパスが不正です」の 2 か所で、理由の先頭の接頭辞を除いてからつなぐ。
+- `reject` に渡る理由の出どころをコードで追った結果（実行はしていない）。どれも接頭辞は 1 回になる:
+  - `Fail`・`InvalidSpecField`: 先頭に 1 回付けて返す。`reject` は足さない。`kind` の誤りは `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` になる。
+  - `ResolveTextureCliPath`: `Fail` を通る理由は先頭に 1 回付き、`NormalizeCookGuardLocator` の理由には付かない。付かないものには `reject` が 1 回足す。
+  - `TextureAssetSetOutput.cpp`: 5 つの理由はどれも先頭に 1 回付く。`CookManagedOutputs.h` は別の文に入れ直さずに返す。
+  - generators: パスの解決の失敗だけ接頭辞付きで返る。`CookImpl` が除いてから 1 回付け、`reject` は足さない。
+  - 材質の参照先: 文の途中の理由から接頭辞を除く。文の先頭には無いので、`reject` が 1 回足す。
+  - 引数の誤り・例外の文・`cook_managed_store: ` などほかの理由: 接頭辞を含まないので、今までどおり `reject` が 1 回足す。
+- 理由の本文、終了コード、`--recover` の案内、予算超過の表示は変えていない。`cook_report.json` と `cook_report.md` に入る文も、上の 2 か所で重なりが消えるほかは同じ。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-205806/verify-1.txt`・`verify-2.txt`）。`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` は一致。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
 - Next: ランナーの評価。
 - Notes: なし。

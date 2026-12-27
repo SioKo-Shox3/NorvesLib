@@ -7941,7 +7941,7 @@
 - notes: 確かめの対象はロードマップ 1486〜1488 行（Blender の目視・cook → 実行の往復・ImGui）。四足の設定 `Scripts/Blender/configs/dog_fur_maps.json`（骨名の正規表現 → モード・符号・領域の表）と、四足のファーの材質 `Assets/Materials/Fur/dog.furmat.json` はこの項目で作る（`Y:/AI` の資産と焼いたマップの PNG はリポジトリに入れない。Handoff.md 4 節）。UNCERTAIN: CaptureScene.ps1 が出す Game のログの名前と置き場（上の `Game.log` は仮）と、`--texture-asset-root` を `=` の形で受けるか（`Scripts/Test-M9World.ps1:478` は空白で区切って渡す）・`--texture-asset-manifest` を併せて渡す要否は、`Scripts/CaptureScene.ps1` の出力の節を読んで合わせる。ImGui の重ね描きは撮影の経路に写らない（G3-GR10-ANIM-DEBUG-LAUNCH-CHECK の notes）ので、(3) はログと見た目の変化で確かめる。既定の起動画面が変わらないことは G6-GR34-FUR-CHECK で確かめる。要件 `#### GR91`。
 
 ## G6-GR35-WETNESS-STATE: 毛の濡れ度を雨量と雨の当たり方から時間で上げ下げする状態（厳密解の純関数）を FurCoatComponent に持たせ、スキンのインスタンスの値で描画へ渡し、雨宿りの体積で上がらないようにする
-- status: todo
+- status: blocked
 - after: G6-GR34-COAT-SCENE, G5-GR26-GBUFFER-CONTRACT, G5-GR26-MATERIAL-PARAMS, G5-GR26-LIGHTING-MODELS, G5-GR26-GBUFFER-PROGRAMS
 - gr: GR35
 - needs-gr: GR26
@@ -9442,15 +9442,16 @@
 - notes-board: AssetKind の番号は段階をまたいで次のとおりに割り振る(計画役ごとに決めた番号が重なったため): World = 7(G5。入れ済み)・Material = 8(G6-GR91)・Collision = 9(G17-GR81)・Video = 10(G14-GR127)。ほかの番号を使わない
 
 ## G17-GR81-COOK-ENTRY: 取り込み設定の collision 節で、静的と骨格つきの cook が衝突形状を当てはめて collision の資産を出し、マニフェストで引けるようにする
-- status: blocked
+- status: todo
 - after: G17-GR81-FIT-CORE, G17-GR80-SIMPLIFY, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR81
 - needs-gr: GR82, GR96
 - done-when: (1) 取り込み設定の `collision` 節を読む: `{mode: none|box|capsule|sphere|convex|compound|per_bone_capsules, box: {yawOnly, aabb}, capsule: {axis: up|pca, radiusPercentile}, compound: {maxParts, minVolumeRatio}, convex: {maxVertices}, perBone: {minWeight}}`。未知のキー・型違い・mode に合わない欄(box のときの capsule など)は拒否する。`per_bone_capsules` では `perBone` と `capsule.radiusPercentile` だけを受ける。既にある `collision` 節の値を変えても model の source_hash は変わらず、collision の entry の source_hash(入力＋取り込みの変換・修復の設定＋collision の設定＋当てはめの版)だけが変わる。設定ファイルの無い静的モデルに初めて設定ファイルを足すと model の source_hash が 1 度変わることと、骨格つきのモデルで空の `collision` 節と節の省略の source_hash が違うことは、前からの規則なので不合格にしない。
   (2) `AssetKind::Collision = 9`(`notes-board` の割り当て)と manifest の `kind` の文字列 `collision` を足し、解析と書き出しの両方で扱う。`Docs/Architecture/AssetFallbackPolicy.md` の kind の一覧を今の kind に合わせる。
-  (3) cook: 静的の cook と `--asset-set` の model の行は、取り込みの変換と修復の後・簡略化の前のメッシュで当てはめる。モデルの隣の別のパッケージ(静的は `<モデルのパッケージ>.collision.nvpkg`)に entry を 1 つ書き、同じ merged manifest に collision の参照を 1 件足す。論理パスは `<モデルの論理パス>.collision`。`mode: none`・空の節・節の無い入力は collision の entry を作らず、出力は変更前とバイト一致。骨格つきの cook(`--rig-split` と `--asset-set` の nvskel.v1 の skinmesh)は bind の姿勢で当てはめ、`per_bone_capsules` は関節の名前と影響を使う。旧 NVSKEL(v0)の cook での指定と、静的モデルへの `per_bone_capsules` は、理由を出して失敗する。cook のログ(`COLLISION_FIT` の 1 行: mode・形の数・各形の寸法〔凸包は頂点数と平面数〕・体積比・時間)と `cook_report` の行に結果を出す。
+  (3) cook: 静的の cook と `--asset-set` の model の行は、取り込みの変換と修復の後・簡略化の前のメッシュで当てはめる。モデルの隣の別のパッケージ(静的は `<モデルのパッケージ>.collision.nvpkg`)に entry を 1 つ書き、同じ merged manifest に collision の参照を 1 件足す。論理パスは `<モデルの論理パス>.collision`。`mode: none`・空の節・節の無い入力は collision の entry を作らず、出力は変更前とバイト一致。骨格つきの cook(`--rig-split` と `--asset-set` の nvskel.v1 の skinmesh)は bind の姿勢で当てはめ、`per_bone_capsules` は関節の名前と影響を使う。旧 NVSKEL(v0)の cook での指定と、静的モデルへの `per_bone_capsules` は、理由を出して失敗する。cook のログ(`COLLISION_FIT` の 1 行: mode・形の数・各形の寸法〔凸包は頂点数と平面数〕・体積比・時間)と `cook_report` の行に結果を出す。`Scripts/CookAssets.ps1` は、モデルの行に続く衝突形状の行を、並びの位置に関係なく 1 件だけ受け付ける。一覧の `package_name`(textures・models・worlds)の末尾が `.collision.nvpkg` か `.img<番号>.nvpkg`(大文字小文字の違いと、末尾の `.`・空白は無視する)なら、その項目を焼く前に、論理パスとパッケージ名の分かる理由を出して止まる。`collision` の設定の有無・一覧の並び・`-OnlyLogicalPath` に関わらず同じに扱う。それより前の項目を焼いた後に止まるのは、今の重複の検査と同じなのでよい。
   (4) 増分の判定: 静的モデルの単体の `--skip-if-unchanged` は、`collision` 節の値だけを変えたとき model を skip して collision だけを作り直し、節を外すと manifest から古い行を取り除く。`--asset-set` は入力の行ごとに判定するので、`collision` だけの変更でもその行のモデルを焼き直すが、モデルの中身と source_hash は変わらない。`--asset-set` で節を外した後に残ったパッケージのファイルがあると、節を書き戻したとき `new_output_requires_absence` で止まる。この 2 つは既知の限界として認め、`Docs/Architecture/AssetCookWorkflow.md` に動きと対処が書いてあればよい。
   (5) verify のビルドが通る。試験は足さず、回さない。`--asset-set` の実際の出力と `Scripts/CookAssets.ps1` の実行は、この PC では回せないのでコードとの照合でよい。
+  (6) 次は既知の限界か前からの動きなので不合格にしない: glTF の読み込みが受け付けない URI(ASCII 以外の文字を含む名前など)の画像を、出力先とハードリンクなどで結んだときの上書き。`Scripts/CookAssets.ps1` の一覧の出力先どうしを、ハードリンク・シンボリックリンク・短い名前で同じファイルにした場合。同スクリプトで印が一致してモデルのパッケージが在るとき、隣の衝突形状や画像のファイルが消えていても焼き直さないこと。`cook_report.json` で衝突形状を作らない行にも `"collision":null` が付くこと。
 - verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker Game -- /m:1`
 - paths: Library/Core/Public/Asset/AssetManifest.h, Library/Core/Private/Asset/AssetManifest.cpp, Library/Core/Private/Resource/ImportSettings.h, Library/Core/Private/Resource/ImportSettings.cpp, Library/Core/Private/Resource/ImportSettingsJson.cpp, Library/Core/Private/Resource/ImportSettingsHash.cpp, Library/Core/Private/Resource/CollisionImportSettings.h, Library/Core/Private/Resource/GLTFAnalyzer.cpp, Library/Core/CMakeLists.txt, Tools/AssetCook/CollisionCook.h, Tools/AssetCook/CollisionCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/RigSingleCook.cpp, Tools/AssetCook/RigSplitCook.h, Tools/AssetCook/RigSplitCook.cpp, Tools/AssetCook/RigSplitFileCook.cpp, Tools/AssetCook/TextureAssetSetCook.cpp, Tools/AssetCook/AssetCookOutput.h, Tools/AssetCook/AssetCookOutput.cpp, Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/CookBatchReport.h, Tools/AssetCook/CookBatchReport.cpp, Tools/AssetCook/SkeletalImportReport.h, Tools/AssetCook/CookManagedOutputs.h, Tools/AssetCook/ModelCookCache.h, Tools/AssetCook/ModelCookCache.cpp, Tools/AssetCook/CookCacheDecision.cpp, Tools/AssetCook/CookOutputPlan.h, Tools/AssetCook/CookOwnedState.cpp, Tools/AssetCook/CookOutputPackage.cpp, Tools/AssetCook/CMakeLists.txt, Scripts/CookAssets.ps1, Game/Bridge/NorvesLibBridgeAdapter.cpp, Docs/Architecture/ImportSettings.md, Docs/Architecture/NVCOLv0.md, Docs/Architecture/AssetFallbackPolicy.md, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
 - notes: GR81 の手順 (2)(5)（ロードマップ 3093・3099 行）。当てはめの入力は修復の後・簡略化の前のメッシュにする（ロードマップ 3085 行の順「import transform → repair → simplify → collision fit」は工程の並びで、簡略化の設定で衝突の形が変わらないよう、形は修復の出力から求める）。同じ取り込み設定と `MeshCooker.cpp` を G17-GR80-REPAIR・SIMPLIFY が触るので、その後にした。Bridge（`Game/Bridge/NorvesLibBridgeAdapter.cpp`）は `AssetKind` を使っているので、新しい kind を受けたときの扱いを確かめて、必要なら最小の差分で直す。危険地帯（アセットの形式・Public API）なので評価者を通す。試験を足す理由: collision の entry が増分の判定で取り残される・model の再 cook を巻き込むのは、古い当たりや cook の遅さとしてしか見えず黙って起きる。
@@ -11752,7 +11753,7 @@ TASK にした理由（判断の根拠）:
   `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
 
 ## G2-GR96-MODEL-ANALYSIS-P2-P1: `AssetCook --asset-set` のエラー表示で、接頭辞 `texture_asset_set:` を 1 行に 1 回だけ出す
-- status: todo
+- status: done
 - done-when: (1) `Tools/AssetCook/TextureAssetSetCli.cpp` の `reject` が、渡された理由の先頭に既に `texture_asset_set: ` があるときは接頭辞を足さず、無いときだけ足す。有効な spec v2 の 1 件目の資産の `kind` を未知の値に変えたとき、標準エラーの行が `AssetCook error: texture_asset_set: invalid spec field <欄の名前> index=0` の形になる。(2) `Tools/AssetCook/TextureAssetSetCook.cpp` で、接頭辞の付いた理由を別の文に入れ直す 2 か所も重ねない。generators の実行に失敗したときの `error = "texture_asset_set: "` と `runError` の連結と、`CollectMaterialTextures` の「元画像のパスが不正です」の後ろに付ける理由の 2 つ。どちらも、理由の先頭に接頭辞があればそれを除いてからつなぐ。(3) 接頭辞の重なり以外は変えない。接頭辞の無い理由（引数の誤り、`cook_managed_store: ...` など）の表示、理由の本文、終了コード、`--recover` の案内、予算超過の表示は今のまま。`cook_report.json` と `cook_report.md` のエラーも、(2) の 2 か所で重なりが消えるほかは今のまま。(4) `reject` に渡る理由の出どころ（`Fail`・`InvalidSpecField`・`ResolveTextureCliPath`・`TextureAssetSetOutput.cpp`・generators・材質の参照先）をコードで追い、どの行でも `texture_asset_set:` が 1 回だけになることを確かめ、`PROGRESS.md` に書く。(5) verify のビルドが通り、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致する。
 - verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
 - verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
@@ -11804,3 +11805,25 @@ TASK にした理由（判断の根拠）:
   - 9 つの部品を 1 つずつ直さず、原因の `AddComponent` を 1 か所直す。`Game/Gameplay/Audio/QuadrupedFootstepComponent.cpp` など、同じ早期の戻りを持つほかの部品にも効く。
   - World から外した Entity を別の World に加え直す場合は、このタスクの範囲に入れない。
   - 危険地帯(Object の寿命)なので評価者を通す。試験は足さない(決まり)。
+
+## G17-GR81-RUNTIME-BUILDER-P1: モデルの単体の cook が、出力先が元の glTF やその外部のバッファ・画像と同じファイルになるとき、何も書かずに理由を出して失敗するようにする
+- status: todo
+- after: G17-GR81-COOK-ENTRY
+- done-when: (1) 静的モデルの単体の cook（`nvmesh.v0.mesh3d.pnt.u32.clustered` と `nvmesh.v1.mesh3d.pnt.u32.lodgraph`。`--generate` の指定が無いもの）が、取り込み設定の `collision` 節の有無と、画像の埋め込みの有無に関係なく、書き出しの前に出力先と入力を比べる。出力先は、モデルのパッケージ・埋め込み画像のパッケージ・衝突形状のパッケージ・マニフェストのうち、その cook で書くもの全部。入力は、`--input` の glTF/GLB 本体・外部のバッファ・実在する外部の画像。1 つでも同じファイルなら、どのファイルも変えずに 0 以外で終わる。
+  (2) 旧 NVSKEL（`nvskel.v0.skinned.pnujiw.u32`）の単体の cook（`CookSkeletalModelAsset`）も、パッケージとマニフェストの出力先について (1) と同じ比べ方をし、重なれば何も書かずに失敗する。
+  (3) 同じファイルかどうかは、G17-GR81-COOK-ENTRY が入れた判定（正規化したパス・Windows の大文字小文字の違い・`std::filesystem::equivalent`）をそのまま使う。
+  (4) エラー文は日本語で、重なった入力のパスを示し、`--out` か `--manifest` に別のパスを指定するよう書く。
+  (5) 重ならない cook の動きは変えない。出力のバイト列・マニフェスト・`--skip-if-unchanged` の判定は今と同じで、外部の画像ファイルが無いモデルや、画像の URI を解決できないモデルは、今成功するものなら成功のままにする。`CookerRevisions.h` の版は上げない。
+  (6) `Docs/Architecture/AssetCookWorkflow.md` に、出力先を元のモデルやその外部のファイルと同じにすると cook が止まることを書く。
+  (7) (1)〜(5) を差分とコードを読んで確かめ、結果を `PROGRESS.md` に書く。Debug の `AssetCook` と `ImpostorBaker` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook ImpostorBaker -- /m:1`
+- paths: Tools/AssetCook/SingleAssetCook.cpp, Tools/AssetCook/MeshCooker.h, Tools/AssetCook/MeshCooker.cpp, Tools/AssetCook/CollisionCook.h, Docs/Architecture/AssetCookWorkflow.md, TASKS.md, PROGRESS.md
+- effort: high
+- from: G17-GR81-RUNTIME-BUILDER
+- notes: 元のモデルのデータが、成功の表示のまま壊れる不具合。報告は G17-GR81-COOK-ENTRY のブランチの `PROGRESS.md`（run 20261227-201415 の反復 2）にある。
+  - 実際の出力で確かめたもの: NVMESH v0 で、外部のバッファの URI を `out/main.nvpkg`、`--out` を同じファイルにすると、終了コード 0 で 400 バイトのバッファが 1,048 バイトのパッケージに変わる（実行枠 NorvesLib-1 の `.harness/relay/G17-GR81-COOK-ENTRY-U11-verify.txt` の 525〜534 行）。
+  - コードを読んで確かめたもの（実行はしていない）: 統合ブランチの `Tools/AssetCook/SingleAssetCook.cpp` の 922〜983 行は、画像を埋め込んでいないモデルで、取り込み設定ファイルとの重なりしか見ずに書き出す。このため `--out` が `--input` と同じときや、`--manifest` が外部のバッファと同じときも止まらない。lodgraph も同じ経路を通る。`CookSkeletalModelAsset` にも、入力と出力先を比べる処理が無い。
+  - G17-GR81-COOK-ENTRY を前提にする理由: そのブランチが同じ関数を作り替え、衝突形状を作るときだけ働く照合を入れている（`MeshCooker.cpp` の `RecordCollisionInputs`、`CollisionCookResult::ExternalInputPaths`、`SingleAssetCook.cpp` の `WriteModelPackages`）。先に直すと大きく衝突する。外部の入力の一覧を衝突形状の指定に関係なく集め、書き出しの経路が分かれる前に 1 か所で比べる形にすると、変更が小さく済む。
+  - `CaptureCookDependencySnapshot` をそのまま呼ばない。外部の画像が無いだけで失敗するので、(5) を満たせなくなる。
+  - 範囲に入れないもの: `nvmesh.v1.mesh3d.pnt.u32.clustered`・`--asset-set`・`--rig-split`・BVH とロール表を使う骨格の cook（どれも前から依存ファイルとの重なりを調べて止まる）、`--generate` の指定があるもの、モデル以外の種類、ASCII 以外の文字を含む画像の URI（glTF の読み込みが受け付けない）。
+  - 危険地帯（アセットの cook）なので評価者を通す。試験や確かめの台本は作らない・回さない。
