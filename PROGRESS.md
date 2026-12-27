@@ -20837,3 +20837,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。
 - Notes: 採った判断: 空の `settings` と空の `skin` は、対象の種別なら指定なしと同じに扱う。対象外の種別では空でも拒否する。片方の割合だけを書いて既定値と大小が逆転した場合も、単体 cook と同じく拒否する。
 - Notes: 限界: `1e999` のように `double` に入らない数は、共通の JSON の読み取りが `invalid_spec_json` で先に拒否するので、欄の名前と添字が付かない。通常のクリップの cook は頂点を読まないので、`JOINTS_1` があっても割合の検査は起きず、`animation` の行の `anomalies` は `null` のまま。リターゲットで寸法合わせなどの取り込み設定があるときは頂点も読み、割合を検査する。
+- U2 桁あふれの割合と未知のキーの拒否に、資産の添字と欄の名前を出す: 着地(直し 0 回)

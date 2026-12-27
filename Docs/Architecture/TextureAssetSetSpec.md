@@ -57,15 +57,19 @@ manifestに出るlogical/package/entry/variant/formatは既存単体CLIのASCII�
 | 拒否する場合 | `Field` | エラー |
 |---|---|---|
 | 対象外の資産に `settings` がある（空でも不可） | `settings` | `InvalidValue` |
-| `settings` に未知のキーがある | `unsupported_settings_field` | `InvalidValue` |
-| `skin` に未知のキーがある | `unsupported_settings_skin_field` | `InvalidValue` |
+| `settings` に未知のキーがある | `unsupported_settings_field` | `InvalidValue`。例えば 2 件目に `foo` と書くと、キー名を含めて `texture_asset_set: invalid spec field unsupported_settings_field settings.foo index=1` と表示する |
+| `skin` に未知のキーがある | `unsupported_settings_skin_field` | `InvalidValue`。例えば 2 件目に `influence` と書くと、キー名を含めて `texture_asset_set: invalid spec field unsupported_settings_skin_field settings.skin.influence index=1` と表示する |
 | `settings` または `skin` が重複、オブジェクト以外（`null` を含む） | `settings` または `settings.skin` | 順に `DuplicateField`、`InvalidType` |
 | `influences` が重複、文字列以外（`null` を含む）、許可した 2 値以外 | `settings.skin.influences` | 順に `DuplicateField`、`InvalidType`、`InvalidValue` |
 | 割合の欄が重複、数値以外（`null` を含む） | `settings.skin.warn_dropped_weight` または `settings.skin.fail_dropped_weight` | 順に `DuplicateField`、`InvalidType` |
 | `"reduce"` の指定なしで割合を書いた、または割合が非有限か範囲外 | `settings.skin.warn_dropped_weight` または `settings.skin.fail_dropped_weight` | `InvalidValue` |
 | 既定値を含めて警告の割合が拒否の割合を超える | `settings.skin` | `InvalidValue` |
 
-`TextureIndex` は `assets` の 0 始まりの添字。例えば 2 件目で割合が逆転すると `texture_asset_set: invalid spec field settings.skin index=1` と表示する。`generators` の要素で失敗したときはその要素の添字を使う。`TextureIndex` が `SIZE_MAX` のときは `index` を付けない。`1e999` のように `double` の範囲を超える数は JSON の読み取り時に `texture_asset_set: invalid_spec_json` で拒否するため、欄名と添字は付かない。
+`TextureIndex` は `assets` の 0 始まりの添字。例えば 2 件目で割合が逆転すると `texture_asset_set: invalid spec field settings.skin index=1` と表示する。`generators` の要素で失敗したときはその要素の添字を使う。`TextureIndex` が `SIZE_MAX` のときは `index` を付けない。
+
+同じ資産の `settings` と `skin` に未知のキーが複数あるときは、最初に書いたキーを親の欄の名前と一緒に表示する。印字できる ASCII 文字はそのまま表示し、改行は `\u000A`、漢字の「日」は `\u65E5` のように表す。この表記でキー名が 128 バイトを超えるときは、文字の途中で切れないように末尾を省き、`...` を付ける。
+
+割合に `1e999` や `1e-999` のような `double` で表せない数を書くと、欄の名前と資産の添字を表示して拒否する。例えば 2 件目の `fail_dropped_weight` が `1e999` なら `texture_asset_set: invalid spec field settings.skin.fail_dropped_weight index=1` と表示する。カンマの抜けなど、ほかにも JSON の構文に誤りがあるときは `texture_asset_set: invalid_spec_json` と表示する。
 
 ## spec v2 の generators
 

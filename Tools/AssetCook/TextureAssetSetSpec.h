@@ -54,6 +54,7 @@ namespace NorvesLib::Tools::AssetCook
         TextureAssetSetError Code = TextureAssetSetError::None;
         size_t TextureIndex = static_cast<size_t>(-1);
         const char* Field = "";
+        Core::Container::AnsiString UnknownKeyPath{};
         [[nodiscard]] bool Succeeded() const { return Code == TextureAssetSetError::None; }
     };
     // 成功時だけoutを置換。sourceの存在や出力先とのaliasは実行層が検査する。

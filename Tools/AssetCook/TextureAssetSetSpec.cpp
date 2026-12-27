@@ -1,5 +1,6 @@
 ﻿#include "TextureAssetSetSpec.h"
 #include "Text/JsonDocument.h"
+#include "Text/JsonUnicodeScalar.h"
 #include "Text/UnicodeText.h"
 #include "Asset/AssetManifest.h"
 #include "Asset/CookedAudioFormat.h"
@@ -86,7 +87,7 @@ namespace NorvesLib::Tools::AssetCook
             size_t begin = 0, end = 0;
             return TrimBounds(out, begin, end) ? Error::None : Error::InvalidValue;
         }
-        bool OnlyKeys(const JsonValue& object, const char* const* keys, size_t count)
+        const Core::Container::String* FirstUnknownKey(const JsonValue& object, const char* const* keys, size_t count)
         {
             for (size_t i = 0; i < object.GetObjectSize(); ++i)
             {
@@ -100,10 +101,56 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 if (!known)
                 {
-                    return false;
+                    return &object.GetMemberName(i);
                 }
             }
-            return true;
+            return nullptr;
+        }
+        bool OnlyKeys(const JsonValue& object, const char* const* keys, size_t count)
+        {
+            return FirstUnknownKey(object, keys, count) == nullptr;
+        }
+        AnsiString UnknownKeyPath(const char* prefix, const Core::Container::String& key)
+        {
+            constexpr size_t MaximumEscapedKeyBytes = 128;
+            constexpr char hex[] = "0123456789ABCDEF";
+            AnsiString path = prefix;
+            const size_t limit = path.size() + MaximumEscapedKeyBytes;
+            bool truncated = false;
+            using Unit = Core::Container::String::value_type;
+            const bool valid = Core::TextDetail::ForEachUnicodeScalar<Unit>({key.data(), key.size()}, [&](uint32_t scalar)
+            {
+                if (truncated)
+                {
+                    return;
+                }
+                const bool printable = scalar >= 0x20 && scalar <= 0x7e;
+                const auto encoded = Core::TextDetail::EncodeJsonUnicodeScalar<char16_t>(scalar);
+                // 補助文字のサロゲートペアも途中で切らない。
+                if (path.size() + (printable ? 1 : 6 * encoded.Count) > limit)
+                {
+                    truncated = true;
+                    return;
+                }
+                if (printable)
+                {
+                    path.push_back(static_cast<char>(scalar));
+                    return;
+                }
+                for (size_t i = 0; i < encoded.Count; ++i)
+                {
+                    path.append("\\u");
+                    for (int shift = 12; shift >= 0; shift -= 4)
+                    {
+                        path.push_back(hex[(encoded.Units[i] >> shift) & 0xf]);
+                    }
+                }
+            });
+            if (truncated || !valid)
+            {
+                path.append("...");
+            }
+            return path;
         }
         Error DroppedWeightField(const JsonValue& skin, const char* key, Core::Skeletal::SkeletalInfluencePolicy policy,
                                  double& out)
@@ -145,11 +192,6 @@ namespace NorvesLib::Tools::AssetCook
             if (!skin.IsObject())
             {
                 return {Error::InvalidType, index, "settings.skin"};
-            }
-            const char* keys[] = {"influences", "warn_dropped_weight", "fail_dropped_weight"};
-            if (!OnlyKeys(skin, keys, 3))
-            {
-                return {Error::InvalidValue, index, "unsupported_settings_skin_field"};
             }
             AnsiString influences;
             const auto policyError = StringField(skin, "influences", influences);
@@ -205,10 +247,25 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return {Error::InvalidValue, index, "settings"};
             }
-            const char* keys[] = {"skin"};
-            if (!OnlyKeys(settings, keys, 1))
+            // 両方の階層に未知のキーがあっても、先に書かれたものを報告する。
+            const char* skinKeys[] = {"influences", "warn_dropped_weight", "fail_dropped_weight"};
+            constexpr size_t skinKeyCount = sizeof(skinKeys) / sizeof(skinKeys[0]);
+            for (size_t i = 0; i < settings.GetObjectSize(); ++i)
             {
-                return {Error::InvalidValue, index, "unsupported_settings_field"};
+                const auto& key = settings.GetMemberName(i);
+                if (!KeyEquals(key, "skin"))
+                {
+                    return {Error::InvalidValue, index, "unsupported_settings_field", UnknownKeyPath("settings.", key)};
+                }
+                const auto value = settings.GetMemberValue(i);
+                if (value.IsObject())
+                {
+                    if (const auto* unknown = FirstUnknownKey(value, skinKeys, skinKeyCount))
+                    {
+                        return {Error::InvalidValue, index, "unsupported_settings_skin_field",
+                                UnknownKeyPath("settings.skin.", *unknown)};
+                    }
+                }
             }
             JsonValue skin;
             const auto skinError = Field(settings, "skin", skin);
