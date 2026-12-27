@@ -1,10 +1,12 @@
 ﻿#include "MeshProcessing.h"
 
+#include "CookMeshOptimizer.h"
 #include "GeometryInspection.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace NorvesLib::Tools::AssetCook
@@ -29,11 +31,21 @@ namespace NorvesLib::Tools::AssetCook
         using Core::Container::Span;
         using Core::Container::VariableArray;
 
-        bool Validate(const MeshRepairInput& input, const MeshRepairOptions& options, AnsiString& error)
+        MeshRepairInput WithDefaultGroup(MeshRepairInput mesh, MeshRepairGroup& whole)
+        {
+            if (mesh.Groups.empty())
+            {
+                whole = {0, static_cast<uint32_t>(mesh.Vertices.size()), 0, static_cast<uint32_t>(mesh.Indices.size())};
+                mesh.Groups = {&whole, 1};
+            }
+            return mesh;
+        }
+
+        bool ValidateBuffers(const MeshRepairInput& input, const char* emptyMessage, AnsiString& error)
         {
             if (!input.Vertices.data() || input.Vertices.empty() || !input.Indices.data() || input.Indices.empty())
             {
-                error = "修復するメッシュに頂点または索引がありません。";
+                error = emptyMessage;
                 return false;
             }
             if (input.Vertices.size() > UINT32_MAX || input.Indices.size() > UINT32_MAX)
@@ -52,6 +64,17 @@ namespace NorvesLib::Tools::AssetCook
                 error = "追加属性の数が頂点数と頂点ごとの属性数の積に一致しません。";
                 return false;
             }
+            return true;
+        }
+
+        bool ValidateGeometry(const MeshRepairInput& input, bool bRequireFiniteNormals, AnsiString& error);
+
+        bool Validate(const MeshRepairInput& input, const MeshRepairOptions& options, AnsiString& error)
+        {
+            if (!ValidateBuffers(input, "修復するメッシュに頂点または索引がありません。", error))
+            {
+                return false;
+            }
             const double ratio = options.MaxComponentAreaRatio;
             if (!std::isfinite(ratio) || ratio < 0 || ratio >= 1 ||
                 (options.bDropSmallComponents && (options.MaxComponentTriangles == 0 || ratio == 0)))
@@ -59,6 +82,39 @@ namespace NorvesLib::Tools::AssetCook
                 error = "小さな成分を除くには、三角形数の上限を 1 以上、面積比の上限を 0 より大きく 1 未満にしてください。";
                 return false;
             }
+            return ValidateGeometry(input, false, error);
+        }
+
+        bool Validate(const MeshRepairInput& input, const MeshSimplifyOptions& options, AnsiString& error)
+        {
+            if (!ValidateBuffers(input, "簡略化するメッシュに頂点または索引がありません。", error))
+            {
+                return false;
+            }
+            const double ratio = options.TargetRatio;
+            const bool byCount = options.TargetTriangles != 0;
+            const bool byRatio = ratio != 0;
+            if (byCount == byRatio || !std::isfinite(ratio) || ratio < 0 || ratio > 1)
+            {
+                error = "目標の三角形数は 1 以上、割合は 0 より大きく 1 以下で、どちらか一方だけを指定してください。";
+                return false;
+            }
+            if (!std::isfinite(options.MaxError) || options.MaxError <= 0)
+            {
+                error = "簡略化の誤差の上限には 0 より大きい有限の値を指定してください。";
+                return false;
+            }
+            if (!std::isfinite(options.NormalWeight) || options.NormalWeight < 0 ||
+                !std::isfinite(options.TexCoordWeight) || options.TexCoordWeight < 0)
+            {
+                error = "法線と UV の重みには 0 以上の有限の値を指定してください。";
+                return false;
+            }
+            return ValidateGeometry(input, true, error);
+        }
+
+        bool ValidateGeometry(const MeshRepairInput& input, bool bRequireFiniteNormals, AnsiString& error)
+        {
             if (!input.Groups.empty() && !input.Groups.data())
             {
                 error = "頂点と索引の範囲を読み取れません。";
@@ -95,6 +151,12 @@ namespace NorvesLib::Tools::AssetCook
                     !std::isfinite(vertex.Position[2]))
                 {
                     error = "頂点の位置に有限でない値があります。";
+                    return false;
+                }
+                if (bRequireFiniteNormals && (!std::isfinite(vertex.Normal[0]) || !std::isfinite(vertex.Normal[1]) ||
+                                              !std::isfinite(vertex.Normal[2])))
+                {
+                    error = "頂点の法線に有限でない値があります。";
                     return false;
                 }
                 if (!std::isfinite(vertex.TexCoord[0]) || !std::isfinite(vertex.TexCoord[1]))
@@ -497,18 +559,180 @@ namespace NorvesLib::Tools::AssetCook
                 normal[2] = static_cast<float>(direction.Z / length);
             }
         }
+
+        // 複数の範囲が共有する位置の全頂点に印を付け、材質の境を越える統合を防ぐ。
+        VariableArray<uint8_t> ProtectGroupSeams(const MeshRepairResult& mesh, Span<const uint32_t> positions,
+                                                 uint32_t positionCount)
+        {
+            VariableArray<uint32_t> first(positionCount, UINT32_MAX);
+            VariableArray<uint8_t> shared(positionCount, 0);
+            for (const auto& group : mesh.Groups)
+            {
+                for (uint32_t v = group.VertexStart; v < group.VertexStart + group.VertexCount; ++v)
+                {
+                    const auto p = positions[mesh.VertexSources[v]];
+                    if (first[p] == UINT32_MAX)
+                    {
+                        first[p] = v;
+                    }
+                    else if (first[p] < group.VertexStart)
+                    {
+                        shared[p] = 1;
+                    }
+                }
+            }
+            VariableArray<uint8_t> protect;
+            protect.reserve(mesh.Vertices.size());
+            for (uint32_t source : mesh.VertexSources)
+            {
+                protect.push_back(shared[positions[source]]);
+            }
+            return protect;
+        }
+
+        double BoundingBoxDiagonal(Span<const MeshRepairVertex> vertices)
+        {
+            double squared = 0;
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                float low = vertices[0].Position[axis], high = low;
+                for (const auto& vertex : vertices)
+                {
+                    low = std::min(low, vertex.Position[axis]);
+                    high = std::max(high, vertex.Position[axis]);
+                }
+                const double length = static_cast<double>(high) - low;
+                squared += length * length;
+            }
+            return std::sqrt(squared);
+        }
+
+        bool SimplifyGroups(const MeshRepairResult& mesh, Span<const uint32_t> positions, uint32_t positionCount,
+                            const MeshSimplifyOptions& options, MeshSimplifyReport& report,
+                            CookSimplifyResult& simplified, AnsiString& error)
+        {
+            const uint32_t count = report.Input.TriangleCount;
+            report.TargetTriangleCount = options.TargetTriangles != 0 ? options.TargetTriangles :
+                std::max(1u, static_cast<uint32_t>(std::round(count * options.TargetRatio)));
+
+            const double diagonal = BoundingBoxDiagonal(mesh.Vertices);
+            constexpr double maxFloat = std::numeric_limits<float>::max();
+            CookSimplifyParams params;
+            params.TargetIndexCount = std::min(count, report.TargetTriangleCount) * 3;
+            params.TargetErrorRelative = static_cast<float>(std::min(maxFloat, diagonal * options.MaxError));
+            params.bErrorAbsolute = true;
+            params.bClampAttributeError = true;
+            params.bPermissive = options.bPermissive;
+            const float normal = static_cast<float>(std::min(maxFloat, options.NormalWeight));
+            const float uv = static_cast<float>(std::min(maxFloat, options.TexCoordWeight));
+            params.AttributeWeights = {normal, normal, normal, uv, uv};
+            params.AttributeCount = params.AttributeWeights.size();
+            params.Attributes.reserve(mesh.Vertices.size() * params.AttributeCount);
+            for (const auto& vertex : mesh.Vertices)
+            {
+                params.Attributes.insert(params.Attributes.end(), vertex.Normal, vertex.Normal + 3);
+                params.Attributes.insert(params.Attributes.end(), vertex.TexCoord, vertex.TexCoord + 2);
+            }
+
+            const float* xyz = mesh.Vertices.front().Position;
+            const size_t vertexCount = mesh.Vertices.size();
+            const auto& indices = mesh.Indices;
+            if (options.bLockBoundary)
+            {
+                params.VertexLock = FindBoundaryVertices(xyz, vertexCount, sizeof(MeshRepairVertex),
+                                                         indices.data(), indices.size());
+            }
+            if (options.bPermissive && mesh.Groups.size() > 1)
+            {
+                params.VertexProtect = ProtectGroupSeams(mesh, positions, positionCount);
+            }
+
+            // 全範囲をまとめて簡略化し、材質の境で両側の頂点を一緒に動かす。
+            if (!SimplifyMeshTriangles(xyz, vertexCount, sizeof(MeshRepairVertex), indices.data(), indices.size(),
+                                       params, simplified, error))
+            {
+                return false;
+            }
+            if (simplified.Indices.empty())
+            {
+                error = "簡略化後のメッシュに三角形が残りません。";
+                return false;
+            }
+            if (!std::isfinite(simplified.ErrorAbsolute))
+            {
+                error = "簡略化の誤差が有限の値ではありません。";
+                return false;
+            }
+            report.ErrorAbsolute = simplified.ErrorAbsolute;
+            report.ErrorRelative = diagonal > 0 ? report.ErrorAbsolute / diagonal : 0;
+            return true;
+        }
+
+        bool AssembleGroups(const MeshRepairResult& mesh, Span<const uint32_t> indices,
+                            MeshSimplifyResult& result, AnsiString& error)
+        {
+            VariableArray<size_t> groupOf(mesh.Vertices.size());
+            VariableArray<VariableArray<uint32_t>> localIndices(mesh.Groups.size());
+            for (size_t g = 0; g < mesh.Groups.size(); ++g)
+            {
+                const auto& group = mesh.Groups[g];
+                std::fill_n(groupOf.begin() + group.VertexStart, group.VertexCount, g);
+            }
+            for (size_t i = 0; i < indices.size(); i += 3)
+            {
+                const size_t g = groupOf[indices[i]];
+                if (groupOf[indices[i + 1]] != g || groupOf[indices[i + 2]] != g)
+                {
+                    error = "簡略化後の三角形に異なる材質範囲の頂点が混ざっています。";
+                    return false;
+                }
+                for (size_t j = 0; j < 3; ++j)
+                {
+                    localIndices[g].push_back(indices[i + j] - mesh.Groups[g].VertexStart);
+                }
+            }
+
+            result.Indices.reserve(indices.size());
+            result.Groups.reserve(mesh.Groups.size());
+            VariableArray<uint32_t> sources;
+            for (size_t g = 0; g < mesh.Groups.size(); ++g)
+            {
+                const auto& group = mesh.Groups[g];
+                auto& local = localIndices[g];
+                MeshRepairGroup output;
+                output.VertexStart = static_cast<uint32_t>(result.Vertices.size());
+                output.IndexStart = static_cast<uint32_t>(result.Indices.size());
+                if (!local.empty())
+                {
+                    if (!OptimizeVertexCacheTriangles(local, group.VertexCount, error) ||
+                        !OptimizeVertexFetchRemap(local, group.VertexCount, sources, error))
+                    {
+                        return false;
+                    }
+                    for (uint32_t source : sources)
+                    {
+                        const uint32_t v = group.VertexStart + source;
+                        result.Vertices.push_back(mesh.Vertices[v]);
+                        result.VertexSources.push_back(mesh.VertexSources[v]);
+                    }
+                    for (uint32_t index : local)
+                    {
+                        result.Indices.push_back(output.VertexStart + index);
+                    }
+                    output.VertexCount = static_cast<uint32_t>(sources.size());
+                    output.IndexCount = static_cast<uint32_t>(local.size());
+                }
+                result.Groups.push_back(output);
+            }
+            return true;
+        }
     } // namespace
 
     bool RepairMesh(const MeshRepairInput& input, const MeshRepairOptions& options,
                     MeshRepairResult& out, AnsiString& error)
     {
-        MeshRepairInput mesh = input;
-        const MeshRepairGroup whole{0, static_cast<uint32_t>(mesh.Vertices.size()),
-                                    0, static_cast<uint32_t>(mesh.Indices.size())};
-        if (mesh.Groups.empty())
-        {
-            mesh.Groups = {&whole, 1};
-        }
+        MeshRepairGroup whole;
+        const auto mesh = WithDefaultGroup(input, whole);
         if (!Validate(mesh, options, error))
         {
             return false;
@@ -552,6 +776,50 @@ namespace NorvesLib::Tools::AssetCook
         if (!Inspect(result.Vertices, result.Indices, result.Report.Output, positions, positionCount))
         {
             error = "修復後のメッシュの形状を検査できません。";
+            return false;
+        }
+        error.clear();
+        out = std::move(result);
+        return true;
+    }
+
+    bool SimplifyMesh(const MeshRepairInput& input, const MeshSimplifyOptions& options,
+                      MeshSimplifyResult& out, AnsiString& error)
+    {
+        MeshRepairGroup whole;
+        const auto mesh = WithDefaultGroup(input, whole);
+        if (!Validate(mesh, options, error))
+        {
+            return false;
+        }
+
+        MeshSimplifyResult result{};
+        VariableArray<uint32_t> positions;
+        uint32_t positionCount = 0;
+        if (!Inspect(mesh.Vertices, mesh.Indices, result.Report.Input, positions, positionCount))
+        {
+            error = "入力メッシュの形状を検査できません。";
+            return false;
+        }
+        {
+            MeshRepairResult welded;
+            {
+                // 同じ範囲で全属性が一致する頂点をまとめ、未使用の頂点を除いてから外形を測る。
+                VariableArray<uint32_t> attributes(mesh.Vertices.size());
+                AssignAttributes(mesh, positions, attributes);
+                VariableArray<uint8_t> removed(result.Report.Input.TriangleCount, 0);
+                Compact(mesh, attributes, removed, welded);
+            }
+            CookSimplifyResult simplified;
+            if (!SimplifyGroups(welded, positions, positionCount, options, result.Report, simplified, error) ||
+                !AssembleGroups(welded, simplified.Indices, result, error))
+            {
+                return false;
+            }
+        }
+        if (!Inspect(result.Vertices, result.Indices, result.Report.Output, positions, positionCount))
+        {
+            error = "簡略化後のメッシュの形状を検査できません。";
             return false;
         }
         error.clear();

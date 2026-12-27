@@ -1,5 +1,4 @@
-﻿// cook 前にメッシュを修復し、前後の形状と修復量を記録する。
-// 位置と属性に番号を付け、縮退面・重複面と小さな成分を除き、頂点を詰めて無効な法線を作り直す。
+﻿// メッシュの修復と簡略化を行い、処理前後の形状を記録する。
 #pragma once
 
 #include "Container/Span.h"
@@ -68,8 +67,43 @@ namespace NorvesLib::Tools::AssetCook
         MeshRepairReport Report;
     };
 
+    struct MeshSimplifyOptions
+    {
+        // 目標は三角形数と割合のどちらか一方を指定する。指定しない方は 0 にする。
+        uint32_t TargetTriangles = 0;
+        double TargetRatio = 0.0; // 入力の三角形数に掛ける割合 (0, 1]
+        double MaxError = 0.01;   // 使用する頂点の境界ボックスの対角に対する比
+        double NormalWeight = 0.2, TexCoordWeight = 0.1;
+        bool bLockBoundary = true, bPermissive = false;
+    };
+
+    struct MeshSimplifyReport
+    {
+        MeshRepairTopology Input, Output;
+        uint32_t TargetTriangleCount = 0;
+        double ErrorRelative = 0.0; // MaxError と同じ尺度
+        double ErrorAbsolute = 0.0; // 頂点座標と同じ単位
+        double MaxNormalAngleDegrees = 0.0, MaxTexCoordDistance = 0.0;
+        uint32_t Milliseconds = 0; // 呼び出し側で記録する。
+
+        [[nodiscard]] bool ReachedTarget() const { return Output.TriangleCount <= TargetTriangleCount; }
+        [[nodiscard]] bool HasCrack() const { return Output.BoundaryEdgeCount > Input.BoundaryEdgeCount; }
+    };
+
+    struct MeshSimplifyResult
+    {
+        Core::Container::VariableArray<MeshRepairVertex> Vertices;
+        Core::Container::VariableArray<uint32_t> Indices;
+        Core::Container::VariableArray<MeshRepairGroup> Groups; // 空になった範囲も入力順に残す。
+        Core::Container::VariableArray<uint32_t> VertexSources; // 出力頂点に対応する入力の頂点番号
+        MeshSimplifyReport Report;
+    };
+
     [[nodiscard]] bool IsRepairableNormal(const float (&normal)[3]) noexcept;
     // 失敗した場合は out を保ち、理由を error に返す。
     [[nodiscard]] bool RepairMesh(const MeshRepairInput& input, const MeshRepairOptions& options,
                                   MeshRepairResult& out, Core::Container::AnsiString& error);
+    // 目標に届かなくても成功とする。失敗した場合は out を保ち、理由を error に返す。
+    [[nodiscard]] bool SimplifyMesh(const MeshRepairInput& input, const MeshSimplifyOptions& options,
+                                    MeshSimplifyResult& out, Core::Container::AnsiString& error);
 } // namespace NorvesLib::Tools::AssetCook
