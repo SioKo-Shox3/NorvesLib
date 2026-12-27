@@ -21040,3 +21040,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/runs/20261227-200442/verify-G16-GR95-IMPORT-SETTINGS-P1-AssetCook.txt`（751a11912 で Debug の `AssetCook`、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
 - 回していないもの: 試験（作らない・回さない決まり）と、実際の cook でのバイト列の比較（この PC では Debug の `AssetCook.exe` を起動できない）。変更は文書だけなので `Game` はビルドしていない。
 - Next: ランナーの評価。
+- U2 音の cooker の版を 1 上げる: 着地(直し 0 回)
