@@ -415,6 +415,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/FurGBufferEncoding.h
     Private/Rendering/FurGBufferEncoding.cpp
     Private/Rendering/FurMaterialGpu.cpp
+    Private/Rendering/FurMaterialAsset.cpp
     Private/Rendering/FurShellLod.cpp
     Private/Rendering/GpuResourceStore.cpp
     Private/Rendering/TextureAsyncLoadQueue.cpp
@@ -967,6 +968,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/MeshVertexExtra.h
     Public/Rendering/SkinnedMeshTypes.h
     Public/Rendering/FurTypes.h
+    Public/Rendering/FurMaterialAsset.h
     Public/Rendering/FurShellLod.h
     Public/Rendering/MaterialTypes.h
     Public/Rendering/ITextureHandleRegistrar.h
