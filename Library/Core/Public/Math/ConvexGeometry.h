@@ -78,4 +78,25 @@ private:
 /// 当たらなければ出力を変えない。
 bool RayIntersectsConvexHull(const Ray& ray, const ConvexHull& hull, double& outDistance, Vector3& outNormal);
 
+/// 接触または侵入なら真。Normal は A から B への単位法線で、A はその逆向きに Depth だけ押し出す。
+/// 接触だけなら深さは 0。Point は両方の表面の証人点の中点。離れていれば出力を変えない。
+bool ComputeContact(const Sphere& a, const ConvexHull& b, GeometryContact& outContact);
+bool ComputeContact(const OBB& a, const ConvexHull& b, GeometryContact& outContact);
+bool ComputeContact(const Capsule& a, const ConvexHull& b, GeometryContact& outContact);
+bool ComputeContact(const ConvexHull& a, const ConvexHull& b, GeometryContact& outContact);
+
+/// 半径を含む距離は離れていれば正、接触で 0、侵入で負。bPenetrating は接触も含む。
+/// NormalAToB は A から B への単位法線、PointA と PointB はそれぞれの表面の証人点。
+GeometrySeparation ComputeSeparation(const Sphere& a, const ConvexHull& b);
+GeometrySeparation ComputeSeparation(const OBB& a, const ConvexHull& b);
+GeometrySeparation ComputeSeparation(const Capsule& a, const ConvexHull& b);
+GeometrySeparation ComputeSeparation(const ConvexHull& a, const ConvexHull& b);
+
+/// direction の向きに最大 maxDistance まで並進する。Point は凸包上の点、Normal は押し出す向き。
+/// 始点での接触も初期重なりに含む。IterationLimit は接触を確定できた位置まで進めなかったことを示す。
+GeometrySweepHit SweepSphere(const Sphere& a, const ConvexHull& b, const Vector3& direction,
+                            float maxDistance, const GeometrySweepSettings& settings = {});
+GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vector3& direction,
+                             float maxDistance, const GeometrySweepSettings& settings = {});
+
 } // namespace NorvesLib::Math
