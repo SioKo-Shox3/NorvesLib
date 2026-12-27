@@ -20947,3 +20947,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near`（`fur-mid`・`fur-far` も）。円筒が左右に振れるときに毛が遅れてなびくか、端で止まったときに垂れるか、風でそよぐか。
 - Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し・シーンの保存形式）。
 - Notes: 対象外と決めた 4 つは、設定の自動判別、固定ステップの動きと `PostPhysics` の毎フレームの動きが同じ Entity で混ざる場合、`PostPhysics` で位置を読んだ後の移動（`Camera` 群以降と、同じ優先度 32767 で後に呼ばれるもの）、使う側が `FurCoatComponent` の優先度を変えた場合。これらでは、等速でも毛がわずかに揺れることがある。
+- U1 毛の濡れ度を厳密解で進める純関数を足す: 着地(直し 0 回)
