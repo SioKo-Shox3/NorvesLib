@@ -8975,7 +8975,7 @@
 - notes: 設計はロードマップ 2907 行（GR71）と要件 `#### GR71` の設計（状態・待ちの条件・保存）、受け入れ確認の FastTravelStateMachineTest・TeleportContractTest・FastTravelRegistryTest。試験のソースは `Test/Game/FastTravel/` に置く（`Test/Game/Bridge` の前例）。「段階をまたぐ注意」（4482 行）に従い、テレポートは G4 の `CharacterBodyComponent::Teleport`（補間も切る）で行い、`Entity::SetWorldTransform` と速度 0 を自前で書くのは CharacterBody の無い Entity だけにする。状態の順を要件（WaitingLoad をテレポートの後に置く）から変えた: `CharacterBodyComponent::Teleport` は要求を保持して次の step で消費する（`CharacterBodyComponent.h:29-33`）ので、ワールドを止めたままでは適用されない。そこで、ワールドを止めたまま目的地のスナップロード（G12 の `RequestSnapLoad`）を先に済ませ（地面が無いまま再開して四足が落ちるのを防ぐ。G12-GR40-SNAP-PREFETCH の notes）、黒のままポーズを外してテレポートを適用し、目的地で TAA・露出・追従カメラが落ち着くまで黒を保つ。黒の間に世界が数フレーム進むが、入力はモーダルが consume し、敵の追跡は OnBeforeTeleport で先に解く。待ちの数（8 フレーム・0.6 秒・20 秒・0.45 秒）は要件の案の値で、実測で G15-GR71-TRAVEL-CHECK が見直す。選定課題 G15-S11（寝床）を決めた: (a) 採る形を既定のデータにする（ノードの種類 Bed、到着で眠る（GR55 の時間のスキップ）、到着でオートセーブ、セーブの地点と旅行の先が同じ集合）。理由: 作者の決定で企画が保留の提案もエンジンの機能として採る。(b) へは `FastTravelNodeKind`・`advanceTimeMinutes`・`bAutoSaveOnArrival` と Save の画面の `bManualSaveAllowed` の設定値で切り替わり、コードは同じ（ロードマップ 4585 行）。メニューからの手動のセーブは既定で残す（G15-GR68-GAME-SCREENS）。試験を足す理由: 反証する契約は「状態の順と待ちの条件」「ポーズの理由が必ず外れる」「止まっている間のテレポートは再開まで適用されない」。破れると暗転が解けない・地面の無い所へ落ちる・二重に暗転するが、旅行したときだけ出て撮影・ログでは気づけず、黙って起きる。やらないこと: ホストの実装・地図からの選択・スモーク（G15-GR71-TRAVEL-WIRE）。
 
 ## G14-GR127-VIDEO-COOK: 動画の cook 済みの形式 NVVID v0 と AssetKind::Video、IVF を詰める VideoCooker と読み込みを足す
-- status: todo
+- status: done
 - after: G5-GR89-NVTRN-FORMAT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR127
 - needs-gr: GR96
