@@ -119,6 +119,14 @@ namespace NorvesLib::Modules::Physics
         return m_ColliderHandle;
     }
 
+    EPhysicsResult ColliderComponent::GetOverlappingEntities(
+        Core::Container::VariableArray<Core::EntityHandle>& outEntities) const
+    {
+        outEntities.clear();
+        const PhysicsModule* module = FindRegisteredPhysicsModule();
+        return module ? module->GetOverlappingEntities(*this, outEntities) : EPhysicsResult::NotRegistered;
+    }
+
     EPhysicsResult ColliderComponent::AddOnOverlapBegin(
         Core::Delegate<void, const PhysicsContactEvent&> callback,
         PhysicsCallbackHandle& outHandle)
