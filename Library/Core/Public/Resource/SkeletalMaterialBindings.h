@@ -49,6 +49,19 @@ namespace NorvesLib::Core::Skeletal
             out = bSame && m_Overrides[slot] != 0 ? m_Overrides[slot] : fallback;
             return true;
         }
+        // 現在のメッシュと世代に対する個別設定だけを返す。失敗時は out を変更しない。
+        [[nodiscard]] bool TryGetOverride(uint64_t meshId, uint64_t generation, uint32_t slotCount,
+            uint32_t slot, uint64_t& out) const noexcept
+        {
+            if (!IsValidSlot(meshId, generation, slotCount, slot) ||
+                m_MeshId != meshId || m_Generation != generation || m_SlotCount != slotCount ||
+                m_Overrides[slot] == 0)
+            {
+                return false;
+            }
+            out = m_Overrides[slot];
+            return true;
+        }
     private:
         static bool IsValidSlot(uint64_t meshId, uint64_t generation, uint32_t count, uint32_t slot) noexcept
         {
