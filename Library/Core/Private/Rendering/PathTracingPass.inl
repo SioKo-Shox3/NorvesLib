@@ -121,6 +121,8 @@ namespace NorvesLib::Core::Rendering
         constexpr uint32_t PathLightBinding = 11u;
         constexpr uint32_t PathEmissiveBinding = 12u;
         constexpr uint32_t PathVirtualTextureFeedbackBinding = 13u;
+        // 予算不足でタイルの入れ替えが続いても蓄積が進むよう、VT だけでやり直す回数を制限する。
+        constexpr uint32_t PathMaxVirtualTextureResets = 256u;
 
         uint64_t HashPathBytes(uint64_t hash, const void* data, size_t size)
         {
@@ -865,7 +867,7 @@ namespace NorvesLib::Core::Rendering
             history->Textures[1].reset();
             history->TextureStates[0] = RHI::ResourceState::Undefined;
             history->TextureStates[1] = RHI::ResourceState::Undefined;
-            history->ResetAccumulation();
+            history->ResetForInputChange();
             RHI::TextureDesc desc;
             desc.Width = width;
             desc.Height = height;
@@ -961,6 +963,7 @@ namespace NorvesLib::Core::Rendering
         const uint32_t capacity = GetPathMaterialTextureCapacity(m_UpdateAfterBindLayout != nullptr);
         Container::VariableArray<RHI::TexturePtr>& textureTable = frameResources.MaterialTextures;
         textureTable.clear();
+        frameResources.bHasVirtualTexture = false;
         textureTable.push_back(m_DefaultWhiteTexture);
         textureTable.push_back(m_DefaultFlatNormalTexture);
         textureTable.push_back(m_DefaultBlackTexture);
@@ -1010,6 +1013,7 @@ namespace NorvesLib::Core::Rendering
             }
             const uint32_t index = static_cast<uint32_t>(textureTable.size());
             textureTable.push_back(texture);
+            frameResources.bHasVirtualTexture |= sparseBit != 0u;
             textureIndices.emplace(texture.get(), index);
             return index | sparseBit;
         };
@@ -1399,7 +1403,7 @@ namespace NorvesLib::Core::Rendering
             HashPathEnvironment(m_EffectiveEnvironment, m_EffectiveBsdfMode,
                                 ResolvePathLightSampling(m_LightSampling, m_TransportScope),
                                 m_TransportScope, m_PixelSampling, m_SampleBatch);
-        const bool bReset = history->SampleCount == 0u ||
+        const bool bInputsChanged =
             history->SceneRevision != context->SceneRevision ||
             history->LightRevision != context->LightRevision ||
             history->CameraSignature != cameraSignature ||
@@ -1410,9 +1414,12 @@ namespace NorvesLib::Core::Rendering
             history->MaterialTextureSignature != m_DeclaredMaterialTextureSignature ||
             history->LightSignature != m_DeclaredLightSignature ||
             history->EnvironmentSignature != environmentSignature ||
-            history->SamplesPerFrame != m_SamplesPerFrame ||
-            history->SampleCount > UINT32_MAX - m_SamplesPerFrame;
-        if (bReset)
+            history->SamplesPerFrame != m_SamplesPerFrame;
+        if (bInputsChanged)
+        {
+            history->ResetForInputChange();
+        }
+        else if (history->SampleCount > UINT32_MAX - m_SamplesPerFrame)
         {
             history->ResetAccumulation();
         }
@@ -1514,10 +1521,9 @@ namespace NorvesLib::Core::Rendering
                     return;
                 }
                 m_BoundMaterialTextureCount = static_cast<uint32_t>(frameResources.MaterialTextures.size());
-                if (history.SampleCount > 0u &&
-                    history.MaterialTextureSignature != m_DeclaredMaterialTextureSignature)
+                if (history.MaterialTextureSignature != m_DeclaredMaterialTextureSignature)
                 {
-                    history.ResetAccumulation();
+                    history.ResetForInputChange();
                 }
             }
         }
@@ -1537,10 +1543,20 @@ namespace NorvesLib::Core::Rendering
             m_SunDiskHandle.IsValid() && context.SkyAtmosphere.RadianceTexture &&
             context.SkyAtmosphere.TransmittanceTexture &&
             context.SkyAtmosphere.SunDiskTexture && context.SkyAtmosphere.Sampler;
-        if (history.SampleCount > 0u && history.bSkyValid != bSkyValid)
+        if (history.bSkyValid != bSkyValid)
         {
-            history.ResetAccumulation();
+            history.ResetForInputChange();
         }
+
+        // 最終的な材質表に VT があるときだけ、前回の描画から増えたタイルを見る。
+        const uint64_t tilesBound = frameResources.bHasVirtualTexture && context.Resources.Textures
+            ? context.Resources.Textures->GetVirtualTextureTilesBound() : 0u;
+        const bool bResetForVirtualTexture = history.SampleCount > 0u &&
+            tilesBound > history.VirtualTextureTilesBound &&
+            history.VirtualTextureResetCount < PathMaxVirtualTextureResets;
+        // 描画を見送ったときは前回の履歴を残すため、ここでは今回使う試料数と添字だけを選ぶ。
+        const uint32_t sampleCount = bResetForVirtualTexture ? 0u : history.SampleCount;
+        const uint32_t dispatchCount = bResetForVirtualTexture ? 0u : history.DispatchCount;
         PathTracingParameters parameters;
         // 連番の経路ではシャッター区間の基準を実時間のDeltaTimeではなく設定のフレーム長にする。
         // レンズとシャッター時刻はdispatchごとに引き直す。
@@ -1548,7 +1564,7 @@ namespace NorvesLib::Core::Rendering
             ApplyPathTracingSequenceOptics(*context.GetActiveCamera(), m_SequenceFrame),
             context.GetPreviousCamera(),
             m_SequenceFrame.bEnabled ? m_SequenceFrame.FrameDuration : context.SnapshotDeltaTime,
-            history.DispatchCount);
+            dispatchCount);
         CameraProxy opticalCamera = cameraSample.Camera;
         if (cameraSample.bThinLens && opticalCamera.Cinematic.Lens.bFocusBreathing)
         {
@@ -1588,7 +1604,7 @@ namespace NorvesLib::Core::Rendering
         parameters.ImageState[1] = history.Height;
         parameters.ImageState[3] = static_cast<uint32_t>(
             context.SnapshotRayTracingScene->Instances.size());
-        parameters.ImageState[2] = history.SampleCount;
+        parameters.ImageState[2] = sampleCount;
         parameters.RayAlphaClip[0] = context.SnapshotRayTracingScene->GetMaskedInstanceBits();
         // 草の専用マスクは実時間用の切り抜きビットに含まれない。パストレーサーの全光線で any-hit を使う。
         for (const auto& snapshot : context.SnapshotRayTracingScene->Instances)
@@ -1783,8 +1799,13 @@ namespace NorvesLib::Core::Rendering
         }
         restoreTextureStates();
         history.CurrentIndex = m_TargetIndex;
-        history.SampleCount += m_SamplesPerFrame;
-        ++history.DispatchCount;
+        history.SampleCount = sampleCount + m_SamplesPerFrame;
+        history.DispatchCount = dispatchCount + 1u;
+        history.VirtualTextureTilesBound = tilesBound;
+        if (bResetForVirtualTexture)
+        {
+            ++history.VirtualTextureResetCount;
+        }
         history.SamplesPerFrame = m_SamplesPerFrame;
         history.SceneRevision = context.SceneRevision;
         history.LightRevision = context.LightRevision;

@@ -241,6 +241,8 @@ namespace NorvesLib::Core::Rendering
         // VT のストリーマが落ち着いているか（要求済み・読み込み中・結び待ちのタイルが無い）。VT が無いときは true。
         // 起動画面の決定的な撮影が、タイルがそろってから撮るために使う。
         bool IsVirtualTextureStreamingIdle() const;
+        // RenderThread 専用。VT に結んだタイルの累計を返す。VT が無いときは 0。
+        uint64_t GetVirtualTextureTilesBound() const;
         // VT の表の添字を取る。VT でないハンドルは false
         bool TryGetVirtualTextureIndex(TextureHandle handle, uint32_t &outIndex) const;
 

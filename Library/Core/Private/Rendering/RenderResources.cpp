@@ -246,6 +246,8 @@ namespace NorvesLib::Core::Rendering
         Container::VariableArray<PendingVirtualTexture> VtPendingReady;
         // ストリーマに渡すフレームの番号（RenderThread だけが進める）
         uint64_t VtFrame = 0;
+        // 全タイルを走査せずに累計を読めるよう、RenderThread で各フレームの結び付け数を足す。
+        uint64_t VtTilesBound = 0;
         // VT_STREAMER ログの間引き（RenderThread だけが触る）
         uint64_t VtLoggedFrame = 0;
         uint64_t VtLoggedResident = 0;
@@ -1209,6 +1211,17 @@ namespace NorvesLib::Core::Rendering
         return stats.WantedTiles == 0 && stats.ReadingTiles == 0 && stats.ReadyTiles == 0;
     }
 
+    uint64_t TextureResources::GetVirtualTextureTilesBound() const
+    {
+        const auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (!impl || !impl->VtStreamer)
+        {
+            return 0;
+        }
+        Thread::ScopedLock lock(impl->VtMutex);
+        return impl->VtIndexByTexture.empty() ? 0 : impl->VtTilesBound;
+    }
+
     RHI::ITexture *TextureResources::GetRHITexture(TextureHandle handle) const
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
@@ -2091,6 +2104,7 @@ namespace NorvesLib::Core::Rendering
         // GPU が止まったので、ストリーマが持つページを RetireQueue へ渡して手放し、待っていた RHI 資源を期限を問わず全部破棄する。
         m_Impl->GeometryPageStreaming.reset();
         m_Impl->VtStreamer.reset();
+        m_Impl->VtTilesBound = 0;
         m_Impl->VtGpu.reset();
         m_Impl->VtIndexByTexture.clear();
         m_Impl->VtPendingReady.clear();
@@ -2270,7 +2284,7 @@ namespace NorvesLib::Core::Rendering
         VirtualTextureRequestSet requests;
         const bool bHasRequests = TakeVirtualTextureRequests(requests);
         ++impl.VtFrame;
-        impl.VtStreamer->Update(impl.VtFrame, bHasRequests ? &requests : nullptr);
+        impl.VtTilesBound += impl.VtStreamer->Update(impl.VtFrame, bHasRequests ? &requests : nullptr).TilesBound;
 
         // 常駐するタイルの数が変わったときだけ、約1秒（60フレーム）に1回までログへ出す
         constexpr uint64_t LogIntervalFrames = 60;
