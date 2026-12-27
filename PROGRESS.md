@@ -21332,3 +21332,91 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G6-GR35-WETNESS-STATE-P3 要起票: `TerrainComponent` 付きの Entity を `SpawnPrefab` または `World::AddObject` で加え、地形の配置後に部品だけを外すと、所有者の ID を割り当て前に記録しているため、区画の子 Entity が残ります。
 - G6-GR35-WETNESS-STATE-P3 要起票: World 参加前の Entity に `AnimatorComponent` を付け、`HitboxComponent` の追加と削除を繰り返すと、無効な購読が残り、`AnimatorComponent` の `OnEvent.GetSize()` が毎回1件増えます。
+
+- U1 毛の濡れ度を厳密解で進める純関数を足す: 着地(直し 0 回)
+- U2 スキンにファーの濡れ度の口を足し、Fur の描画の P0 へ渡す。インスタンスの値を構成の番号から外す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 1、途中）
+- Done: 毛の濡れ度を雨量と当たり方から進める純関数 `AdvanceCoatWetness`（U1）と、濡れ度をスキンから Fur の描画へ渡す口 `SkinnedMeshComponent::SetFurWetness`（U2）を入れた。どちらも Core の Debug ビルドが終了コード 0。
+- 確かめ: 1 × 10 秒と 100 × 0.1 秒の差は 1e-15 以下。NaN と負の時間では失敗を返し、状態は変わらない（リポジトリの外の確認用プログラムの出力）。
+- Next: U3（`FurCoatComponent` に状態と雨の入力）→ U4（雨宿りの体積）→ U5（毛の確認の場面・`--fur-wetness`・Game のビルド）。指示書は `.harness/relay/` に 3 つとも書いてある。
+  - 採った判断: 濡れ度は `SetShadingParams` の P0 に直接書かず、`SetFurForce` と同じ道で渡して、Fur の材質の描画命令だけ P0 を濡れ度にする。直接書くとスキンの全 slot に入り、目の鏡面の強さ、Fur でない面の濡れへの感度、消える効果の閾値を壊すため。
+  - `paths` の外で変えたファイル: `SkinnedMeshComponent.{h,cpp}`・`SkinnedMeshTypes.h`・`SkinnedDrawCommands.cpp`（上の道を通すため）、`GhostPoseComponent.cpp`（残像に今の濡れ度を写す 1 行）。U3 以降で `GameApplicationHandler.{h,cpp}`（引数）と `Docs/Architecture/FurRendering.md` も変える。
+  - スキンのインスタンスの値を構成の番号から外したので、濡れ度やディゾルブの閾値が急に変わると、間接光（RTGI）の追従が遅れることがある。
+  - 要起票: 環境の状態の雨量（`EnvironmentState::RainIntensity`）を `FurCoatComponent::SetRainRate` へ渡す処理が、一覧のどのタスクにも無い。
+- U3 FurCoatComponent に濡れ度の状態と雨の入力を持たせ、毎 Tick 進めてスキンへ書く: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 2、途中）
+- Done: `FurCoatComponent` に雨量・雨の当たり方・濡れ度・濡れ度の固定の口を足し、`PostPhysics` で毎 Tick 濡れ度を進めてスキンへ書くようにした（U3、7c4acec25）。スキンが無いときや毛の力を計算できないときも濡れ度は進む。
+- 確かめ: Core の Debug ビルドが終了コード 0 で、変えた箇所に警告は無い（`.harness/relay/G6-GR35-WETNESS-STATE-U3-verify.txt`）。実行時の動きは見ていない。
+- Next: U4（雨宿りの体積）と U5（`--fur-wetness`、雨量と濡れ度の操作）を同時に渡す → U6（体積を場面に置く、文書、Game のビルド）。指示書は `.harness/relay/` に 3 つとも書いてある。
+  - 採った判断: 無効化・持ち主の停止・取り外しでは濡れ度を保ち、`EndPlay` で 0 に戻す。止まっていた時間は加えない。取り外しと `EndPlay` では雨の当たり方を 1 に戻す。
+  - 前の U5 を 2 つに分けた。体積を使わない部分は U4 とファイルが重ならず、同時に進められるため。
+- U4 雨宿りの体積 RainShelterVolume を足す: 着地(直し 0 回)
+- U5 毛の確認の場面に --fur-wetness と雨量・濡れ度の操作を足す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 3、途中）
+- Done: 雨宿りの体積 `RainShelterVolume`（U4、7046c2ec7）と、`--fur-wetness=<0〜1>`・雨量のスライダー・濡れ度の固定の操作（U5、07e784b2b）を入れた。
+- 確かめ: 単位ごとに Game の Debug ビルドが終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-U4-verify.txt`・`-U5-verify.txt`）。U5 は ImGui を有効にしたビルドも通した。2 つを合わせたビルドは U6 で行う。Game は起動していない。
+- Next: U6（体積を毛の確認の場面に置く、使い方と見どころを文書に書く、Game のビルド）。指示書は `.harness/relay/G6-GR35-WETNESS-STATE-U6.brief.md`。
+  - 採った判断: 雨の当たり方は、重なりの数を増減させず「有効な体積のどれかがその Entity を持っているか」で決める。終了の通知が届かない場合にも数がずれないため。
+  - 既知の限界: 体積の Entity を停止し、物理の固定ステップを挟まずに再開すると、相手が一度出て入り直すまで雨を防がない。
+- U6 毛の確認の場面に雨宿りの体積を置き、使い方と見どころを文書に書く: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 4、完了）
+- Done: 毛の確認の場面（`--fur-debug`）に雨宿りの体積を 1 つ置き、円筒に重ねるかを ImGui で切り替えられるようにした（U6、4c3d89146）。使い方と見どころは `Docs/Architecture/FurRendering.md` に書いた。これで U1〜U6 がすべて入った。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE.verify/verify-1.txt`）。変えたファイルに警告は無い。
+- 回していないもの: 試験（作らない・回さない決まり。`done-when` の試験の部分は作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。濡れ方と乾き方は画面では見ていない。
+- 人が見るときの見どころ:
+  - `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=0`（`0.5`・`1` も）。濡れ度を固定した毛の見た目を見比べる。
+  - `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」にある「円筒の毛」。雨量を 1 に上げると濡れ度が上がるか、「雨宿りの体積を円筒に重ねる」にチェックを入れると上がらずに乾き始めるか、外すと再び上がるか。雨宿りの箱は画面に出ない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。続きは `G6-GR35-WETNESS-STATE-P1`（屋根・樹冠の判定と小さい方を取る）と `G11-GR36-WETNESS-DYNAMICS`（環境で変わる乾き方と身震い）。
+  - 採った判断: 円筒と体積には剛体を付けない。トリガーの重なりは剛体が無くても通知される。重ねる操作は体積の停止・再開ではなく位置の移動で行う（反復 3 に書いた限界に当たらない）。
+  - 反復 1 の「要起票」（環境の雨量を `SetRainRate` へ渡す処理）は残っている。
+- U7 評価の差し戻し 2 件を直す（体積の停止と再開のあとの重なり、World に入る前に付けた毛の部品の Tick）: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 5、評価の差し戻しの直し。完了）
+- Done: 差し戻しの 2 件を直した（U7、e29748ec0）。
+  - 雨宿りの体積を停止してすぐ再開しても、重なっている毛に雨が当たらない状態へ戻る。物理に「直前の固定ステップで重なっていた Entity の一覧」を返す `ColliderComponent::GetOverlappingEntities` を足し、`RainShelterVolume` は開始・終了の通知のときと毎 Tick に、記録をこの一覧へ合わせる。コライダーだけを無効にして戻した場合と、重なった後から体積の部品を付けた場合も同じ処理で直る。
+  - World に入る前に `Entity::AddComponent` で `FurCoatComponent` を付けても、World に加わったときに Tick が登録され、濡れ度の更新とスキンへの受け渡しが動く。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0 で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE.verify/verify-1.txt`）。変えたファイルに警告は無い。停止と再開などの動きはコードを追って確かめ、実行はしていない。試験は回していない（作らない・回さない決まり）。
+- Notes:
+  - 反復 3 に書いた「停止して再開すると、相手が入り直すまで雨を防がない」という限界は無くなった。停止中に固定ステップが進んだ場合は、再開後の最初の固定ステップで重なりが見つかってから効く。
+  - 採った判断: 物理の組の作り方と通知の出し方は変えず、読み取り専用の口だけを足した（`paths` の外の `Library/Modules/Physics` の 4 ファイル）。コライダーの形を外から読む口が無く、既存の照会では重なりを取り直せないため。
+  - 要起票: World に入る前の Entity に `Entity::AddComponent` で付けてから World に加えると、`BeginPlay` が初期化済みですぐ戻り、World への登録が行われない部品がほかに 9 つある（`FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component`。コードを追って確かめた。実行はしていない）。
+- U8 毛の編集画面の濡れ度のスライダーを、選択したスキンに確実に届くように直す: 着地(直し 0 回)
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-203857 の反復 1、評価の差し戻しの直し。完了）
+- Done: 「ファー材質の編集」の「濡れ度（試験用）」スライダーが、選んだスキンに必ず届くようにした（U8、f8e8c3c0e）。
+  - 有効な `FurCoatComponent` が選んだスキンに濡れ度を渡しているとき（部品が有効、持ち主が階層で有効、選んだスキンが持ち主の最初のスキン）だけ、部品の濡れ度を変える。その場でスキンにも書くので、ポーズ中でも描画に届く。
+  - それ以外（2 つ目以降のスキン、部品が無効、持ち主か親が停止中）は、以前と同じく選んだスキンの `P0` を直接変える。「材質の値に戻す」も使える。
+  - 画面を外すと、部品の濡れ度と固定の設定、スキンの `P0` がそれぞれ元に戻る。
+  - 統合ブランチを取り込んだ。衝突は `PROGRESS.md` の末尾だけで、両方の記録を残した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている（`.harness/runs/20261227-203857/G6-GR35-WETNESS-STATE-verify-1.txt`）。スライダーと復元の動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」で材質を読み込み、円筒のスキンを選ぶ。
+  - 「濡れ度（試験用）」を動かすと、ポーズ中でも毛の見た目が変わるか。
+  - 雨量を上げると濡れ、「雨宿りの体積を円筒に重ねる」にチェックを入れると乾き始めるか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
+- Notes:
+  - 環境の雨量を `SetRainRate` へ渡す処理はまだ無い（反復 1 の「要起票」のまま）。ゲームの天候を雨にしても毛は濡れず、今は編集画面の雨量だけが効く。
+- Notes:
+- Next: ランナーの評価。
+
+
+- Notes:
+- Notes:
+
+
+
+
+- Notes:
+
+- U9 編集画面を外したときにスキンの濡れ度も最初の値へ戻し、毛の部品は 1 つの Entity に 1 つという前提を書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-212701 の反復 1、評価の差し戻しの直し。完了）
+- Done: 「ファー材質の編集」画面を外したとき、スキンの濡れ度も最初に変える直前の値へ戻るようにした（U9、1748586cb）。
+  - 最初に濡れ度を変える直前に、部品の濡れ度と固定の設定に加えて、選んだスキンの ID と `GetFurWetness()` も控える。画面を外したとき、部品が同じスキンを動かしていれば、未指定（−1）も含めてその値を戻す。別のスキンに替わっていれば部品の濡れ度を書き、動かしているスキンが無ければ書かない。
+  - `FurCoatComponent` は 1 つの Entity に 1 つだけ付ける前提で、複数付けたときの動作は定めていないことを、`FurCoatComponent.h` と `Docs/Architecture/FurRendering.md` に書いた。
+  - `Docs/Architecture/TickStages.md` の表の `FurCoatComponent` の行に濡れ度の更新を書き足し、`RainShelterVolume` の行を足した。
+  - 統合ブランチを取り込んだ（e11125873）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`FurMaterialEditView.cpp` に統合ブランチ側の変更（`RestoreSlot` の削除、`TryGetSlotMaterialOverride` の使用）が残っていることを差分で確かめた。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が 1748586cb で終了コード 0。ImGui を有効にした構成で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている。変えたファイルに警告は無い（`.harness/runs/20261227-212701/verify-G6-GR35-WETNESS-STATE-1.txt`）。値が戻る動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」で材質を読み込み、円筒のスキンを選ぶ。
+  - 「濡れ度（試験用）」を動かすと、ポーズ中でも毛の見た目が変わるか。
+  - 雨量を上げると濡れ、「雨宿りの体積を円筒に重ねる」にチェックを入れると乾き始めるか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
+- Notes:
+  - 毛の部品を 1 つの Entity に 2 つ以上付ける使い方は対象外（判断役の決定）。体の部位ごとに濡れ方を分けるなら、部品を増やすのではなく別の設計が要る。
