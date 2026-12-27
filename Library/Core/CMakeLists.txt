@@ -481,6 +481,7 @@ set(PRIVATE_SOURCES
     Private/Rendering/RayTracingBlasBudget.h
     Private/Rendering/RayTracingBlasBudget.cpp
     Private/Rendering/ToneMappingPass.cpp
+    Private/Rendering/AcesOutputLut.cpp
     Private/Rendering/VignettePass.cpp
     Private/Rendering/LetterboxPass.cpp
     Private/Rendering/LetterboxPassGpuTypes.h
@@ -1077,6 +1078,7 @@ set(PUBLIC_HEADERS
     Public/Rendering/LightingPass.h
     Public/Rendering/RayTracingShadowPass.h
     Public/Rendering/ToneMappingPass.h
+    Public/Rendering/AcesOutputLut.h
     Public/Rendering/VignettePass.h
     Public/Rendering/ScentTrailRenderData.h
     Public/Rendering/ScentTrailPass.h
