@@ -2,8 +2,7 @@
 #include "Container/String.h"
 #include <cstdint>
 
-// cooker の出力のバイトが変わる変更をしたら、その種別の版を 1 上げ、
-// Test/Core/Asset/CookerRevisionGolden.json の行（revision と cooked_hash）を直す。
+// cooker の出力のバイトが変わる変更をしたら、その種別の版を 1 上げる。
 // 1 と 2 は管理 store の記録に spec の版を入れていたころの値なので使わない
 // （既存の記録を全件再 cook させるため）。
 namespace NorvesLib::Tools::AssetCook::CookerRevisions
@@ -12,7 +11,7 @@ namespace NorvesLib::Tools::AssetCook::CookerRevisions
     inline constexpr uint64_t Model = 6;
     inline constexpr uint64_t Skeletal = 4;
     inline constexpr uint64_t Animation = 3;
-    inline constexpr uint64_t Audio = 3;
+    inline constexpr uint64_t Audio = 4;
     inline constexpr uint64_t Raw = 3;
 
     static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Raw > 2,
