@@ -21189,3 +21189,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 段 bake の設定・計算・spec の組み立てを bake_core に、静的メッシュの書き出しの表を rig_core に足す: 着地(直し 0 回)
 - U2 Cycles の焼きを bake_cycles.py に切り出し、張り直しの出力にも膨張を通す: 着地(直し 0 回)
 - U4 pipeline.py に段 bake と --texture-formats を足し、設定の例を置く: 着地(直し 0 回)
+- U5 A・間引きだけの低ポリ・焼いた低ポリを同じ条件で描く render_compare.py を作る: 着地(直し 0 回)
