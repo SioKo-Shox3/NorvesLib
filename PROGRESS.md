@@ -20752,25 +20752,25 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U4 静的の cook の 3 形式に簡略化の段を通し、MESH_SIMPLIFY の行を出す: 着地(直し 0 回)
 - U5 cook_report の model の行に簡略化の指標を出す: 着地(直し 0 回)
 - U6 使い方の文書を足し、lod なしの出力が変わらないことと簡略化の結果を AssetCook の実行で確かめる: 着地(直し 0 回)
-## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 2、実装は終わり、verify の欄の直し待ち）
+## 2026-12-27 G17-GR80-SIMPLIFY（run 20261227-173446 の反復 3、完了）
 - Done: 高密度の静的メッシュを、取り込み設定の `lod` 節で目標の三角形数まで減らしてから焼けるようにした。
   - 目標は `targetTriangles`（枚数）か `targetRatio`（割合）のどちらか 1 つ。順は、取り込みの変換 → 修復 → 簡略化 → クラスタ化か LOD の階層の焼き込み。v0 clustered・v1 clustered・lodgraph の 3 形式で効く。
   - 開いた縁は既定で固定する。法線と UV は重みを付けて誤差に入れる。接線・頂点色・UV1 も同じ並べ替えで持ち回る。目標に届かないときは、届いた枚数と誤差を報告して成功にする。
   - 結果は標準エラー出力の `MESH_SIMPLIFY` の 1 行と、`cook_report.json/.md` の `simplify` の欄に出る。境界辺が増えたら `MESH_SIMPLIFY_CRACK` を警告する。
   - 骨格のモデルに書いた `lod` はエラーにする。glTF を直接読む経路（loose）は警告して簡略化しない。
   - 使い方と、高密度のメッシュを lodgraph で焼く運用を `AssetCookWorkflow.md`、キーの表を `ImportSettings.md` に書いた。
-- 証拠: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書だけ）。
+- 証拠（焼いた結果の比較）: `.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-U6.txt`（コードは d4bcfc320。その後の変更は文書と帳簿だけ）。
   - Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが終了コード 0。
   - `lod` が無い cook は、4 モデル × 3 形式 × 4 通りの設定の 48 組が、変更前の exe の出力とバイト一致。
   - 10% への簡略化: UV の継ぎ目のある球は 25344 → 2534 枚、上下の開いた円柱は 25088 → 2508 枚。境界辺は球が 0 → 0、円柱が 256 → 256。境界ボックスのずれは対角の 0.05% 以内。法線の角と UV のずれは、Python で総当たりした値とログが一致した。2 回の cook もバイト一致。
   - 約 70 万三角形の球（`targetRatio` 0.15、修復つき）は 105080 枚になり、lodgraph のフォールバックの段は 6416 枚（上限 150000）。簡略化は 3.5 秒、cook 全体は 7.7 秒。確保したメモリの量は測っていない。
-- 残り: タスクの verify のビルド行が、もう無いターゲット `AssetCookMeshSimplifySmoke` を名指ししていて `ninja: error: unknown target` で落ちる（同じ場所の `verify-G17-GR80-SIMPLIFY-task.txt`）。verify の欄は並列ワーカーが直せないので、`blocked/G17-GR80-SIMPLIFY.md` に案を書いて止めた。
+- 確かめ: 試験用のターゲット `AssetCookMeshSimplifySmoke` が消えたため、判断役の決定で verify を AssetCook・ImpostorBaker・Game のビルド 1 行にした。統合ブランチを取り込んだ後のコードでこの行を回し、終了コード 0、エラー 0 件（`.harness/runs/20261227-173446/verify-G17-GR80-SIMPLIFY-final-build.txt`）。続けてもう一度ビルドしても作り直すものは無かった（同じ場所の `verify-G17-GR80-SIMPLIFY-final-recheck.txt`）。done-when の (1)〜(4) は、統合ブランチからの差分と突き合わせて満たしていることを確かめた。
 - 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で動かない。コードとは照合した）。`MESH_SIMPLIFY_CRACK` の行の実際の出力（目標 4・12・32 枚でも境界辺は増えなかった）。
 - 回していないもの: 試験（作らない・回さない決まり）。done-when (5) の `MeshSimplifyTest`・`--dense-timing`・`AssetCookRepairSmoke` の追加もしていない。
 - 人が見るときの見どころ: 今の資産には `lod` 節が無いので、ゲームの見た目は変わらない。
-- Next: verify の欄を直したら、verify を回して完了にする。その後はランナーの評価。
+- Next: ランナーの評価。その後は G17-GR80-REAL-CHECK（実物の高密度のメッシュで、時間とメモリの量を測る）。
 - Notes:
   - 採った判断: 目標は必ずどちらか 1 つ（両方・どちらも無しはエラー）。割合は簡略化の直前の三角形数に掛ける。重みの既定は法線 0.2・UV 0.1（lodgraph の焼き込みと同じ値。仮）。`repair` が無くても、簡略化の中では全属性が一致する頂点をまとめる。モデルの cooker の版は上げない（中身のある `lod` は今まで失敗していたので、出力が変わる既存の資産が無い）。
   - 既知の限界: 70 万三角形の球では、簡略化の後に同じ 3 頂点の三角形の重なりが 17 組でき、非多様体辺が 0 から 18 本に増えた。境界辺は増えていないので穴は空かない。`MESH_SIMPLIFY` の `non_manifold_edges_out` に出る。
   - `error_absolute` は法線と UV の分も含む meshoptimizer の尺度で、面までの最大の距離ではない（球では誤差 0.0034 に対して最大の距離 0.0059）。
-  - `paths` に無いファイルも変えた: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`、新しい `MeshSurfaceDeviation.{h,cpp}`。
+  - 判断役の決定で、この機能に要る 9 ファイルを `paths` に足した: `ImportTransform.cpp`・`GLTFAnalyzer.cpp`・`MeshCooker.h`・`SkeletalImportReport.h`・`SingleAssetCook.cpp`・`CookManagedOutputs.h`・`Tools/AssetCook/CMakeLists.txt`・`MeshSurfaceDeviation.h`・`MeshSurfaceDeviation.cpp`。
