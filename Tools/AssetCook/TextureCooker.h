@@ -55,6 +55,10 @@ namespace NorvesLib::Tools::AssetCook
                                                             TextureUsage& outUsage) noexcept;
     [[nodiscard]] const char *GetTextureUsageManifestFormat(TextureUsage usage, TextureFormatOverride format) noexcept;
 
+    // 骨格モデル用の BC7・BC5 の形式名と寸法から、画素を作らずに NVTEX v0.2 全体のバイト数を求める。
+    [[nodiscard]] bool MeasureNvtexBytes(Core::Container::AnsiStringView format, uint32_t width, uint32_t height,
+                                         uint64_t &outBytes) noexcept;
+
     struct TextureSourceImage
     {
         const uint8_t *Bytes = nullptr;

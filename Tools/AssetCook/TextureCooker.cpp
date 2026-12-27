@@ -366,6 +366,25 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        // 見積もりと書き出しで同じ段までタイルを数える。テイルの段にはタイルの表がない。
+        bool ComputeNvtexTileCount(CookedTexturePixelFormat pixelFormat, uint32_t width, uint32_t height,
+                                   uint32_t &firstTailMip, size_t &tileCount) noexcept
+        {
+            firstTailMip = ComputeCookedTextureFirstTailMip(pixelFormat, width, height);
+            tileCount = 0;
+            for (uint32_t i = 0; i < firstTailMip; ++i)
+            {
+                uint32_t tilesX = 0, tilesY = 0;
+                size_t mipTiles = 0;
+                if (!ComputeCookedTextureTileGrid(pixelFormat, width >> i, height >> i, tilesX, tilesY) ||
+                    !CheckedMultiply(tilesX, tilesY, mipTiles) || !CheckedAdd(tileCount, mipTiles, tileCount))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // ミップの並びを NVTEX に詰める。各ミップのバイト数は形式のブロック単位の大きさと一致していなければならない。
         // ブロック圧縮と R16 は v0.1 以上、それ以外は v0.0 で書ける。
         // versionMinor が v0.2 のときは、タイルより小さくない段を標準ブロック形状のタイル単位（ミップごと、行優先）に
@@ -411,19 +430,10 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
 
-                firstTailMip = ComputeCookedTextureFirstTailMip(pixelFormat, mips.front().Width, mips.front().Height);
-                for (uint32_t mipIndex = 0; mipIndex < firstTailMip; ++mipIndex)
+                if (!ComputeNvtexTileCount(pixelFormat, mips.front().Width, mips.front().Height, firstTailMip, tileCount))
                 {
-                    uint32_t tilesX = 0;
-                    uint32_t tilesY = 0;
-                    size_t mipTiles = 0;
-                    if (!ComputeCookedTextureTileGrid(pixelFormat, mips[mipIndex].Width, mips[mipIndex].Height, tilesX, tilesY) ||
-                        !CheckedMultiply(static_cast<size_t>(tilesX), static_cast<size_t>(tilesY), mipTiles) ||
-                        !CheckedAdd(tileCount, mipTiles, tileCount))
-                    {
-                        error = "テクスチャのタイル数が溢れた";
-                        return false;
-                    }
+                    error = "テクスチャのタイル数が溢れた";
+                    return false;
                 }
             }
 
@@ -527,6 +537,11 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     uint32_t tilesX = 0;
                     uint32_t tilesY = 0;
+                    if (mip.Width != (mips.front().Width >> mipIndex) || mip.Height != (mips.front().Height >> mipIndex))
+                    {
+                        error = "タイル数を求めたときの寸法とミップの寸法が一致しない";
+                        return false;
+                    }
                     (void)ComputeCookedTextureTileGrid(pixelFormat, mip.Width, mip.Height, tilesX, tilesY);
                     size_t tileCursor = payloadCursor;
                     for (uint32_t tileY = 0; tileY < tilesY; ++tileY)
@@ -1900,6 +1915,44 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
         return false;
+    }
+
+    bool MeasureNvtexBytes(AnsiStringView format, uint32_t width, uint32_t height, uint64_t &outBytes) noexcept
+    {
+        TextureUsage usage;
+        if (!width || !height || !TryGetTextureUsageFromManifestFormat(format, usage) ||
+            (usage != TextureUsage::Albedo && usage != TextureUsage::Normal && usage != TextureUsage::Orm))
+        {
+            return false;
+        }
+        const auto pixelFormat = usage == TextureUsage::Normal ? CookedTexturePixelFormat::BC5
+                                                               : CookedTexturePixelFormat::BC7;
+        const uint32_t mipCount = ComputeCookedTextureFullMipCount(width, height);
+        uint32_t firstTailMip = 0;
+        size_t tileCount = 0, mipTableSize = 0, tileTableSize = 0, fileSize = 0;
+        if (!ComputeNvtexTileCount(pixelFormat, width, height, firstTailMip, tileCount) ||
+            !CheckedMultiply(mipCount, Format::MipRecordSize, mipTableSize) ||
+            !CheckedMultiply(tileCount, Format::TileRecordSize, tileTableSize) ||
+            !CheckedAdd(Format::HeaderSizeTiled, mipTableSize, fileSize) ||
+            !CheckedAdd(fileSize, tileTableSize, fileSize))
+        {
+            return false;
+        }
+        for (uint32_t i = 0; i < mipCount; ++i)
+        {
+            uint64_t rowBytes = 0, rowCount = 0;
+            size_t mipBytes = 0;
+            if (!ComputeCookedTextureMipLayout(pixelFormat, width, height, rowBytes, rowCount) ||
+                rowBytes > SIZE_MAX || rowCount > SIZE_MAX ||
+                !CheckedMultiply(size_t(rowBytes), size_t(rowCount), mipBytes) ||
+                !CheckedAdd(fileSize, mipBytes, fileSize))
+            {
+                return false;
+            }
+            ComputeMipSize(width, height, width, height);
+        }
+        outBytes = fileSize;
+        return true;
     }
 
     bool CookTextureForUsage(const TextureSourceImage &source,

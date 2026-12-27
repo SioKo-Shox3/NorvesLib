@@ -588,6 +588,7 @@ namespace NorvesLib::Tools::AssetCook
             hash.Value = policy.Value;
             for (const auto key : keys)
             {
+                images.BeginMaterial();
                 MeshMaterialV1Plan plan;
                 if (!PrepareMeshMaterialV1(root, capture.Buffers, request.SourcePath, request.MeshPath,
                                            key != UINT64_MAX, uint32_t(key), 0, nullptr, plan, error, &loaded))
@@ -738,6 +739,8 @@ namespace NorvesLib::Tools::AssetCook
                         return false;
                     }
                 }
+                // 統合済みの画像と重複したコピーを次の材質に持ち越さない。
+                plan.Images.clear();
                 plans.push_back(std::move(plan));
             }
             GeometryClosureInspection closure;
@@ -799,6 +802,27 @@ namespace NorvesLib::Tools::AssetCook
             }
             std::sort(candidate.TexturePlans.begin(), candidate.TexturePlans.end(),
                       [](const auto& a, const auto& b) { return a.ImageIndex < b.ImageIndex; });
+            // 同じ画像を使う材質をまとめ、実際に焼くものだけを一覧取得時にも数える。
+            for (const auto& image : candidate.TexturePlans)
+            {
+                uint32_t width = image.Width, height = image.Height;
+                if (image.Payload == MeshImagePayload::Encoded)
+                {
+                    const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
+                        [&](const auto& entry) { return entry.Index == image.ImageIndex; });
+                    if (sourceImage == images.Entries.end())
+                    {
+                        return fail("split_image_output_limit");
+                    }
+                    width = sourceImage->Decoded.Width;
+                    height = sourceImage->Decoded.Height;
+                }
+                uint64_t bytes = 0;
+                if (!MeasureNvtexBytes(image.Format, width, height, bytes) || !images.ReserveOutput(bytes, error))
+                {
+                    return fail("split_image_output_limit");
+                }
+            }
             if (request.ClipOptimize.bEnabled)
             {
                 hash.String("norves.clip-optimize.v1");
