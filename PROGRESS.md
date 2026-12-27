@@ -20876,3 +20876,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U1 取り込み設定の collision 節を読み、検証し、正規化 bytes とハッシュの関数を足す: 着地(直し 0 回)
 - U3 衝突形状の資産を作る共通部分と、結果を運ぶ構造体の欄を足す: 着地(直し 0 回)
 - U4 静的の cook で修復の後・簡略化の前のメッシュに衝突形状を当てはめる: 着地(直し 0 回)
+- U6 `cook_report` の行に衝突形状の指標を出す: 着地(直し 0 回)

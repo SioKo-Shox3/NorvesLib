@@ -1,6 +1,7 @@
 ﻿#pragma once
 // cook済みpackageから得る統計。予算はcook形式のハード上限とは別に扱う。
 #include "AudioMeasure.h"
+#include "CollisionCook.h"
 #include "MeshProcessing.h"
 #include "ModelAnalysis.h"
 #include "Container/String.h"
@@ -48,6 +49,8 @@ namespace NorvesLib::Tools::AssetCook
         MeshRepairReport MeshRepair;
         bool bHasMeshSimplify = false;
         MeshSimplifyReport MeshSimplify;
+        bool bHasCollision = false;
+        CollisionCookReport Collision;
         bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
         uint64_t ClippedSamples = 0, TrimmedFrames = 0;
     };

@@ -1,5 +1,6 @@
 ﻿#include "CookBatchReport.h"
 #include "AssetCookOutput.h"
+#include "Asset/CookedSkeletalNameCodec.h"
 #include "CookManagedTransactionController.h"
 #include <algorithm>
 #include <charconv>
@@ -188,6 +189,61 @@ namespace NorvesLib::Tools::AssetCook
             json += "}";
             md += "\n";
         }
+        bool AppendCollision(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
+        {
+            json += ",\"collision\":";
+            if (row.Kind != "model" || row.bSkipped || !row.bHasCollision)
+            {
+                json += "null";
+                return true;
+            }
+            const auto& collision = row.Collision;
+            const C::AnsiString mode = GetCollisionImportModeName(collision.Mode);
+            json += "{\"mode\":" + Quote(mode);
+            md += "  - collision: mode=" + mode;
+            AppendMeshField(json, md, "shape_count", Number(collision.Shapes.size()));
+            json += ",\"shapes\":[";
+            C::AnsiString vertices, planes, dimensions;
+            for (size_t i = 0; i < collision.Shapes.size(); ++i)
+            {
+                const auto& shape = collision.Shapes[i];
+                const C::AnsiString kind = GetCollisionShapeKindName(shape.Kind);
+                const auto& d = shape.Dimensions;
+                const auto values = Real(d.x) + "," + Real(d.y) + "," + Real(d.z);
+                const auto vertexCount = Number(shape.ConvexVertexCount);
+                const auto planeCount = Number(shape.ConvexPlaneCount);
+                uint8_t bytes[Core::Asset::CookedCollisionFormatV0::MaxJointNameBytes];
+                const C::Span<const C::String::value_type> name{shape.JointName.data(), shape.JointName.size()};
+                const auto encoded = Core::Asset::EncodeSkeletalWireName(2, name, bytes);
+                if (!encoded.Succeeded())
+                {
+                    return false;
+                }
+                const C::AnsiString joint(C::AnsiStringView(reinterpret_cast<const char*>(bytes), encoded.ByteCount));
+                if (i)
+                {
+                    json += ",";
+                    vertices += ",";
+                    planes += ",";
+                    dimensions += "; ";
+                }
+                json += "{\"kind\":" + Quote(kind) + ",\"dimensions\":[" + values +
+                        "],\"convex_vertices\":" + vertexCount + ",\"convex_planes\":" + planeCount +
+                        ",\"joint\":" + Quote(joint) + "}";
+                vertices += vertexCount;
+                planes += planeCount;
+                dimensions += kind + "(" + values + ")";
+            }
+            json += "]";
+            AppendMeshField(json, md, "solid_volume", Real(collision.SolidVolume));
+            AppendMeshField(json, md, "shape_volume", Real(collision.ShapeVolume));
+            AppendMeshField(json, md, "volume_ratio", Real(collision.VolumeRatio));
+            AppendMeshField(json, md, "hull_volume_retained", Real(collision.HullVolumeRetained));
+            AppendMeshField(json, md, "milliseconds", Number(collision.Milliseconds));
+            json += "}";
+            md += ", convex_vertices=[" + vertices + "], convex_planes=[" + planes + "], dimensions=" + dimensions + "\n";
+            return true;
+        }
         void AppendAudio(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
         {
             json += ",\"audio\":";
@@ -328,6 +384,11 @@ namespace NorvesLib::Tools::AssetCook
             AppendAnomalies(a, json, md);
             AppendRepair(a, json, md);
             AppendSimplify(a, json, md);
+            if (!AppendCollision(a, json, md))
+            {
+                error = "cook_report: 衝突形状の関節名を UTF-8 に変換できません";
+                return false;
+            }
             AppendAudio(a, json, md);
             json += "}";
         }
