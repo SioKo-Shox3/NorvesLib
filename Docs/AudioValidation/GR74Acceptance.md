@@ -47,8 +47,34 @@ NVAUD v1 の Vorbis ペイロードを圧縮状態で保持し、voice ごとに
 
 ## 作者が聴くときの見どころ
 
-`SoundSystem` のバンクからストリームを鳴らす配線（`G16-GR74-SOUND-STREAM-WIRE`）の後、`G16-GR74-STREAM-CHECK` で次を確かめる。
+`--audio-smoke=stream` で `SoundSystem` のバンクからストリームを鳴らし、次を確かめる。
 
 1. つなぎ目が滑らかで、区間長が 4096 の倍数でないループ素材を長く鳴らす。区間末尾から先頭へ戻るたびに、余分な無音やクリック音が入らないことを聴く。
 2. キューの残り再生時間に収まるヒッチの前後で音が途切れず、`StreamUnderrunCount` が増えないことを確かめる。
 3. 残り再生時間を超えるヒッチでは、途切れたあとで音源の続きが聞こえ、`StreamUnderrunCount` が途切れ 1 回につき 1 増えることを確かめる。
+
+## 作者の聴感の確かめ
+
+Windows で `Game` と `AssetCook` を Debug でビルドし、リポジトリのルートで次のどちらかを実行する。`--audio-smoke=stream` には Vorbis の `.ogg` か、libvorbis に対応した `ffmpeg.exe` が要る。下の例では `PATH` にある `ffmpeg.exe` で雨と風の素材を変換する。手元のファイルを使う場合は `-StreamOgg .\a.ogg` を付ける。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1 -Mode stream
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/Test-AudioSmoke.ps1 -Mode stream -Minutes 1 -EvidenceDir .\logs\audio\stream
+```
+
+台本は毎回、一時フォルダに素材を変換してから Game を起動する。Game の窓は非表示なので、聴きながら気になった時刻を控える。
+2 行目の例では `-EvidenceDir` の下に `game\Game.log` と `result.json` が残る。終了後にログの時刻と表の `stage` を照らし合わせる。古い行は `game\Game.1.log` などに分かれることがある。
+
+`stage=stream_started` を 0 秒とする。3 本を同時に繰り返し、途中でゲームスレッドを一時停止する（ヒッチ）。既定は 10 分で、300 秒後に 300 ms 止める。2 行目は 1 分に短縮し、30 秒後に同じ長さだけ止める。長く鳴らしたときの乱れを確かめるには、2 行目から `-Minutes 1` を外して記録を残す。
+
+| 日付 | 構成 | 出力の機器（ヘッドホンかスピーカー） | 聴いた人 |
+|---|---|---|---|
+| | | | |
+
+聴いた項目の判定に「よい」「直す」「分からない」のいずれかを書き、所見に気づいたことと時刻を記す。
+
+| 番号 | 聴く所（どの行が出ている間か・始まりからの秒） | よい聞こえ方 | 直したい聞こえ方 | 判定 | 所見 |
+|---:|---|---|---|---|---|
+| 1 | 継ぎ目のクリック。`stage=stream_started` から `stage=stream_done` まで。付属の雨と風は 2・4・6 秒と約 2 秒ごと、持ち込んだ素材はそのループの長さごと | 末尾から先頭へ音が滑らかにつながる。 | 同じ間隔でカチッと鳴るか、一瞬無音になる。 | | |
+| 2 | ヒッチの前後。`stage=stream_hitch` の `at` が示す 300 秒付近（短縮時は 30 秒付近） | 停止の前後を通して音が続く。 | 音が途切れるか、再開時に音が飛ぶ。 | | |
+| 3 | 3 本を重ねたときの乱れ。0〜600 秒。10 秒ごとの `stage=stream_progress` の `elapsed` と最後の `stage=stream_done` を参照 | 3 本とも終わりまで安定して聞こえる。 | 途中から音が割れる、ばらつく、または一部の音が消える。 | | |
