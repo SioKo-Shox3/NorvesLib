@@ -149,7 +149,9 @@ function Invoke-AudioCook([string]$Source, [string]$Logical, [string]$EntryType,
 {
     Assert-AudioSmoke ([IO.File]::Exists($Source)) "入力ファイルがありません。$Source"
     $name = $Logical.Replace('/', '_')
-    $package = Join-Path $runtimeRoot "Cooked\$name.nvpkg"
+    $relativePackage = "Cooked/$name.nvpkg"
+    $package = Join-Path $runtimeRoot $relativePackage
+    $itemManifest = Join-Path $runtimeRoot "manifest-$($script:aggregateAssets.Count).json"
     $toolDirectory = Join-Path $runRoot "assetcook-$name"
     $kind = 'audio'
     $entry = "$name.nvaud"
@@ -159,12 +161,20 @@ function Invoke-AudioCook([string]$Source, [string]$Logical, [string]$EntryType,
         $entry = '__raw__'
     }
     $arguments = @(
-        '--input', $Source, '--out', $package, '--manifest', $manifest,
+        '--input', $Source, '--out', $package, '--manifest', $itemManifest,
         '--logical', $Logical, '--kind', $kind, '--entry', $entry,
         '--entry-type', $EntryType, '--format', $Format, '--variant', 'default'
     )
     $toolExit = Invoke-AudioOwnedProcess $assetCookPath $arguments $toolDirectory 120
     Assert-AudioSmoke ($toolExit -eq 0) "AssetCook が失敗しました。logical=$Logical exit=$toolExit"
+
+    $cookedManifest = [IO.File]::ReadAllText($itemManifest) | ConvertFrom-Json
+    $assets = $cookedManifest.assets
+    Assert-AudioSmoke ($assets -is [array] -and $assets.Count -eq 1) "AssetCook の目録に素材が 1 件だけ含まれている必要があります。logical=$Logical"
+    $asset = $assets[0]
+    Assert-AudioSmoke ($asset.logical_path -ceq $Logical) "目録の論理パスが違います。expected=$Logical actual=$($asset.logical_path)"
+    Assert-AudioSmoke ($asset.cooked_package -ceq $relativePackage) "目録のパッケージのパスが違います。expected=$relativePackage actual=$($asset.cooked_package)"
+    [void]$script:aggregateAssets.Add($asset)
 }
 
 function New-AudioStreamBank
@@ -404,12 +414,12 @@ function Assert-AudioAmbience($Rows, $Footsteps)
             }
             'footstep'
             {
-                $row = Read-AudioMarker $Rows 'footstep foot=\d+ gait=(\d+) surface=(Grass|Dirt|Rock) wetness=\d+\.\d{2} key=(\S+) resolved=(\S+) result=(played|failed)'
+                $row = Read-AudioMarker $Rows 'footstep key=(\S+) resolved=(\S+) foot=\d+ gait=(\d+) surface=(Grass|Dirt|Rock) wetness=\d+\.\d{2} result=(played|failed)'
                 Assert-AudioSmoke (-not $finished) "足音の集計後に接地がありました。$($row.Value)"
-                $gaitIndex = [int]$row.Groups[1].Value
+                $gaitIndex = [int]$row.Groups[3].Value
                 Assert-AudioSmoke ($gaitIndex -lt $Footsteps.gait_names.Count) "歩様が未定義です。$($row.Value)"
                 $gait = $Footsteps.gait_names[$gaitIndex].ToLowerInvariant()
-                $surface = $row.Groups[2].Value.ToLowerInvariant()
+                $surface = $row.Groups[4].Value.ToLowerInvariant()
                 $key = "footstep.$gait.$surface"
                 $resolved = 'none'
                 foreach ($candidate in $key, "footstep.$gait.default", "footstep.default.$surface", 'footstep.default.default')
@@ -420,7 +430,7 @@ function Assert-AudioAmbience($Rows, $Footsteps)
                         break
                     }
                 }
-                Assert-AudioSmoke ($row.Groups[3].Value -ceq $key -and $row.Groups[4].Value -ceq $resolved) "足音のキーが違います。expected_key=$key expected_resolved=$resolved $($row.Value)"
+                Assert-AudioSmoke ($row.Groups[1].Value -ceq $key -and $row.Groups[2].Value -ceq $resolved) "足音のキーが違います。expected_key=$key expected_resolved=$resolved $($row.Value)"
                 Assert-AudioSmoke ($resolved -ne 'none' -and $row.Groups[5].Value -eq 'played') "足音を再生できませんでした。$($row.Value)"
                 if (-not $surfaces.ContainsKey($surface))
                 {
@@ -509,7 +519,7 @@ try
         $gameDirectory = Join-Path $runRoot 'game'
         [void][IO.Directory]::CreateDirectory((Join-Path $runtimeRoot 'Cooked'))
         $manifest = Join-Path $runtimeRoot 'manifest.json'
-        [IO.File]::WriteAllText($manifest, '{"version":1,"assets":[]}', $utf8)
+        $script:aggregateAssets = [Collections.Generic.List[object]]::new()
 
         if ($Mode -eq 'stream')
         {
@@ -531,6 +541,12 @@ try
         {
             Invoke-AudioCook (Join-Path $assetRoot $logical) $logical 'Raw' 'raw.v0'
         }
+
+        $aggregateJson = [ordered]@{
+            version = 1
+            assets = $script:aggregateAssets.ToArray()
+        } | ConvertTo-Json -Depth 16
+        [IO.File]::WriteAllText($manifest, $aggregateJson, $utf8)
 
         $gameArguments += @('--texture-asset-root', $runtimeRoot, '--texture-asset-manifest', $manifest,
                             '--window-background', '--render-thread=st')
