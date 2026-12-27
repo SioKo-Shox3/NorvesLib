@@ -200,14 +200,14 @@ namespace Game::GameModes
                               bool bTryVirtualTexture,
                               OnComplete onComplete)
         {
-            auto onLoaded = [&textures, update, paths, path, member, kind, onComplete](TextureHandle handle)
+            auto onLoaded = [&textures, update, paths, path, member, kind, onComplete](
+                                const TextureResources::MaterialTextureResult& result)
             {
+                const TextureHandle handle = result.Handle;
                 if (update->bCancelled)
                 {
-                    // シーンを出た後に届いた結果。材質はもう無いので、材質ごとに作った VT だけ返す
-                    // （パスで読んだテクスチャはキャッシュが所有する）。
-                    uint32_t virtualIndex = 0;
-                    if (handle.IsValid() && textures.TryGetVirtualTextureIndex(handle, virtualIndex))
+                    // シーンを出た後に届いた結果は、所有権を受け取った VT だけ返す。
+                    if (result.bOwnedVirtualTexture && handle.IsValid())
                     {
                         textures.ReleaseTexture(handle);
                     }
@@ -254,34 +254,17 @@ namespace Game::GameModes
                 }
             };
 
-            const TextureColorEncoding colorEncoding = kind == MaterialSlotKind::Albedo && paths.bAlbedoSrgb
-                                                           ? TextureColorEncoding::Srgb
-                                                           : TextureColorEncoding::Default;
-            if (bTryVirtualTexture)
+            TextureResources::MaterialTextureRequest request;
+            request.Path = path;
+            request.ColorEncoding = kind == MaterialSlotKind::Albedo && paths.bAlbedoSrgb
+                                        ? TextureColorEncoding::Srgb
+                                        : TextureColorEncoding::Default;
+            request.bPreferVirtualTexture = bTryVirtualTexture;
+            request.IsCancelled = [update]()
             {
-                const bool bStarted = textures.CreateVirtualTextureAsync(
-                    path,
-                    [&textures, update, paths, path, member, kind, onComplete, onLoaded](TextureHandle handle)
-                    {
-                        if (handle.IsValid() || update->bCancelled)
-                        {
-                            onLoaded(handle);
-                            return;
-                        }
-                        NORVES_LOG_WARNING("Rendering3DTest",
-                                           "VT_FALLBACK path=%s "
-                                           "VTのミップテイルが常駐しないため、全常駐で読み直します",
-                                           path.c_str());
-                        LoadMaterialSlot(textures, update, paths, path, member, kind, false, onComplete);
-                    },
-                    colorEncoding);
-                if (bStarted)
-                {
-                    return;
-                }
-                NORVES_LOG_WARNING("Rendering3DTest", "VT_FALLBACK path=%s VTを作れないため、全常駐で読みます", path.c_str());
-            }
-            textures.LoadTextureAsync(path, onLoaded, colorEncoding);
+                return update->bCancelled;
+            };
+            textures.LoadMaterialTextureAsync(std::move(request), std::move(onLoaded));
         }
 
         // 材質1つ分のテクスチャを非同期で読み、そろったら onComplete を呼ぶ。マニフェストにクック済みの ORM が
@@ -336,7 +319,6 @@ namespace Game::GameModes
             for (uint32_t slotIndex = 0; slotIndex < slotCount; ++slotIndex)
             {
                 const bool bTryVirtualTexture = IsVirtualTextureSlotKind(slots[slotIndex].Kind) &&
-                                                data.m_bVirtualTexture && textures.SupportsVirtualTexture() &&
                                                 IsTextureCooked(data, *slots[slotIndex].Path);
                 LoadMaterialSlot(textures, update, paths, *slots[slotIndex].Path, slots[slotIndex].Member,
                                  slots[slotIndex].Kind, bTryVirtualTexture, onComplete);
@@ -1901,14 +1883,22 @@ namespace Game::GameModes
             return true;
         }
 #endif
-        struct M9EnterFailureGuard
+        struct EnterFailureGuard
         {
             GameModeContext& Context;
             Rendering3DTestData& Data;
             bool bCommitted = false;
-            ~M9EnterFailureGuard()
+            ~EnterFailureGuard()
             {
-                if (!bCommitted && Data.m_M9WorldAcceptance && Data.m_M9WorldAcceptance->bRequested)
+                if (bCommitted)
+                {
+                    return;
+                }
+                if (!Data.m_bVirtualTexture)
+                {
+                    Context.RenderResourcesRef.Textures().SetMaterialVirtualTextureEnabled(true);
+                }
+                if (Data.m_M9WorldAcceptance && Data.m_M9WorldAcceptance->bRequested)
                 {
                     CleanupM9WorldAcceptance(Context, Data);
                     FailM9WorldSmoke(Context, "enter_failed");
@@ -1984,7 +1974,11 @@ namespace Game::GameModes
 
     GameModeEnterResult Rendering3DTestRoutine::Enter(GameModeContext &ctx, Rendering3DTestData &data)
     {
-        M9EnterFailureGuard m9FailureGuard{ctx, data};
+        EnterFailureGuard failureGuard{ctx, data};
+        if (!data.m_bVirtualTexture)
+        {
+            ctx.RenderResourcesRef.Textures().SetMaterialVirtualTextureEnabled(false);
+        }
         if (data.m_M9WorldAcceptance && data.m_M9WorldAcceptance->bRequested &&
             !data.m_M9WorldAcceptance->Preparation.CanEnter())
         {
@@ -3622,12 +3616,12 @@ namespace Game::GameModes
             renderWorld.SetSkyOcclusionParameters(parameters);
         }
 
-        m9FailureGuard.bCommitted = true;
         // 決定的な撮影では、組み立てが終わるまで読み込み中として扱う（最初の
         // Tick が判定する）。
         Game::Scenes::BeginSceneAssembly(ctx.EngineRef);
 
         if (data.m_AnimationDebug) data.m_AnimationDebug->ActivateViews(ctx.WorldRef);
+        failureGuard.bCommitted = true;
         return GameModeEnterResult::Succeeded;
     }
 
@@ -4287,6 +4281,10 @@ namespace Game::GameModes
 
     void Rendering3DTestRoutine::Leave(GameModeContext &ctx, Rendering3DTestData &data, GameModeExitReason reason)
     {
+        if (!data.m_bVirtualTexture)
+        {
+            ctx.RenderResourcesRef.Textures().SetMaterialVirtualTextureEnabled(true);
+        }
         Game::Scenes::EndSceneAssembly(ctx.EngineRef);
         if (data.m_AnimationDebug) data.m_AnimationDebug->Stop();
         data.m_AnimationDebug.reset();
