@@ -8,8 +8,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         namespace S = Core::Skeletal;
         using View = Core::Container::AnsiStringView;
         const auto profile = S::RigImportProfile(profileValue);
-        S::RigV1Limits limits;
-        limits.MaxJoints = profileValue == 3 ? 256 : 128;
+        const auto limits = RigLimitsForProfile(profileValue);
         S::RigV1Report report;
         Core::Asset::AssetRigSplitMetadata m;
         m.Profile = profileValue;

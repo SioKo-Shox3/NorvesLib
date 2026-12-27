@@ -152,9 +152,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
         C::VariableArray<RigSplitCookEntry> entries;
         C::VariableArray<MeshEmbeddedImage> images;
         uint64_t hash = 0;
-        S::RigV1Limits limits;
-        limits.MaxJoints = 256;
-        constexpr auto profile = S::RigImportProfile::StaticRootFrame256;
+        const auto [profile, limits] = GetAssetSetRigSplitSettings();
         I::ImportSettingsFileOptions options{request.ImportSettingsOverridePath, request.bNoSidecar,
                                              request.bRequireSidecar};
         S::RigV1Report report;
@@ -358,7 +356,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                     return false;
                 }
                 r.bHasRigSplitMetadata = true;
-                if (!InspectCookedRigPayload(r.Format, entry.Payload, 3, r.RigSplitMetadata, error))
+                if (!InspectCookedRigPayload(r.Format, entry.Payload, uint32_t(profile), r.RigSplitMetadata, error))
                 {
                     return false;
                 }
@@ -412,7 +410,7 @@ namespace NorvesLib::Tools::AssetCook::Detail
                 }
                 entry.Payload = std::move(cooked.Bytes);
                 r.bHasRigSplitMetadata = true;
-                if (!InspectCookedRigPayload(r.Format, entry.Payload, 3, r.RigSplitMetadata, error))
+                if (!InspectCookedRigPayload(r.Format, entry.Payload, uint32_t(profile), r.RigSplitMetadata, error))
                 {
                     return false;
                 }
