@@ -49,6 +49,26 @@ spec v2 の `--asset-set` は実行ごとに、資産の状態・統計・予算
 - `max_weight_quantization_error`: 重みを 8 bit の正規化整数に量子化して戻したときの最大絶対誤差。影響データがないときは `null`。
 - `lost_weight_sum` と `lost_weight_max` は影響の縮約で失った重みの合計と、1 頂点あたりの最大値を示す。骨格 v0・v1 の `cooked` の行には、実際の cook で入力をデコードした結果を記録する。予算超過で終わっても値は残る。asset-set の spec には縮約の方針を指定する欄がなく、現在は常に `Strict` で 5 本目以降の影響を持つ入力を拒否する。このため、骨格を cook した行では両方とも 0 になる。`skipped` の行や nvmesh の行では両方 `null`。
 
+`cook_report.json` の各行には `repair` 欄があり、今回の cook で静的メッシュを修復した結果を記録する。`skipped` の行、修復を指定していない行、対象外の種別では `null` になる。
+
+`repair.input`（修復前）と `repair.output`（修復後）は同じ項目を持つ。成分と辺を数えるときは、UV が異なっても同じ位置の頂点を同一点として扱う。
+
+| `input` と `output` の項目 | 意味 |
+|---|---|
+| `triangles`、`vertices` | 三角形数と頂点数 |
+| `components` | 頂点を共有してつながる成分の数 |
+| `boundary_edges` | 三角形が 1 枚だけ接する境界辺の数 |
+| `non_manifold_edges` | 三角形が 3 枚以上接する非多様体辺の数 |
+
+| `repair` 直下の項目 | 意味 |
+|---|---|
+| `rebuilt_normals` | 法線を作り直した頂点数。`unresolved_normals` も含む |
+| `unresolved_normals` | 面積のある面が接しておらず、法線に `(0, 1, 0)` を使った頂点数 |
+| `removed_degenerate_triangles`、`removed_duplicate_triangles` | 除去した縮退三角形と重複三角形の数 |
+| `removed_triangle_area` | 除去した縮退三角形と重複三角形の合計面積 |
+| `removed_components` | 除去した小さな成分の数 |
+| `removed_component_triangles`、`removed_component_area` | 除去した成分に含まれる三角形の総数と合計面積 |
+
 各行の `missing_textures` には、材質が参照するテクスチャのうち、欠けているものの論理パスを重複なく辞書順に並べる。照合対象は spec に指定した texture、モデルの埋め込み画像から作る texture、公開済みの manifest にある texture に限る。同じ論理パスが `raw` など別の種別にしかない場合も欠落として扱う。
 
 nvmesh v0・v1 と骨格 v0・v1 のどの行でも、レポートの照合時に入力の glTF/GLB ファイル本体を 1 回読み、サイズとハッシュを計画時の値と比べる。どちらかが計画時と異なる場合や、ファイルを読めない場合は、その行だけ `null` になる。予算超過で終わったときも同じ照合を行う。外部の `.bin` や `.import.json` だけの変化はこの照合の対象にしない。
@@ -388,7 +408,7 @@ failures, or a non-shorter cooked median as failures and retains the evidence.
 
 生成したパッケージ・manifest・ログはビルド出力として `build/` などの管理外の場所に置き、コミットしない。
 
-## モデルの取込設定（GR78）
+## モデルの取込設定
 
 source隣の `<source>.import.json` をstatic/skeletalのcookとlooseで共有します。
 設定の意味・骨格での制約・hashの互換性は [ImportSettings.md](ImportSettings.md) を参照してください。
@@ -398,3 +418,33 @@ CLIでは `--import-settings <file>` で正本を指定し、`--require-sidecar`
 診断のみの場合は `AssetCook --inspect <model.gltf|model.glb>` を使います。
 元のmesh-local形状、画像の8/16bit整数統計、材質係数を表示し、sourceや設定fileを変更しません。
 単一mesh/primitiveの現行static profileが対象です。表示されるforward候補の符号と実寸は手動で決めてください。
+
+### 高密度の静的メッシュを修復してから焼く
+
+モデルの隣に `<source>.import.json` を置き、次のように書くと既定の設定で修復できます。
+
+```json
+{"version":1,"repair":{"weld":true}}
+```
+
+`repair` を省略するか `"repair": {}` と書くと修復しません。各キーの値と既定値は [ImportSettings.md の「repair 節」](ImportSettings.md#repair-節) を参照してください。
+
+AssetCook は次の順で処理します。
+
+1. 取り込み時の変換を適用します。
+2. 縮退した三角形と重複した三角形を除きます。
+3. `dropSmallComponents` を指定した場合は条件に合う成分をすべて除きます。三角形が 1 枚も残らなければ cook は失敗します。
+4. `weld` が `true` なら、全属性が一致する頂点を溶接します。作り直す法線も元の値で比べます。その後、残った三角形が使う頂点だけを詰め直します。
+5. 無効な法線を作り直します。継ぎ目の両側で同じ位置の法線を作り直すときは、両側の面を使って向きを求めます。
+6. `clustered` ではクラスタに分け、`lodgraph` では LOD の階層を焼き込みます。
+
+静的モデルをソースから直接読み込む場合（loose）は修復しません。`repair` にキーがあると、読み込みごとに `IMPORT_SETTINGS_COOK_ONLY section=repair path=<設定ファイルのパス>` と 1 回警告します。骨格モデルの cook では中身のある `repair` を指定するとエラーになります。
+
+修復すると標準エラー出力に `MESH_REPAIR` が 1 行出ます。`asset` はモデルの論理パスです。
+
+- `triangles_in` と `triangles_out` は修復前後の三角形数です。`vertices`（頂点数）、`components`（連結成分数）、`boundary_edges`（境界辺数）、`non_manifold_edges`（非多様体辺数）にも同じように `_in` と `_out` が付きます。
+- `rebuilt_normals` は法線を作り直した頂点数、`unresolved_normals` はそのうち面から向きを求められなかった頂点数です。
+- `removed_degenerate` は除去した縮退三角形の数、`removed_duplicate` は除去した重複三角形の数です。`removed_triangle_area` は両者の合計面積です。
+- `removed_components` は除去した小さな成分の数です。その成分に含まれる三角形の総数が `removed_component_triangles`、合計面積が `removed_component_area` です。
+
+[一括 cook のレポート](#一括-cook-のレポート)では修復前後の値を `input` と `output` に分け、`removed_degenerate` と `removed_duplicate` の末尾に `_triangles` を付けます。

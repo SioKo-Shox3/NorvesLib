@@ -1,6 +1,7 @@
 ﻿#pragma once
 // cook済みpackageから得る統計。予算はcook形式のハード上限とは別に扱う。
 #include "AudioMeasure.h"
+#include "MeshProcessing.h"
 #include "ModelAnalysis.h"
 #include "Container/String.h"
 #include "Container/VariableArray.h"
@@ -43,6 +44,8 @@ namespace NorvesLib::Tools::AssetCook
         bool bMissingTexturesKnown = false; // 入力本体のサイズとハッシュが計画時と一致し、材質の参照を照合できた行だけ真。
         bool bHasLostWeights = false;       // cook 時だけ分かる。skipped・model の行は不明。
         double LostWeightSum = 0, LostWeightMax = 0;
+        bool bHasMeshRepair = false; // cook 時だけ分かる。skipped の行と修復を頼んでいない行は不明。
+        MeshRepairReport MeshRepair;
         bool bHasAudioDiagnostics = false; // 出力の PCM16 からは復元できない。
         uint64_t ClippedSamples = 0, TrimmedFrames = 0;
     };
