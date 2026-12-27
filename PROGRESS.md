@@ -20292,3 +20292,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 実際の出力を確かめていないもの: 骨格モデルの cook、v1 の経路、外部と埋め込みの画像を混ぜた ORM、JPEG。ビルドとコードの確かめだけ。
   - G17-GR80-REPAIR・G17-GR80-SIMPLIFY の verify の件は、この文書の `要起票:` に残っていることを確かめた。
 - U11 圧縮して焼いたモデルの画像を、モデルを読み込む側で読めるようにする: 着地(直し 0 回)
+- U12 不透明の材質の基本色は、アルファを 255 にしてから BC7 で焼く: 着地(直し 0 回)

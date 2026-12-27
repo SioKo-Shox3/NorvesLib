@@ -612,8 +612,9 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return fail("split_surface_samples_albedo");
                         }
+                        const auto sourceIndex = SourceAlbedoImageIndex(albedo->ImageIndex);
                         const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
-                            [&](const auto& entry) { return entry.Index == albedo->ImageIndex; });
+                            [&](const auto& entry) { return entry.Index == sourceIndex; });
                         if (sourceImage == images.Entries.end())
                         {
                             return fail("split_surface_samples_albedo");
@@ -639,9 +640,10 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             return fail("split_albedo_bake");
                         }
+                        const auto sourceIndex = SourceAlbedoImageIndex(albedo->ImageIndex);
                         const auto sourceImage = std::find_if(images.Entries.begin(), images.Entries.end(),
                                                               [&](const auto& entry)
-                                                              { return entry.Index == albedo->ImageIndex; });
+                                                              { return entry.Index == sourceIndex; });
                         if (sourceImage == images.Entries.end())
                         {
                             return fail("split_albedo_bake");
@@ -672,6 +674,7 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return fail("split_albedo_bake");
                     }
+                    const bool bOpaque = (plan.Material.Flags & A::CookedMaterialFormatV1::AlphaModeMask) == 0;
                     Bytes pixels(static_cast<size_t>(byteCount));
                     for (size_t offset = 0; offset < pixels.size(); offset += 4)
                     {
@@ -679,7 +682,7 @@ namespace NorvesLib::Tools::AssetCook
                         {
                             pixels[offset + channel] = table[channel][decoded ? decoded->Pixels[offset + channel] : 255];
                         }
-                        pixels[offset + 3] = decoded ? decoded->Pixels[offset + 3] : 255;
+                        pixels[offset + 3] = decoded && !bOpaque ? decoded->Pixels[offset + 3] : 255;
                     }
                     MeshEmbeddedImage baked;
                     if (!baked.SetRawRgba8(pixels, width, height))
@@ -713,7 +716,7 @@ namespace NorvesLib::Tools::AssetCook
                         plan.Material.BaseColor[channel] = 1.0f;
                     }
                     plan.Images.push_back(std::move(baked));
-                    hash.String("NorvesLib.RigSplit.base-color-bake.v2");
+                    hash.String("NorvesLib.RigSplit.base-color-bake.v3");
                     for (float value : factor)
                     {
                         hash.Number(std::bit_cast<uint32_t>(value));
