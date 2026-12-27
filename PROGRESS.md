@@ -21186,3 +21186,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験、試しの cook、`CookAssets.ps1` の実行（この PC に `pwsh` が無く、構文の検査もしていない。差分を読んで確かめた）。C++ は変えていないので Game はビルドしていない。
 - Next: ランナーの評価。
 - Notes: なし。
+- U1 World の外で付けた部品の BeginPlay を参加時まで遅らせる: 着地(直し 1 回)
