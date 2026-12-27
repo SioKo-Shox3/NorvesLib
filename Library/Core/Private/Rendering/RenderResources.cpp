@@ -1,5 +1,6 @@
 ﻿#include "Rendering/RenderResources.h"
 
+#include "Asset/AssetPath.h"
 #include "Asset/AssetSystem.h"
 #include "Container/Deque.h"
 #include "Logging/LogMacros.h"
@@ -21,6 +22,7 @@
 #include "Rendering/RenderMaterialStore.h"
 #include "Rendering/SkinnedMeshGpuStore.h"
 #include "Rendering/SparsePagePool.h"
+#include "Rendering/TextureAssetLoader.h"
 #include "Rendering/TextureAssetResolver.h"
 #include "Rendering/TextureAssetRuntime.h"
 #include "Rendering/TileUploader.h"
@@ -31,6 +33,7 @@
 #include "Rendering/VirtualTextureStreamer.h"
 #include "Resource/ModelAssetLoader.h"
 #include "Resource/ModelAssetRuntime.h"
+#include "Text/IdentityPool.h"
 #include "Thread/Atomic.h"
 #include "Thread/Mutex.h"
 
@@ -60,6 +63,30 @@ namespace NorvesLib::Core::Rendering
                     if (Lifetime->Store)
                     {
                         Lifetime->Store->ReleaseTexture(Handle);
+                    }
+                }
+            }
+        };
+
+        struct MaterialTextureLifetime
+        {
+            Thread::Mutex Mutex;
+            TextureResources *Textures = nullptr;
+        };
+
+        struct MaterialTextureOwner
+        {
+            Container::TSharedPtr<MaterialTextureLifetime> Lifetime;
+            TextureHandle Handle;
+
+            ~MaterialTextureOwner()
+            {
+                if (Lifetime)
+                {
+                    Thread::ScopedLock lock(Lifetime->Mutex);
+                    if (Lifetime->Textures)
+                    {
+                        Lifetime->Textures->ReleaseTexture(Handle);
                     }
                 }
             }
@@ -177,13 +204,44 @@ namespace NorvesLib::Core::Rendering
         // テクスチャのハンドルの番号から VT の表の添字へ
         mutable Thread::Mutex VtMutex;
         Container::UnorderedMap<uint64_t, uint32_t> VtIndexByTexture;
-        // CreateVirtualTextureAsync で作り、ミップテイルの常駐を待っている VT（VtMutex で守る）
+        Thread::Atomic<bool> bMaterialVirtualTextureEnabled{true};
+#if NORVES_ENABLE_LOGGING
+        Container::UnorderedSet<Identity, Identity::Hasher> WarnedMaterialPaths;
+#endif
+        Container::TSharedPtr<MaterialTextureLifetime> MaterialLifetime;
+
+        // 固定のハンドルが指す画像。常駐待ちは無効、常駐後は自身かキャッシュのハンドルを指す。
+        struct MaterialTextureBinding
+        {
+            Identity CacheKey;
+            uint64_t Generation;
+            Container::TWeakPtr<MaterialTextureOwner> Owner;
+            TextureHandle Resolved;
+        };
+        Container::UnorderedMap<uint64_t, MaterialTextureBinding> MaterialBindings;
+        Container::UnorderedMap<Identity, TextureHandle, Identity::Hasher> MaterialHandles;
+        Thread::Atomic<size_t> MaterialBindingCount{0};
+
+        TextureHandle ResolveMaterialTexture(TextureHandle handle) const
+        {
+            if (MaterialBindingCount.Load() == 0)
+            {
+                return handle;
+            }
+            Thread::ScopedLock lock(VtMutex);
+            const auto it = MaterialBindings.find(handle.Id);
+            return it == MaterialBindings.end() ? handle : it->second.Resolved;
+        }
+
+        // ミップテイルの常駐を待っている VT（VtMutex で守る）
         struct PendingVirtualTexture
         {
             TextureHandle Handle;
             NorvesLib::Core::Delegate<void, TextureHandle> Callback;
             // 常駐を待った FlushCompletedTextureLoads の回数（打ち切りの判定）
             uint32_t WaitedPolls = 0;
+            bool bMaterial = false;
+            bool bTimedOut = false;
         };
         Container::VariableArray<PendingVirtualTexture> VtPendingReady;
         // ストリーマに渡すフレームの番号（RenderThread だけが進める）
@@ -431,6 +489,217 @@ namespace NorvesLib::Core::Rendering
                    : 0;
     }
 
+    void TextureResources::SetMaterialVirtualTextureEnabled(bool bEnabled)
+    {
+        m_pOwner->m_Impl->bMaterialVirtualTextureEnabled.Store(bEnabled);
+    }
+
+    bool TextureResources::IsMaterialVirtualTextureEnabled() const
+    {
+        return m_pOwner->m_Impl->bMaterialVirtualTextureEnabled.Load();
+    }
+
+    TextureHandle TextureResources::SelectMaterialVirtualTexture(const MaterialTextureRequest &request, bool bTailTimedOut)
+    {
+        const auto &prepared = request.Prepared;
+        const bool bPrepared = prepared.HasCookedPayload();
+        const auto &path = bPrepared ? prepared.RequestPath : request.Path;
+        auto fallback = [&](const char *reason, const char *message) -> TextureHandle
+        {
+#if NORVES_ENABLE_LOGGING
+            // 準備済みの画像とパスでの要求で、同じ論理パスの警告を共有する。
+            const auto normalized = Asset::AssetPath::Normalize(path.c_str());
+            const char *logicalPath = bPrepared ? prepared.LogicalPath.c_str()
+                                               : (normalized.HasLogicalPath() ? normalized.GetLogicalPath().c_str() : path.c_str());
+            auto &impl = *m_pOwner->m_Impl;
+            const Identity key(logicalPath);
+            {
+                Thread::ScopedLock lock(impl.VtMutex);
+                if (!impl.WarnedMaterialPaths.insert(key).second)
+                {
+                    return {};
+                }
+            }
+            NORVES_LOG_WARNING("TextureResources", "VT_FALLBACK path=%s reason=%s %s", logicalPath, reason, message);
+#endif
+            return {};
+        };
+
+        if (bTailTimedOut)
+        {
+            return fallback("tail_not_resident", "VTのミップテイルが常駐しないため、全常駐で読みます");
+        }
+        if (!request.bPreferVirtualTexture || !IsMaterialVirtualTextureEnabled() ||
+            (bPrepared && !prepared.Payload->Texture.bTiled))
+        {
+            return {};
+        }
+        if (!SupportsVirtualTexture())
+        {
+            return fallback("unsupported", "装置がVTに対応していないため、全常駐で読みます");
+        }
+        const auto encoding = bPrepared ? TextureColorEncoding::Default : request.ColorEncoding;
+        const TextureHandle handle = CreateVirtualTexture(path, nullptr, encoding);
+        return handle.IsValid() ? handle : fallback("create_failed", "VTを作れないため、全常駐で読みます");
+    }
+
+    void TextureResources::LoadMaterialTextureAsync(MaterialTextureRequest request,
+                                                    NorvesLib::Core::Delegate<void, const MaterialTextureResult &> callback)
+    {
+        if (!callback.IsBound())
+        {
+            return;
+        }
+        const auto &prepared = request.Prepared;
+        const bool bHasPrepared = prepared.Payload || prepared.Status != PreparedTextureAssetStatus::InvalidRequest ||
+                                  prepared.Generation != 0;
+        if (request.IsCancelled.InvokeIfBound() ||
+            (bHasPrepared && (!prepared.HasCookedPayload() || !IsPreparedTextureAssetCurrent(prepared))))
+        {
+            callback.Invoke({});
+            return;
+        }
+
+        const TextureHandle vt = SelectMaterialVirtualTexture(request);
+        auto finish = [this, request = std::move(request), callback = std::move(callback), vt](TextureHandle ready)
+        {
+            if (request.IsCancelled.InvokeIfBound() ||
+                (request.Prepared.HasCookedPayload() && !IsPreparedTextureAssetCurrent(request.Prepared)))
+            {
+                if (ready.IsValid())
+                {
+                    ReleaseTexture(ready);
+                }
+                callback.Invoke({});
+                return;
+            }
+            if (ready.IsValid())
+            {
+                callback.Invoke({ready, true});
+                return;
+            }
+            if (vt.IsValid())
+            {
+                SelectMaterialVirtualTexture(request, true);
+            }
+            if (request.Prepared.HasCookedPayload())
+            {
+                callback.Invoke({FinalizePreparedTextureAsset(request.Prepared), false});
+                return;
+            }
+
+            // 戻り値 0 はキャッシュからの同期通知と受付拒否の両方を表す。
+            auto notified = Container::MakeShared<bool>(false);
+            auto onLoaded = [callback, cancelled = request.IsCancelled, notified](TextureHandle handle)
+            {
+                *notified = true;
+                callback.Invoke({cancelled.InvokeIfBound() ? TextureHandle::Invalid() : handle, false});
+            };
+            if (LoadTextureAsync(request.Path, std::move(onLoaded), request.ColorEncoding) == 0 && !*notified)
+            {
+                callback.Invoke({});
+            }
+        };
+        if (!vt.IsValid())
+        {
+            finish({});
+            return;
+        }
+        auto &impl = *m_pOwner->m_Impl;
+        RenderResources::Impl::PendingVirtualTexture pending;
+        pending.Handle = vt;
+        pending.Callback = std::move(finish);
+        pending.bMaterial = true;
+        Thread::ScopedLock lock(impl.VtMutex);
+        impl.VtPendingReady.push_back(std::move(pending));
+    }
+
+    bool TextureResources::CreateMaterialTexture(const PreparedTextureAsset &prepared, TextureHandle &outHandle,
+                                                 Container::TSharedPtr<const void> &outOwner, const char *role, uint32_t requestId)
+    {
+        outHandle = {};
+        // 出力先が同じ画像の最後の所有者でも、共有の判定が済むまで保持する。
+        auto previousOwner = std::move(outOwner);
+        if (!prepared.HasCookedPayload() || !IsPreparedTextureAssetCurrent(prepared))
+        {
+            return false;
+        }
+
+        auto &impl = *m_pOwner->m_Impl;
+        const Identity key(prepared.CacheKey);
+        {
+            Thread::ScopedLock lock(impl.VtMutex);
+            const auto found = impl.MaterialHandles.find(key);
+            if (found != impl.MaterialHandles.end())
+            {
+                const auto &binding = impl.MaterialBindings.at(found->second.Id);
+                if (binding.Generation == prepared.Generation)
+                {
+                    outOwner = binding.Owner.lock();
+                    if (outOwner)
+                    {
+                        outHandle = found->second;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        MaterialTextureRequest request;
+        request.Prepared = prepared;
+        auto owner = Container::MakeShared<MaterialTextureOwner>();
+        const TextureHandle vt = SelectMaterialVirtualTexture(request);
+        if (!vt.IsValid())
+        {
+            outHandle = FinalizePreparedTextureAsset(prepared, role, requestId);
+            return outHandle.IsValid();
+        }
+
+        owner->Lifetime = impl.MaterialLifetime;
+        owner->Handle = vt;
+        RenderResources::Impl::PendingVirtualTexture pending;
+        pending.Handle = vt;
+        pending.bMaterial = true;
+        pending.Callback = [this, weak = Container::TWeakPtr<MaterialTextureOwner>(owner), request = std::move(request),
+                            roleName = Container::String(role ? role : "main_render"), requestId](TextureHandle ready)
+        {
+            // 待ち一覧から取り出した後にも所有者は消えうる。最後の参照はロックの外で手放す。
+            auto live = weak.lock();
+            if (!live)
+            {
+                return;
+            }
+            if (!ready.IsValid())
+            {
+                SelectMaterialVirtualTexture(request, true);
+                ready = FinalizePreparedTextureAsset(request.Prepared, roleName.c_str(), requestId);
+                if (!ready.IsValid())
+                {
+                    NORVES_LOG_ERROR("TextureResources", "全常駐の材質画像を作れません path=%s",
+                                     request.Prepared.LogicalPath.c_str());
+                }
+            }
+            auto &resources = *m_pOwner->m_Impl;
+            Thread::ScopedLock lock(resources.VtMutex);
+            const auto it = resources.MaterialBindings.find(live->Handle.Id);
+            if (it != resources.MaterialBindings.end())
+            {
+                it->second.Resolved = ready;
+            }
+        };
+        {
+            Thread::ScopedLock lock(impl.VtMutex);
+            using Binding = RenderResources::Impl::MaterialTextureBinding;
+            impl.MaterialBindings.emplace(vt.Id, Binding{key, prepared.Generation, owner, {}});
+            impl.MaterialBindingCount.Store(impl.MaterialBindings.size());
+            impl.MaterialHandles[key] = vt;
+            impl.VtPendingReady.push_back(std::move(pending));
+        }
+        outHandle = vt;
+        outOwner = std::move(owner);
+        return true;
+    }
+
     void TextureResources::ReleaseCachedTexture(
         const Container::String &path, TextureColorEncoding colorEncoding, TextureHandle handle)
     {
@@ -490,13 +759,9 @@ namespace NorvesLib::Core::Rendering
         // （callback が新しい読み込みを始めても VtMutex を持たないようにする）。
         // 常駐の判定は RenderThread が進めるストリーマの状態を見るだけなので、描画の同期を要さない。
         constexpr uint32_t kMaxWaitedPolls = 1800;
-        struct Completion
-        {
-            TextureHandle Handle;
-            NorvesLib::Core::Delegate<void, TextureHandle> Callback;
-            bool bTimedOut = false;
-        };
-        Container::VariableArray<Completion> completions;
+        using Pending = RenderResources::Impl::PendingVirtualTexture;
+        Container::VariableArray<Pending> completions;
+        const uint64_t clearSerial = GetTextureClearSerial();
         {
             Thread::ScopedLock lock(impl->VtMutex);
             for (size_t i = 0; i < impl->VtPendingReady.size();)
@@ -508,27 +773,32 @@ namespace NorvesLib::Core::Rendering
                 const bool bTimedOut = !bReady && ++pending.WaitedPolls >= kMaxWaitedPolls;
                 if (bReady || bTimedOut)
                 {
-                    Completion completion;
-                    completion.Handle = pending.Handle;
-                    completion.Callback = std::move(pending.Callback);
-                    completion.bTimedOut = bTimedOut;
-                    completions.push_back(std::move(completion));
+                    pending.bTimedOut = bTimedOut;
+                    completions.push_back(std::move(pending));
                     impl->VtPendingReady.erase(impl->VtPendingReady.begin() + static_cast<std::ptrdiff_t>(i));
                     continue;
                 }
                 ++i;
             }
         }
-        for (Completion &completion : completions)
+        for (Pending &completion : completions)
         {
+            if (completion.bMaterial && clearSerial != GetTextureClearSerial())
+            {
+                continue;
+            }
             TextureHandle result = completion.Handle;
             if (completion.bTimedOut)
             {
-                NORVES_LOG_ERROR("RenderResources",
-                                 "VTのミップテイルが常駐しないため、VTを解放して全常駐へ戻します"
-                                 " handle=%llu",
-                                 static_cast<unsigned long long>(completion.Handle.Id));
-                ReleaseTexture(completion.Handle);
+                if (!completion.bMaterial)
+                {
+                    NORVES_LOG_ERROR("RenderResources",
+                                     "VTのミップテイルが常駐しないため、VTを解放して全常駐へ戻します"
+                                     " handle=%llu",
+                                     static_cast<unsigned long long>(completion.Handle.Id));
+                }
+                // 全常駐の画像に切り替えるため、固定ハンドルの登録は残す。
+                ReleaseTextureStorage(completion.Handle);
                 result = TextureHandle::Invalid();
             }
             if (completion.Callback.IsBound())
@@ -676,6 +946,37 @@ namespace NorvesLib::Core::Rendering
     }
 
     void TextureResources::ReleaseTexture(TextureHandle handle)
+    {
+        auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
+        if (impl && impl->MaterialBindingCount.Load() != 0)
+        {
+            NorvesLib::Core::Delegate<void, TextureHandle> discarded;
+            Thread::ScopedLock lock(impl->VtMutex);
+            const auto binding = impl->MaterialBindings.find(handle.Id);
+            if (binding != impl->MaterialBindings.end())
+            {
+                const auto found = impl->MaterialHandles.find(binding->second.CacheKey);
+                if (found != impl->MaterialHandles.end() && found->second == handle)
+                {
+                    impl->MaterialHandles.erase(found);
+                }
+                impl->MaterialBindings.erase(binding);
+                impl->MaterialBindingCount.Store(impl->MaterialBindings.size());
+                for (auto it = impl->VtPendingReady.begin(); it != impl->VtPendingReady.end(); ++it)
+                {
+                    if (it->Handle == handle)
+                    {
+                        discarded = std::move(it->Callback);
+                        impl->VtPendingReady.erase(it);
+                        break;
+                    }
+                }
+            }
+        }
+        ReleaseTextureStorage(handle);
+    }
+
+    void TextureResources::ReleaseTextureStorage(TextureHandle handle)
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         if (impl && impl->VtStreamer)
@@ -912,7 +1213,7 @@ namespace NorvesLib::Core::Rendering
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         return impl && impl->GpuResources
-                   ? impl->GpuResources->GetRHITexture(handle)
+                   ? impl->GpuResources->GetRHITexture(impl->ResolveMaterialTexture(handle))
                    : nullptr;
     }
 
@@ -920,7 +1221,7 @@ namespace NorvesLib::Core::Rendering
     {
         auto *impl = m_pOwner ? m_pOwner->m_Impl.get() : nullptr;
         return impl && impl->GpuResources
-                   ? impl->GpuResources->GetRHITexturePtr(handle)
+                   ? impl->GpuResources->GetRHITexturePtr(impl->ResolveMaterialTexture(handle))
                    : nullptr;
     }
 
@@ -1630,6 +1931,8 @@ namespace NorvesLib::Core::Rendering
 
         m_Impl->GpuResources = Container::MakeUnique<GpuResourceStore>(m_Impl->Device, m_Impl->NextHandleId);
         m_Impl->GpuResources->SetRetireQueue(&m_Impl->RetireQueue);
+        m_Impl->MaterialLifetime = Container::MakeShared<MaterialTextureLifetime>();
+        m_Impl->MaterialLifetime->Textures = &m_Textures;
         m_Impl->AnonymousTextureLifetime = Container::MakeShared<TextureRegistrationLifetime>();
         m_Impl->AnonymousTextureLifetime->Store = m_Impl->GpuResources.get();
         // ステージングのリング。VT
@@ -2357,6 +2660,13 @@ namespace NorvesLib::Core::Rendering
 
     void RenderResources::ClearAllResources()
     {
+        // 描画スレッドで進行中の解放を待ち、残っている所有者からの解放を止める。
+        if (m_Impl->MaterialLifetime)
+        {
+            Thread::ScopedLock lock(m_Impl->MaterialLifetime->Mutex);
+            m_Impl->MaterialLifetime->Textures = nullptr;
+        }
+        m_Impl->MaterialLifetime.reset();
         m_Impl->TextureClearSerial.FetchAdd(1, std::memory_order_release);
 
         if (m_Impl->ModelAssets)
@@ -2397,9 +2707,18 @@ namespace NorvesLib::Core::Rendering
         {
             // VT のテクスチャは GpuResources と一緒に消えるので、ストリーマの登録も解く（結んだページは GPU が使い終わるまで戻らない）
             m_Impl->VtStreamer->Clear();
+        }
+        {
+            Container::VariableArray<Impl::PendingVirtualTexture> discarded;
             Thread::ScopedLock vtLock(m_Impl->VtMutex);
             m_Impl->VtIndexByTexture.clear();
-            m_Impl->VtPendingReady.clear();
+            m_Impl->VtPendingReady.swap(discarded);
+            m_Impl->MaterialBindings.clear();
+            m_Impl->MaterialHandles.clear();
+            m_Impl->MaterialBindingCount.Store(0);
+#if NORVES_ENABLE_LOGGING
+            m_Impl->WarnedMaterialPaths.clear();
+#endif
         }
 
         {
@@ -2411,6 +2730,11 @@ namespace NorvesLib::Core::Rendering
             m_Impl->GpuResources->Clear();
         }
 
+        if (!m_Impl->bShuttingDown && m_Impl->bInitialized)
+        {
+            m_Impl->MaterialLifetime = Container::MakeShared<MaterialTextureLifetime>();
+            m_Impl->MaterialLifetime->Textures = &m_Textures;
+        }
         if (!m_Impl->bShuttingDown && m_Impl->bInitialized &&
             m_Impl->ModelAssets && m_Impl->ModelAssets->IsBound())
         {

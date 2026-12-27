@@ -113,6 +113,38 @@ namespace NorvesLib::Core::Rendering
         uint32_t LoadTextureAsync(const Container::String &path,
                                   NorvesLib::Core::Delegate<void, TextureHandle> callback = {},
                                   TextureColorEncoding colorEncoding = TextureColorEncoding::Default);
+
+        struct MaterialTextureRequest
+        {
+            // 準備済みの画像を渡したときは Path と ColorEncoding を使わない。
+            Container::String Path;
+            TextureColorEncoding ColorEncoding = TextureColorEncoding::Default;
+            PreparedTextureAsset Prepared;
+            bool bPreferVirtualTexture = true;
+            NorvesLib::Core::Delegate<bool> IsCancelled;
+        };
+
+        struct MaterialTextureResult
+        {
+            TextureHandle Handle;
+            // 真なら受け手が ReleaseTexture で返す。全常駐の画像はキャッシュが所有する。
+            bool bOwnedVirtualTexture = false;
+        };
+
+        // GameThread で呼ぶ。呼び出し中か FlushCompletedTextureLoads で 1 回通知する。
+        // 取消時は全常駐の読み直しを始めず無効なハンドルを渡す。資源の一括消去と終了時は待ちを破棄する。
+        void LoadMaterialTextureAsync(MaterialTextureRequest request,
+                                      NorvesLib::Core::Delegate<void, const MaterialTextureResult &> callback);
+
+        // GameThread で同じ画像と世代の所有者を共有する。outOwner はハンドルを使う間保持する（空ならキャッシュが所有）。
+        // VT のミップテイルの常駐待ちは画像の取得が null になり、全常駐へ戻ってもハンドルの番号は変わらない。
+        bool CreateMaterialTexture(const PreparedTextureAsset &prepared, TextureHandle &outHandle,
+                                   Container::TSharedPtr<const void> &outOwner, const char *role, uint32_t requestId);
+
+        // 材質の VT は既定で有効。設定はこれから作る画像だけに効き、作成済みの画像は変わらない。
+        void SetMaterialVirtualTextureEnabled(bool bEnabled);
+        bool IsMaterialVirtualTextureEnabled() const;
+
         /// LoadTexture または LoadTextureAsync で読んだテクスチャを手放す。
         /// path と colorEncoding には読み込み時と同じ値を渡す。LoadTexture の場合は Default を使う。
         /// 読み込み済みの有効な handle を渡すと、キャッシュの登録がそのハンドルと一致するときだけ登録を外す。
@@ -232,6 +264,9 @@ namespace NorvesLib::Core::Rendering
         friend class RenderResources;
 
         explicit TextureResources(RenderResources *pOwner);
+
+        TextureHandle SelectMaterialVirtualTexture(const MaterialTextureRequest &request, bool bTailTimedOut = false);
+        void ReleaseTextureStorage(TextureHandle handle);
 
         RenderResources *m_pOwner = nullptr;
     };
