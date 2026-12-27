@@ -333,6 +333,10 @@ AssetCook は参照先の論理パスと材質の `variant` に一致する `kin
 パッケージ内のデータと目録の `cooked_hash` を照合する。
 参照先が見つからなければ焼き込みは失敗する。参照用の目録からテクスチャの行が出力先の目録にコピーされることはない。
 
+`--out` に入力の JSON、出力先の目録（`--manifest`）、参照用の目録（`--reference-manifest`）、
+またはこれらの目録にあるほかの資産のパッケージを指定すると、AssetCook は何も書き込まずに失敗する。
+出力先の目録にある同じ材質（論理パスと `variant` が同じ）は、同じ `--out` に焼き直せる。
+
 ### 実行時にスキンへ割り当てる
 
 [`NorvesLib::Core::Rendering::FurMaterialAsset`](../../Library/Core/Public/Rendering/FurMaterialAsset.h) はゲームスレッドで使う。
@@ -369,11 +373,15 @@ if (fur.GetState() == FurMaterialAssetState::Ready)
 
 ログが有効なビルドでは、NVMAT に記録したテクスチャの `cooked_hash` が現在の目録と異なるか、
 参照先の行がないときに警告を出す。読み込みは続くので、材質を焼き直して目録とそろえる。
-マップを 1 枚読み込めない場合は警告を出し、その枠だけを無効にする。
+
+JSON で指定したマップを 1 枚でも読み込めないと、材質の読み込みは `Failed` になる。
+初回は材質を作らず、同じ `RenderResources` での再読み込みでは前の材質をそのまま残す。
+JSON で省略したマップの枠は無効のままになる。
 
 ### 画面で調整して保存する
 
 ImGui を有効にした開発ビルドで `Game.exe --scene=rendering3dtest --imgui` を実行すると「ファー材質の編集」が開く。
+編集画面が開くのは `--imgui` を付けたときだけで、`--animation-debug` だけでは開かない。
 
 1. 「論理パス」に `Assets/Materials/Fur/phantom.furmat.json` などを入れ、「読み込む」を押す。
    目録がなくても既定の資産フォルダーから元の JSON を読める。読み込んだ材質は「選択中の材質」で切り替えられる。

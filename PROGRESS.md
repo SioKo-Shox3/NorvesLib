@@ -20445,3 +20445,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
 - Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
 - Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
+- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
