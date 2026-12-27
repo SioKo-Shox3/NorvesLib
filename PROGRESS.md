@@ -20979,3 +20979,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 雨の当たり方は、重なりの数を増減させず「有効な体積のどれかがその Entity を持っているか」で決める。終了の通知が届かない場合にも数がずれないため。
   - 既知の限界: 体積の Entity を停止し、物理の固定ステップを挟まずに再開すると、相手が一度出て入り直すまで雨を防がない。
 - U6 毛の確認の場面に雨宿りの体積を置き、使い方と見どころを文書に書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 4、完了）
+- Done: 毛の確認の場面（`--fur-debug`）に雨宿りの体積を 1 つ置き、円筒に重ねるかを ImGui で切り替えられるようにした（U6、4c3d89146）。使い方と見どころは `Docs/Architecture/FurRendering.md` に書いた。これで U1〜U6 がすべて入った。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`Game.exe` のリンクまで通った（`.harness/relay/G6-GR35-WETNESS-STATE.verify/verify-1.txt`）。変えたファイルに警告は無い。
+- 回していないもの: 試験（作らない・回さない決まり。`done-when` の試験の部分は作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。濡れ方と乾き方は画面では見ていない。
+- 人が見るときの見どころ:
+  - `Game.exe --fur-debug --scene-view=fur-near --fur-wetness=0`（`0.5`・`1` も）。濡れ度を固定した毛の見た目を見比べる。
+  - `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」にある「円筒の毛」。雨量を 1 に上げると濡れ度が上がるか、「雨宿りの体積を円筒に重ねる」にチェックを入れると上がらずに乾き始めるか、外すと再び上がるか。雨宿りの箱は画面に出ない。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。続きは `G6-GR35-WETNESS-STATE-P1`（屋根・樹冠の判定と小さい方を取る）と `G6-GR35-WET-LOOK`。
+- Notes:
+  - 採った判断: 円筒と体積には剛体を付けない。トリガーの重なりは剛体が無くても通知される。重ねる操作は体積の停止・再開ではなく位置の移動で行う（反復 3 に書いた限界に当たらない）。
+  - 反復 1 の「要起票」（環境の雨量を `SetRainRate` へ渡す処理）は残っている。
