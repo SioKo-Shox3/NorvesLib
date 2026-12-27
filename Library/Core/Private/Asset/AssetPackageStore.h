@@ -43,11 +43,14 @@ namespace NorvesLib::Core::Asset
                                                        uint64_t expectedCookedHash,
                                                        AssetVerifyMode verifyMode,
                                                        uint64_t maxPackageBytes);
-        // ペイロードを読まず、索引とマニフェストのハッシュの一致までを確かめる。
+        // 索引とマニフェストのハッシュを照合し、エントリの位置だけを返す。
+        // None は中身を読まない。IndexOnly は未検証のエントリの初回だけ、
+        // Full は毎回、エントリの中身を読んで検証する。
         [[nodiscard]] AssetPackageOpenResult FindEntry(const Container::AnsiString& resolvedPath,
                                                        Container::AnsiStringView entryName,
                                                        AssetPackageFourCC entryType,
                                                        uint64_t expectedCookedHash,
+                                                       AssetVerifyMode verifyMode,
                                                        uint64_t maxPackageBytes = UINT64_MAX);
         void Clear();
 
@@ -66,6 +69,8 @@ namespace NorvesLib::Core::Asset
             PackageIndex Index;
             Container::TUniquePtr<EntryVerification[]> Verifications;
             Container::VariableArray<size_t> VerificationBuckets;
+
+            [[nodiscard]] EntryVerification& GetVerification(const PackageIndexEntry& entry);
         };
 
         struct CacheRecord

@@ -20310,3 +20310,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G12-GR111-PACKAGE-READ 要起票: パック内の分割リグ資産を `LoadRigSplitForWorker`（`Library/Core/Private/Resource/RigSplitAssetLoader.cpp`）から `AssetSystem::ResolveAsset` 経由で読み込むと、解析側がバイト列スパンしか受け取らないため `AssetBlob::IsPackageVerified()` が伝わらず `Library/Core/Private/Asset/RigSplitWire.cpp:189` で `RigBytesHash` によるペイロードの再ハッシュが毎回走る（Release でも 0 回にならない）。
 - U11 地形に埋め込んだテクスチャの中身の検証を、単独のファイルで元どおりに行う: 着地(直し 0 回)
+- U12 位置だけを返す解決でも検証の方針に従い、ハッシュを呼び出したスレッドで計算する: 着地(直し 0 回)

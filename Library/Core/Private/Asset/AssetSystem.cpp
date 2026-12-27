@@ -328,7 +328,7 @@ namespace NorvesLib::Core::Asset
             ? m_PackageStore->OpenEntry(path.Path.GetResolvedPath(), reference.EntryName, reference.EntryType,
                                         reference.CookedHash, m_VerifyMode, maxPackageBytes)
             : m_PackageStore->FindEntry(path.Path.GetResolvedPath(), reference.EntryName, reference.EntryType,
-                                        reference.CookedHash, maxPackageBytes);
+                                        reference.CookedHash, m_VerifyMode, maxPackageBytes);
         if (opened.Failure == AssetPackageOpenFailure::NotIndexed)
         {
             result = OpenCookedEntryWholeFile(reference, maxPackageBytes);

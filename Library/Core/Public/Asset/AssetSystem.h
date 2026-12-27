@@ -66,9 +66,12 @@ namespace NorvesLib::Core::Asset
         void SetVerifyMode(AssetVerifyMode mode) noexcept { m_VerifyMode = mode; }
         [[nodiscard]] AssetVerifyMode GetVerifyMode() const noexcept { return m_VerifyMode; }
 
-        // 索引からクック済みのエントリの位置を求める。Indexed ではペイロードを読まない。
-        // WholeFile または索引の対象外の形式では全体を読み、従来どおり検証する。
-        // クック済みを使えない（ばらのファイルを読む・圧縮したエントリ・解決の失敗）ときは false。
+        // クック済みのエントリの位置だけを返す。Indexed の None では中身を読まない。
+        // IndexOnly は未検証のエントリの初回だけ、Full は毎回、中身を読んで検証する。
+        // WholeFile または索引の対象外の形式ではパッケージ全体を読んで検証する。
+        // 検証で破損を検出したときや、位置を解決できないときは false を返す。
+        // ばらのファイルを使う場合やエントリが圧縮されている場合も false を返す。
+        // その後のタイルごとの範囲読みでは検証しない。
         [[nodiscard]] bool TryResolveCookedRange(Container::AnsiStringView logicalPath,
                                                  AssetKind kind,
                                                  AssetCookedRange &outRange,

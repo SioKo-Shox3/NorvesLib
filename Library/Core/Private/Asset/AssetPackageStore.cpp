@@ -1,15 +1,10 @@
 ﻿#include "AssetPackageStore.h"
 
 #include "Platform/PlatformFile.h"
-#include "Thread/ConditionVariable.h"
-#include "Thread/JobSystem.h"
-#include "Thread/Task.h"
-#include "Thread/Thread.h"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <limits>
-#include <utility>
 
 namespace NorvesLib::Core::Asset
 {
@@ -31,10 +26,6 @@ namespace NorvesLib::Core::Asset
             return std::chrono::duration<double, std::milli>(LoadProfileNow() - startTime).count();
         }
 
-        // ゲームは main のスレッドで Tick を回すため、main に入る前にその ID を記録する。
-        const auto MainThreadId = Thread::Thread::GetCurrentThreadId();
-        constexpr auto VerificationWaitLimit = std::chrono::milliseconds(100);
-
         AssetReadStatus QueryFile(const Container::AnsiString& path, uint64_t& size, uint64_t& lastWriteTime)
         {
             Platform::FileInfo info;
@@ -47,79 +38,6 @@ namespace NorvesLib::Core::Asset
             size = info.Size;
             lastWriteTime = info.LastWriteTime;
             return AssetReadStatus::Success;
-        }
-
-        struct VerificationState
-        {
-            Thread::Mutex Mutex;
-            Thread::ConditionVariable Condition;
-            uint64_t Hash = 0;
-            bool bSubmitted = false;
-            bool bDone = false;
-        };
-
-        uint64_t ComputeVerificationHash(AssetBlob blob)
-        {
-            const auto compute = [blob = std::move(blob)]
-            {
-                return HashAssetPayloadForVerify(blob.GetData(), blob.GetSize());
-            };
-            if (Thread::Thread::GetCurrentThreadId() != MainThreadId)
-            {
-                return compute();
-            }
-            // ワーカーが 1 本だけのときは、ログ出力の常駐タスクで埋まることがある。
-            auto& jobs = Thread::JobSystem::Get();
-            if (!jobs.IsAcceptingTasks() || jobs.GetWorkerThreadCount() < 2)
-            {
-                return compute();
-            }
-
-            const auto state = Container::MakeShared<VerificationState>();
-            const auto task = Thread::Task::Create([state, compute]
-            {
-                // キューへの追加後に例外が出た場合は、呼び出し側だけが計算する。
-                {
-                    Thread::ScopedLock lock(state->Mutex);
-                    if (!state->bSubmitted)
-                    {
-                        return;
-                    }
-                }
-                const uint64_t hash = compute();
-                {
-                    Thread::ScopedLock lock(state->Mutex);
-                    state->Hash = hash;
-                    state->bDone = true;
-                }
-                state->Condition.NotifyOne();
-            });
-
-            Thread::ScopedLock lock(state->Mutex);
-            try
-            {
-                state->bSubmitted = jobs.SubmitTask(task);
-            }
-            catch (...)
-            {
-                return compute();
-            }
-            if (!state->bSubmitted)
-            {
-                return compute();
-            }
-
-            const auto done = [state] { return state->bDone; };
-            if (!state->Condition.WaitFor(state->Mutex, VerificationWaitLimit, done))
-            {
-                // 終了処理で先に取り消されたタスクも結果を返さない。
-                if (task->Cancel() || task->IsCanceled())
-                {
-                    return compute();
-                }
-                state->Condition.Wait(state->Mutex, done);
-            }
-            return state->Hash;
         }
 
         size_t GetVerificationBucket(const PackageIndexEntry& entry, size_t bucketCount)
@@ -141,6 +59,22 @@ namespace NorvesLib::Core::Asset
     {
         return static_cast<size_t>(ComputeAssetPackagePayloadHash(
             reinterpret_cast<const uint8_t*>(path.data()), path.size()));
+    }
+
+    AssetPackageStore::EntryVerification& AssetPackageStore::CachedPackage::GetVerification(
+        const PackageIndexEntry& entry)
+    {
+        size_t bucket = GetVerificationBucket(entry, VerificationBuckets.size());
+        for (;;)
+        {
+            const size_t entryIndex = VerificationBuckets[bucket] - 1;
+            const auto* candidate = Index.GetEntry(entryIndex);
+            if (candidate->Type == entry.Type && candidate->Name == entry.Name)
+            {
+                return Verifications[entryIndex];
+            }
+            bucket = (bucket + 1) % VerificationBuckets.size();
+        }
     }
 
     void AssetPackageStore::Invalidate(const Container::AnsiString& path,
@@ -344,10 +278,24 @@ namespace NorvesLib::Core::Asset
                 result.Failure = AssetPackageOpenFailure::HashMismatch;
                 return result;
             }
+            auto* const verification = verifyMode == AssetVerifyMode::None
+                                           ? nullptr : &package->GetVerification(result.Entry);
             if (!bReadPayload)
             {
-                return result;
+                if (!verification)
+                {
+                    return result;
+                }
+                if (verifyMode == AssetVerifyMode::IndexOnly)
+                {
+                    Thread::ScopedLock lock(verification->Mutex);
+                    if (verification->bVerified)
+                    {
+                        return result;
+                    }
+                }
             }
+
             uint8_t* data = nullptr;
             {
                 PackageSourceOpenStatus openStatus;
@@ -377,36 +325,25 @@ namespace NorvesLib::Core::Asset
                 }
             }
             result.BytesRead += result.Entry.StoredSize;
-            if (verifyMode != AssetVerifyMode::None)
+            if (verification)
             {
-                size_t bucket = GetVerificationBucket(result.Entry, package->VerificationBuckets.size());
-                size_t entryIndex = 0;
-                for (;;)
+                // 読み込み中に別のスレッドが検証を終えている場合があるので、印を見直す。
+                Thread::ScopedLock lock(verification->Mutex);
+                if (verifyMode == AssetVerifyMode::Full || !verification->bVerified)
                 {
-                    entryIndex = package->VerificationBuckets[bucket] - 1;
-                    const auto* entry = package->Index.GetEntry(entryIndex);
-                    if (entry->Type == result.Entry.Type && entry->Name == result.Entry.Name)
+                    if (HashAssetPayloadForVerify(result.Blob.GetData(), result.Blob.GetSize()) != result.Entry.PayloadHash)
                     {
-                        break;
-                    }
-                    bucket = (bucket + 1) % package->VerificationBuckets.size();
-                }
-                // 読み込みはロック外で終える。同じエントリの検証と印だけを排他にする。
-                auto& verification = package->Verifications[entryIndex];
-                Thread::ScopedLock lock(verification.Mutex);
-                if (verifyMode == AssetVerifyMode::Full || !verification.bVerified)
-                {
-                    // 全ワーカーがこのエントリのロックを待っても、上限を過ぎれば
-                    // メインスレッドが未着手のタスクを取り消して自分で計算する。
-                    if (ComputeVerificationHash(result.Blob) != result.Entry.PayloadHash)
-                    {
-                        verification.bVerified = false;
+                        verification->bVerified = false;
                         result.Blob = AssetBlob::Invalid();
                         result.Failure = AssetPackageOpenFailure::ParseFailed;
                         return result;
                     }
-                    verification.bVerified = true;
+                    verification->bVerified = true;
                 }
+            }
+            if (!bReadPayload)
+            {
+                result.Blob = AssetBlob::Invalid();
             }
             return result;
         }
@@ -422,9 +359,9 @@ namespace NorvesLib::Core::Asset
 
     AssetPackageOpenResult AssetPackageStore::FindEntry(const Container::AnsiString& resolvedPath,
         Container::AnsiStringView entryName, AssetPackageFourCC entryType, uint64_t expectedCookedHash,
-        uint64_t maxPackageBytes)
+        AssetVerifyMode verifyMode, uint64_t maxPackageBytes)
     {
-        return OpenInternal(resolvedPath, entryName, entryType, expectedCookedHash, AssetVerifyMode::None, maxPackageBytes, false);
+        return OpenInternal(resolvedPath, entryName, entryType, expectedCookedHash, verifyMode, maxPackageBytes, false);
     }
 
     void AssetPackageStore::Clear()
