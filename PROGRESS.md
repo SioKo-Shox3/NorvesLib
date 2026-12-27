@@ -21420,3 +21420,159 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
 - Notes:
   - 毛の部品を 1 つの Entity に 2 つ以上付ける使い方は対象外（判断役の決定）。体の部位ごとに濡れ方を分けるなら、部品を増やすのではなく別の設計が要る。
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 2、統合ブランチの取り込み）
+
+- Done:
+  - 統合ブランチ `feature/scene-launcher` を取り込んだ（cfee7c16f）。`Tools/AssetCook` の 7 ファイルの衝突は、両方の変更を残して解いた。`PROGRESS.md` は統合ブランチ側を採った。
+  - モデルの cooker の版は 9 にした。このブランチの 8 と統合ブランチの 7（修復・簡略化・衝突形状）の両方が入るため。骨格モデルは 5 のまま。
+  - 音声も sidecar を使えるようになったので、依存の記録の検査は分けた。sidecar の指定は model・animation・audio で受け付け、材質画像の指定（`--model-textures`・`--model-external-images`）は音声などでは拒む。
+- 確かめたこと:
+  - 両方のブランチが触ったファイルで、このブランチの変更が取り込みの後も残っている（差分どうしを比べた）。
+  - 衝突形状だけの作り直し・v0 の source hash・増分判定が、圧縮したテクスチャと参照を残す指定のどちらとも食い違わない（ソースを読んだ）。取り込みの後の AssetCook は実際には回していない。
+- 証拠: `.harness/runs/20261227-210758/G12-GR105-MODEL-TEXTURE-COOK-verify-iter2.txt`。先頭 cfee7c16f で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件、3 つの exe のリンクまで進んだ。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの、法線の凹凸の向きと、粗さ・金属度（AO・粗さ・金属度が入れ替わって見えないか）。不透明の材質に空の色の穴が開いていないか。
+- Notes:
+  - 要起票: G12-GR105-MODEL-VT-RUNTIME の `paths` に、骨格の材質の画像を作る `Library/Core/Private/Resource/SkinnedMaterialBuilder.cpp` が無い。骨格の材質も仮想テクスチャにするなら足す必要がある。
+  - 要起票: G12-GR105-MODEL-VT-RUNTIME の verify が名指しする試験のターゲット（`RenderResourcesDomainContractTest` など 6 つ）は撤去済みで、ビルドの行が必ず落ちる。
+  - 要起票: `Docs/Architecture` の `ImportSettings.md`・`CookOutputPlan.md`・`CookCacheDecision.md` が今の実装と合わない（この項目の paths の外）。外部画像はモデルの cook の出力に入らないと書いているが、nvmesh v0 は既定で焼いて出力に加える（`MeshCooker.cpp` の `ResolveMaterialReferences`）。`ImportSettings.md` は、増分判定で画像を復号せず RGBA8 だけを照合するとも書いているが、v1 の不透明な基本色は復号し、BC の形式も照合する（`MeshMaterialV1Plan.cpp`、`ModelCookCache.cpp` の `MatchesCacheEntry`）。
+
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼き、`--skip-if-unchanged` で再処理すると、外部画像と BC 形式も照合される。`Docs/Architecture/ImportSettings.md:301–305,318–323` の説明と一致しない。
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを 255 未満にして焼くと、`RigSplitCook.cpp:627–720` で出力先が `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
+- U25 ORM を 1 枚のまま使う判定を記録された色空間で行い、nvmesh v0 でも分割の失敗のときに元画像で代用する: 着地(直し 0 回)
+
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 3、差し戻しの直し）
+
+- Done（1379a3d8c）:
+  - AO・粗さ・金属度をまとめた画像（ORM）を分けずに 1 枚のまま使うかどうかを、NVTEX のファイルに記録された色空間で決めるようにした。sRGB を Linear とみなす設定（Game の既定）でも、sRGB と記録された BC7 は分割の処理へ進む。記録の値は `CookedTextureData` に足した `StoredColorSpace` に残る。
+  - nvmesh v0 のモデルでも、ORM の分割に失敗したときに `DebugAllowLooseFallback` が有効なら、元画像を読んで代用する。元画像の場所は、読み込みの準備で解決したものを使う。
+  - `AssetCookWorkflow.md` と `ImportedOpaqueRuntime.md` の、ORM の受け付けと元画像での代用の説明を、この動きに合わせた。
+- 確かめたこと: 画像の形式・読み替えの設定・代用の設定・モデルの種類の組み合わせ 8 通りを、ソースの行を追って確かめた（`.harness/relay/G12-GR105-MODEL-TEXTURE-COOK-U25-verify.txt`）。実際の読み込みは動かしていない。
+- 証拠: `.harness/runs/20261227-210758/G12-GR105-MODEL-TEXTURE-COOK-verify-iter3.txt`。先頭 1379a3d8c で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件、3 つの exe のリンクまで進んだ。
+- 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
+- Next: ランナーの評価。人が見るときの見どころは、反復 2 の節と同じ。
+- Notes:
+  - v1 の clustered と骨格モデルは、設定を適用した後の色空間で ORM を判定する動きのまま変えていない。cook は ORM を必ず Linear で焼くので、焼いた資産での違いは出ない。
+  - 要起票: nvmesh v0 のモデルが参照する画像がマニフェストに無いとき、元画像があってもモデルの読み込みに失敗する。`ModelStaging.cpp` の `CreateStandardTextureFromReference` と `CreateArmTexturesFromReference` の後半が、準備で解決した元画像の場所を使わず、空のパスのまま代用の処理に渡すため（変更前からの動き。コードを読んで確認）。`Docs/Architecture/AssetFallbackPolicy.md` は、この場合に元画像を使うと書いている。
+- U1 モデルの画像の cook 関数が用途の形式（nvtex.v0.2.*）を受けて BC・タイル配置で焼く: 着地(直し 0 回)
+- U2 モデルの画像を無圧縮のまま残す取り込みの指定を足す: 着地(直し 1 回)
+- U3 v1 の材質の経路と取り込みの報告を新しい形式にする: 着地(直し 1 回)
+- U4 旧の nvmesh.v0 の経路の形式を変え、occlusion と metallicRoughness を 1 枚の ORM に詰める: 着地(直し 1 回)
+- U8 レビュー済みの試験と fixture の差分をこの枠（CRLF の取り出し）で当て直し、タスクの verify を回す: 着地(直し 1 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK): モデルの cook（GLB の埋め込みの画像・glTF の外部の画像、v1 の材質の経路と旧の nvmesh.v0 の経路）が、材質の枠の役割から基本色・発光 → `nvtex.v0.2.bc7.srgb`、法線 → `nvtex.v0.2.bc5.linear`、粗さ・AO・金属度 → `nvtex.v0.2.bc7.linear`（別の画像の occlusion と metallicRoughness も R = AO・G = 粗さ・B = 金属度の 1 枚に詰める）で、`--usage` の単独の cook と同じ BlockCompressor とタイル配置で焼く。無圧縮の `nvtex.v0.rgba8.*` は `--model-textures=rgba8` を明示したときだけ（再 cook の判定にも入る）。取り込みの報告にテクスチャごとの `AssetCook model texture logical=… source=… source_size=WxH format=… cooked_bytes=…` の 1 行を出す。試験は AssetCookGlbSmoke・AssetCookImportSmoke の期待を新しい形式にし、3 枚の画像の GLB の fixture（`embedded_orm_split.glb`）で ORM が 1 枚に詰まることと無圧縮の指定を確かめ、CookedTextureTest に v0.2 の BC5 の法線の往復（ミップの再正規化）と詰めた ORM のチャンネルの並びのケースを足した。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK): `.harness/relay/G12-GR105-MODEL-TEXTURE-COOK-U8-verify.txt`。verify のビルドは EXIT=0。verify の ctest 8 本は ModelResourcesAssetCookSmoke 以外の 7 本が合格（AssetCookGlbSmoke・AssetCookImportSmoke・AssetCookTextureSmoke・AssetCookBlockCompressSmoke・CookedTextureTest・ImportedOpaqueRuntimeTest・CookedMaterialFormatTest）。触った経路の既存の試験 6 本（GltfMaterialCookV1Test・StaticGltfBufferCookTest・CookOutputPackageTest・CookCacheDecisionTest・ImportCliOptionsTest・RigSplitCookTest）も全部合格。numstat の 2 通りは一致。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): `ModelResourcesAssetCookSmoke` が `Requirement failed: exactly three GPU buffers must be created`（`Test/Core/Rendering/ModelResourcesAssetCookSmokeTest.cpp:281`）で落ちる。この fixture の glTF に画像・材質は無く、頂点・インデックス・クラスタが共有の GeometryPool の区画になった後の試験の前提の食い違いで、この項目の変更の前からある。直しは BUILD-HEALTH-1109 の 41c1c20b（統合ブランチには未着地）にあるので、`after: BUILD-HEALTH-1109` を付けた。それが統合された後に統合ブランチを取り込み、verify の 2 行を回し直して done にする。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK): U8 の名前の「CRLF の取り出し」は誤りで、3 つの試験のファイルは LF のまま（`git ls-files --eol` で i/lf w/lf）。アプリを起動する確かめはこの項目に無い。
+- U9 骨格モデルの cook の材質画像も、役割ごとの BC の形式と報告の行にそろえる: 着地(直し 0 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK、run 20261227-122340 の反復 1): 統合ブランチを取り込み（de2a26594）、骨格モデルの cook に残っていた 2 つの抜けを直した（09660ddde）。
+  - 材質の色の係数を焼いた基本色の画像が無圧縮の `nvtex.v0.rgba8.srgb` のままだったので、ほかの基本色と同じ `nvtex.v0.2.bc7.srgb` にした。
+  - テクスチャごとの報告の行 `AssetCook model texture logical=… source=… source_size=WxH format=… cooked_bytes=…` を、骨格モデルの 2 つの経路（`RigSingleCook.cpp`・`RigSplitFileCook.cpp`）でも出すようにした。
+  - 取り込みの衝突は、`TextureCooker.cpp`・`TextureCooker.h`・`SingleAssetCook.cpp` では両方の変更を残した。統合ブランチで消えている試験 6 件（`CookedTextureTest.cpp`・`GltfMaterialCookV1Test.cpp`・`RigSplitCookTest.cpp`・`StaticGltfBufferCookTest.cpp`・`AssetCookGlbSmoke.cmake.in`・`AssetCookImportSmoke.cmake.in`）と、この項目が足した試験用のデータ 2 件（`embedded_orm_split.glb`・`MakeEmbeddedOrmSplitGlb.py`）は消した。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK): `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`。取り込みと直しの後の先頭 09660ddde で、Debug の AssetCook と Game のビルドが exit_code=0、エラー 0 件。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): 残りは verify の行の扱いだけ。1 行目が、統合ブランチで消えた試験用のターゲット `AssetCookBlockCompressSmoke` を名指ししていて、`ninja: error: unknown target` で必ず落ちる。verify の欄は並列ワーカーが書き換えられないので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK): 前の反復の「ModelResourcesAssetCookSmoke の直しを待つ」は、試験が消えたので要らなくなった。取り込んだ後の試験は回していない（回さない決まり）。AssetCook.exe はこの PC で起動できないので、骨格モデルの報告の行と BC の出力はビルドとコードの確かめだけ。
+  - 人が見るときの見どころ: 骨格モデルを `--rig-split` で cook したときの標準出力に、テクスチャごとの報告の行が出て、材質の色の係数が 1 でない材質の基本色が `format=nvtex.v0.2.bc7.srgb` になっていること。
+- U10 静的モデルの cook に残る「無圧縮のまま・焼かれないまま」の画像をなくす: 着地(直し 0 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK、run 20261227-122340 の反復 2): 完了条件 (1)(2) を差分と突き合わせ、足りなかった 2 つを直した（cf41ea6f6）。
+  - 旧形式（nvmesh.v0）: glTF の外部の画像を読まず、元の画像の論理パスを材質に書くだけだった。v1 の経路と同じく読み込み、役割ごとの BC で焼く。AO と metallicRoughness が別の画像でも 1 枚の ORM に詰める。読めない画像・PNG でも JPEG でもない画像は、URI を添えた日本語のエラーで cook を止める。
+  - LOD の階層つきの形式（lodgraph。`CookAssets.ps1` の既定）: GLB の埋め込みの画像が必ず無圧縮の RGBA8 で出ていた。役割ごとの BC にし、無圧縮は `--model-textures=rgba8` を付けたときだけにした。
+  - v1 の経路（`MeshMaterialV1Plan.cpp`）は、外部の画像も読み込んで役割ごとの BC で焼き、ORM を 1 枚に詰めていることを確かめた。(3) は試験だけの条件なので、無いものとして扱った。
+- 判断(G12-GR105-MODEL-TEXTURE-COOK): 試験用のターゲットが消えたため、判断役の決定で verify を AssetCook と Game のビルド 1 行にした。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK): verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter2.txt`（先頭 cf41ea6f6、exit=0、エラー 0 件）。RelWithDebInfo の AssetCook を wine で 7 通り回した出力は `G12-GR105-MODEL-TEXTURE-COOK-U10-verify.txt`。v0 と lodgraph の GLB、v0 の外部の画像で、基本色 = BC7 sRGB・法線 = BC5・ORM = BC7 linear になり、報告の行に元の寸法・形式・バイト数が出た（4096x4096 の基本色は無圧縮の 89,479,012 バイトから 22,381,136 バイト）。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): モデルを丸ごと読む共通の処理が BC の画像を受け付けず、焼き直したモデルが資産プレビューと `LoadModelAsync` で読めない。直す所が paths の外なので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK):
+  - 受け付けない所: `ImportedOpaqueRuntime.cpp:90`（静的 v1 と骨格の材質）、`TextureAssetLoader.cpp:1148`（v0 の ARM）、`AssetPreviewReloadTexture.cpp:52`。法線の `bNormalTwoChannel` も付かない。コードを読んで確かめたもので、アプリは起動していない。ランチャーの荒野・夜の集落・室内・バナナ・メガストレスは、BC5 の法線を見分ける別の読み方なので影響しない。
+  - 採った判断: lodgraph の glTF の外部の画像は焼かず、元の参照を残した。`CookAssets.ps1` が `textures` に別に並べ、法線の反転などを付けて同じ BC の形式で焼いているため。
+  - 訂正: 前の反復の「AssetCook.exe はこの PC で起動できない」は Debug の話で、RelWithDebInfo の exe は wine で動く。
+  - 実際の出力を確かめていないもの: 骨格モデルの cook、v1 の経路、外部と埋め込みの画像を混ぜた ORM、JPEG。ビルドとコードの確かめだけ。
+  - G17-GR80-REPAIR・G17-GR80-SIMPLIFY の verify の件は、この文書の `要起票:` に残っていることを確かめた。
+- U11 圧縮して焼いたモデルの画像を、モデルを読み込む側で読めるようにする: 着地(直し 0 回)
+- U12 不透明の材質の基本色は、アルファを 255 にしてから BC7 で焼く: 着地(直し 0 回)
+- U13 LOD の階層つきの形式でも外部の画像を焼き、「焼かずに参照を残す」指定を足す: 着地(直し 0 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 3): 焼いた BC の材質画像を、モデルを読む側(静的の v0・v1 と骨格)が受け付けるようにした。ORM は分けずに 1 枚で `ORMTexture` に入れ、法線が BC5 なら `bNormalTwoChannel` を立てる。無圧縮の RGBA8 の経路は変えていない。
+- 判断(G12-GR105-MODEL-TEXTURE-COOK): 判断役の決定で `paths` に 7 つ(`ModelStaging.cpp`・`ImportedOpaqueRuntime.cpp/.h`・`SkinnedMaterialBuilder.cpp`・`Game/GameModes/AssetPreview`・`AssetImportPipeline.md`・`CookAssets.ps1`)を足した。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK): 先頭 4747eaee5 で、verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter3.txt`(exit=0、エラー 0 件)。RelWithDebInfo の AssetCook を wine で 12 通り回した出力は同じ場所の `-wine-iter3.txt`(静的 v1・骨格・lodgraph・v0 の形式と論理パス、基本色のアルファ。参照を残す指定を v0 に付けた 1 件だけ、狙いどおり日本語のエラーで exit 1)。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): 残りなし。モデルの材質を仮想テクスチャにするのは G12-GR105-MODEL-VT-RUNTIME。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 3):
+  - 不透明(OPAQUE)の材質の基本色に 255 でないアルファがあるとき、v1 と骨格の cook は 255 で埋めた `<モデル>.img<番号>.opaque.rgba8` を焼く。MASK の材質が同じ画像を使うときは元の画像も別に出る。v0 と lodgraph の画素は変えていない。
+  - lodgraph の glTF の外部の画像も既定で焼く(前の反復の「参照を残す」を改めた)。`--model-external-images=reference` を付けたときだけ参照を残し、`CookAssets.ps1` は glTF を読む lodgraph のモデルにこれを付ける。この指定はキャッシュの照合にも入る。
+  - 採った判断: 基本色と発光は sRGB と Linear のどちらでも受け付ける。Game の既定の設定(`GameApplicationHandler.cpp:5452`)では、読み込みの途中で sRGB の画像が Linear に読み替えられるため、sRGB だけを求めると正しい画像でも読めない。
+  - 採った判断: 資産プレビューの静的モデルの焼き直しは `--model-textures=rgba8` を付ける。v0 の cook が外部の画像も焼くようになったので、プレビューが外部の画像を 1 枚ずつ焼く段は静的モデルでは使われないが、残した。
+  - cooker の版は model を 7、skeletal を 5 に上げた。焼き直しが 1 回走る。
+  - 確かめていないもの: 読む側と資産プレビューはビルドとコードの読みだけで、Game は起動していない。`CookAssets.ps1` はこの PC に PowerShell が無く、差分を読んだだけ。
+  - 人が見るときの見どころ: 資産プレビューで焼き直した静的モデルと骨格モデルの、法線の凹凸の向きと、粗さ・金属度(AO・粗さ・金属度が入れ替わって見えないか)。不透明の材質に空の色の穴が開いていないか。
+  - `Docs/Architecture/SkeletalAssetRuntime.md:51`(材質の画像は単層 RGBA8 だけ)と `GltfMaterialCookV1.md` の画像の説明は古い。`paths` の外なので直していない。
+  - 要起票: G12-GR105-MODEL-VT-RUNTIME の verify が名指しする試験のターゲット(`RenderResourcesDomainContractTest` など 6 つ)は撤去済みで、ビルドの行が必ず落ちる。
+- U15 v1 と骨格の ORM の合成で、寸法の違う AO と金属度・粗さの画像を受け付ける: 着地(直し 0 回)
+- U14 v0 と lodgraph の材質画像で、AO だけの材質・法線と ORM の共有・合成の報告を直す: 着地(直し 0 回)
+- U16 骨格モデルの画像の予算を、実際に出力する形式から計算する: 着地(直し 0 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 4): 反復 3 の差し戻し 7 件のうち、1・3・4・5・7 と、6 の v0・lodgraph の分を直した。
+  - 骨格モデルの画像の上限を、焼いた後の BC とタイル配置のバイト数で数えるようにした。4096x4096 の画像 3 枚の骨格モデルは、前は `split_image_output_limit` で失敗し、今は焼ける(4c49a8522)。
+  - v1 と骨格で、AO と金属度・粗さの寸法が違っても、大きい方に合わせて 1 枚の ORM に詰める(9eed823f5)。
+  - v0 と lodgraph で、AO だけの材質も ORM を出す(粗さ・金属度は材質の係数)。法線と ORM が同じ画像を使うときは BC5 と BC7 linear の 2 件に分ける。合成した画像の報告に、元画像ごとの形式と寸法を出す。残っていた英語のエラー文を日本語にした(abd2e6841)。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK、反復 4): 単位ごとの Debug・RelWithDebInfo の AssetCook のビルド(exit=0)と wine での実出力が `.harness/relay/G12-GR105-MODEL-TEXTURE-COOK-U14-verify.txt`・`-U15-verify.txt`・`-U16-verify.txt`。3 つを合わせた後のタスクの verify はまだ回していない(U17 で回す)。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): U17(v1 と骨格の合成画像の報告、文書、タスクの verify)。その後、差し戻しの 2(v1 と骨格が AO を既定で取り込まない)を判断役に回す。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 4):
+  - 差し戻しの 2 は直していない。「AO は既定で取り込まない」は作者が 2026-10-04 に承認した決定(`Docs/Architecture/G2ImportDecisions.md:74`)で、完了条件 (1) の読み方と食い違うため、反復の中では変えない。
+  - 採った判断: AO だけの材質で係数が省略されているときは、glTF の既定値の 1 を使う(金属度も 1)。
+  - 採った判断: 骨格モデルの上限は、展開した画素の合計を 1 GiB、焼いた後の合計を 512 MiB にした。4K の画像 5 枚と派生 3 枚の材質が入る大きさ。
+  - 静的モデルの cooker の版を 8 に上げた。焼き直しが 1 回走る。`Assets` にある 57 モデルには、AO だけ・AO と粗さが別画像・法線と共有の材質が無いので、出力の画像は変わらない見込み(glTF の記述を調べただけで、焼き直しての比較はしていない)。
+  - 骨格の単体の cook(`--asset-set` の経路)は wine で動かず、実出力は未確認。同じ処理を呼ぶことをコードで確かめた。
+- U17 v1 と骨格の合成画像の報告にも元画像ごとの寸法・形式を出し、タスクの verify を通す: 着地(直し 0 回)
+- Done(G12-GR105-MODEL-TEXTURE-COOK、反復 5): 差し戻しの 6 の残りを直した。静的の v1 と骨格モデルでも、合成した ORM・不透明にした基本色・色の係数を焼いた基本色の報告の行に、元画像ごとの形式・寸法・役割を出す。元画像の無い単色は `source=none source_size=0x0` と出す。取り込みの文書に、寸法の違う画像の合成・AO の設定・骨格モデルの画像の上限を足した(ef5ff2593)。
+- 証拠(G12-GR105-MODEL-TEXTURE-COOK、反復 5): 先頭 ef5ff2593 で、verify は `.harness/runs/20261227-122340/G12-GR105-MODEL-TEXTURE-COOK-verify-iter5.txt`(exit=0、エラー 0 件、`Game.exe` と `AssetCook.exe` のリンクまで)。RelWithDebInfo の AssetCook を wine で回した出力は同じ場所の `-U17-verify.txt`。変える前の exe と比べて、焼いた 47 ファイルがすべて同じバイト列。
+- Next(G12-GR105-MODEL-TEXTURE-COOK): 差し戻しの 2(静的の v1 と骨格モデルが、AO の画像を設定なしでは取り込まない)だけが残る。作者が承認した決定(`Docs/Architecture/G2ImportDecisions.md:74`)と完了条件 (1) の読み方が食い違うので、`blocked/G12-GR105-MODEL-TEXTURE-COOK.md` で判断役に回した。作業単位は残っていない。
+- Notes(G12-GR105-MODEL-TEXTURE-COOK、反復 5):
+  - 今の動きと違う文書が 2 つある。`Docs/Architecture/MaterialImportPolicy.md:88`(寸法の違う AO と粗さ・金属度の画像を拒むと書いてある)と `SkeletalAssetRuntime.md:51`(骨格の材質の画像は無圧縮だけと書いてある)。`paths` の外なので直さず、同じ判断に含めた。
+  - 確かめていないもの: JPEG と PNG を混ぜた合成の実出力。Game の起動はしていない。
+- U18 一括 cook のレポートで、焼いて出力した画像を欠けたテクスチャに並べない: 着地(直し 0 回)
+- U19 材質の画像の形式と合成の説明を、今の実装に合わせる(文書 4 つ): 着地(直し 0 回)
+- U20 焼く画像の論理パスが不正なときの説明を日本語にそろえ、取り込みの後の AssetCook を実際に回す: 着地(直し 0 回)
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-144040 の反復 1、完了）
+  - 統合ブランチを取り込んだ（03bbb3457）。`MeshCooker.cpp`・`SingleAssetCook.cpp`・`PROGRESS.md` の衝突は、両方の変更を残して解いた。
+  - `--asset-set` のレポートの `missing_textures` が、nvmesh v0 の行で、cook が焼いて出力した画像を欠落に並べないようにした（57b2a4e36）。名前ではなく、計画から渡す「出力に使った glTF の画像番号」で見分ける。発光だけに使う画像のように、どの出力にも入らないものは今までどおり並ぶ。照合で外部の `.bin` や画像は読み直さない。
+  - 材質の画像の形式、寸法の違う画像の合成、`missing_textures` の説明を、文書 5 つで今の実装に合わせた（57b2a4e36・f46851b65）。
+  - 材質画像の論理パスが不正なときの説明を、3 か所とも同じ日本語にした。
+- 判断: AO の既定は変えない。静的モデルの v1 の clustered と骨格モデルは、設定の `material.arm.occlusion` を `texture` にしたときだけ AO を取り込む。根拠は作者が 2026-10-04 に承認した決定（`Docs/Architecture/G2ImportDecisions.md:74`）と、判断役の判断（完了条件 (1) に書き足し済み）。v0 と lodgraph は設定なしで取り込む。
+- 証拠（`.harness/runs/20261227-144040/`）:
+  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: U20 を入れた先頭で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U20-verify.txt`: 取り込みの後の RelWithDebInfo の AssetCook を wine で回した。v0 と lodgraph の外部画像が、基本色 = BC7 sRGB、法線 = BC5、ORM = BC7 linear で出た。寸法の違う AO（64x64）と粗さ・金属度（32x32）は 1 枚に詰まった。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U18-verify.txt`: `missing_textures` に何が並ぶかを、7 通りの材質でソースを追って確かめた記録。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+  - `--asset-set` はこの PC では動かないので、`missing_textures` の実際のレポートは出していない。ソースを読んで確かめた。
+  - 前の反復の `要起票:` 2 件（G12-GR105-MODEL-VT-RUNTIME の `paths` と verify）は上の節に残っている。
+- U21 nvmesh v0 でも外部の画像の参照を残せるようにし、計測のスクリプトから指定する: 着地(直し 0 回)
+- U22 参照を残す指定と、骨格モデルの基本色の焼き込みの説明を直す(文書 3 つ): 着地(直し 0 回)
+  - 要起票: `Docs/Architecture/CookedMaterialV1.md:70` が、骨格モデルの色の係数を焼いた基本色の形式を `nvtex.v0.rgba8.srgb` と書いている。今の出力は `nvtex.v0.2.bc7.srgb`（`Tools/AssetCook/RigSplitCook.cpp` の `baked.Format`）。`paths` の外なので直していない。 → 解消（5ca77aa48 で文書を直した）。
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: [CookedMaterialV1.md](file:///home/kawamon/.slots/NorvesLib-2/Docs/Architecture/CookedMaterialV1.md#L66-L70) の骨格資産の `baseColorFactor` 焼き込み仕様が `format` を `nvtex.v0.rgba8.srgb`・`alphaは変えない` と記載しているが、実装の [RigSplitCook.cpp](file:///home/kawamon/.slots/NorvesLib-2/Tools/AssetCook/RigSplitCook.cpp#L680-L696) は `nvtex.v0.2.bc7.srgb` で出力し、不透明材質のアルファを 255 に揃えているため文書と実装が食い違っている。 → 解消（5ca77aa48 で文書を直した）。
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-151516 の反復 1、差し戻しの直しを終えて完了）
+  - 統合ブランチを取り込んだ（4819fc7e5）。`PROGRESS.md`・`AssetCookOutput.h`・`CookerRevisions.h`・`SingleAssetCook.cpp` の衝突は、両方の変更を残して解いた。
+  - 外部の画像を焼かずに元の論理パスを材質に残す `--model-external-images=reference` を、nvmesh v0 でも使えるようにした（e67fb705c）。cook の本体と、計画・増分判定の照合の両方に効く。骨格モデルと v1 の clustered は今までどおり拒む。
+  - この指定があるときは、`--skip-if-unchanged` を付けても必ず焼き直す。
+  - `Scripts/RunCookedModelGameProfile.ps1` のモデルの cook にこの指定を付けた。件数と論理パスの検査は変えていない。
+  - 文書 3 つ（`AssetImportPipeline.md`・`AssetCookWorkflow.md`・`CookedMaterialV1.md`）を今の実装に合わせた（5ca77aa48）。
+- 判断: 埋め込みと外部の画像が混ざった v0 のモデルでは、参照を残して焼いた後もマニフェストに前の画像の行が残る。次に既定の設定と `--skip-if-unchanged` で焼くと、参照だけのモデルを使い回してしまうので、参照を残す指定のときだけ v0 の source hash に印を足した。指定が無いときの出力は変わらないので、cooker の版は上げていない。
+- 証拠（`.harness/runs/20261227-151516/`）:
+  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: 先頭 5ca77aa48 で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U21-verify.txt`: RelWithDebInfo の AssetCook を wine で回した。Silver の glTF をスクリプトと同じ引数で焼くと、マニフェストはモデル 1 件だけ、材質の参照は `Models/Rendering3DTestSilverGltf/textures/silver_*.png` の 3 つになる。指定なしの v0 と、指定ありの lodgraph の出力は、変更前の exe と全ファイルが同じバイト列。指定の有無を切り替えた後の増分の判定も、両方の順で古い出力を使い回さない。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+  - `RunCookedModelGameProfile.ps1` は Game の起動を伴い、この PC に PowerShell も無いので、通しでは回していない。
+  - `CookedMaterialV1.md` は G12-GR105-MODEL-TEXTURE-COOK-P1 の完了条件 (1)〜(4) も満たすように直した。P1 は、統合の後に文面を確かめるだけで済む見込み。
+- U23 1 枚のまま使えない圧縮した ORM を、変更前と同じ分割と元画像の読み込みの処理へ渡す: 着地(直し 0 回)
+- U24 参照を残す指定・無圧縮の焼き方・圧縮した ORM の扱いの説明を、実装に合わせる(文書 3 つ): 着地(直し 1 回)
+## 2026-12-27 G12-GR105-MODEL-TEXTURE-COOK（run 20261227-210758 の反復 1、差し戻しの直しを終えて完了）
+  - 圧縮した ORM のうち、1 枚のまま `ORMTexture` に入れるのを 1 層の BC7 Linear だけにした（615b809c6、`ModelStaging.cpp` の `CreateArmTexturesFromReference`）。ほかの圧縮画像は変更前と同じ分割の処理へ進む。`DebugAllowLooseFallback` が有効なら元画像を読み、無効なら理由をログに出して失敗する。
+  - 文書 3 つ（`AssetImportPipeline.md`・`AssetCookWorkflow.md`・`ImportedOpaqueRuntime.md`）を実装に合わせた（ae5dc6c32）。増分判定の範囲、アルファを 255 にそろえる条件、RGBA8 の ORM の分け方、圧縮した ORM の受け付けと元画像での代用を直した。
+- 判断: `--model-external-images=reference` と `--skip-if-unchanged` の併用は nvmesh v0 に限る。lodgraph は変更前から `--skip-if-unchanged` を受け付けず、`Scripts` にも一括 cook にも lodgraph でこの指定を使う所が無いので、コードは変えずに文書へ明記した。
+- 証拠（`.harness/runs/20261227-210758/`）:
+  - `G12-GR105-MODEL-TEXTURE-COOK-verify-iter1.txt`: 先頭 ae5dc6c32 で、Debug の AssetCook・ImpostorBaker・Game のビルドが exit=0、エラー 0 件。
+  - `G12-GR105-MODEL-TEXTURE-COOK-U23-verify.txt`: 変更前の関数との差が `outORMTexture` の引数と BC7 Linear の分岐だけであることと、画像の形式ごとに通る行。冒頭の exit_code=1 は FreeType のサブモジュールが未取得だったための構成エラーで、取得した後のビルドは exit_code=0。
+- Next: ランナーの評価。人が見るときの見どころは、資産プレビューで焼き直した静的モデルと骨格モデルの法線と粗さ。
+  - 元画像で代用する動きは、ソースを追って確かめた。アプリは起動していない。
+  - 元画像のルートを指定した設定（Game の既定）では、読み込み時に sRGB を Linear に読み替える。このとき 1 層の BC7 sRGB の ORM は BC7 Linear として 1 枚のまま使われる。画素の値は元画像と同じ読み方になる。文書にも書いた。
+  - nvmesh v0 は元画像のパスを持たないので、代用が有効でも、使えない圧縮形式の ORM では読み込みに失敗する。変更前と同じ動き。
+  - 要起票: `Docs/Architecture/ImportSettings.md` の「cook前の入力照合」と「未変更モデルの再cook省略」が今の実装と合わない（この項目の paths の外）。「画像 decode は行わない」とあるが、v1 の OPAQUE の基本色は指紋の計算でも復号する（`MeshMaterialV1Plan.cpp:308-319`）。「外部画像は model cook の生成対象ではない」「NVTEX の RGBA8 を確認する」とあるが、外部画像も既定で焼き、BC の形式も照合する（`MeshCooker.cpp:2874-2889`、`ModelCookCache.cpp:118-134`）。
+
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像の参照を残した nvmesh v0 で、画像をマニフェストに登録せず元画像だけを置くと、`ModelStaging.cpp:607,727–728` が解決済みのパスを使わず、モデルの読み込みに失敗する。変更前からの不具合。
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 外部画像付きの nvmesh v0 を既定設定で焼いて増分判定すると、外部画像と BC 形式も照合される。`ImportSettings.md:535–537`、`CookOutputPlan.md:7`、`CookCacheDecision.md:10` の説明と一致しない。
+- G12-GR105-MODEL-TEXTURE-COOK 要起票: 骨格モデルの OPAQUE 材質で基本色の RGB 係数を `(0.5,1,1)`、画像のアルファを255未満にすると、出力先は `.mat<N>.albedo.rgba8` になる。`AssetImportPipeline.md:133` の `.opaque.rgba8` の説明にこの例外がない。
