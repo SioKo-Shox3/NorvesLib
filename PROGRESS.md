@@ -20970,3 +20970,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 前の U5 を 2 つに分けた。体積を使わない部分は U4 とファイルが重ならず、同時に進められるため。
 - U4 雨宿りの体積 RainShelterVolume を足す: 着地(直し 0 回)
 - U5 毛の確認の場面に --fur-wetness と雨量・濡れ度の操作を足す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 3、途中）
+- Done: 雨宿りの体積 `RainShelterVolume`（U4、7046c2ec7）と、`--fur-wetness=<0〜1>`・雨量のスライダー・濡れ度の固定の操作（U5、07e784b2b）を入れた。
+- 確かめ: 単位ごとに Game の Debug ビルドが終了コード 0（`.harness/relay/G6-GR35-WETNESS-STATE-U4-verify.txt`・`-U5-verify.txt`）。U5 は ImGui を有効にしたビルドも通した。2 つを合わせたビルドは U6 で行う。Game は起動していない。
+- Next: U6（体積を毛の確認の場面に置く、使い方と見どころを文書に書く、Game のビルド）。指示書は `.harness/relay/G6-GR35-WETNESS-STATE-U6.brief.md`。
+- Notes:
+  - 採った判断: 雨の当たり方は、重なりの数を増減させず「有効な体積のどれかがその Entity を持っているか」で決める。終了の通知が届かない場合にも数がずれないため。
+  - 既知の限界: 体積の Entity を停止し、物理の固定ステップを挟まずに再開すると、相手が一度出て入り直すまで雨を防がない。
