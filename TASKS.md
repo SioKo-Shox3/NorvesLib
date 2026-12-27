@@ -6617,7 +6617,7 @@
 
 ## G12-GR105-MODEL-TEXTURE-COOK: モデル（glTF・GLB）の cook が材質のテクスチャを役割ごとの BC とタイル配置（NVTEX v0.2）で焼き、AI 生成の 4K の材質を仮想テクスチャで読める形にする
 - status: todo
-- after: BUILD-HEALTH-1109
+- after: TEST-REMOVE-1114
 - gr: GR105
 - needs-gr: GR29, GR88
 - done-when: (1) `Tools/AssetCook` のモデルの cook（GLB の埋め込みの画像と glTF の外部の画像）が、材質の枠の役割から使い方を決め（基本色 → `albedo`（BC7 sRGB）、法線 → `normal`（BC5。ミップは正規化しない平均の後に正規化し直す）、粗さ・AO・金属度 → `orm`（BC7 linear に 1 枚へ詰める。glTF の metallicRoughness と occlusion が別の画像でも詰める））、`--usage` の単独のテクスチャの cook と同じ `BlockCompressor` と同じタイル配置（NVTEX v0.2）で焼く。今の `nvtex.v0.rgba8.srgb` / `rgba8.linear` の無圧縮の出力（`Tools/AssetCook/AssetCookGlbSmoke.cmake.in:87`）は、取り込みの設定で明示したときだけ残す。(2) 取り込みの報告に、テクスチャごとの元の寸法・形式・cook 後のバイト数を出す。(3) 試験: `AssetCookGlbSmoke`・`AssetCookImportSmoke` の期待を新しい形式（BC7 sRGB・BC5・BC7 linear、`bTiled`、v0.2）に直し、3 枚の画像の GLB の fixture で ORM が 1 枚に詰まることを確かめる。`CookedTextureTest` に v0.2 の BC5 の法線の往復と、詰めた ORM のチャンネルの並び（R = AO、G = 粗さ、B = 金属度）のケースを足す。既存の `AssetCookTextureSmoke`・`AssetCookBlockCompressSmoke`・`ModelResourcesAssetCookSmoke`・`ImportedOpaqueRuntimeTest` が通る。
@@ -6711,7 +6711,7 @@
 
 ## G12-GR111-PACKAGE-READ: パッケージの先頭だけから索引を作り、エントリを範囲読みで直接読み、資産 1 つの解決でファイルの全体の読み込み・全体のコピー・繰り返しのハッシュをしないようにする
 - status: todo
-- after: BUILD-HEALTH-1109
+- after: TEST-REMOVE-1114
 - gr: GR111
 - done-when: (1) `Library/Core/Public/Asset/PackageIndex.h`（値の型）が、ファイルの先頭の `[0, BlobDataOffset)`（ヘッダ・エントリの表・名前の表）だけから、名前 + 種別 → エントリの O(1) の索引を作る。ペイロードは読まずハッシュもしない。重複のエントリと短い・壊れた表を拒否する。(2) `Library/Core/Public/Asset/PackageSource.h` の `IPackageSource::ReadRange(offset, size, dst)` と、Windows の `ReadFile` + `OVERLAPPED` のオフセットの指定で 1 つのハンドルを複数のワーカーから同時に読める `FilePackageSource`（開いたままの小さな LRU）と、試験・旧の経路の `MemoryPackageSource` がある。mmap は使わない。(3) `AssetSystem` の中の `AssetPackageStore`（スナップショットの世代で無効にする）が、パス → `PackageIndex` をキャッシュし、`AssetSystem::ResolveAsset` と `TextureAssetLoader` の重複した流れ（`AssetSystem.cpp:265-283`、`TextureAssetLoader.cpp:1020`）を「OpenEntry(論理パス, 種別, variant) → 範囲読みで直接 AssetBlob へ」に 1 つにする。AssetBlob にゼロ埋めしない確保を足す。(4) 検証の方針 `AssetVerifyMode{None, IndexOnly, Full}`: Release は None（マニフェストの `cooked_hash` と索引の PayloadHash の等価の比較はバイトを舐めないので常に行う）、開発は IndexOnly と初回だけ Full（ワーカーの上で、(パス, 大きさ, 更新の時刻) でキャッシュ）。`ParseCookedTexture` の payload のハッシュも同じ方針に従う。1 回の読み込みのハッシュは最大 1 回。(5) 試験（`AssetSystemTest` の束へ MEMBER）: `PackageIndexTest`（先頭だけの入力から作った索引が全体の `ParseV1Package` の結果とエントリの数・名前・offset・size・ハッシュで一致、短い・壊れた表の失敗、重複の拒否、ペイロードの部分を渡さないソースで成功）、`PackageRangeReadTest`（試験の中で組んだ複数エントリのパックを 8 スレッドから同時に ReadRange して全バイトが一致、NVTEX の 1 ミップの範囲読みが全体の読みから切り出した同じ範囲と一致）、`AssetVerifyModeTest`（None でハッシュしたバイトの数のカウンタが 0、Full で 1 バイトの反転を検出、1 回の読み込みのハッシュの総バイトが対象のエントリの大きさ以下）、新旧の経路の `ResolveAsset` の結果（Blob の中身・Entry・Reason・状態）が cook 済みの成功・パッケージの欠け・エントリの欠け・ハッシュの不一致・loose の全ケースで一致。既存の `AssetSystemTest`・`PackageFormatTest`・`AssetManifestTest`・`AssetFileReaderTest`・`CookedTextureTest`・`CookedMeshTest`・`TextureResourcesAssetCookSmoke`・`ModelResourcesAssetCookSmoke`・`AssetLoadProfileSummaryContractTest` が通る。
 - verify: `cmake --build build --config Debug --target AssetSystemTest CookedMeshTest TextureResourcesAssetCookSmokeTest ModelResourcesAssetCookSmokeTest TextureResourcesTextureAssetTest -- /m:1`
@@ -6758,7 +6758,7 @@
 
 ## G2-GR96-MODEL-ANALYSIS: 一括 cook の取り込みレポートに、法線・面積 0・UV・UV の重なり・欠けたテクスチャ・ウェイトの異常の数を出す
 - status: todo
-- after: BUILD-HEALTH-1109
+- after: TEST-REMOVE-1114
 - gr: GR96
 - done-when: `Tools/AssetCook/ModelAnalysis.{h,cpp}` に、頂点・index・UV・影響(関節と重み)の配列だけを受ける純関数 `AnalyzeModelGeometry` を置き、次の数を返す: 法線が非有限・単位長から 1e-3 を超えて外れる頂点、面積 0 の三角形、UV が [0,1] の外の頂点、UV の重なり率(1024² の被覆ラスタで 2 回以上塗られた texel ÷ 塗られた texel)、重みの合計が 1 から 1e-3 を超えて外れる頂点、影響 0 の頂点、8bit 量子化の最大誤差。
   `--asset-set` の model・skeletal の行で、cooked の package(engine が実際に使う値)からこの関数を呼び、`CookAssetReportRow` に結果を持たせて `cook_report.json` の各行の `anomalies` と `cook_report.md` に出す。cook のときにしか分からない数(縮約で失った重みの合計と最大。`SkeletalImportReport` の値)は cook した行だけに出し、skipped の行では null にする(0 と書かない)。glTF の材質が参照するテクスチャが spec にも manifest にも無いときは、その行の `missing_textures` に論理パスを並べる。異常は警告で、終了コードは変えない(予算超過の 2 と別)。
