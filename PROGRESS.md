@@ -20717,5 +20717,22 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`）と BVH の cook の実際の出力。`--asset-set` はこの PC の wine では動かない。どちらもコードとの照合だけ。
 - 回していないもの: 試験（作らない・回さない決まり）。done-when (4) の試験の部分は無いものとして扱い、文書の部分は済んでいる。
 - Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
-- Notes: 要起票: 不正な `provenance`（`origin` が `robot` など）を持つマニフェストに `AssetCook --kind material` で材質を足すと、「参照先の manifest を解析できません。」とパスだけが出て、不正な欄と `logical_path` が出ない（`SingleAssetCook.cpp:1380`）。モデルの cook では両方出る。
+- Notes: 対応済み（次の回で直した）: 不正な `provenance`（`origin` が `robot` など）を持つマニフェストに `AssetCook --kind material` で材質を足すと、「参照先の manifest を解析できません。」とパスだけが出て、不正な欄と `logical_path` が出ない（`SingleAssetCook.cpp:1380`）。モデルの cook では両方出る。
 - U5 空のハッシュを拒み、管理 store の読みで文字を変えず、不正な記録の理由を必ず出す: 着地(直し 1 回)
+
+## 2026-12-27 G17-GR97-MANIFEST（run 20261227-172222 の反復 1、評価の差し戻しの直し）
+- Done: 評価で指摘された 3 件を直した（作業単位 U5）。
+  - ハッシュの欄（`output_hash`・後処理の `input_hash` と `output_hash`・`records` と `inputs` の `hash`）に空文字列を書くと、読み込みで拒む。欄を省くのは今までどおり通る。
+  - 管理 store のマニフェストの読み 2 か所を、新しい `AssetManifest::LoadFromJsonUtf8` にそろえた。「あ」が `B` に変わって検査を通ることはなくなり、ASCII でない文字として拒む。
+  - 不正な記録の `logical_path`・欄・理由が、材質・BVH・地形・管理 store・状態のファイルのどの読みでもエラーに出る。管理 store は不正な記録だけを見分け（`AssetManifestParseStatus::InvalidProvenance`）、`--force` でも更新を中止する。JSON 自体が壊れているときは、今までどおり作り直す。
+  - 文書 `Docs/Architecture/AssetProvenance.md` に、空のハッシュの扱いと、管理 store が更新を中止する条件を足した。
+- 証拠（`.harness/runs/20261227-172222/`）:
+  - `verify-G17-GR97-MANIFEST.txt`: 着地した後の 84ef30d45 で、Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルドが exit=0。警告とエラーは 0 件。
+  - `G17-GR97-MANIFEST-U5-verify.txt`: RelWithDebInfo の `AssetCook` を wine で回した結果。不正な記録 10 種類を、材質とメッシュの両方で拒む（20 件とも exit=1 で理由が出て、マニフェストは変わらない）。BVH でも拒む。ハッシュを省いた記録と `created` が空の記録は通る。記録の無い出力 8 ファイルは、この項目の変更が入る前とバイト単位で同じ。
+  - この項目の差分で `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 管理 store・旧形式のテクスチャ一式（`--asset-set`。この PC の wine では動かない）、地形の問い合わせのエラー表示、正しい記録を持つマニフェストへの BVH の cook の出力。どれもコードとの照合だけ。
+- 採った判断:
+  - `paths` に無い `CookManagedTransactionController.cpp`・`CookManagedTransactionIntent.cpp`・`SingleAssetCook.cpp`・`CookedTerrainQuery.cpp` も変えた。先の 3 つは評価の指摘が名指しした場所で、最後の 1 つは同じ形で理由を捨てていた読みのため。変えたのはマニフェストの読みと、その失敗の伝え方だけ。
+  - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、不正な記録を「変更あり」とみなして cook に進む。続く統合の書き出しが理由を出して止まるので、変えていない。
+- Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
+- Notes: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
