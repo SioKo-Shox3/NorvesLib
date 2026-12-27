@@ -20297,7 +20297,7 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - `paths` の外で変えたファイル: `Tools/AssetCook/` の `SingleAssetCook`・`RigSingleCook`・`CookBatchWorkers`（各 `.h` と `.cpp`）、`CookManagedOutputs.h`、`CookManagedBootstrap.cpp`、`CookManagedUpdate.cpp`。cook の結果をレポートの行まで渡すには、間の関数に引数を足すしかないため。U7 では `MeshCooker.h` と `MeshCooker.cpp` も変える（テクスチャの論理パスの付け方を cook と 1 か所で共有するため）。
   - 採った判断: asset-set の spec に、縮約の方針を指定する欄は足さない。spec の形を変える別の仕事なので、このタスクには入れない。今は 5 本目以降の影響を持つ入力は拒否されるので、cook した骨格の行の失った重みは 0 になる。
-  - 要起票: asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない。GR96 の設計案の種別ごとの `settings` に当たり、一覧に担当のタスクが無い。
+  - asset-set の spec から、骨格の影響の縮約（単体 cook の `--skin-influences reduce` と、警告・拒否の割合）を指定できない件は、G2-GR96-MODEL-ANALYSIS-P2 として起票済み。
   - 後続の G2-GR96-MODEL-ANALYSIS-P1 のうち、`TextureAssetSetCook.cpp` にあった分割 cook の profile と関節の上限の写しは、読み直しの処理と一緒に消えた。`CookOutputPackage.cpp` の写しは残っている。
 - U7 欠けたテクスチャを骨格付きモデルと予算超過の実行でも正しく出す: 着地(直し 1 回)
 
@@ -20320,3 +20320,21 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `paths` の外で変えたファイル: `Tools/AssetCook/MeshCooker.h` と `MeshCooker.cpp`。骨格 v0 の入力から参照を集める関数を足し、テクスチャの論理パスの付け方を nvmesh の cook と共有した。nvmesh の cook の結果とエラーの文は変えていない。
   - 知っておくこと: 骨格 v0 の入力が cook の計画を立てた後に書き換わっていたら、その行の `missing_textures` だけが `null` になる。公開済みの manifest があるのに読めないときは、全部の行が `null` になる。どちらも cook の結果と終了コードは変えない。
 - U8 nvmesh v0 の欠けたテクスチャも入力の glTF から集める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-132730 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、材質が参照するのに用意されていないテクスチャを並べる欄 `missing_textures` の漏れを直した（67e6847b2）。`nvmesh.v0` のパッケージは occlusion と emissive の参照を持たないため、この 2 つの画像が欠けていても出ていなかった。骨格 v0 と同じ関数で、入力の glTF から 5 種類の参照（baseColor・metallicRoughness・normal・occlusion・emissive）を集める。`nvmesh.v1` と骨格 v1 は、今までどおりパッケージから読む。
+  - 参照を集める関数の名前を、静的メッシュにも使う形（`CollectModelV0TextureReferences`）に改めた。テクスチャの参照をたどれないときのエラーの文 3 つを日本語にした。
+  - `Docs/Architecture/AssetCookWorkflow.md` の、参照の集め方と埋め込み画像の扱いを今の動きに合わせた。
+- 証拠（67e6847b2 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - `.harness/runs/20261227-132730/build-game-debug.txt`: Debug の `Game`。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。
+- Next: ランナーの評価。骨格の影響の縮約を spec で指定する機能は G2-GR96-MODEL-ANALYSIS-P2 が受け持つ。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で、`emissiveTexture` の画像を spec に入れない `nvmesh.v0` の glTF を `AssetCook --asset-set` で 2 回 cook する。`<RuntimeRoot>.reports/` の 2 つのレポートの両方で、`missing_textures` にその画像の論理パスが出る。
+- Notes:
+  - 知っておくこと: `lost_weight_sum` と `lost_weight_max` は、P2 が入るまで骨格を cook した行で必ず 0 になる。一括 cook は 5 本目以降の影響を持つ入力を拒否するため。
+  - 知っておくこと: `nvmesh.v0` の cook は、occlusion と emissive だけに使われる埋め込み画像から texture を作らない。その画像も、用意されていないものとして `missing_textures` に並ぶ。
