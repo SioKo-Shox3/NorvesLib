@@ -20408,3 +20408,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
 - U7 実行時の FurMaterialAsset: 着地(直し 0 回)
 - U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
+- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)

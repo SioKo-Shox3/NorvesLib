@@ -55,6 +55,9 @@
 
 #include "Core/Public/GameMode/IGameModeController.h"  // RequestPushSubRoutine の完全定義
 #include "GameModes/Rendering3DTest/DirectionalLightEditSubRoutine.h"
+#if defined(NORVES_ENABLE_IMGUI)
+#include "GameModes/Rendering3DTest/FurMaterialEditView.h"
+#endif
 #include "Core/Public/Asset/AssetFileReader.h"
 #include "Core/Public/Asset/AssetSystem.h"
 #include "Core/Public/Asset/CookedMeshFormat.h"
@@ -2972,6 +2975,12 @@ namespace Game::GameModes
                                                           &data.m_bAutoExposure, &data.m_AutoExposureMeasurement,
                                                           &data.m_bTemporalAA, &data.m_bLensEffects,
                                                           &data.m_bLookLut, data.m_bDebugImGui));
+#if defined(NORVES_ENABLE_IMGUI)
+            if (data.m_bDebugImGui)
+            {
+                ctx.ControllerRef.RequestPushSubRoutine(MakeUnique<FurMaterialEditSubRoutine>(ctx, data));
+            }
+#endif
         }
 
         // ========================================
