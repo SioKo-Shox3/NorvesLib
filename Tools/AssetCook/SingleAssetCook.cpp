@@ -1337,8 +1337,9 @@ namespace NorvesLib::Tools::AssetCook
             number(" duration_s=", measured.DurationSeconds);
             number(" peak_dbfs=", measured.PeakDbfs, measured.bHasPeak);
             number(" lufs=", measured.IntegratedLufs, measured.bHasLoudness);
-            number(" clipped_samples=", result.ClippedSamples);
-            number(" trimmed_frames=", result.TrimmedFrames);
+            const bool bPcm16 = result.Codec == Core::Asset::CookedAudioCodec::Pcm16;
+            number(" clipped_samples=", result.ClippedSamples, bPcm16);
+            number(" trimmed_frames=", result.TrimmedFrames, bPcm16);
             number(" seam_diff_rms=", measured.SeamDifferenceRms, measured.bHasSeam);
             number(" normalize_gain_db=", result.NormalizeGainDb, result.bNormalized);
             number(" gain_db=", result.GainDb, result.CookedVersion == Core::Asset::CookedAudioFormatV1::VersionMajor);
@@ -1412,8 +1413,10 @@ namespace NorvesLib::Tools::AssetCook
 
             NorvesLib::Tools::AssetCook::AudioCookResult audioResult;
             NorvesLib::Core::Container::AnsiString audioError;
-            if (!NorvesLib::Tools::AssetCook::CookWaveToNvaud(
-                    inputBytes.data(), inputBytes.size(), format, loaded.Settings, audioResult, audioError))
+            const bool bCooked = format == Core::Asset::CookedAudioFormatV1::ManifestFormatVorbis
+                ? CookOggToNvaudV1(inputBytes.data(), inputBytes.size(), loaded.Settings, audioResult, audioError)
+                : CookWaveToNvaud(inputBytes.data(), inputBytes.size(), format, loaded.Settings, audioResult, audioError);
+            if (!bCooked)
             {
                 error.assign(audioError.data(), audioError.size());
                 return false;
@@ -1477,7 +1480,7 @@ namespace NorvesLib::Tools::AssetCook
 
             if (outAudio)
             {
-                outAudio->bAvailable = true;
+                outAudio->bAvailable = audioResult.Codec == Core::Asset::CookedAudioCodec::Pcm16;
                 outAudio->ClippedSamples = audioResult.ClippedSamples;
                 outAudio->TrimmedFrames = audioResult.TrimmedFrames;
             }
@@ -2182,14 +2185,16 @@ namespace NorvesLib::Tools::AssetCook
             {
                 if (!NorvesLib::Tools::AssetCook::IsSupportedAudioCookFormat(outOptions.Format))
                 {
-                    error = "unsupported audio --format";
+                    error = "audio_unsupported_format: 音声の形式 --format " + outOptions.Format + " には対応していません。";
                     return false;
                 }
-                const bool bV1 = outOptions.Format == Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16;
-                if (outOptions.EntryTypeText != (bV1 ? "Aud1" : "Aud0"))
+                const bool bV1 = outOptions.Format == Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16 ||
+                                 outOptions.Format == Core::Asset::CookedAudioFormatV1::ManifestFormatVorbis;
+                const char* entryType = bV1 ? "Aud1" : "Aud0";
+                if (outOptions.EntryTypeText != entryType)
                 {
-                    error = bV1 ? "--format nvaud.v1.pcm16 には --entry-type Aud1 を指定してください"
-                                : "--format nvaud.v0.pcm16 には --entry-type Aud0 を指定してください";
+                    error = "audio_entry_type_mismatch: --format " + outOptions.Format +
+                            " には --entry-type " + entryType + " を指定してください。";
                     return false;
                 }
             }
