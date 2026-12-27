@@ -175,24 +175,36 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             const auto loudness = MeasureIntegratedLoudness(samples);
-            if (!loudness.bMeasured)
-            {
-                audio.Warnings.emplace_back("統合ラウドネスを測定できないため、正規化しません。");
-                return true;
-            }
-
             const double peak = MeasureTruePeak(samples);
-            if (!std::isfinite(peak) || peak <= 0)
+            if (!std::isfinite(peak) || peak < 0)
             {
                 return Fail(error, "トゥルーピークの測定値が不正です。");
             }
-            double gainDb = settings.TargetLufs - loudness.Lufs;
+            if (peak == 0)
+            {
+                audio.Warnings.emplace_back("全サンプルがゼロで統合ラウドネスを測定できないため、音量は変更しません。");
+                return true;
+            }
+
+            double gainDb = loudness.bMeasured ? settings.TargetLufs - loudness.Lufs : 0.0;
             const double maxGainDb = settings.TruePeakDb - 20.0 * std::log10(peak);
             if (!std::isfinite(gainDb) || !std::isfinite(maxGainDb))
             {
                 return Fail(error, "正規化のゲインが有限の値になりません。");
             }
-            if (gainDb > maxGainDb)
+            if (!loudness.bMeasured)
+            {
+                if (maxGainDb >= 0)
+                {
+                    audio.Warnings.emplace_back("統合ラウドネスを測定できません。"
+                                                "トゥルーピークが上限以下のため、音量は変更しません。");
+                    return true;
+                }
+                gainDb = maxGainDb;
+                audio.Warnings.emplace_back("統合ラウドネスを測定できません。"
+                                            "トゥルーピークが上限を超えたため、上限まで音量を下げました。");
+            }
+            else if (gainDb > maxGainDb)
             {
                 gainDb = maxGainDb;
                 char digits[32];

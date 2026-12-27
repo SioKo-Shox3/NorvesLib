@@ -12,7 +12,8 @@ namespace NorvesLib::Tools::AssetCook
     struct AudioProcessingReport
     {
         uint64_t TrimmedFrames = 0;
-        bool bNormalized = false; // 測定できてゲインが 0 dB の場合も含む。
+        // ラウドネスに基づく正規化（ゲイン 0 dB を含む）か、トゥルーピークの上限に合わせた減衰を行った。
+        bool bNormalized = false;
         double NormalizeGainDb = 0;
     };
 
