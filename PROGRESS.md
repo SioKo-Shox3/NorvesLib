@@ -20484,3 +20484,12 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
 - G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
 - U14 実行時に sRGB のマップを受け付けず、材質の読み込みを失敗にする: 着地(直し 1 回)
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 9、sRGB のマップの差し戻しを直して完了）
+
+- Done: 実行時の `FurMaterialAsset` が、`albedo` 以外の枠（normal・length・flow・densityClump・region）に sRGB のテクスチャを受け付けなくなった。目録の登録形式はマップの読み込みを頼む前に、実際の形式は届いた後に調べ、sRGB なら材質を作る前・更新する前に `Failed` にする。理由には枠の名前・論理パス・線形の形式で焼き直すことが出る。`Docs/Architecture/NVMATv0.md` の実行時の節も合わせた。
+- 確かめ: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`（Debug の `AssetCook` と `Game`。exit=0、警告とエラーは 0 件）。Release は `FurMaterialAsset.cpp` のコンパイルだけを確かめた（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U14-verify.txt`。exit=0）。ctest は回さない決まり。実行時に拒否する動きはコードを追って確かめただけで、動かしてはいない。
+- 採った判断: 登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。ミップは焼くときに線形光で平均されているので、長さや向きの値がずれる。
+- 採った判断: `} // namespace ...` の終端コメントは `Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 人が見るときの見どころ: 反復 8 の見どころに加えて、`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録で材質を読み込むと、「ファー材質の編集」に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し（評価待ち）。
