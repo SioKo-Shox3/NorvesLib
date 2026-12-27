@@ -351,6 +351,7 @@ namespace
         Double3 m_Points[ConvexHull::MaxVertexCount];
         uint32_t m_Count;
         double m_Radius;
+        double m_Error; // 点の組み立てで生じる、座標の大きさに比例しない誤差の上限。
     };
 
     CoreShape MakeCore(const Capsule& capsule, const Double3& origin)
@@ -358,12 +359,12 @@ namespace
         const Double3 a = ToDouble(capsule.PointA) - origin;
         const Double3 b = ToDouble(capsule.PointB) - origin;
         const bool bPoint = a.x == b.x && a.y == b.y && a.z == b.z;
-        return {{a, b}, bPoint ? 1u : 2u, capsule.Radius};
+        return {{a, b}, bPoint ? 1u : 2u, capsule.Radius, 0.0};
     }
 
     CoreShape MakeCore(const Sphere& sphere, const Double3& origin)
     {
-        return {{ToDouble(sphere.Center) - origin}, 1, sphere.Radius};
+        return {{ToDouble(sphere.Center) - origin}, 1, sphere.Radius, 0.0};
     }
 
     CoreShape MakeCore(const OBB& box, const Double3& origin)
@@ -374,6 +375,8 @@ namespace
         const Double3 z = ToDouble(box.Axes[2]) * box.HalfExtents.z;
         CoreShape shape{};
         shape.m_Count = 8;
+        shape.m_Error = 4.0 * DBL_EPSILON
+            * (MaxComponentMagnitude(center) + box.HalfExtents.x + box.HalfExtents.y + box.HalfExtents.z);
         for (uint32_t i = 0; i < shape.m_Count; ++i)
         {
             shape.m_Points[i] = center + x * ((i & 1) ? 1.0 : -1.0)
@@ -387,6 +390,7 @@ namespace
         const Double3 offset = ToDouble(hull.GetCenter()) - origin;
         CoreShape shape{};
         shape.m_Count = hull.GetVertexCount();
+        shape.m_Error = DBL_EPSILON * MaxComponentMagnitude(offset);
         for (uint32_t i = 0; i < shape.m_Count; ++i)
         {
             shape.m_Points[i] = offset + ToDouble(hull.GetVertex(i));
@@ -402,6 +406,32 @@ namespace
             scale = std::max(scale, MaxComponentMagnitude(shape.m_Points[i]));
         }
         return scale;
+    }
+
+    // a が b から direction の正の側へ離れていることを、丸め誤差の上限を差し引いて確かめる。
+    bool IsSeparated(const CoreShape& a, const CoreShape& b, const Double3& direction)
+    {
+        const double magnitude = std::abs(direction.x) + std::abs(direction.y) + std::abs(direction.z);
+        const auto projectionError = [&](const CoreShape& shape, const Double3& p)
+        {
+            return 4.0 * DBL_EPSILON
+                * (std::abs(p.x * direction.x) + std::abs(p.y * direction.y) + std::abs(p.z * direction.z))
+                + shape.m_Error * magnitude;
+        };
+
+        double minA = DBL_MAX;
+        for (uint32_t i = 0; i < a.m_Count; ++i)
+        {
+            const Double3& p = a.m_Points[i];
+            minA = std::min(minA, Dot(p, direction) - projectionError(a, p));
+        }
+        double maxB = -DBL_MAX;
+        for (uint32_t i = 0; i < b.m_Count; ++i)
+        {
+            const Double3& p = b.m_Points[i];
+            maxB = std::max(maxB, Dot(p, direction) + projectionError(b, p));
+        }
+        return minA > maxB;
     }
 
     uint32_t SupportIndex(const CoreShape& shape, const Double3& direction)
@@ -454,7 +484,10 @@ namespace
             return {b.m_V, {b}, {1.0}, 1};
         }
         const double t = projection / squared;
-        return {a.m_V + edge * t, {a, b}, {1.0 - t, t}, 2};
+        Double3 v = a.m_V + edge * t;
+        // 辺が長く隙間が小さいと、丸めで最近点の向きが辺と直交せず、端が手前に見えるため補正する。
+        v = v - edge * (Dot(v, edge) / squared);
+        return {v, {a, b}, {1.0 - t, t}, 2};
     }
 
     void KeepClosest(ClosestFeature& best, const ClosestFeature& candidate)
@@ -510,29 +543,28 @@ namespace
         return closest.m_Count == 0;
     }
 
-    bool GjkOverlap(const CoreShape& a, const CoreShape& b, double scale, ClosestFeature& best)
+    ClosestFeature FindClosest(const CoreShape& a, const CoreShape& b)
     {
         const SupportPoint first = Support(a, b, {1.0, 0.0, 0.0});
-        best = {first.m_V, {first}, {1.0}, 1};
-        const double tolerance = 1e-9 * scale;
+        ClosestFeature best{first.m_V, {first}, {1.0}, 1};
         for (uint32_t iteration = 0; iteration < 64; ++iteration)
         {
             const double squared = Dot(best.m_V, best.m_V);
-            if (squared <= tolerance * tolerance)
+            if (squared == 0.0)
             {
-                return true;
+                return best;
             }
 
             const SupportPoint w = Support(a, b, best.m_V * -1.0);
             if (squared - Dot(best.m_V, w.m_V) <= 1e-12 * squared)
             {
-                return false;
+                return best;
             }
             for (uint32_t i = 0; i < best.m_Count; ++i)
             {
                 if (best.m_Points[i].m_IndexA == w.m_IndexA && best.m_Points[i].m_IndexB == w.m_IndexB)
                 {
-                    return false;
+                    return best;
                 }
             }
 
@@ -547,15 +579,15 @@ namespace
             }
             else if (ContainsOrigin(best, w, next))
             {
-                return true;
+                return best;
             }
             if (Dot(next.m_V, next.m_V) >= squared)
             {
-                return false;
+                return best;
             }
             best = next;
         }
-        return Dot(best.m_V, best.m_V) <= tolerance * tolerance;
+        return best;
     }
 
     struct Separation
@@ -607,7 +639,6 @@ namespace
                 }
             }
         }
-        best.m_Distance = std::min(0.0, best.m_Distance);
         return best;
     }
 
@@ -818,6 +849,10 @@ namespace
             const EpaFace& face = faces[nearest];
             const SupportPoint w = Support(a, b, face.m_Normal);
             const double height = Dot(w.m_V, face.m_Normal);
+            if (height < 0.0 && IsSeparated(a, b, face.m_Normal * -1.0))
+            {
+                return {-height, face.m_Normal, a.m_Points[w.m_IndexA], b.m_Points[w.m_IndexB]};
+            }
             // A を法線の逆向きに支持値だけ動かせば、差の全点の法線方向の成分は 0 以下になる。
             // 反復や配列の上限、面や境界の退化で止まっても、最小の支持値で引き離せる。
             if (-height > best.m_Distance)
@@ -860,23 +895,47 @@ namespace
                 break;
             }
         }
-        best.m_Distance = std::min(0.0, best.m_Distance);
         return best;
+    }
+
+    Separation FindPenetration(const CoreShape& a, const CoreShape& b, const ConvexHull& hull, double scale)
+    {
+        if (a.m_Count == 1)
+        {
+            // 平面は単精度に丸めてあり、表面近くでは誤差が隙間を上回るため、深い点にだけ使う。
+            const Separation plane = PlanePenetration(a, b, hull);
+            if (plane.m_Distance < -1e-6 * scale)
+            {
+                return plane;
+            }
+        }
+        return EpaPenetration(a, b, hull, scale);
     }
 
     Separation Query(const CoreShape& a, const CoreShape& b, const ConvexHull& hull)
     {
-        const double scale = std::max(CoreScale(a), CoreScale(b));
-        ClosestFeature closest{};
+        const ClosestFeature closest = FindClosest(a, b);
         Separation result;
-        if (GjkOverlap(a, b, scale, closest))
-        {
-            result = a.m_Count == 1 ? PlanePenetration(a, b, hull) : EpaPenetration(a, b, hull, scale);
-        }
-        else
+        if (IsSeparated(a, b, closest.m_V))
         {
             const double distance = Length(closest.m_V);
             result = FromFeature(a, b, closest, distance, closest.m_V / -distance);
+        }
+        else
+        {
+            const double scale = std::max(CoreScale(a), CoreScale(b));
+            result = FindPenetration(a, b, hull, scale);
+            if (result.m_Distance > 0.0)
+            {
+                if (IsSeparated(a, b, result.m_Normal * -1.0))
+                {
+                    result = FromFeature(a, b, closest, result.m_Distance, result.m_Normal);
+                }
+                else
+                {
+                    result.m_Distance = 0.0;
+                }
+            }
         }
         result.m_Distance -= a.m_Radius;
         result.m_PointA = result.m_PointA + result.m_Normal * a.m_Radius;
@@ -1013,6 +1072,7 @@ GeometrySweepHit SweepCapsule(const Capsule& a, const ConvexHull& b, const Vecto
         {
             moved.m_Points[i] = start.m_Points[i] + unit * distance;
         }
+        moved.m_Error = start.m_Error + DBL_EPSILON * distance;
         const Separation separation = Query(moved, target, b);
         if (iteration == 0 && separation.m_Distance <= 0.0)
         {

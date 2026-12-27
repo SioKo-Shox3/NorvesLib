@@ -21632,3 +21632,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 静的なコライダーの JSON（`norves.static-colliders.v1`）には凸包を書けない。
   - 凸包の数を増やしたときの処理時間は測っていない。
   - 人が見るときの見どころは無い（どのシーンもまだ凸包のコライダーを使っていないので、見た目も動きも変わらない）。
+- U8 小さな隙間を重なりと取り違えないようにする: 着地(直し 0 回)
