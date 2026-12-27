@@ -20833,3 +20833,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `--skip-if-unchanged` の判定（`ModelCookCache.cpp`）は、不正な記録を「変更あり」とみなして cook に進む。続く統合の書き出しが理由を出して止まるので、変えていない。
 - Next: ランナーの評価。その後は G17-GR97-COOK-INPUT（cook の入力から記録を付ける）。
 - Notes: `--run-generators` を付けた管理 store の更新では、外部の生成処理が不正な記録の検査より先に走る。更新は中止されるが、生成処理が書いたファイルは残る。
+- U6 --skip-if-unchanged の判定で不正な記録を見つけたら、書き込む前に理由を出して中止する: 着地(直し 0 回)

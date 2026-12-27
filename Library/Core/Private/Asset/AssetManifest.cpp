@@ -461,10 +461,10 @@ namespace NorvesLib::Core::Asset
         m_bLoadAttempted = true;
         if (!document)
         {
-            Container::AnsiString message("JSON parse failed");
+            Container::AnsiString message("JSON の解析に失敗しました。");
             if (!sourceName.empty())
             {
-                message += " in ";
+                message += " 読み込み元: ";
                 message += ToAnsiString(sourceName);
             }
 

@@ -738,8 +738,17 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
+            Core::Container::AnsiString provenanceError;
             bSkipped=NorvesLib::Tools::AssetCook::IsModelCookCacheCurrent(manifestPath,packagePath,
-                logicalPath,options.Variant.c_str(),options.Format.c_str(),entryName,fingerprint);
+                logicalPath,options.Variant.c_str(),options.Format.c_str(),entryName,fingerprint,provenanceError);
+            if (!provenanceError.empty())
+            {
+                error = Utf8Text(u8"既存のマニフェストの生成元・ライセンスの記録が不正です。 ");
+                error += DescribeCookPath(manifestPath);
+                error += ": ";
+                error += ToStdString(provenanceError);
+                return false;
+            }
             if (bSkipped)
             {
                 WarnDuplicateMeshMaterials(logicalPath, fingerprint.DuplicateMaterialNameGroups,

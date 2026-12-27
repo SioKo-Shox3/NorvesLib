@@ -5,9 +5,11 @@
 
 namespace NorvesLib::Tools::AssetCook
 {
-    // 不在/不整合/読込失敗はいずれもmiss。書込やcookは行わない。
+    // 既存の出力を再利用できないときは false を返す。provenance が不正な場合だけ
+    // provenanceError に理由を入れ、それ以外は空にする。書き込みや cook は行わない。
     [[nodiscard]] bool IsModelCookCacheCurrent(const std::filesystem::path& manifestPath,
         const std::filesystem::path& packagePath, Core::Container::AnsiStringView logicalPath,
         Core::Container::AnsiStringView variant, Core::Container::AnsiStringView format,
-        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint);
+        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint,
+        Core::Container::AnsiString& provenanceError);
 } // namespace NorvesLib::Tools::AssetCook

@@ -107,8 +107,10 @@ namespace NorvesLib::Tools::AssetCook
     bool IsModelCookCacheCurrent(const std::filesystem::path& manifestPath,
         const std::filesystem::path& packagePath, Core::Container::AnsiStringView logicalPath,
         Core::Container::AnsiStringView variant, Core::Container::AnsiStringView format,
-        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint)
+        Core::Container::AnsiStringView entryName, const ModelCookFingerprint& fingerprint,
+        Core::Container::AnsiString& provenanceError)
     {
+        provenanceError.clear();
         if (!manifestPath.is_absolute() || !packagePath.is_absolute() ||
             (!IsSupportedMeshCookFormat(format) && !IsSupportedSkeletalCookFormat(format)))
         {
@@ -128,6 +130,10 @@ namespace NorvesLib::Tools::AssetCook
         AssetManifest manifest;
         if (!manifest.LoadFromJsonText(text))
         {
+            if (manifest.GetParseStatus() == AssetManifestParseStatus::InvalidProvenance)
+            {
+                provenanceError = manifest.GetParseError();
+            }
             return false;
         }
         const auto type=IsSupportedMeshCookFormat(format) ? MakeAssetPackageFourCC('M','s','h','0') : CookedSkeletalFormatV0::EntryType;
