@@ -11740,3 +11740,15 @@ TASK にした理由（判断の根拠）:
 - effort: medium
 - from: G17-GR97-COOK-INPUT
 - notes: コードを読んで確かめた（実行はしていない）。`<RuntimeRoot>.reports` が通常のファイルだと、`CookBatchReport.cpp` の `WriteCookBatchReport` は `N::Directory` で失敗し、理由 `cook_managed_store: type_reparse_or_identity` を返す。`ReportDirectory` は空のまま残る。`TextureAssetSetCook.cpp:600-606` は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。しかし `TextureAssetSetCli.cpp:252-255` はその `error` を使わず固定の案内文だけを出すので、利用者は存在しないレポートを探すことになる。フォルダの作成やファイルの書き込みに失敗したときも同じ。元のタスクの paths に `TextureAssetSetCli.cpp` は無く、一覧にも同じ直しは無い。この案内文を読み取っているスクリプトは無い。レポートの保存先や書き方、`TextureAssetSetCook.cpp` は変えない。試験は作らない・回さない。
+
+## G17-GR97-MANIFEST-P1: `--asset-set` の更新が復旧の要る状態で止まり、レポートの保存にも失敗したとき、`--recover` を使う案内を出す
+- status: todo
+- after: G17-GR97-MANIFEST
+- done-when: (1) `Tools/AssetCook/TextureAssetSetCook.cpp` の `CookTextureAssetSetWithOutcome` が、cook の結果が `NeedsRecovery`・`StorePublishedButError`・`CommittedButError` のどれかで、レポートの保存にも失敗したとき（保存の途中で例外が出たときを含む）、結果を `Error` に替えずにそのまま返す。(2) そのときの `error` に、元の失敗の理由とレポートを保存できなかった理由の両方が入る（`<元の理由>; report: <保存の理由>` の形）。(3) これにより `TextureAssetSetCli.cpp` の既存の分岐に入り、`NeedsRecovery` では `--recover --runtime-root` の案内、残り 2 つでは「published store preserved」「committed state preserved」の案内が stderr に出て、続けて (2) の理由が出る。終了コードは 1 のまま。(4) 次の結果と表示は、G17-GR97-MANIFEST を統合した時点から変えない: レポートを保存できたとき、cook が成功してレポートの保存だけ失敗したとき（`CommittedButError`）、予算超過（`BudgetExceeded`、終了コード 2）、`Busy`・`Conflict`・`Error`。(5) `<RuntimeRoot>.reports` が通常のファイルで、更新が `NeedsRecovery` で止まった場合に (3) の案内が出ることを、`UpdateCookManagedAssetSet` から CLI の表示までコードを追って確かめ、`PROGRESS.md` に書く。(6) verify のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- verify: `cmake --build build --config RelWithDebInfo --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/TextureAssetSetCook.cpp, TASKS.md, PROGRESS.md
+- effort: medium
+- from: G17-GR97-MANIFEST
+- notes: コードを読んで確かめた（実行はしていない）。`CookManagedUpdate.cpp:651-660` と `CookManagedBootstrap.cpp:586-595` は、公開の途中で失敗すると `NeedsRecovery` か `CommittedButError` を返し、`CookImpl` はそれをそのまま返す。しかし `CookTextureAssetSetWithOutcome` は `WriteCookBatchReport` が失敗すると、予算超過以外の失敗をすべて `Result::Error` に替える（統合ブランチでは 608 行）。G17-GR97-MANIFEST のブランチの版も、理由の文字列は両方残すが、最後の行で同じく `Error` に替えている。そのため CLI は `default` の分岐に入り、案内が出ない。`StorePublishedButError` と `CommittedButError` の案内も同じ原因で消えるので、一緒に直す。
+  `NeedsRecovery` は、次に同じコマンドを実行すれば、レポートを有効にする前の `ObserveCookManagedStore` の検査で止まるので案内が出る。困るのは失敗したその回の表示だけで、影響は小さい。`Busy` は CLI が `error` を使わず固定の文を出すため、結果をそのまま返すとレポートの保存の失敗が表示されなくなる。だから今の扱いを変えない。G17-GR97-MANIFEST が同じ関数を書き換えている途中なので、その統合の後に始める。`TextureAssetSetCli.cpp` は変えない。試験は作らない・回さない。
