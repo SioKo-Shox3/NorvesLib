@@ -20804,3 +20804,15 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U7 台本が変換した素材を全部 1 つの目録にまとめて Game に渡し、足音の行を新しい並びで読む: 着地(直し 0 回)
 - U8 ストリームのモードで、終了の直前に指定したヒッチも必ず入れてから終える: 着地(直し 0 回)
 - U9 足音の行を `key=… resolved=…` で始まる並びにし、文書も合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-AUDIO-SMOKE-MODES（run 20261227-182912 の反復 5、差し戻しの直し）
+- Done: 評価者が挙げた 3 件を直した。
+  - 台本 `Scripts/Test-AudioSmoke.ps1` から起動すると、どのモードも `reason=bank` で終わる不具合を直した。素材の変換のたびに一覧ファイル `manifest.json` が上書きされ、最後の 1 件しか残っていなかった。変換ごとに別の一覧へ出し、全件をまとめてから Game に渡す。
+  - `stream` で、再生の終わりの直前に指定した停止（ゲームスレッドを眠らせる処理）が抜けて失敗する不具合を直した。先に停止し、次の更新で復号の時間と途切れの回数を数えてから終わる。
+  - 足音の行を `AUDIO_SMOKE stage=footstep key=… resolved=…` で始まる並びにし、台本の読み取りと `Docs/Architecture/AudioFlow.md` も同じ順にした。
+- 証拠（`.harness/runs/20261227-182912/`）:
+  - `verify-G16-AUDIO-SMOKE-MODES-Game-iter5.txt`: a605c8fa0 で Debug の `Game` をビルドし、`Game.exe` のリンクまで警告 0 件・終了コード 0。
+  - `aux-G16-AUDIO-SMOKE-MODES-iter5-manifest.txt`: 台本と同じ引数で AssetCook（RelWithDebInfo）を回し、WAV 36 件と JSON 4 件が 1 件ずつ別の一覧に出て、まとめると 40 件そろう。Game が出す行の書式 24 種類は、台本の正規表現 24 個と 1 対 1 で合う。
+- 未確認: 台本そのものの実行と、実際に鳴らした音（起動の確かめは回さない決まりで、この PC には PowerShell も無い）。`stream` で使う `.ogg` の変換も、手元に素材が無く動かしていない。verify の `Scripts/Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- 人が聴くときの見どころ: 反復 4 の記録から変わらない。
+- Next: 起動しての確かめは G16-GR73-SPATIAL-CHECK・G16-GR74-STREAM-CHECK・G16-GR75-AMBIENCE-CHECK にある（人の判断で後回し）。
+- Notes: 試験は決まりにより作っておらず、回してもいない。
