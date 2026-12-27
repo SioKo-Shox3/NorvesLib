@@ -114,6 +114,15 @@ namespace NorvesLib::Tools::AssetCook
         using namespace Detail;
         constexpr char ModelTexturesSkeletalError[] =
             "--model-textures=rgba8 は静的モデル（nvmesh）の cook だけで使えます";
+        constexpr char ExternalImagesFormatError[] =
+            "--model-external-images=reference は LOD の階層を持つ静的モデル（lodgraph）だけで使えます";
+        constexpr char LodGraphFormat[] = "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+
+        bool CanReferenceExternalModelImages(Core::Container::AnsiStringView format,
+                                             const SkeletalRoleFileRequest& role)
+        {
+            return format == Core::Container::AnsiStringView(LodGraphFormat) && !HasSkeletalRoleFileRequest(role);
+        }
 
         bool HasUnsupportedModelTextureTarget(Core::Container::AnsiStringView format,
                                               const SkeletalRoleFileRequest& role)
@@ -1710,6 +1719,7 @@ namespace NorvesLib::Tools::AssetCook
             options.ImportSettings.AssetSetEmission = request.AssetSetEmission;
             options.ImportSettings.bRequired = request.bRequireSidecar;
             options.ImportSettings.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            options.ImportSettings.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             options.bSkipIfUnchanged = request.bSkipIfUnchanged;
             options.SkeletalImport.Decode = request.SkeletalDecode;
             options.ClipOptimize = request.ClipOptimize;
@@ -1723,6 +1733,12 @@ namespace NorvesLib::Tools::AssetCook
                 HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
             {
                 outError = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (request.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+            {
+                outError = ExternalImagesFormatError;
                 return false;
             }
             if ((request.Kind == "model" || request.Kind == "animation") &&
@@ -1749,7 +1765,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             if (!request.Usage.empty() || !request.Generate.empty() || request.FallbackMinTriangles != 0 ||
                 request.DagRootMaxClusters != 0 ||
-                request.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph")
+                request.Format == LodGraphFormat)
             {
                 outError = "usage_and_lodgraph_managed_cache_not_supported";
                 return false;
@@ -1809,6 +1825,7 @@ namespace NorvesLib::Tools::AssetCook
             out = MakeSingleCookRequest(options);
             out.AssetSetEmission = request.AssetSetEmission;
             out.bUncompressedModelTextures = request.bUncompressedModelTextures;
+            out.bReferenceExternalModelImages = request.bReferenceExternalModelImages;
             out.ClipJointNodes = request.ClipJointNodes;
             return finish(true);
         }
@@ -1858,7 +1875,7 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
             }
-            const bool lodGraph = outOptions.Format == "nvmesh.v1.mesh3d.pnt.u32.lodgraph";
+            const bool lodGraph = outOptions.Format == LodGraphFormat;
             uint32_t terrainTileX = 0;
             uint32_t terrainTileZ = 0;
             TerrainTileSource terrainSource = TerrainTileSource::Procedural;
@@ -1910,6 +1927,12 @@ namespace NorvesLib::Tools::AssetCook
                 HasUnsupportedModelTextureTarget(outOptions.Format, outOptions.RoleProfile))
             {
                 error = ModelTexturesSkeletalError;
+                return false;
+            }
+            if (outOptions.ImportSettings.bReferenceExternalModelImages &&
+                !CanReferenceExternalModelImages(outOptions.Format, outOptions.RoleProfile))
+            {
+                error = ExternalImagesFormatError;
                 return false;
             }
 
@@ -2045,6 +2068,7 @@ namespace NorvesLib::Tools::AssetCook
             request.AssetSetEmission = options.ImportSettings.AssetSetEmission;
             request.bRequireSidecar = options.ImportSettings.bRequired;
             request.bUncompressedModelTextures = options.ImportSettings.bUncompressedModelTextures;
+            request.bReferenceExternalModelImages = options.ImportSettings.bReferenceExternalModelImages;
             request.bSkipIfUnchanged = options.bSkipIfUnchanged;
             request.SkeletalDecode = options.SkeletalImport.Decode;
             request.ClipOptimize = options.ClipOptimize;
@@ -2088,6 +2112,12 @@ namespace NorvesLib::Tools::AssetCook
             HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
         {
             outError = ModelTexturesSkeletalError;
+            return false;
+        }
+        if (request.bReferenceExternalModelImages &&
+            !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+        {
+            outError = ExternalImagesFormatError;
             return false;
         }
         if ((request.Kind == "model" || request.Kind == "animation") &&

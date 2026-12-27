@@ -99,7 +99,7 @@ namespace NorvesLib::Tools::AssetCook
                 return Fail(error, "invalid source, kind, or cooker revision");
             }
             if (!model && (request.bNoSidecar || request.bRequireSidecar || request.bUncompressedModelTextures ||
-                           !request.ImportSettingsOverridePath.empty()))
+                           request.bReferenceExternalModelImages || !request.ImportSettingsOverridePath.empty()))
                 return Fail(error,"sidecar options require model kind");
             const auto source=std::filesystem::absolute(request.InputPath).lexically_normal();
             VariableArray<uint8_t> rootBytes;
@@ -135,12 +135,17 @@ namespace NorvesLib::Tools::AssetCook
             {
                 hash.Text("model_textures=rgba8");
             }
+            if (request.bReferenceExternalModelImages)
+            {
+                hash.Text("model_external_images=reference");
+            }
             hash.Integer(!request.ImportSettingsOverridePath.empty());
             if (model)
             {
                 Core::AssetImport::ImportSettingsFileOptions options;
                 options.OverridePath=request.ImportSettingsOverridePath;options.bDisabled=request.bNoSidecar;options.bRequired=request.bRequireSidecar;
                 options.bUncompressedModelTextures=request.bUncompressedModelTextures;
+                options.bReferenceExternalModelImages=request.bReferenceExternalModelImages;
                 Core::AssetImport::LoadedImportSettings loaded;
                 Core::AssetImport::SettingsFileOutcome result;
                 if (request.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" || Detail::IsRigSingleFormat(request.Format))

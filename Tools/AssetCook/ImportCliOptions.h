@@ -22,7 +22,8 @@ namespace NorvesLib::Tools::AssetCook
         const bool bDisabled = matches("--no-sidecar");
         const bool bRequired = matches("--require-sidecar");
         const bool bModelTextures = matches("--model-textures");
-        if (!bOverride && !bDisabled && !bRequired && !bModelTextures)
+        const bool bExternalImages = matches("--model-external-images");
+        if (!bOverride && !bDisabled && !bRequired && !bModelTextures && !bExternalImages)
         {
             return ImportArgumentResult::Unhandled;
         }
@@ -31,18 +32,21 @@ namespace NorvesLib::Tools::AssetCook
             error = reason;
             return ImportArgumentResult::Rejected;
         };
-        if (bModelTextures)
+        if (bModelTextures || bExternalImages)
         {
-            if (options.bUncompressedModelTextures)
+            bool& option = bModelTextures ? options.bUncompressedModelTextures : options.bReferenceExternalModelImages;
+            if (option)
             {
-                return reject("duplicate import option: --model-textures");
+                return reject(bModelTextures ? "duplicate import option: --model-textures"
+                                             : "--model-external-images が重複しています");
             }
             const char* value = equals ? equals+1 : (index+1<argc ? argv[index+1] : nullptr);
-            if (!value || std::strcmp(value,"rgba8") != 0)
+            if (!value || std::strcmp(value, bModelTextures ? "rgba8" : "reference") != 0)
             {
-                return reject("--model-textures requires rgba8");
+                return reject(bModelTextures ? "--model-textures requires rgba8"
+                                             : "--model-external-images には reference を指定してください");
             }
-            options.bUncompressedModelTextures = true;
+            option = true;
             if (!equals)
             {
                 ++index;
@@ -131,6 +135,6 @@ namespace NorvesLib::Tools::AssetCook
     inline bool HasImportArguments(const Core::AssetImport::ImportSettingsFileOptions& options)
     {
         return options.bDisabled || options.bRequired || options.bUncompressedModelTextures ||
-            !options.OverridePath.empty();
+            options.bReferenceExternalModelImages || !options.OverridePath.empty();
     }
 } // namespace NorvesLib::Tools::AssetCook

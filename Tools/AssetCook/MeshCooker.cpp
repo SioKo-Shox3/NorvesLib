@@ -1356,7 +1356,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 return false;
             }
-            // lodgraph の外部画像は別途焼くため、どちらかが外部なら metallicRoughness の参照を使う。
+            // 参照を残す指定でどちらかが外部画像なら、合成せずに metallicRoughness の参照を使う。
             const bool bHasExternal = aoImage.GetKind() == Gltf::ImageSourceKind::ExternalFile ||
                                       mrImage.GetKind() == Gltf::ImageSourceKind::ExternalFile;
             if (aoIndex == mrIndex || (!textures.bCookExternalImages && bHasExternal))
@@ -3135,8 +3135,8 @@ namespace NorvesLib::Tools::AssetCook
                 }
             }
             else if (!ResolveMaterialReferences(root, primitive, logicalPath, buffers, sourcePath, importOptions,
-                                                format == SupportedMeshFormat, result.EmbeddedImages,
-                                                materialReferences, error))
+                                                !importOptions || !importOptions->bReferenceExternalModelImages,
+                                                result.EmbeddedImages, materialReferences, error))
             {
                 return false;
             }

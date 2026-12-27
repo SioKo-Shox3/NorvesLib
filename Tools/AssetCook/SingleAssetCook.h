@@ -32,6 +32,8 @@ namespace NorvesLib::Tools::AssetCook
         bool bRequireSidecar = false;
         // モデルの材質画像を無圧縮の RGBA8 で焼く。
         bool bUncompressedModelTextures = false;
+        // lodgraph で外部画像を別に焼く場合は、元の論理パスを材質に残す。
+        bool bReferenceExternalModelImages = false;
         bool bSkipIfUnchanged = false;
         Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
         ClipOptimizeCookOptions ClipOptimize;
