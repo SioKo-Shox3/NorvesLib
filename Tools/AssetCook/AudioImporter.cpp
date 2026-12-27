@@ -1,5 +1,6 @@
 ﻿#include "AudioImporter.h"
 
+#include "Container/StringView.h"
 #include "Random/RandomStream.h"
 #include "Resource/AudioImportSettings.h"
 
@@ -21,6 +22,8 @@ namespace NorvesLib::Tools::AssetCook
         using Core::AssetImport::AudioKeyLoop;
         using Core::AssetImport::AudioLoopMode;
         using Core::Container::AnsiString;
+        using Core::Container::AnsiStringView;
+        using Core::Container::Span;
         using Core::Container::VariableArray;
 
         constexpr uint32_t TargetRate = 48000;
@@ -54,6 +57,178 @@ namespace NorvesLib::Tools::AssetCook
         uint32_t ReadLe32(const uint8_t* data)
         {
             return ReadLe16(data) | (static_cast<uint32_t>(ReadLe16(data + 2)) << 16);
+        }
+
+        bool CollectVorbisCommentPacket(Span<const uint8_t> bytes, VariableArray<uint8_t>& packet)
+        {
+            constexpr size_t pageHeaderSize = 27;
+            bool bReadingComment = false;
+            while (bytes.size() >= pageHeaderSize)
+            {
+                const size_t segmentCount = bytes[26];
+                if (!HasFourCc(bytes.data(), "OggS") || segmentCount > bytes.size() - pageHeaderSize)
+                {
+                    return false;
+                }
+                const auto segments = bytes.subspan(pageHeaderSize, segmentCount);
+                bytes = bytes.subspan(pageHeaderSize + segmentCount);
+                for (const uint8_t length : segments)
+                {
+                    if (length > bytes.size())
+                    {
+                        return false;
+                    }
+                    if (bReadingComment)
+                    {
+                        packet.insert(packet.end(), bytes.data(), bytes.data() + length);
+                    }
+                    bytes = bytes.subspan(length);
+                    if (length < 255)
+                    {
+                        if (bReadingComment)
+                        {
+                            return true;
+                        }
+                        bReadingComment = true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        bool ReadVorbisString(Span<const uint8_t>& bytes, AnsiStringView& text)
+        {
+            if (bytes.size() < 4)
+            {
+                return false;
+            }
+            const uint32_t length = ReadLe32(bytes.data());
+            bytes = bytes.subspan(4);
+            if (length > bytes.size())
+            {
+                return false;
+            }
+            text = AnsiStringView(reinterpret_cast<const char*>(bytes.data()), length);
+            bytes = bytes.subspan(length);
+            return true;
+        }
+
+        bool MatchesVorbisName(AnsiStringView name, AnsiStringView uppercase)
+        {
+            return std::equal(name.begin(), name.end(), uppercase.begin(), uppercase.end(), [](char ch, char expected)
+            {
+                return (ch >= 'a' && ch <= 'z' ? ch - 'a' + 'A' : ch) == expected;
+            });
+        }
+
+        struct VorbisLoopField
+        {
+            AnsiStringView Value;
+            uint32_t Count = 0;
+        };
+
+        bool ReadVorbisComments(Span<const uint8_t> bytes, VorbisLoopField& start, VorbisLoopField& length)
+        {
+            if (bytes.size() < 7 || std::memcmp(bytes.data(), "\x03vorbis", 7) != 0)
+            {
+                return false;
+            }
+            bytes = bytes.subspan(7);
+            AnsiStringView vendor;
+            if (!ReadVorbisString(bytes, vendor) || bytes.size() < 4)
+            {
+                return false;
+            }
+            const uint32_t count = ReadLe32(bytes.data());
+            bytes = bytes.subspan(4);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                AnsiStringView entry;
+                if (!ReadVorbisString(bytes, entry))
+                {
+                    return false;
+                }
+                const size_t separator = entry.find('=');
+                if (separator == AnsiStringView::npos)
+                {
+                    continue;
+                }
+                const auto name = entry.substr(0, separator);
+                if (MatchesVorbisName(name, "LOOPSTART"))
+                {
+                    start.Value = entry.substr(separator + 1);
+                    ++start.Count;
+                }
+                else if (MatchesVorbisName(name, "LOOPLENGTH"))
+                {
+                    length.Value = entry.substr(separator + 1);
+                    ++length.Count;
+                }
+            }
+            return !bytes.empty() && (bytes.front() & 1) != 0;
+        }
+
+        bool ParseVorbisLoopField(const VorbisLoopField& field, const char* name, uint64_t& value, AnsiString& error)
+        {
+            if (field.Count == 0)
+            {
+                return true;
+            }
+            if (field.Count > 1)
+            {
+                error = AnsiString("audio_vorbis_loop_comment: ") + name + " が重複しています。";
+                return false;
+            }
+            const auto parsed = std::from_chars(field.Value.begin(), field.Value.end(), value);
+            if (parsed.ec == std::errc::result_out_of_range)
+            {
+                error = AnsiString("audio_vorbis_loop_comment: ") + name + " の値が整数の上限を超えています。";
+                return false;
+            }
+            if (parsed.ec != std::errc{} || parsed.ptr != field.Value.end())
+            {
+                error = AnsiString("audio_vorbis_loop_comment: ") + name + " には符号なしの十進整数を指定してください。";
+                return false;
+            }
+            return true;
+        }
+
+        bool ReadVorbisCommentLoop(Span<const uint8_t> bytes, uint64_t totalFrames, VorbisLoop& loop, AnsiString& error)
+        {
+            VariableArray<uint8_t> packet;
+            VorbisLoopField startField;
+            VorbisLoopField lengthField;
+            if (!CollectVorbisCommentPacket(bytes, packet) || !ReadVorbisComments(packet, startField, lengthField))
+            {
+                return Fail(error, "audio_vorbis_comment_invalid: Vorbis のコメントヘッダが不正です。");
+            }
+            uint64_t start = 0;
+            uint64_t length = 0;
+            if (!ParseVorbisLoopField(startField, "LOOPSTART", start, error) ||
+                !ParseVorbisLoopField(lengthField, "LOOPLENGTH", length, error))
+            {
+                return false;
+            }
+            if (lengthField.Count == 0)
+            {
+                // LOOPSTART だけでは終了位置が決まらないため、音声の末尾を補わない。
+                if (startField.Count != 0)
+                {
+                    return Fail(error, "audio_vorbis_loop_comment: LOOPSTART だけでは終了位置が決まりません。"
+                                       "LOOPLENGTH も指定してください。");
+                }
+                return true;
+            }
+            if (length == 0)
+            {
+                return Fail(error, "audio_vorbis_loop_comment: LOOPLENGTH は 0 より大きい値にしてください。");
+            }
+            if (start > totalFrames || length > totalFrames - start)
+            {
+                return Fail(error, "audio_vorbis_loop_comment: LOOPSTART と LOOPLENGTH の合計が音声の末尾を超えています。");
+            }
+            loop = {true, start, start + length};
+            return true;
         }
 
         struct WaveChunk
@@ -798,6 +973,61 @@ namespace NorvesLib::Tools::AssetCook
     catch (const std::bad_alloc&)
     {
         return Fail(outError, "ループの設定に必要なメモリを確保できません。");
+    }
+
+    bool ResolveVorbisLoop(Span<const uint8_t> oggBytes, uint64_t totalFrames,
+                           const Core::AssetImport::AudioImportSettings& settings,
+                           VorbisLoop& outLoop, AnsiString& outError)
+    try
+    {
+        outLoop = {};
+        outError.clear();
+        const auto& loop = settings.Loop;
+        if (loop.CrossfadeMs > 0)
+        {
+            return Fail(outError, "audio_vorbis_waveform_settings: Vorbis は圧縮したまま取り込むため、"
+                                  "クロスフェードを適用できません。");
+        }
+        if (!settings.Has(AudioKeyLoop))
+        {
+            return ReadVorbisCommentLoop(oggBytes, totalFrames, outLoop, outError);
+        }
+        switch (loop.Mode)
+        {
+        case AudioLoopMode::None:
+            return true;
+        case AudioLoopMode::Smpl:
+            return Fail(outError, "audio_loop_smpl_missing: Ogg には WAV の smpl チャンクがありません。");
+        case AudioLoopMode::Auto:
+            return Fail(outError, "audio_vorbis_loop_auto: Vorbis のループは自動で検出できません。"
+                                  "manual かコメントで範囲を指定してください。");
+        case AudioLoopMode::Manual:
+            if (loop.StartFrame >= loop.EndFrame || loop.EndFrame > totalFrames)
+            {
+                return Fail(outError, "audio_loop_manual_range: ループの終了位置は開始位置より後で、"
+                                      "入力のフレーム数以下にしてください。");
+            }
+            break;
+        }
+
+        VorbisLoop comment;
+        if (!ReadVorbisCommentLoop(oggBytes, totalFrames, comment, outError))
+        {
+            return false;
+        }
+        if (comment.bHasLoop && (loop.StartFrame != comment.StartFrame || loop.EndFrame != comment.EndFrame))
+        {
+            outError = "audio_vorbis_loop_conflict: manual の範囲 [" + Decimal(loop.StartFrame) + ", " +
+                       Decimal(loop.EndFrame) + ") とコメントの範囲 [" + Decimal(comment.StartFrame) + ", " +
+                       Decimal(comment.EndFrame) + ") が一致しません。";
+            return false;
+        }
+        outLoop = {true, loop.StartFrame, loop.EndFrame};
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return Fail(outError, "audio_vorbis_loop_memory: ループの設定に必要なメモリを確保できません。");
     }
 
     bool ResampleImportedAudio(ImportedAudio& audio, AnsiString& outError)

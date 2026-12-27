@@ -32,10 +32,12 @@ namespace Game::Cutscene
 
     namespace
     {
-        bool IsSequenceArgument(const String& arg)
+        template <size_t Size>
+        bool IsSequenceArgument(const String& arg, const char (&prefix)[Size])
         {
-            return arg == "--render-cutscene" || arg.find("--render-cutscene=") == 0 ||
-                   arg.find("--render-cutscene-") == 0;
+            constexpr size_t length = Size - 1;
+            return arg.find(prefix) == 0 &&
+                   (arg.size() == length || arg[length] == '=' || arg[length] == '-');
         }
 
 #if NORVES_BUILD_DEVELOPMENT
@@ -49,6 +51,122 @@ namespace Game::Cutscene
             const auto end = value.c_str() + value.size();
             const auto parsed = std::from_chars(value.c_str(), end, out);
             return parsed.ec == std::errc{} && parsed.ptr == end;
+        }
+
+        bool MatchesWindowSize(const String& argument, uint32_t width, uint32_t height)
+        {
+            const auto equals = argument.find('=');
+            if (equals == String::npos)
+            {
+                return false;
+            }
+            const String value = argument.substr(equals + 1);
+            // Core と同じく、区切りは x と X の両方を受け付ける。
+            auto separator = value.find('x');
+            if (separator == String::npos)
+            {
+                separator = value.find('X');
+            }
+            uint32_t windowWidth = 0;
+            uint32_t windowHeight = 0;
+            return separator != String::npos && ParseUnsigned(value.substr(0, separator), windowWidth) &&
+                   ParseUnsigned(value.substr(separator + 1), windowHeight) &&
+                   windowWidth == width && windowHeight == height;
+        }
+
+        bool ParseRasterShutter(const String& value, CutsceneSequenceTiming& timing)
+        {
+            const auto slash = value.find('/');
+            return ParseUnsigned(value.substr(0, slash), timing.RasterShutterNumerator) &&
+                   (slash == String::npos || ParseUnsigned(value.substr(slash + 1), timing.RasterShutterDenominator)) &&
+                   timing.RasterShutterNumerator > 0 && timing.RasterShutterDenominator > 0;
+        }
+
+        struct ExportArguments
+        {
+            String Renderer;
+            String Existing;
+            String Width;
+            String Height;
+            String WindowSize;
+            String Samples;
+            String Shutter;
+            String FramesInFlight;
+            String PathTracingArgument;
+        };
+
+        bool ApplyExportArguments(const ExportArguments& args, const String& renderer, const String& spp,
+                                  CutsceneSequenceOptions& options, String& error)
+        {
+            const auto invalid = [&error](const String& message)
+            {
+                error = message;
+                return false;
+            };
+            if (!args.Renderer.empty() && args.Renderer != "pt" && args.Renderer != "raster")
+            {
+                return invalid("--cutscene-export-renderer は pt または raster にしてください。");
+            }
+            options.Mode = args.Renderer == "raster" ? CutsceneSequenceMode::Raster : CutsceneSequenceMode::PathTracing;
+            if (!args.Width.empty() || !args.Height.empty())
+            {
+                if (!ParseUnsigned(args.Width, options.Width) || options.Width < 64 || options.Width > 7680 ||
+                    !ParseUnsigned(args.Height, options.Height) || options.Height < 64 || options.Height > 4320)
+                {
+                    return invalid("--cutscene-export-width（64〜7680）と --cutscene-export-height（64〜4320）は"
+                                   "両方とも整数で指定してください。");
+                }
+                if (!MatchesWindowSize(args.WindowSize, options.Width, options.Height))
+                {
+                    NorvesLib::Core::Container::StringBuilder message;
+                    message.AppendFormat("書き出す画像の寸法に合わせて --window-size=%ux%u を指定してください。",
+                                         options.Width, options.Height);
+                    return invalid(message.ToString());
+                }
+            }
+            if (options.Mode == CutsceneSequenceMode::PathTracing)
+            {
+                if (!args.Existing.empty())
+                {
+                    return invalid("--cutscene-export-existing はラスタ描画専用です。パストレーサーでは "
+                                   "--cutscene-export-frames で欠けたフレームの番号を指定してください。");
+                }
+                if (!args.Samples.empty() || !args.Shutter.empty())
+                {
+                    return invalid("--cutscene-export-samples と --cutscene-export-shutter はラスタ描画専用です。");
+                }
+                return true;
+            }
+
+            if (!args.Existing.empty() && args.Existing != "keep" && args.Existing != "overwrite")
+            {
+                return invalid("--cutscene-export-existing は keep または overwrite にしてください。");
+            }
+            options.bKeepExistingFrames = args.Existing == "keep";
+            if (!spp.empty() || !args.PathTracingArgument.empty())
+            {
+                const String name = !spp.empty() ? String("--cutscene-export-spp") : args.PathTracingArgument;
+                return invalid(name + " はラスタ描画では使えません。");
+            }
+            if (!renderer.empty() && renderer != "raster")
+            {
+                return invalid("ラスタ描画で書き出すには --renderer=raster を指定するか、--renderer を省いてください。");
+            }
+            if (args.FramesInFlight != "1")
+            {
+                return invalid("次の描画の直後に画像を受け取るため、--frames-in-flight=1 を指定してください。");
+            }
+            if (!args.Samples.empty() && (!ParseUnsigned(args.Samples, options.RasterSamples) ||
+                                          options.RasterSamples == 0 || options.RasterSamples > 256))
+            {
+                return invalid("--cutscene-export-samples には 1〜256 の整数を指定してください。");
+            }
+            if (!args.Shutter.empty() && !ParseRasterShutter(args.Shutter, options.Timing))
+            {
+                return invalid("--cutscene-export-shutter には秒数を正の整数か分数（a/b）で指定してください。");
+            }
+            options.Shutter = args.Shutter;
+            return true;
         }
 
         // 描画側と同じ順で小数を読み、刻みの照合には float に丸める前の分子と分母を使う。
@@ -97,7 +215,7 @@ namespace Game::Cutscene
             return true;
         }
 
-        const GameModes::CinematicShowcaseSceneEntry* ResolveScene(const String& id, String& error)
+        const GameModes::CinematicShowcaseSceneEntry* ResolveScene(const String& id, const String& entry, String& error)
         {
             if (const auto* scene = GameModes::FindCinematicShowcaseScene(id.c_str()))
                 return scene;
@@ -115,7 +233,7 @@ namespace Game::Cutscene
                 names += scene->CutsceneName;
                 names += "）";
             }
-            error = "--render-cutscene で指定できる場面は " + names + " です。";
+            error = entry + " で指定できる場面は " + names + " です。";
             return nullptr;
         }
 #endif
@@ -126,20 +244,26 @@ namespace Game::Cutscene
     {
         outOptions = {};
         outError.clear();
-        bool requested = false;
+        bool bLegacy = false;
+        bool bExport = false;
         for (const auto& arg : args)
         {
-            if (IsSequenceArgument(arg))
-            {
-                requested = true;
-                break;
-            }
+            bLegacy |= IsSequenceArgument(arg, "--render-cutscene");
+            bExport |= IsSequenceArgument(arg, "--cutscene-export");
         }
-        if (!requested)
+        if (!bLegacy && !bExport)
+        {
             return Result::NotRequested;
+        }
+        if (bLegacy && bExport)
+        {
+            outError = "--render-cutscene と --cutscene-export の引数は併用できません。";
+            return Result::Invalid;
+        }
+        const String entryName = bExport ? "--cutscene-export" : "--render-cutscene";
 
 #if !NORVES_BUILD_DEVELOPMENT
-        outError = "連番の書き出しは開発ビルドだけで使えます。";
+        outError = entryName + " は開発ビルドだけで使えます。";
         return Result::Invalid;
 #else
         const auto invalid = [&outError](const String& message)
@@ -149,16 +273,29 @@ namespace Game::Cutscene
         };
         CutsceneSequenceOptions options;
         String id, frames, spp, seed, samples, renderer, renderThread, fixedDelta, duration;
+        ExportArguments exportArgs;
         struct Argument
         {
             const char* Name;
             String& Value;
+            bool bEnabled = true;
         };
         const Argument arguments[] = {
             {"--render-cutscene", id},
             {"--render-cutscene-frames", frames},
             {"--render-cutscene-spp", spp},
             {"--render-cutscene-out", options.OutputDirectory},
+            {"--cutscene-export", id},
+            {"--cutscene-export-frames", frames},
+            {"--cutscene-export-spp", spp},
+            {"--cutscene-export-out", options.OutputDirectory},
+            {"--cutscene-export-renderer", exportArgs.Renderer},
+            {"--cutscene-export-existing", exportArgs.Existing},
+            {"--cutscene-export-width", exportArgs.Width},
+            {"--cutscene-export-height", exportArgs.Height},
+            {"--cutscene-export-samples", exportArgs.Samples},
+            {"--cutscene-export-shutter", exportArgs.Shutter},
+            {"--frames-in-flight", exportArgs.FramesInFlight, bExport},
             {"--path-tracing-sample-batch", seed},
             {"--path-tracing-samples-per-frame", samples},
             {"--renderer", renderer},
@@ -173,61 +310,121 @@ namespace Game::Cutscene
         {
             const auto equals = arg.find('=');
             const String name = arg.substr(0, equals);
-            bool matched = false;
+            if (bExport && name == "--window-size")
+            {
+                // 値がないときも幅と高さを読んだ後に、必要な引数を具体的に示す。
+                if (!exportArgs.WindowSize.empty())
+                {
+                    return invalid("--window-size が重複しています。");
+                }
+                exportArgs.WindowSize = arg;
+                continue;
+            }
+            if (bExport && name.find("--path-tracing-") == 0)
+            {
+                exportArgs.PathTracingArgument = name;
+            }
+            bool bMatched = false;
             for (const auto& entry : arguments)
             {
-                if (name != entry.Name)
+                if (!entry.bEnabled || name != entry.Name)
+                {
                     continue;
+                }
                 if (!entry.Value.empty())
+                {
                     return invalid(name + " が重複しています。");
+                }
                 if (equals == String::npos || equals + 1 == arg.size())
+                {
                     return invalid(name + " に値を指定してください。");
+                }
                 entry.Value = arg.substr(equals + 1);
-                matched = true;
+                bMatched = true;
                 break;
             }
-            if (!matched && IsSequenceArgument(arg))
+            if (!bMatched && (IsSequenceArgument(arg, "--render-cutscene") ||
+                              IsSequenceArgument(arg, "--cutscene-export")))
+            {
                 return invalid("連番の書き出しに使えない引数です。 " + name);
+            }
         }
 
         if (id.empty())
-            return invalid("連番の書き出しには --render-cutscene=<場面名> が必要です。");
-        const auto* scene = ResolveScene(id, outError);
+        {
+            return invalid("連番の書き出しには " + entryName + "=<場面名> が必要です。");
+        }
+        const auto* scene = ResolveScene(id, entryName, outError);
         if (!scene)
+        {
             return Result::Invalid;
+        }
         options.SceneName = scene->Name;
         options.CutsceneId = scene->CutsceneName;
         if (options.OutputDirectory.empty())
-            return invalid("--render-cutscene-out で出力先を指定してください。");
+        {
+            return invalid(entryName + "-out で出力先を指定してください。");
+        }
         if (!frames.empty())
         {
             const auto dash = frames.find('-');
             if (dash == String::npos || !ParseUnsigned(frames.substr(0, dash), options.FirstFrame) ||
                 !ParseUnsigned(frames.substr(dash + 1), options.LastFrame) || options.FirstFrame > options.LastFrame)
-                return invalid("--render-cutscene-frames は 0 以上の整数で開始番号-終了番号の順に指定してください。");
+            {
+                return invalid(entryName + "-frames は 0 以上の整数で開始番号-終了番号の順に指定してください。");
+            }
             options.bHasFrameRange = true;
         }
-        if (!spp.empty() && (!ParseUnsigned(spp, options.SamplesPerPixel) ||
-                             options.SamplesPerPixel == 0 || options.SamplesPerPixel > 65536))
-            return invalid("--render-cutscene-spp には 1〜65536 の整数を指定してください。");
+        if (bExport && !ApplyExportArguments(exportArgs, renderer, spp, options, outError))
+        {
+            return Result::Invalid;
+        }
 
-        // 描画側が無効な値を無視して既定値を使うと、記録した条件と実際の累積が異なる。
-        if (!seed.empty() && (seed.size() > 3 || !ParseUnsigned(seed, options.Seed) || options.Seed > 255))
-            return invalid("--path-tracing-sample-batch には 0〜255 の整数を 3 桁以内で指定してください。");
-        if (!samples.empty() && (samples.size() > 4 || !ParseUnsigned(samples, options.SamplesPerFrame) ||
-                                 options.SamplesPerFrame == 0 || options.SamplesPerFrame > 1024))
-            return invalid("--path-tracing-samples-per-frame には 1〜1024 の整数を 4 桁以内で指定してください。");
-        if (options.SamplesPerPixel % options.SamplesPerFrame != 0)
-            return invalid("--render-cutscene-spp は --path-tracing-samples-per-frame の倍数にしてください。");
-        if (renderer != "path-tracing")
-            return invalid("パストレーサーで書き出すには --renderer=path-tracing が必要です。");
+        auto& timing = options.Timing;
+        const bool bRaster = options.Mode == CutsceneSequenceMode::Raster;
+        if (!bRaster)
+        {
+            if (!spp.empty() && (!ParseUnsigned(spp, options.SamplesPerPixel) ||
+                                 options.SamplesPerPixel == 0 || options.SamplesPerPixel > 65536))
+            {
+                return invalid(entryName + "-spp には 1〜65536 の整数を指定してください。");
+            }
+
+            // 描画側が無効な値を無視して既定値を使うと、記録した条件と実際の累積が異なる。
+            if (!seed.empty() && (seed.size() > 3 || !ParseUnsigned(seed, options.Seed) || options.Seed > 255))
+            {
+                return invalid("--path-tracing-sample-batch には 0〜255 の整数を 3 桁以内で指定してください。");
+            }
+            if (!samples.empty() && (samples.size() > 4 || !ParseUnsigned(samples, options.SamplesPerFrame) ||
+                                     options.SamplesPerFrame == 0 || options.SamplesPerFrame > 1024))
+            {
+                return invalid("--path-tracing-samples-per-frame には 1〜1024 の整数を 4 桁以内で指定してください。");
+            }
+            if (options.SamplesPerPixel % options.SamplesPerFrame != 0)
+            {
+                return invalid(entryName + "-spp は --path-tracing-samples-per-frame の倍数にしてください。");
+            }
+            if (renderer != "path-tracing")
+            {
+                return invalid("パストレーサーで書き出すには --renderer=path-tracing が必要です。");
+            }
+        }
         if (renderThread != "st")
+        {
             return invalid("連番の書き出しには --render-thread=st が必要です。複数スレッドで描画すると、"
                            "指定した試料数に達したフレームを撮影できないことがあります。");
-        auto& timing = options.Timing;
+        }
         if (!NorvesLib::Core::Engine::TryParseFixedFrameDelta(fixedDelta.c_str(), fixedDelta.size(),
                 timing.FixedDeltaNumeratorNanoseconds, timing.FixedDeltaDenominator))
+        {
             return invalid("--fixed-frame-dt で時計の刻みを正の秒数で指定してください。");
+        }
+        if (bRaster)
+        {
+            outOptions = options;
+            return Result::Requested;
+        }
+
         if (!TryParsePathTracingValue(duration, false, &timing.FrameDurationNumerator, &timing.FrameDurationDenominator))
             return invalid("フレームごとに累積を区切るには --path-tracing-frame-duration に正の秒数が必要です。");
         if (options.Shutter.empty())
@@ -268,6 +465,10 @@ namespace Game::Cutscene
     void CutsceneSequenceDriver::Configure(const CutsceneSequenceOptions& options)
     {
         *this = CutsceneSequenceDriver{};
+        m_Manifest.Mode = options.Mode;
+        m_Manifest.Width = options.Width;
+        m_Manifest.Height = options.Height;
+        m_Manifest.RasterSamples = options.RasterSamples;
         m_Manifest.SceneName = options.SceneName;
         m_Manifest.CutsceneId = options.CutsceneId;
         m_Manifest.OutputDirectory = options.OutputDirectory;
@@ -279,6 +480,7 @@ namespace Game::Cutscene
         m_Timing = options.Timing;
         m_Manifest.Seed = options.Seed;
         m_bHasFrameRange = options.bHasFrameRange;
+        m_bKeepExistingFrames = options.bKeepExistingFrames;
         m_Manifest.FirstFrame = options.FirstFrame;
         m_Manifest.LastFrame = options.LastFrame;
         m_Phase = Phase::Start;
@@ -296,6 +498,13 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::Fail(const char* reason, const char* message)
     {
+        if (m_Phase == Phase::Raster)
+        {
+            if (auto* director = FindDirector())
+            {
+                director->ClearAccumulationSample();
+            }
+        }
         m_Phase = Phase::Failed;
         LOG_ERROR("CUTSCENE_SEQUENCE stage=failed reason=%s frame=%lld %s", reason, m_Frame, message);
         if (Engine::GEngine)
@@ -306,7 +515,8 @@ namespace Game::Cutscene
     {
         if (!Engine::GEngine)
             return Fail("no_engine", "エンジンを取得できません。");
-        Engine::GEngine->GetWorld().SetRenderInterpolationAllowed(false);
+        const bool bRaster = m_Manifest.Mode == CutsceneSequenceMode::Raster;
+        Engine::GEngine->GetWorld().SetRenderInterpolationAllowed(bRaster);
 
         String error;
         if (!Cinematic::CutsceneSequencePlan::TryCreate(player.GetTimeline(), 0, m_Plan, &error))
@@ -320,11 +530,37 @@ namespace Game::Cutscene
             return Fail("frame_overflow", "フレーム番号が EXR に書き出せる上限を超えています。");
 
         const uint32_t fps = m_Plan.GetFrameRate();
-        const auto failMismatch = [this, fps](const char* option)
+        if (bRaster)
+        {
+            if (m_Manifest.Shutter.empty())
+            {
+                m_Timing.RasterShutterDenominator = 2 * fps;
+                NorvesLib::Core::Container::StringBuilder shutter;
+                shutter.AppendFormat("1/%u", 2 * fps);
+                m_Manifest.Shutter = shutter.ToString();
+            }
+            if (!Cinematic::RasterAccumulationPlan::TryCreate(fps, m_Manifest.RasterSamples,
+                    m_Timing.RasterShutterNumerator, m_Timing.RasterShutterDenominator, m_RasterPlan, &error))
+            {
+                return Fail("invalid_raster_plan", error.c_str());
+            }
+            m_Manifest.StepsPerFrame = m_RasterPlan.GetStepsPerFrame();
+        }
+
+        const uint32_t stepsPerSecond = bRaster ? m_RasterPlan.GetStepsPerSecond() : fps;
+        const auto failMismatch = [this, fps, stepsPerSecond](const char* option)
         {
             NorvesLib::Core::Container::StringBuilder message;
-            message.AppendFormat("%s の値がタイムラインの %u fps と合いません。%s=1/%u を指定してください。",
-                                 option, fps, option, fps);
+            if (m_Manifest.Mode == CutsceneSequenceMode::Raster)
+            {
+                message.AppendFormat("%u fps で 1 フレームを %u 回に分けて描画するには、--fixed-frame-dt=1/%u を指定してください。",
+                                     fps, m_Manifest.StepsPerFrame, stepsPerSecond);
+            }
+            else
+            {
+                message.AppendFormat("%s の値がタイムラインの %u fps と合いません。%s=1/%u を指定してください。",
+                                     option, fps, option, fps);
+            }
             Fail("frame_duration_mismatch", message.ToString().c_str());
         };
         // 時計の刻みはナノ秒単位。両方の分数を約分し、掛け算であふれないように比べる。
@@ -332,13 +568,20 @@ namespace Game::Cutscene
         const auto numerator = m_Timing.FixedDeltaNumeratorNanoseconds;
         const auto denominator = m_Timing.FixedDeltaDenominator;
         const auto clockDivisor = std::gcd(numerator, denominator);
-        const auto frameDivisor = std::gcd(nanosecondsPerSecond, fps);
-        if (numerator / clockDivisor != nanosecondsPerSecond / frameDivisor ||
-            denominator / clockDivisor != fps / frameDivisor)
+        const auto stepDivisor = std::gcd(nanosecondsPerSecond, stepsPerSecond);
+        if (numerator / clockDivisor != nanosecondsPerSecond / stepDivisor ||
+            denominator / clockDivisor != stepsPerSecond / stepDivisor)
+        {
             return failMismatch("--fixed-frame-dt");
-        const double duration = m_Timing.FrameDurationNumerator / m_Timing.FrameDurationDenominator;
-        if (std::abs(duration * fps - 1.0) > 1.0e-9)
-            return failMismatch("--path-tracing-frame-duration");
+        }
+        if (!bRaster)
+        {
+            const double duration = m_Timing.FrameDurationNumerator / m_Timing.FrameDurationDenominator;
+            if (std::abs(duration * fps - 1.0) > 1.0e-9)
+            {
+                return failMismatch("--path-tracing-frame-duration");
+            }
+        }
 
         auto& directory = m_Manifest.OutputDirectory;
         if (!Platform::IsAbsolutePath(directory))
@@ -353,12 +596,20 @@ namespace Game::Cutscene
         m_Manifest.TicksPerFrame = m_Plan.GetTicksPerFrame();
         m_Plan.CollectCutFrames(range, m_Manifest.CutFrames);
         m_Frame = m_Plan.GetPrerollFrame(range);
-        m_FrameDuration = 1.0f / static_cast<float>(m_Manifest.FrameRate);
+        m_FrameDuration = 1.0f / static_cast<float>(stepsPerSecond);
         const auto delta = Engine::GEngine->GetTimeSystem().GetFrameTimes().Unscaled;
         if (std::abs(delta - m_FrameDuration) > 1.0e-7)
         {
-            LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みがタイムラインの 1 フレームと異なります。 dt=%g fps=%u",
-                        delta, m_Manifest.FrameRate);
+            if (bRaster)
+            {
+                LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みが描画 1 回の長さと異なります。 dt=%g steps_per_second=%u",
+                            delta, stepsPerSecond);
+            }
+            else
+            {
+                LOG_WARNING("CUTSCENE_SEQUENCE 時計の刻みがタイムラインの 1 フレームと異なります。 dt=%g fps=%u",
+                            delta, m_Manifest.FrameRate);
+            }
         }
         NorvesLib::Core::Container::StringBuilder cuts;
         for (const auto frame : m_Manifest.CutFrames)
@@ -395,7 +646,7 @@ namespace Game::Cutscene
         if (player.GetState() != State::Playing &&
             !(m_Phase == Phase::Capturing && player.GetState() == State::Finished))
             return Fail("playback_stopped", "書き出し中にカットシーンの再生が止まりました。");
-        if (m_Phase != Phase::Settling && m_Phase != Phase::Advance)
+        if (m_Phase != Phase::Settling && m_Phase != Phase::Advance && m_Phase != Phase::Raster)
             return;
 
         auto* director = FindDirector();
@@ -412,8 +663,18 @@ namespace Game::Cutscene
                 return;
             if (!sought || player.GetState() != State::Playing)
                 return Fail("seek_failed", "先行フレームへ移動できません。");
+            if (m_Manifest.Mode == CutsceneSequenceMode::Raster)
+            {
+                m_Phase = Phase::Raster;
+                m_Frame = m_Manifest.FirstFrame;
+                return m_Raster.DrivePlayer(*this, player, *director);
+            }
             director->SetSequenceFrame(1, m_FrameDuration);
             m_Phase = Phase::Preroll;
+        }
+        else if (m_Phase == Phase::Raster)
+        {
+            return m_Raster.DrivePlayer(*this, player, *director);
         }
         else
         {
@@ -432,6 +693,10 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::OnPreRender(Rendering::RenderWorld& renderWorld)
     {
+        if (m_Manifest.Mode == CutsceneSequenceMode::Raster && m_Phase != Phase::Failed && m_Phase != Phase::Done)
+        {
+            m_Raster.OnPreRender(*this, renderWorld);
+        }
         if (m_Phase == Phase::Settling && renderWorld.IsInitialized())
             m_Settle.OnPreRender(renderWorld, false);
     }
@@ -461,36 +726,53 @@ namespace Game::Cutscene
             LOG_WARNING("CUTSCENE_SEQUENCE 非有限の画素成分を 0 に置き換えました。 frame=%lld components=%zu",
                         m_Frame, nonFinite);
         }
-        const bool first = m_Frame == m_Manifest.FirstFrame;
-        if (first)
+        const bool bFirst = m_Frame == m_Manifest.FirstFrame;
+        // 寸法を指定しなかったときは、最初の画像の寸法を残りのフレームにも使う。
+        if (bFirst && m_Manifest.Width == 0)
         {
             m_Manifest.Width = frame.Width;
             m_Manifest.Height = frame.Height;
         }
         else if (frame.Width != m_Manifest.Width || frame.Height != m_Manifest.Height)
         {
-            Fail("resolution_mismatch", "画像の寸法が最初のフレームと異なります。");
+            Fail("resolution_mismatch", bFirst ? "撮影した画像の寸法が指定した幅と高さに一致しません。"
+                                               : "画像の寸法が最初のフレームと異なります。");
             return false;
         }
 
+        return SaveFrame(pixels, frame.PathTracingSampleCount);
+    }
+
+    bool CutsceneSequenceDriver::SaveFrame(const VariableArray<float>& pixels, uint32_t samples)
+    {
+        // ラスタでは範囲の先頭が保存済みのことがある。最初に保存する画像の寸法が決まってから記録する。
+        if (!m_bManifestSaved)
+        {
+            if (!WriteCutsceneSequenceManifest(m_Manifest))
+            {
+                Fail("manifest_save_failed", "連番の撮影条件を保存できません。");
+                return false;
+            }
+            m_bManifestSaved = true;
+        }
+
         const auto& directory = m_Manifest.OutputDirectory;
-        const auto& scene = m_Manifest.SceneName;
-        String path;
-        if (!Rendering::WritePathTracingExrFrame(directory.c_str(), scene.c_str(), m_Manifest.Seed,
-                                                 m_Manifest.SamplesPerPixel, static_cast<uint32_t>(m_Frame),
-                                                 frame.Width, frame.Height, pixels.data(), pixels.size(), &path))
+        const auto& name = m_Manifest.GetOutputName();
+        const auto index = static_cast<uint32_t>(m_Frame);
+        const bool bSaved = m_Manifest.Mode == CutsceneSequenceMode::Legacy
+            ? Rendering::WritePathTracingExrFrame(directory.c_str(), name.c_str(), m_Manifest.Seed,
+                                                  m_Manifest.SamplesPerPixel, index, m_Manifest.Width, m_Manifest.Height,
+                                                  pixels.data(), pixels.size())
+            : Rendering::WriteSequenceExrFrame(directory.c_str(), name.c_str(), index, m_Manifest.Width, m_Manifest.Height,
+                                               pixels.data(), pixels.size());
+        if (!bSaved)
         {
             Fail("exr_save_failed", "EXR を保存できません。");
             return false;
         }
-        if (!AppendCutsceneSequenceFrameLog(directory, scene, m_Frame, frame.PathTracingSampleCount))
+        if (!AppendCutsceneSequenceFrameLog(directory, name, m_Frame, samples))
         {
             Fail("frame_log_failed", "フレームの累積試料数を記録できません。");
-            return false;
-        }
-        if (first && !WriteCutsceneSequenceManifest(m_Manifest))
-        {
-            Fail("manifest_save_failed", "連番の撮影条件を保存できません。");
             return false;
         }
         return true;
@@ -498,6 +780,21 @@ namespace Game::Cutscene
 
     void CutsceneSequenceDriver::OnPostRender(Rendering::RenderWorld& renderWorld)
     {
+        if (m_Manifest.Mode == CutsceneSequenceMode::Raster && m_Phase != Phase::Failed && m_Phase != Phase::Done)
+        {
+            m_Raster.OnPostRender(*this, renderWorld);
+            if (m_Phase == Phase::Done)
+            {
+                if (auto* director = FindDirector())
+                {
+                    director->ClearAccumulationSample();
+                }
+                LOG_INFO("CUTSCENE_SEQUENCE stage=done frames=%lld out=%s",
+                         m_Manifest.LastFrame - m_Manifest.FirstFrame + 1, m_Manifest.OutputDirectory.c_str());
+                Engine::GEngine->RequestExit(0);
+                return;
+            }
+        }
         if (m_Phase == Phase::Settling && renderWorld.IsInitialized())
         {
             m_bSettled = m_Settle.OnPostRender(renderWorld, false, renderWorld.GetRenderedFrameCount(),

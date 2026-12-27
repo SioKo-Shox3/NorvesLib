@@ -8198,7 +8198,7 @@
 - notes: 選定課題 G16-S2(圧縮のコーデックとデコーダ・置き場所)を決めた: コーデックは (1) Vorbis + stb_vorbis のベンダリング、置き場所は (b) stb_vorbis と薄いラッパを独立の静的ターゲットにして `NorvesAudioDomain` と AssetCook の両方がリンクする。理由: 単一ファイルで小さく、`Library/ThirdParty/stb` の前例があり、cook の検証とランタイムが同じ復号を使える(ビット一致の試験が書ける)。(a) は Tools がドメイン全体に依存し、(c) は Core の責務が広がる。Opus(3)はパケットの索引表が要りベンダリングが大きいので採らず、Codec の欄の予約だけ残す。(4) 圧縮しない・(5) ADPCM は長尺の雨の常駐のメモリを減らす要件に届かない。取り込み方の前例は `Library/ThirdParty/meshoptimizer/{CMakeLists.txt,UPSTREAM.json}` と tinyexr(`Library/Core/CMakeLists.txt:863-877`)。前例の文書が名指す `AngelScriptVendorContractTest` は実在しない(ロードマップ 4589 行)ので照合の試験はここで作る。UNCERTAIN: stb_vorbis の最新の版と既知の脆弱性(2023 年ごろにメモリ安全の報告が複数あったと記憶するが確かめていない)。取り込む前に上流の issue と advisory を確かめて `StbVorbis.md` に記録し、直った版か当てた修正を取り込む。直っていないものが残るなら、入力を cook で検証済み・ハッシュ照合済みのものに限る緩和を書く。この PC には ffmpeg がある(`where ffmpeg` で WinGet の Links に見つけた)が、libvorbis を含むかは UNCERTAIN で、無ければ別のエンコーダの入手を PROGRESS.md に書いて blocked にする。stb_vorbis は浮動小数点で復号するので、ビット一致は同じビルドの中の比較に限る(構成をまたいで比べない)。`Test/Modules/Audio/CMakeLists.txt` は G8 の項目も触るので差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: 第三者のパーサがメモリを読むので評価者を通す。
 
 ## G16-GR74-VORBIS-COOK: AssetCook で .ogg を再エンコードせずに NVAUD v1 の Vorbis(`nvaud.v1.vorbis`・`Aud1`)へ cook し、全フレームを復号して検証する
-- status: todo
+- status: done
 - after: G16-GR74-VORBIS-DECODER, G16-GR95-IMPORT-SETTINGS, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR74
 - needs-gr: GR96
@@ -8651,7 +8651,7 @@
 - notes: ロードマップ 2957〜2960・3001〜3004 行、要件 `#### GR74` の P4。別のクラスにする理由: `AudioClipResource` は PCM のサイズ == FrameCount × BlockAlignment を不変条件にする(`AudioClipResource.cpp:50-52,73`。ロードマップの `:130-136` は古い)。今の `OnBufferEnd` と `OnStreamEnd` はどちらも Drained を出し(`XAudio2Backend.cpp:257-265`)、mailbox は同じ voice の出来事を 1 件に合流する(`AudioBackend.h:66-69`)ので、消費の通知を mailbox に流すと終わりの Drained を飲み込む。専用のスレッドは `m_Voices` の再配置(`XAudio2Backend.cpp:87-90`)と DestroyVoice の競合が破綻点なので作らない(1 秒を超えるヒッチで途切れるのは受け入れる)。`AssetSystem::ResolveAsset`(`AssetSystem.cpp:211`)はパッケージを全部読むので、ファイルの範囲読みは使わない(G12 の GR111 の後の任意の拡張)。`CreateVoice` の記述(バス・リバーブの送り)が固まってから入れるため G16-GR73-REVERB-OCCLUSION の後にした(ロードマップ 3032 行の「先に入った側へ合わせる」を直列にした)。XAudio2 の部分はビルドの確かめまでで、実機は G16-GR74-STREAM-CHECK。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: ストリームの voice の寿命と Public API なので評価者を通す。
 
 ## G16-GR74-SOUND-STREAM-WIRE: v1 の音(PCM16 のループ・音量・分類と Vorbis のストリーム)をバンクの読み込みから SoundSystem まで通し、ストリームも PCM と同じ SoundInstance として鳴らす
-- status: todo
+- status: done
 - after: G16-GR74-STREAM-VOICE, G16-GR74-VORBIS-COOK, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR74, GR95
 - needs-gr: GR72
@@ -9028,7 +9028,7 @@
 - notes: 選定課題 G16-S8(遮蔽の計算と適用の置き場所)を決めた: (b) G13 の GR116 の口(`G13-GR116-AUDIO-ACOUSTICS` の `SetVoiceAcoustics`・`SetVoiceFilter`・`AudioOcclusionUpdater` と `G13-GR116-ACOUSTIC-EVALUATOR` の `AcousticTransmissionEvaluator`)をそのまま使い、GR73 は `IAudioOcclusionProbe` も声ごとのフィルタの SPI も作らない。理由: G13 の計画(`G13.md`)が適用の口と評価器を作ると書き、「G16 の GR73 が入るときは、この適用口に GR73 の声の位置とリスナーを差し込む」としている。声ごとの LPF・減衰の SPI を 1 か所にする(ロードマップ 4595 行の基準)。壁のコライダーの遮蔽を実の PhysicsModule で確かめる完了条件(ロードマップ 2997 行)は、声とリスナーの結線を持つこの項目に置く。選定課題 G16-S7 の音の出来事は (E3): G13 の計画(`G13-GR24-PERCEPTION-SERVICE` の notes)が「G16 は GR75 の騒音をアダプタでこの口へ流す」と書くので、橋渡しはここで作る。前提が重い(GR116 の評価器は GR38・GR42・GR49・GR59 を、GR24 の知覚は GR09 などを待つ)ので、GR73・GR75 の本体はこの項目を待たない。遮蔽を既定で有効にするか・1 フレームのコストの計測は G13 の `G13-GR116-AUDIO-CHECK` の範囲(ロードマップ 2955 行の「GR09 で実測してから決める」はそちらで見る)。`Library/Core/Public/Scene/AcousticTransmission.h` は G13 のファイルなので、触るのは除く体を渡す口と距離の関数の呼び出しへの寄せだけにし、差分を小さくする。共有の `Test/Modules/Physics/CMakeLists.txt` も差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: Public API なので評価者を通す。
 
 ## G14-GR127-VIDEO-EXPORT: カットシーンのショットを PT とラスタの蓄積で EXR に書き出し、表示の変換と外部の ffmpeg で AV1 10bit の動画にする工程を足す
-- status: todo
+- status: done
 - after: G14-GR66-SEQUENCE, G14-GR127-VIDEO-COOK
 - gr: GR127
 - needs-gr: GR02

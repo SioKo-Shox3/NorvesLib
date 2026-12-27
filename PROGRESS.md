@@ -20683,6 +20683,103 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
 - Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
 
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 2、統合ブランチの取り込み）
+- Done: 統合ブランチ（63491a91b）を取り込んだ（27749d84a）。`Tools/AssetCook/CookerRevisions.h` の衝突は、両方の変更を残して解いた。値は `Model = 7`、`Audio = 6`、`Material = 3`。`PROGRESS.md` は統合ブランチ側を採った。
+- 証拠: `.harness/runs/20261227-172217/verify-G16-GR74-VORBIS-COOK-merge-AssetCook.txt`。27749d84a で Debug の `AssetCook` をビルドし、終了コード 0、エラー 0 件。同じフォルダの `verify-G16-GR74-VORBIS-COOK-merge-record.json` に、対象のコミットと終了コードがある。
+- 回していないもの: ctest の行（試験は作らない・回さない決まり）。取り込んだ後の `Game` のビルドも回していない。統合ブランチとの差は `Tools/AssetCook` と文書と帳簿だけで、`Game` はこれを使わない。
+- Next: タスクボードによる統合。圧縮した音の再生は G16-GR74-SOUND-STREAM-WIRE。
+- Notes: 取り込みで `Tools/AssetCook` の実装は書き足していない。
+- U1 Ogg Vorbis の全フレームを復号して検証する VorbisImporter を足す: 着地(直し 0 回)
+- U3 Vorbis のコメントと audio 節からループの範囲を決める関数を足す: 着地(直し 0 回)
+- U2 asset-set の音で source が .ogg なら format の既定を nvaud.v1.vorbis にし、使い方の表示に Vorbis を足す: 着地(直し 1 回)
+- U4 CookOggToNvaudV1 を足し、単体の cook で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U5 asset-set の計画と出力の検査で nvaud.v1.vorbis を受ける: 着地(直し 0 回)
+- U6 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 0 回)
+- U7 出力の検査と依存の記録の文書を Vorbis に合わせる: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-155807 の反復 1〜3、完了）
+- Done: AssetCook が `.ogg` を再エンコードせずに NVAUD v1 の Vorbis（`nvaud.v1.vorbis`・`Aud1`）として格納する。
+  - 格納の前に全フレームを復号して確かめる。復号の失敗、3 チャンネル以上、44.1 kHz と 48 kHz 以外、音声の開始位置が 0 でないファイルは、理由を出して失敗する。パッケージもマニフェストも書かない。
+  - ループは `audio` 節の `loop.mode: manual` か、Vorbis コメントの `LOOPSTART`・`LOOPLENGTH` から決める。両方あって範囲が違えば失敗する。`trim`・`normalize`・`mono_downmix: true`・正の `crossfade_ms` も失敗する。
+  - asset-set の音で `source_path` が `.ogg` なら、`format` を省くと `nvaud.v1.vorbis` になる。出力の検査とレポートも Vorbis に対応した。音の cooker の版は 6。
+  - 文書: `NVAUDv1.md`・`AssetCookWorkflow.md`・`ImportSettings.md`・`CookOutputPackage.md`・`CookDependencySnapshot.md`。
+- 証拠: `.harness/runs/20261227-155807/verify-G16-GR74-VORBIS-COOK-AssetCook-iter3.txt`（4437d51e8 で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`（532a8391d と同じコードで Debug の `AssetCook` と `Game`、どちらも exit=0。その後の変更は文書だけ）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に `.ogg` を cook した結果。同じ入力でバイト列が一致すること、壊れたファイルを拒否することも、コードを読んで確かめただけである（試験は作らない・回さない決まり。done-when (3) の試験も作っていない）。
+  - `EncoderDelay` は 0 を書く。復号した最初のフレームがそのまま再生の先頭になるため。
+  - `LOOPSTART` だけのコメントは終了位置が決まらないので失敗にした。`LOOPLENGTH` だけなら先頭から繰り返す。
+  - 音声ページが実質 1 枚しかない短い `.ogg` では、開始位置のずれを末尾の切り詰めと見分けられないので、開始位置の検査を省く。
+  - done-when (2) に要るため、`paths` に無い `CookOutputPackage.cpp`・`CookCacheDecision.cpp` と新しい `VorbisImporter.{h,cpp}`、文書 3 つも変えた。
+  - G16-GR95-IMPORT-SETTINGS の要起票 2 件（`gain_db` の `0` と `-0` で出力が変わる）は、v1 の書き出しで `-0` を `0` にそろえたので解消した。起票は不要。
+- U8 全ページの終了位置を、パケットの長さから数えたフレーム数と照合する: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-VORBIS-COOK（run 20261227-172217 の反復 1、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 3 件を直した（437677290）。
+  - `.ogg` の全ページについて、書かれている終了位置を、そこまでの音声パケットの長さから数えたフレーム数と照合する（新しい `Tools/AssetCook/VorbisPageCheck.{h,cpp}`）。終了位置が途中で戻るファイルは `audio_vorbis_page_position` で失敗する。
+  - 先頭のフレームを捨てる必要があるファイルは `audio_vorbis_start_offset` で失敗する。受け付けたファイルは復号した最初のフレームが再生の先頭になるため、`EncoderDelay` には 0 を書く（区別できない場合は下の Notes）。
+  - `VorbisImporter.{h,cpp}` の英語の閉じコメントを消し、`NVAUDv1.md` と `AssetCookWorkflow.md` のエラーの説明を合わせた。
+- 証拠（`.harness/runs/20261227-172217/`）:
+  - `verify-G16-GR74-VORBIS-COOK-AssetCook.txt`: 437677290 で Debug の `AssetCook` をビルドし、終了コード 0。ctest の行は回していない（試験は作らない・回さない決まり）。
+  - `manual-G16-GR74-VORBIS-COOK-U8-vorbis-check.txt`: 復号と検査の関数だけを小さくビルドして呼んだ記録。libvorbis で作った 84 本は全フレームを復号でき、ページやパケットを加工した 17 本も期待どおりの結果だった。差し戻しで挙がった 2 つの入力（最終ページの終了位置が 1、先頭の 448 フレームを捨てる）はどちらも失敗になる。
+  - `verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`: 532a8391d と同じコードで Debug の `Game` をビルドし、終了コード 0。その後のコードの変更は `Tools/AssetCook` だけで、`Game` はこれを使わない。
+- 未確認: `AssetCook.exe` で `.ogg` をパッケージまで書き出した結果と、2 回の cook でバイト列が一致すること。コードを読んで確かめただけである。
+- Notes: 開始位置の検査は、上の run 20261227-155807 の Notes から変わった。最初の音声ページが最終ページでもある短い `.ogg` だけは、開始位置のずれと末尾の切り詰めを区別できない。最後の音声パケットに収まる差は、末尾の切り詰めとして受け付ける。
+
+- U1 RasterAccumulationPlan(刻み・時刻・ジッタ・平均の純関数)を Cinematic に足す: 着地(直し 0 回)
+- U3 EXR の読み込みと ACES の LUT・区分的 sRGB の変換を Core に戻す: 着地(直し 0 回)
+- U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
+- U4 CameraDirector にラスタの試料の画素のずれと TAA を切る指定を足す: 着地(直し 0 回)
+- U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
+- U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
+- U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
+- U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
+- U9 符号化の契約と工程を VideoPipeline.md に書き、タスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-153011 の反復 4、完了）
+- Done: カットシーンを EXR の連番に書き出し、表示用の色に変えて AV1 10bit の動画とパッケージにする工程を足した。Game の `--cutscene-export=<ID>` と `--cutscene-export-renderer=pt|raster`（ラスタは時刻と画素の位置をずらした K 枚の SceneColor を平均する）、EXR を rgb48le に変える道具 `Tools/ExrToDisplay`、全体を通す台本 `Scripts/EncodeCutsceneVideo.ps1`、色の契約と使い方の文書 `Docs/Architecture/VideoPipeline.md`。EXR の読み込みと ACES の LUT の変換は `Library/Core/Public/Rendering/AcesOutputLut.h` に置いた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-153011/verify-4-1-G14-GR127-VIDEO-EXPORT.txt`）。ExrToDisplay の画素の計算は、別に書いた Python の計算と誤差 0（`.harness/relay/G14-GR127-VIDEO-EXPORT-U5-verify.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは `.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Preview -SkipCook` で小さい動画を作り、`build/CutsceneVideo/showcase_basic-preview/showcase_basic.ivf` を開く。見どころは、カットの直後のフレームに前のカットの画が混ざらないこと、動く物のぶれが 1 フレームの半分の長さになること、明るさと色がゲームの画面と大きく違わないこと。`showcase_outdoor` と `-Renderer pt` でも同じ所を見る。
+- Notes: 動いて確かめていないこと: Game の起動、EXR の連番の書き出し、ffmpeg での符号化、中断と再開。撮影・計測の確かめは回さない決まり。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、`RasterAccumulationPlanTest` は作らず、verify の ctest も回していない。移す元の `R8ExrSequenceValidation` は前に消えていたので、履歴にある版から戻した。
+- Notes: 採った判断: シャッターの区間はフレームの時刻で終わる過去側で、パストレーサーと同じ。撮影の結果は次の描画で届くので、1 枚の刻みはシャッターの区間に K の 2 倍を置き、1 つおきに撮る。書き出し中は動きぼけと TAA を切る。EXR はブルームより前の画なので、ブルーム・グレーディング・ビネット・画面のフェード・レターボックスは動画に入らない。
+- Notes: タスクの notes の「パストレーサーにはスキンと MegaGeometry が写らない」は、今のコードでは当てはまらない。不透明なスキンと、選ばれた MegaGeometry は対象に入る。草と遠景の雨は入らないので、これらが要る場面はラスタで書き出す。
+- U11 確認済みの U10 の差分を当て、ビルドを取り直す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-172221 の反復 1、差し戻しの直しを終えて完了）
+- Done: 書き出しを途中で止めたときの再開を直した。(1) 描画条件の記録（`<Shot>_manifest_frames<開始>-<終了>.txt`）を、最初の EXR を保存する直前に一時ファイル経由で確定する。PT・ラスタ・従来の `--render-cutscene` のどれも同じ順で、最初の EXR だけが残って再開できなくなることが無い。(2) ラスタの再開では、保存済みのフレームは再生と描画だけを行い、欠けたフレームだけを撮って保存する。Game に `--cutscene-export-existing=keep|overwrite`（ラスタ専用、既定は `overwrite`）を足し、台本は `keep` を渡す。0〜118 番が保存済みなら 0〜119 番を再生し、119 番だけを保存する。
+- Done: 台本は、書きかけで残った manifest の一時ファイルも片付ける。`<Shot>-summary.jsonl` には保存した枚数 `rendered_frames` と、再生だけの枚数 `replayed_frames` を分けて残す。`Docs/Architecture/VideoPipeline.md` の再開の説明と引数の表も合わせた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-172221/units-verify-1.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
+- Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
+- Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
+
+- U1 PCM の資源に v1 のループ・音量・分類を持たせ、PCM とストリームのどちらかを持つ値 SoundClip を足す: 着地(直し 0 回)
+- U2 Vorbis の clip をバンクから読み、SoundSystem が PCM と同じ経路でストリームの voice を鳴らす: 着地(直し 0 回)
+- U3 定義に指定が無ければ clip の v1 のループを使い、clip の GainDb を音量に足す: 着地(直し 1 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 2、全単位まで完了）
+- Done: cook 済みの Vorbis をバンクの音の定義から鳴らせるようにし、NVAUD v1 のヘッダにあるループの範囲・音量・分類を再生に使うようにした（bff4828e1・9b567d668・20ed39db4）。
+  - `AudioClipLoader` は Codec を見て、PCM16（v0 と v1）を `AudioClipResource`、Vorbis を `AudioStreamResource` として読む。音の定義はどちらか一方を持つ値 `SoundClip` を並べる。`AudioClipResource` は PCM16 でないデータを拒否する。
+  - バンクの定義に `stream` を足した。省くと Vorbis なら真、PCM16 なら偽になる。指定と clip が食い違う定義、PCM16 と Vorbis が混ざった定義は `StreamMismatch`、未対応の Codec は `UnsupportedCodec` で、その定義だけを拒否して診断に出す。
+  - `SoundSystem` は voice を作るときに `CreateStreamVoice` と `CreateVoice` を選び分ける。フェード・優先度・奪取・バス・休眠・3D・持ち主ごとの停止は PCM と同じコードを通る。
+  - ループするかどうかは、定義の `loop` の指定、無ければ clip の v1 のループで決める。範囲は定義の範囲、clip の範囲、clip 全体の順に選ぶ。clip の GainDb は `volume_db` に足し、奪取の順位にも効く。分類は `bus` の指定が無いときの送り先になる。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-Game-AssetCook.txt`（20ed39db4 で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。Vorbis の再生・ループの継ぎ目・フェード・奪取・休眠からの復帰は、コードを読んで確かめただけである。done-when (4) の試験とバンクの fixture は、試験を作らない・回さない決まりなので作っていない。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes:
+  - `paths` に無い `Game/Cutscene/CutsceneAudio.cpp` も変えた。音の定義の clip を直接読んでいて、型の変更でビルドできなくなるため。長い音の警告は、全部をメモリに読む PCM16 だけに出す。
+  - AI に渡す音の大きさには clip の GainDb を足さない。clip を選ぶ前に記録するためで、文書にも書いた。
+  - 再生できない clip の検査は、2D の音でもほかの声を奪う前に行うようにした。これまで 2D の音は奪った後に失敗することがあった。
+  - 環境音の層に使えるのは、どの clip を選んでもループする定義だけである。
+  - cook していないばらの `.ogg` は読めない。
+- U4 バンクに書いたループ区間を 0 でも優先し、32 ビットを超えるフレーム位置のループと復帰を通す: 着地(直し 0 回)
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE（run 20261227-173036 の反復 3、差し戻しの直しまで完了）
+- Done: 評価の差し戻し 2 件と、同じ原因の箇所を直した（8314f157d）。
+  - バンクの定義に `loop_begin_frame` か `loop_length_frames` のどちらかが書いてあれば、値が 0 でもその区間を使う。書いたかどうかは `SoundDefinition::bHasLoopRange` に持つ。クリップの v1 の区間を使うのは、両方を省いたときだけである。
+  - `AudioVoiceDesc` のループの開始・長さと再生の開始位置を `uint64_t` にした。`UINT32_MAX` を超える位置にループがある Vorbis も鳴る。休眠からの復帰でも、位置を `UINT32_MAX` に切り詰めない。
+  - `IsPlayableVoiceDesc` は、開始 + 長さが桁あふれしても誤って通さない比べ方にした。
+  - 文書: `Docs/Architecture/AudioFlow.md`。
+- 証拠（`.harness/runs/20261227-173036/`）: `verify-G16-GR74-SOUND-STREAM-WIRE-U4-Game-AssetCook.txt`（8314f157d で Debug の `Game` と `AssetCook` をビルドし、終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に鳴らした音。直した 2 つの例はコードを読んで確かめただけである。`Test-M9World.ps1 -ContractOnly` はこの PC では回せない。試験は作らない・回さない決まり。
+- Next: 実機での長時間の再生とループの継ぎ目の確かめは G16-GR74-STREAM-CHECK にある。
+- Notes: 反復 2 の項の「範囲は定義の範囲、clip の範囲、clip 全体の順」は変わらない。変えたのは、定義の範囲が「ある」と見なす条件だけである。
+
+- G16-GR74-SOUND-STREAM-WIRE 要起票: `SoundSystem.cpp:462–497,639–643` で、異なる PCM16 クリップが2本あり、ピッチの揺らぎと再生の抑制がない定義に対し、`PlayGlobal` を `PitchSemitones` が 0、121、0 の順で呼ぶと、2回目は `InvalidState` でも選択履歴が進み、1回目と3回目に同じクリップが鳴ります。
+
 - U1 生成元・ライセンスの記録の型を作り、マニフェストの読みで保持する: 着地(直し 0 回)
 - U2 マニフェストのすべての書き手が provenance を書き出す: 着地(直し 0 回)
 - U3 管理 store の状態に provenance を記録し、作り直さない資産の記録を戻す: 着地(直し 0 回)

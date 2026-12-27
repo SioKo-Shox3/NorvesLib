@@ -140,8 +140,9 @@ namespace NorvesLib::Modules::Audio::Private
             bool bGlobal = true;
             bool bLoop = false;
             VoiceHandle Voice;
-            Core::Container::TSharedPtr<AudioClipResource> Clip; ///< ボイスの再作成に使う、選択済みのクリップ。
+            SoundClip Clip; ///< ボイスの再作成に使う、選択済みのクリップ。
             Core::Asset::AssetBlob PcmBlob; ///< 休眠からボイスを作り直せるよう、開始時の PCM を共有する。
+            Core::Asset::CookedAudioData StreamAudio; ///< 開始時のヘッダ情報を控え、圧縮した音声を共有する。
             AudioPcmFormat Format; ///< 再生位置の更新とボイスの再作成に使う開始時の形式。
             uint64_t FrameCount = 0; ///< 再生区間の終端を求めるために控えた開始時のフレーム数。
             AudioVoiceDesc VoiceDesc; ///< 作成時のループ区間とピッチ上限を保持し、開始フレームは作成のたびに指定する。
@@ -217,9 +218,9 @@ namespace NorvesLib::Modules::Audio::Private
                             const SoundPlayParams& params);
         /**
          * 指定フレームからボイスを開始する。休眠からの復帰時も再開フレームを渡して作り直す。
-         * ストリームのボイス（G16-GR74-STREAM-VOICE）では、この位置をデコーダの Seek に渡す。
+         * ストリームの場合はサービスがデコーダを再開位置まで進める。
          */
-        AudioResult StartInstanceVoice(Instance& instance, uint32_t startFrame);
+        AudioResult StartInstanceVoice(Instance& instance, uint64_t startFrame);
         AudioResult ApplyWorldVoicePause(Instance& instance);
         void TrackVoiceIfSpatial(const Instance& instance);
         void UntrackVoice(const Instance& instance);
@@ -228,13 +229,14 @@ namespace NorvesLib::Modules::Audio::Private
         [[nodiscard]] uint32_t GetPhysicalVoiceCount() const;
         [[nodiscard]] float GetInstanceFrequencyRatio(const Instance& instance) const;
         bool AdvancePlayFrame(Instance& instance, float deltaSeconds) const;
-        [[nodiscard]] uint32_t GetResumeFrame(const Instance& instance) const;
+        [[nodiscard]] uint64_t GetResumeFrame(const Instance& instance) const;
         // 上限と抑制の方針は、この入口に集約する。
-        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate, uint32_t& outStealIndex);
+        AudioResult CheckPlayAdmission(const SoundDefinition& definition, Instance& candidate,
+                                       uint32_t forcedClipIndex, uint32_t& outStealIndex);
         [[nodiscard]] static bool IsLowerVoiceRank(const Instance& left, const Instance& right);
         AudioResult StealInstance(uint32_t index);
         void RecordPlay(SoundId id, const Math::Vector3& position, bool bGlobal);
-        Core::Container::TSharedPtr<AudioClipResource> SelectClip(const SoundDefinition& definition, uint32_t forcedClipIndex = UINT32_MAX);
+        uint32_t SelectClipIndex(uint32_t count, uint32_t forcedClipIndex, uint32_t lastClipIndex);
         uint32_t AcquireSlot();
         void ReleaseSlot(uint32_t index);
         Instance* Resolve(SoundInstanceHandle handle);

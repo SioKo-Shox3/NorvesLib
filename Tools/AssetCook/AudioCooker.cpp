@@ -2,6 +2,7 @@
 
 #include "AudioImporter.h"
 #include "AudioProcessing.h"
+#include "VorbisImporter.h"
 #include "Asset/AssetBlob.h"
 #include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <utility>
 
 namespace NorvesLib::Tools::AssetCook
 {
@@ -63,12 +65,87 @@ namespace NorvesLib::Tools::AssetCook
                                 audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
         }
 
+        bool WriteNvaudV1(Core::Container::Span<const uint8_t> source, Core::Container::Span<const uint8_t> payload,
+                          const Core::AssetImport::AudioImportSettings& settings,
+                          AudioCookResult& result, Core::Container::AnsiString& outError)
+        {
+            using namespace Core::Asset::CookedAudioFormatV1;
+            Core::Container::VariableArray<uint8_t> bytes;
+            if (payload.size() > bytes.max_size() - HeaderSize)
+            {
+                outError = "audio_size_overflow: NVAUD v1 のファイルサイズが配列の上限を超えます。";
+                return false;
+            }
+
+            const bool bPcm16 = result.Codec == Core::Asset::CookedAudioCodec::Pcm16;
+            const uint16_t bitsPerSample = bPcm16 ? 16 : 0;
+            const uint16_t blockAlignment = bPcm16 ? static_cast<uint16_t>(result.ChannelCount * sizeof(int16_t)) : 0;
+            const auto category = static_cast<Core::Asset::CookedAudioCategory>(settings.Category);
+            const float gainDb = static_cast<float>(settings.GainDb);
+            // 設定のハッシュでは正負のゼロを区別しないため、出力も正のゼロにそろえる。
+            const auto gainBits = std::bit_cast<uint32_t>(gainDb == 0.0f ? 0.0f : gainDb);
+            const auto payloadHash = Core::Asset::ComputeCookedAudioPayloadHash(payload.data(), payload.size());
+            bytes.assign(HeaderSize + payload.size(), 0);
+            std::memcpy(bytes.data() + HeaderOffset::Magic, Magic, MagicSize);
+            WriteLe32(bytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
+            WriteLe16(bytes, HeaderOffset::VersionMajor, VersionMajor);
+            WriteLe16(bytes, HeaderOffset::VersionMinor, VersionMinor);
+            WriteLe32(bytes, HeaderOffset::EndianMarker, EndianMarker);
+            WriteLe16(bytes, HeaderOffset::Codec, static_cast<uint16_t>(result.Codec));
+            WriteLe64(bytes, HeaderOffset::FileSize, bytes.size());
+            WriteLe64(bytes, HeaderOffset::PayloadOffset, HeaderSize);
+            WriteLe64(bytes, HeaderOffset::PayloadSize, payload.size());
+            WriteLe64(bytes, HeaderOffset::PayloadHash, payloadHash);
+            WriteLe64(bytes, HeaderOffset::TotalFrames, result.FrameCount);
+            if (result.bHasLoop)
+            {
+                WriteLe16(bytes, HeaderOffset::Flags, FlagHasLoop);
+                WriteLe64(bytes, HeaderOffset::LoopStartFrame, result.LoopStartFrame);
+                WriteLe64(bytes, HeaderOffset::LoopEndFrame, result.LoopEndFrame);
+            }
+            WriteLe32(bytes, HeaderOffset::SampleRate, result.SampleRate);
+            WriteLe16(bytes, HeaderOffset::ChannelCount, result.ChannelCount);
+            WriteLe16(bytes, HeaderOffset::BitsPerSample, bitsPerSample);
+            WriteLe16(bytes, HeaderOffset::BlockAlignment, blockAlignment);
+            WriteLe16(bytes, HeaderOffset::Category, static_cast<uint16_t>(category));
+            // stb_vorbis は先頭の余分なフレームを出さず、開始位置が 0 でない入力は DecodeVorbisPcm16 が拒否する。
+            WriteLe32(bytes, HeaderOffset::EncoderDelay, 0);
+            WriteLe32(bytes, HeaderOffset::GainDb, gainBits);
+            std::memcpy(bytes.data() + HeaderSize, payload.data(), payload.size());
+
+            const auto parsed = Core::Asset::ParseCookedAudioV1(Core::Asset::AssetBlob::CopyBytes(
+                Core::Container::Span<const uint8_t>(bytes.data(), bytes.size())));
+            const auto& decoded = parsed.Audio;
+            if (!parsed.Succeeded() || decoded.FormatVersion != VersionMajor || decoded.Codec != result.Codec ||
+                decoded.PayloadOffset != HeaderSize || decoded.PayloadSize != payload.size() || decoded.PayloadHash != payloadHash ||
+                decoded.TotalFrames != result.FrameCount || decoded.SampleRate != result.SampleRate ||
+                decoded.ChannelCount != result.ChannelCount || decoded.BitsPerSample != bitsPerSample ||
+                decoded.BlockAlignment != blockAlignment || decoded.EncoderDelay != 0 ||
+                decoded.HasLoop != result.bHasLoop || decoded.LoopStartFrame != result.LoopStartFrame ||
+                decoded.LoopEndFrame != result.LoopEndFrame || decoded.Category != category ||
+                std::bit_cast<uint32_t>(decoded.GainDb) != gainBits)
+            {
+                outError = "audio_self_validation_failed: 書き出した NVAUD v1 の検証に失敗しました。";
+                return false;
+            }
+
+            result.EntryType = EntryType;
+            result.EntryTypeText = Core::Asset::FormatAssetPackageFourCCText(EntryType);
+            result.CookedVersion = VersionMajor;
+            result.SourceHash = Core::AssetImport::AppendAudioImportSettingsHash(
+                Core::Asset::ComputeAssetPackagePayloadHash(source.data(), source.size()), settings);
+            result.GainDb = decoded.GainDb;
+            result.Category = decoded.Category;
+            result.BlockAlignment = blockAlignment;
+            result.NvaudBytes.swap(bytes);
+            return true;
+        }
+
         bool CookWaveToNvaudV1(const uint8_t* sourceData, size_t sourceSize,
                                const Core::AssetImport::AudioImportSettings& settings,
                                AudioCookResult& outResult, Core::Container::AnsiString& outError)
         try
         {
-            using namespace Core::Asset::CookedAudioFormatV1;
             ImportedAudio audio;
             AudioProcessingReport processing;
             Core::Container::VariableArray<uint8_t> pcm;
@@ -82,79 +159,27 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            const auto channelCount = static_cast<uint16_t>(audio.Channels.size());
-            const auto blockAlignment = static_cast<uint16_t>(channelCount * sizeof(int16_t));
+            AudioCookResult result;
+            result.SampleRate = audio.SampleRate;
+            result.ChannelCount = static_cast<uint16_t>(audio.Channels.size());
+            result.FrameCount = audio.FrameCount;
+            result.bHasLoop = audio.bHasLoop;
+            result.LoopStartFrame = audio.LoopStartFrame;
+            result.LoopEndFrame = audio.LoopEndFrame;
             audio.Channels.clear();
-            Core::Container::VariableArray<uint8_t> bytes;
-            if (pcm.size() > bytes.max_size() - HeaderSize)
+            if (!WriteNvaudV1({sourceData, sourceSize}, pcm, settings, result, outError))
             {
-                outError = "NVAUD v1 のファイルサイズが配列の上限を超えます。";
                 return false;
             }
 
-            const float gainDb = static_cast<float>(settings.GainDb);
-            const auto category = static_cast<Core::Asset::CookedAudioCategory>(settings.Category);
-            // エンコーダ遅延、予約欄と未使用のループ欄はゼロにする。
-            bytes.assign(HeaderSize + pcm.size(), 0);
-            std::memcpy(bytes.data() + HeaderOffset::Magic, Magic, MagicSize);
-            WriteLe32(bytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
-            WriteLe16(bytes, HeaderOffset::VersionMajor, VersionMajor);
-            WriteLe16(bytes, HeaderOffset::VersionMinor, VersionMinor);
-            WriteLe32(bytes, HeaderOffset::EndianMarker, EndianMarker);
-            WriteLe16(bytes, HeaderOffset::Codec, static_cast<uint16_t>(Core::Asset::CookedAudioCodec::Pcm16));
-            WriteLe64(bytes, HeaderOffset::FileSize, bytes.size());
-            WriteLe64(bytes, HeaderOffset::PayloadOffset, HeaderSize);
-            WriteLe64(bytes, HeaderOffset::PayloadSize, pcm.size());
-            WriteLe64(bytes, HeaderOffset::PayloadHash, Core::Asset::ComputeCookedAudioPayloadHash(pcm.data(), pcm.size()));
-            WriteLe64(bytes, HeaderOffset::TotalFrames, audio.FrameCount);
-            if (audio.bHasLoop)
-            {
-                WriteLe16(bytes, HeaderOffset::Flags, FlagHasLoop);
-                WriteLe64(bytes, HeaderOffset::LoopStartFrame, audio.LoopStartFrame);
-                WriteLe64(bytes, HeaderOffset::LoopEndFrame, audio.LoopEndFrame);
-            }
-            WriteLe32(bytes, HeaderOffset::SampleRate, audio.SampleRate);
-            WriteLe16(bytes, HeaderOffset::ChannelCount, channelCount);
-            WriteLe16(bytes, HeaderOffset::BitsPerSample, 16);
-            WriteLe16(bytes, HeaderOffset::BlockAlignment, blockAlignment);
-            WriteLe16(bytes, HeaderOffset::Category, static_cast<uint16_t>(category));
-            WriteLe32(bytes, HeaderOffset::GainDb, std::bit_cast<uint32_t>(gainDb));
-            std::memcpy(bytes.data() + HeaderSize, pcm.data(), pcm.size());
-
-            const auto parsed = Core::Asset::ParseCookedAudioV1(Core::Asset::AssetBlob::CopyBytes(
-                Core::Container::Span<const uint8_t>(bytes.data(), bytes.size())));
-            const auto& decoded = parsed.Audio;
-            if (!parsed.Succeeded() || decoded.Codec != Core::Asset::CookedAudioCodec::Pcm16 ||
-                decoded.GainDb != gainDb || decoded.Category != category ||
-                decoded.TotalFrames != audio.FrameCount || decoded.SampleRate != audio.SampleRate ||
-                decoded.ChannelCount != channelCount || decoded.HasLoop != audio.bHasLoop ||
-                decoded.LoopStartFrame != audio.LoopStartFrame || decoded.LoopEndFrame != audio.LoopEndFrame)
-            {
-                outError = "書き出した NVAUD v1 の検証に失敗しました。";
-                return false;
-            }
-
-            outResult.EntryType = EntryType;
-            outResult.EntryTypeText = Core::Asset::FormatAssetPackageFourCCText(EntryType);
-            outResult.CookedVersion = VersionMajor;
-            outResult.SourceHash = Core::AssetImport::AppendAudioImportSettingsHash(
-                Core::Asset::ComputeAssetPackagePayloadHash(sourceData, sourceSize), settings);
-            outResult.Measurement = MeasureCookedAudio(decoded);
-            outResult.ClippedSamples = audio.ClippedSamples;
-            outResult.TrimmedFrames = processing.TrimmedFrames;
-            outResult.bNormalized = processing.bNormalized;
-            outResult.NormalizeGainDb = processing.NormalizeGainDb;
-            outResult.GainDb = decoded.GainDb;
-            outResult.Category = decoded.Category;
-            outResult.SampleRate = audio.SampleRate;
-            outResult.ChannelCount = channelCount;
-            outResult.BlockAlignment = blockAlignment;
-            outResult.FrameCount = audio.FrameCount;
-            outResult.bHasLoop = audio.bHasLoop;
-            outResult.LoopStartFrame = audio.LoopStartFrame;
-            outResult.LoopEndFrame = audio.LoopEndFrame;
-            outResult.Warnings.swap(audio.Warnings);
-            outResult.NvaudBytes.swap(bytes);
+            result.Measurement = MeasurePcm16(pcm, result.ChannelCount, result.SampleRate,
+                                              result.bHasLoop, result.LoopStartFrame, result.LoopEndFrame);
+            result.ClippedSamples = audio.ClippedSamples;
+            result.TrimmedFrames = processing.TrimmedFrames;
+            result.bNormalized = processing.bNormalized;
+            result.NormalizeGainDb = processing.NormalizeGainDb;
+            result.Warnings.swap(audio.Warnings);
+            outResult = std::move(result);
             return true;
         }
         catch (const std::bad_alloc&)
@@ -167,8 +192,59 @@ namespace NorvesLib::Tools::AssetCook
 
     bool IsSupportedAudioCookFormat(Core::Container::AnsiStringView format)
     {
-        return format == Core::Container::AnsiStringView("nvaud.v0.pcm16") ||
-               format == Core::Container::AnsiStringView(Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16);
+        using namespace Core::Asset::CookedAudioFormatV1;
+        using Core::Container::AnsiStringView;
+        return format == AnsiStringView("nvaud.v0.pcm16") || format == AnsiStringView(ManifestFormatPcm16) ||
+               format == AnsiStringView(ManifestFormatVorbis);
+    }
+
+    bool CookOggToNvaudV1(const uint8_t* sourceData, size_t sourceSize,
+                          const Core::AssetImport::AudioImportSettings& settings,
+                          AudioCookResult& outResult, Core::Container::AnsiString& outError)
+    try
+    {
+        outResult = {};
+        outError.clear();
+        if (settings.Has(Core::AssetImport::AudioKeyTrim) || settings.Has(Core::AssetImport::AudioKeyNormalize) ||
+            settings.bMonoDownmix)
+        {
+            outError = "audio_vorbis_waveform_settings: Vorbis は圧縮したまま取り込むため、波形を変更できません。"
+                       "trim と normalize は指定せず、mono_downmix は false にしてください。";
+            return false;
+        }
+
+        const Core::Container::Span<const uint8_t> ogg(sourceData, sourceSize);
+        DecodedVorbis audio;
+        VorbisLoop loop;
+        if (!DecodeVorbisPcm16(ogg, audio, outError) ||
+            !ResolveVorbisLoop(ogg, audio.FrameCount, settings, loop, outError))
+        {
+            return false;
+        }
+
+        AudioCookResult result;
+        result.Codec = Core::Asset::CookedAudioCodec::Vorbis;
+        result.SampleRate = audio.SampleRate;
+        result.ChannelCount = audio.ChannelCount;
+        result.FrameCount = audio.FrameCount;
+        result.bHasLoop = loop.bHasLoop;
+        result.LoopStartFrame = loop.StartFrame;
+        result.LoopEndFrame = loop.EndFrame;
+        if (!WriteNvaudV1(ogg, ogg, settings, result, outError))
+        {
+            return false;
+        }
+
+        result.Measurement = MeasurePcm16(audio.GetPcmBytes(), audio.ChannelCount, audio.SampleRate,
+                                          loop.bHasLoop, loop.StartFrame, loop.EndFrame);
+        outResult = std::move(result);
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        outResult = {};
+        outError = "audio_vorbis_out_of_memory: NVAUD v1 の作成に必要なメモリを確保できません。";
+        return false;
     }
 
     bool CookWaveToNvaud(const uint8_t* sourceData,
@@ -184,7 +260,7 @@ namespace NorvesLib::Tools::AssetCook
         {
             return CookWaveToNvaudV1(sourceData, sourceSize, settings, outResult, outError);
         }
-        if (!IsSupportedAudioCookFormat(format))
+        if (format != Core::Container::AnsiStringView("nvaud.v0.pcm16"))
         {
             outError = "unsupported audio cook format";
             return false;
