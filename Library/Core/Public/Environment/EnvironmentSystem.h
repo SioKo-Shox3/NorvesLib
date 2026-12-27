@@ -13,6 +13,13 @@
 
 #include <cstdint>
 
+#if NORVES_BUILD_DEVELOPMENT
+namespace NorvesLib::Debug
+{
+    class TuningGroup;
+}
+#endif
+
 namespace NorvesLib::Core::Rendering
 {
     class RenderWorld;
@@ -270,6 +277,28 @@ namespace NorvesLib::Core::Environment
         FieldTransition m_Transitions[EnvironmentFieldCount] = {};
         ClockTransition m_ClockTransition;
 #if NORVES_BUILD_DEVELOPMENT
+        static constexpr EnvironmentOverrideScope TuningWeatherOverrideScope = 0xE17E0007u;
+
+        // 登録簿が借りる値は解除まで同じ場所に置く。
+        struct TuningState
+        {
+            Debug::TuningGroup* pEnvironment = nullptr;
+            Debug::TuningGroup* pRain = nullptr;
+            Debug::TuningGroup* pSplash = nullptr;
+            bool bClockHeld = false;
+            float ClockHours = 0.0f;
+            bool bWeatherHeld = false;
+            EnvironmentState Weather;
+            Rendering::RainTuning Rain;
+            RainSplashBudgetSettings Splash;
+        };
+
+        void RegisterTuning();
+        void UnregisterTuning();
+        void SyncEnvironmentTuning();
+        bool ApplyEnvironmentTuning();
+
+        TuningState m_Tuning;
         bool m_bClockHeld = false;
         float m_HeldClockHours = 0.0f;
 #endif

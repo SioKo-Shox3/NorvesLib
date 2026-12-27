@@ -1,6 +1,9 @@
 ﻿// 気象を固定刻みで進め、上書きの層を解決して描画へ渡す。
 #include "Environment/EnvironmentSystem.h"
 
+#if NORVES_BUILD_DEVELOPMENT
+#include "EnvironmentTuning.h"
+#endif
 #include "Logging/LogMacros.h"
 #include "Particle/VfxEffectSerialization.h"
 #include "Particle/VfxSchema.h"
@@ -191,6 +194,9 @@ namespace NorvesLib::Core::Environment
 
     void EnvironmentSystem::Enable(const EnvironmentState& initial, const EnvironmentSceneBase& base)
     {
+#if NORVES_BUILD_DEVELOPMENT
+        UnregisterTuning();
+#endif
         m_RainTuning = Rendering::LoadRainTuningFile(Rendering::DefaultRainTuningPath);
         m_RainSplashBudget = LoadRainSplashBudgetFile(DefaultRainSplashBudgetPath);
         m_bRainNearRecreatePending = true;
@@ -224,6 +230,9 @@ namespace NorvesLib::Core::Environment
         }
         RebuildEffective();
         Notify(EEnvironmentChange::Enabled);
+#if NORVES_BUILD_DEVELOPMENT
+        RegisterTuning();
+#endif
     }
 
     void EnvironmentSystem::Disable()
@@ -233,6 +242,7 @@ namespace NorvesLib::Core::Environment
             return;
         }
 #if NORVES_BUILD_DEVELOPMENT
+        UnregisterTuning();
         if (IsClockHeld())
         {
             m_bClockHeld = false;
@@ -287,6 +297,7 @@ namespace NorvesLib::Core::Environment
         }
 
         m_bClockHeld = false;
+        m_Tuning.bClockHeld = false;
         ApplyClockSun();
         RebuildEffective();
         Notify(EEnvironmentChange::OverridePopped);
@@ -725,6 +736,12 @@ namespace NorvesLib::Core::Environment
             if (entry->Scope == scope)
             {
                 m_Overrides.erase(entry);
+#if NORVES_BUILD_DEVELOPMENT
+                if (scope == TuningWeatherOverrideScope)
+                {
+                    m_Tuning.bWeatherHeld = false;
+                }
+#endif
                 RebuildEffective();
                 Notify(EEnvironmentChange::OverridePopped);
                 return true;
@@ -743,6 +760,9 @@ namespace NorvesLib::Core::Environment
 
         if (m_bEnabled)
         {
+#if NORVES_BUILD_DEVELOPMENT
+            SyncEnvironmentTuning();
+#endif
             if (m_bRainTuningPublishPending)
             {
                 renderWorld.SetRainTuning(m_RainTuning);
@@ -1162,6 +1182,7 @@ namespace NorvesLib::Core::Environment
     {
 #if NORVES_BUILD_DEVELOPMENT
         m_bClockHeld = false;
+        m_Tuning.bClockHeld = false;
 #endif
         m_ClockTransition = {};
         for (FieldTransition& transition : m_Transitions)
