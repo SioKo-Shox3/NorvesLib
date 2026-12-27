@@ -20667,3 +20667,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G6-GR91-FUR-MATERIAL-ASSET 要起票: スロット 0 と 1 に同じ材質を個別に設定し、編集画面で 1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が消えます。その後 0 を変更すると 1 も変わります（`FurMaterialEditView.cpp:320,337`、`SkinnedMeshComponent.cpp:744–745`）。
 - G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定して cook 済みの材質を読むと、「保存」を押せますが必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
 - U8 小さな成分の面積比を「成分の面積 ÷ 総面積」で求めて上限と比べる: 着地(直し 0 回)
+## 2026-12-27 G17-GR80-REPAIR（run 20261227-162110 の反復 1、差し戻しの直しと統合ブランチの取り込みを終えて完了）
+- Done:
+  - `dropSmallComponents` の面積の条件を、成分の面積を全体の面積で割った倍精度の値と `maxAreaRatio` の比較に直した（da1e821a5）。上限とちょうど等しい成分も除かれる。全体の面積が 0 のときの割合は 0 とする。
+  - `ImportSettings.md` に、割合の求め方、上限と等しい成分も除くこと、面積の足し算の丸めの分だけ境目がずれうることを書いた。
+  - 統合ブランチ（f5172d406）を取り込んだ（c3ed8e238）。音声の取り込み設定と指標（G16-GR95-IMPORT-SETTINGS）と、`repair` の設定と指標は両方残っている。`CookerRevisions.h` は `Model = 7`、`Audio = 5`（統合ブランチの `Model` は 6）。
+- 証拠（`.harness/runs/20261227-162110/`、コードは da1e821a5）:
+  - タスクの verify（Debug の `AssetCook`・`ImpostorBaker`・`Game` のビルド）は終了コード 0、エラー 0 件（`verify-G17-GR80-REPAIR-iter1.txt`）。
+  - RelWithDebInfo の AssetCook を wine で動かした（`verify-G17-GR80-REPAIR-U8.txt`）。面積 3 と 9997 の離れた三角形に `maxTriangles=1` を指定し、`maxAreaRatio=0.0003` では 1 成分（面積 3）が除かれ、`0.0002` では 0 成分だった。v0 clustered・v1 clustered・lodgraph の 3 形式とも同じ。
+  - 修復を頼まない 12 組（2 モデル × 3 形式 × 設定なし・拡大だけの設定）は、この項目の変更を入れる前の exe の出力と、package・manifest ともバイト一致。
+- 未確認: `--asset-set` で回したときの `cook_report` の実際の出力（この PC では wine で `--asset-set` が動かない。取り込んだ後のコードとは照合した）。
+- 回していないもの: 試験（作らない・回さない決まり）。
+- 人が見るときの見どころ: 今の資産には `repair` 節が無いので、ゲームの見た目は変わらない。
+- Next: ランナーの評価。その後は G17-GR80-SIMPLIFY（verify が消えたターゲットを名指ししている件は、反復 4 の Notes に書いた）。
+- Notes: `Docs/Architecture/AssetImportPipeline.md` の 248 行は、モデルの cooker の版を 4 と書いたままで、今の値（7）と合わない。統合ブランチでも前から古く、`paths` の外なので触っていない。
