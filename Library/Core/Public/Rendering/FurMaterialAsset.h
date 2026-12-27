@@ -30,7 +30,8 @@ namespace NorvesLib::Core::Rendering
         FurMaterialAsset& operator=(const FurMaterialAsset&) = delete;
 
         // 読み込みを受け付けたら true。同期的に失敗した場合は false を返す。
-        // 参照したマップを 1 枚でも読めなければ Failed になり、材質を作成せず、既存の材質も変更しない。
+        // 参照したマップを 1 枚でも読めない場合や、albedo 以外のマップが sRGB の場合は Failed になる。
+        // その場合は材質を作成せず、既存の材質も変更しない。
         // 同じ RenderResources で再読み込みに成功すると、同じ材質を更新する。
         bool Load(RenderResources& resources, const Container::TSharedPtr<const Asset::AssetSystem>& assets,
                   Container::AnsiStringView logicalPath);

@@ -4,6 +4,7 @@
 #include "Asset/AssetSystem.h"
 #include "Debug/DebugConfig.h"
 #include "Logging/LogMacros.h"
+#include "RHI/FormatInfo.h"
 #include "RHI/ITexture.h"
 #include "Rendering/RenderResources.h"
 
@@ -22,6 +23,7 @@ namespace NorvesLib::Core::Rendering
         using Slot = Asset::FurMaterialTextureSlot;
         using State = FurMaterialAssetState;
 
+        constexpr const char* SrgbMapError = "このマップは sRGB なので使えません。線形の形式で焼き直してください。";
         constexpr const char* SlotNames[] = {"albedo", "normal", "length", "flow", "densityClump", "region"};
         static_assert(sizeof(SlotNames) / sizeof(SlotNames[0]) == Asset::FurMaterialTextureSlotCount);
     }
@@ -158,6 +160,12 @@ namespace NorvesLib::Core::Rendering
             }
         }
 
+        void FailTexture(uint32_t index, const char* reason)
+        {
+            Fail(Container::AnsiString(reason) + "slot=" + SlotNames[index] + " path=" + Desc.Textures[index].LogicalPath);
+            NORVES_LOG_WARNING("FurMaterialAsset", "%s", Error.c_str());
+        }
+
         void FinishTexture(uint32_t index, TextureHandle handle)
         {
             CheckCancellation();
@@ -165,17 +173,22 @@ namespace NorvesLib::Core::Rendering
             {
                 return;
             }
-            if (!handle.IsValid())
+            const auto* texture = handle.IsValid() ? Resources->Textures().GetRHITexture(handle) : nullptr;
+            if (!texture)
             {
-                Fail(Container::AnsiString("参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。slot=") +
-                     SlotNames[index] + " path=" + Desc.Textures[index].LogicalPath);
-                NORVES_LOG_WARNING("FurMaterialAsset", "%s", Error.c_str());
+                FailTexture(index, "参照先のマップを読み込めなかったため、ファー材質の読み込みに失敗しました。");
                 return;
             }
-            if (static_cast<Slot>(index) == Slot::Normal)
+            const auto slot = static_cast<Slot>(index);
+            const auto format = texture->GetFormat();
+            if (slot != Slot::Albedo && RHI::GetFormatInfo(format).bSrgb)
             {
-                const auto* normal = Resources->Textures().GetRHITexture(handle);
-                bNormalTwoChannel = normal && normal->GetFormat() == RHI::Format::BC5_UNORM;
+                FailTexture(index, SrgbMapError);
+                return;
+            }
+            if (slot == Slot::Normal)
+            {
+                bNormalTwoChannel = format == RHI::Format::BC5_UNORM;
             }
             Textures[index] = handle;
             if (--Pending == 0)
@@ -221,11 +234,36 @@ namespace NorvesLib::Core::Rendering
         }
 
         // キャッシュにあると要求中に完了するので、先に全参照を数える。
-        for (const auto& ref : state->Desc.Textures)
+        for (uint32_t i = 0; i < Asset::FurMaterialTextureSlotCount; ++i)
         {
-            if (!ref.LogicalPath.empty())
+            const auto& ref = state->Desc.Textures[i];
+            if (ref.LogicalPath.empty())
             {
-                ++state->Pending;
+                continue;
+            }
+            ++state->Pending;
+
+            const bool requiresLinear = static_cast<Slot>(i) != Slot::Albedo;
+            const bool checkHash = NORVES_ENABLE_LOGGING && ref.CookedHash != 0;
+            if (!requiresLinear && !checkHash)
+            {
+                continue;
+            }
+            // 資産システムの設定で sRGB を UNORM として読むと、実際の形式では見分けられない。
+            // ミップは線形光で平均済みで値がずれるので、登録の形式でも調べる。
+            const auto entry = assets->FindCookedVariant(ref.LogicalPath, Asset::AssetKind::Texture);
+            constexpr Container::AnsiStringView srgbSuffix = ".srgb";
+            const Container::AnsiStringView format = entry.Reference.Format;
+            if (requiresLinear && entry.ShouldUseCooked() && format.size() >= srgbSuffix.size() &&
+                format.substr(format.size() - srgbSuffix.size()) == srgbSuffix)
+            {
+                state->FailTexture(i, SrgbMapError);
+                return false;
+            }
+            if (checkHash && (!entry.ShouldUseCooked() || entry.Reference.CookedHash != ref.CookedHash))
+            {
+                NORVES_LOG_WARNING("FurMaterialAsset", "参照先とハッシュが一致しません。材質を焼き直す必要があります。"
+                                   "material=%s slot=%s path=%s", state->LogicalPath.c_str(), SlotNames[i], ref.LogicalPath.c_str());
             }
         }
         if (state->Pending == 0)
@@ -242,17 +280,6 @@ namespace NorvesLib::Core::Rendering
             {
                 continue;
             }
-#if NORVES_ENABLE_LOGGING
-            if (ref.CookedHash != 0)
-            {
-                const auto entry = assets->FindCookedVariant(ref.LogicalPath, Asset::AssetKind::Texture);
-                if (!entry.ShouldUseCooked() || entry.Reference.CookedHash != ref.CookedHash)
-                {
-                    NORVES_LOG_WARNING("FurMaterialAsset", "参照先とハッシュが一致しません。材質を焼き直す必要があります。"
-                                       "material=%s slot=%s path=%s", state->LogicalPath.c_str(), SlotNames[i], ref.LogicalPath.c_str());
-                }
-            }
-#endif
             const auto encoding = static_cast<Slot>(i) == Slot::Albedo ? TextureColorEncoding::Srgb : TextureColorEncoding::Default;
             const uint32_t pendingBefore = state->Pending;
             const uint32_t request = textures.LoadTextureAsync(
