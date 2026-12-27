@@ -4,6 +4,7 @@
 #include "CookReferenceValues.h"
 #include "RigSplitCook.h"
 #include "Asset/AssetPath.h"
+#include "Asset/AssetProvenance.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
 #include <charconv>
@@ -194,6 +195,17 @@ namespace NorvesLib::Tools::AssetCook
                     {
                         return Fail(error, "invalid_entry_type");
                     }
+                    if (row.bHasProvenance)
+                    {
+                        if (!Core::Asset::ValidateAssetProvenance(row.Provenance, error))
+                        {
+                            return false;
+                        }
+                    }
+                    else if (row.Provenance != Core::Asset::AssetProvenance{})
+                    {
+                        return Fail(error, "unexpected_provenance");
+                    }
                     const auto& video = row.VideoMetadata;
                     if (row.Kind == AssetKind::Video)
                     {
@@ -293,7 +305,9 @@ namespace NorvesLib::Tools::AssetCook
         }
         bool Shape(const JsonValue& value, std::initializer_list<const char*> fields)
         {
-            if (!value.IsObject() || value.GetObjectSize() != fields.size() || fields.size() > 32)
+            // 存在しない任意の欄は nullptr で渡し、照合対象から外す。
+            const auto absent = static_cast<size_t>(std::count(fields.begin(), fields.end(), nullptr));
+            if (!value.IsObject() || value.GetObjectSize() != fields.size() - absent || fields.size() > 32)
             {
                 return false;
             }
@@ -303,7 +317,7 @@ namespace NorvesLib::Tools::AssetCook
                 size_t index = 0;
                 for (const auto* key : fields)
                 {
-                    if (KeyName(value.GetMemberName(i), key))
+                    if (key && KeyName(value.GetMemberName(i), key))
                     {
                         break;
                     }
@@ -378,16 +392,11 @@ namespace NorvesLib::Tools::AssetCook
         {
             const bool bRig = value.HasMember("rig");
             const bool bVideo = value.HasMember("video");
-            if (bRig && bVideo)
-            {
-                return false;
-            }
-            const bool bValidShape = (bRig || bVideo)
-                ? Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
-                                "cooked_version", "package_size", "package_hash", "skeletal", bRig ? "rig" : "video"})
-                : Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
-                                "cooked_version", "package_size", "package_hash", "skeletal"});
-            if (!bValidShape)
+            const bool bProvenance = value.HasMember("provenance");
+            if ((bRig && bVideo) ||
+                !Shape(value, {"key", "source_hash", "format", "package", "entry", "entry_type", "cooked_hash",
+                               "cooked_version", "package_size", "package_hash", "skeletal", bRig ? "rig" : nullptr,
+                               bVideo ? "video" : nullptr, bProvenance ? "provenance" : nullptr}))
             {
                 return false;
             }
@@ -446,6 +455,15 @@ namespace NorvesLib::Tools::AssetCook
                     return false;
                 }
                 row.bHasVideoMetadata = true;
+            }
+            if (bProvenance)
+            {
+                StateText detail;
+                if (!Core::Asset::TryParseAssetProvenance(value.FindMember("provenance"), row.Provenance, detail))
+                {
+                    return false;
+                }
+                row.bHasProvenance = true;
             }
             const auto metadata = value.FindMember("skeletal");
             if (metadata.IsNull())
@@ -595,7 +613,7 @@ namespace NorvesLib::Tools::AssetCook
                 Quoted(key.Variant);
                 Add("}");
             }
-            void Output(const CookRecordedOutput& output)
+            bool Output(const CookRecordedOutput& output, StateText& error)
             {
                 const auto& r = output.Reference;
                 Add("{\"key\":");
@@ -682,7 +700,18 @@ namespace NorvesLib::Tools::AssetCook
                     NumberValue(video.FpsDenominator);
                     Add("}");
                 }
+                if (r.bHasProvenance)
+                {
+                    StateText json;
+                    if (!Core::Asset::TryWriteAssetProvenanceJson(r.Provenance, json, error))
+                    {
+                        return false;
+                    }
+                    Add(",\"provenance\":");
+                    Add(json);
+                }
                 Add("}");
+                return bGood || Fail(error, "serialized_size_limit");
             }
         };
     } // namespace
@@ -812,7 +841,10 @@ namespace NorvesLib::Tools::AssetCook
                     w.Add(",");
                 }
                 bFirstOutput = false;
-                w.Output(output);
+                if (!w.Output(output, error))
+                {
+                    return false;
+                }
             }
             w.Add("]}");
         }
