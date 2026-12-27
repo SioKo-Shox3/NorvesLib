@@ -465,6 +465,7 @@ namespace Game::GameModes
     void FurMaterialEditView::DrawSave(Asset& asset)
     {
         ImGui::Text("材質の更新番号 (Revision)  %llu", asset.GetRevision());
+#if NORVES_BUILD_DEVELOPMENT
         if (ImGui::Button("保存"))
         {
             AnsiString path;
@@ -485,6 +486,9 @@ namespace Game::GameModes
             ImGui::TextWrapped("%s", m_SaveResult.c_str());
             ImGui::TextWrapped("目録にある材質は、焼き直すまで保存前の値で読み込まれます。");
         }
+#else
+        ImGui::TextUnformatted("JSON に保存できるのは開発ビルドだけです。");
+#endif
     }
 
     void FurMaterialEditView::OnImGui()
