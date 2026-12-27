@@ -21049,20 +21049,107 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - 回していないもの: 試験と、実際の cook でのバイト列の比較。`Game` は変えたヘッダを使わないのでビルドしていない。
 - Next: ランナーの評価。
 - Notes: 版 6 の出力はすでに `-0` をそろえてあるので、7 に上げても音の出力のバイト列は変わらない。ただし、版 6 で cook 済みの音は次の実行で一度だけ cook し直しになる。完了条件の文言を優先してこの代償を受け入れた。
-- U1 スロットの個別設定を読む関数を足し、「元に戻す」で個別設定を保つ: 着地(直し 0 回)
-- U2 Release では「保存」のボタンを出さず、文書にも書く: 着地(直し 0 回)
 
-## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET-P1（run 20261227-201915 の反復 1、完了）
-- Done: 「ファー材質の編集」画面の 2 つの不具合を直した。
-  - 個別設定の読み取り（c558d8107）: `SkeletalMaterialBindings::TryGetOverride` と `SkinnedMeshComponent::TryGetSlotMaterialOverride` を足した。現在の世代の個別設定があるときだけ true と材質を返す。既存の関数の結果は変えていない。
-  - 元に戻す（c558d8107）: `DrawSlot` は割り当ての前の個別設定をこの関数で調べ、無ければ無効なハンドルを覚える。「元に戻す」とシーンを離れるときの復元は、覚えた値をそのまま `SetMaterial(slot, …)` に渡す。`RestoreSlot` は消した。
-  - 保存（577a03276）: Release では「保存」のボタンを出さず、「JSON に保存できるのは開発ビルドだけです。」と表示する。`NVMATv0.md` にも書いた。
-- done-when (4) の 3 通りを、コードを追って確かめた:
-  - スロット 0 と 1 に同じ材質を個別に設定していた場合: `TryGetSlotMaterialOverride(1)` がその材質を返すので、`Original` に入る。戻すと 1 の個別設定として書き直される。`TryGet` は 1 の個別設定を先に使うので、その後 0 を変えても 1 は変わらない。
-  - 個別設定の無いスロット 1 の場合: 関数が false を返し、`Original` は無効なハンドルのまま。戻すと個別設定の値が 0 になり、`TryGetSlotMaterial` はスロット 0 の材質を返す。
-  - 共通材質を使っていたスロット 0 の場合: 同じく `Original` は無効なハンドル。戻すと個別設定の値が 0 になり、共通材質を返す。
-- 証拠: `.harness/runs/20261227-201915/` の `verify-G6-GR91-FUR-MATERIAL-ASSET-P1-Debug.txt` と `-Release.txt`（`Game` のビルド。どちらも終了コード 0）。`git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- U1 草の場から基準のカメラの周りの株を板の三角形にする CPU の関数: 着地(直し 0 回)
+- U2 パストレーサーに「平均の色の面」の材質を足す: 着地(直し 0 回)
+- U3 連番のパストレーサーの RT のシーンに草の板を足す: 着地(直し 0 回)
+- U4 連番のパストレーサーでファーの体の材質を置き換える: 着地(直し 0 回)
+- U5 材質テクスチャの表が満杯でも草の切り抜きが切れないようにする: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 2、完了）
+- Done:
+  - 連番のパストレーサー（主ビューがパストレーサーで、主カメラの `SequenceFrame` が 0 以外）のときだけ、草を加速構造に入れるようにした（5e8196233・8f3dd314b）。基準のカメラから半径 30 m 以内の株を、草の生成の CPU の写し（`RunGrassGenerateReference`）で選び、1 株を板 1 枚（三角形 2 枚）にする。20 万三角形を超える分は遠い株から落とし、数をログ `GRASS_PT_CARDS` に出す。
+  - 草の板は `SequenceFrame`・草の場・その版のどれかが変わったときに 1 回だけ作り、BLAS は記録の経路で作る。未構築の BLAS のうち草を先頭に回すので、累積の最初から草が写る。葉の形は any-hit がアルファで抜く。
+  - 草の mask は `0x40` にした。実時間の RT 影・RTGI・DDGI の光線はこのビットを調べないので、草に当たらない。
+  - 材質テクスチャの表（少ない機器では 256 枠）が満杯でも草の切り抜きが切れないよう、草があるときは草の 2 枚を先に表へ入れる（4f126a913）。
+  - `ShadingModel::Fur` の物は、連番のパストレーサーでは殻を入れず、体を毛の平均の色と粗さ 0.8 で描く（1d793b4b3・6382dc7f9）。`MaterialCreateData` の `Roughness`（0 以上）と `BaseColor`（白以外）で値を差し替えられる。
+  - `Docs/Architecture/RenderingFlow.md` に、草と毛の節を足した。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter2.txt`。4f126a913 で Game を Debug で空のフォルダからビルドし、終了コード 0。エラーは無く、警告は外部ライブラリ freetype の CMake の 1 件だけ。
+- コードを読んで確かめたこと: 連番でないパストレーサーとラスタでは、RT のシーンの写し・BLAS を作る順・材質の写しが変わらない。Fur でない材質は連番でも変わらない。
+- 回していないもの: 試験（作らない・回さない決まり。`GrassPathTracingCardsTest`・`FurPathTracingMaterialTest` と `Docs/Testing.md` への記載も作っていない）、Game の起動・撮影・GPU の計測（しない決まり）。見た目と累積の動きは実機で確かめていない。
+- 人が見るときの見どころ: `Scripts/RenderCutscene.ps1` のパストレーサーの連番で、草の場のある場面を撮ったとき。カメラの周り 30 m の草が細い葉の形に抜けているか（四角い板に見えないか）、地面に草の影が落ちるか、30 m の境目が目立たないか。毛のある物は、殻の無い体が毛の平均の色に見えるか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。見た目の確かめは `G18-GR104-CHECK`（今は止めてある）。
+- Notes:
+  - 仮の値: 半径 30 m、上限 20 万三角形、毛の粗さ 0.8。
+  - paths の外で変えたファイル: `Library/Core/Public/Rendering/MaterialTypes.h`。材質の写し（`RayTracingHitMaterialSnapshot`）に、平均の色に足す色と粗さの欄を加えただけ。パストレーサーへ値を渡す道がほかに無かった。
+  - 草に入らないもの: 世界のフィールドによる曲げ、GPU の枯れ度の層、枯れ度による曲がりの増し、濡れ、動きぼけ。葉の曲がりは、根元と先端を結ぶ平らな板になる。
+  - 毛に入らないもの: 毛の長さのぶんの輪郭、濡れ、領域ごとの面積の違い。アルベドにミップが 1 段しか無いと、平均されず模様が残る。
+  - 毛の材質の JSON には、平均の色と粗さを差し替えるキーは無い。差し替えはコードから `MaterialCreateData` で渡す。
+  - `Docs/Architecture/FurRendering.md` 195 行の「パストレーサーと RT にはスキンが入らないため、毛も対象外である」は今の動きと合わない。paths の外なので直していない。
+- U6 同じ連番の番号の間は草の板を作り直さない: 着地(直し 0 回)
+
+## 2026-12-27 G18-GR104-FOLIAGE-FUR-PT（run 20261227-191452 の反復 3、完了）
+- Done:
+  - 評価で見つかった不具合を直した（172dc118f）。連番の番号（`SequenceFrame`）が同じ間は、草の場が差し替わっても取り下げられても、その番号で最初に作った板・索引・アトラスを使い続ける。BLAS と材質が途中で変わらないので、草が原因で累積が最初からになることは無い。
+  - 草の場の差し替えは、番号が変わったときに反映する。反復 2 の Done にある「`SequenceFrame`・草の場・その版のどれかが変わったときに作る」は、この動きに置き換わった。
+  - `Docs/Architecture/RenderingFlow.md` の草の節を、今の動きに合わせた。
+- 証拠: `.harness/runs/20261227-191452/verify-G18-GR104-FOLIAGE-FUR-PT-iter3.txt`。172dc118f で Game を Debug でビルドし（前のビルドからの差分）、終了コード 0、警告とエラーは無し。同じ変更を別の作業ツリーで空のフォルダからビルドした記録（`.harness/relay/G18-GR104-FOLIAGE-FUR-PT-U6-verify.txt`）も終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動・撮影・GPU の計測（しない決まり）。同じ番号の間に作り直さないことは、コードを読んで確かめただけである。
+- 人が見るときの見どころ: 反復 2 に書いたものと同じ。ログの `GRASS_PT_CARDS` が、連番の番号ごとに 1 行だけ出るか。
+- Next: ランナーの評価（危険地帯: RT・パストレーサー・RenderThread）。
+- Notes:
+  - 番号が変わった最初のパケットに草の場が無く、同じ番号の中で後から届いたときは、届いた時点で 1 回だけ板を作る。このときは累積が 1 度だけ最初からになる。読み込みの遅れで草が 1 枚まるごと抜けるのを避けるために、こうした。
+  - 仮の値、paths の外で変えたファイル、草と毛に入らないものは、反復 2 の Notes のとおり。
+
+- U1 manifest に残る別のアセットの package への上書きを断る: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-194913 の反復 1、完了）
+- Done: `BuildMergedManifestJson` が、manifest に残る別のアセットの package と今回の `--out` が同じファイルを指すときに、書き出す前に断るようにした。エラー文に package の名前・使っているアセットの論理パス・`--out` に別のパスを指定することを書く。この関数を呼ぶ単体の cook（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル）の全部に効く。どの呼び出し元も、package と manifest の書き出しはこの関数の後にある。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-verify-1.txt`・`-verify-2.txt`）。RelWithDebInfo の `AssetCook` を wine で動かし、同じ出力先・大文字と小文字だけ違う出力先（package を消した後も）・ハードリンク・別の variant・日本語のフォルダ・地形で、終了コード 1 になり、package と manifest の中身が変わらないことを見た。同じアセットの焼き直しと、別の出力先での行の追加は成功する（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`）。
+- Next: なし。
+- Notes: パスの正規化そのものが失敗して同じファイルか判定できないときも、上書きを見逃さないように断る。この場合の動きはコードで確かめただけで、実際には起こしていない。草の場・散布・ナビは、共通の関数の後に書き出すことをコードで確かめ、実際の cook は地形と音声だけで回した。画像を内蔵したモデルと材質は、元の検査より先にこの検査で断られるので、出るエラー文が変わる（失敗することは同じ）。
+- U2 manifest に別の名前で載る出力先（Assets/ で始まるもの）を書き出す前に断る: 着地(直し 0 回)
+- Done: 差し戻しの直し。`--out` が manifest のフォルダ直下の `Assets/` を指すと、manifest には先頭の `Assets/` を落とした名前で載り、実際に書くファイルと検査するファイルが食い違っていた。`MakeSkeletalCookedPackageManifestPath` で、manifest に別の名前で載る出力先を、書き出す前に日本語の理由を出して断る。テクスチャなどの cook に既にある決まりと同じ。この関数を呼ぶ 9 か所（音声、地形・草の場・散布・ナビ、材質、画像を内蔵したモデル、骨格、動画）は、どれも書き出しより前に呼んでいる。
+- Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-iter2-verify-1.txt`・`-verify-2.txt`）。wine で、`assets/sample.nvpkg` の後に別のアセットを `Assets/sample.nvpkg` へ出すと、音声でも地形でも終了コード 1 になり、package と manifest の SHA-256 が変わらないことを見た。同じアセットの焼き直し、別の出力先での行の追加、`x/Assets/` のような途中のフォルダ、日本語のフォルダへの出力は成功する（同じフォルダの `G14-GR127-VIDEO-COOK-P1-U2-verify.txt`）。
+- Next: なし。
+- Notes: 草の場・散布・ナビは、manifest のフォルダ直下の `Assets/` への出力がこれまで終了コード 0 になりえたが、manifest の行は実際のファイルと違う場所を指していた。今は失敗する。`Scripts/` の既定の設定と `Docs/Architecture/` の例に、この出し方は無い。
+
+
+
+## 2026-12-27 G14-GR127-VIDEO-COOK-P1（run 20261227-202334 の反復 1、完了）
+
+- Done: 判断の結果に沿って、コードは変えずに今の実装を採った。決まり: manifest のフォルダ直下の `Assets/` で始まる `--out` は、既存のアセットとの重なりの有無や焼き直しかどうかによらず、package と manifest を書き出す前に断る。manifest には先頭の `Assets/` を落とした名前で載り、実際のファイルと食い違うため。ハードリンクで同じファイルを指す場合も断る。
+- Done: 統合ブランチを取り込んだ（`cae392a0c`）。衝突は `PROGRESS.md` だけで、両方の記録を残した。`CookerRevisions.h` は統合ブランチの版のまま。取り込んだ後も、`AssetCookOutput.cpp` の変更は `f1db3a930` と `14f0005a6` を合わせた内容と同じ。
+- 確かめ:
+  - 取り込んだ後のソースで、`AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0。`AssetCookOutput.cpp` のコンパイルと `AssetCook.exe` のリンクの行を両方の出力で確認した（`.harness/runs/20261227-202334/G14-GR127-VIDEO-COOK-P1-iter3-verify-1.txt`・`-verify-2.txt`）。
+  - 前の実行で wine を使って cook を動かした記録を、同じフォルダに写した（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`・`-U2-verify.txt`）。重なる出力先と `Assets/` 直下への出力は、どちらも終了コード 1 で、package と manifest の SHA-256 が変わらない。今回は cook を動かし直していない。
+  - 統合ブランチとの差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
 - 回していないもの: 試験（作らない・回さない決まり）と、アプリの起動。
-- 人が見るときの見どころ: `Game.exe --scene=rendering3dtest --imgui` の「ファー材質の編集」。Release では「保存」のボタンの代わりに上の 1 行が出る。
+- Next: なし。
+- Notes: 音声・地形・草の場・散布・ナビ・材質・画像を内蔵したモデル・骨格・動画のどれでも、manifest のフォルダ直下の `Assets/` への `--out` は失敗する。手元の手順でこの出し方をしていたら、`Cooked/` などへ変える。
+
+- U1 直前に鳴ったクリップの記録を再生の成功後へ移し、文書を合わせる: 着地(直し 0 回)
+
+## 2026-12-27 G16-GR74-SOUND-STREAM-WIRE-P1（run 20261227-202724 の反復 1、完了）
+- Done:
+  - `SoundSystem` が覚える「直前に鳴ったクリップ」（`LastClipIndex`）を、再生が成功したときに更新するようにした（32f78168a）。`PlayAtClip` でクリップを指定した再生と、休眠で始まる再生も、成功すれば記録する。
+  - 選んだクリップ自体が使えない失敗（無効なクリップ、再生できない voice の設定、3D でステレオ）では、これまでどおり記録を進める。2 本のうち片方が使えない定義で、使えない方だけを選び続けないようにするため。クールダウンと重複の抑制の記録は、この失敗では進めない。
+  - `Docs/Architecture/AudioFlow.md` と `Docs/AudioValidation/GR72Acceptance.md` の説明を、この規則に合わせた。
+- コードを追って確かめたこと: クリップが 2 本でピッチの揺らぎと再生の抑制が無い定義に、`PlayGlobal` を `PitchSemitones` 0、121、0 の順で呼ぶ。両方のクリップが使え、1 回目に番号 0 を選んだ場合は次のとおり。番号 1 を選んだ場合は番号が逆になる。
+
+  | 回 | ピッチ | 選ぶ番号 | 戻り値 | 呼んだ後の記録 |
+  |---|---|---|---|---|
+  | 1 | 0 | 0 | `Success` | 0 |
+  | 2 | 121 | 1 | `InvalidState`（上限 120 を超える） | 0（変わらない） |
+  | 3 | 0 | 1（1 回目と違う） | `Success` | 1 |
+
+- 証拠: `.harness/runs/20261227-202724/verify-G16-GR74-SOUND-STREAM-WIRE-P1.txt`。32f78168a で Game を Debug でビルドし、終了コード 0。
+- 回していないもの: 試験（作らない・回さない決まり）、Game の起動（しない決まり）。
 - Next: ランナーの評価。
-- Notes: 変更は 2 つの作業単位に分け、どちらも直し 0 回で取り込んだ。
+- Notes:
+  - voice の作成・開始の失敗では記録を進めない（完了条件のとおり）。特定のクリップだけが voice の作成でいつも失敗する定義では、クリップが 2 本だと、もう片方が鳴った後にそのクリップを選び続ける。
+
+- U1 予算超過でレポートを保存できなかったとき、保存の失敗と理由を表示する: 着地(直し 0 回)
+
+## 2026-12-27 G17-GR97-COOK-INPUT-P1（run 20261227-204324 の反復 1、完了）
+- Done: 予算を超えた `--asset-set` でレポートを保存できなかったとき、存在しない保存先を案内せず、次の 1 行を stderr に出すようにした（4cf6bba6f）。`%s` には `CookTextureAssetSetWithOutcome` が返した `error` が入る。
+  - `AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: %s`
+  - レポートを保存できたときの表示、終了コード 2、予算超過以外の結果の表示と終了コードは変えていない。
+- コードを追って確かめたこと（`<RuntimeRoot>.reports` が通常のファイルの場合。実行はしていない）:
+  1. `WriteCookBatchReport`（`CookBatchReport.cpp`）は `.reports` があると見て `N::Directory` を呼ぶ。開いた相手がフォルダではないので `ObserveHandle`（`CookManagedStoreNative.h`）が失敗し、理由は `cook_managed_store: type_reparse_or_identity` になる。`ReportDirectory` への代入は関数の最後にしか無いので、空のまま戻る。
+  2. `CookTextureAssetSetWithOutcome`（`TextureAssetSetCook.cpp`）は予算超過の結果を保ち、`error` に `; report: <理由>` を足して返す。
+  3. `TextureAssetSetCli.cpp` は `ReportDirectory` が空なので `cook_report_directory=` を出さず、`AssetCook error: budget_exceeded; 予算を超えました。レポートも保存できませんでした: budget_exceeded; report: cook_managed_store: type_reparse_or_identity` を出して終了コード 2 にする。
+  - `N::Direct` の失敗のように理由が空のときは、末尾が `report: ` で終わる。保存に失敗したことは文に残る。
+- 証拠: `AssetCook` の Debug と RelWithDebInfo のビルドが終了コード 0（`.harness/runs/20261227-204324/verify-1.txt`・`verify-2.txt`）。
+- 回していないもの: 試験（作らない・回さない決まり）と、`AssetCook.exe` の起動。Game は `AssetCookLib` を使わないのでビルドしていない。
+- Next: ランナーの評価。
+- Notes: なし。

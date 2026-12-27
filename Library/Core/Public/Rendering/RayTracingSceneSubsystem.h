@@ -15,6 +15,7 @@ namespace NorvesLib::RHI
 
 namespace NorvesLib::Core::Rendering
 {
+    class TextureResources;
     class MeshResources;
     class MaterialResources;
     class MegaGeometryResources;
@@ -102,6 +103,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryProxies MegaGeometry の proxy の配列。nullなら packet.Scene.MegaGeometryProxies を読む
          * @param meshProxies インスタンシング描画の物体IDの照合に使う MeshProxy の配列。nullなら packet.Scene.MeshProxies を読む
          *        （差分の同期ではパケットが全量を持たないので、GameThread の SceneView の配列を渡す）
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          * @return 有効なスナップショットを構築できた場合true
          */
         bool BuildFrameSnapshot(const MeshResources* meshResources,
@@ -109,7 +111,8 @@ namespace NorvesLib::Core::Rendering
                                 const MaterialResources* materialResources = nullptr,
                                 const MegaGeometryResources* megaGeometryResources = nullptr,
                                 const Container::VariableArray<MegaGeometryProxy>* megaGeometryProxies = nullptr,
-                                const Container::VariableArray<MeshProxy>* meshProxies = nullptr);
+                                const Container::VariableArray<MeshProxy>* meshProxies = nullptr,
+                                bool bPathTracing = false);
 
         /**
          * @brief MegaGeometry（岩・小屋など）のインスタンスを、パケットのレイトレーシングシーンの末尾へ足す（全量の同期）
@@ -117,6 +120,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryResources LOD0 を解決するリソース。nullなら何もしない
          * @param megaProxies 足す proxy の配列（全量）
          * @param packet 足し先のフレームスナップショット
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          *
          * 全量の配列を毎回読む経路（--mega-scene-full-sync）。すでにあるメッシュのインスタンスと MegaGeometry を合わせて、
          * AppendMegaGeometryInstancesFromMirror と同じ規則で選ぶ（外れたメッシュのインスタンスはパケットから除く）。
@@ -124,7 +128,8 @@ namespace NorvesLib::Core::Rendering
         void AppendMegaGeometryInstances(const MeshResources* meshResources,
                                          const MegaGeometryResources* megaGeometryResources,
                                          const Container::VariableArray<MegaGeometryProxy>& megaProxies,
-                                         FramePacket& packet);
+                                         FramePacket& packet,
+                                         bool bPathTracing = false);
 
         /**
          * @brief 差分の同期の MegaGeometry のインスタンスを、席ごとの配列から選んでパケットの末尾へ足す（RenderThread）
@@ -132,6 +137,7 @@ namespace NorvesLib::Core::Rendering
          * @param megaGeometryResources LOD0 を解決するリソース。nullなら MegaGeometry は足さない（メッシュには規則を当てる）
          * @param mirror RenderThread の写し。NoteDrawn の後（前の変換が決まった後）に渡す
          * @param packet 足し先のフレームスナップショット（描くパケット）
+         * @param bPathTracing 主ビューがパストレーサーなら true。主カメラの SequenceFrame が 0 以外のときだけ毛の平均色と粗さを使う。
          *
          * 席（SceneSlot）ごとの配列は、TLAS のインスタンスの入力（境界・変換・前の変換・マスク・物体 ID・メッシュ）を持ち、
          * 写しが前に見た版から数えた変わった席だけを直す（直せないときは作り直す）。変わらない席は写しを読まない。
@@ -142,14 +148,22 @@ namespace NorvesLib::Core::Rendering
         void AppendMegaGeometryInstancesFromMirror(const MeshResources* meshResources,
                                                    const MegaGeometryResources* megaGeometryResources,
                                                    const MegaGeometryMirror& mirror,
-                                                   FramePacket& packet);
+                                                   FramePacket& packet,
+                                                   bool bPathTracing = false);
+
+        /**
+         * @brief RenderThread でインスタンスの選別と並べ替えを終えた後、連番のパストレーサー用の草を足す。
+         * 連番が終わったときや主ビューがパストレーサーでなくなったときも呼び、草のバッファとアトラスを手放す。
+         */
+        void AppendGrassPathTracingCards(RHI::IDevice& device, TextureResources& textures,
+                                         FramePacket& packet, bool bPathTracing);
 
         /**
          * @brief FramePacket の幾何から BLAS を用意し、TLAS の Build・Update を RenderThread のコマンドリストへ記録する
          *
          * BLAS は幾何の鍵の表で共有し、その回に使わなかった BLAS は捨てる。まだ BLAS の無い幾何は、表が空の回
          * （起動直後・RT の物が無い回を挟んだシーンの切り替えの後）だけ全部を同期で作る。それ以外の回は、表に当たる物が
-         * 1 つも無くても、出てきた順にフレームの予算（本数と三角形の数）に収まる分だけをコマンドリストに記録して作り
+         * 1 つも無くても、連番の草を先頭に、ほかは出てきた順に予算（本数と三角形の数）に収まる分だけを記録して作り
          * （記録できなければ同期で作る）、残りの幾何を使うインスタンスはパケットから外して次の回へ回す
          * （残ったインスタンスの custom index は詰めた後の並びの番号）。
          * スキンはこの回の姿勢でワールド空間に変形し、BLAS の構築またはリフィットを記録する。
@@ -193,6 +207,17 @@ namespace NorvesLib::Core::Rendering
         void Shutdown();
 
     private:
+        // RenderThread は SequenceFrame ごとに、草の場を含む最初のパケットから板を作る。
+        // 同じ番号の間は、板が空の場合や作成に失敗した場合も結果を保つ。
+        struct GrassPathTracingCache
+        {
+            Container::TSharedPtr<const GrassFieldRenderData> Field;
+            uint64_t ContentRevision = 0;
+            uint64_t SequenceFrame = 0;
+            RayTracingSceneInstanceSnapshot Instance;
+        };
+        GrassPathTracingCache m_GrassCards;
+
         struct BottomLevelCacheEntry
         {
             MeshDataHandle MeshHandle;
@@ -389,7 +414,8 @@ namespace NorvesLib::Core::Rendering
         /** @brief 席の入力とメッシュの GPU データから、インスタンスをパケットの末尾へ足す */
         static void AppendMegaInstance(const MegaGeometry::MegaMeshGPUData& gpuData,
                                        const MegaSlotEntry& entry,
-                                       FramePacket& packet);
+                                       FramePacket& packet,
+                                       bool bPathTracing);
 
         /** @brief 写しの変わった席で席ごとの配列を直す（直せないときは作り直す）。直した席の数を返す */
         uint32_t SyncMegaSlots(const MegaGeometryMirror& mirror,
