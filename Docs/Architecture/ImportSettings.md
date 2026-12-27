@@ -1,7 +1,6 @@
 # 取り込み設定 v1
 
-GR78のソース隣設定は <source>.import.json（例: Dog.glb.import.json）を正本とし、cook/looseで共用する。
-値・JSON解析・設定file選択/読込・正規化hash・下記のgeometry変換を共有し、静的glTF/GLBのAssetCookとlooseロードへ接続する。骨格には下記の一様scale/fitを適用する。CLIの明示指定/require/disabledを共有loaderへ接続し、skipはcook前照合へ接続し、inspectは下記の無変換診断modeへ接続する。
+取り込み設定は入力ファイルの隣に `<source>.import.json` として置く。この設定ファイルを sidecar と呼ぶ。モデルでは cook と直接読み込み（loose）で設定を共有する。静的な glTF/GLB には下記の geometry 変換を、骨格には一様な scale または fit を適用する。音声の cook では WAV ごとに [audio 節](#audio-節) を読む。
 
 ## 共通の配置と責務
 
@@ -27,9 +26,11 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
   - offsetは有限number3要素、既定[0,0,0]
   - custom以外の非ゼロoffsetは拒否する
 - mesh: windingはkeep/flip/auto、既定keep。flipU/flipVはbool、既定false
-- meta: generator/noteはstring、seedは0〜2^53−1の整数。すべて任意、hashへ含めない
+- ルートの `meta` では `generator` と `note` は文字列、`seed` は 0〜2^53−1 の整数。いずれも省略でき、設定の正規化には含めない。音の `audio.meta` は別に扱う。
 
-`<source>.import.json` に取り込み設定として置いてよいのは、値を変えると再 cook が必要になる取り込み時の変換だけとする。`version` は必須の形式情報、`meta` は任意の付随情報である。
+`<source>.import.json` に取り込み設定として置くのは、値を変えると再 cook が必要になるものだけとする。音声では波形の加工に加え、分類・音量・変換元の情報も `audio` 節の値として `source_hash` に含める。
+
+モデルと音声に共通の `version` は必須の形式情報、ルートの `meta` は任意の付随情報である。取り込みの対象に応じて次の節を使う。
 
 - `units`・`axes`・`origin`・`mesh`: 上記の geometry の変換。
 - `material`・`materials`: 元の材質の取り込み設定。実装済みで、詳細は [MaterialImportDocument.md](MaterialImportDocument.md) を参照する。
@@ -37,12 +38,12 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 - `clip`: クリップの取り込み時の補正。詳細は「clip 節（GR78・GR82）」を参照する。
 - `skinnedLod`: スキンメッシュの LOD の取り込み設定。詳細は「skinnedLod 節（GR63）」を参照する。
 - `surfaceSamples`: スキンメッシュの表面の標本の取り込み設定。詳細は「surfaceSamples 節（GR60）」を参照する。
-- `audio`: 音の取り込み設定（G16 の GR95）のための予約。現状は省略または空 object だけを受理し、非空または他の型は `UnsupportedFeature` で拒否する。
+- `audio` で NVAUD v1 の音声の加工、分類、音量、変換元の情報を指定する。
 - `repair` は静的メッシュの cook 専用の修復設定。詳細は「repair 節」を参照する。
 - `lod` は予約。省略と空の object を受け付ける。中身のある object は cook で `UnsupportedFeature` として拒否し、静的モデルの loose 読み込みでは警告して読み飛ばす。object 以外はどちらも拒否する。
 - `collision` は予約。省略と空の object だけを受け付け、それ以外は `UnsupportedFeature` で拒否する。
 
-イベント・ソケット・IK・モディファイア・ループの範囲・ルート移動の正本は取り込み設定に置かず、`*.animmeta.json` などの実行時 sidecar（GR11）を正本とする。実行時に調整する値を import.json に置くと、調整のたびに再 cook が必要になり、cook 時と実行時に正本が二つできるためである。`clip` の `loop`・`analysis` は cook 時の自動判定の下書きであり、ループの範囲・ルート移動の正本ではない。
+アニメーションのイベント・ソケット・IK・モディファイア・ループの範囲・ルート移動は `*.animmeta.json` などの実行時 sidecar で管理する。取り込み設定にも書くと、調整のたびに再 cook が必要になり、設定の管理場所が二つに分かれる。`clip` の `loop`・`analysis` は cook 時の自動判定に使う。判定結果は下書きであり、実行時のループ範囲やルート移動は実行時 sidecar で決める。
 
 旧 `ParseSettings` の経路（`LoadImportSettingsFile` を使う NVMESH v0 の cook・実行時の glTF 読み込み・旧 NVSKEL decoder の自動探索）は `clip` を実装しておらず、非空の `clip` を `UnsupportedFeature` で拒否する。
 
@@ -98,6 +99,37 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 - リターゲット（`--retarget-clip`、asset-set の animation の `skeleton_path`/`role_profile`）は非空の `clip` を `retarget_clip_settings` で拒否する。補正は Role Profile の `output_fps`・`loop_mode` が持つ。
 - 静的モデル（NVMESH v1 の clustered cook）は非空の `clip` を拒否し、材質の計画の読み込みで `static_model_clip_settings` を返す。旧経路は上記のとおり `UnsupportedFeature` で拒否する。
 
+## audio 節
+
+たとえば `sample.wav` の分類だけを指定する場合は、`sample.wav.import.json` に次のように書く。
+
+```json
+{"version": 1, "audio": {"category": "sfx"}}
+```
+
+`audio` とその中の `trim`・`normalize`・`loop`・`meta` はいずれも省略できる JSON オブジェクトである。表のドットは入れ子を表す。数値は有限とし、`〜` で示した範囲は両端を含む。
+
+| `audio` 内のキー | 型と範囲 | 必須の組み合わせと省略時の動作 |
+|---|---|---|
+| `category` | 文字列 `sfx`・`ambience`・`footstep`・`music`・`ui` | 未指定 |
+| `gain_db` | 数値 −120〜120 dB | 0。ヘッダに記録し、波形には掛けない |
+| `mono_downmix` | 真偽値 | `false`。`true` ならステレオをモノラルにする |
+| `trim.threshold_db` | 数値 −120 以上 0 未満（dBFS） | `trim` があれば必須。節を省くと切り取らない |
+| `trim.min_keep_ms` | 数値 0〜600000 ms | 0 |
+| `trim.fade_ms` | 数値 0〜10000 ms | 0 |
+| `normalize.target_lufs` | 数値 −70〜0 LUFS | `normalize` があれば必須。節を省くと正規化しない |
+| `normalize.true_peak_db` | 数値 −60〜0 dBTP | 0。正規化時の true peak の上限 |
+| `loop.mode` | 文字列 `none`・`smpl`・`manual`・`auto` | `loop` があれば必須。節を省くと WAV の有効な `smpl` ループを使い、なければループしない |
+| `loop.start_frames`・`loop.end_frames` | 入力 WAV のフレーム番号を小数点や指数のない整数で指定。`0 ≤ start_frames < end_frames ≤ 2^53−1`。終端は含まない | `manual` では両方必須。他のモードではどちらも指定できない |
+| `loop.crossfade_ms` | 数値 0〜60000 ms | 0。`none` では正の値を指定できない |
+| `meta.source`・`meta.conversion` | それぞれ空でない文字列。UTF-8 で各 4096 バイト以下 | どちらも任意。元のファイルと変換手順を記録する |
+
+`audio` 内で未知のキーは `UnknownField`、重複は `DuplicateField`、型違い（オブジェクトが必要な箇所も含む）は `InvalidType` で拒否する。範囲外の値、必須キーの欠落、組み合わせの違反は `InvalidValue` になる。設定ファイルの診断には `InvalidSettings:InvalidValue` のように理由が付く。
+
+モデル用の sidecar では `audio` を省くか `{}` にする。それ以外は `UnsupportedFeature` になる。音声用の sidecar では、`units`・`axes`・`origin`・`mesh`・`material`・`clip`・`skinnedLod`・`surfaceSamples` と予約の `repair`・`lod`・`collision` は空のオブジェクト、`materials` は空の配列だけを許す。これらの節に中身があれば `UnsupportedFeature`、型が違えば `InvalidType` になる。
+
+`audio` を省くか `{}` にすると、出力のバイト列と `source_hash` はどちらも設定ファイルがない場合と同じになる。`nvaud.v0.pcm16` で音の設定を指定すると `audio_settings_require_v1` で拒否する。WAV の内容に応じたループのエラーと加工の順序は [音声の cook](AssetCookWorkflow.md#音声の-cook) を参照。
+
 ## skinnedLod 節（GR63）
 
 `skinnedLod` はスキンメッシュの LOD の取り込み設定を指定する。読むのは `--rig-split` と asset-set の skeletal（`kind: model`、`RigSplitCook`）だけである。
@@ -140,9 +172,9 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 
 ## 正規化bytes
 
-基本部分は 52 byte。`repair` にキーがあるときだけ offset 52 から 20 byte が続き、全体で 72 byte になる。
+モデルの geometry の設定は、基本部分を 52 byte とする。`repair` にキーがあるときだけ offset 52 から 20 byte が続き、全体で 72 byte になる。
 `repair` を省略した場合と空の object を指定した場合は、どちらも基本部分だけを使う。`lod` は正規化 bytes に含めない。
-structのメモリ表現やpaddingを直接hashしない。
+構造体のメモリ表現やパディングを直接ハッシュしない。
 整数はlittle endian、doubleはIEEE754 binary64のbit列をlittle endianにする。全ての-0を+0へ正規化する。
 
 | offset | 内容 | byte |
@@ -186,6 +218,25 @@ geometry の bytes とは別の列とする。`clip` 節が無い場合と空 ob
    - `analysis`: u8（0 / 1）。
 
 `AppendClipImportSettingsHash`（公開ヘッダ `Library/Core/Public/Resource/ClipImportSettings.h`）は、非空の節があるときだけ、u64 LE の byte 長と上記 bytes を FNV-1a 64 で連結する。`--rig-split`・asset-set の model は解析の設定の後に、asset-set の animation は依存の指紋（sidecar の bytes を含む）の後に連結する。節を変えると `source_hash` が変わり、再 cook になる。空の節が clip 用の追加連結を生じさせないことと、animation の依存指紋に含まれる sidecar の bytes の変更が別に影響することは区別する。
+
+### audio 節の正規化 bytes
+
+`EncodeCanonicalAudioSettings` は、版（u32 の 1）、指定したキーを示す `Keys`（u32）、次の表でビットが立っている行の値を上から順に並べる。既定値と同じ値を明示してもビットは立つ。複数バイトの数はリトルエンディアンで、浮動小数点数は IEEE 754 binary64 とし、`-0` は `+0` にそろえる。
+
+| ビット | キー | 書き込む値と順序 |
+|---:|---|---|
+| 0 | `category` | u8。`sfx` = 1、`ambience` = 2、`footstep` = 3、`music` = 4、`ui` = 5 |
+| 1 | `gain_db` | binary64 |
+| 2 | `mono_downmix` | u8。`false` = 0、`true` = 1 |
+| 3 | `trim` | `threshold_db`、`min_keep_ms`、`fade_ms` の順に各 binary64 |
+| 4 | `normalize` | `target_lufs`、`true_peak_db` の順に各 binary64 |
+| 5 | `loop` | `mode` は u8（`none` = 0、`smpl` = 1、`manual` = 2、`auto` = 3）。続いて `start_frames` と `end_frames` を各 u64、`crossfade_ms` を binary64 |
+| 6 | `meta.source` | UTF-8 のバイト数（u32）、文字列のバイト列 |
+| 7 | `meta.conversion` | UTF-8 のバイト数（u32）、文字列のバイト列 |
+
+`trim`・`normalize`・`loop` の中で省いた値には 0 を書く。`Keys` が 0 なら版も含めて 0 バイトとなる。`audio` の省略、`"audio": {}`、`"audio": {"meta": {}}` がこれに当たる。
+
+v1 の `source_hash` は WAV 全体の FNV-1a 64 に、`AppendAudioImportSettingsHash` で正規化したバイト列の長さ（u64、リトルエンディアン）、バイト列本体の順に連結して求める。空なら長さも連結しない。`audio.meta.source` と `audio.meta.conversion` の変更はハッシュに反映する。ルートの `meta`、JSON の空白やキーの順序は反映しない。[依存の判定](CookDependencySnapshot.md) では設定ファイル全体を使う。
 
 ## 共有geometry変換（GR78）
 
@@ -277,9 +328,8 @@ metaや書式だけの変更ではhashを変えない。不正scale・fit退化�
 
 ## 設定正本の上書き防止
 
-静的モデルcookは、採用したsidecarとmodel package/manifest/派生texture packageが同じfileを指す出力を拒否する。
-書込開始前にweakly_canonicalによるpath一致、Windowsの通常case比較、filesystem::equivalentによるhardlink一致を検査する。
-安定したfilesystem上の誤指定防止であり、競合したpath差替えを完全に防ぐsandboxではない。
+音声とモデルの cook では、読み込んだ sidecar と同じファイルをパッケージやマニフェストの出力先に指定できない。自動で見つけたファイルも `--import-settings` で指定したファイルも保護する。静的モデルでは派生テクスチャのパッケージも検査する。
+書き込む前に `weakly_canonical` で正規化したパスを比較する。Windows では大文字と小文字を区別しない。ハードリンクで同じファイルを指す場合も `filesystem::equivalent` で検出する。検査と書き込みの間に別の処理がパスを差し替えた場合は、上書きを防げないことがある。
 
 ## 静的モデルの最小設定例
 
@@ -325,11 +375,15 @@ fitではmesh-node scaleを考慮し、対象外のfieldと拒否時の既存出
 
 ## CLIの設定選択
 
-- model cookの `--import-settings <file>` / `--import-settings=<file>` は、source隣の自動探索より優先する。相対pathはCLIの作業directory基準。
-- `--require-sidecar` は採用設定の存在を必須にする。明示overrideとの併用は可能。
-- `--no-sidecar` は設定fileを一切読まず、従来のbytes/hashを使用する。override/requireとは相互排他。
-- 重複指定、空path、値付きboolean flag、model以外のkindでは拒否する。static/skeletalとも同じ共有loaderへ渡す。
-- 明示overrideもpackage/manifest/派生textureの出力alias保護対象。`--skip-if-unchanged` は下記のcook前照合を使用する。`--inspect <file>` は独立した無書込診断modeで、cook用引数とは混在させない。
+単体の cook では `--kind model` と `--kind audio` で次の 3 引数を使える。ほかの種別での指定、同じ引数の重複、空のパス、フラグへの値の指定は拒否する。
+
+- `--import-settings <file>` または `--import-settings=<file>` で自動探索に代えて読むファイルを指定する。相対パスは作業ディレクトリを基準とし、指定したファイルがなければ失敗する。
+- `--require-sidecar` を付けると自動探索でも設定ファイルが必須になる。`--import-settings` と併用できる。
+- `--no-sidecar` は設定ファイルを読まない。ほかの 2 引数とは併用できない。
+
+静的モデル・骨格・音声の cook は、この 3 引数で指定した条件を共通の設定ファイル読み込み処理に渡す。
+
+`--skip-if-unchanged` は `--kind model` 専用で、下記の cook 前の入力照合を使う。`--inspect <file>` は書き込みを伴わない診断専用の指定で、cook 用の引数とは併用できない。
 
 ## cook前の入力照合
 

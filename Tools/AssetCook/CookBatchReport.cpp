@@ -162,6 +162,27 @@ namespace NorvesLib::Tools::AssetCook
             json += "}";
             md += "\n";
         }
+        void AppendAudio(const CookAssetReportRow& row, C::AnsiString& json, C::AnsiString& md)
+        {
+            json += ",\"audio\":";
+            if (row.Kind != "audio" || !row.Metrics.Audio.bAnalyzed)
+            {
+                json += "null";
+                return;
+            }
+            const auto& audio = row.Metrics.Audio.Measurement;
+            const auto duration = Real(audio.DurationSeconds);
+            const auto peak = audio.bHasPeak ? Real(audio.PeakDbfs) : C::AnsiString("null");
+            const auto lufs = audio.bHasLoudness ? Real(audio.IntegratedLufs) : C::AnsiString("null");
+            const auto clipped = row.bHasAudioDiagnostics ? Number(row.ClippedSamples) : C::AnsiString("null");
+            const auto trimmed = row.bHasAudioDiagnostics ? Number(row.TrimmedFrames) : C::AnsiString("null");
+            const auto seam = audio.bHasSeam ? Real(audio.SeamDifferenceRms) : C::AnsiString("null");
+            json += "{\"duration_s\":" + duration + ",\"peak_dbfs\":" + peak + ",\"lufs\":" + lufs +
+                    ",\"clipped_samples\":" + clipped + ",\"trimmed_frames\":" + trimmed +
+                    ",\"seam_diff_rms\":" + seam + "}";
+            md += "  - audio: duration_s=" + duration + ", peak_dbfs=" + peak + ", lufs=" + lufs +
+                  ", clipped_samples=" + clipped + ", trimmed_frames=" + trimmed + ", seam_diff_rms=" + seam + "\n";
+        }
         uint32_t Exceeded(const CookAssetMetrics& m, const CookAssetBudget& b)
         {
             return uint32_t(m.Triangles > b.MaxTriangles) + uint32_t(m.Joints > b.MaxJoints) +
@@ -177,6 +198,10 @@ namespace NorvesLib::Tools::AssetCook
             return false;
         }
         candidate.Joints = std::max(candidate.Joints, value.Joints);
+        if (value.Audio.bAnalyzed)
+        {
+            candidate.Audio = value.Audio;
+        }
         if (value.Anomalies.bAnalyzed)
         {
             if (!candidate.Anomalies.bAnalyzed)
@@ -276,6 +301,7 @@ namespace NorvesLib::Tools::AssetCook
                   ", texture_bytes=" + Number(m.TextureBytes) + ", cooked_bytes=" + Number(m.CookedBytes) + "\n";
             AppendAnomalies(a, json, md);
             AppendRepair(a, json, md);
+            AppendAudio(a, json, md);
             json += "}";
         }
         json += "],\"totals\":{\"triangles\":" + Number(report.Totals.Triangles) +

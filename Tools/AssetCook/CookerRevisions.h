@@ -11,11 +11,12 @@ namespace NorvesLib::Tools::AssetCook::CookerRevisions
     inline constexpr uint64_t Model = 7;
     inline constexpr uint64_t Skeletal = 4;
     inline constexpr uint64_t Animation = 3;
-    inline constexpr uint64_t Audio = 4;
+    inline constexpr uint64_t Audio = 5;
+    inline constexpr uint64_t Material = 3;
     inline constexpr uint64_t Video = 4;
     inline constexpr uint64_t Raw = 3;
 
-    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Video > 2 && Raw > 2,
+    static_assert(Texture > 2 && Model > 2 && Skeletal > 2 && Animation > 2 && Audio > 2 && Material > 2 && Video > 2 && Raw > 2,
                   "クッカーの版番号 1 と 2 は旧仕様で使用済みです。");
 }
 
@@ -43,6 +44,10 @@ namespace NorvesLib::Tools::AssetCook
         if (kind == "audio")
         {
             return CookerRevisions::Audio;
+        }
+        if (kind == "material")
+        {
+            return CookerRevisions::Material;
         }
         if (kind == "video")
         {

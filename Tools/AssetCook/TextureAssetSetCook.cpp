@@ -12,6 +12,7 @@
 #include "MeshCooker.h"
 #include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
+#include "Asset/FurMaterialJson.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
 #include <fstream>
@@ -188,6 +189,62 @@ namespace NorvesLib::Tools::AssetCook
             }
         }
 
+        bool ResolveEntrySource(const TextureAssetSetEntry& entry, const std::filesystem::path& sourceRoot,
+                                std::filesystem::path& path, Text& error)
+        {
+            const auto rawSource = std::filesystem::u8path(entry.SourcePath.begin(), entry.SourcePath.end());
+            return Detail::ResolveTextureCliPath(rawSource, sourceRoot, path, error);
+        }
+
+        bool CollectMaterialTextures(const TextureAssetSetSpec& spec, const std::filesystem::path& sourceRoot,
+                                     SingleAssetCookRequest& single, Text& error)
+        {
+            Bytes json;
+            if (!ReadBytes(single.InputPath, json, SIZE_MAX))
+            {
+                error = "材質の JSON を読み込めません。材質=" + single.LogicalPath;
+                return false;
+            }
+            Core::Asset::FurMaterialDesc material;
+            Text reason;
+            if (!Core::Asset::ParseFurMaterialJson(json, material, reason))
+            {
+                error = "材質の JSON が不正です。材質=" + single.LogicalPath + " " + reason;
+                return false;
+            }
+            for (const auto& reference : material.Textures)
+            {
+                if (reference.LogicalPath.empty())
+                {
+                    continue;
+                }
+                // spec と材質の JSON はどちらも読み込み時に論理パスを正規化する。
+                const auto found = std::find_if(spec.Textures.begin(), spec.Textures.end(),
+                                                [&](const TextureAssetSetEntry& entry)
+                {
+                    return entry.Kind == "texture" && entry.Variant == single.Variant &&
+                           entry.LogicalPath == reference.LogicalPath;
+                });
+                if (found == spec.Textures.end())
+                {
+                    error = "同じ asset-set に参照先のテクスチャがありません。材質=" + single.LogicalPath +
+                            " 参照先=" + reference.LogicalPath + " variant=" + single.Variant;
+                    return false;
+                }
+                MaterialTextureInput input;
+                input.LogicalPath = found->LogicalPath;
+                input.Format = found->Format;
+                if (!ResolveEntrySource(*found, sourceRoot, input.SourcePath, reason))
+                {
+                    error = "元画像のパスが不正です。材質=" + single.LogicalPath +
+                            " 参照先=" + reference.LogicalPath + " " + reason;
+                    return false;
+                }
+                single.MaterialTextures.push_back(std::move(input));
+            }
+            return true;
+        }
+
         Result CookImpl(const TextureAssetSetCookRequest& request, CookManagedBootstrapOutcome& out, Text& error,
                         CookReportContext& reportContext)
         {
@@ -314,8 +371,7 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "unknown_cooker_kind");
                 }
                 SingleAssetCookRequest single;
-                const auto rawSource = std::filesystem::u8path(entry.SourcePath.begin(), entry.SourcePath.end());
-                if (!Detail::ResolveTextureCliPath(rawSource, sourceRoot, single.InputPath, error))
+                if (!ResolveEntrySource(entry, sourceRoot, single.InputPath, error))
                 {
                     return Result::Error;
                 }
@@ -335,6 +391,10 @@ namespace NorvesLib::Tools::AssetCook
                 single.EntryTypeText = entry.EntryType;
                 single.Format = entry.Format;
                 single.Variant = entry.Variant;
+                if (single.Kind == "material" && !CollectMaterialTextures(spec, sourceRoot, single, error))
+                {
+                    return Result::Error;
+                }
                 single.Video = entry.Video;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())

@@ -5,7 +5,7 @@
 namespace NorvesLib::Tools::AssetCook::Detail
 {
     bool CookPreparedBatch(Core::Container::Span<const CookPreparedPlan> stages, uint32_t jobs,
-                           Core::Container::VariableArray<SkeletalCookDiagnostics>& outSkeletal,
+                           Core::Container::VariableArray<SingleAssetCookDiagnostics>& outDiagnostics,
                            Core::Container::AnsiString& error)
     {
         namespace C = Core::Container;
@@ -15,12 +15,12 @@ namespace NorvesLib::Tools::AssetCook::Detail
             return false;
         }
         // ワーカーの開始前に要素数を確定し、各ワーカーは担当する入力と同じ番号の診断だけを書く。
-        outSkeletal.resize(stages.size());
+        outDiagnostics.resize(stages.size());
         if (jobs == 1 || stages.size() < 2)
         {
             for (size_t i = 0; i < stages.size(); ++i)
             {
-                if (!CookSingleAsset(stages[i].Context.Request, error, &outSkeletal[i]))
+                if (!CookSingleAsset(stages[i].Context.Request, error, &outDiagnostics[i]))
                 {
                     return false;
                 }
@@ -57,8 +57,8 @@ namespace NorvesLib::Tools::AssetCook::Detail
                             auto& result = results[index];
                             try
                             {
-                                result.bSucceeded =
-                                    CookSingleAsset(stages[index].Context.Request, result.Error, &outSkeletal[index]);
+                                result.bSucceeded = CookSingleAsset(stages[index].Context.Request, result.Error,
+                                                                   &outDiagnostics[index]);
                             }
                             catch (...)
                             {

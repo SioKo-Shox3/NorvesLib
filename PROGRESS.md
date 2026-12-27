@@ -20520,3 +20520,149 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `repair` を指定した v1 の cook は接線・頂点色・UV1 も読むので、それらのデータが壊れている入力は失敗する（v0 と lodgraph は指定の有無によらず前から同じ）。`repair` が無ければ v1 は読まない。
   - モデルの cooker の版は 7 のまま（統合ブランチは 6）。
   - 統合ブランチには G16-GR95-IMPORT-SETTINGS が入り、この項目と同じ箇所を変えている。取り込むと `CookBatchReport.{h,cpp}`・`CookManagedOutputs.h`・`ImportSettingsJson.cpp`・`ImportSettings.md`・`PROGRESS.md` が衝突する見込み。どちらの変更も残す。
+
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 4、完了）
+- Done: `AssetCook --kind audio --format nvaud.v1.pcm16` が、WAV の隣の `<ソース>.import.json` の `audio` 節を読み、指定した加工を掛けるようにした。
+  - 指定できるもの: 分類、`gain_db`、モノラル化、無音のトリム、ラウドネスの正規化、ループ（none・smpl・manual・auto）とクロスフェード、元のファイルと変換手順の記録（`meta`）。既定は全部無効。未知のキー・型違い・範囲外は `UnknownField`・`InvalidType`・`InvalidValue` で拒否する。
+  - 処理の順は、読み → ループの指定の反映 → レート変換 → モノラル化 → トリム → 正規化 → 自動のループ探しとクロスフェード → ディザと 16bit 化。正規化の補正は波形に掛け、`gain_db` と分類はヘッダの欄にだけ書く。
+  - 設定は `source_hash` に入り、音の設定ファイルを置く・変える・消すと、その音が再 cook の対象になる。節が無いか空なら `source_hash` は WAV だけから求める。
+  - cook が成功すると標準エラーに `AUDIO_COOK` の 1 行（時間・ピーク・LUFS・クリップ数・トリムしたフレーム数・継ぎ目の差分 RMS など）を出す。`cook_report.json` と `cook_report.md` の音の行にも同じ測り方の値を入れる。
+  - 使い方と決まりは `ImportSettings.md`・`NVAUDv1.md`・`AssetCookWorkflow.md`・`CookDependencySnapshot.md`、受入れの閾値は `GR95Acceptance.md` に書いた。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook.txt`（取り込み後の fa5c2e6fe で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U10.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（ラウドネスの ±0.1 LU、トリムのフレーム数、ループの位置、継ぎ目の差分 RMS、設定なしのときのバイトの一致、再 cook の範囲）。`GR95Acceptance.md` の判定は「未判定」のまま。
+- 回していないもの: 試験（作らない・回さない決まり）。done-when が挙げる `AudioImportProcessingTest` などの追加と `Docs/Testing.md` の記入もしていない。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- 人が見るときの見どころ: ゲームの見た目は変わらない。WAV の隣に `{"version": 1, "audio": {"category": "sfx", "normalize": {"target_lufs": -23}}}` を置いて cook すると、`AUDIO_COOK` の行の `lufs` が -23 の近くになり、`category="sfx"` が出る。
+- Notes（任された範囲で決めたこと）:
+  - タスクの paths の外で変えたもの: 設定の型と読み込み（`AudioImportSettings.h`・`ImportSettingsFile.{h,cpp}`・`Library/Core/CMakeLists.txt`）、測定と加工（`AudioMeasure.{h,cpp}`・`AudioProcessing.{h,cpp}`・`Tools/AssetCook/CMakeLists.txt`）、`source_hash` の計画とレポートへの受け渡し（`CookCacheDecision.cpp`・`CookOutputPackage.cpp`・`CookBatchWorkers.{h,cpp}`・`CookManagedBootstrap.cpp`・`CookManagedUpdate.cpp`・`CookManagedOutputs.h`・`SingleAssetCook.h`・`Main.cpp`）、文書 2 つ（`AssetCookWorkflow.md`・`CookDependencySnapshot.md`）。
+  - `true_peak_db` を省くと 0 dBTP を上限にする。400 ms より短い音は全体を 1 ブロックとしてラウドネスを測る。`loop` を省くと今までどおり WAV の `smpl` を使う。
+  - `nvaud.v0.pcm16` では空でない `audio` 節を `audio_settings_require_v1` で拒否する。音の設定ファイルにモデル用の節の中身があるときも拒否する。
+  - レポートの `skipped` の行では、クリップ数とトリムしたフレーム数は出力から復元できないので null にする。
+  - 正規化の後にクロスフェードを掛ける順なので、継ぎ目の付近で振幅が最大で約 3 dB 上がり、`true_peak_db` を超えることがある。1.0 を超えた数はクリップ数に出る。
+  - 音の cooker の版を 4 から 5 へ上げたので、asset-set の既存の音は次の cook で一度だけ作り直される。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 5、差し戻しの直し、完了）
+- Done: 評価で差し戻された 3 件を直し、`AssetCookWorkflow.md` と `GR95Acceptance.md` の「定義」を合わせた（閾値の表・観測・判定は変えていない）。
+  - `normalize` を指定した音は、統合ラウドネスを測れなくても波形全体の true peak を測り、`true_peak_db` を超えた分だけ音量を下げる。測れないときは増幅しない。下げた量は `AUDIO_COOK` の `normalize_gain_db` に出る。
+  - `loop.mode` が `auto` のとき、クロスフェードの長さより手前にある開始の候補も使う。開始をクロスフェードの長さの位置まで後ろへ移し、その位置で波形の似かたと残りの長さを比べる。48 kHz・100 ms の 1 kHz の正弦波に 40 ms のクロスフェードを指定すると、開始 1920・終了 4320 フレームになる（コードを追って求めた値で、実行した結果ではない）。
+  - 取り込み設定のファイルを読めないときのエラーの説明を日本語にした。指摘された 3 か所と、同じ形の 3 か所。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter5.txt`（取り込み後の 97cefe31c で Debug の `AssetCook` をビルド、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-U14.txt`（同じコードで Debug の `AssetCook` と `Game` をビルド、どちらも exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV を cook した結果（前の節と同じ。試験は作らない・回さない決まり）。
+- Next: ランナーの評価（アセットの形式の書き手 = 危険地帯）。
+- Notes:
+  - 開始を後ろへ移す `auto` の組は、移した先が零交差とは限らない。継ぎ目はクロスフェードでつなぐ。
+  - 音の cooker の版は 5 のまま。版 5 はまだ統合ブランチに入っていないので、上げ直していない。
+## 2026-12-27 G16-GR95-IMPORT-SETTINGS（run 20261227-144913 の反復 6、統合ブランチの取り込み、完了）
+- Done: 統合ブランチ `feature/scene-launcher`（動画の cook が入った版）を取り込み、`Tools/AssetCook` の 4 ファイルの衝突を解いた。どれも音と動画の追加が隣り合っていただけなので、両方を残した。
+  - `CookerRevisions.h`: 音の版は 5、動画の版は 4。
+  - `CookDependencySnapshot.cpp`: 音は設定ファイルを依存に取り、動画は音声の論理パスとずれを指紋に入れる。
+  - `SingleAssetCook.cpp`・`CMakeLists.txt`: 音の診断の受け渡しと、動画の引数の検査・ソースの登録を両方残した。
+- 証拠: `.harness/runs/20261227-144913/verify-G16-GR95-IMPORT-SETTINGS-AssetCook-iter6.txt`（取り込み後の 18e4aa61a で Debug の `AssetCook`、終了コード 0）、`verify-G16-GR95-IMPORT-SETTINGS-Game-iter6.txt`（同じコードで Debug の `Game`、exit=0）。タスク全体の `git diff --numstat` と `--ignore-cr-at-eol --numstat` は一致。
+- 未確認: 実際に WAV・動画を cook した結果（試験は作らない・回さない決まり）。
+- Next: タスクボードの統合。
+- Notes: `PROGRESS.md` の衝突は統合ブランチ側を採り、このタスクの反復 4・5 の節を上に戻した。
+- U1 取り込み設定の受入れの閾値と測り方を GR95Acceptance.md に固定する: 着地(直し 0 回)
+- U2 audio 節の設定の型・正規化 bytes・hash の連結を足す: 着地(直し 0 回)
+- U3 統合ラウドネス・true peak・ピーク・継ぎ目を測る AudioMeasure を足す: 着地(直し 0 回)
+- U4 audio 節を解析し、音のソースの sidecar を読む入口を足す: 着地(直し 0 回)
+- U5 モノ化・無音のトリム・ラウドネスの正規化を行う AudioProcessing を足す: 着地(直し 0 回)
+- U6 ループの指定の反映・auto のループ探し・クロスフェードを AudioImporter に足す: 着地(直し 0 回)
+- U7 取り込みレポートに音の欄を足し、cook の診断を音でも返せる口にする: 着地(直し 0 回)
+- U9 音の sidecar を依存に取り、計画の source_hash を cook とそろえる: 着地(直し 0 回)
+- U8 v1 の cook に設定の読み込み・加工・AUDIO_COOK のログをつなぐ: 着地(直し 0 回)
+- U10 文書を今の動きに合わせ、タスクの確かめと Game のビルドを回す: 着地(直し 1 回)
+- U11 ラウドネスを測れない波形にも true peak の上限を掛ける: 着地(直し 0 回)
+- U12 自動ループで、開始を後ろへ移せばクロスフェードできる組も選ぶ: 着地(直し 0 回)
+- U13 取り込み設定のファイルを読めないときのエラーの説明を日本語にする: 着地(直し 0 回)
+- U14 true peak の上限と自動ループの決まりを文書に合わせ、仕上げのビルドを回す: 着地(直し 0 回)
+
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV を `audio.gain_db` が `0.0` と `-0.0` の設定でそれぞれ v1 に変換すると、`source_hash` は同じですが、ヘッダの `GainDb` の符号ビットと `cooked_hash` が変わります（`ImportSettings.cpp:95,166`、`AudioCooker.cpp:95,121`）。
+- G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV で `gain_db` を `0` と `-0` に変えて cook すると、`source_hash` は同じでも、NVAUD の `GainDb` の符号ビットが異なり、出力のバイト列が変わる（`ImportSettings.cpp:95`、`AudioCooker.cpp:95,121`）。
+
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 10、統合ブランチの 2 回目の取り込みを終えて完了）
+
+- Done: ファーの材質を cook 済みの資産として扱えるようにした。
+  - `AssetKind::Material = 8` と、cook 済みの形式 NVMAT v0（`Docs/Architecture/NVMATv0.md`）、ソースの `.furmat.json` の読み書きを足した。
+  - `AssetCook` の単体 cook と asset-set で `--kind material` を扱う。参照するマップの形式と色空間を確かめ、マップのハッシュを材質に埋める。合成のファントムの材質とマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 材質の単体 cook は、入力・目録・ほかの資産のパッケージを `--out` に指定すると、何も書かずに失敗する。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。マップを 1 枚でも読めないとき、`albedo` 以外が sRGB のときは `Failed` になる。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、音声の取り込み設定（G16-GR95-IMPORT-SETTINGS）との衝突 4 ファイルを解いた。材質と音声の両方の処理を残した。版は材質が 3、音声が統合ブランチの 5、動画が 4。
+- 証拠（取り込みのコミット a719801f3 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`。exit=0、エラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check-merge2.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge2.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込みと失敗の扱い、画面の操作と保存。どれもコードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ（回さない決まり）。
+- 採った判断: 実行時に目録の登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録では、画面に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の文の直しと、`--asset-set` の確かめ。
+- Notes: 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を読み込むと「保存」のボタンが出るが、押すと「開発ビルドでのみ保存できます」と表示されて必ず失敗する（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- U1 AssetKind に Material = 8 を足す: 着地(直し 0 回)
+- U2 NVMAT v0 の形式(型・読み・書き・文書): 着地(直し 0 回)
+- U4 合成のファントムの材質・一様のマップ 4 枚・asset-set: 着地(直し 0 回)
+- U3 .furmat.json の読み書き FurMaterialJson: 着地(直し 0 回)
+- U5 AssetCook の単体 cook に kind material を足す: 着地(直し 0 回)
+- U7 実行時の FurMaterialAsset: 着地(直し 0 回)
+- U6 asset-set と増分 cook で kind material を扱う: 着地(直し 0 回)
+- U8 Rendering3DTest の ImGui 画面 FurMaterialEditView: 着地(直し 0 回)
+- U9 使い方の文書と全体の確かめ: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 5、完了）
+  - 資産の種類に `Material = 8`（文字列 `material`）を足し、cook 済みのファー材質の形式 NVMAT v0（`nvmat.v0.fur`・`Mat0`）の読み書きと `Docs/Architecture/NVMATv0.md` を置いた。
+  - `.furmat.json` の読み書き（`FurMaterialJson`）を、cook と実行時で共通に使う。
+  - `AssetCook` の単体 cook と `--asset-set` が材質を扱う。参照するマップの形式が違うか sRGB なら失敗し、マップの `cooked_hash` を材質に埋める。
+  - 合成の材質 `Assets/Materials/Fur/phantom.furmat.json`、4×4 の一様なマップ 4 枚、`Assets/AssetSets/FurMaterials.json` を置いた。
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、そろったら描画用の材質を作るか更新する。
+  - Rendering3DTest に「ファー材質の編集」の画面を足した。`--imgui` を付けたときだけ開き、値の調整・スキンへの割り当て・試験用の濡れ度・JSON への保存ができる。
+- 証拠（5a8d84b で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/material-cook-check.txt`: RelWithDebInfo の `AssetCook` を wine で回した単体 cook 9 通り。正常な参照・`albedo` と `normal` を含む参照・参照用の目録を省いた場合は成功した。sRGB の長さマップ・線形の `albedo`・参照先なし・範囲外の値・未定義のキーは、理由を示して失敗した。長さマップを変えて焼き直すと、材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わった。
+  - `.harness/runs/20261227-141136/build-release-objs.txt`: Release で `FurMaterialAsset.cpp`・`FurMaterialEditView.cpp`・`Rendering3DTestRoutine.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+- 未確認:
+  - `--asset-set` で材質を焼いた結果と、マップを変えたときの自動の焼き直し。この PC の wine では `--asset-set` が cook の前に止まるため、コードを読んで確かめた。
+  - NVMAT の読み込みがファイルの破損（magic・版・長さ・予約・ハッシュなど）を拒否する動き。コードを読んで確かめた。
+  - 実行時の読み込み、画面の操作、保存。アプリを起動しない決まりなので動かしていない。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。
+  - 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+  - テクスチャの単体 cook は `--manifest` の目録を 1 行で書き直す（今回の変更より前からの動き）。材質の単体 cook は、既存の目録に行を足す。
+- U10 材質の単体 cook で、ほかの資産や入力のファイルを上書きしない: 着地(直し 0 回)
+- U11 参照したマップを 1 枚でも読めなければ材質を作らず失敗にする: 着地(直し 0 回)
+- U12 ファー材質の編集画面を --imgui を付けたときだけ登録する: 着地(直し 0 回)
+- Done: 評価者の指摘 3 件を直した。材質の単体 cook は、`--out` が入力・目録・ほかの資産のパッケージと同じファイルなら何も書かずに失敗する。実行時は、参照したマップを 1 枚でも読めなければ失敗とし、材質を作らず、前の材質も変えない。「ファー材質の編集」の画面は `--imgui` を付けたときだけ登録する。
+- 証拠: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U10-verify.txt`（上書きになる 6 通りの cook が失敗し、前後の全ファイルの SHA-256 が同じ。焼き直し 2 回と別のフォルダーへの cook は成功）、`-U11-verify.txt`（Debug と Release のコンパイル exit=0）、`-U12-verify.txt`（Debug のコンパイルと、ImGui を有効にした文法の確かめ exit=0）。
+- Next: 文書 `NVMATv0.md` を直した動きにそろえ、Debug の `AssetCook` と `Game` のビルドを回す（計画の U13）。
+- Notes: 要起票: 音声の単体 cook で、`--out` にほかの資産のパッケージを指定すると上書きして終了コード 0 で終わる。`a.wav` を `one/a.nvpkg`・`one/m.json` へ焼いた後、`b.wav` を同じ `--out` と `--manifest` で焼くと、目録には `T/a.wav`（cooked_hash 3eeded965fb46345）と `T/b.wav`（397565a22ba1f5f6）の 2 行が残り、どちらも `a.nvpkg` を指す（`Tools/AssetCook/SingleAssetCook.cpp` の `CookAudioAsset`）。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 6、続きあり）
+- U13 文書を直した動きにそろえ、全体のビルドを確かめる: 着地(直し 0 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 7、完了）
+- Done: 評価者の指摘 3 件の直し（反復 6）に合わせて `Docs/Architecture/NVMATv0.md` を更新した。`--out` に指定できないファイル、マップを 1 枚でも読めないときの失敗、編集画面が `--imgui` を付けたときだけ開くことを書いた。これで計画の単位はすべて終わり。
+- 証拠（664dc3129 で回した）:
+  - `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`: Debug の `AssetCook` と `Game`（ImGui 有効）。exit=0、警告とエラーは 0 件。
+  - `.harness/runs/20261227-141136/build-release-objs-2.txt`: Release で `FurMaterialAsset.cpp`・`GameApplicationHandler.cpp`・`Rendering3DTestRoutine.cpp`・`FurMaterialEditView.cpp` をコンパイルした。exit=0。Release の `Game` のリンクは回していない。
+  - 指摘ごとの確かめは反復 6 の `-U10-verify.txt`・`-U11-verify.txt`・`-U12-verify.txt`。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、マップを読めないときの失敗を含む実行時の動き、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 反復 5 の項目に書いた手順のほか、`Game.exe --scene=rendering3dtest --animation-debug` では「ファー材質の編集」が出ないことを見る。
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 8、統合ブランチの取り込みを終えて完了）
+  - 実行時の `FurMaterialAsset` が材質とマップを読み、ファーの材質を作るか更新する。Rendering3DTest に「ファー材質の編集」の画面を足した（`--imgui` を付けたときだけ）。
+- Done: 統合ブランチを取り込み、動画の cook との衝突 10 ファイルを解いた。材質と動画の両方の処理を残し、材質の版は 3、動画と音声の版は統合ブランチの 4 のまま。`AssetKind` は Material = 8・Video = 10 で、9 は衝突形状のために空けてある。
+- 証拠（取り込みのコミット c878c64bb で回した）:
+  - `.harness/runs/20261227-141136/material-cook-check-merge.txt`: RelWithDebInfo の `AssetCook` を wine で回した材質の単体 cook 9 通り。結果も `cooked_hash` も取り込み前と同じ。sRGB の長さマップは失敗し、長さマップを焼き直すと材質の `cooked_hash` が `e788240fbd10eaf7` から `49445bb298ddb47b` に変わる。
+  - `.harness/runs/20261227-141136/material-video-check-merge.txt`: 材質と動画を同じ目録に足すと、どちらの順でも 2 行がそろう。相手のパッケージを `--out` に指定すると失敗し、前後で全ファイルの SHA-256 が同じ。
+- 未確認: `--asset-set` で材質を焼いた結果（この PC の wine では cook の前に止まる）、壊れた NVMAT を拒否する動き、実行時の読み込み、画面の操作と保存。どれもコードを読んで確かめた。
+- 人が見るときの見どころ: 既定の起動画面は変わらない。`Game.exe --scene=rendering3dtest --imgui` で「ファー材質の編集」を開き、材質を読み込んでスキンのスロットに割り当てる。値を動かすと見た目と更新番号（Revision）が変わり、「保存」で JSON が書かれ、シーンを離れると割り当てと濡れ度が元に戻ることを見る。`--animation-debug` だけではこの画面が出ないことも見る。
+- Notes: JSON の保存は開発ビルドだけで動く。Release で `--imgui` を付けると「保存」のボタンは出るが、「開発ビルドでのみ保存できます」と表示して保存しない。
+- Notes: 後続の G6-GR35-WET-CHECK-P1 が求める濡れの 8 つの値は、`phantom.furmat.json` にもう入っている。残りは `FurRendering.md` の 96 行の文の直しと、`--asset-set` の確かめ。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、cook 済みの材質を開くと「保存」が表示されますが、`FurMaterialAsset.cpp:383–385` で必ず失敗します。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる論理パスの `a.wav` と `b.wav` を同じ `--out one/a.nvpkg --manifest one/m.json` に順に書き出すと、両方とも成功し、目録に2行を残したまま最初の音声が上書きされます（`SingleAssetCook.cpp:1667–1678`、`iter-6.out.txt:205`）。
+- U14 実行時に sRGB のマップを受け付けず、材質の読み込みを失敗にする: 着地(直し 1 回)
+## 2026-12-27 G6-GR91-FUR-MATERIAL-ASSET（run 20261227-141136 の反復 9、sRGB のマップの差し戻しを直して完了）
+- Done: 実行時の `FurMaterialAsset` が、`albedo` 以外の枠（normal・length・flow・densityClump・region）に sRGB のテクスチャを受け付けなくなった。目録の登録形式はマップの読み込みを頼む前に、実際の形式は届いた後に調べ、sRGB なら材質を作る前・更新する前に `Failed` にする。理由には枠の名前・論理パス・線形の形式で焼き直すことが出る。`Docs/Architecture/NVMATv0.md` の実行時の節も合わせた。
+- 確かめ: `.harness/relay/G6-GR91-FUR-MATERIAL-ASSET.verify/verify-1.txt`（Debug の `AssetCook` と `Game`。exit=0、警告とエラーは 0 件）。Release は `FurMaterialAsset.cpp` のコンパイルだけを確かめた（`.harness/relay/G6-GR91-FUR-MATERIAL-ASSET-U14-verify.txt`。exit=0）。ctest は回さない決まり。実行時に拒否する動きはコードを追って確かめただけで、動かしてはいない。
+- 採った判断: 登録形式も調べるのは、Game の設定（`SetTreatSrgbTexturesAsLinear(true)`）では sRGB で焼いたものも線形の形式で上がり、実際の形式だけでは見分けられないため。ミップは焼くときに線形光で平均されているので、長さや向きの値がずれる。
+- 採った判断: `} // namespace ...` の終端コメントは `Docs/agent-guide/coding-style.md` の 23 行が求める書き方なので残した。
+- 人が見るときの見どころ: 反復 8 の見どころに加えて、`flow` のマップを `nvtex.v0.rgba8.srgb` で登録した目録で材質を読み込むと、「ファー材質の編集」に失敗の理由が出て、割り当て済みの見た目が変わらないことを見る。
+- Next: 無し（評価待ち）。
+
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定し、変換済みの材質を読み込むと「保存」が表示されますが、押すと必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: `AssetCook --kind audio` で異なる WAV に別々の論理パスを指定し、同じ `--out one/a.nvpkg --manifest one/m.json` へ順に変換すると、目録に 2 件が残ったまま最初の音声が上書きされます（`iter-6.out.txt:205`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: スロット 0 と 1 に同じ材質を個別に設定し、編集画面で 1 に別の材質を割り当てて「元に戻す」を押すと、1 の個別設定が消えます。その後 0 を変更すると 1 も変わります（`FurMaterialEditView.cpp:320,337`、`SkinnedMeshComponent.cpp:744–745`）。
+- G6-GR91-FUR-MATERIAL-ASSET 要起票: ImGui 有効の Release で `--scene=rendering3dtest --imgui` を指定して cook 済みの材質を読むと、「保存」を押せますが必ず失敗します（`FurMaterialEditView.cpp:484–496`、`FurMaterialAsset.cpp:410–412`）。

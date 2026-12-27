@@ -506,7 +506,7 @@ namespace NorvesLib::Tools::AssetCook
             {
                 const char* kinds[] =
                 {
-                    "texture", "model", "skeletal", "animation", "audio", "video", "raw"
+                    "texture", "model", "skeletal", "animation", "audio", "material", "video", "raw"
                 };
                 if (!OnlyKeys(defaultBudgets, kinds, sizeof(kinds) / sizeof(kinds[0])))
                 {
@@ -597,6 +597,10 @@ namespace NorvesLib::Tools::AssetCook
                 else if (entry.Kind == "video")
                 {
                     entry.EntryType = "Vid0";
+                }
+                else if (entry.Kind == "material")
+                {
+                    entry.EntryType = "Mat0";
                 }
                 else if (entry.Kind == "raw")
                 {

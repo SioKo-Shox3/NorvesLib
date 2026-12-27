@@ -7855,7 +7855,7 @@
 - notes: 確かめの対象は要件 GR103 の受け入れ確認の 5 行（ロードマップ 1466〜1470 行）のうち、Blender を起動するものと Game を起動するもの。盤面の決まりで `blender` を含む確かめは起動の扱い（実装の項目では回さない）。Cycles は CPU で回す（GPU を取り合わない）が、6 万三角形のベイクは CPU を長く使うので、利用者がほかのアプリを使っていない時に回す。四足の設定 `Scripts/Blender/configs/dog_trellis2_unirig.json`（入力・ドナー・関節名の対応表・しきい値）はこの項目で作る（git に入れてよいのは設定だけで、`Y:/AI` の資産と出力は入れない。Handoff.md 4 節の「生成 AI の実物はリポジトリに入れない」）。UniRig の骨格は 14 関節と粗い（ロードマップ 1346 行）ので、quadruped_v1 の必須 role に足りない分は validate の報告に出るのが正しい動き（そのときは対応表で埋められる分だけ埋め、残りを記録する）。UNCERTAIN: (4) の再生で、`Scripts/Test-M9World.ps1` には資産を差し替える引数が無い（param は 3〜12 行で Configuration・BuildDirectory・TimeoutSeconds・ContractOnly・ReviewContract・LegacyNvskelCompare・EvidenceDir だけ）。`--animation-debug` の場面か M9 の世界が読む論理パスを `Game/GameModes/Rendering3DTest/AnimationDebugScene.cpp`・`M9WorldSkeletal.cpp` で確かめ、同じ論理パスで四足を別の manifest に cook して `--texture-asset-root`・`--texture-asset-manifest` で差し替える（`Scripts/CaptureScene.ps1 -Scene rendering3dtest -GameArgs animation-debug,...` の形）。差し替えられなければ、その事実を記録して (4) を G9 以降の四足の取り込みへ回す。要件 `#### GR103`。
 
 ## G6-GR91-FUR-MATERIAL-ASSET: ファーの材質を .furmat.json から cook 済みの資産（AssetKind::Material・Mat0・nvmat.v0.fur）にし、実行時に読んでマップ 4 枚と材質を作り、ImGui で値を調整して保存できるようにする
-- status: todo
+- status: done
 - after: G6-GR91-FUR-MATERIAL-DATA, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR91
 - needs-gr: GR96, GR78
@@ -8177,7 +8177,7 @@
 - notes: ロードマップ 2940〜2942・2981〜2983 行、要件 `#### GR95` の段階 A の 1〜3・8。今のコード: `CookWaveToNvaud`(`AudioCooker.cpp:60`)、RIFF の一致(`:79-83`)、16 バイトの fmt(`:111-117`)。ロードマップが書く `Main.cpp` の行(`:1679-1690`・`:2193`・`:2264`)は古い。今の `Main.cpp` は 713 行で、音の cook は `SingleAssetCook.cpp:1145-1182`、entry type の検査は `:1446`、asset-set の既定は `TextureAssetSetSpec.cpp:349`。ロードマップ 2941 行が「着手時に決める」とした入口の緩めは、v1 の経路だけで緩め v0 は今のままと決めた(v0 の出力と既存の試験を動かさないため)。8bit は拒否に揃える(2941 行)。`CookerRevisions.h` は G2-GR96-COOKER-REVISION が作るファイルで、名前が違えばそちらに合わせる。`TextureManagedCliTest` は cook のロックの待ちの環境変数を持つ(`Test/Core/Asset/CMakeLists.txt:346-355`)ので、asset-set を回すケースはその試験か同じ環境を付けた試験に入れる。共有の `CMakeLists.txt` は差分を小さくする。試験を足す前に `Docs/Testing.md` の 3 点を書く。危険地帯: アセットの形式の書き手なので評価者を通す。やらないこと: モノ化・トリム・ラウドネス・ループの設定(G16-GR95-IMPORT-SETTINGS)、FLAC・MP3・OGG の入力。
 
 ## G16-GR95-IMPORT-SETTINGS: 取り込み設定(`<ソース>.import.json` の audio 節)でモノ化・無音のトリム・ラウドネスの正規化・ループ点とクロスフェード・音量と分類を指定でき、cook のログとレポートに測った値を出す
-- status: todo
+- status: done
 - after: G16-GR95-WAV-IMPORT, G2-GR96-MODEL-ANALYSIS, G2-GR96-GENERATORS, G2-GR96-COOKER-REVISION
 - gr: GR95
 - needs-gr: GR78, GR96
@@ -11705,3 +11705,12 @@ TASK にした理由（判断の根拠）:
 - effort: high
 - from: G14-GR127-VIDEO-COOK
 - notes: 4 つの提案は同じ不具合。記録は `/home/kawamon/.slots/NorvesLib-1/.harness/runs/20261227-141236/wine-guard-G14-GR127-VIDEO-COOK-U6.txt` の case 13（2505〜2586 行）。`Audio/Test/sample.wav` と `Audio/Test/other.wav` を同じ `--out`・`--manifest`・`--entry` で続けて cook すると、2 回とも終了コード 0 になる。manifest の 2 行が同じ `sample.nvpkg` を指し、1 本目の行の `cooked_hash`（2de72f51df28e88f）は、2 本目で上書きされた中身と合わない。コードを読んで確かめた事実: 既存の manifest に行を足す `BuildMergedManifestJson` は、`SingleAssetCook.cpp` の `CookAudioAsset`・`CookWorldAsset`・`CookGrassFieldAsset`・`CookScatterAsset`・`CookEmbeddedModelAssets` と、`NavCooker.cpp` のナビの cook から呼ばれる。このうち残す行の package との重なりを調べるのは `CookEmbeddedModelAssets` だけ（`SingleAssetCook.cpp:635-663`）で、比べ方はこれに倣える。動画は `PrepareCookOutputPlan` に既存の manifest を渡して断っている。この関数は出力先を ASCII のパスに限るので、音声と world には使わない（今通る非 ASCII のフォルダへの出力が失敗するようになる）。raw・texture・画像を内蔵しない NVMESH v0・骨格 v0 の単体の cook は、manifest を 1 件だけの内容で書き直すので、2 行が同じ package を指す状態にはならず、対象に含めない。`Scripts/CookAssets.ps1` は項目ごとに一時の manifest を消してから cook するので、この検査には掛からない。`AssetCookOutput.cpp` は同じ台本の地形の印の元に入っているため、変更の後の最初の実行で地形の項目が焼き直しになる（ソースを変えたときの決まりどおりの動き）。
+
+## G16-GR95-IMPORT-SETTINGS-P1: 音の取り込み設定で `gain_db` に `-0` を書いても、`0` と同じバイト列の NVAUD v1 を出す
+- status: todo
+- done-when: (1) `Tools/AssetCook/AudioCooker.cpp` の `CookWaveToNvaudV1` が、float に変換した後のゲインが 0 と等しいとき（`-0.0` を含む）は `+0.0f` に直してから、ヘッダの `GainDb` へ書く。同じ WAV で `audio.gain_db` だけを `0`・`0.0`・`-0`・`-0.0` に変えたとき、`source_hash` に加えて、ヘッダの `GainDb` のビット列（`0x00000000`）、NVAUD の全バイト、`cooked_hash`、`AUDIO_COOK` の行の `gain_db` の表示も同じになることを、コードを追って確かめ `PROGRESS.md` に書く。(2) 0 以外の `gain_db` と、`gain_db` を省いたときの出力のバイト列は変えない。`source_hash` の計算（`ImportSettings.cpp` の正規化）も変えない。(3) 出力のバイト列が変わる入力があるので、`Tools/AssetCook/CookerRevisions.h` の `Audio` を、着手した時点の値から 1 上げる。(4) `Docs/Architecture/NVAUDv1.md` の `GainDb` の書き出しの説明に、`-0` を `+0` にそろえて書くことを足す。(5) Debug の `AssetCook` のビルドが通る。
+- verify: `cmake --build build --config Debug --target AssetCook -- /m:1`
+- paths: Tools/AssetCook/AudioCooker.cpp, Tools/AssetCook/CookerRevisions.h, Docs/Architecture/NVAUDv1.md, TASKS.md, PROGRESS.md
+- from: G16-GR95-IMPORT-SETTINGS
+- effort: medium
+- notes: 原因: `source_hash` に入れる値は `ImportSettings.cpp:95` の `AppendDouble` が `-0` を `+0` にそろえるが、ヘッダに書く値は `AudioCooker.cpp:95` で `settings.GainDb` を float に変換するだけなので、`AudioCooker.cpp:121` で符号ビットが残る。`Docs/Architecture/ImportSettings.md:189` は `-0` を `+0` にそろえると定めている。書いた後の照合（`decoded.GainDb != gainDb`）は `-0` と `+0` を等しいとみなすため、この食い違いを見つけられない。読み込み側（`CookedAudioLoader.cpp`）は変えない。G16-GR74-VORBIS-COOK も同じ `AudioCooker.cpp` と `CookerRevisions.h` を書き換える。先に統合されていて Vorbis の書き出しも `GainDb` を書いていれば、同じ直しをそこにも当てる。試験は作らない・回さない。アセットの形式の書き手（危険地帯）なので評価者を通す。

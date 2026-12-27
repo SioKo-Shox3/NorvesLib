@@ -1,7 +1,9 @@
 ﻿#include "CookOutputPackage.h"
+#include "AudioMeasure.h"
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
 #include "Asset/CookedAudioFormat.h"
+#include "Asset/CookedFurMaterialFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
 #include "Asset/CookedTextureFormat.h"
@@ -194,6 +196,15 @@ namespace NorvesLib::Tools::AssetCook
                         parsed.Texture.ColorSpace == color) ||
                        Fail(error, "texture_payload_mismatch");
             }
+            if (row.Kind == AssetKind::Material)
+            {
+                if (!Equal(format, CookedFurMaterialFormatV0::ManifestFormat) ||
+                    row.EntryType != CookedFurMaterialFormatV0::PackageEntryType)
+                {
+                    return Fail(error, "material_profile_mismatch");
+                }
+                return ParseCookedFurMaterial(payload).Succeeded() || Fail(error, "material_payload_mismatch");
+            }
             if (row.Kind == AssetKind::Audio)
             {
                 const bool bV0 = Equal(format, "nvaud.v0.pcm16") && row.EntryType == CookedAudioFormatV0::EntryType;
@@ -204,10 +215,16 @@ namespace NorvesLib::Tools::AssetCook
                     return Fail(error, "audio_profile_mismatch");
                 }
                 const auto parsed = ParseCookedAudio(payload);
-                return (parsed.Succeeded() && parsed.Audio.BitsPerSample == 16 &&
-                        parsed.Audio.FormatVersion == row.CookedVersion &&
-                        (!bV1 || parsed.Audio.Codec == CookedAudioCodec::Pcm16)) ||
-                       Fail(error, "audio_payload_mismatch");
+                const auto& audio = parsed.Audio;
+                if (!parsed.Succeeded() || audio.BitsPerSample != 16 || audio.FormatVersion != row.CookedVersion ||
+                    (bV1 && audio.Codec != CookedAudioCodec::Pcm16))
+                {
+                    return Fail(error, "audio_payload_mismatch");
+                }
+                metrics.Audio.Measurement = MeasurePcm16(audio.GetPcmBytes(), audio.ChannelCount, audio.SampleRate,
+                                                         audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
+                metrics.Audio.bAnalyzed = true;
+                return true;
             }
             if (row.Kind == AssetKind::Video)
             {

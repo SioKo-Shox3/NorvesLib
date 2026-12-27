@@ -1,12 +1,15 @@
 ﻿#include "AudioCooker.h"
 
 #include "AudioImporter.h"
+#include "AudioProcessing.h"
 #include "Asset/AssetBlob.h"
 #include "Asset/AssetManifest.h"
 #include "Asset/AssetPackageFormat.h"
 #include "Asset/CookedAudioFormat.h"
 #include "Container/Span.h"
+#include "Resource/AudioImportSettings.h"
 
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -54,15 +57,26 @@ namespace NorvesLib::Tools::AssetCook
             return std::memcmp(data, text, 4) == 0;
         }
 
+        AudioMeasurement MeasureCookedAudio(const Core::Asset::CookedAudioData& audio)
+        {
+            return MeasurePcm16(audio.GetPcmBytes(), audio.ChannelCount, audio.SampleRate,
+                                audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
+        }
+
         bool CookWaveToNvaudV1(const uint8_t* sourceData, size_t sourceSize,
+                               const Core::AssetImport::AudioImportSettings& settings,
                                AudioCookResult& outResult, Core::Container::AnsiString& outError)
         try
         {
             using namespace Core::Asset::CookedAudioFormatV1;
             ImportedAudio audio;
+            AudioProcessingReport processing;
             Core::Container::VariableArray<uint8_t> pcm;
             if (!ImportWave(sourceData, sourceSize, audio, outError) ||
+                !ApplyAudioLoopSettings(audio, settings, outError) ||
                 !ResampleImportedAudio(audio, outError) ||
+                !ProcessImportedAudio(audio, settings, processing, outError) ||
+                !FinalizeAudioLoop(audio, settings, outError) ||
                 !QuantizeImportedAudioToPcm16(audio, pcm, outError))
             {
                 return false;
@@ -78,7 +92,9 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            // ゲイン、カテゴリ、エンコーダ遅延、予約欄と未使用のループ欄はゼロにする。
+            const float gainDb = static_cast<float>(settings.GainDb);
+            const auto category = static_cast<Core::Asset::CookedAudioCategory>(settings.Category);
+            // エンコーダ遅延、予約欄と未使用のループ欄はゼロにする。
             bytes.assign(HeaderSize + pcm.size(), 0);
             std::memcpy(bytes.data() + HeaderOffset::Magic, Magic, MagicSize);
             WriteLe32(bytes, HeaderOffset::HeaderSize, static_cast<uint32_t>(HeaderSize));
@@ -101,12 +117,15 @@ namespace NorvesLib::Tools::AssetCook
             WriteLe16(bytes, HeaderOffset::ChannelCount, channelCount);
             WriteLe16(bytes, HeaderOffset::BitsPerSample, 16);
             WriteLe16(bytes, HeaderOffset::BlockAlignment, blockAlignment);
+            WriteLe16(bytes, HeaderOffset::Category, static_cast<uint16_t>(category));
+            WriteLe32(bytes, HeaderOffset::GainDb, std::bit_cast<uint32_t>(gainDb));
             std::memcpy(bytes.data() + HeaderSize, pcm.data(), pcm.size());
 
             const auto parsed = Core::Asset::ParseCookedAudioV1(Core::Asset::AssetBlob::CopyBytes(
                 Core::Container::Span<const uint8_t>(bytes.data(), bytes.size())));
             const auto& decoded = parsed.Audio;
             if (!parsed.Succeeded() || decoded.Codec != Core::Asset::CookedAudioCodec::Pcm16 ||
+                decoded.GainDb != gainDb || decoded.Category != category ||
                 decoded.TotalFrames != audio.FrameCount || decoded.SampleRate != audio.SampleRate ||
                 decoded.ChannelCount != channelCount || decoded.HasLoop != audio.bHasLoop ||
                 decoded.LoopStartFrame != audio.LoopStartFrame || decoded.LoopEndFrame != audio.LoopEndFrame)
@@ -118,7 +137,15 @@ namespace NorvesLib::Tools::AssetCook
             outResult.EntryType = EntryType;
             outResult.EntryTypeText = Core::Asset::FormatAssetPackageFourCCText(EntryType);
             outResult.CookedVersion = VersionMajor;
-            outResult.SourceHash = Core::Asset::ComputeAssetPackagePayloadHash(sourceData, sourceSize);
+            outResult.SourceHash = Core::AssetImport::AppendAudioImportSettingsHash(
+                Core::Asset::ComputeAssetPackagePayloadHash(sourceData, sourceSize), settings);
+            outResult.Measurement = MeasureCookedAudio(decoded);
+            outResult.ClippedSamples = audio.ClippedSamples;
+            outResult.TrimmedFrames = processing.TrimmedFrames;
+            outResult.bNormalized = processing.bNormalized;
+            outResult.NormalizeGainDb = processing.NormalizeGainDb;
+            outResult.GainDb = decoded.GainDb;
+            outResult.Category = decoded.Category;
             outResult.SampleRate = audio.SampleRate;
             outResult.ChannelCount = channelCount;
             outResult.BlockAlignment = blockAlignment;
@@ -147,6 +174,7 @@ namespace NorvesLib::Tools::AssetCook
     bool CookWaveToNvaud(const uint8_t* sourceData,
                          size_t sourceSize,
                          Core::Container::AnsiStringView format,
+                         const Core::AssetImport::AudioImportSettings& settings,
                          AudioCookResult& outResult,
                          Core::Container::AnsiString& outError)
     {
@@ -154,11 +182,16 @@ namespace NorvesLib::Tools::AssetCook
         outError.clear();
         if (format == Core::Container::AnsiStringView(Core::Asset::CookedAudioFormatV1::ManifestFormatPcm16))
         {
-            return CookWaveToNvaudV1(sourceData, sourceSize, outResult, outError);
+            return CookWaveToNvaudV1(sourceData, sourceSize, settings, outResult, outError);
         }
         if (!IsSupportedAudioCookFormat(format))
         {
             outError = "unsupported audio cook format";
+            return false;
+        }
+        if (settings.IsPresent())
+        {
+            outError = "audio_settings_require_v1: audio 節に設定を指定するには nvaud.v1.pcm16 を使用してください。";
             return false;
         }
         if (sourceData == nullptr || sourceSize < 12 ||
@@ -301,6 +334,7 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         outResult.SourceHash = Core::Asset::ComputeAssetPackagePayloadHash(sourceData, sourceSize);
+        outResult.Measurement = MeasureCookedAudio(parsed.Audio);
         outResult.SampleRate = sampleRate;
         outResult.ChannelCount = channelCount;
         outResult.BlockAlignment = blockAlignment;
