@@ -591,7 +591,7 @@ namespace NorvesLib::Tools::AssetCook
             return protect;
         }
 
-        double BoundingBoxDiagonal(Span<const MeshRepairVertex> vertices)
+        double BoundingBoxDiagonal(Span<const MeshRepairVertex> vertices, bool (&bFlat)[3])
         {
             double squared = 0;
             for (size_t axis = 0; axis < 3; ++axis)
@@ -602,6 +602,7 @@ namespace NorvesLib::Tools::AssetCook
                     low = std::min(low, vertex.Position[axis]);
                     high = std::max(high, vertex.Position[axis]);
                 }
+                bFlat[axis] = low == high;
                 const double length = static_cast<double>(high) - low;
                 squared += length * length;
             }
@@ -609,8 +610,8 @@ namespace NorvesLib::Tools::AssetCook
         }
 
         bool SimplifyGroups(const MeshRepairResult& mesh, Span<const uint32_t> positions, uint32_t positionCount,
-                            double diagonal, const MeshSimplifyOptions& options, MeshSimplifyReport& report,
-                            CookSimplifyResult& simplified, AnsiString& error)
+                            double diagonal, const bool (&bFlat)[3], const MeshSimplifyOptions& options,
+                            MeshSimplifyReport& report, CookSimplifyResult& simplified, AnsiString& error)
         {
             const uint32_t count = report.Input.TriangleCount;
             report.TargetTriangleCount = options.TargetTriangles != 0 ? options.TargetTriangles :
@@ -636,9 +637,11 @@ namespace NorvesLib::Tools::AssetCook
             params.Attributes.reserve(vertexCount * params.AttributeCount);
             for (const auto& vertex : mesh.Vertices)
             {
-                for (double coordinate : vertex.Position)
+                // 全頂点で座標が同じ軸は 0 にして、拡大時のオーバーフローを防ぐ。
+                for (size_t axis = 0; axis < 3; ++axis)
                 {
-                    xyz.push_back(static_cast<float>(std::ldexp(coordinate, -exponent)));
+                    const double coordinate = vertex.Position[axis];
+                    xyz.push_back(bFlat[axis] ? 0.0f : static_cast<float>(std::ldexp(coordinate, -exponent)));
                 }
                 params.Attributes.insert(params.Attributes.end(), vertex.Normal, vertex.Normal + 3);
                 params.Attributes.insert(params.Attributes.end(), vertex.TexCoord, vertex.TexCoord + 2);
@@ -826,9 +829,10 @@ namespace NorvesLib::Tools::AssetCook
                 VariableArray<uint8_t> removed(result.Report.Input.TriangleCount, 0);
                 Compact(mesh, attributes, removed, welded);
             }
-            diagonal = BoundingBoxDiagonal(welded.Vertices);
+            bool bFlat[3]{};
+            diagonal = BoundingBoxDiagonal(welded.Vertices, bFlat);
             CookSimplifyResult simplified;
-            if (!SimplifyGroups(welded, positions, positionCount, diagonal, options, result.Report, simplified, error) ||
+            if (!SimplifyGroups(welded, positions, positionCount, diagonal, bFlat, options, result.Report, simplified, error) ||
                 !AssembleGroups(welded, simplified.Indices, result, error))
             {
                 return false;

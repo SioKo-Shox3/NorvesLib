@@ -92,7 +92,7 @@ typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固�
 
 `lod` と `attributeWeights` は object とする。未知のキーは `UnknownField`、重複は `DuplicateField`、型違いは `InvalidType`、値の範囲や目標の指定に誤りがあれば `InvalidValue` になる。
 
-`maxError` は誤差の上限を境界ボックスの対角の長さに対する比で指定する。上限に達すると簡略化を終え、三角形数が目標まで減っていなくても cook は成功する。
+`maxError` は誤差の上限を境界ボックスの対角の長さに対する比で指定する。上限に達すると簡略化を終え、三角形数が目標まで減っていなくても cook は成功する。この上限を保証するのは、簡略化直前のメッシュで境界ボックスの対角の長さが 1e-6 以上 1e6 以下、座標の絶対値が 1e6 以下の場合に限る（範囲は仮の値）。
 `lockBoundary` が `true` なら、開いた縁の頂点を動かさない。`permissive` が `true` なら、UV などの継ぎ目をまたぐ頂点の統合を許す。
 
 骨格の cook と実行時の骨格読み込みでは中身のある `lod` を拒否する。
