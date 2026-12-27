@@ -2,6 +2,7 @@
 #include "AudioMeasure.h"
 #include "CookRigPayload.h"
 #include "CookReferenceValues.h"
+#include "VorbisImporter.h"
 #include "Asset/CookedAudioFormat.h"
 #include "Asset/CookedMeshFormat.h"
 #include "Asset/CookedSkeletalFormat.h"
@@ -198,20 +199,37 @@ namespace NorvesLib::Tools::AssetCook
             if (row.Kind == AssetKind::Audio)
             {
                 const bool bV0 = Equal(format, "nvaud.v0.pcm16") && row.EntryType == CookedAudioFormatV0::EntryType;
-                const bool bV1 = Equal(format, CookedAudioFormatV1::ManifestFormatPcm16) &&
-                                 row.EntryType == CookedAudioFormatV1::EntryType;
-                if (!bV0 && !bV1)
+                const bool bV1Pcm16 = Equal(format, CookedAudioFormatV1::ManifestFormatPcm16) &&
+                                      row.EntryType == CookedAudioFormatV1::EntryType;
+                const bool bVorbis = Equal(format, CookedAudioFormatV1::ManifestFormatVorbis) &&
+                                     row.EntryType == CookedAudioFormatV1::EntryType;
+                if (!bV0 && !bV1Pcm16 && !bVorbis)
                 {
                     return Fail(error, "audio_profile_mismatch");
                 }
                 const auto parsed = ParseCookedAudio(payload);
                 const auto& audio = parsed.Audio;
-                if (!parsed.Succeeded() || audio.BitsPerSample != 16 || audio.FormatVersion != row.CookedVersion ||
-                    (bV1 && audio.Codec != CookedAudioCodec::Pcm16))
+                if (!parsed.Succeeded() || audio.FormatVersion != row.CookedVersion)
                 {
                     return Fail(error, "audio_payload_mismatch");
                 }
-                metrics.Audio.Measurement = MeasurePcm16(audio.GetPcmBytes(), audio.ChannelCount, audio.SampleRate,
+                DecodedVorbis decoded;
+                if (bVorbis)
+                {
+                    if (audio.Codec != CookedAudioCodec::Vorbis ||
+                        !DecodeVorbisPcm16(audio.GetEncodedBytes(), decoded, error) ||
+                        decoded.FrameCount != audio.TotalFrames || decoded.SampleRate != audio.SampleRate ||
+                        decoded.ChannelCount != audio.ChannelCount)
+                    {
+                        return Fail(error, "audio_payload_mismatch");
+                    }
+                }
+                else if (audio.BitsPerSample != 16 || (bV1Pcm16 && audio.Codec != CookedAudioCodec::Pcm16))
+                {
+                    return Fail(error, "audio_payload_mismatch");
+                }
+                const auto pcm = bVorbis ? decoded.GetPcmBytes() : audio.GetPcmBytes();
+                metrics.Audio.Measurement = MeasurePcm16(pcm, audio.ChannelCount, audio.SampleRate,
                                                          audio.HasLoop, audio.LoopStartFrame, audio.LoopEndFrame);
                 metrics.Audio.bAnalyzed = true;
                 return true;
@@ -288,7 +306,8 @@ namespace NorvesLib::Tools::AssetCook
             const uint32_t version =
                 (expected.Kind == AssetKind::Model && Equal(expected.Format, "nvmesh.v1.mesh3d.pnt.u32.clustered")) ||
                         (expected.Kind == AssetKind::Audio &&
-                         Equal(expected.Format, CookedAudioFormatV1::ManifestFormatPcm16)) ||
+                         (Equal(expected.Format, CookedAudioFormatV1::ManifestFormatPcm16) ||
+                          Equal(expected.Format, CookedAudioFormatV1::ManifestFormatVorbis))) ||
                         Equal(expected.Format, "nvskel.v1.skeleton") ||
                         Equal(expected.Format, "nvskel.v1.skinmesh.pnujiw.u32") ||
                         Equal(expected.Format, "nvskel.v1.clips")
