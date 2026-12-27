@@ -857,6 +857,8 @@ namespace NorvesLib::FileStream
             sourcePath = m_SourcePathAnsi;
         }
 
+        // AssetCook の自己検証ではこの Blob を解析に渡してファイル内部のハッシュまで確かめるため、
+        // MarkPackageVerified で検証済みの印を付けない。
         return Core::Asset::AssetBlob::FromOwnedRange(storage, matchedEntry.DataOffset, matchedEntry.StoredSize, sourcePath);
     }
 

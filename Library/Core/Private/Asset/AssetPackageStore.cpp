@@ -184,7 +184,11 @@ namespace NorvesLib::Core::Asset
         if (headerSize < AssetPackageFormatV1::MagicSize ||
             std::memcmp(header, AssetPackageFormatV1::Magic, AssetPackageFormatV1::MagicSize) != 0)
         {
-            result.Failure = AssetPackageOpenFailure::NotIndexed;
+            constexpr size_t MagicPrefixSize = 4;
+            const bool bHasMagicPrefix = headerSize >= MagicPrefixSize &&
+                std::memcmp(header, AssetPackageFormatV1::Magic, MagicPrefixSize) == 0;
+            result.Failure = bHasMagicPrefix ? AssetPackageOpenFailure::ParseFailed
+                                             : AssetPackageOpenFailure::NotIndexed;
             return {};
         }
         const uint64_t prefixSize = PackageIndex::GetRequiredPrefixSize({header, headerSize});
@@ -273,26 +277,25 @@ namespace NorvesLib::Core::Asset
                 result.Failure = AssetPackageOpenFailure::EntryMissing;
                 return result;
             }
-            if (result.Entry.PayloadHash != expectedCookedHash)
-            {
-                result.Failure = AssetPackageOpenFailure::HashMismatch;
-                return result;
-            }
+            const bool bHashMismatch = result.Entry.PayloadHash != expectedCookedHash;
+            const bool bReturnPayload = bReadPayload && !bHashMismatch;
             auto* const verification = verifyMode == AssetVerifyMode::None
                                            ? nullptr : &package->GetVerification(result.Entry);
-            if (!bReadPayload)
+            if (!bReturnPayload)
             {
-                if (!verification)
-                {
-                    return result;
-                }
+                bool bNeedsVerification = verification != nullptr;
                 if (verifyMode == AssetVerifyMode::IndexOnly)
                 {
                     Thread::ScopedLock lock(verification->Mutex);
-                    if (verification->bVerified)
+                    bNeedsVerification = !verification->bVerified;
+                }
+                if (!bNeedsVerification)
+                {
+                    if (bHashMismatch)
                     {
-                        return result;
+                        result.Failure = AssetPackageOpenFailure::HashMismatch;
                     }
+                    return result;
                 }
             }
 
@@ -341,9 +344,13 @@ namespace NorvesLib::Core::Asset
                     verification->bVerified = true;
                 }
             }
-            if (!bReadPayload)
+            if (!bReturnPayload)
             {
                 result.Blob = AssetBlob::Invalid();
+            }
+            if (bHashMismatch)
+            {
+                result.Failure = AssetPackageOpenFailure::HashMismatch;
             }
             return result;
         }

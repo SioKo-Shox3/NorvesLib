@@ -62,15 +62,17 @@ namespace NorvesLib::Core::Asset
                                                             uint64_t maxPackageBytes = UINT64_MAX) const;
         void SetPackageReadMode(AssetPackageReadMode mode) noexcept { m_PackageReadMode = mode; }
         [[nodiscard]] AssetPackageReadMode GetPackageReadMode() const noexcept { return m_PackageReadMode; }
-        // 索引方式の検証方針。WholeFile と索引の対象外の形式は従来どおり全体を検証する。
+        // Indexed でエントリの中身を検証する条件を設定する。先頭が NVPK で識別子が壊れていれば、
+        // ヘッダだけを読んで失敗する。先頭が NVPK でない旧形式と WholeFile では全体を読んで検証する。
         void SetVerifyMode(AssetVerifyMode mode) noexcept { m_VerifyMode = mode; }
         [[nodiscard]] AssetVerifyMode GetVerifyMode() const noexcept { return m_VerifyMode; }
 
-        // クック済みのエントリの位置だけを返す。Indexed の None では中身を読まない。
-        // IndexOnly は未検証のエントリの初回だけ、Full は毎回、中身を読んで検証する。
-        // WholeFile または索引の対象外の形式ではパッケージ全体を読んで検証する。
-        // 検証で破損を検出したときや、位置を解決できないときは false を返す。
-        // ばらのファイルを使う場合やエントリが圧縮されている場合も false を返す。
+        // クック済みのエントリの位置だけを返す。マニフェストにクック済みの参照がなければ、
+        // ファイルを開かずに false を返す。失敗時は outRange を変更しない。
+        // Indexed では、先頭が NVPK で識別子が壊れているときはヘッダだけを読んで false を返す。
+        // 索引がある場合、None は中身を読まない。IndexOnly は未検証のときだけ、Full は毎回検証する。
+        // 先頭が NVPK でない旧形式と WholeFile ではパッケージ全体を読んで検証する。
+        // 破損を検出した場合やエントリが圧縮されている場合も false を返す。
         // その後のタイルごとの範囲読みでは検証しない。
         [[nodiscard]] bool TryResolveCookedRange(Container::AnsiStringView logicalPath,
                                                  AssetKind kind,

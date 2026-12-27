@@ -33,6 +33,8 @@ namespace NorvesLib::Core::Asset
     /**
      * @brief 索引はスナップショットの間キャッシュし、ハンドルは LRU の容量までしか開かない。
      * 読み込み中に LRU から外れたソースは、その読み込みが終わるまで呼び出し側が保持する。
+     * OpenEntry と FindEntry で中身を検証するときは、中身と索引の不一致（ParseFailed）を
+     * 索引とマニフェストの不一致（HashMismatch）より先に返す。
      */
     class AssetPackageStore
     {
@@ -44,7 +46,7 @@ namespace NorvesLib::Core::Asset
                                                        AssetVerifyMode verifyMode,
                                                        uint64_t maxPackageBytes);
         // 索引とマニフェストのハッシュを照合し、エントリの位置だけを返す。
-        // None は中身を読まない。IndexOnly は未検証のエントリの初回だけ、
+        // None は中身を読まない。IndexOnly は未検証のときだけ、
         // Full は毎回、エントリの中身を読んで検証する。
         [[nodiscard]] AssetPackageOpenResult FindEntry(const Container::AnsiString& resolvedPath,
                                                        Container::AnsiStringView entryName,

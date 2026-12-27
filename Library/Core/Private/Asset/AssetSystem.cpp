@@ -12,6 +12,8 @@ namespace NorvesLib::Core::Asset
 {
     namespace
     {
+        constexpr char CookedEntryUnavailableReason[] = "クック済みのエントリが使えない";
+
         using LoadProfileClock = std::chrono::steady_clock;
 
         LoadProfileClock::time_point LoadProfileNow()
@@ -497,6 +499,14 @@ namespace NorvesLib::Core::Asset
                                             Container::AnsiStringView variant) const
     {
         const AssetManifestResolveResult manifest = FindCookedVariant(logicalPath, kind, variant);
+        if (manifest.ShouldUseLooseFallback())
+        {
+            if (pOutReason != nullptr)
+            {
+                *pOutReason = CookedEntryUnavailableReason;
+            }
+            return false;
+        }
         if (m_PackageReadMode == AssetPackageReadMode::WholeFile || !manifest.ShouldUseCooked())
         {
             const AssetResolveResult resolved =
@@ -537,7 +547,7 @@ namespace NorvesLib::Core::Asset
         {
             if (pOutReason != nullptr)
             {
-                *pOutReason = resolved.Reason.empty() ? Container::AnsiString("クック済みのエントリが使えない")
+                *pOutReason = resolved.Reason.empty() ? Container::AnsiString(CookedEntryUnavailableReason)
                                                       : resolved.Reason;
             }
             return false;
