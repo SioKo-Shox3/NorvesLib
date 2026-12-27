@@ -20405,3 +20405,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - U2 NVVID v0 の形式の定義と読み込みを Core に足す: 着地(直し 0 回)
 - U3 IVF を NVVID に詰める VideoCooker と cooker の版を足す: 着地(直し 0 回)
 - U4 AssetCook の単体の cook に --kind video を足す: 着地(直し 0 回)
+- U5 一括 cook(--asset-set)で video を扱い、タスクの verify を通す: 着地(直し 0 回)

@@ -9,6 +9,7 @@
 #include "CookOutputPaths.h"
 #include "AssetCookLegacyOptions.h"
 #include "MeshCooker.h"
+#include "VideoCooker.h"
 #include "Asset/AssetPath.h"
 #include <charconv>
 #include <algorithm>
@@ -237,6 +238,10 @@ namespace NorvesLib::Tools::AssetCook
                 }
                 primary.SourceHash = fingerprint.SourceHash;
                 primary.CookedVersion = r.Format == "nvmesh.v1.mesh3d.pnt.u32.clustered" ? 1u : 0u;
+            }
+            else if (primary.Kind == AssetKind::Video)
+            {
+                primary.SourceHash = ComputeVideoCookSourceHash(bytes.data(), bytes.size(), r.Format, r.Video);
             }
             if (!AddExpected(plan, std::move(primary), r.PackagePath, error))
             {
