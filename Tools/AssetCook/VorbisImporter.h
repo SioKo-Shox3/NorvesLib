@@ -21,4 +21,4 @@ namespace NorvesLib::Tools::AssetCook
 
     [[nodiscard]] bool DecodeVorbisPcm16(Core::Container::Span<const uint8_t> oggBytes, DecodedVorbis& outAudio,
                                          Core::Container::AnsiString& outError);
-} // namespace NorvesLib::Tools::AssetCook
+}

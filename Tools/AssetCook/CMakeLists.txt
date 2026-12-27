@@ -126,6 +126,8 @@ add_library(AssetCookLib STATIC
     AudioProcessing.h
     VorbisImporter.cpp
     VorbisImporter.h
+    VorbisPageCheck.cpp
+    VorbisPageCheck.h
     VideoCooker.cpp
     VideoCooker.h
     MeshCooker.cpp

@@ -91,7 +91,9 @@ asset-set の spec v2 では `kind` に `audio` を指定し、`format` に上�
 | `audio_vorbis_open_failed` | Ogg Vorbis を開けない。ページの破損や欠落、複数のストリーム、末尾の余分なバイト、未対応の符号化方式などがある |
 | `audio_vorbis_channels` | 開いた音声のチャンネル数が 1 でも 2 でもない |
 | `audio_vorbis_sample_rate` | 開いた音声のサンプルレートが 44100 Hz でも 48000 Hz でもない |
-| `audio_vorbis_start_offset` | 先頭からの復号とシークで再生位置がずれる。音声の開始位置が 0 でない |
+| `audio_vorbis_start_offset` | 音声の開始位置が 0 でない。最初の音声ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない |
+| `audio_vorbis_page_position` | 2 ページ目以降の音声ページか最終ページに書かれた終了位置が、そこまでの音声パケットのフレーム数と合わない。最終ページでは、最後の音声パケットに収まる末尾の切り詰めだけを認める |
+| `audio_vorbis_packet_invalid` | 音声パケットのブロックの種類を読み取れないか、前後のパケットと食い違う |
 | `audio_vorbis_decode_failed` | 全フレームを復号できないか、復号したサンプル数が配列の上限を超える |
 | `audio_vorbis_out_of_memory` | 復号または NVAUD の作成に必要なメモリを確保できない |
 | `audio_size_overflow` | ヘッダを含む NVAUD のサイズが配列の上限を超える |
