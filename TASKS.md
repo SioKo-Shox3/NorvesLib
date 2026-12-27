@@ -9386,7 +9386,7 @@
   選定課題 G17-S5（cook 専用の節の loose での扱い）: 修復・簡略化は meshoptimizer を使う cook 専用の処理で、loose（Game に meshoptimizer を入れない）では行わず、警告を出して読み続ける。理由: 拒否にすると同じ sidecar で loose の確認ができなくなる。黙って無視しない規約（`ImportSettings.md:32`）は警告で満たす。G2 の `G2-GR96-MODEL-ANALYSIS`（同じ `CookBatchReport` を触る）・`G2-GR96-COOKER-REVISION`（model の cooker の版。この項目は出力を変えるので model の版を上げて表を直す）・`G2-GR78-SIDECAR-CLIP-SECTION`（同じ取り込み設定）を needs-gr でつなぐ。危険地帯（アセットの形式・アセットロード）なので評価者を通す。共有のファイル（`MeshCooker.cpp`・`ImportSettingsJson.cpp`・試験の束の `CMakeLists.txt`）は差分を小さくする。試験を足す理由: 修復が三角形を黙って落とす・継ぎ目の法線が割れると、遠景で細い部品が消える・陰影に筋が出るだけで、撮影では見分けにくく黙って起きる。やらないこと: 目標の三角形数への簡略化（G17-GR80-SIMPLIFY）、遠景のインポスター（P4。GR48 の `G12-GR48-IMPOSTOR-BAKE`）、スキンの簡略化（`G10-GR63-LOD-BUILDER`）。
 
 ## G17-GR80-SIMPLIFY: 取り込み設定の lod 節で、修復したメッシュを継ぎ目と縁を保ったまま目標の三角形数へ簡略化してから cook する
-- status: doing
+- status: done
 - after: G17-GR80-REPAIR
 - gr: GR80
 - done-when: (1) 取り込み設定の `lod` 節を実装する: `{targetTriangles: 正の整数 | targetRatio: (0,1], maxError: 正の数（境界ボックスの対角に対する比。既定 0.01、仮）, attributeWeights: {normal: 非負, uv: 非負}（既定は仮の値）, lockBoundary: bool(既定 true), permissive: bool(既定 false)}`。`targetTriangles` と `targetRatio` の同時指定は拒否する。正規化の bytes と hash に足し、節が無いときは今と同じ。
