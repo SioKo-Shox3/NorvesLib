@@ -756,8 +756,19 @@ namespace NorvesLib::Tools::AssetCook::Detail
         }
 
         outPath = NorvesLib::Core::Container::AnsiString(relativePath.generic_string().c_str());
-        if (!NormalizeSkeletalManifestPath(outPath, outPath, error))
+        Core::Container::AnsiString normalizedCookedPackage;
+        if (!NormalizeSkeletalManifestPath(outPath, normalizedCookedPackage, error))
         {
+            return false;
+        }
+
+        if (normalizedCookedPackage != outPath)
+        {
+            error = Utf8Text(u8"--out に指定した相対パス「");
+            error += outPath.c_str();
+            error += Utf8Text(u8"」は、マニフェストには「");
+            error += normalizedCookedPackage.c_str();
+            error += Utf8Text(u8"」として記録されます。マニフェストのフォルダ直下の Assets/ を避けて、--out に別のパスを指定してください。");
             return false;
         }
 

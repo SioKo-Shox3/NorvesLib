@@ -21034,3 +21034,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Done: 確かめ。Debug と RelWithDebInfo の `AssetCook` のビルドが終了コード 0（`.harness/runs/20261227-194913/G14-GR127-VIDEO-COOK-P1-verify-1.txt`・`-verify-2.txt`）。RelWithDebInfo の `AssetCook` を wine で動かし、同じ出力先・大文字と小文字だけ違う出力先（package を消した後も）・ハードリンク・別の variant・日本語のフォルダ・地形で、終了コード 1 になり、package と manifest の中身が変わらないことを見た。同じアセットの焼き直しと、別の出力先での行の追加は成功する（`G14-GR127-VIDEO-COOK-P1-U1-verify.txt`）。
 - Next: なし。
 - Notes: パスの正規化そのものが失敗して同じファイルか判定できないときも、上書きを見逃さないように断る。この場合の動きはコードで確かめただけで、実際には起こしていない。草の場・散布・ナビは、共通の関数の後に書き出すことをコードで確かめ、実際の cook は地形と音声だけで回した。画像を内蔵したモデルと材質は、元の検査より先にこの検査で断られるので、出るエラー文が変わる（失敗することは同じ）。
+- U2 manifest に別の名前で載る出力先（Assets/ で始まるもの）を書き出す前に断る: 着地(直し 0 回)
