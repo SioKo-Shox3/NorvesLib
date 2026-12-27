@@ -21641,3 +21641,13 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 
 - G17-GR81-RUNTIME-BUILDER 要起票: `AssetSystem.cpp:203–208・219–228` と `AssetManifest.cpp:413` で論理パスが二重に正規化される。マニフェストに同じ kind・variant で `Assets/Assets/a.collision` と `a.collision` を登録し、前者を `FindCookedVariant` で検索すると後者の参照が返る。今回の変更前からある不具合です。
 - U8 pipeline.py が、記録の書き先にある「この道具の記録でないファイル」を消さず・書かずに止まるようにする: 着地(直し 0 回)
+
+### G17-GR129-BAKE-BLENDER（記録の書き先の保護）
+
+- Done: `Scripts/Blender/pipeline.py` は、`<out>/record.json` と、選んだ Blender の段の `<out>/<段>/record.json` を起動前に調べる。既にあるファイルがこの道具の書いた記録でなければ、理由を出して終了コード 1 で止まり、消すことも書くこともしない。入力の外部バッファの URI がこの場所を指す場合も、元のバッファへのハードリンクの場合も、元のファイルが残る。
+- Done: 規則を `Docs/Architecture/BlenderRigPipeline.md` の「記録」と `Docs/Architecture/BakeLowPoly.md` の「出力先」に書いた。
+- 証拠: `verify` の 2 行を ac7e4b641 の上で手で回し、どちらも終了コード 0（`.harness/runs/20261227-231847/verify.txt`）。使い捨ての台本で、変更前はバッファが消える・書き換わること、変更後は残ることを含む 41 件を確かめ、すべて合格（同じフォルダの `u8_check_landed.txt`）。`--blender` には `/bin/true` を渡し、Blender は起動していない。
+- ビルド: このタスクの変更は Python と文書だけで C++ のターゲットに触れないため、ビルドは回していない。
+- 未確認: Blender の上での焼き・書き出し・比較の描画と、その出力を AssetCook で cook する通し。撮影・計測・Blender の実行は回さない決まり。
+- Next: ランナーの評価。
+- Notes: 書きかけで壊れた古い `record.json` は自動では消さずに止まる。人が退けてから回し直す。記録と同じ形の別のファイルと、確認の後に差し替わったファイルは見分けられない。
