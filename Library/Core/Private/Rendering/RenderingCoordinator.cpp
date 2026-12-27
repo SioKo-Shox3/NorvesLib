@@ -304,7 +304,7 @@ namespace NorvesLib::Core::Rendering
         uint64_t HashSkinnedMeshProxyRevision(const SkinnedMeshProxy& proxy)
         {
             uint64_t hash = RevisionHashOffset ^ SkinnedMeshProxyRevisionTag;
-            hash = HashRevisionFloatArray(hash, proxy.ShadingParams, 4u);
+            // 濡れ度やディゾルブの閾値は毎フレーム変わり得る。全画面の履歴をそのたびに捨てないよう、ShadingParams は含めない。
             hash = HashRevisionValue(hash, proxy.Opacity);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Id);
             hash = HashRevisionValue(hash, proxy.MeshHandle.Generation);

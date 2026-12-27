@@ -650,6 +650,21 @@ namespace NorvesLib::Core::Component
         return m_FurForce;
     }
 
+    void SkinnedMeshComponent::SetFurWetness(float wetness)
+    {
+        const float sanitized = Rendering::SanitizeShadingParam(wetness);
+        if (m_FurWetness != sanitized)
+        {
+            m_FurWetness = sanitized;
+            MarkRenderStateDirty();
+        }
+    }
+
+    float SkinnedMeshComponent::GetFurWetness() const
+    {
+        return m_FurWetness;
+    }
+
     Container::TSharedPtr<const Rendering::SkinnedMeshAssetLease> SkinnedMeshComponent::GetMaterialBindingLease() const
     {
         if (!m_SkeletalAsset || !m_SkeletalAsset->GetMesh() || !m_SkeletalAsset->GetMesh()->IsLoaded())
@@ -852,7 +867,7 @@ namespace NorvesLib::Core::Component
                 if (data != nullptr && data->Shading == Rendering::ShadingModel::Fur)
                 {
                     outProxy.FurSlots.push_back(
-                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce});
+                        Rendering::SkinnedMeshFurSlot{slot, handle, data->Revision, data->Fur, m_FurForce, m_FurWetness});
                 }
             }
         }
