@@ -6757,7 +6757,7 @@
 - notes: 確かめ直し (b) の起動の部分。`PrepareM9WorldAssets`(`Game/GameApplicationHandler.cpp:3371`)は既に `SkeletalAssetSession` 経由で論理パスとクリップ名から読む形に置き換わっているが、`M9WorldAcceptanceTest` は Game.exe・GPU・音の装置を使う Reference の段(`Test/M9/CMakeLists.txt:10`)で、GR83 の後に Debug/Release で回した記録が無い。既存の `G2-GR32-GPU-ACCEPTANCE-CHECK` は `-LegacyNvskelCompare` の別の形だけを回すので重ならない。要件 `#### GR83` の受け入れ確認「M9WorldAcceptanceTest が新ローダ経由で通る(Debug/Release)」、ロードマップ 187 行。
 
 ## G2-GR96-MODEL-ANALYSIS: 一括 cook の取り込みレポートに、法線・面積 0・UV・UV の重なり・欠けたテクスチャ・ウェイトの異常の数を出す
-- status: todo
+- status: done
 - after: TEST-REMOVE-1114
 - gr: GR96
 - done-when: 次の 3 つをすべて満たす。この一覧にない条件は確認済みなので、判定の対象にしない。

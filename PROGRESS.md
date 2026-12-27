@@ -20359,3 +20359,19 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - Notes:
   - 知っておくこと: 照合で比べるのは入力の glTF/GLB ファイル本体だけ。外部の `.bin` や `.import.json` だけが変わっても、`missing_textures` は `null` にならない。
 - U11 v0 のテクスチャの参照を、照合で読んだ glTF/GLB 本体だけから求める: 着地(直し 0 回)
+
+## 2026-12-27 G2-GR96-MODEL-ANALYSIS（run 20261227-135948 の反復 1、完了）
+
+- Done:
+  - 一括 cook のレポートで、用意されていないテクスチャを並べる欄 `missing_textures` を作るとき、`nvmesh.v0` と骨格 v0 の行では外部の `.bin` を読み直さないようにした（6c6be39）。今までは参照を集める前に `.bin` を読んでいたので、cook の計画を立てた後に `.bin` だけが短くなったり消えたりすると、その行が `null` になっていた。今は、計画時と同じことを確かめた glTF/GLB 本体だけから参照を求める。
+  - 論理パスの形と、cook 側の結果・エラー文は変えていない。
+  - `Docs/Architecture/AssetCookWorkflow.md` の `missing_textures` の説明に、`.bin` を読み直さないことを足した。
+- 証拠（6c6be39 で回した。どれも exit=0）:
+  - `.harness/relay/G2-GR96-MODEL-ANALYSIS.verify/` の `verify-1.txt`（Debug の `AssetCook`）、`verify-2.txt`（Debug の `ImpostorBaker`）、`verify-3.txt`（RelWithDebInfo の `AssetCook`）。
+  - タスク全体の差分で、`git diff --numstat` と `git diff --ignore-cr-at-eol --numstat` が一致した。
+- 未確認: 実際に出力された `cook_report.json` の中身。アプリを起動しない決まりなので、コードを読んで確かめた。
+- 回していないもの: 試験（作らない・回さない決まり）、撮影・計測の確かめ。`Game` は今回変えたコードを使わないので、ビルドしていない。
+- Next: ランナーの評価。
+- 人が見るときの見どころ: 画面の見た目は変わらない。Windows で `AssetCook --asset-set` を実行すると、`<RuntimeRoot>.reports/` のレポートに `missing_textures` が出る。
+- Notes:
+  - 後続の G2-GR96-MODEL-ANALYSIS-P1 は、`verify` が消した試験の `CookedMeshTest` と `ctest` を指しているので、このままでは落ちる。`done-when` が挙げる `TextureAssetSetCook.cpp` の設定の写しも、もう無い。始める前に `verify` をビルドだけにし、対象のファイルを直す必要がある。
