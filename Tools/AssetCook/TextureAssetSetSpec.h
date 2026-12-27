@@ -3,6 +3,7 @@
 #include "CookBatchReport.h"
 #include "VideoCooker.h"
 #include "Resource/MaterialImportPolicy.h"
+#include "Resource/SkeletalImportOptions.h"
 #include <cstddef>
 
 namespace NorvesLib::Core { class JsonValue; }
@@ -17,6 +18,7 @@ namespace NorvesLib::Tools::AssetCook
         VideoCookSettings Video;
         Core::Container::VariableArray<uint32_t> JointNodes;
         Core::Container::AnsiString SkeletonPath, RoleProfilePath, SourceClip, ClipName;
+        Core::Skeletal::SkeletalGltfDecodeOptions SkeletalDecode;
     };
     inline constexpr size_t MaximumTextureAssetSetGenerators = 64;
     inline constexpr size_t MaximumTextureAssetSetGeneratorArguments = 256;

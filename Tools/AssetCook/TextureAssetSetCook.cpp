@@ -15,6 +15,7 @@
 #include "Asset/FurMaterialJson.h"
 #include "Text/JsonDocument.h"
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <exception>
 #include <utility>
@@ -305,6 +306,13 @@ namespace NorvesLib::Tools::AssetCook
             {
                 error = "texture_asset_set: invalid spec field ";
                 error.append(parsed.Field);
+                if (parsed.TextureIndex != SIZE_MAX)
+                {
+                    char digits[32];
+                    const auto converted = std::to_chars(digits, digits + sizeof(digits), parsed.TextureIndex);
+                    error.append(" index=");
+                    error.append(digits, static_cast<size_t>(converted.ptr - digits));
+                }
                 return Result::Error;
             }
             if (spec.Version == 1 && request.bWarnBudget)
@@ -396,6 +404,7 @@ namespace NorvesLib::Tools::AssetCook
                     return Result::Error;
                 }
                 single.Video = entry.Video;
+                single.SkeletalDecode = entry.SkeletalDecode;
                 single.ClipJointNodes = entry.JointNodes;
                 if (!entry.SkeletonPath.empty())
                 {
