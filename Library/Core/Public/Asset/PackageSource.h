@@ -37,19 +37,12 @@ namespace NorvesLib::Core::Asset
         AssetBlob m_Blob;
     };
 
-    enum class PackageSourceOpenStatus : uint8_t
-    {
-        Success,
-        FileNotFound,
-        OpenFailed
-    };
-
     /** @brief 開いたファイルから位置を共有せずに範囲を読み込む。 */
     class FilePackageSource final : public IPackageSource
     {
     public:
-        [[nodiscard]] static Container::TSharedPtr<FilePackageSource> Open(
-            const Container::AnsiString& resolvedPath, PackageSourceOpenStatus& outStatus);
+        /** @brief 開けないときは空のポインタを返す。理由は AssetFileReader::DiagnoseOpenFailure で調べる。 */
+        [[nodiscard]] static Container::TSharedPtr<FilePackageSource> Open(const Container::AnsiString& resolvedPath);
 
         ~FilePackageSource() override;
         FilePackageSource(const FilePackageSource&) = delete;
@@ -76,8 +69,8 @@ namespace NorvesLib::Core::Asset
     {
     public:
         explicit FilePackageSourceCache(size_t capacity = 16);
-        [[nodiscard]] Container::TSharedPtr<FilePackageSource> Acquire(
-            const Container::AnsiString& resolvedPath, PackageSourceOpenStatus* outStatus = nullptr);
+        /** @brief 取得できないときは空のポインタを返す。理由は AssetFileReader::DiagnoseOpenFailure で調べる。 */
+        [[nodiscard]] Container::TSharedPtr<FilePackageSource> Acquire(const Container::AnsiString& resolvedPath);
         void Invalidate(const Container::AnsiString& resolvedPath);
         void Clear();
 

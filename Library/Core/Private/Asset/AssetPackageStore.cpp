@@ -1,5 +1,6 @@
 ﻿#include "AssetPackageStore.h"
 
+#include "Asset/AssetFileReader.h"
 #include "Platform/PlatformFile.h"
 #include <algorithm>
 #include <chrono>
@@ -24,20 +25,6 @@ namespace NorvesLib::Core::Asset
         double LoadProfileElapsedMs(LoadProfileClock::time_point startTime)
         {
             return std::chrono::duration<double, std::milli>(LoadProfileNow() - startTime).count();
-        }
-
-        AssetReadStatus QueryFile(const Container::AnsiString& path, uint64_t& size, uint64_t& lastWriteTime)
-        {
-            Platform::FileInfo info;
-            const auto result = Platform::GetFileInfo(path, info);
-            if (!result.bSuccess)
-            {
-                return result.Kind == Platform::FileErrorKind::NotFound
-                           ? AssetReadStatus::FileNotFound : AssetReadStatus::OpenFailed;
-            }
-            size = info.Size;
-            lastWriteTime = info.LastWriteTime;
-            return AssetReadStatus::Success;
         }
 
         size_t GetVerificationBucket(const PackageIndexEntry& entry, size_t bucketCount)
@@ -93,9 +80,10 @@ namespace NorvesLib::Core::Asset
     Container::TSharedPtr<AssetPackageStore::CachedPackage> AssetPackageStore::Acquire(
         const Container::AnsiString& path, uint64_t maxPackageBytes, AssetPackageOpenResult& result)
     {
-        uint64_t size = 0;
-        uint64_t lastWriteTime = 0;
-        const AssetReadStatus queryStatus = QueryFile(path, size, lastWriteTime);
+        Platform::FileInfo info;
+        const bool bHasFileInfo = Platform::GetFileInfo(path, info).bSuccess;
+        uint64_t size = info.Size;
+        uint64_t lastWriteTime = info.LastWriteTime;
         Container::TSharedPtr<CacheRecord> record;
         {
             Thread::ScopedLock lock(m_Mutex);
@@ -103,8 +91,7 @@ namespace NorvesLib::Core::Asset
             if (it != m_Packages.end())
             {
                 const auto& cached = it->second;
-                if (queryStatus == AssetReadStatus::Success && cached->Size == size &&
-                    cached->LastWriteTime == lastWriteTime)
+                if (bHasFileInfo && cached->Size == size && cached->LastWriteTime == lastWriteTime)
                 {
                     if (size > maxPackageBytes || size > (std::numeric_limits<size_t>::max)())
                     {
@@ -124,7 +111,7 @@ namespace NorvesLib::Core::Asset
                     m_Sources.Invalidate(path);
                 }
             }
-            if (!record && queryStatus == AssetReadStatus::Success)
+            if (!record && bHasFileInfo)
             {
                 record = Container::MakeShared<CacheRecord>();
                 record->Path = path;
@@ -133,10 +120,10 @@ namespace NorvesLib::Core::Asset
                 m_Packages.emplace(path, record);
             }
         }
-        if (queryStatus != AssetReadStatus::Success)
+        if (!bHasFileInfo)
         {
             m_Sources.Invalidate(path);
-            SetReadFailure(result, queryStatus);
+            SetReadFailure(result, AssetFileReader::DiagnoseOpenFailure(path));
             return {};
         }
         if (size > maxPackageBytes || size > (std::numeric_limits<size_t>::max)())
@@ -145,23 +132,20 @@ namespace NorvesLib::Core::Asset
             return {};
         }
 
-        PackageSourceOpenStatus openStatus;
-        auto source = m_Sources.Acquire(path, &openStatus);
+        auto source = m_Sources.Acquire(path);
         if (!source)
         {
-            SetReadFailure(result, openStatus == PackageSourceOpenStatus::FileNotFound
-                                       ? AssetReadStatus::FileNotFound : AssetReadStatus::OpenFailed);
+            SetReadFailure(result, AssetFileReader::DiagnoseOpenFailure(path));
             return {};
         }
         // 属性の取得からハンドルの取得までに更新された場合、古いハンドルを使わない。
         if (source->GetSize() != size || source->GetLastWriteTime() != lastWriteTime)
         {
             m_Sources.Invalidate(path);
-            source = m_Sources.Acquire(path, &openStatus);
+            source = m_Sources.Acquire(path);
             if (!source)
             {
-                SetReadFailure(result, openStatus == PackageSourceOpenStatus::FileNotFound
-                                           ? AssetReadStatus::FileNotFound : AssetReadStatus::OpenFailed);
+                SetReadFailure(result, AssetFileReader::DiagnoseOpenFailure(path));
                 return {};
             }
             size = source->GetSize();
@@ -277,36 +261,37 @@ namespace NorvesLib::Core::Asset
                 result.Failure = AssetPackageOpenFailure::EntryMissing;
                 return result;
             }
-            const bool bHashMismatch = result.Entry.PayloadHash != expectedCookedHash;
-            const bool bReturnPayload = bReadPayload && !bHashMismatch;
             auto* const verification = verifyMode == AssetVerifyMode::None
                                            ? nullptr : &package->GetVerification(result.Entry);
-            if (!bReturnPayload)
+            bool bNeedsVerification = verification != nullptr;
+            if (verifyMode == AssetVerifyMode::IndexOnly)
             {
-                bool bNeedsVerification = verification != nullptr;
-                if (verifyMode == AssetVerifyMode::IndexOnly)
+                Thread::ScopedLock lock(verification->Mutex);
+                if (verification->State == EntryVerificationState::Mismatched)
                 {
-                    Thread::ScopedLock lock(verification->Mutex);
-                    bNeedsVerification = !verification->bVerified;
-                }
-                if (!bNeedsVerification)
-                {
-                    if (bHashMismatch)
-                    {
-                        result.Failure = AssetPackageOpenFailure::HashMismatch;
-                    }
+                    result.Failure = AssetPackageOpenFailure::ParseFailed;
                     return result;
                 }
+                bNeedsVerification = verification->State == EntryVerificationState::Unverified;
+            }
+
+            const bool bHashMismatch = result.Entry.PayloadHash != expectedCookedHash;
+            const bool bReturnPayload = bReadPayload && !bHashMismatch;
+            if (!bReturnPayload && !bNeedsVerification)
+            {
+                if (bHashMismatch)
+                {
+                    result.Failure = AssetPackageOpenFailure::HashMismatch;
+                }
+                return result;
             }
 
             uint8_t* data = nullptr;
             {
-                PackageSourceOpenStatus openStatus;
-                const auto source = m_Sources.Acquire(resolvedPath, &openStatus);
+                const auto source = m_Sources.Acquire(resolvedPath);
                 if (!source)
                 {
-                    SetReadFailure(result, openStatus == PackageSourceOpenStatus::FileNotFound
-                                               ? AssetReadStatus::FileNotFound : AssetReadStatus::OpenFailed);
+                    SetReadFailure(result, AssetFileReader::DiagnoseOpenFailure(resolvedPath));
                     return result;
                 }
                 if (source->GetSize() != package->Size || source->GetLastWriteTime() != package->LastWriteTime)
@@ -330,18 +315,19 @@ namespace NorvesLib::Core::Asset
             result.BytesRead += result.Entry.StoredSize;
             if (verification)
             {
-                // 読み込み中に別のスレッドが検証を終えている場合があるので、印を見直す。
+                // 読み込み中に別のスレッドが検証を終えている場合があるので、状態を見直す。
                 Thread::ScopedLock lock(verification->Mutex);
-                if (verifyMode == AssetVerifyMode::Full || !verification->bVerified)
+                if (verifyMode == AssetVerifyMode::Full || verification->State == EntryVerificationState::Unverified)
                 {
-                    if (HashAssetPayloadForVerify(result.Blob.GetData(), result.Blob.GetSize()) != result.Entry.PayloadHash)
-                    {
-                        verification->bVerified = false;
-                        result.Blob = AssetBlob::Invalid();
-                        result.Failure = AssetPackageOpenFailure::ParseFailed;
-                        return result;
-                    }
-                    verification->bVerified = true;
+                    const uint64_t hash = HashAssetPayloadForVerify(result.Blob.GetData(), result.Blob.GetSize());
+                    verification->State = hash == result.Entry.PayloadHash
+                                              ? EntryVerificationState::Matched : EntryVerificationState::Mismatched;
+                }
+                if (verification->State == EntryVerificationState::Mismatched)
+                {
+                    result.Blob = AssetBlob::Invalid();
+                    result.Failure = AssetPackageOpenFailure::ParseFailed;
+                    return result;
                 }
             }
             if (!bReturnPayload)

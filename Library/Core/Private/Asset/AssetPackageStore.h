@@ -35,6 +35,8 @@ namespace NorvesLib::Core::Asset
      * 読み込み中に LRU から外れたソースは、その読み込みが終わるまで呼び出し側が保持する。
      * OpenEntry と FindEntry で中身を検証するときは、中身と索引の不一致（ParseFailed）を
      * 索引とマニフェストの不一致（HashMismatch）より先に返す。
+     * IndexOnly では、同じパッケージの索引をキャッシュしている間、中身が索引と一致しなかった
+     * エントリは読み直さずに ParseFailed を返す。
      */
     class AssetPackageStore
     {
@@ -48,6 +50,8 @@ namespace NorvesLib::Core::Asset
         // 索引とマニフェストのハッシュを照合し、エントリの位置だけを返す。
         // None は中身を読まない。IndexOnly は未検証のときだけ、
         // Full は毎回、エントリの中身を読んで検証する。
+        // IndexOnly で中身と索引の不一致が分かったエントリは、同じパッケージの索引が
+        // キャッシュにある間、読み直さずに ParseFailed を返す。
         [[nodiscard]] AssetPackageOpenResult FindEntry(const Container::AnsiString& resolvedPath,
                                                        Container::AnsiStringView entryName,
                                                        AssetPackageFourCC entryType,
@@ -57,10 +61,17 @@ namespace NorvesLib::Core::Asset
         void Clear();
 
     private:
+        enum class EntryVerificationState : uint8_t
+        {
+            Unverified,
+            Matched,
+            Mismatched
+        };
+
         struct EntryVerification
         {
             Thread::Mutex Mutex;
-            bool bVerified = false;
+            EntryVerificationState State = EntryVerificationState::Unverified;
         };
 
         struct CachedPackage

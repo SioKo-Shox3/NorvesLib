@@ -62,9 +62,8 @@ namespace NorvesLib::Core::Asset
     }
 
     Container::TSharedPtr<FilePackageSource> FilePackageSource::Open(
-        const Container::AnsiString& resolvedPath, PackageSourceOpenStatus& outStatus)
+        const Container::AnsiString& resolvedPath)
     {
-        outStatus = PackageSourceOpenStatus::OpenFailed;
         Container::WideString nativePath;
         if (Platform::ToNativePath(resolvedPath, nativePath) != ERROR_SUCCESS)
         {
@@ -76,11 +75,6 @@ namespace NorvesLib::Core::Asset
                                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr));
         if (handle.Get() == INVALID_HANDLE_VALUE)
         {
-            const DWORD error = GetLastError();
-            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-            {
-                outStatus = PackageSourceOpenStatus::FileNotFound;
-            }
             return {};
         }
 
@@ -94,9 +88,7 @@ namespace NorvesLib::Core::Asset
                                        information.ftLastWriteTime.dwLowDateTime;
         Container::TUniquePtr<FilePackageSource> owned(new FilePackageSource(handle.Get(), size, lastWriteTime));
         handle.Release();
-        Container::TSharedPtr<FilePackageSource> result(std::move(owned));
-        outStatus = PackageSourceOpenStatus::Success;
-        return result;
+        return Container::TSharedPtr<FilePackageSource>(std::move(owned));
     }
 
     uint64_t FilePackageSource::GetSize() const noexcept
@@ -156,7 +148,7 @@ namespace NorvesLib::Core::Asset
     FilePackageSourceCache::FilePackageSourceCache(size_t capacity) : m_Capacity(capacity) {}
 
     Container::TSharedPtr<FilePackageSource> FilePackageSourceCache::Acquire(
-        const Container::AnsiString& resolvedPath, PackageSourceOpenStatus* outStatus)
+        const Container::AnsiString& resolvedPath)
     {
         Thread::ScopedLock lock(m_Mutex);
         for (size_t index = 0; index < m_Entries.size(); ++index)
@@ -165,20 +157,11 @@ namespace NorvesLib::Core::Asset
             {
                 auto source = m_Entries[index].Source;
                 std::rotate(m_Entries.begin() + index, m_Entries.begin() + index + 1, m_Entries.end());
-                if (outStatus != nullptr)
-                {
-                    *outStatus = PackageSourceOpenStatus::Success;
-                }
                 return source;
             }
         }
 
-        PackageSourceOpenStatus status;
-        auto source = FilePackageSource::Open(resolvedPath, status);
-        if (outStatus != nullptr)
-        {
-            *outStatus = status;
-        }
+        auto source = FilePackageSource::Open(resolvedPath);
         if (source && m_Capacity != 0)
         {
             m_Entries.push_back({resolvedPath, source});
