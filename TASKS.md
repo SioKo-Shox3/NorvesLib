@@ -8711,7 +8711,7 @@
 - notes: 段階をまたぐ注意 4405・4486 行のとおり、風は G7-S1 で決めた GR46 の CPU の評価関数(G5-GR46-WIND-FIELD の `Library/Core/Public/Rendering/Wind.h` の `EvaluateWind`)を呼び、`WindField::SampleWind` は使わない。気象の正本は G7-GR49-ENV-SYSTEM の `Library/Core/Public/Environment/EnvironmentState.h`、濡れは G7 の GR53。地表は G5-GR38-HEIGHTFIELD-QUERY の `TerrainSystem::SampleGround` の `GroundSample.SurfaceId`(層 → 表面の名前の表は地形の材質の記述)、草は G5-GR42-GRASS-FIELD-CORE の `Sample(x,z)` の `GrassSample.Density`、接地は G3-GR11-FOOT-CONTACT-SOURCE の `Foot.<LF|RF|LH|RH>.Down`、Animator の出来事は `AnimatorComponent::OnEvent`(`AnimatorComponent.h:61`)。G13 の GR115(表面の照会 `SceneQuery::QuerySurface`。`G13-GR115-*`)は多くの前提を待つので、ここでは `ISurfaceQuery` に GR38 だけを包ませ、GR115 の照会への差し替えは G16-GR73-ACOUSTICS-AI-WIRE で行う(seam の型は変えない)。特定の場面には付けず、Component とデータの受け口だけを作る。`Game/GameApplicationHandler.cpp` は共有のファイルなので差分を小さくし、起動の流れと各シーンの見た目を変えない(音だけ)。試験を足す前に `Docs/Testing.md` の 3 点を書く。起動しての確かめは G16-GR75-AMBIENCE-CHECK。
 
 ## G16-AUDIO-SMOKE-MODES: 音の起動の確かめに使う Game の `--audio-smoke` のモード(定位・ストリーム・環境音)と台本のモードを足す(この項目では起動しない)
-- status: todo
+- status: done
 - after: G16-GR74-SOUND-STREAM-WIRE, G16-GR75-REAL-INPUTS, G8-GR72-AUDIO-SPI, G8-GR72-SOUND-SYSTEM, G8-GR72-AUDIO-COMPONENT-BOOT
 - gr: GR73, GR74, GR75
 - needs-gr: GR72
