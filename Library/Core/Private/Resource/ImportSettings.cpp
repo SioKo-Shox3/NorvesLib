@@ -32,6 +32,25 @@ namespace NorvesLib::Core::AssetImport
                 return SettingsResult::InvalidValue;
             }
         }
+        const auto& repair = settings.Repair;
+        if (static_cast<uint8_t>(repair.RecomputeNormals) > static_cast<uint8_t>(NormalRepairMode::Invalid) ||
+            (!repair.bRequested && (!repair.bWeld || !repair.bRemoveDegenerate ||
+                repair.RecomputeNormals != NormalRepairMode::Invalid || repair.bDropSmallComponents)))
+        {
+            return SettingsResult::InvalidValue;
+        }
+        if (repair.bDropSmallComponents)
+        {
+            if (repair.MaxComponentTriangles == 0 || !std::isfinite(repair.MaxComponentAreaRatio) ||
+                repair.MaxComponentAreaRatio <= 0.0 || repair.MaxComponentAreaRatio >= 1.0)
+            {
+                return SettingsResult::InvalidValue;
+            }
+        }
+        else if (repair.MaxComponentTriangles != 0 || repair.MaxComponentAreaRatio != 0.0)
+        {
+            return SettingsResult::InvalidValue;
+        }
         return SettingsResult::Success;
     }
 
@@ -70,6 +89,17 @@ namespace NorvesLib::Core::AssetImport
         append(static_cast<uint8_t>(settings.Winding), 1);
         append(settings.bFlipU ? 1 : 0, 1);
         append(settings.bFlipV ? 1 : 0, 1);
+        const auto& repair = settings.Repair;
+        if (repair.bRequested)
+        {
+            append(ImportSettingsRepairVersion, 4);
+            append(repair.bWeld ? 1 : 0, 1);
+            append(repair.bRemoveDegenerate ? 1 : 0, 1);
+            append(static_cast<uint8_t>(repair.RecomputeNormals), 1);
+            append(repair.bDropSmallComponents ? 1 : 0, 1);
+            append(repair.MaxComponentTriangles, 4);
+            appendDouble(repair.MaxComponentAreaRatio);
+        }
         result.Size = index;
         return result;
     }

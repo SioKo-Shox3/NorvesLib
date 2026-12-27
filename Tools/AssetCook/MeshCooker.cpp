@@ -2264,6 +2264,12 @@ namespace NorvesLib::Tools::AssetCook
             {
                 outcome = AssetImport::LoadImportSettingsFile(
                     sourcePath, effectiveImport, loadedImport);
+                if (outcome.Result == AssetImport::SettingsFileResult::Success &&
+                    loadedImport.Settings.bLodSectionPresent)
+                {
+                    outcome = {AssetImport::SettingsFileResult::InvalidSettings,
+                        AssetImport::SettingsResult::UnsupportedFeature};
+                }
             }
             if (outcome.Result != AssetImport::SettingsFileResult::Success)
             {

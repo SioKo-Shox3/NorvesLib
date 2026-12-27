@@ -38,7 +38,9 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 - `skinnedLod`: スキンメッシュの LOD の取り込み設定。詳細は「skinnedLod 節（GR63）」を参照する。
 - `surfaceSamples`: スキンメッシュの表面の標本の取り込み設定。詳細は「surfaceSamples 節（GR60）」を参照する。
 - `audio`: 音の取り込み設定（G16 の GR95）のための予約。現状は省略または空 object だけを受理し、非空または他の型は `UnsupportedFeature` で拒否する。
-- `repair`・`lod`・`collision`: 予約。省略または空 object だけを受理し、非空または他の型は `UnsupportedFeature` で拒否する。実装する GR で許すキーと既定値を決め、黙って無視しない。
+- `repair` は静的メッシュの cook 専用の修復設定。詳細は「repair 節」を参照する。
+- `lod` は予約。省略と空の object を受け付ける。中身のある object は cook で `UnsupportedFeature` として拒否し、静的モデルの loose 読み込みでは警告して読み飛ばす。object 以外はどちらも拒否する。
+- `collision` は予約。省略と空の object だけを受け付け、それ以外は `UnsupportedFeature` で拒否する。
 
 イベント・ソケット・IK・モディファイア・ループの範囲・ルート移動の正本は取り込み設定に置かず、`*.animmeta.json` などの実行時 sidecar（GR11）を正本とする。実行時に調整する値を import.json に置くと、調整のたびに再 cook が必要になり、cook 時と実行時に正本が二つできるためである。`clip` の `loop`・`analysis` は cook 時の自動判定の下書きであり、ループの範囲・ルート移動の正本ではない。
 
@@ -46,6 +48,30 @@ rootはobject、version: 1が必須。省略時にv1と推測しない。
 
 typed値ではfit未使用時のFitMetersは1、fit使用時のScaleは1に固定する。
 正の極端な有限値の読み込みは許すが、geometry変換時の表現可能性は後続の変換層が検証する。
+
+## repair 節
+
+`repair` は静的メッシュの cook で使う。節を省略するか `"repair": {}` と書くと修復しない。
+キーを 1 つでも書くと修復を指定したことになり、省略したキーには既定値を使う。すべて既定値で修復するには `"repair": {"weld": true}` と書く。
+
+| キー | 型 | 範囲 | 省略時 |
+|---|---|---|---|
+| `weld` | bool | `true` / `false` | `true` |
+| `removeDegenerate` | bool | `true` / `false` | `true` |
+| `recomputeNormals` | string | `"invalid"` / `"off"` | `"invalid"` |
+| `dropSmallComponents` | object | 以下の 2 キーが両方必須 | 成分を除去しない |
+| `dropSmallComponents.maxTriangles` | 整数 | 1〜4294967295 | 省略不可 |
+| `dropSmallComponents.maxAreaRatio` | 数値 | 0 より大きく 1 未満の有限値 | 省略不可 |
+
+- `weld` が `true` なら全属性が一致する頂点を溶接する。UV や法線の継ぎ目は残る。
+- `removeDegenerate` が `true` なら縮退した三角形と重複した三角形を除去する。
+- `recomputeNormals` が `"invalid"` なら長さが 0.5 未満の法線と非有限の法線を作り直す。`"off"` なら作り直さない。
+- `dropSmallComponents` を指定すると、三角形数と面積比がどちらも指定した上限以下の成分を除去する。最も大きい成分は残す。
+
+骨格の cook と実行時の骨格読み込みでは、中身のある `repair` と `lod` を拒否する。
+中身のある `repair` 節で `recomputeNormals` が `"invalid"` の場合（既定）、取り込み変換は長さ 0 の法線をそのまま通す。非有限の法線は修復前の変換で拒否する。
+静的モデルをソースから直接読む場合（loose）は、修復や LOD 生成をせずに読み込みを続ける。法線を作り直さないため、変換を通った長さ 0 の法線は 0 のまま残る。
+中身のある `repair` と `lod` について、読み込みごとに各節 1 回ずつ `IMPORT_SETTINGS_COOK_ONLY section=<節名> path=<設定ファイルのパス>` を警告として出す。
 
 ## clip 節（GR78・GR82）
 
@@ -91,7 +117,7 @@ object 以外は `InvalidType`、未知のキーは `UnknownField`、重複は `
 LOD を焼くと stderr に `skinned_lod_report=` に続く JSON を 1 行出す。`parts` は部位数、`zero_weight_vertices` は重みの合計が 0 の頂点数、`degenerate_triangles` と `duplicate_triangles` は除去した退化三角形数と重複三角形数である。`lods` は LOD 順の配列で、各要素の `triangles`・`target_triangles` は実際と目標の三角形数、`max_error` は `position_error`（位置誤差）と `skin_error`（スキン誤差）の大きい方を表す。
 
 節が無い cook の出力と `source_hash` は従来と同じである。節を変えると sidecar の bytes が `source_hash` に入っているため再 cook になる。節があるときは算法の印 `norves.skinned-lod.v1` に続けて `MinParts`・`MaxParts`・`Targets` の数・各 `Targets`・`ThetaRef` をこの順で `source_hash` に連結する。印は長さ付き文字列、数と各値の bit 列は 64 bit little endian で、`Targets` と `ThetaRef` は IEEE 754 binary64 を使う。
-`skinnedLod` は geometry の正規化 bytes（下記の 52 byte）には入れず、hash は sidecar の bytes と cook が足す算法の印で決まる。
+`skinnedLod` は geometry の正規化 bytes には入れず、hash は sidecar の bytes と cook が足す算法の印で決まる。
 
 ## surfaceSamples 節（GR60）
 
@@ -114,7 +140,9 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 
 ## 正規化bytes
 
-現在の固定長は52byte。structのメモリ表現やpaddingを直接hashしない。
+基本部分は 52 byte。`repair` にキーがあるときだけ offset 52 から 20 byte が続き、全体で 72 byte になる。
+`repair` を省略した場合と空の object を指定した場合は、どちらも基本部分だけを使う。`lod` は正規化 bytes に含めない。
+structのメモリ表現やpaddingを直接hashしない。
 整数はlittle endian、doubleはIEEE754 binary64のbit列をlittle endianにする。全ての-0を+0へ正規化する。
 
 | offset | 内容 | byte |
@@ -131,6 +159,13 @@ LOD0 の三角形をバインド姿勢の面積に比例して層別に選ぶ。
 | 49 | Winding: Keep=0 / Flip=1 / Auto=2 | 1 |
 | 50 | flipU 0/1 | 1 |
 | 51 | flipV 0/1 | 1 |
+| 52 | 修復設定のバージョン（`ImportSettingsRepairVersion`）u32 = 1 | 4 |
+| 56 | weld u8 0/1 | 1 |
+| 57 | removeDegenerate u8 0/1 | 1 |
+| 58 | recomputeNormals u8（off = 0 / invalid = 1） | 1 |
+| 59 | dropSmallComponents u8（省略 = 0 / 指定 = 1） | 1 |
+| 60 | maxTriangles u32（dropSmallComponents 省略時は 0） | 4 |
+| 64 | maxAreaRatio binary64（dropSmallComponents 省略時は 0） | 8 |
 
 無効なtyped値は正規化結果Size=0。JSONの空白・キー順・meta変更はbytesへ影響しない。
 sidecar無しと明示的な恒等設定は呼出側で区別する。無しなら従来source_hashへ何も連結しない。
@@ -162,7 +197,7 @@ strideとfield offsetでlayoutを渡し、他のfieldやpaddingは変更しな�
 - bounds_centerはbounds中心、bounds_bottom_centerはXZ中心とminYを原点へ移す。surface_centroidは面積重みの重心を原点へ移す（方式は「表面重心の精度」を参照）。総面積0はDegenerateSurfaceで失敗する
 - custom.offsetは軸/scale適用後に加える平行移動量。ソース内のpivot指定ではない
 - 演算はdouble。P' = (R×P − Pivot) × Scale + Offset と評価し、巨大な中間平行移動行列を作らない。floatへは最後に一度だけ変換する
-- 法線は正の一様scaleで逆転置のscale成分が正規化時に消えるため、直交rotation/mirrorを適用して単位化する。ゼロ/非有限法線は拒否
+- 法線は正の一様scaleで逆転置のscale成分が正規化時に消えるため、直交rotation/mirrorを適用して単位化する。3 成分がすべて 0 の法線は、`repair` で法線の作り直しを指定したときだけ (0, 0, 0) のまま通し、それ以外は拒否する。非有限の法線は常に拒否する。
 - UVはflipU/flipVに応じ1−u / 1−v。windingは既存glTF→engineの反転後を基準とし、keepは追加反転なし、flipは常に追加、autoはmirrorX時だけ追加する
 - 全layout/index/位置/変換後のfloat表現可能性を検証してから書込passへ進む。失敗時は頂点もindexも非変更。位置の非ゼロ値が乗算またはfloat変換で0へunderflowする場合も拒否する
 - 非整列byte storageはmemcpyで読み書きする
@@ -205,7 +240,7 @@ bDisabledは読込をせず恒等設定へ戻すが、required/overrideと同時
 symlink先の通常fileは許すが、競合書換えに対するatomic snapshotやfilesystem sandboxではない。
 読み込んだPath/bPresentを返すので、接続層が採用設定をログへ示せる。
 
-AppendImportSettingsHashは既存FNV-1a64のstateへ、u64LEの長さ52、正規化52byte、u32LEのImportCookAlgorithmVersion（現在1）を連結する。
+`AppendImportSettingsHash` は既存の FNV-1a 64 の状態に、正規化 bytes の長さ（u64 LE、52 または 72）、その長さの正規化 bytes、`ImportCookAlgorithmVersion`（u32 LE、値は 1）を順に連結する。
 既存hash値自体をもう一度byte化してhashし直す処理ではない。
 sidecar無しでは設定やalgorithm versionに依らず既存hashをそのまま返す。
 有りの不正typed設定は失敗する。将来algorithmの意味が変わるときはversionを更新する。
@@ -233,7 +268,7 @@ geometryだけの設定では埋込み画像bytesとtexture source_hashは変え
 NVMESH形式と既存材質は変更しない。失敗時はcandidateを公開しない。
 設定適用後に既存float演算でbounds/coneが非有限になる場合も、looseは公開前に拒否する。
 
-glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。cookとlooseで設定適用後の頂点・index・boundsを揃え、
+glTF/GLBとも、設定無し/恒等/disabledではpayloadを維持する。修復を指定しない場合は cook と loose で設定適用後の頂点・index・bounds を揃える。
 metaや書式だけの変更ではhashを変えない。不正scale・fit退化・巨大scaleの拒否時は既存出力を保持する。
 
 自己完結GLB/data URIのcook APIはsource locatorが空でも従来どおり使用できる。
