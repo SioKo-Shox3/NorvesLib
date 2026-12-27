@@ -27,7 +27,7 @@ namespace NorvesLib::Tools::AssetCook
     {
         uint64_t VertexCount = 0, TriangleCount = 0;
         uint64_t InvalidNormalVertices = 0; // 非有限、または長さと 1 の差が許容値を超える法線。
-        uint64_t ZeroAreaTriangles = 0;    // 位置の外積の長さが 0 または非有限の三角形。
+        uint64_t ZeroAreaTriangles = 0;    // XY、YZ、ZX への投影の面積がすべて 0、または頂点位置に非有限の座標を含む三角形。
         bool bHasTexCoords = false;
         uint64_t UvOutOfRangeVertices = 0; // 非有限、または [0,1] の範囲外の UV。
         uint64_t UvCoveredTexels = 0;      // 1 回以上塗られた texel。

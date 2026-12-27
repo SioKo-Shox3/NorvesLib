@@ -11,23 +11,23 @@ namespace NorvesLib::Tools::AssetCook
 {
     namespace
     {
-        struct UvPoint
+        struct PlanePoint
         {
             double X;
             double Y;
         };
 
-        struct UvEdge
+        struct PlaneEdge
         {
-            UvPoint Start;
-            UvPoint End;
+            PlanePoint Start;
+            PlanePoint End;
             double Dx;
             double Dy;
             bool bReversed;
             bool bInclusive;
         };
 
-        UvEdge MakeEdge(UvPoint a, UvPoint b)
+        PlaneEdge MakeEdge(PlanePoint a, PlanePoint b)
         {
             const double directedDx = b.X - a.X;
             const double directedDy = b.Y - a.Y;
@@ -81,7 +81,7 @@ namespace NorvesLib::Tools::AssetCook
             return 0;
         }
 
-        int EdgeSign(const UvEdge& edge, UvPoint point)
+        int EdgeSign(const PlaneEdge& edge, PlanePoint point)
         {
             // 両方向の共有辺で同一の式を評価し、結果の符号だけ反転する。
             const double left = edge.Dx * (point.Y - edge.Start.Y);
@@ -95,7 +95,7 @@ namespace NorvesLib::Tools::AssetCook
             }
             else
             {
-                // UV と texel 中心は float で正確に表せるため、各積は double に正確に収まる。
+                // 頂点位置、UV、texel 中心の座標は float で正確に表せるため、各積は double に正確に収まる。
                 const double terms[] = {edge.Start.X * edge.End.Y, -edge.Start.Y * edge.End.X,
                                         edge.End.X * point.Y, -edge.End.Y * point.X,
                                         point.X * edge.Start.Y, -point.Y * edge.Start.X};
@@ -104,13 +104,29 @@ namespace NorvesLib::Tools::AssetCook
             return edge.bReversed ? -sign : sign;
         }
 
-        bool IsInside(const UvEdge& edge, UvPoint point)
+        bool IsZeroAreaTriangle(const float* a, const float* b, const float* c)
+        {
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                if (!std::isfinite(a[axis]) || !std::isfinite(b[axis]) || !std::isfinite(c[axis]))
+                {
+                    return true;
+                }
+            }
+
+            // XY、YZ、ZX への投影がすべて面積 0 なら、元の三角形も面積 0 になる。
+            return EdgeSign(MakeEdge({a[0], a[1]}, {b[0], b[1]}), {c[0], c[1]}) == 0 &&
+                   EdgeSign(MakeEdge({a[1], a[2]}, {b[1], b[2]}), {c[1], c[2]}) == 0 &&
+                   EdgeSign(MakeEdge({a[2], a[0]}, {b[2], b[0]}), {c[2], c[0]}) == 0;
+        }
+
+        bool IsInside(const PlaneEdge& edge, PlanePoint point)
         {
             const int sign = EdgeSign(edge, point);
             return sign > 0 || (sign == 0 && edge.bInclusive);
         }
 
-        void RasterizeTriangle(UvPoint a, UvPoint b, UvPoint c,
+        void RasterizeTriangle(PlanePoint a, PlanePoint b, PlanePoint c,
                                Core::Container::VariableArray<uint8_t>& coverage, ModelAnalysisResult& result)
         {
             if (!std::isfinite(a.X) || !std::isfinite(a.Y) || !std::isfinite(b.X) ||
@@ -140,13 +156,13 @@ namespace NorvesLib::Tools::AssetCook
             const int firstY = std::max(0, static_cast<int>(std::ceil(minY * rasterSize - 0.5)));
             const int lastY = std::min(static_cast<int>(ModelAnalysisUvRasterSize) - 1,
                                        static_cast<int>(std::floor(maxY * rasterSize - 0.5)));
-            const UvEdge edges[] = {MakeEdge(a, b), MakeEdge(b, c), MakeEdge(c, a)};
+            const PlaneEdge edges[] = {MakeEdge(a, b), MakeEdge(b, c), MakeEdge(c, a)};
             for (int y = firstY; y <= lastY; ++y)
             {
                 for (int x = firstX; x <= lastX; ++x)
                 {
-                    const UvPoint center = {(static_cast<double>(x) + 0.5) / rasterSize,
-                                            (static_cast<double>(y) + 0.5) / rasterSize};
+                    const PlanePoint center = {(static_cast<double>(x) + 0.5) / rasterSize,
+                                               (static_cast<double>(y) + 0.5) / rasterSize};
                     if (!IsInside(edges[0], center) || !IsInside(edges[1], center) || !IsInside(edges[2], center))
                     {
                         continue;
@@ -290,25 +306,15 @@ namespace NorvesLib::Tools::AssetCook
             const size_t a = input.Indices[triangle];
             const size_t b = input.Indices[triangle + 1];
             const size_t c = input.Indices[triangle + 2];
-            const double abX = static_cast<double>(input.Positions[b * 3]) - input.Positions[a * 3];
-            const double abY = static_cast<double>(input.Positions[b * 3 + 1]) - input.Positions[a * 3 + 1];
-            const double abZ = static_cast<double>(input.Positions[b * 3 + 2]) - input.Positions[a * 3 + 2];
-            const double acX = static_cast<double>(input.Positions[c * 3]) - input.Positions[a * 3];
-            const double acY = static_cast<double>(input.Positions[c * 3 + 1]) - input.Positions[a * 3 + 1];
-            const double acZ = static_cast<double>(input.Positions[c * 3 + 2]) - input.Positions[a * 3 + 2];
-            const double crossX = abY * acZ - abZ * acY;
-            const double crossY = abZ * acX - abX * acZ;
-            const double crossZ = abX * acY - abY * acX;
-            const double length = std::sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
-            if (!std::isfinite(length) || length == 0)
+            if (IsZeroAreaTriangle(&input.Positions[a * 3], &input.Positions[b * 3], &input.Positions[c * 3]))
             {
                 ++result.ZeroAreaTriangles;
             }
             if (result.bHasTexCoords)
             {
-                const UvPoint uvA = {input.TexCoords[a * 2], input.TexCoords[a * 2 + 1]};
-                const UvPoint uvB = {input.TexCoords[b * 2], input.TexCoords[b * 2 + 1]};
-                const UvPoint uvC = {input.TexCoords[c * 2], input.TexCoords[c * 2 + 1]};
+                const PlanePoint uvA = {input.TexCoords[a * 2], input.TexCoords[a * 2 + 1]};
+                const PlanePoint uvB = {input.TexCoords[b * 2], input.TexCoords[b * 2 + 1]};
+                const PlanePoint uvC = {input.TexCoords[c * 2], input.TexCoords[c * 2 + 1]};
                 RasterizeTriangle(uvA, uvB, uvC, coverage, result);
             }
         }
