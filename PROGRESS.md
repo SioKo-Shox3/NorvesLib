@@ -20522,3 +20522,4 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
 - G16-GR95-IMPORT-SETTINGS 要起票: 同じ WAV で `gain_db` を `0` と `-0` に変えて cook すると、`source_hash` は同じでも、NVAUD の `GainDb` の符号ビットが異なり、出力のバイト列が変わる（`ImportSettings.cpp:95`、`AudioCooker.cpp:95,121`）。
 - U1 Ogg Vorbis の全フレームを復号して検証する VorbisImporter を足す: 着地(直し 0 回)
 - U3 Vorbis のコメントと audio 節からループの範囲を決める関数を足す: 着地(直し 0 回)
+- U2 asset-set の音で source が .ogg なら format の既定を nvaud.v1.vorbis にし、使い方の表示に Vorbis を足す: 着地(直し 1 回)
