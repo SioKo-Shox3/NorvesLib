@@ -21174,3 +21174,17 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - 採った判断: 物理の組の作り方と通知の出し方は変えず、読み取り専用の口だけを足した（`paths` の外の `Library/Modules/Physics` の 4 ファイル）。コライダーの形を外から読む口が無く、既存の照会では重なりを取り直せないため。
   - 要起票: World に入る前の Entity に `Entity::AddComponent` で付けてから World に加えると、`BeginPlay` が初期化済みですぐ戻り、World への登録が行われない部品がほかに 9 つある（`FootSplash`・`GrassField`・`GroundContact`・`LocalFogVolume`・`ParticleEmitter`・`SkyOccluder`・`Terrain`・`ViewClearance`・`WitherSource` の各 `Component`。コードを追って確かめた。実行はしていない）。
 - U8 毛の編集画面の濡れ度のスライダーを、選択したスキンに確実に届くように直す: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-203857 の反復 1、評価の差し戻しの直し。完了）
+- Done: 「ファー材質の編集」の「濡れ度（試験用）」スライダーが、選んだスキンに必ず届くようにした（U8、f8e8c3c0e）。
+  - 有効な `FurCoatComponent` が選んだスキンに濡れ度を渡しているとき（部品が有効、持ち主が階層で有効、選んだスキンが持ち主の最初のスキン）だけ、部品の濡れ度を変える。その場でスキンにも書くので、ポーズ中でも描画に届く。
+  - それ以外（2 つ目以降のスキン、部品が無効、持ち主か親が停止中）は、以前と同じく選んだスキンの `P0` を直接変える。「材質の値に戻す」も使える。
+  - 画面を外すと、部品の濡れ度と固定の設定、スキンの `P0` がそれぞれ元に戻る。
+  - 統合ブランチを取り込んだ。衝突は `PROGRESS.md` の末尾だけで、両方の記録を残した。
+- 確かめ: `cmake --build build --config Debug --target Game -- /m:1` が終了コード 0。ImGui を有効にした構成で、`FurMaterialEditView.cpp` のコンパイルと `Game.exe` のリンクが出力に出ている（`.harness/runs/20261227-203857/G6-GR35-WETNESS-STATE-verify-1.txt`）。スライダーと復元の動きはコードを追って確かめ、実行はしていない。試験、Game の起動、撮影、GPU の計測は回していない（しない決まり）。
+- 人が見るときの見どころ: `Game.exe --fur-debug --scene-view=fur-near --imgui` の「ファー材質の編集」で材質を読み込み、円筒のスキンを選ぶ。
+  - 「濡れ度（試験用）」を動かすと、ポーズ中でも毛の見た目が変わるか。
+  - 雨量を上げると濡れ、「雨宿りの体積を円筒に重ねる」にチェックを入れると乾き始めるか。
+- Next: ランナーの評価（危険地帯: Public API・RenderThread への受け渡し）。
+- Notes:
+  - 環境の雨量を `SetRainRate` へ渡す処理はまだ無い（反復 1 の「要起票」のまま）。ゲームの天候を雨にしても毛は濡れず、今は編集画面の雨量だけが効く。
