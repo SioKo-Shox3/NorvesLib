@@ -20721,3 +20721,28 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - `verify-G16-GR74-VORBIS-COOK-U6-AssetCook-Game.txt`: 532a8391d と同じコードで Debug の `Game` をビルドし、終了コード 0。その後のコードの変更は `Tools/AssetCook` だけで、`Game` はこれを使わない。
 - 未確認: `AssetCook.exe` で `.ogg` をパッケージまで書き出した結果と、2 回の cook でバイト列が一致すること。コードを読んで確かめただけである。
 - Notes: 開始位置の検査は、上の run 20261227-155807 の Notes から変わった。最初の音声ページが最終ページでもある短い `.ogg` だけは、開始位置のずれと末尾の切り詰めを区別できない。最後の音声パケットに収まる差は、末尾の切り詰めとして受け付ける。
+
+- U1 RasterAccumulationPlan(刻み・時刻・ジッタ・平均の純関数)を Cinematic に足す: 着地(直し 0 回)
+- U3 EXR の読み込みと ACES の LUT・区分的 sRGB の変換を Core に戻す: 着地(直し 0 回)
+- U2 名前に seed・spp を入れない WriteSequenceExrFrame を足す: 着地(直し 1 回)
+- U4 CameraDirector にラスタの試料の画素のずれと TAA を切る指定を足す: 着地(直し 0 回)
+- U5 EXR の連番を rgb48le にして標準出力へ流す道具 ExrToDisplay を足す: 着地(直し 0 回)
+- U6 --cutscene-export の引数と PT の書き出し、manifest の欄を足す: 着地(直し 0 回)
+- U7 ラスタの蓄積の再生・撮影・平均・保存を足す: 着地(直し 1 回)
+- U8 書き出し・符号化・cook を通す Scripts/EncodeCutsceneVideo.ps1 を足す: 着地(直し 1 回)
+- U9 符号化の契約と工程を VideoPipeline.md に書き、タスクの確かめを回す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-153011 の反復 4、完了）
+- Done: カットシーンを EXR の連番に書き出し、表示用の色に変えて AV1 10bit の動画とパッケージにする工程を足した。Game の `--cutscene-export=<ID>` と `--cutscene-export-renderer=pt|raster`（ラスタは時刻と画素の位置をずらした K 枚の SceneColor を平均する）、EXR を rgb48le に変える道具 `Tools/ExrToDisplay`、全体を通す台本 `Scripts/EncodeCutsceneVideo.ps1`、色の契約と使い方の文書 `Docs/Architecture/VideoPipeline.md`。EXR の読み込みと ACES の LUT の変換は `Library/Core/Public/Rendering/AcesOutputLut.h` に置いた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-153011/verify-4-1-G14-GR127-VIDEO-EXPORT.txt`）。ExrToDisplay の画素の計算は、別に書いた Python の計算と誤差 0（`.harness/relay/G14-GR127-VIDEO-EXPORT-U5-verify.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは `.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Preview -SkipCook` で小さい動画を作り、`build/CutsceneVideo/showcase_basic-preview/showcase_basic.ivf` を開く。見どころは、カットの直後のフレームに前のカットの画が混ざらないこと、動く物のぶれが 1 フレームの半分の長さになること、明るさと色がゲームの画面と大きく違わないこと。`showcase_outdoor` と `-Renderer pt` でも同じ所を見る。
+- Notes: 動いて確かめていないこと: Game の起動、EXR の連番の書き出し、ffmpeg での符号化、中断と再開。撮影・計測の確かめは回さない決まり。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、`RasterAccumulationPlanTest` は作らず、verify の ctest も回していない。移す元の `R8ExrSequenceValidation` は前に消えていたので、履歴にある版から戻した。
+- Notes: 採った判断: シャッターの区間はフレームの時刻で終わる過去側で、パストレーサーと同じ。撮影の結果は次の描画で届くので、1 枚の刻みはシャッターの区間に K の 2 倍を置き、1 つおきに撮る。書き出し中は動きぼけと TAA を切る。EXR はブルームより前の画なので、ブルーム・グレーディング・ビネット・画面のフェード・レターボックスは動画に入らない。
+- Notes: タスクの notes の「パストレーサーにはスキンと MegaGeometry が写らない」は、今のコードでは当てはまらない。不透明なスキンと、選ばれた MegaGeometry は対象に入る。草と遠景の雨は入らないので、これらが要る場面はラスタで書き出す。
+- U11 確認済みの U10 の差分を当て、ビルドを取り直す: 着地(直し 0 回)
+## 2026-12-27 G14-GR127-VIDEO-EXPORT（run 20261227-172221 の反復 1、差し戻しの直しを終えて完了）
+- Done: 書き出しを途中で止めたときの再開を直した。(1) 描画条件の記録（`<Shot>_manifest_frames<開始>-<終了>.txt`）を、最初の EXR を保存する直前に一時ファイル経由で確定する。PT・ラスタ・従来の `--render-cutscene` のどれも同じ順で、最初の EXR だけが残って再開できなくなることが無い。(2) ラスタの再開では、保存済みのフレームは再生と描画だけを行い、欠けたフレームだけを撮って保存する。Game に `--cutscene-export-existing=keep|overwrite`（ラスタ専用、既定は `overwrite`）を足し、台本は `keep` を渡す。0〜118 番が保存済みなら 0〜119 番を再生し、119 番だけを保存する。
+- Done: 台本は、書きかけで残った manifest の一時ファイルも片付ける。`<Shot>-summary.jsonl` には保存した枚数 `rendered_frames` と、再生だけの枚数 `replayed_frames` を分けて残す。`Docs/Architecture/VideoPipeline.md` の再開の説明と引数の表も合わせた。
+- Done: 確かめ。タスクの verify のビルド（Debug の ExrToDisplay と Game）が終了コード 0（`.harness/runs/20261227-172221/units-verify-1.txt`）。
+- Next: G14-GR127-VIDEO-CHECK。人が見るときは、`.\Scripts\EncodeCutsceneVideo.ps1 -Shot showcase_basic -Renderer raster -Preview -SkipCook` を途中で Ctrl+C で止め、同じ引数でもう一度動かす。見どころは、保存済みの EXR の更新時刻が変わらないことと、止めた所の前後で動く物がつながって見えること。
+- Notes: 動いて確かめていないこと: Game の起動、実際の中断と再開（撮影・計測の確かめは回さない決まり）。`EncodeCutsceneVideo.ps1` の構文検査は、この PC に PowerShell が無いので未確認。試験を作らない・回さない決まりなので、verify の ctest は回していない。
+- Notes: 残る限界: ラスタの再開は、欠番を含むカットの先頭から再生し直すので、保存しないフレームにも描画の時間が掛かる。雨や粒子など World の時刻で動く物は、再開の前後でつながらないことがある。気になるときは、そのカットの EXR を消して同じ引数で動かすと、カット全体を撮り直せる。空でない EXR は、壊れていても保存済みとして扱う。
