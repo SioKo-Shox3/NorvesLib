@@ -20960,3 +20960,11 @@ CAPTURE_SCENE result=fail failures=2 metrics=...\scene-capture\SCN-MEGA-FIX-TLAS
   - スキンのインスタンスの値を構成の番号から外したので、濡れ度やディゾルブの閾値が急に変わると、間接光（RTGI）の追従が遅れることがある。
   - 要起票: 環境の状態の雨量（`EnvironmentState::RainIntensity`）を `FurCoatComponent::SetRainRate` へ渡す処理が、一覧のどのタスクにも無い。
 - U3 FurCoatComponent に濡れ度の状態と雨の入力を持たせ、毎 Tick 進めてスキンへ書く: 着地(直し 0 回)
+
+## 2026-12-27 G6-GR35-WETNESS-STATE（run 20261227-190534 の反復 2、途中）
+- Done: `FurCoatComponent` に雨量・雨の当たり方・濡れ度・濡れ度の固定の口を足し、`PostPhysics` で毎 Tick 濡れ度を進めてスキンへ書くようにした（U3、7c4acec25）。スキンが無いときや毛の力を計算できないときも濡れ度は進む。
+- 確かめ: Core の Debug ビルドが終了コード 0 で、変えた箇所に警告は無い（`.harness/relay/G6-GR35-WETNESS-STATE-U3-verify.txt`）。実行時の動きは見ていない。
+- Next: U4（雨宿りの体積）と U5（`--fur-wetness`、雨量と濡れ度の操作）を同時に渡す → U6（体積を場面に置く、文書、Game のビルド）。指示書は `.harness/relay/` に 3 つとも書いてある。
+- Notes:
+  - 採った判断: 無効化・持ち主の停止・取り外しでは濡れ度を保ち、`EndPlay` で 0 に戻す。止まっていた時間は加えない。取り外しと `EndPlay` では雨の当たり方を 1 に戻す。
+  - 前の U5 を 2 つに分けた。体積を使わない部分は U4 とファイルが重ならず、同時に進められるため。
