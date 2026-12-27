@@ -251,6 +251,15 @@ namespace
                 }
                 outOptions.ManifestPath = value;
             }
+            else if (argument == "--reference-manifest")
+            {
+                if (!readValue() || value.empty())
+                {
+                    error = reinterpret_cast<const char*>(u8"--reference-manifest にファイルのパスを指定してください");
+                    return false;
+                }
+                outOptions.ReferenceManifestPaths.emplace_back(value);
+            }
             else if (argument == "--logical")
             {
                 if (!readValue())
@@ -701,6 +710,9 @@ namespace
             << "--logical <path> --kind model --entry <entry.nvskel> --entry-type Skl0 "
             << "--format nvskel.v0.skinned.pnujiw.u32 "
             << "--variant default\n"
+            << "       AssetCook --input <file.furmat.json> --out <package> --manifest <manifest.json> "
+            << "--logical <path> --kind material --entry <entry.nvmat> --entry-type Mat0 "
+            << "--format nvmat.v0.fur --variant default [--reference-manifest <path>]...\n"
             << "       AssetCook --input <audio.wav> --out <package> --manifest <manifest.json> "
             << "--logical <path> --kind audio --entry <entry.nvaud> --entry-type Aud0 "
             << "--format nvaud.v0.pcm16 --variant default\n"
