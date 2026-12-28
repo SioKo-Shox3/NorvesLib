@@ -3,7 +3,12 @@ file(GLOB_RECURSE VIDEO_DOMAIN_SOURCES CONFIGURE_DEPENDS
     Private/Video/*.cpp
     Private/Video/*.h
 )
-list(FILTER VIDEO_DOMAIN_SOURCES EXCLUDE REGEX "/VideoModule[.]cpp$")
+set(VIDEO_MODULE_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoModule.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoOverlayPass.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Private/Video/VideoOverlayPass.h
+)
+list(REMOVE_ITEM VIDEO_DOMAIN_SOURCES ${VIDEO_MODULE_SOURCES})
 
 add_library(NorvesVideoDomain STATIC
     ${VIDEO_PUBLIC_HEADERS}
@@ -17,7 +22,7 @@ target_include_directories(NorvesVideoDomain
 target_compile_features(NorvesVideoDomain PRIVATE cxx_std_23)
 
 add_library(NorvesModule_Video STATIC
-    Private/Video/VideoModule.cpp
+    ${VIDEO_MODULE_SOURCES}
     ${VIDEO_PUBLIC_HEADERS}
 )
 target_link_libraries(NorvesModule_Video PUBLIC NorvesVideoDomain)
@@ -28,7 +33,7 @@ target_include_directories(NorvesModule_Video
 target_compile_features(NorvesModule_Video PRIVATE cxx_std_23)
 
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
-    Private/Video/VideoModule.cpp
+    ${VIDEO_MODULE_SOURCES}
     ${VIDEO_PUBLIC_HEADERS}
     ${VIDEO_DOMAIN_SOURCES}
 )

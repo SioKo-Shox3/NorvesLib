@@ -6,6 +6,7 @@
 #include "Logging/LogMacros.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace NorvesLib::Modules::Video::Private
@@ -205,11 +206,19 @@ namespace NorvesLib::Modules::Video::Private
         Stop(VideoPlaybackState::Idle);
         JoinWorker();
         m_DisplayedFrame.reset();
+        m_Presentation = {};
         m_Status = {};
 #if NORVES_BUILD_DEVELOPMENT
         m_RepeatedFrames = 0;
 #endif
         return true;
+    }
+
+    void VideoPlayer::SetPresentation(const VideoPresentation& presentation)
+    {
+        m_Presentation.bVisible = presentation.bVisible;
+        m_Presentation.Opacity = std::isfinite(presentation.Opacity)
+            ? std::clamp(presentation.Opacity, 0.0f, 1.0f) : 0.0f;
     }
 
     void VideoPlayer::Prepare()

@@ -35,6 +35,8 @@ namespace NorvesLib::Modules::Video::Private
         bool Skip() override;
         bool Close() override;
 
+        void SetPresentation(const VideoPresentation& presentation) override;
+        [[nodiscard]] VideoPresentation GetPresentation() const override { return m_Presentation; }
         [[nodiscard]] VideoPlaybackStatus GetStatus() const override { return m_Status; }
         [[nodiscard]] Core::Container::TSharedPtr<const VideoFrame> GetDisplayedFrame() const override
         {
@@ -55,6 +57,7 @@ namespace NorvesLib::Modules::Video::Private
         VideoDecoderFactory m_CreateDecoder;
         Core::Engine::Engine* m_Engine = nullptr;
         VideoPlaybackStatus m_Status;
+        VideoPresentation m_Presentation;
         Core::Container::TUniquePtr<VideoDecodeWorker> m_Worker;
         Core::Container::TSharedPtr<const VideoFrame> m_DisplayedFrame;
         VideoAudioTrack m_Audio;

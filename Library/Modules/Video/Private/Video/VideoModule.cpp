@@ -1,6 +1,8 @@
 ﻿#include "Video/IVideoModule.h"
 
+#include "Video/VideoOverlayPass.h"
 #include "Video/VideoPlayer.h"
+#include "Module/IRenderModule.h"
 #include "Engine/Engine.h"
 #include "Engine/SimulationPauseState.h"
 
@@ -8,7 +10,7 @@ namespace NorvesLib::Modules::Video
 {
     namespace
     {
-        class VideoModule final : public IVideoModule
+        class VideoModule final : public IVideoModule, public Core::Module::IRenderModule
         {
         public:
             VideoModule(Core::Module::ModuleRegistry& registry, const VideoModuleOptions& options)
@@ -46,14 +48,28 @@ namespace NorvesLib::Modules::Video
                 m_Player.SetSuspended((reasons & suspendReasons) != 0);
             }
 
+            Core::Rendering::IViewPass* GetOverlayPass() override
+            {
+                const VideoPresentation presentation = m_Player.GetPresentation();
+                if (!presentation.bVisible)
+                {
+                    m_OverlayPass.SetPending(nullptr, 0.0f);
+                    return nullptr;
+                }
+                m_OverlayPass.SetPending(m_Player.GetDisplayedFrame(), presentation.Opacity);
+                return &m_OverlayPass;
+            }
+
             void Shutdown() override
             {
+                m_OverlayPass.Shutdown();
                 m_Player.Shutdown();
                 m_Engine = nullptr;
             }
 
         private:
             Private::VideoPlayer m_Player;
+            Private::VideoOverlayPass m_OverlayPass;
             Core::Engine::Engine* m_Engine = nullptr;
         };
     } // 無名名前空間
