@@ -67,13 +67,14 @@ namespace NorvesLib::Tools::AssetCook
 
     struct AssetPayloadCookResult
     {
-        // 先頭が要求した資産。
+        // 先頭が要求した資産。静的モデルはその後に材質画像を並べ、指定があれば最後に衝突形状を入れる。
         Core::Container::VariableArray<CookedAssetPayload> Payloads;
-        // 出力先との重複を確認できるよう、読み込んだ入力と取り込み設定の絶対パスを返す。
+        // 出力先との重複を確認できるよう、入力本体、glTF の外部ファイル、読み込んだ取り込み設定の絶対パスを返す。
         Core::Container::VariableArray<std::filesystem::path> InputFiles;
     };
 
-    // ファイルを書かずに 1 件の資産を焼く。PackagePath・ManifestPath は使わず、成功したときだけ out を置き換える。
+    // raw・texture・audio・静的モデル・骨格モデル（nvskel.v0）をファイルに書かずに焼く。
+    // PackagePath・ManifestPath は使わず、成功したときだけ out を置き換える。
     [[nodiscard]] bool CookAssetPayloads(const SingleAssetCookRequest& request, AssetPayloadCookResult& out,
                                          Core::Container::AnsiString& error);
 

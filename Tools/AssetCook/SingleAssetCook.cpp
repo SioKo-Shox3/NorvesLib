@@ -136,16 +136,9 @@ namespace NorvesLib::Tools::AssetCook
                    HasSkeletalRoleFileRequest(role);
         }
 
-        bool ReadRawOrTextureInput(const CookOptions& options, const std::filesystem::path& inputPath,
-                                   std::vector<uint8_t>& inputBytes, Core::Asset::AssetCookedReference& reference,
+        bool PrepareAssetReference(const CookOptions& options, Core::Asset::AssetCookedReference& reference,
                                    std::string& error)
         {
-            // ORM の各画像は、用途に応じた変換の中で読み込む。
-            if (!inputPath.empty() && !ReadBinaryFile(inputPath, inputBytes, error))
-            {
-                return false;
-            }
-
             std::string logicalPath;
             std::string entryName;
             if (!NormalizeManifestPathField("logical_path", options.LogicalPath, logicalPath, error) ||
@@ -168,6 +161,19 @@ namespace NorvesLib::Tools::AssetCook
             reference.Format = options.Format;
             reference.CookedVersion = 0;
             return true;
+        }
+
+        bool ReadRawOrTextureInput(const CookOptions& options, const std::filesystem::path& inputPath,
+                                   std::vector<uint8_t>& inputBytes, Core::Asset::AssetCookedReference& reference,
+                                   std::string& error)
+        {
+            // ORM の各画像は、用途に応じた変換の中で読み込む。
+            if (!inputPath.empty() && !ReadBinaryFile(inputPath, inputBytes, error))
+            {
+                return false;
+            }
+
+            return PrepareAssetReference(options, reference, error);
         }
 
         bool CookRawPayload(const CookOptions& options, const std::filesystem::path& inputPath,
@@ -508,27 +514,21 @@ namespace NorvesLib::Tools::AssetCook
             Core::Container::VariableArray<uint8_t> PackageBytes;
         };
 
-        bool PrepareModelPackages(const CookOptions& options, const std::filesystem::path& packagePath,
-                                  Core::Container::AnsiStringView logicalPath, Core::Container::AnsiStringView entryName,
-                                  const MeshCookResult& mesh, Core::Container::VariableArray<ModelPackage>& pending,
-                                  std::string& error)
+        void AppendModelCollision(CollisionCookResult& collision, const Core::Asset::AssetCookedReference& reference,
+                                  Core::Container::VariableArray<CookedAssetPayload>& payloads)
+        {
+            if (collision.bRequested)
+            {
+                payloads.push_back({reference, std::move(collision.Payload)});
+            }
+        }
+
+        // 本体の後に材質画像を変換順に並べ、衝突形状を最後に追加する。
+        bool PrepareModelPayloads(MeshCookResult& mesh, const Core::Asset::AssetCookedReference& collisionReference,
+                                  Core::Container::VariableArray<CookedAssetPayload>& payloads, std::string& error)
         {
             using Core::Container::AnsiString;
-            pending.reserve(mesh.EmbeddedImages.size() + 1 + mesh.Collision.bRequested);
-            ModelPackage model;
-            model.Path = packagePath;
-            model.Payload = mesh.NvmeshBytes;
-            model.Reference.LogicalPath = AnsiString(logicalPath);
-            model.Reference.Kind = AssetKind::Model;
-            model.Reference.SourceHash = mesh.SourceHash;
-            model.Reference.Variant = options.Variant.c_str();
-            model.Reference.Format = options.Format.c_str();
-            model.Reference.EntryName = AnsiString(entryName);
-            model.Reference.EntryType = MakeAssetPackageFourCC('M', 's', 'h', '0');
-            model.Reference.CookedVersion = mesh.VersionMajor;
-            pending.push_back(std::move(model));
-
-            // 全textureを変換してから書く。encodedと明示rawを混同しない。
+            payloads.reserve(mesh.EmbeddedImages.size() + 1 + mesh.Collision.bRequested);
             for (const auto& image : mesh.EmbeddedImages)
             {
                 const auto bytes = image.GetBytes();
@@ -560,20 +560,8 @@ namespace NorvesLib::Tools::AssetCook
                     }
                 }
                 Detail::PrintModelTextureReport(image, texture);
-                ModelPackage item;
-                char indexText[32] = {};
-                const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
-                if (converted.ec != std::errc{})
-                {
-                    error = "内包画像の番号を文字列に変換できません。";
-                    return false;
-                }
-                AnsiString filename(packagePath.filename().generic_string().c_str());
-                filename += ".img";
-                filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
-                filename += ".nvpkg";
-                item.Path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
-                item.Payload.assign(texture.NvtexBytes.begin(), texture.NvtexBytes.end());
+                auto& item = payloads.emplace_back();
+                item.Bytes.assign(texture.NvtexBytes.begin(), texture.NvtexBytes.end());
                 item.Reference.LogicalPath = image.LogicalPath;
                 item.Reference.Kind = AssetKind::Texture;
                 item.Reference.SourceHash = image.SourceHash;
@@ -582,9 +570,10 @@ namespace NorvesLib::Tools::AssetCook
                 item.Reference.Format = image.Format;
                 item.Reference.EntryName = "__texture__";
                 item.Reference.EntryType = MakeAssetPackageFourCC('T', 'e', 'x', '0');
-                pending.push_back(std::move(item));
+                item.Reference.SourceHashHex = FormatAssetHashHex(item.Reference.SourceHash);
+                item.Reference.EntryTypeText = FormatAssetPackageFourCCText(item.Reference.EntryType);
             }
-
+            AppendModelCollision(mesh.Collision, collisionReference, payloads);
             return true;
         }
 
@@ -674,21 +663,42 @@ namespace NorvesLib::Tools::AssetCook
         // 衝突だけを更新するときはモデルと画像を既存の参照として保護する。
         bool WriteModelPackages(const std::filesystem::path& inputPath, const std::filesystem::path& packagePath,
                                 const std::filesystem::path& manifestPath, const std::filesystem::path* sidecar,
-                                Core::Container::VariableArray<ModelPackage>& pending,
-                                const Core::Asset::AssetCookedReference& collisionReference,
-                                const CollisionCookResult& collision, Core::Container::Span<const uint8_t> source,
-                                bool bGenerated, std::string& error)
+                                Core::Container::VariableArray<CookedAssetPayload>& payloads,
+                                Core::Container::Span<const MeshEmbeddedImage> images,
+                                const Core::Asset::AssetCookedReference* removedCollision,
+                                Core::Container::Span<const uint8_t> source, bool bGenerated, std::string& error)
         {
             using Core::Container::AnsiString;
             using Core::Container::VariableArray;
             using Core::Asset::AssetCookedReference;
-            if (collision.bRequested)
+            VariableArray<ModelPackage> pending;
+            pending.reserve(payloads.size());
+            size_t imageIndex = 0;
+            for (auto& payload : payloads)
             {
-                ModelPackage item;
-                item.Path = MakeModelCollisionPackagePath(packagePath);
-                item.Reference = collisionReference;
-                item.Payload = collision.Payload;
-                pending.push_back(std::move(item));
+                auto& item = pending.emplace_back();
+                item.Reference = std::move(payload.Reference);
+                item.Payload = std::move(payload.Bytes);
+                if (item.Reference.Kind == AssetKind::Texture)
+                {
+                    const auto& image = images[imageIndex++];
+                    char indexText[32] = {};
+                    const auto converted = std::to_chars(indexText, indexText + sizeof(indexText), image.ImageIndex);
+                    if (converted.ec != std::errc{})
+                    {
+                        error = "内包画像の番号を文字列に変換できません。";
+                        return false;
+                    }
+                    AnsiString filename(packagePath.filename().generic_string().c_str());
+                    filename += ".img";
+                    filename.append(indexText, static_cast<size_t>(converted.ptr - indexText));
+                    filename += ".nvpkg";
+                    item.Path = packagePath.parent_path() / std::filesystem::path(filename.begin(), filename.end());
+                }
+                else
+                {
+                    item.Path = item.Reference.Kind == AssetKind::Collision ? MakeModelCollisionPackagePath(packagePath) : packagePath;
+                }
             }
 
             ModelOutputPaths outputs{manifestPath, {}};
@@ -727,8 +737,6 @@ namespace NorvesLib::Tools::AssetCook
             for (auto& item : pending)
             {
                 auto& reference = item.Reference;
-                reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
-                reference.EntryTypeText = FormatAssetPackageFourCCText(reference.EntryType);
                 if (!MakeSkeletalCookedPackageManifestPath(item.Path, manifestPath.parent_path(), reference.CookedPackage, error) ||
                     !BuildSingleSkeletalEntryPackage(reference.EntryName, reference.EntryType, item.Payload,
                         item.PackageBytes, reference.CookedHash, error))
@@ -754,8 +762,7 @@ namespace NorvesLib::Tools::AssetCook
                 references.push_back(reference);
             }
             AnsiString manifestJson;
-            if (!BuildMergedManifestJson(manifestPath, {references.data(), references.size()}, manifestJson, error,
-                                         collision.bRequested ? nullptr : &collisionReference))
+            if (!BuildMergedManifestJson(manifestPath, {references.data(), references.size()}, manifestJson, error, removedCollision))
             {
                 return false;
             }
@@ -913,14 +920,14 @@ namespace NorvesLib::Tools::AssetCook
 
         void ReportModelCook(const MeshCookResult& meshResult, SkeletalCookDiagnostics* outDiagnostics,
                              const std::filesystem::path& packagePath, const std::filesystem::path& manifestPath,
-                             size_t sourceSize)
+                             size_t sourceSize, size_t meshSize)
         {
             if (meshResult.EmbeddedImages.empty())
             {
                 std::cerr << Utf8Text(u8"AssetCook がモデルを書き出しました。 package=\"") << packagePath.generic_string()
                           << "\" manifest=\"" << manifestPath.generic_string()
                           << "\" source_bytes=" << sourceSize
-                          << " nvmesh_bytes=" << meshResult.NvmeshBytes.size()
+                          << " nvmesh_bytes=" << meshSize
                           << " vertices=" << meshResult.VertexCount
                           << " indices=" << meshResult.IndexCount
                           << " clusters=" << meshResult.ClusterCount
@@ -998,6 +1005,68 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
+        bool CookMeshPayload(const CookOptions& options, const std::filesystem::path& inputPath,
+                             Core::Container::Span<const uint8_t> inputBytes, CookedAssetPayload& model,
+                             MeshCookResult& meshResult, Core::Asset::AssetCookedReference& collisionReference,
+                             std::string& error)
+        {
+            auto& reference = model.Reference;
+            const auto& logicalPath = reference.LogicalPath;
+            NorvesLib::Core::Container::AnsiString meshError;
+            // 手続き生成の terrain-tile は入力のバイト列を使わず、高さ場の関数から区画を作る。
+            // terrain-tile:dem は入力が DEM の格子の記述、terrain-tile:nvtrn は NVTRN または地形 spec。
+            uint32_t terrainTileX = 0;
+            uint32_t terrainTileZ = 0;
+            TerrainTileSource terrainSource = TerrainTileSource::Procedural;
+            const bool bTerrainTile =
+                TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(options.Generate), terrainTileX,
+                                            terrainTileZ, terrainSource);
+            const bool bCooked =
+                options.Generate == "displaced-sphere"
+                    ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
+                                                  meshResult, meshError, options.FallbackMinTriangles,
+                                                  options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::NvtrnOuter
+                    ? CookTerrainNvtrnOuterTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                        terrainTileZ, options.Format, logicalPath, meshResult, meshError,
+                        options.FallbackMinTriangles, options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::Nvtrn
+                    ? CookTerrainNvtrnTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
+                                                   terrainTileZ, options.Format, logicalPath, meshResult, meshError,
+                                                   options.FallbackMinTriangles, options.DagRootMaxClusters)
+                : bTerrainTile && terrainSource == TerrainTileSource::Dem
+                    ? CookTerrainDemTileToNvmesh(inputBytes.data(), inputBytes.size(), terrainTileX, terrainTileZ,
+                                                 options.Format, logicalPath, meshResult, meshError,
+                                                 options.FallbackMinTriangles, options.DagRootMaxClusters,
+                                                 !IsTerrainTileCliffDetailOffGenerate(
+                                                     NorvesLib::Core::Container::AnsiStringView(options.Generate)))
+                : bTerrainTile
+                    ? CookTerrainTileToNvmesh(terrainTileX, terrainTileZ, options.Format, logicalPath, meshResult,
+                                              meshError, options.FallbackMinTriangles, options.DagRootMaxClusters)
+                    : CookGltfToNvmeshNativePath(inputBytes.data(), inputBytes.size(), options.Format, inputPath,
+                                                 logicalPath, meshResult, meshError, &options.ImportSettings,
+                                                 options.FallbackMinTriangles, options.DagRootMaxClusters);
+            if (!bCooked)
+            {
+                error = ToStdString(meshError);
+                return false;
+            }
+
+            reference.Kind = AssetKind::Model;
+            reference.SourceHash = meshResult.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.CookedVersion = meshResult.VersionMajor;
+            model.Bytes = std::move(meshResult.NvmeshBytes);
+            collisionReference = MakeModelCollisionReference(logicalPath, reference.Variant, meshResult.Collision.SourceHash);
+            return true;
+        }
+
+        void WarnModelMaterials(Core::Container::AnsiStringView logicalPath, const MeshCookResult& meshResult)
+        {
+            WarnDuplicateMeshMaterials(logicalPath, meshResult.DuplicateMaterialNameGroups,
+                                       meshResult.FirstDuplicateMaterialIndex, meshResult.SecondDuplicateMaterialIndex);
+        }
+
         bool CookModelAsset(const CookOptions& options, std::string& error, SkeletalCookDiagnostics* outDiagnostics,
                             const CookPreparedPlan* guardedV1 = nullptr)
         {
@@ -1012,32 +1081,16 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             std::vector<uint8_t> inputBytes;
-            if (!ReadBinaryFile(inputPath, inputBytes, error))
+            Core::Container::VariableArray<CookedAssetPayload> payloads;
+            auto& model = payloads.emplace_back();
+            if (!ReadBinaryFile(inputPath, inputBytes, error) || !PrepareAssetReference(options, model.Reference, error))
             {
                 return false;
             }
-
-            std::string logicalPath;
-            std::string entryName;
-            if (!NormalizeManifestPathField("logical_path", options.LogicalPath, logicalPath, error) ||
-                !NormalizeManifestPathField("entry_name", options.EntryName, entryName, error) ||
-                !ValidateAsciiJsonField("variant", options.Variant, error) ||
-                !ValidateAsciiJsonField("format", options.Format, error))
-            {
-                return false;
-            }
-
-            AssetPackageFourCC entryType = 0;
-            std::string entryTypeText;
-            if (!ParseEntryType(options.EntryTypeText, entryType, entryTypeText, error))
-            {
-                return false;
-            }
-            if (entryTypeText != "Msh0")
-            {
-                error = "--kind model requires --entry-type Msh0";
-                return false;
-            }
+            const auto logicalPath = ToStdString(model.Reference.LogicalPath);
+            const auto entryName = ToStdString(model.Reference.EntryName);
+            const auto entryType = model.Reference.EntryType;
+            const auto entryTypeText = ToStdString(model.Reference.EntryTypeText);
 
             ModelCookFingerprint fingerprint;
             bool bSkipped=false;
@@ -1074,10 +1127,11 @@ namespace NorvesLib::Tools::AssetCook
                 {
                     return false;
                 }
-                Core::Container::VariableArray<ModelPackage> pending;
+                payloads.clear();
+                AppendModelCollision(collision, reference, payloads);
                 const auto* sidecar = fingerprint.bHasImportSettings ? &fingerprint.ImportSettingsPath : nullptr;
-                if (!WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, reference, collision,
-                                        inputBytes, false, error))
+                if (!WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, payloads, {},
+                                        collision.bRequested ? nullptr : &reference, inputBytes, false, error))
                 {
                     return false;
                 }
@@ -1089,55 +1143,19 @@ namespace NorvesLib::Tools::AssetCook
                 return true;
             }
 
-            NorvesLib::Tools::AssetCook::MeshCookResult meshResult;
-            NorvesLib::Core::Container::AnsiString meshError;
-            // 手続きの terrain-tile は入力ファイルを読まず、高さ場の関数から区画を作る。
-            // terrain-tile:dem は入力が DEM の格子の記述、terrain-tile:nvtrn は NVTRN または地形 spec。
-            uint32_t terrainTileX = 0;
-            uint32_t terrainTileZ = 0;
-            TerrainTileSource terrainSource = TerrainTileSource::Procedural;
-            const bool bTerrainTile =
-                TryParseTerrainTileGenerate(NorvesLib::Core::Container::AnsiStringView(options.Generate), terrainTileX,
-                                            terrainTileZ, terrainSource);
-            const bool cooked =
-                options.Generate == "displaced-sphere"
-                    ? CookDisplacedSphereToNvmesh(inputBytes.data(), inputBytes.size(), options.Format, logicalPath,
-                                                  meshResult, meshError, options.FallbackMinTriangles,
-                                                  options.DagRootMaxClusters)
-                : bTerrainTile && terrainSource == TerrainTileSource::NvtrnOuter
-                    ? CookTerrainNvtrnOuterTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
-                        terrainTileZ, options.Format, logicalPath, meshResult, meshError,
-                        options.FallbackMinTriangles, options.DagRootMaxClusters)
-                : bTerrainTile && terrainSource == TerrainTileSource::Nvtrn
-                    ? CookTerrainNvtrnTileToNvmesh(inputBytes.data(), inputBytes.size(), inputPath, terrainTileX,
-                                                   terrainTileZ, options.Format, logicalPath, meshResult, meshError,
-                                                   options.FallbackMinTriangles, options.DagRootMaxClusters)
-                : bTerrainTile && terrainSource == TerrainTileSource::Dem
-                    ? CookTerrainDemTileToNvmesh(inputBytes.data(), inputBytes.size(), terrainTileX, terrainTileZ,
-                                                 options.Format, logicalPath, meshResult, meshError,
-                                                 options.FallbackMinTriangles, options.DagRootMaxClusters,
-                                                 !IsTerrainTileCliffDetailOffGenerate(
-                                                     NorvesLib::Core::Container::AnsiStringView(options.Generate)))
-                : bTerrainTile
-                    ? CookTerrainTileToNvmesh(terrainTileX, terrainTileZ, options.Format, logicalPath, meshResult,
-                                              meshError, options.FallbackMinTriangles, options.DagRootMaxClusters)
-                    : CookGltfToNvmeshNativePath(inputBytes.data(), inputBytes.size(), options.Format, inputPath,
-                                                 logicalPath, meshResult, meshError, &options.ImportSettings,
-                                                 options.FallbackMinTriangles, options.DagRootMaxClusters);
-            if (!cooked)
+            MeshCookResult meshResult;
+            Core::Asset::AssetCookedReference collisionReference;
+            if (!CookMeshPayload(options, inputPath, inputBytes, model, meshResult, collisionReference, error))
             {
-                error = ToStdString(meshError);
                 return false;
             }
-
+            const size_t meshSize = model.Bytes.size();
             const auto& collision = meshResult.Collision;
-            const auto collisionReference = MakeModelCollisionReference(logicalPath, options.Variant.c_str(), collision.SourceHash);
             if (guardedV1 && !ValidateModelPlan(*guardedV1, meshResult, collision.bRequested ? &collisionReference : nullptr, error))
             {
                 return false;
             }
-            WarnDuplicateMeshMaterials(logicalPath, meshResult.DuplicateMaterialNameGroups,
-                                       meshResult.FirstDuplicateMaterialIndex, meshResult.SecondDuplicateMaterialIndex);
+            WarnModelMaterials(logicalPath, meshResult);
             if (meshResult.bHasImportSettings)
             {
                 const auto& sidecar = meshResult.ImportSettingsPath;
@@ -1155,15 +1173,15 @@ namespace NorvesLib::Tools::AssetCook
                 !IsModelCollisionCacheCurrent(manifestPath, packagePath, collisionReference, false);
             if (!meshResult.EmbeddedImages.empty() || collision.bRequested || bRemoveCollision)
             {
-                Core::Container::VariableArray<ModelPackage> pending;
                 const auto* sidecar = meshResult.bHasImportSettings ? &meshResult.ImportSettingsPath : nullptr;
-                if (!PrepareModelPackages(options, packagePath, logicalPath, entryName, meshResult, pending, error) ||
-                    !WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, pending, collisionReference, collision,
-                                        inputBytes, !options.Generate.empty(), error))
+                if (!PrepareModelPayloads(meshResult, collisionReference, payloads, error) ||
+                    !WriteModelPackages(inputPath, packagePath, manifestPath, sidecar, payloads, meshResult.EmbeddedImages,
+                                        collision.bRequested ? nullptr : &collisionReference, inputBytes,
+                                        !options.Generate.empty(), error))
                 {
                     return false;
                 }
-                ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size());
+                ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size(), meshSize);
                 if (bRemoveCollision)
                 {
                     ReportRemovedCollision(collisionReference);
@@ -1181,7 +1199,7 @@ namespace NorvesLib::Tools::AssetCook
             }
 
             // パッケージの書き出しに合わせてメッシュのバイト列を変換する。
-            const std::vector<uint8_t> nvmeshBytes(meshResult.NvmeshBytes.begin(), meshResult.NvmeshBytes.end());
+            const std::vector<uint8_t> nvmeshBytes(model.Bytes.begin(), model.Bytes.end());
             if (!ValidateCookedMeshPayload(nvmeshBytes, error))
             {
                 return false;
@@ -1206,9 +1224,8 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            // The mesh source hash covers the glTF JSON and every external buffer it loaded,
-            // not just the JSON bytes handed to this process.
-            const uint64_t sourceHash = meshResult.SourceHash;
+            // 入力のハッシュには glTF が読み込んだ外部バッファも含む。
+            const uint64_t sourceHash = model.Reference.SourceHash;
             std::string manifestJson;
             if (!BuildManifestJson(logicalPath,
                                    options.Kind,
@@ -1248,7 +1265,7 @@ namespace NorvesLib::Tools::AssetCook
                 return false;
             }
 
-            ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size());
+            ReportModelCook(meshResult, outDiagnostics, packagePath, manifestPath, inputBytes.size(), meshSize);
             return true;
         }
 
@@ -1282,170 +1299,68 @@ namespace NorvesLib::Tools::AssetCook
             return true;
         }
 
-        bool CookSkeletalModelAsset(const CookOptions& options, std::string& error,
-                                    SkeletalCookDiagnostics* outSkeletal)
+        bool PrepareSkeletalReference(const CookOptions& options, Core::Asset::AssetCookedReference& reference,
+                                      std::string& error)
         {
-            std::filesystem::path inputPath;
-            std::filesystem::path packagePath;
-            std::filesystem::path manifestPath;
-            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
-                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
-                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
-            {
-                return false;
-            }
-            NorvesLib::Core::Container::VariableArray<uint8_t> inputBytes;
-            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
-            {
-                return false;
-            }
-            if (!GuardClipReport(options, inputPath, packagePath, manifestPath, error)) return false;
+            reference.Kind = AssetKind::Model;
+            reference.Variant = options.Variant.c_str();
+            reference.Format = options.Format.c_str();
+            reference.EntryType = Core::Asset::CookedSkeletalFormatV0::EntryType;
+            reference.EntryTypeText = FormatAssetPackageFourCCText(reference.EntryType);
+            return NormalizeSkeletalManifestPath(options.LogicalPath.c_str(), reference.LogicalPath, error) &&
+                   NormalizeSkeletalManifestPath(options.EntryName.c_str(), reference.EntryName, error) &&
+                   ValidateSkeletalAsciiField(reference.Variant, error) &&
+                   ValidateSkeletalAsciiField(reference.Format, error);
+        }
 
-            const NorvesLib::Core::Container::AnsiString sourceLogicalPath(options.LogicalPath.c_str());
-            const NorvesLib::Core::Container::AnsiString sourceEntryName(options.EntryName.c_str());
-            const NorvesLib::Core::Container::AnsiString variant(options.Variant.c_str());
-            const NorvesLib::Core::Container::AnsiString format(options.Format.c_str());
-            NorvesLib::Core::Container::AnsiString logicalPath;
-            NorvesLib::Core::Container::AnsiString entryName;
-            if (!NormalizeSkeletalManifestPath(sourceLogicalPath, logicalPath, error) ||
-                !NormalizeSkeletalManifestPath(sourceEntryName, entryName, error) ||
-                !ValidateSkeletalAsciiField(variant, error) ||
-                !ValidateSkeletalAsciiField(format, error))
-            {
-                return false;
-            }
-
-            if (options.EntryTypeText != "Skl0")
-            {
-                error = "--kind model with skeletal --format requires --entry-type Skl0";
-                return false;
-            }
-            const AssetPackageFourCC entryType = NorvesLib::Core::Asset::CookedSkeletalFormatV0::EntryType;
-
-            ModelCookFingerprint fingerprint;
-            bool bSkipped=false;
-            if (!TrySkipModelCook(options,inputPath,packagePath,manifestPath,{inputBytes.data(),inputBytes.size()},
-                logicalPath,entryName,fingerprint,bSkipped,error))
-            {
-                return false;
-            }
-            if (bSkipped)
-            {
-                return true;
-            }
-
-            ModelOutputPaths outputs{manifestPath, {packagePath}};
-            if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error))
-            {
-                return false;
-            }
-
-            NorvesLib::Tools::AssetCook::SkeletalCookResult skeletalResult;
-            NorvesLib::Core::Container::AnsiString skeletalError;
-            NorvesLib::Tools::AssetCook::SkeletalCookDiagnostics diagnostics;
-            const bool cooked = NorvesLib::Tools::AssetCook::CookGltfToNvskelNativePath(inputBytes.data(),
-                                                               inputBytes.size(),
-                                                               format,
-                                                               inputPath,
-                                                               skeletalResult,
-                                                               skeletalError,
-                                                               &options.ImportSettings,
-                                                               &options.SkeletalImport.Decode, &diagnostics,
-                                                               &options.ClipOptimize);
-            NorvesLib::Tools::AssetCook::SkeletalImportReportInput report;
-            report.Outcome = cooked ? NorvesLib::Tools::AssetCook::SkeletalImportOutcome::PayloadReady :
-                NorvesLib::Tools::AssetCook::SkeletalImportOutcome::Failed;
-            report.SourceHash = cooked ? skeletalResult.SourceHash : 0;
+        bool CookSkeletalModelPayload(const CookOptions& options, const std::filesystem::path& inputPath,
+                                      Core::Container::Span<const uint8_t> inputBytes,
+                                      SkeletalCookResult& skeletalResult, SkeletalCookDiagnostics& diagnostics,
+                                      std::string& error)
+        {
+            Core::Container::AnsiString skeletalError;
+            const bool bCooked = CookGltfToNvskelNativePath(inputBytes.data(), inputBytes.size(), options.Format,
+                inputPath, skeletalResult, skeletalError, &options.ImportSettings, &options.SkeletalImport.Decode,
+                &diagnostics, &options.ClipOptimize);
+            SkeletalImportReportInput report;
+            report.Outcome = bCooked ? SkeletalImportOutcome::PayloadReady : SkeletalImportOutcome::Failed;
+            report.SourceHash = bCooked ? skeletalResult.SourceHash : 0;
             report.Options = options.SkeletalImport.Decode;
             report.Diagnostics = diagnostics;
             PrintSkeletalImportReport(report);
-            if (!cooked)
+            if (!bCooked)
             {
                 error.assign(skeletalError.data(), skeletalError.size());
-                return false;
             }
+            return bCooked;
+        }
 
-            if (skeletalResult.bHasImportSettings)
-            {
-                const auto& sidecar = skeletalResult.ImportSettingsPath;
-                if (!GuardImportSettingsOutput(packagePath, sidecar, error) ||
-                    !GuardImportSettingsOutput(manifestPath, sidecar, error))
-                {
-                    return false;
-                }
-            }
-            std::cout << "sidecar: " << (skeletalResult.bHasImportSettings ? DescribeCookPath(skeletalResult.ImportSettingsPath) : "none")
-                      << " settings_hash=" << ToStdString(FormatAssetHashHex(skeletalResult.ImportSettingsHash)) << "\n";
-
+        bool FinishSkeletalPayload(SkeletalCookResult& skeletalResult, CookedAssetPayload& payload, std::string& error)
+        {
+            auto& reference = payload.Reference;
             if (!ValidateCookedSkeletalPayload(skeletalResult.NvskelBytes, error))
             {
                 return false;
             }
 
-            const std::filesystem::path manifestParent = manifestPath.parent_path();
-            NorvesLib::Core::Container::AnsiString cookedPackagePath;
-            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, cookedPackagePath, error))
-            {
-                return false;
-            }
-
-            uint64_t cookedHash = 0;
-            NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
-            if (!BuildSingleSkeletalEntryPackage(entryName,
-                                                 entryType,
-                                                 skeletalResult.NvskelBytes,
-                                                 packageBytes,
-                                                 cookedHash,
-                                                 error))
-            {
-                return false;
-            }
-
-            const SkeletalManifestMetadata metadata{
+            reference.SourceHash = skeletalResult.SourceHash;
+            reference.SourceHashHex = FormatAssetHashHex(reference.SourceHash);
+            reference.bHasSkeletalMetadata = true;
+            reference.SkeletalMetadata = {
                 .VertexCount = skeletalResult.VertexCount,
                 .IndexCount = skeletalResult.IndexCount,
                 .JointCount = skeletalResult.JointCount,
                 .ClipCount = skeletalResult.ClipCount,
+                .bHasSubmeshCounts = true,
                 .SubmeshCount = skeletalResult.SubmeshCount,
                 .MaterialSlotCount = skeletalResult.MaterialSlotCount,
             };
-            NorvesLib::Core::Container::AnsiString manifestJson;
-            if (!BuildSkeletalManifestJson(logicalPath,
-                                   skeletalResult.SourceHash,
-                                   variant,
-                                   format,
-                                   cookedPackagePath,
-                                   entryName,
-                                   metadata,
-                                   cookedHash,
-                                   manifestJson,
-                                   error))
-            {
-                return false;
-            }
+            payload.Bytes = std::move(skeletalResult.NvskelBytes);
+            return true;
+        }
 
-            if (!WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
-                !WriteSkeletalTextFile(manifestPath, manifestJson, error))
-            {
-                return false;
-            }
-
-            if (!ValidateCookedSkeletalPackageOutput(packagePath,
-                                                     entryName,
-                                                     entryType,
-                                                     skeletalResult.NvskelBytes,
-                                                     error) ||
-                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
-                !ValidateSkeletalAssetSystemOutput(manifestPath,
-                                                   manifestJson,
-                                                   logicalPath,
-                                                   variant,
-                                                   skeletalResult.NvskelBytes,
-                                                   error))
-            {
-                return false;
-            }
-
+        void ReportSkeletalWarnings(const CookOptions& options, const SkeletalCookResult& skeletalResult)
+        {
             if (options.SkeletalImport.Decode.InfluencePolicy == NorvesLib::Core::Skeletal::SkeletalInfluencePolicy::ReduceToFour)
             {
                 const auto& report = skeletalResult.DecodeReport;
@@ -1458,7 +1373,9 @@ namespace NorvesLib::Tools::AssetCook
                     << " max_dropped_weight=" << report.MaximumDroppedWeight
                     << " mean_dropped_weight=" << report.MeanDroppedWeight << "\n";
                 if (report.WarningVertexCount != 0)
+                {
                     std::cerr << "\xe8\xad\xa6\xe5\x91\x8a\x3a\x20\xe8\x84\xb1\xe8\x90\xbd\x77\x65\x69\x67\x68\x74\xe3\x81\x8c\xe6\x8c\x87\xe5\xae\x9a\xe3\x81\xae\xe8\xad\xa6\xe5\x91\x8a\xe9\x96\xbe\xe5\x80\xa4\xe3\x82\x92\xe8\xb6\x85\xe3\x81\x88\xe3\x81\x9f\xe9\xa0\x82\xe7\x82\xb9\xe3\x81\x8c\xe3\x81\x82\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x99\x0a";
+                }
             }
             if (options.SkeletalImport.Decode.CubicSplinePolicy == NorvesLib::Core::Skeletal::SkeletalCubicSplinePolicy::Bake)
             {
@@ -1498,10 +1415,145 @@ namespace NorvesLib::Tools::AssetCook
                     std::cerr << "\xe8\xad\xa6\xe5\x91\x8a\x3a\x20\x6d\x6f\x72\x70\x68\xe3\x82\x92\xe9\x99\xa4\xe5\x8e\xbb\xe3\x81\x97\xe3\x81\xbe\xe3\x81\x97\xe3\x81\x9f\xe3\x80\x82\xe5\x85\x83\xe3\x83\xa1\xe3\x83\x83\xe3\x82\xb7\xe3\x83\xa5\xe3\x81\xb8\xe3\x81\xae\xe7\x84\xbc\xe4\xbb\x98\xe3\x81\x91\xe3\x81\xaf\xe8\xa1\x8c\xe3\x81\xa3\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xbe\xe3\x81\x9b\xe3\x82\x93\x0a";
                 }
             }
+        }
+
+        bool CookSkeletalModelAsset(const CookOptions& options, std::string& error,
+                                    SkeletalCookDiagnostics* outSkeletal)
+        {
+            std::filesystem::path inputPath;
+            std::filesystem::path packagePath;
+            std::filesystem::path manifestPath;
+            if (!MakeAbsolutePath(options.InputPath, inputPath, error) ||
+                !MakeAbsolutePath(options.PackagePath, packagePath, error) ||
+                !MakeAbsolutePath(options.ManifestPath, manifestPath, error))
+            {
+                return false;
+            }
+            NorvesLib::Core::Container::VariableArray<uint8_t> inputBytes;
+            if (!ReadSkeletalBinaryFile(inputPath, inputBytes, error))
+            {
+                return false;
+            }
+            CookedAssetPayload payload;
+            const auto& reference = payload.Reference;
+            if (!GuardClipReport(options, inputPath, packagePath, manifestPath, error) ||
+                !PrepareSkeletalReference(options, payload.Reference, error))
+            {
+                return false;
+            }
+            const auto& logicalPath = reference.LogicalPath;
+            const auto& entryName = reference.EntryName;
+            const auto& variant = reference.Variant;
+            const auto& format = reference.Format;
+            const auto entryType = reference.EntryType;
+
+            ModelCookFingerprint fingerprint;
+            bool bSkipped=false;
+            if (!TrySkipModelCook(options,inputPath,packagePath,manifestPath,{inputBytes.data(),inputBytes.size()},
+                logicalPath,entryName,fingerprint,bSkipped,error))
+            {
+                return false;
+            }
+            if (bSkipped)
+            {
+                return true;
+            }
+
+            ModelOutputPaths outputs{manifestPath, {packagePath}};
+            SkeletalCookResult skeletalResult;
+            SkeletalCookDiagnostics diagnostics;
+            if (!NormalizeAndGuardModelOutputs(inputPath, inputBytes, outputs, error) ||
+                !CookSkeletalModelPayload(options, inputPath, inputBytes, skeletalResult, diagnostics, error))
+            {
+                return false;
+            }
+
+            if (skeletalResult.bHasImportSettings)
+            {
+                const auto& sidecar = skeletalResult.ImportSettingsPath;
+                if (!GuardImportSettingsOutput(packagePath, sidecar, error) ||
+                    !GuardImportSettingsOutput(manifestPath, sidecar, error))
+                {
+                    return false;
+                }
+            }
+            std::cout << "sidecar: " << (skeletalResult.bHasImportSettings ? DescribeCookPath(skeletalResult.ImportSettingsPath) : "none")
+                      << " settings_hash=" << ToStdString(FormatAssetHashHex(skeletalResult.ImportSettingsHash)) << "\n";
+
+            if (!FinishSkeletalPayload(skeletalResult, payload, error))
+            {
+                return false;
+            }
+
+            const std::filesystem::path manifestParent = manifestPath.parent_path();
+            NorvesLib::Core::Container::AnsiString cookedPackagePath;
+            if (!MakeSkeletalCookedPackageManifestPath(packagePath, manifestParent, cookedPackagePath, error))
+            {
+                return false;
+            }
+
+            uint64_t cookedHash = 0;
+            NorvesLib::Core::Container::VariableArray<uint8_t> packageBytes;
+            if (!BuildSingleSkeletalEntryPackage(entryName,
+                                                 entryType,
+                                                 payload.Bytes,
+                                                 packageBytes,
+                                                 cookedHash,
+                                                 error))
+            {
+                return false;
+            }
+
+            const SkeletalManifestMetadata metadata{
+                .VertexCount = reference.SkeletalMetadata.VertexCount,
+                .IndexCount = reference.SkeletalMetadata.IndexCount,
+                .JointCount = reference.SkeletalMetadata.JointCount,
+                .ClipCount = reference.SkeletalMetadata.ClipCount,
+                .SubmeshCount = reference.SkeletalMetadata.SubmeshCount,
+                .MaterialSlotCount = reference.SkeletalMetadata.MaterialSlotCount,
+            };
+            NorvesLib::Core::Container::AnsiString manifestJson;
+            if (!BuildSkeletalManifestJson(logicalPath,
+                                   reference.SourceHash,
+                                   variant,
+                                   format,
+                                   cookedPackagePath,
+                                   entryName,
+                                   metadata,
+                                   cookedHash,
+                                   manifestJson,
+                                   error))
+            {
+                return false;
+            }
+
+            if (!WriteSkeletalBinaryFile(packagePath, packageBytes, error) ||
+                !WriteSkeletalTextFile(manifestPath, manifestJson, error))
+            {
+                return false;
+            }
+
+            if (!ValidateCookedSkeletalPackageOutput(packagePath,
+                                                     entryName,
+                                                     entryType,
+                                                     payload.Bytes,
+                                                     error) ||
+                !ValidateSkeletalManifestOutput(manifestPath, manifestJson, error) ||
+                !ValidateSkeletalAssetSystemOutput(manifestPath,
+                                                   manifestJson,
+                                                   logicalPath,
+                                                   variant,
+                                                   payload.Bytes,
+                                                   error))
+            {
+                return false;
+            }
+
+            ReportSkeletalWarnings(options, skeletalResult);
             std::cerr << "AssetCook wrote skeletal model package=\"" << packagePath.generic_string()
                       << "\" manifest=\"" << manifestPath.generic_string()
                       << "\" source_bytes=" << inputBytes.size()
-                      << " nvskel_bytes=" << skeletalResult.NvskelBytes.size()
+                      << " nvskel_bytes=" << payload.Bytes.size()
                       << " vertices=" << skeletalResult.VertexCount
                       << " indices=" << skeletalResult.IndexCount
                       << " joints=" << skeletalResult.JointCount
@@ -1512,6 +1564,76 @@ namespace NorvesLib::Tools::AssetCook
             if (outSkeletal)
             {
                 *outSkeletal = diagnostics;
+            }
+            return true;
+        }
+
+        bool CollectModelInputs(const std::filesystem::path& inputPath, Core::Container::Span<const uint8_t> source,
+                                const auto& model, AssetPayloadCookResult& result, std::string& error)
+        {
+            // 外部ファイルの列挙は出力配列を初期化するため、入力本体とは別に受け取る。
+            Core::Container::VariableArray<std::filesystem::path> external;
+            Core::Container::AnsiString reason;
+            if (!CollectGltfExternalFilePaths(source, inputPath, external, reason))
+            {
+                error.assign(reason.data(), reason.size());
+                return false;
+            }
+            for (auto& path : external)
+            {
+                result.InputFiles.push_back(std::move(path));
+            }
+            return !model.bHasImportSettings ||
+                   MakeAbsolutePath(model.ImportSettingsPath, result.InputFiles.emplace_back(), error);
+        }
+
+        bool CookModelPayloads(const CookOptions& options, const std::filesystem::path& inputPath,
+                               AssetPayloadCookResult& result, std::string& error)
+        {
+            // 材質画像が入力の一部を参照するので、変換が終わるまで配列を保持する。
+            Core::Container::VariableArray<uint8_t> source;
+            if (!ReadSkeletalBinaryFile(inputPath, source, error))
+            {
+                error = "モデルの入力ファイルを読み込めません。 " + DescribeCookPath(inputPath);
+                return false;
+            }
+            auto& model = result.Payloads.front();
+            if (IsSupportedSkeletalCookFormat(options.Format))
+            {
+                SkeletalCookResult skeletal;
+                SkeletalCookDiagnostics diagnostics;
+                if (!PrepareSkeletalReference(options, model.Reference, error) ||
+                    !CookSkeletalModelPayload(options, inputPath, source, skeletal, diagnostics, error) ||
+                    !FinishSkeletalPayload(skeletal, model, error) ||
+                    !CollectModelInputs(inputPath, source, skeletal, result, error))
+                {
+                    return false;
+                }
+                ReportSkeletalWarnings(options, skeletal);
+                return true;
+            }
+
+            MeshCookResult mesh;
+            Core::Asset::AssetCookedReference collisionReference;
+            if (!PrepareAssetReference(options, model.Reference, error) ||
+                !CookMeshPayload(options, inputPath, source, model, mesh, collisionReference, error))
+            {
+                return false;
+            }
+            WarnModelMaterials(model.Reference.LogicalPath, mesh);
+            if ((options.Generate.empty() && !CollectModelInputs(inputPath, source, mesh, result, error)) ||
+                !PrepareModelPayloads(mesh, collisionReference, result.Payloads, error))
+            {
+                return false;
+            }
+            for (const auto& payload : result.Payloads)
+            {
+                const auto blob = AssetBlob::CopyBytes(payload.Bytes);
+                if (!blob.IsValid() || !ValidateModelAssetPayload(payload.Reference.Kind, blob))
+                {
+                    error = "変換したモデル、画像、または衝突形状の内容が不正です。";
+                    return false;
+                }
             }
             return true;
         }
@@ -2018,6 +2140,10 @@ namespace NorvesLib::Tools::AssetCook
             reference.CookedVersion = audioResult.CookedVersion;
 
             payload.Bytes = std::move(audioResult.NvaudBytes);
+            for (const auto& warning : audioResult.Warnings)
+            {
+                std::cerr << "警告: " << warning.c_str() << "\n";
+            }
             return true;
         }
 
@@ -2049,10 +2175,6 @@ namespace NorvesLib::Tools::AssetCook
             }
             auto& reference = payload.Reference;
             const auto& audioResult = info.Result;
-            for (const auto& warning : audioResult.Warnings)
-            {
-                std::cerr << "警告: " << warning.c_str() << "\n";
-            }
 
             const std::filesystem::path manifestParent = manifestPath.parent_path();
             NorvesLib::Core::Container::AnsiString cookedPackagePath;
@@ -3029,12 +3151,78 @@ namespace NorvesLib::Tools::AssetCook
         }
         return true;
     }
+
+    static bool ValidateSingleAssetRequest(const SingleAssetCookRequest& request, Core::Container::AnsiString& outError)
+    {
+        if (request.bUncompressedModelTextures &&
+            HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+        {
+            outError = ModelTexturesSkeletalError;
+            return false;
+        }
+        if (request.bReferenceExternalModelImages &&
+            !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
+        {
+            outError = ExternalImagesFormatError;
+            return false;
+        }
+        if (request.Kind != "video" &&
+            (!request.Video.AudioLogicalPath.empty() || request.Video.AudioOffsetMicroseconds != 0))
+        {
+            outError = "--audio-logical と --audio-offset-us は --kind video のときだけ指定できます。";
+            return false;
+        }
+        if ((request.Kind == "model" || request.Kind == "animation") &&
+            RejectFbxModelSourceFile(request.InputPath, outError))
+        {
+            return false;
+        }
+        std::string clipError;
+        const bool bRetargetClip = Detail::HasRigRetarget(request) && request.Kind == "animation" &&
+                                   request.Format == "nvskel.v1.clips";
+        const bool bSkeletalModel = request.Kind == "model" && IsSupportedSkeletalCookFormat(request.Format);
+        if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError) ||
+            (request.ClipOptimize.bEnabled && !bSkeletalModel && !bRetargetClip))
+        {
+            if (clipError.empty())
+            {
+                clipError = Utf8Text(u8"クリップ最適化は骨格モデルまたはリターゲットしたクリップの cook で指定してください");
+            }
+            outError = Core::Container::AnsiString(Core::Container::AnsiStringView(clipError.data(), clipError.size()));
+            return false;
+        }
+        return ValidateReferenceManifestKind(request, outError);
+    }
+
     bool CookAssetPayloads(const SingleAssetCookRequest& request, AssetPayloadCookResult& out,
                            Core::Container::AnsiString& outError)
     {
-        if (request.Kind != "raw" && request.Kind != "texture" && request.Kind != "audio")
+        if (request.Kind == "model")
         {
-            outError = "メモリ上で焼ける資産の種別は raw、texture、audio です。";
+            if (!ValidateSingleAssetRequest(request, outError))
+            {
+                return false;
+            }
+            if (HasSkeletalRoleFileRequest(request.RoleProfile) || Detail::HasRigRetarget(request) ||
+                !request.RetargetReportPath.empty())
+            {
+                outError = "メモリ上では役割別の骨格とリターゲットに対応していません。";
+                return false;
+            }
+            if (!IsSupportedMeshCookFormat(request.Format) && !IsSupportedSkeletalCookFormat(request.Format))
+            {
+                outError = "メモリ上で焼けるモデルの形式は nvmesh の静的モデルと nvskel.v0 の骨格モデルです。";
+                return false;
+            }
+            if (request.ClipOptimize.bReportGiven || !request.ClipOptimize.ReportPath.empty())
+            {
+                outError = "メモリ上で焼くときは --clip-report でファイルを出力できません。";
+                return false;
+            }
+        }
+        else if (request.Kind != "raw" && request.Kind != "texture" && request.Kind != "audio")
+        {
+            outError = "メモリ上で焼ける資産の種別は raw、texture、audio、model です。";
             return false;
         }
         if (request.bSkipIfUnchanged)
@@ -3081,6 +3269,10 @@ namespace NorvesLib::Tools::AssetCook
             AudioPayloadInfo info;
             bSucceeded = CookAudioPayload(options, inputPath, loaded, payload, info, error);
         }
+        else if (options.Kind == "model")
+        {
+            bSucceeded = CookModelPayloads(options, inputPath, result, error);
+        }
 
         outError = error;
         if (bSucceeded)
@@ -3097,45 +3289,11 @@ namespace NorvesLib::Tools::AssetCook
         {
             *outDiagnostics = {};
         }
-        if (request.bUncompressedModelTextures &&
-            HasUnsupportedModelTextureTarget(request.Format, request.RoleProfile))
+        if (!ValidateSingleAssetRequest(request, outError))
         {
-            outError = ModelTexturesSkeletalError;
-            return false;
-        }
-        if (request.bReferenceExternalModelImages &&
-            !CanReferenceExternalModelImages(request.Format, request.RoleProfile))
-        {
-            outError = ExternalImagesFormatError;
             return false;
         }
         auto* outSkeletal = outDiagnostics ? &outDiagnostics->Skeletal : nullptr;
-        if (request.Kind != "video" &&
-            (!request.Video.AudioLogicalPath.empty() || request.Video.AudioOffsetMicroseconds != 0))
-        {
-            outError = "--audio-logical と --audio-offset-us は --kind video のときだけ指定できます。";
-            return false;
-        }
-        if ((request.Kind == "model" || request.Kind == "animation") &&
-            RejectFbxModelSourceFile(request.InputPath, outError))
-        {
-            return false;
-        }
-        std::string clipError;
-        const bool bRetargetClip = Detail::HasRigRetarget(request) && request.Kind == "animation" &&
-                                   request.Format == "nvskel.v1.clips";
-        const bool bSkeletalModel = request.Kind == "model" && IsSupportedSkeletalCookFormat(request.Format);
-        if (!ValidateClipOptimizeOptions(request.ClipOptimize, clipError) ||
-            (request.ClipOptimize.bEnabled && !bSkeletalModel && !bRetargetClip))
-        {
-            if (clipError.empty()) clipError = Utf8Text(u8"クリップ最適化は骨格モデルまたはリターゲットしたクリップの cook で指定してください");
-            outError = Core::Container::AnsiString(Core::Container::AnsiStringView(clipError.data(), clipError.size()));
-            return false;
-        }
-        if (!ValidateReferenceManifestKind(request, outError))
-        {
-            return false;
-        }
         if (Detail::IsRigSingleFormat(request.Format))
         {
             return Detail::CookRigSingleAsset(request, outError, outSkeletal);
